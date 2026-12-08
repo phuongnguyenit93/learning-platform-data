@@ -1,219 +1,219 @@
-# Recovery from rejection — Khôi phục luồng sử dụng sau khi bị từ chối
+# Recovery from rejection
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Trong bảo mật logic nghiệp vụ, từ chối một yêu cầu chỉ là bước đầu. Người dùng còn cần biết điều gì đã xảy ra, phần công việc nào đã được lưu và hành động hợp lệ tiếp theo là gì. Nếu giao diện chỉ hiện “Thất bại, vui lòng thử lại”, người dùng có thể gửi nhiều yêu cầu, tạo giao dịch trùng, mất dữ liệu hoặc tìm cách đi vòng qua quy trình.
+In business logic security, rejecting a request is only the first step. Users also need to know what happened, which part of their work was saved, and what valid next action exists. If the interface only shows "Failed, please try again," users may send multiple requests, create duplicate transactions, lose data, or look for ways to bypass the workflow.
 
-**Recovery from rejection** là thiết kế con đường để người dùng tiếp tục công việc sau khi một thao tác bị từ chối, trong khi hệ thống vẫn giữ các quy tắc nghiệp vụ và kiểm tra bảo mật. Khôi phục có thể là sửa dữ liệu rồi gửi lại, tải trạng thái mới, xác thực lại, xin cấp quyền qua quy trình chính thức hoặc dừng thao tác nếu không có đường tiếp tục hợp lệ.
+**Recovery from rejection** is designing paths for users to continue their work after an operation is rejected while the system still preserves business rules and security checks. Recovery can mean fixing data and resubmitting, loading new state, re-authenticating, requesting permission through an official workflow, or stopping the operation if no valid continuation path exists.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, tập trung vào bảo vệ quy tắc nghiệp vụ trước việc bỏ qua phê duyệt, sửa giá, thao tác sai quyền và gửi yêu cầu trùng. Các quyết định UX được nối trực tiếp với business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử tình huống tấn công logic.
+This lesson belongs to module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, focusing on protecting business rules against approval bypass, price tampering, unauthorized operations, and duplicate requests. UX decisions are tied directly to business invariants, state machines, object-level permissions, transactions, idempotency, and logic attack scenario testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt yêu cầu bị từ chối chắc chắn với yêu cầu đang xử lý hoặc chưa biết kết quả.
-- Thiết kế thông báo và hành động tiếp theo mà không làm lộ dữ liệu nhạy cảm.
-- Giữ dữ liệu có thể khôi phục mà không tin lại dữ liệu giá, quyền hoặc phê duyệt từ phía client.
-- Xây dựng retry an toàn với idempotency và kiểm tra lại trạng thái trên server.
-- Kiểm thử việc khôi phục trước các tình huống gửi trùng, thay đổi quyền và cạnh tranh đồng thời.
+- Distinguish a definitely rejected request from a processing request or one with an undetermined outcome.
+- Design messages and next actions without leaking sensitive data.
+- Preserve recoverable data without trusting stale price, permission, or approval data from the client.
+- Build safe retries with idempotency and server-side state re-verification.
+- Test recovery against duplicate submissions, permission changes, and concurrent contention.
 
-## 2. Ba ý nghĩa khác nhau của “bị từ chối”
+## 2. Three distinct meanings of "rejected"
 
-Không nên gom tất cả trường hợp vào một trạng thái `ERROR`.
+Do not lump all cases into a single `ERROR` state.
 
-| Tình huống | Ý nghĩa | Hướng khôi phục |
-| --- | --- | --- |
-| Dữ liệu không thỏa điều kiện | Server xác định yêu cầu này không được thực hiện, chẳng hạn số lượng vượt giới hạn | Chỉ rõ trường có thể sửa và điều kiện được phép công bố |
-| Không đủ quyền hoặc phiên hết hạn | Chủ thể hiện tại chưa được phép thực hiện hành động | Xác thực lại hoặc đi theo quy trình xin quyền; server vẫn kiểm tra lại đối tượng |
-| Trạng thái nghiệp vụ đã thay đổi | Yêu cầu dựa trên phiên bản hoặc bước quy trình cũ | Tải trạng thái hiện tại và cho người dùng chọn hành động còn hợp lệ |
-| Hồ sơ bị người duyệt trả lại | Đây là một quyết định nghiệp vụ hợp lệ, có thể chuyển hồ sơ sang trạng thái cần chỉnh sửa | Hiển thị lý do được phép xem, tạo hoặc sửa bản nháp theo chính sách rồi gửi duyệt lại |
-| Mất kết nối sau khi gửi | Client không biết server đã thực hiện hay chưa | Tra cứu kết quả của thao tác trước; chưa kết luận bị từ chối |
+| Scenario | Meaning | Recovery direction |
+|---|---|---|
+| Data fails conditions | Server determines this request cannot execute, e.g., quantity exceeds limit | Clearly indicate editable fields and disclosable conditions |
+| Insufficient permission or expired session | Current principal is not permitted to perform the action | Re-authenticate or follow permission request workflow; server still re-verifies object |
+| Business state changed | Request is based on a stale version or workflow step | Load current state and let user choose a still-valid action |
+| Record returned by reviewer | This is a valid business decision that can move the record to a revision-needed state | Display permitted reasons, create or edit draft per policy, then resubmit for approval |
+| Connection lost after sending | Client does not know whether server executed | Look up outcome of prior operation; do not conclude rejection yet |
 
-Một phản hồi từ chối thao tác không nhất thiết làm thay đổi trạng thái của đối tượng. Ngược lại, thao tác “trả hồ sơ để bổ sung” của người có quyền có thể là một chuyển trạng thái nghiệp vụ đã được chấp nhận.
+A response rejecting an operation does not necessarily change the object's state. Conversely, an authorized reviewer's "return record for additional info" action can be an accepted business state transition.
 
-Ví dụ: yêu cầu tự phê duyệt bị từ chối và hồ sơ vẫn ở `SUBMITTED`; yêu cầu của người duyệt trả hồ sơ được chấp nhận và hồ sơ chuyển sang `CHANGES_REQUESTED`. Cả hai có thể xuất hiện dưới tên “từ chối” trên giao diện, nhưng quy tắc khôi phục khác nhau hoàn toàn.
+For example: a self-approval request is rejected and the record stays in `SUBMITTED`; a reviewer's request to return the record is accepted and the record transitions to `CHANGES_REQUESTED`. Both may appear under the label "rejected" in the UI, yet their recovery rules differ completely.
 
-## 3. Các bất biến phải còn đúng trong quá trình khôi phục
+## 3. Invariants must remain true during recovery
 
-Business invariant là điều kiện phải luôn đúng với trạng thái nghiệp vụ đã được ghi nhận. Luồng recovery không được trở thành một ngoại lệ ngầm.
+A business invariant is a condition that must always hold true for recorded business state. Recovery flows must not become a silent exception.
 
-Ví dụ với hệ thống đề nghị mua hàng:
+Example in a purchase requisition system:
 
-1. Người tạo không được tự phê duyệt hồ sơ của mình.
-2. Chỉ người có quyền trên đúng đơn vị và đúng hồ sơ mới được duyệt.
-3. Phê duyệt gắn với phiên bản nội dung cụ thể; sửa trường trọng yếu phải làm mất hiệu lực phê duyệt cũ theo chính sách.
-4. Giá, mức giảm và tổng tiền phải được xác định hoặc xác minh bằng dữ liệu đáng tin cậy trên server.
-5. Một thao tác thanh toán logic chỉ được tạo tối đa một hiệu lực tài chính tương ứng.
-6. Trạng thái hoàn tất không được hiển thị trước khi có bằng chứng đủ tin cậy từ hệ thống xử lý.
+1. The creator must not self-approve their own record.
+2. Only users with permission on the specific unit and specific record may approve.
+3. Approval is bound to a specific content revision; modifying material fields must invalidate old approvals per policy.
+4. Prices, discounts, and totals must be determined or verified using trusted server-side data.
+5. One logical payment operation may create at most one corresponding financial effect.
+6. Completed status must not be displayed before sufficiently reliable evidence exists from the processing system.
 
-Các bất biến này áp dụng cho nút “Thử lại”, API khôi phục, đường dẫn trong email, ứng dụng di động và công cụ hỗ trợ nội bộ. Một nút ít nổi bật hơn vẫn có cùng trách nhiệm bảo mật với nút chính.
+These invariants apply to the "Retry" button, recovery APIs, email links, mobile apps, and internal support tools. A less prominent button carries the exact same security responsibility as the primary button.
 
-### Phản ví dụ: khôi phục bằng cách bỏ qua kiểm tra
+### Counter-example: recovering by skipping checks
 
 ```text
-Lần đầu:   submit(orderId) -> server từ chối vì chưa được duyệt
-Khôi phục: forceSubmit(orderId, skipApproval=true) -> server chấp nhận
+First time: submit(orderId) -> server rejects because not yet approved
+Recovery:   forceSubmit(orderId, skipApproval=true) -> server accepts
 ```
 
-Đây là một đường bỏ qua quy tắc nghiệp vụ. Tên gọi “khôi phục” hoặc “hỗ trợ người dùng” không làm cho đường đi này an toàn hơn.
+This is a business rule bypass path. Calling it "recovery" or "user assistance" does not make this path any safer.
 
-Đường đi hợp lệ là đưa người dùng về bước cần duyệt, giữ dữ liệu được phép giữ và chỉ cho phép gửi tiếp khi trạng thái cùng quyền hạn đáp ứng điều kiện.
+The valid path is returning the user to the required approval step, preserving permitted data, and allowing resubmission only when state and permissions satisfy conditions.
 
-## 4. Mô hình kết quả: tách trạng thái thao tác và trạng thái đối tượng
+## 4. Outcome model: separate operation state from object state
 
-Một hồ sơ có thể vẫn ở `DRAFT` trong khi lần gửi mới nhất đã bị từ chối. Một đơn hàng có thể ở `PAYMENT_PENDING` trong khi trình duyệt bị timeout. Vì vậy cần theo dõi hai lớp:
+A record may remain in `DRAFT` while the latest submission attempt was rejected. An order may be in `PAYMENT_PENDING` while the browser timed out. Therefore, two layers need tracking:
 
-- **Trạng thái đối tượng**: nháp, chờ duyệt, yêu cầu bổ sung, đã duyệt, đã hủy.
-- **Trạng thái thao tác**: chưa gửi, đang chờ phản hồi, bị từ chối chắc chắn, đã chấp nhận để xử lý, hoàn tất hoặc chưa xác định được kết quả.
+- **Object state**: draft, pending approval, changes requested, approved, cancelled.
+- **Operation state**: not sent, awaiting response, definitely rejected, accepted for processing, completed, or outcome undetermined.
 
-Mô hình phía giao diện có thể biểu diễn như sau:
+The UI-side model can be represented as follows:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Editing
-    Editing --> AwaitingResult: Gửi thao tác
-    AwaitingResult --> Rejected: Server xác nhận từ chối
-    AwaitingResult --> Processing: Server nhận và đang xử lý
-    AwaitingResult --> Succeeded: Server xác nhận hoàn tất
-    AwaitingResult --> OutcomeUnknown: Mất kết nối hoặc hết thời gian chờ
-    OutcomeUnknown --> Processing: Tra cứu thấy đang xử lý
-    OutcomeUnknown --> Succeeded: Tra cứu thấy hoàn tất
-    OutcomeUnknown --> Rejected: Tra cứu thấy từ chối cuối cùng
-    Rejected --> Editing: Có đường chỉnh sửa hợp lệ
-    Processing --> Succeeded: Xác nhận hoàn tất
-    Processing --> Rejected: Xác nhận kết quả từ chối cuối cùng
+    Editing --> AwaitingResult: Submit operation
+    AwaitingResult --> Rejected: Server confirms rejection
+    AwaitingResult --> Processing: Server accepted and processing
+    AwaitingResult --> Succeeded: Server confirms completion
+    AwaitingResult --> OutcomeUnknown: Connection lost or timeout
+    OutcomeUnknown --> Processing: Lookup shows processing
+    OutcomeUnknown --> Succeeded: Lookup shows completed
+    OutcomeUnknown --> Rejected: Lookup shows final rejection
+    Rejected --> Editing: Valid edit path exists
+    Processing --> Succeeded: Confirm completion
+    Processing --> Rejected: Confirm final rejection outcome
 ```
 
-`OutcomeUnknown` là nhận thức của client, không phải bằng chứng giao dịch thất bại. Tra cứu chưa thấy bản ghi cũng chưa luôn chứng minh yêu cầu chưa tới server: có thể tồn tại độ trễ hoặc tiến trình tiếp nhận chưa kết thúc. Hợp đồng xử lý phải xác định lúc nào có thể kết luận cuối cùng và lúc nào cần tiếp tục đối soát.
+`OutcomeUnknown` is a client observation, not proof that the transaction failed. A lookup finding no record yet does not always prove the request never reached the server: there may be latency or an unfinished ingestion process. The handling contract must define when a final conclusion can be drawn and when reconciliation must continue.
 
-Nếu thao tác có thể thành công một phần, chẳng hạn đã tạo giữ chỗ nhưng chưa thu tiền, cần trạng thái riêng cùng hành động giải quyết tương ứng. Không báo “không có thay đổi nào” khi vẫn còn hiệu lực phụ đang tồn tại.
+If an operation can partially succeed—for instance, creating a reservation without capturing funds—a dedicated state and corresponding resolution action are needed. Do not report "no changes made" when side effects still exist.
 
-## 5. Thiết kế thông báo có thể hành động và không lộ dữ liệu
+## 5. Designing actionable messages without leaking data
 
-Một thông báo tốt trả lời được bốn câu hỏi, trong phạm vi thông tin người nhận được phép biết:
+A good message answers four questions within the scope of information the recipient is permitted to know:
 
-1. Thao tác nào chưa thể hoàn thành?
-2. Trạng thái nào đã được xác nhận?
-3. Dữ liệu nào đã được lưu hoặc chưa được lưu?
-4. Người dùng có thể làm gì tiếp theo?
+1. Which operation could not complete?
+2. Which state has been confirmed?
+3. Which data was saved or not saved?
+4. What can the user do next?
 
-### 5.1. Ví dụ thông báo
+### 5.1. Message examples
 
-| Trường hợp | Thông báo minh họa | Hành động chính |
-| --- | --- | --- |
-| Hồ sơ chưa được duyệt | “Chưa thể đặt hàng vì hồ sơ đang chờ duyệt. Bản nháp đã được lưu.” | Xem tiến trình duyệt |
-| Báo giá thay đổi | “Báo giá đã thay đổi. Hãy xem lại tổng tiền mới trước khi xác nhận.” | Xem báo giá mới |
-| Dữ liệu cũ | “Hồ sơ đã được cập nhật. Tải phiên bản mới để tiếp tục.” | Tải phiên bản mới |
-| Hết phiên đăng nhập | “Phiên làm việc đã hết hạn. Đăng nhập lại để tiếp tục từ bản nháp đã lưu.” | Đăng nhập lại |
-| Không được phép truy cập | “Không thể thực hiện thao tác với tài nguyên này.” | Về danh sách được phép xem |
-| Chưa biết kết quả thanh toán | “Chưa xác định được kết quả thanh toán. Hệ thống đang kiểm tra giao dịch đã gửi.” | Xem trạng thái giao dịch |
+| Case | Illustrative message | Primary action |
+|---|---|---|
+| Record not yet approved | "Cannot place order yet because record is pending approval. Draft has been saved." | View approval progress |
+| Quote changed | "Quote has changed. Please review the new total before confirming." | View new quote |
+| Stale data | "Record has been updated. Load the new version to continue." | Load new version |
+| Session expired | "Session has expired. Log in again to continue from your saved draft." | Log in again |
+| Access not permitted | "Cannot perform operation on this resource." | Return to viewable list |
+| Payment outcome unknown | "Payment outcome could not be determined. The system is checking the submitted transaction." | View transaction status |
 
-Chỉ dùng câu “Bản nháp đã được lưu” nếu đã nhận xác nhận lưu thành công. Nếu bản nháp chỉ còn trong bộ nhớ của trang, thông báo phải nói rõ mức độ lưu giữ đó; không khiến người dùng tin rằng đổi thiết bị vẫn lấy lại được dữ liệu.
+Only use "Draft has been saved" if save confirmation was received. If the draft only resides in page memory, the message must accurately describe that retention level; do not lead users to believe switching devices will still recover the data.
 
-### 5.2. Không công bố quá mức
+### 5.2. Do not over-disclose
 
-Thông báo “Hồ sơ 815 thuộc công ty B và cần giám đốc Nguyễn X phê duyệt” có thể tiết lộ sự tồn tại của hồ sơ, tổ chức và người duyệt cho người không có quyền xem. Với tài nguyên ngoài phạm vi truy cập, dùng thông báo công khai phù hợp chính sách che giấu tài nguyên; ghi nguyên nhân chi tiết vào hệ thống nội bộ có kiểm soát quyền.
+A message like "Record 815 belongs to Company B and requires Director Nguyen X's approval" can leak the record's existence, organization, and approver to someone without view permissions. For resources outside access scope, use public messages matching the resource-hiding policy; log detailed reasons in access-controlled internal systems.
 
-Mã lỗi chi tiết cũng có thể làm lộ thông tin. Nếu UI dùng câu chung nhưng API trả `RESOURCE_EXISTS_IN_OTHER_TENANT`, hệ thống vẫn tiết lộ điều cần che giấu. Chính sách công bố phải áp dụng cho mã lỗi, trường dữ liệu, đường tra cứu trạng thái và kênh hỗ trợ.
+Detailed error codes can also leak information. If the UI uses a generic sentence while the API returns `RESOURCE_EXISTS_IN_OTHER_TENANT`, the system still leaks what should be hidden. Disclosure policies must apply across error codes, data fields, status lookup paths, and support channels.
 
-Không trả stack trace, biểu thức phân quyền nội bộ, token, tên bảng hay quy tắc chấm điểm chống gian lận. Có thể đưa mã tra cứu hỗ trợ để đội vận hành tìm dấu vết; mã đó không thay thế kiểm tra quyền.
+Do not return stack traces, internal authorization expressions, tokens, table names, or anti-fraud scoring rules. A support lookup reference may be provided for operations teams to trace; that code does not replace permission checks.
 
-### 5.3. Không hướng dẫn sửa những trường người dùng không được sửa
+### 5.3. Do not instruct editing fields users cannot edit
 
-Khi server phát hiện `unitPrice` bị thay đổi, giao diện không nên hướng dẫn “Nhập lại đơn giá hợp lệ” nếu vai trò hiện tại vốn không có quyền đặt giá. Cách khôi phục là tải giá từ server và yêu cầu xác nhận lại nội dung được phép thay đổi, chẳng hạn số lượng.
+When the server detects `unitPrice` was altered, the UI should not instruct "Enter a valid unit price" if the current role lacks price-setting authority. Recovery means loading the price from the server and requiring re-confirmation of editable content, such as quantity.
 
-Tương tự, nếu thiếu quyền duyệt, hành động tiếp theo có thể là xem quy trình xin quyền. Không hiển thị tùy chọn tự gán vai trò hoặc chọn người duyệt ngoài phạm vi chính sách.
+Similarly, if approval permission is lacking, the next action may be viewing the permission request workflow. Do not display options to self-assign roles or pick an approver outside policy scope.
 
-## 6. Chọn đường khôi phục theo nguyên nhân
+## 6. Choosing recovery paths by root cause
 
-### 6.1. Dữ liệu vi phạm điều kiện có thể sửa
+### 6.1. Data violates editable conditions
 
-Giữ các giá trị người dùng đã nhập hợp lệ; đánh dấu trường cần điều chỉnh; giải thích giới hạn có thể công bố. Khi gửi lại, server phải đánh giá toàn bộ bất biến liên quan, không chỉ trường từng báo lỗi.
+Retain valid values the user entered; highlight fields needing adjustment; explain disclosable limits. Upon resubmission, the server must evaluate all relevant invariants, not just the field that previously failed.
 
-Ví dụ số lượng mua vượt hạn mức còn lại. Sau khi người dùng sửa số lượng, hạn mức có thể đã bị một giao dịch khác tiêu thụ. Giới hạn hiển thị là thông tin hỗ trợ tại một thời điểm, không phải cam kết sẽ chấp nhận lần gửi tiếp theo.
+For example, purchase quantity exceeded remaining quota. After the user adjusts the quantity, the quota may already have been consumed by another transaction. Displayed limits are point-in-time assistive information, not a guarantee that the next submission will be accepted.
 
-### 6.2. Phiên hết hạn hoặc cần xác thực bổ sung
+### 6.2. Session expired or additional authentication required
 
-Lưu bản nháp theo cơ chế phù hợp trước khi chuyển sang màn hình xác thực, nếu điều kiện lưu còn được đáp ứng. Sau khi đăng nhập lại:
+Save the draft using an appropriate mechanism before redirecting to the authentication screen, if save conditions are still met. After logging back in:
 
-1. Xác định lại người dùng và phạm vi tổ chức hiện tại.
-2. Kiểm tra lại quyền đọc bản nháp và quyền thực hiện thao tác.
-3. Tải trạng thái, giá và điều kiện đang có hiệu lực.
-4. Cho người dùng xác nhận lại hành động nhạy cảm khi cần.
+1. Re-identify the current user and organization scope.
+2. Re-verify permissions to read the draft and perform the operation.
+3. Load currently effective state, prices, and conditions.
+4. Let the user re-confirm the sensitive action when needed.
 
-Nếu người dùng đăng nhập bằng tài khoản khác, không tự mở bản nháp riêng tư của tài khoản trước. Xác thực bổ sung cũng không tự cấp quyền trên một đối tượng; nó chỉ đáp ứng một điều kiện xác thực trong chính sách.
+If the user logs in with a different account, do not automatically open the previous account's private draft. Additional authentication also does not grant permission on an object; it only satisfies an authentication condition in the policy.
 
-### 6.3. Không đủ quyền trên đối tượng
+### 6.3. Insufficient permission on the object
 
-Ẩn hoặc vô hiệu hóa nút có thể giảm thao tác nhầm, nhưng server vẫn phải từ chối yêu cầu không hợp lệ. Nếu có cơ chế xin quyền, tách rõ việc **gửi yêu cầu cấp quyền** khỏi việc **đã được cấp quyền**.
+Hiding or disabling buttons reduces accidental actions, but the server must still reject invalid requests. If a permission request mechanism exists, clearly separate **requesting permission** from **having been granted permission**.
 
-Sau khi quyền được cấp, thao tác ban đầu phải được đánh giá lại bằng trạng thái hiện tại. Không phát lại mù quáng một lệnh cũ với giá, người nhận hoặc nội dung đã lỗi thời.
+After permission is granted, the original operation must be re-evaluated using current state. Do not blindly replay an old command with stale prices, recipients, or content.
 
-### 6.4. Trạng thái hoặc phiên bản đã thay đổi
+### 6.4. State or version changed
 
-Hiển thị thay đổi mà người dùng được phép xem, tải phiên bản mới và xác định phần nhập liệu nào có thể áp dụng lại. Không tự ghi đè toàn bộ đối tượng bằng bản cũ chỉ để tránh mất nội dung.
+Display changes the user is permitted to view, load the new version, and determine which input parts can be reapplied. Do not overwrite the entire object with the old version merely to avoid losing input.
 
-Ví dụ hồ sơ đã bị hủy trong lúc người dùng mở trang duyệt. Nút “Tải lại” đưa họ tới trạng thái đã hủy; không phục hồi nút duyệt bằng cách dùng lại phiên bản cũ.
+For example, a record was cancelled while the user had the approval page open. The "Reload" button takes them to the cancelled state; do not restore the approve button by reusing the old version.
 
-### 6.5. Quyết định từ chối nghiệp vụ cần bổ sung
+### 6.5. Business rejection requiring revision
 
-Cho người nộp xem lý do được phép công bố và các trường cần sửa. Nếu sửa nội dung làm thay đổi cơ sở phê duyệt, tạo revision mới hoặc đưa hồ sơ về bước duyệt cần thiết theo quy tắc.
+Show the submitter disclosable reasons and fields needing fixes. If editing content alters the approval basis, create a new revision or route the record back to the required approval step per rules.
 
-Không phải quyết định từ chối nào cũng cho phép gửi lại. Hồ sơ đã đóng vĩnh viễn có thể chỉ được xem hoặc mở yêu cầu mới theo chính sách. Giao diện phải phản ánh đúng đường đi được hỗ trợ.
+Not every rejection decision allows resubmission. Permanently closed records may only be viewable or allow opening a new request per policy. The UI must accurately reflect supported paths.
 
-### 6.6. Chưa biết kết quả hoặc đang xử lý
+### 6.6. Outcome unknown or processing
 
-Ưu tiên tra cứu thao tác đã gửi. Cho người dùng thấy mã theo dõi thuộc quyền truy cập của họ và trạng thái có ý nghĩa. Nếu cần kiểm tra định kỳ, áp dụng khoảng chờ và giới hạn phù hợp để tránh tạo tải lớn.
+Prioritize looking up the submitted operation. Show users tracking codes within their access scope and meaningful statuses. If periodic polling is needed, apply appropriate intervals and bounds to avoid heavy load.
 
-Không đặt nút “Thanh toán mới” làm hành động mặc định ngay sau timeout. Chỉ mở thao tác mới khi kết quả cũ đã được giải quyết theo hợp đồng xử lý hoặc có quy trình xử lý trùng được kiểm soát rõ ràng.
+Do not place a "New payment" button as the default action immediately after a timeout. Only open a new operation once the old outcome is resolved per handling contract or a strictly controlled duplicate-handling workflow exists.
 
-## 7. Ví dụ xuyên suốt: hồ sơ mua hàng bị trả lại
+## 7. Walkthrough example: purchase requisition returned
 
-Giả sử hệ thống có các trạng thái sau:
+Suppose the system has the following states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Người tạo gửi duyệt
-    SUBMITTED --> CHANGES_REQUESTED: Người duyệt yêu cầu bổ sung
-    CHANGES_REQUESTED --> DRAFT: Người tạo mở bản sửa
-    DRAFT --> SUBMITTED: Gửi lại revision mới
-    SUBMITTED --> APPROVED: Người có quyền duyệt revision hiện tại
-    APPROVED --> ORDERED: Đặt hàng theo điều kiện còn hiệu lực
+    DRAFT --> SUBMITTED: Creator submits for approval
+    SUBMITTED --> CHANGES_REQUESTED: Approver requests additional info
+    CHANGES_REQUESTED --> DRAFT: Creator opens edit copy
+    DRAFT --> SUBMITTED: Resubmit new revision
+    SUBMITTED --> APPROVED: Authorized person approves current revision
+    APPROVED --> ORDERED: Place order under still-valid conditions
 ```
 
-Sơ đồ chỉ minh họa các đường liên quan đến khôi phục. Hệ thống thực tế có thể bổ sung hủy, hết hạn hoặc từ chối cuối cùng, nhưng mọi đường phải có điều kiện rõ ràng.
+The diagram only illustrates paths related to recovery. A real system may add cancellation, expiration, or final rejection, but every path must have clear conditions.
 
-Một lần khôi phục hợp lệ:
+A valid recovery sequence:
 
-1. Lan gửi hồ sơ revision 3 gồm mặt hàng, số lượng và báo giá tham chiếu.
-2. Người duyệt yêu cầu bổ sung lý do mua; server ghi nhận quyết định cùng revision được xem xét.
-3. Lan mở chức năng chỉnh sửa được phép; nội dung revision 3 được giữ để đối chiếu.
-4. Lan bổ sung lý do, thay số lượng và gửi revision 4.
-5. Server tính hoặc xác minh lại giá, tổng tiền và tuyến duyệt theo nội dung mới.
-6. Người có quyền duyệt revision 4; kết quả duyệt của revision trước không được dùng thay thế.
-7. Khi đặt hàng, server kiểm tra lại trạng thái, revision được duyệt và các điều kiện còn hiệu lực.
+1. Lan submits record revision 3 with items, quantities, and quote reference.
+2. The approver requests an added purchase justification; the server records the decision along with the reviewed revision.
+3. Lan opens permitted editing; revision 3 content is kept for reference.
+4. Lan adds the justification, changes quantities, and submits revision 4.
+5. The server recalculates or re-verifies prices, totals, and approval route based on new content.
+6. An authorized person approves revision 4; the prior revision's approval result cannot be substituted.
+7. When placing the order, the server re-verifies state, approved revision, and still-valid conditions.
 
-Các thử nghiệm tấn công cần bị chặn:
+Attack attempts that must be blocked:
 
-- Gọi trực tiếp API đặt hàng khi hồ sơ đang ở `CHANGES_REQUESTED`.
-- Đổi `status` trong payload thành `APPROVED`.
-- Gửi `approvedRevision=4` do client tự tạo để tái sử dụng phê duyệt cũ.
-- Đổi `requestId` sang hồ sơ của người khác hoặc tổ chức khác.
-- Đặt giá cũ vào bản nháp rồi gửi lại sau khi báo giá đã thay đổi.
+- Calling the place-order API directly while the record is in `CHANGES_REQUESTED`.
+- Changing `status` in payload to `APPROVED`.
+- Sending a client-fabricated `approvedRevision=4` to reuse an old approval.
+- Swapping `requestId` to another person's or organization's record.
+- Placing old prices in the draft and resubmitting after the quote changed.
 
-UX có thể cho phép “Dùng lại nội dung”, nhưng API phải nhận các trường người dùng được phép chỉnh sửa. Các trường về trạng thái, phê duyệt, giá xác thực và chủ sở hữu phải được kiểm soát trên server.
+UX may allow "Reuse content," but the API must accept only fields users are permitted to edit. Fields for state, approval, verified pricing, and ownership must be server-controlled.
 
-## 8. Hợp đồng lỗi và hành động khôi phục giữa server với client
+## 8. Error and recovery action contract between server and client
 
-Client cần thông tin có cấu trúc để chọn đúng màn hình và hành động. Không nên suy luận từ chuỗi thông báo vì nội dung có thể được dịch hoặc thay đổi.
+The client needs structured information to pick the right screen and action. Do not infer from message strings, because text can be translated or changed.
 
-Ví dụ phản hồi cho người có quyền xem hồ sơ nhưng đang thao tác trên phiên bản cũ:
+Example response for a user with permission to view the record who is acting on a stale version:
 
 ```json
 {
   "code": "REVISION_CONFLICT",
   "operationOutcome": "REJECTED",
-  "message": "Hồ sơ đã được cập nhật. Hãy tải phiên bản mới để tiếp tục.",
+  "message": "Record has been updated. Please load the new version to continue.",
   "supportReference": "sup_7b5c1e",
   "recovery": {
     "action": "REFRESH_RESOURCE",
@@ -222,70 +222,70 @@ Ví dụ phản hồi cho người có quyền xem hồ sơ nhưng đang thao t�
 }
 ```
 
-Ý nghĩa của các trường:
+Meaning of fields:
 
-- `code`: mã ổn định trong hợp đồng ứng dụng, được công bố theo quyền của người nhận.
-- `operationOutcome`: kết quả đã xác định cho thao tác; không dùng `REJECTED` chỉ vì client mất kết nối.
-- `message`: nội dung an toàn để hiển thị, không đưa vào HTML mà không xử lý phù hợp.
-- `supportReference`: mã hỗ trợ chẩn đoán; không phải bí mật để cấp quyền truy cập.
-- `recovery.action`: gợi ý cho giao diện chọn hành động từ danh sách cho phép.
-- `preserveEditableDraft`: gợi ý giữ trường có thể chỉnh sửa, không cho phép giữ mọi dữ liệu nhạy cảm.
+- `code`: stable code in the application contract, disclosed per recipient permissions.
+- `operationOutcome`: determined outcome for the operation; do not use `REJECTED` solely because the client lost connection.
+- `message`: safe text to display, never injected into HTML without proper handling.
+- `supportReference`: diagnostic support code; not a secret granting access.
+- `recovery.action`: hint for UI to select an action from a permitted list.
+- `preserveEditableDraft`: hint to retain editable fields; does not permit retaining all sensitive data.
 
-Các giá trị trên là hợp đồng minh họa của ứng dụng, không phải bộ mã chuẩn có sẵn. Mã HTTP và mã nghiệp vụ cần phối hợp theo thiết kế API; chỉ nhìn mã HTTP không đủ xác định việc có nên gửi lại một giao dịch hay không.
+The values above are an illustrative application contract, not a pre-existing standard code set. HTTP codes and business codes must coordinate per API design; looking solely at HTTP codes is insufficient to determine whether to resend a transaction.
 
-Không để server trả một URL tùy ý rồi client tự chuyển hướng hoặc gọi lại với token hiện có. Nên ánh xạ `recovery.action` sang route hoặc hàm đã được kiểm soát. Nếu dùng đường dẫn hoặc token khôi phục, cần giới hạn mục đích, thời hạn và chủ thể; endpoint đích vẫn kiểm tra quyền, trạng thái và điều kiện nghiệp vụ.
+Do not have the server return an arbitrary URL that the client automatically redirects to or calls with current tokens. Map `recovery.action` to controlled routes or functions. If recovery links or tokens are used, restrict purpose, expiration, and principal; the target endpoint still checks permissions, state, and business conditions.
 
-Một gợi ý recovery không phải giấy phép thực hiện hành động. Từ lúc server trả gợi ý tới lúc người dùng bấm nút, quyền và trạng thái có thể đã thay đổi.
+A recovery hint is not a license to perform an action. Between the server returning the hint and the user clicking the button, permissions and state may have changed.
 
-## 9. Retry và idempotency: cùng thao tác hay thao tác mới?
+## 9. Retry and idempotency: same operation or new operation?
 
-Nút “Thử lại” cần trả lời một câu hỏi nghiệp vụ: người dùng đang hỏi lại kết quả của thao tác cũ hay đang đề nghị thực hiện một thao tác mới?
+A "Retry" button must answer a business question: is the user asking again for the outcome of an old operation, or proposing to execute a new operation?
 
-| Tình huống | Cách xử lý khóa idempotency |
-| --- | --- |
-| Gửi lại cùng ý định và cùng nội dung vì chưa nhận kết quả | Dùng lại khóa của thao tác cũ theo hợp đồng API |
-| Server đã ghi nhận thao tác đang xử lý | Tra cứu hoặc tiếp tục dùng định danh thao tác đó; không tạo giao dịch mới |
-| Server đã ghi nhận kết quả cuối cùng và hỗ trợ phát lại | Trả kết quả của thao tác cũ, sau khi kiểm tra quyền truy cập kết quả |
-| Người dùng sửa nội dung rồi xác nhận một đề nghị mới | Dùng khóa mới theo hợp đồng; vẫn kiểm tra bất biến trên cùng đối tượng |
-| Cùng khóa nhưng payload có ý nghĩa khác | Từ chối xung đột; không thay nội dung của thao tác đã đăng ký |
+| Scenario | How to handle idempotency key |
+|---|---|
+| Resending same intent and same payload because outcome not received | Reuse key of old operation per API contract |
+| Server recorded operation as processing | Look up or continue using that operation identifier; create no new transaction |
+| Server recorded final outcome and supports replay | Return old operation's outcome after checking outcome access permission |
+| User edits content and confirms a new proposal | Use a new key per contract; still verify invariants on same object |
+| Same key but meaningfully different payload | Reject conflict; do not alter registered operation's content |
 
-### 9.1. Các thuộc tính cần có
+### 9.1. Required properties
 
-- Khóa được tạo và giữ trước khi gửi, để mất phản hồi vẫn có thể tìm lại thao tác.
-- Khóa được ràng buộc với phạm vi phù hợp, chẳng hạn tổ chức, chủ thể và loại hành động; không dùng một không gian khóa toàn cục thiếu kiểm soát truy cập.
-- Server lưu dấu vân tay của các tham số có ý nghĩa theo một cách chuẩn hóa được định nghĩa rõ, không chỉ so chuỗi JSON một cách tùy tiện.
-- Việc giành quyền xử lý khóa phải chịu được hai yêu cầu đồng thời, thường dựa trên ràng buộc duy nhất hoặc cơ chế nguyên tử tương đương.
-- Chính sách lưu khóa, kết quả và thời hạn phải phù hợp với cửa sổ retry. Hết thời gian lưu khóa không tự chứng minh hiệu lực cũ đã biến mất.
-- API tra cứu và phát lại kết quả phải kiểm tra quyền hiện tại; biết khóa không đủ để đọc giao dịch.
+- Key is generated and persisted before sending so lost responses still allow locating the operation.
+- Key is bound to an appropriate scope, such as organization, principal, and action type; do not use a global keyspace lacking access control.
+- Server stores a fingerprint of meaningful parameters using a well-defined canonicalization method, rather than arbitrarily comparing JSON strings.
+- Claiming key execution handles two concurrent requests safely, typically relying on unique constraints or an equivalent atomic mechanism.
+- Retention policies for keys, outcomes, and expiration align with the retry window. Key retention expiration does not prove old effects disappeared.
+- Lookup and outcome replay APIs must check current permissions; knowing the key is insufficient to read a transaction.
 
-Nếu ứng dụng lưu cả kết quả từ chối cuối cùng cho một khóa, phát lại khóa đó có thể tiếp tục trả cùng kết quả. Sau khi người dùng sửa dữ liệu hoặc được cấp quyền và muốn bắt đầu một lần đánh giá mới, cần thao tác mới theo hợp đồng. Vì vậy UI phải phân biệt “Kiểm tra kết quả đã gửi” với “Gửi lại sau chỉnh sửa”.
+If the application also stores final rejection outcomes for a key, replaying that key may continue returning the same outcome. After the user fixes data or receives permission and wants to start a new evaluation, a new operation is needed per contract. Therefore, the UI must distinguish "Check submitted outcome" from "Resubmit after editing."
 
-### 9.2. Idempotency không thay thế transaction hoặc quyền
+### 9.2. Idempotency does not replace transactions or permissions
 
-Hai khóa khác nhau vẫn có thể cùng nhắm vào một hồ sơ. Server cần chặn việc đặt hàng lần hai bằng trạng thái, ràng buộc dữ liệu hoặc định danh nghiệp vụ thích hợp. Khóa mới không được phép vô hiệu hóa bất biến “hồ sơ này chỉ tạo một đơn hàng theo chính sách”.
+Two different keys can still target the same record. The server must block placing a second order using state, data constraints, or appropriate business identifiers. A new key must not disable the invariant "this record creates only one order per policy."
 
-Idempotency ở API nội bộ cũng không tự bảo đảm dịch vụ thanh toán ngoài hệ thống chỉ thu tiền một lần. Cần truyền định danh phù hợp tới dịch vụ ngoài nếu được hỗ trợ, theo dõi kết quả và đối soát tình huống timeout. Không coi rollback database nội bộ là đã hoàn tác một lần thu tiền ở hệ thống khác.
+Idempotency on an internal API also does not guarantee an external payment service charges only once. Pass appropriate identifiers to external services if supported, track outcomes, and reconcile timeouts. Do not treat an internal database rollback as having undone a charge in another system.
 
-## 10. Server phải kiểm tra lại trong lần khôi phục
+## 10. Server must re-verify during recovery
 
-Đoạn giả mã dưới đây minh họa một lệnh thuần database để gửi hồ sơ mua hàng. Nó tập trung vào lần gửi mới, không bao gồm cơ chế idempotency hoặc tích hợp dịch vụ ngoài.
+The pseudocode below illustrates a pure-database command to submit a purchase requisition. It focuses on a new submission and excludes idempotency mechanics or external service integration.
 
 ```java
 SubmitResult submitPurchase(Actor actor, SubmitCommand command) {
     return transaction.execute(() -> {
-        // Truy vấn trong phạm vi tổ chức đã xác định từ ngữ cảnh xác thực.
+        // Query within organization scope determined from authentication context.
         Purchase purchase = repository.loadForUpdate(
             actor.tenantId(), command.purchaseId()
         );
 
-        // Thiếu đối tượng và thiếu quyền được ánh xạ theo chính sách công bố.
+        // Missing object and missing permission map per disclosure policy.
         access.requireCanSubmit(actor, purchase);
 
-        // Chỉ công bố chi tiết phiên bản sau khi đã xác nhận quyền đọc phù hợp.
+        // Disclose version details only after confirming appropriate read permission.
         purchase.requireRevision(command.expectedRevision());
         purchase.requireState(DRAFT);
 
-        // Chỉ áp dụng các trường người dùng được phép chỉnh sửa.
+        // Apply only fields user is permitted to edit.
         EditablePurchase edit = allowlistedEdit(command);
         VerifiedQuote quote = pricing.verifyCurrentQuote(
             purchase, edit.quoteReference(), edit.items()
@@ -294,7 +294,7 @@ SubmitResult submitPurchase(Actor actor, SubmitCommand command) {
         businessRules.requireWithinLimits(actor, purchase, edit, quote);
         ApprovalRoute route = approvalPolicy.resolve(actor, edit, quote);
 
-        // Chỉ chuyển trạng thái sau khi toàn bộ điều kiện được đáp ứng.
+        // Transition state only after all conditions are met.
         purchase.submit(edit, quote, route);
         repository.save(purchase);
         outbox.append(PurchaseSubmitted.from(purchase));
@@ -304,113 +304,113 @@ SubmitResult submitPurchase(Actor actor, SubmitCommand command) {
 }
 ```
 
-Các điểm cần giữ khi triển khai thực tế:
+Points to preserve in an actual implementation:
 
-1. `tenantId` và chủ thể đến từ ngữ cảnh xác thực đáng tin cậy; không tin trực tiếp giá trị client tự khai.
-2. Kiểm tra rồi cập nhật đối tượng phải được bảo vệ khỏi cạnh tranh bằng chiến lược nhất quán, chẳng hạn khóa phù hợp hoặc cập nhật có điều kiện theo phiên bản.
-3. Nếu một bất biến phụ thuộc hạn mức dùng chung ở bản ghi khác, chỉ khóa hồ sơ mua hàng là chưa đủ. Cần bảo vệ cả phép cập nhật hạn mức bằng cơ chế phù hợp.
-4. Giả mã giả định báo giá được xác minh từ dữ liệu có thể dùng an toàn trong ranh giới xử lý này. Gọi dịch vụ ngoài trong lúc giữ khóa cần một thiết kế khác để xử lý độ trễ và kết quả không xác định.
-5. Lỗi trước khi commit phải không để lại thay đổi nghiệp vụ dở dang. Sự kiện trong outbox được ghi cùng transaction để việc gửi thông báo sau đó có thể được xử lý tin cậy; bên nhận vẫn cần chịu được gửi lặp.
-6. Chỉ báo thành công sau khi transaction đã commit. Một giá trị `accepted` được tạo bên trong callback chưa đủ nếu commit sau đó thất bại.
+1. `tenantId` and principal come from trusted authentication context; do not trust client-supplied values directly.
+2. Check-then-update on the object must be protected from races using a consistent strategy, such as appropriate locking or version-conditioned updates.
+3. If an invariant depends on a shared quota in another record, locking only the purchase requisition is insufficient. Protect the quota update with an appropriate mechanism as well.
+4. The pseudocode assumes quotes can be verified safely from data within this processing boundary. Calling external services while holding locks requires a different design to handle latency and undetermined outcomes.
+5. Failures before commit must leave no partial business changes. Outbox events written in the same transaction ensure subsequent notifications can be processed reliably; consumers still need to tolerate duplicate deliveries.
+6. Only report success after the transaction has committed. An `accepted` value constructed inside the callback is insufficient if the commit subsequently fails.
 
-Với lệnh có idempotency, quy trình còn phải có bước xác thực, kiểm soát quyền đọc kết quả cũ, đăng ký hoặc tra cứu thao tác một cách nguyên tử và lưu kết quả theo hợp đồng. Đường phát lại một thao tác đã hoàn tất chỉ trả kết quả được phép xem; nó không thực hiện lại chuyển trạng thái. Đường bắt đầu một thao tác mới phải kiểm tra đầy đủ các điều kiện hiện tại.
+With idempotency-enabled commands, the workflow also requires authentication, read permission checks on old outcomes, atomic operation registration or lookup, and storing outcomes per contract. The replay path for a completed operation only returns viewable outcomes; it does not re-execute state transitions. The path starting a new operation must fully verify all current conditions.
 
-## 11. Giữ dữ liệu nhập mà không giữ lại quyền hoặc niềm tin cũ
+## 11. Retaining input without retaining old permissions or trust
 
-Mục tiêu là giảm công sức nhập lại, đồng thời phân biệt dữ liệu người dùng đề xuất với dữ liệu server đã xác nhận.
+The goal is reducing re-entry effort while separating user-proposed data from server-confirmed data.
 
-| Loại dữ liệu | Cách khôi phục |
-| --- | --- |
-| Mô tả, ghi chú, lựa chọn mặt hàng được phép | Có thể giữ trong bản nháp theo chính sách lưu dữ liệu |
-| Giá, phí, hạn mức còn lại | Tải hoặc xác minh lại trước khi xác nhận |
-| Trạng thái phê duyệt, vai trò, tổ chức sở hữu | Đọc lại từ nguồn đáng tin cậy; không phục hồi bằng payload cũ |
-| Mật khẩu, mã xác thực một lần, dữ liệu thanh toán nhạy cảm | Không lưu trong bản nháp chung; dùng cơ chế chuyên biệt khi cần |
-| Tệp đính kèm | Chỉ tái sử dụng nếu còn quyền truy cập, còn hiệu lực và vẫn đáp ứng kiểm tra cần thiết |
+| Data type | How to recover |
+|---|---|
+| Permitted descriptions, notes, item selections | Can be kept in draft per data retention policy |
+| Prices, fees, remaining limits | Reload or re-verify before confirming |
+| Approval status, roles, owning organization | Re-read from trusted source; do not restore from old payload |
+| Passwords, one-time codes, sensitive payment data | Do not store in general drafts; use dedicated mechanisms when needed |
+| Attachments | Reuse only if access permission, validity, and required checks still hold |
 
-Không mặc định lưu mọi biểu mẫu vào `localStorage`. Cơ chế lưu phải phù hợp độ nhạy cảm, thời hạn và nguy cơ trên thiết bị dùng chung. Bản nháp phía server cũng cần phân quyền theo đối tượng và tổ chức, giới hạn thời gian lưu và hành vi rõ ràng khi người dùng mất quyền.
+Do not default to saving every form in `localStorage`. Storage mechanisms must fit sensitivity, expiration, and risks on shared devices. Server-side drafts also need object-level and organization permissions, retention limits, and clear behavior when users lose permission.
 
-Khi đăng xuất hoặc đổi tài khoản, dọn dữ liệu riêng tư khỏi giao diện và bộ nhớ đệm theo chính sách. Nếu người dùng mất quyền, không để thông báo “Khôi phục bản nháp” trở thành đường đọc lại dữ liệu đã bị thu hồi.
+Upon logout or account switch, clear private data from the UI and caches per policy. If users lose permission, do not let a "Restore draft" prompt become a backdoor to read revoked data.
 
-Khi áp dụng bản nháp lên phiên bản mới, chỉ ghép các trường được phép. Nếu xuất hiện xung đột ở trường quan trọng, cho người dùng xem và quyết định trong phạm vi quyền của họ; không âm thầm ghi đè quyết định duyệt hoặc giá mới.
+When applying a draft onto a new version, merge only permitted fields. If conflicts appear on important fields, let users view and decide within their permission scope; never silently overwrite approval decisions or new prices.
 
-## 12. Khả năng tiếp cận và điều khiển hành vi trên giao diện
+## 12. Accessibility and behavior controls in the interface
 
-Recovery tốt cần dùng được khi người dùng sử dụng bàn phím hoặc công nghệ hỗ trợ:
+Good recovery must be usable with a keyboard or assistive technologies:
 
-- Hiển thị tóm tắt lỗi ở vị trí dễ tìm và liên kết tới trường cần sửa.
-- Giữ nhãn trường và nội dung đã nhập; không chỉ đổi màu để báo lỗi.
-- Thông báo thay đổi trạng thái theo cách công nghệ hỗ trợ nhận biết, tránh lặp thông báo liên tục khi kiểm tra trạng thái.
-- Quản lý focus hợp lý sau lỗi; không khiến người dùng bị kẹt ở nút đã vô hiệu hóa.
-- Với lỗi toàn biểu mẫu, giữ lỗi ở vùng phù hợp thay vì gắn nhầm cho một trường không liên quan.
-- Khi vô hiệu hóa nút gửi trong lúc chờ, hiển thị trạng thái và đường xem kết quả để người dùng hiểu hệ thống đang làm gì.
+- Display an error summary in an easy-to-find location linking to fields needing fixes.
+- Preserve field labels and entered content; do not use color alone to report errors.
+- Announce state changes in ways assistive technologies recognize, avoiding continuous repeated announcements during status polling.
+- Manage focus sensibly after errors; do not trap users on a disabled button.
+- For form-wide errors, place errors in an appropriate area instead of misattaching them to an unrelated field.
+- When disabling the submit button while waiting, show status and a path to view outcomes so users understand what the system is doing.
 
-Vô hiệu hóa nút sau lần bấm đầu giúp giảm gửi nhầm, nhưng không chống được hai tab, hai thiết bị hoặc gọi API trực tiếp. Lớp bảo vệ chống yêu cầu trùng phải nằm ở server.
+Disabling the button after the first click helps reduce accidental sends, but it does not stop two tabs, two devices, or direct API calls. Protection against duplicate requests must reside on the server.
 
-Không tự động thử lại lỗi quyền, lỗi quy tắc nghiệp vụ hoặc quyết định từ chối cuối cùng bằng vòng lặp. Với lỗi tạm thời được phép retry, cần giới hạn số lần, thời gian chờ và cách dừng; nếu kết quả thao tác chưa rõ, đi qua cơ chế theo dõi hoặc idempotency đã thiết kế.
+Do not automatically retry permission errors, business rule errors, or final rejection decisions in a loop. For transient errors where retry is permitted, bound attempt counts, wait intervals, and stopping conditions; if operation outcome is unclear, go through the designed tracking or idempotency mechanism.
 
-## 13. Kiểm thử cả đường khôi phục và cách lạm dụng nó
+## 13. Testing both recovery paths and how they might be abused
 
-Kiểm thử recovery cần quan sát trạng thái cuối cùng, số lần phát sinh hiệu lực và thông tin được công bố. Chỉ kiểm tra thông báo lỗi trên UI là chưa đủ.
+Recovery testing must observe final state, number of effects generated, and disclosed information. Checking only UI error messages is not enough.
 
-| Kịch bản | Kỳ vọng về UX | Kỳ vọng về bảo mật và dữ liệu |
-| --- | --- | --- |
-| Sửa số lượng sau khi bị từ chối vì hạn mức | Giữ ghi chú, chỉ rõ số lượng cần sửa | Đánh giá lại hạn mức tại lúc gửi, không tin giới hạn cũ |
-| Gửi hồ sơ đang chờ duyệt qua endpoint khôi phục | Đưa về trạng thái chờ duyệt | Không tạo đơn, không chuyển thẳng sang đã duyệt |
-| Mở hai tab và cùng đặt hàng với hai khóa khác nhau | Hiển thị kết quả hoặc xung đột rõ ràng | Bất biến trên hồ sơ chặn đơn thứ hai |
-| Timeout sau khi server đã commit | Hiển thị chưa rõ kết quả rồi tra cứu | Không tạo thêm hiệu lực khi phát lại cùng thao tác |
-| Hai yêu cầu đồng thời dùng cùng khóa và nội dung | Cùng theo dõi một thao tác | Tối đa một lần thực hiện nghiệp vụ theo hợp đồng |
-| Cùng khóa nhưng thay người nhận hoặc số tiền | Báo xung đột theo hợp đồng | Không thay nội dung giao dịch cũ |
-| Mất quyền trước khi bấm thử lại | Thông báo an toàn và đường quay lại | Không thực thi lệnh mới; không lộ kết quả cũ ngoài quyền hiện tại |
-| Đổi ID đối tượng hoặc tổ chức trong payload | Thông báo phù hợp chính sách | Không đọc hay sửa tài nguyên ngoài phạm vi |
-| Đăng nhập bằng tài khoản khác để tiếp tục | Không tự mở bản nháp của tài khoản trước | Cô lập dữ liệu theo chủ thể và phạm vi truy cập |
-| Sửa nội dung sau khi đã được duyệt | Hiển thị cần duyệt lại khi chính sách yêu cầu | Phê duyệt cũ không áp dụng cho revision mới |
-| Lỗi trong transaction trước commit | Giữ dữ liệu nhập có thể khôi phục | Không để trạng thái hồ sơ, hạn mức và sự kiện bị lệch |
-| Dịch vụ thanh toán ngoài trả chậm | Hiển thị trạng thái đang xử lý hoặc chưa rõ | Đối soát hiệu lực ngoài hệ thống, không kết luận chỉ từ rollback nội bộ |
-| Phát lại sau khi hết hạn lưu khóa | Hướng dẫn kiểm tra giao dịch cũ | Không mặc định cho phép tạo hiệu lực trùng |
-| Đoán mã theo dõi của người khác | Không tiết lộ chi tiết | API tra cứu vẫn kiểm tra quyền theo đối tượng |
+| Scenario | UX expectation | Security and data expectation |
+|---|---|---|
+| Adjust quantity after rejection due to limit | Keep notes, clearly indicate quantity needing fix | Re-evaluate limit at submission time, do not trust old limit |
+| Submit record pending approval via recovery endpoint | Route back to pending approval state | Does not create order, does not jump straight to approved |
+| Open two tabs and both place orders with two different keys | Display clear outcome or conflict | Invariant on record blocks second order |
+| Timeout after server committed | Display outcome undetermined then look up | Creates no additional effects when replaying same operation |
+| Two concurrent requests using same key and payload | Both track one operation | At most one business execution per contract |
+| Same key but changed recipient or amount | Report conflict per contract | Does not alter old transaction's content |
+| Lost permission before clicking retry | Safe message and return path | Does not execute new command; leaks no old outcome beyond current permission |
+| Swap object ID or organization in payload | Policy-appropriate message | Does not read or modify out-of-scope resources |
+| Log in with different account to continue | Does not auto-open previous account's draft | Isolates data by principal and access scope |
+| Edit content after approval | Shows re-approval needed when policy requires | Old approval does not apply to new revision |
+| Error inside transaction before commit | Preserves recoverable input | Does not leave record state, limits, and events misaligned |
+| External payment service responds slowly | Shows processing or undetermined status | Reconciles external effect, does not conclude solely from internal rollback |
+| Replay after key retention expired | Guides checking old transaction | Does not allow duplicate effect by default |
+| Guess someone else's tracking code | Leaks no details | Lookup API still verifies object-level permissions |
 
-Nên viết kiểm thử ở các lớp có ý nghĩa: kiểm tra quy tắc và chuyển trạng thái, kiểm tra tích hợp với transaction và ràng buộc dữ liệu, rồi kiểm tra một số luồng UI quan trọng. Bổ sung yêu cầu API trực tiếp để xác nhận rằng việc bỏ qua giao diện không vượt qua được chính sách.
+Tests should be written at meaningful layers: rule and state transition tests, integration tests with transactions and data constraints, and key UI flows. Add direct API requests to confirm bypassing the UI cannot defeat policies.
 
-Để kiểm tra timeout sau commit, có thể tạo tình huống server lưu thành công nhưng phản hồi không tới client trong môi trường kiểm thử. Kỳ vọng là client khôi phục kết quả cũ và số hiệu lực nghiệp vụ vẫn bằng một. Đây là bằng chứng mạnh hơn việc chỉ nhấn nút gửi hai lần trên một trang.
+To test timeout after commit, create a scenario in the test environment where the server saves successfully but the response does not reach the client. The expectation is that the client recovers the old outcome and the business effect count stays one. This is stronger evidence than just clicking submit twice on a single page.
 
-## 14. Quan sát vận hành và hỗ trợ người dùng
+## 14. Operational observability and user support
 
-Theo dõi quá trình recovery giúp phát hiện cả trải nghiệm kém và hành vi thăm dò. Có thể ghi nhận loại hành động, mã từ chối nội bộ, trạng thái trước và sau, revision, chủ thể, phạm vi tổ chức, định danh thao tác và kết quả khôi phục, theo chính sách bảo vệ dữ liệu.
+Tracking recovery helps detect both poor UX and probing behaviors. Action types, internal rejection codes, before/after states, revisions, principals, organization scope, operation identifiers, and recovery outcomes can be logged per data protection policies.
 
-Không ghi mật khẩu, token, mã xác thực hoặc toàn bộ payload nhạy cảm. Thông tin hiển thị công khai có thể ít hơn thông tin chẩn đoán nội bộ; bản ghi nội bộ vẫn cần kiểm soát truy cập và thời hạn lưu.
+Do not log passwords, tokens, authentication codes, or full sensitive payloads. Publicly displayed info may be less than internal diagnostic info; internal records still need access control and retention limits.
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ người dùng hoàn thành công việc sau lỗi có thể sửa.
-- Số lần retry trên mỗi thao tác và tỷ lệ xung đột idempotency.
-- Thời gian một thao tác nằm ở trạng thái chưa xác định kết quả.
-- Tỷ lệ mất bản nháp hoặc bắt đầu lại từ đầu sau khi xác thực lại.
-- Số lần thử đi sai thứ tự trạng thái hoặc truy cập đối tượng ngoài quyền.
-- Số hiệu lực trùng thực tế, thay vì chỉ số lần gửi request trùng.
+- Rate at which users complete work after fixable errors.
+- Retries per operation and idempotency conflict rates.
+- Duration operations remain in undetermined outcome state.
+- Rate of lost drafts or restarting from scratch after re-authentication.
+- Attempts at out-of-order state transitions or accessing unauthorized objects.
+- Actual duplicate effect counts, rather than just duplicate request counts.
 
-Không tối ưu bằng cách giảm tỷ lệ từ chối với mọi giá. Hệ thống có thể từ chối nhiều hơn vì đang chặn đúng hành vi lạm dụng. Cần phân tích riêng lỗi nhập liệu, xung đột thông thường và vi phạm chính sách để cải thiện đúng chỗ.
+Do not optimize by driving down rejection rates at all costs. The system might reject more because it is accurately blocking abuse. Analyze input errors, normal conflicts, and policy violations separately to improve the right places.
 
-Nhân viên hỗ trợ có thể giúp xác minh kết quả, giải thích lý do được phép công bố hoặc hướng dẫn gửi lại. Nếu có thao tác ngoại lệ, nó phải có quyền riêng, phạm vi rõ ràng và dấu vết kiểm toán; không dùng tài khoản hỗ trợ làm đường bỏ qua bất biến.
+Support staff can help verify outcomes, explain disclosable reasons, or guide resubmission. If exception operations exist, they must have dedicated permissions, clear scope, and audit trails; do not use support accounts as an invariant bypass path.
 
-## 15. Bài tập áp dụng
+## 15. Applied exercise
 
-Thiết kế luồng cho tình huống: người dùng xác nhận thanh toán một đơn hàng đã được duyệt; kết nối mất ngay sau khi gửi. Trong lúc họ tải lại trang, báo giá hết hạn và quyền truy cập đơn hàng bị thu hồi.
+Design a flow for the scenario: a user confirms payment for an approved order; the connection drops immediately after sending. While they reload the page, the quote expires and order access permission is revoked.
 
-Hãy xác định:
+Determine:
 
-1. Client có đủ bằng chứng để thông báo “Thanh toán thất bại” hay chưa?
-2. Định danh nào cho phép tìm thao tác đã gửi mà không tạo giao dịch mới?
-3. Ai được phép đọc kết quả sau khi quyền trên đơn hàng đã thay đổi?
-4. Nếu thao tác cũ chưa từng được chấp nhận, thao tác mới phải kiểm tra những điều kiện gì?
-5. Thông báo nào vừa giúp người dùng biết bước tiếp theo vừa không lộ thông tin ngoài quyền?
+1. Does the client have sufficient evidence to report "Payment failed"?
+2. Which identifier allows finding the submitted operation without creating a new transaction?
+3. Who is permitted to read the outcome after order permissions have changed?
+4. If the old operation was never accepted, what conditions must a new operation check?
+5. What message helps the user know the next step without leaking unauthorized information?
 
-Hướng giải: giữ trạng thái chưa xác định cho tới khi có kết quả đủ tin cậy; dùng định danh thao tác cũ theo hợp đồng; kiểm tra quyền khi tra cứu; không dùng khóa hoặc mã hỗ trợ để thay thế quyền. Nếu cần thao tác mới, đánh giá lại quyền, trạng thái, báo giá và hiệu lực phê duyệt theo chính sách. Khi người dùng không còn quyền đọc, giao diện cung cấp thông báo an toàn và kênh hỗ trợ phù hợp; quá trình đối soát nội bộ vẫn phải giải quyết giao dịch còn treo.
+Solution outline: preserve undetermined state until sufficiently reliable outcome exists; use old operation identifier per contract; verify permissions on lookup; do not use keys or support codes to substitute for permissions. If a new operation is needed, re-evaluate permissions, state, quote, and approval validity per policy. When the user no longer has read permission, the UI provides a safe message and appropriate support channel; internal reconciliation must still resolve any hanging transaction.
 
-## 16. Các điểm cần nhớ
+## 16. Key takeaways
 
-- Một yêu cầu bị từ chối, một quyết định nghiệp vụ trả hồ sơ và một kết quả chưa xác định cần các đường khôi phục khác nhau.
-- Thông báo phải cho biết điều đã được xác nhận và hành động tiếp theo trong phạm vi thông tin được phép công bố.
-- Giữ dữ liệu nhập không đồng nghĩa giữ nguyên giá, quyền, trạng thái hoặc phê duyệt cũ.
-- Mỗi thao tác mới đều được server kiểm tra lại theo đối tượng, phiên bản và bất biến hiện tại.
-- Retry an toàn cần phân biệt thao tác cũ với ý định mới, kết hợp idempotency, transaction và ràng buộc nghiệp vụ.
-- Chất lượng recovery được thể hiện ở việc người dùng tiếp tục hợp lệ, dữ liệu nhất quán và không phát sinh hiệu lực trùng.
+- A rejected request, a business decision returning a record, and an undetermined outcome need different recovery paths.
+- Messages must state what has been confirmed and the next action within disclosable scope.
+- Retaining input does not mean retaining old prices, permissions, state, or approvals.
+- Every new operation is re-verified by the server against current object, version, and invariants.
+- Safe retry requires distinguishing old operations from new intents, combining idempotency, transactions, and business constraints.
+- Recovery quality shows in users continuing validly, data staying consistent, and zero duplicate effects occurring.

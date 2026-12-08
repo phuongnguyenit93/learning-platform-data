@@ -1,52 +1,52 @@
-# Relocation và kiểm soát xung đột package trong Maven Shade và Assembly
+# Relocation and Controlling Package Conflicts in Maven Shade and Assembly
 
-## 1. Vấn đề: hai thư viện có cùng package/class trên classpath
+## 1. The Problem: Two Libraries Sharing the Same Package/Class on the Classpath
 
-Khi dự án Maven phụ thuộc nhiều JAR, có thể xuất hiện **xung đột class trên classpath**. Ví dụ hai thư viện đều chứa entry:
+When a Maven project depends on multiple JARs, **class conflicts on the classpath** can occur. For example, two libraries both contain the entry:
 
 ```text
 com/acme/common/Parser.class
 ```
 
-JVM định danh một class bằng **binary name + defining class loader**, không phải bằng tên file JAR hay Maven `groupId`. Nếu hai JAR trên cùng classpath cung cấp **cùng một binary name** và cùng class loader tìm kiếm, một định nghĩa có thể che định nghĩa còn lại. Kết quả là:
+The JVM identifies a class by **binary name + defining class loader**, not by JAR filename or Maven `groupId`. If two JARs on the same classpath provide **the same binary name** and the same class loader searches them, one definition can shadow the other. Consequences include:
 
-- Code đang mong API mới nhưng JVM nạp định nghĩa cũ → `NoSuchMethodError`.
-- Code muốn field/method khác version → `NoSuchFieldError` hoặc `AbstractMethodError`.
-- Một thư viện dùng API đã thay đổi hoặc class bytecode không phù hợp → `LinkageError`.
-- Thư viện được chọn không khớp với thư viện bạn tưởng đang dùng.
-- Khi gộp JAR thành uber JAR, nhiều input có **trùng đường dẫn ZIP entry**; công cụ phải xử lý hoặc loại trừ một bản sao.
+- Code expecting the new API loads the old definition → `NoSuchMethodError`.
+- Code expects a different field/method version → `NoSuchFieldError` or `AbstractMethodError`.
+- A library uses a changed API or incompatible bytecode → `LinkageError`.
+- The loaded library does not match the one you thought you were using.
+- When merging JARs into an uber JAR, multiple inputs have **colliding ZIP entry paths**; the tool must handle or discard one copy.
 
-Trong Maven, vấn đề này có **hai mức riêng** cần phân biệt:
+In Maven, this problem has **two distinct levels** to distinguish:
 
-1. **Xung đột version của cùng một Maven artifact**: ví dụ cả hai nhánh dependency cần `org.example:core` với version khác nhau. Maven dependency mediation thường chỉ chọn **một version** cho cùng dependency key trong graph; bạn không thể coi hai version cùng tồn tại độc lập chỉ bằng việc khai cả hai.
-2. **Xung đột class/package giữa các artifact hoặc các bản đã bundle sẵn**: có thể là hai tọa độ Maven khác nhau nhưng cùng chứa `com/acme/common/Parser.class`. Maven chọn version theo GAV không tự phát hiện hay đổi tên mọi class trùng.
+1. **Version conflict of the same Maven artifact**: e.g., two dependency branches require `org.example:core` at different versions. Maven dependency mediation normally chooses **one version** for the same dependency key in the graph; you cannot expect both versions to coexist independently merely by declaring both.
+2. **Class/package conflict across different artifacts or pre-bundled copies**: two distinct Maven coordinates may still both contain `com/acme/common/Parser.class`. Maven version selection by GAV does not automatically detect or rename colliding classes.
 
-**Relocation** của **Maven Shade Plugin** giúp tạo **bản sao riêng dưới namespace khác** cho một số thư viện được gộp vào shaded JAR. Đây là một kỹ thuật tránh xung đột package/class, không phải giải pháp chung cho mọi vấn đề dependency.
+**Relocation** in the **Maven Shade Plugin** creates a **private copy under a different namespace** for selected libraries bundled into the shaded JAR. It is a technique for avoiding package/class conflicts, not a universal solution to every dependency problem.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-- Giải thích khác nhau giữa **shading**, **relocation**, **Maven dependency mediation** và **Assembly packaging**.
-- Biết khi nào chuyển một package từ `org.apache.commons.lang3` sang `dev.lesson.internal.shaded.lang3` là hữu ích.
-- Hiểu Shade sửa **ZIP entry paths và bytecode references**, không chỉ đổi tên thư mục.
-- Biết giới hạn với reflection, `ServiceLoader`, resource files, JNI, serialized data, JPMS và signed JARs.
-- Cấu hình `<relocations>`, `<relocation>`, `<pattern>`, `<shadedPattern>`, excludes, transformers và artifact filters.
-- Build một ứng dụng Java 17 bằng Maven Shade Plugin 3.6.2 rồi kiểm tra **class file đã relocate** bằng `jar tf` và `javap`.
-- Đọc cảnh báo overlapping classes/resources, xác định xung đột gốc và chọn xử lý phù hợp.
-- Đánh giá khi nào Assembly Plugin đủ dùng và khi nào cần Shade hoặc tách modules/class loaders.
+- Explain the differences between **shading**, **relocation**, **Maven dependency mediation**, and **Assembly packaging**.
+- Recognize when moving a package from `org.apache.commons.lang3` to `dev.lesson.internal.shaded.lang3` is helpful.
+- Understand that Shade rewrites **ZIP entry paths and bytecode references**, not just directory names.
+- Know the limitations regarding reflection, `ServiceLoader`, resource files, JNI, serialized data, JPMS, and signed JARs.
+- Configure `<relocations>`, `<relocation>`, `<pattern>`, `<shadedPattern>`, excludes, transformers, and artifact filters.
+- Build a Java 17 application using Maven Shade Plugin 3.6.2 and inspect **relocated class files** with `jar tf` and `javap`.
+- Read overlapping classes/resources warnings, identify the root conflict, and choose an appropriate fix.
+- Judge when the Assembly Plugin is enough and when Shade or separating modules/class loaders is required.
 
-## 2. Khái niệm cơ bản: shading khác relocation và version mediation
+## 2. Core Concepts: Shading vs. Relocation and Version Mediation
 
-| Khái niệm | Nó thay đổi điều gì? | Không tự giải quyết điều gì? |
+| Concept | What Does It Change? | What Does It Not Solve Automatically? |
 | --- | --- | --- |
-| **Dependency mediation** | Maven chọn version artifact theo dependency graph, nearest definition/độ sâu và thứ tự khi ngang mức | Không tự rename package/class; không cho cùng một class loader dùng hai định nghĩa trùng binary name |
-| **Exclusions** | Loại bỏ dependency theo các cạnh trong graph | Không tự sửa references từ code tới thư viện bị loại |
-| **Assembly `jar-with-dependencies`** | Unpack/thu gom project artifact và dependencies vào một JAR cơ bản | Không có bytecode package relocation tương đương Shade |
-| **Shade / uber JAR** | Gộp project classes và dependencies thành một output JAR | Không bảo đảm tránh trùng classes/resources nếu không cấu hình |
-| **Relocation** | Chuyển classes được shade từ package cũ sang namespace mới, cập nhật references mà shader nhận diện | Không tự đổi Maven GAV; không đảm bảo mọi reflective string/native/resource config được sửa |
-| **Resource transformers** | Hợp nhất/chỉnh một số resources và metadata khi shading | Không tự sửa mọi file JSON/YAML/XML/protocol tùy ý |
-| **Class loader isolation** | Load hai tên trùng qua các class loaders tách biệt | Không đơn giản hóa trao đổi dữ liệu giữa class loaders; thường phức tạp hơn relocation |
+| **Dependency mediation** | Maven selects an artifact version from the dependency graph via nearest definition/depth and declaration order on ties | Does not rename packages/classes; does not let one class loader use two definitions with the same binary name |
+| **Exclusions** | Removes a dependency along graph edges | Does not rewrite code references pointing to the excluded library |
+| **Assembly `jar-with-dependencies`** | Unpacks/collects project artifact and dependencies into a basic JAR | Lacks bytecode package relocation equivalent to Shade |
+| **Shade / uber JAR** | Merges project classes and dependencies into one output JAR | Does not guarantee avoiding class/resource collisions without configuration |
+| **Relocation** | Moves shaded classes from the old package to a new namespace and updates references recognized by the shader | Does not change Maven GAV; does not guarantee all reflective strings/native/resource configs are updated |
+| **Resource transformers** | Merges/modifies certain resources and metadata during shading | Does not arbitrarily rewrite custom JSON/YAML/XML/protocol files |
+| **Class loader isolation** | Loads identical names through separate class loaders | Does not simplify exchanging data across class loaders; usually more complex than relocation |
 
-### Ví dụ xung đột version theo Maven
+### Maven Version Conflict Example
 
 ```text
 app
@@ -56,36 +56,36 @@ app
    └─ shared-core:2.0
 ```
 
-Nếu cả hai khai cùng `groupId:artifactId:type:classifier`, Maven dependency mediation chọn version hiệu lực theo quy tắc graph và quản lý phụ thuộc. **Đừng khẳng định app đang có cả `shared-core:1.0` lẫn `shared-core:2.0` trên runtime classpath chỉ vì hai nhánh yêu cầu hai version.**
+If both declare the same `groupId:artifactId:type:classifier`, Maven dependency mediation picks one effective version per graph rules and dependency management. **Do not claim the app has both `shared-core:1.0` and `shared-core:2.0` on the runtime classpath just because two branches ask for two versions.**
 
-Tùy tương thích API, giải pháp ưu tiên thường là:
+Depending on API compatibility, preferred solutions are usually:
 
-- **Đồng bộ version** theo BOM/`dependencyManagement` và nâng các thư viện cùng hỗ trợ.
-- **Sửa API/mã** để chỉ sử dụng một version.
-- **Loại dependency cũ** bằng exclusions sau khi xác nhận thư viện còn chạy đúng.
-- Khi bất khả kháng, **shade riêng một thư viện trước** để mang bản copy private, nhưng phải thiết kế đúng luồng publication.
+- **Align versions** via a BOM/`dependencyManagement` and upgrade compatible libraries.
+- **Update API/code** to use just one version.
+- **Exclude the old dependency** after confirming the library still works properly.
+- As a last resort, **pre-shade one library separately** to carry a private copy, while designing the publication flow properly.
 
-Relocation không phải “chọn giúp Maven hai version từ cùng một GAV rồi dịch chuyển riêng version cũ” ở bước package cuối. Khi Maven đã chỉ resolve một version, Shade **không có bản thứ hai để tự chuyển đổi**.
+Relocation is not "making Maven pick two versions of the same GAV and then shifting only the old version" at the final `package` step. Once Maven has resolved only one version, Shade **has no second copy to relocate**.
 
-## 3. Maven Shade Plugin và Maven Assembly Plugin khác nhau ở đâu?
+## 3. Where Do Maven Shade Plugin and Maven Assembly Plugin Differ?
 
-**Maven Shade Plugin** có goal `shade:shade`, thường bind ở phase `package` để tạo uber JAR và hỗ trợ **package relocation** cùng resource transformers.
+**Maven Shade Plugin** has goal `shade:shade`, usually bound to the `package` phase to create an uber JAR and support **package relocation** along with resource transformers.
 
-**Maven Assembly Plugin** tạo các distribution archives như ZIP, TAR, directory hoặc JAR. Descriptor `jar-with-dependencies` có thể unpack dependency JARs và thu gom class/resource vào một JAR; nhưng tài liệu chính thức của Assembly gọi đây là **hỗ trợ cơ bản** cho uber JAR và đề nghị Shade nếu muốn kiểm soát sâu hơn. **Assembly `jar-with-dependencies` không thay thế cơ chế `<relocations>` của Shade.**
+**Maven Assembly Plugin** builds distribution archives such as ZIP, TAR, directory, or JAR. Its `jar-with-dependencies` descriptor can unpack dependency JARs and collect classes/resources into a JAR; however, Assembly's official docs describe this as **basic support** for uber JARs and recommend Shade for finer control. **Assembly `jar-with-dependencies` does not replace Shade's `<relocations>` mechanism.**
 
-| Nhu cầu | Lựa chọn ưu tiên |
+| Need | Preferred Option |
 | --- | --- |
-| Tạo ZIP phân phối chứa `app.jar`, scripts, `lib/*.jar` và docs | Assembly Plugin với descriptor thích hợp |
-| Tạo uber JAR đơn giản không cần sửa class namespace | Shade thường rõ ràng hơn để kiểm soát merge; Assembly `jar-with-dependencies` có thể đủ trong một số trường hợp |
-| Đổi tên package của dependencies trong output bytecode | **Shade Plugin: `<relocations>`** |
-| Merge `META-INF/services` sau khi gộp | Shade `ServicesResourceTransformer` |
-| Viết manifest `Main-Class` cho shaded executable JAR | Shade `ManifestResourceTransformer` |
-| Chỉ khai báo module dependencies/version | `dependencies` và `dependencyManagement`; chưa cần Shade |
-| Tránh lỗi vì hai JAR chứa class trùng tên | Trước tiên xác định class nào cần và vì sao; cân nhắc tách artifact, exclusions, relocation từng bên hoặc class loader isolation |
+| Build a distribution ZIP containing `app.jar`, scripts, `lib/*.jar`, and docs | Assembly Plugin with an appropriate descriptor |
+| Build a simple uber JAR without renaming class namespaces | Shade is generally clearer for merge control; Assembly `jar-with-dependencies` may suffice in some cases |
+| Rename dependency packages in output bytecode | **Shade Plugin: `<relocations>`** |
+| Merge `META-INF/services` after bundling | Shade `ServicesResourceTransformer` |
+| Write `Main-Class` manifest for a shaded executable JAR | Shade `ManifestResourceTransformer` |
+| Simply declare module dependencies/versions | `dependencies` and `dependencyManagement`; no Shade needed |
+| Fix errors from two JARs sharing identical class names | First identify which classes are needed and why; consider splitting artifacts, exclusions, per-side relocation, or class loader isolation |
 
-### Relocation là “namespace isolation” ở bytecode
+### Relocation Is "Namespace Isolation" at the Bytecode Level
 
-Ví dụ:
+Example:
 
 ```text
 Input dependency JAR:
@@ -99,42 +99,42 @@ Output shaded JAR:
   dev/lesson/internal/shaded/lang3/StringUtils.class
 ```
 
-Ngoài tên entry, những **bytecode references** từ project hoặc các class được shade tới `org.apache.commons.lang3.StringUtils` được rewrite sang tên mới tương ứng. Vì vậy chương trình đã compile với thư viện gốc vẫn có thể chạy trong shaded artifact mà không cần sửa dòng `import` của source code.
+Beyond entry names, **bytecode references** from the project or other shaded classes pointing to `org.apache.commons.lang3.StringUtils` are rewritten to the corresponding new name. Thus, a program compiled against the original library can still run inside the shaded artifact without changing `import` lines in source code.
 
-Không thể đạt kết quả tương đương chỉ bằng copy class file vào thư mục ZIP mới: tên type trong constant pool, method descriptors, field types và nhiều reference sites vẫn phải nhất quán với binary names mới.
+You cannot achieve the equivalent result merely by copying class files into a new ZIP folder: type names in the constant pool, method descriptors, field types, and many reference sites must remain consistent with the new binary names.
 
-## 4. Khi nào relocation thực sự cần thiết?
+## 4. When Is Relocation Actually Needed?
 
-### Tình huống A — library muốn mang một bản dependency private
+### Scenario A — A Library Wants to Carry a Private Dependency Copy
 
-Bạn phát hành `dev.company:client-sdk` dùng thư viện helper nội bộ, nhưng consumer có thể đang dùng version helper khác. Nếu bundle các classes của helper dưới **package gốc**, người dùng có thể gặp duplicate classes trên classpath.
+You publish `dev.company:client-sdk` using an internal helper library, yet consumers might use a different helper version. If you bundle helper classes under their **original package**, users may hit duplicate classes on the classpath.
 
-Relocate helper vào:
+Relocating the helper into:
 
 ```text
 dev/company/clientsdk/internal/shaded/helper/...
 ```
 
-sẽ giảm khả năng consumer có cùng binary names. **Đổi package của bản private**, còn **API public của SDK** nên giữ ổn định.
+reduces the chance a consumer has matching binary names. **Rename the private copy's package**, while keeping the **SDK's public API** stable.
 
-### Tình huống B — framework/plugin environment có shared classpath
+### Scenario B — Framework/Plugin Environments with Shared Classpaths
 
-Plugin của một IDE/server/Maven runtime khác có thể chia sẻ class loader hoặc delegate classes, khiến dependency bundle của bạn xung đột với thư viện do host cung cấp. Relocation có thể bảo vệ helper private **nếu class loader constraints và API boundary cho phép**.
+Plugins for an IDE/server/Maven runtime may share a class loader or delegate classes, causing your bundled dependency to clash with host-provided libraries. Relocation can protect private helpers **if class loader constraints and API boundaries permit**.
 
-Nhưng nhiều framework có cơ chế plugin class loader riêng hoặc public SPI classes phải dùng chung identity. **Không relocate toàn bộ public framework packages** để sửa nhanh lỗi: consumer/host có thể không nhận ra interface implementation đã đổi binary name.
+However, many frameworks have dedicated plugin class loaders or public SPI classes that must share identity. **Do not relocate public framework packages** as a quick fix: the consumer/host may fail to recognize an interface implementation whose binary name changed.
 
-### Tình huống C — hai thư viện khác GAV cùng mang classes trùng
+### Scenario C — Two Different GAV Libraries Carrying Duplicate Classes
 
-Ví dụ:
+For example:
 
 ```text
 legacy-client.jar -> com/acme/protocol/Codec.class
 modern-client.jar -> com/acme/protocol/Codec.class
 ```
 
-Maven có thể giữ cả hai artifact vì GAV khác nhau, nhưng khi bundle, class path bị trùng.
+Maven can keep both artifacts because their GAVs differ, yet when bundled, their class paths collide.
 
-**Quan trọng:** nếu cả hai class cùng tên đã được đưa vào **một** Shade execution và bạn đặt:
+**Important:** if both identically named classes are fed into **a single** Shade execution and you write:
 
 ```xml
 <relocation>
@@ -143,19 +143,19 @@ Maven có thể giữ cả hai artifact vì GAV khác nhau, nhưng khi bundle, c
 </relocation>
 ```
 
-thì **cả hai input class cùng pattern đều có thể được chuyển tới cùng một output path**, vẫn bị collision. Relocation **không tự biết cần đổi riêng một thư viện** nếu cả hai chứa cùng binary name. Cách xử lý thường là:
+then **both input classes matching the pattern can be moved to the exact same output path**, leaving the collision intact. Relocation **does not know how to rename only one library** if both share the same binary name. Typical remedies:
 
-1. Chọn dependency thực sự cần và loại artifact dư nếu có thể.
-2. Nếu bắt buộc giữ hai bản, **shade riêng một thư viện thành artifact đã relocate trước**, công bố một bộ tọa độ riêng có quản lý, rồi mới để consumer phụ thuộc cả bản gốc và bản relocated.
-3. Hoặc thiết kế isolation bằng class loader/module boundary khác khi cần.
+1. Pick the dependency truly needed and drop the redundant artifact if possible.
+2. If both copies are mandatory, **pre-shade one library into a relocated artifact first**, publish it under managed coordinates, and then have the consumer depend on both the original and the relocated artifact.
+3. Or design isolation via separate class loader/module boundaries when needed.
 
-Mô hình hai giai đoạn:
+Two-stage model:
 
 ```text
 legacy-client-source + legacy dependencies
             |
             v
-    Build artifact private
+    Build private artifact
     relocation: com.acme.protocol
            -> dev.company.internal.legacy.protocol
             |
@@ -173,37 +173,37 @@ modern-client (original namespace) |
        (two distinct binary namespaces)
 ```
 
-Cần đảm bảo **mọi bytecode/API/metadata liên quan tới artifact legacy đã được rewrite phù hợp**, và output publish không kéo dependency unrelocated trở lại qua POM.
+Ensure **all bytecode/API/metadata tied to the legacy artifact are rewritten appropriately**, and that the published output does not pull the unrelocated dependency back in through its POM.
 
-## 5. Relocation sửa cái gì và không sửa cái gì?
+## 5. What Does Relocation Change and What Doesn't It Change?
 
-Một relocation hợp lệ thường tác động tới:
+A valid relocation typically affects:
 
-- **Tên entry của class** trong shaded ZIP (`org/example/A.class` → `internal/example/A.class`).
-- **Binary class names** trong bytecode cùng symbolic references tương ứng.
-- Type descriptors/signatures mà bytecode remapper hỗ trợ.
-- Một số resource metadata thông qua transformers tương thích.
+- **Class entry names** inside the shaded ZIP (`org/example/A.class` → `internal/example/A.class`).
+- **Binary class names** in bytecode along with corresponding symbolic references.
+- Type descriptors/signatures supported by the bytecode remapper.
+- Certain resource metadata via compatible transformers.
 
-Nhưng **không nên giả định** relocation tự động sửa mọi dữ liệu ngoài bytecode:
+However, **do not assume** relocation automatically rewrites all data outside bytecode:
 
-| Nội dung | Rủi ro còn lại | Cách kiểm tra |
+| Item | Remaining Risk | How to Verify |
 | --- | --- | --- |
-| `Class.forName("org.example.Plugin")` | Tên class dạng chuỗi động, ghép chuỗi hoặc loaded từ config có thể không được remap đúng | Test reflection path; kiểm tra strings/config và bản Shade đang dùng |
-| `ServiceLoader` / `META-INF/services` | Service file path/provider class names cần merge/relocate | Dùng `ServicesResourceTransformer` và test `ServiceLoader.load(...)` |
-| Spring/XML/YAML/JSON/Properties config | Có thể chứa FQCN gốc ở dạng text | Kiểm tra resource files, framework startup/smoke tests |
-| JNI, native libraries | Symbol names hoặc resource loader paths có thể phụ thuộc package gốc | Test native calls; tránh relocation nếu JNI không tương thích |
-| Serialization / persisted class names | `serialVersionUID`/binary type name hoặc serialized format có thể đổi | Kiểm tra backward compatibility, dữ liệu lưu lâu dài |
-| Public API types | Client compile/runtime kỳ vọng type ở package gốc | Giữ API public tách khỏi private shaded dependency |
-| Signed JAR signature metadata | Chữ ký `META-INF/*.SF`, `*.DSA`, `*.RSA` có thể không còn hợp lệ sau sửa bytes | Loại metadata chữ ký của bản shaded khi phù hợp, kiểm tra compliance/license |
-| JPMS `module-info.class` | Module names, exports/opens/uses/provides có thể không phù hợp | Đánh giá module path, test với `java --module-path` hoặc cân nhắc tránh Shade |
-| Multi-release JAR | Classes dưới `META-INF/versions/*` cần xử lý nhất quán | Kiểm tra JDK target, Shade version, output JAR entries |
-| Resource path hard-coded | `getResource("org/example/config.xml")` có thể trỏ đường cũ | Kiểm tra resource lookup sau shade |
+| `Class.forName("org.example.Plugin")` | Dynamic string class names, concatenated strings, or config-loaded names may not remap properly | Test reflection paths; inspect strings/configs and the Shade version used |
+| `ServiceLoader` / `META-INF/services` | Service file paths/provider class names need merging/relocation | Use `ServicesResourceTransformer` and test `ServiceLoader.load(...)` |
+| Spring/XML/YAML/JSON/Properties configs | May contain original FQCNs as plain text | Inspect resource files, framework startup/smoke tests |
+| JNI, native libraries | Symbol names or resource loader paths may depend on original packages | Test native calls; avoid relocation if JNI is incompatible |
+| Serialization / persisted class names | `serialVersionUID`/binary type name or serialized format may change | Check backward compatibility and long-lived persisted data |
+| Public API types | Compile/runtime clients expect types in original packages | Keep public API separate from private shaded dependencies |
+| Signed JAR signature metadata | `META-INF/*.SF`, `*.DSA`, `*.RSA` signatures become invalid after byte edits | Strip signature metadata on shaded output where appropriate, verify compliance/licenses |
+| JPMS `module-info.class` | Module names, exports/opens/uses/provides may break | Evaluate module path, test with `java --module-path` or consider avoiding Shade |
+| Multi-release JARs | Classes under `META-INF/versions/*` must be handled consistently | Verify target JDK, Shade version, output JAR entries |
+| Hard-coded resource paths | `getResource("org/example/config.xml")` may still point to the old path | Test resource lookups after shading |
 
-Tùy Shade version, có hỗ trợ xử lý một số string constants; **đó không phải lời hứa rằng mọi chuỗi động hoặc resource tùy ý được rewrite**. Vẫn cần test trên artifact cuối.
+Depending on Shade version, some string constants are remapped; **that is not a promise that every dynamic string or arbitrary resource is rewritten**. Always test the final artifact.
 
-## 6. Cấu hình `<relocations>` trong Maven Shade Plugin
+## 6. Configuring `<relocations>` in Maven Shade Plugin
 
-Cấu hình chính:
+Core configuration:
 
 ```xml
 <relocations>
@@ -214,17 +214,17 @@ Cấu hình chính:
 </relocations>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `pattern`: package prefix nguồn cần chuyển.
-- `shadedPattern`: namespace đích.
-- Có thể thêm nhiều `<relocation>` entries khi cần.
-- Có thể giới hạn `<includes>`, `<excludes>` để một số classes không bị chuyển.
-- Shader sửa đường dẫn class files và bytecode references để duy trì khả năng load/link sau di chuyển.
+- `pattern`: source package prefix to move.
+- `shadedPattern`: target namespace.
+- Multiple `<relocation>` entries can be added as needed.
+- `<includes>` and `<excludes>` can limit scope so certain classes are left unmoved.
+- The shader rewrites class file paths and bytecode references to keep loading/linking working after moving.
 
-**Không chọn namespace đích trùng với public packages hoặc namespace của một dependency khác.** Nên dùng prefix sở hữu bởi project, ví dụ `dev.company.product.internal.shaded`, và đặt package private đó bên trong artifact không yêu cầu consumer import trực tiếp.
+**Do not choose a target namespace that collides with public packages or another dependency's namespace.** Use a project-owned prefix, e.g., `dev.company.product.internal.shaded`, and keep that private package inside artifacts that do not require consumers to import it directly.
 
-### Ví dụ chỉ relocate một phần package
+### Example Relocating Only Part of a Package
 
 ```xml
 <relocations>
@@ -238,28 +238,28 @@ Cấu hình chính:
 </relocations>
 ```
 
-Đây là **snippet minh họa**, không áp dụng cho demo đầy đủ vì demo dùng Commons Lang3. Class matching `com.example.utility.publicapi.*` có thể được giữ package gốc; cần kiểm tra **sự tương thích của references từ classes đã relocate tới classes bị exclude**. Loại trừ một vài public classes sai cách có thể tạo biên giới API không nhất quán.
+This is an **illustrative snippet**, not used in the complete demo because the demo uses Commons Lang3. Classes matching `com.example.utility.publicapi.*` can stay in the original package; verify **reference compatibility from relocated classes to excluded classes**. Excluding a few public classes improperly can produce inconsistent API boundaries.
 
-### Quy tắc thực hành khi chọn `pattern`
+### Practical Rules for Choosing `pattern`
 
-- **Relocate một package phụ thuộc cụ thể**, thay vì `<pattern>com</pattern>` hoặc `<pattern>org</pattern>`.
-- Không relocate classes Java tiêu chuẩn như `java.*`, `javax.*` hoặc `jakarta.*` chỉ để né lỗi version.
-- Tránh relocate packages của logging API hoặc public SPI nếu host/consumer phải chia sẻ chính xác class identity.
-- Nếu thư viện có nhiều packages riêng, cần biết toàn bộ dependency tree trước khi quyết định pattern.
-- Luôn kiểm tra bản final bằng `jar tf` và kiểm thử runtime; chỉ thấy `BUILD SUCCESS` chưa đủ.
+- **Relocate a specific dependency package**, instead of `<pattern>com</pattern>` or `<pattern>org</pattern>`.
+- Do not relocate standard Java classes like `java.*`, `javax.*`, or `jakarta.*` just to dodge version errors.
+- Avoid relocating logging API packages or public SPIs if host/consumers must share exact class identity.
+- If a library has multiple distinct packages, map out the entire dependency tree before choosing patterns.
+- Always inspect the final build with `jar tf` and run runtime tests; seeing `BUILD SUCCESS` alone is not enough.
 
-## 7. Ví dụ Java 17 chạy được: relocate Apache Commons Lang trong một uber JAR
+## 7. Runnable Java 17 Example: Relocating Apache Commons Lang in an Uber JAR
 
-Ví dụ sau **minh họa relocation thành công**, **không cố ý tạo xung đột class thật**. Chúng ta dùng `org.apache.commons:commons-lang3:3.14.0` vì có class `StringUtils` dễ quan sát.
+The following example **demonstrates successful relocation**, **without intentionally fabricating a real class collision**. We use `org.apache.commons:commons-lang3:3.14.0` because its `StringUtils` class is easy to observe.
 
-Mục tiêu:
+Objective:
 
 ```text
-Trước shade:
+Before shade:
   Java source imports org.apache.commons.lang3.StringUtils
   Dependency JAR contains org/apache/commons/lang3/StringUtils.class
 
-Sau shade:
+After shade:
   Output JAR contains
     dev/lesson/app/Main.class
     dev/lesson/internal/shaded/lang3/StringUtils.class
@@ -268,14 +268,14 @@ Sau shade:
   java -jar ... works without an external commons-lang3 JAR
 ```
 
-### 7.1. Yêu cầu
+### 7.1. Requirements
 
 - JDK 17+.
-- Maven 3.x tương thích với các plugin versions được khai.
-- Có kết nối Maven Central hoặc repository manager/mirror để tải Maven plugins và Commons Lang3.
-- Đứng ở thư mục project khi chạy lệnh.
+- Maven 3.x compatible with the declared plugin versions.
+- Access to Maven Central or a repository manager/mirror to download Maven plugins and Commons Lang3.
+- Execute commands from inside the project directory.
 
-### 7.2. Cấu trúc project
+### 7.2. Project Structure
 
 ```text
 shade-relocation-lab/
@@ -289,9 +289,9 @@ shade-relocation-lab/
                         └── Main.java
 ```
 
-Chỉ cần tạo hai file `pom.xml` và `src/main/java/dev/lesson/app/Main.java`. Thư mục `target/` và shaded JAR sẽ được Maven tạo khi build.
+You only need to create two files: `pom.xml` and `src/main/java/dev/lesson/app/Main.java`. The `target/` directory and shaded JAR will be created by Maven during build.
 
-### 7.3. POM hoàn chỉnh — `shade-relocation-lab/pom.xml`
+### 7.3. Complete POM — `shade-relocation-lab/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -379,21 +379,21 @@ Chỉ cần tạo hai file `pom.xml` và `src/main/java/dev/lesson/app/Main.java
 </project>
 ```
 
-Giải thích có hệ thống:
+Systematic explanation:
 
-1. `packaging=jar`: default lifecycle gọi Jar Plugin tại phase `package` để tạo project JAR cơ bản.
-2. Shade Plugin có execution riêng cũng ở `package`, gom project classes và dependencies thành shaded JAR.
-3. `<relocation>` chuyển package `org.apache.commons.lang3` sang namespace private `dev.lesson.internal.shaded.lang3`.
-4. `<minimizeJar>false</minimizeJar>` giữ các classes chưa được xác định là không dùng; đây là lựa chọn thận trọng khi đang kiểm tra relocation.
-5. `ManifestResourceTransformer` ghi `Main-Class: dev.lesson.app.Main` cho executable JAR.
-6. `ServicesResourceTransformer` hỗ trợ các file `META-INF/services` nếu có dependency dùng `ServiceLoader`; trong ví dụ đơn giản này không phải phần quan sát chính.
-7. `filters` loại các **metadata chữ ký** có thể không còn hợp lệ khi JAR inputs bị chỉnh sửa; **không tự ý xóa** `LICENSE`, `NOTICE` hay metadata pháp lý cần giữ.
-8. `createDependencyReducedPom=true` giúp plugin tạo POM giảm dependencies đã embed, có ích khi shaded artifact được publish để tránh consumer kéo thêm bản unshaded ngoài ý muốn. Theo mặc định, plugin có thể sinh `dependency-reduced-pom.xml` ở project basedir; hãy quản lý build output này phù hợp.
-9. Không dùng `outputFile` riêng trong demo; do đó Shade Plugin ở cấu hình thông thường có thể **thay main artifact bằng shaded JAR**, để `install/deploy` dùng artifact đã shade. Nếu cấu hình outputFile hoặc attached classifier thì semantics của artifact thay đổi, cần kiểm tra mục 12.
+1. `packaging=jar`: default lifecycle invokes the JAR Plugin in the `package` phase to build the basic project JAR.
+2. Shade Plugin has its own execution also in `package`, bundling project classes and dependencies into the shaded JAR.
+3. `<relocation>` shifts `org.apache.commons.lang3` to the private namespace `dev.lesson.internal.shaded.lang3`.
+4. `<minimizeJar>false</minimizeJar>` keeps classes not determined to be unused; a conservative choice while testing relocation.
+5. `ManifestResourceTransformer` writes `Main-Class: dev.lesson.app.Main` for the executable JAR.
+6. `ServicesResourceTransformer` supports `META-INF/services` files if any dependency uses `ServiceLoader`; in this simple example it is not the primary focus.
+7. `filters` drop **signature metadata** that becomes invalid when JAR inputs are modified; **do not arbitrarily delete** `LICENSE`, `NOTICE`, or required legal metadata.
+8. `createDependencyReducedPom=true` lets the plugin generate a POM reducing embedded dependencies, useful when publishing a shaded artifact so consumers do not accidentally pull unshaded copies. By default, the plugin can create `dependency-reduced-pom.xml` in the project `basedir`; manage this build output appropriately.
+9. No separate `outputFile` is set in the demo; thus under standard configuration Shade Plugin **replaces the main artifact with the shaded JAR**, so `install/deploy` uses the shaded artifact. If `outputFile` or an attached classifier is configured, artifact semantics change—see section 12.
 
-**Lưu ý riêng về signatures:** loại signature metadata trên file shaded **không đồng nghĩa** có quyền bỏ qua chính sách signature/provenance của tổ chức. Khi cần xác thực nguồn artifact, hãy xác minh upstream checksums/signatures **trước shading**, kiểm tra supply-chain policy và ký lại artifact phát hành theo quy trình hợp lệ.
+**Specific note on signatures:** stripping signature metadata on shaded files **does not mean** you may bypass your organization's signature/provenance policies. When source authentication is required, verify upstream checksums/signatures **before shading**, follow supply-chain policy, and re-sign the release artifact via an authorized pipeline.
 
-### 7.4. Java source — `src/main/java/dev/lesson/app/Main.java`
+### 7.4. Java Source — `src/main/java/dev/lesson/app/Main.java`
 
 ```java
 package dev.lesson.app;
@@ -411,30 +411,30 @@ public final class Main {
 }
 ```
 
-Vì project đang biên dịch với dependency gốc, `import` trong source code **vẫn là `org.apache.commons.lang3.StringUtils`**. Shade Plugin chạy **sau biên dịch**, nên bytecode cuối trong uber JAR được rewrite để trỏ tới relocated class.
+Because the project compiles against the original dependency, the `import` in source code **stays `org.apache.commons.lang3.StringUtils`**. Shade Plugin runs **after compilation**, so the final bytecode in the uber JAR is rewritten to point to the relocated class.
 
-**Sau shading, ta kỳ vọng `StringUtils.class.getName()` trả namespace mới.** Đây là cách kiểm chứng trực tiếp hơn chỉ nhìn log `shade:shade`.
+**After shading, we expect `StringUtils.class.getName()` to return the new namespace.** That is a more direct verification than merely reading `shade:shade` logs.
 
 ### 7.5. Build
 
-Tại project root:
+At the project root:
 
 ```bash
 mvn -version
 mvn -B -ntp clean package
 ```
 
-Khi Maven resolve plugins/dependencies thành công và compiler/shader hoạt động đúng, file chính kỳ vọng là:
+Once Maven resolves plugins/dependencies and the compiler/shader succeed, the expected primary file is:
 
 ```text
 target/shade-relocation-lab-1.0.0.jar
 ```
 
-Tùy Shade configuration, Maven có thể giữ bản JAR trước shading dưới tên dạng `target/original-shade-relocation-lab-1.0.0.jar`. **Đừng dùng nhầm JAR original** để kết luận relocation không có tác dụng.
+Depending on Shade configuration, Maven may retain the pre-shading JAR under a name like `target/original-shade-relocation-lab-1.0.0.jar`. **Do not mistakenly use the `original` JAR** and conclude relocation had no effect.
 
-Plugin cũng có thể tạo `dependency-reduced-pom.xml` tại project root. File này liên quan publication metadata; không tự sửa POM gốc chỉ vì output được tạo. Khi thay đổi policy, xác nhận file nào được sử dụng lúc install/deploy.
+The plugin may also generate `dependency-reduced-pom.xml` at the project root. This file pertains to publication metadata; do not hand-edit the original POM solely because this output appeared. When changing policy, confirm which file is used during `install`/`deploy`.
 
-### 7.6. Kiểm tra JAR entry paths
+### 7.6. Inspecting JAR Entry Paths
 
 Linux/macOS (Bash):
 
@@ -442,19 +442,19 @@ Linux/macOS (Bash):
 jar tf target/shade-relocation-lab-1.0.0.jar | grep 'StringUtils.class'
 ```
 
-Mục tiêu là thấy entry:
+The goal is to see the entry:
 
 ```text
 dev/lesson/internal/shaded/lang3/StringUtils.class
 ```
 
-Kiểm tra class thuộc package cũ không còn dưới cùng tên:
+Verify the class under the old package is no longer present under the same name:
 
 ```bash
 jar tf target/shade-relocation-lab-1.0.0.jar | grep '^org/apache/commons/lang3/StringUtils.class$'
 ```
 
-**Không có kết quả** ở lệnh kiểm tra thứ hai là điều mong đợi. Trong Bash, `grep` trả exit code 1 khi không match; điều này không đồng nghĩa build Maven thất bại.
+**No output** from the second check is expected. In Bash, `grep` returns exit code 1 when nothing matches; that does not mean the Maven build failed.
 
 Windows PowerShell:
 
@@ -463,59 +463,59 @@ jar tf target\shade-relocation-lab-1.0.0.jar | Select-String 'StringUtils.class'
 jar tf target\shade-relocation-lab-1.0.0.jar | Select-String '^org/apache/commons/lang3/StringUtils.class$'
 ```
 
-Không nên coi `jar tf` riêng là toàn bộ phép kiểm: còn phải chứng minh **Main.class đã tham chiếu tới binary name mới**, và runtime thật sự chạy.
+Do not treat `jar tf` alone as the whole check: you must also prove **`Main.class` references the new binary name**, and that runtime actually works.
 
-### 7.7. Kiểm tra bytecode references bằng `javap`
+### 7.7. Inspecting Bytecode References with `javap`
 
 ```bash
 javap -classpath target/shade-relocation-lab-1.0.0.jar -c dev.lesson.app.Main
 ```
 
-Trong disassembly, tìm tham chiếu tới:
+In the disassembly, look for references to:
 
 ```text
 dev/lesson/internal/shaded/lang3/StringUtils
 ```
 
-Dòng chữ cụ thể có thể nằm trong phần comment/method invocation của `javap -c`; đây là **chuỗi cần tìm**, không phải toàn bộ output có thứ tự cố định. Sau shading, bytecode của `Main` phải trỏ tới StringUtils đã relocate.
+The exact text may appear in comments/method invocations of `javap -c`; this is **the substring to look for**, not the full fixed-order output. After shading, `Main`'s bytecode must point to the relocated `StringUtils`.
 
-**Tại sao cần bước này?** Chuyển đường ZIP entry mà không cập nhật references có thể khiến JVM vẫn tìm `org.apache.commons.lang3.StringUtils` và lỗi. Shade Plugin dùng bytecode rewriting, nên thực hành cần kiểm tra cả đường dẫn class lẫn references.
+**Why is this step necessary?** Moving a ZIP entry path without updating references would make the JVM still look for `org.apache.commons.lang3.StringUtils` and fail. Shade Plugin performs bytecode rewriting, so practice must verify both class paths and references.
 
-### 7.8. Chạy executable JAR
+### 7.8. Running the Executable JAR
 
 ```bash
 java -jar target/shade-relocation-lab-1.0.0.jar
 ```
 
-**Stdout chính xác từ `Main.main` khi chạy thành công:**
+**Exact stdout from `Main.main` on success:**
 
 ```text
 RESULT=Hello maven
 CLASS=dev.lesson.internal.shaded.lang3.StringUtils
 ```
 
-Lý giải:
+Explanation:
 
-- `StringUtils.capitalize("hello maven")` viết hoa chữ cái đầu thành `Hello maven`.
-- `StringUtils.class` là class literal đã được cập nhật trong bytecode để trỏ tới relocated type.
-- `Class.getName()` trả về binary name mới `dev.lesson.internal.shaded.lang3.StringUtils`.
+- `StringUtils.capitalize("hello maven")` capitalizes the first letter to `Hello maven`.
+- `StringUtils.class` is a class literal updated in bytecode to point to the relocated type.
+- `Class.getName()` returns the new binary name `dev.lesson.internal.shaded.lang3.StringUtils`.
 
-Ứng dụng không cần truyền thêm Commons Lang JAR qua `-cp` vì bytecode của dependency đã được đóng gói vào shaded JAR dưới namespace mới. Nếu không thấy `CLASS=...shaded...`, kiểm tra đang chạy đúng file shaded hay nhầm `original-*.jar`, `<relocations>` và Maven log.
+The application does not need an extra Commons Lang JAR passed via `-cp` because the dependency's bytecode is bundled inside the shaded JAR under the new namespace. If you do not see `CLASS=...shaded...`, verify you are running the shaded file rather than `original-*.jar`, check `<relocations>`, and inspect Maven logs.
 
-### 7.9. Phân biệt build output với test thực thi
+### 7.9. Distinguishing Build Output from Execution Tests
 
-Một `mvn package` thành công chứng minh plugin chạy tới phase đóng gói, **không chứng minh mọi reflection/service loader path đều hoạt động**. Chạy thật `java -jar` là smoke test mức tối thiểu. Với ứng dụng có `ServiceLoader`, config, native code hoặc JPMS, cần thêm integration tests tương ứng.
+A successful `mvn package` proves the plugin ran through packaging, **not that every reflection/`ServiceLoader` path works**. Actually running `java -jar` is the minimal smoke test. For apps with `ServiceLoader`, configs, native code, or JPMS, corresponding integration tests are needed.
 
-Demo ở trên có import một dependency đơn giản, nên output kiểm tra relocation rõ ràng. Nó **chưa chứng minh** một tình huống hai phiên bản không tương thích đã được hòa giải; các tình huống xung đột thật cần test riêng theo dependency graph và classpath của consumer.
+The demo above imports a single simple dependency, so relocation checks produce clean output. It **does not prove** a scenario where two incompatible versions were reconciled; real conflict scenarios need dedicated tests matching the dependency graph and consumer classpath.
 
-## 8. Cấu hình chọn artifact nào được đưa vào shaded JAR
+## 8. Configuring Which Artifacts Enter the Shaded JAR
 
-Shade Plugin có hai cơ chế dễ nhầm:
+Shade Plugin has two easily confused mechanisms:
 
-- **`artifactSet`**: chọn hoặc loại **dependency artifacts** theo tọa độ patterns.
-- **`filters`**: chọn hoặc loại **entries/files** bên trong từng artifact.
+- **`artifactSet`**: selects or excludes **dependency artifacts** by coordinate patterns.
+- **`filters`**: selects or excludes **entries/files** inside individual artifacts.
 
-Ví dụ fragment cho một plugin Shade:
+Example configuration fragment for a Shade plugin:
 
 ```xml
 <configuration>
@@ -533,11 +533,11 @@ Ví dụ fragment cho một plugin Shade:
 </configuration>
 ```
 
-Đây chỉ là **đoạn cấu hình**. Nó hướng tới việc đưa dependency Commons Lang3 vào shaded output; cần đánh giá nếu project còn có các dependencies runtime khác, vì loại chúng khỏi uber JAR có thể khiến `java -jar` thiếu class.
+This is only a **configuration fragment**. It aims to bring the Commons Lang3 dependency into the shaded output; evaluate whether the project has other runtime dependencies, since dropping them from the uber JAR can cause `java -jar` to miss classes.
 
-**Không nhầm:** `artifactSet` quyết định class/resource từ artifact nào được đưa vào output, còn `relocations` quyết định package namespace của những class matching **sau khi lựa chọn nội dung**. Một relocation rule **không tự thêm** một artifact mà `artifactSet` đã loại.
+**Do not confuse them:** `artifactSet` decides which artifacts' classes/resources enter the output, while `relocations` determines the package namespace of matching classes **after content selection**. A relocation rule **does not re-add** an artifact that `artifactSet` excluded.
 
-### Ví dụ filter tránh metadata chữ ký không còn hợp lệ
+### Example Filter Avoiding Invalid Signature Metadata
 
 ```xml
 <filters>
@@ -552,17 +552,17 @@ Ví dụ fragment cho một plugin Shade:
 </filters>
 ```
 
-Tuy nhiên, **filters sai có thể loại file quan trọng**: `META-INF/services`, Spring auto-configuration metadata, `module-info.class`, XML descriptors hoặc license notices. Khi shade một thư viện phức tạp, hãy bắt đầu với filters tối thiểu có giải thích và test.
+However, **wrong filters can drop important files**: `META-INF/services`, Spring auto-configuration metadata, `module-info.class`, XML descriptors, or license notices. When shading a complex library, start with minimal documented filters and test.
 
-### Không dùng `minimizeJar` để “chữa” xung đột khi chưa hiểu graph
+### Do Not Use `minimizeJar` to "Fix" Conflicts Before Understanding the Graph
 
-`<minimizeJar>true</minimizeJar>` tìm cách loại classes không cần dựa trên phân tích bytecode/reference reachability. Nhưng những class được gọi qua reflection, `ServiceLoader`, DSL/config files hoặc native code có thể không được nhận ra đúng.
+`<minimizeJar>true</minimizeJar>` attempts to strip unused classes based on bytecode/reference reachability analysis. Yet classes invoked via reflection, `ServiceLoader`, DSL/config files, or native code may go undetected.
 
-**Quy trình:** đầu tiên làm shading/relocation đúng với `minimizeJar=false`, chạy functional/integration tests, rồi mới thử tối ưu và so artifact diff. Nếu sau tối ưu app báo `ClassNotFoundException`, xem lại các entry points/dynamic load paths và cân nhắc tắt minimization.
+**Workflow:** get shading/relocation working first with `minimizeJar=false`, run functional/integration tests, and only then try optimizing and diffing artifacts. If the app throws `ClassNotFoundException` after optimization, review entry points/dynamic load paths and consider disabling minimization.
 
-## 9. Xung đột resources và transformers
+## 9. Resource Collisions and Transformers
 
-Sau khi bundle nhiều JAR, có thể trùng resource entries ngay cả khi class packages đã khác. Các ví dụ:
+Even after class packages differ, bundling multiple JARs can collide on resource entries. Examples:
 
 ```text
 META-INF/services/com.example.spi.Converter
@@ -574,26 +574,26 @@ application.properties
 logging.properties
 ```
 
-Không có quy tắc “giữ file đầu tiên luôn đúng” cho mọi loại metadata. Một resource chứa danh sách providers thường cần **merge**, còn một file cấu hình ứng dụng có thể cần **ưu tiên có chủ đích** hoặc **đổi tên**.
+There is no "keep the first file" rule that works for every type of metadata. A resource listing providers usually needs **merging**, while an application config file may need **intentional precedence** or **renaming**.
 
-### 9.1. ServiceLoader: trường hợp cần `ServicesResourceTransformer`
+### 9.1. ServiceLoader: When `ServicesResourceTransformer` Is Needed
 
-Một thư viện dùng Java `ServiceLoader` có thể chứa:
+A library using Java `ServiceLoader` may contain:
 
 ```text
 META-INF/services/com.example.spi.Converter
 ```
 
-Nội dung:
+Contents:
 
 ```text
 com.example.impl.JsonConverter
 com.example.impl.XmlConverter
 ```
 
-Nếu relocation đổi package của service interface hoặc provider classes, **đường dẫn descriptor và tên implementations cũng cần phù hợp**. Nếu nhiều dependency có cùng tên service file, nội dung cần được merge để không mất provider.
+If relocation renames the service interface or provider classes, **descriptor paths and implementation names must also match**. If multiple dependencies share the same service filename, their contents must be merged so no provider is lost.
 
-Cấu hình Shade:
+Shade configuration:
 
 ```xml
 <transformers>
@@ -601,13 +601,13 @@ Cấu hình Shade:
 </transformers>
 ```
 
-Transformers loại này xử lý ghép các `META-INF/services` entries và sửa tên classes sau relocation phù hợp. Tuy nhiên, **test thực tế `ServiceLoader.load(MyService.class)` vẫn bắt buộc** nếu ứng dụng dựa vào SPI, đặc biệt khi public API/shared class loader có thể tạo type identity mismatch.
+This transformer handles merging `META-INF/services` entries and rewriting relocated class names appropriately. Nevertheless, **actually testing `ServiceLoader.load(MyService.class)` remains mandatory** if the app relies on SPI, especially when public API/shared class loaders could cause type identity mismatches.
 
-**Tránh relocate public service interface** mà host runtime đang cần để tìm provider nếu phía host không được chuyển namespace tương ứng. Có thể chỉ relocate helper private implementations hoặc dùng thiết kế plugin isolation khác.
+**Avoid relocating a public service interface** that the host runtime uses to look up providers if the host side is not shifted to the matching namespace. You can relocate only private helper implementations or use another plugin isolation design.
 
-### 9.2. Manifest và executable shaded JAR
+### 9.2. Manifest and Executable Shaded JARs
 
-Để có `java -jar`, Shade có thể dùng:
+For `java -jar`, Shade can use:
 
 ```xml
 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
@@ -615,42 +615,42 @@ Transformers loại này xử lý ghép các `META-INF/services` entries và s�
 </transformer>
 ```
 
-Nếu không khai main entry point phù hợp, shaded JAR có thể có toàn bộ classes nhưng `java -jar` báo `no main manifest attribute`. Đừng nhầm lỗi manifest với relocation.
+Without a proper main entry point, the shaded JAR may have all classes yet `java -jar` fails with `no main manifest attribute`. Do not confuse manifest errors with relocation.
 
-### 9.3. Properties, XML và framework metadata
+### 9.3. Properties, XML, and Framework Metadata
 
-Một số resources nên merge theo cú pháp riêng thay vì nối chuỗi:
+Some resources should be merged syntactically rather than by naive concatenation:
 
-- `META-INF/spring.factories`/Spring auto-configuration metadata có yêu cầu riêng tùy framework/version.
-- `META-INF/plexus/components.xml` có transformer cho Plexus descriptors.
-- `META-INF/services` có service transformer.
-- Properties files có thể có key conflict, ordinal hoặc precedence riêng.
-- JSON/XML/YAML files dùng để đăng ký class names cần migration theo framework rules.
+- `META-INF/spring.factories`/Spring auto-configuration metadata have specific rules depending on framework/version.
+- `META-INF/plexus/components.xml` has a transformer for Plexus descriptors.
+- `META-INF/services` has the service transformer.
+- Properties files may have key conflicts, ordering, or precedence rules.
+- JSON/XML/YAML files registering class names need migration per framework rules.
 
-Shade có `AppendingTransformer`, `XmlAppendingTransformer`, `ComponentsXmlResourceTransformer` và các transformers khác. **Không áp dụng transformer chỉ vì tên giống**; đọc tài liệu của phiên bản đang dùng và test startup/feature thực tế.
+Shade provides `AppendingTransformer`, `XmlAppendingTransformer`, `ComponentsXmlResourceTransformer`, and other transformers. **Do not apply a transformer just because its name sounds similar**; read the documentation for your exact version and test actual startup/features.
 
-## 10. Duplicate classes: đọc cảnh báo nhưng không chữa bừa
+## 10. Duplicate Classes: Read Warnings Instead of Blindly Suppressing Them
 
-Shade có thể cảnh báo dạng:
+Shade may warn along the lines of:
 
 ```text
 ... has detected that some files are present in two or more JARs.
 When this happens, only one copy of the file is written into the uber jar.
 ```
 
-Đây là **thông điệp điển hình minh họa**, không cam kết log luôn có đúng câu chữ ở mọi phiên bản. Điều cần làm là tìm **đường dẫn class/resource trùng** và danh sách input artifacts chứa chúng.
+This is a **typical illustrative message**, not a guarantee that logs have identical wording in every version. What matters is finding the **colliding class/resource paths** and the list of input artifacts containing them.
 
-### Quy trình tìm nguồn xung đột
+### Workflow to Locate the Conflict Source
 
-1. Chạy `mvn dependency:tree` để xem graph thực tế.
-2. Xem log Shade để biết những artifact nào được đưa vào output.
-3. Với một class nghi trùng, kiểm tra `jar tf path/to/lib-a.jar` và `jar tf path/to/lib-b.jar`.
-4. Nếu trùng class do **cùng thư viện version khác**, trước tiên dùng dependency mediation/management để thống nhất version.
-5. Nếu trùng class do **hai artifacts khác GAV** và đều bắt buộc tồn tại, cân nhắc pre-shade một artifact hoặc classloader isolation.
-6. Nếu trùng metadata/resource, chọn transformer/filters có chủ đích.
-7. Build lại và test output cuối. **Không chỉ ẩn warnings**.
+1. Run `mvn dependency:tree` to inspect the actual graph.
+2. Check Shade logs to see which artifacts are included in output.
+3. For a suspected duplicate class, inspect `jar tf path/to/lib-a.jar` and `jar tf path/to/lib-b.jar`.
+4. If duplication comes from **different versions of the same library**, first use dependency mediation/management to unify the version.
+5. If duplication comes from **two artifacts with different GAVs** and both must exist, consider pre-shading one artifact or classloader isolation.
+6. If metadata/resources collide, pick intentional transformers/filters.
+7. Rebuild and test the final output. **Do not merely hide warnings**.
 
-### Các lệnh chẩn đoán
+### Diagnostic Commands
 
 ```bash
 mvn -B -ntp dependency:tree
@@ -659,313 +659,313 @@ mvn -B -ntp clean package
 jar tf target/shade-relocation-lab-1.0.0.jar
 ```
 
-Lưu ý `dependency:tree -Dverbose` phụ thuộc plugin version/capabilities; nếu cần chính xác, gọi goal bằng fully qualified coordinates/version:
+Note that `dependency:tree -Dverbose` depends on plugin version/capabilities; if exact behavior is needed, invoke the goal with fully qualified coordinates/version:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Các lệnh này xem graph Maven và output files; **không đảm bảo liệt kê mọi embedded class** nếu một dependency đã chứa các classes bên thứ ba trong chính JAR của nó.
+These commands inspect the Maven graph and output files; **they are not guaranteed to list every embedded class** if a dependency already bundles third-party classes inside its own JAR.
 
-### “Duplicate class” khác “duplicate resource”
+### "Duplicate Class" Differs from "Duplicate Resource"
 
-- Hai class cùng binary name: chỉ giữ một bản trong cùng class loader context, gây rủi ro linkage/runtime.
-- Hai files `META-INF/services/...`: thường cần merge danh sách providers.
-- Hai `LICENSE`/`NOTICE`: cần giữ nghĩa vụ pháp lý, không xóa tùy tiện.
-- Hai configs dùng cùng key/file path: phải hiểu precedence của framework hoặc đổi resource path.
-- Hai native libs cùng filename: có thể gây lỗi load theo OS/architecture.
+- Two classes with the same binary name: only one definition is kept in the same class loader context, risking linkage/runtime errors.
+- Two `META-INF/services/...` files: normally need merging of provider lists.
+- Two `LICENSE`/`NOTICE` files: must preserve legal obligations, do not delete arbitrarily.
+- Two configs using the same key/file path: must understand framework precedence or change resource paths.
+- Two native libs sharing a filename: can cause OS/architecture loading failures.
 
-**Không giải quyết một warning trùng `META-INF/LICENSE` bằng relocation class package**; đó là hai loại conflict khác nhau.
+**Do not resolve a duplicate `META-INF/LICENSE` warning using class package relocation**; those are two completely different kinds of conflicts.
 
-## 11. Relocation và public API: ranh giới quan trọng nhất của thư viện
+## 11. Relocation and Public API: The Most Important Boundary for Libraries
 
-Giả sử một SDK public method có signature:
+Suppose a public SDK method has the signature:
 
 ```java
 public org.apache.commons.lang3.tuple.Pair<String, String> transform();
 ```
 
-Đây là **đoạn method signature minh họa**, không phải source class độc lập. Nếu Shade relocate `org.apache.commons.lang3` trong binary SDK public API thành `dev.company.internal.shaded.lang3`, consumer compile với API mà họ mong đợi có thể không tương thích. Đã thay đổi **binary signature**, không còn chỉ là thay thư viện implementation private.
+This is an **illustrative method signature**, not a standalone source class. If Shade relocates `org.apache.commons.lang3` in the SDK's public binary API to `dev.company.internal.shaded.lang3`, consumers compiling against the expected API may become incompatible. You have changed the **binary signature**, no longer merely swapping a private implementation library.
 
-Cách thiết kế tốt hơn:
+Better design:
 
-- Giữ public API dùng Java platform types hoặc các domain API types của SDK.
-- Che implementation dependency bên trong classes private/internal.
-- Chỉ relocate implementation dependency khi không leak qua public signatures.
-- Viết consumer compatibility test dùng một project bên ngoài build SDK để xác minh public API thực sự.
-- Dùng semantic versioning khi một thay đổi relocation làm thay đổi API/ABI.
+- Keep public APIs using Java platform types or the SDK's own domain API types.
+- Hide implementation dependencies inside private/internal classes.
+- Only relocate implementation dependencies when they do not leak through public signatures.
+- Write consumer compatibility tests using an external project building against the SDK to verify the real public API.
+- Use semantic versioning whenever a relocation change alters the API/ABI.
 
-**Relocation không phải luôn là transparent change đối với người dùng thư viện.** Với executable application đóng gói để chạy độc lập, các class private có thể được relocate dễ dàng hơn vì không có consumer biên dịch against API của artifact.
+**Relocation is not always a transparent change to library users.** For a standalone executable application, private classes are easier to relocate because no external consumer compiles against the artifact's API.
 
-## 12. Publish shaded artifact và dependency-reduced POM
+## 12. Publishing Shaded Artifacts and Dependency-Reduced POMs
 
-Khi Shade gộp dependency classes vào output JAR, nếu published POM vẫn khai dependency gốc là **transitive runtime dependency**, consumer có thể tải thêm bản **unshaded** của thư viện ấy, tạo xung đột hoặc tăng kích thước classpath.
+When Shade bundles dependency classes into the output JAR, if the published POM still lists the original dependency as a **transitive runtime dependency**, consumers may download an extra **unshaded** copy of that library, causing conflicts or bloating the classpath.
 
-Vì vậy Shade có cơ chế tạo **dependency-reduced POM**:
+That is why Shade provides a mechanism to generate a **dependency-reduced POM**:
 
 ```xml
 <createDependencyReducedPom>true</createDependencyReducedPom>
 ```
 
-Đây là cấu hình trong Shade Plugin. Với chế độ mặc định phù hợp, nó có thể tạo `dependency-reduced-pom.xml` để bỏ những dependencies đã gộp khỏi phần dependency metadata dùng khi publish. **Không hiểu nó là “xóa mọi dependency trong project”**: còn phụ thuộc filters, optional/runtime/provided scopes, exclusions và các quyết định shading thực tế.
+This is a Shade Plugin setting. Under the appropriate default mode, it can generate `dependency-reduced-pom.xml` to omit bundled dependencies from the dependency metadata used on publish. **Do not think of it as "deleting every dependency in the project"**: it still depends on filters, `optional`/`runtime`/`provided` scopes, exclusions, and actual shading decisions.
 
-### Shaded artifact thay main artifact hay attach classifier?
+### Should the Shaded Artifact Replace Main or Attach a Classifier?
 
-Một số kiểu:
+Common styles:
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 | --- | --- |
-| Shade mặc định, không `outputFile`/classifier riêng | Thường thay artifact chính bằng shaded output |
-| `shadedArtifactAttached=true` và `shadedClassifierName=shaded` | Attach shaded artifact thành artifact phụ với classifier thay vì chỉ dùng main artifact |
-| `outputFile` custom | Ghi output vào file chỉ định; theo tài liệu Shade, không tự thay main artifact hoặc attach classifier như đường đi mặc định |
-| `createDependencyReducedPom=true` | Tạo reduced POM để metadata khớp các dependencies đã embed |
+| Default Shade, no `outputFile`/custom classifier | Normally replaces the main artifact with the shaded output |
+| `shadedArtifactAttached=true` and `shadedClassifierName=shaded` | Attaches the shaded artifact as a secondary artifact with classifier instead of only replacing main |
+| Custom `outputFile` | Writes output to the specified file; per Shade docs, does not automatically replace main or attach classifier via the default path |
+| `createDependencyReducedPom=true` | Generates a reduced POM so metadata matches embedded dependencies |
 
-Đừng nghĩ “đặt classifier `shaded` thì mọi consumer tự chọn bản shaded”. Consumer phải phụ thuộc đúng artifact/classifier hoặc project phải publish main artifact theo chiến lược đã định.
+Do not assume "setting classifier `shaded` makes every consumer automatically pick the shaded variant". Consumers must explicitly depend on the right artifact/classifier, or the project must publish the main artifact according to the intended strategy.
 
-### Tránh đổi tên/đường dẫn POM một cách tùy tiện
+### Avoid Arbitrarily Changing the POM Path/Name
 
-Theo tài liệu plugin, option `dependencyReducedPomLocation` có những hệ quả đối với basedir trong các execution tiếp theo. Không đặt một đường dẫn tùy ý chỉ để tránh file `dependency-reduced-pom.xml` xuất hiện ở root nếu chưa hiểu hành vi plugin/version.
+Per plugin documentation, `dependencyReducedPomLocation` has side effects on `basedir` for subsequent executions. Do not set an arbitrary path just to keep `dependency-reduced-pom.xml` out of root without understanding your plugin version's behavior.
 
-Nếu repository cần metadata nhất quán cho consumer, hãy test:
+If a repository needs consistent consumer metadata, test:
 
-- `mvn clean install` trong sandbox.
-- Một consumer project mới resolve artifact đã install.
-- `mvn dependency:tree` trên consumer.
-- Kiểm tra main/classifier thực sự được tải và classpath không có bản dependency gốc không mong đợi.
-- Chạy consumer smoke test với artifact đã publish, không chỉ với project workspace.
+- `mvn clean install` in a sandbox.
+- A fresh consumer project resolving the installed artifact.
+- `mvn dependency:tree` on the consumer.
+- Checking which main/classifier actually gets downloaded and confirming the classpath has no unexpected unshaded copy.
+- Running a consumer smoke test against the published artifact, not just the project workspace.
 
-## 13. Reflection, serialization, JPMS và tình huống khó
+## 13. Reflection, Serialization, JPMS, and Tricky Edge Cases
 
-### 13.1. Reflection và tên lớp dạng chuỗi
+### 13.1. Reflection and String Class Names
 
-Nếu code gọi:
+If code calls:
 
 ```java
 Class<?> type = Class.forName("org.apache.commons.lang3.StringUtils");
 ```
 
-đây là **một statement minh họa**. Một số bản Shade có hỗ trợ remap **string constants**, nhưng **không bảo đảm** một chuỗi lớp được ghép động, lấy từ database/config JSON hoặc từ lệnh CLI sẽ được sửa. Nếu app thật dựa vào reflection, cần test toàn bộ workflow và có thể sửa config/loader code hoặc tránh relocate package đó.
+that is an **illustrative statement**. Some Shade versions support remapping **string constants**, yet **there is no guarantee** a dynamically concatenated class string, or one loaded from a database/JSON config or CLI argument, will be rewritten. If a real app relies on reflection, test the full workflow and either adjust config/loader code or avoid relocating that package.
 
-Đừng dùng việc `StringUtils.class.getName()` chạy đúng trong demo làm bằng chứng `Class.forName("...")` với mọi kiểu input đều đúng.
+Do not take `StringUtils.class.getName()` working in the demo as proof that `Class.forName("...")` works with every kind of input.
 
-### 13.2. Serialization và dữ liệu bền vững
+### 13.2. Serialization and Persistent Data
 
-Binary class name có thể xuất hiện trong Java serialization stream hoặc persisted metadata. Sau khi relocation, quá trình deserialize dữ liệu cũ có thể lỗi vì tên lớp khác. Hãy xem tương thích dữ liệu trước khi đưa một shaded class vào disk/network protocol hoặc public API.
+Binary class names can appear in Java serialization streams or persisted metadata. After relocation, deserializing old data may fail because the class name changed. Evaluate data compatibility before putting a shaded class into disk/network protocols or public APIs.
 
-### 13.3. JPMS module path
+### 13.3. JPMS Module Path
 
-Maven Shade thường được dùng theo **classpath/uber JAR**. Nếu app dùng Java Platform Module System và `module-info.class`, relocation có thể ảnh hưởng `exports`/`opens`/`uses`/`provides`, module names và split-package checks. Đừng giả định cách chạy:
+Maven Shade is typically used in **classpath/uber JAR** setups. If an app uses the Java Platform Module System and `module-info.class`, relocation can affect `exports`/`opens`/`uses`/`provides`, module names, and split-package checks. Do not assume running:
 
 ```bash
 java -jar target/shade-relocation-lab-1.0.0.jar
 ```
 
-tương đương:
+is equivalent to:
 
 ```bash
 java --module-path target/shade-relocation-lab-1.0.0.jar --module module.name
 ```
 
-Tên `module.name` chỉ minh họa; module path invocation cần module metadata hợp lệ và main class phù hợp. Với JPMS, hãy kiểm tra mục tiêu vận hành rồi quyết định dùng Shade, Maven JLink Plugin hoặc module packaging khác.
+`module.name` is just illustrative; module path invocation requires valid module metadata and a matching main class. With JPMS, review operational goals before deciding between Shade, Maven JLink Plugin, or other module packaging.
 
-### 13.4. Multi-release và binary compatibility
+### 13.4. Multi-Release and Binary Compatibility
 
-Một multi-release JAR có các classes dành cho những JDK khác nhau dưới `META-INF/versions/N`. Khi shade, phải xem artifact đầu vào có dạng này không, bản plugin có xử lý phù hợp không và runtime tests trên các JDK đích. Một warning liên quan `module-info.class` hoặc multi-release JAR không nên bị xóa bừa bằng filter mà không hiểu hậu quả.
+A multi-release JAR has classes targeting different JDKs under `META-INF/versions/N`. When shading, check whether input artifacts use this layout, whether the plugin version handles it properly, and run runtime tests across target JDKs. Warnings about `module-info.class` or multi-release JARs should not be blindly stripped with filters without understanding the consequences.
 
-### 13.5. Signed JARs, licensing và supply chain
+### 13.5. Signed JARs, Licensing, and Supply Chain
 
-Gộp và rewrite JAR làm thay đổi bytes, khiến signature metadata gốc không còn chứng minh tính toàn vẹn của output. Filters trong demo giúp tránh lỗi signature metadata mâu thuẫn, nhưng tổ chức vẫn cần:
+Merging and rewriting JARs changes bytes, meaning original signature metadata no longer proves integrity of the output. Filters in the demo help prevent conflicting signature metadata errors, yet organizations still must:
 
-- Xác minh artifact đầu vào từ repository đáng tin.
-- Giữ LICENSE/NOTICE theo yêu cầu pháp lý.
-- Ghi nhận SBOM/dependency provenance, kể cả khi package đã relocate.
-- Scan vulnerabilities theo **nguồn dependency gốc**; việc đổi package name không vá lỗ hổng.
-- Ký/checksum lại artifact phát hành theo policy.
+- Verify input artifacts from trusted repositories.
+- Preserve `LICENSE`/`NOTICE` per legal obligations.
+- Record SBOM/dependency provenance, even when packages are relocated.
+- Scan vulnerabilities against **original dependency origins**; renaming a package does not patch vulnerabilities.
+- Re-sign/checksum the release artifact per policy.
 
-**Relocation không phải biện pháp bảo mật để che giấu thư viện lỗi thời hoặc loại CVE**. Nó chỉ thay namespace trong một số lớp bytecode/resources.
+**Relocation is not a security measure to hide outdated libraries or eliminate CVEs.** It only changes namespaces in certain bytecode classes/resources.
 
-## 14. Khi nào không nên relocation?
+## 14. When Should You Not Relocate?
 
-Không nên lấy relocation làm phản xạ mặc định với mọi dependency conflict:
+Do not treat relocation as an automatic reflex for every dependency conflict:
 
-- Có thể nâng các dependencies lên version tương thích và giải quyết bằng `dependencyManagement`.
-- Consumer cần dùng public API types của chính dependency ấy.
-- Library có reflection/JNI/serialization/configuration không thể kiểm soát.
-- Có yêu cầu JPMS module path chặt chẽ và relocation làm hỏng module descriptors.
-- Một dependency cần được shared giữa host và plugin thông qua class identity.
-- Hai input JAR đã chứa cùng FQCN và bạn chưa tách được artifact cần relocate trước merge.
-- Việc shade làm mất resource metadata/ServiceLoader providers không thể sửa/test.
-- Bạn chỉ cần một distribution ZIP chứa JARs riêng; Assembly Plugin có thể đơn giản và minh bạch hơn.
+- Dependencies can be upgraded to compatible versions and resolved via `dependencyManagement`.
+- Consumers need to use the dependency's own public API types.
+- The library relies on uncontrollable reflection/JNI/serialization/configuration.
+- Strict JPMS module path rules apply and relocation breaks module descriptors.
+- A dependency must be shared between host and plugin via class identity.
+- Two input JARs already contain the same FQCN and you have not isolated the artifact to relocate before merging.
+- Shading breaks resource metadata/`ServiceLoader` providers in ways that cannot be fixed/tested.
+- You only need a distribution ZIP containing separate JARs; Assembly Plugin can be simpler and more transparent.
 
-Một conflict warning có thể chỉ ra **dependency graph không lành mạnh**. Fix đúng ở dependency/model là lựa chọn ưu tiên nếu khả thi.
+A conflict warning can signal an **unhealthy dependency graph**. Fixing it cleanly at the dependency/model level is the preferred option whenever feasible.
 
-## 15. Quy trình kiểm tra relocation trước khi release
+## 15. Pre-Release Relocation Verification Workflow
 
-### Bước 1 — xác minh graph dependency
+### Step 1 — Verify the Dependency Graph
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Xác định dependency nào thực sự cung cấp class muốn relocate. Nếu hai dependencies khác nhau cùng đóng class FQCN, đừng để relocation cuối gộp cả hai vào cùng namespace.
+Identify which dependency actually provides the class to relocate. If two distinct dependencies both ship the same FQCN, do not let a final relocation merge both into the same namespace.
 
-### Bước 2 — xem effective plugin config
+### Step 2 — Inspect Effective Plugin Configuration
 
 ```bash
 mvn help:effective-pom
 ```
 
-Tìm `maven-shade-plugin`, `relocations`, `filters`, `artifactSet`, `transformers`, `minimizeJar` và `createDependencyReducedPom`. Parent `pluginManagement` có thể ảnh hưởng version/config; phải xem **đúng module**.
+Look for `maven-shade-plugin`, `relocations`, `filters`, `artifactSet`, `transformers`, `minimizeJar`, and `createDependencyReducedPom`. Parent `pluginManagement` can influence versions/configs; inspect the **right module**.
 
-### Bước 3 — build sạch
+### Step 3 — Clean Build
 
 ```bash
 mvn -B -ntp clean package
 ```
 
-Dùng `clean` để output cũ không che lỗi. Xem Shade log có duplicate entries, artifact includes/excludes hoặc warnings không.
+Use `clean` so stale outputs do not mask bugs. Check Shade logs for duplicate entries, artifact includes/excludes, or warnings.
 
-### Bước 4 — kiểm tra class entries
+### Step 4 — Inspect Class Entries
 
 ```bash
 jar tf target/shade-relocation-lab-1.0.0.jar
 ```
 
-Tìm namespace mới, kiểm tra namespace cũ không còn những classes đã được relocate. Đối chiếu service descriptors và resource files cần thiết.
+Look for the new namespace and verify the old namespace no longer holds the relocated classes. Cross-check service descriptors and required resource files.
 
-### Bước 5 — kiểm tra bytecode refs
+### Step 5 — Inspect Bytecode References
 
 ```bash
 javap -classpath target/shade-relocation-lab-1.0.0.jar -c dev.lesson.app.Main
 ```
 
-Xác minh các references trong `Main.class` đã trỏ sang relocated class.
+Verify references in `Main.class` point to the relocated class.
 
-### Bước 6 — chạy executable JAR và test tính năng động
+### Step 6 — Run the Executable JAR and Test Dynamic Features
 
 ```bash
 java -jar target/shade-relocation-lab-1.0.0.jar
 ```
 
-Với demo, kỳ vọng:
+For the demo, expect:
 
 ```text
 RESULT=Hello maven
 CLASS=dev.lesson.internal.shaded.lang3.StringUtils
 ```
 
-Với ứng dụng thật, bổ sung `ServiceLoader` smoke tests, reflection, config loading, JNI/native, test framework startup và serialized data backward compatibility khi liên quan.
+For real applications, add `ServiceLoader` smoke tests, reflection, config loading, JNI/native, framework startup tests, and serialized data backward-compatibility tests where relevant.
 
-### Bước 7 — kiểm tra consumer/published metadata
+### Step 7 — Verify Consumer/Published Metadata
 
 ```bash
 mvn -B -ntp clean install
 ```
 
-Trong một **project consumer khác**, thử resolve artifact vừa install và chạy code sử dụng API public; xem dependency tree để phát hiện bản unshaded bị kéo theo.
+In a **separate consumer project**, resolve the newly installed artifact and run code using the public API; inspect the dependency tree to catch any unshaded copies being pulled in.
 
-### Bước 8 — so sánh môi trường vận hành
+### Step 8 — Compare Runtime Environments
 
-Thử trên các JDK 17+ được hỗ trợ, classpath/module-path setup dự kiến, container/CI runtime đúng và đường release artifact thực tế. Đừng chỉ chạy với `target/classes` vì `target/classes` chứa **bytecode chưa shade** và không chứng minh output JAR được rewrite đúng.
+Test on supported JDK 17+ versions, expected classpath/module-path setups, proper container/CI runtimes, and real release artifact paths. Do not only run against `target/classes` because `target/classes` holds **unshaded bytecode** and does not prove the output JAR was rewritten properly.
 
-## 16. Bảng chẩn đoán xung đột class/package
+## 16. Class/Package Conflict Diagnostic Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra/xử lý |
+| Symptom | Possible Cause | How to Investigate/Fix |
 | --- | --- | --- |
-| `NoSuchMethodError` sau khi gộp JAR | Đã load class version khác API compile | Tìm class binary name, dependency tree, duplicate JAR entries |
-| `ClassNotFoundException` tên package gốc | Reflection/config dùng tên cũ sau relocation | Kiểm tra FQCN strings, resource metadata, loader code |
-| `NoClassDefFoundError` tên package mới | Relocated class hoặc dependency của nó không được embed/không load | Xem `jar tf`, filters, artifactSet, javap bytecode refs |
-| `ServiceConfigurationError` | Mất/sai `META-INF/services`, provider class bị relocate mà descriptor không khớp | Dùng ServicesResourceTransformer và test ServiceLoader |
-| Maven Shade cảnh báo overlapping classes | Nhiều inputs chứa cùng entry path | Xem input JARs, loại bản dư hoặc shade riêng một artifact trước |
-| Sau relocation vẫn còn duplicate class | Cả hai inputs cùng bị relocate tới một output name | Điều chỉnh kiến trúc/tách pre-shade; pattern chung không phân biệt artifact nguồn |
-| `NoSuchFieldError` ở consumer | API binary signature/field type thay đổi hoặc class khác version | Kiểm tra public API và compatibility tests |
-| `SecurityException: Invalid signature file digest` | Chữ ký cũ của JAR bị thay bytes | Kiểm tra filters chữ ký và policy artifact signing |
-| `ClassNotFoundException` khi `minimizeJar=true` | Dynamic/reflection-loaded class bị loại | Tắt minimize, cấu hình entry points phù hợp, test |
-| `java -jar` báo no main manifest | Thiếu ManifestResourceTransformer/mainClass hợp lệ | Đọc META-INF/MANIFEST.MF, kiểm tra main class |
-| `java -jar` chạy nhưng `java --module-path` lỗi | Module descriptors/classpath vs JPMS khác nhau | Xem module-info, module names, exports/opens, packaging |
-| Consumer kéo thêm thư viện gốc | POM publish chưa reduced hoặc artifact classifier không đúng | Kiểm tra reduced POM và consumer dependency tree |
-| Bản gốc `original-*.jar` vẫn chứa package cũ | Bạn kiểm tra nhầm JAR trước Shade | Chạy đúng main shaded artifact |
-| Ứng dụng thiếu XML/JSON config sau shade | Resource conflict/filter hoặc hard-coded path | Kiểm tra resources, transformer, tests |
-| Vulnerability scanner không thấy lib sau relocate | Tên package đã đổi nhưng dependency nguồn vẫn tồn tại | Duy trì SBOM, provenance, scan theo artifact origin |
+| `NoSuchMethodError` after merging JARs | Loaded a class version different from compile API | Find binary class name, dependency tree, duplicate JAR entries |
+| `ClassNotFoundException` with original package name | Reflection/config uses old name after relocation | Check FQCN strings, resource metadata, loader code |
+| `NoClassDefFoundError` with new package name | Relocated class or its dependency not embedded/loaded | Check `jar tf`, filters, `artifactSet`, `javap` bytecode refs |
+| `ServiceConfigurationError` | Missing/wrong `META-INF/services`, provider relocated without matching descriptor | Use `ServicesResourceTransformer` and test `ServiceLoader` |
+| Maven Shade warns overlapping classes | Multiple inputs share the same entry path | Inspect input JARs, exclude duplicate or pre-shade one artifact first |
+| Duplicate class still exists after relocation | Both inputs were relocated to the same output name | Adjust architecture/separate pre-shade; shared pattern does not distinguish input artifacts |
+| `NoSuchFieldError` in consumer | Public API binary signature/field type changed or version mismatch | Check public API and compatibility tests |
+| `SecurityException: Invalid signature file digest` | Old JAR signatures invalidated by modified bytes | Review signature filters and artifact signing policy |
+| `ClassNotFoundException` when `minimizeJar=true` | Dynamically/reflectively loaded class was dropped | Disable minimize or set `entryPoints`, and test |
+| `java -jar` reports no main manifest | Missing `ManifestResourceTransformer`/valid `mainClass` | Read `META-INF/MANIFEST.MF`, check main class |
+| `java -jar` works yet `java --module-path` fails | Module descriptors/classpath vs JPMS differ | Check `module-info`, module names, exports/opens, packaging |
+| Consumer pulls original library too | Published POM not reduced or wrong classifier | Inspect reduced POM and consumer dependency tree |
+| `original-*.jar` still holds old package | Inspecting the pre-Shade JAR by mistake | Run the right main shaded artifact |
+| App misses XML/JSON config after shade | Resource conflict/filter or hard-coded path | Check resources, transformers, tests |
+| Vulnerability scanner misses lib after relocation | Package renamed yet origin dependency still exists | Maintain SBOM, provenance, scan by artifact origin |
 
-### Dùng log debug khi thật sự cần
+### Use Debug Logs Only When Necessary
 
 ```bash
 mvn -B -ntp -e clean package
 mvn -B -ntp -X clean package
 ```
 
-`-e` giúp lấy stacktrace; `-X` in nhiều thông tin resolution/shading và có thể chứa URL repository, local paths, system properties hoặc dữ liệu nhạy cảm. Chỉ dùng tại nơi có quyền phù hợp và **redact thông tin nhạy cảm** trước khi chia sẻ.
+`-e` prints stack traces; `-X` prints extensive resolution/shading details and may expose repository URLs, local paths, system properties, or sensitive data. Use only in authorized environments and **redact sensitive information** before sharing.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1:** Relocation chỉ đổi tên thư mục trong JAR, không sửa bytecode?
+**Q1:** Relocation only renames directories inside the JAR without modifying bytecode?
 
-**Đáp án:** Sai. Shade Plugin sửa class entries **và** bytecode symbolic references để các classes có thể link với namespace đã đổi.
+**A:** False. Shade Plugin rewrites class entries **and** bytecode symbolic references so classes can link under the renamed namespace.
 
-**Câu 2:** Maven có hai phiên bản cùng GAV trong dependency graph. Relocation cuối có tự giúp app dùng cả hai?
+**Q2:** Maven has two versions of the same GAV in the dependency graph. Does final relocation automatically let the app use both?
 
-**Đáp án:** Không. Maven dependency mediation thường chỉ resolve một version của cùng artifact key. Muốn giữ hai bản phải có thiết kế riêng, ví dụ pre-shade một dependency thành artifact/namespace riêng rồi mới consume.
+**A:** No. Maven dependency mediation normally resolves only one version per artifact key. Keeping both copies requires a separate design, such as pre-shading one dependency into its own artifact/namespace before consuming it.
 
-**Câu 3:** Hai JAR khác GAV cùng chứa `com.acme.Parser`. Một relocation `com.acme -> internal.acme` trong final uber JAR có chắc giữ cả hai?
+**Q3:** Two JARs with different GAVs both contain `com.acme.Parser`. Will one relocation `com.acme -> internal.acme` in the final uber JAR safely keep both?
 
-**Đáp án:** Không. Cả hai class có thể bị chuyển tới **cùng output path `internal/acme/Parser.class`**, collision còn nguyên. Cần loại bản dư hoặc xử lý cách ly từng dependency trước khi merge.
+**A:** No. Both classes may be moved to the **exact same output path `internal/acme/Parser.class`**, keeping the collision intact. You must drop the redundant one or isolate each dependency prior to merging.
 
-**Câu 4:** POM có `<relocation>org.apache.commons.lang3 -> dev.lesson.internal.shaded.lang3`. Có phải sửa `import org.apache.commons.lang3.StringUtils` trong Java source demo trước khi build?
+**Q4:** The POM has `<relocation>org.apache.commons.lang3 -> dev.lesson.internal.shaded.lang3</relocation>`. Must we edit `import org.apache.commons.lang3.StringUtils` in the demo Java source before building?
 
-**Đáp án:** Không cần với cách dùng Shade ở phase package. Source compile với dependency gốc; Shade rewrite bytecode sau compile.
+**A:** Not with Shade in the `package` phase. Source compiles against the original dependency; Shade rewrites bytecode after compilation.
 
-**Câu 5:** `ServiceLoader` không tìm được provider sau shade. Nên kiểm tra gì?
+**Q5:** `ServiceLoader` fails to find a provider after shading. What should be checked?
 
-**Đáp án:** `META-INF/services` path/provider names, `ServicesResourceTransformer`, public SPI interface identity và việc classes đã relocate. Chạy test ServiceLoader thay vì chỉ nhìn build success.
+**A:** `META-INF/services` paths/provider names, `ServicesResourceTransformer`, public SPI interface identity, and relocated classes. Run a `ServiceLoader` test instead of relying only on build success.
 
-**Câu 6:** Assembly `jar-with-dependencies` có hỗ trợ `<relocations>` như Shade không?
+**Q6:** Does Assembly `jar-with-dependencies` support `<relocations>` like Shade?
 
-**Đáp án:** Không. Assembly có hỗ trợ cơ bản cho uber JAR, còn bytecode package relocation thuộc chức năng của Shade.
+**A:** No. Assembly offers basic uber JAR support, while bytecode package relocation belongs to Shade's feature set.
 
-**Câu 7:** Chạy `mvn clean package` thành công có chứng minh public SDK API tương thích sau relocation?
+**Q7:** Does `mvn clean package` succeeding prove public SDK API compatibility after relocation?
 
-**Đáp án:** Không. API signatures có thể bị rewrite; cần consumer compatibility tests và xem binary names thực tế.
+**A:** No. API signatures may have been rewritten; consumer compatibility tests and checks of actual binary names are required.
 
-**Câu 8:** Có nên bật `minimizeJar=true` ngay khi muốn sửa một class conflict?
+**Q8:** Should `minimizeJar=true` be enabled immediately when trying to fix a class conflict?
 
-**Đáp án:** Không nên. Minimization có thể loại classes dùng qua reflection/SPI. Trước tiên hiểu xung đột, chọn đúng artifact/relocation rồi kiểm tra với minimize false.
+**A:** No. Minimization can strip classes used via reflection/SPI. First understand the conflict, pick the right artifacts/relocation, and test with `minimizeJar=false`.
 
-**Câu 9:** Relocation loại bỏ rủi ro CVE trong Commons Lang3?
+**Q9:** Does relocation eliminate CVE risks in Commons Lang3?
 
-**Đáp án:** Không. Đổi package name không vá hành vi có lỗ hổng; phải nâng dependency version, theo dõi SBOM và scan đúng nguồn gốc.
+**A:** No. Renaming a package does not patch vulnerable behavior; you must upgrade the dependency version, track SBOMs, and scan original origins.
 
-**Câu 10:** Trong demo, `java -jar` in `CLASS=dev.lesson.internal.shaded.lang3.StringUtils` chứng minh điều gì?
+**Q10:** In the demo, what does `java -jar` printing `CLASS=dev.lesson.internal.shaded.lang3.StringUtils` prove?
 
-**Đáp án:** Chương trình dùng class literal đã tham chiếu namespace mới trong shaded bytecode và class được load thành công; nó không chứng minh mọi reflection/config/ServiceLoader use case đã được xử lý.
+**A:** It proves the program's class literal references the new namespace in shaded bytecode and the class loaded successfully; it does not prove all reflection/config/`ServiceLoader` cases are handled.
 
-## 18. Checklist trước khi chốt Shade relocation
+## 18. Checklist Before Finalizing Shade Relocation
 
-- [ ] Đã xác định root cause: cùng GAV khác version, class trùng giữa khác GAV, resource conflict hay module issue?
-- [ ] Đã thử giải pháp đơn giản hơn: update dependency, BOM/dependencyManagement, exclusions.
-- [ ] Biết những JARs thực tế được đưa vào Shade output (artifactSet).
-- [ ] Chọn `pattern` cụ thể, namespace `shadedPattern` thuộc project và không đụng public API.
-- [ ] Không relocate cả hai conflicting inputs vào cùng một output binary name.
-- [ ] Nếu phải dùng hai thư viện có package trùng, đã thiết kế pre-shaded artifact hoặc class loader boundary phù hợp.
-- [ ] Đã pin Shade Plugin version và kiểm tra compat với Maven/JDK.
-- [ ] `Main-Class` đúng nếu cần executable JAR.
-- [ ] Có ServicesResourceTransformer khi dependency dùng ServiceLoader.
-- [ ] Đã kiểm tra resources (Spring/Plexus/properties/JSON/XML) và các đường FQCN hard-coded.
-- [ ] Không xóa LICENSE/NOTICE hoặc che provenance/security policy.
-- [ ] Đã xử lý signature metadata của inputs bị rewrite theo đúng chính sách.
-- [ ] `minimizeJar` chỉ được bật sau khi kiểm thử dynamic class loading.
-- [ ] `createDependencyReducedPom`/classifier/outputFile được thiết kế theo cách publish artifact.
-- [ ] Đã xác minh bằng `jar tf` rằng packages mới xuất hiện và packages cũ không còn ngoài mong đợi.
-- [ ] Đã dùng `javap -c` kiểm tra bytecode references được rewrite.
-- [ ] Đã chạy `java -jar` trên shaded artifact cuối thay vì `target/classes`.
-- [ ] Đã test reflection, ServiceLoader, config, serialization, native/JNI, JPMS khi project sử dụng.
-- [ ] Đã chạy consumer test nếu shaded artifact là thư viện public.
-- [ ] Đã kiểm tra consumer dependency tree để không tải thêm bản unshaded không cần thiết.
-- [ ] Đã giữ SBOM/scan vulnerabilities gắn với dependency gốc, không coi relocation là vá bảo mật.
+- [ ] Identified the root cause: same GAV different version, duplicate class across GAVs, resource conflict, or module issue?
+- [ ] Tried simpler solutions first: upgrading dependencies, BOM/`dependencyManagement`, exclusions.
+- [ ] Know which JARs actually enter Shade output (`artifactSet`).
+- [ ] Chose a specific `pattern` and a project-owned `shadedPattern` that does not touch public APIs.
+- [ ] Not relocating two conflicting inputs into the same output binary name.
+- [ ] If two libraries with overlapping packages must be used, designed a pre-shaded artifact or appropriate class loader boundary.
+- [ ] Pinned Shade Plugin version and checked Maven/JDK compatibility.
+- [ ] `Main-Class` is correct if an executable JAR is needed.
+- [ ] `ServicesResourceTransformer` is present when dependencies use `ServiceLoader`.
+- [ ] Audited resources (Spring/Plexus/properties/JSON/XML) and hard-coded FQCN paths.
+- [ ] Did not delete `LICENSE`/`NOTICE` or obscure provenance/security policy.
+- [ ] Handled signature metadata of rewritten inputs according to policy.
+- [ ] `minimizeJar` enabled only after testing dynamic class loading.
+- [ ] `createDependencyReducedPom`/classifier/`outputFile` designed according to how the artifact is published.
+- [ ] Verified with `jar tf` that new packages appear and old packages do not remain unexpectedly.
+- [ ] Used `javap -c` to verify bytecode references were rewritten.
+- [ ] Ran `java -jar` on the final shaded artifact rather than `target/classes`.
+- [ ] Tested reflection, `ServiceLoader`, configs, serialization, native/JNI, JPMS where used by the project.
+- [ ] Ran consumer tests if the shaded artifact is a public library.
+- [ ] Checked consumer dependency tree so unshaded copies are not pulled unnecessarily.
+- [ ] Kept SBOM/vulnerability scans tied to original dependencies, never treating relocation as a security patch.
 
-**Kết luận:** **Maven Shade relocation** là một cơ chế đổi **binary namespace của classes được gộp** để tạo một bản dependency private và giảm xung đột classpath. Nó hiệu quả khi được đặt **đúng ranh giới artifact và public API**, kết hợp resource transformers và test runtime. **Assembly** tập trung vào gom/đóng gói phân phối, không thay thế Shade relocation. Với xung đột thật giữa hai class trùng tên, hãy xác định dependency graph và cách build từng artifact trước khi đặt một rule rewrite; **relocation áp dụng chung lên hai bản trùng có thể chỉ di chuyển xung đột sang tên mới**.
+**Conclusion:** **Maven Shade relocation** is a mechanism that renames the **binary namespace of bundled classes** to create a private dependency copy and reduce classpath conflicts. It is effective when placed at the **right artifact and public API boundaries**, combined with resource transformers and runtime tests. **Assembly** focuses on bundling/packaging distributions, not replacing Shade relocation. For real conflicts between identically named classes, inspect the dependency graph and each artifact's build before writing a rewrite rule; **applying one relocation across two colliding copies may merely move the collision to a new name**.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Apache Maven Shade Plugin — Introduction](https://maven.apache.org/plugins/maven-shade-plugin/)
 - [Maven Shade Plugin 3.6.2 — Relocating Classes](https://maven.apache.org/plugins/maven-shade-plugin/examples/class-relocation.html)

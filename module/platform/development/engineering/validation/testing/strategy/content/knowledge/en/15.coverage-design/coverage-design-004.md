@@ -1,371 +1,371 @@
-# Thiết kế bao phủ: Chọn bảng quyết định hoặc mô hình trạng thái cho quy tắc nghiệp vụ
+# Coverage Design: Choosing Decision Tables or State Models for Business Rules
 
-## 1. Vì sao cần chọn đúng cách mô hình hóa quy tắc?
+## 1. Why Choose the Right Way to Model Rules?
 
-Quy tắc nghiệp vụ thường không chỉ là một điều kiện đơn lẻ. Kết quả có thể phụ thuộc vào nhiều yếu tố như vai trò người dùng, loại giao dịch, thời điểm, số dư, trạng thái hiện tại, quyền hạn và lịch sử xử lý. Nếu chỉ viết một vài ca kiểm thử theo ví dụ thuận tiện, nhóm dễ bỏ sót tổ hợp điều kiện hoặc chuyển trạng thái bất hợp lệ.
+Business rules are rarely a single isolated condition. Outcomes can depend on multiple factors such as user role, transaction type, timing, balance, current state, permissions, and processing history. Writing only a few convenient example test cases makes it easy to miss condition combinations or invalid state transitions.
 
-Hai kỹ thuật hữu ích để làm rõ và thiết kế độ bao phủ là **bảng quyết định (decision table)** và **mô hình trạng thái (state model/state machine)**:
+Two useful techniques for clarifying and designing coverage are the **decision table** and the **state model/state machine**:
 
-- Bảng quyết định mô tả cách kết hợp các điều kiện đầu vào để chọn hành động hoặc kết quả nghiệp vụ.
-- Mô hình trạng thái mô tả vòng đời của một đối tượng, những sự kiện có thể làm thay đổi trạng thái và điều kiện để chuyển tiếp.
+- A decision table describes how combinations of input conditions select a business action or outcome.
+- A state model describes an object's lifecycle, events that can change its state, and conditions required for transitions.
 
-Trong **VALIDATION_TESTING_STRATEGY**, lựa chọn đúng kỹ thuật giúp nhóm chuyển quy tắc thành tập kiểm thử có cấu trúc, phát hiện trường hợp thiếu hoặc mâu thuẫn và giải thích rõ phần hành vi đã được bao phủ.
+In **VALIDATION_TESTING_STRATEGY**, choosing the right technique helps teams turn rules into structured test suites, uncover missing or conflicting cases, and clearly explain which behaviors are covered.
 
-Không nên chọn kỹ thuật theo thói quen hoặc theo công cụ đang có. Hãy xem điều gì quyết định kết quả của quy tắc:
+Do not pick a technique out of habit or because of existing tools. Look at what drives the rule's outcome:
 
-- Nếu câu hỏi chính là “với tổ hợp điều kiện này, hệ thống phải làm gì?”, bảng quyết định thường phù hợp.
-- Nếu câu hỏi chính là “đối tượng đang ở trạng thái nào và sự kiện nào được phép đưa nó sang trạng thái khác?”, mô hình trạng thái thường phù hợp.
-- Nếu nghiệp vụ vừa có nhiều điều kiện quyết định vừa có vòng đời nhiều bước, có thể dùng cả hai và liên kết chúng.
+- If the main question is "given this combination of conditions, what must the system do?", a decision table is usually appropriate.
+- If the main question is "what state is the object in, and which events are allowed to move it to another state?", a state model is usually appropriate.
+- If the business logic has both multi-condition decisions and a multi-step lifecycle, use both and link them together.
 
-## 2. Bảng quyết định là gì?
+## 2. What Is a Decision Table?
 
-Bảng quyết định trình bày các điều kiện, tổ hợp giá trị điều kiện và hành động tương ứng. Mỗi cột quy tắc (rule) biểu diễn một trường hợp hoặc một nhóm trường hợp mà kết quả phải nhất quán.
+A decision table presents conditions, combinations of condition values, and corresponding actions. Each rule column represents a case or group of cases where the outcome must be consistent.
 
-Một bảng cơ bản gồm:
+A basic table includes:
 
-| Phần | Nội dung |
+| Component | Content |
 | --- | --- |
-| Điều kiện (conditions) | Các yếu tố ảnh hưởng đến quyết định, ví dụ vai trò, thời hạn, số dư hoặc trạng thái |
-| Giá trị điều kiện | Giá trị hoặc miền giá trị có thể nhận, ví dụ Có/Không, Đúng/Sai, trong hạn/quá hạn |
-| Quy tắc (rules) | Mỗi cột hoặc hàng xác định một tổ hợp điều kiện cần xử lý |
-| Hành động (actions) | Kết quả nghiệp vụ phải thực hiện hoặc từ chối |
-| Ghi chú/ưu tiên | Giải thích quy tắc, thứ tự ưu tiên hoặc nguồn yêu cầu khi cần |
+| Conditions | Factors influencing the decision, e.g., role, deadline, balance, or state |
+| Condition values | Possible values or domains, e.g., Yes/No, True/False, within deadline/overdue |
+| Rules | Each column or row defines one combination of conditions to handle |
+| Actions | Business outcomes to execute or reject |
+| Notes/priority | Rule explanations, precedence, or requirement source when needed |
 
-Trong cách trình bày phổ biến, điều kiện và hành động nằm ở các hàng, còn mỗi cột là một quy tắc. Một số nhóm dùng bảng theo hàng, mỗi hàng là một quy tắc; cả hai cách đều được nếu cấu trúc nhất quán và dễ truy vết.
+In the common layout, conditions and actions occupy rows, while each column is a rule. Some teams orient tables by row, where each row is a rule; either works as long as the structure is consistent and traceable.
 
-### 2.1. Khi nào nên dùng bảng quyết định?
+### 2.1. When to Use a Decision Table?
 
-Bảng quyết định phù hợp khi:
+Decision tables work well when:
 
-- Kết quả phụ thuộc vào nhiều điều kiện kết hợp.
-- Có quy tắc tính phí, chiết khấu, hạn mức, quyền, phân loại hoặc phê duyệt.
-- Nhiều điều kiện có thể dẫn đến cùng một hành động.
-- Cần phát hiện tổ hợp chưa được định nghĩa hoặc quy tắc mâu thuẫn.
-- Người dùng nghiệp vụ cần rà soát logic theo cách trực quan.
-- Nhóm cần tạo tập kiểm thử bao phủ các quy tắc đã xác định.
+- Outcomes depend on multiple combined conditions.
+- Rules govern fees, discounts, limits, permissions, classification, or approvals.
+- Multiple condition combinations lead to the same action.
+- Undefined combinations or conflicting rules need to be spotted.
+- Business stakeholders need to review logic visually.
+- The team needs to generate test cases covering identified rules.
 
-Ví dụ: mức phí hủy lịch phụ thuộc vào thời gian còn lại trước giờ hẹn, trạng thái thanh toán và trạng thái của lịch. Đây là quyết định dựa trên tổ hợp điều kiện; bảng quyết định giúp nhìn rõ trường hợp nào được hủy, trường hợp nào được hoàn tiền và trường hợp nào phải từ chối.
+For example, an appointment cancellation fee depends on remaining time before the appointment, payment status, and appointment state. This is a decision driven by combined conditions; a decision table clarifies which cases allow cancellation, which trigger refunds, and which must be rejected.
 
-### 2.2. Xác định điều kiện đúng mức
+### 2.2. Defining Conditions at the Right Granularity
 
-Điều kiện cần độc lập về ý nghĩa và đủ rõ để phân biệt kết quả. Tránh đưa nhiều khái niệm vào một điều kiện mơ hồ như “khách hàng hợp lệ”. Hãy tách thành các yếu tố có thể xác định:
+Conditions should be semantically independent and specific enough to distinguish outcomes. Avoid bundling multiple concepts into a vague condition like "valid customer." Break it into verifiable factors:
 
-- Tài khoản đang hoạt động?
-- Người dùng có quyền thực hiện hành động?
-- Giao dịch có thuộc phạm vi khách hàng?
-- Dữ liệu bắt buộc đã đầy đủ?
+- Is the account active?
+- Does the user have permission to perform the action?
+- Does the transaction belong to the customer's scope?
+- Is required data complete?
 
-Không phải mọi tổ hợp toán học đều hợp lệ trong nghiệp vụ. Ví dụ, một lịch đã hủy không thể đồng thời ở trạng thái đang chờ xác nhận. Hãy xác định tổ hợp không thể xảy ra và ghi rõ lý do, thay vì âm thầm bỏ qua.
+Not every mathematical combination is valid in business terms. For example, a cancelled appointment cannot simultaneously be pending confirmation. Identify impossible combinations and document why, rather than silently ignoring them.
 
-### 2.3. Dùng giá trị “không quan trọng” có kiểm soát
+### 2.3. Using "Don't Care" Values with Discipline
 
-Ký hiệu “–” hoặc “không quan trọng” (don't care) có thể dùng khi giá trị của một điều kiện không ảnh hưởng đến hành động trong quy tắc đó.
+The symbol "–" or "don't care" can be used when a condition's value does not affect the action in that rule.
 
-Ví dụ, nếu lịch đã hủy thì hệ thống không xử lý yêu cầu hủy lần nữa; trạng thái thanh toán và thời gian còn lại không thay đổi kết quả. Khi đó, hai điều kiện này có thể được đánh dấu “–” trong quy tắc lịch đã không còn hoạt động.
+For instance, if an appointment is already cancelled, the system does not process another cancellation request; payment status and remaining time do not alter the outcome. Thus, those two conditions can be marked "–" in the rule where the appointment is no longer active.
 
-Chỉ dùng don't care khi có căn cứ nghiệp vụ. Không dùng nó để bỏ qua một điều kiện chưa được làm rõ.
+Only use don't care when justified by business rules. Do not use it to skip an unclarified condition.
 
-## 3. Quy trình xây dựng bảng quyết định
+## 3. Process for Building a Decision Table
 
-### 3.1. Bước 1 — Xác định quyết định cần kiểm thử
+### 3.1. Step 1 — Identify the Decision to Test
 
-Viết rõ câu hỏi mà hệ thống phải trả lời. Ví dụ:
+Write down the exact question the system must answer. Example:
 
-> Khi người dùng yêu cầu hủy lịch, hệ thống có cho phép hủy và cần thực hiện hành động hoàn tiền nào?
+> When a user requests to cancel an appointment, does the system allow cancellation and which refund action must it perform?
 
-Phạm vi của bảng nên tập trung vào một quyết định cụ thể. Nếu bảng cố mô tả toàn bộ quy trình đặt lịch, thanh toán, thông báo và đối soát cùng lúc, số điều kiện sẽ tăng nhanh và khó đọc.
+The table's scope should focus on one specific decision. Trying to model booking, payment, notifications, and reconciliation in one table causes conditions to grow rapidly and hurts readability.
 
-### 3.2. Bước 2 — Liệt kê điều kiện và miền giá trị
+### 3.2. Step 2 — List Conditions and Value Domains
 
-Với quyết định hủy lịch, các điều kiện có thể là:
+For the appointment cancellation decision, conditions might be:
 
-- Lịch còn hoạt động hay đã kết thúc/hủy.
-- Thời điểm yêu cầu có nằm trong cửa sổ được phép hủy không.
-- Thanh toán đã được ghi nhận hay chưa.
+- Is the appointment still active or already ended/cancelled?
+- Does the request time fall within the allowed cancellation window?
+- Has payment been recorded?
 
-Điều kiện phải dựa trên quy tắc đã được chủ sở hữu nghiệp vụ xác nhận. Nếu chính sách hủy khác nhau theo loại dịch vụ, nhóm khách hàng hoặc kênh đặt, cần đưa yếu tố đó vào bảng hoặc tách bảng theo phạm vi.
+Conditions must rely on rules confirmed by the business owner. If cancellation policies vary by service type, customer tier, or booking channel, include that factor in the table or split tables by scope.
 
-### 3.3. Bước 3 — Liệt kê quy tắc và hành động
+### 3.3. Step 3 — List Rules and Actions
 
-Ví dụ dưới đây dùng chính sách minh họa:
+The example below uses an illustrative policy:
 
-- Chỉ lịch còn hoạt động mới có thể được hủy.
-- Lịch được hủy nếu yêu cầu đến trước hoặc đúng thời điểm chốt hủy.
-- Nếu đã thanh toán, hệ thống khởi tạo hoàn tiền đầy đủ.
-- Nếu chưa thanh toán, hệ thống hủy lịch mà không tạo hoàn tiền.
-- Nếu quá thời điểm chốt hủy, yêu cầu bị từ chối.
-- Yêu cầu lặp trên lịch đã hủy không tạo tác dụng phụ lần thứ hai.
+- Only active appointments can be cancelled.
+- An appointment is cancelled if the request arrives before or at the cancellation cutoff.
+- If already paid, the system initiates a full refund.
+- If unpaid, the system cancels the appointment without creating a refund.
+- If past the cutoff, the request is rejected.
+- Duplicate requests on an already cancelled appointment produce no second side effect.
 
-| Điều kiện / Quy tắc | R1 | R2 | R3 | R4 | R5 |
+| Condition / Rule | R1 | R2 | R3 | R4 | R5 |
 | --- |:---:|:---:|:---:|:---:|:---:|
-| Lịch còn hoạt động? | Không | Có | Có | Có | Có |
-| Còn trong thời hạn được hủy? | – | Có | Có | Không | Không |
-| Đã thanh toán? | – | Có | Không | Có | Không |
-| **Hành động** | | | | | |
-| Chấp nhận yêu cầu hủy | Không | Có | Có | Không | Không |
-| Chuyển lịch sang đã hủy | Không đổi | Có | Có | Không đổi | Không đổi |
-| Khởi tạo hoàn tiền | Không | Có | Không | Không | Không |
-| Giữ nguyên trạng thái hiện tại | Có | Không | Không | Có | Có |
+| Appointment still active? | No | Yes | Yes | Yes | Yes |
+| Within allowed cancellation window? | – | Yes | Yes | No | No |
+| Already paid? | – | Yes | No | Yes | No |
+| **Actions** | | | | | |
+| Accept cancellation request | No | Yes | Yes | No | No |
+| Transition appointment to cancelled | Unchanged | Yes | Yes | Unchanged | Unchanged |
+| Initiate refund | No | Yes | No | No | No |
+| Keep current state | Yes | No | No | Yes | Yes |
 
-R1 thể hiện lịch không còn hoạt động; các điều kiện còn lại không ảnh hưởng đến kết quả. R2 và R3 phân biệt hành động hoàn tiền. R4 và R5 thể hiện yêu cầu quá thời hạn bị từ chối, dù trạng thái thanh toán khác nhau.
+R1 represents an inactive appointment; remaining conditions do not alter the outcome. R2 and R3 distinguish refund actions. R4 and R5 represent overdue requests being rejected regardless of payment status.
 
-Đây là ví dụ minh họa, không phải chính sách hủy mặc định. Trong sản phẩm thực tế, cần xác định thời điểm chốt, múi giờ, mức hoàn tiền, phí hủy, trạng thái đang xử lý và các ngoại lệ với chủ sở hữu nghiệp vụ.
+This is an illustrative example, not a default cancellation policy. In a real product, confirm cutoffs, time zones, refund amounts, cancellation fees, in-progress states, and exceptions with the business owner.
 
-### 3.4. Bước 4 — Kiểm tra tính đầy đủ và nhất quán
+### 3.4. Step 4 — Check Completeness and Consistency
 
-Sau khi lập bảng, kiểm tra:
+After building the table, verify:
 
-- Các điều kiện quan trọng đã được đưa vào chưa?
-- Miền giá trị có bao phủ các trường hợp hợp lệ và biên không?
-- Mỗi tổ hợp hợp lệ có quy tắc xử lý không?
-- Có hai quy tắc cùng khớp một đầu vào nhưng đưa ra hành động mâu thuẫn không?
-- Có hành động nào không được định nghĩa trong một trường hợp cần xử lý không?
-- Các tổ hợp không thể xảy ra đã được ghi rõ chưa?
-- Quy tắc mặc định khi không khớp điều kiện là gì?
+- Have critical conditions been included?
+- Do value domains cover valid and boundary cases?
+- Does every valid combination have a handling rule?
+- Do any two rules match the same input yet specify conflicting actions?
+- Is any action left undefined for a case that requires handling?
+- Are impossible combinations explicitly noted?
+- What is the default rule when no condition matches?
 
-Nếu dùng điều kiện nhiều giá trị, số tổ hợp lý thuyết có thể tăng theo tích số giá trị của từng điều kiện. Không cần tạo một cột cho mọi tổ hợp nếu có thể chứng minh một số điều kiện không ảnh hưởng hoặc các trường hợp có cùng hành động theo quy tắc nghiệp vụ. Việc rút gọn phải giữ nguyên ý nghĩa và có thể giải thích.
+With multi-valued conditions, theoretical combinations grow by the product of each condition's values. You do not need a column for every combination if you can prove certain conditions have no effect or share the same action per business rules. Any reduction must preserve meaning and remain explainable.
 
-### 3.5. Bước 5 — Chuyển quy tắc thành kiểm thử
+### 3.5. Step 5 — Convert Rules into Tests
 
-Một cách cơ bản là tạo ít nhất một ca kiểm thử cho mỗi quy tắc có thể xảy ra. Với mỗi ca, xác định:
+A basic approach is creating at least one test case per feasible rule. For each case, specify:
 
-1. Dữ liệu và trạng thái ban đầu.
-2. Giá trị của từng điều kiện.
-3. Hành động kích hoạt quyết định.
-4. Kết quả mong đợi.
-5. Bằng chứng và oracle dùng để xác nhận.
+1. Initial data and state.
+2. Values for each condition.
+3. Action triggering the decision.
+4. Expected result.
+5. Evidence and oracle used for verification.
 
-Với quy tắc có ngưỡng, bổ sung kiểm thử sát biên. Ví dụ, nếu được hủy đến đúng 24 giờ trước giờ hẹn, cần kiểm tra 24 giờ + một đơn vị thời gian nhỏ, đúng 24 giờ và 24 giờ - một đơn vị thời gian nhỏ theo độ chính xác mà hệ thống hỗ trợ.
+For threshold-based rules, add near-boundary tests. For instance, if cancellation is permitted up to exactly 24 hours before the appointment, test 24 hours + one small time unit, exact 24 hours, and 24 hours - one small time unit according to supported system precision.
 
-## 4. Các mức bao phủ cho bảng quyết định
+## 4. Coverage Levels for Decision Tables
 
-Không có một mức bao phủ duy nhất phù hợp cho mọi bảng. Chọn mức theo rủi ro và số lượng điều kiện.
+No single coverage level fits every table. Choose levels based on risk and number of conditions.
 
-| Mức bao phủ | Ý nghĩa | Khi phù hợp |
+| Coverage level | Meaning | When appropriate |
 | --- | --- | --- |
-| Rule coverage | Mỗi quy tắc có ít nhất một ca kiểm thử | Bảng nhỏ, quy tắc quan trọng và tổ hợp đã được xác định |
-| Condition coverage | Mỗi điều kiện nhận từng giá trị liên quan ít nhất một lần | Cần xác nhận từng yếu tố điều kiện được xử lý |
-| Condition combination coverage | Các tổ hợp giá trị điều kiện được kiểm tra theo mức đã chọn | Quy tắc có tương tác giữa nhiều điều kiện |
-| Boundary coverage | Giá trị sát ngưỡng và tại ngưỡng được kiểm tra | Phí, thời gian, hạn mức, số lượng hoặc điểm số |
-| Invalid combination coverage | Tổ hợp không hợp lệ hoặc mâu thuẫn được kiểm tra để bảo đảm xử lý an toàn | Đầu vào có thể bị thao túng hoặc dữ liệu có thể không nhất quán |
+| Rule coverage | Each rule has at least one test case | Small tables, critical rules, and identified combinations |
+| Condition coverage | Each condition takes each relevant value at least once | Need to confirm every condition factor is handled |
+| Condition combination coverage | Combinations of condition values are tested per chosen level | Rules with interactions across multiple conditions |
+| Boundary coverage | Near-threshold and at-threshold values are tested | Fees, durations, limits, quantities, or scores |
+| Invalid combination coverage | Invalid or conflicting combinations are tested to ensure safe handling | Inputs can be tampered with or data may be inconsistent |
 
-Rule coverage không đảm bảo condition coverage. Ví dụ, một quy tắc dùng điều kiện “người dùng có quyền” có thể được kiểm thử ở nhánh có quyền nhưng chưa kiểm tra trường hợp không có quyền.
+Rule coverage does not guarantee condition coverage. For example, a rule using "user has permission" might be tested in the permitted branch without testing the unauthorized case.
 
-Condition coverage cũng không đảm bảo mọi tổ hợp điều kiện đã được thử. Với rủi ro cao, cần xem xét kiểm thử tổ hợp, pairwise hoặc các kỹ thuật bao phủ mạnh hơn. Nếu yêu cầu an toàn hoặc quy định đòi hỏi mức bao phủ cụ thể, phải tuân theo yêu cầu đó.
+Condition coverage also does not guarantee every condition combination was tried. For high risk, consider combinatorial, pairwise, or stronger coverage techniques. If safety standards or regulations mandate a specific level, comply with that requirement.
 
-### 4.1. Kiểm soát số lượng tổ hợp
+### 4.1. Controlling Combination Volume
 
-Khi có nhiều điều kiện, số tổ hợp có thể tăng nhanh. Có thể giảm tập kiểm thử bằng cách:
+When conditions are numerous, combinations multiply quickly. You can reduce the test set by:
 
-- Nhóm các điều kiện có cùng hành động khi giá trị khác nhau không làm thay đổi quyết định.
-- Dùng don't care khi điều kiện thực sự không ảnh hưởng.
-- Chia bảng lớn thành các quyết định nhỏ có ranh giới rõ.
-- Dùng pairwise hoặc combinatorial testing cho tương tác giữa nhiều yếu tố khi phù hợp.
-- Ưu tiên tổ hợp có rủi ro cao, lịch sử lỗi hoặc tác động lớn.
+- Grouping conditions with the same action when differing values do not alter the decision.
+- Using don't care when a condition genuinely has no impact.
+- Splitting large tables into smaller decisions with clear boundaries.
+- Using pairwise or combinatorial testing for multi-factor interactions where appropriate.
+- Prioritizing combinations with high risk, defect history, or major impact.
 
-Không rút gọn các tổ hợp có thể tạo ra hậu quả nghiêm trọng chỉ vì chúng hiếm gặp. Cần ghi rõ lý do khi một tổ hợp bị loại khỏi phạm vi kiểm thử.
+Do not omit combinations capable of severe consequences just because they are rare. Record clear reasons when excluding a combination from testing scope.
 
-## 5. Mô hình trạng thái là gì?
+## 5. What Is a State Model?
 
-Mô hình trạng thái mô tả vòng đời của một đối tượng hoặc quy trình. Nó xác định:
+A state model describes the lifecycle of an object or process. It defines:
 
-- **Trạng thái (state):** tình trạng hiện tại của đối tượng, ví dụ DRAFT, PENDING, CONFIRMED, CANCELLED.
-- **Sự kiện (event):** điều xảy ra và có thể kích hoạt chuyển trạng thái, ví dụ Submit, PaymentSucceeded, Expire hoặc Cancel.
-- **Điều kiện bảo vệ (guard):** điều kiện phải đúng để chuyển tiếp được phép.
-- **Chuyển trạng thái (transition):** thay đổi từ trạng thái hiện tại sang trạng thái tiếp theo.
-- **Hành động (action):** tác động được thực hiện khi chuyển tiếp xảy ra, ví dụ ghi thời điểm, phát event hoặc tạo yêu cầu hoàn tiền.
+- **State:** the object's current status, e.g., DRAFT, PENDING, CONFIRMED, CANCELLED.
+- **Event:** something that occurs and can trigger a state transition, e.g., Submit, PaymentSucceeded, Expire, or Cancel.
+- **Guard:** a condition that must be true for a transition to be permitted.
+- **Transition:** change from the current state to the next state.
+- **Action:** side effect executed when a transition occurs, e.g., recording a timestamp, emitting an event, or creating a refund request.
 
-Một state machine hữu ích phải phân biệt rõ trạng thái hiện tại với sự kiện đến. Cùng một sự kiện có thể có kết quả khác nhau tùy trạng thái và guard.
+A useful state machine must clearly separate current state from incoming events. The same event can produce different outcomes depending on state and guards.
 
-### 5.1. Khi nào nên dùng mô hình trạng thái?
+### 5.1. When to Use a State Model?
 
-Mô hình trạng thái phù hợp khi:
+State models fit well when:
 
-- Một đối tượng có vòng đời gồm nhiều giai đoạn.
-- Hành động được phép phụ thuộc trạng thái hiện tại.
-- Có chuyển trạng thái hợp lệ và không hợp lệ cần xác nhận.
-- Sự kiện có thể đến trễ, lặp hoặc sai thứ tự.
-- Cần kiểm tra trạng thái kết thúc, timeout, retry hoặc phục hồi.
-- Một lỗi có thể làm đối tượng mắc kẹt hoặc chuyển sang trạng thái không thể quay lại.
+- An object has a lifecycle spanning multiple stages.
+- Permitted actions depend on current state.
+- Valid and invalid state transitions need verification.
+- Events can arrive late, duplicated, or out of order.
+- Terminal states, timeouts, retries, or recovery need testing.
+- A defect could trap an object or move it into an irreversible state.
 
-Ví dụ thường gặp: đơn hàng, giao dịch thanh toán, yêu cầu phê duyệt, tài khoản, đăng ký dịch vụ, hồ sơ hỗ trợ và lịch hẹn.
+Common examples: orders, payment transactions, approval requests, accounts, service subscriptions, support tickets, and appointments.
 
-### 5.2. Xác định trạng thái có ý nghĩa
+### 5.2. Defining Meaningful States
 
-Trạng thái nên mô tả những khác biệt ảnh hưởng đến hành vi. Nếu hai giá trị không làm thay đổi hành động, quyền hoặc kết quả nghiệp vụ, có thể chúng không cần là hai trạng thái riêng.
+States should describe differences that affect behavior. If two values do not change actions, permissions, or business outcomes, they may not need to be separate states.
 
-Ví dụ, một đơn hàng có thể có:
+For example, an order might have:
 
-- CREATED: đã tạo nhưng chưa gửi xử lý.
-- PAYMENT_PENDING: đang chờ kết quả thanh toán.
-- CONFIRMED: đã xác nhận.
-- CANCELLED: đã hủy.
-- EXPIRED: hết hạn mà chưa hoàn tất.
+- CREATED: created but not yet sent for processing.
+- PAYMENT_PENDING: awaiting payment result.
+- CONFIRMED: confirmed.
+- CANCELLED: cancelled.
+- EXPIRED: expired without completion.
 
-Tránh tạo quá nhiều trạng thái chỉ để phản ánh từng bước kỹ thuật nội bộ. Ngược lại, không gộp hai trạng thái nếu chúng có quyền, tác động dữ liệu hoặc hành động tiếp theo khác nhau.
+Avoid creating excessive states merely to reflect internal technical steps. Conversely, do not merge two states if they have distinct permissions, data impacts, or subsequent actions.
 
-### 5.3. Định nghĩa sự kiện và guard
+### 5.3. Defining Events and Guards
 
-Sự kiện cần có tên và ý nghĩa rõ. Ví dụ:
+Events need clear names and meanings. Examples:
 
-- SubmitOrder: người dùng gửi đơn.
-- PaymentSucceeded: provider xác nhận thanh toán thành công.
-- PaymentFailed: provider xác nhận thất bại cuối.
-- PaymentTimedOut: hết thời gian chờ phản hồi đồng bộ.
-- CancelRequested: người dùng yêu cầu hủy.
-- ExpirationReached: thời hạn giữ tài nguyên kết thúc.
+- SubmitOrder: user submits order.
+- PaymentSucceeded: provider confirms successful payment.
+- PaymentFailed: provider confirms final failure.
+- PaymentTimedOut: synchronous response wait time elapsed.
+- CancelRequested: user requests cancellation.
+- ExpirationReached: resource hold period ends.
 
-Guard xác định khi nào sự kiện được chấp nhận. Ví dụ, CancelRequested chỉ hợp lệ khi đơn đang ở trạng thái CONFIRMED và thời điểm yêu cầu còn trong cửa sổ hủy.
+Guards define when an event is accepted. For example, CancelRequested is only valid when the order is CONFIRMED and the request time is still within the cancellation window.
 
-Không nên gộp timeout với thất bại cuối nếu hệ thống chưa có bằng chứng rằng giao dịch đã thất bại. Timeout có thể chỉ có nghĩa là chưa nhận được phản hồi trong thời hạn.
+Do not conflate timeout with final failure unless the system has evidence that the transaction failed. A timeout may simply mean no response arrived within the deadline.
 
-## 6. Quy trình xây dựng mô hình trạng thái
+## 6. Process for Building a State Model
 
-### 6.1. Bước 1 — Chọn đối tượng và ranh giới vòng đời
+### 6.1. Step 1 — Select Object and Lifecycle Boundaries
 
-Xác định đối tượng nào có trạng thái cần quản lý: đơn hàng, lịch hẹn, thanh toán hay yêu cầu hoàn tiền. Không trộn nhiều vòng đời độc lập vào một state machine nếu chúng có quy tắc và chủ sở hữu khác nhau.
+Identify which object's state requires management: order, appointment, payment, or refund request. Do not mix multiple independent lifecycles into one state machine if they have different rules and owners.
 
-Ví dụ, trạng thái đặt lịch và trạng thái hoàn tiền có thể liên quan nhưng không nhất thiết là cùng một biến trạng thái. Một lịch có thể đã hủy trong khi yêu cầu hoàn tiền vẫn đang chờ xử lý.
+For instance, booking status and refund status may relate yet not belong in the same state variable. A booking could be cancelled while a refund request remains pending.
 
-### 6.2. Bước 2 — Liệt kê trạng thái và trạng thái kết thúc
+### 6.2. Step 2 — List States and Terminal States
 
-Với mỗi trạng thái, ghi:
+For each state, record:
 
-- Ý nghĩa nghiệp vụ.
-- Điều kiện để vào trạng thái.
-- Hành động được phép.
-- Hành động bị cấm.
-- Điều kiện rời trạng thái.
-- Có thể quay lại hay không.
+- Business meaning.
+- Entry conditions.
+- Permitted actions.
+- Prohibited actions.
+- Exit conditions.
+- Whether return/re-entry is possible.
 
-Trạng thái kết thúc (terminal state) là trạng thái mà vòng đời hiện tại không có chuyển tiếp nghiệp vụ thông thường nào khác. Nếu có quy trình mở lại hoặc khôi phục, hãy mô tả rõ sự kiện và quyền cho phép.
+A terminal state is a state from which the current lifecycle has no further normal business transitions. If a reopen or recovery workflow exists, clearly describe the permitting event and authority.
 
-### 6.3. Bước 3 — Liệt kê sự kiện và chuyển tiếp
+### 6.3. Step 3 — List Events and Transitions
 
-Mỗi chuyển tiếp cần xác định trạng thái nguồn, sự kiện, guard, trạng thái đích và hành động đi kèm.
+Each transition must identify source state, event, guard, target state, and accompanying action.
 
-| Trạng thái hiện tại | Sự kiện | Guard | Trạng thái tiếp theo | Hành động |
+| Current state | Event | Guard | Next state | Action |
 | --- | --- | --- | --- | --- |
-| CREATED | SubmitOrder | Dữ liệu hợp lệ và tài nguyên còn khả dụng | PAYMENT_PENDING | Tạo yêu cầu thanh toán |
-| PAYMENT_PENDING | PaymentSucceeded | Mã giao dịch khớp và xác nhận hợp lệ | CONFIRMED | Ghi nhận giao dịch và xác nhận đơn |
-| PAYMENT_PENDING | PaymentFailed | Provider xác nhận thất bại cuối | CANCELLED | Giải phóng tài nguyên theo quy tắc |
-| PAYMENT_PENDING | ExpirationReached | Hết thời hạn và chưa có xác nhận thành công | EXPIRED | Đóng yêu cầu và giải phóng giữ chỗ |
-| CONFIRMED | CancelRequested | Còn trong cửa sổ hủy và người dùng có quyền | CANCELLED | Khởi tạo quy trình hoàn tiền nếu cần |
-| CANCELLED | CancelRequested | Đơn đã ở trạng thái hủy | CANCELLED | Trả kết quả idempotent, không lặp tác dụng phụ |
-| EXPIRED | PaymentSucceeded | Không có quy trình khôi phục được cho phép | EXPIRED hoặc trạng thái xử lý ngoại lệ đã định nghĩa | Đưa vào đối soát; không tự xác nhận đơn |
+| CREATED | SubmitOrder | Valid data and resource available | PAYMENT_PENDING | Create payment request |
+| PAYMENT_PENDING | PaymentSucceeded | Transaction ID matches and confirmation valid | CONFIRMED | Record transaction and confirm order |
+| PAYMENT_PENDING | PaymentFailed | Provider confirms final failure | CANCELLED | Release resources per rules |
+| PAYMENT_PENDING | ExpirationReached | Time limit expired with no success confirmation | EXPIRED | Close request and release reservation |
+| CONFIRMED | CancelRequested | Within cancellation window and user authorized | CANCELLED | Initiate refund flow if needed |
+| CANCELLED | CancelRequested | Order already cancelled | CANCELLED | Return idempotent response, no duplicate side effects |
+| EXPIRED | PaymentSucceeded | No recovery flow allowed | EXPIRED or defined exception state | Route to reconciliation; do not auto-confirm order |
 
-Bảng này chỉ là mô hình minh họa. Trạng thái và hành động cụ thể phải được xác nhận theo chính sách sản phẩm, đặc biệt với trường hợp callback đến trễ sau khi đơn đã hết hạn.
+This table is only an illustrative model. Specific states and actions must be verified against product policy, especially for late callbacks arriving after expiration.
 
-### 6.4. Bước 4 — Kiểm tra tính đầy đủ và nhất quán
+### 6.4. Step 4 — Check Completeness and Consistency
 
-Hãy kiểm tra:
+Check that:
 
-- Mọi trạng thái có ý nghĩa đều được định nghĩa.
-- Mọi sự kiện quan trọng đều có kết quả ở từng trạng thái liên quan.
-- Không có chuyển tiếp không thể xảy ra hoặc không có chủ sở hữu.
-- Guard không mâu thuẫn với quy tắc nghiệp vụ.
-- Trạng thái kết thúc được xác định rõ.
-- Timeout, retry, event lặp và event sai thứ tự được xử lý.
-- Hành động có tác dụng phụ có cơ chế idempotency hoặc kiểm soát trùng.
-- Không có đường đi khiến đối tượng bị mắc kẹt vô thời hạn mà không có cảnh báo hoặc quy trình xử lý.
+- Every meaningful state is defined.
+- Every critical event has an outcome in each relevant state.
+- There are no impossible or unowned transitions.
+- Guards do not conflict with business rules.
+- Terminal states are clearly defined.
+- Timeouts, retries, duplicate events, and out-of-order events are handled.
+- Actions with side effects have idempotency or duplication controls.
+- No path leaves an object stuck indefinitely without alerts or handling procedures.
 
-### 6.5. Bước 5 — Chuyển tiếp thành ca kiểm thử
+### 6.5. Step 5 — Convert Transitions into Test Cases
 
-Với mỗi chuyển tiếp quan trọng, tạo ca kiểm thử gồm:
+For each important transition, create a test case consisting of:
 
-1. Đặt đối tượng vào trạng thái nguồn.
-2. Gửi sự kiện tương ứng.
-3. Thiết lập guard đúng hoặc sai.
-4. Kiểm tra trạng thái đích.
-5. Kiểm tra hành động và tác dụng phụ.
-6. Kiểm tra sự kiện lặp hoặc không hợp lệ nếu có.
+1. Putting the object into the source state.
+2. Sending the corresponding event.
+3. Setting the guard to true or false.
+4. Checking the target state.
+5. Checking actions and side effects.
+6. Checking duplicate or invalid events if applicable.
 
-Ngoài chuyển tiếp hợp lệ, cần kiểm tra chuyển tiếp bị từ chối. Ví dụ, một đơn CANCELLED không được chuyển trở lại CONFIRMED chỉ vì callback thanh toán cũ đến muộn, trừ khi nghiệp vụ có quy trình khôi phục được định nghĩa.
+Besides valid transitions, test rejected transitions. For example, a CANCELLED order must not revert to CONFIRMED simply because an old payment callback arrives late, unless the business has a defined recovery procedure.
 
-## 7. Các mức bao phủ cho mô hình trạng thái
+## 7. Coverage Levels for State Models
 
-| Mức bao phủ | Ý nghĩa | Giới hạn |
+| Coverage level | Meaning | Limitations |
 | --- | --- | --- |
-| State coverage | Mỗi trạng thái được thăm ít nhất một lần | Không chứng minh các chuyển tiếp đã được kiểm tra |
-| Transition coverage | Mỗi chuyển tiếp được thực hiện ít nhất một lần | Không nhất thiết bao phủ mọi chuỗi nhiều bước |
-| Transition-pair coverage | Mỗi cặp chuyển tiếp liên tiếp hợp lệ được kiểm tra | Có thể bỏ sót lỗi chỉ xuất hiện trong chuỗi dài hơn |
-| Transition-path coverage | Kiểm tra các đường đi qua nhiều trạng thái theo phạm vi đã chọn | Số đường đi có thể tăng rất lớn hoặc vô hạn nếu có vòng lặp |
-| Invalid-transition coverage | Kiểm tra sự kiện không được phép ở trạng thái hiện tại | Cần xác định rõ phản hồi và tác dụng phụ phải bị ngăn |
+| State coverage | Each state is visited at least once | Does not prove transitions were tested |
+| Transition coverage | Each transition is executed at least once | Does not necessarily cover multi-step sequences |
+| Transition-pair coverage | Each valid consecutive pair of transitions is tested | May miss defects appearing only in longer sequences |
+| Transition-path coverage | Tests paths across multiple states within chosen scope | Path count can grow huge or infinite if loops exist |
+| Invalid-transition coverage | Tests disallowed events in current state | Must specify responses and side effects to prevent |
 
-State coverage đơn thuần thường quá yếu. Một test có thể thăm tất cả trạng thái nhưng không kiểm tra đường chuyển quan trọng hoặc guard sai. Với rủi ro cao, nên ưu tiên transition coverage và kiểm thử chuyển tiếp không hợp lệ.
+State coverage alone is usually too weak. A test can visit every state yet fail to check important transitions or wrong guards. For high risk, prioritize transition coverage and invalid-transition testing.
 
-### 7.1. Kiểm tra guard ở cả hai phía
+### 7.1. Testing Guards on Both Sides
 
-Với mỗi guard, cần có ca mà điều kiện đúng và ca mà điều kiện sai. Nếu guard phụ thuộc một ngưỡng, hãy kiểm tra:
+For each guard, include cases where the condition is true and false. If a guard depends on a threshold, test:
 
-- Ngay dưới ngưỡng.
-- Đúng tại ngưỡng.
-- Ngay trên ngưỡng.
+- Immediately below the threshold.
+- Exactly at the threshold.
+- Immediately above the threshold.
 
-Ví dụ, nếu lịch được hủy đến 24 giờ trước giờ hẹn, hãy xác định chính xác múi giờ, độ chính xác thời gian và cách xử lý thời điểm đúng 24 giờ. Không để các môi trường khác nhau diễn giải ngưỡng theo cách khác nhau.
+For instance, if appointments can be cancelled up to 24 hours before the appointment time, specify exact time zone, time precision, and handling at exactly 24 hours. Do not let different environments interpret thresholds differently.
 
-### 7.2. Kiểm thử chuỗi sự kiện
+### 7.2. Event Sequence Testing
 
-Một số lỗi chỉ xuất hiện khi sự kiện đến theo thứ tự khác dự kiến:
+Some defects only surface when events arrive in unexpected orders:
 
-- PaymentSucceeded đến sau ExpirationReached.
-- CancelRequested đến hai lần.
-- PaymentFailed đến sau PaymentSucceeded.
-- Event được xử lý lại sau khi worker restart.
-- Callback đến trước khi consumer đã lưu trạng thái ban đầu.
+- PaymentSucceeded arrives after ExpirationReached.
+- CancelRequested arrives twice.
+- PaymentFailed arrives after PaymentSucceeded.
+- Event reprocessed after worker restart.
+- Callback arrives before consumer saves initial state.
 
-Hãy xác định thứ tự nào hợp lệ, thứ tự nào có thể xảy ra trong thực tế và hệ thống phải xử lý ra sao. Với event lặp, kiểm tra idempotency và bảo đảm tác dụng phụ không được thực hiện nhiều lần ngoài quy tắc.
+Determine which orders are valid, which can occur in practice, and how the system must respond. For duplicate events, test idempotency and ensure side effects do not execute multiple times against policy.
 
-## 8. Khi nào dùng bảng quyết định, khi nào dùng mô hình trạng thái?
+## 8. When to Use a Decision Table vs. a State Model?
 
-| Tiêu chí | Bảng quyết định | Mô hình trạng thái |
+| Criterion | Decision table | State model |
 | --- | --- | --- |
-| Trọng tâm | Tổ hợp điều kiện dẫn đến hành động | Vòng đời và chuyển tiếp của đối tượng |
-| Câu hỏi chính | “Với các điều kiện này, quyết định là gì?” | “Ở trạng thái này, sự kiện nào được phép và dẫn đến đâu?” |
-| Dữ liệu đầu vào | Giá trị điều kiện tại thời điểm ra quyết định | Trạng thái hiện tại, sự kiện và guard |
-| Đầu ra | Hành động, kết quả, mức phí, quyền hoặc quyết định | Trạng thái tiếp theo và hành động khi chuyển tiếp |
-| Dạng lỗi thường phát hiện | Thiếu tổ hợp, quy tắc mâu thuẫn, điều kiện không được xét | Chuyển trạng thái sai, trạng thái không thể đạt, sự kiện lặp hoặc sai thứ tự |
-| Phù hợp với | Phê duyệt, tính phí, phân loại, điều kiện quyền | Đơn hàng, giao dịch, lịch hẹn, yêu cầu và quy trình nhiều bước |
+| Focus | Condition combinations leading to actions | Object lifecycle and transitions |
+| Primary question | "Given these conditions, what is the decision?" | "In this state, which events are allowed and where do they lead?" |
+| Input data | Condition values at decision time | Current state, event, and guard |
+| Output | Action, outcome, fee, permission, or decision | Next state and transition action |
+| Common defects caught | Missing combinations, conflicting rules, unexamined conditions | Wrong state transitions, unreachable states, duplicate or out-of-order events |
+| Well suited for | Approvals, fee calculation, classification, permission rules | Orders, transactions, appointments, requests, and multi-step workflows |
 
-### 8.1. Dùng cả hai khi nghiệp vụ có cả quyết định và vòng đời
+### 8.1. Using Both When Business Logic Has Both Decisions and Lifecycles
 
-Ví dụ hủy lịch:
+Appointment cancellation example:
 
-- Mô hình trạng thái xác định lịch hiện tại có đang hoạt động và sự kiện hủy có được phép ở giai đoạn này không.
-- Bảng quyết định xác định yêu cầu hủy có được chấp nhận dựa trên thời hạn, trạng thái thanh toán và loại dịch vụ; nếu được chấp nhận thì mức hoàn tiền hoặc phí hủy là bao nhiêu.
+- The state model determines whether the appointment is currently active and whether a cancel event is allowed at this stage.
+- The decision table determines whether cancellation is accepted based on deadline, payment status, and service type; if accepted, what refund amount or cancellation fee applies.
 
-Luồng xử lý có thể là:
+The processing flow can be:
 
-1. Đọc trạng thái hiện tại của lịch.
-2. Kiểm tra sự kiện hủy có hợp lệ theo state model không.
-3. Nếu hợp lệ, đánh giá điều kiện bằng decision table.
-4. Thực hiện hành động và chuyển trạng thái.
-5. Xác nhận trạng thái cuối cùng và các tác dụng phụ.
+1. Read the appointment's current state.
+2. Check whether the cancel event is valid per the state model.
+3. If valid, evaluate conditions using the decision table.
+4. Execute actions and transition state.
+5. Verify final state and side effects.
 
 ~~~mermaid
 flowchart TD
-    START["Nhận yêu cầu hủy"] --> STATE["Đọc trạng thái lịch"]
-    STATE --> VALID{"Trạng thái cho phép<br/>xử lý hủy?"}
-    VALID -->|"Không"| REJECT["Từ chối hoặc trả kết quả idempotent"]
-    VALID -->|"Có"| TABLE["Đánh giá bảng quyết định"]
-    TABLE --> ALLOW{"Quy tắc cho phép hủy?"}
-    ALLOW -->|"Không"| KEEP["Giữ nguyên trạng thái"]
-    ALLOW -->|"Có"| ACTION["Thực hiện hủy và hành động liên quan"]
-    ACTION --> VERIFY["Kiểm tra trạng thái cuối<br/>và tác dụng phụ"]
+    START["Receive cancel request"] --> STATE["Read appointment state"]
+    STATE --> VALID{"Does state allow<br/>handling cancellation?"}
+    VALID -->|"No"| REJECT["Reject or return idempotent result"]
+    VALID -->|"Yes"| TABLE["Evaluate decision table"]
+    TABLE --> ALLOW{"Do rules allow cancellation?"}
+    ALLOW -->|"No"| KEEP["Keep current state"]
+    ALLOW -->|"Yes"| ACTION["Execute cancellation and related actions"]
+    ACTION --> VERIFY["Verify final state<br/>and side effects"]
 ~~~
 
-Tách hai mô hình giúp tránh một bảng quyết định phải chứa toàn bộ lịch sử trạng thái hoặc một state machine phải mã hóa mọi tổ hợp điều kiện chi tiết.
+Separating the two models prevents one decision table from encoding full state history or one state machine from encoding every detailed condition combination.
 
-## 9. Ví dụ hoàn chỉnh: đặt lịch và thanh toán
+## 9. Complete Example: Booking and Payment
 
-### 9.1. Mô hình trạng thái của khung giờ
+### 9.1. Time Slot State Model
 
-Một khung giờ có thể có các trạng thái:
+A time slot might have the states:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> AVAILABLE
-    AVAILABLE --> HELD: HoldRequested / còn khả dụng
+    AVAILABLE --> HELD: HoldRequested / available
     HELD --> BOOKED: BookingConfirmed
     HELD --> AVAILABLE: HoldExpired
     HELD --> AVAILABLE: PaymentFailed
@@ -373,180 +373,180 @@ stateDiagram-v2
     CANCELLED --> [*]
 ~~~
 
-Mô hình này cho thấy một khung giờ được giữ tạm thời trước khi xác nhận. Nếu thời hạn giữ hết hoặc thanh toán thất bại cuối, khung giờ được giải phóng. Khi lịch đã được xác nhận, việc hủy cần đi qua quy tắc nghiệp vụ tương ứng.
+This model shows a time slot being temporarily held before confirmation. If the hold expires or payment finally fails, the slot is released. Once a booking is confirmed, cancellation must pass through corresponding business rules.
 
-### 9.2. Bảng quyết định cho yêu cầu hủy
+### 9.2. Decision Table for Cancellation Requests
 
-Giả sử chính sách minh họa:
+Suppose an illustrative policy:
 
-- Chỉ lịch đã xác nhận mới được yêu cầu hủy.
-- Hủy trong thời hạn cho phép được chấp nhận.
-- Nếu đã thanh toán, hệ thống tạo yêu cầu hoàn tiền.
-- Nếu quá thời hạn, hệ thống từ chối và giữ lịch.
+- Only confirmed bookings may request cancellation.
+- Cancellation within the allowed window is accepted.
+- If already paid, the system creates a refund request.
+- If past the deadline, the system rejects and keeps the booking.
 
-| Điều kiện / Quy tắc | R1 | R2 | R3 | R4 |
+| Condition / Rule | R1 | R2 | R3 | R4 |
 | --- |:---:|:---:|:---:|:---:|
-| Lịch đang CONFIRMED? | Không | Có | Có | Có |
-| Trong thời hạn hủy? | – | Có | Có | Không |
-| Đã thanh toán? | – | Có | Không | – |
-| **Hành động** | | | | |
-| Chấp nhận hủy | Không | Có | Có | Không |
-| Chuyển lịch sang CANCELLED | Không đổi | Có | Có | Không đổi |
-| Tạo yêu cầu hoàn tiền | Không | Có | Không | Không |
+| Booking CONFIRMED? | No | Yes | Yes | Yes |
+| Within cancellation window? | – | Yes | Yes | No |
+| Already paid? | – | Yes | No | – |
+| **Actions** | | | | |
+| Accept cancellation | No | Yes | Yes | No |
+| Transition booking to CANCELLED | Unchanged | Yes | Yes | Unchanged |
+| Create refund request | No | Yes | No | No |
 
-Trong hệ thống thực tế, cần bổ sung các trạng thái hoàn tiền, yêu cầu hủy đang xử lý, chính sách phí và callback đến trễ nếu chúng ảnh hưởng đến quyết định. Bảng và state model cần cùng tham chiếu một định nghĩa thời hạn và trạng thái nghiệp vụ.
+In a real system, include refund states, pending cancellation requests, fee policies, and late callbacks if they influence the decision. The table and state model must reference a shared definition of deadlines and business states.
 
-### 9.3. Tập kiểm thử đại diện
+### 9.3. Representative Test Suite
 
-| ID | Trạng thái ban đầu | Điều kiện/sự kiện | Kết quả mong đợi |
+| ID | Initial state | Condition/event | Expected result |
 | --- | --- | --- | --- |
-| T1 | Lịch CONFIRMED | Hủy trong hạn, đã thanh toán | Lịch chuyển CANCELLED; tạo đúng một yêu cầu hoàn tiền |
-| T2 | Lịch CONFIRMED | Hủy trong hạn, chưa thanh toán | Lịch chuyển CANCELLED; không tạo yêu cầu hoàn tiền |
-| T3 | Lịch CONFIRMED | Hủy quá hạn | Yêu cầu bị từ chối; lịch vẫn CONFIRMED |
-| T4 | Lịch CANCELLED | Gửi yêu cầu hủy lần nữa | Không lặp tác dụng phụ; phản hồi theo hợp đồng idempotency |
-| T5 | Lịch HELD | Hết thời hạn giữ | Khung giờ trở lại AVAILABLE |
-| T6 | Lịch HELD | PaymentSucceeded đến sau khi hold đã hết hạn | Không xác nhận lịch sai; chuyển sang quy trình đối soát/ngoại lệ đã định nghĩa |
-| T7 | Lịch CONFIRMED | Hai yêu cầu hủy đến đồng thời | Chỉ một lần chuyển trạng thái và một tác dụng phụ theo quy tắc |
+| T1 | Booking CONFIRMED | Cancel within window, paid | Booking transitions to CANCELLED; creates exactly one refund request |
+| T2 | Booking CONFIRMED | Cancel within window, unpaid | Booking transitions to CANCELLED; creates no refund request |
+| T3 | Booking CONFIRMED | Cancel past deadline | Request rejected; booking remains CONFIRMED |
+| T4 | Booking CANCELLED | Send cancel request again | No duplicate side effects; responds per idempotency contract |
+| T5 | Booking HELD | Hold duration expires | Time slot returns to AVAILABLE |
+| T6 | Booking HELD | PaymentSucceeded arrives after hold expired | Does not falsely confirm booking; routes to defined reconciliation/exception flow |
+| T7 | Booking CONFIRMED | Two cancel requests arrive concurrently | Only one state transition and one side effect per rules |
 
-Tập kiểm thử này kết hợp rule coverage cho bảng quyết định với transition và invalid-transition coverage cho state model. Với T6 và T7, cần thu thập correlation ID, trạng thái cuối và bằng chứng đối soát để xác nhận tính nhất quán.
+This test suite combines rule coverage for the decision table with transition and invalid-transition coverage for the state model. For T6 and T7, collect correlation IDs, final states, and reconciliation evidence to confirm consistency.
 
-## 10. Tổ chức dữ liệu và oracle cho kiểm thử mô hình
+## 10. Organizing Data and Oracles for Model-Based Testing
 
-### 10.1. Dữ liệu phải phản ánh điều kiện của quy tắc
+### 10.1. Data Must Reflect Rule Conditions
 
-Với decision table, tạo dữ liệu sao cho mỗi điều kiện có thể nhận giá trị cần kiểm tra. Với state model, chuẩn bị đối tượng ở đúng trạng thái nguồn trước khi gửi sự kiện.
+For decision tables, generate data so each condition can take the values under test. For state models, prepare objects in the right source state before sending events.
 
-Có thể sử dụng:
+Options include:
 
-- Fixture hoặc factory tạo dữ liệu có trạng thái xác định.
-- API hỗ trợ kiểm thử để tạo đối tượng.
-- Event fixture theo schema được công bố.
-- Clock giả lập hoặc cơ chế điều khiển thời gian trong môi trường test.
-- Sandbox cho dịch vụ ngoài.
+- Fixtures or factories creating data in deterministic states.
+- Test-support APIs to create objects.
+- Event fixtures matching published schemas.
+- Mocked clocks or time-control mechanisms in test environments.
+- Sandboxes for external services.
 
-Nếu setup trực tiếp database, cần ghi rõ nó chỉ chuẩn bị trạng thái và không bỏ qua hành vi đang được xác nhận. Ví dụ, không thể dùng việc ghi trực tiếp trạng thái BOOKED làm bằng chứng rằng luồng xác nhận booking hoạt động đúng.
+If setting up the database directly, note that it only prepares initial state and must not bypass behavior under verification. For example, writing BOOKED directly to the database cannot serve as evidence that the booking confirmation flow works properly.
 
-### 10.2. Oracle cho bảng quyết định
+### 10.2. Oracles for Decision Tables
 
-Oracle có thể là:
+Oracles can be:
 
-- Hành động được phép hoặc bị từ chối.
-- Mức phí, mức hoàn tiền hoặc hạn mức mong đợi.
-- Mã lỗi hoặc phản hồi theo hợp đồng.
-- Trạng thái dữ liệu và các bất biến liên quan.
-- Tác dụng phụ được tạo đúng số lần.
+- Permitted or rejected actions.
+- Expected fees, refund amounts, or limits.
+- Error codes or responses per contract.
+- Data states and related invariants.
+- Side effects created the exact number of times.
 
-### 10.3. Oracle cho mô hình trạng thái
+### 10.3. Oracles for State Models
 
-Oracle cần kiểm tra:
+Oracles need to verify:
 
-- Trạng thái trước và sau sự kiện.
-- Guard đúng/sai.
-- Hành động khi chuyển tiếp.
-- Tác dụng phụ và event được phát.
-- Trạng thái không thay đổi khi chuyển tiếp bị từ chối.
-- Không xuất hiện trạng thái không hợp lệ hoặc đường đi bị mắc kẹt.
+- State before and after the event.
+- Guard true/false evaluation.
+- Actions upon transition.
+- Side effects and emitted events.
+- State unchanged when transition is rejected.
+- No invalid states or stuck paths occur.
 
-Với hệ thống bất đồng bộ, cần chờ theo điều kiện có timeout, không dựa vào sleep cố định. Nếu trạng thái cuối không đạt, giữ lại chuỗi sự kiện và trace để phân tích.
+For asynchronous systems, wait conditionally with a timeout rather than relying on fixed sleeps. If the final state is not reached, preserve the event sequence and traces for analysis.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng bảng quyết định cho toàn bộ vòng đời dài | Bảng phình to, khó thể hiện thứ tự và lịch sử | Tách vòng đời thành state model; dùng decision table cho từng quyết định |
-| Dùng state machine cho mọi tổ hợp điều kiện | Số trạng thái tăng không cần thiết | Đưa điều kiện quyết định vào bảng hoặc guard có cấu trúc |
-| Bỏ qua tổ hợp không hợp lệ | Đầu vào mâu thuẫn có thể gây hành vi không xác định | Định nghĩa cách từ chối và kiểm thử invalid combination |
-| Dùng don't care tùy tiện | Bỏ qua điều kiện thực sự ảnh hưởng | Chỉ rút gọn khi có căn cứ nghiệp vụ |
-| Chỉ kiểm tra state coverage | Có thể bỏ sót chuyển tiếp quan trọng | Bổ sung transition và invalid-transition coverage |
-| Không kiểm tra event lặp hoặc đến trễ | Có thể ghi trùng hoặc chuyển trạng thái sai | Kiểm thử idempotency, thứ tự và đối soát |
-| Không xác định trạng thái kết thúc | Đối tượng có thể mắc kẹt vô thời hạn | Định nghĩa timeout, terminal state và quy trình xử lý ngoại lệ |
-| Kiểm tra hành động nhưng không kiểm tra trạng thái cuối | Test pass dù dữ liệu nghiệp vụ sai | Dùng oracle kiểm tra state và tác dụng phụ |
-| Mô hình và code không được đồng bộ | Test xác nhận mô hình cũ | Rà soát mô hình khi quy tắc hoặc kiến trúc thay đổi |
+| Using a decision table for a long lifecycle | Table bloats, struggles to show order and history | Split lifecycle into a state model; use decision tables for individual decisions |
+| Using a state machine for every condition combination | State count explodes unnecessarily | Move decision conditions into a table or structured guards |
+| Ignoring invalid combinations | Conflicting inputs can trigger undefined behavior | Define rejection behavior and test invalid combinations |
+| Using don't care carelessly | Skipping conditions that actually matter | Reduce only with business justification |
+| Testing only state coverage | Important transitions can be missed | Add transition and invalid-transition coverage |
+| Not testing duplicate or late events | May double-record or transition state wrongly | Test idempotency, ordering, and reconciliation |
+| Failing to define terminal states | Objects may remain stuck indefinitely | Define timeouts, terminal states, and exception handling |
+| Checking actions without checking final state | Tests pass even when business data is wrong | Use oracles that verify state and side effects |
+| Model and code out of sync | Tests verify an outdated model | Review models when rules or architecture change |
 
-## 12. Quản lý thay đổi quy tắc và mô hình
+## 12. Managing Rule and Model Changes
 
-Quy tắc nghiệp vụ thay đổi khi chính sách, sản phẩm hoặc phụ thuộc thay đổi. Khi có thay đổi, nhóm nên:
+Business rules change when policies, products, or dependencies change. When a change occurs, the team should:
 
-1. Ghi nguồn và phiên bản thay đổi.
-2. Xác định điều kiện, hành động, trạng thái hoặc chuyển tiếp bị ảnh hưởng.
-3. Kiểm tra các rule mới có mâu thuẫn với rule hiện tại không.
-4. Kiểm tra state mới có đường vào, đường ra và trạng thái kết thúc rõ ràng không.
-5. Cập nhật ca kiểm thử, dữ liệu và oracle liên quan.
-6. Phân tích tác động tới API, event, báo cáo và người dùng.
-7. Lưu bằng chứng và người xác nhận quy tắc.
+1. Record the source and version of the change.
+2. Identify affected conditions, actions, states, or transitions.
+3. Check whether new rules conflict with existing rules.
+4. Check whether new states have clear entry paths, exit paths, and terminal states.
+5. Update related test cases, data, and oracles.
+6. Analyze impact on APIs, events, reports, and users.
+7. Save evidence and the business rule confirmer.
 
-Không nên chỉ sửa test expected để khớp với code hiện tại khi chưa có xác nhận nghiệp vụ. Nếu mô hình thay đổi, cần có dấu vết về lý do và người phê duyệt.
+Do not merely update expected test outputs to match current code without business confirmation. If a model changes, leave a trace of the rationale and approver.
 
-## 13. Mẫu ghi nhận bảng quyết định và mô hình trạng thái
+## 13. Templates for Documenting Decision Tables and State Models
 
-### 13.1. Mẫu bảng quyết định
+### 13.1. Decision Table Template
 
 ~~~text
-Tên quyết định:
-Mục tiêu nghiệp vụ:
-Phạm vi / đối tượng:
-Nguồn quy tắc và người xác nhận:
+Decision name:
+Business objective:
+Scope / object:
+Rule source and confirmer:
 
-Điều kiện:
+Conditions:
 - C1:
 - C2:
 - C3:
 
-Miền giá trị:
-Các quy tắc:
-Hành động tương ứng:
-Tổ hợp không hợp lệ:
-Quy tắc mặc định:
-Ngưỡng / trường hợp biên:
+Value domains:
+Rules:
+Corresponding actions:
+Invalid combinations:
+Default rule:
+Thresholds / boundary cases:
 
-Mức bao phủ được chọn:
-Ca kiểm thử và dữ liệu:
-Oracle / bằng chứng:
-Giả định và ngoại lệ:
+Selected coverage level:
+Test cases and data:
+Oracle / evidence:
+Assumptions and exceptions:
 ~~~
 
-### 13.2. Mẫu mô hình trạng thái
+### 13.2. State Model Template
 
 ~~~text
-Tên đối tượng / vòng đời:
-Mục tiêu nghiệp vụ:
-Chủ sở hữu:
+Object / lifecycle name:
+Business objective:
+Owner:
 
-Các trạng thái:
-- Tên:
-- Ý nghĩa:
-- Terminal hay không:
+States:
+- Name:
+- Meaning:
+- Terminal or not:
 
-Các sự kiện:
-Các guard:
-Các chuyển tiếp:
-- Trạng thái nguồn:
-- Sự kiện:
+Events:
+Guards:
+Transitions:
+- Source state:
+- Event:
 - Guard:
-- Trạng thái đích:
-- Hành động:
+- Target state:
+- Action:
 
-Sự kiện lặp / trễ / sai thứ tự:
-Timeout và retry:
-Bất biến:
-Mức bao phủ state/transition/path:
-Ca kiểm thử và oracle:
+Duplicate / late / out-of-order events:
+Timeouts and retries:
+Invariants:
+State/transition/path coverage level:
+Test cases and oracles:
 ~~~
 
-## 14. Checklist chọn và áp dụng kỹ thuật
+## 14. Checklist for Selecting and Applying Techniques
 
-- [ ] Đã xác định câu hỏi nghiệp vụ cần mô hình hóa.
-- [ ] Đã chọn bảng quyết định cho tổ hợp điều kiện và mô hình trạng thái cho vòng đời phù hợp.
-- [ ] Các điều kiện có ý nghĩa rõ và miền giá trị được xác định.
-- [ ] Don't care chỉ được dùng khi điều kiện thực sự không ảnh hưởng đến quyết định.
-- [ ] Mỗi tổ hợp hợp lệ có quy tắc hoặc có lý do được loại trừ.
-- [ ] Không có rule mâu thuẫn hoặc hành động chưa xác định.
-- [ ] Trạng thái, sự kiện, guard, chuyển tiếp và terminal state được định nghĩa.
-- [ ] Chuyển tiếp không hợp lệ, event lặp, trễ và sai thứ tự được xem xét.
-- [ ] Mức bao phủ được chọn dựa trên rủi ro và yêu cầu.
-- [ ] Dữ liệu kiểm thử có thể đưa đối tượng vào trạng thái cần thiết một cách tái lập.
-- [ ] Oracle kiểm tra cả quyết định, trạng thái cuối và tác dụng phụ quan trọng.
-- [ ] Mô hình được liên kết với yêu cầu, người xác nhận và bộ kiểm thử.
-- [ ] Thay đổi quy tắc có quy trình cập nhật mô hình và đánh giá hồi quy.
+- [ ] Business question to model has been identified.
+- [ ] Decision table chosen for condition combinations and state model chosen for lifecycles as appropriate.
+- [ ] Conditions have clear meanings and value domains are defined.
+- [ ] Don't care is used only when a condition truly has no effect on the decision.
+- [ ] Every valid combination has a rule or a documented reason for exclusion.
+- [ ] No conflicting rules or undefined actions exist.
+- [ ] States, events, guards, transitions, and terminal states are defined.
+- [ ] Invalid transitions, duplicate, late, and out-of-order events are considered.
+- [ ] Coverage levels are chosen based on risk and requirements.
+- [ ] Test data can reproducibly place objects into needed states.
+- [ ] Oracles verify decisions, final states, and critical side effects.
+- [ ] Models are linked to requirements, confirmers, and test suites.
+- [ ] Rule changes have a process for updating models and assessing regressions.
 
-Bảng quyết định làm rõ cách điều kiện dẫn đến hành động; mô hình trạng thái làm rõ cách sự kiện thay đổi vòng đời của đối tượng. Khi chọn đúng kỹ thuật, kiểm tra tính đầy đủ và chuyển mô hình thành ca kiểm thử có oracle, nhóm có thể bao phủ quy tắc nghiệp vụ một cách có hệ thống và giải thích được phần hành vi đã được xác nhận.
+Decision tables clarify how conditions lead to actions; state models clarify how events change an object's lifecycle. By selecting the right technique, checking completeness, and converting models into test cases with oracles, teams can systematically cover business rules and explain which behaviors have been verified.

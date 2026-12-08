@@ -1,59 +1,59 @@
-# Advice khi kết thúc bất kể thành công hay thất bại trong AOP
+# Advice on Completion Regardless of Success or Failure in AOP
 
-> **Mục tiêu học tập:** Hiểu advice chạy khi rời một join point theo cả nhánh hoàn tất bình thường lẫn nhánh ném ngoại lệ (*after/finally advice*); phân biệt nó với advice chỉ chạy trước, chỉ chạy sau thành công, chỉ chạy sau thất bại và advice bao quanh; biết thiết kế thao tác dọn dẹp, đo lường và quan sát mà không làm sai kết quả hoặc che giấu ngoại lệ của chương trình.
+> **Learning objective:** Understand advice that runs when leaving a join point along both the normal completion branch and the exception-throwing branch (*after/finally advice*); distinguish it from advice that runs only before, only after success, only after failure, and around advice; learn how to design cleanup, measurement, and observation operations without corrupting program results or masking exceptions.
 
-## 1. Vì sao cần một advice chạy ở cả hai nhánh?
+## 1. Why is an advice that runs on both branches needed?
 
-Giả sử chương trình muốn ghi rằng một thao tác đã **kết thúc**, bất kể thao tác trả về giá trị mong muốn hay ném lỗi. Nếu đặt dòng ghi nhận chỉ sau lời gọi nghiệp vụ thì khi lời gọi ném ngoại lệ, chương trình có thể không tới được dòng ghi nhận đó.
+Suppose a program wants to record that an operation has **finished**, regardless of whether the operation returned an expected value or threw an error. If the recording statement is placed merely after the business call, then when the call throws an exception, execution may never reach that recording line.
 
 ~~~java
 String result = processOrder();
 System.out.println("Operation finished");
 ~~~
 
-Đây là **mảnh mã minh họa**, không phải chương trình chạy độc lập. Nếu `processOrder()` ném ngoại lệ, câu `println` tiếp theo không chạy theo đường thực thi thông thường.
+This is an **illustrative snippet**, not a standalone runnable program. If `processOrder()` throws an exception, the subsequent `println` statement does not run along the normal execution path.
 
-Tư duy AOP đặt ra một **mối quan tâm xuyên suốt**: ghi dấu kết thúc, giải phóng phạm vi quan sát, đóng một bộ đo hoặc thu dọn ngữ cảnh cho nhiều điểm thực thi. Khi áp dụng cho những join point được pointcut chọn, **after/finally advice** diễn đạt: *“Thực hiện hành vi này khi hoạt động đang được quan sát rời khỏi phạm vi tương ứng, bất kể hoàn tất bình thường hay bất thường.”*
+AOP thinking identifies a **cross-cutting concern**: marking completion, releasing an observation scope, closing a measurement, or cleaning up context across many execution points. When applied to join points selected by a pointcut, **after/finally advice** expresses: *"Execute this behavior when the observed activity leaves its corresponding scope, regardless of normal or abnormal completion."*
 
-Điều đó hữu ích cho việc quan sát, thu dọn trạng thái và phục hồi ngữ cảnh dùng chung. Nhưng cần hiểu thật chính xác **kết thúc hoạt động nào**, **ngoại lệ đi qua ranh giới nào**, **advice nào được kích hoạt**, và **những trường hợp không có một lần thoát thông thường nào**.
+This is useful for observation, state cleanup, and restoring shared context. However, you must understand precisely **which activity finished**, **which boundary an exception crosses**, **which advice gets triggered**, and **cases where no normal exit ever occurs**.
 
-## 2. Đặt after/finally advice trong mô hình thành phần AOP
+## 2. Positioning after/finally advice in the AOP component model
 
-Các khái niệm liên quan:
+Related concepts:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| **Join point** | Điểm/sự kiện được mô hình AOP nhận diện | Một lần thực thi phương thức `charge()` |
-| **Pointcut** | Điều kiện lựa chọn tập join point | Chọn các thao tác thanh toán cần quan sát |
-| **Advice** | Hành vi bổ sung tại các điểm được chọn | Ghi dấu bắt đầu/kết thúc |
-| **Aspect** | Mô-đun tổ chức một mối quan tâm xuyên suốt | Theo dõi thời lượng giao dịch |
-| **Weaving** | Cách kết hợp advice với chương trình gốc | Chèn/kết nối logic quan sát tại những điểm phù hợp |
+| **Join point** | Point/event recognized by the AOP model | An execution of method `charge()` |
+| **Pointcut** | Condition selecting a set of join points | Selects payment operations to observe |
+| **Advice** | Additional behavior at selected points | Logs start/end markers |
+| **Aspect** | Module organizing a cross-cutting concern | Tracks transaction duration |
+| **Weaving** | How advice is combined with the original program | Inserts/connects observation logic at suitable points |
 
-After/finally advice là **một loại advice**, nghĩa là nó trả lời câu hỏi *“hành vi bổ sung chạy khi nào so với join point?”*. Nó không tự trả lời *“điểm nào được chọn?”*; câu hỏi đó thuộc **pointcut**.
+After/finally advice is **a type of advice**, meaning it answers *"when does the additional behavior run relative to the join point?"* It does not answer *"which points are selected?"*; that question belongs to the **pointcut**.
 
-Giả sử một pointcut chọn thực thi `charge()` và `refund()`. Cùng một after/finally advice có thể được áp dụng khi mỗi lần thực thi được chọn rời phạm vi, dù trả về bình thường hay ném ngoại lệ.
+Suppose a pointcut selects executions of `charge()` and `refund()`. The same after/finally advice can be applied when each selected execution exits its scope, whether returning normally or throwing an exception.
 
-**Không có một cú pháp thống nhất cho tất cả hệ AOP.** Tên gọi *after*, *finally*, *after (finally)*, *after-returning* và *after-throwing* có thể được tài liệu hóa khác nhau tùy mô hình. Bài này dùng **after/finally** để chỉ loại advice muốn chạy ở **cả hai cách thoát**; khi triển khai phải kiểm tra hợp đồng thực tế của công cụ.
+**There is no single uniform syntax across all AOP systems.** Names like *after*, *finally*, *after (finally)*, *after-returning*, and *after-throwing* may be documented differently depending on the model. This lesson uses **after/finally** to denote advice intended to run on **both exit paths**; when implementing, always verify your tool's actual contract.
 
-## 3. Hai cách hoàn tất cần phân biệt
+## 3. Two completion modes to distinguish
 
-Với một join point đại diện cho thực thi phương thức thông thường, có hai kiểu kết thúc chính mà ta cần quan sát:
+For a join point representing ordinary method execution, there are two main completion types to observe:
 
-1. **Hoàn tất bình thường:** phương thức chạy tới cuối hoặc thực hiện `return`; caller tiếp tục với kết quả (có thể là `void`).
-2. **Hoàn tất bằng ngoại lệ:** phương thức hoặc một hoạt động bên trong ném ngoại lệ, và ngoại lệ đi ra khỏi ranh giới join point đang được quan sát.
+1. **Normal completion:** the method runs to the end or executes `return`; the caller continues with the result (which may be `void`).
+2. **Exceptional completion:** the method or an inner activity throws an exception, and the exception exits the boundary of the observed join point.
 
-Mô hình ý tưởng:
+Conceptual model:
 
 ~~~text
-                   Vào join point được chọn
+                   Enter selected join point
                               |
                               v
-                     Thực thi phần gốc
+                     Execute original body
                               |
                  +------------+-------------+
                  |                          |
                  v                          v
-           Return bình thường       Thoát bằng ngoại lệ
+           Normal return            Exit via exception
                  |                          |
                  +------------+-------------+
                               |
@@ -63,52 +63,52 @@ Mô hình ý tưởng:
                  +------------+-------------+
                  |                          |
                  v                          v
-         Caller nhận kết quả        Ngoại lệ tiếp tục lan truyền
-         theo hợp đồng gốc           theo hợp đồng gốc
+         Caller receives result     Exception continues
+         per original contract      propagating per original contract
 ~~~
 
-Sơ đồ diễn tả **trường hợp lý tưởng khi advice không tự làm thay đổi kết quả**, và một hoạt động thực sự có cơ hội thoát khỏi phạm vi theo hai đường trên.
+The diagram depicts **the ideal case where the advice itself does not alter the outcome**, and an activity actually gets the chance to exit its scope via one of the two paths above.
 
-**Không phải mọi lần “có lỗi ở đâu đó” đều là hoàn tất bằng ngoại lệ của join point.** Nếu phương thức tự bắt ngoại lệ rồi trả về giá trị bình thường, join point bên ngoài đã **hoàn tất bình thường**. Nếu một tác vụ bất đồng bộ ném lỗi ở luồng khác sau khi phương thức lập lịch đã trả về, method join point ban đầu cũng không tự trở thành một lần thoát do ngoại lệ.
+**Not every "error somewhere" counts as exceptional completion of the join point.** If a method catches an exception internally and returns a normal value, the outer join point **completed normally**. If an asynchronous task throws an error on another thread after the scheduling method already returned, the original method join point does not retroactively become an exceptional exit either.
 
-## 4. So sánh before, after-returning, after-throwing, after/finally và around
+## 4. Comparing before, after-returning, after-throwing, after/finally, and around
 
-| Loại advice khái niệm | Khi nào chạy? | Điều cần nhớ |
+| Conceptual advice type | When does it run? | What to remember |
 |---|---|---|
-| **Before** | Trước khi vào hoạt động được chọn, theo ranh giới được công cụ xác định | Không chứng minh phần gốc sau đó sẽ chạy thành công |
-| **After-returning** | Khi hoạt động được quan sát hoàn tất bình thường | Thích hợp với kết quả thành công ở cấp ranh giới, không nhất thiết thành công nghiệp vụ |
-| **After-throwing** | Khi hoạt động được quan sát thoát bằng ngoại lệ được cơ chế nhận diện | Chỉ phản ánh ngoại lệ **đi ra khỏi** phạm vi được chọn |
-| **After/finally** | Khi hoạt động được quan sát rời phạm vi bình thường **hoặc** do ngoại lệ | Thích hợp để ghi dấu kết thúc, dọn dẹp hoặc phục hồi ngữ cảnh |
-| **Around** | Bao quanh hoạt động được chọn, thường có khả năng điều khiển việc tiếp tục phần gốc | Có thể mô phỏng hành vi finally qua `try/finally`, nhưng không phải mọi around advice đều giữ nguyên luồng gốc |
+| **Before** | Before entering the selected activity, per tool-defined boundary | Does not prove the original body will subsequently succeed |
+| **After-returning** | When the observed activity completes normally | Appropriate for boundary-level normal completion, not necessarily business success |
+| **After-throwing** | When the observed activity exits via an exception recognized by the mechanism | Reflects only exceptions **exiting** the selected scope |
+| **After/finally** | When the observed activity leaves scope normally **or** via exception | Appropriate for recording completion, cleanup, or restoring context |
+| **Around** | Surrounds the selected activity, typically able to control continuing the original | Can simulate finally behavior via `try/finally`, though not every around preserves the original flow |
 
-After/finally **không phải** “after-returning cộng với after-throwing” theo nghĩa bắt buộc công cụ sẽ thực thi hai advice độc lập. Về mặt **điều kiện kích hoạt mong muốn**, after/finally bao phủ cả hai kiểu thoát. Cơ chế tổ chức và thứ tự có thể khác.
+After/finally is **not** "after-returning plus after-throwing" in the sense of forcing the tool to execute two independent advices. In terms of **intended trigger conditions**, after/finally covers both exit types. Organization and ordering mechanisms may differ.
 
-### 4.1. Ví dụ nhầm lẫn hay gặp
+### 4.1. A common confusion example
 
-Một thao tác `pay()` trả về một đối tượng `PaymentResult.failed()` nhưng **không ném ngoại lệ**. Ở góc nhìn thực thi phương thức, đó là **normal return**. Một after-returning advice có thể chạy dù kết quả nghiệp vụ là “thất bại”.
+An operation `pay()` returns a `PaymentResult.failed()` object without **throwing an exception**. From a method-execution perspective, that is a **normal return**. An after-returning advice can run even though the business result is "failed."
 
-Ngược lại, một thao tác có thể xử lý nghiệp vụ thành công nhưng advice khác ném ngoại lệ trong quá trình điều phối. Điều gì được quan sát là “thoát bằng ngoại lệ” phụ thuộc ranh giới kết hợp advice. Vì vậy cần phân biệt **trạng thái nghiệp vụ** với **cách phương thức kết thúc**.
+Conversely, an operation might succeed in business terms while another advice throws an exception during coordination. What gets observed as "exited with exception" depends on the advice composition boundary. Therefore, distinguish **business status** from **how the method terminated**.
 
-## 5. Vì sao after/finally hữu ích với mối quan tâm xuyên suốt?
+## 5. Why is after/finally useful for cross-cutting concerns?
 
-Trong một ứng dụng có hàng chục thao tác, cùng một chính sách có thể cần ghi nhận thời điểm kết thúc hoặc phục hồi trạng thái tại nhiều vị trí. Nếu mỗi phương thức tự viết các khối `try/finally`, chính sách sẽ phân tán và dễ thiếu nhất quán.
+In an application with dozens of operations, the same policy may need to record completion time or restore state at many locations. If every method writes its own `try/finally` blocks, the policy becomes scattered and inconsistent.
 
-Một after/finally advice có thể tập trung hành vi:
+An after/finally advice can centralize behavior:
 
-- Ghi dấu `operation finished` ngay khi rời một ranh giới đã chọn.
-- Cập nhật bộ đếm số lần **hoàn tất phạm vi**, bất kể bình thường hay ngoại lệ.
-- Hoàn tất phép đo thời lượng từ một mốc bắt đầu tương ứng.
-- Xóa hoặc phục hồi ngữ cảnh tạm thời gắn với đúng phạm vi lời gọi.
-- Dọn dẹp tài nguyên **do chính lớp chính sách đã tạo và sở hữu**, theo hợp đồng rõ ràng.
-- Ghi nhận sự kiện “đã rời thao tác” mà không giả định thành công.
+- Mark `operation finished` as soon as a selected boundary is exited.
+- Update a counter of **scope completions**, regardless of normal return or exception.
+- Finish a duration measurement paired with a corresponding start timestamp.
+- Clear or restore temporary context tied to that exact call scope.
+- Clean up resources **created and owned by the policy layer itself**, under an explicit contract.
+- Record an "exited operation" event without assuming success.
 
-Đây là các ví dụ phù hợp khi hành vi áp dụng ở nhiều join point và có thể diễn đạt thành chính sách độc lập với nghiệp vụ. Nếu thao tác dọn dẹp đòi hỏi hiểu sâu trạng thái nội bộ của một giao dịch cụ thể, việc giấu nó trong aspect có thể làm chương trình khó giải thích và kiểm chứng.
+These are suitable examples when behavior applies across many join points and can be expressed as a policy independent of business logic. If cleanup requires deep understanding of the internal state of a specific transaction, hiding it inside an aspect can make the program harder to reason about and verify.
 
-## 6. Tư duy try/finally trong Java để hiểu after/finally advice
+## 6. Java `try/finally` thinking to understand after/finally advice
 
-Trong Java, khối `finally` được thực thi khi điều khiển rời một khối `try` theo cách thông thường, kể cả `return` hoặc ném ngoại lệ, **nếu quá trình thực thi thật sự đi qua cơ chế unwinding tương ứng**.
+In Java, a `finally` block executes when control leaves a `try` block normally, including via `return` or throwing an exception, **provided execution actually traverses the corresponding unwinding mechanism**.
 
-Ví dụ ngắn:
+Short example:
 
 ~~~java
 static int calculate() {
@@ -120,9 +120,9 @@ static int calculate() {
 }
 ~~~
 
-Đoạn trên là **mã minh họa rời**, không phải tệp độc lập. Khi gọi `calculate()` bình thường, `finally` chạy **trước khi** caller nhận giá trị `7`.
+This snippet is **isolated illustrative code**, not a standalone file. When calling `calculate()` normally, `finally` runs **before** the caller receives `7`.
 
-Với ngoại lệ:
+With an exception:
 
 ~~~java
 static void fail() {
@@ -134,25 +134,25 @@ static void fail() {
 }
 ~~~
 
-Nếu caller gọi `fail()`, thông báo `finish` xuất hiện trong khi ngoại lệ vẫn tiếp tục lan truyền, miễn là khối finally hoàn tất bình thường.
+If the caller calls `fail()`, the `finish` message appears while the exception continues propagating, provided the `finally` block completes normally.
 
-Đây là **phép tương tự ngữ nghĩa**. After/finally advice không bắt buộc được công cụ triển khai bằng chính cú pháp `try/finally` trong source. Bộ máy AOP có thể weaving bytecode, xử lý tại call site, wrapper hoặc cơ chế khác. Nó phải tôn trọng các giới hạn của mô hình join point tương ứng.
+This is a **semantic analogy**. After/finally advice does not have to be implemented by the tool using literal `try/finally` syntax in source code. An AOP engine may weave bytecode, handle at call sites, wrap calls, or use other mechanisms. It must respect the limits of the corresponding join point model.
 
-### 6.1. “Bất kể thành công hay thất bại” có phạm vi
+### 6.1. "Regardless of success or failure" has a scope
 
-Khẳng định hợp lý là:
+A sound statement is:
 
-> Khi một join point **được chọn, được cơ chế quan sát và rời phạm vi theo con đường mà advice hỗ trợ**, after/finally advice nhằm chạy ở cả đường hoàn tất bình thường và đường ném ngoại lệ.
+> When a join point **is selected, is observed by the mechanism, and leaves scope along a path supported by the advice**, after/finally advice aims to run on both the normal completion path and the exception-throwing path.
 
-Không được hứa rằng advice chạy **sau mọi sự cố có thể xảy ra**. Chẳng hạn, tiến trình bị kết thúc cưỡng bức, JVM bị dừng ngay, hệ thống mất điện hoặc một vòng lặp không kết thúc có thể khiến không có sự kiện rời phạm vi để kích hoạt after/finally.
+Do not promise that advice runs **after every conceivable crash**. For instance, a forcibly terminated process, an immediately halted JVM, power loss, or an infinite loop may prevent any scope-exit event from occurring to trigger after/finally.
 
-## 7. Ví dụ Java 17 hoàn chỉnh: kết quả bình thường và ngoại lệ
+## 7. Complete Java 17 example: normal and exception outcomes
 
-Ví dụ sau dùng Java thuần, không phụ thuộc thư viện ngoài. Một phương thức `invokeObserved` đóng vai trò wrapper mô phỏng **before advice**, **after-returning**, **after-throwing** và **after/finally** cho lời gọi đồng bộ.
+The following example uses plain Java with no external library dependencies. An `invokeObserved` method acts as a wrapper simulating **before advice**, **after-returning**, **after-throwing**, and **after/finally** for a synchronous call.
 
-**Đây là chương trình mô phỏng khái niệm**, không phải một implementation AOP tự weaving. Trong AOP thực sự, pointcut sẽ chọn join point và cơ chế weaving gắn advice tương ứng.
+**This is a conceptual simulation program**, not a self-weaving AOP implementation. In real AOP, a pointcut selects join points and a weaving mechanism attaches the corresponding advice.
 
-Lưu tệp `FinallyAdviceDemo.java`:
+Save file `FinallyAdviceDemo.java`:
 
 ~~~java
 import java.util.concurrent.Callable;
@@ -193,14 +193,14 @@ public class FinallyAdviceDemo {
 }
 ~~~
 
-Biên dịch và chạy với Java 17 hoặc mới hơn:
+Compile and run with Java 17 or newer:
 
 ~~~bash
 javac FinallyAdviceDemo.java
 java FinallyAdviceDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 [before] success
@@ -215,55 +215,55 @@ Stdout chính xác:
 [caller] caught=boom
 ~~~
 
-### 7.1. Đọc từng dòng của lần thành công
+### 7.1. Reading the success run line by line
 
-1. Wrapper in `[before] success`.
-2. Lambda nghiệp vụ chạy và in `[business] success`.
-3. `work.call()` trả `42`, nên nhánh `after-returning` chạy.
-4. Trước khi hàm wrapper thực sự trả `42`, `finally` chạy và in `[after-finally] success`.
-5. Caller mới có thể in `[caller] value=42`.
+1. Wrapper prints `[before] success`.
+2. Business lambda runs and prints `[business] success`.
+3. `work.call()` returns `42`, so the `after-returning` branch runs.
+4. Before the wrapper function actually returns `42`, `finally` runs and prints `[after-finally] success`.
+5. Only then can the caller print `[caller] value=42`.
 
-Điều đó cho thấy **after/finally advice đi trước bước caller nhận kết quả** theo wrapper này, dù lệnh `return result` nằm trong `try`.
+This shows that **after/finally advice precedes the caller receiving the result** in this wrapper, even though the `return result` statement lies inside `try`.
 
-### 7.2. Đọc lần thất bại
+### 7.2. Reading the failure run
 
-1. Lambda in `[business] failure`, rồi ném `IllegalStateException("boom")`.
-2. Wrapper bắt ngoại lệ trong `catch (Exception error)`, in nhánh `after-throwing` và ném lại **chính ngoại lệ đó**.
-3. `finally` vẫn chạy và in `[after-finally] failure`.
-4. Caller bắt ngoại lệ và in `[caller] caught=boom`.
+1. Lambda prints `[business] failure`, then throws `IllegalStateException("boom")`.
+2. Wrapper catches the exception in `catch (Exception error)`, prints the `after-throwing` branch, and rethrows **that same exception**.
+3. `finally` still runs and prints `[after-finally] failure`.
+4. Caller catches the exception and prints `[caller] caught=boom`.
 
-Điều này minh họa rằng **after/finally chạy ở cả hai nhánh**. Nó không nuốt ngoại lệ gốc; `throw error` bảo toàn đối tượng ngoại lệ trong tình huống này.
+This illustrates that **after/finally runs on both branches**. It does not swallow the original exception; `throw error` preserves the exception object in this situation.
 
-### 7.3. Những giới hạn của chương trình minh họa
+### 7.3. Limitations of the demo program
 
-- `Callable<T>` cho phép lambda ném `Exception`. Khối `catch (Exception)` ở ví dụ **không bắt các loại `Error`**, nhưng `finally` vẫn có thể chạy khi `Error` gây unwinding bình thường.
-- Phần `after-returning` là mã `println` đặt trong `try`; nếu chính thao tác ghi nhận này ném lỗi, nhánh `catch` của wrapper cũng có thể bắt nó. Vì vậy đây là mô phỏng dễ hiểu **trên đường chạy bình thường**, không cam kết cùng cơ chế phân loại ngoại lệ của mọi hệ AOP khi nhiều advice được kết hợp.
-- Không có pointcut được áp dụng tự động; chỉ lời gọi đi qua `invokeObserved` mới có hành vi bổ sung.
-- Một advice thực có thể được cấu hình theo thứ tự khác, chạy quanh phạm vi khác hoặc có ràng buộc khác về ngoại lệ và giá trị trả về. Luôn dựa vào hợp đồng của cơ chế AOP đang dùng.
+- `Callable<T>` lets the lambda throw `Exception`. The `catch (Exception)` block in the example **does not catch `Error` subclasses**, yet `finally` can still run when an `Error` causes normal unwinding.
+- The `after-returning` part is a `println` statement inside `try`; if that recording operation itself throws an error, the wrapper's `catch` branch would catch it too. Thus this is an easy-to-follow simulation **on the happy path**, not a guarantee of the exact exception-classification mechanism of every AOP system when multiple advices combine.
+- No pointcut is automatically applied; only calls going through `invokeObserved` receive the additional behavior.
+- Real advice may be configured in a different order, surround a different scope, or enforce different constraints on exceptions and return values. Always rely on the contract of the AOP mechanism in use.
 
-## 8. Gắn advice vào join point nào thì “kết thúc” có nghĩa gì?
+## 8. What does "completion" mean depending on which join point has advice?
 
-Không nên hiểu “kết thúc” như một sự kiện chung của cả hệ thống. Cần chọn chính xác loại join point.
+Do not treat "completion" as a generic event for the whole system. Choose the exact join point kind.
 
-| Loại điểm theo mô hình hỗ trợ | “Kết thúc” được hiểu theo ranh giới nào? |
+| Point kind per supporting model | Along which boundary is "completion" interpreted? |
 |---|---|
-| **Method execution** | Phần thực thi phương thức được quan sát kết thúc bình thường hoặc ném ngoại lệ |
-| **Method call** | Hoạt động gọi tại call site được quan sát rời phạm vi theo ngữ nghĩa công cụ |
-| **Constructor execution** | Phạm vi thực thi constructor tương ứng kết thúc; không tự đồng nghĩa toàn bộ vòng đời đối tượng đã thành công |
-| **Field get/set** | Hoạt động truy cập trường kết thúc nếu mô hình cho phép can thiệp loại điểm đó |
-| **Sự kiện ở ranh giới khác** | Phụ thuộc sự kiện và cách công cụ định nghĩa lifecycle |
+| **Method execution** | The observed method body execution completes normally or throws an exception |
+| **Method call** | The call activity observed at the call site leaves scope per tool semantics |
+| **Constructor execution** | The corresponding constructor execution scope finishes; not automatically synonymous with full object lifecycle success |
+| **Field get/set** | Field access activity completes if the model permits intercepting that point kind |
+| **Event at another boundary** | Depends on the event and how the tool defines its lifecycle |
 
-Một mô hình AOP chỉ hỗ trợ method invocation qua proxy **không đương nhiên can thiệp vào constructor, field access hay mọi lời gọi nội bộ**. Sau/finally advice không thể chạy tại một loại điểm mà công cụ hoàn toàn không nhận diện.
+An AOP model that only supports method invocation via proxy **does not automatically intercept constructors, field accesses, or every internal call**. After/finally advice cannot run at a point kind that the tool does not recognize at all.
 
-### 8.1. Method call và execution khác nhau
+### 8.1. Method call and execution differ
 
-Một method có thể được gọi từ nhiều vị trí. Advice tại call site và advice tại method execution có thể bao những vùng khác nhau; nếu cả hai cùng tồn tại, việc ghép các lời gọi lồng nhau có thể tạo ra nhiều lần ghi nhận.
+A method can be called from multiple sites. Advice at a call site and advice at method execution can surround different regions; if both exist, combining nested calls may produce multiple recordings.
 
-Thời điểm vào/ra của một join point không nên được suy từ tên phương thức mà không xác định **loại điểm** và **phạm vi weaving**.
+The entry/exit timing of a join point should not be inferred from a method name without specifying the **point kind** and **weaving scope**.
 
-## 9. After/finally không bảo đảm “thành công”
+## 9. After/finally does not guarantee "success"
 
-Một thao tác có thể trả về bình thường nhưng trạng thái nghiệp vụ là thất bại:
+An operation can return normally while its business status is failure:
 
 ~~~java
 record PaymentResult(boolean accepted, String reason) {}
@@ -273,20 +273,20 @@ PaymentResult pay() {
 }
 ~~~
 
-Đây là mảnh Java minh họa, không phải chương trình độc lập. Method `pay()` trong ví dụ **trả về bình thường** một kết quả `accepted=false`. After-returning advice gắn với method execution có thể được kích hoạt; after/finally cũng có thể chạy.
+This is an illustrative Java snippet, not a standalone program. The `pay()` method in the example **returns normally** with `accepted=false`. After-returning advice attached to method execution can be triggered; after/finally can run as well.
 
-Nếu muốn ghi hai số liệu **số lời gọi đã kết thúc** và **số thanh toán được chấp nhận**, cần hai tiêu chí khác nhau:
+If you want to record two metrics—**completed calls** and **accepted payments**—you need two different criteria:
 
-- Số **lời gọi đã kết thúc**: đếm khi rời đúng phạm vi.
-- Số **thanh toán thành công theo nghiệp vụ**: đọc hợp đồng `PaymentResult.accepted()` tại nơi có thể xác định kết quả, nếu cơ chế cho phép và việc quan sát phù hợp.
+- **Completed calls:** counted upon leaving the exact scope.
+- **Business-successful payments:** inspecting the `PaymentResult.accepted()` contract where the result can be determined, if the mechanism permits and observation is appropriate.
 
-Một ngoại lệ cũng có thể được bắt và xử lý **bên trong** method. Nếu cuối cùng method trả về bình thường, after-throwing ở ranh giới method bên ngoài không tự chạy cho ngoại lệ nội bộ đã được xử lý.
+An exception can also be caught and handled **inside** the method. If the method ultimately returns normally, after-throwing at the outer method boundary does not automatically run for the internally handled exception.
 
-**Rút ra:** “Sau khi hoàn tất” là ngữ nghĩa **luồng điều khiển**; “thành công” có thể là ngữ nghĩa **nghiệp vụ**. Hai khái niệm cần tài liệu và kiểm thử riêng.
+**Takeaway:** "After completion" is **control-flow** semantics; "success" may be **business** semantics. The two concepts require separate documentation and testing.
 
-## 10. Câu hỏi quan trọng: after/finally có thấy ngoại lệ bị bắt bên trong không?
+## 10. Key question: does after/finally see exceptions caught internally?
 
-Xét:
+Consider:
 
 ~~~java
 int load() {
@@ -298,19 +298,19 @@ int load() {
 }
 ~~~
 
-Đây là đoạn mã minh họa. Nếu `parseValue()` ném `IllegalArgumentException`, method `load()` có thể trả `-1\) bình thường. Một after/finally advice đặt ở **method execution của `load()`** vẫn chạy vì method hoàn tất; nhưng việc đó **không chứng minh có một ngoại lệ thoát qua join point `load()`**.
+This is an illustrative snippet. If `parseValue()` throws `IllegalArgumentException`, the `load()` method can return `-1` normally. An after/finally advice placed on **method execution of `load()`** still runs because the method completes; however, that **does not prove an exception escaped through the `load()` join point**.
 
-Một after-throwing advice ở chính ranh giới `load()` thường không có ngoại lệ để quan sát trong trường hợp này, vì ngoại lệ đã được xử lý bên trong.
+An after-throwing advice at the `load()` boundary itself generally has no exception to observe in this case, because the exception was already handled internally.
 
-Ngược lại, nếu advice được gắn vào join point tương ứng với `parseValue()` và ngoại lệ thoát ra từ chính method đó, advice tại ranh giới `parseValue()` có thể nhìn thấy đường thất bại.
+Conversely, if advice is attached to the join point corresponding to `parseValue()` and the exception escapes from that method itself, advice at the `parseValue()` boundary can see the failure path.
 
-Do đó cần luôn nói rõ: **“ngoại lệ thoát khỏi điểm nào?”**. Không thể dựa vào một dòng log after/finally để kết luận nơi phát sinh lỗi hoặc trạng thái cuối của toàn yêu cầu.
+Therefore, always state clearly: **"which point did the exception escape from?"** You cannot rely on a single after/finally log line to conclude where an error originated or the final status of the entire request.
 
-## 11. Advice chạy cuối có thể vô tình che giấu ngoại lệ gốc
+## 11. Final advice can accidentally mask the original exception
 
-Trong Java, nếu một khối `finally` tự ném ngoại lệ, nó có thể thay thế kết quả đang chờ trả về hoặc ngoại lệ đang lan truyền.
+In Java, if a `finally` block throws an exception itself, it can replace a pending return result or a propagating exception.
 
-Ví dụ rời:
+Isolated example:
 
 ~~~java
 static int example() {
@@ -322,9 +322,9 @@ static int example() {
 }
 ~~~
 
-Method này **không trả về `5` bình thường**; ngoại lệ trong finally thay thế việc return. Đây là lý do một after/finally advice phục vụ quan sát phải đặc biệt thận trọng.
+This method **does not return `5` normally**; the exception inside `finally` replaces the return. This is why an observational after/finally advice must be particularly careful.
 
-Cũng có trường hợp:
+Another case:
 
 ~~~java
 static void exampleFailure() {
@@ -336,15 +336,15 @@ static void exampleFailure() {
 }
 ~~~
 
-Ngoại lệ `cleanup failed` thay thế đường ném ngoại lệ `business failed` trong đoạn này. Không được coi hai ngoại lệ tự động được giữ song song khi tự viết kiểu `finally` trên.
+The `cleanup failed` exception replaces the `business failed` exception path in this snippet. Do not assume both exceptions are automatically preserved side by side when writing a `finally` block like the above.
 
-### 11.1. Nguyên tắc khi viết advice quan sát
+### 11.1. Principles when writing observational advice
 
-Với advice chỉ nhằm ghi log hoặc thống kê, mục tiêu thường là **không làm thay đổi hành vi nghiệp vụ**. Cần thiết kế để lỗi của logger/telemetry không tùy tiện che nguyên nhân gốc. Cách chọn chính sách lỗi tùy mức độ bắt buộc của quan sát: ghi nhận best-effort, chuyển lỗi sang kênh khác hoặc để hoạt động thất bại có chủ đích.
+For advice meant purely for logging or metrics, the goal is usually **not altering business behavior**. Design it so logger/telemetry failures do not arbitrarily mask the root cause. Error policy choice depends on how mandatory the observation is: best-effort recording, routing errors to another channel, or intentionally failing the operation.
 
-Nếu việc dọn dẹp là **bắt buộc để bảo toàn an toàn/tính đúng đắn**, không nên tự động nuốt mọi ngoại lệ của cleanup. Khi nhiều lỗi xảy ra, cơ chế báo lỗi phải được định nghĩa rõ và có kiểm thử.
+If cleanup is **mandatory to preserve safety/correctness**, do not automatically swallow every cleanup exception. When multiple errors occur, error reporting must be clearly defined and tested.
 
-### 11.2. Vì sao tránh return trong finally?
+### 11.2. Why avoid `return` inside `finally`?
 
 ~~~java
 static int badExample() {
@@ -356,13 +356,13 @@ static int badExample() {
 }
 ~~~
 
-Đoạn này là mã minh họa có chủ đích về **anti-pattern**. Trong Java, return của finally sẽ che đường ném ngoại lệ đang chờ và khiến caller nhận `10`. Một advice mô phỏng after/finally không nên vô tình làm điều tương tự bằng cách thay kết quả hay bỏ qua hành vi gốc.
+This snippet intentionally illustrates an **anti-pattern**. In Java, a `return` inside `finally` suppresses a pending exception path and causes the caller to receive `10`. Advice simulating after/finally must not accidentally do the same by overriding results or discarding original behavior.
 
-## 12. After/finally so với try-with-resources
+## 12. After/finally vs. try-with-resources
 
-Java có **try-with-resources**, cơ chế quản lý tài nguyên thực thi `AutoCloseable.close()` ngay khi thoát phạm vi. Khi cả xử lý chính lẫn `close()` đều ném lỗi, Java có cơ chế **suppressed exceptions** để thường giữ ngoại lệ chính, đồng thời lưu lỗi đóng tài nguyên như ngoại lệ phụ.
+Java has **try-with-resources**, a resource management construct invoking `AutoCloseable.close()` as soon as scope exits. When both the main body and `close()` throw errors, Java uses **suppressed exceptions** to typically retain the primary exception while storing the resource-closing error as a secondary suppressed exception.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (var stream = openStream()) {
@@ -370,21 +370,21 @@ try (var stream = openStream()) {
 }
 ~~~
 
-Đây là mã khái niệm không độc lập; `openStream` và `consume` chưa được định nghĩa. Nó minh họa **quyền sở hữu tài nguyên**: mã mở stream có thể quản lý vòng đời tại đúng vị trí bằng try-with-resources.
+This is non-standalone conceptual code; `openStream` and `consume` are undefined. It illustrates **resource ownership**: code that opens the stream can manage its lifecycle in place via try-with-resources.
 
-After/finally advice có thể hữu ích khi aspect sở hữu một **ngữ cảnh theo lời gọi** cần thu dọn trên nhiều phương thức. Nhưng nó không nên thay thế tùy tiện cho việc quản lý tài nguyên nghiệp vụ có chủ đích ở lớp sở hữu tài nguyên.
+After/finally advice can be useful when an aspect owns a **per-call context** requiring cleanup across many methods. However, it should not arbitrarily replace intentional business resource management in the owning layer.
 
-Ví dụ, kết nối hoặc stream được mở bên trong một nhánh nghiệp vụ và phải đóng theo hợp đồng riêng thường nên được quản lý tại ranh giới sở hữu đó. Một aspect chỉ biết rằng phương thức “đã kết thúc” có thể **không biết** tài nguyên nào còn hợp lệ hoặc cần bàn giao cho caller.
+For instance, a connection or stream opened inside a business branch that must close under its own contract should generally be managed at that ownership boundary. An aspect that only knows a method "finished" might **not know** which resources remain valid or need to be handed off to the caller.
 
-## 13. Dọn dẹp ngữ cảnh theo luồng: dùng finally đúng cách
+## 13. Thread-bound context cleanup: using `finally` properly
 
-Một trường hợp phù hợp với mô hình before + after/finally là **đặt tạm một ngữ cảnh** (ví dụ mã tương quan phục vụ trace) khi vào hoạt động và **phục hồi ngữ cảnh trước đó** khi rời hoạt động.
+A natural fit for the before + after/finally pattern is **temporarily setting a context** (such as a correlation ID for tracing) on entering an activity and **restoring the previous context** upon leaving.
 
-Khó khăn nảy sinh khi lời gọi **lồng nhau**: lớp bên trong không nên đơn giản xóa sạch ngữ cảnh của lớp ngoài. Cần ghi nhớ trạng thái trước khi vào và phục hồi đúng sau khi thoát.
+Difficulty arises with **nested** calls: an inner layer should not simply wipe out the outer layer's context. You must save the state prior to entry and restore it accurately on exit.
 
-### 13.1. Chương trình Java 17 có thể chạy độc lập
+### 13.1. Standalone runnable Java 17 program
 
-Lưu tệp `ContextCleanupDemo.java`:
+Save file `ContextCleanupDemo.java`:
 
 ~~~java
 import java.util.concurrent.Callable;
@@ -443,14 +443,14 @@ public class ContextCleanupDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ContextCleanupDemo.java
 java ContextCleanupDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 before=null
@@ -463,52 +463,52 @@ caught=boom
 after-error=null
 ~~~
 
-### 13.2. Bài học của ví dụ
+### 13.2. Lessons from the example
 
-- Trước khi vào phạm vi, `ThreadLocal` chưa có giá trị trên luồng hiện tại, nên `String.valueOf(null)` cho chuỗi `"null"`.
-- Phạm vi `inner` giữ lại `previous="outer"`, rồi sau đó **phục hồi outer** thay vì xóa.
-- Khi phạm vi `outer` kết thúc, giá trị trước đó là null nên `remove()` tránh giữ giá trị không còn cần trên thread.
-- Lần gọi `failure` ném `IllegalStateException`; `finally` vẫn phục hồi giá trị trước, nên caller thấy `after-error=null`.
+- Before entering the scope, `ThreadLocal` has no value on the current thread, so `String.valueOf(null)` produces the string `"null"`.
+- The `inner` scope retains `previous="outer"`, and later **restores outer** rather than removing it.
+- When the `outer` scope finishes, the previous value was null, so `remove()` avoids retaining an unneeded value on the thread.
+- The `failure` call throws `IllegalStateException`; `finally` still restores the previous value, so the caller sees `after-error=null`.
 
-Đây là **wrapper Java thuần** minh họa hành vi dọn dẹp tương tự after/finally. Nó không tự weaving và chỉ chạy khi caller gọi `withContext`.
+This is a **plain Java wrapper** illustrating cleanup behavior similar to after/finally. It does not self-weave and only runs when the caller invokes `withContext`.
 
-### 13.3. Cảnh báo với bất đồng bộ
+### 13.3. Warning regarding asynchrony
 
-`ThreadLocal` gắn với **luồng hiện tại**. Khi một hoạt động tạo tác vụ để chạy trên thread khác, việc kết thúc của lời gọi tạo tác vụ và kết thúc thực sự của công việc **không đồng nghĩa**. Không được mặc định ngữ cảnh trong ví dụ được truyền sang thread khác, đặc biệt khi dùng thread pool hoặc các mô hình đồng thời khác.
+`ThreadLocal` is bound to the **current thread**. When an operation submits a task to run on another thread, the completion of the task-submitting call and the actual completion of the work are **not synonymous**. Do not assume the context in the example propagates to other threads, especially when using thread pools or other concurrency models.
 
-Nếu ngữ cảnh cần đi qua tác vụ bất đồng bộ, phải có cơ chế **truyền/ngắt kết nối và dọn dẹp** phù hợp tại chính ranh giới chạy tác vụ; after/finally ở phương thức lập lịch ban đầu không tự quản lý vòng đời công việc ở thread khác.
+If context must travel across asynchronous tasks, you need a dedicated **propagation/detachment and cleanup** mechanism at the task-execution boundary itself; after/finally on the initial scheduling method does not automatically manage work lifecycle on other threads.
 
-## 14. Before và after/finally phải ghép đúng phạm vi
+## 14. Before and after/finally must pair the same scope
 
-Khi trước hoạt động tạo trạng thái tạm, sau hoạt động phải thu dọn **đúng trạng thái tương ứng**.
+When before creates temporary state, after must clean up **the corresponding state**.
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~text
-before: tăng depth của context
-after-finally: gán depth = 0
+before: increment context depth
+after-finally: set depth = 0
 ~~~
 
-Nếu các join point lồng nhau, việc xóa về 0 ở nhánh bên trong có thể phá trạng thái của nhánh bên ngoài. Cần cấu trúc dạng **stack**, bộ đếm cân bằng hoặc cơ chế lưu-phục hồi.
+If join points are nested, resetting to 0 in the inner branch corrupts the outer branch's state. You need a **stack** structure, balanced counters, or a save-and-restore mechanism.
 
-Tương tự, nếu after/finally đọc thời điểm bắt đầu để tính duration, phải bảo đảm mỗi **lần thực thi** có bản ghi bắt đầu riêng. Không dùng một biến toàn cục đơn giản cho tất cả yêu cầu đồng thời.
+Similarly, if after/finally reads a start timestamp to compute duration, ensure each **execution** has its own start record. Never use a single simple global variable for concurrent requests.
 
-### 14.1. “Một lần trước, một lần sau” không tự được bảo đảm bởi nhiều aspect
+### 14.1. "Once before, once after" is not automatically guaranteed across multiple aspects
 
-Nếu pointcut before và pointcut after không giống nhau, hoặc một advice khác khiến phần gốc không được gọi, có thể xuất hiện tình trạng mất cân đối. Một ranh giới **around** dùng `try/finally` bao đúng phần thực thi được tiếp tục đôi khi dễ diễn đạt cặp vào/ra hơn, nhưng vẫn cần tuân thủ semantics của cơ chế AOP.
+If the before pointcut and after pointcut differ, or another advice prevents the original body from running, an imbalance can occur. An **around** boundary using `try/finally` wrapping the exact continued execution sometimes expresses the entry/exit pair more clearly, though it still must obey the AOP mechanism's semantics.
 
-Khi có nhiều advice, điểm vào/ra và thứ tự thực tế phải được kiểm chứng. Không dùng tên advice làm bằng chứng mọi nhánh hoạt động đã được bao phủ.
+When multiple advices exist, entry/exit points and actual execution order must be verified. Do not use advice names as proof that every execution branch is covered.
 
-## 15. Thứ tự nhiều advice: after/finally nào chạy trước?
+## 15. Ordering of multiple advices: which after/finally runs first?
 
-Giả sử hai aspect cùng áp dụng cho một join point:
+Suppose two aspects apply to the same join point:
 
-- Một aspect đo thời lượng.
-- Một aspect đặt ngữ cảnh trace và thu dọn ngữ cảnh khi kết thúc.
+- One aspect measures duration.
+- One aspect sets trace context and cleans up the context on exit.
 
-Nếu aspect đo thời lượng nằm **bên ngoài** aspect ngữ cảnh, phép đo có thể bao gồm chi phí thiết lập/thu dọn trace. Nếu nằm bên trong, phép đo có thể không bao gồm những bước đó.
+If the duration-measuring aspect sits **outside** the context aspect, the measurement may include trace setup/teardown overhead. If it sits inside, the measurement may exclude those steps.
 
-Mô hình lồng nhau:
+Nesting model:
 
 ~~~text
 outer.before
@@ -518,73 +518,73 @@ outer.before
 outer.after-finally
 ~~~
 
-Đây là thứ tự trong trường hợp **các lớp bao được lồng theo sơ đồ**. Công cụ AOP có thể có quy tắc ưu tiên hoặc cấu hình sắp xếp riêng; không tự suy ra thứ tự chỉ từ tên class hoặc thời điểm khai báo.
+This is the order when **wrappers are nested as diagrammed**. AOP tools may have their own precedence rules or ordering configurations; do not infer order merely from class names or declaration times.
 
-### 15.1. Ngoại lệ từ advice phía trong
+### 15.1. Exceptions from an inner advice
 
-Nếu advice phía trong ném lỗi khi thu dọn, advice phía ngoài có thể nhìn thấy một đường thoát khác với ngoại lệ gốc, tùy semantics kết hợp. Điều này quan trọng khi thiết kế bộ đo, logger và chính sách xử lý lỗi.
+If an inner advice throws an error during cleanup, an outer advice may see an exit path different from the original exception, depending on composition semantics. This matters when designing timers, loggers, and error-handling policies.
 
-Hãy kiểm thử **cả tình huống phần gốc ném lỗi** và **tình huống một advice tự phát sinh lỗi**, thay vì chỉ kiểm tra output của nhánh thành công.
+Test **both when the original body throws an error** and **when an advice itself raises an error**, rather than testing only success-branch output.
 
-## 16. Không phải mọi thất bại đều kích hoạt after/finally
+## 16. Not every failure triggers after/finally
 
-Cụm “bất kể thành công hay thất bại” có điều kiện tiên quyết: **join point cần quan sát phải đã được kích hoạt và có một đường rời phạm vi mà công cụ xử lý**.
+The phrase "regardless of success or failure" has a prerequisite: **the observed join point must have been triggered and have an exit path handled by the tool**.
 
-Những tình huống cần phân biệt:
+Situations to distinguish:
 
-1. **Pointcut không chọn điểm:** lời gọi không khớp tên, chữ ký hoặc điều kiện động → after/finally của pointcut này không chạy.
-2. **Điểm ngoài mô hình join point:** công cụ không hỗ trợ loại điểm (ví dụ field access khi chỉ có method proxy) → không có điểm để gắn advice.
-3. **Không đi qua weaving/runtime path:** caller gọi thẳng đối tượng đích thay vì proxy cần thiết → cơ chế proxy không quan sát.
-4. **Điểm chưa thật sự xảy ra:** nhánh mã không được thực thi → không có lần gọi tương ứng.
-5. **Lỗi xảy ra trước điểm được chọn:** ví dụ đánh giá đối số ném lỗi trước khi constructor execution bắt đầu → after/finally ở constructor execution không có hoạt động đã bắt đầu để xử lý.
-6. **Hoạt động chưa kết thúc:** method chờ vô hạn hoặc một vòng lặp không rời phạm vi → chưa có sự kiện “after”.
-7. **Tiến trình dừng bất thường:** runtime bị kết thúc cưỡng bức, mất điện hoặc cơ chế kết thúc không unwind thông thường → không có bảo đảm chạy cleanup.
-8. **Một around advice bao ngoài bỏ qua phần gốc:** điểm thực thi phần gốc có thể không phát sinh; việc một advice after có chạy hay không phụ thuộc chính xác phạm vi và cách các advice được tổ chức.
+1. **Pointcut does not select the point:** the call does not match the name, signature, or dynamic condition → this pointcut's after/finally does not run.
+2. **Point outside the join point model:** the tool does not support that point kind (e.g., field access when only method proxies exist) → there is no point to attach advice to.
+3. **Bypasses weaving/runtime path:** the caller invokes the target object directly instead of the required proxy → the proxy mechanism does not observe it.
+4. **Point never actually executes:** the code branch is not taken → no corresponding invocation occurs.
+5. **Error occurs before the selected point:** e.g., argument evaluation throws before constructor execution begins → after/finally on constructor execution has no started activity to handle.
+6. **Activity never finishes:** a method waits indefinitely or an infinite loop never exits scope → no "after" event occurs.
+7. **Process terminates abnormally:** runtime is forcibly killed, power fails, or termination skips normal unwinding → no guarantee cleanup runs.
+8. **An enclosing around advice skips the original body:** the original execution point may never occur; whether an after advice runs depends on the exact scope and how advices are organized.
 
-Không được biến after/finally thành một cơ chế **bảo đảm giao sự kiện bền vững** cho mọi tình huống. Với yêu cầu kiểm toán không được mất bản ghi trong cả sự cố tiến trình, cần cơ chế lưu trữ/đồng bộ giao dịch hoặc thiết kế bền vững tương ứng.
+Do not turn after/finally into a mechanism **guaranteeing durable event delivery** across every scenario. For auditing requirements that cannot lose records even on process crashes, use transactional storage or an appropriate durable design.
 
-## 17. Advice kết thúc và tác vụ bất đồng bộ: kết thúc của cái gì?
+## 17. Completion advice and async tasks: completion of what?
 
-Giả sử:
+Suppose:
 
 ~~~java
 Future<?> future = executor.submit(() -> performLongJob());
 ~~~
 
-Đây là mảnh Java minh họa, chưa phải chương trình độc lập. Nếu after/finally advice được gắn vào **method lập lịch hoặc submit**, nó có thể chạy khi method trả về `Future`, trong khi công việc thực sự vẫn chưa hoàn tất.
+This is an illustrative Java snippet, not a standalone program. If after/finally advice is attached to the **scheduling or submit method**, it may run when the method returns the `Future`, while the actual work has not finished yet.
 
-Các mốc thời gian khác nhau:
+Distinct timestamps:
 
 ~~~text
-T0: vào submit(...)
-T1: submit(...) trả Future      ← method execution kết thúc
-T2: tác vụ bắt đầu trên worker
-T3: tác vụ hoàn tất / thất bại  ← vòng đời công việc kết thúc
+T0: enter submit(...)
+T1: submit(...) returns Future   ← method execution ends
+T2: task starts on worker
+T3: task completes / fails       ← work lifecycle ends
 ~~~
 
-After/finally tại join point của `submit` phản ánh ranh giới **T1**. Muốn quan sát **T3**, cần một join point hoặc cơ chế callback/hoàn tất phù hợp với vòng đời tác vụ.
+After/finally at `submit`'s join point reflects boundary **T1**. To observe **T3**, you need a join point or callback/completion mechanism aligned with the task's lifecycle.
 
-Một phương thức có thể trả `CompletionStage` hoặc đối tượng đại diện hoạt động bất đồng bộ. Trả đối tượng đại diện bình thường không đồng nghĩa tác vụ sẽ hoàn tất thành công. Advice gắn vào method return không tự biết kết quả cuối của tác vụ, trừ khi cơ chế có thêm hợp đồng theo dõi trạng thái ấy.
+A method can return a `CompletionStage` or an object representing an asynchronous activity. Returning that representative object normally does not mean the task will complete successfully. Advice attached to method return does not inherently know the final outcome of the task unless the mechanism provides an additional state-tracking contract.
 
-## 18. Advice kết thúc và resource cleanup: ai sở hữu tài nguyên?
+## 18. Completion advice and resource cleanup: who owns the resource?
 
-Thao tác dọn dẹp nên đi cùng **quyền sở hữu**. Một aspect có thể tạo một timer hoặc context scope ở before/around và thu dọn nó ở after/finally. Nhưng nếu tài nguyên do nghiệp vụ mở rồi trả tham chiếu cho caller sử dụng tiếp, một advice “thấy method kết thúc” không nên tùy tiện đóng tài nguyên đó.
+Cleanup should follow **ownership**. An aspect can create a timer or context scope in before/around and clean it up in after/finally. However, if a resource is opened by business logic and its reference is returned for the caller to keep using, an advice that "sees the method finished" must not arbitrarily close that resource.
 
-Ví dụ, method `openStream()` trả về một `InputStream` cần được caller đọc sau khi lời gọi kết thúc. Nếu after/finally đóng stream ngay khi method trả, caller nhận một tài nguyên không sử dụng được.
+For example, `openStream()` returns an `InputStream` that the caller must read after the call returns. If after/finally closes the stream as soon as the method returns, the caller receives an unusable resource.
 
-Do đó, không nên đánh đồng:
+Therefore, do not equate:
 
-- **Kết thúc một lời gọi method.**
-- **Kết thúc quyền sở hữu tài nguyên.**
-- **Kết thúc toàn bộ giao dịch hay yêu cầu.**
+- **Ending a method call.**
+- **Ending resource ownership.**
+- **Ending an entire transaction or request.**
 
-After/finally được đặt đúng khi phạm vi của việc dọn dẹp **thực sự kết thúc cùng join point**. Nếu vòng đời dài hơn, cần ranh giới khác.
+After/finally is placed correctly when the cleanup scope **truly ends together with the join point**. If the lifecycle is longer, a different boundary is needed.
 
-## 19. Điều kiện động trong pointcut có thể làm số lần finally khác dự đoán
+## 19. Dynamic conditions in pointcuts can make `finally` counts differ from expectations
 
-Một pointcut có thể chọn `processOrder` chỉ khi đối số `priority=true`. Những lời gọi `processOrder(false)` vẫn có thể thực thi nghiệp vụ, nhưng không khớp pointcut và **không có after/finally advice của pointcut đó**.
+A pointcut might select `processOrder` only when the argument `priority=true`. Calls to `processOrder(false)` still execute business logic, yet do not match the pointcut and **do not run that pointcut's after/finally advice**.
 
-Pseudocode mô hình:
+Conceptual pseudocode:
 
 ~~~text
 pointcut observed:
@@ -595,13 +595,13 @@ after-finally observed:
     record("selected invocation finished")
 ~~~
 
-Đây **không phải cú pháp của một công cụ AOP cụ thể**. Ý nghĩa: after/finally diễn ra khi **join point được chọn** rời phạm vi. Không thể lấy số dòng record để suy ra tổng mọi lời gọi `processOrder` nếu pointcut chỉ bao phủ một tập con.
+This is **not the syntax of a specific AOP tool**. Meaning: after/finally occurs when the **selected join point** leaves scope. You cannot use the count of recorded lines to deduce total calls to `processOrder` if the pointcut covers only a subset.
 
-Ngoài điều kiện động, phạm vi weaving cũng có thể giới hạn việc quan sát. Số lần advice xuất hiện phải được diễn giải theo **tập join point thực sự được chọn và đi qua cơ chế can thiệp**.
+Besides dynamic conditions, weaving scope can also limit observation. The number of advice occurrences must be interpreted relative to the **set of join points actually selected and traversing the interception mechanism**.
 
-## 20. Thiết kế bộ đo thời lượng với after/finally
+## 20. Designing a duration timer with after/finally
 
-Một ví dụ hữu ích là đo thời gian đồng bộ:
+A useful example is measuring synchronous duration:
 
 ~~~text
 before:
@@ -612,126 +612,126 @@ after-finally:
     recordElapsed(elapsed)
 ~~~
 
-Pseudocode trên là mô hình khái niệm. Trong Java, một nguồn thời gian đo khoảng là `System.nanoTime()`; giá trị của nó có ý nghĩa đo **chênh lệch** chứ không đại diện mốc thời gian lịch.
+The pseudocode above is a conceptual model. In Java, a source for elapsed-interval timing is `System.nanoTime()`; its value measures **elapsed differences** rather than wall-clock calendar timestamps.
 
-Các điểm cần kiểm tra:
+Checklist items:
 
-- Mỗi lần join point được chọn có **t0 riêng**, kể cả lời gọi lồng nhau và đồng thời.
-- `t0` phải được tạo ở ranh giới phù hợp và sẵn có khi after/finally chạy.
-- Thời lượng phản ánh **phần nào được bao bởi advice**, không tự động toàn bộ vòng đời nghiệp vụ.
-- Kết thúc bằng ngoại lệ vẫn có thời lượng; muốn phân loại thành công/thất bại cần thông tin bổ sung.
-- Nếu logger/metrics bị lỗi, không được vô ý che giấu ngoại lệ nghiệp vụ.
-- Chi phí của chính hệ thống đo cần được đánh giá ở các join point tần suất cao.
+- Each selected join point invocation has its **own `t0`**, including nested and concurrent calls.
+- `t0` must be created at the right boundary and remain accessible when after/finally runs.
+- Duration reflects **the portion enclosed by the advice**, not automatically the entire business lifecycle.
+- Ending with an exception still has a duration; classifying success/failure requires extra information.
+- If the logger/metrics fail, they must not inadvertently mask a business exception.
+- The overhead of the measurement system itself should be evaluated on high-frequency join points.
 
-Không nên in một giá trị thời lượng cụ thể như thể đó là stdout xác định: số đo phụ thuộc máy và môi trường thực thi.
+Do not print a specific duration number as if it were deterministic stdout: timings depend on the machine and runtime environment.
 
-## 21. Các lỗi phổ biến khi thiết kế after/finally advice
+## 21. Common mistakes when designing after/finally advice
 
-### 21.1. Ghi nhãn “SUCCESS” khi chỉ biết đã thoát
+### 21.1. Labeling "SUCCESS" when only exit is known
 
-Sai: after/finally luôn ghi `SUCCESS`. Điều đó làm nhánh ngoại lệ cũng bị báo thành công.
+Wrong: after/finally always logs `SUCCESS`. That causes the exception branch to be reported as successful too.
 
-Sửa: ghi `FINISHED` nếu chỉ biết đã rời phạm vi; ghi thành công/thất bại dựa trên **đúng thông tin kết quả/ngoại lệ** được cho phép.
+Fix: log `FINISHED` if only scope exit is known; log success/failure based on **valid result/exception information**.
 
-### 21.2. Giữ `ThreadLocal` sau khi lời gọi kết thúc
+### 21.2. Leaving `ThreadLocal` behind after the call finishes
 
-Nếu before đặt context mà after/finally không xóa/phục hồi, thread pool có thể tái sử dụng luồng chứa context cũ. Sửa bằng cấu trúc lưu-phục hồi theo phạm vi và kiểm thử cả nhánh lỗi lẫn nhánh lồng nhau.
+If before sets context and after/finally fails to clear/restore it, a thread pool may reuse the thread carrying stale context. Fix with a scoped save-and-restore structure and test both error and nested branches.
 
-### 21.3. Thao tác trong finally làm mất ngoại lệ gốc
+### 21.3. Operations in `finally` losing the original exception
 
-Ghi log, serialize dữ liệu hoặc đóng tài nguyên có thể tự lỗi. Cần hợp đồng xử lý lỗi riêng, tránh thay thế nguyên nhân chính một cách không mong muốn.
+Logging, serializing data, or closing resources can itself fail. You need an explicit error-handling contract to avoid unintentionally replacing the primary cause.
 
-### 21.4. Cho rằng after/finally luôn được chạy một lần
+### 21.4. Assuming after/finally always runs once
 
-Một vòng lặp vô hạn không thoát; một around advice có thể bỏ qua phần gốc; pointcut có thể không khớp; một cơ chế có thể quan sát điểm ở nhiều lớp bao khác nhau. Phải đo số lần theo **đúng join point, đúng runtime path**.
+An infinite loop never exits; an around advice can skip the original body; a pointcut may not match; a mechanism may observe points at multiple wrapper layers. Count occurrences according to the **exact join point and exact runtime path**.
 
-### 21.5. Nhầm return của method với hoàn tất công việc bất đồng bộ
+### 21.5. Confusing method return with async work completion
 
-Nếu method trả handle của tác vụ đang chạy, after/finally của method chỉ quan sát method. Muốn đo công việc phải xác định ranh giới hoàn tất tác vụ.
+If a method returns a handle to running work, the method's after/finally only observes the method. To measure the work, identify the task completion boundary.
 
-### 21.6. Dọn dẹp tài nguyên không thuộc quyền sở hữu
+### 21.6. Cleaning up resources without ownership
 
-Một aspect tự động đóng đối tượng trả về hoặc tài nguyên do caller còn sử dụng có thể phá hợp đồng API. Dọn dẹp phải gắn với chủ thể sở hữu tài nguyên.
+An aspect automatically closing returned objects or resources still used by the caller can break the API contract. Cleanup must align with resource ownership.
 
-### 21.7. Bỏ qua thứ tự nhiều advice
+### 21.7. Ignoring multiple advice ordering
 
-Một aspect thay đổi ngữ cảnh và một aspect đọc ngữ cảnh có thể tương tác khác nhau tùy thứ tự vào/ra. Cần quy định ranh giới, thứ tự và kiểm thử hành vi cùng hoạt động.
+An aspect modifying context and an aspect reading context can interact differently depending on entry/exit order. Specify boundaries, ordering, and test combined behavior.
 
-## 22. Quy trình thiết kế và xác minh một after/finally advice
+## 22. Process for designing and verifying an after/finally advice
 
-1. **Nêu chính xác mục tiêu:** ghi “đã rời phạm vi”, dọn ngữ cảnh, đo thời lượng hay thực hiện chính sách nào?
-2. **Chọn loại join point:** method execution, method call hoặc loại khác có được công cụ hỗ trợ?
-3. **Định nghĩa pointcut:** điểm nào được bao gồm, loại trừ, điều kiện động nào có thể khiến advice không chạy?
-4. **Xác định ranh giới hoàn tất:** return bình thường, ngoại lệ đi ra khỏi join point, hay lifecycle dài hơn như tác vụ bất đồng bộ?
-5. **Xác định quyền sở hữu dữ liệu/tài nguyên:** after/finally chỉ thu dọn trạng thái thuộc đúng phạm vi.
-6. **Thiết kế chính sách lỗi của advice:** nếu cleanup/logging tự lỗi thì làm gì, có bảo toàn nguyên nhân gốc không?
-7. **Xét lồng nhau, đồng thời và thứ tự aspect:** có cần lưu-phục hồi ngữ cảnh, dữ liệu theo từng lần gọi hay cấu hình ưu tiên?
-8. **Kiểm thử nhánh return:** advice chạy đúng số lần, caller nhận nguyên kết quả.
-9. **Kiểm thử nhánh throw:** advice chạy đúng số lần, ngoại lệ gốc và loại lỗi không bị mất khi không có chủ đích.
-10. **Kiểm thử không khớp và đường ngoài weaving:** không gán nhầm việc không có advice thành lời gọi thành công.
-11. **Kiểm thử vòng đời bất đồng bộ nếu có:** kết thúc method và kết thúc tác vụ có được phân biệt?
-12. **Quan sát trên môi trường thực:** ghi rõ công cụ AOP, loại join point được hỗ trợ và phạm vi weaving; không suy từ một ví dụ wrapper Java thuần sang mọi công cụ.
+1. **State the exact goal:** recording "left scope", cleaning context, measuring duration, or enforcing which policy?
+2. **Select the join point kind:** method execution, method call, or another kind supported by the tool?
+3. **Define the pointcut:** which points are included, excluded, and which dynamic conditions could prevent the advice from running?
+4. **Identify the completion boundary:** normal return, exception escaping the join point, or a longer lifecycle like an async task?
+5. **Determine data/resource ownership:** after/finally only cleans up state belonging to that exact scope.
+6. **Design the advice's error policy:** if cleanup/logging itself fails, what happens, and is the root cause preserved?
+7. **Account for nesting, concurrency, and aspect order:** do you need save-and-restore context, per-invocation data, or precedence configuration?
+8. **Test the return branch:** advice runs the right number of times, caller receives the untouched result.
+9. **Test the throw branch:** advice runs the right number of times, original exception and error type are not lost unintentionally.
+10. **Test non-matches and non-woven paths:** do not misinterpret missing advice as a successful call.
+11. **Test async lifecycles if applicable:** are method completion and task completion distinguished?
+12. **Observe in a realistic environment:** document the AOP tool, supported join point kinds, and weaving scope; do not extrapolate from a plain Java wrapper example to every tool.
 
-Một chính sách after/finally tốt phải **đúng về phạm vi, đúng về thời điểm và an toàn với lỗi**, không chỉ tạo đủ hai dòng log trong một ví dụ đơn giản.
+A good after/finally policy must be **accurate in scope, accurate in timing, and safe on errors**, not merely emit two log lines in a trivial example.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-check exercises
 
-### Bài 1. Trả về bình thường
+### Exercise 1. Normal return
 
-Một method `getTotal()` trả số `0` bình thường. Pointcut chọn method đó. After/finally advice có chạy không?
+A `getTotal()` method returns `0` normally. The pointcut selects that method. Does after/finally advice run?
 
-**Đáp án:** theo semantics after/finally thông thường, có, khi join point được quan sát kết thúc bình thường. Giá trị `0` không tự biến lời gọi thành thất bại.
+**Answer:** under standard after/finally semantics, yes, when the observed join point completes normally. The value `0` does not turn the call into a failure.
 
-### Bài 2. Ngoại lệ thoát khỏi method
+### Exercise 2. Exception escaping a method
 
-Một method ném `IllegalArgumentException` ra caller. After-returning, after-throwing và after/finally có vai trò gì?
+A method throws `IllegalArgumentException` to the caller. What roles do after-returning, after-throwing, and after/finally play?
 
-**Đáp án:** after-returning gắn vào ranh giới method **không được kích hoạt cho đường throw**; after-throwing phù hợp với đường ngoại lệ; after/finally nhằm chạy khi rời phạm vi ở đường này. Cơ chế cụ thể quyết định thứ tự và điều kiện chi tiết.
+**Answer:** after-returning attached to the method boundary **is not triggered for the throw path**; after-throwing fits the exception path; after/finally aims to run when exiting scope on this path. The specific mechanism determines detailed ordering and conditions.
 
-### Bài 3. Ngoại lệ được xử lý nội bộ
+### Exercise 3. Internally handled exception
 
-Method `load()` bắt một ngoại lệ rồi trả `-1`. Một after-throwing gắn vào `load()` có được kích hoạt vì “từng có lỗi bên trong” không?
+Method `load()` catches an exception and returns `-1`. Is an after-throwing advice attached to `load()` triggered because "there was an error inside"?
 
-**Đáp án:** không chỉ vì lý do đó. Ở ranh giới `load()`, method trả về bình thường. After/finally vẫn chạy khi method rời phạm vi.
+**Answer:** Not for that reason alone. At `load()`'s boundary, the method returns normally. After/finally still runs when the method exits scope.
 
-### Bài 4. Vòng lặp không kết thúc
+### Exercise 4. Non-terminating loop
 
-Một method được chọn bị kẹt trong vòng lặp vô hạn. After/finally đã chắc chắn chạy chưa?
+A selected method gets stuck in an infinite loop. Has after/finally definitely run?
 
-**Đáp án:** chưa. Không có lần rời phạm vi bình thường/ngoại lệ để kích hoạt hành vi “after”.
+**Answer:** Not yet. There has been no normal or exceptional scope exit to trigger "after" behavior.
 
-### Bài 5. Ngoại lệ từ advice
+### Exercise 5. Exception from advice
 
-Một thao tác nghiệp vụ ném `IllegalStateException("business")`, sau đó lời gọi ghi log trong `finally` cũng ném `IllegalArgumentException("log")`. Caller có chắc nhận lỗi nghiệp vụ ban đầu không?
+A business operation throws `IllegalStateException("business")`, and then logging inside `finally` throws `IllegalArgumentException("log")`. Is the caller guaranteed to receive the original business error?
 
-**Đáp án:** không. Nếu viết Java `finally` trực tiếp mà ném ngoại lệ mới, lỗi đó có thể thay thế ngoại lệ đang lan truyền. Cần chính sách lỗi/cleanup rõ và kiểm thử.
+**Answer:** No. If written directly in a Java `finally` that throws a new exception, that error can replace the propagating exception. You need an explicit error/cleanup policy and tests.
 
-### Bài 6. Tác vụ bất đồng bộ
+### Exercise 6. Asynchronous task
 
-Một method `enqueue()` trả về nhanh, còn worker xử lý sau vài phút. After/finally tại method `enqueue` biểu thị điều gì?
+An `enqueue()` method returns quickly while a worker processes the job several minutes later. What does after/finally on `enqueue` signify?
 
-**Đáp án:** nó biểu thị lời thực thi `enqueue` rời phạm vi; không tự chứng minh worker đã hoàn tất hay thành công.
+**Answer:** It signifies that the execution of `enqueue` left its scope; it does not prove the worker has finished or succeeded.
 
-### Bài 7. Ngữ cảnh lồng nhau
+### Exercise 7. Nested context
 
-Một outer advice đặt context “outer”; inner advice đặt “inner”. Inner kết thúc. Nên khôi phục giá trị nào?
+An outer advice sets context `"outer"`; an inner advice sets `"inner"`. Inner finishes. Which value should be restored?
 
-**Đáp án:** giá trị **“outer”** trước đó, không xóa toàn bộ, nếu hợp đồng yêu cầu context lồng nhau.
+**Answer:** The previous value **`"outer"`**, rather than clearing everything, if the contract requires nested context.
 
-### Bài 8. Pointcut không khớp
+### Exercise 8. Non-matching pointcut
 
-Một method `saveDraft()` không thuộc pointcut chọn `submit*`. After/finally advice của pointcut đó có phải chạy vì method đã kết thúc không?
+Method `saveDraft()` is not in a pointcut selecting `submit*`. Must that pointcut's after/finally advice run because the method finished?
 
-**Đáp án:** không. Chỉ những join point **được chọn và được cơ chế can thiệp quan sát** mới thuộc phạm vi advice này.
+**Answer:** No. Only join points **selected and observed by the interception mechanism** fall within that advice's scope.
 
-## 24. Ghi nhớ
+## 24. Key takeaways
 
-- **After/finally advice** diễn tả hành vi khi rời một join point đã được chọn, ở cả **normal return** và **exceptional exit** theo semantics của công cụ.
-- **After-returning**, **after-throwing** và **after/finally** là những ý nghĩa khác nhau; không dùng từ “after” mà bỏ qua khác biệt.
-- “Kết thúc” chỉ nói về **ranh giới được quan sát**, không tự nói “thành công nghiệp vụ”, “toàn bộ yêu cầu hoàn tất” hay “tác vụ bất đồng bộ hoàn tất”.
-- Sau khi chạy advice, **giá trị trả về và ngoại lệ gốc** nên được bảo toàn theo hợp đồng; mã trong finally tự ném lỗi có thể làm thay đổi điều đó.
-- Khi dọn dẹp, phải đúng **quyền sở hữu tài nguyên**, đúng **phạm vi ngữ cảnh** và an toàn với **lời gọi lồng nhau/đồng thời**.
-- **Pointcut** quyết định những điểm có advice; **weaving** và runtime path quyết định những điểm thực sự được quan sát. Một hoạt động ngoài mô hình join point sẽ không được cứu bằng một after/finally advice rộng.
-- Các tình huống không thoát thông thường, chấm dứt tiến trình và tác vụ đang chạy lâu hơn method không có bảo đảm “advice cuối sẽ chạy”.
+- **After/finally advice** expresses behavior upon leaving a selected join point, on both **normal return** and **exceptional exit** per tool semantics.
+- **After-returning**, **after-throwing**, and **after/finally** have distinct meanings; do not say "after" while ignoring the differences.
+- "Completion" refers only to **the observed boundary**, not automatically "business success," "entire request completion," or "async task completion."
+- After advice runs, **return values and original exceptions** should be preserved per contract; code in `finally` that throws can alter that.
+- When cleaning up, follow **resource ownership**, **context scope**, and safety under **nested/concurrent calls**.
+- **Pointcuts** decide which points have advice; **weaving** and runtime paths decide which points are actually observed. Activity outside the join point model will not be covered by a broad after/finally advice.
+- Non-exiting flows, process termination, and tasks outliving the method carry no guarantee that "final advice will run."
 
-Hãy luôn đặt hai câu hỏi khi thiết kế: **“Chính xác hoạt động nào đã kết thúc?”** và **“Nếu chính advice này thất bại thì kết quả/ngoại lệ của hoạt động gốc còn được giữ đúng hay không?”**. Đó là ranh giới giữa một after/finally advice dễ kiểm chứng và một hành vi kỹ thuật có thể vô tình làm thay đổi chương trình.
+Always ask two questions when designing: **"Which exact activity finished?"** and **"If this advice itself fails, are the original activity's result and exception still preserved properly?"** That is the line between a verifiable after/finally advice and technical behavior that can silently corrupt the program.

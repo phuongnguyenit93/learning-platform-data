@@ -1,133 +1,133 @@
-# Tài nguyên ứng dụng cần giải phóng khi destroy
+# Application Resources to Release on Destroy
 
-Khi Tomcat dừng một web application, redeploy WAR hoặc gỡ một Context, ứng dụng phải giải phóng những tài nguyên mà nó đã tạo và sở hữu. Các tài nguyên thường gặp gồm thread pool, scheduler, message consumer, file watcher, socket, client tới hệ thống bên ngoài, cache, listener đăng ký toàn JVM và MBean. Nếu không đóng đúng cách, tài nguyên có thể tiếp tục chạy sau khi ứng dụng đã dừng, giữ classloader cũ trong heap, làm tăng số thread hoặc khiến lần redeploy tiếp theo gặp lỗi.
+When Tomcat stops a web application, redeploys a WAR, or removes a Context, the application must release every resource it created and owns. Common examples include thread pools, schedulers, message consumers, file watchers, sockets, external clients, caches, JVM-global listeners, and MBeans. Failing to close them properly allows resources to keep running after shutdown, pins the old classloader on the heap, inflates thread counts, or causes subsequent redeploys to fail.
 
-Servlet có lifecycle rõ ràng: container khởi tạo instance, gọi `service()` để xử lý request và gọi `destroy()` khi loại instance khỏi hoạt động. Với tài nguyên dùng chung toàn web application, `ServletContextListener` cung cấp điểm khởi tạo và giải phóng ở phạm vi Context. Cần chọn đúng điểm lifecycle, xác định ai sở hữu tài nguyên và đặt giới hạn thời gian cleanup để quá trình dừng không bị treo.
+Servlets follow an explicit lifecycle: the container initializes instances, invokes `service()` to process requests, and invokes `destroy()` when removing an instance from service. For resources shared across the entire web application, `ServletContextListener` provides Context-scoped initialization and cleanup hooks. Choose the right lifecycle hook, establish clear resource ownership, and bound cleanup timeouts so shutdown never hangs.
 
-## 1. Hiểu đúng lifecycle trước khi cleanup
+## 1. Understand the lifecycle before cleaning up
 
-### 1.1. Vòng đời của một servlet
+### 1.1. Lifecycle of a Servlet
 
-Với một servlet instance thông thường, container quản lý các giai đoạn chính:
+For a standard Servlet instance, the container manages these primary stages:
 
-1. Nạp class và tạo instance servlet.
-2. Gọi `init()` đúng một lần cho instance sau khi khởi tạo thành công.
-3. Gọi `service()` cho các request; nhiều request có thể được xử lý đồng thời trên cùng instance.
-4. Khi container loại instance khỏi hoạt động, gọi `destroy()` để servlet giải phóng tài nguyên.
-5. Sau khi `destroy()` hoàn tất, instance không còn được dùng để xử lý request.
+1. Load the class and instantiate the Servlet.
+2. Call `init()` exactly once for that instance after instantiation succeeds.
+3. Call `service()` for incoming requests; multiple requests may run concurrently on the same instance.
+4. When taking the instance out of service, call `destroy()` so the Servlet can release resources.
+5. Once `destroy()` completes, the instance no longer handles requests.
 
-Ví dụ, servlet được khai báo `loadOnStartup` có thể được khởi tạo trong lúc ứng dụng khởi động. Servlet khởi tạo lazy có thể chỉ được tạo khi request đầu tiên tới mapping của nó. Dù thời điểm `init()` khác nhau, `destroy()` vẫn là callback để dọn tài nguyên thuộc instance servlet.
+For example, a Servlet configured with `loadOnStartup` may initialize at application startup, whereas a lazily loaded Servlet may be instantiated only when the first request matches its mapping. Regardless of when `init()` runs, `destroy()` remains the callback for cleaning up Servlet-instance resources.
 
 ```mermaid
 stateDiagram-v2
     [*] --> NotLoaded
-    NotLoaded --> Initializing: Container tạo instance
-    Initializing --> Ready: init() thành công
-    Initializing --> Failed: init() thất bại
-    Ready --> Servicing: Request được dispatch
-    Servicing --> Ready: service() kết thúc
-    Ready --> Destroying: Container gỡ instance
-    Destroying --> Destroyed: destroy() hoàn tất
+    NotLoaded --> Initializing: Container instantiates
+    Initializing --> Ready: init() succeeds
+    Initializing --> Failed: init() fails
+    Ready --> Servicing: Request dispatched
+    Servicing --> Ready: service() finishes
+    Ready --> Destroying: Container removes instance
+    Destroying --> Destroyed: destroy() completes
     Destroyed --> [*]
     Failed --> [*]
 ```
 
-`service()` có thể được gọi đồng thời từ nhiều thread. Vì vậy, resource được lưu trong field của servlet phải hỗ trợ concurrency hoặc được bảo vệ đúng cách. `destroy()` không nên giả định rằng các thao tác của ứng dụng đã tự động dừng chỉ vì container bắt đầu undeploy; cần phối hợp công việc đang chạy, đặc biệt với async request và task nền.
+`service()` can be invoked concurrently from multiple threads. Consequently, resources stored in Servlet fields must support concurrent access or be properly synchronized. `destroy()` should not assume application activity stops automatically simply because undeploy started; coordinate in-flight work, particularly async requests and background tasks.
 
-### 1.2. `Servlet.destroy()` và `ServletContextListener.contextDestroyed()` khác nhau
+### 1.2. `Servlet.destroy()` vs. `ServletContextListener.contextDestroyed()`
 
-Hai callback này có phạm vi khác nhau:
+These two callbacks operate at different scopes:
 
-| Callback | Phạm vi | Nên giải phóng |
+| Callback | Scope | What to release |
 |---|---|---|
-| `Servlet.destroy()` | Một servlet instance | Executor, cache, client hoặc resource chỉ servlet đó tạo và sở hữu |
-| `Filter.destroy()` | Một filter instance | Resource riêng của filter, ví dụ client hoặc buffer do filter tạo |
-| `ServletContextListener.contextDestroyed()` | Toàn bộ web application/Context | Resource dùng chung giữa nhiều servlet/filter, scheduler và dịch vụ cấp ứng dụng |
-| Lifecycle callback của framework | Bean hoặc application context do framework quản lý | Resource đã được framework đăng ký và quản lý vòng đời |
+| `Servlet.destroy()` | Single Servlet instance | Executors, caches, clients, or resources created and owned exclusively by that Servlet |
+| `Filter.destroy()` | Single Filter instance | Filter-private resources, such as clients or buffers created by the Filter |
+| `ServletContextListener.contextDestroyed()` | Entire web application/Context | Resources shared across multiple Servlets/Filters, schedulers, and application-level services |
+| Framework lifecycle callbacks | Framework-managed beans or application contexts | Resources registered and lifecycle-managed by the framework |
 
-Theo Servlet specification, các listener nhận sự kiện context initialization trước khi filter/servlet được khởi tạo; sự kiện context destruction được gửi sau khi các filter và servlet của ứng dụng đã được destroy. Vì vậy, nếu một resource dùng chung cần tồn tại trong `Servlet.destroy()`, hãy tổ chức quyền sở hữu sao cho listener không đóng resource đó quá sớm. Một cách đơn giản là listener sở hữu resource dùng chung và chỉ đóng nó trong `contextDestroyed()`; servlet chỉ sử dụng resource, không tự đóng resource mà nó không sở hữu.
+Per the Servlet specification, listeners receive context initialization events before Filters and Servlets initialize; context destruction events fire after the application's Filters and Servlets have been destroyed. Therefore, if a shared resource must remain usable during `Servlet.destroy()`, assign ownership so the listener does not close it prematurely. A straightforward pattern is letting the listener own shared resources and close them only in `contextDestroyed()`; Servlets merely use the resource without closing something they do not own.
 
-Các ví dụ mã Servlet trong bài dùng namespace `jakarta.servlet`, phù hợp Tomcat 10 trở lên. Với Tomcat 9, thay import Servlet API tương ứng bằng `javax.servlet`; các API Java SE như `java.sql`, `java.util.concurrent` và `java.io` vẫn giữ nguyên package.
+Servlet code examples here use the `jakarta.servlet` namespace for Tomcat 10 and later. For Tomcat 9, replace Servlet API imports with `javax.servlet`; Java SE packages such as `java.sql`, `java.util.concurrent`, and `java.io` stay unchanged.
 
-### 1.3. Redeploy Context không đồng nghĩa JVM shutdown
+### 1.3. Context redeploy is not JVM shutdown
 
-Khi Tomcat redeploy một WAR, JVM thường vẫn tiếp tục chạy để phục vụ các ứng dụng khác. Shutdown hook của JVM không được gọi chỉ vì một Context bị dừng. Do đó, không đặt cleanup của web application vào `Runtime.addShutdownHook()` với kỳ vọng nó sẽ chạy khi redeploy.
+When Tomcat redeploys a WAR, the JVM normally keeps running to serve other applications. JVM shutdown hooks are not triggered simply because one Context stops. Therefore, never place web application cleanup inside `Runtime.addShutdownHook()` expecting it to run on redeploy.
 
-Cleanup cần gắn với lifecycle của Servlet, Filter, Context hoặc framework. Shutdown hook của JVM phù hợp hơn với chương trình Java độc lập hoặc thành phần cấp tiến trình có vòng đời tương ứng. Nếu thư viện bên thứ ba đăng ký JVM shutdown hook, cần kiểm tra nó có API deregister/unregister khi web application dừng hay không.
+Cleanup must attach to Servlet, Filter, Context, or framework lifecycles. JVM shutdown hooks suit standalone Java programs or process-wide components with matching lifecycles. If a third-party library registers a JVM shutdown hook, verify whether it exposes a deregister/unregister API for web application shutdown.
 
-## 2. Xác định quyền sở hữu tài nguyên
+## 2. Identifying resource ownership
 
-### 2.1. Ba loại tài nguyên
+### 2.1. Three categories of resources
 
-Trước khi gọi `close()`, `shutdown()` hoặc `unregister()`, cần xác định ứng dụng có thực sự sở hữu tài nguyên đó không.
+Before calling `close()`, `shutdown()`, or `unregister()`, verify whether the application truly owns that resource.
 
-| Loại | Ví dụ | Trách nhiệm khi Context dừng |
+| Category | Examples | Responsibility on Context stop |
 |---|---|---|
-| Application-owned | Executor tự tạo, scheduler, HTTP client tự quản lý, file watcher, consumer tự tạo | Ứng dụng phải dừng và giải phóng |
-| Container-managed | JNDI DataSource do Tomcat cấu hình, Tomcat Executor, resource do container cấp | Container quản lý lifecycle; ứng dụng không tự shutdown resource dùng chung |
-| Borrowed/per-operation | JDBC `Connection`, `Statement`, `ResultSet`, stream mở trong một request | Đóng ngay khi thao tác kết thúc, thường bằng try-with-resources; không đợi tới `destroy()` |
+| Application-owned | Custom executors, schedulers, self-managed HTTP clients, file watchers, custom consumers | The application must stop and release them |
+| Container-managed | Tomcat-configured JNDI `DataSource`, Tomcat `Executor`, container-provided resources | The container manages lifecycle; the application must not shut down shared resources |
+| Borrowed/per-operation | JDBC `Connection`, `Statement`, `ResultSet`, streams opened per request | Close immediately when the operation ends, typically via try-with-resources; do not wait for `destroy()` |
 
-Đóng nhầm một resource container-managed có thể làm hỏng các ứng dụng khác đang dùng chung resource. Ngược lại, không đóng resource application-owned có thể gây rò rỉ thread, socket hoặc classloader.
+Accidentally closing a container-managed resource can break other applications sharing it. Conversely, failing to close application-owned resources leaks threads, sockets, or classloaders.
 
-### 2.2. Nguyên tắc ownership
+### 2.2. Ownership principles
 
-Áp dụng các nguyên tắc sau:
+Follow these principles:
 
-- Thành phần tạo resource chịu trách nhiệm xác định cách đóng resource.
-- Thành phần mượn resource chỉ giải phóng phần nó mượn theo hợp đồng API.
-- Resource dùng chung phải có một chủ sở hữu lifecycle rõ ràng.
-- Không để hai component cùng nghĩ mình là chủ sở hữu và cùng đóng một resource.
-- Nếu resource được inject từ framework/container, đọc hợp đồng quản lý vòng đời trước khi gọi `close()`.
-- Khi chuyển quyền sở hữu, phải ghi rõ bên nào sẽ đóng và bên nào chỉ sử dụng.
+- The component creating a resource defines how it is closed.
+- Components borrowing a resource release only the borrowed handle per API contracts.
+- Every shared resource must have one clear lifecycle owner.
+- Never let two components assume ownership and close the same resource twice.
+- When a resource is injected by a framework or container, read its lifecycle contract before calling `close()`.
+- When transferring ownership, explicitly document who closes and who merely consumes.
 
-Ví dụ: ứng dụng lấy `DataSource` từ JNDI do Tomcat quản lý. Ứng dụng đóng từng `Connection` sau khi dùng, nhưng không gọi `close()` trên DataSource container-managed khi servlet destroy. Nếu ứng dụng tự tạo pool HikariCP trong code, ứng dụng sở hữu pool và phải đóng pool đó khi Context dừng.
+For example, an application looks up a Tomcat-managed `DataSource` via JNDI. The application closes each `Connection` after use, yet never calls `close()` on the container-managed `DataSource` when a Servlet destroys. If the application instantiates its own HikariCP pool in code, the application owns that pool and must close it when the Context stops.
 
-### 2.3. Thứ tự đóng resource
+### 2.3. Resource closing order
 
-Nếu resource A phụ thuộc resource B, hãy đóng A trước B. Ví dụ, dừng consumer trước khi đóng connection mà consumer dùng; dừng scheduler trước khi đóng client mà các scheduled task gọi; chờ task kết thúc trước khi đóng pool.
+If resource A depends on resource B, close A before B. For instance, stop consumers before closing the connection they read from; stop schedulers before closing clients invoked by scheduled tasks; wait for tasks to finish before closing pools.
 
-Một trình tự thường dùng:
+A typical sequence:
 
-1. Đánh dấu ứng dụng đang shutdown để từ chối công việc mới.
-2. Ngừng nhận message, lịch chạy và task mới.
-3. Yêu cầu các task đang chạy hoàn tất hoặc hủy theo chính sách.
-4. Đóng consumer, subscription và client phụ thuộc.
-5. Đóng pool hoặc resource gốc do ứng dụng sở hữu.
-6. Gỡ listener, MBean, hook và reference đăng ký ở phạm vi JVM.
-7. Xóa context attribute hoặc cache giữ object không còn cần thiết.
+1. Mark the application as shutting down to reject new work.
+2. Stop accepting new messages, scheduled runs, and tasks.
+3. Ask running tasks to finish or cancel per policy.
+4. Close dependent consumers, subscriptions, and clients.
+5. Close underlying application-owned pools or root resources.
+6. Unregister JVM-wide listeners, MBeans, hooks, and references.
+7. Clear context attributes or caches holding unneeded objects.
 
-Không đóng connection pool trong khi consumer hoặc worker vẫn có thể lấy connection mới từ pool đó.
+Never close a connection pool while consumers or workers can still check out new connections from it.
 
-## 3. Những tài nguyên cần được giải phóng
+## 3. Resources that must be released
 
-### 3.1. Thread, Executor và Scheduler
+### 3.1. Threads, Executors, and Schedulers
 
-Thread do ứng dụng tạo là nguồn classloader leak phổ biến. Một thread có thể giữ reference tới class của WAR qua Runnable, context classloader, ThreadLocal hoặc static field. Nếu Context bị undeploy mà thread vẫn chạy, classloader cũ có thể không được garbage collector thu hồi.
+Application-created threads are a top cause of classloader leaks. A running thread can pin WAR classes via its `Runnable`, context classloader, `ThreadLocal`, or static fields. If a Context undeploys while its thread keeps running, the garbage collector cannot reclaim the old classloader.
 
-Các tài nguyên cần rà soát:
+Resources to audit:
 
-- `ExecutorService` và `ScheduledExecutorService` do ứng dụng tạo.
-- `Thread` hoặc `Timer` tự tạo.
-- Scheduled task chạy định kỳ.
-- Consumer loop dùng `while (running)`.
-- Thread đang chờ queue, socket hoặc future.
-- ThreadFactory đặt context classloader tới web application.
+- Application-created `ExecutorService` and `ScheduledExecutorService`.
+- Manually spawned `Thread` or `Timer` instances.
+- Periodic scheduled tasks.
+- Consumer loops using `while (running)`.
+- Threads waiting on queues, sockets, or futures.
+- `ThreadFactory` instances setting context classloaders to the web application.
 
-Với executor do ứng dụng sở hữu, gọi `shutdown()` để ngừng nhận task mới, chờ có giới hạn bằng `awaitTermination()`, rồi mới cân nhắc `shutdownNow()`. `shutdownNow()` chỉ gửi interrupt; task cần hợp tác với interrupt thì mới dừng được.
+For application-owned executors, call `shutdown()` to reject new tasks, wait with a bounded `awaitTermination()`, and only then consider `shutdownNow()`. `shutdownNow()` merely sends interrupts; tasks must cooperate with interruption to stop cleanly.
 
-Không gọi `shutdown()` trên Executor do Tomcat hoặc một framework quản lý chung nếu ứng dụng chỉ được cấp quyền sử dụng. Hãy xác định resource được tạo ở đâu và lifecycle owner là ai.
+Never call `shutdown()` on an Executor managed by Tomcat or a shared framework if the application only borrows it. Always trace where the resource was created and who owns its lifecycle.
 
-### 3.2. JDBC Connection và DataSource
+### 3.2. JDBC Connections and DataSources
 
-Đối với JDBC:
+For JDBC:
 
-- Đóng `ResultSet`, `Statement` và `Connection` sau mỗi thao tác.
-- Dùng try-with-resources để tránh bỏ quên connection khi exception xảy ra.
-- Nếu DataSource/pool do ứng dụng tạo, đóng pool khi Context dừng.
-- Nếu DataSource lấy từ JNDI và do Tomcat quản lý, không tự đóng pool container-managed.
-- Không giữ một JDBC Connection trong static field hoặc dùng chung connection giữa nhiều request.
+- Close `ResultSet`, `Statement`, and `Connection` after every operation.
+- Use try-with-resources to avoid leaking connections on exceptions.
+- If the `DataSource`/pool was created by the application, close the pool when the Context stops.
+- If the `DataSource` comes from JNDI and is managed by Tomcat, do not close the container-managed pool.
+- Never store a JDBC `Connection` in a static field or share a connection across requests.
 
-Ví dụ đóng tài nguyên theo request:
+Per-request cleanup example:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -139,66 +139,66 @@ try (Connection connection = dataSource.getConnection();
     try (ResultSet resultSet = statement.executeQuery()) {
         if (resultSet.next()) {
             String status = resultSet.getString("status");
-            // Xử lý kết quả
+            // Process result
         }
     }
 }
 ```
 
-Với pooled DataSource, `Connection.close()` thường trả connection về pool; nó không nhất thiết đóng physical database socket. Đây vẫn là thao tác bắt buộc sau mỗi lần mượn connection.
+With a pooled `DataSource`, `Connection.close()` usually returns the connection to the pool rather than closing the physical database socket. It remains mandatory after every borrow.
 
-### 3.3. HTTP client, socket và kết nối bên ngoài
+### 3.3. HTTP clients, sockets, and external connections
 
-Ứng dụng có thể tạo HTTP client, WebSocket client, LDAP context, SMTP transport, Redis client, message broker client hoặc socket trực tiếp. Tùy thư viện, cần gọi `close()`, `shutdown()`, `stop()` hoặc `disconnect()` theo đúng API.
+Applications may create HTTP clients, WebSocket clients, LDAP contexts, SMTP transports, Redis clients, message broker clients, or raw sockets. Depending on the library, invoke `close()`, `shutdown()`, `stop()`, or `disconnect()` per its API.
 
-Không suy đoán rằng mọi class có tên `Client` đều tự giải phóng khi không còn reference. Một client có thể sở hữu connection pool, selector thread, timer hoặc connection manager riêng. Đọc tài liệu thư viện để biết:
+Do not assume any class named `Client` frees itself upon losing references. A client may own background connection pools, selector threads, timers, or connection managers. Check library documentation to learn:
 
-- Client có thread nền hay không.
-- Client có thể được dùng chung giữa các request hay không.
-- API đóng có đồng bộ chờ thread kết thúc không.
-- Có timeout cho quá trình đóng hay không.
-- Sau `close()`, có thể mở lại hay phải tạo instance mới.
+- Whether the client spawns background threads.
+- Whether the client is safe to share across requests.
+- Whether closing blocks synchronously until threads exit.
+- Whether a close timeout exists.
+- Whether the client can reopen after `close()` or must be recreated.
 
-Nếu client được tạo một lần cho toàn Context, đóng nó ở lifecycle Context. Nếu client được tạo cho từng request, đóng ngay sau request bằng try-with-resources khi API hỗ trợ.
+If a client is created once for the entire Context, close it during Context lifecycle teardown. If created per request, close it immediately after the request via try-with-resources when supported.
 
-### 3.4. Message consumer và subscription
+### 3.4. Message consumers and subscriptions
 
-Consumer của Kafka, JMS, AMQP hoặc message broker thường có thread nền và giữ kết nối mạng. Khi Context dừng:
+Kafka, JMS, AMQP, or other broker consumers typically spawn background threads and hold open network connections. When the Context stops:
 
-1. Ngừng nhận message mới hoặc pause consumer.
-2. Cho message đang xử lý hoàn tất trong thời gian giới hạn.
-3. Commit/ack theo semantics của broker và nghiệp vụ.
-4. Hủy polling loop hoặc worker.
-5. Đóng consumer/client và giải phóng subscription.
+1. Stop fetching new messages or pause the consumer.
+2. Allow in-flight messages to finish within a bounded timeout.
+3. Commit/ack according to broker and business semantics.
+4. Cancel polling loops or workers.
+5. Close consumers/clients and release subscriptions.
 
-Không ack message trước khi nghiệp vụ hoàn tất nếu điều đó có thể làm mất message khi process dừng. Ngược lại, nếu không ack và broker gửi lại, handler phải idempotent hoặc có cơ chế chống xử lý trùng.
+Never acknowledge a message before processing finishes if doing so could lose data when the process stops. Conversely, if unacknowledged messages are redelivered by the broker, handlers must be idempotent or deduplicate retries.
 
-Nếu một consumer được framework quản lý, dùng lifecycle của framework. Không đồng thời gọi close từ cả listener và framework bean nếu không có hợp đồng rõ ràng.
+If a consumer is framework-managed, rely on the framework's lifecycle. Never call close from both a listener and a framework bean unless an explicit idempotent contract exists.
 
-### 3.5. File watcher, scheduler và tài nguyên hệ điều hành
+### 3.5. File watchers, schedulers, and OS resources
 
-Các đối tượng như `WatchService`, file channel, stream, memory-mapped file, native handle và timer đều có thể giữ tài nguyên ngoài heap. Cần đóng chúng khi hoàn thành công việc hoặc khi Context dừng.
+Objects such as `WatchService`, file channels, streams, memory-mapped files, native handles, and timers can hold off-heap or OS resources. Close them once work finishes or when the Context stops.
 
-File watcher thường có một thread gọi `take()` hoặc `poll()`. Khi shutdown, đóng WatchService hoặc gửi tín hiệu dừng để thread thoát khỏi vòng lặp. Đừng chỉ đặt một boolean `running=false` nếu thread đang bị block trong thao tác không kiểm tra flag.
+File watchers typically run a thread blocked in `take()` or `poll()`. On shutdown, close the `WatchService` or signal the thread to exit its loop. Do not merely flip a boolean `running=false` if the thread is blocked in an operation that never inspects that flag.
 
-### 3.6. Listener, MBean, hook và ThreadLocal
+### 3.6. Listeners, MBeans, hooks, and ThreadLocals
 
-Các đăng ký có phạm vi rộng hơn Context cần được gỡ bỏ:
+Registrations extending beyond the Context must be removed:
 
-- JMX MBean do ứng dụng đăng ký vào `MBeanServer`.
-- JDBC driver do web application tự đăng ký.
-- Logging appender/handler hoặc listener đăng ký toàn cục.
-- JVM shutdown hook do thư viện đăng ký.
-- Listener trên event bus, cache provider hoặc registry dùng chung.
-- `ThreadLocal` lưu dữ liệu ứng dụng trên thread có vòng đời dài.
+- JMX MBeans registered by the application in `MBeanServer`.
+- JDBC drivers registered directly by the web application.
+- Globally registered logging appenders/handlers or listeners.
+- JVM shutdown hooks registered by libraries.
+- Listeners on shared event buses, cache providers, or registries.
+- `ThreadLocal` variables holding application objects on long-lived threads.
 
-Với ThreadLocal trên request thread của Tomcat, phải gọi `remove()` trong `finally` của request xử lý. Không thể dựa vào `Servlet.destroy()` để xóa ThreadLocal trên mọi worker thread của Tomcat, vì các thread đó thuộc container và có thể được dùng cho ứng dụng khác sau đó.
+For `ThreadLocal` on Tomcat request threads, call `remove()` inside `finally` during request handling. You cannot rely on `Servlet.destroy()` to clear `ThreadLocal` entries across all Tomcat worker threads, because those threads belong to the container and may subsequently serve other applications.
 
-## 4. Chọn đúng callback để giải phóng tài nguyên
+## 4. Choosing the right callback to release resources
 
-### 4.1. Resource riêng của một servlet: `destroy()`
+### 4.1. Resources private to one Servlet: `destroy()`
 
-Nếu một resource chỉ phục vụ một servlet instance, servlet có thể tạo trong `init()` và đóng trong `destroy()`.
+If a resource serves only a single Servlet instance, the Servlet can create it in `init()` and close it in `destroy()`.
 
 ```java
 import jakarta.servlet.ServletException;
@@ -223,8 +223,8 @@ public class ReportsServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest request,
                          HttpServletResponse response) throws IOException {
-        // Xử lý request; nếu dùng executor thì phải giới hạn queue,
-        // timeout và quản lý trạng thái request async phù hợp.
+        // Handle request; if using the executor, bound queue sizes,
+        // timeouts, and manage async request states properly.
         response.setContentType("text/plain; charset=UTF-8");
         response.getWriter().write("Reports endpoint");
     }
@@ -247,11 +247,11 @@ public class ReportsServlet extends HttpServlet {
 }
 ```
 
-Executor trong ví dụ thuộc riêng servlet này nên servlet có quyền shutdown. Nếu executor được chia sẻ cho nhiều servlet, chuyển ownership sang một thành phần cấp Context thay vì để từng servlet tự đóng cùng một pool.
+Here the executor belongs solely to this Servlet, so the Servlet owns shutting it down. If an executor is shared across multiple Servlets, transfer ownership to a Context-level component rather than having individual Servlets shut down the same pool.
 
-### 4.2. Resource dùng chung: `ServletContextListener`
+### 4.2. Shared resources: `ServletContextListener`
 
-Một service dùng chung giữa nhiều servlet có thể được tạo trong `contextInitialized()` và đóng trong `contextDestroyed()`.
+A service shared among multiple Servlets can be created in `contextInitialized()` and closed in `contextDestroyed()`.
 
 ```java
 import jakarta.servlet.ServletContext;
@@ -282,9 +282,9 @@ public class ApplicationLifecycle implements ServletContextListener {
 }
 ```
 
-`ApplicationResources` là lớp do ứng dụng định nghĩa, sở hữu các resource dùng chung và cung cấp `close()` an toàn khi gọi lặp. Servlet lấy object này từ ServletContext để sử dụng nhưng không tự đóng nó. Nếu khởi tạo thất bại giữa chừng, factory `create()` cần tự đóng những resource đã tạo trước khi ném exception.
+`ApplicationResources` is an application-defined class owning shared resources and providing an idempotent `close()`. Servlets retrieve it from `ServletContext` for use without closing it themselves. If initialization fails midway, the `create()` factory must clean up already-created resources before throwing an exception.
 
-### 4.3. Ví dụ lớp quản lý resource có giới hạn thời gian
+### 4.3. Example resource manager with bounded shutdown
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -301,7 +301,7 @@ public final class ApplicationResources implements AutoCloseable {
     public static ApplicationResources create() {
         ApplicationResources resources = new ApplicationResources();
         try {
-            // Khởi tạo các client, consumer hoặc scheduled task cần thiết.
+            // Initialize required clients, consumers, or scheduled tasks.
             return resources;
         } catch (RuntimeException ex) {
             resources.close();
@@ -319,14 +319,14 @@ public final class ApplicationResources implements AutoCloseable {
             return;
         }
 
-        // Ngừng scheduler trước để không phát sinh công việc mới.
+        // Stop scheduler first so no new work is dispatched.
         scheduler.shutdown();
         workers.shutdown();
 
         awaitOrInterrupt(scheduler, 5);
         awaitOrInterrupt(workers, 10);
 
-        // Đóng các client/resource phụ thuộc sau khi worker đã dừng.
+        // Close dependent clients/resources after workers stop.
     }
 
     private static void awaitOrInterrupt(ExecutorService executor,
@@ -335,7 +335,7 @@ public final class ApplicationResources implements AutoCloseable {
             if (!executor.awaitTermination(timeoutSeconds, TimeUnit.SECONDS)) {
                 executor.shutdownNow();
                 if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
-                    // Ghi nhận rằng executor chưa dừng; không chờ vô hạn.
+                    // Log that the executor did not stop; do not wait forever.
                 }
             }
         } catch (InterruptedException ex) {
@@ -346,100 +346,100 @@ public final class ApplicationResources implements AutoCloseable {
 }
 ```
 
-Ví dụ minh họa một chủ sở hữu lifecycle. Trong ứng dụng thực tế, cần bổ sung việc từ chối task mới khi `isClosing()` là `true`, đóng consumer/client theo đúng thứ tự dependency và ghi log nếu executor không kết thúc. `shutdownNow()` không thể ép một đoạn code bỏ qua interrupt dừng lại; timeout cuối cùng chỉ giúp lifecycle không chờ vô hạn.
+This example illustrates a lifecycle owner. In real applications, reject new tasks when `isClosing()` is `true`, close consumers/clients in dependency order, and log warnings if executors fail to terminate. `shutdownNow()` cannot force code that ignores interrupts to stop; the final timeout simply prevents lifecycle shutdown from hanging indefinitely.
 
-### 4.4. Khởi tạo thất bại cũng phải cleanup
+### 4.4. Failed initialization must also clean up
 
-Nếu `init()` hoặc `contextInitialized()` tạo được một số resource rồi bước tiếp theo thất bại, các resource đã tạo phải được đóng. Không chờ `destroy()` hoặc `contextDestroyed()` chạy để xử lý một quá trình khởi tạo chưa hoàn tất.
+If `init()` or `contextInitialized()` creates several resources and a later step fails, already-created resources must be closed. Do not wait for `destroy()` or `contextDestroyed()` to clean up a partially failed initialization.
 
-Một pattern an toàn là:
+A safe pattern:
 
-1. Tạo resource vào biến local.
-2. Nếu bước tiếp theo thành công, chuyển resource vào field/owner.
-3. Nếu có exception, đóng các resource local đã tạo theo thứ tự ngược.
-4. Ném lỗi khởi tạo để container biết ứng dụng/servlet không sẵn sàng.
+1. Create resources in local variables.
+2. Once subsequent steps succeed, assign resources to fields/owners.
+3. On exception, close local resources already created in reverse order.
+4. Propagate the initialization failure so the container knows the application/Servlet is not ready.
 
-Không nuốt exception khởi tạo rồi để ứng dụng ở trạng thái nửa hoạt động. Nếu cleanup cũng lỗi, ghi nhận cả lỗi gốc và lỗi cleanup mà không làm lộ secret.
+Never swallow initialization exceptions and leave the application half-initialized. If cleanup itself throws, log both the original failure and the cleanup error without exposing secrets.
 
-## 5. Cleanup khi request, async request và Context kết thúc
+## 5. Cleanup when requests, async requests, and Contexts end
 
-### 5.1. Tài nguyên theo request phải đóng ngay
+### 5.1. Per-request resources must close immediately
 
-Không giữ resource chỉ dùng cho một request tới tận `destroy()`. Những tài nguyên như JDBC connection, statement, result set, input stream và output stream nên được đóng ngay khi thao tác kết thúc.
+Never keep single-request resources open until `destroy()`. Resources such as JDBC connections, statements, result sets, input streams, and output streams should be closed right when the operation finishes.
 
 ```java
 try (InputStream input = request.getInputStream()) {
-    // Đọc request body và xử lý trong request hiện tại.
+    // Read request body and process within current request.
 }
 ```
 
-Với stream lấy từ Servlet API, hãy theo đúng hợp đồng của container và framework; không đóng response stream trước khi response hoàn tất. Với file hoặc stream do ứng dụng tự mở, dùng try-with-resources để bảo đảm đóng khi có exception.
+For streams obtained from the Servlet API, follow container and framework contracts; do not close the response stream prematurely before the response finishes. For files or streams opened by application code, use try-with-resources to guarantee closing even on exceptions.
 
-### 5.2. Async request cần được theo dõi riêng
+### 5.2. Async requests require dedicated tracking
 
-Khi Servlet gọi `startAsync()`, phương thức `service()` có thể trả về trong khi request vẫn còn ở trạng thái async. Task chạy trên executor riêng có thể tiếp tục tồn tại sau khi thread request ban đầu đã được giải phóng.
+When a Servlet calls `startAsync()`, `service()` may return while the request remains active in async mode. Tasks submitted to a separate executor may continue executing after the initial request thread has been released.
 
-Vì vậy, khi Context dừng cần xem xét:
+Therefore, when a Context stops, account for:
 
-- Các `AsyncContext` còn hoạt động.
-- Task tương ứng đang chạy hoặc đang nằm trong queue.
-- `AsyncListener` để xử lý `onComplete`, `onTimeout`, `onError` và `onStartAsync`.
-- Cách hủy task và ngăn worker ghi response sau khi request đã complete.
-- Thời gian tối đa cho request async hoàn tất trước khi Context dừng.
+- Active `AsyncContext` instances.
+- Corresponding tasks currently running or queued.
+- `AsyncListener` callbacks for `onComplete`, `onTimeout`, `onError`, and `onStartAsync`.
+- Mechanisms to cancel tasks and prevent workers from writing responses after completion.
+- Maximum grace periods for async requests to finish before Context shutdown completes.
 
-Không giả định gọi `Servlet.destroy()` sẽ tự động hủy mọi task đã được submit. Ứng dụng cần có registry/cơ chế quản lý task nếu task sống lâu hơn phương thức Servlet ban đầu.
+Do not assume calling `Servlet.destroy()` automatically cancels submitted tasks. Applications need an explicit registry/tracking mechanism whenever tasks outlive the initial Servlet invocation.
 
-### 5.3. Không đóng resource khi vẫn còn request sử dụng
+### 5.3. Do not close resources while requests still use them
 
-Nếu một resource dùng chung đang được request xử lý, đóng nó quá sớm có thể làm request thất bại. Thiết kế shutdown nên có trạng thái:
+If a shared resource is actively serving requests, closing it too early causes request failures. Shutdown designs should model explicit states:
 
-- `RUNNING`: nhận request và công việc mới.
-- `DRAINING`: từ chối hoặc chuyển hướng công việc mới, chờ request/task hiện có hoàn tất trong thời gian giới hạn.
-- `CLOSING`: đóng resource theo thứ tự dependency.
-- `CLOSED`: không còn nhận công việc.
+- `RUNNING`: accepting requests and new work.
+- `DRAINING`: rejecting or redirecting new work, waiting a bounded time for in-flight requests/tasks to finish.
+- `CLOSING`: closing resources in dependency order.
+- `CLOSED`: no longer accepting any work.
 
-Các trạng thái này là mô hình ứng dụng, không phải enum bắt buộc của Servlet API. Với Tomcat, container quản lý lifecycle của request/servlet; ứng dụng vẫn cần phối hợp background task và tài nguyên do mình tạo.
+These states represent an application design model rather than mandatory Servlet API enums. On Tomcat, the container manages request/Servlet lifecycles while the application coordinates its own background tasks and owned resources.
 
-### 5.4. Context shutdown không phải JVM shutdown
+### 5.4. Context shutdown is not JVM shutdown
 
-Khi Context bị dừng, ứng dụng cần hoàn tất cleanup dù JVM vẫn hoạt động. Vì thế:
+When a Context stops, the application must finish cleanup while the JVM keeps running. Therefore:
 
-- Không đợi JVM shutdown hook để đóng resource của WAR.
-- Không gọi `System.exit()` từ servlet hoặc listener.
-- Không kết thúc process Tomcat chỉ để dừng một ứng dụng.
-- Không tạo thread không daemon mới trong lúc cleanup.
-- Không dùng `Thread.sleep()` dài để hy vọng các task tự kết thúc.
+- Do not wait for JVM shutdown hooks to close WAR resources.
+- Never call `System.exit()` from a Servlet or Listener.
+- Never terminate the Tomcat process just to stop one application.
+- Never spawn new non-daemon threads during cleanup.
+- Never insert long `Thread.sleep()` calls hoping tasks terminate on their own.
 
-## 6. Tránh classloader leak và thread leak
+## 6. Avoiding classloader leaks and thread leaks
 
-### 6.1. Vì sao resource có thể giữ classloader cũ?
+### 6.1. Why can resources pin an old classloader?
 
-Tomcat thường tạo web application classloader riêng cho mỗi Context. Khi redeploy, classloader cũ chỉ có thể được garbage collector thu hồi khi không còn reference tới class/object do classloader đó nạp.
+Tomcat normally creates a dedicated web application classloader per Context. Upon redeploy, the old classloader can be garbage-collected only when zero references remain to classes or objects it loaded.
 
-Các reference có thể thoát khỏi phạm vi Context:
+References can escape Context scope via:
 
-- Thread nền còn chạy và có context classloader trỏ tới WAR cũ.
-- `ThreadLocal` trên thread của container còn giữ object của WAR.
-- Static registry của thư viện chung giữ callback/listener từ WAR.
-- JVM shutdown hook giữ Runnable/class của WAR.
-- MBean đăng ký toàn cục giữ instance của ứng dụng.
-- JDBC driver do webapp classloader nạp vẫn được DriverManager giữ.
-- Timer, scheduler, cache hoặc event bus giữ task/subscriber của WAR.
+- Running background threads holding a context classloader pointing to the old WAR.
+- `ThreadLocal` values on container threads holding WAR objects.
+- Static registries in shared libraries holding callbacks/listeners from the WAR.
+- JVM shutdown hooks retaining WAR Runnables/classes.
+- Globally registered MBeans holding application instances.
+- JDBC drivers loaded by the webapp classloader and retained by `DriverManager`.
+- Timers, schedulers, caches, or event buses retaining WAR tasks/subscribers.
 
-### 6.2. Dừng thread đúng cách
+### 6.2. Stopping threads cleanly
 
-Không dùng `Thread.stop()` để ép thread kết thúc. Phương pháp này không an toàn vì có thể dừng thread giữa lúc cập nhật trạng thái dùng chung.
+Never call `Thread.stop()` to force threads to exit. It is unsafe because it can halt threads mid-way through mutating shared state.
 
-Nên dùng:
+Instead, use:
 
-- `ExecutorService.shutdown()` để ngừng nhận task mới.
-- `Future.cancel(true)` hoặc interrupt khi task hỗ trợ cancellation.
-- Cờ trạng thái `volatile`/atomic để vòng lặp nền nhận biết shutdown.
-- Timeout cho blocking call và API close để đánh thức thread đang chờ.
-- `awaitTermination()` có giới hạn.
-- Đóng resource làm thread thoát khỏi blocking operation khi API quy định.
+- `ExecutorService.shutdown()` to stop accepting new tasks.
+- `Future.cancel(true)` or interruption when tasks support cancellation.
+- `volatile` or atomic status flags so background loops notice shutdown.
+- Timeouts on blocking calls and close APIs that wake blocked threads.
+- Bounded `awaitTermination()`.
+- Closing underlying resources to unblock threads as defined by the library API.
 
-Ví dụ vòng lặp consumer:
+Consumer loop example:
 
 ```java
 private final AtomicBoolean running = new AtomicBoolean(true);
@@ -455,15 +455,15 @@ public void runConsumer() {
 
 public void stopConsumer() {
     running.set(false);
-    consumer.wakeup(); // Chỉ dùng nếu API consumer hỗ trợ wakeup.
+    consumer.wakeup(); // Use only if the consumer API supports wakeup.
 }
 ```
 
-`consumer.wakeup()` là ví dụ phụ thuộc API cụ thể, không phải phương thức chung của mọi message client. Hãy dùng API dừng/interrupt phù hợp với thư viện thực tế.
+`consumer.wakeup()` is an API-specific example, not a universal method on all message clients. Use the stop/interrupt API supported by your actual library.
 
-### 6.3. ThreadLocal phải được xóa theo request
+### 6.3. ThreadLocal must be cleared per request
 
-Thread của Tomcat được tái sử dụng cho request khác và có thể sống lâu hơn web application. Nếu ứng dụng đặt object vào ThreadLocal nhưng không gọi `remove()`, thread pool có thể giữ object và classloader của WAR sau redeploy.
+Tomcat threads are pooled and reused across requests, often outliving individual web applications. If an application stores objects in `ThreadLocal` without calling `remove()`, pool threads pin those objects and the WAR classloader across redeploys.
 
 ```java
 private static final ThreadLocal<UserContext> CURRENT_USER =
@@ -482,74 +482,74 @@ public void doFilter(ServletRequest request,
 }
 ```
 
-Việc xóa trong `finally` bảo đảm cleanup ngay cả khi Filter hoặc Servlet ném exception. Không dùng `destroy()` để cố truy cập và xóa ThreadLocal trên tất cả thread của Tomcat; ứng dụng không sở hữu thread pool của container.
+Clearing inside `finally` guarantees cleanup even if a Filter or Servlet throws an exception. Do not try to iterate over all Tomcat threads inside `destroy()` to wipe `ThreadLocal`s; applications do not own the container's thread pool.
 
-### 6.4. JDBC driver và MBean
+### 6.4. JDBC drivers and MBeans
 
-Nếu ứng dụng tự đăng ký JDBC driver, cần gỡ đăng ký driver do chính ứng dụng đăng ký khi Context dừng. Không deregister driver dùng chung do container hoặc một ứng dụng khác sở hữu.
+If an application registers a JDBC driver itself, deregister that application-registered driver when the Context stops. Never deregister shared drivers owned by the container or another application.
 
-Tương tự, nếu ứng dụng đăng ký MBean vào `MBeanServer` cấp JVM, cần unregister đúng ObjectName trong lifecycle cleanup. Đặt tên MBean có namespace theo ứng dụng/context để tránh xung đột giữa các lần redeploy.
+Similarly, if an application registers MBeans in the JVM-wide `MBeanServer`, unregister the exact `ObjectName` during lifecycle cleanup. Namespace MBean names by application/context to avoid collisions across redeploys.
 
-Tomcat có các biện pháp phát hiện một số memory leak phổ biến khi ứng dụng bị stop/reload, nhưng warning của container không thay thế cleanup đúng trong code. Cần xem log redeploy và theo dõi số classloader, thread và heap sau nhiều lần deploy liên tiếp.
+Tomcat includes leak-detection checks for common pitfalls during stop/reload, yet container warnings never replace proper cleanup in application code. Review redeploy logs and monitor classloader counts, thread counts, and heap usage across multiple consecutive redeploys.
 
-## 7. Resource do Tomcat hoặc framework quản lý
+## 7. Resources managed by Tomcat or frameworks
 
-### 7.1. Không shutdown tài nguyên của container
+### 7.1. Do not shut down container resources
 
-Một số tài nguyên được Tomcat cung cấp qua JNDI hoặc cấu hình cấp server. Ứng dụng chỉ được quyền sử dụng, không sở hữu lifecycle. Ví dụ:
+Some resources are provisioned by Tomcat via JNDI or server-level configuration. Applications only hold usage rights, not lifecycle ownership. Examples:
 
-- JNDI DataSource được khai báo trong Context hoặc GlobalNamingResources.
-- Executor được khai báo trong `server.xml` và gắn vào Connector.
-- Realm hoặc resource do container quản lý.
-- Logger/handler do Tomcat quản lý.
+- JNDI `DataSource` declared in `Context` or `GlobalNamingResources`.
+- `Executor` declared in `server.xml` and wired to Connectors.
+- Container-managed Realms or resources.
+- Tomcat-managed loggers/handlers.
 
-Ứng dụng cần giải phóng handle được mượn, chẳng hạn JDBC Connection, nhưng không dừng pool dùng chung. Nếu nhiều Context dùng chung một resource, việc một Context tự đóng resource có thể làm ứng dụng khác lỗi.
+Applications must release borrowed handles, such as JDBC `Connection`s, without shutting down shared pools. When multiple Contexts share a resource, one Context closing it breaks other applications.
 
-### 7.2. Framework quản lý lifecycle bean
+### 7.2. Framework-managed bean lifecycles
 
-Với Spring hoặc framework tương tự, bean có thể được tạo và destroy theo application context. Nếu một bean sở hữu executor hoặc client, khai báo lifecycle destroy method hoặc implement interface lifecycle phù hợp với framework.
+With Spring or similar frameworks, beans are created and destroyed alongside the application context. When a bean owns an executor or client, declare a destroy method or implement the framework's lifecycle interface.
 
-Không đóng cùng một bean ở cả `ServletContextListener` và framework callback nếu không có cơ chế idempotent và phân định owner. Chọn một nơi duy nhất chịu trách nhiệm đóng resource; các thành phần khác chỉ gọi service.
+Do not close the same bean in both `ServletContextListener` and a framework callback unless cleanup is idempotent and ownership is clear. Pick a single owner responsible for closing the resource; all other components merely invoke the service.
 
-Ví dụ với Spring, một bean có thể dùng `@PreDestroy` để đóng resource do bean sở hữu. Cách dùng cụ thể phụ thuộc phiên bản Spring và cấu hình Jakarta/Javax annotation API. Không giả định mọi annotation lifecycle đều có sẵn nếu dependency chưa được khai báo.
+For instance, in Spring, a bean can use `@PreDestroy` to close its owned resources. Exact support depends on Spring version and Jakarta/Javax annotation API configuration; verify dependencies rather than assuming lifecycle annotations are always present.
 
-### 7.3. Tách resource theo phạm vi
+### 7.3. Separating resources by scope
 
-Một hệ thống có thể có nhiều phạm vi:
+A system can span multiple lifecycle scopes:
 
-| Phạm vi | Ví dụ | Lifecycle phù hợp |
+| Scope | Examples | Appropriate lifecycle |
 |---|---|---|
-| Mỗi request | JDBC Connection, file stream | `try-with-resources`, `finally` |
-| Một servlet | Bộ đệm hoặc executor chỉ phục vụ servlet đó | `init()` / `destroy()` |
-| Một web application | Shared service, scheduler, consumer | `ServletContextListener` hoặc framework context |
-| Toàn Tomcat instance | Executor dùng chung, JNDI resource cấp server | Cấu hình và lifecycle của Tomcat/service manager |
-| Toàn JVM hoặc process | MBean server, hook, registry dùng chung | Chủ sở hữu cấp process; webapp phải deregister phần nó đăng ký |
+| Per request | JDBC `Connection`, file stream | `try-with-resources`, `finally` |
+| Single Servlet | Buffers or executors serving only that Servlet | `init()` / `destroy()` |
+| Single web application | Shared services, schedulers, consumers | `ServletContextListener` or framework context |
+| Whole Tomcat instance | Shared executors, server-level JNDI resources | Tomcat/service manager configuration and lifecycle |
+| Whole JVM or process | MBean server, hooks, shared registries | Process-level owner; webapps must deregister what they registered |
 
-## 8. Thiết kế cleanup an toàn
+## 8. Designing safe cleanup
 
-### 8.1. Cleanup phải idempotent
+### 8.1. Cleanup must be idempotent
 
-Một phương thức `close()` nên an toàn nếu được gọi nhiều lần, đặc biệt khi có nhiều đường dừng: lỗi khởi tạo, undeploy, timeout và framework callback.
+A `close()` method must be safe when called multiple times, especially given multiple shutdown paths: initialization failures, undeploys, timeouts, and framework callbacks.
 
-Có thể dùng `AtomicBoolean` để bảo đảm chỉ một thread thực hiện cleanup. Không dùng boolean không đồng bộ nếu nhiều thread có thể cùng gọi `close()`.
+Use an `AtomicBoolean` to ensure only one thread runs cleanup. Avoid unsynchronized booleans when multiple threads might call `close()`.
 
-### 8.2. Cleanup phải có giới hạn thời gian
+### 8.2. Cleanup must be time-bounded
 
-Không chờ vô hạn trong `destroy()` hoặc `contextDestroyed()`. Một resource bên ngoài có thể không phản hồi; nếu callback cleanup treo, redeploy hoặc shutdown Tomcat cũng có thể bị chậm.
+Never wait indefinitely in `destroy()` or `contextDestroyed()`. External dependencies may fail to respond; if cleanup hangs, Tomcat redeploys or shutdowns stall as well.
 
-Nên:
+Best practices:
 
-- Đặt timeout cho từng bước chờ.
-- Ghi log resource nào chưa dừng và thời gian đã chờ.
-- Yêu cầu interrupt/cancel khi hết hạn nếu API hỗ trợ.
-- Không tiếp tục đóng dependency nền khi worker vẫn còn sử dụng nó, trừ khi có chính sách cưỡng bức rõ ràng.
-- Đảm bảo cleanup không chờ chính thread đang gọi cleanup.
+- Enforce timeouts on each wait step.
+- Log which resources failed to stop and how long cleanup waited.
+- Request interrupt/cancellation upon timeout if supported by the API.
+- Avoid tearing down underlying dependencies while workers still use them unless enforcing a hard cutoff.
+- Ensure cleanup never waits on the very thread executing cleanup.
 
-### 8.3. Xử lý exception khi đóng nhiều resource
+### 8.3. Handling exceptions while closing multiple resources
 
-Nếu có nhiều resource, một lỗi đóng không nên ngăn các resource còn lại được đóng. Có thể đóng từng resource trong `try/catch`, ghi nhận lỗi và tiếp tục. Nếu dùng try-with-resources, Java hỗ trợ suppressed exceptions để giữ lỗi phát sinh trong quá trình close.
+When closing multiple resources, a failure closing one should not skip closing the rest. Wrap each close in `try/catch`, log the error, and continue. With try-with-resources, Java preserves close failures as suppressed exceptions.
 
-Ví dụ:
+Example:
 
 ```java
 List<AutoCloseable> resources = List.of(
@@ -567,129 +567,129 @@ for (AutoCloseable resource : resources) {
 }
 ```
 
-Danh sách cần được sắp xếp theo thứ tự dependency: consumer/worker trước client hoặc pool mà nó sử dụng. Ví dụ trên chỉ minh họa cách tiếp tục cleanup; trong code thực tế cần dùng logger phù hợp và không log dữ liệu nhạy cảm.
+Order the list by dependency: consumers/workers before the clients or pools they rely on. The example above illustrates resilient cleanup; real code must use an appropriate logger and avoid logging sensitive data.
 
-### 8.4. Không làm những việc sau trong destroy
+### 8.4. What never to do in destroy
 
-- Không gọi `System.exit()` hoặc `Runtime.halt()`.
-- Không dùng `Thread.stop()`.
-- Không chờ vô hạn bằng `join()` hoặc `awaitTermination()`.
-- Không tạo thêm thread không daemon để tiếp tục công việc sau khi Context dừng.
-- Không gọi network API không có timeout.
-- Không đóng resource container-managed hoặc resource do ứng dụng khác sở hữu.
-- Không log token, password, session cookie hoặc private key.
-- Không giả định request async và background task đã tự dừng khi `destroy()` được gọi.
+- Never call `System.exit()` or `Runtime.halt()`.
+- Never use `Thread.stop()`.
+- Never wait indefinitely via `join()` or `awaitTermination()`.
+- Never spawn new non-daemon threads to continue work after the Context stops.
+- Never invoke network APIs without timeouts.
+- Never close container-managed resources or resources owned by another application.
+- Never log tokens, passwords, session cookies, or private keys.
+- Never assume async requests and background tasks automatically stop when `destroy()` is called.
 
-## 9. Chẩn đoán khi redeploy bị treo hoặc rò rỉ tài nguyên
+## 9. Diagnosing hung redeploys or resource leaks
 
-### 9.1. Dấu hiệu nhận biết
+### 9.1. Symptoms
 
-| Triệu chứng | Nguyên nhân có thể |
+| Symptom | Possible cause |
 |---|---|
-| Tomcat cảnh báo thread của web application chưa dừng | Thread do ứng dụng hoặc thư viện tạo vẫn chạy |
-| Heap tăng sau mỗi lần redeploy | Classloader cũ còn reference từ static cache, ThreadLocal, MBean hoặc hook |
-| Số thread tăng liên tục | Executor/scheduler không shutdown hoặc tạo thread mới sau mỗi lần khởi tạo |
-| Port vẫn bị chiếm sau redeploy | Socket/server do ứng dụng tự tạo chưa đóng |
-| JDBC driver cảnh báo memory leak | Driver do webapp đăng ký chưa deregister |
-| Context stop lâu | `destroy()` hoặc listener chờ network/task không có timeout |
-| Request lỗi sau khi stop/redeploy | Resource dùng chung bị đóng khi request khác còn sử dụng |
-| Task tiếp tục ghi log sau khi ứng dụng đã undeploy | Background worker chưa dừng hoặc callback còn được đăng ký |
+| Tomcat warns web application threads did not stop | Application- or library-created threads are still running |
+| Heap grows after every redeploy | Old classloader pinned by static caches, `ThreadLocal`, MBeans, or hooks |
+| Thread count climbs continuously | Executors/schedulers not shut down or new threads spawned on every init |
+| Ports remain occupied after redeploy | Application-created sockets/servers were not closed |
+| JDBC driver memory leak warnings | Webapp-registered driver was not deregistered |
+| Context takes long to stop | `destroy()` or listeners waiting on network/tasks without timeouts |
+| Requests fail during stop/redeploy | Shared resources closed while active requests still use them |
+| Tasks keep logging after undeploy | Background workers still running or callbacks still registered |
 
-### 9.2. Đọc log Tomcat
+### 9.2. Reading Tomcat logs
 
-Khi Context dừng, kiểm tra log để tìm:
+When a Context stops, inspect logs for:
 
-- Thông báo gọi `destroy()` và `contextDestroyed()`.
-- Warning về thread không dừng.
-- Warning về JDBC driver hoặc MBean còn đăng ký.
-- Exception trong `close()`, `shutdown()` hoặc framework lifecycle callback.
-- Log cho biết Context dừng thành công hay vẫn còn trạng thái hoạt động.
+- Messages showing `destroy()` and `contextDestroyed()` execution.
+- Warnings about non-terminating threads.
+- Warnings about lingering JDBC drivers or registered MBeans.
+- Exceptions during `close()`, `shutdown()`, or framework lifecycle callbacks.
+- Confirmation that the Context stopped cleanly rather than remaining partially active.
 
-Không chỉ kiểm tra log ngay sau một lần redeploy. Một leak có thể chỉ lộ ra sau nhiều chu kỳ deploy/undeploy.
+Do not check logs after only a single redeploy. Some leaks only become apparent across multiple deploy/undeploy cycles.
 
-### 9.3. Kiểm tra thread dump
+### 9.3. Inspecting thread dumps
 
-Khi Tomcat không dừng hoặc số thread tăng bất thường, lấy thread dump:
+When Tomcat fails to stop or thread counts spike abnormally, capture a thread dump:
 
 ```bash
 jcmd "$TOMCAT_PID" Thread.print
 ```
 
-Tìm thread có tên của ứng dụng, executor, scheduler, consumer hoặc thư viện ngoài. Xem stack trace để xác định thread đang chờ queue, socket, JDBC, lock hay `Thread.sleep()`.
+Look for threads named after the application, executors, schedulers, consumers, or external libraries. Read stack traces to see whether threads are blocked on queues, sockets, JDBC, locks, or `Thread.sleep()`.
 
-Kiểm tra context classloader của thread nếu có công cụ quan sát phù hợp. Thread có tên của WAR cũ hoặc stack trace trỏ tới classloader cũ sau redeploy là dấu hiệu cần điều tra.
+Inspect thread context classloaders using appropriate diagnostic tools. Threads carrying old WAR names or stack traces pointing into an unloaded classloader indicate a leak to investigate.
 
-### 9.4. Kiểm tra heap và classloader
+### 9.4. Inspecting heap and classloaders
 
-Nếu nghi ngờ classloader leak:
+If a classloader leak is suspected:
 
-1. Chụp heap dump ở thời điểm có nhiều classloader cũ.
-2. Tìm instance `WebappClassLoader` hoặc classloader tương ứng với Context cũ.
-3. Xem path tới GC root đang giữ classloader.
-4. Kiểm tra thread, ThreadLocal, static map, MBean, JDBC driver, shutdown hook và cache.
-5. Sửa lifecycle cleanup và lặp lại nhiều lần redeploy để xác nhận số classloader cũ không tiếp tục tăng.
+1. Capture a heap dump when multiple old classloaders accumulate.
+2. Search for `WebappClassLoader` instances belonging to stopped Contexts.
+3. Trace paths to GC roots retaining those classloaders.
+4. Audit threads, `ThreadLocal`, static maps, MBeans, JDBC drivers, shutdown hooks, and caches.
+5. Fix lifecycle cleanup and repeat multiple redeploy cycles to confirm old classloaders no longer accumulate.
 
-Heap dump có thể chứa dữ liệu người dùng, token hoặc thông tin nhạy cảm. Bảo vệ file dump, giới hạn quyền truy cập và xóa theo chính sách dữ liệu của tổ chức.
+Heap dumps can contain user data, tokens, and sensitive secrets. Protect dump files, restrict access, and delete them according to organizational data policies.
 
-## 10. Thực hành: quản lý resource của một web application
+## 10. Practice: managing resources of a web application
 
-Giả sử ứng dụng `orders` có các thành phần:
+Suppose the `orders` application has these components:
 
-- Một `ScheduledExecutorService` chạy công việc đồng bộ cache.
-- Một consumer nhận sự kiện từ message broker.
-- Một JNDI DataSource do Tomcat quản lý.
-- Một HTTP client dùng chung cho các request.
-- Một MBean cung cấp số liệu ứng dụng.
+- A `ScheduledExecutorService` running cache synchronization jobs.
+- A consumer receiving events from a message broker.
+- A JNDI `DataSource` managed by Tomcat.
+- An HTTP client shared across requests.
+- An MBean exposing application metrics.
 
-**Bước 1 — Lập inventory và ownership.** Ghi rõ scheduler, consumer, HTTP client và MBean do ứng dụng sở hữu; DataSource là container-managed. Xác định ai tạo, ai sử dụng và API đóng tương ứng.
+**Step 1 — Inventory and ownership.** Mark the scheduler, consumer, HTTP client, and MBean as application-owned; mark the `DataSource` as container-managed. Document who creates each, who uses it, and its close API.
 
-**Bước 2 — Chọn lifecycle owner.** Dùng `ServletContextListener` hoặc framework application context để sở hữu scheduler, consumer, HTTP client và MBean. Servlet chỉ nhận service từ context và không tự đóng resource dùng chung.
+**Step 2 — Choose lifecycle owner.** Use `ServletContextListener` or a framework application context to own the scheduler, consumer, HTTP client, and MBean. Servlets retrieve services from context and never close shared resources directly.
 
-**Bước 3 — Khởi tạo có rollback.** Tạo resource theo thứ tự dependency. Nếu khởi tạo consumer hoặc MBean thất bại, đóng những resource đã tạo trước đó và báo lỗi khởi tạo rõ ràng.
+**Step 3 — Initialize with rollback.** Create resources in dependency order. If initializing the consumer or MBean fails, close previously created resources and throw an explicit startup error.
 
-**Bước 4 — Xử lý request.** Mỗi request lấy JDBC Connection từ JNDI DataSource, dùng try-with-resources để đóng connection/statement/result set. Không đóng DataSource.
+**Step 4 — Process requests.** Each request borrows a JDBC `Connection` from the JNDI `DataSource`, closing the connection/statement/result set via try-with-resources. Never close the `DataSource`.
 
-**Bước 5 — Bắt đầu shutdown.** Đánh dấu Context đang dừng, ngừng scheduler phát task mới, pause consumer và từ chối task mới.
+**Step 5 — Begin shutdown.** Mark the Context as stopping, halt the scheduler from dispatching new tasks, pause the consumer, and reject new tasks.
 
-**Bước 6 — Chờ công việc đang chạy.** Cho consumer hoàn tất message đang xử lý trong giới hạn. Dừng executor có timeout; nếu quá hạn, yêu cầu interrupt/cancel theo API của resource.
+**Step 6 — Drain active work.** Allow the consumer to finish in-flight messages within a bounded window. Shut down executors with timeouts; if exceeded, issue interrupts/cancellations per API support.
 
-**Bước 7 — Đóng resource.** Đóng consumer trước, chờ worker dừng, đóng HTTP client và các resource do ứng dụng sở hữu; unregister MBean và listener. Không shutdown JNDI DataSource của Tomcat.
+**Step 7 — Close resources.** Close the consumer first, wait for workers to stop, close the HTTP client and remaining application-owned resources; unregister MBeans and listeners. Do not shut down Tomcat's JNDI `DataSource`.
 
-**Bước 8 — Kiểm tra sau redeploy.** Redeploy ứng dụng nhiều lần trên môi trường thử nghiệm. Theo dõi thread count, warning trong log, số MBean, số classloader và heap để xác nhận không tăng bất thường.
+**Step 8 — Verify after redeploy.** Redeploy the application repeatedly in a test environment. Monitor thread counts, log warnings, MBean counts, classloader counts, and heap usage to confirm no abnormal growth.
 
-## 11. Checklist trước khi phát hành ứng dụng
+## 11. Pre-release application checklist
 
-Trước khi đưa WAR vào production, hãy xác minh:
+Before deploying a WAR to production, verify:
 
-- Mỗi resource có owner rõ ràng.
-- Resource theo request được đóng ngay trong request.
-- Resource riêng servlet được đóng trong `destroy()`.
-- Resource dùng chung được đóng ở lifecycle cấp Context/framework.
-- Executor và scheduler có bounded queue, shutdown và timeout.
-- Background worker có cơ chế stop/cancel và không giữ classloader cũ.
-- AsyncContext/task đang chạy được theo dõi và kết thúc có kiểm soát.
-- JDBC Connection được đóng; DataSource container-managed không bị ứng dụng shutdown.
-- HTTP client, consumer, socket, file watcher và subscription được đóng theo API.
-- ThreadLocal được remove trong `finally` của request.
-- MBean, JDBC driver, hook và listener do ứng dụng đăng ký được deregister.
-- Cleanup idempotent, tiếp tục xử lý khi một resource đóng lỗi và không chờ vô hạn.
-- Log cleanup không chứa secret hoặc dữ liệu nhạy cảm.
-- Thử nghiệm stop/redeploy nhiều lần không làm thread count, heap hoặc classloader tăng bất thường.
+- Every resource has a single clear owner.
+- Per-request resources close immediately within the request.
+- Servlet-private resources close inside `destroy()`.
+- Shared resources close in Context/framework lifecycle teardown.
+- Executors and schedulers use bounded queues, shutdown hooks, and timeouts.
+- Background workers support stop/cancel and never pin old classloaders.
+- Active `AsyncContext` instances/tasks are tracked and terminated gracefully.
+- JDBC `Connection`s are closed; container-managed `DataSource`s are never shut down by the application.
+- HTTP clients, consumers, sockets, file watchers, and subscriptions are closed per API.
+- `ThreadLocal` entries are removed inside request `finally` blocks.
+- Application-registered MBeans, JDBC drivers, hooks, and listeners are deregistered.
+- Cleanup is idempotent, continues when one close fails, and never waits forever.
+- Cleanup logs omit secrets and sensitive data.
+- Repeated stop/redeploy tests show no abnormal growth in threads, heap, or classloaders.
 
-## 12. Những điểm cần nhớ
+## 12. Key takeaways
 
-- `Servlet.destroy()` dành cho resource do servlet instance sở hữu; `ServletContextListener.contextDestroyed()` dành cho resource dùng chung của web application.
-- Tomcat redeploy Context không làm JVM shutdown; không dùng JVM shutdown hook làm cơ chế cleanup chính cho WAR.
-- Phân biệt application-owned, container-managed và borrowed resource trước khi gọi `close()` hoặc `shutdown()`.
-- Đóng JDBC Connection/Statement/ResultSet theo từng thao tác; không đóng JNDI DataSource do Tomcat quản lý.
-- Dừng executor, scheduler, consumer, watcher, socket và client theo thứ tự dependency, với timeout hữu hạn.
-- Async request và background task có thể còn sống sau khi phương thức Servlet ban đầu trả về; cần quản lý chúng riêng.
-- ThreadLocal trên request thread phải được remove trong `finally`; không đợi `destroy()` để xóa ThreadLocal của thread container.
-- Gỡ MBean, JDBC driver, listener và shutdown hook do ứng dụng đăng ký để tránh giữ classloader cũ.
-- Cleanup phải idempotent, có timeout, xử lý exception và không làm lộ dữ liệu nhạy cảm.
-- Kiểm tra log, thread dump và heap sau nhiều lần redeploy để phát hiện leak.
+- `Servlet.destroy()` is for resources owned by a single Servlet instance; `ServletContextListener.contextDestroyed()` is for application-wide shared resources.
+- Redeploying a Tomcat Context does not trigger JVM shutdown; never rely on JVM shutdown hooks as the primary cleanup mechanism for a WAR.
+- Distinguish application-owned, container-managed, and borrowed resources before calling `close()` or `shutdown()`.
+- Close JDBC `Connection`/`Statement`/`ResultSet` per operation; never close Tomcat-managed JNDI `DataSource`s.
+- Stop executors, schedulers, consumers, watchers, sockets, and clients in dependency order with finite timeouts.
+- Async requests and background tasks can outlive initial Servlet method returns; track and manage them separately.
+- `ThreadLocal` values on request threads must be cleared in `finally`; never wait for `destroy()` to clean container threads.
+- Deregister MBeans, JDBC drivers, listeners, and shutdown hooks created by the application to prevent classloader leaks.
+- Cleanup must be idempotent, time-bounded, exception-resilient, and free of sensitive log leaks.
+- Inspect logs, thread dumps, and heap after repeated redeploys to catch leaks early.
 
-## Tài liệu tham chiếu chính thức
+## Official references
 
 - [Jakarta Servlet 6.1 Specification](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1)
 - [Jakarta Servlet API — Servlet](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/servlet)

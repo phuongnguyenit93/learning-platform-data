@@ -1,55 +1,55 @@
-# bind, connect, disconnect và close theo transport
+# bind, connect, disconnect, and close by Transport
 
-## 1. Mục tiêu: cùng một API, ý nghĩa có thể khác theo transport
+## 1. Goal: Same API, Meaning May Vary by Transport
 
-Trong chương **Channel và vòng đời**, bốn thao tác `bind()`, `connect()`, `disconnect()` và `close()` là nền tảng để hiểu cách một `Channel` được tạo, trở thành khả dụng, trao đổi dữ liệu và kết thúc. Chúng cùng xuất hiện trong API Netty, nhưng **không phải transport nào cũng có cùng ý nghĩa hoặc hỗ trợ toàn bộ thao tác theo cách giống nhau**.
+In the **Channel and Lifecycle** chapter, the four operations `bind()`, `connect()`, `disconnect()`, and `close()` form the foundation for understanding how a `Channel` is created, becomes usable, exchanges data, and terminates. They appear side by side in the Netty API, yet **not every transport gives them the same meaning or supports all operations in the same way**.
 
-Với module **RUNTIME_NETWORK_ENGINE_NETTY**, việc hiểu vòng đời Channel giúp xây dựng TCP client/server hoặc UDP endpoint bất đồng bộ, tổ chức `EventLoop` và `ChannelPipeline`, quản lý `ByteBuf`/reference counting, dùng TLS đúng thời điểm, điều tiết backpressure và kiểm thử bằng `EmbeddedChannel`.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, understanding Channel lifecycle helps build asynchronous TCP clients/servers or UDP endpoints, organize `EventLoop` and `ChannelPipeline`, manage `ByteBuf`/reference counting, apply TLS at the right time, regulate backpressure, and test with `EmbeddedChannel`.
 
-Cần phân biệt ba đối tượng ngay từ đầu:
+Three entities must be distinguished right from the start:
 
-- **TCP listening Channel** (ví dụ `NioServerSocketChannel`): server gọi `bind()` để lắng nghe; mỗi kết nối đến sẽ tạo **một TCP child Channel**.
-- **TCP connected Channel** (ví dụ `NioSocketChannel`): client dùng `connect()` để tạo kết nối; mỗi child phía server là một kết nối đã được accept.
-- **UDP datagram Channel** (ví dụ `NioDatagramChannel`): thường gọi `bind()` để nhận/gửi datagram; `connect()` chỉ liên kết socket với một peer mặc định, **không bắt tay tạo kết nối tin cậy như TCP**.
+- **TCP listening Channel** (e.g., `NioServerSocketChannel`): the server calls `bind()` to listen; each incoming connection creates **one TCP child Channel**.
+- **TCP connected Channel** (e.g., `NioSocketChannel`): the client uses `connect()` to establish a connection; each server-side child is an accepted connection.
+- **UDP datagram Channel** (e.g., `NioDatagramChannel`): typically calls `bind()` to receive/send datagrams; `connect()` only associates the socket with a default peer, **performing no handshake to create a reliable connection like TCP**.
 
-Bốn ý chính cần ghi nhớ:
+Four core points to remember:
 
-1. `bind` = gắn socket vào **địa chỉ local**.
-2. `connect` = thiết lập/định danh **địa chỉ remote**, nhưng cơ chế khác nhau giữa TCP và UDP.
-3. `disconnect` = bỏ liên kết remote **nếu transport hỗ trợ**; với TCP thông thường không phải cách đưa socket về trạng thái sẵn sàng connect lại.
-4. `close` = đóng Channel/socket; một Channel đã đóng **không được tái sử dụng** để mở kết nối mới.
+1. `bind` = attach the socket to a **local address**.
+2. `connect` = establish/identify the **remote address**, though mechanics differ between TCP and UDP.
+3. `disconnect` = remove the remote association **if the transport supports it**; for standard TCP it is not a way to reset a socket to be ready to connect again.
+4. `close` = close the Channel/socket; a closed Channel **cannot be reused** to open a new connection.
 
-## 2. Khung nhìn vòng đời: open, registered, active, writable
+## 2. Lifecycle View: open, registered, active, writable
 
-Không nên đồng nhất mọi trạng thái với “đang kết nối”. Netty cho phép hỏi từng khía cạnh khác nhau:
+Do not equate every state with "connected." Netty allows querying each aspect separately:
 
-| API/khái niệm | Trả lời câu hỏi | Điều không được suy ra |
+| API / concept | Question it answers | What must not be inferred |
 | --- | --- | --- |
-| `channel.isOpen()` | Channel đã đóng hẳn hay chưa? | Open **không** đồng nghĩa TCP đã connect. |
-| `channel.isRegistered()` | Channel đang đăng ký với một `EventLoop`? | Registered không bảo đảm socket đã active. |
-| `channel.isActive()` | Channel có ở trạng thái hoạt động theo định nghĩa của **loại Channel/transport**? | Active không bảo đảm đã TLS handshake hoặc xác thực nghiệp vụ. |
-| `channel.isWritable()` | Outbound còn được đánh dấu có thể ghi theo cơ chế watermark/flags? | Không bảo đảm peer đọc được, không giới hạn cứng tổng bộ nhớ. |
-| `channel.localAddress()` | Địa chỉ local hiện gắn với Channel. | Có địa chỉ local không đồng nghĩa có peer. |
-| `channel.remoteAddress()` | Peer liên kết với Channel, nếu có. | UDP remote address không chứng minh peer đang chạy. |
-| `channel.closeFuture()` | Future hoàn tất khi Channel được **đóng**. | Không hoàn tất chỉ vì một UDP Channel được `disconnect()` mà vẫn mở. |
+| `channel.isOpen()` | Has the Channel not yet been fully closed? | Open **does not** mean TCP is connected. |
+| `channel.isRegistered()` | Is the Channel registered with an `EventLoop`? | Registered does not guarantee the socket is active. |
+| `channel.isActive()` | Is the Channel in the operational state defined by its **Channel/transport type**? | Active does not guarantee TLS handshake or business authentication completed. |
+| `channel.isWritable()` | Is outbound still marked writable per watermark/flags mechanism? | Does not guarantee the peer can read, nor hard-cap total memory. |
+| `channel.localAddress()` | Local address currently bound to the Channel. | Having a local address does not mean a peer exists. |
+| `channel.remoteAddress()` | Peer associated with the Channel, if any. | A UDP remote address does not prove the peer is running. |
+| `channel.closeFuture()` | Future completed when the Channel is **closed**. | Does not complete merely because a UDP Channel called `disconnect()` while remaining open. |
 
-Các trạng thái có thể kết hợp: TCP client có thể **open + registered** trong khi vẫn đang kết nối; UDP socket đã **bound + active** nhưng `remoteAddress()==null` vì chưa gọi `connect()`; TCP channel có thể active nhưng tạm **non-writable** do peer đọc chậm.
+States can combine: a TCP client can be **open + registered** while still connecting; a UDP socket can be **bound + active** with `remoteAddress()==null` because `connect()` was never called; a TCP channel can be active yet temporarily **non-writable** due to a slow-reading peer.
 
-### 2.1. Sự kiện pipeline thường gặp
+### 2.1. Common Pipeline Events
 
-`ChannelInboundHandler` có thể nhận các callback:
+`ChannelInboundHandler` can receive these callbacks:
 
-- `channelRegistered(ctx)`: Channel được đăng ký với EventLoop.
-- `channelActive(ctx)`: Channel chuyển sang trạng thái active.
-- `channelRead(ctx, msg)` và `channelReadComplete(ctx)`: có dữ liệu inbound.
-- `channelInactive(ctx)`: Channel không còn active.
-- `channelUnregistered(ctx)`: Channel bị hủy đăng ký khỏi EventLoop.
-- `exceptionCaught(ctx, cause)`: lỗi đi qua pipeline; không phải mọi lỗi đều tự làm Channel đóng.
-- `userEventTriggered(ctx, event)`: các sự kiện do handler khác tạo, ví dụ idle hay một số thông báo input shutdown.
+- `channelRegistered(ctx)`: Channel was registered with an EventLoop.
+- `channelActive(ctx)`: Channel transitioned to the active state.
+- `channelRead(ctx, msg)` and `channelReadComplete(ctx)`: inbound data arrived.
+- `channelInactive(ctx)`: Channel is no longer active.
+- `channelUnregistered(ctx)`: Channel was deregistered from the EventLoop.
+- `exceptionCaught(ctx, cause)`: an error propagated through the pipeline; not every error automatically closes the Channel.
+- `userEventTriggered(ctx, event)`: events produced by other handlers, such as idle events or certain input shutdown notices.
 
-**Không xây logic phụ thuộc thứ tự tuyệt đối cho mọi trường hợp lỗi.** Trong đường kết nối thành công điển hình, registration xảy ra trước active; khi đóng, inactive thường tới trước unregistered. Nhưng sự kiện nào có mặt, cách chuyển trạng thái và thời điểm callback còn phụ thuộc loại Channel, connect thành công/thất bại, close ở trạng thái nào và implementation. Logic cleanup phải chịu được sự kiện trễ, lỗi hoặc việc Channel chưa từng active.
+**Do not build logic depending on strict callback ordering across all error cases.** On a typical successful connection path, registration happens before active; on close, inactive typically arrives before unregistered. However, which events fire, how states transition, and callback timing depend on Channel type, connect success/failure, close timing, and implementation. Cleanup logic must tolerate late events, errors, or a Channel that never became active.
 
-### 2.2. Sơ đồ khái niệm TCP
+### 2.2. TCP Conceptual Diagram
 
 ```mermaid
 flowchart LR
@@ -62,48 +62,48 @@ flowchart LR
     CC <--> CH
     CC --> CL1["close"]
     CH --> CL2["close / peer FIN / reset"]
-    L --> CL3["Đóng listener"]
+    L --> CL3["Close listener"]
 ```
 
-Parent và child là các Channel **khác nhau**: đóng listening Channel ngừng nhận kết nối mới; không nên dựa vào hành động đó để khẳng định mọi child đã đóng ngay lập tức.
+Parent and child are **different** Channels: closing the listening Channel stops accepting new connections; never rely on that action to assert every child immediately closed.
 
-## 3. Bảng so sánh bind/connect/disconnect/close theo transport
+## 3. Comparison Table of bind/connect/disconnect/close by Transport
 
 | Channel / transport | `bind(local)` | `connect(remote)` | `disconnect()` | `close()` |
 | --- | --- | --- | --- | --- |
-| **TCP server listener** | Thao tác chính: lắng nghe địa chỉ local/port. | Không dùng để “kết nối tới client”. | Không dùng để dừng một kết nối child; thường không hỗ trợ theo nghĩa này. | Đóng listener, ngừng accept mới. |
-| **TCP client SocketChannel** | Có thể chỉ định local IP/port; thường để OS tự chọn khi connect. | Thực hiện TCP connection establishment với server. | TCP không hỗ trợ tách remote rồi tái dùng socket như UDP; API disconnect trên Channel không hỗ trợ thường dẫn đến close. | Đóng kết nối/socket, hoàn tất close future. |
-| **TCP child Channel đã accept** | Local socket đã hình thành từ accept; không bind lại như listener. | Đã connected với client; không connect sang peer khác. | Không dùng làm “ngắt mà giữ child để tái sử dụng”. | Đóng kết nối tương ứng một client. |
-| **UDP DatagramChannel** | Bind local port để nhận datagram, hoặc OS có thể auto-bind trong một số thao tác. | Chỉ định peer mặc định và áp dụng semantics socket UDP connected. | Có thể gỡ liên kết peer; socket vẫn có thể bound/open. | Đóng UDP endpoint, không nhận/gửi thêm từ Channel này. |
+| **TCP server listener** | Primary operation: listen on local address/port. | Not used to "connect to a client." | Not used to stop a child connection; generally unsupported in that sense. | Closes listener, stops accepting new connections. |
+| **TCP client SocketChannel** | Can specify local IP/port; normally let OS auto-pick on connect. | Performs TCP connection establishment with the server. | TCP does not support detaching remote and reusing the socket like UDP; calling disconnect on an unsupported Channel typically results in close. | Closes connection/socket, completes close future. |
+| **Accepted TCP child Channel** | Local socket already formed from accept; do not re-bind like a listener. | Already connected to the client; cannot connect to another peer. | Not used to "disconnect while keeping child reusable." | Closes that single client's connection. |
+| **UDP DatagramChannel** | Binds local port to receive datagrams, or OS may auto-bind in certain operations. | Sets a default peer and applies connected UDP socket semantics. | Can remove peer association; socket may remain bound/open. | Closes UDP endpoint; no further send/receive on this Channel. |
 
-**Lưu ý phiên bản/transport:** Netty công bố khả năng `disconnect()` qua `channel.metadata().hasDisconnect()`. Nếu Channel không hỗ trợ disconnect độc lập, Netty có thể thực hiện close theo API contract. Kiểm tra capability thay vì giả định gọi `disconnect()` là cách tái sử dụng mọi loại socket.
+**Version/transport note:** Netty advertises `disconnect()` capability via `channel.metadata().hasDisconnect()`. If a Channel does not support standalone disconnect, Netty may perform close per the API contract. Check capability instead of assuming `disconnect()` reuses every socket type.
 
-### 3.1. Địa chỉ local và remote
+### 3.1. Local and Remote Addresses
 
-Ví dụ TCP server bind `0.0.0.0:8080` để nghe trên các IPv4 interface thích hợp; client connect tới một IP cụ thể của server. Listener có local address, **không có remote address của một client cố định**. Mỗi child Channel có cả địa chỉ local và remote.
+For example, a TCP server binds `0.0.0.0:8080` to listen on appropriate IPv4 interfaces; clients connect to a specific IP of the server. The listener has a local address and **no remote address for a fixed client**. Each child Channel has both local and remote addresses.
 
-Client có thể thực hiện `connect(remoteHost, remotePort)` và để OS chọn ephemeral local port. Cần chủ động chọn local bind khi có yêu cầu về IP/interface hoặc chính sách mạng, không phải để “tăng tốc” tùy tiện.
+A client can perform `connect(remoteHost, remotePort)` and let the OS choose an ephemeral local port. Explicitly select a local bind only when required by IP/interface selection or network policy, not for arbitrary "speedups." If the local port is occupied or network-restricted, connect may fail.
 
-UDP server bind `0.0.0.0:9000` có thể nhận packet từ nhiều sender. Khi UDP channel chưa connected, lấy địa chỉ người gửi từ `DatagramPacket.sender()`, không dùng `channel.remoteAddress()` làm địa chỉ của tất cả packet.
+A UDP server binding `0.0.0.0:9000` can receive packets from multiple senders. When a UDP channel is unconnected, obtain the sender address from `DatagramPacket.sender()`; do not use `channel.remoteAddress()` as the address for every packet.
 
-## 4. TCP server: bind để lắng nghe, accept tạo child Channel
+## 4. TCP Server: bind to Listen, accept Creates Child Channels
 
-### 4.1. Điều gì diễn ra tại bind?
+### 4.1. What Happens During bind?
 
-Với Netty 4.1.x trên NIO:
+In Netty 4.1.x on NIO:
 
-1. Tạo `NioEventLoopGroup` cho boss và workers.
-2. Tạo `ServerBootstrap`, chỉ định `NioServerSocketChannel`.
-3. Dùng `option(...)` cho **parent** (ví dụ `SO_BACKLOG`) và `childOption(...)` cho **accepted child** (ví dụ `TCP_NODELAY`).
-4. Đặt `childHandler(...)` để xây pipeline **riêng từng kết nối TCP**.
-5. Gọi `bind(localPort)`; Netty trả về `ChannelFuture`, vì bind là thao tác theo mô hình bất đồng bộ.
-6. Khi bind thành công, parent Channel có thể accept client; Netty tạo các child Channel mới và đăng ký chúng với worker group.
+1. Create `NioEventLoopGroup`s for boss and workers.
+2. Create `ServerBootstrap`, specifying `NioServerSocketChannel`.
+3. Use `option(...)` for the **parent** (e.g., `SO_BACKLOG`) and `childOption(...)` for **accepted children** (e.g., `TCP_NODELAY`).
+4. Set `childHandler(...)` to construct a pipeline **per TCP connection**.
+5. Call `bind(localPort)`; Netty returns a `ChannelFuture` because bind follows the asynchronous model.
+6. When bind succeeds, the parent Channel can accept clients; Netty creates new child Channels and registers them with the worker group.
 
-**`bind().sync()` trên main thread** có thể phù hợp cho chương trình demo muốn đợi bind hoàn tất. **Trong handler của EventLoop, không dùng `sync()/await()` để chờ**; thay bằng `addListener(...)`.
+**`bind().sync()` on the main thread** can be appropriate in demo programs waiting for bind to complete. **Inside an EventLoop handler, do not call `sync()/await()` to wait**; use `addListener(...)` instead.
 
-### 4.2. TCP server echo theo dòng: một listener, nhiều child
+### 4.2. Line-Based TCP Echo Server: One Listener, Many Children
 
-Đoạn sau minh họa bind, tạo child, xử lý message và đóng theo vòng đời. Cần Netty 4.1.x tương thích trong classpath.
+The snippet below illustrates bind, child creation, message processing, and lifecycle closing. Requires compatible Netty 4.1.x on the classpath.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -181,13 +181,13 @@ public final class LifecycleTcpServer {
 
             listener = server.bind("127.0.0.1", 8080).sync().channel();
             System.out.println("listener active: " + listener.isActive());
-            listener.closeFuture().sync(); // Chỉ main thread đợi.
+            listener.closeFuture().sync(); // Wait only on main thread.
         } finally {
             if (listener != null) {
                 listener.close().sync();
             }
-            // Demo shutdown group; ứng dụng lớn nên quản lý và drain
-            // các child Channel riêng trước khi shutdown.
+            // Demo group shutdown; large apps should track and drain
+            // child Channels separately before shutdown.
             workers.shutdownGracefully().sync();
             boss.shutdownGracefully().sync();
         }
@@ -195,32 +195,32 @@ public final class LifecycleTcpServer {
 }
 ```
 
-**Giải thích vòng đời:**
+**Lifecycle explanation:**
 
-- `listener.closeFuture()` đợi **parent listener** đóng, không phải đợi từng child kết thúc độc lập.
-- Mỗi khi client connect thành công, server tạo một child Channel riêng; callback `channelActive()` trong `childHandler` chỉ dành cho **child**.
-- `LineBasedFrameDecoder` bảo đảm handler nhận từng line, không nhầm mỗi lần đọc TCP là một message. `StringEncoder` mã hóa response outbound.
-- Gọi `ctx.close()` trong `exceptionCaught()` đưa child vào quá trình đóng; việc đóng là bất đồng bộ, không cần/chưa được gọi `sync()` tại đó.
-- Mã demo in log để quan sát sự kiện; trên đường xử lý có tải cao, logging synchronous quá nhiều cũng có thể block EventLoop.
-- Trong production cần TLS, xác thực, giới hạn kết nối, timeout, admission control, quản lý các child Channel và shutdown có thứ tự.
+- `listener.closeFuture()` waits for the **parent listener** to close, not for individual children to finish independently.
+- Whenever a client connects successfully, the server creates a separate child Channel; the `channelActive()` callback inside `childHandler` applies only to the **child**.
+- `LineBasedFrameDecoder` ensures the handler receives one line at a time, not confusing each TCP read with one message. `StringEncoder` encodes outbound responses.
+- Calling `ctx.close()` in `exceptionCaught()` starts closing the child; closing is asynchronous, so calling `sync()` there is neither needed nor allowed.
+- The demo logs events for observation; on high-throughput processing paths, excessive synchronous logging can block the EventLoop.
+- Production requires TLS, authentication, connection limits, timeouts, admission control, child Channel tracking, and ordered shutdown.
 
-### 4.3. Đóng listener khác đóng tất cả child
+### 4.3. Closing the Listener Differs from Closing All Children
 
-Một server có thể ngừng nhận kết nối mới bằng cách đóng **parent** nhưng các child đã được accept vẫn cần chính sách riêng. Nếu muốn dừng dịch vụ có kiểm soát:
+A server can stop accepting new connections by closing the **parent**, yet already-accepted children still require their own policy. For controlled service shutdown:
 
-1. Ngừng accept kết nối mới bằng cách đóng listener.
-2. Ngừng nhận thêm công việc nghiệp vụ; thông báo draining nếu protocol hỗ trợ.
-3. Cho các request đang xử lý hoàn tất trong **deadline** đã chọn; hạn chế response mới.
-4. Đóng các child channel còn mở; có thể theo dõi chúng bằng `ChannelGroup`.
-5. Chờ các close future và kết thúc worker executor, EventLoopGroup trong thời hạn hợp lý.
+1. Stop accepting new connections by closing the listener.
+2. Stop accepting new business work; notify draining if the protocol supports it.
+3. Let in-flight requests finish within a chosen **deadline**; restrict new responses.
+4. Close remaining open child channels; they can be tracked using `ChannelGroup`.
+5. Wait for close futures and shut down worker executors and EventLoopGroups within a reasonable timeout.
 
-`ChannelGroup` giúp giữ và đóng tập Channel đã đăng ký; thường lưu accepted child tại khởi tạo hoặc lúc active, và tự bỏ khi chúng đóng. Không quên tính đến future/exception, task đang chờ, `ByteBuf` pending và connection bị treo. **Chỉ đóng listener rồi coi mọi child đã kết thúc là sai.**
+`ChannelGroup` helps retain and close registered Channels; accepted children are usually added at initialization or active time and automatically removed when closed. Do not forget pending futures/exceptions, queued tasks, pending `ByteBuf`s, and hanging connections. **Merely closing the listener and assuming all children have ended is wrong.**
 
-## 5. TCP client: connect, local bind tùy chọn và close
+## 5. TCP Client: connect, Optional Local Bind, and close
 
-### 5.1. Connect không đồng nghĩa một lời gọi blocking
+### 5.1. Connect Does Not Mean a Blocking Call
 
-TCP client sử dụng `Bootstrap` và `NioSocketChannel`, thường có một `EventLoopGroup`. `connect(remote)` trả về `ChannelFuture`:
+A TCP client uses `Bootstrap` and `NioSocketChannel`, usually with one `EventLoopGroup`. `connect(remote)` returns a `ChannelFuture`:
 
 ```mermaid
 sequenceDiagram
@@ -229,19 +229,19 @@ sequenceDiagram
     participant OS as TCP stack
     participant S as Server
     App->>EL: Bootstrap.connect(remote)
-    Note over App: Có ChannelFuture ngay
-    EL->>OS: Khởi tạo non-blocking connect
+    Note over App: Receives ChannelFuture immediately
+    EL->>OS: Initiate non-blocking connect
     OS->>S: TCP SYN / handshake
-    S-->>OS: Hoàn tất TCP setup (nếu thành công)
+    S-->>OS: Complete TCP setup (if successful)
     OS-->>EL: Connect completed
     EL-->>App: Future success + channelActive
     App->>EL: writeAndFlush(request)
-    EL-->>S: Gửi bytes khi có thể
+    EL-->>S: Send bytes when possible
 ```
 
-Thứ tự biểu diễn để giải thích ý nghĩa; trong thực tế thời điểm listener và các callback phụ thuộc lịch thực thi. Nếu connect thất bại (server không lắng nghe, mạng không tới, timeout...), future hoàn tất **failed** kèm cause; không nên giả định `channelActive()` đã xảy ra.
+The sequence shows conceptual meaning; in reality, listener and callback timing depend on execution scheduling. If connect fails (no server listening, unreachable network, timeout, etc.), the future completes **failed** with a cause; never assume `channelActive()` occurred.
 
-### 5.2. Client echo mẫu
+### 5.2. Sample Echo Client
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -280,7 +280,7 @@ public final class LifecycleTcpClient {
                                 @Override
                                 public void channelActive(
                                         ChannelHandlerContext ctx) {
-                                    ctx.writeAndFlush("xin chào Netty\n");
+                                    ctx.writeAndFlush("hello Netty\n");
                                     ctx.fireChannelActive();
                                 }
 
@@ -310,8 +310,8 @@ public final class LifecycleTcpClient {
                 });
 
             Channel channel = client.connect("127.0.0.1", 8080)
-                                    .sync().channel(); // Chỉ main thread.
-            channel.closeFuture().sync();              // Chờ kết thúc.
+                                    .sync().channel(); // Main thread only.
+            channel.closeFuture().sync();              // Wait for end.
         } finally {
             group.shutdownGracefully().sync();
         }
@@ -319,61 +319,61 @@ public final class LifecycleTcpClient {
 }
 ```
 
-Chạy TCP server ở mục 4 trước, sau đó chạy client. Phản hồi dự kiến là `reply=ECHO: xin chào Netty`. Ví dụ dùng `connect().sync()` trong **main thread** để trình bày đơn giản; khi triển khai một client không chặn, dùng `ChannelFuture.addListener(...)` hoặc cơ chế async điều phối kết quả connect.
+Run the TCP server from Section 4 first, then run the client. The expected reply is `reply=ECHO: hello Netty`. The example uses `connect().sync()` on the **main thread** for simplicity; when building a non-blocking client, use `ChannelFuture.addListener(...)` or async coordination for the connect result.
 
-**Trường hợp cần chọn local source address:** có thể cấu hình `Bootstrap.localAddress(...)` hoặc overload `connect(remote, local)` nếu API/transport hỗ trợ. Điều này dùng cho lựa chọn network interface/local port, không phải là bước bắt buộc trước mọi TCP connect. Nếu local port bị chiếm hoặc mạng bị ràng buộc, connect có thể thất bại.
+**When choosing a local source address is needed:** you can configure `Bootstrap.localAddress(...)` or the `connect(remote, local)` overload if the API/transport supports it. This is for selecting a network interface/local port, not a mandatory step before every TCP connect. If the local port is in use or network-constrained, connect can fail.
 
-### 5.3. Connect timeout, read timeout và request timeout khác nhau
+### 5.3. Connect Timeout, Read Timeout, and Request Timeout Differ
 
-- `ChannelOption.CONNECT_TIMEOUT_MILLIS` giới hạn thời gian **establish TCP connection**.
-- `ReadTimeoutHandler` liên quan việc không nhận inbound trong khoảng thời gian được cấu hình.
-- `IdleStateHandler` phát sự kiện idle read/write/all (hữu ích cho heartbeat).
-- **Request deadline** là giới hạn đầu-cuối do ứng dụng quản lý, bao gồm queue, nghiệp vụ, response.
-- **TLS handshake timeout** do cấu hình `SslHandler`/TLS flow quản lý; khác TCP connect timeout.
+- `ChannelOption.CONNECT_TIMEOUT_MILLIS` limits the time to **establish the TCP connection**.
+- `ReadTimeoutHandler` pertains to receiving no inbound data within a configured interval.
+- `IdleStateHandler` emits read/write/all idle events (useful for heartbeats).
+- **Request deadline** is an end-to-end limit managed by the application, spanning queueing, business work, and response.
+- **TLS handshake timeout** is managed by `SslHandler`/TLS flow configuration; it differs from TCP connect timeout.
 
-Một kết nối TCP được tạo nhanh **không bảo đảm** request sẽ nhận được kết quả đúng hạn.
+A fast TCP connection setup **does not guarantee** the request will receive its result on time.
 
-## 6. disconnect và close: đừng áp dụng một nghĩa cho TCP và UDP
+## 6. disconnect and close: Do Not Apply One Meaning to TCP and UDP
 
-### 6.1. TCP: disconnect thường kết thúc socket
+### 6.1. TCP: disconnect Typically Terminates the Socket
 
-Trong TCP truyền thống, khi đã nối tới peer, socket đó **không được sử dụng như một UDP socket để “disconnect rồi connect tới peer khác”**. Nếu chỉ muốn đóng kết nối TCP, API rõ nghĩa là `close()`.
+In traditional TCP, once connected to a peer, that socket **cannot be used like a UDP socket to "disconnect and then connect to another peer."** To close a TCP connection, the clear API is `close()`.
 
-Tại mức Netty, `Channel.disconnect()` là phương thức chung cho nhiều loại transport. Khi một Channel **không hỗ trợ** “disconnect nhưng vẫn mở”, implementation có thể thực thi close. Muốn kiểm tra:
+At the Netty level, `Channel.disconnect()` is a generic method across multiple transports. When a Channel **does not support** "disconnecting while staying open," the implementation may execute close. To check:
 
 ```java
 boolean canDisconnectWithoutClose =
     channel.metadata().hasDisconnect();
 
 if (canDisconnectWithoutClose) {
-    // Có semantics disconnect riêng do loại Channel cung cấp.
+    // Has dedicated disconnect semantics provided by the Channel type.
     channel.disconnect().addListener(future -> {
         if (!future.isSuccess()) {
-            // Ghi nhận/điều phối lỗi.
+            // Log/coordinate error.
         }
     });
 } else {
-    // TCP thông thường: kết thúc Channel hiện tại.
+    // Standard TCP: terminate the current Channel.
     channel.close();
 }
 ```
 
-**Không dùng `disconnect()` như một phương pháp “reset TCP connection” rồi gọi `connect()` trên cùng Channel.** Sau khi close, tạo **Channel mới** bằng `Bootstrap.connect()` để tái kết nối.
+**Do not use `disconnect()` as a way to "reset a TCP connection" and call `connect()` on the same Channel.** After closing, create a **new Channel** via `Bootstrap.connect()` to reconnect.
 
-### 6.2. Half-close TCP khác disconnect
+### 6.2. TCP Half-Close Differs from disconnect
 
-TCP có khái niệm **half-close**: một phía có thể ngừng gửi (FIN cho chiều outbound) nhưng vẫn tiếp tục nhận từ peer. Đây là một phần của protocol TCP và hỗ trợ những ứng dụng cần kết thúc luồng gửi mà vẫn đọc phản hồi.
+TCP has the concept of **half-close**: one side stops sending (FIN for outbound) while continuing to receive from the peer. This is part of the TCP protocol and supports applications that finish sending their request stream while still reading responses.
 
-Trong Netty, `io.netty.channel.socket.DuplexChannel` cung cấp các thao tác như `shutdownOutput()`, `shutdownInput()`, `shutdown()` đối với Channel hỗ trợ half-closure. Với TCP SocketChannel phù hợp, `ChannelOption.ALLOW_HALF_CLOSURE` cho phép xử lý tình huống peer đóng chiều input mà chưa tự động đóng cả Channel, và có thể phát các user event liên quan shutdown input.
+In Netty, `io.netty.channel.socket.DuplexChannel` provides operations like `shutdownOutput()`, `shutdownInput()`, and `shutdown()` on Channels supporting half-closure. For compatible TCP SocketChannels, `ChannelOption.ALLOW_HALF_CLOSURE` allows handling a peer closing its input side without immediately closing the entire Channel, and can emit user events related to input shutdown.
 
 ```java
 import io.netty.channel.ChannelOption;
 import io.netty.channel.socket.DuplexChannel;
 
-// Khi khởi tạo accepted TCP channels:
+// When configuring accepted TCP channels:
 serverBootstrap.childOption(ChannelOption.ALLOW_HALF_CLOSURE, true);
 
-// Trong handler, khi protocol đã gửi xong toàn bộ outbound:
+// In a handler, when the protocol has finished sending all outbound data:
 if (ctx.channel() instanceof DuplexChannel) {
     DuplexChannel tcp = (DuplexChannel) ctx.channel();
     tcp.shutdownOutput().addListener(future -> {
@@ -384,59 +384,59 @@ if (ctx.channel() instanceof DuplexChannel) {
 }
 ```
 
-Mã trên chỉ minh họa API: ở thực tế phải bảo đảm các write cần thiết đã được flush/hoàn tất theo contract trước khi shutdown outbound, rồi quản lý thời điểm close cuối cùng. Không bật half-closure nếu protocol không cần; sai chính sách EOF/timeout có thể để Channel ở trạng thái không dùng được nhưng vẫn chiếm tài nguyên.
+The code above only illustrates the API: in practice, ensure required writes have been flushed/completed per contract before shutting down outbound, then manage the final close timing. Do not enable half-closure if the protocol does not need it; wrong EOF/timeout policies can leave Channels unusable while still holding resources.
 
-**Phân biệt ba thao tác:**
+**Distinguish three operations:**
 
-- `shutdownOutput()`: ngừng gửi trên một chiều của TCP duplex socket, nếu được hỗ trợ.
-- `disconnect()`: thao tác theo capability của Channel; **không** đồng nghĩa half-close.
-- `close()`: kết thúc toàn Channel và tiến tới giải phóng tài nguyên.
+- `shutdownOutput()`: stops sending on one direction of a TCP duplex socket, if supported.
+- `disconnect()`: operation per Channel capability; **not** equivalent to half-close.
+- `close()`: terminates the entire Channel and proceeds to release resources.
 
-### 6.3. Close bất đồng bộ, không phải một lệnh xác nhận peer xử lý
+### 6.3. Asynchronous Close Is Not a Peer Processing Confirmation
 
-`Channel.close()` trả về một `ChannelFuture`. Khi future thành công, Channel phía local đã hoàn tất thủ tục đóng theo contract của Netty. Điều này **không chứng minh** peer đã đọc toàn bộ response, giải mã, xử lý hoặc commit dữ liệu nghiệp vụ.
+`Channel.close()` returns a `ChannelFuture`. When the future succeeds, the local Channel has finished closing per Netty's contract. This **does not prove** the peer has read the entire response, decoded it, processed it, or committed business data.
 
-Nếu protocol cần đảm bảo một request được xử lý, hãy dùng **application-level ACK**, request ID, timeout và chính sách retry có tính đến idempotency. Không chỉ gọi `writeAndFlush(...); close();` rồi giả định mọi byte luôn đến đích: tùy thời điểm, buffer và trạng thái mạng, pending writes có thể thất bại hoặc chưa tới peer.
+If the protocol requires guaranteeing a request was processed, use an **application-level ACK**, request IDs, timeouts, and a retry policy mindful of idempotency. Never simply call `writeAndFlush(...); close();` and assume every byte always reaches the destination: depending on timing, buffers, and network conditions, pending writes may fail or never reach the peer.
 
-Mẫu thông dụng nếu muốn đóng sau một write:
+A common pattern if you want to close after a write:
 
 ```java
 ctx.writeAndFlush("BYE\n")
    .addListener(io.netty.channel.ChannelFutureListener.CLOSE);
 ```
 
-Mẫu này **đóng sau khi Netty hoàn tất thao tác ghi**; không thay thế xác nhận tầng ứng dụng. Nếu cần protocol shutdown có deadline, hãy thiết kế state machine và quản lý ACK/close riêng.
+This pattern **closes after Netty finishes the write operation**; it does not replace application-level confirmation. If you need protocol shutdown with deadlines, design a dedicated state machine and manage ACKs/closes explicitly.
 
-## 7. UDP: bind, gửi datagram, connect và disconnect
+## 7. UDP: bind, Sending Datagrams, connect, and disconnect
 
-### 7.1. UDP connectionless nhưng có connect API
+### 7.1. UDP Is Connectionless Yet Has a connect API
 
-UDP cung cấp **datagram**, không có stream TCP, handshake TCP, bảo đảm giao hàng hoặc thứ tự. UDP socket có thể:
+UDP provides **datagrams**, with no TCP stream, no TCP handshake, and no delivery or ordering guarantees. A UDP socket can:
 
-- **Bind** vào local port để nhận packet từ nhiều peer.
-- **Gửi packet tới địa chỉ tùy chọn** khi chưa connected bằng cách đóng gói `DatagramPacket(content, recipient)`.
-- **Connect** tới một peer mặc định: OS/Netty lưu liên kết địa chỉ remote, cho phép các thao tác gửi không cần chỉ định recipient riêng theo cách transport hỗ trợ và thường giới hạn/filter datagram đến từ peer khác. Đây **không phải** xác nhận peer sẵn sàng nhận.
-- **Disconnect** để bỏ liên kết peer mặc định, trong khi socket có thể tiếp tục bound/open và dùng lại cho các datagram theo địa chỉ.
-- **Close** để đóng endpoint UDP; những packet gửi sau khi đóng không dùng được Channel đó.
+- **Bind** to a local port to receive packets from multiple peers.
+- **Send packets to arbitrary addresses** while unconnected by wrapping `DatagramPacket(content, recipient)`.
+- **Connect** to a default peer: the OS/Netty stores the remote address association, allowing send operations without specifying a recipient per transport rules and generally filtering incoming datagrams from other peers. This is **not** confirmation that the peer is ready to receive.
+- **Disconnect** to clear the default peer association, while the socket can remain bound/open and be reused for addressed datagrams.
+- **Close** to shut down the UDP endpoint; packets cannot be sent via this Channel after closing.
 
 ```mermaid
 flowchart TD
-    U["Tạo NioDatagramChannel"] --> B["bind(local): nhận packet nhiều peer"]
-    B --> D["Gửi DatagramPacket(recipient)"]
-    B --> C["connect(peer): gắn remote mặc định"]
-    C --> S["write ByteBuf tới peer mặc định"]
-    C --> DC["disconnect(): bỏ gắn peer"]
+    U["Create NioDatagramChannel"] --> B["bind(local): receive packets from many peers"]
+    B --> D["Send DatagramPacket(recipient)"]
+    B --> C["connect(peer): bind default remote"]
+    C --> S["write ByteBuf to default peer"]
+    C --> DC["disconnect(): clear bound peer"]
     DC --> D
-    B --> CL["close(): đóng endpoint"]
+    B --> CL["close(): close endpoint"]
     C --> CL
     DC --> CL
 ```
 
-**Cẩn thận:** nếu channel đã bound/active trước khi `connect()`, có thể **không có một `channelActive` mới** chỉ vì UDP đổi remote association. Đừng sử dụng `channelActive` như sự kiện “đã xác thực/handshake với peer” cho UDP.
+**Caution:** if the channel is already bound/active before `connect()`, there may be **no new `channelActive`** merely because UDP changed its remote association. Do not use `channelActive` as an "authenticated/handshaked with peer" event for UDP.
 
-### 7.2. Ví dụ UDP endpoint minh họa đủ bốn thao tác
+### 7.2. UDP Endpoint Example Demonstrating All Four Operations
 
-Đây là ví dụ **lifecycle**, không phải proof-of-delivery: nếu không có process lắng nghe ở `127.0.0.1:9000`, các lời gọi send UDP vẫn có thể hoàn tất mà không có response.
+This is a **lifecycle** example, not proof of delivery: if no process is listening on `127.0.0.1:9000`, UDP send calls can still complete without any response.
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -469,34 +469,34 @@ public final class LifecycleUdpEndpoint {
                             .toString(StandardCharsets.UTF_8);
                         System.out.println(
                             packet.sender() + " -> " + value);
-                        // Input DatagramPacket sẽ auto-release.
+                        // Inbound DatagramPacket will auto-release.
                     }
                 });
 
-            // Local port 0: OS chọn một UDP port còn trống.
+            // Local port 0: OS picks an available UDP port.
             udp = endpoint.bind(0).sync().channel();
             InetSocketAddress peer =
                 new InetSocketAddress("127.0.0.1", 9000);
 
-            // UDP chưa connected: bắt buộc cung cấp recipient.
+            // Unconnected UDP: recipient must be provided.
             udp.writeAndFlush(new DatagramPacket(
                 Unpooled.copiedBuffer("ping1", StandardCharsets.UTF_8),
                 peer
             )).sync();
 
-            // UDP connect chỉ gắn peer mặc định, không bắt tay TCP.
+            // UDP connect only sets default peer, no TCP handshake.
             udp.connect(peer).sync();
 
-            // Có remote mặc định nên có thể gửi trực tiếp ByteBuf.
+            // With a default remote, ByteBuf can be sent directly.
             udp.writeAndFlush(
                 Unpooled.copiedBuffer("ping2", StandardCharsets.UTF_8)
             ).sync();
 
-            // Bỏ peer mặc định, nhưng UDP channel vẫn có thể bound/open.
+            // Clear default peer, yet UDP channel can remain bound/open.
             udp.disconnect().sync();
             System.out.println("udp open after disconnect = " + udp.isOpen());
 
-            // Đóng endpoint. Không dùng lại Channel này sau close.
+            // Close endpoint. Never reuse this Channel after close.
             udp.close().sync();
         } finally {
             if (udp != null) {
@@ -508,30 +508,30 @@ public final class LifecycleUdpEndpoint {
 }
 ```
 
-**Điểm kỹ thuật:** `SimpleChannelInboundHandler<DatagramPacket>` thường auto-release inbound packet sau `channelRead0`. Đối với outbound, message `DatagramPacket`/`ByteBuf` sau write được pipeline quản lý theo contract; không release cùng buffer một lần nữa ngay sau khi `writeAndFlush()` đã tiếp nhận. `sync()` trong demo chỉ chạy trên **main thread**. Trong handler I/O, phải dùng listener, không đợi.
+**Technical points:** `SimpleChannelInboundHandler<DatagramPacket>` normally auto-releases the inbound packet after `channelRead0`. For outbound, the `DatagramPacket`/`ByteBuf` message after writing is managed by the pipeline per contract; do not release the same buffer again right after `writeAndFlush()` accepts it. `sync()` in the demo runs only on the **main thread**. Inside I/O handlers, always use listeners, never wait.
 
-Sau `disconnect()`, nếu tiếp tục gửi theo chế độ UDP unconnected, cần chỉ rõ recipient trong `DatagramPacket`. Với UDP, `closeFuture()` chỉ hoàn thành khi **close** xảy ra; `disconnect()` không nhất thiết đóng Channel.
+After `disconnect()`, if continuing to send in unconnected UDP mode, explicitly specify the recipient in `DatagramPacket`. For UDP, `closeFuture()` only completes when **close** happens; `disconnect()` does not necessarily close the Channel.
 
-### 7.3. So sánh TCP close và UDP disconnect
+### 7.3. Comparing TCP close and UDP disconnect
 
-| Tình huống | TCP | UDP |
+| Situation | TCP | UDP |
 | --- | --- | --- |
-| Client muốn liên lạc với peer mới | Đóng Channel cũ, tạo và connect Channel TCP mới. | Có thể disconnect peer cũ rồi connect peer khác trên UDP Channel phù hợp. |
-| Ngừng giao tiếp nhưng vẫn giữ socket local bound | Half-close có giới hạn và semantics riêng, không phải unconnect TCP. | UDP disconnect có thể giữ socket bound để gửi/nhận theo địa chỉ. |
-| Peer không tồn tại | TCP connect thường thất bại/timeout. | UDP connect/send **không chứng minh peer tồn tại**. |
-| Ngừng nhận/gửi hoàn toàn | Close Channel. | Close Channel. |
-| Bảo đảm peer đã xử lý dữ liệu | Cần ACK tầng ứng dụng nếu yêu cầu. | Cũng cần ACK tầng ứng dụng, cùng xử lý loss/reorder/duplicate. |
+| Client wants to communicate with a new peer | Close old Channel, create and connect a new TCP Channel. | Can disconnect old peer and connect another peer on a compatible UDP Channel. |
+| Stop communicating while keeping local socket bound | Half-close has limits and separate semantics, not TCP unconnect. | UDP disconnect can keep the socket bound for addressed send/receive. |
+| Peer does not exist | TCP connect typically fails/times out. | UDP connect/send **does not prove the peer exists**. |
+| Stop receiving/sending completely | Close Channel. | Close Channel. |
+| Guarantee peer processed data | Requires application-level ACK if needed. | Also requires application-level ACK, plus handling loss/reordering/duplicates. |
 
-## 8. ChannelFuture và cách xử lý bất đồng bộ đúng
+## 8. ChannelFuture and Proper Asynchronous Handling
 
-Các thao tác `bind`, `connect`, `disconnect` và `close` đều có mô hình kết quả bất đồng bộ. Khi sử dụng API Netty, cần phân biệt:
+The operations `bind`, `connect`, `disconnect`, and `close` all follow an asynchronous result model. When using Netty APIs, distinguish:
 
-- **Future success:** thao tác ở mức Channel/Netty hoàn tất theo contract.
-- **Future failure:** thao tác gặp lỗi; xem `cause()` và điều phối close/retry phù hợp.
-- **Future cancellation:** thao tác chưa chắc thành công và cần xử lý trạng thái terminal theo quy tắc của ứng dụng.
-- **`closeFuture()`:** future riêng cho **vòng đời đóng Channel**, không phải bằng chứng mọi request đã hoàn thành.
+- **Future success:** the operation completed at the Channel/Netty level per contract.
+- **Future failure:** the operation encountered an error; inspect `cause()` and coordinate close/retry appropriately.
+- **Future cancellation:** the operation has not necessarily succeeded and terminal state must be handled per application rules.
+- **`closeFuture()`:** a dedicated future for the **Channel close lifecycle**, not proof that all requests finished.
 
-Ví dụ connect client không block:
+Non-blocking client connect example:
 
 ```java
 ChannelFuture connecting = clientBootstrap.connect(remoteAddress);
@@ -542,85 +542,85 @@ connecting.addListener(future -> {
           .addListener(io.netty.channel.ChannelFutureListener.CLOSE_ON_FAILURE);
     } else {
         Throwable cause = future.cause();
-        // Ghi log có giới hạn, đánh dấu trạng thái và lên lịch retry.
-        // Đừng mở vòng lặp connect() liên tục ngay trong callback.
+        // Log in a controlled way, update state, and schedule retry.
+        // Do not start a tight connect() retry loop directly inside callback.
     }
 });
 ```
 
-Đoạn này là **snippet**: `clientBootstrap`, `remoteAddress` và `initialRequest` là các biến đã cấu hình phù hợp. Đừng giữ `ByteBuf` thuộc inbound auto-release để làm `initialRequest` ở callback khác khi chưa copy/retain.
+This is a **snippet**: `clientBootstrap`, `remoteAddress`, and `initialRequest` are appropriately configured variables. Do not hold an auto-released inbound `ByteBuf` as `initialRequest` for another callback without copying/retaining it first.
 
 **Anti-pattern:**
 
 ```java
 @Override
 public void channelActive(ChannelHandlerContext ctx) {
-    // Sai: EventLoop có thể bị block hoặc gây lỗi bảo vệ deadlock.
+    // Wrong: EventLoop may block or trigger deadlock protection error.
     ctx.writeAndFlush("hello").syncUninterruptibly();
 }
 ```
 
-Thay bằng `ctx.writeAndFlush(...).addListener(...)`; bảo đảm có encoder cho kiểu message (ví dụ `StringEncoder`) trước đường outbound. Mỗi thao tác hoàn tất và callback có thể chạy sau khi ứng dụng đã nhận lệnh shutdown; vì vậy luôn kiểm tra state cần thiết.
+Use `ctx.writeAndFlush(...).addListener(...)` instead; ensure an encoder for the message type (e.g., `StringEncoder`) sits ahead on the outbound path. Operation completions and callbacks can execute after the application receives a shutdown command, so always check required state.
 
-## 9. Quan hệ giữa vòng đời Channel và TLS, pipeline, ByteBuf
+## 9. Relationship Between Channel Lifecycle and TLS, Pipeline, ByteBuf
 
-### 9.1. Active TCP chưa đủ để coi TLS sẵn sàng
+### 9.1. Active TCP Is Not Enough to Consider TLS Ready
 
-Với TCP + TLS, `channelActive()` thường liên quan đến **TCP transport** đã active; **TLS handshake** phải hoàn tất riêng trước khi trao đổi dữ liệu ứng dụng cần bảo vệ. `SslHandler` expose `handshakeFuture()` để xử lý bất đồng bộ:
+With TCP + TLS, `channelActive()` typically refers to **TCP transport** being active; the **TLS handshake** must complete separately before exchanging protected application data. `SslHandler` exposes `handshakeFuture()` for asynchronous handling:
 
 ```java
 SslHandler ssl = ctx.pipeline().get(SslHandler.class);
 ssl.handshakeFuture().addListener(future -> {
     if (future.isSuccess()) {
-        // TLS handshake xong; có thể mở trạng thái "ready" của protocol.
+        // TLS handshake finished; can open protocol "ready" state.
     } else {
         ctx.close();
     }
 });
 ```
 
-Snippet giả định `SslHandler` đã được thêm vào pipeline đúng vị trí và handler gọi đoạn này ở thời điểm phù hợp. Đối với client TLS, cần xác minh certificate và hostname; đối với server, cấu hình certificate/private key hợp lệ và chính sách xác thực phù hợp. Một Channel active nhưng handshake TLS lỗi **không phải** kết nối ứng dụng an toàn.
+The snippet assumes `SslHandler` was already added at the right pipeline position and the handler calls this at the right time. For a TLS client, verify certificates and hostnames; for a server, configure valid certificates/private keys and authentication policies. An active Channel whose TLS handshake failed is **not** a secure application connection.
 
-Khi đóng kết nối TLS, cần lưu ý nghi thức đóng TLS (ví dụ `close_notify`) cùng hạn chờ và lỗi mạng; đừng tự cho rằng thao tác close ở TCP đồng nghĩa mọi tầng đã hoàn tất exchange ứng dụng.
+When closing a TLS connection, consider the TLS close protocol (e.g., `close_notify`) along with wait limits and network errors; do not assume a TCP close means all layers finished application exchange.
 
-### 9.2. ByteBuf ownership có thể cắt ngang callback close
+### 9.2. ByteBuf Ownership Can Cross Close Callbacks
 
-Trong TCP pipeline, `ByteBuf` inbound có thể là dữ liệu từ socket hoặc frame do decoder tạo. `SimpleChannelInboundHandler<ByteBuf>` mặc định tự release message inbound sau callback. Nếu muốn echo hoặc gửi tiếp **cùng buffer** ra outbound:
+In a TCP pipeline, an inbound `ByteBuf` can be socket data or a decoder-produced frame. `SimpleChannelInboundHandler<ByteBuf>` auto-releases the inbound message after the callback by default. To echo or forward **the same buffer** outbound:
 
 ```java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, ByteBuf inbound) {
-    // Retain một reference cho outbound trước khi inbound auto-release.
+    // Retain a reference for outbound before inbound auto-release.
     ctx.writeAndFlush(inbound.retain())
        .addListener(io.netty.channel.ChannelFutureListener.CLOSE_ON_FAILURE);
 }
 ```
 
-Nếu giữ `ByteBuf` cho tác vụ async xảy ra sau `channelRead0`, cần `copy()` hoặc `retain()`, release đúng một lần ở consumer và xử lý nhánh task bị từ chối. Khi đóng channel lúc outbound vẫn đang pending, các write có thể thành công hoặc thất bại tùy thời điểm; không giữ buffer thêm vô hạn để chờ đóng.
+If retaining a `ByteBuf` for an async task running after `channelRead0`, `copy()` or `retain()` it, release exactly once in the consumer, and handle task rejection branches. When closing a channel while outbound writes are still pending, writes may succeed or fail depending on timing; do not hold extra buffers indefinitely waiting on close.
 
-**Không có quan hệ 1:1** giữa sự kiện `channelRead()` và business message trên TCP. Phải sử dụng framing decoder (length-prefix, delimiter...) trước khi gắn logic request/response hoặc lifecycle timeout. UDP giữ ranh giới datagram nhưng không bảo đảm delivery.
+**There is no 1:1 relationship** between `channelRead()` events and business messages on TCP. Use a framing decoder (length-prefix, delimiter, etc.) before attaching request/response logic or lifecycle timeouts. UDP preserves datagram boundaries, yet does not guarantee delivery.
 
-### 9.3. ChannelGroup và dọn tài nguyên
+### 9.3. ChannelGroup and Resource Cleanup
 
-Nếu server quản lý hàng nghìn connection, cleanup bao gồm:
+If a server manages thousands of connections, cleanup includes:
 
-- Dữ liệu session/token/attributes gắn với channel.
-- Listener của future và scheduled timeout; tránh giữ tham chiếu đến Channel đã đóng.
-- Request in-flight, pending outbound response và task worker chưa kết thúc.
-- `ByteBuf` retain/copy thuộc các consumer.
-- Đăng ký channel trong registry hoặc `ChannelGroup`, metrics open/close.
-- TLS session, timer heartbeat và logic reconnect phía client nếu có.
+- Session/token/attribute data attached to the channel.
+- Future listeners and scheduled timeouts; avoid retaining references to closed Channels.
+- In-flight requests, pending outbound responses, and unfinished worker tasks.
+- Retained/copied `ByteBuf`s held by consumers.
+- Channel entries in registries or `ChannelGroup`, and open/close metrics.
+- TLS sessions, heartbeat timers, and client-side reconnect logic if any.
 
-Một callback `channelInactive` là chỗ **thường thích hợp** để bắt đầu cleanup state per-channel, nhưng cần cleanup idempotent vì một request còn có thể timeout hoặc worker callback hoàn tất sau khi channel đã đóng. Không giả định `channelInactive` được gọi nếu Channel chưa từng active thành công.
+`channelInactive` is **typically the right place** to start per-channel state cleanup, but cleanup must be idempotent because a request can still time out or a worker callback can complete after the channel closes. Do not assume `channelInactive` is called if the Channel never became active.
 
-## 10. Backpressure, timeout và reconnect quanh vòng đời
+## 10. Backpressure, Timeouts, and Reconnect Around Lifecycle
 
-### 10.1. Writable không đồng nghĩa connected hoặc khỏe mạnh
+### 10.1. Writable Does Not Mean Connected or Healthy
 
-`channel.isWritable()` liên quan đến khả năng ghi theo trạng thái outbound; nó không phải một phép kiểm tra reachability của peer. Một TCP connection có thể active nhưng `isWritable()==false` do outbound pending bytes vượt watermark. Ngược lại, giá trị writable cũng không xác nhận peer đã nhận dữ liệu.
+`channel.isWritable()` reflects write capability according to outbound state; it is not a peer reachability check. A TCP connection can be active with `isWritable()==false` because pending outbound bytes exceeded the watermark. Conversely, being writable does not confirm the peer received data.
 
-Với TCP server, có thể cấu hình:
+For a TCP server, you can configure:
 
 ```java
 serverBootstrap.childOption(
@@ -629,38 +629,38 @@ serverBootstrap.childOption(
 );
 ```
 
-Khi pending outbound vượt ngưỡng cao, `channelWritabilityChanged()` có thể phát tín hiệu cần giảm tải. Đó **không phải hard cap** của toàn bộ heap/direct memory và không tự chặn producer. Kết hợp bounded queue, giới hạn request in-flight, phản ứng với client đọc chậm và timeout.
+When pending outbound exceeds the high watermark, `channelWritabilityChanged()` signals to shed load. That is **not a hard cap** on total heap/direct memory and does not automatically block producers. Combine bounded queues, in-flight request limits, slow-client handling, and timeouts.
 
-### 10.2. Timeout phải phản ánh giai đoạn kết nối
+### 10.2. Timeouts Must Reflect Connection Stages
 
-| Giai đoạn | Ví dụ vấn đề | Cơ chế phù hợp |
+| Stage | Example issue | Appropriate mechanism |
 | --- | --- | --- |
-| TCP connect | Peer không phản hồi thiết lập kết nối. | `CONNECT_TIMEOUT_MILLIS` phía client. |
-| TLS handshake | Socket active nhưng handshake không hoàn tất. | Handshake future và TLS timeout. |
-| Idle connection | Peer ngừng đọc/ghi trong thời gian dài. | `IdleStateHandler`/heartbeat phù hợp. |
-| Request response | DB hoặc peer xử lý quá chậm. | Deadline của ứng dụng, request ID, timeout và cleanup. |
-| Shutdown/draining | Request còn đang xử lý khi server dừng. | Deadline cho drain, close future, xử lý task còn treo. |
+| TCP connect | Peer does not respond to connection setup. | `CONNECT_TIMEOUT_MILLIS` on client. |
+| TLS handshake | Socket is active, yet handshake does not finish. | Handshake future and TLS timeout. |
+| Idle connection | Peer stops reading/writing for a long time. | `IdleStateHandler` / appropriate heartbeat. |
+| Request response | DB or peer processes too slowly. | Application deadline, request ID, timeout, and cleanup. |
+| Shutdown/draining | Requests still running when server stops. | Drain deadline, close future, handling stalled tasks. |
 
-Timer của Netty cũng cần EventLoop chạy; **chặn EventLoop bằng `Thread.sleep()`, JDBC sync hoặc `Future.get()` sẽ khiến cả timer đến muộn**.
+Netty's timers also need the EventLoop to run; **blocking the EventLoop with `Thread.sleep()`, sync JDBC, or `Future.get()` delays timers as well**.
 
-### 10.3. Reconnect phải dùng Channel mới
+### 10.3. Reconnect Must Use a New Channel
 
-Khi TCP client bị đóng do peer reset hoặc network failure:
+When a TCP client closes due to peer reset or network failure:
 
-1. Xác định **loại lỗi** và trạng thái nghiệp vụ; quyết định có nên reconnect hay không.
-2. Hủy/hoàn tất những request pending trên Channel cũ; không giữ chúng vô thời hạn.
-3. Tạo **Channel mới** bằng `Bootstrap.connect()`, dùng EventLoopGroup còn hoạt động.
-4. Áp dụng backoff có jitter và giới hạn retry để tránh “thác kết nối” khi server phục hồi.
-5. Thực hiện TLS handshake/xác thực/khôi phục session theo protocol mới.
-6. Retry các operation an toàn theo tính idempotency và sử dụng request ID nếu cần.
+1. Identify the **error category** and business state; decide whether to reconnect.
+2. Cancel/fail pending requests on the old Channel; do not hold them indefinitely.
+3. Create a **new Channel** via `Bootstrap.connect()`, using a live EventLoopGroup.
+4. Apply jittered backoff and retry limits to prevent "connection storms" when the server recovers.
+5. Perform TLS handshake/authentication/session recovery per the new protocol flow.
+6. Retry only safe operations per idempotency and use request IDs when needed.
 
-Không gọi `connect()` lần nữa trên Channel TCP đã đóng. Không tạo lại một `NioEventLoopGroup` cho mỗi lần retry rồi quên shutdown; nhóm loop có thể sống suốt vòng đời client và cấp nhiều Channel kế tiếp nhau.
+Never call `connect()` again on an already-closed TCP Channel. Never allocate a fresh `NioEventLoopGroup` on every retry and forget to shut it down; a loop group can live across the client's lifetime and serve successive Channels.
 
-## 11. Kiểm thử bằng EmbeddedChannel và socket thật
+## 11. Testing with EmbeddedChannel and Real Sockets
 
-### 11.1. EmbeddedChannel để kiểm thử callback và ownership
+### 11.1. EmbeddedChannel to Test Callbacks and Ownership
 
-`EmbeddedChannel` có thể kiểm tra phản ứng của handler khi Channel đóng mà không mở TCP socket. Ví dụ JUnit 5:
+`EmbeddedChannel` can test handler reactions when a Channel closes without opening TCP sockets. JUnit 5 example:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -698,13 +698,13 @@ public class ChannelCloseHandlerTest {
 }
 ```
 
-Test minh họa một Channel đã active được đóng và handler nhận sự kiện inactive. Với test đặc thù hơn, kiểm tra cleanup một lần, future failure khi write sau close, cancellation của timer và release `ByteBuf`.
+The test illustrates an active Channel being closed and the handler receiving the inactive event. For more specific tests, verify one-time cleanup, future failure on write after close, timer cancellation, and `ByteBuf` release.
 
-**Giới hạn quan trọng:** `EmbeddedChannel` **không** tạo listening TCP socket, không thực hiện TCP handshake thật, không mô phỏng UDP peer association của kernel hoặc TLS transport thực. Không lấy kết quả `EmbeddedChannel.bind()/disconnect()` để kết luận socket behavior của `NioSocketChannel` hay `NioDatagramChannel`.
+**Important limitation:** `EmbeddedChannel` **does not** create a listening TCP socket, perform a real TCP handshake, or simulate kernel UDP peer associations or real TLS transport. Never use `EmbeddedChannel.bind()/disconnect()` results to conclude socket behavior for `NioSocketChannel` or `NioDatagramChannel`.
 
-### 11.2. Integration test TCP bind → connect → close
+### 11.2. TCP bind -> connect -> close Integration Test
 
-Đoạn sau kiểm tra một **vòng đời socket thật trên loopback**, dùng cổng local `0` để OS tự chọn, không dựa vào cổng cố định đang rảnh:
+The following tests a **real socket lifecycle over loopback**, using local port `0` so the OS chooses, without relying on a fixed free port:
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -764,7 +764,7 @@ class TcpLifecycleIntegrationTest {
             assertTrue(accepted.await(5, TimeUnit.SECONDS));
             assertTrue(client.isActive());
 
-            client.close().sync(); // Đóng client TCP Channel.
+            client.close().sync(); // Close the client TCP Channel.
             assertFalse(client.isOpen());
             assertTrue(client.closeFuture().isDone());
         } finally {
@@ -777,72 +777,72 @@ class TcpLifecycleIntegrationTest {
 }
 ```
 
-Đoạn test cần dependency JUnit 5 và Netty 4.1.x tương thích. Client và accepted child trong ví dụ dùng chung worker group chỉ để giản lược số thread của test; với server/client ở các process thật, chúng có event loop và vòng đời riêng.
+The test requires compatible JUnit 5 and Netty 4.1.x dependencies. Client and accepted child share the worker group in the example merely to minimize thread count in the test; in real separate server/client processes, they have their own event loops and lifecycles.
 
-**Bổ sung test:** đóng listener nhưng giữ child một khoảng thời gian, xác minh policy ứng dụng; client connect tới port không có listener và xử lý future lỗi; đóng khi write còn pending; thử TLS handshake success/failure; đo lỗi khi reconnect với backoff; và kiểm tra ChannelGroup đóng toàn bộ child trong shutdown.
+**Additional tests:** closing the listener while keeping children for a period to verify application policy; client connecting to a port with no listener and handling future failure; closing while writes are still pending; testing TLS handshake success/failure; measuring errors when reconnecting with backoff; and verifying ChannelGroup closes all children on shutdown.
 
-### 11.3. Integration test UDP có ý nghĩa hơn chỉ kiểm tra future
+### 11.3. A Meaningful UDP Integration Test Goes Beyond Checking Futures
 
-Với UDP, test trên loopback nên có **hai** `NioDatagramChannel` bind cổng 0, một endpoint gửi `DatagramPacket`, endpoint kia nhận và xác minh `sender()`/payload. Sau đó:
+For UDP, loopback tests should create **two** `NioDatagramChannel`s bound to port 0: one endpoint sends a `DatagramPacket`, and the other receives and verifies `sender()`/payload. Then:
 
-1. Gọi `connect(peer)` ở phía gửi.
-2. Gửi `ByteBuf` với remote mặc định và xác nhận gói đến trong timeout.
-3. Gọi `disconnect()` và xác minh Channel còn open/bound theo transport được kiểm thử.
-4. Tiếp tục gửi datagram với recipient explicit.
-5. Cuối cùng `close()` và kiểm tra `closeFuture()` hoàn tất.
+1. Call `connect(peer)` on the sender.
+2. Send a `ByteBuf` using the default remote and confirm the packet arrives within a timeout.
+3. Call `disconnect()` and verify the Channel stays open/bound per the tested transport.
+4. Continue sending datagrams with an explicit recipient.
+5. Finally call `close()` and verify `closeFuture()` completes.
 
-Đây là test vòng đời và hành vi API trên OS cụ thể, **không phải bảo đảm delivery UDP trong mọi mạng**; cần timeout và tránh giả định callback luôn tới chính xác vào một mili-giây.
+This tests lifecycle and API behavior on a specific OS, **not a guarantee of UDP delivery on every network**; use timeouts and avoid assuming callbacks always arrive at an exact millisecond.
 
-## 12. Các lỗi triển khai phổ biến
+## 12. Common Implementation Mistakes
 
-| Sai lầm | Biểu hiện | Cách sửa |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Gọi `bind()` rồi tưởng TCP server chỉ có một Channel | Không theo dõi child connection, đóng parent không dọn session. | Tách parent listener và child Channel; quản lý child riêng. |
-| Gọi `connect()` TCP trong callback rồi `sync()` | EventLoop bị chặn hoặc Netty ném lỗi bảo vệ deadlock. | Dùng listener/callback; chỉ chờ blocking từ main/test thread. |
-| Gọi `disconnect()` TCP để “đổi peer” | Channel đóng/không thể tái sử dụng. | Close Channel cũ, `Bootstrap.connect()` tạo Channel mới. |
-| Tưởng `connect()` UDP xác nhận server còn sống | Send future thành công nhưng peer không nhận hoặc không chạy. | Định nghĩa ACK/heartbeat/timeout ứng dụng nếu cần. |
-| Tưởng `closeFuture()` đợi ACK của request | Mất response hoặc retry tạo thao tác trùng. | Application ACK và idempotency. |
-| Dùng `isActive()` làm bằng chứng TLS handshake đã xong | Gửi nghiệp vụ trước khi TLS/protocol ready. | Lắng nghe `SslHandler.handshakeFuture()` và state ứng dụng. |
-| Gọi `writeAndFlush()` rồi release cùng `ByteBuf` | Use-after-release, crash hoặc corrupt buffer. | Chuyển ownership đúng; retain khi outbound chia sẻ input. |
-| Quên release `DatagramPacket` tự giữ để xử lý async | Leak direct memory hoặc lỗi lifetime. | Copy/retain và release chính xác, hoặc xử lý trong callback. |
-| Đóng connection nhưng worker task vẫn chạy | Response bị gửi nhầm/lỗi, session tồn đọng. | Check deadline/state và cleanup idempotent. |
-| Đọc chậm nhưng vẫn tạo vô hạn response | Pending writes tăng, OOM/timeout. | Bounded queues, watermark, pause/resume có kiểm soát. |
-| TCP server dùng `SO_BACKLOG` làm giới hạn connection | Hệ thống có nhiều client hơn kỳ vọng hoặc vẫn quá tải. | Backlog là queue accept; cần admission control cho active connections. |
-| Dùng `EmbeddedChannel` kết luận semantics OS socket | Test logic pass nhưng integration thật lỗi. | Test socket thật theo từng transport/nền tảng. |
+| Calling `bind()` and thinking the TCP server has only one Channel | Child connections untracked, closing parent does not clean up sessions. | Separate parent listener from child Channels; manage children separately. |
+| Calling TCP `connect()` in a callback and calling `sync()` | EventLoop blocks or Netty throws deadlock protection error. | Use listeners/callbacks; only block on main/test threads. |
+| Calling TCP `disconnect()` to "switch peers" | Channel closes / cannot be reused. | Close old Channel, call `Bootstrap.connect()` for a new Channel. |
+| Thinking UDP `connect()` confirms the server is alive | Send future succeeds even when peer never receives or is not running. | Define application ACKs/heartbeats/timeouts if needed. |
+| Thinking `closeFuture()` waits for request ACKs | Lost responses or duplicate operations on retry. | Application ACKs and idempotency. |
+| Using `isActive()` as proof TLS handshake finished | Business data sent before TLS/protocol is ready. | Listen to `SslHandler.handshakeFuture()` and app state. |
+| Calling `writeAndFlush()` then releasing the same `ByteBuf` | Use-after-release, crashes, or corrupt buffers. | Transfer ownership cleanly; retain when outbound shares input. |
+| Forgetting to release `DatagramPacket` kept for async processing | Direct memory leaks or lifetime errors. | Copy/retain and release accurately, or process inside callback. |
+| Connection closes while worker tasks keep running | Responses sent erroneously/fail, stale sessions linger. | Check deadlines/state and use idempotent cleanup. |
+| Slow reader yet infinitely generating responses | Pending writes grow, OOM/timeouts. | Bounded queues, watermarks, controlled pause/resume. |
+| TCP server uses `SO_BACKLOG` as connection limit | System has more clients than expected or still overloads. | Backlog is an accept queue; add admission control for active connections. |
+| Using `EmbeddedChannel` to conclude OS socket semantics | Unit tests pass while real integration fails. | Test real sockets on each target transport/platform. |
 
-## 13. Bài thực hành và câu hỏi tự kiểm tra
+## 13. Practice Exercises and Self-Check Questions
 
-### Bài thực hành A — quan sát sự kiện TCP
+### Exercise A — Observing TCP Events
 
-Từ server ở mục 4 và client ở mục 5, thêm một `ChannelInboundHandlerAdapter` ghi log có giới hạn các sự kiện `channelRegistered`, `channelActive`, `channelInactive` và `channelUnregistered`. Thử: kết nối thành công, server đóng child, client chủ động đóng, connect tới port không lắng nghe, và đóng parent trước child. So event log với trạng thái `isOpen/isActive/isRegistered`; đừng giả định mọi trường hợp phải có chuỗi sự kiện giống nhau.
+Starting from the server in Section 4 and client in Section 5, add a `ChannelInboundHandlerAdapter` logging `channelRegistered`, `channelActive`, `channelInactive`, and `channelUnregistered` in a controlled manner. Try: successful connection, server closing child, client closing proactively, connecting to a non-listening port, and closing parent before child. Compare event logs against `isOpen/isActive/isRegistered`; never assume every case produces an identical event sequence.
 
-### Bài thực hành B — UDP connected/unconnected
+### Exercise B — Connected/Unconnected UDP
 
-Tạo hai UDP endpoint dùng `Bootstrap.bind(0)`. Gửi datagram không connect với recipient chỉ định; sau đó connect ở phía gửi, gửi `ByteBuf` không kèm recipient; disconnect và tiếp tục gửi `DatagramPacket`. Đo event/remote address, kiểm tra Channel có còn open và cuối cùng close. Bổ sung timeout: không nhận datagram không có nghĩa `writeAndFlush()` sẽ báo lỗi.
+Create two UDP endpoints using `Bootstrap.bind(0)`. Send an unconnected datagram with an explicit recipient; then connect on the sender, send a `ByteBuf` without a recipient; disconnect and continue sending `DatagramPacket`s. Observe events/remote address, check if the Channel stays open, and finally close. Add timeouts: not receiving a datagram does not mean `writeAndFlush()` will fail.
 
-### Bài thực hành C — graceful shutdown
+### Exercise C — Graceful Shutdown
 
-Quản lý child TCP Channels bằng `ChannelGroup`; xây thủ tục dừng server theo thứ tự: đóng listener, ngừng nhận request mới, chờ in-flight trong deadline, đóng child, dọn task/timeout/ByteBuf và shutdown EventLoopGroup. Thử đóng khi một client đọc rất chậm; đo pending outbound, số Channel còn mở và tỷ lệ response hoàn tất.
+Manage child TCP Channels with `ChannelGroup`; build a server shutdown procedure in order: close listener, stop accepting new requests, wait for in-flight within a deadline, close children, clean up tasks/timeouts/ByteBufs, and shut down EventLoopGroups. Test closing when a client reads very slowly; measure pending outbound, remaining open Channels, and response completion ratio.
 
-### Bài thực hành D — connection lifecycle với TLS
+### Exercise D — Connection Lifecycle with TLS
 
-Gắn `SslHandler` vào pipeline TCP server/client với certificate hợp lệ trong môi trường test. Đo riêng **TCP connect latency** và **TLS handshake latency**; xác minh code không coi `channelActive` là đủ điều kiện để trao đổi dữ liệu ứng dụng. Thử handshake lỗi, timeout và close ở giai đoạn handshake.
+Attach `SslHandler` to the TCP server/client pipeline with valid test certificates. Measure **TCP connect latency** and **TLS handshake latency** separately; verify code does not treat `channelActive` as sufficient to exchange application data. Test handshake failure, timeout, and closing during the handshake stage.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Sự khác nhau giữa `isOpen()`, `isRegistered()`, `isActive()` và `isWritable()` là gì?
-2. Tại sao server TCP có parent listening Channel và nhiều child Channel?
-3. `bind()` và `connect()` tác động lên địa chỉ local hay remote?
-4. Với TCP client, có bắt buộc gọi `bind()` thủ công trước `connect()` không?
-5. Vì sao `disconnect()` không phải giải pháp reconnect của TCP?
-6. Half-close qua `shutdownOutput()` khác `close()` và `disconnect()` thế nào?
-7. Vì sao UDP `connect()` không xác nhận rằng peer đang chạy?
-8. Sau UDP `disconnect()`, khi gửi tới peer bất kỳ cần chỉ định địa chỉ bằng cách nào?
-9. `closeFuture()` có chờ peer xác nhận request hoặc xử lý nghiệp vụ không?
-10. Khi nào được gọi `ChannelFuture.sync()`, khi nào phải dùng listener?
-11. `channelActive` có bảo đảm TLS handshake hoàn tất không?
-12. Nếu một outbound buffer tham chiếu input của `SimpleChannelInboundHandler<ByteBuf>`, cần xử lý reference count ra sao?
-13. Đóng listener TCP có đồng nghĩa mọi child được đóng trong cùng thời điểm không?
-14. Vì sao cần kết hợp `EmbeddedChannel` với integration test trên socket thật?
+1. What is the difference between `isOpen()`, `isRegistered()`, `isActive()`, and `isWritable()`?
+2. Why does a TCP server have a parent listening Channel and multiple child Channels?
+3. Do `bind()` and `connect()` act on the local or remote address?
+4. For a TCP client, is it mandatory to call `bind()` manually before `connect()`?
+5. Why is `disconnect()` not a TCP reconnection solution?
+6. How does half-close via `shutdownOutput()` differ from `close()` and `disconnect()`?
+7. Why does UDP `connect()` not confirm that a peer is running?
+8. After UDP `disconnect()`, how do you specify the address when sending to an arbitrary peer?
+9. Does `closeFuture()` wait for the peer to acknowledge requests or finish business processing?
+10. When may `ChannelFuture.sync()` be called, and when must listeners be used?
+11. Does `channelActive` guarantee the TLS handshake is finished?
+12. If an outbound buffer references the input of `SimpleChannelInboundHandler<ByteBuf>`, how must the reference count be handled?
+13. Does closing a TCP listener mean every child closes at the exact same moment?
+14. Why must `EmbeddedChannel` be paired with integration tests on real sockets?
 
-**Ghi nhớ:** `bind`, `connect`, `disconnect` và `close` là các thao tác vòng đời **theo ngữ nghĩa của từng transport**. Trong TCP, parent listener và child connection khác nhau; trong UDP, socket có thể bind và gửi nhiều datagram mà không TCP-connect, và connect/disconnect chỉ quản lý peer association. Mọi thao tác đều cần kiểm tra future, cleanup tài nguyên và giữ EventLoop không bị chặn để hệ thống mạng bất đồng bộ hoạt động tin cậy.
+**Takeaway:** `bind`, `connect`, `disconnect`, and `close` are lifecycle operations **governed by the semantics of each transport**. In TCP, parent listener and child connections differ; in UDP, a socket can bind and send multiple datagrams without TCP-connect, and connect/disconnect only manage peer associations. Every operation requires checking futures, cleaning up resources, and keeping the EventLoop unblocked so asynchronous network systems operate reliably.

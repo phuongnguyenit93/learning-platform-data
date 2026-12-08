@@ -1,29 +1,29 @@
-# Chia chuỗi dài thành phép biến đổi có tên và mục đích rõ
+# Breaking Long Chains into Named Transformations with Clear Purpose
 
-## Vì sao cần đặt tên cho từng giai đoạn của pipeline?
+## Why name each stage of a pipeline?
 
-Một pipeline Reactor thường bắt đầu ngắn: lấy dữ liệu, lọc điều kiện, gọi dịch vụ phụ, biến đổi kết quả rồi trả về. Khi nghiệp vụ phát triển, chuỗi toán tử có thể dài với nhiều `map`, `filter`, `flatMap`, `onErrorResume`, `publishOn` và các hook quan sát. Nếu mọi bước nằm trong một biểu thức, người đọc phải hiểu toàn bộ chuỗi mới nhận ra từng đoạn đang thực hiện quy tắc nghiệp vụ nào.
+A Reactor pipeline often starts short: fetch data, filter a condition, call an auxiliary service, transform the result, and return. As business logic grows, an operator chain can lengthen with many `map`, `filter`, `flatMap`, `onErrorResume`, `publishOn`, and observation hooks. If every step sits inside a single expression, readers must parse the entire chain just to identify which segment implements which business rule.
 
-Chia chuỗi thành các phép biến đổi có tên giúp thể hiện ý định ở cấp nghiệp vụ. Thay vì đọc một dãy lambda để đoán mục đích, người đọc có thể thấy các bước như `onlyEligibleOrders`, `enrichWithCustomer`, `calculateShipping` và `persistResult`. Tên tốt cũng giúp kiểm thử từng quy tắc riêng, tái sử dụng phép biến đổi và thay đổi một giai đoạn mà không làm rối phần còn lại.
+Splitting a chain into named transformations expresses intent at the business level. Instead of reading a string of lambdas to guess their purpose, readers see steps like `onlyEligibleOrders`, `enrichWithCustomer`, `calculateShipping`, and `persistResult`. Good names also make it easier to test rules individually, reuse transformations, and modify one stage without tangling the rest.
 
-Trong `REACTIVE_PROGRAMMING`, việc đặt tên cần giữ nguyên bản chất reactive của pipeline: phương thức trung gian nên trả về `Mono` hoặc `Flux`, không tự gọi `subscribe()` hay `block()`. Nhờ vậy, demand, cancellation, lỗi và context vẫn được điều khiển từ subscription ở ngoài cùng. Các giai đoạn có tên không chỉ làm mã dễ đọc; chúng tạo ra những ranh giới rõ để thiết kế và quan sát hành vi bất đồng bộ.
+In `REACTIVE_PROGRAMMING`, naming must preserve the reactive nature of the pipeline: intermediate methods should return `Mono` or `Flux` without calling `subscribe()` or `block()` themselves. That keeps demand, cancellation, errors, and context controlled by the outermost subscription. Named stages do more than improve readability; they create clear boundaries for designing and observing asynchronous behavior.
 
-## Nhận diện một chuỗi đang quá dài hoặc khó đọc
+## Recognizing when a chain is too long or hard to read
 
-Một pipeline cần được tách khi người đọc khó trả lời nhanh các câu hỏi sau:
+A pipeline should be split when readers struggle to quickly answer these questions:
 
-- Bước này đang áp dụng quy tắc nghiệp vụ nào?
-- Dữ liệu đi vào và đi ra của giai đoạn có kiểu gì?
-- Giai đoạn có thể gọi I/O, phát lỗi, hoàn tất rỗng hoặc hủy công việc không?
-- Nó có làm thay đổi thứ tự, concurrency hoặc scheduler không?
-- Nó có side effect như ghi database, gửi message hoặc cập nhật metric không?
-- Có thể kiểm thử giai đoạn này độc lập bằng dữ liệu đầu vào nhỏ không?
+- Which business rule is this step applying?
+- What are the input and output types of this stage?
+- Can this stage invoke I/O, emit an error, complete empty, or cancel work?
+- Does it alter ordering, concurrency, or schedulers?
+- Does it have side effects such as database writes, message publishing, or metric updates?
+- Can this stage be tested independently with small inputs?
 
-Không phải cứ có nhiều toán tử là phải tạo nhiều phương thức. Một chuỗi ngắn, tuyến tính và có mục đích rõ vẫn có thể để nguyên. Nên tách khi một đoạn có ý nghĩa nghiệp vụ độc lập, có chính sách lỗi riêng, có thể tái sử dụng hoặc cần được kiểm thử riêng. Tách quá nhỏ thành hàng chục phương thức chỉ bọc một `map` đơn giản có thể khiến người đọc phải nhảy qua nhiều file mà không hiểu thêm điều gì.
+Having several operators does not automatically require creating many methods. A short, linear chain with a single clear purpose can remain inline. Split when a segment has independent business meaning, its own error policy, reuse potential, or needs dedicated testing. Over-splitting into dozens of methods that each wrap a single trivial `map` forces readers to jump across files without gaining clarity.
 
-## Ví dụ: từ một chuỗi dài sang các bước có tên
+## Example: from a long chain to named steps
 
-Giả sử một API tạo danh sách đơn hàng đã thanh toán, lấy thông tin khách hàng và tồn kho, rồi tạo view trả về. Một chuỗi tất cả trong một biểu thức có thể trông như sau:
+Suppose an API collects paid orders, fetches customer and inventory details, and builds a response view. An all-in-one expression might look like this:
 
 ```java
 Flux<OrderView> views = orderRepository.streamOrders()
@@ -40,9 +40,9 @@ Flux<OrderView> views = orderRepository.streamOrders()
     .doOnNext(view -> metrics.recordCreatedView(view.order().id()));
 ```
 
-Chuỗi này có thể đúng, nhưng đang trộn nhiều ý định: chọn đơn hàng hợp lệ, gọi hai dịch vụ phụ, tính phí và ghi metric. Khi thêm retry riêng cho inventory hoặc fallback cho customer, biểu thức sẽ càng khó đọc.
+This chain may be correct, but it mixes multiple intents: selecting eligible orders, calling two downstream services, computing fees, and recording metrics. Once you add custom retries for inventory or a fallback for customer lookup, the expression becomes even harder to follow.
 
-Có thể đặt tên cho từng giai đoạn và để phương thức điều phối chỉ thể hiện trình tự nghiệp vụ:
+You can name each stage and let the orchestration method read as the business sequence:
 
 ```java
 Flux<OrderView> buildOrderViews(BigDecimal minimumTotal) {
@@ -54,7 +54,7 @@ Flux<OrderView> buildOrderViews(BigDecimal minimumTotal) {
 }
 ```
 
-Tên các bước cho biết pipeline đang làm gì. Phần chi tiết của từng phép biến đổi được đặt trong lớp hoặc module có trách nhiệm tương ứng:
+The stage names tell what the pipeline does. Details of each transformation live in the class or module responsible for them:
 
 ```java
 import java.math.BigDecimal;
@@ -76,32 +76,32 @@ final class OrderStages {
 }
 ```
 
-`transform` nhận một hàm biến đổi publisher và áp dụng nó vào chuỗi. Ở đây, mỗi hàm trả về một `Function<Flux<Order>, Flux<Order>>`, nên phép lọc có thể được đặt tên, tái sử dụng và kiểm thử riêng. Các phương thức này không subscribe; chúng chỉ mô tả cách biến đổi nguồn.
+`transform` accepts a publisher transformation function and applies it to the chain. Here, each helper returns a `Function<Flux<Order>, Flux<Order>>`, allowing filters to be named, reused, and tested independently. These methods do not subscribe; they merely describe how to transform the source.
 
-## Đặt tên theo mục đích nghiệp vụ
+## Name according to business purpose
 
-Tên giai đoạn nên diễn đạt điều gì được đảm bảo sau khi bước đó chạy. Các động từ như `validate`, `select`, `enrich`, `calculate`, `authorize`, `persist`, `publish` và `mapToView` thường hữu ích nếu được kết hợp với đối tượng nghiệp vụ cụ thể.
+Stage names should communicate what is guaranteed after that step executes. Verbs such as `validate`, `select`, `enrich`, `calculate`, `authorize`, `persist`, `publish`, and `mapToView` are effective when paired with specific business concepts.
 
-| Tên khó hiểu | Tên diễn đạt ý định | Kết quả được kỳ vọng |
+| Unclear Name | Intent-Revealing Name | Expected Outcome |
 |---|---|---|
-| `step1()` | `onlyPaidOrders()` | Chỉ giữ đơn hàng đã thanh toán |
-| `processData()` | `enrichWithCustomer()` | Bổ sung thông tin khách hàng |
-| `filter2()` | `withinCreditLimit()` | Giữ giao dịch trong hạn mức tín dụng |
-| `callApi()` | `loadCurrentInventory()` | Tải tồn kho hiện tại cho SKU |
-| `doWork()` | `persistOrderSummary()` | Lưu bản tóm tắt đơn hàng |
-| `convert()` | `toOrderView()` | Chuyển mô hình lưu trữ thành view API |
+| `step1()` | `onlyPaidOrders()` | Keep only paid orders |
+| `processData()` | `enrichWithCustomer()` | Attach customer information |
+| `filter2()` | `withinCreditLimit()` | Keep transactions within credit limit |
+| `callApi()` | `loadCurrentInventory()` | Load current inventory for SKU |
+| `doWork()` | `persistOrderSummary()` | Save the order summary |
+| `convert()` | `toOrderView()` | Convert storage model to API view |
 
-Tên không nên hứa nhiều hơn hành vi thật. Ví dụ `validateOrder` thường gợi ý rằng dữ liệu sai sẽ phát lỗi; nếu phương thức chỉ bỏ phần tử không hợp lệ bằng `filter`, tên `onlyValidOrders` hoặc `excludeInvalidOrders` có thể chính xác hơn. Nếu một bước có thể trả `Mono.empty()`, tên và tài liệu cần làm rõ trường hợp không có kết quả.
+Names should not promise more than the actual behavior. For example, `validateOrder` typically implies invalid data emits an error; if the method only drops invalid elements via `filter`, `onlyValidOrders` or `excludeInvalidOrders` is more accurate. If a step can return `Mono.empty()`, the name and documentation should clarify the no-result case.
 
-### Một giai đoạn nên có một mục đích chính
+### A stage should have one primary purpose
 
-Một phương thức có tên như `validateAndEnrichAndSave` thường cho thấy nhiều trách nhiệm đang bị gộp. Tách nó thành các giai đoạn nếu mỗi phần có chính sách lỗi, tác dụng phụ hoặc khả năng kiểm thử khác nhau. Ngược lại, không cần tách `trimAndNormalizeCode` thành hai publisher riêng nếu hai thao tác luôn tạo thành một phép biến đổi thuần, nhỏ và không có ranh giới nghiệp vụ độc lập.
+A method named `validateAndEnrichAndSave` usually signals bundled responsibilities. Split it into separate stages if each part has distinct error policies, side effects, or testing needs. Conversely, there is no need to split `trimAndNormalizeCode` into two separate publishers when both operations form a single small, pure transformation with no independent business boundary.
 
-Tên tốt làm lộ ra hợp đồng của giai đoạn: nó lọc, biến đổi, gọi I/O hay ghi dữ liệu; nó giữ thứ tự hay cho phép concurrency; nó có thể rỗng hay phát lỗi. Đó là thông tin hữu ích hơn một tên kỹ thuật chung như `handleFlux`.
+Good names reveal the stage's contract: whether it filters, transforms, performs I/O, or writes data; whether it preserves order or allows concurrency; whether it can be empty or emit errors. That is far more informative than a generic technical name like `handleFlux`.
 
-## Dùng Function và transform để tái sử dụng chuỗi biến đổi
+## Use Function and transform to reuse transformation chains
 
-Khi một giai đoạn là phép biến đổi publisher thuần, có thể biểu diễn nó bằng `Function`. `transform` giúp đặt phép biến đổi vào đúng vị trí trong pipeline:
+When a stage is a pure publisher transformation, it can be modeled as a `Function`. `transform` places the transformation directly into the pipeline:
 
 ```java
 import java.time.Instant;
@@ -119,9 +119,9 @@ Flux<Order> eligible = orderSource
     .transform(recentOnly);
 ```
 
-Hai hàm có thể được đặt trong lớp `OrderStages` thay vì khai báo tại nơi sử dụng. Cách tổ chức phù hợp khi phép biến đổi được tái sử dụng ở nhiều use case hoặc cần được kiểm thử độc lập.
+Both functions can live in `OrderStages` instead of being declared inline at the call site. This organization fits well when transformations are reused across multiple use cases or need isolated unit tests.
 
-Có thể tạo hàm nhận tham số để cấu hình quy tắc:
+You can parameterize factory methods to configure rules:
 
 ```java
 static Function<Flux<Order>, Flux<Order>> createdAfter(Instant cutoff) {
@@ -134,13 +134,13 @@ Flux<Order> recentPaidOrders = orderSource
     .transform(OrderStages.createdAfter(cutoff));
 ```
 
-Tham số như `cutoff` được capture trong hàm biến đổi. Hãy dùng giá trị bất biến hoặc bản sao an toàn; tránh capture một collection mutable dùng chung rồi sửa nó từ nhiều subscription.
+Parameters like `cutoff` are captured inside the transformation function. Use immutable values or defensive copies; avoid capturing a shared mutable collection and mutating it across subscriptions.
 
-## transform và transformDeferred khác nhau ở thời điểm áp dụng
+## transform and transformDeferred differ in when they apply
 
-`transform` áp dụng hàm biến đổi khi dựng pipeline. `transformDeferred` trì hoãn việc áp dụng hàm cho đến mỗi lần subscription. Khác biệt này quan trọng khi giai đoạn cần tạo state riêng, đọc dữ liệu theo subscription hoặc phụ thuộc vào Context.
+`transform` applies the transformation function when assembling the pipeline. `transformDeferred` postpones applying the function until each subscription. This distinction matters when a stage needs per-subscription state, reads per-subscription data, or depends on Context.
 
-Ví dụ sau tạo bộ đếm riêng cho mỗi subscription:
+The following example creates a separate counter per subscription:
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -154,9 +154,9 @@ Flux<SequencedEvent> sequenced = eventSource
     });
 ```
 
-Mỗi subscriber đi qua `transformDeferred` sẽ tạo một `AtomicLong` mới. Nếu dùng `transform` và tạo counter trong lambda biến đổi, counter có thể được tạo một lần ở assembly rồi dùng chung qua các subscription. Điều đó chỉ phù hợp nếu bộ đếm thật sự có phạm vi chia sẻ.
+Each subscriber passing through `transformDeferred` creates a fresh `AtomicLong`. If you used `transform` and created the counter inside the transformation lambda, the counter would be instantiated once at assembly and shared across subscriptions. That is only appropriate if the counter is genuinely intended to be shared.
 
-Nếu cần đọc Reactor Context khi áp dụng phép biến đổi, dùng `transformDeferredContextual`:
+When you need to read Reactor Context while applying a transformation, use `transformDeferredContextual`:
 
 ```java
 Flux<Event> visibleEvents = sharedEvents
@@ -166,11 +166,11 @@ Flux<Event> visibleEvents = sharedEvents
     });
 ```
 
-Toán tử này tạo phép biến đổi cho từng subscriber và cung cấp `ContextView` tương ứng. Khi dùng với nguồn đã `share()`, cần đặt logic phụ thuộc subscriber ở phía downstream của ranh giới chia sẻ nếu mỗi subscriber phải áp dụng context riêng. Không đặt lựa chọn tenant ở upstream của một subscription dùng chung cho nhiều tenant.
+This operator constructs the transformation per subscriber and provides the corresponding `ContextView`. When used with a `.share()`d source, place subscriber-dependent logic downstream of the sharing boundary if each subscriber must apply its own context. Never place tenant filtering upstream of a subscription shared across multiple tenants.
 
-## Chia pipeline theo kiểu dữ liệu và trách nhiệm
+## Split pipelines by data types and responsibilities
 
-Một cách tách hiệu quả là đặt tên cho các giai đoạn chuyển đổi kiểu dữ liệu. Ví dụ, một đơn hàng thô có thể được xác thực, kết hợp với dữ liệu khách hàng rồi chuyển thành view:
+An effective split names the stages that transition between data types. For example, a raw order can be validated, enriched with customer data, and converted into a view:
 
 ```java
 Mono<OrderView> findOrderView(String orderId) {
@@ -201,13 +201,13 @@ OrderView toOrderView(OrderWithCustomer value) {
 }
 ```
 
-Mỗi phương thức có một hợp đồng đơn giản: `loadOrder` có thể rỗng nếu không tìm thấy; `requireEligibleOrder` phát lỗi nghiệp vụ nếu trạng thái không hợp lệ; `attachCustomer` có thể lỗi khi dịch vụ khách hàng không sẵn sàng; `toOrderView` là phép biến đổi đồng bộ thuần. Kiểu trả về làm rõ giai đoạn nào bất đồng bộ và giai đoạn nào chỉ biến đổi dữ liệu.
+Each method has a simple contract: `loadOrder` may complete empty if not found; `requireEligibleOrder` emits a business error if the status is invalid; `attachCustomer` may error if the customer service is unavailable; `toOrderView` is a pure synchronous transformation. The return types clarify which stages are asynchronous and which simply map data.
 
-Nếu muốn giữ dữ liệu qua nhiều bước, dùng kiểu trung gian có tên như `OrderWithCustomer` thay vì `Tuple2` hoặc `Tuple3` ở nhiều tầng. Tuple phù hợp cho kết hợp ngắn cục bộ; kiểu domain cụ thể giúp các phương thức và thông báo lỗi dễ hiểu hơn khi pipeline lớn.
+When carrying data across multiple steps, use named intermediate types such as `OrderWithCustomer` instead of passing `Tuple2` or `Tuple3` through multiple layers. Tuples suit short local joins; explicit domain types keep methods and error messages understandable as pipelines grow.
 
-## Đặt ranh giới lỗi tại giai đoạn có chính sách rõ ràng
+## Place error boundaries at stages with clear policies
 
-Việc tách chuỗi cũng giúp xác định lỗi nào được xử lý ở đâu. Một `onErrorResume` đặt cuối pipeline có thể bắt mọi lỗi từ tất cả giai đoạn trước đó. Nếu fallback chỉ có ý nghĩa với một dependency cụ thể, đặt nó ngay quanh giai đoạn gọi dependency đó.
+Splitting chains also clarifies where errors are handled. A single `onErrorResume` at the end of a pipeline catches errors from every preceding stage. If a fallback only makes sense for one dependency, place it tightly around the stage calling that dependency.
 
 ```java
 import java.time.Duration;
@@ -228,9 +228,9 @@ Mono<OrderView> buildView(Order order) {
 }
 ```
 
-Ở đây, cache chỉ thay thế lỗi timeout khi tải khách hàng. Lỗi tồn kho không bị biến thành lỗi cache khách hàng. Nếu đặt một `onErrorResume` chung ở cuối `buildView`, phạm vi fallback sẽ rộng hơn và có thể che giấu lỗi không liên quan.
+Here, the cache replaces only timeouts when loading the customer. Inventory failures do not turn into customer cache lookups. Placing a broad `onErrorResume` at the end of `buildView` would widen the fallback scope and risk masking unrelated errors.
 
-Với `Flux`, cần phân biệt lỗi của toàn nguồn với lỗi của một phần tử. `onErrorResume` bên ngoài `flatMap` thường thay thế toàn bộ luồng sau lỗi. Nếu mỗi đơn hàng có thể thất bại độc lập và các đơn khác vẫn cần xử lý, hãy đặt phục hồi bên trong nhánh publisher con:
+With `Flux`, distinguish whole-stream errors from single-element errors. An `onErrorResume` outside `flatMap` typically replaces the entire stream upon error. If individual orders can fail independently while others continue processing, place recovery inside the inner publisher branch:
 
 ```java
 Flux<OrderResult> results = orders.flatMap(order ->
@@ -241,11 +241,11 @@ Flux<OrderResult> results = orders.flatMap(order ->
 );
 ```
 
-Chính sách này biến lỗi của một đơn thành kết quả lỗi có cấu trúc và cho phép các đơn khác tiếp tục. Chỉ dùng khi nghiệp vụ chấp nhận xử lý từng phần; với giao dịch cần tính nguyên tử, có thể phải để lỗi kết thúc toàn bộ pipeline.
+This policy turns a single order's error into a structured failure result while allowing other orders to proceed. Use this only when business rules permit partial processing; for atomic operations, errors may need to terminate the entire pipeline.
 
-## Side effect phải là một giai đoạn có thể kết hợp
+## Side effects must be composable stages
 
-Một pipeline dễ đọc cần làm rõ đâu là phép biến đổi thuần và đâu là side effect. `map` phù hợp để biến đổi một giá trị đồng bộ. Nếu một bước gọi database, gửi message hoặc gọi API và trả về publisher, hãy dùng `flatMap`, `concatMap` hoặc toán tử kết hợp phù hợp để giữ thao tác đó trong cùng subscription.
+A readable pipeline distinguishes pure transformations from side effects. `map` suits transforming a value synchronously. If a step queries a database, sends a message, or calls an API returning a publisher, use `flatMap`, `concatMap`, or an appropriate composition operator to keep that action inside the same subscription.
 
 ```java
 Mono<Receipt> placeOrder(CreateOrder command) {
@@ -258,9 +258,9 @@ Mono<Receipt> placeOrder(CreateOrder command) {
 }
 ```
 
-Các bước lưu đơn, xác thực thanh toán và ghi audit đều thuộc cùng pipeline. Nếu downstream hủy hoặc một bước phát lỗi, các bước tiếp theo không được chạy theo cách tách rời ngoài ý muốn. Tùy hợp đồng hệ thống, cần thêm transaction hoặc saga để xử lý trường hợp một side effect đã thành công trước khi bước sau thất bại.
+Saving the order, authorizing payment, and recording the audit log all belong to the same pipeline. If downstream cancels or one step errors, subsequent steps do not run unexpectedly in isolation. Depending on system contracts, add transactions or sagas to handle cases where an earlier side effect succeeded before a later step failed.
 
-Không viết helper kiểu sau:
+Do not write helpers like:
 
 ```java
 void saveLater(Order order) {
@@ -268,7 +268,7 @@ void saveLater(Order order) {
 }
 ```
 
-`subscribe()` bên trong helper tạo một subscription độc lập. Caller không còn điều khiển được demand, lỗi hoặc cancellation của thao tác lưu. Thay vào đó, trả publisher:
+Calling `subscribe()` inside the helper creates an independent subscription. The caller loses control over demand, errors, and cancellation for the save operation. Instead, return the publisher:
 
 ```java
 Mono<Order> saveOrder(Order order) {
@@ -276,11 +276,11 @@ Mono<Order> saveOrder(Order order) {
 }
 ```
 
-Tầng ứng dụng hoặc framework chịu trách nhiệm subscribe ở ranh giới ngoài cùng. Các tầng service nên trả publisher để caller quyết định cách ghép, xử lý lỗi và quản lý vòng đời.
+The application boundary or framework owns subscribing at the outermost edge. Service layers should return publishers so callers decide how to compose, handle errors, and manage lifecycles.
 
-## Đặt scheduler ở giai đoạn thực sự cần đổi cách thực thi
+## Place schedulers at stages that genuinely need an execution switch
 
-Tên giai đoạn cũng giúp chỉ ra đoạn nào là blocking, CPU-bound hoặc I/O non-blocking. Không nên rải `publishOn` và `subscribeOn` trong mọi helper mà không nêu rõ mục đích.
+Stage names also help indicate which segments are blocking, CPU-bound, or non-blocking I/O. Avoid sprinkling `publishOn` and `subscribeOn` inside every helper without a clear purpose.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -298,27 +298,27 @@ Mono<ProfileView> buildProfileView(String id) {
 }
 ```
 
-`loadLegacyProfile` thể hiện rõ đây là nguồn blocking được cô lập trên `boundedElastic`. Những phép biến đổi thuần phía sau không cần tự thêm scheduler. Nếu một đoạn CPU nặng cần worker CPU riêng, có thể đặt `publishOn(Schedulers.parallel())` tại ranh giới trước đoạn đó và giới hạn concurrency phù hợp.
+`loadLegacyProfile` clearly signals a blocking source isolated on `boundedElastic`. Pure transformations downstream do not need to add schedulers of their own. If a CPU-heavy section needs dedicated CPU workers, place `publishOn(Schedulers.parallel())` at the boundary preceding that section and bound concurrency appropriately.
 
-Client reactive non-blocking thường không cần đưa sang `boundedElastic`. Chuyển scheduler có chi phí và có thể làm mất lợi ích của event loop nếu dùng sai. Tên phương thức và vị trí boundary nên giúp reviewer hiểu vì sao việc chuyển thread là cần thiết.
+Non-blocking reactive clients normally do not belong on `boundedElastic`. Switching schedulers carries overhead and can negate event-loop benefits if misused. Method names and boundary placement should help reviewers understand why a thread switch is necessary.
 
-## Tổ chức các phép biến đổi theo lớp và module
+## Organize transformations by class and module
 
-Không có một cách tổ chức duy nhất cho mọi dự án. Với ứng dụng nhỏ, các hàm thuần có thể nằm trong một lớp `OrderStages`. Với ứng dụng lớn, có thể tách theo trách nhiệm:
+No single organization fits every project. In small applications, pure functions may live in an `OrderStages` class. In larger applications, split by responsibility:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Application service | Điều phối các bước use case | `buildOrderViews`, `placeOrder` |
-| Domain policy/stage | Quy tắc nghiệp vụ thuần | `paidOrders`, `withinCreditLimit` |
-| Client/repository adapter | I/O và chuyển đổi giao thức | `loadCustomer`, `saveOrder` |
-| Mapper | Chuyển mô hình domain thành DTO/view | `toOrderView` |
-| Recovery policy | Timeout, retry, fallback theo dependency | `loadCustomerWithCacheFallback` |
+| Application service | Orchestrates use case steps | `buildOrderViews`, `placeOrder` |
+| Domain policy/stage | Pure business rules | `paidOrders`, `withinCreditLimit` |
+| Client/repository adapter | I/O and protocol translation | `loadCustomer`, `saveOrder` |
+| Mapper | Converts domain models to DTOs/views | `toOrderView` |
+| Recovery policy | Per-dependency timeouts, retries, fallbacks | `loadCustomerWithCacheFallback` |
 
-Không tạo một lớp tiện ích toàn cục chứa mọi `Function<Flux<T>, Flux<T>>`. Hãy đặt phép biến đổi gần domain sở hữu quy tắc đó. Ví dụ, điều kiện đủ hạn mức tín dụng thuộc policy thanh toán; cách gọi endpoint tồn kho thuộc adapter inventory. Tổ chức theo trách nhiệm giúp thay đổi dependency mà không làm thay đổi quy tắc nghiệp vụ.
+Do not create a single global utility class holding every `Function<Flux<T>, Flux<T>>`. Keep transformations close to the domain that owns the rule. For example, credit-limit eligibility belongs with payment policies; calling an inventory endpoint belongs in the inventory adapter. Organizing by responsibility lets you swap dependencies without changing business rules.
 
-## Kiểm thử từng giai đoạn và pipeline tổng
+## Test individual stages and the overall pipeline
 
-Khi giai đoạn có tên và có hợp đồng rõ, có thể kiểm thử nó riêng bằng `StepVerifier`:
+Once stages are named and have clear contracts, each can be tested individually with `StepVerifier`:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -331,28 +331,28 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Test này chỉ kiểm tra quy tắc chọn đơn hàng đã thanh toán. Không cần mock HTTP client hoặc repository nếu stage là phép biến đổi thuần.
+This test verifies only the rule selecting paid orders. There is no need to mock HTTP clients or repositories when the stage is a pure transformation.
 
-Với giai đoạn gọi I/O, mock publisher trả về các trường hợp thành công, rỗng, lỗi và timeout. Kiểm tra cả số lần gọi, concurrency nếu quan trọng và hành vi cancellation. Với pipeline tổng, viết một số integration test xác nhận các stage được ghép đúng thứ tự và lỗi/fallback không bị đặt sai phạm vi.
+For stages performing I/O, mock publishers returning success, empty, error, and timeout cases. Verify invocation counts, concurrency where relevant, and cancellation behavior. For the overall pipeline, write integration tests confirming stages are composed in the right order and error/fallback scopes are placed accurately.
 
-Không nên kiểm thử chi tiết triển khai nội bộ của một stage nếu hợp đồng quan sát được mới là điều quan trọng. Ví dụ, test `paidOrders` cần xác nhận đơn không hợp lệ bị loại; không cần xác nhận chính xác lambda `filter` được gọi bao nhiêu lần. Điều này giúp có thể tái cấu trúc hoặc thay operator mà không phải sửa hàng loạt test.
+Avoid testing internal implementation details of a stage when the observable contract is what matters. For example, testing `paidOrders` should verify ineligible orders are excluded rather than asserting how many times a `filter` lambda was invoked. This allows refactoring or swapping operators without rewriting dozens of tests.
 
-## Những dấu hiệu tách giai đoạn chưa hợp lý
+## Signs of poorly split stages
 
-- **Tên chung chung:** `process`, `handle`, `step2` không cho biết kết quả nghiệp vụ.
-- **Một helper chỉ bọc một toán tử vô nghĩa:** `applyMap` hoặc `filterData` làm tăng số lần nhảy mã nhưng không thêm ngữ nghĩa.
-- **Một helper làm nhiều việc:** validate, gọi ba dependency, ghi database và chuyển DTO trong một phương thức khó kiểm thử.
-- **Helper tự subscribe hoặc block:** tạo luồng thực thi tách rời, làm mất khả năng điều phối lỗi và cancellation từ caller.
-- **Phạm vi lỗi quá rộng:** fallback ở cuối chuỗi che lỗi của dependency khác.
-- **Kiểu dữ liệu trung gian không rõ:** dùng nhiều tuple lồng nhau khiến ý nghĩa từng phần tử khó hiểu; cân nhắc kiểu domain có tên.
-- **Ranh giới scheduler không có lý do:** mỗi helper tự `publishOn` khiến pipeline đổi worker nhiều lần và khó theo dõi.
-- **Capture state mutable:** hàm biến đổi dùng chung collection/counter ngoài subscription mà không có đồng bộ hoặc chủ đích chia sẻ.
-- **Chia stage theo số dòng thay vì trách nhiệm:** một quy tắc nghiệp vụ bị tách thành nhiều hàm nhỏ không mang ý nghĩa riêng.
+- **Generic names:** `process`, `handle`, `step2` reveal nothing about business outcomes.
+- **Helpers wrapping a single trivial operator:** `applyMap` or `filterData` add indirection without adding meaning.
+- **Helpers doing too much:** validating, calling three dependencies, writing to the database, and mapping DTOs inside one hard-to-test method.
+- **Helpers that subscribe or block internally:** create detached execution flows, stripping callers of error and cancellation control.
+- **Overly broad error scope:** a fallback at the end of a chain hides failures from unrelated dependencies.
+- **Unclear intermediate types:** nesting multiple tuples obscures each element's meaning; consider named domain types.
+- **Unjustified scheduler boundaries:** every helper calls `publishOn`, bouncing pipelines across workers unnecessarily.
+- **Capturing mutable state:** transformation functions share collections/counters outside subscriptions without synchronization or intentional sharing.
+- **Splitting by line count instead of responsibility:** one business rule gets chopped into tiny functions without distinct meaning.
 
-## Quy trình refactor một chuỗi dài
+## Workflow for refactoring a long chain
 
-Trước tiên, đọc pipeline hiện tại và đánh dấu từng bước theo loại công việc: lọc nghiệp vụ, biến đổi thuần, gọi I/O, side effect, recovery, đổi scheduler hoặc quan sát. Xác định kiểu đầu vào/đầu ra và hành vi lỗi/rỗng/cancellation của từng đoạn.
+First, read the existing pipeline and label each step by type: business filter, pure transformation, I/O call, side effect, recovery, scheduler switch, or observation. Identify input/output types and error/empty/cancellation behavior for each segment.
 
-Tiếp theo, gom các bước có cùng mục đích thành phép biến đổi có tên. Dùng phương thức trả `Mono`/`Flux` cho thao tác bất đồng bộ; dùng `Function` kết hợp `transform` cho stage tái sử dụng; dùng `transformDeferred` khi cần tạo state theo subscription. Đặt retry, timeout và fallback gần dependency mà chúng bảo vệ. Giữ side effect trong cùng pipeline và chỉ thêm scheduler boundary khi có yêu cầu thực thi cụ thể.
+Next, group steps sharing a cohesive purpose into named transformations. Use methods returning `Mono`/`Flux` for asynchronous operations; use `Function` with `transform` for reusable stages; use `transformDeferred` when per-subscription state is required. Place retries, timeouts, and fallbacks close to the dependencies they guard. Keep side effects within the same pipeline and add scheduler boundaries only for concrete execution requirements.
 
-Cuối cùng, kiểm thử stage thuần độc lập, kiểm thử adapter I/O với các tín hiệu success/empty/error/cancel và kiểm thử một số đường đi end-to-end. Tên giai đoạn nên giúp người đọc hiểu mục đích mà không cần mở mọi helper; phần điều phối cấp cao nên đọc gần giống trình tự nghiệp vụ. Một pipeline được chia đúng cách vừa dễ bảo trì, vừa giữ được demand, cancellation và chính sách lỗi của Reactive Streams xuyên suốt ứng dụng.
+Finally, test pure stages independently, test I/O adapters for success/empty/error/cancel signals, and test key end-to-end paths. Stage names should let readers grasp the intent without opening every helper; top-level orchestration should read nearly like the business sequence. A well-decomposed pipeline stays maintainable while preserving Reactive Streams demand, cancellation, and error policies across the application.

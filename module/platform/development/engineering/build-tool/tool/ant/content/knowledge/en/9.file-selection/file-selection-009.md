@@ -1,14 +1,14 @@
-# Kết hợp selector bằng and, or và not
+# Combining Selectors with `and`, `or`, and `not`
 
-Trong Apache Ant, `FileSet` giúp chọn file theo đường dẫn và các điều kiện lọc. Khi một điều kiện đơn lẻ không đủ diễn đạt yêu cầu, ta có thể kết hợp nhiều selector bằng ba phép logic: **and**, **or** và **not**. Chúng cho phép mô tả những quy tắc như “file Java đồng thời có chứa từ khóa”, “file có phần mở rộng Java hoặc Groovy”, hay “chọn file cấu hình nhưng loại thư mục sinh tự động”.
+In Apache Ant, `FileSet` helps select files by path and filtering criteria. When a single condition is insufficient to express a requirement, you can combine multiple selectors using three logical operators: **and**, **or**, and **not**. They allow expressing rules such as "Java files that also contain a keyword", "files with a Java or Groovy extension", or "select config files while excluding auto-generated directories".
 
-Các phần tử `<and>`, `<or>` và `<not>` là selector container. Chúng không thực hiện biên dịch hay sao chép file; chúng kết hợp kết quả đúng/sai của các selector con để quyết định một file có được chọn hay không. Hiểu đúng cách lồng các container giúp buildfile thể hiện điều kiện lọc rõ ràng, có thể đọc và thay đổi mà không phải viết nhiều target riêng.
+The `<and>`, `<or>`, and `<not>` elements are selector containers. They do not compile or copy files themselves; they combine the boolean results of child selectors to determine whether a file is selected. Understanding how to nest containers properly helps a buildfile express filtering conditions cleanly so they can be read and changed without writing multiple separate targets.
 
-## 1. Selector trong FileSet hoạt động như thế nào?
+## 1. How Do Selectors in a FileSet Work?
 
-`FileSet` biểu diễn một tập file được chọn từ một thư mục cơ sở. Ta có thể giới hạn file bằng các pattern `include`, `exclude`, sau đó dùng selector để kiểm tra thêm thuộc tính hoặc nội dung của từng file.
+A `FileSet` represents a set of files selected from a base directory. You can constrain files with `include` and `exclude` patterns, then use selectors to further inspect attributes or contents of each file.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```xml
 <fileset dir="src">
@@ -17,24 +17,24 @@ Ví dụ đơn giản:
 </fileset>
 ```
 
-Ví dụ này chọn các file có đường dẫn khớp `**/*.java` dưới `src`, đồng thời loại các file nằm trong nhánh `generated`. Pattern quyết định file nào đủ điều kiện theo đường dẫn; selector bổ sung những điều kiện khác như tên file, nội dung hoặc kích thước.
+This example selects files whose paths match `**/*.java` under `src` while excluding files inside the `generated` branch. Patterns decide which files qualify by path; selectors add other criteria such as filename, content, or size.
 
-Một selector thường trả về kết quả logic cho từng file:
+A selector typically returns a boolean result for each file:
 
-- `true`: file thỏa điều kiện của selector.
-- `false`: file không thỏa điều kiện.
+- `true`: the file satisfies the selector's condition.
+- `false`: the file does not satisfy the condition.
 
-Khi có nhiều điều kiện, Ant cần kết hợp các kết quả này. Đó là nhiệm vụ của `<and>`, `<or>` và `<not>`.
+When multiple conditions exist, Ant needs to combine these results. That is the job of `<and>`, `<or>`, and `<not>`.
 
-## 2. Selector `<and>` — tất cả điều kiện đều phải đúng
+## 2. The `<and>` Selector — All Conditions Must Be True
 
-`<and>` trả về đúng khi **tất cả selector con** đều trả về đúng. Chỉ cần một selector con không khớp, toàn bộ nhóm `<and>` không khớp.
+`<and>` returns true when **all child selectors** return true. If even one child selector does not match, the entire `<and>` group does not match.
 
-Có thể đọc `<and>` như từ “và” trong một yêu cầu:
+You can read `<and>` like the word "and" in a requirement:
 
-> Chọn file nếu nó là file Java **và** có chứa chuỗi `TODO`.
+> Select a file if it is a Java file **and** contains the string `TODO`.
 
-Ví dụ:
+Example:
 
 ```xml
 <fileset dir="src">
@@ -45,24 +45,24 @@ Ví dụ:
 </fileset>
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `<filename name="**/*.java"/>` kiểm tra đường dẫn file có khớp mẫu file Java hay không.
-2. `<contains text="TODO"/>` kiểm tra nội dung file có chứa chuỗi `TODO` hay không.
-3. `<and>` chỉ chọn file khi cả hai điều kiện cùng đúng.
+1. `<filename name="**/*.java"/>` checks whether the file path matches the Java file pattern.
+2. `<contains text="TODO"/>` checks whether the file content contains the string `TODO`.
+3. `<and>` selects a file only when both conditions are true.
 
-Bảng kết quả của AND:
+AND truth table:
 
-| Điều kiện A | Điều kiện B | A AND B |
+| Condition A | Condition B | A AND B |
 |---|---|---|
-| Đúng | Đúng | Đúng |
-| Đúng | Sai | Sai |
-| Sai | Đúng | Sai |
-| Sai | Sai | Sai |
+| True | True | True |
+| True | False | False |
+| False | True | False |
+| False | False | False |
 
-### 2.1. Dùng AND để lọc nhiều thuộc tính
+### 2.1. Using AND to Filter Multiple Attributes
 
-Một nhóm AND có thể chứa nhiều selector hơn hai:
+An AND group can contain more than two selectors:
 
 ```xml
 <fileset dir="src">
@@ -74,13 +74,13 @@ Một nhóm AND có thể chứa nhiều selector hơn hai:
 </fileset>
 ```
 
-File được chọn phải có tên khớp `*Service.java`, nội dung chứa `@Service` và đồng thời chứa `TODO`. Nếu thiếu bất kỳ điều kiện nào, file bị loại khỏi kết quả.
+A selected file must match `*Service.java`, contain `@Service`, and also contain `TODO`. If any condition is missing, the file is omitted from the result.
 
-Điều này hữu ích khi muốn lập danh sách file cần xem xét, ví dụ tìm các service Java vẫn còn ghi chú TODO.
+This is useful when compiling a list of files for review, such as finding Java services that still have TODO notes.
 
-### 2.2. Nhiều selector trực tiếp trong FileSet
+### 2.2. Multiple Direct Selectors in a FileSet
 
-Khi đặt nhiều selector trực tiếp trong cùng một FileSet mà không bọc bằng container, Ant kết hợp chúng theo AND ngầm định: file phải thỏa tất cả selector đó.
+When multiple selectors are placed directly inside a FileSet without wrapping them in a container, Ant combines them with an implicit AND: a file must satisfy all of those selectors.
 
 ```xml
 <fileset dir="src">
@@ -89,7 +89,7 @@ Khi đặt nhiều selector trực tiếp trong cùng một FileSet mà không b
 </fileset>
 ```
 
-Về logic, cách viết này tương đương với:
+Logically, this syntax is equivalent to:
 
 ```xml
 <fileset dir="src">
@@ -100,17 +100,17 @@ Về logic, cách viết này tương đương với:
 </fileset>
 ```
 
-Khi điều kiện bắt đầu phức tạp, viết `<and>` tường minh thường giúp người đọc nhận ra cấu trúc logic và phân biệt nhóm điều kiện với những nhóm OR hoặc NOT được lồng bên trong.
+When conditions become complex, writing `<and>` explicitly helps readers see the logical structure and distinguish that condition group from nested OR or NOT groups.
 
-## 3. Selector `<or>` — chỉ cần một điều kiện đúng
+## 3. The `<or>` Selector — Only One Condition Needs to Be True
 
-`<or>` trả về đúng khi **ít nhất một selector con** trả về đúng. Nếu tất cả selector con đều sai, nhóm OR không khớp.
+`<or>` returns true when **at least one child selector** returns true. If all child selectors are false, the OR group does not match.
 
-Có thể đọc `<or>` như từ “hoặc”:
+You can read `<or>` like the word "or":
 
-> Chọn file nếu nó là file Java **hoặc** file Groovy.
+> Select a file if it is a Java file **or** a Groovy file.
 
-Ví dụ:
+Example:
 
 ```xml
 <fileset dir="src">
@@ -121,20 +121,20 @@ Ví dụ:
 </fileset>
 ```
 
-File có phần mở rộng `.java` hoặc `.groovy` đều có thể được chọn. Không yêu cầu một file phải đồng thời có hai phần mở rộng.
+Files with either a `.java` or `.groovy` extension can be selected. A file is not required to have both extensions at once.
 
-Bảng kết quả của OR:
+OR truth table:
 
-| Điều kiện A | Điều kiện B | A OR B |
+| Condition A | Condition B | A OR B |
 |---|---|---|
-| Đúng | Đúng | Đúng |
-| Đúng | Sai | Đúng |
-| Sai | Đúng | Đúng |
-| Sai | Sai | Sai |
+| True | True | True |
+| True | False | True |
+| False | True | True |
+| False | False | False |
 
-### 3.1. OR giữa nhiều tiêu chí nội dung
+### 3.1. OR Across Multiple Content Criteria
 
-OR cũng có thể kết hợp các điều kiện về nội dung:
+OR can also combine content conditions:
 
 ```xml
 <fileset dir="src">
@@ -149,31 +149,31 @@ OR cũng có thể kết hợp các điều kiện về nội dung:
 </fileset>
 ```
 
-Điều kiện tổng thể là: file phải là Java **và** nội dung phải chứa ít nhất một trong ba chuỗi `@Deprecated`, `TODO` hoặc `FIXME`.
+The overall condition is: the file must be Java **and** its content must contain at least one of the three strings `@Deprecated`, `TODO`, or `FIXME`.
 
-Nếu file chứa cả ba chuỗi, nhóm OR vẫn chỉ cho kết quả đúng một lần đối với file đó. OR không tạo ra ba bản sao của cùng một file trong FileSet.
+If a file contains all three strings, the OR group still evaluates to true once for that file. OR does not produce three duplicate copies of the same file in the FileSet.
 
-### 3.2. Khi nào nên dùng OR?
+### 3.2. When Should You Use OR?
 
-OR phù hợp khi nhiều lựa chọn khác nhau đều đáp ứng cùng một mục đích:
+OR fits well when multiple alternatives satisfy the same goal:
 
-- Chọn nhiều phần mở rộng file, ví dụ `.java` hoặc `.groovy`.
-- Chọn file chứa một trong nhiều từ khóa cần rà soát.
-- Chấp nhận nhiều tên file hoặc nhiều kiểu đầu vào.
-- Kết hợp các điều kiện thay thế trong một nhóm logic duy nhất.
+- Selecting multiple file extensions, such as `.java` or `.groovy`.
+- Selecting files containing any of several keywords to review.
+- Accepting multiple filenames or input types.
+- Combining alternative conditions inside a single logical group.
 
-Nếu viết nhiều selector trực tiếp trong FileSet mà muốn chúng hoạt động theo OR, hãy bọc chúng trong `<or>`. Các selector trực tiếp vốn được kết hợp theo AND ngầm định.
+If you place multiple selectors directly inside a FileSet and want them to operate as OR, wrap them in `<or>`. Direct selectors are combined by implicit AND.
 
-## 4. Selector `<not>` — phủ định một điều kiện
+## 4. The `<not>` Selector — Negating a Condition
 
-`<not>` đảo ngược kết quả của selector con:
+`<not>` inverts the result of its child selector:
 
-- Selector con đúng thì `<not>` trả về sai.
-- Selector con sai thì `<not>` trả về đúng.
+- If the child selector is true, `<not>` returns false.
+- If the child selector is false, `<not>` returns true.
 
-Có thể đọc `<not>` như “không thỏa điều kiện” hoặc “không phải”.
+You can read `<not>` as "does not satisfy the condition" or "is not".
 
-Ví dụ: chọn file trong `src` nhưng loại file test có tên kết thúc bằng `Test.java`:
+Example: select files in `src` while excluding test files ending with `Test.java`:
 
 ```xml
 <fileset dir="src">
@@ -186,20 +186,20 @@ Ví dụ: chọn file trong `src` nhưng loại file test có tên kết thúc b
 </fileset>
 ```
 
-File phải là Java và không được khớp mẫu `**/*Test.java`. File `UserService.java` có thể được chọn; file `UserServiceTest.java` bị loại.
+The file must be Java and must not match `**/*Test.java`. `UserService.java` can be selected; `UserServiceTest.java` is excluded.
 
-Bảng kết quả của NOT:
+NOT truth table:
 
-| Điều kiện A | NOT A |
+| Condition A | NOT A |
 |---|---|
-| Đúng | Sai |
-| Sai | Đúng |
+| True | False |
+| False | True |
 
-### 4.1. NOT chỉ chứa một selector con
+### 4.1. NOT Only Contains One Child Selector
 
-`<not>` được dùng để phủ định **một selector con**. Nếu muốn phủ định một nhóm nhiều điều kiện, hãy đặt nhóm đó trong một container như `<and>` hoặc `<or>`, rồi bọc container bằng `<not>`.
+`<not>` is used to negate **a single child selector**. If you want to negate a group of multiple conditions, place that group inside a container like `<and>` or `<or>`, then wrap that container in `<not>`.
 
-Ví dụ, loại file có tên kết thúc bằng `Test.java` **hoặc** `IT.java`:
+For example, excluding files whose names end with `Test.java` **or** `IT.java`:
 
 ```xml
 <fileset dir="src">
@@ -212,15 +212,15 @@ Ví dụ, loại file có tên kết thúc bằng `Test.java` **hoặc** `IT.jav
 </fileset>
 ```
 
-Nhóm `<or>` đúng nếu file khớp một trong hai mẫu. `<not>` đảo kết quả của cả nhóm, vì vậy chỉ file không khớp cả hai mẫu mới được chọn.
+The `<or>` group is true if a file matches either pattern. `<not>` inverts the result of the whole group, so only files matching neither pattern are selected.
 
-Không viết nhiều selector ngang hàng trực tiếp bên trong `<not>` với ý định phủ định tất cả chúng. Hãy nhóm các điều kiện trước để biểu thức có ý nghĩa rõ ràng.
+Do not place multiple sibling selectors directly inside `<not>` intending to negate all of them. Group the conditions first so the expression has clear meaning.
 
-## 5. Lồng các selector container để tạo biểu thức phức hợp
+## 5. Nesting Selector Containers to Build Compound Expressions
 
-Điểm mạnh của các selector container là có thể lồng chúng. Một container có thể chứa selector đơn hoặc một container khác, nhờ vậy ta mô tả được những biểu thức tương tự dấu ngoặc trong toán logic.
+The strength of selector containers is that they can be nested. One container can hold single selectors or another container, allowing you to describe expressions similar to parentheses in mathematical logic.
 
-Ví dụ:
+Example:
 
 ```xml
 <fileset dir="src">
@@ -237,27 +237,27 @@ Ví dụ:
 </fileset>
 ```
 
-Có thể đọc biểu thức trên như sau:
+The expression above can be read as:
 
 ```text
-Là file Java
+Is a Java file
 AND
-(Nội dung chứa TODO OR nội dung chứa FIXME)
+(Content contains TODO OR content contains FIXME)
 AND
-NOT (đường dẫn nằm trong nhánh generated)
+NOT (path lies in the generated branch)
 ```
 
-Một file chỉ được chọn nếu đồng thời thỏa cả ba phần:
+A file is selected only if it simultaneously satisfies all three parts:
 
-1. Đường dẫn khớp `**/*.java`.
-2. Nội dung có `TODO` hoặc `FIXME`.
-3. Đường dẫn không khớp `**/generated/**`.
+1. Path matches `**/*.java`.
+2. Content has `TODO` or `FIXME`.
+3. Path does not match `**/generated/**`.
 
-Đây là cách viết rõ ràng hơn việc tạo nhiều FileSet gần giống nhau rồi xử lý kết quả ở các target khác nhau.
+This is cleaner than creating multiple nearly identical FileSets and processing their results across different targets.
 
-### 5.1. Ví dụ phân tích từng file
+### 5.1. File-by-File Analysis Example
 
-Giả sử thư mục có các file:
+Suppose a directory contains these files:
 
 ```text
 src/
@@ -270,7 +270,7 @@ src/
     └── AutoService.java
 ```
 
-Với điều kiện:
+With the condition:
 
 ```xml
 <and>
@@ -282,32 +282,32 @@ Với điều kiện:
 </and>
 ```
 
-Ta có thể phân tích kết quả như sau (giả sử chỉ `UserService.java` và `AutoService.java` có chứa `TODO`):
+We can analyze the results as follows (assuming only `UserService.java` and `AutoService.java` contain `TODO`):
 
-| File | Là Java? | Có TODO? | Nằm trong generated? | Được chọn? |
+| File | Is Java? | Has TODO? | Inside generated? | Selected? |
 |---|---:|---:|---:|---:|
-| `main/UserService.java` | Có | Có | Không | Có |
-| `main/OrderService.java` | Có | Không | Không | Không |
-| `test/UserServiceTest.java` | Có | Không | Không | Không |
-| `generated/AutoService.java` | Có | Có | Có | Không |
+| `main/UserService.java` | Yes | Yes | No | Yes |
+| `main/OrderService.java` | Yes | No | No | No |
+| `test/UserServiceTest.java` | Yes | No | No | No |
+| `generated/AutoService.java` | Yes | Yes | Yes | No |
 
-Kết quả cho thấy selector không chỉ kiểm tra từng điều kiện độc lập. Container AND yêu cầu mọi nhánh cùng đúng, còn NOT loại nhánh `generated` dù file đó có phần mở rộng Java và chứa TODO.
+The outcome shows that selectors do not merely check each condition independently. The AND container requires all branches to be true together, and NOT removes the `generated` branch even though that file has a Java extension and contains TODO.
 
-## 6. Kết hợp selector với include và exclude
+## 6. Combining Selectors with Include and Exclude
 
-Trong FileSet, pattern `include` và `exclude` là một lớp lọc theo đường dẫn; selector là lớp điều kiện bổ sung. Có thể kết hợp cả hai để tạo quy tắc chọn file dễ quản lý.
+In a FileSet, `include` and `exclude` patterns act as a path-based filtering layer; selectors act as an additional condition layer. Both can be combined to create manageable file selection rules.
 
-Ví dụ:
+Example:
 
 ```xml
 <fileset dir="src">
-    <!-- Chỉ xét các file Java. -->
+    <!-- Consider only Java files. -->
     <include name="**/*.java"/>
 
-    <!-- Loại các file được sinh tự động. -->
+    <!-- Exclude auto-generated files. -->
     <exclude name="**/generated/**"/>
 
-    <!-- Trong số file còn lại, chỉ lấy service có TODO. -->
+    <!-- Among remaining files, take only services with TODO. -->
     <and>
         <filename name="**/*Service.java"/>
         <contains text="TODO"/>
@@ -315,20 +315,20 @@ Ví dụ:
 </fileset>
 ```
 
-Có thể hiểu quy trình lựa chọn theo các bước:
+The selection flow can be understood in steps:
 
-1. Ant xét file bên dưới thư mục cơ sở `src`.
-2. Pattern include giới hạn ứng viên vào file Java.
-3. Pattern exclude loại các đường dẫn trong `generated`.
-4. Nhóm AND yêu cầu file còn lại phải có tên kết thúc bằng `Service.java` và nội dung chứa `TODO`.
+1. Ant examines files beneath the base directory `src`.
+2. The include pattern limits candidates to Java files.
+3. The exclude pattern removes paths inside `generated`.
+4. The AND group requires remaining files to end with `Service.java` and contain `TODO`.
 
-Một file phải vượt qua tất cả lớp lọc mới xuất hiện trong kết quả FileSet.
+A file must pass all filtering layers to appear in the FileSet results.
 
-Nếu không khai báo include, FileSet mặc định xem mọi file dưới thư mục cơ sở là ứng viên, trừ những file bị exclude. Selector vẫn tiếp tục lọc các ứng viên đó.
+If no include is declared, the FileSet defaults to treating every file under the base directory as a candidate, except those excluded. Selectors still filter those candidates.
 
-### 6.1. Nhiều selector trực tiếp và selector container
+### 6.1. Direct Multiple Selectors vs. Selector Containers
 
-Ví dụ sau có hai selector trực tiếp:
+The following example has two direct selectors:
 
 ```xml
 <fileset dir="src">
@@ -337,7 +337,7 @@ Ví dụ sau có hai selector trực tiếp:
 </fileset>
 ```
 
-Chúng được kết hợp theo AND ngầm định. Nếu muốn điều kiện tên file là Java **hoặc** Groovy, cần viết:
+They are combined by implicit AND. If you want the filename condition to be Java **or** Groovy, you need to write:
 
 ```xml
 <fileset dir="src">
@@ -348,24 +348,24 @@ Chúng được kết hợp theo AND ngầm định. Nếu muốn điều kiện
 </fileset>
 ```
 
-Không nên dựa vào việc đặt hai selector ngang hàng để biểu diễn OR. Hãy dùng `<or>` nhằm nói rõ rằng chỉ một điều kiện cần đúng.
+Do not rely on placing two sibling selectors to express OR. Use `<or>` to explicitly state that only one condition needs to be true.
 
-## 7. Các selector thường được kết hợp
+## 7. Commonly Combined Selectors
 
-`and`, `or` và `not` là container, không phải điều kiện kiểm tra file cụ thể. Bên trong chúng, ta đặt các selector thực hiện việc kiểm tra.
+`and`, `or`, and `not` are containers, not specific file-checking conditions. Inside them, you place selectors that perform the actual checks.
 
-Một số selector thường gặp:
+Common selectors:
 
-| Selector | Mục đích |
+| Selector | Purpose |
 |---|---|
-| `<filename>` | Kiểm tra đường dẫn hoặc tên file theo pattern |
-| `<contains>` | Kiểm tra file có chứa một chuỗi văn bản |
-| `<size>` | Kiểm tra kích thước file theo ngưỡng và quan hệ so sánh |
-| `<date>` | Kiểm tra thời điểm sửa đổi của file theo điều kiện ngày giờ |
-| `<type>` | Phân biệt loại tài nguyên như file hoặc thư mục trong ngữ cảnh hỗ trợ |
-| `<modified>` | So sánh trạng thái sửa đổi với tài nguyên tương ứng theo cấu hình mapper |
+| `<filename>` | Checks path or filename against a pattern |
+| `<contains>` | Checks whether a file contains a text string |
+| `<size>` | Checks file size against a threshold and comparison relation |
+| `<date>` | Checks file modification time against a date-time condition |
+| `<type>` | Distinguishes resource types such as file or directory where supported |
+| `<modified>` | Compares modification status against corresponding resources per mapper configuration |
 
-Ví dụ kết hợp tên file và nội dung:
+Example combining filename and content:
 
 ```xml
 <fileset dir="logs">
@@ -376,9 +376,9 @@ Ví dụ kết hợp tên file và nội dung:
 </fileset>
 ```
 
-Ví dụ này chọn file log có chứa chuỗi `ERROR`. Các selector khác như `size` hoặc `date` có thể được dùng khi cần lọc theo kích thước hoặc thời điểm sửa đổi; container chỉ kết hợp kết quả logic và không thay đổi ý nghĩa của selector con.
+This example selects log files containing the string `ERROR`. Other selectors such as `size` or `date` can be used when filtering by size or modification time is needed; containers only combine boolean outcomes and do not change the semantics of child selectors.
 
-Một ví dụ khác dùng OR để chọn file có một trong hai từ khóa:
+Another example using OR to select files with one of two keywords:
 
 ```xml
 <fileset dir="config">
@@ -389,7 +389,7 @@ Một ví dụ khác dùng OR để chọn file có một trong hai từ khóa:
 </fileset>
 ```
 
-File được chọn nếu nội dung có `deprecated` hoặc `legacy`. Nếu muốn chỉ lấy file `.properties` có một trong hai từ khóa, hãy thêm điều kiện tên file trong một nhóm AND:
+A file is selected if its contents include `deprecated` or `legacy`. If you want only `.properties` files having one of the two keywords, add a filename condition inside an AND group:
 
 ```xml
 <fileset dir="config">
@@ -403,15 +403,15 @@ File được chọn nếu nội dung có `deprecated` hoặc `legacy`. Nếu mu
 </fileset>
 ```
 
-## 8. Tư duy biểu thức logic trước khi viết XML
+## 8. Thinking Through Logical Expressions Before Writing XML
 
-Trước khi tạo selector phức tạp, nên viết yêu cầu thành câu hoặc biểu thức logic ngắn. Sau đó chuyển từng nhóm thành container XML.
+Before writing complex selectors, write the requirement out as a short sentence or logical expression. Then convert each group into an XML container.
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> Chọn file cấu hình XML hoặc properties, nhưng phải nằm trong thư mục `config`, có chứa từ khóa `endpoint`, và không phải file mẫu.
+> Select XML or properties configuration files, provided they are inside the `config` directory, contain the keyword `endpoint`, and are not template files.
 
-Biểu thức logic:
+Logical expression:
 
 ```text
 (XML OR properties)
@@ -419,7 +419,7 @@ AND contains(endpoint)
 AND NOT(template)
 ```
 
-Một cách biểu diễn bằng Ant:
+One way to express this in Ant:
 
 ```xml
 <fileset dir=".">
@@ -436,47 +436,47 @@ Một cách biểu diễn bằng Ant:
 </fileset>
 ```
 
-Nhóm OR chọn một trong hai loại file. Nhóm AND yêu cầu thêm nội dung `endpoint`. Nhóm NOT loại các file có `template` trong đường dẫn theo pattern đã khai báo.
+The OR group selects one of the two file types. The AND group additionally requires the `endpoint` content. The NOT group excludes files with `template` in their path according to the declared pattern.
 
-Khi biểu thức có nhiều tầng, có thể thụt lề XML theo từng container để nhìn thấy cấu trúc ngoặc. Không nên viết tất cả selector trên một dòng dài vì rất khó nhận ra điều kiện nào đang được phủ định hoặc thuộc nhánh OR nào.
+When an expression has multiple layers, indent the XML by container so the parenthesized structure stays visible. Avoid writing all selectors on one long line, as it becomes hard to see which condition is negated or belongs to which OR branch.
 
-## 9. Các lỗi thường gặp khi kết hợp selector
+## 9. Common Mistakes When Combining Selectors
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Kết quả không có file nào | AND chứa một điều kiện quá chặt hoặc một pattern không khớp | Kiểm tra từng selector riêng rồi ghép lại từng bước |
-| File thỏa một nhánh OR nhưng vẫn bị loại | Có điều kiện AND khác bên ngoài OR không thỏa | Viết biểu thức logic ra trước và kiểm tra từng nhóm |
-| File bị loại dù selector con đúng | `<not>` đang đảo ngược kết quả | Xác định rõ điều kiện cần phủ định và vị trí đặt NOT |
-| Dùng nhiều selector trực tiếp nhưng mong muốn OR | Selector ngang hàng trong FileSet được kết hợp theo AND ngầm định | Bọc các lựa chọn thay thế trong `<or>` |
-| Đặt nhiều selector trực tiếp trong `<not>` | NOT chỉ nhận một selector con | Bọc nhiều điều kiện trong `<and>` hoặc `<or>`, rồi phủ định container đó |
-| File bị loại trước khi selector được xét | `include` không khớp hoặc `exclude` đã loại file | Kiểm tra pattern include/exclude cùng selector |
-| Pattern filename không khớp | Đường dẫn tương đối hoặc wildcard viết sai | Kiểm tra thư mục cơ sở và pattern của `<filename>` |
-| Điều kiện contains không khớp | Nội dung không có chuỗi cần tìm hoặc cách so sánh chữ hoa/thường không như dự kiến | Kiểm tra nội dung và thuộc tính của selector `contains` |
-| XML không hợp lệ | Container lồng sai cấu trúc hoặc thiếu thẻ đóng | Kiểm tra mỗi `<and>`, `<or>`, `<not>` có cấu trúc XML hợp lệ |
+| Result contains zero files | AND contains an overly strict condition or a non-matching pattern | Test each selector individually and recombine step by step |
+| File satisfies an OR branch but is still excluded | Another outer AND condition is not satisfied | Write out the logical expression first and check each group |
+| File is excluded even though child selector is true | `<not>` is inverting the result | Clarify which condition needs negation and where NOT is placed |
+| Used multiple direct selectors expecting OR | Sibling selectors in FileSet are combined with implicit AND | Wrap alternatives inside `<or>` |
+| Placed multiple selectors directly inside `<not>` | NOT accepts only one child selector | Wrap multiple conditions in `<and>` or `<or>`, then negate that container |
+| File was removed before selectors ran | `include` did not match or `exclude` removed the file | Check include/exclude patterns alongside selectors |
+| Filename pattern does not match | Wrong relative path or wildcard | Check base directory and `<filename>` pattern |
+| Contains condition does not match | Content lacks search string or case sensitivity behaves unexpectedly | Check file contents and attributes of the `contains` selector |
+| Invalid XML | Incorrectly nested containers or missing closing tag | Check that each `<and>`, `<or>`, and `<not>` has valid XML structure |
 
-### 9.1. Cách cô lập điều kiện gây lọc sai
+### 9.1. How to Isolate a Condition Causing Over-Filtering
 
-Khi FileSet trả về ít file hơn mong đợi, hãy tạm kiểm tra từng nhóm điều kiện:
+When a FileSet returns fewer files than expected, temporarily test each condition group:
 
-1. Chỉ giữ pattern include để xác nhận tập ứng viên theo đường dẫn.
-2. Thêm selector đơn đầu tiên và quan sát thay đổi.
-3. Thêm các selector còn lại từng bước.
-4. Với OR, kiểm tra từng nhánh thay thế.
-5. Với NOT, kiểm tra selector con trước khi đảo kết quả.
-6. Khi đã tìm được điều kiện gây loại file, điều chỉnh pattern hoặc cấu trúc container.
+1. Keep only the include pattern to confirm path-based candidates.
+2. Add the first single selector and observe the change.
+3. Add remaining selectors step by step.
+4. For OR, verify each alternative branch.
+5. For NOT, verify the child selector before inverting the result.
+6. Once you find the condition filtering files out, adjust the pattern or container structure.
 
-Có thể dùng một target `copy` vào thư mục thử nghiệm hoặc một task liệt kê tài nguyên phù hợp để quan sát tập file được chọn. Khi kiểm tra, hãy dùng thư mục đầu ra riêng để tránh ghi đè dữ liệu của dự án.
+You can use a `copy` target into a test directory or an appropriate resource-listing task to inspect the selected file set. When testing, use a separate output directory to avoid overwriting project data.
 
-## 10. Ví dụ tổng hợp: chọn file nguồn cần rà soát
+## 10. Combined Example: Selecting Source Files for Review
 
-Giả sử dự án có mã nguồn Java và Groovy. Nhóm muốn tạo một danh sách các file cần rà soát với yêu cầu:
+Suppose a project has Java and Groovy source code. The team wants to assemble a list of files needing review with these requirements:
 
-- Chỉ chọn file `.java` hoặc `.groovy`.
-- Nội dung có `TODO` hoặc `FIXME`.
-- Không chọn file nằm trong `generated`.
-- Không chọn file test có hậu tố `Test` trước phần mở rộng.
+- Select only `.java` or `.groovy` files.
+- Content contains `TODO` or `FIXME`.
+- Do not select files inside `generated`.
+- Do not select test files having a `Test` suffix before the extension.
 
-Có thể viết:
+You can write:
 
 ```xml
 <project name="selector-demo" default="collect-review-files" basedir=".">
@@ -518,12 +518,12 @@ Có thể viết:
 </project>
 ```
 
-Target `collect-review-files` tạo thư mục đầu ra rồi dùng `copy` để sao chép những file thỏa toàn bộ nhóm AND. Trong nhóm đó, hai nhóm OR thể hiện các lựa chọn thay thế; các nhóm NOT loại file được sinh tự động và file test.
+The `collect-review-files` target creates the output directory and uses `copy` to copy files satisfying the entire AND group. Inside that group, two OR groups express alternatives; the NOT groups filter out auto-generated files and test files.
 
-Đây là ví dụ minh họa cách tổ chức điều kiện. Khi áp dụng vào dự án thật, cần điều chỉnh thư mục nguồn, hậu tố test và cách xử lý cấu trúc thư mục đầu ra theo yêu cầu cụ thể. Task `copy` có thể giữ cấu trúc đường dẫn tương đối bên dưới FileSet tùy cấu hình; nếu cần một bố cục đầu ra khác, hãy xem các thuộc tính và tùy chọn của task.
+This example illustrates how to structure conditions. When applying it to a real project, adjust the source directory, test suffixes, and output directory layout handling to your specific needs. The `copy` task can preserve the relative path structure under the FileSet depending on configuration; if a different output layout is needed, consult the task's attributes and options.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Trong Ant, `<and>`, `<or>` và `<not>` là các selector container dùng để kết hợp kết quả của những selector con. `<and>` yêu cầu tất cả điều kiện đúng; `<or>` chỉ cần ít nhất một điều kiện đúng; `<not>` đảo ngược kết quả của một selector con. Các container có thể lồng nhau để tạo biểu thức phức hợp tương tự cách dùng ngoặc trong logic.
+In Ant, `<and>`, `<or>`, and `<not>` are selector containers used to combine the results of child selectors. `<and>` requires all conditions to be true; `<or>` requires at least one condition to be true; `<not>` inverts the result of one child selector. Containers can be nested to build compound expressions analogous to parentheses in logic.
 
-Khi xây dựng FileSet, hãy phân biệt pattern include/exclude với selector, nhớ rằng các selector ngang hàng được kết hợp theo AND ngầm định, và dùng container tường minh khi cần OR hoặc NOT. Viết yêu cầu lọc thành biểu thức logic trước rồi chuyển thành XML sẽ giúp điều kiện dễ đọc, dễ kiểm soát và ít gây nhầm lẫn khi dự án có nhiều quy tắc chọn file.
+When building a FileSet, distinguish include/exclude patterns from selectors, remember that sibling selectors are combined with implicit AND, and use explicit containers when OR or NOT is needed. Writing filtering requirements as logical expressions first and then translating them to XML keeps conditions readable, controllable, and less error-prone when a project has many file selection rules.

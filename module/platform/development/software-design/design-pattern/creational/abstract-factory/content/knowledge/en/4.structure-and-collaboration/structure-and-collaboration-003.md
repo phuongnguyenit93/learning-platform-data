@@ -1,38 +1,38 @@
-# Vai trò AbstractProduct trong việc định nghĩa hợp đồng của từng loại sản phẩm
+# Role of AbstractProduct in Defining the Contract of Each Product Type
 
-## 1. AbstractProduct là gì và vì sao cần có?
+## 1. What Is AbstractProduct and Why Is It Needed?
 
-Trong mẫu thiết kế **Abstract Factory** (*Creational Design Pattern*), client yêu cầu các đối tượng thuộc một **họ sản phẩm liên quan** mà không cần biết lớp nào được khởi tạo. Để client có thể sử dụng những đối tượng đó, mỗi **loại sản phẩm** cần có một hợp đồng chung. Hợp đồng ấy được biểu diễn bằng **AbstractProduct**, thường là một `interface` hoặc lớp trừu tượng.
+In the **Abstract Factory** design pattern (*Creational Design Pattern*), the client requests objects belonging to a **family of related products** without needing to know which classes are instantiated. For the client to use those objects, each **product type** needs a shared contract. That contract is represented by **AbstractProduct**, typically an `interface` or abstract class.
 
-Ví dụ một bộ giao diện có hai họ **Light** và **Dark**, mỗi họ gồm:
+For example, consider a UI kit with two families, **Light** and **Dark**, where each family includes:
 
-- Một **nút bấm** (`Button`): hiển thị nhãn và biểu diễn nút theo chủ đề.
-- Một **ô chọn** (`Checkbox`): lưu trạng thái được chọn và biểu diễn ô chọn theo chủ đề.
+- A **button** (`Button`): displays a label and renders the button according to the theme.
+- A **checkbox** (`Checkbox`): stores the checked state and renders the checkbox according to the theme.
 
-`LightButton` và `DarkButton` cùng tuân thủ hợp đồng `Button`. Tương tự, `LightCheckbox` và `DarkCheckbox` cùng tuân thủ hợp đồng `Checkbox`. Nhờ vậy, client dùng `Button` và `Checkbox` mà không cần biết sản phẩm nào thuộc họ Light hay Dark.
+`LightButton` and `DarkButton` both adhere to the `Button` contract. Similarly, `LightCheckbox` and `DarkCheckbox` both adhere to the `Checkbox` contract. Consequently, the client uses `Button` and `Checkbox` without needing to know which product belongs to the Light or Dark family.
 
-**AbstractProduct không nhất thiết là một interface tên `AbstractProduct`.** Đây là **vai trò** trong pattern. Trong ví dụ, `Button` và `Checkbox` là hai AbstractProduct khác nhau, vì chúng đại diện cho hai loại sản phẩm có trách nhiệm riêng.
+**AbstractProduct does not necessarily have to be an interface named `AbstractProduct`.** It is a **role** in the pattern. In this example, `Button` and `Checkbox` are two distinct AbstractProducts because they represent two product types with separate responsibilities.
 
-Sau bài học, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-1. Xác định đúng AbstractProduct cho **từng loại sản phẩm**.
-2. Thiết kế hợp đồng gồm phương thức, kiểu dữ liệu, quy tắc trạng thái và hành vi quan sát được.
-3. Hiểu cách client, AbstractFactory, ConcreteFactory và ConcreteProduct phối hợp thông qua hợp đồng đó.
-4. Tránh phụ thuộc vào lớp cụ thể, ép kiểu và các interface ôm quá nhiều trách nhiệm.
-5. Kiểm tra tính thay thế được của các sản phẩm thuộc nhiều họ.
+1. Identify the right AbstractProduct for **each product type**.
+2. Design a contract covering methods, data types, state rules, and observable behavior.
+3. Understand how client, AbstractFactory, ConcreteFactory, and ConcreteProduct collaborate through that contract.
+4. Avoid concrete class dependencies, type casting, and interfaces that take on too many responsibilities.
+5. Verify the substitutability of products across multiple families.
 
-## 2. Vị trí của AbstractProduct trong cấu trúc Abstract Factory
+## 2. Position of AbstractProduct in the Abstract Factory Structure
 
-Một triển khai Abstract Factory thường có những thành phần sau:
+An Abstract Factory implementation typically has the following components:
 
-| Thành phần | Ví dụ | Trách nhiệm |
+| Component | Example | Responsibility |
 |---|---|---|
-| **AbstractFactory** | `UiFactory` | Khai báo phương thức để yêu cầu các loại sản phẩm thuộc cùng một họ |
-| **AbstractProduct A** | `Button` | Định nghĩa hợp đồng công khai cho **mọi nút bấm** |
-| **AbstractProduct B** | `Checkbox` | Định nghĩa hợp đồng công khai cho **mọi ô chọn** |
-| **ConcreteFactory** | `LightUiFactory`, `DarkUiFactory` | Chọn và tạo các sản phẩm cụ thể cùng một họ |
-| **ConcreteProduct** | `LightButton`, `DarkButton`, `LightCheckbox`, `DarkCheckbox` | Triển khai hợp đồng của từng loại sản phẩm |
-| **Client** | `PreferencesPage` | Yêu cầu và sử dụng sản phẩm qua các abstraction |
+| **AbstractFactory** | `UiFactory` | Declares methods to request product types belonging to the same family |
+| **AbstractProduct A** | `Button` | Defines the public contract for **all buttons** |
+| **AbstractProduct B** | `Checkbox` | Defines the public contract for **all checkboxes** |
+| **ConcreteFactory** | `LightUiFactory`, `DarkUiFactory` | Selects and creates concrete products of the same family |
+| **ConcreteProduct** | `LightButton`, `DarkButton`, `LightCheckbox`, `DarkCheckbox` | Implements the contract of each product type |
+| **Client** | `PreferencesPage` | Requests and uses products through the abstractions |
 
 ```mermaid
 classDiagram
@@ -71,18 +71,18 @@ classDiagram
     DarkUiFactory ..> DarkCheckbox : creates
 ```
 
-Cần phân biệt hai hợp đồng:
+Two contracts must be distinguished:
 
-- **AbstractFactory trả lời “lấy sản phẩm loại nào và bằng cách nào?”** Ví dụ `UiFactory.createButton("Lưu")` có kiểu trả về `Button`.
-- **AbstractProduct trả lời “sản phẩm được dùng như thế nào?”** Ví dụ `Button.render()` cho phép client biểu diễn nút mà không biết `LightButton` hay `DarkButton`.
+- **AbstractFactory answers "which product type to get and how?"** For example, `UiFactory.createButton("Save")` has return type `Button`.
+- **AbstractProduct answers "how is the product used?"** For example, `Button.render()` allows the client to render the button without knowing `LightButton` or `DarkButton`.
 
-Nếu factory khai báo kiểu trả về `Button` nhưng client vẫn phải ép sang `DarkButton` để làm công việc bình thường, abstraction đang thiếu hành vi hoặc đặt sai ranh giới.
+If the factory declares return type `Button` yet the client still has to cast to `DarkButton` to do normal work, the abstraction is missing behavior or its boundary is placed incorrectly.
 
-## 3. “Hợp đồng” của AbstractProduct gồm những gì?
+## 3. What Does an AbstractProduct "Contract" Consist Of?
 
-Trong Java, một interface xác định **chữ ký** của các thao tác: tên phương thức, tham số, kiểu trả về và khả năng hiển thị. Tuy nhiên, hợp đồng thiết kế còn bao gồm **ý nghĩa của các thao tác**.
+In Java, an interface defines the **signatures** of operations: method names, parameters, return types, and visibility. However, a design contract also includes the **semantics of those operations**.
 
-Ví dụ:
+For example:
 
 ```java
 interface Button {
@@ -97,62 +97,62 @@ interface Checkbox {
 }
 ```
 
-Ở đây:
+Here:
 
-- `Button.label()` cung cấp nhãn nút; `Button.render()` mô tả hình thức biểu diễn.
-- `Checkbox.checked()` cung cấp trạng thái hiện tại.
-- `Checkbox.withChecked(value)` yêu cầu một ô chọn với trạng thái mới; kiểu trả về là **`Checkbox`**, không rò rỉ `LightCheckbox` hay `DarkCheckbox`.
-- Cả hai loại đều có `render()`, nhưng **không vì thế phải kế thừa một interface chung chứa mọi thứ**. Mỗi loại vẫn có hợp đồng riêng.
+- `Button.label()` provides the button label; `Button.render()` describes its visual representation.
+- `Checkbox.checked()` provides the current state.
+- `Checkbox.withChecked(value)` requests a checkbox with a new state; the return type is **`Checkbox`**, without leaking `LightCheckbox` or `DarkCheckbox`.
+- Both types have `render()`, but **they do not have to inherit a single shared interface containing everything just because of that**. Each type still has its own contract.
 
-Để các concrete product thực sự **thay thế được nhau**, nên xác định thêm:
+For concrete products to be truly **substitutable**, it is good practice to also define:
 
-| Khía cạnh hợp đồng | Câu hỏi cần trả lời | Quy ước trong ví dụ |
+| Contract Aspect | Question to Answer | Convention in the Example |
 |---|---|---|
-| **Đầu vào hợp lệ (precondition)** | Nhãn rỗng hoặc `null` có được chấp nhận? | Nhãn `Button` phải khác `null` và không được để trống |
-| **Kết quả (postcondition)** | Phương thức có thể trả `null`? | `render()` trả chuỗi khác `null`; factory trả sản phẩm khác `null` |
-| **Trạng thái** | Có thay đổi đối tượng đang sử dụng không? | `Checkbox` bất biến; `withChecked` trả đối tượng mới |
-| **Ý nghĩa hành vi** | `checked()` có phản ánh trạng thái mà client yêu cầu? | Đúng; `withChecked(true).checked()` là `true` |
-| **Lỗi** | Khi vi phạm đầu vào, lỗi nào phát sinh? | Tạo `Button` với nhãn không hợp lệ ném `IllegalArgumentException` |
-| **Tính nhất quán** | Hành vi có giữ nguyên ý nghĩa qua Light/Dark? | Có; chỉ cách biểu diễn phụ thuộc họ |
-| **Vòng đời và tài nguyên** | Client có phải `close()` hay được giữ lại? | Ví dụ dùng các value object bất biến, không có tài nguyên cần đóng |
+| **Valid input (precondition)** | Are empty or `null` labels accepted? | `Button` label must be non-`null` and not blank |
+| **Result (postcondition)** | Can a method return `null`? | `render()` returns a non-`null` string; factory returns a non-`null` product |
+| **State** | Is the object in use mutated? | `Checkbox` is immutable; `withChecked` returns a new object |
+| **Behavioral semantics** | Does `checked()` reflect the state requested by the client? | Yes; `withChecked(true).checked()` is `true` |
+| **Errors** | When input is violated, what error occurs? | Creating a `Button` with an invalid label throws `IllegalArgumentException` |
+| **Consistency** | Does behavior keep the same meaning across Light/Dark? | Yes; only the rendering style depends on the family |
+| **Lifecycle and resources** | Must the client call `close()` or can it retain the object? | The example uses immutable value objects with no resources to close |
 
-Các quy ước ở bảng này là **quyết định thiết kế của ví dụ**, không phải nghĩa vụ mặc định của Abstract Factory. Trong hệ thống thật, có thể dùng sản phẩm mutable hoặc tài nguyên `AutoCloseable`, nhưng phải ghi rõ hành vi và quyền sở hữu trong API.
+The conventions in this table are **design decisions of the example**, not default obligations of Abstract Factory. In a real system, mutable products or `AutoCloseable` resources can be used, but behavior and ownership must be clearly documented in the API.
 
-### Hợp đồng không đồng nghĩa cách thực hiện
+### Contract Does Not Mean Identical Implementation
 
-Contract `render()` không buộc mọi sản phẩm phải tạo ra chuỗi giống hệt nhau: `LightButton` có thể dùng phong cách Light, còn `DarkButton` dùng phong cách Dark. Điều không được thay đổi là **ý nghĩa đối với client**: biểu diễn một nút hợp lệ có nhãn đã cung cấp.
+The `render()` contract does not force every product to produce the exact same string: `LightButton` can use the Light style, while `DarkButton` uses the Dark style. What must not change is **the meaning to the client**: representing a valid button with the provided label.
 
-Tương tự, contract `Checkbox.withChecked(true)` không quy định constructor hay thuật toán tạo ra giá trị mới. Nó chỉ quy định kết quả có trạng thái `true`, đối tượng gốc không đổi (nếu contract cam kết bất biến) và kết quả tiếp tục đáp ứng `Checkbox`.
+Similarly, the `Checkbox.withChecked(true)` contract does not dictate the constructor or algorithm used to produce the new value. It only dictates that the result has state `true`, the original object does not change (if the contract commits to immutability), and the result continues to satisfy `Checkbox`.
 
-Một interface chỉ có chữ ký mà không có quy ước ý nghĩa sẽ yếu: hai implementation vẫn có thể biên dịch thành công nhưng trả về hành vi trái ngược, khiến client không thể thay thế chúng an toàn.
+An interface with only signatures and no semantic conventions is weak: two implementations can still compile successfully yet return opposite behaviors, making it unsafe for the client to substitute them.
 
-## 4. Ví dụ Java 17: AbstractProduct giữ client độc lập với họ sản phẩm
+## 4. Java 17 Example: AbstractProduct Keeps the Client Independent of Product Families
 
-Đoạn mã dưới đây có thể lưu thành **`Demo.java`** và chạy với Java 17+. Để tập trung vào Abstract Factory, `render()` chỉ trả về chuỗi mô tả giao diện; đây không phải bộ render HTML hay GUI thực.
+The code below can be saved as **`Demo.java`** and run with Java 17+. To stay focused on Abstract Factory, `render()` only returns a string describing the UI; this is not a real HTML or GUI renderer.
 
 ```java
 import java.util.Objects;
 
-// AbstractProduct A: hợp đồng cho mọi loại nút bấm.
+// AbstractProduct A: contract for all button types.
 interface Button {
     String label();
     String render();
 }
 
-// AbstractProduct B: hợp đồng riêng cho ô chọn.
+// AbstractProduct B: separate contract for checkboxes.
 interface Checkbox {
     boolean checked();
     Checkbox withChecked(boolean value);
     String render();
 }
 
-// AbstractFactory: phương thức trả về AbstractProduct.
+// AbstractFactory: methods return AbstractProducts.
 interface UiFactory {
     Button createButton(String label);
     Checkbox createCheckbox(boolean checked);
 }
 
-// ConcreteProducts thuộc họ Light.
+// ConcreteProducts belonging to the Light family.
 record LightButton(String label) implements Button {
     LightButton {
         if (label == null || label.isBlank()) {
@@ -179,7 +179,7 @@ record LightCheckbox(boolean checked) implements Checkbox {
     }
 }
 
-// ConcreteProducts thuộc họ Dark.
+// ConcreteProducts belonging to the Dark family.
 record DarkButton(String label) implements Button {
     DarkButton {
         if (label == null || label.isBlank()) {
@@ -206,7 +206,7 @@ record DarkCheckbox(boolean checked) implements Checkbox {
     }
 }
 
-// Mỗi concrete factory tạo đủ sản phẩm cùng họ.
+// Each concrete factory creates all products of the same family.
 final class LightUiFactory implements UiFactory {
     @Override
     public Button createButton(String label) {
@@ -231,7 +231,7 @@ final class DarkUiFactory implements UiFactory {
     }
 }
 
-// Client chỉ biết các interface.
+// Client knows only the interfaces.
 final class PreferencesPage {
     private final UiFactory factory;
 
@@ -248,7 +248,7 @@ final class PreferencesPage {
 
         Checkbox selected = notification.withChecked(true);
         System.out.println(selected.render());
-        System.out.println(notification.checked()); // false: bản gốc không đổi
+        System.out.println(notification.checked()); // false: original unchanged
     }
 }
 
@@ -260,7 +260,7 @@ public class Demo {
 }
 ```
 
-Kết quả mô phỏng:
+Simulated output:
 
 ```text
 Light button: Lưu
@@ -273,19 +273,19 @@ Dark checkbox: true
 false
 ```
 
-**Tác dụng của AbstractProduct ở ví dụ này:**
+**The effect of AbstractProduct in this example:**
 
-1. `PreferencesPage` khai báo `Button save` và `Checkbox notification`, không khai báo các lớp Light/Dark.
-2. `UiFactory` trả về **đúng abstraction của từng loại sản phẩm**. Trình biên dịch biết `Button` có `label()/render()`, còn `Checkbox` có `checked()/withChecked()/render()`.
-3. Cả `LightButton` và `DarkButton` đều thỏa cùng contract về nhãn và biểu diễn; cả hai loại checkbox cùng giữ ý nghĩa của trạng thái.
-4. `withChecked(...)` giữ abstraction ở **giá trị được trả về tiếp theo**. Client không cần ép kiểu sản phẩm mới để dùng nó.
-5. Việc đổi từ Light sang Dark diễn ra ở nơi chọn `UiFactory`, không thay logic của `PreferencesPage`.
+1. `PreferencesPage` declares `Button save` and `Checkbox notification`, not the Light/Dark classes.
+2. `UiFactory` returns **the exact abstraction of each product type**. The compiler knows `Button` has `label()/render()`, and `Checkbox` has `checked()/withChecked()/render()`.
+3. Both `LightButton` and `DarkButton` satisfy the same contract for label and rendering; both checkbox types preserve the meaning of state.
+4. `withChecked(...)` preserves the abstraction on **the subsequent returned value**. The client does not need to cast the new product to use it.
+5. Switching from Light to Dark happens where `UiFactory` is chosen, without changing the logic of `PreferencesPage`.
 
-`record` được dùng để minh họa sản phẩm bất biến, phù hợp cho việc so sánh contract. Với nút bấm có tương tác thật, bạn có thể dùng class thường và bổ sung hành vi vào `Button`, miễn bảo đảm mọi concrete button có thể tuân thủ ý nghĩa của hợp đồng.
+`record` is used to illustrate immutable products, which is convenient for comparing contracts. For interactive real-world buttons, you can use regular classes and add behavior to `Button`, provided every concrete button can uphold the semantics of the contract.
 
-## 5. Cách các đối tượng cộng tác qua AbstractProduct
+## 5. How Objects Collaborate Through AbstractProduct
 
-Trong một lần chạy của `PreferencesPage`, chuỗi lời gọi diễn ra như sau:
+During a run of `PreferencesPage`, the call sequence occurs as follows:
 
 ```mermaid
 sequenceDiagram
@@ -297,91 +297,91 @@ sequenceDiagram
     C->>F: createButton("Lưu")
     F-->>C: Button
     C->>B: render()
-    B-->>C: Chuỗi biểu diễn nút
+    B-->>C: Button representation string
     C->>F: createCheckbox(false)
     F-->>C: Checkbox
     C->>X: withChecked(true)
-    X-->>C: Checkbox mới
+    X-->>C: New Checkbox
     C->>X: checked() / render()
-    X-->>C: Trạng thái và chuỗi biểu diễn
+    X-->>C: State and representation string
 ```
 
-Sơ đồ dùng kiểu interface để mô tả tương tác mà client nhìn thấy. Trong runtime, concrete factory và concrete product sẽ thực thi các lời gọi tương ứng.
+The diagram uses interface types to describe the interactions seen by the client. At runtime, the concrete factory and concrete products execute the corresponding calls.
 
-Hãy tách ba trách nhiệm:
+Let us separate the three responsibilities:
 
-- **Factory** quyết định lớp nào được tạo cho mỗi loại: `LightUiFactory` chọn `LightButton` và `LightCheckbox`.
-- **AbstractProduct** giới hạn các thao tác client được phép kỳ vọng: `Button.render()`, `Checkbox.checked()`...
-- **ConcreteProduct** quyết định cách thực hiện những thao tác ấy.
+- **Factory** decides which class is created for each type: `LightUiFactory` selects `LightButton` and `LightCheckbox`.
+- **AbstractProduct** restricts the operations the client is allowed to expect: `Button.render()`, `Checkbox.checked()`...
+- **ConcreteProduct** decides how those operations are carried out.
 
-Client không cần tham gia quyết định lớp thực thi khi sản phẩm đã được trả về. Vì vậy, AbstractProduct là điểm kết nối **phía sử dụng** trong pattern; AbstractFactory là điểm kết nối **phía tạo đối tượng**.
+The client does not need to participate in choosing the implementation class once the product is returned. Therefore, AbstractProduct is the **usage-side** connection point in the pattern; AbstractFactory is the **object-creation-side** connection point.
 
-### Hai cấp nhất quán
+### Two Levels of Consistency
 
-AbstractProduct đảm bảo một loại sản phẩm có thể được dùng qua cùng API. Nhưng **chỉ có product interface chưa đủ đảm bảo mọi sản phẩm cùng họ**.
+AbstractProduct guarantees that a product type can be used through the same API. However, **having only product interfaces is not enough to guarantee that all products belong to the same family**.
 
-Ví dụ, `LightUiFactory` trả về `LightButton` và `DarkCheckbox` vẫn có thể biên dịch: cả hai đều implement đúng product interface. Tuy nhiên, điều đó vi phạm mục tiêu kết hợp các sản phẩm **tương thích** của Abstract Factory. Concrete factory và các bài kiểm tra cần đảm bảo quy tắc họ sản phẩm.
+For example, `LightUiFactory` returning `LightButton` and `DarkCheckbox` can still compile: both implement the right product interfaces. However, that violates Abstract Factory's goal of combining **compatible** products. The concrete factory and tests must enforce the product-family rule.
 
-Nói cách khác:
+In other words:
 
-- **Đúng loại:** một sản phẩm trả về từ `createButton()` phải là `Button`.
-- **Đúng họ:** khi dùng `LightUiFactory`, các loại sản phẩm được tạo phải cùng thuộc họ Light theo chính sách hệ thống.
+- **Right type:** a product returned from `createButton()` must be a `Button`.
+- **Right family:** when using `LightUiFactory`, the created product types must all belong to the Light family per system policy.
 
-Hai điều kiện khác nhau và đều quan trọng.
+These are two distinct conditions and both are important.
 
-## 6. Thiết kế AbstractProduct: từ hành vi của client tới interface
+## 6. Designing AbstractProduct: From Client Behavior to Interface
 
-### Bước 1 — Xác định các *loại sản phẩm*, không phải từng biến thể
+### Step 1 — Identify *Product Types*, Not Individual Variants
 
-Hãy liệt kê những đối tượng client cần sử dụng: Button, Checkbox, Dialog... Mỗi loại là ứng viên cho một AbstractProduct riêng.
+List the objects the client needs to use: Button, Checkbox, Dialog... Each type is a candidate for a separate AbstractProduct.
 
-**Sai hướng:** bắt đầu tạo `LightButtonInterface` và `DarkButtonInterface` vì đang có hai theme. Cách chia theo biến thể khiến client khó thay thế sản phẩm, vì mỗi theme lại có một contract.
+**Wrong direction:** starting by creating `LightButtonInterface` and `DarkButtonInterface` because there are two themes. Splitting by variant makes it hard for the client to substitute products, since each theme has its own contract.
 
-**Đúng hướng:** các theme là **concrete variants**, còn `Button` là hợp đồng chung cho loại nút bấm.
+**Right direction:** themes are **concrete variants**, while `Button` is the shared contract for the button type.
 
-### Bước 2 — Xác định hành vi thiết yếu của từng loại
+### Step 2 — Identify Essential Behavior of Each Type
 
-Phân tích **client làm gì với sản phẩm**, rồi đưa các hành vi có ý nghĩa chung vào interface.
+Analyze **what the client does with the product**, then place behaviors with shared meaning into the interface.
 
-Ví dụ:
+For example:
 
-- Mọi nút cần cung cấp nhãn và cách biểu diễn: `Button.label()`, `Button.render()`.
-- Mọi checkbox cần trả trạng thái và biểu diễn: `Checkbox.checked()`, `Checkbox.render()`.
-- Nếu client cần chuyển trạng thái checkbox, thêm một hành vi với ý nghĩa nhất quán: `Checkbox.withChecked(value)`.
+- Every button needs to provide a label and rendering: `Button.label()`, `Button.render()`.
+- Every checkbox needs to return its state and render: `Checkbox.checked()`, `Checkbox.render()`.
+- If the client needs to toggle checkbox state, add a behavior with consistent semantics: `Checkbox.withChecked(value)`.
 
-Không nên đưa chi tiết `setDarkBorderColor()`, `getSwingComponent()` hay `getCssSelector()` vào `Button` chỉ vì một implementation đang dùng chúng. Những chi tiết đó khiến concrete product khác bị ép phụ thuộc vào công nghệ không liên quan.
+Do not put details like `setDarkBorderColor()`, `getSwingComponent()`, or `getCssSelector()` into `Button` just because one implementation uses them. Such details force other concrete products to depend on unrelated technologies.
 
-### Bước 3 — Viết rõ ràng quy tắc dữ liệu và lỗi
+### Step 3 — Clearly Document Data and Error Rules
 
-Các phương thức giống chữ ký nhưng khác hành vi sẽ khó thay thế. Tối thiểu, cần làm rõ:
+Methods with identical signatures but different behavior will be hard to substitute. At a minimum, clarify:
 
-- Có cho phép `null` hoặc chuỗi trống trong đầu vào không?
-- Khi lỗi xảy ra, ném ngoại lệ, trả kết quả lỗi, hay dùng một cơ chế đã thống nhất?
-- Phương thức có làm thay đổi trạng thái không? Nếu có thì thay đổi nào là quan sát được?
-- Kết quả có thể là `null` không?
-- Một lời gọi có sử dụng hoặc sở hữu tài nguyên cần đóng hay không?
+- Are `null` or blank strings allowed in inputs?
+- When an error occurs, is an exception thrown, an error result returned, or a unified mechanism used?
+- Does the method mutate state? If so, what changes are observable?
+- Can the result be `null`?
+- Does a call use or own resources that need to be closed?
 
-Ví dụ, nếu client kỳ vọng `Button.label()` không bao giờ rỗng nhưng `DarkButton` lại chấp nhận và trả về chuỗi rỗng, cả hai cùng implement interface mà **không đồng nhất hợp đồng ngữ nghĩa**.
+For example, if the client expects `Button.label()` never to be empty, yet `DarkButton` accepts and returns an empty string, both implement the interface while **not sharing the same semantic contract**.
 
-### Bước 4 — Giữ nguyên tắc thay thế (LSP)
+### Step 4 — Preserve Substitutability (LSP)
 
-Theo tinh thần **Liskov Substitution Principle**, client nên sử dụng được `LightButton` và `DarkButton` qua cùng kiểu `Button` mà không làm sai các giả định hợp lệ về hợp đồng.
+In the spirit of the **Liskov Substitution Principle**, the client should be able to use `LightButton` and `DarkButton` through the same `Button` type without breaking valid assumptions about the contract.
 
-Một concrete product không nên:
+A concrete product should not:
 
-- Đòi thêm điều kiện đầu vào khắt khe hơn so với contract của `Button`.
-- Trả kết quả vi phạm điều kiện đã được cam kết.
-- Đột ngột ném `UnsupportedOperationException` cho hành vi mà interface coi là bắt buộc.
-- Thay đổi ý nghĩa `checked()` thành “đã bị vô hiệu hóa” ở một họ sản phẩm.
+- Impose stricter input preconditions than the `Button` contract.
+- Return results that violate promised postconditions.
+- Suddenly throw `UnsupportedOperationException` for a behavior that the interface considers mandatory.
+- Change the meaning of `checked()` to "disabled" in one product family.
 
-Interface trong Java bảo đảm **khả năng gọi phương thức**, còn LSP yêu cầu **khả năng thay thế về hành vi**. Đây là điểm phải xác minh trong review và kiểm thử.
+Java interfaces guarantee **method callability**, while LSP requires **behavioral substitutability**. This must be verified during code review and testing.
 
-### Bước 5 — Tránh AbstractProduct quá lớn
+### Step 5 — Avoid Overly Large AbstractProducts
 
-Đừng đưa mọi thao tác của mọi widget vào một interface chung:
+Do not cram every operation of every widget into one shared interface:
 
 ```java
-// Thiết kế kém: Button bị buộc hỗ trợ cả trạng thái của Checkbox.
+// Poor design: Button is forced to support Checkbox's state as well.
 interface GiantWidget {
     void click();
     boolean checked();
@@ -390,36 +390,36 @@ interface GiantWidget {
 }
 ```
 
-Nếu `LightButton` phải implement `checked()` bằng một giá trị giả hoặc ném lỗi, interface đang gộp các trách nhiệm không liên quan.
+If `LightButton` has to implement `checked()` with a dummy value or throw an error, the interface is bundling unrelated responsibilities.
 
-Nên có **`Button` và `Checkbox` độc lập**, mỗi interface mô tả hành vi của loại sản phẩm đó. Đây cũng là cách áp dụng **Interface Segregation Principle**: client chỉ phụ thuộc các thao tác cần thiết.
+There should be **independent `Button` and `Checkbox` interfaces**, each describing the behavior of that product type. This is also how the **Interface Segregation Principle** is applied: clients depend only on the operations they need.
 
-Nếu nhiều loại sản phẩm thực sự có khả năng chung, có thể trích một interface nhỏ như `Renderable`. Nhưng không cần tạo thêm abstraction chỉ vì một phương thức tình cờ cùng tên.
+If multiple product types genuinely share a capability, a small interface such as `Renderable` can be extracted. However, do not create an extra abstraction simply because a method happens to share the same name.
 
-## 7. Phân biệt AbstractProduct với những thành phần dễ nhầm
+## 7. Distinguishing AbstractProduct from Easily Confused Components
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| **AbstractProduct** | Hợp đồng công khai của **một loại sản phẩm** | `Button` |
-| **ConcreteProduct** | Hiện thực một biến thể của loại sản phẩm | `DarkButton` |
-| **AbstractFactory** | Hợp đồng tạo ra **nhiều loại sản phẩm trong một họ** | `UiFactory` |
-| **ConcreteFactory** | Tạo các concrete product tương thích với một họ | `DarkUiFactory` |
-| **Interface chung cấp cao khác** | Hợp đồng khả năng được nhiều loại chia sẻ, nếu thật sự cần | `Renderable` |
+| **AbstractProduct** | Public contract of **one product type** | `Button` |
+| **ConcreteProduct** | Implementation of one variant of a product type | `DarkButton` |
+| **AbstractFactory** | Contract for creating **multiple product types in one family** | `UiFactory` |
+| **ConcreteFactory** | Creates concrete products compatible with one family | `DarkUiFactory` |
+| **Other high-level shared interface** | Capability contract shared across multiple types, if genuinely needed | `Renderable` |
 
-Một số nhầm lẫn điển hình:
+Some typical confusions:
 
-**Nhầm 1 — Chỉ cần AbstractFactory là đủ.**
+**Confusion 1 — AbstractFactory alone is enough.**
 
 ```java
-// Factory đã trừu tượng, nhưng kiểu trả về vẫn khóa vào họ Light.
+// The factory is abstract, yet the return type is still locked to the Light family.
 interface BadUiFactory {
     LightButton createButton(String label);
 }
 ```
 
-Nếu `LightButton` là lớp cụ thể, client bị buộc biết lớp đó. Hãy khai báo `Button createButton(String label)` để trừu tượng hóa **đối tượng trả về**.
+If `LightButton` is a concrete class, the client is forced to know that class. Declare `Button createButton(String label)` to abstract **the returned object**.
 
-**Nhầm 2 — Dùng `Object` để tránh tạo product interface.**
+**Confusion 2 — Using `Object` to avoid creating product interfaces.**
 
 ```java
 interface WeakUiFactory {
@@ -427,45 +427,45 @@ interface WeakUiFactory {
 }
 ```
 
-Client sẽ phải kiểm tra kiểu/ép kiểu để gọi `render()`. Kiểu `Object` che mất thông tin ngữ nghĩa cần thiết, trong khi `Button` vừa giúp trừu tượng hóa vừa an toàn về kiểu.
+The client will have to type-check/cast to call `render()`. The `Object` type hides necessary semantic information, whereas `Button` provides both abstraction and type safety.
 
-**Nhầm 3 — Một AbstractProduct đại diện cho cả họ.**
+**Confusion 3 — One AbstractProduct represents the entire family.**
 
-Họ Light không phải một loại sản phẩm để client gọi `render()`. Họ là tập hợp các **biến thể tương thích** của những loại khác nhau. `Button` và `Checkbox` mới là AbstractProduct; `LightUiFactory` lựa chọn các implementation của chúng.
+The Light family is not a product type on which the client calls `render()`. A family is a collection of **compatible variants** of different types. `Button` and `Checkbox` are the AbstractProducts; `LightUiFactory` selects their implementations.
 
-**Nhầm 4 — AbstractProduct bắt buộc phải là `interface`.**
+**Confusion 4 — AbstractProduct must be an `interface`.**
 
-Một **abstract class** cũng có thể làm AbstractProduct, ví dụ khi cần chia sẻ mã hoặc trạng thái chung thật sự. Đánh đổi là Java chỉ cho phép kế thừa một class, và base class có thể làm các concrete product phụ thuộc chặt vào cấu trúc bên trong. Nếu mục tiêu là định nghĩa khả năng sử dụng độc lập implementation, `interface` thường đơn giản hơn.
+An **abstract class** can also serve as an AbstractProduct—for example, when genuinely shared code or state is needed. The trade-off is that Java only allows single class inheritance, and a base class can tightly couple concrete products to its internal structure. If the goal is to define implementation-independent usage capabilities, an `interface` is usually simpler.
 
-## 8. Mở rộng họ sản phẩm và mở rộng loại sản phẩm
+## 8. Extending Product Families vs. Extending Product Types
 
-Giả sử cần thêm theme **High Contrast**:
+Suppose we need to add a **High Contrast** theme:
 
-- Tạo `HighContrastButton implements Button`.
-- Tạo `HighContrastCheckbox implements Checkbox`.
-- Tạo `HighContrastUiFactory implements UiFactory`.
+- Create `HighContrastButton implements Button`.
+- Create `HighContrastCheckbox implements Checkbox`.
+- Create `HighContrastUiFactory implements UiFactory`.
 
-Nếu những contract hiện tại đã đủ, client `PreferencesPage` **không cần sửa**. Đây là lợi ích nổi bật của việc chọn đúng AbstractProduct ngay từ đầu.
+If the existing contracts are sufficient, the `PreferencesPage` client **does not need to be modified**. This is a standout benefit of choosing the right AbstractProducts from the start.
 
-Ngược lại, nếu bổ sung **một loại sản phẩm mới `Dialog`**, cần:
+Conversely, if adding **a new product type `Dialog`**, we need to:
 
-1. Thiết kế **AbstractProduct mới** `Dialog` dựa trên hành vi thực tế client cần.
-2. Thêm `Dialog createDialog(...)` vào `UiFactory`.
-3. Triển khai concrete dialog trong **từng họ**.
-4. Cập nhật các concrete factory để tạo dialog đúng họ.
+1. Design a **new AbstractProduct** `Dialog` based on the actual behavior the client needs.
+2. Add `Dialog createDialog(...)` to `UiFactory`.
+3. Implement a concrete dialog in **each family**.
+4. Update the concrete factories to create the family-appropriate dialog.
 
-Vì vậy, Abstract Factory thường thuận lợi cho việc **thêm họ** hơn là thêm **loại sản phẩm**, bởi loại mới làm thay đổi factory contract và ảnh hưởng đến tất cả concrete factory. Không nên vì muốn mở rộng nhanh mà nhét một phương thức trả `Object` vào factory rồi để client tự xử lý.
+Therefore, Abstract Factory is generally more favorable for **adding families** than adding **product types**, because a new type changes the factory contract and affects all concrete factories. Do not shove an `Object`-returning method into the factory just for quick extension and leave the client to handle it.
 
-Nếu sản phẩm mới chỉ cần ở một số client, hãy xem xét phạm vi factory interface và việc phân tách hợp đồng. Không phải mọi khả năng tùy chọn đều phải thêm vào một AbstractFactory duy nhất.
+If the new product is only needed by some clients, review the scope of the factory interface and contract splitting. Not every optional capability has to be added to a single `AbstractFactory`.
 
-## 9. Kiểm tra contract của AbstractProduct
+## 9. Verifying the AbstractProduct Contract
 
-Việc có cùng interface chưa chứng minh các concrete product có **hành vi tương thích**. Nên áp dụng cùng một nhóm kiểm tra cho mọi concrete factory, sau đó bổ sung kiểm tra đặc thù của từng họ.
+Having the same interface does not prove that concrete products have **compatible behavior**. The same group of checks should be applied to every concrete factory, followed by family-specific checks.
 
-Một kiểm thử hợp đồng đơn giản (dùng các class ở ví dụ Java trước) có thể viết như sau:
+A simple contract test (using the classes from the earlier Java example) can be written as follows:
 
 ```java
-// Đặt các phương thức này trong một lớp kiểm thử hoặc lớp Demo.
+// Place these methods in a test class or the Demo class.
 static void check(boolean condition, String message) {
     if (!condition) {
         throw new AssertionError(message);
@@ -488,31 +488,30 @@ static void verifyProductContracts(UiFactory factory, String family) {
     check(!original.checked(), "Original checkbox must stay unchanged");
     check(updated.render() != null, "Checkbox render must not be null");
 
-    // Quy ước biểu diễn riêng của ví dụ: tên họ ở đầu chuỗi.
+    // Rendering convention specific to the example: family name at the start of the string.
     check(button.render().startsWith(family + " button:"),
             "Button belongs to a different family");
     check(updated.render().startsWith(family + " checkbox:"),
             "Checkbox belongs to a different family");
 }
 
-// Ví dụ gọi:
+// Example calls:
 // verifyProductContracts(new LightUiFactory(), "Light");
 // verifyProductContracts(new DarkUiFactory(), "Dark");
 ```
 
-Trong code ứng dụng thực tế, việc xác minh “đúng họ” nên dựa trên **thuộc tính nghiệp vụ có ý nghĩa** hoặc hành vi quan sát được; không nhất thiết dùng tiền tố chuỗi như ví dụ mô phỏng.
+In real application code, verifying "right family" should rely on **meaningful business attributes** or observable behavior; it does not have to use string prefixes like in the simulated example.
 
-Cần kiểm thử cả trường hợp không hợp lệ, chẳng hạn `createButton(null)` và `createButton(" ")`, để bảo đảm các concrete factory cùng tuân theo quy định về đầu vào. Nếu có nhiều concrete factory, có thể dùng **parameterized tests** để chạy cùng bộ kiểm thử contract qua mọi implementation.
+Invalid cases should also be tested, such as `createButton(null)` and `createButton(" ")`, to ensure all concrete factories adhere to the same input rules. If there are multiple concrete factories, **parameterized tests** can be used to run the same contract test suite across every implementation.
 
-### Checklist tự đánh giá
+### Self-Evaluation Checklist
 
-- [ ] Mỗi **loại** sản phẩm có AbstractProduct phù hợp; không đặt interface riêng chỉ vì khác theme/vendor.
-- [ ] Factory interface trả đúng product interface và không buộc client biết concrete class.
-- [ ] Các phương thức AbstractProduct phản ánh nhu cầu thực của client và có ý nghĩa nhất quán.
-- [ ] Các concrete product không tăng điều kiện đầu vào hoặc làm yếu hậu điều kiện của hợp đồng.
-- [ ] Client không cần `instanceof`, ép kiểu hay import lớp concrete để sử dụng hành vi thông thường.
-- [ ] Mỗi concrete factory tạo các sản phẩm đúng họ và có thể phối hợp.
-- [ ] Quy tắc về trạng thái, `null`, ngoại lệ và quyền sở hữu tài nguyên được xác định rõ.
+- [ ] Each product **type** has an appropriate AbstractProduct; no separate interfaces are created solely for different themes/vendors.
+- [ ] The factory interface returns the proper product interfaces and does not force the client to know concrete classes.
+- [ ] AbstractProduct methods reflect actual client needs and have consistent semantics.
+- [ ] Concrete products do not strengthen input preconditions or weaken contract postconditions.
+- [ ] The client does not need `instanceof`, type casting, or imports of concrete classes for normal behavior.
+- [ ] Each concrete factory creates products of the right family that can work together.
+- [ ] Rules for state, `null`, exceptions, and resource ownership are clearly defined.
 
-**Ghi nhớ:** AbstractProduct là **hợp đồng sử dụng của từng loại sản phẩm** trong Abstract Factory. Nó không quyết định sản phẩm nào được tạo; nhiệm vụ đó thuộc về AbstractFactory và ConcreteFactory. Khi các concrete product tuân thủ cùng một hợp đồng ngữ nghĩa, client có thể làm việc qua abstraction, còn factory có thể thay toàn bộ họ sản phẩm mà không buộc client viết lại logic sử dụng.
-
+**Key Takeaway:** AbstractProduct is **the usage contract of each product type** in Abstract Factory. It does not decide which products are created; that duty belongs to AbstractFactory and ConcreteFactory. When concrete products adhere to the same semantic contract, the client can work through abstractions, and the factory can swap an entire product family without forcing the client to rewrite its usage logic.

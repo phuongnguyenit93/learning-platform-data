@@ -1,129 +1,129 @@
-# Certificate warning: hiểu và xử lý cảnh báo chứng chỉ HTTPS
+# Certificate Warnings: Understanding and Handling HTTPS Certificate Alerts
 
-## 1. Certificate warning có ý nghĩa gì?
+## 1. What Does a Certificate Warning Mean?
 
-Khi truy cập một website qua HTTPS, trình duyệt thiết lập kết nối TLS và kiểm tra chứng chỉ số mà server cung cấp. Chứng chỉ giúp xác minh server đang trình bày danh tính phù hợp với hostname người dùng truy cập, đồng thời thiết lập cơ sở tin cậy cho kênh được mã hóa.
+When accessing a website over HTTPS, the browser establishes a TLS connection and checks the digital certificate provided by the server. The certificate helps verify that the server presents an identity matching the hostname the user is accessing while establishing a trust basis for the encrypted channel.
 
-Nếu browser không xác minh được chứng chỉ, nó có thể hiển thị trang cảnh báo như “Your connection is not private”, “Potential Security Risk Ahead” hoặc thông báo tương đương. Tên và mã lỗi cụ thể khác nhau theo browser.
+If the browser cannot verify the certificate, it may display a warning page such as “Your connection is not private”, “Potential Security Risk Ahead”, or an equivalent message. Exact wording and error codes vary by browser.
 
-**Certificate warning** nghĩa là browser không thể xác nhận đầy đủ danh tính TLS của endpoint theo chính sách tin cậy hiện tại. TLS có thể đã thương lượng được các tham số mã hóa, nhưng browser không chấp nhận danh tính peer nên thường chặn việc tiếp tục trao đổi dữ liệu ứng dụng. Một attacker đứng giữa có thể giả mạo endpoint và đọc hoặc sửa dữ liệu nếu người dùng bỏ qua cảnh báo.
+A **certificate warning** means the browser cannot fully confirm the endpoint's TLS identity under its current trust policy. TLS may have negotiated encryption parameters, but the browser rejects the peer's identity and therefore normally blocks continuing to exchange application data. An attacker on the path could impersonate the endpoint and read or alter data if the user bypasses the warning.
 
-Không phải mọi cảnh báo đều chứng minh website đang bị tấn công. Nguyên nhân có thể là chứng chỉ hết hạn, sai hostname, thiếu intermediate certificate, đồng hồ máy sai, cấu hình CDN/load balancer chưa đồng bộ, captive portal hoặc TLS inspection của mạng doanh nghiệp. Dù nguyên nhân là gì, không nên bỏ qua cảnh báo trên một website thật khi chưa xác định và khắc phục được vấn đề.
+Not every warning proves a website is under attack. Causes can include an expired certificate, a hostname mismatch, a missing intermediate certificate, an inaccurate device clock, unsynchronized CDN/load balancer configuration, a captive portal, or corporate network TLS inspection. Regardless of the cause, never bypass a warning on a real website before identifying and resolving the issue.
 
-Trong module bảo mật trình duyệt, certificate warning gắn với TLS, certificate chain, hostname verification, HSTS, secure cookies, origin và các security headers. Bài học này giải thích cách browser đánh giá chứng chỉ, những lỗi thường gặp và quy trình chẩn đoán an toàn.
+In the browser security module, certificate warnings connect to TLS, certificate chains, hostname verification, HSTS, secure cookies, origins, and security headers. This lesson explains how browsers evaluate certificates, common errors, and a safe diagnostic workflow.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích các bước cơ bản browser dùng để xác minh TLS certificate.
-- Nhận diện lỗi hostname/SAN, thời hạn, trust chain và certificate authority.
-- Phân biệt lỗi cấu hình với dấu hiệu có thể liên quan đến MITM.
-- Hiểu HSTS khiến browser xử lý certificate error nghiêm ngặt hơn ra sao.
-- Kiểm tra certificate bằng browser, curl và OpenSSL.
-- Thiết lập quy trình cấp mới, gia hạn, triển khai và giám sát chứng chỉ.
+- Explain the basic steps browsers use to verify a TLS certificate.
+- Identify hostname/SAN, expiration, trust chain, and certificate authority errors.
+- Distinguish configuration errors from indicators that may point to MITM.
+- Understand how HSTS makes browser handling of certificate errors stricter.
+- Inspect certificates using browsers, `curl`, and OpenSSL.
+- Establish workflows for certificate issuance, renewal, deployment, and monitoring.
 
-## 2. Browser xác minh chứng chỉ trong TLS như thế nào?
+## 2. How Does the Browser Verify Certificates in TLS?
 
-Khi kết nối HTTPS, server gửi certificate trong quá trình TLS handshake. Browser kiểm tra chứng chỉ và chuỗi chứng chỉ trước khi tin cậy danh tính server.
+When connecting via HTTPS, the server sends its certificate during the TLS handshake. The browser inspects the certificate and certificate chain before trusting the server's identity.
 
-Quy trình khái quát:
+High-level flow:
 
 ```text
-Người dùng mở https://shop.example.com
+User opens https://shop.example.com
                  │
                  ▼
-Browser bắt đầu TLS handshake
+Browser initiates TLS handshake
                  │
                  ▼
-Server gửi certificate và intermediate chain
+Server sends certificate and intermediate chain
                  │
                  ▼
-Browser kiểm tra hostname, thời hạn,
-chữ ký, mục đích sử dụng và trust chain
+Browser checks hostname, validity,
+signature, usage, and trust chain
                  │
           ┌──────┴──────┐
           │             │
           ▼             ▼
-     Hợp lệ         Không hợp lệ
+        Valid        Invalid
           │             │
           ▼             ▼
-Tiếp tục TLS      Hiển thị certificate
-handshake          warning / chặn kết nối
+Continue TLS      Display certificate
+handshake         warning / block connection
           │
           ▼
-Kênh HTTPS được thiết lập
+HTTPS channel established
 ```
 
-Các kiểm tra chính gồm:
+Primary checks include:
 
-1. **Hostname verification:** certificate có hợp lệ cho hostname trong URL hay không.
-2. **Validity period:** thời điểm hiện tại có nằm trong `Not Before` và `Not After` không.
-3. **Trust chain:** certificate có thể nối tới một root CA được trust store tin cậy không.
-4. **Signature và thuật toán:** chữ ký, key và thuật toán có đáp ứng chính sách browser không.
-5. **Extended Key Usage và constraints:** certificate có được cấp cho mục đích TLS server và tuân thủ các ràng buộc liên quan không.
-6. **Revocation/status:** browser có phát hiện certificate bị thu hồi hoặc trạng thái không hợp lệ theo cơ chế mà browser sử dụng hay không.
+1. **Hostname verification:** whether the certificate is valid for the hostname in the URL.
+2. **Validity period:** whether the current time falls between `Not Before` and `Not After`.
+3. **Trust chain:** whether the certificate chains to a root CA trusted by the trust store.
+4. **Signature and algorithms:** whether signatures, keys, and algorithms meet browser policy.
+5. **Extended Key Usage and constraints:** whether the certificate was issued for TLS server authentication and adheres to relevant constraints.
+6. **Revocation/status:** whether the browser detects a revoked certificate or invalid status via the mechanisms it uses.
 
-Các browser có thể khác nhau về trust store, chính sách thuật toán, Certificate Transparency và cách xử lý truy vấn trạng thái thu hồi. Vì vậy, cùng một endpoint đôi khi có biểu hiện khác nhau trên các máy hoặc browser khác nhau.
+Browsers may differ in trust stores, algorithm policies, Certificate Transparency requirements, and how they handle revocation status queries. Consequently, the same endpoint can sometimes behave differently across machines or browsers.
 
-### 2.1 Mã hóa không đồng nghĩa với xác thực server
+### 2.1 Encryption Does Not Equal Server Authentication
 
-TLS cung cấp kênh được mã hóa và xác thực endpoint khi chứng chỉ được kiểm tra thành công. Nếu browser cảnh báo certificate, người dùng không nên kết luận rằng kết nối vẫn an toàn chỉ vì biểu tượng hoặc giao thức hiển thị HTTPS.
+TLS provides an encrypted channel and authenticates the endpoint when certificate verification succeeds. If the browser displays a certificate warning, users must not assume the connection is still safe merely because an icon or protocol shows HTTPS.
 
-Một kẻ tấn công có thể tạo một kết nối TLS được mã hóa tới chính họ. Điều cần xác minh là danh tính trong certificate có khớp hostname và chain có được trust hay không.
+An attacker can establish an encrypted TLS connection to themselves. What must be verified is whether the identity in the certificate matches the hostname and whether the chain is trusted.
 
-## 3. Những thành phần quan trọng trong certificate
+## 3. Important Components of a Certificate
 
-Một server certificate thường chứa:
+A server certificate typically contains:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Subject | Danh tính được certificate mô tả; có thể chứa thông tin tổ chức/hostname tùy loại chứng chỉ. |
-| Subject Alternative Name (SAN) | Danh sách DNS names hoặc IP addresses mà certificate bảo vệ. |
-| Issuer | CA đã ký certificate trực tiếp. |
-| Not Before / Not After | Khoảng thời gian certificate có hiệu lực. |
-| Public key | Khóa công khai dùng trong cơ chế TLS tương ứng. |
-| Signature algorithm | Thuật toán CA dùng để ký certificate. |
-| Extended Key Usage (EKU) | Mục đích sử dụng, ví dụ TLS Web Server Authentication. |
-| Basic Constraints | Cho biết certificate có phải CA certificate và các ràng buộc liên quan. |
+| Subject | Identity described by the certificate; may contain organization/hostname information depending on certificate type. |
+| Subject Alternative Name (SAN) | List of DNS names or IP addresses protected by the certificate. |
+| Issuer | The CA that directly signed the certificate. |
+| Not Before / Not After | Time interval during which the certificate is valid. |
+| Public key | Public key used in the corresponding TLS mechanism. |
+| Signature algorithm | Algorithm used by the CA to sign the certificate. |
+| Extended Key Usage (EKU) | Intended usage, such as TLS Web Server Authentication. |
+| Basic Constraints | Indicates whether the certificate is a CA certificate and related constraints. |
 
-### 3.1 SAN và hostname verification
+### 3.1 SAN and Hostname Verification
 
-Với website hiện đại, browser kiểm tra hostname theo Subject Alternative Name (SAN). Ví dụ certificate có SAN:
+For modern websites, browsers check the hostname against the Subject Alternative Name (SAN). For example, if a certificate has SANs:
 
 ```text
 DNS:shop.example.com
 DNS:www.example.com
 ```
 
-thì certificate có thể hợp lệ cho hai hostname đó, nếu các kiểm tra khác cũng đạt.
+then the certificate can be valid for those two hostnames, provided other checks also pass.
 
-Nếu người dùng truy cập `api.example.com` nhưng certificate chỉ có `shop.example.com`, browser sẽ báo lỗi hostname mismatch. Việc hai hostname cùng thuộc một domain gốc không làm certificate tự động hợp lệ.
+If a user visits `api.example.com` while the certificate only contains `shop.example.com`, the browser reports a hostname mismatch error. Sharing the same parent domain does not automatically make a certificate valid.
 
-Không nên dựa vào Common Name (CN) như cơ chế thay thế SAN trong triển khai hiện đại. Certificate cho HTTPS cần có SAN phù hợp với hostname thực tế.
+Do not rely on Common Name (CN) as a substitute for SAN in modern deployments. Certificates for HTTPS must include SANs matching the actual hostnames.
 
-### 3.2 Wildcard certificate có phạm vi giới hạn
+### 3.2 Wildcard Certificates Have Limited Scope
 
-Certificate có SAN `*.example.com` thường bao phủ một nhãn con như `shop.example.com` hoặc `api.example.com`. Nó không bao phủ `example.com` và cũng không bao phủ nhiều cấp như `a.shop.example.com`.
+A certificate with SAN `*.example.com` typically covers one sub-label such as `shop.example.com` or `api.example.com`. It does not cover `example.com` nor multiple levels such as `a.shop.example.com`.
 
-Nếu hệ thống phục vụ cả domain gốc lẫn subdomain, cần liệt kê các DNS names phù hợp trong SAN hoặc cấp certificate riêng.
+If a system serves both the root domain and subdomains, list all appropriate DNS names in the SAN or issue separate certificates.
 
-### 3.3 Scheme, host và port
+### 3.3 Scheme, Host, and Port
 
-Certificate xác minh danh tính hostname, không phải một URL path cụ thể. `https://shop.example.com/orders` và `https://shop.example.com/profile` dùng cùng hostname; certificate không giới hạn quyền truy cập theo path.
+A certificate verifies hostname identity, not a specific URL path. `https://shop.example.com/orders` and `https://shop.example.com/profile` share the same hostname; certificates do not restrict access by path.
 
-Port cũng không được liệt kê như một phần của DNS SAN. Browser kiểm tra hostname trong URL và các quy tắc TLS; việc ứng dụng chạy trên port nào không biến một certificate sai hostname thành hợp lệ.
+Ports are also not listed as part of a DNS SAN. Browsers verify the hostname in the URL and TLS rules; whichever port an application listens on does not turn a hostname-mismatched certificate into a valid one.
 
-## 4. Certificate chain và CA trust
+## 4. Certificate Chains and CA Trust
 
-Browser thường không tin certificate server chỉ vì server tự gửi nó. Browser cần xây dựng được một chuỗi chữ ký hợp lệ tới một root CA có trong trust store mà browser/OS sử dụng.
+Browsers normally do not trust a server certificate simply because the server sends it. The browser must build a valid signature chain to a root CA present in the trust store used by the browser/OS.
 
-Một chuỗi phổ biến:
+A common chain:
 
 ```text
-Root CA (đã được trust store tin cậy)
-          │ ký
+Root CA (trusted by trust store)
+          │ signs
           ▼
 Intermediate CA
-          │ ký
+          │ signs
           ▼
 Leaf certificate (shop.example.com)
           │
@@ -131,290 +131,290 @@ Leaf certificate (shop.example.com)
 TLS server
 ```
 
-Server thường cần gửi leaf certificate cùng các intermediate certificates cần thiết. Root certificate thường đã có trong trust store của client và không cần server gửi lại.
+Servers usually need to send the leaf certificate together with required intermediate certificates. Root certificates are generally already in the client's trust store and do not need to be sent by the server.
 
-### 4.1 Lỗi thiếu intermediate certificate
+### 4.1 Missing Intermediate Certificate Errors
 
-Nếu server chỉ gửi leaf certificate mà bỏ intermediate, một số client có thể không xây dựng được chain hoàn chỉnh. Một số browser hoặc hệ điều hành có thể tìm intermediate từ cache hoặc cơ chế tải bổ sung, khiến lỗi chỉ xuất hiện trên một số thiết bị.
+If a server sends only the leaf certificate and omits intermediates, some clients may fail to build a complete chain. Certain browsers or operating systems may retrieve intermediates from cache or additional fetching mechanisms, causing the error to appear only on some devices.
 
-Không dựa vào khả năng tự tải intermediate của client. Cấu hình server/CDN nên gửi đầy đủ intermediate chain theo yêu cầu của CA.
+Do not rely on a client's ability to auto-fetch intermediates. Server/CDN configurations should serve the complete intermediate chain as required by the CA.
 
-### 4.2 Self-signed certificate
+### 4.2 Self-Signed Certificates
 
-Certificate tự ký không được trust store công khai tin cậy theo mặc định. Nó có thể phù hợp cho lab hoặc mạng nội bộ khi một CA nội bộ được cài đặt và quản lý có chủ đích, nhưng certificate tự ký tùy tiện sẽ tạo cảnh báo cho người dùng.
+Self-signed certificates are not trusted by public trust stores by default. They may be suitable for labs or internal networks where an internal CA is intentionally installed and managed, but arbitrary self-signed certificates trigger warnings for users.
 
-Trong production public website, dùng certificate từ CA được browser tin cậy. Với hệ thống nội bộ, dùng private PKI có quy trình phân phối root CA an toàn và quản lý vòng đời chứng chỉ.
+For production public websites, use certificates from CAs trusted by browsers. For internal systems, use a private PKI with secure root CA distribution and lifecycle management.
 
-### 4.3 Trust store khác nhau giữa thiết bị
+### 4.3 Trust Stores Differ Across Devices
 
-Browser có thể dùng trust store riêng hoặc dựa vào trust store của hệ điều hành. Máy cũ có thể thiếu root CA mới; thiết bị doanh nghiệp có thể cài private root CA; container hoặc runtime server có thể có CA bundle khác máy người dùng.
+Browsers may use their own trust store or rely on the operating system's trust store. Older machines may lack newer root CAs; corporate devices may have private root CAs installed; containers or server runtimes may have a different CA bundle than user machines.
 
-Vì vậy, cần kiểm tra lỗi trên nhiều môi trường và xác định trust store thực tế của client. Không khắc phục bằng cách yêu cầu mọi người cài một root CA không rõ nguồn gốc.
+Therefore, test errors across multiple environments and verify the client's actual trust store. Never fix the problem by asking everyone to install an unknown root CA.
 
-## 5. Các loại certificate warning thường gặp
+## 5. Common Types of Certificate Warnings
 
-Thông báo cụ thể tùy browser, nhưng có thể nhóm theo nguyên nhân:
+Exact wording varies by browser, but warnings can be grouped by cause:
 
-| Nhóm lỗi | Ví dụ mã/thông báo | Nguyên nhân thường gặp |
+| Error Group | Example Code/Message | Common Cause |
 | --- | --- | --- |
-| Hostname mismatch | `NET::ERR_CERT_COMMON_NAME_INVALID` hoặc tên tương đương | SAN không chứa hostname người dùng truy cập; CDN/SNI chọn nhầm certificate. |
-| Certificate hết hạn hoặc chưa có hiệu lực | `NET::ERR_CERT_DATE_INVALID` | Certificate đã quá `Not After`, chưa tới `Not Before` hoặc đồng hồ client sai. |
-| CA không được tin cậy | `NET::ERR_CERT_AUTHORITY_INVALID` | Self-signed, thiếu chain, root CA không có trong trust store hoặc TLS inspection không được tin cậy. |
-| Certificate bị thu hồi | Revoked certificate error | CA đã thu hồi certificate, ví dụ do private key bị lộ hoặc cấp sai. |
-| Chain không hợp lệ | Authority/issuer/chain error | Intermediate thiếu, chữ ký sai hoặc chain không thể xây dựng tới root tin cậy. |
-| Thuật toán hoặc key không còn được chấp nhận | Weak signature/key hoặc policy error | Certificate dùng thuật toán, key size hoặc tham số không đáp ứng chính sách hiện tại. |
-| Lỗi chính sách bổ sung | Certificate Transparency hoặc constraint error | Certificate không đáp ứng chính sách browser/CA tương ứng. |
+| Hostname mismatch | `NET::ERR_CERT_COMMON_NAME_INVALID` or equivalent | SAN does not include the accessed hostname; CDN/SNI selected the wrong certificate. |
+| Expired or not-yet-valid certificate | `NET::ERR_CERT_DATE_INVALID` | Certificate passed `Not After`, has not reached `Not Before`, or client clock is wrong. |
+| Untrusted CA | `NET::ERR_CERT_AUTHORITY_INVALID` | Self-signed, missing chain, root CA absent from trust store, or untrusted TLS inspection. |
+| Revoked certificate | Revoked certificate error | CA revoked the certificate, e.g., due to private key leak or misissuance. |
+| Invalid chain | Authority/issuer/chain error | Missing intermediate, invalid signature, or chain cannot build to a trusted root. |
+| Unacceptable algorithm or key | Weak signature/key or policy error | Certificate uses an algorithm, key size, or parameters failing current policy. |
+| Additional policy errors | Certificate Transparency or constraint error | Certificate fails corresponding browser/CA policies. |
 
-Các mã ở trên là ví dụ, không phải danh sách đầy đủ hoặc quy ước chung cho mọi browser. Hãy đọc cả mã lỗi và chi tiết certificate trong browser.
+The codes above are examples, not an exhaustive list or universal standard across all browsers. Inspect both the error code and the certificate details in the browser.
 
-### 5.1 Hostname mismatch
+### 5.1 Hostname Mismatch
 
-Ví dụ:
+Example:
 
-- Người dùng truy cập `https://store.example.com`.
-- Server gửi certificate chỉ có SAN `DNS:api.example.com`.
-- Browser từ chối vì danh tính không khớp hostname.
+- User visits `https://store.example.com`.
+- Server sends a certificate with only SAN `DNS:api.example.com`.
+- Browser rejects it because the identity does not match the hostname.
 
-Nguyên nhân thường nằm ở:
+Typical causes include:
 
-- Cấu hình virtual host/SNI chọn nhầm certificate.
-- CDN hoặc load balancer chưa gắn certificate cho hostname mới.
-- DNS trỏ tới server cũ.
-- Certificate được cấp nhưng thiếu SAN cho domain gốc hoặc subdomain.
-- Redirect dẫn tới hostname chưa được certificate bảo vệ.
+- Virtual host/SNI configuration selecting the wrong certificate.
+- CDN or load balancer not yet bound to a certificate for a new hostname.
+- DNS pointing to an old server.
+- Certificate issued without SAN for the root domain or subdomain.
+- Redirect leading to a hostname not covered by the certificate.
 
-Khắc phục bằng cách cấp certificate có SAN phù hợp và gắn đúng certificate vào endpoint phục vụ hostname đó. Không yêu cầu người dùng truy cập hostname khác chỉ để tránh cảnh báo nếu URL chính thức của sản phẩm vẫn sai.
+Fix this by issuing a certificate with the proper SAN and attaching the right certificate to the endpoint serving that hostname. Never tell users to visit a different hostname just to avoid a warning while the official product URL remains broken.
 
-### 5.2 Certificate expired hoặc not yet valid
+### 5.2 Certificate Expired or Not Yet Valid
 
-Certificate có thời gian hiệu lực. Nếu server quên gia hạn, browser sẽ từ chối certificate đã hết hạn. Nếu certificate có `Not Before` nằm trong tương lai, có thể CA/server đã cấp hoặc triển khai nhầm thời điểm; cũng cần kiểm tra đồng hồ của máy client.
+Certificates have a validity period. If a server forgets to renew, the browser rejects the expired certificate. If a certificate has `Not Before` in the future, the CA/server may have issued or deployed at the wrong time; also check the client machine's clock.
 
-Không khắc phục bằng cách chỉnh lùi ngày hệ thống để bỏ qua cảnh báo. Hãy kiểm tra giờ hệ thống bằng nguồn thời gian đáng tin cậy và cấp/triển khai certificate hợp lệ.
+Do not fix this by turning back the system date to bypass the warning. Verify system time against a reliable time source and issue/deploy a valid certificate.
 
-### 5.3 Authority invalid hoặc self-signed
+### 5.3 Authority Invalid or Self-Signed
 
-Browser có thể không xây dựng được trust chain vì:
+The browser may fail to build a trust chain because:
 
-- Server gửi certificate tự ký.
-- Server thiếu intermediate certificate.
-- Root CA chưa được trust store tin cậy.
-- Thiết bị đang dùng CA bundle cũ.
-- Proxy/TLS inspection thay certificate bằng CA nội bộ chưa được cài đặt hợp lệ.
+- The server sent a self-signed certificate.
+- The server omitted an intermediate certificate.
+- The root CA is not trusted by the trust store.
+- The device uses an outdated CA bundle.
+- A proxy/TLS inspection device replaced the certificate with an internal CA not properly installed.
 
-Hãy xác định issuer và chain trong certificate viewer. Không cài root CA từ popup, email hoặc website không được xác minh.
+Inspect the issuer and chain in the certificate viewer. Never install root CAs from unverified popups, emails, or websites.
 
-### 5.4 Revocation và trạng thái certificate
+### 5.4 Revocation and Certificate Status
 
-CA có thể thu hồi certificate trước ngày hết hạn, ví dụ private key bị lộ hoặc certificate được cấp sai. CRL và OCSP là những cơ chế phổ biến để phân phối thông tin thu hồi; một số server dùng OCSP stapling để gửi trạng thái đã ký trong quá trình TLS.
+A CA can revoke a certificate before expiration, for example if the private key leaked or the certificate was misissued. CRL and OCSP are common mechanisms for distributing revocation status; some servers use OCSP stapling to include signed status during TLS.
 
-Browser khác nhau về cách kiểm tra revocation, cache và phản ứng khi dịch vụ kiểm tra không truy cập được. Không phải mọi browser đều hard-fail trong mọi tình huống responder không phản hồi. Khi có cảnh báo revoked cụ thể, cần coi đây là sự cố nghiêm trọng và thay certificate theo quy trình CA.
+Browsers differ in how they check revocation, cache results, and respond when the checking service is unreachable. Not every browser hard-fails whenever a responder fails to reply. When an explicit revoked warning occurs, treat it as a serious incident and replace the certificate per CA procedures.
 
-## 6. Đồng hồ hệ thống và các lỗi môi trường
+## 6. System Clocks and Environmental Issues
 
-Một certificate hợp lệ vẫn có thể bị browser từ chối nếu thời gian trên thiết bị sai đáng kể. Kiểm tra:
+A valid certificate can still be rejected by the browser if the device's time is significantly wrong. Check:
 
-- Ngày, giờ và múi giờ của hệ điều hành.
-- Đồng bộ thời gian tự động qua nguồn NTP đáng tin.
-- Máy ảo, container hoặc thiết bị nhúng có giữ đúng thời gian sau reboot không.
-- Đồng hồ server và hệ thống cấp phát certificate có đồng bộ không.
+- OS date, time, and time zone.
+- Automatic time synchronization via a reliable NTP source.
+- Whether VMs, containers, or embedded devices preserve accurate time after reboot.
+- Whether server clocks and certificate issuance systems are synchronized.
 
-Nếu nhiều website HTTPS độc lập cùng hiển thị lỗi date invalid trên một máy, hãy kiểm tra đồng hồ và trust store của máy trước. Nếu chỉ một hostname bị lỗi, ưu tiên kiểm tra certificate được endpoint đó phục vụ.
+If multiple independent HTTPS websites show date-invalid errors on one machine, check the machine's clock and trust store first. If only a single hostname fails, prioritize inspecting the certificate served by that endpoint.
 
-### 6.1 Captive portal của Wi-Fi công cộng
+### 6.1 Public Wi-Fi Captive Portals
 
-Một số mạng Wi-Fi yêu cầu người dùng đăng nhập qua captive portal. Trước khi xác thực, mạng có thể chặn hoặc chuyển hướng request. Khi người dùng mở một website HTTPS, browser có thể gặp certificate mismatch vì portal đang trả certificate của chính nó thay cho certificate của website.
+Some Wi-Fi networks require users to log in via a captive portal. Before authentication, the network may intercept or redirect requests. When the user opens an HTTPS website, the browser may encounter a certificate mismatch because the portal returns its own certificate instead of the website's certificate.
 
-Không nhập mật khẩu hoặc dữ liệu thanh toán qua trang cảnh báo certificate. Nếu nghi captive portal:
+Do not enter passwords or payment details through a certificate warning page. If a captive portal is suspected:
 
-1. Mở trang kiểm tra kết nối HTTP không nhạy cảm do hệ điều hành/browser sử dụng, hoặc trang hướng dẫn chính thức của nhà cung cấp mạng.
-2. Hoàn tất đăng nhập Wi-Fi qua portal hợp lệ.
-3. Đóng tab cảnh báo và truy cập lại website HTTPS bằng URL chính thức.
-4. Nếu cảnh báo vẫn còn, dừng truy cập và kiểm tra mạng/thiết bị.
+1. Open a non-sensitive HTTP connectivity check page used by the OS/browser, or the network provider's official instructions page.
+2. Complete Wi-Fi login through the legitimate portal.
+3. Close the warning tab and revisit the HTTPS website via its official URL.
+4. If the warning persists, stop accessing it and check the network/device.
 
-### 6.2 TLS inspection trong mạng doanh nghiệp
+### 6.2 Enterprise TLS Inspection
 
-Một số tổ chức dùng proxy để kiểm tra TLS. Proxy tạo certificate mới cho website và ký bằng private CA của tổ chức. Nếu thiết bị được quản lý và root CA được cài đặt qua kênh IT chính thức, browser có thể tin chain đó.
+Some organizations use proxies for TLS inspection. The proxy generates a new certificate for the website and signs it with the organization's private CA. If the device is managed and the root CA is installed through official IT channels, the browser may trust that chain.
 
-Nếu certificate issuer bất ngờ đổi sang một CA không rõ nguồn gốc, đặc biệt trên mạng công cộng hoặc thiết bị cá nhân, không tự cài CA đó. Hãy xác minh với bộ phận IT qua kênh liên lạc độc lập.
+If the certificate issuer unexpectedly changes to an unfamiliar CA, especially on public networks or personal devices, do not install that CA yourself. Verify with IT through an independent communication channel.
 
-## 7. HSTS bảo vệ HTTPS như thế nào?
+## 7. How Does HSTS Protect HTTPS?
 
-## 7. HSTS bảo vệ HTTPS như thế nào?
+## 7. How Does HSTS Protect HTTPS?
 
-**HTTP Strict Transport Security (HSTS)** là response header yêu cầu browser chỉ truy cập hostname qua HTTPS trong một khoảng thời gian. Ví dụ:
+**HTTP Strict Transport Security (HSTS)** is a response header instructing the browser to access a hostname only over HTTPS for a specified duration. Example:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Khi browser nhận header hợp lệ qua một kết nối HTTPS không có lỗi certificate, nó ghi nhớ chính sách và tự nâng cấp các lần truy cập HTTP sau thành HTTPS trong thời gian `max-age`.
+When a browser receives a valid header over an HTTPS connection free of certificate errors, it remembers the policy and upgrades subsequent HTTP accesses to HTTPS for the duration of `max-age`.
 
-HSTS giúp giảm nguy cơ:
+HSTS helps mitigate:
 
-- Người dùng nhập hoặc mở URL `http://` và bị downgrade.
-- Attacker trên mạng chặn lần chuyển hướng HTTP sang HTTPS.
-- Người dùng bị dẫn tới phiên bản HTTP không được mã hóa.
-- Người dùng bỏ qua certificate error trên hostname đang chịu HSTS.
+- Users typing or opening `http://` URLs and getting downgraded.
+- Network attackers intercepting HTTP-to-HTTPS redirects.
+- Users being directed to an unencrypted HTTP version.
+- Users bypassing certificate errors on a hostname under HSTS.
 
-### 7.1 HSTS làm certificate error nghiêm ngặt hơn
+### 7.1 HSTS Makes Certificate Errors Stricter
 
-Khi hostname đang có HSTS policy (được ghi nhớ hoặc nằm trong preload list), browser phải xử lý lỗi certificate như lỗi không thể bỏ qua bằng cách thông thường. Người dùng không được cung cấp lựa chọn tiếp tục truy cập không an toàn như một số trang lỗi certificate thông thường.
+When a hostname has an active HSTS policy (cached or in the preload list), the browser must treat certificate errors as non-bypassable in the usual manner. Users are not offered an option to proceed unsafely as on some standard certificate error pages.
 
-Đây là chủ đích bảo vệ: nếu người dùng có thể click-through certificate error, attacker có thể lợi dụng lỗi cấu hình hoặc MITM để đánh lừa họ tiếp tục.
+This protection is deliberate: if users could click through certificate errors, an attacker could exploit misconfigurations or MITM to trick them into continuing.
 
-Vì vậy, bật HSTS làm tăng yêu cầu vận hành TLS. Certificate hết hạn, sai hostname hoặc chain lỗi có thể khiến toàn bộ người dùng bị khóa khỏi hostname cho tới khi server sửa xong.
+Therefore, enabling HSTS raises TLS operational requirements. An expired certificate, hostname mismatch, or broken chain can lock all users out of the hostname until the server is fixed.
 
-### 7.2 HSTS không cấp certificate và không sửa TLS
+### 7.2 HSTS Does Not Issue Certificates or Fix TLS
 
-HSTS chỉ yêu cầu browser dùng HTTPS và thực thi chính sách nghiêm ngặt. Nó không:
+HSTS only instructs the browser to use HTTPS and enforces strict policy. It does not:
 
-- Cấp hoặc gia hạn certificate.
-- Làm certificate sai hostname trở nên hợp lệ.
-- Thay thế certificate chain đầy đủ.
-- Sửa cấu hình TLS protocol/cipher.
-- Bảo vệ hostname chưa nằm trong policy nếu người dùng truy cập lần đầu qua HTTP và hostname chưa được preload.
+- Issue or renew certificates.
+- Make a wrong-hostname certificate valid.
+- Replace a complete certificate chain.
+- Fix TLS protocol/cipher configurations.
+- Protect hostnames not yet under policy if a user visits via HTTP for the first time and the hostname is not preloaded.
 
-HSTS cần đi cùng certificate hợp lệ và quy trình gia hạn đáng tin cậy.
+HSTS must accompany valid certificates and reliable renewal workflows.
 
-## 8. Các directive của Strict-Transport-Security
+## 8. Directives of Strict-Transport-Security
 
-Ví dụ:
+Example:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-| Directive | Ý nghĩa |
+| Directive | Meaning |
 | --- | --- |
-| `max-age` | Thời gian tính bằng giây mà browser ghi nhớ HSTS policy. |
-| `includeSubDomains` | Áp dụng chính sách cho các subdomain của hostname đã phát header. |
-| `preload` | Token thể hiện ý định/điều kiện tham gia preload program; bản thân token không tự thêm domain vào danh sách preload của browser. |
+| `max-age` | Duration in seconds for which the browser remembers the HSTS policy. |
+| `includeSubDomains` | Applies the policy to subdomains of the hostname sending the header. |
+| `preload` | Token indicating intent/eligibility to join the preload program; the token itself does not automatically add the domain to browser preload lists. |
 
 ### 8.1 max-age
 
-`max-age=31536000` tương đương khoảng một năm. Nếu browser nhận policy mới từ response HTTPS hợp lệ, thời hạn được cập nhật theo giá trị mới.
+`max-age=31536000` equals roughly one year. If the browser receives a new policy from a valid HTTPS response, the expiration timer is updated to the new value.
 
-`max-age=0` được dùng để yêu cầu browser xóa HSTS policy đã lưu cho hostname đó. Header này cũng phải được gửi qua HTTPS hợp lệ; khi certificate đã hỏng và browser không cho kết nối, không thể dựa vào một response HTTP thường để xóa policy.
+`max-age=0` is used to instruct the browser to delete the stored HSTS policy for that hostname. This header must also be sent over valid HTTPS; once a certificate is broken and the browser refuses to connect, you cannot rely on a plain HTTP response to clear the policy.
 
 ### 8.2 includeSubDomains
 
-Khi dùng `includeSubDomains`, tất cả subdomain thuộc phạm vi hostname đều phải phục vụ HTTPS hợp lệ. Điều này có thể ảnh hưởng:
+When `includeSubDomains` is used, every subdomain under the hostname must serve valid HTTPS. This can affect:
 
-- Subdomain cũ chưa có certificate.
-- Dịch vụ nội bộ chỉ chạy HTTP.
-- Máy chủ mail/webmail hoặc control panel.
-- Hệ thống staging, test và thiết bị legacy.
-- Dịch vụ do bên thứ ba vận hành.
+- Legacy subdomains without certificates.
+- Internal services running HTTP only.
+- Mail/webmail servers or control panels.
+- Staging, test systems, and legacy appliances.
+- Services operated by third parties.
 
-Chỉ bật `includeSubDomains` sau khi đã kiểm kê và xác nhận mọi subdomain trong phạm vi có thể hỗ trợ HTTPS ổn định.
+Only enable `includeSubDomains` after inventorying and confirming that every subdomain in scope reliably supports HTTPS.
 
 ### 8.3 Preload
 
-Một số browser phân phối sẵn danh sách hostname HSTS preload. Hostname trong danh sách được browser xử lý như HSTS ngay cả trước khi người dùng truy cập lần đầu.
+Some browsers ship a built-in HSTS preload hostname list. Hostnames on the list are treated as HSTS by the browser even before a user's first visit.
 
-Token `preload` trong header không tự động đưa website vào preload list. Chủ website phải đáp ứng tiêu chí của chương trình preload, gửi đăng ký theo quy trình của chương trình và duy trì HTTPS trên toàn bộ phạm vi đã khai báo.
+The `preload` token in the header does not automatically place a website on the preload list. The site owner must meet the preload program's criteria, submit a registration through the program's process, and maintain HTTPS across the entire declared scope.
 
-Gỡ một hostname khỏi preload list không có hiệu lực tức thì trên mọi phiên bản browser. Hãy coi quyết định preload là cam kết vận hành dài hạn, không phải một toggle thử nghiệm.
+Removing a hostname from the preload list does not take effect immediately across all browser versions. Treat preloading as a long-term operational commitment, not a trial toggle.
 
-### 8.4 HSTS chỉ được tin khi nhận qua HTTPS
+### 8.4 HSTS Is Trusted Only Over HTTPS
 
-Browser bỏ qua `Strict-Transport-Security` nếu header được gửi qua kết nối HTTP không an toàn. Điều này ngăn attacker trên mạng chèn một policy giả hoặc yêu cầu browser xóa policy qua HTTP.
+Browsers ignore `Strict-Transport-Security` if the header is delivered over an insecure HTTP connection. This prevents a network attacker from injecting a fake policy or instructing the browser to clear a policy over HTTP.
 
-## 9. Triển khai HSTS an toàn
+## 9. Safe HSTS Rollout
 
-Không nên bật `includeSubDomains` và preload ngay khi chưa hiểu toàn bộ hostname. Có thể triển khai theo giai đoạn:
+Do not enable `includeSubDomains` and `preload` before understanding every hostname. You can roll out in phases:
 
-1. Bảo đảm hostname chính có certificate hợp lệ và tự động gia hạn.
-2. Chuyển toàn bộ traffic sang HTTPS và kiểm tra redirect HTTP → HTTPS.
-3. Bắt đầu với `max-age` ngắn trong giai đoạn thử nghiệm, ví dụ vài phút hoặc vài giờ.
-4. Theo dõi lỗi certificate, subdomain và tích hợp bên thứ ba.
-5. Tăng `max-age` khi đã ổn định.
-6. Chỉ thêm `includeSubDomains` sau khi toàn bộ subdomain đã sẵn sàng.
-7. Chỉ cân nhắc preload khi đã đáp ứng tiêu chí và chấp nhận cam kết dài hạn.
+1. Ensure the primary hostname has a valid certificate and automated renewal.
+2. Migrate all traffic to HTTPS and verify HTTP → HTTPS redirects.
+3. Start with a short `max-age` during testing, such as a few minutes or hours.
+4. Monitor certificate errors, subdomains, and third-party integrations.
+5. Increase `max-age` once stable.
+6. Add `includeSubDomains` only after all subdomains are ready.
+7. Consider `preload` only after meeting criteria and accepting the long-term commitment.
 
-Ví dụ giai đoạn đầu:
+Initial stage example:
 
 ```http
 Strict-Transport-Security: max-age=300
 ```
 
-Ví dụ sau khi hệ thống đã ổn định:
+Example after the system stabilizes:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Giá trị thử nghiệm ngắn chỉ nên dùng trong giai đoạn rollout có kiểm soát. Khi đã đưa policy dài hạn tới browser, việc rollback có thể cần thời gian vì client giữ policy đã nhận.
+Short test values should only be used during controlled rollouts. Once a long-lived policy reaches browsers, rollback can take time because clients retain the received policy.
 
-## 10. Người dùng nên làm gì khi thấy certificate warning?
+## 10. What Should Users and Operators Do When Seeing a Certificate Warning?
 
-Với một website thật, cách xử lý an toàn là dừng thao tác nhạy cảm và xác định nguyên nhân trước khi tiếp tục.
+For a real website, the safe action is to halt sensitive actions and determine the cause before proceeding.
 
-### 10.1 Nếu bạn là người dùng
+### 10.1 If You Are a User
 
-1. Không nhập mật khẩu, mã OTP, thông tin thanh toán hoặc dữ liệu cá nhân trên trang cảnh báo.
-2. Kiểm tra hostname trên thanh địa chỉ có đúng website dự định truy cập không.
-3. Kiểm tra ngày giờ của thiết bị và trạng thái kết nối mạng.
-4. Nếu đang dùng Wi-Fi công cộng, xác minh captive portal qua hướng dẫn chính thức.
-5. Thử lại bằng mạng đáng tin cậy khác nếu có thể.
-6. Liên hệ chủ website hoặc bộ phận IT qua kênh đã biết trước, không dùng thông tin liên hệ xuất hiện trong trang cảnh báo.
+1. Do not enter passwords, OTP codes, payment details, or personal data on a warning page.
+2. Verify that the hostname in the address bar matches the intended website.
+3. Check the device's date/time and network connection status.
+4. If on public Wi-Fi, verify captive portal access through official instructions.
+5. Retry over another trusted network if possible.
+6. Contact the website owner or IT department via pre-established channels, not using contact details shown on the warning page.
 
-Không cài certificate, root CA hoặc extension do trang cảnh báo đề nghị. Một website hợp lệ sẽ cần sửa cấu hình server/CA nếu certificate của nó bị lỗi.
+Do not install certificates, root CAs, or extensions suggested by a warning page. A legitimate website must fix its server/CA configuration if its certificate is broken.
 
-### 10.2 Nếu bạn vận hành website
+### 10.2 If You Operate the Website
 
-1. Ghi lại hostname, thời điểm, browser, hệ điều hành và mã lỗi.
-2. Kiểm tra certificate mà endpoint thực tế đang phục vụ, bao gồm SAN, thời hạn, issuer và chain.
-3. Kiểm tra SNI, virtual host, CDN, load balancer và mọi node trong cụm.
-4. Kiểm tra DNS và redirect chain.
-5. Xác minh lỗi có xuất hiện ở nhiều mạng và thiết bị hay chỉ một môi trường.
-6. Gia hạn/cấp lại certificate hoặc sửa chain/configuration rồi kiểm tra lại.
-7. Theo dõi lỗi sau khi triển khai; nếu có khả năng private key bị lộ, thực hiện quy trình thu hồi và thay key/certificate.
+1. Record the hostname, timestamp, browser, OS, and error code.
+2. Inspect the certificate actually served by the endpoint, including SAN, validity dates, issuer, and chain.
+3. Check SNI, virtual hosts, CDNs, load balancers, and every node in the cluster.
+4. Check DNS and redirect chains.
+5. Verify whether the error occurs across multiple networks and devices or in a single environment.
+6. Renew/reissue the certificate or fix the chain/configuration and retest.
+7. Monitor for errors after deployment; if private key compromise is possible, execute revocation and key/certificate replacement procedures.
 
-## 11. Xem certificate trong browser
+## 11. Inspecting Certificates in the Browser
 
-Browser cung cấp giao diện xem certificate và thông tin kết nối. Tên menu thay đổi theo browser/phiên bản, nhưng quy trình chung là:
+Browsers provide an interface to view certificates and connection details. Menu names vary by browser/version, but the general workflow is:
 
-1. Mở website qua HTTPS.
-2. Chọn biểu tượng điều khiển thông tin site ở cạnh thanh địa chỉ.
-3. Mở phần Connection/Security hoặc Certificate details.
-4. Xem Subject/SAN, Issuer, Validity và certification path nếu browser cung cấp.
-5. So sánh SAN với hostname đang mở.
-6. Kiểm tra ngày hết hạn, intermediate và root CA.
+1. Open the website over HTTPS.
+2. Select the site information control icon next to the address bar.
+3. Open Connection/Security or Certificate details.
+4. Inspect Subject/SAN, Issuer, Validity, and certification path if provided by the browser.
+5. Compare SAN with the opened hostname.
+6. Check expiration dates, intermediate CAs, and the root CA.
 
-Khi đang ở trang interstitial cảnh báo, browser có thể cung cấp nút xem chi tiết certificate hoặc mã lỗi. Không cần chọn tùy chọn tiếp tục truy cập để xem thông tin.
+On a warning interstitial page, browsers may provide a button to inspect certificate details or error codes. You do not need to proceed past the warning to view that information.
 
-### 11.1 Câu hỏi khi đọc certificate
+### 11.1 Questions When Reading a Certificate
 
-- Hostname trong URL có xuất hiện trong SAN không?
-- Certificate đã hết hạn hoặc chưa tới ngày hiệu lực chưa?
-- Issuer có phải CA dự kiến của tổ chức không?
-- Chain có đủ intermediate certificates không?
-- Certificate có mục đích TLS server phù hợp không?
-- Certificate có bất ngờ được ký bởi một private CA lạ không?
-- Nhiều hostname sau cùng một CDN có đang nhận nhầm certificate không?
+- Does the hostname in the URL appear in the SAN?
+- Has the certificate expired or not yet reached its start date?
+- Is the Issuer the organization's expected CA?
+- Does the chain include sufficient intermediate certificates?
+- Does the certificate have appropriate TLS server usage?
+- Was the certificate unexpectedly signed by an unfamiliar private CA?
+- Are multiple hostnames behind the same CDN receiving the wrong certificate?
 
-Nếu browser chỉ hiển thị một phần chain, dùng công cụ kiểm tra TLS ở phía client hoặc hệ thống giám sát để xem chain server gửi.
+If the browser shows only part of the chain, use client-side TLS inspection tools or monitoring systems to inspect the chain sent by the server.
 
-## 12. Kiểm tra bằng curl và OpenSSL
+## 12. Inspecting with curl and OpenSSL
 
-Các công cụ dòng lệnh giúp kiểm tra endpoint độc lập với giao diện browser. Chúng không thay thế kiểm thử trên browser vì trust store, chính sách và hành vi có thể khác.
+Command-line tools help inspect endpoints independently of the browser UI. They do not replace browser testing because trust stores, policies, and behaviors can differ.
 
 ### 12.1 curl
 
-Kiểm tra kết nối và certificate:
+Check the connection and certificate:
 
 ```bash
 curl -Iv https://shop.example.com/
 ```
 
-`-I` yêu cầu response headers, `-v` hiển thị thông tin kết nối chi tiết. Nếu certificate không hợp lệ, curl thường dừng với lỗi xác minh TLS thay vì tải nội dung.
+`-I` requests response headers, `-v` prints detailed connection information. If the certificate is invalid, `curl` normally aborts with a TLS verification error rather than downloading content.
 
-Không dùng `-k` hoặc `--insecure` để tuyên bố endpoint an toàn. Những tùy chọn này bỏ qua xác minh certificate và chỉ hữu ích cho chẩn đoán có kiểm soát khi bạn hiểu rõ rủi ro.
+Never use `-k` or `--insecure` to declare an endpoint safe. Those options bypass certificate verification and are useful only for controlled diagnostics when you understand the risk.
 
 ### 12.2 OpenSSL s_client
 
-Kiểm tra certificate chain và hostname:
+Check the certificate chain and hostname:
 
 ```bash
 openssl s_client \
@@ -425,41 +425,41 @@ openssl s_client \
   -verify_hostname shop.example.com
 ```
 
-Các tùy chọn:
+Options:
 
-- `-connect`: địa chỉ và port cần kết nối.
-- `-servername`: gửi SNI để server chọn certificate cho đúng hostname.
-- `-showcerts`: hiển thị các certificate server gửi.
-- `-verify_return_error`: yêu cầu báo lỗi xác minh thay vì chỉ tiếp tục hiển thị thông tin.
-- `-verify_hostname`: kiểm tra hostname theo certificate.
+- `-connect`: target address and port.
+- `-servername`: sends SNI so the server picks the certificate for the right hostname.
+- `-showcerts`: displays the certificates sent by the server.
+- `-verify_return_error`: returns a verification error instead of continuing to print details.
+- `-verify_hostname`: checks the hostname against the certificate.
 
-Nếu bỏ `-servername`, server dùng virtual hosting có thể gửi certificate mặc định cho hostname khác và tạo kết quả chẩn đoán sai.
+If `-servername` is omitted, a server using virtual hosting may send the default certificate for another hostname, producing misleading diagnostic results.
 
-### 12.3 Xem ngày và SAN của certificate
+### 12.3 Checking Certificate Dates and SAN
 
-Có thể lưu leaf certificate từ output OpenSSL rồi kiểm tra:
+You can save the leaf certificate from OpenSSL output and inspect it:
 
 ```bash
 openssl x509 -in server-cert.pem -noout -subject -issuer -dates -ext subjectAltName
 ```
 
-Kết quả giúp xác nhận Subject, Issuer, thời hạn và SAN. Để đánh giá chain đầy đủ, cần kiểm tra cả intermediate certificates và trust store mà client sử dụng.
+The output confirms Subject, Issuer, validity dates, and SANs. To evaluate the full chain, inspect both the intermediate certificates and the trust store used by the client.
 
-### 12.4 Khác biệt trust store
+### 12.4 Trust Store Differences
 
-curl/OpenSSL có thể dùng CA bundle riêng. Browser có thể dùng trust store của browser hoặc hệ điều hành. Vì vậy:
+`curl`/OpenSSL may use their own CA bundle. Browsers may use the browser's or OS's trust store. Therefore:
 
-- curl thành công không đảm bảo mọi browser đều tin certificate.
-- curl thất bại không tự chứng minh browser cũng sẽ thất bại.
-- Kết quả phải được đối chiếu với browser, thiết bị và mạng thực tế.
+- `curl` succeeding does not guarantee all browsers trust the certificate.
+- `curl` failing does not automatically prove browsers will fail.
+- Results must be cross-checked against real browsers, devices, and networks.
 
-## 13. Cấu hình HSTS tại server
+## 13. Configuring HSTS on the Server
 
-HSTS được gửi bằng HTTP response header qua HTTPS. Nên đặt ở tầng có thể áp dụng nhất quán cho các response của hostname.
+HSTS is sent as an HTTP response header over HTTPS. It should be placed at a layer capable of applying it consistently across the hostname's responses.
 
 ### 13.1 Nginx
 
-Ví dụ trên virtual host HTTPS:
+Example on an HTTPS virtual host:
 
 ```nginx
 server {
@@ -472,27 +472,27 @@ server {
 }
 ```
 
-Chỉ thêm `includeSubDomains` sau khi đã kiểm kê tất cả subdomain:
+Only add `includeSubDomains` after inventorying all subdomains:
 
 ```nginx
 add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
 ```
 
-Kiểm tra quy tắc kế thừa `add_header` ở các block `http`, `server` và `location`. Nếu location có `add_header` riêng, header từ cấp trên có thể không được kế thừa như dự kiến.
+Check `add_header` inheritance rules across `http`, `server`, and `location` blocks. If a `location` defines its own `add_header`, headers from parent blocks may not be inherited as expected.
 
 ### 13.2 Apache HTTP Server
 
-Ví dụ:
+Example:
 
 ```apache
 Header always set Strict-Transport-Security "max-age=31536000"
 ```
 
-Đảm bảo module headers được bật và directive nằm trong virtual host HTTPS phù hợp. Tránh phát HSTS cho hostname chưa sẵn sàng HTTPS hoặc áp dụng nhầm policy của domain cha cho host không thuộc phạm vi.
+Ensure `mod_headers` is enabled and the directive sits inside the appropriate HTTPS virtual host. Avoid emitting HSTS for hostnames not yet ready for HTTPS or accidentally applying a parent domain's policy to an out-of-scope host.
 
-### 13.3 Ứng dụng Java
+### 13.3 Java Applications
 
-Có thể đặt header trong security filter dùng chung:
+The header can be set in a shared security filter:
 
 ```java
 response.setHeader(
@@ -501,126 +501,126 @@ response.setHeader(
 );
 ```
 
-Filter chỉ nên phát header cho request HTTPS đã được proxy tin cậy xác định đúng. Nếu TLS kết thúc ở reverse proxy, ứng dụng phải dùng cấu hình proxy đáng tin cậy để nhận biết scheme bên ngoài; không tin một header forwarding tùy ý do client tự gửi.
+The filter should emit the header only for HTTPS requests properly identified by a trusted proxy. If TLS terminates at a reverse proxy, the application must use trusted proxy configuration to determine the external scheme; never trust an arbitrary forwarding header sent directly by clients.
 
-### 13.4 HSTS và reverse proxy
+### 13.4 HSTS and Reverse Proxies
 
-Nếu TLS kết thúc ở CDN/load balancer, hãy quyết định rõ tầng nào là nguồn phát HSTS. Kiểm tra response cuối mà browser nhận, không chỉ response giữa proxy và backend. Tránh phát nhiều giá trị HSTS mâu thuẫn hoặc để một route lỗi bỏ sót header.
+If TLS terminates at a CDN/load balancer, clearly decide which layer is the authoritative source of HSTS. Inspect the final response received by the browser, not just the response between the proxy and backend. Avoid sending multiple conflicting HSTS values or omitting the header on error routes.
 
-## 14. Quản lý vòng đời certificate
+## 14. Certificate Lifecycle Management
 
-Certificate warning thường là kết quả của lỗi vận hành có thể phòng tránh. Hãy quản lý chứng chỉ như một tài sản có thời hạn:
+Certificate warnings are usually the result of preventable operational errors. Manage certificates as time-bounded assets:
 
-- Dùng quy trình cấp phát tự động như ACME khi phù hợp.
-- Tự động gia hạn trước ngày hết hạn với khoảng đệm đủ lớn.
-- Giám sát expiry của mọi hostname và endpoint, bao gồm CDN, load balancer và origin.
-- Kiểm tra gia hạn thành công đã được deploy tới mọi node, không chỉ CA đã cấp certificate mới.
-- Theo dõi SAN, issuer, chain và cấu hình SNI sau mỗi lần thay certificate.
-- Bảo vệ private key, giới hạn quyền truy cập và thay key khi có nghi ngờ lộ lọt.
-- Lưu inventory hostname, owner, CA, ngày hết hạn và nơi triển khai.
-- Kiểm thử cảnh báo trên staging trước khi thay certificate production.
+- Use automated issuance workflows such as ACME where appropriate.
+- Auto-renew before expiration with a generous buffer.
+- Monitor expiry for every hostname and endpoint, including CDNs, load balancers, and origins.
+- Verify that a successful renewal was deployed to every node, not merely issued by the CA.
+- Monitor SANs, issuer, chain, and SNI configuration after every certificate change.
+- Protect private keys, restrict access, and rotate keys on suspected exposure.
+- Maintain an inventory of hostnames, owners, CAs, expiration dates, and deployment locations.
+- Test warnings on staging before changing production certificates.
 
-### 14.1 Gia hạn tự động vẫn cần xác minh triển khai
+### 14.1 Automated Renewal Still Requires Deployment Verification
 
-Một job ACME có thể cấp certificate mới thành công nhưng web server vẫn tiếp tục phục vụ certificate cũ nếu:
+An ACME job may issue a new certificate successfully while the web server keeps serving the old certificate if:
 
-- Hook reload server không chạy.
-- File path mà web server đọc không được cập nhật.
-- Một node trong cụm không nhận certificate mới.
-- CDN hoặc load balancer còn giữ certificate cũ.
-- SNI map vẫn trỏ tới certificate cũ.
+- The server reload hook did not run.
+- The file path read by the web server was not updated.
+- One node in a cluster did not receive the new certificate.
+- The CDN or load balancer still holds the old certificate.
+- The SNI map still points to the old certificate.
 
-Sau gia hạn, kiểm tra certificate từ bên ngoài qua hostname production và xác nhận mọi edge/node phục vụ cùng một certificate hợp lệ.
+After renewal, check the certificate externally via the production hostname and confirm every edge/node serves the same valid certificate.
 
-### 14.2 Cảnh báo expiry
+### 14.2 Expiry Alerting
 
-Thiết lập giám sát theo số ngày còn lại trước expiry, đồng thời cảnh báo khi:
+Configure monitoring based on days remaining before expiry, and alert when:
 
-- Certificate mới chưa được triển khai.
-- SAN không còn khớp hostname.
-- Chain thay đổi hoặc thiếu intermediate.
-- Endpoint trả certificate khác với inventory.
-- TLS handshake hoặc xác minh chain bắt đầu thất bại.
+- A new certificate has not been deployed.
+- SANs no longer match hostnames.
+- The chain changes or lacks an intermediate.
+- An endpoint returns a certificate different from inventory.
+- TLS handshakes or chain verification begin failing.
 
-Đừng chỉ giám sát ngày hết hạn. Một certificate còn hạn vẫn có thể sai hostname, sai chain hoặc bị thu hồi.
+Do not monitor expiration dates alone. An unexpired certificate can still have the wrong hostname, broken chain, or revoked status.
 
-## 15. Chẩn đoán theo triệu chứng
+## 15. Symptom-Based Troubleshooting
 
-| Triệu chứng | Kiểm tra đầu tiên | Hướng khắc phục |
+| Symptom | First Check | Remediation |
 | --- | --- | --- |
-| Chỉ một hostname báo mismatch | SAN, SNI, virtual host và redirect | Cấp/gắn đúng certificate cho hostname. |
-| Tất cả hostname cùng lỗi date invalid trên một máy | Clock và timezone của client | Đồng bộ thời gian; sau đó kiểm tra endpoint. |
-| Chỉ một số thiết bị báo authority invalid | Trust store, intermediate chain và OS/browser version | Cài chain đúng ở server; cập nhật trust store qua kênh quản trị hợp lệ. |
-| Lỗi sau khi thay CDN/load balancer | Certificate mapping, SNI và propagation | Đồng bộ certificate tới mọi edge/node. |
-| Lỗi chỉ xuất hiện trong Wi-Fi công cộng | Captive portal hoặc TLS interception | Xác thực portal hợp lệ hoặc đổi sang mạng đáng tin. |
-| Lỗi chỉ xuất hiện trên mạng doanh nghiệp | TLS inspection/private CA | Xác minh cấu hình proxy với IT. |
-| Certificate còn hạn nhưng browser báo revoked | Trạng thái OCSP/CRL hoặc certificate thực tế được phục vụ | Xác minh CA; thay certificate nếu đã bị thu hồi. |
-| HSTS khiến không thể tiếp tục qua warning | HSTS cache/preload và lỗi TLS thật | Sửa certificate/server; không tìm cách click-through. |
+| Only one hostname reports mismatch | SAN, SNI, virtual host, and redirects | Issue/bind the right certificate for the hostname. |
+| All hostnames fail with date invalid on one machine | Client clock and timezone | Synchronize time; then inspect endpoints. |
+| Only some devices report authority invalid | Trust store, intermediate chain, and OS/browser version | Install full chain on server; update trust store via legitimate admin channels. |
+| Errors after changing CDN/load balancer | Certificate mapping, SNI, and propagation | Sync certificate across all edges/nodes. |
+| Error occurs only on public Wi-Fi | Captive portal or TLS interception | Authenticate through legitimate portal or switch to a trusted network. |
+| Error occurs only on corporate network | TLS inspection/private CA | Verify proxy configuration with IT. |
+| Certificate unexpired yet browser reports revoked | OCSP/CRL status or actual certificate served | Verify with CA; replace certificate if revoked. |
+| HSTS prevents bypassing a warning | HSTS cache/preload and real TLS error | Fix the certificate/server; do not try to click through. |
 
-## 16. Không bỏ qua certificate warning
+## 16. Do Not Bypass Certificate Warnings
 
-Các lựa chọn “Proceed”, “Accept risk” hoặc cờ bỏ xác minh TLS làm mất cơ chế xác thực server. Khi đó, người dùng có thể gửi thông tin nhạy cảm tới endpoint do attacker kiểm soát.
+Options like “Proceed”, “Accept risk”, or flags that skip TLS verification defeat server authentication. Users could then send sensitive information to an attacker-controlled endpoint.
 
-Không khuyến khích:
+Do not:
 
-- Click tiếp tục trên website production chỉ vì cần truy cập gấp.
-- Dùng `curl -k` hoặc `--insecure` trong script production.
-- Tắt certificate verification trong HTTP client hoặc browser automation.
-- Cài root CA không rõ nguồn gốc.
-- Tắt HSTS hoặc xóa browser state để vượt qua cảnh báo.
-- Chỉnh ngày giờ hệ thống để certificate có vẻ còn hiệu lực.
+- Click through on production websites simply because urgent access is needed.
+- Use `curl -k` or `--insecure` in production scripts.
+- Disable certificate verification in HTTP clients or browser automation.
+- Install unfamiliar root CAs.
+- Disable HSTS or clear browser state to bypass a warning.
+- Change the system date to make a certificate appear valid.
 
-Nếu là lab nội bộ, tạo CA phát triển riêng, bảo vệ private key và cài root certificate qua trust mechanism có kiểm soát. Dùng hostname lab phù hợp SAN và chỉ tin CA đó trên thiết bị thử nghiệm. Không dùng ngoại lệ của browser như cấu hình lâu dài.
+For an internal lab, create a dedicated development CA, protect its private key, and install its root certificate through a controlled trust mechanism. Use lab hostnames matching SANs and trust that CA only on test devices. Do not use browser exceptions as a permanent configuration.
 
-## 17. Những lỗi vận hành thường gặp
+## 17. Common Operational Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ kiểm tra ngày hết hạn | Certificate còn hạn nhưng sai SAN hoặc chain. | Giám sát cả hostname, chain, issuer và expiry. |
-| Chỉ triển khai certificate lên một node | Một số request đi tới node vẫn phục vụ certificate cũ. | Kiểm tra mọi node/edge sau deploy. |
-| Quên SNI mapping | Server gửi certificate mặc định của hostname khác. | Test từng hostname với SNI. |
-| Thiếu intermediate | Một số client không xây dựng được trust chain. | Cài full chain theo hướng dẫn CA. |
-| Dùng CN nhưng thiếu SAN | Browser hiện đại không xác minh hostname theo cách mong đợi. | Cấp certificate có SAN chính xác. |
-| Bật includeSubDomains quá sớm | Subdomain HTTP/legacy bị buộc dùng HTTPS và có thể ngừng hoạt động. | Inventory subdomain và rollout theo giai đoạn. |
-| Thêm preload mà chưa sẵn sàng | Browser có thể ép HTTPS ngay lần truy cập đầu và khó rollback nhanh. | Kiểm tra toàn bộ host và cam kết vận hành trước khi đăng ký. |
-| Chỉ test bằng curl | Khác biệt trust store/browser policy không được phát hiện. | Test browser trên nhiều OS và mạng. |
-| Bỏ qua warning trong automation | Test có thể che giấu lỗi TLS production. | Giữ certificate verification bật trong CI/production. |
+| Checking expiration date only | Certificate is unexpired yet has wrong SAN or chain. | Monitor hostname, chain, issuer, and expiry together. |
+| Deploying certificate to one node only | Some requests reach nodes still serving old certificates. | Check every node/edge after deployment. |
+| Forgetting SNI mapping | Server returns default certificate of another hostname. | Test each hostname with SNI. |
+| Missing intermediate | Some clients fail to build a trust chain. | Install full chain per CA instructions. |
+| Using CN without SAN | Modern browsers fail expected hostname verification. | Issue certificates with accurate SANs. |
+| Enabling `includeSubDomains` too early | Legacy/HTTP subdomains are forced onto HTTPS and may break. | Inventory subdomains and roll out in phases. |
+| Adding `preload` before readiness | Browsers may enforce HTTPS on first visit, making fast rollback hard. | Verify all hosts and operational commitment before submitting. |
+| Testing with `curl` only | Trust store/browser policy differences go undetected. | Test with browsers across multiple OSes and networks. |
+| Ignoring warnings in automation | Tests can mask production TLS errors. | Keep certificate verification enabled in CI/production. |
 
-## 18. Checklist TLS và certificate warning
+## 18. TLS and Certificate Warning Checklist
 
-- [ ] Mọi hostname production có certificate SAN phù hợp.
-- [ ] Certificate còn hiệu lực và đồng hồ client/server được đồng bộ.
-- [ ] Server gửi leaf và intermediate chain cần thiết.
-- [ ] Certificate được ký bởi CA được client mục tiêu tin cậy.
-- [ ] SNI/virtual host/CDN/load balancer phục vụ đúng certificate.
-- [ ] Có quy trình gia hạn tự động và cảnh báo expiry.
-- [ ] Sau renew, certificate mới đã được triển khai tới mọi node/edge.
-- [ ] Có giám sát SAN, issuer, chain và trạng thái TLS.
-- [ ] HSTS chỉ được phát qua HTTPS hợp lệ.
-- [ ] max-age được tăng theo giai đoạn có kiểm soát.
-- [ ] includeSubDomains chỉ bật khi mọi subdomain đã sẵn sàng.
-- [ ] Preload chỉ được cân nhắc sau khi đáp ứng tiêu chí và hiểu thời gian rollback.
-- [ ] Popup, proxy, captive portal và TLS inspection đã được xem xét khi debug.
-- [ ] Không có script production bỏ qua certificate verification.
-- [ ] Đã kiểm thử bằng browser, curl và OpenSSL.
+- [ ] Every production hostname has a matching SAN certificate.
+- [ ] Certificates are valid and client/server clocks are synchronized.
+- [ ] Servers send the leaf and required intermediate chain.
+- [ ] Certificates are signed by CAs trusted by target clients.
+- [ ] SNI/virtual hosts/CDNs/load balancers serve the right certificates.
+- [ ] Automated renewal and expiry alerts are in place.
+- [ ] After renewal, new certificates are deployed to all nodes/edges.
+- [ ] Monitoring covers SAN, issuer, chain, and TLS status.
+- [ ] HSTS is sent only over valid HTTPS.
+- [ ] `max-age` is increased in controlled phases.
+- [ ] `includeSubDomains` is enabled only when all subdomains are ready.
+- [ ] Preload is considered only after meeting criteria and understanding rollback timelines.
+- [ ] Popups, proxies, captive portals, and TLS inspection are accounted for when debugging.
+- [ ] No production scripts bypass certificate verification.
+- [ ] Tested with browsers, `curl`, and OpenSSL.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Certificate warning cho biết điều gì về danh tính server?
-2. Vì sao một kết nối TLS được mã hóa vẫn có thể không an toàn nếu certificate không hợp lệ?
-3. SAN có vai trò gì trong hostname verification?
-4. Wildcard `*.example.com` bao phủ những hostname nào và không bao phủ hostname nào?
-5. Vì sao server cần gửi intermediate certificates?
-6. Đồng hồ client sai có thể tạo certificate warning như thế nào?
-7. TLS inspection của doanh nghiệp khác MITM trái phép ở điểm nào trong mô hình tin cậy?
-8. HSTS làm browser xử lý certificate error ra sao?
-9. Vì sao token `preload` không tự thêm domain vào browser preload list?
-10. Vì sao cần kiểm tra certificate sau khi ACME renew và deploy?
-11. `curl -k` làm mất kiểm tra nào?
-12. Cần làm gì khi browser báo certificate đã bị thu hồi?
+1. What does a certificate warning indicate about server identity?
+2. Why can an encrypted TLS connection still be insecure if the certificate is invalid?
+3. What role does SAN play in hostname verification?
+4. Which hostnames does wildcard `*.example.com` cover and which does it not cover?
+5. Why must servers send intermediate certificates?
+6. How can a wrong client clock trigger a certificate warning?
+7. How does corporate TLS inspection differ from unauthorized MITM within the trust model?
+8. How does HSTS affect how browsers handle certificate errors?
+9. Why doesn't the `preload` token automatically add a domain to browser preload lists?
+10. Why is it necessary to inspect certificates after ACME renewal and deployment?
+11. Which check does `curl -k` disable?
+12. What actions are required when a browser reports a certificate has been revoked?
 
-## 20. Tổng kết
+## 20. Summary
 
-Certificate warning xuất hiện khi browser không xác minh được danh tính TLS của endpoint theo chính sách tin cậy hiện tại. Nguyên nhân phổ biến gồm SAN/hostname mismatch, certificate hết hạn hoặc chưa có hiệu lực, chain thiếu, CA không được tin cậy, revocation, đồng hồ sai hoặc TLS inspection. Hãy kiểm tra certificate, issuer, SAN, validity và chain trên endpoint thực tế; đối chiếu kết quả giữa browser, curl và OpenSSL.
+A certificate warning appears when a browser cannot verify an endpoint's TLS identity under its current trust policy. Common causes include SAN/hostname mismatches, expired or not-yet-valid certificates, missing chains, untrusted CAs, revocation, inaccurate clocks, or TLS inspection. Inspect the certificate, issuer, SAN, validity, and chain on the actual endpoint; cross-check findings across browsers, `curl`, and OpenSSL.
 
-HSTS yêu cầu browser dùng HTTPS và khiến certificate error trên hostname đã có policy trở thành lỗi không thể bỏ qua bằng cách thông thường. `max-age`, `includeSubDomains` và preload cần được triển khai theo giai đoạn vì có thể ảnh hưởng toàn bộ subdomain và làm rollback khó hơn. Quản lý certificate cần có inventory, tự động gia hạn, triển khai tới mọi node, giám sát expiry/chain và kiểm tra sau deploy. Khi gặp cảnh báo, dừng thao tác nhạy cảm và sửa nguyên nhân TLS; không tắt xác minh certificate hoặc hướng dẫn người dùng bỏ qua warning.
+HSTS requires browsers to use HTTPS and turns certificate errors on policy-covered hostnames into non-bypassable failures. `max-age`, `includeSubDomains`, and `preload` must be rolled out in stages because they can impact all subdomains and complicate rollback. Certificate management requires an inventory, automated renewal, deployment to all nodes, expiry/chain monitoring, and post-deploy checks. When encountering a warning, stop sensitive actions and fix the TLS root cause; never disable certificate verification or instruct users to bypass warnings.

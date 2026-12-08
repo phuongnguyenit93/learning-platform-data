@@ -1,35 +1,35 @@
-# Chuỗi xử lý chạy trên luồng nào khi chưa đổi bộ lập lịch
+# Which Thread Does a Pipeline Run On Without Switching Schedulers
 
-Trong chương **Luồng thực thi**, bài học này giải thích luồng thực thi mặc định của một pipeline Reactor khi ứng dụng chưa dùng toán tử đổi scheduler. Câu hỏi “đoạn `map` chạy trên thread nào?” không thể trả lời chỉ bằng cách nhìn vào toán tử. Cần biết nguồn phát tín hiệu như thế nào và subscription bắt đầu ở đâu.
+In the **Execution Schedulers** chapter, this lesson explains the default execution thread of a Reactor pipeline when the application has not used a scheduler-switching operator. The question "which thread does this `map` run on?" cannot be answered merely by looking at the operator. It is necessary to know how the signal source emits and where the subscription begins.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Trong Reactor, các toán tử thông thường không tự tạo thread riêng. Chúng xử lý tín hiệu trên thread đang chuyển tín hiệu đến chúng, trừ khi nguồn hoặc một ranh giới thực thi có hành vi bất đồng bộ.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. The module guide states: "Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. Practice Mono, Flux, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem." In Reactor, ordinary operators do not create their own threads. They process signals on the thread delivering signals to them, unless the source or an execution boundary exhibits asynchronous behavior.
 
-## 1. Assembly và subscription là hai thời điểm khác nhau
+## 1. Assembly and subscription are two different moments
 
-Một pipeline Reactor thường trải qua hai giai đoạn:
+A Reactor pipeline typically goes through two phases:
 
-- **Assembly:** ứng dụng gọi các phương thức như `Flux.range`, `map`, `filter` để mô tả chuỗi xử lý. Các lời gọi này thường tạo và kết hợp publisher; chúng chưa có nghĩa là dữ liệu đã được tiêu thụ.
-- **Subscription:** một subscriber đăng ký vào publisher. Nguồn bắt đầu phát tín hiệu theo cách triển khai của nó và theo demand mà subscriber gửi.
+- **Assembly:** the application calls methods such as `Flux.range`, `map`, and `filter` to describe the processing chain. These calls usually construct and compose publishers; they do not mean data is being consumed yet.
+- **Subscription:** a subscriber registers with the publisher. The source begins emitting signals according to its implementation and the demand sent by the subscriber.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Integer> numbers =
     Flux.range(1, 3)
         .map(value -> value * 10);
 
-System.out.println("Pipeline đã được lắp ráp");
+System.out.println("Pipeline assembled");
 
 numbers.subscribe(System.out::println);
 ```
 
-Lệnh `map` được gọi trong giai đoạn assembly để tạo pipeline. Hàm bên trong `map` chỉ được gọi khi nguồn phát phần tử trong quá trình subscription. Với nguồn đồng bộ như `Flux.range`, các phần tử được phát ngay trong luồng gọi subscription, vì vậy phép biến đổi cũng chạy trên luồng đó.
+The `map` method is invoked during the assembly phase to build the pipeline. The function inside `map` is only called when the source emits elements during subscription. With a synchronous source like `Flux.range`, elements are emitted directly on the thread calling subscription, so the transformation also runs on that thread.
 
-Cần phân biệt việc gọi phương thức lắp ráp pipeline với việc thực thi callback xử lý từng phần tử. Đây là cơ sở để hiểu tại sao cùng một chuỗi `map` có thể chạy trên thread khác nhau khi nguồn thay đổi.
+It is important to distinguish between calling a method to assemble a pipeline and executing the callback that processes each element. This is the foundation for understanding why the same `map` chain can run on different threads when the source changes.
 
-## 2. Nguồn đồng bộ thường phát trên thread gọi subscribe
+## 2. Synchronous sources usually emit on the thread calling subscribe
 
-Các nguồn như `Flux.just`, `Flux.range` và `Mono.just` có thể phát tín hiệu đồng bộ khi subscriber đăng ký và yêu cầu dữ liệu. Nếu không có nguồn bất đồng bộ hoặc toán tử đổi scheduler, thread gọi `subscribe()` thường là thread thực hiện quá trình phát và xử lý các tín hiệu đó.
+Sources such as `Flux.just`, `Flux.range`, and `Mono.just` can emit signals synchronously when a subscriber subscribes and requests data. Without an asynchronous source or a scheduler-switching operator, the thread calling `subscribe()` is typically the thread that executes the emission and processing of those signals.
 
 ```java
 static void log(String stage) {
@@ -39,7 +39,7 @@ static void log(String stage) {
 }
 
 public static void main(String[] args) {
-    log("Trước subscribe");
+    log("Before subscribe");
 
     Flux.range(1, 3)
         .doOnSubscribe(subscription -> log("doOnSubscribe"))
@@ -50,14 +50,14 @@ public static void main(String[] args) {
         .doOnNext(value -> log("doOnNext " + value))
         .subscribe(value -> log("subscriber " + value));
 
-    log("Sau subscribe");
+    log("After subscribe");
 }
 ```
 
-Với nguồn đồng bộ này, log thường có dạng:
+With this synchronous source, the log typically looks like:
 
 ```text
-Trước subscribe | main
+Before subscribe | main
 doOnSubscribe | main
 map 1 | main
 doOnNext 10 | main
@@ -68,16 +68,16 @@ subscriber 20 | main
 map 3 | main
 doOnNext 30 | main
 subscriber 30 | main
-Sau subscribe | main
+After subscribe | main
 ```
 
-Tên thread cụ thể phụ thuộc môi trường chạy; điểm cần quan sát là các callback xử lý phần tử diễn ra trên cùng thread gọi `subscribe()`. Nguồn đồng bộ phát dữ liệu ngay trong quá trình subscription, nên lời gọi `subscribe()` có thể chưa trả về cho đến khi nguồn hữu hạn phát xong.
+The exact thread name depends on the runtime environment; the point to observe is that element-processing callbacks occur on the same thread that called `subscribe()`. A synchronous source emits data right during subscription, so the `subscribe()` call may not return until a finite source finishes emitting.
 
-Điều này không có nghĩa Reactor luôn dùng thread `main`. Nếu subscription được thực hiện từ một thread khác, nguồn đồng bộ thường phát trên thread đó.
+This does not mean Reactor always uses the `main` thread. If the subscription is performed from another thread, a synchronous source usually emits on that thread.
 
-## 3. Các toán tử thông thường không tự chuyển thread
+## 3. Ordinary operators do not switch threads on their own
 
-Những toán tử như `map`, `filter`, `doOnNext`, `take` và `handle` xử lý tín hiệu khi tín hiệu đi qua chúng. Bản thân chúng không tự tạo một scheduler mới.
+Operators such as `map`, `filter`, `doOnNext`, `take`, and `handle` process signals as those signals pass through them. By themselves, they do not create a new scheduler.
 
 ```java
 Flux.range(1, 4)
@@ -87,33 +87,33 @@ Flux.range(1, 4)
     })
     .map(value -> {
         log("map " + value);
-        return "Số chẵn: " + value;
+        return "Even number: " + value;
     })
     .doOnNext(value -> log("doOnNext"))
     .subscribe(value -> log("subscriber"));
 ```
 
-Nếu nguồn vẫn là `Flux.range` đồng bộ và pipeline không có ranh giới bất đồng bộ, các callback trên tiếp tục chạy trong luồng đang phát tín hiệu. Khi một phần tử bị `filter` loại bỏ, downstream không nhận `onNext` tương ứng, nhưng điều đó không làm thread tự thay đổi.
+If the source remains the synchronous `Flux.range` and the pipeline has no asynchronous boundary, the callbacks above continue running on the thread emitting the signals. When an element is filtered out by `filter`, downstream does not receive a corresponding `onNext`, but that does not cause the thread to change on its own.
 
-Có thể hình dung luồng thực thi như sau:
+The execution flow can be visualized as follows:
 
 ```mermaid
 flowchart LR
-    A["Thread gọi subscribe"] --> B["Flux.range phát onNext"]
+    A["Thread calling subscribe"] --> B["Flux.range emits onNext"]
     B --> C["filter"]
     C --> D["map"]
     D --> E["doOnNext"]
-    E --> F["Subscriber nhận giá trị"]
+    E --> F["Subscriber receives value"]
     style A fill:#e8f1ff,stroke:#4777b8,color:#17365d
 ```
 
-Các toán tử tạo pipeline có thể được kết hợp thành nhiều bước, nhưng không có quy tắc “mỗi operator là một thread”. Việc thêm nhiều `map` hoặc `filter` không tự làm công việc chạy song song.
+Pipeline-building operators can be chained across many steps, but there is no rule of "one thread per operator". Adding more `map` or `filter` steps does not automatically make work run in parallel.
 
-## 4. Nguồn quyết định thread phát tín hiệu
+## 4. The source determines the emitting thread
 
-Quy tắc “thread gọi subscribe” đúng với nhiều nguồn đồng bộ, nhưng không áp dụng cho mọi publisher. Một nguồn bất đồng bộ có thể phát tín hiệu từ thread hoặc scheduler mà chính nguồn đó sử dụng.
+The "thread calling subscribe" rule holds for many synchronous sources, but does not apply to every publisher. An asynchronous source may emit signals from the thread or scheduler that the source itself uses.
 
-Ví dụ, `Flux.interval` phát tick theo bộ định thời của Reactor:
+For example, `Flux.interval` emits ticks on Reactor's timer scheduler:
 
 ```java
 Flux.interval(Duration.ofMillis(500))
@@ -125,24 +125,24 @@ Flux.interval(Duration.ofMillis(500))
     .subscribe(tick -> log("subscriber tick " + tick));
 ```
 
-Nguồn interval lên lịch các tick trên scheduler dành cho tác vụ thời gian. Vì vậy, callback `map` và subscriber thường chạy trên thread phát tick, không phải thread đã gọi `subscribe()`.
+The interval source schedules ticks on a scheduler dedicated to time-based tasks. Therefore, the `map` callback and the subscriber typically run on the thread emitting the ticks, not the thread that called `subscribe()`.
 
-Tương tự, client mạng reactive có thể phát tín hiệu trên event-loop của thư viện mạng. Nếu pipeline tiếp tục bằng `map` và `filter` mà không có ranh giới chuyển thread, các callback downstream thường tiếp tục chạy trên thread phát tín hiệu từ client.
+Similarly, a reactive network client may emit signals on the networking library's event loop. If the pipeline continues with `map` and `filter` without a thread-switching boundary, downstream callbacks usually continue running on the thread emitting signals from the client.
 
-| Loại nguồn | Thread thường phát tín hiệu |
+| Source type | Thread typically emitting signals |
 |---|---|
-| `Flux.range`, `Flux.just` | Thread thực hiện subscription và yêu cầu dữ liệu |
-| `Mono.just` | Thread thực hiện subscription; giá trị đã được giữ từ assembly |
-| `Mono.fromCallable` | Thread thực hiện subscription, nếu chưa chuyển scheduler |
-| `Flux.interval`, `Mono.delay` | Scheduler thời gian mà nguồn sử dụng |
-| Client mạng reactive | Thường là event-loop hoặc scheduler do client quản lý |
-| Publisher tự triển khai | Theo cách publisher phát tín hiệu |
+| `Flux.range`, `Flux.just` | The thread performing subscription and requesting data |
+| `Mono.just` | The thread performing subscription; the value was already captured at assembly |
+| `Mono.fromCallable` | The thread performing subscription, if no scheduler switch is configured |
+| `Flux.interval`, `Mono.delay` | The time scheduler used by the source |
+| Reactive network client | Usually an event loop or a scheduler managed by the client |
+| Custom Publisher implementation | According to how the publisher emits signals |
 
-Vì thế, khi muốn biết một callback chạy trên thread nào, hãy lần ngược đến nguồn đang phát tín hiệu và tìm xem pipeline có ranh giới chuyển scheduler hay không.
+Therefore, when you want to know which thread a callback runs on, trace back to the emitting source and check whether the pipeline has any scheduler-switching boundary.
 
-## 5. Giá trị được tính ở assembly hay subscription?
+## 5. Is a value computed at assembly or subscription?
 
-Thread thực thi còn phụ thuộc thời điểm một phép tính được gọi. So sánh `Mono.just` với `Mono.fromCallable`:
+The execution thread also depends on when a computation is invoked. Compare `Mono.just` with `Mono.fromCallable`:
 
 ```java
 Mono<String> eager =
@@ -152,19 +152,19 @@ Mono<String> lazy =
     Mono.fromCallable(() -> loadConfiguration());
 ```
 
-Với `Mono.just(loadConfiguration())`, Java gọi `loadConfiguration()` ngay khi đánh giá đối số để tạo publisher. Phép tính diễn ra ở assembly, trên thread đang lắp ráp pipeline. `Mono.just` giữ lại giá trị đó để phát cho subscriber sau này.
+With `Mono.just(loadConfiguration())`, Java invokes `loadConfiguration()` immediately when evaluating the argument to create the publisher. The computation takes place at assembly time, on the thread assembling the pipeline. `Mono.just` retains that value to emit to subscribers later.
 
-Với `Mono.fromCallable(...)`, callable được gọi khi có subscription. Nếu chưa dùng scheduler để chuyển việc thực thi, callable chạy trên thread đang thực hiện subscription và yêu cầu dữ liệu. Publisher có thể được subscribe nhiều lần; callable được gọi lại cho mỗi subscription.
+With `Mono.fromCallable(...)`, the callable is invoked upon subscription. If no scheduler is used to shift execution, the callable runs on the thread performing subscription and requesting data. A publisher can be subscribed to multiple times; the callable is invoked again for each subscription.
 
-Có thể quan sát sự khác biệt:
+You can observe the difference:
 
 ```java
 static String loadConfiguration() {
-    log("Đang tải cấu hình");
+    log("Loading configuration");
     return "loaded";
 }
 
-log("Bắt đầu assembly");
+log("Starting assembly");
 
 Mono<String> eager =
     Mono.just(loadConfiguration());
@@ -172,19 +172,19 @@ Mono<String> eager =
 Mono<String> lazy =
     Mono.fromCallable(MyService::loadConfiguration);
 
-log("Đã assembly");
+log("Assembled");
 
 eager.subscribe(value -> log("eager: " + value));
 lazy.subscribe(value -> log("lazy: " + value));
 ```
 
-Dòng log của `loadConfiguration()` trong publisher eager xuất hiện trước dòng “Đã assembly”. Với publisher lazy, nó xuất hiện trong quá trình subscription.
+The log line from `loadConfiguration()` in the eager publisher appears before the "Assembled" line. With the lazy publisher, it appears during subscription.
 
-Điểm này đặc biệt quan trọng khi hàm tạo giá trị có chi phí cao hoặc thực hiện I/O. Việc trì hoãn đến subscription không đồng nghĩa với việc tự chuyển sang thread nền; nếu chưa có scheduler phù hợp, tác vụ vẫn có thể chạy trên thread gọi subscription.
+This point is especially important when the value-producing function is expensive or performs I/O. Deferring until subscription does not mean automatically moving to a background thread; without an appropriate scheduler, the task can still run on the thread calling subscription.
 
-## 6. Subscriber callback cũng chạy theo thread phát tín hiệu
+## 6. Subscriber callbacks also run on the signal-emitting thread
 
-Với subscriber viết bằng các lambda của `subscribe`, callback nhận dữ liệu thường được gọi trực tiếp khi publisher chuyển `onNext`. Nếu nguồn đồng bộ phát trên thread gọi subscription, callback subscriber chạy trên thread đó. Nếu nguồn bất đồng bộ phát trên scheduler hoặc event-loop, callback thường chạy trên thread phát tín hiệu đó.
+For subscribers written using `subscribe` lambdas, the data-receiving callback is typically invoked directly when the publisher forwards `onNext`. If a synchronous source emits on the thread calling subscription, the subscriber callback runs on that thread. If an asynchronous source emits on a scheduler or event loop, the callback typically runs on that emitting thread.
 
 ```java
 Flux.range(1, 2)
@@ -199,55 +199,55 @@ Flux.range(1, 2)
     );
 ```
 
-Với nguồn đồng bộ, cả ba callback trên được thực hiện trong quá trình gọi `subscribe()`. Callback `onComplete` được gọi sau khi các phần tử đã phát xong. Nếu nguồn phát lỗi, callback `onError` được gọi theo cùng nguyên tắc truyền tín hiệu.
+With a synchronous source, all three callbacks above are executed during the `subscribe()` call. The `onComplete` callback is invoked after all elements have been emitted. If the source emits an error, the `onError` callback is invoked following the same signal propagation rule.
 
-Nếu subscriber thực hiện công việc nặng hoặc blocking ngay trong callback, thread phát tín hiệu sẽ bị giữ lại trong thời gian đó. Điều này đặc biệt nguy hiểm nếu thread đó là event-loop dùng chung cho nhiều kết nối.
+If the subscriber performs heavy or blocking work directly inside the callback, the signal-emitting thread is held during that time. This is particularly dangerous if that thread is an event loop shared across many connections.
 
-Với client reactive, callback downstream có thể chạy trên event-loop của client. Không nên gọi `block()`, `Thread.sleep()` hoặc thực hiện I/O blocking trong callback đó. Công việc blocking cần được bố trí trên scheduler phù hợp ở ranh giới được thiết kế rõ ràng.
+With reactive clients, downstream callbacks may run on the client's event loop. You should not call `block()`, `Thread.sleep()`, or perform blocking I/O inside those callbacks. Blocking work must be placed on an appropriate scheduler at a clearly designed boundary.
 
-## 7. Thread thực thi và backpressure có quan hệ với nhau
+## 7. Execution thread and backpressure are related
 
-Reactive Streams cho phép subscriber yêu cầu số lượng phần tử bằng demand. Với nguồn đồng bộ như `Flux.range`, việc phát phần tử có thể diễn ra ngay trong luồng thực hiện subscription hoặc yêu cầu dữ liệu. Nguồn phát theo demand, còn các toán tử đồng bộ xử lý tín hiệu trên đường truyền đó.
+Reactive Streams allows a subscriber to request a number of elements via demand. With a synchronous source like `Flux.range`, element emission can occur directly on the thread performing subscription or requesting data. The source emits according to demand, while synchronous operators process signals along that delivery path.
 
-Ví dụ, subscriber có thể yêu cầu từng phần tử:
+For example, a subscriber can request elements one by one:
 
 ```java
 Flux.range(1, 5)
     .subscribe(new BaseSubscriber<Integer>() {
         @Override
         protected void hookOnSubscribe(Subscription subscription) {
-            log("Đã subscribe");
+            log("Subscribed");
             request(1);
         }
 
         @Override
         protected void hookOnNext(Integer value) {
-            log("Nhận " + value);
+            log("Received " + value);
             request(1);
         }
     });
 ```
 
-Trong ví dụ này, subscriber yêu cầu một phần tử ở mỗi lần nhận. Với nguồn đồng bộ, việc xử lý và yêu cầu tiếp theo có thể diễn ra trên cùng thread thực hiện chuỗi tín hiệu. Backpressure điều khiển số lượng phần tử được phép phát; nó không tự tạo thread mới hoặc làm pipeline chạy song song.
+In this example, the subscriber requests one element on each receipt. With a synchronous source, processing and the subsequent request can occur on the same thread executing the signal chain. Backpressure controls the number of elements allowed to be emitted; it does not create new threads or make the pipeline run in parallel.
 
-Khi nguồn là bất đồng bộ, việc điều phối demand và phát tín hiệu có thể diễn ra qua scheduler hoặc cơ chế nội bộ của nguồn. Dù vậy, backpressure vẫn là hợp đồng về nhu cầu dữ liệu, còn scheduler quyết định nơi và cách tác vụ được thực thi. Hai khái niệm có liên quan nhưng giải quyết hai vấn đề khác nhau.
+When the source is asynchronous, coordinating demand and emitting signals may happen through a scheduler or the source's internal mechanism. Even so, backpressure remains a contract about data demand, while the scheduler decides where and how tasks are executed. The two concepts are related but solve two different problems.
 
-## 8. Khi nào thread có thể thay đổi dù không thấy subscribeOn?
+## 8. When can the thread change even without seeing subscribeOn?
 
-Không phải chỉ `subscribeOn` hoặc `publishOn` mới có thể khiến callback chạy trên thread khác với thread gọi subscription. Một số nguồn và toán tử có bộ định thời hoặc tích hợp bất đồng bộ riêng, ví dụ:
+`subscribeOn` and `publishOn` are not the only things that can cause callbacks to run on a thread different from the one calling subscription. Some sources and operators have their own timers or asynchronous integrations, for example:
 
-- `Flux.interval` và `Mono.delay` phát tín hiệu theo scheduler thời gian.
-- `delayElements` sử dụng scheduler để lên lịch chuyển tiếp phần tử.
-- Publisher từ client mạng có thể nhận dữ liệu trên event-loop.
-- Publisher tự triển khai có thể phát tín hiệu từ một executor hoặc thread riêng.
+- `Flux.interval` and `Mono.delay` emit signals on a time scheduler.
+- `delayElements` uses a scheduler to schedule forwarding elements.
+- Publishers from network clients may receive data on an event loop.
+- Custom Publisher implementations may emit signals from their own executor or thread.
 
-Vì vậy, “chưa đổi scheduler tường minh” chỉ có nghĩa là pipeline chưa thêm một ranh giới scheduler do ứng dụng chỉ định. Nó không bảo đảm mọi nguồn đều chạy trên thread gọi `subscribe()`.
+Therefore, "no explicit scheduler switch" only means the pipeline has not added an application-specified scheduler boundary. It does not guarantee that every source runs on the thread calling `subscribe()`.
 
-Ngược lại, với nguồn đồng bộ và chuỗi toán tử đồng bộ, thread thực thi thường không đổi. Hãy đọc hợp đồng và cách tạo nguồn để biết publisher thuộc trường hợp nào.
+Conversely, with a synchronous source and a chain of synchronous operators, the execution thread usually does not change. Read the contract and construction of the source to know which case a publisher falls into.
 
-## 9. Quan sát thread trong pipeline
+## 9. Observing threads in a pipeline
 
-Trong quá trình học và gỡ lỗi, có thể ghi tên thread tại các điểm quan trọng bằng `Thread.currentThread().getName()`:
+During learning and debugging, you can log thread names at key points using `Thread.currentThread().getName()`:
 
 ```java
 Flux.range(1, 3)
@@ -261,29 +261,29 @@ Flux.range(1, 3)
     .subscribe(value -> log("consumer " + value));
 ```
 
-Với nguồn đồng bộ, các dòng log thường có cùng tên thread. Khi thay nguồn bằng `Flux.interval`, có thể quan sát tên thread của scheduler thời gian. Đây là cách kiểm tra trực tiếp hành vi thực thi thay vì suy luận từ tên toán tử.
+With a synchronous source, log lines usually share the same thread name. When replacing the source with `Flux.interval`, you can observe the thread name of the time scheduler. This is a direct way to verify execution behavior rather than guessing from operator names.
 
-Khi log trong ứng dụng thực tế, nên ghi thêm request ID hoặc correlation ID để liên kết các dòng thuộc cùng một pipeline. Tên thread hữu ích để chẩn đoán, nhưng không nên dùng nó làm định danh nghiệp vụ hoặc giả định một tên thread cụ thể luôn tồn tại trong mọi môi trường.
+When logging in a real application, you should also include a request ID or correlation ID to link lines belonging to the same pipeline. Thread names are useful for diagnostics, but you should not use them as business identifiers or assume a specific thread name always exists in every environment.
 
-## 10. Những hiểu nhầm thường gặp
+## 10. Common misconceptions
 
-- **Cho rằng mỗi operator chạy trên một thread riêng.** `map`, `filter` và `doOnNext` thường chạy trên thread đang phát tín hiệu đến chúng.
-- **Cho rằng mọi pipeline chạy trên thread gọi subscribe.** Điều này thường đúng với nguồn đồng bộ, nhưng nguồn bất đồng bộ có thể phát từ scheduler hoặc event-loop riêng.
-- **Nhầm assembly với subscription.** `Mono.just(load())` gọi hàm tải dữ liệu ở assembly; `Mono.fromCallable(...)` gọi khi subscribe.
-- **Nghĩ rằng reactive đồng nghĩa với chạy nền.** Một pipeline reactive có thể chạy đồng bộ trên thread gọi subscription.
-- **Nghĩ rằng backpressure tự tạo thread.** Demand điều khiển lượng dữ liệu được yêu cầu; scheduler điều khiển việc thực thi.
-- **Chặn event-loop trong callback.** Blocking có thể giữ thread phát tín hiệu và làm chậm các công việc khác đang dùng chung event-loop.
-- **Dựa vào tên thread để quyết định logic nghiệp vụ.** Thread name là thông tin chẩn đoán, không phải hợp đồng ứng dụng.
+- **Assuming every operator runs on its own thread.** `map`, `filter`, and `doOnNext` usually run on the thread delivering signals to them.
+- **Assuming every pipeline runs on the thread calling subscribe.** This is usually true for synchronous sources, but asynchronous sources may emit from their own scheduler or event loop.
+- **Confusing assembly with subscription.** `Mono.just(load())` calls the data-loading function at assembly time; `Mono.fromCallable(...)` calls it on subscribe.
+- **Thinking reactive means running in the background.** A reactive pipeline can execute synchronously on the thread calling subscription.
+- **Thinking backpressure creates threads automatically.** Demand controls the amount of data requested; the scheduler controls execution.
+- **Blocking the event loop in callbacks.** Blocking can hold the signal-emitting thread and slow down other work sharing the event loop.
+- **Relying on thread names to decide business logic.** Thread names are diagnostic information, not an application contract.
 
-## 11. Bài tập vận dụng
+## 11. Practice exercise
 
-Hãy viết hai pipeline:
+Write two pipelines:
 
-1. Pipeline thứ nhất dùng `Flux.range(1, 3)`, sau đó lần lượt gọi `doOnNext`, `map` và subscriber callback. Ghi tên thread ở từng bước và giải thích vì sao chúng thường cùng chạy trên thread gọi `subscribe()`.
-2. Pipeline thứ hai dùng `Flux.interval(Duration.ofMillis(300)).take(3)` rồi thêm `map` và subscriber callback. Ghi tên thread và giải thích vì sao thread phát tín hiệu có thể khác thread gọi subscription.
+1. The first pipeline uses `Flux.range(1, 3)`, then sequentially calls `doOnNext`, `map`, and a subscriber callback. Log the thread name at each step and explain why they usually run together on the thread calling `subscribe()`.
+2. The second pipeline uses `Flux.interval(Duration.ofMillis(300)).take(3)`, then adds `map` and a subscriber callback. Log the thread names and explain why the signal-emitting thread can differ from the thread calling subscription.
 
-Tiếp theo, so sánh `Mono.just(load())` với `Mono.fromCallable(this::load)`. Xác định chính xác lúc hàm `load` được gọi và thread nào thực hiện nó khi chưa có toán tử chuyển scheduler.
+Next, compare `Mono.just(load())` with `Mono.fromCallable(this::load)`. Determine the exact moment `load` is called and which thread executes it when there is no scheduler-switching operator.
 
-Cuối cùng, giải thích vì sao một pipeline reactive không mặc nhiên chạy trên thread nền, vì sao một toán tử `map` không tự tạo thread, và điều gì có thể xảy ra nếu callback downstream thực hiện thao tác blocking trên event-loop.
+Finally, explain why a reactive pipeline does not run on a background thread by default, why a `map` operator does not create a thread on its own, and what can happen if a downstream callback performs a blocking operation on an event loop.
 
-Khi chưa có ranh giới chuyển scheduler, hãy lần theo nguồn phát tín hiệu để xác định thread thực thi. Đây là cách hiểu đúng hành vi mặc định trước khi học cách chủ động điều khiển scheduler bằng `subscribeOn` và `publishOn`.
+When there is no scheduler-switching boundary, trace back to the signal source to determine the execution thread. This is the right way to understand default behavior before learning how to actively control schedulers with `subscribeOn` and `publishOn`.

@@ -1,82 +1,82 @@
-# Hợp đồng của hàm và kết hợp các thành phần đã được kiểm chứng
+# Function Contracts and Composing Verified Components
 
-> **Chương:** Độ đúng chương trình  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối các khái niệm với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Program Correctness  
+> **Course:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to how programs operate across operating systems, networks, databases, and practical problems.
 
-Giả sử nhóm A viết hàm **sắp xếp dãy số**, nhóm B viết hàm **tìm kiếm nhị phân**. Cả hai nhóm đều kiểm tra và chứng minh hàm của mình đúng theo một số giả định. Khi ghép lại, hệ thống có chắc chắn đúng không? **Chưa chắc.** Nếu nhóm A trả dãy giảm dần nhưng nhóm B yêu cầu dãy tăng dần, mỗi hàm vẫn có thể đúng theo hợp đồng riêng trong khi tổ hợp thất bại.
+Suppose team A writes a **number-array sorting** function, and team B writes a **binary search** function. Both teams test and prove their respective functions correct under certain assumptions. When combined, is the system guaranteed to be right? **Not necessarily.** If team A returns a descending array while team B requires an ascending array, each function can still obey its own contract while their composition fails.
 
-Để thiết kế hệ thống đáng tin cậy, ta cần nói rõ mỗi thành phần **đòi hỏi điều gì trước khi chạy**, **bảo đảm điều gì khi hoàn tất**, **được phép thay đổi trạng thái nào** và **xử lý lỗi thế nào**. Các điều kiện này tạo thành **hợp đồng của hàm** (*function contract*). Việc **kết hợp các thành phần đã được kiểm chứng** (*compositional verification*) dựa trên nguyên tắc: bảo đảm của thành phần trước phải đủ để đáp ứng yêu cầu của thành phần sau.
+To design reliable systems, we must state clearly what each component **requires before running**, **guarantees upon completion**, **what state it may modify**, and **how it handles errors**. These conditions form a **function contract**. **Compositional verification** relies on a core principle: the guarantees of the preceding component must suffice to meet the requirements of the following component.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Viết hợp đồng của hàm bằng **tiền điều kiện, hậu điều kiện, bất biến và điều kiện hiệu ứng**.
-2. Giải thích ký pháp Hoare \(\{P\}\ C\ \{Q\}\) và phân biệt **đúng một phần** với **đúng toàn phần**.
-3. Kiểm tra quy tắc ghép hai hàm: **hậu điều kiện của hàm trước kéo theo tiền điều kiện của hàm sau**.
-4. Xây dựng một ví dụ mô-đun hoàn chỉnh: **sắp xếp bản sao → tìm vị trí chèn → kiểm tra có phần tử**.
-5. Nhận diện hợp đồng bị phá vỡ vì dữ liệu rỗng, kiểu dữ liệu, aliasing, tác dụng phụ hoặc lỗi môi trường.
-6. Phân biệt **bằng chứng kiểm chứng** với **kiểm thử**, kiểm tra lúc chạy và niềm tin vào thư viện ngoài.
-7. Áp dụng tư duy hợp đồng vào API, hệ điều hành, chương trình đồng thời, mạng và cơ sở dữ liệu.
+1. Write function contracts using **preconditions, postconditions, invariants, and frame conditions**.
+2. Explain Hoare notation \(\{P\}\ C\ \{Q\}\) and distinguish **partial correctness** from **total correctness**.
+3. Check the composition rule for two functions: **the postcondition of the first implies the precondition of the second**.
+4. Build a complete modular example: **sort a copy → find insertion position → check element presence**.
+5. Identify broken contracts caused by empty data, data types, aliasing, side effects, or environmental failures.
+6. Distinguish **verification evidence** from **testing**, runtime checks, and trust in external libraries.
+7. Apply contract thinking to APIs, operating systems, concurrent programs, networks, and databases.
 
-## 1. Độ đúng chương trình bắt đầu từ một đặc tả rõ ràng
+## 1. Program Correctness Starts with a Clear Specification
 
-Một hàm tên `search` trả về `2` có đúng không? Muốn biết, ta phải trả lời:
+Is a function named `search` returning `2` right? To know, we must answer:
 
-- Đầu vào có phải dãy đã được sắp xếp không?
-- Vị trí đánh chỉ số từ 0 hay từ 1?
-- Nếu có nhiều phần tử bằng nhau, phải trả vị trí đầu tiên hay bất kỳ vị trí nào?
-- Nếu không tìm thấy, phải trả `None`, `-1` hay vị trí chèn?
-- Hàm có được thay đổi dãy đầu vào không?
+- Must the input array be sorted?
+- Are positions 0-indexed or 1-indexed?
+- If multiple equal elements exist, must it return the first position or any position?
+- If not found, must it return `None`, `-1`, or the insertion position?
+- Is the function allowed to modify the input array?
 
-Không có các thông tin ấy, “đúng” chỉ là cảm nhận theo ví dụ, chưa phải một khẳng định có thể kiểm tra hoặc chứng minh.
+Without this information, “correct” is merely a feeling based on examples, not a verifiable or provable claim.
 
-**Đặc tả** mô tả hành vi mong muốn. **Hợp đồng** xác định phần trách nhiệm tương ứng của **bên gọi** và **bên được gọi**:
+A **specification** describes desired behavior. A **contract** defines the respective responsibilities of **caller** and **callee**:
 
-| Góc nhìn | Trách nhiệm | Ví dụ |
+| Perspective | Responsibility | Example |
 |---|---|---|
-| **Bên gọi** (*caller*) | Chỉ gọi khi tiền điều kiện của hàm được thỏa | Đưa dãy đã sắp xếp không giảm vào tìm kiếm nhị phân |
-| **Hàm được gọi** (*callee*) | Khi tiền điều kiện đúng, thực hiện cam kết theo hậu điều kiện | Trả vị trí đầu tiên thỏa `a[i] >= target` |
-| **Hai bên** | Thống nhất kiểu dữ liệu, quy tắc lỗi và hiệu ứng phụ | Chỉ số từ 0, không sửa dãy, quy định giá trị khi không tìm thấy |
+| **Caller** | Call only when the function's precondition is satisfied | Pass a non-decreasingly sorted array to binary search |
+| **Callee** | When precondition holds, fulfill commitments per postcondition | Return the first index satisfying `a[i] >= target` |
+| **Both sides** | Agree on data types, error rules, and side effects | 0-based indexing, do not mutate array, define not-found return value |
 
-Một hợp đồng tốt có thể được diễn đạt bằng lời, bảng, kiểm tra kiểu, công thức toán học hoặc ngôn ngữ đặc tả. Không bắt buộc mọi hợp đồng đều phải được viết bằng công cụ chứng minh hình thức.
+A good contract can be expressed in prose, tables, type checks, mathematical formulas, or a specification language. Not every contract must be written using formal proof tools.
 
-### 1.1. Ví dụ tối giản: hàm chia hai số
+### 1.1. Minimal Example: Division Function
 
-Giả sử hàm `divide(a, b)` làm việc với số thực hữu hạn, \(b\ne0\) và trả \(a/b\). Ta có thể viết:
+Suppose `divide(a, b)` operates on finite real numbers, \(b\ne0\), and returns \(a/b\). We can write:
 
-- **Tiền điều kiện \(P\):** `a`, `b` thuộc miền số thực hữu hạn đã cho phép; \(b\ne0\).
-- **Hậu điều kiện \(Q\):** kết quả bằng thương \(a/b\) theo mô hình số học đã chọn.
-- **Điều kiện hiệu ứng:** không sửa dữ liệu của bên gọi và không ghi trạng thái bên ngoài.
+- **Precondition \(P\):** `a`, `b` belong to the allowed finite real domain; \(b\ne0\).
+- **Postcondition \(Q\):** the result equals quotient \(a/b\) under the chosen arithmetic model.
+- **Frame/effect condition:** does not modify caller data and writes no external state.
 
-Nếu dùng số thực dấu phẩy động, câu “kết quả bằng \(a/b\)” cần được diễn giải theo **quy tắc làm tròn của kiểu số và phép chia**, không tùy tiện coi kết quả máy luôn bằng số thực toán học một cách tuyệt đối.
+If using floating-point numbers, “result equals \(a/b\)” must be interpreted under the **rounding rules of the numeric type and division**, rather than arbitrarily assuming machine outputs equal exact mathematical reals.
 
-Khi \(b=0\), tiền điều kiện bị vi phạm. Có hai cách thiết kế hợp lệ nhưng **khác hợp đồng**:
+When \(b=0\), the precondition is violated. There are two valid designs with **different contracts**:
 
-1. Bên gọi phải bảo đảm \(b\ne0\); hàm không hứa hành vi nào ngoài miền.
-2. Hàm kiểm tra `b == 0` và phát sinh một loại lỗi hoặc trả một kiểu kết quả có thể biểu diễn thất bại.
+1. The caller must ensure \(b\ne0\); the function promises no behavior outside the domain.
+2. The function checks `b == 0` and raises a specific error or returns a result type representing failure.
 
-**Đừng tự suy ra** một hàm bắt buộc báo lỗi cụ thể chỉ vì tiền điều kiện không được thỏa. Cách xử lý lỗi phải được **quy định riêng**.
+**Do not infer** that a function must throw a specific error merely because a precondition is unmet. Error handling must be **specified separately**.
 
-## 2. Bốn phần quan trọng của hợp đồng hàm
+## 2. Four Essential Parts of a Function Contract
 
-### 2.1. Tiền điều kiện (*precondition*)
+### 2.1. Precondition
 
-Tiền điều kiện \(P\) là phát biểu phải đúng **ngay trước khi gọi hàm** để bảo đảm hành vi đã cam kết được áp dụng.
+Precondition \(P\) is a statement that must hold **right before calling the function** to ensure committed behavior applies.
 
-Ví dụ:
+Example:
 
 \[
 P(a,t):\quad
-a\text{ là dãy số nguyên sắp xếp không giảm},\
-t\text{ là số nguyên}.
+a\text{ is a non-decreasingly sorted integer sequence},\
+t\text{ is an integer}.
 \]
 
-Tiền điều kiện có thể gồm **kiểu**, **miền giá trị**, **quan hệ giữa các tham số**, **trạng thái tài nguyên** và **quyền truy cập**. Một đối tượng có kiểu `list[int]` chưa bảo đảm các phần tử được sắp xếp.
+Preconditions can cover **types**, **value domains**, **relations among parameters**, **resource state**, and **access permissions**. An object of type `list[int]` does not guarantee its elements are sorted.
 
-### 2.2. Hậu điều kiện (*postcondition*)
+### 2.2. Postcondition
 
-Hậu điều kiện \(Q\) mô tả điều hàm **cam kết khi kết thúc thành công**, miễn là các giả định của hợp đồng được đáp ứng.
+Postcondition \(Q\) describes what the function **commits to upon successful completion**, provided contract assumptions are met.
 
-Với hàm trả vị trí chèn \(k\):
+For a function returning insertion position \(k\):
 
 \[
 \begin{aligned}
@@ -86,83 +86,83 @@ Với hàm trả vị trí chèn \(k\):
 \end{aligned}
 \]
 
-Đặc tả này mạnh hơn câu “trả một chỉ số hợp lệ”: nó cho phép suy ra vị trí **đầu tiên** có giá trị lớn hơn hoặc bằng `t`, hoặc vị trí cuối mảng nếu không tồn tại.
+This specification is stronger than “returns a valid index”: it lets us deduce the **first** position with a value greater than or equal to `t`, or the end of the array if none exists.
 
-### 2.3. Bất biến (*invariant*)
+### 2.3. Invariant
 
-**Bất biến vòng lặp** là tính chất được duy trì ở các mốc thực thi nhất định. **Bất biến đối tượng** là tính chất của trạng thái đối tượng ở những ranh giới quan sát hợp lệ; ví dụ `0 <= size <= capacity` của bộ đệm.
+A **loop invariant** is a property maintained at specific execution checkpoints. An **object invariant** is a property of object state across valid observation boundaries; e.g., `0 <= size <= capacity` for a buffer.
 
-Một hậu điều kiện có thể được chứng minh từ bất biến kết hợp với điều kiện dừng. Nhưng **bất biến không phải bản sao của hậu điều kiện**: trong khi tìm kiếm, vị trí trả về chưa xác định, còn khoảng ứng viên và quan hệ của các vùng đã loại vẫn có thể được bảo đảm.
+A postcondition can be proven from an invariant combined with a stopping condition. Yet **an invariant is not a copy of the postcondition**: during search, the returned position is not yet known, whereas the candidate interval and properties of excluded regions can already be guaranteed.
 
-### 2.4. Điều kiện hiệu ứng (*frame condition*) và lỗi
+### 2.4. Frame Condition and Errors
 
-Hợp đồng còn phải nói rõ những gì **được phép** và **không được phép** thay đổi:
+A contract must also specify what **may** and **may not** change:
 
-- Hàm trả một danh sách **mới** hay sắp xếp **tại chỗ**?
-- Có ghi tệp, gửi mạng, thay đổi cơ sở dữ liệu hoặc cập nhật biến dùng chung không?
-- Nếu gặp lỗi giữa chừng, dữ liệu của bên gọi còn nguyên hay đã bị sửa một phần?
+- Does the function return a **new** list or sort **in place**?
+- Does it write files, send network messages, mutate a database, or update shared variables?
+- If a failure occurs mid-way, is caller data intact or partially modified?
 
-Trong lập luận về độ đúng chương trình, **frame condition** cho biết phần trạng thái **không bị sửa** hoặc phạm vi hiệu ứng được phép. Nó rất quan trọng khi ghép hai thành phần: kết quả của hàm trước có thể bị phá hủy nếu hàm sau âm thầm thay đổi dữ liệu mà cả hai cùng tham chiếu.
+In reasoning about program correctness, the **frame condition** states which part of state **is unmodified** or the permitted scope of effects. It is critical when composing two components: the first function's result can be destroyed if the second silently mutates data referenced by both.
 
-| Phần hợp đồng | Câu hỏi cần trả lời | Ví dụ |
+| Contract part | Question to answer | Example |
 |---|---|---|
-| Tiền điều kiện | Khi nào được gọi? | Dãy không giảm, mục tiêu là số nguyên |
-| Hậu điều kiện | Thành công thì nhận được gì? | Chỉ số chèn đầu tiên đúng |
-| Bất biến | Trong lúc làm gì phải luôn đúng? | Hai vùng bị loại không chứa vị trí cần tìm |
-| Frame condition | Điều gì được phép thay đổi? | Không làm thay đổi dãy đầu vào |
-| Hành vi lỗi | Vi phạm/hỏng phụ thuộc thì sao? | Trả lỗi đã định hoặc không có bảo đảm ngoài miền |
+| Precondition | When may it be called? | Non-decreasing array, target is integer |
+| Postcondition | On success, what is returned? | Right first insertion index |
+| Invariant | What must stay true while working? | Excluded regions do not contain target index |
+| Frame condition | What is allowed to change? | Does not modify input array |
+| Error behavior | What on violation / dependency failure? | Defined error or no guarantee out of domain |
 
-## 3. Ký pháp Hoare và quy tắc kết hợp
+## 3. Hoare Notation and Composition Rules
 
-Trong logic Hoare, ta viết:
+In Hoare logic, we write:
 
 \[
 \boxed{\{P\}\ C\ \{Q\}}
 \]
 
-với \(C\) là đoạn chương trình, \(P\) là tiền điều kiện và \(Q\) là hậu điều kiện.
+where \(C\) is a program fragment, \(P\) is the precondition, and \(Q\) is the postcondition.
 
-Theo ngữ nghĩa **đúng một phần** (*partial correctness*), mệnh đề trên nói: nếu \(P\) đúng trước khi thực thi, thì **nếu \(C\) kết thúc bình thường**, \(Q\) phải đúng. Nó **chưa** tự chứng minh rằng \(C\) luôn kết thúc hoặc không phát sinh mọi loại lỗi thực tế.
+Under **partial correctness** semantics, this statement means: if \(P\) holds before execution, then **if \(C\) terminates normally**, \(Q\) must hold. It does **not** by itself prove \(C\) always halts or never triggers practical runtime faults.
 
-Muốn khẳng định **đúng toàn phần** (*total correctness*), cần thêm chứng minh tính dừng trong miền tiền điều kiện và làm rõ các kết thúc bất thường nếu chúng thuộc phạm vi.
+To claim **total correctness**, one must add a termination proof over the precondition domain and clarify abnormal terminations if in scope.
 
-### 3.1. Quy tắc ghép tuần tự
+### 3.1. Sequential Composition Rule
 
-Nếu:
+If:
 
 \[
 \{P\}\ C_1\ \{Q\}
-\qquad\text{và}\qquad
+\qquad\text{and}\qquad
 \{Q\}\ C_2\ \{R\},
 \]
 
-thì theo quy tắc ghép tuần tự của logic Hoare:
+then by the sequential composition rule of Hoare logic:
 
 \[
 \boxed{\{P\}\ C_1;C_2\ \{R\}.}
 \]
 
-Diễn giải: **thành phần thứ nhất bảo đảm Q; Q chính là điều kiện mà thành phần thứ hai cần; thành phần thứ hai bảo đảm R**.
+Interpretation: **the first component guarantees Q; Q is precisely what the second component requires; the second component guarantees R**.
 
-Trong thực hành, hậu điều kiện \(Q_1\) không cần trùng đúng từng chữ với tiền điều kiện \(P_2\). Điều kiện cần là:
+In practice, postcondition \(Q_1\) need not match precondition \(P_2\) word-for-word. The required condition is:
 
 \[
 \boxed{Q_1\Longrightarrow P_2.}
 \]
 
-Ví dụ, nếu `C1` bảo đảm “mảng được sắp xếp không giảm **và** giữ nguyên số lần xuất hiện của từng giá trị”, còn `C2` chỉ yêu cầu “mảng được sắp xếp không giảm”, thì bảo đảm của `C1` **mạnh hơn** điều `C2` cần. Ghép được.
+For example, if `C1` guarantees “the array is sorted non-decreasingly **and** preserves each value's occurrence count”, while `C2` only requires “the array is sorted non-decreasingly”, then `C1`'s guarantee is **stronger** than what `C2` needs. Composition works.
 
-Ngược lại, nếu `C1` chỉ bảo đảm “mảng chứa số nguyên”, còn `C2` yêu cầu “mảng chứa số nguyên **đã sắp xếp**”, thì ta chưa đủ căn cứ ghép.
+Conversely, if `C1` only guarantees “array contains integers”, while `C2` requires “array contains **sorted** integers”, we lack grounds to compose them.
 
-### 3.2. Quy tắc hệ quả (*consequence rule*)
+### 3.2. Consequence Rule
 
-Giả sử đã có:
+Suppose we already have:
 
 \[
 \{P\}\ C\ \{Q\}.
 \]
 
-Ta có thể sử dụng nó với tiền điều kiện **mạnh hơn** \(P'\), khi \(P'\Rightarrow P\), và kết luận hậu điều kiện **yếu hơn** \(Q'\), khi \(Q\Rightarrow Q'\):
+We can use it with a **stronger** precondition \(P'\), when \(P'\Rightarrow P\), and conclude a **weaker** postcondition \(Q'\), when \(Q\Rightarrow Q'\):
 
 \[
 \frac{P'\Rightarrow P
@@ -171,51 +171,51 @@ Ta có thể sử dụng nó với tiền điều kiện **mạnh hơn** \(P'\),
 {\{P'\}\ C\ \{Q'\}}.
 \]
 
-Ví dụ: một hàm đúng với **mọi** danh sách số nguyên có thể được gọi trên danh sách số nguyên **không rỗng**, vì trường hợp không rỗng là tập con của miền đã cho. Nếu hàm bảo đảm trả **chỉ số đầu tiên**, bên gọi có thể chỉ cần kết luận yếu hơn rằng kết quả là **một chỉ số hợp lệ**.
+Example: a function valid for **all** integer lists can be called on **non-empty** integer lists, because non-empty lists form a subset of the given domain. If the function guarantees returning the **first index**, a caller may only need the weaker conclusion that the result is **a valid index**.
 
-**Cần phân biệt hướng suy luận:** bên gọi có thể áp đặt điều kiện đầu vào mạnh hơn, nhưng không thể tự bỏ qua một yêu cầu mà hàm đang cần; bên gọi có thể sử dụng ít thông tin hơn điều hàm bảo đảm, nhưng không tự suy ra cam kết mạnh hơn.
+**One must distinguish the direction of implication:** a caller can impose a stronger input condition, yet cannot skip a requirement the function needs; a caller can rely on less information than the function guarantees, yet cannot infer a stronger commitment.
 
-## 4. Thiết kế một luồng gồm ba thành phần
+## 4. Designing a Three-Component Pipeline
 
-Ta xây dựng chức năng:
+We build the functionality:
 
-> Nhận danh sách số nguyên bất kỳ và một số nguyên `target`. Tạo **bản sao đã sắp xếp không giảm** của danh sách, rồi xác định **vị trí xuất hiện đầu tiên của target trong bản sao**. Nếu không có target, trả vị trí `None`. Không thay đổi danh sách gốc.
+> Take any integer list and an integer `target`. Create a **non-decreasingly sorted copy** of the list, then find the **first occurrence position of target in the copy**. If target is absent, return position `None`. Do not modify the original list.
 
-Với đầu vào:
+Given input:
 
 ~~~text
 items  = [8, 3, 1, 3]
 target = 3
 ~~~
 
-kết quả mong muốn:
+desired output:
 
 ~~~text
 sorted_items = [1, 3, 3, 8]
 position     = 1
 ~~~
 
-**Chú ý:** chỉ số **1** là vị trí trong **bản sao sau sắp xếp**, không phải vị trí đầu tiên trong danh sách gốc (danh sách gốc có giá trị 3 ở vị trí 1 và 3 — ví dụ này tình cờ trùng vị trí đầu). Để tránh hiểu nhầm, ta sẽ luôn trả cả bản sao đã sắp xếp cùng vị trí trong bản sao đó.
+**Note:** index **1** is the position in the **sorted copy**, not the first position in the original list (the original list has value 3 at indices 1 and 3 — in this example the first position happens to coincide). To avoid ambiguity, we will always return both the sorted copy and the position in that copy.
 
-### 4.1. Hợp đồng của thành phần A: `sort_copy(items)`
+### 4.1. Contract of Component A: `sort_copy(items)`
 
-**Tiền điều kiện A:** `items` là một danh sách hữu hạn các số nguyên Python đúng kiểu `int`; cho phép rỗng, số âm, số 0 và phần tử trùng.
+**Precondition A:** `items` is a finite list of Python integers of exact type `int`; empty lists, negative numbers, zero, and duplicates are allowed.
 
-**Hậu điều kiện A:** trả một danh sách mới `ordered` thỏa:
+**Postcondition A:** returns a new list `ordered` satisfying:
 
-1. `ordered` được sắp xếp **không giảm**.
-2. `ordered` là **một hoán vị** của `items`, tức giữ đúng số lần xuất hiện của mỗi giá trị.
+1. `ordered` is sorted **non-decreasingly**.
+2. `ordered` is a **permutation** of `items`, i.e., preserves the exact occurrence count of each value.
 3. `len(ordered) == len(items)`.
 
-**Frame condition A:** không thay đổi danh sách `items` của bên gọi.
+**Frame condition A:** does not modify caller's `items` list.
 
-Thành phần này không cần biết `target` và không quyết định kết quả tìm kiếm.
+This component needs no knowledge of `target` and does not decide the search outcome.
 
-### 4.2. Hợp đồng của thành phần B: `lower_bound_sorted(ordered, target)`
+### 4.2. Contract of Component B: `lower_bound_sorted(ordered, target)`
 
-**Tiền điều kiện B:** `ordered` là danh sách số nguyên đã sắp xếp không giảm; `target` là số nguyên.
+**Precondition B:** `ordered` is an integer list sorted non-decreasingly; `target` is an integer.
 
-**Hậu điều kiện B:** trả số nguyên `k` sao cho:
+**Postcondition B:** returns integer `k` such that:
 
 \[
 \begin{aligned}
@@ -225,69 +225,69 @@ Thành phần này không cần biết `target` và không quyết định kết
 \end{aligned}
 \]
 
-**Frame condition B:** không thay đổi danh sách `ordered`.
+**Frame condition B:** does not modify list `ordered`.
 
-**Quan hệ kết nối:** bảo đảm “đã sắp xếp không giảm” của A đáp ứng đúng tiền điều kiện quan trọng nhất của B. Tính bảo toàn đa tập của A sẽ tiếp tục cần cho kết luận về việc phần tử có tồn tại trong **đầu vào gốc**.
+**Connection relation:** A's guarantee “sorted non-decreasingly” satisfies B's most critical precondition. A's multiset preservation will further be needed to conclude whether the element existed in the **original input**.
 
-### 4.3. Hợp đồng của thành phần C: xác định có tìm thấy không
+### 4.3. Contract of Component C: Determining Whether Found
 
-Với `k` từ B và `ordered` đã sắp xếp:
+Given `k` from B and sorted `ordered`:
 
 ~~~text
-Nếu k < len(ordered) và ordered[k] == target:
-    trả vị trí k
-Ngược lại:
-    trả None
+If k < len(ordered) and ordered[k] == target:
+    return position k
+Else:
+    return None
 ~~~
 
-Từ hậu điều kiện B, nếu `k<n` thì `ordered[k]` là phần tử đầu tiên **không nhỏ hơn** `target`. Nếu nó bằng `target`, vị trí k là **lần xuất hiện đầu tiên**. Nếu nó lớn hơn, mọi phần tử sau k cũng không nhỏ hơn nó nên không thể bằng `target`; mọi phần tử trước k đều nhỏ hơn `target`. Nếu `k=n`, tất cả phần tử đều nhỏ hơn `target`. Như vậy, kiểm tra tại k đủ để xác định **có tồn tại target** trong bản sao.
+From postcondition B, if `k<n` then `ordered[k]` is the first element **not smaller than** `target`. If it equals `target`, position k is the **first occurrence**. If it is larger, all elements after k are no smaller than it so none can equal `target`; all elements before k are smaller than `target`. If `k=n`, all elements are smaller than `target`. Thus checking at k suffices to determine **whether target exists** in the copy.
 
-Vì A giữ nguyên số lần xuất hiện của từng giá trị, việc target có mặt trong bản sao **tương đương** target có mặt trong danh sách gốc.
+Because A preserves occurrence counts of every value, target being present in the copy is **equivalent** to target being present in the original list.
 
-### 4.4. Sơ đồ hợp đồng khi kết hợp
+### 4.4. Contract Composition Diagram
 
 ~~~text
-Đầu vào bất kỳ hợp lệ
+Any valid input
   items: list[int], target: int
               |
               v
      A: sort_copy(items)
-     Bảo đảm:
-     - ordered không giảm
-     - ordered bảo toàn đa tập items
-     - items không bị sửa
+     Guarantees:
+     - ordered is non-decreasing
+     - ordered preserves multiset of items
+     - items is unmodified
               |
               |  Q_A  =>  P_B
               v
   B: lower_bound_sorted(ordered, target)
-     Bảo đảm:
+     Guarantees:
      - 0 <= k <= n
-     - trước k: phần tử < target
-     - từ k: phần tử >= target
+     - before k: elements < target
+     - from k: elements >= target
               |
-              |  Q_B  =>  điều kiện để kiểm tra tại k
+              |  Q_B  =>  condition to check at k
               v
-  C: quyết định k hoặc None
+  C: decide k or None
               |
               v
-  (ordered, vị trí đầu tiên trong ordered hoặc None)
+  (ordered, first position in ordered or None)
 ~~~
 
-Luồng này minh họa **kiểm chứng mô-đun**: ta không cần phân tích lại toàn bộ chi tiết sắp xếp ở mỗi dòng của tìm kiếm; thay vào đó, sử dụng hợp đồng đã được chứng minh hoặc được chấp nhận là giả định tin cậy của thành phần A.
+This pipeline illustrates **modular verification**: we do not need to re-analyze every line of sorting inside each line of search; instead, we rely on the proven or trusted contract of component A.
 
-## 5. Cài đặt Python: hợp đồng nối với nhau trong mã
+## 5. Python Implementation: Contracts Linked in Code
 
-Các đoạn Python 3 dưới đây minh họa cách hiện thực và các khẳng định kỳ vọng. Chúng là **mã học tập**, chưa được thực thi trong quy trình biên soạn bài.
+The Python 3 snippets below illustrate the implementation and expected assertions. They are **study code**, not executed as part of lesson authoring.
 
-### 5.1. Thành phần A: sắp xếp bản sao bằng insertion sort
+### 5.1. Component A: Sorting a Copy via Insertion Sort
 
 ~~~python
 def sort_copy(items: list[int]) -> list[int]:
-    """Trả danh sách mới, không giảm, bảo toàn đa tập items.
+    """Return a new non-decreasing list preserving the multiset of items.
 
-    items phải là list và mọi phần tử có đúng kiểu int.
-    TypeError nếu dữ liệu không thuộc miền đã quy định.
-    Không thay đổi danh sách gốc.
+    items must be a list and every element must have exact type int.
+    TypeError if data is outside the specified domain.
+    Does not modify the original list.
     """
     if type(items) is not list:
         raise TypeError("items must be a list")
@@ -305,19 +305,19 @@ def sort_copy(items: list[int]) -> list[int]:
     return ordered
 ~~~
 
-Đây là sắp xếp chèn. **Bất biến ngoài** ở đầu lượt `i`: đoạn `ordered[:i]` đã sắp xếp và gồm đúng các phần tử vốn thuộc tiền tố `items[:i]` (tính cả số lần xuất hiện); phần hậu tố chưa xử lý chưa bị sắp xếp lại bởi những lượt trước. Ở mỗi lượt, ta tạm giữ `key`, dịch các phần tử lớn hơn sang phải, rồi chèn `key` vào vị trí đúng.
+This is insertion sort. **Outer invariant** at the start of iteration `i`: slice `ordered[:i]` is sorted and consists of the exact elements originally from prefix `items[:i]` (including counts); the unprocessed suffix has not been reordered by earlier iterations. In each iteration, we temporarily hold `key`, shift larger elements right, and insert `key` into the right position.
 
-Đừng đòi “mảng luôn là một hoán vị hoàn chỉnh ở **từng lệnh gán trong vòng trong**”: khi đang dịch phần tử, `key` được giữ ở biến tạm và một số giá trị có thể tạm thời xuất hiện hai lần trong mảng. Bất biến về hoán vị cần xét **ranh giới sau khi hoàn tất một lượt chèn**, hoặc mở rộng trạng thái để tính cả biến `key`.
+Do not demand “the array is always a complete permutation at **every single assignment inside the inner loop**”: while shifting elements, `key` is held in a temporary variable and some value may temporarily appear twice in the array. The permutation invariant should be checked at the **boundary after finishing an insertion pass**, or state must be extended to include variable `key`.
 
-### 5.2. Thành phần B: tìm vị trí đầu tiên bằng binary search
+### 5.2. Component B: Finding First Position via Binary Search
 
 ~~~python
 def lower_bound_sorted(ordered: list[int], target: int) -> int:
-    """Tiền điều kiện: ordered không giảm, gồm int; target là int.
+    """Precondition: ordered is non-decreasing, holds ints; target is int.
 
-    Trả k với mọi i < k: ordered[i] < target,
-    mọi i >= k trong mảng: ordered[i] >= target.
-    Không sửa ordered. Không tự kiểm tra điều kiện sắp xếp.
+    Returns k such that all i < k: ordered[i] < target,
+    and all i >= k in array: ordered[i] >= target.
+    Does not mutate ordered. Does not self-check sortedness.
     """
     left = 0
     right = len(ordered)
@@ -330,7 +330,7 @@ def lower_bound_sorted(ordered: list[int], target: int) -> int:
     return left
 ~~~
 
-**Bất biến** khi kiểm tra điều kiện lặp:
+**Invariant** at the loop condition check:
 
 \[
 \begin{aligned}
@@ -340,23 +340,23 @@ def lower_bound_sorted(ordered: list[int], target: int) -> int:
 \end{aligned}
 \]
 
-Nếu `ordered[mid] < target`, tính không giảm cho phép loại toàn bộ phần từ đầu vùng tới `mid` và đặt `left=mid+1`. Ngược lại, `ordered[mid] >= target` cho phép đặt `right=mid`. Ở cả hai nhánh, độ dài `right-left` giảm nghiêm ngặt khi vòng còn chạy. Khi dừng, `left=right=k`, và bất biến cho đúng hậu điều kiện B.
+If `ordered[mid] < target`, non-decreasing order lets us discard the entire region up to `mid` and set `left=mid+1`. Otherwise, `ordered[mid] >= target` lets us set `right=mid`. In both branches, length `right-left` strictly decreases while the loop runs. Upon halting, `left=right=k`, and the invariant yields postcondition B.
 
-**Lưu ý thiết kế:** hàm B chủ ý **không kiểm tra lại** `ordered` có sắp xếp hay không. Với tiền điều kiện được bên gọi bảo đảm, tìm kiếm nhị phân chỉ cần \(O(\log(n+1))\) phép so sánh trong mô hình thông thường. Nếu B tự quét toàn bộ dãy để kiểm tra sắp xếp ở mỗi lần gọi, chi phí sẽ thành \(O(n)\); đó là một lựa chọn hợp đồng/kiến trúc khác.
+**Design note:** function B deliberately **does not re-verify** whether `ordered` is sorted. With the precondition guaranteed by the caller, binary search needs only \(O(\log(n+1))\) comparisons in the standard model. If B scanned the whole array to check sortedness on every call, cost would become \(O(n)\); that is a different contract/architectural choice.
 
-### 5.3. Thành phần ghép: trả bản sao và vị trí
+### 5.3. Composed Component: Returning Copy and Position
 
 ~~~python
 def find_first_in_sorted_copy(
     items: list[int], target: int
 ) -> tuple[list[int], int | None]:
-    """Trả (bản sao đã sắp xếp, vị trí đầu tiên hoặc None).
+    """Return (sorted copy, first position or None).
 
-    Hợp đồng thành công:
-    - items là list các int; target đúng kiểu int.
-    - bản sao có cùng đa tập giá trị, sắp xếp không giảm.
-    - vị trí (nếu có) là chỉ số đầu tiên bằng target trong bản sao.
-    - items gốc không bị sửa.
+    Success contract:
+    - items is a list of ints; target has exact type int.
+    - copy has the same value multiset, sorted non-decreasingly.
+    - position (if present) is the first index equal to target in copy.
+    - original items is unmodified.
     """
     if type(target) is not int:
         raise TypeError("target must be an integer")
@@ -377,106 +377,106 @@ assert find_first_in_sorted_copy(original, 7) == (
 assert find_first_in_sorted_copy([], 3) == ([], None)
 ~~~
 
-Trong Python, `bool` là kiểu con của `int`. Bài này chọn hợp đồng **nghiêm ngặt**: `type(x) is int`, không nhận `True` hoặc `False` làm số nguyên dữ liệu. Việc chỉ định rõ quy tắc này ngăn chênh lệch giữa các thành phần về miền giá trị.
+In Python, `bool` is a subclass of `int`. This lesson chooses a **strict** contract: `type(x) is int`, rejecting `True` or `False` as integer data. Specifying this rule explicitly prevents mismatches between components on value domains.
 
-### 5.4. Chứng minh hàm ghép ở mức hợp đồng
+### 5.4. Proving the Composed Function at Contract Level
 
-Giả sử đầu vào `items` là danh sách số nguyên và `target` là số nguyên:
+Assuming input `items` is an integer list and `target` is an integer:
 
-1. Theo hợp đồng A, `ordered` không giảm và bảo toàn đa tập `items`.
-2. Vì thế, tiền điều kiện của B được đáp ứng: `ordered` không giảm và `target` có kiểu đúng.
-3. Theo hợp đồng B, `k` nằm trong `[0,n]`, mọi phần tử trước k nhỏ hơn target và mọi phần tử từ k trở đi lớn hơn hoặc bằng target.
-4. Nếu `k<n` và `ordered[k]==target`, `k` là chỉ số đầu tiên có giá trị target trong `ordered`.
-5. Nếu không, không tồn tại phần tử bằng target trong `ordered`; trả `None` là đúng.
-6. A không sửa `items`, B chỉ đọc `ordered`, C chỉ đọc `ordered`, nên danh sách gốc được giữ nguyên.
+1. By contract A, `ordered` is non-decreasing and preserves the multiset of `items`.
+2. Hence B's precondition is satisfied: `ordered` is non-decreasing and `target` has the right type.
+3. By contract B, `k` lies in `[0,n]`, all elements before k are smaller than target, and all elements from k onward are greater than or equal to target.
+4. If `k<n` and `ordered[k]==target`, `k` is the first index with value target in `ordered`.
+5. Otherwise, no element equal to target exists in `ordered`; returning `None` is right.
+6. A does not modify `items`, B only reads `ordered`, C only reads `ordered`, so the original list remains untouched.
 
-Kết luận: **hàm ghép đáp ứng hợp đồng đã nêu** nếu các cam kết A/B đúng trong môi trường thực thi và không có thay đổi dữ liệu trái giả định.
+Conclusion: **the composed function satisfies its stated contract** provided commitments A/B hold in the execution environment and no data mutation violates assumptions.
 
-Lập luận này **không tự chứng minh** rằng mọi dòng mã thư viện đều không lỗi, rằng phần cứng không hỏng, hoặc rằng chương trình không bị sửa sau kiểm chứng. Nó chỉ ra chính xác **giả định nào cần tin cậy** để nâng bằng chứng cục bộ thành bằng chứng cho chức năng tổng thể.
+This argument **does not automatically prove** that every line of library code is bug-free, that hardware cannot fail, or that the program is not modified after verification. It pinpoints exactly **which assumptions must be trusted** to lift local evidence into evidence for overall functionality.
 
-### 5.5. Chi phí của phép ghép
+### 5.5. Cost of Composition
 
-Giả sử N là độ dài danh sách, phép so sánh và gán số nguyên có chi phí hằng số:
+Let N be list length, with integer comparisons and assignments taking constant cost:
 
-- `sort_copy` dùng insertion sort: trường hợp xấu nhất \(O(N^2)\) thời gian, \(O(N)\) bộ nhớ cho bản sao.
-- `lower_bound_sorted` dùng \(O(\log(N+1))\) lượt xét và \(O(1)\) bộ nhớ phụ.
-- Hàm ghép có thời gian \(O(N^2+\log(N+1))=O(N^2)\) và \(O(N)\) bộ nhớ phụ.
+- `sort_copy` uses insertion sort: worst-case \(O(N^2)\) time, \(O(N)\) memory for the copy.
+- `lower_bound_sorted` uses \(O(\log(N+1))\) checks and \(O(1)\) auxiliary memory.
+- The composed function takes \(O(N^2+\log(N+1))=O(N^2)\) time and \(O(N)\) auxiliary memory.
 
-Với cùng hợp đồng A, nếu sử dụng một thuật toán sắp xếp có bảo đảm \(O(N\log N)\) trong mô hình so sánh phù hợp, ta có thể cải thiện độ phức tạp toàn luồng mà **không cần thay đổi hợp đồng của B**. Đây là giá trị của thiết kế mô-đun: thay thế thành phần theo **hợp đồng và yêu cầu tài nguyên** thay vì phụ thuộc chi tiết bên trong.
+Under the same contract A, if we swap in a sorting algorithm guaranteeing \(O(N\log N)\) in an appropriate comparison model, we improve overall pipeline complexity **without changing B's contract**. That is the value of modular design: replacing components by **contracts and resource requirements** rather than depending on internal details.
 
-## 6. Khi hai thành phần đúng riêng lẻ nhưng ghép lại vẫn sai
+## 6. When Two Components Are Right Individually Yet Fail When Composed
 
-### 6.1. Bảo đảm yếu hơn điều kiện được yêu cầu
+### 6.1. Guarantee Weaker Than Required Condition
 
-Giả sử thành phần A chỉ trả một dãy **đã được duyệt qua**, không hứa có thứ tự. Thành phần B là tìm kiếm nhị phân và yêu cầu dãy **không giảm**.
+Suppose component A only returns a sequence **that has been traversed**, without promising order. Component B is binary search and requires a **non-decreasing** sequence.
 
 ~~~text
-Q_A: dãy là list[int]
-P_B: dãy là list[int] và không giảm
+Q_A: sequence is list[int]
+P_B: sequence is list[int] and non-decreasing
 
-Q_A không kéo theo P_B
-=> Chưa đủ căn cứ để ghép
+Q_A does not imply P_B
+=> Insufficient basis for composition
 ~~~
 
-Một ca phản ví dụ là `[9, 1, 7]`. Bảo đảm kiểu dữ liệu đúng, nhưng tìm kiếm nhị phân có thể loại nhầm vùng chứa đáp án.
+A counterexample is `[9, 1, 7]`. Data type guarantee holds, yet binary search can discard the region containing the answer.
 
-**Cách sửa:** thêm bước sắp xếp đúng hợp đồng, hoặc đổi B sang thuật toán không cần dữ liệu đã sắp xếp, hoặc củng cố đặc tả A nếu bản thân A thực sự sắp xếp.
+**Fix:** add a contract-compliant sorting step, switch B to an algorithm not needing sorted data, or strengthen A's specification if A actually sorts.
 
-### 6.2. Phần rỗng được chấp nhận ở A nhưng không hợp lệ ở B
+### 6.2. Empty Output Accepted by A Yet Invalid for B
 
-Giả sử A lọc các số dương:
+Suppose A filters positive numbers:
 
 ~~~python
 def only_positive(values):
     return [x for x in values if x > 0]
 ~~~
 
-Hàm A có thể trả `[]`. Thành phần B tính giá trị trung bình và **yêu cầu danh sách không rỗng**. Dù A đúng hợp đồng “lọc số dương” và B đúng hợp đồng “tính trung bình cho dãy không rỗng”, cặp A→B **không an toàn** trên đầu vào `[-2,0]`.
+Function A can return `[]`. Component B computes an average and **requires a non-empty list**. Even though A obeys “filter positive numbers” and B obeys “compute mean of non-empty list”, the pair A→B is **unsafe** on input `[-2,0]`.
 
-Sửa ở điểm nối:
+Fix at the junction:
 
 ~~~python
 filtered = only_positive(values)
 if not filtered:
-    result = None  # Theo hợp đồng mới: không có trung bình.
+    result = None  # Under new contract: no mean exists.
 else:
     result = sum(filtered) / len(filtered)
 ~~~
 
-Hợp đồng hàm ghép phải quy định ý nghĩa `None` hoặc xử lý khác khi không có dữ liệu. Đây là **bổ sung điều kiện và nhánh xử lý**, không phải mẹo tránh lỗi chia cho 0 đơn thuần.
+The composed function's contract must define the meaning of `None` or alternative handling when data is empty. This is **adding conditions and handling branches**, not merely a trick to avoid division-by-zero errors.
 
-### 6.3. Dữ liệu đổi trong lúc ghép
+### 6.3. Data Changes During Composition
 
-A trả một danh sách đã sắp xếp, nhưng một luồng khác sửa nội dung danh sách trước hoặc trong khi B tìm kiếm. B không còn được bảo đảm nhận một dãy không giảm **trong toàn bộ lần chạy**.
+A returns a sorted list, yet another thread modifies the list's contents before or while B searches. B is no longer guaranteed to see a non-decreasing array **throughout its entire run**.
 
-Ở trường hợp này, `Q_A\Rightarrow P_B` tại **một thời điểm** chưa đủ. Cần hợp đồng về:
+In this case, `Q_A\Rightarrow P_B` at a **single instant** is insufficient. Contracts are needed for:
 
-- Quyền sở hữu hoặc quyền sửa dữ liệu.
-- Snapshot hay khóa bảo vệ vùng dữ liệu.
-- Thời gian hiệu lực của tiền điều kiện.
-- Cách các thao tác đồng thời được quan sát.
+- Ownership or modification rights over data.
+- Snapshots or locks protecting the data region.
+- Lifetime over which preconditions remain valid.
+- How concurrent operations are observed.
 
-**Lập luận tuần tự không tự suy ra an toàn dưới mọi lịch xen kẽ** của chương trình đa luồng.
+**Sequential reasoning does not automatically imply safety under all interleavings** of a multithreaded program.
 
-## 7. Hợp đồng, hiệu ứng phụ và tình trạng tham chiếu dùng chung
+## 7. Contracts, Side Effects, and Shared References
 
-Một hàm có thể thay đổi **giá trị ngoài kết quả trả về**. Nếu bỏ qua tác dụng phụ, việc kết hợp mô-đun có thể sai dù mỗi lời gọi riêng lẻ trả con số đúng.
+A function can modify **values beyond its return value**. Ignoring side effects can break module composition even when every individual call returns the right number.
 
-### 7.1. Phân biệt trả bản sao và sửa tại chỗ
+### 7.1. Distinguishing Returning a Copy from Mutating In Place
 
 ~~~python
 def sorted_copy(values):
-    return sorted(values)  # Trả danh sách mới.
+    return sorted(values)  # Returns new list.
 
 
 def sort_in_place(values):
-    values.sort()           # Thay đổi danh sách truyền vào.
+    values.sort()           # Mutates passed-in list.
     return None
 ~~~
 
-Hai hàm đều có thể tạo ra danh sách đã sắp xếp, nhưng **frame condition khác nhau**. Bên gọi trông đợi dữ liệu gốc không đổi sẽ bị phá hợp đồng nếu thay `sorted_copy` bằng `sort_in_place` mà không điều chỉnh cách sử dụng.
+Both functions can produce a sorted list, yet their **frame conditions differ**. A caller expecting original data to stay unchanged will have its contract broken if `sorted_copy` is replaced by `sort_in_place` without adjusting usage.
 
-### 7.2. Aliasing: hai tên cùng trỏ tới một đối tượng
+### 7.2. Aliasing: Two Names Pointing to One Object
 
 ~~~python
 first = [3, 1, 2]
@@ -486,47 +486,47 @@ second.sort()
 assert first == [1, 2, 3]
 ~~~
 
-`first` và `second` là hai tham chiếu tới **cùng đối tượng danh sách**. Việc thay đổi qua `second` làm thay đổi dữ liệu quan sát qua `first`.
+`first` and `second` are two references to the **same list object**. Mutating through `second` alters data observed through `first`.
 
-Để ghép thành phần đúng, cần biết dữ liệu nào **thuộc sở hữu của ai**, hàm nào có quyền sửa và có thể tồn tại **tham chiếu chia sẻ** hay không.
+To compose components rightly, one must know which data **is owned by whom**, which function has mutation rights, and whether **shared references** can exist.
 
-Trong trường hợp có cấu trúc lồng nhau, sao chép nông (`copy()`) tạo danh sách ngoài mới nhưng **các phần tử bên trong vẫn có thể là đối tượng dùng chung**. Không được suy ra “đã copy là hoàn toàn không chia sẻ trạng thái” nếu phần tử là danh sách hoặc đối tượng thay đổi được.
+For nested structures, a shallow copy (`copy()`) creates a new outer list yet **inner elements may still be shared objects**. One must not conclude “copied means completely unshared state” if elements are mutable lists or objects.
 
-### 7.3. Hợp đồng đối với trạng thái cập nhật
+### 7.3. Contracts for State Updates
 
-Giả sử hàm `withdraw(account, amount)` giảm số dư. Tiền điều kiện có thể là số tiền dương và số dư đủ; hậu điều kiện khi thành công:
+Suppose `withdraw(account, amount)` reduces a balance. Preconditions might be positive amount and sufficient balance; postcondition on success:
 
 \[
 balance_{\text{after}}
 =balance_{\text{before}}-amount.
 \]
 
-Frame condition có thể yêu cầu: **không thay đổi những tài khoản khác**. Nếu rút tiền đồng thời, việc kiểm tra số dư và cập nhật phải bảo đảm đúng theo cơ chế đồng bộ hoặc giao dịch; nếu không, hai lần rút riêng lẻ có thể cùng vượt qua kiểm tra nhưng tổng rút vượt số dư.
+A frame condition might require: **do not modify other accounts**. Under concurrent withdrawals, balance checking and updating must be properly guaranteed by synchronization or transaction mechanisms; otherwise, two individual withdrawals can both pass the check while total withdrawn exceeds balance.
 
-Một hợp đồng đối với **trạng thái dùng chung** phải mô tả nhiều hơn một hàm toán học \(y=f(x)\).
+A contract for **shared state** must describe more than a mathematical function \(y=f(x)\).
 
-## 8. Kết hợp mô-đun theo kiểu “giả định và bảo đảm”
+## 8. Modular Composition via “Assume and Guarantee”
 
-Một cách nghĩ thực dụng là **assume–guarantee reasoning**:
+A practical mindset is **assume–guarantee reasoning**:
 
-- Thành phần A **giả định** \(P_A\), **bảo đảm** \(Q_A\).
-- Thành phần B **giả định** \(P_B\), **bảo đảm** \(Q_B\).
-- Muốn ghép A→B, cần chứng minh \(Q_A\Rightarrow P_B\), đồng thời bảo đảm những điều kiện về trạng thái, hiệu ứng, thời điểm và lỗi không bị phá vỡ.
+- Component A **assumes** \(P_A\), **guarantees** \(Q_A\).
+- Component B **assumes** \(P_B\), **guarantees** \(Q_B\).
+- To compose A→B, we must prove \(Q_A\Rightarrow P_B\), while ensuring conditions on state, effects, timing, and errors are not violated.
 
-| Khía cạnh | A bảo đảm | B yêu cầu | Ghép được? |
+| Aspect | A guarantees | B requires | Composable? |
 |---|---|---|---|
-| Kiểu dữ liệu | `list[int]` | `list[int]` | Có về kiểu |
-| Thứ tự | Không giảm | Không giảm | Có về thứ tự |
-| Phần tử trùng | Giữ nguyên số lần xuất hiện | Cho phép trùng | Có |
-| Dữ liệu rỗng | Có thể rỗng | Chấp nhận rỗng | Có |
-| Thay đổi dữ liệu | Không sửa bản gốc | Dữ liệu ổn định khi gọi | Có trong mô hình tuần tự |
-| Kết quả khi lỗi | A có thể phát sinh `TypeError` | B không xử lý lỗi A | Phải quy định ở hàm ghép |
+| Data type | `list[int]` | `list[int]` | Yes for type |
+| Order | Non-decreasing | Non-decreasing | Yes for order |
+| Duplicates | Preserves occurrence counts | Allows duplicates | Yes |
+| Empty data | May be empty | Accepts empty | Yes |
+| Data mutation | Does not mutate original | Data stable during call | Yes in sequential model |
+| Error outcomes | A can raise `TypeError` | B does not handle A's errors | Must be specified in composed function |
 
-**Cùng một chữ “đúng” cần gắn với phạm vi:** một chứng minh cho A không ngầm xác nhận B xử lý được mọi giá trị mà A có thể trả. Điểm nối giữa các hợp đồng là một **nghĩa vụ kiểm chứng** riêng.
+**The same word “correct” must be tied to scope:** a proof for A does not implicitly confirm B handles every value A can return. The junction between contracts is a **separate verification obligation**.
 
-### 8.1. Từ hai phần tử tới cả chuỗi xử lý
+### 8.1. From Two Elements to an Entire Pipeline
 
-Với \(C_1,C_2,\ldots,C_m\), nguyên tắc khái quát:
+For \(C_1,C_2,\ldots,C_m\), the general principle is:
 
 \[
 Q_1\Rightarrow P_2,\quad
@@ -534,118 +534,118 @@ Q_2\Rightarrow P_3,\quad\dots,\quad
 Q_{m-1}\Rightarrow P_m.
 \]
 
-Ngoài ra, điều kiện ban đầu của hệ thống phải kéo theo \(P_1\), và hậu điều kiện cuối phải đủ cho yêu cầu bên ngoài.
+In addition, initial system conditions must imply \(P_1\), and the final postcondition must suffice for external requirements.
 
-Việc ghép theo từng cặp **hữu ích nhưng chưa đủ nếu có hiệu ứng tác động tới giả định của bước khác**. Ví dụ, bước thứ ba sửa dữ liệu mà bước thứ tư vẫn tưởng không đổi; hoặc một biến toàn cục bị cập nhật giữa bước hai và bước ba.
+Pairwise checking is **useful yet insufficient if effects impact another step's assumptions**. For instance, step three mutates data that step four assumed unchanged; or a global variable updates between step two and step three.
 
-### 8.2. Đầu ra có thể mang theo bằng chứng hoặc ràng buộc kiểu
+### 8.2. Outputs Can Carry Proof or Type Constraints
 
-Trong một số hệ thống kiểu mạnh, ta có thể mã hóa thông tin như:
+In some strong type systems, information can be encoded as:
 
 ~~~text
 UnsortedArray
      │ sort
      ▼
-SortedArray  ← chỉ tạo bằng hàm bảo đảm đã sắp xếp
+SortedArray  ← constructed only by function guaranteeing sortedness
      │ lower_bound
      ▼
 InsertionIndex
 ~~~
 
-Đây là sơ đồ ý tưởng, không phải cú pháp của một ngôn ngữ cụ thể. Một kiểu `SortedArray` có thể khiến việc đưa dãy chưa sắp xếp vào tìm kiếm khó xảy ra hơn, nhưng **kiểu chỉ đáng tin khi cách tạo và sửa giá trị bảo vệ được bất biến sắp xếp**.
+This is a conceptual diagram, not syntax of a specific language. A `SortedArray` type can make passing an unsorted array into search harder to do by mistake, yet **types are trustworthy only when creation and mutation rules protect the sortedness invariant**.
 
-Đối tượng mang một “nhãn đã kiểm chứng” mà vẫn cho phép sửa thứ tự tùy ý sẽ không tự động an toàn.
+An object carrying a “verified label” while still allowing arbitrary order mutations will not automatically stay safe.
 
-## 9. Thay thế thành phần: điều gì được phép thay đổi?
+## 9. Replacing Components: What Is Allowed to Change?
 
-Giả sử có một thư viện cũ và thư viện mới cung cấp cùng giao diện. Để thay mà không phá chương trình đang dùng thư viện cũ, có nguyên tắc:
+Suppose an old library and a new library expose the same interface. To swap without breaking programs relying on the old library, the rule is:
 
-- Thành phần thay thế **không được yêu cầu tiền điều kiện mạnh hơn** mà bên gọi cũ chưa bảo đảm.
-- Thành phần thay thế **không được đưa ra hậu điều kiện yếu hơn** những gì bên gọi cũ đang dựa vào.
-- Các bảo đảm về hiệu ứng, lỗi và tài nguyên quan trọng trong hợp đồng cần được duy trì tương thích.
+- The replacement **must not require a stronger precondition** that old callers did not guarantee.
+- The replacement **must not provide a weaker postcondition** than what old callers rely on.
+- Important contract guarantees regarding side effects, errors, and resources must remain compatible.
 
-Nếu hợp đồng cũ cho phép **danh sách rỗng**, phiên bản mới yêu cầu **không rỗng**, thì nó đã **tăng đòi hỏi đầu vào** và có thể làm hỏng bên gọi hợp lệ trước đây.
+If the old contract permitted **empty lists** and the new version requires **non-empty**, it has **strengthened input demands** and can break previously valid callers.
 
-Nếu hợp đồng cũ bảo đảm tìm **vị trí đầu tiên** chứa phần tử, phiên bản mới chỉ trả **vị trí bất kỳ**, thì nó làm **yếu đi kết quả** mà bên gọi có thể cần.
+If the old contract guaranteed finding the **first position** of an element and the new version returns only **any position**, it **weakens results** callers may depend on.
 
-Ngược lại, hàm mới chấp nhận **nhiều đầu vào hơn** và trả kết quả **thỏa ít nhất tất cả các cam kết cũ** thường tương thích hơn về mặt hành vi.
+Conversely, a new function accepting **more inputs** and returning results **satisfying at least all old commitments** is generally behaviorally compatible.
 
-### 9.1. Viết bằng logic
+### 9.1. Expressed in Logic
 
-Với hợp đồng cũ \((P_{\text{old}},Q_{\text{old}})\) và hợp đồng mới \((P_{\text{new}},Q_{\text{new}})\), một tiêu chí cần kiểm tra cho các lời gọi cũ là:
+Given old contract \((P_{\text{old}},Q_{\text{old}})\) and new contract \((P_{\text{new}},Q_{\text{new}})\), a criterion to check for old calls is:
 
 \[
 P_{\text{old}}\Rightarrow P_{\text{new}}
 \]
 
-và trên những lần gọi theo miền cũ, kết quả mới phải thỏa:
+and on calls within the old domain, new results must satisfy:
 
 \[
 Q_{\text{new}}\Rightarrow Q_{\text{old}}.
 \]
 
-Đây là tinh thần của **thay thế hành vi** (*behavioral subtyping/contract refinement*). Đối với hệ thống thực, còn cần xem ngoại lệ, thứ tự thực hiện tác dụng phụ, mức độ nguyên tử, timeout và các cam kết phi chức năng.
+This is the spirit of **behavioral subtyping / contract refinement**. For real systems, one must also inspect exceptions, order of side effects, atomicity, timeouts, and non-functional commitments.
 
-**Đặc biệt:** thay hàm bằng phiên bản “kiểm tra đầu vào nghiêm hơn” không luôn là nâng cấp tương thích. Nếu phiên bản cũ hợp lệ với đầu vào đó, từ chối ở phiên bản mới là thay đổi hợp đồng.
+**Specifically:** replacing a function with a version that “validates inputs more strictly” is not always a compatible upgrade. If the old version was valid on that input, rejecting it in the new version changes the contract.
 
-## 10. Xử lý lỗi cũng là một phần hợp đồng
+## 10. Error Handling Is Also Part of a Contract
 
-Hợp đồng chức năng thường diễn đạt điều xảy ra **khi thành công**. Nhưng chương trình thực tế có thể gặp:
+Functional contracts often describe what happens **upon success**. Yet real programs can encounter:
 
-- Sai kiểu, vượt miền giá trị, thiếu trường bắt buộc.
-- Hết bộ nhớ, lỗi đọc tệp, lỗi mạng, lỗi CSDL.
-- Timeout khi phụ thuộc ở xa xử lý lâu.
-- Dữ liệu bị thay đổi đồng thời hoặc phiên làm việc hết hạn.
+- Wrong types, out-of-range values, missing required fields.
+- Out of memory, file read errors, network errors, DB errors.
+- Timeouts when remote dependencies run slowly.
+- Concurrently modified data or expired sessions.
 
-Cần xác định rõ **phân loại lỗi** và **phần trạng thái nào vẫn được bảo đảm**.
+One must define **error classifications** and **which parts of state remain guaranteed**.
 
-### 10.1. “Từ chối đầu vào sai” khác “cam kết khi đầu vào đúng”
+### 10.1. “Rejecting Bad Input” Differs from “Committing on Good Input”
 
-Trong ví dụ ở mục 5, `sort_copy` kiểm tra kiểu và phát sinh `TypeError` nếu sai. `lower_bound_sorted` lại yêu cầu bên gọi đã bảo đảm dãy sắp xếp, và **không kiểm tra** tính sắp xếp.
+In the Section 5 example, `sort_copy` checks types and raises `TypeError` if wrong. `lower_bound_sorted` instead requires the caller to guarantee sortedness and **does not check** sortedness itself.
 
-Điều đó không mâu thuẫn: hai hàm có **quyết định hợp đồng khác nhau**.
+This is not contradictory: the two functions have **different contract decisions**.
 
-Khi viết API công khai, nên quy định cho từng trường hợp:
+When writing public APIs, specify for each scenario:
 
-| Tình huống | Một thiết kế hợp đồng có thể chọn |
+| Scenario | A contract design choice |
 |---|---|
-| Dữ liệu hợp lệ | Trả kết quả đúng và bảo đảm hiệu ứng đã công bố |
-| Sai kiểu | Phát sinh `TypeError` hoặc trả mã lỗi có cấu trúc |
-| Sai miền giá trị | Phát sinh `ValueError` hoặc trả mã lỗi |
-| Không tìm thấy | Trả `None`, `-1`, danh sách rỗng hoặc kết quả kiểu tùy chọn |
-| Phụ thuộc không khả dụng | Trả lỗi có thể thử lại hoặc chuyển trạng thái thất bại |
+| Valid data | Return right result and ensure published side effects |
+| Wrong type | Raise `TypeError` or return structured error code |
+| Out-of-domain value | Raise `ValueError` or return error code |
+| Not found | Return `None`, `-1`, empty list, or optional result type |
+| Unavailable dependency | Return retryable error or transition to failed state |
 
-“Không tìm thấy” có thể là **kết quả bình thường**, không phải ngoại lệ. Việc phân biệt này là một phần của đặc tả, không do thuật toán tự quyết.
+“Not found” can be a **normal outcome**, not an exception. Making this distinction is part of the specification, not left to the algorithm to decide on its own.
 
-### 10.2. Hợp đồng về tính nguyên tử khi thất bại
+### 10.2. Contracts on Atomicity Upon Failure
 
-Giả sử chức năng `transfer(A,B,x)` thực hiện:
+Suppose `transfer(A,B,x)` executes:
 
 ~~~text
-1. Trừ x khỏi A
-2. Cộng x vào B
+1. Deduct x from A
+2. Add x to B
 ~~~
 
-Nếu chương trình lỗi giữa hai bước, tổng số dư tạm thời bị thay đổi. Hợp đồng cấp giao dịch có thể yêu cầu **hoặc cả hai bước được commit, hoặc không bước nào có hiệu lực vĩnh viễn**. Đây là một yêu cầu **nguyên tử** (*atomicity*).
+If the program fails between the two steps, total balance temporarily changes. A transaction-level contract may require **either both steps commit, or neither step takes permanent effect**. This is an **atomicity** requirement.
 
-Kết quả đúng của riêng hai phép cộng/trừ **không bảo đảm** tính nguyên tử. Muốn kết hợp thành giao dịch có độ đúng mong muốn, phải dùng cơ chế quản lý giao dịch, cách ly và khôi phục phù hợp với hệ quản trị và môi trường.
+Rightness of the two individual addition/subtraction operations **does not guarantee** atomicity. To compose them into a transaction with desired correctness, one must use transaction management, isolation, and recovery mechanisms suited to the DBMS and environment.
 
-## 11. Kiểm chứng và kiểm thử bổ trợ cho nhau, không thay thế nhau
+## 11. Verification and Testing Complement Rather Than Replace Each Other
 
-**Kiểm chứng** (*verification*) là quá trình xác lập hoặc cung cấp bằng chứng rằng một chương trình/thành phần đáp ứng đặc tả. Một bằng chứng có thể là chứng minh hình thức trong một mô hình rõ ràng, phân tích tĩnh có bảo đảm được xác định, hoặc kết hợp các kỹ thuật khác. **Kiểm thử** (*testing*) chạy chương trình trên các đầu vào cụ thể rồi so kết quả quan sát với kỳ vọng.
+**Verification** is the process of establishing or providing evidence that a program/component meets its specification. Evidence can be a formal proof in a clear model, static analysis with defined guarantees, or a combination of techniques. **Testing** runs the program on specific inputs and compares observed outputs against expectations.
 
-| Phương pháp | Cung cấp bằng chứng gì? | Giới hạn |
+| Method | What evidence does it give? | Limitations |
 |---|---|---|
-| **Chứng minh toán học** | Khẳng định tổng quát theo giả định của mô hình | Có thể bỏ sót sai lệch giữa mô hình và triển khai |
-| **Phân tích tĩnh** | Phát hiện/chứng minh một số tính chất mà không phải chạy mọi đầu vào | Phụ thuộc khả năng và giới hạn công cụ |
-| **Kiểm thử đơn vị** | Thành phần chạy đúng trên các ca đã thử | Không bao phủ mọi đầu vào |
-| **Kiểm thử tích hợp** | Hợp đồng điểm nối hoạt động trên các tổ hợp đã thử | Khó bao quát hết trạng thái và môi trường |
-| **Kiểm thử theo tính chất** | Nhiều dữ liệu sinh tự động thỏa các quan hệ kỳ vọng | Kết quả vẫn phụ thuộc bộ sinh, oracle và số ca |
-| **Giám sát sản xuất** | Quan sát hành vi thực và phát hiện vi phạm khi vận hành | Không phải bằng chứng mọi trường hợp đều an toàn |
+| **Mathematical proof** | General claim under model assumptions | May miss discrepancies between model and implementation |
+| **Static analysis** | Detects/proves certain properties without running all inputs | Depends on tool capabilities and limits |
+| **Unit testing** | Component runs rightly on tested cases | Does not cover all inputs |
+| **Integration testing** | Interface contracts work on tested combinations | Hard to cover all states and environments |
+| **Property-based testing** | Many auto-generated inputs satisfy expected relations | Results still depend on generator, oracle, and case count |
+| **Production monitoring** | Observes real behavior and detects violations at runtime | Not proof that every case is safe |
 
-Một thư viện mang nhãn “đã được kiểm chứng” phải nói rõ **tính chất nào đã được kiểm chứng**, bằng **mô hình gì**, trên **phiên bản nào** và những **giả định môi trường** nào. Không có một chứng nhận trừu tượng duy nhất đảm bảo mọi thuộc tính của mọi hệ thống.
+A library labeled “verified” must state **which properties were verified**, under **what model**, on **which version**, and under **which environmental assumptions**. No single abstract certification guarantees all properties of all systems.
 
-### 11.1. Kiểm thử đơn vị và tích hợp cho ví dụ đã ghép
+### 11.1. Unit and Integration Tests for the Composed Example
 
 ~~~python
 import unittest
@@ -682,204 +682,204 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-Các lệnh trên là **mã minh họa có thể chạy cùng ba hàm ở mục 5**, không phải báo cáo đã chạy thành công. Một bộ kiểm thử tích hợp cần kiểm tra cả giá trị trả về, tính **không sửa đầu vào**, ca rỗng, phần tử trùng và kiểu dữ liệu.
+The commands above are **illustrative code runnable together with the three functions in Section 5**, not a report of a passing run. An integration test suite must check return values, **non-mutation of input**, empty cases, duplicates, and data types.
 
-### 11.2. Kiểm tra tính chất tổng quát
+### 11.2. Checking General Properties
 
-Với các đầu vào hợp lệ, có thể kiểm tra những **tính chất** sau:
+For valid inputs, one can check the following **properties**:
 
-1. `ordered` đã được sắp xếp không giảm.
-2. `ordered` và `items` có cùng số lần xuất hiện của từng số.
-3. `items` gốc không đổi sau khi gọi hàm.
-4. Nếu `pos` là chỉ số, `ordered[pos] == target` và mọi chỉ số nhỏ hơn `pos` chứa giá trị nhỏ hơn `target`.
-5. Nếu `pos is None`, không phần tử nào của `ordered` bằng `target`.
+1. `ordered` is sorted non-decreasingly.
+2. `ordered` and `items` have the exact same occurrence counts for each number.
+3. Original `items` is unchanged after calling the function.
+4. If `pos` is an index, `ordered[pos] == target` and all indices smaller than `pos` contain values smaller than `target`.
+5. If `pos is None`, no element of `ordered` equals `target`.
 
-Một framework property-based testing có thể sinh nhiều danh sách và mục tiêu để kiểm tra. Tuy nhiên, **kiểm thử nhiều dữ liệu không thay thế chứng minh tổng quát**; nó cũng có thể không phát hiện lỗi cực hiếm hoặc lỗi phụ thuộc trạng thái môi trường.
+A property-based testing framework can generate many lists and targets to check. However, **testing many inputs does not replace general proof**; it may also miss ultra-rare bugs or environment-state-dependent bugs.
 
-### 11.3. Hợp đồng lúc chạy và `assert`
+### 11.3. Runtime Contracts and `assert`
 
-Trong Python, `assert` có ích khi phát triển để phát hiện bất biến bị phá trong điều kiện kiểm thử. Nhưng Python có thể **bỏ qua `assert` khi chạy với tùy chọn tối ưu hóa** `-O`. Vì thế:
+In Python, `assert` is useful during development to catch broken invariants in test conditions. Yet Python can **ignore `assert` when run with optimization flag** `-O`. Therefore:
 
-- Không dùng `assert` như cơ chế duy nhất để kiểm tra đầu vào không tin cậy tại ranh giới API.
-- Không nhầm “có một câu `assert`” với “tính chất đã được chứng minh”.
-- Xem xét chi phí kiểm tra: một bất biến cần quét toàn bộ mảng ở mỗi vòng có thể làm tăng độ phức tạp của phiên bản debug.
+- Do not use `assert` as the sole mechanism to validate untrusted inputs at API boundaries.
+- Do not confuse “having an `assert` statement” with “property is proven”.
+- Consider checking cost: an invariant scanning the entire array every iteration can raise complexity in debug builds.
 
-**Design by contract** là cách thiết kế trách nhiệm rõ ràng; **runtime contract checking** chỉ là một phương pháp phát hiện vi phạm hợp đồng khi chạy.
+**Design by contract** is an approach to designing clear responsibilities; **runtime contract checking** is merely one method for detecting contract violations at runtime.
 
-## 12. Hợp đồng cấp hệ thống: thời gian, trạng thái và độ tin cậy
+## 12. System-Level Contracts: Timing, State, and Reliability
 
-Một chức năng đúng về giá trị trả về vẫn có thể không đáp ứng yêu cầu hệ thống nếu trả kết quả quá muộn, trùng lặp tác động hoặc làm mất dữ liệu.
+A function right in return value can still fail system requirements if it returns results too late, duplicates effects, or loses data.
 
-### 12.1. Ví dụ API qua mạng
+### 12.1. Network API Example
 
-Giả sử `create_order(request)` được gọi từ ứng dụng di động. Hợp đồng mức API có thể quy định:
+Suppose `create_order(request)` is called from a mobile app. An API-level contract may specify:
 
-- Yêu cầu hợp lệ về dữ liệu và xác thực.
-- Thành công thì tạo **một đơn hàng** và trả mã đơn.
-- Với cùng khóa idempotency hợp lệ, yêu cầu được gửi lại **không tạo đơn thứ hai**.
-- Nếu kết nối mất sau khi máy chủ đã commit, bên gọi cần có cách truy vấn trạng thái hoặc gửi lại an toàn.
+- Request is valid in data and authentication.
+- On success, creates **one order** and returns the order ID.
+- With the same valid idempotency key, a retried request **does not create a second order**.
+- If the connection drops after the server has committed, the caller needs a way to query status or retry safely.
 
-Thuật toán tính tổng đơn hàng có thể đã được kiểm chứng đúng, nhưng hệ thống vẫn không thỏa hợp đồng “một yêu cầu chỉ tạo một đơn” nếu không có cơ chế xử lý gửi trùng. **Hợp đồng của toàn hệ thống** không được suy ra chỉ bằng cách cộng các tính chất số học của từng hàm.
+The order-total calculation algorithm may have been verified right, yet the system still violates the contract “one request creates only one order” without duplicate-submission handling. **System-wide contracts** cannot be deduced merely by adding arithmetic properties of individual functions.
 
-### 12.2. Tiền điều kiện phụ thuộc thời gian
+### 12.2. Time-Dependent Preconditions
 
-Một hàm đọc bản ghi có thể yêu cầu “giao dịch đang mở” hoặc “token chưa hết hạn”. Những điều kiện này có thể thay đổi **giữa lúc kiểm tra và lúc sử dụng**, tạo vấn đề *time-of-check to time-of-use* (TOCTOU).
+A record-reading function might require “transaction is open” or “token has not expired”. These conditions can change **between check time and use time**, creating a *time-of-check to time-of-use* (TOCTOU) issue.
 
-Ví dụ:
+Example:
 
 ~~~text
-Kiểm tra người dùng còn quyền truy cập
+Check user still has access permission
              │
-       quyền bị thu hồi
+       permission revoked
              │
-Truy cập tài nguyên dựa vào kết quả kiểm tra cũ
+Access resource based on stale check result
 ~~~
 
-Muốn giữ hợp đồng bảo mật, cần cơ chế kiểm tra phù hợp tại thời điểm sử dụng, thao tác nguyên tử hoặc phiên/snapshot có ngữ nghĩa quyền hạn được xác định. Bằng chứng đúng trong mô hình **dữ liệu không đổi** không tự bảo đảm đúng trong môi trường mà điều kiện thay đổi.
+To uphold security contracts, appropriate checks at time of use, atomic operations, or sessions/snapshots with defined permission semantics are needed. A proof valid in an **immutable data** model does not guarantee correctness in an environment where conditions change.
 
-### 12.3. Bất biến đối tượng và giao dịch
+### 12.3. Object and Transaction Invariants
 
-Một đối tượng `Inventory` có thể cam kết:
+An `Inventory` object may commit to:
 
 \[
 0\le reserved\le available+reserved.
 \]
 
-Nhưng công thức trên chưa đủ diễn đạt mọi quy tắc kho. Ta thường cần các bất biến như **số lượng tồn vật lý không âm**, **số lượng giữ chỗ không vượt tổng có thể cấp** và **mỗi đơn chỉ được giữ hàng một lần**. Cần chọn biến và phương trình phản ánh đúng mô hình nghiệp vụ.
+Yet the formula above is not enough to express all warehouse rules. We often need invariants such as **non-negative physical inventory**, **reserved quantity not exceeding total allocatable stock**, and **each order reserves stock only once**. Variables and equations must reflect the business model accurately.
 
-Quan trọng hơn, bất biến phải được bảo vệ tại **ranh giới được phép quan sát** (ví dụ sau commit), và các thao tác đồng thời không được cùng vượt qua kiểm tra dựa trên trạng thái cũ.
+More importantly, invariants must be protected at **observable boundaries** (e.g., after commit), and concurrent operations must not both pass checks based on stale state.
 
-### 12.4. Điều kiện tài nguyên cũng có thể là hợp đồng
+### 12.4. Resource Conditions Can Also Be Contracts
 
-Một dịch vụ có thể cần đáp ứng thời gian phản hồi dưới một ngưỡng trong một tập điều kiện tải cụ thể. Đây là **hợp đồng phi chức năng**: đầu vào gồm cả kích thước dữ liệu, cấu hình máy, số yêu cầu đồng thời và điều kiện mạng.
+A service may need to meet a response time below a threshold under a specific load profile. This is a **non-functional contract**: inputs include data size, machine configuration, concurrent request count, and network conditions.
 
-Chứng minh một thuật toán có \(O(n\log n)\) phép toán không tự bảo đảm nó đáp ứng **100 ms** trên mọi thiết bị. Để đưa ra cam kết độ trễ cần mô hình tài nguyên, giới hạn vận hành và kiểm tra đo lường phù hợp.
+Proving an algorithm uses \(O(n\log n)\) operations does not guarantee it meets **100 ms** on every device. Providing latency commitments requires resource models, operational limits, and appropriate benchmarking.
 
-## 13. Đánh giá điểm nối: bảng trách nhiệm trước khi tích hợp
+## 13. Reviewing Junctions: Responsibility Table Before Integration
 
-Khi kết hợp hai hàm hoặc hai dịch vụ, hãy lập một bảng ngắn:
+When composing two functions or two services, draft a short table:
 
-| Câu hỏi | Cần xác nhận |
+| Question | What to confirm |
 |---|---|
-| **Kiểu và miền** | Đầu ra A có đúng kiểu/miền B nhận không? |
-| **Quan hệ dữ liệu** | A có bảo đảm thứ tự, tính duy nhất hoặc định dạng mà B yêu cầu không? |
-| **Rỗng và không tìm thấy** | B xử lý `[]`, `None` và các mã lỗi theo đúng hợp đồng không? |
-| **Hiệu ứng** | B có thể sửa dữ liệu A hoặc trạng thái mà thành phần khác đang dùng không? |
-| **Lỗi** | Nếu A thất bại, có dừng đúng luồng và giữ trạng thái nhất quán không? |
-| **Thời điểm** | Điều kiện được kiểm tra còn đúng khi B dùng dữ liệu không? |
-| **Tài nguyên** | Tổ hợp có đáp ứng giới hạn thời gian/bộ nhớ/I/O không? |
-| **Bằng chứng** | Cam kết A, B dựa trên chứng minh, kiểm thử hay giả định thư viện nào? |
+| **Types and domains** | Is A's output the right type/domain accepted by B? |
+| **Data relations** | Does A guarantee ordering, uniqueness, or formatting required by B? |
+| **Empty and not-found** | Does B handle `[]`, `None`, and error codes per contract? |
+| **Effects** | Could B mutate A's data or state used by another component? |
+| **Errors** | If A fails, does the flow stop properly and keep state consistent? |
+| **Timing** | Do checked conditions still hold when B uses the data? |
+| **Resources** | Does the composition meet time/memory/I/O limits? |
+| **Evidence** | Are A and B's commitments based on proofs, tests, or library assumptions? |
 
-### 13.1. Mẫu tài liệu hợp đồng hàm
+### 13.1. Function Contract Document Template
 
 ~~~text
-Tên hàm:
-Mục đích:
+Function name:
+Purpose:
 
-Đầu vào:
-  - Tham số, kiểu, đơn vị
-  - Miền hợp lệ và quan hệ giữa các tham số
+Inputs:
+  - Parameters, types, units
+  - Valid domain and inter-parameter relations
 
-Tiền điều kiện:
-  - Những tính chất bên gọi phải bảo đảm
+Preconditions:
+  - Properties the caller must guarantee
 
-Hậu điều kiện khi thành công:
-  - Giá trị hoặc trạng thái trả về
-  - Các quan hệ cần đúng
+Postconditions on success:
+  - Returned value or state
+  - Relations that must hold
 
-Hiệu ứng / frame condition:
-  - Dữ liệu nào được phép sửa
-  - Dữ liệu nào phải giữ nguyên
+Effects / frame condition:
+  - Which data may be modified
+  - Which data must remain unchanged
 
-Hành vi lỗi:
-  - Loại lỗi, mã lỗi hoặc kiểu kết quả
-  - Cam kết trạng thái nếu thất bại
+Error behavior:
+  - Error types, codes, or result type
+  - State commitments upon failure
 
-Giới hạn vận hành:
-  - Thời gian, bộ nhớ hoặc tài nguyên khi có yêu cầu
+Operational limits:
+  - Time, memory, or resources when required
 
-Bằng chứng:
-  - Bất biến, chứng minh, bộ kiểm thử
-  - Phiên bản và giả định chưa được kiểm chứng
+Evidence:
+  - Invariants, proofs, test suites
+  - Version and unverified assumptions
 ~~~
 
-Không phải hàm nhỏ nào cũng cần tài liệu dài như vậy, nhưng khi một thành phần được **tái sử dụng rộng** hoặc nằm ở **ranh giới hệ thống**, một hợp đồng ngắn nhưng chính xác có thể ngăn rất nhiều lỗi tích hợp.
+Not every small function needs such a long document, yet when a component is **widely reused** or sits at a **system boundary**, a short yet precise contract can prevent many integration bugs.
 
-## 14. Những nhầm lẫn phổ biến về hợp đồng và kiểm chứng mô-đun
+## 14. Common Misconceptions About Contracts and Modular Verification
 
-| Nhầm lẫn | Vì sao không đúng | Cách suy nghĩ đúng |
+| Misconception | Why wrong | Right way to think |
 |---|---|---|
-| “Hai hàm đúng riêng thì ghép luôn đúng.” | Hậu điều kiện hàm trước có thể không đáp ứng tiền điều kiện hàm sau | Kiểm tra \(Q_A\Rightarrow P_B\) |
-| “Kiểu `list[int]` bảo đảm đã sắp xếp.” | Kiểu phần tử không mang quan hệ thứ tự | Cần ràng buộc bổ sung hoặc kiểu bảo vệ bất biến |
-| “Hợp đồng chỉ gồm kiểu tham số.” | Còn miền, quan hệ, kết quả, hiệu ứng và lỗi | Viết cả tiền/hậu điều kiện và frame condition |
-| “Bên gọi không cần quan tâm tiền điều kiện.” | Bảo đảm hàm có thể chỉ áp dụng trên miền hợp lệ | Xác định ai xác thực dữ liệu |
-| “`assert` trong mã là một chứng minh.” | Nó chỉ kiểm tra ca chạy, có thể bị tắt | Phân biệt kiểm tra lúc chạy và lập luận tổng quát |
-| “Sao chép danh sách là không còn aliasing.” | Phần tử lồng nhau vẫn có thể được chia sẻ | Xét sao chép nông/sâu và quyền sở hữu |
-| “Đã kiểm chứng toán học thì không cần kiểm thử.” | Triển khai, đầu vào và môi trường có thể khác mô hình | Kết hợp chứng minh, kiểm thử và đo thực tế |
-| “Trả `None` nghĩa là lỗi.” | Có thể là kết quả “không tìm thấy” hợp lệ | Ghi rõ các nhánh kết quả trong đặc tả |
-| “Hàm mới nhận ít đầu vào hơn vẫn thay được hàm cũ.” | Bên gọi cũ có thể đưa đầu vào trước đây hợp lệ | Không tăng tiền điều kiện khi thay thế |
-| “Hợp đồng thành công bao phủ cả lỗi mạng.” | Chức năng đúng không bảo đảm hạ tầng luôn sẵn sàng | Thiết kế riêng hành vi lỗi và phục hồi |
+| “Two functions right separately always compose rightly.” | Previous function's postcondition may not satisfy next function's precondition | Check \(Q_A\Rightarrow P_B\) |
+| “Type `list[int]` guarantees sortedness.” | Element type carries no ordering relation | Need extra constraint or invariant-enforcing type |
+| “Contracts are only parameter types.” | Also domains, relations, outputs, effects, and errors | Write pre/postconditions and frame conditions |
+| “Callers need not care about preconditions.” | Function guarantees may apply only on valid domain | Clarify who validates data |
+| “`assert` in code is a proof.” | It only checks executed cases and can be disabled | Distinguish runtime checks from general reasoning |
+| “Copying a list eliminates aliasing.” | Nested elements can still be shared | Consider shallow/deep copy and ownership |
+| “Mathematically verified means no tests needed.” | Implementation, inputs, and environment can differ from model | Combine proofs, tests, and real measurements |
+| “Returning `None` means an error.” | May be a valid “not found” outcome | State all outcome branches in specification |
+| “A new function accepting fewer inputs can replace the old one.” | Old callers may pass inputs previously valid | Do not strengthen preconditions when substituting |
+| “Success contract covers network errors too.” | Right logic does not guarantee infrastructure availability | Design error behavior and recovery separately |
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Viết hợp đồng.** Hàm `sqrt_nonnegative(x)` trả căn bậc hai không âm của x. Hãy xác định tiền điều kiện, hậu điều kiện và hành vi khi x âm cần được làm rõ.
+**Exercise 1 — Writing a contract.** Function `sqrt_nonnegative(x)` returns the non-negative square root of x. Identify the precondition, postcondition, and behavior when x is negative that need clarification.
 
-**Bài 2 — Ghép được hay chưa?** A trả một danh sách số nguyên bất kỳ; B chỉ chạy đúng khi danh sách đã sắp xếp không giảm. Hai hàm có thể ghép trực tiếp mà vẫn bảo đảm đúng cho mọi đầu vào không? Nêu cách sửa.
+**Exercise 2 — Composable or not?** A returns an arbitrary integer list; B runs rightly only when the list is sorted non-decreasingly. Can the two functions be composed directly while guaranteeing rightness for all inputs? Give a fix.
 
-**Bài 3 — Điều kiện mạnh/yếu.** Hàm A bảo đảm kết quả là số nguyên **dương**; B chỉ yêu cầu số nguyên **không âm**. Hậu điều kiện A có đủ cho tiền điều kiện B không? Nếu đảo ngược hai điều kiện thì sao?
+**Exercise 3 — Strong/weak conditions.** Function A guarantees the result is a **positive** integer; B only requires a **non-negative** integer. Does A's postcondition suffice for B's precondition? What if the two conditions are reversed?
 
-**Bài 4 — Kết quả tìm kiếm.** Với `items=[4,2,4,1]`, `target=4`, hàm `find_first_in_sorted_copy` phải trả gì? Vị trí này thuộc dãy nào?
+**Exercise 4 — Search result.** Given `items=[4,2,4,1]`, `target=4`, what must `find_first_in_sorted_copy` return? To which sequence does this position belong?
 
-**Bài 5 — Phần tử trùng.** Vì sao chỉ bảo đảm “dãy đã sắp xếp” chưa đủ nếu hợp đồng của hàm ghép yêu cầu kết luận target có tồn tại trong danh sách gốc? Còn cần bảo đảm nào?
+**Exercise 5 — Duplicate elements.** Why is guaranteeing only “the sequence is sorted” insufficient if the composed function's contract requires concluding whether target exists in the original list? What additional guarantee is needed?
 
-**Bài 6 — Danh sách rỗng.** Hàm A lọc số dương từ `[-3,0]`, B tính trung bình và yêu cầu danh sách không rỗng. Phát biểu điều kiện nối bị thiếu; đề xuất một hợp đồng cho hàm ghép xử lý ca này.
+**Exercise 6 — Empty list.** Function A filters positive numbers from `[-3,0]`; B computes the mean and requires a non-empty list. State the missing junction condition; propose a contract for the composed function handling this case.
 
-**Bài 7 — Aliasing.** Vì sao `second=first; second.sort()` có thể làm bên gọi quan sát `first` thay đổi? Cần điều kiện hiệu ứng nào nếu yêu cầu không sửa đầu vào?
+**Exercise 7 — Aliasing.** Why can `second=first; second.sort()` cause the caller to observe `first` mutated? What frame condition is needed if the requirement is not modifying input?
 
-**Bài 8 — Phản ví dụ khi thay thư viện.** Phiên bản cũ của hàm tìm kiếm cho phép dãy rỗng; phiên bản mới phát sinh lỗi khi dãy rỗng. Có phải thay thế tương thích hoàn toàn không?
+**Exercise 8 — Counterexample when swapping libraries.** The old version of a search function allowed empty lists; the new version raises an error on empty lists. Is this a fully compatible replacement?
 
-**Bài 9 — Hoare và tính dừng.** Từ \(\{P\}\ C\ \{Q\}\) theo đúng một phần, có thể kết luận C chắc chắn dừng không? Cần bổ sung bằng chứng nào?
+**Exercise 9 — Hoare and termination.** From \(\{P\}\ C\ \{Q\}\) under partial correctness, can we conclude C definitely halts? What additional evidence is needed?
 
-**Bài 10 — Kiểm thử hợp đồng.** Thiết kế ít nhất năm ca cho `find_first_in_sorted_copy` bao phủ rỗng, trùng lặp, không tìm thấy, dữ liệu đã được sắp xếp và sai kiểu.
+**Exercise 10 — Contract testing.** Design at least five cases for `find_first_in_sorted_copy` covering empty, duplicates, not found, already sorted data, and wrong types.
 
-**Bài 11 — API và gửi trùng.** API tạo đơn hàng tính đúng tổng tiền nhưng có thể tạo hai đơn khi khách gửi lại sau timeout. Hợp đồng toàn hệ thống thiếu điều gì?
+**Exercise 11 — API and duplicate submissions.** An order-creation API calculates total amount rightly yet can create two orders when a client retries after a timeout. What is missing from the system-wide contract?
 
-**Bài 12 — Chứng minh nối ba thành phần.** Cho A bảo đảm `ordered` là hoán vị đã sắp xếp của `items`, B trả lower bound `k`, C trả `k` khi `ordered[k]==target` hoặc `None` nếu không. Hãy tóm tắt vì sao A→B→C trả chỉ số đầu tiên trong bản sao và đúng quyết định có/không tồn tại phần tử trong đầu vào gốc.
+**Exercise 12 — Proving three-component composition.** Given A guarantees `ordered` is a sorted permutation of `items`, B returns lower bound `k`, and C returns `k` when `ordered[k]==target` or `None` otherwise. Summarize why A→B→C returns the first index in the copy and rightly decides presence/absence in the original input.
 
-**Bài 13 — Bảo toàn trạng thái.** Một giao dịch chuyển tiền đã trừ số dư bên gửi nhưng chưa cộng cho bên nhận thì hệ thống mất kết nối. Tại sao hai phép tính số học đúng không đủ để bảo đảm giao dịch đúng?
+**Exercise 13 — State preservation.** A money transfer deducts from the sender's balance yet loses connection before crediting the receiver. Why are two right arithmetic operations insufficient to guarantee a right transaction?
 
-**Bài 14 — Tài nguyên và hợp đồng.** Một thuật toán đúng với mọi dữ liệu hợp lệ nhưng mất 30 giây cho một đầu vào trong khi SLA của API yêu cầu trả lời trong 2 giây theo điều kiện tải đã công bố. Bạn phải đánh giá thêm điều gì?
+**Exercise 14 — Resources and contracts.** An algorithm is right on all valid inputs yet takes 30 seconds on one input while the API's SLA requires responding within 2 seconds under published load conditions. What else must you evaluate?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Tiền điều kiện: \(x\ge0\) và thuộc miền số cho phép. Hậu điều kiện: kết quả \(y\ge0\), \(y^2=x\) trong số học thực; nếu cài đặt số thực máy cần thêm quy tắc sai số/làm tròn. Với x âm, phải quy định rõ **từ chối**, dùng số phức hay cách xử lý khác.
-2. **Chưa.** B cần “đã sắp xếp” nhưng A chưa bảo đảm. Sửa bằng bước sắp xếp, thay B bằng tìm tuyến tính hoặc thay hợp đồng A nếu nó thực sự trả dãy có thứ tự.
-3. **Có:** số dương luôn không âm. Nếu A chỉ bảo đảm không âm nhưng B yêu cầu dương, giá trị **0** là phản ví dụ.
-4. Bản sao là **[1,2,4,4]**, vị trí đầu tiên của 4 là **2**, nên kết quả `([1,2,4,4],2)`. Chỉ số 2 thuộc **bản sao**, không phải danh sách gốc.
-5. Sắp xếp đơn thuần có thể thay đổi/bỏ phần tử nếu không bảo đảm dữ liệu được bảo toàn. Cần cam kết **giữ nguyên đa tập phần tử**, hoặc một cam kết tương đương về sự tồn tại của từng giá trị.
-6. A có thể trả **[]**, còn B yêu cầu dãy không rỗng, nên \(Q_A\not\Rightarrow P_B\). Hàm ghép có thể trả `None` khi dãy lọc rỗng; trường hợp còn phần tử thì tính trung bình theo hợp đồng đã định.
-7. `second` và `first` cùng tham chiếu một đối tượng. `sort()` sửa ngay đối tượng đó. Cần bảo đảm **không sửa đầu vào**, ví dụ trả bản sao mới.
-8. **Không**, vì phiên bản mới **tăng tiền điều kiện**; một lời gọi hợp lệ theo hợp đồng cũ có thể bị từ chối.
-9. **Không**. Hoare triple theo đúng một phần chỉ nói về kết quả **nếu chương trình kết thúc bình thường**. Cần thêm lập luận về **tính dừng**, chẳng hạn đại lượng nguyên không âm giảm nghiêm ngặt qua vòng lặp.
-10. Ví dụ: `([],3)`, `([3,1,3],3)`, `([5,1],4)`, `([1,2,3],1)`, `([1,2], "2")`; kiểm tra giá trị, chỉ số, `None`, loại lỗi và việc giữ nguyên danh sách đầu vào.
-11. Thiếu chính sách và cơ chế **idempotency**, kiểm soát giao dịch, truy vấn trạng thái và xử lý timeout/gửi lại để tránh tác động trùng khi yêu cầu được lặp.
-12. A làm B hợp lệ vì dãy không giảm; B bảo đảm các phần tử trước k nhỏ hơn target và phần từ k trở đi không nhỏ hơn; kiểm tra `ordered[k]` quyết định đúng có phần tử bằng target hay không, với k là lần xuất hiện đầu nếu có. Tính bảo toàn đa tập của A nối kết luận ấy với **đầu vào gốc**.
-13. Bất biến tổng số dư có thể bị phá ở ranh giới quan sát. Cần bảo đảm **nguyên tử, cách ly và khôi phục/rollback phù hợp** để hai thao tác cùng có hiệu lực hoặc cùng không có hiệu lực theo hợp đồng.
-14. Cần xem **hợp đồng phi chức năng** và điều kiện đo: độ phức tạp thuật toán, phần cứng, kích thước dữ liệu, I/O, tải đồng thời, timeout và tối ưu kiến trúc; đúng về đầu ra không tự bảo đảm đạt thời hạn.
+1. Precondition: \(x\ge0\) and within allowed numeric domain. Postcondition: result \(y\ge0\), \(y^2=x\) in real arithmetic; machine floating-point implementations need error/rounding rules. For negative x, clearly specify **rejection**, complex numbers, or other handling.
+2. **Not yet.** B needs “sorted” while A does not guarantee it. Fix with a sorting step, replace B with linear search, or change A's contract if it actually returns an ordered sequence.
+3. **Yes:** positive numbers are always non-negative. If A only guarantees non-negative yet B requires positive, value **0** is a counterexample.
+4. Sorted copy is **[1,2,4,4]**, first position of 4 is **2**, so result is `([1,2,4,4],2)`. Index 2 belongs to the **copy**, not the original list.
+5. Mere sorting could change/drop elements unless data preservation is guaranteed. Need commitment to **preserve element multiset**, or an equivalent commitment on each value's existence.
+6. A can return **[]**, while B requires a non-empty list, so \(Q_A\not\Rightarrow P_B\). The composed function can return `None` when the filtered list is empty; otherwise compute the mean per defined contract.
+7. `second` and `first` reference the same object. `sort()` mutates that exact object. Must guarantee **no input mutation**, e.g., returning a new copy.
+8. **No**, because the new version **strengthened the precondition**; a valid call under the old contract can now be rejected.
+9. **No**. A partial-correctness Hoare triple only speaks about results **if the program terminates normally**. Additional **termination** reasoning is needed, such as a non-negative integer quantity strictly decreasing across loops.
+10. Examples: `([],3)`, `([3,1,3],3)`, `([5,1],4)`, `([1,2,3],1)`, `([1,2], "2")`; verify values, indices, `None`, error types, and preservation of the input list.
+11. Missing **idempotency** policy and mechanism, transaction control, status querying, and timeout/retry handling to prevent duplicate effects on repeated requests.
+12. A makes B valid because the sequence is non-decreasing; B ensures elements before k are smaller than target and elements from k onward are not smaller; checking `ordered[k]` rightly decides whether an element equals target, with k being the first occurrence if present. A's multiset preservation connects that conclusion to the **original input**.
+13. The total-balance invariant can be broken at observation boundaries. Proper **atomicity, isolation, and recovery/rollback** are needed so both operations take effect together or neither does per contract.
+14. Must inspect **non-functional contracts** and measurement conditions: algorithmic complexity, hardware, data size, I/O, concurrent load, timeouts, and architectural optimizations; right output alone does not guarantee meeting latency bounds.
 
-## 16. Checklist trước khi kết luận một hệ thống ghép từ các hàm đúng
+## 16. Checklist Before Concluding a System Composed from Right Functions Is Right
 
-- [ ] Tôi đã ghi rõ **kiểu, miền, tiền điều kiện và hậu điều kiện** của từng thành phần.
-- [ ] Tôi hiểu các **bất biến** và giả định tính dừng quan trọng trong mỗi hàm.
-- [ ] Tôi kiểm tra được \(Q_A\Rightarrow P_B\) tại mỗi điểm nối.
-- [ ] Tôi phân biệt **giá trị trả về** với **hiệu ứng sửa trạng thái**.
-- [ ] Tôi đã kiểm tra trường hợp **rỗng**, sai kiểu, không tìm thấy và các trạng thái bất khả thi.
-- [ ] Tôi biết hàm nào **kiểm tra dữ liệu** và hàm nào **tin bên gọi bảo đảm tiền điều kiện**.
-- [ ] Tôi xác định rõ hành vi khi **thất bại giữa chừng**, nhất là giao dịch và I/O.
-- [ ] Tôi đã xét **aliasing, dữ liệu dùng chung, thời điểm kiểm tra và thao tác đồng thời**.
-- [ ] Tôi không khẳng định “đã kiểm chứng” mà thiếu **phạm vi, mô hình và giả định** của bằng chứng.
-- [ ] Tôi sử dụng kiểm thử đơn vị, tích hợp và kiểm tra theo tính chất để **bổ sung**, không thay thế chứng minh.
-- [ ] Nếu thay thành phần, tôi bảo đảm không làm bên gọi cũ mất những cam kết đang dựa vào.
-- [ ] Tôi đã xác định chi phí **toàn luồng**, không chỉ độ phức tạp của một hàm đơn lẻ.
+- [ ] I have explicitly stated **types, domains, preconditions, and postconditions** of each component.
+- [ ] I understand key **invariants** and termination assumptions inside each function.
+- [ ] I checked \(Q_A\Rightarrow P_B\) at every junction.
+- [ ] I distinguished **return values** from **state-mutation effects**.
+- [ ] I checked **empty**, wrong-type, not-found, and impossible-state cases.
+- [ ] I know which function **validates data** and which **trusts the caller to satisfy preconditions**.
+- [ ] I defined behavior upon **mid-execution failure**, especially for transactions and I/O.
+- [ ] I examined **aliasing, shared data, check-time vs use-time, and concurrent operations**.
+- [ ] I do not claim “verified” without stating **scope, model, and assumptions** of the evidence.
+- [ ] I use unit, integration, and property-based tests to **complement**, not replace, proofs.
+- [ ] When replacing a component, I ensure old callers do not lose commitments they rely on.
+- [ ] I accounted for **end-to-end** cost, not only single-function complexity.
 
-**Điểm cốt lõi:** hợp đồng hàm biến câu “hàm này đúng” thành lời cam kết **có điều kiện và có thể kiểm tra**. Việc kết hợp các thành phần đáng tin cậy cần chứng minh **bảo đảm của bước trước đáp ứng yêu cầu của bước sau**, đồng thời giữ các ràng buộc về hiệu ứng, trạng thái, lỗi và môi trường. Đó là nền tảng của tư duy kiểm chứng mô-đun: đi từ tính đúng đắn của các thuật toán nhỏ đến độ tin cậy của chương trình có cấu trúc, dịch vụ qua mạng và hệ thống xử lý dữ liệu thực tế.
+**Core takeaway:** function contracts turn “this function is right” into a **conditional and verifiable** commitment. Composing reliable components requires proving **guarantees of the previous step meet requirements of the next**, while preserving constraints on effects, state, errors, and environment. That is the foundation of modular verification thinking: moving from correctness of small algorithms to reliability of structured programs, network services, and real data-processing systems.

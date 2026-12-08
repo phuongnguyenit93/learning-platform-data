@@ -1,87 +1,87 @@
-# ICU analysis trong chuẩn hóa Unicode và xử lý đa ngôn ngữ với Elasticsearch
+# ICU Analysis for Unicode Normalization and Multilingual Processing in Elasticsearch
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Trong chương **Ngôn ngữ tìm kiếm** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta học cách xử lý văn bản Unicode và dữ liệu đa ngôn ngữ bằng **ICU Analysis plugin**. Module Elasticsearch còn bao gồm lập chỉ mục document, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. ICU analysis là một công cụ quan trọng khi dữ liệu chứa nhiều hệ chữ viết, dấu thanh, chữ hoa/thường và các dạng biểu diễn Unicode tương đương.
+In the **Search Language** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we learn how to handle Unicode text and multilingual data using the **ICU Analysis plugin**. The Elasticsearch module also covers document indexing, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. ICU analysis is an important tool when data contains multiple writing scripts, tone marks, upper/lowercase variations, and equivalent Unicode representations.
 
-Ví dụ một hệ thống tìm kiếm sản phẩm toàn cầu có các tên:
+For example, a global product search system contains names such as:
 
-- `Café Việt Nam` và `Cafe Viet Nam`.
-- `ＡＢＣ` và `ABC` (ký tự Latin full-width và thông thường).
-- `東京`, `こんにちは`, `你好`, `สวัสดี` và nhiều văn bản khác nhau về cách xác định ranh giới từ.
-- Tên người có dấu, tên địa điểm và nhãn thương hiệu cần sắp xếp theo **quy tắc ngôn ngữ**, không đơn thuần theo thứ tự mã Unicode.
+- `Café Việt Nam` and `Cafe Viet Nam`.
+- `ＡＢＣ` and `ABC` (full-width and standard Latin characters).
+- `東京`, `こんにちは`, `你好`, `สวัสดี`, and various texts differing in how word boundaries are determined.
+- Accented personal names, place names, and brand labels that need sorting according to **linguistic rules**, rather than raw Unicode code point order.
 
-Nếu chỉ so sánh byte hoặc ký tự nguồn, những biến thể gần nhau có thể không khớp. Ngược lại, nếu gộp mọi dấu và mọi kiểu chữ thành một dạng duy nhất, những tên thực sự khác nghĩa có thể trở nên khó phân biệt. Vì thế **chuẩn hóa đúng** không có nghĩa “xóa hết dấu”, mà là **chọn mức độ tương đương phù hợp với nghiệp vụ và ngôn ngữ**.
+If you compare only raw bytes or source characters, closely related variants may fail to match. Conversely, if you fold every diacritic and character style into a single form, genuinely distinct names can become hard to tell apart. Therefore, **proper normalization** does not mean “strip all diacritics,” but rather **choosing the level of equivalence suited to the business domain and language**.
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa Unicode normalization, case folding, accent folding, tokenization, transliteration và collation.
-2. Chuẩn bị và kiểm tra plugin `analysis-icu` trên cluster self-managed.
-3. Dùng `_analyze` để so sánh `standard`, `icu_analyzer` và analyzer tự định nghĩa.
-4. Tạo mapping với `icu_tokenizer`, `icu_folding`, `icu_normalizer` và `icu_collation_keyword`.
-5. Phân tích những hạn chế khi tìm kiếm tiếng Việt và nhiều ngôn ngữ, đặc biệt ở word segmentation và relevance scoring.
-6. Lập kế hoạch kiểm thử/reindex khi thay đổi analyzer hoặc phiên bản ICU/Elasticsearch.
+1. Explain the differences between Unicode normalization, case folding, accent folding, tokenization, transliteration, and collation.
+2. Prepare and verify the `analysis-icu` plugin on a self-managed cluster.
+3. Use `_analyze` to compare `standard`, `icu_analyzer`, and custom analyzers.
+4. Create mappings with `icu_tokenizer`, `icu_folding`, `icu_normalizer`, and `icu_collation_keyword`.
+5. Analyze limitations when searching Vietnamese and multiple languages, especially around word segmentation and relevance scoring.
+6. Plan testing and reindexing when changing analyzers or upgrading ICU/Elasticsearch versions.
 
-## 2. Unicode và những khái niệm cần phân biệt
+## 2. Unicode and Key Concepts to Distinguish
 
-### 2.1. Một cách hiển thị có thể có nhiều cách mã hóa
+### 2.1. One Visual Form Can Have Multiple Encodings
 
-Unicode định nghĩa **code point** cho ký tự. Văn bản nhìn như cùng một chữ có thể được biểu diễn bằng các chuỗi code point khác nhau:
+Unicode defines **code points** for characters. Text that looks like the same letter can be represented by different code point sequences:
 
 ```text
-"é" dạng dựng sẵn (precomposed): U+00E9
-"é" dạng kết hợp (decomposed):  U+0065 U+0301
+"é" precomposed form:   U+00E9
+"é" decomposed form:    U+0065 U+0301
 ```
 
-Trong nhiều giao diện, hai dạng trên trông giống nhau. Nhưng nếu so khớp chuỗi ở cấp code point mà không chuẩn hóa, chúng **khác nhau**. Tiếng Việt có nhiều dấu thanh và dấu phụ, nên vấn đề này càng thường gặp khi dữ liệu đi qua bàn phím, CSV, API, OCR hoặc nhiều hệ điều hành.
+In many UIs, both forms look identical. However, when matching strings at the code point level without normalization, they are **different**. Vietnamese uses numerous tone marks and vowel diacritics, so this issue frequently arises when data arrives from keyboards, CSVs, APIs, OCR, or different operating systems.
 
-Ngoài code point, còn có **grapheme cluster**: một đơn vị người đọc nhận là một ký tự hiển thị có thể gồm nhiều code point. Trong Java, chỉ số chuỗi theo UTF-16 code units cũng không luôn đồng nhất với số code point hay số grapheme. Khi đọc offset từ `_analyze` hoặc xây highlighting, đừng hiểu offset là số byte UTF-8.
+Beyond code points, there are **grapheme clusters**: a single unit perceived by a reader as one visible character may span multiple code points. In Java, string indices measured in UTF-16 code units do not always align with code point counts or grapheme counts either. When reading offsets from `_analyze` or building highlighting, never treat offsets as UTF-8 byte counts.
 
-### 2.2. Bốn dạng normalization Unicode
+### 2.2. Four Unicode Normalization Forms
 
-| Dạng | Ý nghĩa | Dùng khi nào? |
+| Form | Meaning | When to use |
 |---|---|---|
-| **NFC** | Canonical decomposition rồi composition: đưa các chuỗi tương đương chuẩn tắc về dạng dựng sẵn khi có thể. | Muốn đồng nhất biểu diễn mà hạn chế thay đổi ý nghĩa ký tự. |
-| **NFD** | Canonical decomposition: tách các ký tự thành thành phần chuẩn tắc. | Một số pipeline cần xử lý mark riêng; không đồng nghĩa xóa dấu. |
-| **NFKC** | Compatibility decomposition rồi composition: gộp thêm những khác biệt mang tính tương thích. | Tìm kiếm chấp nhận các dạng trình bày như full-width/half-width hoặc một số dạng compatibility. |
-| **NFKD** | Compatibility decomposition, giữ dạng tách. | Dùng trong pipeline xử lý chuyên biệt; cần kiểm thử tác động ngữ nghĩa. |
+| **NFC** | Canonical decomposition followed by composition: converts canonically equivalent sequences into precomposed characters where possible. | When unifying representations while minimizing semantic character changes. |
+| **NFD** | Canonical decomposition: splits characters into their canonical base and mark components. | Certain pipelines needing separate mark handling; does not mean stripping diacritics. |
+| **NFKC** | Compatibility decomposition followed by composition: additionally merges compatibility differences. | Search accepting presentation variants like full-width/half-width or certain compatibility forms. |
+| **NFKD** | Compatibility decomposition, retaining decomposed form. | Specialized processing pipelines; requires testing semantic impact. |
 
-**Canonical equivalence** và **compatibility equivalence** không giống nhau: các dạng tương thích đôi khi mang thông tin quan trọng trong tên sản phẩm, ký hiệu kỹ thuật hoặc định dạng văn bản. Chọn NFKC cho mọi field mà không đánh giá có thể làm mất những khác biệt người dùng muốn giữ.
+**Canonical equivalence** and **compatibility equivalence** are not identical: compatibility forms sometimes carry important information in product names, technical symbols, or formatting. Applying NFKC blindly to every field without evaluation can erase distinctions users want to keep.
 
-**Case folding** còn có mục tiêu khác: chuẩn hóa chữ hoa/chữ thường theo quy tắc Unicode phục vụ so khớp không phân biệt case, có thể phức tạp hơn thao tác `toLowerCase()` thông thường. **Accent folding** làm giảm khác biệt dấu để người dùng nhập không dấu vẫn có cơ hội khớp nội dung có dấu; đây là một lựa chọn tìm kiếm, không phải khẳng định hai từ luôn đồng nghĩa.
+**Case folding** has a separate purpose: normalizing uppercase/lowercase per Unicode rules for case-insensitive matching, which can be more involved than basic `toLowerCase()`. **Accent folding** reduces diacritic differences so users typing without accents still have a chance to match accented content; this is a search choice, not a claim that two words are always synonymous.
 
-### 2.3. Bảng phân biệt thuật ngữ
+### 2.3. Terminology Comparison Table
 
-| Thuật ngữ | Thay đổi điều gì? | Không tự giải quyết điều gì? |
+| Term | What does it change? | What does it not solve on its own? |
 |---|---|---|
-| Normalization | Chuẩn hóa biểu diễn Unicode tương đương. | Không tự hiểu nghĩa hoặc tách từ đúng cho mọi ngôn ngữ. |
-| Case folding | Xử lý khác biệt chữ hoa/chữ thường theo Unicode. | Không phải stemming, synonym hay dịch ngôn ngữ. |
-| Accent folding | Có thể gộp một số khác biệt dấu/chữ có dấu. | Không bảo đảm giữ mọi cặp từ khác nghĩa. |
-| Tokenization | Tách chuỗi thành token theo ranh giới từ hoặc quy tắc riêng. | Không tự bảo đảm phân tích hình thái/ngữ nghĩa sâu. |
-| Transliteration | Chuyển hệ chữ viết/biểu diễn, như ký tự Hán sang dạng Latin. | **Không phải dịch nghĩa** và không luôn duy nhất. |
-| Collation | Tạo thứ tự so sánh/sắp xếp theo locale. | Không tương đương analyzer full-text hay ranking theo relevance. |
+| Normalization | Standardizes equivalent Unicode representations. | Does not understand meaning or segment words accurately for all languages. |
+| Case folding | Handles uppercase/lowercase differences per Unicode. | Not stemming, synonyms, or language translation. |
+| Accent folding | May merge certain diacritic/accented character differences. | Does not guarantee preserving distinct word pairs with different meanings. |
+| Tokenization | Splits strings into tokens by word boundaries or specific rules. | Does not guarantee deep morphological or semantic analysis. |
+| Transliteration | Converts writing scripts/representations, e.g., Han characters to Latin. | **Not semantic translation**, and not always unambiguous. |
+| Collation | Generates locale-aware comparison/sorting orders. | Not equivalent to full-text analyzers or relevance ranking. |
 
-## 3. ICU Analysis plugin thêm gì cho Elasticsearch?
+## 3. What Does the ICU Analysis Plugin Add to Elasticsearch?
 
-**ICU** là *International Components for Unicode*, thư viện hỗ trợ xử lý Unicode và ngôn ngữ. Plugin **ICU Analysis** kết hợp Lucene ICU với Elasticsearch, bổ sung các thành phần phục vụ phân tích văn bản và sắp xếp:
+**ICU** stands for *International Components for Unicode*, a library supporting Unicode and internationalization. The **ICU Analysis** plugin integrates Lucene ICU with Elasticsearch, adding components for text analysis and sorting:
 
-| Thành phần | Tên khi cấu hình | Công dụng |
+| Component | Config name | Purpose |
 |---|---|---|
-| Built-in analyzer | `icu_analyzer` | Một pipeline sẵn có gồm ICU normalization, tokenization và folding. |
-| Tokenizer | `icu_tokenizer` | Tách từ dựa trên ranh giới Unicode, có hỗ trợ tốt hơn cho một số hệ chữ châu Á. |
-| Character filter | `icu_normalizer` | Chuẩn hóa văn bản **trước** bước tokenization. |
-| Token filter | `icu_normalizer` | Chuẩn hóa **từng token** sau tokenizer. |
-| Token filter | `icu_folding` | Folding Unicode theo UTR #30, bao gồm normalization. |
-| Token filter | `icu_transform` | Chuyển đổi/transliteration bằng ICU transform ID. |
-| Kiểu field | `icu_collation_keyword` | Lưu collation key để sort theo locale. |
+| Built-in analyzer | `icu_analyzer` | Ready-made pipeline combining ICU normalization, tokenization, and folding. |
+| Tokenizer | `icu_tokenizer` | Tokenizes based on Unicode boundaries, with improved support for several Asian scripts. |
+| Character filter | `icu_normalizer` | Normalizes text **before** tokenization. |
+| Token filter | `icu_normalizer` | Normalizes **each token** after the tokenizer. |
+| Token filter | `icu_folding` | Unicode folding per UTR #30, including normalization. |
+| Token filter | `icu_transform` | Conversion/transliteration using ICU transform IDs. |
+| Field type | `icu_collation_keyword` | Stores collation keys for locale-based sorting. |
 
-Lưu ý **`icu_normalizer` tồn tại cả ở nhóm character filter và token filter**, nên khi nhìn một cấu hình phải xem nó nằm ở khóa `char_filter` hay `filter`. Tài liệu Elastic khuyến nghị cân nhắc dùng normalization character filter để chuẩn hóa trước khi tách token.
+Note that **`icu_normalizer` exists as both a character filter and a token filter**, so when reading a configuration check whether it appears under `char_filter` or `filter`. Elastic documentation recommends considering the normalization character filter to normalize before tokenization.
 
-**`icu_folding` đã bao gồm Unicode normalization.** Không nhất thiết phải dùng đồng thời `icu_folding` và `icu_normalizer` trong mọi analyzer. Thêm nhiều bước xử lý không tự khiến truy vấn “chuẩn hơn”, đôi khi chỉ tạo công việc dư hoặc thay đổi nghĩa.
+**`icu_folding` already includes Unicode normalization.** You do not necessarily need both `icu_folding` and `icu_normalizer` in every analyzer. Adding extra steps does not automatically make queries “more accurate” and sometimes only adds redundant work or alters semantics.
 
-### 3.1. Pipeline `icu_analyzer`
+### 3.1. The `icu_analyzer` Pipeline
 
-Analyzer có sẵn `icu_analyzer` sử dụng:
+The built-in `icu_analyzer` uses:
 
 ```mermaid
 flowchart LR
@@ -91,32 +91,32 @@ flowchart LR
     D --> E["Token stream<br/>term / position / offset"]
 ```
 
-Tham số analyzer `method` chấp nhận `nfc`, `nfkc` hoặc `nfkc_cf` (mặc định `nfkc_cf`); `mode` hỗ trợ `compose` (mặc định) và `decompose`. Đây là cấu hình thành phần ICU, không phải tùy chọn bật “dịch” hay “stem” ngôn ngữ.
+The analyzer parameter `method` accepts `nfc`, `nfkc`, or `nfkc_cf` (default `nfkc_cf`); `mode` supports `compose` (default) and `decompose`. These configure the ICU component, not toggles to enable language “translation” or “stemming”.
 
-## 4. Chuẩn bị môi trường và kiểm tra plugin
+## 4. Preparing the Environment and Verifying the Plugin
 
-### 4.1. Với Elasticsearch self-managed
+### 4.1. For Self-Managed Elasticsearch
 
-Ở môi trường tự quản lý, kiểm tra trước xem plugin đã được cài trên tất cả node cần dùng chưa. Khi **chưa cài** và có quyền vận hành, công cụ plugin có lệnh:
+In self-managed environments, check whether the plugin is already installed on all required nodes. When **not yet installed** and you have administrative access, the plugin tool provides:
 
 ```bash
-# Chạy tại thư mục cài Elasticsearch trên từng node self-managed.
+# Run in the Elasticsearch installation directory on each self-managed node.
 bin/elasticsearch-plugin install analysis-icu
 ```
 
-Tùy quyền file hệ thống có thể cần chạy bằng tài khoản sở hữu bộ cài hoặc theo hướng dẫn quản trị. Plugin phải được cài **trên mọi node trong cluster** và mỗi node cần được **khởi động lại sau khi cài**. Với cluster đang hoạt động, hãy dùng quy trình maintenance/rolling restart được hỗ trợ thay vì dừng đồng thời tất cả node.
+Depending on filesystem permissions, this may need to run as the installation owner or per admin guidelines. The plugin must be installed **on every node in the cluster**, and each node must be **restarted after installation**. For active clusters, use supported maintenance/rolling restart procedures rather than stopping all nodes simultaneously.
 
-Plugin cần **phiên bản tương thích với bản Elasticsearch** đang chạy. Nếu cài offline, sử dụng đúng gói ZIP dành cho phiên bản đó và xác minh nguồn/tính toàn vẹn. Khi nâng cấp Elasticsearch, cần kiểm tra và nâng cấp/cài lại plugin theo quy tắc quản lý plugin của phiên bản triển khai.
+The plugin version must be **compatible with the running Elasticsearch version**. For offline installs, use the exact ZIP for that version and verify provenance/integrity. When upgrading Elasticsearch, check and upgrade/reinstall plugins per your deployment version's plugin management rules.
 
-Nếu dùng Elastic Cloud Hosted, ECK hoặc nền tảng được quản lý, cách bật plugin tùy phương thức triển khai; **không mặc định lệnh shell trên chạy được trong cluster do nhà cung cấp quản lý**.
+If using Elastic Cloud Hosted, ECK, or a managed platform, enabling plugins depends on the deployment method; **do not assume the shell command above works on a provider-managed cluster**.
 
-Trong Kibana Dev Tools, có thể kiểm tra metadata plugin:
+In Kibana Dev Tools, inspect plugin metadata:
 
 ```http
 GET /_nodes/plugins?filter_path=nodes.*.name,nodes.*.plugins.name
 ```
 
-Hãy xác nhận mỗi node liên quan có `analysis-icu` trong danh sách plugin. Có thể kiểm tra khả năng gọi analyzer bằng một request đọc:
+Verify each relevant node lists `analysis-icu` in its plugin list. You can verify the analyzer with a read-only request:
 
 ```http
 POST /_analyze
@@ -126,18 +126,18 @@ POST /_analyze
 }
 ```
 
-Nếu gặp lỗi **unknown analyzer** hoặc **unknown tokenizer/token filter**, hãy kiểm tra plugin, phiên bản, tên thành phần và node chưa restart trước khi sửa Query DSL. Những ví dụ tiếp theo giả sử plugin đã sẵn sàng.
+If you encounter **unknown analyzer** or **unknown tokenizer/token filter**, verify plugin installation, version, component names, and un-restarted nodes before modifying Query DSL. Subsequent examples assume the plugin is ready.
 
-### 4.2. Điều kiện của bài lab
+### 4.2. Lab Prerequisites
 
-- Một cluster Elasticsearch có ICU Analysis plugin và quyền gọi Analyze API, tạo index, ghi và search.
-- Kibana Dev Tools Console hoặc curl kết nối đúng cluster.
-- Một index riêng tên `lab-icu-search-004` chưa tồn tại; không chạy lệnh tạo/xóa trên dữ liệu production.
-- Lab một primary, không replica chỉ để thực hành trên một data node; cấu hình production phải theo yêu cầu chịu lỗi.
+- An Elasticsearch cluster with the ICU Analysis plugin installed and permissions for the Analyze API, index creation, writes, and search.
+- Kibana Dev Tools Console or curl connected to the target cluster.
+- A dedicated index named `lab-icu-search-004` that does not already exist; never create/delete on production data.
+- A single primary shard with zero replicas solely for single-data-node practice; production settings must satisfy fault-tolerance requirements.
 
-## 5. Dùng `_analyze` để quan sát Unicode normalization
+## 5. Using `_analyze` to Observe Unicode Normalization
 
-### 5.1. Thử `standard` và `icu_analyzer`
+### 5.1. Testing `standard` and `icu_analyzer`
 
 ```http
 POST /_analyze
@@ -153,9 +153,9 @@ POST /_analyze
 }
 ```
 
-Đặt hai response cạnh nhau, so sánh `tokens[].token`, `position`, `start_offset`, `end_offset`. Với ICU folding, bạn thường sẽ thấy dạng token gần `cafe` và `abc` (cần kiểm tra trên phiên bản đang sử dụng). Đừng dự đoán chính xác mọi offset hoặc cấu trúc token đối với văn bản đa hệ chữ viết nếu chưa xem output thực tế.
+Place both responses side by side and compare `tokens[].token`, `position`, `start_offset`, and `end_offset`. With ICU folding, you will commonly see tokens close to `cafe` and `abc` (verify on your exact version). Do not predict exact offsets or token structures for multi-script text without checking actual output.
 
-Thử thêm các chuỗi `"CAFÉ"`, `"cafe"` và `"Ｃａｆｅ"` bằng **những request riêng**:
+Test `"CAFÉ"`, `"cafe"`, and `"Ｃａｆｅ"` in **separate requests**:
 
 ```http
 POST /_analyze
@@ -177,11 +177,11 @@ POST /_analyze
 }
 ```
 
-Câu hỏi cần trả lời: các đầu vào khác nhau có hội tụ thành cùng term để truy vấn được hay không? Nếu có, hãy nhớ đó là kết quả **của pipeline đã chọn**, không phải của việc Elasticsearch tự hiểu mọi cách viết đều tương đương.
+Question to answer: do the different inputs converge onto the same queryable term? If so, remember that is a result **of the chosen pipeline**, not Elasticsearch inherently understanding all spellings as equivalent.
 
-### 5.2. So sánh NFC và NFKC_CF bằng character filter
+### 5.2. Comparing NFC and NFKC_CF with a Character Filter
 
-Để chỉ quan sát normalization **trước tokenizer**, dùng `icu_normalizer` với cấu hình tùy chỉnh:
+To observe normalization alone **before the tokenizer**, configure `icu_normalizer` explicitly:
 
 ```http
 POST /_analyze
@@ -209,9 +209,9 @@ POST /_analyze
 }
 ```
 
-Tokenizer `keyword` giữ toàn chuỗi thành **một token**, nên kết quả giúp nhìn riêng tác động của normalization. Dạng `nfc` chủ yếu giải quyết canonical equivalence, còn `nfkc_cf` thêm compatibility folding và case folding; ở ví dụ full-width Latin, bạn có thể thấy khác biệt rõ hơn.
+The `keyword` tokenizer keeps the whole string as **one token**, isolating the effect of normalization. `nfc` mainly addresses canonical equivalence, whereas `nfkc_cf` adds compatibility folding and case folding; on the full-width Latin example, the difference becomes clear.
 
-Để so sánh hai cách viết có cùng nội dung nhưng thứ tự mã Unicode khác nhau:
+To compare two visually identical strings with different Unicode code point sequences:
 
 ```http
 POST /_analyze
@@ -233,19 +233,19 @@ POST /_analyze
 }
 ```
 
-Ở request thứ hai, chữ `é` là **e + combining acute accent**, không phải ký tự `é` dựng sẵn. Nếu editor hoặc hệ thống nhập liệu tự chuẩn hóa dữ liệu trước khi gửi, có thể hai request đã giống hệt nhau; hãy kiểm tra code point nguồn khi cần thử nghiệm nghiêm ngặt.
+In the second request, `é` is **e + combining acute accent**, not the precomposed `é` character. If an editor or input system auto-normalizes text before sending, both requests might become identical; inspect source code points when rigorous testing is needed.
 
-### 5.3. Đọc offset khi normalization thay đổi chuỗi
+### 5.3. Reading Offsets When Normalization Alters Strings
 
-Phản hồi `_analyze` cung cấp `token`, `position`, `start_offset`, `end_offset`; những offset liên hệ với nguồn và có thể được character filter hiệu chỉnh khi thay độ dài chuỗi. **Offset không phải byte offset UTF-8**. Khi một token bị biến đổi từ nhiều code point thành ít code point hơn, độ dài `token` không nhất thiết bằng `end_offset - start_offset`.
+`_analyze` responses return `token`, `position`, `start_offset`, and `end_offset`; offsets map back to the source string and may be adjusted by character filters when string lengths change. **Offsets are not UTF-8 byte offsets.** When a token is transformed from multiple code points into fewer code points, `token` length does not necessarily equal `end_offset - start_offset`.
 
-Trong Java, việc trích đoạn bằng offset cần chú ý biểu diễn UTF-16 và cách Elasticsearch/Lucene tính offset; càng không nên cắt byte UTF-8 trực tiếp bằng những chỉ số này. Nếu thử nghiệm liên quan emoji hoặc combining marks, hãy kiểm tra highlight trên dữ liệu thật.
+In Java, extracting substrings by offset requires attention to UTF-16 representation and how Elasticsearch/Lucene tracks offsets; never slice UTF-8 bytes directly using these indices. When testing emoji or combining marks, verify highlighting on real data.
 
-## 6. ICU tokenizer và phân đoạn từ đa ngôn ngữ
+## 6. ICU Tokenizer and Multilingual Word Segmentation
 
-`icu_tokenizer` dựa trên **Unicode Text Segmentation (UAX #29)** và thêm các kỹ thuật phù hợp với một số ngôn ngữ châu Á. Nó có xử lý theo từ điển cho một số ngôn ngữ như **Thái, Lào, Trung, Nhật, Hàn**; tài liệu cũng đề cập quy tắc đặc biệt cho Myanmar và Khmer.
+`icu_tokenizer` is based on **Unicode Text Segmentation (UAX #29)** and adds techniques suited to several Asian languages. It uses dictionary-based segmentation for languages such as **Thai, Lao, Chinese, Japanese, and Korean**; the documentation also notes special rules for Myanmar and Khmer.
 
-Thử hai tokenizer, giữ filter giống nhau để so sánh:
+Compare both tokenizers while keeping filters comparable:
 
 ```http
 POST /_analyze
@@ -277,13 +277,13 @@ POST /_analyze
 }
 ```
 
-Không nên ghi cứng số token dự kiến trong bài giảng: dữ liệu từ điển và thuật toán ICU có thể được điều chỉnh theo phiên bản. Hãy quan sát chính xác token/position/offset trên cluster và đánh giá **khả năng tìm kiếm** thay vì chỉ số lượng token.
+Do not hard-code expected token counts in instructional checks: ICU dictionaries and algorithms can be refined across versions. Inspect exact tokens, positions, and offsets on your cluster and evaluate **searchability** rather than token count alone.
 
-**ICU tokenizer không phải bộ phân tích hình thái toàn diện cho mọi ngôn ngữ.** Với tiếng Nhật, tiếng Hàn hoặc tiếng Trung có thể cần plugin/analyzer chuyên biệt cho stemming, reading forms, decomposition hoặc segmentation theo nghiệp vụ. Với tiếng Việt, khoảng trắng tách **âm tiết** chứ không nhất thiết tách **từ ghép**: ICU giúp xử lý Unicode nhưng không tự biến `điện thoại` thành một thực thể ngữ nghĩa có một token duy nhất.
+**`icu_tokenizer` is not a comprehensive morphological analyzer for every language.** Japanese, Korean, or Chinese may require specialized plugins/analyzers for stemming, reading forms, decomposition, or domain segmentation. For Vietnamese, spaces separate **syllables** rather than necessarily separating **compound words**: ICU helps handle Unicode but does not automatically turn `điện thoại` into a single semantic token.
 
-### 6.1. Tiếng Việt: “không dấu” có phải tương đương không?
+### 6.1. Vietnamese: Is “Unaccented” Truly Equivalent?
 
-Ví dụ:
+Example:
 
 ```http
 POST /_analyze
@@ -300,13 +300,13 @@ POST /_analyze
 }
 ```
 
-So sánh hai token stream để đánh giá cách viết có dấu/không dấu. **Không khẳng định mọi ký tự tiếng Việt đều chuyển thành Latin không dấu giống cách người dùng gõ**: ICU folding có quy tắc Unicode riêng; ví dụ chữ `đ` không nên được giả định là sẽ luôn thành `d` trong mọi cấu hình. Nếu nghiệp vụ yêu cầu truy vấn `dien thoai` khớp chính xác `điện thoại`, hãy thiết kế bộ test gồm những ca có `đ`, dấu thanh và dạng Unicode kết hợp, rồi bổ sung xử lý thích hợp.
+Compare both token streams to evaluate accented vs. unaccented forms. **Do not claim every Vietnamese character converts to unaccented Latin the way users type it**: ICU folding follows its own Unicode rules; for example, the letter `đ` should not be assumed to always fold to `d` across every configuration. If business rules require `dien thoai` to match `điện thoại` reliably, build a test suite with `đ`, tone marks, and combining Unicode forms, then add appropriate handling.
 
-Tìm kiếm không dấu có thể tăng recall nhưng giảm precision. Ví dụ `má`, `mà`, `mả` và `ma` có thể bị gộp ở mức dấu; việc đó hữu ích cho người dùng nhập thiếu dấu nhưng cũng gây kết quả không mong muốn.
+Unaccented search can raise recall while lowering precision. For instance, `má`, `mà`, `mả`, and `ma` can collapse at the diacritic level; this helps users omitting accents but also introduces unwanted hits.
 
-## 7. Thiết kế custom ICU analyzer và mapping nhiều field
+## 7. Designing Custom ICU Analyzers and Multi-Field Mappings
 
-Hãy tạo index lab `lab-icu-search-004` gồm hai chiến lược phân tích: một field tìm kiếm **folding rộng**, một field **canonical normalization bảo toàn dấu hơn**, và một multi-field để **sort theo locale**.
+Let's create the lab index `lab-icu-search-004` with two analysis strategies: one **broad folding** search field, one **canonical normalization field preserving more diacritics**, and a multi-field for **locale-based sorting**.
 
 ```http
 PUT /lab-icu-search-004
@@ -367,17 +367,17 @@ PUT /lab-icu-search-004
 }
 ```
 
-Ở mapping trên:
+In this mapping:
 
-- `name`: dùng `icu_tokenizer + icu_folding`, ưu tiên khả năng tìm kiếm không phân biệt một số khác biệt case/dấu.
-- `name.raw`: kiểu `keyword`, thích hợp so khớp chính xác nguyên giá trị khi ứng dụng cần phân biệt dạng viết.
-- `name.sort_vi`: kiểu `icu_collation_keyword`, lưu khóa sắp xếp theo locale tiếng Việt; `index: false` vì ví dụ chỉ cần sort bằng doc values, không cần query field này.
-- `description`: dùng char filter NFC trước ICU tokenization, giữ khác biệt dấu/case hơn so với pipeline folding rộng.
-- `product_id` và `brand`: `keyword`, tránh phân tích theo từ như tên mô tả.
+- `name`: uses `icu_tokenizer + icu_folding`, prioritizing searchability insensitive to certain case/diacritic differences.
+- `name.raw`: `keyword` type, suitable for exact full-value matching when the application needs to distinguish spellings.
+- `name.sort_vi`: `icu_collation_keyword` type, storing Vietnamese locale sort keys; `index: false` because the example only sorts using doc values and does not query this field.
+- `description`: applies an NFC char filter before ICU tokenization, retaining diacritic/case distinctions better than broad folding.
+- `product_id` and `brand`: `keyword`, avoiding word-splitting like descriptive text.
 
-**Không tạo index trực tiếp trên production chỉ để thử analyzer.** Tên lab là tách biệt nhưng không thay thế chính sách phân quyền hay ranh giới cluster. Khi index đã tồn tại, không dùng lệnh `DELETE` để chạy lại nếu chưa xác minh quyền sở hữu dữ liệu.
+**Never create indices directly on production just to experiment with analyzers.** A separate lab name does not replace access control policies or cluster isolation. If the index already exists, do not run `DELETE` to reset it without verifying data ownership.
 
-### 7.1. Kiểm tra analyzer theo field
+### 7.1. Checking Analyzers by Field
 
 ```http
 GET /lab-icu-search-004/_mapping
@@ -396,11 +396,11 @@ POST /lab-icu-search-004/_analyze
 }
 ```
 
-Chạy hai request Analyze API trên **cùng chuỗi** để xem khác biệt về token. Không suy ra kết quả của một field từ analyzer của field kia. Nếu cả hai dùng cấu hình normalization khác nhau, truy vấn vào nhầm field có thể không hoạt động như mong muốn.
+Run both Analyze API requests on the **same string** to compare token differences. Do not infer one field's output from another field's analyzer. Because they use different normalization settings, querying the wrong field may behave unexpectedly.
 
-## 8. Thực hành ghi, tìm kiếm và so sánh kết quả
+## 8. Hands-On Indexing, Searching, and Comparing Results
 
-Thêm dữ liệu:
+Add sample data:
 
 ```http
 PUT /lab-icu-search-004/_doc/p001?refresh=wait_for
@@ -428,9 +428,9 @@ PUT /lab-icu-search-004/_doc/p003?refresh=wait_for
 }
 ```
 
-Các lệnh `refresh=wait_for` chỉ nhằm bảo đảm search thấy dữ liệu trong bài lab; đừng dùng như lựa chọn mặc định cho mọi document ở hệ thống ingest lớn.
+`refresh=wait_for` only ensures search sees the data during the lab; avoid using it as a default for every document in high-volume ingest pipelines.
 
-Tìm kiếm full-text trên `name`:
+Full-text search on `name`:
 
 ```http
 GET /lab-icu-search-004/_search
@@ -444,9 +444,9 @@ GET /lab-icu-search-004/_search
 }
 ```
 
-Với pipeline folding tương thích, `p001` và `p002` dự kiến đều có thể khớp `cafe`. Nhưng số hit và thứ tự theo `_score` thực tế phụ thuộc token được sinh ra, dữ liệu index, thống kê term và các điều kiện truy vấn.
+With a compatible folding pipeline, both `p001` and `p002` are expected to match `cafe`. However, actual hit counts and `_score` ordering depend on generated tokens, indexed data, term statistics, and query conditions.
 
-Đối chiếu với truy vấn khớp đúng trên `name.raw`:
+Compare with an exact match query on `name.raw`:
 
 ```http
 GET /lab-icu-search-004/_search
@@ -459,31 +459,31 @@ GET /lab-icu-search-004/_search
 }
 ```
 
-Ở đây `p001` phù hợp với giá trị chính xác được lập chỉ mục trên `name.raw`; `p002` không tự được đưa vào chỉ vì từ `Cafe` gần giống `Café`. `term` query trên `keyword` không áp dụng analyzer full-text của `name`.
+Here `p001` matches the exact value indexed in `name.raw`; `p002` is not matched merely because `Cafe` resembles `Café`. A `term` query on `keyword` does not invoke `name`'s full-text analyzer.
 
-Hãy chú ý rằng **`_source` không bị thay thành văn bản đã folding**. Elasticsearch dùng analyzer để lập chỉ mục term; chuỗi JSON gốc tiếp tục được lưu theo cấu hình `_source` của index.
+Notice that **`_source` is not replaced with folded text**. Elasticsearch uses analyzers to index terms; the original JSON string continues to be stored per the index's `_source` settings.
 
-### 8.1. Khi nào cần đồng nhất analyzer index-time và search-time?
+### 8.1. When Must Index-Time and Search-Time Analyzers Align?
 
-Thông thường `match` dùng analyzer phù hợp với mapping field ở search time. Nếu dùng `search_analyzer` khác, cần kiểm tra **tương thích token stream**. Ví dụ chỉ folding ở lúc truy vấn nhưng index lưu dạng gốc có thể khiến term phân tích khi search không tồn tại trong inverted index. Ngược lại, dùng folding mạnh ở cả hai phía giúp recall nhưng cũng có nguy cơ tạo false positives.
+Usually `match` uses an analyzer compatible with the field's mapping at search time. If using a different `search_analyzer`, verify **token stream compatibility**. For instance, folding only at query time while indexing original forms can cause search terms not to exist in the inverted index. Conversely, strong folding on both sides improves recall but increases false-positive risk.
 
-Khi cần hai hành vi khác nhau, ưu tiên **multi-fields**:
+When two behaviors are needed, prefer **multi-fields**:
 
 ```text
-name          -> tìm kiếm rộng theo ICU folding
-name.raw      -> so khớp chính xác nhãn đầy đủ
-name.sort_vi  -> sắp xếp tên theo quy tắc tiếng Việt
+name          -> broad search with ICU folding
+name.raw      -> exact match on full label
+name.sort_vi  -> sort names using Vietnamese rules
 ```
 
-Với các nghiệp vụ phức tạp hơn có thể thêm field dùng language-specific analyzer hoặc synonym pipeline, nhưng không nên dùng một analyzer duy nhất cho mọi trường và mọi ngôn ngữ.
+For more complex requirements, you can add language-specific analyzer fields or synonym pipelines, but avoid forcing a single analyzer across every field and every language.
 
-## 9. ICU collation: sắp xếp theo locale khác với tìm kiếm
+## 9. ICU Collation: Locale Sorting Differs from Searching
 
-Sắp xếp chuỗi theo thứ tự byte hoặc mã Unicode có thể không đúng thứ tự bảng chữ cái của ngôn ngữ. **Collation** dùng quy tắc locale để xây dựng thứ tự so sánh, ví dụ khi sắp xếp tên người, địa danh hay tên sản phẩm.
+Sorting strings by raw bytes or Unicode code points can violate a language's alphabetical order. **Collation** uses locale rules to build comparison order, such as when sorting personal names, place names, or product titles.
 
-Trong plugin ICU, kiểu field **`icu_collation_keyword`** được khuyến nghị để tạo khóa sort. Đây là hướng tiếp cận phù hợp hơn so với token filter **`icu_collation` đã bị đánh dấu deprecated**. Không nên dùng collation key như một token full-text có thể đọc bằng mắt.
+In the ICU plugin, the **`icu_collation_keyword`** field type is recommended for generating sort keys. This is preferred over the **`icu_collation` token filter, which is deprecated**. Never treat collation keys as human-readable full-text tokens.
 
-Ví dụ trên index vừa tạo:
+Example on the index we created:
 
 ```http
 GET /lab-icu-search-004/_search
@@ -507,32 +507,32 @@ GET /lab-icu-search-004/_search
 }
 ```
 
-Chú ý thứ tự trả về `_source.name`, không cần giải mã `sort` key nội bộ. Collation có thể dùng các tham số như `language`, `country`, `strength`, `decomposition` và `numeric`. Sắp xếp theo locale khác với xếp hạng full-text theo `_score`:
+Observe the order of `_source.name` returned without needing to decode internal `sort` keys. Collation supports parameters such as `language`, `country`, `strength`, `decomposition`, and `numeric`. Locale sorting differs from full-text `_score` ranking:
 
-| Câu hỏi | Công cụ phù hợp |
+| Question | Appropriate tool |
 |---|---|
-| “Document nào liên quan nhất tới truy vấn `cafe`?” | `match`, analyzer và relevance scoring. |
-| “Tên nào đứng trước theo thứ tự từ điển tiếng Việt?” | Sort trên `icu_collation_keyword` theo locale đã chọn. |
-| “Tên có khớp nguyên văn `Café Việt Nam` không?” | `keyword` hoặc một chiến lược exact-match được thiết kế riêng. |
+| “Which document is most relevant to query `cafe`?” | `match`, analyzers, and relevance scoring. |
+| “Which name comes first in Vietnamese alphabetical order?” | Sort on `icu_collation_keyword` for the chosen locale. |
+| “Does the name match `Café Việt Nam` verbatim?” | `keyword` or a dedicated exact-match strategy. |
 
-### 9.1. Độ mạnh collation (`strength`)
+### 9.1. Collation Strength (`strength`)
 
-Các mức phổ biến có `primary`, `secondary`, `tertiary`, `quaternary`, `identical`:
+Common levels are `primary`, `secondary`, `tertiary`, `quaternary`, and `identical`:
 
-- `primary`: ưu tiên khác biệt cơ bản của ký tự theo locale; một số khác biệt về dấu hoặc case có thể chưa được xem xét.
-- `secondary`: thường xét thêm khác biệt thứ cấp như dấu khi locale định nghĩa.
-- `tertiary`: thường xét thêm khác biệt về case/biến thể ký tự theo quy tắc collation.
-- Các mức cao hơn cho phép phân biệt chi tiết hơn theo ICU.
+- `primary`: prioritizes base character differences per locale; some diacritic or case differences may be ignored.
+- `secondary`: typically considers secondary differences such as accents when defined by the locale.
+- `tertiary`: typically considers case/character-variant differences per collation rules.
+- Higher levels provide finer distinctions according to ICU.
 
-**Đây không phải mô tả cố định cho mọi ngôn ngữ.** Quy tắc cụ thể phụ thuộc locale, Unicode collation tailoring và phiên bản ICU. Nếu cần `numeric: true`, các chuỗi chứa số có thể được sắp xếp theo giá trị số của chữ số trong collation thay vì chỉ theo thứ tự chữ số đơn lẻ; hãy thử trên dữ liệu ví dụ `model-9` và `model-21`.
+**This is not a fixed description for every language.** Exact rules depend on locale, Unicode collation tailoring, and ICU version. If `numeric: true` is used, strings containing numbers can sort by numeric value rather than single-digit lexical order; test on sample data like `model-9` and `model-21`.
 
-Đừng quyết định `strength` chỉ vì muốn sort “đẹp”: nó cũng có thể thay đổi các trường hợp coi là tương đương. Cần bộ test tên bản địa và yêu cầu sản phẩm.
+Do not choose `strength` merely to make sorting “look nice”: it also affects which values compare as equal. Test against native names and product requirements.
 
-## 10. Transliteration với `icu_transform`
+## 10. Transliteration with `icu_transform`
 
-**Transliteration** chuyển một hệ chữ viết/biểu diễn sang dạng khác, như chữ Hán, Cyrillic hoặc kana sang ký tự Latin. Plugin có token filter `icu_transform` nhận `id` là chuỗi quy tắc transform của ICU.
+**Transliteration** converts one writing script/representation into another, such as Han, Cyrillic, or kana into Latin characters. The plugin provides the `icu_transform` token filter accepting `id` as an ICU transform rule string.
 
-Ví dụ analyzer minh họa, dùng `keyword` tokenizer để dễ nhìn toàn chuỗi:
+Illustrative analyzer example using the `keyword` tokenizer to easily inspect the whole string:
 
 ```http
 PUT /lab-icu-transform-004
@@ -571,172 +571,172 @@ POST /lab-icu-transform-004/_analyze
 }
 ```
 
-Ví dụ tài liệu Elastic minh họa kết quả Latin hóa `你好` thành dạng gần `ni hao`; kết quả chi tiết phụ thuộc quy tắc và dữ liệu ICU trong phiên bản hiện hành.
+Elastic documentation examples show Latinizing `你好` to something close to `ni hao`; exact output depends on ICU rules and data in your current version.
 
-**Transliteration không phải dịch nghĩa**. Hai tên ở hệ chữ khác nhau có thể tạo cùng một dạng Latin; một tên cũng có thể có nhiều cách Romanization hợp lệ. Vì vậy nên giữ bản gốc, sử dụng field bổ trợ khi cần, không ghi đè tên pháp lý hoặc tên thương hiệu chỉ bằng dạng transliteration.
+**Transliteration is not semantic translation.** Two names in different scripts can produce the same Latin form; one name can also have multiple valid Romanizations. Keep the original text, use auxiliary fields when needed, and never overwrite legal or brand names solely with transliterated forms.
 
-Một số use case:
+Use cases include:
 
-- Tăng khả năng truy xuất khi người dùng gõ bằng Latin còn dữ liệu ở hệ chữ khác.
-- Bổ sung field tìm kiếm riêng cho tên địa danh/nhãn hàng quốc tế.
-- Hỗ trợ tìm kiếm chéo hệ chữ trong catalog có nhiều nguồn dữ liệu.
+- Improving retrievability when users type in Latin while data is in another script.
+- Adding a dedicated search field for international place or brand names.
+- Supporting cross-script lookup in catalogs fed by multiple data sources.
 
-Không mặc định mọi ngôn ngữ có chất lượng transliteration như nhau; cần kiểm thử dựa trên tập tên thực tế và chính sách biểu diễn của tổ chức.
+Do not assume every language has equal transliteration quality; test on real names and follow organizational display policies.
 
-## 11. Khi nào không nên “fold hết” dữ liệu?
+## 11. When Should You Not “Fold Everything”?
 
-Folding rộng tăng **recall** nhưng có thể giảm **precision**. Những điều cần cân nhắc:
+Broad folding increases **recall** but can reduce **precision**. Considerations:
 
-1. **Tên người và địa danh:** dấu, case và ký tự đặc biệt có thể là một phần nhận dạng.
-2. **Mã SKU, số model, mã pháp lý:** thường cần khớp chính xác; dùng `keyword` và normalizer có chủ đích thay vì analyzer toàn văn.
-3. **Ngôn ngữ có phân biệt ký tự qua dấu:** xóa dấu có thể khiến các từ khác nghĩa trùng nhau.
-4. **Dữ liệu từ nhiều hệ chữ:** transliteration không phải phép biến đổi một-một và không giữ được mọi sắc thái.
-5. **Từ ghép:** folding ký tự không giải quyết stemming, segmentation, stop words hoặc synonym.
+1. **Personal and place names:** diacritics, casing, and special characters can be part of identity.
+2. **SKUs, model numbers, legal codes:** usually require exact matching; use `keyword` and intentional normalizers rather than full-text analyzers.
+3. **Languages where diacritics distinguish meaning:** stripping diacritics can make distinct words collide.
+4. **Multi-script data:** transliteration is not a one-to-one mapping and loses nuances.
+5. **Compound words:** character folding does not solve stemming, segmentation, stop words, or synonyms.
 
-Mô hình multi-field là lựa chọn thực dụng:
+The multi-field pattern is a pragmatic choice:
 
 ```text
-product.name          # ICU full-text, truy vấn rộng
-product.name.raw      # Keyword nguyên bản, exact match
-product.name.sort_vi  # ICU collation key, sắp xếp theo tiếng Việt
+product.name          # ICU full-text, broad queries
+product.name.raw      # Original keyword, exact match
+product.name.sort_vi  # ICU collation key, Vietnamese sort
 ```
 
-Cũng có thể tạo nhiều field cho các ngôn ngữ khác nhau (`title.vi`, `title.ja`, `title.ko`) với analyzer chuyên biệt khi hệ thống có metadata ngôn ngữ đáng tin và cần relevance tốt hơn. Không nên gắn mọi document đa ngôn ngữ vào một chiến lược duy nhất mà không đo lường.
+You can also create separate fields per language (`title.vi`, `title.ja`, `title.ko`) with dedicated analyzers when reliable language metadata exists and higher relevance is needed. Avoid forcing all multilingual documents into one strategy without measurement.
 
-### 11.1. ICU có thay thế language-aware analyzer không?
+### 11.1. Does ICU Replace Language-Aware Analyzers?
 
-Không hoàn toàn. ICU tạo lớp xử lý Unicode, chuẩn hóa, tách token và collation tốt cho nhiều script; **phân tích hình thái**, stemming, synonym, compound-word splitting hay dictionary segmentation theo domain vẫn là yêu cầu riêng. Kết quả tìm kiếm tốt có thể cần:
+Not completely. ICU provides strong Unicode handling, normalization, tokenization, and collation across many scripts; **morphological analysis**, stemming, synonyms, compound-word splitting, or domain dictionary segmentation remain separate requirements. High search quality may require:
 
-- Analyzer chuyên ngôn ngữ, ví dụ các plugin thích hợp cho tiếng Nhật/Hàn/Trung.
-- Quy tắc synonym và search-time analysis được kiểm soát.
-- `multi_match` trên các field được đánh trọng số hoặc tách theo locale.
-- Bộ đánh giá search relevance theo truy vấn thực tế, không chỉ ví dụ `_analyze`.
+- Language-specific analyzers, such as specialized plugins for Japanese/Korean/Chinese.
+- Controlled synonym rules and search-time analysis.
+- `multi_match` across weighted or locale-separated fields.
+- Search relevance evaluation on real queries, not just `_analyze` snippets.
 
-Đặc biệt với **tiếng Việt**, hãy kiểm tra các trường hợp âm tiết, từ ghép, dấu thanh, chữ `đ`, tên viết tắt và từ mượn. Không tuyên bố ICU tokenizer mặc định tự giải quyết phân đoạn từ/ngữ nghĩa tiếng Việt.
+Especially for **Vietnamese**, test syllables, compound words, tone marks, the letter `đ`, abbreviations, and loanwords. Do not claim the default ICU tokenizer automatically resolves Vietnamese word segmentation or semantics.
 
-## 12. Ảnh hưởng đến Query DSL, relevance, aggregation và Java
+## 12. Impact on Query DSL, Relevance, Aggregations, and Java
 
-### 12.1. Kết quả `match` phụ thuộc analyzer
+### 12.1. `match` Results Depend on the Analyzer
 
-Một `match` query phân tích text theo analyzer của field ở search time. Khi ICU folding biến hai cách viết thành cùng term, document có thể khớp; **điểm `_score` vẫn phụ thuộc BM25/similarity, tần suất term, độ dài field, shard statistics và truy vấn**. “Token giống nhau” không có nghĩa mọi document được xếp hạng bằng nhau.
+A `match` query analyzes text using the field's analyzer at search time. When ICU folding maps two spellings to the same term, documents can match; **however, `_score` still depends on BM25/similarity, term frequency, field length, shard statistics, and query structure**. “Identical tokens” does not mean every document ranks equally.
 
-Ngược lại, `term` trên field `text` không tự chạy analyzer như `match`; truy vấn exact trên `keyword` nên được dùng cho nhãn nguyên bản hoặc mã định danh.
+Conversely, `term` on a `text` field does not run the analyzer like `match`; exact queries on `keyword` should be used for raw labels or identifiers.
 
-### 12.2. Aggregation cần kiểu field phù hợp
+### 12.2. Aggregations Need Appropriate Field Types
 
-Để nhóm sản phẩm theo thương hiệu, `brand: keyword` thường phù hợp hơn `name: text`. Đừng bật fielddata cho mọi field `text` chỉ để aggregate trên tên. Nếu muốn nhóm theo tên chuẩn hóa, cần thiết kế thêm field `keyword`/normalizer hoặc chiến lược key có chủ đích; hai cách viết `Café` và `Cafe` có được gộp bucket hay không là **quyết định mô hình hóa**, không phải kết quả bắt buộc của việc bật ICU search analyzer.
+To group products by brand, `brand: keyword` is usually more appropriate than `name: text`. Do not enable fielddata on every `text` field just to aggregate by name. To group by normalized names, design an intentional `keyword`/normalizer field or key strategy; whether `Café` and `Cafe` merge into one bucket is a **modeling decision**, not a forced side effect of enabling an ICU search analyzer.
 
-### 12.3. Vector search không tự dùng ICU giống inverted index
+### 12.3. Vector Search Does Not Automatically Use ICU Like the Inverted Index
 
-Với `dense_vector`, dữ liệu là embedding do mô hình sinh ra; ICU không tự biến vector thành một dạng đa ngôn ngữ tương đương. Pipeline tạo embedding có thể có bước chuẩn hóa đầu vào riêng, nhưng phải tương thích với mô hình và không được suy ra rằng cấu hình analyzer của field `text` cũng áp dụng cho vector.
+With `dense_vector`, data consists of model-generated embeddings; ICU does not automatically turn vectors into an equivalent multilingual space. An embedding pipeline may have its own input normalization, which must match the model and must not be assumed to follow `text` field analyzer settings.
 
 ### 12.4. Spring Data Elasticsearch
 
-Ứng dụng Java có thể gửi document qua Elasticsearch Java API Client hoặc Spring Data Elasticsearch. Dù dùng thư viện nào, analyzer thực tế do **index settings/mapping** trên cluster quyết định. Annotation trong code không làm thay đổi ngay kiểu field đã tồn tại; kiểm tra mapping qua:
+Java applications can send documents via the Elasticsearch Java API Client or Spring Data Elasticsearch. Regardless of client library, actual analysis is governed by the **index settings/mappings** on the cluster. Code annotations do not immediately change existing field types; verify mappings via:
 
 ```http
 GET /lab-icu-search-004/_mapping
 GET /lab-icu-search-004/_settings
 ```
 
-Nếu cần analyzer ICU mới cho field đã được lập chỉ mục, nhiều thay đổi analyzer index-time **đòi hỏi tạo index mới và reindex**. Nên dùng read/write alias ổn định cho ứng dụng khi triển khai schema/analyzer version mới, và kiểm tra hoạt động ghi đồng thời để không mất dữ liệu trong quá trình cutover.
+If an already-indexed field needs a new ICU analyzer, many index-time analyzer changes **require creating a new index and reindexing**. Use stable read/write aliases for the application when rolling out new schema/analyzer versions, and account for concurrent writes to avoid data loss during cutover.
 
-## 13. Thay đổi phiên bản ICU: kiểm thử tính tương thích
+## 13. ICU Version Changes: Compatibility Testing
 
-ICU được cập nhật theo Unicode và cải tiến segmentation/collation. Bản cập nhật có thể bổ sung ký tự, thay đổi cách tách từ hoặc **thứ tự sort**. Vì index Elasticsearch chứa term đã được phân tích và collation keys đã lưu, khi nâng phiên bản ICU/Elasticsearch, kết quả index-time từ bản cũ có thể không hoàn toàn tương thích với analyzer/search-time hoặc collation từ bản mới.
+ICU updates alongside Unicode and refines segmentation and collation. Updates can add characters, change word splitting, or alter **sort orders**. Because Elasticsearch indices persist analyzed terms and stored collation keys, when upgrading ICU/Elasticsearch versions, index-time outputs from older versions may not stay fully compatible with newer search-time analyzers or collation rules.
 
-Các tác động đáng quan tâm:
+Impacts to watch for:
 
-| Thành phần | Rủi ro khi nâng phiên bản | Cách kiểm chứng |
+| Component | Upgrade risk | How to verify |
 |---|---|---|
-| Normalization/folding | Một số ký tự có term khác trước. | So sánh `_analyze` trên bộ Unicode regression tests. |
-| ICU tokenizer | Ranh giới token có thể thay đổi với từ ngữ/hệ chữ cụ thể. | So token, position, offset trên corpus nhiều ngôn ngữ. |
-| Collation | Sort key và thứ tự locale có thể khác. | So danh sách tên chuẩn trước/sau upgrade trên môi trường staging. |
-| Query DSL | Search-time term không tương thích hoàn toàn với term đã index. | Chạy truy vấn chuẩn và kiểm tra recall/precision. |
-| Mapping và plugin | Plugin không cài đủ hoặc khác version. | Kiểm tra plugin mọi node, log khởi động, mapping/settings. |
+| Normalization/folding | Some characters produce different terms than before. | Compare `_analyze` across Unicode regression tests. |
+| ICU tokenizer | Token boundaries may shift for specific words/scripts. | Compare tokens, positions, and offsets on a multilingual corpus. |
+| Collation | Sort keys and locale ordering may differ. | Compare sorted canonical name lists before/after upgrade on staging. |
+| Query DSL | Search-time terms are not fully compatible with indexed terms. | Run benchmark queries and check recall/precision. |
+| Mapping and plugins | Plugin missing on some nodes or version mismatch. | Verify plugins on all nodes, startup logs, mappings/settings. |
 
-Elastic cảnh báo một số lần nâng phiên bản ICU/Elasticsearch có thể đòi hỏi **reindex** để bảo đảm kết quả tìm kiếm và thứ tự đúng. Không phải mọi lần nâng cấp đều chắc chắn cần reindex cho mọi index; quyết định dựa trên ghi chú tương thích và kết quả thử nghiệm thực tế.
+Elastic warns that certain ICU/Elasticsearch upgrades may require **reindexing** to ensure accurate search results and sort ordering. Not every upgrade requires reindexing every index; decide based on release compatibility notes and actual test results.
 
-### 13.1. Quy trình nâng cấp an toàn
+### 13.1. Safe Upgrade Workflow
 
-1. Ghi nhận phiên bản Elasticsearch, bản plugin và analyzer settings hiện tại.
-2. Lưu bộ thử nghiệm gồm chữ Latin có dấu, dạng decomposed, full-width, emoji, tiếng Việt và các hệ chữ quan trọng đối với dữ liệu.
-3. Chạy `_analyze`, search và sort trên **staging** trước khi nâng cấp.
-4. So sánh kết quả theo token/position, tập hit, thứ tự sort và metric relevance.
-5. Nếu cần thay index analyzer hoặc collation, tạo index version mới, reindex, xác minh dữ liệu và chuyển alias có kiểm soát.
-6. Giữ kế hoạch snapshot, capacity, rollback và theo dõi lỗi plugin trong tiến trình triển khai.
+1. Record the current Elasticsearch version, plugin version, and analyzer settings.
+2. Maintain a test suite covering accented Latin, decomposed forms, full-width, emoji, Vietnamese, and critical scripts in your data.
+3. Run `_analyze`, search, and sort checks on **staging** before upgrading.
+4. Compare results by token/position, hit sets, sort order, and relevance metrics.
+5. If index analyzers or collation changed, create a new versioned index, reindex, verify data, and cut over aliases cleanly.
+6. Maintain snapshots, capacity headroom, rollback plans, and monitor plugin errors during rollout.
 
-**Một sự khác biệt nhỏ trong `_analyze` có thể có tác động lớn** nếu field là khóa tìm kiếm phổ biến hoặc dùng trong nhiều dashboard/bộ lọc.
+**A tiny difference in `_analyze` can have a major impact** if the field is a primary search key or powers widely used dashboards/filters.
 
-## 14. Các lỗi thường gặp và cách chẩn đoán
+## 14. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely cause | Resolution |
 |---|---|---|
-| `unknown analyzer [icu_analyzer]` | Chưa cài plugin hoặc node chưa restart; gọi sai cluster. | Kiểm tra `_nodes/plugins`, version và endpoint. |
-| `unknown tokenizer [icu_tokenizer]` | Plugin không hiện diện hoặc cấu hình sai. | Xác nhận plugin trên mọi node, kiểm tra tên tokenizer. |
-| `Café` không khớp `cafe` | Field/search dùng analyzer khác kỳ vọng, index chưa reindex. | `GET _mapping`, `GET _settings`, `_analyze` cả hai phía. |
-| `điện` và `dien` không khớp như mong muốn | ICU folding không có cùng giả định transliteration Việt của ứng dụng. | Lập bộ test có chữ `đ`; thiết kế chuyển đổi/field riêng nếu cần. |
-| Kết quả tìm kiếm có nhiều false positives | Folding quá mạnh làm mất khác biệt mang nghĩa. | Bổ sung field nguyên bản, giảm mức folding hoặc rerank theo nghiệp vụ. |
-| Query `term` trên `name.raw` không khớp bản không dấu | `keyword` không dùng analyzer toàn văn của `name`. | Dùng `match` trên field text hoặc cấu hình normalizer phù hợp. |
-| Sort tên nhìn “sai bảng chữ cái” | Đang sort trên `keyword` thường, locale sai hoặc collation keys cũ. | Dùng `icu_collation_keyword` và test locale/version. |
-| Japanese/Thai search không ra từ mong muốn | Segmentation chưa phù hợp từ điển/ngữ cảnh ngành. | So token ICU, cân nhắc analyzer chuyên ngôn ngữ. |
-| Thêm `icu_folding` rồi thêm `icu_normalizer` nhưng không cải thiện | Folding đã gồm normalization; pipeline dư và chưa xử lý đúng nguyên nhân. | Đơn giản hóa pipeline, đo trên bộ test thật. |
-| Sau nâng cấp thứ tự sort thay đổi | ICU collation data/rules thay đổi giữa các phiên bản. | So sánh regression, lên kế hoạch reindex khi cần. |
+| `unknown analyzer [icu_analyzer]` | Plugin not installed or nodes not restarted; wrong cluster endpoint. | Check `_nodes/plugins`, versions, and endpoint. |
+| `unknown tokenizer [icu_tokenizer]` | Plugin missing or misconfigured. | Confirm plugin on all nodes, verify tokenizer name. |
+| `Café` does not match `cafe` | Field/search uses an unexpected analyzer, or index was not reindexed. | Check `GET _mapping`, `GET _settings`, and `_analyze` on both sides. |
+| `điện` and `dien` do not match as desired | ICU folding does not share the app's Vietnamese transliteration assumptions. | Build tests with `đ`; design custom character replacements/fields if needed. |
+| Search results have many false positives | Aggressive folding erases semantic distinctions. | Add an original-preserving field, reduce folding, or rerank by business logic. |
+| `term` query on `name.raw` misses unaccented input | `keyword` does not use `name`'s full-text analyzer. | Use `match` on the `text` field or configure an intentional normalizer. |
+| Name sorting looks “alphabetically wrong” | Sorting on plain `keyword`, wrong locale, or stale collation keys. | Use `icu_collation_keyword` and test locale/version. |
+| Japanese/Thai search misses expected words | Segmentation does not fit domain dictionary/context. | Inspect ICU tokens, consider language-specific analyzers. |
+| Added `icu_normalizer` after `icu_folding` with no improvement | Folding already includes normalization; redundant pipeline not addressing root cause. | Simplify pipeline, measure on real test suite. |
+| Sort order changed after upgrade | ICU collation data/rules changed between versions. | Run regression comparison, plan reindex if needed. |
 
-### 14.1. Quy trình debug gọn
+### 14.1. Concise Debugging Workflow
 
-1. **Xác nhận plugin:** kiểm tra tất cả node và phiên bản Elasticsearch.
-2. **Đọc cấu hình:** `GET /index/_mapping` và `GET /index/_settings`.
-3. **Phân tích nguồn và query:** chạy `POST /index/_analyze` với `field`, sau đó thử analyzer cụ thể.
-4. **So token:** đọc `token`, `position`, `start_offset`, `end_offset`; tìm xem bước nào gộp hoặc tách sai.
-5. **Kiểm tra loại truy vấn:** phân biệt `match` với `term`; xem đúng field `text`, `keyword` hay `icu_collation_keyword`.
-6. **So kết quả:** kiểm tra tập hit, scoring, sort và dữ liệu gốc; khi cần nâng analyzer, thử trên index mới thay vì đổi ngay production.
+1. **Verify plugin:** check all nodes and the Elasticsearch version.
+2. **Read configuration:** `GET /index/_mapping` and `GET /index/_settings`.
+3. **Analyze source and query:** run `POST /index/_analyze` with `field`, then test explicit analyzers.
+4. **Compare tokens:** inspect `token`, `position`, `start_offset`, `end_offset`; find which step merges or splits unexpectedly.
+5. **Check query type:** distinguish `match` from `term`; verify the right `text`, `keyword`, or `icu_collation_keyword` field is targeted.
+6. **Compare results:** inspect hit sets, scoring, sorting, and original data; when updating analyzers, test on a new index rather than mutating production directly.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1 — Unicode canonical equivalence.** Vì sao hai chuỗi hiển thị “é” có thể không bằng nhau nếu so code point, và NFC làm gì?
+**Exercise 1 — Unicode canonical equivalence.** Why can two strings displaying “é” fail a code-point comparison, and what does NFC do?
 
-*Gợi ý:* `U+00E9` và `U+0065 U+0301` khác biểu diễn; NFC đưa các dạng tương đương chuẩn tắc về dạng có thể so sánh nhất quán.
+*Hint:* `U+00E9` and `U+0065 U+0301` have different representations; NFC brings canonically equivalent forms to a consistent comparable form.
 
-**Bài 2 — NFC so với NFKC_CF.** Trong ví dụ `Ｃａｆｅ`, vì sao `nfkc_cf` có thể biến chuỗi rõ rệt hơn `nfc`?
+**Exercise 2 — NFC vs. NFKC_CF.** In the `Ｃａｆｅ` example, why does `nfkc_cf` transform the string more noticeably than `nfc`?
 
-*Gợi ý:* `nfkc_cf` gộp thêm khác biệt compatibility và case; NFC chủ yếu xử lý canonical equivalence.
+*Hint:* `nfkc_cf` also folds compatibility and case differences; NFC primarily handles canonical equivalence.
 
-**Bài 3 — `icu_folding` có cần `icu_normalizer` trước đó trong mọi trường hợp không?**
+**Exercise 3 — Does `icu_folding` always require `icu_normalizer` before it?**
 
-*Gợi ý:* không; ICU folding đã có normalization. Chỉ ghép khi có mục đích rõ và được kiểm thử.
+*Hint:* No; ICU folding already includes normalization. Only combine them with a clear purpose and test verification.
 
-**Bài 4 — Ba mục tiêu, ba field.** Với tên `Café Việt Nam`, hãy chọn field cho tìm kiếm rộng, exact match và sort theo tiếng Việt.
+**Exercise 4 — Three goals, three fields.** For the name `Café Việt Nam`, assign fields for broad search, exact match, and Vietnamese sorting.
 
-*Gợi ý:* `name` dùng ICU folding; `name.raw` là `keyword`; `name.sort_vi` dùng `icu_collation_keyword`.
+*Hint:* `name` uses ICU folding; `name.raw` is `keyword`; `name.sort_vi` uses `icu_collation_keyword`.
 
-**Bài 5 — Transliteration có phải translation không?** Khi ICU transform `你好` thành `ni hao`, liệu đã dịch nghĩa câu chưa?
+**Exercise 5 — Is transliteration the same as translation?** When ICU transforms `你好` into `ni hao`, has it translated the meaning?
 
-*Gợi ý:* chưa; đó là chuyển biểu diễn/hệ chữ. Cần giữ văn bản gốc nếu có ý nghĩa pháp lý hoặc nghiệp vụ.
+*Hint:* No; that is script/representation conversion. Preserve original text when legally or semantically significant.
 
-**Bài 6 — Tiếng Việt không dấu.** Vì sao chỉ bật `icu_tokenizer` và `icu_folding` chưa đủ để khẳng định mọi truy vấn không dấu đều khớp từ tiếng Việt?
+**Exercise 6 — Unaccented Vietnamese.** Why are enabling `icu_tokenizer` and `icu_folding` alone insufficient to guarantee every unaccented query matches Vietnamese words?
 
-*Gợi ý:* cần kiểm tra `đ`, dấu tổ hợp, từ ghép và quy tắc segmentation thực tế; folding không phải bộ xử lý ngữ nghĩa.
+*Hint:* Must check `đ`, combining diacritics, compound words, and actual segmentation rules; folding is not semantic processing.
 
-**Bài 7 — Upgrade.** Một index tạo ở phiên bản ICU cũ đang sort tên rất tốt. Sau nâng cấp, vài tên thay thứ tự. Có thể sửa bằng cách đổi Query DSL mà không xem index hay không?
+**Exercise 7 — Upgrades.** An index built on an older ICU version sorted names properly. After an upgrade, a few names change order. Can this be fixed by modifying Query DSL without touching the index?
 
-*Gợi ý:* cần kiểm tra collation key và phiên bản; có thể phải reindex, phải test trên staging và dùng alias khi cutover.
+*Hint:* Check collation keys and versions; reindexing may be necessary, tested on staging with alias cutover.
 
-**Bài 8 — So sánh hai truy vấn.** Vì sao `match` trên `name` có thể khớp `cafe` với `Café`, nhưng `term` trên `name.raw` lại không?
+**Exercise 8 — Comparing two queries.** Why can `match` on `name` match `cafe` against `Café`, while `term` on `name.raw` does not?
 
-*Gợi ý:* field text dùng analyzer; field keyword lưu term chính xác và `term` không chạy text analyzer.
+*Hint:* The `text` field uses an analyzer; the `keyword` field stores the exact term and `term` does not run a text analyzer.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Elastic — ICU Analysis plugin](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu): tính năng, cài đặt, tương thích phiên bản và nguy cơ reindex.
-- [Elastic — ICU analyzer](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-analyzer): cấu trúc và tham số `icu_analyzer`.
-- [Elastic — ICU tokenizer](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-tokenizer): phân đoạn từ theo Unicode và hỗ trợ một số ngôn ngữ châu Á.
-- [Elastic — ICU normalization character filter](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-normalization-charfilter): `nfc`, `nfkc`, `nfkc_cf` và `mode`.
-- [Elastic — ICU normalization token filter](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-normalization): normalization theo token.
-- [Elastic — ICU folding token filter](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-folding): Unicode-aware folding và `unicode_set_filter`.
-- [Elastic — ICU transform token filter](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-transform): transliteration và transform ID.
-- [Elastic — ICU collation keyword field](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-collation-keyword-field): sắp xếp theo locale và cấu hình collation.
-- [Elastic — ICU collation token filter](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-collation): trạng thái deprecated và hướng thay thế.
-- [Elastic — Manage self-managed plugins](https://www.elastic.co/docs/deploy-manage/plugins-and-custom-configuration-files/self-managed/manage-plugins): quản lý cài đặt và phiên bản plugin.
+- [Elastic — ICU Analysis plugin](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu): features, installation, version compatibility, and reindex considerations.
+- [Elastic — ICU analyzer](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-analyzer): structure and parameters of `icu_analyzer`.
+- [Elastic — ICU tokenizer](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-tokenizer): Unicode word segmentation and support for Asian scripts.
+- [Elastic — ICU normalization character filter](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-normalization-charfilter): `nfc`, `nfkc`, `nfkc_cf`, and `mode`.
+- [Elastic — ICU normalization token filter](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-normalization): token-level normalization.
+- [Elastic — ICU folding token filter](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-folding): Unicode-aware folding and `unicode_set_filter`.
+- [Elastic — ICU transform token filter](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-transform): transliteration and transform IDs.
+- [Elastic — ICU collation keyword field](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-collation-keyword-field): locale-based sorting and collation settings.
+- [Elastic — ICU collation token filter](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-collation): deprecated status and replacement path.
+- [Elastic — Manage self-managed plugins](https://www.elastic.co/docs/deploy-manage/plugins-and-custom-configuration-files/self-managed/manage-plugins): managing plugin installation and versions.
 
-**Kết luận:** ICU Analysis giúp Elasticsearch xử lý Unicode và nhiều hệ chữ tốt hơn, nhưng cần phân biệt **normalization**, **folding**, **tokenization**, **transliteration** và **collation**. Thiết kế mapping theo mục đích từng field, kiểm chứng bằng `_analyze` và truy vấn thực tế, giữ nguyên dữ liệu gốc khi cần, và đánh giá tương thích khi nâng cấp phiên bản trước khi áp dụng cho hệ thống tìm kiếm đa ngôn ngữ.
+**Conclusion:** ICU Analysis helps Elasticsearch handle Unicode and multiple writing systems more effectively, but you must distinguish **normalization**, **folding**, **tokenization**, **transliteration**, and **collation**. Design mappings per field purpose, verify with `_analyze` and realistic queries, preserve original data when required, and test compatibility across version upgrades before applying to a multilingual search system.

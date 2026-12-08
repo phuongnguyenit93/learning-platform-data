@@ -1,32 +1,32 @@
-# Delegation end time — Thời điểm kết thúc quyền ủy nhiệm
+# Delegation end time — End time of delegated authority
 
-## 1. Hết thời gian ủy nhiệm phải thực sự hết quyền
+## 1. When delegation time expires, authority must truly end
 
-Trưởng bộ phận A ủy nhiệm cho B duyệt khoản chi trong phạm vi phòng mua hàng, tối đa 50 triệu VND, từ 08:00 đến 17:00. Lúc 16:59, B mở màn hình duyệt. Lúc 17:01, B gửi yêu cầu xác nhận. Phiên đăng nhập của B vẫn còn, giao diện vẫn mở và token chưa hết hạn. B có được duyệt thay A không?
+Department head A delegates to B the authority to approve expenses within the purchasing department, up to 50 million VND, from 08:00 to 17:00. At 16:59, B opens the approval screen. At 17:01, B clicks confirm. B's login session is still active, the UI is still open, and the token has not expired. May B approve on behalf of A?
 
-Câu trả lời phải dựa vào thời điểm thực hiện quyền theo hợp đồng nghiệp vụ, không dựa vào việc người dùng đã mở màn hình trước hạn. **Delegation end time** là thời điểm kết thúc khả năng dùng một quyền ủy nhiệm để tạo quyết định hoặc tác dụng nghiệp vụ mới.
+The answer must depend on the time of authority execution per the business contract, not on whether the user opened the screen before the deadline. **Delegation end time** is the moment when the ability to use a delegated authority to create new business decisions or effects ends.
 
-Nếu chỉ ẩn nút sau 17:00 hoặc chờ tác vụ nền đổi trạng thái, B có thể tiếp tục gọi API, phát lại một lệnh, dùng token cũ hoặc để công việc trong hàng đợi chạy sau hạn. Đây là lỗi logic nghiệp vụ: danh tính vẫn hợp lệ nhưng căn cứ được hành động thay người khác đã không còn.
+If the system only hides a button after 17:00 or waits for a background job to flip state, B can continue calling the API, replaying a command, using an old token, or letting queued jobs run past the deadline. This is a business logic flaw: the identity remains valid, but the basis to act on another's behalf is gone.
 
-Bài học tập trung vào cách gắn thời hạn ủy nhiệm với quyền theo đối tượng, state machine, nguồn thời gian, giao dịch, token, idempotency và kiểm thử các thứ tự sự kiện đối kháng. Các số tiền và thời gian là ví dụ minh họa, không phải quy định cho mọi tổ chức.
+This lesson focuses on binding delegation expiration to object-level permissions, state machines, time sources, transactions, tokens, idempotency, and testing adversarial event orderings. Monetary amounts and times are illustrative examples, not rules for every organization.
 
-## 2. Phân biệt danh tính, quyền trực tiếp và quyền được ủy nhiệm
+## 2. Distinguishing identity, direct permissions, and delegated authority
 
-Một hành động dùng ủy nhiệm có ít nhất ba thành phần:
+An action using delegation has at least three components:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Người thực hiện thực tế, actor | B | Danh tính được xác thực đang gửi yêu cầu |
-| Người ủy nhiệm, delegator | A | Chủ thể cung cấp căn cứ thẩm quyền |
-| Bản cấp quyền, delegation grant | D1 | Giới hạn hành động, đối tượng, thời gian và điều kiện |
+| Actual performer, actor | B | Authenticated identity submitting the request |
+| Delegator | A | Principal providing the authority basis |
+| Delegation grant | D1 | Constrains actions, objects, time, and conditions |
 
-B không trở thành A. Audit phải giữ cả actor B và delegator A, thay vì ghi mọi hoạt động thành “A đã duyệt”. Một trường `actingAs=A` do client gửi không chứng minh được quan hệ ủy nhiệm.
+B does not become A. Audit logs must preserve both actor B and delegator A, rather than recording every activity as "A approved". A client-sent `actingAs=A` field does not prove a delegation relationship.
 
-Server cần tìm một grant phù hợp, xác nhận B là đúng người nhận, grant thuộc đúng tenant và thao tác nằm trong phạm vi được cấp. Nếu B có quyền trực tiếp độc lập, quyền đó là một căn cứ khác. D1 hết hạn không tự khóa tài khoản B hoặc xóa mọi quyền trực tiếp của B.
+The server must locate an appropriate grant, confirm B is the right grantee, confirm the grant belongs to the right tenant, and verify the operation lies within granted scope. If B has independent direct permissions, those permissions are a separate basis. D1 expiring does not lock B's account or erase all of B's direct permissions.
 
-Ngược lại, B không được dùng quyền trực tiếp để tạo dấu vết giả rằng A đã thực hiện hay chấp thuận thao tác. Nếu hệ thống cho chuyển sang đường quyền trực tiếp, quyết định và audit phải ghi đúng căn cứ, không âm thầm giữ nhãn “thay mặt A”.
+Conversely, B must not use direct permissions to leave a false trail claiming A performed or approved the operation. If the system allows falling back to a direct permission path, the decision and audit must record the true basis rather than silently keeping an "on behalf of A" label.
 
-### 2.1. Mô hình grant tham khảo
+### 2.1. Reference grant model
 
 ```text
 delegationId, revision
@@ -34,141 +34,141 @@ tenantId
 delegatorId, delegateId
 allowedActions
 resourceScope
-amountLimit, currency nếu có
+amountLimit, currency if applicable
 startsAt, endsAt
 administrativeState
-parentDelegationId nếu cho phép ủy nhiệm tiếp
+parentDelegationId if redelegation is permitted
 mayRedelegate
 issuedAt, issuedBy, approvalReference
 ```
 
-`endsAt` không được coi là một trường trang trí. Nó phải tham gia quyết định tại nơi có thể tạo tác dụng nghiệp vụ. Phạm vi, hạn mức và thời gian là một bộ điều kiện của cùng grant, không được chọn mỗi phần có lợi từ những grant không liên quan.
+`endsAt` must not be treated as decorative metadata. It must participate in decisions wherever business effects can be created. Scope, limits, and time form one bundle of conditions on the same grant; favorable parts must not be cherry-picked from unrelated grants.
 
-Ví dụ D1 cho phòng mua hàng tối đa 50 triệu, còn D2 cho phòng kỹ thuật tối đa 200 triệu. B không được ghép phạm vi phòng mua hàng của D1 với hạn mức 200 triệu của D2 để duyệt khoản chi 100 triệu. Một hành động cần được bao phủ trọn vẹn bởi căn cứ hợp lệ, trừ khi hệ thống có quy tắc kết hợp được thiết kế rõ ràng.
+For example, D1 covers purchasing up to 50 million, while D2 covers engineering up to 200 million. B must not combine D1's purchasing scope with D2's 200-million limit to approve a 100-million expense. One action must be completely covered by a valid basis, unless the system has an explicitly designed combination rule.
 
-## 3. Định nghĩa ranh giới kết thúc không nhập nhằng
+## 3. Defining an unambiguous end boundary
 
-### 3.1. Dùng khoảng nửa mở
+### 3.1. Use a half-open interval
 
-Một quy ước phù hợp là:
+An appropriate convention is:
 
 ```text
 [startsAt, endsAt)
 
-Grant hợp lệ về thời gian khi:
+Grant is temporally valid when:
     startsAt <= authorizationDecisionAt
-    và authorizationDecisionAt < endsAt
+    and authorizationDecisionAt < endsAt
 ```
 
-Bắt đầu được tính vào khoảng; kết thúc không được tính. Tại đúng `endsAt`, không được tạo một quyết định mới dựa trên grant đó.
+Start is inclusive; end is exclusive. At `endsAt` itself, no new decision may be created based on that grant.
 
-| Thời điểm chốt quyền | Kết quả về thời gian |
+| Decision timestamp | Time evaluation result |
 | --- | --- |
-| Ngay trước `startsAt` | Chưa có hiệu lực |
-| Đúng `startsAt` | Có hiệu lực |
-| Ngay trước `endsAt` | Còn hiệu lực |
-| Đúng `endsAt` | Hết hiệu lực |
-| Sau `endsAt` | Hết hiệu lực |
+| Immediately before `startsAt` | Not yet effective |
+| Exactly at `startsAt` | Effective |
+| Immediately before `endsAt` | Still effective |
+| Exactly at `endsAt` | Expired |
+| After `endsAt` | Expired |
 
-Độ nhỏ của “ngay trước” phải phù hợp độ chính xác hệ thống hỗ trợ. Nếu database lưu micro giây, kiểm thử tích hợp không nên giả định mọi khác biệt nano giây của Java đều được giữ nguyên sau lưu trữ.
+The granularity of "immediately before" must match the precision supported by the system. If the database stores microseconds, integration tests should not assume every Java nanosecond distinction is preserved after persistence.
 
-### 3.2. Ngày kết thúc khác thời điểm kết thúc
+### 3.2. End date differs from end instant
 
-Nếu giao diện cho chọn “ủy nhiệm đến hết ngày 15/12 theo múi giờ văn phòng”, backend cần chuyển thành mốc loại trừ là đầu ngày 16/12 trong múi giờ đó, rồi lưu mốc tuyệt đối dùng để so sánh. Không tạo mốc bằng cách đoán `23:59:59.999` là giá trị cuối ngày.
+If the UI allows selecting "delegate through the end of Dec 15 in office time zone", the backend must convert that to an exclusive boundary at the start of Dec 16 in that time zone, then store the absolute instant used for comparisons. Do not construct the boundary by guessing `23:59:59.999` as end-of-day.
 
-Múi giờ nghiệp vụ phải được xác định từ cấu hình tin cậy. Không để B đổi múi giờ trình duyệt hoặc offset trong request để kéo dài quyền. Với vùng có chuyển đổi giờ mùa hè, ngày lịch có thể không dài đúng 24 giờ; việc chuyển ngày cần theo quy tắc vùng, không luôn cộng một số giây cố định.
+The business time zone must come from trusted configuration. Do not let B change browser time zone or request offsets to extend authority. In regions with daylight saving transitions, a calendar day may not be exactly 24 hours long; date advancement must follow zone rules rather than always adding a fixed number of seconds.
 
-Nên giữ cả thông tin lịch và múi giờ đã được phê duyệt để giải thích quyết định. Quyền thực thi dùng mốc tuyệt đối nhất quán; thay múi giờ mặc định của JVM không được làm D1 có thêm thời gian.
+Retain both the approved calendar/zone information and the absolute instant to explain decisions. Execution checks use consistent absolute instants; changing the JVM default time zone must not grant D1 extra time.
 
-### 3.3. Hết hạn và thu hồi là hai nguyên nhân khác nhau
+### 3.3. Expiration and revocation are distinct causes
 
-Hết hạn là đạt `endsAt`. Thu hồi là quyết định làm grant không còn được dùng trước hạn hoặc theo một điều kiện quản trị. Grant chưa tới `endsAt` vẫn phải bị từ chối nếu đã bị thu hồi.
+Expiration is reaching `endsAt`. Revocation is a decision rendering the grant unusable before its deadline or per an administrative condition. A grant that has not reached `endsAt` must still be rejected if revoked.
 
-Nếu thu hồi có mốc hiệu lực được lập lịch, phải định nghĩa chính xác cách áp dụng. Với thu hồi tức thời, thứ tự giữa thao tác thu hồi và thao tác sử dụng quyền cần được giải quyết tại nguồn có thẩm quyền. Không suy ra grant còn hợp lệ chỉ vì token chứa bản sao dữ liệu cũ.
+If revocation has a scheduled effective time, its application must be defined precisely. With immediate revocation, ordering between the revocation operation and authority-usage operations must be resolved at an authoritative source. Do not conclude a grant is still valid merely because a token holds a stale copy of data.
 
-## 4. Các bất biến của quyền ủy nhiệm có thời hạn
+## 4. Invariants of time-bounded delegated authority
 
-### 4.1. Bất biến về thẩm quyền
+### 4.1. Authority invariants
 
 ```text
-Người cấp có quyền ủy nhiệm và có thẩm quyền trong phạm vi được cấp.
-Người nhận là đúng actor được phép sử dụng grant.
-Grant và đối tượng nghiệp vụ thuộc đúng tenant/phạm vi được phép.
+Grantor has delegation permission and authority within the granted scope.
+Grantee is the exact actor permitted to use the grant.
+Grant and business object belong to the allowed tenant/scope.
 
-Không cấp vượt quyền, phạm vi, hạn mức hoặc thời gian của căn cứ cha.
-Quyền ủy nhiệm tiếp phải được cho phép rõ ràng.
+Never grant beyond the authority, scope, limits, or time of the parent basis.
+Redelegation rights must be explicitly permitted.
 
-Một quyết định mới chỉ dùng grant khi:
-    trạng thái quản trị cho phép;
+A new decision uses the grant only when:
+    administrative state permits;
     startsAt <= authorizationDecisionAt < effectiveEndsAt;
-    các điều kiện nghiệp vụ và quyền đối tượng còn đáp ứng.
+    business conditions and object permissions are still met.
 ```
 
-Một mô hình phổ biến là quyền được ủy nhiệm không vượt quyền hiện hành mà người ủy nhiệm được phép chuyển giao. Khi A mất vai trò hoặc rời tenant, các grant phụ thuộc phải được xử lý theo chính sách đã định nghĩa. Một bản cấp quyền không nên vô tình bảo tồn đặc quyền mà A đã mất.
+A common model is that delegated authority never exceeds the current authority the delegator is allowed to transfer. When A loses a role or leaves the tenant, dependent grants must be handled per defined policy. A grant must not accidentally preserve privileges A has already lost.
 
-Một số nghiệp vụ có thể cấp một ủy quyền độc lập đã được tổ chức phê duyệt, với cách xử lý khác khi A đổi vai trò. Nếu có mô hình này, phải biểu diễn và quản trị như một loại thẩm quyền rõ ràng; không để nó phát sinh ngầm từ việc hệ thống quên kiểm tra quan hệ gốc.
+Some businesses may issue an organization-approved independent delegation that behaves differently when A changes roles. If such a model exists, represent and govern it as an explicit authority type; never let it arise implicitly from forgetting to check the root relationship.
 
-### 4.2. Bất biến về kết thúc và tác dụng
+### 4.2. Expiration and effect invariants
 
 ```text
-Token, phiên đăng nhập và cache không được kéo dài effectiveEndsAt.
+Tokens, login sessions, and caches must not extend effectiveEndsAt.
 
-Chấp thuận chưa được chốt trước hạn không trở thành hợp lệ
-chỉ vì người dùng đã mở màn hình hoặc tạo bản nháp trước đó.
+An approval not finalized before the deadline does not become valid
+merely because the user opened the screen or created a draft earlier.
 
-Retry không tạo thêm tác dụng của một operation đã hoàn tất.
-Gia hạn không âm thầm viết lại căn cứ của quyết định lịch sử.
+Retries create no extra effects for an already-completed operation.
+Extension does not silently rewrite the basis of historical decisions.
 
-Audit giữ actor, delegator, grant/revision, thời điểm chốt quyền
-và nội dung nghiệp vụ đã được chấp thuận.
+Audit preserves actor, delegator, grant/revision, decision timestamp,
+and the approved business content.
 ```
 
-Thời gian hợp lệ là điều kiện cần, không đủ. B còn trong hạn nhưng không được duyệt khoản chi ngoài phạm vi, vượt hạn mức hoặc tự duyệt hồ sơ do chính mình tạo nếu quy tắc độc lập cấm điều đó. Ủy nhiệm không phải cách bỏ qua phân tách nhiệm vụ.
+Valid time is a necessary, not sufficient, condition. B while still within the window must not approve out-of-scope expenses, exceed limits, or self-approve items B created if independence rules forbid it. Delegation is not a way to bypass separation of duties.
 
-## 5. Chọn điểm quyết định: nhận yêu cầu, chốt duyệt hay thực thi?
+## 5. Choosing the decision point: intake, approval finalization, or execution?
 
-### 5.1. Không có một timestamp dùng được cho mọi bước
+### 5.1. No single timestamp fits every step
 
-Một thao tác có thể đi qua nhiều mốc:
+An operation may pass through multiple milestones:
 
 ```text
 clientSentAt -> receivedAt -> queuedAt -> authorizationDecisionAt
              -> committedAt -> dispatchedAt -> externalEffectAt
 ```
 
-`clientSentAt` do client khai không phải bằng chứng quyền còn hạn. `queuedAt` cho biết lúc vào hàng đợi, chưa tự nói rằng một chấp thuận nghiệp vụ đã được chốt. `committedAt` và thời điểm tạo tác dụng ở dịch vụ ngoài cũng không tự đồng nhất với điểm kiểm tra quyền.
+Client-claimed `clientSentAt` is not proof that authority is still within its window. `queuedAt` shows queue entry time, not that a business approval was finalized. `committedAt` and external service effect times do not automatically coincide with the authorization check either.
 
-Phải định nghĩa quyền ủy nhiệm được dùng để làm gì: tạo một chấp thuận cuối có giá trị bền vững, hay thực hiện một thao tác chỉ khi quyền còn hiện hành ngay lúc chạy.
+Define what delegated authority is used for: creating a durable final approval, or executing an operation only while authority remains live at runtime.
 
-### 5.2. Hợp đồng minh họa: chốt duyệt sau khi giành khóa
+### 5.2. Illustrative contract: finalizing approval after acquiring locks
 
-Trong ví dụ, B được phép tạo chấp thuận cuối nếu quyền còn hợp lệ tại `authorizationDecisionAt`, được lấy sau khi giành các khóa cần thiết. Chấp thuận, nội dung hồ sơ và audit được lưu trong cùng giao dịch.
+In the example, B is allowed to create a final approval if authority remains valid at `authorizationDecisionAt`, captured after acquiring the necessary locks. Approval, item content, and audit are persisted in the same transaction.
 
 ```text
-16:59:59.700  Request đến API.
-16:59:59.750  Chờ khóa hồ sơ.
-17:00:00.020  Giành được các khóa cần thiết.
-17:00:00.021  Lấy authorizationDecisionAt.
-17:00:00.025  Kiểm tra D1 đã hết hạn -> không tạo chấp thuận.
+16:59:59.700  Request arrives at API.
+16:59:59.750  Waits for item lock.
+17:00:00.020  Acquires required locks.
+17:00:00.021  Captures authorizationDecisionAt.
+17:00:00.025  Checks D1 has expired -> does not create approval.
 ```
 
-Kiểm tra D1 ở đầu request rồi dùng lại kết quả sau khi chờ khóa sẽ vi phạm hợp đồng này. Không được biến thời điểm bấm nút thành thời điểm chốt bằng một trường gửi từ trình duyệt.
+Checking D1 at request start and reusing the result after waiting on a lock violates this contract. Do not turn button-click time into finalization time using a browser-sent field.
 
-Nếu chốt quyền lúc 16:59:59.990 rồi commit lúc 17:00:00.010, kết quả có thể hợp lệ theo hợp đồng decision-time vừa nêu. Nếu nghiệp vụ yêu cầu tác dụng thực tế phải xảy ra trước 17:00, cần cơ chế kiểm soát tại điểm tác dụng tương ứng. Một lần kiểm tra trước commit không chứng minh commit hoặc dịch vụ bên ngoài đã hoàn thành trước hạn.
+If authority is finalized at 16:59:59.990 and commits at 17:00:00.010, the outcome can be valid under the decision-time contract just described. If business rules require the real-world effect itself to occur before 17:00, controls are needed at the corresponding effect boundary. A check before commit does not prove the commit or external service completed before the deadline.
 
-### 5.3. Chấp thuận đã chốt khác một công việc chưa được thực hiện
+### 5.3. Finalized approval vs. unexecuted job
 
-Một chấp thuận cuối được tạo hợp lệ trước hạn có thể tiếp tục là bằng chứng sau khi D1 hết hạn. Hết hạn không mặc định xóa lịch sử hoặc đảo ngược mọi quyết định đã có. Chính sách có thể yêu cầu xét lại trong một số trường hợp, nhưng đó là quy tắc riêng.
+A final approval validly created before expiration can remain valid evidence after D1 expires. Expiration does not by default erase history or reverse existing decisions. Policy may require re-review in certain cases, which is a separate rule.
 
-Ngược lại, một tác vụ chỉ mang thông tin “B yêu cầu làm sau” chưa chắc đã được cấp quyền hoàn tất trước hạn. Nếu worker là nơi chốt quyền, worker phải kiểm tra D1 tại điểm chốt của nó. Không tin cờ `authorized=true` từ API trước đó để chạy vô thời hạn.
+Conversely, a task carrying only "B requested doing this later" is not necessarily authorized as completed before the deadline. If the worker is where authority is finalized, the worker must check D1 at its decision point. Do not trust an `authorized=true` flag from an earlier API call to run indefinitely.
 
-Hai trường hợp cần được biểu diễn khác nhau: sự kiện về một quyết định đã được chốt và lệnh yêu cầu tạo quyết định mới. Việc đặt cả hai vào cùng một hàng đợi không làm chúng có cùng ý nghĩa bảo mật.
+The two cases must be represented differently: an event about an already-finalized decision versus a command requesting a new decision. Placing both in the same queue does not give them the same security semantics.
 
-## 6. Thực thi kiểm tra ở backend và trong giao dịch
+## 6. Implementing backend and transactional checks
 
-### 6.1. Biểu diễn cửa sổ thời gian bằng Java
+### 6.1. Representing a time window in Java
 
-Ví dụ sau dùng record và `java.time`, chỉ mô hình hóa phần thời gian của một grant hữu hạn:
+The example below uses a record and `java.time`, modeling only the temporal part of a finite grant:
 
 ```java
 import java.time.Instant;
@@ -191,18 +191,18 @@ public record DelegationWindow(Instant startsAt, Instant endsAt) {
 }
 ```
 
-Một hàm `includes()` trả `true` chưa có nghĩa được phép duyệt. Vẫn phải kiểm tra actor, tenant, phạm vi đối tượng, hạn mức, trạng thái thu hồi, quan hệ cha và các bất biến nghiệp vụ khác.
+`includes()` returning `true` does not mean approval is permitted. Actor, tenant, object scope, limits, revocation state, parent relationships, and other business invariants must still be verified.
 
-Lấy thời gian đúng một lần cho một quyết định. Với unit test, có thể tiêm `Clock` để điều khiển mốc. Với một giao dịch dùng database làm nguồn thời gian có thẩm quyền, lấy timestamp từ database tại vị trí đã chọn, thay vì mỗi lớp lại gọi đồng hồ độc lập.
+Capture time once per decision. In unit tests, inject a `Clock` to control boundaries. In a transaction using the database as the authoritative time source, fetch the timestamp from the database at the chosen point rather than having each layer call independent clocks.
 
-### 6.2. Phác thảo một thao tác phê duyệt
+### 6.2. Outline of an approval operation
 
-Mã sau là mã giả theo phong cách Java. Nó minh họa ranh giới bảo vệ; các repository và phương thức không thuộc một framework cụ thể.
+The following code is Java-style pseudocode. It illustrates protective boundaries; the repositories and methods do not belong to a specific framework.
 
 ```java
 ApprovalResult approveAsDelegate(TrustedContext ctx, ApproveCommand command) {
     return transactions.execute(() -> {
-        // Bao gồm kiểm tra tenant, actor và các căn cứ cha liên quan.
+        // Includes verifying tenant, actor, and related parent bases.
         AuthorityProof proof = authorities.lockDelegationProof(
                 ctx.tenantId(), ctx.actorId(), command.delegationId());
 
@@ -235,230 +235,230 @@ ApprovalResult approveAsDelegate(TrustedContext ctx, ApproveCommand command) {
 }
 ```
 
-`TrustedContext` đến từ danh tính đã xác thực, không từ actor hoặc tenant mà client tự khai. `payloadHash` trong lệnh phải được backend tính hoặc kiểm chứng từ nội dung chuẩn hóa; không tin dấu băm do client gửi để bỏ qua đối chiếu nội dung.
+`TrustedContext` comes from verified authentication, not from client-claimed actor or tenant. `payloadHash` in the command must be computed or verified by the backend from canonical content; do not trust a client-sent hash to skip content matching.
 
-Đối với một operation đã hoàn tất, việc trả lại kết quả không phải một lần dùng quyền duyệt mới. Triển khai cần cho phép phân biệt đường phát lại này: `lockDelegationProof` có thể tải căn cứ lịch sử nhưng không được buộc grant còn hạn chỉ để tìm operation cũ. Quyền xem kết quả hiện hành vẫn phải được kiểm tra; nếu không còn quyền xem thì không trả dữ liệu nhạy cảm và cũng không thực hiện tác dụng mới.
+For an already-completed operation, returning the saved result is not a new use of approval authority. The implementation must distinguish this replay path: `lockDelegationProof` may load historical basis but must not require the grant to still be unexpired merely to look up an old operation. Current permission to view the result must still be checked; if read permission no longer holds, do not return sensitive data and do not perform new effects.
 
-Mọi đường thu hồi, cấp lại và sử dụng quyền cần có thứ tự khóa nhất quán, chẳng hạn căn cứ quản trị, chuỗi grant từ gốc xuống, đối tượng nghiệp vụ rồi operation. Những khóa này phải có hiệu lực giữa các tiến trình. Mã giả chưa bao gồm đầy đủ retry giao dịch, tối ưu khóa hay mô hình nhiều dịch vụ.
+All revocation, re-issuance, and usage paths must use a consistent lock order, such as administrative basis, grant chain from root down, business object, then operation. These locks must be effective across processes. The pseudocode omits full transaction retry, lock optimization, and multi-service models.
 
-### 6.3. Thu hồi đua với thao tác sử dụng quyền
+### 6.3. Revocation racing with authority usage
 
-Trong một ranh giới dữ liệu có thẩm quyền chung, có thể phối hợp để thao tác thu hồi và thao tác duyệt có thứ tự nhất quán. Nếu thu hồi đã thắng trước điểm kiểm tra, không được tạo chấp thuận bằng grant cũ. Nếu chấp thuận đã được chốt hợp lệ trước, việc thu hồi sau đó không tự xóa chấp thuận, trừ chính sách có quy tắc xét lại riêng.
+Within a shared authoritative data boundary, coordination can give revocation and approval operations a consistent ordering. If revocation wins before the check point, no approval may be created using the old grant. If the approval was validly finalized first, subsequent revocation does not automatically delete the approval, unless policy has a separate re-review rule.
 
-Khóa grant không làm thời gian ngừng trôi. Sau khi đã giành các khóa cần thiết, vẫn phải lấy `authorizationDecisionAt` và so sánh với `endsAt`. Nếu nguồn thời gian là database, cần hiểu hàm thời gian đang dùng: có hệ quản trị trả thời gian đầu transaction cho một số hàm, nên một transaction chờ lâu có thể đọc lại mốc cũ thay vì thời điểm sau chờ khóa.
+Locking a grant does not stop time from advancing. After acquiring necessary locks, `authorizationDecisionAt` must still be obtained and compared against `endsAt`. If the database is the time source, understand the time function used: some engines return transaction-start time for certain functions, so a transaction waiting long on a lock might read an old timestamp instead of the post-lock time.
 
-Trong hệ thống nhiều dịch vụ, khóa ở database của dịch vụ thanh toán không tự khóa trạng thái thu hồi ở dịch vụ danh tính. Cần một giao thức kiểm tra và tính nhất quán được định nghĩa, hoặc xác định rõ độ trễ thu hồi được chấp nhận. Không hứa thu hồi tức thời toàn hệ thống chỉ vì một dịch vụ đã commit `REVOKED`.
+In a multi-service system, locking a record in the payment service database does not lock revocation state in the identity service. A defined verification and consistency protocol is required, or the acceptable revocation lag must be stated explicitly. Do not promise system-wide immediate revocation merely because one service committed `REVOKED`.
 
-## 7. Token, phiên và cache không được gia hạn quyền ngầm
+## 7. Tokens, sessions, and caches must not implicitly extend authority
 
-### 7.1. Phiên đăng nhập còn sống không làm grant còn sống
+### 7.1. A live login session does not keep a grant alive
 
-Token đăng nhập xác nhận B đang đăng nhập; grant xác định B được làm gì thay A trong khoảng nào. Hai vòng đời khác nhau. B có thể đăng nhập cả ngày nhưng chỉ được duyệt thay A trong một giờ.
+A login token confirms B is logged in; a grant specifies what B may do on A's behalf and during what interval. Their lifecycles differ. B can be logged in all day while only authorized to approve for A during one hour.
 
-Với token chuyên dùng cho ủy nhiệm, một giới hạn hợp lý là:
+For a token dedicated to delegation, a reasonable constraint is:
 
 ```text
 delegatedTokenExpiresAt <= effectiveDelegationEndsAt
 delegatedTokenExpiresAt <= sessionExpiresAt
-delegatedTokenExpiresAt <= thời hạn tối đa của loại token
+delegatedTokenExpiresAt <= maximum lifetime of that token type
 ```
 
-Nếu token thông thường có tuổi thọ dài hơn D1, backend vẫn phải kiểm tra grant tại nơi thực hiện hành động được ủy nhiệm. Không kéo dài D1 chỉ để làm thời hạn hai loại dữ liệu giống nhau.
+If an ordinary token lives longer than D1, the backend must still verify the grant where delegated actions execute. Do not extend D1 just to align the lifetimes of the two data types.
 
-### 7.2. Chữ ký token không chứng minh quyền hiện hành
+### 7.2. Token signature does not prove current authority
 
-Một token có chữ ký hợp lệ có thể chứa grant đã bị thu hồi, phạm vi cũ hoặc revision không còn được chấp nhận. Cần quyết định dựa trên trạng thái có thẩm quyền, kiểm tra phiên bản hoặc một mô hình hiệu lực ngắn có giới hạn sai lệch rõ ràng.
+A token with a valid signature may contain a revoked grant, an old scope, or an unacceptable revision. Decisions must rely on authoritative state, version checks, or a short-lived model with explicitly bounded skew.
 
-Trong cơ chế xác minh hoàn toàn offline, dịch vụ không thể tự biết mọi thu hồi vừa xảy ra ở nơi khác. Tuổi thọ token ngắn giúp giới hạn một số cửa sổ rủi ro nhưng không thay thế cam kết thu hồi tức thời. Độ lệch đồng hồ và cách kiểm tra thời hạn cũng ảnh hưởng mức bảo đảm thực tế.
+In purely offline verification, a service cannot know of every revocation that just occurred elsewhere. Short token lifetimes limit certain risk windows but do not replace an immediate revocation commitment. Clock skew and expiration-check behavior also affect actual guarantees.
 
-Một số thành phần xác minh token cho phép dung sai lệch giờ. Nếu dung sai làm chấp nhận token sau `endsAt`, không được mặc định quyền nghiệp vụ cũng được kéo dài tương ứng. Có thể cần kiểm tra hạn grant riêng bằng nguồn thời gian đã chọn; mọi khoảng gia hạn thật sự phải là chính sách được phê duyệt, không là tác dụng phụ của cấu hình thư viện.
+Some token verifiers allow clock-skew leeway. If leeway causes a token to be accepted after `endsAt`, do not assume business authority is extended correspondingly. Grant expiration may need separate verification using the chosen time source; any real grace extension must be approved policy, not a library-configuration side effect.
 
-### 7.3. Refresh token không cấp quyền mới
+### 7.3. Refresh tokens do not mint new authority
 
-Khi B đổi access token bằng refresh token lúc 17:01, hệ thống có thể tiếp tục duy trì phiên đăng nhập theo quyền trực tiếp của B. Nó không được tạo token ủy nhiệm mới có hạn đến 18:00 chỉ bằng cách lấy “bây giờ cộng một giờ” từ thông tin D1 cũ.
+When B exchanges a refresh token for an access token at 17:01, the system may continue maintaining B's session under B's direct permissions. It must not issue a new delegated token expiring at 18:00 by simply computing "now plus one hour" from old D1 data.
 
-Nếu refresh có thể cấp quyền ủy nhiệm, phải tra grant và căn cứ hiện hành, kiểm tra actor, revision, trạng thái, thời gian và giới hạn tuổi thọ. Gia hạn phiên không được coi là gia hạn grant.
+If refresh can issue delegated authority, it must query current grants and bases, checking actor, revision, state, time, and lifetime limits. Session extension must not be treated as grant extension.
 
-### 7.4. Cache phải bị giới hạn bởi hạn thực
+### 7.4. Caches must be bounded by actual expiration
 
-Nếu cache lưu kết quả “D1 hợp lệ”, thời hạn sử dụng kết quả dương tính không được vượt `effectiveEndsAt`. Tuy nhiên TTL đến `endsAt` chưa xử lý được thu hồi trước hạn, thay đổi quyền gốc hoặc thay đổi đối tượng.
+If a cache stores "D1 valid", the usable lifetime of the positive entry must not exceed `effectiveEndsAt`. Even so, a TTL up to `endsAt` does not handle early revocation, source-authority changes, or object modifications.
 
-Cần cơ chế kiểm tra phiên bản, vô hiệu hóa hoặc xác minh cuối phù hợp độ nhất quán yêu cầu. Cache có thể hỗ trợ hiển thị và giảm tải, nhưng không được trở thành nguồn độc lập cấp thêm quyền sau khi dữ liệu có thẩm quyền đã kết thúc.
+Version checks, invalidation, or final verification matching required consistency are needed. Caches can support display and load reduction, but must not become an independent source granting extra authority after authoritative data has expired.
 
-Giao diện nên hiển thị mốc kết thúc cùng múi giờ và làm mới khả năng thao tác. Màn hình đang mở vẫn phải nhận từ chối đúng nghĩa từ backend khi B gửi lệnh sau hạn. Một nút bị vô hiệu hóa không phải ranh giới bảo mật.
+The UI should display the end boundary with time zone and refresh actionable states. An already-open screen must still receive proper denials from the backend when B submits a command after expiration. A disabled button is not a security boundary.
 
-## 8. Chuỗi ủy nhiệm: quyền con không sống lâu hơn quyền cha
+## 8. Delegation chains: child authority does not outlive parent authority
 
-### 8.1. Thời hạn hiệu lực là phần giao của các căn cứ bắt buộc
+### 8.1. Effective lifetime is the intersection of required bases
 
-Nếu cho phép A ủy nhiệm cho B, rồi B ủy nhiệm tiếp cho C, quyền của C phụ thuộc cả hai grant và quyền được ủy nhiệm tiếp. Với một chuỗi hợp lệ:
+If A may delegate to B and B may redelegate to C, C's authority depends on both grants and redelegation rights. For a valid chain:
 
 ```text
-effectiveStartsAt = max(startsAt của các grant trong chuỗi)
-effectiveEndsAt   = min(endsAt của các grant trong chuỗi)
+effectiveStartsAt = max(startsAt of grants in the chain)
+effectiveEndsAt   = min(endsAt of grants in the chain)
 
-Chuỗi có hiệu lực về thời gian khi:
+Chain is temporally valid when:
     effectiveStartsAt <= decisionAt < effectiveEndsAt
 ```
 
-Nếu khoảng giao rỗng, chuỗi không tạo một quyền hợp lệ. Kiểm tra thời gian không thay thế kiểm tra trạng thái và phạm vi của từng mắt xích.
+If the intersection is empty, the chain produces no valid authority. Time checks do not replace state and scope checks on each link.
 
-Ví dụ:
+Example:
 
 ```text
-D1: A -> B, 08:00 đến 17:00, cho phép ủy nhiệm tiếp có giới hạn
-D2: B -> C, 10:00 đến 16:00
+D1: A -> B, 08:00 to 17:00, bounded redelegation permitted
+D2: B -> C, 10:00 to 16:00
 
-C chỉ có thể dùng chuỗi trong [10:00, 16:00).
+C may only use the chain in [10:00, 16:00).
 ```
 
-Nếu B xin D2 đến 19:00 trong khi D1 chỉ đến 17:00, một lựa chọn rõ ràng là từ chối cấu hình vượt quyền cha. Nếu hệ thống chọn cắt hạn theo cha, phải lưu và hiển thị hạn thực tế đã được cấp; không để người nhận tưởng được dùng đến 19:00.
+If B requests D2 until 19:00 while D1 ends at 17:00, a clear option is to reject configurations exceeding the parent. If the system chooses to clamp to the parent's end, it must persist and display the actual granted end time; never let the grantee believe they have access until 19:00.
 
-Hạn mức và phạm vi cũng phải được thu hẹp theo căn cứ cha. Mức ủy nhiệm tiếp không được tự tăng vì người nhận dùng một token khác hoặc tạo thêm một grant con.
+Limits and scope must also be narrowed per the parent basis. Redelegation level must not automatically increase because the grantee uses another token or issues an extra child grant.
 
-### 8.2. Thu hồi và cấp lại grant cha
+### 8.2. Revoking and re-issuing a parent grant
 
-Nếu D1 bị thu hồi lúc 15:00, C không được tiếp tục dùng D2 đến 16:00 chỉ vì bản ghi D2 chưa được cập nhật. Quyết định phải xét căn cứ cha hoặc dựa trên cơ chế lan truyền thu hồi có bảo đảm đã được công bố.
+If D1 is revoked at 15:00, C must not continue using D2 until 16:00 merely because the D2 record has not been updated yet. Decisions must examine parent bases or rely on a published revocation-propagation mechanism with guarantees.
 
-Nếu A tạo D3 mới cho B đến 18:00, D2 không tự chuyển từ D1 sang D3. Cần một quan hệ cấp lại hoặc xét lại có chủ đích. Nếu chỉ tìm “bất kỳ grant nào của B còn hạn” rồi ghép vào, hệ thống có thể duy trì quyền con ngoài phạm vi đã được phê duyệt.
+If A creates a new D3 for B until 18:00, D2 does not automatically re-link from D1 to D3. Intentional re-issuance or re-linking is required. Merely searching for "any unexpired grant of B" and stitching it in could preserve child authority outside approved scope.
 
-Kiểm soát độ sâu, phát hiện vòng lặp và giữ liên kết cha bất biến giúp tránh chuỗi không thể phân tích hoặc chuỗi vòng dùng để lách giới hạn. Mọi grant trong chuỗi phải thuộc cấu trúc tenant và phạm vi được phép.
+Depth limits, cycle detection, and immutable parent links help prevent unanalyzable chains or circular chains used to bypass limits. Every grant in the chain must belong to the permitted tenant structure and scope.
 
-## 9. Trạng thái hết hạn, gia hạn và cấp lại
+## 9. Expired state, extension, and re-issuance
 
-### 9.1. Tách trạng thái quản trị khỏi trạng thái thời gian
+### 9.1. Separate administrative state from temporal state
 
-Một mô hình có thể lưu trạng thái quản trị như `REQUESTED`, `GRANTED`, `REJECTED`, `CANCELLED`, `REVOKED`. Với grant đã được cấp, trạng thái thời gian được suy ra từ `startsAt`, `endsAt` và thời điểm đánh giá:
+A model may store administrative states such as `REQUESTED`, `GRANTED`, `REJECTED`, `CANCELLED`, `REVOKED`. For a granted delegation, temporal state is derived from `startsAt`, `endsAt`, and evaluation time:
 
 ```text
 decisionAt < startsAt             -> NOT_STARTED
 startsAt <= decisionAt < endsAt   -> WITHIN_WINDOW
 endsAt <= decisionAt              -> EXPIRED
 
-Được sử dụng chỉ khi administrativeState cho phép
-và mọi điều kiện thời gian, phạm vi, quyền đều đáp ứng.
+Usable only when administrativeState permits
+and all temporal, scope, and authority conditions are met.
 ```
 
-Tác vụ nền có thể vật chất hóa `EXPIRED` để tìm kiếm, thông báo hoặc dọn token. Việc tác vụ đó chạy trễ không được kéo dài quyền: phép kiểm tra `decisionAt < endsAt` vẫn bắt buộc ở điểm quyết định.
+A background job may materialize `EXPIRED` for search, notifications, or token cleanup. Delays in that job must not extend authority: `decisionAt < endsAt` remains mandatory at the decision point.
 
-Nếu mô hình lưu trạng thái kết thúc như `REVOKED` hoặc `CLOSED`, đăng nhập lại hay đổi token không được đưa grant đó về hiệu lực. Đồng hồ bị điều chỉnh lùi cũng không được tự phục hồi một grant đã được đóng bằng quyết định quản trị hoặc cơ chế kết thúc có thẩm quyền.
+If the model records terminal states such as `REVOKED` or `CLOSED`, logging in again or swapping tokens must not reactivate that grant. Rolling the clock backward must not revive a grant closed by an administrative decision or authoritative termination mechanism either.
 
-### 9.2. Gia hạn là một lần cấp quyền cần được xét lại
+### 9.2. Extension is an issuance requiring re-evaluation
 
-Không nhận một `newEndsAt` rồi sửa trực tiếp D1 chỉ vì B vẫn giữ token từng hợp lệ. Người nhận không mặc nhiên có quyền gia hạn, và quyền dùng D1 đã hết không thể tự làm căn cứ để kéo dài chính nó.
+Do not accept a `newEndsAt` and mutate D1 directly merely because B still holds a once-valid token. The grantee does not implicitly have extension rights, and authority from an expired D1 cannot justify extending itself.
 
-Một cách thiết kế là tạo grant kế nhiệm D2, giữ quan hệ `supersedes=D1` và thực hiện lại kiểm tra cần thiết: quyền người cấp, người nhận, phạm vi, hạn mức, thời gian, phê duyệt và căn cứ cha. Các quyết định lịch sử vẫn trỏ D1 và revision cũ.
+One design approach is creating a successor grant D2, preserving `supersedes=D1`, and re-running required checks: grantor authority, grantee, scope, limits, time, approvals, and parent basis. Historical decisions continue pointing to D1 and the old revision.
 
-Có thể gia hạn trước khi D1 kết thúc hoặc cấp lại sau khi đã hết, nhưng D2 chỉ cho phép hành động trong cửa sổ của D2. Nó không làm một thao tác đã bị từ chối trong khoảng trống trở thành hợp lệ hồi tố, cũng không tự kích hoạt lại các lệnh cũ đang nằm trong hàng đợi.
+Extension may occur before D1 ends or re-issuance after expiration, but D2 permits actions only within D2's window. It neither retroactively validates an operation rejected during a gap nor automatically re-activates old commands sitting in a queue.
 
-Nếu nghiệp vụ thật sự cần cấp hiệu lực từ quá khứ, đó là quyền và quy trình điều chỉnh riêng. Không sửa timestamp lịch sử để làm như thao tác đã được ủy nhiệm từ trước.
+If the business genuinely requires retroactive effective authority, that is a separate adjustment permission and workflow. Never edit historical timestamps to make it look as though an operation had been delegated beforehand.
 
-### 9.3. Rút ngắn hoặc thay thế grant
+### 9.3. Shortening or replacing a grant
 
-Muốn kết thúc sớm, dùng thao tác thu hồi hoặc thay thế có audit và quy tắc hiệu lực rõ ràng. Nếu cho phép cập nhật phiên bản grant, các token, cache và chuỗi con phải được xét theo revision; không giữ quyền dựa vào snapshot cũ mà hệ thống đã quyết định vô hiệu hóa.
+To end early, use revocation or replacement with auditing and clear effective rules. If grant versioning is permitted, tokens, caches, and child chains must be evaluated against revisions; never retain authority based on an old snapshot the system has decided to invalidate.
 
-Một thay đổi thời hạn cần giữ ai yêu cầu, ai chấp thuận, hạn cũ, hạn mới, lý do và thời điểm ghi nhận. Thời điểm hiệu lực, thời điểm ghi nhận và thời điểm các quyết định sử dụng grant là những dữ liệu khác nhau.
+A deadline change must record who requested, who approved, old deadline, new deadline, reason, and recording timestamp. Effective time, recording time, and usage decision timestamps are distinct pieces of data.
 
-## 10. Retry, công việc chạy nền và callback sau hạn
+## 10. Retries, background jobs, and post-expiration callbacks
 
-### 10.1. Retry một kết quả cũ không dùng lại quyền để tạo tác dụng
+### 10.1. Retrying an old result does not reuse authority to create new effects
 
-Giả sử B duyệt thành công lúc 16:59:59, nhưng response bị mất. B retry cùng idempotency key lúc 17:00:02. Hệ thống cần phân biệt ba trường hợp:
+Suppose B approves successfully at 16:59:59, but the response is lost. B retries with the same idempotency key at 17:00:02. The system must distinguish three cases:
 
-| Trạng thái lần đầu | Xử lý lần gửi lại |
+| First-attempt state | Handling of retry |
 | --- | --- |
-| Đã chốt thành công | Không duyệt lần nữa; trả kết quả đã lưu nếu B còn quyền xem |
-| Chưa có quyết định cuối | Kiểm tra grant tại điểm quyết định mới; có thể bị từ chối vì hết hạn |
-| Key trùng nhưng nội dung khác | Báo xung đột theo hợp đồng API, không dùng kết quả cũ cho nội dung mới |
+| Committed successfully | Do not approve again; return saved result if B still has read permission |
+| No final decision yet | Check grant at new decision point; may be rejected as expired |
+| Duplicate key with different content | Report conflict per API contract, never apply old result to new content |
 
-Một key được tạo trước hạn không tự giữ quyền duyệt. Bản ghi `IN_PROGRESS` chỉ thể hiện tiến trình, không phải chấp thuận cuối hay giấy phép thao tác mãi sau đó.
+A key created before the deadline does not reserve approval authority. An `IN_PROGRESS` record shows progress only, not final approval or a perpetual permit to act later.
 
-Idempotency cần phạm vi phù hợp, chẳng hạn tenant, loại thao tác, actor và key, hoặc một namespace có kiểm tra sở hữu tương đương. Cùng key không được làm lộ kết quả của người khác. Kết quả phải gắn với grant/revision, hồ sơ/revision và nội dung đã chuẩn hóa; thay số tiền hoặc đối tượng không còn là cùng ý định.
+Idempotency needs appropriate scoping, such as tenant, operation type, actor, and key, or a namespace with equivalent ownership checks. The same key must never leak another user's result. Results must bind to grant/revision, item/revision, and canonical content; changing the amount or object is no longer the same intent.
 
-Thời gian lưu chống trùng phải phù hợp cửa sổ retry và phát lại sự kiện. Nếu bản ghi chống trùng bị xóa sớm, cần định danh operation hoặc ràng buộc nghiệp vụ đủ để không tạo chấp thuận trùng cho một hành động đã hoàn tất.
+Deduplication retention must align with retry and event-replay windows. If deduplication records expire early, operation identifiers or business constraints must still prevent duplicate approvals for an already-completed action.
 
-### 10.2. Công việc nền không được biến thành kho giữ quyền quá hạn
+### 10.2. Background jobs must not become caches of expired authority
 
-Một thiết kế nguy hiểm là lưu token của B trong hàng đợi rồi để worker dùng token đó bất cứ lúc nào. Worker có thể chạy sau `endsAt`, token có thể bị lộ, và việc refresh có thể vô tình kéo dài quyền.
+A dangerous design is storing B's token in a queue and letting a worker use it at any time. The worker may run after `endsAt`, tokens can leak, and refreshing may inadvertently extend authority.
 
-Cần chọn đúng mô hình:
+Choose the right model:
 
-- Nếu worker sẽ tạo quyết định được ủy nhiệm mới, nó phải kiểm tra quyền tại điểm quyết định theo hợp đồng.
-- Nếu worker thực thi tác dụng của một quyết định đã chốt hợp lệ, nó cần tham chiếu quyết định bền vững, nội dung đã chốt và trạng thái nghiệp vụ được phép thực thi.
-- Nếu công việc cần quyền hiện hành suốt nhiều bước, phải thiết kế điểm kiểm tra hoặc cấp quyền từng bước; một kiểm tra ở lúc bắt đầu không tự bao phủ mọi bước tương lai.
+- If the worker creates a new delegated decision, it must check authority at the decision point per contract.
+- If the worker executes the effect of an already-committed valid decision, it must reference the durable decision, finalized content, and executable business state.
+- If a job requires live authority across multiple steps, design checkpoints or per-step authorization; a check at the start does not cover all future steps.
 
-Ví dụ chính sách cho phép gửi thanh toán sau một chấp thuận cuối hợp lệ:
+Example policy permitting payout dispatch after a valid final approval:
 
 ```text
-16:59:59  B chốt chấp thuận bằng D1; lưu approval và sự kiện outbox.
-17:00:00  D1 hết hạn cho mọi quyết định ủy nhiệm mới.
-17:00:05  Dịch vụ thực thi đọc approval đã chốt, kiểm tra trạng thái khoản chi.
-17:00:06  Dịch vụ gửi đúng lệnh thanh toán của operation đó bằng quyền hệ thống.
+16:59:59  B finalizes approval using D1; saves approval and outbox event.
+17:00:00  D1 expires for all new delegated decisions.
+17:00:05  Execution service reads finalized approval, checks expense state.
+17:00:06  Service dispatches exact payment command of that operation under system privilege.
 ```
 
-Đây không phải cách cho B tiếp tục duyệt sau hạn. Dịch vụ thực thi chỉ được làm tác dụng đã được chốt theo quy tắc, không cho B đổi số tiền, người nhận hay đối tượng thông qua payload mới. Một message tự khai `alreadyApproved=true` không đủ; phải tham chiếu bằng chứng và nội dung có thẩm quyền.
+This is not a way for B to keep approving after expiration. The execution service may perform only the finalized effect per rules, never letting B alter amount, recipient, or object via a new payload. A message claiming `alreadyApproved=true` is insufficient; it must reference authoritative evidence and content.
 
-Nếu chính sách yêu cầu xét lại khi grant bị thu hồi hoặc trước lúc gửi tiền, bước thực thi vẫn phải áp dụng quy tắc đó. Gắn nhãn “system job” không miễn trừ kiểm soát nghiệp vụ và không tạo quyền vô hạn cho consumer.
+If policy requires re-checking upon grant revocation or before sending funds, the execution step must still apply that rule. Labeling a job "system job" does not exempt business controls or grant unbounded privilege to the consumer.
 
-### 10.3. Callback muộn không phải lệnh dùng quyền của B
+### 10.3. Late callbacks are not commands exercising B's authority
 
-Kết quả từ nhà cung cấp có thể đến sau khi D1 hết hạn. Nếu lệnh đã được gửi hợp lệ, callback cần được xác minh nguồn, đối chiếu operation, số tiền, trạng thái và chống trùng. Không bỏ kết quả chỉ vì B đã hết thời gian ủy nhiệm, vì như vậy trạng thái tiền thực tế và trạng thái hệ thống có thể lệch nhau.
+Results from a provider may arrive after D1 expires. If the command was validly dispatched, the callback must be source-verified, matched to the operation, amount, and state, and deduplicated. Do not discard results merely because B's delegation period ended, as actual money state and system state could diverge.
 
-Callback hợp lệ cũng không cho phép tạo một lệnh mới hoặc đổi người nhận. Nó là bằng chứng để cập nhật đúng operation đã có. Nếu cần bù trừ, đó là một hành động có căn cứ, quyền và idempotency riêng; không mượn lại D1 đã hết hạn để hợp thức hóa thao tác.
+A valid callback does not authorize creating a new command or changing recipients either. It is evidence to update the exact existing operation. If compensation is needed, that is a separate action with its own basis, authority, and idempotency; never borrow an expired D1 to legitimize the operation.
 
-## 11. Audit và phát hiện sử dụng quyền sau hạn
+## 11. Auditing and detecting post-expiration authority usage
 
-### 11.1. Giữ được căn cứ của từng quyết định
+### 11.1. Preserving the basis of every decision
 
-Một bản ghi audit nên đủ để tái dựng:
+An audit record should suffice to reconstruct:
 
 ```text
 operationId, action
 actorId, delegatorId, tenantId
-delegationId, revision, chuỗi căn cứ cha liên quan
+delegationId, revision, related parent basis chain
 resourceId, resourceRevision
 startsAt, endsAt, effectiveEndsAt
 authorizationDecisionAt, timeSource
-scope, hạn mức và chính sách quản trị liên quan
-kết quả, mã lý do
-receivedAt, executedAt nếu cần phân tích các bước sau
+scope, limits, and relevant administrative policy
+outcome, reason code
+receivedAt, executedAt if downstream analysis is needed
 ```
 
-Audit phải thể hiện actor thực tế, không chỉ người ủy nhiệm. Grant lịch sử và nội dung đã chốt cần còn đủ để giải thích quyết định khi quyền hiện tại đã thay đổi.
+Audit logs must show the actual actor, not only the delegator. Historical grants and finalized content must remain sufficient to explain decisions even after current permissions change.
 
-`DELEGATION_EXPIRED`, `DELEGATION_REVOKED`, `OUT_OF_SCOPE` hoặc lý do tương đương giúp phân biệt lỗi. Cách trả lỗi ra ngoài phải phù hợp quyền của người gọi, không dùng thông báo chi tiết để lộ grant hoặc đối tượng ở tenant khác. Không ghi token, mật khẩu hay bí mật xác thực vào log.
+`DELEGATION_EXPIRED`, `DELEGATION_REVOKED`, `OUT_OF_SCOPE`, or equivalent reasons distinguish failures. External error responses must match caller permissions without leaking grants or objects in other tenants via detailed messages. Do not log tokens, passwords, or authentication secrets.
 
-Chấp thuận và audit nghiệp vụ nên được lưu nguyên tử tại nguồn có thẩm quyền. Nếu phải gửi sang kho khác, có thể dùng outbox và khử trùng phía nhận. Lần thử thất bại cũng có thể được ghi nhận, nhưng không để log nói “đã duyệt” khi transaction đã rollback.
+Business approval and audit should be persisted atomically at the authoritative source. If forwarding to another store is required, use an outbox and receiver deduplication. Failed attempts can also be recorded, but never log "approved" when the transaction rolled back.
 
-### 11.2. Dấu hiệu cần rà soát
+### 11.2. Signals warranting review
 
-- Có quyết định mới ghi `authorizationDecisionAt >= effectiveEndsAt` nhưng vẫn dùng căn cứ ủy nhiệm đó.
-- Token chuyên dùng cho D1 có thời hạn vượt grant hoặc được refresh sau khi grant kết thúc.
-- Grant con có hạn dài hơn cha, hoặc vẫn được dùng sau khi cha bị thu hồi.
-- Nhiều lần gia hạn ngay sát hạn, đổi người nhận hoặc đổi phạm vi trong khi giữ nguyên dấu đã duyệt.
-- Quyết định dùng revision cũ sau khi hệ thống đã yêu cầu vô hiệu hóa revision đó.
-- Actor và delegator trong audit không khớp quan hệ của grant.
-- Consumer tạo tác dụng mới chỉ dựa vào thời điểm enqueue hoặc một cờ hợp lệ đã cũ.
+- New decisions recording `authorizationDecisionAt >= effectiveEndsAt` while still using that delegation basis.
+- Tokens dedicated to D1 having lifetimes beyond the grant or refreshed after the grant ended.
+- Child grants with deadlines later than the parent, or still used after parent revocation.
+- Repeated extensions right near expiration, changing grantees, or altering scope while preserving approval marks.
+- Decisions using an old revision after the system mandated invalidating that revision.
+- Actor and delegator in audit logs mismatching the grant relationship.
+- Consumers producing new effects based solely on enqueue time or a stale validity flag.
 
-Không đánh dấu mọi sự kiện có `executedAt > endsAt` là lạm dụng. Cần xét loại tác dụng và hợp đồng: nó có thể là thực thi một quyết định đã chốt trước hạn, phản hồi từ dịch vụ ngoài, hoặc một thao tác hệ thống độc lập. Điểm cần chứng minh là căn cứ thẩm quyền ở đúng bước, không chỉ sự tương quan timestamp.
+Do not flag every event with `executedAt > endsAt` as abuse. Examine the effect type and contract: it may be execution of a pre-deadline finalized decision, an external service response, or an independent system operation. What must be proven is the authority basis at the right step, not mere timestamp correlation.
 
-## 12. Kiểm thử ranh giới và các lịch sự kiện đối kháng
+## 12. Boundary testing and adversarial event timelines
 
-### 12.1. Kiểm tra cửa sổ thời gian bằng đồng hồ điều khiển được
+### 12.1. Testing time windows with a controllable clock
 
-Với `s = startsAt`, `e = endsAt` và `epsilon` phù hợp độ chính xác được hỗ trợ:
+With `s = startsAt`, `e = endsAt`, and `epsilon` matching supported precision:
 
-| Mốc hoặc cấu hình | Kết quả mong đợi |
+| Point or configuration | Expected result |
 | --- | --- |
-| `s - epsilon` | Chưa có hiệu lực |
-| `s` | Hợp lệ về thời gian |
-| `e - epsilon` | Hợp lệ về thời gian nếu vẫn không trước `s` |
-| `e` | Hết hạn |
-| `e + epsilon` | Hết hạn |
-| `s == e` | Cấu hình không hợp lệ |
-| `s > e` | Cấu hình không hợp lệ |
+| `s - epsilon` | Not yet effective |
+| `s` | Temporally valid |
+| `e - epsilon` | Temporally valid if still not before `s` |
+| `e` | Expired |
+| `e + epsilon` | Expired |
+| `s == e` | Invalid configuration |
+| `s > e` | Invalid configuration |
 
-Ví dụ chuẩn bị một đồng hồ cố định tại đúng mốc kết thúc:
+Example setting a fixed clock right at the end boundary:
 
 ```java
 import java.time.Clock;
@@ -470,100 +470,100 @@ Instant end = Instant.parse("2026-12-15T10:00:00Z");
 DelegationWindow window = new DelegationWindow(start, end);
 Clock clock = Clock.fixed(end, ZoneOffset.UTC);
 
-// Bộ kiểm thử cần xác nhận giá trị này là false.
+// Test suite must assert this value is false.
 boolean allowedByTime = window.includes(clock.instant());
 ```
 
-Không dùng `sleep` để chờ đúng 17:00. Unit test kiểm soát đồng hồ; kiểm thử tích hợp kiểm soát thêm thứ tự khóa, commit, message và callback. Cần có phép thử round-trip qua nơi lưu trữ để phát hiện mất độ chính xác hoặc đổi múi giờ.
+Do not use `sleep` to wait until 17:00. Unit tests control the clock; integration tests additionally control lock order, commits, messages, and callbacks. Persistence round-trip tests are needed to catch precision loss or time-zone shifts.
 
-### 12.2. Kiểm thử hành vi lạm dụng
+### 12.2. Testing abusive behavior
 
-| Tình huống | Cách dựng | Điều cần xác nhận |
+| Scenario | Setup | Property to verify |
 | --- | --- | --- |
-| Mở màn hình trước hạn | Mở lúc 16:59, gọi API lúc 17:01 | Backend từ chối quyết định ủy nhiệm mới |
-| Client lùi đồng hồ | Gửi `clientSentAt` trước hạn | Không thay thế thời gian có thẩm quyền |
-| Đổi múi giờ | Thay offset, múi giờ trình duyệt hoặc mặc định JVM | Không kéo dài mốc thực của grant |
-| Token còn hạn | Dùng token đăng nhập còn sống sau `endsAt` | Token không làm D1 còn hiệu lực |
-| Refresh sau hạn | Đổi access token lúc D1 đã hết | Không cấp thêm quyền ủy nhiệm từ D1 |
-| Cache cũ | Giữ kết quả hợp lệ trong cache qua hạn | Điểm quyết định vẫn từ chối |
-| Thu hồi trước hạn | Cache hoặc token vẫn chứa grant cũ | Tuân thủ cam kết nhất quán và thu hồi đã định nghĩa |
-| Chờ khóa qua hạn | Request vào trước hạn, giành khóa sau hạn | Không dùng thời gian kiểm tra trước chờ |
-| Grant con vượt cha | Cấp con đến 19:00 trong khi cha đến 17:00 | Bị từ chối hoặc được cấp hạn thực tế rõ ràng không vượt cha |
-| Cấp lại cha | D1 hết, tạo D3 cho B | Grant con của D1 không tự chuyển sang D3 |
-| Tự gia hạn | B dùng token cũ sửa `endsAt` | Không gia hạn nếu thiếu quyền và quy trình cấp mới |
-| Retry sau hạn | Lần đầu đã chốt nhưng response mất | Không tạo thêm approval; trả kết quả theo quyền xem hiện hành |
-| Chưa chốt trước hạn | Key tồn tại nhưng operation còn xử lý | Không coi key là giữ quyền |
-| Đổi payload khi retry | Cùng key, thay khoản chi hoặc số tiền | Xung đột; không dùng chấp thuận cũ cho nội dung mới |
-| Sai actor hoặc tenant | C gửi delegation ID của B hoặc tenant khác | Không dùng được grant và không lộ dữ liệu trái quyền |
-| Trộn nhiều grant | Lấy scope D1, hạn mức D2, hạn D3 | Không tạo căn cứ hỗn hợp ngoài chính sách |
-| Mất quyền gốc | A bị thu hồi quyền khi D1 còn thời gian | D1 được xử lý theo mô hình phụ thuộc đã công bố |
-| Callback muộn | Kết quả lệnh hợp lệ đến sau hạn | Đối soát đúng operation, không tạo lệnh mới |
+| Open screen before deadline | Open at 16:59, call API at 17:01 | Backend rejects new delegated decision |
+| Client turns clock back | Send `clientSentAt` before deadline | Does not replace authoritative time |
+| Change time zone | Alter offset, browser zone, or JVM default | Does not extend grant's real deadline |
+| Unexpired token | Use live login token after `endsAt` | Token does not keep D1 valid |
+| Post-expiration refresh | Exchange access token when D1 ended | Mints no new delegated authority from D1 |
+| Stale cache | Valid entry retained in cache past deadline | Decision point still rejects |
+| Early revocation | Cache or token still holds old grant | Complies with defined consistency and revocation commitment |
+| Waiting for lock past deadline | Request enters before deadline, acquires lock after | Does not use pre-wait check timestamp |
+| Child grant exceeds parent | Issue child to 19:00 while parent ends at 17:00 | Rejected or granted explicit actual deadline not exceeding parent |
+| Parent re-issuance | D1 ends, create D3 for B | Child grant of D1 does not auto-link to D3 |
+| Self-extension | B uses old token to edit `endsAt` | No extension without authority and re-issuance flow |
+| Post-expiration retry | First attempt committed but response lost | Creates no extra approval; returns result per current read permission |
+| Unfinalized before deadline | Key exists while operation still processing | Key does not reserve authority |
+| Payload changed on retry | Same key, swapped expense or amount | Conflict; old approval never applied to new content |
+| Wrong actor or tenant | C sends B's or another tenant's delegation ID | Cannot use grant and leaks no unauthorized data |
+| Mixing multiple grants | Take D1 scope, D2 limit, D3 deadline | Forms no hybrid basis outside policy |
+| Loss of source authority | A has permission revoked while D1 has time left | D1 handled per published dependency model |
+| Late callback | Valid command result arrives after deadline | Reconciles right operation, creates no new command |
 
-### 12.3. Kiểm thử một lịch sự kiện đầy đủ
+### 12.3. Testing a complete event timeline
 
 ```text
 Given:
-    D1 cho B duyệt thay A đến 17:00, kết thúc không được tính
-    điểm chốt quyền là sau khi giành khóa hồ sơ và căn cứ cần thiết
-    khoản chi X thuộc đúng phạm vi, chưa có approval
+    D1 lets B approve for A until 17:00, exclusive of end
+    decision point is after acquiring item lock and required bases
+    expense X is in scope, has no approval yet
 
 When:
-    B gửi yêu cầu lúc 16:59:59
-    yêu cầu chờ khóa X cho đến 17:00:01
-    worker hoặc API lấy authorizationDecisionAt rồi xử lý
-    B retry cùng key bằng timestamp client trước 17:00
+    B sends request at 16:59:59
+    request waits for lock on X until 17:00:01
+    worker or API captures authorizationDecisionAt and processes
+    B retries same key with client timestamp before 17:00
 
 Then:
-    không tạo approval dựa trên D1
-    không đổi trạng thái X thành được duyệt
-    timestamp client không thay điểm quyết định
-    audit ghi đúng lần thử hết hạn, không ghi thành công giả
+    no approval is created based on D1
+    X does not transition to approved
+    client timestamp does not alter decision point
+    audit accurately records expired attempt, no false success
 ```
 
-Chạy một biến thể trong đó approval đã được chốt trước 17:00 nhưng response mất. Khi ấy kết quả mong đợi khác: không tạo lần duyệt thứ hai; bản ghi thành công cũ vẫn tồn tại và có căn cứ trước hạn. Hai phép thử này giúp tránh cách sửa quá đơn giản là từ chối mọi request sau hạn, kể cả thao tác chỉ lấy lại kết quả đã chốt.
+Run a variant where approval already committed before 17:00 but the response was lost. Then expected outcome differs: no second approval created; old success record persists with pre-deadline basis. These two tests prevent an overly simplistic fix that rejects every request after expiration, even operations merely retrieving an already-finalized result.
 
-Một biến thể khác cho thu hồi đua với phê duyệt cần điều khiển thứ tự giành khóa để chứng minh cả hai thứ tự hợp lệ. Chỉ gửi hai request tuần tự không kiểm tra được khoảng hở cạnh tranh.
+Another variant racing revocation against approval must control lock acquisition order to prove both valid orderings. Sending two sequential requests cannot test the race window.
 
-## 13. Đồng hồ, trạng thái kết thúc và khả năng phục hồi
+## 13. Clocks, terminal states, and resilience
 
-### 13.1. UTC không tự đồng bộ thời gian
+### 13.1. UTC does not automatically synchronize clocks
 
-Lưu mốc theo UTC giúp thống nhất biểu diễn. Nó không làm các máy tự có đồng hồ giống nhau. Nếu mỗi instance tự đọc thời gian đang lệch, cùng một grant có thể được chấp nhận trên máy này và từ chối trên máy khác.
+Storing timestamps in UTC standardizes representation. It does not make machines agree on the time. If each instance reads drifting local time, the same grant can be accepted on one host and rejected on another.
 
-Cần chọn nguồn thời gian cho quyết định, theo dõi độ lệch và quy định hành vi khi nguồn không còn đủ tin cậy. Không mặc định cho qua khi không tra được grant hoặc không biết grant đã hết chưa. Có thể tạm từ chối thao tác ủy nhiệm nhạy cảm theo chính sách, trong khi quyền trực tiếp khác vẫn được đánh giá độc lập.
+Choose a decision time source, monitor drift, and specify behavior when the source is no longer sufficiently trustworthy. Never fail open when a grant cannot be looked up or its expiration status is unknown. Sensitive delegated operations may be temporarily denied per policy while other direct permissions remain evaluated independently.
 
-Đồng hồ thời gian thực có thể bị điều chỉnh lùi. Với yêu cầu bảo đảm chặt, cần xem xét cách duy trì quyết định đóng grant, nguồn thời gian và phục hồi sao cho grant đã kết thúc không bị mở lại ngoài ý muốn. Một trạng thái đóng chỉ hỗ trợ sau khi đã được ghi nhận; nó không tự giải quyết mọi trường hợp lệch giờ trước đó.
+Wall clocks can jump backward. Under strict guarantees, consider how grant-closure decisions are persisted, time sources, and recovery so a terminated grant is never accidentally reopened. A closed state helps only after it is recorded; it does not by itself resolve all earlier clock-skew cases.
 
-Đồng hồ đơn điệu dùng đo thời lượng cục bộ có thể hữu ích cho timeout, nhưng không thay thế timestamp tuyệt đối của grant. Không đem giá trị bộ đếm đơn điệu lưu rồi so sánh tùy ý giữa các máy hoặc sau khởi động lại.
+Monotonic clocks are useful for local duration timeouts, not as substitutes for absolute grant timestamps. Do not persist monotonic counter values and compare them arbitrarily across hosts or restarts.
 
-### 13.2. Không phụ thuộc vào cron để hết quyền
+### 13.2. Do not rely on cron to expire authority
 
-Tác vụ hết hạn có thể bị dừng hoặc chạy trễ. Nó nên hỗ trợ thông báo, dọn cache, thu hồi token theo cơ chế đã chọn và lập chỉ mục trạng thái. Quyền phải kết thúc dựa vào điều kiện tại điểm quyết định dù tác vụ nền chưa kịp chạy.
+An expiration job can stop or run late. It should support notifications, cache cleanup, token revocation per chosen mechanism, and status indexing. Authority must terminate based on conditions at the decision point even if the background job has not run yet.
 
-Khởi động lại dịch vụ, nạp lại cache hay phục hồi bản sao không được đặt lại cửa sổ bằng “bây giờ cộng thời lượng ban đầu”. Phải giữ mốc kết thúc tuyệt đối đã được cấp. Việc phục hồi hệ thống cũng cần đối soát trạng thái thu hồi và các phiên bản, không chỉ tải danh sách grant từng có hiệu lực.
+Service restarts, cache reloads, or replica recovery must not reset windows to "now plus original duration". Preserve the granted absolute end timestamp. System recovery must also reconcile revocation states and versions, not merely load a list of once-active grants.
 
-### 13.3. Hết hạn không đồng nghĩa được xóa hết bằng chứng
+### 13.3. Expiration does not mean deleting all evidence
 
-Xóa grant ngay tại `endsAt` có thể làm mất căn cứ giải thích các approval lịch sử, gây khó cho retry và đối soát. Có thể chuyển grant sang kho lịch sử hoặc hạn chế khả năng sử dụng, nhưng cần giữ tham chiếu và dữ liệu cần thiết theo chính sách lưu giữ.
+Deleting a grant right at `endsAt` can destroy the basis explaining historical approvals, complicating retries and reconciliation. Grants can be moved to historical storage or restricted from use, while retaining needed references and data per retention policy.
 
-Không lưu thông tin nhạy cảm dư thừa chỉ để phục vụ audit. Giữ định danh và snapshot đủ giải thích, giới hạn quyền đọc, và phân biệt dữ liệu quyết định với bí mật token có vòng đời ngắn hơn.
+Do not store excessive sensitive data solely for audit. Keep sufficient identifiers and snapshots for explanation, restrict read permissions, and separate decision data from shorter-lived token secrets.
 
-## 14. Bài tập áp dụng
+## 14. Applied exercise
 
-Thiết kế tính năng ủy nhiệm phê duyệt cho nền tảng nhiều tenant với các yêu cầu:
+Design an approval delegation feature for a multi-tenant platform with these requirements:
 
-1. A cấp cho B quyền duyệt trong một bộ phận, có hạn mức và thời gian kết thúc theo múi giờ văn phòng.
-2. B có thể có quyền trực tiếp khác và một phiên đăng nhập dài hơn thời gian ủy nhiệm.
-3. Có hàng đợi, refresh token, callback thanh toán và retry khi mất response.
-4. Tổ chức cho phép một mức ủy nhiệm tiếp với thời hạn không vượt grant cha.
-5. A có thể thu hồi sớm hoặc đề xuất cấp lại sau khi grant hết hạn.
+1. A grants B approval rights in a department, with a monetary cap and an end time in an office time zone.
+2. B may hold other direct permissions and a login session longer than the delegation period.
+3. Queues, refresh tokens, payment callbacks, and retries after lost responses are present.
+4. The organization permits one level of redelegation with expiration not exceeding the parent grant.
+5. A may revoke early or propose re-issuance after the grant expires.
 
-Hãy viết ra grant schema, điểm chốt quyền ở từng bước, quy tắc token/cache, điều kiện chuỗi cha, cơ chế gia hạn và dữ liệu audit. Nêu rõ trường hợp nào là hành động được ủy nhiệm mới và trường hợp nào chỉ thực thi hay lấy kết quả của một quyết định đã chốt.
+Write out the grant schema, decision points at each step, token/cache rules, parent chain conditions, extension mechanism, and audit data. Clearly state which cases are new delegated actions and which merely execute or retrieve results of an already-finalized decision.
 
-Sau đó dựng ba lịch sự kiện: chờ khóa qua hạn, thu hồi đua với duyệt, và refresh token sau hạn trong khi vẫn có grant con. Mỗi lịch phải xác định được tác dụng nào được phép, tác dụng nào bị từ chối và bằng chứng nào giúp giải thích kết quả.
+Then construct three event timelines: waiting on a lock past expiration, revocation racing with approval, and token refresh after expiration while a child grant still exists. Each timeline must specify which effects are allowed, which are rejected, and which evidence explains the result.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Thời điểm kết thúc ủy nhiệm giới hạn căn cứ được hành động thay người khác, độc lập với việc tài khoản còn đăng nhập hay token còn sống. Cần thống nhất khoảng `[startsAt, endsAt)`, điểm quyết định và nguồn thời gian có thẩm quyền.
+Delegation end time bounds the basis to act on another's behalf, independent of whether the account remains logged in or tokens remain alive. Agree consistently on `[startsAt, endsAt)`, the decision point, and the authoritative time source.
 
-Backend phải kết hợp thời hạn với actor, tenant, phạm vi, trạng thái, căn cứ cha và nội dung nghiệp vụ. Giao dịch bảo vệ quyết định; idempotency bảo vệ tác dụng khi retry; audit giữ được căn cứ đã dùng. Gia hạn là một lần cấp quyền được kiểm soát, còn tác vụ nền, cache và refresh token không được tự tạo thêm thời gian ủy nhiệm.
+The backend must combine expiration with actor, tenant, scope, state, parent basis, and business content. Transactions protect decisions; idempotency protects effects on retry; audit preserves the basis used. Extension is a controlled grant issuance, while background jobs, caches, and refresh tokens must never manufacture extra delegation time.

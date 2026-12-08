@@ -1,50 +1,50 @@
-# Kiểm chứng chức năng, giao dịch và khả năng triển khai sau mỗi thay đổi
+# Verifying Functionality, Transactions, and Deployability After Every Change
 
-Refactor một hệ thống đang chạy có rủi ro đặc biệt: mã nguồn có thể trở nên rõ ràng hơn nhưng hành vi mà người dùng và hệ thống khác đang dựa vào lại thay đổi ngoài ý muốn. Một phương thức được tách thành nhiều service, một repository được thay bằng adapter mới, hoặc một transaction được chuyển sang lớp khác đều có thể làm thay đổi kết quả, thời điểm ghi dữ liệu, cách xử lý lỗi và khả năng triển khai.
+Refactoring a running system carries a distinct risk: source code may become cleaner while behaviors that users and other systems depend on change unintentionally. Splitting a method into several services, replacing a repository with a new adapter, or moving a transaction to another class can all alter results, data-write timing, error handling, and deployability.
 
-Vì vậy, mỗi thay đổi cần được kiểm chứng ở ba mặt liên quan với nhau:
+Therefore, every change should be verified across three interrelated dimensions:
 
-- **Chức năng:** hệ thống vẫn thực hiện đúng hành vi đã cam kết, kể cả các trường hợp lỗi và quy tắc ít gặp.
-- **Giao dịch và dữ liệu:** các thao tác đọc/ghi vẫn có ranh giới nhất quán, rollback đúng khi cần và không làm hỏng dữ liệu hiện có.
-- **Khả năng triển khai:** phiên bản mới có thể khởi động, hoạt động cùng hạ tầng và phiên bản cũ trong giai đoạn chuyển tiếp, đồng thời có cách quan sát và phục hồi nếu phát sinh sự cố.
+- **Functionality:** the system still performs the committed behaviors, including failure cases and rare rules.
+- **Transactions and data:** read/write operations maintain consistent boundaries, roll back properly when needed, and do not corrupt existing data.
+- **Deployability:** the new version can start up, operate alongside infrastructure and older versions during transition, and be observed and recovered if incidents occur.
 
-Trong kiến trúc phân tầng, kiểm chứng phải đi qua đúng các ranh giới: controller và hợp đồng giao tiếp, application service và use case, domain model và bất biến, repository/adapter và kho dữ liệu, cuối cùng là môi trường triển khai. Bài học này trình bày cách xây dựng vòng kiểm chứng lặp lại sau mỗi thay đổi khi cải tiến hệ thống hiện có trong Java/Spring.
+In layered architecture, verification must span the proper boundaries: controllers and communication contracts, application services and use cases, domain models and invariants, repositories/adapters and data stores, and finally the deployment environment. This lesson presents how to build a repeatable verification loop after each change when refactoring an existing Java/Spring system.
 
-## 1. Vì sao cần kiểm chứng sau từng thay đổi?
+## 1. Why verify after every change?
 
-Một đợt refactor lớn thường thay đổi nhiều yếu tố cùng lúc: cấu trúc lớp, dependency injection, transaction, truy vấn và cấu hình triển khai. Nếu chỉ chạy test sau khi hoàn thành toàn bộ, khi một test thất bại sẽ khó xác định thay đổi nào gây ra lỗi. Nếu triển khai một lần sau nhiều tuần, lỗi có thể đã lan qua nhiều commit và khó quay lại trạng thái ổn định.
+A large refactoring batch often alters multiple factors simultaneously: class structure, dependency injection, transactions, queries, and deployment configuration. If tests only run after everything finishes, diagnosing which change broke a failing test becomes difficult. If deployed all at once after weeks of work, defects may span many commits and rolling back to a stable state becomes hard.
 
-Một vòng làm việc an toàn thường có nhịp như sau:
+A safe workflow typically follows a rhythm like this:
 
 ```mermaid
 flowchart TD
-    A[Chọn một thay đổi nhỏ] --> B[Xác định hành vi cần giữ]
-    B --> C[Chạy kiểm thử trước thay đổi]
-    C --> D[Thực hiện refactor]
-    D --> E[Chạy unit và architecture tests]
-    E --> F[Chạy integration tests cho dữ liệu/giao dịch]
-    F --> G[Kiểm tra build, cấu hình và migration]
-    G --> H[Smoke test trên môi trường gần production]
-    H --> I{Các tiêu chí đều đạt?}
-    I -->|Có| J[Merge hoặc triển khai theo từng đợt]
-    I -->|Không| K[Dừng, điều tra và sửa hoặc rollback]
-    J --> L[Theo dõi metric, log và lỗi]
-    L --> M{Hệ thống ổn định?}
-    M -->|Có| N[Tiếp tục thay đổi nhỏ tiếp theo]
-    M -->|Không| K
+    A[Select one small change] --> B[Identify behavior to preserve]
+    B --> C[Run tests before changing]
+    C --> D[Perform refactoring]
+    D --> E[Run unit and architecture tests]
+    E --> F[Run integration tests for data/transactions]
+    F --> G[Verify build, config, and migrations]
+    G --> H[Smoke test on production-like environment]
+    H --> I{All criteria met?}
+    I -->|Yes| J[Merge or roll out in batches]
+    I -->|No| K[Stop, investigate, and fix or roll back]
+    J --> L[Monitor metrics, logs, and errors]
+    L --> M{System stable?}
+    M -->|Yes| N[Proceed to next small change]
+    M -->|No| K
 ```
 
-Mục tiêu của vòng lặp không phải chạy mọi loại test sau mỗi dòng code. Hãy chọn kiểm tra tương ứng với rủi ro của thay đổi. Một thay đổi tên phương thức có thể chỉ cần compile, unit test và architecture test; thay đổi cách lưu đơn hàng cần integration test với database; thay đổi schema hoặc transaction cần kiểm tra migration, commit/rollback và khả năng tương thích khi triển khai.
+The goal of this loop is not to run every kind of test after every line of code. Choose verification proportional to the risk of the change. Renaming a method may only need compilation, unit tests, and architecture tests; changing how orders are persisted requires database integration tests; altering schemas or transactions requires checking migrations, commit/rollback behavior, and deployment compatibility.
 
-## 2. Xác định hành vi hiện có trước khi refactor
+## 2. Identifying existing behavior before refactoring
 
-Trong hệ thống cũ, tài liệu có thể thiếu, quy tắc nghiệp vụ nằm rải rác hoặc hành vi thực tế khác với thiết kế ban đầu. Trước khi sửa, hãy xác định điều gì được xem là hợp đồng cần giữ.
+In legacy systems, documentation may be incomplete, business rules scattered, or actual behavior different from the original design. Before making edits, clarify what constitutes the contract to preserve.
 
-### Characterization test
+### Characterization tests
 
-Characterization test ghi nhận hành vi đang quan sát được của hệ thống, đặc biệt khi chưa chắc hành vi đó có đúng với tài liệu hay không. Test này giúp refactor không vô tình thay đổi kết quả trong lúc cấu trúc nội bộ được cải thiện.
+Characterization tests record the system's observed behavior, especially when it is uncertain whether that behavior matches documentation. These tests prevent refactoring from accidentally changing outcomes while internal structure is improved.
 
-Ví dụ, một hệ thống tính phí vận chuyển cũ có quy tắc làm tròn chưa được mô tả. Ta có thể ghi lại các đầu vào và đầu ra đang được chấp nhận:
+For instance, a legacy shipping fee calculator has undocumented rounding rules. You can record accepted inputs and outputs:
 
 ```java
 class ShippingFeeCharacterizationTest {
@@ -71,45 +71,45 @@ class ShippingFeeCharacterizationTest {
 }
 ```
 
-Các giá trị trên chỉ là ví dụ minh họa; khi viết characterization test cho hệ thống thật, phải lấy dữ liệu từ hành vi đã quan sát, production-safe fixture hoặc quy tắc đã được chủ sở hữu nghiệp vụ xác nhận. Không nên biến một lỗi đã biết thành hợp đồng vĩnh viễn. Nếu phát hiện hành vi hiện tại sai, hãy ghi rõ quyết định: giữ nguyên trong đợt refactor cấu trúc, hay sửa nghiệp vụ trong một thay đổi riêng có phê duyệt và test thể hiện hành vi mới.
+These numbers are illustrative only; when writing characterization tests for a real system, derive data from observed behavior, production-safe fixtures, or rules confirmed by the business owner. Do not turn a known bug into a permanent contract. If current behavior is found to be wrong, explicitly record the decision: preserve it during structural refactoring, or fix the business rule in a separate approved change with tests reflecting the new behavior.
 
-### Regression test cho hành vi quan trọng
+### Regression tests for critical behaviors
 
-Sau khi xác định hành vi cần giữ, viết regression test cho các luồng có ảnh hưởng lớn: tạo đơn, hủy đơn, hoàn tiền, cập nhật tồn kho, phân quyền, truy vấn danh sách, xử lý retry. Bao gồm cả trường hợp biên và thất bại, không chỉ happy path.
+After identifying behaviors to preserve, write regression tests for high-impact flows: order creation, cancellation, refunds, inventory updates, authorization, list queries, and retry handling. Include edge cases and failure paths—not just the happy path.
 
-Một bảng hành vi có thể giúp xác định phạm vi:
+A behavior matrix can help define coverage scope:
 
-| Use case | Thành công cần giữ | Trường hợp thất bại cần kiểm tra |
+| Use case | Success behavior to preserve | Failure cases to test |
 |---|---|---|
-| Tạo đơn | Đơn được tạo với giá và số lượng đúng | Sản phẩm ngừng bán, số lượng sai, khách hàng không có quyền |
-| Hủy đơn | Trạng thái và tồn kho được cập nhật đúng | Đơn đã giao, đã hủy hoặc hoàn tiền không thành công |
-| Thanh toán | Giao dịch được ghi nhận đúng một lần theo khóa nghiệp vụ | Timeout, callback lặp, nhà cung cấp từ chối |
-| Tra cứu | Bộ lọc và quyền truy cập trả đúng dữ liệu | Không tồn tại, tenant khác, tham số sai |
-| Báo cáo | Tổng số và khoảng thời gian đúng | Dữ liệu rỗng, phân trang, múi giờ và ranh giới ngày |
+| Place order | Order created with right price and quantity | Discontinued product, invalid quantity, unauthorized customer |
+| Cancel order | Status and inventory updated properly | Already shipped, already cancelled, or refund failure |
+| Payment | Transaction recorded once per business key | Timeout, duplicate callback, provider decline |
+| Lookup | Filters and access permissions return right records | Not found, other tenant, invalid parameters |
+| Reporting | Totals and date ranges accurate | Empty data, pagination, time zones, and day boundaries |
 
-Nếu hệ thống có nhiều hành vi khó mô tả, hãy ưu tiên luồng quan trọng theo tần suất, giá trị nghiệp vụ và hậu quả khi sai. Có thể dùng dữ liệu production đã ẩn danh hoặc fixture tổng hợp để tạo kịch bản lặp lại, nhưng không đưa dữ liệu cá nhân hoặc bí mật thật vào repository test.
+If the system has many hard-to-describe behaviors, prioritize critical flows by frequency, business value, and failure severity. Anonymized production samples or synthetic fixtures can produce repeatable scenarios, but never commit real personal data or secrets into the test repository.
 
-## 3. Kiểm chứng từng tầng theo đúng trách nhiệm
+## 3. Verifying each layer according to its responsibility
 
-Kiến trúc phân tầng tạo điều kiện kiểm thử từng phần mà không cần luôn khởi động toàn bộ ứng dụng.
+Layered architecture allows testing individual parts without always booting the entire application.
 
-| Tầng | Câu hỏi kiểm chứng | Loại test phù hợp |
+| Layer | Verification question | Appropriate test type |
 |---|---|---|
-| Presentation | Request/response, validation, mã HTTP và quyền truy cập có đúng không? | Controller test, MockMvc/WebTestClient |
-| Application | Use case điều phối đúng thứ tự và xử lý lỗi đúng không? | Unit test với fake/mock các port |
-| Domain | Bất biến và quy tắc nghiệp vụ có được bảo vệ không? | Unit test Java thuần |
-| Data access/infrastructure | Truy vấn, ánh xạ, transaction và adapter có đúng với công nghệ thật không? | Repository integration test, contract test |
-| Toàn ứng dụng | Cấu hình và các thành phần phối hợp có đúng không? | Smoke test và end-to-end test |
+| Presentation | Are request/response, validation, HTTP codes, and authorization correct? | Controller tests, MockMvc/WebTestClient |
+| Application | Does the use case orchestrate in the right order and handle errors properly? | Unit tests with fake/mock ports |
+| Domain | Are invariants and business rules enforced? | Pure Java unit tests |
+| Data access/infrastructure | Do queries, mappings, transactions, and adapters work against real tech? | Repository integration tests, contract tests |
+| Full application | Are configuration and component wiring working together? | Smoke tests and end-to-end tests |
 
-Ví dụ, khi chuyển quy tắc hủy đơn từ `OrderService` vào `Order.cancel()`, unit test domain cần chứng minh đơn đã giao không thể bị hủy. Unit test application cần chứng minh use case không gọi cổng hoàn tiền hoặc giải phóng kho khi domain từ chối. Integration test cần xác nhận trạng thái sau khi lưu và transaction rollback nếu một bước ghi dữ liệu thất bại.
+For example, when moving the cancellation rule from `OrderService` into `Order.cancel()`, domain unit tests must prove a shipped order cannot be cancelled. Application unit tests must prove the use case does not call the refund or inventory-release port when domain rejects the action. Integration tests must verify persisted state and transaction rollback if a write step fails.
 
-Không nên dùng một end-to-end test duy nhất để chứng minh mọi quy tắc. Khi test thất bại, test ở đúng ranh giới thường cho biết nguyên nhân cụ thể hơn và chạy nhanh hơn.
+Do not rely on a single end-to-end test to verify every rule. When a test fails, boundary-targeted tests pinpoint the root cause faster and execute much quicker.
 
-## 4. Kiểm chứng ranh giới transaction
+## 4. Verifying transaction boundaries
 
-Một refactor có thể vô tình làm transaction bị mở quá rộng, quá hẹp hoặc không còn bao quanh các thao tác cần tính nhất quán. Cần xác định rõ dữ liệu nào phải cùng commit, dữ liệu nào có thể cập nhật độc lập và thao tác nào nằm ngoài database transaction.
+Refactoring can accidentally widen, narrow, or detach transactions from operations that require atomicity. Clearly determine which data must commit together, which can update independently, and which actions fall outside database transactions.
 
-Ví dụ use case chuyển tiền cần ghi nợ tài khoản nguồn và ghi có tài khoản đích trong cùng transaction:
+For example, a money transfer use case must debit the source account and credit the target account in the same transaction:
 
 ```java
 @Service
@@ -136,11 +136,11 @@ class TransferService {
 }
 ```
 
-Nếu việc lưu tài khoản đích thất bại sau khi tài khoản nguồn đã được ghi, transaction cần rollback cả hai thay đổi. Đây là hành vi cần được kiểm chứng với database thật hoặc database tương thích, không chỉ mock repository.
+If saving the target account fails after the source account was written, the transaction must roll back both changes. This behavior must be verified against a real or compatible database—not just mocked repositories.
 
-### Kiểm thử rollback
+### Testing rollback
 
-Một integration test có thể cố ý tạo lỗi sau khi thay đổi đầu tiên được flush và sau đó xác nhận dữ liệu không bị ghi dở. Ví dụ khái niệm:
+An integration test can deliberately trigger an error after the first write is flushed and verify that no partial data remains. Conceptual example:
 
 ```java
 @SpringBootTest
@@ -165,33 +165,33 @@ class TransferTransactionIT {
 }
 ```
 
-Để test có ý nghĩa, cần tạo lỗi ở đúng vị trí và đảm bảo transaction thật đã được gọi qua Spring proxy. Có thể dùng constraint vi phạm có kiểm soát, test double ở điểm gọi phù hợp hoặc một adapter test chuyên biệt. Không nên giả định một test chỉ mock `save()` đã chứng minh database rollback.
+For the test to be meaningful, trigger the failure at the right point and ensure the real transaction runs through the Spring proxy. You can use controlled constraint violations, test doubles at an appropriate invocation point, or a dedicated adapter test. Never assume a test mocking `save()` proves database rollback.
 
-### Cẩn thận với test tự rollback
+### Watch out for auto-rollback tests
 
-Spring test thường có thể chạy test trong transaction và rollback khi test kết thúc. Điều này tiện để cô lập dữ liệu, nhưng có thể che giấu lỗi liên quan đến commit, callback sau commit hoặc hành vi transaction lồng nhau. Với những thay đổi liên quan commit boundary, hãy có test thực hiện commit thật và đọc lại dữ liệu trong transaction mới. Có thể dùng `TestTransaction` hoặc thiết kế test không gắn `@Transactional` ở cấp test, tùy cấu trúc.
+Spring tests often run each test inside a transaction that rolls back when the test finishes. This isolates data conveniently, yet can mask bugs related to commits, post-commit callbacks, or nested transactions. For changes affecting commit boundaries, write tests that perform real commits and read back data in a fresh transaction. Depending on setup, use `TestTransaction` or omit `@Transactional` at the test level.
 
-`@Transactional` trong Spring thường dựa trên proxy. Gọi một phương thức transactional từ một phương thức khác trong cùng object (self-invocation) có thể không đi qua proxy, vì vậy không kích hoạt hành vi transaction như mong đợi trong cấu hình proxy mặc định. Khi chuyển phương thức giữa các lớp, hãy kiểm tra caller thực tế, propagation và nơi transaction bắt đầu/kết thúc.
+`@Transactional` in Spring is typically proxy-based. Calling a transactional method from another method on the same object (self-invocation) bypasses the proxy and thus fails to trigger expected transaction behavior under default proxy configuration. When moving methods across classes, verify actual callers, propagation, and where transactions begin and end.
 
-### Kiểm tra rollback rule và lỗi ngoài database
+### Checking rollback rules and non-database failures
 
-Theo cấu hình mặc định phổ biến của Spring, runtime exception và error kích hoạt rollback, còn checked exception không tự động rollback nếu không cấu hình thêm. Khi refactor thay đổi kiểu exception hoặc bọc lỗi, hãy xác nhận rollback rule vẫn phù hợp, ví dụ dùng `rollbackFor` khi cần.
+Under common Spring defaults, runtime exceptions and errors trigger rollback, whereas checked exceptions do not unless configured explicitly. When refactoring changes exception types or wraps errors, verify rollback rules still match—using `rollbackFor` where needed.
 
-Gọi API thanh toán, gửi email hoặc cập nhật hệ thống kho không tự rollback cùng transaction database. Nếu database rollback sau khi API ngoài đã thành công, hai hệ thống có thể lệch trạng thái. Cần kiểm thử các điểm lỗi giữa các bước và thiết kế idempotency, outbox, retry hoặc hành động bù trừ. Đừng viết test kỳ vọng transaction database tự hoàn tác tác dụng phụ HTTP.
+Calling payment APIs, sending emails, or updating warehouse systems does not roll back automatically with a database transaction. If the database rolls back after an external API succeeds, the two systems can drift out of sync. Test failure points between steps and design idempotency, outbox, retries, or compensating actions. Do not write tests expecting a database transaction to undo HTTP side effects.
 
-## 5. Kiểm chứng repository và dữ liệu hiện có
+## 5. Verifying repositories and existing data
 
-Khi thay đổi repository, ORM mapping, truy vấn hoặc cấu trúc bảng, cần xác nhận dữ liệu thực được đọc/ghi đúng. Unit test với mock chỉ kiểm tra cách application gọi port; nó không chứng minh câu SQL, join, khóa, kiểu dữ liệu hay mapping JPA chính xác.
+When changing repositories, ORM mappings, queries, or table schemas, verify that real data reads and writes correctly. Mocked unit tests verify only how application calls a port; they do not prove SQL statements, joins, keys, data types, or JPA mappings are accurate.
 
-Repository integration test nên kiểm tra:
+Repository integration tests should verify:
 
-- Entity/domain mapping giữ nguyên giá trị, nullability và quan hệ cần thiết.
-- Truy vấn theo ID, bộ lọc, sắp xếp và phân trang trả kết quả đúng.
-- Unique constraint, foreign key và optimistic locking hoạt động đúng.
-- Trường hợp không tìm thấy, xung đột đồng thời và dữ liệu cũ được xử lý rõ ràng.
-- Transaction commit/rollback theo ranh giới use case.
+- Entity/domain mappings preserve values, nullability, and required relationships.
+- Lookups by ID, filters, sorting, and pagination return accurate results.
+- Unique constraints, foreign keys, and optimistic locking behave properly.
+- Not-found cases, concurrent conflicts, and legacy records are handled explicitly.
+- Transactions commit/roll back at use case boundaries.
 
-Ví dụ test repository:
+Example repository test:
 
 ```java
 @DataJpaTest
@@ -213,93 +213,93 @@ class OrderRepositoryIT {
 }
 ```
 
-Nếu production sử dụng PostgreSQL, MySQL hoặc SQL Server, nên chạy các test quan trọng với đúng hệ quản trị hoặc một phiên bản tương thích gần bằng Testcontainers. H2 có thể hữu ích cho test nhanh, nhưng không bảo đảm giống production về SQL dialect, collation, locking, isolation và kiểu dữ liệu.
+If production runs PostgreSQL, MySQL, or SQL Server, execute critical tests against the same database engine or a close match using Testcontainers. H2 can be helpful for fast tests, yet it does not guarantee production equivalence for SQL dialects, collations, locking, isolation levels, or data types.
 
-Với dữ liệu hiện có, hãy tạo fixture đại diện cho cả bản ghi cũ và mới. Kiểm tra null, giá trị mặc định, timezone, độ chính xác số thập phân và dữ liệu không còn tuân theo giả định mới. Không chỉ kiểm tra một database sạch vừa tạo từ migration mới.
+For existing data, create fixtures representing both old and new records. Check nulls, defaults, time zones, decimal precision, and legacy records that violate newer assumptions. Do not test only against a clean database created from scratch by fresh migrations.
 
-## 6. Kiểm chứng migration và tương thích giữa phiên bản
+## 6. Verifying migrations and cross-version compatibility
 
-Refactor hệ thống đang chạy thường cần thay đổi schema. Nếu triển khai nhiều instance hoặc rolling deployment, phiên bản cũ và mới có thể cùng truy cập database trong một khoảng thời gian. Một migration phá vỡ tương thích có thể làm phiên bản cũ lỗi ngay khi phiên bản mới bắt đầu triển khai.
+Refactoring a live system often requires schema changes. Under multi-instance or rolling deployments, old and new versions may access the database simultaneously for a period. A breaking migration can crash old instances the moment the new version begins deploying.
 
-Chiến lược **expand-and-contract** chia thay đổi schema thành các bước tương thích:
+The **expand-and-contract** strategy divides schema changes into compatible steps:
 
-1. **Expand:** thêm cột/bảng mới hoặc thay đổi theo cách phiên bản cũ vẫn hoạt động. Nếu cần, cho phép cả cột cũ và mới tồn tại song song.
-2. **Dual compatibility:** triển khai ứng dụng có thể đọc/ghi theo cách tương thích với cả cấu trúc cũ và mới. Có thể backfill dữ liệu theo lô và kiểm tra kết quả.
-3. **Switch:** chuyển đọc sang cấu trúc mới sau khi dữ liệu đã đầy đủ và phiên bản cũ không còn ghi theo cách cũ.
-4. **Contract:** chỉ xóa cột hoặc bảng cũ sau khi mọi instance và tác vụ nền đã chuyển sang cấu trúc mới, và không còn đường rollback cần nó.
+1. **Expand:** add new columns/tables or make changes in a way the old version continues working. Allow old and new columns to coexist if needed.
+2. **Dual compatibility:** deploy application code capable of reading/writing compatibly with both old and new structures. Backfill data in batches and verify results.
+3. **Switch:** switch reads to the new structure once data is complete and old versions no longer write in the old format.
+4. **Contract:** drop old columns or tables only after all instances and background jobs use the new structure and no rollback path requires them.
 
-Ví dụ đổi `customer_name` thành `display_name`: đầu tiên thêm `display_name` nullable; ứng dụng mới ghi cả hai hoặc có cơ chế đồng bộ; backfill dữ liệu cũ; chuyển đọc sang `display_name`; sau một khoảng xác nhận ổn định mới xóa `customer_name`. Trình tự thực tế phụ thuộc cách ứng dụng cũ và mới ghi dữ liệu, nhưng nguyên tắc là không xóa cấu trúc mà một phiên bản đang chạy vẫn cần.
+For example, renaming `customer_name` to `display_name`: first add a nullable `display_name`; have the new app write both or sync them; backfill legacy rows; switch reads to `display_name`; after a stability verification period, drop `customer_name`. Exact steps depend on how old and new apps write data, yet the core principle is never dropping a structure still needed by a running version.
 
-Migration cần được kiểm chứng trên bản sao dữ liệu đại diện về thời gian chạy, khóa, dung lượng và kết quả backfill. Kiểm tra cả đường nâng cấp từ schema hiện tại và khả năng khôi phục. Không nên chỉ chạy migration trên database rỗng.
+Verify migrations on a representative copy of data for runtime duration, locks, storage impact, and backfill accuracy. Test both upgrade paths from the current schema and recovery options. Never test migrations only against an empty database.
 
-## 7. Kiểm chứng khả năng triển khai
+## 7. Verifying deployability
 
-Build thành công không đồng nghĩa ứng dụng có thể chạy trong môi trường đích. Sau thay đổi, cần kiểm tra artifact, cấu hình, secret, kết nối dependency, quyền truy cập và quy trình khởi động.
+A passing build does not guarantee an application can run in its target environment. After changes, check artifacts, configuration, secrets, dependency connectivity, permissions, and startup behavior.
 
-Một checklist triển khai tối thiểu:
+A minimal deployment checklist:
 
-| Hạng mục | Kiểm chứng | Ví dụ lỗi cần phát hiện |
+| Item | Verification | Example failures to catch |
 |---|---|---|
-| Artifact | Build đúng JAR/container image và phiên bản | Thiếu resource hoặc dependency runtime |
-| Configuration | Profile, biến môi trường, secret được nạp | URL database hoặc credential sai |
-| Startup | Ứng dụng khởi động trong môi trường gần production | Bean không được inject, migration lỗi |
-| Readiness | Instance chỉ nhận tải khi sẵn sàng | App đã mở port nhưng chưa kết nối được dependency bắt buộc |
-| Health | Liveness/readiness phản ánh đúng trạng thái | Dependency tạm lỗi khiến mọi instance bị restart liên tục |
-| Database | Migration và quyền schema hoạt động | Tài khoản runtime thiếu quyền hoặc schema chưa tương thích |
-| Shutdown | Dừng nhận request mới và hoàn tất request đang chạy | Request bị cắt hoặc message đang xử lý bị mất |
-| Observability | Log, metric, trace có thể truy vấn | Không xác định được phiên bản hoặc instance gây lỗi |
+| Artifact | Built JAR/container image and version are valid | Missing runtime resources or dependencies |
+| Configuration | Profiles, environment variables, secrets load properly | Wrong database URL or credentials |
+| Startup | App starts in a production-like environment | Unsatisfied bean injection, failing migration |
+| Readiness | Instance accepts traffic only when ready | App opens port before connecting to mandatory dependency |
+| Health | Liveness/readiness accurately reflect status | Transient dependency blip triggers mass pod restarts |
+| Database | Migrations and schema permissions work | Runtime account lacks privileges or schema is incompatible |
+| Shutdown | Stops accepting new requests and drains in-flight work | Requests cut off mid-flight or in-progress messages lost |
+| Observability | Logs, metrics, and traces are queryable | Unable to identify which version or instance produced an error |
 
-Spring Boot Actuator có thể cung cấp health endpoint. Nên tách readiness và liveness theo ý nghĩa: readiness cho biết instance có thể nhận traffic; liveness cho biết tiến trình có cần được khởi động lại hay không. Không đưa mọi dependency bên ngoài vào liveness một cách máy móc, vì một database tạm thời gián đoạn có thể khiến toàn bộ replica cùng bị restart và làm sự cố nặng hơn.
+Spring Boot Actuator can provide health endpoints. Separate readiness and liveness semantically: readiness indicates an instance can serve traffic; liveness indicates whether the process needs restarting. Do not blindly put every external dependency inside liveness, as a brief database outage could restart every replica simultaneously and worsen the incident.
 
-Smoke test sau triển khai nên đi qua một số luồng quan trọng với dữ liệu kiểm thử an toàn: xác thực, đọc dữ liệu, tạo một bản ghi kiểm thử nếu có thể, và xác nhận phản hồi từ các dependency cần thiết. Smoke test không thay thế integration hoặc end-to-end test đầy đủ; nó xác nhận phiên bản vừa triển khai có thể hoạt động ở môi trường đó.
+Post-deployment smoke tests should exercise critical paths with safe test data: authentication, data reads, creating a test record if safe, and confirming responses from required dependencies. Smoke tests do not replace full integration or end-to-end tests; they confirm the newly deployed version operates properly in that environment.
 
-## 8. Triển khai theo từng đợt và chuẩn bị rollback
+## 8. Phased rollouts and preparing rollbacks
 
-Thay đổi lớn nên được triển khai theo phạm vi tăng dần nếu hạ tầng hỗ trợ:
+Large changes should roll out incrementally if infrastructure supports it:
 
-- **Canary:** đưa phiên bản mới tới một tỷ lệ nhỏ traffic hoặc một nhóm instance trước.
-- **Blue-green:** chạy hai môi trường tương đương, chuyển traffic sang môi trường mới khi đạt tiêu chí.
-- **Rolling deployment:** thay instance từng nhóm, theo dõi trạng thái trong suốt quá trình.
+- **Canary:** route a small fraction of traffic or a subset of instances to the new version first.
+- **Blue-green:** run two equivalent environments and switch traffic to the new one once criteria pass.
+- **Rolling deployment:** replace instances in batches while monitoring health throughout.
 
-Không có chiến lược nào phù hợp với mọi ứng dụng. Canary giúp giới hạn phạm vi ảnh hưởng nhưng cần khả năng phân phối và quan sát traffic. Blue-green cần tài nguyên cho hai môi trường và database phải tương thích với cả hai phiên bản trong thời gian chuyển đổi. Rolling deployment tiết kiệm tài nguyên hơn nhưng yêu cầu phiên bản cũ và mới có thể cùng hoạt động.
+No single strategy fits every application. Canary limits blast radius but requires traffic routing and observability. Blue-green needs capacity for two environments and requires database compatibility across both versions during cutover. Rolling deployment uses fewer resources but requires old and new versions to coexist.
 
-Trước khi triển khai, hãy xác định tiêu chí dừng hoặc rollback, ví dụ:
+Before deploying, define stop or rollback criteria, such as:
 
-- Tỷ lệ lỗi 5xx vượt ngưỡng đã thống nhất.
-- p95/p99 tăng đáng kể so với baseline trong khoảng thời gian đủ mẫu.
-- Số giao dịch thất bại, bản ghi trùng hoặc sai lệch dữ liệu tăng.
-- Connection pool, queue depth hoặc tài nguyên vượt ngưỡng vận hành.
-- Health/readiness không ổn định hoặc dependency bắt buộc không thể kết nối.
+- 5xx error rate exceeding an agreed threshold.
+- Significant p95/p99 latency increase over baseline across a sufficient sample window.
+- Rising failed transactions, duplicate records, or data discrepancies.
+- Connection pools, queue depths, or resources exceeding operational thresholds.
+- Unstable health/readiness probes or unreachable mandatory dependencies.
 
-Rollback ứng dụng không nhất thiết khôi phục được database. Nếu migration đã xóa cột hoặc chuyển đổi dữ liệu không thể đảo ngược, việc quay lại binary cũ có thể làm ứng dụng không chạy. Vì vậy, schema tương thích ngược và kế hoạch khôi phục dữ liệu cần được thiết kế trước khi phát hành. Với thay đổi dữ liệu không thể đảo ngược, có thể cần forward-fix hoặc quy trình phục hồi riêng thay vì chạy migration ngược tự động.
+Rolling back the application does not automatically restore the database. If a migration dropped columns or performed irreversible data transformations, reverting to the old binary can break startup or queries. Design backward-compatible schemas and data recovery plans before release. For irreversible data changes, a forward-fix or dedicated recovery procedure may be required rather than automated down-migrations.
 
-## 9. Theo dõi sau triển khai và đối chiếu hành vi
+## 9. Post-deployment monitoring and behavior comparison
 
-Sau khi triển khai, tiếp tục quan sát hệ thống theo cùng các chỉ số đã dùng trước thay đổi. So sánh với baseline theo endpoint, loại giao dịch và phiên bản. Chú ý:
+After deploying, continue tracking the same metrics measured before the change. Compare against the baseline per endpoint, transaction type, and version. Watch:
 
-- Tỷ lệ thành công/thất bại của từng use case.
-- Độ trễ p50/p95/p99 và số request timeout.
-- Lỗi database, thời gian chờ connection, lock wait và số transaction rollback.
-- Số lần gọi hệ thống ngoài, retry, timeout và lỗi callback.
-- Các chỉ số nghiệp vụ như số đơn tạo thành công, số giao dịch bị từ chối, số bản ghi trùng hoặc chênh lệch tổng tiền.
+- Success/failure rates per use case.
+- p50/p95/p99 latency and request timeouts.
+- Database errors, connection wait time, lock waits, and transaction rollbacks.
+- External system calls, retries, timeouts, and callback errors.
+- Business metrics such as successfully created orders, declined transactions, duplicate records, or monetary discrepancies.
 
-Log nên có correlation ID hoặc trace ID để nối các bước qua controller, application service và adapter. Tránh ghi thông tin nhạy cảm như token, mật khẩu, dữ liệu thanh toán đầy đủ hoặc dữ liệu cá nhân không cần thiết. Khi so sánh phiên bản, cần gắn version/build identifier vào metric, log hoặc trace.
+Logs should carry a correlation ID or trace ID to connect steps across controllers, application services, and adapters. Avoid logging sensitive data such as tokens, passwords, full payment details, or unnecessary personal information. When comparing versions, attach version/build identifiers to metrics, logs, and traces.
 
-Đối với thay đổi liên quan tiền, tồn kho hoặc trạng thái đơn hàng, chỉ số kỹ thuật chưa đủ. Có thể đối chiếu tổng số giao dịch, tổng giá trị, số lần chuyển trạng thái và các bản ghi đối soát theo khoảng thời gian. Dùng truy vấn chỉ đọc hoặc báo cáo đã kiểm soát để tránh tạo tải và không sửa dữ liệu production trong quá trình xác minh.
+For changes touching money, inventory, or order statuses, technical metrics alone are not enough. Compare total transaction counts, monetary totals, state transition counts, and reconciliation records over time windows. Use read-only queries or controlled reports to avoid extra load and never modify production data during verification.
 
-## 10. Ví dụ: chuyển xử lý thanh toán sang adapter mới
+## 10. Example: moving payment processing to a new adapter
 
-Giả sử hệ thống cũ gọi trực tiếp SDK thanh toán trong `OrderService`. Ta muốn tách thành `PaymentPort` và `PaymentAdapter` mà vẫn giữ hành vi.
+Suppose the legacy system calls a payment SDK directly inside `OrderService`. We want to extract `PaymentPort` and `PaymentAdapter` while preserving behavior.
 
-Trước khi refactor, hãy ghi nhận:
+Before refactoring, record:
 
-1. Khi thanh toán thành công, trạng thái đơn hàng và mã giao dịch được lưu như thế nào?
-2. Khi nhà cung cấp timeout, hệ thống đánh dấu đơn hàng ở trạng thái nào?
-3. Callback lặp có tạo thêm giao dịch hoặc gửi email nhiều lần không?
-4. Khi database commit thất bại sau khi nhà cung cấp đã thu tiền, hệ thống có cách đối soát hoặc retry không?
-5. API hiện tại có trả cùng mã HTTP và cấu trúc lỗi mà client đang dựa vào không?
+1. When payment succeeds, how are order status and transaction ID saved?
+2. When the provider times out, what status does the order receive?
+3. Do duplicate callbacks create extra transactions or send duplicate emails?
+4. When database commit fails after the provider charged payment, does the system reconcile or retry?
+5. Does the current API return the same HTTP codes and error payloads clients depend on?
 
-Sau đó tách port và adapter:
+Then extract the port and adapter:
 
 ```java
 public interface PaymentPort {
@@ -324,45 +324,45 @@ class HttpPaymentAdapter implements PaymentPort {
 }
 ```
 
-Application service gọi `PaymentPort`, còn adapter biết SDK/HTTP cụ thể. Bộ kiểm chứng sau thay đổi gồm:
+The application service calls `PaymentPort`, while the adapter knows the specific SDK/HTTP details. The post-change verification suite includes:
 
-| Mức | Kiểm tra |
+| Level | Verification |
 |---|---|
-| Unit test application | Thành công cập nhật trạng thái; từ chối không ghi nhận đã thanh toán; timeout chuyển sang trạng thái chờ xác minh theo quy tắc |
-| Contract test adapter | Request, authentication, timeout, response và lỗi nhà cung cấp được ánh xạ đúng |
-| Integration test database | Trạng thái đơn, payment reference và idempotency record được commit/rollback phù hợp |
-| Callback test | Callback lặp hoặc đến sai thứ tự không làm cập nhật trạng thái sai |
-| Deployment smoke test | Cấu hình endpoint/secret đúng, health ổn định và giao dịch sandbox thành công |
-| Production canary | Tỷ lệ thành công, timeout, duplicate và đối soát không xấu hơn baseline |
+| Application unit test | Success updates status; decline does not mark paid; timeout transitions to pending verification per rule |
+| Adapter contract test | Requests, authentication, timeouts, responses, and provider errors map properly |
+| Database integration test | Order status, payment reference, and idempotency record commit/roll back properly |
+| Callback test | Duplicate or out-of-order callbacks do not corrupt status |
+| Deployment smoke test | Endpoint/secret config valid, health stable, sandbox transaction succeeds |
+| Production canary | Success rate, timeouts, duplicates, and reconciliation match or beat baseline |
 
-Nếu các test đều đạt nhưng production có tỷ lệ timeout tăng, cần dừng mở rộng rollout và điều tra network, timeout, connection pool hoặc khác biệt môi trường. Không nên kết luận refactor an toàn chỉ từ việc unit test xanh.
+If all tests pass yet production shows increased timeout rates, halt rollout expansion and investigate networking, timeouts, connection pools, or environment differences. Never conclude a refactoring is safe solely because unit tests are green.
 
-## 11. Chọn bộ kiểm chứng theo mức độ rủi ro
+## 11. Selecting verification suites by risk level
 
-Không cần chạy mọi kiểm tra với cùng tần suất. Có thể phân loại theo phạm vi tác động:
+Not every check needs to run at the same frequency. Categorize by blast radius:
 
-| Loại thay đổi | Kiểm tra tối thiểu nên có | Kiểm tra bổ sung khi phù hợp |
+| Change type | Minimum checks | Additional checks when appropriate |
 |---|---|---|
-| Đổi tên hoặc di chuyển lớp không đổi hành vi | Compile, unit test liên quan, architecture test | Test module/build nếu thay package API |
-| Tách application service hoặc domain behavior | Unit test domain/application, controller regression test | Integration test nếu thay transaction hoặc persistence |
-| Thay repository hoặc query | Repository integration test, test phân trang/lọc/ánh xạ | Load test nếu thay đổi truy vấn quan trọng |
-| Thay transaction hoặc xử lý lỗi | Integration test commit/rollback, concurrency test | Kiểm tra outbox/idempotency nếu có hệ thống ngoài |
-| Thay schema hoặc dữ liệu | Migration test trên dữ liệu đại diện, compatibility test | Backup/restore rehearsal, kiểm tra thời gian migration |
-| Thay cấu hình hoặc cách triển khai | Build artifact, startup, readiness và smoke test | Canary, failover và rollback rehearsal |
+| Rename or move class without behavior change | Compile, relevant unit tests, architecture tests | Module/build tests if API package changed |
+| Extract application service or domain behavior | Domain/application unit tests, controller regression tests | Integration tests if transactions or persistence changed |
+| Replace repository or query | Repository integration tests, pagination/filter/mapping tests | Load tests if critical query changed |
+| Change transaction or error handling | Commit/rollback integration tests, concurrency tests | Outbox/idempotency checks if external systems involved |
+| Change schema or data | Migration tests on representative data, compatibility tests | Backup/restore rehearsal, migration timing check |
+| Change configuration or deployment | Artifact build, startup, readiness, and smoke tests | Canary, failover, and rollback rehearsal |
 
-Đối với hệ thống cũ có test coverage thấp, đừng chờ có một bộ test hoàn hảo mới bắt đầu refactor. Hãy thêm characterization test cho hành vi quan trọng, chọn thay đổi nhỏ, kiểm tra thủ công có ghi nhận ở các điểm chưa tự động hóa và dần bổ sung test khi ranh giới được làm rõ.
+For legacy systems with low test coverage, do not wait for a perfect test suite before refactoring. Add characterization tests for critical behavior, take small steps, perform documented manual checks where automation is missing, and gradually expand test coverage as boundaries become clear.
 
-## 12. Điều kiện để tiếp tục thay đổi
+## 12. Criteria to proceed to the next change
 
-Một thay đổi có thể xem là sẵn sàng cho bước tiếp theo khi:
+A change is ready for the next step when:
 
-1. Hành vi cần giữ hoặc hành vi mới đã được mô tả bằng test hay tiêu chí có thể kiểm tra.
-2. Unit test, integration test và architecture test phù hợp đều đạt.
-3. Transaction commit/rollback, xử lý lỗi và tác dụng phụ bên ngoài đã được kiểm chứng ở đúng ranh giới.
-4. Migration và schema tương thích với phiên bản sẽ cùng tồn tại trong quá trình triển khai.
-5. Artifact khởi động được trong môi trường mục tiêu, health/smoke test đạt và có metric/log để quan sát.
-6. Có tiêu chí dừng rollout, cách phục hồi và người chịu trách nhiệm khi phát hiện sai lệch.
+1. Preserved or new behaviors are specified via tests or verifiable criteria.
+2. Relevant unit, integration, and architecture tests all pass.
+3. Transaction commit/rollback, error handling, and external side effects have been verified at the right boundaries.
+4. Migrations and schemas are compatible with versions that will coexist during deployment.
+5. The artifact boots in the target environment, health/smoke tests pass, and metrics/logs provide visibility.
+6. Rollout stop criteria, recovery procedures, and an owner for investigating discrepancies are in place.
 
-Nếu một tiêu chí chưa đạt, hãy giữ phạm vi thay đổi ở mức có thể điều tra, sửa hoặc quay lại. Không gom thêm refactor khác khi lỗi hiện tại chưa được hiểu rõ; nếu không, mỗi thay đổi mới sẽ làm tăng số giả thuyết cần kiểm tra.
+If any criterion is unmet, keep change scope small enough to investigate, fix, or revert. Do not pile on another refactoring while current errors remain unexplained; otherwise every new change multiplies the hypotheses that must be checked.
 
-Kiểm chứng chức năng, giao dịch và khả năng triển khai là một phần của chính quá trình cải tiến hệ thống hiện có. Khi mỗi bước refactor đều có hành vi được bảo vệ, dữ liệu được kiểm tra và kế hoạch phát hành rõ ràng, nhóm có thể cải thiện cấu trúc bên trong mà vẫn kiểm soát được rủi ro đối với người dùng và hoạt động vận hành.
+Verifying functionality, transactions, and deployability is an integral part of improving an existing system. When every refactoring step has protected behavior, verified data integrity, and a clear release plan, teams can improve internal structure while keeping risk to users and operations under control.

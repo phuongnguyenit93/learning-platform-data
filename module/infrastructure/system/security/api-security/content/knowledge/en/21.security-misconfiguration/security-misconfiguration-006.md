@@ -1,205 +1,205 @@
-# Feature flag và environment config
+# Feature flags and environment configuration
 
-Feature flag và environment config giúp đội phát triển bật/tắt chức năng, triển khai thay đổi theo từng nhóm người dùng và cấu hình ứng dụng cho development, staging hoặc production. Nếu quản lý thiếu chặt chẽ, chúng cũng có thể trở thành nguồn gây lỗi bảo mật API: endpoint quản trị vô tình được mở, xác thực bị tắt ở một môi trường, CORS cho phép origin không tin cậy, debug hoặc actuator lộ ra Internet, hay một tính năng tài chính được bật cho sai tenant.
+Feature flags and environment configurations help development teams toggle functionality, roll out changes to specific user groups, and configure applications for development, staging, or production. If managed carelessly, they can also become a source of API security vulnerabilities: administrative endpoints unintentionally opened, authentication disabled in an environment, CORS permitting untrusted origins, debug or actuator endpoints exposed to the Internet, or a financial feature enabled for the wrong tenant.
 
-Trong bảo mật API, cấu hình quyết định nhiều thuộc tính quan trọng: endpoint nào được phục vụ, hệ thống nào được gọi, credential nào được dùng, giới hạn tài nguyên bao nhiêu, lỗi được hiển thị thế nào và những bước nghiệp vụ nào được phép chạy. Feature flag có thể thay đổi hành vi đó ngay khi ứng dụng đang hoạt động. Vì vậy, cả flag lẫn cấu hình môi trường cần được xem là một phần của security control plane, có chủ sở hữu, quyền thay đổi, kiểm tra, audit và quy trình khôi phục.
+In API security, configuration determines many critical properties: which endpoints are served, which systems are called, which credentials are used, what resource limits apply, how errors are displayed, and which business steps are allowed to run. Feature flags can alter that behavior while the application is running. Therefore, both flags and environment configurations must be treated as part of the security control plane, with owners, change permissions, validation, auditing, and rollback procedures.
 
-Một nguyên tắc cần giữ xuyên suốt: feature flag quyết định tính năng có sẵn trong một phạm vi triển khai; authorization quyết định principal cụ thể có được thực hiện action trên object cụ thể hay không. Bật tính năng không cấp quyền cho người dùng, và tắt tính năng không thay thế quy trình thu hồi quyền.
+One principle must hold throughout: a feature flag determines whether a feature is available within a deployment scope; authorization determines whether a specific principal is allowed to perform an action on a specific object. Enabling a feature does not grant permissions to a user, and disabling a feature does not replace revoking permissions.
 
-## 1. Phân biệt feature flag và environment config
+## 1. Distinguishing feature flags and environment configuration
 
-Hai khái niệm thường được dùng cùng nhau nhưng có mục đích khác nhau:
+These two concepts are often used together but serve different purposes:
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Example |
 |---|---|---|
-| Feature flag | Bật/tắt hoặc chọn biến thể hành vi của một tính năng | Bật API export mới cho 5% tenant |
-| Release flag | Điều khiển quá trình phát hành một phiên bản chức năng | Chỉ bật luồng checkout mới ở staging trước |
-| Operational flag | Cho phép vận hành dừng hoặc giới hạn một hoạt động | Tạm ngừng tạo export khi hệ thống lưu trữ quá tải |
-| Experiment flag | Chọn biến thể để đo lường trải nghiệm | So sánh hai cách sắp xếp kết quả tìm kiếm |
-| Environment config | Cung cấp giá trị cấu hình theo môi trường triển khai | Database endpoint, CORS origins, timeout |
-| Security policy config | Xác định chính sách bảo mật có hiệu lực | Issuer/audience, giới hạn upload, allowlist outbound host |
-| Secret | Cung cấp credential hoặc khóa bí mật | Database password, API key, signing key |
+| Feature flag | Enable/disable or select a behavior variant of a feature | Enable the new export API for 5% of tenants |
+| Release flag | Control the rollout of a feature version | Enable the new checkout flow in staging first |
+| Operational flag | Allow operations to pause or limit an activity | Temporarily halt export creation when storage is overloaded |
+| Experiment flag | Select a variant to measure user experience | Compare two ways of sorting search results |
+| Environment config | Supply configuration values per deployment environment | Database endpoint, CORS origins, timeouts |
+| Security policy config | Define the active security policy | Issuer/audience, upload limits, outbound host allowlists |
+| Secret | Supply credentials or cryptographic keys | Database passwords, API keys, signing keys |
 
-Feature flag thường thay đổi trong thời gian chạy và có thể nhắm đến một nhóm người dùng hoặc tenant. Environment config thường được xác định khi triển khai hoặc nạp lại theo một quy trình có kiểm soát. Secret là loại dữ liệu nhạy cảm riêng, cần kho lưu trữ và quyền truy cập chặt chẽ; không nên coi secret như một flag hoặc giá trị cấu hình thông thường.
+Feature flags typically change at runtime and can target a specific group of users or tenants. Environment configuration is typically set at deployment time or reloaded through a controlled process. Secrets are a distinct class of sensitive data requiring dedicated storage and strict access controls; never treat a secret like a regular flag or configuration value.
 
-### 1.1. Ví dụ trong API
+### 1.1. Example in an API
 
-Một dịch vụ có thể có các cấu hình:
+A service may have the following settings:
 
-- Flag new-invoice-export quyết định tenant nào được dùng luồng export mới.
-- Cấu hình MAX_EXPORT_ROWS giới hạn số dòng của một lần export trong môi trường.
-- Security policy quy định endpoint export yêu cầu permission INVOICE_EXPORT.
-- Secret lưu credential để ghi file vào object storage.
+- The `new-invoice-export` flag determines which tenants can use the new export flow.
+- The `MAX_EXPORT_ROWS` setting limits the number of rows per export in that environment.
+- Security policy requires the `INVOICE_EXPORT` permission on the export endpoint.
+- A secret stores the credentials used to write files to object storage.
 
-Bốn giá trị này có liên quan nhưng không thể thay thế nhau. Nếu flag export bật, server vẫn phải kiểm tra permission và phạm vi invoice. Nếu giới hạn export được đặt quá cao, một tenant có thể gây quá tải. Nếu secret bị lộ, kẻ tấn công có thể truy cập storage ngay cả khi flag đã tắt.
+These four values are related but not interchangeable. If the export flag is enabled, the server must still verify permissions and invoice scope. If the export limit is set too high, a single tenant can overload the system. If the secret leaks, attackers can access storage even when the flag is off.
 
-## 2. Feature flag không phải cơ chế authorization
+## 2. Feature flags are not an authorization mechanism
 
-Một lỗi thiết kế phổ biến là dùng flag để quyết định ai được truy cập API. Ví dụ, frontend chỉ hiển thị nút quản trị khi flag bật, còn server cho phép mọi request đến endpoint tương ứng. Người dùng có thể gọi trực tiếp endpoint mà không cần giao diện.
+A common design mistake is using a flag to decide who can access an API. For example, the frontend displays an admin button only when a flag is enabled, while the server allows every request to the corresponding endpoint. Users can call the endpoint directly without going through the UI.
 
-Feature flag chỉ nên quyết định chức năng có được triển khai hoặc cung cấp trong một phạm vi hay không. Mỗi request vẫn phải đi qua các lớp bảo vệ:
+Feature flags should only determine whether a capability is deployed or offered within a scope. Every request must still pass through the defense layers:
 
-1. Xác thực principal và credential.
-2. Kiểm tra function permission cho endpoint/action.
-3. Kiểm tra object và tenant scope.
-4. Kiểm tra field, trạng thái và điều kiện nghiệp vụ.
-5. Kiểm tra feature có được bật cho deployment/tenant hay không.
-6. Ghi audit và thực hiện side effect trong transaction phù hợp.
+1. Authenticate the principal and credentials.
+2. Check function-level permission for the endpoint/action.
+3. Check object and tenant scope.
+4. Check field, state, and business rules.
+5. Check whether the feature is enabled for the deployment/tenant.
+6. Record audit events and execute side effects within an appropriate transaction.
 
-Thứ tự cụ thể có thể thay đổi theo kiến trúc, nhưng không được để việc bật flag bỏ qua các bước authorization.
+The exact ordering may vary by architecture, but enabling a flag must never bypass authorization checks.
 
-### 2.1. Ma trận feature và quyền
+### 2.1. Feature and permission matrix
 
-| Feature | Flag bật | Authorization | Kết quả |
+| Feature | Flag enabled | Authorization | Outcome |
 |---|---|---|---|
-| Export invoice | Có | User có INVOICE_EXPORT, invoice thuộc phạm vi được phép | Cho phép theo quota và policy |
-| Export invoice | Có | User không có permission | Từ chối |
-| Export invoice | Tắt | User có permission | Tính năng chưa được cung cấp; không thực hiện export |
-| Admin role editor | Có | Principal không có USER_ROLE_MANAGE | Từ chối |
-| Admin role editor | Tắt | Principal có quyền quản trị | Tính năng bị tắt theo rollout/incident policy |
+| Export invoice | Yes | User has `INVOICE_EXPORT`, invoice is within allowed scope | Allowed subject to quotas and policies |
+| Export invoice | Yes | User lacks permission | Denied |
+| Export invoice | No | User has permission | Feature is not yet available; export does not execute |
+| Admin role editor | Yes | Principal lacks `USER_ROLE_MANAGE` | Denied |
+| Admin role editor | No | Principal has administrative permission | Feature is disabled per rollout/incident policy |
 
-Flag có thể làm tính năng không khả dụng với cả người có quyền, ví dụ khi đang rollout hoặc xảy ra sự cố. Flag không thể biến principal không có quyền thành principal được phép.
+A flag can make a feature unavailable even to authorized users, such as during a staged rollout or an incident. A flag can never turn an unauthorized principal into an authorized one.
 
-### 2.2. Không tin flag hoặc role do client gửi
+### 2.2. Do not trust flags or roles sent by clients
 
-Không nhận các giá trị như isAdmin, featureEnabled, tenantTier, permissions hoặc environment từ request body/header để quyết định security policy. Client có thể sửa JavaScript, gọi API trực tiếp hoặc tạo request khác với giao diện chính thức.
+Never accept values such as `isAdmin`, `featureEnabled`, `tenantTier`, `permissions`, or `environment` from the request body or headers to determine security policy. Clients can alter JavaScript, call APIs directly, or craft requests outside the official UI.
 
-Nếu ứng dụng cần gửi thông tin biến thể giao diện cho client, thông tin đó chỉ phục vụ hiển thị. Server phải tự đánh giá flag bằng cấu hình tin cậy và tenant/principal context đã xác thực. Không để header tùy ý như X-Feature-Enabled: true mở endpoint hoặc bỏ qua validation.
+If the application sends UI variant info to the client, that info is strictly for presentation. The server must evaluate flags independently using trusted configuration and the authenticated tenant/principal context. Never let an arbitrary header like `X-Feature-Enabled: true` open an endpoint or bypass validation.
 
-## 3. Thiết kế và quản lý vòng đời feature flag
+## 3. Designing and managing the feature flag lifecycle
 
-Mỗi flag cần có định nghĩa rõ ràng trước khi được tạo:
+Every flag must have a clear definition before creation:
 
-- Tên ổn định, mô tả mục đích và loại flag.
-- Owner chịu trách nhiệm nghiệp vụ và kỹ thuật.
-- Phạm vi áp dụng: toàn hệ thống, môi trường, tenant, user hoặc client.
-- Giá trị mặc định và hành vi khi flag provider không khả dụng.
-- Điều kiện bật/tắt và tiêu chí rollout.
-- Các dependency, endpoint và workflow bị ảnh hưởng.
-- Ngày tạo, ngày xem xét lại và thời hạn loại bỏ.
-- Quyền được phép tạo, thay đổi và phê duyệt flag.
+- Stable name, purpose description, and flag type.
+- Business and technical owners.
+- Applicability scope: system-wide, environment, tenant, user, or client.
+- Default value and behavior when the flag provider is unavailable.
+- Enable/disable conditions and rollout criteria.
+- Affected dependencies, endpoints, and workflows.
+- Creation date, review date, and removal deadline.
+- Permissions required to create, modify, and approve the flag.
 
-Không tạo flag mà không có owner hoặc không biết nó điều khiển hành vi nào. Flag cũ có thể bị quên và trở thành nhánh code không còn được kiểm thử; số lượng flag tăng không kiểm soát cũng làm policy khó hiểu và dễ cấu hình sai.
+Do not create flags without an owner or without knowing what behavior they control. Old flags can be forgotten and become untested code branches; an uncontrolled proliferation of flags also makes policies hard to reason about and easy to misconfigure.
 
-### 3.1. Phân loại theo mức độ ảnh hưởng
+### 3.1. Classification by impact level
 
-| Loại flag | Ví dụ | Kiểm soát cần chú ý |
+| Flag type | Example | Controls to emphasize |
 |---|---|---|
-| UI/release | Hiển thị màn hình mới | Không dựa vào flag UI để bảo vệ endpoint |
-| Business capability | Bật tính năng tạo invoice mới | Kiểm tra quyền, tenant, quota và workflow |
-| Financial/security-sensitive | Bật refund tự động hoặc thay đổi payout | Phê duyệt, audit, giới hạn phạm vi và fail-safe |
-| Operational kill switch | Dừng tạo job hoặc gọi provider | Xác định side effect đang chạy và cách phục hồi |
-| Experiment | Chọn biến thể giao diện | Không dùng biến thể để thay đổi quyền hoặc dữ liệu bảo mật |
+| UI/release | Display a new screen | Do not rely on UI flags to protect endpoints |
+| Business capability | Enable a new invoice creation feature | Enforce permissions, tenant scope, quotas, and workflow checks |
+| Financial/security-sensitive | Enable automated refunds or modify payouts | Approvals, auditing, scope limits, and fail-safe defaults |
+| Operational kill switch | Halt job creation or provider calls | Define handling of in-flight side effects and recovery steps |
+| Experiment | Select a UI variant | Never use experiments to alter permissions or protected data |
 
-Flag điều khiển hành động tài chính, cấp quyền, dữ liệu nhạy cảm hoặc giao tiếp diện rộng cần được xem xét như thay đổi security policy. Cần có người phê duyệt, lịch sử thay đổi và cách kiểm tra trước khi áp dụng.
+Flags controlling financial actions, privilege grants, sensitive data, or broad external communication must be governed like security policy changes. They require approvers, change history, and pre-application verification.
 
-### 3.2. Tránh flag vĩnh viễn
+### 3.2. Avoiding permanent flags
 
-Release flag nên có điều kiện kết thúc: sau khi rollout hoàn tất, xóa nhánh cũ và xóa flag. Operational flag có thể tồn tại lâu hơn nhưng cần owner, mô tả, runbook và kiểm tra định kỳ.
+Release flags should have an exit condition: once rollout is complete, remove the old branch and delete the flag. Operational flags may persist longer, but still require an owner, description, runbook, and periodic reviews.
 
-Một danh mục flag hữu ích gồm:
+A useful flag inventory categorizes:
 
-- Flag đang rollout.
-- Flag đã bật toàn bộ và cần loại bỏ.
-- Flag đang tắt do incident.
-- Flag hết hạn nhưng chưa được dọn.
-- Flag không còn được code tham chiếu.
+- Flags actively rolling out.
+- Flags at 100% awaiting cleanup.
+- Flags disabled due to incidents.
+- Expired flags not yet cleaned up.
+- Flags no longer referenced in code.
 
-Không xóa flag chỉ vì giá trị hiện tại là false; trước tiên xác định code path, dashboard, automation và runbook còn phụ thuộc hay không.
+Do not delete a flag merely because its current value is `false`; first verify whether any code paths, dashboards, automations, or runbooks still depend on it.
 
-## 4. Đánh giá flag theo tenant và principal
+## 4. Evaluating flags by tenant and principal
 
-Trong hệ thống multi-tenant, flag targeting phải dùng tenant context đã được xác minh. Một user có thể thuộc nhiều tenant, và một tenant có thể có nhiều role. Flag cần xác định rõ nhắm đến tenant, user, API client hay deployment.
+In multi-tenant systems, flag targeting must rely on verified tenant context. A user may belong to multiple tenants, and a tenant may have multiple roles. Flags must explicitly specify whether they target a tenant, user, API client, or deployment.
 
-Các nguyên tắc:
+Principles:
 
-- Lấy tenant từ security context hoặc membership đã xác minh.
-- Không tin tenant ID tùy ý trong query/body để chọn nhóm được bật flag.
-- Tách cấu hình rollout theo tenant khỏi permission của từng user.
-- Không dùng email, số điện thoại hoặc dữ liệu cá nhân làm targeting key nếu không cần.
-- Có hành vi rõ khi tenant không có cấu hình riêng.
-- Không để cache flag của tenant A được dùng cho tenant B.
+- Obtain the tenant from the verified security context or checked membership.
+- Never trust an arbitrary tenant ID in query parameters or request bodies to select flag-enabled cohorts.
+- Separate tenant rollout configuration from per-user permissions.
+- Avoid using email addresses, phone numbers, or personal data as targeting keys unless necessary.
+- Define explicit behavior when a tenant lacks custom configuration.
+- Prevent tenant A's cached flag results from being served to tenant B.
 
-### 4.1. Ví dụ targeting an toàn
+### 4.1. Secure targeting example
 
-Giả sử luồng invoice export mới chỉ được bật cho một nhóm tenant tham gia pilot. Server có thể:
+Suppose the new invoice export flow is enabled only for pilot tenants. The server can:
 
-1. Xác thực caller.
-2. Xác định tenant từ membership đã kiểm tra.
-3. Kiểm tra flag cho tenant đó.
-4. Kiểm tra permission INVOICE_EXPORT.
-5. Kiểm tra invoice thuộc tenant và user có quyền đọc.
-6. Kiểm tra quota, row limit và concurrency.
-7. Tạo export job với tenant context tin cậy.
+1. Authenticate the caller.
+2. Resolve the tenant from verified membership.
+3. Evaluate the flag for that tenant.
+4. Check the `INVOICE_EXPORT` permission.
+5. Verify the invoice belongs to the tenant and the user has read access.
+6. Check quotas, row limits, and concurrency limits.
+7. Create the export job with the trusted tenant context.
 
-Việc tenant nằm trong nhóm pilot chỉ cho phép tenant sử dụng phiên bản chức năng mới; không cấp quyền export cho mọi thành viên của tenant.
+Being in the pilot cohort only allows the tenant to use the new feature version; it does not grant export permission to every member of that tenant.
 
-### 4.2. Cache và tính nhất quán
+### 4.2. Caching and consistency
 
-Flag thường được cache để giảm latency. Cần xác định:
+Flags are often cached to reduce latency. Define:
 
-- Cache key gồm những chiều nào: environment, tenant, flag và có thể user/client.
-- TTL tối đa và cơ chế invalidation.
-- Hành vi khi cấu hình đổi nhưng cache chưa cập nhật.
-- Cách tránh dùng kết quả của tenant khác.
-- Cách xử lý khi flag provider hoặc cache không khả dụng.
+- Cache key dimensions: environment, tenant, flag, and possibly user/client.
+- Maximum TTL and invalidation mechanisms.
+- Behavior when configuration changes before caches expire.
+- Safeguards against cross-tenant cache bleed.
+- Handling when the flag provider or cache is unavailable.
 
-Với kill switch hoặc flag bảo vệ thao tác có tác động lớn, TTL quá dài có thể làm một instance tiếp tục cho phép action sau khi flag đã bị tắt. Cân nhắc push invalidation, polling ngắn, versioned config hoặc cơ chế kiểm tra trực tiếp ở thời điểm thực thi. Không giả định mọi instance nhận thay đổi cùng lúc.
+For kill switches or flags guarding high-impact operations, an overly long TTL can allow an instance to keep permitting actions after the flag was turned off. Consider push invalidation, short polling, versioned configs, or direct checks at execution time. Never assume all instances receive updates simultaneously.
 
-## 5. Fail-safe và secure default cho flag
+## 5. Fail-safe and secure defaults for flags
 
-Không có một giá trị fallback đúng cho mọi flag. Hành vi khi flag service lỗi phải được quyết định theo tác động của tính năng.
+No single fallback value fits every flag. Behavior when the flag service fails must match the impact of the feature.
 
-| Loại flag | Fallback thường cân nhắc | Lý do |
+| Flag type | Typical fallback to consider | Reason |
 |---|---|---|
-| Tính năng mới chưa rollout | Tắt | Tránh vô tình mở tính năng chưa sẵn sàng |
-| Action tài chính nhạy cảm | Tắt hoặc chuyển manual review | Tránh thực hiện side effect khi không xác định policy |
-| Kiểm soát bảo vệ bắt buộc | Dùng policy an toàn đã đóng gói và xác minh | Không để lỗi flag provider làm tắt authentication/authorization |
-| Tính năng đọc ít rủi ro | Có thể dùng giá trị cache gần nhất theo thời hạn | Duy trì khả năng phục vụ có giới hạn |
-| Kill switch | Cần thiết kế đường vận hành độc lập và được kiểm soát | Tắt nhanh nhưng không phụ thuộc duy nhất vào dịch vụ đang lỗi |
+| Unreleased new feature | Off | Prevent unintentionally exposing unready features |
+| Sensitive financial action | Off or route to manual review | Avoid executing side effects when policy is uncertain |
+| Mandatory security guard | Use packaged, verified safe policy | Never let a flag provider outage disable authentication/authorization |
+| Low-risk read feature | May use most recent cached value within TTL | Preserve bounded availability |
+| Kill switch | Requires an independent, controlled operational path | Disable quickly without depending solely on a failing service |
 
-Không dùng feature flag để bật/tắt authentication, authorization hoặc validation cốt lõi theo cách có thể vô tình mở quyền khi provider lỗi. Nếu cần chế độ khẩn cấp, phải định nghĩa rõ state, quyền thay đổi, audit và hành vi của từng instance.
+Never use feature flags to toggle core authentication, authorization, or validation in a way that could accidentally open access when a provider fails. If an emergency mode is needed, explicitly define its state, change permissions, auditing, and per-instance behavior.
 
-### 5.1. Kill switch không phải rollback hoàn chỉnh
+### 5.1. A kill switch is not a complete rollback
 
-Kill switch có thể ngăn tạo operation mới, nhưng không tự hoàn tác side effect đã xảy ra. Ví dụ tắt flag refund tự động không thu hồi khoản refund đã gửi đến provider. Một kill switch tốt cần nêu rõ:
+A kill switch can block new operations from starting, but it does not automatically undo side effects that already occurred. For example, disabling an automated refund flag does not recall refunds already sent to a payment provider. A well-designed kill switch specifies:
 
-- Chặn request mới hay cả job đang chờ?
-- Job đang chạy được hoàn tất, hủy hay chuyển sang review?
-- Callback đến sau khi tắt flag được xử lý thế nào?
-- Có cần đối soát operation đang pending không?
-- Ai được bật lại và cần điều kiện phê duyệt nào?
+- Does it block new requests only, or queued jobs as well?
+- Are in-flight jobs allowed to finish, canceled, or routed to review?
+- How are callbacks arriving after the flag is disabled handled?
+- Are pending operations reconciled afterward?
+- Who may re-enable it and under what approval conditions?
 
-Đối với workflow tài chính, không nên hủy mù quáng các bước reconciliation hoặc callback chỉ vì đã tắt tính năng khởi tạo mới.
+For financial workflows, do not blindly drop reconciliation steps or callbacks simply because new initiation was turned off.
 
-## 6. Environment config và tách biệt môi trường
+## 6. Environment configuration and environment isolation
 
-Development, test, staging và production có dữ liệu, credential, endpoint và mức truy cập khác nhau. Cấu hình cần ngăn một môi trường vô tình dùng tài nguyên hoặc quyền của môi trường khác.
+Development, test, staging, and production have different data, credentials, endpoints, and access levels. Configuration must prevent one environment from accidentally using another environment's resources or privileges.
 
-| Thuộc tính | Development/Test | Staging | Production |
+| Property | Development/Test | Staging | Production |
 |---|---|---|---|
-| Dữ liệu | Synthetic hoặc đã giả danh hóa | Dữ liệu thử nghiệm được kiểm soát | Dữ liệu thật theo policy |
-| Credential | Credential riêng, quyền thấp | Credential riêng cho sandbox/pre-prod | Secret production, quyền tối thiểu |
-| API provider | Mock/sandbox | Sandbox hoặc endpoint kiểm thử | Endpoint chính thức đã allowlist |
-| Debug | Có thể bật trong môi trường cô lập | Hạn chế | Tắt hoặc chỉ truy cập nội bộ có kiểm soát |
-| API docs | Nội bộ | Có kiểm soát | Không công khai ngoài chủ đích |
-| CORS | Origin dev cụ thể | Origin staging cụ thể | Origin production đã phê duyệt |
-| Rate limit | Phù hợp test | Gần với production | Theo tải và SLA |
-| Logging | Debug có kiểm soát, không dùng secret thật | Cấu trúc gần production | Redaction, retention và access control |
+| Data | Synthetic or anonymized | Controlled test data | Real data governed by policy |
+| Credentials | Dedicated, low privilege | Dedicated sandbox/pre-prod credentials | Production secrets, least privilege |
+| API providers | Mock/sandbox | Sandbox or test endpoints | Allowlisted official endpoints |
+| Debug | Enabled in isolated environments | Restricted | Off or strictly controlled internal access |
+| API docs | Internal | Controlled | Not public unintentionally |
+| CORS | Specific dev origins | Specific staging origins | Approved production origins |
+| Rate limits | Sized for testing | Close to production | Sized for traffic and SLAs |
+| Logging | Controlled debug, no real secrets | Near-production structure | Redaction, retention, and access control |
 
-Không sao chép nguyên cấu hình production sang máy developer hoặc CI. Không dùng dữ liệu production thật trong môi trường test nếu chưa có cơ chế giả danh hóa và phê duyệt phù hợp.
+Never copy raw production configuration onto developer workstations or CI runners. Never use real production data in test environments without proper anonymization and approval.
 
-### 6.1. Không suy đoán môi trường từ request
+### 6.1. Do not infer environment from requests
 
-Không cho client tự chọn environment bằng header, query hoặc body. Môi trường phải do deployment và cấu hình hạ tầng xác định. Nếu request gửi X-Environment: production, server không được chuyển sang credential hoặc endpoint production dựa trên giá trị đó.
+Never let clients select the environment via headers, query parameters, or request bodies. The environment must be determined by deployment and infrastructure configuration. If a request sends `X-Environment: production`, the server must never switch to production credentials or endpoints based on that value.
 
-Tương tự, không dùng hostname hoặc header không được xác minh để quyết định bật debug, bỏ TLS, thay đổi CORS hoặc chuyển sang database khác. Reverse proxy header chỉ đáng tin khi request đến từ proxy được cấu hình tin cậy và các header cũ đã được loại bỏ/ghi đè.
+Similarly, never use unverified hostnames or headers to decide whether to enable debug mode, skip TLS, alter CORS, or switch databases. Reverse proxy headers are trustworthy only when requests arrive from a trusted, properly configured proxy that strips/overwrites prior headers.
 
-### 6.2. Cấu hình phải có kiểu và validation
+### 6.2. Configuration must be typed and validated
 
-Tránh đọc mọi giá trị cấu hình dưới dạng chuỗi rồi tự chuyển đổi ở nhiều nơi. Dùng cấu trúc có kiểu, kiểm tra range và fail startup khi cấu hình bắt buộc sai.
+Avoid reading every configuration value as a raw string and converting it across scattered places. Use strongly typed structures, validate ranges, and fail startup if mandatory configuration is invalid.
 
-Ví dụ với Spring Boot:
+Spring Boot example:
 
 ~~~java
 @ConfigurationProperties(prefix = "security.api")
@@ -213,276 +213,276 @@ public record ApiSecurityProperties(
 ) {}
 ~~~
 
-Các annotation chỉ là ví dụ. Cần bổ sung validator cho URL/scheme/host, kiểm tra giá trị trùng, kiểm tra timeout dương và quy tắc liên trường. Không để ứng dụng khởi động với giá trị rỗng hoặc không hợp lệ rồi âm thầm dùng default rộng quyền.
+These annotations are examples only. Add validators for URLs/schemes/hosts, duplicate checks, positive timeouts, and cross-field rules. Never allow the application to start with empty or invalid values and silently fall back to overly permissive defaults.
 
-## 7. Cấu hình bảo mật API cần kiểm soát chặt
+## 7. API security configurations requiring strict control
 
-Một số cấu hình có ảnh hưởng trực tiếp đến ranh giới bảo mật:
+Certain settings directly affect security boundaries:
 
-| Nhóm cấu hình | Ví dụ sai | Hành vi an toàn cần hướng tới |
+| Configuration group | Unsafe example | Target secure behavior |
 |---|---|---|
-| Authentication | Cho phép anonymous trên endpoint cần đăng nhập | Mặc định yêu cầu xác thực; public route được khai báo rõ |
-| Authorization | Bỏ qua method security hoặc bật quyền quá rộng | Permission rõ theo function và object policy |
-| CORS | Cho phép mọi origin cùng credential | Allowlist origin cụ thể; chỉ bật credential khi cần |
-| TLS/proxy | Tin forwarded header từ mọi nguồn | Chỉ tin proxy đã xác minh; cấu hình TLS đúng |
-| Error handling | Trả stack trace và config | Error response ổn định, chi tiết nội bộ chỉ ở log kiểm soát |
-| Debug/actuator | Public heap dump, env, metrics hoặc shutdown | Chỉ expose endpoint vận hành cần thiết trên network/identity được bảo vệ |
-| API docs | Swagger UI hoặc schema quản trị công khai ngoài chủ đích | Giới hạn môi trường, mạng và quyền truy cập |
-| Rate limit | Không giới hạn hoặc chỉ giới hạn theo IP | Giới hạn theo principal/tenant/client/action và global capacity |
-| Upload/body | Không có byte limit hoặc parser limit | Giới hạn kích thước, thời gian, nesting và số phần tử |
-| Outbound integration | URL bất kỳ hoặc redirect tùy ý | Host/scheme allowlist, timeout và response limits |
-| Cookie/session | Cookie thiếu Secure/HttpOnly/SameSite phù hợp | Cấu hình theo loại client và threat model |
-| Logging | Ghi token hoặc payload nhạy cảm | Redaction, access control và retention |
+| Authentication | Allowing anonymous access on protected endpoints | Require authentication by default; declare public routes explicitly |
+| Authorization | Skipping method security or granting overly broad roles | Explicit permissions per function and object policy |
+| CORS | Allowing all origins with credentials | Allowlist specific origins; enable credentials only when needed |
+| TLS/proxy | Trusting forwarded headers from any source | Trust only verified proxies; configure TLS properly |
+| Error handling | Returning stack traces and configs | Stable error responses; internal details only in controlled logs |
+| Debug/actuator | Public heap dumps, env, metrics, or shutdown | Expose only required operational endpoints on protected networks/identities |
+| API docs | Swagger UI or admin schemas unintentionally public | Restrict by environment, network, and access permissions |
+| Rate limits | Unlimited or IP-only limits | Enforce limits by principal/tenant/client/action and global capacity |
+| Upload/body | No byte limits or parser limits | Bound size, time, nesting depth, and element counts |
+| Outbound integrations | Arbitrary URLs or unchecked redirects | Host/scheme allowlists, timeouts, and response limits |
+| Cookies/sessions | Cookies missing appropriate `Secure`/`HttpOnly`/`SameSite` | Configure per client type and threat model |
+| Logging | Logging tokens or sensitive payloads | Redaction, access control, and retention |
 
-### 7.1. CORS là cấu hình, không phải authorization
+### 7.1. CORS is configuration, not authorization
 
-CORS kiểm soát việc browser cho phép JavaScript từ origin nào đọc response. Nó không ngăn mọi client khác gọi API và không thay thế authentication hoặc authorization. Không dùng CORS như hàng rào bảo vệ endpoint admin.
+CORS controls which origins' JavaScript the browser permits to read responses. It does not prevent non-browser clients from calling the API and does not replace authentication or authorization. Never use CORS as a barrier to protect admin endpoints.
 
-Trong production, khai báo origin chính xác theo scheme, host và port. Không phản chiếu Origin tùy ý, và không kết hợp wildcard origin với credential. Kiểm tra cả preflight method/header và cấu hình credential theo đúng nhu cầu.
+In production, declare exact origins by scheme, host, and port. Never reflect `Origin` arbitrarily, and never combine wildcard origins with credentials. Verify preflight methods/headers and credential settings against real requirements.
 
-### 7.2. Debug, actuator và API documentation
+### 7.2. Debug, actuator, and API documentation
 
-Debug endpoint, environment dump, heap dump, metrics và actuator có thể tiết lộ biến môi trường, đường dẫn nội bộ, trạng thái dependency hoặc thông tin vận hành. Chỉ expose endpoint cần thiết, giới hạn mạng và xác thực/authorization riêng.
+Debug endpoints, environment dumps, heap dumps, metrics, and actuators can disclose environment variables, internal paths, dependency states, or operational details. Expose only needed endpoints with network restrictions and separate authentication/authorization.
 
-API documentation cũng có thể tiết lộ endpoint nội bộ, schema nhạy cảm và operation quản trị. Không dựa vào việc URL khó đoán. Nếu docs cần có trong production, hãy giới hạn đối tượng truy cập và không công bố secret/example chứa dữ liệu thật.
+API documentation can also reveal internal endpoints, sensitive schemas, and administrative operations. Do not rely on obscure URLs. If docs are needed in production, restrict who can access them and never publish real secrets or real user data in examples.
 
-### 7.3. Proxy và forwarded headers
+### 7.3. Proxies and forwarded headers
 
-Ứng dụng sau reverse proxy có thể dùng X-Forwarded-For, X-Forwarded-Proto hoặc Forwarded để xác định client IP và scheme. Nếu tin các header này từ request Internet trực tiếp, attacker có thể giả IP, vượt rate limit hoặc tạo URL callback sai.
+Applications behind reverse proxies may use `X-Forwarded-For`, `X-Forwarded-Proto`, or `Forwarded` to determine client IP and scheme. Trusting these headers from direct Internet requests allows attackers to spoof IPs, bypass rate limits, or forge callback URLs.
 
-Chỉ cấu hình trusted proxy ranges/instances; proxy phải ghi đè header do client gửi. Kiểm thử đường đi trực tiếp đến application port nếu kiến trúc yêu cầu mọi traffic phải qua gateway.
+Configure only trusted proxy ranges/instances; proxies must overwrite client-supplied headers. Test direct access paths to the application port when architecture mandates that all traffic go through the gateway.
 
-## 8. Quản lý nguồn cấu hình và thay đổi runtime
+## 8. Managing configuration sources and runtime changes
 
-Cấu hình có thể đến từ file, environment variable, secret manager, config server, database hoặc feature flag platform. Cần xác định thứ tự ưu tiên và nguồn nào là authoritative.
+Configuration may originate from files, environment variables, secret managers, config servers, databases, or feature flag platforms. Define clear precedence and which source is authoritative.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ cho phép nguồn cấu hình được phê duyệt.
-- Xác thực và phân quyền truy cập config server/secret manager.
-- Dùng TLS và workload identity cho kết nối giữa ứng dụng và control plane.
-- Validate cấu hình trước khi áp dụng.
-- Không để request của người dùng ghi trực tiếp vào runtime config.
-- Gắn version, timestamp, actor và lý do cho thay đổi.
-- Giữ khả năng rollback về một version đã xác minh.
-- Không cho phép giá trị cấu hình chứa biểu thức được thực thi tùy ý.
+- Allow only approved configuration sources.
+- Authenticate and authorize access to config servers and secret managers.
+- Use TLS and workload identity for communication between applications and the control plane.
+- Validate configuration before applying it.
+- Never allow user requests to write directly into runtime configuration.
+- Attach version, timestamp, actor, and justification to every change.
+- Retain the ability to roll back to a verified version.
+- Never allow configuration values to contain arbitrarily evaluated expressions.
 
-### 8.1. Cấu hình bất biến và cấu hình runtime
+### 8.1. Immutable vs. runtime configuration
 
-Một số giá trị nên chỉ thay đổi khi triển khai, như listen port, trust store hoặc database endpoint. Một số giá trị có thể thay đổi runtime, như rollout percentage hoặc kill switch. Phân loại rõ giúp giảm số đường thay đổi và tránh ứng dụng nạp một phần cấu hình mới trong khi các phần khác vẫn cũ.
+Some values should change only at deployment time, such as listen ports, trust stores, or database endpoints. Other values can change at runtime, such as rollout percentages or kill switches. Clear separation reduces change paths and avoids situations where an application loads half of a new configuration while retaining stale parts.
 
-Nếu cần reload runtime, hãy:
+When runtime reload is required:
 
-1. Nhận bản cấu hình có version.
-2. Xác thực nguồn và quyền thay đổi.
-3. Validate toàn bộ cấu hình như một đơn vị.
-4. Kiểm tra tương thích với phiên bản ứng dụng.
-5. Áp dụng nguyên tử hoặc chuyển sang version mới hoàn chỉnh.
-6. Ghi audit và metric kết quả.
-7. Rollback nếu health check hoặc invariant không đạt.
+1. Fetch a versioned configuration bundle.
+2. Authenticate the source and change permissions.
+3. Validate the entire configuration as a single unit.
+4. Check compatibility with the running application version.
+5. Apply atomically or switch cleanly to the complete new version.
+6. Record audit events and metrics for the outcome.
+7. Roll back if health checks or invariants fail.
 
-Không cập nhật rời rạc các field security quan trọng theo thứ tự có thể tạo trạng thái trung gian không an toàn.
+Never update critical security fields piecemeal in an order that creates an insecure intermediate state.
 
-### 8.2. Phát hiện config drift
+### 8.2. Detecting config drift
 
-Config drift xảy ra khi các instance cùng môi trường chạy với giá trị khác nhau ngoài dự kiến. Một instance có thể bật debug, dùng CORS rộng hoặc giới hạn rate khác các instance còn lại.
+Config drift happens when instances in the same environment run with unexpectedly different values. One instance might have debug enabled, broader CORS, or different rate limits than its peers.
 
-Cần theo dõi:
+Monitor:
 
-- Config version và hash đã áp dụng trên từng instance.
-- Flag version và thời điểm cập nhật.
-- Instance chưa nhận được thay đổi hoặc reload thất bại.
-- Giá trị thực tế khác desired state.
-- Thay đổi thủ công ngoài pipeline.
-- Secret sắp hết hạn hoặc chưa được xoay vòng.
+- Applied config versions and hashes per instance.
+- Flag versions and update timestamps.
+- Instances that missed an update or failed to reload.
+- Actual values diverging from desired state.
+- Manual changes made outside the pipeline.
+- Expiring or unrotated secrets.
 
-Không đưa giá trị secret vào dashboard drift. Có thể so sánh version, fingerprint an toàn hoặc trạng thái rotation mà không hiển thị nội dung bí mật.
+Never expose secret values in drift dashboards. Compare versions, safe fingerprints, or rotation statuses without displaying secret contents.
 
-## 9. Secret không phải feature flag
+## 9. Secrets are not feature flags
 
-Không lưu password, API key, private key, signing key hoặc token trong file feature flag, flag targeting rule, mã nguồn hay biến cấu hình công khai. Feature flag platform thường có nhiều người được quyền xem và thay đổi hơn secret manager.
+Never store passwords, API keys, private keys, signing keys, or tokens in feature flag files, flag targeting rules, source code, or public configuration variables. Feature flag platforms typically allow read/write access to far more people than secret managers.
 
-Secret cần:
+Secrets require:
 
-- Lưu trong secret manager hoặc cơ chế tương đương.
-- Quyền truy cập theo workload identity và least privilege.
-- Tách secret theo môi trường, service và provider.
-- Rotation, revoke và theo dõi expiry.
-- Không in ra log hoặc error message.
-- Hạn chế thời gian tồn tại trong memory và phạm vi process có thể truy cập.
-- Có quy trình xử lý khi secret bị lộ.
+- Storage in a secret manager or equivalent vault.
+- Access governed by workload identity and least privilege.
+- Separation by environment, service, and provider.
+- Rotation, revocation, and expiration monitoring.
+- Zero output in logs or error messages.
+- Minimal memory lifetime and restricted process access scope.
+- Incident response procedures for secret compromise.
 
-Environment variable có thể là cách truyền secret vào process trong một số nền tảng, nhưng cần đánh giá khả năng bị lộ qua process inspection, crash dump, diagnostic endpoint và log. Ưu tiên tích hợp secret manager theo cơ chế của nền tảng; không giả định env var tự động an toàn.
+Environment variables may pass secrets into processes on some platforms, but evaluate exposure risks via process inspection, crash dumps, diagnostic endpoints, and logs. Prefer native platform secret-manager integrations; never assume environment variables are automatically secure.
 
-## 10. Rollout feature flag an toàn
+## 10. Safe feature flag rollout
 
-Rollout theo tỷ lệ giúp phát hiện lỗi trước khi bật cho toàn bộ người dùng. Tuy nhiên, rollout cần được thiết kế sao cho không tạo khác biệt bảo mật giữa các nhóm hoặc phá vỡ dữ liệu khi chuyển qua lại giữa hai phiên bản.
+Percentage rollouts catch issues before enabling a feature for everyone. However, rollouts must be designed so they neither create security disparities between cohorts nor corrupt data when toggling between versions.
 
-Một quy trình tham khảo:
+A reference workflow:
 
-1. Tắt flag mặc định và triển khai code có cả hai đường xử lý.
-2. Kiểm thử cả flag off và flag on trong CI.
-3. Bật cho môi trường thử nghiệm với dữ liệu giả.
-4. Bật cho nhóm nội bộ hoặc tenant pilot được phê duyệt.
-5. Theo dõi lỗi, latency, denial, dữ liệu sai và side effect.
-6. Tăng dần tỷ lệ theo tiêu chí định trước.
-7. Dừng rollout nếu metric vượt ngưỡng.
-8. Bật toàn bộ, loại bỏ flag tạm thời và code cũ sau khi ổn định.
+1. Keep the flag off by default and deploy code supporting both execution paths.
+2. Test both flag-off and flag-on paths in CI.
+3. Enable in test environments using synthetic data.
+4. Enable for internal teams or approved pilot tenants.
+5. Monitor errors, latency, denials, data anomalies, and side effects.
+6. Increase rollout percentage according to predefined criteria.
+7. Halt rollout if metrics cross thresholds.
+8. Enable at 100%, then remove temporary flags and legacy code once stable.
 
 ### 10.1. Deterministic targeting
 
-Nếu rollout theo phần trăm, nên dùng phép gán ổn định theo tenant/user key đã xác minh để một principal không đổi biến thể liên tục giữa các request. Không dùng giá trị do client tự chọn làm seed để tự đưa mình vào nhóm được bật.
+For percentage rollouts, assign cohorts deterministically using a verified tenant/user key so a principal does not flip variants across consecutive requests. Never use a client-chosen value as the seed allowing callers to place themselves in the enabled cohort.
 
-Với hệ thống multi-tenant, cân nhắc rollout theo tenant để tránh hai user trong cùng tổ chức nhìn thấy hai hành vi có tác động dữ liệu khác nhau. Nếu cần rollout theo user, xác định rõ các workflow có chia sẻ trạng thái giữa user và tác động của việc dùng hai phiên bản đồng thời.
+In multi-tenant systems, consider tenant-level rollouts so two users in the same organization do not observe conflicting data-mutating behaviors. If user-level rollouts are necessary, examine workflows sharing state across users and the impact of running two versions concurrently.
 
-### 10.2. Kiểm tra tương thích dữ liệu
+### 10.2. Verifying data compatibility
 
-Nếu flag đổi schema, định dạng event hoặc quy tắc ghi dữ liệu, cần bảo đảm phiên bản cũ và mới có thể cùng tồn tại trong giai đoạn rollout. Không bật flag mới trước khi database migration, consumer và downstream service tương thích.
+If a flag alters schemas, event formats, or write semantics, ensure old and new versions can coexist during rollout. Never enable the new flag before database migrations, consumers, and downstream services are compatible.
 
-Với event/message, có thể dùng thay đổi additive trước, triển khai consumer hiểu cả hai schema, rồi mới bật producer mới. Rollback flag không nhất thiết rollback được dữ liệu đã ghi theo định dạng mới; cần kế hoạch migration/compensation.
+For events/messages, make additive changes first, deploy consumers that understand both schemas, and only then enable the new producer. Rolling back a flag does not automatically roll back data already written in the new format; maintain a migration or compensation plan.
 
-## 11. Kiểm soát quyền thay đổi flag và config
+## 11. Controlling permissions to change flags and configs
 
-Quyền thay đổi cấu hình có thể tương đương quyền thay đổi hành vi production. Một người có thể không có quyền gọi endpoint refund nhưng nếu được phép bật flag refund tự động hoặc thay đổi policy payout, họ có thể gián tiếp tạo tác động tương tự.
+Permission to modify configuration can equal permission to alter production behavior. Someone lacking permission to call a refund endpoint could still trigger equivalent impact if allowed to enable an auto-refund flag or alter payout policies.
 
-Phân quyền control plane cần tách biệt:
+Control plane permissions should separate:
 
-- Người tạo đề xuất thay đổi.
-- Người review/approve thay đổi nhạy cảm.
-- Service identity áp dụng cấu hình.
-- Người vận hành được dùng kill switch trong tình huống khẩn cấp.
-- Người audit chỉ đọc lịch sử và trạng thái.
+- Requesters proposing changes.
+- Reviewers/approvers for sensitive changes.
+- Service identities applying configurations.
+- Operators authorized to trigger kill switches during emergencies.
+- Auditors with read-only access to history and state.
 
-Với thay đổi nhạy cảm, áp dụng separation of duties, MFA/step-up, approval và audit. Không dùng một tài khoản quản trị chung cho mọi operator.
+For sensitive changes, enforce separation of duties, MFA/step-up authentication, approvals, and auditing. Avoid a single shared admin account across all operators.
 
-### 11.1. Audit event cho flag/config
+### 11.1. Audit events for flags/configs
 
-Ghi nhận tối thiểu:
+Record at minimum:
 
-- Actor hoặc service identity.
-- Flag/config key và environment.
-- Giá trị trước/sau ở dạng không chứa secret.
-- Scope targeting: global, tenant hoặc nhóm được phê duyệt.
-- Lý do, ticket/change reference và approval.
-- Version, thời điểm và kết quả áp dụng.
-- Instance/region đã nhận thay đổi nếu cần.
+- Actor or service identity.
+- Flag/config key and environment.
+- Non-secret before/after values.
+- Targeting scope: global, tenant, or approved cohort.
+- Justification, ticket/change reference, and approval.
+- Version, timestamp, and application result.
+- Affected instances/regions if applicable.
 
-Không ghi giá trị bí mật. Nếu cấu hình chứa URL hoặc identifier nhạy cảm, áp dụng masking phù hợp.
+Never log secret values. If configurations contain sensitive URLs or identifiers, apply appropriate masking.
 
-## 12. Kiểm thử feature flag và environment config
+## 12. Testing feature flags and environment configuration
 
-Kiểm thử cần bao phủ cả trạng thái bật/tắt, lỗi provider, khác biệt môi trường và quyền của actor thay đổi cấu hình.
+Testing must cover on/off states, provider failures, environment differences, and permissions of actors modifying configuration.
 
-| Nhóm test | Tình huống | Kết quả mong đợi |
+| Test category | Scenario | Expected result |
 |---|---|---|
-| Default | Flag chưa tồn tại hoặc chưa được cấu hình | Hành vi theo secure default đã định |
-| Flag provider failure | Timeout, lỗi xác thực hoặc cache miss | Fallback đúng theo loại flag |
-| Authorization | Flag bật nhưng user thiếu permission | API vẫn từ chối |
-| Object/tenant | Flag bật cho tenant A, user gửi tenant B | Không áp dụng targeting sai tenant |
-| Client tampering | Gửi featureEnabled/isAdmin trong body hoặc header | Không ảnh hưởng quyết định server |
-| Cache isolation | Hai tenant dùng cùng instance/cache | Không rò flag giữa tenant |
-| Kill switch | Tắt khi có job đang chạy | Job và callback theo runbook, không mất đối soát |
-| Environment separation | Staging và production có config khác nhau | Không dùng nhầm endpoint/credential |
-| Secure config | CORS wildcard, debug hoặc actuator public | Startup/deployment check phát hiện |
-| Runtime reload | Config mới sai schema hoặc thiếu field | Từ chối áp dụng, giữ version an toàn |
-| Config drift | Một instance không nhận version mới | Có metric/alert và quy trình khắc phục |
-| Rollback | Rollback flag sau khi đã ghi dữ liệu mới | Dữ liệu và workflow vẫn nhất quán |
-| Control plane | User không có quyền thay đổi flag | Từ chối và audit |
-| Secret handling | Kiểm tra log, flag console và crash diagnostics | Không lộ secret |
+| Default | Flag does not exist or is unconfigured | Follows defined secure default |
+| Flag provider failure | Timeout, auth error, or cache miss | Falls back appropriately per flag type |
+| Authorization | Flag enabled but user lacks permission | API still denies |
+| Object/tenant | Flag enabled for tenant A, user sends tenant B | Does not apply targeting to wrong tenant |
+| Client tampering | Sends `featureEnabled`/`isAdmin` in body or header | Does not affect server decision |
+| Cache isolation | Two tenants share an instance/cache | No flag leakage across tenants |
+| Kill switch | Disabled while jobs are running | Jobs and callbacks follow runbook without losing reconciliation |
+| Environment separation | Staging and production have distinct configs | No cross-use of endpoints/credentials |
+| Secure config | Wildcard CORS, debug, or public actuator | Caught by startup/deployment checks |
+| Runtime reload | New config has invalid schema or missing field | Rejected; safe previous version retained |
+| Config drift | One instance fails to receive new version | Metrics/alerts fire and remediation runs |
+| Rollback | Flag rolled back after writing new data | Data and workflows remain consistent |
+| Control plane | Unauthorized user attempts to change a flag | Denied and audited |
+| Secret handling | Inspect logs, flag console, and crash diagnostics | No secrets exposed |
 
-### 12.1. Test cả hai nhánh code
+### 12.1. Testing both code branches
 
-Mỗi flag cần có test cho:
+Every flag needs tests for:
 
 - Flag off.
 - Flag on.
-- Flag không xác định.
-- Flag provider lỗi.
-- Targeting match và không match.
-- Config version cũ và mới trong giai đoạn chuyển tiếp.
+- Unknown flag.
+- Flag provider error.
+- Targeting match and mismatch.
+- Old and new config versions during transitions.
 
-Nếu chỉ test nhánh bật, code cũ có thể bị hỏng. Nếu chỉ test nhánh tắt, tính năng mới có thể bỏ qua authorization hoặc validation.
+Testing only the enabled path can let legacy code break. Testing only the disabled path can let new features ship without authorization or validation.
 
-### 12.2. Kiểm thử trong pipeline
+### 12.2. Testing in the pipeline
 
-CI/CD có thể kiểm tra cấu hình theo schema, phát hiện key không biết, xác minh URL/scheme/host, phát hiện debug setting không được phép và so sánh policy giữa môi trường. Không in secret ra log khi chạy validator.
+CI/CD can validate configurations against schemas, flag unknown keys, verify URLs/schemes/hosts, detect disallowed debug settings, and diff policies across environments. Never print secrets in logs when running validators.
 
-Trước production deployment, kiểm tra:
+Before production deployment, verify:
 
-- Security config version đã được review.
-- Flag nhạy cảm có owner và approval.
-- Production secret được inject từ nguồn tin cậy.
-- CORS, debug, docs và actuator đúng chính sách.
-- Authentication, authorization và rate limit không bị vô hiệu hóa.
-- Health check không tiết lộ chi tiết nội bộ.
+- Security config version has been reviewed.
+- Sensitive flags have owners and approvals.
+- Production secrets are injected from trusted sources.
+- CORS, debug, docs, and actuator match policy.
+- Authentication, authorization, and rate limits are not disabled.
+- Health checks do not disclose internal details.
 
-## 13. Giám sát và phản ứng khi cấu hình sai
+## 13. Monitoring and responding to misconfiguration
 
-Theo dõi các chỉ số:
+Track metrics:
 
-- Flag/config version theo instance và environment.
-- Số lần bật/tắt flag nhạy cảm.
-- Thay đổi targeting theo tenant hoặc principal.
-- Tỷ lệ request đi vào code path mới/cũ.
-- Authorization denial và lỗi nghiệp vụ sau rollout.
-- Tỷ lệ timeout, 5xx, latency và resource use.
-- Số lần fallback vì flag/config provider lỗi.
-- Config validation/reload failure.
+- Flag/config versions by instance and environment.
+- Frequency of toggling sensitive flags.
+- Targeting changes by tenant or principal.
+- Traffic split across new and old code paths.
+- Authorization denials and business errors post-rollout.
+- Timeout rates, 5xx errors, latency, and resource usage.
+- Fallbacks triggered by flag/config provider errors.
+- Config validation/reload failures.
 
-Alert nên tập trung vào thay đổi bất thường hoặc sai lệch so với baseline. Ví dụ flag refund tự động bật ngoài change window, một tenant không nằm trong pilot lại dùng endpoint mới, actuator trở nên public hoặc một instance chạy config version cũ.
+Alerts should focus on anomalous changes or baseline deviations—for example, an automated refund flag enabled outside a change window, a non-pilot tenant hitting a new endpoint, an actuator becoming public, or an instance running an outdated config version.
 
-Khi phát hiện sai cấu hình:
+When misconfiguration is detected:
 
-1. Xác định scope: một instance, một region, một tenant hay toàn hệ thống.
-2. Dừng rollout hoặc dùng kill switch đã được phê duyệt.
-3. Bảo toàn audit và config version để điều tra.
-4. Xác định request/job đã thực hiện side effect.
-5. Đối soát dữ liệu và xử lý compensation nếu cần.
-6. Khôi phục config đã xác minh.
-7. Kiểm tra mọi instance đã nhận cấu hình đúng.
-8. Ghi nhận nguyên nhân và bổ sung test/policy ngăn tái diễn.
+1. Determine scope: single instance, region, tenant, or system-wide.
+2. Halt rollout or engage an approved kill switch.
+3. Preserve audit trails and config versions for investigation.
+4. Identify requests/jobs that executed side effects.
+5. Reconcile data and run compensation if needed.
+6. Restore verified configuration.
+7. Verify every instance received the correct configuration.
+8. Document root cause and add tests/policies to prevent recurrence.
 
-Không chỉ nhìn thấy flag đã tắt trong dashboard rồi kết luận hệ thống an toàn. Cần xác minh trạng thái thực tế trên instance, queue, worker và provider liên quan.
+Do not see a flag turned off in a dashboard and immediately conclude the system is safe. Verify live state across instances, queues, workers, and involved providers.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-- **Dùng feature flag thay authorization:** người không có quyền vẫn có thể gọi endpoint trực tiếp.
-- **Tin flag do client gửi:** client có thể tự bật tính năng hoặc giả tenant.
-- **Mặc định bật khi provider lỗi:** tính năng chưa được phê duyệt có thể mở ngoài ý muốn.
-- **Dùng một fallback cho mọi flag:** action tài chính và tính năng đọc có mức rủi ro khác nhau.
-- **Không có owner hoặc expiry:** flag cũ tồn tại và tạo nhánh code không được kiểm thử.
-- **Targeting bằng dữ liệu không tin cậy:** attacker có thể tự đưa mình vào nhóm pilot.
-- **Cache không có tenant scope:** flag của tenant này được dùng cho tenant khác.
-- **Kill switch chỉ tắt request mới:** job/callback đang chạy tiếp tục tạo side effect ngoài dự kiến.
-- **Coi environment là header client:** request có thể chọn cấu hình hoặc credential production.
-- **Dùng chung credential giữa môi trường:** staging bị xâm nhập có thể ảnh hưởng production.
-- **Để debug/actuator/docs public:** lộ thông tin cấu hình và vận hành.
-- **CORS được coi là authorization:** non-browser client vẫn có thể gọi API.
-- **Reload cấu hình từng phần:** instance rơi vào trạng thái security policy không nhất quán.
-- **Không theo dõi config drift:** một số instance tiếp tục dùng policy cũ.
-- **Đưa secret vào flag platform:** người có quyền xem flag có thể lấy credential.
-- **Không kiểm tra cả hai nhánh rollout:** lỗi xuất hiện khi bật/tắt hoặc rollback.
+- **Using feature flags instead of authorization:** unauthorized users can still call endpoints directly.
+- **Trusting client-sent flags:** clients can enable features themselves or spoof tenants.
+- **Defaulting to enabled on provider failure:** unapproved features can open unintentionally.
+- **Using one fallback for every flag:** financial actions and read features carry different risk levels.
+- **Missing owners or expirations:** stale flags linger and leave untested code paths.
+- **Targeting on untrusted inputs:** attackers can place themselves into pilot cohorts.
+- **Caches lacking tenant scope:** one tenant's flag state is applied to another tenant.
+- **Kill switches blocking only new requests:** in-flight jobs/callbacks keep creating unexpected side effects.
+- **Treating environment as a client header:** requests can select production configs or credentials.
+- **Sharing credentials across environments:** staging compromise impacts production.
+- **Leaving debug/actuator/docs public:** leaks configuration and operational internals.
+- **Treating CORS as authorization:** non-browser clients can still invoke APIs.
+- **Reloading configuration partially:** instances land in inconsistent security policy states.
+- **Ignoring config drift:** some instances continue enforcing stale policies.
+- **Putting secrets in flag platforms:** anyone viewing flags can obtain credentials.
+- **Not testing both rollout branches:** bugs surface during toggling or rollback.
 
-## 15. Checklist trước khi phát hành
+## 15. Pre-release checklist
 
-- [ ] Mỗi flag có tên, mục đích, owner, loại, scope, default và ngày xem xét.
-- [ ] Flag chỉ điều khiển tính khả dụng/biến thể; authorization vẫn được kiểm tra ở server.
-- [ ] Targeting dùng principal/tenant context đã xác minh.
-- [ ] Client không thể tự gửi flag, role hoặc environment để mở chức năng.
-- [ ] Flag nhạy cảm có approval, audit và rollback/kill-switch runbook.
-- [ ] Fallback khi flag provider lỗi được định nghĩa theo tác động của từng flag.
-- [ ] Kill switch xử lý rõ request mới, job đang chạy và callback đến muộn.
-- [ ] Flag cache có tenant scope, TTL và invalidation phù hợp.
-- [ ] Release flag có kế hoạch loại bỏ; operational flag có review định kỳ.
-- [ ] Environment được xác định bởi deployment, không bởi request client.
-- [ ] Dev, staging và production tách dữ liệu, endpoint, credential và quyền.
-- [ ] Cấu hình có kiểu, schema validation và secure default.
-- [ ] CORS, TLS/proxy, debug, actuator, API docs, rate limit và error handling được kiểm tra.
-- [ ] Secret nằm trong secret manager, được tách theo service/môi trường và có rotation.
-- [ ] Runtime config có version, atomic apply, audit và rollback.
-- [ ] Có phát hiện config drift giữa các instance.
-- [ ] CI/CD kiểm tra cấu hình và cả nhánh flag on/off.
-- [ ] Có test provider failure, targeting, cache isolation, kill switch và rollback.
-- [ ] Có dashboard/alert cho thay đổi flag, config version và lỗi sau rollout.
+- [ ] Every flag has a name, purpose, owner, type, scope, default, and review date.
+- [ ] Flags control availability/variants only; authorization remains enforced server-side.
+- [ ] Targeting uses verified principal/tenant contexts.
+- [ ] Clients cannot submit flags, roles, or environments to unlock capabilities.
+- [ ] Sensitive flags have approvals, auditing, and rollback/kill-switch runbooks.
+- [ ] Fallbacks on flag provider failures are defined per flag impact.
+- [ ] Kill switches explicitly govern new requests, in-flight jobs, and late callbacks.
+- [ ] Flag caches have proper tenant scoping, TTLs, and invalidation.
+- [ ] Release flags have removal plans; operational flags have periodic reviews.
+- [ ] Environments are determined by deployment, never by client requests.
+- [ ] Dev, staging, and production isolate data, endpoints, credentials, and permissions.
+- [ ] Configurations are typed, schema-validated, and use secure defaults.
+- [ ] CORS, TLS/proxies, debug, actuator, API docs, rate limits, and error handling are verified.
+- [ ] Secrets live in a secret manager, separated by service/environment, with rotation.
+- [ ] Runtime configs support versioning, atomic application, auditing, and rollback.
+- [ ] Config drift detection monitors across all instances.
+- [ ] CI/CD validates configs and tests both flag-on and flag-off branches.
+- [ ] Tests cover provider failures, targeting, cache isolation, kill switches, and rollbacks.
+- [ ] Dashboards/alerts monitor flag changes, config versions, and post-rollout errors.
 
-Feature flag và environment config là một phần của bề mặt bảo mật API vì chúng có thể thay đổi endpoint, quyền vận hành, dependency và hành vi workflow. Khi flag được tách khỏi authorization, cấu hình được xác thực theo schema, môi trường và secret được phân tách, còn mọi thay đổi đều có owner và audit, hệ thống sẽ giảm nguy cơ mở nhầm chức năng hoặc triển khai sai chính sách bảo mật.
+Feature flags and environment configuration form part of the API security surface because they can alter endpoints, operational permissions, dependencies, and workflow behavior. When flags are decoupled from authorization, configurations are schema-validated, environments and secrets are isolated, and every change has an owner and audit trail, the system lowers the risk of accidentally enabling capabilities or deploying flawed security policies.

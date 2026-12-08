@@ -1,38 +1,38 @@
-# Thử tải bằng Elasticsearch Rally và lập kế hoạch năng lực
+# Load Testing with Elasticsearch Rally and Capacity Planning
 
-Elasticsearch Rally (thường gọi ngắn là Rally) là công cụ benchmark chuyên dụng cho Elasticsearch. Rally tạo tải theo một kịch bản có thể lặp lại, gửi dữ liệu và truy vấn theo lịch, thu thập các chỉ số hiệu năng rồi lưu kết quả của từng lần chạy để so sánh.
+Elasticsearch Rally (commonly shortened to Rally) is the dedicated benchmarking tool for Elasticsearch. Rally generates load following a repeatable scenario, sends data and queries on a schedule, collects performance metrics, and saves results from each run for comparison.
 
-Rally giúp trả lời hai câu hỏi liên quan chặt chẽ với nhau: một cấu hình Elasticsearch xử lý được workload thực tế ở mức nào, và cần bao nhiêu tài nguyên để đáp ứng nhu cầu hiện tại cùng mức tăng trưởng dự kiến. Kết quả benchmark chỉ có giá trị khi dữ liệu, mapping, truy vấn, cấu hình shard, replica, phần cứng và cách tạo tải phản ánh môi trường cần triển khai.
+Rally helps answer two closely linked questions: how much realistic workload a given Elasticsearch configuration can handle, and how many resources are required to meet current demand plus projected growth. Benchmark results are only meaningful when data, mappings, queries, shard settings, replicas, hardware, and load generation reflect the target deployment environment.
 
-Bài này đặt Rally trong phạm vi tối ưu ghi và dung lượng của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Các ví dụ sử dụng Elasticsearch và Rally; khi áp dụng cho search workload, cần bổ sung các truy vấn đại diện như full-text, aggregation, pagination hoặc vector search nếu ứng dụng thực sự dùng chúng.
+This lesson places Rally within the indexing and storage optimization scope of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. Examples use Elasticsearch and Rally; when applying to search workloads, include representative queries such as full-text, aggregations, pagination, or vector search if the application genuinely uses them.
 
-## 1. Rally đo điều gì?
+## 1. What Does Rally Measure?
 
-Rally mô tả benchmark bằng các khái niệm sau:
+Rally describes benchmarks using these concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Track | Mô tả dataset, index/data stream, thao tác và kịch bản benchmark |
-| Challenge | Một kịch bản cụ thể của track, ví dụ ingest toàn bộ dữ liệu hoặc chạy hỗn hợp ingest và search |
-| Operation | Một thao tác Elasticsearch như bulk indexing, search, force merge hoặc lấy stats |
-| Task | Một operation được đặt vào lịch chạy với số client, warm-up và giới hạn tốc độ |
-| Car | Cấu hình Elasticsearch mà Rally dùng khi tự provision cluster |
-| Race | Một lần chạy benchmark với track, challenge, car và môi trường cụ thể |
-| Tournament | Phép so sánh các race, thường dùng để đo tác động của thay đổi cấu hình hoặc phiên bản |
+| Track | Describes the dataset, indexes/data streams, operations, and benchmark scenario |
+| Challenge | A specific scenario within a track, such as ingesting the entire dataset or running mixed ingest and search |
+| Operation | An Elasticsearch action such as bulk indexing, search, force merge, or fetching stats |
+| Task | A scheduled operation specifying client count, warm-up, and rate limits |
+| Car | An Elasticsearch configuration Rally uses when provisioning clusters itself |
+| Race | A single benchmark execution against a specific track, challenge, car, and environment |
+| Tournament | A comparison across races, often used to measure the impact of configuration or version changes |
 
-Một track có thể chứa nhiều operation và challenge. Chẳng hạn, một track cho hệ thống đơn hàng có thể định nghĩa thao tác bulk ghi đơn hàng, truy vấn tìm đơn theo trạng thái, truy vấn chi tiết theo ID và aggregation doanh thu theo ngày. Challenge có thể chạy riêng từng nhóm hoặc phối hợp chúng để mô phỏng tải production.
+A track can contain multiple operations and challenges. For example, an order system track might define bulk order writes, status search queries, ID-based detail lookups, and daily revenue aggregations. Challenges can run groups individually or combine them to simulate production load.
 
-Rally có thể đo throughput, latency, service time, error rate, kích thước index, segment, merge, refresh, flush, GC và các thông tin tài nguyên khác tùy pipeline cùng telemetry được bật. Nhờ đó, benchmark có thể chỉ ra một cấu hình ghi nhanh hơn nhưng tiêu tốn CPU hoặc làm độ trễ search tăng lên.
+Rally can measure throughput, latency, service time, error rate, index size, segments, merges, refreshes, flushes, GC, and other resource metrics depending on the pipeline and enabled telemetry. As a result, a benchmark can expose a configuration that writes faster yet burns excessive CPU or degrades search latency.
 
-## 2. Chuẩn bị môi trường benchmark
+## 2. Preparing the Benchmark Environment
 
-### Cài Rally ở máy tạo tải riêng
+### Install Rally on a dedicated load-generator machine
 
-Rally được phát triển và kiểm thử chủ yếu trên Linux và macOS. Rally có thể benchmark một Elasticsearch cluster chạy trên Windows, nhưng bản thân Rally cần chạy trên máy Unix tương thích. Với cách dùng Rally chỉ làm load generator để kết nối cluster từ xa, không cần cài JDK trên máy Rally; JDK cần thiết khi Rally tự khởi chạy Elasticsearch cục bộ.
+Rally is primarily developed and tested on Linux and macOS. Rally can benchmark an Elasticsearch cluster running on Windows, though Rally itself must run on a compatible Unix machine. When using Rally strictly as a load generator connecting to a remote cluster, no JDK is needed on the Rally host; a JDK is required when Rally launches Elasticsearch locally.
 
-Các điều kiện cài đặt được tài liệu Rally 2.13.0 nêu gồm Python 3.10 đến 3.13 và pip. Git cần thiết với một số pipeline hoặc track repository; nếu chỉ dùng pipeline `benchmark-only` và track riêng qua `--track-path`, có thể không cần Git. Máy tạo tải nên dùng SSD vì Rally đọc corpus từ đĩa và nhiều client có thể đọc các phần dữ liệu khác nhau cùng lúc.
+Installation prerequisites listed in Rally 2.13.0 documentation include Python 3.10 through 3.13 and pip. Git is needed for certain pipelines or track repositories; if using only the `benchmark-only` pipeline with a local track via `--track-path`, Git may not be required. The load generator should use an SSD because Rally reads the corpus from disk and multiple clients may read different chunks concurrently.
 
-Có thể cài Rally trong virtual environment:
+Rally can be installed inside a virtual environment:
 
 ~~~bash
 python3 -m venv .venv
@@ -44,53 +44,53 @@ esrally --version
 esrally configure
 ~~~
 
-Lệnh `esrally configure` tạo cấu hình Rally lần đầu và hỏi các thông tin cần thiết cho môi trường. Cấu hình thường nằm trong thư mục người dùng tại `~/.rally`. Hãy giữ lại cấu hình, phiên bản Rally, Python và thông tin môi trường cùng với kết quả benchmark để lần chạy sau có thể tái lập.
+`esrally configure` initializes Rally configuration and prompts for environment details. Configuration typically resides in the user's home directory under `~/.rally`. Preserve the configuration, Rally version, Python version, and environment details alongside benchmark outputs so later runs can be reproduced.
 
-Nếu benchmark cluster lớn, một máy tạo tải có thể không đủ CPU, băng thông mạng hoặc tốc độ đọc corpus. Khi đó, phân tán load driver qua `--load-driver-hosts` và Rally daemon trên các máy tạo tải. Trước khi tăng số client, hãy xác nhận chính load generator chưa bị bão hòa.
+When benchmarking large clusters, a single load-driver host may lack CPU, network bandwidth, or corpus disk read speed. In that case, distribute load drivers via `--load-driver-hosts` and Rally daemons across multiple load-generator machines. Before adding clients, confirm the load generator itself is not saturated.
 
-### Chọn cluster thử nghiệm an toàn
+### Choose a safe test cluster
 
-Benchmark có thể tạo index, ghi dữ liệu, xóa index, refresh và force merge theo những operation được track định nghĩa. Vì vậy, hãy dùng cluster thử nghiệm riêng hoặc môi trường staging có dữ liệu đã được chuẩn bị và cho phép ghi/xóa. Không chạy một track chưa kiểm tra trên production.
+Benchmarks may create indexes, write data, delete indexes, refresh, and force merge according to operations defined in the track. Use a dedicated test cluster or staging environment with prepared data where writes and deletions are permitted. Never run an unverified track against production.
 
-Tài khoản benchmark cần đúng quyền cho các thao tác của track. Dùng tài khoản riêng, giới hạn phạm vi index và quyền cần thiết. Nếu cluster bật TLS và xác thực, kiểm tra chứng thư, endpoint và thông tin xác thực trước khi chạy. Không đưa mật khẩu thật vào tài liệu, mã nguồn hoặc log chia sẻ; sử dụng cơ chế cấp secret phù hợp với môi trường chạy.
+The benchmark account needs appropriate privileges for track operations. Use a dedicated account scoped to the needed indexes and permissions. If the cluster enforces TLS and authentication, verify certificates, endpoints, and credentials before running. Never put real passwords into documentation, source code, or shared logs; use a secret injection mechanism suited to your runtime environment.
 
-Máy Rally nên đặt đủ gần cluster để đường truyền mạng không trở thành nút thắt ngoài dự kiến. Nếu production đi qua load balancer hoặc proxy, cần quyết định benchmark endpoint trực tiếp hay qua đúng đường đi production. Hai cách này trả lời hai câu hỏi khác nhau: năng lực Elasticsearch thuần và năng lực của toàn bộ tuyến truy cập.
+Locate the Rally host close enough to the cluster so the network does not become an unexpected bottleneck. If production traffic passes through a load balancer or proxy, decide whether to benchmark the endpoint directly or via the production path. These two approaches answer different questions: pure Elasticsearch capacity versus capacity of the entire access path.
 
-### Ghi lại baseline trước khi chạy
+### Record the baseline before running
 
-Trước mỗi race, ghi lại các thông tin có thể làm thay đổi kết quả:
+Before every race, record details that can alter results:
 
-- Phiên bản Elasticsearch, plugin, cấu hình node và loại phần cứng.
-- Số node theo từng vai trò và data tier.
-- Số primary shard, số replica, routing và phân bố shard.
-- Mapping, analyzer, ingest pipeline, dynamic mapping và kích thước document.
-- `refresh_interval`, translog, merge và các thiết lập index liên quan.
-- Heap, RAM, CPU, loại ổ đĩa, IOPS, băng thông lưu trữ và mạng.
-- Tải search, ingest, snapshot, ILM, recovery hoặc tác vụ nền đang chạy.
-- Dataset, số document, tỷ lệ insert/update/delete và mức độ trùng ID.
-- Mục tiêu dịch vụ: throughput, p95/p99, error rate và thời gian dữ liệu xuất hiện sau ghi.
+- Elasticsearch version, plugins, node configurations, and hardware types.
+- Node counts by role and data tier.
+- Primary shard count, replica count, routing, and shard allocation.
+- Mappings, analyzers, ingest pipelines, dynamic mapping, and document size.
+- `refresh_interval`, translog, merge, and related index settings.
+- Heap, RAM, CPU, disk type, IOPS, storage bandwidth, and network.
+- Concurrent search, ingest, snapshot, ILM, recovery, or background tasks running.
+- Dataset, document count, insert/update/delete ratio, and ID collision rate.
+- Service targets: throughput, p95/p99, error rate, and post-write visibility latency.
 
-Nếu so sánh hai cấu hình mà thay đồng thời shard, replica, refresh interval, mapping và phần cứng, sẽ khó xác định thay đổi nào tạo ra khác biệt. Hãy thay từng yếu tố trong mỗi vòng thử nghiệm.
+If you compare two configurations while changing shards, replicas, refresh interval, mappings, and hardware simultaneously, it becomes impossible to tell which change caused the difference. Change one factor per test round.
 
-## 3. Chọn pipeline phù hợp
+## 3. Selecting the Right Pipeline
 
-Rally có các pipeline chính:
+Rally provides three primary pipelines:
 
-| Pipeline | Cách hoạt động | Trường hợp dùng |
+| Pipeline | How It Works | Use Case |
 |---|---|---|
-| `from-distribution` | Tải bản phân phối Elasticsearch, provision cluster rồi chạy benchmark | Benchmark bản phát hành chính thức trong môi trường do Rally quản lý |
-| `from-sources` | Build Elasticsearch từ source revision, provision rồi benchmark | Kiểm tra thay đổi mã nguồn hoặc CI của Elasticsearch |
-| `benchmark-only` | Kết nối cluster đã được dựng sẵn và tạo tải lên cluster đó | Benchmark staging hoặc cluster do nhóm vận hành quản lý |
+| `from-distribution` | Downloads an Elasticsearch distribution, provisions a cluster, and runs the benchmark | Benchmarking official releases in a Rally-managed environment |
+| `from-sources` | Builds Elasticsearch from a source revision, provisions, and benchmarks | Testing Elasticsearch source code changes or CI |
+| `benchmark-only` | Connects to an already provisioned cluster and generates load against it | Benchmarking staging or operations-managed clusters |
 
-Để benchmark một bản phân phối mà Rally tự quản lý, có thể chạy:
+To benchmark a distribution managed by Rally, run:
 
 ~~~bash
 esrally race --distribution-version=8.x.y --track=geonames
 ~~~
 
-Thay `8.x.y` bằng phiên bản thực tế cần thử. Rally tải distribution, dựng cluster theo pipeline đã chọn và chạy track. Đây là cách thuận tiện để làm quen công cụ hoặc so sánh các phiên bản trong môi trường có thể tái tạo.
+Replace `8.x.y` with the exact version to test. Rally downloads the distribution, spins up a cluster per the selected pipeline, and executes the track. This is convenient for learning the tool or comparing releases in a reproducible environment.
 
-Để benchmark cluster đã tồn tại, dùng `benchmark-only`:
+To benchmark an existing cluster, use `benchmark-only`:
 
 ~~~bash
 esrally race \
@@ -99,7 +99,7 @@ esrally race \
   --target-hosts=es01.example.net:9200,es02.example.net:9200
 ~~~
 
-Với cluster dùng HTTPS và basic authentication, có thể truyền client options:
+For clusters using HTTPS and basic authentication, pass client options:
 
 ~~~bash
 esrally race \
@@ -109,27 +109,27 @@ esrally race \
   --client-options="use_ssl:true,verify_certs:true,basic_auth_user:'rally-user',basic_auth_password:'<SECRET>'"
 ~~~
 
-Đây là cú pháp minh họa; thay host, port, user và secret bằng cấu hình của môi trường. Không tắt xác minh chứng thư trong môi trường thật chỉ để làm cho kết nối benchmark chạy được.
+This syntax is illustrative; substitute your environment's host, port, user, and secret. Never disable certificate verification in real environments just to make a benchmark connection succeed.
 
-`benchmark-only` không provision cluster nên Rally không thể tự thu thập đầy đủ telemetry cấp host, chẳng hạn CPU usage và disk I/O, theo cách pipeline tự quản lý cluster có thể làm. Hãy kết hợp kết quả Rally với Elasticsearch Monitoring, Node Stats và metric hệ điều hành. Ngoài ra, kết quả sẽ khó tái lập hơn nếu cấu hình cluster mục tiêu không được lưu cùng race.
+Because `benchmark-only` does not provision the cluster, Rally cannot automatically collect full host-level telemetry—such as CPU usage and disk I/O—the way self-provisioned pipelines do. Combine Rally outputs with Elasticsearch Monitoring, Node Stats, and OS metrics. Additionally, results are harder to reproduce unless the target cluster configuration is saved alongside the race.
 
-## 4. Chạy race đầu tiên
+## 4. Running Your First Race
 
-Bắt đầu bằng cách xem track có sẵn:
+Start by listing available tracks:
 
 ~~~bash
 esrally list tracks
 ~~~
 
-Sau đó xem chi tiết một track và challenge:
+Then inspect details of a track and its challenges:
 
 ~~~bash
 esrally info --track=geonames
 ~~~
 
-Lệnh này cho biết mô tả dataset, số document, dung lượng nén/giải nén và các challenge mà track hỗ trợ. Đọc phần này trước khi chạy vì một challenge có thể xóa hoặc tạo index, thay đổi replica, bulk index, refresh, force merge và chạy truy vấn.
+This command shows the dataset description, document count, compressed/uncompressed sizes, and challenges supported by the track. Read this before running because a challenge can delete or create indexes, modify replicas, bulk index, refresh, force merge, and execute queries.
 
-Chạy một race với track tiêu chuẩn:
+Run a race with a standard track:
 
 ~~~bash
 esrally race \
@@ -139,15 +139,15 @@ esrally race \
   --user-tags="environment:staging"
 ~~~
 
-`--user-tags` giúp ghi mục đích của lần chạy vào metadata, ví dụ `environment:staging`, `change:refresh-interval-test` hoặc mã ticket. Hãy thêm tag để nhận diện baseline, contender và cấu hình được thử.
+`--user-tags` attaches run purpose to metadata—such as `environment:staging`, `change:refresh-interval-test`, or a ticket ID. Add tags to distinguish baseline, contender, and tested configurations.
 
-Sau khi chạy, Rally in summary report và lưu các metric theo race ID. Có thể liệt kê các race gần đây:
+After execution, Rally prints a summary report and stores metrics under a race ID. List recent races with:
 
 ~~~bash
 esrally list races
 ~~~
 
-Ghi lại race ID cùng thông tin cấu hình. Khi so sánh hai lần chạy, dùng:
+Record the race ID together with configuration details. To compare two runs, use:
 
 ~~~bash
 esrally compare \
@@ -155,15 +155,15 @@ esrally compare \
   --contender=<CONTENDER_RACE_ID>
 ~~~
 
-Báo cáo compare hiển thị mức chênh lệch của các metric giữa baseline và contender. Đọc cả throughput, latency, merge, refresh, GC, index size và error rate. Một thay đổi tăng throughput nhưng làm p99 vượt SLO hoặc tăng lỗi vẫn có thể là thay đổi không chấp nhận được.
+The compare report displays metric deltas between baseline and contender. Inspect throughput, latency, merges, refreshes, GC, index size, and error rate together. A change that increases throughput while pushing p99 past SLO or raising errors may still be unacceptable.
 
-## 5. Tạo track đại diện cho workload thực tế
+## 5. Building a Track Representative of Real Workloads
 
-Track tiêu chuẩn như `geonames` hữu ích để kiểm tra Rally và có một mốc tham khảo chung. Nó không thể thay thế workload riêng của ứng dụng. Dataset thực tế có thể khác về kích thước document, phân bố field, tỷ lệ update, mapping, pipeline, truy vấn và độ chọn lọc.
+Standard tracks like `geonames` are useful for validating Rally and establishing a shared reference point. They cannot substitute for your application's actual workload. Real datasets differ in document size, field distribution, update ratio, mappings, pipelines, queries, and selectivity.
 
-### Tạo track từ index hoặc data stream hiện có
+### Creating a track from an existing index or data stream
 
-Nếu đã có một cluster chứa dữ liệu thử nghiệm phù hợp, Rally có thể tạo track cơ bản từ index:
+If you already have a cluster holding suitable test data, Rally can generate a basic track from an index:
 
 ~~~bash
 esrally create-track \
@@ -173,11 +173,11 @@ esrally create-track \
   --output-path=./rally-tracks
 ~~~
 
-Với data stream, dùng tùy chọn `--data-streams` và chỉ định pattern tương ứng. Nếu cluster yêu cầu TLS hoặc xác thực, bổ sung `--client-options`.
+For data streams, use `--data-streams` and specify the corresponding pattern. If the cluster requires TLS or authentication, add `--client-options`.
 
-Lệnh `create-track` có thể lấy mapping, settings và document corpus để tạo track. Hãy chạy trên dữ liệu thử nghiệm đã được làm sạch; không sao chép thông tin nhạy cảm từ production vào corpus benchmark dùng chung. Sau khi tạo track, kiểm tra lại file mapping, số document, định dạng corpus và thao tác được sinh ra.
+`create-track` extracts mappings, settings, and a document corpus to build the track. Run it against sanitized test data; never copy sensitive production data into shared benchmark corpora. After generating the track, verify the generated mapping files, document counts, corpus format, and operations.
 
-Chạy track vừa tạo bằng đường dẫn thư mục:
+Run the generated track using its directory path:
 
 ~~~bash
 esrally race \
@@ -186,17 +186,17 @@ esrally race \
   --target-hosts=es01.example.net:9200
 ~~~
 
-### Cấu trúc track
+### Track structure
 
-Track được định nghĩa bằng JSON. Một track thường có các phần:
+Tracks are defined in JSON. A track usually contains:
 
-- `indices`: index và file cấu hình mapping/settings.
-- `corpora`: nguồn document, số lượng và định dạng dữ liệu.
-- `operations`: thao tác bulk, search hoặc operation khác.
-- `schedule`: số client, warm-up, iterations/time period và lịch chạy.
-- `challenges`: các kịch bản benchmark có tên để lựa chọn.
+- `indices`: indexes and mapping/settings files.
+- `corpora`: document sources, counts, and data formats.
+- `operations`: bulk, search, or other operations.
+- `schedule`: client counts, warm-up, iterations/time periods, and execution schedule.
+- `challenges`: named benchmark scenarios to choose from.
 
-Ví dụ sau là phần minh họa các operation và schedule; track hoàn chỉnh cần bổ sung corpus cùng index definition phù hợp:
+The example below illustrates operations and schedule; a complete track also needs corresponding corpus and index definitions:
 
 ~~~json
 {
@@ -243,68 +243,68 @@ Ví dụ sau là phần minh họa các operation và schedule; track hoàn ch�
 }
 ~~~
 
-Trong ví dụ, bốn client thực hiện bulk indexing và hai client chạy truy vấn trong cùng một khoảng thời gian. Query task được giới hạn ở 50 request/giây tính trên toàn bộ client của task. Bulk operation có thể chạy tối đa theo khả năng của load generator và cluster vì không đặt target throughput. Trong track thật, hãy điều chỉnh corpus, số client, warm-up và thời gian để phù hợp với tải cần mô phỏng.
+In this example, four clients run bulk indexing while two clients execute search queries during the same interval. The query task is capped at 50 requests/second across all clients in that task. The bulk operation runs as fast as the load generator and cluster allow because no target throughput is set. In a real track, tune corpus, client counts, warm-up, and durations to match the simulated load.
 
-Rally hỗ trợ schedule tuần tự và song song. Một challenge có thể chạy indexing trước rồi mới chạy search, hoặc chạy đồng thời để kiểm tra tranh chấp CPU, disk, cache và thread pool. Nếu ứng dụng production vừa ingest vừa search, cần có challenge hỗn hợp; kết quả chỉ chạy indexing đơn lẻ sẽ không cho biết tác động khi hai loại tải cùng tồn tại.
+Rally supports sequential and parallel schedules. A challenge can run indexing before search, or run them concurrently to test CPU, disk, cache, and thread pool contention. If production both ingests and searches simultaneously, include a mixed challenge; indexing-only results will not reveal how the two workloads interact.
 
-### Mô hình hóa bulk và truy vấn
+### Modeling bulks and queries
 
-Đối với bulk indexing, các tham số cần thử gồm:
+For bulk indexing, parameters to test include:
 
-- `bulk-size`: số document trong một Bulk request.
-- `clients`: số client chạy đồng thời.
-- `ingest-percentage` hoặc `ingest-doc-count`: phần corpus được đưa vào.
-- `pipeline`: ingest pipeline đã tồn tại cần áp dụng.
-- `conflicts` và `conflict-probability`: mô phỏng thao tác có xung đột ID khi cần.
-- `refresh`: hành vi refresh của Bulk API nếu kịch bản cần kiểm tra rõ tùy chọn này.
+- `bulk-size`: number of documents per Bulk request.
+- `clients`: number of concurrent clients.
+- `ingest-percentage` or `ingest-doc-count`: portion of the corpus to ingest.
+- `pipeline`: existing ingest pipeline to apply.
+- `conflicts` and `conflict-probability`: simulate ID conflict operations when needed.
+- `refresh`: Bulk API refresh behavior if the scenario specifically tests that option.
 
-Không chọn bulk-size chỉ dựa vào số document. Document lớn, nhiều field, nested object hoặc pipeline nặng có thể khiến payload vượt mức phù hợp dù số lượng document trong batch không cao. Hãy thử nhiều batch size và theo dõi throughput, latency, heap, network cùng 429.
+Do not pick `bulk-size` based solely on document count. Large documents, many fields, nested objects, or heavy pipelines can push payload bytes past healthy limits even when document count per batch looks modest. Test multiple batch sizes and track throughput, latency, heap, network, and 429s.
 
-Với search, mô tả truy vấn có độ chọn lọc, số hit, kích thước response và concurrency giống ứng dụng. Nếu dùng aggregation, hãy dùng cardinality và bucket count đại diện. Nếu dùng vector search, truy vấn benchmark cần dùng đúng số chiều vector, filter, k, num_candidates và phân bố dữ liệu gần với production.
+For search, model queries with realistic selectivity, hit counts, response sizes, and concurrency. When using aggregations, match representative cardinality and bucket counts. For vector search, benchmark queries must use matching vector dimensions, filters, `k`, `num_candidates`, and data distributions close to production.
 
-### Kiểm soát cách phát tải
+### Controlling load generation
 
-Nếu không khai báo `target-throughput`, Rally thường chạy operation nhanh nhất có thể để đo throughput tối đa. Khi khai báo, đây là tốc độ mục tiêu tính trên tổng client của task. Ví dụ `target-throughput: 100` với bốn client có nghĩa là toàn task nhắm đến 100 request/giây, trung bình 25 request/giây mỗi client.
+When `target-throughput` is omitted, Rally generally executes operations as fast as possible to measure maximum throughput. When specified, it sets the target rate across all clients in the task. For example, `target-throughput: 100` with four clients means the entire task targets 100 requests/second, averaging 25 requests/second per client.
 
-Rally có lịch deterministic và Poisson. Deterministic giúp lặp lại lịch phát tải một cách ổn định. Poisson mô phỏng các thời điểm request đến độc lập hơn, phù hợp với một số workload có arrival pattern ngẫu nhiên. Chọn lịch theo cách request thực sự đến hệ thống.
+Rally supports deterministic and Poisson schedules. Deterministic schedules produce steady, repeatable arrival intervals. Poisson schedules model more independent request arrival times, fitting workloads with random arrival patterns. Pick the schedule matching how requests actually arrive at the system.
 
-Dùng warm-up để loại bỏ thời gian khởi động khỏi số đo chính. Với thao tác batch, time period thường hữu ích; với truy vấn lặp lại, số iterations thường dễ kiểm soát hơn. Đọc kỹ cách challenge kết thúc khi dùng task song song để tránh dừng sớm một phần workload.
+Use warm-up to exclude startup effects from core measurements. For batch operations, time periods are often practical; for repeated queries, iteration counts are easier to control. Check how challenges terminate when running parallel tasks to avoid stopping one workload prematurely.
 
-## 6. Đọc summary report và metrics
+## 6. Reading Summary Reports and Metrics
 
-Rally cung cấp nhiều số liệu. Cần hiểu đúng đơn vị và cách tính trước khi dùng chúng để ra quyết định.
+Rally reports many metrics. Understand their units and definitions before using them for decisions.
 
-| Metric | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | How to Use |
 |---|---|---|
-| Throughput | Số operation hoặc document hoàn tất trong một đơn vị thời gian, tùy operation | Đo năng lực ingest hoặc query |
-| Latency | Thời gian từ lúc submit request đến khi nhận đủ response, có tính thời gian chờ trước khi Elasticsearch phục vụ request | Đánh giá độ trễ mà client quan sát |
-| Service time | Thời gian từ khi gửi request đến khi nhận response, không tính phần thời gian chờ nói trên | Tách thời gian phục vụ khỏi wait time |
-| Processing time | Thời gian xử lý request cộng overhead phía Rally client | Nhận biết load generator/client có tạo overhead |
-| Error rate | Tỷ lệ response lỗi trong tổng response | Phát hiện benchmark không đạt yêu cầu |
-| Store size | Dung lượng index theo Index Stats, không gồm translog | Ước lượng dung lượng index; xác nhận scope primary/total trước khi sizing |
-| Translog size | Dung lượng translog | Theo dõi chi phí ghi và trạng thái flush |
-| Merge time/throttle | Thời gian merge và thời gian merge bị throttle tích lũy | Phát hiện áp lực segment merge |
-| Refresh/flush time | Thời gian tích lũy cho refresh và flush | Đánh giá chi phí cập nhật khả năng tìm thấy document và ghi bền vững |
-| GC time/count | Thời gian và số lần garbage collection | Phát hiện áp lực heap hoặc allocation |
-| Segment count/memory | Số segment và bộ nhớ liên quan đến segment | Theo dõi overhead và trạng thái sau ingest |
+| Throughput | Completed operations or documents per unit of time, depending on operation | Measures ingest or query capacity |
+| Latency | Time from submitting a request until receiving the full response, including wait time before Elasticsearch serves it | Evaluates client-observed latency |
+| Service time | Time from sending the request until receiving the response, excluding that wait time | Separates server serving time from queuing/wait time |
+| Processing time | Request processing time plus Rally client-side overhead | Detects whether the load generator/client introduces overhead |
+| Error rate | Percentage of error responses out of total responses | Flags failed or unacceptable benchmark runs |
+| Store size | Index size per Index Stats, excluding translog | Estimates index footprint; verify primary/total scope before sizing |
+| Translog size | Size of translogs | Tracks write overhead and flush state |
+| Merge time/throttle | Cumulative merge duration and time merges were throttled | Detects segment merge pressure |
+| Refresh/flush time | Cumulative time spent on refreshes and flushes | Evaluates cost of search visibility updates and durable commits |
+| GC time/count | Duration and frequency of garbage collection | Detects heap or allocation pressure |
+| Segment count/memory | Segment count and segment-related memory | Tracks overhead and post-ingest state |
 
-### Phân biệt latency, service time và processing time
+### Distinguishing latency, service time, and processing time
 
-Trong Rally, `latency` bao gồm thời gian request chờ đến khi có thể được Elasticsearch phục vụ. `service_time` không bao gồm phần wait time đó. `processing_time` còn bao gồm overhead xử lý ở phía load generator của Rally.
+In Rally, `latency` includes time a request waits before Elasticsearch can serve it. `service_time` excludes that wait time. `processing_time` additionally includes processing overhead inside Rally's load generator.
 
-Nếu latency tăng trong khi service time tương đối ổn định, hàng đợi hoặc thời điểm cấp phát request có thể đang góp phần vào độ trễ. Nếu processing time cao hơn rõ rệt service time, hãy kiểm tra load generator, CPU, đọc corpus, network và số client. Đừng gộp ba metric này thành một khái niệm latency duy nhất.
+If latency rises while service time stays relatively steady, queuing or request scheduling may be contributing to delay. If processing time noticeably exceeds service time, inspect the load generator, CPU, corpus reading, network, and client count. Never collapse these three metrics into one generic "latency" concept.
 
-### Hiểu các metric tích lũy
+### Understanding cumulative metrics
 
-Các metric như indexing time, merge time, refresh time và flush time là thời gian tích lũy từ nhiều shard/thread. Nếu nhiều thread chạy song song trong 10 phút, tổng thời gian xử lý tích lũy có thể lớn hơn 10 phút. Không dùng các giá trị này như wall-clock duration của toàn benchmark.
+Metrics such as indexing time, merge time, refresh time, and flush time sum durations across multiple shards and threads. If multiple threads run concurrently for 10 minutes, cumulative processing time can exceed 10 minutes. Never interpret these figures as wall-clock duration of the benchmark.
 
-Rally báo cáo throughput theo task; với bulk operation, throughput thường là document/giây. Với search operation, throughput thường là operation/giây. Khi so sánh, kiểm tra unit và operation name để không so document/s với request/s.
+Rally reports throughput per task; for bulk operations, throughput is typically documents/second. For search operations, throughput is typically operations/second. When comparing, check units and operation names so you never compare documents/s with requests/s.
 
-### Xem xét overhead khi thu thập chi tiết
+### Accounting for overhead when collecting detailed results
 
-Một số operation cho phép `detailed-results`. Tùy operation, chế độ này có thể phân tích response chi tiết hơn và làm tăng overhead phía client. Bật khi cần điều tra lỗi từng bulk item hoặc lấy metadata bổ sung; khi so sánh hiệu năng chính thức, giữ chế độ giống nhau giữa các lần chạy và cân nhắc overhead đó.
+Certain operations support `detailed-results`. Depending on the operation, this mode parses responses in greater detail and adds client-side overhead. Enable it when investigating per-item bulk errors or gathering extra metadata; for formal performance comparisons, keep the setting identical across runs and factor in that overhead.
 
-Nếu dùng `benchmark-only`, lấy thêm số liệu từ cluster và hệ điều hành trong cùng cửa sổ thời gian:
+When using `benchmark-only`, collect cluster and OS metrics over the same time window:
 
 ~~~http
 GET /_cluster/health
@@ -314,84 +314,84 @@ GET /_cat/shards?v
 GET /_cat/recovery?v
 ~~~
 
-Đối chiếu CPU, heap, GC, filesystem cache, disk latency, disk throughput, network, queue, rejected, indexing pressure, merge và phân bố shard. Một con số throughput cao không đủ chứng minh cluster còn headroom.
+Cross-check CPU, heap, GC, filesystem cache, disk latency, disk throughput, network, queues, rejections, indexing pressure, merges, and shard distribution. A high throughput number alone does not prove the cluster still has headroom.
 
-## 7. Quy trình benchmark có thể lặp lại
+## 7. Repeatable Benchmarking Workflow
 
-Một quy trình thực tế có thể chia thành các giai đoạn sau:
+A practical workflow breaks down into these phases:
 
-1. **Smoke test:** chạy track nhỏ hoặc challenge ngắn để xác nhận Rally kết nối được, corpus đọc được, quyền đủ và thao tác đúng index.
-2. **Baseline:** chạy workload đại diện với cấu hình cluster hiện tại. Ghi race ID, thông tin cluster và mục tiêu SLO.
-3. **Warm-up:** cho JVM, cache, filesystem cache và connection pool ổn định. Không gộp mẫu warm-up vào kết quả chính.
-4. **Load ramp:** tăng dần clients hoặc target throughput để tìm vùng tải mà latency bắt đầu tăng nhanh.
-5. **Steady state:** giữ tải ở mức cần đánh giá đủ lâu để quan sát indexing, refresh, merge, GC và query cùng lúc.
-6. **Soak test:** chạy kéo dài để phát hiện tăng trưởng queue, disk, segment, translog, heap hoặc lỗi theo thời gian.
-7. **Cooldown:** ngừng gửi tải và theo dõi queue, merge, refresh, recovery cùng dung lượng sau khi dữ liệu ổn định.
-8. **Compare:** chạy lại cùng track và cấu hình sau mỗi thay đổi; so sánh baseline với contender.
-9. **Failure scenario:** nếu yêu cầu sẵn sàng cao, kiểm tra năng lực khi mất một node hoặc một failure domain theo kế hoạch thử nghiệm đã chuẩn bị.
+1. **Smoke test:** run a small track or short challenge to verify Rally connectivity, corpus readability, permissions, and target indexes.
+2. **Baseline:** run a representative workload against the current cluster configuration. Record race ID, cluster info, and SLO targets.
+3. **Warm-up:** let the JVM, caches, filesystem cache, and connection pools stabilize. Exclude warm-up samples from main metrics.
+4. **Load ramp:** step up clients or target throughput to find the region where latency begins climbing steeply.
+5. **Steady state:** hold the target evaluation load long enough to observe indexing, refreshes, merges, GC, and queries together.
+6. **Soak test:** run an extended test to catch gradual growth in queues, disk, segments, translogs, heap, or errors over time.
+7. **Cooldown:** stop sending load and observe queues, merges, refreshes, recovery, and disk space after data settles.
+8. **Compare:** re-run the identical track and setup after each change; compare baseline against contender.
+9. **Failure scenario:** if high availability is required, test capacity when losing a node or failure domain under a prepared test plan.
 
-Mỗi phép đo nên lặp lại nhiều lần. So sánh median và độ phân tán thay vì chỉ chọn race tốt nhất. Giữ nguyên corpus, mapping, track, challenge, phiên bản Rally, phiên bản Elasticsearch, số client và cấu hình phần cứng khi so sánh một thay đổi đơn lẻ.
+Repeat each measurement multiple times. Compare medians and dispersion rather than cherry-picking the best race. Keep corpus, mappings, track, challenge, Rally version, Elasticsearch version, client counts, and hardware identical when evaluating a single change.
 
-Không benchmark quá ngắn rồi kết luận năng lực dài hạn. Merge, refresh, GC, cache warm-up và tải nền có thể khiến kết quả thay đổi theo thời gian. Một lần chạy chỉ số ingest tốt nhưng disk tăng nhanh hoặc merge backlog kéo dài chưa chắc đáp ứng được workload liên tục.
+Never run an overly short benchmark and extrapolate long-term capacity. Merges, refreshes, GC, cache warm-up, and background tasks shift behavior over time. A run with strong ingest numbers yet rapidly filling disks or growing merge backlogs may fail sustained workloads.
 
-## 8. Lập kế hoạch năng lực từ kết quả Rally
+## 8. Capacity Planning from Rally Results
 
-Capacity planning cần kết hợp nhu cầu nghiệp vụ, kết quả benchmark và giới hạn vận hành. Không có một công thức duy nhất chuyển số document thành số node; Rally cung cấp dữ liệu thực nghiệm để hiệu chỉnh mô hình.
+Capacity planning combines business demand, benchmark measurements, and operational limits. No single formula converts document counts into node counts; Rally supplies empirical data to calibrate the model.
 
-### Bước 1: Ước lượng tải nghiệp vụ
+### Step 1: Estimate business load
 
-Thu thập các số liệu theo ngày và theo giờ:
+Gather daily and hourly figures:
 
-- Document mới mỗi ngày và số byte source trung bình.
-- Tỷ lệ update, delete, retry và ingest pipeline.
-- Peak factor giữa giờ cao điểm và trung bình ngày.
-- QPS search theo loại truy vấn, concurrency và kích thước response.
-- Tỷ lệ ingest và search diễn ra đồng thời.
-- Retention, rollover, ILM và thời gian giữ dữ liệu ở từng tier.
-- Tăng trưởng dữ liệu theo tháng/quý và các đợt tăng tải dự kiến.
+- New documents per day and average source byte size.
+- Rates of updates, deletes, retries, and ingest pipelines.
+- Peak factor between peak hours and daily average.
+- Search QPS by query type, concurrency, and response size.
+- Proportion of simultaneous ingest and search.
+- Retention, rollover, ILM, and time data stays in each tier.
+- Monthly/quarterly data growth and anticipated traffic spikes.
 
-Tính tốc độ ingest trung bình:
+Calculate average ingest rate:
 
 ~~~text
 Q_average = documents_per_day / 86,400
 Q_peak = Q_average × peak_factor
 ~~~
 
-Ví dụ, hệ thống nhận 50 triệu document mỗi ngày:
+For example, a system receiving 50 million documents per day:
 
 ~~~text
 Q_average = 50,000,000 / 86,400
           ≈ 579 documents/second
 ~~~
 
-Nếu giờ cao điểm gấp năm lần trung bình:
+If peak hours run five times the average:
 
 ~~~text
 Q_peak = 579 × 5
        ≈ 2,895 documents/second
 ~~~
 
-Đây là tải document logic. Nếu có update hoặc retry, cần tính thêm số thao tác ghi thực tế mà cluster phải xử lý. Tải search phải được mô hình hóa riêng theo QPS và phân bố truy vấn, sau đó kiểm tra ở challenge hỗn hợp.
+This represents logical document load. If updates or retries occur, add the actual write operations the cluster must handle. Model search load separately by QPS and query mix, then validate it in a mixed challenge.
 
-### Bước 2: Xác định năng lực ghi đáp ứng SLO
+### Step 2: Determine SLO-compliant write capacity
 
-Dùng Rally để tăng tải từng bước. Với mỗi mức, ghi throughput, p95/p99, error rate, 429, CPU, disk, heap/GC, merge và queue.
+Use Rally to step up load. At each level, record throughput, p95/p99, error rate, 429s, CPU, disk, heap/GC, merges, and queues.
 
-Định nghĩa `Q_slo` là throughput cao nhất của cấu hình cluster đã thử mà vẫn đáp ứng các điều kiện dịch vụ, ví dụ:
+Define `Q_slo` as the highest throughput of the tested cluster configuration that still satisfies service criteria, for example:
 
-- p95/p99 không vượt ngưỡng đã thống nhất.
-- Error rate và rejection nằm trong ngưỡng cho phép.
-- Queue không tăng liên tục qua các cửa sổ steady state.
-- CPU, heap, disk và network còn headroom.
-- Search latency vẫn đáp ứng SLO khi ingest chạy đồng thời.
+- p95/p99 stays within agreed thresholds.
+- Error rate and rejections remain within acceptable bounds.
+- Queues do not grow continuously across steady-state windows.
+- CPU, heap, disk, and network retain headroom.
+- Search latency still meets SLO while ingest runs concurrently.
 
-Không lấy throughput cực đại tại thời điểm hệ thống bắt đầu bão hòa làm năng lực vận hành bình thường. Chọn mức sử dụng mục tiêu `U` để dành headroom cho burst, merge, recovery và biến động tải:
+Never use peak throughput right at saturation onset as normal operating capacity. Choose a target utilization `U` to reserve headroom for bursts, merges, recovery, and load fluctuations:
 
 ~~~text
 Q_planned = Q_slo × U
 ~~~
 
-`U` là chính sách thiết kế của hệ thống, không phải một hằng số Elasticsearch. Ví dụ có thể chọn 0.7 để lập kế hoạch sơ bộ:
+`U` is a system design policy, not an Elasticsearch constant. For instance, choosing 0.7 for initial planning:
 
 ~~~text
 Q_slo = 4,000 docs/s
@@ -401,13 +401,13 @@ Q_planned = 4,000 × 0.70
           = 2,800 docs/s
 ~~~
 
-Nếu peak demand là 2.895 docs/s thì cấu hình này chưa đủ headroom theo giả định trên. Cần tối ưu workload hoặc benchmark một cấu hình khác. Không suy luận rằng thêm một node chắc chắn tăng throughput theo tỷ lệ tuyến tính; hãy đo lại trên topology mới.
+If peak demand is 2,895 docs/s, this setup lacks sufficient headroom under that assumption. Optimize the workload or benchmark another configuration. Never assume adding one node scales throughput linearly; re-measure on the new topology.
 
-### Bước 3: Ước lượng dung lượng primary và replica
+### Step 3: Estimate primary and replica storage
 
-Dung lượng đầu vào không bằng dung lượng index trên đĩa. Mapping, analyzer, inverted index, doc values, stored fields, nén, translog và segment merge ảnh hưởng đến tỷ lệ này. Hãy lấy tỷ lệ từ dữ liệu đại diện sau khi index ổn định.
+Input size does not equal on-disk index size. Mappings, analyzers, inverted indexes, doc values, stored fields, compression, translogs, and segment merges affect the ratio. Derive the ratio from representative data after the index stabilizes.
 
-Định nghĩa:
+Define:
 
 ~~~text
 alpha = primary_store_size / source_payload_size
@@ -419,9 +419,9 @@ all_shard_copies =
     primary_storage × (1 + replica_count)
 ~~~
 
-Dùng `primaries.store.size_in_bytes` để ước lượng dung lượng primary; dùng số liệu tổng có replica khi tính toàn bộ bản sao trên cluster. Không nhân replica hai lần nếu số đo đầu vào đã bao gồm primary và replica.
+Use `primaries.store.size_in_bytes` to estimate primary storage; use totals including replicas when sizing all cluster copies. Do not multiply by replicas twice if the input measurement already includes primaries and replicas.
 
-Ví dụ một hệ thống nhận 200 GB source mỗi ngày, retention 30 ngày. Benchmark cho thấy primary store sau khi dữ liệu ổn định bằng 45% dung lượng source, và index có một replica:
+For example, suppose a system ingests 200 GB of source data daily with 30-day retention. Benchmarks show primary store after stabilization equals 45% of source size, and the index has one replica:
 
 ~~~text
 alpha = 0.45
@@ -433,7 +433,7 @@ all_shard_copies = 2,700 GB × (1 + 1)
                  = 5,400 GB
 ~~~
 
-Nếu chính sách nội bộ đặt mục tiêu sử dụng tối đa 70% dung lượng filesystem, dung lượng đĩa thô tối thiểu theo phép tính đơn giản là:
+If internal policy caps filesystem utilization at 70%, minimum raw disk capacity by simple division is:
 
 ~~~text
 disk_capacity = 5,400 GB / 0.70
@@ -441,36 +441,36 @@ disk_capacity = 5,400 GB / 0.70
               ≈ 7.7 TB
 ~~~
 
-70% ở đây là ví dụ về headroom vận hành, không phải watermark mặc định của Elasticsearch. Kết quả 7.7 TB mới là ước lượng nền. Cần cộng thêm dung lượng cho translog, segment merge, snapshot/restore staging nếu lưu cùng filesystem, tăng trưởng, node mất kết nối, phân bố shard không đều và giới hạn watermark. Snapshot repository thường được thiết kế và tính dung lượng riêng.
+70% here is an operational headroom example, not an Elasticsearch default watermark. The 7.7 TB figure is only a baseline estimate. Add space for translogs, segment merges, snapshot/restore staging if sharing the filesystem, growth, node disconnects, uneven shard distribution, and watermark limits. Snapshot repositories are usually designed and sized separately.
 
-Không chia tổng dung lượng cho số node rồi mặc định mọi node sẽ có cùng mức sử dụng. Kiểm tra shard allocation theo data tier, replica placement, node capacity và kịch bản mất một node. Node có dung lượng trống thấp nhất thường là node cần quan tâm khi cluster tiến gần watermark.
+Do not divide total storage by node count and assume every node hits the same utilization. Verify shard allocation per data tier, replica placement, node capacity, and single-node loss scenarios. The node with the least free space is usually the first concern as the cluster approaches watermarks.
 
-### Bước 4: Ước lượng số primary shard
+### Step 4: Estimate primary shard count
 
-Số shard ảnh hưởng đến song song hóa indexing/search, overhead heap, metadata, segment và thời gian recovery. Elasticsearch có thể hoạt động kém khi có quá nhiều shard nhỏ; shard quá lớn cũng làm recovery và một số thao tác chậm hơn.
+Shard count affects indexing/search parallelism, heap overhead, metadata, segments, and recovery duration. Elasticsearch can perform poorly with too many tiny shards; oversized shards also slow recovery and certain operations.
 
-Một hướng dẫn tổng quát của Elastic là nhắm shard khoảng 10–50 GB và giữ số document mỗi shard dưới 200 triệu. Đây là điểm khởi đầu để thiết kế, không phải giới hạn cứng hoặc công thức thay thế benchmark. Dataset, workload, phần cứng và thời gian recovery mục tiêu có thể dẫn đến lựa chọn khác.
+A general Elastic guideline targets shards around 10–50 GB and keeps document counts per shard under 200 million. This is a design starting point, not a rigid limit or substitute for benchmarking. Datasets, workloads, hardware, and recovery time objectives may justify different choices.
 
-Ước lượng sơ bộ:
+Preliminary estimate:
 
 ~~~text
 primary_shard_count ≈
     ceil(primary_storage / target_primary_shard_size)
 ~~~
 
-Với 2.7 TB primary storage và mục tiêu khoảng 30 GB mỗi primary shard:
+With 2.7 TB of primary storage and a target of roughly 30 GB per primary shard:
 
 ~~~text
 2,700 GB / 30 GB ≈ 90 primary shards
 ~~~
 
-Nếu dùng index theo ngày trong ví dụ 30 ngày, 90 primary shard tương đương khoảng 3 primary shard cho mỗi daily index. Kiểm tra lại dung lượng và document count từng shard sau benchmark; kích thước phân bố thực tế có thể không đồng đều.
+Using daily indexes in the 30-day example, 90 primary shards corresponds to roughly 3 primary shards per daily index. Re-check per-shard sizes and document counts after benchmarking; actual distribution may be uneven.
 
-Replica là bản sao của primary shard. Tăng replica làm tăng dung lượng và chi phí ghi vì mỗi thao tác cần được chuyển tới các bản sao, đồng thời có thể cải thiện khả năng chịu lỗi và năng lực phục vụ search. Replica không thay thế việc chọn số primary phù hợp. Hãy thử số replica theo yêu cầu availability và tải search, rồi đo lại throughput ingest.
+Replicas are copies of primary shards. Adding replicas increases storage and write cost because every operation must replicate to copies, while potentially improving fault tolerance and search serving capacity. Replicas do not substitute for picking the right primary count. Test replica counts based on availability and search load requirements, then re-measure ingest throughput.
 
-### Bước 5: Ước lượng số node và failure headroom
+### Step 5: Estimate node count and failure headroom
 
-Số node phải đáp ứng đồng thời compute, disk, network, shard placement và khả năng chịu lỗi. Có thể mô hình hóa như sau:
+Node count must simultaneously satisfy compute, disk, network, shard placement, and fault tolerance. Model it as:
 
 ~~~text
 N_design = max(
@@ -481,103 +481,103 @@ N_design = max(
 )
 ~~~
 
-Trong đó:
+Where:
 
-- `N_compute`: số node cần để đáp ứng throughput và query concurrency theo benchmark topology.
-- `N_storage`: số node cần để phân phối shard copies trong giới hạn dung lượng sử dụng mục tiêu.
-- `N_failure_domains`: số node/failure domain cần để đặt primary và replica theo yêu cầu chịu lỗi.
-- `N_operational_minimum`: số node tối thiểu theo kiến trúc và vai trò cluster đã chọn.
+- `N_compute`: nodes needed to meet throughput and query concurrency per topology benchmarks.
+- `N_storage`: nodes needed to distribute shard copies within target disk utilization limits.
+- `N_failure_domains`: nodes/failure domains needed to place primaries and replicas per fault-tolerance requirements.
+- `N_operational_minimum`: minimum nodes required by the chosen cluster architecture and node roles.
 
-Để xác định `N_compute`, benchmark lần lượt các topology ứng viên và chọn số node nhỏ nhất thỏa `Q_slo(n) × U >= Q_peak`. `Q_slo(n)` phải là kết quả đo trên topology có `n` node với cùng workload và SLO; không tính bằng cách nhân throughput của một node với số node. Với `N_storage`, kiểm tra shard copies thực tế được phân bổ trên từng node và bảo đảm node nóng nhất vẫn nằm trong mục tiêu disk usage sau khi tính kịch bản node failure.
+To find `N_compute`, benchmark candidate topologies in turn and pick the smallest node count satisfying `Q_slo(n) × U >= Q_peak`. `Q_slo(n)` must come from measuring an `n`-node topology with the same workload and SLO—never by multiplying single-node throughput by node count. For `N_storage`, inspect actual shard copies allocated per node and confirm the hottest node stays within target disk usage even after factoring in node failure scenarios.
 
-Đánh giá kịch bản mất một node hoặc một failure domain. Với yêu cầu chịu lỗi, năng lực còn lại sau sự cố phải đủ để phục vụ peak load trong thời gian vận hành dự kiến. Cách đáng tin cậy là chạy benchmark trên topology bình thường và topology đã mất node trong môi trường thử nghiệm. Không dùng phép chia throughput cho số node để suy ra chính xác năng lực N-1.
+Evaluate losing one node or one failure domain. When fault tolerance is required, surviving capacity after an outage must handle peak load for the expected recovery window. The reliable way is benchmarking both healthy and degraded (node-lost) topologies in staging. Never divide throughput by node count to infer exact `N-1` capacity.
 
-### Bước 6: Kiểm tra các giới hạn ngoài CPU
+### Step 6: Check bottlenecks beyond CPU
 
-Một cluster có CPU còn trống vẫn có thể bị giới hạn bởi:
+A cluster with spare CPU can still be constrained by:
 
-- **Disk throughput/latency:** indexing, translog, merge và recovery đều tạo I/O.
-- **Filesystem cache:** search phụ thuộc nhiều vào cache của hệ điều hành; cấp heap quá lớn có thể làm giảm RAM dành cho cache.
-- **Network:** bulk payload, replication, search response, snapshot và recovery cùng dùng băng thông.
-- **Heap và GC:** mapping lớn, nhiều shard, field và aggregation có thể tăng áp lực bộ nhớ.
-- **Shard distribution:** một node hoặc shard nóng có thể bão hòa trước các node khác.
-- **Ingest pipeline:** processor nặng hoặc gọi dịch vụ ngoài làm giảm tốc độ xử lý.
-- **Concurrent search:** search có thể tranh CPU, disk và cache với ingest.
+- **Disk throughput/latency:** indexing, translogs, merges, and recovery all generate I/O.
+- **Filesystem cache:** search relies heavily on OS cache; over-allocating heap shrinks RAM left for caching.
+- **Network:** bulk payloads, replication, search responses, snapshots, and recovery share bandwidth.
+- **Heap and GC:** large mappings, many shards, fields, and aggregations elevate memory pressure.
+- **Shard distribution:** a hot node or hot shard can saturate before other nodes.
+- **Ingest pipelines:** heavy processors or external service calls throttle processing speed.
+- **Concurrent search:** search contends with ingest for CPU, disk, and cache.
 
-Dùng Rally để mô phỏng tải hỗn hợp và hệ thống monitoring để quan sát các giới hạn này cùng lúc. Khi thay đổi shard count, replica, pipeline hoặc refresh policy, chạy lại cùng track để đo tác động.
+Use Rally to simulate mixed load and monitoring tools to watch all these limits together. Whenever changing shard counts, replicas, pipelines, or refresh policies, re-run the same track to measure the effect.
 
-## 9. Ví dụ kết hợp throughput và dung lượng
+## 9. Combined Throughput and Storage Example
 
-Giả sử hệ thống có các yêu cầu sau:
+Suppose a system has these requirements:
 
-| Đầu vào | Giá trị |
+| Input | Value |
 |---|---:|
-| Document/ngày | 50 triệu |
+| Documents/day | 50 million |
 | Peak factor | 5 |
-| Source payload/ngày | 200 GB |
-| Retention | 30 ngày |
-| Primary store/source ratio đo được | 0.45 |
-| Replica | 1 |
-| Mục tiêu sử dụng disk trong ví dụ | 70% |
-| SLO search | p95 dưới ngưỡng do ứng dụng quy định |
+| Source payload/day | 200 GB |
+| Retention | 30 days |
+| Measured primary store/source ratio | 0.45 |
+| Replicas | 1 |
+| Example disk utilization target | 70% |
+| Search SLO | p95 below application-defined threshold |
 
-Từ số document, peak ingest demand xấp xỉ 2.895 docs/s. Rally benchmark một topology ba data node và đo được 4.000 docs/s trong khi p95/p99, error rate và resource headroom vẫn nằm trong ngưỡng đã chọn.
+From document count, peak ingest demand is roughly 2,895 docs/s. Rally benchmarks a three-data-node topology and measures 4,000 docs/s while p95/p99, error rate, and resource headroom remain within chosen bounds.
 
-Nếu dùng mục tiêu utilization 70%, throughput được phép lập kế hoạch là 2.800 docs/s. Cấu hình ba node chưa đạt peak demand 2.895 docs/s theo giả định này. Nhóm vận hành có thể tối ưu mapping, pipeline, batch, shard hoặc thử topology khác. Sau khi thay đổi, phải chạy lại cả ingest-only và mixed workload để xác nhận.
+Using a 70% utilization target, planned sustainable throughput is 2,800 docs/s. Under this assumption, the three-node setup falls just short of the 2,895 docs/s peak demand. Operations can optimize mappings, pipelines, batching, shards, or test a different topology. After making changes, re-run both ingest-only and mixed workloads to verify.
 
-Từ source payload và tỷ lệ primary store, primary storage ước lượng là 2.7 TB. Một replica làm tổng shard copies khoảng 5.4 TB. Với mục tiêu sử dụng disk 70%, phép chia đơn giản cho ra khoảng 7.7 TB disk capacity trước khi bổ sung headroom cho translog, merge, node failure và phân bố shard.
+From source payload and the primary store ratio, estimated primary storage is 2.7 TB. One replica brings total shard copies to roughly 5.4 TB. At a 70% disk utilization target, simple division yields about 7.7 TB of disk capacity before adding headroom for translogs, merges, node failures, and shard distribution.
 
-Hai kết quả này phải được kiểm tra trên từng node và từng data tier. Nếu một node chứa nhiều shard hơn hoặc shard lớn hơn dự kiến, cluster có thể chạm watermark dù tổng dung lượng toàn cluster vẫn còn trống. Nếu một node hỏng, các shard còn lại có thể được di chuyển và tạo tải disk/network bổ sung.
+Both results must be checked per node and per data tier. If one node receives more shards or larger shards than expected, the cluster can hit watermarks even while cluster-wide disk space looks free. If a node fails, remaining shards may relocate and generate additional disk/network load.
 
-## 10. Từ benchmark đến kế hoạch vận hành
+## 10. From Benchmarks to Operational Plans
 
-Kết quả Rally nên chuyển thành các quyết định có thể kiểm tra:
+Rally outputs should translate into testable decisions:
 
-| Kết quả benchmark | Quyết định năng lực |
+| Benchmark Result | Capacity Decision |
 |---|---|
-| Throughput ổn định dưới peak demand | Tối ưu hoặc tăng năng lực compute; benchmark lại |
-| p95/p99 tăng nhanh khi tăng clients | Xác định điểm bão hòa; dành headroom dưới điểm đó |
-| Disk tăng nhanh hơn dự báo | Cập nhật expansion ratio, retention và dung lượng tier |
-| Merge throttle hoặc disk latency tăng | Kiểm tra storage, segment merge, refresh và indexing pressure |
-| Search chậm khi ingest đồng thời | Giảm cạnh tranh tài nguyên hoặc tăng năng lực theo workload hỗn hợp |
-| Node nóng hoặc shard mất cân bằng | Kiểm tra routing, primary shard count và allocation |
-| Topology N-1 không đạt peak | Tăng headroom hoặc điều chỉnh yêu cầu availability/capacity |
-| Corpus nhỏ cho kết quả tốt nhưng corpus đầy đủ suy giảm | Kiểm tra cache, segment, cardinality và thời gian chạy dài |
+| Steady throughput below peak demand | Optimize or scale compute capacity; re-benchmark |
+| p95/p99 climbs steeply as clients increase | Pinpoint saturation point; reserve headroom below it |
+| Disk grows faster than forecast | Update expansion ratio, retention, and tier capacity |
+| Merge throttling or disk latency climbs | Inspect storage, segment merges, refreshes, and indexing pressure |
+| Search slows during concurrent ingest | Reduce resource contention or scale capacity for mixed workloads |
+| Hot nodes or imbalanced shards | Audit routing, primary shard count, and allocation |
+| N-1 topology fails peak demand | Add headroom or adjust availability/capacity targets |
+| Small corpus looks good while full corpus degrades | Check caches, segments, cardinality, and longer run durations |
 
-Lập lịch benchmark định kỳ khi thay đổi phiên bản Elasticsearch, mapping, analyzer, ingest pipeline, số shard, replica, loại storage hoặc workload ứng dụng. Lưu race ID, track revision, corpus checksum, cấu hình cluster, dashboard snapshot và ghi chú thay đổi. Những thông tin này tạo thành lịch sử hiệu năng để phát hiện regression và điều chỉnh capacity plan.
+Schedule periodic benchmarks whenever changing Elasticsearch version, mappings, analyzers, ingest pipelines, shard counts, replicas, storage types, or application workloads. Archive race IDs, track revisions, corpus checksums, cluster configs, dashboard snapshots, and change notes. Together, these form a performance history for catching regressions and updating capacity plans.
 
-## 11. Sai lầm thường gặp
+## 11. Common Mistakes
 
-- Dùng track tiêu chuẩn làm bằng chứng duy nhất cho năng lực production.
-- Chạy Rally trên cùng máy với Elasticsearch rồi cho rằng CPU và disk đo được đại diện cho cluster.
-- Dùng corpus quá nhỏ, lặp ID không giống production hoặc thiếu ingest pipeline.
-- Chỉ benchmark ingest mà không chạy search đồng thời dù production có cả hai.
-- So sánh hai race với phiên bản, mapping, shard, replica, dataset hoặc refresh policy khác nhau mà không ghi nhận.
-- Đọc throughput mà bỏ qua p95/p99, error rate, merge throttle và disk.
-- Nhầm latency với service time hoặc nhầm metric tích lũy với wall-clock time.
-- Bật detailed results ở một race nhưng tắt ở race khác rồi so sánh trực tiếp.
-- Ngoại suy tuyến tính số node mà không benchmark topology mới.
-- Dùng tổng dung lượng cluster để bỏ qua node nóng, tier allocation và kịch bản node failure.
-- Không tính translog, merge headroom, retention, replica và snapshot storage.
-- Chạy một race duy nhất rồi dùng kết quả làm sizing cuối cùng.
+- Using a standard track as sole proof of production readiness.
+- Running Rally on the same machine as Elasticsearch and assuming measured CPU and disk reflect the cluster.
+- Using an overly tiny corpus, unrealistic ID repetition, or omitting ingest pipelines.
+- Benchmarking ingest alone without concurrent search even though production runs both.
+- Comparing two races with different versions, mappings, shards, replicas, datasets, or refresh policies without noting the differences.
+- Reading throughput while ignoring p95/p99, error rates, merge throttling, and disk metrics.
+- Confusing latency with service time, or cumulative metrics with wall-clock time.
+- Enabling detailed results on one race and disabling it on another before directly comparing them.
+- Extrapolating node counts linearly without benchmarking the new topology.
+- Using total cluster disk space while ignoring hot nodes, tier allocation, and node failure scenarios.
+- Omitting translogs, merge headroom, retention, replicas, and snapshot storage.
+- Running a single race and treating its result as final sizing.
 
-## 12. Checklist thực hành
+## 12. Hands-On Checklist
 
-- [ ] Cài Rally trên máy Linux/macOS riêng và xác nhận load generator đủ CPU, SSD, RAM và network.
-- [ ] Xác định pipeline phù hợp: cluster do Rally quản lý hay cluster đã dựng sẵn.
-- [ ] Chuẩn bị cluster thử nghiệm và tài khoản benchmark có quyền phù hợp.
-- [ ] Chọn track/challenge và kiểm tra operation có thể tạo, ghi hoặc xóa index.
-- [ ] Dùng dataset, mapping, pipeline và truy vấn đại diện; loại bỏ dữ liệu nhạy cảm.
-- [ ] Chạy smoke test trước khi tăng tải.
-- [ ] Ghi race ID, user tags, phiên bản, track revision và cấu hình cluster.
-- [ ] Chạy warm-up, load ramp, steady state, soak và cooldown theo mục tiêu thử nghiệm.
-- [ ] Thu thập throughput, latency, service time, error rate, disk, heap/GC, merge và shard distribution.
-- [ ] Chạy mixed workload nếu production vừa ingest vừa search.
-- [ ] Lặp lại benchmark và dùng compare để kiểm tra thay đổi.
-- [ ] Tính primary storage, replica copies, disk headroom, shard count và failure capacity từ dữ liệu đo.
-- [ ] Xác nhận topology N-1 trong môi trường thử nghiệm trước khi chốt năng lực vận hành.
+- [ ] Install Rally on a separate Linux/macOS host and confirm the load generator has ample CPU, SSD, RAM, and network.
+- [ ] Select the appropriate pipeline: Rally-managed cluster or pre-existing cluster.
+- [ ] Prepare a test cluster and benchmark account with appropriate privileges.
+- [ ] Select track/challenge and review operations that create, write, or delete indexes.
+- [ ] Use representative datasets, mappings, pipelines, and queries; scrub sensitive data.
+- [ ] Run a smoke test before ramping load.
+- [ ] Record race ID, user tags, versions, track revision, and cluster configuration.
+- [ ] Execute warm-up, load ramp, steady state, soak, and cooldown per test objectives.
+- [ ] Collect throughput, latency, service time, error rate, disk, heap/GC, merges, and shard distribution.
+- [ ] Run mixed workloads if production both ingests and searches.
+- [ ] Repeat benchmarks and use `compare` to evaluate changes.
+- [ ] Calculate primary storage, replica copies, disk headroom, shard counts, and failure capacity from measured data.
+- [ ] Validate N-1 topology in staging before finalizing operational capacity.
 
-## Tài liệu tham khảo
+## References
 
 - [Rally Quickstart](https://esrally.readthedocs.io/en/stable/quickstart.html)
 - [Rally Installation](https://esrally.readthedocs.io/en/stable/install.html)
@@ -589,4 +589,3 @@ Lập lịch benchmark định kỳ khi thay đổi phiên bản Elasticsearch, 
 - [Rally Summary Report](https://esrally.readthedocs.io/en/stable/summary_report.html)
 - [Compare Results: Tournaments](https://esrally.readthedocs.io/en/stable/tournament.html)
 - [Elastic: Size your Elasticsearch shards](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/size-shards)
-

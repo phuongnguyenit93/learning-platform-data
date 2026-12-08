@@ -1,34 +1,34 @@
-# Các trường hợp khôi phục sau khi xóa trong cây đỏ–đen
+# Recovery Cases After Deletion in a Red–Black Tree
 
-Trong cây tìm kiếm nhị phân thông thường, xóa một nút có thể chỉ cần nối cha của nó với một cây con hoặc đưa **successor** lên thay thế. Nhưng với **cây đỏ–đen (Red–Black Tree)**, việc xóa một nút đen còn có thể làm giảm số nút đen trên một đường đi từ gốc tới lá. Khi đó cây vẫn có thể giữ đúng thứ tự tìm kiếm, nhưng **không còn thỏa bất biến cân bằng màu**.
+In a plain binary search tree, deleting a node may only require linking its parent to a subtree or promoting its **successor** into its place. However, in a **Red–Black Tree**, deleting a black node can also reduce the number of black nodes along a root-to-leaf path. The tree may still preserve valid search order, yet **no longer satisfy the color balance invariants**.
 
-Để khôi phục, thuật toán dùng một trạng thái thường được gọi là **double black** (đen kép): một nút hoặc vị trí `NIL` mang thêm một đơn vị “đen” cần được xử lý. Tùy màu của anh em và hai cháu của nó, thuật toán áp dụng một trong bốn trường hợp: **đổi màu và xoay**, hoặc **đẩy phần đen thiếu lên cha**. Các trường hợp ở nhánh phải là ảnh gương của nhánh trái.
+To recover, the algorithm uses a state commonly called **double black**: a node or `NIL` position carries an extra conceptual unit of "black" that must be resolved. Depending on the colors of its sibling and the sibling's two children, the algorithm applies one of four cases: **recoloring and rotating**, or **pushing the black deficit up to the parent**. The cases on the right branch are mirror images of those on the left branch.
 
-Bài thuộc chương **Cây tìm kiếm cân bằng** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này giải thích **xóa trong cây đỏ–đen và các trường hợp fix-up**, chú trọng liên kết cha, gốc, nút `NIL`, màu và phép xoay.
+This lesson belongs to the **Balanced Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data-structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; while studying invariants, operations, and time/space complexity to select appropriate structures. This lesson explains **deletion in red–black trees and its fixup cases**, paying close attention to parent links, the root, `NIL` nodes, colors, and rotations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nêu năm bất biến cơ bản của cây đỏ–đen và hiểu khái niệm **black-height**.
-2. Giải thích vì sao xóa một nút đen có thể tạo ra vị trí **thiếu một nút đen**.
-3. Phân biệt **nút bị xóa về mặt cấu trúc** với nút successor được đưa lên vị trí của nó.
-4. Xác định đúng `x`, `y`, `y_original_color` và `x.parent` trong thuật toán xóa.
-5. Phân tích bốn trường hợp fix-up khi `x` là con trái, cùng bốn trường hợp đối xứng khi `x` là con phải.
-6. Giải thích cách recolor và rotate chuyển trạng thái double black hoặc đẩy nó lên cha.
-7. Duy trì liên kết `root`, `parent`, `left`, `right` và sentinel `NIL`.
-8. Hiểu cách cập nhật metadata bổ sung như `subtree_size` sau transplant và rotation.
-9. Phân tích thời gian xóa `O(log n)` và kiểm thử đầy đủ các trường hợp khôi phục.
+1. State the five fundamental invariants of a red–black tree and understand **black-height**.
+2. Explain why deleting a black node can create a position **missing one black node**.
+3. Distinguish the **structurally spliced-out node** from the successor node moved into its place.
+4. Correctly identify `x`, `y`, `y_original_color`, and `x.parent` in the deletion algorithm.
+5. Analyze the four fixup cases when `x` is a left child, along with the four symmetric cases when `x` is a right child.
+6. Explain how recoloring and rotation resolve double black or push it up to the parent.
+7. Maintain `root`, `parent`, `left`, `right`, and the `NIL` sentinel links.
+8. Understand how to update augmented metadata such as `subtree_size` after transplant and rotation.
+9. Analyze the `O(log n)` deletion time and thoroughly test all recovery cases.
 
-## 2. Năm bất biến của cây đỏ–đen
+## 2. Five Invariants of a Red–Black Tree
 
-Một cây đỏ–đen là BST có thêm màu **đỏ (RED)** hoặc **đen (BLACK)** cho mỗi nút, cùng các lá rỗng `NIL` được xem là đen. Một cây hợp lệ phải thỏa:
+A red–black tree is a BST with an added **RED** or **BLACK** color per node, along with empty `NIL` leaves treated as black. A valid tree must satisfy:
 
-1. Mỗi nút là đỏ hoặc đen.
-2. Gốc là đen.
-3. Mọi lá `NIL` đều đen.
-4. Nếu một nút đỏ thì các con của nó đều đen (không có hai nút đỏ liên tiếp trên một đường).
-5. Với mỗi nút, mọi đường đi từ nút đó tới các lá `NIL` bên dưới có **cùng số nút đen**.
+1. Every node is red or black.
+2. The root is black.
+3. Every `NIL` leaf is black.
+4. If a node is red, then both its children are black (no two consecutive red nodes on a path).
+5. For every node, all paths from that node to descendant `NIL` leaves contain the **same number of black nodes**.
 
 ```text
                  8(B)
@@ -40,80 +40,80 @@ Một cây đỏ–đen là BST có thêm màu **đỏ (RED)** hoặc **đen (BL
                   NIL NIL
 
 (B) = BLACK, (R) = RED
-Mọi NIL đều BLACK.
+All NILs are BLACK.
 ```
 
-### Black-height
+### Black-Height
 
-**Black-height** của một nút là số nút đen trên một đường từ nút đó xuống một lá `NIL`, theo một quy ước đếm nhất quán. Một số định nghĩa không tính chính nút đang xét; một số mô tả tính cả `NIL`. Khi so sánh các đường đi, điều quan trọng là **mọi đường từ cùng một nút phải có cùng số đen**.
+The **black-height** of a node is the number of black nodes on a path from that node down to a `NIL` leaf, under a consistent counting convention. Some definitions exclude the starting node itself; some include `NIL`. When comparing paths, what matters is that **every path from the same node has the same black count**.
 
-Ta có thể dùng quy ước:
+We can adopt the convention:
 
-- `NIL` có black-height bằng `1` (tính chính lá `NIL`).
-- Với nút đen, black-height của nút lớn hơn black-height con một đơn vị.
-- Với nút đỏ, black-height bằng black-height con.
+- `NIL` has black-height `1` (counting the `NIL` leaf itself).
+- For a black node, the node's black-height is one greater than its child's black-height.
+- For a red node, the node's black-height equals its child's black-height.
 
-Không cần thuộc một công thức đếm duy nhất; hãy giữ nhất quán khi kiểm tra đường đi.
+There is no need to memorize a single counting formula; just stay consistent when checking paths.
 
-## 3. Vì sao xóa nút đen tạo ra vấn đề?
+## 3. Why Does Deleting a Black Node Cause a Problem?
 
-Nếu xóa một nút đỏ, số nút đen trên mọi đường qua vị trí đó không đổi. Các bất biến màu còn lại thường vẫn được giữ, sau khi liên kết được nối đúng.
+If a red node is deleted, the number of black nodes on every path through that location is unchanged. The remaining color invariants normally stay intact once links are rewired properly.
 
-Nếu xóa một nút đen, đường đi qua vị trí của nó mất đi **một nút đen**. Những đường khác không mất nút đen đó, dẫn đến chênh lệch black-height. Thuật toán cần bù lại phần đen thiếu.
+If a black node is deleted, paths through its position lose **one black node**. Other paths do not lose that black node, causing a black-height mismatch. The algorithm must make up for the missing black.
 
 ```text
-Trước khi xóa:
+Before deletion:
                  P(B)
                 /    \
              X(B)    W(B)
               |       |
              NIL     ...
 
-Sau khi xóa nút đen tại vị trí X:
+After deleting the black node at X's position:
                  P(B)
                 /    \
             NIL(?)    W(B)
 
-Đường bên trái thiếu một BLACK so với đường bên phải.
+The left path is missing one BLACK compared to the right path.
 ```
 
-Ký hiệu `NIL(?)` ở đây không có nghĩa sentinel đổi màu thành đỏ. Nó biểu diễn **vị trí thay thế đang mang thêm một đơn vị đen về mặt khái niệm**. Cách mô tả này giúp thuật toán giữ cân bằng black-height trong quá trình sửa.
+The notation `NIL(?)` here does not mean the sentinel turns red. It represents **the replacement position conceptually carrying an extra unit of black**. This framing lets the algorithm restore black-height balance during repair.
 
-### Nếu nút thay thế là đỏ thì sao?
+### What If the Replacement Node Is Red?
 
-Khi xóa một nút đen có đúng một con không rỗng trong cây đỏ–đen hợp lệ, con đó phải là đỏ. Chỉ cần đổi con thay thế thành đen là bù được nút đen vừa mất. Vòng fix-up không cần chạy.
+When deleting a black node with exactly one non-empty child in a valid red–black tree, that child must be red. Simply recoloring the replacement child black compensates for the lost black node on the path. The fixup loop does not need to run.
 
-Đây là lý do thuật toán theo dõi **màu ban đầu của nút thực sự bị lấy khỏi vị trí cũ**, không chỉ màu của nút được đưa lên vị trí mới.
+This is why the algorithm tracks the **original color of the node physically removed from its old spot**, not merely the color of the node moved into the new position.
 
-## 4. Ba vai trò quan trọng trong RB-DELETE
+## 4. Three Key Roles in RB-DELETE
 
-Trong thuật toán xóa chuẩn, ba biến có ý nghĩa riêng:
+In the standard deletion algorithm, three variables carry distinct roles:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 |---|---|
-| `z` | Nút mà người dùng yêu cầu xóa |
-| `y` | Nút thực sự bị tách khỏi vị trí cũ trong quá trình xóa |
-| `x` | Cây con thay vào vị trí cũ của `y`; có thể là một nút thật hoặc `NIL` |
+| `z` | The node the user requested to delete |
+| `y` | The node physically spliced out of its old position during deletion |
+| `x` | The subtree that moves into `y`'s old position; may be a real node or `NIL` |
 
-`y_original_color` lưu màu của `y` **trước khi** tách nó khỏi vị trí cũ. Nếu màu đó là đen, black-height tại vị trí cũ bị giảm và cần fix-up.
+`y_original_color` saves `y`'s color **before** detaching it from its old position. If that color was black, black-height at the old position dropped by one and fixup is required.
 
-Trường hợp `z` có hai con:
+Case where `z` has two children:
 
-- `y` là **minimum(z.right)**, tức successor inorder của `z`.
-- `x = y.right`, vì successor không có con trái.
-- `y` được đưa lên vị trí cũ của `z` và nhận màu của `z`.
-- Nhưng quyết định có chạy fix-up hay không vẫn dựa vào **màu ban đầu của `y`**.
+- `y` is **minimum(z.right)**, the inorder successor of `z`.
+- `x = y.right`, because the successor has no left child.
+- `y` is moved into `z`'s old slot and takes `z`'s color.
+- Yet whether fixup runs still depends on **`y`'s original color**.
 
-Đừng nhầm `z` với `y`: khi xóa nút hai con, đối tượng bị tách khỏi vị trí cũ để bù black-height là successor `y`, dù khóa yêu cầu xóa nằm ở `z`.
+Do not confuse `z` and `y`: when deleting a two-child node, the object spliced out of its old spot to affect black-height is successor `y`, even though the requested key belonged to `z`.
 
-## 5. Bước cấu trúc: transplant trước, fix-up sau
+## 5. Structural Step: Transplant First, Fixup Second
 
-Thuật toán xóa đỏ–đen có hai phần:
+Red–black deletion has two parts:
 
-1. **BST deletion:** tìm nút thay thế, thay liên kết cha–con, cập nhật root và parent.
-2. **RB delete fix-up:** nếu nút bị lấy khỏi vị trí cũ có màu đen, khôi phục black-height và các quy tắc màu.
+1. **BST deletion:** find the replacement node, swap parent–child links, update root and parent.
+2. **RB delete fixup:** if the node removed from its old position was black, restore black-height and color rules.
 
-Transplant thay nút `u` bằng cây con `v`:
+Transplant replaces node `u` with subtree `v`:
 
 ```text
 transplant(u, v):
@@ -127,34 +127,34 @@ transplant(u, v):
     v.parent = u.parent
 ```
 
-Trong mô hình sentinel, phép gán `v.parent` được thực hiện **kể cả khi `v` là `NIL`**. `NIL.parent` tạm lưu cha của vị trí thay thế để fix-up biết phải nhìn sibling ở đâu.
+In the sentinel model, `v.parent` is assigned **even when `v` is `NIL`**. `NIL.parent` temporarily holds the parent of the replacement site so fixup knows where to find the sibling.
 
-Nếu dùng `None` thay `NIL`, không thể gọi `x.parent` khi `x is None`; phải truyền riêng cha và phía trái/phải của vị trí thiếu. Hai cách biểu diễn đều có thể đúng, nhưng không nên trộn giả định của chúng.
+If using `None` instead of `NIL`, you cannot write `x.parent` when `x is None`; you must pass the parent and left/right side of the deficient position separately. Both representations can be correct, as long as their assumptions are not mixed.
 
-## 6. Xóa nút có hai con: successor và màu ban đầu
+## 6. Deleting a Node with Two Children: Successor and Original Color
 
-Khi `z` có hai con, tìm `y = minimum(z.right)`. `y.left` chắc chắn là `NIL`, nhưng `y.right` có thể là nút thật hoặc `NIL`.
+When `z` has two children, find `y = minimum(z.right)`. `y.left` is guaranteed to be `NIL`, while `y.right` may be a real node or `NIL`.
 
-### Successor là con phải trực tiếp
+### Successor Is the Direct Right Child
 
-Nếu `y.parent == z`:
-
-1. `x = y.right`.
-2. Gán `x.parent = y` (kể cả khi `x` là `NIL`).
-3. Thay `z` bằng `y`.
-4. Gắn `z.left` làm `y.left` và cập nhật parent.
-5. Đặt `y.color = z.color`.
-
-### Successor nằm sâu hơn
-
-Nếu `y.parent != z`:
+If `y.parent == z`:
 
 1. `x = y.right`.
-2. Transplant `y` bằng `y.right`, đưa con phải của `y` lên vị trí cũ của `y`.
-3. Gắn cây con phải cũ của `z` vào `y.right`.
-4. Transplant `z` bằng `y`.
-5. Gắn cây con trái cũ của `z` vào `y.left`.
-6. Đặt `y.color = z.color`.
+2. Set `x.parent = y` (even if `x` is `NIL`).
+3. Transplant `z` with `y`.
+4. Attach `z.left` as `y.left` and update parent.
+5. Set `y.color = z.color`.
+
+### Successor Lies Deeper
+
+If `y.parent != z`:
+
+1. `x = y.right`.
+2. Transplant `y` with `y.right`, moving `y`'s right child into `y`'s old spot.
+3. Attach `z`'s old right subtree to `y.right`.
+4. Transplant `z` with `y`.
+5. Attach `z`'s old left subtree to `y.left`.
+6. Set `y.color = z.color`.
 
 ```text
         z                         y
@@ -167,28 +167,28 @@ Nếu `y.parent != z`:
        \
         x
 
-y được tách khỏi vị trí cũ; x thay y tại vị trí đó.
-y chuyển lên thay z và nhận màu cũ của z.
-Fix-up phụ thuộc màu ban đầu của y.
+y is detached from its old position; x replaces y there.
+y moves up to replace z and takes z's old color.
+Fixup depends on y's original color.
 ```
 
-Nếu `y_original_color` là đỏ, không mất black-height ở vị trí cũ. Nếu nó là đen, gọi `RB-DELETE-FIXUP(x)`.
+If `y_original_color` was red, no black-height was lost at the old position. If it was black, call `RB-DELETE-FIXUP(x)`.
 
-## 7. Double black là gì?
+## 7. What Is Double Black?
 
-**Double black** là cách diễn giải trạng thái mà `x` đang đại diện cho một vị trí có **thừa một đơn vị đen cần phân phối lại**. Nó không nhất thiết là một màu thứ ba được lưu trong node.
+**Double black** is an interpretation of the state in which `x` represents a position carrying **an extra unit of black that needs to be redistributed**. It is not necessarily a third color stored in a node.
 
-Trong cài đặt chuẩn, `x.color` vẫn là `BLACK`; “đen kép” nằm trong **ngữ nghĩa của vị trí** khi fix-up chạy. Thuật toán phải loại bỏ phần đen dư đó mà không làm mất các bất biến còn lại.
+In standard implementations, `x.color` remains `BLACK`; "double black" lives in the **semantics of the position** while fixup runs. The algorithm must eliminate that extra black without breaking the other invariants.
 
-Mỗi vòng lặp xem:
+Each iteration examines:
 
-- `x`: vị trí đang mang double black.
-- `p = x.parent`: cha của vị trí đó.
-- `w`: sibling của `x`.
-- `near`: cháu gần `x` hơn, tức con của `w` ở cùng phía với `x`.
-- `far`: cháu xa `x` hơn, tức con của `w` ở phía đối diện.
+- `x`: position currently carrying double black.
+- `p = x.parent`: parent of that position.
+- `w`: sibling of `x`.
+- `near`: nephew closer to `x`, the child of `w` on the same side as `x`.
+- `far`: nephew farther from `x`, the child of `w` on the opposite side.
 
-Nếu `x` là con trái:
+If `x` is a left child:
 
 ```text
           p
@@ -201,7 +201,7 @@ near = w.left
 far  = w.right
 ```
 
-Nếu `x` là con phải, hai phía được đảo lại:
+If `x` is a right child, the two sides reverse:
 
 ```text
           p
@@ -214,11 +214,11 @@ near = w.right
 far  = w.left
 ```
 
-Bốn trường hợp bên dưới trước hết mô tả `x` là con trái; cuối bài có bảng đối xứng để không nhầm hướng xoay.
+The four cases below first describe `x` as a left child; a mirror table appears later so rotation directions are never confused.
 
-## 8. Trường hợp 1: sibling màu đỏ
+## 8. Case 1: Red Sibling
 
-Giả sử `x` là con trái và sibling `w` là đỏ:
+Suppose `x` is a left child and sibling `w` is red:
 
 ```text
              p(B)
@@ -228,15 +228,15 @@ Giả sử `x` là con trái và sibling `w` là đỏ:
                a(B)  b(B)
 ```
 
-Trong cây đỏ–đen hợp lệ, con của nút đỏ `w` phải đen. Ta thực hiện:
+In a valid red–black tree, the children of red node `w` must be black. Perform:
 
-1. Đổi `w` thành đen.
-2. Đổi `p` thành đỏ.
-3. **Xoay trái tại `p`**.
-4. Cập nhật lại `w = x.parent.right`.
+1. Color `w` black.
+2. Color `p` red.
+3. **Left-rotate at `p`**.
+4. Update `w = x.parent.right`.
 
 ```text
-Sau xoay trái tại p:
+After left-rotating at p:
 
               w(B)
              /    \
@@ -245,13 +245,13 @@ Sau xoay trái tại p:
         x(BB)  a(B)
 ```
 
-**Trường hợp 1 không trực tiếp loại bỏ double black.** Nó biến cấu hình thành một cấu hình tương đương có sibling mới màu đen, để tiếp tục xét trường hợp 2, 3 hoặc 4.
+**Case 1 does not directly eliminate double black.** It transforms the configuration into an equivalent one with a black new sibling so we can proceed to Case 2, 3, or 4.
 
-Điểm dễ nhầm: sau phép xoay, `p` trở thành con trái của `w`, còn sibling mới của `x` là nút `a` (cây con trái cũ của `w`). Vì thế phải **tính lại sibling**, không tiếp tục dùng biến `w` cũ.
+Easy pitfall: after rotation, `p` becomes the left child of `w`, and `x`'s new sibling is node `a` (`w`'s old left child). Thus you must **recompute the sibling**, not keep using the old `w`.
 
-## 9. Trường hợp 2: sibling đen, cả hai cháu đều đen
+## 9. Case 2: Black Sibling, Both Nephews Black
 
-Giả sử `w` đen và cả `w.left`, `w.right` đều đen:
+Suppose `w` is black and both `w.left` and `w.right` are black:
 
 ```text
              p(?)
@@ -261,14 +261,14 @@ Giả sử `w` đen và cả `w.left`, `w.right` đều đen:
                a(B)  b(B)
 ```
 
-Thao tác:
+Action:
 
-1. Đổi `w` thành đỏ.
-2. Đặt `x = p`, tức **đẩy phần đen dư lên cha**.
-3. Lặp lại nếu vị trí mới vẫn chưa phải root và vẫn mang trạng thái đen cần xử lý.
+1. Color `w` red.
+2. Set `x = p`, meaning **push the extra black up to the parent**.
+3. Repeat if the new position is not yet the root and still carries a black state needing resolution.
 
 ```text
-Trước:                  Sau:
+Before:                 After:
        p                     p(BB)
       / \                   /    \
    x(BB) w(B)              x?     w(R)
@@ -276,22 +276,22 @@ Trước:                  Sau:
        B   B                   B   B
 ```
 
-Vì sibling mất một nút đen trên cả hai nhánh của nó, số đen hai phía ở cấp `p` được cân bằng lại; phần thiếu được chuyển lên `p`.
+Because the sibling loses one black node on both of its branches, black counts on both sides at `p`'s level match again; the deficit shifts up to `p`.
 
-Có hai kết quả:
+There are two outcomes:
 
-- Nếu `p` là đỏ, vòng lặp dừng vì điều kiện yêu cầu `x` đen không còn đúng; cuối cùng tô `p` thành đen để hấp thụ phần đen dư.
-- Nếu `p` là đen, phần thiếu tiếp tục được đẩy lên tổ tiên.
+- If `p` was red, the loop terminates because the condition requiring `x` to be black is no longer true; at the end, `p` is colored black to absorb the extra black.
+- If `p` was black, the deficit keeps pushing upward to ancestors.
 
-Đây là **trường hợp duy nhất có thể lặp qua nhiều cấp**, nên số vòng fix-up có thể là `O(log n)`.
+This is **the only case that can loop across multiple levels**, so the fixup loop can take `O(log n)` iterations.
 
-## 10. Trường hợp 3: sibling đen, cháu gần đỏ, cháu xa đen
+## 10. Case 3: Black Sibling, Red Near Nephew, Black Far Nephew
 
-Giả sử `x` là con trái:
+Suppose `x` is a left child:
 
-- `w` đen.
-- `w.left` (cháu gần) đỏ.
-- `w.right` (cháu xa) đen.
+- `w` is black.
+- `w.left` (near nephew) is red.
+- `w.right` (far nephew) is black.
 
 ```text
              p(?)
@@ -301,15 +301,15 @@ Giả sử `x` là con trái:
                a(R)  b(B)
 ```
 
-Ta cần biến cháu gần thành cháu xa đỏ để áp dụng trường hợp 4:
+We need to turn the near nephew into a red far nephew to apply Case 4:
 
-1. Đổi `a` thành đen.
-2. Đổi `w` thành đỏ.
-3. **Xoay phải tại `w`**.
-4. Cập nhật `w = x.parent.right`.
+1. Color `a` black.
+2. Color `w` red.
+3. **Right-rotate at `w`**.
+4. Update `w = x.parent.right`.
 
 ```text
-Sau xoay phải tại w:
+After right-rotating at w:
 
              p(?)
             /    \
@@ -320,13 +320,13 @@ Sau xoay phải tại w:
                  b(B)
 ```
 
-Sau phép biến đổi, sibling mới là `a` (đen), cháu xa mới của `x` là `w` (đỏ). Ta chuyển sang **trường hợp 4**.
+After this transformation, the new sibling is `a` (black), and the new far nephew of `x` is `w` (red). We transition to **Case 4**.
 
-**Trường hợp 3 cũng không kết thúc fix-up một mình**; nó chỉ chuẩn hóa hình dạng để trường hợp 4 có thể xóa phần đen dư.
+**Case 3 also does not finish fixup by itself**; it only normalizes the shape so Case 4 can eliminate the extra black.
 
-## 11. Trường hợp 4: sibling đen, cháu xa đỏ
+## 11. Case 4: Black Sibling, Red Far Nephew
 
-Giả sử `x` là con trái và `w.right` (cháu xa) đỏ:
+Suppose `x` is a left child and `w.right` (far nephew) is red:
 
 ```text
              p(P)
@@ -336,16 +336,16 @@ Giả sử `x` là con trái và `w.right` (cháu xa) đỏ:
                a(?)  b(R)
 ```
 
-Thực hiện:
+Perform:
 
-1. Đặt `w.color = p.color`.
-2. Đặt `p.color = BLACK`.
-3. Đặt `w.right.color = BLACK` (cháu xa thành đen).
-4. **Xoay trái tại `p`**.
-5. Đặt `x = root` để kết thúc vòng lặp.
+1. Set `w.color = p.color`.
+2. Set `p.color = BLACK`.
+3. Set `w.right.color = BLACK` (far nephew becomes black).
+4. **Left-rotate at `p`**.
+5. Set `x = root` to end the loop.
 
 ```text
-Trước:                    Sau xoay trái tại p:
+Before:                   After left-rotating at p:
 
        p(P)                        w(P)
       /   \                       /   \
@@ -354,32 +354,32 @@ Trước:                    Sau xoay trái tại p:
         a(?)  b(R)          x(B) a(?)
 ```
 
-Màu của `w` nhận màu cũ của cha, còn cha và cháu xa trở thành đen. Phép xoay phân phối lại cấu trúc sao cho black-height hai phía bằng nhau và **double black được loại bỏ**.
+`w` takes the parent's old color, while the parent and far nephew become black. The rotation redistributes structure so black-heights on both sides match and **double black is eliminated**.
 
-Sau trường hợp 4, thuật toán đặt `x = root` (hoặc kết thúc trực tiếp). Cuối hàm, tô `x` thành đen để bảo đảm root và nút thay thế đều đen.
+After Case 4, the algorithm sets `x = root` (or breaks directly). At the end of the function, `x` is colored black to ensure both the root and replacement node are black.
 
-## 12. Bốn trường hợp đối xứng khi x là con phải
+## 12. Four Symmetric Cases When x Is a Right Child
 
-Nếu `x` là con phải, sibling `w = x.parent.left`. Các vai trò gần/xa đảo hướng:
+If `x` is a right child, sibling `w = x.parent.left`. Near and far roles flip sides:
 
-| Trường hợp | Khi `x` là con trái | Khi `x` là con phải |
+| Case | When `x` is a left child | When `x` is a right child |
 |---|---|---|
-| 1 — sibling đỏ | `w = parent.right`, xoay trái tại parent | `w = parent.left`, xoay phải tại parent |
-| 2 — hai cháu đen | Tô `w` đỏ, `x = parent` | Giống hệt: tô `w` đỏ, `x = parent` |
-| 3 — cháu gần đỏ, xa đen | `w.left` đỏ; xoay phải tại `w` | `w.right` đỏ; xoay trái tại `w` |
-| 4 — cháu xa đỏ | `w.right` đỏ; xoay trái tại parent | `w.left` đỏ; xoay phải tại parent |
+| 1 — red sibling | `w = parent.right`, left-rotate at parent | `w = parent.left`, right-rotate at parent |
+| 2 — both nephews black | Color `w` red, `x = parent` | Identical: color `w` red, `x = parent` |
+| 3 — near red, far black | `w.left` red; right-rotate at `w` | `w.right` red; left-rotate at `w` |
+| 4 — far red | `w.right` red; left-rotate at parent | `w.left` red; right-rotate at parent |
 
-Nhớ theo quy tắc:
+Remember by the rules:
 
-- **Case 1:** xoay tại cha theo hướng về phía sibling đỏ.
-- **Case 3:** xoay tại sibling theo hướng ngược lại để đưa cháu đỏ ra xa.
-- **Case 4:** xoay tại cha về phía sibling, dùng cháu xa đỏ để hấp thụ double black.
+- **Case 1:** rotate at parent toward the red sibling (bringing the sibling up).
+- **Case 3:** rotate at sibling away from `x` to move the red nephew to the far side.
+- **Case 4:** rotate at parent toward `x` (away from the sibling), using the red far nephew to absorb double black.
 
-Không cần học thuộc tám hình rời rạc nếu nắm được khái niệm **near/far** và phản chiếu trái–phải.
+You do not need to memorize eight separate diagrams if you understand **near/far** and left–right reflection.
 
-## 13. Mã giả RB-DELETE-FIXUP
+## 13. Pseudocode for RB-DELETE-FIXUP
 
-Mã giả dưới đây dùng sentinel `NIL` màu đen, có `left`, `right` trỏ về chính nó. Nó mô tả đầy đủ nhánh `x` là con trái và nhánh đối xứng:
+The pseudocode below uses a black `NIL` sentinel whose `left` and `right` point to itself. It fully describes both the `x` is left child branch and the symmetric branch:
 
 ```text
 RB-DELETE-FIXUP(T, x):
@@ -387,26 +387,26 @@ RB-DELETE-FIXUP(T, x):
         if x == x.parent.left:
             w = x.parent.right
 
-            // Case 1: sibling đỏ
+            // Case 1: red sibling
             if w.color == RED:
                 w.color = BLACK
                 x.parent.color = RED
                 LEFT-ROTATE(T, x.parent)
                 w = x.parent.right
 
-            // Case 2: sibling đen, hai cháu đen
+            // Case 2: black sibling, both nephews black
             if w.left.color == BLACK and w.right.color == BLACK:
                 w.color = RED
                 x = x.parent
             else:
-                // Case 3: cháu xa đen, cháu gần đỏ
+                // Case 3: far nephew black, near nephew red
                 if w.right.color == BLACK:
                     w.left.color = BLACK
                     w.color = RED
                     RIGHT-ROTATE(T, w)
                     w = x.parent.right
 
-                // Case 4: cháu xa đỏ
+                // Case 4: far nephew red
                 w.color = x.parent.color
                 x.parent.color = BLACK
                 w.right.color = BLACK
@@ -415,26 +415,26 @@ RB-DELETE-FIXUP(T, x):
         else:
             w = x.parent.left
 
-            // Case 1 đối xứng
+            // Case 1 symmetric
             if w.color == RED:
                 w.color = BLACK
                 x.parent.color = RED
                 RIGHT-ROTATE(T, x.parent)
                 w = x.parent.left
 
-            // Case 2 đối xứng
+            // Case 2 symmetric
             if w.right.color == BLACK and w.left.color == BLACK:
                 w.color = RED
                 x = x.parent
             else:
-                // Case 3 đối xứng
+                // Case 3 symmetric
                 if w.left.color == BLACK:
                     w.right.color = BLACK
                     w.color = RED
                     LEFT-ROTATE(T, w)
                     w = x.parent.left
 
-                // Case 4 đối xứng
+                // Case 4 symmetric
                 w.color = x.parent.color
                 x.parent.color = BLACK
                 w.left.color = BLACK
@@ -444,11 +444,11 @@ RB-DELETE-FIXUP(T, x):
     x.color = BLACK
 ```
 
-Trong mỗi nhánh, case 1 có thể được thực hiện trước rồi thuật toán xét case 2/3/4 với sibling mới. Case 3 cũng chuyển tiếp sang case 4 trong cùng vòng lặp. Case 2 có thể lặp lên cha.
+In each branch, Case 1 may execute first and then the algorithm evaluates Case 2/3/4 with the new sibling. Case 3 also transitions into Case 4 within the same iteration. Case 2 can repeat up toward the parent.
 
-Trong một cây đỏ–đen hợp lệ, trạng thái fix-up có `x` đen và chưa phải root không thể có sibling `NIL` trong tình huống cần recolor case 2; nếu cả `x` và sibling đều là `NIL` thì black-height trước khi xóa đã không hợp lệ. Sentinel luôn phải được giữ **màu đen**; không dùng một cấu trúc đầu vào sai để suy ra cần tô sentinel đỏ.
+In a valid red–black tree, a fixup state where `x` is black and not yet the root cannot have a `NIL` sibling in a situation requiring Case 2 recoloring; if both `x` and its sibling were `NIL`, black-height before deletion was already invalid. The sentinel must always be kept **black**; never infer from a corrupted input structure that the sentinel should be colored red.
 
-## 14. Mã giả RB-DELETE: xác định đúng x và màu cần fix
+## 14. Pseudocode for RB-DELETE: Identifying x and the Color Needing Fixup
 
 ```text
 RB-DELETE(T, z):
@@ -483,63 +483,63 @@ RB-DELETE(T, z):
     if y_original_color == BLACK:
         RB-DELETE-FIXUP(T, x)
 
-    // Root phải đen; thường fix-up đã bảo đảm điều này.
+    // Root must be black; fixup normally already guarantees this.
     T.root.color = BLACK
 ```
 
-Nếu cây rỗng dùng `T.root = T.NIL`, sentinel cũng đen nên phép gán cuối vẫn hợp lệ. Một cài đặt có root `None` cần điều kiện hóa riêng.
+If an empty tree uses `T.root = T.NIL`, the sentinel is also black, so the final assignment remains valid. An implementation with `None` as root needs an explicit condition.
 
-### Vì sao điều kiện dùng y_original_color?
+### Why Does the Condition Use y_original_color?
 
-Trong trường hợp hai con, `y` nhận màu `z.color` khi được đưa lên vị trí `z`. Nhưng vị trí cũ của `y` mới là nơi bị rút đi một nút. Nếu `y` ban đầu đen, black-height ở vị trí cũ giảm một; nếu `y` ban đầu đỏ, không giảm black-height. Do đó:
+In the two-child case, `y` takes `z.color` when moved into `z`'s position. However, `y`'s old position is where a node was physically removed. If `y` was originally black, black-height at that old position decreased by one; if `y` was originally red, no black-height was lost. Therefore:
 
 ```text
-Fix-up condition = y_original_color == BLACK
-Không phải:
+Fixup condition = (y_original_color == BLACK)
+Not:
     z.color == BLACK
-Không phải:
-    y.color sau khi đã nhận màu của z
+Not:
+    y.color after taking z's color
 ```
 
-Đây là một trong những lỗi triển khai phổ biến nhất.
+This is one of the most common implementation bugs.
 
-## 15. Sentinel NIL và con trỏ parent
+## 15. NIL Sentinel and Parent Pointers
 
-Nhiều cài đặt RB tree dùng một sentinel chung `NIL` thay cho mọi con rỗng:
+Many red–black tree implementations use one shared `NIL` sentinel instead of null child pointers:
 
 - `NIL.color = BLACK`.
-- `NIL.left = NIL`, `NIL.right = NIL` (hoặc quy ước tương đương).
+- `NIL.left = NIL`, `NIL.right = NIL` (or an equivalent convention).
 - `root.parent = NIL`.
-- Mọi `left/right` không có con trỏ tới nút thật đều trỏ tới `NIL`.
+- Every `left/right` without a real child points to `NIL`.
 
-Lợi ích: code fix-up có thể đọc `w.left.color` hoặc `w.right.color` mà không phải kiểm tra `None` trước.
+Benefit: fixup code can read `w.left.color` or `w.right.color` without checking for `None` first.
 
-### Tại sao NIL.parent cần được cập nhật?
+### Why Must NIL.parent Be Updated?
 
-Khi `x` là `NIL`, fix-up vẫn cần biết:
+When `x` is `NIL`, fixup still needs to know:
 
-- `x` đang là con trái hay con phải của ai?
-- sibling `w` của vị trí `x` là nút nào?
+- Is `x` currently a left child or right child, and of whom?
+- Which node is sibling `w` of `x`'s position?
 
-Do đó `transplant(u, v)` đặt `v.parent = u.parent` **kể cả khi `v` là sentinel**. Nếu bỏ qua phép gán này, khi xóa một lá đen, `x=NIL` không thể xác định đúng cha để chạy các trường hợp fix-up.
+Hence `transplant(u, v)` sets `v.parent = u.parent` **even when `v` is the sentinel**. Skipping this assignment leaves `x=NIL` unable to identify its parent when deleting a black leaf to run fixup cases.
 
-### Không nên sửa parent của NIL trong mọi phép xoay
+### Do Not Overwrite NIL's Parent in Rotations
 
-Với một sentinel dùng chung, các phép xoay chỉ nên cập nhật parent của **con thật** được chuyển vị trí. Ví dụ trong `LEFT-ROTATE(x)`, khi chuyển `y.left` thành `x.right`, chỉ đặt `y.left.parent = x` nếu `y.left != NIL`. Nếu `y.left` là sentinel, không nên ghi đè `NIL.parent` một cách tùy tiện vì sentinel có thể đang đại diện cho vị trí `x` mà fix-up cần theo dõi.
+With a shared sentinel, rotations should only update the parent of a **real child** being moved. For example, in `LEFT-ROTATE(x)` when moving `y.left` to `x.right`, only set `y.left.parent = x` if `y.left != NIL`. If `y.left` is the sentinel, do not arbitrarily overwrite `NIL.parent`, because the sentinel may currently represent the `x` position that fixup is tracking.
 
-Nói ngắn gọn:
+In short:
 
-- **Transplant:** cần đặt parent của replacement, kể cả `NIL`, để fix-up theo dõi vị trí rỗng.
-- **Rotation:** cập nhật parent cho các nút thật được chuyển; không ghi đè parent của sentinel chung qua một cạnh không liên quan.
+- **Transplant:** must set the replacement's parent, even for `NIL`, so fixup tracks the empty position.
+- **Rotation:** update parent only for real moved nodes; do not overwrite the shared sentinel's parent across an unrelated edge.
 
-Một thiết kế khác dùng `None` và truyền riêng `(x, parent, is_left)` cũng hợp lệ, nhưng phải thực hiện nhất quán trong toàn bộ fix-up.
+An alternative design using `None` and passing `(x, parent, is_left)` explicitly is also valid, provided it is applied consistently throughout fixup.
 
-## 16. Giữ đúng root và liên kết cha trong rotation
+## 16. Keeping Root and Parent Links Valid During Rotation
 
-Xoay trái tại `x`:
+Left-rotate at `x`:
 
 ```text
-Trước:                    Sau:
+Before:                   After:
        x                         y
       / \                       / \
      A   y                     x   C
@@ -547,120 +547,120 @@ Trước:                    Sau:
        B   C                 A   B
 ```
 
-Các liên kết phải đổi:
+Links that must change:
 
 1. `x.right = y.left`.
-2. Nếu `y.left` là nút thật, đặt `y.left.parent = x`.
+2. If `y.left` is a real node, set `y.left.parent = x`.
 3. `y.parent = x.parent`.
-4. Nếu `x` là root, `root = y`; nếu không, thay đúng liên kết con của cha `x` bằng `y`.
+4. If `x` was root, `root = y`; otherwise replace the matching child link of `x`'s parent with `y`.
 5. `y.left = x`.
 6. `x.parent = y`.
 
-Xoay phải là phép đối xứng. Trong cả hai:
+Right rotation is symmetric. In both:
 
-- Không được quên thay `root` khi xoay tại root.
-- Không được gắn `y` vào nhầm phía của cha cũ.
-- Không được quên cập nhật parent của nút trung gian `B`.
-- Nếu có metadata `subtree_size`, height hoặc tổng hợp, phải tính lại theo thứ tự **nút bị đẩy xuống trước, nút được đưa lên sau**.
+- Do not forget to update `root` when rotating at the root.
+- Do not attach `y` to the wrong side of the old parent.
+- Do not forget to update the parent of middle subtree `B`.
+- If maintaining metadata like `subtree_size`, height, or aggregates, recompute in the order **demoted node first, promoted node second**.
 
-## 17. Metadata bổ sung khi xóa và xoay
+## 17. Augmented Metadata During Deletion and Rotation
 
-Cây đỏ–đen cơ bản chỉ cần màu và liên kết. Nhưng một ứng dụng có thể lưu thêm:
+A basic red–black tree only needs colors and links. However, an application may also store:
 
-| Metadata | Cập nhật khi xóa |
+| Metadata | Update on deletion |
 |---|---|
-| `tree.size` | Giảm đúng một khi xóa thành công |
-| `subtree_size` | Sửa đường bị rút nút; cập nhật lại ở mỗi rotation |
-| `height` | Tính lại các nút bị ảnh hưởng; RB tree không dùng height làm điều kiện cân bằng |
-| `sum`, `min`, `max` | Tính lại các tổ tiên của vùng cấu trúc đổi |
-| `black_height` lưu sẵn | Cần duy trì theo định nghĩa cụ thể; nhiều cài đặt không lưu riêng |
-| `parent` | Bắt buộc cập nhật ở transplant và rotation |
-| `root` | Bắt buộc cập nhật nếu transplant/rotation tác động root |
+| `tree.size` | Decrement by one on successful deletion |
+| `subtree_size` | Fix the path from which the node was removed; recompute at each rotation |
+| `height` | Recompute affected nodes; RB trees do not use height for balance |
+| `sum`, `min`, `max` | Recompute ancestors of the structurally modified region |
+| Stored `black_height` | Must be maintained per specific definition; most implementations do not store it |
+| `parent` | Must be updated in transplant and rotation |
+| `root` | Must be updated if transplant/rotation affects root |
 
-### Cập nhật subtree_size trong rotation
+### Updating subtree_size in Rotation
 
-Với xoay trái:
+For left rotation:
 
-- `x` bị đẩy xuống dưới, nhận cây con `B` làm con phải.
-- `y` được đưa lên trên, nhận `x` làm con trái.
+- `x` is demoted, receiving subtree `B` as its right child.
+- `y` is promoted, receiving `x` as its left child.
 
-Sau khi nối xong:
+After reattaching:
 
-1. Tính lại `subtree_size(x)` từ `x.left` và `x.right`.
-2. Tính lại `subtree_size(y)` từ `y.left` và `y.right`.
+1. Recompute `subtree_size(x)` from `x.left` and `x.right`.
+2. Recompute `subtree_size(y)` from `y.left` and `y.right`.
 
-Các tổ tiên phía trên vẫn chứa **cùng tập nút** trước và sau rotation, nên `subtree_size` của chúng không đổi chỉ vì phép xoay. Nhưng thao tác xóa trước đó đã làm giảm kích thước; đường tổ tiên chịu ảnh hưởng của thao tác xóa vẫn phải được cập nhật.
+Higher ancestors still contain the **exact same set of nodes** before and after rotation, so their `subtree_size` does not change purely from the rotation. However, the earlier deletion reduced counts; the ancestor path affected by the deletion must still be updated.
 
-### Recolor không thay đổi kích thước cây con
+### Recoloring Does Not Change Subtree Size
 
-Đổi màu không làm thay đổi số nút hoặc quan hệ cha–con, nên `subtree_size`, tổng khóa và height không đổi chỉ vì recolor. Nếu hệ thống lưu **black-height** như metadata, recolor có thể làm giá trị đó thay đổi và cần xử lý riêng.
+Changing colors does not alter node counts or parent–child links, so `subtree_size`, key sums, and height do not change from recoloring alone. If a system stores **black-height** as metadata, recoloring can alter it and needs separate handling.
 
-## 18. Loop invariant của delete fix-up
+## 18. Loop Invariant of Delete Fixup
 
-Trong vòng lặp `RB-DELETE-FIXUP`, ta duy trì một ý tưởng:
+During the `RB-DELETE-FIXUP` loop, we maintain an invariant idea:
 
-1. `x` đang đại diện cho vị trí có **một đơn vị đen dư/thiếu cần phân phối**.
-2. Mọi bất biến đỏ–đen khác vẫn được giữ, ngoại trừ yêu cầu black-height trên các đường đi qua `x`.
-3. Các liên kết BST và quan hệ cha–con vẫn hợp lệ.
-4. Cấu trúc cây vẫn không có chu trình và root/sentinel vẫn được liên kết đúng.
+1. `x` represents a position carrying **an extra/missing unit of black to be resolved**.
+2. Every other red–black invariant still holds, except the black-height requirement on paths through `x`.
+3. BST links and parent–child relationships remain valid.
+4. The tree remains acyclic with root and sentinel properly linked.
 
-Mỗi trường hợp có tác dụng:
+Each case has a clear effect:
 
-| Trường hợp | Tác dụng lên trạng thái double black |
+| Case | Effect on double-black state |
 |---|---|
-| Case 1 | Đổi hình dạng để sibling trở thành đen; tiếp tục phân loại |
-| Case 2 | Đẩy double black lên cha; có thể lặp |
-| Case 3 | Đổi hình dạng để cháu xa trở thành đỏ; tiếp tục Case 4 |
-| Case 4 | Dùng cháu xa đỏ và rotation để loại bỏ double black |
+| Case 1 | Reshapes so sibling becomes black; continues classification |
+| Case 2 | Pushes double black up to parent; can iterate |
+| Case 3 | Reshapes so far nephew becomes red; proceeds to Case 4 |
+| Case 4 | Uses red far nephew and rotation to eliminate double black |
 
-Vòng lặp kết thúc khi `x` trở thành root, `x` là đỏ và được tô đen, hoặc Case 4 loại bỏ trạng thái thiếu đen. Cuối cùng `x.color = BLACK` bảo đảm nút tại vị trí đó đen và root đen.
+The loop terminates when `x` reaches the root, `x` is red and colored black, or Case 4 eliminates the deficit. Finally `x.color = BLACK` guarantees the node at that position is black and the root is black.
 
-## 19. Độ phức tạp của xóa Red–Black
+## 19. Complexity of Red–Black Deletion
 
-Cây đỏ–đen bảo đảm chiều cao `h = O(log n)`. Vì vậy:
+A red–black tree guarantees height `h = O(log n)`. Therefore:
 
-| Công việc | Chi phí |
+| Work | Cost |
 |---|---:|
-| Tìm nút cần xóa | `O(log n)` |
-| Tìm successor | `O(log n)` |
-| Transplant và cập nhật liên kết cơ sở | `O(1)` phép gán |
-| Vòng fix-up | `O(log n)` |
-| Recolor | `O(log n)` trong trường hợp lặp Case 2 |
-| Rotation | Tối đa 3 lần trong thuật toán xóa chuẩn |
-| Cập nhật metadata dọc đường | `O(log n)` nếu tính lại mỗi nút trong `O(1)` |
+| Find node to delete | `O(log n)` |
+| Find successor | `O(log n)` |
+| Transplant and basic link updates | `O(1)` assignments |
+| Fixup loop | `O(log n)` |
+| Recoloring | `O(log n)` in Case 2 upward loop |
+| Rotations | At most 3 in standard deletion |
+| Update metadata along path | `O(log n)` if recomputed per node in `O(1)` |
 
-Do đó:
+Hence:
 
 \[
 \boxed{T_{\mathrm{delete}}=O(\log n).}
 \]
 
-Fix-up có thể đi lên nhiều tầng qua Case 2, nhưng mỗi lần chỉ chuyển `x` lên cha một mức. Case 1/3 chuẩn hóa để đi tiếp, Case 4 kết thúc. Vì chiều cao cây là logarithmic, tổng số vòng lặp là `O(log n)`.
+Fixup can climb multiple levels via Case 2, moving `x` up one parent level per step. Cases 1/3 normalize to proceed, and Case 4 finishes. Since tree height is logarithmic, total iterations are `O(log n)`.
 
-Thuật toán fix-up chuẩn dùng **không quá ba phép xoay** trong một lần xóa; số lần recolor có thể nhiều hơn vì Case 2 lan truyền lên tổ tiên.
+The standard fixup algorithm uses **no more than three rotations** in a single deletion; recoloring counts may be higher because Case 2 propagates up ancestors.
 
-Nếu lưu metadata bổ sung và mỗi lần recompute là `O(1)`, chi phí cập nhật theo các đường tổ tiên vẫn là `O(log n)`. Nếu metadata đòi hỏi quét toàn bộ cây con hoặc gọi một phép tính tốn kém, chi phí thực tế có thể cao hơn cận cơ bản.
+If augmented metadata is stored and each recompute is `O(1)`, updating along ancestor paths remains `O(log n)`. If metadata requires scanning an entire subtree or running an expensive calculation, actual cost can exceed the basic bound.
 
-## 20. Bộ kiểm tra bất biến sau xóa
+## 20. Post-Deletion Invariant Validation Suite
 
-Sau mỗi thao tác xóa trong môi trường phát triển, nên kiểm tra:
+After each deletion in development, verify:
 
-1. Root là `NIL` hoặc màu đen.
-2. `root.parent` là `NIL`.
-3. Mọi `NIL` đều đen.
-4. Mỗi con thật có `parent` trỏ về đúng cha.
-5. Không có nút đỏ nào có con đỏ.
-6. Mọi đường từ mỗi nút tới các lá `NIL` có black-height bằng nhau.
-7. Thứ tự BST đúng trên toàn bộ cây.
-8. `tree.size` bằng số nút thật đi tới được từ root.
-9. Metadata bổ sung khớp giá trị tính lại.
+1. Root is `NIL` or black.
+2. `root.parent` is `NIL`.
+3. Every `NIL` is black.
+4. Every real child's `parent` points back to its exact parent.
+5. No red node has a red child.
+6. Every path from any node to `NIL` leaves has equal black-height.
+7. BST ordering holds across the entire tree.
+8. `tree.size` equals the number of real nodes reachable from root.
+9. Augmented metadata matches recomputed values.
 
-Mã giả kiểm tra black-height:
+Pseudocode to verify black-height:
 
 ```text
 check(node, lower, upper, expected_parent):
     if node == NIL:
-        return 1  // NIL đen theo quy ước đếm ở bài.
+        return 1  // NIL is black under this lesson's counting convention.
 
     assert node.parent == expected_parent
     assert lower < node.key < upper
@@ -676,125 +676,125 @@ check(node, lower, upper, expected_parent):
     return left_bh + (1 if node.color == BLACK else 0)
 ```
 
-Đây là mã giả cho khóa phân biệt và comparator thứ tự thông thường. Khi dùng sentinel chung, phải tránh xem `NIL.parent` là parent cố định của mọi lá; trong quá trình fix-up nó chỉ đại diện cho **vị trí NIL đang được xử lý**. Bộ kiểm tra cấu trúc tổng quát nên kiểm tra parent của nút thật, còn `NIL` được xử lý theo quy ước sentinel.
+This pseudocode assumes distinct keys and standard ordering. When using a shared sentinel, avoid assuming `NIL.parent` is a fixed parent for all leaves; during fixup it only represents the **`NIL` slot currently under repair**. A general structural checker should verify real nodes' parents while handling `NIL` by sentinel rules.
 
-Chi phí kiểm tra toàn cây là `O(n)` thời gian và `O(h)` stack nếu đệ quy, hoặc `O(n)` stack nếu dùng cấu trúc tường minh trong trường hợp xấu. Đây là chi phí kiểm thử, không cộng vào mỗi lần xóa trong triển khai sản phẩm.
+Validating the entire tree costs `O(n)` time and `O(h)` stack if recursive, or `O(n)` stack in the worst case if explicit structures are used. This is test cost, not added to each deletion in production implementations.
 
-## 21. Các trường hợp kiểm thử xóa cần có
+## 21. Required Deletion Test Cases
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Xóa nút đỏ lá | Không cần fix-up; parent và size đúng |
-| Xóa nút đen lá | Fix-up xử lý vị trí `NIL` và parent của sentinel |
-| Xóa nút đen có con đỏ | Con thay thế được tô đen |
-| Xóa root | Root mới đen, parent là `NIL` |
-| Xóa nút hai con, successor trực tiếp | `x.parent` được đặt đúng về successor |
-| Xóa nút hai con, successor sâu | Con phải của successor thay đúng vị trí cũ |
-| Case 1 | Sibling đỏ, xoay và cập nhật sibling mới |
-| Case 2 | Hai cháu đen, double black lan lên cha |
-| Case 3 | Cháu gần đỏ, cháu xa đen, xoay tại sibling |
-| Case 4 | Cháu xa đỏ, xoay tại cha và kết thúc |
-| Các case đối xứng | Thử khi `x` là con phải |
-| Xóa khóa không tồn tại | Không đổi root, size, màu và liên kết |
-| Xóa liên tiếp tới cây rỗng | Không còn nút thật, root bằng `NIL` |
+| Delete red leaf | No fixup needed; parent and size are right |
+| Delete black leaf | Fixup handles `NIL` position and sentinel parent |
+| Delete black node with red child | Replacement child is colored black |
+| Delete root | New root is black, parent is `NIL` |
+| Delete two-child node, direct successor | `x.parent` is set properly to successor |
+| Delete two-child node, deeper successor | Successor's right child properly replaces old spot |
+| Case 1 | Red sibling, rotates and updates new sibling |
+| Case 2 | Both nephews black, double black pushes up to parent |
+| Case 3 | Near nephew red, far nephew black, rotates at sibling |
+| Case 4 | Far nephew red, rotates at parent and terminates |
+| Symmetric cases | Test when `x` is a right child |
+| Delete non-existent key | Root, size, colors, and links unchanged |
+| Repeated deletion until empty | No real nodes left, root equals `NIL` |
 
-Một bộ test tốt không chỉ tạo một cây cho mỗi case; cần thử **cả hai hướng trái/phải**, và cả tình huống Case 1 chuyển tiếp sang Case 2, 3 hoặc 4.
+A good test suite does not merely construct one tree per case; it must test **both left/right orientations**, as well as Case 1 transitioning into Case 2, 3, or 4.
 
-## 22. Những lỗi thường gặp
+## 22. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| Dùng màu của `z` để quyết định fix-up | Bỏ qua việc successor bị lấy khỏi vị trí cũ là đen | Dùng `y_original_color` |
-| Quên `x = y.right` trong trường hợp hai con | Fix-up xử lý sai vị trí thiếu đen | `x` là cây con thay vị trí cũ của successor |
-| Successor sâu: quên transplant `y` bằng `y.right` | Mất cây con phải của successor hoặc tạo liên kết sai | Tách successor trước rồi mới nối cây con phải của `z` |
-| Successor trực tiếp: quên `x.parent = y` | `x=NIL` không biết cha để fix-up | Gán parent cả khi `x` là sentinel |
-| Quên đặt `y.color = z.color` | Vị trí mới có màu sai, phá black-height | Successor nhận màu của nút bị thay |
-| Case 1 không tính lại sibling sau rotation | Các case sau dùng nhầm nút | Gán lại `w = x.parent.right/left` |
-| Nhầm near và far nephew | Xoay sai hướng hoặc kết thúc sai | Xác định near/far theo phía của `x` |
-| Case 3 dùng rotation tại parent | Không đưa cháu gần thành cháu xa | Xoay tại sibling |
-| Case 4 không chuyển màu cha cho sibling | Black-height sau xoay sai | `w.color = parent.color`, parent và far nephew thành đen |
-| Quên nhánh đối xứng | Xóa phía phải có thể sai | Đổi trái/phải và đổi hướng xoay nhất quán |
-| Tô sentinel `NIL` thành đỏ | Phá bất biến mọi lá đen | Giữ `NIL` luôn đen |
-| Transplant bỏ qua `NIL.parent` | Fix-up không biết cha của vị trí rỗng | Đặt parent cho replacement sentinel |
-| Rotation ghi đè parent của sentinel chung | Vị trí `x=NIL` có thể mất parent cần thiết | Chỉ cập nhật parent của con thật trong rotation |
-| Chỉ kiểm tra BST order | Cây có thể đúng thứ tự nhưng sai black-height | Kiểm tra đầy đủ các bất biến màu |
-| Quên cập nhật subtree_size sau rotation | Rank/select trả kết quả sai | Recompute nút bị đẩy xuống rồi nút được đưa lên |
+| Using `z`'s color to decide fixup | Misses that the spliced-out successor was black | Use `y_original_color` |
+| Forgetting `x = y.right` in two-child case | Fixup repairs wrong deficient position | `x` is the subtree replacing successor's old slot |
+| Deep successor: forgetting to transplant `y` with `y.right` | Drops successor's right subtree or corrupts links | Splice out successor before attaching `z`'s right subtree |
+| Direct successor: forgetting `x.parent = y` | `x=NIL` loses parent for fixup | Set parent even when `x` is sentinel |
+| Forgetting `y.color = z.color` | New position gets wrong color, breaking black-height | Successor inherits replaced node's color |
+| Case 1 not recomputing sibling after rotation | Subsequent cases use wrong node | Reassign `w = x.parent.right/left` |
+| Mixing up near and far nephew | Rotates wrong way or terminates wrongly | Determine near/far from `x`'s side |
+| Case 3 rotating at parent | Fails to turn near nephew into far nephew | Rotate at sibling |
+| Case 4 not transferring parent's color to sibling | Black-height wrong after rotation | `w.color = parent.color`, parent and far nephew black |
+| Forgetting symmetric branch | Deletions on right side break | Flip left/right and rotation directions consistently |
+| Coloring sentinel `NIL` red | Breaks all-leaves-black invariant | Keep `NIL` always black |
+| Transplant skipping `NIL.parent` | Fixup loses parent of empty slot | Set parent for sentinel replacement |
+| Rotation overwriting shared sentinel's parent | `x=NIL` can lose needed parent | Only update parent of real children in rotation |
+| Checking only BST order | Tree may be ordered yet fail black-height | Validate all color invariants |
+| Forgetting to update `subtree_size` after rotation | Rank/select return wrong results | Recompute demoted node first then promoted node |
 
-## 23. Bài tập vận dụng
+## 23. Practice Exercises
 
-**Bài 1 — Vì sao màu ban đầu quan trọng?** Khi xóa nút `z` có hai con, successor `y` ban đầu màu đen nhưng được chuyển lên vị trí `z` và nhận màu đỏ. Có cần fix-up không?
+**Exercise 1 — Why does original color matter?** When deleting two-child node `z`, successor `y` was originally black, then moved into `z`'s slot and given color red. Is fixup needed?
 
-**Gợi ý:** Có. Vị trí cũ của `y` mất một nút đen; quyết định dựa vào `y_original_color`, không dựa vào màu mới của `y`.
+**Hint:** Yes. `y`'s old slot lost a black node; the decision depends on `y_original_color`, not `y`'s new color.
 
-**Bài 2 — Nút thay thế đỏ.** Nếu `y_original_color` là đen và `x` là nút đỏ, cần làm gì để khôi phục black-height?
+**Exercise 2 — Red replacement node.** If `y_original_color` is black and `x` is a red node, what must be done to restore black-height?
 
-**Gợi ý:** Tô `x` thành đen. Nó hấp thụ phần đen thiếu; vòng while không cần chạy.
+**Hint:** Color `x` black. It absorbs the missing black; the while loop does not need to run.
 
-**Bài 3 — Case 1.** `x` là con trái và sibling đỏ. Sau khi tô sibling đen, cha đỏ và xoay trái tại cha, vì sao phải tính lại sibling?
+**Exercise 3 — Case 1.** `x` is a left child and its sibling is red. After coloring sibling black, parent red, and left-rotating at parent, why must the sibling be recomputed?
 
-**Gợi ý:** Rotation đưa sibling cũ lên trên; sibling mới của `x` là cây con trái cũ của sibling đỏ.
+**Hint:** Rotation lifts the old sibling upward; `x`'s new sibling is the old left child of that red sibling.
 
-**Bài 4 — Case 2.** Sibling đen và hai cháu đen. Điều gì xảy ra với double black?
+**Exercise 4 — Case 2.** Sibling is black and both nephews are black. What happens to double black?
 
-**Gợi ý:** Tô sibling đỏ rồi chuyển `x` lên cha. Phần đen dư được đẩy lên một mức và có thể tiếp tục lặp.
+**Hint:** Color sibling red and move `x` up to parent. The extra black moves up one level and may loop.
 
-**Bài 5 — Case 3.** `x` là con trái, sibling đen, cháu gần đỏ và cháu xa đen. Xoay ở đâu và theo hướng nào?
+**Exercise 5 — Case 3.** `x` is a left child, sibling is black, near nephew is red, and far nephew is black. Where and which way do you rotate?
 
-**Gợi ý:** Tô cháu gần đen, sibling đỏ rồi xoay phải tại sibling; sau đó cấu hình trở thành Case 4.
+**Hint:** Color near nephew black, sibling red, then right-rotate at sibling; the configuration then becomes Case 4.
 
-**Bài 6 — Case 4.** `x` là con trái và cháu xa của sibling đỏ. Phép xoay cuối cùng thực hiện ở đâu?
+**Exercise 6 — Case 4.** `x` is a left child and the sibling's far nephew is red. Where does the final rotation happen?
 
-**Gợi ý:** Đổi màu sibling theo màu cha, tô cha và cháu xa đen, rồi xoay trái tại cha.
+**Hint:** Copy parent's color to sibling, color parent and far nephew black, then left-rotate at parent.
 
-**Bài 7 — Nhánh đối xứng.** Khi `x` là con phải, sibling nằm ở đâu và cháu xa là con nào của sibling?
+**Exercise 7 — Symmetric branch.** When `x` is a right child, where is the sibling and which child of the sibling is the far nephew?
 
-**Gợi ý:** Sibling là `parent.left`; cháu xa là `sibling.left`.
+**Hint:** Sibling is `parent.left`; far nephew is `sibling.left`.
 
-**Bài 8 — Sentinel.** Tại sao transplant phải cập nhật `NIL.parent` khi `x=NIL`?
+**Exercise 8 — Sentinel.** Why must transplant update `NIL.parent` when `x=NIL`?
 
-**Gợi ý:** Fix-up cần biết cha và phía của vị trí rỗng để tìm sibling.
+**Hint:** Fixup needs to know the parent and side of the empty position to locate the sibling.
 
-**Bài 9 — Successor sâu.** `y` là minimum của `z.right`, có con phải `x`. Sau khi tách `y`, nút nào thay `y` ở vị trí cũ?
+**Exercise 9 — Deep successor.** `y` is the minimum of `z.right`, with right child `x`. After detaching `y`, which node replaces `y` at its old position?
 
-**Gợi ý:** `x=y.right`; transplant `y` bằng `x` trước khi đưa `y` lên vị trí `z`.
+**Hint:** `x=y.right`; transplant `y` with `x` before moving `y` up to `z`'s position.
 
-**Bài 10 — Độ phức tạp.** Vì sao Case 2 có thể lặp `O(log n)` lần nhưng số rotation trong xóa RB chuẩn vẫn không quá ba?
+**Exercise 10 — Complexity.** Why can Case 2 loop `O(log n)` times while standard RB deletion still uses no more than three rotations?
 
-**Gợi ý:** Case 2 chỉ đẩy trạng thái lên cha, không xoay. Các case 1/3 chuẩn hóa và Case 4 kết thúc; chiều cao cây là `O(log n)`.
+**Hint:** Case 2 only pushes state up to the parent without rotating. Cases 1/3 normalize and Case 4 finishes; tree height is `O(log n)`.
 
-**Bài 11 — Metadata.** Sau một phép xoay trái trong fix-up, nếu lưu `subtree_size`, nên tính lại nút nào trước?
+**Exercise 11 — Metadata.** After a left rotation in fixup, if `subtree_size` is stored, which node must be recomputed first?
 
-**Gợi ý:** Nút bị đẩy xuống (`x`) trước, rồi nút được đưa lên (`y`), vì size của `y` phụ thuộc size mới của `x`.
+**Hint:** The demoted node (`x`) first, then the promoted node (`y`), because `y`'s size depends on `x`'s new size.
 
-**Bài 12 — Kiểm thử.** Một cây vẫn có inorder traversal tăng dần sau xóa. Điều đó đã chứng minh cây đỏ–đen hợp lệ chưa?
+**Exercise 12 — Testing.** A tree still produces an increasing inorder traversal after deletion. Does that prove the red–black tree is valid?
 
-**Gợi ý:** Chưa. Còn phải kiểm tra root đen, NIL đen, không có hai nút đỏ liên tiếp và black-height bằng nhau trên mọi đường.
+**Hint:** Not yet. You must also verify black root, black NIL, no two consecutive red nodes, and equal black-height on all paths.
 
-## 24. Checklist trước khi kết thúc thao tác xóa
+## 24. Checklist Before Concluding Deletion
 
-Sau khi xóa một nút khỏi cây đỏ–đen, hãy xác nhận:
+After deleting a node from a red–black tree, verify:
 
-1. **Nút thực sự bị lấy khỏi vị trí cũ là ai?** `z` hay successor `y`?
-2. **Màu ban đầu đã lưu chưa?** `y_original_color` có được ghi trước khi đổi màu?
-3. **x đúng chưa?** `x` có phải cây con thay thế vị trí cũ của `y`?
-4. **Successor sâu:** `y.right` có được transplant vào vị trí cũ của `y`?
-5. **Successor trực tiếp:** `x.parent` có được đặt thành `y`, kể cả `x=NIL`?
-6. **Màu successor:** `y.color` có nhận màu cũ của `z`?
-7. **Root:** transplant/rotation có cập nhật `T.root` và bảo đảm root đen?
-8. **Parent/child:** mọi liên kết hai chiều có khớp?
-9. **Sentinel:** `NIL` luôn đen; parent của vị trí `x=NIL` có đúng?
-10. **Case 1:** sau xoay sibling đỏ, đã tính lại sibling chưa?
-11. **Case 2:** hai cháu đen có làm `x` chuyển lên cha?
-12. **Case 3:** có xoay tại sibling đúng hướng để đưa cháu đỏ ra xa?
-13. **Case 4:** có đổi màu và xoay tại cha để kết thúc double black?
-14. **Đối xứng:** đã xử lý đủ trường hợp `x` là con phải?
-15. **Metadata:** size, subtree_size, height hoặc aggregate đã được cập nhật sau transplant/rotation?
-16. **Bất biến cuối:** BST order, màu, black-height, root, parent và số nút đều hợp lệ?
+1. **Which node was physically removed from its old slot?** `z` or successor `y`?
+2. **Was original color saved?** Was `y_original_color` recorded before recoloring?
+3. **Is `x` right?** Is `x` the subtree replacing `y`'s old slot?
+4. **Deep successor:** was `y.right` transplanted into `y`'s old slot?
+5. **Direct successor:** was `x.parent` set to `y`, even when `x=NIL`?
+6. **Successor color:** did `y.color` inherit `z`'s old color?
+7. **Root:** did transplant/rotation update `T.root` and keep root black?
+8. **Parent/child:** do all bidirectional links match?
+9. **Sentinel:** is `NIL` always black; is the parent of `x=NIL` accurate?
+10. **Case 1:** after rotating a red sibling, was the sibling recomputed?
+11. **Case 2:** did two black nephews move `x` up to parent?
+12. **Case 3:** did rotation at sibling go the right way to move the red nephew to the far side?
+13. **Case 4:** did recoloring and rotation at parent resolve double black?
+14. **Symmetry:** are all cases where `x` is a right child handled?
+15. **Metadata:** were size, `subtree_size`, height, or aggregates updated after transplant/rotation?
+16. **Final invariants:** are BST order, colors, black-height, root, parent, and node count all valid?
 
-## 25. Tổng kết
+## 25. Summary
 
-Xóa trong cây đỏ–đen gồm **một bước thay đổi cấu trúc BST** và, khi nút bị lấy khỏi vị trí cũ là đen, **một bước fix-up black-height**. Với nút hai con, successor được đưa lên vị trí nút cần xóa; `y_original_color` mới là màu quyết định có cần fix-up. `x` đại diện cho vị trí thay thế, kể cả khi đó là sentinel `NIL`, nên parent của `NIL` phải được giữ đủ để thuật toán xác định sibling.
+Deletion in a red–black tree consists of **a structural BST removal step** and, when the node removed from its old slot was black, **a black-height fixup step**. For two-child nodes, the successor moves into the deleted node's slot; `y_original_color` is what determines whether fixup is needed. `x` represents the replacement site even when it is the `NIL` sentinel, so `NIL`'s parent must be preserved enough for the algorithm to identify the sibling.
 
-Bốn trường hợp fix-up có một mục tiêu rõ ràng: **Case 1** đổi hình dạng để sibling thành đen; **Case 2** đẩy double black lên cha; **Case 3** biến cháu gần đỏ thành cháu xa đỏ; **Case 4** dùng cháu xa đỏ, recolor và xoay để loại bỏ phần đen dư. Khi `x` ở nhánh phải, các vai trò và hướng xoay được phản chiếu.
+The four fixup cases each have a clear purpose: **Case 1** reshapes so the sibling becomes black; **Case 2** pushes double black up to the parent; **Case 3** turns a red near nephew into a red far nephew; **Case 4** uses the red far nephew, recoloring, and rotation to eliminate the extra black. When `x` is on the right branch, roles and rotation directions reflect symmetrically.
 
-Với chiều cao `O(log n)`, thao tác xóa Red–Black tree có thời gian `O(log n)`; vòng fix-up có thể lặp qua nhiều tầng ở Case 2 nhưng số rotation của thuật toán chuẩn bị chặn bởi một hằng số. Để triển khai đúng, phải giữ đồng thời **thứ tự BST, màu, black-height, root, parent, sentinel và metadata phụ**. Chỉ kiểm tra thứ tự inorder là chưa đủ để chứng minh cây đã được khôi phục.
+With height `O(log n)`, red–black tree deletion runs in `O(log n)` time; the fixup loop can iterate across levels in Case 2, while total rotations in the standard algorithm are bounded by a constant. A correct implementation must simultaneously maintain **BST order, colors, black-height, root, parent, sentinel, and auxiliary metadata**. Checking inorder order alone is not enough to prove the tree has been restored.

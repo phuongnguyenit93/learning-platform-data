@@ -1,320 +1,320 @@
-# CPU, bộ nhớ, bộ điều khiển và thiết bị ngoại vi phối hợp ra sao
+# How the CPU, Memory, Controllers, and Peripherals Coordinate
 
-Trong module **Computer Science System Foundations**, kiến trúc máy tính giải thích cách các thành phần phần cứng phối hợp để thực thi chương trình. Một chương trình đang chạy không chỉ cần CPU. CPU phải lấy lệnh và dữ liệu từ hệ thống bộ nhớ; thiết bị ngoại vi phải trao đổi dữ liệu với bộ nhớ hoặc CPU; các bộ điều khiển phải điều phối hoạt động của thiết bị; và các đường kết nối phải đưa dữ liệu, địa chỉ cùng tín hiệu điều khiển đến đúng nơi.
+In the **Computer Science System Foundations** module, computer architecture explains how hardware components work together to execute programs. A running program does not need only the CPU. The CPU must fetch instructions and data from the memory system; peripherals must exchange data with memory or the CPU; controllers must coordinate device operations; and interconnection paths must deliver data, addresses, and control signals to the right places.
 
-Có thể hình dung máy tính như một hệ thống gồm bốn nhóm thành phần: **CPU** xử lý lệnh, **bộ nhớ** giữ chương trình và dữ liệu đang được sử dụng, **bộ điều khiển** quản lý việc truy cập và hoạt động của các thiết bị, còn **thiết bị ngoại vi** thực hiện nhập, xuất, lưu trữ hoặc truyền thông tin. Các thành phần này liên hệ qua bus hoặc những dạng liên kết và mạng kết nối bên trong máy tính.
+A computer can be pictured as a system made of four component groups: the **CPU** processes instructions, **memory** holds active programs and data, **controllers** manage device access and operation, and **peripherals** perform input, output, storage, or communication. These components communicate via buses or internal links and interconnection networks inside the computer.
 
-Bài học tập trung giải thích vai trò từng thành phần và cách chúng phối hợp trong các tình huống như CPU đọc dữ liệu từ RAM, bàn phím gửi sự kiện, hoặc ổ SSD chuyển dữ liệu vào bộ nhớ bằng DMA.
+This lesson focuses on explaining the role of each component and how they coordinate in scenarios such as the CPU reading data from RAM, a keyboard sending an event, or an SSD transferring data into memory via DMA.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả vai trò của CPU, bộ nhớ, bộ điều khiển và thiết bị ngoại vi.
-- Giải thích chu trình lấy lệnh, giải mã và thực thi ở mức khái quát.
-- Phân biệt thanh ghi, cache, RAM và bộ nhớ lưu trữ lâu dài.
-- Trình bày vai trò của bộ điều khiển bộ nhớ và bộ điều khiển thiết bị.
-- Phân biệt bus địa chỉ, bus dữ liệu và bus điều khiển trong mô hình kiến trúc cơ bản.
-- Giải thích cách thiết bị trao đổi dữ liệu với CPU và RAM qua polling, ngắt và DMA.
-- Mô tả một luồng nhập xuất hoàn chỉnh có sự tham gia của hệ điều hành và driver.
+- Describe the roles of the CPU, memory, controllers, and peripheral devices.
+- Explain the fetch, decode, and execute cycle at a high level.
+- Distinguish registers, cache, RAM, and persistent storage.
+- Explain the roles of the memory controller and device controllers.
+- Distinguish the address bus, data bus, and control bus in a basic architectural model.
+- Explain how devices exchange data with the CPU and RAM via polling, interrupts, and DMA.
+- Describe a complete I/O flow involving the operating system and drivers.
 
-## 1. Bốn nhóm thành phần chính
+## 1. The Four Main Component Groups
 
-### CPU: thực thi lệnh và điều phối xử lý
+### CPU: Executing Instructions and Coordinating Processing
 
-**CPU** (*Central Processing Unit*, bộ xử lý trung tâm) thực thi các lệnh máy của chương trình. CPU thực hiện phép toán số học và logic, so sánh, rẽ nhánh, tính địa chỉ, điều khiển luồng thực thi và phối hợp với các thành phần khác để đọc hoặc ghi dữ liệu.
+The **CPU** (*Central Processing Unit*) executes a program's machine instructions. It performs arithmetic and logic operations, comparisons, branches, address calculations, control-flow management, and coordinates with other components to read or write data.
 
-Một CPU hiện đại có thể chứa nhiều lõi (*core*). Mỗi lõi có các đơn vị thực thi và tập thanh ghi riêng hoặc được tổ chức theo kiến trúc cụ thể; các lõi có thể chia sẻ một số mức cache và tài nguyên khác. CPU cũng thường chứa bộ quản lý bộ nhớ, bộ điều khiển bộ nhớ hoặc các giao tiếp tốc độ cao tùy thiết kế hệ thống.
+A modern CPU may contain multiple cores. Each core has execution units and its own register set or is organized according to a specific architecture; cores may share some cache levels and other resources. Depending on system design, the CPU also often contains the memory management unit, memory controller, or high-speed interfaces.
 
-Những thành phần logic cơ bản thường được dùng để mô tả một lõi CPU gồm:
+The basic logical components commonly used to describe a CPU core include:
 
-- **Bộ điều khiển (Control Unit, CU):** giải mã lệnh và phát ra các tín hiệu điều khiển để điều phối hoạt động của các đơn vị trong CPU.
-- **Đơn vị số học và logic (Arithmetic Logic Unit, ALU):** thực hiện phép toán số học, phép toán logic và các phép so sánh cơ bản.
-- **Thanh ghi (register):** vùng lưu trữ rất nhỏ và nhanh bên trong CPU, dùng giữ toán hạng, địa chỉ, kết quả trung gian và trạng thái thực thi.
-- **Đường dữ liệu (datapath):** các đơn vị và đường truyền nội bộ đưa dữ liệu giữa thanh ghi, ALU và những thành phần thực thi khác.
+- **Control Unit (CU):** decodes instructions and issues control signals to coordinate the operation of units within the CPU.
+- **Arithmetic Logic Unit (ALU):** performs arithmetic operations, logic operations, and basic comparisons.
+- **Registers:** very small, fast storage areas inside the CPU used to hold operands, addresses, intermediate results, and execution state.
+- **Datapath:** internal units and pathways that move data between registers, the ALU, and other execution components.
 
-CPU không tự mình lưu toàn bộ chương trình và dữ liệu lâu dài. Nó liên tục lấy thông tin từ hệ thống bộ nhớ và trao đổi với các bộ điều khiển khi cần truy cập thiết bị.
+The CPU does not store entire programs and long-term data by itself. It continuously fetches information from the memory system and communicates with controllers when device access is needed.
 
-### Bộ nhớ: giữ lệnh và dữ liệu
+### Memory: Holding Instructions and Data
 
-**Bộ nhớ** cung cấp nơi lưu chương trình và dữ liệu để CPU truy cập. Hệ thống máy tính có nhiều loại bộ nhớ với tốc độ, dung lượng, giá thành và mục đích khác nhau.
+**Memory** provides storage for programs and data for the CPU to access. Computer systems have multiple memory types with different speeds, capacities, costs, and purposes.
 
-- **Thanh ghi** nằm trong lõi CPU, có độ trễ rất thấp và dung lượng nhỏ.
-- **Cache** giữ bản sao của các lệnh hoặc dữ liệu được dùng gần đây để giảm số lần CPU phải truy cập RAM. Cache thường được tổ chức thành nhiều mức như L1, L2 và L3.
-- **RAM** (*Random Access Memory*) giữ chương trình và dữ liệu đang hoạt động. RAM thường mất nội dung khi mất điện.
-- **Bộ nhớ lưu trữ** như SSD và HDD giữ dữ liệu lâu dài hơn RAM, nhưng thường có độ trễ truy cập cao hơn nhiều so với thanh ghi, cache và RAM.
+- **Registers** reside inside the CPU core, with very low latency and small capacity.
+- **Cache** holds copies of recently used instructions or data to reduce how often the CPU must access RAM. Cache is typically organized into multiple levels such as L1, L2, and L3.
+- **RAM** (*Random Access Memory*) holds active programs and data. RAM typically loses its contents when power is removed.
+- **Storage memory** such as SSDs and HDDs retains data longer-term than RAM, but typically has much higher access latency than registers, cache, and RAM.
 
-Các loại bộ nhớ tạo thành một **hệ thống phân cấp bộ nhớ** (*memory hierarchy*). CPU thường tìm dữ liệu ở thanh ghi và cache trước; khi cache không có dữ liệu cần thiết, phần cứng tiếp tục lấy dữ liệu từ cấp bộ nhớ thấp hơn, thường là RAM. Nếu dữ liệu chưa nằm trong RAM, hệ điều hành có thể cần đọc nó từ thiết bị lưu trữ.
+These memory types form a **memory hierarchy**. The CPU usually looks for data in registers and cache first; when cache does not have the required data, the hardware continues fetching from a lower memory tier, typically RAM. If the data is not yet in RAM, the operating system may need to read it from a storage device.
 
-### Bộ điều khiển: quản lý truy cập và hoạt động
+### Controllers: Managing Access and Operations
 
-**Bộ điều khiển** (*controller*) là phần cứng hoặc logic chuyên trách quản lý một thành phần hay một đường trao đổi dữ liệu. Ví dụ:
+A **controller** is hardware or specialized logic responsible for managing a component or data-exchange path. For example:
 
-- **Bộ điều khiển bộ nhớ** (*memory controller*) xử lý yêu cầu đọc/ghi RAM, lập lịch truy cập và phát các lệnh cần thiết đến bộ nhớ DRAM.
-- **Bộ điều khiển thiết bị** quản lý hoạt động của một thiết bị hoặc nhóm thiết bị, nhận lệnh, theo dõi trạng thái và trao đổi dữ liệu.
-- **Bộ điều khiển lưu trữ** quản lý giao tiếp với thiết bị như SSD hoặc HDD; nhiều thiết bị hiện đại có bộ điều khiển riêng ở bên trong thiết bị.
-- **Bộ điều khiển USB** hoặc các khối điều khiển I/O khác quản lý việc giao tiếp với thiết bị ngoại vi qua chuẩn tương ứng.
+- **Memory controller:** handles RAM read/write requests, schedules accesses, and issues the required commands to DRAM.
+- **Device controller:** manages the operation of a device or group of devices, receives commands, tracks status, and exchanges data.
+- **Storage controller:** manages communication with devices such as SSDs or HDDs; many modern drives have their own internal controller.
+- **USB controller** or other I/O controller blocks manage communication with peripherals over the corresponding standard.
 
-Bộ điều khiển có thể nằm trong CPU, chipset, SoC, thiết bị ngoại vi hoặc được phân chia qua nhiều thành phần. Vì vậy, không phải máy tính nào cũng có một chip riêng cho từng bộ điều khiển.
+Controllers may reside inside the CPU, chipset, SoC, peripheral device, or be split across multiple components. Therefore, not every computer has a separate standalone chip for each controller.
 
-### Thiết bị ngoại vi: tương tác với thế giới bên ngoài
+### Peripherals: Interacting with the Outside World
 
-**Thiết bị ngoại vi** (*peripheral device*) là thiết bị cung cấp dữ liệu cho máy tính, nhận dữ liệu từ máy tính hoặc thực hiện một chức năng nhập xuất. Ví dụ gồm bàn phím, chuột, màn hình, máy in, card mạng, webcam, ổ SSD, cảm biến và thiết bị âm thanh.
+A **peripheral device** is a device that supplies data to the computer, receives data from the computer, or performs an input/output function. Examples include keyboards, mice, displays, printers, network cards, webcams, SSDs, sensors, and audio devices.
 
-Thiết bị ngoại vi có tốc độ và cách hoạt động rất khác nhau. CPU có thể thực hiện hàng tỷ thao tác mỗi giây, trong khi bàn phím chỉ phát sinh dữ liệu khi người dùng nhấn phím. Card mạng có thể nhận dữ liệu liên tục theo lưu lượng mạng, còn ổ lưu trữ chuyển dữ liệu theo từng yêu cầu đọc hoặc ghi. Bộ điều khiển giúp CPU làm việc với các thiết bị có đặc tính riêng mà không cần CPU trực tiếp quản lý từng tín hiệu điện ở mức thấp.
+Peripherals vary greatly in speed and operating behavior. A CPU can perform billions of operations per second, whereas a keyboard only generates data when a user presses a key. A network card may receive data continuously according to network traffic, while a storage drive transfers data per read or write request. Controllers allow the CPU to work with devices that have their own characteristics without requiring the CPU to directly manage low-level electrical signals.
 
-## 2. Chu trình lấy lệnh, giải mã và thực thi
+## 2. The Fetch, Decode, and Execute Cycle
 
-Một chương trình đã được nạp vào bộ nhớ được CPU thực thi thông qua chu trình lệnh (*instruction cycle*). Mô hình nhập môn thường chia chu trình thành ba bước:
+A program loaded into memory is executed by the CPU through the *instruction cycle*. Introductory models typically divide the cycle into three steps:
 
-1. **Fetch (lấy lệnh):** CPU dùng bộ đếm chương trình (*Program Counter*, PC) để xác định địa chỉ lệnh kế tiếp, rồi lấy lệnh từ cache hoặc bộ nhớ.
-2. **Decode (giải mã):** bộ điều khiển giải mã mã lệnh để xác định thao tác cần thực hiện, toán hạng và nguồn dữ liệu.
-3. **Execute (thực thi):** các đơn vị thực thi thực hiện phép toán, tính địa chỉ, truy cập dữ liệu hoặc thay đổi luồng điều khiển.
+1. **Fetch:** the CPU uses the *Program Counter* (PC) to determine the next instruction's address, then fetches the instruction from cache or memory.
+2. **Decode:** the control unit decodes the opcode to determine the operation to perform, operands, and data sources.
+3. **Execute:** execution units perform the operation, compute an address, access data, or alter control flow.
 
-Sau khi thực thi, CPU cập nhật trạng thái và tiếp tục với lệnh kế tiếp. Một số lệnh cần nhiều bước, chẳng hạn đọc dữ liệu từ bộ nhớ, thực hiện phép toán rồi ghi kết quả. CPU hiện đại còn dùng pipeline, thực thi ngoài thứ tự và nhiều kỹ thuật khác, nên nhiều phần của các lệnh khác nhau có thể hoạt động chồng lấp. Chu trình ba bước là mô hình khái niệm giúp hiểu vai trò của các thành phần, không phải lịch trình vi mô đầy đủ của mọi CPU.
+After executing, the CPU updates state and proceeds to the next instruction. Some instructions require multiple steps, such as reading data from memory, performing an operation, and writing back the result. Modern CPUs also use pipelining, out-of-order execution, and many other techniques, so parts of different instructions can operate simultaneously in an overlapping manner. The three-step cycle is a conceptual model that helps explain component roles, not the complete micro-schedule of every CPU.
 
-Ví dụ, với một phép cộng hai giá trị đã có trong thanh ghi:
+For example, for an addition of two values already in registers:
 
 ```text
-Thanh ghi A ----+
-                +----> ALU thực hiện phép cộng ----> Thanh ghi kết quả
-Thanh ghi B ----+
+Register A ----+
+               +----> ALU performs addition ----> Result register
+Register B ----+
 ```
 
-Nếu một toán hạng chưa có trong thanh ghi, CPU cần nạp dữ liệu từ cache hoặc RAM trước. Việc nạp dữ liệu có thể mất nhiều chu kỳ hơn phép cộng trong ALU, vì vậy hệ thống phân cấp bộ nhớ có ảnh hưởng lớn đến hiệu năng chương trình.
+If an operand is not yet in a register, the CPU must load the data from cache or RAM first. Loading data can take many more cycles than an ALU addition, so the memory hierarchy strongly impacts program performance.
 
-## 3. CPU truy cập bộ nhớ như thế nào?
+## 3. How Does the CPU Access Memory?
 
-CPU cần một cách xác định vị trí dữ liệu và truyền nội dung cần đọc hoặc ghi. Trong mô hình kiến trúc cơ bản, giao tiếp giữa CPU, bộ nhớ và các thành phần khác thường được giải thích bằng ba nhóm tín hiệu:
+The CPU needs a way to specify a data location and transfer the contents to read or write. In a basic architectural model, communication between the CPU, memory, and other components is often explained using three signal groups:
 
-| Nhóm | Chức năng | Ví dụ |
+| Group | Function | Example |
 |---|---|---|
-| Bus địa chỉ (*address bus*) | Chỉ ra vị trí hoặc thiết bị mà thao tác hướng tới | Địa chỉ ô nhớ cần đọc |
-| Bus dữ liệu (*data bus*) | Mang dữ liệu giữa các thành phần | Giá trị đọc từ RAM hoặc dữ liệu CPU cần ghi |
-| Bus điều khiển (*control bus*) | Mang tín hiệu điều khiển và trạng thái thao tác | Đọc/ghi, xác nhận, yêu cầu hoặc ngắt |
+| Address bus | Indicates the location or device the operation targets | Memory address to read |
+| Data bus | Carries data between components | Value read from RAM or data the CPU needs to write |
+| Control bus | Carries operation control and status signals | Read/write, acknowledgment, request, or interrupt |
 
-Khi CPU đọc một vị trí nhớ, nó phát ra yêu cầu với địa chỉ cần truy cập và tín hiệu đọc. Bộ điều khiển bộ nhớ tiếp nhận yêu cầu, điều phối thao tác với DRAM nếu cần, rồi dữ liệu được trả về CPU. Khi ghi, CPU cung cấp địa chỉ, dữ liệu và tín hiệu ghi tương ứng.
+When the CPU reads a memory location, it issues a request with the target address and a read signal. The memory controller receives the request, coordinates the operation with DRAM if needed, and returns the data to the CPU. When writing, the CPU provides the address, data, and corresponding write signal.
 
-Trong máy tính hiện đại, không phải lúc nào cũng có ba bó dây bus dùng chung theo đúng mô hình đơn giản này. Nhiều hệ thống sử dụng liên kết điểm-điểm, mạng kết nối chuyển mạch hoặc fabric nội bộ. Tuy nhiên, việc phân biệt **địa chỉ**, **dữ liệu** và **điều khiển** vẫn hữu ích để hiểu thông tin nào cần được trao đổi.
+In modern computers, there are not always three shared bundles of bus wires matching this simple model. Many systems use point-to-point links, switched interconnect networks, or internal fabrics. However, distinguishing **address**, **data**, and **control** remains useful for understanding what information must be exchanged.
 
-### Bộ điều khiển bộ nhớ
+### Memory Controller
 
-Bộ điều khiển bộ nhớ (*memory controller*) là cầu nối logic giữa yêu cầu truy cập bộ nhớ từ CPU hoặc thiết bị DMA với các mô-đun RAM. Nó chuyển yêu cầu thành các thao tác phù hợp với công nghệ bộ nhớ, điều phối thời điểm truy cập và quản lý một số đặc tính như hàng nhớ, làm mới DRAM và tranh chấp giữa nhiều nguồn truy cập.
+The *memory controller* is the logical bridge between memory access requests from the CPU or DMA devices and the RAM modules. It translates requests into operations suitable for the memory technology, schedules access timing, and manages characteristics such as memory rows, DRAM refresh, and contention among multiple access sources.
 
-Trong nhiều CPU hiện đại, bộ điều khiển RAM được tích hợp ngay trong CPU hoặc SoC. Điều này giúp giảm độ trễ và tăng khả năng phối hợp giữa lõi xử lý với bộ nhớ. Một số hệ thống vẫn có các thành phần điều khiển hoặc mở rộng khác trong chipset.
+In many modern CPUs, the RAM controller is integrated directly into the CPU or SoC. This reduces latency and improves coordination between processing cores and memory. Some systems still have additional control or expansion components in a chipset.
 
-### MMU không phải memory controller
+### The MMU Is Not the Memory Controller
 
-Hai thành phần dễ bị nhầm lẫn là **MMU** và **memory controller**:
+Two components easily confused are the **MMU** and the **memory controller**:
 
-- **Memory Management Unit (MMU)** hỗ trợ dịch địa chỉ ảo mà chương trình sử dụng sang địa chỉ vật lý, đồng thời thực thi các quyền truy cập bộ nhớ theo cơ chế của kiến trúc.
-- **Memory controller** xử lý các yêu cầu truy cập bộ nhớ vật lý và điều khiển giao tiếp với RAM.
+- **Memory Management Unit (MMU)** supports translating virtual addresses used by programs into physical addresses, while enforcing memory access permissions according to architectural mechanisms.
+- **Memory controller** handles physical memory access requests and controls communication with RAM.
 
-Ví dụ, một lệnh của chương trình truy cập địa chỉ ảo. MMU và các cấu trúc dịch địa chỉ xác định địa chỉ vật lý tương ứng. Sau đó, yêu cầu truy cập có thể đi qua cache; nếu cần truy cập RAM, bộ điều khiển bộ nhớ sẽ điều phối thao tác với DRAM.
+For example, a program instruction accesses a virtual address. The MMU and address-translation structures determine the corresponding physical address. Afterward, the access request may pass through cache; if RAM must be accessed, the memory controller coordinates the operation with DRAM.
 
-## 4. Liên kết nội bộ và bus kết nối
+## 4. Internal Interconnects and Connecting Buses
 
-CPU, RAM và bộ điều khiển cần các đường kết nối để trao đổi dữ liệu. **Bus** là thuật ngữ thường dùng cho một tập đường truyền và quy tắc giao tiếp giữa các thành phần. Trong các mô hình cổ điển, nhiều thành phần có thể dùng chung một bus. Trong máy tính hiện đại, kết nối nội bộ thường kết hợp nhiều loại liên kết và cấu trúc chuyển mạch để đáp ứng băng thông và khả năng mở rộng.
+The CPU, RAM, and controllers need connection paths to exchange data. **Bus** is a term commonly used for a set of transmission lines and communication rules between components. In classical models, multiple components could share one bus. In modern computers, internal interconnects typically combine multiple link types and switched structures to meet bandwidth and scalability requirements.
 
-Một sơ đồ khái quát có thể biểu diễn như sau:
+A high-level diagram can be represented as follows:
 
 ```mermaid
 flowchart TB
-    CPU[CPU: lõi xử lý và cache] <-->|Yêu cầu / dữ liệu| MC[Bộ điều khiển bộ nhớ]
-    MC <-->|Đọc / ghi| RAM[RAM]
-    CPU <-->|Liên kết I/O| IO[Bộ điều khiển I/O / chipset]
-    IO <-->|PCIe, USB hoặc liên kết phù hợp| DEV[Thiết bị ngoại vi]
-    DEV -.->|DMA khi được hỗ trợ| RAM
+    CPU[CPU: cores and cache] <-->|Requests / data| MC[Memory controller]
+    MC <-->|Read / write| RAM[RAM]
+    CPU <-->|I/O link| IO[I/O controller / chipset]
+    IO <-->|PCIe, USB, or appropriate link| DEV[Peripheral device]
+    DEV -.->|DMA when supported| RAM
 ```
 
-Sơ đồ là mô hình chức năng. Trong một máy cụ thể, bộ điều khiển bộ nhớ có thể nằm trong CPU, bộ điều khiển I/O có thể phân tán trong SoC hoặc chipset, và thiết bị có thể kết nối qua nhiều tầng switch hoặc bridge.
+The diagram is a functional model. In a specific machine, the memory controller may reside inside the CPU, I/O controllers may be distributed across the SoC or chipset, and devices may connect through multiple layers of switches or bridges.
 
-Một số công nghệ kết nối phổ biến:
+Several common interconnect technologies:
 
-- **PCI Express (PCIe):** liên kết tốc độ cao thường dùng cho card đồ họa, card mạng, bộ điều khiển và SSD NVMe.
-- **USB:** chuẩn kết nối phổ biến cho bàn phím, chuột, webcam, thiết bị lưu trữ ngoài và nhiều loại ngoại vi khác.
-- **SATA:** giao tiếp thường gặp ở ổ lưu trữ SATA.
-- **DDR memory interface:** giao tiếp giữa bộ điều khiển bộ nhớ và DRAM.
-- **Interconnect nội bộ SoC:** kết nối CPU, GPU, bộ điều khiển bộ nhớ và các khối chức năng trong một chip hệ thống.
+- **PCI Express (PCIe):** high-speed link commonly used for graphics cards, network cards, controllers, and NVMe SSDs.
+- **USB:** common connection standard for keyboards, mice, webcams, external storage, and many other peripherals.
+- **SATA:** interface commonly found on SATA storage drives.
+- **DDR memory interface:** interface between the memory controller and DRAM.
+- **SoC internal interconnect:** connects the CPU, GPU, memory controller, and functional blocks within a system-on-chip.
 
-Mỗi công nghệ quy định cách thiết bị gửi dữ liệu, nhận dữ liệu, trao đổi trạng thái và phối hợp quyền sử dụng liên kết. Chuẩn giao tiếp giúp các thành phần tương thích ở mức tín hiệu và giao thức.
+Each technology defines how devices send data, receive data, exchange status, and coordinate link usage rights. Interface standards ensure components are compatible at the signal and protocol levels.
 
-## 5. Bộ điều khiển thiết bị và thanh ghi điều khiển
+## 5. Device Controllers and Control Registers
 
-CPU thường giao tiếp với bộ điều khiển thiết bị thông qua một tập thanh ghi hoặc hàng đợi lệnh. Những thanh ghi này có thể chứa:
+The CPU typically communicates with a device controller through a set of registers or command queues. These registers may hold:
 
-- **Thanh ghi điều khiển:** CPU ghi lệnh hoặc cấu hình để yêu cầu thiết bị thực hiện công việc.
-- **Thanh ghi trạng thái:** thiết bị hoặc bộ điều khiển cập nhật để báo sẵn sàng, đang bận, hoàn tất hoặc gặp lỗi.
-- **Thanh ghi dữ liệu:** chứa dữ liệu hoặc thông tin liên quan đến thao tác I/O.
-- **Thanh ghi địa chỉ/bộ đệm:** xác định vùng nhớ hoặc bộ đệm liên quan đến thao tác, tùy thiết kế thiết bị.
+- **Control register:** the CPU writes commands or configuration to ask the device to perform work.
+- **Status register:** the device or controller updates it to report ready, busy, completed, or error.
+- **Data register:** holds data or information related to an I/O operation.
+- **Address/buffer register:** specifies a memory region or buffer involved in the operation, depending on device design.
 
-Ví dụ, driver có thể ghi lệnh đọc vào hàng đợi của bộ điều khiển SSD, sau đó thông báo cho bộ điều khiển biết có lệnh mới. Bộ điều khiển thực hiện yêu cầu và cập nhật trạng thái khi hoàn tất.
+For example, a driver may write a read command into an SSD controller's queue, then notify the controller that a new command is available. The controller performs the request and updates status upon completion.
 
-### Memory-mapped I/O
+### Memory-Mapped I/O
 
-Với **memory-mapped I/O (MMIO)**, một vùng địa chỉ vật lý được dành cho các thanh ghi hoặc vùng bộ nhớ của thiết bị. CPU dùng các thao tác đọc/ghi địa chỉ để truy cập chúng. Vùng MMIO không phải RAM thông thường: thao tác đọc hoặc ghi có thể kích hoạt hành động phần cứng hoặc trả về trạng thái thiết bị.
+With **memory-mapped I/O (MMIO)**, a range of physical addresses is dedicated to device registers or memory regions. The CPU uses address read/write operations to access them. MMIO regions are not ordinary RAM: reading or writing can trigger hardware actions or return device status.
 
-Ví dụ, driver đọc thanh ghi trạng thái để biết thiết bị đã hoàn tất hay chưa, hoặc ghi vào thanh ghi điều khiển để bắt đầu thao tác. Các truy cập MMIO cần tuân thủ quy tắc về thứ tự, kích thước truy cập và bộ nhớ đệm do kiến trúc cùng thiết bị quy định. Driver thường dựa vào API của hệ điều hành thay vì tự ý đọc/ghi địa chỉ vật lý.
+For example, a driver reads a status register to check whether a device has finished, or writes to a control register to start an operation. MMIO accesses must obey ordering, access-size, and caching rules specified by the architecture and the device. Drivers typically rely on OS APIs rather than arbitrarily reading/writing physical addresses.
 
-Một số kiến trúc còn hỗ trợ **port-mapped I/O**, nơi thiết bị có không gian địa chỉ I/O riêng và CPU sử dụng lệnh chuyên biệt để truy cập. Cách triển khai phụ thuộc kiến trúc bộ xử lý và nền tảng.
+Some architectures also support **port-mapped I/O**, where devices have a separate I/O address space and the CPU uses dedicated instructions to access them. The implementation depends on the processor architecture and platform.
 
-## 6. Ba cách phối hợp I/O: polling, ngắt và DMA
+## 6. Three Ways to Coordinate I/O: Polling, Interrupts, and DMA
 
-CPU và thiết bị có tốc độ, nhịp hoạt động khác nhau. Hệ thống cần cơ chế để biết khi nào thiết bị sẵn sàng, nhận dữ liệu hoặc hoàn thành công việc. Ba kỹ thuật cơ bản là polling, interrupt và DMA.
+The CPU and devices have different speeds and operating rhythms. The system needs mechanisms to know when a device is ready, has received data, or has completed work. Three fundamental techniques are polling, interrupts, and DMA.
 
-### Polling: CPU chủ động kiểm tra
+### Polling: The CPU Actively Checks
 
-**Polling** là cách CPU hoặc driver đọc thanh ghi trạng thái theo chu kỳ để kiểm tra thiết bị đã sẵn sàng hay chưa.
+**Polling** is when the CPU or driver periodically reads a status register to check whether the device is ready.
 
 ```text
-CPU/driver                    Bộ điều khiển thiết bị
+CPU/driver                    Device controller
     |                                  |
-    |------ đọc trạng thái ----------->|
-    |<----- đang bận ------------------|
+    |------ read status -------------->|
+    |<----- busy ----------------------|
     |                                  |
-    |------ đọc trạng thái ----------->|
-    |<----- đã hoàn tất ---------------|
+    |------ read status -------------->|
+    |<----- completed -----------------|
     |                                  |
-    +------ xử lý kết quả               |
+    +------ process result             |
 ```
 
-Polling có thể đơn giản và hiệu quả khi thiết bị phản hồi rất nhanh hoặc khi hệ thống cần kiểm soát chặt thời điểm kiểm tra. Tuy nhiên, nếu kiểm tra quá thường xuyên, CPU tiêu tốn chu kỳ để hỏi trạng thái dù chưa có việc cần xử lý. Nếu kiểm tra quá thưa, hệ thống có thể phát hiện sự kiện chậm.
+Polling can be simple and effective when a device responds very quickly or when the system needs tight control over checking times. However, if polled too frequently, the CPU wastes cycles asking for status even when there is no work to handle. If polled too infrequently, the system may detect events slowly.
 
-### Interrupt: thiết bị báo sự kiện
+### Interrupt: The Device Signals an Event
 
-**Ngắt** (*interrupt*) cho phép thiết bị hoặc bộ điều khiển thông báo cho CPU khi có sự kiện cần xử lý, chẳng hạn thao tác I/O hoàn tất hoặc có dữ liệu mới. CPU tạm dừng luồng thực thi hiện tại tại một điểm kiến trúc phù hợp, lưu trạng thái cần thiết và chuyển đến trình xử lý ngắt (*interrupt handler*). Sau khi xử lý phần cần thiết, CPU có thể tiếp tục công việc trước đó.
+An **interrupt** allows a device or controller to notify the CPU when an event needs handling, such as an I/O operation completing or new data arriving. The CPU pauses the current execution thread at an appropriate architectural point, saves necessary state, and jumps to an *interrupt handler*. After handling the required work, the CPU can resume its previous work.
 
 ```text
-Thiết bị / controller            CPU
+Device / controller              CPU
         |                         |
-        |--- phát interrupt ----->|
-        |                         | lưu trạng thái cần thiết
-        |                         | chạy interrupt handler
-        |                         | xác nhận / xử lý sự kiện
-        |                         | tiếp tục luồng trước đó
+        |--- raise interrupt ---->|
+        |                         | save necessary state
+        |                         | run interrupt handler
+        |                         | acknowledge / handle event
+        |                         | resume previous thread
 ```
 
-Ngắt giúp CPU không phải liên tục hỏi thiết bị. Tuy nhiên, ngắt cũng có chi phí: CPU phải chuyển ngữ cảnh xử lý, chạy handler và có thể cần trì hoãn hoặc gom nhiều sự kiện để tránh quá tải. Một số thiết bị sử dụng ngắt theo thông điệp như MSI/MSI-X thay vì chỉ dùng đường tín hiệu ngắt vật lý riêng.
+Interrupts prevent the CPU from constantly querying devices. However, interrupts also have overhead: the CPU must switch execution context, run the handler, and may need to defer or coalesce multiple events to avoid overload. Some devices use message-signaled interrupts such as MSI/MSI-X rather than only dedicated physical interrupt lines.
 
-### DMA: thiết bị trao đổi dữ liệu trực tiếp với bộ nhớ
+### DMA: The Device Exchanges Data Directly with Memory
 
-**Direct Memory Access (DMA)** cho phép bộ điều khiển hoặc thiết bị có khả năng DMA chuyển dữ liệu giữa thiết bị và RAM mà không cần CPU sao chép từng byte hoặc từng từ dữ liệu. CPU vẫn tham gia thiết lập thao tác, nhưng phần truyền dữ liệu lớn có thể được phần cứng thực hiện độc lập.
+**Direct Memory Access (DMA)** allows a controller or DMA-capable device to transfer data between the device and RAM without the CPU copying every byte or word. The CPU still participates in setting up the operation, but large data transfers can be carried out independently by hardware.
 
-Một chu trình DMA điển hình:
+A typical DMA cycle:
 
-1. Driver chuẩn bị bộ đệm trong RAM và kiểm tra các yêu cầu của nền tảng.
-2. CPU/driver cấu hình địa chỉ bộ đệm, chiều truyền, kích thước và các tham số cho thiết bị hoặc bộ điều khiển DMA.
-3. Thiết bị thực hiện truyền dữ liệu giữa thiết bị và bộ nhớ.
-4. Khi hoàn tất hoặc gặp lỗi, thiết bị báo trạng thái, thường thông qua interrupt.
-5. Driver xác nhận kết quả và chuyển dữ liệu đến phần còn lại của hệ điều hành hoặc ứng dụng.
+1. The driver prepares a buffer in RAM and checks platform requirements.
+2. The CPU/driver configures the buffer address, transfer direction, size, and parameters for the device or DMA controller.
+3. The device transfers data between the device and memory.
+4. On completion or error, the device reports status, usually via an interrupt.
+5. The driver confirms the result and passes the data to the rest of the operating system or application.
 
-DMA giảm công việc sao chép trực tiếp của CPU và có thể tăng thông lượng I/O. Tuy nhiên, DMA không có nghĩa CPU hoàn toàn không tham gia. CPU vẫn thiết lập yêu cầu, quản lý bộ đệm, xử lý hoàn tất và bảo đảm quyền truy cập dữ liệu phù hợp.
+DMA reduces direct CPU copying work and can increase I/O throughput. However, DMA does not mean the CPU is completely uninvolved. The CPU still sets up requests, manages buffers, handles completion, and ensures proper data access permissions.
 
-Với hệ thống có cache, nền tảng cần bảo đảm tính nhất quán giữa dữ liệu DMA và cache CPU. Một số hệ thống có DMA coherent, nơi phần cứng duy trì tính nhất quán; hệ thống khác cần driver hoặc API DMA thực hiện thao tác đồng bộ cache. Driver cũng phải dùng địa chỉ DMA phù hợp: địa chỉ mà thiết bị nhìn thấy có thể khác địa chỉ ảo của CPU, đặc biệt khi có IOMMU.
+On systems with caches, the platform must ensure consistency between DMA data and CPU caches. Some systems have coherent DMA, where hardware maintains consistency; other systems require the driver or DMA API to perform cache synchronization operations. Drivers must also use proper DMA addresses: the address a device sees may differ from the CPU's virtual address, especially when an IOMMU is present.
 
-### So sánh ba kỹ thuật
+### Comparing the Three Techniques
 
-| Kỹ thuật | Ai chủ động phát hiện hoàn tất? | Ưu điểm | Chi phí hoặc hạn chế |
+| Technique | Who actively detects completion? | Advantages | Costs or limitations |
 |---|---|---|---|
-| Polling | CPU/driver kiểm tra trạng thái | Đơn giản, kiểm soát được thời điểm kiểm tra | Có thể tiêu tốn CPU hoặc phát hiện chậm |
-| Interrupt | Thiết bị/controller báo cho CPU | CPU có thể làm việc khác trong lúc chờ | Có chi phí xử lý ngắt và nguy cơ quá nhiều ngắt |
-| DMA | Phần cứng chuyển dữ liệu; CPU xử lý thiết lập và hoàn tất | Hiệu quả với khối dữ liệu lớn | Cần quản lý bộ đệm, địa chỉ DMA và tính nhất quán cache |
+| Polling | CPU/driver checks status | Simple, controllable check timing | Can consume CPU cycles or detect slowly |
+| Interrupt | Device/controller notifies CPU | CPU can do other work while waiting | Interrupt handling overhead and risk of excessive interrupts |
+| DMA | Hardware transfers data; CPU handles setup and completion | Efficient for large data blocks | Requires buffer, DMA address, and cache coherence management |
 
-Các kỹ thuật có thể kết hợp. Ví dụ, card mạng dùng DMA để đưa gói vào RAM và dùng interrupt để báo có dữ liệu; khi tải cao, driver có thể chuyển sang cơ chế polling hoặc gom nhiều gói để giảm số lần ngắt.
+These techniques can be combined. For example, a network card uses DMA to place packets into RAM and an interrupt to signal incoming data; under heavy load, the driver may switch to polling or batch multiple packets to reduce interrupt frequency.
 
-## 7. Vai trò của hệ điều hành và driver
+## 7. Role of the Operating System and Drivers
 
-Phần cứng cung cấp khả năng đọc, ghi và điều khiển thiết bị, nhưng ứng dụng thường không thao tác trực tiếp với thanh ghi thiết bị. Hệ điều hành cung cấp lớp trừu tượng và quyền truy cập có kiểm soát.
+Hardware provides capabilities to read, write, and control devices, but applications rarely manipulate device registers directly. The operating system provides an abstraction layer and controlled access.
 
-**Driver thiết bị** (*device driver*) là phần mềm trong hệ điều hành biết cách giao tiếp với một loại thiết bị hoặc bộ điều khiển cụ thể. Driver chuyển yêu cầu ở mức hệ điều hành thành lệnh và thao tác phù hợp với phần cứng, đồng thời xử lý trạng thái, ngắt, lỗi và hoàn tất I/O.
+A **device driver** is software in the operating system that knows how to communicate with a specific type of device or controller. The driver translates OS-level requests into commands and operations suitable for the hardware, while handling status, interrupts, errors, and I/O completion.
 
-Một luồng I/O đơn giản có thể diễn ra như sau:
+A simple I/O flow can proceed as follows:
 
 ```mermaid
 flowchart TD
-    APP[Ứng dụng] --> SYS[System call / API I/O]
-    SYS --> OS[Nhân hệ điều hành]
-    OS --> DRV[Driver thiết bị]
-    DRV --> CTRL[Bộ điều khiển thiết bị]
-    CTRL <--> DEV[Thiết bị ngoại vi]
-    CTRL <-->|DMA / dữ liệu| RAM[RAM]
-    CTRL -->|Interrupt / trạng thái hoàn tất| DRV
+    APP[Application] --> SYS[System call / I/O API]
+    SYS --> OS[OS Kernel]
+    OS --> DRV[Device driver]
+    DRV --> CTRL[Device controller]
+    CTRL <--> DEV[Peripheral device]
+    CTRL <-->|DMA / data| RAM[RAM]
+    CTRL -->|Interrupt / completion status| DRV
     DRV --> OS
     OS --> APP
 ```
 
-Ví dụ khi ứng dụng đọc tệp từ SSD, ứng dụng gọi API đọc tệp. Hệ điều hành kiểm tra quyền truy cập, tìm thông tin tệp và chuyển yêu cầu đến driver lưu trữ. Driver gửi lệnh đến bộ điều khiển SSD. Bộ điều khiển lấy dữ liệu từ bộ nhớ flash và có thể dùng DMA để ghi dữ liệu vào RAM. Khi thao tác hoàn tất, thiết bị báo trạng thái; hệ điều hành cập nhật trạng thái I/O và đánh thức tiến trình đang chờ. Ứng dụng sau đó tiếp tục xử lý dữ liệu.
+For example, when an application reads a file from an SSD, it calls a file-read API. The operating system checks permissions, locates file metadata, and forwards the request to the storage driver. The driver sends commands to the SSD controller. The controller reads data from flash memory and may use DMA to write the data into RAM. When the operation finishes, the device signals status; the OS updates I/O state and wakes the waiting process. The application then continues processing the data.
 
-Luồng thực tế có thể phức tạp hơn vì có cache của hệ điều hành, hàng đợi I/O, nhiều lớp driver, bộ đệm và cơ chế bất đồng bộ. Tuy vậy, ví dụ cho thấy CPU không cần trực tiếp điều khiển từng thao tác điện tử bên trong SSD.
+Real flows can be more complex due to OS caches, I/O queues, multiple driver layers, buffering, and asynchronous mechanisms. Still, the example shows that the CPU does not need to directly control every internal electronic operation inside the SSD.
 
-## 8. Ví dụ: từ một lần nhấn phím đến ứng dụng
+## 8. Example: From a Key Press to an Application
 
-Khi người dùng nhấn một phím trên bàn phím USB, một chuỗi hoạt động khái quát có thể diễn ra:
+When a user presses a key on a USB keyboard, a high-level sequence of operations may occur:
 
-1. Mạch trong bàn phím phát hiện thay đổi ở ma trận phím và tạo dữ liệu đầu vào.
-2. Bộ điều khiển USB của bàn phím đóng gói dữ liệu theo giao thức thiết bị.
-3. Bộ điều khiển USB của máy tính trao đổi dữ liệu với bàn phím qua liên kết USB.
-4. Host controller cập nhật vùng dữ liệu hoặc trạng thái theo cơ chế của nó và báo sự kiện cho CPU theo cách hệ thống hỗ trợ.
-5. Driver USB và driver thiết bị nhập xử lý dữ liệu, chuyển thành sự kiện phím ở mức hệ điều hành.
-6. Hệ điều hành gửi sự kiện đến ứng dụng đang nhận tiêu điểm nhập liệu.
-7. Ứng dụng xử lý sự kiện, chẳng hạn hiển thị ký tự trong ô văn bản.
+1. Circuitry inside the keyboard detects a change in the key matrix and generates input data.
+2. The keyboard's USB controller packages the data according to the device protocol.
+3. The computer's USB controller exchanges data with the keyboard over the USB link.
+4. The host controller updates its data region or status according to its mechanism and signals an event to the CPU as supported by the system.
+5. The USB driver and input device driver process the data, converting it into an OS-level key event.
+6. The operating system sends the event to the application currently holding input focus.
+7. The application handles the event, such as displaying a character in a text box.
 
-Sơ đồ luồng:
+Flow diagram:
 
 ```mermaid
 flowchart LR
-    KEY[Bàn phím] --> USB[Liên kết USB]
-    USB --> HC[Bộ điều khiển USB]
-    HC -->|Ngắt / dữ liệu| CPU[CPU]
-    CPU --> DRV[Driver và hệ điều hành]
-    DRV --> APP[Ứng dụng]
+    KEY[Keyboard] --> USB[USB link]
+    USB --> HC[USB controller]
+    HC -->|Interrupt / data| CPU[CPU]
+    CPU --> DRV[Driver and OS]
+    DRV --> APP[Application]
 ```
 
-Chi tiết giao thức và cách host controller lập lịch truyền phụ thuộc loại USB và thiết bị. Điểm cần hiểu là dữ liệu từ ngoại vi đi qua bộ điều khiển và driver trước khi trở thành sự kiện mà ứng dụng sử dụng.
+Protocol details and how the host controller schedules transfers depend on the USB type and device. The key point is that data from a peripheral passes through a controller and driver before becoming an event used by an application.
 
-## 9. Vì sao các thành phần cần phối hợp?
+## 9. Why Do Components Need to Coordinate?
 
-Không thành phần nào có thể một mình thực hiện toàn bộ công việc của máy tính:
+No single component can perform all of a computer's work alone:
 
-- CPU xử lý lệnh nhưng cần bộ nhớ cung cấp lệnh và dữ liệu.
-- RAM giữ dữ liệu đang hoạt động nhưng cần CPU hoặc thiết bị đọc/ghi.
-- Bộ điều khiển bộ nhớ điều phối truy cập DRAM và giải quyết nhiều yêu cầu cạnh tranh.
-- Bộ điều khiển thiết bị che giấu chi tiết giao tiếp và quản lý trạng thái ngoại vi.
-- Thiết bị ngoại vi tạo hoặc tiêu thụ dữ liệu nhưng cần liên kết và phần mềm hệ thống để trao đổi với ứng dụng.
-- Hệ điều hành và driver phân phối quyền truy cập, xếp hàng yêu cầu và xử lý lỗi.
+- The CPU processes instructions but needs memory to supply instructions and data.
+- RAM holds active data but needs the CPU or devices to read/write it.
+- The memory controller coordinates DRAM accesses and resolves multiple competing requests.
+- Device controllers hide communication details and manage peripheral status.
+- Peripherals produce or consume data but need interconnects and system software to exchange it with applications.
+- The operating system and drivers distribute access rights, queue requests, and handle errors.
 
-Hiệu năng toàn hệ thống thường bị giới hạn bởi thành phần chậm hoặc đang tranh chấp. CPU nhanh hơn không giúp nhiều nếu chương trình liên tục chờ RAM hoặc thiết bị lưu trữ. Một SSD nhanh cũng không phát huy hết khả năng nếu bus, bộ điều khiển, driver hoặc đường truyền bị giới hạn. Ngược lại, DMA, cache, hàng đợi I/O và liên kết tốc độ cao giúp các thành phần làm việc chồng lấp, giảm thời gian CPU phải chờ.
+Overall system performance is often limited by the slowest or most contended component. A faster CPU helps little if the program constantly waits on RAM or storage devices. A fast SSD also cannot reach its potential if the bus, controller, driver, or transfer path is constrained. Conversely, DMA, caches, I/O queues, and high-speed links allow components to overlap work, reducing how long the CPU must wait.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**Cho rằng CPU trực tiếp điều khiển mọi thiết bị.** CPU gửi yêu cầu thông qua bộ điều khiển và driver. Bộ điều khiển xử lý chi tiết giao tiếp với thiết bị.
+**Assuming the CPU directly controls every device.** The CPU sends requests through controllers and drivers. Controllers handle low-level communication details with devices.
 
-**Coi RAM và SSD là cùng một loại bộ nhớ.** RAM là bộ nhớ làm việc có độ trễ thấp và thường mất dữ liệu khi mất điện; SSD là thiết bị lưu trữ lâu dài với cơ chế truy cập và đặc tính khác.
+**Treating RAM and SSD as the same type of memory.** RAM is low-latency working memory that typically loses data when power is lost; an SSD is persistent storage with different access mechanisms and characteristics.
 
-**Nhầm MMU với bộ điều khiển bộ nhớ.** MMU hỗ trợ dịch và kiểm soát địa chỉ bộ nhớ; memory controller điều phối truy cập vật lý đến RAM.
+**Confusing the MMU with the memory controller.** The MMU supports translating and controlling memory addresses; the memory controller coordinates physical accesses to RAM.
 
-**Cho rằng bus chỉ có một đường dây duy nhất.** Bus là mô hình khái niệm cho đường truyền và quy tắc giao tiếp. Máy hiện đại có thể dùng nhiều liên kết điểm-điểm, switch và fabric.
+**Assuming a bus is just a single wire.** A bus is a conceptual model for transmission paths and communication rules. Modern machines can use multiple point-to-point links, switches, and fabrics.
 
-**Cho rằng DMA không cần CPU.** CPU/driver vẫn thiết lập thao tác, chuẩn bị bộ đệm và xử lý kết quả; DMA giúp phần cứng chuyển dữ liệu mà không cần CPU sao chép từng phần.
+**Assuming DMA does not need the CPU.** The CPU/driver still sets up the operation, prepares buffers, and handles completion; DMA lets hardware transfer data without the CPU copying each piece.
 
-**Cho rằng interrupt là một tiến trình hoặc luồng riêng.** Interrupt là cơ chế báo sự kiện cho CPU. Hệ điều hành có thể xử lý một phần công việc trong ngữ cảnh ngắt rồi hoãn phần còn lại sang cơ chế xử lý khác.
+**Assuming an interrupt is a separate process or thread.** An interrupt is an event-notification mechanism for the CPU. The OS may do part of the work in interrupt context and defer the rest to another execution mechanism.
 
-**Cho rằng thiết bị luôn có một chip controller tách rời.** Bộ điều khiển có thể được tích hợp trong CPU, SoC, chipset hoặc chính thiết bị.
+**Assuming devices always have a separate standalone controller chip.** Controllers can be integrated into the CPU, SoC, chipset, or the device itself.
 
-## 11. Quy trình phân tích một hoạt động của máy tính
+## 11. Workflow for Analyzing a Computer Operation
 
-Khi phân tích một hoạt động phần cứng, hãy lần theo các câu hỏi sau:
+When analyzing a hardware operation, trace the following questions:
 
-1. **Ai tạo yêu cầu?** Ứng dụng, CPU, hệ điều hành hay một thiết bị khác?
-2. **Dữ liệu đang ở đâu?** Trong thanh ghi, cache, RAM hay thiết bị lưu trữ?
-3. **Thành phần nào xử lý?** CPU, bộ điều khiển bộ nhớ, bộ điều khiển I/O hay chính thiết bị?
-4. **Dữ liệu đi qua đâu?** Qua bus, PCIe, USB, giao tiếp bộ nhớ hay liên kết nội bộ nào?
-5. **Cơ chế hoàn tất là gì?** Polling, interrupt, DMA hay sự kết hợp?
-6. **Phần mềm nào tiếp nhận kết quả?** Driver, nhân hệ điều hành và ứng dụng phối hợp ra sao?
-7. **Nút thắt có thể nằm ở đâu?** CPU, cache, RAM, liên kết, bộ điều khiển, thiết bị hoặc hàng đợi I/O?
+1. **Who originates the request?** An application, the CPU, the OS, or another device?
+2. **Where is the data located?** In registers, cache, RAM, or a storage device?
+3. **Which component processes it?** The CPU, memory controller, I/O controller, or the device itself?
+4. **Where does the data travel?** Across which bus, PCIe, USB, memory interface, or internal interconnect?
+5. **What is the completion mechanism?** Polling, interrupt, DMA, or a combination?
+6. **Which software receives the result?** How do the driver, OS kernel, and application coordinate?
+7. **Where might the bottleneck lie?** CPU, cache, RAM, link, controller, device, or I/O queue?
 
-Phân tích theo luồng dữ liệu và luồng điều khiển giúp tránh quy mọi vấn đề hiệu năng cho CPU. Nó cũng tạo nền tảng để tìm hiểu sâu hơn về phân cấp bộ nhớ, thiết bị nhập xuất, hệ điều hành và kiến trúc hệ thống.
+Analyzing along data flow and control flow helps avoid blaming every performance issue on the CPU. It also builds a foundation for deeper study of the memory hierarchy, I/O devices, operating systems, and system architecture.
 
-## Ghi nhớ
+## Key Takeaways
 
-CPU thực thi lệnh và điều phối xử lý; bộ nhớ cung cấp lệnh và dữ liệu; bộ điều khiển quản lý truy cập RAM hoặc hoạt động thiết bị; thiết bị ngoại vi thực hiện nhập, xuất, lưu trữ và giao tiếp. Các thành phần trao đổi địa chỉ, dữ liệu và tín hiệu điều khiển qua bus hoặc liên kết nội bộ. Khi làm I/O, CPU có thể kiểm tra trạng thái bằng polling, nhận thông báo bằng interrupt hoặc giao việc chuyển dữ liệu cho phần cứng bằng DMA. Hệ điều hành và driver kết nối yêu cầu của ứng dụng với cơ chế phần cứng. Hiểu rõ luồng dữ liệu và luồng điều khiển giúp giải thích cách máy tính hoạt động cũng như xác định vị trí gây nghẽn hoặc lỗi.
+The CPU executes instructions and coordinates processing; memory provides instructions and data; controllers manage RAM access or device operations; peripherals perform input, output, storage, and communication. Components exchange addresses, data, and control signals over buses or internal interconnects. When performing I/O, the CPU can check status via polling, receive notifications via interrupts, or delegate data transfer to hardware via DMA. The operating system and drivers connect application requests to hardware mechanisms. Understanding data flow and control flow helps explain how a computer works and pinpoint where bottlenecks or errors occur.

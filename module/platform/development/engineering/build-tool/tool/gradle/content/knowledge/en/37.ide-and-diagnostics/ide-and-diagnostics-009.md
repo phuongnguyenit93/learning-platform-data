@@ -1,88 +1,88 @@
-# Thu thập bản tái hiện tối thiểu và log vừa đủ để báo lỗi Gradle
+# Collecting Minimal Reproducible Examples and Sufficient Logs to Report Gradle Errors
 
-## 1. Mục đích: giúp người khác tái hiện và sửa lỗi, không chỉ gửi ảnh chụp màn hình
+## 1. Purpose: Help Others Reproduce and Fix the Bug, Not Just Send Screenshots
 
-Khi Gradle báo **BUILD FAILED**, IDE không đồng bộ được project, dependency resolution thất bại hoặc một test chỉ lỗi trên CI, thông tin “mình chạy không được” thường chưa đủ để người khác tìm nguyên nhân. Ngược lại, gửi cả repository, thư mục **.gradle/**, toàn bộ **--debug** log và biến môi trường lại tạo quá nhiều nhiễu, có thể làm lộ credentials hoặc dữ liệu cá nhân.
+When Gradle reports **BUILD FAILED**, an IDE fails to sync a project, dependency resolution fails, or a test fails only on CI, saying "it doesn't run for me" is rarely enough for someone else to find the cause. Conversely, sending an entire repository, the **.gradle/** folder, full **--debug** logs, and environment variables creates massive noise and can leak credentials or personal data.
 
-Một báo lỗi hiệu quả trả lời được bốn câu hỏi:
+An effective bug report answers four questions:
 
-1. **Cần thao tác chính xác thế nào để gây ra lỗi?** Người khác có thể copy lệnh và chạy trên một checkout sạch?
-2. **Kỳ vọng điều gì?** Task hoặc IDE đáng lẽ hành xử thế nào?
-3. **Thực tế xảy ra điều gì?** Thông báo lỗi đầu tiên, task thất bại, dấu hiệu quan sát được là gì?
-4. **Điều kiện tối thiểu nào làm lỗi xuất hiện?** Gradle Wrapper, JDK, cấu hình, dependency, source, hệ điều hành và các flags liên quan.
+1. **What exact steps trigger the failure?** Can someone copy the command and run it on a clean checkout?
+2. **What was expected?** How should the task or IDE behave?
+3. **What actually happened?** What are the first error message, failing task, and observed symptoms?
+4. **What minimal conditions cause the error to appear?** Gradle Wrapper, JDK, configuration, dependencies, source, OS, and relevant flags.
 
-Bài thuộc **Build Tool Gradle**, nhóm **IDE và chẩn đoán**, với đề tài **“Thu thập bản tái hiện tối thiểu và log vừa đủ để báo lỗi”**.
+This lesson belongs to **Gradle Build Tool**, group **IDE and Diagnostics**, covering **"Collecting minimal reproducible examples and sufficient logs to report errors"**.
 
-Đầu ra tốt nhất là một **minimal reproducible example (MRE)** cộng với một **bộ bằng chứng vừa đủ**, chứ không phải một tệp log càng lớn càng tốt.
+The best output is a **minimal reproducible example (MRE)** paired with a **focused evidence bundle**, not the largest log file possible.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi IDE import/sync với lỗi build chạy bằng Gradle Wrapper.
-- Phân loại lỗi theo initialization, configuration, dependency resolution, task execution và test failure.
-- Thu thập Gradle/JVM/toolchain/OS thông tin mà không làm lộ path, username hoặc secrets không cần thiết.
-- Tăng mức logging theo từng nấc: failure summary → **--stacktrace** → **--info** → công cụ đặc thù.
-- Rút gọn multi-project build tới một project, một task, một dependency hoặc một test vẫn tái hiện.
-- Biết những thành phần phải giữ để reproduction còn trung thực: Wrapper, settings, plugin version, repository, source/fixture tối thiểu.
-- Chứng minh một failure xảy ra ổn định, ghi số lần thử và phân biệt flaky issue.
-- Thiết kế một project Java 17 + JUnit 5 có lỗi cố ý và kiểm thử pass khi không kích hoạt.
-- Gửi báo lỗi có steps, expected/actual, environment, log excerpt, phạm vi đã loại trừ, không gửi toàn workspace.
-- Giữ nguyên exit status khi lưu log; không làm CI xanh giả.
-- Hiểu **--no-daemon**, **--no-build-cache**, **--no-configuration-cache**, **--offline**, **--refresh-dependencies**, **--rerun-tasks** là biến số thí nghiệm, không phải “chữa mọi lỗi”.
-- Dùng Build Scan/Develocity có kiểm soát nếu chính sách chia sẻ dữ liệu cho phép.
-- Tạo issue report hoặc ticket nội bộ rõ ràng, có khả năng xác minh và cập nhật.
+- Distinguish IDE import/sync errors from builds executed via the Gradle Wrapper.
+- Classify errors across initialization, configuration, dependency resolution, task execution, and test failures.
+- Collect Gradle/JVM/toolchain/OS info without leaking unnecessary paths, usernames, or secrets.
+- Escalate logging step-by-step: failure summary → **--stacktrace** → **--info** → specialized diagnostics.
+- Reduce a multi-project build to one project, one task, one dependency, or one test that still reproduces the bug.
+- Know which pieces must remain for an authentic reproduction: Wrapper, settings, plugin versions, repositories, minimal sources/fixtures.
+- Demonstrate deterministic reproducibility, record trial counts, and distinguish flaky issues.
+- Design a Java 17 + JUnit 5 project with a toggleable failure that passes when un-triggered.
+- Submit bug reports with steps, expected/actual, environment, log excerpts, and ruled-out scope—without sending the whole workspace.
+- Preserve exit codes when capturing logs; avoid false-green CI runs.
+- Understand **--no-daemon**, **--no-build-cache**, **--no-configuration-cache**, **--offline**, **--refresh-dependencies**, and **--rerun-tasks** as experimental variables, not universal fixes.
+- Use Build Scan/Develocity responsibly when data-sharing policies permit.
+- Write clear, verifiable, updatable issue reports or internal tickets.
 
-## 2. Ba thành phần của báo lỗi chất lượng
+## 2. Three Components of a Quality Bug Report
 
-Một báo lỗi tốt luôn có:
+A good bug report always includes:
 
-**A. Reproduction:** Code, cấu hình và lệnh nhỏ nhất còn gây lỗi. Ví dụ một **build.gradle**, một **settings.gradle**, một Java source và một test class.
+**A. Reproduction:** The smallest code, configuration, and command that still triggers the failure. For example, one **build.gradle**, one **settings.gradle**, one Java source file, and one test class.
 
-**B. Observation:** Log trích đúng đoạn, error message/stack trace có ý nghĩa, task outcome, version và môi trường. Nếu ảnh IDE cần thiết thì chỉ chụp vùng lỗi, không cả desktop hoặc danh sách tài khoản.
+**B. Observation:** Targeted log excerpts, meaningful error messages/stack traces, task outcomes, versions, and environment details. If an IDE screenshot is needed, crop only the error region—never the whole desktop or account lists.
 
-**C. Hypothesis và kiểm chứng:** Những thí nghiệm đã thử, mỗi lần đổi một yếu tố. Ví dụ “lỗi xảy ra với Wrapper trên CLI lẫn IDE” đáng giá hơn “đã xóa cache rồi vẫn lỗi” vì nó giúp khoanh vùng.
+**C. Hypotheses and Verification:** Experiments attempted, changing one factor at a time. For instance, "fails with the Wrapper on both CLI and IDE" is far more valuable than "cleared cache and it still failed" because it narrows the scope.
 
-### 2.1. Tối thiểu không có nghĩa thiếu dữ kiện
+### 2.1. Minimal Does Not Mean Missing Crucial Facts
 
-Một reproducer chỉ có mỗi Java class nhưng lỗi gốc phụ thuộc Gradle plugin hoặc dependency variant sẽ **không tái hiện được**. Tối thiểu nghĩa là **nhỏ nhất mà vẫn giữ nguyên failure signature và điều kiện gây lỗi**.
+A reproducer containing only a Java class when the original bug depends on a Gradle plugin or dependency variant **will not reproduce**. Minimal means **the smallest setup that preserves the failure signature and triggering conditions**.
 
-### 2.2. Log vừa đủ không có nghĩa che mất nguyên nhân
+### 2.2. Sufficient Logs Do Not Mean Hiding the Cause
 
-Một dòng “BUILD FAILED” là quá ít. Một file debug hàng trăm MB có thể là quá nhiều. Tùy loại lỗi, giữ failure report, **What went wrong**, **Where**, **Try**, đoạn **Caused by** liên quan, task name và log lân cận. Nếu bị redaction, nói rõ **[REDACTED]** thay vì xóa ngầm khiến stack trace mất cấu trúc.
+A single "BUILD FAILED" line is too little. A multi-hundred-megabyte debug log is usually too much. Depending on the failure, keep the failure report, **What went wrong**, **Where**, **Try**, the relevant **Caused by** chain, task name, and surrounding lines. When redacting, mark **[REDACTED]** explicitly rather than silently deleting lines and breaking stack trace structure.
 
-### 2.3. Chỉ gửi thông tin bạn có quyền chia sẻ
+### 2.3. Share Only Information You Are Authorized to Share
 
-MRE thường an toàn khi dùng synthetic data. Với công việc nội bộ, không tự gửi source private, private artifact URLs, Build Scan links hoặc logs chứa credentials lên issue tracker công khai. Dùng kênh phù hợp và chỉ chia sẻ thông tin cần thiết theo policy.
+MREs are usually safe when built with synthetic data. For internal work, never post private source code, internal artifact URLs, Build Scan links, or credential-bearing logs to public issue trackers. Use the appropriate channel and share only what policy allows.
 
-## 3. Trước tiên: phân loại hiện tượng
+## 3. First Step: Classify the Symptom
 
-| Hiện tượng | Giai đoạn đáng nghi | Dữ liệu đầu tiên nên thu |
+| Symptom | Suspected Stage | First Data to Collect |
 | --- | --- | --- |
-| Không chạy được ./gradlew | Wrapper/shell/JVM | OS, quyền file, Wrapper script, thông báo lỗi |
-| JAVA_HOME không hợp lệ | JVM khởi chạy Gradle | ./gradlew --version, Java/JDK path đã làm mờ |
-| IDE sync không thành công, CLI help vẫn chạy | Tooling API/IDE/Gradle JVM/import | IDE/version, Gradle JVM, sync action, IDE log relevant excerpt |
-| ./gradlew help cũng fail | Settings, plugins, build configuration | Failure summary, stacktrace, settings/build logic tối thiểu |
-| help pass nhưng compileJava fail | Execution, compiler/dependencies | Task, JDK toolchain, source tối thiểu, compiler diagnostics |
-| Could not resolve dependency | Repositories/metadata/auth/variant | Coordinates, repositories, --info có kiểm soát, network/proxy |
-| Test fail chỉ ở CI | Test runtime/environment | Test class/method, JUnit failure, JDK/OS/locale/timezone, CI config |
-| Task không chạy dù input đổi | UP-TO-DATE/cache/input model | Task outcome, --info, declared inputs/outputs |
-| Build chỉ lỗi khi --parallel | Concurrency/shared mutable state | Task graph, max-workers, isolation test |
-| Build chỉ lỗi khi configuration cache bật | Configuration-cache compatibility | On/off comparison, problems report |
-| Gradle Daemon “disappeared” | Process crash/OOM/native/JVM | Gradle daemon log excerpt, memory/container limits |
-| Wrapper tải distribution thất bại | Network/proxy/TLS/checksum | Wrapper properties đã redact, network error, trusted CA |
-| Lỗi xuất hiện sau nâng plugin/Gradle | Compatibility/regression | Last known good và first bad versions |
+| Cannot execute `./gradlew` | Wrapper/shell/JVM | OS, file permissions, Wrapper script, error message |
+| Invalid `JAVA_HOME` | JVM launching Gradle | `./gradlew --version`, redacted Java/JDK path |
+| IDE sync fails while CLI `help` runs | Tooling API/IDE/Gradle JVM/import | IDE/version, Gradle JVM, sync action, relevant IDE log excerpt |
+| `./gradlew help` also fails | Settings, plugins, build configuration | Failure summary, stacktrace, minimal settings/build logic |
+| `help` passes yet `compileJava` fails | Execution, compiler/dependencies | Task, JDK toolchain, minimal source, compiler diagnostics |
+| Could not resolve dependency | Repositories/metadata/auth/variants | Coordinates, repositories, controlled `--info`, network/proxy |
+| Tests fail only on CI | Test runtime/environment | Test class/method, JUnit failure, JDK/OS/locale/timezone, CI config |
+| Task skips even when inputs change | `UP-TO-DATE`/cache/input model | Task outcome, `--info`, declared inputs/outputs |
+| Build fails only with `--parallel` | Concurrency/shared mutable state | Task graph, `max-workers`, isolation test |
+| Build fails only with configuration cache enabled | Configuration-cache compatibility | On/off comparison, problems report |
+| Gradle Daemon "disappeared" | Process crash/OOM/native/JVM | Gradle daemon log excerpt, memory/container limits |
+| Wrapper fails to download distribution | Network/proxy/TLS/checksum | Redacted Wrapper properties, network error, trusted CA |
+| Error appeared after plugin/Gradle upgrade | Compatibility/regression | Last-known-good and first-bad versions |
 
-Bước đầu là **đặt tên lỗi chính xác**. Một JUnit assertion fail không tự chứng minh Gradle bị lỗi; nó có thể là lỗi của ứng dụng/test. Một IDE sync issue cũng chưa chắc là compileJava bug.
+The first step is **naming the error accurately**. A failing JUnit assertion does not prove Gradle is broken; it may be an application or test bug. An IDE sync issue is not necessarily a `compileJava` bug either.
 
-## 4. Đọc phần failure report trước khi thêm logs
+## 4. Read the Failure Report Before Adding More Logs
 
-Gradle thường in một failure report ở cuối log. Theo tài liệu Gradle:
+Gradle normally prints a failure report at the end of the log. Per Gradle documentation:
 
-- **Where**: file build script và line number khi có thể xác định.
-- **What went wrong**: lỗi chính hoặc chuỗi nguyên nhân.
-- **Try**: các gợi ý có thể hành động.
-- **Exception is**: thông tin stack trace khi bật **--stacktrace**.
+- **Where**: build script file and line number when determinable.
+- **What went wrong**: primary error or chain of causes.
+- **Try**: actionable suggestions.
+- **Exception is**: stack trace details when **--stacktrace** is enabled.
 
-Ví dụ **minh họa**, không phải một lần chạy đã được đo:
+**Illustrative** example, not a measured run:
 
 ~~~text
 > Task :test FAILED
@@ -97,45 +97,45 @@ Execution failed for task ':test'.
 BUILD FAILED
 ~~~
 
-Trước khi bật DEBUG, hãy kiểm tra **:test** là task nào, test failure cụ thể ở XML/report và có thể cô lập test method nào.
+Before enabling DEBUG, check which task **:test** is, the specific test failure in the XML/report, and whether a single test method can be isolated.
 
-### 4.1. Từ overview đến nguyên nhân gốc
+### 4.1. From Overview to Root Cause
 
-Một error message từ Gradle có thể chỉ là wrapper:
+Gradle's error message may just be a wrapper:
 
 ~~~text
 Execution failed for task ':compileJava'.
 > Compilation failed; see the compiler error output for details.
 ~~~
 
-Đoạn có ích hơn có thể là:
+The more useful excerpt might be:
 
 ~~~text
 error: cannot find symbol
   symbol: class MissingType
 ~~~
 
-Không chỉ gửi hai dòng đầu nếu lỗi thực nằm ở compiler diagnostic phía trên.
+Do not send only the first two lines if the real error sits in the compiler diagnostic above them.
 
-### 4.2. Đừng cắt mất ngữ cảnh quan trọng
+### 4.2. Do Not Clip Important Context
 
-Khi trích log, giữ vài dòng trước và sau nguyên nhân, task name và Gradle version. Không sửa đường dẫn hoặc đổi tên class khiến developer không thể đối chiếu; nếu phải làm mờ private path, dùng một ký hiệu nhất quán như **/REDACTED_WORKSPACE/** và ghi rõ bạn đã redacted.
+When excerpting logs, keep several lines before and after the cause, along with the task name and Gradle version. Do not alter paths or rename classes in ways that prevent developers from cross-referencing; if you must obscure a private path, use a consistent marker like **/REDACTED_WORKSPACE/** and explicitly note what was redacted.
 
-## 5. Nấc logging: thêm đúng khi cần
+## 5. Logging Ladder: Escalate Only as Needed
 
-Bắt đầu ở mức thấp và chỉ tăng nếu thực sự thiếu chứng cứ.
+Start low and increase verbosity only when evidence is genuinely missing.
 
-| Mức | Lệnh/điều khiển | Dùng khi nào | Nguy cơ/nhiễu |
+| Level | Command/Flag | When to Use | Risk / Noise |
 | --- | --- | --- | --- |
-| **0: failure report** | ./gradlew task --console=plain | Hầu hết lỗi rõ ràng | Có thể thiếu nested cause |
-| **1: stacktrace** | --stacktrace | Cần nơi phát sinh lỗi và cause chain | Paths/class names có thể riêng tư |
-| **2: info** | --info | Plugin/dependency/task inputs/daemon cần thêm detail | Log tăng, URLs/metadata nhạy cảm |
-| **3: specific diagnostic** | --dependency-insight, --profile, --tests | Đã khoanh vùng một mảng | Chỉ phù hợp từng loại lỗi |
-| **4: Build Scan** | --scan | Cần task timeline, environment, dependency views | Dữ liệu gửi tới dịch vụ/server |
-| **5: debug** | --debug | Lỗi hiếm, cần điều tra sâu có kiểm soát | Rất lớn, có thể lộ secrets |
-| **JVM debugger/JFR** | org.gradle.debug / Java Flight Recorder | Code path/GC/native issue | Cần quyền, có overhead, không nên publish tùy tiện |
+| **0: failure report** | `./gradlew task --console=plain` | Most clear-cut errors | May omit nested causes |
+| **1: stacktrace** | `--stacktrace` | Need error origin and cause chain | Paths/class names may be private |
+| **2: info** | `--info` | Plugin/dependency/task inputs/daemon need detail | Larger logs, sensitive URLs/metadata |
+| **3: specific diagnostic** | `--dependency-insight`, `--profile`, `--tests` | Already narrowed to one area | Applies only to specific error types |
+| **4: Build Scan** | `--scan` | Need task timeline, environment, dependency views | Sends data to a server/service |
+| **5: debug** | `--debug` | Rare bugs needing controlled deep investigation | Very large, may expose secrets |
+| **JVM debugger/JFR** | `org.gradle.debug` / Java Flight Recorder | Code paths/GC/native issues | Requires access, adds overhead, do not publish casually |
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./gradlew test --console=plain
@@ -143,33 +143,33 @@ Ví dụ:
 ./gradlew test --console=plain --info --stacktrace
 ~~~
 
-**Không tự động thêm mọi flag trong lần đầu.** Một reproducer ít biến số dễ đọc hơn. Gửi lệnh cơ bản gây lỗi, sau đó thêm một lệnh diagnostic có chủ đích.
+**Do not blindly combine every flag on the first run.** A reproducer with fewer variables is easier to read. Provide the basic failing command, then add one targeted diagnostic command.
 
-### 5.1. --console=plain
+### 5.1. `--console=plain`
 
-Giúp output ổn định, không có progress console động; thuận tiện trích log và so giữa các hệ thống. Đây **không phải flag bảo mật** và không làm thay đổi nguyên nhân lỗi.
+Keeps output stable without dynamic console progress redraws; convenient for excerpting logs and comparing across systems. This is **not a security flag** and does not change the underlying cause.
 
-### 5.2. --stacktrace
+### 5.2. `--stacktrace`
 
-Cho biết exception chain và vị trí code nếu lỗi là exception. Không đảm bảo tự chứa compiler diagnostics hoặc test assertion details cần thiết. Nếu Gradle báo thiếu dependency artifact do TLS, hãy giữ đoạn network/repository error, không chỉ 500 stack frames.
+Reveals the exception chain and code location for exceptions. It does not guarantee inclusion of compiler diagnostics or test assertion details. If Gradle fails to fetch a dependency artifact due to TLS, keep the network/repository error lines, not just 500 stack frames.
 
-### 5.3. --info
+### 5.3. `--info`
 
-Thường dùng để kiểm tra task được coi UP-TO-DATE hay không, dependency lookup, configuration, test process launch và compiler options. Khi gửi log, trích đoạn chứa task/lỗi; giữ file full log **ở nơi được cấp quyền** chỉ khi người xử lý yêu cầu.
+Commonly used to check why a task was `UP-TO-DATE` or not, dependency lookups, configuration, test process launch, and compiler options. When sharing logs, excerpt the relevant task/error section; store full logs **only in authorized locations** if requested by the handler.
 
-### 5.4. --debug
+### 5.4. `--debug`
 
-Có thể tiết lộ thông tin nhạy cảm theo cảnh báo Gradle. Không chạy với real publishing credentials trên untrusted CI hoặc tự upload debug log công khai. Nếu phải dùng, chạy ở môi trường thử nghiệm đã sanitize, quyền truy cập giới hạn, retention phù hợp và redact trước khi chia sẻ.
+Can disclose sensitive data per Gradle's own warnings. Never run with real publishing credentials on untrusted CI or upload debug logs publicly. If required, run in a sanitized test environment with restricted access and retention, and redact before sharing.
 
-### 5.5. --scan
+### 5.5. `--scan`
 
-Build Scan có thể nắm failure stacktrace, console log, task outcomes, dependency/version và environment; trên dịch vụ công khai, người có link có thể xem theo chính sách dịch vụ. **Chỉ xuất bản khi tổ chức cho phép**, dữ liệu đã review và server/access controls phù hợp. Đừng coi một scan link khó đoán là đủ bảo vệ dữ liệu.
+Build Scans capture failure stacktraces, console logs, task outcomes, dependencies/versions, and environment; on public services, anyone with the link may be able to view it per service terms. **Publish only when organization policy permits**, data has been reviewed, and proper access controls are in place. Never rely on an unguessable scan URL as sufficient data protection.
 
-## 6. Ghi lại command line chính xác
+## 6. Record the Exact Command Line
 
-Một báo lỗi nên có lệnh đầy đủ, bao gồm task path, project directory và flags có tác động.
+A bug report should include the full command, including task path, project directory, and impactful flags.
 
-Nên viết:
+Write:
 
 ~~~bash
 ./gradlew :app:test \
@@ -178,13 +178,13 @@ Nên viết:
   --stacktrace
 ~~~
 
-Chú thích: lệnh trên là cú pháp chọn test theo class name, yêu cầu project thật có module **:app** và class **demo.repro.ReproTest**. Lab chạy ở root (mục sau) sẽ dùng **:test**, không có :app.
+Note: the command above selects a test by class name, assuming a real project with module **:app** and class **demo.repro.ReproTest**. The root-level lab (later section) uses **:test**, with no `:app`.
 
-Không nên chỉ viết “chạy Gradle test bằng nút màu xanh trong IDE”. Nút đó có thể sử dụng JUnit runner của IDE chứ không phải Gradle Test task.
+Never write just "clicked the green Gradle test button in the IDE". That button may use the IDE's JUnit runner rather than the Gradle `Test` task.
 
-### 6.1. Nếu dùng command shell Windows
+### 6.1. When Using a Windows Shell
 
-PowerShell chạy Wrapper:
+PowerShell running the Wrapper:
 
 ~~~powershell
 .\gradlew.bat test --console=plain --stacktrace
@@ -196,13 +196,13 @@ Linux/macOS:
 ./gradlew test --console=plain --stacktrace
 ~~~
 
-Không copy ký hiệu **./** của Linux vào cmd.exe rồi kết luận Windows không hỗ trợ Gradle. Ngược lại, **gradle** có thể là bản Gradle cài toàn máy chứ không phải Wrapper của repo.
+Do not paste Linux **./** syntax into `cmd.exe` and conclude Windows doesn't support Gradle. Conversely, bare **gradle** may invoke a globally installed Gradle rather than the repo's Wrapper.
 
-### 6.2. Bắt buộc dùng Wrapper trong reproducer
+### 6.2. Always Use the Wrapper in Reproducers
 
-**gradlew** và **gradle/wrapper/gradle-wrapper.properties** xác định Gradle distribution cho dự án. Khi gửi reproducer, nên commit **gradlew**, **gradlew.bat**, Wrapper JAR và properties (khi được phép). Không tự thay Wrapper version để “sửa” báo lỗi mà không ghi nhận vì sẽ thay chính yếu tố cần tái hiện.
+**gradlew** and **gradle/wrapper/gradle-wrapper.properties** pin the project's Gradle distribution. When submitting a reproducer, commit **gradlew**, **gradlew.bat**, the Wrapper JAR, and properties (where allowed). Never silently swap the Wrapper version to "fix" a bug report without noting it, as that alters the very component under reproduction.
 
-### 6.3. Phân biệt root và subproject task
+### 6.3. Distinguish Root and Subproject Tasks
 
 Multi-project:
 
@@ -212,55 +212,55 @@ Multi-project:
 :build-logic:check
 ~~~
 
-Task path là dữ kiện quan trọng. Một **test** chạy từ root có thể chọn nhiều tasks khác với **:app:test**. Khi giảm MRE, giữ path chính xác cho tới khi đã chứng minh lỗi vẫn xảy ra trong một project duy nhất.
+The task path is critical evidence. Running **test** from root may schedule a different set of tasks than **:app:test**. When shrinking an MRE, preserve the exact path until you prove the bug still reproduces in a single project.
 
-## 7. Thu môi trường tối thiểu
+## 7. Collect Minimal Environment Details
 
-Trên máy gặp lỗi:
+On the failing machine:
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-Thường cho biết Gradle version, JVM chạy Gradle, OS và thông tin liên quan. **Chỉ gửi các trường thực sự cần**, chẳng hạn:
+Usually prints Gradle version, JVM running Gradle, OS, and related info. **Include only the fields actually needed**, for example:
 
 ~~~text
-Gradle Wrapper: 9.x (ghi đúng số in ra)
-Gradle JVM: JDK 17, vendor theo lệnh --version
+Gradle Wrapper: 9.x (fill exact printed number)
+Gradle JVM: JDK 17, vendor per --version
 Java toolchain: 17
 OS: Linux x86_64 / Windows x64 / macOS ARM64
-IDE: IntelliJ IDEA, Buildship/Eclipse hoặc VS Code; ghi version
+IDE: IntelliJ IDEA, Buildship/Eclipse, or VS Code; include version
 Task: :test
 Command: ./gradlew test -PreproFail=true --console=plain
 ~~~
 
-Dòng trên chỉ là **khuôn thông tin**, không khẳng định phiên bản Gradle cụ thể của người đọc. Chạy **./gradlew --version** để lấy dữ liệu thật.
+The lines above are an **information template**, not asserting the reader's exact Gradle version. Run **./gradlew --version** to collect real values.
 
-### 7.1. Các giá trị thường cần, thường không cần
+### 7.1. Typically Needed vs. Typically Unneeded Values
 
-Nên giữ:
+Keep:
 - Gradle Wrapper version.
-- JVM chạy Gradle và JDK toolchain biên dịch/test.
-- OS/architecture khi vấn đề phụ thuộc nền tảng.
-- Plugin/dependency version liên quan.
-- Task path và invocation flags.
-- Last-known-good/first-bad version nếu đã xác định.
-- Proxy/repository category nếu lỗi resolution, nhưng **không** gửi URL có token.
+- JVM running Gradle and compile/test JDK toolchain.
+- OS/architecture when platform-dependent.
+- Relevant plugin and dependency versions.
+- Task path and invocation flags.
+- Last-known-good / first-bad version if known.
+- Proxy/repository category on resolution errors, **without** token-bearing URLs.
 
-Hạn chế/chỉ chia sẻ có chủ đích:
-- Username thật, user home absolute path.
-- Machine name, IP nội bộ.
-- Full environment dump.
+Restrict / share only intentionally:
+- Real usernames and absolute user home paths.
+- Machine hostnames and internal IPs.
+- Full environment dumps.
 - Access tokens, passwords, cookies, signing keys.
-- Private URLs, CI runner IDs, proprietary source names không cần thiết.
-- Raw database fixtures, production log bundles.
-- Full list tất cả installed applications/processes.
+- Private URLs, CI runner IDs, unnecessary proprietary source names.
+- Raw database fixtures and production log bundles.
+- Full lists of all installed applications/processes.
 
-### 7.2. JAVA_HOME và toolchain là hai thứ khác nhau
+### 7.2. `JAVA_HOME` and Toolchain Are Two Different Things
 
-Gradle có thể chạy bằng một JDK, còn **java.toolchain** chọn compiler/JVM cho project. IDE cũng có **Project SDK**, **Gradle JVM** và test runner riêng.
+Gradle can run on one JDK while **java.toolchain** picks the compiler/JVM for the project. IDEs also maintain their own **Project SDK**, **Gradle JVM**, and test runner.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 java {
@@ -270,164 +270,164 @@ java {
 }
 ~~~
 
-đảm bảo lựa chọn toolchain yêu cầu Java 17; nó không tự khẳng định Gradle Daemon cũng chạy đúng JDK đó. Với lỗi **UnsupportedClassVersionError**, **release target**, **toolchain download**, hãy ghi rõ JVM nào thực sự được dùng ở từng bước.
+ensures the toolchain requests Java 17; it does not assert that the Gradle Daemon runs on that same JDK. For **`UnsupportedClassVersionError`**, **release target**, or **toolchain download** errors, specify which JVM is actually active at each step.
 
-### 7.3. Gradle version compatibility
+### 7.3. Gradle Version Compatibility
 
-Không đổi JDK hoặc Wrapper một cách ngẫu nhiên. Ghi version trước khi thử. Khi xác định compatibility regression, hãy đổi một biến mỗi lần và chạy cùng task. Gradle 9.x yêu cầu JDK thích hợp để chạy Gradle; thông tin cụ thể theo bản Wrapper nên đối chiếu Gradle compatibility matrix.
+Do not swap JDKs or Wrapper versions randomly. Record versions before experimenting. When isolating a compatibility regression, change one variable at a time and run the same task. Gradle 9.x requires an appropriate JDK to run Gradle; check the Gradle compatibility matrix for your exact Wrapper release.
 
-## 8. Phân biệt lỗi IDE và lỗi Gradle CLI
+## 8. Distinguishing IDE Errors from Gradle CLI Errors
 
-Một trong những bước chẩn đoán giá trị nhất:
+One of the highest-value diagnostic steps:
 
 ~~~bash
 ./gradlew help --console=plain
 ./gradlew test --console=plain
 ~~~
 
-So sánh với hành vi **IDE sync/import**, **IDE Run Test**, **IDE delegated Gradle task**.
+Compare against **IDE sync/import**, **IDE Run Test**, and **IDE delegated Gradle task**.
 
-| Kết quả CLI | Kết quả IDE | Hướng điều tra |
+| CLI Result | IDE Result | Investigation Direction |
 | --- | --- | --- |
-| help fail | IDE sync fail | Settings/plugins/build configuration |
-| help pass, test fail | IDE test fail | Gradle task, test/dependencies |
-| help pass, test pass | IDE sync fail | IDE import, Tooling API, Gradle JVM, plugin compatibility |
-| CLI test pass | IDE native JUnit test fail | IDE runner classpath, SDK, working dir |
-| CLI test fail | IDE test pass | Task args/env/classpath hoặc runner differences |
-| CLI chỉ fail với --configuration-cache | IDE sync bình thường | Configuration-cache behavior, không quy kết IDE |
-| Chỉ một máy IDE fail | CI/CLI pass | Local JDK, plugin, proxy, IDE settings, permissions |
+| `help` fails | IDE sync fails | Settings/plugins/build configuration |
+| `help` passes, `test` fails | IDE test fails | Gradle task, tests/dependencies |
+| `help` passes, `test` passes | IDE sync fails | IDE import, Tooling API, Gradle JVM, plugin compatibility |
+| CLI `test` passes | IDE native JUnit test fails | IDE runner classpath, SDK, working dir |
+| CLI `test` fails | IDE test passes | Task args/env/classpath or runner differences |
+| CLI fails only with `--configuration-cache` | IDE sync normal | Configuration-cache behavior; do not blame IDE |
+| IDE fails on one machine only | CI/CLI passes | Local JDK, plugins, proxy, IDE settings, permissions |
 
 ### 8.1. IntelliJ IDEA
 
-Các kiểm tra hữu ích:
+Useful items to check:
 
-- IDE và Gradle plugin version.
-- Gradle tool window: **Sync All Gradle Projects** nếu project linked.
-- Gradle JVM được chọn trong Gradle settings.
-- Project SDK và language level.
-- Delegated build/run to Gradle hay IDE compiler/runner.
+- IDE and Gradle plugin versions.
+- Gradle tool window: **Sync All Gradle Projects** if linked.
+- Gradle JVM selected in Gradle settings.
+- Project SDK and language level.
+- Build/run delegated to Gradle vs. IDE compiler/runner.
 - Run Configuration: Gradle task, args, working directory, environment variables.
-- IDE log **đúng đoạn lỗi** chứ không export toàn bộ workspace/system information trước khi cần.
+- Exact **error section** from the IDE log rather than exporting the entire workspace/system diagnostics prematurely.
 
-UI labels có thể thay theo IDE version. Dùng những chức năng tương đương thay vì dựa tuyệt đối vào tên nút.
+UI labels vary across IDE versions. Use equivalent actions rather than relying rigidly on exact button text.
 
 ### 8.2. Eclipse/Buildship
 
-Dùng **Gradle > Refresh Gradle Project** (theo phiên bản Buildship/Eclipse), ghi Gradle JVM và Gradle distribution settings. So **Tooling API import** với **./gradlew help**: CLI help pass nhưng Buildship sync fail là dữ liệu phân loại hữu ích, không chứng minh lỗi compiler.
+Use **Gradle > Refresh Gradle Project** (depending on Buildship/Eclipse version), and record the Gradle JVM and Gradle distribution settings. Compare **Tooling API import** against **./gradlew help**: CLI `help` passing while Buildship sync fails is useful triage evidence and does not prove a compiler bug.
 
-### 8.3. VS Code hoặc editor khác
+### 8.3. VS Code or Other Editors
 
-Ghi extension/version, Java runtime configuration, cách project import Gradle và lệnh thực sự được IDE extension thực thi. Tốt nhất là tạo một CLI reproduction trước để tránh phụ thuộc vào plugin của editor nếu cùng failure xảy ra trên cả hai.
+Record extension/version, Java runtime configuration, how the project imports Gradle, and the exact command invoked by the extension. Create a CLI reproduction first when possible to avoid editor-plugin dependencies if the failure occurs in both.
 
-### 8.4. Configuration cache và IDE sync
+### 8.4. Configuration Cache and IDE Sync
 
-Theo Gradle docs, project import/sync trong IDE không dùng configuration cache theo cùng cách task execution có thể dùng nó. Vì vậy tắt configuration cache khi một IDE sync fail chưa chắc giải quyết đúng vấn đề. So tasks được IDE ủy quyền chạy qua Gradle với hoạt động model import riêng.
+Per Gradle docs, IDE project import/sync does not use the configuration cache the same way task execution does. Therefore, disabling configuration cache when an IDE sync fails may not target the right issue. Compare IDE-delegated Gradle tasks separately from model import operations.
 
-## 9. Phân loại giai đoạn fail bằng lệnh help
+## 9. Classifying Failure Stage via the `help` Command
 
 ~~~bash
 ./gradlew help --console=plain
 ~~~
 
-Nếu **help** fail, Gradle chưa cần compile/test application sources để báo lỗi. Xem:
+If **help** fails, Gradle can error out before compiling or testing any application source. Inspect:
 
-- settings.gradle/settings.gradle.kts.
-- pluginManagement và dependencyResolutionManagement.
+- `settings.gradle`/`settings.gradle.kts`.
+- `pluginManagement` and `dependencyResolutionManagement`.
 - Plugin resolution.
-- build.gradle/build.gradle.kts.
-- buildSrc, included builds và init scripts.
-- Configuration-time code và Provider APIs.
-- IDE Tooling API model evaluation nếu chỉ lỗi ở IDE.
+- `build.gradle`/`build.gradle.kts`.
+- `buildSrc`, included builds, and init scripts.
+- Configuration-time code and Provider APIs.
+- IDE Tooling API model evaluation if the failure occurs only in the IDE.
 
-Nếu **help** pass nhưng **compileJava** fail:
+If **help** passes yet **compileJava** fails:
 
 ~~~bash
 ./gradlew compileJava --console=plain --stacktrace
 ~~~
 
-thì lỗi có khả năng nằm ở task execution, compilation, toolchain hoặc dependencies. **help pass không tự chứng minh toàn bộ configuration model trong mọi invocation giống hệt**, nhưng là bước khoanh vùng rất hiệu quả.
+then the error likely lies in task execution, compilation, toolchain, or dependencies. **Passing `help` does not prove the configuration model is identical across every invocation**, yet it is a very effective isolation step.
 
-### 9.1. Nếu compileJava pass, test fail
+### 9.1. If `compileJava` Passes and `test` Fails
 
 ~~~bash
 ./gradlew test --console=plain --stacktrace
 ~~~
 
-Kiểm tra **Test task**, JUnit engine, test classpath, Java toolchain, test reports, working directory, environment input và assertion.
+Inspect the **Test task**, JUnit engine, test classpath, Java toolchain, test reports, working directory, environment inputs, and assertions.
 
-### 9.2. Nếu chỉ fail khi publish
+### 9.2. If It Fails Only During `publish`
 
-Đừng đưa production deploy keys vào MRE. Tạo một local/mocked repository endpoint hoặc test publisher với credentials giả, và chứng minh bug mà không cần truy cập dịch vụ thật. Không chạy task publish thật chỉ để tái hiện issue trong repository public.
+Never put production deploy keys into an MRE. Set up a local/mocked repository endpoint or test publisher with dummy credentials and demonstrate the bug without touching live services. Never run real publish tasks just to reproduce an issue in a public repo.
 
-## 10. Nguyên tắc rút gọn MRE
+## 10. Principles for Shrinking an MRE
 
-Bắt đầu từ failure có thật, loại bỏ từng phần **và chạy lại sau mỗi thay đổi**.
+Start from the real failure, remove pieces incrementally, **and re-run after each change**.
 
-Giữ:
+Keep:
 
-- Settings script cần cho project/plugin management.
-- Build script nhỏ nhất.
+- Settings script needed for project/plugin management.
+- Minimal build script.
 - Gradle Wrapper scripts/JAR/properties.
-- Một source hoặc test file tối thiểu.
-- Plugin/dependency versions nếu chúng gây failure.
-- Command line tái hiện.
-- Synthetic fixture và README hướng dẫn.
+- One minimal source or test file.
+- Plugin/dependency versions if they trigger the failure.
+- Reproducing command line.
+- Synthetic fixtures and README instructions.
 
-Loại khi đã chứng minh không ảnh hưởng:
+Remove once proven irrelevant:
 
-- Những modules không tham gia lỗi.
-- Các tasks unrelated như publishing/coverage/dokku deployment.
-- Source files và resources không cần.
-- Repositories thừa.
-- Tooling integrations không liên quan.
-- Third-party plugins không tham gia reproduction.
-- IDE settings nếu lỗi tái hiện thuần CLI.
-- Sample data thật và secrets.
+- Modules uninvolved in the failure.
+- Unrelated tasks such as publishing/coverage/deployment.
+- Unneeded source files and resources.
+- Extra repositories.
+- Unrelated tooling integrations.
+- Third-party plugins uninvolved in reproduction.
+- IDE settings if the bug reproduces cleanly via CLI.
+- Real sample data and secrets.
 
-**Rủi ro khi rút gọn:** xóa mất điều kiện gây lỗi. Nếu bug nằm ở variant-aware dependency resolution, không thể bỏ dependency configuration rồi dùng một file JAR hardcoded. Nếu bug nằm ở included build, phải giữ included build tối thiểu.
+**Risk while shrinking:** accidentally removing the triggering condition. If the bug involves variant-aware dependency resolution, you cannot strip the dependency configuration and drop in a hardcoded JAR. If the bug involves an included build, keep a minimal included build.
 
-### 10.1. Cắt giảm theo phương pháp thử nghiệm
+### 10.1. Experimental Reduction Method
 
-Gợi ý quy trình:
+Suggested workflow:
 
-1. Sao chép vào một **repo/reproducer riêng**, không làm hỏng repo production.
-2. Chạy baseline và ghi failure signature.
-3. Loại khoảng một nửa modules/plugins nghi ngờ.
-4. Chạy lại đúng lệnh.
-5. Nếu bug vẫn còn, giữ phiên bản nhỏ hơn; nếu biến mất, phục hồi nhóm liên quan.
-6. Lặp lại cho đến khi mọi thành phần còn lại đều có lý do tồn tại.
-7. Đối chiếu test result với môi trường ban đầu.
-8. Chạy từ checkout sạch để phát hiện missing files hoặc hidden local state.
+1. Copy into a **separate reproducer repository**, keeping the production repo intact.
+2. Run the baseline and record the failure signature.
+3. Remove roughly half of suspected modules/plugins.
+4. Re-run the exact command.
+5. If the failure persists, keep the smaller copy; if it disappears, restore that group.
+6. Repeat until every remaining piece has a reason to be there.
+7. Cross-check the test result against the original environment.
+8. Run from a clean checkout to catch missing files or hidden local state.
 
-Đây là kiểu **delta debugging**. Quan trọng là không được **đổi bản chất lỗi** trong khi giảm: một NullPointerException mới do xóa nhầm config không chứng minh bug gốc còn tồn tại.
+This is **delta debugging**. Crucially, do not **change the nature of the failure** while reducing: a brand-new `NullPointerException` from deleting a required config does not prove the original bug remains.
 
-### 10.2. Lập bảng reduction log
+### 10.2. Keep a Reduction Log Table
 
-| Bước | Thay đổi | Failure signature còn? | Kết luận |
+| Step | Change | Failure Signature Present? | Conclusion |
 | --- | --- | --- | --- |
-| 0 | Project gốc | Có | Baseline |
-| 1 | Bỏ module docs | Có | docs không cần |
-| 2 | Bỏ plugin publishing | Có | publish không cần |
-| 3 | Bỏ plugin Kotlin | Không | Cần xem plugin hoặc nguồn tương tác |
-| 4 | Khôi phục Kotlin plugin tối thiểu | Có | Plugin là yếu tố cần giữ |
-| 5 | Bỏ resources thừa | Có | Sẵn sàng MRE |
+| 0 | Original project | Yes | Baseline |
+| 1 | Remove `docs` module | Yes | `docs` unneeded |
+| 2 | Remove publishing plugin | Yes | Publishing unneeded |
+| 3 | Remove Kotlin plugin | No | Need plugin or interaction source |
+| 4 | Restore minimal Kotlin plugin | Yes | Plugin is required |
+| 5 | Remove extra resources | Yes | MRE ready |
 
-Bảng trên là **ví dụ giả định**, không phải nhật ký đã chạy thật.
+This table is a **hypothetical illustration**, not an actual run log.
 
-## 11. MRE Java 17: tạo lỗi kiểm thử có thể bật/tắt
+## 11. Java 17 MRE: Creating a Toggleable Test Failure
 
-Ta xây một project Gradle nhỏ, không cần secrets hoặc dịch vụ ngoài. Nó có:
+Let's build a small Gradle project requiring no secrets or external services. It has:
 
-- Một Java 17 class **App** luôn trả kết quả ổn định.
-- Một JUnit 5 test xác nhận logic ứng dụng.
-- Một JUnit 5 test chỉ thất bại khi bật **-PreproFail=true**.
-- Một test failure marker **DEMO_EXPECTED_FAILURE** không chứa dữ liệu nhạy cảm.
-- Cấu hình **Test.systemProperty** truyền cờ Gradle vào test JVM.
-- Wrapper và lệnh để người khác tái hiện độc lập với IDE.
+- A Java 17 class **App** returning a deterministic result.
+- A JUnit 5 test verifying application logic.
+- A JUnit 5 test that fails only when **-PreproFail=true** is set.
+- A failure marker **DEMO_EXPECTED_FAILURE** containing no sensitive data.
+- **Test.systemProperty** configuration forwarding the Gradle flag into the test JVM.
+- Wrapper and commands so others can reproduce independently of any IDE.
 
-**Mục đích là minh họa quy trình báo lỗi**. Khi cố tình làm test fail, Gradle đang hoạt động đúng: không coi lỗi cố ý này là Gradle defect.
+**The goal is demonstrating the bug-reporting workflow.** When the test is deliberately made to fail, Gradle is working properly: never file this intentional test failure as a Gradle defect.
 
-### 11.1. Cây thư mục
+### 11.1. Directory Tree
 
 ~~~text
 gradle-minimal-repro/
@@ -444,21 +444,21 @@ gradle-minimal-repro/
     └── test/java/demo/repro/ReproTest.java
 ~~~
 
-Nếu chưa có Wrapper, dùng một Gradle CLI được tin cậy để tạo:
+If no Wrapper exists yet, generate one with a trusted Gradle CLI:
 
 ~~~bash
 gradle wrapper
 ~~~
 
-Đảm bảo Wrapper version tương thích JDK 17 rồi commit đầy đủ Wrapper scripts, JAR và properties. Không dùng wrapper JAR tải từ liên kết không rõ nguồn. Trong bug report thực tế hãy ghi **số phiên bản chính xác** từ ./gradlew --version.
+Ensure the Wrapper version supports JDK 17, then commit all Wrapper scripts, JAR, and properties. Never use a wrapper JAR downloaded from an unknown link. In real bug reports, include the **exact version number** from `./gradlew --version`.
 
-### 11.2. settings.gradle
+### 11.2. `settings.gradle`
 
 ~~~groovy
 rootProject.name = 'gradle-minimal-repro'
 ~~~
 
-### 11.3. build.gradle
+### 11.3. `build.gradle`
 
 ~~~groovy
 plugins {
@@ -506,20 +506,20 @@ tasks.named('test', Test) {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **application** bổ sung Java plugin và task run.
-- **java.toolchain 17** chọn JDK Java 17 cho compilation/test.
-- **options.release=17** giữ API/classfile target Java 17.
-- JUnit Jupiter và JUnit Platform Launcher cho Gradle Test task.
-- **providers.gradleProperty('reproFail')** lấy cờ do người dùng truyền, mặc định false.
-- **systemProperty 'repro.fail'** truyền cờ vào forked Test JVM.
-- **testLogging** chỉ hiện test failures/skips và không bật stdout của tests.
-- Không đọc environment secrets; không cần production database, API hoặc repository private.
+- **application** applies the Java plugin and provides the `run` task.
+- **java.toolchain 17** selects Java 17 JDK for compilation/tests.
+- **options.release=17** pins the Java 17 API/classfile target.
+- JUnit Jupiter and JUnit Platform Launcher power the Gradle `Test` task.
+- **providers.gradleProperty('reproFail')** reads the user-supplied flag, defaulting to `false`.
+- **systemProperty 'repro.fail'** passes the flag into the forked Test JVM.
+- **testLogging** prints only test failures/skips and keeps test stdout off.
+- Reads no environment secrets; needs no production database, API, or private repository.
 
-Cờ **-PreproFail** là một giá trị test-safe, không phải credential. Không truyền mật khẩu thật qua command-line project properties rồi sao chép vào bug report.
+The **-PreproFail** flag is a test-safe value, not a credential. Never pass real passwords through CLI project properties and copy them into bug reports.
 
-### 11.4. src/main/java/demo/repro/App.java
+### 11.4. `src/main/java/demo/repro/App.java`
 
 ~~~java
 package demo.repro;
@@ -538,13 +538,13 @@ public final class App {
 }
 ~~~
 
-**Stdout chính xác của Java Main:**
+**Exact stdout of Java Main:**
 
 ~~~text
 REPRO_OK:17
 ~~~
 
-### 11.5. src/test/java/demo/repro/ReproTest.java
+### 11.5. `src/test/java/demo/repro/ReproTest.java`
 
 ~~~java
 package demo.repro;
@@ -571,14 +571,14 @@ class ReproTest {
 }
 ~~~
 
-Có **hai test methods**:
+There are **two test methods**:
 
-- **applicationOutputIsStable**: luôn pass nếu App giữ nguyên source.
-- **intentionalFailureOnlyWhenRequested**: pass khi repro.fail=false, fail khi repro.fail=true và xuất failure marker **DEMO_EXPECTED_FAILURE**.
+- **applicationOutputIsStable**: always passes while `App` keeps its source unchanged.
+- **intentionalFailureOnlyWhenRequested**: passes when `repro.fail=false`, fails when `repro.fail=true` with marker **DEMO_EXPECTED_FAILURE**.
 
-Cấu hình cho phép chạy lại lỗi mà không sửa source. Dữ liệu của lab hoàn toàn giả và không chứa secret.
+This setup lets you replay the failure without modifying source files. All data in the lab is completely synthetic and contains no secrets.
 
-## 12. Chạy baseline pass trước khi tạo lỗi
+## 12. Run the Passing Baseline Before Triggering Failure
 
 Linux/macOS:
 
@@ -594,14 +594,14 @@ Windows PowerShell:
 .\gradlew.bat -q run
 ~~~
 
-Điều kiện kỳ vọng:
+Expected conditions:
 
-- **:compileJava** và **:compileTestJava** thành công.
-- **:test** có hai test methods pass.
-- Process kết thúc **BUILD SUCCESSFUL**.
-- Java Main in đúng **REPRO_OK:17**.
+- **:compileJava** and **:compileTestJava** succeed.
+- **:test** passes both test methods.
+- Process ends with **BUILD SUCCESSFUL**.
+- Java Main prints **REPRO_OK:17**.
 
-Lệnh trực tiếp để kiểm tra Java không cần Gradle:
+Direct commands to verify Java without Gradle:
 
 ~~~bash
 mkdir -p out
@@ -618,17 +618,17 @@ javac --release 17 -encoding UTF-8 -d out src\main\java\demo\repro\App.java
 java -cp out demo.repro.App
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 REPRO_OK:17
 ~~~
 
-**Giới hạn của phép thử javac:** nó chỉ chứng minh class Java main chạy được, không xác nhận Gradle Test task/JUnit dependencies, plugin resolution hay Gradle Wrapper.
+**Limits of the `javac` check:** it proves only that the Java main class runs; it does not validate the Gradle `Test` task, JUnit dependencies, plugin resolution, or the Gradle Wrapper.
 
-## 13. Tạo một lỗi có thể tái hiện
+## 13. Producing a Reproducible Failure
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew test \
@@ -643,15 +643,15 @@ Windows PowerShell:
 .\gradlew.bat test -PreproFail=true --console=plain --stacktrace
 ~~~
 
-**Kết quả kỳ vọng:**
+**Expected result:**
 
-- :test **FAILED**.
-- Có một JUnit assertion failure liên quan method **intentionalFailureOnlyWhenRequested**.
-- Failure message chứa marker **DEMO_EXPECTED_FAILURE**.
-- Build kết thúc **BUILD FAILED** với exit code khác 0.
-- Test thứ nhất vẫn pass, test thứ hai fail.
+- `:test` **FAILED**.
+- One JUnit assertion failure on method **intentionalFailureOnlyWhenRequested**.
+- Failure message contains marker **DEMO_EXPECTED_FAILURE**.
+- Build ends with **BUILD FAILED** and a non-zero exit code.
+- The first test still passes while the second test fails.
 
-Những dòng console dưới đây là **minh họa**, không cam kết trật tự hay chi tiết của mọi Gradle version:
+The console lines below are **illustrative**, not promising exact ordering or formatting across all Gradle versions:
 
 ~~~text
 > Task :test FAILED
@@ -664,19 +664,19 @@ Execution failed for task ':test'.
 BUILD FAILED
 ~~~
 
-**Đây không phải bug của Gradle.** Nó là test được thiết kế để fail theo input. Khi viết báo lỗi thật, thay marker và nguồn gây lỗi bằng cơ chế lỗi thực tế, nhưng giữ phong cách reproducer tối giản.
+**This is not a Gradle bug.** It is a test designed to fail on that input. In real bug reports, replace the marker and failure trigger with your actual failure mechanism while preserving the minimalist reproducer style.
 
-### 13.1. Tại sao lệnh này đáng tin hơn “bấm nút Test”?
+### 13.1. Why Is This Command More Reliable Than "Clicking Test"?
 
-- Wrapper xác định Gradle version.
-- CLI flag kiểm soát trạng thái một cách rõ ràng.
-- Test class/method có tên ổn định.
-- Không cần biến môi trường ẩn.
-- Không phụ thuộc source code production.
-- Có thể chạy cùng lệnh trên CI, Linux/macOS và Windows với khác biệt script shell rõ ràng.
-- Expected failure signature có marker dễ đối chiếu.
+- The Wrapper pins the Gradle version.
+- The CLI flag controls state explicitly.
+- Test class and method have stable names.
+- No hidden environment variables required.
+- No dependence on production source code.
+- The same command runs on CI, Linux/macOS, and Windows with clear shell syntax differences.
+- The expected failure signature carries an easy-to-match marker.
 
-### 13.2. Tạo kiểm chứng đảo ngược
+### 13.2. Performing the Reverse Verification
 
 ~~~bash
 ./gradlew test \
@@ -684,25 +684,25 @@ BUILD FAILED
   --console=plain
 ~~~
 
-Lần này **BUILD SUCCESSFUL** là kỳ vọng vì hai tests pass. Nếu đổi cờ mà vẫn fail, cần điều tra môi trường/test runner; không đưa ra issue report “đã kiểm soát hoàn toàn” khi chưa thực sự xác minh.
+This time **BUILD SUCCESSFUL** is expected as both tests pass. If toggling the flag still fails, investigate the environment/test runner rather than filing an issue claiming "fully controlled reproduction" before verifying.
 
-### 13.3. Khi không thấy test failure
+### 13.3. When the Test Failure Does Not Appear
 
-Có thể do:
+Possible causes:
 
-- Test task NO-SOURCE hoặc JUnit engine không phát hiện tests.
-- Lệnh chạy IDE native JUnit runner thay vì Gradle Test task, không truyền systemProperty.
-- Sai build.gradle hoặc không đứng ở project root.
-- Dùng sai flag name (**-PreproFail** khác **-DreproFail**).
-- Test configuration bị override.
-- Source JUnit class chưa được compile do missing testRuntimeClasspath.
-- Build đã fail sớm ở dependency resolution trước khi chạy test.
+- `test` task reported `NO-SOURCE` or the JUnit engine did not discover tests.
+- Executed the IDE's native JUnit runner instead of the Gradle `Test` task, omitting `systemProperty`.
+- Wrong `build.gradle` or not in the project root.
+- Wrong flag name (**-PreproFail** vs. **-DreproFail**).
+- Test configuration overridden.
+- JUnit source failed to compile due to missing `testRuntimeClasspath`.
+- Build already failed earlier during dependency resolution before reaching tests.
 
-Đọc task outcomes thay vì tự kết luận bug đã “biến mất”.
+Inspect task outcomes instead of concluding the bug "vanished".
 
-## 14. Thu bằng chứng cho lab ở mức tối thiểu
+## 14. Gathering Minimal Evidence for the Lab
 
-Một bộ chứng cứ mẫu hợp lý:
+A reasonable evidence bundle:
 
 ~~~text
 Version:
@@ -730,11 +730,11 @@ Environment:
   Gradle Wrapper version, JDK Gradle JVM, toolchain 17, OS.
 ~~~
 
-Khi đã có MRE, người nhận **không cần 20 ảnh chụp màn hình** hoặc toàn bộ ~/.gradle. Gửi một archive nhỏ của source nếu repository không chứa private data, hoặc cung cấp các file như code blocks trong internal ticket.
+Once you have an MRE, the recipient **does not need 20 screenshots** or all of `~/.gradle`. Share a small archive of the source if the repo contains no private data, or paste the files as code blocks in an internal ticket.
 
-### 14.1. Lưu log đúng cách nhưng không làm mất exit code
+### 14.1. Capturing Logs Properly Without Losing the Exit Code
 
-Trên Linux/macOS có thể chuyển stdout+stderr vào file:
+On Linux/macOS you can redirect stdout+stderr to a file:
 
 ~~~bash
 ./gradlew test \
@@ -748,9 +748,9 @@ tail -n 100 repro.log
 exit "$result"
 ~~~
 
-Script này không bật **set -e**, nên có thể thu exit code rồi thoát với cùng code. Không dùng **|| true** để che lỗi; cũng không xem việc file log tồn tại là test success.
+This script avoids **set -e**, allowing it to capture the exit code and exit with that exact code. Never use **|| true** to hide failures, and never treat the log file existing as test success.
 
-Nếu muốn lưu file nhưng vẫn xem console tức thì, có thể dùng **tee** cùng shell pipefail, lưu ý POSIX shells và Bash có cơ chế xử lý pipeline khác nhau. Ví dụ trên ưu tiên rõ ràng, tương thích nhiều shell.
+To write a file while still viewing the console live, you can use **tee** with shell pipefail, noting POSIX shells and Bash handle pipeline exit statuses differently. The example above prioritizes clarity and cross-shell compatibility.
 
 PowerShell:
 
@@ -761,11 +761,11 @@ Get-Content repro.log -Tail 100
 exit $code
 ~~~
 
-Bước **tail/Get-Content** chỉ dùng với synthetic MRE. Với log từ hệ thống thật, phải **scan/redact trước khi phát tán hoặc in lại** những dòng chứa credentials. File repro.log cũng phải có quyền/retention phù hợp.
+The **tail/Get-Content** step applies only to synthetic MREs. For logs from real systems, **scan and redact before distributing or printing** lines that could hold credentials. `repro.log` must also have proper permissions and retention.
 
-### 14.2. Chỉ sao chép phần liên quan
+### 14.2. Excerpt Only the Relevant Parts
 
-Ví dụ một report thực tế có thể trích:
+Example excerpt for a real report:
 
 ~~~text
 Command: ./gradlew test -PreproFail=true --console=plain
@@ -775,13 +775,13 @@ Cause: org.opentest4j.AssertionFailedError: DEMO_EXPECTED_FAILURE
 Exit: non-zero
 ~~~
 
-Đây đủ để người khác chạy lại lab. Khi cần stacktrace đầy đủ, đính kèm bản đã review với quyền hạn thích hợp, không dán mọi thứ lên ticket public.
+This is enough for someone else to re-run the lab. When a full stacktrace is needed, attach a reviewed copy via appropriately restricted permissions rather than pasting everything into a public ticket.
 
-## 15. Tìm test nhỏ nhất gây lỗi
+## 15. Finding the Smallest Failing Test
 
-Nếu suite rất lớn nhưng một test fail, chạy riêng class/method.
+If a suite is huge yet one test fails, run that class or method alone.
 
-Giả sử source là lab:
+Assuming the lab sources:
 
 ~~~bash
 ./gradlew test \
@@ -791,31 +791,31 @@ Giả sử source là lab:
   --stacktrace
 ~~~
 
-Nếu lỗi vẫn xảy ra, reproducer có thể chỉ cần một test method và các dependencies tối thiểu.
+If the failure still reproduces, the reproducer may need just one test method and minimal dependencies.
 
-### 15.1. Chú ý khi lỗi phụ thuộc thứ tự test
+### 15.1. Watch Out for Order-Dependent Failures
 
-Một số flaky bugs chỉ xuất hiện khi chạy **cả suite** do shared mutable state, static caches, fixed TCP port hoặc database. Khi chỉ chạy một method, lỗi biến mất. Lúc đó không nên ép MRE về một test; hãy giữ **nhóm test nhỏ nhất** còn kích hoạt interaction.
+Some flaky bugs appear only when running **the full suite** due to shared mutable state, static caches, fixed TCP ports, or databases. Running a single method makes the error disappear. In that case, do not force the MRE down to one test; keep **the smallest group of tests** that still triggers the interaction.
 
-### 15.2. Chú ý khi lỗi phụ thuộc JVM fork
+### 15.2. Watch Out for JVM Fork-Dependent Failures
 
-**maxParallelForks** và **forkEvery** có thể ảnh hưởng concurrency/isolation của Test task. Nếu lỗi chỉ xuất hiện khi hai classes chạy song song, phải giữ cấu hình đó trong MRE và ghi số CPU/worker limits. Đổi maxParallelForks=1 để “sửa” có thể che race condition.
+**maxParallelForks** and **forkEvery** affect concurrency and isolation in the `Test` task. If the failure occurs only when two classes execute in parallel, preserve that configuration in the MRE and note CPU/worker limits. Changing `maxParallelForks=1` to "fix" it can mask a race condition.
 
-## 16. Tối thiểu hóa dependency resolution failure
+## 16. Minimizing Dependency Resolution Failures
 
-Nếu failure xảy ra trước test, chuyển trọng tâm từ test code sang **coordinates/repositories/version resolution**.
+If the failure happens before tests run, shift focus from test code to **coordinates, repositories, and version resolution**.
 
-Thu:
+Collect:
 
-- Requested dependency coordinate, version constraint.
-- Configuration gây lỗi: compileClasspath, runtimeClasspath, testRuntimeClasspath, annotationProcessor.
-- Repository type, thứ tự và URL đã sanitize.
-- Proxy/TLS/auth method theo loại, không gửi credential.
+- Requested dependency coordinate and version constraint.
+- Failing configuration: `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`, `annotationProcessor`.
+- Repository type, ordering, and sanitized URL.
+- Proxy/TLS/auth method by category, without sending credentials.
 - Online/offline state.
-- Gradle Wrapper version và flags.
-- Error 401/403/404/PKIX hoặc variant mismatch chính xác.
+- Gradle Wrapper version and flags.
+- Exact 401/403/404/PKIX error or variant mismatch.
 
-Lệnh thường hữu ích:
+Useful commands:
 
 ~~~bash
 ./gradlew dependencies \
@@ -823,7 +823,7 @@ Lệnh thường hữu ích:
   --console=plain
 ~~~
 
-và với một module có thật:
+and for a real module:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -832,21 +832,21 @@ và với một module có thật:
   --console=plain
 ~~~
 
-Các lệnh dùng cho **root single-project lab**. Trong multi-project build, thêm task path project như **:app:dependencies** và **:app:dependencyInsight**.
+These commands apply to the **root single-project lab**. In a multi-project build, prefix the project task path such as **:app:dependencies** and **:app:dependencyInsight**.
 
-### 16.1. dependencies không luôn tải mọi JAR
+### 16.1. `dependencies` Does Not Always Download Every JAR
 
-Báo cáo dependency graph có thể chỉ resolve metadata. Một lỗi tải artifact có thể chỉ xuất hiện khi **compileJava** hoặc **test** thực sự cần JAR file. Đừng thay lỗi download bằng một graph report pass rồi tuyên bố issue resolved.
+The dependency graph report may resolve only metadata. Artifact download errors can surface only when **compileJava** or **test** actually needs the JAR file. Never substitute a passing graph report for a failing download and claim the issue is resolved.
 
-### 16.2. --offline là một phép thử có điều kiện
+### 16.2. `--offline` Is a Conditional Experiment
 
 ~~~bash
 ./gradlew test --offline --console=plain
 ~~~
 
-Nếu dependencies còn thiếu trong cache, offline fail là **kết quả bình thường**, không chứng minh root cause ban đầu. Nếu offline pass còn online fail do repository timeout, đó là dấu hiệu hữu ích nhưng vẫn cần xác minh metadata/cache.
+If dependencies are missing from the cache, an offline failure is **expected behavior**, not proof of the original root cause. If offline passes while online fails due to a repository timeout, that is a helpful clue, though metadata and cache still need checking.
 
-### 16.3. --refresh-dependencies không phải lệnh xóa sạch cache
+### 16.3. `--refresh-dependencies` Is Not a Cache-Wipe Command
 
 ~~~bash
 ./gradlew test \
@@ -854,11 +854,11 @@ Nếu dependencies còn thiếu trong cache, offline fail là **kết quả bìn
   --console=plain
 ~~~
 
-Gradle có thể kiểm tra metadata/checksums rồi reuse cached artifacts nếu chúng không đổi. Ghi rõ bạn đã bật flag này vì nghi metadata stale; đừng dùng nó mặc định cho mọi reproducer, vì nó thay hành vi resolution và có thể tăng network traffic.
+Gradle checks metadata/checksums and reuses cached artifacts if unchanged. Explicitly note if you enabled this flag due to suspected stale metadata; avoid enabling it by default in every reproducer, as it alters resolution behavior and adds network traffic.
 
-### 16.4. Tránh gửi private repository credentials
+### 16.4. Avoid Exposing Private Repository Credentials
 
-Ví dụ một lỗi 401 nên được mô tả như:
+A 401 error should be described like:
 
 ~~~text
 Repository: internal Maven proxy (hostname redacted)
@@ -868,47 +868,47 @@ Authentication type: token
 Credential value: REDACTED
 ~~~
 
-Nếu source private và coordinates cũng bí mật, cần dùng internal support channel hoặc tạo dependency giả trên server sandbox được phép. Không tự động đưa private artifact coordinates vào public issue.
+If sources are private and coordinates are confidential, use an internal support channel or spin up a dummy dependency on an authorized sandbox server. Never leak private artifact coordinates in public issues.
 
-## 17. Lỗi configuration cache: tái hiện bằng A/B
+## 17. Configuration Cache Errors: Reproduce via A/B Testing
 
-Configuration cache reuse state của configuration phase. Nó không giống task output build cache.
+Configuration cache reuses state from the configuration phase. It is distinct from the task output build cache.
 
-Trường hợp lỗi chỉ xảy ra khi bật:
+When an error occurs only when enabled:
 
 ~~~bash
 ./gradlew help --configuration-cache --console=plain
 ./gradlew help --no-configuration-cache --console=plain
 ~~~
 
-Nếu chỉ **--configuration-cache** fail, ghi hai outcomes và Gradle configuration cache problems report nếu có. Đừng xóa toàn bộ ~/.gradle để làm lỗi biến mất tạm thời.
+If only **--configuration-cache** fails, include both outcomes and the Gradle configuration cache problems report if generated. Never wipe all of `~/.gradle` to make the error disappear temporarily.
 
-### 17.1. Lưu configuration-cache problems report có chọn lọc
+### 17.1. Saving Configuration-Cache Problems Reports Selectively
 
-Gradle có thể tạo reports liên quan đến configuration cache ở **build/reports/configuration-cache/** hoặc những paths được console nêu ra, tùy version. Đính kèm file liên quan sau khi review, không upload mọi file từ .gradle/configuration-cache/ vì đó là internal state và có thể chứa dữ liệu môi trường.
+Gradle generates configuration cache reports in **build/reports/configuration-cache/** or paths printed in the console, depending on version. Attach the relevant report after review; never upload raw files from `.gradle/configuration-cache/` since that is internal state and can contain environment details.
 
-### 17.2. IDE sync và configuration cache
+### 17.2. IDE Sync and Configuration Cache
 
-IDE import/sync và Gradle task execution không cùng cơ chế. Theo Gradle docs, IDE sync không dùng configuration cache giống task execution; do vậy “sync fail nhưng --no-configuration-cache giúp task test” không chứng minh configuration cache là nguyên nhân sync.
+IDE import/sync and Gradle task execution use different mechanisms. Per Gradle docs, IDE sync does not use the configuration cache the same way task execution does; therefore, "sync fails while `--no-configuration-cache` helps the `test` task" does not prove configuration cache caused the sync failure.
 
-### 17.3. Không lạm dụng warning mode
+### 17.3. Do Not Abuse Warning Mode
 
-**--configuration-cache-problems=warn** không nên được dùng vĩnh viễn để hợp thức hóa cấu hình sai. Khi báo bug, giữ cách Gradle fail ban đầu; chỉ thử warn mode nếu điều tra compatibility có chủ đích, và ghi rõ nó thay điều kiện.
+**--configuration-cache-problems=warn** must not be left enabled permanently to validate broken configuration. When reporting a bug, preserve the original failure mode; only test warn mode intentionally when investigating compatibility, and note that it changed the condition.
 
-## 18. Lỗi build cache/up-to-date: khi nào phải dùng --rerun-tasks?
+## 18. Build Cache / Up-to-Date Errors: When to Use `--rerun-tasks`?
 
-Nếu người dùng báo “đã sửa source nhưng task không chạy”, trước tiên xem trạng thái:
+If someone reports "I edited the source yet the task didn't run", inspect its status first:
 
 ~~~bash
 ./gradlew compileJava --info --console=plain
 ~~~
 
-- **UP-TO-DATE**: Gradle thấy inputs/outputs hiện hành hợp lệ.
-- **FROM-CACHE**: output được khôi phục từ task output build cache.
-- Task chạy thật không suffix: có thể incremental compile bên trong.
-- **NO-SOURCE/SKIPPED**: kiểm tra source set và skip conditions.
+- **UP-TO-DATE**: Gradle sees current inputs/outputs are valid.
+- **FROM-CACHE**: output restored from the task output build cache.
+- Task runs with no suffix: may still use incremental compilation internally.
+- **NO-SOURCE/SKIPPED**: check source sets and skip conditions.
 
-Lệnh chẩn đoán để ép action:
+Diagnostic command to force the action:
 
 ~~~bash
 ./gradlew compileJava \
@@ -917,189 +917,189 @@ Lệnh chẩn đoán để ép action:
   --console=plain
 ~~~
 
-**Không dùng cờ này ngay từ đầu nếu vấn đề gốc là incremental build bị sai**. Nó che trạng thái task avoidance. Nên giữ hai lượt bằng chứng:
+**Do not reach for these flags first if the original bug is a broken incremental build.** They hide task avoidance state. Capture two sets of evidence:
 
-1. Lệnh gốc với --info để thấy Gradle đang skip/cache.
-2. Lệnh forced execution riêng để xem bug có phụ thuộc cơ chế incremental/cache không.
+1. The original command with `--info` showing Gradle skipping/caching.
+2. A separate forced-execution command checking whether the bug depends on incremental/caching mechanisms.
 
-### 18.1. Không xóa outputs và caches thiếu kiểm soát
+### 18.1. Avoid Uncontrolled Deletion of Outputs and Caches
 
-Clean có thể loại bỏ evidence về lỗi chỉ xảy ra trên incremental build. Xóa **~/.gradle/caches/** có thể làm lại hàng nghìn dependency downloads, ảnh hưởng dự án khác và che bug. Thử với **Gradle User Home riêng** hoặc một workspace/repo clone thay vì xóa dữ liệu chung.
+`clean` can erase evidence of bugs that appear only during incremental builds. Deleting **~/.gradle/caches/** can trigger thousands of dependency re-downloads, disrupt other projects, and mask bugs. Test with a **dedicated Gradle User Home** or workspace/repo clone instead of wiping shared data.
 
-## 19. Lỗi Daemon và JVM
+## 19. Daemon and JVM Errors
 
-Một lỗi như:
+An error such as:
 
 ~~~text
 Gradle build daemon disappeared unexpectedly
 ~~~
 
-thường cần dữ liệu khác với JUnit assertion:
+requires different evidence than a JUnit assertion:
 
 - Gradle Wrapper version.
-- Java runtime chạy Gradle.
-- Memory flags: **org.gradle.jvmargs** (đã redact nếu nhạy cảm).
-- Container/cgroup memory limit.
-- OOM killer event, native crash log nếu có.
-- Daemon log excerpt ngay trước khi crash.
+- Java runtime running Gradle.
+- Memory flags: **org.gradle.jvmargs** (redacted if sensitive).
+- Container/cgroup memory limits.
+- OOM killer events and native crash logs if any.
+- Daemon log excerpt immediately preceding the crash.
 - OS/architecture.
-- Mức song song, số tasks/JVM test workers.
+- Concurrency level, task count / JVM test workers.
 
-Gradle Daemon logs thường nằm dưới **GRADLE_USER_HOME/daemon/<version>/**. Không upload toàn Gradle User Home vì có thể chứa credentials/cache/private metadata.
+Gradle Daemon logs typically live under **GRADLE_USER_HOME/daemon/<version>/**. Never upload the entire Gradle User Home as it can contain credentials, caches, and private metadata.
 
-### 19.1. --no-daemon là phép thử, không phải chữa mọi lỗi
+### 19.1. `--no-daemon` Is a Test, Not a Universal Fix
 
 ~~~bash
 ./gradlew help --no-daemon --console=plain
 ~~~
 
-Cờ này yêu cầu không reuse persistent Daemon theo cách thông thường. Trong một số cấu hình JVM, Gradle vẫn có thể khởi tạo **single-use daemon** để chạy build; không mô tả nó như “không có JVM process nền nào”.
+This asks Gradle not to reuse a persistent Daemon normally. Under certain JVM configurations, Gradle may still spawn a **single-use daemon** to execute the build; do not describe it as "zero background JVM processes".
 
-Nếu chỉ lỗi với persistent Daemon, xem JDK/JVM args, init scripts và state giữa invocations. Không ép mọi developer build dùng --no-daemon mà chưa hiểu chi phí.
+If the error occurs only with a persistent Daemon, examine JDK/JVM args, init scripts, and cross-invocation state. Do not force `--no-daemon` on every developer build without accounting for the performance cost.
 
-### 19.2. --stop có phạm vi rộng hơn một task
+### 19.2. `--stop` Affects More Than One Task
 
 ~~~bash
 ./gradlew --stop
 ~~~
 
-Dừng Gradle daemons thuộc Gradle version/user home liên quan; có thể ảnh hưởng những builds khác của cùng người dùng. Chỉ chạy khi có lý do, tốt nhất trong workspace/agent được quản lý; không coi --stop là bước đầu của mọi reproducer.
+Stops Gradle daemons for that Gradle version/user home; it can disrupt other builds running under the same user. Run only with clear reason, ideally in a managed workspace/agent; do not make `--stop` the opening step of every reproducer.
 
-### 19.3. JVM debug
+### 19.3. JVM Debugging
 
-Gradle hỗ trợ debugger cho build logic thông qua **-Dorg.gradle.debug=true**. Một debugger mở cổng hoặc chờ attach làm thay đổi timing và có rủi ro security; chỉ dùng trên máy tin cậy, không mở debug port công khai. Không đưa cờ này vào MRE nếu lỗi có thể được tái hiện bằng logs ngắn.
+Gradle supports debugging build logic via **-Dorg.gradle.debug=true**. Opening a debugger port or waiting to attach alters timing and introduces security exposure; use only on trusted machines and never expose debug ports publicly. Omit this flag from an MRE if short logs suffice to reproduce.
 
-## 20. Lỗi chỉ xuất hiện trên CI hoặc trên một máy
+## 20. Failures Occurring Only on CI or Only on One Machine
 
-Tạo một bảng so sánh có kiểm soát:
+Build a controlled comparison table:
 
-| Thuộc tính | Local | CI | Ý nghĩa |
+| Attribute | Local | CI | Significance |
 | --- | --- | --- | --- |
-| Wrapper version | Theo --version | Theo --version | Phải khớp nếu so cùng build |
-| JVM chạy Gradle | JDK vendor/version | JDK vendor/version | Có thể khác dù toolchain cùng 17 |
-| Java toolchain | 17 | 17 | Kiểm tra path/JDK provisioning |
-| OS/architecture | Windows x64 | Linux x64 | File separator/case/permissions khác |
-| Locale/timezone | Ghi khi ảnh hưởng | Ghi khi ảnh hưởng | Test formatting/date dễ flake |
-| Gradle args | IDE/run config | CI workflow args | --parallel/cache/offline khác |
-| Cache state | Warm | Cold/remote cache | Không tự là lỗi correctness |
+| Wrapper version | Per `--version` | Per `--version` | Must match when comparing the same build |
+| JVM running Gradle | JDK vendor/version | JDK vendor/version | Can differ even when toolchain is 17 |
+| Java toolchain | 17 | 17 | Check path / JDK provisioning |
+| OS/architecture | Windows x64 | Linux x64 | File separators/case/permissions differ |
+| Locale/timezone | Record if relevant | Record if relevant | Date/formatting tests easily flake |
+| Gradle args | IDE/run config | CI workflow args | `--parallel`/cache/offline differ |
+| Cache state | Warm | Cold/remote cache | Not a correctness bug by itself |
 | Network/proxy | Direct | Proxy/mirror | TLS/repository issues |
 | Filesystem | NTFS | ext4/overlayfs | Case sensitivity/permissions |
-| Env variables | Local | CI secret store | Không dump raw values |
+| Env variables | Local | CI secret store | Never dump raw values |
 
-Không cần thu toàn bộ environment; chỉ ghi **sự khác biệt liên quan đến giả thuyết**.
+There is no need to collect the whole environment; record only **differences relevant to your hypothesis**.
 
-### 20.1. Khi bug không xảy ra trên máy developer
+### 20.1. When the Bug Does Not Happen on a Developer Machine
 
-- Chạy cùng Wrapper.
-- Chạy đúng task và flags từ CI.
-- Dùng JDK/OS tương đương (container nếu được phép).
-- Ghi timezone/locale khi test phụ thuộc.
-- Thử fixed input/fixture, clock và random seed.
-- Kiểm tra filesystem case sensitivity.
-- Thử sạch dependencies/workspace có quản lý.
-- Xem test worker parallelism và resource constraints.
+- Run the same Wrapper.
+- Run the exact task and flags from CI.
+- Match the JDK/OS (via container if permitted).
+- Record timezone/locale when tests depend on them.
+- Try fixed inputs/fixtures, clocks, and random seeds.
+- Check filesystem case sensitivity.
+- Test managed clean dependencies/workspaces.
+- Inspect test worker parallelism and resource limits.
 
-### 20.2. Reproducer cần độc lập với secrets thật
+### 20.2. Reproducers Should Not Need Real Secrets
 
-Nếu CI issue chỉ xuất hiện khi có secret/token thật, có thể tạo mock server, fake credential và synthetic response body để giữ failure mode. Nếu bug đòi hỏi credential thật và không thể giả lập, báo nội bộ trong kênh được phép thay vì gửi public MRE.
+If a CI bug appears only with a real secret/token, use a mock server, fake credentials, and synthetic response bodies to preserve the failure mode. If a bug strictly requires real credentials that cannot be mocked, report internally through an authorized channel rather than posting a public MRE.
 
-## 21. Lỗi biến mất sau khi “xóa cache”: chưa đủ kết luận
+## 21. Bug Disappears After "Clearing Cache": Not Yet Conclusive
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew clean
 ~~~
 
-xóa outputs do clean task quản lý, nhưng **không mặc định xóa local build cache hoặc downloaded dependency cache**. Nếu lỗi biến mất, hãy hỏi:
+deletes outputs managed by the `clean` task, **without deleting the local build cache or downloaded dependency cache by default**. If the failure vanishes, ask:
 
-- Lỗi nằm ở generated output cũ?
-- Input/outputs model sai?
-- Build cache entry có vấn đề?
-- IDE stale import model?
-- Dependency metadata có được refresh?
-- Daemon/process state thay đổi?
-- Một task chỉ chạy khi output không tồn tại?
+- Was the bug caused by stale generated output?
+- Is the input/output model broken?
+- Was a Build Cache entry defective?
+- Was the IDE import model stale?
+- Was dependency metadata refreshed?
+- Did daemon/process state change?
+- Does a task run only when its output does not exist?
 
-Không ghi vào ticket “cache hỏng” chỉ dựa trên việc clean giúp.
+Never close a ticket as "corrupt cache" solely because `clean` helped.
 
-### 21.1. Tối ưu hóa phép thử
+### 21.1. Optimizing Diagnostic Experiments
 
-| Thử nghiệm | Điều nó kiểm tra | Điều không chứng minh |
+| Experiment | What It Tests | What It Does Not Prove |
 | --- | --- | --- |
-| clean test | Output workspace mới | Dependency cache đã xóa |
-| --no-build-cache | Không restore task outputs | Task action chắc chắn chạy nếu UP-TO-DATE |
-| --rerun-tasks | Bỏ up-to-date task avoidance | Build cache đã được xóa khỏi disk |
-| --no-configuration-cache | Không reuse config state | IDE sync không có state |
-| --offline | Không resolve qua network | Dependencies ở cache đều đúng phiên bản mong muốn |
-| --refresh-dependencies | Kiểm tra dependency freshness | Mọi artifact đều tải lại |
-| --no-daemon | Không reuse persistent daemon | Không tạo process JVM nào |
-| --max-workers=1 | Giảm concurrency | Bug chắc chắn là race |
-| --no-parallel | Tắt parallel project execution | Tất cả Test workers đều tuần tự nếu maxParallelForks>1 |
+| `clean test` | Fresh workspace outputs | Dependency cache was cleared |
+| `--no-build-cache` | Skips restoring task outputs | Task action definitely ran if `UP-TO-DATE` |
+| `--rerun-tasks` | Bypasses up-to-date task avoidance | Build cache was deleted from disk |
+| `--no-configuration-cache` | Does not reuse config state | IDE sync has no state |
+| `--offline` | Disables network resolution | Cached dependencies match expected versions |
+| `--refresh-dependencies` | Checks dependency freshness | Every artifact re-downloaded |
+| `--no-daemon` | Skips persistent daemon reuse | Zero JVM processes spawned |
+| `--max-workers=1` | Reduces concurrency | Bug is definitely a race condition |
+| `--no-parallel` | Disables parallel project execution | All Test workers run serially if `maxParallelForks>1` |
 
-Mỗi flag là một **biến của thí nghiệm**. Đừng gửi một dòng CLI có 12 flags mà không giải thích chúng đã làm gì.
+Each flag is an **experimental variable**. Never paste a CLI line with 12 flags without explaining what each one changed.
 
-## 22. Log và dữ liệu nhạy cảm: nguyên tắc thu vừa đủ
+## 22. Logs and Sensitive Data: Principles of Minimal Collection
 
-Những nơi dễ rò dữ liệu:
+Common leak sources:
 
-- Environment variable dumps và Java system properties.
-- URL repository có user/password/query token.
+- Environment variable dumps and Java system properties.
+- Repository URLs containing user/password/query tokens.
 - HTTP authorization headers.
-- CI mask placeholders và log sau decoding.
-- Stack traces chứa absolute home paths.
-- Test assertion messages có email, payload hoặc API token.
-- JUnit XML, HTML, Build Scan.
-- Daemon logs, configuration cache, ZIP artifacts.
+- CI mask placeholders and decoded logs.
+- Stack traces containing absolute home paths.
+- Test assertion messages holding emails, payloads, or API tokens.
+- JUnit XML, HTML, and Build Scans.
+- Daemon logs, configuration caches, and ZIP artifacts.
 - Plugin-specific debug reports.
 
-### 22.1. Không in secret để kiểm tra nó có tồn tại
+### 22.1. Never Print a Secret Just to Check If It Exists
 
-Không nên:
+Do not write:
 
 ~~~groovy
-// ANTI-PATTERN: không chạy với credential thật.
+// ANTI-PATTERN: never run with real credentials.
 logger.lifecycle(System.getenv('PRIVATE_TOKEN'))
 ~~~
 
-Chỉ kiểm tra trạng thái có/không khi thật sự cần, và cân nhắc rằng ngay cả trạng thái configured cũng là metadata. Không truyền token trong CLI **-Ppassword=...** rồi đưa command vào issue report.
+Check only presence/absence when genuinely needed, keeping in mind even configured-status can be metadata. Never pass tokens via CLI **-Ppassword=...** and paste that command into an issue report.
 
-### 22.2. Redact có hệ thống
+### 22.2. Redact Systematically
 
-Trước khi chia sẻ log:
+Before sharing logs:
 
-1. Tạo một **bản sao** của log; không chỉnh sửa evidence gốc khi cần bảo toàn.
-2. Xác định credentials, PII, private URLs, local usernames và business-sensitive names.
-3. Thay bằng marker nhất quán: **[REDACTED_TOKEN]**, **[REDACTED_HOST]**, **[REDACTED_USER]**.
-4. Giữ message category, HTTP status, task path và source locations đủ để điều tra.
-5. Kiểm tra các dạng encoded/multiline, không chỉ replace đúng một chuỗi token.
-6. Đọc lại bản cuối; tránh “redaction” vô tình biến logs thành những nguyên nhân mới không tồn tại.
-7. Chia sẻ qua kênh phù hợp và retention hạn chế.
+1. Create a **copy** of the log; never alter original evidence when preservation is needed.
+2. Identify credentials, PII, private URLs, local usernames, and business-sensitive names.
+3. Replace them with consistent markers: **[REDACTED_TOKEN]**, **[REDACTED_HOST]**, **[REDACTED_USER]**.
+4. Keep message categories, HTTP statuses, task paths, and source locations intact for investigation.
+5. Check encoded and multiline forms, not just plain single-line string replacement.
+6. Re-read the final copy; ensure "redaction" did not accidentally create phantom causes.
+7. Share via authorized channels with limited retention.
 
-### 22.3. Vì sao không tự động công khai Build Scan?
+### 22.3. Why Shouldn't Build Scans Be Made Public Automatically?
 
-Gradle docs lưu ý scan có console log, error traces, test result và environment. Trên dịch vụ scan có chia sẻ bằng link, người có link có thể xem dữ liệu. Nội bộ phải có policy; nếu chưa có, đính kèm trích đoạn an toàn và reproduction nhỏ là đủ để mở issue.
+Gradle docs warn that scans contain console logs, error traces, test results, and environment data. On link-shared scan services, anyone holding the link can view that data. Organizations need policies; if unsure, attaching safe excerpts and a small reproduction is enough to open an issue.
 
-### 22.4. Nếu đã lộ token
+### 22.4. If a Token Has Already Been Exposed
 
-Không chỉ xóa log. Báo security team, revoke/rotate credentials theo policy, hạn chế quyền truy cập scan/artifacts, đánh giá bản sao CI/backup, sửa nguồn leak, thử lại với synthetic canary. Một credential đã được public phải được xem là có nguy cơ bị sao chép.
+Do not merely delete the log. Notify your security team, revoke/rotate credentials per policy, restrict access to scans/artifacts, audit CI/backup copies, fix the leak source, and test again with a synthetic canary. Any publicly exposed credential must be assumed compromised.
 
-## 23. Giữ reproducer có thể chạy từ checkout sạch
+## 23. Keep Reproducers Runnable from a Clean Checkout
 
-Một MRE tốt nên thử:
+A solid MRE check:
 
-1. Chuyển vào một **thư mục khác** không có build outputs.
-2. Chỉ copy source/config/Wrapper cần thiết.
-3. Không copy **.gradle/**, **build/**, **.idea/** hoặc hidden local jars trừ khi chính chúng là điều kiện bug cần mô hình hóa.
-4. Ghi JDK requirement và command.
-5. Chạy chính xác command đã ghi.
-6. Đối chiếu cùng failure signature.
-7. Thử một người khác/CI sandbox chạy lại, không cần private credentials.
-8. Nếu cần Maven artifact public, pin version và verify source.
-9. Ghi môi trường cần thiết một cách ngắn gọn.
-10. Nếu không thể tái hiện, giải thích điểm thiếu thay vì tuyên bố ready.
+1. Copy into a **separate directory** with no build outputs.
+2. Include only necessary sources, configs, and Wrapper.
+3. Exclude **.gradle/**, **build/**, **.idea/**, or hidden local JARs unless those artifacts themselves are the bug condition.
+4. Document JDK requirements and commands.
+5. Run the exact documented commands.
+6. Confirm the exact same failure signature.
+7. Have a teammate or clean CI sandbox run it without private credentials.
+8. If a public Maven artifact is needed, pin the version and verify its source.
+9. Document required environment concisely.
+10. If it fails to reproduce, explain what is missing instead of claiming it is ready.
 
-### 23.1. .gitignore cho MRE
+### 23.1. `.gitignore` for an MRE
 
 ~~~gitignore
 .gradle/
@@ -1112,11 +1112,11 @@ repro.log
 hs_err_pid*.log
 ~~~
 
-Không commit generated outputs, cached credential files, heap dumps hay raw logs. Nếu bug chỉ xảy ra khi có file generated, tạo file này bằng script/sample task deterministic và giải thích input thay vì commit ngẫu nhiên cache blob.
+Do not commit generated outputs, cached credential files, heap dumps, or raw logs. If the bug occurs only with a generated file present, produce it via a deterministic script or sample task and document the inputs rather than committing random cache blobs.
 
-### 23.2. Một README có giá trị hơn archive lớn không hướng dẫn
+### 23.2. A Good README Beats a Huge Undocumented Archive
 
-Trong root MRE, viết:
+At the MRE root, add:
 
 ~~~markdown
 # Minimal Gradle reproducer
@@ -1137,24 +1137,24 @@ Actual environment:
 No private data, credentials or external services required.
 ~~~
 
-Trên Windows dùng **.\gradlew.bat**. Trong báo bug thật, thay intentional test failure bằng lỗi gốc đã được tối thiểu hóa.
+On Windows use **.\gradlew.bat**. In real bug reports, replace the intentional test failure with the minimized original bug.
 
-## 24. Kiểm tra lỗi ở Plugin/Gradle build logic
+## 24. Diagnosing Errors in Plugins / Gradle Build Logic
 
-Nếu lỗi xuất hiện ngay khi apply plugin:
+If the error appears right when applying a plugin:
 
-- Giữ đúng plugin ID và version.
-- Giữ pluginManagement repositories tối thiểu nếu cần.
-- Nếu là binary plugin trong buildSrc/included build, giữ source implementation nhỏ nhất.
-- Nếu là convention plugin, giữ file script/plugin minimal, không thay nó bằng plugin khác làm thay đổi classpath.
-- Chạy **./gradlew help --stacktrace** để tái hiện configuration phase.
-- So sánh cùng Wrapper với last-known-good plugin version.
-- Kiểm tra Gradle compatibility matrix và API deprecations.
-- Nếu báo bug Gradle core, thử tái hiện mà không có community plugins; nếu không thể, ghi rõ dependency vào plugin.
+- Keep the exact plugin ID and version.
+- Keep minimal `pluginManagement` repositories if needed.
+- For binary plugins in `buildSrc`/included builds, keep minimal implementation sources.
+- For convention plugins, keep script/plugin files minimal rather than swapping in another plugin that alters the classpath.
+- Run **./gradlew help --stacktrace** to reproduce the configuration phase.
+- Compare the same Wrapper against the last-known-good plugin version.
+- Check the Gradle compatibility matrix and API deprecations.
+- If filing against Gradle core, attempt to reproduce without community plugins; if impossible, note the plugin dependency explicitly.
 
-### 24.1. Một plugin version bump có thể là regression
+### 24.1. A Plugin Version Bump Can Be a Regression
 
-Thử A/B:
+Run an A/B test:
 
 ~~~text
 A: plugin version X -> pass
@@ -1162,91 +1162,91 @@ B: plugin version Y -> fail
 Everything else: same
 ~~~
 
-Đây là mô hình thí nghiệm, không phải số phiên bản thực tế. Đừng tự kết luận lỗi do Gradle core khi chỉ có community plugin version thay đổi.
+This is an experiment pattern, not real version numbers. Do not blame Gradle core when only a community plugin version changed.
 
-### 24.2. Không tắt validation để làm build pass
+### 24.2. Do Not Disable Validation Just to Pass the Build
 
-Nếu Gradle báo task property thiếu annotation hoặc configuration-cache violation, hãy giữ warning/error chính xác và model inputs/outputs đúng. Không dùng **doNotTrackState** hoặc cấu hình warn mode như “giải pháp” nếu chưa hiểu tác động correctness.
+If Gradle reports missing task property annotations or configuration-cache violations, preserve the accurate warnings/errors and model inputs/outputs properly. Do not use **doNotTrackState** or warn mode as a "fix" without understanding correctness impacts.
 
-## 25. Lỗi chỉ trên một hệ điều hành
+## 25. OS-Specific Failures
 
-### 25.1. Case sensitivity
+### 25.1. Case Sensitivity
 
-Windows/macOS có thể case-insensitive tùy filesystem, Linux thường case-sensitive. Nếu source import **Demo.App** nhưng file là **demo/App.java**, vấn đề có thể chỉ thấy ở CI Linux. Reproducer phải giữ tên path và package đúng, đồng thời ghi filesystem behavior.
+Windows and macOS filesystems may be case-insensitive, while Linux is typically case-sensitive. If source imports **`Demo.App`** while the file sits at **`demo/App.java`**, the error may surface only on Linux CI. Reproducers must preserve exact path and package casing and note filesystem behavior.
 
-### 25.2. Executable permission
+### 25.2. Executable Permission
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 chmod +x gradlew
 ./gradlew --version
 ~~~
 
-Nếu repo đã commit permission sai, sửa executable bit là một thay đổi có chủ đích; ghi nó trong bug report. Trên Windows, dùng **gradlew.bat**, không ép chmod.
+If the repo committed wrong permissions, fixing the executable bit is an intentional change—note it in the bug report. On Windows, use **gradlew.bat** rather than forcing `chmod`.
 
-### 25.3. Paths, quoting và encoding
+### 25.3. Paths, Quoting, and Encoding
 
-- Quote đường dẫn có spaces.
-- Đừng hardcode **C:\Users\...** vào cross-platform build.
-- Gradle **file(...)** và **layout.projectDirectory** tốt hơn thao tác string path thủ công.
-- Java text files dùng UTF-8.
-- Test không được mặc định line ending LF/CRLF trừ khi normalize.
-- Nếu issue chỉ xảy ra với Unicode filenames hoặc path có dấu, giữ **synthetic Unicode fixture** nhưng không dùng tên người dùng thật.
+- Quote paths containing spaces.
+- Never hardcode **C:\Users\...** into cross-platform builds.
+- Prefer Gradle **file(...)** and **layout.projectDirectory** over manual string path concatenation.
+- Use UTF-8 for Java text files.
+- Tests should not assume LF vs. CRLF line endings unless normalized.
+- If the bug triggers only on Unicode filenames or accented paths, use a **synthetic Unicode fixture** without real user names.
 
-## 26. Lỗi bị che bởi Task cache/up-to-date
+## 26. Failures Masked by Task Cache / Up-to-Date
 
-Một bug report về custom task:
+A bug report for a custom task:
 
 ~~~text
-Expected: output thay đổi khi input đổi
-Actual: task UP-TO-DATE và output cũ
+Expected: output changes when input changes
+Actual: task is UP-TO-DATE with stale output
 ~~~
 
-Cần giữ:
+Must include:
 
-- Task type/custom action.
-- @Input/@InputFile/@OutputFile annotations hoặc TaskInputs DSL.
-- Những files/scalar values ảnh hưởng output.
-- Hai invocation với input A → input B.
-- Log --info của task decision.
-- Contents hoặc checksums của output (không chứa secret).
+- Task type / custom action.
+- `@Input`/`@InputFile`/`@OutputFile` annotations or `TaskInputs` DSL.
+- Files/scalar values affecting output.
+- Two-invocation sequence from input A → input B.
+- `--info` logs showing task decision.
+- Secret-free contents or checksums of outputs.
 - Gradle Wrapper version.
 
-Đừng chỉ chạy **--rerun-tasks** trong MRE vì nó có thể làm bug biến mất. Gửi cả command bình thường và command forced execution để chứng minh yếu tố khác biệt.
+Do not pass **--rerun-tasks** alone in the MRE, as it hides the bug. Include both the normal command and the forced-execution command to demonstrate the contrast.
 
-### 26.1. Khi task được FROM-CACHE
+### 26.1. When a Task Is `FROM-CACHE`
 
-FROM-CACHE nghĩa là outputs được khôi phục từ build cache, không có TaskAction. Nếu bug chỉ xuất hiện khi cache hit, giữ **--build-cache** và cách tạo cache entry an toàn; nếu không, người nhận sẽ không thấy lỗi.
+`FROM-CACHE` means outputs were restored from the build cache without running `TaskAction`. If the bug occurs only on cache hits, preserve **--build-cache** and safe steps to populate the cache entry; otherwise, recipients will not observe the failure.
 
-### 26.2. Khi task không có source
+### 26.2. When a Task Has No Sources
 
-Một Test task **NO-SOURCE** không chứng minh tests pass. Nếu người dùng báo test runner không tìm thấy test, giữ cấu hình sourceSets/Test task và test class nhỏ nhất.
+A `Test` task reporting **NO-SOURCE** does not prove tests pass. If a user reports the test runner found zero tests, keep the `sourceSets`/`Test` task configuration and a minimal test class.
 
-## 27. Flaky failure khác deterministic reproducer
+## 27. Flaky Failures vs. Deterministic Reproducers
 
-Một lỗi xảy ra một lần trên 100 runs cần nhiều dữ kiện hơn một failure luôn xuất hiện.
+An error occurring once in 100 runs requires more evidence than a consistent failure.
 
-Ghi:
+Record:
 
-- Số lần thử và số lần fail.
-- Seed/randomized order nếu có.
-- maxParallelForks/forkEvery/Gradle max-workers.
-- CI resource limits, timezone, locale.
-- Shared database/port/temp directories.
-- Timestamp (theo giờ UTC) của lần fail, không cần mọi user metadata.
-- Phần log liên quan tới failure signature.
-- Test source/fixtures có thể tái tạo.
+- Total trials and failure count.
+- Seed or randomized order if applicable.
+- `maxParallelForks`/`forkEvery`/Gradle `max-workers`.
+- CI resource limits, timezone, and locale.
+- Shared databases, ports, or temp directories.
+- Timestamp (in UTC) of failures, omitting unnecessary user metadata.
+- Relevant log excerpts matching the failure signature.
+- Reproducible test sources and fixtures.
 
-Không viết “reproduces 100%” nếu mới chạy hai lần.
+Never write "reproduces 100%" after only two runs.
 
-### 27.1. Không ép thành deterministic giả
+### 27.1. Do Not Force Artificial Determinism
 
-Nếu đổi testForks=1 làm race biến mất, đó là dữ kiện. Không được gọi “fixed” nếu production vẫn chạy testForks=4. Với flaky bugs, smallest reproducer có thể cần hai tasks đồng thời hoặc một loop chạy nhiều lần.
+If setting `testForks=1` makes a race vanish, report that as a finding—do not call it "fixed" if production runs with `testForks=4`. For flaky bugs, the smallest reproducer may require two concurrent tasks or a multi-iteration loop.
 
-### 27.2. Mô tả xác suất
+### 27.2. Describing Probability
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Runs: 30
@@ -1256,265 +1256,265 @@ Environment: Linux x64, 4 workers
 Signature: resource already in use
 ~~~
 
-Đây là số **giả định**, không phải kết quả chạy lab.
+These are **hypothetical numbers**, not measured lab results.
 
-## 28. Cách gửi báo lỗi trong một issue/ticket
+## 28. Structuring a Bug Report in an Issue / Ticket
 
-Một template thực tế:
+A practical template:
 
 ~~~markdown
-# Gradle issue: [mô tả ngắn symptom]
+# Gradle issue: [short symptom description]
 
 ## Summary
-Một câu về lỗi và điều kiện xuất hiện.
+One sentence describing the failure and triggering conditions.
 
 ## Environment
-- Gradle Wrapper: [số cụ thể]
+- Gradle Wrapper: [exact number]
 - Gradle JVM: [vendor/version]
 - Java toolchain: [version]
-- OS/architecture: [đủ để tái hiện]
-- IDE/version: [chỉ nếu liên quan]
-- Plugin/dependency versions: [liên quan]
+- OS/architecture: [enough to reproduce]
+- IDE/version: [only if relevant]
+- Plugin/dependency versions: [relevant ones]
 
 ## Reproduction
-Link/source của MRE đã sanitized.
-1. Chạy ...
-2. Chạy ...
-3. Quan sát ...
+Link/source of sanitized MRE.
+1. Run ...
+2. Run ...
+3. Observe ...
 
 ## Expected
-Mô tả kết quả mong đợi.
+Describe expected behavior.
 
 ## Actual
-Task outcome, exception class/message và failure signature.
+Task outcome, exception class/message, and failure signature.
 
 ## Minimal log excerpt
-Chỉ các dòng cần thiết, giữ task path và root cause.
+Only needed lines, preserving task path and root cause.
 
 ## Isolation attempts
 - With / without IDE
 - With / without configuration cache
-- Other one-variable tests (nếu đã thực hiện)
+- Other one-variable tests (if performed)
 
 ## Frequency
-N lần thử, M lần fail.
+N attempts, M failures.
 
 ## Privacy and attachments
-Không có secret/PII; đã kiểm tra các file đính kèm.
+No secrets/PII; attached files reviewed.
 ~~~
 
-Đây là **mẫu tài liệu để sao chép**, không phải yêu cầu thêm file vào repo của người dùng. Thông tin trong dấu ngoặc vuông cần điền bằng dữ liệu đã được phép chia sẻ, và không nên để placeholder trong issue thực.
+This is a **copyable document template**, not a file required in user repos. Replace bracketed placeholders with authorized real data—never leave placeholders in an active issue.
 
-### 28.1. Tiêu đề issue tốt
+### 28.1. Good Issue Titles
 
-Không nên: **Gradle broken**.
+Poor: **Gradle broken**.
 
-Tốt hơn: **Gradle Test task fails during JUnit Platform execution on JDK 17 when X is enabled**.
+Better: **Gradle Test task fails during JUnit Platform execution on JDK 17 when X is enabled**.
 
-Tốt hơn nữa nếu xác định chắc: **Custom Test task loses JVM system property when configuration cache is enabled**. Chỉ mô tả nguyên nhân như sự thật khi đã chứng minh qua MRE; nếu mới nghi ngờ, dùng “appears to” hoặc nêu symptom trước.
+Even better once verified: **Custom Test task loses JVM system property when configuration cache is enabled**. State causes as facts only after proving them with an MRE; while suspecting, say "appears to" or lead with the symptom.
 
-### 28.2. Expected và Actual tách riêng
+### 28.2. Keep Expected and Actual Separate
 
-Expected không nên là “build phải thành công” nếu task trong lab được thiết kế để fail. Với bug report thật, hãy mô tả contract rõ ràng: “test task được truyền systemProperty reprodFlag=true, test JVM đọc được giá trị” hoặc “compileJava phải tái compile khi input file đổi”.
+Expected should not say "build should succeed" if the lab task is designed to fail. For real bug reports, state the contract clearly: "the test task is configured with `systemProperty reprodFlag=true`, and the test JVM should read that value" or "`compileJava` must recompile when an input file changes".
 
-## 29. Tối ưu thông tin: lỗi gì thì giữ artifact ấy
+## 29. Right-Sizing Artifacts: Keep What Matches the Error Type
 
-| Loại lỗi | Artifact nên gửi | Không cần mặc định |
+| Error Type | Artifacts to Send | Unneeded by Default |
 | --- | --- | --- |
-| Compiler | Java source nhỏ, build.gradle, compiler diagnostic | Full JUnit HTML |
+| Compiler | Small Java source, `build.gradle`, compiler diagnostic | Full JUnit HTML |
 | JUnit failure | One test class, test config, failure XML excerpt | Full test suite archive |
-| Dependency resolution | Coordinates, repo types/order, resolution cause | Cache directories chứa mọi JAR |
-| IDE sync | Sanitized IDE version/settings + sync error + CLI comparison | Project-wide screenshot |
-| Configuration cache | Relevant problems report + minimal plugin/task logic | Toàn .gradle/configuration-cache |
-| Daemon crash | Tail của daemon log + JDK/memory limits | Full Gradle User Home |
-| UP-TO-DATE wrong | Two-run sequence, declared inputs/outputs, --info | --rerun-tasks-only log |
-| Performance regression | Same workload/version, profile/timings, repeat count | Một run bất kỳ |
-| Build Scan failure | Scan link nếu approved, relevant error sections | Public scan của private repo |
+| Dependency resolution | Coordinates, repo types/order, resolution cause | Cache directories holding all JARs |
+| IDE sync | Sanitized IDE version/settings + sync error + CLI comparison | Project-wide screenshots |
+| Configuration cache | Relevant problems report + minimal plugin/task logic | All of `.gradle/configuration-cache` |
+| Daemon crash | Tail of daemon log + JDK/memory limits | Full Gradle User Home |
+| Wrong `UP-TO-DATE` | Two-run sequence, declared inputs/outputs, `--info` | `--rerun-tasks`-only log |
+| Performance regression | Same workload/version, profile/timings, repeat count | One random run |
+| Build Scan failure | Scan link if approved, relevant error sections | Public scan of a private repo |
 | CI-only failure | Workflow task command, runner/JDK/OS, sanitized failure | Secrets, full env dump |
 
-Mức thu thập phải phù hợp với lỗi, không đính kèm mọi thứ chỉ vì “có thể hữu ích”.
+Match collected artifacts to the failure instead of attaching everything "just in case".
 
-## 30. Những lỗi thường gặp khi làm MRE
+## 30. Common Mistakes When Creating MREs
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ gửi ảnh BUILD FAILED | Thiếu command/root cause | Gửi Gradle failure report + lệnh |
-| Không ghi Wrapper version | Người khác chạy Gradle khác | Gửi Wrapper và --version |
-| Lẫn Project SDK và Gradle JVM | Sai kết luận JDK | Ghi từng JVM cụ thể |
-| Gửi log --debug toàn bộ | Nhiễu/rủi ro dữ liệu | Bắt đầu --stacktrace/--info |
-| Redact quá nhiều | Không đọc được root cause | Marker nhất quán, giữ category |
-| Không redact private URL | Rò server/token | Sanitize trước khi chia sẻ |
-| Bỏ mất plugin gây lỗi | Reproducer hết fail | Rút gọn từng bước, giữ signature |
-| Chỉ chạy khi đã có build/ | Hidden workspace state | Thử fresh checkout |
-| Sao chép ~/.gradle vào archive | Cache/secrets/phình to | Chỉ gửi source+Wrapper |
-| Đổi 5 flags cùng lúc | Không biết nguyên nhân | A/B một biến mỗi lần |
-| Dùng --refresh-dependencies mặc định | Thay network behavior | Chỉ dùng cho resolution issue |
-| Dùng --rerun-tasks khi bug up-to-date | Che bug | Giữ lệnh gốc trước |
-| Dùng --offline trên cache trống | Tạo lỗi khác | Ghi cache state |
-| Chỉ chạy từ IDE | Không biết lỗi Gradle/IDE | Thử Wrapper CLI |
-| Tắt parallel để “fix” race | Che race thực | Giữ original concurrency trong MRE |
-| Không xác nhận test count | NO-SOURCE/SKIPPED bị gọi pass | Xem JUnit XML/results |
-| Không giữ exit code khi tee/log | CI xanh giả | Capture status rồi exit đúng |
-| Chọn unrelated stack frames | Không tìm thấy cause | Trích cause chain |
-| Gửi toàn JUnit report có PII | Rò dữ liệu thử nghiệm | Synthetic fixtures, sanitize |
-| Scan publish không phê duyệt | Có thể gửi nội bộ ra dịch vụ | Xin approval hoặc dùng logs local |
-| Xóa logs gốc khi incident | Mất evidence | Quarantine theo runbook |
-| Không ghi frequency của flaky bug | Người nhận không tái hiện | N trials/M fails |
-| Dùng URL issue MRE cần token thật | Không chạy độc lập | Mock/synthetic dependency |
-| Không chạy lại MRE sau khi rút gọn | Bug có thể đã mất | Re-run mỗi lần và khi checkout sạch |
-| Đưa lệnh shell không tương thích OS | Người nhận không chạy | Ghi Bash/PowerShell riêng |
-| Gửi link chỉ người tạo truy cập được | Maintainer không mở được | Kênh/share permissions phù hợp |
+| Sending only a `BUILD FAILED` screenshot | Missing command and root cause | Send Gradle failure report + command |
+| Omitting Wrapper version | Others run a different Gradle | Include Wrapper and `--version` |
+| Mixing up Project SDK and Gradle JVM | Wrong JDK conclusions | Record each JVM explicitly |
+| Sending full `--debug` logs | Noise and data exposure risk | Start with `--stacktrace`/`--info` |
+| Over-redacting | Root cause becomes unreadable | Use consistent markers, keep categories |
+| Not redacting private URLs | Leaks server/tokens | Sanitize before sharing |
+| Dropping the offending plugin | Reproducer stops failing | Shrink step by step, keep signature |
+| Running only with pre-existing `build/` | Hidden workspace state | Test on a fresh checkout |
+| Copying `~/.gradle` into archive | Bloat/caches/secrets leaked | Send only sources + Wrapper |
+| Changing 5 flags at once | Cannot tell which caused the change | A/B test one variable at a time |
+| Using `--refresh-dependencies` by default | Alters network behavior | Use only for resolution issues |
+| Using `--rerun-tasks` for up-to-date bugs | Masks the bug | Keep the original command first |
+| Using `--offline` on an empty cache | Triggers a different error | Note cache state |
+| Running only inside the IDE | Unclear if Gradle or IDE bug | Try Wrapper CLI |
+| Disabling parallelism to "fix" races | Masks the real race | Preserve original concurrency in MRE |
+| Ignoring test counts | `NO-SOURCE`/`SKIPPED` treated as pass | Check JUnit XML/results |
+| Losing exit codes with `tee`/redirection | False-green CI | Capture status and exit with it |
+| Pasting unrelated stack frames | Cause gets lost | Excerpt the cause chain |
+| Sending full JUnit reports containing PII | Leaks test data | Synthetic fixtures, sanitize |
+| Publishing unapproved Build Scans | Exposes internal info externally | Request approval or use local logs |
+| Deleting original logs during incidents | Loses forensic evidence | Quarantine per runbook |
+| Omitting frequency on flaky bugs | Recipient fails to reproduce | N trials / M failures |
+| MRE URLs needing real tokens | Not self-contained | Mock/synthetic dependency |
+| Not re-running MRE after shrinking | Bug may have disappeared | Re-run every step and on clean checkout |
+| OS-incompatible shell commands | Recipient cannot execute | Provide Bash/PowerShell equivalents |
+| Sending links accessible only to creator | Maintainer cannot open | Use appropriate sharing permissions |
 
-## 31. Bài tập thực hành
+## 31. Practice Exercises
 
-### Bài 1 — Reproducer cơ bản
+### Exercise 1 — Basic Reproducer
 
-Tạo đầy đủ bốn source/config files của lab; dùng Java 17 và Gradle Wrapper. Chạy pass baseline, rồi bật **-PreproFail=true**. Ghi task name, test method, failure marker và exit code.
+Create all four source/config files of the lab using Java 17 and the Gradle Wrapper. Run the passing baseline, then enable **`-PreproFail=true`**. Record task name, test method, failure marker, and exit code.
 
-### Bài 2 — Giảm log
+### Exercise 2 — Trimming Logs
 
-Chạy với --console=plain, --stacktrace rồi --info. Chọn đoạn ngắn nhất đủ chứng minh test marker và task failure. Nêu vì sao --debug chưa cần thiết.
+Run with `--console=plain`, `--stacktrace`, then `--info`. Pick the shortest excerpt proving the test marker and task failure. Explain why `--debug` is unnecessary.
 
-### Bài 3 — So IDE/CLI
+### Exercise 3 — Comparing IDE and CLI
 
-Import lab bằng IDE đang dùng. Chạy :test bằng Gradle task, sau đó chạy JUnit native runner. Kiểm tra **repro.fail** có được truyền tới test JVM không; giải thích chỗ khác biệt nếu có.
+Import the lab in your IDE. Run `:test` via the Gradle task, then run the native JUnit runner. Check whether **`repro.fail`** reaches the test JVM; explain any difference.
 
-### Bài 4 — Đổi Gradle JVM
+### Exercise 4 — Changing Gradle JVM
 
-Ghi --version của Wrapper và Java toolchain. Nếu IDE dùng JDK khác, sửa Gradle JVM cho đồng nhất rồi lặp lại. Không thay Java source trong cùng lần.
+Record `--version` of the Wrapper and the Java toolchain. If the IDE uses a different JDK, align the Gradle JVM and repeat without editing Java sources in the same step.
 
-### Bài 5 — Đóng gói MRE
+### Exercise 5 — Packaging the MRE
 
-Tạo một folder copy chỉ gồm settings.gradle, build.gradle, src/**, Wrapper scripts/JAR/properties. Chạy lại từ đường dẫn mới, không có build/ hoặc .gradle.
+Create a copied folder containing only `settings.gradle`, `build.gradle`, `src/**`, and Wrapper scripts/JAR/properties. Run from the new path without `build/` or `.gradle`.
 
-### Bài 6 — Test filter
+### Exercise 6 — Test Filter
 
-Dùng **--tests** để chỉ chạy intentionalFailureOnlyWhenRequested. Kiểm tra test fail vẫn có cùng marker.
+Use **`--tests`** to run only `intentionalFailureOnlyWhenRequested`. Verify the failing test produces the same marker.
 
-### Bài 7 — Configuration cache A/B
+### Exercise 7 — Configuration Cache A/B
 
-Chạy cùng lệnh với --configuration-cache và --no-configuration-cache. Ghi outputs thật, không kết luận configuration cache lỗi nếu cả hai đều fail do test được thiết kế fail.
+Run the same command with `--configuration-cache` and `--no-configuration-cache`. Record real outputs; do not blame configuration cache if both fail due to the intentionally failing test.
 
-### Bài 8 — Cache behavior
+### Exercise 8 — Cache Behavior
 
-Thử --no-build-cache và --rerun-tasks trong lab. Phân biệt test failure cố ý với task outcome và caching; đừng dùng nó để che một incremental build bug ngoài lab.
+Try `--no-build-cache` and `--rerun-tasks` in the lab. Distinguish intentional test failure from task outcomes and caching; never use them to mask an incremental build bug outside the lab.
 
-### Bài 9 — Dependency error khác test error
+### Exercise 9 — Dependency Error vs. Test Error
 
-Trong branch thử nghiệm, đổi JUnit version thành một coordinate không tồn tại. Quan sát lỗi chuyển từ **:test FAILED** sang **dependency resolution FAILED**. Khôi phục dependency thật và ghi lại sự khác nhau.
+In a test branch, change the JUnit version to a nonexistent coordinate. Observe the failure shift from **`:test FAILED`** to **dependency resolution FAILED**. Restore the real dependency and note the difference.
 
-### Bài 10 — Redaction
+### Exercise 10 — Redaction
 
-Lấy một log giả chứa username, fake token và internal hostname. Làm bản sanitized giữ nguyên HTTP status/task path/cause mà không tiết lộ giá trị.
+Take a mock log containing a username, fake token, and internal hostname. Produce a sanitized version keeping HTTP status, task path, and cause intact without exposing values.
 
-### Bài 11 — PowerShell capture
+### Exercise 11 — PowerShell Capture
 
-Chạy intentional failure qua .\gradlew.bat, redirect *> repro.log, lấy $LASTEXITCODE và thoát cùng code. Vì sao không dùng lệnh luôn trả 0?
+Run the intentional failure via `.\gradlew.bat`, redirect `*> repro.log`, capture `$LASTEXITCODE`, and exit with that code. Why shouldn't you use a command that always exits 0?
 
-### Bài 12 — IDE sync
+### Exercise 12 — IDE Sync
 
-Chạy ./gradlew help thành công nhưng giả định IDE sync fail. Liệt kê ba thông tin IDE cần thu và vì sao không nhất thiết gửi compiler logs.
+`./gradlew help` succeeds, yet suppose IDE sync fails. List three IDE details to collect and why compiler logs are not necessarily needed.
 
-### Bài 13 — Plugin interaction
+### Exercise 13 — Plugin Interaction
 
-Trong một project thử nghiệm an toàn, thêm plugin rồi gỡ từng phần. Mỗi lần ghi failure signature còn hay mất. Khi plugin là điều kiện cần, giữ version trong MRE.
+In a safe test project, add plugins and remove them incrementally. Each step, record whether the failure signature persists. When a plugin is necessary, keep its version in the MRE.
 
-### Bài 14 — Flaky tests
+### Exercise 14 — Flaky Tests
 
-Giả định tests fail 4/20 lần với maxParallelForks=4 nhưng pass 20/20 với forks=1. Viết issue report mô tả concurrency hypothesis mà không khẳng định đã tìm ra root cause.
+Suppose tests fail 4/20 times with `maxParallelForks=4` yet pass 20/20 with `forks=1`. Draft an issue report stating the concurrency hypothesis without claiming the root cause is already proven.
 
-### Bài 15 — Confidential repro
+### Exercise 15 — Confidential Repro
 
-Thiết kế cách tạo fixture synthetic cho một bug xảy ra khi payload có Unicode và đường dẫn dài mà không đưa dữ liệu khách hàng vào public issue.
+Design a synthetic fixture for a bug triggered by Unicode payloads and long paths without placing customer data into a public issue.
 
-### Bài 16 — Daemon failure
+### Exercise 16 — Daemon Failure
 
-Giả định Gradle Daemon bị OOM-killed trên CI. Chọn excerpt, memory/JVM data nào cần và thông tin nào không được đưa vào issue public.
+Suppose the Gradle Daemon is OOM-killed on CI. Choose which log excerpts and memory/JVM data to collect and which data must stay out of public issues.
 
-### Bài 17 — Documentation quality
+### Exercise 17 — Documentation Quality
 
-Đưa MRE cho một đồng đội chỉ biết JDK 17 và Wrapper, không nói miệng. Nếu họ không chạy được, ghi rõ thiếu bước nào và cập nhật README.
+Hand the MRE to a teammate with only JDK 17 and the Wrapper, without verbal instructions. If they get stuck, document the missing step and update the README.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-1. MRE là gì và tiêu chí quan trọng nhất của nó?
-2. “Tối thiểu” có nghĩa là chỉ giữ một file Java không?
-3. Tại sao Gradle Wrapper phải được giữ trong MRE?
-4. ./gradlew --version giúp chứng minh gì?
-5. Vì sao Java toolchain và Gradle JVM cần ghi riêng?
-6. Vì sao ./gradlew help là phép thử giai đoạn configuration hữu ích?
-7. CLI help pass nhưng IDE sync fail gợi ý điều gì?
-8. --stacktrace và --info trả lời hai loại câu hỏi khác nhau thế nào?
-9. Vì sao không bắt đầu bằng --debug?
-10. --console=plain có phải một tùy chọn bảo mật không?
-11. Khi nào Build Scan có ích nhưng chưa được phép publish?
-12. Vì sao không nên gửi toàn ~/.gradle?
-13. Vì sao redaction cần nhất quán?
-14. Khi giảm một module, điều gì cần kiểm chứng lại?
-15. Khi một lỗi chỉ còn xuất hiện với included build, có thể bỏ included build khỏi MRE không?
-16. Lệnh nào bật intentional test failure trong lab?
-17. Lệnh nào chạy test pass baseline?
-18. Lab chứa mấy JUnit test methods?
-19. Marker lỗi mong đợi là gì?
-20. Có nên báo intentional JUnit failure là Gradle bug không?
-21. Lệnh nào chạy Java App độc lập với Gradle?
-22. Stdout chính xác của App là gì?
-23. --tests giúp cô lập điều gì?
-24. --no-build-cache có luôn buộc task action chạy không?
-25. --rerun-tasks có thể che lỗi nào?
-26. --offline fail trên dependency cache trống có nghĩa gì?
-27. --refresh-dependencies có bắt tải mọi JAR lại không?
-28. Configuration cache khác task output build cache thế nào?
-29. --no-daemon có bảo đảm không tạo single-use daemon không?
-30. Khi nào không nên dừng daemons trên máy dùng chung?
-31. Vì sao lỗi chỉ CI cần ghi OS/locale/CPU constraints?
-32. Một failure 4/20 lần có phải deterministic không?
-33. Vì sao dùng synthetic credentials trong MRE?
-34. Vì sao một scan link không thể thay phân quyền?
-35. Khi secret đã xuất hiện trong log, thao tác nào quan trọng hơn việc chỉ xóa file?
-36. Khi log được redirect, làm sao giữ exit code chính xác?
-37. Những mục quan trọng nhất của issue report là gì?
-38. Một task NO-SOURCE có chứng minh test pass không?
-39. Vì sao thay nhiều flags cùng lúc làm hỏng thí nghiệm?
-40. Thế nào là một reproduction đủ tốt để maintainer xử lý?
+1. What is an MRE and what is its most important criterion?
+2. Does "minimal" mean keeping only a single Java file?
+3. Why must the Gradle Wrapper be preserved in an MRE?
+4. What does `./gradlew --version` prove?
+5. Why record Java toolchain and Gradle JVM separately?
+6. Why is `./gradlew help` a useful configuration-phase check?
+7. What does CLI `help` passing while IDE sync fails suggest?
+8. How do `--stacktrace` and `--info` answer two different questions?
+9. Why not start with `--debug`?
+10. Is `--console=plain` a security option?
+11. When is a Build Scan useful yet not authorized for publishing?
+12. Why shouldn't you send all of `~/.gradle`?
+13. Why should redaction be consistent?
+14. When removing a module, what must be re-verified?
+15. When an error occurs only with an included build, can you omit the included build from the MRE?
+16. Which command enables the intentional test failure in the lab?
+17. Which command runs the passing baseline tests?
+18. How many JUnit test methods does the lab have?
+19. What is the expected failure marker?
+20. Should you file the intentional JUnit failure as a Gradle bug?
+21. Which commands run the Java App independently of Gradle?
+22. What is the exact stdout of the App?
+23. What does `--tests` help isolate?
+24. Does `--no-build-cache` always force the task action to run?
+25. Which bugs can `--rerun-tasks` mask?
+26. What does `--offline` failing on an empty dependency cache mean?
+27. Does `--refresh-dependencies` re-download every JAR?
+28. How does configuration cache differ from task output build cache?
+29. Does `--no-daemon` guarantee zero single-use daemons?
+30. When should you avoid stopping daemons on a shared machine?
+31. Why do CI-only bugs need OS/locale/CPU constraints recorded?
+32. Is a 4/20 failure deterministic?
+33. Why use synthetic credentials in MREs?
+34. Why can't a scan URL replace access control?
+35. Once a secret appears in a log, what action matters more than just deleting the file?
+36. When redirecting logs, how do you preserve the exact exit code?
+37. What are the essential sections of an issue report?
+38. Does a `NO-SOURCE` task prove tests pass?
+39. Why does changing multiple flags at once ruin an experiment?
+40. What defines a reproduction good enough for a maintainer to act on?
 
-**Đáp án gợi ý:** (1) ví dụ nhỏ nhất còn tái hiện lỗi; (2) không, giữ điều kiện gây lỗi; (3) cố định Gradle distribution; (4) Gradle runtime/JVM/OS; (5) có thể khác nhau; (6) cô lập config; (7) IDE/Tooling API/import; (8) cause chain so với execution diagnostics; (9) nhiễu/rủi ro lộ secret; (10) không; (11) khi server/policy chưa duyệt; (12) chứa caches/logs/credentials; (13) bảo toàn cấu trúc; (14) cùng failure signature; (15) không nếu nó là điều kiện cần; (16) -PreproFail=true; (17) ./gradlew test -PreproFail=false; (18) hai; (19) DEMO_EXPECTED_FAILURE; (20) không; (21) javac --release 17, java -cp; (22) REPRO_OK:17; (23) một class/method; (24) không, vẫn có UP-TO-DATE; (25) incremental/up-to-date; (26) artifact chưa có, bình thường; (27) không; (28) reuse config so với outputs; (29) không; (30) khi ảnh hưởng builds khác; (31) môi trường khác; (32) không; (33) không rò credential thật; (34) cần access control; (35) revoke/rotate; (36) lấy status và exit cùng code; (37) command, environment, expected, actual, MRE, log excerpt; (38) không; (39) không cô lập nguyên nhân; (40) người khác chạy từ checkout sạch và thấy cùng lỗi.
+**Suggested Answers:** (1) smallest example still reproducing the bug; (2) no, retain triggering conditions; (3) pins the Gradle distribution; (4) Gradle runtime/JVM/OS; (5) they can differ; (6) isolates configuration; (7) IDE/Tooling API/import; (8) cause chain vs. execution diagnostics; (9) noise and secret leak risk; (10) no; (11) when servers/policies aren't approved; (12) holds caches/logs/credentials; (13) preserves structure; (14) same failure signature; (15) no, if it's a required condition; (16) `-PreproFail=true`; (17) `./gradlew test -PreproFail=false`; (18) two; (19) `DEMO_EXPECTED_FAILURE`; (20) no; (21) `javac --release 17`, `java -cp`; (22) `REPRO_OK:17`; (23) one class/method; (24) no, `UP-TO-DATE` still applies; (25) incremental/up-to-date bugs; (26) artifact not cached yet, normal; (27) no; (28) config reuse vs. task outputs; (29) no; (30) when it disrupts other builds; (31) environments differ; (32) no; (33) avoids leaking real credentials; (34) needs proper access control; (35) revoke/rotate; (36) capture status and exit with that code; (37) command, environment, expected, actual, MRE, log excerpt; (38) no; (39) fails to isolate the cause; (40) someone else runs it from a clean checkout and hits the same error.
 
-## 33. Checklist trước khi mở issue
+## 33. Pre-Issue Submission Checklist
 
-- [ ] Ghi rõ chủ đề: IDE sync, compiler, dependency, test, daemon, cache hay configuration.
-- [ ] Có lệnh chính xác sử dụng Gradle Wrapper, không chỉ bản Gradle global.
-- [ ] Có expected và actual phân biệt rõ.
-- [ ] Có failure signature tái hiện với task/class/method phù hợp.
-- [ ] Có số lần tái hiện/tần suất nếu flaky.
-- [ ] MRE thật sự nhỏ nhưng không xóa điều kiện gây lỗi.
-- [ ] Reproducer chạy từ fresh checkout/folder không có local state ẩn.
-- [ ] Có settings.gradle, build.gradle, source/test và Wrapper tối thiểu.
-- [ ] Không chứa production credentials, source bí mật hoặc customer PII trái policy.
-- [ ] Có Gradle Wrapper version và JVM Gradle runtime.
-- [ ] Có Java toolchain version khi có Java compilation/test.
-- [ ] Có OS/architecture và IDE version nếu cần.
-- [ ] Phân biệt Gradle CLI task với IDE sync/IDE-native runner.
-- [ ] Đã thử ./gradlew help để phân loại configuration issue khi phù hợp.
-- [ ] Đã đọc failure report trước khi tăng logging.
-- [ ] --stacktrace/--info chỉ được dùng khi đem lại chứng cứ cần thiết.
-- [ ] Không bật --debug hoặc --scan thiếu approval.
-- [ ] Không gửi full environment dumps/Gradle User Home.
-- [ ] Logs đã review/redact, giữ root cause và task path.
-- [ ] JUnit XML/HTML được kiểm tra nếu đính kèm.
-- [ ] Không xóa evidence gốc khi cần incident/forensics.
-- [ ] Không áp nhiều flags cùng lúc làm méo điều kiện tái hiện.
-- [ ] Những thử nghiệm cache/offline/daemon được ghi như biến số.
-- [ ] Không dùng --rerun-tasks để che vấn đề UP-TO-DATE.
-- [ ] Không dùng clean/xóa cache làm “chứng minh đã fixed”.
-- [ ] Đã kiểm tra test count và failures, tránh nhầm NO-SOURCE.
-- [ ] Có một command người nhận có thể copy chạy trực tiếp.
-- [ ] Có README ngắn nêu prerequisites, steps và output signature.
-- [ ] Có đường chia sẻ repo/log/scan phù hợp với data classification.
-- [ ] Đã ghi những thử nghiệm loại trừ nhưng không kết luận quá mức.
-- [ ] Có liên hệ owner/maintainer của component đúng loại lỗi.
+- [ ] Clearly stated the topic: IDE sync, compiler, dependency, test, daemon, cache, or configuration.
+- [ ] Included the exact command using the Gradle Wrapper, not just global Gradle.
+- [ ] Distinguished expected and actual clearly.
+- [ ] Provided a reproducible failure signature for the relevant task/class/method.
+- [ ] Recorded trial count / frequency if flaky.
+- [ ] MRE is genuinely small without stripping triggering conditions.
+- [ ] Reproducer runs from a fresh checkout/folder with no hidden local state.
+- [ ] Includes `settings.gradle`, `build.gradle`, minimal source/test, and Wrapper.
+- [ ] Contains no production credentials, confidential sources, or policy-restricted customer PII.
+- [ ] Included Gradle Wrapper version and Gradle runtime JVM.
+- [ ] Included Java toolchain version when Java compilation/testing is involved.
+- [ ] Included OS/architecture and IDE version where relevant.
+- [ ] Distinguished Gradle CLI tasks from IDE sync / IDE-native runners.
+- [ ] Tried `./gradlew help` to classify configuration issues where appropriate.
+- [ ] Read the failure report before cranking up logging.
+- [ ] Used `--stacktrace`/`--info` only when adding necessary evidence.
+- [ ] Did not run `--debug` or `--scan` without approval.
+- [ ] Did not attach full environment dumps or Gradle User Home.
+- [ ] Reviewed/redacted logs, preserving root cause and task path.
+- [ ] Checked JUnit XML/HTML if attached.
+- [ ] Did not delete original evidence during incident/forensic work.
+- [ ] Did not stack multiple flags together distorting reproduction conditions.
+- [ ] Recorded cache/offline/daemon tests as experimental variables.
+- [ ] Did not use `--rerun-tasks` to hide `UP-TO-DATE` issues.
+- [ ] Did not use `clean` or cache deletion as "proof of fix".
+- [ ] Checked test counts and failures, avoiding `NO-SOURCE` confusion.
+- [ ] Provided a copy-pasteable command the recipient can run directly.
+- [ ] Included a brief README stating prerequisites, steps, and output signature.
+- [ ] Chose a sharing channel for repo/logs/scans aligned with data classification.
+- [ ] Documented negative/elimination tests without overclaiming.
+- [ ] Tagged or contacted the owner/maintainer of the relevant component.
 
-## 34. Tài liệu tham khảo chính thức
+## 34. Official Documentation
 
 - [Gradle — Troubleshooting Builds](https://docs.gradle.org/current/userguide/troubleshooting.html)
 - [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html)
@@ -1533,4 +1533,4 @@ Giả định Gradle Daemon bị OOM-killed trên CI. Chọn excerpt, memory/JVM
 - [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html)
 - [Gradle — Problems API](https://docs.gradle.org/current/userguide/reporting_problems.html)
 
-**Kết luận:** Một báo lỗi Gradle có giá trị không đo bằng số lượng dòng log. Nó cần **một reproducer nhỏ nhất còn lỗi**, **lệnh chạy chính xác**, **failure signature đủ để tìm nguyên nhân**, **Gradle/JDK/IDE environment liên quan**, **bản trích log đã kiểm tra dữ liệu nhạy cảm** và **những phép thử cô lập một biến**. Hãy phân loại lỗi trước, thử bằng Wrapper CLI, nâng logging theo nhu cầu, kiểm chứng lại sau mỗi bước rút gọn và giữ exit status thật. Khi maintainer có thể chạy reproducer từ checkout sạch và thấy đúng lỗi mà không cần secret hay lịch sử máy của bạn, báo lỗi đã đạt mục tiêu.
+**Conclusion:** A valuable Gradle bug report is not measured by log line count. It needs **the smallest reproducer that still fails**, **the exact command**, **a failure signature pointing to the cause**, **relevant Gradle/JDK/IDE environment details**, **sensitive-data-reviewed log excerpts**, and **single-variable isolation checks**. Classify the failure first, test with the Wrapper CLI, step up logging as needed, re-verify after each reduction step, and preserve real exit codes. When a maintainer can run the reproducer from a clean checkout and observe the exact failure without needing your secrets or local machine history, the bug report has achieved its goal.

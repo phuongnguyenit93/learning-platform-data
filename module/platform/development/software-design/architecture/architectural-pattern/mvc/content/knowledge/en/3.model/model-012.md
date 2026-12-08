@@ -1,52 +1,52 @@
-# Model quá tải và Model chỉ chứa dữ liệu
+# Overloaded Models and Data-Only Models
 
-Trong kiến trúc Model–View–Controller (MVC), Model đại diện cho dữ liệu và các quy tắc nghiệp vụ mà ứng dụng quản lý. Khi thiết kế Model, hai thái cực thường gặp là dồn quá nhiều trách nhiệm vào một Model và biến Model thành những cấu trúc chỉ có thuộc tính cùng getter/setter. Cả hai cách đều làm ranh giới giữa dữ liệu và hành vi trở nên khó hiểu, khiến ứng dụng khó thay đổi và khó kiểm thử.
+In the Model–View–Controller (MVC) architecture, the Model represents the data and business rules managed by the application. When designing a Model, two common extremes are stuffing too many responsibilities into a single Model and reducing the Model to structures holding only fields with getters/setters. Both approaches obscure the boundary between data and behavior, making the application hard to change and hard to test.
 
-Một thiết kế cân bằng đặt hành vi nghiệp vụ gần dữ liệu mà hành vi đó bảo vệ, đồng thời phân chia việc điều phối ca sử dụng, truy cập dữ liệu và giao tiếp HTTP cho những thành phần phù hợp. Để hiểu cách tổ chức này, hãy xét một ứng dụng quản lý đơn hàng: người dùng có thể tạo, xác nhận, hủy đơn hàng và xem tổng tiền.
+A balanced design places business behavior near the data it protects while delegating use case coordination, data access, and HTTP communication to appropriate components. To understand this organization, consider an order management application: users can create, confirm, and cancel orders and view order totals.
 
-## 1. Model trong MVC không nhất thiết là một lớp duy nhất
+## 1. The Model in MVC Is Not Necessarily a Single Class
 
-Model trong MVC là phần của ứng dụng chịu trách nhiệm về trạng thái và nghiệp vụ. Trong một ứng dụng nhỏ, phần này có thể được biểu diễn bởi một vài lớp. Trong ứng dụng lớn hơn, Model thường gồm nhiều thành phần phối hợp:
+The Model in MVC is the part of the application responsible for state and business logic. In a small application, this part may be represented by a few classes. In a larger application, the Model typically consists of several collaborating parts:
 
-- **Đối tượng miền (domain object):** biểu diễn khái niệm nghiệp vụ, trạng thái, hành vi và các bất biến cần được bảo vệ, ví dụ `Order` và `OrderLine`.
-- **Dịch vụ ứng dụng (application service):** điều phối một ca sử dụng, ví dụ tải đơn hàng, gọi hành vi miền, quản lý giao dịch và trả kết quả cho lớp giao tiếp.
-- **Kho lưu trữ (repository):** cung cấp cách đọc và lưu đối tượng nghiệp vụ mà không buộc quy tắc miền phụ thuộc trực tiếp vào chi tiết cơ sở dữ liệu.
-- **Các thành phần hỗ trợ nghiệp vụ:** có thể gồm chính sách, dịch vụ miền hoặc bộ tính toán khi một quy tắc không thuộc tự nhiên về một đối tượng đơn lẻ.
+- **Domain objects:** represent business concepts, state, behaviors, and invariants to be protected, such as `Order` and `OrderLine`.
+- **Application services:** coordinate a use case—for example, loading an order, invoking domain behavior, managing transactions, and returning results to the communication layer.
+- **Repositories:** provide ways to read and persist business objects without forcing domain rules to depend directly on database details.
+- **Supporting business components:** may include policies, domain services, or calculators when a rule does not naturally belong to a single object.
 
-Trong ứng dụng web, Controller tiếp nhận request và chuyển dữ liệu vào phần Model. View hoặc bộ tạo response sử dụng kết quả để trình bày cho người dùng. Vì vậy, không nên đánh đồng toàn bộ Model với một entity ORM hoặc một lớp Java tên `Model`.
+In a web application, the Controller receives requests and passes data into the Model layer. Views or response builders use the results to present output to the user. Therefore, never equate the entire Model with an ORM entity or a Java class named `Model`.
 
 ```mermaid
 flowchart TD
-    U[Người dùng] --> C[Controller]
-    C -->|Command / dữ liệu nghiệp vụ| A[Dịch vụ ứng dụng]
-    A --> D[Đối tượng miền]
+    U[User] --> C[Controller]
+    C -->|Command / business data| A[Application Service]
+    A --> D[Domain Object]
     A --> R[Repository]
-    R <--> DB[(Cơ sở dữ liệu)]
+    R <--> DB[(Database)]
     D --> A
-    A -->|Kết quả nghiệp vụ| C
+    A -->|Business result| C
     C --> V[View / HTTP response]
     V --> U
 ```
 
-Sơ đồ là một cách tổ chức phổ biến trong ứng dụng web dùng MVC và các lớp nghiệp vụ. Không phải dự án nào cũng cần đủ mọi thành phần. Mục tiêu là đặt mỗi trách nhiệm ở nơi có đủ thông tin và có lý do rõ ràng để thay đổi.
+The diagram shows one common organization in web applications using MVC and business layers. Not every project needs every component shown. The goal is to place each responsibility where enough information exists and there is a clear reason to change.
 
-## 2. Model quá tải là gì?
+## 2. What Is an Overloaded Model?
 
-Model quá tải (fat model hoặc God object trong một số trường hợp) xuất hiện khi một lớp hoặc một thành phần Model đảm nhận quá nhiều việc không cùng một mục đích. Chẳng hạn, lớp `Order` vừa giữ trạng thái đơn hàng, tính giá, kiểm tra quyền, truy vấn cơ sở dữ liệu, gửi email, tạo nội dung HTML và xử lý quy trình thanh toán.
+An overloaded Model (fat model, or God object in some cases) arises when a single class or Model component takes on too many unrelated jobs. For instance, an `Order` class simultaneously holds order state, calculates prices, checks permissions, queries the database, sends emails, generates HTML content, and handles payment workflows.
 
-Một đối tượng miền có thể có nhiều hành vi. Có nhiều phương thức không tự động làm nó trở thành Model quá tải. Vấn đề nằm ở việc các phương thức thuộc nhiều trách nhiệm khác nhau, khiến lớp phải biết quá nhiều chi tiết và có quá nhiều lý do để thay đổi.
+A domain object can have many behaviors. Having many methods does not automatically make it an overloaded Model. The problem occurs when methods belong to disparate responsibilities, forcing the class to know too many details and giving it too many reasons to change.
 
-### Dấu hiệu nhận biết
+### Warning Signs
 
-- Một lớp nghiệp vụ vừa chứa quy tắc miền vừa thực hiện SQL, gọi HTTP, gửi email hoặc thao tác trực tiếp với framework giao diện.
-- Nhiều chức năng không liên quan cùng phụ thuộc vào một lớp lớn, chẳng hạn đơn hàng, hóa đơn, vận chuyển và thông báo đều được xử lý trong một `OrderManager`.
-- Thay đổi một quy tắc nhỏ buộc phải sửa hoặc kiểm thử lại nhiều phần không liên quan.
-- Khó tạo đối tượng trong kiểm thử vì phải khởi tạo cơ sở dữ liệu, máy chủ mail, request hoặc nhiều dịch vụ bên ngoài.
-- Các phương thức có nhiều tham số và nhánh điều kiện, dùng chung nhiều trạng thái nội bộ không rõ ràng.
+- A business class contains domain rules alongside executing SQL, making HTTP calls, sending emails, or interacting directly with a UI framework.
+- Multiple unrelated features depend on one massive class—for example, orders, invoices, shipping, and notifications all processed in one `OrderManager`.
+- Changing one small rule requires editing or re-testing many unrelated parts.
+- Creating the object in tests is hard because it requires initializing a database, mail server, HTTP request, or multiple external services.
+- Methods take many parameters and contain complex branches sharing unclear internal state.
 
-### Ví dụ về Model ôm quá nhiều trách nhiệm
+### Example of a Model Taking On Too Many Responsibilities
 
-Đoạn mã giả định một lớp `Order` vừa là đối tượng miền vừa tự thực hiện lưu trữ và thông báo:
+The snippet below assumes an `Order` class that acts as a domain object while also performing persistence and notifications itself:
 
 ```java
 public class Order {
@@ -56,12 +56,12 @@ public class Order {
 
     public void confirm(Connection connection, MailClient mail) {
         if (status != OrderStatus.DRAFT) {
-            throw new IllegalStateException("Đơn hàng không hợp lệ");
+            throw new IllegalStateException("Invalid order");
         }
 
         BigDecimal total = calculateTotal();
-        // Tự chạy câu lệnh SQL để cập nhật đơn hàng.
-        mail.send("Đơn hàng " + id + " đã xác nhận. Tổng tiền: " + total);
+        // Directly executes SQL statements to update the order.
+        mail.send("Order " + id + " confirmed. Total: " + total);
         status = OrderStatus.CONFIRMED;
     }
 
@@ -73,25 +73,25 @@ public class Order {
 }
 ```
 
-Ví dụ đã lược bỏ phần triển khai lưu trữ và gửi email, nhưng cho thấy `Order` phải biết về kết nối cơ sở dữ liệu và hệ thống mail. Quy tắc xác nhận đơn hàng bị trộn với cách lưu dữ liệu và cách gửi thông báo. Nếu thay JDBC bằng một cơ chế lưu trữ khác hoặc thay nhà cung cấp email, lớp miền cũng phải thay đổi.
+Although persistence and mail implementation details are omitted, the example shows `Order` must know about database connections and the mail system. The order confirmation rule is mixed with how data is stored and how notifications are sent. Replacing JDBC with another storage mechanism or swapping email providers forces changes to the domain class as well.
 
-### Hệ quả của Model quá tải
+### Consequences of an Overloaded Model
 
-**Liên kết chặt:** quy tắc nghiệp vụ phụ thuộc vào framework, cơ sở dữ liệu hoặc dịch vụ bên ngoài. Một thay đổi hạ tầng có thể lan đến mã miền.
+**Tight coupling:** business rules depend on frameworks, databases, or external services. An infrastructure change can ripple into domain code.
 
-**Khó kiểm thử:** muốn kiểm tra một điều kiện đơn giản của đơn hàng nhưng phải dựng nhiều thành phần phụ thuộc. Kiểm thử đơn vị trở nên chậm hoặc dễ lỗi do môi trường.
+**Hard to test:** checking a simple order condition requires setting up numerous dependencies. Unit tests become slow or brittle due to environment setup.
 
-**Khó tái sử dụng:** cùng một hành vi không dễ gọi từ API khác, tác vụ nền hoặc giao diện khác vì nó gắn với một luồng cụ thể.
+**Hard to reuse:** the same behavior cannot easily be called from another API, background job, or different UI because it is tied to one specific execution flow.
 
-**Khó cộng tác:** nhiều người cùng sửa một lớp lớn, dễ phát sinh xung đột và làm thay đổi một chức năng ảnh hưởng đến chức năng khác.
+**Hard to collaborate on:** multiple developers editing one large class easily create merge conflicts and cause changes in one feature to break another.
 
-**Khó hiểu trách nhiệm:** tên lớp có thể vẫn là `Order`, nhưng người đọc không biết lớp này đại diện cho đơn hàng hay điều phối cả quy trình của hệ thống.
+**Unclear responsibility:** the class name may still be `Order`, yet readers cannot tell whether it represents an order or orchestrates an entire system workflow.
 
-## 3. Model chỉ chứa dữ liệu là gì?
+## 3. What Is a Data-Only Model?
 
-Model chỉ chứa dữ liệu thường được gọi là mô hình miền nghèo nàn (anemic domain model) khi các đối tượng miền chỉ có trường dữ liệu và các phương thức getter/setter, còn hầu hết quy tắc nghiệp vụ nằm bên ngoài đối tượng đó.
+A data-only Model is commonly referred to as an anemic domain model when domain objects contain only data fields and getter/setter methods while nearly all business rules live outside those objects.
 
-Ví dụ:
+Example:
 
 ```java
 public class Order {
@@ -107,11 +107,11 @@ public class Order {
 }
 ```
 
-Lớp trên chỉ giữ trạng thái. Nếu Controller hoặc một dịch vụ thủ tục phải tự kiểm tra trạng thái, tính tổng tiền, xác nhận đơn hàng và cập nhật nhiều trường thông qua setter, đối tượng `Order` không còn bảo vệ được các quy tắc của chính nó.
+The class above only holds state. If Controllers or procedural services must inspect status, compute totals, confirm orders, and update multiple fields through setters, `Order` no longer protects its own rules.
 
-### Quy tắc nghiệp vụ bị phân tán
+### Scattered Business Rules
 
-Ví dụ, nhiều nơi có thể tự viết điều kiện xác nhận:
+For example, multiple places might write the confirmation check themselves:
 
 ```java
 if (order.getStatus() == OrderStatus.DRAFT
@@ -120,55 +120,55 @@ if (order.getStatus() == OrderStatus.DRAFT
 }
 ```
 
-Nếu đoạn mã này xuất hiện trong Controller, dịch vụ báo cáo và tác vụ nền, mỗi nơi có thể dần có một cách kiểm tra khác nhau. Một nơi quên kiểm tra đơn hàng rỗng; nơi khác lại cho phép xác nhận đơn hàng đã bị hủy. Khi quy tắc thay đổi, lập trình viên phải tìm và sửa mọi nơi đã sao chép logic.
+If this snippet appears in a Controller, a reporting service, and a background job, each place can gradually diverge in how it checks conditions. One place forgets to check for empty orders; another permits confirming a cancelled order. When the rule changes, developers must hunt down and update every copy of the logic.
 
-### Hệ quả của Model chỉ chứa dữ liệu
+### Consequences of a Data-Only Model
 
-- **Mất tính đóng gói:** bất kỳ thành phần nào có tham chiếu đến đối tượng cũng có thể thay đổi trạng thái bằng setter, kể cả khi thay đổi đó vi phạm quy tắc nghiệp vụ.
-- **Trùng lặp logic:** các điều kiện và phép tính được lặp lại ở nhiều dịch vụ hoặc Controller.
-- **Khó bảo đảm bất biến:** đối tượng có thể ở trạng thái không hợp lệ vì không có một điểm tập trung kiểm soát chuyển đổi trạng thái.
-- **Kiểm thử nghiệp vụ phân tán:** muốn xác minh một quy tắc phải kiểm tra nhiều lớp gọi khác nhau, thay vì kiểm tra hành vi tại đối tượng chịu trách nhiệm.
-- **Dịch vụ phình to:** để bù cho đối tượng dữ liệu nghèo nàn, các lớp dịch vụ có thể trở thành nơi chứa toàn bộ quyết định nghiệp vụ và cũng dần quá tải.
+- **Loss of encapsulation:** any component holding a reference to the object can mutate state via setters, even if the mutation violates business rules.
+- **Duplicated logic:** conditions and calculations get repeated across multiple services or Controllers.
+- **Harder invariant enforcement:** the object can end up in invalid states because there is no centralized gatekeeper controlling state transitions.
+- **Fragmented business testing:** verifying a single rule requires testing multiple calling classes instead of testing behavior on the responsible object.
+- **Bloated services:** to compensate for anemic data objects, service classes become home to every business decision and eventually grow overloaded themselves.
 
-## 4. So sánh hai thái cực
+## 4. Comparing the Two Extremes
 
-| Khía cạnh | Model quá tải | Model chỉ chứa dữ liệu |
+| Aspect | Overloaded Model | Data-Only Model |
 |---|---|---|
-| Phân chia trách nhiệm | Một lớp ôm nhiều công việc khác nhau | Hành vi bị đẩy ra ngoài đối tượng dữ liệu |
-| Quy tắc nghiệp vụ | Trộn với lưu trữ, giao tiếp hoặc tích hợp | Phân tán trong Controller và dịch vụ thủ tục |
-| Đóng gói trạng thái | Có thể bị che khuất bởi quá nhiều trách nhiệm | Thường yếu vì trạng thái bị sửa trực tiếp qua setter |
-| Phụ thuộc | Nhiều phụ thuộc hạ tầng tập trung vào một lớp | Nhiều thành phần bên ngoài hiểu cấu trúc dữ liệu |
-| Kiểm thử | Khó cô lập vì lớp phụ thuộc nhiều hệ thống | Khó tìm điểm kiểm thử duy nhất cho quy tắc |
-| Khi thay đổi | Một thay đổi có thể ảnh hưởng nhiều trách nhiệm | Một quy tắc có thể phải sửa ở nhiều nơi |
+| Division of responsibility | One class takes on many disparate jobs | Behavior is pushed outside data objects |
+| Business rules | Mixed with storage, transport, or integration | Scattered across Controllers and procedural services |
+| State encapsulation | Can be obscured by excessive responsibilities | Usually weak because state is mutated directly via setters |
+| Dependencies | Many infrastructure dependencies concentrated in one class | Many external components know internal data layout |
+| Testing | Hard to isolate due to dependencies on multiple systems | Hard to find a single test point for a rule |
+| When requirements change | One change can impact multiple responsibilities | One rule may need updating in multiple places |
 
-Hai thái cực có vẻ đối lập nhưng thường cùng bắt nguồn từ việc chưa xác định rõ ai chịu trách nhiệm cho một quy tắc. Nếu mọi thứ được đặt vào một lớp, lớp đó trở nên quá tải. Nếu mọi hành vi bị lấy khỏi đối tượng dữ liệu mà không có nơi tổ chức rõ ràng, đối tượng trở nên nghèo nàn và các dịch vụ bên ngoài gánh hết công việc.
+The two extremes look opposite, yet both stem from failing to clarify who owns a rule. Putting everything into one class overloads it. Stripping all behavior out of data objects without a clear home leaves objects anemic while external services carry all the work.
 
-## 5. Tổ chức Model cân bằng
+## 5. Organizing a Balanced Model
 
-Thiết kế cân bằng không đặt mục tiêu làm cho mọi lớp có cùng số phương thức hoặc ép mọi quy tắc vào entity. Hãy xác định trách nhiệm dựa trên bản chất của hành vi:
+A balanced design does not aim to give every class the same number of methods or force every rule into entities. Assign responsibilities based on the nature of the behavior:
 
-| Thành phần | Trách nhiệm chính | Ví dụ với đơn hàng |
+| Component | Primary Responsibility | Order Example |
 |---|---|---|
-| Controller | Nhận request, kiểm tra cấu trúc đầu vào, gọi ca sử dụng và tạo response | Nhận `POST /orders/{id}/confirm` |
-| Application service | Điều phối ca sử dụng, quản lý giao dịch, phối hợp các đối tượng và cổng bên ngoài | Tải đơn hàng, kiểm tra quyền, gọi `order.confirm()` và lưu |
-| Domain object | Bảo vệ trạng thái, quy tắc và bất biến thuộc về đối tượng | Chỉ cho xác nhận đơn hàng ở trạng thái `DRAFT` và có dòng hàng |
-| Repository | Đọc và lưu đối tượng miền | Tìm và lưu `Order` |
-| DTO / View model | Mang dữ liệu qua ranh giới giao tiếp | `ConfirmOrderRequest`, `OrderResponse` |
-| Thành phần tích hợp | Giao tiếp với hệ thống bên ngoài | Gửi thông báo qua cổng notification |
+| Controller | Receive requests, validate input shape, call use case, and build response | Receives `POST /orders/{id}/confirm` |
+| Application service | Coordinate use case, manage transactions, orchestrate objects and external ports | Load order, check permissions, call `order.confirm()`, and save |
+| Domain object | Protect state, rules, and invariants belonging to the object | Allow confirming only `DRAFT` orders with line items |
+| Repository | Read and persist domain objects | Find and save `Order` |
+| DTO / View model | Carry data across communication boundaries | `ConfirmOrderRequest`, `OrderResponse` |
+| Integration component | Communicate with external systems | Send notifications via a notification port |
 
-### Đặt hành vi gần dữ liệu mà nó bảo vệ
+### Place Behavior Close to the Data It Protects
 
-Nếu quy tắc chỉ liên quan đến trạng thái và dữ liệu nội tại của một đơn hàng, đối tượng `Order` thường là nơi phù hợp để thực hiện. Ví dụ: đơn hàng chỉ được xác nhận khi đang ở trạng thái nháp và có ít nhất một dòng hàng.
+If a rule involves only the state and internal data of one order, `Order` is typically the right home for it. For example, an order can only be confirmed when in draft status and containing at least one line item.
 
-Nếu hành động cần phối hợp nhiều đối tượng, gọi repository, quản lý giao dịch hoặc thực hiện một ca sử dụng, application service là nơi phù hợp. Ví dụ: xác nhận đơn hàng cần tải đơn hàng, kiểm tra người thực hiện, gọi hành vi miền, lưu thay đổi và phát sự kiện hoặc yêu cầu gửi thông báo.
+If an action coordinates multiple objects, calls repositories, manages transactions, or executes a use case, an application service is the right home. For example, confirming an order requires loading the order, verifying the actor, invoking domain behavior, persisting changes, and emitting an event or requesting notification.
 
-Nếu hành vi cần một chính sách độc lập hoặc dữ liệu từ nhiều nguồn, có thể tách thành policy hay domain service. Không nên tạo service chỉ để chuyển tiếp một lời gọi mà không có trách nhiệm rõ ràng.
+If a behavior requires an independent policy or data from multiple sources, it can be extracted into a policy or domain service. Avoid creating services merely to forward a call without a clear responsibility.
 
-### Ví dụ triển khai với Java và Spring MVC
+### Implementation Example with Java and Spring MVC
 
-Trong ví dụ dưới đây, Controller xử lý HTTP, application service điều phối ca sử dụng, `Order` giữ quy tắc chuyển trạng thái và repository chịu trách nhiệm lưu trữ. Các import, constructor, getter và kiểu hỗ trợ được lược bỏ để tập trung vào ranh giới trách nhiệm.
+In the example below, the Controller handles HTTP, the application service coordinates the use case, `Order` holds state transition rules, and the repository handles persistence. Imports, constructors, getters, and supporting types are omitted to keep focus on responsibility boundaries.
 
-Đối tượng miền giữ hành vi xác nhận:
+Domain object holding confirmation behavior:
 
 ```java
 public class Order {
@@ -180,7 +180,7 @@ public class Order {
     public void confirm(Instant now) {
         if (status != OrderStatus.DRAFT) {
             throw new InvalidOrderStateException(
-                "Chỉ đơn hàng nháp mới được xác nhận"
+                "Only draft orders can be confirmed"
             );
         }
 
@@ -194,7 +194,7 @@ public class Order {
 }
 ```
 
-Application service điều phối hành động:
+Application service coordinating the action:
 
 ```java
 @Service
@@ -217,7 +217,7 @@ public class OrderApplicationService {
 }
 ```
 
-Controller chuyển request thành lời gọi nghiệp vụ và tạo response:
+Controller translating the request into a business call and returning a response:
 
 ```java
 @RestController
@@ -237,77 +237,77 @@ public class OrderController {
 }
 ```
 
-`Order` không biết về HTTP, cơ sở dữ liệu hay gửi email. Nó bảo vệ quy tắc chuyển trạng thái. `OrderApplicationService` biết trình tự của ca sử dụng và quản lý giao dịch. Controller biết cách nhận request và trả response. Khi cần thay đổi định dạng API, quy tắc miền không phải thay đổi theo; khi cần thay đổi quy tắc xác nhận, hành vi của `Order` là một điểm tập trung để cập nhật và kiểm thử.
+`Order` knows nothing about HTTP, the database, or sending emails. It enforces state transition rules. `OrderApplicationService` knows the use case sequence and manages the transaction. The Controller knows how to receive requests and return responses. When the API format must change, domain rules stay untouched; when the confirmation rule changes, `Order`'s behavior provides a focused place to update and test.
 
-Việc kiểm tra quyền trong ví dụ được đặt ở `OrderAccessPolicy`, vì quyền xác nhận có thể phụ thuộc vào người thực hiện và dữ liệu đơn hàng. Đây là một quyết định chính sách của ứng dụng. Dù kiểm tra quyền ở lớp bảo mật, policy hay application service, request phải được kiểm tra ở phía máy chủ; việc ẩn nút trên giao diện không bảo vệ được endpoint.
+Permission checking in this example sits in `OrderAccessPolicy`, because confirmation rights may depend on the actor and order data. That is an application policy decision. Whether authorization is checked in the security layer, a policy, or an application service, requests must be verified on the server side; hiding a button in the UI does not protect an endpoint.
 
-## 6. Không phải mọi đối tượng chỉ chứa dữ liệu đều là thiết kế xấu
+## 6. Not Every Data-Only Object Is Bad Design
 
-Khái niệm anemic domain model nói về mô hình miền trong đó các đối tượng miền thiếu hành vi và quy tắc bị đặt ở bên ngoài. Nó không có nghĩa mọi lớp chỉ chứa dữ liệu đều cần được bổ sung phương thức nghiệp vụ.
+The concept of an anemic domain model refers to a domain model where domain objects lack behavior and rules are placed outside. It does not mean every data-only class needs business methods bolted onto it.
 
-Các loại đối tượng sau thường nên tập trung vào dữ liệu:
+The following kinds of objects should normally focus on data:
 
-- **Request DTO:** biểu diễn dữ liệu người dùng gửi lên.
-- **Response DTO:** biểu diễn dữ liệu trả về cho API hoặc giao diện.
-- **View model:** gom dữ liệu cần thiết để hiển thị một màn hình.
-- **Projection hoặc bản ghi đọc:** mang dữ liệu được truy vấn để báo cáo hoặc hiển thị.
-- **Đối tượng truyền dữ liệu giữa các tầng:** chuyển thông tin qua ranh giới mà không mang quy tắc miền.
+- **Request DTO:** represents data submitted by the user.
+- **Response DTO:** represents data returned to an API or UI.
+- **View model:** gathers data needed to render a screen.
+- **Projection or read record:** carries queried data for reporting or display.
+- **Cross-layer data transfer object:** carries information across a boundary without carrying domain rules.
 
-Một ứng dụng CRUD đơn giản, ít quy tắc và chủ yếu lưu/đọc dữ liệu cũng có thể dùng entity mỏng cùng application service đơn giản. Điều đó không nhất thiết là vấn đề. Khi nghiệp vụ phát triển, có nhiều trạng thái, bất biến hoặc hành vi cần được bảo vệ, việc đưa các quy tắc thích hợp vào đối tượng miền sẽ giúp giảm trùng lặp và ngăn trạng thái không hợp lệ.
+A simple CRUD application with few rules that mainly saves and reads data can also use thin entities alongside simple application services. That is not inherently a problem. As business complexity grows—with multiple states, invariants, or behaviors needing protection—placing appropriate rules into domain objects reduces duplication and prevents invalid states.
 
-Điều cần tránh là dùng một DTO hoặc entity chỉ có setter như mô hình nghiệp vụ chính, rồi để mọi nơi tùy ý thay đổi trạng thái quan trọng. Hãy phân biệt rõ đối tượng dùng để vận chuyển dữ liệu với đối tượng chịu trách nhiệm duy trì quy tắc.
+What to avoid is using a setter-only DTO or entity as the primary business model and allowing anywhere in the codebase to mutate critical state arbitrarily. Distinguish clearly between objects used to transport data and objects responsible for upholding rules.
 
-## 7. Cách nhận diện và cải thiện từng trường hợp
+## 7. How to Identify and Improve Each Case
 
-### Khi Model quá tải
+### When a Model Is Overloaded
 
-1. Liệt kê các trách nhiệm mà lớp đang thực hiện: quy tắc miền, điều phối ca sử dụng, truy cập dữ liệu, giao tiếp HTTP, thông báo và trình bày.
-2. Xác định phần nào thuộc bản chất của đối tượng. Giữ các hành vi bảo vệ trạng thái và bất biến của đối tượng ở lại với nó.
-3. Chuyển việc điều phối nhiều bước sang application service.
-4. Đưa thao tác lưu trữ vào repository và giao tiếp bên ngoài vào các cổng hoặc adapter thích hợp.
-5. Loại bỏ phụ thuộc framework khỏi đối tượng miền khi những phụ thuộc đó không cần thiết cho quy tắc nghiệp vụ.
-6. Kiểm thử lại các hành vi quan trọng và các luồng tích hợp sau khi tách trách nhiệm.
+1. List all responsibilities the class currently performs: domain rules, use case coordination, data access, HTTP handling, notifications, and presentation.
+2. Identify what belongs intrinsically to the object. Keep behaviors protecting its state and invariants inside it.
+3. Move multi-step coordination to an application service.
+4. Move persistence operations to a repository and external communication to appropriate ports or adapters.
+5. Remove framework dependencies from the domain object when they are unnecessary for business rules.
+6. Re-test critical behaviors and integration flows after separating responsibilities.
 
-Không nên chia một lớp thành nhiều lớp nhỏ chỉ dựa trên số dòng mã. Mỗi lớp mới cần có một trách nhiệm có thể giải thích được và một hợp đồng rõ ràng.
+Do not split one class into many small classes solely based on line count. Each new class should have an explainable responsibility and a clear contract.
 
-### Khi Model chỉ chứa dữ liệu
+### When a Model Is Data-Only
 
-1. Tìm các điều kiện và phép tính đang được lặp lại trong Controller hoặc service.
-2. Xác định dữ liệu nào cần thiết để đánh giá quy tắc và đối tượng nào sở hữu dữ liệu đó.
-3. Chuyển quy tắc liên quan trực tiếp đến trạng thái của đối tượng thành phương thức có tên theo ngôn ngữ nghiệp vụ, chẳng hạn `confirm()`, `cancel()` hoặc `changeAddress()`.
-4. Giảm khả năng thay đổi trạng thái tùy ý bằng cách giới hạn setter, kiểm tra đầu vào trong constructor hoặc dùng phương thức nghiệp vụ.
-5. Giữ việc điều phối, giao dịch và truy cập repository ở application service.
-6. Tìm các nơi gọi cũ và chuyển chúng sang hành vi mới, tránh duy trì hai cách thực hiện cùng một quy tắc.
+1. Find conditions and calculations duplicated in Controllers or services.
+2. Identify which data is required to evaluate a rule and which object owns that data.
+3. Convert rules directly tied to an object's state into methods named in business language, such as `confirm()`, `cancel()`, or `changeAddress()`.
+4. Reduce arbitrary state mutation by restricting setters, validating input in constructors, or using business methods.
+5. Keep coordination, transactions, and repository access in application services.
+6. Locate old call sites and migrate them to the new behavior, avoiding maintaining two ways to enforce the same rule.
 
-Ví dụ, thay vì để mọi nơi gọi `order.setStatus(CONFIRMED)`, hãy cung cấp `order.confirm(now)`. Phương thức này có thể kiểm tra trạng thái hiện tại và điều kiện cần thiết trước khi cập nhật. Mọi luồng thực hiện hành động xác nhận đều phải đi qua cùng một quy tắc.
+For example, instead of letting callers invoke `order.setStatus(CONFIRMED)` everywhere, provide `order.confirm(now)`. This method can check the current status and required conditions before updating. Every flow executing confirmation must pass through the same rule.
 
-## 8. Kiểm thử thiết kế Model
+## 8. Testing Model Design
 
-Kiểm thử cần phản ánh trách nhiệm của từng thành phần:
+Tests should mirror the responsibility of each component:
 
-| Loại kiểm thử | Điều cần xác minh | Ví dụ |
+| Test Type | What to Verify | Example |
 |---|---|---|
-| Kiểm thử đối tượng miền | Quy tắc và bất biến được bảo vệ | `Order` không xác nhận đơn hàng đã hủy hoặc đơn hàng rỗng |
-| Kiểm thử application service | Trình tự ca sử dụng và phối hợp thành phần | Không lưu đơn hàng khi policy từ chối quyền |
-| Kiểm thử repository / tích hợp dữ liệu | Ánh xạ và lưu trữ trạng thái đúng | Đơn hàng đã xác nhận được lưu và đọc lại đúng |
-| Kiểm thử Controller | Hợp đồng HTTP và chuyển đổi request/response | Request hợp lệ gọi dịch vụ; lỗi được ánh xạ đúng |
-| Kiểm thử tích hợp | Các thành phần hoạt động đúng khi kết hợp | Endpoint xác nhận đơn hàng cập nhật dữ liệu và trả response phù hợp |
+| Domain object test | Rules and invariants are enforced | `Order` refuses to confirm cancelled or empty orders |
+| Application service test | Use case sequence and component collaboration | Does not save order when policy denies permission |
+| Repository / data integration test | State mapping and persistence accuracy | Confirmed order is saved and read back accurately |
+| Controller test | HTTP contract and request/response translation | Valid request calls service; errors map properly |
+| Integration test | Components work properly together | Order confirmation endpoint updates data and returns proper response |
 
-Đối tượng miền có thể được kiểm thử bằng unit test mà không cần khởi tạo Spring context hoặc cơ sở dữ liệu. Application service có thể dùng repository giả hoặc mock để kiểm tra điều phối. Kiểm thử tích hợp kiểm tra những vấn đề không thể xác nhận chỉ bằng unit test, như giao dịch, ánh xạ ORM và cấu hình endpoint.
+Domain objects can be tested via unit tests without initializing a Spring context or database. Application services can use fake or mock repositories to test orchestration. Integration tests verify aspects that unit tests alone cannot confirm, such as transactions, ORM mapping, and endpoint configuration.
 
-Một dấu hiệu tốt là có thể kiểm tra quy tắc `Order.confirm()` bằng cách tạo một đơn hàng trong bộ nhớ, gọi phương thức và xác minh trạng thái mới hoặc lỗi mong đợi. Nếu phải dựng HTTP request và cơ sở dữ liệu chỉ để kiểm tra điều kiện trạng thái của đơn hàng, có thể quy tắc đang nằm sai chỗ hoặc ranh giới kiểm thử chưa phù hợp.
+A healthy sign is being able to test `Order.confirm()` by instantiating an order in memory, calling the method, and asserting the new state or expected error. If you must spin up HTTP requests and a database just to check an order's state condition, the rule may be misplaced or test boundaries may be misaligned.
 
-## 9. Checklist khi thiết kế Model
+## 9. Model Design Checklist
 
-- Mỗi lớp có một trách nhiệm chính và lý do thay đổi có thể giải thích được không?
-- Đối tượng miền có bảo vệ các bất biến gắn trực tiếp với trạng thái của nó không?
-- Quy tắc nghiệp vụ có bị lặp trong nhiều Controller hoặc dịch vụ không?
-- Application service có tập trung vào điều phối ca sử dụng thay vì trở thành nơi chứa mọi quy tắc không?
-- Repository có tách chi tiết lưu trữ khỏi hành vi miền không?
-- Đối tượng miền có tránh phụ thuộc vào HTTP, View và các dịch vụ hạ tầng không cần thiết không?
-- DTO và projection có được phân biệt với đối tượng miền không?
-- Các hành vi quan trọng có thể được kiểm thử độc lập và luồng tích hợp có kiểm thử phù hợp không?
+- Does each class have one primary responsibility and an explainable reason to change?
+- Do domain objects protect invariants tied directly to their own state?
+- Are business rules duplicated across multiple Controllers or services?
+- Do application services focus on coordinating use cases rather than becoming home to all rules?
+- Do repositories isolate storage details from domain behavior?
+- Do domain objects avoid unnecessary dependencies on HTTP, Views, and infrastructure services?
+- Are DTOs and projections clearly distinguished from domain objects?
+- Can core behaviors be tested independently, and do integration flows have appropriate tests?
 
-## Kết luận
+## Conclusion
 
-Model quá tải làm nhiều trách nhiệm khác nhau dồn vào cùng một thành phần; Model chỉ chứa dữ liệu khiến hành vi và quy tắc bị đẩy ra ngoài, dễ phân tán. Trong MVC, thiết kế tốt đặt quy tắc bảo vệ trạng thái gần đối tượng miền, đặt việc điều phối ca sử dụng trong application service, tách lưu trữ qua repository và giữ Controller tập trung vào giao tiếp. Cách phân chia này giúp nghiệp vụ có một nơi thực thi rõ ràng, dễ kiểm thử và ít phụ thuộc vào cách ứng dụng trình bày hoặc lưu dữ liệu.
+An overloaded Model packs disparate responsibilities into a single component; a data-only Model pushes behavior and rules outward, causing them to scatter. In MVC, good design places state-protecting rules close to domain objects, places use case coordination in application services, isolates storage via repositories, and keeps Controllers focused on communication. This division gives business logic a clear home to execute, makes testing easier, and reduces coupling to how the application presents or persists data.

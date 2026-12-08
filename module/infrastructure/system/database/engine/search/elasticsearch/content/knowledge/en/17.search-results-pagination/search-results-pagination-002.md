@@ -1,44 +1,44 @@
-# _source filtering, fields, docvalue_fields và stored_fields trong Elasticsearch
+# _source filtering, fields, docvalue_fields, and stored_fields in Elasticsearch
 
-Một API tìm kiếm sản phẩm có thể cần trả về tên, mã hàng và giá để hiển thị trong danh sách. Nó không cần gửi toàn bộ mô tả dài, ghi chú nội bộ, lịch sử đồng bộ hay payload gốc cho mỗi kết quả. Elasticsearch có nhiều cách lấy dữ liệu ở giai đoạn trả kết quả: lọc nội dung _source, dùng Fields API, đọc trực tiếp doc values hoặc yêu cầu các stored fields đã được cấu hình từ lúc lập chỉ mục.
+A product search API might need to return the name, SKU, and price to display in a list. It does not need to send the full long description, internal notes, sync history, or raw payload for every result. Elasticsearch offers several ways to retrieve data during the result-returning stage: filtering `_source` content, using the Fields API, reading doc values directly, or requesting stored fields configured at index time.
 
-Bốn cơ chế này có mục đích gần nhau nhưng không thay thế nhau:
+These four mechanisms have closely related purposes but are not interchangeable:
 
-- **_source filtering** chọn phần nào của JSON gốc được gửi về.
-- **fields** trả giá trị theo mapping, ưu tiên cách biểu diễn phù hợp với kiểu field và có thể lấy từ doc values hoặc _source.
-- **docvalue_fields** yêu cầu giá trị từ cấu trúc doc values của các field hỗ trợ.
-- **stored_fields** đọc những field đã được đánh dấu store: true khi tạo mapping.
+- **_source filtering** selects which parts of the original JSON are sent back.
+- **fields** returns values according to the mapping, favoring a representation suited to the field type and reading from doc values or `_source`.
+- **docvalue_fields** requests values from the doc values structure of supported fields.
+- **stored_fields** reads fields explicitly marked `store: true` when creating the mapping.
 
-Bài học thuộc chương **Kết quả và phân trang** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào việc chọn đúng cơ chế lấy field, hiểu cấu trúc response và kiểm soát chi phí của fetch phase.
+This lesson belongs to the **Search Results and Pagination** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside practical shard administration, query optimization, security, backup, and Java/Spring Data Elasticsearch integration. The content focuses on choosing the right field retrieval mechanism, understanding response structure, and controlling fetch phase cost.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt phần dữ liệu gốc _source với các giá trị field được trả về trong fields.
-2. Dùng _source includes/excludes để giảm payload của từng hit.
-3. Giải thích Fields API đọc dữ liệu theo mapping và vì sao giá trị trả về thường là mảng.
-4. Dùng docvalue_fields cho field có doc values, bao gồm định dạng ngày giờ.
-5. Dùng stored_fields đúng với field đã khai báo store: true.
-6. Hiểu vì sao stored_fields không tự động đọc được mọi field và không giống _source filtering.
-7. Chọn cơ chế theo yêu cầu về dữ liệu gốc, kiểu dữ liệu, hiệu năng và dung lượng.
-8. Nhận biết tác động của _source bị tắt, field nhiều giá trị, nested data và response filtering.
-9. Kiểm tra kết quả bằng REST API, mapping, profile và benchmark trên dữ liệu đại diện.
+1. Distinguish raw `_source` data from field values returned in `fields`.
+2. Use `_source` `includes`/`excludes` to reduce the payload of each hit.
+3. Explain how the Fields API reads data according to the mapping and why returned values are usually arrays.
+4. Use `docvalue_fields` for fields that have doc values, including date formatting.
+5. Use `stored_fields` properly with fields declared with `store: true`.
+6. Understand why `stored_fields` cannot automatically read every field and is not the same as `_source` filtering.
+7. Choose a mechanism based on requirements for original data, data types, performance, and storage.
+8. Recognize the impact of disabled `_source`, multi-valued fields, nested data, and response filtering.
+9. Verify results using the REST API, mappings, profiling, and benchmarks on representative data.
 
-## 2. Query phase và fetch phase
+## 2. Query phase and fetch phase
 
-Một search request có thể được nhìn thành hai giai đoạn logic:
+A search request can be viewed in two logical phases:
 
-1. **Query phase:** Elasticsearch đánh giá query trên các shard, xác định document khớp và tính thứ hạng/score.
-2. **Fetch phase:** Elasticsearch lấy dữ liệu cần trả cho các hit đã chọn, gồm _source và/hoặc các field được yêu cầu.
+1. **Query phase:** Elasticsearch evaluates the query on shards, identifies matching documents, and computes rankings/scores.
+2. **Fetch phase:** Elasticsearch retrieves the data needed for the selected hits, including `_source` and/or requested fields.
 
-Các tùy chọn trong bài này chủ yếu thay đổi **dữ liệu trả về trong fetch phase**. Chúng không làm document khớp thêm, không đổi filter, không thay đổi _score và không thay thế Query DSL.
+The options in this lesson primarily change **the data returned during the fetch phase**. They do not match additional documents, alter filters, change `_score`, or replace Query DSL.
 
 ```mermaid
 flowchart TD
     A["Search request"] --> B["Query phase"]
-    B --> C["Shard tìm document khớp và tính score"]
-    C --> D["Coordinator chọn hits cần trả"]
+    B --> C["Shards find matching documents and compute scores"]
+    C --> D["Coordinator selects hits to return"]
     D --> E["Fetch phase"]
     E --> F["_source filtering"]
     E --> G["fields / docvalue_fields"]
@@ -48,29 +48,29 @@ flowchart TD
     H --> I
 ```
 
-Ví dụ, nếu một query trả về 20 sản phẩm thì size: 20 quyết định số hit tối đa được lấy. _source, fields, docvalue_fields và stored_fields quyết định nội dung field nào được đính kèm trong từng hit đó.
+For example, if a query returns 20 products, `size: 20` determines the maximum number of hits retrieved. `_source`, `fields`, `docvalue_fields`, and `stored_fields` determine which field contents are attached to each of those hits.
 
-## 3. So sánh bốn cơ chế
+## 3. Comparing the four mechanisms
 
-| Cơ chế | Nguồn dữ liệu | Cần cấu hình mapping đặc biệt? | Dùng khi |
+| Mechanism | Data source | Requires special mapping configuration? | Use when |
 |---|---|---|---|
-| _source filtering | JSON gốc được lưu trong _source | Không, nếu _source được bật | Cần giữ cấu trúc và giá trị gốc nhưng chỉ gửi một phần |
-| fields | Theo mapping; dùng doc values khi phù hợp, có thể đọc từ _source | Thường không; phụ thuộc field type và _source | Muốn lấy field theo kiểu dữ liệu/mapping nhất quán |
-| docvalue_fields | Doc values của field | Field phải hỗ trợ và có doc values | Cần lấy giá trị dạng cột hiệu quả cho các field phù hợp |
-| stored_fields | Lucene stored fields | Có, khai báo store: true trước khi index | Có nhu cầu cụ thể cần lưu field riêng để đọc lại |
+| `_source` filtering | Original JSON stored in `_source` | No, if `_source` is enabled | You need to preserve original structure and values while sending only a subset |
+| `fields` | Per mapping; uses doc values when appropriate, may read from `_source` | Usually no; depends on field type and `_source` | You want fields retrieved consistently by data type/mapping |
+| `docvalue_fields` | Doc values of the field | Field must support and have doc values | You need efficient columnar value retrieval for eligible fields |
+| `stored_fields` | Lucene stored fields | Yes, declare `store: true` before indexing | You have a specific need to store a field separately for retrieval |
 
-### 3.1. Không có một lựa chọn tốt nhất cho mọi field
+### 3.1. There is no single best choice for every field
 
-- Nếu cần JSON gốc, cấu trúc object và mảng theo _source, hãy dùng _source.
-- Nếu cần giá trị field đã được Elasticsearch diễn giải theo mapping, hãy xem Fields API.
-- Nếu cần lấy các giá trị scalar từ doc values, cân nhắc docvalue_fields.
-- Nếu đã chủ động lưu một số field riêng bằng store: true, có thể đọc chúng qua stored_fields.
+- If you need the original JSON, object structure, and arrays as in `_source`, use `_source`.
+- If you need field values interpreted by Elasticsearch according to the mapping, look at the Fields API.
+- If you need scalar values from doc values, consider `docvalue_fields`.
+- If you have deliberately stored specific fields separately with `store: true`, you can read them via `stored_fields`.
 
-Có thể kết hợp nhiều cơ chế trong một request. Khi đó cần hiểu mỗi phần của response đến từ đâu để tránh nhầm giá trị gốc với giá trị đã chuẩn hóa hoặc định dạng.
+Multiple mechanisms can be combined in a single request. When doing so, understand where each part of the response comes from to avoid confusing raw values with normalized or formatted values.
 
-## 4. Chuẩn bị index thực hành
+## 4. Preparing the practice index
 
-Ta tạo index product_response_demo để minh họa bốn cách lấy dữ liệu. Các lệnh dùng Kibana Dev Tools hoặc Elasticsearch Console trên cluster dev/test.
+We create the `product_response_demo` index to demonstrate the four retrieval methods. Commands use Kibana Dev Tools or the Elasticsearch Console on a dev/test cluster.
 
 ### 4.1. Mapping
 
@@ -119,18 +119,18 @@ PUT /product_response_demo
 }
 ```
 
-Trong mapping:
+In the mapping:
 
-- sku, status, legacy_code và tags là keyword fields.
-- title, description và internal_notes là text fields.
-- price_vnd, weight_gram là field số.
-- created_at là date.
-- legacy_code được khai báo store: true; các field khác dùng mặc định store: false.
-- attributes là object thường, không phải nested.
+- `sku`, `status`, `legacy_code`, and `tags` are keyword fields.
+- `title`, `description`, and `internal_notes` are text fields.
+- `price_vnd` and `weight_gram` are numeric fields.
+- `created_at` is a date field.
+- `legacy_code` is declared `store: true`; the other fields use the default `store: false`.
+- `attributes` is a regular object, not nested.
 
-Doc values được bật mặc định cho nhiều kiểu field như keyword, numeric và date. Text field thông thường không có doc values; không nên bật fielddata chỉ để dùng docvalue_fields cho text vì fielddata có thể tiêu thụ nhiều heap.
+Doc values are enabled by default for many field types such as keyword, numeric, and date. Standard text fields do not have doc values; do not enable fielddata just to use `docvalue_fields` on text because fielddata can consume significant heap.
 
-### 4.2. Index document mẫu
+### 4.2. Indexing sample documents
 
 ```http
 PUT /product_response_demo/_doc/p-1001
@@ -170,15 +170,15 @@ PUT /product_response_demo/_doc/p-1002
 POST /product_response_demo/_refresh
 ```
 
-Trong các ví dụ, internal_notes là dữ liệu giả để minh họa việc không trả field nội bộ về client. Trong ứng dụng thật, không coi việc lọc _source ở request là cơ chế phân quyền; phần bảo mật sẽ được nhắc lại ở cuối bài.
+In the examples, `internal_notes` is dummy data to illustrate omitting internal fields from client responses. In a real application, do not treat request-level `_source` filtering as an authorization mechanism; security will be revisited at the end of the lesson.
 
-## 5. _source filtering: chọn phần JSON gốc
+## 5. _source filtering: selecting parts of the original JSON
 
-Mỗi hit thường trả _source chứa document gốc đã được lưu khi index. Nếu không chỉ định gì, Elasticsearch thường trả toàn bộ _source của mỗi hit khi _source được bật ở index.
+Each hit usually returns `_source` containing the original document stored during indexing. If unspecified, Elasticsearch generally returns the entire `_source` of each hit when `_source` is enabled on the index.
 
-### 5.1. Chỉ lấy các field cần thiết
+### 5.1. Retrieving only necessary fields
 
-Ví dụ API danh sách chỉ cần mã hàng, tiêu đề và giá:
+For example, a list API only needs SKU, title, and price:
 
 ```http
 GET /product_response_demo/_search
@@ -199,7 +199,7 @@ GET /product_response_demo/_search
 }
 ```
 
-Một hit có dạng:
+A hit looks like:
 
 ```json
 {
@@ -214,11 +214,11 @@ Một hit có dạng:
 }
 ```
 
-Các field khác vẫn được lưu trong index và _source; chúng chỉ không được đưa vào phần response của request này.
+Other fields remain stored in the index and `_source`; they are simply omitted from the response of this request.
 
-### 5.2. Dùng includes và excludes
+### 5.2. Using includes and excludes
 
-Khi cần quy tắc rõ ràng hơn, dùng object:
+When clearer rules are needed, use an object:
 
 ```http
 GET /product_response_demo/_search
@@ -242,14 +242,14 @@ GET /product_response_demo/_search
 }
 ```
 
-- includes chọn field hoặc path được phép xuất hiện trong phần _source trả về.
-- excludes loại các path không muốn gửi.
-- Có thể dùng wildcard path trong các pattern được hỗ trợ.
-- Với object lồng nhau, dùng path dạng attributes.color.
+- `includes` selects fields or paths allowed to appear in the returned `_source`.
+- `excludes` removes paths you do not want to send.
+- Wildcard paths can be used in supported patterns.
+- For nested objects, use paths like `attributes.color`.
 
-Nếu một object được include theo tên cấp cha, toàn bộ phần object có thể được đưa về. Nếu chỉ cần một field con, nên chỉ định path cụ thể.
+If an object is included by its parent name, the entire object portion may be returned. If only one child field is needed, specify the exact path.
 
-### 5.3. Chỉ loại trừ field khỏi payload
+### 5.3. Only excluding fields from the payload
 
 ```http
 GET /product_response_demo/_search
@@ -265,9 +265,9 @@ GET /product_response_demo/_search
 }
 ```
 
-Đây là cách giảm payload cho một request cụ thể. Nó **không xóa field khỏi index**, không thay đổi mapping, không làm dữ liệu biến mất khỏi _source lưu trên đĩa và không ngăn người có quyền khác truy vấn field đó.
+This is a way to reduce payload size for a specific request. It **does not delete fields from the index**, does not change the mapping, does not remove data from `_source` stored on disk, and does not prevent callers with other permissions from querying that field.
 
-### 5.4. Tắt trả _source trong response
+### 5.4. Disabling _source in the response
 
 ```http
 GET /product_response_demo/_search
@@ -283,24 +283,24 @@ GET /product_response_demo/_search
 }
 ```
 
-Với _source: false, hit không chứa phần _source. Query vẫn có thể trả _id, _index, _score và các field khác nếu request yêu cầu.
+With `_source: false`, hits do not contain the `_source` section. The query can still return `_id`, `_index`, `_score`, and other fields if requested.
 
-Lưu ý: _source: false ở search request chỉ tắt việc trả _source trong response. Nó không giống cấu hình mapping _source.enabled: false khi tạo index.
+Note: `_source: false` in a search request only disables returning `_source` in the response. It is not the same as the mapping setting `_source.enabled: false` when creating an index.
 
-### 5.5. _source filtering không phải đọc riêng từng cột
+### 5.5. _source filtering is not reading individual columns separately
 
-_source thường được lưu như một cấu trúc JSON đã nén. Để lọc một vài path, Elasticsearch vẫn cần lấy và xử lý nội dung _source rồi mới tạo phần JSON con trả về. Vì vậy:
+`_source` is usually stored as a compressed JSON structure. To filter a few paths, Elasticsearch still needs to load and process `_source` content before constructing the subset JSON to return. Therefore:
 
-- Filtering giúp giảm kích thước response và lượng dữ liệu truyền qua mạng.
-- Nó không nhất thiết giảm tương ứng lượng dữ liệu cần đọc/giải nén từ _source.
-- Nếu chỉ cần vài giá trị scalar có doc values, docvalue_fields có thể phù hợp hơn.
-- Nếu cần JSON gốc hoặc cấu trúc object/mảng, _source filtering vẫn là lựa chọn tự nhiên.
+- Filtering reduces response size and network transfer volume.
+- It does not necessarily reduce the amount of data read/decompressed from `_source` proportionally.
+- If you only need a few scalar values that have doc values, `docvalue_fields` may be more suitable.
+- If you need the original JSON or object/array structures, `_source` filtering remains the natural choice.
 
-## 6. Fields API: lấy giá trị theo mapping
+## 6. Fields API: retrieving values according to the mapping
 
-Tham số fields cho phép yêu cầu Elasticsearch trả giá trị của field theo mapping. Elasticsearch sử dụng cách truy xuất phù hợp với field; thường có thể dùng doc values khi khả dụng, hoặc lấy giá trị từ _source đối với field không có doc values.
+The `fields` parameter lets you ask Elasticsearch to return field values according to the mapping. Elasticsearch uses the appropriate retrieval method for the field; it can generally use doc values when available, or read values from `_source` for fields without doc values.
 
-### 6.1. Ví dụ lấy field
+### 6.1. Example of retrieving fields
 
 ```http
 GET /product_response_demo/_search
@@ -327,7 +327,7 @@ GET /product_response_demo/_search
 }
 ```
 
-Response hit có thể chứa:
+The response hit may contain:
 
 ```json
 {
@@ -344,9 +344,9 @@ Response hit có thể chứa:
 }
 ```
 
-### 6.2. Vì sao fields trả mảng?
+### 6.2. Why does fields return arrays?
 
-Fields API biểu diễn giá trị dưới dạng mảng để xử lý nhất quán cả field đơn trị lẫn đa trị. Vì vậy, ngay cả khi sku chỉ có một giá trị, response vẫn có thể là:
+The Fields API represents values as arrays to consistently handle both single-valued and multi-valued fields. Thus, even if `sku` only has a single value, the response can still be:
 
 ```json
 "fields": {
@@ -354,25 +354,25 @@ Fields API biểu diễn giá trị dưới dạng mảng để xử lý nhất 
 }
 ```
 
-Client nên xử lý trường hợp mảng rỗng, một phần tử hoặc nhiều phần tử. Không giả định mọi field đều có đúng một giá trị.
+Clients should handle empty arrays, single-element arrays, or multi-element arrays. Do not assume every field has exactly one value.
 
-### 6.3. Fields API không đồng nghĩa _source filtering
+### 6.3. Fields API is not synonymous with _source filtering
 
-Có một số khác biệt quan trọng:
+There are several important differences:
 
-- _source trả lại cấu trúc JSON gốc.
-- fields trả giá trị theo mapping và định dạng field.
-- fields thường biểu diễn mỗi giá trị thành mảng.
-- fields có thể sử dụng doc values khi field hỗ trợ, nhưng với field không có doc values như text, Elasticsearch có thể cần đọc _source.
-- Với date, có thể chỉ định format để chọn dạng chuỗi trả về.
+- `_source` returns the original JSON structure.
+- `fields` returns values according to the mapping and field formatting.
+- `fields` generally represents every value as an array.
+- `fields` can use doc values when supported by the field, but for fields without doc values like `text`, Elasticsearch may need to read `_source`.
+- For dates, you can specify `format` to choose the returned string format.
 
-Nếu cần so sánh chính xác payload đã index với JSON gốc, hãy dùng _source. Nếu cần giá trị field đã được mapping diễn giải, fields có thể rõ ràng và nhất quán hơn.
+If you need to compare the indexed payload exactly with the original JSON, use `_source`. If you need field values interpreted by the mapping, `fields` can be clearer and more consistent.
 
-Nếu mapping đã tắt _source và field không có doc values, Fields API không thể tự khôi phục giá trị text từ JSON gốc đã không còn được lưu. Hãy kiểm tra khả năng truy xuất của từng field trước khi tắt _source ở cấp mapping.
+If the mapping disables `_source` and a field lacks doc values, the Fields API cannot reconstruct text values from original JSON that is no longer stored. Check each field's retrievability before disabling `_source` at the mapping level.
 
-### 6.4. Wildcard và field lồng nhau
+### 6.4. Wildcards and nested fields
 
-Có thể yêu cầu một nhóm field bằng pattern được hỗ trợ, ví dụ:
+You can request a group of fields using supported patterns, for example:
 
 ```http
 GET /product_response_demo/_search
@@ -389,13 +389,13 @@ GET /product_response_demo/_search
 }
 ```
 
-Wildcard có thể thuận tiện khi schema ổn định, nhưng cũng có thể trả thêm field sau khi mapping được mở rộng. Với API công khai, nên dùng allowlist field cụ thể để tránh vô tình gửi thêm dữ liệu ngoài dự kiến.
+Wildcards can be convenient when the schema is stable, but they can also return additional fields after a mapping is expanded. For public APIs, use an explicit field allowlist to avoid accidentally sending unexpected data.
 
-## 7. docvalue_fields: đọc trực tiếp doc values
+## 7. docvalue_fields: reading doc values directly
 
-Doc values là cấu trúc dữ liệu theo hướng cột được xây dựng trong lúc index cho nhiều field type. Chúng hỗ trợ các thao tác như sort, aggregation và truy cập giá trị field theo document. docvalue_fields yêu cầu Elasticsearch lấy giá trị từ cấu trúc này trong fetch response.
+Doc values are a columnar data structure built at index time for many field types. They support operations such as sorting, aggregations, and per-document field value access. `docvalue_fields` asks Elasticsearch to fetch values from this structure in the fetch response.
 
-### 7.1. Ví dụ lấy keyword, số và ngày
+### 7.1. Example retrieving keywords, numbers, and dates
 
 ```http
 GET /product_response_demo/_search
@@ -418,7 +418,7 @@ GET /product_response_demo/_search
 }
 ```
 
-Response có fields chứa giá trị được đọc từ doc values:
+The response includes `fields` containing values read from doc values:
 
 ```json
 {
@@ -435,23 +435,23 @@ Response có fields chứa giá trị được đọc từ doc values:
 }
 ```
 
-Giá trị epoch milliseconds ở trên minh họa định dạng ngày theo request. Hãy kiểm tra timestamp theo dữ liệu thực tế và timezone được quy định trong ứng dụng.
+The epoch milliseconds value above illustrates per-request date formatting. Verify timestamps against real data and the timezone defined in the application.
 
-### 7.2. Field nào phù hợp?
+### 7.2. Which fields are suitable?
 
-Các field thường phù hợp với doc values:
+Fields generally suitable for doc values:
 
-- Keyword và các kiểu số.
+- Keyword and numeric types.
 - Date.
-- Boolean và một số kiểu field khác có hỗ trợ doc values theo mapping.
+- Boolean and several other field types that support doc values per the mapping.
 
-Các field text thông thường không có doc values. Nếu cần lấy một đoạn văn bản dài từ text field, dùng _source hoặc Fields API (có thể lấy từ _source) thay vì cố dùng docvalue_fields.
+Standard `text` fields do not have doc values. If you need to retrieve a long passage from a text field, use `_source` or the Fields API (which can read from `_source`) instead of trying to use `docvalue_fields`.
 
-Không nên bật fielddata trên text chỉ để đọc qua doc values. Fielddata có thể dùng nhiều heap và thường không phải giải pháp đúng cho nhu cầu trả văn bản.
+Do not enable fielddata on `text` just to read via doc values. Fielddata can consume large amounts of heap and is usually not the right solution for returning text.
 
-### 7.3. Định dạng date
+### 7.3. Date formatting
 
-Date được lưu nội bộ dưới dạng giá trị số. format cho phép yêu cầu biểu diễn phù hợp:
+Dates are stored internally as numeric values. `format` lets you request an appropriate representation:
 
 ```http
 GET /product_response_demo/_search
@@ -473,17 +473,17 @@ GET /product_response_demo/_search
 }
 ```
 
-Một request có thể yêu cầu cùng field theo nhiều format nếu ứng dụng có lý do rõ ràng. Phải thống nhất timezone và kiểu dữ liệu ở tầng API; tránh để mỗi client tự suy luận đơn vị thời gian.
+One request can ask for the same field in multiple formats if the application has a clear reason. Standardize timezone and data types at the API layer; avoid letting each client guess time units.
 
-### 7.4. Thứ tự của field nhiều giá trị
+### 7.4. Order of multi-valued fields
 
-Doc values được tối ưu cho truy xuất và thao tác theo kiểu dữ liệu, không phải để bảo toàn mọi chi tiết trình bày của JSON gốc. Với field nhiều giá trị, thứ tự trả về có thể khác thứ tự mảng ban đầu trong _source tùy kiểu field và cách lưu doc values. Nếu thứ tự phần tử là ý nghĩa nghiệp vụ (ví dụ các bước trong một quy trình), hãy đọc từ _source hoặc thiết kế dữ liệu có thứ tự rõ ràng.
+Doc values are optimized for retrieval and operations by data type, not for preserving every presentation detail of the original JSON. For multi-valued fields, the returned order may differ from the original array order in `_source` depending on the field type and how doc values are stored. If element order carries business meaning (such as steps in a workflow), read from `_source` or design data with explicit ordering.
 
-## 8. stored_fields: chỉ đọc field đã đánh dấu store: true
+## 8. stored_fields: reading only fields marked store: true
 
-Mặc định, field trong mapping không được lưu riêng như Lucene stored field. Muốn truy xuất bằng stored_fields, phải khai báo store: true **trước khi index document**.
+By default, fields in a mapping are not stored separately as Lucene stored fields. To retrieve via `stored_fields`, you must declare `store: true` **before indexing documents**.
 
-Trong mapping lab, legacy_code đã được khai báo:
+In the lab mapping, `legacy_code` was declared:
 
 ```json
 "legacy_code": {
@@ -492,7 +492,7 @@ Trong mapping lab, legacy_code đã được khai báo:
 }
 ```
 
-### 8.1. Yêu cầu stored field
+### 8.1. Requesting a stored field
 
 ```http
 GET /product_response_demo/_search
@@ -511,7 +511,7 @@ GET /product_response_demo/_search
 }
 ```
 
-Response có thể chứa:
+The response may contain:
 
 ```json
 {
@@ -524,9 +524,9 @@ Response có thể chứa:
 }
 ```
 
-### 8.2. Nếu field không có store: true?
+### 8.2. What if a field does not have store: true?
 
-Ví dụ yêu cầu:
+For example, requesting:
 
 ```http
 GET /product_response_demo/_search
@@ -545,17 +545,17 @@ GET /product_response_demo/_search
 }
 ```
 
-legacy_code có thể được trả về vì đã khai báo store: true. title và description không được lưu riêng theo mapping lab nên không có stored value để trả về. Elasticsearch không tự chuyển sang đọc _source cho stored_fields.
+`legacy_code` can be returned because it was declared `store: true`. `title` and `description` are not stored separately in the lab mapping, so there are no stored values to return. Elasticsearch does not automatically fall back to reading `_source` for `stored_fields`.
 
-### 8.3. Vì sao không bật store: true cho tất cả field?
+### 8.3. Why not enable store: true for every field?
 
-Lưu thêm field có thể làm tăng dung lượng và chi phí ghi. _source đã lưu document gốc; việc lưu riêng một field có thể tạo thêm bản sao dữ liệu. Chỉ bật store: true khi có yêu cầu truy xuất cụ thể và đã đo lợi ích.
+Storing additional fields can increase disk usage and write cost. `_source` already stores the original document; storing a field separately can create an extra copy of the data. Enable `store: true` only when there is a specific retrieval requirement and you have measured the benefit.
 
-stored_fields thường hữu ích trong các trường hợp chọn lọc, ví dụ một vài field cần đọc riêng mà không muốn lấy toàn bộ _source. Tuy nhiên, không nên mặc định nó luôn nhanh hơn doc values hoặc source filtering; hiệu quả phụ thuộc mapping, số field, số hit, cache và workload.
+`stored_fields` is typically useful in selective cases, such as a few fields that need to be read independently without loading the entire `_source`. However, do not assume it is always faster than doc values or source filtering; effectiveness depends on mapping, field count, hit count, cache, and workload.
 
-## 9. Kết hợp nhiều cơ chế trong một request
+## 9. Combining multiple mechanisms in one request
 
-Một request có thể yêu cầu _source, fields, docvalue_fields và stored_fields cùng lúc. Ví dụ:
+One request can request `_source`, `fields`, `docvalue_fields`, and `stored_fields` simultaneously. Example:
 
 ```http
 GET /product_response_demo/_search
@@ -593,11 +593,11 @@ GET /product_response_demo/_search
 }
 ```
 
-Response có thể gồm cả _source đã lọc và object fields chứa các giá trị được yêu cầu qua Fields API, doc values và stored fields. Không nên giả định các field trong những cơ chế khác nhau sẽ được hợp nhất thành một JSON object duy nhất giống _source.
+The response can include both the filtered `_source` and a `fields` object containing values requested through the Fields API, doc values, and stored fields. Do not assume fields across different mechanisms are merged into a single JSON object like `_source`.
 
-### 9.1. Tắt _source nhưng vẫn trả field
+### 9.1. Disabling _source while still returning fields
 
-Nếu API chỉ cần một vài giá trị field:
+If the API only needs a few field values:
 
 ```http
 GET /product_response_demo/_search
@@ -625,27 +625,27 @@ GET /product_response_demo/_search
 }
 ```
 
-Đây là một cách tạo response gọn mà không gửi JSON _source. Tuy nhiên, mỗi cơ chế vẫn cần field có khả năng truy xuất tương ứng; tắt _source không làm field không được store tự nhiên trở thành stored field.
+This is one way to create a compact response without sending `_source` JSON. However, each mechanism still requires the field to have the corresponding retrievability; disabling `_source` does not turn an unstored field into a stored field.
 
-## 10. _source ở request khác với _source trong mapping
+## 10. Request-level _source vs. mapping-level _source
 
-Hai cấu hình có ý nghĩa khác nhau:
+The two configurations have different effects:
 
-| Cấu hình | Tác động |
+| Configuration | Impact |
 |---|---|
-| Request _source: false | Chỉ không trả _source trong response của request đó |
-| Request _source.includes/excludes | Chỉ lọc phần _source được trả về |
-| Mapping _source.enabled: false | Không lưu _source cho document trong index |
+| Request `_source: false` | Only omits `_source` from that request's response |
+| Request `_source.includes/excludes` | Only filters the returned `_source` |
+| Mapping `_source.enabled: false` | Does not store `_source` for documents in the index |
 
-Nếu _source bị tắt ở mapping, bạn không thể dùng source filtering để đọc JSON gốc vì JSON gốc không được lưu theo cơ chế _source thông thường. Fields API vẫn có thể đọc những field có doc values phù hợp; stored_fields có thể đọc riêng field đã khai báo store: true. Hai cơ chế này không thể tái tạo tùy ý toàn bộ cấu trúc gốc.
+If `_source` is disabled in the mapping, you cannot use source filtering to read the original JSON because the original JSON is not stored via the normal `_source` mechanism. The Fields API can still read fields with suitable doc values; `stored_fields` can read individual fields declared `store: true`. Neither mechanism can arbitrarily reconstruct the entire original structure.
 
-Việc tắt _source có ảnh hưởng đáng kể tới khả năng vận hành như update, reindex, debugging và migration. Không nên tắt chỉ vì một endpoint không muốn trả nhiều field; request-level _source: false giải quyết mục tiêu response mà vẫn giữ _source trong index.
+Disabling `_source` significantly affects operational capabilities such as updates, reindexing, debugging, and migrations. Do not disable it simply because one endpoint does not want to return many fields; request-level `_source: false` achieves the response goal while keeping `_source` in the index.
 
-## 11. Object, nested và mảng nhiều giá trị
+## 11. Objects, nested objects, and multi-valued arrays
 
-### 11.1. Object thường
+### 11.1. Regular objects
 
-Với mapping object:
+With an object mapping:
 
 ```json
 {
@@ -656,7 +656,7 @@ Với mapping object:
 }
 ```
 
-Source filtering có thể giữ cấu trúc object:
+Source filtering can preserve object structure:
 
 ```http
 GET /product_response_demo/_search
@@ -671,7 +671,7 @@ GET /product_response_demo/_search
 }
 ```
 
-Fields API có thể yêu cầu path attributes.color:
+The Fields API can request the `attributes.color` path:
 
 ```http
 GET /product_response_demo/_search
@@ -687,53 +687,53 @@ GET /product_response_demo/_search
 }
 ```
 
-### 11.2. Nested object
+### 11.2. Nested objects
 
-Với mapping nested, Elasticsearch lưu nested object như các hidden Lucene documents liên quan đến document cha. Khi lấy nested field, response và cách truy xuất phụ thuộc nested path và API được dùng. Không nên giả định nested object sẽ luôn được trả giống object thường.
+With a `nested` mapping, Elasticsearch stores nested objects as hidden Lucene documents associated with the parent document. When retrieving nested fields, the response and retrieval method depend on the nested path and the API used. Do not assume nested objects are always returned like regular objects.
 
-Nếu cần trả cấu trúc nested gốc cho client, _source thường dễ diễn giải nhất. Nếu cần giá trị mapped field, hãy xem cú pháp fields/docvalue_fields hỗ trợ cho phiên bản Elasticsearch đang chạy và kiểm thử trên mapping nested thật.
+If you need to return the original nested structure to the client, `_source` is usually easiest to interpret. If you need mapped field values, check the supported syntax for `fields`/`docvalue_fields` in your running Elasticsearch version and test against a real nested mapping.
 
-### 11.3. Mảng có ý nghĩa thứ tự
+### 11.3. Arrays with meaningful order
 
-_source giữ cấu trúc JSON gốc, gồm thứ tự phần tử mảng. Giá trị từ doc values được tối ưu cho tìm kiếm/aggregation/sort và không nên dùng khi ứng dụng cần bảo toàn thứ tự trình bày của mảng. Với danh sách có thứ tự nghiệp vụ, trả từ _source hoặc lưu thêm trường thứ tự rõ ràng.
+`_source` preserves the original JSON structure, including array element order. Values from doc values are optimized for search/aggregation/sorting and should not be used when the application must preserve array presentation order. For lists with business-significant ordering, return from `_source` or store an explicit order field.
 
-## 12. Hiệu năng: giảm payload và giảm công việc đọc là hai việc khác nhau
+## 12. Performance: reducing payload and reducing read work are two different things
 
-Không có một lựa chọn luôn nhanh nhất. Cần phân biệt chi phí:
+No single option is always the fastest. Distinguish the costs:
 
-| Cơ chế | Chi phí thường cần cân nhắc |
+| Mechanism | Costs to consider |
 |---|---|
-| _source đầy đủ | Có thể phải tải/giải nén nội dung JSON lớn; response payload lớn |
-| _source filtering | Payload nhỏ hơn, nhưng vẫn có thể cần đọc/giải nén và xử lý _source |
-| fields | Mapping-aware; dùng doc values khi phù hợp, có thể cần _source cho field khác |
-| docvalue_fields | Truy xuất tốt cho field hỗ trợ doc values; không phù hợp với text gốc hoặc cấu trúc JSON tùy ý |
-| stored_fields | Đọc các field được lưu riêng; tăng dung lượng/indexing cost khi cấu hình store |
+| Full `_source` | May need to load/decompress large JSON content; large response payload |
+| `_source` filtering | Smaller payload, but may still need to read/decompress and process `_source` |
+| `fields` | Mapping-aware; uses doc values when suitable, may need `_source` for other fields |
+| `docvalue_fields` | Good retrieval for fields supporting doc values; unsuitable for original text or arbitrary JSON structures |
+| `stored_fields` | Reads separately stored fields; increases storage/indexing cost when `store` is configured |
 
-### 12.1. Các cách tối ưu thực tế
+### 12.1. Practical optimization techniques
 
-- Chỉ trả field cần cho màn hình hiện tại.
-- Không trả description dài hoặc nội dung blob trong trang kết quả nếu client không cần.
-- Với scalar keyword/number/date, benchmark fields và docvalue_fields.
-- Chỉ dùng stored_fields khi đã có lý do thiết kế mapping rõ ràng.
-- Dùng _source: false cho endpoint chỉ cần metadata/field values.
-- Giới hạn size, vì chi phí fetch tăng theo số hit và lượng dữ liệu trên mỗi hit.
-- Đo payload response, fetch latency, CPU, heap, disk I/O và indexing/storage overhead.
+- Return only the fields needed for the current screen.
+- Do not return long descriptions or blob content in result list pages if the client does not need them.
+- For scalar keyword/number/date fields, benchmark `fields` and `docvalue_fields`.
+- Use `stored_fields` only when there is a clear mapping design reason.
+- Use `_source: false` for endpoints that only need metadata/field values.
+- Limit `size`, because fetch cost grows with hit count and data volume per hit.
+- Measure response payload, fetch latency, CPU, heap, disk I/O, and indexing/storage overhead.
 
-### 12.2. Đo trên workload đại diện
+### 12.2. Measuring on representative workloads
 
-So sánh các request có cùng query, cùng size, cùng shard và cùng tập document:
+Compare requests with the same query, `size`, shards, and document set:
 
-1. Trả toàn bộ _source.
-2. Lọc _source xuống ba field.
-3. Dùng fields cho keyword/numeric/date.
-4. Dùng docvalue_fields cho các field hỗ trợ.
-5. Dùng stored_fields cho field đã được store.
+1. Return full `_source`.
+2. Filter `_source` down to three fields.
+3. Use `fields` for keyword/numeric/date.
+4. Use `docvalue_fields` for supported fields.
+5. Use `stored_fields` for stored fields.
 
-Đo nhiều lần sau warm-up và ghi P50/P95/P99. Nếu một request trả ít byte hơn nhưng fetch CPU không giảm tương ứng, đó không nhất thiết là lỗi: source filtering có thể vẫn phải xử lý JSON gốc.
+Measure multiple times after warm-up and record P50/P95/P99. If a request returns fewer bytes but fetch CPU does not drop proportionally, that is not necessarily a bug: source filtering may still have to process the original JSON.
 
 ### 12.3. Profile API
 
-Profile API có thể giúp phân tích query/fetch execution trong môi trường chẩn đoán:
+The Profile API can help analyze query/fetch execution in diagnostic environments:
 
 ```http
 GET /product_response_demo/_search
@@ -750,11 +750,11 @@ GET /product_response_demo/_search
 }
 ```
 
-Profile có overhead và không đại diện hoàn toàn cho latency bình thường. Dùng nó để hiểu thành phần thực thi, sau đó benchmark request không bật profile.
+Profiling adds overhead and does not fully represent normal latency. Use it to understand execution components, then benchmark requests without `profile` enabled.
 
-## 13. filter_path không phải source filtering
+## 13. filter_path is not source filtering
 
-Elasticsearch hỗ trợ tham số URL filter_path để lọc **các path trong JSON response**:
+Elasticsearch supports the URL parameter `filter_path` to filter **paths in the JSON response**:
 
 ```http
 GET /product_response_demo/_search?filter_path=hits.hits._id,hits.hits.fields
@@ -767,72 +767,72 @@ GET /product_response_demo/_search?filter_path=hits.hits._id,hits.hits.fields
 }
 ```
 
-Khác biệt:
+Differences:
 
-- _source filtering điều khiển phần JSON document nào được trả trong _source.
-- fields/docvalue_fields/stored_fields yêu cầu dữ liệu field từ index.
-- filter_path lọc cấu trúc JSON của toàn bộ response sau khi Elasticsearch tạo response.
+- `_source` filtering controls which part of the JSON document is returned in `_source`.
+- `fields`/`docvalue_fields`/`stored_fields` request field data from the index.
+- `filter_path` filters the JSON structure of the entire response after Elasticsearch builds it.
 
-filter_path không thay thế source filtering và không phải cơ chế bảo mật field. Nó có thể loại bỏ cả metadata như took, _shards hoặc hits.total khỏi response nếu pattern không giữ lại chúng.
+`filter_path` does not replace source filtering and is not a field security mechanism. It can strip metadata such as `took`, `_shards`, or `hits.total` from the response if the pattern does not retain them.
 
-## 14. Bảo mật: response filtering không phải quyền truy cập field
+## 14. Security: response filtering is not field access control
 
-Một client gửi _source.excludes: ["internal_notes"] chỉ đang yêu cầu server không trả field đó trong request này. Client có thể gửi request khác bỏ excludes nếu quyền API cho phép.
+A client sending `_source.excludes: ["internal_notes"]` is only asking the server not to return that field in that request. The client can send another request omitting `excludes` if API permissions allow.
 
-Với dữ liệu nhạy cảm:
+For sensitive data:
 
-- Áp dụng document-level security và field-level security khi tính năng/giấy phép phù hợp.
-- Dùng role/API key có quyền tối thiểu.
-- Dựng query và danh sách field ở server-side theo quyền của người dùng.
-- Không xem _source filtering, fields hoặc filter_path là authorization.
-- Tránh lưu dữ liệu nhạy cảm trong log request/response hoặc trace.
+- Apply document-level security and field-level security where features/licenses apply.
+- Use roles/API keys with least privilege.
+- Build queries and field lists server-side according to the user's permissions.
+- Do not treat `_source` filtering, `fields`, or `filter_path` as authorization.
+- Avoid storing sensitive data in request/response logs or traces.
 
-Nếu một field không được phép lộ cho một nhóm người dùng, cần chặn bằng chính sách security ở Elasticsearch hoặc tầng ứng dụng đáng tin cậy; đừng dựa vào việc giao diện không hiển thị field đó.
+If a field must not be exposed to a group of users, block it using security policies in Elasticsearch or a trusted application layer; do not rely on the UI hiding the field.
 
-## 15. Lựa chọn cơ chế theo tình huống
+## 15. Choosing a mechanism by scenario
 
-| Nhu cầu | Lựa chọn khởi điểm | Lý do |
+| Requirement | Starting choice | Reason |
 |---|---|---|
-| Trả JSON gần giống document đã index | _source | Giữ cấu trúc và giá trị gốc |
-| Trang danh sách chỉ cần vài path trong document | _source includes | Dễ cấu hình, payload nhỏ |
-| Lấy giá trị theo mapping, muốn date format rõ | fields | Mapping-aware, response chuẩn hóa theo field |
-| Lấy keyword/number/date scalar, không cần source | docvalue_fields | Đọc trực tiếp doc values |
-| Đọc một field được lưu riêng bằng store: true | stored_fields | Truy xuất đúng stored value |
-| Không muốn trả JSON document | _source: false kết hợp fields phù hợp | Giảm response source |
-| Cần bảo toàn thứ tự của mảng/object | _source | Giữ cấu trúc JSON gốc |
-| Cần bảo vệ field nhạy cảm | Field-level/document-level security | Response filtering không phải quyền truy cập |
+| Return JSON closely matching the indexed document | `_source` | Preserves original structure and values |
+| List page needing only a few document paths | `_source` includes | Easy to configure, small payload |
+| Retrieve values per mapping, wanting explicit date format | `fields` | Mapping-aware, normalized per-field response |
+| Retrieve scalar keyword/number/date without source | `docvalue_fields` | Reads doc values directly |
+| Read a field stored separately with `store: true` | `stored_fields` | Retrieves the exact stored value |
+| Avoid returning document JSON | `_source: false` combined with appropriate fields | Eliminates source in response |
+| Preserve order of arrays/objects | `_source` | Preserves original JSON structure |
+| Protect sensitive fields | Field-level/document-level security | Response filtering is not access control |
 
-## 16. Lỗi thường gặp
+## 16. Common mistakes
 
-**Lỗi 1 — Nghĩ _source filtering chỉ đọc đúng vài cột.** Elasticsearch vẫn có thể phải tải và xử lý _source; lợi ích chắc chắn nhất là giảm payload.
+**Mistake 1 — Thinking `_source` filtering only reads a few columns.** Elasticsearch may still need to load and process `_source`; the clearest benefit is payload reduction.
 
-**Lỗi 2 — Nghĩ fields luôn lấy từ doc values.** Fields API có thể dùng _source cho field không có doc values, ví dụ text field.
+**Mistake 2 — Thinking `fields` always reads from doc values.** The Fields API can use `_source` for fields without doc values, such as text fields.
 
-**Lỗi 3 — Dùng docvalue_fields cho text field thông thường.** Text không có doc values mặc định; hãy dùng _source hoặc Fields API.
+**Mistake 3 — Using `docvalue_fields` for standard text fields.** Text has no doc values by default; use `_source` or the Fields API.
 
-**Lỗi 4 — Gọi stored_fields với field chưa có store: true.** Không có stored value để trả; Elasticsearch không tự fallback sang _source.
+**Mistake 4 — Calling `stored_fields` on fields without `store: true`.** There is no stored value to return; Elasticsearch does not fall back to `_source`.
 
-**Lỗi 5 — Bật store: true cho tất cả field.** Có thể tăng dung lượng và chi phí index mà không đem lại lợi ích thực tế.
+**Mistake 5 — Enabling `store: true` for all fields.** It can increase storage and indexing costs with no practical benefit.
 
-**Lỗi 6 — Giả định Fields API trả scalar.** Giá trị trong fields thường được biểu diễn thành mảng, kể cả field đơn trị.
+**Mistake 6 — Assuming the Fields API returns scalars.** Values in `fields` are usually represented as arrays, even for single-valued fields.
 
-**Lỗi 7 — Giả định doc values bảo toàn thứ tự mảng.** Dữ liệu được tối ưu theo kiểu field; nếu thứ tự có ý nghĩa, lấy từ _source.
+**Mistake 7 — Assuming doc values preserve array order.** Data is optimized by field type; if order matters, read from `_source`.
 
-**Lỗi 8 — Nhầm request _source: false với mapping _source.enabled: false.** Một cái chỉ ẩn source trong response, một cái ảnh hưởng việc lưu source trong index.
+**Mistake 8 — Confusing request `_source: false` with mapping `_source.enabled: false`.** One only hides source in the response; the other affects whether source is stored in the index.
 
-**Lỗi 9 — Nghĩ source filtering là bảo mật.** Người gọi có quyền vẫn có thể bỏ điều kiện includes/excludes; dùng security controls.
+**Mistake 9 — Thinking source filtering is security.** Authorized callers can still omit `includes`/`excludes`; use security controls.
 
-**Lỗi 10 — Nhầm filter_path với source filtering.** Nó lọc JSON response, không quyết định field nào được lấy từ document.
+**Mistake 10 — Confusing `filter_path` with source filtering.** It filters the JSON response, not which fields are retrieved from documents.
 
-**Lỗi 11 — Tắt _source chỉ để giảm response.** Dùng request-level _source: false nếu mục tiêu chỉ là không trả source; tắt ở mapping ảnh hưởng reindex/update/debugging.
+**Mistake 11 — Disabling `_source` just to shrink responses.** Use request-level `_source: false` if the goal is only to omit source; disabling it in the mapping impacts reindexing/updates/debugging.
 
-**Lỗi 12 — So sánh hiệu năng chỉ bằng kích thước response.** Cần đo fetch latency, CPU, I/O, dung lượng index và throughput.
+**Mistake 12 — Comparing performance by response size alone.** Measure fetch latency, CPU, I/O, index storage, and throughput.
 
-## 17. Tích hợp ứng dụng Java và Spring Data Elasticsearch
+## 17. Java and Spring Data Elasticsearch integration
 
-Ở tầng Java, Search API Client cung cấp các tùy chọn tương ứng với source configuration, fields, docvalue fields và stored fields trong search request. Khi xây builder, hãy đối chiếu tên phương thức với phiên bản Java API Client đang dùng; request REST ở các phần trên là cách kiểm chứng trực tiếp semantics.
+At the Java layer, the Search API Client provides options corresponding to source configuration, fields, docvalue fields, and stored fields in the search request. When building requests, verify method names against the version of the Java API Client in use; the REST requests above serve as the direct reference for semantics.
 
-Ví dụ minh họa với Elasticsearch Java API Client 8.x:
+Illustrative example with Elasticsearch Java API Client 8.x:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -869,105 +869,105 @@ public class ProductSearchReader {
 }
 ```
 
-ProductDocument là DTO do ứng dụng định nghĩa cho phần _source. Các giá trị trả trong fields vẫn cần được đọc từ hit fields thay vì giả định chúng tự động trở thành thuộc tính của DTO _source. Builder có thể thay đổi nhẹ giữa các bản client; giữ REST request làm chuẩn để kiểm chứng hành vi thực tế.
+`ProductDocument` is an application-defined DTO for the `_source` portion. Values returned in `fields` still need to be read from hit fields rather than assuming they automatically populate properties on the `_source` DTO. Builders may vary slightly between client versions; keep the REST request as the benchmark to verify actual behavior.
 
-Một service thường nên định nghĩa các response profile theo use case:
+A service should usually define response profiles per use case:
 
-| Use case | Dữ liệu yêu cầu |
+| Use case | Requested data |
 |---|---|
-| Product card | sku, title, price_vnd, status |
-| Product detail | _source gồm thông tin công khai cần hiển thị |
-| Export báo cáo | Field số/ngày/keyword qua fields hoặc docvalue_fields |
-| Admin migration | _source đầy đủ hoặc các field được chọn để đối soát |
-| Internal audit | Chỉ field được cấp quyền, có thể dùng stored fields khi mapping thiết kế rõ |
+| Product card | `sku`, `title`, `price_vnd`, `status` |
+| Product detail | `_source` containing public information needed for display |
+| Report export | Numeric/date/keyword fields via `fields` or `docvalue_fields` |
+| Admin migration | Full `_source` or selected fields for reconciliation |
+| Internal audit | Authorized fields only, potentially using stored fields when mapping is explicitly designed |
 
-Với Spring Data Elasticsearch, có thể dùng native query hoặc API search tương ứng để đặt source filter và field retrieval options. Không nên dựa vào một repository method mặc định nếu endpoint cần kiểm soát response payload chi tiết. Hãy kiểm thử JSON response thực tế vì kiểu DTO và cách map fields có thể khác _source.
+With Spring Data Elasticsearch, you can use native queries or corresponding search APIs to set source filters and field retrieval options. Do not rely on a default repository method if an endpoint needs granular control over the response payload. Test the actual JSON response because DTO types and `fields` mapping can differ from `_source`.
 
-### 17.1. Thiết kế DTO tách khỏi _source
+### 17.1. Designing DTOs separate from _source
 
-Không nhất thiết phải ánh xạ mọi response hit trực tiếp thành entity lưu trữ. Có thể tạo DTO riêng cho:
+You do not have to map every hit response directly into the storage entity. You can create separate DTOs for:
 
-- Danh sách kết quả chỉ chứa field công khai.
-- Chi tiết sản phẩm có nested/object cần thiết.
-- Báo cáo với giá trị date/number theo format API.
+- Result lists containing only public fields.
+- Product details with required nested/object structures.
+- Reports with date/number values formatted per API contracts.
 
-Tách DTO giúp API không vô tình phụ thuộc vào toàn bộ schema nội bộ của index và tránh gửi field không cần thiết.
+Separating DTOs keeps the API from accidentally coupling to the entire internal index schema and avoids sending unnecessary fields.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài 1 — Lọc _source
+### Exercise 1 — Filtering _source
 
-Chạy search trả toàn bộ _source, sau đó chỉ include sku, title, price_vnd. So sánh cấu trúc JSON và kích thước response.
+Run a search returning full `_source`, then include only `sku`, `title`, and `price_vnd`. Compare JSON structure and response size.
 
-**Kết quả mong đợi:** hiểu source filtering thay đổi payload, không xóa dữ liệu khỏi index.
+**Expected result:** understand that source filtering changes the payload without deleting data from the index.
 
-### Bài 2 — Includes và excludes
+### Exercise 2 — Includes and excludes
 
-Yêu cầu attributes.* nhưng exclude attributes.weight_gram. Kiểm tra object trả về có đúng field mong muốn.
+Request `attributes.*` while excluding `attributes.weight_gram`. Verify the returned object contains only the expected fields.
 
-**Kết quả mong đợi:** biết dùng path cho object và wildcard có kiểm soát.
+**Expected result:** know how to use object paths and controlled wildcards.
 
-### Bài 3 — Fields API
+### Exercise 3 — Fields API
 
-Tắt _source, yêu cầu sku, price_vnd, created_at, attributes.color. Quan sát cấu trúc fields và kiểu giá trị.
+Disable `_source`, request `sku`, `price_vnd`, `created_at`, and `attributes.color`. Observe the `fields` structure and value types.
 
-**Kết quả mong đợi:** hiểu Fields API trả giá trị theo mapping và thường dùng mảng.
+**Expected result:** understand that the Fields API returns values per mapping and usually uses arrays.
 
-### Bài 4 — Doc values
+### Exercise 4 — Doc values
 
-Yêu cầu sku, price_vnd, created_at bằng docvalue_fields; thử hai format ngày. Sau đó thử field text title và giải thích vì sao không phù hợp.
+Request `sku`, `price_vnd`, and `created_at` using `docvalue_fields`; test two date formats. Then try the text field `title` and explain why it is unsuitable.
 
-**Kết quả mong đợi:** phân biệt field hỗ trợ doc values với text field.
+**Expected result:** distinguish fields supporting doc values from text fields.
 
-### Bài 5 — Stored fields
+### Exercise 5 — Stored fields
 
-Yêu cầu legacy_code, sau đó yêu cầu title qua stored_fields. Kiểm tra mapping và giải thích vì sao chỉ legacy_code được trả về.
+Request `legacy_code`, then request `title` via `stored_fields`. Check the mapping and explain why only `legacy_code` is returned.
 
-**Kết quả mong đợi:** hiểu yêu cầu store: true từ lúc index.
+**Expected result:** understand the `store: true` requirement at index time.
 
-### Bài 6 — Kết hợp bốn cơ chế
+### Exercise 6 — Combining all four mechanisms
 
-Trong cùng một search request, dùng _source filtering, fields, docvalue_fields và stored_fields. Xác định mỗi phần response đến từ cơ chế nào.
+In a single search request, use `_source` filtering, `fields`, `docvalue_fields`, and `stored_fields`. Identify which mechanism produced each part of the response.
 
-**Kết quả mong đợi:** đọc response mà không nhầm giá trị gốc và giá trị mapped.
+**Expected result:** read responses without confusing original values with mapped values.
 
-### Bài 7 — Đo hiệu năng
+### Exercise 7 — Measuring performance
 
-Dùng cùng query và size, so sánh toàn _source, source filtering, fields và docvalue_fields. Ghi response bytes, p50/p95 latency và các chỉ số tài nguyên liên quan.
+Using the same query and size, compare full `_source`, source filtering, `fields`, and `docvalue_fields`. Record response bytes, p50/p95 latency, and related resource metrics.
 
-**Kết quả mong đợi:** chọn cách trả field dựa trên workload thay vì giả định.
+**Expected result:** choose field retrieval methods based on workload rather than assumptions.
 
-### Bài 8 — Bảo vệ dữ liệu
+### Exercise 8 — Protecting data
 
-Thiết kế endpoint chỉ trả field công khai và mô tả cách ngăn client tự yêu cầu internal_notes.
+Design an endpoint that only returns public fields and describe how to prevent clients from requesting `internal_notes` on their own.
 
-**Kết quả mong đợi:** phân biệt response shaping với field-level authorization.
+**Expected result:** distinguish response shaping from field-level authorization.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. _source lưu và trả loại dữ liệu gì?
-2. Source filtering thay đổi dữ liệu trong index hay chỉ response?
-3. Vì sao source filtering vẫn có thể cần đọc/giải nén _source?
-4. Fields API khác _source ở điểm nào?
-5. Vì sao fields thường trả mảng ngay cả với field đơn trị?
-6. Khi nào Fields API có thể đọc giá trị từ _source?
-7. Doc values là cấu trúc dữ liệu theo hướng nào?
-8. Những kiểu field nào thường phù hợp với docvalue_fields?
-9. Vì sao text field thông thường không dùng được docvalue_fields?
-10. store: true cần được khai báo ở thời điểm nào?
-11. stored_fields có tự fallback sang _source không?
-12. Vì sao không nên bật store cho mọi field?
-13. Request _source: false khác mapping _source.enabled: false như thế nào?
-14. Tại sao tắt _source ở mapping ảnh hưởng reindex/update?
-15. Khi nào nên giữ dữ liệu từ _source để bảo toàn thứ tự mảng?
-16. filter_path khác _source filtering thế nào?
-17. Source filtering có phải cơ chế bảo mật field không?
-18. Có thể kết hợp fields, docvalue_fields và stored_fields trong cùng request không?
-19. Nên đo những chỉ số nào khi so sánh fetch strategies?
-20. Vì sao DTO cho kết quả tìm kiếm nên tách khỏi entity _source đầy đủ?
+1. What type of data does `_source` store and return?
+2. Does source filtering change data in the index or only the response?
+3. Why might source filtering still require reading/decompressing `_source`?
+4. How does the Fields API differ from `_source`?
+5. Why does `fields` usually return arrays even for single-valued fields?
+6. When can the Fields API read values from `_source`?
+7. What orientation of data structure are doc values?
+8. Which field types are typically suitable for `docvalue_fields`?
+9. Why cannot standard text fields use `docvalue_fields`?
+10. When must `store: true` be declared?
+11. Does `stored_fields` automatically fall back to `_source`?
+12. Why should you not enable `store` for every field?
+13. How does request `_source: false` differ from mapping `_source.enabled: false`?
+14. Why does disabling `_source` in the mapping affect reindexing/updates?
+15. When should you keep data from `_source` to preserve array order?
+16. How does `filter_path` differ from `_source` filtering?
+17. Is source filtering a field security mechanism?
+18. Can `fields`, `docvalue_fields`, and `stored_fields` be combined in the same request?
+19. Which metrics should be measured when comparing fetch strategies?
+20. Why should search result DTOs be separated from the full `_source` entity?
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-Hãy bắt đầu từ dữ liệu API thực sự cần. Dùng **_source filtering** khi cần một phần JSON gốc; dùng **fields** khi muốn giá trị theo mapping; dùng **docvalue_fields** cho field có doc values và cần truy xuất trực tiếp; dùng **stored_fields** khi mapping đã chủ động lưu riêng field bằng store: true.
+Start from the data the API actually needs. Use **_source filtering** when you need part of the original JSON; use **fields** when you want mapping-based values; use **docvalue_fields** for fields with doc values that need direct retrieval; and use **stored_fields** when the mapping deliberately stores specific fields separately via `store: true`.
 
-Các cơ chế có thể phối hợp, nhưng không cùng nguồn dữ liệu và không có cùng chi phí. Request-level _source: false chỉ ẩn source khỏi response; mapping-level tắt _source ảnh hưởng khả năng vận hành lâu dài. Response filtering cũng không phải authorization. Khi tích hợp vào Java/Spring Data Elasticsearch, hãy thiết kế DTO theo từng use case và benchmark fetch phase bằng dữ liệu đại diện trước khi tối ưu production.
+The mechanisms can be combined, but they do not share the same data source or cost. Request-level `_source: false` only hides source from the response; mapping-level disabling of `_source` affects long-term operability. Response filtering is also not authorization. When integrating with Java/Spring Data Elasticsearch, design DTOs per use case and benchmark the fetch phase on representative data before optimizing production.

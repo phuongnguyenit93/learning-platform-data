@@ -1,51 +1,51 @@
-# Tài liệu hóa đầu vào, đầu ra và những bảo đảm của dịch vụ
+# Documenting Service Inputs, Outputs, and Guarantees
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong kiến trúc microservices, một dịch vụ không chỉ là chương trình có endpoint. Nó là một **đơn vị chịu trách nhiệm** cho năng lực nghiệp vụ và công bố cách những thành phần khác có thể tương tác với mình. Khi các nhóm triển khai độc lập, điều giữ hệ thống hoạt động ổn định là **hợp đồng dịch vụ** (*service contract*) có thể hiểu, kiểm thử và tiến hóa an toàn.
+In a microservices architecture, a service is not merely a program with endpoints. It is an **accountable unit** for a business capability that publishes how other components may interact with it. When teams deploy independently, what keeps the overall system stable is a **service contract** that can be understood, tested, and evolved safely.
 
-Tài liệu dịch vụ cần trả lời ba nhóm câu hỏi:
+Service documentation must answer three groups of questions:
 
-1. **Đầu vào:** Ai được gọi? Gọi ở đâu? Phải gửi những trường nào, kiểu dữ liệu, phạm vi giá trị, tiền điều kiện và cơ chế xác thực ra sao?
-2. **Đầu ra:** Người gọi nhận kết quả nào? Mã trạng thái, schema, lỗi, sự kiện, hiệu ứng nghiệp vụ và thông tin tương quan được biểu diễn thế nào?
-3. **Bảo đảm:** Sau khi lời gọi được chấp nhận hoặc hoàn tất, dịch vụ cam kết điều gì về tính đúng đắn, trạng thái, idempotency, nhất quán, thời gian phản hồi, khả dụng và khả năng tương thích?
+1. **Inputs:** Who may call? Where do they call? What fields, data types, value ranges, preconditions, and authentication mechanisms are required?
+2. **Outputs:** What results does the caller receive? How are status codes, schemas, errors, events, business effects, and correlation metadata represented?
+3. **Guarantees:** Once a call is accepted or completed, what does the service promise regarding correctness, state, idempotency, consistency, latency, availability, and compatibility?
 
-**Điểm cốt lõi:** người dùng của một dịch vụ phải biết điều gì *được bảo đảm* và điều gì *có thể xảy ra*, kể cả khi mạng mất kết nối hoặc dữ liệu được cập nhật bất đồng bộ. Các bảo đảm cần đủ chính xác để kiểm thử được.
+**Core takeaway:** consumers of a service must know what *is guaranteed* and what *can happen*, even when networks drop or data updates asynchronously. Guarantees must be precise enough to be testable.
 
-Bài học hướng đến việc tạo một bản mô tả đủ dùng cho thiết kế, triển khai, code review, tích hợp, vận hành và xử lý sự cố. Ví dụ xuyên suốt sử dụng dịch vụ **Inventory Reservation** (giữ trước tồn kho) trong hệ thống bán hàng; tên, thời lượng, mã lỗi và ngưỡng vận hành đều là **giả định minh họa**, không phải mặc định áp dụng cho mọi hệ thống.
+This lesson aims to produce documentation sufficient for design, implementation, code review, integration, operations, and incident response. The running example uses an **Inventory Reservation** service in an e-commerce platform; all names, durations, error codes, and operational thresholds are **illustrative assumptions**, not universal defaults.
 
-## 2. Hợp đồng dịch vụ gồm những lớp nào?
+## 2. What Layers Comprise a Service Contract?
 
-Hợp đồng không chỉ là danh sách URL. Nó gồm các lớp bổ sung cho nhau:
+A contract is more than a list of URLs. It consists of complementary layers:
 
-| Lớp hợp đồng | Nội dung cần công bố | Người sử dụng |
+| Contract Layer | Content to Publish | Audience |
 |---|---|---|
-| Năng lực và trách nhiệm | Dịch vụ sở hữu hành vi, dữ liệu và bất biến nào | Kiến trúc sư, domain expert, đội tích hợp |
-| Giao diện đồng bộ | HTTP/gRPC method, path, request, response, mã lỗi | Client, frontend, service tiêu thụ |
-| Giao diện bất đồng bộ | Event/command, topic, schema, điều kiện phát và cách giao | Consumer, đội nền tảng |
-| Ngữ nghĩa nghiệp vụ | Tiền điều kiện, hậu điều kiện, trạng thái và cách xử lý xung đột | Product Owner, QA, developer |
-| Bảo đảm dữ liệu | Atomicity, consistency, idempotency, ordering, độ trễ đồng bộ | Developer, DBA, đội tích hợp |
-| Bảo đảm vận hành | SLO, timeout, giới hạn tải, retry, circuit breaking, quota | SRE, đội on-call, client |
-| Bảo mật và quyền | Xác thực, phân quyền, tenant isolation, dữ liệu nhạy cảm | Security, platform, consumer |
-| Tiến hóa và tương thích | Version, deprecated fields, migration, kiểm thử contract | Các nhóm triển khai độc lập |
+| Capabilities and responsibilities | Which behaviors, data, and invariants the service owns | Architects, domain experts, integration teams |
+| Synchronous interface | HTTP/gRPC methods, paths, requests, responses, error codes | Clients, frontends, consuming services |
+| Asynchronous interface | Events/commands, topics, schemas, emission conditions, delivery semantics | Consumers, platform teams |
+| Business semantics | Preconditions, postconditions, states, conflict handling | Product Owners, QA, developers |
+| Data guarantees | Atomicity, consistency, idempotency, ordering, sync lag | Developers, DBAs, integration teams |
+| Operational guarantees | SLOs, timeouts, load limits, retries, circuit breaking, quotas | SREs, on-call teams, clients |
+| Security and access | Authentication, authorization, tenant isolation, sensitive data | Security, platform, consumers |
+| Evolution and compatibility | Versioning, deprecated fields, migrations, contract tests | Independently deploying teams |
 
-Không phải mọi hệ thống đều cần tài liệu dài. Tuy nhiên, các thông tin **có thể làm client hiểu sai hoặc gây mất dữ liệu** phải được ghi rõ: ai là nguồn sự thật, khi nào thao tác được coi là thành công, liệu retry có an toàn và kết quả nào có thể đến trễ.
+Not every system needs lengthy documentation. Still, any details that **could mislead clients or cause data loss** must be explicit: who is the source of truth, when an operation counts as succeeded, whether retries are safe, and which outcomes may arrive late.
 
-Một số thuật ngữ cần phân biệt:
+Key terms to distinguish:
 
-- **API specification** mô tả hình dạng giao thức và schema, chẳng hạn OpenAPI cho HTTP và AsyncAPI cho message.
-- **Contract nghiệp vụ** mô tả hành vi và bất biến, như “một đơn vị tồn kho không thể được giữ hai lần”.
-- **SLO** là mục tiêu chất lượng nội bộ được đo trong một khoảng thời gian; **SLA** là cam kết có tính thỏa thuận với bên sử dụng và có thể kèm chế tài.
-- **Runbook** hướng dẫn vận hành, xử lý sự cố và cách phản ứng khi bảo đảm bị đe dọa.
+- **API specification** describes protocol shape and schemas—such as OpenAPI for HTTP and AsyncAPI for messaging.
+- **Business contract** describes behaviors and invariants, such as “one unit of stock cannot be reserved twice.”
+- **SLO** is an internal quality target measured over a time window; **SLA** is a formal agreement with consumers that may carry penalties.
+- **Runbook** documents operational procedures, incident handling, and responses when guarantees are threatened.
 
-## 3. Bắt đầu bằng thẻ mô tả dịch vụ
+## 3. Start with a Service Overview Card
 
-Trước khi viết từng endpoint, ghi một trang giới thiệu:
+Before documenting individual endpoints, write a one-page overview:
 
 ```yaml
 service:
   name: inventory-reservation
-  purpose: "Giữ tồn kho tạm thời cho đơn hàng trước khi xác nhận"
+  purpose: "Temporarily reserve inventory for orders prior to confirmation"
   owner_team: "Inventory Team"
   business_capability: "Inventory allocation"
   source_of_truth:
@@ -60,32 +60,32 @@ service:
       - "inventory.reservation.created.v1"
       - "inventory.reservation.expired.v1"
   critical_invariant:
-    - "Không cấp hai lượt giữ hợp lệ cho cùng một đơn vị tồn kho"
+    - "Never issue two valid reservations for the same unit of inventory"
   support:
-    runbook: "<đường dẫn runbook>"
-    metrics: "<đường dẫn dashboard>"
+    runbook: "<runbook link>"
+    metrics: "<dashboard link>"
 ```
 
-Những đường dẫn trong mẫu là chỗ điền thực tế, không phải endpoint đang tồn tại.
+The paths in this template are placeholders to fill in, not live endpoints.
 
-Đặc biệt phải ghi **dịch vụ không sở hữu gì**. Ví dụ, Reservation có thể nhận `orderId` để liên hệ nghiệp vụ nhưng không có quyền tự thay đổi trạng thái Order do Checkout sở hữu. Đó là cách ngăn ranh giới dịch vụ bị xói mòn thành shared database hoặc “mọi service đều có thể sửa mọi dữ liệu”.
+Specifically document **what the service does not own**. For instance, Reservation can accept an `orderId` for business correlation yet has no authority to alter Order state owned by Checkout. That prevents service boundaries from eroding into a shared database or “every service mutating every piece of data.”
 
-## 4. Tài liệu hóa đầu vào
+## 4. Documenting Inputs
 
-### 4.1. Danh tính thao tác và cách gọi
+### 4.1. Operation Identity and Invocation Rules
 
-Mỗi operation nên ghi:
+Each operation should document:
 
-- Tên và mục đích nghiệp vụ; bên nào được phép sử dụng.
-- Giao thức, method, URL/topic, version, content type và encoding.
-- Xác thực (ví dụ OAuth2 access token hoặc mTLS) và quyền thực hiện.
-- Request body, path/query/header, trường bắt buộc hay tùy chọn.
-- Kiểu dữ liệu, đơn vị, định dạng, độ dài, phạm vi hợp lệ và giá trị mặc định.
-- Quy tắc kiểm tra chéo nhiều trường; yêu cầu trạng thái hiện tại.
-- Idempotency key, correlation/request ID và cơ chế truyền context.
-- Giới hạn kích thước request, deadline và rate limit nếu áp dụng.
+- Business name and purpose; who is authorized to invoke it.
+- Protocol, method, URL/topic, version, content type, and encoding.
+- Authentication (e.g., OAuth2 access token or mTLS) and authorization permissions.
+- Request body, path/query/header parameters, and required vs. optional fields.
+- Data types, units, formats, lengths, valid ranges, and default values.
+- Cross-field validation rules and required current states.
+- Idempotency keys, correlation/request IDs, and context propagation mechanisms.
+- Request size limits, deadlines, and rate limits where applicable.
 
-**Ví dụ yêu cầu tạo lượt giữ hàng:**
+**Example request to create a stock reservation:**
 
 ```http
 POST /v1/reservations HTTP/1.1
@@ -100,38 +100,38 @@ Idempotency-Key: order-8472-line-1
 }
 ```
 
-Các giá trị trong ví dụ chỉ mang tính minh họa. Với hệ thống nhiều tenant, tenant phải được xác định từ danh tính được xác thực hoặc cơ chế tin cậy đã thiết kế; không được mặc nhiên tin một `tenantId` do client tùy ý nhập.
+Values above are illustrative. In multi-tenant systems, the tenant must be derived from verified identity or a trusted mechanism—never blindly trust an arbitrary client-supplied `tenantId`.
 
-### 4.2. Bảng hợp đồng đầu vào
+### 4.2. Input Contract Table
 
-| Trường | Kiểu | Bắt buộc | Ràng buộc | Ý nghĩa |
+| Field | Type | Required | Constraints | Meaning |
 |---|---|---|---|---|
-| `orderId` | string | Có | ID không rỗng, thuộc phạm vi được ủy quyền | Đơn hàng yêu cầu giữ tồn kho |
-| `sku` | string | Có | SKU đang được hỗ trợ | Loại hàng cần giữ |
-| `quantity` | integer | Có | 1–100 trong ví dụ | Số lượng đơn vị |
-| `Authorization` | header | Có | Bearer token hợp lệ với scope thích hợp | Danh tính/quyền caller |
-| `Idempotency-Key` | header | Có | Không rỗng, duy nhất theo caller và thao tác trong cửa sổ lưu trữ | Nhận diện thao tác logic khi retry |
-| `X-Correlation-Id` | header | Không | Nếu có phải đúng định dạng cho phép | Truy vết qua dịch vụ |
+| `orderId` | string | Yes | Non-empty ID within authorized scope | Order requesting stock reservation |
+| `sku` | string | Yes | Supported SKU | Product SKU to reserve |
+| `quantity` | integer | Yes | 1–100 in this example | Number of units |
+| `Authorization` | header | Yes | Valid Bearer token with required scope | Caller identity/permissions |
+| `Idempotency-Key` | header | Yes | Non-empty, unique per caller and operation within retention window | Identifies logical operation on retry |
+| `X-Correlation-Id` | header | No | Must match allowed format if provided | Cross-service tracing |
 
-Các ngưỡng như 1–100 chỉ nên xuất hiện khi có quyết định nghiệp vụ và được thực thi đồng nhất. Nếu tài liệu nói “số lượng dương” nhưng server chấp nhận 0 hoặc số âm, hợp đồng mất giá trị.
+Thresholds such as 1–100 should appear only when backed by a business decision and enforced uniformly. If docs state “positive quantity” yet the server accepts `0` or negatives, the contract loses credibility.
 
-### 4.3. Tiền điều kiện (preconditions)
+### 4.3. Preconditions
 
-Các trường hợp phải thỏa trước khi thao tác có hiệu lực:
+Conditions that must hold before the operation takes effect:
 
-1. Caller được xác thực và có quyền giữ tồn kho cho đơn hàng đó.
-2. SKU tồn tại, đang cho phép giữ hàng và số lượng hợp lệ.
-3. Yêu cầu chưa vi phạm hạn mức nghiệp vụ và chính sách chống lạm dụng.
-4. Dịch vụ có thẩm quyền xác định tồn kho có thể giữ.
-5. Idempotency key không được dùng cho **nội dung khác** trong cùng phạm vi khóa.
+1. Caller is authenticated and authorized to reserve inventory for that order.
+2. SKU exists, allows reservations, and quantity is valid.
+3. Request does not violate business caps or anti-abuse policies.
+4. Authoritative service determines sufficient stock is available to reserve.
+5. Idempotency key is not reused for **different content** within the same key scope.
 
-Phân biệt **kiểm tra cú pháp** với **điều kiện nghiệp vụ**. `quantity = -3` là đầu vào không hợp lệ; `quantity = 3` nhưng chỉ còn hai món là xung đột nghiệp vụ. Hai trường hợp có thể cần mã lỗi và hành động client khác nhau.
+Distinguish **syntax checks** from **business preconditions**. `quantity = -3` is invalid input; `quantity = 3` when only two units remain is a business conflict. The two cases may require different error codes and client actions.
 
-## 5. Tài liệu hóa đầu ra
+## 5. Documenting Outputs
 
-### 5.1. Kết quả thành công
+### 5.1. Success Results
 
-Với ví dụ này, `201 Created` có ý nghĩa: **bản ghi giữ hàng đã được tạo và cam kết trong nguồn dữ liệu chính của Reservation**. Nếu thao tác chỉ đưa việc xử lý vào hàng đợi mà chưa cấp giữ hàng, nên dùng ngữ nghĩa như `202 Accepted` và cung cấp cơ chế kiểm tra trạng thái; không tuyên bố “đã giữ thành công” khi mới nhận yêu cầu.
+In this example, `201 Created` means: **the reservation record has been created and committed in Reservation's authoritative store**. If the operation merely enqueues work without allocating stock yet, use semantics like `202 Accepted` with a status-lookup mechanism; never claim “reserved successfully” upon mere receipt.
 
 ```http
 HTTP/1.1 201 Created
@@ -149,23 +149,23 @@ Content-Type: application/json
 }
 ```
 
-Tài liệu phải nói rõ ý nghĩa từng trường:
+Documentation must clarify the meaning of every field:
 
-| Trường đầu ra | Ý nghĩa và bảo đảm |
+| Output Field | Meaning and Guarantee |
 |---|---|
-| `reservationId` | Định danh lượt giữ; ổn định trong vòng đời bản ghi |
-| `orderId` | Đơn liên quan; không khẳng định Order đã thanh toán |
-| `sku`, `quantity` | Nội dung giữ được chấp thuận |
-| `status` | Trạng thái nghiệp vụ theo mô hình công bố |
-| `createdAt` | Thời điểm dịch vụ ghi nhận lượt giữ |
-| `expiresAt` | Thời điểm hết hiệu lực theo đồng hồ phía server; dùng UTC ISO 8601 |
-| `Location` | Địa chỉ truy vấn trạng thái chính thức |
+| `reservationId` | Reservation identifier; immutable across the record's lifecycle |
+| `orderId` | Associated order; does not imply the Order is paid |
+| `sku`, `quantity` | Approved reservation content |
+| `status` | Business state per published lifecycle model |
+| `createdAt` | Timestamp when the service recorded the reservation |
+| `expiresAt` | Expiration timestamp by server clock; UTC ISO 8601 |
+| `Location` | URI to query authoritative status |
 
-Mỗi trường cần xác định có thể null không, có thể thay đổi trong tương lai không, đơn vị/thời gian/múi giờ gì, và có phải thông tin nhạy cảm không. **Response schema đúng cú pháp không đủ** nếu client chưa biết trạng thái nào là cuối cùng.
+For each field, specify nullability, mutability, units/time/timezone, and sensitivity. **A syntactically valid response schema is not enough** if clients do not know which statuses are terminal.
 
-### 5.2. Trạng thái và chuyển trạng thái
+### 5.2. States and State Transitions
 
-Ví dụ vòng đời:
+Illustrative lifecycle:
 
 ```text
         POST /reservations
@@ -177,126 +177,126 @@ Ví dụ vòng đời:
         v       |          v
      CONFIRMED  |       RELEASED
                 |
-            hết hạn
+             expires
                 v
              EXPIRED
 ```
 
-Một tài liệu rõ ràng phải phân biệt thao tác nào nằm trong API hiện tại với thao tác nào là workflow ở nội bộ hoặc API khác. Nếu chỉ công bố `POST` và `GET`, không nên khiến client tưởng rằng `confirm` hoặc `release` đã có endpoint công khai.
+Clear documentation distinguishes operations exposed in the current API from internal workflows or separate APIs. If only `POST` and `GET` are published, do not mislead clients into thinking `confirm` or `release` have public endpoints.
 
-Ví dụ bảo đảm hết hạn: sau `expiresAt`, hệ thống từ chối mọi nỗ lực xác nhận lượt giữ ngay cả khi job dọn dẹp bản ghi chưa chạy. Việc cập nhật trạng thái hiển thị `EXPIRED` có thể diễn ra bất đồng bộ nếu hợp đồng quy định như vậy. Cần nêu rõ trạng thái nào có thể quan sát được sau hạn và cơ chế đọc trạng thái hiệu lực.
+Example expiration guarantee: after `expiresAt`, the system rejects any attempt to confirm the reservation even if a cleanup job has not run yet. Updating the displayed status to `EXPIRED` may happen asynchronously if the contract specifies so. State clearly which status is observable post-expiry and how effective status is read.
 
-### 5.3. Lỗi được máy và người hiểu
+### 5.3. Machine- and Human-Readable Errors
 
-Thiết kế một **error envelope** thống nhất:
+Design a consistent **error envelope**:
 
 ```json
 {
   "code": "STOCK_NOT_AVAILABLE",
-  "message": "Không đủ tồn kho khả dụng để giữ số lượng yêu cầu",
+  "message": "Insufficient available stock to reserve the requested quantity",
   "correlationId": "req_ab12",
   "retryable": false
 }
 ```
 
-Không nên dựa vào chuỗi `message` để phân nhánh logic client; `code` mới là giá trị ổn định được tài liệu hóa. `correlationId` giúp hỗ trợ truy vết nhưng không tiết lộ token hay dữ liệu nhạy cảm.
+Clients should never branch logic on the `message` string; `code` is the stable documented identifier. `correlationId` aids tracing without exposing tokens or sensitive data.
 
-| HTTP status | Mã lỗi ví dụ | Nguyên nhân | Hành động client |
+| HTTP Status | Example Error Code | Cause | Client Action |
 |---|---|---|---|
-| 400 | `MALFORMED_REQUEST` | JSON không phân tích được | Sửa cấu trúc request |
-| 401 | `UNAUTHENTICATED` | Thiếu hoặc sai thông tin xác thực | Xin token hợp lệ |
-| 403 | `FORBIDDEN` | Không đủ quyền thực hiện | Không retry y nguyên |
-| 404 | `SKU_NOT_FOUND` | SKU không tồn tại/không truy cập được | Kiểm tra SKU theo quyền |
-| 409 | `STOCK_NOT_AVAILABLE` | Không đáp ứng lượng giữ yêu cầu | Thay số lượng hoặc thông báo hết hàng |
-| 409 | `IDEMPOTENCY_KEY_REUSED` | Dùng cùng key với payload khác | Không tái sử dụng key cho yêu cầu khác |
-| 422 | `INVALID_QUANTITY` | Số lượng ngoài quy tắc nghiệp vụ | Sửa trường đầu vào |
-| 429 | `RATE_LIMITED` | Vượt hạn mức được công bố | Chờ theo `Retry-After` nếu được cung cấp |
-| 500 | `INTERNAL_ERROR` | Lỗi ngoài dự kiến | Có thể tra trạng thái trước khi retry |
-| 503 | `SERVICE_UNAVAILABLE` | Service không thể phục vụ tạm thời | Backoff, giới hạn retry, kiểm tra trạng thái |
+| 400 | `MALFORMED_REQUEST` | Unparseable JSON | Fix request structure |
+| 401 | `UNAUTHENTICATED` | Missing or invalid credentials | Obtain valid token |
+| 403 | `FORBIDDEN` | Insufficient permissions | Do not retry identically |
+| 404 | `SKU_NOT_FOUND` | SKU missing or inaccessible | Verify SKU per permissions |
+| 409 | `STOCK_NOT_AVAILABLE` | Cannot satisfy requested reservation quantity | Adjust quantity or report out of stock |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | Same key used with different payload | Do not reuse keys across distinct requests |
+| 422 | `INVALID_QUANTITY` | Quantity outside business rules | Fix input field |
+| 429 | `RATE_LIMITED` | Published rate limit exceeded | Wait per `Retry-After` if provided |
+| 500 | `INTERNAL_ERROR` | Unexpected failure | May query status before retrying |
+| 503 | `SERVICE_UNAVAILABLE` | Service temporarily unavailable | Backoff, bounded retries, check status |
 
-Mã HTTP và error code là ví dụ thiết kế, cần thống nhất với tiêu chuẩn API thực tế. Không trả stack trace, SQL hay bí mật hệ thống cho caller. Hạn chế leak sự tồn tại của dữ liệu khác tenant khi phân biệt 403 và 404.
+HTTP statuses and error codes are design examples and must align with actual API standards. Never return stack traces, SQL, or system secrets to callers. Avoid leaking cross-tenant resource existence when choosing between `403` and `404`.
 
-## 6. Tài liệu hóa những bảo đảm nghiệp vụ
+## 6. Documenting Business Guarantees
 
-Phần này trả lời câu hỏi khó nhất: **người tiêu thụ có thể tin điều gì sau mỗi kết quả quan sát được?**
+This section answers the hardest question: **what can consumers rely on after each observed outcome?**
 
-### 6.1. Tiền điều kiện, hậu điều kiện và bất biến
+### 6.1. Preconditions, Postconditions, and Invariants
 
-- **Tiền điều kiện:** request hợp lệ, caller có quyền, tồn kho khả dụng đủ.
-- **Hậu điều kiện khi thành công:** tồn tại một reservation `ACTIVE` với đúng SKU và số lượng yêu cầu; số lượng có thể cấp tiếp đã giảm tương ứng theo nguồn dữ liệu có thẩm quyền.
-- **Bất biến:** tổng lượng đã bán/giữ còn hiệu lực không vượt quá tồn kho có thể phân bổ trong phạm vi định nghĩa của dịch vụ.
-- **Khi thất bại nghiệp vụ:** nếu trả lỗi `STOCK_NOT_AVAILABLE` trước khi cấp giữ, không tạo reservation có hiệu lực cho yêu cầu này.
+- **Preconditions:** valid request, authorized caller, sufficient available stock.
+- **Postconditions on success:** an `ACTIVE` reservation exists for the exact SKU and requested quantity; remaining available-to-allocate stock has decreased accordingly in the authoritative store.
+- **Invariant:** total sold/active-reserved units never exceed allocatable inventory within the service's defined scope.
+- **On business failure:** if `STOCK_NOT_AVAILABLE` is returned prior to allocation, no active reservation is created for this request.
 
-Đây là **ví dụ về hợp đồng mong muốn**, không phải suy luận tự động từ endpoint. Bất biến cần được bảo vệ bằng transaction, optimistic locking, điều kiện cập nhật atomic hoặc cơ chế tương đương phù hợp với kho dữ liệu.
+This is an **example of an intended contract**, not something inferred automatically from an endpoint. Invariants must be backed by transactions, optimistic locking, atomic conditional updates, or equivalent datastore guarantees.
 
-Ghi rõ giới hạn bảo đảm: nếu các hệ thống khác vẫn có thể sửa trực tiếp cùng bản ghi tồn kho mà bỏ qua Reservation, dịch vụ **không thể một mình** bảo đảm không bán vượt. Quyền sở hữu ghi dữ liệu là một phần của hợp đồng kiến trúc.
+Document limits of guarantees: if external systems can still mutate the same inventory rows directly while bypassing Reservation, the service **cannot alone** guarantee zero overselling. Write ownership is part of the architectural contract.
 
-### 6.2. Atomicity và phạm vi giao dịch
+### 6.2. Atomicity and Transaction Scope
 
-Nêu việc nào là cùng một thao tác atomic, việc nào xảy ra sau:
+Specify what executes in one atomic operation versus what happens afterward:
 
 ```text
-Bên trong Reservation:
-  kiểm tra + cấp lượng giữ + ghi bản ghi reservation
-  → cùng ranh giới nhất quán của nguồn dữ liệu có thẩm quyền
+Inside Reservation:
+  check + allocate reservation + write reservation record
+  → same consistency boundary of the authoritative data store
 
-Bên ngoài Reservation:
-  cập nhật Order, gửi email, đồng bộ hệ thống khác
-  → có thể diễn ra sau qua API/event
+Outside Reservation:
+  update Order, send email, sync other systems
+  → may occur later via APIs/events
 ```
 
-Không hứa một giao dịch ACID xuyên các microservices khi thiết kế chỉ có local transaction và event bất đồng bộ. Nếu yêu cầu workflow nhiều bước, tài liệu hóa trạng thái trung gian, cơ chế xử lý lỗi, bù trừ và điểm kết thúc.
+Never promise a cross-microservice ACID transaction when the implementation relies only on local transactions and async events. For multi-step workflows, document intermediate states, error handling, compensation, and terminal outcomes.
 
-### 6.3. Nhất quán khi đọc
+### 6.3. Read Consistency
 
-Những câu cần trả lời:
+Questions to answer:
 
-- Sau `201`, gọi `GET /v1/reservations/{id}` có thấy dữ liệu ngay không?
-- API `GET` đọc nguồn chính, replica hay projection?
-- Dashboard tồn kho, tìm kiếm hoặc báo cáo có được cập nhật ngay không?
-- Nếu có delay, contract cam kết cửa sổ trễ hay chỉ công bố rằng dữ liệu có thể trễ?
+- After `201`, does `GET /v1/reservations/{id}` see the data immediately?
+- Does `GET` read the primary store, a replica, or a projection?
+- Do inventory dashboards, search indexes, or reports update immediately?
+- If lag exists, does the contract commit to a lag window or simply state data may lag?
 
-Ví dụ:
+Example:
 
-> `GET /v1/reservations/{id}` là điểm đọc trạng thái có thẩm quyền và phản ánh lượt giữ đã được commit. Các màn hình tổng hợp tồn kho nhận dữ liệu từ event có thể cập nhật sau, không dùng chúng để quyết định có thể giữ thêm hàng.
+> `GET /v1/reservations/{id}` is the authoritative read point and reflects committed reservations. Aggregate inventory screens fed by events may update with delay and must not be used to decide whether more stock can be reserved.
 
-Nếu không có số liệu hay cơ chế đủ mạnh để bảo đảm cập nhật trong 1 giây, **đừng** viết “eventual consistency tối đa 1 giây”. Hãy ghi mức có thể kiểm chứng hoặc công bố giới hạn hiện tại.
+If you lack metrics or mechanisms strong enough to guarantee 1-second updates, **never** write “eventual consistency within at most 1 second.” State measurable guarantees or disclose current limits.
 
-## 7. Idempotency, retry và timeout
+## 7. Idempotency, Retries, and Timeouts
 
-Mạng phân tán làm nảy sinh một tình huống quan trọng: client gửi `POST`, server thực hiện thành công, nhưng response bị mất vì timeout. Client **không biết thao tác đã hoàn tất hay chưa**. Nếu gửi lại với một key mới hoặc không có idempotency, có thể giữ tồn kho hai lần.
+Distributed networks create an important edge case: the client sends `POST`, the server succeeds, yet the response drops in a timeout. The client **does not know whether the operation completed**. Retrying with a new key or without idempotency risks reserving stock twice.
 
-### 7.1. Hợp đồng idempotency rõ ràng
+### 7.1. Explicit Idempotency Contract
 
-Ví dụ chính sách minh họa:
+Illustrative policy:
 
-1. Client cung cấp `Idempotency-Key` cho mỗi thao tác logic.
-2. Scope của key là `caller + operation + key`; server lưu fingerprint của payload chuẩn hóa.
-3. Trong **24 giờ** kể từ lần nhận đầu, request lặp lại với cùng key và cùng payload không được tạo thêm reservation mới.
-4. Khi thao tác đầu tiên đã hoàn tất, lời gọi lại nhận kết quả tương ứng với thao tác đó; trong lúc xử lý song song, server có thể trả một trạng thái “đang xử lý” được mô tả rõ.
-5. Cùng key nhưng payload khác bị từ chối `409 IDEMPOTENCY_KEY_REUSED`.
-6. Sau cửa sổ 24 giờ, server có thể không còn nhớ key; client **không được** coi retry sau hạn là an toàn nếu không kiểm tra trạng thái nghiệp vụ.
+1. Client supplies `Idempotency-Key` per logical operation.
+2. Key scope is `caller + operation + key`; server stores a fingerprint of the normalized payload.
+3. For **24 hours** from first receipt, repeated requests with the same key and payload must not create another reservation.
+4. Once the first attempt completes, retries receive the corresponding outcome; while concurrent processing is still running, the server may return a clearly documented “in-progress” status.
+5. Same key with different payload is rejected with `409 IDEMPOTENCY_KEY_REUSED`.
+6. Past the 24-hour window, the server may no longer retain the key; clients **must not** treat post-window retries as safe without checking business state.
 
-Nếu API có thể trả `201` ban đầu và kết quả cache sau retry là `200`, tài liệu phải nêu chính xác. Không cần hứa lặp lại byte-for-byte mọi header nếu hệ thống chỉ bảo đảm **cùng hiệu ứng nghiệp vụ**.
+If the API returns `201` initially and `200` from cache on retry, state that explicitly in documentation. You need not promise byte-for-byte identical headers if the contract only guarantees **the same business effect**.
 
-### 7.2. Retry có kiểm soát
+### 7.2. Controlled Retries
 
-Nêu rõ những lỗi nào có thể retry, với idempotency key và exponential backoff có jitter; giới hạn số lần retry/deadline để tránh tạo bão tải. Không retry vô hạn lỗi `400`, `403`, `422` hoặc lỗi nghiệp vụ không đủ tồn kho. `429` có thể kèm `Retry-After`; `503` có thể thử lại có giới hạn.
+Specify which errors are retryable using the same idempotency key and exponential backoff with jitter; bound retry counts and deadlines to prevent load storms. Never infinitely retry `400`, `403`, `422`, or insufficient-stock rejections. `429` may carry `Retry-After`; `503` allows bounded retries.
 
-Timeout không tự chứng minh thất bại. Khi không chắc kết quả, client có thể:
+A timeout does not prove failure. When outcome is unknown, clients can:
 
-- Dùng lại **cùng idempotency key** trong cửa sổ bảo đảm.
-- Truy vấn `GET` bằng reservation ID nếu đã nhận ID.
-- Truy vấn operation status/lookup theo idempotency key nếu API công bố khả năng này.
-- Escalate sang reconciliation nếu không thể xác minh kết quả.
+- Reuse the **same idempotency key** within the retention window.
+- Query `GET` by reservation ID if an ID was received.
+- Query operation status/lookup by idempotency key if the API exposes one.
+- Escalate to reconciliation if the outcome remains unverifiable.
 
-Không tuyên bố “exactly once delivery” cho HTTP/message thông thường; nên mô tả **at-least-once delivery có thể lặp** và **effectively-once business effect** nếu đã triển khai idempotency đúng.
+Never claim “exactly-once delivery” for regular HTTP/messaging; describe **at-least-once delivery with possible duplicates** and **effectively-once business effects** when idempotency is properly implemented.
 
-## 8. Hợp đồng sự kiện bất đồng bộ
+## 8. Asynchronous Event Contracts
 
-Một microservice có thể trả response đồng bộ và phát sự kiện. Hai giao diện này cần tài liệu riêng.
+A microservice may return synchronous responses and emit events. Both interfaces require separate documentation.
 
-Ví dụ sau khi tạo reservation thành công, dịch vụ phát:
+Example emitted after creating a reservation:
 
 ```json
 {
@@ -316,28 +316,28 @@ Ví dụ sau khi tạo reservation thành công, dịch vụ phát:
 }
 ```
 
-**Bảng cần công bố cho mỗi event:**
+**Table to publish for every event:**
 
-| Thuộc tính | Ví dụ | Cần bảo đảm gì |
+| Attribute | Example | What Must Be Guaranteed |
 |---|---|---|
-| Tên + phiên bản | `inventory.reservation.created.v1` | Ý nghĩa của sự kiện và schema ổn định trong phiên bản |
-| Thời điểm phát | Sau khi dữ liệu Reservation được commit | Consumer không nhận “created” cho bản ghi chưa thành công |
-| Schema | Các trường JSON ở trên | Required/optional, format, nullability |
-| Delivery | Ít nhất một lần trong phạm vi broker/producer được cấu hình | Có thể có duplicate, consumer phải idempotent |
-| Ordering | Chỉ cam kết thứ tự theo reservation nếu hạ tầng và partition key hỗ trợ | Không suy ra thứ tự toàn bộ topic |
-| Retention/replay | Cấu hình và giới hạn thực tế | Consumer biết cửa sổ replay/dedup |
-| Failure recovery | Retry, dead-letter, cách reprocess | Khi nào phải can thiệp thủ công |
-| Dữ liệu nhạy cảm | Tối thiểu thông tin cần thiết | Không phát token hoặc dữ liệu khách hàng không cần thiết |
+| Name + version | `inventory.reservation.created.v1` | Event meaning and stable schema within the version |
+| Emission timing | After Reservation data commits | Consumers never receive “created” for an uncommitted record |
+| Schema | JSON fields above | Required/optional, formats, nullability |
+| Delivery | At least once within configured broker/producer bounds | Duplicates possible; consumers must be idempotent |
+| Ordering | Per-reservation ordering only when infrastructure and partition keys support it | Never assume global topic-wide ordering |
+| Retention / replay | Actual configuration and limits | Consumers know replay/dedup windows |
+| Failure recovery | Retries, dead-letter queues, reprocessing procedure | When manual intervention is required |
+| Sensitive data | Minimal necessary fields | Never emit tokens or unnecessary customer PII |
 
-Với mô hình **transactional outbox**, việc ghi bản ghi reservation và outbox event trong cùng transaction có thể loại bỏ tình huống dữ liệu đã commit nhưng ý định phát event bị mất tại bước ghi outbox. Tuy nhiên outbox vẫn có thể phát **trùng** khi relay retry; consumer phải khử trùng lặp bằng `eventId` hoặc khóa nghiệp vụ thích hợp. Outbox cũng không tự đảm bảo event tới consumer trong một thời hạn cố định nếu không có giám sát và giới hạn vận hành bổ sung.
+With a **transactional outbox**, writing the reservation record and outbox event in the same transaction eliminates the case where data commits while publish intent is lost at outbox-write time. Even so, the outbox may still publish **duplicates** when the relay retries; consumers must deduplicate using `eventId` or an appropriate business key. Nor does an outbox guarantee events reach consumers within a fixed SLA without additional monitoring and operational bounds.
 
-Tài liệu hóa **command** (yêu cầu làm việc gì) khác với **event** (sự kiện đã xảy ra). Ví dụ, `ReserveInventory` là yêu cầu, còn `InventoryReserved` phản ánh kết quả đã được chấp nhận theo ngữ nghĩa của producer. Consumer không nên coi event như lệnh phải sửa trực tiếp dữ liệu của producer.
+Document **commands** (requests to perform work) separately from **events** (facts that occurred). For example, `ReserveInventory` is a request, whereas `InventoryReserved` reflects an accepted outcome under the producer's semantics. Consumers should not treat events as commands directly mutating the producer's data.
 
-Với các kênh message, dùng AsyncAPI hoặc định dạng schema registry tương thích để mô tả payload, topic/channel và version. Schema chỉ bảo vệ hình dạng dữ liệu; phần văn bản vẫn cần nói rõ delivery, ordering và consistency.
+For messaging channels, use AsyncAPI or compatible schema registries to document payloads, topics/channels, and versions. Schemas protect data shape; prose documentation must still cover delivery, ordering, and consistency.
 
-## 9. Ví dụ phác thảo OpenAPI
+## 9. Example OpenAPI Sketch
 
-Một mô tả OpenAPI cho phép kiểm tra và sinh client, nhưng phải đi kèm mô tả nghiệp vụ. Đoạn YAML dưới đây minh họa các trường cốt lõi của một thao tác; các response khác được liệt kê ở bảng lỗi phía trên.
+An OpenAPI spec enables validation and client generation, yet must sit alongside business descriptions. The YAML below illustrates the core fields of one operation; additional responses appear in the error table above.
 
 ```yaml
 openapi: 3.1.0
@@ -347,10 +347,10 @@ info:
 paths:
   /v1/reservations:
     post:
-      summary: Tạo một lượt giữ tồn kho
+      summary: Create an inventory reservation
       description: >
-        Khi trả 201, reservation đã được commit trong nguồn dữ liệu
-        có thẩm quyền. Dùng cùng Idempotency-Key khi retry.
+        When returning 201, the reservation has been committed in the
+        authoritative data store. Reuse the same Idempotency-Key on retry.
       operationId: createReservation
       security:
         - bearerAuth: []
@@ -369,7 +369,7 @@ paths:
               $ref: '#/components/schemas/CreateReservation'
       responses:
         '201':
-          description: Reservation đã được tạo
+          description: Reservation created
           headers:
             Location:
               schema:
@@ -379,18 +379,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/Reservation'
         '409':
-          description: Xung đột tồn kho hoặc khóa idempotency
+          description: Stock conflict or idempotency key conflict
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '422':
-          description: Đầu vào vi phạm quy tắc nghiệp vụ
+          description: Input violates business rules
         '503':
-          description: Dịch vụ tạm thời không thể phục vụ
+          description: Service temporarily unavailable
   /v1/reservations/{reservationId}:
     get:
-      summary: Đọc trạng thái lượt giữ có thẩm quyền
+      summary: Read authoritative reservation status
       security:
         - bearerAuth: []
       parameters:
@@ -401,13 +401,13 @@ paths:
             type: string
       responses:
         '200':
-          description: Tìm thấy lượt giữ
+          description: Reservation found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Reservation'
         '404':
-          description: Không tìm thấy hoặc không được phép tiết lộ
+          description: Not found or not permitted to disclose
 components:
   securitySchemes:
     bearerAuth:
@@ -452,71 +452,71 @@ components:
         retryable: {type: boolean}
 ```
 
-Ví dụ trên thể hiện **một phần hợp đồng**, không phải đặc tả đầy đủ mọi lỗi, quota, timeout và lược đồ sự kiện. Khi dùng thật, cần hoàn thiện tất cả response, security scope, ví dụ và mô tả hành vi, rồi kiểm tra spec bằng công cụ OpenAPI. Trong YAML cần dùng dấu nháy khi các key là mã HTTP.
+The snippet above represents **a partial contract**, not a complete specification of all errors, quotas, timeouts, and event schemas. In real use, complete every response, security scope, example, and behavioral description, then validate the spec with OpenAPI tooling. Quote HTTP status keys in YAML.
 
-## 10. Bảo đảm về thời gian và vận hành
+## 10. Timing and Operational Guarantees
 
-Đầu vào/đầu ra đúng schema nhưng response luôn chậm hoặc service thường xuyên lỗi vẫn khiến consumer không thể lập kế hoạch. Vì vậy ghi rõ các cam kết về chất lượng hoạt động.
+Valid input/output schemas mean little to consumers planning integrations if responses are chronically slow or unreliable. Explicitly document operational commitments.
 
-### 10.1. SLI, SLO và SLA
+### 10.1. SLI, SLO, and SLA
 
-- **SLI (Service Level Indicator):** phép đo như tỷ lệ request hợp lệ có kết quả thành công, p95 latency hoặc thời gian phát event.
-- **SLO (Service Level Objective):** mục tiêu nội bộ cho một SLI trong một cửa sổ.
-- **SLA (Service Level Agreement):** cam kết theo thỏa thuận đối với bên sử dụng, có thể kèm điều khoản hỗ trợ/chế tài.
+- **SLI (Service Level Indicator):** a measurement such as ratio of valid requests succeeding, p95 latency, or event emission time.
+- **SLO (Service Level Objective):** an internal target for an SLI over a rolling window.
+- **SLA (Service Level Agreement):** a binding agreement with consumers, possibly carrying support terms or penalties.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Chỉ số | Mục tiêu minh họa | Phải ghi rõ |
+| Metric | Illustrative Target | What Must Be Specified |
 |---|---|---|
-| Availability | 99,9% request hợp lệ được phục vụ trong 30 ngày | Cách tính “good request”, loại bỏ lỗi client thế nào |
-| API latency | p95 của `POST /v1/reservations` dưới 300 ms | Phạm vi tải và điểm đo |
-| Event propagation | p99 trong 5 giây khi broker khỏe | Bắt đầu/kết thúc tính từ đâu; ứng xử khi backlog |
-| Error budget | Phần số request lỗi cho phép theo SLO | Cửa sổ, exclusions và cách cảnh báo |
-| Rate limit | Ví dụ 100 request/giây mỗi client | Burst, throttling, `429` và `Retry-After` |
+| Availability | 99.9% of valid requests served over 30 days | How “good requests” are counted and client errors excluded |
+| API latency | p95 of `POST /v1/reservations` under 300 ms | Load scope and measurement point |
+| Event propagation | p99 within 5 seconds when broker is healthy | Start/end measurement points; backlog behavior |
+| Error budget | Allowed error ratio under the SLO | Window, exclusions, and alerting rules |
+| Rate limit | Example: 100 requests/sec per client | Burst, throttling, `429`, and `Retry-After` |
 
-Các số trên là mục tiêu **giả định** để minh họa mẫu tài liệu, không phải chuẩn khuyến nghị. Một SLO chỉ có ý nghĩa khi đo được; không được ghi là “bảo đảm” nếu hệ thống chưa có cơ chế đáp ứng.
+These figures are **hypothetical** targets illustrating documentation format, not recommended defaults. An SLO is meaningful only if measurable; never list something as a “guarantee” without mechanisms to meet it.
 
-### 10.2. Timeout và deadline
+### 10.2. Timeouts and Deadlines
 
-Ví dụ: server có deadline xử lý tối đa 2 giây, nhưng client có thể đặt timeout 800 ms. Khi client timeout, xử lý phía server **có thể đã hoàn tất**. Vì thế hợp đồng idempotency và truy vấn trạng thái là điều kiện quan trọng của các thao tác có tác dụng phụ.
+Example: the server enforces a 2-second processing deadline, while a client sets an 800 ms timeout. When the client times out, server processing **may already have finished**. Thus idempotency contracts and status lookups are vital for side-effecting operations.
 
-Để tránh retry storm, công bố:
+To prevent retry storms, publish:
 
-- Timeout và deadline khuyến nghị theo từng API.
-- Thực hành exponential backoff có jitter và số retry tối đa.
-- Cách server biểu diễn overload và rate limiting.
-- Cách client kiểm tra kết quả chưa rõ sau timeout.
-- Tiêu chí circuit breaker, queue/backpressure nếu phù hợp.
+- Recommended timeouts and deadlines per API.
+- Practices for exponential backoff with jitter and max retries.
+- How the server signals overload and rate limiting.
+- How clients verify uncertain outcomes after timeouts.
+- Circuit-breaker and queue/backpressure criteria where appropriate.
 
-### 10.3. Phạm vi chịu lỗi
+### 10.3. Fault Tolerance Scope
 
-Không viết chung chung “hệ thống luôn khả dụng”. Nên xác định:
+Never write vaguely “the system is always available.” Clarify:
 
-- Nếu provider Payment không hoạt động, Reservation có còn nhận request không?
-- Nếu event broker chậm, thao tác REST đã commit có còn trả thành công không?
-- Một vùng/cluster không khả dụng thì failover ra sao, có mất dữ liệu hay duplicate không?
-- Có cơ chế degrade nào hợp lệ và client nhận biết bằng cách nào?
+- If the Payment provider is down, does Reservation still accept requests?
+- If the event broker is slow, do committed REST operations still return success?
+- If a zone/cluster fails, how does failover behave—is data lost or duplicated?
+- Which degraded modes are valid and how do clients detect them?
 
-Các câu trả lời ảnh hưởng cách tích hợp và cần được đối chiếu với kiểm thử lỗi thực tế.
+These answers shape integration logic and must be cross-checked with real fault testing.
 
-## 11. Bảo mật và phân quyền là một phần hợp đồng
+## 11. Security and Authorization Are Part of the Contract
 
-Tài liệu hóa tối thiểu:
+Document at minimum:
 
-1. **Danh tính caller:** token type, OAuth2 scope, mTLS identity hoặc cơ chế đã chọn.
-2. **Quyền nghiệp vụ:** caller có được giữ SKU/đơn hàng này hay không.
-3. **Tenant isolation:** không thể đọc reservation của tenant khác dù đoán được ID.
-4. **Dữ liệu nhạy cảm:** trường nào chứa PII/bí mật, được log và phát qua event đến đâu, thời hạn lưu giữ.
-5. **Truyền dữ liệu:** TLS, cơ chế quản lý secret, không đưa credential vào URL hoặc error message.
-6. **Audit:** ai thực hiện, thời điểm, kết quả, correlationId và mục đích; kiểm soát quyền xem audit log.
+1. **Caller identity:** token types, OAuth2 scopes, mTLS identity, or chosen mechanism.
+2. **Business authorization:** whether the caller is allowed to reserve this SKU/order.
+3. **Tenant isolation:** inability to read another tenant's reservation even if IDs are guessed.
+4. **Sensitive data:** which fields hold PII/secrets, logging and event-publishing bounds, retention periods.
+5. **Transport:** TLS, secret management, never placing credentials in URLs or error messages.
+6. **Auditing:** actor, timestamp, outcome, `correlationId`, and purpose; access controls on audit logs.
 
-Đặc biệt, tài liệu phải mô tả sự khác nhau giữa **xác thực** và **ủy quyền**. Một token hợp lệ không tự cho phép thay đổi mọi reservation. Đừng để client suy luận quyền từ việc gọi được endpoint.
+Specifically document the difference between **authentication** and **authorization**. A valid token does not grant permission to mutate every reservation. Prevent clients from inferring permissions merely from being able to reach an endpoint.
 
-## 12. Hợp đồng và cấu trúc nội bộ không giống nhau
+## 12. Contracts and Internal Structure Are Not the Same
 
-Một dịch vụ có thể dùng Java Spring Boot, PostgreSQL, Redis và Kafka, nhưng những chi tiết đó không nhất thiết là một phần của public contract. Consumer cần biết **ý nghĩa ổn định** của API và event, chứ không cần phụ thuộc vào entity JPA, tên bảng hay class domain nội bộ.
+A service may use Java Spring Boot, PostgreSQL, Redis, and Kafka, yet those details do not belong in the public contract. Consumers need **stable semantics** for APIs and events, without coupling to JPA entities, table names, or internal domain classes.
 
-Ví dụ mã Java minh họa ranh giới API:
+Illustrative Java code showing the API boundary:
 
 ```java
 public record CreateReservationRequest(
@@ -536,161 +536,161 @@ public record ReservationResponse(
 ) {}
 ```
 
-DTO phục vụ API có thể tách với persistence entity và domain aggregate để tránh việc sửa column/database vô tình trở thành thay đổi hợp đồng. Những bảo đảm như uniqueness, idempotency hay không bán vượt phải được thực thi trong tầng phù hợp, không thể chỉ dựa vào annotation validation trên DTO.
+API DTOs can stay separate from persistence entities and domain aggregates so altering a database column does not accidentally mutate the contract. Guarantees such as uniqueness, idempotency, and oversell prevention must be enforced in the right layers—never solely through DTO validation annotations.
 
-Mẫu Java trên chưa xử lý validation, authentication hoặc mapping đầy đủ; nó chỉ minh họa nơi định nghĩa contract dữ liệu.
+The Java snippet above omits full validation, authentication, and mapping; it illustrates only where the data contract is defined.
 
-## 13. Kiểm thử những bảo đảm đã công bố
+## 13. Testing Published Guarantees
 
-Tài liệu có giá trị khi các bảo đảm quan trọng có bằng chứng kiểm thử.
+Documentation has value when critical guarantees are backed by test evidence.
 
-| Bảo đảm | Kiểm thử đề xuất | Bằng chứng cần lưu |
+| Guarantee | Recommended Test | Evidence to Retain |
 |---|---|---|
-| Schema đầu vào/đầu ra | Schema validation và contract tests | Request/response mẫu, kết quả chạy CI |
-| Validation | Boundary tests: missing field, null, số âm, vượt max | Mã lỗi ổn định |
-| Phân quyền | Tenant A không truy cập reservation tenant B | 403/404 theo chính sách, không lộ dữ liệu |
-| Không bán vượt | Nhiều request song song trên tồn kho giới hạn | Tổng giữ thành công không vượt available |
-| Idempotency | Retry cùng key/payload, đồng thời; key trùng payload khác | Một hiệu ứng nghiệp vụ, lỗi nhất quán |
-| Timeout không rõ kết quả | Server commit rồi giả lập mất response | Client xác minh được, không double reserve |
-| Event contract | Producer/consumer schema compatibility | Schema version, contract CI |
-| Delivery trùng | Gửi cùng event hai lần | Consumer không tạo hiệu ứng phụ hai lần |
-| Thứ tự nếu có cam kết | Trộn/replay event theo aggregate version | Xử lý được reorder hoặc từ chối dữ liệu cũ |
-| Tương thích phiên bản | Client cũ chạy với provider mới | Contract tests và kiểm tra backward compatibility |
-| SLO | Load test + số liệu production theo cửa sổ | Dashboard latency/availability/error budget |
+| Input/output schemas | Schema validation and contract tests | Sample requests/responses, CI run logs |
+| Validation | Boundary tests: missing fields, null, negatives, over-max | Stable error codes |
+| Authorization | Tenant A cannot access Tenant B's reservation | `403`/`404` per policy, zero data leakage |
+| No overselling | Parallel requests against scarce stock | Total active reservations never exceed `available` |
+| Idempotency | Retries with same key/payload (including concurrent); same key with different payload | Single business effect, consistent errors |
+| Unknown timeout outcome | Server commits then simulates lost response | Client verifies outcome; no double reserve |
+| Event contract | Producer/consumer schema compatibility | Schema versions, contract CI |
+| Duplicate delivery | Deliver the same event twice | Consumer produces no duplicate side effects |
+| Ordering if promised | Reorder/replay events by aggregate version | Handles reordering or rejects stale data |
+| Version compatibility | Older client against newer provider | Contract tests and backward-compatibility checks |
+| SLOs | Load tests + windowed production telemetry | Latency/availability/error-budget dashboards |
 
-Khi dùng consumer-driven contract tests, cần phân biệt kiểm thử **giao diện** và kiểm thử **hành vi**. Một provider có thể trả đúng JSON nhưng vẫn làm sai nghiệp vụ dưới cạnh tranh cập nhật. Do đó, invariant và integration test luôn có vị trí riêng.
+When using consumer-driven contract tests, distinguish **interface testing** from **behavioral testing**. A provider can emit valid JSON while still breaking business invariants under concurrent updates. Therefore, invariant and integration tests always retain their own role.
 
-### Ví dụ tình huống cạnh tranh
+### Contention Scenario Example
 
-Giả sử còn đúng 1 đơn vị SKU. Hai client gửi yêu cầu giữ cùng lúc, mỗi yêu cầu số lượng 1 với idempotency key khác nhau. Kết quả hợp lệ là **tối đa một** lượt giữ thành công nếu không có bổ sung tồn kho đồng thời. Hệ thống không được trả hai phản hồi thành công rồi mới “sửa lại” số lượng bằng cách âm thầm hủy một lượt giữ, trừ khi contract nghiệp vụ đã mô tả rõ mô hình đặt chỗ tạm khác.
+Suppose exactly 1 unit of a SKU remains. Two clients concurrently submit reservation requests for quantity 1 with different idempotency keys. The only valid outcome is **at most one** successful reservation unless stock is replenished concurrently. The system must never return two success responses and later “fix” the count by silently cancelling one reservation—unless the business contract explicitly documents an overbooking/provisional model.
 
-Đây là kiểm thử hành vi chứng minh bảo đảm quan trọng hơn việc chỉ so khớp response schema.
+This is a behavioral test proving a guarantee that matters far more than matching response schemas.
 
-## 14. Tiến hóa hợp đồng để các nhóm triển khai độc lập
+## 14. Evolving Contracts So Teams Can Deploy Independently
 
-Một service thường thay đổi qua nhiều phiên bản. Mọi thay đổi cần được phân loại và thông báo dựa trên tác động tới consumer.
+Services evolve across versions. Classify and communicate every change according to consumer impact.
 
-**Thay đổi thường có thể tương thích ngược**, tùy chính sách consumer:
+**Changes usually backward-compatible**, depending on consumer parsing policies:
 
-- Thêm trường response không bắt buộc, khi client bỏ qua field không biết.
-- Thêm endpoint mới không ảnh hưởng endpoint cũ.
-- Thêm giá trị optional trong request với default bảo toàn hành vi cũ.
-- Tối ưu nội bộ nhưng giữ ngữ nghĩa và SLO như đã công bố.
+- Adding optional response fields when clients ignore unknown fields.
+- Adding new endpoints without disturbing existing ones.
+- Adding optional request values with defaults preserving prior behavior.
+- Optimizing internals while keeping published semantics and SLOs intact.
 
-**Thay đổi có thể phá vỡ tương thích:**
+**Changes likely to break compatibility:**
 
-- Đổi kiểu dữ liệu, đổi tên/bỏ trường required.
-- Biến optional thành required.
-- Đổi ý nghĩa của `status`, `quantity` hoặc mã lỗi.
-- Siết validation khiến request cũ từng hợp lệ bị từ chối.
-- Thêm giá trị enum mà consumer cũ không xử lý được (nếu enum được coi đóng).
-- Đổi cơ chế idempotency, thời gian giữ hoặc ngữ nghĩa `201`.
-- Đổi thứ tự/delivery guarantee của event khi consumer phụ thuộc vào nó.
+- Changing data types, renaming, or removing required fields.
+- Turning optional fields into required ones.
+- Altering the meaning of `status`, `quantity`, or error codes.
+- Tightening validation so previously valid requests fail.
+- Adding enum values that older consumers cannot handle (if enums are treated as closed).
+- Changing idempotency mechanics, reservation TTLs, or `201` semantics.
+- Changing event ordering or delivery guarantees relied on by consumers.
 
-Không thể mặc định “thêm enum là backward compatible”; tài liệu phải quy định consumer có chịu được giá trị mới hay không. Tránh dùng cùng tên event và version để thay đổi ngữ nghĩa cốt lõi.
+Never assume “adding an enum value is backward compatible”; documentation must establish whether consumers tolerate new values. Avoid changing core semantics under the same event name and version.
 
-### Quy trình thay đổi hợp đồng
+### Contract Change Process
 
-1. Xác định consumer đang dùng operation/event nào, có thể thông qua catalog, telemetry hoặc trao đổi với nhóm sở hữu.
-2. Phân loại sự thay đổi: thêm tương thích, cần điều phối hay breaking.
-3. Cập nhật OpenAPI/AsyncAPI, schema registry, tài liệu ngữ nghĩa và ví dụ.
-4. Chạy provider/consumer contract tests và các kiểm thử bất biến.
-5. Với breaking change, công bố phiên bản mới, thời gian chuyển đổi và chính sách deprecation.
-6. Cho phép chạy song song phiên bản cũ/mới trong cửa sổ cần thiết; theo dõi mức sử dụng trước khi ngừng bản cũ.
-7. Ghi lại ngày áp dụng, người sở hữu quyết định và đường rollback phù hợp.
+1. Identify consumers using the operation/event via catalogs, telemetry, or team communication.
+2. Classify the change: additive compatible, coordinated, or breaking.
+3. Update OpenAPI/AsyncAPI, schema registry, semantic docs, and examples.
+4. Run provider/consumer contract tests and invariant tests.
+5. For breaking changes, publish a new version, transition timeline, and deprecation policy.
+6. Run old and new versions in parallel throughout the migration window; monitor usage before retiring the old version.
+7. Record effective date, decision owner, and rollback path.
 
-Không buộc mọi thay đổi của nhiều service triển khai đồng thời nếu có thể dùng cơ chế **expand → migrate → contract** an toàn cho schema/API.
+Avoid forcing lockstep deployments across services when an **expand → migrate → contract** rollout works safely for the schema/API.
 
-## 15. Mẫu tài liệu hợp đồng dịch vụ có thể tái sử dụng
+## 15. Reusable Service Contract Documentation Template
 
 ```markdown
-# <Tên dịch vụ> – Service Contract
+# <Service Name> – Service Contract
 
-## A. Mục đích và trách nhiệm
-- Năng lực nghiệp vụ:
-- Đội sở hữu / liên hệ hỗ trợ:
-- Dữ liệu sở hữu và nguồn sự thật:
-- Năng lực/dữ liệu không thuộc trách nhiệm:
-- Bất biến nghiệp vụ quan trọng:
+## A. Purpose and Responsibilities
+- Business capability:
+- Owning team / support contact:
+- Owned data and sources of truth:
+- Capabilities/data explicitly not owned:
+- Critical business invariants:
 
-## B. Các giao diện
-| Operation/Event | Protocol/Channel | Version | Consumer chính | Mục đích |
+## B. Interfaces
+| Operation/Event | Protocol/Channel | Version | Primary Consumers | Purpose |
 
-## C. Đầu vào cho từng operation
-- Method, path hoặc topic:
-- AuthN/AuthZ và tenant scope:
+## C. Inputs per Operation
+- Method, path, or topic:
+- AuthN/AuthZ and tenant scope:
 - Headers, path/query, content type:
-- Body/schema, required, nullability, range, units:
-- Validation liên trường và preconditions:
-- Idempotency key và phạm vi:
-- Ví dụ request hợp lệ/không hợp lệ:
+- Body/schema, required, nullability, ranges, units:
+- Cross-field validation and preconditions:
+- Idempotency key and scope:
+- Valid/invalid request examples:
 
-## D. Đầu ra
-- Mã thành công và ý nghĩa đã hoàn tất/được nhận:
-- Response schema và ví dụ:
-- Trạng thái và vòng đời:
+## D. Outputs
+- Success codes and completed vs. accepted meanings:
+- Response schema and examples:
+- States and lifecycle:
 - Error status/code/retryability:
-- Correlation/request ID:
+- Correlation/request IDs:
 
-## E. Bảo đảm
-- Hậu điều kiện thành công/thất bại:
-- Bất biến và ranh giới transaction:
-- Nguồn dữ liệu có thẩm quyền:
-- Read-after-write/eventual consistency:
-- Idempotency, duplicate, ordering:
-- Deadline/timeout và xử lý kết quả không xác định:
+## E. Guarantees
+- Success/failure postconditions:
+- Invariants and transaction boundaries:
+- Authoritative data source:
+- Read-after-write / eventual consistency:
+- Idempotency, duplicates, ordering:
+- Deadlines/timeouts and unknown-outcome handling:
 
-## F. Bất đồng bộ
-- Event/command và điều kiện phát:
+## F. Asynchronous Contracts
+- Events/commands and emission conditions:
 - Schema/version/partition key:
-- Delivery, retry, dead-letter, retention:
+- Delivery, retries, dead-letter, retention:
 - Replay/dedup/ordering:
-- Consumer cần xử lý trạng thái trung gian:
+- Intermediate states consumers must handle:
 
-## G. Vận hành và bảo mật
-- SLI/SLO/SLA, phạm vi đo:
-- Rate limit, quotas, max payload:
-- Auth, tenant isolation, PII và audit:
-- Runbook, dashboard, alerts, on-call:
+## G. Operations and Security
+- SLIs/SLOs/SLAs and measurement scope:
+- Rate limits, quotas, max payload:
+- Auth, tenant isolation, PII, and auditing:
+- Runbooks, dashboards, alerts, on-call:
 
-## H. Tiến hóa và xác minh
-- Chiến lược version và deprecation:
+## H. Evolution and Verification
+- Versioning and deprecation strategy:
 - Contract/invariant/integration tests:
-- Ví dụ tương thích, edge cases:
-- Ngày cập nhật và chủ sở hữu:
+- Compatibility examples and edge cases:
+- Last updated date and owner:
 ```
 
-Mẫu này nên được lưu cạnh spec hoặc trong service catalog để các nhóm dễ tìm. Điều quan trọng là cập nhật tài liệu **cùng pull request thay đổi hành vi**, không để spec và implementation phát triển thành hai nguồn sự thật mâu thuẫn.
+Keep this template alongside specs or in a service catalog for easy discovery. Crucially, update documentation **in the same pull request that changes behavior** so specs and implementations never diverge into conflicting sources of truth.
 
-## 16. Checklist trước khi công bố một dịch vụ
+## 16. Pre-Publication Checklist for a Service
 
-- [ ] Mục đích, ranh giới sở hữu, nguồn dữ liệu có thẩm quyền và các bất biến được mô tả.
-- [ ] Mỗi operation có method/path/topic, version và điều kiện truy cập rõ.
-- [ ] Input có schema, required/optional, kiểu dữ liệu, đơn vị và validation.
-- [ ] Thành công có trạng thái, schema, ví dụ và hậu điều kiện nghiệp vụ.
-- [ ] Lỗi có status, code ổn định và chỉ dẫn retry/truy vấn trạng thái.
-- [ ] Có quy tắc idempotency và cách xử lý timeout chưa rõ kết quả.
-- [ ] Đã công bố phạm vi transaction, nhất quán khi đọc và giới hạn đồng bộ dữ liệu.
-- [ ] Event có điều kiện phát, schema, delivery, ordering, retry và dedup.
-- [ ] SLO, deadline, quota và cách đo được ghi rõ khi cần cam kết vận hành.
-- [ ] Đã xác định AuthN/AuthZ, tenant isolation, dữ liệu nhạy cảm và audit.
-- [ ] Có versioning, compatibility policy và kế hoạch deprecation.
-- [ ] Có contract tests và kiểm thử bất biến dưới concurrency/thất bại.
+- [ ] Purpose, ownership boundaries, authoritative data sources, and invariants are documented.
+- [ ] Every operation specifies method/path/topic, version, and access rules.
+- [ ] Inputs define schemas, required/optional flags, data types, units, and validations.
+- [ ] Success outputs specify states, schemas, examples, and business postconditions.
+- [ ] Errors specify status codes, stable error codes, and retry/status-lookup guidance.
+- [ ] Idempotency rules and unknown-outcome timeout handling are defined.
+- [ ] Transaction scope, read consistency, and data-sync bounds are published.
+- [ ] Events document emission conditions, schemas, delivery, ordering, retries, and deduplication.
+- [ ] SLOs, deadlines, quotas, and measurement methods are clear where operational commitments apply.
+- [ ] AuthN/AuthZ, tenant isolation, sensitive data handling, and auditing are specified.
+- [ ] Versioning, compatibility policies, and deprecation plans exist.
+- [ ] Contract tests and invariant tests cover concurrency and failure scenarios.
 
-## 17. Bài tập thực hành
+## 17. Practical Exercise
 
-Bạn được giao xây dựng **Payment Authorization Service** nhận yêu cầu ủy quyền thanh toán từ Checkout. Hãy viết hợp đồng mà một nhóm Checkout có thể dùng mà không cần đọc code Payment:
+You are tasked with building a **Payment Authorization Service** receiving authorization requests from Checkout. Write a contract that the Checkout team can integrate against without reading Payment's code:
 
-1. Xác định **ba đầu vào bắt buộc**, ràng buộc và tiền điều kiện (bao gồm đơn vị tiền tệ, số tiền và idempotency key).
-2. Thiết kế response cho ba tình huống: **ủy quyền thành công**, **bị từ chối bởi nhà cung cấp**, **đã nhận nhưng kết quả chưa xác định**.
-3. Nêu hậu điều kiện chính xác sau mỗi kết quả; phân biệt rõ giữa **đã nhận request** và **đã ủy quyền**.
-4. Thiết kế bảng lỗi: trường hợp nào retry được? Làm sao tránh charge/authorize trùng sau timeout?
-5. Chọn một event công khai, nêu schema, delivery, duplicate và ordering guarantee.
-6. Viết hai kiểm thử contract, hai kiểm thử bất biến nghiệp vụ và một kiểm thử lỗi mạng.
-7. Nêu một thay đổi breaking và kế hoạch nâng phiên bản để Checkout không phải deploy lockstep.
+1. Define **three required inputs**, their constraints, and preconditions (including currency, amount, and idempotency key).
+2. Design responses for three outcomes: **authorization succeeded**, **declined by provider**, and **accepted with outcome still unknown**.
+3. State exact postconditions after each outcome; clearly distinguish **request accepted** from **authorized**.
+4. Design an error table: which errors are retryable? How do you prevent double charges/authorizations after a timeout?
+5. Choose one public event and define its schema, delivery, duplicate, and ordering guarantees.
+6. Write two contract tests, two business-invariant tests, and one network-failure test.
+7. Describe one breaking change and a versioning plan so Checkout need not deploy in lockstep.
 
-Gợi ý: trường `status = PENDING` có thể cần đường truy vấn trạng thái; không được suy ra kết quả cuối từ một HTTP `202 Accepted`. Giải pháp tốt phải giúp client biết khi nào có thể tiếp tục workflow và khi nào phải đối soát.
+Hint: `status = PENDING` may require a status-lookup endpoint; never infer a final outcome from HTTP `202 Accepted`. A solid design tells clients when the workflow may proceed and when reconciliation is required.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Tài liệu hóa dịch vụ là công bố **đầu vào nào được chấp nhận, đầu ra nào có nghĩa gì và những điều gì được bảo đảm khi hệ thống hoạt động bình thường hoặc gặp lỗi**. Một bản OpenAPI đúng cú pháp chỉ là điểm khởi đầu. Hợp đồng đáng tin cậy còn cần mô tả bất biến, quyền sở hữu dữ liệu, atomicity, consistency, retry/idempotency, event delivery, giới hạn thời gian, bảo mật và chính sách tương thích. Khi các bảo đảm này đủ rõ và được kiểm thử, các nhóm mới có cơ sở để triển khai độc lập mà không phải dựa vào suy đoán.
+Documenting a service means publishing **which inputs are accepted, what outputs mean, and which guarantees hold under both normal operation and failures**. A syntactically valid OpenAPI file is only the starting point. A trustworthy contract also documents invariants, data ownership, atomicity, consistency, retries/idempotency, event delivery, timing bounds, security, and compatibility policies. Only when those guarantees are clear and tested can teams deploy independently without relying on guesswork.

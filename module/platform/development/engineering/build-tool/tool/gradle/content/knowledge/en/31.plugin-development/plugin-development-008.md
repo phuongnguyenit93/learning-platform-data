@@ -1,22 +1,22 @@
-# Thông báo lỗi cấu hình rõ ràng và API tương thích về sau khi phát triển Gradle plugin
+# Actionable Configuration Error Messages and Forward-Compatible APIs in Gradle Plugin Development
 
-## 1. Hai trách nhiệm quan trọng của tác giả Gradle plugin
+## 1. Two vital responsibilities of a Gradle plugin author
 
-Một Gradle plugin tốt không chỉ chạy thành công trong môi trường của tác giả. Nó phải giúp người sử dụng biết **sai ở đâu, tại sao sai, sửa thế nào**, đồng thời giữ ổn định những phần của plugin mà các build scripts khác đã phụ thuộc.
+A good Gradle plugin does more than succeed in the author's environment. It must tell users **where the mistake is, why it is wrong, and how to fix it**, while keeping stable the parts of the plugin that other build scripts already depend on.
 
-Hai yêu cầu của bài học:
+Two requirements of this lesson:
 
-1. **Thông báo lỗi cấu hình có thể hành động:** nêu đúng plugin/task/property, điều kiện hợp lệ, nguyên nhân và hướng sửa; không để người dùng chỉ thấy `NullPointerException` hoặc `IllegalStateException: bad value`.
-2. **API tương thích về sau:** thay đổi plugin ID, extension DSL, task names, public classes, properties, defaults, outputs, Gradle/JDK requirements và migration policy phải có kiểm soát.
+1. **Actionable configuration error messages:** name the exact plugin/task/property, valid constraint, cause, and fix; never leave users staring at `NullPointerException` or `IllegalStateException: bad value`.
+2. **Forward-compatible APIs:** changes to plugin IDs, extension DSL, task names, public classes, properties, defaults, outputs, Gradle/JDK requirements, and migration policies must be carefully controlled.
 
-Ví dụ lỗi nghèo ngữ cảnh:
+Example of a context-poor error:
 
 ~~~text
 > Failed to apply plugin
 > IllegalStateException: bad configuration
 ~~~
 
-Ví dụ lỗi hữu ích:
+Example of a helpful error:
 
 ~~~text
 GRT-001 Invalid greeting configuration for :app:verifyGreeting:
@@ -24,24 +24,24 @@ greeting.message must contain non-whitespace text.
 Set greeting { message.set("Hello") }.
 ~~~
 
-Dòng ở ví dụ thứ hai có thể do mã plugin tạo ra. Toàn bộ **khung lỗi Gradle** như `FAILURE: Build failed...`, task path, thông báo đề nghị chạy `--stacktrace` và cách indent tùy Gradle version; không xây consumer test dựa vào nguyên văn toàn bộ console output.
+The lines in the second example can be emitted by plugin code. The surrounding **Gradle error frame**—such as `FAILURE: Build failed...`, task path, suggestions to run `--stacktrace`, and indentation—varies by Gradle version; do not build consumer tests against verbatim full console output.
 
-Sau bài, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt lỗi **plugin application/configuration** với lỗi **task input validation/task execution**.
-- Dùng `InvalidUserDataException` cho dữ liệu người dùng sai, `GradleException` cho lỗi build tổng quát, và **Gradle Problems API** để báo vấn đề có cấu trúc.
-- Viết lỗi có property path, code, giới hạn, hướng sửa và tài liệu.
-- Dùng `Property<T>`, `Provider<T>` và `convention` để không đọc cấu hình quá sớm.
-- Xây **binary Gradle plugin bằng Java 17** qua `java-gradle-plugin` với extension/task rõ ràng.
-- Chạy plugin trong một application consumer, tạo lỗi hợp lệ/cố ý và viết **Gradle TestKit functional tests**.
-- Quản lý **hợp đồng API công khai**, deprecation, compatibility matrix, semantic versioning và migration.
-- Tránh Gradle internal APIs, plugin order traps, Configuration Cache issues và các lỗi khó debug.
+- Distinguish **plugin application/configuration** errors from **task input validation/task execution** errors.
+- Use `InvalidUserDataException` for invalid user-supplied data, `GradleException` for general build failures, and the **Gradle Problems API** for structured issue reporting.
+- Write error messages containing property path, error code, valid bounds, remediation, and documentation.
+- Use `Property<T>`, `Provider<T>`, and `convention` to avoid reading configuration prematurely.
+- Build a **real Java 17 binary Gradle plugin** via `java-gradle-plugin` with a clean extension and task.
+- Run the plugin in an application consumer, trigger both valid and intentional error cases, and write **Gradle TestKit functional tests**.
+- Manage the **public API contract**, deprecation, compatibility matrices, semantic versioning, and migrations.
+- Avoid Gradle internal APIs, plugin-order traps, Configuration Cache issues, and hard-to-debug pitfalls.
 
-Các phần có đầy đủ tên file, cấu trúc project, mã Java và lệnh `javac`/`java` khi thích hợp. Các mảnh code riêng lẻ được ghi rõ là **mảnh bổ sung**, không phải chương trình độc lập.
+Sections provide complete filenames, project structure, Java code, and `javac`/`java` commands where appropriate. Standalone code fragments are explicitly labeled as **additive snippets**, not standalone programs.
 
-## 2. Những gì người dùng thực sự coi là API của plugin
+## 2. What do users actually treat as a plugin's API?
 
-Một consumer thường viết:
+A consumer typically writes:
 
 ~~~kotlin
 plugins {
@@ -58,37 +58,37 @@ tasks.named("check") {
 }
 ~~~
 
-Những thành phần sau trở thành hợp đồng:
+All of the following become part of the contract:
 
-| Thành phần | Ví dụ | Nếu thay đổi |
+| Component | Example | Impact if changed |
 | --- | --- | --- |
-| Plugin ID | `dev.example.greeting` | Consumer không resolve được plugin nếu ID cũ bị xóa. |
-| Extension name | `greeting` | Kotlin/Groovy DSL block cũ không tồn tại. |
-| Property name | `message`, `maxLength` | Getters/accessors/cấu hình đã viết có thể fail. |
-| Property type | `Property<String>` | Đổi sang `String`/enum khác có thể phá source/binary compatibility. |
-| Default | `message.convention("Hello")` | Output thay dù consumer không sửa script. |
-| Validation rule | `maxLength` 1..120 | Siết giới hạn có thể làm build trước đây hợp lệ thất bại. |
-| Task name | `verifyGreeting` | Lệnh CI `:app:verifyGreeting` không còn chạy. |
-| Task input/output | `@Input` và report output paths | Up-to-date/cache, scripts tiêu thụ artifact bị ảnh hưởng. |
-| Error code | `GRT-001` | Support và tests có thể dựa vào ID lỗi. |
-| Public class | `GreetingExtension` | Client Java/Kotlin có thể import trực tiếp. |
-| Supported Gradle/JDK | Ví dụ Gradle bản hỗ trợ Java 17 | Đổi min version ảnh hưởng CI và Wrapper. |
-| Behavior | Task graph, plugin apply order | Build có thể khác kết quả dù source vẫn compile. |
+| Plugin ID | `dev.example.greeting` | Consumers fail to resolve the plugin if the old ID is removed. |
+| Extension name | `greeting` | Existing Kotlin/Groovy DSL blocks fail to exist. |
+| Property name | `message`, `maxLength` | Existing getters/accessors/configs may break. |
+| Property type | `Property<String>` | Changing to `String`/another enum can break source/binary compatibility. |
+| Default | `message.convention("Hello")` | Output changes even when consumer made no script edits. |
+| Validation rule | `maxLength` 1..120 | Tightening bounds can fail previously valid builds. |
+| Task name | `verifyGreeting` | CI commands like `:app:verifyGreeting` break. |
+| Task inputs/outputs | `@Input` and report output paths | Up-to-date/cache and scripts consuming artifacts are affected. |
+| Error code | `GRT-001` | Support and tests may depend on error IDs. |
+| Public class | `GreetingExtension` | Java/Kotlin clients may import it directly. |
+| Supported Gradle/JDK | E.g., Gradle releases supporting Java 17 | Raising min version impacts CI and Wrappers. |
+| Behavior | Task graph, plugin apply order | Builds may produce different results even though scripts still compile. |
 
-**API không chỉ là Java methods.** DSL, plugin ID, defaults, output files, plugin application behavior và even error-code contract đều cần cân nhắc backward compatibility.
+**An API is not only Java methods.** DSLs, plugin IDs, defaults, output files, plugin application behavior, and even error-code contracts all require backward-compatibility consideration.
 
-### Các mức tương thích
+### Levels of compatibility
 
-- **Source compatibility:** build script/client code cũ còn compile khi nâng plugin.
-- **Binary compatibility:** class/client đã compile trước còn gọi được signatures cần thiết.
-- **Behavioral compatibility:** output/artifact/task graph/defaults không đổi ngoài những thay đổi được thông báo.
-- **Tooling compatibility:** plugin hoạt động trong Gradle CLI, IDE Tooling API, TestKit, Configuration Cache và những Gradle versions đã cam kết.
+- **Source compatibility:** old build scripts/client code still compile when upgrading the plugin.
+- **Binary compatibility:** previously compiled classes/clients can still invoke required signatures.
+- **Behavioral compatibility:** outputs/artifacts/task graphs/defaults do not change unannounced.
+- **Tooling compatibility:** the plugin works in Gradle CLI, IDE Tooling API, TestKit, Configuration Cache, and committed Gradle versions.
 
-Một plugin có thể không xóa method nào nhưng đổi default output path; consumer vẫn compile nhưng quy trình release bị phá. Đó là **breaking behavioral change**.
+A plugin can keep every method signature intact yet change a default output path; consumers still compile, yet release pipelines break. That is a **breaking behavioral change**.
 
-## 3. Lỗi xuất hiện khi nào: application, configuration hay execution?
+## 3. When do errors occur: application, configuration, or execution?
 
-Gradle có initialization, configuration và task execution. Plugin thường được apply trong configuration.
+Gradle has initialization, configuration, and task execution. Plugins normally apply during configuration.
 
 ~~~text
 settings.gradle.kts
@@ -99,18 +99,18 @@ plugins { id("dev.example.greeting") }
        v
 GreetingPlugin.apply(Project)
        |
-       +--> tạo extension greeting
-       +--> đặt conventions
-       +--> đăng ký VerifyGreetingTask (lazy)
+       +--> create greeting extension
+       +--> set conventions
+       +--> register VerifyGreetingTask (lazy)
        |
        v
 consumer greeting { message.set("...") }
        |
        v
-Gradle xác định task graph
+Gradle determines task graph
        |
        v
-task inputs được resolve/validate
+task inputs are resolved/validated
        |
        v
 VerifyGreetingTask.@TaskAction
@@ -119,34 +119,34 @@ VerifyGreetingTask.@TaskAction
        +--> invalid -> InvalidUserDataException
 ~~~
 
-Vì consumer cấu hình `greeting` **sau** khi Gradle apply plugin, không được đọc property quá sớm rồi báo lỗi giả.
+Because consumers configure `greeting` **after** Gradle applies the plugin, do not read properties prematurely and emit false errors.
 
-### Ba loại lỗi phổ biến
+### Three common error categories
 
-| Lỗi | Khi nào đủ dữ liệu để báo? | Nơi xử lý |
+| Error | When is enough data available to report? | Where to handle |
 | --- | --- | --- |
-| Plugin bị apply lên root trong khi contract chỉ cho subproject | Ngay trong `Plugin.apply`. | Fail sớm bằng thông báo nêu target hợp lệ. |
-| `greeting.message` chỉ có khoảng trắng | Sau khi cấu hình xong và property được resolve. | Task validation/`@TaskAction`. |
-| Plugin không truy cập được output file | Khi task thực thi/ghi file. | Fail cùng đường dẫn output và cause, tránh leak secrets. |
+| Plugin applied to root when contract allows subprojects only | Immediately inside `Plugin.apply`. | Fail fast with a message stating valid targets. |
+| `greeting.message` contains only whitespace | After configuration finishes and the property resolves. | Task validation/`@TaskAction`. |
+| Plugin cannot access output file | When task executes/writes file. | Fail with output path and cause, avoiding secret leaks. |
 
-**Không gọi `extension.getMessage().get()` trong `Plugin.apply`** chỉ để validate giá trị mà consumer vẫn có quyền `set(...)` ở những dòng sau. Khi cần một plugin-wide policy bắt buộc, cân nhắc validation task nối vào lifecycle phù hợp hoặc public domain-specific API có quy tắc rõ.
+**Never call `extension.getMessage().get()` inside `Plugin.apply`** just to validate a value that the consumer can still `set(...)` on later lines. When a mandatory plugin-wide policy is needed, consider a validation task wired into the appropriate lifecycle or a public domain-specific API with clear rules.
 
-### `afterEvaluate` không phải giải pháp mặc định
+### `afterEvaluate` is not the default solution
 
-`project.afterEvaluate { ... }` có thể đọc giá trị sau khi project configuration xong, nhưng thường tạo coupling theo thứ tự và khó tương thích lazy configuration, Isolated Projects và Configuration Cache. Nếu chỉ cần xác minh thuộc tính mà task dùng, chọn `Property/Provider` và task validation. Nếu bắt buộc fail lúc configuration, phải mô hình hóa chính xác thời điểm dữ liệu cuối cùng đã có; không thêm hook bất kỳ để né lỗi `get()` sớm.
+`project.afterEvaluate { ... }` can read values once project configuration finishes, yet often introduces order coupling and hinders lazy configuration, Isolated Projects, and the Configuration Cache. When only validating properties used by a task, choose `Property/Provider` and task validation. If failing at configuration time is strictly unavoidable, model the exact moment final data exists rather than tossing in a hook to dodge early `get()` errors.
 
-### Task input validation của Gradle khác domain validation
+### Gradle task input validation vs. domain validation
 
-Một task có:
+A task has:
 
 ~~~java
 @Input
 public abstract Property<String> getMessage();
 ~~~
 
-Nếu property **không có giá trị**, Gradle có thể fail input validation **trước `@TaskAction`**. Nếu nó có giá trị là chuỗi trắng, annotation `@Input` không tự hiểu business rule “không blank”; custom task action cần kiểm tra. Vì thế không hứa mọi lỗi sẽ có cùng error code khi config hoàn toàn thiếu.
+If the property **has no value**, Gradle fails input validation **before `@TaskAction`**. If it holds a whitespace string, `@Input` does not understand the business rule "non-blank"; the custom task action must check it. Therefore do not promise every error will carry the exact same error code when configuration is completely missing.
 
-## 4. Thông báo lỗi nên có những trường gì?
+## 4. What fields should an error message include?
 
 Template:
 
@@ -159,7 +159,7 @@ Fix: <copyable Gradle DSL example>
 Docs: <stable documentation URL, if available>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 GRT-002 Invalid greeting configuration for :app:verifyGreeting.
@@ -169,17 +169,17 @@ Expected: integer from 1 through 120
 Fix in app/build.gradle.kts: greeting { maxLength.set(40) }.
 ~~~
 
-Điểm quan trọng:
-1. Ghi **task path** khi biết, vì cùng plugin có thể được apply trên 20 modules.
-2. Ghi **property path** mà người dùng thấy trong DSL, không chỉ tên field internal.
-3. Dùng **mã lỗi cố định**, không đặt tên lỗi theo data ngẫu nhiên.
-4. Nói **giá trị/giới hạn hợp lệ** và **hành động sửa** thực tế.
-5. Nếu lỗi đến từ service/tool ngoài, thêm tên service/exit code/endpoint (đã redact).
-6. Giữ exception **cause** để `--stacktrace` còn hữu ích.
-7. Nếu có link docs, dùng URL migration/troubleshooting thật và ổn định.
-8. Không dump password, token, private key, secret path hoặc raw configuration nhạy cảm.
+Key points:
+1. Include the **task path** when known, because the same plugin may apply across 20 modules.
+2. Include the **property path** users see in the DSL, not just an internal field name.
+3. Use a **stable error code**, never naming errors from arbitrary data.
+4. State **valid values/bounds** and a practical **remediation step**.
+5. If an error comes from an external service/tool, include the service name/exit code/endpoint (redacted).
+6. Preserve the exception **cause** so `--stacktrace` stays useful.
+7. If linking docs, use real, stable migration/troubleshooting URLs.
+8. Never dump passwords, tokens, private keys, secret paths, or raw sensitive configurations.
 
-### Ví dụ Kotlin DSL và Groovy DSL
+### Kotlin DSL and Groovy DSL examples
 
 Kotlin:
 
@@ -199,15 +199,15 @@ greeting {
 }
 ~~~
 
-Ngôn ngữ script của consumer không nhất thiết giống ngôn ngữ viết plugin. Thông báo có thể đưa snippet theo một DSL rõ ràng rồi link tài liệu có cả hai.
+A consumer's script language does not have to match the plugin's implementation language. Error messages can show one clear DSL snippet and link to docs covering both.
 
-## 5. Chọn `InvalidUserDataException` và `GradleException`
+## 5. Choosing InvalidUserDataException vs. GradleException
 
-Hai classes công khai trong Gradle:
-- `org.gradle.api.InvalidUserDataException`, subclass của `GradleException`, phù hợp **giá trị người dùng cung cấp không hợp lệ**.
-- `org.gradle.api.GradleException` cho **lỗi build/plugin tổng quát** và có constructor với cause.
+Two public Gradle exception classes:
+- `org.gradle.api.InvalidUserDataException`, a subclass of `GradleException`, suits **invalid user-supplied data**.
+- `org.gradle.api.GradleException` suits **general build/plugin failures** and offers a constructor taking a cause.
 
-Ví dụ:
+Example:
 
 ~~~java
 throw new InvalidUserDataException(
@@ -216,11 +216,11 @@ throw new InvalidUserDataException(
 );
 ~~~
 
-Ví dụ xử lý lỗi I/O có cause thật:
+Example handling an I/O failure while preserving the real cause:
 
 ~~~java
 try {
-    // Thực hiện I/O cần thiết trong task action.
+    // Perform required I/O inside task action.
 } catch (IOException cause) {
     throw new GradleException(
         "GRT-020 Cannot write greeting report. "
@@ -230,25 +230,25 @@ try {
 }
 ~~~
 
-Hai đoạn này là **mảnh minh họa**, không phải file Java hoàn chỉnh. Nếu bạn gặp `IllegalArgumentException` hoặc `IllegalStateException` từ helper internal, không phải mọi lỗi đều cần wrap; nhưng lỗi user-facing phải có ngữ cảnh. Không biến exception do bug trong implementation thành thông điệp “bạn cấu hình sai” một cách không chính xác.
+These two are **illustrative fragments**, not complete Java files. When catching `IllegalArgumentException` or `IllegalStateException` from internal helpers, not every error needs wrapping, yet user-facing failures must carry context. Never misrepresent an implementation bug as a "you misconfigured the plugin" message.
 
-### Bảng chọn cơ chế báo lỗi
+### Error reporting mechanism selection table
 
-| Mục đích | Công cụ | Kết quả |
+| Purpose | Tool | Outcome |
 | --- | --- | --- |
-| Người dùng nhập property sai | `InvalidUserDataException` | Fail với message. |
-| Lỗi hoạt động của plugin khi task không thể tiếp tục | `GradleException` (giữ cause) | Fail với stacktrace có ích. |
-| Cảnh báo recoverable và migration | `ProblemReporter.report` | Structured warning, build tiếp tục. |
-| Lỗi fatal cần structured reporting | `ProblemReporter.throwing` | Kết hợp exception và ProblemId/details/solution. |
-| Ghi tiến trình vận hành bình thường | `logger.lifecycle`/`logger.info` | Log, không thay issue reporting. |
+| User entered invalid property | `InvalidUserDataException` | Fails with message. |
+| Plugin operational failure preventing task completion | `GradleException` (with cause) | Fails with useful stacktrace. |
+| Recoverable warnings and migrations | `ProblemReporter.report` | Structured warning, build continues. |
+| Fatal failure needing structured reporting | `ProblemReporter.throwing` | Combines exception with ProblemId/details/solution. |
+| Normal operational progress logging | `logger.lifecycle`/`logger.info` | Logs, does not replace issue reporting. |
 
-**Không báo cùng một cảnh báo hai lần** bằng cả Problems API và `logger.warn`. Gradle có thể hiển thị nó hai lần trong `--warning-mode=all`/IDE.
+**Do not report the same warning twice** via both the Problems API and `logger.warn`. Gradle may display it twice under `--warning-mode=all`/IDEs.
 
-## 6. Bài thực hành: Gradle plugin Java 17 thực sự và consumer
+## 6. Hands-on lab: real Java 17 Gradle plugin and consumer
 
-Lab tạo plugin ID `dev.example.greeting`. Plugin đăng ký extension `greeting` và task `verifyGreeting`; task đọc các `Property` từ extension, kiểm tra domain rule và phát lỗi có cách sửa.
+The lab creates plugin ID `dev.example.greeting`. The plugin registers extension `greeting` and task `verifyGreeting`; the task reads `Property` values from the extension, checks domain rules, and emits actionable errors.
 
-### 6.1. Cây file
+### 6.1. File tree
 
 ~~~text
 plugin-error-lab/
@@ -272,11 +272,11 @@ plugin-error-lab/
     └── src/main/java/demo/app/App.java
 ~~~
 
-Yêu cầu:
-- Gradle Wrapper ở root đã được tạo và tương thích với JDK 17.
-- JDK 17 có sẵn hoặc được Gradle toolchain resolver provision.
-- Maven Central khả dụng khi tải JUnit lần đầu.
-- Không cần publish plugin, Maven Local hoặc Docker; included build cung cấp plugin source.
+Requirements:
+- A generated Gradle Wrapper at root compatible with JDK 17.
+- JDK 17 available locally or via Gradle toolchain provisioning.
+- Maven Central reachable on first run to fetch JUnit.
+- No plugin publishing, Maven Local, or Docker needed; the included build supplies the plugin source.
 
 ### 6.2. Root `settings.gradle.kts`
 
@@ -289,7 +289,7 @@ rootProject.name = "plugin-error-lab"
 include("app")
 ~~~
 
-`includeBuild("build-logic")` thêm **một build độc lập** để Plugin DSL resolve ID. `include("app")` mới tạo root-build subproject `:app`. Đừng thay bằng `include("build-logic")` rồi nghĩ hai cơ chế giống nhau.
+`includeBuild("build-logic")` adds **an independent build** for the Plugins DSL to resolve IDs. `include("app")` creates a root-build subproject `:app`. Do not replace it with `include("build-logic")` thinking both mechanisms are equivalent.
 
 ### 6.3. Root `build.gradle.kts`
 
@@ -299,7 +299,7 @@ plugins {
 }
 ~~~
 
-Root không apply `dev.example.greeting` cho mọi subproject; app chủ động apply.
+Root does not apply `dev.example.greeting` to all subprojects; `:app` applies it explicitly.
 
 ### 6.4. `build-logic/settings.gradle.kts`
 
@@ -350,9 +350,9 @@ tasks.test {
 }
 ~~~
 
-`java-gradle-plugin` tạo plugin descriptors và cấu hình Gradle APIs/Plugin TestKit integration. Không cần tự tạo file `META-INF/gradle-plugins/dev.example.greeting.properties` khi dùng `gradlePlugin.plugins.create(...)` theo cách này. Tọa độ `group/version` là metadata của plugin-producing build; consumer ở cùng composite apply ID không cần publish.
+`java-gradle-plugin` generates plugin descriptors and configures Gradle APIs/TestKit integration. There is no need to manually create `META-INF/gradle-plugins/dev.example.greeting.properties` when using `gradlePlugin.plugins.create(...)` this way. `group/version` coordinates are metadata of the plugin-producing build; consumers in the same composite apply the ID without publishing.
 
-`java.toolchain=17` chọn compiler JDK 17 cho plugin source. **Plugin JAR được biên dịch với Java 17** yêu cầu Gradle runtime JVM có khả năng load class-file Java 17; không tuyên bố hỗ trợ JVM 11 nếu chưa compile target phù hợp.
+`java.toolchain=17` selects the JDK 17 compiler for plugin sources. **A plugin JAR compiled for Java 17** requires a Gradle runtime JVM capable of loading Java 17 classfiles; never advertise JVM 11 support unless compiled for a compatible target.
 
 ### 6.6. Extension `GreetingExtension.java`
 
@@ -368,7 +368,7 @@ public abstract class GreetingExtension {
 }
 ~~~
 
-Gradle hỗ trợ **managed abstract extension type** thông qua `Project.getExtensions().create(...)`. Property getters là public DSL contract; đừng đổi tên/return type trong minor release mà không có chiến lược migration.
+Gradle supports **managed abstract extension types** via `Project.getExtensions().create(...)`. Property getters form the public DSL contract; do not rename them or change return types in a minor release without a migration strategy.
 
 ### 6.7. Task `VerifyGreetingTask.java`
 
@@ -427,15 +427,15 @@ public abstract class VerifyGreetingTask extends DefaultTask {
 }
 ~~~
 
-Điểm cần đọc kỹ:
+Points to examine carefully:
 
-1. `@Input` cho Gradle biết các properties tham gia task input model. Một property thiếu giá trị có thể bị Gradle input validation bắt trước TaskAction.
-2. `Property.get()` được gọi lúc task action, **không** trong plugin apply, vì lúc đó consumer đã cấu hình xong.
-3. `message.isBlank()` là Java API được hỗ trợ trên JDK 17.
-4. Các lỗi có **mã cố định**, task path, property và ví dụ sửa.
-5. Error `GRT-003` chỉ công bố độ dài chứ không dump nội dung message.
-6. Task không tạo file output, không tự xưng là cacheable. Nó chạy validation và in lifecycle log khi được thực thi.
-7. Đây là **domain validation ở task execution time**. Lệnh `help` có thể vẫn thành công dù consumer đặt message blank; chỉ khi task được yêu cầu hoặc được nối vào task khác mới phát hiện.
+1. `@Input` informs Gradle that these properties belong to the task input model. A missing-value property is caught by Gradle's input validation before `TaskAction`.
+2. `Property.get()` is called inside the task action, **not** inside plugin `apply`, because by then the consumer has finished configuring.
+3. `message.isBlank()` is a supported Java API on JDK 17.
+4. Errors carry **fixed codes**, task path, property, and a fix example.
+5. Error `GRT-003` reveals only the length rather than dumping the message content.
+6. The task creates no output files and does not claim to be cacheable. It runs validation and prints a lifecycle log when executed.
+7. This is **task execution-time domain validation**. Running `help` can still succeed even when the consumer sets a blank message; the error surfaces only when the task is requested or wired into another task.
 
 ### 6.8. `GreetingPlugin.java`
 
@@ -465,7 +465,7 @@ public class GreetingPlugin implements Plugin<Project> {
                     "Validates the greeting plugin configuration"
                 );
 
-                // Nối Provider, không lấy giá trị sớm.
+                // Wire Provider instead of evaluating prematurely.
                 task.getMessage().set(extension.getMessage());
                 task.getMaxLength().set(extension.getMaxLength());
             }
@@ -474,15 +474,15 @@ public class GreetingPlugin implements Plugin<Project> {
 }
 ~~~
 
-**Phân tích API:**
-- `Plugin<Project>`: plugin dành cho Gradle Project, không phải Settings/Gradle init target.
-- `extensions.create` đăng ký public DSL block `greeting`.
-- `convention` tạo defaults, consumer có thể `set`.
-- `tasks.register` trả TaskProvider, dùng task configuration avoidance.
-- `task.getMessage().set(extension.getMessage())` chuyển **Provider** từ extension sang task input, giữ tính lazy.
-- Không dùng `afterEvaluate` và không gọi `get()` trong `apply`.
-- Plugin cố tình **không** apply `java`: một project không cần Java vẫn có thể dùng task validation này.
-- Nếu plugin cần integration với Java plugin, hãy apply required plugin hoặc dùng `pluginManager.withPlugin` theo contract, tránh phụ thuộc plugin order.
+**API analysis:**
+- `Plugin<Project>`: plugin for a Gradle Project, not a Settings/Gradle init target.
+- `extensions.create` registers the public `greeting` DSL block.
+- `convention` sets defaults that consumers can `set`.
+- `tasks.register` returns a `TaskProvider`, using task configuration avoidance.
+- `task.getMessage().set(extension.getMessage())` passes the **Provider** from extension to task input, keeping it lazy.
+- Uses no `afterEvaluate` and calls no `get()` inside `apply`.
+- The plugin intentionally **does not** apply `java`: a project needing no Java can still use this validation task.
+- If a plugin requires integration with the Java plugin, apply the required plugin or use `pluginManager.withPlugin` per contract to avoid plugin-order dependency.
 
 ### 6.9. Consumer `app/build.gradle.kts`
 
@@ -507,17 +507,17 @@ greeting {
     maxLength.set(40)
 }
 
-// Khi app:check được gọi, kiểm tra cấu hình plugin.
+// When app:check is called, verify plugin configuration.
 tasks.named("check") {
     dependsOn("verifyGreeting")
 }
 ~~~
 
-Ở đây:
-- `application` apply Java plugin conventions và tạo `run`/`check` tasks.
-- `greeting` typed Kotlin accessor sinh nhờ plugin được apply qua `plugins` block.
-- `check` explicitly phụ thuộc `verifyGreeting`. Đây là policy của sample, không phải Gradle tự nối mọi custom plugin tasks vào `check`.
-- `run` **không** tự phụ thuộc `verifyGreeting`. Nếu nghiệp vụ bắt buộc validated config trước khi chạy app, cần nối task dependency hoặc validate trong task thực sự tiêu thụ config.
+Here:
+- `application` applies Java plugin conventions and creates `run`/`check` tasks.
+- The `greeting` typed Kotlin accessor is generated because the plugin was applied in the `plugins` block.
+- `check` explicitly depends on `verifyGreeting`. This is the sample's policy; Gradle does not automatically attach all custom plugin tasks to `check`.
+- `run` **does not** automatically depend on `verifyGreeting`. If business rules demand validated configuration before running the app, wire the task dependency or validate inside the task actually consuming the config.
 
 ### 6.10. Java main `app/src/main/java/demo/app/App.java`
 
@@ -537,34 +537,34 @@ public final class App {
 }
 ~~~
 
-Với Java 17 toolchain thực sự và hai arguments, stdout của Java main:
+With a real Java 17 toolchain and two arguments, stdout of Java `main`:
 
 ~~~text
 APP_JAVA_FEATURE=17
 ARG_COUNT=2
 ~~~
 
-Runtime feature được đo trực tiếp. Nếu chạy app bằng shell `java` thuộc JDK khác 17, dòng đầu sẽ phản ánh JDK đó.
+The runtime feature version is measured directly. If running the app with a shell `java` from a JDK other than 17, the first line reflects that JDK.
 
-### 6.11. Chạy lab
+### 6.11. Running the lab
 
-Từ root:
+From root:
 
 ~~~bash
 ./gradlew --version
 ./gradlew projects
 ./gradlew :app:tasks --all
 
-# Plugin với config hợp lệ.
+# Plugin with valid configuration.
 ./gradlew :app:verifyGreeting
 
-# Java/Application check còn kéo verify task.
+# Java/Application check also pulls in the verify task.
 ./gradlew :app:check
 
-# App Java 17.
+# Java 17 app.
 ./gradlew -q :app:run --args="alpha beta"
 
-# Kiểm thử và build plugin-producing build.
+# Test and build the plugin-producing build.
 ./gradlew :build-logic:test
 ./gradlew :build-logic:build
 ~~~
@@ -579,17 +579,17 @@ Windows PowerShell:
 .\gradlew.bat :build-logic:test
 ~~~
 
-Dòng lifecycle log do task verify in khi được thực thi:
+Lifecycle log line printed by the verify task when executed:
 
 ~~~text
 GREETING_CONFIG_OK=Hello Gradle
 ~~~
 
-`--quiet` có thể ẩn lifecycle log; đừng đòi dòng này khi dùng `-q :app:verifyGreeting`. Java main vẫn in hai dòng đã nêu, chưa tính thêm Gradle warnings/logging tùy môi trường.
+`--quiet` suppresses lifecycle logs; do not expect this line when running `-q :app:verifyGreeting`. Java `main` still prints the two lines shown earlier, aside from environment-dependent Gradle warnings/logging.
 
-### 6.12. Ba cấu hình lỗi có chủ ý
+### 6.12. Three intentional error configurations
 
-**A. Blank message:** thay block greeting bằng:
+**A. Blank message:** replace the `greeting` block with:
 
 ~~~kotlin
 greeting {
@@ -598,7 +598,7 @@ greeting {
 }
 ~~~
 
-Chạy `./gradlew :app:verifyGreeting`, exception **message** chính xác:
+Running `./gradlew :app:verifyGreeting` produces the exact exception **message**:
 
 ~~~text
 GRT-001 Invalid greeting configuration for :app:verifyGreeting: greeting.message must contain non-whitespace text. Set greeting { message.set("Hello") }.
@@ -619,7 +619,7 @@ Message:
 GRT-002 Invalid greeting configuration for :app:verifyGreeting: greeting.maxLength must be between 1 and 120 (received 0). Set greeting { maxLength.set(40) }.
 ~~~
 
-**C. Message dài hơn giới hạn:**
+**C. Message longer than limit:**
 
 ~~~kotlin
 greeting {
@@ -628,17 +628,17 @@ greeting {
 }
 ~~~
 
-Chuỗi `Hello from Gradle` có 17 UTF-16 code units, nên message:
+The string `Hello from Gradle` has 17 UTF-16 code units, producing the message:
 
 ~~~text
 GRT-003 Invalid greeting configuration for :app:verifyGreeting: greeting.message length (17) exceeds greeting.maxLength (5). Shorten the message or raise maxLength.
 ~~~
 
-Đây là **ba lựa chọn thay thế**, không thêm cả ba vào file lab cùng lúc. Format lỗi Gradle bao quanh exception message sẽ thay đổi theo Gradle version; chỉ phần message plugin phát là cố định do Java code ở mục 6.7.
+These are **three mutually exclusive options**; do not paste all three into the lab file at once. Gradle's error formatting around the exception message varies by Gradle version; only the message emitted by the Java code in section 6.7 is fixed.
 
-### 6.13. Kiểm tra Java độc lập với Gradle
+### 6.13. Verifying Java independently of Gradle
 
-Từ root, Linux/macOS:
+From root, Linux/macOS:
 
 ~~~bash
 mkdir -p build/manual
@@ -655,18 +655,18 @@ javac -encoding UTF-8 -d build/manual app/src/main/java/demo/app/App.java
 java -cp build/manual demo.app.App alpha beta
 ~~~
 
-Khi JVM shell là JDK 17, stdout:
+When the shell JVM is JDK 17, stdout:
 
 ~~~text
 APP_JAVA_FEATURE=17
 ARG_COUNT=2
 ~~~
 
-Lệnh này chỉ kiểm thử Java source/runtime, **không** xác minh Gradle plugin registration hoặc TestKit. Muốn chắc Gradle build logic đúng, phải chạy Wrapper tasks ở trên.
+This command verifies only Java source/runtime and **does not** verify Gradle plugin registration or TestKit. To be sure Gradle build logic works, run the Wrapper tasks above.
 
-## 7. Khi nào validation phải xảy ra sớm trong `Plugin.apply`?
+## 7. When should validation happen early inside `Plugin.apply`?
 
-Nếu một invariant đã chắc chắn ngay khi plugin được apply, fail sớm có thể phù hợp. Ví dụ plugin chỉ được dùng ở subproject, không cho root:
+If an invariant is already guaranteed the moment the plugin is applied, failing fast can be appropriate. For instance, a plugin meant only for subprojects and never for root:
 
 ~~~java
 @Override
@@ -680,39 +680,39 @@ public void apply(Project project) {
         );
     }
 
-    // Đăng ký extension/tasks.
+    // Register extensions/tasks.
 }
 ~~~
 
-Đây là **mảnh thay thế**, không áp vào GreetingPlugin của lab (lab không yêu cầu subproject-only). Đừng dựng một rule “chỉ cho subproject” không cần thiết rồi làm plugin thiếu tính tái sử dụng.
+This is an **alternative fragment**, not applied to the lab's `GreetingPlugin` (the lab does not require subproject-only usage). Never invent an unnecessary "subproject-only" rule that limits plugin reusability.
 
-Cách phân biệt thời điểm lỗi:
+How to tell when the error triggers:
 
 ~~~bash
-# Nếu lỗi ngay application/configuration, help có thể fail.
+# If it fails at application/configuration, help fails too.
 ./gradlew help
 
-# Nếu lỗi trong verify task action, gọi verify mới thấy.
+# If it fails inside the verify task action, only invoking verify triggers it.
 ./gradlew :app:verifyGreeting
 ~~~
 
-“Fail fast” có nghĩa **fail khi đã đủ dữ liệu và trước khi tạo output sai**, không phải “đọc mọi property ngay trong Plugin.apply”.
+"Fail fast" means **failing as soon as enough data exists and before producing corrupt output**, not "reading every property eagerly inside `Plugin.apply`."
 
-## 8. Gradle Problems API cho lỗi có cấu trúc
+## 8. Gradle Problems API for structured errors
 
-Gradle **Problems API** cung cấp structured diagnostics:
-- `ProblemGroup`/`ProblemId` để phân loại và gom nhóm.
-- `ProblemReporter.report(...)` cho warning recoverable.
-- `ProblemReporter.throwing(...)` cho fatal problem gắn exception.
-- `details(...)`, `solution(...)`, `documentedAt(...)`, optional AdditionalData.
-- Output qua CLI, IDE/Tooling API và HTML Problems report khi có problem được báo.
-- `--warning-mode=all` giúp thấy warnings chi tiết hơn trong console.
+Gradle's **Problems API** provides structured diagnostics:
+- `ProblemGroup`/`ProblemId` to classify and group issues.
+- `ProblemReporter.report(...)` for recoverable warnings.
+- `ProblemReporter.throwing(...)` for fatal problems paired with an exception.
+- `details(...)`, `solution(...)`, `documentedAt(...)`, optional `AdditionalData`.
+- Output through CLI, IDE/Tooling API, and the HTML Problems report when problems are reported.
+- `--warning-mode=all` shows more detailed warnings in the console.
 
-**Điều kiện phiên bản:** đây là API của Gradle hiện đại và có evolution qua các releases. Plugin muốn hỗ trợ Gradle cũ phải kiểm tra version/Javadoc hoặc giữ path `InvalidUserDataException` tương thích. Không compile against Problems API mới rồi quảng cáo hỗ trợ Gradle version không có class đó.
+**Version requirement:** this is a modern Gradle API that has evolved across releases. Plugins supporting older Gradle versions must check version/Javadoc or keep a compatible `InvalidUserDataException` path. Never compile against a new Problems API while advertising support for Gradle versions lacking those classes.
 
-### 8.1. Inject `Problems` vào task
+### 8.1. Injecting `Problems` into a task
 
-Mảnh Java minh họa một class riêng:
+Java fragment illustrating a separate class:
 
 ~~~java
 import javax.inject.Inject;
@@ -751,17 +751,17 @@ public abstract class ExampleProblemTask extends DefaultTask {
 }
 ~~~
 
-Đây **không phải file bổ sung cần chạy trong lab**. Muốn dùng, thêm package, class vào plugin source, đăng ký task và thay `demonstrate()` bằng validation thật; code trên luôn fail có chủ đích.
+This is **not an extra file required to run the lab**. To use it, add a package, place the class in plugin sources, register the task, and replace `demonstrate()` with real validation; the code above intentionally always fails.
 
-- `ProblemId` phải ổn định và mô tả **loại vấn đề**, không nhét message/tên project/giá trị biến thiên vào ID.
-- `Gradle > Build Definition` là một nhóm thích hợp cho cấu hình build/plugin không hợp lệ.
-- `throwing(...)` gắn exception vào structured problem để IDE/Tooling API có bối cảnh.
-- `report(...)` dành cho cảnh báo còn recoverable, không làm build fail một cách mặc định.
-- Với một issue, chỉ report **một lần**; tránh gọi reporter và logger.warn cùng lúc.
+- `ProblemId` must be stable and describe **the category of problem**, never embedding variable messages/project names/dynamic values into the ID.
+- `Gradle > Build Definition` is an appropriate group for invalid build/plugin configuration.
+- `throwing(...)` binds an exception to a structured problem so IDEs/Tooling API have rich context.
+- `report(...)` is for recoverable warnings that do not fail the build by default.
+- For a single issue, report it **only once**; avoid calling both reporter and `logger.warn`.
 
-### 8.2. Deprecation warnings với Problems API
+### 8.2. Deprecation warnings with the Problems API
 
-Một plugin chuyển từ `greeting.text` sang `greeting.message` có thể báo warning:
+A plugin migrating from `greeting.text` to `greeting.message` can emit a warning:
 
 ~~~kotlin
 val warningId = problems.groups.gradle.buildDefinition
@@ -773,70 +773,70 @@ problems.reporter.report(warningId) {
 }
 ~~~
 
-Đây là **mảnh Kotlin minh họa** khi `problems` đã được inject vào class; không phải file build.gradle.kts độc lập. Nhóm `Gradle > Deprecation` theo hướng dẫn Problems API dành riêng cho **Gradle core deprecations**, nên plugin custom không tự report vào nhóm reserved đó. Dùng nhóm phù hợp như Build Definition hoặc plugin-specific group.
+This is an **illustrative Kotlin snippet** assuming `problems` is already injected into the class; it is not a standalone `build.gradle.kts` file. Per Problems API guidelines, `Gradle > Deprecation` is reserved for **Gradle core deprecations**, so custom plugins must not report into that reserved group. Use an appropriate group such as Build Definition or a plugin-specific group.
 
-Cảnh báo có thể không in toàn văn ở console mặc định mà xuất hiện trong Problems HTML report; muốn nhìn warning:
+Warnings may not print in full to the default console, appearing instead in the Problems HTML report; to view warnings:
 
 ~~~bash
 ./gradlew :app:verifyGreeting --warning-mode=all
 ~~~
 
-Khi có problems, Gradle thường tạo report ở `build/reports/problems/problems-report.html`; nếu không có reported problems, không có lý do bắt buộc report tồn tại.
+When problems occur, Gradle normally creates a report at `build/reports/problems/problems-report.html`; if no problems are reported, there is no reason the report must exist.
 
-### 8.3. Bảo mật báo lỗi
+### 8.3. Security in error reporting
 
-Đừng report đầy đủ API token/password vào exception hoặc `AdditionalData`. Message nên chỉ ghi key, yêu cầu hợp lệ và cách sửa:
+Never put full API tokens/passwords into exceptions or `AdditionalData`. Messages should name only the key, valid requirement, and remediation:
 
 ~~~text
 GRT-030 Publishing credentials are missing for target internal-repo.
 Configure secret environment variables in your CI settings.
 ~~~
 
-Không in raw token/secret dù dùng `--debug`. Thông tin có thể đi vào CI artifacts, IDE telemetry hoặc log storage.
+Never print raw tokens/secrets even under `--debug`. Logs can end up in CI artifacts, IDE telemetry, or centralized log storage.
 
-## 9. API công khai: điều gì cần giữ ổn định?
+## 9. Public API: what must remain stable?
 
-Gradle plugin public contract bao gồm:
-- **Plugin ID**, plugin marker/descriptor và supported target type.
-- **Extension name**, public getters/setters, `Property<T>` return types.
+A Gradle plugin's public contract includes:
+- **Plugin ID**, plugin marker/descriptor, and supported target types.
+- **Extension name**, public getters/setters, and `Property<T>` return types.
 - **Task names/types**, CLI options, expected inputs/outputs.
-- **Behavioral defaults**, task dependencies, output path/format.
-- **Error IDs** nếu đã document, deprecation warnings và migration behavior.
-- **Minimum Gradle/JVM**, third-party plugin integration và classpath requirements.
+- **Behavioral defaults**, task dependencies, and output paths/formats.
+- **Error IDs** if documented, deprecation warnings, and migration behavior.
+- **Minimum Gradle/JVM**, third-party plugin integration, and classpath requirements.
 
-### Hành vi được xem là breaking
+### Changes considered breaking
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Xóa `dev.example.greeting` ID | Existing consumers không apply được. |
-| Đổi DSL `greeting` thành `salutation` | Kotlin/Groovy scripts fail. |
-| Đổi `getMessage(): Property<String>` sang `String getMessage()` | Source/binary signature breaking. |
-| Siết `maxLength` từ 120 xuống 20 | Cấu hình đang hợp lệ đột nhiên fail. |
-| Đổi `message.convention(...)` | Output thay dù consumer không sửa. |
-| Đổi `verifyGreeting` sang `validateGreeting` | CI pipelines báo Task not found. |
-| Thêm `check.dependsOn(verifyGreeting)` vào plugin | Nhiều builds sẽ chạy việc mới; có thể fail/chậm thêm. |
-| Đổi output path của report | Scripts và artifact consumers tìm file cũ. |
-| Đổi plugin Java bytecode target từ 11 sang 17 | Runtime JVM 11 không load được plugin class. |
-| Dùng Gradle API chỉ có ở bản mới | Older Wrapper fail `NoSuchMethodError`/`NoClassDefFoundError`. |
-| Thay error code `GRT-001` | Support/tests phụ thuộc code có thể vỡ. |
+| Removing `dev.example.greeting` ID | Existing consumers fail to apply the plugin. |
+| Renaming DSL `greeting` to `salutation` | Kotlin/Groovy scripts fail. |
+| Changing `getMessage(): Property<String>` to `String getMessage()` | Source/binary signature breaking. |
+| Tightening `maxLength` from 120 down to 20 | Previously valid configurations suddenly fail. |
+| Changing `message.convention(...)` | Outputs change even when consumers touch nothing. |
+| Renaming `verifyGreeting` to `validateGreeting` | CI pipelines fail with Task not found. |
+| Adding `check.dependsOn(verifyGreeting)` inside the plugin | Many builds run extra work and may fail or slow down. |
+| Changing report output path | Scripts and artifact consumers look for the old path. |
+| Raising plugin Java bytecode target from 11 to 17 | JVM 11 runtime cannot load plugin classes. |
+| Calling a Gradle API added only in newer versions | Older Wrappers fail with `NoSuchMethodError`/`NoClassDefFoundError`. |
+| Changing error code `GRT-001` | Support scripts/tests depending on the code can break. |
 
-Không coi **toàn văn exception stacktrace** là public API. Có thể cải thiện wording khi vẫn giữ semantic category, error code và actionable information.
+Do not treat **the exact exception stacktrace text** as public API. Wording can be improved while keeping semantic categories, error codes, and actionable details intact.
 
-### Gradle public API khác internal
+### Gradle public API vs. internal API
 
-Dùng những APIs được Gradle docs xác định public, như `org.gradle.api.Plugin`, `Project`, `Property`, `TaskProvider` và các task annotations thích hợp. Tránh phụ thuộc `org.gradle.internal.*`/unpublished implementation details: những classes đó có thể đổi không theo compatibility guarantee.
+Use APIs documented by Gradle as public, such as `org.gradle.api.Plugin`, `Project`, `Property`, `TaskProvider`, and appropriate task annotations. Avoid relying on `org.gradle.internal.*`/unpublished implementation details: those classes can change without compatibility guarantees.
 
-Cũng cần theo dõi:
-- `@Incubating`: API đang phát triển, có thể thay đổi khi chưa ổn định.
-- `@Deprecated`: API đã có đường thay thế, cần đọc Upgrade Guide/Timeline.
-- Gradle plugin API version/variants khi xây plugin hỗ trợ nhiều versions.
-- ABI của external libraries mà plugin bundle.
+Also watch out for:
+- `@Incubating`: API under active evolution, subject to change before stabilizing.
+- `@Deprecated`: API with a replacement path; consult the Upgrade Guide/Timeline.
+- Gradle plugin API versions/variants when supporting multiple Gradle versions.
+- ABI of any external libraries bundled by the plugin.
 
-**Đừng nhầm** task annotation `@Internal` với “Gradle internal API”. `@Internal` trên task property có nghĩa Gradle không coi nó là input/output tracked, và phải dùng đúng semantics; không dùng để che property thật sự ảnh hưởng output.
+**Do not confuse** the `@Internal` task annotation with "Gradle internal API." `@Internal` on a task property tells Gradle not to track it as an input/output and must be used accurately; never use it to hide a property that actually affects outputs.
 
-## 10. Migration API: đổi `text` thành `message` có kiểm soát
+## 10. API migration: renaming `text` to `message` safely
 
-Giả sử một version cũ của plugin dùng:
+Suppose an older plugin version used:
 
 ~~~kotlin
 greeting {
@@ -844,7 +844,7 @@ greeting {
 }
 ~~~
 
-Version mới muốn:
+The new version wants:
 
 ~~~kotlin
 greeting {
@@ -852,11 +852,11 @@ greeting {
 }
 ~~~
 
-Nếu xóa `getText()` tức thì, tất cả scripts cũ fail. Một giải pháp chuyển tiếp là alias.
+Removing `getText()` immediately breaks all existing scripts. A transitional solution is an alias.
 
-### 10.1. Giữ getter cũ như alias
+### 10.1. Keeping the old getter as an alias
 
-Thay **toàn bộ GreetingExtension.java** trong lab bằng phiên bản:
+Replace **the entire `GreetingExtension.java`** in the lab with:
 
 ~~~java
 package dev.example.gradle;
@@ -875,28 +875,28 @@ public abstract class GreetingExtension {
 }
 ~~~
 
-Cả tên `text` và `message` cùng trỏ vào **một backing Property**:
-- Consumer cũ `text.set(...)` vẫn gán vào value logic.
-- Consumer mới `message.set(...)` hoạt động.
-- Java/Kotlin code import class có thể vẫn gọi `getText()`.
-- `@Deprecated` báo hiệu khi compile Java code dùng API cũ; nó **không tự đảm bảo** warning trong Gradle DSL runtime. Nếu cần, thêm Problems warning có kiểm soát.
+Both `text` and `message` point to **the same backing Property**:
+- Old consumers calling `text.set(...)` still assign the logical value.
+- New consumers calling `message.set(...)` work.
+- Java/Kotlin code importing the class can still call `getText()`.
+- `@Deprecated` flags Java compile-time usage of the old API; it **does not automatically emit** a Gradle DSL runtime warning. If desired, add a controlled Problems warning.
 
-**Không dán hai versions của GreetingExtension.java cùng tên trong một project**.
+**Never paste two versions of `GreetingExtension.java` with the same name into one project**.
 
-### 10.2. Kế hoạch release
+### 10.2. Release plan
 
-| Giai đoạn | Hành động | Consumer experience |
+| Phase | Action | Consumer experience |
 | --- | --- | --- |
-| v1.x | `text` là property chính. | Build cũ chạy. |
-| v2.0 chuyển tiếp | Thêm `message`, giữ `text` alias, cung cấp migration docs. | Cả cú pháp cũ/mới hoạt động. |
-| v2.x | Ghi nhận warnings/usage, test cả hai và các plugin versions được hỗ trợ. | Có thời gian sửa build scripts. |
-| v3.0 nếu policy cho phép | Xóa alias sau thời hạn được thông báo. | Breaking change rõ trong major release. |
+| v1.x | `text` is the primary property. | Old builds run. |
+| v2.0 transition | Add `message`, keep `text` alias, provide migration docs. | Both old and new syntaxes work. |
+| v2.x | Emit warnings/track usage, test both across supported versions. | Time to update build scripts. |
+| v3.0 if policy allows | Remove alias after announced deadline. | Clear breaking change in a major release. |
 
-Đây là **kế hoạch minh họa**, không phải release history của plugin lab.
+This is an **illustrative plan**, not the release history of the lab plugin.
 
-### 10.3. Đổi plugin ID
+### 10.3. Changing the plugin ID
 
-Muốn từ `dev.example.greeting` sang `dev.example.build-greeting`, có thể đăng ký hai IDs ở `gradlePlugin.plugins` trong giai đoạn chuyển tiếp:
+To transition from `dev.example.greeting` to `dev.example.build-greeting`, you can register both IDs in `gradlePlugin.plugins` during the transition:
 
 ~~~kotlin
 create("legacyGreeting") {
@@ -910,25 +910,25 @@ create("newGreeting") {
 }
 ~~~
 
-Đây là **mảnh cấu hình thay thế**, không dán đồng thời với `create("greeting")` của lab nếu gây duplicate ID. Nếu consumer apply **cả hai IDs**, Gradle có thể apply implementation qua hai IDs và task/extension registration trùng. Thiết kế guard/idempotence hoặc policy tránh double-application, và test trường hợp này. Cùng một implementation class không bảo đảm Gradle luôn chỉ gọi `apply` một lần khi có hai plugin IDs khác nhau.
+This is an **alternative configuration fragment**; do not paste alongside the lab's `create("greeting")` where it would cause duplicate IDs. If a consumer applies **both IDs**, Gradle can invoke the implementation via both IDs, colliding on extension/task registration. Design idempotence guards or a policy preventing double application, and test that scenario. Sharing an implementation class does not guarantee Gradle invokes `apply` only once across two different plugin IDs.
 
-## 11. Tránh plugin-order dependency
+## 11. Avoiding plugin-order dependencies
 
-Một plugin nên hoạt động bất kể người dùng đặt nó trước hay sau plugin mà nó tích hợp.
+A plugin should work regardless of whether users place it before or after the plugins it integrates with.
 
-Nếu **bắt buộc cần Java plugin**, có thể apply trong `Plugin.apply`:
+If the **Java plugin is strictly required**, apply it inside `Plugin.apply`:
 
 ~~~java
 @Override
 public void apply(Project project) {
     project.getPluginManager().apply("java");
-    // Đăng ký Java conventions.
+    // Register Java conventions.
 }
 ~~~
 
-Đây là mảnh cho plugin khác, **không phải GreetingPlugin mặc định** (plugin lab không cần tự apply Java).
+This snippet is for another plugin, **not the default `GreetingPlugin`** (the lab plugin does not need to apply Java itself).
 
-Nếu chỉ cần tích hợp **khi Java plugin hiện diện**, dùng callback:
+If integrating **only when the Java plugin is present**, use a callback:
 
 ~~~java
 project.getPluginManager().withPlugin(
@@ -941,27 +941,27 @@ project.getPluginManager().withPlugin(
 );
 ~~~
 
-`withPlugin` đáp ứng cả trường hợp plugin đã apply trước và được apply sau. Mã thực tế cần cấu hình task/extension bằng public APIs, không chỉ in log. Dùng plugin-manager callback thay vì `afterEvaluate` chỉ để đoán thứ tự.
+`withPlugin` handles both when the plugin was already applied and when it is applied later. Real code configures tasks/extensions via public APIs rather than just logging. Use plugin-manager callbacks instead of `afterEvaluate` to guess ordering.
 
-### Task names của plugin khác không phải mặc nhiên stable
+### Another plugin's task names are not automatically stable
 
-Nếu plugin khác cung cấp extension DSL công khai, nên cấu hình qua extension. Nếu cần task wiring, ưu tiên task type/public interface thay vì hard-code undocumented task names. Nâng third-party plugin có thể đổi generated task names; tests cần kiểm tra integration.
+If another plugin exposes a public extension DSL, configure through that extension. If task wiring is needed, prefer task types/public interfaces over hardcoding undocumented task names. Upgrading a third-party plugin can rename generated tasks; tests must verify integration.
 
-## 12. Provider API giúp plugin extensible và ít lỗi timing
+## 12. The Provider API makes plugins extensible and less prone to timing bugs
 
-| API | Ý nghĩa | Lưu ý compatibility |
+| API | Meaning | Compatibility notes |
 | --- | --- | --- |
-| `convention(value)` | Default nếu consumer chưa set. | Dễ override. |
-| `set(value)` | Gán tường minh. | Thắng convention. |
-| `set(provider)` | Nối lazy source. | Không resolve ngay. |
-| `get()` | Resolve value. | Tránh trong apply trước consumer configuration. |
-| `getOrNull()`/`getOrElse(...)` | Đọc có nullable/fallback. | Không che error của input required. |
-| `finalizeValue()` | Resolve ngay và khóa property. | Dễ quá sớm. |
-| `finalizeValueOnRead()` | Khóa khi đọc lần đầu, lazily. | Hợp cho staged configuration. |
-| `disallowChanges()` | Ngăn direct changes, có thể tiếp tục theo Provider đến khi finalized. | Document thời điểm khóa. |
-| `disallowUnsafeRead()` | Ngăn đọc không an toàn trong project configuration. | Hỗ trợ chống premature read. |
+| `convention(value)` | Default if consumer has not set one. | Easily overridden. |
+| `set(value)` | Explicit assignment. | Wins over convention. |
+| `set(provider)` | Wires a lazy source. | Does not resolve immediately. |
+| `get()` | Resolves value. | Avoid in `apply` before consumer configuration. |
+| `getOrNull()`/`getOrElse(...)` | Nullable/fallback read. | Do not mask missing required inputs. |
+| `finalizeValue()` | Resolves immediately and locks property. | Easily too early. |
+| `finalizeValueOnRead()` | Locks lazily on first read. | Good for staged configuration. |
+| `disallowChanges()` | Blocks direct changes; can still follow Provider until finalized. | Document lock timing. |
+| `disallowUnsafeRead()` | Prevents unsafe reads during project configuration. | Helps guard against premature reads. |
 
-Ví dụ consumer:
+Consumer example:
 
 ~~~kotlin
 greeting {
@@ -972,7 +972,7 @@ greeting {
 }
 ~~~
 
-Hoặc environment:
+Or environment:
 
 ~~~kotlin
 greeting {
@@ -983,13 +983,13 @@ greeting {
 }
 ~~~
 
-Provider API thể hiện dependence vào Gradle properties/environment thay vì truy cập `System.getenv` tùy ý trong code plugin. Điều này giúp Gradle theo dõi configuration inputs và hỗ trợ Configuration Cache.
+The Provider API declares a dependency on Gradle properties/environment rather than arbitrarily calling `System.getenv` inside plugin code. This lets Gradle track configuration inputs and supports the Configuration Cache.
 
-**Không gọi `extension.getMessage().finalizeValue()` ngay trong apply** chỉ để “chặn mọi thay đổi”, vì consumer còn cấu hình DSL phía sau. Thay đổi thời điểm khóa giá trị cũng là behavioral API change và cần tests.
+**Never call `extension.getMessage().finalizeValue()` inside `apply`** just to "prevent any changes," because the consumer still has DSL lines following. Changing when a value locks is also a behavioral API change and requires tests.
 
-## 13. Task inputs, outputs và Configuration Cache
+## 13. Task inputs, outputs, and the Configuration Cache
 
-Một plugin sinh report file thay vì chỉ validate cần khai báo rõ:
+A plugin producing a report file rather than only validating needs clear declarations:
 
 ~~~java
 public abstract class GenerateGreetingReportTask extends DefaultTask {
@@ -1001,43 +1001,43 @@ public abstract class GenerateGreetingReportTask extends DefaultTask {
 
     @TaskAction
     public void generate() {
-        // Ghi deterministic report từ declared inputs.
+        // Write deterministic report from declared inputs.
     }
 }
 ~~~
 
-Đây là **mảnh**, thiếu imports/package và nội dung generate thực; không phải file chạy độc lập.
+This is a **fragment**, missing imports/package and actual generation code; not a standalone runnable file.
 
-Khi production:
-- `@Input` cho những giá trị ảnh hưởng output.
-- `@OutputFile`/`@OutputDirectory` cho outputs.
-- `@Optional` cho field thật sự optional; tránh đánh dấu required input là optional chỉ để che lỗi.
-- `@Nested` cho structured beans cần Gradle track.
-- `@Internal` chỉ cho property **không ảnh hưởng** outputs/up-to-date model.
-- Dùng output Provider để consumer đọc kết quả, không hard-code path.
+In production:
+- `@Input` for values affecting output.
+- `@OutputFile`/`@OutputDirectory` for outputs.
+- `@Optional` for genuinely optional fields; avoid marking required inputs optional just to suppress errors.
+- `@Nested` for structured beans Gradle must track.
+- `@Internal` only for properties that **do not affect** outputs/up-to-date model.
+- Use output Providers so consumers read results without hardcoding paths.
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
 @TaskAction
 public void executeTask() {
     String secret = getProject().getProperties()
         .get("mySecret").toString();
-    // Dùng Project model trong task action.
+    // Uses Project model inside task action.
 }
 ~~~
 
-Đây là **phản ví dụ**, dễ vi phạm Configuration Cache và có rủi ro lộ secret. Wire `Property`/`Provider` trong configuration, còn task action chỉ đọc declared inputs. Không đưa password vào `@Input` rồi log value: cả việc tracking, sensitivity và secret handling cần policy riêng.
+This is a **counter-example**, prone to violating the Configuration Cache and leaking secrets. Wire `Property`/`Provider` during configuration, and let the task action read only declared inputs. Never put passwords into `@Input` and log them: tracking, sensitivity, and secret handling all require dedicated policies.
 
-### Đổi output path có thể phá consumer
+### Changing output paths can break consumers
 
-Nếu `build/reports/greeting.txt` chuyển thành `build/generated/greeting.json`, consumers đang copy file cũ sẽ fail. Cần property `reportFile` có convention, migration timeline, test bằng output Provider và release notes. Không chỉ nói “method signatures chưa đổi nên backward-compatible”.
+If `build/reports/greeting.txt` moves to `build/generated/greeting.json`, consumers copying the old file break. Provide a `reportFile` property with a convention, a migration timeline, tests using the output Provider, and release notes. Do not simply say "method signatures did not change, so it's backward-compatible."
 
-## 14. Gradle TestKit: kiểm tra cả thành công và lỗi
+## 14. Gradle TestKit: testing both success and failure
 
-Gradle TestKit dùng `GradleRunner` để chạy một **fixture Gradle build thực** trong thư mục tạm. Nó kiểm thử plugin ID resolution, extension DSL, task setup, error message và output; đây là lớp test quan trọng hơn chỉ tạo Java object bằng `new`.
+Gradle TestKit uses `GradleRunner` to run a **real fixture Gradle build** inside a temporary directory. It tests plugin ID resolution, extension DSL, task setup, error messages, and outputs; this test layer is far more valuable than just instantiating Java objects with `new`.
 
-`java-gradle-plugin` hỗ trợ tạo metadata để `withPluginClasspath()` truyền plugin-under-test vào fixture build. JUnit Jupiter runtime được khai báo trong `build-logic/build.gradle.kts` của lab.
+`java-gradle-plugin` generates metadata so `withPluginClasspath()` supplies the plugin-under-test to the fixture build. The JUnit Jupiter runtime is declared in the lab's `build-logic/build.gradle.kts`.
 
 ### 14.1. `GreetingPluginFunctionalTest.java`
 
@@ -1118,16 +1118,16 @@ class GreetingPluginFunctionalTest {
 }
 ~~~
 
-Phân tích:
-- `@TempDir` cấp thư mục fixture riêng cho từng test.
-- Test fixture dùng **Groovy DSL** `build.gradle` để kiểm tra plugin viết bằng Java vẫn apply từ Groovy; consumer chính của lab dùng Kotlin DSL.
-- `withPluginClasspath()` lấy plugin-under-test từ metadata của `java-gradle-plugin`.
-- `build()` mong thành công; `buildAndFail()` mong thất bại.
-- Tests kiểm tra stable code `GRT-001` và actionable text, **không** assert nguyên toàn bộ stacktrace/Gradle console frame.
-- `createFixture` nối các chuỗi cố định do tests kiểm soát; không đưa input chưa escape có ký tự apostrophe vào Groovy script.
-- TestKit có thể tải Gradle distribution/repositories nếu chưa cache, nên CI phải chuẩn bị network hoặc caches.
+Analysis:
+- `@TempDir` allocates an isolated fixture directory per test.
+- The test fixture uses **Groovy DSL** `build.gradle` to confirm a Java-written plugin also applies from Groovy; the lab's main consumer uses Kotlin DSL.
+- `withPluginClasspath()` gets the plugin-under-test from `java-gradle-plugin` metadata.
+- `build()` expects success; `buildAndFail()` expects failure.
+- Tests assert stable code `GRT-001` and actionable text, **not** the entire verbatim stacktrace/Gradle console frame.
+- `createFixture` interpolates test-controlled fixed strings; never pass unescaped input containing apostrophes into a Groovy script.
+- TestKit may download Gradle distributions/repositories if uncached, so CI must prepare network or caches.
 
-### 14.2. Chạy tests
+### 14.2. Running tests
 
 ~~~bash
 ./gradlew :build-logic:test
@@ -1136,36 +1136,36 @@ Phân tích:
 ./gradlew :app:check
 ~~~
 
-**Phân biệt lỗi:** nếu TestKit fixture không thể tải plugin/runtime/JUnit vì repository unreachable, đó là môi trường; không sửa expected GRT-001 để “test xanh”. Đọc cause và test reports.
+**Distinguishing failures:** if the TestKit fixture fails to download plugins/runtime/JUnit because a repository is unreachable, that is an environment failure; do not alter expected `GRT-001` just to make tests green. Inspect the cause and test reports.
 
-### 14.3. Nên có ít nhất ba tầng test
+### 14.3. Have at least three test layers
 
-| Tầng | Mục tiêu |
+| Layer | Target |
 | --- | --- |
-| Unit tests của domain validator | Blank, max length, bounds, message formatting. |
-| TestKit functional tests | Apply ID, DSL, Provider wiring, tasks, success/fail, output. |
-| Consumer compatibility matrix | Nhiều Gradle/JDK versions, Groovy/Kotlin, plugin order, config cache và published artifact. |
+| Domain validator unit tests | Blank, max length, bounds, message formatting. |
+| TestKit functional tests | Applying ID, DSL, Provider wiring, tasks, success/fail, output. |
+| Consumer compatibility matrix | Multiple Gradle/JDK versions, Groovy/Kotlin, plugin order, config cache, and published artifacts. |
 
-Một functional test “build successful” không bảo đảm mọi API migrations hoạt động. Cần thêm tests cho **legacy alias**, các task outputs và lỗi khi áp plugin ở project/DSL khác.
+A single "build successful" functional test does not prove every API migration works. Add tests for **legacy aliases**, task outputs, and errors when applied across different projects/DSLs.
 
-## 15. Ma trận tương thích Gradle/JDK và tooling
+## 15. Gradle/JDK and tooling compatibility matrix
 
-Plugin authors phải công bố và kiểm thử **dải phiên bản**, không chỉ Gradle trên laptop hiện tại.
+Plugin authors must publish and test a **version range**, not just the Gradle on their current laptop.
 
-| Trục | Test case nên có |
+| Axis | Test cases to include |
 | --- | --- |
-| Gradle runtime | Minimum supported Gradle, current stable, version đang chuẩn bị nâng. |
-| Daemon JVM | Minimum supported JVM của plugin và một JVM mới đã được Gradle hỗ trợ. |
-| Plugin compile bytecode | Java target tương thích JVM consumer. |
-| App compile toolchain | Contract của application, có thể khác Daemon JVM. |
-| Kotlin/Groovy consumer | `build.gradle.kts` và `build.gradle`. |
-| Plugin application order | Required/optional plugins trước và sau plugin tự phát triển. |
-| Missing/invalid values | Blank message, maxLength 0/121, missing required property. |
-| Cache | `--configuration-cache` lần 1/lần 2, task up-to-date/output tracking. |
+| Gradle runtime | Minimum supported Gradle, current stable, upcoming target version. |
+| Daemon JVM | Minimum supported JVM for the plugin and a newer Gradle-supported JVM. |
+| Plugin compile bytecode | Java target compatible with consumer JVMs. |
+| App compile toolchain | Application contract, may differ from Daemon JVM. |
+| Kotlin/Groovy consumer | `build.gradle.kts` and `build.gradle`. |
+| Plugin application order | Required/optional plugins before and after your custom plugin. |
+| Missing/invalid values | Blank message, `maxLength` 0/121, missing required property. |
+| Cache | `--configuration-cache` run 1/run 2, task up-to-date/output tracking. |
 | Build structure | Single/multi-project, included build plugin resolution. |
-| Release migration | Old DSL alias, new DSL name, stable task path. |
+| Release migration | Old DSL alias, new DSL name, stable task paths. |
 
-### TestKit chạy với Gradle version được chọn
+### Running TestKit against a chosen Gradle version
 
 ~~~java
 GradleRunner.create()
@@ -1176,34 +1176,34 @@ GradleRunner.create()
     .build();
 ~~~
 
-Đây là **mảnh API** giả định đã có `projectDir` và plugin-under-test. Nó có thể cần tải Gradle distribution phù hợp và **không chứng minh** plugin hỗ trợ version đó chỉ vì gọi `withGradleVersion`. API/plugin dependencies compile trên Gradle mới có thể fail ở runtime cũ; test thật và compatibility adapters/variants khi cần.
+This is an **API fragment** assuming `projectDir` and plugin-under-test are set up. It may download the matching Gradle distribution and **does not prove** the plugin supports that version merely by calling `withGradleVersion`. APIs/plugin dependencies compiled on newer Gradle can fail on older runtimes; test in earnest and use compatibility adapters/variants if needed.
 
-### Phân biệt ba Java versions
+### Distinguishing three Java versions
 
-1. **JVM chạy Gradle Daemon**: phải load được plugin bytecode.
-2. **JDK compile plugin**: `java-gradle-plugin`/JavaCompile target trong `build-logic`.
-3. **Toolchain compile/run Java application**: do `app/java.toolchain` lựa chọn.
+1. **JVM running the Gradle Daemon**: must be able to load plugin bytecode.
+2. **JDK compiling the plugin**: `java-gradle-plugin`/JavaCompile target in `build-logic`.
+3. **Toolchain compiling/running the Java application**: selected by `app/java.toolchain`.
 
-Một plugin biên dịch class-file major 61 (Java 17) không chạy được trên JVM 11, bất kể app target Java 11/17. Đây là **binary compatibility contract**, không phải chỉ chi tiết build tool.
+A plugin compiled to class-file major 61 (Java 17) cannot run on JVM 11, regardless of whether the app targets Java 11 or 17. This is a **binary compatibility contract**, not a minor build tool detail.
 
-## 16. Semantic versioning và migration
+## 16. Semantic versioning and migration
 
-Một chính sách tham khảo:
-- **PATCH:** bugfix không làm gãy documented API/behavior; cải thiện error wording nhưng giữ stable error codes.
-- **MINOR:** thêm property/feature có default backward-compatible, giữ aliases.
-- **MAJOR:** có thể loại API cũ đã deprecate và có migration guide rõ.
+A reference policy:
+- **PATCH:** bugfixes that do not break documented API/behavior; improving error wording while keeping stable error codes.
+- **MINOR:** adding properties/features with backward-compatible defaults, keeping aliases.
+- **MAJOR:** may remove previously deprecated APIs with a clear migration guide.
 
-Những thay đổi tưởng nhỏ vẫn có thể breaking:
-- Default `message` thay đổi làm outputs khác.
-- Validation từ warning chuyển sang fatal ở configuration time.
-- `check` tự chạy task mới, làm CI chậm/fail.
-- Task output path/classifier đổi.
-- `Property.finalizeValue()` sớm hơn trước.
-- Minimum Gradle/JDK tăng mà không thông báo.
+Seemingly minor changes that can still be breaking:
+- Changing default `message` alters outputs.
+- Upgrading a warning to a fatal configuration-time failure.
+- Making `check` automatically run a new task, slowing or failing CI.
+- Changing task output paths/classifiers.
+- Calling `Property.finalizeValue()` earlier than before.
+- Raising minimum Gradle/JDK quietly.
 
-### Alias property cũ `text` sang `message`
+### Aliasing old property `text` to `message`
 
-Phiên bản **thay thế** `GreetingExtension.java`:
+**Replacement** version of `GreetingExtension.java`:
 
 ~~~java
 package dev.example.gradle;
@@ -1222,22 +1222,22 @@ public abstract class GreetingExtension {
 }
 ~~~
 
-`getText()` trả cùng backing Property, nên DSL cũ `text.set("Hi")` và mới `message.set("Hi")` đều tác động giá trị chung. Nhưng `@Deprecated` là Java annotation; **không tự đảm bảo Gradle warning trong DSL**. Nếu muốn người dùng thấy cảnh báo, thêm Problems reporting/guide có kiểm soát.
+`getText()` returns the same backing `Property`, so old DSL `text.set("Hi")` and new `message.set("Hi")` mutate the shared value. However, `@Deprecated` is a Java annotation; **it does not guarantee a Gradle warning in the DSL**. To surface warnings to users, add controlled Problems reporting/guides.
 
-Một migration policy minh họa:
+An illustrative migration policy:
 
-| Giai đoạn | Chính sách |
+| Phase | Policy |
 | --- | --- |
-| v1.x | `text` được hỗ trợ. |
-| v2.x | Thêm `message`, giữ `text` alias, khuyến khích migration. |
-| v2.x sau đó | Tests cả old/new DSL, document replacement và thời hạn. |
-| v3.0 | Có thể bỏ alias nếu policy cho phép breaking change. |
+| v1.x | `text` supported. |
+| v2.x | Add `message`, keep `text` alias, encourage migration. |
+| Later v2.x | Test both old/new DSL, document replacement and deadline. |
+| v3.0 | Remove alias if policy allows breaking changes. |
 
-Không tự suy đây là version thật của lab; đó là lịch deprecation mẫu.
+Do not assume this is the actual version history of the lab; it is a sample deprecation schedule.
 
-### Đổi plugin ID
+### Changing plugin ID
 
-Nếu chuyển `dev.example.greeting` sang `dev.example.build-greeting`, có thể tạm register **hai plugin IDs**:
+When migrating `dev.example.greeting` to `dev.example.build-greeting`, you can temporarily register **two plugin IDs**:
 
 ~~~kotlin
 create("legacyGreeting") {
@@ -1251,25 +1251,25 @@ create("newGreeting") {
 }
 ~~~
 
-Đây là **mảnh thay thế trong `gradlePlugin.plugins`**. Nếu consumer apply hai IDs cùng lúc, Gradle có thể đăng ký extension/task trùng. Plugin cần idempotence/guard rõ và TestKit case cho double application; cùng class không đảm bảo apply một lần trên hai IDs.
+This is a **replacement snippet inside `gradlePlugin.plugins`**. If a consumer applies both IDs simultaneously, Gradle can register duplicate extensions/tasks. The plugin needs clear idempotence/guards plus a TestKit case for double application; sharing the same class does not ensure single application across two IDs.
 
-## 17. Plugin order, Configuration Cache và Gradle public APIs
+## 17. Plugin order, Configuration Cache, and Gradle public APIs
 
-### Không phụ thuộc thứ tự plugin IDs
+### Do not depend on plugin ID order
 
-Nếu một plugin thật sự cần Java plugin:
+If a plugin genuinely requires the Java plugin:
 
 ~~~java
 @Override
 public void apply(Project project) {
     project.getPluginManager().apply("java");
-    // Sau đó cấu hình Java conventions.
+    // Then configure Java conventions.
 }
 ~~~
 
-Đây là **mảnh** cho plugin có contract required Java, không thay GreetingPlugin lab vốn độc lập.
+This is a **snippet** for a plugin whose contract requires Java, not a replacement for the standalone lab `GreetingPlugin`.
 
-Nếu chỉ tích hợp **khi Java plugin có mặt**, dùng callback:
+If integrating **only when the Java plugin is present**, use a callback:
 
 ~~~java
 project.getPluginManager().withPlugin(
@@ -1282,15 +1282,15 @@ project.getPluginManager().withPlugin(
 );
 ~~~
 
-Callbacks hỗ trợ trường hợp Java plugin đã apply hoặc apply sau; tránh hard-code thứ tự `plugins` blocks trong consumer.
+Callbacks handle both when the Java plugin was applied beforehand and when it is applied afterward; avoid hardcoding `plugins` block order in consumers.
 
-### Không dùng Gradle internals
+### Do not use Gradle internals
 
-Tránh `org.gradle.internal.*` và undocumented implementation methods. Ưu tiên documented public APIs và đọc Upgrade Guide. Các APIs `@Incubating` có rủi ro thay đổi, và `@Deprecated` cần timeline migration.
+Avoid `org.gradle.internal.*` and undocumented implementation methods. Stick to documented public APIs and read Upgrade Guides. `@Incubating` APIs risk changing, and `@Deprecated` APIs require migration timelines.
 
-### Tránh truy cập Project model từ task action
+### Avoid accessing the Project model from task actions
 
-Phản ví dụ:
+Counter-example:
 
 ~~~java
 @TaskAction
@@ -1300,11 +1300,11 @@ public void run() {
 }
 ~~~
 
-Đây là **anti-pattern** cho Configuration Cache/Isolated Projects và thiếu input tracking. Nên wire `Property<String>` từ `providers.gradleProperty(...)` trong configuration và task chỉ đọc annotated input.
+This is an **anti-pattern** for Configuration Cache/Isolated Projects and lacks input tracking. Wire `Property<String>` from `providers.gradleProperty(...)` during configuration and have the task read only its annotated input.
 
-### Output/task API cũng cần ổn định
+### Output/task APIs also need stability
 
-Nếu plugin tạo report:
+If a plugin produces a report:
 
 ~~~java
 public abstract class ReportTask extends DefaultTask {
@@ -1316,99 +1316,99 @@ public abstract class ReportTask extends DefaultTask {
 
     @TaskAction
     public void generate() {
-        // Ghi deterministic report từ declared inputs.
+        // Write deterministic report from declared inputs.
     }
 }
 ~~~
 
-Mảnh Java này cần imports/package và implementation thật. Dùng `@OutputFile`, Provider wiring, stable output path/format. Không gắn `@Internal` lên input ảnh hưởng output chỉ để né Gradle validation, vì cache có thể phục hồi report cũ sai.
+This Java snippet requires imports/package and a real implementation. Use `@OutputFile`, Provider wiring, and stable output paths/formats. Never annotate an output-affecting input with `@Internal` just to bypass Gradle validation, as caching could restore stale wrong reports.
 
 ## 18. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| `Plugin not found: dev.example.greeting` | ID/descriptor sai hoặc chưa include build-logic. | Kiểm tra `pluginManagement.includeBuild`, `gradlePlugin.plugins`, implementationClass. |
-| `Class not found GreetingPlugin` | Package/implementationClass không khớp. | Đối chiếu Java package/file path. |
-| `Unresolved reference greeting` | Extension không đăng ký, plugin không apply sớm. | Dùng `plugins { id(...) }` và đúng extension name. |
-| `Cannot change finalized property` | Property đọc/finalize trước consumer set. | `convention` và Provider wiring, tránh `get()` sớm. |
-| `:app:verifyGreeting` không có | Plugin chưa apply ở app hoặc đổi task name. | Xem `:app:tasks --all`, kiểm tra version. |
-| `help` pass nhưng verify fail | Domain validation trong TaskAction. | Đúng theo lab; chạy verify hoặc nối `check`. |
-| `run` pass nhưng config greeting sai | `run` không phụ thuộc verify. | Nối dependency nếu nghiệp vụ yêu cầu. |
-| `No value has been specified for property` | Required `@Input` thiếu. | Đặt convention hoặc cấu hình, không đánh dấu @Optional tùy tiện. |
-| `NoSuchMethodError` khi nâng Gradle | Plugin dùng API version khác runtime. | Kiểm tra public APIs/compatibility matrix. |
-| `Unsupported class file major version` | Plugin bytecode yêu cầu JVM mới hơn. | Đổi target hoặc nâng supported Daemon JVM. |
-| Problems warning không hiện | Mặc định warning có thể nằm ở report. | `--warning-mode=all` và mở Problems report. |
-| Warning hiển thị hai lần | Reporter và logger.warn cùng issue. | Chọn một cách báo. |
-| `GRT-001` wording không còn giống test | Assert nguyên full console output. | Assert stable error code/semantic fields. |
-| TestKit `withPluginClasspath` lỗi | Plugin-under-test metadata/classpath chưa đúng. | Dùng `java-gradle-plugin`, test dependencies chuẩn. |
-| TestKit không tải Gradle/JUnit | Network/cache/CI environment. | Phân biệt infra failure với plugin failure. |
-| Old DSL `text` không tồn tại | Getter cũ bị xóa. | Giữ alias/deprecation migration. |
-| Hai plugin IDs trùng implementation tạo duplicate tasks | Plugin apply hai lần qua hai IDs. | Guard/idempotence + functional test. |
-| Plugin chỉ chạy khi Java plugin đứng trước | Phụ thuộc apply order. | Apply required plugin hoặc `withPlugin`. |
-| Task report có cache lỗi | Thiếu declared inputs/outputs. | `@Input`, `@OutputFile`, Providers. |
-| Log có password/token | Exception dump raw values. | Chỉ nêu property key, redact secrets. |
+| `Plugin not found: dev.example.greeting` | Wrong ID/descriptor or missing `includeBuild("build-logic")` | Check `pluginManagement.includeBuild`, `gradlePlugin.plugins`, `implementationClass`. |
+| `Class not found GreetingPlugin` | Package/`implementationClass` mismatch | Compare Java package/file path. |
+| `Unresolved reference greeting` | Extension not registered, plugin not applied early | Use `plugins { id(...) }` and right extension name. |
+| `Cannot change finalized property` | Property read/finalized before consumer `set` | Use `convention` and Provider wiring; avoid early `get()`. |
+| `:app:verifyGreeting` missing | Plugin not applied on `:app` or task renamed | Check `:app:tasks --all` and version. |
+| `help` passes yet `verify` fails | Domain validation lives in `TaskAction` | Intended in lab; run `verify` or wire to `check`. |
+| `run` passes despite invalid greeting config | `run` does not depend on `verify` | Wire dependency if business logic requires it. |
+| `No value has been specified for property` | Missing required `@Input` | Set convention or configure; do not mark `@Optional` carelessly. |
+| `NoSuchMethodError` on Gradle upgrade | Plugin calls API differing from runtime version | Check public APIs/compatibility matrix. |
+| `Unsupported class file major version` | Plugin bytecode requires newer JVM | Change target or upgrade supported Daemon JVM. |
+| Problems warning not shown | Warnings may default to the report file | Run `--warning-mode=all` and open the Problems report. |
+| Warning appears twice | Reported via both Reporter and `logger.warn` | Choose one reporting path. |
+| `GRT-001` wording no longer matches test | Asserting verbatim full console output | Assert stable error code/semantic fields. |
+| TestKit `withPluginClasspath` fails | Invalid plugin-under-test metadata/classpath | Use `java-gradle-plugin` and standard test deps. |
+| TestKit cannot download Gradle/JUnit | Network/cache/CI environment | Separate infra failures from plugin failures. |
+| Old DSL `text` missing | Old getter removed | Keep alias/deprecation migration. |
+| Two plugin IDs backed by same class create duplicate tasks | Plugin applied twice via two IDs | Guard/idempotence + functional test. |
+| Plugin only works when Java plugin comes first | Apply-order dependency | Apply required plugin or `withPlugin`. |
+| Report task caches incorrectly | Missing declared inputs/outputs | `@Input`, `@OutputFile`, Providers. |
+| Logs contain passwords/tokens | Exception dumps raw values | Name only the property key; redact secrets. |
 
-## 19. Checklist trước khi phát hành plugin
+## 19. Pre-release plugin checklist
 
-- [ ] Plugin ID/extension/task names được công bố rõ.
-- [ ] Public getters/property types có chiến lược backward compatibility.
-- [ ] Defaults dùng `convention` nếu consumer cần override.
-- [ ] Không đọc input quá sớm trong `Plugin.apply`.
-- [ ] Phân biệt validation khi configuration với khi task execution.
-- [ ] Exceptions có code, project/task/property, expected value và hướng sửa.
-- [ ] Problems API dùng khi cần structured warnings/failures, không duplicate logger.
-- [ ] Lỗi không in secrets hoặc sensitive AdditionalData.
-- [ ] `@Input`/`@OutputFile`/`@Optional` dùng đúng bản chất.
-- [ ] `tasks.register`/Providers hỗ trợ lazy configuration.
-- [ ] Không dùng Gradle internal/undocumented APIs.
-- [ ] Plugin hoạt động với hai thứ tự apply có ý nghĩa.
-- [ ] Tests cho Kotlin/Groovy consumer DSL.
-- [ ] Gradle TestKit success/failure tests có assertions vào error codes.
-- [ ] Kiểm tra Configuration Cache và Gradle versions/JDK versions đã cam kết.
-- [ ] Không nâng minimum supported Gradle/JVM trong patch một cách im lặng.
-- [ ] Migration giữ alias/deprecation khi cần.
-- [ ] Changelog nêu behavioral changes, task graph/output changes.
-- [ ] CI kiểm thử plugin JAR/artifact được publish, không chỉ source build.
-- [ ] Tài liệu ghi lệnh chẩn đoán `--stacktrace`, `--info`, `--warning-mode=all`.
+- [ ] Plugin ID/extension/task names documented clearly.
+- [ ] Public getters/property types have a backward-compatibility strategy.
+- [ ] Defaults use `convention` if consumers need to override them.
+- [ ] No premature input reads inside `Plugin.apply`.
+- [ ] Clear separation between configuration-time validation and task-execution validation.
+- [ ] Exceptions include code, project/task/property, expected value, and remediation.
+- [ ] Problems API used for structured warnings/failures without duplicating logger calls.
+- [ ] Errors never print secrets or sensitive `AdditionalData`.
+- [ ] `@Input`/`@OutputFile`/`@Optional` used per true semantics.
+- [ ] `tasks.register`/Providers support lazy configuration.
+- [ ] Zero Gradle internal/undocumented APIs used.
+- [ ] Plugin works across all meaningful application orders.
+- [ ] Tests cover both Kotlin and Groovy consumer DSLs.
+- [ ] Gradle TestKit success/failure tests assert error codes.
+- [ ] Tested against Configuration Cache and committed Gradle/JDK versions.
+- [ ] Minimum supported Gradle/JVM never bumped silently in a patch release.
+- [ ] Migrations preserve aliases/deprecations where appropriate.
+- [ ] Changelog calls out behavioral, task graph, and output changes.
+- [ ] CI tests the published plugin JAR/artifact, not just source builds.
+- [ ] Documentation lists diagnostic flags `--stacktrace`, `--info`, `--warning-mode=all`.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. Vì sao `InvalidUserDataException` phù hợp cho user-supplied configuration sai?
-2. `Plugin.apply` có nên gọi `extension.getMessage().get()` ngay không, và vì sao?
-3. Validation trong `@TaskAction` khác lỗi `Plugin.apply` khi chạy `./gradlew help` thế nào?
-4. `@Input` có tự hiểu quy tắc message không blank không?
-5. Vì sao message error nên có task path và property path?
-6. Có nên in raw token vào Problems API AdditionalData không?
-7. `ProblemReporter.report` và `throwing` khác nhau thế nào?
-8. Nếu warning đã được report, có nên log warning đó thêm lần nữa không?
-9. Default `message.convention` khác `set` thế nào?
-10. Vì sao `finalizeValue()` sớm có thể phá consumer build?
-11. Đổi plugin ID có phải breaking change không?
-12. Đổi `Property<String>` getter sang `String` có thể phá binary compatibility ra sao?
-13. Giữ `getText() { return getMessage(); }` có lợi ích gì?
-14. `@Deprecated` có tự đảm bảo console warning khi người dùng DSL gọi property cũ không?
-15. Tại sao không assert toàn bộ Gradle stacktrace trong TestKit?
-16. `withPluginClasspath()` lấy plugin-under-test từ đâu?
-17. `buildAndFail()` dùng trong trường hợp nào?
-18. App compile bằng Java 17 có nghĩa Gradle Daemon chạy Java 17 không?
-19. Vì sao không nên dùng `org.gradle.internal.*` trong public plugin?
-20. `pluginManager.withPlugin` giúp tránh lỗi nào?
-21. Một task sinh report cần khai báo những input/output nào?
-22. Đổi output path có thể breaking dù Java method signatures không đổi không?
-23. TestKit `withGradleVersion` có tự đảm bảo compatibility không?
-24. Cần những trục nào trong Gradle/JDK/DSL compatibility matrix?
-25. Có nên áp đồng thời plugin ID cũ và mới mà không test idempotence không?
+1. Why is `InvalidUserDataException` appropriate for invalid user-supplied configuration?
+2. Should `Plugin.apply` call `extension.getMessage().get()` immediately, and why or why not?
+3. How does validation inside `@TaskAction` differ from errors inside `Plugin.apply` when running `./gradlew help`?
+4. Does `@Input` automatically enforce a non-blank message rule?
+5. Why should error messages include the task path and property path?
+6. Should raw tokens ever go into Problems API `AdditionalData`?
+7. How do `ProblemReporter.report` and `throwing` differ?
+8. If a warning has been reported via the Problems API, should it also be logged again via `logger.warn`?
+9. How does default `message.convention` differ from `set`?
+10. Why can calling `finalizeValue()` early break consumer builds?
+11. Is changing a plugin ID a breaking change?
+12. How can changing a `Property<String>` getter to `String` break binary compatibility?
+13. What benefit does keeping `getText() { return getMessage(); }` provide?
+14. Does `@Deprecated` guarantee a console warning when users access the old property in DSL?
+15. Why shouldn't you assert the entire Gradle stacktrace in TestKit?
+16. Where does `withPluginClasspath()` obtain the plugin-under-test?
+17. When is `buildAndFail()` used?
+18. Does compiling the app with Java 17 mean the Gradle Daemon runs Java 17?
+19. Why avoid `org.gradle.internal.*` in public plugins?
+20. What bug does `pluginManager.withPlugin` prevent?
+21. Which inputs/outputs must a report-generating task declare?
+22. Can changing an output path be breaking even when Java method signatures are unchanged?
+23. Does TestKit `withGradleVersion` alone guarantee compatibility?
+24. Which axes belong in a Gradle/JDK/DSL compatibility matrix?
+25. Should both old and new plugin IDs be applied simultaneously without testing idempotence?
 
-## 21. Tài liệu Gradle chính thức
+## 21. Official Gradle documentation
 
-- [Gradle — Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): `java-gradle-plugin`, `Plugin<Project>`, extension/task design và descriptors.
+- [Gradle — Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): `java-gradle-plugin`, `Plugin<Project>`, extension/task design, and descriptors.
 - [Gradle — Reporting Plugin Problems](https://docs.gradle.org/current/userguide/reporting_problems.html): `Problems`, `ProblemId`, `ProblemReporter.report`/`throwing`, HTML report.
-- [Gradle — InvalidUserDataException](https://docs.gradle.org/current/javadoc/org/gradle/api/InvalidUserDataException.html): lỗi do user-supplied build data không hợp lệ.
-- [Gradle — Public APIs](https://docs.gradle.org/current/userguide/public_apis.html): ổn định public vs internal APIs.
-- [Gradle — General Best Practices](https://docs.gradle.org/current/userguide/best_practices_general.html): plugin order, apply conventions và compatibility.
-- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): tránh hard-code undocumented task names.
+- [Gradle — InvalidUserDataException](https://docs.gradle.org/current/javadoc/org/gradle/api/InvalidUserDataException.html): failures caused by invalid user-supplied build data.
+- [Gradle — Public APIs](https://docs.gradle.org/current/userguide/public_apis.html): stability of public vs. internal APIs.
+- [Gradle — General Best Practices](https://docs.gradle.org/current/userguide/best_practices_general.html): plugin order, applying conventions, and compatibility.
+- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): avoiding hardcoded undocumented task names.
 - [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): `Provider`, `convention`, `finalizeValueOnRead`.
 - [Gradle — Gradle TestKit](https://docs.gradle.org/current/userguide/test_kit.html): `GradleRunner`, `withPluginClasspath`, `buildAndFail`.
 - [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): Gradle/JDK support.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): task action constraints và input tracking.
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): `pluginManagement.includeBuild` trong plugin development.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): task action constraints and input tracking.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): `pluginManagement.includeBuild` in plugin development.

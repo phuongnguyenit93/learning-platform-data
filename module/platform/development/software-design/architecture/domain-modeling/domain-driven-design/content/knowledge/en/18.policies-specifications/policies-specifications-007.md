@@ -1,14 +1,14 @@
-# Chọn đối tượng chính sách hoặc chiến lược thay cho nhánh điều kiện rải rác
+# Choosing Policy or Strategy Objects Instead of Scattered Conditional Branches
 
-Trong một miền nghiệp vụ, cùng một hành động có thể được thực hiện theo nhiều quy tắc khác nhau. Phí giao hàng thay đổi theo phương thức vận chuyển và khu vực; mức chiết khấu thay đổi theo phân khúc khách hàng; điều kiện phê duyệt tín dụng thay đổi theo loại hồ sơ; cách tính phí có thể phụ thuộc vào hợp đồng hoặc thời điểm áp dụng.
+In a business domain, the same operation can be executed under different rules. Shipping fees vary by delivery method and region; discount rates vary by customer segment; credit approval criteria vary by application type; fee calculations may depend on contracts or effective dates.
 
-Khi các khác biệt này được triển khai bằng nhiều nhánh `if/else` hoặc `switch` ở nhiều nơi, quy tắc nghiệp vụ dễ bị lặp lại và khó kiểm soát. Một thay đổi chính sách có thể đòi hỏi sửa nhiều lớp, trong khi mỗi nơi có nguy cơ áp dụng một phiên bản quy tắc khác nhau. Domain-Driven Design (DDD) khuyến khích diễn đạt quy tắc bằng ngôn ngữ nghiệp vụ và đặt trách nhiệm vào đúng mô hình. Trong trường hợp có nhiều cách thực hiện cùng một hoạt động, nhóm có thể mô hình hóa chúng bằng **policy object (đối tượng chính sách)** hoặc **strategy (chiến lược)**.
+When these variations are implemented using scattered `if/else` or `switch` branches across many places, business rules become duplicated and difficult to govern. A policy change can require editing multiple layers, while each location risks applying a slightly different rule version. Domain-Driven Design (DDD) encourages expressing rules in domain language and placing responsibilities inside the proper model. When there are multiple ways to execute the same operation, the team can model them with a **policy object** or **strategy**.
 
-Ý tưởng là đóng gói một quy tắc hoặc cách thực hiện có thể thay đổi sau một hợp đồng rõ ràng. Thành phần sử dụng chỉ biết nó cần một hành vi như tính phí, đánh giá điều kiện hoặc xác định mức chiết khấu; nó không cần chứa toàn bộ nhánh điều kiện để chọn từng cách làm. Bài học này giải thích khi nào nên tạo policy/strategy, cách đặt tên và chọn đối tượng phù hợp, cách kết hợp nhiều chính sách, và cách kiểm thử chúng mà vẫn giữ thiết kế đơn giản.
+The idea is to encapsulate a variable rule or execution approach behind an explicit contract. Callers only know they need a behavior—such as calculating a fee, evaluating criteria, or determining a discount—without embedding all conditional branches to choose each implementation. This lesson explains when to introduce a policy/strategy, how to name and select the right object, how to compose multiple policies, and how to test them while keeping the design simple.
 
-## 1. Vấn đề của nhánh điều kiện rải rác
+## 1. The Problem with Scattered Conditional Branches
 
-Hãy xem một ứng dụng giao hàng có ba phương thức: giao tiêu chuẩn, giao nhanh và giao trong ngày. Ban đầu, nhóm viết điều kiện trong một service:
+Consider a shipping application with three delivery methods: standard, express, and same-day. Initially, the team writes conditionals inside a service:
 
 ```java
 public Money calculateShippingFee(Shipment shipment) {
@@ -24,99 +24,99 @@ public Money calculateShippingFee(Shipment shipment) {
 }
 ```
 
-Một nhánh nhỏ như vậy có thể hoàn toàn hợp lý. Vấn đề xuất hiện khi cùng điều kiện được sao chép sang nhiều nơi:
+A small branch like this can be completely reasonable. Trouble begins when the same conditional gets copied across multiple locations:
 
-- Màn hình báo giá có một `switch` để hiển thị phí.
-- Application service có một `if` để tính phí khi tạo đơn.
-- Tác vụ nền có một `switch` khác khi tạo vận đơn.
-- Báo cáo có một công thức riêng để tính lại phí.
-- Một chương trình khuyến mại bổ sung điều kiện đặc biệt cho giao nhanh.
+- The quote screen has a `switch` to display the fee.
+- The application service has an `if` to compute the fee during order creation.
+- A background job has another `switch` when creating waybills.
+- Reports have a separate formula to recalculate fees.
+- A promotional campaign adds a special condition for express shipping.
 
-Khi chính sách giao nhanh thay đổi, nhóm phải tìm và sửa tất cả các nhánh. Nếu một nơi bị bỏ sót, cùng một đơn hàng có thể được báo giá một mức nhưng lúc xác nhận lại tính mức khác.
+When the express shipping policy changes, the team must locate and edit every branch. If one spot is missed, an order might be quoted one fee and charged another upon confirmation.
 
-Những dấu hiệu thường cho thấy conditional logic đã trở thành vấn đề:
+Common signs that conditional logic has become a problem:
 
-- Cùng một điều kiện phân loại xuất hiện ở nhiều lớp hoặc nhiều bounded context.
-- Thêm một biến thể mới buộc phải sửa nhiều `if/else` hoặc `switch` không liên quan.
-- Một phương thức chứa nhiều nhánh và mỗi nhánh thực hiện một thuật toán khác nhau.
-- Các quy tắc nghiệp vụ được diễn đạt bằng mã loại, cờ boolean hoặc tên kỹ thuật khó hiểu.
-- Kiểm thử một biến thể cần khởi tạo nhiều dữ liệu và phụ thuộc không liên quan.
-- Các nhánh thay đổi với tần suất hoặc người chịu trách nhiệm khác nhau.
+- The same classification condition appears across multiple layers or bounded contexts.
+- Adding a new variant forces edits to multiple unrelated `if/else` or `switch` blocks.
+- A single method holds many branches, each implementing a distinct algorithm.
+- Business rules are encoded with opaque type codes, boolean flags, or technical names.
+- Testing one variant requires setting up unrelated data and dependencies.
+- Branches change at different frequencies or under different business owners.
 
-Không phải mọi nhánh điều kiện đều xấu. Một điều kiện ngắn, ổn định và chỉ xuất hiện ở một nơi có thể là cách biểu diễn rõ ràng nhất. Cần phân biệt nhánh đơn giản với một tập hợp chính sách có nhiều biến thể và lý do thay đổi độc lập.
+Not every conditional branch is bad. A short, stable condition appearing in one place can be the clearest representation. Distinguish simple conditionals from a set of policies with multiple variants and independent reasons to change.
 
-## 2. Policy và Strategy là gì?
+## 2. What Are Policy and Strategy?
 
-Hai khái niệm này thường được dùng gần nhau, nhưng có trọng tâm khác nhau.
+These two concepts are often used closely together, yet they have different emphases.
 
-**Policy (chính sách)** diễn đạt quy tắc hoặc quyết định nghiệp vụ: điều gì được phép, điều kiện nào áp dụng, cách xác định một kết quả theo chính sách của tổ chức. Ví dụ: chính sách miễn phí vận chuyển cho khách hàng thành viên khi đơn đạt ngưỡng nhất định.
+A **Policy** expresses a business rule or decision: what is allowed, which conditions apply, and how an outcome is determined per organizational policy. Example: loyalty members receive free shipping when an order exceeds a set threshold.
 
-**Strategy (chiến lược)** là một cách triển khai có thể thay thế cho một hành vi hoặc thuật toán. Các strategy cùng tuân theo một hợp đồng nhưng có cách thực hiện khác nhau. Ví dụ: chiến lược tính phí giao hàng theo trọng lượng, theo vùng hoặc theo mức giá cố định.
+A **Strategy** is an interchangeable implementation of a behavior or algorithm. Strategies adhere to a shared contract while differing in execution. Example: strategies calculating shipping fees by weight, by zone, or by flat rate.
 
-Trong thiết kế hướng đối tượng, Strategy Pattern là mẫu thiết kế cho phép đóng gói các thuật toán có thể thay thế và lựa chọn thuật toán phù hợp khi chạy. Trong DDD, một policy object có thể được triển khai bằng cấu trúc strategy nếu chính sách có nhiều biến thể. Hai thuật ngữ có thể giao nhau, nhưng không phải mọi strategy đều là chính sách nghiệp vụ và không phải mọi policy đều cần nhiều strategy.
+In object-oriented design, the Strategy Pattern encapsulates interchangeable algorithms and allows selecting the right one at runtime. In DDD, a policy object can be implemented using a strategy structure when the policy has multiple variants. The terms overlap, yet not every strategy is a business policy and not every policy requires multiple strategies.
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Primary Question | Example |
 | --- | --- | --- |
-| Policy | Quy tắc hoặc quyết định nào đang chi phối nghiệp vụ? | Khách hàng thành viên được miễn phí giao hàng khi đơn đạt điều kiện |
-| Strategy | Có những cách thực hiện nào có thể thay thế nhau? | Tính phí theo trọng lượng, khoảng cách hoặc mức cố định |
-| Strategy Pattern | Làm sao tách các thuật toán thay thế khỏi nơi sử dụng? | `ShippingFeeStrategy` với nhiều implementation |
-| Specification | Một đối tượng có thỏa một điều kiện nghiệp vụ không? | Đơn hàng có đủ điều kiện miễn phí vận chuyển không? |
+| Policy | Which business rule or decision governs behavior? | Loyalty members receive free shipping when order qualifies |
+| Strategy | What interchangeable ways exist to perform the operation? | Calculate fee by weight, distance, or flat rate |
+| Strategy Pattern | How do we decouple interchangeable algorithms from callers? | `ShippingFeeStrategy` with multiple implementations |
+| Specification | Does an object satisfy a business condition? | Does the order qualify for free shipping? |
 
-Trong một số hệ thống, policy có thể được diễn đạt bằng một strategy; specification có thể là thành phần mà policy sử dụng để kiểm tra điều kiện. Nhóm nên chọn cách biểu diễn theo ngữ nghĩa miền, không cần ép mọi khái niệm vào một tên mẫu thiết kế.
+In some systems, a policy can be expressed as a strategy, and specifications can serve as components the policy uses to check conditions. Teams should choose representations matching domain semantics rather than forcing every concept into a design-pattern label.
 
-## 3. Khi nào nên thay nhánh điều kiện bằng policy hoặc strategy?
+## 3. When to Replace Conditionals with Policy or Strategy
 
-Policy/strategy phù hợp khi có một hoạt động ổn định về mục đích nhưng có nhiều cách thực hiện hoặc nhiều bộ quy tắc có thể thay đổi độc lập.
+Policy/strategy works well when an operation has a stable purpose yet multiple execution approaches or rule sets that change independently.
 
-Ví dụ:
+Examples:
 
-- Tính phí vận chuyển theo phương thức hoặc khu vực.
-- Tính chiết khấu theo phân khúc khách hàng.
-- Tính thuế theo loại giao dịch và khu vực pháp lý.
-- Đánh giá hồ sơ tín dụng theo loại khách hàng hoặc sản phẩm tín dụng.
-- Phân bổ khoản thanh toán theo các quy tắc khác nhau.
-- Xác định thời hạn bảo hành theo loại sản phẩm và hợp đồng.
-- Chọn phương thức xử lý đơn theo loại kênh bán hàng.
+- Calculating shipping fees by method or delivery zone.
+- Calculating discounts by customer segment.
+- Calculating taxes by transaction type and jurisdiction.
+- Evaluating credit applications by customer segment or credit product.
+- Allocating payments across different rules.
+- Determining warranty periods by product category and contract.
+- Choosing order fulfillment paths by sales channel.
 
-Trước khi tạo đối tượng riêng, hãy kiểm tra các điều kiện:
+Before creating separate objects, check these questions:
 
-1. Có một hành vi nghiệp vụ chung mà các biến thể cùng thực hiện không?
-2. Những biến thể có thuật toán hoặc quy tắc khác nhau đủ rõ để tách không?
-3. Các biến thể có thể thay thế nhau qua cùng một hợp đồng không?
-4. Việc thêm hoặc thay đổi một biến thể có nên ảnh hưởng đến nơi sử dụng không?
-5. Tên của policy/strategy có thể diễn đạt tự nhiên bằng ngôn ngữ nghiệp vụ không?
+1. Is there a shared business operation that all variants perform?
+2. Do the variants differ substantially enough in algorithm or rules to warrant separation?
+3. Are the variants interchangeable behind a single contract?
+4. Should adding or changing a variant avoid modifying callers?
+5. Can the policy/strategy name be stated naturally in domain language?
 
-Nếu câu trả lời chủ yếu là có, một abstraction có thể hữu ích. Nếu chỉ có hai nhánh nhỏ, ít thay đổi và rất dễ đọc, một `if/else` đơn giản có thể tốt hơn.
+If the answers are mostly yes, an abstraction can help. If there are only two small, rarely changing, easily readable branches, a plain `if/else` may be better.
 
-## 4. Nhận diện điểm biến thiên trong quy tắc
+## 4. Identifying Points of Variation in Rules
 
-Trước khi thiết kế interface, cần xác định chính xác điều gì thay đổi. Đừng bắt đầu bằng việc tạo một interface chung rồi cố tìm những lớp để triển khai nó.
+Before designing an interface, pinpoint exactly what varies. Do not start by creating a generic interface and then hunting for classes to implement it.
 
-Ví dụ với tính phí vận chuyển, các yếu tố có thể gồm:
+For shipping fee calculation, varying factors might include:
 
-- Phương thức vận chuyển: tiêu chuẩn, nhanh, trong ngày.
-- Khu vực: nội thành, ngoại thành, vùng xa.
-- Khối lượng hoặc kích thước kiện hàng.
-- Khoảng cách hoặc vùng phục vụ.
-- Loại hợp đồng của khách hàng.
-- Thời điểm đặt và khung giờ giao.
+- Shipping method: standard, express, same-day.
+- Region: urban, suburban, remote.
+- Package weight or dimensions.
+- Distance or service zone.
+- Customer contract type.
+- Order placement time and delivery slot.
 
-Những yếu tố này không nhất thiết tương ứng với một strategy riêng. Có thể phương thức vận chuyển quyết định thuật toán, còn khu vực và khối lượng là dữ liệu đầu vào của thuật toán. Nếu tạo một lớp cho mọi tổ hợp, số lượng implementation sẽ tăng rất nhanh.
+These factors do not each require a separate strategy. Often the shipping method selects the algorithm, while zone and weight are input parameters to that algorithm. Creating one class per combination causes class explosion.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Biến thể thuật toán:** cách tính thực sự khác nhau và có thể thay thế nhau.
-- **Tham số của cùng thuật toán:** dữ liệu đầu vào thay đổi nhưng cách tính vẫn giống nhau.
-- **Điều kiện áp dụng:** quy tắc xác định policy nào được dùng.
-- **Điều kiện hợp lệ:** ràng buộc phải đúng trước khi hành vi được thực hiện.
+- **Algorithmic variation:** truly different calculation methods that are interchangeable.
+- **Parameters of the same algorithm:** input values change while the formula stays the same.
+- **Applicability conditions:** rules deciding which policy applies.
+- **Validity constraints:** invariants that must hold before behavior executes.
 
-Ví dụ, `ExpressShippingStrategy` và `StandardShippingStrategy` có thể là hai cách tính khác nhau. `destinationZone` và `weight` có thể chỉ là dữ liệu mà cả hai strategy cùng nhận. Còn quy tắc “không hỗ trợ giao trong ngày tại vùng xa” có thể được mô hình hóa bằng một specification hoặc policy kiểm tra khả năng phục vụ.
+For instance, `ExpressShippingStrategy` and `StandardShippingStrategy` can be two distinct calculations. `destinationZone` and `weight` are simply inputs passed to both strategies. Meanwhile, "same-day delivery is unsupported in remote zones" can be modeled as a specification or serviceability policy.
 
-## 5. Định nghĩa hợp đồng policy hoặc strategy
+## 5. Defining the Policy or Strategy Contract
 
-Hợp đồng nên mô tả hành vi cần thiết ở mức nghiệp vụ, không để lộ cách triển khai. Một hợp đồng tốt có đầu vào rõ, kết quả có ý nghĩa và điều kiện lỗi được xác định.
+The contract should describe the required behavior at a business level without leaking implementation details. A good contract has clear inputs, meaningful outputs, and well-defined error conditions.
 
-Ví dụ:
+Example:
 
 ```java
 public interface ShippingFeePolicy {
@@ -131,13 +131,13 @@ public record ShippingQuoteInput(
 ) {}
 ```
 
-Tên `ShippingFeePolicy` cho biết đây là quy tắc phí vận chuyển. Phương thức `calculateFee` nói rõ hành động. `ShippingQuoteInput` gom dữ liệu liên quan thành một kiểu có ý nghĩa thay vì truyền nhiều tham số rời rạc.
+The name `ShippingFeePolicy` states that this is a shipping fee rule. The method `calculateFee` states the action. `ShippingQuoteInput` groups related fields into a meaningful type rather than passing many loose arguments.
 
-Nếu các cách tính có bản chất thuật toán và không chứa quyết định chính sách, tên `ShippingFeeStrategy` cũng có thể phù hợp. Quan trọng là nhóm thống nhất ngữ nghĩa và sử dụng tên nhất quán trong bounded context.
+If calculations are purely algorithmic without policy decisions, `ShippingFeeStrategy` can also be appropriate. What matters is that the team aligns on semantics and uses names consistently within the bounded context.
 
-### 5.1. Trả về kiểu miền
+### 5.1. Return Domain Types
 
-Không nên trả về `double` hoặc một con số không có đơn vị nếu kết quả là tiền. `Money` thể hiện số tiền và tiền tệ. Với kết quả phức tạp, có thể dùng `ShippingFeeQuote` chứa phí, thời gian dự kiến và điều kiện áp dụng.
+Do not return `double` or a unitless number for money. `Money` carries both amount and currency. For richer outcomes, return a `ShippingFeeQuote` containing fee, estimated delivery window, and applied policy details.
 
 ```java
 public record ShippingFeeQuote(
@@ -147,20 +147,20 @@ public record ShippingFeeQuote(
 ) {}
 ```
 
-Chỉ thêm `appliedPolicyCode` nếu mã chính sách có ý nghĩa cho đối soát hoặc giải thích quyết định. Không đưa mã cấu hình nội bộ vào domain result chỉ vì tiện debug.
+Include `appliedPolicyCode` only if the policy code matters for reconciliation or explaining decisions. Avoid adding internal config identifiers to domain results purely for debugging convenience.
 
-### 5.2. Giữ hợp đồng ổn định
+### 5.2. Keep the Contract Stable
 
-Nếu mỗi implementation yêu cầu một tập dữ liệu hoàn toàn khác nhau, interface có thể đang quá chung hoặc đầu vào chưa được mô hình hóa đúng. Hãy xác định phần dữ liệu chung thực sự cần cho quyết định và phần nào chỉ thuộc một biến thể. Có thể dùng value object chuyên biệt hoặc tách các use case nếu hành vi thực ra không cùng một khái niệm.
+If each implementation requires a completely different set of inputs, the interface may be too broad or the input poorly modeled. Identify the shared data truly required for the decision versus variant-specific details. Use dedicated value objects or split use cases if the behaviors do not actually represent the same concept.
 
-## 6. Ví dụ Java: nhiều chiến lược tính phí vận chuyển
+## 6. Java Example: Multiple Shipping Fee Calculation Strategies
 
-Giả sử cửa hàng có hai cách tính phí:
+Suppose a store has two calculation approaches:
 
-- Giao tiêu chuẩn tính phí theo vùng và khối lượng.
-- Giao nhanh tính thêm phụ phí theo thời gian phục vụ.
+- Standard shipping charges by zone and weight.
+- Express shipping adds a surcharge for expedited service.
 
-Ta có thể tách hai thuật toán khỏi application service.
+We can decouple the two algorithms from the application service.
 
 ```java
 public interface ShippingFeeStrategy {
@@ -206,11 +206,11 @@ public final class ExpressShippingFeeStrategy
 }
 ```
 
-Các kiểu `Money`, `Weight`, `DeliveryZone` và `ShippingMethod` cần được định nghĩa theo mô hình thực tế. Đoạn mã minh họa cấu trúc thay thế thuật toán; công thức và quy tắc giá phải được xác nhận với chuyên gia nghiệp vụ.
+Types `Money`, `Weight`, `DeliveryZone`, and `ShippingMethod` must be defined per the actual domain model. This code illustrates swappable algorithm structure; actual pricing formulas and rules must be confirmed with domain experts.
 
-### 6.1. Chọn strategy tại một điểm
+### 6.1. Selecting a Strategy in One Place
 
-Không nên lặp `switch` ở mọi nơi để chọn strategy. Có thể tạo một resolver hoặc registry tập trung:
+Avoid repeating `switch` blocks everywhere to pick a strategy. Use a centralized resolver or registry:
 
 ```java
 public final class ShippingFeeStrategyRegistry {
@@ -236,9 +236,9 @@ public final class ShippingFeeStrategyRegistry {
 }
 ```
 
-Registry chịu trách nhiệm ánh xạ loại phương thức sang implementation. Nếu hai strategy đăng ký cùng một `ShippingMethod`, việc tạo map sẽ thất bại thay vì âm thầm chọn một implementation. Trong ứng dụng thực tế, có thể kiểm tra đầy đủ tập strategy được hỗ trợ ngay khi khởi động.
+The registry maps each shipping method to its implementation. If two strategies register the same `ShippingMethod`, map construction fails fast rather than silently picking one. In production, you can also verify full coverage of all supported methods at startup.
 
-### 6.2. Nơi sử dụng không cần biết từng thuật toán
+### 6.2. Callers Do Not Need to Know Each Algorithm
 
 ```java
 public final class ShippingQuoteService {
@@ -255,13 +255,13 @@ public final class ShippingQuoteService {
 }
 ```
 
-Khi thêm một phương thức vận chuyển mới, nhóm bổ sung implementation và đăng ký nó. `ShippingQuoteService` không cần thêm một nhánh cho từng thuật toán. Nếu chính sách lựa chọn phức tạp hơn một enum đơn giản, việc chọn strategy có thể được đưa vào một policy riêng.
+When a new shipping method is introduced, the team adds an implementation and registers it. `ShippingQuoteService` does not need a new branch per algorithm. If selection rules grow beyond a simple enum key, strategy selection itself can move into a dedicated policy.
 
-## 7. Ví dụ Java: policy quyết định điều kiện miễn phí vận chuyển
+## 7. Java Example: Policy Deciding Free Shipping Eligibility
 
-Không phải policy nào cũng là thuật toán tính toán. Một policy có thể đưa ra quyết định có/không dựa trên nhiều dữ kiện nghiệp vụ.
+Not every policy is a calculation algorithm. A policy can make a yes/no decision based on multiple business facts.
 
-Ví dụ, miễn phí vận chuyển khi khách hàng là thành viên, tổng tiền hàng đạt ngưỡng và địa chỉ thuộc vùng được hỗ trợ.
+Example: free shipping applies when the customer is a member, merchandise total meets a threshold, and the address is in a supported zone.
 
 ```java
 public interface FreeShippingPolicy {
@@ -292,31 +292,31 @@ public final class MemberFreeShippingPolicy
 }
 ```
 
-Tên `MemberFreeShippingPolicy` cho biết chính sách áp dụng cho thành viên. Kết quả boolean phù hợp nếu caller chỉ cần biết có đủ điều kiện hay không. Nếu cần giải thích vì sao đủ hoặc không đủ điều kiện, nên trả về một kiểu kết quả miền như `FreeShippingAssessment` chứa quyết định và lý do.
+The name `MemberFreeShippingPolicy` shows the policy applies to members. A boolean result works if callers only need eligibility status. If callers must explain why an order is or is not eligible, return a domain result type like `FreeShippingAssessment` containing both the decision and reasons.
 
-### 7.1. Phân biệt policy quyết định với strategy tính toán
+### 7.1. Distinguishing Decision Policies from Calculation Strategies
 
-Trong ví dụ này:
+In this example:
 
-- `FreeShippingPolicy` quyết định có được miễn phí hay không.
-- `ShippingFeeStrategy` tính phí khi không được miễn phí.
+- `FreeShippingPolicy` decides whether shipping is free.
+- `ShippingFeeStrategy` computes the fee when shipping is not free.
 
-Hai thành phần có thể được phối hợp trong một domain service định giá vận chuyển. Việc phân tách giúp tên và trách nhiệm rõ ràng.
+Both components can be coordinated inside a shipping pricing domain service. Separating them keeps names and responsibilities sharp.
 
-## 8. Chọn policy: resolver, factory hay registry?
+## 8. Selecting a Policy: Resolver, Factory, or Registry?
 
-Khi có nhiều implementation, ứng dụng cần một cách chọn đúng đối tượng. Có thể dùng factory, resolver hoặc registry tùy mức độ phức tạp.
+When multiple implementations exist, the application needs a way to pick the right one. You can use a factory, resolver, or registry depending on complexity.
 
-| Cơ chế | Phù hợp khi | Ví dụ |
+| Mechanism | Appropriate When | Example |
 | --- | --- | --- |
-| Factory | Việc tạo implementation cần logic hoặc tham số khởi tạo | Tạo policy theo loại hợp đồng và cấu hình |
-| Resolver | Cần quyết định policy nào áp dụng dựa trên dữ liệu nghiệp vụ | Chọn chính sách giá theo vùng và phân khúc |
-| Registry | Các implementation đã được tạo sẵn và cần tra cứu theo key | Lấy strategy theo `ShippingMethod` |
-| Dependency Injection | Implementation được cấu hình khi khởi động ứng dụng | Spring inject danh sách `ShippingFeeStrategy` |
+| Factory | Instantiating an implementation requires logic or setup parameters | Creating a policy by contract type and config |
+| Resolver | Policy selection depends on evaluating business data | Selecting pricing policy by region and segment |
+| Registry | Implementations are pre-created and looked up by key | Looking up a strategy by `ShippingMethod` |
+| Dependency Injection | Implementations are wired at application startup | Spring injecting a list of `ShippingFeeStrategy` |
 
-Nếu việc chọn policy phụ thuộc vào quy tắc nghiệp vụ phức tạp, không nên giấu nó trong một `Map` hoặc factory thuần kỹ thuật. Có thể mô hình hóa nó thành `ShippingPolicySelection` hoặc một policy có tên cụ thể, rồi kiểm thử các điều kiện chọn.
+If policy selection depends on non-trivial business rules, do not hide it inside a `Map` or purely technical factory. Model it as `ShippingPolicySelection` or a named policy, then test the selection conditions.
 
-Ví dụ:
+Example:
 
 ```java
 public final class ShippingPolicyResolver {
@@ -335,51 +335,51 @@ public final class ShippingPolicyResolver {
 }
 ```
 
-Đoạn mã trên giả định thứ tự policy đã được xác định và `supports` không gây side effect. Nếu nhiều policy cùng thỏa điều kiện, `findFirst()` có thể tạo ra kết quả phụ thuộc thứ tự đăng ký. Trong nghiệp vụ có ưu tiên, nhóm cần mô hình hóa priority rõ ràng hoặc từ chối cấu hình mơ hồ thay vì dựa vào thứ tự ngầm.
+This snippet assumes policy order is deterministic and `supports` has no side effects. If multiple policies match simultaneously, `findFirst()` can cause outcomes to depend on registration order. When precedence matters, model priority explicitly or reject ambiguous setups instead of relying on implicit ordering.
 
-## 9. Kết hợp nhiều policy
+## 9. Composing Multiple Policies
 
-Một nghiệp vụ có thể áp dụng nhiều quy tắc đồng thời. Ví dụ, giá đơn hàng có thể gồm giá cơ bản, chiết khấu thành viên, mã khuyến mại và giới hạn giảm giá tối đa. Không nên giả định rằng tất cả các policy đều có thể cộng dồn theo cùng một cách.
+A domain workflow may apply several rules together. For instance, order pricing may include base price, member discount, promo code, and maximum discount cap. Never assume all policies stack in the same way.
 
-Có một số cách kết hợp thường gặp:
+Common composition patterns include:
 
-### 9.1. Chuỗi xử lý (pipeline)
+### 9.1. Processing Pipeline
 
-Các policy được áp dụng theo một thứ tự có ý nghĩa. Ví dụ:
+Policies execute in a meaningful sequence. Example:
 
-1. Tính giá cơ bản.
-2. Áp dụng chiết khấu theo phân khúc.
-3. Áp dụng khuyến mại theo mã.
-4. Áp dụng giới hạn giảm giá tối đa.
-5. Tính thuế và tổng tiền theo chính sách.
+1. Calculate base price.
+2. Apply segment discount.
+3. Apply promo code discount.
+4. Enforce maximum discount cap.
+5. Calculate taxes and total per policy.
 
-Thứ tự có thể ảnh hưởng kết quả. Nếu thuế được tính trước hoặc sau chiết khấu, số tiền có thể khác. Quy tắc này cần được xác nhận và mô hình hóa rõ.
+Order affects results. Calculating tax before versus after discounts changes totals. Such ordering rules must be confirmed and explicitly modeled.
 
-### 9.2. Chính sách ưu tiên (priority)
+### 9.2. Priority Policy
 
-Nếu nhiều policy có thể áp dụng nhưng chỉ một policy được chọn, cần xác định thứ tự ưu tiên. Ví dụ, chính sách hợp đồng riêng có thể ưu tiên hơn chính sách công khai. Không nên dựa vào thứ tự của danh sách class do framework inject nếu thứ tự đó chưa được định nghĩa như một quy tắc.
+When multiple policies could apply but only one may be chosen, define precedence explicitly. For example, dedicated contract pricing overrides public promotions. Never rely on list order injected by a framework unless that order is explicitly defined as a rule.
 
-### 9.3. Chính sách kết hợp (composite)
+### 9.3. Composite Policy
 
-Một policy tổng hợp có thể gọi nhiều policy con theo quy tắc đã xác định. Ví dụ, `OrderDiscountPolicy` kết hợp chiết khấu thành viên và khuyến mại theo mùa, nhưng phải kiểm tra giới hạn tổng mức giảm.
+A composite policy coordinates multiple sub-policies under defined rules. For instance, `OrderDiscountPolicy` combines member discounts and seasonal promotions while enforcing an overall discount cap.
 
-### 9.4. Chính sách loại trừ lẫn nhau
+### 9.4. Mutually Exclusive Policies
 
-Một số chương trình khuyến mại không được cộng dồn. Khi đó, policy cần xác định quy tắc chọn ưu đãi tốt nhất, ưu tiên hợp đồng hoặc từ chối áp dụng đồng thời. Đây là quyết định nghiệp vụ, không chỉ là chi tiết vòng lặp.
+Some promotions cannot stack. In such cases, the policy must specify whether to pick the best offer, prioritize contracts, or reject simultaneous application. That is a business decision, not a loop implementation detail.
 
-Trước khi xây dựng composite, hãy ghi rõ các quy tắc: áp dụng tất cả hay chỉ một, thứ tự nào, có giới hạn nào, cách xử lý khi một policy không hợp lệ và ai có quyền quyết định.
+Before building a composite, document the rules: apply all or just one, in what order, with what caps, how invalid policies are handled, and who owns the decision.
 
-## 10. Policy và Specification phối hợp như thế nào?
+## 10. How Do Policy and Specification Work Together?
 
-**Specification (đặc tả)** thường biểu diễn một điều kiện có thể kiểm tra trên một đối tượng hoặc ngữ cảnh. Nó trả lời câu hỏi “đối tượng này có thỏa điều kiện không?”.
+A **Specification** typically represents an evaluable condition over an object or context. It answers "does this object satisfy the condition?".
 
-Ví dụ:
+Examples:
 
-- Đơn hàng có đạt ngưỡng miễn phí vận chuyển không?
-- Khách hàng có thuộc phân khúc được hưởng chiết khấu không?
-- Hợp đồng có đang trong thời hạn hiệu lực không?
+- Does the order reach the free shipping threshold?
+- Does the customer belong to the discount-eligible segment?
+- Is the contract currently within its effective period?
 
-Policy thường diễn đạt quy tắc quyết định hoặc cách xử lý khi các điều kiện được thỏa. Specification có thể là thành phần bên trong policy.
+A Policy typically expresses the decision rule or handling behavior when conditions hold. Specifications can serve as components inside a policy.
 
 ```java
 public interface Specification<T> {
@@ -402,7 +402,7 @@ public final class MinimumOrderTotalSpecification
 }
 ```
 
-Một policy có thể dùng nhiều specification:
+A policy can compose multiple specifications:
 
 ```java
 public final class MemberFreeShippingPolicy {
@@ -418,171 +418,171 @@ public final class MemberFreeShippingPolicy {
 }
 ```
 
-Đây là cách minh họa sự phối hợp, không phải yêu cầu mỗi điều kiện đều phải có một class riêng. Nếu điều kiện đơn giản và chỉ dùng một lần, biểu thức trực tiếp trong policy có thể dễ đọc hơn.
+This illustrates collaboration, not a rule that every condition requires its own class. When conditions are simple and used once, inline expressions inside the policy can be more readable.
 
-## 11. Đặt policy ở đúng bounded context và đúng tầng
+## 11. Placing Policies in the Right Bounded Context and Layer
 
-Một policy nghiệp vụ cần thuộc về bounded context sở hữu quy tắc. Chính sách giá bán không nên bị đặt trong context kho chỉ vì kho cũng cần biết giá để tính giá trị tồn kho. Context khác có thể nhận một kết quả hoặc hợp đồng phù hợp thay vì dùng chung toàn bộ policy nội bộ.
+A business policy belongs in the bounded context that owns the rule. Sales pricing policies should not live in the warehouse context merely because inventory valuation needs prices. Other contexts can receive outcomes or contracts rather than sharing internal policy implementations directly.
 
-Trong kiến trúc ứng dụng, cần phân biệt:
+Across application layers, distinguish:
 
-- **Domain policy:** quy tắc nghiệp vụ, ví dụ `CreditApprovalPolicy`.
-- **Application selection/orchestration:** chọn và gọi policy trong một use case, ví dụ application service tải hồ sơ rồi yêu cầu đánh giá.
-- **Infrastructure configuration:** đọc tham số, kết nối nguồn dữ liệu hoặc cấu hình implementation.
+- **Domain policy:** business rules, such as `CreditApprovalPolicy`.
+- **Application selection/orchestration:** selecting and invoking the policy in a use case, such as an application service loading an application and requesting evaluation.
+- **Infrastructure configuration:** reading parameters, connecting data sources, or wiring implementations.
 
-Không nên để domain policy tự đọc file cấu hình, gọi HTTP hoặc truy cập database cụ thể. Nếu quy tắc cần dữ liệu ngoài, application layer có thể lấy dữ liệu qua port rồi truyền snapshot phù hợp vào policy; hoặc domain model sử dụng một abstraction có ý nghĩa miền khi điều đó thật sự cần thiết.
+Never let domain policies read config files, call HTTP endpoints, or query specific databases. If a rule needs external data, the application layer fetches it via ports and passes a snapshot to the policy, or the domain model uses a domain-meaningful abstraction when truly warranted.
 
-### 11.1. Chính sách thay đổi theo thời gian
+### 11.1. Time-Varying Policies
 
-Một số chính sách có hiệu lực theo ngày, hợp đồng hoặc phiên bản. Khi đó, kết quả cần được gắn với thời điểm và phiên bản chính sách đã áp dụng. Ví dụ, đơn hàng đã xác nhận cần giữ snapshot giá hoặc policy reference để giải thích kết quả lịch sử sau khi bảng giá thay đổi.
+Some policies vary by date, contract, or version. Outcomes should be tied to the evaluation timestamp and applied policy version. For example, a confirmed order must retain a price snapshot or policy reference to explain historical outcomes after price tables change.
 
-Không nên tính lại lịch sử bằng policy hiện tại nếu nghiệp vụ yêu cầu giữ đúng điều kiện tại thời điểm giao dịch. Có thể cần `effectiveFrom`, `effectiveTo`, `policyVersion` hoặc snapshot của các tham số liên quan.
+Never recalculate history with today's policy if the business requires preserving conditions active at transaction time. You may need `effectiveFrom`, `effectiveTo`, `policyVersion`, or parameter snapshots.
 
-### 11.2. Không để mọi quy tắc thành cấu hình động
+### 11.2. Do Not Turn Every Rule into Dynamic Configuration
 
-Một số quy tắc là phần cốt lõi của nghiệp vụ và cần được thể hiện rõ trong code cùng kiểm thử. Đưa mọi thứ vào bảng cấu hình hoặc expression động có thể làm mất khả năng kiểm soát, khó review và khó xác định ai có quyền thay đổi chính sách.
+Core business rules belong explicitly in code alongside tests. Moving everything into configuration tables or dynamic expressions can weaken control, complicate reviews, and blur policy ownership.
 
-Chỉ đưa các giá trị thực sự cần điều chỉnh bởi người vận hành hoặc theo thời gian vào cấu hình. Những thay đổi làm đổi semantics nên có quy trình quản trị, versioning và audit phù hợp.
+Make only values that truly require operational or temporal adjustment configurable. Changes that alter semantics require proper governance, versioning, and auditing.
 
-## 12. Kiểm thử policy và strategy
+## 12. Testing Policies and Strategies
 
-Việc tách policy/strategy giúp kiểm thử từng quy tắc độc lập. Mỗi implementation nên có bộ ví dụ thể hiện điều kiện áp dụng, kết quả mong đợi và trường hợp biên.
+Separating policies and strategies enables testing each rule independently. Each implementation should have examples covering applicability conditions, expected results, and edge cases.
 
-### 12.1. Kiểm thử từng strategy
+### 12.1. Testing Individual Strategies
 
-Ví dụ với `StandardShippingFeeStrategy`, kiểm thử:
+For `StandardShippingFeeStrategy`, test:
 
-- Phí cơ bản tại từng vùng.
-- Khối lượng bằng 0 hoặc không hợp lệ.
-- Đơn vị đo và cách làm tròn.
-- Tiền tệ không tương thích.
-- Trường hợp vượt ngưỡng khối lượng.
+- Base fees per zone.
+- Zero or invalid weights.
+- Measurement units and rounding rules.
+- Currency mismatches.
+- Values exceeding weight brackets.
 
-Với `ExpressShippingFeeStrategy`, bổ sung kiểm thử phụ phí và vùng không hỗ trợ giao nhanh.
+For `ExpressShippingFeeStrategy`, also test surcharges and zones where express shipping is unsupported.
 
-### 12.2. Kiểm thử policy lựa chọn
+### 12.2. Testing Policy Selection
 
-Resolver cần được kiểm thử với:
+Resolvers should be tested for:
 
-- Chỉ một policy phù hợp.
-- Không có policy phù hợp.
-- Nhiều policy cùng phù hợp.
-- Quy tắc ưu tiên hoặc loại trừ.
-- Chính sách hết hiệu lực tại thời điểm yêu cầu.
+- Exactly one matching policy.
+- No matching policy.
+- Multiple matching policies.
+- Priority or exclusion rules.
+- Policies expired at the requested timestamp.
 
-Nếu nhiều policy cùng thỏa nhưng hệ thống cần một kết quả duy nhất, test nên xác nhận rõ policy được chọn hoặc cấu hình bị từ chối.
+When multiple policies match yet only one result is allowed, tests must verify either the deterministic winner or rejection of the ambiguous setup.
 
-### 12.3. Kiểm thử bằng ví dụ nghiệp vụ
+### 12.3. Testing with Business Examples
 
-Chuyên gia và nhóm phát triển có thể cùng lập bảng quyết định:
+Domain experts and engineers can build decision tables together:
 
-| Phân khúc | Tổng đơn đạt ngưỡng | Vùng hỗ trợ | Kết quả miễn phí |
+| Segment | Order Meets Threshold | Supported Zone | Free Shipping Result |
 | --- | --- | --- | --- |
-| Thành viên | Có | Có | Có |
-| Thành viên | Không | Có | Không |
-| Thành viên | Có | Không | Không |
-| Khách thường | Có | Có | Không |
+| Member | Yes | Yes | Yes |
+| Member | No | Yes | No |
+| Member | Yes | No | No |
+| Guest | Yes | Yes | No |
 
-Bảng này giúp xác nhận quy tắc trước khi viết code và có thể chuyển thành test case. Nếu còn điều kiện khác như loại sản phẩm hoặc thời hạn chương trình, cần bổ sung vào bảng.
+Such tables validate rules before coding and convert directly into test cases. If additional factors apply (such as product types or campaign dates), extend the table accordingly.
 
-## 13. Khi nào không nên dùng Policy/Strategy?
+## 13. When NOT to Use Policy or Strategy
 
-Không nên tạo abstraction chỉ để tránh mọi câu lệnh điều kiện. Các trường hợp sau thường có thể giữ đơn giản:
+Do not create abstractions just to eliminate every conditional statement. Simpler structures often suffice when:
 
-- Chỉ có một hoặc hai nhánh ngắn, ổn định và không lặp lại.
-- Điều kiện chỉ là kiểm tra hợp lệ đơn giản, không phải một quy tắc có ý nghĩa riêng.
-- Các nhánh không cùng một hành vi và không thể thay thế qua một hợp đồng chung.
-- Việc tạo interface và nhiều class khiến người đọc phải đi qua nhiều file để hiểu một quy tắc nhỏ.
-- Biến thể không có khả năng thay đổi độc lập và không có nhu cầu kiểm thử riêng.
+- There are only one or two short, stable, non-duplicated branches.
+- The check is simple validation rather than a rule with independent meaning.
+- Branches perform unrelated behaviors and do not share a common contract.
+- Adding an interface and multiple classes forces readers across files for a trivial rule.
+- Variants do not change independently and need no separate testing.
 
-Ví dụ, kiểm tra `quantity > 0` trong value object không cần một `PositiveQuantityPolicy` nếu điều kiện chỉ có một nghĩa đơn giản và ổn định.
+For example, checking `quantity > 0` inside a value object does not need a `PositiveQuantityPolicy` if it carries one simple, stable meaning.
 
-Một `switch` trên enum trạng thái cũng có thể là cách phù hợp nếu nó thể hiện một state machine rõ ràng, có đầy đủ các trạng thái và hành vi. Không nên thay mọi state transition bằng một nhóm strategy rời rạc nếu điều đó làm mất khả năng nhìn thấy toàn bộ vòng đời.
+Similarly, a `switch` over a status enum can be ideal when expressing a clear state machine covering all states and behaviors. Do not replace every state transition with scattered strategies if doing so obscures the full lifecycle.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Tạo strategy cho mọi nhánh `if` | Quá nhiều lớp và khó lần theo luồng đơn giản | Chỉ tách khi có biến thể và lý do thay đổi rõ |
-| Đặt tên `DefaultStrategy` hoặc `Processor` | Không diễn đạt quy tắc nghiệp vụ | Dùng tên mô tả chính sách hoặc cách tính cụ thể |
-| Dùng một interface quá chung | Implementation cần nhiều tham số không liên quan hoặc phải kiểm tra kiểu | Xác định đúng hành vi và dữ liệu chung |
-| Chọn strategy bằng `switch` ở nhiều nơi | Quy tắc lựa chọn tiếp tục bị phân tán | Tập trung việc tra cứu hoặc quyết định tại resolver/registry |
-| Dựa vào thứ tự đăng ký ngầm | Kết quả thay đổi khi thứ tự DI hoặc cấu hình đổi | Mô hình hóa priority rõ hoặc từ chối trường hợp mơ hồ |
-| Trộn policy với gọi API và persistence | Quy tắc miền phụ thuộc hạ tầng | Tách domain decision khỏi application orchestration và adapter |
-| Cộng dồn mọi policy mà không định nghĩa thứ tự | Kết quả tính toán sai hoặc khó giải thích | Xác định pipeline, priority và quy tắc loại trừ |
-| Đưa mọi tham số vào cấu hình động | Khó review và kiểm soát thay đổi chính sách | Phân biệt code rule với tham số cấu hình có quản trị |
-| Không lưu phiên bản chính sách đã áp dụng | Không giải thích được kết quả lịch sử | Lưu policy version hoặc snapshot cần thiết |
-| Nhầm Policy, Strategy và Specification | Mô hình dùng sai tên và trách nhiệm | Phân biệt quyết định, thuật toán và điều kiện |
+| Creating a strategy for every `if` branch | Class proliferation and hard-to-trace simple flows | Extract only when real variants and change drivers exist |
+| Naming classes `DefaultStrategy` or `Processor` | Fails to express business rules | Use names describing the specific policy or calculation |
+| Using an overly generic interface | Implementations need unrelated params or type checks | Model shared behavior and inputs accurately |
+| Selecting strategies with `switch` in many places | Selection rules remain scattered | Centralize lookup or selection in a resolver/registry |
+| Relying on implicit registration order | Behavior shifts when DI or config order changes | Model priority explicitly or reject ambiguity |
+| Mixing policies with API calls and persistence | Domain rules couple to infrastructure | Separate domain decisions from orchestration and adapters |
+| Stacking all policies without defining order | Incorrect or unexplainable totals | Define pipeline order, priority, and exclusion rules |
+| Making every parameter dynamic configuration | Hard to review and govern policy changes | Separate code rules from governed config parameters |
+| Not saving applied policy version | Cannot explain historical outcomes | Persist policy version or required snapshots |
+| Confusing Policy, Strategy, and Specification | Misnamed models and tangled responsibilities | Distinguish decision, algorithm, and condition |
 
-## 15. Quy trình chuyển nhánh điều kiện thành policy/strategy
+## 15. Process for Converting Conditionals into Policy/Strategy
 
-Khi thấy nhiều nhánh điều kiện trong mã nguồn hoặc trong thiết kế mới, nhóm có thể làm theo các bước sau.
+When encountering scattered conditional branches in existing code or new designs, follow these steps.
 
-### Bước 1: Thu thập các nhánh hiện có
+### Step 1: Collect Existing Branches
 
-Ghi lại điều kiện, hành vi và kết quả của từng nhánh. Tìm những nơi khác đang lặp lại cùng một quy tắc. Đừng tách lớp trước khi hiểu toàn bộ hành vi.
+Document the condition, behavior, and result of each branch. Find every place duplicating the same rule. Avoid extracting classes until you understand the full behavior.
 
-### Bước 2: Xác định hoạt động chung
+### Step 2: Identify the Common Operation
 
-Diễn đạt bằng một câu nghiệp vụ, chẳng hạn “tính phí giao hàng cho một yêu cầu giao nhận” hoặc “đánh giá điều kiện tín dụng của người mua”. Nếu không có một hoạt động chung, có thể các nhánh đang thuộc những use case khác nhau.
+Phrase it in one business sentence, such as "calculate shipping fee for a delivery request" or "evaluate buyer credit eligibility." If there is no single shared operation, the branches may belong to different use cases.
 
-### Bước 3: Tách biến thể khỏi tham số
+### Step 3: Separate Variants from Parameters
 
-Xác định phần nào là thuật toán khác nhau, phần nào chỉ là dữ liệu đầu vào, điều kiện áp dụng hoặc validation. Tránh tạo implementation cho từng tổ hợp tham số.
+Identify what differs algorithmically versus what is merely input data, applicability conditions, or validation. Avoid creating classes for each parameter combination.
 
-### Bước 4: Chọn khái niệm đúng
+### Step 4: Choose the Right Concept
 
-Quyết định đây là policy, strategy, specification hay hành vi của entity/value object. Chọn tên theo Ubiquitous Language và bounded context.
+Decide whether it is a policy, strategy, specification, or entity/value-object behavior. Name it using Ubiquitous Language within its bounded context.
 
-### Bước 5: Định nghĩa hợp đồng nhỏ và có ý nghĩa
+### Step 5: Define a Small, Meaningful Contract
 
-Chọn đầu vào, kết quả và lỗi nghiệp vụ cần thiết. Dùng value object hoặc result type để thể hiện đơn vị và ý nghĩa, tránh truyền một danh sách tham số kỹ thuật khó hiểu.
+Choose required inputs, outputs, and domain errors. Use value objects or result types to carry units and semantics instead of opaque technical parameters.
 
-### Bước 6: Tách implementation và điểm lựa chọn
+### Step 6: Separate Implementations and Selection Point
 
-Đưa các biến thể vào implementation riêng. Tập trung việc lựa chọn tại factory, resolver hoặc registry. Nếu lựa chọn phụ thuộc quy tắc nghiệp vụ, mô hình hóa quyết định đó rõ ràng.
+Move variants into separate implementations. Centralize selection in a factory, resolver, or registry. If selection involves business rules, model that decision explicitly.
 
-### Bước 7: Xác định cách kết hợp
+### Step 7: Define Composition Rules
 
-Nếu nhiều policy có thể cùng áp dụng, quy định thứ tự, ưu tiên, loại trừ và giới hạn. Không dựa vào thứ tự collection hoặc thứ tự khởi tạo không được kiểm soát.
+If multiple policies can apply together, specify order, priority, exclusions, and limits. Never rely on uncontrolled collection or initialization order.
 
-### Bước 8: Kiểm thử từng biến thể và toàn bộ lựa chọn
+### Step 8: Test Each Variant and Selection Logic
 
-Viết test cho implementation, resolver, trường hợp không có hoặc có nhiều policy phù hợp và các tình huống biên. Dùng bảng quyết định từ chuyên gia để xác nhận kết quả.
+Write tests for implementations, the resolver, zero-match and multi-match cases, and edge cases. Confirm results against expert-reviewed decision tables.
 
-### Bước 9: Đánh giá lại độ phức tạp
+### Step 9: Re-Evaluate Complexity
 
-Sau khi refactor, kiểm tra xem việc thêm biến thể có còn buộc sửa nơi sử dụng không, số class có hợp lý không và người đọc có hiểu được luồng không. Nếu abstraction làm mã khó đọc hơn mà không giảm thay đổi lan truyền, hãy cân nhắc cách đơn giản hơn.
+After refactoring, verify that adding a variant no longer requires modifying callers, class counts remain reasonable, and the flow stays readable. If the abstraction reduces readability without curbing ripple changes, simplify it.
 
-## 16. Nguyên tắc thực hành
+## 16. Practical Principles
 
-Khi lựa chọn policy object hoặc strategy thay cho nhánh điều kiện, nhóm nên nhớ:
+When choosing policy or strategy objects over conditional branches, remember:
 
-- **Bắt đầu từ quy tắc nghiệp vụ.** Hiểu điều gì thay đổi trước khi tạo interface.
-- **Phân biệt Policy, Strategy và Specification.** Quyết định nghiệp vụ, thuật toán thay thế và điều kiện kiểm tra có vai trò khác nhau.
-- **Tách biến thể thật khỏi tham số.** Không tạo class cho mọi tổ hợp dữ liệu.
-- **Đặt tên bằng Ubiquitous Language.** Tên cần nói rõ hoạt động và phạm vi trong bounded context.
-- **Dùng hợp đồng có ý nghĩa.** Đầu vào và kết quả nên là kiểu miền, có đơn vị và semantics rõ.
-- **Tập trung điểm lựa chọn.** Dùng resolver, factory hoặc registry phù hợp; tránh lặp `switch` ở nhiều nơi.
-- **Định nghĩa rõ priority và composition.** Không dựa vào thứ tự ngầm khi nhiều policy cùng thỏa.
-- **Giữ policy ở đúng tầng.** Quy tắc miền không tự gọi framework, database hoặc API bên ngoài.
-- **Kiểm thử từng biến thể và quyết định lựa chọn.** Dùng ví dụ nghiệp vụ và bảng quyết định.
-- **Không lạm dụng abstraction.** Một nhánh nhỏ, ổn định có thể rõ ràng hơn nhiều lớp strategy.
-- **Lưu dấu vết chính sách khi cần.** Kết quả lịch sử cần giải thích được theo policy hoặc phiên bản đã áp dụng.
+- **Start from business rules.** Understand what varies before designing an interface.
+- **Distinguish Policy, Strategy, and Specification.** Decisions, interchangeable algorithms, and conditions play distinct roles.
+- **Separate true variants from parameters.** Never create classes for every data combination.
+- **Name using Ubiquitous Language.** Names should clarify the operation and scope inside the bounded context.
+- **Use meaningful contracts.** Inputs and outputs should be domain types with explicit units and semantics.
+- **Centralize selection.** Use an appropriate resolver, factory, or registry; avoid repeating `switch` blocks.
+- **Define priority and composition explicitly.** Never depend on implicit ordering when multiple policies apply.
+- **Keep policies in the right layer.** Domain rules do not directly call frameworks, databases, or external APIs.
+- **Test variants and selection decisions.** Use domain examples and decision tables.
+- **Do not overuse abstractions.** A small, stable conditional can be clearer than multiple strategy classes.
+- **Record policy audit trails when needed.** Historical outcomes must be explainable by applied policy or version.
 
-Policy object và Strategy Pattern giúp biến các nhánh điều kiện có nhiều biến thể thành những hành vi có tên, hợp đồng và trách nhiệm rõ ràng. Khi điểm biến thiên được xác định đúng, nơi sử dụng chỉ cần yêu cầu một hoạt động nghiệp vụ; việc lựa chọn và thực hiện từng chính sách được quản lý ở một ranh giới có chủ đích. Cách làm này giảm logic lặp lại, giúp kiểm thử từng quy tắc và giữ cho mô hình phản ánh ngôn ngữ của miền, đồng thời vẫn cần sự tiết chế để không biến mọi điều kiện đơn giản thành một hệ thống class phức tạp.
+Policy objects and the Strategy Pattern transform multi-variant conditionals into named behaviors with clear contracts and responsibilities. When variation points are properly identified, callers simply request a business operation while selection and execution are governed at an intentional boundary. This reduces duplicated logic, makes individual rules testable, and keeps the model aligned with domain language—while still requiring restraint so simple checks do not turn into an over-engineered class hierarchy.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao nhánh điều kiện rải rác có thể khiến cùng một chính sách được áp dụng khác nhau ở các nơi?
-2. Phân biệt Policy, Strategy Pattern và Specification bằng ví dụ tính phí vận chuyển.
-3. Những dấu hiệu nào cho thấy một tập hợp `if/else` đã trở thành điểm biến thiên cần tách?
-4. Vì sao cần phân biệt biến thể thuật toán với tham số đầu vào và điều kiện áp dụng?
-5. Một hợp đồng `ShippingFeeStrategy` nên thể hiện những thông tin nào?
-6. Registry, factory và resolver khác nhau như thế nào khi chọn implementation?
-7. Rủi ro của việc dùng `findFirst()` theo thứ tự đăng ký ngầm là gì?
-8. Khi nhiều policy cùng áp dụng, nhóm cần định nghĩa những quy tắc kết hợp nào?
-9. Vì sao domain policy không nên tự gọi HTTP client hoặc truy cập database cụ thể?
-10. Khi nào nên giữ `if/else` hoặc `switch` thay vì tạo policy/strategy object?
-11. Làm thế nào để kiểm thử trường hợp không có hoặc có nhiều policy phù hợp?
-12. Hãy chọn một nhánh điều kiện trong miền nghiệp vụ của bạn, xác định biến thể, đề xuất tên policy/strategy, hợp đồng đầu vào/đầu ra và cách lựa chọn implementation.
+1. Why can scattered conditional branches cause the same policy to be applied inconsistently across places?
+2. Distinguish Policy, Strategy Pattern, and Specification using a shipping fee calculation example.
+3. What signs indicate a set of `if/else` branches has become a variation point worth extracting?
+4. Why is it important to distinguish algorithmic variants from input parameters and applicability conditions?
+5. What information should a `ShippingFeeStrategy` contract express?
+6. How do a registry, a factory, and a resolver differ when selecting an implementation?
+7. What are the risks of calling `findFirst()` based on implicit registration order?
+8. When multiple policies apply together, what composition rules must the team define?
+9. Why should a domain policy not directly invoke an HTTP client or database?
+10. When should you keep `if/else` or `switch` instead of introducing a policy or strategy object?
+11. How do you test cases where zero policies or multiple policies match?
+12. Pick a conditional branch in your domain, identify its variants, propose policy/strategy names, define input/output contracts, and specify how implementations are selected.

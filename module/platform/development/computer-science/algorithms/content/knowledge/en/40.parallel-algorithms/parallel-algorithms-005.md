@@ -1,55 +1,55 @@
-# Sắp xếp song song bằng trộn và phân hoạch
+# Parallel Sorting by Merging and Partitioning
 
-**Sắp xếp song song** (*parallel sorting*) phân chia công việc sắp xếp thành những bài toán con **có thể thực hiện đồng thời** trên nhiều nhân xử lý, với điều kiện các task không ghi đè lên vùng dữ liệu của nhau và được đồng bộ đúng. Hai chiến lược nền tảng:
+**Parallel sorting** divides sorting work into subproblems that **can execute concurrently** across multiple processor cores, provided tasks do not overwrite each other's memory regions and are properly synchronized. Two foundational strategies are:
 
-1. **Song song hóa phép chia rồi trộn** (*parallel merge sort*): chia mảng thành hai nửa, sắp xếp hai nửa đồng thời, cuối cùng **merge** hai nửa có thứ tự.
-2. **Song song hóa phép phân hoạch** (*parallel partition-based sorting*, thường là parallel quicksort): **partition** trước thành các vùng có quan hệ xác định với pivot, sau đó sắp xếp các vùng độc lập đồng thời.
+1. **Parallelize splitting followed by merging** (*parallel merge sort*): split the array in half, sort both halves concurrently, and finally **merge** the two sorted halves.
+2. **Parallelize partitioning** (*parallel partition-based sorting*, typically parallel quicksort): **partition** first into regions ordered relative to a pivot, then sort the independent regions concurrently.
 
-Hai cách đều là **chia để trị**, nhưng có một khác biệt quan trọng: trong merge sort, **merge xảy ra sau khi hai nhánh xong**; trong quicksort, **partition xảy ra trước khi hai nhánh bắt đầu**. Đối với những cài đặt đơn giản, chính merge hoặc partition tuần tự trên mỗi node có thể trở thành **critical path** và hạn chế tốc độ lý tưởng.
+Both are **divide-and-conquer**, yet they differ in an essential way: in merge sort, **merging occurs after the two branches finish**; in quicksort, **partitioning occurs before the two branches start**. In straightforward implementations, sequential merging or partitioning at each node can become the **critical path** and constrain ideal speedup.
 
-Bài thuộc nhóm **Thuật toán song song** trong **Computer Science Algorithms**, đề bài **Sắp xếp song song bằng trộn và phân hoạch**. Nội dung trình bày tính đúng, tính ổn định, cách chia vùng ghi, phân tích **work–span**, ngưỡng tạo task và `ForkJoinPool`, cách phân hoạch ba vùng hiệu quả với khóa lặp, phòng trường hợp pivot lệch bằng **heapsort dự phòng**, và ý tưởng **parallel prefix scan** để phân hoạch thật sự song song.
+This lesson belongs to the **Parallel Algorithms** group in **Computer Science Algorithms**, titled **Parallel Sorting by Merging and Partitioning**. It covers correctness, stability, disjoint write ownership, **work–span** analysis, task thresholds and `ForkJoinPool`, effective three-way partitioning for duplicate keys, guarding against skewed pivots via **heapsort fallback**, and using **parallel prefix scan** to make partitioning truly parallel.
 
-Có một chương trình **Java 17+ độc lập** thực hiện stable parallel merge sort, three-way parallel quicksort có intro-depth safeguard, một bản tham chiếu stable partition bằng prefix counts, cùng bộ kiểm thử seeded và stdout có thể kiểm chứng. Các phép đo thực nghiệm thuật toán được tách khỏi khẳng định tốc độ: **pass correctness không có nghĩa song song chắc chắn nhanh hơn**.
+A standalone **Java 17+ program** implements stable parallel merge sort, three-way parallel quicksort with an intro-depth safeguard, a sequential prefix-count reference for stable partitioning, plus seeded tests and verifiable stdout. Algorithmic measurement is kept separate from speed claims: **passing correctness does not imply the parallel version is faster**.
 
-## 1. Đầu vào, đầu ra, stability và tính đúng
+## 1. Input, Output, Stability, and Correctness
 
-Cho n phần tử:
+Given n elements:
 
 **`A=[a₀,a₁,...,a_{n−1}]`**.
 
-Giả sử mỗi item có một **khóa** `key(a)` và comparator nhất quán. Sau sort, cần:
-- **Sortedness:** mọi cặp kề nhau có `key(out[i])≤key(out[i+1])`.
-- **Permutation:** mọi occurrence của đầu vào xuất hiện đúng một lần trong đầu ra, không mất, không nhân đôi.
-- **Stability** (*nếu bài yêu cầu*): hai occurrence có khóa bằng nhau phải giữ đúng **thứ tự tương đối ban đầu**.
-- **Memory safety/concurrency:** không hai task không phối hợp cùng sửa một ô hoặc dùng dữ liệu đang bị task khác thay đổi.
+Assume each item has a **key** `key(a)` and a consistent comparator. After sorting, we require:
+- **Sortedness:** every adjacent pair satisfies `key(out[i])≤key(out[i+1])`.
+- **Permutation:** every input occurrence appears exactly once in the output, with no drops or duplicates.
+- **Stability** (*when required*): two occurrences with equal keys must preserve their **original relative order**.
+- **Memory safety/concurrency:** no two uncoordinated tasks mutate the same slot or read data actively being modified by another task.
 
-Để kiểm tra stability, các item Java dùng record bất biến **`Item(int key,int originalIndex)`**; định dạng khi in là `key#originalIndex`.
+To test stability, the Java items use an immutable record **`Item(int key,int originalIndex)`**, formatted when printed as `key#originalIndex`.
 
-Ví dụ đầu vào:
+Example input:
 
 ~~~text
 [4#0, 1#1, 4#2, 2#3, 4#4, 1#5]
 ~~~
 
-Đầu ra stable:
+Stable output:
 
 ~~~text
 [1#1, 1#5, 2#3, 4#0, 4#2, 4#4]
 ~~~
 
-Dùng `int[]` rồi chỉ so các khóa đã tăng dần **không thể chứng nhận stability**; hai item có khóa 4 nhưng gốc ở index 0 và 4 sẽ bị coi như nhau. Một chứng minh/test stability phải giữ **danh tính occurrence**.
+Sorting an `int[]` and checking only non-decreasing keys **cannot verify stability**; two items with key 4 originally at indices 0 and 4 become indistinguishable. Any proof or test of stability must preserve **occurrence identity**.
 
-### Comparator cần là hàm thuần
+### Comparators Must Be Pure Functions
 
-Nếu comparator thay đổi kết quả theo thread, RNG, thời gian hoặc mutable state, cùng hai phần tử có thể bị so khác nhau ở các task. Trong Java nên dùng `Integer.compare(x.key(),y.key())` hoặc `Comparator.comparingInt(Item::key)` thay vì trừ hai số int; phép trừ có thể overflow và làm đổi dấu.
+If a comparator varies across threads, RNG calls, time, or mutable state, different tasks can compare the same pair inconsistently. In Java, use `Integer.compare(x.key(),y.key())` or `Comparator.comparingInt(Item::key)` instead of subtracting two `int`s, since subtraction can overflow and flip signs.
 
-Bài này chỉ dùng **khóa số nguyên int**. Khi cần sort nhiều cột, xác định rõ khóa chính, khóa phụ và **quan hệ “bằng nhau” có phải bảo toàn thứ tự nguồn hay không**.
+This lesson uses only **`int` keys**. For multi-column sorting, clearly specify primary keys, secondary keys, and whether **"equal" keys must preserve input order**.
 
-## 2. Đơn vị song song: task và ForkJoinPool
+## 2. Unit of Parallelism: Tasks and `ForkJoinPool`
 
-Không nên sinh một thread hệ điều hành cho mỗi phần tử. Tạo/hủy thread, chuyển ngữ cảnh và bộ nhớ stack thường lớn hơn lượng việc của một phần tử. `ForkJoinPool` duy trì một số worker và các task `RecursiveAction`, hỗ trợ **work stealing**: worker rảnh có thể lấy task đang chờ từ worker khác.
+Do not spawn an OS thread per element. Thread creation/teardown, context switching, and stack memory usually far outweigh the work for one element. `ForkJoinPool` maintains a pool of worker threads running `RecursiveAction` tasks with **work stealing**: idle workers can steal queued tasks from busy workers.
 
-Mẫu fork–compute–join:
+Fork–compute–join pattern:
 
 ~~~text
 sortLargeRange(lo, hi):
@@ -65,46 +65,46 @@ sortLargeRange(lo, hi):
     combine if required
 ~~~
 
-Ba nguyên tắc:
-1. **Task con ghi vùng riêng**, không chồng vùng của task khác.
-2. Parent chỉ đọc/merge dữ liệu của con **sau join**.
-3. Chỉ fork khi đoạn đủ lớn để bù **scheduling overhead**.
+Three rules:
+1. **Child tasks write to disjoint ranges**, never overlapping another task's region.
+2. Parent reads/merges child data **only after `join`**.
+3. Fork only when the range is large enough to amortize **scheduling overhead**.
 
-Chương trình dùng `INSERTION_CUTOFF=24` để xử lý đoạn rất nhỏ bằng insertion sort và `PARALLEL_CUTOFF=2048` để tránh tạo task cho các đoạn nhỏ. Hai giá trị này chỉ là **tham số minh họa**, không tự tối ưu cho mọi CPU và JVM.
+The program uses `INSERTION_CUTOFF=24` to sort tiny segments with insertion sort and `PARALLEL_CUTOFF=2048` to avoid spawning tasks for small segments. Both constants are **illustrative parameters**, not universally optimal across all CPUs and JVMs.
 
-### Tại sao không fork cả hai nhánh rồi chờ?
+### Why Not Fork Both Branches and Wait?
 
-Có thể fork hai nhánh, nhưng thường hiệu quả hơn khi **fork một nhánh, parent trực tiếp tính nhánh kia, rồi join**. Điều đó tránh để parent chỉ đứng chờ, tạo cơ hội dùng worker hiện tại cho công việc có ích.
+Forking both branches is legal, yet it is typically more efficient to **fork one branch, compute the other directly on the parent, and then `join`**. This avoids leaving the parent idle waiting, putting the current worker to useful work.
 
-## 3. Work, span và speedup
+## 3. Work, Span, and Speedup
 
-Trong thuật toán song song:
-- **Work `W(n)`:** tổng các thao tác của thuật toán, bỏ qua chi phí điều phối.
-- **Span `S(n)`:** thời gian của chuỗi phụ thuộc dài nhất (*critical path*) nếu có vô hạn bộ xử lý và thao tác đơn vị.
-- **Parallelism `W/S`:** mức song song tiềm năng của đồ thị phụ thuộc.
-- **`T_P`:** thời gian thực thi trên P worker/core trong môi trường cụ thể.
+In parallel algorithms:
+- **Work `W(n)`:** total algorithmic operations, ignoring scheduling cost.
+- **Span `S(n)`:** execution time of the longest dependency chain (*critical path*) assuming infinite processors and unit-time operations.
+- **Parallelism `W/S`:** potential parallelism of the dependency graph.
+- **`T_P`:** execution time on P workers/cores in a given environment.
 
-Hai cận dưới:
+Two lower bounds:
 
-**`T_P≥W/P`** và **`T_P≥S`**,
+**`T_P≥W/P`** and **`T_P≥S`**,
 
-suy ra **`T_P≥max(W/P,S)`**.
+yielding **`T_P≥max(W/P,S)`**.
 
-Nếu chỉ có một bước tuần tự tốn Θ(n), không số lượng core nào làm bước đó biến mất. Với work stealing tốt và các giả thiết lý tưởng, một cận thường dùng là `T_P=O(W/P+S)`, nhưng overhead, GC, cache, băng thông RAM và tính không cân bằng có thể khiến tốc độ thực tế kém hơn.
+Even a single Θ(n) sequential step cannot be eliminated by adding cores. Under effective work stealing and ideal assumptions, a standard bound is `T_P=O(W/P+S)`, though overhead, GC, caching, RAM bandwidth, and load imbalance can make real execution slower.
 
-**Speedup** là `T₁/T_P` khi so với **cùng thuật toán** chạy trên một worker. Nó không mặc định bằng P. Với các array nhỏ, phiên bản song song có thể **chậm hơn** bản tuần tự vì chi phí fork/join.
+**Speedup** is `T₁/T_P` compared against **the same algorithm** running on one worker. It is not automatically equal to P. On small arrays, the parallel version can be **slower** than sequential execution because of fork/join overhead.
 
-Một cách diễn đạt bổ sung là **định luật Amdahl**: nếu tỷ lệ f của công việc phải tuần tự, speedup lý tưởng bị giới hạn bởi:
+A complementary view is **Amdahl's law**: if fraction f of work must remain sequential, ideal speedup is bounded by:
 
 **`1/[f+(1−f)/P]`**.
 
-## 4. Merge sort: chia trước, trộn sau
+## 4. Merge Sort: Split First, Merge Later
 
-Merge sort trên đoạn nửa mở **`[lo,hi)`**:
-1. Nếu rất ngắn, sort tuần tự.
-2. Chọn `mid=lo+(hi−lo)/2`.
-3. Sort **[lo,mid)** và **[mid,hi)**.
-4. Merge hai đoạn đã sorted vào [lo,hi).
+Merge sort on half-open range **`[lo,hi)`**:
+1. If very short, sort sequentially.
+2. Pick `mid=lo+(hi−lo)/2`.
+3. Sort **`[lo,mid)`** and **`[mid,hi)`**.
+4. Merge the two sorted ranges back into `[lo,hi)`.
 
 Pseudocode:
 
@@ -128,11 +128,11 @@ mergeSort(lo, hi):
     mergeSortedHalves(lo, mid, hi)
 ~~~
 
-Hai nửa sort **đồng thời** vì chúng đọc/ghi những đoạn **không chồng nhau** của array và buffer. Parent chỉ merge khi nửa trái đã join và nửa phải đã hoàn tất.
+The two halves sort **concurrently** because they read and write **non-overlapping** ranges of the array and scratch buffer. The parent merges only after the left branch joins and the right branch finishes.
 
-### Merge stable
+### Stable Merge
 
-Giả sử nửa trái L và nửa phải R đều sorted. Dùng hai con trỏ i,j. Mỗi lượt lấy phần tử có khóa nhỏ hơn. **Khi khóa bằng nhau, lấy từ nửa trái trước**:
+Assume left half L and right half R are sorted. Use two pointers i and j, taking the smaller key at each step. **On equal keys, take from the left half first**:
 
 ~~~text
 while i < mid AND j < hi:
@@ -145,50 +145,50 @@ copy remaining left/right
 copy tmp[lo..hi) back to a[lo..hi)
 ~~~
 
-Bản chất của dấu **`≤`** là giữ thứ tự những occurrence bằng khóa. Các item thuộc nửa trái vốn xuất hiện trước những item thuộc nửa phải trong input, nên nếu bằng khóa mà lấy bên phải trước thì phá stability.
+The **`≤`** condition preserves the relative order of equal-key occurrences. Items in the left half preceded those in the right half in the input, so picking from the right on ties would break stability.
 
-### Chứng minh merge đúng
+### Proof of Merge Correctness
 
-Đầu vòng lặp, phần đã ghi vào tmp là prefix nhỏ nhất có thứ tự của hợp hai dãy đầu vào. Vì cả hai dãy đều sorted, phần tử nhỏ nhất còn lại nằm tại một trong hai đầu i,j. Lấy nó không làm sai prefix. Mỗi lượt tiêu thụ đúng một item; phần còn lại của một phía đã sorted nên có thể copy nguyên. Do đó merge bảo toàn đa tập, sorted, và giữ stability khi tie chọn trái.
+At the start of each iteration, the prefix written into `tmp` is the sorted smallest prefix of the multiset union of both halves. Because both halves are sorted, the smallest remaining item sits at either `i` or `j`. Taking it preserves the sorted prefix invariant. Each step consumes one item; any leftover tail from one side is already sorted and can be copied directly. Thus merging preserves the multiset, produces sorted output, and maintains stability via tie-left selection.
 
-### Bỏ merge khi đã có thứ tự
+### Skipping Merge When Already Ordered
 
-Sau sort hai nửa, nếu `a[mid−1].key≤a[mid].key` thì toàn đoạn đã sorted theo đúng thứ tự, có thể bỏ merge. Với hai nửa stable, việc giữ nguyên thứ tự ấy cũng stable.
+After sorting both halves, if `a[mid−1].key≤a[mid].key`, the entire range is already in sorted order and the merge can be skipped. Because both halves are stable, keeping the boundary intact also preserves stability.
 
-## 5. Bộ nhớ phụ và tính an toàn khi hai nửa chạy đồng thời
+## 5. Auxiliary Memory and Safety During Concurrent Half-Sorts
 
-Mã Java cấp **một** `Item[] tmp` dài n cho toàn bộ merge sort. Một task trên [lo,mid) chỉ ghi `tmp[lo..mid)`, task trên [mid,hi) chỉ ghi `tmp[mid..hi)`. Hai miền rời nhau nên việc dùng **cùng một array object** không tự tạo data race. Parent join các con trước khi đọc/kết hợp.
+The Java code allocates **one** `Item[] tmp` of length n for the entire merge sort. A task on `[lo,mid)` writes only to `tmp[lo..mid)`, while a task on `[mid,hi)` writes only to `tmp[mid..hi)`. Because these regions are disjoint, sharing **the same array object** creates no data race. Parents join children before reading or merging.
 
-Nếu mỗi task đều ghi từ `tmp[0]`, hoặc dùng chung một cursor buffer mutable không đồng bộ, dữ liệu sẽ bị phá. Nếu mỗi task cấp một tmp[] kích thước n, tổng bộ nhớ có thể bùng nổ.
+If every task wrote starting at `tmp[0]`, or shared an unsynchronized mutable buffer cursor, data would be corrupted. If every task allocated its own length-n `tmp[]`, memory consumption could explode.
 
-**Bộ nhớ dữ liệu phụ:** O(n) references ngoài mảng input, cộng stack và task objects. Đây không phải O(1) chỉ vì tmp được cấp phát đúng một lần.
+**Auxiliary data space:** O(n) references beyond the input array, plus stack frames and task objects. Allocating `tmp` once does not make space complexity O(1).
 
-## 6. Work–span của merge sort có merge tuần tự
+## 6. Work–Span of Merge Sort with Sequential Merge
 
-Với n đủ lớn, chia hai nhánh gần bằng nhau và merge **tuần tự Θ(n)**:
+For large n, splitting into near-equal halves with a **Θ(n) sequential merge**:
 
 **`W(n)=2W(n/2)+Θ(n)=Θ(n log n)`**.
 
-Nhưng span chỉ đợi nhánh chậm hơn rồi merge:
+However, span waits for the slower child and then merges:
 
 **`S(n)=S(n/2)+Θ(n)=Θ(n)`**.
 
-Do đó mức parallelism lý tưởng của thiết kế là **`W/S=Θ(log n)`**, không phải Θ(n). Cài đặt fork/join không làm phép merge cuối cùng của một node tự động song song.
+Hence the ideal parallelism of this design is **`W/S=Θ(log n)`**, not Θ(n). Fork/join recursion does not automatically parallelize the final merge step at each node.
 
-### Parallel merge nâng cao
+### Advanced Parallel Merge
 
-Có thể chia output merge thành các đoạn độc lập. Với mỗi ranh giới output ở vị trí k, tìm **co-rank (i,j)** trong hai dãy đầu vào sao cho `i+j=k` và đúng thứ tự khóa. Mỗi task merge một cặp lát con của L và R vào một lát output riêng. Co-rank thường xác định bằng binary search O(log n), và stability đòi **quy tắc xử lý tie** đồng nhất giữa các lát.
+The merge output can be split into independent slices. For each output boundary at position k, locate the **co-rank `(i,j)`** in the two input halves such that `i+j=k` and key order is satisfied. Each task merges its assigned pair of sub-slices from L and R into its own output slice. Co-rank is typically found via O(log n) binary search, and stability demands a consistent **tie-breaking rule** across slices.
 
-Song song hóa chính merge có thể hạ span so với Θ(n), nhưng tăng độ phức tạp, số tìm kiếm biên, scratch và đồng bộ. **Code bên dưới chỉ song song hóa hai lời gọi sort con, không cài parallel merge**, nên không được gán cho nó span của thuật toán khác.
+Parallelizing merge itself lowers span below Θ(n), at the expense of higher code complexity, boundary searches, scratch coordination, and synchronization. **The code below parallelizes only the two recursive child sorts, not the merge itself**, so do not attribute the lower span of parallel merge to it.
 
-## 7. Quicksort: phân hoạch trước rồi mới tạo các task con
+## 7. Quicksort: Partition First, Then Spawn Child Tasks
 
-Quicksort chọn một khóa **pivot p** và phân đoạn [lo,hi) thành:
-- Vùng **L** chứa item có khóa <p.
-- Vùng **E** chứa item có khóa =p.
-- Vùng **R** chứa item có khóa >p.
+Quicksort chooses a **pivot key p** and partitions `[lo,hi)` into:
+- Region **L** containing items with key <p.
+- Region **E** containing items with key =p.
+- Region **R** containing items with key >p.
 
-Sau đó chỉ cần sort L và R; E không cần sort thêm theo key. Hai vùng L,R có vị trí không giao nhau nên có thể xử lý **song song** sau khi partition hoàn tất.
+Only L and R need further sorting; E is already finalized by key. Since L and R occupy disjoint positions, they can execute **in parallel** once partitioning finishes.
 
 ~~~text
 input:
@@ -202,115 +202,115 @@ parallel:
     sort(L)   ||   sort(R)
 ~~~
 
-### Phân hoạch ba vùng (Dutch National Flag)
+### Three-Way Partitioning (Dutch National Flag)
 
-Đặt:
-- `[lo,lt)`: đã xác định khóa <p.
-- `[lt,i)`: đã xác định khóa =p.
-- `[i,gt]`: chưa phân loại.
-- `(gt,hi)`: đã xác định khóa >p.
+Maintain:
+- `[lo,lt)`: confirmed key <p.
+- `[lt,i)`: confirmed key =p.
+- `[i,gt]`: unclassified.
+- `(gt,hi)`: confirmed key >p.
 
-Khởi tạo `lt=i=lo` và `gt=hi−1`. Khi `i≤gt`:
-- Nếu `key(a[i])<p`, swap(a,lt,i), tăng **lt** và **i**.
-- Nếu `key(a[i])>p`, swap(a,i,gt), giảm **gt** nhưng **không tăng i** vì item vừa chuyển từ gt về i chưa được kiểm.
-- Nếu bằng p, tăng **i**.
+Initialize `lt=i=lo` and `gt=hi−1`. While `i≤gt`:
+- If `key(a[i])<p`, `swap(a,lt,i)`, advance both **`lt`** and **`i`**.
+- If `key(a[i])>p`, `swap(a,i,gt)`, decrement **`gt`** without **advancing `i`**, since the element swapped from `gt` has not yet been inspected.
+- If equal to p, advance **`i`**.
 
-Khi kết thúc, vùng chưa phân loại rỗng, tất cả occurrence đã vào đúng một trong ba vùng. Mỗi lần swap chỉ đổi vị trí hai occurrence nên **permutation** được bảo toàn.
+At termination, the unclassified region is empty and every occurrence sits in the right region. Since swaps only permute occurrences, the **permutation property** is preserved.
 
-### Tại sao ba vùng rất quan trọng?
+### Why Three-Way Partitioning Matters
 
-Với n item có cùng khóa, thuật toán DNF đưa toàn bộ vào E bằng một lượt O(n) và **không đệ quy** vào E. Một quicksort hai vùng kém có thể liên tục sắp lại những item bằng pivot, tạo độ sâu không cần thiết.
+Given n items with identical keys, DNF puts all of them into E in one O(n) pass and **never recurses** into E. A naive two-way quicksort can repeatedly re-partition items equal to the pivot, creating unnecessary recursion depth.
 
-### Invariant chứng minh tính đúng
+### Invariant Proof of Correctness
 
-Trong mọi bước, bốn vùng phân hoạch rời nhau và phủ [lo,hi). Các phần tử thuộc ba vùng đã phân loại luôn thỏa quan hệ tương ứng với pivot. Một vòng giảm số item chưa phân loại đi một, nên vòng dừng. Hai lần sort đệ quy trên L,R trả hai dãy sorted; vì mọi khóa L<p=E<p<R theo nghĩa nhóm, toàn đoạn sorted.
+At every step, the four regions are pairwise disjoint and cover `[lo,hi)`. Elements in the three classified regions satisfy their respective relations to the pivot. Each iteration shrinks the unclassified region by one, guaranteeing termination. Recursively sorting L and R yields two sorted slices; because every key satisfies `L < p = E < R`, the full range is sorted.
 
-## 8. Quicksort in-place không stable
+## 8. In-Place Quicksort Is Not Stable
 
-DNF dùng swap để đặt item có khóa nhỏ lên trước; một swap có thể **đảo thứ tự tương đối của các occurrence có khóa bằng nhau**.
+DNF uses swaps to move smaller-key items forward; a swap can **invert the relative order of equal-key occurrences**.
 
 Witness:
-- 32 Item, 31 Item đầu có key 2 và originalIndex 0..30.
-- Item cuối có key 1, originalIndex 31.
-- Median-of-three pivot từ đầu/giữa/cuối cho pivot=2.
+- 32 `Item`s, where the first 31 have key 2 and `originalIndex` 0..30.
+- The last item has key 1 and `originalIndex` 31.
+- Median-of-three pivot from first/middle/last yields `pivot=2`.
 
-Khi phân hoạch, `1#31` được swap lên đầu và `2#0` bị đẩy xuống cuối. Dãy đã sorted theo khóa nhưng các Item khóa 2 có thứ tự từ 1..30 rồi 0; đây **không stable**.
+During partitioning, `1#31` swaps to the front and `2#0` is pushed toward the end. Keys are sorted, yet key-2 items end up ordered `1..30` followed by `0`; this is **not stable**.
 
-Mã demo dùng 32 item vì ngưỡng insertion là 24. Nếu chỉ thử 3 item, chương trình có thể dùng insertion sort stable trên đoạn rất nhỏ và **không thực thi DNF**, khiến bài test thất bại trong việc phơi bày tính không ổn định.
+The demo uses 32 items because the insertion cutoff is 24. Testing only 3 items would hit stable insertion sort on small ranges and **never execute DNF**, masking quicksort's instability.
 
-## 9. Median-of-three, worst-case và heapsort dự phòng
+## 9. Median-of-Three, Worst Case, and Heapsort Fallback
 
-Chọn pivot bằng trung vị của khóa đầu, giữa và cuối thường tránh được một số trường hợp xấu của pivot cố định, nhưng **không đảm bảo** hai nhánh cân bằng trên mọi input. Nếu partition cực lệch liên tục, quicksort thuần có worst-case **Θ(n²)**.
+Choosing the pivot as the median of first, middle, and last keys avoids bad pivots on some simple inputs, yet **does not guarantee** balanced splits on all inputs. Under repeated extreme skew, pure quicksort has worst-case work **Θ(n²)**.
 
-Để bảo vệ work, mã dùng biến thể **introspective quicksort**:
-- Ngưỡng depth ban đầu **`2·floor(log₂n)`**.
-- Mỗi lần partition giảm depth.
-- Nếu depth hết mà đoạn vẫn lớn, sort đoạn còn lại bằng **heapsort**.
+To protect worst-case work, the code uses a variant of **introspective quicksort**:
+- Initial depth limit **`2·floor(log₂n)`**.
+- Each partition decrements depth.
+- If depth reaches zero while the range remains large, sort the remainder with **heapsort**.
 
-Heapsort có worst-case O(r log r) trên r item, nên với depth O(log n), tổng work của thuật toán quicksort + fallback có cận **O(n log n)** trong mô hình so sánh O(1), không dựa vào may mắn pivot.
+Heapsort runs in O(r log r) worst-case time on r items, so with O(log n) depth, total work of quicksort + fallback is bounded by **O(n log n)** in the O(1)-comparison model, independent of pivot luck.
 
-Heapsort **không stable**, nhưng quicksort in-place cũng không hứa stable.
+Heapsort is **not stable**, though in-place quicksort does not promise stability either.
 
-### Hạn chế stack
+### Bounding Stack Usage
 
-Khi không fork, mã gọi đệ quy trên **nhánh nhỏ hơn**, rồi dùng vòng while tiếp tục xử lý **nhánh lớn hơn** trong cùng stack frame. Kiểu tail-recursion elimination này giới hạn nhu cầu stack so với việc đệ quy vào nhánh lớn trên một input lệch.
+When not forking, the code recurses on the **smaller branch** and uses a `while` loop to continue on the **larger branch** within the same stack frame. This tail-recursion elimination caps stack depth even on skewed inputs.
 
-### Không nói depth fallback làm toàn bộ span O(n)
+### Depth Fallback Does Not Make Span O(n) Alone—Nor Does It Make Span Logarithmic
 
-Heapsort fallback có thể thực hiện tuần tự trên một đoạn lớn. Bảo đảm work worst-case O(n log n) **không** đồng nghĩa thời gian trên P core được bảo đảm O(n log n/P), vì span và overhead vẫn tồn tại.
+A heapsort fallback can run sequentially over a large slice. Guaranteeing O(n log n) worst-case work **does not** guarantee O(n log n / P) execution time on P cores, because span and overhead still apply.
 
-## 10. Work–span của quicksort song song có partition tuần tự
+## 10. Work–Span of Parallel Quicksort with Sequential Partition
 
-Một lượt DNF partition có:
+One DNF partition pass has:
 - Work Θ(n).
-- Span Θ(n) vì một task quét liên tục.
+- Span Θ(n) because a single task scans sequentially.
 
-Với partition cân bằng:
+With balanced partitions:
 
 **`W(n)=2W(n/2)+Θ(n)=Θ(n log n)`**.
 
 **`S(n)=S(n/2)+Θ(n)=Θ(n)`**.
 
-Như merge sort có merge tuần tự, thiết kế **partition tuần tự rồi fork hai vùng** vẫn có critical path Θ(n) trong phân tích cân bằng. Với các nhánh rất lệch, span có thể xấu hơn; depth fallback bảo vệ work nhưng không loại mọi công việc tuần tự lớn.
+Just like merge sort with sequential merge, **sequential partitioning followed by forking two branches** still has a Θ(n) critical path in the balanced analysis. Skewed splits worsen span further; depth fallback protects work without eliminating large sequential slices.
 
-**Khác biệt về vị trí của pha tuần tự:**
-- Merge sort: sort song song **trước**, merge tuần tự **sau**.
-- Quicksort: partition tuần tự **trước**, sort song song **sau**.
+**Difference in where the sequential phase sits:**
+- Merge sort: parallel sort **first**, sequential merge **after**.
+- Quicksort: sequential partition **first**, parallel sort **after**.
 
-Nếu hai vùng có size 99% và 1% input, việc fork cả hai thường không giúp nhiều: một worker làm gần hết. Code chỉ fork khi cả hai vùng đủ lớn, và work stealing tận dụng task khác nếu có.
+If two regions have sizes 99% and 1% of the input, forking both helps little: one worker does almost everything. The code forks only when both regions exceed the cutoff, letting work stealing utilize idle workers on other tasks.
 
-## 11. Phân hoạch thật sự song song qua map–scan–scatter
+## 11. Truly Parallel Partitioning via Map–Scan–Scatter
 
-Muốn nhiều worker **cùng phân loại một đoạn lớn**, không thể đơn giản cho mọi thread sửa chung lt/i/gt bằng swap: dù thêm atomic counters, nhiều bước swap/đổi vùng không còn là một thao tác nguyên tử toàn cục và có thể phá invariant.
+To let multiple workers **classify a single large range together**, you cannot simply let threads share `lt/i/gt` with swaps: even with atomic counters, multi-step swaps across regions are not globally atomic and break the invariant.
 
-Một thiết kế rõ ràng hơn là **stable out-of-place partition** qua **prefix scan**.
+A cleaner design is **stable out-of-place partitioning** via **prefix scan**.
 
-Phân loại item theo ba nhóm:
-- 0 nếu key<p.
-- 1 nếu key=p.
-- 2 nếu key>p.
+Classify each item into three classes:
+- 0 if key<p.
+- 1 if key=p.
+- 2 if key>p.
 
-Tại vị trí i, định nghĩa **exclusive prefix counts**:
-- `lessBefore(i)`: số item <p trước i.
-- `equalBefore(i)`: số item =p trước i.
+At index i, define **exclusive prefix counts**:
+- `lessBefore(i)`: count of items <p before i.
+- `equalBefore(i)`: count of items =p before i.
 - `greaterBefore(i)=i−lessBefore(i)−equalBefore(i)`.
 
-Gọi L/E là tổng số item <p và =p trong toàn đoạn. Chỉ số output:
+Let L and E be the total counts of `<p` and `=p` items across the range. Output index:
 
-**`dest(i)=lessBefore(i)`** nếu item <p.
+**`dest(i)=lessBefore(i)`** if item <p.
 
-**`dest(i)=L+equalBefore(i)`** nếu item =p.
+**`dest(i)=L+equalBefore(i)`** if item =p.
 
-**`dest(i)=L+E+greaterBefore(i)`** nếu item >p.
+**`dest(i)=L+E+greaterBefore(i)`** if item >p.
 
-Ba nhóm đích là những khoảng không chồng:
+The three destination intervals are disjoint:
 - `[0,L)`.
 - `[L,L+E)`.
 - `[L+E,n)`.
 
-Trong mỗi nhóm, exclusive count tăng đúng một khi gặp thêm một occurrence của nhóm, nên **mỗi item có một ô đích duy nhất**, và occurrence đến trước nhận ô đích nhỏ hơn. Do đó cách scatter này **stable** và có thể cho các task ghi **đồng thời vào các vị trí output khác nhau**.
+Within each class, the exclusive count increases by exactly 1 for each occurrence encountered, so **every item receives a unique destination slot**, and earlier occurrences get smaller indices. Consequently, this scatter is **stable** and lets tasks write **concurrently to distinct output slots**.
 
-### Ví dụ
+### Example
 
 Input:
 
@@ -318,7 +318,7 @@ Input:
 [3#0, 1#1, 2#2, 3#3, 1#4, 2#5]
 ~~~
 
-Pivot p=2, kết quả stable partition:
+Pivot p=2, stable partition output:
 
 ~~~text
 [1#1, 1#4, 2#2, 2#5, 3#0, 3#3]
@@ -326,37 +326,37 @@ Pivot p=2, kết quả stable partition:
 
 Counts: less=2, equal=2, greater=2.
 
-### Ba pha song song
+### Three Parallel Phases
 
-1. **Map/classify:** chia input thành chunk, mỗi worker tính flags/lớp vào vùng riêng.
-2. **Parallel scan:** dùng thuật toán work-efficient, ví dụ Blelloch upsweep/downsweep, để tạo prefix counts. Trong mô hình lý tưởng có **O(n) work, O(log n) span**.
-3. **Scatter:** mỗi worker tính dest(i) và ghi output[dest(i)]. Chứng minh các dest phân biệt loại bỏ data race do hai worker cùng ghi một phần tử.
+1. **Map/classify:** split input into chunks; each worker writes class flags into private slots.
+2. **Parallel scan:** apply a work-efficient scan such as Blelloch upsweep/downsweep to compute prefix counts. In the ideal model this has **O(n) work and O(log n) span**.
+3. **Scatter:** each worker computes `dest(i)` and writes `output[dest(i)]`. Uniqueness of `dest` guarantees no write collisions.
 
-**Chi phí:** O(n) bộ nhớ phụ cho output/flags/prefix, không phải partition in-place O(1) scratch. Với một partition O(log n) span và các nhánh sort cân bằng, lý tưởng hóa recurrence span có dạng `S(n)=S(n/2)+O(log n)=O(log² n)`. Đây là **thuật toán khác** so với DNF in-place tuần tự của Java demo; không được gán cận này cho bản demo.
+**Cost:** O(n) auxiliary space for output/flags/prefixes, unlike O(1)-scratch in-place partitioning. With an O(log n)-span partition and balanced recursion, the idealized span recurrence becomes `S(n)=S(n/2)+O(log n)=O(log² n)`. That is a **different algorithm** from the sequential in-place DNF in the Java demo; do not assign that span bound to the demo.
 
-### Tại sao code chỉ cài stable partition bằng prefix tuần tự?
+### Why Does the Code Implement Stable Partition with Sequential Prefixes?
 
-Chương trình có `stablePartitionByPrefix` để minh họa **đúng công thức dest(i)** và dùng làm oracle. Nó tính prefix **tuần tự O(n) span**, vì mục tiêu là phân biệt giữa logic phân hoạch và thiết kế lịch chạy. Để cài scan thật sự song song cần thêm task chia block, tổng khối, offset, barrier và phân chia quyền ghi. **Chỉ khi prefix scan đã được song song hóa** mới có thể nói pha partition có span O(log n) theo mô hình.
+The program includes `stablePartitionByPrefix` to illustrate the **exact `dest(i)` formula** and act as an oracle. Its prefix calculation is **sequential with O(n) span**, cleanly separating partitioning logic from parallel scheduling. Making the scan truly parallel requires chunking tasks, block totals, offsets, barriers, and write partitioning. **Only once the prefix scan itself is parallelized** can the partition phase claim O(log n) span in the model.
 
-## 12. Parallel merge nâng cao vs parallel partition nâng cao
+## 12. Advanced Parallel Merge vs. Advanced Parallel Partition
 
-Hai pha cần tối ưu khác nhau:
+The two phases optimize differently:
 
-**Merge:** đã có hai dãy sorted, cần **co-rank** để xác định cặp ranh giới input cho mỗi chunk output. Quan trọng nhất là xử lý đúng tie, để merge stable. Các task ghi các chunk output rời nhau.
+**Merge:** starting with two sorted sequences, use **co-rank** to find matching input boundaries for each output chunk. The trickiest part is preserving tie handling for stability. Tasks write disjoint output chunks.
 
-**Partition:** chưa có các nhóm sorted, cần biết **mỗi item thuộc nhóm nào và chỉ số output trong nhóm**. Dùng class flags, prefix counts và scatter tránh collision. Output có thể stable theo vị trí nguồn nếu prefix là exclusive và scatter đúng.
+**Partition:** starting with unsorted classes, determine **each item's class and in-class output index**. Class flags, prefix counts, and collision-free scatter accomplish this. Output is stable with respect to source order when prefixes are exclusive and scatter is accurate.
 
-Cả hai có thể giảm span theo hướng thấp hơn tuyến tính, nhưng có thể tăng số lần đọc, allocation hoặc synchronization. Không có một chiến lược song song tối ưu tuyệt đối cho mọi n và P.
+Both approaches lower span below linear, at the cost of extra reads, allocations, or synchronization. Neither dominates across all n and P.
 
-## 13. Java 17+ hoàn chỉnh
+## 13. Complete Java 17+ Implementation
 
-Mã sau chạy độc lập trên JDK 17 hoặc mới hơn. Chỉ dùng thư viện chuẩn.
+The code below runs standalone on JDK 17 or newer using only the standard library.
 
-**`parallelMergeSort`** có một mảng phụ tmp, trộn stable sau join. **`parallelQuickSort`** có DNF partition in-place tuần tự trên từng node, median-of-three, ngưỡng fork và heapsort fallback. **`stablePartitionByPrefix`** là **tham chiếu tuần tự** của prefix scatter, phục vụ học và kiểm thử, không tự tạo task.
+**`parallelMergeSort`** allocates one scratch array `tmp` and merges stably after `join`. **`parallelQuickSort`** performs per-node sequential in-place DNF partitioning, median-of-three pivot selection, fork thresholds, and heapsort fallback. **`stablePartitionByPrefix`** is a **sequential reference** for prefix scatter used for study and testing, spawning no tasks.
 
-Các Item immutable giúp tránh tình huống một worker sửa key trong khi worker khác so sánh; tuy nhiên mảng `Item[]` vẫn mutable nên phạm vi ghi của task vẫn phải rời nhau. Pool được tạo một lần cho cả demo và đóng bằng `shutdown()` sau khi mọi `invoke()` hoàn thành.
+Immutable `Item` records prevent one worker from mutating keys while another compares them; however, `Item[]` arrays remain mutable, so task write ranges must stay disjoint. One pool is created for the entire demo and closed via `shutdown()` after all `invoke()` calls finish.
 
-Lưu thành tệp **`ParallelMergePartitionSortDemo.java`**:
+Save as **`ParallelMergePartitionSortDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -894,14 +894,14 @@ public final class ParallelMergePartitionSortDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 ParallelMergePartitionSortDemo.java
 java ParallelMergePartitionSortDemo
 ~~~
 
-**Stdout chính xác của chương trình:**
+**Exact program stdout:**
 
 ~~~text
 Stable merge: [1#1, 1#5, 2#3, 4#0, 4#2, 4#4]
@@ -914,291 +914,291 @@ Randomized sort checks: 5032 PASS
 Heapsort fallback checks: 300 PASS
 ~~~
 
-### Giải thích các kết quả
+### Explaining the Outputs
 
-**Stable merge:** khóa 1 theo thứ tự occurrence 1,5; khóa 4 theo 0,2,4. Tính đúng được kiểm không chỉ qua sortedness mà còn qua định danh của từng occurrence.
+**Stable merge:** key 1 appears in occurrence order 1, 5; key 4 in 0, 2, 4. Correctness is verified not just by sortedness, but by tracking each occurrence's identity.
 
-**Stable partition:** công thức prefix counts tạo đúng ba nhóm <2,=2,>2 và bảo toàn thứ tự đến bên trong từng nhóm. Hàm này **tuần tự**, dùng làm mô hình của một bước partition có thể được triển khai song song bằng scan.
+**Stable partition:** the prefix-counts formula builds the exact three groups `<2`, `=2`, `>2` while preserving arrival order inside each group. This function is **sequential**, serving as a model of a partition step that could be parallelized via scan.
 
-**Quick witness:** tất cả khóa đều được sắp đúng, nhưng một item khóa 2 bị swap qua các item khóa 2 khác. Hàm `isStable` trả false đúng theo tính chất DNF in-place.
+**Quick witness:** all keys end up properly sorted, yet a key-2 item was swapped past other key-2 items. `isStable` accurately returns `false` per in-place DNF behavior.
 
-**Empty/singleton:** n=0 hoặc 1 phải kết thúc an toàn, không gọi median-of-three hay truy cập index ngoài mảng.
+**Empty/singleton:** n=0 or 1 returns safely without calling median-of-three or reading out of bounds.
 
-**Randomized checks:** mã kiểm 5000 dãy nhỏ và 32 dãy lớn, trong đó:
-- Merge so **chính xác từng Item** với `Arrays.sort(Object[], Comparator)`, vốn stable theo hợp đồng JDK.
-- Quick kiểm keys tăng dần và mỗi Item xuất hiện đúng một lần; **không ép** kết quả có thứ tự tie giống stable reference.
-- Stable prefix partition so với oracle ghép ba nhóm bằng vòng lặp trực tiếp, **không** dùng lại công thức prefix counts.
-- 300 lần nữa kiểm trực tiếp heapsort dùng cho nhánh depth fallback.
+**Randomized checks:** checks 5,000 small arrays and 32 large arrays:
+- Merge compares **every `Item` exactly** against `Arrays.sort(Object[], Comparator)`, which is stable by JDK contract.
+- Quicksort checks non-decreasing keys and that every `Item` appears once; it **does not enforce** tie ordering matching the stable reference.
+- Stable prefix partition compares against an oracle concatenating the three groups via a direct loop, **without** reusing prefix-count arithmetic.
+- 300 additional trials directly exercise the heapsort depth fallback.
 
-Đây là QA correctness. Nó **không** đo throughput, scalability hay cam kết tăng tốc.
+This is correctness QA. It **does not** measure throughput, scalability, or promise speedup.
 
-## 14. Oracle độc lập và kết quả kiểm thử mô hình
+## 14. Independent Oracles and Model Verification Results
 
-Để giảm rủi ro một lỗi giống nhau xuất hiện trong cả code và test, một mô hình thuật toán tách riêng đã được kiểm bằng các oracle khác cách triển khai:
+To reduce the risk of a shared bug appearing in both implementation and tests, a separate algorithmic model was tested against differently structured oracles:
 
-- **18.000** dãy nhỏ với dữ liệu tăng, giảm, toàn bằng nhau, tuần hoàn và ngẫu nhiên có nhiều khóa lặp.
-- **500** dãy lớn với độ dài 2048..10000.
-- **5000** bài thử heapsort trực tiếp với đường fallback.
-- Tổng **23.500 trường hợp sắp xếp**; mỗi merge result được so với stable reference và mỗi quick/heap result được kiểm tăng dần, không mất/trùng occurrence.
-- **170.588 lượt DNF partition** được đối chiếu trực tiếp bất biến ba vùng <pivot,=pivot,>pivot.
-- **30.000 lần stable three-way partition bằng prefix counts**, trên **1.807.399 occurrence**, được so với oracle ghép các nhóm theo thứ tự input.
-- Một witness 32 item xác nhận **quicksort sorted=true nhưng stable=false**.
+- **18,000** small arrays across ascending, descending, all-equal, periodic, and random inputs with heavy duplicates.
+- **500** large arrays of length 2,048..10,000.
+- **5,000** direct tests of the fallback heapsort path.
+- **23,500 total sort cases**; every merge result compared against a stable reference, and every quick/heap result verified sorted with no lost or duplicated occurrences.
+- **170,588 DNF partition passes** directly checked against the three-region invariant `<pivot`, `=pivot`, `>pivot`.
+- **30,000 stable three-way partitions via prefix counts**, covering **1,807,399 occurrences**, verified against an oracle concatenating groups in input order.
+- A 32-item witness confirming **quicksort sorted=true yet stable=false**.
 
-Các thử nghiệm đều đạt. Đây là kiểm thử hữu hạn, **không thay thế chứng minh toán học** cho mọi n. Muốn khẳng định correctness, cần dựa vào invariant DNF, invariant merge, tính disjoint của các đoạn task và việc parent join đúng.
+All checks passed. Finite testing **cannot replace mathematical proof** for arbitrary n. Correctness rests on the DNF invariant, the merge invariant, disjoint task slices, and proper parent `join`s.
 
-## 15. Cách kiểm chứng không có data race
+## 15. How to Verify Data-Race Freedom
 
-Mỗi task trong merge sort sở hữu một đoạn [lo,hi):
-- Task trái chỉ sửa [lo,mid).
-- Task phải chỉ sửa [mid,hi).
-- Buffer tmp có cùng phân vùng chỉ số.
-- Parent join trước khi merge.
+Every merge-sort task owns a range `[lo,hi)`:
+- Left task writes only `[lo,mid)`.
+- Right task writes only `[mid,hi)`.
+- Scratch `tmp` follows the exact same index partitioning.
+- Parent `join`s before merging.
 
-Trong quicksort:
-- **Partition thực hiện xong trước khi fork**.
-- L và R là hai đoạn không chồng nhau.
-- Mỗi task chỉ sửa đoạn của mình.
-- Vùng bằng pivot không bị đệ quy sửa lại.
-- Các task cùng dùng một `ForkJoinPool`, nhưng không chia sẻ biến lt/i/gt của partition cha.
+In quicksort:
+- **Partition completes before forking**.
+- L and R are disjoint ranges.
+- Each task modifies only its own range.
+- The `=pivot` region is never touched again recursively.
+- Tasks share a `ForkJoinPool` without sharing the parent's `lt/i/gt` variables.
 
-Trong prefix scatter có thể song song:
-- Mỗi item có một chỉ số dest(i) **duy nhất** nhờ exclusive prefix.
-- Các lớp sử dụng những khoảng output rời nhau.
-- Các task phải hoàn thành map/scan **trước khi** scatter.
-- Không đọc vùng output trong lúc một task khác chưa ghi xong phần tử tương ứng.
+In a parallelizable prefix scatter:
+- Each item has a **unique** `dest(i)` via exclusive prefixes.
+- Classes occupy disjoint output ranges.
+- Map/scan tasks complete **before** scatter starts.
+- No output region is read while another task has not finished writing its elements.
 
-**False sharing** khác data race: hai task có thể sửa hai ô khác nhau nhưng nằm trong cùng cache line, gây giảm hiệu năng mà không sai ngữ nghĩa.
+**False sharing** differs from a data race: two tasks modifying distinct slots on the same cache line suffer degraded performance without violating semantic correctness.
 
-### Kiểm thử race không chỉ bằng một seed
+### Do Not Rely on a Single Seed to Detect Races
 
-Một chương trình có race có thể PASS nhiều lần rồi fail khi scheduler thay đổi. Ngoài unit test, nên chạy với P=1,2,4,8 trên các kích thước lớn, kết hợp công cụ kiểm race/profiler phù hợp môi trường, và rà soát thủ công quyền ghi/dữ liệu chia sẻ. Java ThreadSanitizer hỗ trợ hay không còn phụ thuộc runtime/toolchain; không khẳng định công cụ có sẵn trên mọi JDK.
+A racy program may pass repeatedly and then fail under a different schedule. Beyond unit tests, run with P=1, 2, 4, 8 on large sizes, use race detectors/profilers appropriate for your toolchain, and manually audit write ownership and shared state. Whether ThreadSanitizer is available for Java depends on the runtime and toolchain; do not assume every JDK ships with it.
 
-## 16. Vì sao không phải cứ có task là nhanh hơn
+## 16. Why Having Tasks Does Not Automatically Mean Faster Execution
 
-Chi phí thực tế:
-- Fork/join và task scheduling.
-- Lập tức copy dữ liệu vào tmp trong merge.
-- Cache misses và băng thông RAM.
-- Tranh shared cache/false sharing.
-- Garbage collection do cấp quá nhiều task.
-- Work imbalance do pivot.
-- CPU quotas hoặc scheduler không có đủ core.
+Practical costs:
+- Fork/join and task scheduling.
+- Immediate copying into `tmp` during merge.
+- Cache misses and RAM bandwidth.
+- Shared cache contention / false sharing.
+- Garbage collection from allocating too many tasks.
+- Work imbalance from skewed pivots.
+- CPU quotas or insufficient physical cores.
 
-Một benchmark đúng cần:
-1. Chạy warm-up để JIT tối ưu, rồi đo các lượt ổn định.
-2. Dùng **cùng dữ liệu** cho so sánh P=1 và P>1.
-3. So với phiên bản tuần tự tương ứng cùng comparator và algorithm.
-4. So với `Arrays.sort` và `Arrays.parallelSort` trong JDK.
-5. Thử các phân phối: sorted, reverse, all equal, ít giá trị, rất nhiều giá trị, nhiều duplicates.
-6. Đo median/percentiles nhiều lần, không dùng một thời gian chạy.
-7. Ghi n, P, JVM/CPU, heap, GC, threshold và số task.
-8. Tiêu thụ/kiểm output để tránh benchmark bỏ việc hoặc chỉ đo setup.
+A proper benchmark should:
+1. Run warm-up iterations for JIT compilation, then measure steady-state runs.
+2. Use **identical data** when comparing P=1 vs. P>1.
+3. Compare against the corresponding sequential version with the same comparator and algorithm.
+4. Compare against JDK's `Arrays.sort` and `Arrays.parallelSort`.
+5. Test diverse distributions: sorted, reverse, all-equal, low-cardinality, high-cardinality, heavy duplicates.
+6. Report medians/percentiles over multiple trials, not a single timing.
+7. Record n, P, JVM/CPU, heap, GC, thresholds, and task counts.
+8. Consume/verify outputs so dead-code elimination cannot skip the work.
 
-Không dùng một tốc độ “x nhanh hơn 3×” nếu chưa có kết quả đo thực và mô tả điều kiện. **Bản Java minh họa không in thời gian**, vì mục tiêu là dạy thuật toán đúng.
+Never claim "X is 3× faster" without real measurements and documented conditions. **The Java demo prints no timings** because its goal is teaching correct algorithms.
 
-### Tạo pool một lần hay tính cả thời gian tạo pool?
+### Create the Pool Once or Include Pool Startup?
 
-Hai phép đo hợp lệ:
-- **Steady-state sort time:** pool tạo sẵn, đo riêng thời gian sort.
-- **End-to-end latency:** bao gồm tạo pool, cấp buffer, sort, thu output.
+Both measurements are valid:
+- **Steady-state sort time:** reuse an existing pool and time only sorting.
+- **End-to-end latency:** include pool creation, buffer allocation, sorting, and result collection.
 
-Phải nói rõ đang so thước đo nào. Nếu một đối thủ đo gồm tạo pool còn đối thủ khác dùng pool có sẵn, benchmark có thể thiếu công bằng.
+State clearly which metric is measured. Comparing one contender including pool creation against another reusing a pre-warmed pool is unfair.
 
-## 17. Phân tích chi phí bộ nhớ
+## 17. Memory Cost Analysis
 
 **Parallel merge sort:**
-- Input Item[]: O(n).
-- tmp Item[]: O(n) tham chiếu.
-- Task/stack: thêm bộ nhớ phụ tùy số task sống và số worker.
-- Merge trên từng node: có truy cập/copy tuần tự, thường tốt về locality nhưng có thể bị giới hạn bởi memory bandwidth.
+- Input `Item[]`: O(n).
+- `tmp` `Item[]`: O(n) references.
+- Tasks/stacks: extra auxiliary space proportional to live tasks and workers.
+- Per-node merge: sequential reads/copies with good locality, potentially bounded by memory bandwidth.
 
 **Parallel DNF quicksort:**
-- Partition sử dụng swap trong chính Item[], không có tmp n-element riêng.
-- Heap fallback in-place ngoài stack/hằng số phụ.
-- Task objects và stack của nhiều worker không miễn phí; tổng auxiliary memory có thể lớn hơn O(log n) của quicksort tuần tự.
-- Pivot và data layout tác động tới locality.
+- Partition swaps inside `Item[]` itself, requiring no n-element `tmp` array.
+- In-place heap fallback using constant extra variables aside from stack.
+- Task objects and multi-worker stacks are not free; total auxiliary memory can exceed sequential quicksort's O(log n).
+- Pivot choice and data layout affect locality.
 
-**Stable parallel partition bằng scan:**
-- Cần output array và flags/prefix hoặc bộ đếm theo chunk.
-- O(n) memory đơn giản.
-- Scatter đúng với nhiều task nhưng có overhead từ scan/barriers/allocations.
+**Scan-based stable parallel partition:**
+- Requires an output array plus flags/prefixes or chunk counts.
+- Simple O(n) space.
+- Scatter scales across tasks yet incurs scan/barrier/allocation overhead.
 
-Không kết luận thuật toán nào luôn có ít **bytes allocated** hơn chỉ từ big-O; cần đo trên JVM đang dùng.
+Do not conclude from big-O alone which algorithm allocates fewer **bytes**; profile on the target JVM.
 
-## 18. Độ phức tạp và giới hạn tổng hợp
+## 18. Summary of Complexity and Bounds
 
-| Tiêu chí | Parallel merge sort (code) | Parallel 3-way quicksort (code) |
+| Criterion | Parallel merge sort (code) | Parallel 3-way quicksort (code) |
 |---|---|---|
-| Chia bài | Chia đôi | Partition theo pivot |
-| Pha tuần tự tại node | Merge sau join | DNF partition trước fork |
-| Work thông thường | Θ(n log n) | Θ(n log n) khi cân bằng |
-| Worst-case work | O(n log n) | O(n log n) nhờ heapsort fallback |
-| Span khi cân bằng | Θ(n) | Θ(n) |
-| Đảm bảo stable | Có | Không |
-| Bộ nhớ dữ liệu phụ | O(n) tmp | In-place swap, thêm task/stack |
-| Duplicates nhiều | Vẫn chia đôi | Three-way skip nhóm =pivot |
-| Task con có ghi chồng không? | Không, nếu đúng đoạn | Không, nếu partition hoàn thành |
-| Để hạ span của pha chính | Parallel merge/co-rank | Parallel partition/prefix scan |
+| Decomposition | Halving | Pivot partitioning |
+| Sequential node phase | Merge after join | DNF partition before fork |
+| Typical work | Θ(n log n) | Θ(n log n) when balanced |
+| Worst-case work | O(n log n) | O(n log n) via heapsort fallback |
+| Balanced span | Θ(n) | Θ(n) |
+| Stability guaranteed | Yes | No |
+| Auxiliary data space | O(n) `tmp` | In-place swaps, plus tasks/stacks |
+| Heavy duplicates | Still splits in half | Three-way skips `=pivot` |
+| Overlapping child writes? | No, when slices are right | No, once partition finishes |
+| To cut main-phase span | Parallel merge / co-rank | Parallel partition / prefix scan |
 
-Lưu ý: các cận xét comparator có chi phí O(1), bỏ qua scheduling. Với pivot lệch, quicksort có span lớn hơn; với intro fallback, work vẫn có worst-case cận nhưng một nhánh fallback có thể tuần tự.
+Note: bounds assume O(1) comparison cost and ignore scheduling. Under skewed pivots, quicksort's span degrades; intro fallback protects worst-case work, though a fallback branch may execute sequentially.
 
-## 19. Một số lựa chọn khác trong Java
+## 19. Alternative Options in Java
 
 **`Arrays.sort`:**
-- Với object[] và Comparator, Java cung cấp một sort **stable** theo hợp đồng API.
-- Với primitive arrays, implementation và bảo đảm ổn định không được suy từ object comparator sort.
-- Không tự mặc định nó sẽ dùng tất cả core.
+- On `Object[]` with a `Comparator`, Java guarantees a **stable** sort by API contract.
+- For primitive arrays, implementation details and stability guarantees cannot be extrapolated from object comparator sort.
+- Do not assume it utilizes all cores.
 
 **`Arrays.parallelSort`:**
-- API tiện dụng cho mảng lớn, có triển khai song song nội bộ và chính sách ngưỡng riêng.
-- Cần đọc hợp đồng API cho overload cụ thể khi xét stability và comparator.
-- Không phải “luôn nhanh hơn Arrays.sort”: dữ liệu nhỏ hoặc máy ít core có thể bị overhead.
+- Convenient API for large arrays with internal parallelization and threshold policies.
+- Check the API contract of the specific overload regarding stability and comparators.
+- Not "always faster than `Arrays.sort`": small data or low-core machines can suffer overhead.
 
-**`ForkJoinPool` custom:**
-- Kiểm soát số worker, giới hạn concurrency của ứng dụng.
-- Cần dùng lại pool và có vòng đời rõ.
-- Không nên tạo pool cho mọi lần gọi sort nhỏ.
+**Custom `ForkJoinPool`:**
+- Controls worker count and bounds application concurrency.
+- Reuse the pool with a clear lifecycle.
+- Do not allocate a fresh pool per small sort call.
 
-**Stream.parallel():**
-- Phù hợp một số tác vụ data-parallel, nhưng không thay thế trực tiếp cấu trúc chia để trị trong mọi sort; chi phí boxing/collecting và semantics cần đánh giá.
-- Không dùng `parallel()` tùy tiện trên stream rồi tưởng đã được một partition có map–scan–scatter đúng.
+**`Stream.parallel()`:**
+- Fits certain data-parallel pipelines, though not a drop-in replacement for every divide-and-conquer sort; evaluate boxing, collecting, and semantic costs.
+- Never slap `.parallel()` onto a stream and assume you have a valid map–scan–scatter partition.
 
-## 20. Trường hợp đặc biệt và sai sót hay gặp
+## 20. Special Cases and Frequent Bugs
 
-### Input rỗng và singleton
+### Empty and Singleton Inputs
 
-n=0/1 không chia, không gọi median/pivot. Nếu tính `log₂0` sẽ không có nghĩa; chương trình trở về ngay trước khi tính depth.
+n=0/1 does not split and never calls median/pivot. Computing `log₂0` is undefined; the code returns before computing depth.
 
-### Mảng tăng hoặc giảm
+### Sorted or Reverse-Sorted Arrays
 
-Merge sort ổn định và dùng cùng recurrence, nhưng có thể bỏ một số merge nếu boundary đã sorted. Quicksort dùng median-of-three để giảm rủi ro pivot xấu ở những dạng dữ liệu đơn giản, nhưng không loại hết worst-case adversarial input.
+Merge sort remains stable with the same recurrence, skipping merges when boundaries are already ordered. Quicksort uses median-of-three to avoid bad pivots on simple patterns, though it does not eliminate all adversarial worst cases.
 
-### Mảng toàn bằng nhau
+### All-Equal Arrays
 
-Merge sort vẫn chia đôi/trộn hoặc bỏ merge khi boundary đã sorted; quicksort DNF đưa tất cả vào lớp =pivot và kết thúc sau một partition lớn. Đây là một lý do cần test riêng nhiều duplicate.
+Merge sort splits and either merges or skips merges at ordered boundaries; DNF quicksort places everything into `=pivot` and finishes in one top-level partition. Always test heavy duplicates explicitly.
 
-### Item cực trị int
+### Extreme `int` Keys
 
-So khóa bằng `Integer.compare` hoặc toán tử so sánh trực tiếp, không dùng hiệu int. OriginalIndex là int hợp lệ trong range array, kiểm lại khi đối chiếu permutation.
+Compare keys with `Integer.compare` or direct comparison operators, never `int` subtraction. `originalIndex` stays a valid array index and is checked during permutation verification.
 
-### n lớn và threshold
+### Large n and Thresholds
 
-Nếu threshold quá thấp, chương trình sinh nhiều task làm tăng GC/scheduling overhead. Nếu quá cao, ít worker hoạt động song song. Ngưỡng cần tune; không có giá trị đúng tuyệt đối.
+If `PARALLEL_CUTOFF` is too low, excessive task creation raises GC and scheduling overhead. If too high, workers sit idle. Tune empirically; no single constant fits every environment.
 
-### Thread safety
+### Thread Safety
 
-Không gọi hai sort đồng thời **trên cùng một mảng**. Dù mỗi thuật toán chia task nội bộ đúng, hai cuộc gọi bên ngoài không phối hợp quyền ghi. Mutable Item/key/callback cũng có thể gây race khi comparator đọc.
+Never invoke two sorts concurrently **on the same array**. Even though each sort partitions internally, two external calls do not coordinate writes. Mutable `Item` keys or callbacks also cause races when comparators read them.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-1. **Tạo một thread cho mỗi phần tử** thay vì phân đoạn task.
-2. **Cấp ForkJoinPool mới cho mỗi node**.
-3. **Không đặt ngưỡng PARALLEL_CUTOFF**, fork quá nhiều task nhỏ.
-4. **Không join**, parent merge trước khi con hoàn tất.
-5. **Merge chọn item bên phải khi khóa bằng** và vẫn gọi stable.
-6. **Hai MergeTask ghi cùng vùng tmp**, gây race.
-7. **Mỗi task dùng tmp từ index 0** thay vì offset của đoạn.
-8. **Dùng nhầm [lo,hi) và [lo,hi]**, sai biên.
-9. **Tính mid=(lo+hi)/2 trên int lớn**, nguy cơ overflow.
-10. **Quicksort tự nhận stable**, không kiểm witness.
-11. **Chỉ kiểm sortedness mà không kiểm permutation**.
-12. **Không giữ originalIndex khi test stability**.
-13. **Tăng i sau swap với gt trong DNF**, bỏ qua item mới chuyển về.
-14. **Đệ quy cả vùng =pivot**, giảm hiệu quả khi nhiều key trùng.
-15. **Cho median-of-three luôn cân bằng**, sai với nhiều input.
-16. **Không có depth fallback nhưng tuyên bố O(n log n) worst-case**.
-17. **Cho heapsort stable**, không đúng.
-18. **Heapsort ngoài phạm vi [lo,hi)**, sửa vùng task khác.
-19. **So khóa bằng phép trừ int**, có thể overflow.
-20. **Comparator có side effects hoặc mutable state**.
-21. **Sử dụng synchronized cho vài swap và tưởng đã có parallel DNF đúng**, thiếu invariant toàn cục.
-22. **Cấp một cursor output chung mà không tạo các dest riêng**, collision.
-23. **Nhầm inclusive prefix với exclusive prefix**, lệch chỉ số scatter.
-24. **Quên cộng offset L, L+E** cho hai lớp sau.
-25. **Không chứng minh các dest(i) phân biệt**, có thể viết chồng.
-26. **Gọi scan tuần tự là span O(log n)**, không đúng.
-27. **Báo span O(log n) cho merge có merge tuần tự Θ(n)**.
-28. **Báo speedup luôn bằng P**, bỏ qua span và overhead.
-29. **Gọi một phiên bản quicksort partition tuần tự là “parallel partition”**, nhầm pha.
-30. **Cho bản mẫu có span O(log² n) như scan-based algorithm**, sai.
-31. **Không tính O(n) memory của prefix scatter**.
-32. **Quên join task forked khi hàm trả về**, output có thể chưa hoàn tất.
-33. **Chạy hai sorts trên cùng array đồng thời**, race giữa hai cuộc gọi.
-34. **Nhầm false sharing với data race**, đánh giá sai correctness.
-35. **Cho một item immutable nghĩa là toàn bộ array thread-safe**, không đúng.
-36. **Chỉ test n lẻ hoặc n lũy thừa hai**, thiếu ranh giới.
-37. **Không test mảng toàn equal và nhiều duplicates**, bỏ lỗi 3-way/tie.
-38. **Chỉ test n nhỏ dưới cutoff**, chưa đi qua fork/partition.
-39. **Không kiểm heapsort fallback trực tiếp**, nhánh phòng lỗi có thể hỏng.
-40. **Một lần random PASS được xem là chứng minh mọi input**, không đủ.
-41. **Dùng một lần stopwatch trước warm-up JVM để so tốc độ**.
-42. **So P=4 nhưng thực tế chỉ có 1 core dành cho app**, diễn giải sai.
-43. **Không so với Arrays.sort hoặc Arrays.parallelSort**, thiếu baseline.
-44. **Không tính bộ nhớ task/stack và buffer tmp**, thiếu trade-off.
-45. **Trộn hiệu năng của thao tác parallel scan lý tưởng với code tuần tự đã viết**, phóng đại tốc độ.
+1. **Spawning one thread per element** instead of chunked tasks.
+2. **Allocating a new `ForkJoinPool` at every node.**
+3. **Omitting `PARALLEL_CUTOFF`**, forking far too many tiny tasks.
+4. **Forgetting `join`**, letting the parent merge before children finish.
+5. **Picking the right item on ties in merge** while still claiming stability.
+6. **Having two `MergeTask`s write overlapping `tmp` regions**, causing races.
+7. **Indexing `tmp` from 0 in every task** instead of using the slice offset.
+8. **Mixing `[lo,hi)` and `[lo,hi]`**, causing off-by-one boundary bugs.
+9. **Computing `mid=(lo+hi)/2` on large `int`s**, risking overflow.
+10. **Claiming quicksort is stable** without testing a witness.
+11. **Checking only sortedness without verifying permutation.**
+12. **Dropping `originalIndex` when testing stability.**
+13. **Incrementing `i` after swapping with `gt` in DNF**, skipping the swapped-in item.
+14. **Recursing into the `=pivot` region**, wasting work on duplicates.
+15. **Assuming median-of-three always balances splits**, which fails on adversarial inputs.
+16. **Omitting depth fallback while claiming O(n log n) worst-case work.**
+17. **Assuming heapsort is stable**, which is false.
+18. **Heapsorting outside `[lo,hi)`**, corrupting other tasks' ranges.
+19. **Comparing keys via `int` subtraction**, risking overflow.
+20. **Using comparators with side effects or mutable state.**
+21. **Wrapping a few swaps in `synchronized` and calling it valid parallel DNF**, lacking a global invariant.
+22. **Sharing one output cursor without unique destinations**, causing write collisions.
+23. **Confusing inclusive with exclusive prefixes**, shifting scatter offsets by one.
+24. **Forgetting to add offsets L and L+E** for the second and third classes.
+25. **Failing to prove `dest(i)` uniqueness**, risking overlapping writes.
+26. **Calling a sequential scan O(log n) span**, which is false.
+27. **Reporting O(log n) span for a merge sort with Θ(n) sequential merge.**
+28. **Claiming speedup always equals P**, ignoring span and overhead.
+29. **Calling sequential-partition quicksort "parallel partition"**, confusing phases.
+30. **Claiming the demo achieves O(log² n) span like scan-based partitioning**, which is false.
+31. **Ignoring the O(n) memory cost of prefix scatter.**
+32. **Returning before all forked tasks are joined**, leaving outputs incomplete.
+33. **Sorting the same array concurrently from two callers**, causing external races.
+34. **Confusing false sharing with data races**, misdiagnosing correctness.
+35. **Assuming immutable items make an entire array thread-safe**, which is false.
+36. **Testing only odd lengths or powers of two**, missing boundary behavior.
+37. **Skipping all-equal and duplicate-heavy arrays**, missing three-way/tie bugs.
+38. **Testing only sizes below cutoff**, never exercising fork or partitioning.
+39. **Failing to test heapsort fallback directly**, leaving the safeguard unverified.
+40. **Treating one passing random seed as proof for all inputs.**
+41. **Timing once before JVM warm-up to compare speed.**
+42. **Benchmarking P=4 when only 1 core is available**, misinterpreting scaling.
+43. **Skipping `Arrays.sort` or `Arrays.parallelSort` baselines.**
+44. **Omitting task/stack and `tmp` buffer memory in trade-off analysis.**
+45. **Crediting ideal parallel scan performance to sequential code you actually wrote.**
 
-## 22. Bài tập tự luyện
+## 22. Self-Practice Exercises
 
-**Bài 1 — Stable merge:** Tự merge [1#1,4#0,4#2] với [1#5,2#3,4#4] bằng tie-left. Kết quả phải giữ thứ tự chỉ số gốc của các khóa bằng nhau.
+**Exercise 1 — Stable merge:** Manually merge `[1#1,4#0,4#2]` with `[1#5,2#3,4#4]` using tie-left. The output must preserve original-index order on equal keys.
 
-**Bài 2 — 3-way partition:** Với [3,1,2,3,1,2] và pivot 2, ghi trạng thái lt,i,gt sau từng bước. Vì sao nhánh > không tăng i?
+**Exercise 2 — 3-way partition:** Trace `lt`, `i`, `gt` step-by-step on `[3,1,2,3,1,2]` with pivot 2. Why does the `>` branch not increment `i`?
 
-**Bài 3 — Witness instability:** Dùng 32 item có 31 key2 và item cuối key1, xác định swap làm Item 2#0 về cuối, phá stability.
+**Exercise 3 — Instability witness:** With 32 items (31 key-2 items and last item key 1), identify the swap that moves `2#0` to the back, breaking stability.
 
-**Bài 4 — Work/span merge:** Giải W(n)=2W(n/2)+n và S(n)=S(n/2)+n. Giải thích vì sao hai nhánh song song không làm merge cuối biến mất.
+**Exercise 4 — Merge work/span:** Solve `W(n)=2W(n/2)+n` and `S(n)=S(n/2)+n`. Explain why parallelizing the two branches does not eliminate the final merge.
 
-**Bài 5 — Work/span partition:** Giải cùng recurrence cho partition tuần tự và phân tích trường hợp lệch một nhánh n−1, một nhánh 0.
+**Exercise 5 — Partition work/span:** Solve the same recurrences for sequential partition and analyze the skewed split `n−1` vs. `0`.
 
-**Bài 6 — Prefix scatter:** Tính lessBefore, equalBefore, greaterBefore và dest(i) với [3#0,1#1,2#2,3#3,1#4,2#5], p=2.
+**Exercise 6 — Prefix scatter:** Compute `lessBefore`, `equalBefore`, `greaterBefore`, and `dest(i)` for `[3#0,1#1,2#2,3#3,1#4,2#5]`, p=2.
 
-**Bài 7 — Parallel scan:** Thiết kế prefix sum work-efficient O(n) work và O(log n) span. Cần những bước đồng bộ nào trước scatter?
+**Exercise 7 — Parallel scan:** Design a work-efficient O(n)-work, O(log n)-span prefix sum. What synchronization steps are needed before scatter?
 
-**Bài 8 — Co-rank:** Cho L=[1,2,2], R=[2,3] và cần merge stable. Xác định cách chia output thành hai chunk mà không đảo tie.
+**Exercise 8 — Co-rank:** Given `L=[1,2,2]` and `R=[2,3]` for a stable merge, show how to split output into two chunks without breaking ties.
 
-**Bài 9 — Depth limit:** Thử depth=0 cho một đoạn lớn, dùng heapSortRange; kiểm output với sắp xếp tham chiếu.
+**Exercise 9 — Depth limit:** Force `depth=0` on a large slice to invoke `heapSortRange`; verify output against a reference sort.
 
-**Bài 10 — Thread safety:** Vẽ những vùng ghi A/tmp của hai MergeTask và chứng minh chúng không chồng. Thay đổi giả thiết để tạo một race.
+**Exercise 10 — Thread safety:** Sketch the write regions in `A` and `tmp` for two `MergeTask`s and prove they are disjoint. Alter one assumption to create a race.
 
-**Bài 11 — Duplicate data:** Sinh mảng toàn key=0 có 100.000 Item, so số bước partition DNF với phiên bản 2-way kém.
+**Exercise 11 — Duplicate data:** Generate 100,000 items all with key=0 and compare DNF partition steps against a naive 2-way partition.
 
-**Bài 12 — Threshold:** Thử các ngưỡng 512,2048,8192 và số workers 1,2,4. Đo thời gian nhiều trial có warm-up.
+**Exercise 12 — Threshold:** Test cutoffs 512, 2048, 8192 across 1, 2, 4 workers. Measure median times across warmed-up trials.
 
-**Bài 13 — Stable oracle:** Kiểm merge sort với mỗi key gắn originalIndex; vì sao Arrays.equals trên int[] không phát hiện đảo các occurrence bằng key?
+**Exercise 13 — Stable oracle:** Verify merge sort with `originalIndex` attached to every key; why does `Arrays.equals` on `int[]` fail to catch swapped ties?
 
-**Bài 14 — Merge buffer:** Thiết kế một phiên bản chỉ cấp tmp[] đúng một lần; giải thích bộ nhớ O(n) và chi phí copy.
+**Exercise 14 — Merge buffer:** Design a variant allocating `tmp[]` only once; explain its O(n) space and copy cost.
 
-**Bài 15 — Comparator:** So Integer.MAX_VALUE với −1 bằng phép trừ int và Integer.compare; tìm lỗi overflow.
+**Exercise 15 — Comparator:** Compare `Integer.MAX_VALUE` and `−1` using `int` subtraction versus `Integer.compare`; locate the overflow bug.
 
-**Bài 16 — Parallel partition:** Viết map/scan/scatter cho ba lớp, chứng minh không có hai item ghi cùng dest.
+**Exercise 16 — Parallel partition:** Implement three-class map/scan/scatter and prove no two items write to the same `dest`.
 
-**Bài 17 — Benchmark:** So Arrays.sort, Arrays.parallelSort, merge sort custom và quicksort custom trên các kích thước từ 100 tới vài triệu, phân biệt correctness và speedup.
+**Exercise 17 — Benchmark:** Compare `Arrays.sort`, `Arrays.parallelSort`, custom merge sort, and custom quicksort from size 100 to several million, separating correctness from speedup.
 
-**Bài 18 — Memory trade-off:** Ước lượng RAM phụ của stable merge O(n), DNF in-place và prefix-scan stable partition O(n), thêm overhead task.
+**Exercise 18 — Memory trade-off:** Estimate auxiliary RAM for O(n) stable merge, in-place DNF, and O(n) prefix-scan stable partition, including task overhead.
 
-**Bài 19 — Input rỗng/nhỏ:** Kiểm n=0,1,2,23,24,25,2047,2048,2049. Xác định nhánh nào chạy ở mỗi ngưỡng.
+**Exercise 19 — Empty/small inputs:** Test n=0, 1, 2, 23, 24, 25, 2047, 2048, 2049. Trace which branch runs at each threshold.
 
-**Bài 20 — Thiết kế mới:** Phác thảo parallel stable quicksort dùng prefix scatter ở mọi node và phân tích điều kiện để span lý tưởng O(log² n).
+**Exercise 20 — New design:** Sketch parallel stable quicksort using prefix scatter at every node and analyze conditions for an ideal O(log² n) span.
 
-## 23. Checklist cuối bài
+## 23. Final Checklist
 
-- Đã xác định comparator và yêu cầu stability?
-- Có giữ originalIndex để kiểm đúng thứ tự các occurrence bằng key?
-- Các đoạn task con có ghi **rời nhau**?
-- Parent có join trước khi merge/đọc kết quả con?
-- Merge chọn trái khi bằng khóa?
-- tmp[] có được dùng đúng offset và chỉ cấp một lần?
-- Quicksort có three-way partition và bỏ qua =pivot?
-- DNF có giữ invariant bốn vùng và không tăng i ở nhánh >?
-- Có median/pivot policy và bảo vệ worst-case nếu cần?
-- Có depth fallback và kiểm riêng heapsort?
-- Có insertion/parallel thresholds?
-- Có dùng ForkJoinPool tái sử dụng và tránh tạo thread/task quá nhỏ?
-- Có phân biệt **parallel recursive sorts** với **parallel merge/partition**?
-- Nếu dùng scan, có exclusive prefix và scatter collision-free?
-- Có hiểu cận work/span của pha tuần tự tại mỗi node?
-- Có test sorted, permutation và stability theo hợp đồng?
-- Có test random, reverse, all equal, nhiều duplicate, empty, singleton, cutoff±1?
-- Có benchmark P=1 và P>1, warm-up, cùng input và nhiều trial?
-- Có so với thư viện Java chuẩn và báo rõ bộ nhớ/speedup?
+- Are the comparator and stability requirements defined?
+- Is `originalIndex` tracked to verify equal-key ordering?
+- Do child tasks write **disjoint** slices?
+- Does the parent `join` before merging or reading child outputs?
+- Does merge pick left on equal keys?
+- Is `tmp[]` indexed at the slice offset and allocated once?
+- Does quicksort perform three-way partitioning and skip `=pivot`?
+- Does DNF preserve the four-region invariant and hold `i` on the `>` branch?
+- Are pivot policy and worst-case protection defined if needed?
+- Is depth fallback present and is heapsort tested directly?
+- Are insertion and parallel thresholds configured?
+- Is `ForkJoinPool` reused, avoiding tiny threads/tasks?
+- Are **parallel recursive sorts** distinguished from **parallel merge/partition**?
+- When using scan, are prefixes exclusive and scatter collision-free?
+- Are work/span limits of per-node sequential phases understood?
+- Are sortedness, permutation, and stability tested per contract?
+- Are random, reverse, all-equal, duplicate-heavy, empty, singleton, and cutoff±1 inputs tested?
+- Are benchmarks run for P=1 vs. P>1 after warm-up on identical input across multiple trials?
+- Are results compared against Java's standard library with memory and speedup reported clearly?
 
-**Kết luận:** parallel merge sort **chia và sort hai nửa song song rồi trộn stable**, còn parallel quicksort **phân hoạch theo pivot rồi sort các vùng độc lập song song**. Chúng phải xử lý đúng **quyền ghi vùng nhớ, join, duplicates, stability và task granularity**. Với merge/partition **tuần tự** trên từng node như Java demo, work cân bằng Θ(n log n) nhưng span Θ(n), nên thêm core không đem lại speedup tùy ý. Để song song hóa chính pha nặng có thể dùng **co-rank parallel merge** hoặc **parallel prefix scan + scatter** với các vùng output không chồng nhau; chúng đổi chi phí bộ nhớ/đồng bộ để giảm span. Một triển khai đáng tin cần được kiểm bằng oracle độc lập, không bịa benchmark và luôn phân biệt bảo đảm toán học với kết quả đo thực tế.
+**Conclusion:** parallel merge sort **splits and sorts both halves concurrently before merging stably**, whereas parallel quicksort **partitions around a pivot and sorts independent regions concurrently**. Both must handle **memory write ownership, `join` barriers, duplicates, stability, and task granularity** properly. With **sequential** per-node merge or partition as in the Java demo, balanced work is Θ(n log n) yet span is Θ(n), so adding cores cannot yield arbitrary speedup. Lowering that phase's span requires **co-rank parallel merge** or **parallel prefix scan + scatter** into disjoint output regions, trading memory and synchronization for lower span. Any reliable implementation must be verified with independent oracles, avoid fabricated benchmarks, and keep mathematical guarantees separate from empirical timings.

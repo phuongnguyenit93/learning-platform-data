@@ -1,308 +1,308 @@
-# Quy mô bài toán thay đổi và góc nhìn của định luật Gustafson
+# Scaling Problem Size and the Perspective of Gustafson's Law
 
-## 1. Vì sao cần một góc nhìn khác về tốc độ song song?
+## 1. Why Do We Need Another Perspective on Parallel Speed?
 
-Khi đánh giá một chương trình chạy trên nhiều bộ xử lý, ta thường hỏi: nếu giữ nguyên bài toán và tăng số lõi CPU, chương trình sẽ chạy nhanh hơn bao nhiêu? Đây là câu hỏi của **strong scaling** và là góc nhìn quen thuộc trong định luật Amdahl.
+When evaluating a program running on multiple processors, we often ask: if we keep the problem fixed and increase the number of CPU cores, how much faster will the program run? This is the question of **strong scaling** and is the familiar perspective of Amdahl's law.
 
-Nhưng nhiều công việc thực tế không giữ nguyên kích thước bài toán. Khi có thêm bộ xử lý, nhóm phát triển thường muốn giải quyết bài toán lớn hơn trong khoảng thời gian tương tự: mô phỏng nhiều hạt hơn, tăng độ phân giải lưới tính toán, xử lý nhiều mẫu dữ liệu hơn hoặc mô phỏng khoảng thời gian dài hơn.
+However, many real-world workloads do not keep problem size fixed. When more processors become available, developers often want to solve a larger problem within roughly the same amount of time: simulating more particles, increasing grid resolution, processing more data samples, or simulating longer time spans.
 
-**Định luật Gustafson (Gustafson's law)** mô tả góc nhìn này. Thay vì chỉ hỏi một bài toán cố định được giải nhanh hơn bao nhiêu, định luật xem xét lượng công việc có thể hoàn thành khi quy mô bài toán tăng cùng số bộ xử lý trong khi thời gian chạy vẫn được giữ ở mức chấp nhận được.
+**Gustafson's law** describes this perspective. Rather than asking only how much faster a fixed problem can be solved, it examines how much work can be completed when problem size scales with processor count while keeping runtime within an acceptable range.
 
-Trong môn **Computer Science System Foundations**, định luật Gustafson giúp kết nối khả năng song song của CPU, phân chia công việc, đồng bộ, giao tiếp và hiệu năng của hệ thống. Nó cũng nhắc rằng đánh giá máy tính song song cần gắn với loại bài toán mà hệ thống thực sự phải giải quyết.
+In **Computer Science System Foundations**, Gustafson's law bridges CPU parallelism, work partitioning, synchronization, communication, and system performance. It also reminds us that evaluating parallel computers must match the type of problem the system is actually meant to solve.
 
-## 2. Hai cách đặt câu hỏi về hiệu năng song song
+## 2. Two Ways to Ask About Parallel Performance
 
-Có hai tình huống thường gặp:
+Two common scenarios arise:
 
-- **Giữ nguyên bài toán, tăng số bộ xử lý:** mục tiêu là hoàn thành cùng một lượng công việc trong thời gian ngắn hơn. Đây là strong scaling.
-- **Tăng quy mô bài toán khi tăng số bộ xử lý:** mục tiêu là xử lý lượng công việc lớn hơn trong thời gian tương tự. Đây là góc nhìn của định luật Gustafson và có liên hệ với weak scaling.
+- **Keep the problem fixed, increase processors:** the goal is to finish the same amount of work in less time. This is strong scaling.
+- **Scale the problem as processors increase:** the goal is to process a larger amount of work in similar time. This is the perspective of Gustafson's law and relates to weak scaling.
 
-Ví dụ, một chương trình mô phỏng chất lỏng có thể được dùng theo hai cách:
+For instance, a fluid simulation program can be used in two ways:
 
-1. Giữ nguyên lưới 1 triệu ô. Khi tăng từ 4 lên 16 lõi, ta muốn mô phỏng hoàn thành nhanh hơn.
-2. Khi tăng từ 4 lên 16 lõi, ta tăng lưới lên khoảng 4 triệu ô để mô phỏng chi tiết hơn, nhưng vẫn muốn thời gian chạy gần như cũ.
+1. Keep a 1-million-cell grid fixed. Increasing from 4 to 16 cores aims to finish the simulation faster.
+2. When increasing from 4 to 16 cores, increase the grid to about 4 million cells for finer detail, while keeping runtime roughly the same.
 
-Trường hợp thứ nhất đo tốc độ xử lý một bài toán cố định. Trường hợp thứ hai đo khả năng mở rộng quy mô công việc. Hai cách đánh giá trả lời những câu hỏi khác nhau và đều hữu ích.
+The first case measures speed for a fixed problem. The second measures capacity to scale workload size. Both evaluations answer different questions and are useful.
 
-## 3. Mô hình của định luật Gustafson
+## 3. The Model of Gustafson's Law
 
-Giả sử một chương trình chạy trên \(N\) bộ xử lý và hoàn thành trong tổng thời gian:
+Suppose a program runs on \(N\) processors and finishes in total time:
 
 \[
 T_N = T_s + T_p
 \]
 
-Trong đó:
+Where:
 
-- \(T_s\) là thời gian của phần công việc tuần tự, không thể chia cho nhiều bộ xử lý trong mô hình.
-- \(T_p\) là thời gian thực tế của phần công việc song song khi chạy trên \(N\) bộ xử lý.
-- \(T_N\) là tổng thời gian chạy song song.
+- \(T_s\) is the time of the sequential portion, which cannot be distributed across processors in the model.
+- \(T_p\) is the actual runtime of the parallel portion when executing on \(N\) processors.
+- \(T_N\) is the total parallel runtime.
 
-Để ước lượng thời gian cần thiết nếu chỉ có một bộ xử lý thực hiện cùng lượng công việc đã được mở rộng, ta giữ nguyên phần tuần tự và giả sử phần song song cần thời gian gấp \(N\) lần:
+To estimate the time required if a single processor had to perform the entire scaled workload, we keep the sequential part unchanged and assume the parallel part takes \(N\) times as long:
 
 \[
 T_1(N) = T_s + N T_p
 \]
 
-Đây là mô hình lý tưởng: công việc song song được chia đều, có thể mở rộng tuyến tính và chưa tính chi phí giao tiếp, đồng bộ hay mất cân bằng tải.
+This is an idealized model: parallel work is evenly divided, scales linearly, and excludes communication, synchronization, or load-imbalance overhead.
 
-**Speedup theo quy mô mở rộng** là tỷ số giữa thời gian tương đương trên một bộ xử lý và thời gian thực tế trên \(N\) bộ xử lý:
+**Scaled speedup** is the ratio of the equivalent single-processor time to the actual time on \(N\) processors:
 
 \[
 S_G(N) = \frac{T_1(N)}{T_N}
        = \frac{T_s + N T_p}{T_s + T_p}
 \]
 
-Đặt \(\alpha\) là tỷ lệ thời gian tuần tự trong lần chạy song song:
+Let \(\alpha\) be the sequential time fraction observed during the parallel run:
 
 \[
 \alpha = \frac{T_s}{T_s + T_p}
 \]
 
-Khi đó:
+Then:
 
 \[
 \boxed{S_G(N) = N - \alpha(N-1)}
 \]
 
-Đây là công thức thường được gọi là định luật Gustafson.
+This formula is commonly known as Gustafson's law.
 
-**Cần nhớ cách hiểu của \(\alpha\):** trong công thức này, \(\alpha\) là tỷ lệ thời gian tuần tự đo trên tổng thời gian chạy song song của bài toán đã mở rộng. Nó không nhất thiết bằng tỷ lệ tuần tự \(s\) được đo trên một bộ xử lý cho bài toán cố định trong định luật Amdahl.
+**Remember how \(\alpha\) is defined:** in this formula, \(\alpha\) is the sequential time fraction measured over the total parallel runtime of the scaled problem. It is not necessarily equal to the sequential fraction \(s\) measured on a single processor for a fixed problem in Amdahl's law.
 
-## 4. Hiểu công thức qua một ví dụ số
+## 4. Understanding the Formula Through a Numerical Example
 
-Giả sử chương trình chạy trên 8 bộ xử lý và mất tổng cộng 5 giây:
+Suppose a program runs on 8 processors and takes 5 seconds in total:
 
-- Phần tuần tự mất \(T_s = 0{,}5\) giây.
-- Phần song song mất \(T_p = 4{,}5\) giây.
-- Tổng thời gian \(T_8 = 5\) giây.
+- Sequential portion takes \(T_s = 0{,}5\) seconds.
+- Parallel portion takes \(T_p = 4{,}5\) seconds.
+- Total time \(T_8 = 5\) seconds.
 
-Tỷ lệ tuần tự là:
+The sequential fraction is:
 
 \[
 \alpha = \frac{0{,}5}{0{,}5 + 4{,}5} = 0{,}1
 \]
 
-Theo mô hình lý tưởng, nếu một bộ xử lý phải làm toàn bộ phần công việc song song đã mở rộng, phần đó cần \(8 \times 4{,}5 = 36\) giây. Cộng phần tuần tự 0,5 giây, thời gian tương đương là 36,5 giây.
+Under the ideal model, if one processor had to execute the entire scaled parallel work, that part would take \(8 \times 4{,}5 = 36\) seconds. Adding the 0.5-second sequential part gives an equivalent single-processor time of 36.5 seconds.
 
 \[
 S_G(8) = \frac{36{,}5}{5} = 7{,}3
 \]
 
-Dùng công thức trực tiếp:
+Using the formula directly:
 
 \[
 S_G(8) = 8 - 0{,}1(8-1) = 7{,}3
 \]
 
-Như vậy, trong mô hình Gustafson, 8 bộ xử lý có thể hoàn thành lượng công việc tương đương với 36,5 giây tính toán trên một bộ xử lý chỉ trong 5 giây. Speedup theo quy mô là 7,3 lần.
+Thus, in Gustafson's model, 8 processors complete work equivalent to 36.5 seconds of single-processor computation in just 5 seconds. Scaled speedup is 7.3×.
 
-## 5. Tỷ lệ tuần tự ảnh hưởng thế nào?
+## 5. How Does the Sequential Fraction Affect Results?
 
-Từ công thức:
+From the formula:
 
 \[
 S_G(N) = N - \alpha(N-1)
 \]
 
-ta thấy speedup phụ thuộc vào cả số bộ xử lý \(N\) và tỷ lệ tuần tự \(\alpha\).
+we see that speedup depends on both processor count \(N\) and sequential fraction \(\alpha\).
 
-| Số bộ xử lý \(N\) | \(\alpha=0\) | \(\alpha=0{,}05\) | \(\alpha=0{,}10\) | \(\alpha=0{,}25\) |
+| Processors \(N\) | \(\alpha=0\) | \(\alpha=0{,}05\) | \(\alpha=0{,}10\) | \(\alpha=0{,}25\) |
 |---:|---:|---:|---:|---:|
-| 1 | 1,00 | 1,00 | 1,00 | 1,00 |
-| 2 | 2,00 | 1,95 | 1,90 | 1,75 |
-| 4 | 4,00 | 3,85 | 3,70 | 3,25 |
-| 8 | 8,00 | 7,65 | 7,30 | 6,25 |
-| 16 | 16,00 | 15,25 | 14,50 | 12,25 |
+| 1 | 1.00 | 1.00 | 1.00 | 1.00 |
+| 2 | 2.00 | 1.95 | 1.90 | 1.75 |
+| 4 | 4.00 | 3.85 | 3.70 | 3.25 |
+| 8 | 8.00 | 7.65 | 7.30 | 6.25 |
+| 16 | 16.00 | 15.25 | 14.50 | 12.25 |
 
-Khi \(\alpha=0\), toàn bộ công việc trong mô hình là song song và speedup lý tưởng bằng \(N\). Khi \(\alpha=1\), toàn bộ thời gian là tuần tự và speedup bằng 1, dù có thêm bộ xử lý.
+When \(\alpha=0\), all work in the model is parallel and ideal speedup equals \(N\). When \(\alpha=1\), all time is sequential and speedup remains 1 regardless of how many processors are added.
 
-Với \(\alpha\) cố định, mỗi bộ xử lý tăng thêm làm speedup tăng xấp xỉ \(1-\alpha\). Tỷ lệ tuần tự càng nhỏ, lợi ích biên của việc tăng số bộ xử lý càng lớn.
+For a fixed \(\alpha\), each added processor increases speedup by approximately \(1-\alpha\). The smaller the sequential fraction, the larger the marginal benefit of adding processors.
 
-Tuy nhiên, bảng trên là dự báo theo mô hình lý tưởng. Trong hệ thống thật, \(\alpha\) hiệu dụng có thể thay đổi khi tăng số bộ xử lý hoặc quy mô bài toán.
+However, the table reflects predictions from an ideal model. In real systems, the effective \(\alpha\) may change as processor count or problem size increases.
 
-## 6. Vì sao bài toán lớn hơn có thể tận dụng thêm bộ xử lý?
+## 6. Why Can Larger Problems Utilize More Processors?
 
-Nhiều bài toán khoa học và kỹ thuật có phần công việc có thể lặp lại trên các đơn vị dữ liệu độc lập hoặc tương đối độc lập.
+Many scientific and engineering problems involve work repeated across independent or loosely coupled data units.
 
-Ví dụ, mô phỏng thời tiết trên lưới không gian:
+For example, weather simulation over a spatial grid:
 
-- Mỗi ô lưới cần tính nhiệt độ, áp suất, độ ẩm hoặc vận tốc.
-- Nhiều ô có thể được xử lý đồng thời trong một bước tính.
-- Khi tăng số bộ xử lý, ta có thể chia lưới thành nhiều miền và tăng tổng số ô.
-- Các miền chỉ cần trao đổi dữ liệu ở biên tại những thời điểm nhất định.
+- Each grid cell needs temperature, pressure, humidity, or velocity calculations.
+- Many cells can be processed concurrently within a time step.
+- When increasing processors, we can divide the grid into more subdomains and increase the total number of cells.
+- Subdomains only need to exchange boundary data at specific intervals.
 
-Nếu số ô tăng theo số bộ xử lý, phần tính toán có thể tăng mạnh trong khi thời gian xử lý mỗi bước vẫn tương tự, miễn là giao tiếp biên và đồng bộ không trở thành nút thắt.
+If cell count grows with processor count, computation increases substantially while per-step runtime remains similar, provided boundary communication and synchronization do not become bottlenecks.
 
-Các ví dụ khác:
+Other examples:
 
-- Tăng số hạt trong mô phỏng vật lý.
-- Tăng độ phân giải ảnh hoặc video.
-- Xử lý nhiều bản ghi hơn trong một cửa sổ thời gian.
-- Mô phỏng nhiều kịch bản hoặc nhiều mẫu Monte Carlo.
-- Tăng kích thước lưới trong mô hình phần tử hữu hạn.
+- Increasing particle counts in physics simulations.
+- Increasing image or video resolution.
+- Processing more records within a time window.
+- Simulating more scenarios or Monte Carlo samples.
+- Increasing mesh size in finite element models.
 
-Định luật Gustafson phù hợp khi việc tăng quy mô tạo ra thêm công việc song song có ích và phần tuần tự không tăng quá nhanh.
+Gustafson's law applies well when scaling problem size creates more useful parallel work and the sequential portion does not grow too rapidly.
 
-## 7. So sánh với định luật Amdahl
+## 7. Comparison with Amdahl's Law
 
-Định luật Amdahl và Gustafson không phủ định nhau. Chúng đặt ra hai giả định khác nhau về cách bài toán thay đổi.
+Amdahl's law and Gustafson's law do not contradict each other. They make different assumptions about how the problem changes.
 
-### 7.1. Định luật Amdahl: giữ nguyên kích thước bài toán
+### 7.1. Amdahl's Law: Fixed Problem Size
 
-Gọi \(s\) là tỷ lệ phần công việc tuần tự của một bài toán cố định khi thực hiện trên một bộ xử lý. Phần còn lại \(1-s\) có thể được chia đều cho \(N\) bộ xử lý.
+Let \(s\) be the sequential work fraction of a fixed problem running on one processor. The remaining \(1-s\) can be divided evenly across \(N\) processors.
 
-Speedup lý tưởng theo Amdahl là:
+Ideal speedup under Amdahl is:
 
 \[
 S_A(N) = \frac{1}{s + \frac{1-s}{N}}
 \]
 
-Khi số bộ xử lý tiến tới vô hạn:
+As processor count approaches infinity:
 
 \[
 \lim_{N\to\infty} S_A(N) = \frac{1}{s}
 \]
 
-Phần tuần tự tạo ra giới hạn tốc độ cho một bài toán cố định. Nếu 10% thời gian của bài toán là tuần tự thì speedup tối đa theo mô hình Amdahl là 10 lần.
+The sequential fraction creates a speed ceiling for a fixed problem. If 10% of the problem's time is sequential, maximum speedup under Amdahl's model is 10×.
 
-### 7.2. Định luật Gustafson: mở rộng phần công việc song song
+### 7.2. Gustafson's Law: Scaling Parallel Work
 
-Gustafson dùng tỷ lệ \(\alpha\) đo trong lần chạy song song của bài toán đã mở rộng:
+Gustafson uses the fraction \(\alpha\) measured in the parallel run of the scaled problem:
 
 \[
 S_G(N) = N - \alpha(N-1)
 \]
 
-Nếu \(\alpha\) nhỏ, speedup có thể gần \(N\), bởi phần công việc song song được tăng theo năng lực xử lý sẵn có.
+If \(\alpha\) is small, speedup can stay close to \(N\), because the parallel work expands alongside available processing capacity.
 
-| Khía cạnh | Amdahl | Gustafson |
+| Aspect | Amdahl | Gustafson |
 |---|---|---|
-| Quy mô bài toán | Cố định | Tăng khi có thêm bộ xử lý |
-| Mục tiêu | Giải cùng bài toán nhanh hơn | Giải bài toán lớn hơn trong thời gian tương tự |
-| Tỷ lệ tuần tự | \(s\), đo trên bài toán một bộ xử lý | \(\alpha\), tỷ lệ thời gian tuần tự trong lần chạy song song |
-| Công thức | \(1/(s+(1-s)/N)\) | \(N-\alpha(N-1)\) |
-| Câu hỏi | Phần tuần tự giới hạn tốc độ đến đâu? | Có thể mở rộng lượng công việc bao nhiêu? |
+| Problem size | Fixed | Scales when processors are added |
+| Goal | Solve the same problem faster | Solve a larger problem in similar time |
+| Sequential fraction | \(s\), measured on the single-processor problem | \(\alpha\), sequential time fraction in the parallel run |
+| Formula | \(1/(s+(1-s)/N)\) | \(N-\alpha(N-1)\) |
+| Question | How much does the sequential part limit speed? | How much can total workload be scaled? |
 
-Không nên lấy cùng một giá trị số rồi mặc định \(s=\alpha\). Hai tỷ lệ được xác định từ hai cách đo và hai mô hình bài toán khác nhau.
+Do not take the same numerical value and assume \(s=\alpha\). The two fractions are determined by different measurements and different problem models.
 
-## 8. Liên hệ với strong scaling và weak scaling
+## 8. Relationship to Strong Scaling and Weak Scaling
 
-Hai phép đo thường dùng khi đánh giá hệ thống song song là:
+Two common measurements when evaluating parallel systems are:
 
-**Strong scaling** giữ nguyên tổng kích thước bài toán và tăng số bộ xử lý. Ta đo thời gian hoàn thành giảm bao nhiêu. Mục tiêu lý tưởng là thời gian giảm gần tỷ lệ nghịch với số bộ xử lý.
+**Strong scaling** keeps total problem size fixed and increases processor count. We measure how much completion time drops. The ideal goal is runtime decreasing inversely with processor count.
 
-**Weak scaling** tăng kích thước bài toán theo số bộ xử lý, thường giữ lượng công việc trên mỗi bộ xử lý gần như không đổi. Ta đo thời gian thực hiện có giữ ổn định khi toàn hệ thống xử lý nhiều dữ liệu hơn hay không.
+**Weak scaling** increases problem size with processor count, typically keeping work per processor nearly constant. We measure whether runtime stays stable as the system processes more total data.
 
-Góc nhìn của Gustafson gần với tư duy mở rộng quy mô của weak scaling, nhưng hai khái niệm không hoàn toàn đồng nhất. Định luật Gustafson mô hình hóa speedup của một bài toán được mở rộng bằng cách tách phần tuần tự và phần song song; weak scaling là một cách thiết kế thí nghiệm, giữ tải trên mỗi bộ xử lý gần cố định.
+Gustafson's perspective aligns closely with the scaling mindset of weak scaling, though the two concepts are not identical. Gustafson's law models the speedup of a scaled problem by separating sequential and parallel time; weak scaling is an experimental design that keeps per-processor load nearly constant.
 
-| Phép đo | Tổng dữ liệu khi tăng \(N\) | Chỉ số quan tâm |
+| Measurement | Total Data as \(N\) Increases | Metric of Interest |
 |---|---|---|
-| Strong scaling | Giữ nguyên | Thời gian hoàn thành |
-| Weak scaling | Tăng gần theo \(N\) | Thời gian khi tải mỗi bộ xử lý gần cố định |
-| Gustafson | Tăng phần song song trong mô hình | Speedup của bài toán đã mở rộng |
+| Strong scaling | Fixed | Completion time |
+| Weak scaling | Scales roughly with \(N\) | Runtime at nearly fixed per-processor load |
+| Gustafson | Parallel work scales in the model | Speedup of the scaled problem |
 
-## 9. Các giả định của định luật Gustafson
+## 9. Assumptions of Gustafson's Law
 
-Công thức \(S_G(N)=N-\alpha(N-1)\) dựa trên một số giả định quan trọng:
+The formula \(S_G(N)=N-\alpha(N-1)\) relies on several important assumptions:
 
-1. Phần tuần tự có thể được xác định và không tăng đáng kể khi mở rộng bài toán.
-2. Phần công việc song song tăng theo quy mô bài toán.
-3. Phần song song được chia tương đối đều cho các bộ xử lý.
-4. Chi phí giao tiếp và đồng bộ đủ nhỏ để không làm thay đổi đáng kể thời gian chạy.
-5. Bộ nhớ và băng thông đủ đáp ứng dữ liệu tăng thêm.
-6. Không có nút thắt tuần tự mới xuất hiện khi quy mô tăng.
+1. The sequential portion is identifiable and does not grow significantly as the problem scales.
+2. The parallel work grows proportionally with problem size.
+3. Parallel work is divided relatively evenly among processors.
+4. Communication and synchronization costs are small enough not to significantly alter runtime.
+5. Memory capacity and bandwidth suffice for the added data.
+6. No new sequential bottlenecks emerge as scale increases.
 
-Các giả định này giúp tạo mô hình dễ hiểu, nhưng không phải lúc nào cũng đúng. Một bài toán có thể song song về mặt thuật toán nhưng không mở rộng tốt trên phần cứng do chi phí di chuyển dữ liệu hoặc đồng bộ.
+These assumptions yield an easy-to-understand model, though they do not always hold. A problem may be algorithmically parallel yet scale poorly on hardware due to data movement or synchronization overhead.
 
-## 10. Vì sao hiệu năng thực tế thấp hơn dự đoán?
+## 10. Why Is Real-World Performance Lower Than Predicted?
 
-Khi tăng số bộ xử lý, thời gian chạy thực tế thường bao gồm nhiều chi phí ngoài phần tuần tự và phần tính toán song song lý tưởng:
+As processor count increases, actual runtime typically includes costs beyond sequential work and ideal parallel computation:
 
 \[
-T_{\text{thực tế}} =
+T_{\text{actual}} =
 T_s + T_p + T_{\text{comm}} + T_{\text{sync}} +
 T_{\text{imbalance}} + T_{\text{other}}
 \]
 
-Trong đó:
+Where:
 
-- \(T_{\text{comm}}\): thời gian trao đổi dữ liệu giữa các luồng, lõi hoặc nút mạng.
-- \(T_{\text{sync}}\): thời gian chờ barrier, khóa, atomic operation hoặc cơ chế phối hợp.
-- \(T_{\text{imbalance}}\): thời gian do các bộ xử lý nhận lượng công việc không đều.
-- \(T_{\text{other}}\): chi phí lập lịch, tạo tác vụ, cấp phát bộ nhớ, I/O và các phần phụ khác.
+- \(T_{\text{comm}}\): time spent exchanging data across threads, cores, or network nodes.
+- \(T_{\text{sync}}\): time waiting at barriers, locks, atomic operations, or coordination primitives.
+- \(T_{\text{imbalance}}\): time lost because processors receive uneven amounts of work.
+- \(T_{\text{other}}\): scheduling, task creation, memory allocation, I/O, and other auxiliary overheads.
 
-Một số giới hạn thường gặp:
+Common limitations include:
 
-### 10.1. Giao tiếp tăng theo quy mô
+### 10.1. Communication Growing with Scale
 
-Khi chia bài toán thành nhiều miền, các miền phải trao đổi dữ liệu. Với mô phỏng lưới, mỗi miền có thể cần gửi giá trị ở biên cho các miền lân cận. Nếu số miền tăng quá nhiều, tỷ lệ dữ liệu biên so với dữ liệu tính toán có thể tăng.
+When splitting a problem into many subdomains, subdomains must exchange data. In grid simulations, each subdomain may need to send boundary values to neighbors. If subdomain count grows too high, the ratio of boundary data to computational work can increase.
 
-### 10.2. Đồng bộ và chờ đợi
+### 10.2. Synchronization and Waiting
 
-Một bước tính có thể phải chờ mọi luồng hoàn thành trước khi chuyển sang bước tiếp theo. Một lõi chậm có thể khiến các lõi khác đứng chờ tại barrier. Khóa dùng chung cũng có thể trở thành điểm tranh chấp.
+A computational step may have to wait for all threads to finish before starting the next step. One slow core can stall all others at a barrier. Shared locks can also become points of contention.
 
-### 10.3. Mất cân bằng tải
+### 10.3. Load Imbalance
 
-Nếu một số phần dữ liệu cần nhiều phép tính hơn phần khác, chia đều số phần tử chưa chắc chia đều thời gian. Bộ xử lý hoàn thành sớm phải chờ phần còn lại.
+If some data regions require more computation than others, equal element counts do not guarantee equal runtimes. Processors finishing early must wait for the rest.
 
-### 10.4. Băng thông và độ trễ bộ nhớ
+### 10.4. Memory Bandwidth and Latency
 
-Nhiều lõi có thể cùng truy cập RAM, cache hoặc vùng dữ liệu dùng chung. Khi băng thông bộ nhớ đạt giới hạn, thêm lõi không làm tăng tốc độ đọc dữ liệu. Tranh chấp cache, false sharing và truy cập NUMA không phù hợp cũng có thể làm giảm hiệu năng.
+Multiple cores may access RAM, caches, or shared regions simultaneously. Once memory bandwidth saturates, adding cores does not speed up data reads. Cache contention, false sharing, and suboptimal NUMA access also degrade performance.
 
-### 10.5. I/O và phần tuần tự
+### 10.5. I/O and Sequential Sections
 
-Đọc dữ liệu, ghi kết quả, tạo checkpoint hoặc tổng hợp kết quả có thể chỉ được thực hiện bởi một phần nhỏ chương trình. Nếu dữ liệu tăng nhưng đường I/O không mở rộng tương ứng, phần này có thể trở thành nút thắt.
+Reading data, writing output, checkpointing, or aggregating results may be performed by only a small part of the program. If data grows while I/O paths do not scale accordingly, this section can become the bottleneck.
 
-## 11. Ví dụ mô phỏng lưới khi tăng số bộ xử lý
+## 11. Grid Simulation Example as Processor Count Increases
 
-Giả sử một mô phỏng chia miền không gian thành các ô. Mỗi bước thời gian gồm:
+Suppose a simulation divides a spatial domain into cells. Each time step consists of:
 
-1. Đọc trạng thái hiện tại của các ô.
-2. Tính trạng thái mới cho từng ô.
-3. Trao đổi giá trị ở biên giữa các miền.
-4. Đồng bộ trước khi bắt đầu bước tiếp theo.
-5. Ghi checkpoint định kỳ.
+1. Reading the current state of cells.
+2. Computing the new state for each cell.
+3. Exchanging boundary values between subdomains.
+4. Synchronizing before starting the next step.
+5. Periodically writing checkpoints.
 
-Khi tăng số bộ xử lý từ 4 lên 16, nhóm phát triển có thể tăng số ô từ 4 triệu lên 16 triệu. Phần tính toán trên mỗi bộ xử lý gần như không đổi nếu mỗi bộ xử lý phụ trách số ô tương tự.
+When increasing processors from 4 to 16, developers might increase cell count from 4 million to 16 million. Computation per processor remains roughly constant if each processor handles a similar number of cells.
 
-Tuy nhiên, số miền tăng làm số vùng biên và số lần trao đổi tăng. Nếu các miền phải giao tiếp nhiều hoặc có kích thước quá nhỏ, chi phí truyền dữ liệu có thể chiếm tỷ lệ lớn. Nếu bộ nhớ của mỗi nút không đủ chứa dữ liệu mới, bài toán cũng không thể mở rộng dù còn CPU.
+However, more subdomains mean more boundaries and exchanges. If subdomains must communicate heavily or become too small, data transfer overhead can take up a large share of runtime. If each node's memory cannot hold the larger dataset, the problem cannot scale even if CPU capacity remains.
 
-Định luật Gustafson cho biết tiềm năng tăng quy mô trong mô hình lý tưởng; đo đạc thực tế cho biết hệ thống còn mở rộng được đến đâu.
+Gustafson's law indicates scaling potential in an ideal model; actual measurement reveals how far the system can actually scale.
 
-## 12. Đo lường và sử dụng định luật Gustafson
+## 12. Measuring and Applying Gustafson's Law
 
-Để dùng định luật Gustafson một cách có ý nghĩa, cần xác định rõ bài toán và cách đo:
+To use Gustafson's law meaningfully, clearly define the problem and measurement method:
 
-1. Chọn một bài toán đại diện, xác định phần tuần tự và phần song song.
-2. Chạy trên \(N\) bộ xử lý với quy mô bài toán phù hợp mục tiêu.
-3. Đo tổng thời gian chạy và thời gian của phần tuần tự trong lần chạy song song.
-4. Tính \(\alpha=T_s/T_N\).
-5. Tính speedup Gustafson theo \(N-\alpha(N-1)\).
-6. So sánh với thời gian thực tế và phân tích phần chênh lệch do giao tiếp, đồng bộ, I/O hoặc mất cân bằng tải.
-7. Lặp lại với nhiều số bộ xử lý và quy mô dữ liệu để thấy giới hạn mở rộng.
+1. Select a representative problem and identify its sequential and parallel portions.
+2. Run on \(N\) processors at a problem scale matching your goal.
+3. Measure total runtime and the sequential portion's time during the parallel run.
+4. Compute \(\alpha=T_s/T_N\).
+5. Compute Gustafson speedup via \(N-\alpha(N-1)\).
+6. Compare against actual runtimes and analyze gaps caused by communication, synchronization, I/O, or load imbalance.
+7. Repeat across multiple processor counts and data scales to find scaling limits.
 
-Không nên chỉ đo một lần chạy ngắn. Cần dùng dữ liệu đại diện, loại bỏ hoặc ghi nhận ảnh hưởng của thời gian khởi tạo, warm-up, cache, JIT nếu có, và chạy đủ số lần để đánh giá biến động.
+Do not rely on a single short run. Use representative data, isolate or account for startup, warm-up, cache, and JIT effects if applicable, and run enough trials to assess variance.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-- Wall-clock time của toàn chương trình.
-- Thời gian từng pha tuần tự và song song.
-- CPU utilization và mức sử dụng từng lõi.
-- Thời gian chờ đồng bộ và giao tiếp.
-- Băng thông bộ nhớ, cache miss và truy cập NUMA nếu công cụ hỗ trợ.
-- Throughput hoặc kích thước bài toán hoàn thành trong một khoảng thời gian.
-- Bộ nhớ sử dụng và lượng dữ liệu trao đổi.
+- Program-wide wall-clock time.
+- Time spent in sequential and parallel phases.
+- CPU utilization and per-core usage.
+- Synchronization and communication wait times.
+- Memory bandwidth, cache misses, and NUMA accesses if tools support them.
+- Throughput or problem size completed within a time window.
+- Memory usage and total data exchanged.
 
-## 13. Một ví dụ tính nhanh
+## 13. Quick Calculation Example
 
-Giả sử một ứng dụng chạy trên 12 lõi. Trong lần chạy song song, phần tuần tự chiếm 8% tổng thời gian.
+Suppose an application runs on 12 cores. During the parallel run, the sequential portion takes 8% of total time.
 
 \[
 N=12,\quad \alpha=0{,}08
 \]
 
-Speedup Gustafson dự đoán:
+Predicted Gustafson speedup:
 
 \[
 S_G(12)=12-0{,}08(12-1)
@@ -312,46 +312,45 @@ S_G(12)=12-0{,}08(12-1)
 S_G(12)=12-0{,}88=11{,}12
 \]
 
-Theo mô hình, 12 lõi có thể xử lý một bài toán đã mở rộng với speedup tương đương 11,12 lần so với thời gian một lõi cần cho chính lượng công việc đó.
+Under the model, 12 cores can process a scaled problem with an equivalent speedup of 11.12× compared to the time one core would need for that same workload.
 
-Hiệu suất song song theo định nghĩa \(E=S/N\):
+Parallel efficiency by definition \(E=S/N\):
 
 \[
 E=\frac{11{,}12}{12}\approx 0{,}927
 \]
 
-Tức khoảng 92,7% trong mô hình này. Đây là hiệu suất lý tưởng hóa dựa trên tỷ lệ tuần tự đã đo; hiệu suất thực tế còn chịu ảnh hưởng của giao tiếp, đồng bộ và giới hạn phần cứng.
+That is roughly 92.7% in this model. This is an idealized efficiency based on the measured sequential fraction; actual efficiency also reflects communication, synchronization, and hardware limits.
 
-## 14. Khi nào góc nhìn Gustafson hữu ích?
+## 14. When Is Gustafson's Perspective Useful?
 
-Định luật Gustafson hữu ích khi mục tiêu của hệ thống là tăng chất lượng hoặc quy mô kết quả thay vì chỉ rút ngắn thời gian của một bài toán cố định.
+Gustafson's law is useful when the system's goal is to increase output quality or scale rather than solely shortening the runtime of a fixed problem.
 
-Ví dụ:
+Examples:
 
-- Trung tâm dự báo tăng độ phân giải không gian khi có thêm nút tính toán.
-- Nhóm nghiên cứu tăng số hạt hoặc số bước mô phỏng.
-- Hệ thống phân tích tăng số bản ghi được xử lý trong mỗi đợt.
-- Công cụ dựng hình tăng độ phân giải hoặc số mẫu lấy sáng.
-- Hệ thống huấn luyện tăng kích thước dữ liệu hoặc mô hình khi tài nguyên cho phép.
+- Forecast centers increasing spatial resolution as more compute nodes are added.
+- Research teams increasing particle counts or simulation steps.
+- Analytics systems increasing the number of records processed per batch.
+- Rendering tools increasing resolution or ray samples.
+- Training systems scaling dataset or model size as resources allow.
 
-Góc nhìn này giúp giải thích vì sao hệ thống song song vẫn có giá trị lớn ngay cả khi speedup strong scaling của một bài toán cố định bị giới hạn bởi phần tuần tự.
+This perspective explains why parallel systems remain highly valuable even when strong-scaling speedup for a fixed problem is constrained by sequential fractions.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-- **“Gustafson chứng minh thêm lõi luôn làm chương trình nhanh hơn.”** Định luật giả định quy mô bài toán được tăng và phần song song mở rộng tốt; nó không bảo đảm hiệu năng thực tế.
-- **“Có thể bỏ qua phần tuần tự.”** Phần tuần tự vẫn làm giảm speedup theo công thức. Nếu nó tăng theo quy mô, lợi ích có thể giảm mạnh.
-- **“Gustafson và Amdahl mâu thuẫn.”** Hai định luật mô tả hai cách đặt bài toán: cố định quy mô và mở rộng quy mô.
-- **“Tỷ lệ tuần tự trong hai công thức là cùng một đại lượng.”** \(s\) của Amdahl và \(\alpha\) của Gustafson được đo theo hai mô hình khác nhau.
-- **“Weak scaling chính là định luật Gustafson.”** Weak scaling là cách tổ chức phép đo; Gustafson là mô hình speedup cho bài toán được mở rộng.
-- **“Speedup gần N nghĩa là hệ thống không có overhead.”** Một con số speedup có thể che giấu chi phí giao tiếp hoặc khác biệt về lượng công việc; cần đọc rõ cách thiết kế phép đo.
+- **"Gustafson proves adding cores always makes a program faster."** The law assumes problem size scales and the parallel part scales well; it does not guarantee actual performance.
+- **"The sequential part can be ignored."** The sequential fraction still reduces speedup in the formula. If it grows with scale, gains can drop sharply.
+- **"Gustafson and Amdahl contradict each other."** The two laws describe two problem settings: fixed scale versus expanded scale.
+- **"The sequential fraction in both formulas is the same quantity."** Amdahl's \(s\) and Gustafson's \(\alpha\) are measured under different models.
+- **"Weak scaling is Gustafson's law."** Weak scaling is an experimental setup; Gustafson is a speedup model for scaled problems.
+- **"Speedup near N means the system has zero overhead."** A speedup number can mask communication costs or differences in work; inspect how the measurement was designed.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- Định luật Gustafson đánh giá khả năng xử lý bài toán lớn hơn khi có thêm bộ xử lý trong khi thời gian chạy được giữ ở mức tương tự.
-- Công thức là \(S_G(N)=N-\alpha(N-1)\), với \(\alpha\) là tỷ lệ thời gian tuần tự trong lần chạy song song của bài toán đã mở rộng.
-- Mô hình giả định phần song song được chia đều và chi phí giao tiếp, đồng bộ, mất cân bằng tải chưa đáng kể.
-- Định luật Amdahl xem xét bài toán cố định; Gustafson xem xét bài toán được mở rộng. Hai góc nhìn bổ sung cho nhau.
-- Strong scaling giữ nguyên tổng dữ liệu; weak scaling tăng tổng dữ liệu theo số bộ xử lý và giữ tải trên mỗi bộ xử lý gần cố định.
-- Hệ thống thực tế bị giới hạn bởi giao tiếp, đồng bộ, băng thông bộ nhớ, I/O, mất cân bằng tải và dung lượng bộ nhớ.
-- Cần đo cả thời gian, quy mô dữ liệu và chi phí từng pha để đánh giá khả năng mở rộng song song có ý nghĩa.
-
+- Gustafson's law evaluates the capacity to process larger problems when adding processors while keeping runtime similar.
+- The formula is \(S_G(N)=N-\alpha(N-1)\), where \(\alpha\) is the sequential time fraction in the parallel run of the scaled problem.
+- The model assumes parallel work is evenly divided and communication, synchronization, and load imbalance are negligible.
+- Amdahl's law examines a fixed problem; Gustafson's examines a scaled problem. The two perspectives complement each other.
+- Strong scaling keeps total data fixed; weak scaling scales total data with processor count while keeping per-processor load nearly constant.
+- Real systems are constrained by communication, synchronization, memory bandwidth, I/O, load imbalance, and memory capacity.
+- Measure runtime, data scale, and per-phase costs to evaluate parallel scalability meaningfully.

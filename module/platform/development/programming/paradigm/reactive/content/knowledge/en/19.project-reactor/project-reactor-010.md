@@ -1,43 +1,43 @@
-# Kết nối Reactor với Java Flow, CompletionStage và thư viện khác
+# Bridging Reactor with Java Flow, CompletionStage, and Other Libraries
 
-Một ứng dụng Java hiếm khi chỉ sử dụng một mô hình bất đồng bộ. Dự án có thể dùng Reactor cho pipeline chính, nhưng vẫn phải gọi API trả về CompletableFuture, tích hợp thư viện dựa trên java.util.concurrent.Flow, hoặc tiếp nhận publisher từ một thư viện khác. Khả năng kết nối các mô hình này quyết định liệu ứng dụng có giữ được backpressure, cancellation, xử lý lỗi và quyền sở hữu subscription qua các ranh giới hay không.
+A Java application rarely uses only a single asynchronous model. A project may use Reactor for its main pipeline while still having to call APIs returning `CompletableFuture`, integrate libraries built on `java.util.concurrent.Flow`, or consume a publisher from another library. How well these models are bridged determines whether the application preserves backpressure, cancellation, error handling, and subscription ownership across boundaries.
 
-Project Reactor cung cấp các điểm chuyển đổi để đưa những API bất đồng bộ phổ biến vào Mono và Flux, hoặc xuất dữ liệu Reactor cho thành phần bên ngoài. Khi tích hợp, cần xem xét cardinality, thời điểm bắt đầu công việc, cách truyền lỗi, khả năng hủy và chính sách điều tiết dữ liệu. Chuyển đổi kiểu dữ liệu chỉ là một phần; hợp đồng vòng đời giữa hai thư viện cũng cần được hiểu rõ.
+Project Reactor provides conversion points to bring common asynchronous APIs into `Mono` and `Flux`, or expose Reactor data to external components. When integrating, examine cardinality, when work starts, how errors propagate, cancellation capability, and data throttling policies. Type conversion is only part of the work; the lifecycle contract between the two libraries must also be understood clearly.
 
-## 1. Các mô hình bất đồng bộ trong Java
+## 1. Asynchronous Models in Java
 
-Những API thường gặp biểu diễn các dạng công việc khác nhau:
+Commonly encountered APIs represent different shapes of work:
 
-| API | Mô hình | Số kết quả | Điều tiết nhu cầu |
+| API | Model | Result Count | Demand Regulation |
 |---|---|---:|---|
-| Mono<T> | Reactor Publisher | 0 hoặc 1 | Reactive Streams |
-| Flux<T> | Reactor Publisher | 0 đến nhiều | Reactive Streams |
-| Flow.Publisher<T> | JDK Flow | 0 đến nhiều | Có Subscription.request(n) |
-| CompletionStage<T> | Kết quả hoàn tất bất đồng bộ | Một kết quả hoặc lỗi | Không có backpressure |
-| CompletableFuture<T> | Một implementation của CompletionStage | Một kết quả hoặc lỗi | Không có backpressure |
-| Callback API | Hàm callback được gọi khi có kết quả hoặc sự kiện | Tùy API | Tùy thư viện |
+| `Mono<T>` | Reactor Publisher | 0 or 1 | Reactive Streams |
+| `Flux<T>` | Reactor Publisher | 0 to many | Reactive Streams |
+| `Flow.Publisher<T>` | JDK Flow | 0 to many | Has `Subscription.request(n)` |
+| `CompletionStage<T>` | Asynchronous completion outcome | One result or error | No backpressure |
+| `CompletableFuture<T>` | An implementation of `CompletionStage` | One result or error | No backpressure |
+| Callback API | Callback function invoked on result or event | Depends on API | Depends on library |
 
-Mono và Flux tuân theo Reactive Streams. Flow.Publisher của JDK 9 trở lên có giao thức tương tự nhưng dùng các kiểu trong package java.util.concurrent.Flow. Hai hệ kiểu này có quan hệ về đặc tả nhưng không thể truyền trực tiếp cho nhau vì chữ ký Java khác package.
+`Mono` and `Flux` conform to Reactive Streams. `Flow.Publisher` from JDK 9+ shares a similar protocol, but uses types in the `java.util.concurrent.Flow` package. These two type systems are related by specification yet cannot be passed directly to each other because their Java signatures belong to different packages.
 
-CompletionStage biểu diễn một kết quả sẽ có trong tương lai. Nó phù hợp với một truy vấn bất đồng bộ hoặc một thao tác trả về một giá trị. Nó không biểu diễn chuỗi nhiều phần tử và không có cơ chế request từng phần tử như Reactive Streams.
+`CompletionStage` represents a single future result. It suits an asynchronous query or an operation returning one value. It does not represent a multi-element stream and has no per-element request mechanism like Reactive Streams.
 
-Khi chọn adapter, hãy bắt đầu bằng câu hỏi: API bên ngoài trả một kết quả, một chuỗi dữ liệu hay callback nhiều lần? Chọn đúng cardinality giúp tránh gom nhầm một stream thành một future hoặc biến một kết quả đơn thành một luồng không cần thiết.
+When choosing an adapter, start by asking: does the external API return one result, a stream of data, or repeated callbacks? Choosing the right cardinality avoids mistakenly collecting a stream into a future or turning a single result into an unnecessary stream.
 
-## 2. Kết nối với Java Flow
+## 2. Integrating with Java Flow
 
-Java 9 giới thiệu Flow.Publisher, Flow.Subscriber và Flow.Subscription trong java.util.concurrent.Flow. Giao thức này được thiết kế tương thích về mặt khái niệm với Reactive Streams: subscriber nhận subscription, yêu cầu số phần tử và có thể hủy.
+Java 9 introduced `Flow.Publisher`, `Flow.Subscriber`, and `Flow.Subscription` in `java.util.concurrent.Flow`. This protocol was designed to be conceptually compatible with Reactive Streams: the subscriber receives a subscription, requests an element count, and can cancel.
 
-Tuy nhiên, java.util.concurrent.Flow.Publisher<T> không phải cùng kiểu với org.reactivestreams.Publisher<T>. Khi thư viện bên ngoài chỉ cung cấp Java Flow, dùng adapter của Reactor để chuyển đổi.
+However, `java.util.concurrent.Flow.Publisher<T>` is not the same type as `org.reactivestreams.Publisher<T>`. When an external library provides only Java Flow, use Reactor's adapter to convert.
 
-Reactor cung cấp JdkFlowAdapter trong module adapter. Với phiên bản Reactor tương ứng, thêm dependency reactor-adapter cùng version với reactor-core:
+Reactor provides `JdkFlowAdapter` in the adapter module. For the matching Reactor version, add the `reactor-adapter` dependency with the same version as `reactor-core`:
 
     <dependency>
         <groupId>io.projectreactor</groupId>
         <artifactId>reactor-adapter</artifactId>
-        <!-- Version được quản lý bởi BOM hoặc dependencyManagement. -->
+        <!-- Version managed by BOM or dependencyManagement. -->
     </dependency>
 
-Ví dụ chuyển một Flow publisher thành Flux:
+Example converting a Flow publisher into a Flux:
 
     import java.util.concurrent.Flow;
     import reactor.adapter.JdkFlowAdapter;
@@ -48,7 +48,7 @@ Ví dụ chuyển một Flow publisher thành Flux:
     Flux<String> events =
         JdkFlowAdapter.flowPublisherToFlux(jdkPublisher);
 
-Sau chuyển đổi, pipeline có thể dùng các operator Reactor:
+After conversion, the pipeline can use Reactor operators:
 
     Flux<Event> processed =
         JdkFlowAdapter.flowPublisherToFlux(jdkClient.events())
@@ -57,7 +57,7 @@ Sau chuyển đổi, pipeline có thể dùng các operator Reactor:
             .publishOn(Schedulers.parallel())
             .map(this::enrich);
 
-Chiều ngược lại, khi một API cần Flow.Publisher, chuyển publisher Reactor bằng publisherToFlowPublisher:
+In the reverse direction, when an API expects a `Flow.Publisher`, convert a Reactor publisher using `publisherToFlowPublisher`:
 
     import java.util.concurrent.Flow;
     import reactor.adapter.JdkFlowAdapter;
@@ -70,25 +70,25 @@ Chiều ngược lại, khi một API cần Flow.Publisher, chuyển publisher R
 
     jdkConsumer.consume(flowPublisher);
 
-Adapter chuyển đổi giao thức và tín hiệu giữa hai hệ kiểu. Nó không biến một nguồn không hỗ trợ backpressure thành nguồn có khả năng phát chậm vật lý; khả năng điều tiết cuối cùng vẫn phụ thuộc publisher gốc.
+The adapter translates the protocol and signals between the two type systems. It does not turn a source lacking backpressure support into one capable of physically slowing down emission; actual throttling capability still depends on the underlying publisher.
 
-### 2.1. Điều cần kiểm tra khi chuyển Flow
+### 2.1. What to Check When Converting Flow
 
-Java Flow và Reactive Streams cùng có mô hình request(n), cancel, onNext, onError và onComplete. Tuy nhiên, khi tích hợp một thư viện cụ thể, cần xác minh:
+Java Flow and Reactive Streams both share the `request(n)`, `cancel`, `onNext`, `onError`, and `onComplete` model. Nonetheless, when integrating a specific library, verify:
 
-- Publisher có tuân thủ giao thức Flow và quy tắc nhu cầu hay không.
-- Việc gọi cancel() có dừng nguồn bên dưới hay chỉ ngừng chuyển tín hiệu đến subscriber.
-- Publisher có phát tín hiệu đồng thời không đúng hợp đồng hay không.
-- Lỗi được chuyển nguyên dạng hay được bọc bởi adapter.
-- Thư viện có yêu cầu một executor hoặc scheduler riêng không.
+- Whether the publisher adheres to the Flow protocol and demand rules.
+- Whether calling `cancel()` stops the underlying source or merely stops forwarding signals to the subscriber.
+- Whether the publisher emits signals concurrently in violation of the contract.
+- Whether errors are forwarded as-is or wrapped by the adapter.
+- Whether the library requires a dedicated executor or scheduler.
 
-Đừng tạo thêm một hàng đợi không giới hạn chỉ để nối hai API. Nếu nguồn có thể phát nhanh hơn downstream, xác định rõ buffer, drop, latest hoặc chính sách overflow ở ranh giới tích hợp.
+Do not introduce an unbounded queue just to bridge two APIs. If the source can emit faster than downstream, define explicit buffer, drop, latest, or overflow policies at the integration boundary.
 
-## 3. Chuyển CompletionStage và CompletableFuture thành Mono
+## 3. Converting CompletionStage and CompletableFuture into Mono
 
-CompletionStage<T> đại diện cho một kết quả bất đồng bộ đơn lẻ. Reactor có thể chuyển nó thành Mono<T> bằng Mono.fromCompletionStage.
+`CompletionStage<T>` represents a single asynchronous outcome. Reactor can convert it into `Mono<T>` via `Mono.fromCompletionStage`.
 
-Ví dụ:
+Example:
 
     import java.util.concurrent.CompletionStage;
     import reactor.core.publisher.Mono;
@@ -99,14 +99,14 @@ Ví dụ:
     Mono<User> userMono =
         Mono.fromCompletionStage(userStage);
 
-Kết quả stage được chuyển thành một trong các trường hợp:
+The stage outcome translates to one of the following cases:
 
-- Hoàn tất với giá trị: Mono phát một onNext, sau đó onComplete.
-- Hoàn tất với null: Mono không thể phát null theo Reactive Streams; adapter xem đây là kết quả rỗng.
-- Hoàn tất exceptionally: Mono phát onError.
-- Hủy stage hoặc future: hành vi phụ thuộc implementation và cách adapter được cấu hình.
+- Completes with a value: Mono emits one `onNext`, then `onComplete`.
+- Completes with `null`: Mono cannot emit `null` under Reactive Streams; the adapter treats this as an empty result.
+- Completes exceptionally: Mono emits `onError`.
+- Cancels stage or future: behavior depends on the implementation and how the adapter is configured.
 
-CompletableFuture<T> cũng là một CompletionStage<T>, vì vậy có thể dùng cùng adapter:
+`CompletableFuture<T>` is also a `CompletionStage<T>`, so the same adapter can be used:
 
     CompletableFuture<Inventory> future =
         inventoryClient.fetchAsync(sku);
@@ -114,20 +114,20 @@ CompletableFuture<T> cũng là một CompletionStage<T>, vì vậy có thể dù
     Mono<Inventory> inventory =
         Mono.fromFuture(future);
 
-Mono.fromFuture là lựa chọn thuận tiện khi API trả về CompletableFuture. Nếu API khai báo kiểu tổng quát CompletionStage, Mono.fromCompletionStage thể hiện đúng kiểu đầu vào hơn.
+`Mono.fromFuture` is a convenient option when an API returns `CompletableFuture`. If the API declares the general type `CompletionStage`, `Mono.fromCompletionStage` reflects the input type more accurately.
 
-### 3.1. Công việc bắt đầu trước hay sau subscribe?
+### 3.1. Does Work Start Before or After Subscribe?
 
-Nhiều API tạo CompletableFuture sẽ bắt đầu công việc ngay khi gọi phương thức:
+Many APIs that create a `CompletableFuture` start work immediately when the method is called:
 
     CompletableFuture<User> future =
         userClient.fetchUserAsync(userId);
 
     Mono<User> user = Mono.fromFuture(future);
 
-Trong trường hợp này, future đã được tạo trước khi subscriber đăng ký vào Mono. Mono chỉ bọc kết quả đang chạy; nó không làm cho thao tác bên ngoài trở nên lazy.
+In this case, the future was created before any subscriber subscribed to the Mono. The Mono merely wraps the in-progress result; it does not make the external operation lazy.
 
-Nếu muốn tạo một future mới cho mỗi subscription, hãy trì hoãn lời gọi API:
+If you want to create a new future for each subscription, defer the API call:
 
     Mono<User> user =
         Mono.defer(() ->
@@ -136,20 +136,20 @@ Nếu muốn tạo một future mới cho mỗi subscription, hãy trì hoãn l�
             )
         );
 
-Mỗi lần subscribe, supplier trong defer được gọi và tạo future tương ứng. Điều này quan trọng khi:
+On each subscribe, the supplier in `defer` is invoked and creates the corresponding future. This is important when:
 
-- Mỗi subscriber cần một request độc lập.
-- Có retry và muốn mỗi lần retry tạo thao tác mới.
-- Tham số hoặc context được xác định tại thời điểm subscribe.
-- Không muốn bắt đầu công việc nếu không có subscriber.
+- Each subscriber needs an independent request.
+- Retries are present and each retry must initiate a fresh operation.
+- Parameters or context are determined at subscribe time.
+- You do not want to start work when there is no subscriber.
 
-Không phải mọi CompletionStage đều lazy. Nếu stage đã được khởi chạy trước đó, bọc nó trong Mono.defer không thể quay ngược thời gian để trì hoãn công việc đã bắt đầu; phải trì hoãn cả lời gọi tạo stage.
+Not every `CompletionStage` is lazy. If a stage was already launched beforehand, wrapping it in `Mono.defer` cannot turn back time to delay already-started work; you must defer the call that creates the stage itself.
 
-### 3.2. Ánh xạ lỗi từ CompletionStage
+### 3.2. Mapping Errors from CompletionStage
 
-Khi stage hoàn tất exceptionally, Reactor chuyển lỗi thành onError. Một số implementation bọc lỗi gốc trong CompletionException hoặc ExecutionException. Khi phân loại lỗi, cần xem nguyên nhân gốc thay vì giả định kiểu exception luôn là kiểu domain ban đầu.
+When a stage completes exceptionally, Reactor converts the error into `onError`. Some implementations wrap the original error in `CompletionException` or `ExecutionException`. When classifying errors, inspect the root cause rather than assuming the exception type is always the original domain type.
 
-Có thể chuyển lỗi ở ranh giới:
+You can map errors at the boundary:
 
     Mono<User> user =
         Mono.fromCompletionStage(
@@ -157,29 +157,29 @@ Có thể chuyển lỗi ở ranh giới:
         )
         .onErrorMap(
             error -> new UserLookupException(
-                "Không thể tải người dùng",
+                "Unable to load user",
                 unwrapCompletionException(error)
             )
         );
 
-unwrapCompletionException trong ví dụ là hàm tiện ích của ứng dụng để lấy cause khi lỗi được bọc. Hãy giữ exception gốc làm cause để log và truy vết. Chỉ chuyển đổi các lỗi mà tầng hiện tại có đủ ngữ cảnh để phân loại.
+`unwrapCompletionException` in the example is an application helper to extract the cause when the error is wrapped. Preserve the original exception as the cause for logging and tracing. Only translate errors that the current layer has sufficient context to classify.
 
-## 4. Chuyển Mono thành CompletableFuture
+## 4. Converting Mono into CompletableFuture
 
-Khi thư viện hoặc interface bên ngoài yêu cầu CompletableFuture<T>, có thể chuyển Mono bằng toFuture():
+When an external library or interface requires `CompletableFuture<T>`, you can convert a Mono using `toFuture()`:
 
     Mono<User> userMono = userService.findById(userId);
 
     CompletableFuture<User> userFuture =
         userMono.toFuture();
 
-Việc gọi toFuture() đăng ký vào Mono để hoàn tất future. Future sẽ:
+Calling `toFuture()` subscribes to the Mono to complete the future. The future will:
 
-- Hoàn tất với giá trị khi Mono phát phần tử.
-- Hoàn tất với null nếu Mono hoàn tất rỗng.
-- Hoàn tất exceptionally nếu Mono phát lỗi.
+- Complete with the value when the Mono emits an element.
+- Complete with `null` if the Mono completes empty.
+- Complete exceptionally if the Mono emits an error.
 
-Khác biệt về empty cần được lưu ý: Reactive Streams không phát null qua onNext, còn CompletableFuture có thể hoàn tất với null. Nếu tầng gọi cần phân biệt rõ “không tìm thấy” với giá trị null, hãy chuyển sang kiểu kết quả tường minh, chẳng hạn Optional<T>:
+The difference regarding emptiness must be noted: Reactive Streams does not emit `null` via `onNext`, whereas `CompletableFuture` can complete with `null`. If the calling layer needs to clearly distinguish "not found" from a `null` value, map to an explicit result type such as `Optional<T>`:
 
     CompletableFuture<Optional<User>> userFuture =
         userService.findById(userId)
@@ -187,41 +187,41 @@ Khác biệt về empty cần được lưu ý: Reactive Streams không phát nu
             .defaultIfEmpty(Optional.empty())
             .toFuture();
 
-Khi cần chuyển cả một Flux thành future chứa danh sách, hãy gom dữ liệu trước:
+When you need to convert an entire `Flux` into a future containing a list, collect the data first:
 
     CompletableFuture<List<Event>> allEvents =
         eventService.events()
             .collectList()
             .toFuture();
 
-Việc collectList() chờ nguồn hoàn tất và giữ các phần tử trong bộ nhớ. Không dùng cách này cho stream vô hạn hoặc luồng có kích thước không giới hạn; trong trường hợp đó, tiếp tục xử lý dưới dạng publisher hoặc ghi dữ liệu theo từng phần.
+`collectList()` waits for the source to complete and holds elements in memory. Do not use this approach for infinite streams or streams of unbounded size; in those cases, continue processing as a publisher or write data incrementally.
 
-### 4.1. Cancellation hai chiều
+### 4.1. Bidirectional Cancellation
 
-Khi chuyển Mono thành CompletableFuture, future đại diện cho subscription đã được tạo. Nếu caller hủy future, adapter Reactor có thể truyền cancellation về subscription. Ngược lại, khi subscriber hủy một Mono được tạo từ CompletableFuture, Reactor có thể yêu cầu hủy future bên dưới nếu future hỗ trợ và adapter không được cấu hình để bỏ qua cancellation.
+When converting a Mono into a `CompletableFuture`, the future represents the created subscription. If the caller cancels the future, the Reactor adapter can propagate cancellation to the subscription. Conversely, when a subscriber cancels a Mono created from a `CompletableFuture`, Reactor can request canceling the underlying future if the future supports it and the adapter is not configured to suppress cancellation.
 
-Tuy nhiên, cancellation không đồng nghĩa thao tác bên ngoài chắc chắn đã dừng:
+However, cancellation does not mean the external operation has definitely stopped:
 
-- CompletableFuture.cancel() thay đổi trạng thái future và có thể yêu cầu hủy công việc.
-- Công việc đang chạy chỉ dừng nếu implementation hợp tác với cancellation hoặc interruption.
-- Request đã đến server từ xa có thể vẫn được xử lý.
-- Một CompletionStage tổng quát không nhất thiết có API hủy.
+- `CompletableFuture.cancel()` changes future state and may request task cancellation.
+- Running work only stops if the implementation cooperates with cancellation or interruption.
+- A request that has already reached a remote server may still be processed.
+- A general `CompletionStage` does not necessarily expose a cancel API.
 
-Các factory từ future và completion stage có overload cho phép cấu hình việc bỏ qua cancellation của nguồn. Dùng tùy chọn suppress cancellation khi future được chia sẻ hoặc thuộc quyền sở hữu của thành phần khác. Không hủy một future dùng chung chỉ vì một subscriber không còn quan tâm đến kết quả.
+Factory methods from futures and completion stages provide overloads to configure suppressing cancellation of the source. Use the suppress-cancellation option when a future is shared or owned by another component. Do not cancel a shared future merely because one subscriber is no longer interested in the result.
 
-## 5. Chọn đúng ranh giới cancellation và quyền sở hữu
+## 5. Choosing the Right Cancellation Boundary and Ownership
 
-Khi bọc một future, cần xác định ai sở hữu nó:
+When wrapping a future, identify who owns it:
 
-| Trường hợp | Cách xử lý |
+| Case | Handling |
 |---|---|
-| Future được tạo riêng cho một subscription | Cho phép cancellation truyền xuống nếu API hỗ trợ |
-| Future được chia sẻ giữa nhiều subscriber | Không để một subscriber hủy công việc của tất cả bên còn lại |
-| Future được quản lý bởi component bên ngoài | Thống nhất rõ ai có quyền cancel |
-| Future đại diện một side effect đã gửi đến server | Xem cancellation là ngừng chờ; không giả định rollback |
-| Future chỉ là phép tính có thể dừng an toàn | Có thể truyền cancellation và kiểm tra trạng thái dừng |
+| Future created exclusively for one subscription | Allow cancellation to propagate down if API supports it |
+| Future shared among multiple subscribers | Do not let one subscriber cancel work for all remaining parties |
+| Future managed by an external component | Agree explicitly on who has authority to cancel |
+| Future represents a side effect already sent to a server | Treat cancellation as stopping waiting; do not assume rollback |
+| Future is purely a safely stoppable computation | Can propagate cancellation and check stopped status |
 
-Ví dụ future được chia sẻ:
+Example of a shared future:
 
     CompletableFuture<Configuration> sharedLoad =
         configurationClient.loadOnce();
@@ -229,13 +229,13 @@ Ví dụ future được chia sẻ:
     Mono<Configuration> configuration =
         Mono.fromFuture(sharedLoad, true);
 
-Ở overload này, tham số true yêu cầu adapter bỏ qua việc hủy future bên dưới khi Mono bị cancel. Điều đó tránh để một subscriber làm hỏng công việc mà các subscriber khác còn cần. Đổi lại, công việc có thể tiếp tục dù subscriber hiện tại đã hủy; component sở hữu future phải chịu trách nhiệm vòng đời của nó.
+In this overload, the `true` parameter tells the adapter to suppress canceling the underlying future when the Mono is canceled. That prevents one subscriber from disrupting work that other subscribers still need. In exchange, the work may continue even though the current subscriber canceled; the component owning the future remains responsible for its lifecycle.
 
-Nếu cần một thao tác riêng cho từng subscriber, không dùng future chia sẻ. Tạo future bên trong defer và để subscription sở hữu thao tác đó.
+If an independent operation is needed per subscriber, do not use a shared future. Create the future inside `defer` and let the subscription own that operation.
 
-## 6. Kết hợp CompletionStage với các operator Reactor
+## 6. Combining CompletionStage with Reactor Operators
 
-Sau khi chuyển stage thành Mono, có thể kết hợp nó với các nguồn reactive khác bằng operator:
+After converting a stage into a Mono, you can combine it with other reactive sources using operators:
 
     Mono<Order> order =
         orderRepository.findById(orderId);
@@ -250,9 +250,9 @@ Sau khi chuyển stage thành Mono, có thể kết hợp nó với các nguồn
     Mono<OrderView> view =
         order.zipWith(customer, OrderView::new);
 
-zipWith chờ cả hai Mono có giá trị rồi kết hợp. Nếu một nguồn empty, kết quả zip cũng có thể empty; nếu một nguồn lỗi, lỗi được truyền theo semantics của operator.
+`zipWith` waits for both Monos to produce values and then combines them. If either source is empty, the zip result can also be empty; if either source errors, the error propagates according to the operator's semantics.
 
-Có thể dùng flatMap khi kết quả stage phụ thuộc vào phần tử của publisher:
+You can use `flatMap` when the stage result depends on each element of a publisher:
 
     Flux<EnrichedOrder> enriched =
         orders.flatMap(order ->
@@ -265,32 +265,32 @@ Có thể dùng flatMap khi kết quả stage phụ thuộc vào phần tử c�
             16
         );
 
-Tham số concurrency giới hạn số thao tác customer đang được thực hiện đồng thời qua inner publisher. Nếu mỗi lời gọi tạo future ngay trong mapper, thao tác tương ứng bắt đầu khi mapper được gọi. Giới hạn concurrency của flatMap giúp giới hạn số inner publisher được xử lý đồng thời; không nên tạo future trước ở một nơi khác rồi mới đưa chúng vào pipeline nếu muốn giới hạn thời điểm bắt đầu.
+The concurrency parameter bounds how many customer operations run concurrently via inner publishers. If each call creates a future directly inside the mapper, the corresponding operation starts when the mapper is invoked. `flatMap`'s concurrency limit bounds how many inner publishers are active simultaneously; do not pre-create futures elsewhere and feed them into the pipeline if you want to bound start timing.
 
-## 7. Tích hợp publisher từ thư viện Reactive Streams khác
+## 7. Integrating Publishers from Other Reactive Streams Libraries
 
-Nhiều thư viện Java cung cấp kiểu org.reactivestreams.Publisher<T>. Vì Flux và Mono cũng triển khai giao diện này, có thể chuyển đổi bằng các factory:
+Many Java libraries expose `org.reactivestreams.Publisher<T>`. Because `Flux` and `Mono` also implement this interface, you can convert using factories:
 
     org.reactivestreams.Publisher<Message> external =
         messagingClient.receive();
 
     Flux<Message> messages = Flux.from(external);
 
-Nếu chỉ cần tối đa một phần tử:
+If at most one element is needed:
 
     Mono<Message> firstMessage = Mono.from(external);
 
-Flux.from giữ chuỗi phần tử của publisher. Mono.from biểu diễn tối đa một phần tử; nó phù hợp khi chỉ cần phần tử đầu tiên và chấp nhận việc dừng subscription sau đó. Nếu cần xử lý toàn bộ chuỗi, không dùng Mono.from vì các phần tử còn lại không thuộc kết quả Mono.
+`Flux.from` preserves the publisher's stream of elements. `Mono.from` represents at most one element; it is appropriate when only the first element is needed and stopping the subscription afterward is acceptable. If the entire stream must be processed, do not use `Mono.from` because remaining elements do not belong in the Mono result.
 
-Nếu thư viện trả về kiểu riêng nhưng có adapter Reactive Streams, ưu tiên adapter chính thức của thư viện. Ví dụ, các hệ sinh thái như RxJava, Akka/Pekko hoặc thư viện messaging có thể cung cấp cầu nối riêng. Adapter chính thức thường hiểu rõ hơn cách chuyển backpressure, scheduler, lỗi và cancellation so với việc tự viết một hàng đợi callback.
+If a library returns its own type yet offers a Reactive Streams adapter, prefer the library's official adapter. For instance, ecosystems like RxJava, Akka/Pekko, or messaging libraries often provide dedicated bridges. Official adapters typically understand better how to translate backpressure, schedulers, errors, and cancellation than a hand-rolled callback queue.
 
-Khi dùng RxJava, cần phân biệt kiểu hỗ trợ backpressure như Flowable với kiểu không có backpressure như Observable. Chuyển một Observable thành Flux không tự tạo ra khả năng tạm dừng nguồn; cần chọn chính sách buffer, drop hoặc giới hạn ở adapter tương ứng.
+When using RxJava, distinguish backpressure-aware types like `Flowable` from non-backpressured types like `Observable`. Converting an `Observable` into a `Flux` does not create the ability to pause the source; choose the appropriate buffer, drop, or limit policy in the corresponding adapter.
 
-## 8. Tích hợp callback API bằng create và push
+## 8. Integrating Callback APIs with create and push
 
-Không phải thư viện nào cũng trả Publisher hoặc CompletionStage. Một API cũ có thể nhận callback khi có dữ liệu. Reactor cung cấp Flux.create, Flux.push và Mono.create để chuyển callback thành publisher.
+Not every library returns a Publisher or CompletionStage. A legacy API might accept callbacks when data arrives. Reactor provides `Flux.create`, `Flux.push`, and `Mono.create` to turn callbacks into publishers.
 
-Ví dụ API callback chỉ trả một kết quả:
+Example of a callback API returning a single result:
 
     Mono<Profile> profile =
         Mono.create(sink ->
@@ -301,7 +301,7 @@ Ví dụ API callback chỉ trả một kết quả:
             )
         );
 
-Với callback có thể phát nhiều sự kiện:
+With a callback that can emit multiple events:
 
     import reactor.core.publisher.FluxSink;
 
@@ -315,26 +315,26 @@ Với callback có thể phát nhiều sự kiện:
             );
         }, FluxSink.OverflowStrategy.ERROR);
 
-Đoạn mã minh họa việc đăng ký listener khi có subscriber và tháo listener khi subscription bị dispose. Trong thực tế, cần bảo đảm listener có kiểu callback tương thích, xử lý lỗi từ API, và không gọi next sau khi sink đã kết thúc.
+The snippet illustrates registering a listener when a subscriber arrives and removing the listener when the subscription is disposed. In practice, ensure the listener has a compatible callback signature, handle errors from the API, and avoid calling `next` after the sink has terminated.
 
-Flux.create phù hợp khi callback có thể được gọi từ nhiều thread hoặc có thể phát nhiều phần tử theo cơ chế push. Flux.push phù hợp hơn khi nguồn phát tuần tự từ một thread. Nếu không chỉ định chiến lược, Flux.create mặc định buffer tín hiệu đang chờ; với nguồn không thể tạm dừng, buffer không giới hạn có thể làm tăng bộ nhớ liên tục. Ví dụ dùng OverflowStrategy.ERROR để biến tình trạng vượt khả năng tiếp nhận thành lỗi có thể quan sát và xử lý.
+`Flux.create` fits when callbacks may be invoked from multiple threads or emit multiple elements in push style. `Flux.push` fits better when the source emits sequentially from a single thread. If no strategy is specified, `Flux.create` buffers pending signals by default; for sources that cannot pause, unbounded buffering can grow memory continuously. The example uses `OverflowStrategy.ERROR` to turn exceeding reception capacity into an observable, handleable error.
 
-Không giữ listener toàn cục cho tất cả subscriber nếu mỗi subscription cần vòng đời riêng. Nếu listener được chia sẻ, hãy dùng một cơ chế chia sẻ có chủ đích và quản lý việc đăng ký/hủy theo số subscriber.
+Do not hold a global listener shared across all subscribers if each subscription needs its own lifecycle. If a listener is shared, use an intentional sharing mechanism and manage registration/unregistration by subscriber count.
 
-## 9. Scheduler và ranh giới thread
+## 9. Schedulers and Thread Boundaries
 
-Adapter không tự động làm mọi callback chạy trên scheduler mong muốn. Một CompletionStage có thể hoàn tất trên thread của HTTP client, ForkJoinPool hoặc executor do thư viện chọn. Khi pipeline cần chuyển sang scheduler khác, dùng publishOn hoặc subscribeOn đúng vị trí.
+Adapters do not automatically make every callback run on your desired scheduler. A `CompletionStage` may complete on an HTTP client thread, `ForkJoinPool`, or an executor chosen by the library. When a pipeline needs to switch to another scheduler, use `publishOn` or `subscribeOn` in the right place.
 
-Ví dụ:
+Example:
 
     Mono<Result> result =
         Mono.fromCompletionStage(client.calculateAsync(input))
             .publishOn(Schedulers.parallel())
             .map(this::cpuIntensiveTransform);
 
-publishOn chuyển việc xử lý các tín hiệu downstream phía sau nó sang scheduler đã chọn. Nó không nhất thiết thay đổi executor mà CompletionStage dùng để hoàn tất công việc.
+`publishOn` moves processing of downstream signals after it to the chosen scheduler. It does not necessarily change which executor the `CompletionStage` uses to complete its work.
 
-Nếu gọi API blocking, hãy đưa lời gọi đó lên boundedElastic:
+If calling a blocking API, move that call onto `boundedElastic`:
 
     Mono<Document> document =
         Mono.fromCallable(
@@ -342,13 +342,13 @@ Nếu gọi API blocking, hãy đưa lời gọi đó lên boundedElastic:
         )
         .subscribeOn(Schedulers.boundedElastic());
 
-Không dùng publishOn sau một lời gọi blocking đã chạy trên event loop để giả định lời gọi blocking được chuyển đi; phải đặt subscribeOn quanh nguồn blocking để thay đổi nơi supplier được thực thi.
+Do not place `publishOn` after a blocking call that already ran on the event loop assuming it offloads the blocking call; place `subscribeOn` around the blocking source to change where the supplier executes.
 
-## 10. Context không tự động vượt qua mọi adapter
+## 10. Context Does Not Automatically Cross Every Adapter
 
-Reactor Context gắn với subscription và được các operator Reactor truy cập bằng deferContextual hoặc transformDeferredContextual. Một thư viện bên ngoài hoặc callback trên thread riêng không mặc nhiên biết Context đó.
+Reactor Context is attached to a subscription and accessed by Reactor operators via `deferContextual` or `transformDeferredContextual`. An external library or a callback on a separate thread does not inherently know about that Context.
 
-Ví dụ lấy correlation ID trước khi gọi CompletionStage:
+Example reading a correlation ID before invoking a `CompletionStage`:
 
     Mono<Response> response =
         Mono.deferContextual(context -> {
@@ -367,41 +367,41 @@ Ví dụ lấy correlation ID trước khi gọi CompletionStage:
         context.put("correlationId", "req-42")
     );
 
-Cần truyền metadata tường minh vào API bên ngoài nếu API đó cần dùng trong callback hoặc request. Không giả định ThreadLocal, MDC hoặc Reactor Context sẽ tự động xuất hiện trên thread do thư viện khác quản lý.
+Pass metadata explicitly into external APIs if they need it inside callbacks or requests. Do not assume `ThreadLocal`, MDC, or Reactor Context will automatically appear on threads managed by another library.
 
-Nếu ứng dụng dùng cơ chế context propagation của Reactor và thư viện tích hợp tương ứng, hãy cấu hình theo hướng dẫn của phiên bản đang dùng. Dù có propagation, vẫn nên phân biệt metadata gắn với subscription với trạng thái toàn cục của thread.
+If your application uses Reactor's context propagation mechanism and compatible library integrations, configure it per your version's guide. Even with propagation, keep subscription-scoped metadata distinct from global thread state.
 
-## 11. Backpressure qua ranh giới tích hợp
+## 11. Backpressure Across Integration Boundaries
 
-Khi cả hai phía hỗ trợ Reactive Streams hoặc Java Flow, adapter có thể chuyển tiếp nhu cầu giữa các subscription. Nhưng khi nối với CompletionStage hoặc callback API, không có nhu cầu từng phần tử để truyền xuống.
+When both sides support Reactive Streams or Java Flow, the adapter can forward demand between subscriptions. However, when bridging to `CompletionStage` or callback APIs, there is no per-element demand to propagate down.
 
-| Ranh giới | Hành vi điều tiết |
+| Boundary | Throttling Behavior |
 |---|---|
-| Reactor ↔ Java Flow | Có thể chuyển tiếp request/cancel qua adapter |
-| Reactor ↔ Reactive Streams Publisher | Dùng trực tiếp hợp đồng Publisher/Subscriber |
-| Reactor ↔ CompletionStage | Một kết quả; không có request(n) |
-| Reactor ↔ Callback push API | Cần buffer, drop, latest hoặc cơ chế pause riêng |
-| Reactor ↔ API blocking | Điều tiết số tác vụ đồng thời và thread thực thi |
+| Reactor ↔ Java Flow | Can forward `request`/`cancel` through the adapter |
+| Reactor ↔ Reactive Streams Publisher | Uses the Publisher/Subscriber contract directly |
+| Reactor ↔ CompletionStage | Single result; no `request(n)` |
+| Reactor ↔ Callback push API | Needs buffer, drop, latest, or dedicated pause mechanism |
+| Reactor ↔ Blocking API | Throttle concurrent tasks and execution threads |
 
-Một Mono bọc future chỉ có một kết quả nên không cần backpressure theo số phần tử. Nhưng nếu hàng nghìn future được tạo đồng thời, ứng dụng vẫn có thể cạn connection, thread hoặc bộ nhớ. Hãy giới hạn concurrency ở nơi tạo thao tác, dùng rate limiter hoặc semaphore phù hợp và áp dụng timeout theo deadline nghiệp vụ.
+A Mono wrapping a future has only one result and therefore does not need element-count backpressure. Yet if thousands of futures are created concurrently, the application can still exhaust connections, threads, or memory. Limit concurrency where operations are created, use an appropriate rate limiter or semaphore, and apply timeouts matching business deadlines.
 
-Với callback stream không thể tạm dừng, Flux.create có thể dùng overflow strategy. Chọn chính sách dựa trên ý nghĩa dữ liệu:
+With push callback streams that cannot pause, `Flux.create` can use an overflow strategy. Choose a policy based on data semantics:
 
-- Buffer nếu cần giữ dữ liệu trong tải đột biến và có giới hạn rõ.
-- Drop nếu một số sự kiện có thể bỏ.
-- Latest nếu chỉ cần trạng thái mới nhất.
-- Error nếu overflow biểu thị vi phạm giới hạn cần xử lý.
+- Buffer if data must be kept during bursty load and clear bounds exist.
+- Drop if some events can be discarded.
+- Latest if only the latest state matters.
+- Error if overflow represents a limit violation that must be handled.
 
-## 12. Lỗi và cancellation khi kết hợp nhiều mô hình
+## 12. Errors and Cancellation When Combining Multiple Models
 
-Khi kết nối các API, hãy xác định cách mỗi loại lỗi đi vào pipeline:
+When connecting APIs, identify how each kind of error enters the pipeline:
 
-- CompletionStage exceptional completion trở thành onError.
-- Publisher Reactive Streams hoặc Flow phát onError.
-- Callback API cần gọi nhánh error của sink.
-- Exception đồng bộ khi tạo publisher cần được chuyển thành tín hiệu lỗi bằng defer, fromCallable hoặc factory phù hợp.
+- `CompletionStage` exceptional completion becomes `onError`.
+- Reactive Streams or Flow Publishers emit `onError`.
+- Callback APIs must call the sink's error branch.
+- Synchronous exceptions thrown when creating a publisher must be turned into error signals via `defer`, `fromCallable`, or an appropriate factory.
 
-Ví dụ bắt cả lỗi đồng bộ khi tạo stage và lỗi bất đồng bộ khi stage hoàn tất:
+Example catching both synchronous stage-creation errors and asynchronous stage-completion errors:
 
     Mono<User> user =
         Mono.defer(() ->
@@ -415,13 +415,13 @@ Ví dụ bắt cả lỗi đồng bộ khi tạo stage và lỗi bất đồng b
             error -> userCache.find(userId)
         );
 
-defer đưa lỗi phát sinh đồng bộ từ fetchAsync vào trong quá trình subscribe của Reactor. timeout giới hạn thời gian chờ tín hiệu và hủy upstream khi hết hạn. Việc thao tác từ xa thực sự dừng vẫn phụ thuộc client và server hỗ trợ cancellation đến đâu.
+`defer` brings synchronous errors thrown by `fetchAsync` into Reactor's subscription lifecycle. `timeout` bounds how long to wait for a signal and cancels upstream when expired. Whether the remote operation actually stops still depends on how well the client and server support cancellation.
 
-Không chuyển mọi exception thành empty bằng onErrorComplete nếu tầng gọi cần phân biệt “không có dữ liệu” với “dịch vụ thất bại”. Giữ nguyên hoặc ánh xạ lỗi theo hợp đồng nghiệp vụ.
+Do not turn all exceptions into empty via `onErrorComplete` if callers need to distinguish "no data" from "service failed." Preserve or map errors according to the business contract.
 
-## 13. Ví dụ tổng hợp: dùng CompletionStage trong pipeline Reactor
+## 13. Comprehensive Example: Using CompletionStage in a Reactor Pipeline
 
-Giả sử một hệ thống đọc đơn hàng bằng Reactor, gọi dịch vụ hồ sơ khách hàng trả về CompletionStage, rồi lưu kết quả qua reactive repository:
+Suppose a system reads orders with Reactor, calls a customer profile service returning `CompletionStage`, and persists or returns enriched views through reactive repositories:
 
     record Order(String id, String customerId) {}
     record Customer(String id, String name) {}
@@ -451,29 +451,29 @@ Giả sử một hệ thống đọc đơn hàng bằng Reactor, gọi dịch v�
                 12
             );
 
-Trong pipeline này:
+In this pipeline:
 
-1. Repository phát đơn hàng theo kiểu Flux.
-2. flatMap tạo một inner Mono cho từng đơn hàng và giới hạn tối đa 12 thao tác đồng thời.
-3. defer tạo CompletionStage khi inner Mono được subscribe.
-4. Stage được chuyển thành Mono để có thể dùng map, timeout và onErrorResume.
-5. Nếu dịch vụ hồ sơ gặp lỗi thuộc loại được phép fallback, cache cung cấp kết quả thay thế.
-6. Các lỗi khác tiếp tục truyền xuống downstream.
+1. Repository emits orders as a `Flux`.
+2. `flatMap` creates an inner `Mono` per order and limits concurrent operations to at most 12.
+3. `defer` creates the `CompletionStage` when the inner `Mono` is subscribed to.
+4. The stage is converted into a `Mono` so `map`, `timeout`, and `onErrorResume` can be applied.
+5. If the profile service fails with a fallback-eligible error, the cache provides a substitute result.
+6. Other errors continue propagating downstream.
 
-Ví dụ giả định repository và cache đều trả publisher Reactor, còn fetchAsync trả CompletionStage. Trong production cần xác định timeout phù hợp, loại lỗi có thể fallback, hành vi cancellation của HTTP client và tính nhất quán dữ liệu giữa cache với dịch vụ chính.
+This example assumes the repository and cache both return Reactor publishers, whereas `fetchAsync` returns a `CompletionStage`. In production, define appropriate timeouts, eligible fallback error types, HTTP client cancellation behavior, and data consistency between the cache and primary service.
 
-## 14. Kiểm thử adapter và hợp đồng tích hợp
+## 14. Testing Adapters and Integration Contracts
 
-Nên kiểm thử hành vi quan sát được ở hai phía của adapter:
+Verify observable behavior on both sides of the adapter:
 
-- Giá trị thành công được chuyển đúng kiểu.
-- CompletionStage lỗi được chuyển thành onError.
-- Empty Mono được chuyển thành null khi dùng toFuture, hoặc thành Optional nếu đã ánh xạ.
-- Cancellation có truyền xuống nguồn theo cấu hình không.
-- Callback listener được tháo khi subscription bị hủy.
-- Backpressure hoặc overflow được xử lý theo chính sách đã chọn.
+- Success values are converted with the right types.
+- Errored `CompletionStage` becomes `onError`.
+- Empty `Mono` converts to `null` when using `toFuture`, or `Optional` if mapped.
+- Cancellation propagates to the source as configured.
+- Callback listeners are removed when the subscription is canceled.
+- Backpressure or overflow is handled per the selected policy.
 
-Ví dụ kiểm thử CompletionStage thành công:
+Example testing a successful `CompletionStage`:
 
     CompletableFuture<String> future =
         CompletableFuture.completedFuture("ready");
@@ -482,7 +482,7 @@ Ví dụ kiểm thử CompletionStage thành công:
         .expectNext("ready")
         .verifyComplete();
 
-Kiểm thử lỗi:
+Testing an error:
 
     CompletableFuture<String> failed =
         new CompletableFuture<>();
@@ -494,22 +494,22 @@ Kiểm thử lỗi:
         .expectError(IllegalStateException.class)
         .verify();
 
-Kiểm thử Java Flow nên dùng publisher kiểm thử hoặc publisher mẫu có thể ghi nhận request và cancel. Xác nhận số phần tử được yêu cầu, tín hiệu terminal và cancellation ở đúng ranh giới. Với callback API, dùng cờ hoặc mock để xác nhận đăng ký listener một lần và tháo listener khi cancel.
+Java Flow tests should use a test publisher or sample publisher that can record `request` and `cancel`. Verify requested element counts, terminal signals, and cancellation at the exact boundary. For callback APIs, use a flag or mock to verify the listener is registered once and removed upon cancel.
 
-## 15. Checklist trước khi tích hợp thư viện khác
+## 15. Checklist Before Integrating Another Library
 
-Trước khi nối một API ngoài vào Reactor, hãy xác định:
+Before connecting an external API into Reactor, verify:
 
-1. API trả một giá trị, một chuỗi phần tử hay callback nhiều lần?
-2. Kiểu của nó là Flow Publisher, Reactive Streams Publisher, CompletionStage hay callback riêng?
-3. Có adapter chính thức và dependency tương ứng không?
-4. Công việc bắt đầu khi gọi API hay khi subscribe?
-5. Cancellation có truyền xuống nguồn không, và nguồn có thực sự dừng được không?
-6. Lỗi đồng bộ và lỗi bất đồng bộ được chuyển thành onError như thế nào?
-7. Backpressure được hỗ trợ, bị mất hay phải thay bằng buffer/drop/latest?
-8. Callback và future hoàn tất trên thread nào; có cần chuyển scheduler không?
-9. Context, correlation ID và security metadata có được truyền tường minh không?
-10. Ai sở hữu tài nguyên và subscription khi caller hủy hoặc ứng dụng shutdown?
-11. Kiểm thử đã xác nhận thành công, lỗi, empty, cancellation và overflow chưa?
+1. Does the API return a single value, a stream of elements, or repeated callbacks?
+2. Is its type a Flow Publisher, Reactive Streams Publisher, `CompletionStage`, or custom callback?
+3. Is there an official adapter and corresponding dependency?
+4. Does work start when calling the API or upon subscribing?
+5. Does cancellation propagate to the source, and can the source actually stop?
+6. How are synchronous and asynchronous errors converted into `onError`?
+7. Is backpressure supported, lost, or replaced by buffer/drop/latest?
+8. On which thread do callbacks and futures complete; is a scheduler switch needed?
+9. Are Context, correlation ID, and security metadata passed explicitly?
+10. Who owns resources and subscriptions when the caller cancels or the application shuts down?
+11. Do tests verify success, error, empty, cancellation, and overflow?
 
-Kết nối Reactor với Java Flow, CompletionStage và thư viện khác cho phép một ứng dụng dùng chung một pipeline xử lý mà vẫn tận dụng các API hiện có. Để tích hợp an toàn, cần giữ rõ khác biệt giữa stream có backpressure và kết quả đơn, giữa cancellation của subscription và việc dừng tác vụ bên ngoài, cũng như giữa assembly và thời điểm công việc thực sự bắt đầu. Adapter đúng kết hợp với chính sách về lỗi, scheduler, context và quyền sở hữu sẽ giúp các ranh giới bất đồng bộ dễ kiểm soát và kiểm thử hơn.
+Bridging Reactor with Java Flow, `CompletionStage`, and other libraries lets an application use one unified processing pipeline while still leveraging existing APIs. To integrate safely, keep clear distinctions between backpressured streams and single outcomes, between subscription cancellation and stopping external tasks, and between assembly and when work actually starts. The right adapters combined with policies for errors, schedulers, context, and ownership make asynchronous boundaries far easier to control and test.

@@ -1,48 +1,48 @@
-# Feature variants và công bố tính năng tùy chọn trong Gradle
+# Feature Variants and Publishing Optional Features in Gradle
 
-## 1. Vấn đề: một thư viện có nhiều tính năng, nhưng không phải ai cũng cần tất cả
+## 1. The Problem: A Library Has Multiple Features, Yet Not Everyone Needs All of Them
 
-Giả sử bạn phát triển thư viện Java tên `library` gồm một API cốt lõi và một tính năng mở rộng `jsonSupport`. Ứng dụng A chỉ cần API cốt lõi; ứng dụng B muốn bật tính năng JSON và các dependency riêng của nó. Nếu dồn mọi class và dependency vào `main`, người dùng không cần JSON vẫn phải nhận thêm các thư viện đi kèm. Nếu tách hoàn toàn thành nhiều module độc lập, đôi khi build/publication phức tạp hơn mức cần thiết.
+Suppose you develop a Java library named `library` containing a core API and an optional `jsonSupport` extension. Application A only needs the core API; Application B wants to enable JSON support along with its own dependencies. If you lump every class and dependency into `main`, users who do not need JSON still pull in all the extra libraries. If you split everything completely into many independent modules, builds and publishing sometimes become more complex than necessary.
 
-**Gradle feature variants** giải quyết trường hợp này: một **Java library component** có thể công bố **nhiều biến thể tính năng** với source set, artifact, dependency graph và **capability** riêng. Consumer yêu cầu feature qua capability để chỉ lấy phần họ cần.
+**Gradle feature variants** solve this case: a single **Java library component** can publish **multiple feature variants** with dedicated source sets, artifacts, dependency graphs, and **capabilities**. Consumers request the feature by capability to pull only the parts they need.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Hiểu **component**, **variant**, **attribute**, **capability** và sự khác nhau giữa feature variant với một Maven optional dependency.
-- Tạo feature bằng `java { registerFeature("jsonSupport") { usingSourceSet(...) } }` trong `build.gradle.kts`.
-- Dùng đúng các configuration như `jsonSupportApi`, `jsonSupportImplementation` và `jsonSupportRuntimeOnly`.
-- Để consumer chọn **main library** và **optional feature** thông qua `requireCapability(...)`.
-- Phân biệt feature chỉ cần lúc chạy (runtime-only) với feature có API mà mã nguồn consumer import trực tiếp.
-- Publish bằng `maven-publish`/`ivy-publish`, hiểu tại sao **Gradle Module Metadata (`.module`)** giữ đầy đủ feature model còn **Maven POM** chỉ biểu diễn một phần.
-- Kiểm tra variants/capabilities/artifacts và xử lý các lỗi `No matching variant`, capability không tồn tại, xung đột capability, thiếu feature JAR và dependency bắc cầu.
-- Thiết kế feature tùy chọn có khả năng tái lập và test trong project cùng build lẫn consumer ngoài build.
+- Understand **component**, **variant**, **attribute**, **capability**, and how a feature variant differs from a Maven optional dependency.
+- Create a feature using `java { registerFeature("jsonSupport") { usingSourceSet(...) } }` in `build.gradle.kts`.
+- Use configurations like `jsonSupportApi`, `jsonSupportImplementation`, and `jsonSupportRuntimeOnly` properly.
+- Let consumers select both the **main library** and the **optional feature** via `requireCapability(...)`.
+- Distinguish a runtime-only feature from a feature whose API is imported directly in consumer source code.
+- Publish with `maven-publish`/`ivy-publish`, understanding why **Gradle Module Metadata (`.module`)** preserves the full feature model while **Maven POM** represents only part of it.
+- Inspect variants/capabilities/artifacts and troubleshoot `No matching variant`, missing capabilities, capability conflicts, missing feature JARs, and transitive dependencies.
+- Design reproducible optional features and test them both within the same build and from external consumer builds.
 
-Các ví dụ chạy bằng **Gradle Kotlin DSL**, JDK 17+ và Gradle Wrapper. Để độc lập với Internet, ví dụ chính dùng **Java chuẩn, không tải thư viện ngoài**; một ví dụ riêng cho thấy cách gắn Jackson khi thực sự cần JSON serialization.
+Examples use **Gradle Kotlin DSL**, JDK 17+, and Gradle Wrapper. To remain independent of the internet, the primary example uses **standard Java with no external libraries downloaded**; a separate example shows how to attach Jackson when real JSON serialization is needed.
 
-## 2. Năm khái niệm cốt lõi
+## 2. Five Core Concepts
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Component** | `org.example:library:1.0` | Một thư viện/phần mềm với danh tính module hoặc project component. |
-| **Variant** | `apiElements`, `runtimeElements`, `jsonSupportApiElements`, `jsonSupportRuntimeElements` | Cách component cung cấp API/runtime/artifact/dependencies cho những nhu cầu tiêu thụ khác nhau. |
-| **Attribute** | `org.gradle.usage=java-api` hoặc `java-runtime` | Đặc tính giúp Gradle so khớp variant với consumer. |
-| **Capability** | `org.example:library-json-support:1.0` | Khả năng/tính năng mà variant cung cấp; consumer có thể yêu cầu một capability cụ thể. |
-| **Artifact** | JAR chính, JAR feature với classifier | File vật lý được Gradle cung cấp sau khi chọn variant. |
+| **Component** | `org.example:library:1.0` | A library/software unit identified as a module or project component. |
+| **Variant** | `apiElements`, `runtimeElements`, `jsonSupportApiElements`, `jsonSupportRuntimeElements` | A way a component provides API/runtime/artifacts/dependencies for different consumption needs. |
+| **Attribute** | `org.gradle.usage=java-api` or `java-runtime` | Characteristic helping Gradle match a variant to a consumer. |
+| **Capability** | `org.example:library-json-support:1.0` | Functionality/feature provided by a variant; consumers can request a specific capability. |
+| **Artifact** | Main JAR, feature JAR with classifier | Physical file delivered by Gradle after variant selection. |
 
-Một feature không đơn thuần là một JAR có classifier. **Feature variant bao gồm cả khả năng được yêu cầu, dependency graph, attributes và artifact.** Nếu chỉ gắn `artifact(extraJar)` vào Maven publication, Gradle có thể publish file đó mà **không có metadata feature** cho consumer chọn đúng theo capability.
+A feature is not merely a JAR with a classifier. **A feature variant encompasses the requested capability, dependency graph, attributes, and artifact.** If you merely attach `artifact(extraJar)` to a Maven publication, Gradle may publish that file **without feature metadata** for consumers to select properly by capability.
 
-Một variant API/runtime của feature cũng khác với **hai phiên bản thư viện**: `jsonSupportApiElements` và `jsonSupportRuntimeElements` đại diện cho mục đích sử dụng khác nhau của **cùng feature**, không phải hai version độc lập.
+API and runtime variants of a feature also differ from **two versions of a library**: `jsonSupportApiElements` and `jsonSupportRuntimeElements` represent different usage contexts of the **same feature**, not two independent versions.
 
-### Có hai câu hỏi mà Gradle phải trả lời
+### Two questions Gradle must answer
 
-1. **Consumer cần tính năng nào?** Capability làm rõ điều đó: main mặc định hay `library-json-support`.
-2. **Consumer cần dùng tính năng ra sao?** Attributes như `java-api`/`java-runtime` giúp chọn đúng API hoặc runtime variant.
+1. **Which feature does the consumer need?** Capability clarifies that: default main or `library-json-support`.
+2. **How does the consumer need to use that feature?** Attributes such as `java-api`/`java-runtime` choose the right API or runtime variant.
 
-Capability **không thay thế** attributes; attributes cũng **không tự chỉ định** “bật tính năng JSON”. Hai cơ chế phối hợp trong variant-aware dependency resolution.
+Capabilities **do not replace** attributes; attributes **do not automatically mean** "enable the JSON feature." Both mechanisms collaborate in variant-aware dependency resolution.
 
-## 3. Capability mặc định và capability của feature
+## 3. Default Capability and Feature Capability
 
-Mỗi module/component Gradle thường có **default capability** trùng tọa độ GAV chính:
+Every Gradle module/component normally has a **default capability** matching its main GAV coordinates:
 
 ~~~text
 Main component:
@@ -54,7 +54,7 @@ Main capability:
   org.example:library:1.0
 ~~~
 
-Khi khai báo:
+When declaring:
 
 ~~~kotlin
 java {
@@ -64,7 +64,7 @@ java {
 }
 ~~~
 
-Gradle theo quy ước tạo capability cho feature:
+Gradle by convention generates a capability for the feature:
 
 ~~~text
 Feature name:       jsonSupport
@@ -72,11 +72,11 @@ Kebab-case name:    json-support
 Feature capability: org.example:library-json-support:1.0
 ~~~
 
-**Điều kiện của ví dụ:** project cung cấp phải có `group = "org.example"`, `version = "1.0"` và tên project là `library`. Nếu tên project, group, version hoặc capability explicit thay đổi, tọa độ phải thay tương ứng.
+**Conditions for this example:** the producing project must have `group = "org.example"`, `version = "1.0"`, and project name `library`. If the project name, group, version, or explicit capability changes, the coordinates change accordingly.
 
-Gradle tạo tên capability mặc định cho feature theo dạng **group : project/module-name + "-" + kebab-case-feature-name : version**. Đừng nhầm `jsonSupport` trong tên source set với `json-support` trong capability name.
+Gradle forms the default capability name for a feature as **group : project/module-name + "-" + kebab-case-feature-name : version**. Do not confuse `jsonSupport` in the source set name with `json-support` in the capability name.
 
-Consumer có thể yêu cầu:
+Consumers can request:
 
 ~~~kotlin
 implementation(project(":library")) {
@@ -86,11 +86,11 @@ implementation(project(":library")) {
 }
 ~~~
 
-Ở đây `requireCapability` chấp nhận notation `group:name` không ghi version; Gradle so khớp capability phù hợp từ producer đã được chọn. Đây là API ổn định, phù hợp cho ví dụ đào tạo. Ở các phiên bản Gradle mới còn có `requireFeature("jsonSupport")` trên capabilities handler, nhưng API đó được đánh dấu **incubating** trong tài liệu Gradle, vì vậy bài dùng `requireCapability` khi cần tính tương thích và kiểm soát tên cụ thể.
+Here `requireCapability` accepts `group:name` notation without a version; Gradle matches the corresponding capability from the selected producer. This is a stable API suitable for training examples. Newer Gradle versions also offer `requireFeature("jsonSupport")` on the capabilities handler, though it is marked **incubating** in Gradle documentation, so this lesson uses `requireCapability` for compatibility and explicit name control.
 
-## 4. Đăng ký feature bằng Java Library plugin
+## 4. Registering a Feature with the Java Library Plugin
 
-Feature variants theo cơ chế `java.registerFeature` được **hỗ trợ bởi các Java plugins**; không mặc định áp dụng nguyên API này cho mọi hệ sinh thái native/Android hay plugin tùy biến khác. Cấu hình phổ biến:
+Feature variants via `java.registerFeature` are **supported by the Java plugins**; do not assume the exact same API applies to native/Android or custom plugins. Common configuration:
 
 ~~~kotlin
 plugins {
@@ -107,34 +107,34 @@ java {
 }
 ~~~
 
-Trong đoạn mã trên, `java-library` phải được đặt bằng **Kotlin backticks**. Plugin cung cấp extension `java`. `registerFeature` đưa feature mới vào model của Java component. `usingSourceSet` liên kết một **source set riêng** cho code/tài nguyên của feature.
+Above, `java-library` must be wrapped in **Kotlin backticks**. The plugin provides the `java` extension. `registerFeature` adds the new feature to the Java component model. `usingSourceSet` associates a **dedicated source set** for the feature's code and resources.
 
-### Tại sao cần source set riêng?
+### Why is a separate source set needed?
 
-Source set định nghĩa source files, resources, compile classpath, runtime classpath và tasks liên quan. Mặc định:
+A source set defines source files, resources, compile classpath, runtime classpath, and associated tasks. By default:
 
 ~~~text
-src/main/java/                 code cốt lõi
-src/main/resources/            resources cốt lõi
+src/main/java/                 core code
+src/main/resources/            core resources
 
-src/jsonSupport/java/          code tùy chọn
-src/jsonSupport/resources/     resources tùy chọn
+src/jsonSupport/java/          optional code
+src/jsonSupport/resources/     optional resources
 ~~~
 
-Đây là các đường dẫn **mặc định gắn với source set tên `jsonSupport`**. Bạn có thể cấu hình một thư mục khác qua `sourceSets { ... }` nếu dự án cần, nhưng hãy giữ tách biệt main/feature khi mới bắt đầu.
+These are the **default paths tied to a source set named `jsonSupport`**. You can configure custom directories via `sourceSets { ... }` if needed, but keep main and feature separated when starting out.
 
-Gradle tự cung cấp thêm các configuration cho feature, ví dụ:
+Gradle automatically creates additional configurations for the feature, such as:
 
-| Configuration | Vai trò |
+| Configuration | Role |
 | --- | --- |
-| `jsonSupportApi` | Thư viện được dùng trong public API của feature. |
-| `jsonSupportImplementation` | Thư viện chỉ phục vụ chi tiết triển khai của feature. |
-| `jsonSupportCompileOnly` | Chỉ cần khi compile feature, không tự đưa lên runtime. |
-| `jsonSupportRuntimeOnly` | Chỉ cần khi runtime feature. |
-| `jsonSupportApiElements` | Outgoing API variant để consumer compile với feature. |
-| `jsonSupportRuntimeElements` | Outgoing runtime variant để consumer thực thi feature. |
+| `jsonSupportApi` | Libraries used in the feature's public API. |
+| `jsonSupportImplementation` | Libraries serving only internal implementation details of the feature. |
+| `jsonSupportCompileOnly` | Needed only when compiling the feature; not exposed automatically at runtime. |
+| `jsonSupportRuntimeOnly` | Needed only at runtime for the feature. |
+| `jsonSupportApiElements` | Outgoing API variant for consumers compiling against the feature. |
+| `jsonSupportRuntimeElements` | Outgoing runtime variant for consumers executing the feature. |
 
-Không gắn tất cả dependencies của feature vào `implementation` của **main** nếu muốn tính năng thật sự tùy chọn. Nếu JSON library chỉ cần cho `jsonSupport`, hãy khai báo đúng ở `jsonSupportImplementation`/`jsonSupportApi`. Ví dụ có Jackson:
+Do not put all feature dependencies into **main**'s `implementation` if you want the feature to remain truly optional. If a JSON library is only needed for `jsonSupport`, declare it in `jsonSupportImplementation`/`jsonSupportApi`. Example with Jackson:
 
 ~~~kotlin
 dependencies {
@@ -144,11 +144,11 @@ dependencies {
 }
 ~~~
 
-Đây là **mảnh cấu hình có dependency ngoài**, không phải phần bắt buộc của ví dụ chạy offline ở dưới. Chọn phiên bản Jackson phù hợp JDK và chính sách cập nhật; ví dụ không khẳng định `2.17.2` là phiên bản mới nhất. Nếu API công khai của feature lộ các kiểu Jackson, cân nhắc `jsonSupportApi` thay cho `jsonSupportImplementation`, vì consumer cần đúng kiểu ở compile classpath.
+This is a **configuration snippet using an external dependency**, not part of the offline example below. Choose a Jackson version matching your JDK and update policy; the example does not assert `2.17.2` is the latest version. If the feature's public API exposes Jackson types, consider `jsonSupportApi` instead of `jsonSupportImplementation`, because consumers will need those types on their compile classpath.
 
-### Đừng dùng source set `main` làm feature
+### Do not use the `main` source set as a feature
 
-Một số cấu hình cũ cố gắng:
+Some older setups tried:
 
 ~~~kotlin
 java {
@@ -158,17 +158,17 @@ java {
 }
 ~~~
 
-Đây là **đoạn phản ví dụ**. Tài liệu Gradle khuyến cáo **không dùng source set main khi đăng ký feature**, vì hành vi này sẽ bị deprecate trong phiên bản tương lai. Nó cũng phá ranh giới code cốt lõi/tùy chọn và dễ khiến JAR được công bố thiếu ý nghĩa. Hãy dùng một source set riêng hoặc tách module độc lập.
+This is an **anti-pattern**. Gradle documentation advises **not using the `main` source set when registering a feature**, as that behavior is slated for deprecation in future releases. It also blurs the boundary between core and optional code and produces confusing published JARs. Use a dedicated source set or split into an independent module.
 
-## 5. Ví dụ hoàn chỉnh: một Java library và một ứng dụng consumer
+## 5. Complete Example: One Java Library and One Consumer Application
 
-Bài thực hành này **không cần download dependency ngoài**. Chúng ta tạo:
+This lab **needs no external downloads**. We create:
 
-- `:library` chứa API chính `CoreApi` và optional feature class `JsonFeature` nằm ở source set riêng.
-- `:app` luôn dùng main library, và **tùy chọn** thêm runtime feature bằng `requireCapability`.
-- App phát hiện feature bằng reflection để chương trình **vẫn compile khi feature vắng mặt**. Reflection chỉ dùng trong demo để chứng minh opt-in; production nên dùng interface/service-provider rõ ràng hoặc compile-time feature API khi có yêu cầu.
+- `:library` containing core API `CoreApi` and optional feature class `JsonFeature` in a separate source set.
+- `:app` always using the main library, and **optionally** adding the runtime feature via `requireCapability`.
+- App detects the feature using reflection so the program **still compiles when the feature is absent**. Reflection is used in this demo only to demonstrate runtime opt-in; production code should use clean interfaces/service providers or compile-time feature APIs when required.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory layout
 
 ~~~text
 feature-variant-lab/
@@ -186,7 +186,7 @@ feature-variant-lab/
     └── src/main/java/example/app/App.java
 ~~~
 
-Các file Java cần giữ đúng package và đường dẫn. Gradle Wrapper phải hoạt động với JDK 17 trở lên; nếu Gradle/JDK hiện có không hỗ trợ cách cấu hình, xem compatibility matrix của Gradle đang dùng.
+Java files must keep their exact packages and paths. The Gradle Wrapper must work with JDK 17 or higher; if your current Gradle/JDK does not support this setup, check the Gradle compatibility matrix.
 
 `settings.gradle.kts`:
 
@@ -198,7 +198,7 @@ include("library", "app")
 
 ### 5.2. Producer: `library/build.gradle.kts`
 
-Đây là **toàn bộ file** cho thư viện, bao gồm phần publish để dùng tiếp ở mục 10:
+This is the **complete file** for the library, including the publishing section used in section 10:
 
 ~~~kotlin
 plugins {
@@ -235,18 +235,18 @@ publishing {
 }
 ~~~
 
-Lý do:
+Why:
 
-1. `java-library` tạo mô hình Java component cùng API/runtime variants.
-2. `group`, `version` và tên project `library` quyết định main GAV và capability feature theo quy ước.
-3. `registerFeature("jsonSupport")` tạo thêm source set/feature variants, khi `usingSourceSet` được khai báo.
-4. Gradle tạo task `Jar` liên quan feature và đưa feature artifact vào Java component publication (theo cơ chế Java Library plugin).
-5. `maven-publish` cùng `from(components["java"])` tạo publication từ **Java component**. Việc này giữ model variant tốt hơn so với việc chỉ publish một JAR tự gắn bằng `artifact(...)`.
-6. Repository `demo` trỏ tới thư mục `library/build/published-repo` để thử, **không** phải một kho tập trung dùng chung hay Maven Central.
+1. `java-library` creates the Java component model along with API/runtime variants.
+2. `group`, `version`, and project name `library` determine the main GAV and convention-based feature capability.
+3. `registerFeature("jsonSupport")` creates the extra source set and feature variants when `usingSourceSet` is declared.
+4. Gradle creates the feature's `Jar` task and includes the feature artifact in the Java component publication (per the Java Library plugin).
+5. `maven-publish` with `from(components["java"])` creates a publication from the **Java component**. This preserves the variant model properly compared to manually publishing an extra JAR with `artifact(...)`.
+6. Repository `demo` points to `library/build/published-repo` for testing—it is **not** a shared central repository or Maven Central.
 
-Không cần `repositories { mavenCentral() }` ở thư viện trong ví dụ này vì không có dependency ngoài. Nếu thêm Jackson theo `jsonSupportImplementation`, phải thêm một dependency repository phù hợp cho việc resolve library ở bước build.
+No `repositories { mavenCentral() }` is needed in the library for this example because there are no external dependencies. If you add Jackson under `jsonSupportImplementation`, add an appropriate dependency repository for resolving libraries during the build.
 
-### 5.3. Main source của library
+### 5.3. Main library source
 
 `library/src/main/java/example/library/CoreApi.java`:
 
@@ -263,7 +263,7 @@ public final class CoreApi {
 }
 ~~~
 
-`CoreApi` hoàn toàn độc lập với code JSON. Người chỉ tiêu thụ main capability nhận được API cơ bản này.
+`CoreApi` is completely independent of JSON code. Consumers requesting only the main capability receive this core API.
 
 ### 5.4. Optional feature source
 
@@ -282,13 +282,13 @@ public final class JsonFeature {
 }
 ~~~
 
-Trong ví dụ, `JsonFeature` dùng JDK thuần để demo khả năng được phân phối độc lập; nó **không phải một JSON serializer thực tế**. Nếu cần JSON thật, dùng thư viện đã kiểm thử (ví dụ Jackson) qua `jsonSupportImplementation` và đưa code tương ứng vào source set này.
+In this example, `JsonFeature` uses pure JDK to demonstrate independent distribution; it is **not a real JSON serializer**. For real JSON handling, pull a tested library (like Jackson) via `jsonSupportImplementation` and place corresponding code in this source set.
 
-Feature source set tách biệt có thể có compile classpath khác main. **Đừng giả định class của main tự nằm trong compile classpath của mọi source set tùy biến**; bài demo giữ `JsonFeature` độc lập với `CoreApi`. Nếu feature cần import class từ main, phải cấu hình classpath/dependency giữa các source sets hoặc thiết kế lại source ownership đúng cách.
+A separate feature source set may have a different compile classpath from `main`. **Do not assume `main` classes are automatically on every custom source set's compile classpath**; this demo keeps `JsonFeature` independent of `CoreApi`. If a feature needs to import classes from `main`, configure classpath/dependencies between source sets or design source ownership properly.
 
 ### 5.5. Consumer: `app/build.gradle.kts`
 
-Đây là **file độc lập hoàn chỉnh**. Main library luôn được dùng; feature được chọn như một dependency runtime bổ sung:
+This is a **complete standalone file**. The main library is always used; the feature is added as an optional runtime dependency:
 
 ~~~kotlin
 plugins {
@@ -306,10 +306,10 @@ application {
 }
 
 dependencies {
-    // Main capability của :library.
+    // Main capability of :library.
     implementation(project(":library"))
 
-    // Optional feature capability của cùng :library.
+    // Optional feature capability of the same :library.
     runtimeOnly(project(":library")) {
         capabilities {
             requireCapability("org.example:library-json-support")
@@ -318,9 +318,9 @@ dependencies {
 }
 ~~~
 
-Vì main và feature cung cấp **capabilities khác nhau**, consumer có thể yêu cầu cả hai từ cùng component bằng **hai dependency declarations**. Lời gọi `runtimeOnly` thích hợp vì `App` không import `JsonFeature` lúc compile; chỉ kiểm tra feature có mặt khi chạy.
+Because main and feature provide **different capabilities**, the consumer can request both from the same component using **two dependency declarations**. `runtimeOnly` fits because `App` does not import `JsonFeature` at compile time; it only checks whether the feature is present at runtime.
 
-**Đừng xóa dependency main rồi nghĩ feature thay thế hoàn toàn main library:** trong ví dụ này `App` import `CoreApi`, nên phải giữ main dependency. Tùy một feature được thiết kế thế nào, nó có thể có những dependency riêng; không mặc định mọi feature artifact tự chứa mọi class main.
+**Do not delete the main dependency thinking the feature replaces the whole main library:** here `App` imports `CoreApi`, so the main dependency must stay. Depending on how a feature is designed, it may have its own dependencies; never assume every feature artifact bundles all main classes.
 
 ### 5.6. Consumer Java source
 
@@ -352,31 +352,31 @@ public final class App {
 }
 ~~~
 
-Mã này dùng Java Reflection để **không có import `JsonFeature` tại compile time**. Nó in trạng thái main, sau đó thử tìm class feature ở runtime. Nếu class không có, nó báo absent; nếu class có và method chạy thành công, in giá trị trả về.
+This code uses Java Reflection to **avoid importing `JsonFeature` at compile time**. It prints the main status, then attempts to find the feature class at runtime. If absent, it prints absent; if present and the method runs, it prints the returned value.
 
-Trong ứng dụng thật, không nên dùng reflection như một “cơ chế plugin” nếu có nhu cầu lớn: hãy cân nhắc `ServiceLoader`, API interface ổn định, DI hoặc một module integration rõ ràng. Demo chỉ chứng minh khác biệt runtime classpath khi consumer yêu cầu capability.
+In real applications, avoid using reflection as a "plugin mechanism" at scale: consider `ServiceLoader`, stable API interfaces, DI, or a clear integration module. The demo merely proves the runtime classpath difference when a consumer requests the capability.
 
-### 5.7. Chạy feature đang bật
+### 5.7. Running with the feature enabled
 
-Từ root, với dòng `runtimeOnly(project(":library")) { capabilities { ... } }` còn nguyên:
+From the root, with `runtimeOnly(project(":library")) { capabilities { ... } }` intact:
 
 ~~~bash
 ./gradlew --version
 ./gradlew -q :app:run
 ~~~
 
-Stdout **do `main` in ra** là:
+Stdout **printed by `main`** is:
 
 ~~~text
 MAIN=core-ready
 FEATURE=json-ready
 ~~~
 
-Thông tin Gradle bên ngoài stdout của main có thể thay đổi do version/toolchain/daemon; hai dòng trên là kết quả logic Java khi build thành công.
+Gradle output outside `main`'s stdout can vary by version/toolchain/daemon; the two lines above are the Java logic output when the build succeeds.
 
-### 5.8. Chạy feature đang tắt
+### 5.8. Running with the feature disabled
 
-Để chứng minh opt-in, **chỉ ở bản thử** hãy tạm bỏ **toàn bộ block** sau khỏi `app/build.gradle.kts`:
+To verify opt-in, **just for this test** temporarily remove this **entire block** from `app/build.gradle.kts`:
 
 ~~~kotlin
 runtimeOnly(project(":library")) {
@@ -386,32 +386,32 @@ runtimeOnly(project(":library")) {
 }
 ~~~
 
-Giữ nguyên `implementation(project(":library"))`. Chạy lại:
+Keep `implementation(project(":library"))`. Re-run:
 
 ~~~bash
 ./gradlew -q :app:run
 ~~~
 
-Stdout của main:
+Stdout of `main`:
 
 ~~~text
 MAIN=core-ready
 FEATURE=absent
 ~~~
 
-Điều này chứng minh consumer chính **không tự nhận feature runtime** nếu không yêu cầu capability. Mã Java đã được viết để hỗ trợ absence; nếu nó import/truy cập trực tiếp `JsonFeature` lúc compile, việc bỏ feature dependency sẽ làm **compile fail**, chứ không phải in absent.
+This proves the main consumer **does not pull in the feature at runtime** unless it requests the capability. The Java code was written to tolerate absence; if it directly imported/accessed `JsonFeature` at compile time, removing the feature dependency would cause **compilation to fail**, not print absent.
 
-**Không cố dùng cả bản “bật” và bản “tắt” trong cùng script:** đây là hai trạng thái cấu hình khác nhau để kiểm thử.
+**Do not try to put both the "enabled" and "disabled" snippets into the same script:** they represent two different configuration states to test.
 
-## 6. Khi consumer cần compile trực tiếp với API của feature
+## 6. When a Consumer Needs to Compile Directly Against the Feature's API
 
-Nếu consumer muốn dùng:
+If the consumer wants to use:
 
 ~~~java
 import example.library.json.JsonFeature;
 ~~~
 
-thì `JsonFeature` phải có trên **compileClasspath**, không chỉ runtimeClasspath. Khi ấy dùng:
+then `JsonFeature` must be on **`compileClasspath`**, not just `runtimeClasspath`. In that case, use:
 
 ~~~kotlin
 dependencies {
@@ -425,43 +425,43 @@ dependencies {
 }
 ~~~
 
-Đây là **phương án thay thế block `dependencies` ở mục 5.5**, không bổ sung đồng thời một declaration feature giống hệt ở cả `implementation` và `runtimeOnly` trừ khi có chủ đích.
+This is an **alternative to the `dependencies` block in section 5.5**; do not add identical feature declarations to both `implementation` and `runtimeOnly` simultaneously unless deliberate.
 
-Với cấu hình trên, code Java có thể gọi:
+With that configuration, Java code can call:
 
 ~~~java
 System.out.println(JsonFeature.status());
 ~~~
 
-Khi đặt câu lệnh này vào một Java class có import tương ứng và main method, stdout là `json-ready`. Đây là **mảnh code minh họa**, không thay thế file `App.java` hoàn chỉnh ở mục 5.6.
+Placed in a Java class with the corresponding import and `main` method, stdout is `json-ready`. This is an **illustrative snippet**, not a replacement for the full `App.java` in section 5.6.
 
-**Phân biệt:** `implementation(feature)` cần khi code compile tham chiếu API feature; `runtimeOnly(feature)` cần khi feature chỉ được tải/dùng khi chạy (plugin/service provider/reflection). Nếu feature có dependency API ngoài, khai báo ở `jsonSupportApi` để consumer compile nhận được type của dependency; nếu dependency chỉ dùng trong implementation, `jsonSupportImplementation` phù hợp hơn.
+**Distinguish:** `implementation(feature)` is needed when compiled code references the feature API; `runtimeOnly(feature)` is needed when the feature is loaded/used only at runtime (plugins/service providers/reflection). If the feature has external API dependencies, declare them in `jsonSupportApi` so consumer compilation receives those dependency types; if used only internally, `jsonSupportImplementation` is more appropriate.
 
-## 7. Feature dependencies phải được khai báo trên đúng scope
+## 7. Feature Dependencies Must Be Declared on the Right Scope
 
-Ví dụ producer có feature tên `jsonSupport`:
+Example producer with a feature named `jsonSupport`:
 
 ~~~kotlin
 dependencies {
-    // Ví dụ khi thực sự thêm JSON library (cần mavenCentral hoặc repo khác).
+    // Example when actually adding a JSON library (requires mavenCentral or another repo).
     "jsonSupportImplementation"(
         "com.fasterxml.jackson.core:jackson-databind:2.17.2"
     )
 }
 ~~~
 
-Đây là **mảnh build script riêng**, không phải phần của demo offline. Khi consumer không yêu cầu feature, dependency Jackson riêng của feature **không cần** bị kéo theo do main capability. Khi consumer yêu cầu feature runtime, những dependencies của runtime variant được đưa vào graph để feature chạy.
+This is a **separate build script snippet**, not part of the offline demo. When consumers do not request the feature, Jackson **is not pulled in** by the main capability. When consumers request the feature at runtime, the runtime variant's dependencies are included in the graph so the feature can run.
 
-Một số lựa chọn:
+Scope choices:
 
-| Scope | Khi nào dùng? | Consumer nhận gì? |
+| Scope | When to use? | What does the consumer receive? |
 | --- | --- | --- |
-| `jsonSupportApi` | Public method/field của feature lộ kiểu của dependency. | Dependency có thể cần trên compile classpath khi consumer chọn API feature. |
-| `jsonSupportImplementation` | JSON engine chỉ dùng bên trong feature implementation. | Tham gia runtime graph của feature, không nhất thiết lộ trên compile API của consumer. |
-| `jsonSupportRuntimeOnly` | Provider/engine chỉ được load lúc chạy. | Được chọn khi consumer lấy runtime variant của feature. |
-| `jsonSupportCompileOnly` | Class chỉ cần lúc compile feature, runtime được cung cấp từ nơi khác. | Không tự đưa vào runtime của consumer, cần hiểu contract. |
+| `jsonSupportApi` | Public methods/fields of the feature expose types from the dependency. | Dependency may be needed on compile classpath when consumer selects feature API. |
+| `jsonSupportImplementation` | JSON engine used only inside the feature implementation. | Joins the feature's runtime graph; not automatically exposed on consumer's compile API. |
+| `jsonSupportRuntimeOnly` | Provider/engine loaded only at runtime. | Selected when consumer takes the feature's runtime variant. |
+| `jsonSupportCompileOnly` | Classes needed only to compile the feature; runtime supplied elsewhere. | Not automatically added to consumer runtime; requires clear contract. |
 
-Ví dụ cấu hình có cả API/implementation khác nhau (các tọa độ **minh họa**, chỉ dùng nếu thư viện/phiên bản thật sự có trong repo):
+Example configuration with separate API and implementation dependencies (**illustrative** coordinates; use only if the library/version actually exists in a repository):
 
 ~~~kotlin
 dependencies {
@@ -472,13 +472,13 @@ dependencies {
 }
 ~~~
 
-Đừng chuyển các dòng này vào `api`/`implementation` của **main** chỉ để compiler hết báo unresolved: như vậy tính năng JSON mất đi tính tùy chọn. Hãy sửa đúng feature source set và dependency scope.
+Do not move these lines into **main**'s `api`/`implementation` just to silence unresolved compiler errors: doing so destroys the JSON feature's optionality. Fix the feature source set and dependency scope properly instead.
 
-**Lưu ý:** khi bạn đưa public types từ main vào API feature hoặc ngược lại, cần thiết kế rõ ranh giới source/classpath, tránh phụ thuộc vòng tròn giữa feature và main. Feature variant không tự biến cấu trúc Java code sai thành modularity đúng.
+**Note:** when exposing public types from main in the feature API or vice versa, design clear source/classpath boundaries and avoid circular dependencies between the feature and main. Feature variants do not turn poorly structured Java code into clean modularity on their own.
 
-## 8. Feature artifact và các outgoing variants
+## 8. Feature Artifacts and Outgoing Variants
 
-Khi gọi `registerFeature("jsonSupport")`, Java plugins tự tạo các task/configurations liên quan feature và Gradle sẽ có outgoing variants như:
+When calling `registerFeature("jsonSupport")`, the Java plugins automatically create feature-related tasks and configurations, giving Gradle outgoing variants such as:
 
 ~~~text
 Main:
@@ -492,9 +492,9 @@ Feature:
   -> capability org.example:library-json-support:1.0
 ~~~
 
-Đây là **mô hình khái niệm**, không phải toàn bộ output `outgoingVariants`. Một feature thường có JAR riêng với **classifier theo tên feature**; tên file thực tế có thể chịu ảnh hưởng base name/version và quy ước/thiết lập của plugin.
+This is a **conceptual model**, not full `outgoingVariants` output. A feature typically gets its own JAR with a **classifier derived from the feature name**; exact filenames can be influenced by base name, version, and plugin conventions/settings.
 
-Kiểm tra producer:
+Inspect the producer:
 
 ~~~bash
 ./gradlew :library:outgoingVariants
@@ -503,41 +503,41 @@ Kiểm tra producer:
 ./gradlew :library:assemble
 ~~~
 
-Task `outgoingVariants` cho biết mỗi variant cung cấp capability nào, attributes nào và artifact nào. Với Gradle hiện đại, flag `--all` giúp thấy cả legacy/configurations không có attributes vốn có thể bị ẩn trong report mặc định. Không cần in toàn bộ graph ra clipboard chỉ để xem feature; hãy tìm những mục bắt đầu bằng `jsonSupport`.
+The `outgoingVariants` task shows which capabilities, attributes, and artifacts each variant provides. In modern Gradle, `--all` also displays legacy or attributeless configurations that may be hidden in the default report. You do not need to dump the entire graph just to inspect the feature; look for entries starting with `jsonSupport`.
 
-Nếu muốn xem một variant cụ thể và phiên bản Gradle hỗ trợ:
+To inspect a specific variant if your Gradle version supports it:
 
 ~~~bash
 ./gradlew :library:outgoingVariants --variant jsonSupportRuntimeElements
 ~~~
 
-Bạn nên thấy capability feature và đường dẫn artifact tương ứng, không chỉ một file JAR được gắn vào publication “ngoài ngữ cảnh”.
+You should see the feature capability and corresponding artifact path, not merely a JAR attached to a publication "out of context."
 
-### API vs runtime variant
+### API vs. runtime variant
 
-Một Java consumer chọn `java-api` ở compileClasspath và `java-runtime` ở runtimeClasspath. Khi nó yêu cầu capability `library-json-support`, Gradle sẽ tìm variant của **feature** phù hợp với attributes của configuration đang resolve. Đừng ép người dùng chọn tên `jsonSupportRuntimeElements` bằng string một cách tùy tiện: để Gradle so khớp bằng attributes/capabilities sẽ ít gắn chặt vào chi tiết producer.
+A Java consumer selects `java-api` on `compileClasspath` and `java-runtime` on `runtimeClasspath`. When it requests capability `library-json-support`, Gradle picks the **feature** variant matching the resolving configuration's attributes. Do not force users to hardcode `jsonSupportRuntimeElements` as a string arbitrarily: letting Gradle match by attributes and capabilities reduces coupling to producer internals.
 
-### Không nên publish một “extra JAR” mà không có feature model
+### Do not publish an "extra JAR" without a feature model
 
-Chỉ làm:
+Doing only:
 
 ~~~kotlin
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
             from(components["java"])
-            // artifact(someJar) chỉ gắn thêm một file, không tự tạo
-            // feature capability và metadata dependency cho file đó.
+            // artifact(someJar) only attaches an extra file; it does not create
+            // a feature capability or dependency metadata for that file.
         }
     }
 }
 ~~~
 
-là **mảnh minh họa khác biệt**. `artifact(...)` tự nó không cung cấp outgoing feature API/runtime variants, dependency graph hay capability. Nếu mục tiêu là một optional capability mà Gradle consumer có thể yêu cầu, hãy dùng `registerFeature`, sau đó publish `components["java"]`.
+is a **contrasting snippet**. `artifact(...)` alone provides no outgoing feature API/runtime variants, dependency graph, or capability. If the goal is an optional capability that Gradle consumers can request, use `registerFeature` and publish `components["java"]`.
 
-## 9. Capability tùy chỉnh và quy tắc exclusivity
+## 9. Custom Capabilities and Exclusivity Rules
 
-Gradle cho phép tùy chỉnh capability bằng:
+Gradle allows customizing capabilities via:
 
 ~~~kotlin
 java {
@@ -548,9 +548,9 @@ java {
 }
 ~~~
 
-Đây là **phương án thay thế declaration feature của mục 5**, không đăng ký cùng tên hai lần. Khi gọi `capability(group, name, version)`, Gradle **bỏ default capability được tạo bởi `registerFeature`**, nên bạn phải khai báo lại nếu còn muốn feature có capability theo quy ước.
+This is an **alternative to the feature declaration in section 5**; do not register the same name twice. Calling `capability(group, name, version)` **replaces the default capability generated by `registerFeature`**, so you must declare it again if you still want the convention-based capability.
 
-Ví dụ nếu muốn thêm **một capability phụ** và **giữ lại capability convention**:
+For example, to add **an extra capability** while **keeping the convention capability**:
 
 ~~~kotlin
 java {
@@ -562,13 +562,13 @@ java {
 }
 ~~~
 
-Nếu bỏ dòng `library-json-support`, consumer dùng `requireCapability("org.example:library-json-support")` sẽ không tìm thấy capability ấy. Đừng tự sáng chế tên capability rồi quên sửa tất cả consumer.
+If you omit the `library-json-support` line, consumers calling `requireCapability("org.example:library-json-support")` will fail to find that capability. Do not invent new capability names and forget to update all consumers.
 
-### Capability là cơ chế chặn hai implementation không tương thích
+### Capabilities as a guard against two incompatible implementations
 
-Giả sử thư viện có hai feature loại trừ nhau: `mysqlSupport` và `postgresSupport`. Mỗi feature có capability riêng để consumer yêu cầu, **đồng thời** cả hai khai báo một capability chung `org.example:library-db-driver:1.0`. Khi cả hai bị kéo vào cùng một graph, Gradle có thể báo **capability conflict** vì hai variants tuy khác feature nhưng cùng tuyên bố cung cấp một chức năng độc quyền.
+Suppose a library has two mutually exclusive features: `mysqlSupport` and `postgresSupport`. Each feature has its own capability for consumers to request, **and** both declare a shared capability `org.example:library-db-driver:1.0`. If both are pulled into the same graph, Gradle reports a **capability conflict** because two distinct feature variants both claim to provide an exclusive ability.
 
-Mẫu **minh họa producer**, giả định bạn đã tạo source set tương ứng:
+**Illustrative producer pattern**, assuming corresponding source sets exist:
 
 ~~~kotlin
 java {
@@ -585,13 +585,13 @@ java {
 }
 ~~~
 
-Đây là **thiết kế minh họa**, không phải file hoàn chỉnh có code DB. Vì `capability(...)` thay default, chúng ta khai báo capability riêng **và** capability chung. Consumer yêu cầu cả hai có thể gặp conflict thay vì vô tình lắp hai DB drivers cạnh tranh. Khi một ứng dụng muốn lựa chọn một implementation, hãy chọn một feature rõ ràng; không tự thêm resolution rule để “hòa giải” xung đột mà chưa xác định đúng yêu cầu nghiệp vụ.
+This is an **illustrative design**, not a complete file with DB code. Because `capability(...)` replaces the default, we declare both the specific capability **and** the shared capability. Consumers requesting both hit a conflict instead of silently loading two competing DB drivers. When an application needs one implementation, choose one feature clearly; do not add a resolution rule to "smooth over" the conflict without confirming actual business requirements.
 
-**Phân biệt hai loại khác nhau:** main `apiElements` và main `runtimeElements` cùng capability đại diện cho **các usages khác nhau**, nên trong một configuration Gradle chọn variant hợp lệ theo attributes. Hai feature cung cấp **capability độc quyền giống nhau** thể hiện cạnh tranh thực sự. Không thiết kế conflict capability chỉ để thay thế các package mà ứng dụng vốn có thể cần đồng thời.
+**Distinguish two different things:** main `apiElements` and main `runtimeElements` share a capability because they represent **different usages**, so in any single configuration Gradle selects the valid variant via attributes. Two features providing **the same exclusive capability** represent true competition. Do not manufacture capability conflicts for packages an application legitimately needs together.
 
-## 10. Công bố feature bằng `maven-publish`
+## 10. Publishing Features with `maven-publish`
 
-Ví dụ `library/build.gradle.kts` ở mục 5 đã có:
+The `library/build.gradle.kts` example in section 5 already contained:
 
 ~~~kotlin
 plugins {
@@ -623,16 +623,16 @@ publishing {
 }
 ~~~
 
-Đây là **bản cấu hình publish tối thiểu thay thế** khi chỉ cần tập trung công bố (mục 5 chứa thêm toolchain); tránh dán trùng cả hai khối vào cùng một file.
+This is an **alternative minimal publishing configuration** focused solely on publishing (section 5 also includes toolchain config); avoid pasting both blocks into the same file.
 
-Với `maven-publish` (hoặc `ivy-publish`), Gradle có thể publish các additional feature variants của Java component. Trong Maven repository, publication có thể chứa:
+With `maven-publish` (or `ivy-publish`), Gradle can publish additional feature variants of the Java component. In a Maven repository, the publication can contain:
 
-- JAR chính của library.
-- JAR tương ứng với `jsonSupport` (thường có classifier).
-- Maven POM cho module chính.
-- **Gradle Module Metadata** (`.module`) mô tả variants, capabilities, dependencies và artifact mapping.
+- The library's main JAR.
+- The JAR corresponding to `jsonSupport` (usually with a classifier).
+- Maven POM for the main module.
+- **Gradle Module Metadata** (`.module`) describing variants, capabilities, dependencies, and artifact mapping.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :library:generatePomFileForMavenJavaPublication
@@ -640,9 +640,9 @@ Chạy:
 ./gradlew :library:publishMavenJavaPublicationToDemoRepository
 ~~~
 
-Task cuối được tạo theo tên publication `mavenJava` và repository `demo`; kiểm tra `./gradlew :library:tasks --all` nếu dự án dùng tên khác. Repository trong bài nằm dưới `library/build/published-repo` và có thể bị xóa khi chạy `clean`; đây là nơi thử nghiệm, **không phải kho phát hành ổn định**.
+The last task name is derived from publication `mavenJava` and repository `demo`; check `./gradlew :library:tasks --all` if your project uses different names. The repository in this lab lives under `library/build/published-repo` and is wiped by `clean`; it is a test location, **not a stable release repository**.
 
-Ví dụ layout dưới Maven repository (tên classifier/path cụ thể do Gradle quyết định):
+Example layout in a Maven repository (exact classifier/paths determined by Gradle):
 
 ~~~text
 library/build/published-repo/
@@ -653,15 +653,15 @@ library/build/published-repo/
     └── library-1.0-<feature-classifier>.jar
 ~~~
 
-**Chú ý:** trong sơ đồ này, phần trong dấu ngoặc nhọn của tên file là **ký hiệu giải thích**, không phải tên artifact chính xác để copy vào build. Xem file thực tế sau publish hoặc `outgoingVariants`.
+**Note:** in this diagram, the angle-bracketed part of the filename is an **explanatory placeholder**, not a literal artifact name to copy into a build. Check actual files after publishing or inspect `outgoingVariants`.
 
-### Vì sao phải `from(components["java"])`?
+### Why `from(components["java"])`?
 
-Đó là cách publish **software component** đã được Java Library plugin cấu hình, bao gồm feature variants. Nếu chỉ publish một file tự chọn bằng `artifact(...)` mà không dựa trên Java component, publication có thể thiếu thông tin những variant nào cung cấp capability nào, dependency nào chỉ có ở feature, và consumer sẽ không thể chọn feature qua model của Gradle.
+That is how you publish the **software component** configured by the Java Library plugin, including feature variants. If you publish an arbitrary file using `artifact(...)` without the Java component, the publication can lack metadata telling which variants provide which capabilities and which dependencies belong only to the feature, leaving consumers unable to select the feature through Gradle's model.
 
-### Sources/Javadoc của feature
+### Feature Sources/Javadoc
 
-Nếu muốn công bố nguồn và tài liệu riêng cho feature:
+If you want to publish separate sources and documentation for the feature:
 
 ~~~kotlin
 java {
@@ -673,56 +673,56 @@ java {
 }
 ~~~
 
-Đây là **phương án thay thế khối `registerFeature`**, không đăng ký feature trùng. Gradle sẽ bổ sung artifacts/variants cho source và Javadoc tương ứng theo API Java feature. Tránh suy từ classifier “sources” rằng đó là binary feature JAR; chúng có mục đích khác nhau.
+This is an **alternative to the `registerFeature` block**; do not register the feature twice. Gradle adds the corresponding source and Javadoc artifacts/variants per the Java feature API. Do not mistake a `sources` classifier for a binary feature JAR; they serve different purposes.
 
-## 11. Gradle Module Metadata khác Maven POM và Ivy metadata
+## 11. Gradle Module Metadata vs. Maven POM and Ivy Metadata
 
-Đây là phần đặc biệt quan trọng trong cụm đề **“công bố tính năng tùy chọn”**.
+This is an especially important part of **"publishing optional features."**
 
-### Với Gradle Module Metadata
+### With Gradle Module Metadata
 
-Gradle `.module` có thể mô tả **đầy đủ** feature variants:
+Gradle `.module` files can describe feature variants **completely**:
 
-- Capability của main vs capability của `jsonSupport`.
-- API/runtime attributes và các artifact cho từng feature.
-- Dependency của feature tách khỏi dependency của main.
-- Rich constraints/variants/capabilities khi publisher cung cấp.
-- Consumer Gradle có thể yêu cầu `requireCapability(...)` để chỉ chọn phần mở rộng.
+- Main capability vs. `jsonSupport` capability.
+- API/runtime attributes and artifacts for each feature.
+- Feature dependencies separated from main dependencies.
+- Rich constraints/variants/capabilities supplied by the publisher.
+- Gradle consumers can use `requireCapability(...)` to pull only the extension.
 
-Khi `maven-publish` tạo publication theo chuẩn Gradle, `.module` thường được publish cùng POM. Gradle consumer dùng metadata này để hiểu đầy đủ variant-aware graph.
+When `maven-publish` creates a standard Gradle publication, `.module` is published alongside the POM. Gradle consumers read this metadata to reconstruct the full variant-aware graph.
 
-### Với Maven POM
+### With Maven POM
 
-Maven POM **không có native concept tương đương Gradle feature variants/capabilities**. Theo cách Gradle ánh xạ publication:
+Maven POM **has no native concept equivalent to Gradle feature variants/capabilities**. When Gradle maps the publication:
 
-- Artifact của feature được upload như **artifacts có classifier**.
-- Dependencies của feature có thể được biểu diễn là **Maven optional dependencies**.
-- POM không mô tả capability và API/runtime feature variants đầy đủ. Maven consumer không thể viết `requireCapability`; nó phải cấu hình classifier/dependencies theo cơ chế Maven nếu muốn dùng phần tùy chọn.
+- Feature artifacts are uploaded as **artifacts with classifiers**.
+- Feature dependencies can be represented as **Maven optional dependencies**.
+- The POM does not express capabilities or full API/runtime feature variants. Maven consumers cannot write `requireCapability`; they must configure classifiers and dependencies using Maven conventions to use the optional part.
 
-Vì Maven optional dependencies không tự đi transitively tới consumer khác, việc chỉ thấy một dependency với `<optional>true</optional>` không đảm bảo Maven consumer đã nhận đúng binary feature và mọi dependency runtime của nó. **Không hứa cùng một behavior giữa Gradle và Maven khi metadata khả dụng khác nhau.**
+Because Maven optional dependencies do not propagate transitively to downstream consumers, seeing `<optional>true</optional>` alone does not guarantee a Maven consumer receives the right feature binary and all of its runtime dependencies. **Do not promise identical behavior between Gradle and Maven when available metadata differs.**
 
-### Với Ivy metadata
+### With Ivy metadata
 
-Ivy có configurations và có thể biểu diễn một số cấu hình feature như các configuration phụ. Nhưng Ivy metadata **không bảo toàn đầy đủ Gradle capabilities**; consumer phải lựa chọn configuration tương ứng thay vì dùng Gradle capability như trên. Một số phần dependency mapping khi publish có thể bị mất hoặc không tương đương. Hãy kiểm chứng bằng consumer thật.
+Ivy has configurations and can represent some feature setups as secondary configurations. However, Ivy metadata **does not fully preserve Gradle capabilities**; consumers must select the corresponding configuration rather than using Gradle capabilities as shown above. Some dependency mappings may be lost or non-equivalent during publishing. Verify with real consumers.
 
-| Thông tin | Gradle `.module` | Maven `pom.xml` | Ivy `ivy.xml` |
+| Information | Gradle `.module` | Maven `pom.xml` | Ivy `ivy.xml` |
 | --- | --- | --- | --- |
-| Main artifact | Có | Có | Có |
-| Feature artifact | Có, gắn với variant | Có thể upload với classifier | Có thể upload |
-| Feature dependency graph | Giữ theo variant | Map thành optional dependencies; mất ngữ nghĩa variant | Theo configurations/mapping, không tương đương hoàn toàn |
-| Capability riêng của feature | **Có** | **Không** | **Không** |
-| Consumer tự chọn feature bằng `requireCapability` | **Có**, nếu có metadata đúng | Không dựa trên POM đơn thuần | Không như metadata Gradle |
-| Rich version/attribute semantics | Hỗ trợ đầy đủ hơn | Giới hạn/lossy | Giới hạn/lossy |
+| Main artifact | Yes | Yes | Yes |
+| Feature artifact | Yes, attached to variant | Can upload with classifier | Can upload |
+| Feature dependency graph | Preserved per variant | Mapped to optional dependencies; variant semantics lost | Mapped via configurations; not fully equivalent |
+| Feature's own capability | **Yes** | **No** | **No** |
+| Consumer selects feature via `requireCapability` | **Yes**, with proper metadata | Not from POM alone | Not like Gradle metadata |
+| Rich version/attribute semantics | Richer support | Limited/lossy | Limited/lossy |
 
-**Không tắt Gradle Module Metadata chỉ để không thấy compatibility warnings.** Cảnh báo có thể chính là dấu hiệu Maven/Ivy không biểu diễn đủ features/constraints. Nếu bạn thật sự phải hỗ trợ consumer Maven, hãy viết tài liệu riêng về classifier, dependencies và chạy integration tests với Maven consumer, thay vì chỉ bỏ qua warning.
+**Do not disable Gradle Module Metadata just to silence compatibility warnings.** Those warnings often signal that Maven/Ivy cannot represent certain features or constraints. If you genuinely must support Maven consumers, document classifiers and dependencies explicitly and run integration tests with a Maven consumer instead of ignoring warnings.
 
-## 12. Consumer ngoài build: cần metadata đã được publish thật
+## 12. External Consumers: Require Real Published Metadata
 
-Một multi-project Gradle build với `implementation(project(":library"))` có thể tiêu thụ feature mà **không phải publish artifact trước**. Gradle có Java component model của producer trực tiếp.
+A multi-project Gradle build using `implementation(project(":library"))` can consume features without **publishing artifacts first**. Gradle sees the producer's Java component model directly.
 
-Nhưng nếu consumer là **dự án Gradle khác**, producer phải publish metadata và artifacts vào repository mà consumer truy cập được.
+However, if the consumer is a **separate Gradle project**, the producer must publish metadata and artifacts to a repository accessible by the consumer.
 
-Ví dụ sau là **mảnh `build.gradle.kts` của một consumer khác**, giả định `org.example:library:1.0` đã được publish đúng và repository URL trỏ đến nơi có cả `.pom`/`.module` và các JAR:
+Below is a **`build.gradle.kts` snippet for a separate consumer**, assuming `org.example:library:1.0` was properly published and the repository URL points to a location containing both `.pom`/`.module` and JARs:
 
 ~~~kotlin
 plugins {
@@ -746,25 +746,25 @@ dependencies {
 }
 ~~~
 
-Path absolute là **điểm cần thay bằng path thực tế của repository đã publish**. Đoạn này chưa phải file runnable độc lập vì còn thiếu `application.mainClass`, source và path thật; cách lấy Gradle published feature được minh họa chính xác. Không đặt kho local `library/build/published-repo` làm nguồn dài hạn của CI: chỉ dùng trong demo, vì `clean` có thể xóa nó.
+The absolute path is a **placeholder to replace with the actual published repository path**. This snippet is not yet a runnable standalone file because `application.mainClass`, sources, and the real path are missing; it accurately demonstrates consuming a Gradle-published feature. Do not treat local `library/build/published-repo` as a permanent CI source: it is only for demos, as `clean` wipes it.
 
-Khi consumer dùng repository chỉ chứa POM mà **không có Gradle Module Metadata**, nó có thể **không tìm thấy capability** mà producer đã công bố trong build gốc. Hãy kiểm tra có file `.module`, POM có metadata marker, artifact classifier và dependency rules phù hợp.
+When a consumer uses a POM-only repository **without Gradle Module Metadata**, it may **fail to find the capability** the producer published in the original build. Check that the `.module` file exists, the POM carries its metadata marker, and classifier artifacts and dependency rules are present.
 
-### Một phép kiểm chứng nghiêm ngặt
+### A rigorous verification check
 
-1. Trong producer build, chạy `publish...Repository`.
-2. Xem thư mục repository có JAR chính, JAR feature, `.pom` và `.module`.
-3. Tạo một consumer project **độc lập** không dùng `project(":library")`.
-4. Khai báo module `org.example:library:1.0` từ repository đã publish.
-5. Khi chỉ yêu cầu main, feature class không được xuất hiện chỉ vì POM/metadata có đề cập feature.
-6. Khi yêu cầu `library-json-support`, runtime classpath phải có feature artifact và những dependencies riêng của feature.
-7. Kiểm tra compile/runtime behavior thay vì suy từ việc publish task trả `BUILD SUCCESSFUL`.
+1. In the producer build, run `publish...Repository`.
+2. Inspect the repository directory for main JAR, feature JAR, `.pom`, and `.module`.
+3. Create an **independent** consumer project that does not use `project(":library")`.
+4. Declare module `org.example:library:1.0` from the published repository.
+5. When requesting only main, feature classes must not appear merely because the POM/metadata mentions the feature.
+6. When requesting `library-json-support`, the runtime classpath must contain the feature artifact and its own dependencies.
+7. Verify compile/runtime behavior instead of inferring correctness from a publish task returning `BUILD SUCCESSFUL`.
 
-## 13. Không muốn publish feature thì làm gì?
+## 13. What If You Do Not Want to Publish a Feature?
 
-`FeatureSpec` có API `disablePublication()`. Nó được dùng khi bạn muốn một feature có thể hoạt động trong build nhưng **không cần đưa feature đó ra external repositories**.
+`FeatureSpec` has the `disablePublication()` API. Use it when a feature should work within the build without **exposing that feature to external repositories**.
 
-Ví dụ **mảnh cấu hình**, thay thế declaration feature:
+**Illustrative config snippet**, replacing the feature declaration:
 
 ~~~kotlin
 java {
@@ -775,17 +775,17 @@ java {
 }
 ~~~
 
-Với lựa chọn này, feature vẫn có thể tồn tại trong model của project để các project khác **trong cùng build** tiêu thụ khi phù hợp, nhưng Gradle **không publish feature variant ra external repositories**. Vì vậy, một Gradle consumer bên ngoài **không thể mong** có capability/artifact đó từ module publish.
+With this setting, the feature still exists in the project's model for other projects **within the same build** to consume when appropriate, yet Gradle **does not publish the feature variant to external repositories**. Thus external Gradle consumers **cannot expect** that capability/artifact from the published module.
 
-**Đừng nhầm** `disablePublication()` với việc không gọi `publish`: cái đầu là lựa chọn chính sách publication của feature; cái sau chỉ là chưa chạy task publish. Cũng không nhầm với việc “ẩn source code” trong Git; code vẫn tồn tại trong repository và build artifact có thể được tạo trong nội bộ.
+**Do not confuse** `disablePublication()` with simply not running `publish`: the former is a publication policy on the feature; the latter simply means the publish task hasn't been executed. Neither should it be confused with "hiding source code" in Git; source still exists in the repo and internal artifacts may still be built.
 
-Nếu muốn publish main và một số feature nhưng không publish vài variant phụ (ví dụ sources/Javadoc riêng), có các API `AdhocComponentWithVariants.withVariantsFromConfiguration(...).skip()` cho những tình huống nâng cao; nhưng không dùng tùy tiện nếu sẽ làm producer/consumer không nhất quán. Với nhu cầu đơn giản, `disablePublication` rõ ý định hơn.
+If you want to publish main and some features while skipping specific secondary variants (e.g., separate sources/Javadoc), `AdhocComponentWithVariants.withVariantsFromConfiguration(...).skip()` exists for advanced scenarios; avoid using it carelessly if it makes producer and consumer inconsistent. For straightforward needs, `disablePublication` states the intent more clearly.
 
-## 14. Feature tùy chọn khác Maven optional dependency như thế nào?
+## 14. How Do Optional Features Differ from Maven Optional Dependencies?
 
-**Maven `<optional>true</optional>`** chủ yếu diễn tả dependency không nên tự lan qua graph consumer. Nhưng nó không cho consumer biết **tính năng nào yêu cầu dependency đó**, cũng không xác định class/artifact đặc thù và API/runtime variant riêng.
+**Maven `<optional>true</optional>`** primarily states that a dependency should not propagate transitively across a consumer's graph. It does not tell consumers **which feature needs that dependency**, nor does it isolate dedicated classes/artifacts and separate API/runtime variants.
 
-**Gradle feature variant** diễn tả đúng mô hình:
+**Gradle feature variants** model this accurately:
 
 ~~~text
 Main library:
@@ -804,160 +804,160 @@ Consumer:
   require main + json capability -> core + feature and its deps
 ~~~
 
-Nhờ capability, Gradle consumer có thể thể hiện rõ “tôi cần JSON support”. Nếu publisher chỉ thêm dependency Jackson vào main bằng `runtimeOnly`, thì **mọi consumer runtime của main có thể nhận Jackson**, trái với mục tiêu optional. Nếu publisher chỉ thêm dependency vào Maven POM dưới dạng optional mà không có feature variant/extra artifact model, consumer Gradle không tự biết cần chọn capability nào.
+Through capabilities, a Gradle consumer can explicitly state "I need JSON support." If a publisher merely added Jackson to `main` via `runtimeOnly`, **every runtime consumer of main would receive Jackson**, defeating optionality. If a publisher merely added Jackson as optional in a Maven POM without a feature variant / extra artifact model, Gradle consumers could not automatically tell which capability to select.
 
-### Trường hợp nên chọn module riêng thay vì feature variant
+### When to choose a separate module instead of a feature variant
 
-Feature variants tốt khi mở rộng nhỏ có quan hệ chặt với thư viện chính, muốn chung version/publication lifecycle, và consumer Gradle là nhóm chính.
+Feature variants work well when small extensions are tightly coupled to the main library, share the same version/publication lifecycle, and Gradle consumers are the primary audience.
 
-Nên cân nhắc **module riêng** (ví dụ `library-core` và `library-json`) nếu:
+Consider a **separate module** (e.g., `library-core` and `library-json`) if:
 
-- Feature có vòng đời release/version khác main.
-- Người dùng chủ yếu là Maven/Gradle xen kẽ và cần tương thích POM đơn giản.
-- Feature có dependency graph rất lớn, build/publish/test cần độc lập.
-- Cần một artifact độc lập được phần lớn ecosystem hiểu mà không dựa vào Gradle `.module`.
-- Có nhiều sản phẩm chỉ cùng dùng API chung, không thực sự là một feature của một component duy nhất.
+- The feature has a different release/version lifecycle from main.
+- Users are a mix of Maven and Gradle needing simple POM compatibility.
+- The feature has a very large dependency graph needing independent building, publishing, and testing.
+- You need a standalone artifact understood across most ecosystems without relying on Gradle `.module`.
+- Multiple products merely share a common API rather than truly being features of a single component.
 
-Gradle feature variants không có nghĩa mọi tính năng plugin đều nên gộp vào một artifact Maven; thiết kế theo khả năng tiêu thụ thực tế.
+Gradle feature variants do not mean every plugin feature should be stuffed into one Maven artifact; design for real-world consumption.
 
-## 15. Đọc dependency graph và giải quyết lỗi variant
+## 15. Reading the Dependency Graph and Fixing Variant Errors
 
-Các lệnh cần nhớ:
+Commands to remember:
 
 ~~~bash
-# Producer: tên outgoing variants, capability, attributes, artifact
+# Producer: outgoing variant names, capabilities, attributes, artifacts
 ./gradlew :library:outgoingVariants --all
 
-# Consumer: dependencies ở compile/runtime
+# Consumer: dependencies at compile/runtime
 ./gradlew :app:dependencies --configuration compileClasspath
 ./gradlew :app:dependencies --configuration runtimeClasspath
 
-# Điều tra vì sao library được chọn ở runtime
+# Investigate why library was selected at runtime
 ./gradlew :app:dependencyInsight --dependency library --configuration runtimeClasspath
 
-# Nhận các task build và publish hiện có
+# List available build and publish tasks
 ./gradlew :library:tasks --all
 
-# Build toàn bộ, kể cả project library và app
+# Build everything, including library and app projects
 ./gradlew build
 ~~~
 
-Đối với tình huống nhiều variant, `dependencyInsight --all-variants` có thể hiện thêm các variants và selection reasons ở phiên bản Gradle hỗ trợ; `resolvableConfigurations` có thể giúp xem consumer attributes của classpath.
+For multi-variant situations, `dependencyInsight --all-variants` can display candidate variants and selection reasons in supported Gradle versions; `resolvableConfigurations` helps inspect the consumer's classpath attributes.
 
 ~~~bash
 ./gradlew :app:dependencyInsight --dependency library --configuration runtimeClasspath --all-variants
 ./gradlew :app:resolvableConfigurations --configuration runtimeClasspath
 ~~~
 
-**Thứ tự chẩn đoán:**
-1. `:library:outgoingVariants` có feature `jsonSupportRuntimeElements` và capability mong đợi không?
-2. Group/name/version của capability có đúng không? `jsonSupport` được chuyển thành `json-support`.
-3. App có khai báo hai dependencies cho main và feature không? `runtimeOnly` có đi vào `runtimeClasspath` không?
-4. Variants có attributes phù hợp `java-api`/`java-runtime`/JVM target không? Nếu không, Gradle có thể báo `No matching variant`.
-5. Nếu consumer ngoài build, repository có `.module` không? POM đơn lẻ không giữ capabilities.
-6. Nếu feature class tồn tại nhưng Jackson (hoặc dependency feature) bị thiếu, xem `jsonSupportRuntimeElements`/`jsonSupportImplementation`, không sửa bằng cách kéo Jackson vào main một cách vội vàng.
-7. Nếu có capability conflict, tìm hai providers của cùng capability và quyết định consumer cần một hay cả hai.
-8. Khi đã sửa, kiểm thử **artifact thực**, class loading và behavior lúc chạy; không chỉ xem `BUILD SUCCESSFUL`.
+**Diagnostic order:**
+1. Does `:library:outgoingVariants` show `jsonSupportRuntimeElements` and the expected capability?
+2. Are group/name/version of the capability accurate? `jsonSupport` turns into `json-support`.
+3. Does app declare both dependencies for main and feature? Does `runtimeOnly` feed `runtimeClasspath`?
+4. Do variants carry compatible attributes for `java-api`/`java-runtime`/JVM target? Otherwise Gradle may report `No matching variant`.
+5. For external consumers, does the repository serve `.module`? A standalone POM drops capabilities.
+6. If the feature class is present yet Jackson (or another feature dependency) is missing, inspect `jsonSupportRuntimeElements`/`jsonSupportImplementation` rather than hurriedly pulling Jackson into `main`.
+7. On capability conflicts, locate the two providers of the shared capability and decide whether the consumer wants one or both.
+8. Once fixed, test **actual artifacts**, class loading, and runtime behavior—do not stop at seeing `BUILD SUCCESSFUL`.
 
-## 16. Bảng lỗi thường gặp
+## 16. Common Errors Table
 
-| Dấu hiệu | Nguyên nhân hay gặp | Cách sửa |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| `Could not find ... capability library-json-support` | Sai tên capability, feature chưa register, custom capability làm mất default, hoặc thiếu `.module`. | Xem `outgoingVariants` và metadata; sửa `requireCapability`/tên feature. |
-| `No matching variant` | Consumer attributes không khớp Java API/runtime/JVM target/feature. | Xem outgoing/resolvable variants, Java toolchain và yêu cầu consumer. |
-| `JsonFeature` có lúc compile, runtime lại thiếu | Khai báo nhầm scope `compileOnly` hoặc runtime variant không được yêu cầu. | Dùng `implementation(feature)` nếu import API; `runtimeOnly(feature)` nếu chỉ runtime; giữ main dependency. |
-| Feature bị kéo vào app dù không muốn | Feature dependencies đặt ở main `implementation`/`runtimeOnly`, hoặc build logic auto-require feature. | Đưa dependency vào `jsonSupportImplementation`/`jsonSupportRuntimeOnly` và chỉ opt-in khi consumer cần. |
-| Consumer chỉ lấy main nhưng source import `JsonFeature` | Feature chưa trên compileClasspath. | Chuyển sang `implementation(project(":library")) { capabilities { ... } }`. |
-| App dùng `runtimeOnly(feature)` và Java import feature trực tiếp | Scope không cung cấp feature API lúc compile. | Dùng `implementation(feature)` hoặc bỏ compile-time import. |
-| Kotlin DSL `Unresolved reference: jsonSupportImplementation` | Generated accessor cho configuration không có/được tạo sau thời điểm tạo accessor. | Dùng `"jsonSupportImplementation"("g:n:v")` hoặc `add("jsonSupportImplementation", "...")`. |
-| `Could not resolve all ... capability conflict` | Hai variants/modules cùng cung cấp capability độc quyền. | Chọn một feature đúng nhu cầu hoặc thiết kế capability lại; không tắt conflict rule bừa bãi. |
-| JAR feature publish nhưng consumer không chọn được | Chỉ gắn `artifact(extraJar)` hoặc thiếu `.module`/feature metadata. | Publish `from(components["java"])` kèm feature variants, xác minh metadata. |
-| Maven consumer không có dependencies của optional feature | Maven POM không diễn tả đầy đủ Gradle feature model, optional không transitively tự thêm. | Hướng dẫn classifier/dependency cho Maven hoặc tách module riêng. |
-| `JsonFeature` không được đóng JAR | Source code đặt sai source set path hoặc feature task không chạy. | Kiểm tra `src/jsonSupport/java`, `tasks --all`, feature JAR output. |
-| Runtime classpath thiếu thư viện ngoài của feature | Dependency đặt nhầm main/feature bucket hoặc scope `compileOnly`. | Dùng `jsonSupportImplementation`/`jsonSupportRuntimeOnly` đúng vai trò. |
-| Consumer ngoài build khác consumer dùng `project(":library")` | Publication thiếu feature metadata, POM only, repository không có .module. | Test consumer độc lập với Gradle Module Metadata đã publish. |
-| `disablePublication` rồi không tìm thấy feature ở Maven repo | Feature cố ý không được publish. | Bỏ `disablePublication` nếu contract public cần feature. |
-| Đặt `usingSourceSet(sourceSets["main"])` và code lẫn lộn | Dùng main source set cho feature trái khuyến cáo. | Tách source set và xác định dependencies/output riêng. |
-| Consumer lẫn main/feature version khác nhau | Module tọa độ và capability/version bị hard-code không thống nhất. | Chọn convention group/name/version hoặc quản lý version thống nhất, kiểm tra graph. |
+| `Could not find ... capability library-json-support` | Wrong capability name, feature not registered, custom capability dropped default, or missing `.module`. | Check `outgoingVariants` and metadata; fix `requireCapability` / feature name. |
+| `No matching variant` | Consumer attributes do not match Java API/runtime/JVM target/feature. | Check outgoing/resolvable variants, Java toolchain, and consumer requests. |
+| `JsonFeature` present at compile, missing at runtime | Mistakenly used `compileOnly` or runtime variant wasn't requested. | Use `implementation(feature)` if importing API; `runtimeOnly(feature)` if runtime-only; keep main dependency. |
+| Feature pulled into app even when unwanted | Feature dependencies put in main `implementation`/`runtimeOnly`, or build logic auto-requires feature. | Move dependencies to `jsonSupportImplementation`/`jsonSupportRuntimeOnly` and opt in only when needed. |
+| Consumer requests only main, yet source imports `JsonFeature` | Feature is not on compileClasspath. | Switch to `implementation(project(":library")) { capabilities { ... } }`. |
+| App uses `runtimeOnly(feature)` while Java imports feature directly | Scope does not provide feature API at compile time. | Use `implementation(feature)` or remove compile-time import. |
+| Kotlin DSL `Unresolved reference: jsonSupportImplementation` | Generated accessor unavailable or created too late. | Use `"jsonSupportImplementation"("g:n:v")` or `add("jsonSupportImplementation", "...")`. |
+| `Could not resolve all ... capability conflict` | Two variants/modules both supply an exclusive capability. | Pick one feature as needed or redesign capabilities; do not disable conflict checks blindly. |
+| Feature JAR published, yet consumers cannot select it | Attached only via `artifact(extraJar)` or missing `.module`/feature metadata. | Publish `from(components["java"])` with feature variants; verify metadata. |
+| Maven consumer lacks optional feature dependencies | Maven POM does not express full Gradle feature model; optional is non-transitive. | Document classifier/dependencies for Maven or split into a separate module. |
+| `JsonFeature` missing from JAR | Source placed in wrong source set path or feature task not run. | Check `src/jsonSupport/java`, `tasks --all`, and feature JAR output. |
+| Runtime classpath missing external library of feature | Dependency placed in wrong main/feature bucket or `compileOnly`. | Use `jsonSupportImplementation`/`jsonSupportRuntimeOnly` appropriately. |
+| External consumer behaves differently from `project(":library")` | Publication missing feature metadata, POM-only, or repo missing `.module`. | Test standalone consumer with published Gradle Module Metadata. |
+| `disablePublication` set and feature missing from Maven repo | Feature intentionally excluded from publication. | Remove `disablePublication` if public contract requires the feature. |
+| `usingSourceSet(sourceSets["main"])` mixes code | Using main source set for a feature violates recommendation. | Separate source sets and define distinct dependencies/outputs. |
+| Consumer mixes mismatched main/feature versions | Module coordinates and capability/version hardcoded inconsistently. | Standardize group/name/version conventions or align versions; inspect graph. |
 
-## 17. Kiểm thử tối thiểu trước khi publish
+## 17. Minimum Verification Checklist Before Publishing
 
-Một checklist test giúp phát hiện vấn đề trước khi thư viện ra môi trường ngoài:
+A test checklist to catch issues before the library leaves for external environments:
 
 ### Producer tests
 
-- [ ] `:library:compileJava` thành công cho main.
-- [ ] Task compile Java của source set `jsonSupport` thành công.
-- [ ] `:library:outgoingVariants` hiển thị main và feature capability đúng.
-- [ ] Feature artifact có class riêng, không dựa vào việc class được tình cờ đóng vào main JAR.
-- [ ] Phần dependencies tùy chọn nằm trong feature buckets, không nằm trong main `implementation` khi không cần.
-- [ ] Nếu tính năng là mutual exclusive, shared capability được khai báo nhất quán giữa variants.
+- [ ] `:library:compileJava` succeeds for main.
+- [ ] Java compilation task for source set `jsonSupport` succeeds.
+- [ ] `:library:outgoingVariants` displays main and feature capabilities accurately.
+- [ ] Feature artifact holds its own classes without relying on classes accidentally landing in the main JAR.
+- [ ] Optional dependencies reside in feature buckets, not main `implementation` when unnecessary.
+- [ ] If features are mutually exclusive, shared capabilities are declared consistently across variants.
 
 ### Consumer tests
 
-- [ ] Consumer chỉ main chạy được mà không cần feature và không vô tình nhận dependencies feature.
-- [ ] Consumer có `runtimeOnly` feature chạy được theo cơ chế optional runtime.
-- [ ] Consumer import API feature compile được khi dùng `implementation` feature.
-- [ ] Các dependency riêng của feature được resolve khi feature được chọn.
-- [ ] Tắt feature không làm main library bị vỡ do phụ thuộc ngược vào feature.
-- [ ] Vùng `compileClasspath`/`runtimeClasspath` và selected variants đúng như contract.
+- [ ] Main-only consumer runs without the feature and does not pull feature dependencies accidentally.
+- [ ] Consumer with `runtimeOnly` feature runs with optional runtime behavior.
+- [ ] Consumer importing the feature API compiles when using `implementation` on the feature.
+- [ ] Feature-specific dependencies resolve when the feature is selected.
+- [ ] Disabling the feature does not break the main library via reverse dependencies on the feature.
+- [ ] `compileClasspath`/`runtimeClasspath` and selected variants match the contract.
 
 ### Publication tests
 
-- [ ] `maven-publish`/`ivy-publish` cấu hình đúng; publication lấy Java component.
-- [ ] Đã tạo và kiểm tra `.module`, POM, feature artifact và checksums.
-- [ ] Gradle consumer **ngoài build** chọn được feature bằng capability.
-- [ ] Nếu hỗ trợ Maven/Ivy consumer, có hướng dẫn riêng và test dependency/classifier thực.
-- [ ] Không bỏ qua metadata compatibility warnings mà không hiểu những gì bị mất.
-- [ ] Không để `disablePublication` trên feature phải công khai.
-- [ ] Repository, artifact coordinates và versions phù hợp chính sách CI/release.
+- [ ] `maven-publish`/`ivy-publish` configured properly; publication uses the Java component.
+- [ ] `.module`, POM, feature artifacts, and checksums generated and verified.
+- [ ] An **external-build** Gradle consumer can select the feature by capability.
+- [ ] If supporting Maven/Ivy consumers, separate instructions and real dependency/classifier tests exist.
+- [ ] Metadata compatibility warnings are not silenced without understanding what is lost.
+- [ ] `disablePublication` is not left on any feature meant to be public.
+- [ ] Repository, artifact coordinates, and versions follow CI/release policy.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. **Feature variant có phải chỉ là một JAR classifier không?** Không. Nó gồm capability, attributes, dependencies và artifact tương ứng.
-2. **Tên `jsonSupport` tạo capability nào trong `org.example:library:1.0`?** Theo convention là `org.example:library-json-support:1.0`.
-3. **Tại sao cần `registerFeature(...)` trên Java Library plugin?** Để Gradle tạo outgoing feature variants và model mà consumer có thể chọn.
-4. **Consumer chỉ cần main có nhận JSON feature mặc định không?** Không, nếu producer giữ đúng ranh giới và consumer không yêu cầu capability feature.
-5. **Main và feature có thể được tiêu thụ cùng nhau không?** Có, khi chúng cung cấp capabilities khác nhau và consumer khai báo cả hai dependencies.
-6. **`runtimeOnly(feature)` có cho phép Java source import class feature không?** Không. Import ở compile time cần dependency feature trong compileClasspath như `implementation(feature)`.
-7. **Nếu feature dùng Jackson chỉ bên trong, đặt dependency vào đâu?** Thường `jsonSupportImplementation`, không phải main `implementation`.
-8. **`requireCapability` chọn điều gì?** Yêu cầu capability của variant; attributes của consumer vẫn quyết định API/runtime variant phù hợp.
-9. **Nếu gọi custom `capability(...)`, Gradle còn giữ default feature capability không?** Không tự động; cần khai báo lại nếu muốn giữ.
-10. **Hai feature cùng tuyên bố capability `library-db-driver` có thể đồng thời nằm trên classpath không?** Gradle có thể báo conflict; đó là cách mô hình hóa mutual exclusion.
-11. **Vì sao Maven POM không giữ đầy đủ feature model?** Maven không có native Gradle capabilities/variants; Gradle map dependencies thành optional và artifacts qua classifier.
-12. **Dùng gì để consumer Gradle ngoài build thấy feature đầy đủ?** Module đã publish kèm Gradle Module Metadata và artifacts tương ứng.
-13. **`disablePublication()` có làm feature biến mất trong project cùng build không?** Không nhất thiết; nó chủ yếu tắt external feature publication.
-14. **Lệnh nào cho biết producer công bố capability/attributes/artifact gì?** `./gradlew :library:outgoingVariants`.
-15. **Lỗi `No matching variant` có thể đến từ đâu?** Capability/attributes/JVM target không tương thích hoặc metadata thiếu, cần đọc outgoing/resolvable reports.
-16. **Có nên dùng `sourceSets["main"]` làm source set feature không?** Không, Gradle khuyến cáo dùng source set riêng.
-17. **Nếu người dùng chủ yếu dùng Maven, lúc nào nên cân nhắc module riêng?** Khi cần hỗ trợ feature như artifact/module độc lập với metadata POM rõ ràng.
+1. **Is a feature variant just a JAR classifier?** No. It comprises a capability, attributes, dependencies, and corresponding artifacts.
+2. **Which capability does `jsonSupport` generate under `org.example:library:1.0`?** By convention, `org.example:library-json-support:1.0`.
+3. **Why is `registerFeature(...)` needed on the Java Library plugin?** So Gradle creates outgoing feature variants and a model consumers can select.
+4. **Does a consumer needing only main get the JSON feature by default?** No, provided the producer keeps boundaries clean and the consumer does not request the feature capability.
+5. **Can main and feature be consumed together?** Yes, when they supply distinct capabilities and the consumer declares both dependencies.
+6. **Does `runtimeOnly(feature)` let Java source import feature classes?** No. Compile-time imports require the feature on `compileClasspath`, such as via `implementation(feature)`.
+7. **If a feature uses Jackson only internally, where should the dependency go?** Usually `jsonSupportImplementation`, not main `implementation`.
+8. **What does `requireCapability` select?** It requests a variant's capability; consumer attributes still decide the appropriate API/runtime variant.
+9. **If custom `capability(...)` is called, does Gradle automatically keep the default feature capability?** Not automatically; re-declare it if you want to keep it.
+10. **Can two features declaring capability `library-db-driver` coexist on the classpath?** Gradle reports a conflict; this is how mutual exclusion is modeled.
+11. **Why doesn't Maven POM retain the full feature model?** Maven has no native Gradle capabilities/variants; Gradle maps dependencies to optional and artifacts via classifiers.
+12. **What is needed so an external-build Gradle consumer sees full features?** A module published with Gradle Module Metadata and the corresponding artifacts.
+13. **Does `disablePublication()` make the feature vanish inside the same build?** Not necessarily; it mainly disables external feature publication.
+14. **Which command shows which capabilities/attributes/artifacts a producer publishes?** `./gradlew :library:outgoingVariants`.
+15. **Where can a `No matching variant` error come from?** Incompatible capabilities/attributes/JVM targets or missing metadata; inspect outgoing and resolvable reports.
+16. **Should `sourceSets["main"]` be used as a feature source set?** No, Gradle recommends using a separate source set.
+17. **If users primarily use Maven, when should you consider a separate module?** When you need to support the feature as an independent artifact/module with clear POM metadata.
 
-## 19. Checklist thực hành cuối cùng
+## 19. Final Practical Checklist
 
-- [ ] Feature là khả năng tùy chọn thật, không phải một nhãn tùy tiện cho cùng API main.
-- [ ] Producer dùng Java plugin hỗ trợ `registerFeature` và source set riêng.
-- [ ] Group, version, project/module name được xác định trước khi chuẩn hóa capability.
-- [ ] Dependencies feature đặt trong đúng `featureNameApi`/`featureNameImplementation`/`featureNameRuntimeOnly`.
-- [ ] Consumer chọn main riêng và yêu cầu capability của feature khi cần.
-- [ ] Phân biệt `implementation` của feature API và `runtimeOnly` của feature runtime.
-- [ ] Nếu tự định nghĩa capability, kiểm tra default capability bị thay và thêm lại khi cần.
-- [ ] Không thiết kế shared capability cho các feature có thể tồn tại đồng thời.
-- [ ] Publication dùng Java component; `.module` và feature artifacts được kiểm tra.
-- [ ] Maven/Ivy consumer được kiểm thử riêng vì metadata chuyển đổi có thể mất thông tin.
-- [ ] `outgoingVariants`, `dependencies`, `dependencyInsight` được dùng để chẩn đoán thay vì đoán tên JAR.
-- [ ] Có test main-only, feature opt-in, API feature compilation và external consumer.
-- [ ] Tránh hard-code version/feature capability không nhất quán giữa module và consumer.
-- [ ] Giữ khả năng tái lập bằng Gradle Wrapper, pinned dependencies và CI checks.
+- [ ] Feature represents a genuinely optional capability, not an arbitrary label for the same main API.
+- [ ] Producer uses a Java plugin supporting `registerFeature` and a separate source set.
+- [ ] Group, version, and project/module name are established before standardizing capabilities.
+- [ ] Feature dependencies sit in the proper `featureNameApi`/`featureNameImplementation`/`featureNameRuntimeOnly`.
+- [ ] Consumer selects main separately and requests the feature capability when needed.
+- [ ] Distinguish `implementation` for feature API vs. `runtimeOnly` for feature runtime.
+- [ ] If defining custom capabilities, check that the replaced default capability is re-added if needed.
+- [ ] Do not assign a shared capability to features meant to coexist simultaneously.
+- [ ] Publication uses the Java component; `.module` and feature artifacts are verified.
+- [ ] Maven/Ivy consumers are tested separately since metadata translation can lose information.
+- [ ] `outgoingVariants`, `dependencies`, and `dependencyInsight` are used for diagnosis instead of guessing JAR names.
+- [ ] Tests cover main-only, feature opt-in, feature API compilation, and external consumption.
+- [ ] Avoid hardcoding inconsistent versions or feature capabilities between modules and consumers.
+- [ ] Maintain reproducibility via Gradle Wrapper, pinned dependencies, and CI checks.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-- [Gradle — How to Create Feature Variants for a Library](https://docs.gradle.org/current/userguide/how_to_create_feature_variants_of_a_library.html): `registerFeature`, `usingSourceSet`, naming convention, capabilities, feature dependency scopes, publish/consume và mutual exclusion.
-- [Gradle — Capabilities](https://docs.gradle.org/current/userguide/component_capabilities.html): nghĩa của capability và conflict resolution.
-- [Gradle — Variant-Aware Dependency Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): API/runtime attributes, `outgoingVariants` và diagnostics.
-- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): capability/feature mapping sang Maven POM, Ivy, compatibility warnings.
-- [Gradle — Publishing Setup](https://docs.gradle.org/current/userguide/publishing_setup.html): publication với `from(components["java"])` và repository.
-- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `MavenPublication`, metadata và task publish.
+- [Gradle — How to Create Feature Variants for a Library](https://docs.gradle.org/current/userguide/how_to_create_feature_variants_of_a_library.html): `registerFeature`, `usingSourceSet`, naming conventions, capabilities, feature dependency scopes, publishing/consuming, and mutual exclusion.
+- [Gradle — Capabilities](https://docs.gradle.org/current/userguide/component_capabilities.html): meaning of capabilities and conflict resolution.
+- [Gradle — Variant-Aware Dependency Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): API/runtime attributes, `outgoingVariants`, and diagnostics.
+- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): capability/feature mapping to Maven POM, Ivy, and compatibility warnings.
+- [Gradle — Publishing Setup](https://docs.gradle.org/current/userguide/publishing_setup.html): publishing with `from(components["java"])` and repositories.
+- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `MavenPublication`, metadata, and publish tasks.
 - [Gradle Java API — FeatureSpec](https://docs.gradle.org/current/javadoc/org/gradle/api/plugins/FeatureSpec.html): `usingSourceSet`, `capability`, `disablePublication`, `withSourcesJar`, `withJavadocJar`.
-- [Gradle Java API — ModuleDependencyCapabilitiesHandler](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/ModuleDependencyCapabilitiesHandler.html): `requireCapability` và `requireFeature`.
+- [Gradle Java API — ModuleDependencyCapabilitiesHandler](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/ModuleDependencyCapabilitiesHandler.html): `requireCapability` and `requireFeature`.
 - [Gradle — Viewing/Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight`, `--all-variants`.
-- [Gradle — Migrating from Maven](https://docs.gradle.org/current/userguide/migrating_from_maven.html): optional dependencies và feature variants.
+- [Gradle — Migrating from Maven](https://docs.gradle.org/current/userguide/migrating_from_maven.html): optional dependencies and feature variants.

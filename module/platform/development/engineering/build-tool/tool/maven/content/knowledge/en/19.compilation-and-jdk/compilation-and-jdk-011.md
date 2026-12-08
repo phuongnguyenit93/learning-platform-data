@@ -1,55 +1,55 @@
-# Module path, classpath và mô-đun Maven so với mô-đun JPMS
+# Module Path, Classpath, and Maven Modules vs. JPMS Modules
 
-## 1. Vấn đề: cùng một chữ “module”, hai cơ chế khác nhau
+## 1. Problem: one word "module," two completely different mechanisms
 
-Trong một dự án Java dùng Maven, từ **module** có thể chỉ hai thứ hoàn toàn khác nhau:
+In a Java project built with Maven, the word **module** can refer to two completely different things:
 
-1. **Maven module**: một **Maven project/POM** được một aggregator liệt kê trong `<modules>` để Maven reactor xây dựng cùng các project khác. Nó có tọa độ `groupId:artifactId:version` và có thể phát hành một JAR, WAR hoặc artifact khác.
-2. **JPMS module** (*Java Platform Module System*, Java 9+): một đơn vị **đóng gói và giới hạn truy cập Java**, thường có tệp `module-info.java` khai báo tên module, những module cần đọc (`requires`) và những package được công khai (`exports`). JVM và `javac` phân giải nó qua **module path** hoặc một cơ chế module phù hợp.
+1. **Maven module**: a **Maven project/POM** listed in an aggregator's `<modules>` so the Maven reactor builds it alongside other projects. It has coordinates `groupId:artifactId:version` and may publish a JAR, WAR, or other artifact.
+2. **JPMS module** (*Java Platform Module System*, Java 9+): a **Java encapsulation and access-control unit**, typically defined by `module-info.java` declaring its module name, required modules (`requires`), and exported packages (`exports`). The JVM and `javac` resolve it via the **module path** or an appropriate module mechanism.
 
-Hai kiểu module **có thể đi cùng nhau** nhưng không đồng nghĩa:
+Both types of modules **can coexist**, yet they are not equivalent:
 
-- Một reactor Maven gồm 5 module **không tự động** tạo ra 5 named modules JPMS.
-- Một JAR được Maven build từ một project **không tự nhiên** là explicit named module; cần `module-info.class` hoặc dùng quy tắc automatic module khi JAR được đưa lên module path.
-- `<module>greeter-lib</module>` trong parent POM là **đường dẫn thư mục project**. `module org.example.greeter { ... }` trong Java là **tên module do Java giải quyết**. Hai giá trị không bắt buộc giống nhau.
-- `<dependency>` trong POM quyết định Maven giải quyết artifact nào và classpath/module path đầu vào có thể gồm JAR nào. `requires` trong `module-info.java` quyết định **module readability** của Java, không tự tải artifact từ Maven repository.
-- `exports` không phát hành artifact lên Maven Central; nó quyết định **package nào có thể được dùng từ ngoài named module** khi chạy theo JPMS.
+- A 5-module Maven reactor **does not automatically** create 5 JPMS named modules.
+- A JAR built by Maven from a project **is not naturally** an explicit named module; it needs `module-info.class` or automatic-module rules when placed on the module path.
+- `<module>greeter-lib</module>` in a parent POM is a **project directory path**. `module org.example.greeter { ... }` in Java is a **module name resolved by Java**. Those two strings do not have to match.
+- `<dependency>` in a POM controls which artifacts Maven resolves and which JARs enter the input classpath/module path. `requires` in `module-info.java` governs Java **module readability**; it never downloads artifacts from a Maven repository.
+- `exports` does not publish an artifact to Maven Central; it governs **which packages are accessible from outside a named module** when running under JPMS.
 
-**Ghi nhớ nhanh:** Maven module giải quyết **build orchestration và artifact dependencies**; JPMS module giải quyết **đọc module, package visibility và strong encapsulation**; classpath/module path là **hai cách Java công cụ hóa việc tìm và nạp class/module**.
+**Quick mnemonic:** Maven modules solve **build orchestration and artifact dependencies**; JPMS modules solve **module readability, package visibility, and strong encapsulation**; classpath and module path are **two mechanisms Java tools use to locate and load classes/modules**.
 
-Mục tiêu bài này là làm rõ ranh giới đó, chỉ ra các điểm giao nhau và cung cấp một dự án **Java 17 + Maven đa module** có thể biên dịch, chạy theo JPMS và chạy lại theo classpath để so sánh.
+This lesson clarifies that boundary, highlights where the two intersect, and provides a **multi-module Java 17 + Maven project** that you can compile, run via JPMS, and re-run via classpath to compare.
 
-## 2. Bảng đối chiếu trực tiếp
+## 2. Direct side-by-side comparison
 
-| Câu hỏi | Maven module/project | JPMS module |
+| Question | Maven module / project | JPMS module |
 | --- | --- | --- |
-| Định nghĩa ở đâu? | Mỗi project có `pom.xml`; aggregator liệt kê đường dẫn trong `<modules>`. | `src/main/java/module-info.java`, được biên dịch thành `module-info.class`; hoặc automatic module dựa trên JAR ở module path. |
-| Định danh? | Thường `groupId:artifactId:version`. | Tên module Java như `org.example.greeter`. |
-| Ai xử lý? | Maven model builder, dependency resolver và reactor. | `javac`, `java`, JPMS resolver và Java module system. |
-| Đường quan hệ? | `<dependencies>` với coordinates/scope/version; reactor lấy graph để sắp build. | `requires`, `requires transitive`, `requires static`; module readability. |
-| Chia sẻ API? | JAR/classes do project xuất bản, không tự kiểm soát package visibility theo JPMS. | `exports package.name` (truy cập công khai), `opens` cho deep reflection, `uses`/`provides` cho service binding. |
-| Cấu hình đầu vào? | Maven dependency graph cho compile/test/runtime. | `--module-path` và module graph, hoặc `--class-path` cho legacy. |
-| Có bắt buộc dùng cái còn lại không? | Không; Maven build app Java 8 hoặc Java 17 non-modular rất bình thường. | Không; có thể build JPMS bằng `javac`/`jar` thuần hoặc build tool khác Maven. |
-| Có quyết định tự động thứ tự build không? | Reactor sắp theo các project dependency thực tế, plugin/build-extension relations... | JPMS `requires` **không tự làm Maven reactor** hiểu Maven coordinates nếu POM thiếu dependency. |
-| Có chạy được bằng tên Java module? | Không chỉ vì nằm trong aggregator. | Named module có thể được chạy bằng `java --module-path ... --module name/mainClass`. |
-| Có tương đương thư mục source package không? | Không; một module Maven thường chứa nhiều Java packages. | Cũng không; một JPMS module có thể chứa nhiều packages và export một phần. |
+| Where is it defined? | Each project has a `pom.xml`; aggregator lists paths in `<modules>`. | `src/main/java/module-info.java`, compiled to `module-info.class`; or an automatic module derived from a JAR on the module path. |
+| Identifier? | Typically `groupId:artifactId:version`. | Java module name such as `org.example.greeter`. |
+| Who processes it? | Maven model builder, dependency resolver, and reactor. | `javac`, `java`, JPMS resolver, and the Java module system. |
+| Relationship mechanism? | `<dependencies>` with coordinates/scope/version; reactor sorts builds from this graph. | `requires`, `requires transitive`, `requires static`; module readability. |
+| API sharing? | JAR/classes published by the project; does not control JPMS package visibility itself. | `exports package.name` (public access), `opens` for deep reflection, `uses`/`provides` for service binding. |
+| Input configuration? | Maven dependency graph for compile/test/runtime. | `--module-path` and module graph, or `--class-path` for legacy mode. |
+| Does one require the other? | No; Maven routinely builds Java 8 or non-modular Java 17 apps. | No; JPMS can be built with plain `javac`/`jar` or build tools other than Maven. |
+| Automatically determines build order? | Reactor sorts by real project dependencies, plugin/build-extension relations, etc. | JPMS `requires` **does not teach the Maven reactor** Maven coordinates if the POM lacks `<dependency>`. |
+| Launchable by Java module name? | Not merely by appearing in an aggregator. | Named modules can be launched via `java --module-path ... --module name/mainClass`. |
+| Equivalent to a source package folder? | No; one Maven module often contains many Java packages. | Also no; one JPMS module can contain multiple packages and export only a subset. |
 
-Sự trùng lặp về tên trong thực tế chỉ là **quy ước**, không phải phép biến đổi tự động. Bạn có thể đặt artifactId `greeter-lib`, còn JPMS module tên `org.example.greeter`.
+Name similarity in practice is purely a **convention**, not an automatic conversion. You can name the `artifactId` `greeter-lib` while naming the JPMS module `org.example.greeter`.
 
-## 3. Maven multi-module: reactor, parent và project dependency
+## 3. Maven multi-module: reactor, parent, and project dependencies
 
-Cấu trúc Maven thường gặp:
+Typical Maven layout:
 
 ~~~text
 root/
-├── pom.xml                    # aggregator, có <modules>
+├── pom.xml                    # aggregator, contains <modules>
 ├── greeter-lib/
-│   └── pom.xml                # Maven project riêng
+│   └── pom.xml                # separate Maven project
 └── greeter-cli/
-    └── pom.xml                # Maven project riêng
+    └── pom.xml                # separate Maven project
 ~~~
 
-Ví dụ mảnh parent/aggregator:
+Parent/aggregator snippet:
 
 ~~~xml
 <packaging>pom</packaging>
@@ -59,9 +59,9 @@ Ví dụ mảnh parent/aggregator:
 </modules>
 ~~~
 
-Phần tử `<module>greeter-lib</module>` là **đường dẫn tương đối tới project con**, không phải tên JPMS và cũng không phải Java import.
+The `<module>greeter-lib</module>` element is a **relative path to the subproject**, not a JPMS name and not a Java import.
 
-Nếu `greeter-cli` sử dụng class từ `greeter-lib`, POM `greeter-cli` phải khai báo project dependency:
+If `greeter-cli` uses classes from `greeter-lib`, `greeter-cli`'s POM must declare a project dependency:
 
 ~~~xml
 <dependencies>
@@ -73,20 +73,20 @@ Nếu `greeter-cli` sử dụng class từ `greeter-lib`, POM `greeter-cli` ph�
 </dependencies>
 ~~~
 
-Maven reactor nhìn vào dependency thật này để build thư viện trước ứng dụng. Nếu chỉ có `<modules>` mà thiếu dependency, việc hai module cùng reactor **không tự đưa class của greeter-lib lên compiler classpath/module path của greeter-cli**.
+The Maven reactor uses this real dependency to build the library before the application. Having only `<modules>` without a dependency does **not put `greeter-lib` classes onto `greeter-cli`'s compiler classpath or module path** even though both belong to the same reactor.
 
-**Parent và aggregator cũng là hai vai trò khác nhau:**
+**Parent and aggregator are also two distinct roles:**
 
-- `<parent>` trong POM con dùng để **kế thừa** properties, plugin management, dependency management...
-- `<modules>` trong POM aggregator dùng để **gom nhiều project vào một lần build**.
-- Một POM có thể vừa là parent vừa là aggregator, nhưng hai khái niệm không đồng nhất.
-- `<dependencyManagement>` quản lý phiên bản, không tự tạo quan hệ dependency giữa hai project và không làm reactor sắp xếp theo một entry chỉ nằm trong management.
+- `<parent>` in a child POM enables **inheritance** of properties, plugin management, dependency management, etc.
+- `<modules>` in an aggregator POM **groups multiple projects into one build**.
+- One POM can serve as both parent and aggregator, yet the two concepts are not identical.
+- `<dependencyManagement>` manages versions; it does not create a dependency edge between two projects and does not instruct the reactor to order builds from managed entries alone.
 
-Điều này độc lập với JPMS: dự án Maven vẫn có thể gồm nhiều project con hoàn toàn không có `module-info.java`.
+This holds independently of JPMS: a Maven project can contain many subprojects with no `module-info.java` at all.
 
-## 4. JPMS module: module-info.java là hợp đồng của Java
+## 4. JPMS module: `module-info.java` is Java's contract
 
-Một explicit named module thường có mô tả:
+An explicit named module typically has a descriptor:
 
 ~~~java
 module org.example.greeter {
@@ -94,89 +94,89 @@ module org.example.greeter {
 }
 ~~~
 
-Tệp phải nằm tại `src/main/java/module-info.java` của project modular tương ứng. Sau khi biên dịch, `module-info.class` nằm trong output và JAR modular.
+The file must sit at `src/main/java/module-info.java` of the modular project. After compilation, `module-info.class` resides in the output directory and modular JAR.
 
-Những chỉ thị chính của `module-info.java`:
+Core directives in `module-info.java`:
 
-| Chỉ thị | Ý nghĩa cốt lõi |
+| Directive | Core meaning |
 | --- | --- |
-| `module name { ... }` | Khai báo **tên named module**. |
-| `requires other.module;` | Module đang khai báo **đọc** một named module khác. |
-| `requires transitive other.module;` | Ngoài việc đọc module khác, còn cho phép module đọc mình **đọc bắc cầu** module kia. Hữu ích khi API public trả về kiểu thuộc module kia. |
-| `requires static other.module;` | Module được yêu cầu lúc **compile**, nhưng không bắt buộc tồn tại ở runtime; phù hợp dependency tùy chọn có chủ đích, không tự điều chỉnh Maven scope. |
-| `exports some.package;` | Cho module khác truy cập **public types** của package, theo quy tắc JPMS. |
-| `exports some.package to a,b;` | Export **có giới hạn** cho những named modules được nêu. |
-| `opens some.package;` | Cho phép **deep reflection** runtime trên package; khác `exports`. |
-| `opens some.package to framework.module;` | Mở reflection có giới hạn; thường gặp ở framework/test. |
-| `uses service.Type;` | Khai báo việc dùng Java ServiceLoader service. |
-| `provides service.Type with impl.Provider;` | Khai báo implementation/provider cho service. |
-| `open module name { ... }` | Mở reflection trên tất cả package của module; là lựa chọn rộng, nên cân nhắc rủi ro encapsulation. |
+| `module name { ... }` | Declares the **named module's name**. |
+| `requires other.module;` | Declaring module **reads** another named module. |
+| `requires transitive other.module;` | Besides reading that module, lets modules reading you **transitively read** it too; useful when public APIs return types from it. |
+| `requires static other.module;` | Module required at **compile time**, optional at runtime; suits intentional optional dependencies without changing Maven scopes. |
+| `exports some.package;` | Allows other modules to access **public types** in that package under JPMS rules. |
+| `exports some.package to a,b;` | **Qualified export** restricted to the named modules listed. |
+| `opens some.package;` | Permits runtime **deep reflection** on the package; distinct from `exports`. |
+| `opens some.package to framework.module;` | Scoped reflection access; common for frameworks and tests. |
+| `uses service.Type;` | Declares consumption of a Java `ServiceLoader` service. |
+| `provides service.Type with impl.Provider;` | Declares an implementation/provider for a service. |
+| `open module name { ... }` | Opens all packages of the module for reflection; broad option—weigh encapsulation trade-offs. |
 
-Java `public class` **không tự đồng nghĩa** public đối với mọi named module. Nếu class nằm trong package không export, named module bên ngoài thường không thể import package đó dù có JAR và `requires`.
+A Java `public class` **is not automatically accessible** to every named module. If the class belongs to an unexported package, external named modules cannot import it even when they have the JAR and `requires`.
 
-**`java.base`** được mọi named module đọc một cách ngầm định: bạn không phải viết `requires java.base;` chỉ để dùng `String`, `List`, `System`. Nhưng khi dùng các JDK modules khác, chẳng hạn `java.sql`, `java.net.http`, thường phải khai báo `requires java.sql;` hoặc `requires java.net.http;` tương ứng.
+**`java.base`** is implicitly read by every named module: you never write `requires java.base;` just to use `String`, `List`, or `System`. However, when using other JDK modules like `java.sql` or `java.net.http`, you normally must declare `requires java.sql;` or `requires java.net.http;`.
 
-## 5. Classpath: kiểu truy cập truyền thống của Java
+## 5. Classpath: Java's traditional lookup mechanism
 
-**Classpath** là tập các thư mục/JAR mà Java launcher và compiler dùng để tìm class khi chạy code ở **unnamed module**. Các tham số thường gặp:
+The **classpath** is the set of directories and JARs searched by the Java launcher and compiler when running code in the **unnamed module**. Common flags:
 
 ~~~bash
 javac --class-path "lib/a.jar:lib/b.jar" -d target/classes src/main/java/org/example/App.java
 java --class-path "target/classes:lib/a.jar:lib/b.jar" org.example.App
 ~~~
 
-Đây là **mẫu lệnh Unix minh họa**, không phải lời cam kết project App/những JAR ở đường dẫn đó đã tồn tại. Trên Windows, dấu phân cách các classpath entries là `;` thay vì `:`.
+This is an **illustrative Unix command pattern**, not a promise that `App` or those JARs exist at those paths. On Windows, the separator between classpath entries is `;` instead of `:`.
 
-Tên gọi tương đương:
+Equivalent forms:
 
-- `-cp`, `-classpath` và `--class-path` cho Java launcher; `javac` có các option tương đương phù hợp.
-- Thư mục classpath được tìm theo đường dẫn package/class.
-- Các JAR/module descriptors được đặt trên **classpath** nhìn chung tham gia **unnamed module** của classloader tương ứng; `module-info.class` trong JAR **không biến chúng thành named module** khi chúng chỉ được tải từ classpath.
-- Unnamed module có cách đọc rộng hơn và không bị các `exports` của chính nó hạn chế theo cách explicit named modules.
-- Classpath không dùng `requires`/module name để phân giải quan hệ; sự hiện diện của class và xung đột JAR phụ thuộc các đường dẫn, classloaders và thứ tự tìm kiếm.
+- `-cp`, `-classpath`, and `--class-path` for the `java` launcher; `javac` supports corresponding options.
+- Classpath directories are searched by package/class directory path.
+- JARs and module descriptors placed on the **classpath** join the **unnamed module** of their classloader; `module-info.class` inside a JAR **does not turn it into a named module** when loaded from the classpath.
+- The unnamed module reads all other modules broadly and is not restricted by its own `exports` rules the way explicit named modules are.
+- Classpath does not resolve `requires`/module names; class availability and JAR conflicts depend on paths, classloaders, and search order.
 
-Classpath vẫn được Java 17 hỗ trợ. **Không cần chuyển mọi ứng dụng Java sang JPMS** chỉ vì đang dùng Maven hoặc JDK 17.
+Classpath remains fully supported in Java 17. **You do not need to convert every Java application to JPMS** merely because you use Maven or JDK 17.
 
-Lỗi runtime thường gặp:
+Common runtime errors:
 
 ~~~text
 java.lang.NoClassDefFoundError
 java.lang.ClassNotFoundException
 ~~~
 
-Chúng có thể xuất hiện vì **lệnh `java` không có runtime JAR cần thiết** dù Maven compiler đã có dependency ở compile time. Maven dependency declaration không tự làm một lệnh `java -cp target/classes ...` nhận mọi JAR từ `~/.m2/repository`.
+These occur when **the `java` command lacks required runtime JARs**, even though the Maven compiler had those dependencies at compile time. Declaring a Maven dependency does not make `java -cp target/classes ...` automatically load JARs from `~/.m2/repository`.
 
-## 6. Module path: JVM phân giải các named modules
+## 6. Module path: how the JVM resolves named modules
 
-**Module path** là tập vị trí (JAR hoặc thư mục phù hợp) mà Java module system dùng để tìm các **observable modules**. Tham số:
+The **module path** is the set of locations (JARs or exploded directories) searched by the Java module system for **observable modules**. Flags:
 
 ~~~bash
 java --module-path "libs/a.jar:libs/b.jar" --module com.example.app/com.example.app.Main
 ~~~
 
-Đây là cú pháp minh họa cho Linux/macOS. Trên Windows, dùng dấu `;` để phân cách các phần tử module path.
+This illustrates Linux/macOS syntax. On Windows, use `;` to separate module path entries.
 
-Trong ví dụ, `--module com.example.app/com.example.app.Main` có nghĩa:
+In this example, `--module com.example.app/com.example.app.Main` means:
 
-- `com.example.app`: tên JPMS module được chọn làm entry module.
-- `com.example.app.Main`: fully qualified class chứa `public static void main(String[] args)`.
+- `com.example.app`: the JPMS module name chosen as the entry module.
+- `com.example.app.Main`: the fully qualified class containing `public static void main(String[] args)`.
 
-`-p` là dạng rút gọn của `--module-path`, còn `-m` là dạng rút gọn của `--module`.
+`-p` is the short form of `--module-path`, and `-m` is the short form of `--module`.
 
-Cơ chế module path khác classpath:
+How the module path differs from classpath:
 
-1. Java quan sát các module có thể tìm thấy trên module path.
-2. JVM/Javac tạo **module graph** từ entry modules và các quan hệ `requires`.
-3. Để mã ở module A dùng public type ở module B, thường cần **A đọc B** và **B exports package chứa type đó cho A**.
-4. Với reflection sâu, ngoài readability/public access có thể còn cần `opens` hoặc cấu hình JPMS tương ứng.
-5. Không phải **mọi JAR xuất hiện trên module path** đều được tự thêm vào graph runtime; điều này phụ thuộc root modules, `requires`, `--add-modules` và các quy tắc phân giải.
-6. Không phải một dependency Maven có mặt ở repository là đủ cho `java -m`: runtime command phải cung cấp đúng module path hoặc một packaging/launcher tạo module path phù hợp.
+1. Java discovers observable modules on the module path.
+2. The JVM/`javac` builds a **module graph** from root modules and `requires` edges.
+3. For code in module A to use a public type in module B, **A must read B** and **B must export that package to A**.
+4. Deep reflection additionally requires `opens` or matching JPMS configuration beyond readability and public access.
+5. Not **every JAR placed on the module path** is automatically added to the runtime graph; inclusion depends on root modules, `requires`, `--add-modules`, and resolution rules.
+6. A Maven dependency existing in your repository is not enough for `java -m`: the runtime launch command must supply the proper module path or use packaging/a launcher that constructs it.
 
-**Module path không phải “classpath với tên khác”.** Nó dẫn đến kiểm tra mạnh hơn về dependency, readability, exports, duplicate module names và split packages.
+**The module path is not "classpath by another name."** It enforces stricter checks on dependencies, readability, exports, duplicate module names, and split packages.
 
-## 7. Hai đồ thị độc lập nhưng phải nhất quán
+## 7. Two independent graphs that must remain consistent
 
-Một Java project Maven modular có hai đồ thị liên quan:
+A modular Maven Java project maintains two parallel graphs:
 
 ~~~text
 MAVEN GRAPH
@@ -184,40 +184,40 @@ MAVEN GRAPH
         |
         +-- org.example.training:greeter-lib:1.0.0
               |
-              +-- (dependency khác nếu có)
+              +-- (other dependencies if any)
 
 JPMS GRAPH
   module org.example.cli
         |
         +-- requires org.example.greeter
               |
-              +-- java.base (ngầm định)
+              +-- java.base (implicit)
 ~~~
 
-Ánh xạ ở ví dụ:
+Mapping in the example:
 
-| Thành phần | Maven coordinates | JPMS name |
+| Component | Maven coordinates | JPMS name |
 | --- | --- | --- |
-| Thư viện | `org.example.training:greeter-lib:1.0.0` | `org.example.greeter` |
-| Ứng dụng | `org.example.training:greeter-cli:1.0.0` | `org.example.cli` |
-| Parent aggregator | `org.example.training:jpms-parent:1.0.0` | **Không có JPMS module** nếu chỉ là parent POM và không có Java module descriptor. |
+| Library | `org.example.training:greeter-lib:1.0.0` | `org.example.greeter` |
+| Application | `org.example.training:greeter-cli:1.0.0` | `org.example.cli` |
+| Parent aggregator | `org.example.training:jpms-parent:1.0.0` | **No JPMS module** when it is solely a parent POM with no Java module descriptor. |
 
-Muốn app dùng Greeter:
+For the app to use `Greeter`:
 
-- **Maven phải biết thư viện** qua child POM `<dependency>` để resolve artifact cho compiler/build.
-- **JPMS phải biết quan hệ đọc** qua `requires org.example.greeter;`.
-- **Library phải công khai package** qua `exports org.example.greeter;`.
-- **Module path runtime phải chứa/quan sát được thư viện** để JVM resolve module tại lúc khởi chạy.
+- **Maven must know about the library** via a child POM `<dependency>` to resolve the artifact for compiler/build.
+- **JPMS must know the readability edge** via `requires org.example.greeter;`.
+- **The library must expose the package** via `exports org.example.greeter;`.
+- **The runtime module path must contain/observe the library** so the JVM resolves the module at startup.
 
-Thiếu một mắt xích có thể tạo lỗi riêng biệt. Nhớ rằng Maven `<dependency>` và Java `requires` **không tự sinh ra nhau**.
+Omitting any link produces its own failure mode. Remember that Maven `<dependency>` and Java `requires` **never generate each other**.
 
-## 8. Ví dụ chạy được: Maven 3 multi-module + Java 17 JPMS
+## 8. Runnable example: Maven 3 multi-module + Java 17 JPMS
 
-Ta xây dựng **hai Maven child projects**, mỗi child cung cấp **một explicit named JPMS module**. Parent vừa là aggregator vừa là parent chung.
+We will build **two Maven child projects**, each providing **one explicit named JPMS module**. The parent serves as both aggregator and shared parent.
 
-Môi trường: **JDK 17+** và Maven 3.9.x. Ví dụ dùng Maven Compiler Plugin `3.13.0` và Maven JAR Plugin `3.4.2`, hai phiên bản cụ thể để bài không lệ thuộc plugin version ngẫu nhiên. Maven Compiler Plugin 3.13.0 có tham số `useModulePath`: với release/target 9+ và `module-info.java`, mặc định true cho phép compiler dùng module path theo cơ chế plugin. Ta ghi rõ giá trị này để người học dễ quan sát.
+Environment: **JDK 17+** and Maven 3.9.x. The example uses Maven Compiler Plugin `3.13.0` and Maven JAR Plugin `3.4.2`, pinned explicitly so behavior does not depend on arbitrary plugin versions. Maven Compiler Plugin 3.13.0 provides `useModulePath`: with release/target 9+ and `module-info.java`, it defaults to `true`, letting the compiler use the module path per plugin rules. We write this explicitly so it is easy to observe.
 
-Cây thư mục hoàn chỉnh:
+Complete directory tree:
 
 ~~~text
 jpms-vs-maven/
@@ -234,7 +234,7 @@ jpms-vs-maven/
         └── org/example/cli/Main.java
 ~~~
 
-**Lưu ý:** `greeter-lib` và `greeter-cli` là **tên thư mục/Maven modules**; JPMS module names nằm **trong hai tệp module-info.java**. Dự án này không dùng thư viện bên ngoài JDK cho mã Java, giúp kiểm tra cơ chế JPMS thuần túy.
+**Note:** `greeter-lib` and `greeter-cli` are **directory / Maven module names**; the JPMS module names live **inside the two `module-info.java` files**. This project uses no libraries outside the JDK for its Java code, isolating pure JPMS mechanics.
 
 ### 8.1. Parent POM: jpms-vs-maven/pom.xml
 
@@ -282,12 +282,12 @@ jpms-vs-maven/
 </project>
 ~~~
 
-Vì packaging của parent là `pom`, parent không tự sản sinh Java module hay `jpms-parent.jar`. Parent/aggregator này:
+Because the parent's packaging is `pom`, it produces no Java module or `jpms-parent.jar`. This parent/aggregator:
 
-- Liệt kê **hai Maven modules** qua `<modules>`.
-- Cung cấp Java release và encoding chung.
-- Pin plugin versions; `pluginManagement` được áp dụng khi compiler/jar plugin được dùng bởi lifecycle `jar` của child. Bản thân `pluginManagement` không có nghĩa chạy mọi goal ở parent.
-- **Không** chứa `module-info.java`; do đó **không** có named JPMS module `jpms-parent`.
+- Lists **two Maven modules** via `<modules>`.
+- Supplies a shared Java release and encoding.
+- Pins plugin versions; `pluginManagement` applies when Compiler/JAR Plugins run in child `jar` lifecycles. `pluginManagement` itself does not execute goals in the parent.
+- Contains **no `module-info.java`**; therefore it has **no** named JPMS module `jpms-parent`.
 
 ### 8.2. Library child POM: greeter-lib/pom.xml
 
@@ -308,9 +308,9 @@ Vì packaging của parent là `pom`, parent không tự sản sinh Java module 
 </project>
 ~~~
 
-Không khai báo `groupId` và `version` riêng vì chúng được kế thừa từ parent. Packaging mặc định là `jar`.
+`groupId` and `version` are omitted because they are inherited from the parent. Default packaging is `jar`.
 
-Tệp này **không cần** `<dependencies>` vì library chỉ dùng JDK trong ví dụ. Project vẫn là Maven module do aggregator liệt kê và có thể được build độc lập sau khi parent POM có thể resolve.
+This file needs **no** `<dependencies>` because the library only uses the JDK. The project remains a Maven module listed by the aggregator and can build independently once the parent POM is resolvable.
 
 ### 8.3. Library JPMS descriptor: greeter-lib/src/main/java/module-info.java
 
@@ -320,9 +320,9 @@ module org.example.greeter {
 }
 ~~~
 
-Tên `org.example.greeter` **khác artifactId `greeter-lib`**. Lệnh `java -m` và chỉ thị `requires` về sau dùng **JPMS name**, không dùng artifactId.
+The name `org.example.greeter` **differs from `artifactId` `greeter-lib`**. Later `java -m` commands and `requires` directives use the **JPMS name**, not the `artifactId`.
 
-`exports org.example.greeter` cho phép các **named modules khác** đọc package công khai khi chúng có `requires org.example.greeter;`. Nếu bỏ `exports`, class có thể vẫn public trong Java nhưng bị JPMS chặn khi module bên ngoài dùng theo module path.
+`exports org.example.greeter` lets **other named modules** read the public package when they declare `requires org.example.greeter;`. Removing `exports` leaves the class `public` in Java yet blocks access by external modules via the module path.
 
 ### 8.4. Library source: greeter-lib/src/main/java/org/example/greeter/Greeter.java
 
@@ -342,14 +342,14 @@ public final class Greeter {
 }
 ~~~
 
-Mã Java 17 hợp lệ:
+Valid Java 17 code:
 
-- `String.isBlank()` kiểm tra chuỗi chỉ chứa whitespace.
-- `String.strip()` loại whitespace đầu/cuối chuỗi.
-- `greet(" JPMS ")` trả `Hello, JPMS!`.
-- `greet("   ")` trả `Hello, guest!`.
+- `String.isBlank()` checks for whitespace-only strings.
+- `String.strip()` trims leading/trailing whitespace.
+- `greet(" JPMS ")` returns `Hello, JPMS!`.
+- `greet("   ")` returns `Hello, guest!`.
 
-Cả package và đường dẫn file đều khớp. Class `Greeter` là `public`, nằm trong package **được export** bởi module descriptor, nên có thể được dùng từ module `org.example.cli`.
+Both package and file path match. `Greeter` is `public` and sits in an **exported** package, so `org.example.cli` can call it.
 
 ### 8.5. CLI child POM: greeter-cli/pom.xml
 
@@ -378,9 +378,9 @@ Cả package và đường dẫn file đều khớp. Class `Greeter` là `public
 </project>
 ~~~
 
-Ở đây, `greeter-cli` thực sự có Maven dependency vào `greeter-lib`. Vì cả hai project nằm trong reactor, Maven có thể sắp `greeter-lib` build trước `greeter-cli`. Không cần chạy `mvn install` riêng nếu build toàn reactor từ root.
+Here, `greeter-cli` declares a real Maven dependency on `greeter-lib`. Because both projects live in the reactor, Maven orders `greeter-lib` to build before `greeter-cli`. You do not need a separate `mvn install` when building the full reactor from the root.
 
-`artifactId` vẫn là `greeter-cli`, khác tên JPMS module `org.example.cli`.
+`artifactId` remains `greeter-cli`, distinct from JPMS module name `org.example.cli`.
 
 ### 8.6. CLI JPMS descriptor: greeter-cli/src/main/java/module-info.java
 
@@ -390,9 +390,9 @@ module org.example.cli {
 }
 ~~~
 
-`requires org.example.greeter` làm CLI module **đọc named module** của library. Nó **không** tự tìm Maven artifact `greeter-lib`; khả năng tìm library đến từ Maven dependency resolution/module path.
+`requires org.example.greeter` makes the CLI module **read the library's named module**. It **does not** locate Maven artifact `greeter-lib` on its own; finding the library comes from Maven dependency resolution and the module path.
 
-CLI **không cần** `exports org.example.cli;` chỉ để Java launcher chạy `Main` của chính module. Export dành cho những module **khác** dùng public API của package. Ở bài mẫu, CLI không cung cấp API công khai cho module khác.
+CLI **does not need** `exports org.example.cli;` merely for the Java launcher to invoke CLI's own `Main`. Exports exist for **other** modules consuming a package's public API. In this sample, CLI exposes no public API to other modules.
 
 ### 8.7. CLI source: greeter-cli/src/main/java/org/example/cli/Main.java
 
@@ -414,27 +414,27 @@ public final class Main {
 }
 ~~~
 
-Mã này thể hiện cả **API call** lẫn **JPMS runtime identity**:
+This code demonstrates both an **API call** and **JPMS runtime identity**:
 
-- `Greeter` nằm trong module `org.example.greeter`.
-- `Main` nằm trong module `org.example.cli` khi chạy qua module path như mục 9.
-- `Class.getModule().getName()` trả tên module nếu class thuộc named module; trả `null` khi class thuộc unnamed module. Ở hai chế độ chạy khác nhau, phần output module name sẽ thay đổi.
+- `Greeter` resides in module `org.example.greeter`.
+- `Main` resides in module `org.example.cli` when launched via the module path as in Section 9.
+- `Class.getModule().getName()` returns the module name when the class belongs to a named module, or `null` when it belongs to an unnamed module. Across the two launch modes, those module name lines change.
 
-Không dùng reflection không cần thiết, external dependency, test provider hoặc `--add-opens`; vì vậy ví dụ không phụ thuộc vào cấu hình Surefire/JPMS test phức tạp.
+No unnecessary reflection, external dependencies, test providers, or `--add-opens` are used, keeping the example free of complex Surefire/JPMS test configuration.
 
-## 9. Build và chạy bằng module path: stdout chính xác
+## 9. Building and running via the module path: exact stdout
 
-### 9.1. Build toàn Maven reactor
+### 9.1. Build the entire Maven reactor
 
-Từ thư mục `jpms-vs-maven/` chứa parent `pom.xml`, chạy:
+From `jpms-vs-maven/` containing the parent `pom.xml`, run:
 
 ~~~bash
 mvn -B -ntp clean package
 ~~~
 
-Maven lần lượt xử lý parent, `greeter-lib` rồi `greeter-cli` theo quan hệ project dependency. Với JDK 17+, Maven tương thích và repository/plugin resolution thành công, compiler tạo `module-info.class` trong mỗi output.
+Maven processes parent, `greeter-lib`, and then `greeter-cli` in project dependency order. With JDK 17+, compatible Maven, and successful plugin resolution, the compiler produces `module-info.class` in each output directory.
 
-Các output chính:
+Key outputs:
 
 ~~~text
 greeter-lib/target/
@@ -450,17 +450,17 @@ greeter-cli/target/
 └── greeter-cli-1.0.0.jar
 ~~~
 
-Đây là cây **rút gọn**; Maven có thể tạo thêm metadata, output status, logs khác. Không giả định toàn bộ log `mvn` là cố định. Cả hai JAR do JAR Plugin đóng gói sẽ có module descriptors nếu compile thành công.
+This tree is **abbreviated**; Maven also creates extra metadata, status outputs, and logs. Do not assume full `mvn` logs are fixed. Both JARs built by JAR Plugin will include module descriptors after a successful compile.
 
-### 9.2. Chạy Java 17 với named modules trên Linux/macOS
+### 9.2. Run on Java 17 with named modules on Linux/macOS
 
-Ngay tại thư mục root của project sau build:
+From the project root directory right after building:
 
 ~~~bash
 java --module-path "greeter-lib/target/greeter-lib-1.0.0.jar:greeter-cli/target/greeter-cli-1.0.0.jar" --module org.example.cli/org.example.cli.Main
 ~~~
 
-**Stdout chính xác của riêng lệnh `java`**, với đúng các file của bài mẫu:
+**Exact stdout of the `java` command alone**, using the exact sample files:
 
 ~~~text
 Hello, JPMS!
@@ -469,42 +469,42 @@ cli.module=org.example.cli
 lib.module=org.example.greeter
 ~~~
 
-Trong lệnh:
+In the command:
 
-- `--module-path` chứa **hai modular JARs**.
-- `org.example.cli` là tên module CLI, không phải Maven artifactId `greeter-cli`.
-- `org.example.cli.Main` là class có method `main`.
-- Module descriptor CLI yêu cầu module `org.example.greeter`; module descriptor library export package để CLI import được `Greeter`.
+- `--module-path` supplies **both modular JARs**.
+- `org.example.cli` is the CLI module name, not Maven `artifactId` `greeter-cli`.
+- `org.example.cli.Main` is the class containing `main`.
+- The CLI descriptor requires `org.example.greeter`; the library descriptor exports its package so CLI can import `Greeter`.
 
-### 9.3. Chạy trên Windows PowerShell/CMD
+### 9.3. Running on Windows PowerShell/CMD
 
-Tại root của project, khác biệt chính là dấu phân cách module path:
+From the project root, the primary difference is the module path separator:
 
 ~~~powershell
 java --module-path "greeter-lib\target\greeter-lib-1.0.0.jar;greeter-cli\target\greeter-cli-1.0.0.jar" --module org.example.cli/org.example.cli.Main
 ~~~
 
-Kết quả Java được mong đợi **giống hệt bốn dòng stdout** ở mục 9.2. Dấu `;` trên Windows là phân cách path entries, không phải tên module hoặc cách ngăn Maven projects.
+The Java output is expected to match **the exact same four stdout lines** from Section 9.2. The `;` on Windows separates path entries, not module names or Maven projects.
 
-Có thể viết ngắn:
+Short form:
 
 ~~~bash
 java -p "greeter-lib/target/greeter-lib-1.0.0.jar:greeter-cli/target/greeter-cli-1.0.0.jar" -m org.example.cli/org.example.cli.Main
 ~~~
 
-Mẫu rút gọn trên là cho Unix. Chỉ nên dùng nếu shell và đường dẫn chính xác.
+The short form above is for Unix; use only with the right shell and path separators.
 
-## 10. Cùng hai JAR, thử chạy bằng classpath để so sánh
+## 10. Same two JARs, now run via classpath to compare
 
-Một điểm rất hữu ích: **cùng hai JAR đã đóng gói** có thể được đưa lên **classpath** thay vì module path. Trong chế độ này, `module-info.class` bên trong JAR **không khiến các class thuộc explicit named modules**; các class do application classloader tải từ classpath thuộc unnamed module.
+A very instructive test: **the exact same two packaged JARs** can be placed on the **classpath** instead of the module path. In this mode, `module-info.class` inside the JARs **does not put those classes into explicit named modules**; classes loaded by the application classloader from the classpath belong to the unnamed module.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 java --class-path "greeter-lib/target/greeter-lib-1.0.0.jar:greeter-cli/target/greeter-cli-1.0.0.jar" org.example.cli.Main
 ~~~
 
-Với đúng code mẫu, stdout riêng của lệnh Java sẽ là:
+With the exact sample code, stdout of the `java` command alone will be:
 
 ~~~text
 Hello, JPMS!
@@ -513,71 +513,71 @@ cli.module=null
 lib.module=null
 ~~~
 
-**Vì sao?** `Main.class.getModule().getName()` và `Greeter.class.getModule().getName()` trả `null` khi hai class thuộc unnamed module. JVM chạy theo classpath truyền thống; các ràng buộc `requires`/`exports` của hai descriptor không được áp dụng như trong module path execution.
+**Why?** `Main.class.getModule().getName()` and `Greeter.class.getModule().getName()` return `null` when both classes reside in the unnamed module. The JVM runs in traditional classpath mode; the `requires`/`exports` constraints in both descriptors are not enforced as in module-path execution.
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 java --class-path "greeter-lib\target\greeter-lib-1.0.0.jar;greeter-cli\target\greeter-cli-1.0.0.jar" org.example.cli.Main
 ~~~
 
-Output cũng gồm bốn dòng, với `cli.module=null` và `lib.module=null`.
+Output also prints four lines, with `cli.module=null` and `lib.module=null`.
 
-**So sánh trọng tâm:**
+**Core comparison:**
 
-| Cách chạy | Cách chọn main | Module.getName() | JPMS descriptors được dùng để dựng named module graph? |
+| Launch mode | How main is specified | `Module.getName()` | Are JPMS descriptors used to build a named module graph? |
 | --- | --- | --- | --- |
-| `java -p ... -m org.example.cli/org.example.cli.Main` | Tên JPMS module + main class | `org.example.cli` / `org.example.greeter` | Có |
-| `java -cp ... org.example.cli.Main` | Fully qualified main class | `null` / `null` | Không; classpath classes ở unnamed module |
+| `java -p ... -m org.example.cli/org.example.cli.Main` | JPMS module name + main class | `org.example.cli` / `org.example.greeter` | Yes |
+| `java -cp ... org.example.cli.Main` | Fully qualified main class | `null` / `null` | No; classpath classes reside in the unnamed module |
 
-Điều này cho thấy **không phải Maven artifactId hoặc sự hiện diện của `module-info.class` trong JAR một mình quyết định chế độ runtime**. **Cách JVM nạp artifact** mới quyết định JAR được đối xử như named module hay legacy classpath code.
+This proves that **neither the Maven `artifactId` nor the presence of `module-info.class` in a JAR determines runtime mode by itself**. **How the JVM loads the artifact** determines whether a JAR behaves as a named module or legacy classpath code.
 
-## 11. Kiểm tra một JAR thật sự có module descriptor
+## 11. Verifying that a JAR actually contains a module descriptor
 
-JDK cung cấp lệnh `jar`:
+The JDK provides the `jar` command:
 
 ~~~bash
 jar --describe-module --file greeter-lib/target/greeter-lib-1.0.0.jar
 jar --describe-module --file greeter-cli/target/greeter-cli-1.0.0.jar
 ~~~
 
-Lệnh không cần chạy chương trình. Trong phần mô tả:
+This does not execute the program. In the descriptions:
 
-- Library có module name `org.example.greeter` và `exports org.example.greeter`.
-- CLI có module name `org.example.cli` và `requires org.example.greeter`.
-- `java.base` có thể được hiển thị như quan hệ bắt buộc/mandated vì mọi module đều đọc module nền tảng.
-- Exact formatting/ordering của output phụ thuộc phiên bản JDK, nên **không gán một stdout đầy đủ cố định** cho lệnh `jar --describe-module`.
+- Library shows module name `org.example.greeter` and `exports org.example.greeter`.
+- CLI shows module name `org.example.cli` and `requires org.example.greeter`.
+- `java.base` may appear as a `mandated` requirement because every module reads the base module.
+- Exact output formatting/ordering varies across JDK versions, so **do not hardcode an entire `jar --describe-module` stdout string**.
 
-Lệnh kiểm tra nhanh file trong JAR:
+Quick file listing inside the JAR:
 
 ~~~bash
 jar --list --file greeter-lib/target/greeter-lib-1.0.0.jar
 ~~~
 
-Trong danh sách phải có `module-info.class` cùng `org/example/greeter/Greeter.class` nếu build mẫu thành công.
+The listing must include `module-info.class` alongside `org/example/greeter/Greeter.class` when the sample build succeeds.
 
-Dùng `jdeps` nếu cần phân tích dependency thực tế ở cấp bytecode/module graph:
+Use `jdeps` when analyzing real dependencies at the bytecode/module-graph level:
 
 ~~~bash
 jdeps --module-path "greeter-lib/target/greeter-lib-1.0.0.jar" --describe-module greeter-cli/target/greeter-cli-1.0.0.jar
 ~~~
 
-**Lệnh `jdeps` trên chỉ mang tính gợi ý**: các option hiện hành cần kiểm tra bằng `jdeps --help` trên JDK của bạn vì goal phân tích module dependencies và goal mô tả module không phải lúc nào giống thao tác `jar --describe-module`. Trong quy trình thực hành, hai lệnh `jar --describe-module` phía trên đã đủ để xác minh tệp chứa module descriptor đúng mà không phụ thuộc vào tùy chọn `jdeps`.
+**The `jdeps` command above is only suggestive**: verify current flags with `jdeps --help` on your JDK because dependency analysis options and module description options do not always behave identically to `jar --describe-module`. In our lab workflow, the two `jar --describe-module` commands above already suffice to verify module descriptors without depending on `jdeps` flags.
 
-## 12. Maven project dependency và JPMS requires: hai điều kiện đều cần
+## 12. Maven project dependency and JPMS `requires`: both are needed
 
-Có bốn trường hợp quan trọng khi module CLI muốn dùng `Greeter`:
+There are four critical cases when CLI wants to use `Greeter`:
 
-| POM CLI có dependency `greeter-lib`? | `module-info.java` CLI có `requires org.example.greeter;`? | Hệ quả khi biên dịch theo JPMS |
+| CLI POM has `greeter-lib` dependency? | CLI `module-info.java` has `requires org.example.greeter;`? | Consequence when compiling with JPMS |
 | --- | --- | --- |
-| Có | Có | Đúng hướng; còn cần thư viện export package và module path phù hợp. |
-| **Không** | Có | Maven không tự lấy/build thư viện theo Maven dependency, compiler có thể báo `module not found: org.example.greeter`. |
-| Có | **Không** | JAR có thể được resolve nhưng module CLI **không đọc** JPMS module Greeter; compiler có thể báo package không visible. |
-| Không | Không | Không có artifact cũng không có JPMS readability; import không hợp lệ trừ khi thay kiến trúc/cấu hình. |
+| Yes | Yes | On the right track; still requires library package export and valid module path. |
+| **No** | Yes | Maven does not fetch/build the library as a Maven dependency; compiler reports `module not found: org.example.greeter`. |
+| Yes | **No** | JAR is resolved, yet CLI **does not read** JPMS module Greeter; compiler reports package not visible. |
+| No | No | Neither artifact nor JPMS readability exists; import is invalid unless architecture/config changes. |
 
-### Thử sai số 1: xóa Maven dependency, giữ requires
+### Error experiment 1: remove Maven dependency, keep `requires`
 
-Trong `greeter-cli/pom.xml`, thử bỏ `<dependency>` Greeter và vẫn giữ:
+In `greeter-cli/pom.xml`, remove the Greeter `<dependency>` while keeping:
 
 ~~~java
 module org.example.cli {
@@ -585,35 +585,35 @@ module org.example.cli {
 }
 ~~~
 
-Compiler không tự đoán `org.example.greeter` phải lấy từ tọa độ Maven `org.example.training:greeter-lib:1.0.0`. Ngay cả khi parent có `<module>greeter-lib</module>`, không có bảo đảm thư viện được đưa vào compile module path của CLI. Maven cần **dependency declaration** phù hợp.
+The compiler cannot guess that `org.example.greeter` comes from Maven coordinates `org.example.training:greeter-lib:1.0.0`. Even when the parent has `<module>greeter-lib</module>`, there is no guarantee the library enters CLI's compile module path. Maven needs an explicit **dependency declaration**.
 
-### Thử sai số 2: giữ Maven dependency, bỏ requires
+### Error experiment 2: keep Maven dependency, remove `requires`
 
-Trong `greeter-cli/src/main/java/module-info.java`, bỏ `requires org.example.greeter;`:
+In `greeter-cli/src/main/java/module-info.java`, remove `requires org.example.greeter;`:
 
 ~~~java
 module org.example.cli {
 }
 ~~~
 
-Khi compiler dùng JPMS module path, nó không thể cho code CLI truy cập package của module Greeter nếu module CLI không đọc Greeter. Maven đã resolve JAR **không thay thế JPMS readability**.
+When compiling via the JPMS module path, the compiler refuses to grant CLI access to Greeter's package if CLI does not read Greeter. Maven resolving the JAR **does not substitute for JPMS readability**.
 
-### Thử sai số 3: giữ requires, bỏ exports
+### Error experiment 3: keep `requires`, remove `exports`
 
-Trong descriptor library, đổi thành:
+In the library descriptor, change it to:
 
 ~~~java
 module org.example.greeter {
 }
 ~~~
 
-Dù CLI yêu cầu library và Maven đã resolve đúng artifact, package `org.example.greeter` **không được export**, nên mã CLI không thể truy cập `Greeter` như API public từ named module khác.
+Even though CLI requires the library and Maven resolves the artifact, package `org.example.greeter` **is not exported**, so CLI code cannot access `Greeter` as a public API from another named module.
 
-**Lưu ý:** Đây đều là các **thay đổi cố tình làm hỏng** POM/source để học cách đọc lỗi. Không đưa chúng vào project runnable cuối cùng. Exact compiler diagnostic có thể thay đổi theo JDK/plugin version; hãy xem mục “module không đọc” và “package không được export” trong log, không học thuộc từng dấu câu của lỗi.
+**Note:** All three are **intentional breaking edits** to learn how to read errors. Do not keep them in the final runnable project. Exact compiler diagnostics vary by JDK/plugin version; focus on "module not read" and "package not exported" rather than memorizing exact punctuation.
 
-## 13. Maven Compiler Plugin và useModulePath
+## 13. Maven Compiler Plugin and `useModulePath`
 
-Maven Compiler Plugin nhận project compile dependencies từ Maven và truyền chúng cho compiler. Với Maven Compiler Plugin `3.13.0`, có tham số:
+Maven Compiler Plugin receives project compile dependencies from Maven and forwards them to the compiler. In Maven Compiler Plugin `3.13.0`, there is a parameter:
 
 ~~~xml
 <plugin>
@@ -627,16 +627,16 @@ Maven Compiler Plugin nhận project compile dependencies từ Maven và truyề
 </plugin>
 ~~~
 
-Đây là **mảnh plugin config**; trong POM ví dụ, nó đã nằm trong parent `pluginManagement`. Tài liệu plugin `compiler:compile` của phiên bản 3.13.0 mô tả `useModulePath=true` (mặc định): khi release/target 9+ và có `module-info.java` hoặc `module-info.class`, plugin sử dụng module path.
+This is a **plugin config snippet**; in the sample POM, it already lives inside parent `pluginManagement`. Version 3.13.0 `compiler:compile` documentation states `useModulePath=true` (default): when release/target is 9+ and `module-info.java` or `module-info.class` exists, the plugin uses the module path.
 
-- `<release>17</release>` tương đương mục tiêu `javac --release 17` về ngôn ngữ/API JDK target. Nó **không tự cài JDK 17** hay đổi JDK đang chạy Maven; xem `mvn --version`/toolchains.
-- `useModulePath=true` là **cấu hình compile plugin**, không phải Maven CLI tự biến mọi dependency thành JPMS module.
-- Với project không có module descriptor, compile thường dùng project classpath như ứng dụng non-modular.
-- Với project modular, compiler/Javac còn xét đúng `requires`, `exports`, module names và split packages.
-- `useModulePath=false` có thể ép compiler dùng classpath, nhưng không phải lời giải đúng cho mọi lỗi JPMS. Nếu source vẫn có `module-info.java`, việc tắt module path có thể khiến compiler không tìm thấy named modules hoặc tạo setup không hợp lệ. Không dùng nó như cách “bỏ qua modularity” mà không hiểu hệ quả.
-- Maven 4 và Compiler Plugin 4.x có thay đổi đáng kể về modeling/dep types; bài dùng **Maven 3 + Compiler Plugin 3.13.0** để ví dụ cụ thể, không gộp hướng dẫn của các thế hệ plugin.
+- `<release>17</release>` sets the equivalent of `javac --release 17` for language and JDK APIs. It **does not install JDK 17** or change the JDK running Maven; check `mvn --version`/toolchains.
+- `useModulePath=true` is a **compile plugin setting**, not Maven CLI converting every dependency into a JPMS module.
+- For projects without module descriptors, compilation uses the project classpath like a standard non-modular app.
+- For modular projects, `javac` additionally checks `requires`, `exports`, module names, and split packages.
+- `useModulePath=false` forces classpath compilation, which is rarely the right fix for JPMS errors. If `module-info.java` remains in sources, disabling the module path can prevent the compiler from finding named modules or yield an invalid setup. Never use it to "bypass modularity" without understanding the consequences.
+- Maven 4 and Compiler Plugin 4.x introduce significant modeling/dependency-type changes; this lesson uses **Maven 3 + Compiler Plugin 3.13.0** for concrete examples rather than mixing plugin generations.
 
-Kiểm tra JDK thực tế Maven sử dụng:
+Check the actual JDK Maven uses:
 
 ~~~bash
 mvn --version
@@ -644,13 +644,13 @@ java --version
 javac --version
 ~~~
 
-Đối chiếu `JAVA_HOME`/Maven toolchains nếu Maven và terminal chạy JDK khác nhau.
+Check `JAVA_HOME`/Maven toolchains if Maven and the terminal run different JDKs.
 
-## 14. Test với Surefire khi có module-info.java
+## 14. Testing with Surefire when `module-info.java` is present
 
-Nếu dự án có `src/test/java` và dùng Maven Surefire Plugin, phải phân biệt **test compiler classpath/module path** và **test execution runtime của Surefire**.
+If a project has `src/test/java` and uses Maven Surefire Plugin, distinguish the **test compiler classpath/module path** from **Surefire's test execution runtime**.
 
-Surefire có tùy chọn `useModulePath`: với JDK 9+ và có `module-info.java`, mặc định `true` ở những phiên bản Surefire hỗ trợ; `false` yêu cầu chế độ classpath cho thực thi test. Cấu hình minh họa:
+Surefire provides `useModulePath`: with JDK 9+ and `module-info.java`, it defaults to `true` in supporting Surefire versions; `false` forces classpath mode for test execution. Illustrative config:
 
 ~~~xml
 <plugin>
@@ -663,47 +663,47 @@ Surefire có tùy chọn `useModulePath`: với JDK 9+ và có `module-info.java
 </plugin>
 ~~~
 
-Đây **không phải plugin bắt buộc** cho dự án mẫu hiện tại vì mẫu không có source test. Nếu thêm JUnit 5 hoặc Mockito:
+This **plugin is not required** in the current sample project because the sample has no test sources. If you add JUnit 5 or Mockito:
 
-1. Module có test phải khai báo JUnit hoặc framework tương ứng trong **project dependencies scope test**.
-2. Test compiler cần nhìn thấy API test.
-3. Test runtime cần module accessibility, có thể sử dụng module patching, mở package cho framework hoặc các option tương ứng.
-4. Reflection sâu trên test classes/private members có thể cần `opens` hay `--add-opens` theo framework/runtime.
-5. Cần xác định test là test source trong **cùng JPMS module**, một test JPMS module riêng hay kiểm thử trên classpath. Ba cách có cấu hình khác nhau.
-6. `useModulePath=false` ở Surefire chỉ ảnh hưởng cách plugin dựng runtime test; nó không có nghĩa thay đổi toàn bộ compile-phase module descriptors.
-7. Tùy phiên bản plugin/JDK, Surefire có hỗ trợ tự động `--patch-module` hoặc các điều chỉnh classpath cho test; dùng tài liệu plugin version tương ứng thay vì tự thêm mọi `--add-opens`.
+1. The module with tests must declare JUnit or the framework in **test-scoped project dependencies**.
+2. The test compiler must see test APIs.
+3. The test runtime requires module accessibility, potentially using module patching, opening packages to the framework, or corresponding flags.
+4. Deep reflection on test classes/private members may require `opens` or `--add-opens` per framework/runtime.
+5. Determine whether tests reside inside the **same JPMS module**, a dedicated test JPMS module, or on the classpath. All three have different setups.
+6. `useModulePath=false` in Surefire only changes how the plugin constructs the test runtime; it does not alter compile-phase module descriptors.
+7. Depending on plugin/JDK versions, Surefire may automatically add `--patch-module` or test classpath adjustments; consult the matching plugin version docs rather than blindly adding `--add-opens`.
 
-Vì test modularity có các chi tiết riêng, **dự án chính ở mục 8–10 cố tình không có JUnit/test module**; khi build bằng `clean package`, không có ca test cần test runtime/JPMS reflection. Đây là lựa chọn để ví dụ runnable và stdout kiểm chứng đơn giản, không có nghĩa Maven không hỗ trợ JPMS tests.
+Because modular testing introduces its own nuances, **the main project in Sections 8–10 intentionally omits JUnit/test modules**; building with `clean package` requires no test runtime or JPMS reflection setup. That choice keeps the runnable example and stdout straightforward, not because Maven lacks JPMS testing support.
 
-## 15. Explicit, automatic và unnamed modules: ba trường hợp cần phân biệt
+## 15. Explicit, automatic, and unnamed modules: three cases to distinguish
 
 ### 15.1. Explicit named module
 
-Có `module-info.class` mô tả tên, `requires`/`exports`; đặt lên module path sẽ tham gia JPMS graph theo descriptor.
+Has `module-info.class` declaring name and `requires`/`exports`; placed on the module path, it joins the JPMS graph per its descriptor.
 
-Ví dụ `greeter-lib-1.0.0.jar` của bài, với `module-info.class` tại JAR root. `java -p ... -m ...` chạy theo semantics JPMS.
+Example: `greeter-lib-1.0.0.jar` in this lesson, carrying `module-info.class` at the JAR root. `java -p ... -m ...` executes with JPMS semantics.
 
 ### 15.2. Automatic named module
 
-Một **JAR không có `module-info.class`** nhưng được đưa lên **module path** có thể trở thành **automatic named module**:
+A **JAR without `module-info.class`** placed on the **module path** becomes an **automatic named module**:
 
-- Nếu manifest có `Automatic-Module-Name`, JVM dùng tên đó.
-- Nếu không có, JVM suy tên từ filename theo quy tắc định danh module.
-- Automatic module export/open tất cả packages, đồng thời có khả năng đọc rộng để hỗ trợ chuyển đổi ứng dụng legacy.
-- Tên suy từ filename có thể thay đổi khi artifact rename/versioning/package convention thay đổi, vì vậy **không nên đoán** name.
-- Dùng `jar --describe-module --file legacy-library.jar` để biết JVM nhận diện tên gì; nếu không có descriptor, công cụ có thể hiển thị dạng automatic module.
+- If the manifest defines `Automatic-Module-Name`, the JVM uses that name.
+- Otherwise, the JVM derives a name from the filename via module naming rules.
+- Automatic modules export/open all packages and read broadly to aid legacy migration.
+- Filename-derived names can shift when artifact names, versions, or packaging conventions change, so **never guess** the name.
+- Run `jar --describe-module --file legacy-library.jar` to inspect the recognized name; without a descriptor, the tool flags it as an automatic module.
 
-Maven coordinates **không phải nguồn tên automatic module bắt buộc**. Artifact `groupId:artifactId` và tên JPMS automatic là những khái niệm khác nhau.
+Maven coordinates **are not guaranteed to equal automatic module names**. `groupId:artifactId` and JPMS automatic names are separate concepts.
 
 ### 15.3. Unnamed module
 
-Code được nạp từ **classpath** thuộc unnamed module của classloader tương ứng, không có tên JPMS; `Class.getModule().getName()` trả `null`. Trong ví dụ, cùng `Greeter` và `Main` xuất hiện là unnamed khi chạy `java -cp ...`.
+Code loaded from the **classpath** belongs to its classloader's unnamed module, having no JPMS name; `Class.getModule().getName()` returns `null`. In the example, the same `Greeter` and `Main` appear as unnamed when run via `java -cp ...`.
 
-**Named explicit module không thể đơn giản ghi `requires unnamed;`** vì unnamed module không có tên để chỉ định trong `module-info.java`. Đây là một khó khăn phổ biến khi chuyển project đã dùng nhiều legacy JAR sang JPMS; hãy kiểm tra whether dependency có thể được đưa lên module path như automatic module hay cần thay đổi cấu trúc packaging. Các escape hatches `--add-reads` tồn tại nhưng nên dùng có kiểm soát.
+**An explicit named module cannot simply write `requires unnamed;`** because the unnamed module has no name to reference in `module-info.java`. This is a frequent hurdle when migrating projects using many legacy JARs to JPMS; check whether dependencies can move to the module path as automatic modules or if packaging must change. Escape hatches like `--add-reads` exist, yet should be used sparingly.
 
-## 16. exports, opens và strong encapsulation
+## 16. `exports`, `opens`, and strong encapsulation
 
-Hai chỉ thị dễ nhầm:
+Two easily confused directives:
 
 ~~~java
 module org.example.greeter {
@@ -711,9 +711,9 @@ module org.example.greeter {
 }
 ~~~
 
-`exports` cho module bên ngoài sử dụng **public types** của package (khi có readability). Nó không cho deep reflection vào private members như một quyền mặc định.
+`exports` allows external modules to use **public types** in the package (given readability). It does not grant deep reflection into private members by default.
 
-Trong ứng dụng có framework dùng reflection (serialization, dependency injection, ORM, test engine), có thể cần:
+In applications using reflection frameworks (serialization, dependency injection, ORM, test engines), you may need:
 
 ~~~java
 module org.example.greeter {
@@ -722,44 +722,44 @@ module org.example.greeter {
 }
 ~~~
 
-**Đây là mảnh minh họa, không phải descriptor của ví dụ chạy được.** `some.framework.module` chỉ là tên giả định; phải dùng **tên module thật** của framework khi áp dụng. Không copy nguyên vào project mẫu.
+**This is an illustrative snippet, not a descriptor from the runnable example.** `some.framework.module` is purely hypothetical; substitute the framework's **real module name** when applying. Do not copy verbatim into the sample project.
 
-Khác biệt:
+Differences:
 
-- `exports`: cho phép compile-time và runtime access tới public API theo JPMS.
-- `opens`: cho phép reflective access sâu ở runtime (trên phạm vi target module nếu khai báo `to`).
-- `open module`: mở reflection trên toàn bộ packages của module; có thể quá rộng.
-- `--add-exports` và `--add-opens` ở CLI: escape hatches cho runtime/compiler trong những trường hợp di trú hoặc framework legacy, không phải giải pháp kiến trúc mặc định.
-- `public` vẫn cần thiết nếu muốn Java public API, nhưng **public không vượt qua một JPMS package chưa export**.
+- `exports`: grants compile-time and runtime access to public APIs under JPMS.
+- `opens`: grants deep reflective access at runtime (scoped to target modules if `to` is specified).
+- `open module`: opens all packages in the module for reflection; can be overly permissive.
+- `--add-exports` and `--add-opens` on CLI: migration/legacy-framework escape hatches for runtime or compiler, not default architectural solutions.
+- `public` is still required for a Java public API, yet **`public` cannot bypass an unexported JPMS package**.
 
-Không dùng `--add-opens ALL-UNNAMED` bừa bãi ở production. Khi gặp lỗi `InaccessibleObjectException` hoặc `IllegalAccessException`, xác định module/package/loader/target thật trước khi thêm quyền tạm.
+Never add `--add-opens ALL-UNNAMED` indiscriminately in production. When hitting `InaccessibleObjectException` or `IllegalAccessException`, identify the exact source module, package, classloader, and target before granting temporary access.
 
-## 17. Những lỗi thường gặp và cách phân biệt
+## 17. Common errors and how to tell them apart
 
-| Triệu chứng | Nơi nên kiểm tra | Ý nghĩa |
+| Symptom | Where to check | Meaning |
 | --- | --- | --- |
-| `module not found: org.example.greeter` khi compile CLI | Maven dependency và module path, tên JPMS module | Java không resolve được named module dù descriptor có `requires`. |
-| `package org.example.greeter is not visible` | `requires` và `exports` | CLI không đọc thư viện hoặc thư viện không export package, dù JAR có mặt. |
-| `Cannot find symbol: Greeter` | Class/package import và project artifact | Mã nguồn, đường dẫn, scope hoặc API không đúng; không nhất thiết là JPMS. |
-| Maven reactor build app trước library rồi fail | `greeter-cli/pom.xml` dependency | `<modules>` không tự tạo project dependency; cần link project thật. |
-| `-pl :greeter-cli` build fail dù root build trước đó pass | Reactor selection và artifact cache | Đơn độc có thể không có library đã install; cân nhắc `-am`. |
-| `java -m greeter-cli/...` không tìm thấy module | Nhầm artifactId với JPMS name | Dùng `org.example.cli` như descriptor, không phải `greeter-cli`. |
-| `java -p ... -m ...` báo Java cannot find module | Module path runtime | Đưa modular JAR đúng đường dẫn và tên, kiểm artifact tồn tại. |
-| `java -cp ...` in `module=null` | Chạy classpath mode | Code ở unnamed module, không phải bug của Maven. |
-| `NoClassDefFoundError` chỉ lúc run app | Runtime path/JARs | Compile dependencies không tự được Java launcher nạp. |
-| `FindException: Two versions of module ...` | Module path chứa module trùng tên | Giảm duplicate modules và kiểm soát resolution/packaging. |
-| `LayerInstantiationException` hoặc lỗi split package | Hai modules chứa package trùng | Tránh split packages giữa named modules; thiết kế package/module boundaries lại. |
-| Maven compile pass nhưng Surefire test lỗi reflection | Surefire JPMS mode, opens/patch-module | Test framework có thể cần access ngoài `exports`. |
-| Dependency legacy JAR không được module-info nhận | Automatic module name/manifest | Kiểm tra `jar --describe-module` thay vì dùng Maven artifactId. |
-| Java 17 build fail với plugin cũ | JDK / compiler plugin compatibility | Pin plugin phù hợp, kiểm `mvn --version` và `release`. |
-| Project có hai Maven modules nhưng chỉ một JPMS module name | Trùng tên descriptors | Mỗi named module phải có định danh nhất quán/duy nhất trên module path. |
-| Bật `useModulePath=false` nhưng module-info still fails | Compiler module-aware behavior | Không nên dùng false như công tắc vô hiệu hóa yêu cầu JPMS trong source. |
+| `module not found: org.example.greeter` when compiling CLI | Maven dependency, module path, JPMS module name | Java cannot resolve the named module even though descriptor has `requires`. |
+| `package org.example.greeter is not visible` | `requires` and `exports` | CLI does not read the library or library does not export the package, despite JAR presence. |
+| `Cannot find symbol: Greeter` | Class/package import and project artifact | Source code, path, scope, or API mismatch; not necessarily JPMS. |
+| Maven reactor builds app before library and fails | `greeter-cli/pom.xml` dependency | `<modules>` does not create project dependencies; add real project link. |
+| `-pl :greeter-cli` build fails even though earlier root build passed | Reactor selection and artifact cache | Building alone may lack installed library; consider `-am`. |
+| `java -m greeter-cli/...` cannot find module | Confused `artifactId` with JPMS name | Use `org.example.cli` from descriptor, not `greeter-cli`. |
+| `java -p ... -m ...` reports Java cannot find module | Runtime module path | Supply modular JARs with right paths and names; verify artifacts exist. |
+| `java -cp ...` prints `module=null` | Running in classpath mode | Code is in the unnamed module, not a Maven bug. |
+| `NoClassDefFoundError` only at app runtime | Runtime path/JARs | Compile dependencies are not automatically loaded by the `java` launcher. |
+| `FindException: Two versions of module ...` | Module path contains duplicate module name | Deduplicate modules and tighten resolution/packaging. |
+| `LayerInstantiationException` or split package error | Two modules contain the same package | Eliminate split packages across named modules; redesign package/module boundaries. |
+| Maven compile passes, yet Surefire tests fail reflection | Surefire JPMS mode, `opens`/patch-module | Test framework may need access beyond `exports`. |
+| Legacy JAR dependency unrecognized by `module-info` | Automatic module name/manifest | Check `jar --describe-module` instead of guessing from Maven `artifactId`. |
+| Java 17 build fails with older plugin | JDK / compiler plugin compatibility | Pin compatible plugin, check `mvn --version` and `release`. |
+| Project has two Maven modules yet one JPMS module name | Duplicate descriptor names | Each named module must have a unique, consistent identity on the module path. |
+| Setting `useModulePath=false` still fails `module-info` | Compiler module-aware behavior | Do not treat `false` as an off switch disabling JPMS constraints in source. |
 
-**Cách debug có hệ thống:** xem Maven POM/module nào thiếu dependency → xác minh output `module-info.class` → dùng `jar --describe-module` để kiểm tên/export → xem `requires` của caller → kiểm `java --module-path`/`--class-path` → nếu là test, xem Surefire JPMS settings → chạy lại build sạch. Không chỉnh cả POM và module-info ngẫu nhiên trong cùng một lượt vì sẽ khó xác định nguyên nhân.
+**Systematic debugging order:** check which Maven POM/module lacks a dependency → verify `module-info.class` output → run `jar --describe-module` to inspect names/exports → check caller's `requires` → inspect `java --module-path`/`--class-path` → if testing, inspect Surefire JPMS settings → rerun a clean build. Never edit both POM and `module-info` randomly in the same pass or it becomes hard to isolate the root cause.
 
-## 18. Maven CLI khác Java CLI: các option không tương đương
+## 18. Maven CLI vs. Java CLI: non-equivalent options
 
-Maven có các option chọn project/reactor:
+Maven has project/reactor selection flags:
 
 ~~~bash
 mvn -pl :greeter-cli -am clean package
@@ -767,116 +767,116 @@ mvn -pl :greeter-lib clean package
 mvn -N validate
 ~~~
 
-Giải nghĩa:
+Meaning:
 
-- `-pl`/`--projects` chọn **Maven projects** theo path hoặc `:artifactId`.
-- `-am`/`--also-make` kèm những project dependencies trong reactor, khi cần.
-- `-N`/`--non-recursive` chỉ thao tác Maven project tại thư mục hiện tại, không chạy toàn reactor.
+- `-pl`/`--projects` selects **Maven projects** by path or `:artifactId`.
+- `-am`/`--also-make` includes upstream reactor project dependencies when needed.
+- `-N`/`--non-recursive` operates only on the Maven project in the current directory without descending into the reactor.
 
-Những lệnh này **không bật/tắt JPMS exports**, không thêm `requires` và không tương đương `--module-path`. Ví dụ `mvn -pl :greeter-cli -am clean package` là lệnh hữu ích để build CLI và library dựa trên **Maven dependency graph**, còn `java -m org.example.cli/...` chọn **JPMS named module** để chạy.
+These flags **never toggle JPMS exports**, add `requires`, or replace `--module-path`. For instance, `mvn -pl :greeter-cli -am clean package` builds CLI and its library using the **Maven dependency graph**, whereas `java -m org.example.cli/...` launches a **JPMS named module**.
 
-Java có các option khác:
+Java has different flags:
 
 ~~~bash
 java --module-path "greeter-lib/target/greeter-lib-1.0.0.jar:greeter-cli/target/greeter-cli-1.0.0.jar" --module org.example.cli/org.example.cli.Main
 java --class-path "greeter-lib/target/greeter-lib-1.0.0.jar:greeter-cli/target/greeter-cli-1.0.0.jar" org.example.cli.Main
 ~~~
 
-Hai lệnh Java khác nhau vì **lựa chọn module path vs classpath**, không liên quan đến lệnh Maven đã chọn project nào.
+These two `java` commands differ in **selecting module path vs. classpath**, unrelated to Maven project-selection flags.
 
-Trong CI, một lỗi thường gặp là gọi `mvn -pl :greeter-cli package` mà library chưa được cài ở local repository, trong khi root `mvn package` trước đó thành công vì đã có cả hai project trong reactor. Sử dụng `-am` khi muốn Maven build những Maven dependencies liên quan từ source trong reactor.
+In CI, a frequent mistake is running `mvn -pl :greeter-cli package` before the library is installed in the local repository, while an earlier root `mvn package` passed because both projects were in the reactor. Pass `-am` when Maven should build upstream reactor dependencies from source.
 
-## 19. Dependency scope Maven không thay thế JPMS requires
+## 19. Maven dependency scopes do not replace JPMS `requires`
 
-Scope Maven và requires JPMS có mục đích khác nhau:
+Maven scopes and JPMS `requires` serve different purposes:
 
-| Maven dependency scope | Classpath/module path theo project resolution | Cần chú ý trong module-info |
+| Maven dependency scope | Classpath/module path per project resolution | Watch out in `module-info` |
 | --- | --- | --- |
-| `compile` (mặc định) | Thư viện có mặt cho main compile và thường cả runtime. | Nếu app modular dùng API từ named module tương ứng, cần `requires` cùng exports đúng. |
-| `provided` | Thấy lúc compile/test, môi trường chạy cung cấp ở runtime. | `requires` vẫn có thể khiến JVM cần module khi chạy; provider phải được cung cấp đúng. |
-| `runtime` | Không nằm ở main compile classpath; có ở runtime. | Không dùng API của runtime-only artifact trực tiếp trong main code compile nếu thiếu compile dependency. |
-| `test` | Chỉ phục vụ test compilation/execution. | Test JPMS có quy tắc riêng; không đưa JUnit vào main module-info nếu production code không dùng nó. |
-| `import` | Chỉ cho BOM POM trong dependencyManagement. | Không có ý nghĩa của JPMS `requires`. |
+| `compile` (default) | Library present for main compile and usually runtime. | If modular code uses APIs from that named module, `requires` and matching `exports` are needed. |
+| `provided` | Visible at compile/test; expected from runtime environment. | `requires` can still cause the JVM to demand the module at startup; provider must be supplied. |
+| `runtime` | Absent from main compile classpath; present at runtime. | Do not reference runtime-only APIs directly in main compiled code without a compile dependency. |
+| `test` | Strictly for test compilation/execution. | JPMS tests follow dedicated rules; never put JUnit in main `module-info` if production code doesn't use it. |
+| `import` | Strictly for BOM POMs inside `dependencyManagement`. | Has no meaning for JPMS `requires`. |
 
-Vài ví dụ suy luận:
+Several reasoning examples:
 
-- Mã CLI có `requires org.example.greeter;` nhưng POM thiếu greeter-lib → **JPMS không biết tải Maven coordinates**, compile thiếu.
-- POM CLI có dependency greeter-lib nhưng descriptor thiếu `requires` → **Java không tự đọc named module** chỉ vì Maven đã có JAR.
-- POM có dependency `scope=runtime` cho một JDBC driver chỉ được load động → không nhất thiết thêm `requires driver.module;` vào main module descriptor, tùy service loading/provider design.
-- `requires static something;` của JPMS không tự làm Maven chuyển dependency sang scope `provided`; phải lựa chọn Maven scope riêng theo runtime deployment.
-- Một dependency Maven transitive có thể được Maven resolve, nhưng JPMS readability/transitive exports vẫn phải thỏa mãn. Không suy “Maven kéo JAR là Java import được mọi package”.
+- CLI code has `requires org.example.greeter;` while POM lacks `greeter-lib` → **JPMS cannot download Maven coordinates**, compilation fails.
+- CLI POM declares `greeter-lib` while descriptor lacks `requires` → **Java does not automatically read the named module** just because Maven fetched the JAR.
+- POM has a `scope=runtime` dependency for a dynamically loaded JDBC driver → you do not necessarily add `requires driver.module;` to the main module descriptor, depending on service loading/provider design.
+- JPMS `requires static something;` does not automatically turn a Maven dependency into `provided` scope; choose Maven scope independently per runtime deployment.
+- A Maven transitive dependency may be resolved by Maven, yet JPMS readability and transitive exports must still be satisfied. Never assume "Maven pulled the JAR so Java can import every package."
 
-Kết luận: **POM quyết định cung cấp artifact cho build**, JPMS descriptor quyết định **readability và API visibility**. Cần hai lớp cấu hình nhất quán.
+Conclusion: **The POM controls supplying artifacts to the build**, while the JPMS descriptor controls **readability and API visibility**. Both configuration layers must stay aligned.
 
-## 20. Thiết kế module boundaries trong dự án lớn
+## 20. Designing module boundaries in large projects
 
-Đưa JPMS vào dự án đa module có thể cải thiện kiểm soát API, nhưng cũng làm lộ các giả định cũ:
+Introducing JPMS to a multi-module project tightens API control while exposing legacy assumptions:
 
-1. **Chọn ranh giới Maven module theo artifact và trách nhiệm build**, không chỉ theo package name. Một Maven project có thể chứa nhiều packages.
-2. **Chọn ranh giới JPMS theo API/export và dependency graph**; thường mô hình 1 Maven JAR project ↔ 1 named JPMS module là điểm bắt đầu dễ quản lý, nhưng không phải quy luật bắt buộc.
-3. **Không export mọi package** chỉ để compiler im lặng. Chọn public API packages; giữ implementation/internal packages không export.
-4. **Tránh split packages** giữa những named modules. Nếu hai JAR có cùng tên package, có thể cần refactor hoặc gộp module.
-5. **Kiểm tra automatic modules** khi dùng third-party JAR. Ưu tiên thư viện có module descriptor hoặc `Automatic-Module-Name` ổn định; không đoán tên từ Maven artifactId.
-6. **Đọc plugin/JDK docs khi dùng reflection**, frameworks và test engines; dùng `opens ... to ...` khi có lý do.
-7. **Không lạm dụng `--add-exports`, `--add-opens`, `--add-reads`, `--patch-module`** trong CI để che lấp một modular design chưa đúng.
-8. **Giữ Maven dependencies tường minh** cho API/module thực sự dùng; đừng dựa vô tình vào dependency transitive chỉ để compiler nhìn thấy class.
-9. **Pin Maven/JDK/compiler/surefire plugin versions** để tránh khác biệt cách auto-detect module path.
-10. **Chạy package thực tế bằng đúng kiểu runtime mong muốn**; build pass trên module path nhưng launcher production chỉ dùng classpath sẽ chạy theo semantics khác.
-11. **Quan sát module graph và classpath trong từng module**; Maven reactor có nhiều projects, không có một global classpath chung.
-12. **Dùng CI tests** cho cả compile, unit tests, integration tests và startup trên runtime image/container thật trước khi chuyển hoàn toàn sang JPMS.
+1. **Choose Maven module boundaries by artifact and build responsibility**, not solely by package name. One Maven project can hold many packages.
+2. **Choose JPMS boundaries by API/exports and dependency graph**; often 1 Maven JAR project ↔ 1 named JPMS module is a manageable starting point, though not mandatory.
+3. **Do not export every package** just to appease the compiler. Export public API packages and keep implementation/internal packages unexported.
+4. **Eliminate split packages** across named modules. If two JARs share a package name, refactor or merge modules.
+5. **Audit automatic modules** when consuming third-party JARs. Prefer libraries with a module descriptor or stable `Automatic-Module-Name`; never guess names from Maven `artifactId`.
+6. **Consult plugin/JDK docs for reflection**, frameworks, and test engines; apply `opens ... to ...` deliberately.
+7. **Avoid abusing `--add-exports`, `--add-opens`, `--add-reads`, `--patch-module`** in CI to mask broken modular design.
+8. **Keep Maven dependencies explicit** for APIs/modules directly used; avoid leaning accidentally on transitive dependencies just so the compiler sees a class.
+9. **Pin Maven, JDK, Compiler, and Surefire plugin versions** to prevent shifts in module-path auto-detection.
+10. **Run the actual packaged app in the intended runtime mode**; passing on the module path while production launches on the classpath runs under different semantics.
+11. **Inspect module graphs and classpaths per module**; a Maven reactor contains multiple projects rather than one global classpath.
+12. **Use CI tests** across compilation, unit tests, integration tests, and real runtime image/container startup before committing fully to JPMS.
 
-Với các ứng dụng framework phức tạp, lộ trình chuyển đổi thường bắt đầu từ **ổn định Maven dependency graph**, sau đó modular hóa các JAR ít phụ thuộc reflection, và mới xử lý modules dùng framework/test runtime. Không nhất thiết biến mọi module Maven thành JPMS module ngay trong một lần refactor.
+For complex framework-based apps, migration typically starts by **stabilizing the Maven dependency graph**, then modularizing JARs with minimal reflection, and finally tackling framework and test-runtime modules. You do not have to convert every Maven module into a JPMS module in a single refactor.
 
-## 21. Một số câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-1. **Parent `pom.xml` có hai `<module>`, dự án đã là JPMS chưa?**  
-   Chưa. Đó là hai Maven child projects; nếu không có `module-info.java` hoặc cách dùng automatic module phù hợp trên module path, chưa có explicit JPMS modules.
+1. **A parent `pom.xml` lists two `<module>`s; is the project already using JPMS?**  
+   Not yet. Those are two Maven child projects; without `module-info.java` or automatic modules placed on the module path, there are no explicit JPMS modules.
 
-2. **Tên `greeter-lib` và `org.example.greeter` có phải giống nhau không?**  
-   Không. Một cái là Maven artifactId/thư mục, một cái là tên JPMS module do module descriptor xác định.
+2. **Must the names `greeter-lib` and `org.example.greeter` match?**  
+   No. One is the Maven `artifactId`/directory, and the other is the JPMS module name declared in the module descriptor.
 
-3. **CLI POM phụ thuộc `greeter-lib` rồi, cần `requires org.example.greeter;` không?**  
-   Nếu CLI là explicit JPMS module và muốn dùng public API của library qua module path, có. POM dependency không tự tạo JPMS readability.
+3. **CLI's POM already depends on `greeter-lib`; does it still need `requires org.example.greeter;`?**  
+   Yes, if CLI is an explicit JPMS module using the library's public API over the module path. A POM dependency does not establish JPMS readability.
 
-4. **Library đã `exports org.example.greeter`, có cần CLI requires không?**  
-   Có. Package được export không có nghĩa mọi named module tự đọc library.
+4. **The library already has `exports org.example.greeter`; does CLI still need `requires`?**  
+   Yes. Exporting a package does not make every named module automatically read the library.
 
-5. **Nếu JAR chứa module-info.class nhưng chạy qua `java -cp`, Greeter.class.getModule().getName() trả gì?**  
-   `null` với JAR trên application classpath, vì class thuộc unnamed module, không phải named module từ descriptor.
+5. **If a JAR contains `module-info.class` yet runs via `java -cp`, what does `Greeter.class.getModule().getName()` return?**  
+   `null` for a JAR on the application classpath, because the class resides in the unnamed module rather than a named module from the descriptor.
 
-6. **Điều gì thay đổi khi chuyển `java -cp` thành `java -p ... -m ...`?**  
-   JVM xử lý named module graph, kiểm `requires` và `exports`, và module names xuất hiện trong runtime identity.
+6. **What changes when switching from `java -cp` to `java -p ... -m ...`?**  
+   The JVM builds a named module graph, enforces `requires` and `exports`, and module names appear in runtime identity.
 
-7. **`requires transitive` có thay thế Maven transitive dependency không?**  
-   Không. Nó là quy tắc readability bắc cầu của JPMS, không làm Maven tự resolve artifact coordinates.
+7. **Does `requires transitive` replace Maven transitive dependencies?**  
+   No. It is a JPMS transitive readability rule, not Maven resolving artifact coordinates automatically.
 
-8. **`<maven.compiler.release>17</...>` có làm máy tự có JDK 17 không?**  
-   Không. Máy/build toolchain phải có compiler/JDK tương thích.
+8. **Does `<maven.compiler.release>17</maven.compiler.release>` automatically provision JDK 17 on the machine?**  
+   No. The machine/build toolchain must provide a compatible compiler/JDK.
 
-9. **Dùng Maven `-pl :greeter-cli -am` có chọn JPMS module org.example.cli không?**  
-   Không. Nó chọn Maven project và các Maven dependencies để build trong reactor.
+9. **Does `mvn -pl :greeter-cli -am` select JPMS module `org.example.cli`?**  
+   No. It selects Maven projects and Maven dependencies to build inside the reactor.
 
-10. **Named module có thể đơn giản `requires unnamed;` để dùng JAR trên classpath không?**  
-    Không. Unnamed module không có tên JPMS để viết vào requires; cần chiến lược migration/module path/automatic module hoặc escape hatch phù hợp.
+10. **Can a named module simply write `requires unnamed;` to consume a JAR on the classpath?**  
+    No. The unnamed module has no JPMS name to reference in `requires`; you need a migration/module-path/automatic-module strategy or an explicit escape hatch.
 
-11. **Maven Compiler Plugin `useModulePath=false` có xóa module-info.java khỏi source không?**  
-    Không. Nó thay cách plugin cung cấp đường dẫn cho compiler, không viết lại Java source hay loại bỏ JPMS declarations.
+11. **Does Maven Compiler Plugin `useModulePath=false` delete `module-info.java` from source?**  
+    No. It changes how the plugin passes paths to the compiler; it does not rewrite Java source or strip JPMS declarations.
 
-12. **Vì sao test chạy lỗi reflection dù source đã compile?**  
-    Vì test runtime có thể cần `opens` hoặc module patching/JPMS options riêng; exports chỉ liên quan public API, không mặc định cho deep reflection.
+12. **Why can tests fail with reflection errors even when sources compiled cleanly?**  
+    Because the test runtime may require `opens`, module patching, or specific JPMS flags; `exports` only exposes public APIs and does not permit deep reflection by default.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official references
 
-- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html) — Maven reactor, `<modules>`, sort order, `-pl` và `-am`.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — parent, aggregation, dependencies và plugin management.
+- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html) — Maven reactor, `<modules>`, sort order, `-pl`, and `-am`.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — parent, aggregation, dependencies, and plugin management.
 - [Apache Maven Compiler Plugin 3.13.0 — compiler:compile](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.13.0/compile-mojo.html) — `useModulePath`, compile scope, Java release.
-- [Apache Maven Compiler Plugin — Older projects with module-info](https://maven.apache.org/plugins/maven-compiler-plugin/examples/module-info.html) — module-info và biên dịch cho Java versions cũ.
-- [Apache Maven Surefire Plugin — JPMS in Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/jpms.html) — modular tests với Java 9+.
-- [Apache Maven Surefire Plugin — surefire:test](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html) — `useModulePath` và test execution.
+- [Apache Maven Compiler Plugin — Older projects with module-info](https://maven.apache.org/plugins/maven-compiler-plugin/examples/module-info.html) — `module-info` and compiling for older Java versions.
+- [Apache Maven Surefire Plugin — JPMS in Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/jpms.html) — modular tests with Java 9+.
+- [Apache Maven Surefire Plugin — surefire:test](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html) — `useModulePath` and test execution.
 - [Oracle Java SE 17 — java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html) — `--module-path`, `--class-path`, `-m`.
-- [Oracle Java SE 17 — javac Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html) — compile with classpath/module path.
-- [Oracle Java SE 17 — jar Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html) — `--describe-module` và `--list`.
-- [dev.java — Automatic Modules](https://dev.java/learn/organizing/modules/automatic-module/) — automatic module names, legacy migration và unnamed module.
-- [Java Language Specification, Java SE 17, Chapter 7](https://docs.oracle.com/javase/specs/jls/se17/html/jls-7.html) — module declarations, `requires` và `exports`.
+- [Oracle Java SE 17 — javac Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html) — compiling with classpath/module path.
+- [Oracle Java SE 17 — jar Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html) — `--describe-module` and `--list`.
+- [dev.java — Automatic Modules](https://dev.java/learn/organizing/modules/automatic-module/) — automatic module names, legacy migration, and unnamed module.
+- [Java Language Specification, Java SE 17, Chapter 7](https://docs.oracle.com/javase/specs/jls/se17/html/jls-7.html) — module declarations, `requires`, and `exports`.
 
-**Tóm tắt:** Maven modules là **đơn vị build/artifact** do `pom.xml` và reactor quản lý; JPMS modules là **đơn vị Java readability/encapsulation** do `module-info.java` và JVM/Javac quản lý. Classpath thường đặt code vào **unnamed module**; module path cho phép **named modules** tham gia graph có `requires` và `exports`. Một dự án Maven có thể dùng hoặc không dùng JPMS; khi dùng cả hai, **Maven dependency và JPMS requires phải được cấu hình nhất quán**. Hãy dùng ví dụ Java 17, kiểm tra `jar --describe-module` và so sánh `java -p -m` với `java -cp` để thấy sự khác biệt thực tế.
+**Summary:** Maven modules are **build/artifact units** managed by `pom.xml` and the reactor; JPMS modules are **Java readability/encapsulation units** managed by `module-info.java` and the JVM/`javac`. Classpath places code in the **unnamed module**; module path lets **named modules** form a graph governed by `requires` and `exports`. A Maven project may or may not use JPMS; when both are used, **Maven dependencies and JPMS `requires` must be configured consistently**. Use the Java 17 example, inspect `jar --describe-module`, and compare `java -p -m` with `java -cp` to observe the real behavioral difference.

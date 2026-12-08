@@ -1,124 +1,124 @@
-# channelActive và channelInactive
+# channelActive and channelInactive
 
-> **Chương: Channel và vòng đời**  
-> Bài học thuộc module `RUNTIME_NETWORK_ENGINE_NETTY`. Mục tiêu là hiểu chính xác hai sự kiện vòng đời `channelActive` và `channelInactive`, cách chúng xuất hiện trên client/server TCP, cách quản lý tài nguyên của mỗi kết nối, và quan hệ với `EventLoop`, `ChannelPipeline`, TLS, `ByteBuf`, backpressure và kiểm thử `EmbeddedChannel`.
+> **Chapter: Channel and Lifecycle**  
+> Lesson in the `RUNTIME_NETWORK_ENGINE_NETTY` module. The goal is to accurately understand the two lifecycle events `channelActive` and `channelInactive`, how they appear on TCP clients/servers, how to manage per-connection resources, and their relationship with `EventLoop`, `ChannelPipeline`, TLS, `ByteBuf`, backpressure, and `EmbeddedChannel` testing.
 
-## 1. Hai callback giải quyết việc gì?
+## 1. What Problems Do the Two Callbacks Solve?
 
-Với một server TCP dùng Netty, mỗi kết nối đã được accept thường có một `SocketChannel` và một `ChannelPipeline` riêng. Kết nối không tồn tại mãi: có thể vừa được mở, đang trao đổi dữ liệu, gặp lỗi, bị đóng cục bộ hoặc bị peer ngắt.
+In a Netty TCP server, each accepted connection typically has its own `SocketChannel` and `ChannelPipeline`. Connections do not last forever: they can be newly opened, exchanging data, encountering errors, closed locally, or disconnected by the peer.
 
-`ChannelInboundHandler` cung cấp hai callback quan trọng để ứng dụng phản ứng với những chuyển trạng thái đó:
+`ChannelInboundHandler` provides two important callbacks for the application to react to those state transitions:
 
-- **`channelActive(ChannelHandlerContext ctx)`:** Netty thông báo `Channel` **đã chuyển sang trạng thái active**. Với TCP socket client/server thông thường, đây là thời điểm kết nối TCP đã hoạt động để giao tiếp I/O.
-- **`channelInactive(ChannelHandlerContext ctx)`:** Netty thông báo `Channel` **đã chuyển sang trạng thái inactive**. Với TCP socket thông thường, kết nối ấy không còn hoạt động như trước; ứng dụng cần dọn trạng thái và ngừng xử lý trên channel đó.
+- **`channelActive(ChannelHandlerContext ctx)`:** Netty notifies that the `Channel` **has transitioned to the active state**. For a standard TCP client/server socket, this is when the TCP connection is live for I/O communication.
+- **`channelInactive(ChannelHandlerContext ctx)`:** Netty notifies that the `Channel` **has transitioned to the inactive state**. For a standard TCP socket, that connection is no longer active as before; the application must clean up state and stop processing on that channel.
 
-Đây là các sự kiện về **vòng đời của Channel**, không phải sự kiện “người dùng đăng nhập” hay “giao thức đã hoàn thành bắt tay bảo mật”.
+These are **Channel lifecycle** events, not "user logged in" or "protocol completed security handshake" events.
 
-Ví dụ gateway thiết bị:
+Device gateway example:
 
-1. Khi child TCP Channel active, ứng dụng ghi nhận một kết nối mới và bắt đầu theo dõi thời gian hoạt động.
-2. Client gửi các frame nhị phân. Decoder và handler nghiệp vụ xử lý trên worker `EventLoop`.
-3. Thiết bị ngắt kết nối. Handler nhận `channelInactive` và xóa session, hủy timeout, cập nhật bộ đếm.
-4. Nếu thiết bị kết nối lại, Netty tạo **một child Channel mới** với vòng đời mới; không mở lại Channel cũ đã đóng.
+1. When a child TCP Channel becomes active, the application records a new connection and starts tracking uptime.
+2. The client sends binary frames. Decoders and business handlers process them on the worker `EventLoop`.
+3. The device disconnects. The handler receives `channelInactive` and removes the session, cancels timeouts, and updates counters.
+4. If the device reconnects, Netty creates **a new child Channel** with a new lifecycle; an already-closed Channel is not reopened.
 
-**Quy tắc cốt lõi:** `channelActive` phù hợp để **khởi tạo trạng thái theo kết nối**, `channelInactive` phù hợp để **dọn trạng thái theo kết nối**. Logic phải xử lý được trường hợp kết nối đóng rất sớm và trường hợp chưa bao giờ thiết lập được TCP.
+**Core rule:** `channelActive` is suitable for **initializing per-connection state**, and `channelInactive` is suitable for **cleaning up per-connection state**. Logic must handle cases where the connection closes very early and cases where TCP was never established.
 
-## 2. Channel active khác registered, TLS-ready và authenticated
+## 2. Channel Active Differs from Registered, TLS-Ready, and Authenticated
 
-### 2.1. Các khái niệm thường bị gộp làm một
+### 2.1. Concepts Often Lumped Together
 
-| Trạng thái/sự kiện | Câu hỏi nó trả lời | Điều **chưa** được bảo đảm |
+| State / event | Question it answers | What is **not** guaranteed yet |
 |---|---|---|
-| `channelRegistered` | Channel đã được đăng ký với `EventLoop` chưa? | TCP đã kết nối, TLS đã hoàn tất |
-| `channelActive` | Channel đã trở nên active theo transport chưa? | TLS thành công, ứng dụng đã xác thực |
-| `SslHandshakeCompletionEvent` thành công hoặc `SslHandler.handshakeFuture()` thành công | TLS handshake đã thành công chưa? | Token/thiết bị đã được ứng dụng cấp quyền |
-| Handler xác thực nghiệp vụ báo thành công | Đã đủ điều kiện xử lý nghiệp vụ chưa? | Kết nối sẽ sống mãi hoặc không gặp lỗi |
-| `channelInactive` | Channel đã mất trạng thái active chưa? | Nguyên nhân cụ thể là peer đóng bình thường |
-| `channelUnregistered` | Channel còn đăng ký với EventLoop không? | Đã biết nguyên nhân mất kết nối |
+| `channelRegistered` | Has the Channel been registered with an `EventLoop`? | TCP connected, TLS completed |
+| `channelActive` | Has the Channel become active per transport? | TLS succeeded, application authenticated |
+| Successful `SslHandshakeCompletionEvent` or successful `SslHandler.handshakeFuture()` | Did the TLS handshake succeed? | Token/device authorized by the application |
+| Business authentication handler reports success | Are conditions met for business processing? | Connection will stay alive forever or encounter no errors |
+| `channelInactive` | Has the Channel lost its active state? | Specific cause was a graceful peer close |
+| `channelUnregistered` | Is the Channel still registered with an EventLoop? | Disconnect cause is known |
 
-Có thể xem một kết nối đi qua **nhiều lớp readiness**:
+A connection can be viewed as passing through **multiple readiness layers**:
 
 ~~~text
-Channel được tạo
+Channel created
    ↓
-Channel đăng ký với EventLoop
+Channel registered with EventLoop
    ↓
 TCP Channel active
    ↓
-TLS handshake thành công       [nếu dùng TLS]
+TLS handshake succeeded           [if using TLS]
    ↓
-Đăng nhập / xác thực thành công [nếu giao thức yêu cầu]
+Login / authentication succeeded  [if protocol requires]
    ↓
-Sẵn sàng xử lý yêu cầu nghiệp vụ
+Ready to handle business requests
 ~~~
 
-Không nên dùng một biến boolean `connected` để thay thế toàn bộ các trạng thái này. Một TCP Channel active có thể đang chờ client gửi chứng thư, có thể vừa bị từ chối xác thực hoặc đã được đánh dấu đang drain để chuẩn bị shutdown.
+Do not use a single boolean variable `connected` to replace all these states. An active TCP Channel might be waiting for the client to send credentials, might have just failed authentication, or might already be marked draining ahead of shutdown.
 
-### 2.2. Diễn tiến điển hình ở TCP server
+### 2.2. Typical Progression on a TCP Server
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Client TCP
+    participant C as TCP Client
     participant B as Boss EventLoop
     participant W as Worker EventLoop
     participant P as Child ChannelPipeline
 
     C->>B: TCP connect
     B->>B: Accept child SocketChannel
-    B->>W: Đăng ký child Channel
+    B->>W: Register child Channel
     W->>P: channelRegistered
     W->>P: channelActive
-    Note over P: TCP đã active; TLS/auth có thể chưa xong
-    C->>W: Bytes từ socket
+    Note over P: TCP is active; TLS/auth may not be done
+    C->>W: Bytes from socket
     W->>P: channelRead / channelReadComplete
-    P-->>C: writeAndFlush (bất đồng bộ)
-    C->>W: FIN hoặc mất kết nối được phát hiện
+    P-->>C: writeAndFlush (asynchronous)
+    C->>W: FIN or disconnect detected
     W->>P: channelInactive
-    W->>P: channelUnregistered (khi deregister)
+    W->>P: channelUnregistered (on deregister)
 ~~~
 
-Đây là **luồng phổ biến** của một child TCP Channel. Thứ tự chi tiết một số callback còn phụ thuộc cách thêm handler, transport và nguyên nhân đóng; ứng dụng không nên suy luận rằng mọi Channel đều phải đi qua đầy đủ mọi mốc.
+This is the **common flow** of a child TCP Channel. Detailed ordering of certain callbacks also depends on how handlers are added, the transport, and the close reason; the application should not assume every Channel must pass through every milestone.
 
-Đặc biệt, nếu TCP client **connect thất bại trước khi active**, sẽ không có một lần `channelActive` thành công để ứng dụng “đảo ngược” bằng `channelInactive`. Xử lý connect failure bằng chính `ChannelFuture`/`ChannelFutureListener` của thao tác kết nối và dọn tài nguyên đã tạo.
+Specifically, if a TCP client's **connect fails before becoming active**, there will be no successful `channelActive` for the application to "undo" in `channelInactive`. Handle connect failure using the `ChannelFuture`/`ChannelFutureListener` of the connect operation itself and clean up any created resources.
 
-### 2.3. TCP listener và UDP cũng có trạng thái active
+### 2.3. TCP Listeners and UDP Also Have an Active State
 
-- `ServerChannel` (listener) có thể phát `channelActive` sau khi bind thành công. Điều này nói listener đã sẵn sàng nhận kết nối, **không** nói có một client nào đã kết nối.
-- TCP **child Channel** phát `channelActive` trong vòng đời của kết nối riêng. Khi muốn đếm client, đặt handler ở `ServerBootstrap.childHandler(...)`.
-- Với UDP `DatagramChannel`, active thường gắn với trạng thái bind/hoạt động của datagram channel. Một Channel có thể phục vụ nhiều peer; `channelActive` không có nghĩa có một UDP peer mới. Muốn theo dõi thiết bị UDP phải quản lý state theo địa chỉ/định danh giao thức.
+- `ServerChannel` (listener) can emit `channelActive` after binding succeeds. This indicates the listener is ready to accept connections, **not** that any client has connected.
+- A TCP **child Channel** emits `channelActive` during its own connection lifecycle. To count clients, place the handler in `ServerBootstrap.childHandler(...)`.
+- For a UDP `DatagramChannel`, active is usually tied to the datagram channel's bound/operational state. One Channel can serve many peers; `channelActive` does not mean there is a new UDP peer. To track UDP devices, manage state by address/protocol identifier.
 
-Vì vậy, phải đặt cùng một callback vào đúng **loại Channel** trước khi diễn giải ý nghĩa nghiệp vụ của nó.
+Therefore, place the same callback on the right **Channel type** before interpreting its business meaning.
 
-## 3. Đọc chính xác các callback trong ChannelPipeline
+## 3. Reading Callbacks Accurately in ChannelPipeline
 
-Có thể triển khai callback bằng `ChannelInboundHandlerAdapter`, `ChannelDuplexHandler` hoặc handler inbound phù hợp:
+Callbacks can be implemented using `ChannelInboundHandlerAdapter`, `ChannelDuplexHandler`, or an appropriate inbound handler:
 
 ~~~java
 public final class LifecycleHandler extends ChannelInboundHandlerAdapter {
     @Override
     public void channelActive(ChannelHandlerContext ctx) {
-        // Được gọi khi channel trở nên active.
+        // Invoked when the channel becomes active.
         ctx.fireChannelActive();
     }
 
     @Override
     public void channelInactive(ChannelHandlerContext ctx) {
-        // Được gọi khi channel không còn active.
+        // Invoked when the channel is no longer active.
         ctx.fireChannelInactive();
     }
 }
 ~~~
 
-Hai lệnh `ctx.fireChannelActive()` và `ctx.fireChannelInactive()` **chuyển tiếp sự kiện inbound** cho các handler tiếp theo trong pipeline. Với `ChannelInboundHandlerAdapter`, nếu override callback và không gọi `fire...`, bạn có thể vô tình chặn handler phía sau nhận thông báo vòng đời.
+The two calls `ctx.fireChannelActive()` and `ctx.fireChannelInactive()` **forward inbound events** to the next handlers in the pipeline. With `ChannelInboundHandlerAdapter`, overriding a callback without calling `fire...` can accidentally block downstream handlers from receiving lifecycle notifications.
 
-Ví dụ một pipeline:
+Example pipeline:
 
 ~~~text
 HEAD
   ↓ inbound
 ConnectionMetricHandler
   ↓
-SslHandler (nếu có TLS)
+SslHandler (if TLS is used)
   ↓
 FrameDecoder
   ↓
@@ -129,59 +129,59 @@ BusinessHandler
 TAIL
 ~~~
 
-Nếu `ConnectionMetricHandler.channelActive()` không gọi `ctx.fireChannelActive()`, những handler phía sau có thể không thấy event. Một handler đôi khi cố ý kết thúc propagation theo thiết kế, nhưng đó cần là quyết định có lý do, không phải vì quên lời gọi.
+If `ConnectionMetricHandler.channelActive()` omits `ctx.fireChannelActive()`, downstream handlers may never see the event. A handler may occasionally stop propagation intentionally by design, but that should be a deliberate decision, not a forgotten call.
 
-**Lưu ý:** Netty có các implementation handler khác nhau với hành vi mặc định khác nhau. Khi override callback, hãy kiểm tra hợp đồng của lớp cha. Với `ChannelInboundHandlerAdapter`, dùng `ctx.fire...` là quy tắc dễ quan sát và an toàn cho event forwarding.
+**Note:** Netty has different handler implementations with different default behaviors. When overriding callbacks, check the superclass contract. With `ChannelInboundHandlerAdapter`, calling `ctx.fire...` is an observable and safe rule for event forwarding.
 
-### 3.1. Không lẫn `channelActive` với `channelRead`
+### 3.1. Do Not Confuse `channelActive` with `channelRead`
 
-`channelActive` là **sự kiện vòng đời**, không chứa inbound message. Dữ liệu đến qua `channelRead(ctx, msg)`, có thể là `ByteBuf`, một frame đã giải mã hoặc đối tượng do codec tạo.
+`channelActive` is a **lifecycle event** and carries no inbound message. Data arrives via `channelRead(ctx, msg)`, which may be a `ByteBuf`, a decoded frame, or a codec-produced object.
 
 ~~~java
 @Override
 public void channelActive(ChannelHandlerContext ctx) {
-    // Có thể khởi tạo session/timeout hoặc gửi lời chào
-    // nếu giao thức cho phép gửi ngay khi TCP active.
+    // Can initialize session/timeout or send a greeting
+    // if the protocol permits sending right when TCP is active.
     ctx.fireChannelActive();
 }
 
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
-    // Xử lý hoặc chuyển tiếp message đã nhận.
+    // Process or forward the received message.
     ctx.fireChannelRead(msg);
 }
 ~~~
 
-Nếu tiêu thụ `ByteBuf` ở `channelRead` thì handler phải tuân thủ ownership/release; nếu chỉ chuyển tiếp, không tự release message đã giao cho handler tiếp theo. Hai callback vòng đời **không** tự cấp phát/giải phóng toàn bộ `ByteBuf` giúp bạn.
+If a `ByteBuf` is consumed in `channelRead`, the handler must obey ownership/release rules; if merely forwarding, do not release a message handed over to the next handler. These two lifecycle callbacks **do not** automatically allocate or release all `ByteBuf`s for you.
 
-### 3.2. `channelInactive` khác `exceptionCaught`
+### 3.2. `channelInactive` Differs from `exceptionCaught`
 
-`exceptionCaught(ctx, cause)` cho biết có exception được chuyển qua pipeline; `channelInactive` báo trạng thái Channel không còn active. Một exception **không nhất thiết** khiến Channel đóng ngay lập tức; một kết nối đóng bình thường có thể **không có exception**.
+`exceptionCaught(ctx, cause)` indicates an exception propagated through the pipeline; `channelInactive` reports that the Channel is no longer active. An exception **does not necessarily** close the Channel immediately; a normal connection close may **produce no exception**.
 
-Một cách xử lý phổ biến:
+A common handling pattern:
 
 ~~~java
 @Override
 public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-    // Ghi log/metric có kiểm soát rồi đóng nếu lỗi là fatal.
-    ctx.close(); // Bất đồng bộ; channelInactive sẽ xuất hiện khi đóng.
+    // Log/record metrics in a controlled way, then close if error is fatal.
+    ctx.close(); // Asynchronous; channelInactive will occur upon closing.
 }
 
 @Override
 public void channelInactive(ChannelHandlerContext ctx) {
-    // Cleanup dùng chung cho nhiều nguyên nhân đóng.
+    // Shared cleanup across multiple close causes.
     cleanupSession(ctx.channel());
     ctx.fireChannelInactive();
 }
 ~~~
 
-Không đặt **toàn bộ** cleanup chỉ trong `exceptionCaught`: peer có thể đóng kết nối TCP bình thường và không gửi exception tới handler. Ngược lại, một thao tác thất bại trước khi Channel được active có thể phải cleanup ở future/đường khởi tạo. `cleanupSession` ở ví dụ trên là phương thức ứng dụng tự định nghĩa.
+Do not put **all** cleanup solely inside `exceptionCaught`: a peer can close a TCP connection normally without sending any exception to the handler. Conversely, an operation failing before the Channel becomes active may need cleanup in the future/initialization path. `cleanupSession` in the snippet above is an application-defined method.
 
-## 4. Khi nào channelActive chạy?
+## 4. When Does channelActive Run?
 
-### 4.1. TCP client connect thành công
+### 4.1. TCP Client Connect Succeeds
 
-Với client dùng `Bootstrap`:
+For a client using `Bootstrap`:
 
 ~~~java
 Bootstrap bootstrap = new Bootstrap()
@@ -197,23 +197,23 @@ Bootstrap bootstrap = new Bootstrap()
 ChannelFuture connection = bootstrap.connect("127.0.0.1", 9000);
 connection.addListener((ChannelFuture future) -> {
     if (future.isSuccess()) {
-        // TCP connect đã thành công; không suy ra TLS/auth đã xong.
+        // TCP connect succeeded; do not infer TLS/auth is finished.
         Channel connected = future.channel();
         onConnected(connected);
     } else {
-        // Đường kết nối thất bại có thể không phát channelActive.
+        // Failed connect path might not fire channelActive.
         onConnectFailed(future.cause());
     }
 });
 ~~~
 
-`onConnected` và `onConnectFailed` là callback ứng dụng minh họa; cần định nghĩa ở mã thực. Cơ chế đăng ký và kết nối có thể bất đồng bộ, callback future không thay thế việc thiết kế pipeline lifecycle.
+`onConnected` and `onConnectFailed` are illustrative application callbacks that must be defined in actual code. Registration and connection mechanics are asynchronous; future callbacks do not replace designing pipeline lifecycle handling.
 
-**Thực hành:** không tạo một “session đã xác thực” ngay trong `onConnected` nếu ứng dụng còn yêu cầu TLS handshake hoặc token. Nên có state rõ như `TCP_ACTIVE`, `TLS_READY`, `AUTHENTICATED`.
+**Practice:** do not create an "authenticated session" right inside `onConnected` if the application still requires a TLS handshake or token. Use explicit states like `TCP_ACTIVE`, `TLS_READY`, `AUTHENTICATED`.
 
-### 4.2. TCP server đã accept child
+### 4.2. TCP Server Accepts a Child
 
-Với server:
+For a server:
 
 ~~~java
 new ServerBootstrap()
@@ -229,121 +229,121 @@ new ServerBootstrap()
     });
 ~~~
 
-Listener dùng boss EventLoop; child thường đăng ký với worker EventLoop. `LifecycleHandler.channelActive` ở **child pipeline** mới mang nghĩa “TCP client này đã active”.
+The listener uses the boss EventLoop; children are normally registered onto worker EventLoops. Only `LifecycleHandler.channelActive` in the **child pipeline** means "this TCP client is active."
 
-Nếu đặt handler vào `ServerBootstrap.handler(...)` thay vì `childHandler(...)`, bạn sẽ quan sát vòng đời parent listener, không phải vòng đời mỗi client. Đây là nguyên nhân rất thường gặp khi chương trình chỉ log một lần active dù có nhiều kết nối.
+Putting the handler in `ServerBootstrap.handler(...)` instead of `childHandler(...)` observes the parent listener's lifecycle, not each client's lifecycle. This is a very common reason why a program logs active only once despite multiple connections.
 
-### 4.3. Không nên làm gì trong channelActive?
+### 4.3. What Should You Not Do in channelActive?
 
-Đó là callback thường chạy trên I/O EventLoop; mỗi loop có thể phục vụ nhiều Channel. Tránh:
+This callback typically runs on an I/O EventLoop; each loop can serve many Channels. Avoid:
 
-- Truy vấn JDBC đồng bộ hoặc gọi HTTP client blocking.
-- `Thread.sleep(...)`, `Future.get()`, `ChannelFuture.sync()` ngay trên loop.
-- Ghi log đồng bộ với khối lượng lớn, đọc tệp chặn hoặc nén dữ liệu lớn.
-- Tự tạo một `Thread` mới cho mỗi kết nối nếu không có lý do và giới hạn.
-- Giữ `ByteBuf` sau callback mà chưa làm rõ ownership.
+- Synchronous JDBC queries or blocking HTTP client calls.
+- `Thread.sleep(...)`, `Future.get()`, `ChannelFuture.sync()` directly on the loop.
+- Heavy synchronous logging, blocking file reads, or large data compression.
+- Spawning a new `Thread` per connection without justification and bounds.
+- Retaining a `ByteBuf` past the callback without clarifying ownership.
 
-Công việc phù hợp: khởi tạo state nhẹ, tăng counter, đăng ký một timeout, ghi metric, thiết lập điều kiện đọc/ghi hoặc gửi handshake cấp ứng dụng **theo đúng protocol**.
+Appropriate work: lightweight state initialization, incrementing counters, registering a timeout, recording metrics, setting read/write conditions, or sending an application-level handshake **per the protocol**.
 
-## 5. Khi nào channelInactive chạy?
+## 5. When Does channelInactive Run?
 
-Với TCP, những tình huống phổ biến dẫn đến inactive là:
+For TCP, common situations leading to inactive include:
 
-| Tình huống | Ví dụ | Phản ứng |
+| Situation | Example | Reaction |
 |---|---|---|
-| Peer đóng kết nối bình thường | Client gửi FIN rồi đóng socket | Thu hồi session, hủy timer, giảm counter |
-| Server chủ động đóng | `ctx.close()`, giới hạn kết nối, shutdown | Cleanup như mọi đường đóng khác |
-| Lỗi I/O khiến Channel đóng | Connection reset/lỗi socket | Ghi nhận lỗi nếu có, cleanup |
-| Read timeout/idle policy chủ động đóng | Handler xử lý idle event rồi gọi `close()` | Phân loại lý do, hủy tác vụ |
-| TLS handshake thất bại và pipeline đóng Channel | Chứng thư hoặc handshake lỗi | Không đánh dấu kết nối là đã xác thực |
-| Client reconnect | Một Channel cũ đóng, Channel mới được tạo | Session và state không chuyển tự động |
+| Peer closes connection normally | Client sends FIN and closes socket | Reclaim session, cancel timers, decrement counter |
+| Server proactively closes | `ctx.close()`, connection limit, shutdown | Clean up just like any other close path |
+| I/O error closes Channel | Connection reset / socket error | Record error if present, clean up |
+| Read timeout / idle policy closes proactively | Handler handles idle event and calls `close()` | Classify reason, cancel tasks |
+| TLS handshake fails and pipeline closes Channel | Certificate or handshake error | Do not mark connection authenticated |
+| Client reconnects | Old Channel closes, new Channel created | Session and state do not transfer automatically |
 
-**Không kết luận “client đã gửi lệnh logout” chỉ từ `channelInactive`.** Nguyên nhân mất kết nối có thể là chủ động từ server, lỗi mạng, timeout hoặc đóng bình thường. Nếu nghiệp vụ cần phân biệt, hãy ghi lại một **close reason** khi ứng dụng tự quyết định đóng và kết hợp thêm lỗi/timeout quan sát được. Không phải mọi sự cố TCP đều xác định được nguyên nhân chính xác ở tầng ứng dụng.
+**Do not conclude "the client sent a logout command" solely from `channelInactive`.** The disconnect cause could be server-initiated close, network failure, timeout, or normal close. If business logic needs to distinguish them, record a **close reason** whenever the application initiates closing and combine it with observed errors/timeouts. Not every TCP failure reveals its exact root cause at the application layer.
 
-### 5.1. Đóng bất đồng bộ và closeFuture
+### 5.1. Asynchronous Close and closeFuture
 
 ~~~java
 ChannelFuture closeOperation = channel.close();
 
 closeOperation.addListener((ChannelFuture f) -> {
     if (!f.isSuccess()) {
-        // Phân tích lỗi thao tác đóng nếu có.
+        // Analyze close operation error if any.
     }
 });
 ~~~
 
-`channel.close()` là thao tác có future. `channel.closeFuture()` là future báo Channel đã đóng, hữu ích để bên quản trị chờ ngừng hoạt động. Trong các thiết kế thông thường, callback `channelInactive` sẽ được pipeline xử lý khi Channel chuyển sang inactive; không nên viết business logic dựa trên một thứ tự chính xác giữa mọi listener/future/callback trong mọi trường hợp.
+`channel.close()` is a future-returning operation. `channel.closeFuture()` is the future notifying when the Channel has closed, useful for management code waiting on shutdown. In standard designs, the `channelInactive` callback is processed by the pipeline when the Channel turns inactive; do not write business logic relying on an exact relative ordering among all listeners/futures/callbacks in every case.
 
-Không gọi `closeFuture().sync()` từ chính event loop đang cần hoàn thành việc đóng: điều đó có thể khóa tiến trình hoặc bị Netty phát hiện. Dùng listener hoặc await trên luồng quản trị bên ngoài I/O loop khi thật sự cần.
+Do not call `closeFuture().sync()` from the very event loop required to complete the close: that can deadlock the process or be flagged by Netty. Use a listener or await on a management thread outside the I/O loop when genuinely needed.
 
-### 5.2. TCP half-close là ngoại lệ cần hiểu
+### 5.2. TCP Half-Close Is an Exception Worth Understanding
 
-TCP hỗ trợ **half-close**: phía gửi ngừng gửi (FIN) nhưng phía còn lại vẫn có thể gửi dữ liệu trong một thời gian. Với Netty TCP Channel, nếu bật chính sách cho phép half-closure (ví dụ `ChannelOption.ALLOW_HALF_CLOSURE` khi transport hỗ trợ), việc peer đóng chiều input có thể phát sự kiện người dùng như `ChannelInputShutdownEvent` trong `userEventTriggered` thay vì lập tức đóng toàn bộ Channel.
+TCP supports **half-close**: the sender stops sending (FIN for outbound) while the other side can still send data for a while. On a Netty TCP Channel, if a policy allowing half-closure is enabled (e.g., `ChannelOption.ALLOW_HALF_CLOSURE` when the transport supports it), the peer closing its input direction may emit a user event like `ChannelInputShutdownEvent` in `userEventTriggered` instead of immediately closing the whole Channel.
 
-Ví dụ xử lý ý tưởng:
+Conceptual handling example:
 
 ~~~java
 @Override
 public void userEventTriggered(ChannelHandlerContext ctx, Object evt) {
     if (evt instanceof ChannelInputShutdownEvent) {
-        // Peer đã ngừng gửi; có thể flush nốt outbound data.
-        // Quyết định lúc nào đóng cả Channel theo protocol.
+        // Peer stopped sending; remaining outbound data can be flushed.
+        // Decide when to close the whole Channel per protocol.
     }
     ctx.fireUserEventTriggered(evt);
 }
 ~~~
 
-Không xem mọi FIN là một `channelInactive` tức thì nếu hệ thống đã chủ động bật half-close. **`channelInactive` biểu đạt Channel không còn active**, còn sự kiện tắt input chỉ thể hiện một nửa kết nối TCP đã kết thúc. Với TLS, half-close cần xem xét riêng quy ước đóng phiên bảo mật; không áp dụng ví dụ thuần TCP một cách máy móc.
+Do not treat every FIN as an immediate `channelInactive` if the system explicitly enabled half-close. **`channelInactive` indicates the Channel is no longer active**, whereas the input-shutdown event indicates only one half of the TCP connection has ended. With TLS, half-close requires reviewing security session close conventions separately; do not mechanically apply plain TCP examples.
 
-## 6. Thiết kế trạng thái kết nối gọn và an toàn
+## 6. Designing Clean and Safe Connection State
 
-Một TCP session có thể cần:
+A TCP session may need:
 
-- Thời điểm `channelActive` để tính thời lượng kết nối;
-- Định danh phiên và thông tin thiết bị/client sau xác thực;
-- Bộ đếm messages/bytes, thời gian hoạt động gần nhất;
-- Timer cho heartbeat/authentication timeout;
-- Tác vụ nghiệp vụ đang chạy hoặc queue chờ phản hồi;
-- Cờ draining/close reason để quản lý shutdown.
+- The `channelActive` timestamp to measure connection duration;
+- Session identifier and device/client info after authentication;
+- Message/byte counters and last-activity timestamp;
+- Timers for heartbeats/authentication timeouts;
+- In-flight business tasks or response queues;
+- Draining flag / close reason to manage shutdown.
 
-**Tránh đặt tất cả state mutable của mọi client vào field của một `@Sharable` handler** nếu không bảo vệ đồng thời. Cùng một handler instance có thể được gọi trên nhiều EventLoop.
+**Avoid placing mutable state for all clients in fields of a `@Sharable` handler** without concurrency protection. The same handler instance can be invoked across multiple EventLoops.
 
-Với state chỉ thuộc một Channel, `Channel.attr(AttributeKey<T>)` là một lựa chọn:
+For state belonging solely to one Channel, `Channel.attr(AttributeKey<T>)` is an option:
 
 ~~~java
 private static final AttributeKey<Session> SESSION =
     AttributeKey.valueOf("demo.lifecycle.session");
 
-// Khởi tạo khi active:
+// Initialize when active:
 ctx.channel().attr(SESSION).set(new Session(System.nanoTime()));
 
-// Thu hồi khi inactive:
+// Reclaim when inactive:
 Session removed = ctx.channel().attr(SESSION).getAndSet(null);
 if (removed != null) {
     removed.cancelTimers();
 }
 ~~~
 
-Đây là ví dụ mô hình hóa: `Session` và `cancelTimers()` là lớp/phương thức ứng dụng. `getAndSet(null)` giúp lấy và xóa tham chiếu theo cách tránh cleanup hai lần bởi các nhánh ứng dụng khác, nhưng vẫn phải bảo đảm các thành phần thực hiện cleanup **an toàn khi gọi lặp**.
+This is a modeling example: `Session` and `cancelTimers()` are application classes/methods. `getAndSet(null)` atomically retrieves and clears the reference to avoid double cleanup from other application branches, though cleanup components must still be **safe under repeated invocation**.
 
-### 6.1. Dọn tài nguyên đúng thứ tự
+### 6.1. Cleaning Up Resources in the Right Order
 
-Một trình tự hợp lý khi Channel inactive:
+A sensible sequence when a Channel becomes inactive:
 
-1. Đánh dấu kết nối không còn được nhận thêm công việc mới.
-2. Hủy timer, heartbeat, task định kỳ gắn với Channel.
-3. Đánh dấu kết quả bất đồng bộ đến muộn là không còn hợp lệ; giảm số tác vụ đang chờ nếu có hợp đồng hủy.
-4. Thu hồi state và tham chiếu của phiên, xóa khỏi registry/group theo cơ chế phù hợp.
-5. Cập nhật số kết nối đang active và chỉ số thời lượng.
-6. Chuyển tiếp `channelInactive` cho phần còn lại của pipeline.
+1. Mark the connection as no longer accepting new work.
+2. Cancel timers, heartbeats, and periodic tasks attached to the Channel.
+3. Mark late asynchronous results as invalid; decrement pending task counts if a cancellation contract exists.
+4. Reclaim session state and references, removing from registries/groups appropriately.
+5. Update active connection count and duration metrics.
+6. Forward `channelInactive` to the rest of the pipeline.
 
-Không nên đợi database trả lời đồng bộ trong `channelInactive`. Nếu cần lưu lịch sử phiên, hãy enqueue công việc sang executor/dịch vụ thích hợp có giới hạn; việc dọn local state phải không phụ thuộc một I/O chậm ngoài mạng.
+Do not wait synchronously for a database reply inside `channelInactive`. If session history must be persisted, enqueue work to a bounded executor/service; local state cleanup must not depend on slow external network I/O.
 
-### 6.2. Cleanup cần idempotent
+### 6.2. Cleanup Must Be Idempotent
 
-Nếu code chủ động gọi `close()` ở nhiều nhánh lỗi, một kết nối có thể đồng thời có timeout, ghi thất bại và peer disconnect. Đừng dùng nhiều nhánh cùng giảm counter mà không kiểm tra đã giảm chưa.
+If code proactively calls `close()` across multiple error branches, a connection might simultaneously experience a timeout, a write failure, and a peer disconnect. Do not let multiple branches decrement a counter without checking whether it was already decremented.
 
-Ý tưởng tốt là gắn một marker/session riêng vào Channel và khi cleanup, **lấy rồi xóa** marker:
+A good pattern is attaching a dedicated marker/session onto the Channel and, during cleanup, **fetching and clearing** that marker:
 
 ~~~java
 Session session = ctx.channel().attr(SESSION).getAndSet(null);
@@ -353,20 +353,20 @@ if (session != null) {
 }
 ~~~
 
-Nếu một phiên chưa bao giờ được ghi nhận là active, không được giảm `activeConnectionCount`. Tình huống này xảy ra tự nhiên ở các kết nối bị từ chối hoặc `connect()` thất bại trước khi active.
+If a session was never recorded as active, `activeConnectionCount` must not be decremented. This naturally occurs for rejected connections or when `connect()` fails before becoming active.
 
-## 7. Ví dụ thực hành: server đếm kết nối đang active
+## 7. Practical Example: Server Counting Active Connections
 
-Ví dụ sau sử dụng Netty 4.1.x, Java 11+ và Java NIO transport. Server TCP echo theo dòng để người học dễ gửi yêu cầu, đồng thời có handler:
+The example below uses Netty 4.1.x, Java 11+, and Java NIO transport. It runs a line-based TCP echo server for easy testing, featuring a handler that:
 
-- Tạo trạng thái phiên trong `channelActive`;
-- Theo dõi số Channel active bằng `AtomicInteger`;
-- Ghi nhận thời lượng khi `channelInactive`;
-- Xóa trạng thái bằng `getAndSet(null)` để cleanup không lặp;
-- Dùng `ChannelGroup` giữ registry các child Channel và đóng chúng khi shutdown;
-- Giữ logic đọc/ghi ngắn trên worker EventLoop.
+- Creates session state in `channelActive`;
+- Tracks active Channels with `AtomicInteger`;
+- Records duration on `channelInactive`;
+- Clears state with `getAndSet(null)` so cleanup does not repeat;
+- Uses `ChannelGroup` to hold the registry of child Channels and close them on shutdown;
+- Keeps read/write logic short on the worker EventLoop.
 
-Lưu mã thành `LifecycleEchoServer.java`:
+Save the code as `LifecycleEchoServer.java`:
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -410,14 +410,14 @@ public final class LifecycleEchoServer {
         public void channelActive(ChannelHandlerContext ctx) {
             Channel client = ctx.channel();
 
-            // Mốc monotonic để tính thời lượng, không phải thời gian lịch.
+            // Monotonic timestamp for duration, not wall-clock time.
             client.attr(ACTIVE_SINCE).set(System.nanoTime());
             ACTIVE_CLIENTS.incrementAndGet();
 
-            // ChannelGroup tự xóa tham chiếu khi Channel đã đóng.
+            // ChannelGroup automatically removes the reference when Channel closes.
             CHILDREN.add(client);
 
-            // Handler inbound phía sau vẫn cần thấy lifecycle event.
+            // Downstream inbound handlers still need to see the lifecycle event.
             ctx.fireChannelActive();
         }
 
@@ -432,10 +432,10 @@ public final class LifecycleEchoServer {
                     ACTIVE_CLIENTS.decrementAndGet();
                     CLOSED_CLIENTS.increment();
 
-                    // Production: gửi metrics vào collector không blocking.
-                    // livedNanos có thể dùng cho histogram lifetime.
+                    // Production: push metrics to a non-blocking collector.
+                    // livedNanos can feed a lifetime histogram.
                     if (livedNanos < 0) {
-                        // Trường hợp cực hiếm: không dùng duration âm.
+                        // Extremely rare case: do not use negative duration.
                         livedNanos = 0;
                     }
                 }
@@ -447,7 +447,7 @@ public final class LifecycleEchoServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable error) {
-            // Production: ghi metrics/log theo loại lỗi, không log payload nhạy cảm.
+            // Production: record metrics/logs by error type, avoid logging sensitive payloads.
             ctx.close();
         }
     }
@@ -508,12 +508,12 @@ public final class LifecycleEchoServer {
                 serverChannel.close().syncUninterruptibly();
             }
 
-            // Dọn client còn hoạt động trước khi tắt worker loops.
+            // Clean up active clients before shutting down worker loops.
             CHILDREN.close().awaitUninterruptibly();
             boss.shutdownGracefully().syncUninterruptibly();
             workers.shutdownGracefully().syncUninterruptibly();
 
-            // In ở main thread sau shutdown, không block I/O handler.
+            // Print on main thread after shutdown, without blocking I/O handlers.
             System.out.println(
                 "active=" + ACTIVE_CLIENTS.get()
                 + ", closed=" + CLOSED_CLIENTS.sum()
@@ -523,23 +523,23 @@ public final class LifecycleEchoServer {
 }
 ~~~
 
-### 7.1. Các điểm quan trọng trong code
+### 7.1. Key Takeaways in the Code
 
-- `ClientLifecycleHandler` được tạo **mới cho mỗi child**; `ACTIVE_CLIENTS` và `CLOSED_CLIENTS` dùng kiểu dữ liệu an toàn khi nhiều worker loop cùng cập nhật.
-- `ACTIVE_SINCE` là attribute thuộc **từng Channel**, không phải một biến thời gian dùng chung giữa client.
-- Trong `channelActive`, tăng counter và đưa child vào `CHILDREN`. Một client khác được accept sẽ có callback riêng trên child riêng.
-- Trong `channelInactive`, `getAndSet(null)` giúp chỉ giảm counter khi đã có mốc active. Từ đó tránh giảm vì một nhánh cleanup khác đã xóa marker.
-- `ctx.fireChannelActive()` và `ctx.fireChannelInactive()` chuyển event cho các handler tiếp theo. Không có chúng, event có thể bị chặn ở handler này.
-- `LineBasedFrameDecoder` bảo vệ kích thước frame; một TCP read không tương đương một message hoàn chỉnh.
-- `writeAndFlush` trả future, và `CLOSE_ON_FAILURE` xử lý lỗi ghi bằng cách đóng kết nối. Không có nghĩa remote application đã xử lý phản hồi.
-- `CHILDREN.close()` là cleanup **đóng ngay** để phục vụ demo; hệ thống production cần thời gian drain và chính sách hoàn tất request.
-- `System.out.println` chỉ chạy từ `main` sau bind/shutdown; không tạo I/O logging đồng bộ cho mỗi lifecycle callback.
+- `ClientLifecycleHandler` is created **fresh per child**; `ACTIVE_CLIENTS` and `CLOSED_CLIENTS` use thread-safe types because multiple worker loops update them concurrently.
+- `ACTIVE_SINCE` is an attribute belonging to **each individual Channel**, not a shared timestamp across clients.
+- In `channelActive`, increment the counter and add the child to `CHILDREN`. Another accepted client receives its own callback on its own child.
+- In `channelInactive`, `getAndSet(null)` ensures the counter only decrements when an active marker exists, preventing another cleanup branch from decrementing after the marker is already cleared.
+- `ctx.fireChannelActive()` and `ctx.fireChannelInactive()` pass events to subsequent handlers. Without them, events would be blocked at this handler.
+- `LineBasedFrameDecoder` protects frame size; one TCP read does not equal a complete message.
+- `writeAndFlush` returns a future, and `CLOSE_ON_FAILURE` handles write errors by closing the connection. It does not mean the remote application processed the response.
+- `CHILDREN.close()` is an **immediate close** cleanup for demo purposes; production systems need a drain window and request-completion policy.
+- `System.out.println` only runs from `main` after bind/shutdown; no synchronous logging I/O is created on each lifecycle callback.
 
-Giới hạn: ví dụ chưa cấu hình TLS, xác thực, idle timeout, quota kết nối hoặc metrics exporter. Bộ đếm active có thể trở về 0 khi shutdown hoàn tất; không suy ra giá trị từ code nếu chưa chạy kiểm thử thực tế.
+Limitations: the example does not yet configure TLS, authentication, idle timeouts, connection quotas, or a metrics exporter. The active counter can return to 0 upon shutdown completion; do not assume values from reading the code without running actual tests.
 
-### 7.2. Thử kết nối và ngắt kết nối
+### 7.2. Testing Connect and Disconnect
 
-Chạy server, sau đó mở một TCP client đơn giản:
+Run the server, then open a simple TCP client:
 
 ~~~java
 import java.io.BufferedReader;
@@ -567,29 +567,29 @@ public final class LifecycleClientProbe {
                 throw new AssertionError("Wrong echo: " + reply);
             }
             System.out.println("response=" + reply);
-        } // Socket.close() khiến server quan sát việc client rời đi.
+        } // Socket.close() causes the server to observe the client leaving.
     }
 }
 ~~~
 
-Chạy nhiều client và thử đóng ở thời điểm khác nhau. Trong ứng dụng thật, dùng metrics/gauge của `ACTIVE_CLIENTS` và counter `CLOSED_CLIENTS` để quan sát thay vì log từng client từ EventLoop.
+Run multiple clients and try closing them at different times. In a real application, use a metric/gauge for `ACTIVE_CLIENTS` and a counter for `CLOSED_CLIENTS` to observe rather than logging per client from the EventLoop.
 
-**Kỳ vọng logic:** khi một child active, gauge tăng; khi child inactive và marker được thu hồi, gauge giảm. Đây là hành vi được thiết kế trong code; cần chạy integration test với socket thật để xác minh trong môi trường cụ thể.
+**Logical expectation:** when a child becomes active, the gauge increases; when the child becomes inactive and its marker is reclaimed, the gauge decreases. This is the behavior designed in code; run an integration test with real sockets to verify in your specific environment.
 
-### 7.3. Vì sao dùng ChannelGroup?
+### 7.3. Why Use ChannelGroup?
 
-`ChannelGroup` giúp quản lý tập nhiều child Channel. Một `DefaultChannelGroup` tự loại bỏ những channel đã đóng khỏi tập; vì vậy khi server shutdown, bạn có thể đóng tất cả child còn lại. Đây là tiện ích quản lý kết nối, không phải cơ chế chống quá tải toàn diện.
+`ChannelGroup` helps manage a set of multiple child Channels. A `DefaultChannelGroup` automatically removes closed channels from its set; thus when the server shuts down, you can close all remaining children. This is a connection-management utility, not a comprehensive overload-protection mechanism.
 
-Không coi đóng parent listener là đủ để dừng các child. Trong production, khi cần graceful shutdown:
+Do not assume closing the parent listener suffices to stop children. In production, for graceful shutdown:
 
-1. Đóng listener để ngừng accept;
-2. Dừng nhận yêu cầu mới, xử lý phản hồi đã nhận trong thời hạn nhất định;
-3. Đóng các child còn mở;
-4. Hủy timeout/worker task và shutdown boss/worker EventLoopGroups.
+1. Close the listener to stop accepting;
+2. Stop accepting new requests and finish already-received responses within a defined time limit;
+3. Close any still-open children;
+4. Cancel timeouts/worker tasks and shut down boss/worker EventLoopGroups.
 
-## 8. TLS: TCP active chưa có nghĩa handshake thành công
+## 8. TLS: TCP Active Does Not Mean Handshake Succeeded
 
-Khi dùng TLS, pipeline thường đặt `SslHandler` trước decoder giao thức ứng dụng:
+When using TLS, the pipeline typically places `SslHandler` before application protocol decoders:
 
 ~~~java
 child.pipeline()
@@ -599,9 +599,9 @@ child.pipeline()
     .addLast("business", new ApplicationHandler());
 ~~~
 
-`sslContext` là đối tượng `SslContext` đã được cấu hình chứng thư/trust; `MyProtocolDecoder` và `ApplicationHandler` là lớp do ứng dụng định nghĩa. Với kết nối TLS, xử lý dữ liệu nghiệp vụ phải tuân thủ điều kiện handshake và xác thực.
+`sslContext` is an `SslContext` configured with certificates/trust; `MyProtocolDecoder` and `ApplicationHandler` are application-defined classes. With TLS connections, business data processing must respect handshake and authentication prerequisites.
 
-Một handler có thể theo dõi sự kiện:
+A handler can monitor the event:
 
 ~~~java
 @Override
@@ -612,9 +612,9 @@ public void userEventTriggered(
             (SslHandshakeCompletionEvent) evt;
 
         if (handshake.isSuccess()) {
-            // TLS đã sẵn sàng; tiếp tục authentication ứng dụng.
+            // TLS is ready; proceed to application authentication.
         } else {
-            // TLS thất bại; không coi session đã đăng nhập.
+            // TLS failed; do not treat the session as logged in.
             ctx.close();
         }
     }
@@ -622,15 +622,15 @@ public void userEventTriggered(
 }
 ~~~
 
-Cần import `SslHandshakeCompletionEvent`. Có thể theo dõi `SslHandler.handshakeFuture()` thay thế; hai cách đều thể hiện trạng thái bảo mật riêng với TCP active. **`channelInactive` có thể xảy ra trước khi TLS handshake xong**, ví dụ client cắt kết nối sớm; cleanup phải chịu được session chưa được xác thực.
+`SslHandshakeCompletionEvent` must be imported. Alternatively, monitor `SslHandler.handshakeFuture()`; both approaches express security state separately from TCP active. **`channelInactive` can occur before the TLS handshake finishes**, for instance if the client disconnects early; cleanup must tolerate an unauthenticated session.
 
-Không gửi dữ liệu bí mật chỉ vì `channelActive` được gọi. Nên thiết kế mốc **TCP_ACTIVE → TLS_READY → AUTHENTICATED** và loại bỏ mọi đường xử lý dữ liệu ứng dụng vượt qua bước kiểm tra tương ứng.
+Do not send confidential data merely because `channelActive` was invoked. Design explicit **TCP_ACTIVE -> TLS_READY -> AUTHENTICATED** milestones and block any application data path that bypasses the corresponding check.
 
-## 9. Idle timeout không đồng nghĩa inactive
+## 9. Idle Timeout Does Not Mean Inactive
 
-Ứng dụng có thể muốn đóng những kết nối TCP không gửi/nhận dữ liệu trong khoảng thời gian nhất định. Netty cung cấp `IdleStateHandler` để phát các sự kiện `IdleStateEvent` qua `userEventTriggered`, nhưng **handler này tự nó không nhất thiết đóng channel**.
+An application may want to close TCP connections that neither send nor receive data over a given duration. Netty provides `IdleStateHandler` to emit `IdleStateEvent` events via `userEventTriggered`, but **this handler alone does not necessarily close the channel**.
 
-Ví dụ:
+Example:
 
 ~~~java
 ch.pipeline()
@@ -642,7 +642,7 @@ ch.pipeline()
             if (evt instanceof IdleStateEvent) {
                 IdleStateEvent idle = (IdleStateEvent) evt;
                 if (idle.state() == IdleState.READER_IDLE) {
-                    ctx.close(); // Chính sách ứng dụng: đóng khi đọc idle.
+                    ctx.close(); // Application policy: close on read idle.
                 }
             }
             ctx.fireUserEventTriggered(evt);
@@ -650,31 +650,31 @@ ch.pipeline()
     });
 ~~~
 
-Các import liên quan từ `io.netty.handler.timeout`. Khi `ctx.close()` hoàn thành và Channel chuyển inactive, `channelInactive` sẽ xử lý cleanup như những trường hợp đóng khác. Không giảm counter ngay trong cả idle callback **và** inactive callback nếu cả hai cùng xử lý cùng một session.
+Relevant imports come from `io.netty.handler.timeout`. Once `ctx.close()` finishes and the Channel becomes inactive, `channelInactive` handles cleanup like other close cases. Do not decrement counters directly in both the idle callback **and** the inactive callback if both handle the same session.
 
-**Cần phân biệt:** chỉ không có dữ liệu inbound trong 60 giây không chắc client chết. Với WebSocket hoặc IoT protocol có heartbeat riêng, thiết kế timeout dựa trên SLA, heartbeat và giao thức thực tế.
+**Note the distinction:** simply receiving no inbound data for 60 seconds does not guarantee the client is dead. For WebSockets or IoT protocols with their own heartbeats, base timeout policies on SLAs, heartbeats, and actual protocol behavior.
 
-## 10. Đối phó với task bất đồng bộ hoàn tất sau khi channelInactive
+## 10. Handling Asynchronous Tasks Completing After channelInactive
 
-Một lỗi khó phát hiện xảy ra khi handler nhận request, gửi công việc sang executor nghiệp vụ rồi client đóng kết nối trước khi công việc hoàn tất:
+A subtle bug occurs when a handler receives a request, dispatches work to a business executor, and the client closes the connection before the work finishes:
 
 ~~~text
-T0  channelActive: có Session A
-T1  channelRead: request 42 → gửi sang worker pool
-T2  channelInactive: Session A được cleanup
-T3  worker pool trả kết quả request 42
-T4  callback cố ghi vào Channel đã đóng
+T0  channelActive: Session A created
+T1  channelRead: request 42 → dispatched to worker pool
+T2  channelInactive: Session A cleaned up
+T3  worker pool returns result for request 42
+T4  callback attempts to write to closed Channel
 ~~~
 
-Nếu callback giữ `ByteBuf` hoặc session state đã release, còn có nguy cơ memory leak/use-after-release. Cần áp dụng quy ước:
+If the callback holds an already-released `ByteBuf` or session state, there is also a risk of memory leak or use-after-release. Apply these conventions:
 
-- Sao chép payload hoặc `retain()` có kiểm soát trước khi offload; release đầy đủ ở đường hoàn tất/hủy/lỗi.
-- Dùng request ID/correlation ID và đánh dấu request đang chờ; hủy hoặc bỏ kết quả đến muộn nếu session đã kết thúc.
-- Khi cần cập nhật trạng thái Channel, chuyển công việc về event loop gắn với Channel và kiểm tra điều kiện hiện tại trước khi ghi.
-- Giới hạn queue và concurrency của worker pool, tránh quá tải khi client kết nối/ngắt liên tục.
-- Không block event loop để chờ worker pool trong `channelInactive`.
+- Copy the payload or `retain()` in a controlled way before offloading; release cleanly across completion/cancellation/error paths.
+- Use request IDs/correlation IDs and track in-flight requests; cancel or discard late results if the session has already ended.
+- When updating Channel state is required, hop back to the event loop bound to the Channel and check current conditions before writing.
+- Bound the worker pool's queue and concurrency to prevent overload when clients connect/disconnect rapidly.
+- Do not block the event loop waiting on the worker pool inside `channelInactive`.
 
-Mã ý tưởng (các API nghiệp vụ ở đây chưa định nghĩa):
+Conceptual code (business APIs here are undefined):
 
 ~~~java
 String requestCopy = request;
@@ -683,13 +683,13 @@ Channel channel = ctx.channel();
 businessPool.submit(() -> {
     Result result = blockingLookup(requestCopy);
 
-    // Chuyển lại về event loop nếu loop còn chấp nhận task.
+    // Return to the event loop if the loop still accepts tasks.
     channel.eventLoop().execute(() -> {
         if (!channel.isActive()) {
-            return; // Session cũ đã inactive.
+            return; // Old session is already inactive.
         }
         if (!isCurrentSession(channel, requestCopy)) {
-            return; // Request/session không còn hợp lệ.
+            return; // Request/session is no longer valid.
         }
 
         channel.writeAndFlush(encode(result));
@@ -697,42 +697,42 @@ businessPool.submit(() -> {
 });
 ~~~
 
-`businessPool`, `Result`, `blockingLookup`, `isCurrentSession` và `encode` là thành phần minh họa. Trong production cần xử lý việc executor/event loop từ chối task khi shutdown, callback trả lỗi, cancellation và thứ tự kết quả (worker khác nhau có thể hoàn tất sai thứ tự request). Kiểm tra `isActive()` là **điều kiện cần**, chưa đủ nếu hệ thống có nhiều phiên nghiệp vụ trên cùng Channel.
+`businessPool`, `Result`, `blockingLookup`, `isCurrentSession`, and `encode` are illustrative components. In production, handle executor/event loop task rejection during shutdown, callback errors, cancellation, and response ordering (different workers can finish out of request order). Checking `isActive()` is a **necessary condition**, not sufficient if multiple business sessions share the same Channel.
 
-## 11. Reconnect: không tái sử dụng Channel đã đóng
+## 11. Reconnect: Never Reuse a Closed Channel
 
-Ở TCP client, nhiều ứng dụng cần tự động kết nối lại. Khi `channelInactive` báo Channel cũ mất kết nối, ta có thể cân nhắc lên lịch kết nối **một Channel mới**. Tuy nhiên:
+In TCP clients, many applications need automatic reconnection. When `channelInactive` signals that the old Channel lost connection, you can consider scheduling a connection on **a new Channel**. However:
 
-- Không gọi `connect()` lại trên chính Channel đã đóng.
-- Không đưa logic retry chặn hay vòng lặp `while (!connected)` vào event loop.
-- Tránh lập lịch kết nối lại **hai lần** từ cả `channelInactive` và connect-failure listener.
-- Dùng exponential backoff, jitter, giới hạn retry và chính sách khi server down lâu.
-- Không retry khi ứng dụng đang chủ động shutdown.
-- Mỗi lần kết nối lại cần handshake/xác thực/session mới theo giao thức; không tự đánh dấu phiên cũ là còn hợp lệ.
+- Do not call `connect()` again on the same already-closed Channel.
+- Do not put blocking retry logic or `while (!connected)` loops on the event loop.
+- Avoid scheduling reconnection **twice** from both `channelInactive` and a connect-failure listener.
+- Use exponential backoff, jitter, retry limits, and a policy for extended server downtime.
+- Do not retry when the application is proactively shutting down.
+- Each reconnection requires fresh protocol handshake/authentication/session setup; do not automatically treat old sessions as still valid.
 
-Một sơ đồ quyết định:
+A decision flow:
 
 ~~~mermaid
 flowchart TD
-    A["TCP client muốn kết nối"] --> B["Bootstrap.connect()"]
-    B --> C{"Connect future success?"}
-    C -->|Có| D["Channel active → TLS/auth → nghiệp vụ"]
-    C -->|Không| E["Ghi lỗi, lên lịch thử lại nếu được phép"]
+    A["TCP client wants to connect"] --> B["Bootstrap.connect()"]
+    B --> C{"Connect future succeeded?"}
+    C -->|Yes| D["Channel active → TLS/auth → business logic"]
+    C -->|No| E["Log error, schedule retry if allowed"]
     D --> F["Channel inactive"]
-    F --> G{"Ứng dụng đang shutdown?"}
-    G -->|Có| H["Dừng retry, cleanup"]
-    G -->|Không| E
-    E --> I["Tạo Channel mới sau backoff"]
+    F --> G{"App shutting down?"}
+    G -->|Yes| H["Stop retry, clean up"]
+    G -->|No| E
+    E --> I["Create new Channel after backoff"]
     I --> B
 ~~~
 
-Một coordinator duy nhất nên sở hữu state `CONNECTING`, `CONNECTED`, `BACKING_OFF`, `STOPPING` và quyền tạo attempt mới. Trong một pipeline gắn với Channel, `channelInactive` chỉ báo vòng đời của **một kết nối cụ thể**; nó không nên tự đảm nhiệm toàn bộ chính sách reconnect cho cả ứng dụng.
+A single coordinator should own the states `CONNECTING`, `CONNECTED`, `BACKING_OFF`, `STOPPING` and the authority to create new attempts. Inside a Channel-bound pipeline, `channelInactive` only reports the lifecycle of **one specific connection**; it should not shoulder the entire application's reconnect policy by itself.
 
-## 12. Kiểm thử channelActive và channelInactive
+## 12. Testing channelActive and channelInactive
 
-### 12.1. Kiểm thử handler bằng EmbeddedChannel
+### 12.1. Testing Handlers with EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm tra callback và state của handler mà không cần mở socket thật. Ví dụ dùng JUnit 5:
+`EmbeddedChannel` lets you verify handler callbacks and state without opening real sockets. Example using JUnit 5:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -767,7 +767,7 @@ final class LifecycleHandlerTest {
         EmbeddedChannel channel = new EmbeddedChannel(probe);
 
         try {
-            // EmbeddedChannel mặc định register/activate khi khởi tạo.
+            // EmbeddedChannel registers/activates by default on construction.
             assertTrue(channel.isActive());
             assertEquals(1, probe.activeCalls);
             assertEquals(0, probe.inactiveCalls);
@@ -783,90 +783,90 @@ final class LifecycleHandlerTest {
 }
 ~~~
 
-Bài test minh họa vòng đời **của EmbeddedChannel**, phù hợp để xác minh handler ghi nhận lifecycle và chuyển tiếp event. Nó không tái tạo mọi tình huống TCP thực, TLS handshake, half-close, kernel socket state hoặc connect failure.
+This test illustrates the **EmbeddedChannel lifecycle**, suitable for verifying that a handler records lifecycle changes and forwards events. It does not reproduce all real TCP situations, TLS handshakes, half-close, kernel socket states, or connect failures.
 
-Để kiểm thử cleanup idempotent, bạn có thể đưa một session giả vào `Channel.attr(...)` rồi xác nhận số lần giải phóng theo đường đóng. Để kiểm thử frame/codec, thêm `LengthFieldBasedFrameDecoder` hoặc `LineBasedFrameDecoder` vào `EmbeddedChannel` và xác minh inbound messages cùng reference counting.
+To test idempotent cleanup, you can place a mock session inside `Channel.attr(...)` and verify the release count across close paths. To test framing/codecs, add `LengthFieldBasedFrameDecoder` or `LineBasedFrameDecoder` to `EmbeddedChannel` and verify inbound messages along with reference counting.
 
-### 12.2. Kiểm thử thật với TCP socket
+### 12.2. Real Testing with TCP Sockets
 
-Một integration test bổ sung nên:
+A complementary integration test should:
 
-1. Bind server trên `127.0.0.1` với cổng `0` để OS chọn cổng rảnh.
-2. Gắn lifecycle handler vào **child pipeline**, đếm các `channelActive`/`channelInactive`.
-3. Tạo TCP client thật, kết nối thành công, gửi một frame và nhận response.
-4. Đóng socket client, đợi event inactive bằng `CountDownLatch` hoặc future ở **test thread**, không chặn event loop.
-5. Xác nhận session/connection counter được cleanup đúng một lần.
-6. Thử thêm server chủ động đóng, client connect thất bại, frame sai, idle timeout và TLS handshake thất bại nếu có.
+1. Bind a server on `127.0.0.1` with port `0` so the OS picks a free port.
+2. Attach a lifecycle handler to the **child pipeline**, counting `channelActive`/`channelInactive`.
+3. Create a real TCP client, connect successfully, send a frame, and receive a response.
+4. Close the client socket and wait for the inactive event via a `CountDownLatch` or future on the **test thread**, without blocking the event loop.
+5. Verify the session/connection counter is cleaned up exactly once.
+6. Also test server-initiated close, client connect failure, malformed frames, idle timeouts, and TLS handshake failures if applicable.
 
-Không dùng `Thread.sleep` cố định rồi khẳng định test ổn: máy CI chậm có thể tạo false failure. Dùng cơ chế chờ có timeout bên ngoài event loop để xác nhận event thực sự đến.
+Do not use fixed `Thread.sleep` calls and claim the test is stable: slow CI machines can produce false failures. Use timeout-bounded wait mechanisms outside the event loop to verify events actually arrive.
 
-### 12.3. Những đường lỗi cần thử riêng
+### 12.3. Error Paths to Test Explicitly
 
-| Kịch bản | Điều cần kiểm tra |
+| Scenario | What to verify |
 |---|---|
-| TCP client connect thất bại từ đầu | Connect future báo lỗi; không kỳ vọng active đã xảy ra |
-| Client đóng ngay sau connect | Có thể active/inactive gần như liên tiếp; cleanup không phụ thuộc thời lượng tối thiểu |
-| Server chủ động gọi `close()` | `channelInactive` xử lý cleanup, không cần exception |
-| Lỗi decode khiến handler đóng Channel | Session giải phóng, counter không bị giảm hai lần |
-| TLS handshake thất bại | Không đánh dấu authenticated; cleanup state chưa hoàn chỉnh |
-| Cho phép TCP half-close | Input-shutdown event khác inactive toàn Channel |
-| Nhiều Channel trên cùng worker | State của từng Channel tách biệt |
-| Worker pool hoàn thành task muộn | Không ghi phản hồi tới session đã inactive |
-| Shutdown nhiều lần/timeout trùng | Không leak Channel/ByteBuf/timer, counter không âm |
+| TCP client connect fails upfront | Connect future reports failure; do not expect active to have fired |
+| Client closes immediately after connect | Active/inactive may fire nearly back-to-back; cleanup does not depend on minimum lifetime |
+| Server proactively calls `close()` | `channelInactive` handles cleanup, no exception required |
+| Decode error causes handler to close Channel | Session is freed, counter is not decremented twice |
+| TLS handshake failure | Not marked authenticated; incomplete state is cleaned up |
+| TCP half-close enabled | Input-shutdown event differs from whole-Channel inactive |
+| Multiple Channels on same worker | Per-Channel state stays isolated |
+| Worker pool finishes task late | Does not write response to an already-inactive session |
+| Multiple shutdowns / overlapping timeouts | No Channel/ByteBuf/timer leaks, counters do not go negative |
 
-## 13. Quan sát và xử lý lỗi vận hành
+## 13. Observability and Operations Troubleshooting
 
-Nên thu thập số liệu với chi phí thấp trên EventLoop và làm phần nặng ở hệ thống giám sát:
+Collect metrics cheaply on the EventLoop and perform heavy aggregation in the monitoring system:
 
-| Metric/Log | Gợi ý sử dụng |
+| Metric / Log | Suggested use |
 |---|---|
-| Active TCP child Channels (gauge) | Tăng ở `channelActive`, giảm ở `channelInactive` khi có marker |
-| Channel opens/closes (counter) | Phát hiện connection churn và reconnect storm |
-| Connection lifetime (histogram) | Phát hiện client đóng quá sớm hoặc kết nối treo |
-| TLS handshake thành công/thất bại | Phân biệt TCP active và security-ready |
-| Authentication success/fail/timeout | Theo dõi session cấp ứng dụng |
-| Exception/close reason | Hiểu lỗi decoder, timeout, reset và server shutdown |
-| Pending outbound bytes/`isWritable()` | Xác định client đọc chậm và áp lực backpressure |
-| EventLoop lag/callback duration | Phát hiện blocking trên loop |
+| Active TCP child Channels (gauge) | Increment in `channelActive`, decrement in `channelInactive` when marker present |
+| Channel opens/closes (counter) | Detect connection churn and reconnect storms |
+| Connection lifetime (histogram) | Detect clients closing too quickly or hanging connections |
+| TLS handshake success/failure | Separate TCP active from security-ready |
+| Authentication success/fail/timeout | Track application-level sessions |
+| Exception/close reason | Understand decoder errors, timeouts, resets, and server shutdowns |
+| Pending outbound bytes / `isWritable()` | Identify slow-reading clients and backpressure |
+| EventLoop lag / callback duration | Detect blocking on the loop |
 
-Cần tránh metric labels có cardinality quá lớn, ví dụ tạo một series riêng cho từng `ChannelId` hoặc địa chỉ IP. Định danh kết nối có thể dùng trong log có kiểm soát, còn metric nên gộp theo transport, loại kết nối hoặc nguyên nhân lỗi.
+Avoid metric labels with excessively high cardinality, such as creating a separate time series per `ChannelId` or IP address. Connection identifiers can go into controlled logs, while metrics should aggregate by transport, connection type, or error category.
 
-Ngoài ra, `channelInactive` **không cho phép suy ra lỗi mạng chính xác** nếu không có tín hiệu bổ sung. Việc log “client bị mất mạng” cho mọi sự kiện inactive sẽ tạo dữ liệu sai khi server tự đóng kết nối.
+Moreover, `channelInactive` **does not allow inferring an exact network error** without additional signals. Logging "client lost network" for every inactive event produces misleading data when the server itself closed the connection.
 
-## 14. Những nhầm lẫn phổ biến
+## 14. Common Misunderstandings
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misunderstanding | Accurate understanding |
 |---|---|
-| “`channelActive` nghĩa là client đã đăng nhập.” | Nó chỉ nói Channel active ở tầng transport; TLS và xác thực có mốc riêng. |
-| “Có `channelRegistered` tức TCP đã kết nối.” | Registered và active là hai trạng thái khác nhau. |
-| “Một TCP client kết nối lại dùng lại Channel cũ.” | Kết nối mới thường cần Channel mới, state mới. |
-| “`channelInactive` luôn đi kèm exception.” | Đóng bình thường có thể không phát exception. |
-| “Mọi connect failure đều có active rồi inactive.” | Connect có thể thất bại trước khi Channel active. |
-| “`channelInactive` chứng minh peer chủ động logout.” | Có thể do server đóng, timeout, lỗi I/O hoặc nhiều nguyên nhân khác. |
-| “Đóng nửa đầu vào TCP luôn làm Channel inactive ngay.” | Half-close được cho phép có event input-shutdown riêng. |
-| “Quên `fireChannelInactive` không sao.” | Handler phía sau có thể không nhận được lifecycle event để cleanup. |
-| “Đã gọi `close()` thì được giảm active count ở mọi nơi.” | Nên quản lý một đường cleanup idempotent, tránh trùng counter. |
-| “Callback vòng đời chạy trên thread tùy ý.” | Thường chạy trên EventLoop/executor của handler; state dùng chung vẫn cần thread-safe. |
-| “`channelInactive` là chỗ hợp lý để ghi database đồng bộ.” | Blocking cleanup làm chậm nhiều Channel cùng EventLoop. |
-| “Native transport tự giải phóng session/ByteBuf.” | Ownership của state/ByteBuf vẫn là trách nhiệm ứng dụng. |
+| "`channelActive` means the client is logged in." | It only says the Channel is active at the transport layer; TLS and authentication have separate milestones. |
+| "Having `channelRegistered` means TCP is connected." | Registered and active are two distinct states. |
+| "A reconnecting TCP client reuses the old Channel." | A new connection normally needs a new Channel and new state. |
+| "`channelInactive` is always accompanied by an exception." | Normal closing can occur without throwing an exception. |
+| "Every connect failure goes through active then inactive." | Connect can fail before the Channel ever becomes active. |
+| "`channelInactive` proves the peer proactively logged out." | It could be server close, timeout, I/O error, or many other reasons. |
+| "Closing TCP input half always makes the Channel inactive immediately." | When half-close is allowed, it emits a separate input-shutdown event. |
+| "Forgetting `fireChannelInactive` is harmless." | Downstream handlers may miss the lifecycle event needed for cleanup. |
+| "Once `close()` is called, you can decrement the active count anywhere." | Manage one idempotent cleanup path to avoid double-counting. |
+| "Lifecycle callbacks run on arbitrary threads." | Normally run on the handler's EventLoop/executor; shared state still requires thread safety. |
+| "`channelInactive` is a fine place for synchronous database writes." | Blocking cleanup slows down other Channels sharing the EventLoop. |
+| "Native transport automatically frees sessions/ByteBufs." | Ownership of state and ByteBufs remains the application's responsibility. |
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-### Bài tập 1 — Xác định callback theo tình huống
+### Exercise 1 — Identify Callbacks by Scenario
 
-Hãy điền những sự kiện có thể xuất hiện, giải thích cái gì chắc chắn và cái gì phụ thuộc cấu hình:
+List the events that may occur, explaining which are guaranteed and which depend on configuration:
 
-1. TCP client kết nối thành công, gửi một frame, rồi tự đóng kết nối.
-2. TCP client kết nối tới cổng không có server đang nghe.
-3. Child Channel đã active, client không gửi dữ liệu rồi bị server đóng do idle timeout.
-4. TCP Channel có half-closure được bật, client gửi FIN chiều input.
-5. TCP handshake thành công nhưng TLS handshake thất bại.
+1. A TCP client connects successfully, sends one frame, then closes the connection itself.
+2. A TCP client connects to a port with no listening server.
+3. A child Channel is active, the client sends no data, and the server closes it due to idle timeout.
+4. A TCP Channel has half-closure enabled, and the client sends FIN on the input direction.
+5. TCP handshake succeeds, but TLS handshake fails.
 
-**Yêu cầu:** không đồng nhất `channelActive` với đã xác thực; không giả định mọi kết nối đều phát tất cả callback.
+**Requirement:** do not equate `channelActive` with authenticated; do not assume every connection emits every callback.
 
-### Bài tập 2 — Sửa lỗi cleanup hai lần
+### Exercise 2 — Fix Double-Cleanup Bug
 
-Đoạn code sau có vấn đề:
+The following code has problems:
 
 ~~~java
 @Override
@@ -882,44 +882,44 @@ public void channelInactive(ChannelHandlerContext ctx) {
 }
 ~~~
 
-Hãy chỉ ra trường hợp counter bị giảm hai lần và trường hợp giảm dù chưa từng tăng. Sửa bằng marker riêng trên Channel, đặt cleanup tập trung ở `channelInactive` và xử lý connect failure theo đường future riêng.
+Identify the case where the counter is decremented twice and the case where it is decremented without ever being incremented. Fix it using a per-Channel marker, centralizing cleanup in `channelInactive`, and handling connect failure on the separate future path.
 
-### Bài tập 3 — Thêm TLS và xác thực
+### Exercise 3 — Add TLS and Authentication
 
-Một client TCP kết nối, handshake TLS thành công, sau đó gửi token đăng nhập sai. Hãy mô tả trạng thái:
+A TCP client connects, completes the TLS handshake, and then sends an invalid login token. Describe the state progression:
 
 ~~~text
 TCP_REGISTERED → TCP_ACTIVE → TLS_READY → AUTH_REJECTED → INACTIVE
 ~~~
 
-Nêu callback hoặc future tương ứng cho từng giai đoạn, cách ngăn handler nghiệp vụ đọc request trước khi xác thực thành công, và tài nguyên cần cleanup khi đóng.
+State the corresponding callback or future for each stage, how to prevent business handlers from reading requests before authentication succeeds, and what resources need cleanup upon closing.
 
-### Bài tập 4 — Đo số kết nối
+### Exercise 4 — Measure Connection Count
 
-Từ `LifecycleEchoServer`, tạo 10 client đồng thời. Cho năm client đóng trước, năm client còn lại giữ kết nối. Hãy nêu kỳ vọng của active gauge, tổng close counter, và cách kiểm chứng bằng integration test thay vì đoán thứ tự thực thi của nhiều EventLoop.
+Starting from `LifecycleEchoServer`, create 10 concurrent clients. Have five close first and the remaining five stay connected. State the expected active gauge, total close counter, and how to verify via integration tests rather than guessing execution order across multiple EventLoops.
 
-### Bài tập 5 — Xử lý kết quả đến muộn
+### Exercise 5 — Handle Late Results
 
-Request A gửi truy vấn database chặn ở worker pool; client đóng TCP trước khi query trả kết quả. Hãy thiết kế:
+Request A triggers a blocking database query in a worker pool; the client closes TCP before the query returns. Design:
 
-- Cơ chế nhận biết kết nối/session đã inactive;
-- Hợp đồng hủy hoặc bỏ kết quả muộn;
-- Quản lý payload `ByteBuf` khi offload;
-- Giới hạn queue của worker pool;
-- Điều kiện thử lại kết nối, nếu ứng dụng là TCP client.
+- A mechanism to detect that the connection/session is already inactive;
+- A contract to cancel or discard late results;
+- `ByteBuf` payload management during offload;
+- Worker pool queue bounds;
+- Retry conditions, if the application is a TCP client.
 
-## 16. Checklist tự đánh giá
+## 16. Self-Assessment Checklist
 
-- [ ] Phân biệt `channelRegistered` và `channelActive`, `channelInactive` và `channelUnregistered`.
-- [ ] Hiểu listener TCP, child TCP, TCP client và UDP channel có semantics active khác nhau.
-- [ ] Không đánh đồng TCP active với TLS-ready hoặc authenticated.
-- [ ] Forward lifecycle events với `ctx.fireChannelActive()` / `ctx.fireChannelInactive()` khi override handler adapter.
-- [ ] Khởi tạo state riêng từng Channel; tránh mutable shared state không được bảo vệ.
-- [ ] Cleanup session/timer/queue theo một đường idempotent.
-- [ ] Xử lý connect failure trước active bằng connect future.
-- [ ] Không gọi blocking database/API hoặc wait trong callback vòng đời.
-- [ ] Có chính sách với half-close, timeout, reconnect, close reason và late asynchronous task.
-- [ ] Quản lý `ByteBuf` ownership, reference counting và backpressure riêng với lifecycle.
-- [ ] Kiểm thử handler bằng `EmbeddedChannel` và kiểm thử vòng đời TCP thật bằng integration test.
+- [ ] Distinguish `channelRegistered` and `channelActive`, `channelInactive` and `channelUnregistered`.
+- [ ] Understand that TCP listeners, TCP children, TCP clients, and UDP channels have different active semantics.
+- [ ] Do not equate TCP active with TLS-ready or authenticated.
+- [ ] Forward lifecycle events with `ctx.fireChannelActive()` / `ctx.fireChannelInactive()` when overriding handler adapters.
+- [ ] Initialize per-Channel state; avoid unprotected mutable shared state.
+- [ ] Clean up sessions/timers/queues via a single idempotent path.
+- [ ] Handle connect failures before active via the connect future.
+- [ ] Do not invoke blocking database/API calls or waits inside lifecycle callbacks.
+- [ ] Have policies for half-close, timeouts, reconnect, close reasons, and late asynchronous tasks.
+- [ ] Manage `ByteBuf` ownership, reference counting, and backpressure separately from lifecycle.
+- [ ] Unit-test handlers with `EmbeddedChannel` and test real TCP lifecycle with integration tests.
 
-**Điểm cần nhớ:** `channelActive` và `channelInactive` là hai mốc quan trọng của **vòng đời Channel ở tầng transport**. Chúng rất hữu ích để đếm kết nối và quản lý tài nguyên theo session, nhưng không thay cho TLS handshake, xác thực, xử lý dữ liệu hay chẩn đoán nguyên nhân disconnect. Với Netty, hãy giữ callback ngắn trên `EventLoop`, forward event đúng chỗ, cleanup idempotent và kiểm thử cả đường thành công lẫn đường lỗi.
+**Key Takeaway:** `channelActive` and `channelInactive` are two key milestones in the **Channel lifecycle at the transport layer**. They are very useful for counting connections and managing per-session resources, yet they do not replace TLS handshakes, authentication, data framing, or root-cause disconnect diagnostics. In Netty, keep callbacks brief on the `EventLoop`, forward events properly, make cleanup idempotent, and test both success and failure paths.

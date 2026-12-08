@@ -1,89 +1,89 @@
-# Retention, downsampling và dữ liệu chuỗi thời gian
+# Retention, Downsampling, and Time-Series Data
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Vòng đời dữ liệu** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, dữ liệu chuỗi thời gian thường được ghi liên tục từ máy chủ, ứng dụng, thiết bị IoT, hệ thống thanh toán hoặc nền tảng quan sát. Số lượng document tăng theo thời gian, trong khi giá trị của dữ liệu cũ giảm dần đối với nhiều truy vấn vận hành. Giữ mọi mẫu đo ở độ chi tiết ban đầu mãi mãi sẽ làm tăng dung lượng lưu trữ, chi phí replica, thời gian snapshot và lượng dữ liệu phải quản lý.
+In the **Index Lifecycle** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, time-series data is continuously recorded from servers, applications, IoT devices, payment systems, or observability platforms. Document counts grow over time while the operational value of older data declines for many queries. Retaining every raw sample at original granularity forever increases storage capacity, replica overhead, snapshot duration, and management burden.
 
-Elasticsearch cung cấp các cơ chế để quản lý vòng đời dữ liệu:
+Elasticsearch provides mechanisms to manage the data lifecycle:
 
-- **Retention:** xác định dữ liệu được giữ trong bao lâu và khi nào index đủ tuổi để xóa.
-- **Downsampling:** gộp nhiều mẫu đo trong một khoảng thời gian thành dữ liệu tổng hợp có độ chi tiết thấp hơn.
-- **Time Series Data Streams (TSDS):** mô hình lưu dữ liệu chuỗi thời gian với timestamp, dimensions và metric fields.
-- **Index Lifecycle Management (ILM):** tự động rollover, chuyển phase, downsample và xóa index theo policy.
-- **Data tiers và snapshot:** đặt dữ liệu theo mức độ truy cập, chi phí và yêu cầu lưu trữ.
+- **Retention:** determines how long data is kept and when an index becomes eligible for deletion.
+- **Downsampling:** combines multiple samples across a time interval into lower-granularity aggregated data.
+- **Time Series Data Streams (TSDS):** a model for storing time-series data with timestamps, dimensions, and metric fields.
+- **Index Lifecycle Management (ILM):** automatically rolls over, transitions phases, downsamples, and deletes indices by policy.
+- **Data tiers and snapshots:** places data according to access frequency, cost, and retention requirements.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt retention ở mức index với thời hạn lưu của từng event.
-2. Giải thích data stream, backing index và rollover.
-3. Thiết kế mapping cho time series dimensions và metrics.
-4. Chọn khoảng rollover theo thời gian và dung lượng shard.
-5. Thiết kế ILM policy với hot, warm và delete phases.
-6. Chọn downsample interval và hiểu phần thông tin được giữ lại.
-7. Xác định giới hạn của dữ liệu đã downsample khi truy vấn.
-8. Theo dõi lifecycle execution và xử lý policy bị mắc kẹt.
-9. Kết hợp retention với snapshot, data tiers và yêu cầu compliance.
-10. Tích hợp quy trình ingest/search với Java hoặc Spring Data Elasticsearch.
+1. Distinguish index-level retention from per-event retention deadlines.
+2. Explain data streams, backing indices, and rollover.
+3. Design mappings for time-series dimensions and metrics.
+4. Choose rollover intervals based on time and shard size.
+5. Design ILM policies with hot, warm, and delete phases.
+6. Select downsampling intervals and understand what information is preserved.
+7. Identify limitations when querying downsampled data.
+8. Monitor lifecycle execution and troubleshoot stuck policies.
+9. Combine retention with snapshots, data tiers, and compliance requirements.
+10. Integrate ingest/search workflows with Java or Spring Data Elasticsearch.
 
-Các ví dụ dùng Elasticsearch REST API trong Kibana Dev Tools. ILM downsampling và TSDS có yêu cầu về phiên bản, mapping và trạng thái index. Hãy kiểm tra tài liệu đúng phiên bản cluster trước khi áp dụng vào production.
+Examples use the Elasticsearch REST API in Kibana Dev Tools. ILM downsampling and TSDS have version, mapping, and index-state requirements. Verify version-specific cluster documentation before deploying to production.
 
-## 1. Vì sao cần quản lý vòng đời dữ liệu?
+## 1. Why is data lifecycle management needed?
 
-### 1.1. Dữ liệu chuỗi thời gian tăng liên tục
+### 1.1. Time-series data grows continuously
 
-Một hệ thống metrics có thể ghi mẫu CPU, memory, request count và latency mỗi 10 giây. Với 1.000 host, mỗi host có 4 metric và mỗi metric ghi 6 mẫu/phút, số lượng document tăng nhanh theo số host và thời gian.
+A metrics system might record CPU, memory, request counts, and latency every 10 seconds. With 1,000 hosts, 4 metrics per host, and 6 samples per minute per metric, document volume grows rapidly with host count and time.
 
-Khi dữ liệu tăng:
-- Primary và replica shards chiếm nhiều disk hơn.
-- Snapshot lớn hơn và mất nhiều thời gian hơn.
-- Recovery sau sự cố kéo dài hơn.
-- Search phải quản lý nhiều segment và index cũ.
-- Chi phí lưu trữ dữ liệu ít được truy vấn tăng lên.
+As data grows:
+- Primary and replica shards consume more disk.
+- Snapshots grow larger and take longer.
+- Recovery after incidents takes longer.
+- Search must manage many old segments and indices.
+- Storage costs for rarely queried data rise.
 
-Không phải mọi dữ liệu đều cần cùng độ chi tiết trong suốt vòng đời.
+Not all data requires the same granularity throughout its entire lifecycle.
 
-### 1.2. Giá trị của dữ liệu thay đổi theo tuổi
+### 1.2. Data value changes with age
 
-Ví dụ với metrics hạ tầng:
+Example for infrastructure metrics:
 
-| Tuổi dữ liệu | Mục đích thường gặp | Độ chi tiết phù hợp |
+| Data age | Typical purpose | Appropriate granularity |
 |---|---|---|
-| 0–7 ngày | Điều tra sự cố, xem spike | Mẫu gốc, độ phân giải cao |
-| 7–30 ngày | So sánh xu hướng theo giờ | Tổng hợp theo 1 giờ |
-| 30–180 ngày | Báo cáo dài hạn | Tổng hợp theo ngày |
-| Sau 180 ngày | Hết nhu cầu vận hành | Xóa hoặc lưu archive theo chính sách |
+| 0–7 days | Incident investigation, spike inspection | Raw samples, high resolution |
+| 7–30 days | Hourly trend comparisons | Aggregated by 1 hour |
+| 30–180 days | Long-term reporting | Aggregated by day |
+| Beyond 180 days | End of operational need | Delete or archive per policy |
 
-Các mốc trên chỉ là ví dụ. Log bảo mật, giao dịch tài chính và dữ liệu tuân thủ có thể cần retention dài hơn hoặc không được phép xóa theo lịch thông thường.
+These milestones are only examples. Security logs, financial transactions, and compliance data may require longer retention or be prohibited from routine deletion.
 
-### 1.3. Ba khái niệm cần tách biệt
+### 1.3. Three concepts to keep distinct
 
-- **Retention** quyết định dữ liệu còn được giữ hay không.
-- **Downsampling** giảm số điểm dữ liệu bằng cách tổng hợp nhiều mẫu.
-- **Rollover** đóng backing index hiện tại và tạo backing index mới để ghi tiếp.
+- **Retention** determines whether data is still kept.
+- **Downsampling** reduces data points by aggregating multiple samples.
+- **Rollover** closes the current backing index and creates a new backing index for ongoing writes.
 
-Rollover không xóa dữ liệu. Downsampling không phải retention. Retention không tự tạo ra dữ liệu tổng hợp. Một policy có thể phối hợp cả ba để tạo vòng đời hoàn chỉnh.
+Rollover does not delete data. Downsampling is not retention. Retention does not automatically produce aggregated data. A policy can coordinate all three into a complete lifecycle.
 
-### 1.4. Sơ đồ vòng đời
+### 1.4. Lifecycle diagram
 
 ```mermaid
 flowchart LR
-    A["Ghi mẫu metrics"] --> B["Hot: dữ liệu gốc"]
+    A["Write metric samples"] --> B["Hot: raw data"]
     B --> C["Rollover"]
-    C --> D["Warm: downsample theo giờ"]
-    D --> E["Giữ dữ liệu tổng hợp"]
-    E --> F["Delete: hết retention"]
-    F --> G["Xóa backing index"]
+    C --> D["Warm: downsample hourly"]
+    D --> E["Retain aggregated data"]
+    E --> F["Delete: retention expired"]
+    F --> G["Delete backing index"]
 ```
 
-Mỗi backing index trải qua các phase theo tuổi của nó. Khi index được rollover, ILM có thể chuyển index cũ sang giai đoạn xử lý; write index mới tiếp tục nhận dữ liệu.
+Each backing index progresses through phases according to its age. Once an index rolls over, ILM processes the old index while the new write index continues ingesting incoming data.
 
-## 2. Data Stream và backing index
+## 2. Data streams and backing indices
 
-### 2.1. Data stream là gì?
+### 2.1. What is a data stream?
 
-Data stream là abstraction dành cho dữ liệu append-only, thường dùng cho log, metrics và event có timestamp. Ứng dụng ghi document vào tên data stream. Elasticsearch quản lý một tập backing indices ở phía dưới.
+A data stream is an abstraction for append-only data, commonly used for timestamped logs, metrics, and events. Applications write documents to the data stream name, while Elasticsearch manages an underlying set of backing indices.
 
-Ví dụ tên data stream:
+Example data stream names:
 
 ```text
 metrics-production
@@ -91,7 +91,7 @@ logs-api
 traces-service
 ```
 
-Khi ghi:
+When writing:
 
 ```http
 POST /metrics-production/_doc
@@ -102,237 +102,237 @@ POST /metrics-production/_doc
 }
 ```
 
-Elasticsearch ghi document vào backing index hiện tại của data stream. Ứng dụng không cần tự chọn tên index theo ngày.
+Elasticsearch writes the document to the current backing index of the data stream. Applications do not need to pick daily index names manually.
 
 ### 2.2. Backing index
 
-Backing index là index vật lý chứa document của data stream. Tên thường có dạng:
+A backing index is a physical index storing a portion of a data stream's documents. Names typically look like:
 
 ```text
 .ds-metrics-production-2026.11.29-000001
 .ds-metrics-production-2026.11.30-000002
 ```
 
-Tên thực tế do Elasticsearch tạo và có thể thay đổi theo thời điểm rollover. Ứng dụng nên ghi/đọc qua data stream hoặc alias, không hard-code backing index.
+Actual names are generated by Elasticsearch and can change upon rollover. Applications should write and read via the data stream or alias, never hard-code backing indices.
 
 ### 2.3. Rollover
 
-Rollover tạo backing index mới khi index hiện tại đạt điều kiện về tuổi, kích thước hoặc số document.
+Rollover creates a new backing index when the current index meets conditions on age, size, or document count.
 
-Ví dụ điều kiện:
-- Index đã tồn tại 1 ngày.
-- Primary shard lớn hơn 30 GB.
-- Số document đạt ngưỡng đã chọn.
+Example conditions:
+- The index has existed for 1 day.
+- A primary shard exceeds 30 GB.
+- Document count hits a chosen threshold.
 
-Rollover giúp giới hạn kích thước index, giữ shard dễ quản lý và tạo ranh giới tự nhiên để ILM xử lý index cũ.
+Rollover bounds index size, keeps shards manageable, and establishes natural boundaries for ILM to process older indices.
 
-### 2.4. Data stream khác index thông thường
+### 2.4. Data streams vs. regular indices
 
-| Đặc điểm | Index thông thường | Data stream |
+| Characteristic | Regular index | Data stream |
 |---|---|---|
-| Mục tiêu | Document tổng quát | Dữ liệu append-only theo thời gian |
-| Ghi dữ liệu | Ghi vào index cụ thể | Ghi qua tên stream |
-| Cấu trúc vật lý | Một index hoặc alias | Nhiều backing index |
-| Rollover | Alias/ILM hoặc thao tác thủ công | Cơ chế rollover của stream |
-| Timestamp | Tùy mapping | Bắt buộc có timestamp field theo quy ước |
-| Retention | Thường quản lý từng index | Có thể áp dụng lifecycle lên backing indices |
+| Purpose | General documents | Time-ordered append-only data |
+| Writing | Write to a specific index | Write via stream name |
+| Physical layout | Single index or alias | Multiple backing indices |
+| Rollover | Alias/ILM or manual actions | Built-in stream rollover |
+| Timestamp | Optional per mapping | Mandatory timestamp field by convention |
+| Retention | Usually managed per index | Can apply lifecycle across backing indices |
 
-Data stream phù hợp với dữ liệu mới liên tục. Nếu thường xuyên cập nhật hoặc xóa từng document theo ID, index thông thường có thể phù hợp hơn.
+Data streams suit continuous incoming data. If you frequently update or delete individual documents by ID, a regular index may be more suitable.
 
-### 2.5. Data stream và index template
+### 2.5. Data streams and index templates
 
-Data stream được tạo dựa trên index template có khai báo data_stream. Template xác định mapping và settings cho các backing indices mới.
+A data stream is created from an index template declaring `data_stream`. The template defines mappings and settings for new backing indices.
 
-Khi cần đổi mapping hoặc settings, cập nhật template để các backing index tạo sau sử dụng cấu hình mới. Thay đổi template không tự sửa mapping của backing indices đã tồn tại; cần migration hoặc reindex khi muốn thay đổi dữ liệu cũ.
+When mappings or settings must change, update the template so subsequently created backing indices use the new configuration. Updating a template does not automatically alter mappings on existing backing indices; migration or reindexing is needed to change older data.
 
 ## 3. Time Series Data Streams (TSDS)
 
-### 3.1. TSDS là gì?
+### 3.1. What is TSDS?
 
-Time Series Data Stream là data stream được cấu hình ở time series mode. Nó tối ưu cho dữ liệu có:
-- Timestamp xác định thời điểm đo.
-- Dimensions xác định chuỗi hoặc thực thể được đo.
-- Metric fields chứa giá trị đo.
+A Time Series Data Stream is a data stream configured in time-series mode. It is optimized for data containing:
+- A timestamp identifying measurement time.
+- Dimensions identifying the series or measured entity.
+- Metric fields containing measured values.
 
-Ví dụ một chuỗi CPU của host node-01 trong service catalog-api được xác định bởi dimensions host.name và service.name. Mỗi timestamp có thể chứa giá trị cpu.usage.pct.
+For example, a CPU series for host `node-01` in service `catalog-api` is identified by dimensions `host.name` and `service.name`. Each timestamp can hold a `cpu.usage.pct` value.
 
 ### 3.2. Timestamp
 
-Field timestamp thường là @timestamp với mapping date. Timestamp cho biết thời điểm sự kiện xảy ra, không phải thời điểm document được index.
+The timestamp field is typically `@timestamp` mapped as `date`. The timestamp indicates when the event occurred, not when the document was indexed.
 
-Phân biệt:
-- Event time: thời điểm metric được đo.
-- Ingest time: thời điểm dữ liệu đến Elasticsearch.
-- Index creation time: thời điểm backing index được tạo.
+Distinguish:
+- Event time: when the metric was measured.
+- Ingest time: when the data arrived at Elasticsearch.
+- Index creation time: when the backing index was created.
 
-Ba thời điểm này có thể khác nhau khi dữ liệu đến trễ hoặc được backfill.
+These three times can differ when data arrives late or is backfilled.
 
 ### 3.3. Dimensions
 
-Dimension nhận diện một time series. Ví dụ:
-- host.name
-- service.name
-- cloud.region
-- device.id
-- container.name
+Dimensions identify a time series. Examples:
+- `host.name`
+- `service.name`
+- `cloud.region`
+- `device.id`
+- `container.name`
 
-Dimension thường được map với time_series_dimension: true. Các dimension kết hợp xác định một chuỗi cụ thể.
+Dimensions are typically mapped with `time_series_dimension: true`. Combining dimensions uniquely identifies a specific series.
 
-Tránh đưa các giá trị có cardinality rất cao và không cần thiết vào dimensions, ví dụ request.id hoặc một UUID mới cho mỗi event. Cardinality cao làm tăng số series và chi phí lưu trữ/indexing.
+Avoid putting high-cardinality, non-identifying values into dimensions, such as `request.id` or a fresh UUID per event. High cardinality inflates series counts and increases storage and indexing costs.
 
 ### 3.4. Metrics
 
-Metric fields chứa giá trị đo. Với TSDS, mapping có thể đánh dấu field bằng time_series_metric để khai báo semantics:
+Metric fields hold measured values. With TSDS, mappings can tag fields with `time_series_metric` to declare semantics:
 
-- gauge: giá trị đo có thể tăng hoặc giảm, ví dụ CPU usage, temperature hoặc memory utilization.
-- counter: bộ đếm tích lũy, ví dụ số request hoặc bytes đã xử lý; giá trị thường tăng theo thời gian và có thể reset.
-- position: dữ liệu vị trí theo semantics được hỗ trợ.
-- histogram: dữ liệu histogram theo cấu trúc được hỗ trợ.
+- `gauge`: measured values that can go up or down, such as CPU usage, temperature, or memory utilization.
+- `counter`: cumulative counters, such as requests or bytes processed; values generally increase over time and may reset.
+- `position`: positional data under supported semantics.
+- `histogram`: histogram data following supported structures.
 
-Chọn metric type đúng với dữ liệu. Không map mọi số thành gauge nếu dữ liệu thực chất là counter hoặc histogram.
+Choose the metric type matching the data. Do not map every number as `gauge` when the data is actually a `counter` or `histogram`.
 
-### 3.5. Dimension và metric khác nhau
+### 3.5. Dimensions vs. metrics
 
-| Field | Vai trò | Ví dụ mapping |
+| Field | Role | Example mapping |
 |---|---|---|
-| host.name | Dimension | keyword + time_series_dimension |
-| service.name | Dimension | keyword + time_series_dimension |
-| cloud.region | Dimension | keyword + time_series_dimension |
-| cpu.usage.pct | Gauge | double + time_series_metric=gauge |
-| requests.total | Counter | long + time_series_metric=counter |
-| @timestamp | Timestamp | date |
+| `host.name` | Dimension | `keyword` + `time_series_dimension` |
+| `service.name` | Dimension | `keyword` + `time_series_dimension` |
+| `cloud.region` | Dimension | `keyword` + `time_series_dimension` |
+| `cpu.usage.pct` | Gauge | `double` + `time_series_metric=gauge` |
+| `requests.total` | Counter | `long` + `time_series_metric=counter` |
+| `@timestamp` | Timestamp | `date` |
 
-Dimension dùng để phân biệt chuỗi; metric dùng để tổng hợp giá trị theo thời gian.
+Dimensions distinguish series; metrics aggregate values over time.
 
-### 3.6. Vì sao TSDS hữu ích cho downsampling?
+### 3.6. Why is TSDS helpful for downsampling?
 
-Khi downsample, Elasticsearch cần biết field nào xác định chuỗi và field nào là metric để tổng hợp. TSDS mapping cung cấp semantics này.
+When downsampling, Elasticsearch needs to know which fields identify a series and which fields are metrics to aggregate. TSDS mappings provide these semantics.
 
-Nếu field dimension/metric được khai báo sai, dữ liệu tổng hợp có thể không phản ánh đúng ý nghĩa nghiệp vụ. Hãy thiết kế mapping trước khi ingest lượng lớn dữ liệu.
+If dimension/metric fields are declared incorrectly, aggregated data may misrepresent business meaning. Design mappings before ingesting large data volumes.
 
-## 4. Retention và các cách quản lý thời hạn lưu
+## 4. Retention and ways to manage retention duration
 
-### 4.1. Retention ở mức index
+### 4.1. Index-level retention
 
-ILM thường xóa index khi index đủ tuổi trong delete phase. Với data stream, điều đó có nghĩa là backing index được xóa nguyên khối.
+ILM typically deletes indices when they reach age in the delete phase. With data streams, that means backing indices are deleted as whole units.
 
-Ví dụ:
-- Backing index A chứa dữ liệu từ ngày 1 đến ngày 2.
-- Backing index B chứa dữ liệu từ ngày 2 đến ngày 3.
-- Khi A đạt retention age, ILM xóa toàn bộ A.
+Example:
+- Backing index A holds data from day 1 to day 2.
+- Backing index B holds data from day 2 to day 3.
+- When A reaches retention age, ILM deletes all of A.
 
-Không thể dùng ILM delete phase để xóa riêng từng document cũ bên trong một backing index.
+You cannot use the ILM delete phase to selectively delete individual old documents inside a backing index.
 
-### 4.2. Retention không nhất thiết là tuổi của từng event
+### 4.2. Retention is not necessarily individual event age
 
-Một điểm quan trọng: ILM phase min_age được tính theo tuổi lifecycle của index, thường gắn với thời điểm rollover đối với index đã rollover, hoặc thời điểm tạo index khi chưa rollover. Nó không tự so sánh @timestamp của từng document để xóa chính xác từng event.
+An important detail: ILM phase `min_age` is measured by index lifecycle age, typically anchored to rollover time for rolled-over indices or index creation time when not rolled over. It does not compare `@timestamp` per document to delete individual events at exact ages.
 
-Ví dụ:
-- Một backing index được rollover sau khi đã chứa gần 24 giờ dữ liệu.
-- Warm phase bắt đầu 7 ngày sau rollover.
-- Delete phase bắt đầu 90 ngày sau rollover.
+Example:
+- A backing index rolls over after holding nearly 24 hours of data.
+- Warm phase begins 7 days after rollover.
+- Delete phase begins 90 days after rollover.
 
-Event đầu tiên và event cuối cùng trong backing index có thể chênh nhau gần một ngày. Vì vậy, thời gian lưu thực tế của từng event có độ lệch theo cửa sổ rollover.
+The first and last events in the backing index can span almost a full day. Thus, actual retention per event varies within the rollover window.
 
-### 4.3. Chọn rollover window theo độ chính xác retention
+### 4.3. Choosing rollover windows for retention precision
 
-Nếu cần retention gần đúng theo ngày, rollover hằng ngày có thể đủ. Nếu cần giới hạn sai số nhỏ hơn, giảm cửa sổ rollover nhưng sẽ tạo nhiều index hơn.
+If approximate daily retention suffices, daily rollover may work well. If tighter retention bounds are required, shrink the rollover window, recognizing it creates more indices.
 
-Đánh đổi:
-- Rollover thường xuyên: retention gần chính xác hơn, nhiều backing index nhỏ hơn.
-- Rollover thưa: ít index hơn, sai số thời gian lưu lớn hơn và index có thể lớn hơn.
-- Rollover theo kích thước: phù hợp tải không đều nhưng thời điểm rollover thay đổi theo volume.
+Trade-offs:
+- Frequent rollover: tighter retention precision, more small backing indices.
+- Infrequent rollover: fewer indices, wider retention variance and potentially larger indices.
+- Size-based rollover: handles uneven loads, though rollover timing shifts with volume.
 
-Hãy chọn theo giới hạn compliance và khả năng vận hành.
+Choose based on compliance bounds and operational overhead.
 
-### 4.4. Retention theo từng document
+### 4.4. Per-document retention
 
-Nếu yêu cầu là xóa mỗi event đúng 30 ngày sau @timestamp, ILM index-level không đủ chính xác khi một backing index chứa nhiều ngày dữ liệu.
+If a requirement mandates deleting each event exactly 30 days after `@timestamp`, index-level ILM is not precise enough when one backing index spans multiple days.
 
-Có thể cân nhắc:
-- Chia index theo khoảng thời gian nhỏ hơn.
-- Dùng job cleanup theo timestamp có kiểm soát.
-- Thiết kế data stream retention theo khả năng của phiên bản đang dùng.
-- Lưu dữ liệu vào hệ thống có cơ chế TTL/document expiration phù hợp.
+Options to consider:
+- Partition indices into smaller time windows.
+- Run a controlled timestamp-based cleanup job.
+- Design data stream retention according to features supported in your version.
+- Store data in a system with native per-document TTL/expiration if required.
 
-Delete By Query có thể xóa document theo range, nhưng chạy thường xuyên trên index lớn có chi phí và ảnh hưởng đến indexing/merge. Không nên dùng như cơ chế TTL miễn phí.
+Delete By Query can remove documents by range, though running it routinely on large indices is costly and impacts indexing/merges. Do not treat it as a free TTL mechanism.
 
-### 4.5. Retention, snapshot và legal hold
+### 4.5. Retention, snapshots, and legal hold
 
-Retention tự động không được làm mất dữ liệu cần giữ theo quy định. Trước khi policy xóa:
-- Xác định thời hạn pháp lý/nghiệp vụ.
-- Kiểm tra snapshot archive nếu cần.
-- Xử lý legal hold hoặc yêu cầu điều tra.
-- Kiểm tra dữ liệu có nằm trong backup/replica khác hay không.
-- Định nghĩa quy trình khôi phục và thời hạn giữ snapshot.
+Automated retention must not destroy data required under regulations. Before a policy deletes data:
+- Confirm legal/business retention periods.
+- Check snapshot archives if needed.
+- Handle legal holds or investigation requests.
+- Verify whether data exists in backups/other replicas.
+- Define restore procedures and snapshot retention limits.
 
-Snapshot không thay thế policy retention. Nó tạo bản backup có thể khôi phục; việc xóa index và xóa snapshot là hai hoạt động khác nhau.
+Snapshots do not replace retention policies. Snapshots create restorable backups; deleting indices and deleting snapshots are separate operations.
 
 ## 5. Index Lifecycle Management (ILM)
 
-### 5.1. ILM là gì?
+### 5.1. What is ILM?
 
-Index Lifecycle Management quản lý vòng đời index thông qua policy. Policy gồm các phase và action.
+Index Lifecycle Management manages index lifecycles via policies. A policy consists of phases and actions.
 
-Các phase phổ biến:
-- hot: index đang nhận ghi hoặc được truy cập thường xuyên.
-- warm: dữ liệu ít thay đổi, chủ yếu đọc.
-- cold: dữ liệu ít được truy cập hơn.
-- frozen: dữ liệu rất ít truy cập, có thể dùng searchable snapshots tùy cấu hình.
-- delete: xóa index khi hết retention.
+Common phases:
+- `hot`: index receives writes or frequent queries.
+- `warm`: data changes rarely, mostly read.
+- `cold`: data accessed less often.
+- `frozen`: data very rarely accessed, optionally via searchable snapshots depending on setup.
+- `delete`: deletes the index upon retention expiry.
 
-Không phải mọi triển khai đều cần đủ các phase. Một metrics stream nhỏ có thể chỉ cần hot, warm và delete.
+Not every deployment needs all phases. A small metrics stream might only use hot, warm, and delete.
 
-### 5.2. ILM và data tiers
+### 5.2. ILM and data tiers
 
-Data tiers phân bổ shard theo vai trò phần cứng:
-- hot tier ưu tiên indexing và search nhanh.
-- warm tier tối ưu lưu trữ cho dữ liệu ít ghi.
-- cold tier ưu tiên chi phí thấp hơn.
-- frozen tier có thể đọc dữ liệu từ searchable snapshot.
+Data tiers allocate shards by hardware role:
+- `hot` tier prioritizes fast indexing and queries.
+- `warm` tier optimizes storage for read-mostly data.
+- `cold` tier prioritizes lower storage cost.
+- `frozen` tier can read data from searchable snapshots.
 
-ILM có thể phối hợp phase transition và tier migration. Hãy kiểm tra node roles, allocation và license/cấu hình snapshot tương ứng trước khi dùng cold/frozen.
+ILM coordinates phase transitions and tier migrations. Check node roles, allocation, and snapshot licensing/configuration before using cold/frozen.
 
-### 5.3. Action thường gặp
+### 5.3. Common actions
 
-| Action | Mục đích |
+| Action | Purpose |
 |---|---|
-| rollover | Tạo index/backing index mới |
-| set_priority | Điều chỉnh recovery priority |
-| readonly | Chặn ghi vào index cũ |
-| forcemerge | Gộp segment khi dữ liệu không còn thay đổi |
-| downsample | Tổng hợp TSDS sang độ phân giải thấp hơn |
-| allocate/migrate | Điều phối shard theo tier hoặc node attributes |
-| searchable_snapshot | Dùng snapshot để phục vụ tìm kiếm ở tier phù hợp |
-| delete | Xóa index |
+| `rollover` | Create a new index/backing index |
+| `set_priority` | Adjust recovery priority |
+| `readonly` | Block writes to old indices |
+| `forcemerge` | Merge segments once data stops changing |
+| `downsample` | Aggregate TSDS to lower resolution |
+| `allocate`/`migrate` | Route shards by tier or node attributes |
+| `searchable_snapshot` | Use snapshots to serve searches on appropriate tiers |
+| `delete` | Delete the index |
 
-Action hợp lệ phụ thuộc phase và phiên bản Elasticsearch. Không phải action nào cũng dùng được trong mọi phase.
+Valid actions depend on phase and Elasticsearch version. Not every action is allowed in every phase.
 
 ### 5.4. Phase age
 
-min_age là thời điểm sớm nhất index có thể vào phase. Khi điều kiện đạt, ILM vẫn cần thời gian thực thi action và cluster cần đủ tài nguyên.
+`min_age` is the earliest time an index can enter a phase. Once met, ILM still needs time to run actions and the cluster needs adequate resources.
 
-Đối với index đã rollover, tuổi phase thường được tính từ thời điểm rollover. Vì thế, warm min_age 7d và delete min_age 90d là mốc tính từ rollover của index đó, không phải từ ngày tạo document đầu tiên.
+For rolled-over indices, phase age is typically measured from rollover time. Hence warm `min_age` 7d and delete `min_age` 90d are measured from that index's rollover, not from when the first document was created.
 
-### 5.5. Rollover và điều kiện nhiều ngưỡng
+### 5.5. Rollover and multi-threshold conditions
 
-Một policy có thể khai báo nhiều điều kiện rollover. Khi một trong các điều kiện đạt, index có thể rollover.
+A policy can specify multiple rollover conditions. When any condition hits its threshold, the index can roll over.
 
-Ví dụ:
-- max_age: 1d.
-- max_primary_shard_size: 30gb.
+Example:
+- `max_age`: `1d`.
+- `max_primary_shard_size`: `30gb`.
 
-Điều kiện theo dung lượng giúp tránh shard quá lớn khi ingest tăng đột biến. Điều kiện theo tuổi giúp rollover ngay cả khi lượng dữ liệu thấp.
+The size condition prevents oversized shards during traffic spikes. The age condition ensures rollover even during low traffic.
 
-Không chọn max_primary_shard_size chỉ theo tổng dung lượng index; đây là ngưỡng theo primary shard. Ước lượng số shard và volume từng shard để chọn hợp lý.
+Do not pick `max_primary_shard_size` from total index size alone; it is a per-primary-shard threshold. Estimate shard count and per-shard volume to choose sensibly.
 
 ## 6. Downsampling
 
-### 6.1. Downsampling là gì?
+### 6.1. What is downsampling?
 
-Downsampling giảm độ phân giải thời gian bằng cách gom nhiều mẫu trong một interval thành bản ghi tổng hợp.
+Downsampling lowers time resolution by grouping multiple samples in an interval into an aggregated record.
 
-Ví dụ dữ liệu CPU ghi mỗi 10 giây:
+Example CPU data recorded every 10 seconds:
 
 ```text
 09:00:00  20%
@@ -343,87 +343,87 @@ Ví dụ dữ liệu CPU ghi mỗi 10 giây:
 ...
 ```
 
-Sau downsample theo 1 giờ, hệ thống có thể lưu các thống kê đại diện cho giờ đó thay vì từng mẫu 10 giây. Điều này giảm số document cần lưu và vẫn hỗ trợ truy vấn xu hướng dài hạn.
+After 1-hour downsampling, the system stores summary statistics for that hour instead of every 10-second sample. This reduces stored documents while continuing to support long-term trend queries.
 
-### 6.2. Downsampling có mất thông tin không?
+### 6.2. Does downsampling lose information?
 
-Có. Downsampling là phép tổng hợp có mất mát chi tiết. Sau khi gộp:
-- Không thể khôi phục từng mẫu gốc.
-- Spike ngắn có thể chỉ còn thể hiện qua min/max nếu metric hỗ trợ.
-- Thứ tự chính xác của các mẫu trong interval bị mất.
-- Truy vấn ở độ phân giải nhỏ hơn interval không thể tái tạo dữ liệu gốc.
+Yes. Downsampling is a lossy aggregation. After compaction:
+- Individual raw samples cannot be reconstructed.
+- Short spikes may only appear via min/max if supported by the metric.
+- Exact ordering of samples within an interval is lost.
+- Queries at finer resolution than the interval cannot recreate raw data.
 
-Vì vậy, giữ dữ liệu raw trong một khoảng thời gian đủ dài trước khi downsample.
+Therefore, retain raw data long enough before downsampling.
 
-### 6.3. Chọn fixed interval
+### 6.3. Choosing a fixed interval
 
-Downsample dùng fixed interval như:
-- 1m
-- 5m
-- 1h
-- 1d
+Downsampling uses fixed intervals such as:
+- `1m`
+- `5m`
+- `1h`
+- `1d`
 
-Chọn interval dựa trên câu hỏi cần trả lời:
-- Điều tra sự cố: interval nhỏ.
-- Dashboard theo giờ: interval 1h.
-- Báo cáo dài hạn: interval 1d.
+Select intervals based on the questions you need to answer:
+- Incident investigation: small intervals.
+- Hourly dashboards: `1h` interval.
+- Long-term reporting: `1d` interval.
 
-Interval đích cần tương thích với độ phân giải hiện có và yêu cầu của Elasticsearch. Không dùng calendar interval như 1M khi action yêu cầu fixed interval. Hãy xác minh các ràng buộc về bội số interval trên phiên bản đang dùng.
+Target intervals must be compatible with existing resolution and Elasticsearch requirements. Do not use calendar intervals like `1M` when an action requires fixed intervals. Verify interval-multiple constraints on your running version.
 
-### 6.4. Downsampling và metric type
+### 6.4. Downsampling and metric types
 
-Với gauge, downsample giữ các thống kê tổng hợp như min, max, sum và value_count để hỗ trợ truy vấn tổng hợp ở độ phân giải thấp hơn. Từ sum và count, có thể tính giá trị trung bình.
+For `gauge`, downsampling stores summary statistics such as `min`, `max`, `sum`, and `value_count` to support lower-resolution aggregate queries. Averages can be derived from `sum` and `count`.
 
-Với counter và metric type khác, Elasticsearch áp dụng semantics phù hợp với loại metric. Cần hiểu counter reset, histogram và cấu trúc dữ liệu đầu vào trước khi chọn cách đọc kết quả. Không diễn giải mọi metric như gauge.
+For `counter` and other metric types, Elasticsearch applies semantics suited to the metric type. Understand counter resets, histograms, and input structures before deciding how to query results. Do not interpret every metric as a gauge.
 
-### 6.5. Dimensions được giữ lại
+### 6.5. Dimensions are preserved
 
-Các dimension xác định series cần được giữ trong dữ liệu downsample để phân biệt host, service, region hoặc thiết bị.
+Dimensions identifying a series are retained in downsampled data so hosts, services, regions, or devices stay distinct.
 
-Ví dụ:
-- node-01 / catalog-api
-- node-02 / catalog-api
-- node-01 / search-api
+Example:
+- `node-01` / `catalog-api`
+- `node-02` / `catalog-api`
+- `node-01` / `search-api`
 
-Downsample theo giờ vẫn phải phân biệt các series này. Nếu dimension bị thiếu hoặc mapping sai, kết quả có thể gộp các nguồn khác nhau ngoài ý muốn.
+Hourly downsampling still keeps these series separate. If dimensions are missing or mis-mapped, results can unintentionally merge distinct sources.
 
-### 6.6. Chọn interval theo câu hỏi
+### 6.6. Choosing intervals by query need
 
-| Câu hỏi | Interval gợi ý để benchmark |
+| Question | Suggested interval to benchmark |
 |---|---|
-| CPU spike trong 15 phút gần nhất | Raw hoặc 10s |
-| Xu hướng CPU theo giờ trong tháng | 1h |
-| So sánh tải theo ngày trong quý | 1d |
-| Tổng quan theo tháng nhiều năm | 1d hoặc interval dài hơn theo mô hình lưu trữ |
+| CPU spikes in the last 15 minutes | Raw or 10s |
+| Hourly CPU trends over a month | 1h |
+| Daily load comparisons over a quarter | 1d |
+| Multi-year monthly overview | 1d or longer interval per storage model |
 
-Các giá trị chỉ là điểm bắt đầu. Nếu cần điều tra spike ngắn, không xóa raw data quá sớm.
+These values are starting points. If short-spike investigation is needed, do not discard raw data too early.
 
-### 6.7. Downsampling không phải compression đơn thuần
+### 6.7. Downsampling is not plain compression
 
-Compression làm giảm dung lượng biểu diễn nhưng giữ nội dung logic. Downsampling thay đổi tập điểm dữ liệu bằng cách tổng hợp nhiều mẫu.
+Compression reduces storage representation while preserving logical contents. Downsampling alters the dataset by aggregating multiple samples.
 
-Có thể dùng cả compression và downsampling:
-- Compression tối ưu dung lượng segment.
-- Downsampling giảm số điểm dữ liệu.
-- Retention xóa dữ liệu khi hết thời hạn.
+You can use both compression and downsampling:
+- Compression optimizes segment storage.
+- Downsampling reduces data point counts.
+- Retention deletes data upon expiry.
 
-## 7. Thiết kế ILM policy cho TSDS
+## 7. Designing an ILM policy for TSDS
 
-### 7.1. Vòng đời mẫu
+### 7.1. Sample lifecycle
 
-Một policy đơn giản:
+A simple policy:
 
-| Phase | Điều kiện | Action |
+| Phase | Condition | Action |
 |---|---|---|
-| Hot | Đang ghi | Rollover khi đạt 1 ngày hoặc 30 GB/primary shard |
-| Warm | 7 ngày sau rollover | Downsample thành 1 giờ |
-| Delete | 90 ngày sau rollover | Xóa backing index đã qua lifecycle |
+| Hot | Active writes | Roll over at 1 day or 30 GB/primary shard |
+| Warm | 7 days after rollover | Downsample to 1 hour |
+| Delete | 90 days after rollover | Delete backing index after lifecycle |
 
-Trong mô hình này, data stream tiếp tục nhận dữ liệu vào write backing index mới. Backing index cũ được ILM xử lý độc lập.
+In this model, the data stream continues writing to a new write backing index while ILM handles older backing indices independently.
 
-### 7.2. Tạo ILM policy
+### 7.2. Creating the ILM policy
 
-Tạo policy:
+Create the policy:
 
 ```http
 PUT /_ilm/policy/metrics-retention-008
@@ -457,29 +457,29 @@ PUT /_ilm/policy/metrics-retention-008
 }
 ```
 
-Policy chỉ là cấu hình. Nó chưa tác động lên index cho tới khi được gắn vào index template hoặc index settings phù hợp.
+A policy is only configuration. It has no effect on indices until attached via a matching index template or index settings.
 
-### 7.3. Giải thích policy
+### 7.3. Explaining the policy
 
 Hot phase:
-- Index nhận dữ liệu mới.
-- Rollover khi đạt max_age hoặc max_primary_shard_size.
-- Write backing index mới tiếp tục nhận event.
+- Index receives new data.
+- Rolls over upon hitting `max_age` or `max_primary_shard_size`.
+- A new write backing index continues receiving events.
 
 Warm phase:
-- Bắt đầu khi index đủ 7 ngày theo lifecycle age.
-- Downsample dữ liệu TSDS theo fixed interval 1h.
-- Dữ liệu tổng hợp tiếp tục được giữ để truy vấn xu hướng.
+- Starts when the index reaches 7 days in lifecycle age.
+- Downsamples TSDS data to a 1-hour fixed interval.
+- Aggregated data remains available for trend queries.
 
 Delete phase:
-- Khi index đạt 90 ngày theo lifecycle age, ILM xóa index.
-- Nếu cần retention lâu hơn, điều chỉnh mốc delete và kiểm tra snapshot/legal hold.
+- When the index reaches 90 days in lifecycle age, ILM deletes it.
+- If longer retention is needed, adjust delete age and verify snapshots/legal holds.
 
-Downsample action chỉ phù hợp với time series indices đáp ứng điều kiện của Elasticsearch. Không gắn policy này vào index log thông thường không có TSDS mapping rồi mong action tự parse field.
+The downsample action applies only to eligible time-series indices meeting Elasticsearch requirements. Do not attach this policy to regular log indices lacking TSDS mappings expecting the action to parse fields automatically.
 
-### 7.4. Một policy khác cho log không phải TSDS
+### 7.4. Another policy for non-TSDS logs
 
-Với log thông thường, có thể dùng rollover và delete mà không có downsample:
+For regular logs, use rollover and delete without downsampling:
 
 ```http
 PUT /_ilm/policy/log-retention-008
@@ -505,13 +505,13 @@ PUT /_ilm/policy/log-retention-008
 }
 ```
 
-Không dùng downsample cho log chỉ vì log có timestamp. Downsampling cần time-series semantics và metric mapping phù hợp.
+Do not apply downsampling to logs simply because logs have a timestamp. Downsampling requires time-series semantics and valid metric mappings.
 
-## 8. Tạo TSDS index template
+## 8. Creating a TSDS index template
 
-### 8.1. Mapping và settings
+### 8.1. Mappings and settings
 
-Tạo index template cho data stream:
+Create an index template for the data stream:
 
 ```http
 PUT /_index_template/metrics-ts-template-008
@@ -563,33 +563,33 @@ PUT /_index_template/metrics-ts-template-008
 }
 ```
 
-Template gắn ILM policy vào backing indices mới và đặt index mode là time_series. Dimensions dùng keyword trong ví dụ; metrics dùng kiểu số cùng metric semantics.
+The template attaches the ILM policy to new backing indices and sets `index.mode` to `time_series`. Dimensions use `keyword` in this example; metrics use numeric types with metric semantics.
 
-### 8.2. Vì sao routing_path khớp dimensions?
+### 8.2. Why does routing_path match dimensions?
 
-routing_path chỉ định dimensions được dùng để phân phối series vào shard. Các field được chọn phải phù hợp với dimensions khai báo trong mapping.
+`routing_path` specifies which dimensions distribute series across shards. Selected fields must align with dimensions declared in mappings.
 
-Routing giúp dữ liệu của cùng một series được phân phối nhất quán. Tuy nhiên, thêm quá nhiều dimension vào routing path có thể làm tăng cardinality và ảnh hưởng cân bằng shard.
+Routing ensures data for the same series distributes consistently. However, adding too many dimensions to the routing path can inflate cardinality and affect shard balance.
 
-### 8.3. Tạo data stream
+### 8.3. Creating the data stream
 
-Sau khi template tồn tại:
+Once the template exists:
 
 ```http
 PUT /_data_stream/metrics-ts-008
 ```
 
-Kiểm tra:
+Verify:
 
 ```http
 GET /_data_stream/metrics-ts-008
 ```
 
-Response cho biết data stream và danh sách backing indices. Kiểm tra template được áp dụng đúng trước khi gửi dữ liệu lớn.
+The response lists the data stream and its backing indices. Verify the template applied correctly before ingesting high data volumes.
 
-### 8.4. Ghi dữ liệu mẫu
+### 8.4. Writing sample data
 
-Ghi một vài mẫu:
+Write a few samples:
 
 ```http
 POST /metrics-ts-008/_doc
@@ -624,9 +624,9 @@ POST /metrics-ts-008/_doc
 }
 ```
 
-Dữ liệu chỉ để minh họa. Trong production, counter cần có semantics nhất quán, bao gồm cách xử lý reset/restart của process.
+Data is illustrative only. In production, counters require consistent semantics, including handling process resets/restarts.
 
-### 8.5. Kiểm tra mapping và document
+### 8.5. Checking mappings and documents
 
 ```http
 GET /metrics-ts-008/_mapping
@@ -639,34 +639,34 @@ GET /metrics-ts-008/_search
 }
 ```
 
-Kiểm tra:
-- @timestamp là date.
-- Dimension fields có time_series_dimension.
-- Metric fields có time_series_metric.
-- Data stream có backing index.
-- ILM policy được gắn lên backing index.
+Check:
+- `@timestamp` is `date`.
+- Dimension fields have `time_series_dimension`.
+- Metric fields have `time_series_metric`.
+- The data stream has a backing index.
+- The ILM policy is attached to the backing index.
 
-### 8.6. Kiểm tra template trước khi mở rộng
+### 8.6. Inspecting the template before scaling out
 
-Có thể đọc template đã lưu:
+Read the saved template:
 
 ```http
 GET /_index_template/metrics-ts-template-008
 ```
 
-Nếu cluster hỗ trợ simulate index template, dùng API simulate để xem cấu hình cuối cùng trước khi tạo data stream. Đặc biệt kiểm tra template priority và component templates nếu hệ thống có nhiều template trùng pattern.
+If the cluster supports simulating index templates, use the simulate API to preview the final resolved configuration before creating the data stream. Specifically check template priority and component templates if multiple templates share overlapping patterns.
 
-## 9. Downsampling trong ILM
+## 9. Downsampling in ILM
 
-### 9.1. Vì sao phải rollover trước?
+### 9.1. Why must rollover happen first?
 
-Downsample không nên chạy trên write index đang nhận dữ liệu. Rollover tạo backing index mới cho luồng ghi, để backing index cũ trở thành mục tiêu lifecycle.
+Downsampling should not run on an active write index receiving data. Rollover creates a new backing index for the write stream so the old backing index becomes a lifecycle target.
 
-ILM thực hiện action theo trạng thái và điều kiện phase. Do đó, policy cần rollover trước khi downsample.
+ILM runs actions based on phase state and conditions. Hence the policy must roll over before downsampling.
 
 ### 9.2. Downsample action
 
-Cấu hình cơ bản:
+Basic configuration:
 
 ```json
 {
@@ -676,307 +676,307 @@ Cấu hình cơ bản:
 }
 ```
 
-ILM downsample action áp dụng cho time series indices phù hợp. Elasticsearch tạo dữ liệu tổng hợp theo interval, giữ dimension và metric semantics để truy vấn lịch sử.
+The ILM downsample action applies to eligible time-series indices. Elasticsearch generates aggregated data per interval, preserving dimension and metric semantics for historical queries.
 
-Không coi downsample action là processor ingest. Nó là lifecycle action trên index đã được rollover.
+Do not treat the downsample action as an ingest processor. It is a lifecycle action operating on rolled-over indices.
 
-### 9.3. Nhiều mức độ phân giải
+### 9.3. Multiple granularity levels
 
-Có thể thiết kế:
-- Raw: giữ mẫu gốc trong giai đoạn hot.
-- Hourly: downsample thành 1h khi sang warm.
-- Daily: nếu cần, tiếp tục giảm độ phân giải ở một giai đoạn sau khi đã kiểm tra khả năng downsample tiếp trên phiên bản cluster.
-- Delete: xóa khi hết retention.
+You can design:
+- Raw: retain raw samples in the hot phase.
+- Hourly: downsample to `1h` upon entering warm.
+- Daily: if needed, reduce resolution further in a later stage after verifying multi-stage downsampling support on your cluster version.
+- Delete: delete upon retention expiry.
 
-Mỗi lần giảm độ phân giải làm mất thêm chi tiết. Trước khi triển khai nhiều tầng, benchmark kết quả truy vấn và kiểm tra tính tương thích của interval.
+Each reduction in granularity discards additional detail. Before deploying multi-tier downsampling, benchmark query results and check interval compatibility.
 
-### 9.4. Không downsample quá sớm
+### 9.4. Do not downsample too early
 
-Nếu downsample sau vài phút, spike ngắn hoặc sự kiện bất thường có thể không còn đủ dữ liệu để điều tra. Chọn warm min_age dựa trên:
-- Thời gian đội vận hành thường cần điều tra.
-- Chu kỳ phát hiện sự cố.
-- Yêu cầu báo cáo.
-- SLA và compliance.
-- Chi phí lưu trữ raw.
+If downsampling runs after just a few minutes, short spikes or anomalies may lack enough detail for investigation. Base warm `min_age` on:
+- Typical investigation windows needed by operations teams.
+- Incident detection cycles.
+- Reporting needs.
+- SLAs and compliance.
+- Raw storage cost.
 
-### 9.5. Query trên dữ liệu downsample
+### 9.5. Querying downsampled data
 
-Sau downsampling, query theo timestamp và dimensions vẫn có thể phục vụ xu hướng dài hạn. Tuy nhiên, kết quả là thống kê theo interval, không phải từng mẫu raw.
+After downsampling, queries by timestamp and dimensions still serve long-term trends. However, results reflect interval summaries rather than individual raw samples.
 
-Ví dụ dashboard theo giờ nên hiển thị rõ dữ liệu là hourly aggregate. Không gắn nhãn dữ liệu downsample là raw measurement.
+For example, an hourly dashboard should clearly indicate data represents hourly aggregates. Never label downsampled data as raw measurements.
 
-### 9.6. Downsampling và average
+### 9.6. Downsampling and averages
 
-Với gauge, dữ liệu tổng hợp có thể lưu sum và value_count. Trung bình có thể tính từ tổng chia số lượng mẫu; không nên lấy trung bình của các giá trị trung bình nếu mỗi bucket có số lượng mẫu khác nhau.
+For gauges, aggregated records may store `sum` and `value_count`. Averages can be calculated from total sum divided by sample count; never average pre-computed bucket averages if buckets contain different sample counts.
 
-Ví dụ:
+Example:
 - Bucket A: sum 100, count 10, average 10.
 - Bucket B: sum 300, count 30, average 10.
-- Average gộp phải là (100 + 300) / (10 + 30) = 10.
+- Combined average must be `(100 + 300) / (10 + 30) = 10`.
 
-Đối với các metric cần percentile, histogram hoặc phân phối, hãy kiểm tra loại metric và thông tin tổng hợp được giữ lại. Không giả định mọi percentile raw có thể được tái tạo chính xác sau downsample.
+For metrics needing percentiles, histograms, or distributions, verify metric types and retained aggregate structures. Do not assume all raw percentiles can be accurately reconstructed after downsampling.
 
-## 10. Theo dõi ILM và xử lý sự cố
+## 10. Monitoring ILM and troubleshooting
 
-### 10.1. Kiểm tra trạng thái ILM
+### 10.1. Checking ILM status
 
-Kiểm tra ILM service:
+Check the ILM service:
 
 ```http
 GET /_ilm/status
 ```
 
-Kiểm tra data stream và backing indices:
+Check the data stream and backing indices:
 
 ```http
 GET /_data_stream/metrics-ts-008
 ```
 
-Lấy danh sách index:
+List indices:
 
 ```http
 GET /_cat/indices/.ds-metrics-ts-008-*?v
 ```
 
-Sau khi lấy tên backing index từ data stream, kiểm tra lifecycle execution:
+After retrieving backing index names from the data stream, inspect lifecycle execution:
 
 ```http
 GET /.ds-metrics-ts-008-*/_ilm/explain
 ```
 
-Response explain cho biết phase, action, step, thời điểm chuyển phase và lỗi nếu policy bị dừng.
+The explain response reports phase, action, step, phase transition timestamps, and errors if the policy stopped.
 
-### 10.2. Policy bị mắc kẹt
+### 10.2. Stuck policies
 
-Nguyên nhân thường gặp:
-- Cluster thiếu node phù hợp với tier allocation.
-- Disk watermark hoặc shard allocation issue.
-- Snapshot repository không sẵn sàng.
-- Mapping không đáp ứng điều kiện downsample.
-- Index vẫn là write index.
-- Action thất bại do cấu hình/phiên bản không tương thích.
-- ILM service bị stop hoặc cluster state chưa ổn định.
+Common causes:
+- Cluster lacks nodes matching tier allocation.
+- Disk watermarks or shard allocation issues.
+- Snapshot repository unavailable.
+- Mappings fail downsampling requirements.
+- Index is still the write index.
+- Action fails due to incompatible configuration/version.
+- ILM service is stopped or cluster state is unhealthy.
 
-Đọc step và error trong explain trước khi retry. Không xóa index hoặc chỉnh policy tùy tiện chỉ để làm mất trạng thái ERROR.
+Read the step and error in explain before retrying. Do not delete indices or edit policies arbitrarily just to clear `ERROR` status.
 
-### 10.3. Retry lifecycle step
+### 10.3. Retrying a lifecycle step
 
-Khi nguyên nhân lỗi đã được sửa, Elasticsearch cung cấp thao tác retry policy execution cho index bị ERROR. Kiểm tra API và quyền trên phiên bản đang dùng, sau đó retry đúng index.
+Once the root cause is fixed, Elasticsearch provides a retry operation for indices in `ERROR`. Verify the API and privileges for your running version, then retry the specific index.
 
-Không retry lặp đi lặp lại khi nguyên nhân chưa được xử lý; action có thể thất bại tiếp và làm tăng thời gian khôi phục.
+Do not retry repeatedly while the underlying cause remains unresolved; the action will keep failing and prolong recovery.
 
-### 10.4. Thay đổi policy đang chạy
+### 10.4. Updating an active policy
 
-ILM policy có thể được cập nhật. Index đang quản lý sẽ tiếp tục theo policy đã gắn và phase execution tương ứng; các thay đổi phase/action cần được hiểu theo cơ chế policy version và cached phase definition của Elasticsearch.
+ILM policies can be updated. Managed indices continue under their attached policy and phase execution; phase/action changes must be understood in light of Elasticsearch's policy versioning and cached phase definition mechanics.
 
-Sau khi sửa policy, kiểm tra explain để xác nhận index thực sự đang đi theo cấu hình mong muốn. Đừng giả định thay đổi JSON policy sẽ lập tức đảo ngược action đã chạy.
+After editing a policy, check explain to verify indices actually follow the intended configuration. Never assume editing policy JSON immediately reverses actions that already ran.
 
-### 10.5. Dữ liệu đến trễ
+### 10.5. Late-arriving data
 
-Một event có @timestamp cũ có thể đến sau khi backing index tương ứng đã rollover hoặc downsample. Cần xác định:
-- Chấp nhận event trễ vào write index hiện tại hay không.
-- Có cần backfill vào index lịch sử không.
-- Index time bounds/routing của TSDS có cho phép timestamp đó không.
-- Dữ liệu đã downsample có cần được rebuild từ nguồn raw không.
+An event with an old `@timestamp` may arrive after its corresponding backing index rolled over or downsampled. Determine:
+- Whether late events are accepted into the current write index.
+- Whether historical indices need backfilling.
+- Whether TSDS index time bounds/routing permit that timestamp.
+- Whether downsampled data must be rebuilt from raw sources.
 
-Đối với event đến trễ quan trọng, giữ nguồn gốc raw hoặc có quy trình backfill riêng thay vì kỳ vọng lifecycle tự sửa dữ liệu tổng hợp đã tạo.
+For critical late-arriving events, keep raw sources or build a dedicated backfill workflow rather than expecting lifecycle to retroactively fix existing aggregates.
 
-## 11. Data Stream Lifecycle và ILM
+## 11. Data Stream Lifecycle and ILM
 
 ### 11.1. Data Stream Lifecycle
 
-Elasticsearch có cơ chế Data Stream Lifecycle cho việc quản lý vòng đời data stream với cấu hình retention đơn giản hơn trong các phiên bản hỗ trợ.
+Elasticsearch includes Data Stream Lifecycle for managing data stream lifecycles with simpler retention settings in supported versions.
 
-Cơ chế này phù hợp khi yêu cầu chính là tự động giữ/xóa dữ liệu của data stream mà không cần toàn bộ phase/action của ILM.
+This mechanism suits cases where the main requirement is automatically retaining/deleting data stream data without needing ILM's full phase/action model.
 
-### 11.2. Chọn cơ chế phù hợp
+### 11.2. Choosing the right mechanism
 
-| Nhu cầu | Cơ chế nên đánh giá |
+| Need | Mechanism to evaluate |
 |---|---|
-| Rollover, nhiều phase và tier migration | ILM |
-| Downsample TSDS theo lifecycle action | ILM với phiên bản hỗ trợ |
-| Retention đơn giản cho data stream | Data Stream Lifecycle |
-| Retention theo từng document chính xác | Job cleanup hoặc thiết kế dữ liệu khác |
-| Archive/khôi phục dài hạn | Snapshot lifecycle và repository |
+| Rollover, multiple phases, and tier migration | ILM |
+| Downsampling TSDS via lifecycle action | ILM on supported versions |
+| Simple retention for data streams | Data Stream Lifecycle |
+| Exact per-document retention | Cleanup job or alternative data design |
+| Long-term archive/restore | Snapshot lifecycle and repositories |
 
-Khả năng cụ thể của Data Stream Lifecycle thay đổi theo phiên bản. Kiểm tra tài liệu cluster trước khi quyết định; không giả định mọi tùy chọn của ILM đều có trong DSL.
+Specific Data Stream Lifecycle capabilities vary by version. Check cluster documentation before deciding; do not assume every ILM option exists in DSL.
 
-### 11.3. Tránh hai bộ điều khiển cạnh tranh
+### 11.3. Avoiding two competing controllers
 
-Một data stream nên có một chiến lược lifecycle rõ ràng. Trước khi chuyển từ DSL sang ILM hoặc ngược lại:
-- Kiểm tra policy hiện tại.
-- Xác định index/backing index đang được quản lý.
-- Xác định ai chịu trách nhiệm rollover, retention và downsample.
-- Thử chuyển đổi trên data stream test.
-- Kiểm tra trạng thái sau khi chuyển.
+A data stream should have one clear lifecycle strategy. Before switching from DSL to ILM or vice versa:
+- Inspect the active policy.
+- Identify which indices/backing indices are managed.
+- Clarify which system handles rollover, retention, and downsampling.
+- Test the transition on a test data stream.
+- Verify status after switching.
 
-Không thiết kế hai policy độc lập cùng cố xóa hoặc thay đổi cùng backing index.
+Never configure two independent policies trying to delete or modify the same backing index.
 
-## 12. Snapshot, archive và data tiers
+## 12. Snapshots, archives, and data tiers
 
-### 12.1. Snapshot khác retention
+### 12.1. Snapshots differ from retention
 
-Snapshot tạo bản sao lưu index/data stream vào repository. Retention xóa dữ liệu khỏi cluster sau thời hạn. Một snapshot còn tồn tại có thể giữ dữ liệu lâu hơn thời hạn online retention.
+Snapshots back up indices/data streams to a repository. Retention deletes data from the cluster after an expiry period. An existing snapshot can retain data longer than online retention.
 
-Cần có policy riêng cho:
+Define separate policies for:
 - Snapshot frequency.
 - Snapshot retention.
 - Repository lifecycle.
 - Restore testing.
-- Xóa snapshot khi hết archive retention.
+- Deleting snapshots when archive retention expires.
 
-### 12.2. Warm và cold tiers
+### 12.2. Warm and cold tiers
 
-Warm/cold tiers giúp phân bổ shard theo tần suất truy cập và chi phí. Khi chuyển phase, ILM có thể phối hợp migrate/allocation action tùy cluster.
+Warm/cold tiers allocate shards according to access frequency and cost. During phase transitions, ILM can coordinate migrate/allocation actions depending on cluster setup.
 
-Kiểm tra:
-- Node có đúng role không.
-- Disk còn đủ không.
-- Replica và shard allocation có đạt không.
-- Search latency chấp nhận được không.
-- Snapshot repository có đáp ứng yêu cầu không.
+Check:
+- Do nodes carry the right roles?
+- Is sufficient disk available?
+- Are replicas and shard allocation satisfied?
+- Is search latency acceptable?
+- Does the snapshot repository meet requirements?
 
-### 12.3. Frozen và searchable snapshots
+### 12.3. Frozen and searchable snapshots
 
-Frozen tier có thể dùng searchable snapshots để truy vấn dữ liệu ít truy cập mà không giữ toàn bộ bản sao hoạt động như hot/warm. Cấu hình phụ thuộc phiên bản, license và repository.
+The frozen tier can use searchable snapshots to query rarely accessed data without keeping full active copies like hot/warm. Configuration depends on version, license, and repository.
 
-Đây là lựa chọn cho dữ liệu archive cần truy vấn thỉnh thoảng. Nếu dữ liệu cần search liên tục với latency thấp, frozen có thể không phù hợp.
+This is an option for archive data needing occasional queries. If continuous low-latency searches are needed, frozen may not fit.
 
-### 12.4. Restore và khôi phục
+### 12.4. Restore and recovery
 
-Trước khi xóa dữ liệu theo retention:
-- Xác minh snapshot thành công.
-- Thử restore trong môi trường test.
-- Kiểm tra mapping, alias, data stream và template.
-- Xác định quy trình replay dữ liệu mới sau thời điểm snapshot.
-- Kiểm tra quyền truy cập sau restore.
+Before deleting data on retention expiry:
+- Verify snapshots succeed.
+- Test restores in a test environment.
+- Verify mappings, aliases, data streams, and templates.
+- Define procedures to replay new data generated after the snapshot timestamp.
+- Verify access permissions post-restore.
 
-Snapshot chưa từng được restore thử không phải bằng chứng đầy đủ rằng quy trình phục hồi hoạt động.
+A snapshot that has never been test-restored is not full proof that recovery works.
 
-## 13. Thiết kế retention policy theo nghiệp vụ
+## 13. Designing retention policies by business domain
 
-### 13.1. Metrics vận hành
+### 13.1. Operational metrics
 
-Ví dụ:
-- Raw 7 ngày.
-- Hourly aggregates tới 90 ngày.
-- Daily aggregates tới 1 năm.
-- Sau đó xóa nếu không có yêu cầu archive.
+Example:
+- Raw for 7 days.
+- Hourly aggregates up to 90 days.
+- Daily aggregates up to 1 year.
+- Delete afterward if no archive requirement exists.
 
-Cần kiểm tra việc downsample nhiều tầng có được hỗ trợ và cho kết quả đúng trên phiên bản triển khai. Nếu không, có thể tạo pipeline tổng hợp riêng sang data stream/archive index khác.
+Verify whether multi-tier downsampling is supported and yields valid results on your deployment version. Otherwise, build a separate aggregation pipeline writing to another data stream/archive index.
 
-### 13.2. Log ứng dụng
+### 13.2. Application logs
 
-Log có thể cần giữ 7–30 ngày tùy môi trường. Log có cấu trúc thời gian nhưng không phải TSDS metrics thì thường dùng rollover + tier migration + delete, không downsample.
+Logs might be retained 7–30 days depending on environment. Time-structured logs that are not TSDS metrics typically use rollover + tier migration + delete without downsampling.
 
-### 13.3. Audit và security events
+### 13.3. Audit and security events
 
-Audit/security events có thể có retention theo quy định và yêu cầu legal hold. Không dùng ví dụ 30/90 ngày mặc định cho loại dữ liệu này. Cần thống nhất với policy bảo mật và chủ sở hữu dữ liệu.
+Audit/security events may carry regulatory retention and legal hold requirements. Never apply generic 30/90-day defaults to such data. Align with security policies and data owners.
 
-### 13.4. Dữ liệu IoT
+### 13.4. IoT data
 
-Thiết bị IoT có thể gửi mẫu thường xuyên và số lượng thiết bị lớn. Cần:
-- Chọn dimensions ổn định.
-- Tránh dimension cardinality quá cao.
-- Đặt rollover theo volume.
-- Downsample theo nhu cầu phân tích.
-- Theo dõi dữ liệu đến trễ và thiết bị offline.
-- Xác định chính sách xóa thiết bị/tenant.
+IoT devices can send frequent samples across large device fleets. Ensure you:
+- Choose stable dimensions.
+- Avoid excessive dimension cardinality.
+- Configure volume-based rollover.
+- Downsample according to analytical needs.
+- Handle late-arriving data and offline devices.
+- Define per-device/tenant deletion policies.
 
-### 13.5. Retention theo tenant
+### 13.5. Per-tenant retention
 
-Nếu tenant có thời hạn lưu khác nhau, một data stream chung với ILM policy duy nhất có thể không đáp ứng. Cân nhắc tách stream/index theo retention class hoặc dùng kiến trúc lưu trữ khác có khả năng áp dụng policy theo tenant.
+If tenants have varying retention periods, a single shared data stream with one ILM policy may not suffice. Consider separating streams/indices by retention class or using a storage architecture capable of per-tenant policies.
 
-Không tạo một index cho mỗi tenant nếu số tenant lớn mà chưa tính chi phí shard và cluster state.
+Do not create one index per tenant at high tenant counts without accounting for shard and cluster state overhead.
 
-## 14. Hiệu năng và chi phí
+## 14. Performance and cost
 
-### 14.1. Số lượng backing indices
+### 14.1. Backing index count
 
-Rollover quá thường xuyên tạo nhiều backing indices và shards nhỏ. Rollover quá thưa tạo shard lớn, khó recovery và retention thô hơn.
+Rolling over too frequently creates many backing indices and tiny shards. Rolling over too rarely creates large shards, slow recovery, and coarse retention.
 
-Chọn ngưỡng dựa trên:
+Choose thresholds based on:
 - Ingest rate.
-- Số primary shards.
-- Kích thước shard mục tiêu.
-- Số replica.
-- Thời gian recovery.
-- Số backing index tối đa trong retention window.
+- Primary shard count.
+- Target shard size.
+- Replica count.
+- Recovery time.
+- Maximum backing indices in the retention window.
 
-### 14.2. Downsampling giảm số điểm
+### 14.2. Downsampling reduces data points
 
-Nếu một series có 1 mẫu mỗi 10 giây:
-- 6 mẫu/phút.
-- 360 mẫu/giờ.
-- 8.640 mẫu/ngày.
+If a series produces 1 sample every 10 seconds:
+- 6 samples/minute.
+- 360 samples/hour.
+- 8,640 samples/day.
 
-Downsample theo giờ có thể giảm số record đại diện rất mạnh tùy số dimensions và metric fields. Tổng số record sau downsample còn phụ thuộc số series và interval.
+Hourly downsampling can drastically cut representative records depending on dimensions and metric fields. Total post-downsample records also depend on series count and interval.
 
-### 14.3. Cardinality dimensions
+### 14.3. Dimension cardinality
 
-Nếu dimension gồm host, service và region, số series tối đa có thể tăng theo tích số giá trị của các dimension.
+If dimensions include host, service, and region, maximum series count grows as the product of dimension cardinalities.
 
-Ví dụ:
-- 500 host.
-- 20 service.
-- 3 region.
+Example:
+- 500 hosts.
+- 20 services.
+- 3 regions.
 
-Số tổ hợp lý thuyết là 30.000 series. Nếu thêm request ID có hàng triệu giá trị, số series có thể tăng đột biến.
+Theoretical series combinations equal 30,000 series. Adding a `request_id` with millions of values causes series count to explode.
 
-Chỉ chọn dimension phục vụ phân biệt series và truy vấn. Những thuộc tính mô tả event đơn lẻ nên cân nhắc để thành field thường, không phải dimension.
+Select only dimensions needed to distinguish series and drive queries. Attributes describing single events should be kept as regular fields, not dimensions.
 
-### 14.4. Chi phí downsample
+### 14.4. Downsampling cost
 
-Downsampling cần tài nguyên CPU, disk I/O và thời gian xử lý. Nếu nhiều index đồng thời vào warm phase, cluster có thể chịu tải tăng.
+Downsampling consumes CPU, disk I/O, and processing time. If many indices enter the warm phase simultaneously, cluster load can spike.
 
-Điều phối:
-- Rollover lệch thời điểm nếu có thể.
-- Theo dõi lifecycle queue và node load.
-- Không chạy rebuild/reindex lớn cùng thời điểm nếu thiếu tài nguyên.
-- Kiểm tra dung lượng tạm trong lúc downsample.
-- Đo search latency trước và sau downsample.
+Coordinate by:
+- Staggering rollovers where possible.
+- Monitoring lifecycle queues and node load.
+- Avoiding large rebuilds/reindexes concurrently when resources are tight.
+- Checking temporary space during downsampling.
+- Measuring search latency before and after downsampling.
 
-### 14.5. Snapshot và merge
+### 14.5. Snapshots and merges
 
-Forcemerge có thể giảm segment count sau khi index không còn ghi, nhưng tiêu tốn I/O và disk tạm. Không chạy force merge trên write index đang hoạt động. Downsampling, force merge và snapshot cần được sắp xếp để tránh cạnh tranh tài nguyên.
+Force merge can reduce segment count after writes stop, though it consumes I/O and temporary disk. Never run force merge on an active write index. Schedule downsampling, force merge, and snapshots to avoid resource contention.
 
-## 15. Bảo mật và quản trị dữ liệu
+## 15. Security and data governance
 
-### 15.1. Quyền lifecycle
+### 15.1. Lifecycle privileges
 
-Tách quyền:
-- Ứng dụng ingest: ghi vào data stream.
-- Ứng dụng search: đọc dữ liệu được phép.
-- Quản trị lifecycle: tạo/sửa ILM policy và index template.
-- Backup operator: quản lý snapshot repository và restore.
+Separate privileges:
+- Ingest applications: write to data stream.
+- Search applications: read authorized data.
+- Lifecycle administrators: create/edit ILM policies and index templates.
+- Backup operators: manage snapshot repositories and restores.
 
-Không cấp quyền quản trị ILM cho ứng dụng chỉ cần ghi metrics.
+Do not grant ILM administration privileges to applications that only write metrics.
 
-### 15.2. Dữ liệu nhạy cảm trong metrics/logs
+### 15.2. Sensitive data in metrics/logs
 
-Không đưa token, password, session ID hoặc thông tin cá nhân vào labels/dimensions. Dimension cardinality cao vừa tốn tài nguyên vừa có thể làm lộ dữ liệu nhận dạng.
+Never put tokens, passwords, session IDs, or personal data into labels/dimensions. High dimension cardinality wastes resources and risks exposing identifying data.
 
-Áp dụng redaction trước khi ingest và kiểm soát ai có quyền truy vấn raw data.
+Apply redaction before ingestion and restrict who can query raw data.
 
-### 15.3. Xóa dữ liệu và audit
+### 15.3. Data deletion and auditing
 
-Policy delete cần được kiểm tra như một thao tác dữ liệu quan trọng:
-- Xác nhận retention period.
-- Kiểm tra policy gắn đúng stream.
-- Có snapshot nếu yêu cầu.
-- Theo dõi backing indices sẽ bị xóa.
-- Lưu audit trail của thay đổi policy.
-- Có quy trình ngoại lệ/legal hold.
+Delete policies must be treated as critical data operations:
+- Confirm retention periods.
+- Verify policies attach to the right streams.
+- Take snapshots when required.
+- Track backing indices scheduled for deletion.
+- Keep an audit trail of policy changes.
+- Maintain exception/legal hold procedures.
 
-Không rút ngắn retention trên production mà không đánh giá tác động tới compliance và khả năng điều tra.
+Never shorten production retention without assessing compliance and investigative impact.
 
-## 16. Thực hành: xây data stream có retention và downsampling
+## 16. Hands-on: building a data stream with retention and downsampling
 
-Bài lab dùng Kibana Dev Tools Console. Các tên resource hậu tố 008 được dành riêng cho ví dụ. Nếu đã tồn tại, chọn tên mới và thay nhất quán.
+This lab uses Kibana Dev Tools Console. Resource names ending in `008` are reserved for these examples. If they already exist, pick new names consistently.
 
 ### 16.1. Preflight
 
-Kiểm tra ILM và data stream:
+Check ILM and data stream state:
 
 ```http
 GET /_ilm/status
@@ -985,33 +985,33 @@ GET /_index_template/metrics-ts-template-008
 GET /_data_stream/metrics-ts-008
 ```
 
-Nếu resource đã tồn tại, xem cấu hình trước khi cập nhật. Không xóa policy/data stream có thể đang được workload khác sử dụng.
+If resources already exist, inspect their settings before updating. Never delete policies/data streams used by other workloads.
 
-### 16.2. Tạo policy
+### 16.2. Create the policy
 
-Chạy request tạo metrics-retention-008 ở mục 7.2. Đọc lại policy:
+Run the request creating `metrics-retention-008` from Section 7.2. Read the policy back:
 
 ```http
 GET /_ilm/policy/metrics-retention-008
 ```
 
-Xác nhận:
-- Hot rollover có max_age và max_primary_shard_size.
-- Warm downsample dùng fixed_interval 1h.
-- Delete phase dùng min_age 90d.
+Verify:
+- Hot rollover has `max_age` and `max_primary_shard_size`.
+- Warm downsample uses `fixed_interval` `1h`.
+- Delete phase uses `min_age` `90d`.
 
-### 16.3. Tạo template và data stream
+### 16.3. Create the template and data stream
 
-Tạo template metrics-ts-template-008 ở mục 8.1, sau đó tạo stream:
+Create the `metrics-ts-template-008` template from Section 8.1, then create the stream:
 
 ```http
 PUT /_data_stream/metrics-ts-008
 GET /_data_stream/metrics-ts-008
 ```
 
-Kiểm tra backing index đầu tiên có index.mode=time_series và lifecycle policy đúng.
+Verify the first backing index has `index.mode=time_series` and the right lifecycle policy.
 
-### 16.4. T01 — Ghi metrics
+### 16.4. T01 — Write metrics
 
 ```http
 POST /metrics-ts-008/_bulk
@@ -1023,9 +1023,9 @@ POST /metrics-ts-008/_bulk
 {"@timestamp":"2026-11-29T09:00:20Z","host.name":"node-02","service.name":"search-api","cloud.region":"ap-southeast-1","cpu.usage.pct":0.68,"memory.used.bytes":8589934592,"requests.total":980}
 ```
 
-Kiểm tra response Bulk có errors=false và từng item thành công. Bulk dùng create action vì data stream append-only.
+Verify the Bulk response has `errors=false` and every item succeeded. Bulk uses the `create` action because data streams are append-only.
 
-### 16.5. T02 — Kiểm tra document và dimensions
+### 16.5. T02 — Verify documents and dimensions
 
 ```http
 GET /metrics-ts-008/_search
@@ -1046,12 +1046,12 @@ GET /metrics-ts-008/_search
 ```
 
 Expected:
-- Có ba document.
-- node-01/catalog-api và node-02/search-api là hai series khác nhau.
-- cpu.usage.pct và memory.used.bytes là metric fields.
-- @timestamp được parse thành date.
+- Three documents exist.
+- `node-01`/`catalog-api` and `node-02`/`search-api` are two distinct series.
+- `cpu.usage.pct` and `memory.used.bytes` are metric fields.
+- `@timestamp` is parsed as a date.
 
-### 16.6. T03 — Aggregation theo host
+### 16.6. T03 — Aggregation by host
 
 ```http
 GET /metrics-ts-008/_search
@@ -1074,47 +1074,47 @@ GET /metrics-ts-008/_search
 }
 ```
 
-Kết quả cho thấy mức CPU trung bình theo host trong dữ liệu mẫu. Khi dữ liệu đã downsample, cần hiểu rằng kết quả phản ánh thống kê tổng hợp chứ không phải từng mẫu ban đầu.
+The output shows average CPU by host in the sample data. Once data is downsampled, remember results reflect aggregated statistics rather than individual original samples.
 
-### 16.7. T04 — Kiểm tra lifecycle
+### 16.7. T04 — Check lifecycle
 
-Lấy data stream để tìm tên backing index:
+Fetch the data stream to find the backing index name:
 
 ```http
 GET /_data_stream/metrics-ts-008
 ```
 
-Sau đó dùng tên index được trả về:
+Then use the returned index name:
 
 ```http
 GET /.ds-metrics-ts-008-*/_ilm/explain
 ```
 
-Trong môi trường lab, policy có min_age tính bằng ngày nên action warm/delete sẽ chưa chạy ngay. Đây là hành vi mong đợi. Không chỉnh retention production xuống vài giây chỉ để ép lab chạy.
+In a lab environment, the policy uses `min_age` in days, so warm/delete actions will not execute immediately. This is expected behavior. Never edit production retention down to seconds just to force a lab run.
 
-### 16.8. T05 — Thử rollover trong môi trường test
+### 16.8. T05 — Test rollover in a test environment
 
-Rollover thủ công có thể dùng để kiểm tra backing index mới nếu phiên bản và loại data stream hỗ trợ endpoint tương ứng. Ví dụ:
+Manual rollover can verify creating a new backing index if your version and data stream type support the endpoint. Example:
 
 ```http
 POST /metrics-ts-008/_rollover
 ```
 
-Kiểm tra lại data stream để thấy backing index mới. Thao tác này thay đổi write index, do đó chỉ chạy trên stream lab riêng. Không thực hiện rollover thủ công trên production chỉ để thử nghiệm.
+Check the data stream again to see the new backing index. This operation changes the write index, so run it only on an isolated lab stream. Never run manual rollover in production solely for testing.
 
-### 16.9. T06 — Kiểm tra downsample readiness
+### 16.9. T06 — Verify downsample readiness
 
-Trước khi downsample, xác minh:
-- Index là TSDS.
-- Index đã rollover và không còn là write index.
-- Dimensions và metric fields có mapping đúng.
-- fixed_interval hợp lệ với độ phân giải hiện tại.
-- Cluster có đủ disk và tài nguyên xử lý.
-- ILM policy đang ở phase/action dự kiến.
+Before downsampling, verify:
+- Index is a TSDS.
+- Index has rolled over and is no longer the write index.
+- Dimensions and metric fields have valid mappings.
+- `fixed_interval` is valid for current resolution.
+- Cluster has sufficient disk and processing resources.
+- ILM policy sits at the expected phase/action.
 
-Không thể chứng minh downsample action chỉ bằng một query search; cần kiểm tra lifecycle explain sau khi action thực thi.
+You cannot prove a downsample action solely with a search query; inspect lifecycle explain after the action executes.
 
-### 16.10. T07 — Kiểm tra policy và trạng thái lỗi
+### 16.10. T07 — Check policy and error state
 
 ```http
 GET /_ilm/policy/metrics-retention-008
@@ -1123,101 +1123,101 @@ GET /.ds-metrics-ts-008-*/_ilm/explain
 ```
 
 Expected:
-- Policy tồn tại.
-- ILM service đang chạy.
-- Explain trả phase/action/step cho backing indices.
-- Index mới có thể ở hot phase và chờ rollover condition.
+- Policy exists.
+- ILM service is running.
+- Explain returns phase/action/step for backing indices.
+- New index stays in the hot phase waiting on rollover conditions.
 
-### 16.11. T08 — Xóa resource lab
+### 16.11. T08 — Delete lab resources
 
-Chỉ xóa resource lab do chính bạn tạo và sau khi hoàn thành kiểm tra. Nếu muốn dọn data stream:
+Delete only lab resources you created and after finishing verification. To clean up the data stream:
 
 ```http
 DELETE /_data_stream/metrics-ts-008
 ```
 
-Xóa data stream sẽ xóa các backing indices của stream. Không chạy request này nếu stream đang chứa dữ liệu cần giữ.
+Deleting a data stream deletes its backing indices. Do not run this request if the stream holds data that must be retained.
 
-Nếu cần giữ data stream nhưng bỏ template/policy, kiểm tra index settings và policy references trước khi xóa tài nguyên quản trị.
+If you want to keep the data stream while removing the template/policy, inspect index settings and policy references before deleting management resources.
 
-### 16.12. Bảng kết quả lab
+### 16.12. Lab results table
 
-| Test | Mục tiêu | Kết quả cần xác nhận |
+| Test | Goal | Result to verify |
 |---|---|---|
-| T01 | Bulk ingest | Ba metric documents được ghi thành công |
-| T02 | Search theo thời gian | Timestamp và dimensions đúng |
-| T03 | Aggregation | Tính avg CPU theo host |
-| T04 | Lifecycle explain | Nhìn thấy phase/action/step |
-| T05 | Rollover test | Tạo backing index mới trong lab |
-| T06 | Downsample readiness | TSDS, mapping và interval phù hợp |
-| T07 | Policy status | Policy và ILM status được xác nhận |
-| T08 | Cleanup | Chỉ xóa đúng data stream lab |
+| T01 | Bulk ingest | Three metric documents indexed successfully |
+| T02 | Time-range search | Timestamps and dimensions are accurate |
+| T03 | Aggregation | Avg CPU computed by host |
+| T04 | Lifecycle explain | Phase/action/step visible |
+| T05 | Rollover test | New backing index created in lab |
+| T06 | Downsample readiness | TSDS, mappings, and interval are valid |
+| T07 | Policy status | Policy and ILM status confirmed |
+| T08 | Cleanup | Deleted only the lab data stream |
 
-## 17. Lỗi thường gặp và cách chẩn đoán
+## 17. Common errors and diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không tạo được data stream | Thiếu template có data_stream | Tạo template đúng pattern trước |
-| Mapping TSDS lỗi | Dimension/metric field khai báo không hợp lệ | Kiểm tra field type và time_series attributes |
-| Document thiếu @timestamp | Payload không có timestamp field | Chuẩn hóa timestamp trước ingest |
-| Rollover không chạy | Chưa đạt điều kiện hoặc ILM không hoạt động | Kiểm tra policy, status và explain |
-| Backing index quá lớn | Rollover threshold quá cao hoặc ingest tăng | Điều chỉnh max_primary_shard_size/max_age |
-| Nhiều shard nhỏ | Rollover quá thường xuyên hoặc shard count cao | Tối ưu shard và rollover window |
-| Downsample thất bại | Index không phải TSDS hoặc chưa đủ điều kiện | Kiểm tra mode, mapping và write state |
-| Downsample interval không hợp lệ | Interval không tương thích độ phân giải hiện tại | Chọn fixed interval hợp lệ theo version |
-| Dashboard thiếu spike | Raw data đã downsample quá sớm | Giữ raw lâu hơn hoặc giảm interval |
-| Metric average sai | Gộp trung bình của các bucket thay vì sum/count | Tính weighted average từ tổng và count |
-| Retention xóa sớm/muộn | Nhầm min_age với event timestamp | Tính theo rollover/index lifecycle age |
-| Dữ liệu cũ vẫn tồn tại | Backing index chưa đạt delete phase | Kiểm tra explain và retention age |
-| ILM ERROR | Tier, disk, snapshot hoặc action failure | Đọc step/error rồi xử lý nguyên nhân |
-| Event đến trễ không vào đúng index | Timestamp cũ và write/index time bounds | Thiết kế late-arrival/backfill strategy |
-| Snapshot không khôi phục được | Chưa test restore hoặc thiếu template | Thực hiện restore drill và kiểm tra metadata |
-| Cardinality tăng bất thường | Dimension chứa ID duy nhất mỗi event | Loại dimension không cần thiết |
+| Cannot create data stream | Missing template with `data_stream` | Create matching template first |
+| TSDS mapping error | Invalid dimension/metric field declaration | Check field types and `time_series` attributes |
+| Document missing `@timestamp` | Payload lacks timestamp field | Normalize timestamp before ingestion |
+| Rollover does not run | Thresholds unmet or ILM inactive | Check policy, status, and explain |
+| Backing index too large | Rollover threshold too high or ingest spiked | Tune `max_primary_shard_size`/`max_age` |
+| Many small shards | Rollover too frequent or high shard count | Optimize shards and rollover window |
+| Downsample fails | Index is not TSDS or conditions unmet | Check mode, mappings, and write state |
+| Invalid downsample interval | Interval incompatible with current resolution | Choose a valid fixed interval for your version |
+| Dashboard misses spikes | Raw data downsampled too early | Retain raw longer or reduce interval |
+| Wrong metric average | Averaged bucket averages instead of sum/count | Compute weighted average from sums and counts |
+| Retention deletes too early/late | Confused `min_age` with event timestamp | Measure from rollover/index lifecycle age |
+| Old data persists | Backing index has not reached delete phase | Check explain and retention age |
+| ILM `ERROR` | Tier, disk, snapshot, or action failure | Read step/error and resolve root cause |
+| Late events miss target index | Old timestamp and write/index time bounds | Design a late-arrival/backfill strategy |
+| Snapshot cannot restore | Never tested restore or missing templates | Conduct restore drills and verify metadata |
+| Cardinality explodes | Dimension holds unique ID per event | Remove unnecessary dimensions |
 
-### Checklist trước khi đưa policy vào production
+### Pre-production policy checklist
 
 ```text
-[ ] Xác định retention theo nghiệp vụ và compliance?
-[ ] Phân biệt event time với index lifecycle age?
-[ ] Chọn data stream hay index thông thường đúng mục đích?
-[ ] TSDS mapping có @timestamp, dimensions và metric semantics?
-[ ] Dimension cardinality đã được ước lượng?
-[ ] Rollover dựa trên tuổi và kích thước primary shard?
-[ ] Downsample chỉ áp dụng cho TSDS đủ điều kiện?
-[ ] fixed_interval phù hợp độ phân giải và truy vấn?
-[ ] Giữ raw data đủ lâu để điều tra sự cố?
-[ ] Đã đánh giá sai số retention theo rollover window?
-[ ] Warm/cold/frozen tier có node và repository phù hợp?
-[ ] Snapshot đã được restore thử?
-[ ] Đã kiểm tra _ilm/explain trên backing indices?
-[ ] Có cảnh báo khi ILM vào ERROR hoặc ingest bị từ chối?
-[ ] Có kế hoạch cho late-arriving events và backfill?
-[ ] Có quy trình legal hold và ngoại lệ retention?
-[ ] Đã thử policy trên data stream lab trước production?
+[ ] Retention defined from business and compliance needs?
+[ ] Event time distinguished from index lifecycle age?
+[ ] Data stream vs. regular index chosen appropriately?
+[ ] TSDS mapping includes @timestamp, dimensions, and metric semantics?
+[ ] Dimension cardinality estimated?
+[ ] Rollover based on age and primary shard size?
+[ ] Downsampling applied only to eligible TSDS?
+[ ] fixed_interval aligned with resolution and queries?
+[ ] Raw data retained long enough for incident investigation?
+[ ] Evaluated retention variance from rollover window?
+[ ] Warm/cold/frozen tiers have appropriate nodes and repositories?
+[ ] Snapshots test-restored?
+[ ] Checked _ilm/explain on backing indices?
+[ ] Alerts configured for ILM ERROR or rejected ingests?
+[ ] Plan ready for late-arriving events and backfills?
+[ ] Legal hold and retention exception process defined?
+[ ] Policy tested on a lab data stream before production?
 ```
 
-## 18. Tích hợp Java / Spring Data Elasticsearch
+## 18. Java / Spring Data Elasticsearch integration
 
-Trong ứng dụng Java, nên xem data stream, mapping, ILM policy và index template là hạ tầng dữ liệu được quản lý cùng deployment. Business service tập trung ghi event và truy vấn; lifecycle được cluster thực thi tự động.
+In Java applications, treat data streams, mappings, ILM policies, and index templates as data infrastructure managed alongside deployments. Business services focus on writing events and querying; the cluster executes lifecycles automatically.
 
-### 18.1. DTO cho metric event
+### 18.1. DTO for metric events
 
-Một DTO có thể chứa:
-- timestamp
-- hostName
-- serviceName
-- region
-- cpuUsagePct
-- memoryUsedBytes
-- requestsTotal
+A DTO might contain:
+- `timestamp`
+- `hostName`
+- `serviceName`
+- `region`
+- `cpuUsagePct`
+- `memoryUsedBytes`
+- `requestsTotal`
 
-Chuyển đổi DTO sang document theo mapping đã định nghĩa. Đảm bảo timestamp là thời điểm đo và counter có semantics nhất quán.
+Serialize the DTO into a document matching the defined mapping. Ensure `timestamp` reflects measurement time and counters maintain consistent semantics.
 
-### 18.2. Ghi vào data stream
+### 18.2. Writing to a data stream
 
-Ứng dụng có thể dùng Elasticsearch Java API Client để gửi create/index request vào tên data stream. Với data stream append-only, create action phù hợp cho document mới.
+Applications can use the Elasticsearch Java API Client to send create/index requests to the data stream name. With append-only data streams, the create action suits new documents.
 
-Pseudo code:
+Pseudocode:
 
 ```java
 Map<String, Object> metric = Map.of(
@@ -1238,98 +1238,97 @@ CreateRequest<Map<String, Object>> request =
 client.create(request);
 ```
 
-Đây là pseudo code định hướng; tên class và builder phụ thuộc phiên bản Java API Client. Kiểm tra dependency tương thích với Elasticsearch cluster.
+This is directional pseudocode; class and builder names depend on the Java API Client version. Verify dependency compatibility against your Elasticsearch cluster.
 
-### 18.3. ILM không chạy trong ứng dụng
+### 18.3. ILM does not run inside the application
 
-Không cần scheduler Java tự xóa index khi ILM đã quản lý policy. Nếu ứng dụng tự xóa song song, có thể xảy ra xung đột với lifecycle execution.
+Do not build a Java scheduler that deletes indices when ILM already manages the policy. If the application deletes indices in parallel, it can conflict with lifecycle execution.
 
-Ứng dụng nên:
-- Ghi vào data stream.
-- Không hard-code backing index.
-- Theo dõi lỗi ingest và bulk response.
-- Đưa metric event đến đúng timestamp/dimensions.
-- Không tự thay mapping hoặc lifecycle policy trong business request.
+Applications should:
+- Write to the data stream.
+- Never hard-code backing indices.
+- Monitor ingest errors and bulk responses.
+- Supply accurate timestamps and dimensions on metric events.
+- Never alter mappings or lifecycle policies during business requests.
 
-### 18.4. Quản lý policy khi deploy
+### 18.4. Managing policies on deployment
 
-Có thể quản lý ILM policy và index template bằng:
+ILM policies and index templates can be managed via:
 - Deployment scripts.
 - Infrastructure as Code.
-- Migration job có version.
-- Công cụ quản trị schema.
+- Versioned migration jobs.
+- Schema administration tools.
 
-Khi thay policy:
-1. Kiểm tra policy hiện tại.
-2. Review diff.
-3. Áp dụng thay đổi.
-4. Kiểm tra template và backing index.
-5. Kiểm tra ILM explain.
-6. Theo dõi action sau rollout.
+When updating policies:
+1. Inspect the current policy.
+2. Review diffs.
+3. Apply the change.
+4. Check templates and backing indices.
+5. Check ILM explain.
+6. Monitor actions post-rollout.
 
-### 18.5. Integration tests cần có
+### 18.5. Required integration tests
 
-- Template tạo data stream đúng.
-- Mapping dimension/metric hợp lệ.
-- Event có timestamp và values đúng kiểu.
-- Bulk/create ghi được vào data stream.
-- Search filter theo thời gian và dimensions.
-- Aggregation theo metric hoạt động.
-- ILM policy gắn lên backing index.
-- Rollover tạo backing index mới.
-- Downsample action được cluster hỗ trợ và thực thi trên TSDS test.
-- Delete phase hoạt động theo retention age.
-- Snapshot restore giữ được template/mapping cần thiết.
+- Template creates the data stream properly.
+- Dimension/metric mappings are valid.
+- Events carry timestamps and values of the expected types.
+- Bulk/create writes succeed into the data stream.
+- Searches filter accurately by time and dimensions.
+- Metric aggregations work properly.
+- ILM policy attaches to backing indices.
+- Rollover creates a new backing index.
+- Downsample action is cluster-supported and executes on test TSDS.
+- Delete phase runs according to retention age.
+- Snapshot restores retain needed templates/mappings.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Vì sao dữ liệu chuỗi thời gian cần retention policy?
-2. Rollover khác downsampling như thế nào?
-3. Data stream ghi dữ liệu vào đâu?
-4. Backing index là gì?
-5. TSDS khác data stream thông thường ở điểm nào?
-6. Dimension xác định điều gì trong một time series?
-7. Metric field khác dimension như thế nào?
-8. Gauge và counter biểu diễn dữ liệu khác nhau ra sao?
-9. Vì sao không nên dùng request ID làm dimension?
-10. ILM min_age được tính theo thời điểm nào?
-11. Vì sao retention index-level không xóa từng event đúng theo @timestamp?
-12. Khi nào cần retention theo từng document?
-13. Downsampling làm mất loại thông tin nào?
-14. Vì sao cần giữ raw data trước khi downsample?
-15. Downsample interval ảnh hưởng tới dashboard như thế nào?
-16. Vì sao phải rollover trước khi ILM downsample?
-17. Data Stream Lifecycle và ILM khác nhau ở mục đích nào?
-18. Cần kiểm tra gì khi ILM bị ERROR?
-19. Snapshot khác retention như thế nào?
-20. Ứng dụng Java nên tương tác với data stream và ILM ra sao?
+1. Why do time-series datasets need retention policies?
+2. How does rollover differ from downsampling?
+3. Where does a data stream write data?
+4. What is a backing index?
+5. How does TSDS differ from a standard data stream?
+6. What does a dimension identify in a time series?
+7. How does a metric field differ from a dimension?
+8. How do gauges and counters represent data differently?
+9. Why should `request_id` not be used as a dimension?
+10. From what point in time is ILM `min_age` calculated?
+11. Why does index-level retention not delete individual events strictly by `@timestamp`?
+12. When is per-document retention needed?
+13. What kind of information does downsampling discard?
+14. Why retain raw data before downsampling?
+15. How does the downsampling interval affect dashboards?
+16. Why must rollover happen before ILM downsamples?
+17. How do Data Stream Lifecycle and ILM differ in purpose?
+18. What should you inspect when ILM enters `ERROR`?
+19. How do snapshots differ from retention?
+20. How should a Java application interact with data streams and ILM?
 
-**Đáp án định hướng:**
+**Guided answers:**
 
-1. Để giới hạn dung lượng và chi phí lưu trữ theo giá trị dữ liệu.
-2. Rollover tạo backing index mới; downsampling tổng hợp các mẫu trong index cũ.
-3. Vào backing index hiện tại do Elasticsearch quản lý.
-4. Index vật lý chứa một phần dữ liệu của data stream.
-5. TSDS có time series mode cùng dimension/metric semantics.
-6. Phân biệt một series cụ thể như host/service.
-7. Dimension nhận diện series; metric chứa giá trị được đo.
-8. Gauge có thể tăng/giảm; counter là bộ đếm tích lũy và có thể reset.
-9. Cardinality cao làm tăng số series và chi phí.
-10. Tuổi lifecycle của index, thường tính từ rollover với index đã rollover.
-11. Vì ILM delete xóa nguyên backing index, không lọc từng document theo event timestamp.
-12. Khi yêu cầu retention chính xác theo timestamp của từng event.
-13. Mẫu gốc và thứ tự/chi tiết bên trong interval.
-14. Để điều tra spike và tái xử lý khi cần.
-15. Interval lớn làm dữ liệu mượt hơn nhưng không còn chi tiết ngắn hạn.
-16. Để index cũ không còn là write index đang nhận dữ liệu.
-17. DSL đơn giản hóa lifecycle data stream; ILM cung cấp phase/action quản lý index chi tiết hơn.
-18. Explain phase/action/step/error, tier allocation, disk, snapshot và điều kiện TSDS.
-19. Snapshot là bản backup; retention là thời hạn giữ dữ liệu online.
-20. Ghi event qua data stream; để cluster quản lý rollover, downsample và delete theo policy.
+1. To bound storage capacity and cost according to data value.
+2. Rollover creates a new backing index; downsampling aggregates samples inside an old index.
+3. To the current backing index managed by Elasticsearch.
+4. A physical index holding part of a data stream's data.
+5. TSDS enables time-series mode with dimension/metric semantics.
+6. Identifies a specific series such as host/service.
+7. Dimensions identify series; metrics hold measured values.
+8. Gauges can rise/fall; counters are cumulative totals that may reset.
+9. High cardinality inflates series counts and costs.
+10. Index lifecycle age, usually measured from rollover for rolled-over indices.
+11. Because ILM delete deletes entire backing indices rather than filtering individual documents by event timestamp.
+12. When strict retention based on each event's timestamp is required.
+13. Original raw samples and intra-interval ordering/detail.
+14. For spike investigation and reprocessing if needed.
+15. Larger intervals smooth data while removing short-term detail.
+16. So the old index is no longer an active write index receiving writes.
+17. DSL simplifies data stream lifecycles; ILM offers finer phase/action index management.
+18. Explain phase/action/step/error, tier allocation, disk, snapshots, and TSDS prerequisites.
+19. Snapshots are backups; retention defines online data longevity.
+20. Write events via the data stream; let the cluster handle rollover, downsampling, and deletion by policy.
 
-## 20. Ghi nhớ
+## 20. Key takeaway
 
-**Retention quyết định khi nào dữ liệu hết hạn; downsampling quyết định dữ liệu cũ còn được giữ ở độ phân giải nào; rollover tạo ranh giới index để lifecycle xử lý an toàn.** Với metrics, TSDS cung cấp timestamp, dimensions và metric semantics để Elasticsearch hiểu series và tổng hợp dữ liệu. ILM có thể phối hợp hot rollover, warm downsample và delete phase; thời gian phase của index đã rollover được tính theo lifecycle age của index, không phải timestamp riêng của từng document.
+**Retention decides when data expires; downsampling decides at what granularity old data is kept; rollover creates index boundaries for safe lifecycle handling.** For metrics, TSDS supplies timestamps, dimensions, and metric semantics so Elasticsearch understands series and aggregates data. ILM coordinates hot rollover, warm downsampling, and delete phases; phase timing for rolled-over indices is measured by index lifecycle age, not individual document timestamps.
 
-Hãy giữ raw data đủ lâu cho điều tra, chọn dimension có cardinality hợp lý, benchmark downsample interval theo truy vấn thực tế và kiểm tra lifecycle bằng _ilm/explain. Kết hợp snapshot/restore, data tiers và legal hold theo yêu cầu lưu trữ. Trong Java/Spring Data Elasticsearch, ghi qua tên data stream và để ILM quản lý backing indices thay vì tự xóa index trong business code.
-
+Retain raw data long enough for investigation, pick dimensions with reasonable cardinality, benchmark downsampling intervals against real queries, and inspect lifecycles with `_ilm/explain`. Pair snapshot/restore, data tiers, and legal holds with retention needs. In Java/Spring Data Elasticsearch, write via the data stream name and let ILM manage backing indices rather than deleting indices in business code.

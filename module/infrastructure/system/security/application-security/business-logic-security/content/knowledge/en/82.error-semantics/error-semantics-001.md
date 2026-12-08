@@ -1,53 +1,53 @@
-# Business rejection response: Phản hồi từ chối nghiệp vụ
+# Business rejection response
 
-Trong chương **Error Semantics**, phản hồi từ chối nghiệp vụ mô tả một yêu cầu mà hệ thống đã hiểu nhưng không cho phép thực hiện vì quyền hoặc quy tắc nghiệp vụ. Ví dụ: chưa đủ phê duyệt để xác nhận đơn hàng, giá gửi từ client không khớp báo giá hợp lệ, đối tượng đã ở trạng thái kết thúc hoặc cùng khóa idempotency được dùng với nội dung khác.
+In the **Error Semantics** chapter, a business rejection response describes a request that the system understood but does not allow to execute because of permissions or business rules. For example: insufficient approvals to confirm an order, a price sent from the client that does not match a valid quote, an object already in a terminal state, or the same idempotency key reused with a different payload.
 
-Đây là một phần của bảo mật logic nghiệp vụ. Một phản hồi mơ hồ có thể khiến client gửi lại một lệnh đã thực hiện, tự bỏ bước phê duyệt hoặc tiết lộ thông tin về đối tượng ngoài quyền. Một phản hồi rõ nghĩa cần đi cùng kiểm soát quyền theo đối tượng, state machine, transaction và idempotency đúng ở máy chủ.
+This is part of business logic security. An ambiguous response can cause the client to resend an already executed command, bypass an approval step on its own, or disclose information about an object outside its authorization scope. A semantically clear response must go hand in hand with object-level authorization, a state machine, transactions, and proper server-side idempotency.
 
-Bài học tập trung vào hợp đồng phản hồi: hệ thống biết chắc điều gì, được phép tiết lộ điều gì và client nên làm gì tiếp theo. Một thông báo lỗi được viết tốt không thay thế việc thực thi invariant.
+This lesson focuses on the response contract: what the system knows for certain, what it is allowed to disclose, and what the client should do next. A well-written error message does not replace invariant enforcement.
 
-## 1. Từ chối nghiệp vụ là một kết quả có chủ đích
+## 1. Business rejection is an intentional outcome
 
-Giả sử lệnh `CONFIRM_ORDER` chỉ hợp lệ khi:
+Suppose the `CONFIRM_ORDER` command is only valid when:
 
 ```text
-actor được phép xác nhận đúng đơn hàng
-AND order thuộc đúng tenant
+actor is authorized to confirm the specific order
+AND order belongs to the right tenant
 AND order.state == APPROVED
 AND order.version == command.expectedVersion
-AND báo giá được máy chủ chấp nhận
+AND the quote is accepted by the server
 ```
 
-Nếu đơn hàng chưa được phê duyệt, hệ thống phải chặn việc xác nhận. Đây là một kết quả dự kiến của mô hình nghiệp vụ, không nhất thiết là lỗi phần mềm và cũng không tự chứng minh có tấn công.
+If the order has not yet been approved, the system must block confirmation. This is an expected outcome of the business model—not necessarily a software bug, nor does it by itself prove an attack.
 
-Một phản hồi từ chối tốt cần giúp người có quyền hiểu rằng điều kiện nào chưa được đáp ứng, trong giới hạn thông tin được phép công bố. Nó không nên đưa client vào trạng thái phải đoán liệu đơn hàng đã được xác nhận hay chưa.
+A good rejection response should help an authorized caller understand which condition has not been met, within the bounds of permissible disclosure. It should not put the client in a position of having to guess whether the order has already been confirmed.
 
-Cần phân biệt hai câu hỏi:
+Two questions must be distinguished:
 
-- **Lượt yêu cầu hiện tại được xử lý thế nào?** Bị từ chối, nhận lại kết quả cũ, được tiếp nhận hay kết thúc thành công.
-- **Lệnh nghiệp vụ đã tạo tác động chưa?** Chưa áp dụng, đã commit, đang xử lý hoặc chưa xác định được.
+- **How was the current request handled?** Rejected, replayed with a previous result, accepted for processing, or completed successfully.
+- **Has the business command produced an effect?** Not applied, committed, in progress, or undetermined.
 
-Hai câu hỏi này không luôn có cùng câu trả lời. Một người dùng có thể bị từ chối đọc lại kết quả vì vừa mất quyền, trong khi lệnh tương ứng đã được thực hiện từ trước. Không được suy từ “request hiện tại bị từ chối” thành “lệnh đó chưa bao giờ thực hiện”.
+These two questions do not always have the same answer. A user may be denied permission to read back a result because their access was just revoked, while the corresponding command was already executed earlier. Do not infer from “the current request was rejected” that “that command was never executed.”
 
-## 2. Phân biệt từ chối, lỗi kỹ thuật và kết quả chưa xác định
+## 2. Distinguishing rejection, technical failure, and undetermined outcome
 
-| Tình huống | Điều hệ thống biết | Ngữ nghĩa phản hồi cần giữ |
+| Situation | What the system knows | Response semantics to preserve |
 | --- | --- | --- |
-| Chưa có phê duyệt, bị chặn trước khi áp dụng | Quy tắc không cho phép lệnh tại thời điểm kiểm tra | Từ chối nghiệp vụ |
-| Không đủ quyền với đối tượng | Lượt truy cập không được phép | Từ chối truy cập; không tiết lộ thêm trạng thái ngoài quyền |
-| Database lỗi và rollback đã được xác nhận, chưa có tác động bên ngoài | Lần thực thi này không tạo tác động nghiệp vụ đã commit | Lỗi kỹ thuật với trạng thái thực thi đã biết |
-| Kết nối mất đúng lúc commit, chưa đối soát được | Transaction có thể đã commit hoặc chưa | Kết quả thực thi chưa xác định |
-| Đã gửi lệnh thanh toán ra ngoài nhưng không nhận được kết quả | Tác động bên ngoài có thể đã xảy ra | Chưa xác định hoặc đang đối soát; không tuyên bố chưa thực hiện |
-| Job đã được lưu và sẽ chạy nền | Hệ thống đã tiếp nhận, chưa có kết quả cuối | Đang xử lý, không phải thành công nghiệp vụ cuối cùng |
-| Retry trả receipt thành công của cùng lệnh | Lệnh đó đã hoàn tất theo receipt | Replay kết quả, không thực hiện lại |
+| Missing approval, blocked before being applied | Rules do not allow the command at check time | Business rejection |
+| Insufficient permissions on the object | This access attempt is not permitted | Access denial; do not disclose extra out-of-scope state |
+| Database error with confirmed rollback, no external side effects | This execution attempt produced no committed business effect | Technical failure with known execution state |
+| Connection lost right at commit, not yet reconciled | The transaction may or may not have committed | Execution outcome is undetermined |
+| External payment instruction sent without receiving a result | External side effects may have occurred | Undetermined or reconciling; do not claim not applied |
+| Job persisted and scheduled to run in the background | The system accepted it, no final outcome yet | In progress, not final business success |
+| Retry returns the success receipt of the same command | That command already completed per the receipt | Replay result, do not re-execute |
 
-Timeout không tự chứng minh rollback. Một exception từ kết nối cũng không luôn cho biết transaction đã commit hay chưa. Chỉ trả trạng thái “chưa áp dụng” khi có căn cứ từ ranh giới thực thi và các tác động thuộc phạm vi lệnh.
+A timeout does not prove a rollback. A connection exception also does not always tell whether a transaction committed. Only return a “not applied” status when there is evidence from the execution boundary and the side effects within the command's scope.
 
-Tương tự, “không đánh giá được quyền vì dịch vụ quyền lỗi” khác với “chính sách xác định người này không có quyền”. Cả hai có thể khiến thao tác bị chặn, nhưng cần mã và dấu vết nội bộ khác nhau để client, người vận hành và hệ thống cảnh báo không hiểu sai nguyên nhân.
+Similarly, “unable to evaluate permissions because the authorization service failed” is different from “policy determined this actor lacks permission.” Both may cause the operation to be blocked, but they need distinct internal codes and traces so clients, operators, and alerting systems do not misinterpret the cause.
 
-## 3. Thiết kế hợp đồng phản hồi có cấu trúc
+## 3. Designing a structured response contract
 
-Một phản hồi nên có tập trường nhỏ, ổn định và được tạo bởi máy chủ. Ví dụ dưới đây dành cho người đã có quyền xem trạng thái phê duyệt của đơn hàng:
+A response should have a small, stable set of server-generated fields. The example below is for a caller who already has permission to view the order's approval status:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -58,7 +58,7 @@ Cache-Control: no-store
 ```json
 {
   "code": "ORDER_APPROVAL_REQUIRED",
-  "message": "Đơn hàng cần được phê duyệt trước khi xác nhận.",
+  "message": "The order must be approved before confirmation.",
   "requestOutcome": "REJECTED",
   "operationState": "NOT_APPLIED",
   "recovery": {
@@ -69,22 +69,22 @@ Cache-Control: no-store
 }
 ```
 
-Đây là hợp đồng minh họa của một API, không phải một định dạng bắt buộc cho mọi hệ thống. Điều quan trọng là các trường không mâu thuẫn và giữ đúng ngữ nghĩa đã công bố.
+This is an illustrative contract for an API, not a mandatory format for every system. What matters is that fields do not contradict one another and preserve their documented semantics.
 
-| Trường | Vai trò | Ràng buộc thiết kế |
+| Field | Role | Design constraint |
 | --- | --- | --- |
-| `code` | Mã để client phân nhánh | Ổn định theo ý nghĩa; không lấy từ tên exception động |
-| `message` | Thông báo cho con người | Có thể dịch; không phải căn cứ duy nhất để chương trình quyết định |
-| `requestOutcome` | Kết quả xử lý lượt yêu cầu này | Không đánh đồng với lịch sử thực thi của lệnh |
-| `operationState` | Trạng thái thực thi nếu biết và được phép tiết lộ | Có thể không cung cấp khi thiếu căn cứ hoặc thiếu quyền |
-| `recovery` | Hướng xử lý tiếp theo được hỗ trợ | Là hướng dẫn, không cấp quyền hay bỏ qua guard |
-| `correlationId` | Tham chiếu hỗ trợ điều tra | Không chứa bí mật, không thay thế quyền xem log |
-| `operationId` nếu có | Tra cứu một lệnh đang xử lý hoặc chưa rõ kết quả | Phải kiểm tra quyền khi tra cứu |
-| `details` nếu cần | Chi tiết theo mã lỗi | Danh sách trường cho phép, không serialize dữ liệu nội bộ tùy ý |
+| `code` | Machine-readable code for client branching | Semantically stable; not derived from dynamic exception names |
+| `message` | Human-readable message | Localizable; not the sole basis for programmatic decisions |
+| `requestOutcome` | Outcome of handling this request attempt | Do not conflate with the command's execution history |
+| `operationState` | Execution state if known and allowed to be disclosed | May be omitted when evidence or permission is lacking |
+| `recovery` | Supported next handling guidance | Guidance only; does not grant permission or bypass guards |
+| `correlationId` | Reference to support investigation | Contains no secrets; does not replace log access permissions |
+| `operationId` if present | Look up an in-progress or unresolved command | Must enforce authorization on lookup |
+| `details` if needed | Details specific to the error code | Allowlisted fields; do not serialize arbitrary internal data |
 
-### 3.1. Mã lỗi là một phần của hợp đồng nghiệp vụ
+### 3.1. Error codes are part of the business contract
 
-Ví dụ các mã ổn định:
+Examples of stable codes:
 
 ```text
 ORDER_APPROVAL_REQUIRED
@@ -97,20 +97,20 @@ EXECUTION_STATE_UNKNOWN
 DEPENDENCY_UNAVAILABLE
 ```
 
-Một mã nên biểu diễn một ngữ nghĩa đủ rõ để client chọn hành vi phục hồi. Không dùng một mã duy nhất `BUSINESS_ERROR` cho mọi trường hợp nếu các trường hợp cần hành vi khác nhau.
+A code should express semantics clear enough for the client to choose a recovery behavior. Do not use a single `BUSINESS_ERROR` code for every case if different cases require different handling.
 
-Ngược lại, không tạo mã bằng cách ghép mã đơn hàng, tenant hoặc nội dung exception. Những giá trị đó làm mã mất tính ổn định và có thể tiết lộ dữ liệu. Các chi tiết được phép, nếu cần, nằm trong cấu trúc riêng có kiểm soát.
+Conversely, do not build codes by concatenating order IDs, tenants, or exception messages. Those values make codes unstable and can leak data. Permitted details, if needed, belong in a separate controlled structure.
 
-### 3.2. Trạng thái thực thi chỉ xuất hiện khi có căn cứ
+### 3.2. Execution state appears only when backed by evidence
 
-`operationState = NOT_APPLIED` là một cam kết về phạm vi tác động nghiệp vụ của lệnh được nói tới. Nó không có nghĩa hệ thống không ghi security log, không tăng bộ đếm hay không cập nhật hạn mức chống lạm dụng.
+`operationState = NOT_APPLIED` is a commitment about the scope of business impact of the command in question. It does not mean the system skips writing a security log, incrementing counters, or updating anti-abuse rate limits.
 
-Với lỗi quyền, có thể chỉ trả:
+For authorization errors, the response may return only:
 
 ```json
 {
   "code": "RESOURCE_UNAVAILABLE",
-  "message": "Không thể thực hiện yêu cầu với tài nguyên này.",
+  "message": "Unable to perform the request on this resource.",
   "requestOutcome": "REJECTED",
   "recovery": {
     "action": "NONE",
@@ -120,66 +120,66 @@ Với lỗi quyền, có thể chỉ trả:
 }
 ```
 
-Không có `operationState` ở đây: người gọi không được suy ra một lệnh cũ đã thành công, thất bại hay tồn tại. Phản hồi chỉ cho biết lượt yêu cầu hiện tại không được thực hiện theo quyền truy cập hiện có.
+There is no `operationState` here: the caller must not infer whether a previous command succeeded, failed, or exists. The response only states that the current request could not be performed under existing access rights.
 
-Nếu trạng thái là `UNKNOWN`, phải nói rõ theo hợp đồng thay vì bỏ trường một cách mơ hồ rồi mong client tự đoán. Trường hợp không cung cấp vì quyền và trường hợp biết rằng chưa xác định kết quả có thể cần hình chiếu công khai khác nhau.
+If the state is `UNKNOWN`, state it explicitly per the contract rather than ambiguously omitting the field and expecting the client to guess. Omitting it for authorization reasons versus knowing that the outcome is undetermined may require different public projections.
 
-## 4. Chọn HTTP status theo ngữ nghĩa, không suy kết quả từ status đơn lẻ
+## 4. Choosing HTTP status by semantics, without inferring outcome from status alone
 
-HTTP status hỗ trợ phân loại ở tầng giao thức; mã nghiệp vụ và trạng thái thực thi bổ sung chi tiết. Ví dụ một dự án có thể chọn:
+HTTP status supports classification at the protocol layer; business codes and execution state add detail. For example, a project might choose:
 
-| Nhóm tình huống | Status minh họa | Điều cần giữ trong hợp đồng |
+| Situation group | Illustrative status | What the contract must preserve |
 | --- | --- | --- |
-| Yêu cầu sai cú pháp hoặc không qua kiểm tra đầu vào cơ bản | 400 | Không nhầm với một lệnh nghiệp vụ đã được đánh giá đầy đủ |
-| Cần xác thực theo cơ chế của API | 401 | Tuân thủ đầy đủ hợp đồng xác thực, không thay bằng mã nghiệp vụ tùy tiện |
-| Không có quyền thực hiện hành động | 403 | Không trả thêm chi tiết về đối tượng ngoài phạm vi |
-| Không tồn tại hoặc được che sự tồn tại theo hợp đồng | 404 | Áp dụng nhất quán chính sách công bố tài nguyên |
-| Xung đột trạng thái, phiên bản hoặc idempotency payload | 409 | Client cần giải quyết xung đột, không chỉ gửi lại nguyên trạng vô hạn |
-| Đầu vào có cấu trúc hợp lệ nhưng không đáp ứng quy tắc được API phân loại ở nhóm này | 422 | Mã nghiệp vụ giải thích điều kiện bị từ chối |
-| Vượt giới hạn tần suất request | 429 | Không mặc định mọi hạn mức nghiệp vụ đều là rate limit |
-| Phụ thuộc hoặc hạ tầng không sẵn sàng | Nhóm 5xx phù hợp | Không tự suy ra lệnh chưa được thực hiện |
-| Tiếp nhận xử lý bất đồng bộ | 202 | Không khẳng định kết quả nghiệp vụ đã thành công |
+| Malformed request or basic input validation failure | 400 | Do not confuse with a fully evaluated business command |
+| Authentication required per the API's mechanism | 401 | Fully comply with the authentication contract; do not substitute an arbitrary business code |
+| Not authorized to perform the action | 403 | Do not return extra details about out-of-scope objects |
+| Non-existent or existence hidden by contract | 404 | Apply resource disclosure policy consistently |
+| State, version, or idempotency payload conflict | 409 | Client needs to resolve the conflict, not merely resend verbatim indefinitely |
+| Structurally valid input failing rules classified by the API in this group | 422 | Business code explains the rejected condition |
+| Request rate limit exceeded | 429 | Do not assume all business limits are rate limits |
+| Dependency or infrastructure unavailable | Appropriate 5xx | Do not infer that the command was not executed |
+| Accepted for asynchronous processing | 202 | Do not assert that the business outcome already succeeded |
 
-Bảng là lựa chọn minh họa, không quy định rằng mọi từ chối nghiệp vụ phải dùng 409 hay 422. Cần chọn cách ánh xạ nhất quán cho API cụ thể và giữ các yêu cầu của giao thức tương ứng.
+This table is an illustrative choice, not a rule that all business rejections must use 409 or 422. Choose a consistent mapping for the specific API and uphold the requirements of the corresponding protocol.
 
-Không trả một response trông như thành công trong khi đã từ chối tác động, trừ khi API đã có hợp đồng kết quả chi tiết rõ ràng, chẳng hạn endpoint xử lý batch. Client và lớp trung gian không nên phải phân tích chuỗi `message` để biết yêu cầu có thành công hay không.
+Do not return a response that looks like success when the effect was rejected, unless the API has an explicit fine-grained result contract such as a batch endpoint. Clients and intermediaries should not have to parse the `message` string to know whether the request succeeded.
 
-Một mã 5xx cũng không đủ để bật retry an toàn. Cần xem trạng thái thực thi và cơ chế idempotency của chính lệnh đó. Việc chỉ cấu hình “gặp lỗi server thì đổi key và thử lại” có thể tạo thanh toán hoặc hoàn tiền trùng.
+A 5xx code alone is also not enough to enable safe retries. You must consider the execution state and the idempotency mechanism of the command itself. Simply configuring “on server error, change the key and retry” can create duplicate payments or refunds.
 
-## 5. Đưa invariant và transaction vào ý nghĩa của phản hồi
+## 5. Grounding invariants and transactions in response meaning
 
-Xét một lệnh xác nhận đơn hàng. Để phản hồi `ORDER_APPROVAL_REQUIRED` thực sự có nghĩa chưa áp dụng xác nhận, luồng thực thi có thể được thiết kế như sau:
+Consider an order confirmation command. For `ORDER_APPROVAL_REQUIRED` to truly mean that confirmation was not applied, the execution flow can be designed as follows:
 
-1. Xác thực tác nhân, kiểm tra đầu vào cơ bản và phân giải tenant từ ngữ cảnh tin cậy.
-2. Bắt đầu transaction; tìm và khóa đúng đơn hàng trong tenant hoặc dùng cơ chế kiểm soát phiên bản tương đương.
-3. Kiểm tra quyền theo đối tượng trước khi công bố chi tiết trạng thái.
-4. Kiểm tra idempotency theo hợp đồng, expected version, phê duyệt, trạng thái và báo giá hợp lệ.
-5. Nếu có điều kiện từ chối, không tạo thay đổi xác nhận; rollback mọi thay đổi nghiệp vụ thuộc lần thử cần rollback.
-6. Nếu hợp lệ, cập nhật trạng thái, ghi sự kiện và lưu receipt thành công trong cùng transaction.
-7. Nếu cần phát tác vụ ra ngoài, ghi outbox trong cùng transaction; chỉ xử lý sau commit.
-8. Chỉ dựng response thành công sau khi commit được xác nhận.
+1. Authenticate the actor, validate basic input, and resolve the tenant from trusted context.
+2. Begin a transaction; locate and lock the right order within the tenant, or use an equivalent version-control mechanism.
+3. Enforce object-level authorization before disclosing state details.
+4. Check idempotency per contract, expected version, approval, state, and valid quote.
+5. If a rejection condition applies, make no confirmation change; roll back all business changes from the attempt that must be rolled back.
+6. If valid, update state, record the event, and store the success receipt in the same transaction.
+7. If external work must be dispatched, write to the outbox in the same transaction; process only after commit.
+8. Construct the success response only after commit is confirmed.
 
-Quy tắc không chỉ nằm ở thứ tự các dòng code. Nếu trạng thái được đọc trước, sau đó có transaction khác thay đổi rồi lệnh vẫn thực thi theo kết quả cũ, phản hồi có thể không còn phù hợp. Khóa, expected version và điều kiện cập nhật phải bảo vệ ranh giới quyết định thực tế.
+Rules are not just about the ordering of lines of code. If state is read first, another transaction mutates it, and the command still executes based on the stale read, the response may no longer be accurate. Locks, expected version, and conditional updates must protect the actual decision boundary.
 
-Đối với báo giá, máy chủ phải xác định giá hợp lệ từ dữ liệu và quy tắc của mình. Không được nhận giá tùy ý rồi chỉ trả lỗi khi có người phát hiện bất thường. Tương tự, một trường `approved = true` trong body không thay thế bản ghi phê duyệt được kiểm soát.
+For quotes, the server must determine valid prices from its own data and rules. Do not accept an arbitrary client price and only return an error if someone spots an anomaly. Likewise, an `approved = true` field in the body does not replace a controlled approval record.
 
-### 5.1. Tránh gây tác động trước khi biết có được phép hay không
+### 5.1. Avoid producing side effects before knowing whether the action is allowed
 
-Một luồng nguy hiểm là gọi bên thanh toán trước, sau đó mới kiểm tra phê duyệt và trả `NOT_APPLIED` vì đơn hàng chưa được duyệt. Local transaction rollback không thu hồi một khoản tiền đã được hệ thống ngoài chấp nhận.
+A dangerous flow is calling the payment provider first, then checking approval afterward and returning `NOT_APPLIED` because the order was not approved. A local transaction rollback does not claw back money already accepted by an external system.
 
-Các điều kiện có thể kiểm tra trước cần được kiểm tra trước khi tạo tác động. Với quy trình nhiều hệ thống, cần có trạng thái lệnh bền vững, định danh chống lặp và giao thức đối soát hoặc bù trừ phù hợp.
+Pre-checkable conditions must be checked before producing side effects. For multi-system workflows, you need durable command state, anti-duplication identifiers, and an appropriate reconciliation or compensation protocol.
 
-Nếu đã có một phần tác động và đang bù trừ, không mô tả tình huống là từ chối đơn giản chưa áp dụng. Client cần thấy trạng thái quy trình phù hợp, chẳng hạn đang xử lý hoặc đang đối soát theo hợp đồng. Chỉ tuyên bố đã bù trừ xong khi đã có căn cứ.
+If partial effects have occurred and compensation is underway, do not describe the situation as a simple unapplied rejection. The client needs to see the appropriate workflow state, such as in progress or reconciling per the contract. Only declare compensation complete once there is evidence.
 
-### 5.2. Atomic và partial phải được phân biệt
+### 5.2. Atomic and partial must be distinguished
 
-Một lệnh nguyên tử bị từ chối không nên để lại một phần thay đổi nghiệp vụ của chính lệnh đó. Nếu endpoint batch cho phép từng phần tử có kết quả riêng, response phải biểu diễn kết quả từng phần tử và tổng thể một cách rõ ràng.
+A rejected atomic command must not leave behind partial business changes from that same command. If a batch endpoint allows per-item outcomes, the response must clearly represent both item-level and overall outcomes.
 
-Không trả `NOT_APPLIED` cho toàn bộ batch khi ba phần tử đã commit và hai phần tử bị từ chối. Mỗi phần tử cần định danh, trạng thái và hướng phục hồi phù hợp. Nếu batch được định nghĩa là nguyên tử, phải rollback toàn bộ theo đúng thiết kế đó.
+Do not return `NOT_APPLIED` for the entire batch when three items committed and two were rejected. Each item needs an identifier, status, and appropriate recovery guidance. If the batch is defined as atomic, the entire batch must roll back in accordance with that design.
 
-## 6. Ánh xạ lỗi ở ngoài ranh giới thực thi
+## 6. Mapping errors outside the execution boundary
 
-Mã giả dưới đây minh họa trách nhiệm của lớp tạo response:
+The pseudocode below illustrates the responsibilities of the response-building layer:
 
 ```text
 handleRequest(input, trustedContext):
@@ -209,98 +209,98 @@ handleRequest(input, trustedContext):
         )
 ```
 
-Đây là thuật toán minh họa, không phải mã Java hoàn chỉnh. Một số điểm cần chú ý khi hiện thực:
+This is an illustrative algorithm, not complete Java code. Several points require attention during implementation:
 
-- `executeAndCompleteTransaction` chỉ trả thành công sau ranh giới commit thực sự. Nếu dùng transaction qua proxy, lớp dựng response phải quan sát được cả lỗi commit xảy ra sau khi phương thức nghiệp vụ trả về.
-- Không ánh xạ mọi exception thành `BUSINESS_REJECTED`. Lỗi lập trình, phụ thuộc và kết quả commit chưa rõ cần nhánh riêng.
-- Không lấy `exception.getMessage()` làm body công khai. Thông báo nội bộ có thể chứa SQL, stack trace, tên dịch vụ hoặc dữ liệu đối tượng khác.
-- Danh sách mã công khai, message template và trường chi tiết nên do máy chủ quản lý. Mã không nhận diện được phải đi về một phản hồi an toàn, kèm dấu vết điều tra phù hợp.
-- Việc rollback đã xác nhận hay chưa phải đến từ cơ chế thực thi, không phải một cờ mà client được phép gửi.
+- `executeAndCompleteTransaction` returns success only after the actual commit boundary. If proxy-based transactions are used, the response-building layer must observe commit errors that occur after the business method returns.
+- Do not map every exception to `BUSINESS_REJECTED`. Programming errors, dependency failures, and unknown commit outcomes need separate branches.
+- Do not use `exception.getMessage()` as the public body. Internal messages can contain SQL, stack traces, service names, or other objects' data.
+- The list of public codes, message templates, and detail fields should be managed by the server. Unrecognized codes must fall back to a safe response accompanied by an appropriate investigation trace.
+- Whether rollback is confirmed must come from the execution mechanism, not a flag the client is allowed to send.
 
-Một lớp xử lý lỗi chung giúp phản hồi nhất quán, nhưng không được biến nó thành nơi tự đoán nghiệp vụ từ text exception. Quy tắc cần tạo kết quả hoặc lỗi miền có cấu trúc; lớp biên chỉ công bố hình chiếu được phép.
+A centralized error handler keeps responses consistent, but it must not become a place that guesses business semantics from exception text. Rules should produce structured domain outcomes or errors; the boundary layer only publishes permitted projections.
 
-## 7. Không để phản hồi lỗi thành kênh dò thông tin
+## 7. Do not let error responses become an information-probing channel
 
-Một người không có quyền xem đơn hàng không nên nhận thông báo như “đơn đang chờ phê duyệt bởi trưởng nhóm A, giá trị 800 triệu”. Dù thao tác đã bị chặn, dữ liệu vẫn bị lộ.
+Someone without permission to view an order should not receive a message like “order pending approval by team lead A, value 800 million.” Even though the operation was blocked, data was still leaked.
 
-Thứ tự và mức chi tiết cần tuân theo chính sách công bố:
+Ordering and detail level must follow the disclosure policy:
 
 ```text
-Nếu không đủ quyền biết tài nguyên:
-    trả hình chiếu công khai không tiết lộ sự tồn tại hoặc trạng thái
-Nếu được xem tài nguyên nhưng không được thực hiện hành động:
-    trả lý do trong phạm vi được phép
-Nếu được thực hiện hành động nhưng điều kiện nghiệp vụ chưa đạt:
-    trả mã và hướng phục hồi thích hợp
+If not authorized to know the resource exists:
+    return a public projection that does not reveal existence or state
+If allowed to view the resource but not perform the action:
+    return a reason within the permitted scope
+If allowed to perform the action but business conditions are not met:
+    return the appropriate code and recovery guidance
 ```
 
-Cần kiểm soát cả:
+You must control all of the following:
 
-- Mã lỗi, message và field-level details.
-- Phiên bản hiện tại, số dư, giá, hạn mức và điều kiện phê duyệt.
-- Tên người duyệt, mã tài liệu, đường dẫn bằng chứng và các đối tượng liên quan.
-- Header, response schema và metadata có thể khác nhau giữa tài nguyên tồn tại và không tồn tại.
-- Log hoặc đường dẫn hỗ trợ được response liên kết tới.
+- Error codes, messages, and field-level details.
+- Current version, balance, price, limits, and approval conditions.
+- Approver names, document IDs, evidence paths, and related objects.
+- Headers, response schemas, and metadata that may differ between existing and non-existent resources.
+- Logs or support links referenced by the response.
 
-Phản hồi bên ngoài có thể dùng mã chung trong khi log nội bộ lưu reason cụ thể cho người được phép điều tra. Tuy nhiên, cần bảo vệ quyền đọc log; chuyển dữ liệu nhạy cảm từ response sang log không tự giải quyết vấn đề nếu log mở cho mọi người.
+External responses can use generic codes while internal logs store specific reasons for authorized investigators. However, log read permissions must be protected; moving sensitive data from responses into logs does not solve the problem if logs are open to everyone.
 
-Các biện pháp như kiểm soát tần suất và phát hiện dò tài nguyên có thể bổ sung. Không hứa rằng chỉ dùng cùng một message là đã loại bỏ mọi kênh suy luận qua thời gian hoặc hành vi hệ thống.
+Measures such as rate limiting and resource-enumeration detection can supplement this. Do not promise that simply using the same message eliminates all timing or behavioral inference channels.
 
-## 8. Hướng phục hồi phải an toàn và có thể thực hiện
+## 8. Recovery guidance must be safe and actionable
 
-Thay vì một cờ `retryable` thiếu ngữ cảnh, có thể dùng hành động phục hồi hữu hạn:
+Instead of a contextless `retryable` flag, use a finite set of recovery actions:
 
-| Recovery action minh họa | Ý nghĩa | Điều client không được tự làm |
+| Illustrative recovery action | Meaning | What the client must not do on its own |
 | --- | --- | --- |
-| `REFRESH_STATE` | Đọc lại dữ liệu trong quyền hiện tại | Không tự sửa trạng thái để vượt guard |
-| `REFRESH_AND_REVIEW` | Đọc bản mới và yêu cầu người dùng xem lại ý định | Không tự tăng expected version rồi gửi một thao tác nhạy cảm |
-| `REQUEST_APPROVAL` | Đi qua luồng phê duyệt nếu tác nhân có quyền | Không tự gắn cờ đã duyệt vào request |
-| `REFRESH_QUOTE` | Lấy báo giá mới và xác nhận lại nếu cần | Không tự chấp nhận mọi giá thay người dùng |
-| `CHECK_OPERATION_STATUS` | Tra cứu lệnh đã có định danh | Không đổi idempotency key để thực hiện lại khi kết quả còn mơ hồ |
-| `RETRY_SAME_COMMAND` | Thử lại cùng lệnh theo điều kiện đã công bố | Không đổi payload hoặc tạo thêm ý định thanh toán |
-| `NONE` | Không có hành động tự động được hỗ trợ | Không lặp request vô hạn |
+| `REFRESH_STATE` | Re-read data under current permissions | Do not modify state on its own to bypass guards |
+| `REFRESH_AND_REVIEW` | Read the latest version and ask the user to review intent | Do not automatically increment expected version and resend a sensitive operation |
+| `REQUEST_APPROVAL` | Go through the approval workflow if the actor has permission | Do not attach an approved flag to the request itself |
+| `REFRESH_QUOTE` | Fetch a fresh quote and re-confirm if needed | Do not accept arbitrary prices on the user's behalf |
+| `CHECK_OPERATION_STATUS` | Look up a command that already has an identifier | Do not change the idempotency key to re-execute while the outcome is ambiguous |
+| `RETRY_SAME_COMMAND` | Retry the same command under documented conditions | Do not alter the payload or create additional payment intents |
+| `NONE` | No automatic action is supported | Do not loop the request indefinitely |
 
-Chỉ công bố `REQUEST_APPROVAL` nếu người gọi được phép biết và sử dụng luồng tương ứng. Một recovery action không phải token cấp quyền. Máy chủ vẫn phải kiểm tra lại quyền, trạng thái, phiên bản và invariant khi request tiếp theo đến.
+Only advertise `REQUEST_APPROVAL` if the caller is allowed to know about and use that workflow. A recovery action is not an authorization token. The server must still re-verify permissions, state, version, and invariants when the next request arrives.
 
-Với lỗi kỹ thuật đã biết an toàn để retry, hợp đồng có thể cho phép gửi lại cùng key và payload, dùng backoff và giới hạn số lần. Không suy ra điều này chỉ từ nhãn “lỗi tạm thời”. Cần biết lệnh có idempotency thế nào và tác động đã được xác định đến đâu.
+For technical failures known to be safe to retry, the contract can allow resending the same key and payload with backoff and a retry limit. Do not infer this solely from a “transient error” label. You must know how the command handles idempotency and to what extent effects have been determined.
 
-Với từ chối do trạng thái, nguyên request thường không tự trở nên hợp lệ nếu chỉ đợi vài mili giây. Đọc lại trạng thái và xác nhận lại ý định có thể là điều kiện cần trước khi tạo một lệnh mới.
+For state-based rejections, the exact same request will typically not become valid simply by waiting a few milliseconds. Re-reading state and re-confirming intent may be a prerequisite before creating a new command.
 
-## 9. Idempotency và phản hồi từ chối
+## 9. Idempotency and rejection responses
 
-### 9.1. Cùng key, khác payload là xung đột
+### 9.1. Same key, different payload is a conflict
 
-Giả sử key `K1` đã được ràng buộc với lệnh hoàn 100 đơn vị tiền cho giao dịch A. Client gửi lại `K1` nhưng đổi thành 200 hoặc đổi sang giao dịch B. Hệ thống cần xử lý theo hợp đồng xung đột idempotency, không coi đây là retry tương đương.
+Suppose key `K1` was bound to a command to refund 100 currency units for transaction A. The client resends `K1` but changes it to 200 or switches to transaction B. The system must handle this per the idempotency conflict contract, not treat it as an equivalent retry.
 
-Phản hồi `IDEMPOTENCY_PAYLOAD_CONFLICT` không nên trả toàn bộ payload gốc. Người gọi phải được xác thực và kiểm tra quyền trước khi nhận metadata của lệnh đã lưu. Phạm vi khóa cần tránh giao thoa giữa tenant hoặc tác nhân không liên quan.
+An `IDEMPOTENCY_PAYLOAD_CONFLICT` response should not return the entire original payload. The caller must be authenticated and authorized before receiving metadata of the stored command. Key scoping must prevent cross-talk between unrelated tenants or actors.
 
-Thông báo không nên khuyên “đổi key rồi gửi lại” một cách vô điều kiện. Nếu lệnh gốc có thể đã commit, cách làm đó có thể tạo tác động trùng. Trước hết phải xác định kết quả lệnh cũ và ý định mới có thật sự độc lập hay không.
+Messages should not unconditionally advise “change the key and resend.” If the original command may have committed, doing so can create duplicate effects. First, determine the outcome of the old command and whether the new intent is genuinely independent.
 
-### 9.2. Receipt cũ không mô tả trạng thái đối tượng hiện tại
+### 9.2. An old receipt does not describe current object state
 
-Một lệnh xác nhận đã thành công ở version 12. Sau đó đơn hàng chuyển tiếp sang một trạng thái khác. Retry lệnh cũ có thể trả receipt thành công của chính lệnh đó, không phải một lần xác nhận mới và cũng không có nghĩa đơn hàng hiện vẫn ở version 12.
+A confirmation command succeeded at version 12. Later, the order transitions to another state. Retrying the old command may return the success receipt of that specific command—not a new confirmation, nor does it mean the order is still at version 12.
 
-Client cần phân biệt thông tin về kết quả lệnh với snapshot hiện tại. Nếu cần hiển thị trạng thái hiện tại, phải đọc qua API tương ứng với quyền hiện tại.
+Clients must distinguish command outcome information from the current snapshot. To display current state, read via the appropriate API under current permissions.
 
-### 9.3. Công bố rõ có lưu kết quả từ chối hay không
+### 9.3. Explicitly document whether rejection results are stored
 
-Hai hợp đồng có thể dẫn tới hành vi khác nhau sau khi điều kiện nghiệp vụ thay đổi:
+Two contracts can lead to different behavior after business conditions change:
 
-- **Lưu kết quả từ chối như một kết quả cuối của lệnh:** retry cùng key và payload có thể nhận lại từ chối cũ. Sau một lần từ chối chắc chắn chưa áp dụng, người dùng có thể cần tạo ý định mới theo quy tắc của sản phẩm.
-- **Cho phép đánh giá lại một số từ chối phụ thuộc trạng thái:** sau khi đã có phê duyệt, cùng lệnh có thể được đánh giá lại. Cần quy định rõ điều kiện, cách ràng buộc fingerprint, thời hạn và xử lý đồng thời.
+- **Store the rejection as a final command outcome:** retrying with the same key and payload may return the stored rejection. After a rejection confirmed not to have been applied, the user may need to create a new intent per product rules.
+- **Allow re-evaluating certain state-dependent rejections:** once approval is granted, the same command may be re-evaluated. Conditions, fingerprint binding, expiration, and concurrency handling must be clearly specified.
 
-Không trộn hai cách một cách ngẫu nhiên giữa các endpoint. Nếu lưu receipt từ chối, phải thiết kế cách lưu bền vững sau khi rollback nghiệp vụ và không nhầm nó với receipt thành công. Nếu không lưu hoặc không giữ ràng buộc key sau từ chối, phải công bố giới hạn bảo đảm về việc nhận diện payload đã từng bị từ chối.
+Do not mix the two approaches randomly across endpoints. If storing rejection receipts, design durable persistence across business rollbacks and do not confuse them with success receipts. If not storing them or not retaining key bindings after rejection, publish the guarantee boundaries for recognizing previously rejected payloads.
 
-Dù dùng cách nào, mỗi lần truy cập kết quả vẫn phải kiểm tra quyền hiện tại. Một rejection hoặc approval trong quá khứ không trở thành quyền vĩnh viễn của người gọi.
+Whichever approach is used, every access to a result must still check current permissions. A past rejection or approval does not become a permanent privilege for the caller.
 
-## 10. Khi kết quả chưa xác định hoặc đang xử lý
+## 10. When outcomes are undetermined or in progress
 
-Giả sử server đã gửi yêu cầu thanh toán tới hệ thống ngoài, sau đó mất kết nối trước khi biết kết quả. Phản hồi an toàn cho người có quyền có thể mang cấu trúc:
+Suppose the server sent a payment request to an external system and then lost connectivity before learning the outcome. A safe response for an authorized caller might be structured as:
 
 ```json
 {
   "code": "EXECUTION_STATE_UNKNOWN",
-  "message": "Chưa xác định được kết quả của lệnh. Hãy kiểm tra trạng thái trước khi gửi lệnh mới.",
+  "message": "The outcome of the command could not be determined. Check status before submitting a new command.",
   "requestOutcome": "UNRESOLVED",
   "operationState": "UNKNOWN",
   "operationId": "op-4c7e",
@@ -312,79 +312,79 @@ Giả sử server đã gửi yêu cầu thanh toán tới hệ thống ngoài, s
 }
 ```
 
-Chỉ cung cấp `operationId` khi hệ thống đã có tham chiếu đủ bền vững để tra cứu. Endpoint trạng thái phải kiểm tra tenant, tác nhân và quyền với lệnh; biết mã lệnh không đủ để đọc kết quả.
+Only provide `operationId` when the system has a reference durable enough to look up. The status endpoint must verify tenant, actor, and permissions on the command; knowing the command ID is not enough to read the outcome.
 
-Nếu công việc đã được tiếp nhận rõ ràng và còn đang chạy, phản hồi cần thể hiện trạng thái chờ, kèm cơ chế theo dõi phù hợp. Không dùng “đang xử lý” để che việc hệ thống thực sự không biết lệnh có tồn tại hoặc đã được tiếp nhận hay chưa.
+If work was clearly accepted and is still running, the response should indicate a pending state along with a suitable tracking mechanism. Do not use “in progress” to mask the fact that the system actually does not know whether the command exists or was accepted.
 
-Việc tra cứu có thể tiếp tục trả trạng thái chưa rõ cho đến khi đối soát xong. Client không nên xem “chưa có kết quả trong projection” là “chắc chắn chưa thực hiện”, nhất là khi nguồn trạng thái cập nhật chậm.
+Lookups may continue returning an unknown state until reconciliation finishes. Clients should not treat “no result yet in the projection” as “definitely not executed,” especially when state projections update asynchronously.
 
-Trong quy trình có bù trừ, cần phân biệt đang bù trừ với đã khôi phục trạng thái theo cam kết. Một phản hồi từ chối cuối cùng không được xóa dấu vết rằng trước đó đã có tác động bên ngoài.
+In workflows with compensation, distinguish compensating from having restored state per commitment. A final rejection response must not erase the trace that external side effects previously occurred.
 
-## 11. Hành vi client và dấu vết quan sát
+## 11. Client behavior and observability
 
-### 11.1. Client xử lý theo mã và trạng thái, không theo câu chữ
+### 11.1. Clients branch on codes and states, not prose
 
-Thông báo tiếng Việt có thể thay đổi để dễ hiểu hơn mà không làm đổi ý nghĩa mã lỗi. Client nên phân nhánh theo `code`, `requestOutcome` và các trường đã công bố, không kiểm tra xem message có chứa từ “phê duyệt” hay không.
+Human-readable messages may be reworded for clarity without changing error code semantics. Clients should branch on `code`, `requestOutcome`, and documented fields—not check whether the message contains the word “approval.”
 
-Các hành vi cần tránh:
+Behaviors to avoid:
 
-- Tự sửa giá, hạn mức hoặc cờ phê duyệt để gửi lại cho qua lỗi.
-- Tự tăng expected version mà không đọc và xem lại trạng thái mới.
-- Đổi idempotency key mỗi lần gặp timeout.
-- Coi việc nút đã bị vô hiệu hóa là đủ để ngăn gửi trùng.
-- Xóa trạng thái thành công hiện tại chỉ vì một response từ request cũ đến muộn.
+- Automatically altering price, limits, or approval flags and resending to get past an error.
+- Automatically incrementing expected version without reading and reviewing the new state.
+- Changing the idempotency key on every timeout.
+- Assuming a disabled button is sufficient to prevent duplicate submissions.
+- Clearing the current success state just because a late response from an older request arrives.
 
-Giao diện nên liên kết phản hồi với đúng lượt thao tác và lệnh tương ứng. Nếu response đến lệch thứ tự, cần tránh để lỗi của một lần thử cũ ghi đè kết quả mới hơn. Khi chưa rõ kết quả, hiển thị tình trạng chờ kiểm tra thay vì mời người dùng bấm thanh toán lại.
+The UI should correlate responses with the exact user action and command. If responses arrive out of order, prevent an older attempt's error from overwriting a newer outcome. When an outcome is unknown, display a pending-check status rather than inviting the user to click pay again.
 
-### 11.2. Ghi đủ dữ liệu điều tra, tránh sao chép dữ liệu nhạy cảm
+### 11.2. Record enough investigation data without duplicating sensitive data
 
-Dấu vết nội bộ có thể gồm mã quyết định, correlation ID, tác nhân tin cậy, tenant, hành động, reason nội bộ, phiên bản quy tắc và trạng thái transaction đã biết. Chỉ lưu tham chiếu đối tượng và chi tiết cần thiết theo quyền và chính sách lưu trữ.
+Internal traces may include decision code, correlation ID, trusted actor, tenant, action, internal reason, rule version, and known transaction state. Only store object references and details necessary under authorization and retention policies.
 
-Không ghi nguyên token, cookie, stack trace vào response. Không sao chép toàn bộ body vào log chỉ vì request bị từ chối. Nội dung reason tự nhập cần được xử lý có cấu trúc để tránh giả mạo dòng log hoặc đưa dữ liệu không cần thiết vào hệ thống quan sát.
+Do not put raw tokens, cookies, or stack traces into responses. Do not dump the entire request body into logs merely because a request was rejected. Free-form reason inputs must be handled structurally to avoid log injection or polluting observability systems with unnecessary data.
 
-Một từ chối nghiệp vụ bình thường không nhất thiết là sự cố mức cao. Tuy nhiên, chuỗi request liên tục thử bỏ qua phê duyệt, đổi đối tượng hoặc xung đột idempotency có thể cần cảnh báo. Metric dùng mã reason hữu hạn; dữ liệu định danh phục vụ điều tra nằm trong kho log hoặc audit được phân quyền phù hợp.
+A normal business rejection is not necessarily a high-severity incident. However, a sustained sequence of requests trying to bypass approvals, switch target objects, or trigger idempotency conflicts may warrant alerting. Metrics should use a finite set of reason codes; identifying data for investigation belongs in appropriately access-controlled logs or audit stores.
 
-Việc ghi nhận denied phải phản ánh quyết định thực sự, còn thành công phải phản ánh đúng ranh giới commit. Không ghi sự kiện nghiệp vụ thành công chỉ vì handler đã tạo một response dự kiến trước khi transaction hoàn tất.
+Denied records must reflect actual decisions, and successes must reflect actual commit boundaries. Do not log a business success event merely because a handler prepared an intended response before the transaction completed.
 
-## 12. Kiểm thử hợp đồng phản hồi cùng kịch bản lạm dụng
+## 12. Testing response contracts alongside abuse scenarios
 
-Kiểm thử cần quan sát response và cả dữ liệu, receipt, sự kiện, outbox hoặc tác động bên ngoài. Response đẹp nhưng trạng thái đã bị sửa trái phép vẫn là một lỗi bảo mật.
+Tests must inspect the response as well as database state, receipts, events, outbox, or external side effects. A clean response paired with unauthorized state modification is still a security vulnerability.
 
-| Kịch bản | Kỳ vọng phản hồi | Điều phải kiểm chứng ở hệ thống |
+| Scenario | Response expectation | What must be verified in the system |
 | --- | --- | --- |
-| Chưa phê duyệt nhưng gọi xác nhận | Mã phê duyệt cần thiết, không hướng dẫn bỏ bước | Không xác nhận, không có outbox thực thi trái phép |
-| Sửa giá từ client | Mã báo giá không được chấp nhận | Máy chủ không dùng giá tùy ý |
-| Truy cập đối tượng khác tenant | Hình chiếu không tiết lộ ngoài quyền | Không lộ giá, trạng thái, phiên bản hoặc người duyệt |
-| Biết ID nhưng không có quyền hành động | Từ chối theo hợp đồng | ID không trở thành quyền truy cập |
-| Hai lệnh cùng expected version | Một lệnh thắng, lệnh còn lại xung đột | Không ghi đè thay đổi mới; response khớp kết quả commit |
-| Guard từ chối sau một thay đổi tạm trong transaction | Chỉ tuyên bố chưa áp dụng khi rollback đã được xác nhận | Không để lại thay đổi nghiệp vụ một phần |
-| Lỗi xảy ra lúc commit | Lỗi kỹ thuật hoặc chưa xác định theo căn cứ | Không trả thành công trước commit, không đoán rollback |
-| Mất response sau commit | Retry trả kết quả cũ theo quyền hiện tại | Không tạo tác động lần hai |
-| Cùng key nhưng đổi payload | Xung đột idempotency, không lộ payload gốc | Không thực hiện nội dung mới dưới khóa đã ràng buộc |
-| Quyền bị thu hồi trước retry | Không trả dữ liệu ngoài quyền | Receipt không cấp lại quyền cũ |
-| Điều kiện đổi sau một rejection | Hành vi đúng chính sách lưu hoặc đánh giá lại rejection | Không có khác biệt ngầm giữa tài liệu và thực thi |
-| Timeout sau khi gửi lệnh ra ngoài | Không tuyên bố NOT_APPLIED khi chưa đối soát | Có đường tra cứu và chống lặp phù hợp |
-| Job chỉ mới vào hàng đợi | Trạng thái chờ, không giả thành công cuối | Operation ID tra cứu được trong quyền hiện tại |
-| Batch có kết quả từng phần | Kết quả từng phần tử rõ ràng | Không báo cả batch chưa áp dụng khi đã có phần commit |
-| Exception chứa SQL hoặc dữ liệu nhạy cảm | Phản hồi công khai đã lọc | Không serialize nguyên exception hoặc entity |
-| Chuyển ngôn ngữ message | Mã và ý nghĩa phục hồi giữ nguyên | Client không phụ thuộc câu chữ |
-| Response cũ đến sau response mới | Giao diện gắn đúng lượt thao tác | Không hướng người dùng thực hiện lại lệnh đã hoàn tất |
-| Người không có quyền tra cứu operation | Phản hồi an toàn theo chính sách công bố | Không lộ kết quả qua endpoint trạng thái |
+| Calling confirm without approval | Approval-required code, no guidance to skip steps | Not confirmed; no unauthorized execution outbox |
+| Tampering with price from client | Quote-not-accepted code | Server does not use arbitrary client price |
+| Accessing another tenant's object | Projection discloses nothing out of scope | Does not leak price, state, version, or approver |
+| Knowing an ID without action permission | Rejected per contract | Knowing the ID does not become access permission |
+| Two commands with the same expected version | One wins, the other conflicts | Newer change not overwritten; response matches commit result |
+| Guard rejects after temporary changes in transaction | Claim not applied only when rollback is confirmed | No partial business changes left behind |
+| Error occurs at commit | Technical failure or undetermined based on evidence | No success before commit; do not guess rollback |
+| Response lost after commit | Retry replays prior result per current permissions | No second side effect created |
+| Same key, changed payload | Idempotency conflict, original payload not leaked | New content not executed under the bound key |
+| Permissions revoked before retry | No out-of-scope data returned | Receipt does not re-grant old permissions |
+| Conditions change after a rejection | Behavior matches policy for storing or re-evaluating rejections | No silent discrepancy between documentation and execution |
+| Timeout after sending external instruction | Do not claim `NOT_APPLIED` before reconciliation | Suitable lookup path and anti-duplication in place |
+| Job only enqueued | Pending state, not faked final success | Operation ID can be queried under current permissions |
+| Batch with partial outcomes | Clear per-item outcomes | Do not report whole batch not applied when part committed |
+| Exception contains SQL or sensitive data | Filtered public response | Raw exception or entity not serialized |
+| Switching message language | Codes and recovery semantics stay unchanged | Client does not depend on wording |
+| Old response arrives after newer response | UI binds to the right operation attempt | Does not prompt user to re-run a completed command |
+| Unauthorized user looks up operation | Safe response per disclosure policy | Outcome not leaked via status endpoint |
 
-Các kiểm thử transaction cần đi qua ranh giới thực tế đang dùng. Chỉ gọi trực tiếp một hàm rồi giả định annotation sẽ rollback hoặc commit đúng có thể bỏ sót lỗi ở proxy, callback và thời điểm dựng response.
+Transaction tests must cross the actual transaction boundaries in use. Calling a method directly and assuming an annotation will roll back or commit properly can miss bugs in proxies, callbacks, and response-building timing.
 
-Với fault injection, đặt lỗi tại các mốc cụ thể: trước commit, trong lúc chưa biết kết quả commit, sau commit nhưng trước khi gửi response, và sau khi tác động ngoài đã được tiếp nhận. Các mốc này có ngữ nghĩa khác nhau, không nên bị gom thành một tình huống “server error”.
+With fault injection, place failures at specific points: before commit, while commit outcome is unknown, after commit before sending the response, and after external side effects have been accepted. These points carry distinct semantics and should not be collapsed into a single “server error” case.
 
-## 13. Tiêu chí hoàn thành một thiết kế phản hồi
+## 13. Completion criteria for a response design
 
-Một hợp đồng từ chối nghiệp vụ cần trả lời được:
+A business rejection contract should answer:
 
-- Mã nào biểu diễn quy tắc bị từ chối, mã nào là lỗi kỹ thuật và mã nào là kết quả chưa xác định?
-- Phản hồi nói về lượt request hiện tại hay trạng thái thực thi của một lệnh đã có định danh?
-- Căn cứ nào cho phép tuyên bố chưa áp dụng hoặc đã commit?
-- Người gọi được phép biết những lý do và chi tiết nào của đối tượng?
-- Client cần đọc lại trạng thái, xin phê duyệt, kiểm tra lệnh cũ hay thực hiện một ý định mới?
-- Retry cùng key, khác payload và rejection được lưu có hành vi nhất quán không?
-- Transaction, outbox, receipt và dấu vết quan sát có khớp với điều response khẳng định không?
+- Which codes represent rejected rules, which represent technical failures, and which represent undetermined outcomes?
+- Does the response speak to the current request attempt or the execution state of an identified command?
+- What evidence justifies claiming not applied or committed?
+- Which reasons and object details is the caller permitted to know?
+- Should the client refresh state, request approval, check the old command, or form a new intent?
+- Do retries with the same key, different payloads, and stored rejections behave consistently?
+- Do transactions, outbox, receipts, and observability traces match what the response asserts?
 
-Một phản hồi từ chối đúng nghĩa giúp người dùng sửa được điều kiện hợp lệ, giúp client tránh tạo tác động trùng và giúp người vận hành điều tra bằng chứng thực tế. Cam kết đó chỉ đáng tin khi được bảo đảm bởi quyền theo đối tượng, invariant, state machine và ranh giới transaction của chính nghiệp vụ.
+A proper rejection response helps users fix valid conditions, helps clients avoid duplicate effects, and helps operators investigate with real evidence. That commitment is only trustworthy when backed by object-level authorization, invariants, state machines, and the business's own transaction boundaries.

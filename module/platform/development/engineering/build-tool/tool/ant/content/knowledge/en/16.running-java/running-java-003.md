@@ -1,50 +1,50 @@
-# Phân biệt JVM của Ant và JVM ứng dụng với fork
+# Distinguishing Ant's JVM and the Application JVM with `fork`
 
-Apache Ant là một ứng dụng Java. Khi chạy `ant build`, chính Ant đang hoạt động bên trong một JVM. Trong buildfile, task `<java>` có thể gọi phương thức `main()` của một lớp Java. Câu hỏi quan trọng là lớp ứng dụng đó chạy ngay trong JVM đang chạy Ant hay được khởi động trong một JVM riêng.
+Apache Ant is itself a Java application. When you run `ant build`, Ant itself is operating inside a JVM. In a buildfile, the `<java>` task can invoke the `main()` method of a Java class. The key question is whether that application class runs inside the JVM currently running Ant or is launched in a separate JVM.
 
-Thuộc tính `fork` của task `<java>` quyết định lựa chọn này. Mặc định `fork="false"`: Ant thực thi lớp Java trong cùng tiến trình JVM với Ant. Khi đặt `fork="true"`, Ant khởi chạy một tiến trình Java con, có JVM riêng cho ứng dụng. Hai chế độ ảnh hưởng đến bộ nhớ, system properties, classpath, tùy chọn JVM, khả năng cô lập lỗi và cách build chờ chương trình kết thúc.
+The `fork` attribute of the `<java>` task determines this choice. By default, `fork="false"`: Ant executes the Java class in the same JVM process as Ant. When `fork="true"` is set, Ant launches a child Java process with its own JVM for the application. The two modes affect memory, system properties, classpath, JVM options, error isolation, and how the build waits for the program to finish.
 
-## 1. Hai JVM trong một quy trình build
+## 1. Two JVMs in a Build Process
 
-Khi Ant chạy, có một JVM điều khiển toàn bộ build:
+When Ant runs, a single JVM controls the entire build:
 
 ```text
 ant build
    |
    v
-JVM của Ant
+Ant's JVM
    |
-   +-- đọc build.xml
-   +-- chạy target
-   +-- thực thi task javac, copy, jar, ...
-   +-- thực thi task java
+   +-- reads build.xml
+   +-- runs targets
+   +-- executes javac, copy, jar, ... tasks
+   +-- executes java task
 ```
 
-Task `<java>` có hai cách thực thi lớp ứng dụng:
+The `<java>` task has two ways to execute an application class:
 
-**Không fork (`fork="false"`)**: mã `main()` được gọi trong tiến trình đang chạy Ant. Không có JVM ứng dụng thứ hai.
+**Without forking (`fork="false"`)**: `main()` code is invoked inside the process running Ant. There is no second application JVM.
 
 ```text
-Tiến trình Ant
-└── JVM của Ant
-    ├── Ant runtime và các task
-    └── lớp ứng dụng được gọi bởi task <java>
+Ant Process
+└── Ant's JVM
+    ├── Ant runtime and tasks
+    └── application class invoked by the <java> task
 ```
 
-**Có fork (`fork="true"`)**: Ant tạo một tiến trình Java con. Tiến trình con có heap, runtime và vòng đời riêng.
+**With forking (`fork="true"`)**: Ant spawns a child Java process. The child process has its own heap, runtime, and lifecycle.
 
 ```text
-Tiến trình Ant                         Tiến trình Java con
-└── JVM của Ant  -- khởi chạy ------>  └── JVM ứng dụng
-    ├── điều phối build                    └── gọi main()
-    └── chờ kết quả (mặc định)                 └── thoát khi hoàn tất
+Ant Process                            Child Java Process
+└── Ant's JVM  -- launches --------->  └── Application JVM
+    ├── orchestrates build                 └── calls main()
+    └── waits for result (default)             └── exits when done
 ```
 
-Trong cả hai trường hợp, `<java>` vẫn là task do Ant điều khiển. Khác biệt nằm ở ranh giới tiến trình và JVM dùng để chạy lớp ứng dụng.
+In both cases, `<java>` remains a task controlled by Ant. The difference lies in the process boundary and the JVM used to execute the application class.
 
-## 2. Chạy trong JVM của Ant với fork=false
+## 2. Running in Ant's JVM with `fork=false`
 
-Khi `fork` không được bật, Ant gọi lớp ứng dụng trong JVM hiện tại. Đây là giá trị mặc định, nhưng có thể ghi rõ `fork="false"` để người đọc buildfile hiểu chủ đích:
+When `fork` is not enabled, Ant invokes the application class in the current JVM. This is the default value, though you can write `fork="false"` explicitly to make the intent clear to readers of the buildfile:
 
 ```xml
 <target name="run-in-process" depends="compile">
@@ -61,25 +61,25 @@ Khi `fork` không được bật, Ant gọi lớp ứng dụng trong JVM hiện 
 </target>
 ```
 
-Task gọi `com.example.app.Main.main()` với hai tham số ứng dụng `--profile` và `development`. Classpath lồng bên trong giúp Ant tìm lớp chính và các lớp mà ứng dụng cần.
+The task calls `com.example.app.Main.main()` with two application arguments, `--profile` and `development`. The nested classpath helps Ant locate the main class and the classes needed by the application.
 
-Do chạy trong cùng tiến trình, ứng dụng không có heap JVM độc lập. Các trạng thái cấp tiến trình như system properties, default locale, default timezone, luồng, shutdown hooks và một số thiết lập toàn cục có thể ảnh hưởng tới Ant hoặc các task chạy sau đó. Việc nạp lớp có thể dùng classloader riêng của Ant, nhưng classloader riêng không tạo ra ranh giới tiến trình.
+Because it runs in the same process, the application does not have an independent JVM heap. Process-level state such as system properties, default locale, default timezone, threads, shutdown hooks, and certain global settings can affect Ant or subsequent tasks. Class loading may use Ant's own classloader, but a separate classloader does not create a process boundary.
 
-Chế độ này phù hợp với chương trình nhỏ, tác vụ kết thúc nhanh và mã ứng dụng được thiết kế để chạy an toàn bên trong JVM của công cụ build. Nó cũng tránh chi phí khởi động một tiến trình Java mới.
+This mode suits small programs, short-lived tasks, and application code designed to run safely inside the build tool's JVM. It also avoids the overhead of starting a new Java process.
 
-### Những giới hạn cần nhớ
+### Limitations to Keep in Mind
 
-- Không thể chọn một executable Java khác cho riêng ứng dụng vì ứng dụng đang dùng JVM đã khởi chạy Ant.
-- Không thể cấp một heap riêng bằng `maxmemory` cho ứng dụng.
-- Các tùy chọn khởi động JVM như `jvmarg` không có ý nghĩa như khi tạo JVM con.
-- Lỗi làm thay đổi trạng thái toàn cục của tiến trình có thể ảnh hưởng đến các task tiếp theo.
-- Một ứng dụng chạy vô hạn hoặc giữ các luồng không daemon có thể làm tiến trình Ant không kết thúc như mong đợi.
+- You cannot select a different Java executable solely for the application because it uses the JVM that launched Ant.
+- You cannot allocate a separate heap for the application using `maxmemory`.
+- JVM startup options such as `jvmarg` do not apply the way they do when creating a child JVM.
+- Bugs that mutate global process state can affect subsequent tasks.
+- An application that runs indefinitely or keeps non-daemon threads alive can prevent the Ant process from exiting as expected.
 
-Đặc biệt, tránh viết chương trình chạy in-process có hành vi kết thúc cả tiến trình như `System.exit()` hoặc thay đổi các thiết lập toàn cục mà không khôi phục. Đây là JVM đang phục vụ cả Ant, không phải một runtime riêng chỉ thuộc ứng dụng.
+In particular, avoid writing in-process programs that terminate the entire process, such as calling `System.exit()`, or modify global settings without restoring them. This JVM serves all of Ant, not a private runtime belonging only to the application.
 
-## 3. Chạy trong JVM riêng với fork=true
+## 3. Running in a Separate JVM with `fork=true`
 
-Khi bật `fork="true"`, Ant khởi chạy một tiến trình Java mới để thực thi lớp ứng dụng:
+When `fork="true"` is enabled, Ant launches a new Java process to execute the application class:
 
 ```xml
 <target name="run-forked" depends="compile">
@@ -105,32 +105,32 @@ Khi bật `fork="true"`, Ant khởi chạy một tiến trình Java mới để 
 </target>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `fork="true"` yêu cầu Ant tạo JVM ứng dụng riêng.
-- `maxmemory="512m"` đặt giới hạn heap tối đa cho JVM con.
-- `<jvmarg>` truyền tùy chọn khởi động cho executable Java, ở đây đặt heap ban đầu.
-- `<sysproperty>` thiết lập system property cho tiến trình ứng dụng.
-- `<classpath>` cung cấp lớp đã biên dịch và thư viện cần thiết.
-- `<arg>` truyền đối số cho phương thức `main()`.
-- `timeout="60000"` đặt thời gian chờ tối đa là 60.000 mili giây cho tiến trình được fork.
-- `failonerror="true"` yêu cầu build thất bại nếu chương trình kết thúc với mã thoát khác 0.
+- `fork="true"` instructs Ant to create a separate application JVM.
+- `maxmemory="512m"` sets the maximum heap limit for the child JVM.
+- `<jvmarg>` passes startup options to the Java executable, here setting the initial heap.
+- `<sysproperty>` sets a system property for the application process.
+- `<classpath>` supplies compiled classes and required libraries.
+- `<arg>` passes arguments to the `main()` method.
+- `timeout="60000"` sets a maximum wait time of 60,000 milliseconds for the forked process.
+- `failonerror="true"` instructs the build to fail if the program exits with a non-zero code.
 
-Ant thường chờ tiến trình con kết thúc rồi mới tiếp tục target. Sau khi chương trình hoàn tất, Ant có thể xử lý mã thoát và quyết định build tiếp tục hay thất bại theo cấu hình.
+Ant normally waits for the child process to finish before continuing the target. After the program completes, Ant can inspect the exit code and decide whether the build continues or fails according to the configuration.
 
-## 4. Phân biệt đối số ứng dụng, JVM argument và system property
+## 4. Distinguishing Application Arguments, JVM Arguments, and System Properties
 
-Trong task `<java>`, các phần tử lồng nhau có ý nghĩa khác nhau. Đặt nhầm giá trị vào sai phần tử là lỗi cấu hình phổ biến.
+Within the `<java>` task, nested elements have distinct meanings. Placing a value in the wrong element is a common configuration error.
 
-| Thành phần | Nơi nhận giá trị | Ví dụ |
+| Element | Where the Value Goes | Example |
 |---|---|---|
-| `<arg>` | Đối số của `main(String[] args)` | `--port`, `8081` |
-| `<jvmarg>` | Tùy chọn khởi động JVM con | `-Xms128m`, `-Xmx512m` |
-| `<sysproperty>` | System property của ứng dụng | `app.profile=production` |
-| `<env>` | Biến môi trường của tiến trình con | `APP_REGION=ap-southeast-1` |
-| `<classpath>` | Lớp và thư viện ứng dụng cần nạp | `build/classes`, `lib/*.jar` |
+| `<arg>` | Arguments of `main(String[] args)` | `--port`, `8081` |
+| `<jvmarg>` | Child JVM startup options | `-Xms128m`, `-Xmx512m` |
+| `<sysproperty>` | Application system properties | `app.profile=production` |
+| `<env>` | Child process environment variables | `APP_REGION=ap-southeast-1` |
+| `<classpath>` | Application classes and libraries to load | `build/classes`, `lib/*.jar` |
 
-Ví dụ truyền đủ các loại giá trị:
+Example passing all types of values:
 
 ```xml
 <java classname="com.example.app.Main" fork="true">
@@ -146,7 +146,7 @@ Ví dụ truyền đủ các loại giá trị:
 </java>
 ```
 
-Trong lớp Java, có thể đọc dữ liệu theo cách tương ứng:
+In the Java class, you can read the data accordingly:
 
 ```java
 public class Main {
@@ -161,15 +161,15 @@ public class Main {
 }
 ```
 
-`System.getProperty()` đọc system property được truyền bằng `<sysproperty>`; `System.getenv()` đọc biến môi trường được truyền bằng `<env>`; còn `args` nhận các giá trị từ `<arg>`. Những giá trị này không thể thay thế lẫn nhau.
+`System.getProperty()` reads system properties passed via `<sysproperty>`; `System.getenv()` reads environment variables passed via `<env>`; and `args` receives values from `<arg>`. These values are not interchangeable.
 
-## 5. Classpath trong hai chế độ
+## 5. Classpath in Both Modes
 
-Ứng dụng cần classpath để tìm lớp chính và các dependency. Task `<java>` cho phép khai báo classpath bằng thuộc tính `classpath`, `classpathref` hoặc nested element `<classpath>`.
+An application needs a classpath to locate its main class and dependencies. The `<java>` task lets you declare the classpath via the `classpath` attribute, `classpathref` attribute, or nested `<classpath>` element.
 
-Khi `fork="false"`, Ant sử dụng cơ chế classloader trong tiến trình hiện tại để nạp lớp ứng dụng và các lớp phụ thuộc. Khi `fork="true"`, classpath được truyền cho tiến trình Java con. Trong cả hai chế độ, classpath phải chứa lớp chính và các thư viện mà chương trình cần.
+When `fork="false"`, Ant uses its classloader mechanism in the current process to load the application class and dependent classes. When `fork="true"`, the classpath is passed to the child Java process. In both modes, the classpath must contain the main class and the libraries the program requires.
 
-Ví dụ dùng một Path có thể tái sử dụng:
+Example using a reusable Path:
 
 ```xml
 <path id="application.classpath">
@@ -193,11 +193,11 @@ Ví dụ dùng một Path có thể tái sử dụng:
 </target>
 ```
 
-Việc dùng chung Path giúp hai target sử dụng cùng một tập thư viện, trong khi vẫn có thể chọn ranh giới JVM theo nhu cầu. Nếu ứng dụng cần dependency khác với Ant hoặc thư viện task của Ant, nên khai báo rõ classpath ứng dụng thay vì dựa vào classpath nội bộ của công cụ build.
+Sharing a Path allows both targets to use the same set of libraries while still choosing the JVM boundary as needed. If the application requires dependencies different from Ant or Ant task libraries, declare the application classpath explicitly rather than relying on the build tool's internal classpath.
 
-## 6. Chọn executable và cấu hình JVM con
+## 6. Selecting the Executable and Configuring the Child JVM
 
-Khi fork, có thể chỉ định executable Java bằng thuộc tính `jvm`. Nếu không chỉ định, Ant sử dụng Java executable phù hợp với runtime đang chạy Ant theo cơ chế mặc định của nó.
+When forking, you can specify the Java executable using the `jvm` attribute. If omitted, Ant uses the Java executable matching the runtime currently running Ant according to its default mechanism.
 
 ```xml
 <property environment="env" />
@@ -214,28 +214,28 @@ Khi fork, có thể chỉ định executable Java bằng thuộc tính `jvm`. N�
 </target>
 ```
 
-Đường dẫn executable trong ví dụ minh họa môi trường Unix-like. Trên Windows, Java executable thường là `java.exe` trong thư mục `bin`; nên cấu hình đường dẫn phù hợp với hệ điều hành hoặc dùng mặc định khi không cần chọn runtime riêng.
+The executable path in the example illustrates a Unix-like environment. On Windows, the Java executable is typically `java.exe` in the `bin` directory; configure the path to match the operating system or use the default when a separate runtime is not needed.
 
-Một số thuộc tính và phần tử có ý nghĩa khi tạo tiến trình mới:
+Several attributes and elements are meaningful when creating a new process:
 
-| Cấu hình | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| `jvm` | Chọn executable Java được gọi |
-| `maxmemory` | Đặt giới hạn heap tối đa |
-| `<jvmarg>` | Truyền tùy chọn JVM như heap, GC hoặc system property dạng JVM option |
-| `clonevm` | Yêu cầu JVM con kế thừa các thiết lập VM phù hợp từ JVM đang chạy Ant |
-| `timeout` | Giới hạn thời gian chờ tiến trình con |
-| `newenvironment` và `<env>` | Kiểm soát môi trường biến của tiến trình con |
+| `jvm` | Selects the Java executable to invoke |
+| `maxmemory` | Sets the maximum heap limit |
+| `<jvmarg>` | Passes JVM options such as heap, GC, or JVM-style system properties |
+| `clonevm` | Instructs the child JVM to inherit appropriate VM settings from Ant's running JVM |
+| `timeout` | Limits the wait time for the child process |
+| `newenvironment` and `<env>` | Controls environment variables of the child process |
 
-`clonevm` không có nghĩa là chia sẻ cùng một heap hay biến static với Ant. Nó sao chép một số thiết lập khởi chạy sang JVM mới; tiến trình con vẫn có bộ nhớ và vòng đời độc lập. Khi cần kiểm soát rõ ràng, khai báo trực tiếp các `jvmarg`, `sysproperty` và biến môi trường cần thiết.
+`clonevm` does not mean sharing the same heap or static variables with Ant. It copies certain startup settings to the new JVM; the child process still has independent memory and lifecycle. When explicit control is needed, declare the required `jvmarg`, `sysproperty`, and environment variables directly.
 
-## 7. System properties và trạng thái toàn cục
+## 7. System Properties and Global State
 
-System properties là các cặp khóa-giá trị trong đối tượng `System`, ví dụ `user.timezone`, `file.encoding` hoặc property do ứng dụng tự định nghĩa.
+System properties are key-value pairs in the `System` object, such as `user.timezone`, `file.encoding`, or application-defined properties.
 
-Khi ứng dụng chạy in-process, nó dùng cùng tiến trình JVM với Ant. Những thay đổi vào trạng thái toàn cục của JVM có thể tác động đến các task khác chạy sau đó. Khi ứng dụng chạy forked, các system properties của tiến trình con tách biệt với tiến trình Ant; thay đổi trong JVM con không làm thay đổi trực tiếp `System.getProperties()` của JVM cha.
+When an application runs in-process, it shares the JVM process with Ant. Changes to the JVM's global state can impact other tasks running afterward. When an application runs forked, the child process's system properties are isolated from the Ant process; changes in the child JVM do not directly modify the parent JVM's `System.getProperties()`.
 
-Ví dụ đặt property riêng cho ứng dụng forked:
+Example setting dedicated properties for a forked application:
 
 ```xml
 <java classname="com.example.app.Main" fork="true">
@@ -245,11 +245,11 @@ Ví dụ đặt property riêng cho ứng dụng forked:
 </java>
 ```
 
-Điều này giúp ứng dụng chạy với cấu hình timezone riêng mà không cần thay đổi timezone mặc định của tiến trình Ant. Tuy nhiên, process isolation không cô lập các tài nguyên bên ngoài như file, database, socket hoặc dịch vụ mạng; hai tiến trình vẫn có thể cùng truy cập và thay đổi chúng.
+This allows the application to run with its own timezone configuration without altering the Ant process's default timezone. However, process isolation does not isolate external resources such as files, databases, sockets, or network services; both processes can still access and modify them concurrently.
 
-## 8. Mã thoát, timeout và vòng đời tiến trình
+## 8. Exit Codes, Timeouts, and Process Lifecycle
 
-Khi fork, task `<java>` có thể quan sát việc chương trình kết thúc và mã thoát của tiến trình con. `failonerror="true"` yêu cầu Ant đánh dấu build thất bại nếu ứng dụng trả về mã thoát khác 0.
+When forked, the `<java>` task can observe program termination and the child process's exit code. `failonerror="true"` instructs Ant to mark the build as failed if the application returns a non-zero exit code.
 
 ```xml
 <java classname="com.example.batch.ImportMain"
@@ -261,9 +261,9 @@ Khi fork, task `<java>` có thể quan sát việc chương trình kết thúc v
 </java>
 ```
 
-Ở đây Ant chờ tối đa 300.000 mili giây (5 phút). Nếu chương trình không kết thúc trong khoảng thời gian đó, task xử lý timeout theo cơ chế của Ant và build không thể coi bước chạy là thành công bình thường.
+Here Ant waits up to 300,000 milliseconds (5 minutes). If the program does not finish within that time, the task handles the timeout according to Ant's mechanism and the build cannot treat the run step as a normal success.
 
-Nếu cần ghi lại mã thoát để xử lý tiếp, task hỗ trợ thuộc tính `resultproperty` trong những chế độ thực thi phù hợp:
+If you need to record the exit code for further processing, the task supports the `resultproperty` attribute in appropriate execution modes:
 
 ```xml
 <target name="run-check">
@@ -280,36 +280,36 @@ Nếu cần ghi lại mã thoát để xử lý tiếp, task hỗ trợ thuộc 
 </target>
 ```
 
-Khi dùng `resultproperty`, hãy thiết kế target dựa trên mã thoát và kiểm tra trường hợp property chưa được thiết lập. Nếu muốn build dừng ngay khi chương trình trả về lỗi, `failonerror="true"` thường rõ ràng hơn.
+When using `resultproperty`, design targets around the exit code and handle the case where the property is not set. If you want the build to stop immediately when the program returns an error, `failonerror="true"` is usually clearer.
 
-## 9. Khi nào chọn fork=false và fork=true?
+## 9. When to Choose `fork=false` vs `fork=true`?
 
-Việc chọn chế độ phụ thuộc vào mức độ độc lập mà chương trình cần so với Ant.
+Choosing the mode depends on the level of independence the program needs relative to Ant.
 
-| Tiêu chí | `fork="false"` | `fork="true"` |
+| Criterion | `fork="false"` | `fork="true"` |
 |---|---|---|
-| JVM thực thi | JVM đang chạy Ant | JVM mới của tiến trình con |
-| Heap | Dùng chung heap với Ant | Heap riêng, có thể cấu hình `maxmemory` |
-| System properties | Cùng phạm vi tiến trình | Riêng tiến trình con |
-| JVM executable | Không chọn riêng | Có thể chỉ định bằng `jvm` |
-| JVM arguments | Không khởi động JVM mới | Có thể truyền bằng `<jvmarg>` |
-| Cách ly lỗi và trạng thái runtime | Thấp hơn, có thể ảnh hưởng Ant | Tốt hơn ở cấp tiến trình |
-| Chi phí khởi chạy | Thấp hơn | Có chi phí tạo tiến trình/JVM |
-| Phù hợp với | Công việc nhỏ, nhanh, an toàn trong JVM hiện tại | Ứng dụng cần runtime, bộ nhớ hoặc trạng thái độc lập |
+| Executing JVM | JVM running Ant | New JVM in a child process |
+| Heap | Shares heap with Ant | Separate heap, configurable with `maxmemory` |
+| System properties | Same process scope | Isolated to child process |
+| JVM executable | Cannot choose separately | Can specify via `jvm` |
+| JVM arguments | Does not launch a new JVM | Can pass via `<jvmarg>` |
+| Error and runtime state isolation | Lower, can affect Ant | Better at the process level |
+| Startup overhead | Lower | Incurs process/JVM creation cost |
+| Suitable for | Small, fast tasks safe in the current JVM | Applications needing an independent runtime, memory, or state |
 
-Nên cân nhắc `fork="true"` khi:
+Consider `fork="true"` when:
 
-- Ứng dụng cần heap riêng hoặc tùy chọn GC riêng.
-- Cần chạy bằng một JDK/JRE khác với JVM của Ant.
-- Chương trình thay đổi system properties, locale, timezone hoặc trạng thái toàn cục.
-- Muốn kiểm soát mã thoát và timeout của một tiến trình ứng dụng.
-- Ứng dụng có vòng đời hoặc dependency dễ xung đột với runtime Ant.
+- The application needs its own heap or dedicated GC options.
+- It must run on a different JDK/JRE than Ant's JVM.
+- The program modifies system properties, locale, timezone, or global state.
+- You want to control the exit code and timeout of an application process.
+- The application has a lifecycle or dependencies that easily conflict with Ant's runtime.
 
-`fork="false"` phù hợp khi chương trình là tác vụ ngắn, không thay đổi trạng thái toàn cục và không cần JVM option riêng. Không nên bật fork chỉ theo thói quen nếu không cần ranh giới tiến trình, vì việc tạo JVM mới có chi phí thời gian và tài nguyên.
+`fork="false"` is suitable when the program is a short task, does not mutate global state, and does not require dedicated JVM options. Do not enable forking out of habit if a process boundary is unnecessary, since creating a new JVM has time and resource costs.
 
-## 10. Ví dụ buildfile với hai chế độ chạy
+## 10. Example Buildfile with Two Execution Modes
 
-Một dự án có thể định nghĩa hai target chạy cùng lớp chính theo hai chế độ. Target đầu chạy trong JVM của Ant; target thứ hai chạy trong tiến trình riêng:
+A project can define two targets running the same main class in two modes. The first target runs in Ant's JVM; the second runs in a separate process:
 
 ```xml
 <project name="java-fork-example" default="run-forked">
@@ -357,43 +357,43 @@ Một dự án có thể định nghĩa hai target chạy cùng lớp chính the
 </project>
 ```
 
-Cách gọi:
+Invocation:
 
 ```shell
-# Chạy lớp trong JVM của Ant
+# Run the class inside Ant's JVM
 ant run-in-process
 
-# Chạy lớp trong JVM riêng
+# Run the class in a separate JVM
 ant run-forked
 ```
 
-Hai target dùng cùng classpath và cùng lớp chính, nhưng truyền tham số và thiết lập runtime khác nhau. Đây là cách hữu ích để so sánh hành vi của ứng dụng khi chạy trong cùng tiến trình và khi chạy độc lập.
+Both targets use the same classpath and main class, but pass different arguments and runtime settings. This is a useful way to compare the application's behavior when running in-process versus running independently.
 
-## 11. Lỗi thường gặp khi dùng fork
+## 11. Common Errors When Using `fork`
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ứng dụng không nhận được `-Xmx` | Đang chạy với `fork="false"`; không có JVM mới để nhận JVM argument | Bật `fork="true"` rồi đặt `maxmemory` hoặc `<jvmarg>` |
-| Không tìm thấy lớp chính trong JVM con | Classpath không được khai báo hoặc đường dẫn không đúng | Kiểm tra `classpath`, `classpathref` và vị trí class output |
-| Ứng dụng chạy bằng JDK khác với dự kiến | Ant đang dùng executable mặc định | Chỉ định `jvm` tới Java executable cần dùng khi fork |
-| Thay đổi system property ảnh hưởng task sau | Ứng dụng chạy in-process trong JVM của Ant | Dùng fork để cô lập system properties hoặc khôi phục trạng thái sau khi chạy |
-| Build vẫn tiếp tục dù ứng dụng trả mã lỗi | `failonerror` đang tắt hoặc mã thoát được xử lý qua `resultproperty` | Bật `failonerror="true"` hoặc kiểm tra mã thoát rõ ràng |
-| Task chờ mãi không kết thúc | Ứng dụng không thoát hoặc có luồng giữ tiến trình sống | Dùng `timeout` khi fork và kiểm tra vòng đời luồng của ứng dụng |
-| Ứng dụng cần biến môi trường nhưng không thấy | Chưa khai báo `<env>` hoặc tiến trình con được cấu hình môi trường riêng | Kiểm tra `newenvironment` và khai báo các biến cần thiết |
-| Dùng fork nhưng kỳ vọng cô lập file hoặc database | Fork chỉ tạo ranh giới tiến trình/JVM | Quản lý riêng tài nguyên bên ngoài như file, cổng, database và dữ liệu dùng chung |
+| Application does not receive `-Xmx` | Running with `fork="false"`; no new JVM to receive JVM arguments | Enable `fork="true"` and set `maxmemory` or `<jvmarg>` |
+| Main class not found in child JVM | Classpath not declared or incorrect path | Check `classpath`, `classpathref`, and class output location |
+| Application runs with an unexpected JDK | Ant is using the default executable | Point `jvm` to the desired Java executable when forking |
+| System property changes affect subsequent tasks | Application runs in-process inside Ant's JVM | Use fork to isolate system properties or restore state after running |
+| Build continues even though application returns an error code | `failonerror` is disabled or exit code handled via `resultproperty` | Enable `failonerror="true"` or inspect the exit code explicitly |
+| Task waits indefinitely without finishing | Application does not exit or has threads keeping the process alive | Use `timeout` when forking and inspect the application's thread lifecycle |
+| Application needs an environment variable but does not see it | `<env>` not declared or child process configured with a clean environment | Check `newenvironment` and declare the needed variables |
+| Used fork expecting file or database isolation | Fork only creates a process/JVM boundary | Manage external resources such as files, ports, databases, and shared data separately |
 
-Khi debug, hãy xác định trước ứng dụng đang chạy in-process hay forked. Sau đó kiểm tra executable, classpath, JVM arguments, system properties, biến môi trường và mã thoát. Việc phân biệt rõ hai JVM giúp tránh tìm lỗi ở classpath khi nguyên nhân thực tế là tùy chọn JVM không được áp dụng.
+When debugging, first determine whether the application is running in-process or forked. Then check the executable, classpath, JVM arguments, system properties, environment variables, and exit code. Clearly distinguishing the two JVMs prevents wasting time debugging the classpath when the actual cause is an unapplied JVM option.
 
-## 12. Quy trình chọn và cấu hình fork
+## 12. Process for Choosing and Configuring `fork`
 
-Khi thêm task `<java>` vào buildfile, có thể tiến hành theo trình tự sau:
+When adding a `<java>` task to a buildfile, you can follow this sequence:
 
-1. Xác định ứng dụng có cần JVM riêng, heap riêng hoặc tùy chọn JVM riêng hay không.
-2. Nếu không cần, dùng `fork="false"` hoặc giữ mặc định và bảo đảm ứng dụng không can thiệp trạng thái toàn cục của Ant.
-3. Nếu cần cô lập tiến trình, đặt `fork="true"` và chọn executable qua `jvm` nếu runtime mặc định không phù hợp.
-4. Khai báo classpath ứng dụng rõ ràng, độc lập với classpath nội bộ của Ant.
-5. Đặt JVM option bằng `<jvmarg>`, system property bằng `<sysproperty>`, biến môi trường bằng `<env>` và đối số `main()` bằng `<arg>`.
-6. Với tiến trình forked, đặt timeout và chính sách mã thoát phù hợp với yêu cầu build.
-7. Chạy thử cả trường hợp thành công và thất bại để xác nhận Ant xử lý vòng đời ứng dụng đúng như mong đợi.
+1. Determine whether the application needs its own JVM, separate heap, or dedicated JVM options.
+2. If not needed, use `fork="false"` or keep the default and ensure the application does not interfere with Ant's global state.
+3. If process isolation is needed, set `fork="true"` and choose the executable via `jvm` if the default runtime is unsuitable.
+4. Declare the application classpath explicitly, independent of Ant's internal classpath.
+5. Set JVM options with `<jvmarg>`, system properties with `<sysproperty>`, environment variables with `<env>`, and `main()` arguments with `<arg>`.
+6. For forked processes, set a timeout and exit-code policy matching the build requirements.
+7. Test both success and failure cases to confirm Ant handles the application lifecycle as expected.
 
-`fork` xác định ứng dụng có dùng chung JVM với Ant hay chạy trong một JVM riêng. Khi chạy in-process, ứng dụng dùng chung trạng thái cấp tiến trình với công cụ build; khi fork, ứng dụng có heap, system properties và vòng đời riêng. Chọn đúng chế độ giúp build kiểm soát tài nguyên, cấu hình runtime và lỗi thực thi rõ ràng hơn.
+`fork` determines whether an application shares a JVM with Ant or runs in a separate JVM. When running in-process, the application shares process-level state with the build tool; when forked, the application has its own heap, system properties, and lifecycle. Choosing the right mode helps the build control resources, runtime configuration, and execution errors more clearly.

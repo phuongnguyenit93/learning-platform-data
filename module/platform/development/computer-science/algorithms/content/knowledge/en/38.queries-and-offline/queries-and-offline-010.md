@@ -1,138 +1,138 @@
-# Quét sự kiện kết hợp nén tọa độ và cấu trúc truy vấn
+# Event Sweep Combined with Coordinate Compression and Query Structures
 
-Trong nhiều bài thuật toán, đầu vào chứa **hàng trăm nghìn điểm, đoạn, khoảng thời gian hoặc sự kiện**, đi kèm rất nhiều câu hỏi: có bao nhiêu điểm nằm trước một ngưỡng, có bao nhiêu điểm thuộc một hình chữ nhật, tại thời điểm t có bao nhiêu đối tượng đang hoạt động, hoặc tổng trọng số trong một vùng tọa độ là bao nhiêu. Nếu kiểm tra từng phần tử cho từng truy vấn, độ phức tạp thường là O(nq) và không đủ nhanh.
+In many algorithmic problems, inputs contain **hundreds of thousands of points, segments, intervals, or events**, accompanied by numerous questions: how many points lie before a threshold, how many points fall inside a rectangle, how many objects are active at time `t`, or what is the total weight in a coordinate region. Checking every element per query typically takes O(nq) and is too slow.
 
-Một mẫu thiết kế rất mạnh là **quét sự kiện (event sweep / sweep line)** kết hợp **nén tọa độ (coordinate compression)** và **cấu trúc truy vấn (Fenwick Tree hoặc Segment Tree)**. Ta biến bài toán nhiều chiều hoặc nhiều thời điểm thành một trình tự sự kiện có thứ tự; trong lúc quét, duy trì đúng các đối tượng đã trở nên “có hiệu lực” bằng cấu trúc dữ liệu, rồi trả lời những truy vấn đúng tại thời điểm yêu cầu.
+A very powerful design pattern is **event sweep (sweep line)** combined with **coordinate compression** and a **query structure (Fenwick Tree or Segment Tree)**. We turn a multidimensional or multi-time problem into an ordered sequence of events; while sweeping, we maintain currently "active" objects in a data structure and answer queries right at their required point.
 
-Bài **“Quét sự kiện kết hợp nén tọa độ và cấu trúc truy vấn”** thuộc nhóm **Truy vấn và ngoại tuyến** của Computer Science Algorithms. Nội dung đi từ bản chất offline, định nghĩa sự kiện và thứ tự ưu tiên khi tọa độ bằng nhau, nén trục truy vấn, cập nhật và tổng tiền tố với Fenwick, tới ví dụ đếm điểm thỏa x≤X và y≤Y, rồi mở rộng sang đếm điểm trong **hình chữ nhật đóng** bằng bốn sự kiện inclusion–exclusion. Ví dụ Java 17+ có xử lý đầy đủ tọa độ âm, trùng lặp, Long.MIN_VALUE/Long.MAX_VALUE và truy vấn rỗng, kèm kiểm chứng độc lập trên 7.381 dãy điểm vét cạn, 1.500 tập có seed và bộ dữ liệu 20.000 điểm.
+This lesson, **"Event Sweep Combined with Coordinate Compression and Query Structures"**, belongs to **Queries and Offline** in Computer Science Algorithms. It progresses from the offline nature, defining events and tie-breaking rules at equal coordinates, compressing the query axis, updating and querying prefix sums with Fenwick, to a 2D dominance counting example (`x≤X` and `y≤Y`), and then extends to counting points inside **closed rectangles** via four inclusion–exclusion events. The Java 17+ example handles negative coordinates, duplicates, `Long.MIN_VALUE`/`Long.MAX_VALUE`, and empty queries, backed by independent verification across 7,381 exhaustive point streams, 1,500 seeded datasets, and a 20,000-point stress test.
 
-## 1. Bối cảnh: truy vấn và xử lý ngoại tuyến
+## 1. Context: queries and offline processing
 
-Giả sử ta biết trước tập điểm và danh sách q truy vấn. **Offline** nghĩa là được phép sắp xếp lại thứ tự xử lý để tăng tốc, miễn là trả kết quả về **đúng thứ tự truy vấn gốc**. Khác với truy vấn online, người dùng không đòi phải có đáp án tức thì trước khi đưa câu hỏi tiếp theo.
+Suppose we know the point set and list of q queries up front. **Offline** means we may reorder processing to accelerate computation, as long as results return in **original query order**. Unlike online queries, users do not require an immediate answer before submitting the next question.
 
-Ví dụ điểm:
+Point example:
 
 ~~~text
 (-2,5), (0,-1), (0,5), (0,5), (3,2), (3,9)
 ~~~
 
-Hỏi có bao nhiêu điểm với x≤0 và y≤5. Ta nhận **4** vì gồm điểm (-2,5), (0,-1) và **hai bản sao** (0,5). Nếu có 100.000 điểm và 100.000 câu hỏi, một vòng lặp quét hết điểm cho từng câu hỏi gây khoảng 10^10 phép kiểm tra.
+Ask how many points satisfy `x≤0` and `y≤5`. We get **4**, consisting of `(-2,5)`, `(0,-1)`, and **both copies** of `(0,5)`. With 100,000 points and 100,000 queries, scanning all points per query performs roughly `10^10` checks.
 
-Vì các truy vấn được biết trước, ta có thể sắp điểm và truy vấn theo x rồi tiến dần từ trái sang phải, **không xử lý lại các điểm cũ**. Tại mỗi câu hỏi x=X, chỉ những điểm có x phù hợp đã được thêm vào cấu trúc theo y.
+Because queries are known up front, we can sort points and queries by `x` and advance monotonically left to right **without revisiting older points**. At each query `x=X`, exactly those points satisfying the `x` condition have already been inserted into a structure indexed by `y`.
 
-## 2. Ba thành phần và vai trò riêng
+## 2. Three components and their individual roles
 
-Một lời giải sweep + compression + query structure thường có ba phần:
+A sweep + compression + query-structure solution typically has three parts:
 
-1. **Quét sự kiện:** chọn một trục thời gian/tọa độ để sắp tất cả sự kiện. Ví dụ x tăng dần.
-2. **Nén tọa độ:** biến các tọa độ y rất lớn, âm hoặc thưa thành các chỉ số 1..m bảo toàn thứ tự.
-3. **Cấu trúc truy vấn:** hỗ trợ cập nhật khi gặp điểm và truy vấn tổng/count trên một đoạn hoặc tiền tố của các chỉ số nén.
+1. **Event sweep:** pick a time/coordinate axis to sort all events—for instance, ascending `x`.
+2. **Coordinate compression:** map huge, negative, or sparse `y` coordinates into order-preserving indices `1..m`.
+3. **Query structure:** supports point updates upon encountering a point and prefix/range sum/count queries over compressed indices.
 
 ~~~text
-Tọa độ x: quyết định điểm nào đã có hiệu lực.
-Tọa độ y: quyết định điểm nào thỏa điều kiện thứ hai.
-Fenwick: giữ số điểm đã có hiệu lực ở từng y nén.
-Query: đọc số điểm có y <= Y trong tập hiện có.
+x coordinate: decides which points are currently active.
+y coordinate: decides which active points meet the second condition.
+Fenwick: holds counts of active points at each compressed y.
+Query: reads count of points with y <= Y in the current active set.
 ~~~
 
-Việc **tách hai chiều** rất quan trọng: dùng thứ tự sự kiện giải quyết một bất đẳng thức x; dùng Fenwick giải quyết bất đẳng thức y. Nhờ đó ta tránh dựng một bảng hai chiều theo toàn bộ miền tọa độ.
+**Separating the two dimensions** is crucial: event ordering resolves one inequality (`x`); Fenwick resolves the second inequality (`y`). That avoids allocating a 2D grid across the full coordinate space.
 
-## 3. Bài toán mẫu: đếm dominance hai chiều
+## 3. Sample problem: 2D dominance counting
 
-Cho n điểm P_i=(x_i,y_i). Mỗi truy vấn Q=(X,Y) yêu cầu:
+Given n points `P_i=(x_i,y_i)`. Each query `Q=(X,Y)` asks for:
 
 ~~~text
 answer(X,Y)
- = số chỉ số i sao cho:
+ = count of indices i such that:
        x_i <= X
-   và  y_i <= Y.
+   and y_i <= Y.
 ~~~
 
-Đây là bài **2D dominance counting**. Dấu `<=` nghĩa là **bao gồm cả biên**. Nếu nhiều phần tử có tọa độ giống nhau, mỗi phần tử trong input vẫn đóng góp một lần vào số đếm; không được dùng Set để loại bản sao nếu bài hỏi số điểm.
+This is **2D dominance counting**. The `<=` sign means **boundaries are inclusive**. If multiple elements share identical coordinates, every element in the input still contributes once to the count; do not deduplicate points with a `Set` when counting input points.
 
-Bài có thể thay số đếm bằng tổng trọng số w_i, miễn đổi thao tác cập nhật Fenwick từ +1 thành +w_i và chọn kiểu số đủ lớn. Nhưng chương trình Java trước mắt là **đếm điểm không trọng số** để giải thích cơ chế và chứng minh rõ ràng.
+The problem can switch counts to weighted sums `w_i` simply by changing the Fenwick update from `+1` to `+w_i` and picking a wide enough numeric type. Here, the Java program performs **unweighted point counting** to explain mechanisms and proofs clearly.
 
-## 4. Lời giải trực tiếp O(nq)
+## 4. Direct O(nq) solution
 
-Cách đơn giản nhất:
+The simplest method:
 
 ~~~text
-for mỗi query (X,Y):
+for each query (X,Y):
     count = 0
-    for mỗi point (x,y):
+    for each point (x,y):
         if x<=X and y<=Y:
             count++
     answer[query.id] = count
 ~~~
 
-Nếu có n điểm và q truy vấn, thời gian O(nq), bộ nhớ bổ sung O(q). Cách này rất dễ hiểu và vẫn tốt khi n,q nhỏ; vì vậy nó cũng là **oracle độc lập** để kiểm thử lời giải tối ưu.
+With n points and q queries, time is O(nq) and extra memory is O(q). Easy to read and great when `n,q` are small, making it an **independent oracle** for testing the optimized solution.
 
-Mục tiêu của kỹ thuật sweep không phải thay đổi nghĩa của answer mà là **chia sẻ công việc giữa các truy vấn**. Khi X tăng từ câu hỏi này sang câu khác, không cần xóa các điểm có x nhỏ hơn: các điểm thỏa điều kiện x≤X trước đó vẫn thỏa với X lớn hơn.
+The sweep's goal is not to alter the meaning of `answer`, but to **share work across queries**. As `X` increases from one query to the next, earlier points need not be removed: points satisfying `x≤X` still satisfy any larger `X`.
 
-## 5. Thiết kế hai loại sự kiện
+## 5. Designing two event types
 
-Từ mỗi điểm (x_i,y_i), tạo sự kiện:
+From each point `(x_i,y_i)`, emit an event:
 
 ~~~text
 POINT at x=x_i:
     Fenwick.add(compressed(y_i), +1).
 ~~~
 
-Từ mỗi truy vấn (X,Y,id), tạo sự kiện:
+From each query `(X,Y,id)`, emit an event:
 
 ~~~text
 QUERY at x=X:
     answer[id] = Fenwick.prefixCount(y <= Y).
 ~~~
 
-Sắp tất cả sự kiện theo x tăng. Sau khi xử lý các điểm có x≤X, Fenwick chứa chính xác những điểm mà điều kiện theo x đã thỏa. Truy vấn y≤Y chỉ cần đọc **tổng tiền tố**.
+Sort all events by ascending `x`. After processing points with `x≤X`, the Fenwick tree holds the exact subset meeting the `x` condition. Querying `y≤Y` simply reads a **prefix sum**.
 
-Đối với bài hỏi x<X hoặc hình chữ nhật đóng, cần cẩn trọng ở trường hợp x của điểm bằng x của query. Bản code tổng quát hóa thành ba **phase** riêng thay vì dùng thủ thuật trừ một đơn vị x.
+For strict `x<X` queries or closed rectangles, care is needed when a point's `x` equals a query's `x`. The code generalizes this via three distinct **phases** rather than subtracting 1 from `x`.
 
-## 6. Thứ tự hòa khi x bằng nhau
+## 6. Tie-breaking order when `x` values match
 
-Đây là một trong các lỗi thường gặp nhất của sweep line: sắp đúng theo x nhưng **không định nghĩa thứ tự các sự kiện cùng x**.
+One of the most frequent sweep-line bugs is sorting by `x` **without defining the order among events sharing the same `x`**.
 
-Bản Java dùng phase:
-
-~~~text
-phase 0: QUERY với điều kiện x < X.
-phase 1: POINT tại x = X.
-phase 2: QUERY với điều kiện x <= X.
-~~~
-
-Thứ tự `(x tăng, phase tăng)` nghĩa là:
+The Java code uses phases:
 
 ~~~text
-Ở đúng tọa độ X:
-    các query x<X chạy trước,
-    sau đó thêm toàn bộ POINT tại X,
-    cuối cùng các query x<=X chạy sau.
+phase 0: QUERY with condition x < X.
+phase 1: POINT at x = X.
+phase 2: QUERY with condition x <= X.
 ~~~
 
-Như vậy khi gặp truy vấn đóng `x≤X`, **mọi điểm trên biên x=X đều đã được thêm**. Khi gặp truy vấn mở `x<X`, **không có điểm x=X nào đã được thêm**.
+Sorting by `(x ascending, phase ascending)` means:
 
-Nếu chỉ sort theo x và để thứ tự giữa các phần tử có x bằng nhau tùy ý, kết quả có thể phụ thuộc thứ tự sort và sai đúng ở các trường hợp biên.
+~~~text
+At exact coordinate X:
+    queries with x<X run first,
+    then all POINTs at X are inserted,
+    finally queries with x<=X run last.
+~~~
 
-## 7. Ví dụ hòa sự kiện có nhiều điểm trùng x
+Thus when an inclusive `x≤X` query runs, **every point on boundary `x=X` has already been added**. When an exclusive `x<X` query runs, **no point at `x=X` has been added yet**.
 
-Xét ba điểm:
+Sorting only by `x` and leaving equal-`x` order arbitrary makes results depend on sort order and fail right on boundary cases.
+
+## 7. Tie-breaking example with multiple points at identical `x`
+
+Consider three points:
 
 ~~~text
 (0,5), (0,5), (0,-1).
 ~~~
 
-Câu hỏi `x≤0, y≤5` có đáp án **3**. Với phase2, sự kiện query xuất hiện sau cả ba POINT tại x=0, nên Fenwick đã cộng đủ ba lần.
+Query `x≤0, y≤5` has answer **3**. With `phase 2`, the query event runs after all three `POINT`s at `x=0`, so Fenwick has added all three.
 
-Câu hỏi `x<0, y≤5` có đáp án **0**, vì phase0 xuất hiện trước các POINT cùng x=0. Một query `x≤0, y<5` lại có đáp án **1**, chỉ gồm (0,-1); trường hợp thứ ba do **quy tắc lowerBound của y** quyết định.
+Query `x<0, y≤5` has answer **0**, because `phase 0` runs before `POINT`s at `x=0`. A query `x≤0, y<5` has answer **1**, containing only `(0,-1)`; that third case is governed by the **`lowerBound` rule on `y`**.
 
-Kỹ thuật phase giải quyết dấu `<`/`≤` trên trục quét; binary search cho nén tọa độ giải quyết dấu `<`/`≤` trên trục cấu trúc dữ liệu.
+Phases handle `<`/`≤` along the sweep axis; binary search during coordinate compression handles `<`/`≤` along the data-structure axis.
 
-## 8. Nén tọa độ y vì sao cần thiết?
+## 8. Why is coordinate compression of `y` necessary?
 
-Tọa độ y có thể là -10^12, 0, +10^12 hoặc Long.MAX_VALUE. Nếu Fenwick cần mảng đánh chỉ số tới giá trị y, không thể cấp phát; với tọa độ âm còn không thể dùng trực tiếp làm chỉ số.
+`y` coordinates can be `-10^12`, `0`, `+10^12`, or `Long.MAX_VALUE`. If Fenwick required an array indexed directly up to `y`, it couldn't be allocated; negative coordinates cannot index arrays directly either.
 
-Lấy các y cần **cập nhật** (ở đây chỉ y của các điểm), sắp tăng và loại trùng:
+Collect the `y` values that need **updating** (here, only point `y`s), sort ascending, and deduplicate:
 
 ~~~text
 Point y: [5, -1, 5, 5, 2, 9].
@@ -147,42 +147,42 @@ Fenwick 1-based index:
  9 -> 4
 ~~~
 
-Nén chỉ giữ **thứ tự và quan hệ bằng nhau**, không giữ khoảng cách số học giữa hai tọa độ. Với count và tổng tiền tố theo thứ tự, đó chính là thông tin ta cần.
+Compression preserves **order and equality**, not arithmetic spacing between coordinates. For counts and ordered prefix sums, that is all we need.
 
-## 9. Khi truy vấn y không xuất hiện trong dữ liệu
+## 9. When query `y` does not appear in the data
 
-Không phải mọi ngưỡng Y đều bằng một tọa độ điểm. Ví dụ tập y nén `[-1,2,5,9]`, hỏi y≤4 thì phải lấy hai tọa độ -1 và 2, dù **4 không nằm trong mảng**.
+Not every threshold `Y` equals a point coordinate. Given compressed `y`s `[-1,2,5,9]`, querying `y≤4` must include `-1` and `2`, even though **4 is not in the array**.
 
-Định nghĩa:
+Define:
 
 ~~~text
 lowerBound(sorted,Y)
- = số phần tử phân biệt có tọa độ < Y.
+ = count of distinct coordinates < Y.
 
 upperBound(sorted,Y)
- = số phần tử phân biệt có tọa độ <= Y.
+ = count of distinct coordinates <= Y.
 ~~~
 
-Đối với `y<Y`, Fenwick.prefix(lowerBound(Y)). Đối với `y≤Y`, Fenwick.prefix(upperBound(Y)).
+For `y<Y`, call `Fenwick.prefix(lowerBound(Y))`. For `y≤Y`, call `Fenwick.prefix(upperBound(Y))`.
 
-Các hàm trả số lượng **tọa độ phân biệt** nằm trước/vượt mốc, tương ứng độ dài tiền tố trong mảng nén. Fenwick lưu số lượng **điểm thực** ở mỗi chỉ số, nên giá trị prefix cộng đủ bội số của các điểm trùng y.
+These functions return counts of **distinct coordinates** before/up to the threshold, matching the prefix length in the compressed array. Fenwick stores counts of **actual points** at each index, so the prefix sum naturally includes multiplicities of duplicate `y` points.
 
-Không cần thêm mọi Y của query vào mảng nén nếu chỉ update tại y điểm; binary search trên tập y update đã đủ để xác định số vị trí cần lấy.
+We do not need to insert query `Y`s into the compressed array if updates only occur at point `y`s; binary searching the update `y` array suffices to find the prefix length.
 
 ## 10. Fenwick Tree (Binary Indexed Tree)
 
-Fenwick duy trì mảng tần suất `freq[1..m]` với hai thao tác:
+Fenwick maintains a frequency array `freq[1..m]` with two operations:
 
 ~~~text
 add(i, delta):
     freq[i] += delta.
 
 prefix(k):
-    trả sum(freq[1..k]).
+    returns sum(freq[1..k]).
     prefix(0)=0.
 ~~~
 
-Fenwick tổ chức các khối tổng theo bit thấp nhất `i & -i`:
+Fenwick organizes block sums by lowest set bit `i & -i`:
 
 ~~~java
 for (int i=oneBased; i<tree.length; i+=i&-i) {
@@ -194,38 +194,38 @@ for (int i=k; i>0; i-=i&-i) {
 }
 ~~~
 
-Mỗi thao tác thời gian O(log m), bộ nhớ O(m). Việc `oneBased` phải ít nhất 1: gọi add(0,...) gây vòng lặp không tiến vì `0 & -0 = 0`. Với m=0, không có điểm để add, nhưng `prefix(0)` vẫn hợp lệ và trả 0.
+Each operation takes O(log m) time and O(m) memory. `oneBased` must be at least 1: calling `add(0,...)` stalls the loop because `0 & -0 = 0`. When `m=0`, no points can be added, yet `prefix(0)` remains valid and returns 0.
 
-Trong Java, mỗi nút Fenwick là `long`, tránh tràn int khi n hoặc tổng trọng số lớn; khi n là kích thước List int thì count không vượt n, nhưng kiểu long giúp mở rộng.
+In Java, each Fenwick entry is `long`, preventing `int` overflow when `n` or total weights are large; when `n` is a `List` size (`int`), counts never exceed `n`, yet `long` leaves room for generalization.
 
-## 11. Chuyển từ y thật sang chỉ số Fenwick
+## 11. Translating real `y` to Fenwick indices
 
-Lúc thêm điểm có y đã nằm trong mảng nén:
+When adding a point whose `y` is in the compressed array:
 
 ~~~text
 index = lowerBound(ys, point.y) + 1.
 Fenwick.add(index, 1).
 ~~~
 
-Ví dụ point.y=5, mảng y `[-1,2,5,9]` thì lowerBound=2, chỉ số 1-based là 3. Hai điểm khác nhau có y=5 đều được add(3,+1), nên Fenwick.freq[3] có thể bằng 2 hoặc hơn.
+For example, `point.y=5` in `[-1,2,5,9]` gives `lowerBound=2`, so 1-based index is 3. Two distinct points with `y=5` both call `add(3,+1)`, so `Fenwick.freq[3]` becomes 2 or more.
 
-Khi query y≤5:
+When querying `y≤5`:
 
 ~~~text
 prefixLength = upperBound(ys, 5) = 3.
 answer = Fenwick.prefix(3).
 ~~~
 
-Khi query y<5:
+When querying `y<5`:
 
 ~~~text
 prefixLength = lowerBound(ys, 5) = 2.
 answer = Fenwick.prefix(2).
 ~~~
 
-Đừng gán `lowerBound` trực tiếp làm update index 1-based, cũng đừng cộng +1 vào prefixLength một cách máy móc: đây là hai hệ chỉ số có mục đích khác nhau.
+Never pass `lowerBound` directly as a 1-based update index, and never mechanically add `+1` to `prefixLength`: these are two different index roles.
 
-## 12. Giả mã thuật toán dominance
+## 12. Dominance algorithm pseudocode
 
 ~~~text
 countDominance(points, queries):
@@ -253,11 +253,11 @@ countDominance(points, queries):
     return ans in original query order.
 ~~~
 
-Sắp lại query không làm thay đổi thứ tự kết quả vì mỗi query mang một **id** của vị trí gốc. Sự khác biệt giữa offline và online nằm ở **thứ tự xử lý nội bộ**, không phải ở thứ tự trả kết quả.
+Reordering queries does not change result ordering because each query carries its original **`id`**. The difference between offline and online lies in **internal processing order**, not output order.
 
-## 13. Chạy tay với sáu điểm mẫu
+## 13. Hand-trace on six sample points
 
-Cho n=6:
+Given `n=6`:
 
 ~~~text
 P0=(-2,5)
@@ -268,18 +268,18 @@ P4=(3,2)
 P5=(3,9)
 ~~~
 
-Các tọa độ y phân biệt `[-1,2,5,9]`.
+Distinct `y` coordinates `[-1,2,5,9]`.
 
-| Sau khi quét x | Tập điểm đã có hiệu lực | Prefix y≤5 |
+| After sweeping `x` | Active point set | Prefix `y≤5` |
 | --- | --- | ---: |
-| x<-2 | Rỗng | 0 |
-| x=-2 sau POINT | (-2,5) | 1 |
-| x=0 sau POINT | thêm (0,-1),(0,5),(0,5) | 4 |
-| x=3 sau POINT | thêm (3,2),(3,9) | 5 |
+| `x<-2` | Empty | 0 |
+| `x=-2` after `POINT` | `(-2,5)` | 1 |
+| `x=0` after `POINT` | adds `(0,-1),(0,5),(0,5)` | 4 |
+| `x=3` after `POINT` | adds `(3,2),(3,9)` | 5 |
 
-Tại x=3, có tất cả 6 điểm trong Fenwick nhưng query y≤5 chỉ đếm 5 vì điểm (3,9) nằm ngoài tiền tố. Câu hỏi x≤0,y≤4 chỉ trả 1 vì trong các điểm có x≤0, chỉ (0,-1) có y≤4.
+At `x=3`, all 6 points sit in Fenwick, yet query `y≤5` counts only 5 because `(3,9)` lies outside the prefix. Query `x≤0,y≤4` returns 1 because among points with `x≤0`, only `(0,-1)` has `y≤4`.
 
-Kết quả theo thứ tự các query mẫu:
+Results in order of sample queries:
 
 ~~~text
 (X,Y)=(-3,100) -> 0.
@@ -291,26 +291,26 @@ Kết quả theo thứ tự các query mẫu:
 (X,Y)=(0,-2)   -> 0.
 ~~~
 
-## 14. Mở rộng: đếm điểm trong hình chữ nhật đóng
+## 14. Extension: counting points inside closed rectangles
 
-Bài toán mạnh hơn: với mỗi hình chữ nhật trục song song:
+Stronger problem: for each axis-aligned rectangle:
 
 ~~~text
 [x1,x2] x [y1,y2]
-trong đó x1<=x2, y1<=y2.
+where x1<=x2, y1<=y2.
 ~~~
 
-Cần đếm số điểm (x,y) thỏa:
+Count points `(x,y)` satisfying:
 
 ~~~text
 x1 <= x <= x2
-và
+and
 y1 <= y <= y2.
 ~~~
 
-Ta không thể dùng một dominance query x≤X,y≤Y trực tiếp, nhưng có thể **cộng trừ bốn prefix**. Đây là inclusion–exclusion ở hai chiều.
+A single `x≤X,y≤Y` dominance query cannot answer this directly, yet we can **add and subtract four prefixes**. This is 2D inclusion–exclusion.
 
-Đặt H(A,B) = số điểm x≤A và y≤B. Biểu thức quen thuộc với tọa độ nguyên là:
+Let `H(A,B)` = count of points with `x≤A` and `y≤B`. The familiar integer-coordinate formula is:
 
 ~~~text
 rectangleCount =
@@ -320,11 +320,11 @@ rectangleCount =
   + H(x1-1,y1-1).
 ~~~
 
-Tuy nhiên cách viết x1-1, y1-1 có thể **tràn** nếu x1 hoặc y1 là Long.MIN_VALUE. Hơn nữa nếu tọa độ thực hoặc không rời rạc, khái niệm “trước x1 đúng một đơn vị” là không phù hợp.
+However, writing `x1-1`, `y1-1` can **underflow** if `x1` or `y1` is `Long.MIN_VALUE`. Furthermore, for real or non-discrete coordinates, "one unit before `x1`" makes no sense.
 
-## 15. Không trừ 1: dùng prefix đóng và prefix mở
+## 15. Avoid subtracting 1: use closed and open prefixes
 
-Thay vì dùng x1-1, hãy định nghĩa bốn loại prefix theo dấu biên:
+Instead of `x1-1`, define four prefix types by boundary inequality:
 
 ~~~text
 F(<= X, <= Y).
@@ -333,7 +333,7 @@ F(<= X, <  Y).
 F(<  X, <  Y).
 ~~~
 
-Khi đó chính xác:
+Then exactly:
 
 ~~~text
 count([x1,x2] x [y1,y2]) =
@@ -343,47 +343,47 @@ count([x1,x2] x [y1,y2]) =
   + F(x< x1, y< y1).
 ~~~
 
-Dùng `phase=0` cho truy vấn x<X và `phase=2` cho x≤X. Dùng `lowerBound` cho y<Y và `upperBound` cho y≤Y. Các tọa độ X,Y được giữ **nguyên gốc**, không tính X−1 hay Y−1.
+Use `phase=0` for `x<X` queries and `phase=2` for `x≤X`. Use `lowerBound` for `y<Y` and `upperBound` for `y≤Y`. Coordinates `X,Y` stay **untouched**, never computing `X−1` or `Y−1`.
 
-Đây là một mẫu chuyển đổi rất quan trọng: **đổi phép trừ mốc thành kiểu bất đẳng thức**, vừa giữ đúng ngữ nghĩa open/closed, vừa tránh overflow ở miền cực trị.
+This is a crucial transformation pattern: **replace boundary subtraction with inequality type**, preserving open/closed semantics while avoiding overflow at extreme bounds.
 
-## 16. Bốn sự kiện cho mỗi rectangle
+## 16. Four events per rectangle
 
-Với hình chữ nhật r=(x1,y1,x2,y2) và id gốc, phát ra:
+For rectangle `r=(x1,y1,x2,y2)` and original `id`, emit:
 
-| Hệ số | Biên x | Biên y | Ý nghĩa |
+| Coefficient | `x` bound | `y` bound | Meaning |
 | ---: | --- | --- | --- |
-| +1 | x≤x2 | y≤y2 | Prefix phía trên/phải |
-| -1 | x<x1 | y≤y2 | Loại miền bên trái |
-| -1 | x≤x2 | y<y1 | Loại miền phía dưới |
-| +1 | x<x1 | y<y1 | Bù giao đã trừ hai lần |
+| +1 | `x≤x2` | `y≤y2` | Prefix up/right |
+| -1 | `x<x1` | `y≤y2` | Exclude left region |
+| -1 | `x≤x2` | `y<y1` | Exclude bottom region |
+| +1 | `x<x1` | `y<y1` | Restore doubly subtracted intersection |
 
-Mỗi probe mang `coefficient=+1/-1` và `answerIndex=id`. Khi quét tới probe, tính số điểm ở tiền tố y tương ứng rồi **cộng coefficient × giá trị** vào answer[id].
+Each probe carries `coefficient=+1/-1` and `answerIndex=id`. When sweeping past a probe, query the matching `y` prefix and **add `coefficient × value`** into `answer[id]`.
 
-Do mỗi rectangle sinh bốn probe, số sự kiện O(n+4q), vẫn O(n+q) theo ký hiệu Big-O. Không cần xử lý x1/x2 riêng bằng hai lần quét hay nhân bốn số lượt sắp xếp; một danh sách sự kiện duy nhất đủ.
+Because each rectangle generates four probes, event count is O(n+4q), still O(n+q) in Big-O notation. No separate passes for `x1`/`x2` or four sorts are needed; one single event list suffices.
 
-## 17. Ví dụ rectangle biên đóng
+## 17. Closed-boundary rectangle examples
 
-Với sáu điểm ở mục 13:
+Using the six points from Section 13:
 
 ~~~text
 Rectangle A:
     x in [-2,0], y in [5,5].
-    Gồm (-2,5), (0,5), (0,5).
+    Contains (-2,5), (0,5), (0,5).
     count=3.
 
 Rectangle B:
     x in [0,3], y in [-1,5].
-    Gồm (0,-1), (0,5), (0,5), (3,2).
+    Contains (0,-1), (0,5), (0,5), (3,2).
     count=4.
 
 Rectangle C:
     x in [0,0], y in [5,5].
-    Gồm hai bản sao (0,5).
+    Contains two copies of (0,5).
     count=2.
 
 Rectangle D:
-    mọi long x/y.
+    all long x/y.
     count=6.
 
 Rectangle E:
@@ -391,23 +391,23 @@ Rectangle E:
     count=0.
 ~~~
 
-Điểm có x=x1 hoặc x=x2, y=y1 hoặc y=y2 đều phải được tính vì rectangle **đóng**. Nếu nhầm một phase hoặc một lowerBound/upperBound, những rectangle độ rộng/chiều cao bằng 0 thường lộ lỗi đầu tiên.
+Points with `x=x1`, `x=x2`, `y=y1`, or `y=y2` must all be counted because the rectangle is **closed**. Mixing up a phase or `lowerBound`/`upperBound` typically shows up first on zero-width or zero-height rectangles.
 
-## 18. Chứng minh bất biến của sweep
+## 18. Proof of sweep invariants
 
-Sắp sự kiện theo (x,phase), phase 0 trước 1 trước 2. Khi xử lý một sự kiện tại x=X:
+Events sort by `(x,phase)`, phase 0 before 1 before 2. While processing an event at `x=X`:
 
-- **Ở phase 0:** chưa thêm điểm có x=X, nhưng đã thêm tất cả điểm có x<X. Fenwick biểu diễn đúng tập cần cho prefix mở x<X.
-- **Ở phase 1:** thêm mỗi điểm có x=X đúng một lần vào chỉ số y tương ứng.
-- **Ở phase 2:** mọi điểm có x≤X đã được thêm, và chưa có điểm có x>X. Fenwick biểu diễn đúng tập cần cho prefix đóng x≤X.
+- **At `phase 0`:** no point with `x=X` has been added yet, while all points with `x<X` have been added. Fenwick represents the exact set for open prefix `x<X`.
+- **At `phase 1`:** each point with `x=X` is added once at its `y` index.
+- **At `phase 2`:** all points with `x≤X` have been added, and no point with `x>X` has been added. Fenwick represents the exact set for closed prefix `x≤X`.
 
-Chứng minh quy nạp theo thứ tự sự kiện: ban đầu Fenwick rỗng và chưa có điểm ở bên trái. Chỉ các POINT làm thay đổi Fenwick; query không sửa trạng thái. Mỗi POINT được duyệt đúng một lần sau mọi sự kiện x nhỏ hơn và trước mọi sự kiện x lớn hơn, nên hai bất biến trên đúng tại từng phase.
+Induction over event order: initially Fenwick is empty and no points lie to the left. Only `POINT` events mutate Fenwick; queries never mutate state. Every `POINT` runs once after all smaller-`x` events and before all larger-`x` events, so both invariants hold at each phase.
 
-Sau đó Fenwick.prefix(k) cộng chính xác những điểm đã có hiệu lực có y thuộc k tọa độ nén đầu tiên. Theo định nghĩa lowerBound/upperBound, k là đúng số chỉ số y thỏa dấu biên đã chọn. Vì vậy mỗi probe trả đúng **prefix hai chiều**.
+Then `Fenwick.prefix(k)` sums exactly those active points whose `y` belongs to the first `k` compressed coordinates. By definition of `lowerBound`/`upperBound`, `k` is the exact count of `y` indices satisfying the chosen inequality. Hence every probe returns the exact **2D prefix**.
 
-## 19. Chứng minh inclusion–exclusion của rectangle
+## 19. Proof of rectangle inclusion–exclusion
 
-Cho một điểm p bất kỳ. Trong biểu thức bốn prefix:
+Take any point `p`. In the four-prefix expression:
 
 ~~~text
 I[x<=x2 & y<=y2]
@@ -416,7 +416,7 @@ I[x<=x2 & y<=y2]
 + I[x<x1  & y<y1].
 ~~~
 
-Trong đó I[điều kiện] bằng 1 nếu đúng, 0 nếu sai. Tách nhân:
+where `I[condition]` is 1 if true, 0 if false. Factoring:
 
 ~~~text
 (I[x<=x2] - I[x<x1])
@@ -424,126 +424,126 @@ Trong đó I[điều kiện] bằng 1 nếu đúng, 0 nếu sai. Tách nhân:
 (I[y<=y2] - I[y<y1]).
 ~~~
 
-Với x1≤x2, thừa số thứ nhất bằng 1 **khi và chỉ khi x1≤x≤x2**, ngược lại bằng 0. Thừa số thứ hai tương tự cho y1≤y≤y2. Tích bằng 1 đúng khi điểm thuộc rectangle đóng.
+For `x1≤x2`, the first factor equals 1 **if and only if `x1≤x≤x2`**, and 0 otherwise. The second factor behaves analogously for `y1≤y≤y2`. Their product equals 1 precisely when the point lies in the closed rectangle.
 
-Cộng giá trị đó trên mọi điểm (kể cả các bản sao trùng tọa độ) thu đúng số điểm trong rectangle. Đây là chứng minh bằng **hàm chỉ báo** nên cũng dễ mở rộng từ count sang **tổng trọng số** nếu thao tác cộng/trừ hợp lệ.
+Summing across all points (including duplicate coordinates) yields the exact count inside the rectangle. Because this proof uses **indicator functions**, it generalizes naturally from counts to **weighted sums** when addition/subtraction are valid.
 
-## 20. Vì sao nén chỉ y của điểm là đủ?
+## 20. Why is compressing only point `y`s sufficient?
 
-Fenwick cần tạo chỉ số cho **vị trí được cập nhật**, tức các y của POINT. Các ngưỡng y1,y2,Y của query chỉ dùng để hỏi có bao nhiêu chỉ số y update nằm bên dưới một mốc.
+Fenwick needs indices only for **updated positions**, i.e., `POINT` `y`s. Query thresholds `y1,y2,Y` only query how many updated `y` indices lie below a bound.
 
-Ví dụ `ys=[-1,2,5,9]` và query y≤4, upperBound(4)=2; không có y=4 trong mảng cũng không sao. Nếu thêm mọi y query vào compression thì vẫn có thể đúng, nhưng tạo nhiều ô Fenwick không chứa điểm, tăng bộ nhớ mà không giúp thuật toán đơn giản hơn.
+For example, `ys=[-1,2,5,9]` with query `y≤4` gives `upperBound(4)=2`; lacking `y=4` in the array causes no issue. Including query `y`s in compression would still work, yet creates unused Fenwick slots, using more memory without simplifying the algorithm.
 
-Một số bài toán khác **phải** nén cả tọa độ sự kiện và biên query, ví dụ khi thực hiện range add trên các mốc hoặc cần đếm độ dài phủ. Lựa chọn tập tọa độ cần nén phải xuất phát từ thao tác **update** thực tế.
+Other problems **must** compress both event coordinates and query endpoints—for instance, when doing range updates over intervals or measuring covered length. What to compress must follow from actual **update** locations.
 
-## 21. Nén tọa độ bảo toàn quan hệ gì?
+## 21. Which relations does coordinate compression preserve?
 
-Nếu a<b thì compressed(a)<compressed(b), và nếu a=b thì compressed(a)=compressed(b). Những quan hệ này đủ cho truy vấn theo thứ tự, chọn tiền tố, đếm số phần tử nằm dưới ngưỡng.
+If `a<b` then `compressed(a)<compressed(b)`, and if `a=b` then `compressed(a)=compressed(b)`. These relations suffice for order-based queries, selecting prefixes, and threshold counting.
 
-Nhưng nén **không bảo toàn khoảng cách**:
+Compression **does not preserve distances**:
 
 ~~~text
-Tọa độ thật: [10, 11, 1_000_000].
-Chỉ số nén: [1, 2, 3].
+Real coordinates: [10, 11, 1_000_000].
+Compressed indices: [1, 2, 3].
 ~~~
 
-Khoảng cách thật từ 11 tới 1_000_000 rất lớn, trong khi khoảng chỉ số chỉ bằng 1. Nếu bài hỏi **tổng chiều dài đoạn được phủ** hoặc diện tích hợp các hình chữ nhật, Segment Tree phải lưu chiều dài thật giữa các mốc gốc, không được dùng hiệu hai index nén làm độ dài.
+The real distance from 11 to 1,000,000 is huge, whereas their index difference is 1. If a problem asks for **total covered segment length** or area of rectangle union, a Segment Tree must store true gaps between original coordinates rather than subtracting compressed indices.
 
-Đây là lý do cần phân biệt bài **đếm điểm** của README với các bài **quét hình học đo chiều dài/diện tích**: cả hai có thể dùng sweep và compression, nhưng thông tin lưu trong node khác nhau.
+That is why we distinguish **point counting** here from **geometric length/area sweeps**: both use sweeps and compression, yet store different information in tree nodes.
 
-## 22. Độ phức tạp của lời giải
+## 22. Solution complexity
 
-Gọi n là số điểm, q là số dominance query hoặc rectangle query, m là số tọa độ y phân biệt của điểm, m≤n. Số event:
+Let n be the number of points, q the number of dominance or rectangle queries, and m the number of distinct point `y` coordinates (`m≤n`). Event counts:
 
 ~~~text
 Dominance: n+q.
 Rectangle: n+4q.
 ~~~
 
-Các bước:
+Steps:
 
-1. Sort và distinct y của điểm: **O(n log(n+1))**.
-2. Tạo sự kiện: O(n+q).
-3. Sort event theo x/phase: **O((n+q) log(n+q+1))**.
-4. Mỗi POINT: lowerBound O(log(m+1)) và Fenwick.add O(log(m+1)).
-5. Mỗi QUERY probe: lower/upperBound và Fenwick.prefix O(log(m+1)).
-6. Ghi answer về id gốc: O(1) mỗi probe.
+1. Sort and deduplicate point `y`s: **O(n log(n+1))**.
+2. Build events: O(n+q).
+3. Sort events by `x`/phase: **O((n+q) log(n+q+1))**.
+4. Each `POINT`: `lowerBound` O(log(m+1)) and `Fenwick.add` O(log(m+1)).
+5. Each `QUERY` probe: `lower`/`upperBound` and `Fenwick.prefix` O(log(m+1)).
+6. Write answers to original `id`: O(1) per probe.
 
-Do đó tổng thời gian thường viết gọn **O((n+q) log(n+q+1))**; bộ nhớ phụ **O(n+q)** cho mảng y, Fenwick, event, probe và câu trả. Khi m=0, mọi query trả 0 mà không cần cập nhật Fenwick.
+Total time is concisely written **O((n+q) log(n+q+1))**; auxiliary memory is **O(n+q)** for `y`s, Fenwick, events, probes, and answers. When `m=0`, every query returns 0 without touching Fenwick.
 
-Với rectangle, hệ số bốn chỉ là hằng số nên vẫn là O((n+q) log(n+q+1)). Brute oracle O(nq) không nằm trong thuật toán chính và chỉ dùng cho các test nhỏ.
+For rectangles, the factor of 4 is constant, keeping O((n+q) log(n+q+1)). The O(nq) brute oracle is not part of the main algorithm and is used only on small tests.
 
-## 23. Lưu ý về số học và so sánh tọa độ
+## 23. Notes on arithmetic and coordinate comparison
 
-Tọa độ được lưu bằng `long`; có thể âm và có thể bằng Long.MIN_VALUE/Long.MAX_VALUE. Không so sánh x bằng `(int)(a.x-b.x)` hoặc `a.x-b.x`: hiệu long có thể tràn và phá thứ tự sort. Dùng:
+Coordinates use `long`, allowing negatives and `Long.MIN_VALUE`/`Long.MAX_VALUE`. Never compare `x` via `(int)(a.x-b.x)` or `a.x-b.x`: `long` subtraction can overflow and break sort order. Use:
 
 ~~~java
 Comparator.comparingLong(Event::x)
           .thenComparingInt(Event::phase)
 ~~~
 
-và binary search so trực tiếp `a[mid]<value` hoặc `a[mid]<=value`. Không tính x1-1, y1-1 trong rectangle.
+and compare directly in binary search via `a[mid]<value` or `a[mid]<=value`. Never compute `x1-1`, `y1-1` in rectangles.
 
-Kết quả đếm dùng `long`. Với tổng số điểm n bị giới hạn bởi List kích thước int, số count thật nằm trong [0,n]. Nếu thay count bằng tổng trọng số, cần phân tích riêng khả năng overflow khi tổng các w_i không vừa long.
+Counts use `long`. With point count `n` bounded by `List` `int` size, actual counts fit in `[0,n]`. If switching counts to weighted sums, analyze overflow risks separately in case weight sums exceed `long`.
 
-## 24. Khi nào chọn Segment Tree thay Fenwick?
+## 24. When to choose Segment Tree over Fenwick?
 
-**Fenwick** rất phù hợp cho bài này vì mỗi POINT chỉ **cộng 1 tại một vị trí** và query chỉ cần **tổng tiền tố**. Hai thao tác đều O(log m) và code ngắn, ít memory overhead.
+**Fenwick** fits this problem well because each `POINT` only **adds 1 at a single position** and queries only need **prefix sums**. Both operations take O(log m) with short code and minimal memory overhead.
 
-**Segment Tree** hữu ích hơn khi cấu trúc truy vấn cần:
+A **Segment Tree** is better when queries need:
 
-- Min/max trên một đoạn y tùy ý.
-- Tích hợp nhiều loại thống kê và phép gộp phức tạp.
-- Range add hoặc range assign với lazy propagation.
-- Đếm độ dài được phủ bởi các đoạn y để tính diện tích union của rectangles.
-- Khôi phục phần tử thứ k theo tổng tần suất trong những biến thể có dữ liệu động.
+- Min/max on an arbitrary `y` interval.
+- Multiple statistics and complex merges.
+- Range add or range assign via lazy propagation.
+- Measuring covered `y`-length for rectangle union area.
+- Finding k-th element by frequency in dynamic variants.
 
-Không nên dùng Segment Tree chỉ vì bài có hai chiều: **một chiều đã được sweep**. Cấu trúc trên chiều còn lại mới phải đáp ứng thao tác cụ thể. Khi chỉ có point-add + prefix-sum, Fenwick thường là lựa chọn tối giản.
+Do not reach for a Segment Tree merely because the problem is 2D: **one dimension was already swept**. Only the remaining dimension dictates structure requirements. For point-add + prefix-sum, Fenwick is usually the minimal choice.
 
-## 25. Các biến thể cùng mẫu tư duy
+## 25. Variants sharing the same pattern
 
-Ngoài dominance và rectangle count, có thể áp dụng cách phân tích này cho:
+Beyond dominance and rectangle counts, this pattern solves:
 
-- **Đếm số đoạn chứa điểm t:** sự kiện mở đoạn, query ở t, đóng đoạn; tie rule quyết định khoảng đóng/mở.
-- **Đếm nghịch thế trong mảng:** đi từ trái sang phải, nén giá trị a_i, Fenwick đếm các phần tử trước lớn hơn hiện tại (hoặc quét ngược để đếm nhỏ hơn).
-- **Đếm cặp với điều kiện thời gian và giá trị:** sort sự kiện theo thời gian, dùng Fenwick giữ tần suất theo giá trị.
-- **Truy vấn tổng có trọng số trong rectangle:** cộng trọng số thay vì +1 và áp inclusion–exclusion.
-- **Truy vấn số điểm có x trong đoạn và y trong đoạn:** chính là bốn probe rectangle đã cài.
-- **Offline threshold queries:** sort các đối tượng theo threshold độ lớn, kích hoạt khi đạt ngưỡng và dùng Segment Tree/Fenwick để trả truy vấn theo vị trí gốc.
+- **Counting intervals covering point `t`:** open-interval event, query at `t`, close-interval event; tie rules decide open/closed endpoints.
+- **Inversion counting:** sweep left to right, compress `a_i`, Fenwick counts prior larger elements (or sweep backward to count smaller ones).
+- **Pair counting with time and value conditions:** sort events by time, maintain value frequencies in Fenwick.
+- **Weighted sum queries in rectangles:** add weights instead of `+1` and apply inclusion–exclusion.
+- **Counting points with `x` in range and `y` in range:** exactly the four rectangle probes implemented here.
+- **Offline threshold queries:** sort objects by size threshold, activate upon reaching threshold, and use Segment Tree/Fenwick for positional queries.
 
-Mẫu chung là: **chọn một thứ tự quét để chuyển một điều kiện thành trạng thái; chuyển điều kiện còn lại thành thao tác truy vấn trên một cấu trúc duy trì gia tăng**.
+The shared template is: **pick a sweep order to turn one condition into active state; turn the remaining condition into queries on an incrementally maintained structure**.
 
-## 26. Khi nào không thể dùng thẳng sweep offline?
+## 26. When can't you use a straight offline sweep?
 
-Nếu query đến liên tục và phải trả ngay, không biết trước các event tương lai, không thể sort lại toàn bộ query rồi quét một lượt offline như ví dụ. Khi ấy cần cấu trúc hỗ trợ **online dynamic queries** hoặc thiết kế batch.
+If queries arrive continuously and must be answered immediately without knowing future events, you cannot sort all queries and sweep once offline as shown here. Instead, use **online dynamic queries** or batching designs.
 
-Nếu có **xóa** điểm hoặc cập nhật tọa độ sau khi đã xử lý, trạng thái Fenwick chỉ-cộng không còn phù hợp; cần thêm sự kiện xóa với dấu -1, hoặc xử lý time dimension bằng một phương pháp khác.
+If points can be **deleted** or coordinates change after processing, an add-only Fenwick state no longer suffices; add deletion events with `-1`, or handle the time dimension with another method.
 
-Nếu bài có nhiều triệu event, việc sort và lưu toàn bộ event cũng là một chi phí bộ nhớ đáng kể. Có thể dùng external sort hoặc kỹ thuật streaming có thứ tự khi đầu vào đã được sắp phù hợp, nhưng phải duy trì đúng thứ tự tie.
+If there are millions of events, storing and sorting all events also takes substantial memory. External sorting or ordered streaming can help when inputs arrive pre-sorted, though tie rules must still be preserved.
 
-Nếu cần top-k theo các điều kiện phức tạp, truy vấn tối thiểu hoặc hình học có đoạn giao nhau, chỉ Fenwick count không đủ. Phải thiết kế lại nội dung lưu ở node và bất biến của sweep.
+For top-k under complex rules, minimum queries, or intersecting geometric segments, plain Fenwick counts aren't enough. Redesign node state and sweep invariants accordingly.
 
-## 27. Java 17+: cấu trúc và hợp đồng API
+## 27. Java 17+: structure and API contract
 
-Chương trình mẫu dùng `record` và thư viện chuẩn Java 17 trở lên:
+The sample program uses `record` and Java 17+ standard library:
 
-- `Point(x,y)`: một quan sát, kể cả các bản sao có tọa độ giống nhau.
-- `DominanceQuery(X,Y)`: hỏi số điểm x≤X và y≤Y.
-- `Rectangle(x1,y1,x2,y2)`: biên đóng; constructor từ chối x1>x2 hoặc y1>y2.
-- `Probe`: một câu hỏi prefix hai chiều, có cờ `includeX/includeY`, hệ số ±1 và id câu trả.
-- `Event`: chứa x, phase 0/1/2 và payload POINT/Probe.
-- `Fenwick`: point-add và prefix-sum kiểu long.
-- `lowerBound`, `upperBound`: xác định độ dài tiền tố y với biên mở/đóng.
-- `sweep`: một engine dùng chung, sắp sự kiện và trả mảng kết quả theo id gốc.
-- `dominance` và `rectangles`: tạo probe theo loại truy vấn, không tự triển khai lại logic sweep.
-- `bruteDominance` và `bruteRectangles`: oracle độc lập O(nq).
-- `verify`: vét cạn, random, extreme long, bài stress và input lỗi.
+- `Point(x,y)`: an observation, including duplicate coordinates.
+- `DominanceQuery(X,Y)`: asks count of points with `x≤X` and `y≤Y`.
+- `Rectangle(x1,y1,x2,y2)`: closed boundaries; constructor rejects `x1>x2` or `y1>y2`.
+- `Probe`: a 2D prefix query carrying `includeX/includeY` flags, `±1` coefficient, and answer id.
+- `Event`: holds `x`, phase `0/1/2`, and `POINT`/`Probe` payload.
+- `Fenwick`: `long` point-add and prefix-sum.
+- `lowerBound`, `upperBound`: compute `y` prefix lengths for open/closed boundaries.
+- `sweep`: single shared engine sorting events and returning results by original id.
+- `dominance` and `rectangles`: emit probes per query type without duplicating sweep logic.
+- `bruteDominance` and `bruteRectangles`: independent O(nq) oracles.
+- `verify`: exhaustive, random, extreme `long`, stress test, and invalid-input checks.
 
-**Hợp đồng:** input List có thể rỗng, nhưng không được null hoặc chứa phần tử null. Hình chữ nhật có diện tích 0 vẫn hợp lệ nếu x1=x2 hoặc y1=y2. Query không làm thay đổi input; chương trình tạo event và kết quả riêng.
+**Contract:** input `List`s may be empty, never `null` or containing `null` elements. Zero-area rectangles are valid when `x1=x2` or `y1=y2`. Queries do not mutate inputs; the program allocates its own events and results.
 
-## 28. Chương trình Java 17+ hoàn chỉnh
+## 28. Complete Java 17+ program
 
-Lưu nguyên mã dưới đây thành **SweepCompressionFenwick.java**. Code không cần thư viện ngoài; phần `verify` chỉ là kiểm thử, còn hai phương thức công khai `dominance` và `rectangles` là thuật toán offline thực sự.
+Save the code below verbatim as **`SweepCompressionFenwick.java`**. No external libraries are needed; `verify` is for testing, while `dominance` and `rectangles` are the actual offline algorithms.
 
 ~~~java
 import java.util.*;
@@ -905,14 +905,14 @@ public final class SweepCompressionFenwick {
 }
 ~~~
 
-Biên dịch bằng JDK 17 trở lên và chạy:
+Compile with JDK 17 or newer and run:
 
 ~~~bash
 javac SweepCompressionFenwick.java
 java SweepCompressionFenwick
 ~~~
 
-**Stdout chính xác quan sát được trong lần chạy thực tế:**
+**Exact stdout observed in an actual run:**
 
 ~~~text
 Dominance counts: [0, 1, 4, 1, 5, 6, 0]
@@ -923,19 +923,19 @@ Large diagonal n=20000: PASS
 Boundary ordering and invalid inputs: PASS
 ~~~
 
-Dòng `[0,1,4,1,5,6,0]` lần lượt tương ứng bảy dominance query theo thứ tự input. Dòng `[3,4,2,6,0]` tương ứng năm rectangle đóng. Các dòng PASS được in sau khi `verify` đối chiếu thuật toán nhanh với oracle độc lập và các kiểm thử biên.
+`[0,1,4,1,5,6,0]` corresponds to the seven dominance queries in input order. `[3,4,2,6,0]` corresponds to the five closed rectangles. The `PASS` lines print after `verify` checks the fast algorithm against independent oracles and boundary checks.
 
-## 29. Kiểm thử vét cạn 7.381 dãy điểm
+## 29. Exhaustive testing on 7,381 point streams
 
-Để kiểm tra tính đúng của từng sự kiện, bộ test sinh mọi **dãy điểm theo thứ tự** dài L từ 0 tới 4, mỗi điểm nằm trong ô lưới:
+To check per-event accuracy, the test generates every **ordered point stream** of length `L` from 0 to 4 on the grid:
 
 ~~~text
-x thuộc {-1,0,1}.
-y thuộc {-1,0,1}.
-Số vị trí tọa độ phân biệt: 3*3=9.
+x in {-1,0,1}.
+y in {-1,0,1}.
+Distinct coordinate positions: 3*3=9.
 ~~~
 
-Với độ dài L có 9^L dãy, cho phép cùng tọa độ xuất hiện nhiều lần. Tổng:
+For length `L`, there are `9^L` streams, allowing repeated coordinates. Total:
 
 ~~~text
 sum_(L=0)^4 9^L
@@ -943,118 +943,118 @@ sum_(L=0)^4 9^L
  = 7381.
 ~~~
 
-Với mỗi dãy điểm, `check` đối chiếu:
+For every stream, `check` verifies:
 
-- 25 dominance query: X,Y đều lần lượt từ -2 đến 2.
-- 36 rectangle đóng: các biên chọn trong {-1,0,1} và thỏa x1≤x2, y1≤y2.
-- Hai oracle duyệt trực tiếp mọi điểm cho từng truy vấn.
-- Mỗi kết quả nhanh phải trùng chính xác oracle.
-- Mọi kết quả nằm trong [0,n].
+- 25 dominance queries: `X,Y` ranging from -2 to 2.
+- 36 closed rectangles: bounds chosen from `{-1,0,1}` with `x1≤x2, y1≤y2`.
+- Two oracles scanning every point directly per query.
+- Every fast result must match its oracle exactly.
+- Every result lies in `[0,n]`.
 
-Việc duyệt tất cả các dãy (không chỉ tập điểm phân biệt) rất quan trọng vì nó tạo ra **điểm trùng và trật tự input khác nhau**. Kết quả đã chạy: **7.381 dãy PASS**.
+Enumerating ordered streams (not just sets of distinct points) is critical because it exercises **duplicate points and different input orders**. Run result: **7,381 streams PASS**.
 
-## 30. Kiểm thử ngẫu nhiên, tọa độ cực trị và trường hợp lớn
+## 30. Randomized testing, extreme coordinates, and large case
 
-Bộ test thứ hai tạo **1.500 input có seed** `Random(5062026L)`, mỗi input có n từ 0 tới 40 điểm và q từ 0 tới 40 truy vấn mỗi loại. Tọa độ lấy từ:
+The second suite creates **1,500 seeded inputs** (`Random(5062026L)`), each with `n` from 0 to 40 points and `q` from 0 to 40 queries per type. Coordinates come from:
 
 ~~~text
 Long.MIN_VALUE, -100, -1, 0, 0, 1, 5, 100, Long.MAX_VALUE.
 ~~~
 
-Giá trị 0 được lặp trong danh sách sinh để tăng xác suất trùng. Rectangle được chuẩn hóa biên bằng min/max, nhưng truy vấn không yêu cầu một tọa độ nằm sẵn trong tập điểm. Các câu trả đều được so với brute oracle; **1.500 trường hợp PASS**.
+`0` is repeated in the pool to increase tie frequency. Rectangles normalize bounds with `min`/`max`, without requiring query coordinates to exist in the point set. All answers match the brute oracles; **1,500 cases PASS**.
 
-Bài stress tạo **20.000 điểm trên đường chéo** `(i,i)`, i=0..19999. Với dominance query `(t,t)`, đáp án theo công thức:
+The stress test creates **20,000 points along the diagonal** `(i,i)`, `i=0..19999`. For dominance query `(t,t)`, the analytical answer is:
 
 ~~~text
 answer(t,t) = clamp(t+1, 0, 20000).
 ~~~
 
-Các query được lấy ở nhiều t; lời giải nhanh phải trùng công thức trên mà không phải duyệt n điểm mỗi câu hỏi.
+Queries span various `t`; the fast solution must match that formula without scanning `n` points per query.
 
-Rectangle `[100,999] × [200,800]` chứa chính xác các điểm `(i,i)` với 200≤i≤800, tức **601 điểm**. Rectangle toàn bộ miền long chứa 20.000 điểm; rectangle có y>20000 trả 0. Bộ test cũng từ chối input null và rectangle sai thứ tự biên.
+Rectangle `[100,999] × [200,800]` contains exactly points `(i,i)` for `200≤i≤800`, i.e., **601 points**. The full-`long` rectangle contains 20,000 points; a rectangle with `y>20000` returns 0. Tests also verify rejection of `null` inputs and inverted rectangle bounds.
 
-## 31. Những lỗi triển khai phổ biến
+## 31. Common implementation bugs
 
-1. **Sắp sự kiện theo x nhưng bỏ phase**, dẫn tới sai khi POINT và QUERY cùng x.
-2. **Xử lý query x≤X trước POINT x=X**, vô tình giải x<X.
-3. **Xử lý query x<X sau POINT x=X**, vô tình giải x≤X.
-4. **Dùng lowerBound cho y≤Y** thay vì upperBound.
-5. **Dùng upperBound cho y<Y** thay vì lowerBound.
-6. **Lấy tọa độ y nguyên gốc làm Fenwick index**, sai với âm hoặc giá trị rất lớn.
-7. **Quên +1 khi update chỉ số nén 1-based**, gây add(0) không tiến.
-8. **Cộng +1 sai vào prefixLength**, khiến đếm luôn thêm một tọa độ.
-9. **Gộp điểm trùng bằng Set**, bỏ các quan sát cần đếm riêng.
-10. **Chỉ nén y điểm nhưng yêu cầu query Y phải có trong mảng nén**, dù binary search giải được.
-11. **Dùng `x1-1` khi x1=Long.MIN_VALUE**, gây underflow.
-12. **Dùng `y1-1` khi y1=Long.MIN_VALUE**, gây underflow.
-13. **Quên hệ số +1 ở giao của hai miền bị trừ**, làm inclusion–exclusion sai.
-14. **Dùng đúng bốn prefix nhưng trả về thứ tự sự kiện thay vì id query gốc**.
-15. **Sắp tọa độ bằng phép trừ `a-b`**, có nguy cơ overflow.
-16. **Nhầm số entry Fenwick với giá trị tọa độ lớn nhất**.
-17. **Không xử lý n=0** và Fenwick rỗng.
-18. **Không hỗ trợ rectangle độ rộng/chiều cao 0**, dù biên đóng hoàn toàn hợp lệ.
-19. **Bỏ kiểm tra hình chữ nhật x1≤x2 và y1≤y2**, làm công thức không còn cùng mô hình.
-20. **Dùng long weights rồi cộng vào int**, dẫn tới overflow khi mở rộng tính tổng.
-21. **Dùng compression index làm chiều dài thật**, sai với quét hợp đoạn.
-22. **Nói Fenwick là cấu trúc hai chiều**, dù một chiều x đã xử lý bằng sweep.
-23. **Gọi thuật toán offline là online**, khi toàn bộ query phải biết trước để sort.
-24. **Quên rằng query không được thay đổi trạng thái Fenwick**.
-25. **Cập nhật tất cả điểm ngay từ đầu**, khiến điều kiện x của query mất ý nghĩa.
-26. **Dùng mảng nén không distinct**, làm mapping y và số index không đúng như dự định.
-27. **Không kiểm thử tọa độ cùng x/y**, bỏ lỡ phần dễ sai nhất.
-28. **Chỉ so số lượng query đầu tiên**, bỏ lỗi id và ordering các câu hỏi sau.
-29. **Nhầm O((n+q) log(n+q)) với O(nq)** của brute oracle.
-30. **Áp công thức rectangle đóng cho rectangle nửa mở mà không đổi phase/lowerBound**.
-31. **Nhầm phép nén tọa độ với việc làm tròn giá trị số**, trong khi compression chỉ là thay nhãn thứ tự.
-32. **Tối ưu bằng cách song song hóa vòng quét mà không giữ đúng thứ tự event**, phá bất biến Prefix.
+1. **Sorting events by `x` without `phase`**, failing when `POINT` and `QUERY` share `x`.
+2. **Processing `x≤X` queries before `POINT` at `x=X`**, accidentally solving `x<X`.
+3. **Processing `x<X` queries after `POINT` at `x=X`**, accidentally solving `x≤X`.
+4. **Using `lowerBound` for `y≤Y`** instead of `upperBound`.
+5. **Using `upperBound` for `y<Y`** instead of `lowerBound`.
+6. **Indexing Fenwick with raw `y` coordinates**, breaking on negatives or huge numbers.
+7. **Forgetting `+1` when updating 1-based compressed index**, causing `add(0)` to stall.
+8. **Adding `+1` erroneously to `prefixLength`**, always counting one extra coordinate.
+9. **Deduplicating points with a `Set`**, dropping observations that must be counted individually.
+10. **Compressing only point `y`s while requiring query `Y` to exist in the compressed array**, even though binary search handles missing keys.
+11. **Computing `x1-1` when `x1=Long.MIN_VALUE`**, underflowing.
+12. **Computing `y1-1` when `y1=Long.MIN_VALUE`**, underflowing.
+13. **Forgetting the `+1` term on the doubly subtracted intersection**, breaking inclusion–exclusion.
+14. **Returning answers in event order instead of original query `id`**.
+15. **Sorting coordinates via subtraction `a-b`**, risking overflow.
+16. **Confusing Fenwick entry count with largest coordinate value**.
+17. **Not handling `n=0`** and an empty Fenwick tree.
+18. **Rejecting zero-width or zero-height rectangles**, when closed boundaries make them completely valid.
+19. **Skipping rectangle validation `x1≤x2` and `y1≤y2`**, breaking model assumptions.
+20. **Summing `long` weights into an `int`**, overflowing when extending to weighted sums.
+21. **Using compressed index difference as real geometric length**, breaking union-of-intervals sweeps.
+22. **Calling Fenwick a 2D structure**, when the `x` dimension was already handled by the sweep.
+23. **Calling an offline algorithm online**, when all queries must be known up front to sort.
+24. **Forgetting queries must never mutate Fenwick state**.
+25. **Inserting all points up front**, making the query's `x` condition meaningless.
+26. **Failing to deduplicate the compressed array**, breaking `y` mapping and index counts.
+27. **Not testing equal `x`/`y` coordinates**, missing the easiest place for bugs.
+28. **Checking only the first few queries**, missing `id` and later-query ordering bugs.
+29. **Confusing `O((n+q) log(n+q))` with the brute oracle's `O(nq)`**.
+30. **Applying the closed-rectangle formula to half-open rectangles without adjusting phases/`lowerBound`**.
+31. **Confusing coordinate compression with numerical rounding**, when compression is purely an order-preserving relabeling.
+32. **Parallelizing the sweep loop without keeping event ordering**, breaking the prefix invariant.
 
-## 32. Bài tập tự luyện
+## 32. Self-study exercises
 
-**Bài 1 — Chạy tay:** dùng sáu điểm mẫu, tính câu trả cho (X,Y)=(0,5) và (3,5), chỉ ra điểm nào bị loại bởi điều kiện x hay y.
+**Exercise 1 — Hand trace:** using the six sample points, evaluate `(X,Y)=(0,5)` and `(3,5)`, noting which points are excluded by `x` vs. `y`.
 
-**Bài 2 — Tie rule:** có ba điểm cùng x=0, hãy xếp phase0, POINT, phase2 và tính query x<0 so với x≤0.
+**Exercise 2 — Tie rule:** given three points at `x=0`, order `phase 0`, `POINT`, `phase 2` and evaluate `x<0` vs. `x≤0`.
 
-**Bài 3 — Nén tọa độ:** với y `[-10,100,100,5,-10]`, lập mảng unique sorted và xác định lowerBound/upperBound của 0,5,100,101.
+**Exercise 3 — Coordinate compression:** for `y=[-10,100,100,5,-10]`, build the unique sorted array and find `lowerBound`/`upperBound` of `0,5,100,101`.
 
-**Bài 4 — Fenwick:** mô phỏng add(1,+1), add(3,+2), prefix(0), prefix(2), prefix(3) với m=4.
+**Exercise 4 — Fenwick:** trace `add(1,+1)`, `add(3,+2)`, `prefix(0)`, `prefix(2)`, `prefix(3)` with `m=4`.
 
-**Bài 5 — Bất biến:** chứng minh Fenwick tại phase0 chỉ chứa điểm x<X, còn tại phase2 chứa điểm x≤X.
+**Exercise 5 — Invariant:** prove Fenwick at `phase 0` holds only points with `x<X`, while at `phase 2` it holds points with `x≤X`.
 
-**Bài 6 — Rectangle:** viết bốn prefix của rectangle [0,0]×[5,5] và giải thích vì sao hai điểm (0,5) trùng vẫn được đếm 2.
+**Exercise 6 — Rectangle:** write the four prefixes of `[0,0]×[5,5]` and explain why two duplicate `(0,5)` points count as 2.
 
-**Bài 7 — Overflow:** với x1=y1=Long.MIN_VALUE, trình bày vì sao dùng biên mở thay cho x1−1/y1−1 là đúng và an toàn.
+**Exercise 7 — Overflow:** with `x1=y1=Long.MIN_VALUE`, explain why open boundaries are correct and safe compared to `x1−1`/`y1−1`.
 
-**Bài 8 — Oracle:** viết brute dominance và brute rectangle, sinh các dãy điểm độ dài ≤4 trên lưới 3×3 và so mọi query.
+**Exercise 8 — Oracle:** write `bruteDominance` and `bruteRectangles`, enumerate point streams of length `≤4` on a 3×3 grid, and verify every query.
 
-**Bài 9 — Complexity:** đếm n+q event dominance và n+4q event rectangle, suy ra độ phức tạp khi sort event và dùng Fenwick.
+**Exercise 9 — Complexity:** count `n+q` dominance events and `n+4q` rectangle events, deriving the complexity of event sorting and Fenwick queries.
 
-**Bài 10 — Truy vấn tổng:** đổi Point thành (x,y,w), cập nhật Fenwick bằng w và giải thích điều kiện để inclusion–exclusion vẫn đúng.
+**Exercise 10 — Weighted sum query:** extend `Point` to `(x,y,w)`, update Fenwick by `w`, and explain when inclusion–exclusion still holds.
 
-**Bài 11 — Xử lý đoạn:** một đoạn thời gian [l,r] có sự kiện start/end. Hãy xây thứ tự sự kiện khi hỏi số đoạn hoạt động tại t, phân biệt đoạn đóng và nửa mở.
+**Exercise 11 — Interval sweep:** a time interval `[l,r]` emits start/end events. Construct the event ordering for counting active intervals at `t`, distinguishing closed and half-open intervals.
 
-**Bài 12 — Nghịch thế:** ứng dụng compression + Fenwick đếm cặp i<j, a_i>a_j trong một dãy có số âm và bản sao.
+**Exercise 12 — Inversions:** apply compression + Fenwick to count pairs `i<j, a_i>a_j` in a sequence with negatives and duplicates.
 
-**Bài 13 — Segment Tree:** nếu thay sum bằng min hoặc cần range add, tại sao Fenwick đơn giản không còn phù hợp? Chọn cấu trúc thay thế.
+**Exercise 13 — Segment Tree:** if `sum` becomes `min` or range add is needed, why doesn't a plain Fenwick tree fit? Pick a replacement structure.
 
-**Bài 14 — Độ dài hình học:** với tọa độ [10,11,1000000], giải thích vì sao hiệu chỉ số nén không thể làm độ dài hợp đoạn.
+**Exercise 14 — Geometric length:** with coordinates `[10,11,1000000]`, explain why compressed index differences cannot serve as interval union length.
 
-**Bài 15 — Stress:** chạy bài trên điểm đường chéo n=20.000 và query `(t,t)` để so với công thức clamp(t+1,0,n).
+**Exercise 15 — Stress test:** run the diagonal `n=20,000` test and query `(t,t)` against `clamp(t+1,0,n)`.
 
-**Bài 16 — Thiết kế riêng:** cho một bài có time, score và query đếm score≤Y tại thời điểm T, xác định trục quét, trục compression và Fenwick operation.
+**Exercise 16 — Custom design:** for a problem with `time`, `score`, and queries counting `score≤Y` at time `T`, identify the sweep axis, compression axis, and Fenwick operation.
 
-## 33. Checklist cuối bài và kết luận
+## 33. Final checklist and conclusion
 
-Khi nhận một bài **quét sự kiện kết hợp nén tọa độ và cấu trúc truy vấn**, hãy lần lượt hỏi:
+When facing an **event sweep + coordinate compression + query structure** problem, ask in order:
 
-- **Có thể làm offline không?** Nếu biết trước query, sort các sự kiện để chia sẻ công việc.
-- **Quét theo trục nào?** Chọn một tọa độ/threshold mà trạng thái biến đổi đơn điệu.
-- **Điểm nào được coi là active?** Viết bất biến rõ ràng trước khi code.
-- **Dấu `<` hay `≤` trên biên?** Định nghĩa thứ tự hòa ở cùng tọa độ.
-- **Tọa độ nào phải nén?** Ít nhất cần mọi tọa độ update của cấu trúc.
-- **Truy vấn cần loại tổng nào?** Prefix sum đếm/tổng dùng Fenwick; min/max, lazy/range update có thể cần Segment Tree.
-- **Làm sao giữ thứ tự đáp án gốc?** Mỗi probe phải mang query id.
-- **Rectangle đóng/mở?** Dùng inclusion–exclusion với phase và lower/upperBound đúng, tránh phép trừ 1 gây tràn.
-- **Có giá trị trùng, âm, cực trị, n=0?** Kiểm thử các trường hợp ấy trước khi tối ưu.
-- **Có oracle độc lập nhỏ?** Duyệt trực tiếp từng điểm cho từng query để đối chiếu toàn bộ tập test.
+- **Can it be solved offline?** If queries are known up front, sort events to share work.
+- **Which axis to sweep?** Pick a coordinate/threshold along which active state changes monotonically.
+- **Which objects are active?** Write the invariant clearly before coding.
+- **`<` or `≤` at boundaries?** Define tie-breaking order at equal coordinates.
+- **Which coordinates need compression?** At least all update coordinates of the structure.
+- **Which aggregate do queries need?** Counts/sums use Fenwick; min/max or lazy/range updates may need Segment Tree.
+- **How to preserve original answer order?** Every probe must carry its query `id`.
+- **Open/closed rectangles?** Use inclusion–exclusion with matching phases and `lower`/`upperBound`, avoiding `-1` underflow.
+- **Duplicates, negatives, extremes, `n=0`?** Test all of them before optimizing.
+- **Small independent oracle?** Scan every point per query to verify the entire test suite.
 
-**Kết luận:** Quét sự kiện đưa một điều kiện vào **thứ tự xử lý**, nén tọa độ đưa trục còn lại vào miền chỉ số nhỏ, và Fenwick/Segment Tree duy trì **thống kê của các đối tượng đang có hiệu lực**. Khi ba phần được gắn với một bất biến rõ ràng, ta biến bài đếm điểm hai chiều O(nq) thành lời giải ngoại tuyến khoảng **O((n+q) log(n+q))**, xử lý đúng cả trùng lặp và biên đóng/mở. Bài học quan trọng nhất không chỉ là nhớ Fenwick, mà là **thiết kế event, quy tắc tie và ý nghĩa chính xác của prefix đang được truy vấn**.
+**Conclusion:** Event sweep moves one condition into **processing order**, coordinate compression maps the remaining axis into small indices, and Fenwick/Segment Tree maintains **statistics of active objects**. When these three parts tie together with a crisp invariant, an O(nq) 2D counting problem becomes an offline solution in roughly **O((n+q) log(n+q))**, handling duplicates and open/closed boundaries accurately. The main lesson is not merely remembering Fenwick, but **designing events, tie rules, and the exact semantics of the queried prefix**.

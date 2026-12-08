@@ -1,10 +1,10 @@
-# Tìm kiếm theo chiều rộng khi mọi bước có cùng chi phí
+# Breadth-First Search When All Steps Have Equal Cost
 
-## 1. Tình huống và mục tiêu
+## 1. Scenario and goal
 
-Trong bài toán **tìm kiếm trạng thái (state-space search)**, mỗi cấu hình hợp lệ được xem là một trạng thái. Ta được phép thực hiện các thao tác để chuyển từ trạng thái hiện tại sang trạng thái kế tiếp và cần tìm cách đạt mục tiêu bằng **ít thao tác nhất**.
+In a **state-space search** problem, each valid configuration is treated as a state. We are allowed to perform operations to transition from the current state to a next state and need to reach the goal in the **fewest operations**.
 
-Ví dụ: từ số nguyên `x` được làm một trong ba phép:
+For example: from an integer `x`, one of three operations is allowed:
 
 ```text
 x -> x - 1
@@ -12,129 +12,129 @@ x -> x + 1
 x -> 2*x
 ```
 
-Chỉ chấp nhận các số trong `[0,20]` và cấm hai trạng thái `6,8`. Từ `3` đến `11`, một lời giải ngắn nhất là:
+Only numbers in `[0,20]` are accepted, and two states `6,8` are forbidden. From `3` to `11`, a shortest solution is:
 
 ```text
 3 -> 4 -> 5 -> 10 -> 11
      +1   +1   *2   +1
 
-Số thao tác: 4.
+Number of operations: 4.
 ```
 
-Khi **mỗi thao tác hợp lệ đều tốn một đơn vị chi phí**, bài toán trở thành tìm **đường đi ít cạnh nhất trong đồ thị không trọng số**. Thuật toán phù hợp là **BFS — Breadth-First Search (tìm kiếm theo chiều rộng)**.
+When **every valid operation costs one unit**, the problem becomes finding a **path with the fewest edges in an unweighted graph**. The appropriate algorithm is **BFS — Breadth-First Search**.
 
-BFS không thử tất cả chuỗi thao tác theo kiểu vét cạn rồi so kết quả. Nó khám phá các trạng thái theo **lớp khoảng cách**: 0 bước, 1 bước, 2 bước, ... Do đó trạng thái đích được phát hiện lần đầu sẽ có số bước nhỏ nhất.
+BFS does not brute-force all sequences of operations and compare results. It explores states by **distance layers**: 0 steps, 1 step, 2 steps, ... Therefore, the first time the goal state is discovered, it has the smallest number of steps.
 
-Mục tiêu sau bài học: hiểu cách dựng đồ thị trạng thái ngầm định, chứng minh BFS tối ưu khi các bước đồng chi phí, xử lý hàng đợi FIFO, visited, parent, trạng thái cấm và vòng lặp, phân biệt BFS một nguồn với nhiều nguồn, ứng dụng trên lưới và biết khi nào phải chuyển sang 0–1 BFS hoặc Dijkstra. Một chương trình Java 17+ chạy độc lập sẽ có output cụ thể và kiểm thử đối chứng bằng thuật toán Floyd–Warshall.
+Lesson objectives: understand how to build an implicit state graph, prove BFS optimality when steps have uniform cost, handle FIFO queues, visited tracking, parents, forbidden states, and cycles, distinguish single-source from multi-source BFS, apply BFS on grids, and know when to switch to 0–1 BFS or Dijkstra. A standalone Java 17+ program will provide concrete output and cross-testing using the Floyd–Warshall algorithm.
 
-## 2. Mô hình hóa thành đồ thị trạng thái
+## 2. Modeling as a state graph
 
-Gọi `S` là tập trạng thái hợp lệ. Mỗi trạng thái `u\in S` được xem là một đỉnh. Nếu từ `u` có thể thực hiện **một thao tác được phép** để đạt `v`, ta đặt một cung:
+Let `S` be the set of valid states. Each state `u\in S` is treated as a vertex. If from `u` **one allowed operation** can reach `v`, we place a directed edge:
 
 \[
 u\longrightarrow v.
 \]
 
-Một chuỗi thao tác tương đương với đường đi:
+A sequence of operations corresponds to a path:
 
 \[
 s=x_0\to x_1\to\cdots\to x_k=t,
 \]
 
-có đúng `k` cung, tức `k` bước.
+having exactly `k` edges, i.e., `k` steps.
 
-### 2.1. Cung có thể có hướng
+### 2.1. Edges can be directed
 
-Nếu bài cho phép thao tác `x\to2x`, không được tự kết luận `2x\to x` bằng phép chia là một thao tác hợp lệ. Có thể có thao tác `-1` nên từ một vài trạng thái vẫn quay về được, nhưng tính hai chiều phải xét **từng quy tắc**.
+If the problem allows `x\to2x`, do not automatically assume `2x\to x` by division is a valid operation. There might be a `-1` operation allowing return from some states, but reversibility must be checked **rule by rule**.
 
-Ví dụ với chỉ một quy tắc `x\to2x`:
+For example, with only the single rule `x\to2x`:
 
 ```text
 2 -> 4 -> 8
 ```
 
-Có đường từ `2` đến `8`, nhưng không nhất thiết có đường từ `8` về `2`. Khi viết hàm sinh hàng xóm, chỉ tạo những cung mà đề bài thực sự cho phép.
+There is a path from `2` to `8`, but not necessarily from `8` back to `2`. When writing the neighbor-generation function, emit only edges that the problem actually permits.
 
-### 2.2. Ít bước khác ít chi phí như thế nào?
+### 2.2. How fewest steps differs from lowest cost
 
-Nếu mọi bước đều có chi phí cố định `c>0` thì đường gồm `k` bước có tổng:
+If every step has a fixed cost `c>0`, then a path of `k` steps has total cost:
 
 \[
 Cost(P)=c\,k.
 \]
 
-Nhờ `c>0`:
+Because `c>0`:
 
 \[
 k_1<k_2\iff ck_1<ck_2.
 \]
 
-Vì vậy đường ít bước nhất cũng là đường có **tổng chi phí nhỏ nhất**. Với `c=1`, đáp án chi phí chính là khoảng cách BFS.
+Thus the fewest-step path is also the path with **minimum total cost**. With `c=1`, the cost answer is simply the BFS distance.
 
-Tuy nhiên:
+However:
 
-- Nếu `c=0`, mọi đường đi hữu hạn đều có tổng chi phí `0`; BFS vẫn trả một đường ít bước nhất, và đó cũng là một nghiệm có chi phí tối thiểu, nhưng không có sự tương đương nghiêm ngặt giữa thứ tự số bước và chi phí.
-- Nếu `c<0`, đường nhiều bước hơn có thể có chi phí thấp hơn; đi vòng qua chu trình âm có thể làm chi phí giảm không giới hạn nếu bài cho phép walk lặp. **Không dùng BFS để tối thiểu hóa tổng chi phí âm chỉ vì mọi cạnh đều bằng nhau.**
-- Nếu chi phí các thao tác khác nhau, BFS FIFO chỉ tối ưu **số bước**, không tự tối ưu tổng trọng số.
+- If `c=0`, every finite path has total cost `0`; BFS still returns a fewest-step path, which is also a minimum-cost solution, but there is no strict equivalence between step-count ordering and cost ordering.
+- If `c<0`, a path with more steps can have a lower cost; looping around a negative cycle can decrease cost without bound if repeated walks are allowed. **Do not use BFS to minimize negative total cost merely because all edges have equal weight.**
+- If operation costs differ, FIFO BFS only optimizes **step count**, not total weight.
 
-**Điều kiện dùng BFS trong chủ đề này:** bài yêu cầu **ít bước nhất**, hoặc yêu cầu tối thiểu hóa chi phí và **mọi bước có cùng chi phí dương**.
+**Condition for using BFS in this topic:** the problem asks for **fewest steps**, or asks to minimize cost and **all steps have the same positive cost**.
 
-## 3. Đồ thị tường minh và đồ thị ngầm định
+## 3. Explicit graphs and implicit graphs
 
-Trong đồ thị tường minh, ta có thể đọc sẵn danh sách cạnh `adj[u]` rồi BFS. Trong **đồ thị trạng thái ngầm định**, đề chỉ cung cấp hàm sinh hàng xóm:
+In an explicit graph, we can read a prebuilt adjacency list `adj[u]` and run BFS. In an **implicit state graph**, the problem only provides a neighbor-generation function:
 
 ```text
 nextStates(u):
-    trả mọi trạng thái v có thể đạt từ u bằng đúng 1 thao tác
+    return all states v reachable from u in exactly 1 operation
 ```
 
-Ví dụ với miền `0..20`:
+For example, on domain `0..20`:
 
 ```text
-nextStates(5) về mặt giá trị:
-    4  (trừ 1)
-    6  (cộng 1)
-    10 (nhân 2)
+nextStates(5) in terms of values:
+    4  (subtract 1)
+    6  (add 1)
+    10 (multiply by 2)
 ```
 
-Nếu `6` bị cấm, ứng viên `6` bị loại trước khi đưa vào hàng đợi.
+If `6` is forbidden, candidate `6` is filtered out before entering the queue.
 
-Không cần dựng toàn bộ đồ thị trước. Khi lấy `u` khỏi queue, chương trình mới sinh các hàng xóm của `u`. Điều này hữu ích khi tập trạng thái rất lớn nhưng số trạng thái thật sự tới được ít.
+There is no need to build the entire graph upfront. When popping `u` from the queue, the program generates `u`'s neighbors. This is useful when the state set is huge while the number of actually reachable states is small.
 
-### 3.1. Mô hình trạng thái phải đủ thông tin
+### 3.1. State model must contain enough information
 
-Trong mê cung có chìa khóa, `(row,col)` có thể chưa đủ:
+In a maze with keys, `(row,col)` may not be enough:
 
-- Đến ô `(r,c)` khi chưa có chìa khóa: không mở được cửa.
-- Đến cùng ô `(r,c)` khi đã có chìa khóa: có thể đi qua cửa.
+- Reaching `(r,c)` without the key: cannot open the door.
+- Reaching the same `(r,c)` with the key: can pass through the door.
 
-Phải dùng:
+One must use:
 
 \[
 state=(r,c,hasKey)
 \]
 
-hoặc `(r,c,keyMask)` nếu có nhiều chìa khóa.
+or `(r,c,keyMask)` if there are multiple keys.
 
-Tương tự, trạng thái có thể cần chứa năng lượng còn lại, số lượt dùng phép đặc biệt, hướng di chuyển, hoặc bitmask các nhiệm vụ đã hoàn thành. **Chỉ được gộp hai trạng thái nếu những khả năng chuyển tiếp và điều kiện đích của chúng tương đương theo bài toán.**
+Similarly, a state may need to contain remaining energy, special-move quota, facing direction, or a bitmask of completed tasks. **Two states may be merged only if their transition capabilities and goal conditions are equivalent under the problem rules.**
 
-### 3.2. Giới hạn miền hợp lệ là một phần bài toán
+### 3.2. Domain bounds are part of the problem
 
-Với biến đổi số nguyên, phép nhân `2` có thể tạo vô hạn trạng thái nếu không có giới hạn. Cần miền hữu hạn do đề cho, hoặc phải chứng minh một ngưỡng đủ chứa mọi lời giải tối ưu.
+With integer transformations, multiplying by `2` can produce infinitely many states if unbounded. Either a finite domain is given by the problem, or one must prove a bound guaranteed to contain all optimal solutions.
 
-Không được tự đặt `MAX=1000` rồi kết luận không có lời giải khi BFS không tìm thấy đích: một lời giải ngắn nhất có thể cần đi vượt đích rồi quay lại.
+Do not arbitrarily set `MAX=1000` and conclude there is no solution when BFS fails to find the goal: a shortest solution might need to go past the goal and come back.
 
-Trong ví dụ Java, miền `0..MAX` **được quy định ngay trong bài toán minh họa** và `MAX\le1\,000\,000` là giới hạn cấp phát của chương trình, không phải định lý rằng mọi bài biến đổi số đều có thể chặn tại mức này.
+In the Java example, the domain `0..MAX` **is specified directly in the illustrative problem**, and `MAX\le1\,000\,000` is the program's allocation limit, not a theorem that every number-transformation problem can be capped at this value.
 
-## 4. BFS bằng queue FIFO
+## 4. BFS with a FIFO queue
 
-BFS dùng hàng đợi **First In, First Out (FIFO)**. Ta lưu:
+BFS uses a **First In, First Out (FIFO)** queue. We store:
 
-- `distance[u]`: số bước nhỏ nhất từ nguồn tới `u` nếu đã phát hiện; `-1` nếu chưa.
-- `parent[u]`: trạng thái trước `u` trên một đường ngắn nhất, dùng khi cần truy vết.
-- `queue`: các trạng thái đã phát hiện và chờ mở rộng hàng xóm.
+- `distance[u]`: minimum number of steps from source to `u` if discovered; `-1` if not yet discovered.
+- `parent[u]`: predecessor state of `u` on a shortest path, used when tracing back.
+- `queue`: states discovered and waiting to have their neighbors expanded.
 
-Có thể dùng `distance[u]!=-1` thay cho mảng `visited` riêng.
+`distance[u]!=-1` can replace a separate `visited` array.
 
 Pseudocode:
 
@@ -163,90 +163,90 @@ while queue not empty:
 return UNREACHABLE
 ```
 
-**Quy tắc quan trọng nhất:** đánh dấu trạng thái đã phát hiện **ngay lúc enqueue**.
+**Most important rule:** mark a state as discovered **immediately on enqueue**.
 
-### 4.1. Vì sao không chờ đến lúc dequeue mới visited?
+### 4.1. Why not wait until dequeue to mark visited?
 
-Giả sử `a` và `b` cùng dẫn đến `c`. Nếu `c` chưa được đánh dấu khi thêm vào queue, cả `a` lẫn `b` có thể thêm `c`, gây trùng lặp. Trong đồ thị nhiều cung và chu trình, số bản sao có thể rất lớn. Nếu còn ghi đè `parent[c]`, đường truy vết cũng có thể trở nên không nhất quán.
+Suppose both `a` and `b` lead to `c`. If `c` is not marked when added to the queue, both `a` and `b` can enqueue `c`, causing duplicates. In graphs with many edges and cycles, the number of duplicates can become huge. If `parent[c]` is also overwritten, the traced path can become inconsistent.
 
-Đặt `distance[c]` ngay lần phát hiện đầu sẽ chặn mọi lần enqueue sau.
+Setting `distance[c]` upon first discovery blocks all subsequent enqueues.
 
-### 4.2. Vòng lặp và phép biến đổi trùng
+### 4.2. Cycles and duplicate transformations
 
-Với phép `x\to2x`, trạng thái `0` sinh lại `0`. Phép `+1` và `-1` tạo chu trình hai cung như `4\to5\to4`. Hai phép khác nhau đôi khi còn sinh cùng một giá trị, ví dụ `1+1=2` và `1\times2=2`.
+With `x\to2x`, state `0` generates `0` again. Operations `+1` and `-1` form 2-edge cycles such as `4\to5\to4`. Different operations can also yield the same value, e.g., `1+1=2` and `1\times2=2`.
 
-Nếu không có visited, BFS có thể lặp mãi hoặc xử lý nhiều bản sao. Với `distance[u]!=-1`, một trạng thái được enqueue tối đa một lần, bất kể bao nhiêu thao tác dẫn đến nó.
+Without visited tracking, BFS could loop forever or process many duplicates. With `distance[u]!=-1`, a state is enqueued at most once regardless of how many operations lead to it.
 
-### 4.3. Dừng sớm như thế nào?
+### 4.3. How to stop early?
 
-Nếu chỉ cần **một đích cố định**, có thể dừng khi:
+If only **one fixed goal** is needed, you can stop when:
 
-1. **Lấy đích ra khỏi queue**, hoặc
-2. **Đưa đích vào queue lần đầu**, sau khi đã gán `distance` và `parent`.
+1. **Popping the goal from the queue**, or
+2. **Enqueuing the goal for the first time**, after setting `distance` and `parent`.
 
-Cả hai đều cho khoảng cách nhỏ nhất. Chương trình Java dùng cách 1 vì dễ nhìn thấy invariant.
+Both yield the minimum distance. The Java program uses approach 1 because its invariant is easy to see.
 
-Nếu cần **mọi khoảng cách** hoặc **đếm tất cả đường ngắn nhất**, không nên dừng ngay khi phát hiện một đích: có thể còn những đường khác cùng số bước chưa được xét.
+If **all distances** or **counting all shortest paths** is required, do not stop upon first discovering a goal: other paths with the same step count may not have been examined yet.
 
-## 5. Chứng minh BFS tối ưu số bước
+## 5. Proving BFS optimality in step count
 
-Gọi `d^*(v)` là số cung ít nhất trên một đường từ `s` tới `v`, hoặc `\infty` nếu không có đường.
+Let `d^*(v)` be the fewest edges on any path from `s` to `v`, or `\infty` if no path exists.
 
-### 5.1. Bất biến duyệt theo lớp
+### 5.1. Layer-order traversal invariant
 
-BFS lấy trạng thái ra khỏi queue theo thứ tự **không giảm `distance`**.
+BFS dequeues states in **non-decreasing order of `distance`**.
 
-- Ban đầu queue chỉ chứa `s` ở lớp `0`.
-- Khi lấy đỉnh `u` lớp `k`, mọi đỉnh mới sinh từ nó được gán lớp `k+1` và đưa vào **cuối queue**.
-- Các đỉnh đã được đưa vào trước có lớp không lớn hơn `k+1`.
+- Initially the queue contains only `s` at layer `0`.
+- When popping vertex `u` at layer `k`, every newly discovered vertex from it is assigned layer `k+1` and appended to the **back of the queue**.
+- Vertices already placed earlier have layer at most `k+1`.
 
-Vì vậy không thể lấy một đỉnh lớp `k+2` trước khi duyệt xong các đỉnh thuộc lớp thấp hơn cần xét.
+Thus no vertex at layer `k+2` can be dequeued before all necessary vertices at lower layers are processed.
 
-### 5.2. Lần phát hiện đầu tiên có khoảng cách đúng
+### 5.2. First discovery has the exact distance
 
-Giả sử `v` được phát hiện từ `u` với `distance[v]=k`, nhưng thực tế có một đường `s\to v` chỉ `j<k` bước.
+Suppose `v` is discovered from `u` with `distance[v]=k`, yet there actually exists a path `s\to v` of only `j<k` steps.
 
-Gọi `p` là đỉnh đứng ngay trước `v` trên đường ngắn hơn. Khi ấy `p` ở lớp không vượt `j-1<k-1`. Theo bất biến lớp, BFS đã phải xử lý `p` và phát hiện `v` trước khi phát hiện `v` từ `u` ở lớp `k`. Mâu thuẫn.
+Let `p` be the vertex immediately preceding `v` on the shorter path. Then `p` is at layer at most `j-1<k-1`. By the layer invariant, BFS must have already processed `p` and discovered `v` before discovering `v` from `u` at layer `k`. Contradiction.
 
-Do đó:
+Therefore:
 
 \[
 \boxed{distance[v]=d^*(v)}
 \]
 
-ngay khi `v` được phát hiện lần đầu.
+as soon as `v` is first discovered.
 
-### 5.3. Parent tạo một lời giải thật
+### 5.3. Parents construct a valid solution
 
-Mỗi khi gán `parent[v]=u`, ta có `distance[v]=distance[u]+1`. Khi lần theo cha từ đích, khoảng cách giảm đúng `1` qua mỗi cạnh; sau `distance[goal]` lần sẽ tới nguồn, không thể tạo chu trình trong chuỗi cha.
+Whenever `parent[v]=u` is set, we have `distance[v]=distance[u]+1`. Tracing parents back from the goal decreases distance by exactly `1` per edge; after `distance[goal]` steps it reaches the source, so no cycle can exist in the parent chain.
 
-Đảo chuỗi cha lại cho một đường **hợp lệ** với đúng số bước BFS báo. Như vậy thuật toán vừa tìm số bước tối ưu vừa cung cấp một **witness** xác minh được.
+Reversing the parent chain yields a **valid** path with the exact step count reported by BFS. Thus the algorithm both finds the optimal step count and provides a verifiable **witness**.
 
-### 5.4. Trạng thái cấm không phá chứng minh
+### 5.4. Forbidden states do not break the proof
 
-Bỏ các trạng thái cấm khỏi đồ thị trạng thái, cùng mọi cung đi vào/ra chúng. BFS chạy trên đồ thị còn lại, nên chứng minh theo lớp vẫn đúng. Nếu nguồn hoặc đích nằm trong tập cấm, theo hợp đồng bài toán **không có đường hợp lệ**.
+Remove forbidden states from the state graph along with all edges entering/leaving them. BFS runs on the remaining graph, so the layer-based proof still holds. If the source or goal is in the forbidden set, by the problem contract **no valid path exists**.
 
-## 6. Mô phỏng chi tiết bài biến đổi số
+## 6. Detailed trace of the number-transformation problem
 
-Miền:
+Domain:
 
 \[
 S=\{0,1,\ldots,20\}.
 \]
 
-Thao tác theo thứ tự sinh `x-1`, `x+1`, `2x`. Cấm `6,8`, nguồn `3`, đích `11`.
+Operations in generation order `x-1`, `x+1`, `2x`. Forbidden `6,8`, source `3`, goal `11`.
 
-| Lớp | Trạng thái mới |
+| Layer | Newly discovered states |
 |---:|---|
 | 0 | `3` |
-| 1 | `2,4` (bỏ `6` vì cấm) |
-| 2 | `1,5` (bỏ `8` vì cấm) |
+| 1 | `2,4` (skip `6` as forbidden) |
+| 2 | `1,5` (skip `8` as forbidden) |
 | 3 | `0,10` |
 | 4 | `9,11,20` |
 
-Khi xử lý `10` ở lớp `3`, BFS phát hiện `11` ở lớp `4`.
+When processing `10` at layer `3`, BFS discovers `11` at layer `4`.
 
-Chuỗi cha:
+Parent chain:
 
 ```text
 parent[11] = 10
@@ -256,57 +256,57 @@ parent[4]  = 3
 parent[3]  = -1
 ```
 
-Đảo ngược chuỗi `11,10,5,4,3`:
+Reversing `11,10,5,4,3`:
 
 \[
-\boxed{3\to4\to5\to10\to11,\quad 4\text{ bước}.}
+\boxed{3\to4\to5\to10\to11,\quad 4\text{ steps}.}
 \]
 
-Không chọn `3\to6` chỉ vì nhân đôi “tiến nhanh”: `6` bị cấm.
+It does not take `3\to6` just because doubling "moves fast": `6` is forbidden.
 
-### 6.1. Đích chính là nguồn
+### 6.1. Goal equals source
 
-Với `start=goal=7` và `7` không cấm:
+With `start=goal=7` and `7` not forbidden:
 
 ```text
 steps = 0
 path = [7]
 ```
 
-Không có thao tác nào cần thực hiện; đường trạng thái có một đỉnh nhưng **không có cạnh**.
+No operations need to be performed; the state path has one vertex and **zero edges**.
 
-### 6.2. Không tới được
+### 6.2. Unreachable
 
-Với miền `0..6`, nguồn `0`, đích `6`, cấm `1`:
+With domain `0..6`, source `0`, goal `6`, forbidden `1`:
 
-- `0-1=-1` nằm ngoài miền.
-- `0+1=1` bị cấm.
-- `0\times2=0` là self-loop, `0` đã visited.
+- `0-1=-1` is outside the domain.
+- `0+1=1` is forbidden.
+- `0\times2=0` is a self-loop, and `0` is already visited.
 
-BFS không phát hiện trạng thái mới và trả:
+BFS discovers no new states and returns:
 
 ```text
 steps = -1
 path = []
 ```
 
-`-1` nghĩa là **không có đường**, không phải một số bước âm thật sự.
+`-1` means **no path**, not an actual negative step count.
 
-### 6.3. Tránh tràn khi sinh hàng xóm
+### 6.3. Avoiding overflow when generating neighbors
 
-Đừng luôn tính `2*x` bằng kiểu `int` rồi mới kiểm tra `\le MAX`; phép nhân có thể tràn trước khi so sánh.
+Do not always compute `2*x` as an `int` and check `\le MAX` afterward; the multiplication can overflow before the comparison.
 
-Kiểm tra trước:
+Check beforehand:
 
 ```java
 int twice = x <= max / 2 ? 2 * x : -1;
 ```
 
-Với miền không âm, nhánh được tính bảo đảm `2*x\le max`. Tương tự, chỉ tính `x+1` khi `x<max`.
+On a non-negative domain, the computed branch guarantees `2*x\le max`. Similarly, compute `x+1` only when `x<max`.
 
-## 7. BFS trên mê cung khi mỗi bước có giá 1
+## 7. BFS on a maze when each step costs 1
 
-Một robot đi trong lưới, chỉ được di chuyển **lên, xuống, trái, phải** mỗi lần một ô, không xuyên tường `#`. Các ô `S` và `T` là ô đi được.
+A robot moves on a grid and may only step **up, down, left, right** one cell at a time, never through walls `#`. Cells `S` and `T` are passable.
 
 ```text
 S..#..
@@ -316,22 +316,22 @@ S..#..
 ......
 ```
 
-Một đường ngắn nhất:
+A shortest path:
 
 ```text
 (0,0) -> (0,1) -> (0,2) -> (1,2)
       -> (2,2) -> (2,3) -> (2,4) -> (2,5)
 
-7 bước.
+7 steps.
 ```
 
-Tọa độ bắt đầu từ `0`. Hai ô liên tiếp phải thỏa:
+Coordinates are 0-based. Any two consecutive cells must satisfy:
 
 \[
 |r_1-r_2|+|c_1-c_2|=1.
 \]
 
-### 7.1. Sinh đúng bốn hàng xóm
+### 7.1. Generating exactly four neighbors
 
 ```text
 dr = [-1, 1, 0, 0]
@@ -350,11 +350,11 @@ for dir in 0..3:
     enqueue(nr,nc)
 ```
 
-Không tự thêm đường chéo. Nếu đề cho đi 8 hướng **mỗi hướng đều giá 1**, có thể đổi bộ vector hướng mà vẫn dùng BFS. Nếu đi chéo tốn `\sqrt2` và ngang/dọc tốn `1`, các bước không còn đồng giá nên BFS không tối ưu tổng độ dài.
+Do not add diagonal moves on your own. If the problem allows 8 directions where **every direction costs 1**, you can change the direction vectors and still use BFS. If diagonal moves cost `\sqrt2` and orthogonal moves cost `1`, steps are no longer uniform cost, so BFS does not optimize total length.
 
-### 7.2. Mã hóa ô thành một ID
+### 7.2. Encoding a cell into a single ID
 
-Với lưới `height\times width`:
+For a `height\times width` grid:
 
 \[
 id=row\cdot width+col,
@@ -364,33 +364,33 @@ id=row\cdot width+col,
 row=id/width,\quad col=id\bmod width.
 \]
 
-Nhờ vậy có thể dùng `distance[id]`, `parent[id]`, `queue[]` dạng mảng một chiều. Với `height\cdot width` lớn, cần kiểm tra phép nhân không tràn kiểu chỉ số.
+This lets us use 1D arrays `distance[id]`, `parent[id]`, `queue[]`. When `height\cdot width` is large, check that the product does not overflow the index type.
 
-### 7.3. Khi không có đường
+### 7.3. When no path exists
 
-Ví dụ một hàng:
+Single-row example:
 
 ```text
 S#T
 ```
 
-BFS không thể vượt tường giữa nguồn và đích, trả `steps=-1, path=[]`.
+BFS cannot cross the wall between source and target and returns `steps=-1, path=[]`.
 
-## 8. Multi-source BFS: nhiều nguồn cùng lớp 0
+## 8. Multi-source BFS: multiple sources all at layer 0
 
-Giả sử có tập nguồn:
+Suppose we have a set of sources:
 
 \[
 S_0=\{s_1,s_2,\ldots,s_k\}.
 \]
 
-Muốn biết số bước nhỏ nhất **từ một nguồn bất kỳ** tới trạng thái `v`:
+We want the minimum number of steps **from any source** to state `v`:
 
 \[
 \boxed{distance[v]=\min_{s\in S_0}d^*(s,v).}
 \]
 
-Thay vì chạy BFS `k` lần, khởi tạo **tất cả nguồn hợp lệ ở lớp 0** rồi chạy một BFS chung.
+Instead of running BFS `k` times, initialize **all valid sources at layer 0** and run a single shared BFS.
 
 ```text
 distance[*] = -1
@@ -409,51 +409,51 @@ while queue not empty:
             enqueue(v)
 ```
 
-Các nguồn trùng nhau chỉ cần đưa vào queue **một lần**. Nguồn bị cấm được bỏ qua theo hợp đồng trong ví dụ Java; nếu tất cả nguồn đều bị cấm hoặc mảng nguồn rỗng, mọi khoảng cách là `-1`.
+Duplicate sources need to be added to the queue only **once**. Forbidden sources are skipped per the Java example's contract; if all sources are forbidden or the sources array is empty, all distances are `-1`.
 
-### 8.1. Ví dụ nhiều nguồn — lưu ý đường tắt nhân đôi
+### 8.1. Multi-source example — noting the doubling shortcut
 
-Trên miền `0..20`, cấm `6,8`, chọn nguồn `0` và `13`:
+On domain `0..20`, forbidden `6,8`, choosing sources `0` and `13`:
 
-- `distance[0]=0` và `distance[13]=0`.
-- `distance[11]=2` qua `13\to12\to11`.
-- `distance[5]=4` qua `0\to1\to2\to4\to5`; **`2\to4` là phép nhân đôi**, nên đường này ngắn hơn dãy cộng 1 gồm 5 bước.
-- `distance[6]=-1` vì trạng thái `6` bị cấm.
+- `distance[0]=0` and `distance[13]=0`.
+- `distance[11]=2` via `13\to12\to11`.
+- `distance[5]=4` via `0\to1\to2\to4\to5`; **`2\to4` is a doubling step**, so this path is shorter than the 5-step +1 sequence.
+- `distance[6]=-1` because state `6` is forbidden.
 
-Khi kiểm thử, phải dùng **toàn bộ các phép biến đổi**, kể cả phép nhân đôi, để tính số bước thật sự. Không được chỉ nhìn khoảng cách số học `|u-v|`.
+When testing, **all transformation operations**, including doubling, must be used to calculate the true step count. One cannot look only at arithmetic distance `|u-v|`.
 
-### 8.2. Multi-source có hướng không đồng nghĩa khoảng cách về nguồn
+### 8.2. Directed multi-source is not the same as distance back to a source
 
-Nếu cung chỉ đi `A\to B`, BFS từ `A` cho `dist[B]=1` nhưng từ `B` có thể không tới `A`.
+If an edge only goes `A\to B`, BFS from `A` gives `dist[B]=1`, yet `B` might not reach `A`.
 
-Multi-source BFS từ các nguồn tính **khoảng cách từ nguồn tới v**, không tự động cho khoảng cách **từ v đến nguồn gần nhất**. Khi bài hỏi chiều ngược, cần dựng **quan hệ tiền nhiệm** hoặc đảo hướng các cung cho đúng.
+Multi-source BFS from sources computes **distances from sources to v**, which does not automatically give distances **from v to the nearest source**. When the problem asks for the reverse direction, you must build **predecessor relations** or reverse the edge directions appropriately.
 
-### 8.3. Nhiều nguồn có thời điểm xuất phát khác nhau
+### 8.3. Multiple sources with different starting times
 
-Nếu mỗi nguồn có độ trễ/chi phí khởi tạo khác nhau, không thể mặc định tất cả thuộc lớp `0`. Khi đó phải mô hình hóa trọng số ban đầu và thường cần Dijkstra hoặc biến đổi trạng thái phù hợp.
+If each source has a different initial delay or startup cost, you cannot default them all to layer `0`. In that case, initial weights must be modeled, typically requiring Dijkstra or a suitable state transformation.
 
-## 9. Truy vết lời giải và xử lý nhiều lời giải tối ưu
+## 9. Path reconstruction and handling multiple optimal solutions
 
-Khi phát hiện trạng thái `v` từ `u`:
+When discovering state `v` from `u`:
 
 ```text
 distance[v] = distance[u] + 1
 parent[v] = u
 ```
 
-Sau khi tới đích, lần theo cha tới nguồn rồi đảo dãy.
+After reaching the goal, follow parents back to the source and reverse the sequence.
 
-Nếu đề yêu cầu in **tên thao tác** thay vì dãy trạng thái, có thể lưu thêm `parentMove[v]`, ví dụ `MOVE_PLUS_ONE` hoặc `MOVE_DOUBLE`. Điều này quan trọng khi hai thao tác khác nhau đưa tới cùng một trạng thái.
+If the problem asks to print **operation names** instead of the state sequence, you can also store `parentMove[v]`, e.g., `MOVE_PLUS_ONE` or `MOVE_DOUBLE`. This matters when two different operations lead to the same state.
 
-### 9.1. Đường ngắn nhất có thể không duy nhất
+### 9.1. Shortest paths need not be unique
 
-Nếu có nhiều đường cùng số bước tối thiểu, BFS trả một đường tùy theo thứ tự hàng xóm. Thay đổi thứ tự sinh trạng thái có thể thay chuỗi parent, nhưng **không thay số bước tối ưu**.
+If multiple paths have the same minimum step count, BFS returns one path depending on neighbor order. Changing state generation order can change the parent chain, **without changing the optimal step count**.
 
-Muốn chọn đường từ điển nhỏ nhất, cần quy tắc thứ tự/so sánh đáp ứng tiêu chí đề. Không được tự suy ra FIFO bất kỳ luôn cho đường từ điển nhỏ nhất.
+To select the lexicographically smallest path, ordering/comparison rules meeting the problem's criteria are required. One must not assume arbitrary FIFO always produces the lexicographically smallest path.
 
-### 9.2. Đếm số đường ngắn nhất
+### 9.2. Counting shortest paths
 
-Có thể bổ sung `ways[v]`:
+One can add `ways[v]`:
 
 ```text
 ways[start] = 1
@@ -467,17 +467,17 @@ for each transition u -> v:
         ways[v] += ways[u]
 ```
 
-Nếu yêu cầu kết quả modulo `10^9+7`, áp dụng modulo ở mỗi phép cộng.
+If results are requested modulo `10^9+7`, apply the modulo at every addition.
 
-**Cần chốt khái niệm đường:** nếu hai phép toán khác nhau dẫn từ cùng `u` đến `v`, ta đếm **chuỗi thao tác** hay chỉ đếm **chuỗi trạng thái**? Nếu đếm chuỗi thao tác, hai cung song song có thể tạo hai cách; nếu đếm chuỗi trạng thái, cần tránh đếm trùng theo thao tác.
+**Clarify what counts as a path:** if two different operations lead from the same `u` to `v`, are we counting **operation sequences** or only **state sequences**? If counting operation sequences, parallel edges create two ways; if counting state sequences, avoid double-counting by operation.
 
-Với bài đếm mọi đường ngắn nhất tới một đích, không được dừng ngay khi mới gặp đích lần đầu, vì những đỉnh ở lớp trước có thể còn tạo thêm đường ngắn nhất khác.
+When counting all shortest paths to a goal, do not stop upon first encountering the goal, because other vertices in the previous layer may still create additional shortest paths.
 
-## 10. Chọn cấu trúc dữ liệu cho trạng thái
+## 10. Choosing data structures for states
 
-### 10.1. Miền trạng thái nhỏ và đánh số liên tiếp
+### 10.1. Small, contiguously numbered state domains
 
-Khi trạng thái là `0..MAX`, dùng mảng:
+When states are `0..MAX`, use arrays:
 
 ```java
 int[] distance = new int[MAX + 1];
@@ -486,11 +486,11 @@ Arrays.fill(distance, -1);
 Arrays.fill(parent, -1);
 ```
 
-`distance[u]` vừa chứa số bước vừa là visited. Mỗi trạng thái chỉ enqueue một lần nên mảng `int[] queue` kích thước `MAX+1` cũng đủ. Hai con trỏ `head,tail` quản lý FIFO, không cần phân bổ đối tượng Integer cho mỗi lần đẩy.
+`distance[u]` holds both the step count and visited status. Since each state is enqueued at most once, an `int[] queue` of size `MAX+1` also suffices. Two pointers `head,tail` manage the FIFO queue without allocating an Integer object on every push.
 
-### 10.2. Trạng thái phức tạp hoặc thưa
+### 10.2. Complex or sparse states
 
-Nếu trạng thái là chuỗi, record, hoặc số rất lớn với tập trạng thái đến được thưa:
+If states are strings, records, or very large numbers with a sparse reachable set:
 
 ```java
 Queue<State> queue = new ArrayDeque<>();
@@ -498,30 +498,30 @@ Map<State, Integer> distance = new HashMap<>();
 Map<State, State> parent = new HashMap<>();
 ```
 
-Khóa trạng thái phải có **equals/hashCode nhất quán**. Java `record` thường giúp biểu diễn trạng thái bất biến.
+State keys must have **consistent equals/hashCode**. Java `record` often helps represent immutable states.
 
-Không dùng `==` của hai đối tượng riêng để quyết định chúng có cùng cấu hình logic hay không. Cũng tránh dùng một khóa mutable rồi thay đổi trường sau khi đã đưa vào HashMap/HashSet.
+Do not use `==` between two separate objects to decide whether they represent the same logical configuration. Also avoid using a mutable key and mutating its fields after inserting it into HashMap/HashSet.
 
-### 10.3. Dùng BFS trên tích trạng thái
+### 10.3. Using BFS on a product state space
 
-Nếu mê cung có `K` chìa khóa, một trạng thái có thể là `(row,col,mask)`. Số trạng thái tiềm năng lên tới `H\cdot W\cdot2^K`, không chỉ `HW`.
+If a maze has `K` keys, a state can be `(row,col,mask)`. The potential number of states is up to `H\cdot W\cdot2^K`, not merely `HW`.
 
-BFS vẫn đúng về mặt nguyên lý nếu mỗi phép chuyển trạng thái tốn một bước, nhưng phải tính toán lại **độ phức tạp và bộ nhớ** theo kích thước không gian tích đó. Nếu kích thước vượt khả năng cấp phát, phải tìm cách tối ưu biểu diễn hoặc chọn kỹ thuật khác, không được lờ chi phí `2^K`.
+BFS remains valid in principle if each state transition costs one step, but **time and memory complexity** must be recomputed in terms of that product space size. If that size exceeds allocation capacity, optimize the representation or choose another technique rather than ignoring the `2^K` factor.
 
-## 11. Khi không được dùng BFS FIFO
+## 11. When FIFO BFS must not be used
 
-| Loại bài toán | Kỹ thuật thường phù hợp | Lý do |
+| Problem type | Usually suitable technique | Reason |
 |---|---|---|
-| Mọi bước giá `1` hoặc cùng hằng dương | **BFS** | Ít bước ↔ ít chi phí |
-| Cạnh có chi phí `0` hoặc `1` | **0–1 BFS** | Deque đưa cạnh `0` lên đầu, cạnh `1` xuống cuối |
-| Trọng số không âm khác nhau | **Dijkstra** | Chọn theo tổng chi phí nhỏ nhất |
-| Có trọng số âm, không có chu trình âm liên quan | **Bellman–Ford** hoặc phương pháp chuyên biệt | BFS không xét tổng chi phí; Dijkstra thường không hợp lệ |
-| DAG có cạnh chi phí âm | DP theo **thứ tự topo** | Không có chu trình, tính đường ngắn nhất theo topo |
-| Mỗi bước đồng giá nhưng trạng thái có mask/chìa khóa | **BFS trên trạng thái mở rộng** | Vẫn là đồ thị không trọng số |
-| Tìm từ hai phía, biết chuyển tiếp đảo | **Bidirectional BFS** | Có thể giảm số trạng thái phải duyệt nếu triển khai đúng |
-| Mạng có heuristic được chứng minh phù hợp | **A\*** | Ưu tiên theo chi phí đã đi và ước lượng còn lại |
+| Every step costs `1` or the same positive constant | **BFS** | Fewer steps ↔ lower cost |
+| Edges have cost `0` or `1` | **0–1 BFS** | Deque puts `0`-edges at front, `1`-edges at back |
+| Varying non-negative weights | **Dijkstra** | Selects by lowest total cost |
+| Negative weights without relevant negative cycles | **Bellman–Ford** or specialized method | BFS ignores total cost; Dijkstra is generally invalid |
+| DAG with negative-cost edges | DP in **topological order** | Acyclic, computes shortest paths in topological order |
+| Equal step costs but states have masks/keys | **BFS on augmented state** | Still an unweighted graph |
+| Searching from both ends with known inverse transitions | **Bidirectional BFS** | Can reduce explored states if implemented properly |
+| Network with a proven suitable heuristic | **A\*** | Prioritizes by spent cost plus remaining estimate |
 
-### 11.1. Phản ví dụ cho BFS khi chi phí không đồng nhất
+### 11.1. Counterexample for BFS under non-uniform costs
 
 ```text
 s -> t       cost 1
@@ -529,25 +529,25 @@ s -> a       cost 0
 a -> t       cost 0
 ```
 
-BFS ít bước sẽ chọn `s\to t`: một bước, cost `1`. Nhưng đường có chi phí nhỏ nhất là `s\to a\to t`: hai bước, cost `0`. Với trọng số chỉ `0/1`, thuật toán phù hợp là **0–1 BFS**, không phải BFS FIFO thường.
+Fewest-step BFS picks `s\to t`: one step, cost `1`. Yet the minimum-cost path is `s\to a\to t`: two steps, cost `0`. With weights only `0/1`, the appropriate algorithm is **0–1 BFS**, not ordinary FIFO BFS.
 
-### 11.2. BFS hai đầu cần chú ý chiều cạnh
+### 11.2. Bidirectional BFS must watch edge directions
 
-Trên đồ thị **có hướng**, khi duyệt từ đích về nguồn, phải sử dụng các **cung đảo/tiền nhiệm** tương ứng với thao tác thuận. Không được chạy từ đích với chính hàm `nextStates` nếu đó không phải quan hệ đối xứng.
+On a **directed** graph, when searching backward from the goal toward the source, you must use **reversed/predecessor edges** corresponding to the forward operations. Do not search backward from the goal using the same `nextStates` function unless the relation is symmetric.
 
-Để dừng ở điểm giao mà vẫn đảm bảo tối ưu, cần duy trì lớp/khoảng cách ở cả hai phía; một cách dừng “gặp nhau bất kỳ là xong” có thể sai nếu hai phía mở rộng không theo lớp phù hợp.
+To stop at a meeting point while preserving optimality, both sides must maintain layers/distances properly; a naive "stop as soon as the two sides meet anywhere" rule can fail if both sides do not expand by matching layers.
 
-## 12. Java 17+ hoàn chỉnh: BFS biến đổi số, BFS nhiều nguồn và BFS trên lưới
+## 12. Complete Java 17+: number-transform BFS, multi-source BFS, and grid BFS
 
-Chương trình sau dùng hai mô hình:
+The following program uses two models:
 
-- **`NumberSpace`:** trạng thái nguyên trong `0..MAX`, ba phép `x-1,x+1,2x`, danh sách cấm và BFS trả một lời giải tối ưu. Có thêm multi-source BFS.
-- **`GridSpace`:** lưới chữ nhật gồm `. # S T`; đi 4 hướng qua ô không chặn, BFS trả số bước và tọa độ đường.
-- **Oracle Floyd–Warshall:** tạo ma trận đường đi **độc lập với queue và parent của BFS** trên bài số nguyên/lưới nhỏ để kiểm tra tối ưu.
-- **Witness validation:** kiểm tra từng bước của đường đã in, gồm đầu/cuối, bước hợp lệ, không qua tường/trạng thái cấm.
-- **Test ngẫu nhiên:** 2.500 ca số nguyên, 600 ca đa nguồn và 800 ca lưới.
+- **`NumberSpace`:** integer states in `0..MAX`, three operations `x-1,x+1,2x`, forbidden list, and BFS returning an optimal solution. Also includes multi-source BFS.
+- **`GridSpace`:** rectangular grid of `. # S T`; 4-directional movement over unblocked cells, BFS returning step count and path coordinates.
+- **Floyd–Warshall oracle:** builds an all-pairs shortest-path matrix **independently of BFS's queue and parent** on small integer/grid instances to verify optimality.
+- **Witness validation:** checks every step of printed paths, including endpoints, valid moves, and avoiding walls/forbidden states.
+- **Randomized tests:** 2,500 integer cases, 600 multi-source cases, and 800 grid cases.
 
-Đây là **toàn bộ tệp** `UniformCostStateBfsDemo.java`, không phụ thuộc thư viện bên ngoài JDK 17.
+This is the **complete file** `UniformCostStateBfsDemo.java`, with no dependencies outside JDK 17.
 
 ```java
 import java.util.ArrayList;
@@ -827,8 +827,8 @@ public final class UniformCostStateBfsDemo {
         return join.toString();
     }
 
-    // Oracle độc lập: Floyd-Warshall trên đồ thị số nhỏ.
-    // Dùng Math.min để self-loop x=0 không ghi đè d[0][0]=0.
+    // Independent oracle: Floyd-Warshall on small number graphs.
+    // Uses Math.min so self-loop x=0 does not overwrite d[0][0]=0.
     private static int[][] oracleNumberDistances(
             NumberSpace space) {
         int n = space.max + 1;
@@ -1191,14 +1191,14 @@ public final class UniformCostStateBfsDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17+**; lưu tệp UTF-8:
+Compile and run with **JDK 17+**; save as UTF-8:
 
 ```bash
 javac -encoding UTF-8 UniformCostStateBfsDemo.java
 java UniformCostStateBfsDemo
 ```
 
-**Đầu ra chuẩn:**
+**Expected output:**
 
 ```text
 State: steps=4 path=[3, 4, 5, 10, 11]
@@ -1214,289 +1214,286 @@ Random multi-source comparisons: 600
 Random grid comparisons: 800
 ```
 
-### 12.1. Mảng queue không bị tràn
+### 12.1. The queue array cannot overflow
 
-`distance[v]` được gán ngay khi enqueue nên mỗi trạng thái vào queue tối đa một lần. Với miền `0..MAX`, mảng queue có `MAX+1` phần tử đủ chứa toàn bộ trạng thái tiềm năng. Với lưới, mảng queue dài `height\cdot width` cũng đủ.
+`distance[v]` is assigned immediately on enqueue, so each state enters the queue at most once. For domain `0..MAX`, a queue array of `MAX+1` elements suffices for the entire potential state space. For a grid, a queue array of length `height\cdot width` also suffices.
 
-Tuy nhiên, chi phí cấp phát vẫn theo kích thước toàn miền; nếu không gian thưa và cực rộng, dùng `HashMap/HashSet` có thể phù hợp hơn.
+However, allocation cost still scales with the full domain size; if the space is sparse and huge, `HashMap/HashSet` may be more appropriate.
 
-### 12.2. Dòng xử lý self-loop quan trọng trong oracle
+### 12.2. Important self-loop handling line in the oracle
 
-Trong mô hình số, từ `x=0` có thao tác `2x=0`, tạo self-loop. Floyd–Warshall phải giữ:
+In the number model, from `x=0` the operation `2x=0` creates a self-loop. Floyd–Warshall must preserve:
 
 \[
 distance(0,0)=0,
 \]
 
-vì ở nguyên trạng thái hiện tại không cần bước nào. Do đó khi dựng ma trận cạnh, mã dùng:
+because staying at the current state requires zero steps. Hence when constructing the edge matrix, the code uses:
 
 ```java
 d[x][y] = Math.min(d[x][y], 1);
 ```
 
-thay vì `d[x][y]=1` một cách mù quáng, tránh ghi đè đường rỗng độ dài `0` bằng self-loop độ dài `1`. Đây là một trường hợp biên rất dễ làm **oracle kiểm thử** sai dù BFS đúng.
+instead of blindly setting `d[x][y]=1`, avoiding overwriting the 0-length empty path with a 1-length self-loop. This is a boundary case that easily breaks a **test oracle** even when BFS is right.
 
-### 12.3. Vì sao output multi-source tới 5 là 4?
+### 12.3. Why is the multi-source output to 5 equal to 4?
 
-Từ nguồn `0`:
+From source `0`:
 
 \[
 0\to1\to2\to4\to5.
 \]
 
-Đó là **4 bước**; phép `2\to4` là nhân đôi, không phải đi qua `3`. Vì vậy khoảng cách tới `5` không phải `5`. Oracle Floyd–Warshall xác nhận điều này.
+That is **4 steps**; the step `2\to4` is doubling, not going through `3`. Thus the distance to `5` is not `5`. The Floyd–Warshall oracle confirms this.
 
-### 12.4. Xác minh đường in
+### 12.4. Verifying printed paths
 
-Trước khi chấp nhận câu trả lời, `assertNumberPath` kiểm tra:
+Before accepting an answer, `assertNumberPath` checks:
 
-- Đường không rỗng khi có lời giải.
-- Đầu và cuối đúng nguồn/đích.
-- Số trạng thái là `steps+1`.
-- Không trạng thái nào ngoài miền hoặc bị cấm.
-- Mỗi chuyển tiếp đúng một trong ba quy tắc.
+- Path is non-empty when a solution exists.
+- Start and end match source/goal.
+- Number of states is `steps+1`.
+- No state is out of domain or forbidden.
+- Every transition matches one of the three rules.
 
-`assertGridPath` kiểm tra đầu/cuối, số bước, không qua tường và mỗi cặp ô kề có **khoảng cách Manhattan bằng 1**.
+`assertGridPath` checks endpoints, step count, avoiding walls, and that each consecutive pair of cells has **Manhattan distance 1**.
 
-Điều này giúp phát hiện một lỗi mà chỉ so `distance` sẽ bỏ qua: số bước đúng nhưng đường parent bị ghi đè hoặc tạo ra một chuyển tiếp không hợp lệ.
+This catches a bug that comparing `distance` alone would miss: correct step count, yet the parent path was overwritten or contains an invalid transition.
 
-## 13. Độ phức tạp
+## 13. Complexity
 
-Đặt `V` là số trạng thái, `E` là số cung chuyển tiếp của đồ thị trạng thái. Với danh sách kề tường minh:
+Let `V` be the number of states and `E` be the number of transition edges in the state graph. With an explicit adjacency list:
 
 \[
 \boxed{\text{Time}=O(V+E),\qquad
 \text{ExtraSpace}=O(V).}
 \]
 
-BFS phát hiện mỗi trạng thái tối đa một lần; các hàng xóm/cung được xét nhiều nhất một lần từ mỗi trạng thái được mở rộng.
+BFS discovers each state at most once; neighbors/edges are examined at most once from each expanded state.
 
-Nếu mỗi trạng thái có tối đa `b` thao tác, thời gian thường viết `O(Vb)`. Với `b` nhỏ và cố định (3 phép số nguyên, 4 hướng lưới), thời gian tuyến tính theo số trạng thái được xét/cấp phát.
+If each state has at most `b` operations, time is often written `O(Vb)`. When `b` is small and constant (3 integer operations, 4 grid directions), time is linear in the number of examined/allocated states.
 
-| Biến thể | Thời gian | Bộ nhớ |
+| Variant | Time | Space |
 |---|---|---|
-| BFS số nguyên `0..MAX`, 3 thao tác | `O(MAX)` | `O(MAX)` |
-| BFS lưới `H\times W`, 4 hướng | `O(HW)` | `O(HW)` |
-| Multi-source BFS | `O(V+E)` cộng khởi tạo nguồn | `O(V)` |
-| Truy vết một đường `d` bước | `O(d+1)` | `O(d+1)` cho danh sách |
-| Oracle Floyd–Warshall trên `V` trạng thái nhỏ | `O(V^3)` | `O(V^2)` |
+| Integer BFS `0..MAX`, 3 operations | `O(MAX)` | `O(MAX)` |
+| Grid BFS `H\times W`, 4 directions | `O(HW)` | `O(HW)` |
+| Multi-source BFS | `O(V+E)` plus source setup | `O(V)` |
+| Reconstructing a `d`-step path | `O(d+1)` | `O(d+1)` for list |
+| Floyd–Warshall oracle on small `V` states | `O(V^3)` | `O(V^2)` |
 
-**Phân biệt:** một đích có thể được tìm sớm nhưng hàm vẫn đã cấp phát các mảng kích thước `MAX+1` hoặc `HW`. Nếu số trạng thái hữu hạn không đánh số liên tiếp hoặc quá lớn, bộ nhớ mảng có thể không phù hợp.
+**Distinction:** a goal may be found early, yet the function still allocated arrays of size `MAX+1` or `HW`. If finite states are not numbered contiguously or are too large, array storage may be unsuitable.
 
-BFS không thể được tuyên bố `O(\log V)` chỉ vì lời giải ngắn; trong trường hợp xấu nó phải khám phá toàn bộ thành phần có thể tới được.
+BFS cannot be claimed to run in `O(\log V)` merely because the solution is short; in the worst case it must explore the entire reachable component.
 
-## 14. Kiểm thử độc lập: không chỉ so hai lần BFS
+## 14. Independent testing: not just comparing two BFS runs
 
-Chương trình không dùng cùng một routine BFS để tạo đáp án kỳ vọng. Oracle trên dữ liệu nhỏ là **Floyd–Warshall**:
+The program does not use the same BFS routine to generate expected answers. The oracle on small data is **Floyd–Warshall**:
 
-1. Tạo ma trận `d[u][v]`: `0` trên đường rỗng của trạng thái hợp lệ, `1` khi có một chuyển tiếp hợp lệ, `INF` nếu chưa có đường.
-2. Với từng đỉnh trung gian `k`, thư giãn:
+1. Create matrix `d[u][v]`: `0` on the empty path of valid states, `1` when a valid transition exists, `INF` if no edge exists yet.
+2. For each intermediate vertex `k`, relax:
 
 \[
 d[i][j]=\min(d[i][j],d[i][k]+d[k][j]).
 \]
 
-3. Sau đủ `k`, `d[start][goal]` là số bước nhỏ nhất; `INF` biểu diễn không tới được.
+3. After all `k`, `d[start][goal]` is the minimum number of steps; `INF` represents unreachable.
 
-Oracle phải không xem một trạng thái bị cấm là đỉnh hợp lệ, và phải giữ `d[u][u]=0` ngay cả khi có self-loop.
+The oracle must not treat a forbidden state as a valid vertex, and must preserve `d[u][u]=0` even with self-loops.
 
-### 14.1. Kiểm thử số nguyên ngẫu nhiên
+### 14.1. Randomized integer testing
 
-Chương trình kiểm tra **2.500** miền `MAX=0..12`, nguồn/đích và trạng thái cấm ngẫu nhiên. Mỗi ca so khoảng cách BFS với Floyd–Warshall; nếu BFS có đường, từng chuyển tiếp cũng được xác minh.
+The program tests **2,500** domains `MAX=0..12` with random sources/goals and forbidden states. Each case compares BFS distance against Floyd–Warshall; if BFS finds a path, every transition is also verified.
 
-Trong **600** ca đầu, chương trình còn chọn hai nguồn ngẫu nhiên, tính khoảng cách tốt nhất theo ma trận oracle từ **từng nguồn hợp lệ**, rồi so với toàn bộ mảng multi-source BFS. Những ca có nguồn trùng, nguồn bị cấm và đích bị cấm cũng được xử lý theo hợp đồng.
+In the first **600** cases, the program also picks two random sources, computes the best distance from the oracle matrix across **each valid source**, and compares against the entire multi-source BFS array. Cases with duplicate sources, forbidden sources, and forbidden goals are handled per contract as well.
 
-### 14.2. Kiểm thử mê cung ngẫu nhiên
+### 14.2. Randomized maze testing
 
-Chương trình tạo **800** lưới từ `2\times2` đến `4\times4` với tường ngẫu nhiên, nguồn góc trên trái và đích góc dưới phải.
+The program generates **800** grids from `2\times2` to `4\times4` with random walls, source at top-left and target at bottom-right.
 
-Mỗi ca được đối chiếu với Floyd–Warshall trên đồ thị ô kề hợp lệ và kiểm tra đường truy vết không vượt biên, không xuyên tường, chỉ đi bốn hướng.
+Each case is cross-checked against Floyd–Warshall on the valid adjacent-cell graph and checks that the reconstructed path stays in bounds, avoids walls, and moves only in four directions.
 
-### 14.3. Những ca biên cần nhớ
+### 14.3. Edge cases to remember
 
 ```text
-MAX=0, nguồn=đích=0, không cấm:
+MAX=0, source=goal=0, not forbidden:
   steps=0, path=[0]
 
-MAX=0, cấm 0:
+MAX=0, forbid 0:
   steps=-1, path=[]
 
-Nguồn bằng đích:
-  0 bước nếu trạng thái hợp lệ
+Source equals goal:
+  0 steps if state is valid
 
-Nguồn bị cấm hoặc đích bị cấm:
-  không có đường
+Forbidden source or forbidden goal:
+  no path
 
-0 -> 0 do phép nhân 2:
-  không được ghi đè đường rỗng dài 0
+0 -> 0 via multiply by 2:
+  must not overwrite empty path of length 0
 
-Hai phép từ u cùng dẫn tới v:
-  v chỉ enqueue một lần
+Two operations from u both lead to v:
+  v is enqueued only once
 
-Hai nguồn trùng nhau:
-  chỉ có một mục queue lớp 0
+Two identical sources:
+  only one layer-0 queue entry
 
-Nguồn 0, đích 6, cấm 1, MAX=6:
-  không tới được
+Source 0, goal 6, forbid 1, MAX=6:
+  unreachable
 
-Lưới S#T:
-  không tới được
+Grid S#T:
+  unreachable
 
-Lưới có tường che đường trực tiếp:
-  tìm được đường vòng nếu tồn tại
+Grid with wall blocking direct path:
+  finds detour if one exists
 
-Đồ thị chỉ có cung một chiều:
-  không giả định đường ngược
-
-Trạng thái phức tạp nhưng visited thiếu mask:
-  có nguy cơ mất lời giải đúng
+Graph with one-way edges only:
+  do not assume reverse edges
 ```
 
-**Kiểm thử hữu hạn không thay chứng minh** ở phần 5. Tuy nhiên, đối chứng độc lập và kiểm tra đường thật giúp bắt những lỗi triển khai thường gặp.
+**Finite testing does not replace the proof** in Section 5. However, independent cross-checking and real-path validation help catch common implementation bugs.
 
-## 15. Các lỗi phổ biến
+## 15. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng DFS và trả khi gặp đích lần đầu | Có thể trả đường dài | Dùng BFS FIFO theo lớp |
-| Đánh dấu visited khi dequeue | Enqueue nhiều bản sao, ghi đè parent | Đánh dấu ngay lúc enqueue |
-| Không có visited | Có thể lặp vô hạn trên chu trình | Dùng `distance!=-1` |
-| Quên `distance[start]=0` | Lệch lớp của mọi trạng thái | Khởi tạo nguồn đúng |
-| Gán `distance[v]=distance[u]` | Thiếu một bước mỗi cung | Cộng `1` |
-| Đếm số đỉnh thay vì số cung | Lệch `1` | `steps=path.size()-1` |
-| Dùng BFS cho chi phí khác nhau | Đường ít bước chưa chắc rẻ nhất | 0–1 BFS hoặc Dijkstra |
-| Tự thêm cạnh ngược cho thao tác có hướng | Cho phép phép biến đổi không tồn tại | Sinh đúng hậu nhiệm |
-| Đặt MAX tùy tiện | Có thể cắt mất nghiệm tối ưu | Dựa vào đề/chứng minh bound |
-| Nhân `2*x` trước khi kiểm tra tràn | Sinh giá trị sai | Kiểm tra `x<=MAX/2` |
-| Quên trạng thái cấm | Đường đi xuyên rào cản | Lọc trước enqueue |
-| Không xử lý nguồn/đích bị cấm | Trả đường giả | Kiểm tra ngay đầu |
-| Gộp trạng thái khác nhau do thiếu khóa/mask | Mất cách đi tiếp hợp lệ | Dùng state đầy đủ |
-| Không lưu parent khi cần in lời giải | Không khôi phục được thao tác | Lưu cha và/hoặc ID thao tác |
-| Ghi đè parent lần hai | Có thể tạo witness sai | Chỉ lưu ở lần phát hiện đầu |
-| Dừng sớm khi đếm mọi đường tối ưu | Bỏ sót những đường bằng độ dài | Xử lý hết lớp cần thiết |
-| Multi-source nhưng quên đánh dấu các nguồn ban đầu | Trùng nguồn hoặc sai khoảng cách | Các nguồn đều lớp 0 |
-| Diễn giải multi-source ngược hướng | Sai trên đồ thị có hướng | Xét hướng đường cần tìm |
-| Lưới không chữ nhật | Sai chỉ số | Validate chiều rộng |
-| Tự cho đi chéo | Số bước nhỏ giả | Dùng đúng bộ hướng |
-| Floyd oracle ghi đè `d[0][0]=0` bởi self-loop | Test báo sai dù BFS đúng | Dùng `Math.min` khi thêm cung |
-| Đường có đúng số bước nhưng có cung không hợp lệ | Không phải lời giải thật | Validate từng bước của path |
-| Dùng Map key mutable | Không tìm lại được trạng thái visited | Dùng trạng thái bất biến |
-| Coi `-1` là 0 bước | Không phân biệt unreachable | Quy ước rõ sentinel |
+| Using DFS and returning on first goal hit | May return a longer path | Use layer-by-layer FIFO BFS |
+| Marking visited on dequeue | Enqueues duplicates, overwrites parent | Mark immediately on enqueue |
+| No visited tracking | Can loop infinitely on cycles | Use `distance!=-1` |
+| Forgetting `distance[start]=0` | Shifts all state layers | Initialize source properly |
+| Setting `distance[v]=distance[u]` | Misses one step per edge | Add `1` |
+| Counting vertices instead of edges | Off by `1` | `steps=path.size()-1` |
+| Using BFS for differing costs | Fewest-step path need not be cheapest | 0–1 BFS or Dijkstra |
+| Adding reverse edges to directed ops | Permits nonexistent transformations | Generate true successors only |
+| Picking MAX arbitrarily | May cut off optimal solution | Rely on spec/proven bound |
+| Computing `2*x` before overflow check | Produces wrong values | Check `x<=MAX/2` |
+| Forgetting forbidden states | Path passes through barriers | Filter before enqueue |
+| Not handling forbidden source/goal | Returns fake path | Check at the start |
+| Merging distinct states by omitting key/mask | Loses valid continuations | Use full state |
+| Not storing parent when solution output is needed | Cannot reconstruct operations | Store parent and/or op ID |
+| Overwriting parent a second time | Can produce invalid witness | Save only on first discovery |
+| Stopping early when counting all optimal paths | Misses equal-length paths | Process full required layer |
+| Multi-source forgetting to mark initial sources | Duplicate sources or wrong distances | All sources start at layer 0 |
+| Reversing direction interpretation of multi-source | Wrong on directed graphs | Check required path direction |
+| Non-rectangular grid | Indexing errors | Validate row widths |
+| Allowing diagonal moves unprompted | Artificially small step count | Use exact allowed direction set |
+| Floyd oracle overwriting `d[0][0]=0` with self-loop | Test fails even when BFS is right | Use `Math.min` when adding edges |
+| Path has right step count but invalid edge | Not a real solution | Validate every step of path |
+| Using mutable Map keys | Cannot look up visited states | Use immutable states |
+| Treating `-1` as 0 steps | Fails to distinguish unreachable | Keep sentinel convention clear |
 
-## 16. Bài tập tự luyện kèm đáp án
+## 16. Self-practice exercises with answers
 
-**Bài 1.** Tại sao BFS chứ không phải DFS trả số thao tác ít nhất?
+**Exercise 1.** Why does BFS rather than DFS return the fewest operations?
 
-*Đáp án:* BFS khám phá theo lớp số bước không giảm nhờ FIFO; DFS có thể đi sâu vào nhánh dài trước khi thử nhánh ngắn.
+*Answer:* BFS explores in non-decreasing step-count layers thanks to FIFO; DFS can go deep down a long branch before trying a short branch.
 
-**Bài 2.** Tại sao visited nên được đánh dấu khi enqueue?
+**Exercise 2.** Why should visited be marked upon enqueue?
 
-*Đáp án:* một trạng thái chỉ được thêm một lần, tránh queue phình vì nhiều đường dẫn tới cùng trạng thái và giữ nguyên parent từ lần phát hiện tối ưu.
+*Answer:* Each state is added only once, preventing queue blowup from multiple paths to the same state and preserving the parent from the optimal first discovery.
 
-**Bài 3.** Với nguồn và đích cùng bằng `7` (không cấm), số bước và đường là gì?
+**Exercise 3.** With source and goal both equal to `7` (not forbidden), what are the step count and path?
 
-*Đáp án:* `0` và `[7]`.
+*Answer:* `0` and `[7]`.
 
-**Bài 4.** Với `MAX=20`, cấm `6,8`, từ `3` tới `11` trong bao nhiêu bước ít nhất?
+**Exercise 4.** With `MAX=20` and forbidden `6,8`, what is the fewest steps from `3` to `11`?
 
-*Đáp án:* `4`, qua `3\to4\to5\to10\to11`.
+*Answer:* `4`, via `3\to4\to5\to10\to11`.
 
-**Bài 5.** Một lời giải có `4` thao tác, mỗi thao tác tốn `9` đơn vị. Tổng chi phí?
+**Exercise 5.** A solution has `4` operations, each costing `9` units. What is the total cost?
 
-*Đáp án:* `36`.
+*Answer:* `36`.
 
-**Bài 6.** Nếu mọi thao tác có chi phí `0`, có thể kết luận đường ít bước nhất là đường duy nhất tối ưu chi phí không?
+**Exercise 6.** If every operation costs `0`, can we conclude the fewest-step path is the unique minimum-cost path?
 
-*Đáp án:* không. Mọi đường đi hữu hạn đều có chi phí `0`. BFS cho một đường ít bước nhất nhưng có thể có nhiều đường dài hơn cùng chi phí.
+*Answer:* No. Every finite path has cost `0`. BFS returns one fewest-step path, yet longer paths can share the same cost.
 
-**Bài 7.** Cho `s\to t` giá `5` và `s\to a\to t` mỗi cung giá `1`. Đường ít bước và đường ít chi phí có giống nhau không?
+**Exercise 7.** Given `s\to t` costing `5` and `s\to a\to t` with each edge costing `1`, are the fewest-step path and lowest-cost path the same?
 
-*Đáp án:* không; BFS ít bước chọn `s\to t`, còn đường ít chi phí là `s\to a\to t` tổng `2`.
+*Answer:* No; fewest-step BFS chooses `s\to t`, whereas lowest-cost is `s\to a\to t` with total `2`.
 
-**Bài 8.** Từ `0` với phép `x\to2x` có phát hiện một trạng thái mới không?
+**Exercise 8.** From `0` with operation `x\to2x`, is a new state discovered?
 
-*Đáp án:* không, vì `0\times2=0` đã visited. BFS phải bỏ qua self-loop.
+*Answer:* No, because `0\times2=0` is already visited. BFS must skip the self-loop.
 
-**Bài 9.** Tại sao trong ví dụ multi-source từ `0,13` tới `5` chỉ cần `4` bước?
+**Exercise 9.** Why does the multi-source example from `0,13` reach `5` in only `4` steps?
 
-*Đáp án:* đi `0\to1\to2\to4\to5`; bước `2\to4` là nhân đôi.
+*Answer:* Via `0\to1\to2\to4\to5`; step `2\to4` is doubling.
 
-**Bài 10.** Multi-source BFS tính khoảng cách từ `s_i` tới `v` hay từ `v` về nguồn gần nhất?
+**Exercise 10.** Does multi-source BFS compute distances from `s_i` to `v` or from `v` to the nearest source?
 
-*Đáp án:* tính **từ một nguồn tới `v`** theo đúng chiều cung. Hai chiều không nhất thiết bằng nhau trên đồ thị có hướng.
+*Answer:* It computes **from a source to `v`** along edge directions. The two directions need not be equal on a directed graph.
 
-**Bài 11.** Nếu lưới chỉ cho đi bốn hướng và đường có `8` ô, có bao nhiêu bước?
+**Exercise 11.** If a grid allows only four directions and a path has `8` cells, how many steps are there?
 
-*Đáp án:* `7`, vì số bước là số cạnh nối các ô.
+*Answer:* `7`, because step count is the number of edges connecting the cells.
 
-**Bài 12.** Nếu robot có chìa khóa, visited theo tọa độ có luôn đúng?
+**Exercise 12.** If a robot holds keys, is visited by coordinates always correct?
 
-*Đáp án:* không. Cần phân biệt cùng ô ở trạng thái có và không có chìa khóa, ví dụ `(r,c,hasKey)`.
+*Answer:* No. You must distinguish the same cell with and without keys, e.g., `(r,c,hasKey)`.
 
-**Bài 13.** Tại sao kiểm tra `x<=MAX/2` trước khi tính `2*x`?
+**Exercise 13.** Why check `x<=MAX/2` before computing `2*x`?
 
-*Đáp án:* bảo đảm kết quả nằm trong miền và tránh tràn kiểu số.
+*Answer:* To ensure the result stays within domain bounds and avoid numeric overflow.
 
-**Bài 14.** Với cạnh trọng số chỉ `0` và `1`, nên dùng thuật toán gì?
+**Exercise 14.** With edge weights only `0` and `1`, which algorithm should be used?
 
-*Đáp án:* 0–1 BFS; BFS FIFO thông thường tối ưu số cạnh nhưng không tối ưu tổng chi phí.
+*Answer:* 0–1 BFS; standard FIFO BFS minimizes edge count rather than total cost.
 
-**Bài 15.** Khi đếm mọi đường ngắn nhất, gặp cung `u\to v` với `distance[v]=distance[u]+1` nhưng `v` đã visited, xử lý sao?
+**Exercise 15.** When counting all shortest paths, if encountering edge `u\to v` with `distance[v]=distance[u]+1` while `v` is already visited, how do we handle it?
 
-*Đáp án:* cộng `ways[u]` vào `ways[v]`; không enqueue `v` lại.
+*Answer:* Add `ways[u]` to `ways[v]`; do not enqueue `v` again.
 
-**Bài 16.** Khi nào có thể dừng ngay lúc phát hiện đích?
+**Exercise 16.** When can we stop immediately upon discovering the goal?
 
-*Đáp án:* khi chỉ cần một đường hoặc số bước ngắn nhất tới đích cố định; phải gán distance/parent trước. Không áp dụng tùy tiện khi cần mọi khoảng cách/đếm tất cả đường ngắn nhất.
+*Answer:* When only a single path or minimum step count to a fixed goal is needed; assign distance/parent beforehand. Do not apply carelessly when all distances or all shortest-path counts are needed.
 
-**Bài 17.** Vì sao Floyd–Warshall là oracle độc lập phù hợp cho BFS trên bài nhỏ?
+**Exercise 17.** Why is Floyd–Warshall a suitable independent oracle for BFS on small problems?
 
-*Đáp án:* nó dùng ma trận và quy hoạch động theo đỉnh trung gian, không phụ thuộc queue/parent của BFS; có thể so số bước và phát hiện lỗi.
+*Answer:* It uses a matrix and dynamic programming over intermediate vertices, independent of BFS's queue/parent; it can compare step counts and catch bugs.
 
-**Bài 18.** Nếu trạng thái không thể đánh số liên tiếp mà số trạng thái tới được ít, có thể thay mảng bằng gì?
+**Exercise 18.** If states cannot be numbered contiguously and reachable states are few, what can replace arrays?
 
-*Đáp án:* `HashMap/HashSet` với khóa trạng thái bất biến và `ArrayDeque`; vẫn duy trì visited-on-enqueue.
+*Answer:* `HashMap/HashSet` with immutable state keys and `ArrayDeque`; still maintain visited-on-enqueue.
 
-## 17. Checklist trước khi nộp lời giải BFS trạng thái
+## 17. Pre-submission checklist for state BFS solutions
 
-1. Đã mô hình hóa **đầy đủ trạng thái**, kể cả khóa, lượt đặc biệt, hướng, năng lượng nếu có?
-2. Hàm sinh `nextStates` đã đúng quy tắc, đúng chiều và đúng điều kiện cấm?
-3. Đề hỏi **ít bước** hoặc mọi bước thật sự có **cùng chi phí dương**?
-4. Nếu bước có chi phí `0/1` hoặc nhiều trọng số, đã cân nhắc 0–1 BFS/Dijkstra?
-5. Miền trạng thái có căn cứ, không tự cắt tùy tiện?
-6. Có kiểm tra source/goal hợp lệ và cấm?
-7. Khởi tạo `distance[start]=0` và enqueue nguồn?
-8. Đánh dấu ngay **lúc enqueue**, không phải lúc dequeue?
-9. Mỗi chuyển tiếp mới tăng `distance` đúng một?
-10. Có chặn tràn khi tính giá trị trạng thái tiếp theo?
-11. Có bỏ qua self-loop và trạng thái trùng?
-12. Nếu cần path, có lưu parent đúng một lần và đảo chuỗi khi truy vết?
-13. Với nguồn bằng đích, kết quả là `0` bước, đường gồm một đỉnh?
-14. Với không tới được, kết quả rõ `-1` và đường rỗng?
-15. Với multi-source, mọi nguồn hợp lệ có `distance=0` và đúng chiều cung?
-16. Với lưới, có kiểm tra tường, biên, số hướng và số ô?
-17. Có tính độ phức tạp theo **số trạng thái/cung**, không chỉ một con số đầu vào?
-18. Có kiểm thử một đồ thị nhỏ độc lập và xác minh **mọi chuyển tiếp trong đường trả về**?
+1. Have you modeled the **complete state**, including keys, special turns, direction, and energy if applicable?
+2. Does `nextStates` follow the rules, edge directions, and forbidden conditions accurately?
+3. Does the problem ask for **fewest steps**, or do all steps genuinely share the **same positive cost**?
+4. If steps cost `0/1` or have varying weights, have you considered 0–1 BFS/Dijkstra?
+5. Is the state domain justified rather than truncated arbitrarily?
+6. Are source/goal validity and forbidden checks performed?
+7. Did you initialize `distance[start]=0` and enqueue the source?
+8. Is marking done **on enqueue**, not on dequeue?
+9. Does each new transition increment `distance` by exactly one?
+10. Is overflow prevented when computing the next state value?
+11. Are self-loops and duplicate states skipped?
+12. If a path is needed, is parent saved exactly once and reversed during reconstruction?
+13. When source equals goal, is the result `0` steps with a single-vertex path?
+14. When unreachable, is the result clearly `-1` and an empty path?
+15. For multi-source, do all valid sources have `distance=0` and respect edge directions?
+16. For grids, are walls, bounds, allowed directions, and cell counts checked?
+17. Is complexity calculated in terms of **states/edges**, not just a single input number?
+18. Have you tested a small graph independently and verified **every transition in the returned path**?
 
-## Ghi nhớ
+## Key takeaways
 
-BFS là thuật toán chuẩn cho **ít bước nhất trên đồ thị không trọng số**. Với mọi bước có cùng chi phí dương `c`, kết quả ít bước cũng tối thiểu hóa tổng chi phí `c\cdot steps`.
+BFS is the standard algorithm for **fewest steps on unweighted graphs**. When every step has the same positive cost `c`, the fewest-step result also minimizes total cost `c\cdot steps`.
 
-Bất biến cốt lõi:
+Core invariant:
 
 \[
 distance[start]=0,\qquad
 distance[v]=distance[u]+1
 \]
 
-khi `v` được phát hiện lần đầu từ `u`.
+when `v` is first discovered from `u`.
 
-**FIFO duyệt theo lớp; visited ngay lúc enqueue; parent giúp truy vết.** Đồ thị trạng thái có thể được sinh ngầm, miễn là mỗi trạng thái chứa đủ thông tin và các hàng xóm được sinh chính xác.
+**FIFO explores by layers; mark visited on enqueue; parents enable path reconstruction.** The state graph can be generated implicitly, provided each state holds enough information and neighbors are generated accurately.
 
 \[
 \boxed{Time=O(V+E),\quad ExtraSpace=O(V)}
 \]
 
-cho BFS tường minh; với mỗi trạng thái có số thao tác hằng định, độ phức tạp tuyến tính theo số trạng thái được xét/cấp phát. Multi-source BFS đặt mọi nguồn ở **lớp 0**.
+for explicit BFS; when each state has a constant number of operations, complexity is linear in the number of examined/allocated states. Multi-source BFS places all sources at **layer 0**.
 
-Đừng nhầm “ít thao tác” với “ít tổng chi phí” nếu các bước có giá khác nhau. **Mô hình hóa đúng trạng thái, giữ thứ tự FIFO và đánh dấu visited khi enqueue là ba điều kiện quan trọng nhất giúp BFS vừa đúng vừa hiệu quả.**
+Do not confuse "fewest operations" with "lowest total cost" when step costs differ. **Accurate state modeling, preserving FIFO order, and marking visited on enqueue are the three most critical conditions for making BFS both correct and efficient.**

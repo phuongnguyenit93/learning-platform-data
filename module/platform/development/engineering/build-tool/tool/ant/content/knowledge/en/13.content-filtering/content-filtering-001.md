@@ -1,14 +1,14 @@
-# Thay token bằng FilterSet và cú pháp token
+# Replacing Tokens with FilterSet and Token Syntax
 
-Trong một dự án Java, nhiều file cấu hình hoặc tài liệu cần có những giá trị thay đổi theo môi trường và phiên bản phát hành. Ví dụ, cùng một mẫu `application.properties` có thể được dùng cho môi trường phát triển, kiểm thử và production; tên ứng dụng, địa chỉ dịch vụ hoặc phiên bản phát hành sẽ khác nhau ở mỗi lần đóng gói.
+In a Java project, many configuration files or documents require values that vary by environment and release version. For example, the same `application.properties` template may be used for development, testing, and production environments; the application name, service address, or release version will differ with each packaging run.
 
-Apache Ant cung cấp **FilterSet** để thay các token được đánh dấu trong file nguồn bằng giá trị đã cấu hình. Người viết buildfile đặt token trong mẫu, khai báo ánh xạ token–giá trị trong FilterSet, rồi sử dụng FilterSet trong task hỗ trợ lọc như `copy`. Cách làm này giúp một mẫu văn bản có thể tạo ra nhiều file cấu hình phù hợp với từng môi trường.
+Apache Ant provides **FilterSet** to replace marked tokens in source files with configured values. Buildfile authors place tokens in templates, declare token–value mappings in a FilterSet, and then use the FilterSet in a task that supports filtering, such as `copy`. This approach allows a single text template to generate multiple configuration files tailored to each environment.
 
-## 1. Token là gì?
+## 1. What Is a Token?
 
-Token là một đoạn văn bản đánh dấu vị trí mà build cần thay thế bằng một giá trị khác. Với FilterSet mặc định của Ant, token được bao quanh bởi ký tự `@` ở hai đầu.
+A token is a piece of text that marks a position where the build needs to substitute another value. With Ant's default FilterSet, tokens are surrounded by `@` characters on both ends.
 
-Ví dụ, file mẫu `application.properties.template`:
+For example, the template file `application.properties.template`:
 
 ```properties
 app.name=@APP_NAME@
@@ -17,18 +17,18 @@ app.environment=@ENVIRONMENT@
 service.url=@SERVICE_URL@
 ```
 
-Các chuỗi `@APP_NAME@`, `@APP_VERSION@`, `@ENVIRONMENT@` và `@SERVICE_URL@` là token. Chúng không phải cú pháp property của Ant; chúng là những vị trí thay thế được FilterSet nhận diện.
+The strings `@APP_NAME@`, `@APP_VERSION@`, `@ENVIRONMENT@`, and `@SERVICE_URL@` are tokens. They are not Ant property syntax; they are substitution placeholders recognized by FilterSet.
 
-Nếu FilterSet khai báo:
+If the FilterSet declares:
 
-| Token | Giá trị thay thế |
+| Token | Replacement value |
 |---|---|
 | `APP_NAME` | `inventory-service` |
 | `APP_VERSION` | `2.4.1` |
 | `ENVIRONMENT` | `production` |
 | `SERVICE_URL` | `https://api.example.test` |
 
-thì file đầu ra có nội dung tương ứng:
+then the output file has the corresponding content:
 
 ```properties
 app.name=inventory-service
@@ -37,16 +37,16 @@ app.environment=production
 service.url=https://api.example.test
 ```
 
-FilterSet tìm phần token nằm giữa cặp dấu phân cách, tra giá trị đã khai báo và thay token bằng giá trị đó. Mọi vị trí xuất hiện của token được cấu hình trong nội dung được xử lý đều có thể được thay thế.
+FilterSet locates the token between the pair of delimiters, looks up the declared value, and replaces the token with that value. Every occurrence of a configured token in the processed content can be replaced.
 
-## 2. Khai báo FilterSet bằng filter
+## 2. Declaring a FilterSet with filter
 
-FilterSet là một Ant data type chứa một hoặc nhiều bộ lọc. Mỗi bộ lọc dùng phần tử `<filter>` với hai thuộc tính chính:
+FilterSet is an Ant data type containing one or more filters. Each filter uses a `<filter>` element with two main attributes:
 
-- `token`: tên token cần tìm, không bao gồm dấu phân cách ở đầu và cuối.
-- `value`: giá trị văn bản sẽ thay cho token.
+- `token`: the token name to search for, excluding the leading and trailing delimiters.
+- `value`: the text value that replaces the token.
 
-Ví dụ:
+Example:
 
 ```xml
 <filterset>
@@ -56,11 +56,11 @@ Ví dụ:
 </filterset>
 ```
 
-Với dấu phân cách mặc định `@`, FilterSet trên thay `@APP_NAME@`, `@APP_VERSION@` và `@ENVIRONMENT@` trong nội dung được lọc.
+With the default `@` delimiter, the FilterSet above replaces `@APP_NAME@`, `@APP_VERSION@`, and `@ENVIRONMENT@` in the filtered content.
 
-### 2.1. Kết hợp property của Ant với giá trị token
+### 2.1. Combining Ant Properties with Token Values
 
-Giá trị của FilterSet thường lấy từ property để tránh ghi cứng cấu hình vào nhiều nơi:
+FilterSet values are commonly taken from properties to avoid hardcoding configuration in multiple places:
 
 ```xml
 <property name="app.name" value="inventory-service"/>
@@ -74,30 +74,30 @@ Giá trị của FilterSet thường lấy từ property để tránh ghi cứng
 </filterset>
 ```
 
-Ở đây có hai cơ chế thay thế khác nhau:
+Here there are two distinct substitution mechanisms:
 
-1. `${app.name}`, `${app.version}` và `${environment}` là tham chiếu property của Ant trong buildfile.
-2. `@APP_NAME@`, `@APP_VERSION@` và `@ENVIRONMENT@` là token trong file văn bản được FilterSet xử lý.
+1. `${app.name}`, `${app.version}`, and `${environment}` are Ant property references inside the buildfile.
+2. `@APP_NAME@`, `@APP_VERSION@`, and `@ENVIRONMENT@` are tokens inside text files processed by FilterSet.
 
-Ant giải quyết property để tạo giá trị cho cấu hình FilterSet; sau đó task sử dụng FilterSet để thay token trong file nguồn. Không nên nhầm hai cú pháp này với nhau.
+Ant resolves properties to produce the values for the FilterSet configuration; then the task uses FilterSet to replace tokens in source files. These two syntaxes should not be confused with each other.
 
-## 3. Sử dụng FilterSet trong task copy
+## 3. Using FilterSet in the copy Task
 
-Một cách sử dụng phổ biến là đặt FilterSet bên trong task `<copy>`. Task copy đọc file nguồn, thay các token đã cấu hình và ghi nội dung đã xử lý vào file đích.
+A common usage is placing FilterSet inside the `<copy>` task. The copy task reads the source file, replaces the configured tokens, and writes the processed content to the destination file.
 
-Giả sử có file mẫu:
+Suppose there is a template file:
 
 ```text
 src/main/config/application.properties.template
 ```
 
-Ta muốn tạo file:
+We want to generate the file:
 
 ```text
 build/config/application.properties
 ```
 
-Buildfile có thể viết:
+The buildfile can be written as:
 
 ```xml
 <project name="filterset-demo" default="prepare-config" basedir=".">
@@ -126,17 +126,17 @@ Buildfile có thể viết:
 </project>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant prepare-config
 ```
 
-Ant tạo thư mục đích, đọc file template, thay các token được khai báo rồi ghi file cấu hình đã xử lý. File nguồn vẫn là mẫu ban đầu; task copy tạo nội dung mới ở vị trí đích.
+Ant creates the destination directory, reads the template file, replaces the declared tokens, and writes the processed configuration file. The source file remains the original template; the copy task creates new content at the destination location.
 
-### 3.1. Sao chép nhiều file cùng dùng một FilterSet
+### 3.1. Copying Multiple Files Using the Same FilterSet
 
-Nếu một nhóm file văn bản cùng dùng token, có thể kết hợp FilterSet với FileSet:
+If a group of text files shares the same tokens, FilterSet can be combined with FileSet:
 
 ```xml
 <copy todir="build/config"
@@ -155,13 +155,13 @@ Nếu một nhóm file văn bản cùng dùng token, có thể kết hợp Filte
 </copy>
 ```
 
-Task copy xử lý các file được FileSet chọn và áp dụng FilterSet cho nội dung của chúng. Cách này phù hợp khi nhiều mẫu cấu hình chia sẻ cùng một bộ token.
+The copy task processes the files selected by FileSet and applies FilterSet to their contents. This approach is suitable when multiple configuration templates share the same set of tokens.
 
-Nếu chỉ muốn một số file được lọc, hãy giới hạn FileSet vào những file văn bản cần thay token. Không nên áp dụng FilterSet một cách rộng rãi cho mọi file trong thư mục chứa cả ảnh, JAR, ZIP hoặc dữ liệu nhị phân.
+If only certain files should be filtered, restrict FileSet to the text files that need token replacement. Do not apply FilterSet broadly to every file in a directory that also contains images, JARs, ZIPs, or binary data.
 
-## 4. Dùng dấu phân cách token mặc định
+## 4. Using the Default Token Delimiters
 
-Mặc định, FilterSet dùng `@` làm cả ký tự bắt đầu và kết thúc token. Vì vậy:
+By default, FilterSet uses `@` as both the start and end token character. Therefore:
 
 ```text
 @APP_NAME@
@@ -169,9 +169,9 @@ Mặc định, FilterSet dùng `@` làm cả ký tự bắt đầu và kết th�
 @SERVICE_URL@
 ```
 
-được hiểu là các token có tên lần lượt là `APP_NAME`, `BUILD_NUMBER` và `SERVICE_URL`.
+are interpreted as tokens named `APP_NAME`, `BUILD_NUMBER`, and `SERVICE_URL`, respectively.
 
-Tên token trong FilterSet được khai báo không có dấu `@`:
+Token names in FilterSet are declared without `@`:
 
 ```xml
 <filterset>
@@ -179,18 +179,18 @@ Tên token trong FilterSet được khai báo không có dấu `@`:
 </filterset>
 ```
 
-Nếu file mẫu có chuỗi `@APP_NAME@`, FilterSet thay phần đó bằng `inventory-service`.
+If the template file contains `@APP_NAME@`, FilterSet replaces that part with `inventory-service`.
 
-Token phải khớp với tên đã khai báo. Ví dụ `@APP_NAME@` và `@APP_NAME_VERSION@` là hai token khác nhau. Một token chưa có ánh xạ trong FilterSet thường được giữ nguyên trong đầu ra; điều này có thể giúp phát hiện cấu hình chưa được cung cấp, nhưng cũng có thể khiến file phát hành còn sót placeholder nếu không kiểm tra.
+Tokens must match the declared names. For example, `@APP_NAME@` and `@APP_NAME_VERSION@` are two different tokens. A token without a mapping in FilterSet is normally kept as-is in the output; this can help detect unprovided configuration, but it can also leave placeholders in release files if not checked.
 
-## 5. Thay đổi ký tự bắt đầu và kết thúc token
+## 5. Changing the Token Start and End Characters
 
-Nếu dấu `@` có thể xuất hiện thường xuyên trong file hoặc không phù hợp với quy ước của dự án, FilterSet cho phép thay đổi dấu phân cách bằng hai thuộc tính:
+If `@` may appear frequently in files or does not fit the project's conventions, FilterSet allows changing the delimiters using two attributes:
 
-- `begintoken`: chuỗi bắt đầu token.
-- `endtoken`: chuỗi kết thúc token.
+- `begintoken`: the string that starts a token.
+- `endtoken`: the string that ends a token.
 
-Ví dụ dùng `@{` và `}`:
+Example using `@{` and `}`:
 
 ```xml
 <filterset begintoken="@{" endtoken="}">
@@ -199,31 +199,31 @@ Ví dụ dùng `@{` và `}`:
 </filterset>
 ```
 
-Với cấu hình trên, mẫu văn bản cần dùng cú pháp:
+With the configuration above, text templates need to use the syntax:
 
 ```text
 app.name=@{APP_NAME}
 app.version=@{VERSION}
 ```
 
-FilterSet sẽ tìm token có dấu mở `@{` và dấu đóng `}`. Các giá trị trong thuộc tính `token` vẫn chỉ là tên token, không bao gồm dấu phân cách.
+FilterSet looks for tokens with the opening delimiter `@{` and closing delimiter `}`. Values in the `token` attribute remain only the token names, excluding the delimiters.
 
-### 5.1. Vì sao cần chọn dấu phân cách phù hợp?
+### 5.1. Why Choose Appropriate Delimiters?
 
-Một file có thể chứa nhiều chuỗi trông giống token nhưng mang ý nghĩa khác. Ví dụ, tài liệu có địa chỉ email `dev@example.test` hoặc cú pháp annotation, template của một framework khác. Nếu chọn dấu phân cách quá phổ biến, FilterSet có thể thay những đoạn văn bản không được dự định.
+A file may contain many strings that look like tokens but carry a different meaning. For example, a document might contain an email address like `dev@example.test`, or annotation or template syntax from another framework. If an overly common delimiter is chosen, FilterSet may replace unintended text segments.
 
-Một số nguyên tắc:
+Some guidelines:
 
-- Chọn cặp ký tự ít có khả năng xuất hiện tự nhiên trong file mẫu.
-- Dùng cùng một quy ước token trong các mẫu thuộc cùng dự án.
-- Không thay dấu phân cách trong buildfile mà quên cập nhật cú pháp ở file template.
-- Nếu mẫu có nhiều hệ thống placeholder khác nhau, hãy tránh để FilterSet xử lý nhầm placeholder của hệ thống còn lại.
+- Choose a character pair unlikely to appear naturally in template files.
+- Use the same token convention across templates in the same project.
+- Do not change the delimiters in the buildfile while forgetting to update the syntax in template files.
+- If a template uses multiple placeholder systems, avoid letting FilterSet mistakenly process placeholders belonging to the other system.
 
-## 6. Nạp bộ lọc từ file cấu hình
+## 6. Loading Filters from a Configuration File
 
-Khi số lượng token lớn hoặc giá trị thay đổi theo môi trường, có thể tách ánh xạ token–giá trị ra file properties. FilterSet hỗ trợ thuộc tính `filtersfile` để nạp các bộ lọc từ file.
+When the number of tokens is large or values vary by environment, token–value mappings can be separated into a properties file. FilterSet supports the `filtersfile` attribute to load filters from a file.
 
-Ví dụ file `config/production.filters`:
+Example file `config/production.filters`:
 
 ```properties
 APP_NAME=inventory-service
@@ -243,11 +243,11 @@ Buildfile:
 </copy>
 ```
 
-FilterSet đọc các cặp key/value từ file. Với key `APP_NAME`, token trong file mẫu vẫn có dạng `@APP_NAME@`; giá trị sau dấu `=` là nội dung thay thế.
+FilterSet reads key/value pairs from the file. For the key `APP_NAME`, the token in the template file still has the form `@APP_NAME@`; the value after `=` is the replacement content.
 
-### 6.1. Tách file lọc theo môi trường
+### 6.1. Separating Filter Files by Environment
 
-Có thể duy trì một file cho mỗi môi trường:
+One file per environment can be maintained:
 
 ```text
 config/
@@ -256,21 +256,21 @@ config/
 └── production.filters
 ```
 
-Ví dụ `development.filters`:
+Example `development.filters`:
 
 ```properties
 ENVIRONMENT=development
 SERVICE_URL=http://localhost:8080
 ```
 
-Ví dụ `production.filters`:
+Example `production.filters`:
 
 ```properties
 ENVIRONMENT=production
 SERVICE_URL=https://api.example.test
 ```
 
-Buildfile có thể chọn file theo property:
+The buildfile can select the file based on a property:
 
 ```xml
 <property name="environment" value="development"/>
@@ -286,29 +286,29 @@ Buildfile có thể chọn file theo property:
 </target>
 ```
 
-Chạy với mặc định:
+Run with the default:
 
 ```bash
 ant prepare-config
 ```
 
-Chọn staging:
+Select staging:
 
 ```bash
 ant -Denvironment=staging prepare-config
 ```
 
-Chọn production:
+Select production:
 
 ```bash
 ant -Denvironment=production prepare-config
 ```
 
-Property `environment` quyết định tên file filters được nạp. Nhờ đó, cùng một file template có thể tạo cấu hình cho nhiều môi trường.
+The `environment` property determines which filters file is loaded. As a result, the same template file can produce configurations for multiple environments.
 
-### 6.2. Kết hợp filtersfile với filter khai báo trực tiếp
+### 6.2. Combining filtersfile with Inline filter Declarations
 
-Trong một FilterSet, có thể nạp bộ lọc từ file và bổ sung những token riêng bằng phần tử `<filter>`:
+Within a single FilterSet, filters can be loaded from a file while adding build-specific tokens with `<filter>` elements:
 
 ```xml
 <filterset filtersfile="config/production.filters">
@@ -317,11 +317,11 @@ Trong một FilterSet, có thể nạp bộ lọc từ file và bổ sung nhữn
 </filterset>
 ```
 
-File filters chứa các giá trị cấu hình ổn định theo môi trường, còn buildfile bổ sung thông tin phát sinh theo lần build như số build hoặc ngày tạo. Khi cùng một token được khai báo nhiều nơi, cần tránh cấu hình trùng tên gây khó hiểu; hãy xác định một nguồn giá trị có thẩm quyền cho mỗi token.
+The filters file holds stable environment-specific configuration values, while the buildfile supplements per-build information such as the build number or creation date. When the same token is declared in multiple places, avoid confusing duplicate names; establish a single authoritative source for each token.
 
-## 7. Tái sử dụng FilterSet bằng id và refid
+## 7. Reusing a FilterSet with id and refid
 
-Nếu nhiều task copy cần dùng cùng một bộ lọc, có thể khai báo FilterSet một lần với `id` rồi tham chiếu bằng `refid`:
+If multiple copy tasks need the same filter set, a FilterSet can be declared once with `id` and then referenced with `refid`:
 
 ```xml
 <filterset id="release.filters">
@@ -343,23 +343,23 @@ Nếu nhiều task copy cần dùng cùng một bộ lọc, có thể khai báo 
 </target>
 ```
 
-Hai task copy sử dụng cùng bộ token. Nếu cần thay đổi giá trị `APP_VERSION`, chỉ cần cập nhật property được tham chiếu hoặc định nghĩa FilterSet tương ứng.
+Both copy tasks use the same token set. If the `APP_VERSION` value needs to change, only the referenced property or the corresponding FilterSet definition needs to be updated.
 
-Khi dùng `refid`, phần tử FilterSet là tham chiếu đến cấu hình đã khai báo. Không đặt thêm các phần tử `<filter>` hoặc thuộc tính cấu hình khác trong cùng phần tử tham chiếu.
+When using `refid`, the FilterSet element is a reference to an already declared configuration. Do not place additional `<filter>` elements or other configuration attributes inside the referencing element itself.
 
-## 8. FilterSet và property của Ant khác nhau như thế nào?
+## 8. How Do FilterSet and Ant Properties Differ?
 
-Hai cơ chế đều có thể thay văn bản, nhưng chúng hoạt động ở những nơi và thời điểm khác nhau.
+Both mechanisms can substitute text, but they operate in different places and at different times.
 
-| Tiêu chí | Property của Ant | FilterSet |
+| Criterion | Ant Property | FilterSet |
 |---|---|---|
-| Cú pháp thường gặp | `${app.name}` | `@APP_NAME@` |
-| Nội dung được xử lý | Giá trị trong buildfile và các vị trí hỗ trợ property expansion | Nội dung file được task hỗ trợ lọc xử lý |
-| Cách khai báo | `<property name="app.name" value="..."/>` | `<filterset><filter token="APP_NAME" value="..."/></filterset>` |
-| Mục đích | Quản lý cấu hình của quá trình build | Thay placeholder trong file đầu vào |
-| Nơi sử dụng | Thuộc tính task, target, path, thông báo và cấu hình build | File template được copy hoặc xử lý bởi task hỗ trợ FilterSet |
+| Common syntax | `${app.name}` | `@APP_NAME@` |
+| Processed content | Values in the buildfile and locations supporting property expansion | File content processed by tasks that support filtering |
+| Declaration | `<property name="app.name" value="..."/>` | `<filterset><filter token="APP_NAME" value="..."/></filterset>` |
+| Purpose | Managing build process configuration | Replacing placeholders in input files |
+| Where used | Task attributes, targets, paths, messages, and build configuration | Template files copied or processed by FilterSet-capable tasks |
 
-Ví dụ kết hợp hai cơ chế:
+Example combining both mechanisms:
 
 ```xml
 <property name="app.version" value="3.2.0"/>
@@ -371,23 +371,23 @@ Ví dụ kết hợp hai cơ chế:
 </copy>
 ```
 
-Trong buildfile, `${app.version}` được thay bằng `3.2.0` để tạo giá trị cho filter. Trong file template, `@VERSION@` được thay bằng giá trị đó khi task copy áp dụng FilterSet.
+In the buildfile, `${app.version}` is replaced with `3.2.0` to produce the filter value. In the template file, `@VERSION@` is replaced with that value when the copy task applies the FilterSet.
 
-Không nên mặc định rằng FilterSet sẽ tự thay mọi biểu thức `${...}` trong file template. Nếu muốn dùng cú pháp token của FilterSet, hãy đặt token theo dấu phân cách mà FilterSet đã cấu hình.
+Do not assume FilterSet will automatically replace every `${...}` expression in a template file. To use FilterSet token syntax, write tokens using the delimiters configured for FilterSet.
 
-## 9. FilterSet không phải cơ chế thay thế nội dung tùy ý
+## 9. FilterSet Is Not an Arbitrary Content-Substitution Engine
 
-FilterSet thay những token đã khai báo. Nó không phải một ngôn ngữ template đầy đủ và không tự thực hiện:
+FilterSet replaces declared tokens. It is not a full template language and does not automatically perform:
 
-- Câu lệnh điều kiện như “nếu production thì dùng URL A”.
-- Vòng lặp tạo nhiều dòng hoặc nhiều phần tử XML.
-- Tính toán biểu thức hoặc gọi hàm trong token.
-- Tìm kiếm và thay mọi chuỗi gần giống token nếu tên không khớp.
-- Tự tải cấu hình bí mật từ hệ thống bên ngoài.
+- Conditional statements such as “if production, use URL A”.
+- Loops to generate multiple lines or multiple XML elements.
+- Expression evaluation or function calls inside tokens.
+- Searching and replacing strings that merely resemble tokens when names do not match.
+- Automatically fetching secret configuration from external systems.
 
-Nếu cần điều kiện, hãy dùng target, property hoặc task phù hợp để chọn file filters. Nếu cần xử lý cấu trúc phức tạp, có thể dùng công cụ template chuyên dụng hoặc một bước generate riêng.
+If conditions are needed, use targets, properties, or appropriate tasks to select the filters file. If complex structural processing is needed, use a dedicated templating tool or a separate generation step.
 
-Ví dụ chọn môi trường bằng property:
+Example of selecting an environment with a property:
 
 ```xml
 <property name="environment" value="development"/>
@@ -397,15 +397,15 @@ Ví dụ chọn môi trường bằng property:
 </condition>
 
 <target name="prepare-development" if="environment.development">
-    <!-- Chuẩn bị cấu hình development. -->
+    <!-- Prepare development configuration. -->
 </target>
 ```
 
-Trong thực tế, điều kiện target của Ant kiểm tra sự tồn tại của property được nêu trong `if` hoặc `unless`; nó không trực tiếp so sánh chuỗi `environment` với `development`. Nếu cần chọn file filters theo giá trị, hãy xây dựng property đường dẫn hoặc dùng cơ chế điều kiện phù hợp với phiên bản Ant đang sử dụng.
+In practice, Ant's target conditions check the existence of the property named in `if` or `unless`; they do not directly compare the string `environment` with `development`. If a filters file needs to be chosen based on a value, construct a path property or use a condition mechanism suited to the Ant version in use.
 
-## 10. Encoding và loại file cần lọc
+## 10. Encoding and Types of Files to Filter
 
-FilterSet thay văn bản, vì vậy cần chú ý encoding khi đọc file nguồn và ghi file đích. Nếu template được lưu bằng UTF-8, nên cấu hình encoding tương ứng cho task copy:
+FilterSet replaces text, so attention must be paid to encoding when reading source files and writing destination files. If a template is saved in UTF-8, configure the matching encoding on the copy task:
 
 ```xml
 <copy file="src/config/application.properties.template"
@@ -418,23 +418,23 @@ FilterSet thay văn bản, vì vậy cần chú ý encoding khi đọc file ngu�
 </copy>
 ```
 
-Nếu không chỉ định encoding, cách đọc/ghi có thể phụ thuộc encoding mặc định của môi trường chạy. Điều này có thể gây lỗi dấu tiếng Việt hoặc ký tự ngoài ASCII khi chuyển file giữa các máy.
+If encoding is not specified, reading and writing may depend on the default encoding of the runtime environment. This can corrupt Vietnamese diacritics or non-ASCII characters when transferring files between machines.
 
-### 10.1. Không lọc file nhị phân
+### 10.1. Do Not Filter Binary Files
 
-Không nên áp dụng token filtering cho file nhị phân như:
+Token filtering should not be applied to binary files such as:
 
-- Ảnh PNG, JPEG, GIF.
-- File JAR, WAR, ZIP.
-- Font, audio, video hoặc file dữ liệu nhị phân.
-- Các file đã nén hoặc được mã hóa theo định dạng riêng.
+- PNG, JPEG, and GIF images.
+- JAR, WAR, and ZIP files.
+- Fonts, audio, video, or binary data files.
+- Compressed files or files encoded in proprietary formats.
 
-FilterSet xử lý nội dung theo cơ chế văn bản. Nếu task đọc và ghi một file nhị phân như văn bản, dữ liệu có thể bị thay đổi hoặc hỏng. Khi sao chép cả thư mục có nhiều loại file, hãy tách FileSet văn bản cần lọc khỏi FileSet nhị phân cần copy nguyên trạng.
+FilterSet processes content using a text-based mechanism. If a task reads and writes a binary file as text, the data may be altered or corrupted. When copying an entire directory containing multiple file types, separate the text FileSet to be filtered from the binary FileSet to be copied verbatim.
 
-Ví dụ:
+Example:
 
 ```xml
-<!-- Các mẫu văn bản được lọc token. -->
+<!-- Text templates with token filtering. -->
 <copy todir="build/config"
       inputencoding="UTF-8"
       outputencoding="UTF-8">
@@ -447,7 +447,7 @@ Ví dụ:
     </filterset>
 </copy>
 
-<!-- Tài nguyên nhị phân được sao chép nguyên trạng. -->
+<!-- Binary resources copied verbatim. -->
 <copy todir="build/assets">
     <fileset dir="src/assets">
         <include name="**/*.png"/>
@@ -457,22 +457,22 @@ Ví dụ:
 </copy>
 ```
 
-## 11. Những lỗi thường gặp khi dùng FilterSet
+## 11. Common Errors When Using FilterSet
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Token vẫn còn nguyên trong file đầu ra | Token chưa được khai báo hoặc tên token không khớp | So sánh chính xác tên giữa template và `token` |
-| Không có token nào được thay | FilterSet chưa được đặt trong task xử lý file hoặc task không hỗ trợ FilterSet | Kiểm tra task và vị trí nested `<filterset>` |
-| Thay nhầm một đoạn văn bản | Dấu phân cách quá phổ biến hoặc token trùng với nội dung bình thường | Chọn delimiter riêng và tên token dễ nhận diện |
-| Ký tự tiếng Việt bị lỗi | Encoding đọc hoặc ghi không phù hợp | Đặt `inputencoding` và `outputencoding` đúng với file |
-| File ảnh hoặc JAR bị hỏng | Áp dụng text filtering lên dữ liệu nhị phân | Tách file văn bản và file nhị phân thành các nhóm copy riêng |
-| Token không được thay dù property đã có | Nhầm `${property}` với `@TOKEN@` hoặc delimiter tùy chỉnh | Kiểm tra cú pháp token và `begintoken`/`endtoken` |
-| File filters không được nạp | Đường dẫn `filtersfile` sai hoặc file không tồn tại | Kiểm tra đường dẫn và cấu hình xử lý file filters bị thiếu |
-| Cấu hình môi trường không đúng | Build nạp nhầm file filters hoặc property chọn môi trường có giá trị khác | In property môi trường và đường dẫn filters ra log |
+| Token remains unchanged in the output file | Token not declared or token name mismatch | Compare exact names between template and `token` |
+| No tokens are replaced | FilterSet not placed inside a file-processing task or task does not support FilterSet | Check the task and the nested `<filterset>` placement |
+| Unintended text segment replaced | Delimiter is too common or token matches normal content | Choose distinct delimiters and easily identifiable token names |
+| Vietnamese characters are garbled | Read or write encoding mismatch | Set `inputencoding` and `outputencoding` to match the file |
+| Image or JAR file is corrupted | Text filtering applied to binary data | Separate text files and binary files into distinct copy groups |
+| Token not replaced even though property exists | Confusing `${property}` with `@TOKEN@` or custom delimiters | Check token syntax and `begintoken`/`endtoken` |
+| Filters file not loaded | Incorrect `filtersfile` path or missing file | Verify the path and missing-filters-file handling configuration |
+| Incorrect environment configuration | Build loaded the wrong filters file or environment property has a different value | Print the environment property and filters path to the log |
 
-### 11.1. Kiểm tra token chưa được thay
+### 11.1. Checking Unreplaced Tokens
 
-Sau khi tạo file cấu hình, có thể dùng task `loadfile` để đọc nội dung vào property và in ra log trong môi trường phát triển:
+After generating the configuration file, the `loadfile` task can be used to read its contents into a property and print it to the log in development environments:
 
 ```xml
 <target name="show-generated-config">
@@ -483,11 +483,11 @@ Sau khi tạo file cấu hình, có thể dùng task `loadfile` để đọc n�
 </target>
 ```
 
-Không nên in file cấu hình production có chứa mật khẩu, token truy cập hoặc dữ liệu nhạy cảm ra log CI. Khi chỉ cần xác nhận token đã được thay, hãy kiểm tra một file thử nghiệm không chứa bí mật hoặc dùng một bước xác minh chỉ in những trường an toàn.
+Do not print production configuration files containing passwords, access tokens, or sensitive data to CI logs. When only verifying that tokens were replaced, test with a non-secret sample file or use a verification step that prints only safe fields.
 
-### 11.2. Token không khớp do delimiter tùy chỉnh
+### 11.2. Token Mismatch Due to Custom Delimiters
 
-Nếu FilterSet khai báo:
+If a FilterSet declares:
 
 ```xml
 <filterset begintoken="@{" endtoken="}">
@@ -495,13 +495,13 @@ Nếu FilterSet khai báo:
 </filterset>
 ```
 
-thì cú pháp token mong đợi trong file nguồn là `@{APP_NAME}`. Nếu file vẫn dùng `@APP_NAME@`, FilterSet sẽ không tìm thấy token theo dấu phân cách mới.
+then the expected token syntax in the source file is `@{APP_NAME}`. If the file still uses `@APP_NAME@`, FilterSet will not find the token under the new delimiters.
 
-Tránh dùng `${` làm dấu mở nếu file template còn chứa property placeholder `${...}` của Ant hoặc cú pháp của một hệ thống template khác. Giữ delimiter mặc định `@...@` hoặc chọn một cặp ký tự riêng ít xung đột thường dễ bảo trì hơn.
+Avoid using `${` as the opening delimiter if the template file also contains Ant property placeholders `${...}` or syntax from another template engine. Keeping the default `@...@` delimiters or choosing a distinct low-conflict pair is usually easier to maintain.
 
-## 12. Ví dụ hoàn chỉnh: tạo cấu hình cho nhiều môi trường
+## 12. Complete Example: Generating Configuration for Multiple Environments
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the structure:
 
 ```text
 application/
@@ -517,7 +517,7 @@ application/
 └── build/
 ```
 
-File mẫu `application.properties.template`:
+Template file `application.properties.template`:
 
 ```properties
 app.name=@APP_NAME@
@@ -572,43 +572,43 @@ Buildfile:
 </project>
 ```
 
-Chạy cho development:
+Run for development:
 
 ```bash
 ant prepare-config
 ```
 
-Chạy cho staging:
+Run for staging:
 
 ```bash
 ant -Denvironment=staging prepare-config
 ```
 
-Chạy cho production:
+Run for production:
 
 ```bash
 ant -Denvironment=production prepare-config
 ```
 
-Trong mỗi lượt chạy, Ant chọn file filters tương ứng, đọc các template và tạo file cấu hình trong `build/config`. Mapper bỏ hậu tố `.template`, vì vậy `application.properties.template` trở thành `application.properties` và `logback.xml.template` trở thành `logback.xml`. Các file template trong `src/config` không bị sửa. Nếu file filters của một môi trường không tồn tại, task sẽ báo lỗi theo cấu hình xử lý file filters; vì vậy cần cung cấp file cho mọi môi trường được hỗ trợ.
+On each run, Ant selects the corresponding filters file, reads the templates, and generates configuration files in `build/config`. The mapper strips the `.template` suffix, so `application.properties.template` becomes `application.properties` and `logback.xml.template` becomes `logback.xml`. Template files in `src/config` are not modified. If a filters file for an environment does not exist, the task reports an error according to its missing-filters-file handling configuration; therefore, a file must be provided for every supported environment.
 
-Trong môi trường thật, không lưu mật khẩu hoặc secret trực tiếp trong file filters được quản lý cùng mã nguồn. Hãy lấy giá trị nhạy cảm từ cơ chế secret của CI hoặc môi trường triển khai, hạn chế quyền truy cập và không in chúng ra log.
+In real environments, do not store passwords or secrets directly in filters files managed alongside source code. Retrieve sensitive values from CI secrets or the deployment environment, restrict access permissions, and do not print them to logs.
 
-## 13. Nguyên tắc sử dụng FilterSet dễ bảo trì
+## 13. Principles for Maintainable FilterSet Usage
 
-- Đặt token có tên rõ ràng, ví dụ `APP_VERSION`, `SERVICE_URL`, `ENVIRONMENT`.
-- Dùng cùng một delimiter trong toàn bộ nhóm template.
-- Khai báo FilterSet một lần và tái sử dụng bằng `id`/`refid` khi nhiều task cần cùng cấu hình.
-- Dùng file filters riêng cho các môi trường khi giá trị thay đổi theo môi trường.
-- Kết hợp property Ant để quản lý giá trị cấu hình và đường dẫn file filters.
-- Chỉ lọc file văn bản; copy file nhị phân nguyên trạng.
-- Chỉ định encoding rõ ràng nếu file chứa ký tự ngoài ASCII.
-- Kiểm tra token chưa được thay trước khi đóng gói sản phẩm.
-- Tránh để các placeholder của hệ thống template khác bị FilterSet xử lý nhầm.
-- Không đưa mật khẩu, API key hoặc secret vào file filters được commit hoặc log.
+- Give tokens clear names, such as `APP_VERSION`, `SERVICE_URL`, and `ENVIRONMENT`.
+- Use the same delimiters across the entire template group.
+- Declare a FilterSet once and reuse it via `id`/`refid` when multiple tasks need the same configuration.
+- Use separate filters files per environment when values vary by environment.
+- Combine Ant properties to manage configuration values and filters file paths.
+- Filter only text files; copy binary files verbatim.
+- Specify encoding explicitly if files contain non-ASCII characters.
+- Check for unreplaced tokens before packaging artifacts.
+- Avoid letting placeholders from other templating systems be mistakenly processed by FilterSet.
+- Do not put passwords, API keys, or secrets into committed filters files or logs.
 
-## 14. Kết luận
+## 14. Conclusion
 
-FilterSet cho phép Apache Ant thay token trong nội dung file bằng các giá trị đã khai báo. Mỗi filter ánh xạ một tên token với một giá trị; mặc định token có dạng `@TOKEN@`, nhưng có thể đổi dấu phân cách bằng `begintoken` và `endtoken`. Bộ lọc có thể khai báo trực tiếp, nạp từ file properties hoặc tái sử dụng qua `id` và `refid`.
+FilterSet enables Apache Ant to replace tokens in file content with declared values. Each filter maps a token name to a value; by default, tokens take the form `@TOKEN@`, though delimiters can be changed via `begintoken` and `endtoken`. Filters can be declared inline, loaded from a properties file, or reused via `id` and `refid`.
 
-Khi kết hợp FilterSet với task `copy`, một file template có thể tạo ra nhiều file cấu hình theo môi trường mà không cần sửa file nguồn. Hãy phân biệt cú pháp token với property `${...}` của Ant, chọn delimiter phù hợp, chỉ lọc file văn bản và kiểm soát encoding. Tổ chức FilterSet rõ ràng giúp quá trình tạo cấu hình lặp lại được, dễ thay đổi và ít sai khác giữa các môi trường.
+When FilterSet is combined with the `copy` task, a single template file can produce multiple environment-specific configuration files without modifying source files. Distinguish token syntax from Ant's `${...}` properties, choose suitable delimiters, filter only text files, and control encoding. Clear FilterSet organization makes configuration generation repeatable, easy to change, and consistent across environments.

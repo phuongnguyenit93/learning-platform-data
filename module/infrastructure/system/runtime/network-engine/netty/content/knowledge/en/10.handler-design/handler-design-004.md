@@ -1,27 +1,27 @@
-# @Sharable và điều kiện an toàn khi dùng một handler cho nhiều Pipeline
+# @Sharable and Safety Conditions for Sharing One Handler Across Pipelines
 
-> **Chương:** Thiết kế Handler  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** Handler Design  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients/servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; managing ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel testing, and avoiding blocking the EventLoop.
 
-Một TCP server có thể phục vụ hàng nghìn Channel, mỗi Channel lại có `ChannelPipeline` riêng. Netty cho phép **cùng một instance `ChannelHandler` được gắn vào nhiều pipeline** khi handler đó được thiết kế để tái sử dụng an toàn. Cơ chế thể hiện ý định này là annotation **`@ChannelHandler.Sharable`**, thường được viết ngắn thành **`@Sharable`**.
+A TCP server can serve thousands of Channels, each with its own `ChannelPipeline`. Netty allows **the same `ChannelHandler` instance to be attached to multiple pipelines** when that handler is designed for safe reuse. The mechanism expressing this intent is the **`@ChannelHandler.Sharable`** annotation, commonly abbreviated **`@Sharable`**.
 
-Tuy nhiên, `@Sharable` **không biến mã có race condition thành mã thread-safe**. Nó là một hợp đồng do lập trình viên chịu trách nhiệm: một handler chia sẻ phải giữ đúng trạng thái của từng kết nối, bảo toàn thứ tự sự kiện, không truy cập bộ đệm sau khi giải phóng, và chịu được callback từ các EventLoop khác nhau. Bài học này chỉ ra lúc nào nên chia sẻ, lúc nào phải tạo instance mới, cùng cách chứng minh lựa chọn bằng kiểm thử.
+However, `@Sharable` **does not turn code with race conditions into thread-safe code**. It is a contract owned by the developer: a shared handler must preserve per-connection state isolation, maintain event ordering, avoid accessing buffers after release, and withstand callbacks from different EventLoops. This lesson explains when to share, when to instantiate fresh handlers, and how to validate that choice with tests.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **dùng chung một instance handler** với **tạo handler riêng cho từng Channel**.
-2. Giải thích ý nghĩa của `@ChannelHandler.Sharable`, `ChannelHandlerAdapter.isSharable()` và giới hạn của annotation.
-3. Nhận diện state không an toàn: field mutable theo connection, `ByteBuf` dùng lại, `ChannelHandlerContext` lưu chung và collaborator không thread-safe.
-4. Áp dụng ba kiểu thiết kế an toàn: **stateless**, **shared state thread-safe** và **per-Channel state**.
-5. Hiểu vì sao `ChannelInitializer` có thể dùng chung, trong khi các decoder có trạng thái như `ByteToMessageDecoder` phải được tạo mới cho từng pipeline.
-6. Thiết kế vòng đời `handlerAdded`/`handlerRemoved`, chuyển tiếp event và ownership của `ByteBuf` trong một handler chia sẻ.
-7. Viết kiểm thử `EmbeddedChannel` với cùng handler trên hai pipeline, và biết vì sao test đó chưa thay thế stress test đa luồng.
+1. Distinguish **sharing a single handler instance** from **creating a dedicated handler per Channel**.
+2. Explain the meaning of `@ChannelHandler.Sharable`, `ChannelHandlerAdapter.isSharable()`, and the limits of the annotation.
+3. Recognize unsafe state: mutable per-connection fields, reused `ByteBuf`s, shared `ChannelHandlerContext` fields, and non-thread-safe collaborators.
+4. Apply three safe design patterns: **stateless**, **thread-safe shared state**, and **per-Channel state**.
+5. Understand why `ChannelInitializer` can be shared, whereas stateful decoders like `ByteToMessageDecoder` must be instantiated per pipeline.
+6. Design `handlerAdded`/`handlerRemoved` lifecycles, event forwarding, and `ByteBuf` ownership inside a shared handler.
+7. Write `EmbeddedChannel` tests using the same handler across two pipelines, and know why those tests do not replace multi-threaded stress tests.
 
-## 2. @Sharable có nghĩa là gì?
+## 2. What Does @Sharable Mean?
 
-Trong Netty 4.x, annotation được khai báo dưới dạng `ChannelHandler.Sharable`. Nó chỉ ra rằng **cùng một instance handler** có thể được thêm vào một hoặc nhiều `ChannelPipeline` mà không tạo race condition do việc chia sẻ đó.
+In Netty 4.x, the annotation is declared as `ChannelHandler.Sharable`. It indicates that **the same handler instance** can be added to one or more `ChannelPipeline`s without introducing race conditions caused by sharing.
 
 ~~~java
 import io.netty.channel.ChannelHandler;
@@ -38,27 +38,27 @@ final class TraceHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Handler trên **không lưu state của một Channel nào vào field**. Mỗi callback nhận `ctx` của đúng Channel đang được xử lý. Do đó cùng một `TraceHandler` có thể được gắn vào pipeline của nhiều Channel khi việc ghi log được sử dụng phù hợp với yêu cầu ứng dụng.
+The handler above **stores no per-Channel state in fields**. Each callback receives the `ctx` of the exact Channel being processed. Thus, the same `TraceHandler` can be added to multiple Channel pipelines when logging is used appropriately for application requirements.
 
-**Ba điều cần phân biệt:**
+**Three concepts to distinguish:**
 
-| Khái niệm | Ý nghĩa | Điều không được suy ra |
+| Concept | Meaning | What must not be inferred |
 | --- | --- | --- |
-| `@Sharable` | Nhà phát triển tuyên bố instance handler có thể dùng trên nhiều pipeline an toàn. | Annotation **không tự đồng bộ hóa** field hay bảo vệ các đối tượng được tham chiếu. |
-| `handler.isSharable()` (với `ChannelHandlerAdapter`) | Trả về trạng thái sharable dựa trên annotation của class. | `true` **không phải bằng chứng** mã không có race condition. |
-| `ChannelHandlerContext` | Context đại diện cho **một vị trí handler trong một pipeline**. | Không thể lưu một `ctx` vào field chung rồi giả định nó đại diện cho mọi Channel. |
+| `@Sharable` | Developer declares the handler instance can safely be used across pipelines. | The annotation **does not synchronize** fields or protect referenced objects automatically. |
+| `handler.isSharable()` (on `ChannelHandlerAdapter`) | Returns sharable status based on the class annotation. | `true` **is not proof** that the code has no race conditions. |
+| `ChannelHandlerContext` | Context representing **one handler position in one pipeline**. | You cannot store one `ctx` in a shared field and assume it represents every Channel. |
 
-Javadoc mô tả annotation này như một **chỉ dấu/hợp đồng tài liệu**. Netty cũng có kiểm tra việc thêm lặp lại với những loại handler adapter nhất định: cùng instance **không được đánh dấu sharable** có thể bị từ chối khi thêm vào nhiều pipeline. Việc qua được kiểm tra của Netty chỉ nói rằng bạn đã khai báo chia sẻ, **không phải** hệ thống tự chứng minh thread safety.
+Javadoc describes this annotation as a **marker/documentation contract**. Netty also checks repeated additions on certain handler adapter types: adding the same instance **not marked sharable** to multiple pipelines may be rejected. Passing Netty's check only confirms you declared sharing; it does **not** mean the runtime proved thread safety.
 
-### Vì sao lại cần chia sẻ handler?
+### Why Share a Handler?
 
-Các ví dụ phù hợp là **logger không giữ state theo connection**, **metric tổng hợp an toàn luồng**, **rule validator chỉ đọc**, hoặc **handler nghiệp vụ thuần hàm** sử dụng các dependency immutable/thread-safe. Chia sẻ có thể giảm số object và đơn giản hóa cấu hình khi một server có nhiều kết nối.
+Good candidates include **stateless loggers**, **thread-safe aggregate metrics**, **read-only rule validators**, or **pure business handlers** using immutable/thread-safe dependencies. Sharing can reduce object counts and simplify configuration on servers with many connections.
 
-Nhưng tạo mới một handler nhỏ cho từng Channel cũng thường rất rẻ so với chi phí kết nối và bộ đệm. **Đừng chọn `@Sharable` chỉ để tối ưu cấp phát trước khi đo.** Nếu handler sở hữu state riêng của từng kết nối, việc tạo instance mới thường đơn giản và an toàn hơn.
+Still, allocating a small handler per Channel is usually cheap compared to connection and buffer overhead. **Do not choose `@Sharable` for premature allocation optimization before measuring.** If a handler owns per-connection state, creating a fresh instance is generally simpler and safer.
 
-## 3. Vì sao một handler có thể bị gọi đồng thời?
+## 3. Why Can a Handler Be Invoked Concurrently?
 
-Một `EventLoop` thường xử lý các callback I/O của những Channel được gán cho nó theo thứ tự, nhưng **nhiều EventLoop cùng hoạt động trên nhiều thread**. Khi một instance handler được gắn vào nhiều pipeline, các thread này có thể gọi **cùng object** gần như đồng thời.
+An `EventLoop` normally processes I/O callbacks sequentially for the Channels assigned to it, but **multiple EventLoops run concurrently on multiple threads**. When one handler instance is attached to multiple pipelines, those threads can invoke **the same object** almost simultaneously.
 
 ~~~mermaid
 flowchart TB
@@ -69,59 +69,59 @@ flowchart TB
     C1 --> S
     C2 --> S
     C3 --> S
-    S --> X["Mọi field và collaborator chung<br/>có thể được nhiều thread chạm tới"]
+    S --> X["Any shared fields and collaborators<br/>may be touched by multiple threads"]
 ~~~
 
-**Điểm mấu chốt:** `EventLoop` giúp tuần tự hóa các sự kiện **trong phạm vi Channel/handler executor tương ứng**; nó **không** đảm bảo callback trên mọi Channel dùng chung handler chạy trên cùng một thread. Ngoài ra, handler có thể được gán cho một `EventExecutorGroup` riêng, hoặc callback bất đồng bộ có thể chạy trong một executor ứng dụng.
+**Bottom line:** `EventLoop` serializes events **within the scope of a Channel/handler executor**; it does **not** guarantee that callbacks across all Channels sharing a handler run on the same thread. In addition, a handler may be assigned to a dedicated `EventExecutorGroup`, or async callbacks may run in an application executor.
 
-| Tình huống | Rủi ro |
+| Situation | Risk |
 | --- | --- |
-| Hai Channel dùng cùng handler, nằm trên **hai EventLoop khác nhau** | Hai thread có thể đồng thời đọc/ghi field của handler. |
-| Hai Channel cùng EventLoop | Có thể không chạy song song trên cùng thread, nhưng **state của hai kết nối vẫn bị trộn** nếu lưu vào field chung. |
-| Callback handler được offload sang `EventExecutorGroup` | Cần xem executor thực tế và state được truy cập từ các thread nào. |
-| Worker thread xử lý bất đồng bộ rồi cập nhật field handler | Truy cập đồng thời với EventLoop nếu không có cơ chế bảo vệ thích hợp. |
-| Handler có field tham chiếu đến cache hoặc service chung | Đối tượng cộng tác cũng phải an toàn khi bị gọi đồng thời. |
+| Two Channels sharing a handler on **two different EventLoops** | Two threads may concurrently read/write the handler's fields. |
+| Two Channels on the same EventLoop | May not run in parallel on the same thread, yet **their two states still mix** if stored in a shared field. |
+| Handler callbacks offloaded to `EventExecutorGroup` | Must inspect the actual executor and which threads access state. |
+| Worker thread runs async work then updates handler field | Concurrent access with the EventLoop without proper protection. |
+| Handler field references a shared cache or service | Collaborating objects must also be safe under concurrent calls. |
 
-Lỗi có thể là **data race** (đọc/ghi không an toàn), **logical race** (request của A dùng state của B), mất thứ tự xử lý, leak `ByteBuf` hoặc phản hồi gửi nhầm Channel. Việc chỉ thêm `volatile` hoặc `AtomicInteger` không thể giải quyết mọi lỗi logic này.
+Failures can include **data races** (unsafe reads/writes), **logical races** (A's request uses B's state), lost ordering, `ByteBuf` leaks, or responses sent to the wrong Channel. Simply adding `volatile` or `AtomicInteger` cannot fix all of these logical bugs.
 
-## 4. Anti-pattern: một field lưu state của mọi kết nối
+## 4. Anti-Pattern: One Field Storing State for All Connections
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 
-@ChannelHandler.Sharable // SAI: class này không thực sự sharable.
+@ChannelHandler.Sharable // WRONG: this class is not truly sharable.
 final class UnsafeAuthHandler extends ChannelInboundHandlerAdapter {
-    private String currentUser; // State đang thuộc về Channel nào?
+    private String currentUser; // Which Channel does this state belong to?
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
-        currentUser = resolveUser(msg); // Giả định hàm do ứng dụng cung cấp.
+        currentUser = resolveUser(msg); // Assumes an app-supplied helper.
         ctx.fireChannelRead(msg);
     }
 }
 ~~~
 
-Giả sử Channel A gửi message của Alice, rồi Channel B gửi message của Bob. Field `currentUser` bị ghi đè thành Bob; callback sau của A có thể nhìn thấy Bob dù không có race dữ liệu rõ ràng ở runtime. Nếu hai EventLoop chạy song song, còn có race trên việc đọc/ghi `currentUser`.
+Suppose Channel A sends Alice's message, then Channel B sends Bob's message. `currentUser` is overwritten with Bob; a subsequent callback for A may see Bob even without an obvious runtime data race. If two EventLoops run in parallel, reading/writing `currentUser` also races.
 
-**Sai lầm tương tự:**
+**Similar mistakes:**
 
 ~~~java
 @ChannelHandler.Sharable
 final class UnsafeStatefulHandler extends ChannelInboundHandlerAdapter {
-    private ByteBuf pendingFrame;       // Buffer của client nào?
-    private ChannelHandlerContext ctx;  // Context của Channel nào?
-    private int requestSequence;        // Sequence của kết nối nào?
-    private boolean authenticated;      // Trạng thái xác thực của ai?
+    private ByteBuf pendingFrame;       // Which client's buffer?
+    private ChannelHandlerContext ctx;  // Which Channel's context?
+    private int requestSequence;        // Which connection's sequence?
+    private boolean authenticated;      // Whose auth status?
 }
 ~~~
 
-Đây là đoạn minh họa **thiết kế sai**, không phải handler cần mang vào production. Cả `ByteBuf`, `ctx`, sequence và auth state đều nên thuộc **mỗi Channel** hoặc **mỗi request** nếu ngữ nghĩa của chúng mang tính kết nối/request.
+This snippet illustrates **flawed design**, not production code. `ByteBuf`, `ctx`, sequence, and auth state should all belong to **each Channel** or **each request** when their semantics are per-connection/per-request.
 
-### Sửa theo hướng đơn giản: mỗi Channel một instance
+### Simple Fix: One Instance Per Channel
 
 ~~~java
 final class PerChannelAuthHandler extends ChannelInboundHandlerAdapter {
@@ -130,29 +130,29 @@ final class PerChannelAuthHandler extends ChannelInboundHandlerAdapter {
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
-        // Kiểm tra message, cập nhật state riêng cho Channel này.
-        // Trong ứng dụng thật phải cài validate/authorization tương ứng.
+        // Check message, update state belonging only to this Channel.
+        // Real applications must implement proper validation/authorization.
         ctx.fireChannelRead(msg);
     }
 }
 
-// Trong ChannelInitializer cho MỖI child Channel:
+// Inside ChannelInitializer for EACH child Channel:
 ch.pipeline().addLast("auth", new PerChannelAuthHandler());
 ~~~
 
-Class trên **không** đánh dấu `@Sharable`; mỗi pipeline tạo một instance, vì vậy các field có thể lưu state kết nối với điều kiện chỉ được cập nhật theo đúng executor và vòng đời handler. Nếu worker bên ngoài cũng cập nhật field, bạn vẫn phải xử lý đồng bộ hóa hoặc chuyển update về `ctx.executor()`.
+The class above is **not** marked `@Sharable`; each pipeline gets its own instance, so fields can hold connection state provided they are updated on the proper executor and lifecycle. If external workers also mutate fields, you must still synchronize or dispatch updates back to `ctx.executor()`.
 
-## 5. Ba kiểu thiết kế có thể chia sẻ an toàn
+## 5. Three Safe Sharing Design Patterns
 
-| Mẫu | Ví dụ | Điều kiện |
+| Pattern | Example | Condition |
 | --- | --- | --- |
-| **Stateless / immutable handler** | Quy tắc kiểm tra header chỉ đọc, handler uppercase `String`, router dùng config immutable. | Không lưu state request/channel trong field; mọi dependency có thể dùng chung an toàn. |
-| **Shared aggregate state an toàn luồng** | Tổng số bản tin toàn server bằng `LongAdder`; bộ đếm lỗi bằng `AtomicLong`. | Mục tiêu thực sự là dữ liệu **toàn cục** và cập nhật đúng concurrency semantics. |
-| **Per-Channel state tách khỏi shared instance** | `Channel.attr(AttributeKey<T>)`, state trong object thuộc từng Channel. | Mỗi Channel có state riêng, lifecycle cleanup rõ ràng, không trộn session. |
+| **Stateless / immutable handler** | Read-only header validator, `String` uppercase handler, router using immutable config. | No request/channel state stored in fields; all dependencies safely shareable. |
+| **Thread-safe shared aggregate state** | Server-wide message total with `LongAdder`; error counter with `AtomicLong`. | Data is genuinely **global** and updates use proper concurrency semantics. |
+| **Per-Channel state separated from shared instance** | `Channel.attr(AttributeKey<T>)`, state in per-Channel objects. | Each Channel has isolated state, clear cleanup lifecycle, no session mixing. |
 
-**Không có mẫu "cứ gắn annotation rồi Netty tự khóa lại".** Nếu chưa chứng minh được ba mẫu trên, tạo handler mới cho mỗi pipeline sẽ ít rủi ro hơn.
+**There is no pattern where "you slap on the annotation and Netty locks it for you."** Unless you can prove one of the three patterns above, creating a new handler per pipeline carries far less risk.
 
-### Mẫu A — một handler stateless dùng chung
+### Pattern A — A Shared Stateless Handler
 
 ~~~java
 import io.netty.channel.ChannelHandler;
@@ -167,7 +167,7 @@ final class SharedUppercaseHandler
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, String line) {
-        // Chỉ dùng biến local và ctx của callback hiện tại.
+        // Uses only local variables and the current callback's ctx.
         String response = "ACK:" + line.toUpperCase(Locale.ROOT) + "\n";
         ctx.writeAndFlush(response);
     }
@@ -181,11 +181,11 @@ final class SharedUppercaseHandler
 }
 ~~~
 
-`String` immutable; `line` và `response` chỉ tồn tại trong callback, còn `ctx` là tham số của context hiện tại. Handler không giữ bất kỳ mutable field dùng chung nào. Do đó cùng instance `SharedUppercaseHandler` có thể xử lý nhiều Channel đồng thời.
+`String` is immutable; `line` and `response` exist only within the callback, and `ctx` is the current context parameter. The handler holds no shared mutable fields. Thus, the same `SharedUppercaseHandler` instance can serve multiple Channels concurrently.
 
-Lưu ý `SimpleChannelInboundHandler<I>` **tự giải phóng message inbound được chấp nhận theo mặc định** sau callback; với `String`, release không làm gì vì `String` không reference-counted. Nếu đổi `I` thành `ByteBuf`, phải xem lại ownership trước khi forward hoặc write.
+Note that `SimpleChannelInboundHandler<I>` **auto-releases accepted inbound messages by default** after the callback; for `String`, release is a no-op because `String` is not reference-counted. If you change `I` to `ByteBuf`, revisit ownership before forwarding or writing.
 
-### Mẫu B — tổng số message của toàn ứng dụng
+### Pattern B — Application-Wide Total Message Count
 
 ~~~java
 import io.netty.channel.ChannelHandler;
@@ -210,11 +210,11 @@ final class SharedMetricsHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-`LongAdder` hỗ trợ nhiều thread cập nhật hiệu quả trong trường hợp contention. Tuy nhiên, `sum()` là **ảnh chụp thống kê gần đúng trong lúc có cập nhật đồng thời**, không phải giao dịch tuyến tính hóa với tất cả callback đang chạy. Nếu cần đếm chính xác cùng một thời điểm với yêu cầu nghiệp vụ, cần cơ chế đồng bộ/đồng thuận phù hợp.
+`LongAdder` supports high-throughput concurrent updates under contention. However, `sum()` is an **approximate statistical snapshot during concurrent updates**, not a transactionally linearizable view across running callbacks. If exact point-in-time synchronization with business operations is needed, use appropriate coordination.
 
-Handler này đếm **message sau vị trí được gắn**, không đếm chính xác số byte trên wire; codec phía trước có thể chia/gộp message. Không dùng một `long` thông thường với `++` nếu handler được chia sẻ qua nhiều EventLoop.
+This handler counts **messages at its pipeline position**, not raw wire bytes; upstream codecs may split or coalesce messages. Never use a plain `long` with `++` if the handler is shared across EventLoops.
 
-### Mẫu C — state thuộc mỗi Channel qua AttributeKey
+### Pattern C — Per-Channel State via AttributeKey
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -232,7 +232,7 @@ final class SharedPerChannelBytes extends ChannelInboundHandlerAdapter {
 
     @Override
     public void handlerAdded(ChannelHandlerContext ctx) {
-        // Mỗi Channel có một Attribute map riêng.
+        // Each Channel has its own Attribute map.
         ctx.channel().attr(RECEIVED_BYTES).set(new AtomicLong());
     }
 
@@ -244,7 +244,7 @@ final class SharedPerChannelBytes extends ChannelInboundHandlerAdapter {
                 count.addAndGet(((ByteBuf) msg).readableBytes());
             }
         }
-        ctx.fireChannelRead(msg); // Không tiêu thụ hoặc release msg.
+        ctx.fireChannelRead(msg); // Do not consume or release msg.
     }
 
     @Override
@@ -262,18 +262,18 @@ final class SharedPerChannelBytes extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Ở đây **`RECEIVED_BYTES` là khóa chia sẻ**, còn **giá trị `AtomicLong` nằm trong từng Channel**. Hai Channel khác nhau không chia sẻ object bộ đếm. `handlerAdded` và `handlerRemoved` chạy cho từng vị trí context, nên là nơi thuận tiện để tạo và dọn state gắn với handler đó.
+Here **`RECEIVED_BYTES` is the shared key**, while **the `AtomicLong` value lives on each Channel**. Two different Channels never share the counter object. `handlerAdded` and `handlerRemoved` run per context position, making them convenient places to allocate and clean up state tied to the handler.
 
-**Điều kiện của ví dụ:** chỉ đặt một `SharedPerChannelBytes` vào **một vị trí trong mỗi Channel**. Nếu cùng handler xuất hiện hai lần trên **cùng Channel** với cùng `AttributeKey`, hai context sẽ vô tình dùng chung và ghi đè state; khi đó cần một chiến lược lưu state theo context, hoặc tách thành hai handler khác nhau.
+**Example condition:** place `SharedPerChannelBytes` at **only one position per Channel**. If the same handler appears twice in **the same Channel** using the same `AttributeKey`, both contexts will collide and overwrite each other's state; in that case you need context-scoped state or two distinct handlers.
 
-`Attribute` có API truy cập an toàn giữa các thread, nhưng **object mutable bên trong** vẫn cần chính sách đồng bộ riêng. Ví dụ dùng `AtomicLong` để việc cập nhật từ các thread khác nhau được an toàn; nếu lưu một `HashMap` rồi truy cập đồng thời, việc được đặt trong `Channel.attr(...)` không khiến HashMap tự thread-safe.
+`Attribute` provides a thread-safe API for the reference slot, but **mutable objects stored inside** still require their own concurrency policy. The example uses `AtomicLong` so updates from different threads stay safe; storing a `HashMap` in `Channel.attr(...)` and accessing it concurrently does not make the `HashMap` thread-safe.
 
-## 6. Cẩn thận với shared state được truyền qua constructor
+## 6. Watch Out for Shared State Passed via Constructor
 
-Một handler có thể **không có mutable field trực tiếp** nhưng vẫn không sharable nếu dependency nó giữ không an toàn:
+A handler can have **no direct mutable fields** yet still be non-sharable if a dependency it holds is unsafe:
 
 ~~~java
-// Không an toàn nếu cache là java.util.HashMap có nhiều thread cùng ghi.
+// Unsafe if cache is a java.util.HashMap written to by multiple threads.
 @ChannelHandler.Sharable
 final class UnsafeCacheHandler extends ChannelInboundHandlerAdapter {
     private final Map<String, Session> cache;
@@ -282,47 +282,47 @@ final class UnsafeCacheHandler extends ChannelInboundHandlerAdapter {
         this.cache = cache;
     }
 
-    // Các callback gọi cache.put(...) từ nhiều EventLoop là không an toàn.
+    // Callbacks calling cache.put(...) from multiple EventLoops are unsafe.
 }
 ~~~
 
-**`final` chỉ bảo vệ việc gán lại tham chiếu**, không biến đối tượng `cache` thành immutable. Khi cần dùng shared dependency, lựa chọn phù hợp gồm:
+**`final` only prevents reassigning the reference**; it does not make `cache` immutable. Valid choices for shared dependencies include:
 
-- Dependency thật sự **immutable**, chỉ đọc sau khi khởi tạo hoàn tất.
-- Container/service đã cam kết **thread-safe** và hợp đồng sử dụng đúng mục đích.
-- Cấu trúc concurrent như `ConcurrentHashMap` kết hợp các thao tác nguyên tử phù hợp.
-- Một actor/executor chủ quản duy nhất nhận message và quản lý shared state, thay vì các handler sửa trực tiếp.
+- Truly **immutable** dependencies, read-only after initialization completes.
+- Containers/services documented as **thread-safe** whose contracts match the usage.
+- Concurrent structures such as `ConcurrentHashMap` combined with appropriate atomic operations.
+- A single owning actor/executor that receives messages and manages shared state, rather than handlers mutating it directly.
 
-Ngay cả với `ConcurrentHashMap`, một chuỗi `get → kiểm tra → put` không tự là giao dịch nguyên tử; có thể phải dùng `computeIfAbsent` hoặc cơ chế khóa khi nhiều field phải thay đổi cùng nhau.
+Even with `ConcurrentHashMap`, a `get → check → put` sequence is not atomic by itself; you may need `computeIfAbsent` or locking when multiple fields must change together.
 
-## 7. @Sharable không phải thuộc tính của Pipeline
+## 7. @Sharable Is Not a Pipeline Property
 
-Một `Channel` thường sở hữu một `ChannelPipeline` riêng. Khi reuse handler, chỉ có **instance handler** được chia sẻ; `ChannelPipeline` và `ChannelHandlerContext` vẫn khác nhau cho từng Channel.
+Each `Channel` normally owns a separate `ChannelPipeline`. When reusing a handler, only the **handler instance** is shared; `ChannelPipeline` and `ChannelHandlerContext` remain distinct per Channel.
 
 ~~~text
 Channel A -> Pipeline A -> Context A1 -> SharedHandler instance X
-                         Context A2 -> Decoder riêng của A
+                         Context A2 -> A's dedicated Decoder
 
 Channel B -> Pipeline B -> Context B1 -> SharedHandler instance X
-                         Context B2 -> Decoder riêng của B
+                         Context B2 -> B's dedicated Decoder
 ~~~
 
-**Ba quy tắc thực tế:**
+**Three practical rules:**
 
-1. Không lưu `ctx` của Channel cuối cùng vào field của handler chia sẻ. Mỗi callback sử dụng `ctx` nhận được làm tham số.
-2. Không lưu `ByteBuf`, chuỗi request đang decode, trạng thái auth hoặc outbound pending của một Channel vào field chung.
-3. Không dùng cùng instance handler thiếu `@Sharable` trên nhiều pipeline, dù class có vẻ đơn giản: việc reuse này vi phạm hợp đồng mà Netty công bố và có thể bị kiểm tra multiplicity từ chối.
+1. Never store the last Channel's `ctx` in a shared handler field. Every callback must use the `ctx` passed as its parameter.
+2. Never store a `ByteBuf`, partially decoded request string, auth state, or pending outbound data for one Channel in a shared field.
+3. Never use the same handler instance without `@Sharable` across multiple pipelines, even if the class looks simple: reusing it violates Netty's published contract and can trigger multiplicity checks.
 
-### Việc cùng instance nằm nhiều lần trong một pipeline
+### Placing the Same Instance Multiple Times in One Pipeline
 
-`@Sharable` cho phép tái sử dụng instance, nhưng **không bảo đảm** cùng một handler xuất hiện nhiều lần trong **một pipeline** sẽ có ngữ nghĩa ứng dụng đúng: hai context có thể cùng quan sát một event hoặc tranh chấp state theo Channel. Trường hợp đó cần thiết kế vị trí, thứ tự và ownership rất rõ; mặc định hãy **một vai trò handler ở một vị trí mỗi Channel**.
+`@Sharable` permits instance reuse, yet **does not guarantee** that placing the same handler multiple times in **one pipeline** makes sense semantically: two contexts could observe the same event twice or contend on per-Channel state. Such cases require explicit positioning, ordering, and ownership design; by default, keep **one handler role at one position per Channel**.
 
-## 8. ChannelInitializer là ngoại lệ quan trọng
+## 8. ChannelInitializer Is an Important Exception
 
-`ChannelInitializer<C>` trong Netty được đánh dấu **`@Sharable`** bởi framework và thường dùng làm `ServerBootstrap.childHandler(...)` để tạo pipeline cho từng accepted Channel. Việc **chia sẻ initializer** không có nghĩa mọi handler mà nó thêm cũng được phép chia sẻ.
+`ChannelInitializer<C>` in Netty is annotated **`@Sharable`** by the framework and is commonly passed to `ServerBootstrap.childHandler(...)` to build pipelines for accepted Channels. **Sharing the initializer** does not mean every handler it adds is also sharable.
 
 ~~~java
-// Tạo đúng MỘT handler nghiệp vụ stateless, có @Sharable.
+// Create ONE stateless business handler annotated @Sharable.
 final SharedUppercaseHandler sharedBusiness = new SharedUppercaseHandler();
 
 ChannelInitializer<SocketChannel> initializer =
@@ -330,13 +330,13 @@ ChannelInitializer<SocketChannel> initializer =
         @Override
         protected void initChannel(SocketChannel ch) {
             ch.pipeline()
-                // Frame decoder tích lũy dữ liệu => MỚI cho mỗi Channel.
+                // Frame decoder accumulates bytes => NEW per Channel.
                 .addLast("frame", new LineBasedFrameDecoder(4096))
                 .addLast("decode",
                     new StringDecoder(StandardCharsets.UTF_8))
                 .addLast("encode",
                     new StringEncoder(StandardCharsets.UTF_8))
-                // Cùng instance business trên MỌI Channel.
+                // Same business instance on EVERY Channel.
                 .addLast("business", sharedBusiness);
         }
     };
@@ -347,69 +347,69 @@ ServerBootstrap server = new ServerBootstrap()
     .childHandler(initializer);
 ~~~
 
-Đoạn này là phần cấu hình: cần import các class Netty và `StandardCharsets`, khởi tạo `bossGroup`/`workerGroup` tương thích transport, rồi bind trong ứng dụng. Bản thân `initializer` dùng chung, nhưng mỗi lần `initChannel` chạy, **một `LineBasedFrameDecoder` mới** và các codec khác được tạo cho Channel mới; riêng `sharedBusiness` stateless mới được tái sử dụng.
+This snippet covers configuration: import the Netty classes and `StandardCharsets`, instantiate transport-appropriate `bossGroup`/`workerGroup`, and bind in your application. The `initializer` itself is shared, yet each time `initChannel` runs, **a new `LineBasedFrameDecoder`** and other codecs are created for the new Channel; only the stateless `sharedBusiness` is reused.
 
-**Nguy hiểm:** ghi một field `currentChannel` hoặc `currentPipeline` vào subclass `ChannelInitializer` rồi tham chiếu nó ở lần khởi tạo khác. Initializer được gọi cho nhiều Channel; mọi mutable field tùy biến trong initializer cũng cần an toàn khi callback concurrent.
+**Danger:** storing a `currentChannel` or `currentPipeline` field on a `ChannelInitializer` subclass and referencing it across initializations. The initializer is invoked for multiple Channels; any custom mutable fields inside it must also be concurrency-safe.
 
-## 9. Các handler/codec không nên chia sẻ
+## 9. Handlers/Codecs That Should Not Be Shared
 
-Không quyết định theo việc handler thuộc nhóm inbound hay outbound. Hãy xem **nó lưu state gì** và **Javadoc của class cụ thể**.
+Do not decide based on whether a handler is inbound or outbound. Inspect **what state it stores** and **the specific class's Javadoc**.
 
-| Thành phần | Có nên dùng cùng instance nhiều Channel? | Giải thích |
+| Component | Should one instance be shared across Channels? | Explanation |
 | --- | --- | --- |
-| `SharedUppercaseHandler` trong bài | **Có** | Stateless, xử lý `String` immutable, chỉ dùng biến local và `ctx` hiện tại. |
-| `SharedMetricsHandler` trong bài | **Có** | Tổng số message là shared aggregate; dùng `LongAdder` thread-safe. |
-| `SharedPerChannelBytes` trong bài | **Có, theo điều kiện đã nêu** | Handler stateless đối với kết nối; state nằm trên mỗi Channel. |
-| `ChannelInitializer` | **Có**, theo hợp đồng của Netty | Framework thiết kế để initializer được dùng cho nhiều Channel; `initChannel` vẫn phải an toàn. |
-| `ByteToMessageDecoder` và các subclass như `LineBasedFrameDecoder` | **Không** | Có bộ đệm tích lũy và trạng thái giải mã theo luồng byte; Javadoc nói rõ **không đánh dấu subclass là `@Sharable`**. |
-| `ReplayingDecoder` | **Không** | Là decoder có trạng thái replay/cumulation; không dùng chung các luồng byte khác nhau. |
-| `SslHandler` | **Không chia sẻ giữa các kết nối** | Trạng thái handshake/TLS engine, session và I/O thuộc từng Channel; tạo từ `SslContext` cho Channel tương ứng. |
-| Handler xác thực giữ field `currentUser` | **Không** | Session/auth state thuộc từng kết nối. |
-| Handler giữ `ByteBuf` chờ đủ frame | **Không**, trừ khi được viết lại để cô lập state từng Channel và chứng minh an toàn | Dễ trộn byte của A/B và sai reference count. |
-| Handler third-party bất kỳ | **Chỉ khi tài liệu/thiết kế xác nhận** | Đừng đoán từ tên class, interface hoặc việc chạy ổn trong một test. |
+| `SharedUppercaseHandler` in this lesson | **Yes** | Stateless, handles immutable `String`, uses only local variables and current `ctx`. |
+| `SharedMetricsHandler` in this lesson | **Yes** | Total message count is a shared aggregate; uses thread-safe `LongAdder`. |
+| `SharedPerChannelBytes` in this lesson | **Yes, under stated condition** | Handler is stateless per connection; state lives on each Channel. |
+| `ChannelInitializer` | **Yes**, by Netty contract | Framework designs initializers to serve multiple Channels; `initChannel` must still be safe. |
+| `ByteToMessageDecoder` and subclasses like `LineBasedFrameDecoder` | **No** | Holds cumulation buffer and per-byte-stream decoding state; Javadoc explicitly **forbids marking subclasses `@Sharable`**. |
+| `ReplayingDecoder` | **No** | Stateful replay/cumulation decoder; never share across separate byte streams. |
+| `SslHandler` | **Do not share across connections** | TLS handshake/engine state, session, and I/O belong to a single Channel; create via `SslContext` per Channel. |
+| Auth handler storing `currentUser` field | **No** | Session/auth state belongs to each connection. |
+| Handler holding `ByteBuf` waiting for a complete frame | **No**, unless rewritten to isolate per-Channel state and proven safe | Easy to mix A/B bytes and corrupt reference counts. |
+| Any third-party handler | **Only if docs/design confirm** | Never guess from class names, interfaces, or passing a single test. |
 
-Đặc biệt, constructor `ByteToMessageDecoder` trong Netty có bảo vệ chống subclass bị đánh dấu sharable. **Đừng thêm annotation để né lỗi “handler không sharable”**; phải **tạo decoder mới cho mỗi Channel** như ví dụ ở phần trước.
+Specifically, `ByteToMessageDecoder`'s constructor in Netty enforces protection against subclasses being marked sharable. **Do not add the annotation to work around a "not sharable" error**; instead **create a new decoder per Channel** as shown earlier.
 
-Đối với TLS, thứ thường chia sẻ là **`SslContext`** hoặc cấu hình TLS bất biến, còn `SslHandler`/`SSLEngine` được tạo riêng cho từng kết nối theo chính sách server/client. Không nhầm TLS context factory với handler giữ trạng thái handshake.
+For TLS, what is normally shared is **`SslContext`** or immutable TLS configuration, while `SslHandler`/`SSLEngine` is created per connection per server/client policy. Never confuse the TLS context factory with the stateful handshake handler.
 
-## 10. ByteBuf, reference counting và async callback
+## 10. ByteBuf, Reference Counting, and Async Callbacks
 
-`@Sharable` không thay đổi hợp đồng ownership của `ByteBuf`. Một shared handler vẫn có thể leak hoặc dùng buffer đã release nếu giữ sai tham chiếu.
+`@Sharable` does not alter `ByteBuf` ownership contracts. A shared handler can still leak or access freed buffers if it mishandles references.
 
-| Tình huống | Cách xử lý đúng |
+| Situation | Correct handling |
 | --- | --- |
-| Handler chỉ quan sát rồi forward `ByteBuf` | `ctx.fireChannelRead(msg)`; không release sau khi đã giao message cho handler tiếp. |
-| Handler tiêu thụ `ByteBuf` và không forward | Release chính xác một lần trong `finally` hoặc dùng handler tự release phù hợp. |
-| `SimpleChannelInboundHandler<ByteBuf>` echo lại chính buffer | `ctx.writeAndFlush(msg.retain())` để outbound giữ một reference khi inbound auto-release. |
-| Async worker cần dùng dữ liệu sau callback | Sao chép dữ liệu hoặc `retain` có chủ đích, rồi release trong mọi nhánh thành công/lỗi/hủy. |
-| Outbound handler từ chối message | Release message còn sở hữu và hoàn tất `ChannelPromise` thất bại, không để future treo. |
+| Handler only inspects and forwards `ByteBuf` | `ctx.fireChannelRead(msg)`; do not release after handing off to the next handler. |
+| Handler consumes `ByteBuf` without forwarding | Release exactly once in `finally` or use an appropriate auto-releasing handler. |
+| `SimpleChannelInboundHandler<ByteBuf>` echoes the same buffer | `ctx.writeAndFlush(msg.retain())` so outbound holds a reference when inbound auto-releases. |
+| Async worker needs data after callback | Copy data or explicitly `retain`, and release on all success/error/cancel branches. |
+| Outbound handler rejects a message | Release the owned message and fail the `ChannelPromise` so futures never hang. |
 
-Ví dụ shared handler echo `ByteBuf` đúng ownership:
+Example shared handler echoing `ByteBuf` with proper ownership:
 
 ~~~java
 @ChannelHandler.Sharable
 final class SharedByteBufEcho extends SimpleChannelInboundHandler<ByteBuf> {
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-        // Đang nhận một ByteBuf của đúng Channel, không giữ trong field.
+        // Receives a ByteBuf belonging to this Channel; do not store in a field.
         ctx.writeAndFlush(msg.retain());
     }
 }
 ~~~
 
-`SimpleChannelInboundHandler` mặc định auto-release inbound message sau `channelRead0`. `retain()` cấp một reference cho đường outbound. Handler không giữ `msg` trong field, vì vậy việc cùng instance xử lý nhiều Channel không tự làm lẫn ownership, nhưng bạn vẫn phải thiết kế error path và kiểm tra write failure.
+`SimpleChannelInboundHandler` auto-releases accepted inbound messages by default after `channelRead0`. `retain()` provides a reference for the outbound path. Because the handler stores no `msg` in fields, processing multiple Channels on the same instance does not mix ownership, though you still must handle error paths and check write failures.
 
-**Anti-pattern async:**
+**Async anti-pattern:**
 
 ~~~java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-    workerPool.execute(() -> process(msg)); // SAI nếu không retain/copy.
-    // Sau callback, auto-release có thể khiến worker dùng ByteBuf đã giải phóng.
+    workerPool.execute(() -> process(msg)); // WRONG without retain/copy.
+    // After callback, auto-release may leave the worker reading freed memory.
 }
 ~~~
 
-**Một phiên bản an toàn hơn cho dữ liệu nhỏ, có giới hạn kích thước:**
+**Safer version for small, size-bounded data:**
 
 ~~~java
 @Override
@@ -419,14 +419,14 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
         return;
     }
     byte[] input = new byte[msg.readableBytes()];
-    msg.getBytes(msg.readerIndex(), input); // Bản sao độc lập.
+    msg.getBytes(msg.readerIndex(), input); // Independent copy.
 
     try {
         workerPool.execute(() -> {
-            String answer = calculate(input); // Do ứng dụng tự cài.
+            String answer = calculate(input); // App-implemented.
             ctx.executor().execute(() -> {
                 if (ctx.channel().isActive()) {
-                    ctx.writeAndFlush(answer); // Cần outbound StringEncoder.
+                    ctx.writeAndFlush(answer); // Needs outbound StringEncoder.
                 }
             });
         });
@@ -436,11 +436,11 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
 }
 ~~~
 
-Đây là **đoạn callback minh họa**, với `workerPool`, `calculate(...)`, encoder và chính sách giới hạn queue do ứng dụng cung cấp. Sao chép loại bỏ nhu cầu giữ reference `ByteBuf` trên worker, **không** loại bỏ rủi ro hàng đợi tác vụ phình ra. Khi callback bất đồng bộ hoàn tất, phải kiểm tra Channel còn hợp lệ, xử lý lỗi và tôn trọng giới hạn outbound/backpressure.
+This is an **illustrative callback snippet**, with `workerPool`, `calculate(...)`, encoder, and queue limits supplied by the application. Copying removes the need to hold a `ByteBuf` reference on the worker, **not** the risk of unbounded task queues. When async callbacks finish, check that the Channel is still valid, handle errors, and respect outbound/backpressure limits.
 
-## 11. Không bao giờ cache ChannelHandlerContext toàn cục theo kiểu "last ctx"
+## 11. Never Cache ChannelHandlerContext Globally as "last ctx"
 
-Ví dụ sai khi chia sẻ handler:
+Broken example when sharing a handler:
 
 ~~~java
 @ChannelHandler.Sharable
@@ -449,50 +449,50 @@ final class UnsafeBroadcastHandler extends ChannelInboundHandlerAdapter {
 
     @Override
     public void channelActive(ChannelHandlerContext ctx) {
-        lastCtx = ctx; // Mỗi client mới ghi đè context trước.
+        lastCtx = ctx; // Every new client overwrites the previous context.
         ctx.fireChannelActive();
     }
 
     void sendToLast(String text) {
-        lastCtx.writeAndFlush(text); // Gửi nhầm Channel, có thể đã đóng.
+        lastCtx.writeAndFlush(text); // Sends to the wrong Channel, possibly closed.
     }
 }
 ~~~
 
-Trong một shared handler, field `lastCtx` không có ý nghĩa ổn định: nếu client B đến sau client A, response của A có thể bị gửi sang B. Dùng các cách sau tùy bài toán:
+In a shared handler, `lastCtx` has no stable meaning: if client B arrives after client A, A's response may be sent to B. Choose the appropriate pattern instead:
 
-- **Response theo request:** sử dụng chính `ctx` nhận ở callback; nếu async, giữ `ctx` **trong closure của riêng request**, không trong field singleton, và kiểm tra lifecycle lúc hoàn tất.
-- **Broadcast có chủ đích:** quản lý `ChannelGroup` chứa những Channel đã đăng ký và thuộc phạm vi ứng dụng, gửi tới các Channel phù hợp, xử lý write failures.
-- **Route theo session:** quản lý registry dùng cấu trúc concurrent/actor với khóa session và lifecycle cleanup rõ ràng, không dùng một field “ctx cuối cùng”.
+- **Per-request responses:** use the `ctx` passed to the callback; if async, capture `ctx` **in that request's closure**, not in a singleton field, and check lifecycle on completion.
+- **Intentional broadcast:** manage a `ChannelGroup` containing registered in-scope Channels, write to valid Channels, and handle write failures.
+- **Session routing:** manage a registry using concurrent/actor structures keyed by session with explicit lifecycle cleanup, never a "last ctx" field.
 
-`ChannelHandlerContext` không phải lỗi tự thân khi giữ tham chiếu; vấn đề là **phạm vi sở hữu và vòng đời**. Closure của một request có thể giữ đúng ctx đến khi hoàn thành, nhưng phải ngừng hoặc cancel công việc khi Channel đóng, tránh giữ hàng nghìn Channel đã chết trong queue.
+Holding a `ChannelHandlerContext` reference is not inherently wrong; the issue is **ownership scope and lifetime**. A request closure can hold the right `ctx` until completion, provided it cancels or drops work when the Channel closes rather than pinning thousands of dead Channels in queues.
 
-## 12. Vòng đời handlerAdded và handlerRemoved khi dùng chung
+## 12. handlerAdded and handlerRemoved Lifecycles When Shared
 
-`handlerAdded(ctx)` và `handlerRemoved(ctx)` là callback cho **mỗi vị trí handler trong mỗi pipeline**, không phải constructor/destructor của shared handler instance. Một shared instance có thể nhận nhiều lần `handlerAdded` từ nhiều Channel trong suốt vòng đời của nó.
+`handlerAdded(ctx)` and `handlerRemoved(ctx)` fire for **each handler position in each pipeline**, not as constructor/destructor for the shared handler instance. One shared instance can receive `handlerAdded` many times across Channels over its lifetime.
 
 ~~~mermaid
 flowchart LR
-    S["Một SharedHandler instance"]
+    S["One SharedHandler instance"]
     S --> A["Pipeline A: handlerAdded(ctxA)"]
     S --> B["Pipeline B: handlerAdded(ctxB)"]
-    A --> AC["A nhận events"]
-    B --> BC["B nhận events"]
+    A --> AC["A receives events"]
+    B --> BC["B receives events"]
     AC --> AR["Pipeline A: handlerRemoved(ctxA)"]
     BC --> BR["Pipeline B: handlerRemoved(ctxB)"]
-    AR --> R["SharedHandler instance vẫn sống<br/>cho các pipeline khác"]
+    AR --> R["SharedHandler instance stays alive<br/>for other pipelines"]
     BR --> R
 ~~~
 
-**Không làm việc sau trong `handlerRemoved(ctxA)`:** đóng một shared database client, đóng global metrics exporter, hủy scheduler dùng chung của tất cả Channel hoặc gán trạng thái `closed=true` khiến callback từ B bị từ chối. Nếu tài nguyên thuộc **instance chia sẻ**, quản lý nó bằng owner ứng dụng và shutdown riêng sau khi mọi consumer ngừng dùng.
+**Do not do the following in `handlerRemoved(ctxA)`:** close a shared database client, close a global metrics exporter, shut down a scheduler shared by all Channels, or flip `closed=true` causing callbacks from B to be rejected. If a resource belongs to the **shared instance**, manage it through an application owner and shut it down only after all consumers stop using it.
 
-Ngược lại, nếu handler tạo state/timer **riêng cho ctxA**, phải dọn đúng phần đó khi ctxA bị remove hoặc Channel tương ứng đóng. Cleanup nên **idempotent** để hai đường `channelInactive`/`handlerRemoved` không giải phóng cùng ByteBuf hoặc hủy hai lần một tài nguyên không cho phép.
+Conversely, if the handler created state/timers **specifically for `ctxA`**, clean up only that portion when `ctxA` is removed or its Channel closes. Cleanup should be **idempotent** so `channelInactive` and `handlerRemoved` never double-release a `ByteBuf` or cancel a non-idempotent resource twice.
 
-Với callback `channelRegistered`, `channelUnregistered`, `channelActive`, `channelInactive`, `userEventTriggered` và `channelWritabilityChanged`, một handler dùng adapter nên forward bằng `ctx.fire...` khi chưa xử lý triệt để. Việc gắn `@Sharable` **không thay đổi** hướng inbound/outbound.
+For `channelRegistered`, `channelUnregistered`, `channelActive`, `channelInactive`, `userEventTriggered`, and `channelWritabilityChanged`, adapter-based handlers should forward via `ctx.fire...` when not terminating the event. Adding `@Sharable` **does not change** inbound/outbound directions.
 
-## 13. Chia sẻ handler và backpressure
+## 13. Handler Sharing and Backpressure
 
-Khi nhiều client dùng chung một handler nghiệp vụ, **mọi client vẫn có outbound buffer và trạng thái writable riêng**. Không dùng field `private boolean paused` trong singleton để điều tiết tất cả kết nối nếu chính sách là **theo từng Channel**.
+When multiple clients share one business handler, **each client still has its own outbound buffer and writability status**. Never put a `private boolean paused` field on a singleton to throttle all connections if the policy is **per-Channel**.
 
 ~~~java
 @ChannelHandler.Sharable
@@ -506,13 +506,13 @@ final class PerChannelFlowGate extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Đây là **chính sách minh họa**, không phải backpressure hoàn chỉnh: tắt toàn bộ đọc có thể làm giao thức không nhận được ACK/control message cần thiết và gây deadlock ở tầng ứng dụng. Trong hệ thống thực, cần chọn ngưỡng, ưu tiên control frames, giới hạn queue nghiệp vụ, timeout và cơ chế bật lại phù hợp.
+This is an **illustrative policy**, not complete backpressure: disabling all reads can prevent a protocol from receiving necessary ACKs/control messages and deadlock at the application layer. Real systems need thresholds, control-frame prioritization, bounded business queues, timeouts, and reliable re-enabling.
 
-**Không chia sẻ những bộ đệm pending giữa các Channel.** `Channel.isWritable()` mô tả khả năng ghi **của Channel tương ứng**, không phải tổng lượng tải của shared handler. Các giới hạn toàn cục (memory budget, số request đang xử lý) có thể tồn tại ở một component dùng chung nhưng chúng phải được thiết kế thread-safe và có chính sách fairness.
+**Do not share pending buffers across Channels.** `Channel.isWritable()` describes **the corresponding Channel's** writability, not the aggregate load of a shared handler. Global limits (memory budget, active request counts) can exist in a shared component, but must be thread-safe with fair policies.
 
-## 14. Ví dụ hoàn chỉnh: một business handler cho nhiều TCP Pipeline
+## 14. Complete Example: One Business Handler Across Multiple TCP Pipelines
 
-Đoạn sau dùng **Netty 4.2, Java 17 và transport NIO**. Nó tạo đúng một instance `SharedUppercaseHandler`, nhưng mỗi accepted Channel có `LineBasedFrameDecoder` mới để giữ trạng thái frame tách biệt.
+The following uses **Netty 4.2, Java 17, and NIO transport**. It creates exactly one `Business` instance, while giving each accepted Channel a fresh `LineBasedFrameDecoder` to keep framing state isolated.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -552,7 +552,7 @@ public final class SharableTcpServer {
             1, NioIoHandler.newFactory());
         EventLoopGroup workers = new MultiThreadIoEventLoopGroup(
             NioIoHandler.newFactory());
-        Business sharedBusiness = new Business(); // TẠO MỘT LẦN.
+        Business sharedBusiness = new Business(); // CREATED ONCE.
 
         try {
             ServerBootstrap bootstrap = new ServerBootstrap()
@@ -571,7 +571,7 @@ public final class SharableTcpServer {
                     }
                 });
 
-            // Chờ chỉ ở main/lifecycle thread, không trong EventLoop callback.
+            // Wait only on main/lifecycle thread, never in EventLoop callbacks.
             Channel listener = bootstrap.bind(9003)
                 .syncUninterruptibly().channel();
             System.out.println("TCP server listening on :9003");
@@ -591,29 +591,29 @@ public final class SharableTcpServer {
 }
 ~~~
 
-**Thử bằng TCP client:**
+**Testing with a TCP client:**
 
 ~~~bash
-# Chạy server sau khi cấu hình Netty dependencies thích hợp.
-# Tại terminal khác:
+# Run the server after configuring appropriate Netty dependencies.
+# In another terminal:
 printf 'alice\n' | nc 127.0.0.1 9003
-# Kết quả kỳ vọng: ACK:ALICE
+# Expected output: ACK:ALICE
 ~~~
 
-Tùy phiên bản `nc`, client có thể tiếp tục chờ sau khi hiển thị phản hồi. Ứng dụng thật cần chính sách timeout, quản lý số kết nối, xử lý TLS và graceful drain trước khi dừng group. Việc chia sẻ handler **không** tự làm thay đổi những yêu cầu đó.
+Depending on the `nc` version, the client may keep waiting after printing the response. Real applications need timeouts, connection management, TLS, and graceful draining before shutting down groups. Sharing a handler does **not** alter those requirements.
 
-### Diễn giải vì sao mã trên an toàn để chia sẻ
+### Explaining Why This Code Is Safe to Share
 
-1. `Business` không có field mutable dùng chung; mỗi callback chỉ có `String line`, `String response` và `ctx` của Channel hiện tại.
-2. `SharedBusiness` được thêm vào nhiều child pipeline nhưng luôn tạo **context riêng** theo từng Channel.
-3. `LineBasedFrameDecoder` tạo **mới mỗi Channel**, vì nó tích lũy byte đang chờ dấu kết thúc dòng và không được chia sẻ.
-4. `StringEncoder` nằm **trước business** để outbound từ `ctx.writeAndFlush(String)` đi ngược qua encoder; mỗi child được cấu hình codec riêng cho sự đơn giản.
-5. `SimpleChannelInboundHandler<String>` tiêu thụ inbound String; không cần giữ reference của `ByteBuf` qua callback vì decoder đã xử lý chuyển đổi.
-6. Owner của ứng dụng shutdown EventLoopGroup sau khi listener ngừng hoạt động; business handler không tự shutdown group dùng chung.
+1. `Business` holds no shared mutable fields; each callback uses only `String line`, local Strings, and the current Channel's `ctx`.
+2. `sharedBusiness` is added to multiple child pipelines yet always receives **a separate context** per Channel.
+3. `LineBasedFrameDecoder` is created **fresh per Channel**, because it accumulates bytes waiting for line delimiters and cannot be shared.
+4. `StringEncoder` sits **before business** so outbound from `ctx.writeAndFlush(String)` travels backward through the encoder; each child gets its own codecs for simplicity.
+5. `SimpleChannelInboundHandler<String>` consumes inbound Strings; no `ByteBuf` reference needs to be held past the callback because the decoder handled conversion.
+6. The application owner shuts down the `EventLoopGroup`s after the listener closes; the business handler never shuts down shared groups itself.
 
-## 15. Kiểm thử hai Pipeline với cùng handler qua EmbeddedChannel
+## 15. Testing Two Pipelines Sharing One Handler via EmbeddedChannel
 
-`EmbeddedChannel` phù hợp để chứng minh **một handler cùng instance có thể gắn và xử lý dữ liệu độc lập trên hai pipeline** mà không cần mở TCP socket. Nó cũng giúp phát hiện lỗi encoder đặt sai hướng hoặc reference counting sai.
+`EmbeddedChannel` is suited for proving that **one handler instance can be attached and process data independently on two pipelines** without opening TCP sockets. It also catches misordered encoders or reference-counting errors.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -644,7 +644,7 @@ public final class SharableHandlerSmokeTest {
             new LineBasedFrameDecoder(4096),
             new StringDecoder(StandardCharsets.UTF_8),
             new StringEncoder(StandardCharsets.UTF_8),
-            shared // CHÍNH CÙNG MỘT INSTANCE ở cả hai pipeline.
+            shared // THE EXACT SAME INSTANCE in both pipelines.
         );
     }
 
@@ -661,7 +661,7 @@ public final class SharableHandlerSmokeTest {
                 throw new AssertionError("Expected " + expected + ", got " + actual);
             }
         } finally {
-            out.release(); // Test sở hữu ByteBuf do readOutbound() trả về.
+            out.release(); // Test owns the ByteBuf returned by readOutbound().
         }
     }
 
@@ -671,21 +671,21 @@ public final class SharableHandlerSmokeTest {
         EmbeddedChannel b = newChannel(shared);
 
         try {
-            send(a, "al");     // Frame của A chưa đủ.
-            send(b, "bob\n");  // B đã có frame hoàn chỉnh.
+            send(a, "al");     // A's frame is incomplete.
+            send(b, "bob\n");  // B has a complete frame.
             expect(b, "ACK:BOB\n");
 
             Object premature = a.readOutbound();
             if (premature != null) {
                 ReferenceCountUtil.release(premature);
-                throw new AssertionError("A đã phản hồi khi chưa đủ frame");
+                throw new AssertionError("A responded before complete frame");
             }
-            send(a, "ice\n");  // A mới hoàn tất.
+            send(a, "ice\n");  // A finishes now.
             expect(a, "ACK:ALICE\n");
 
             send(b, "carol\n");
             expect(b, "ACK:CAROL\n");
-            System.out.println("Hai Pipeline dùng chung handler: PASS");
+            System.out.println("Two Pipelines sharing handler: PASS");
         } finally {
             a.finishAndReleaseAll();
             b.finishAndReleaseAll();
@@ -694,112 +694,112 @@ public final class SharableHandlerSmokeTest {
 }
 ~~~
 
-**Ý nghĩa test:** hai Channel có decoder riêng và handler business chung; B gửi dữ liệu hoàn chỉnh khi A mới gửi một nửa frame, nhưng kết quả vẫn đúng theo từng Channel. Mỗi outbound `ByteBuf` được test `release()` trong `finally`.
+**Test takeaway:** the two Channels have dedicated decoders and a shared business handler; B sends complete data while A has only sent half a frame, yet outputs remain isolated per Channel. Each outbound `ByteBuf` is `release()`d by the test in `finally`.
 
-**Giới hạn:** `EmbeddedChannel` kiểm thử hành vi pipeline trong bộ nhớ, **không tạo concurrency thật trên nhiều EventLoop thread**. Test đạt chứng tỏ logic không lẫn state trong tình huống mô phỏng; nó chưa chứng minh mọi dependency được truy cập đồng thời an toàn.
+**Limitation:** `EmbeddedChannel` tests pipeline behavior in memory and **does not generate real multi-EventLoop-thread concurrency**. Passing tests prove logic does not mix state in simulated scenarios; they do not prove every dependency is safe under concurrent access.
 
-## 16. Kiểm thử thread safety và lifecycle ngoài EmbeddedChannel
+## 16. Testing Thread Safety and Lifecycle Beyond EmbeddedChannel
 
-Để tự tin dùng `@Sharable` trong production, cần kết hợp:
+To use `@Sharable` confidently in production, combine:
 
-| Nhóm test | Cách thực hiện | Kết quả cần xác minh |
+| Test group | How to run | Outcomes to verify |
 | --- | --- | --- |
-| **Pipeline behavior** | Hai hoặc nhiều `EmbeddedChannel` cùng dùng một handler instance. | Message/response độc lập, không lỗi framing, release đúng. |
-| **Concurrent live channels** | TCP server thật có worker group nhiều EventLoop; nhiều client gửi request song song. | Không lẫn session, không gửi nhầm response, không race trên shared state. |
-| **Stress test / load test** | Tăng số Channel và tốc độ request, làm mới kết nối liên tục. | Throughput/p99 ổn định, CPU và bộ nhớ không tăng vô hạn. |
-| **Handler removal** | Tháo handler khỏi Channel A khi B vẫn chạy. | B không bị mất tài nguyên dùng chung; state của A được cleanup đúng. |
-| **Reconnect / shutdown** | Kết nối thất bại, ngắt mạng, đóng Channel, dừng EventLoopGroup. | Task của Channel cũ không còn chạy, shared component chỉ dừng khi owner yêu cầu. |
-| **Leak detection** | Dùng Netty leak detector trong test cùng assertions refCnt. | Không leak hoặc double-release `ByteBuf` khi forward/async/close. |
-| **Fault injection** | Ném exception trong handler, từ chối task, client đọc chậm. | Promise/future thất bại rõ ràng, không treo, queue có giới hạn. |
+| **Pipeline behavior** | Two or more `EmbeddedChannel`s sharing one handler instance. | Independent messages/responses, no framing errors, proper releases. |
+| **Concurrent live channels** | Real TCP server with multi-EventLoop worker group; many parallel clients sending requests. | No mixed sessions, no misrouted responses, no races on shared state. |
+| **Stress / load tests** | Increase Channel count and request rate, churn connections continuously. | Stable throughput/p99, bounded CPU and memory. |
+| **Handler removal** | Remove handler from Channel A while B keeps running. | B does not lose shared resources; A's state cleans up properly. |
+| **Reconnect / shutdown** | Failed connects, network drops, Channel closes, EventLoopGroup shutdown. | Old Channel tasks stop running; shared components stop only when owner instructs. |
+| **Leak detection** | Run Netty leak detector in tests alongside `refCnt` assertions. | No `ByteBuf` leaks or double-releases across forward/async/close paths. |
+| **Fault injection** | Throw exceptions in handlers, reject tasks, slow-reading clients. | Promises/futures fail cleanly, no hangs, bounded queues. |
 
-### Vì sao kiểm thử đồng thời dễ bỏ sót lỗi?
+### Why Concurrency Tests Easily Miss Bugs
 
-Race condition thường phụ thuộc vào thời điểm scheduling. Một bộ test chạy tuần tự có thể không kích hoạt. Hãy quan sát Channel ID cùng thread name, tăng số EventLoop, buộc nhiều Channel gửi đồng thời và so sánh response với request ID. Đồng thời thực hiện code review cho **mọi field mutable**, collaborator, callback đã offload, listener của `ChannelFuture` và closure async.
+Race conditions often depend on scheduling timing. A sequential test suite may never trigger them. Log Channel IDs alongside thread names, increase EventLoop counts, drive concurrent sends across Channels, and match response IDs against request IDs. Also perform code review on **every mutable field**, collaborator, offloaded callback, `ChannelFuture` listener, and async closure.
 
-Một `ConcurrentHashMap` hay `AtomicLong` chỉ giải quyết một lớp race; những bất biến liên quan đến nhiều field/Channel vẫn có thể cần serialization qua executor, khóa hoặc thiết kế lại luồng dữ liệu.
+A `ConcurrentHashMap` or `AtomicLong` solves only one class of race; invariants spanning multiple fields or Channels may still require serialization via an executor, locking, or data-flow redesign.
 
-## 17. Checklist quyết định có dùng @Sharable hay không
+## 17. Decision Checklist for Using @Sharable
 
-Trước khi đánh dấu handler, hãy trả lời:
+Before annotating a handler, answer:
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing criterion |
 | --- | --- |
-| Handler có lưu `ByteBuf`, frame chưa hoàn chỉnh, user/session hoặc request ID vào field không? | **Không**, trừ khi state đã được tách riêng theo Channel/request. |
-| Handler có lưu `ctx` hoặc `Channel` vào field chung không? | **Không**, trừ registry được thiết kế riêng, thread-safe và dọn đúng vòng đời. |
-| Các field mutable chia sẻ có thật sự mang nghĩa **toàn cục** không? | Có, và các thao tác cập nhật/đọc có concurrency semantics rõ ràng. |
-| Dependency được tiêm vào có an toàn khi nhiều EventLoop cùng gọi không? | Có, đã kiểm tra cả bên trong dependency. |
-| Callback có gọi JDBC/HTTP blocking, `sync()` hay sleep trên EventLoop không? | **Không**; offload hoặc dùng API async với queue bounded. |
-| Cách xử lý `ByteBuf` và outbound promise có chính xác không? | Có, forward/consume/release và success/failure future rõ ràng. |
-| State per Channel có lifecycle setup/cleanup đúng không? | Có, `handlerAdded/Removed`, `channelInactive` hoặc timeout được phối hợp idempotent. |
-| Một Channel đóng có làm ảnh hưởng shared resource của Channel khác không? | Không; owner chung quản lý tài nguyên chung. |
-| Code có được test với từ hai Channel trở lên và tải đồng thời không? | Có, bao gồm trường hợp lỗi, reconnect và shutdown. |
-| Javadoc của base class có cho phép sharing không? | Có; **`ByteToMessageDecoder` là ví dụ cấm sharing**. |
+| Does the handler store `ByteBuf`, incomplete frames, user/session, or request IDs in fields? | **No**, unless state is already isolated per Channel/request. |
+| Does the handler store `ctx` or `Channel` in a shared field? | **No**, except in a dedicated, thread-safe registry with proper lifecycle cleanup. |
+| Are shared mutable fields genuinely **global** in meaning? | Yes, and read/write operations have explicit concurrency semantics. |
+| Are injected dependencies safe when invoked concurrently by multiple EventLoops? | Yes, verified inside the dependencies as well. |
+| Do callbacks call blocking JDBC/HTTP, `sync()`, or sleep on the EventLoop? | **No**; offloaded or async with bounded queues. |
+| Are `ByteBuf` and outbound promise handling accurate? | Yes, explicit forward/consume/release and future success/failure paths. |
+| Does per-Channel state have proper setup/cleanup lifecycles? | Yes, `handlerAdded/Removed`, `channelInactive`, or timeouts are idempotently coordinated. |
+| Does closing one Channel affect shared resources of another Channel? | No; shared owner manages shared resources. |
+| Has the code been tested with two or more Channels under concurrent load? | Yes, including errors, reconnects, and shutdowns. |
+| Does the base class Javadoc permit sharing? | Yes; **`ByteToMessageDecoder` is an example where sharing is forbidden**. |
 
-**Quy tắc bảo thủ:** Nếu một hàng quan trọng chưa đạt hoặc chưa kiểm chứng, **không gắn `@Sharable`**; tạo handler riêng cho từng pipeline và đo trước khi tối ưu.
+**Conservative rule:** if any critical row fails or remains unverified, **do not add `@Sharable`**; create a dedicated handler per pipeline and measure before optimizing.
 
-## 18. Những lỗi phổ biến và cách chẩn đoán
+## 18. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng sửa |
+| Symptom | Possible cause | Fix direction |
 | --- | --- | --- |
-| `ChannelPipelineException`: handler không sharable | Đang reuse cùng instance không đánh dấu `@Sharable`. | Tạo instance mới mỗi pipeline hoặc chứng minh handler thật sự stateless/thread-safe trước khi đánh dấu. |
-| Channel A nhận response của Channel B | Shared handler lưu `ctx`, `Channel` hoặc user/session trong field chung. | Dùng ctx của callback hiện tại; state theo Channel hoặc theo request. |
-| Decode sai khi hai client gửi xen kẽ | Chia sẻ decoder tích lũy buffer, ví dụ `ByteToMessageDecoder`. | Tạo decoder mới cho từng Channel. |
-| Race/đếm thiếu message | Dùng `int++` trên shared handler nhiều EventLoop. | `LongAdder`/`AtomicLong` hoặc kiến trúc tuần tự hóa thích hợp. |
-| `ConcurrentModificationException`, state không nhất quán | Dùng `HashMap`/`ArrayList` mutable chung trong nhiều callback. | Xem xét immutable data, concurrent collection và thao tác nguyên tử. |
-| Leak `ByteBuf` | Handler giữ buffer nhưng không release, hoặc task async bị hủy. | Quy ước ownership, release trong `finally`, test leak detector. |
-| `IllegalReferenceCountException` | Auto-release xong mới dùng buffer hoặc double-release sau forward. | Copy/retain đúng lúc; không release message đã giao cho downstream. |
-| Handler B ngừng sau khi A bị remove | `handlerRemoved(ctxA)` đóng shared resource dùng chung cho B. | Tách per-context cleanup khỏi shutdown tài nguyên chung thuộc owner. |
-| TLS session lỗi hoặc lẫn state | Dùng chung `SslHandler` thay vì tạo từng connection. | Share `SslContext`; tạo `SslHandler` riêng mỗi Channel. |
-| CPU/latency tăng dù ít request | Shared handler thực hiện blocking call trên EventLoop. | Tách công việc blocking sang executor bounded, có backpressure. |
-| `isWritable()` của B bị ảnh hưởng bởi A | Lưu một field `paused` chung cho chính sách flow control theo Channel. | Dùng `ctx.channel().isWritable()` và state per Channel. |
-| Test `EmbeddedChannel` pass nhưng production lỗi | Test không kích hoạt concurrent scheduling hoặc error paths. | Thêm integration/stress test trên nhiều EventLoop và theo dõi thread/race. |
-| `@Sharable` trên subclass không an toàn | Annotation có tính kế thừa; subclass thêm mutable state mà không xét lại hợp đồng. | Review toàn bộ kế thừa/base class và field mới; không mặc định subtype vẫn an toàn. |
+| `ChannelPipelineException`: handler is not sharable | Reusing same instance without `@Sharable`. | Create new instance per pipeline or prove handler is truly stateless/thread-safe before annotating. |
+| Channel A receives Channel B's response | Shared handler stores `ctx`, `Channel`, or user/session in a shared field. | Use current callback's `ctx`; store state per Channel or per request. |
+| Corrupted decoding when two clients interleave sends | Sharing an accumulating decoder, e.g., `ByteToMessageDecoder`. | Create a fresh decoder per Channel. |
+| Races / lost message counts | Using `int++` on a shared handler across EventLoops. | Use `LongAdder`/`AtomicLong` or proper serialization architecture. |
+| `ConcurrentModificationException`, inconsistent state | Using mutable shared `HashMap`/`ArrayList` across callbacks. | Use immutable data, concurrent collections, and atomic operations. |
+| `ByteBuf` leaks | Handler retains buffer without releasing, or async task gets canceled. | Enforce ownership, release in `finally`, test with leak detector. |
+| `IllegalReferenceCountException` | Using buffer after auto-release or double-releasing after forward. | Copy/retain properly; never release messages handed downstream. |
+| Handler B stops working after A is removed | `handlerRemoved(ctxA)` shuts down a resource shared by B. | Separate per-context cleanup from owner-managed shared shutdown. |
+| Broken TLS sessions or mixed state | Sharing `SslHandler` instead of creating one per connection. | Share `SslContext`; create dedicated `SslHandler` per Channel. |
+| High CPU/latency despite low request count | Shared handler makes blocking calls on EventLoop. | Offload blocking work to bounded executor with backpressure. |
+| B's `isWritable()` affected by A | Storing a shared `paused` field for per-Channel flow control. | Use `ctx.channel().isWritable()` and per-Channel state. |
+| `EmbeddedChannel` tests pass but production fails | Tests do not trigger concurrent scheduling or error paths. | Add multi-EventLoop integration/stress tests and inspect threads/races. |
+| `@Sharable` on an unsafe subclass | Annotation is inherited; subclass added mutable state without revisiting contract. | Review full inheritance hierarchy/base class and new fields; never assume subtypes stay safe. |
 
-## 19. Tình huống và bài tập thực hành
+## 19. Scenarios and Practice Exercises
 
-**Tình huống A — API gateway có 100.000 kết nối:** Có một handler làm routing dựa trên bảng rule immutable, không giữ session trong field. Đây là ứng viên cho `@Sharable`, nhưng decoder/SSL/handler auth state vẫn nên tạo riêng mỗi Channel. Việc dùng chung một handler không có nghĩa có một thread cho mọi Channel.
+**Scenario A — API gateway with 100,000 connections:** A routing handler evaluates an immutable rule table and stores no session fields. It is a candidate for `@Sharable`, whereas decoders, SSL, and auth-state handlers should still be created per Channel. Sharing one handler does not mean one thread serves all Channels.
 
-**Tình huống B — chat server lưu user hiện tại:** Một handler `@Sharable` chứa `String currentUser`. Khi Alice và Bob gửi xen kẽ, logic authentication/routing có thể gắn sai session. Sửa bằng handler riêng cho mỗi Channel hoặc `Channel.attr(AttributeKey<UserSession>)`, và xóa state khi Channel đóng.
+**Scenario B — Chat server storing current user:** A `@Sharable` handler holds `String currentUser`. When Alice and Bob send interleaved messages, auth/routing logic can bind the wrong session. Fix by creating a handler per Channel or using `Channel.attr(AttributeKey<UserSession>)`, clearing state on Channel close.
 
-**Tình huống C — telemetry global counter:** Một handler muốn đếm tổng số request qua mọi Channel. Dùng `LongAdder` chia sẻ phù hợp, nhưng cần mô tả ý nghĩa của số liệu: trước/sau codec, mỗi frame, mỗi request hoặc mỗi byte là các chỉ số khác nhau.
+**Scenario C — Global telemetry counter:** A handler counts total requests across all Channels. A shared `LongAdder` works well, but define what the metric actually measures: before/after codec, per frame, per request, or per byte are different numbers.
 
-**Tình huống D — TLS server:** Chia sẻ `SslContext` được cấu hình sẵn, còn `SslHandler`/TLS engine cho từng Channel. Khi handshake thất bại, đóng Channel đó; không shutdown shared EventLoopGroup hoặc TLS context cho toàn server ngay trong handler.
+**Scenario D — TLS server:** Share the preconfigured `SslContext`, while creating `SslHandler`/TLS engine per Channel. On handshake failure, close only that Channel; never shut down the shared `EventLoopGroup` or server-wide TLS context inside the handler.
 
-**Tình huống E — handler chậm và queue phình to:** Đánh dấu `@Sharable` không làm giảm thời gian xử lý trong `channelRead`. Nếu cần offload, giới hạn số task và memory, đặt timeout, backpressure, đồng thời giữ thứ tự response theo từng Channel khi protocol yêu cầu.
+**Scenario E — Slow handler and growing queues:** Marking `@Sharable` does not shorten execution time in `channelRead`. If offloading is needed, cap tasks and memory, apply timeouts and backpressure, and maintain per-Channel response ordering when required by the protocol.
 
-### Bài tập
+### Exercises
 
-1. Viết `StatelessValidationHandler` có `@Sharable` chỉ kiểm tra một `String` bằng cấu hình immutable; dùng cùng instance trên ba `EmbeddedChannel` và so sánh kết quả.
-2. Viết một handler có `private int counter` và cố gắn cùng instance vào hai pipeline. Quan sát điều kiện Netty từ chối khi thiếu `@Sharable`; sau đó **không** chữa bằng cách thêm annotation, mà chuyển sang per-channel counter hoặc `LongAdder` khi muốn đếm toàn cục.
-3. Dùng `Channel.attr(...)` lưu trạng thái authenticated theo Channel, thử hai client xen kẽ và xác nhận client chưa đăng nhập không dùng được state của client đã đăng nhập.
-4. Dùng hai `EmbeddedChannel` và một `SharedUppercaseHandler`; thử gửi một nửa frame ở A, hai frame đầy đủ ở B, rồi nửa còn lại ở A. Kiểm tra không trộn các message và giải phóng mọi outbound `ByteBuf`.
-5. Cố tạo một subclass `ByteToMessageDecoder` rồi đánh dấu `@Sharable`; đọc Javadoc và giải thích tại sao hành động đó vi phạm hợp đồng, kể cả khi chỉ một Channel hoạt động trong test.
-6. Thiết kế handler dùng async worker pool nhưng không giữ `ByteBuf` đã auto-release. Bổ sung chính sách từ chối task, hủy khi Channel đóng và không giữ `ctx` của request trong field singleton.
-7. Tạo một test TCP thật với worker group nhiều EventLoop, chạy 100 client song song và đối chiếu ID của từng request/response, đo p95 latency và số byte pending trước/sau khi bật chia sẻ handler.
+1. Write a `@Sharable` `StatelessValidationHandler` that validates a `String` against an immutable config; use the same instance across three `EmbeddedChannel`s and compare results.
+2. Write a handler with `private int counter` and try attaching the same instance to two pipelines. Observe Netty rejecting it without `@Sharable`; then **do not** fix it by adding the annotation—instead switch to a per-channel counter or a `LongAdder` for global counts.
+3. Use `Channel.attr(...)` to store per-Channel authenticated state, interleave two clients, and verify an unauthenticated client cannot access the authenticated client's state.
+4. Use two `EmbeddedChannel`s and one `SharedUppercaseHandler`; send half a frame on A, two full frames on B, and then the rest of A's frame. Verify messages never mix and release every outbound `ByteBuf`.
+5. Try creating a `ByteToMessageDecoder` subclass annotated `@Sharable`; read the Javadoc and explain why doing so violates the contract even if only one Channel runs in a test.
+6. Design a handler using an async worker pool without holding auto-released `ByteBuf`s. Add task rejection policies, cancellation on Channel close, and never keep a request's `ctx` in a singleton field.
+7. Build a real TCP test with a multi-EventLoop worker group, run 100 parallel clients verifying every request/response ID, and measure p95 latency and pending bytes before/after handler sharing.
 
-### Câu hỏi nhanh
+### Quick Quiz
 
-1. **`@Sharable` có tự làm code thread-safe không?** Không; tác giả phải bảo đảm tính an toàn khi cùng instance dùng trên nhiều pipeline.
-2. **Một EventLoop xử lý callback tuần tự thì shared handler có an toàn không?** Không suy ra được; các Channel có thể chạy trên nhiều EventLoop và state có thể bị trộn dù cùng một thread.
-3. **`private final HashMap` có nghĩa handler immutable không?** Không; chỉ tham chiếu không đổi, nội dung HashMap vẫn mutable.
-4. **Có thể dùng chung một `ByteToMessageDecoder` cho nhiều TCP Channel không?** Không; decoder giữ state tích lũy theo stream và Javadoc cấm gắn `@Sharable`.
-5. **Tại sao `ChannelInitializer` lại khác decoder?** Initializer được framework thiết kế để dùng chung cho nhiều Channel và tạo handler con mới mỗi lần `initChannel`.
-6. **Muốn lưu số byte của từng kết nối trong shared handler thì làm gì?** Dùng per-Channel state, ví dụ `Channel.attr(...)` với key tĩnh và giá trị riêng theo Channel.
-7. **Khi shared handler nhận `ByteBuf` rồi forward, có release ngay không?** Không, vì ownership đã chuyển cho handler tiếp.
-8. **Dùng một shared `SslHandler` cho nhiều client TLS có đúng không?** Không; tạo TLS handler riêng mỗi Channel, có thể chia sẻ cấu hình `SslContext`.
-9. **`EmbeddedChannel` có chứng minh handler an toàn khi nhiều thread chạy song song không?** Không; cần integration/stress test đồng thời cùng với code review.
-10. **Handler có thể chia sẻ nhưng handlerRemoved của A được đóng global service không?** Không; global service có owner và vòng đời riêng, không phụ thuộc vào một context A.
+1. **Does `@Sharable` automatically make code thread-safe?** No; the author must ensure safety when the same instance spans multiple pipelines.
+2. **If one EventLoop serializes callbacks, is a shared handler safe?** That cannot be inferred; Channels can run on multiple EventLoops and state can still mix even on one thread.
+3. **Does `private final HashMap` mean the handler is immutable?** No; only the reference is constant, while the `HashMap` contents remain mutable.
+4. **Can one `ByteToMessageDecoder` be shared across multiple TCP Channels?** No; the decoder keeps stream-accumulation state and Javadoc forbids `@Sharable`.
+5. **Why is `ChannelInitializer` different from a decoder?** The framework designs initializers to be shared across Channels and instantiate fresh child handlers on every `initChannel`.
+6. **How do you store per-connection byte counts in a shared handler?** Use per-Channel state, such as `Channel.attr(...)` with a static key and per-Channel value objects.
+7. **When a shared handler receives a `ByteBuf` and forwards it, should it release immediately?** No, because ownership transferred to the next handler.
+8. **Is using one shared `SslHandler` across TLS clients correct?** No; create a dedicated TLS handler per Channel, while optionally sharing the `SslContext` configuration.
+9. **Does `EmbeddedChannel` prove a handler is safe under multi-threaded parallel execution?** No; concurrent integration/stress tests and code reviews are required.
+10. **If a handler is sharable, may A's `handlerRemoved` close a global service?** No; global services have their own owner and lifecycle independent of context A.
 
-**Tiêu chí hoàn thành:** Bạn giải thích đúng ý nghĩa `@Sharable`, chỉ ra rủi ro của field mutable và các dependency được chia sẻ, chọn được stateless/global-thread-safe/per-Channel state, đặt decoder/SSL handler đúng vòng đời, và có kiểm thử chứng minh hai pipeline dùng cùng business handler mà không lẫn dữ liệu hay leak `ByteBuf`.
+**Completion criteria:** You can accurately explain `@Sharable`, point out risks of mutable fields and shared dependencies, choose among stateless, global-thread-safe, and per-Channel state, manage decoder/SSL handler lifecycles properly, and test two pipelines sharing one business handler without data corruption or `ByteBuf` leaks.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-- [Netty 4.2 — `ChannelHandler.Sharable`](https://netty.io/4.2/api/io/netty/channel/ChannelHandler.Sharable.html): hợp đồng chia sẻ instance giữa nhiều pipeline.
-- [Netty 4.2 — `ChannelHandlerAdapter`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerAdapter.html): `isSharable()` và `ensureNotSharable()`.
-- [Netty 4.2 — `ChannelInitializer`](https://netty.io/4.2/api/io/netty/channel/ChannelInitializer.html): initializer được đánh dấu sharable và triển khai `initChannel` cho từng Channel.
-- [Netty 4.2 — `ByteToMessageDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/ByteToMessageDecoder.html): decoder theo stream, cumulation và cảnh báo cấm `@Sharable`.
-- [Netty 4.2 — `SimpleChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/SimpleChannelInboundHandler.html), [`ByteBuf`](https://netty.io/4.2/api/io/netty/buffer/ByteBuf.html), [`ReferenceCountUtil`](https://netty.io/4.2/api/io/netty/util/ReferenceCountUtil.html): ownership và auto-release.
-- [Netty 4.2 — `ChannelHandlerContext`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerContext.html), [`ChannelPipeline`](https://netty.io/4.2/api/io/netty/channel/ChannelPipeline.html): context per pipeline và event propagation.
-- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html) và [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html): xây dựng và kiểm thử handler.
+- [Netty 4.2 — `ChannelHandler.Sharable`](https://netty.io/4.2/api/io/netty/channel/ChannelHandler.Sharable.html): contract for sharing an instance across pipelines.
+- [Netty 4.2 — `ChannelHandlerAdapter`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerAdapter.html): `isSharable()` and `ensureNotSharable()`.
+- [Netty 4.2 — `ChannelInitializer`](https://netty.io/4.2/api/io/netty/channel/ChannelInitializer.html): initializer marked sharable and `initChannel` execution per Channel.
+- [Netty 4.2 — `ByteToMessageDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/ByteToMessageDecoder.html): stream decoder, cumulation, and warning forbidding `@Sharable`.
+- [Netty 4.2 — `SimpleChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/SimpleChannelInboundHandler.html), [`ByteBuf`](https://netty.io/4.2/api/io/netty/buffer/ByteBuf.html), [`ReferenceCountUtil`](https://netty.io/4.2/api/io/netty/util/ReferenceCountUtil.html): ownership and auto-release.
+- [Netty 4.2 — `ChannelHandlerContext`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerContext.html), [`ChannelPipeline`](https://netty.io/4.2/api/io/netty/channel/ChannelPipeline.html): per-pipeline context and event propagation.
+- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html) and [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html): building and testing handlers.
 
-> **Nguyên tắc cốt lõi:** Chỉ thêm `@Sharable` sau khi đã chứng minh **instance handler không có state bị trộn giữa các Channel và mọi tài nguyên dùng chung được truy cập an toàn**. Với decoder tích lũy, TLS session, authentication state và buffer theo kết nối, hãy chọn handler riêng từng pipeline hoặc lưu state theo Channel; sự đúng đắn quan trọng hơn việc tiết kiệm một object.
+> **Core principle:** Add `@Sharable` only after proving **the handler instance has no state mixed across Channels and all shared resources are accessed safely**. For accumulating decoders, TLS sessions, authentication state, and per-connection buffers, choose dedicated handlers per pipeline or per-Channel state; correctness matters more than saving an object allocation.

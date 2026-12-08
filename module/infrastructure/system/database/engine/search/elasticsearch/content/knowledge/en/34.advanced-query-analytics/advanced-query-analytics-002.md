@@ -1,39 +1,39 @@
-# SQL API, phân trang bằng cursor và giới hạn biểu diễn
+# SQL API, Cursor Pagination, and Presentation Limits
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, bạn học cách dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Bài học thuộc chương **Truy vấn và phân tích mở rộng**, tập trung vào Elasticsearch SQL REST API, cách lấy kết quả theo nhiều trang bằng cursor và những giới hạn cần tính đến khi hiển thị hoặc xuất dữ liệu lớn.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, you learn how to use Elasticsearch for indexing, full-text search, and document analytics—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. This lesson belongs to the **Advanced Queries and Analytics** chapter, focusing on the Elasticsearch SQL REST API, retrieving multi-page results with cursors, and the limits to account for when displaying or exporting large datasets.
 
-Elasticsearch SQL cung cấp cú pháp SQL để truy vấn index và data stream. API chuyển câu SQL thành các thao tác tìm kiếm hoặc aggregation phù hợp với Elasticsearch. Khi kết quả vượt quá kích thước một response, API có thể trả cursor để client lấy tiếp từng trang. Thiết kế tốt cần phân biệt giới hạn tổng số dòng, số dòng mỗi trang, thời gian sống của cursor, timeout thực thi và giới hạn của driver hoặc giao diện hiển thị.
+Elasticsearch SQL provides SQL syntax to query indices and data streams. The API translates SQL statements into search or aggregation operations suited to Elasticsearch. When results exceed a single response size, the API can return a cursor so the client can fetch subsequent pages. Good design distinguishes between total row limits, per-page row counts, cursor lifetimes, execution timeouts, and driver or UI presentation limits.
 
-## 1. Elasticsearch SQL phù hợp với công việc nào?
+## 1. What Workloads Suit Elasticsearch SQL?
 
-Elasticsearch SQL là một giao diện truy vấn và phân tích theo cú pháp SQL. Nó hữu ích khi:
+Elasticsearch SQL is a query and analytics interface using SQL syntax. It is useful when:
 
-- Người dùng quen với SELECT, WHERE, GROUP BY, ORDER BY và các hàm aggregate.
-- Công cụ BI hoặc ứng dụng cần kết nối qua REST, JDBC hay ODBC.
-- Muốn xem dữ liệu index theo dạng bảng, kiểm tra mapping hoặc tạo báo cáo tổng hợp.
-- Muốn dùng một câu truy vấn dễ đọc rồi để Elasticsearch thực hiện trên shard.
+- Users are familiar with SELECT, WHERE, GROUP BY, ORDER BY, and aggregate functions.
+- BI tools or applications need to connect over REST, JDBC, or ODBC.
+- You want to view index data in tabular form, inspect mappings, or build summary reports.
+- You want to write an easy-to-read query and let Elasticsearch execute it across shards.
 
-SQL API chạy trong Elasticsearch; nó không biến Elasticsearch thành hệ quản trị cơ sở dữ liệu quan hệ có transaction và join tùy ý. Khả năng SQL phụ thuộc mapping và những phép toán Elasticsearch có thể thực hiện hiệu quả. Khi cần full Query DSL, nested query phức tạp hoặc tính năng tìm kiếm chuyên sâu, REST Search API vẫn là lựa chọn phù hợp.
+The SQL API runs inside Elasticsearch; it does not turn Elasticsearch into a relational database management system with arbitrary transactions and joins. SQL capabilities depend on mappings and operations that Elasticsearch can execute efficiently. When full Query DSL, complex nested queries, or specialized search features are needed, the REST Search API remains the right choice.
 
-### 1.1. SQL API và ES|QL
+### 1.1. SQL API and ES|QL
 
-Elasticsearch có cả Elasticsearch SQL và ES|QL. Hai ngôn ngữ có cú pháp, API và giới hạn riêng:
+Elasticsearch has both Elasticsearch SQL and ES|QL. The two languages have separate syntax, APIs, and limits:
 
-| Đặc điểm | Elasticsearch SQL | ES|QL |
-|---|---|---|
-| Cú pháp | SQL quen thuộc: SELECT ... FROM ... | Pipeline: FROM ... WHERE ... STATS ... |
+| Feature | Elasticsearch SQL | ES|QL |
+|---|---|---|---|
+| Syntax | Familiar SQL: SELECT ... FROM ... | Pipeline: FROM ... WHERE ... STATS ... |
 | API | /_sql | /_query |
-| Phân trang | Cursor SQL, thường dựa trên scroll context | Cơ chế và giới hạn theo ES|QL API, không dùng cursor SQL |
-| Công cụ kết nối | REST, JDBC, ODBC, CLI | REST và các trải nghiệm ES|QL tương ứng |
-| Giới hạn kết quả | LIMIT, fetch_size, cursor và giới hạn của từng phép toán | Có giới hạn số dòng riêng, mặc định và maximum có thể cấu hình |
+| Pagination | SQL cursor, typically backed by a scroll context | Mechanisms and limits per the ES|QL API; does not use SQL cursors |
+| Connection tools | REST, JDBC, ODBC, CLI | REST and corresponding ES|QL experiences |
+| Result limits | LIMIT, fetch_size, cursor, and per-operation limits | Dedicated row limits, with configurable defaults and maximums |
 
-Không áp dụng giới hạn mặc định 1.000/10.000 dòng của ES|QL cho SQL API. Khi đọc tài liệu hoặc điều tra lỗi, hãy xác định endpoint và ngôn ngữ đang dùng trước.
+Do not apply ES|QL's default 1,000/10,000-row limits to the SQL API. When reading documentation or investigating errors, identify which endpoint and language are being used first.
 
-## 2. Khám phá schema trước khi viết truy vấn
+## 2. Exploring the Schema Before Writing Queries
 
-SQL làm việc với index và data stream. Trước khi viết câu lệnh, hãy xem Elasticsearch đang nhận diện các index, field và kiểu dữ liệu ra sao.
+SQL works with indices and data streams. Before writing statements, inspect how Elasticsearch recognizes indices, fields, and data types.
 
-Một số lệnh metadata:
+Several metadata commands:
 
 ~~~sql
 SHOW TABLES;
@@ -43,7 +43,7 @@ DESCRIBE orders;
 SHOW COLUMNS IN orders;
 ~~~
 
-Các lệnh này giúp xác định tên bảng, field, kiểu SQL tương ứng và mapping. Có thể truy vấn metadata qua REST API:
+These commands help identify table names, fields, corresponding SQL types, and mappings. Metadata can be queried via the REST API:
 
 ~~~http
 POST /_sql?format=json
@@ -52,22 +52,22 @@ POST /_sql?format=json
 }
 ~~~
 
-Ví dụ index orders có các field:
+Example `orders` index fields:
 
-| Field | Mapping Elasticsearch | Dùng trong SQL |
+| Field | Elasticsearch Mapping | SQL Usage |
 |---|---|---|
-| order_id | keyword | Lọc và nhóm theo mã đơn |
-| customer_id | keyword | Lọc theo khách hàng |
-| status | keyword | Lọc hoặc nhóm trạng thái |
-| amount | double | Tổng, trung bình, so sánh |
-| created_at | date | Khoảng thời gian và nhóm theo ngày |
-| description | text kèm multi-field keyword | Full-text hoặc so sánh chính xác qua multi-field |
+| order_id | keyword | Filtering and grouping by order ID |
+| customer_id | keyword | Filtering by customer |
+| status | keyword | Filtering or grouping by status |
+| amount | double | Sums, averages, comparisons |
+| created_at | date | Time ranges and grouping by day |
+| description | text with keyword multi-field | Full-text or exact comparison via multi-field |
 
-### 2.1. Phân biệt text và keyword
+### 2.1. Distinguishing text and keyword
 
-Field text được phân tích thành token để tìm kiếm toàn văn. SQL cần giá trị chính xác cho so sánh, sắp xếp và aggregation. Nếu field text có multi-field keyword, SQL có thể tự chọn multi-field phù hợp cho một số phép toán.
+`text` fields are tokenized into terms for full-text search. SQL requires exact values for comparisons, sorting, and aggregations. If a `text` field has a `keyword` multi-field, SQL can automatically select the appropriate multi-field for certain operations.
 
-Ví dụ mapping:
+Example mapping:
 
 ~~~json
 {
@@ -95,13 +95,13 @@ Ví dụ mapping:
 }
 ~~~
 
-Khi cần đối chiếu chuỗi chính xác, hãy hiểu rõ field SQL đang dùng là keyword hay multi-field được tự động chọn. Field keyword có normalizer không được Elasticsearch SQL hỗ trợ như một field exact thông thường trong các trường hợp đã nêu trong tài liệu SQL; cần kiểm tra mapping thực tế và thử truy vấn trước khi đưa vào báo cáo.
+When exact string matching is needed, verify whether the field SQL uses is a `keyword` or an automatically selected multi-field. A `keyword` field with a normalizer is not supported by Elasticsearch SQL as a standard exact field in the cases noted in the SQL documentation; inspect the actual mapping and test queries before putting them into reports.
 
-### 2.2. Kiểu dữ liệu và giá trị nhiều phần tử
+### 2.2. Data Types and Multi-Valued Fields
 
-Elasticsearch cho phép một field chứa nhiều giá trị cùng kiểu, nhưng mapping không khai báo riêng rằng field đó là array. Vì vậy, Elasticsearch SQL không thể luôn biết trước một field có thể trả về nhiều giá trị hay không.
+Elasticsearch allows a field to contain multiple values of the same type, but the mapping does not separately declare that the field is an array. Therefore, Elasticsearch SQL cannot always know in advance whether a field may return multiple values.
 
-Mặc định, nếu SQL gặp một field trả về nhiều giá trị, API có thể báo lỗi. Tham số field_multi_value_leniency cho phép xử lý dễ dãi hơn:
+By default, if SQL encounters a field returning multiple values, the API may return an error. The `field_multi_value_leniency` parameter allows more lenient handling:
 
 ~~~http
 POST /_sql?format=json
@@ -111,13 +111,13 @@ POST /_sql?format=json
 }
 ~~~
 
-Khi bật, SQL lấy giá trị đầu tiên từ mảng. Tài liệu không bảo đảm lựa chọn đó nhất quán theo ý nghĩa nghiệp vụ. Chỉ dùng khi chấp nhận rõ ràng hành vi này; với báo cáo cần đầy đủ mọi phần tử, hãy thiết kế dữ liệu hoặc truy vấn khác.
+When enabled, SQL takes the first value from the array. The documentation does not guarantee that this selection is consistent with business semantics. Use this only when you explicitly accept that behavior; for reports requiring all elements, adjust the data model or choose a different query approach.
 
-## 3. Gọi SQL REST API
+## 3. Calling the SQL REST API
 
-SQL REST API dùng endpoint /_sql. Có thể gửi truy vấn bằng POST với JSON body hoặc GET với tham số phù hợp. POST thường thuận tiện hơn cho câu SQL dài, tham số và cấu hình phân trang.
+The SQL REST API uses the `/_sql` endpoint. You can send queries via POST with a JSON body or GET with appropriate parameters. POST is usually more convenient for long SQL statements, parameters, and pagination settings.
 
-Ví dụ lấy các đơn hàng đã thanh toán:
+Example fetching paid orders:
 
 ~~~http
 POST /_sql?format=json
@@ -126,13 +126,13 @@ POST /_sql?format=json
 }
 ~~~
 
-Phản hồi JSON thường có:
+The JSON response typically contains:
 
-- columns: tên và kiểu dữ liệu của từng cột.
-- rows: các dòng kết quả; mỗi dòng là một mảng theo thứ tự cột.
-- cursor: token để lấy trang kế tiếp nếu còn kết quả.
+- `columns`: name and data type of each column.
+- `rows`: result rows; each row is an array ordered by column.
+- `cursor`: token to fetch the next page if more results remain.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~json
 {
@@ -148,23 +148,23 @@ Ví dụ rút gọn:
 }
 ~~~
 
-Ví dụ response trên chỉ minh họa cấu trúc, không phải dữ liệu từ cluster thực.
+The sample response above illustrates structure only, not data from a real cluster.
 
-### 3.1. Chọn định dạng phản hồi
+### 3.1. Choosing the Response Format
 
-Có thể chọn định dạng bằng query parameter format hoặc HTTP Accept header. Nếu gửi cả hai, format trong URL được ưu tiên.
+You can select the format using the `format` query parameter or the HTTP `Accept` header. If both are sent, `format` in the URL takes precedence.
 
-| Format | Content type | Trường hợp sử dụng |
+| Format | Content type | Use case |
 |---|---|---|
-| json | application/json | Ứng dụng cần parse có cấu trúc |
-| csv | text/csv | Xuất bảng và trao đổi với công cụ bảng tính |
-| tsv | text/tab-separated-values | Dữ liệu phân tách bằng tab |
-| txt | text/plain | Xem nhanh trên terminal hoặc Kibana Console |
-| yaml | application/yaml | Công cụ nội bộ dùng YAML |
-| cbor | application/cbor | Trao đổi nhị phân gọn |
-| smile | application/smile | Định dạng nhị phân của Jackson |
+| json | application/json | Applications needing structured parsing |
+| csv | text/csv | Table exports and spreadsheet exchange |
+| tsv | text/tab-separated-values | Tab-separated data |
+| txt | text/plain | Quick inspection in terminal or Kibana Console |
+| yaml | application/yaml | Internal tools using YAML |
+| cbor | application/cbor | Compact binary exchange |
+| smile | application/smile | Jackson binary format |
 
-Ví dụ xuất CSV:
+Example CSV export:
 
 ~~~http
 POST /_sql?format=csv
@@ -173,11 +173,11 @@ POST /_sql?format=csv
 }
 ~~~
 
-Định dạng văn bản phù hợp cho người đọc. JSON hoặc định dạng nhị phân thường phù hợp hơn cho chương trình cần truy cập columns, rows và cursor.
+Text formats are well-suited for human reading. JSON or binary formats are usually better suited for programs needing access to `columns`, `rows`, and `cursor`.
 
-### 3.2. Kết quả theo hàng và theo cột
+### 3.2. Row-Oriented vs. Columnar Results
 
-Mặc định, JSON trả kết quả theo hàng: mỗi phần tử trong rows là một bản ghi. Với truy vấn phân tích có nhiều dòng và ít cột, có thể thử columnar: true:
+By default, JSON returns results row-by-row: each element in `rows` is a record. For analytical queries with many rows and few columns, you can try `columnar: true`:
 
 ~~~http
 POST /_sql?format=json
@@ -187,13 +187,13 @@ POST /_sql?format=json
 }
 ~~~
 
-Ở chế độ columnar, một phần tử đại diện cho toàn bộ giá trị của một cột trong trang hiện tại. Chế độ này có thể giảm overhead lặp tên/định dạng theo từng hàng và thuận tiện cho xử lý vector hóa. columnar chỉ hỗ trợ với json, yaml, cbor và smile; không áp dụng cho CSV, TSV hay TXT.
+In columnar mode, each element represents all values of a single column in the current page. This mode can reduce per-row name/formatting overhead and is convenient for vectorized processing. `columnar` is only supported for json, yaml, cbor, and smile; it does not apply to CSV, TSV, or TXT.
 
-## 4. Truyền tham số an toàn
+## 4. Passing Parameters Safely
 
-Không ghép trực tiếp giá trị do người dùng nhập vào chuỗi SQL. Dùng dấu hỏi ? làm placeholder và truyền danh sách params theo đúng thứ tự.
+Never concatenate user-supplied values directly into an SQL string. Use question marks `?` as placeholders and pass the `params` list in exact order.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /_sql?format=json
@@ -203,11 +203,11 @@ POST /_sql?format=json
 }
 ~~~
 
-Placeholder giúp tách câu lệnh khỏi dữ liệu, giảm nguy cơ SQL injection và tránh phải tự escape chuỗi. Không dùng placeholder để thay tên index, tên field hay từ khóa SQL; những phần cấu trúc này phải được kiểm soát bằng allowlist ở ứng dụng.
+Placeholders separate the statement from data, reducing SQL injection risk and avoiding manual string escaping. Do not use placeholders to substitute index names, field names, or SQL keywords; those structural parts must be controlled via an application allowlist.
 
-### 4.1. Dùng Query DSL để lọc bổ sung
+### 4.1. Using Query DSL for Additional Filtering
 
-SQL API hỗ trợ tham số filter chứa Query DSL. Cơ chế này hữu ích khi muốn giữ phần trình bày theo SQL nhưng cần thêm một điều kiện Elasticsearch như routing filter hoặc một query DSL cụ thể.
+The SQL API supports a `filter` parameter containing Query DSL. This mechanism is useful when you want to keep the SQL presentation while adding an Elasticsearch condition such as a routing filter or a specific Query DSL clause.
 
 ~~~http
 POST /_sql?format=json
@@ -225,11 +225,11 @@ POST /_sql?format=json
 }
 ~~~
 
-Filter được kết hợp vào truy vấn Elasticsearch thực thi phía dưới. Đừng nhầm filter này với một mệnh đề WHERE được thêm sau khi SQL đã trả kết quả; nó là điều kiện lọc ở tầng tìm kiếm.
+The filter is combined into the underlying Elasticsearch query executed. Do not confuse this `filter` with a `WHERE` clause applied after SQL returns results; it is a search-layer filter condition.
 
-### 4.2. Dùng thời gian và múi giờ
+### 4.2. Working with Time and Time Zones
 
-SQL API có tham số time_zone để xử lý các biểu thức ngày giờ theo múi giờ ISO-8601. Mặc định là UTC (Z). Khi báo cáo theo ngày địa phương, hãy đặt múi giờ rõ ràng:
+The SQL API provides the `time_zone` parameter to evaluate date/time expressions in an ISO-8601 time zone. The default is UTC (`Z`). When reporting by local calendar day, set the time zone explicitly:
 
 ~~~http
 POST /_sql?format=json
@@ -239,21 +239,21 @@ POST /_sql?format=json
 }
 ~~~
 
-Chọn múi giờ theo nghiệp vụ báo cáo. Nếu không, các bản ghi gần nửa đêm có thể rơi vào ngày khác khi hiển thị ở múi giờ địa phương.
+Choose the time zone matching reporting business logic. Otherwise, records near midnight may fall into a different day when displayed in local time.
 
-## 5. Phân biệt LIMIT và fetch_size
+## 5. Distinguishing LIMIT and fetch_size
 
-Đây là hai tham số dễ bị nhầm:
+These two parameters are easily confused:
 
-| Cơ chế | Ý nghĩa | Phạm vi |
+| Mechanism | Meaning | Scope |
 |---|---|---|
-| SQL LIMIT | Giới hạn tổng số dòng mà câu truy vấn yêu cầu trả về | Toàn bộ tập kết quả của truy vấn |
-| fetch_size | Số dòng tối đa trong một response/page | Một lần lấy dữ liệu |
-| page_timeout | Khoảng thời gian tối thiểu giữ scroll cursor giữa các lần lấy trang | Vòng đời cursor phân trang |
-| request_timeout | Thời gian chờ trước khi request bị timeout | Một request SQL |
-| keep_alive | Thời gian lưu kết quả của async hoặc saved synchronous SQL search | Kết quả truy vấn bất đồng bộ/đã lưu |
+| SQL LIMIT | Caps the total number of rows the query asks to return | Entire query result set |
+| fetch_size | Maximum number of rows in a single response/page | One data fetch |
+| page_timeout | Minimum duration to keep the scroll cursor alive between page fetches | Pagination cursor lifecycle |
+| request_timeout | Wait time before a request times out | One SQL request |
+| keep_alive | Retention period for async or saved synchronous SQL search results | Async/saved query results |
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /_sql?format=json
@@ -263,17 +263,17 @@ POST /_sql?format=json
 }
 ~~~
 
-Trong ví dụ, truy vấn yêu cầu tối đa 25.000 dòng. Mỗi response trả tối đa 1.000 dòng, nếu còn dữ liệu thì API cấp cursor. Client cần tiếp tục gửi cursor cho đến khi hết trang.
+In the example, the query requests up to 25,000 rows. Each response returns up to 1,000 rows, and if data remains, the API issues a cursor. The client must keep sending the cursor until all pages are exhausted.
 
-Nếu chỉ đặt fetch_size: 1000 mà không có cursor loop, client chỉ xử lý trang đầu tiên và có thể bỏ sót các dòng còn lại. Ngược lại, tăng fetch_size quá lớn làm response nặng hơn, tăng bộ nhớ client, thời gian serialize và chi phí mạng.
+If you only set `fetch_size: 1000` without a cursor loop, the client only processes the first page and may miss the remaining rows. Conversely, setting `fetch_size` too large makes responses heavier, increasing client memory usage, serialization time, and network cost.
 
-## 6. Phân trang bằng cursor
+## 6. Paginating with Cursors
 
-SQL cursor là token opaque do Elasticsearch tạo ra để tiếp tục đọc một kết quả đã truy vấn. Cursor thường giữ trạng thái phía server, tương tự cơ chế scroll. Client không tự tạo hoặc chỉnh sửa nội dung cursor.
+An SQL cursor is an opaque token generated by Elasticsearch to continue reading a queried result set. Cursors typically hold server-side state similar to the scroll mechanism. The client must not construct or modify cursor contents.
 
-### 6.1. Lấy trang đầu tiên
+### 6.1. Fetching the First Page
 
-Đặt fetch_size phù hợp và chạy truy vấn:
+Set an appropriate `fetch_size` and execute the query:
 
 ~~~http
 POST /_sql?format=json
@@ -284,7 +284,7 @@ POST /_sql?format=json
 }
 ~~~
 
-Response có thể gồm columns, rows và cursor. Cursor chỉ xuất hiện khi còn trang tiếp theo. Ví dụ minh họa:
+The response may contain `columns`, `rows`, and `cursor`. `cursor` appears only when a next page exists. Illustrative example:
 
 ~~~json
 {
@@ -301,11 +301,11 @@ Response có thể gồm columns, rows và cursor. Cursor chỉ xuất hiện kh
 }
 ~~~
 
-opaque-cursor-token là chuỗi minh họa. Trong ứng dụng thực tế, phải giữ nguyên cursor do server trả về.
+`opaque-cursor-token` is an illustrative string. In real applications, keep the exact cursor returned by the server.
 
-### 6.2. Lấy trang kế tiếp
+### 6.2. Fetching the Next Page
 
-Gửi cursor nhận được tới cùng endpoint:
+Send the received cursor to the same endpoint:
 
 ~~~http
 POST /_sql?format=json
@@ -314,15 +314,15 @@ POST /_sql?format=json
 }
 ~~~
 
-Response tiếp theo trả các dòng kế và cursor mới nếu vẫn còn dữ liệu. columns chỉ xuất hiện trong trang đầu tiên; client nên lưu metadata cột từ trang đầu và dùng nó để giải nghĩa các hàng ở các trang sau.
+The next response returns the next batch of rows and a new cursor if data still remains. `columns` appears only in the first page; the client should store column metadata from the first page and use it to interpret rows on subsequent pages.
 
-Khi request đã có cursor, API chỉ sử dụng các body parameter columnar và time_zone; những body parameter khác bị bỏ qua. Vì vậy, hãy đặt fetch_size, page_timeout và cấu hình truy vấn ở request đầu tiên. Không trông đợi có thể thay đổi kích thước trang bằng cách gửi một fetch_size mới trong request tiếp theo.
+When a request includes `cursor`, the API only uses the `columnar` and `time_zone` body parameters; other body parameters are ignored. Therefore, set `fetch_size`, `page_timeout`, and query options in the initial request. Do not expect to change page size by sending a new `fetch_size` in a subsequent request.
 
-### 6.3. Nhận biết trang cuối
+### 6.3. Recognizing the Last Page
 
-Khi response không còn trường cursor, client đã nhận trang cuối. Với SQL cursor, nhận trang cuối cũng đủ để Elasticsearch giải phóng trạng thái phân trang. Không cần gửi thêm request close sau khi đã nhận trang cuối.
+When the response no longer includes a `cursor` field, the client has received the last page. With SQL cursors, receiving the last page is sufficient for Elasticsearch to release the pagination state. There is no need to send an extra close request after receiving the last page.
 
-Nếu client dừng sớm, gặp lỗi hoặc người dùng hủy export trước khi hết trang, hãy đóng cursor tường minh:
+If the client stops early, encounters an error, or a user cancels the export before reaching the end, close the cursor explicitly:
 
 ~~~http
 POST /_sql/close
@@ -331,7 +331,7 @@ POST /_sql/close
 }
 ~~~
 
-Response thành công có dạng:
+A successful response looks like:
 
 ~~~json
 {
@@ -339,25 +339,25 @@ Response thành công có dạng:
 }
 ~~~
 
-Giải phóng cursor sớm giúp tránh giữ scroll context và tài nguyên tìm kiếm lâu hơn cần thiết.
+Releasing cursors early avoids holding scroll contexts and search resources longer than necessary.
 
-### 6.4. Cursor trong CSV, TSV và TXT
+### 6.4. Cursors in CSV, TSV, and TXT
 
-Với định dạng JSON, YAML, CBOR và Smile, cursor nằm trong response body theo định dạng tương ứng. Với CSV, TSV và TXT, cursor được trả về trong HTTP header Cursor, không nằm trong nội dung bảng.
+For JSON, YAML, CBOR, and Smile formats, the cursor is located in the response body in the corresponding format. For CSV, TSV, and TXT, the cursor is returned in the HTTP `Cursor` header, not inside the tabular body.
 
-Client tải CSV phải đọc header này sau mỗi trang, giữ token và gửi lại ở request kế tiếp. Nếu chỉ lưu response body mà bỏ qua header, quá trình phân trang sẽ dừng sau trang đầu.
+A client downloading CSV must read this header after every page, retain the token, and send it back in the next request. If it only saves the response body and ignores headers, pagination stops after the first page.
 
-### 6.5. Cursor có thời hạn
+### 6.5. Cursors Have an Expiration
 
-Tham số page_timeout đặt khoảng thời gian tối thiểu giữ scroll cursor. Giá trị mặc định hiện hành của SQL API là 45 giây. Các lần fetch tiếp theo gia hạn scroll context theo thời hạn đã đặt cho cursor; hãy gửi trang kế tiếp trước khi khoảng thời gian này hết.
+The `page_timeout` parameter sets the minimum duration to keep the scroll cursor alive. The current default of the SQL API is 45 seconds. Subsequent fetches extend the scroll context by the configured cursor duration; send the next page request before this window expires.
 
-Nếu ứng dụng xử lý từng trang quá lâu, cursor có thể hết hạn trước khi client lấy trang kế tiếp. Hãy chọn page_timeout phù hợp với thời gian xử lý trang, đồng thời giữ thời gian này ngắn nhất có thể để không giữ tài nguyên không cần thiết.
+If the application takes too long to process each page, the cursor may expire before the client fetches the next page. Choose a `page_timeout` suited to page processing time while keeping it as short as possible so resources are not held unnecessarily.
 
-Cursor là trạng thái tạm thời phía server, không phải checkpoint lưu bền vững. Nếu cursor hết hạn hoặc mất, client thường phải chạy lại truy vấn từ đầu. Với tác vụ xuất dữ liệu quan trọng, hãy ghi nhận tiến độ ở tầng ứng dụng hoặc chia truy vấn thành các khoảng dữ liệu có thể chạy lại.
+A cursor is transient server-side state, not a durable persisted checkpoint. If a cursor expires or is lost, the client typically must re-run the query from the beginning. For critical export jobs, track progress at the application layer or split queries into re-runnable data ranges.
 
-## 7. Vòng lặp phân trang phía ứng dụng
+## 7. Application-Side Pagination Loop
 
-Một client cần có vòng lặp lấy trang, xử lý dữ liệu, cập nhật cursor và đóng cursor khi bị hủy. Pseudocode:
+A client needs a loop to fetch pages, process data, update the cursor, and close the cursor upon cancellation. Pseudocode:
 
 ~~~text
 response = execute_sql(
@@ -381,35 +381,35 @@ while cursor exists:
         stop
 ~~~
 
-Đoạn trên mô tả luồng xử lý. Khi triển khai thật, hãy giữ token cursor mới nhất ngay sau mỗi response và bảo đảm thao tác đóng dùng token còn hiệu lực gần nhất. Nếu xử lý một trang có thể thất bại giữa chừng, cần có cơ chế idempotency hoặc checkpoint ứng dụng để tránh ghi trùng dữ liệu khi chạy lại.
+The snippet above outlines the control flow. In a real implementation, store the latest cursor token immediately after each response and ensure the close call uses the most recent valid token. If processing a page can fail midway, implement idempotency or application checkpoints to avoid duplicate writes on retry.
 
-### 7.1. Nguyên tắc xử lý trang
+### 7.1. Page-Processing Principles
 
-- Xử lý tuần tự nếu cần bảo toàn thứ tự kết quả.
-- Chỉ chuyển sang cursor kế tiếp sau khi đã lưu hoặc xử lý xong trang hiện tại.
-- Không lưu toàn bộ kết quả vào RAM nếu mục tiêu là export lớn; ghi từng trang ra file hoặc sink.
-- Lưu metadata columns của trang đầu tiên.
-- Đóng cursor trong nhánh lỗi, cancel hoặc người dùng rời khỏi màn hình.
-- Đặt giới hạn tổng thời gian và số dòng cho tác vụ export.
-- Không ghi cursor vào log công khai; xem nó như token trạng thái của truy vấn.
+- Process sequentially if result ordering must be preserved.
+- Advance to the next cursor only after saving or finishing processing of the current page.
+- Do not hold all results in RAM if the goal is a large export; stream each page to a file or sink.
+- Save the `columns` metadata from the first page.
+- Close the cursor in error branches, cancellations, or when the user navigates away.
+- Set total duration and row-count limits on export jobs.
+- Do not log cursors to public logs; treat them as query state tokens.
 
-### 7.2. Chọn fetch_size theo kích thước dòng
+### 7.2. Choosing fetch_size Based on Row Size
 
-Không có fetch_size tối ưu cho mọi truy vấn. Một nghìn dòng chỉ là mặc định API. Nếu mỗi dòng chứa nhiều trường văn bản lớn, 1.000 dòng có thể tạo response rất nặng. Nếu chỉ có vài cột số ngắn, có thể tăng page size để giảm số round-trip.
+There is no single optimal `fetch_size` for every query. One thousand rows is just the API default. If each row contains large text fields, 1,000 rows can produce a very heavy response. If there are only a few short numeric columns, you can increase page size to reduce round-trips.
 
-Để chọn page size:
+To select a page size:
 
-1. Chạy benchmark với một page size nhỏ, ví dụ 100 hoặc 250.
-2. Đo byte response, thời gian request, CPU serialize và bộ nhớ client.
-3. Tăng dần page size, ví dụ 500, 1.000, 2.000.
-4. Dừng khi thời gian xử lý trang hoặc kích thước response bắt đầu ảnh hưởng độ ổn định.
-5. Đặt ngưỡng thấp hơn điểm bão hòa để dự phòng các dòng có payload lớn bất thường.
+1. Benchmark with a small page size, such as 100 or 250.
+2. Measure response bytes, request latency, serialization CPU, and client memory.
+3. Gradually increase page size, e.g., 500, 1,000, 2,000.
+4. Stop when page processing time or response size begins affecting stability.
+5. Set the threshold below the saturation point to leave headroom for rows with unusually large payloads.
 
-## 8. Truy vấn bất đồng bộ cho báo cáo lâu
+## 8. Asynchronous Queries for Long Reports
 
-Cursor giải quyết việc lấy nhiều trang của một kết quả. Nó không tự làm cho một truy vấn tốn nhiều thời gian trở thành bất đồng bộ. Với truy vấn SQL có thể mất lâu, dùng wait_for_completion_timeout để Elasticsearch chờ trong một khoảng thời gian; nếu chưa xong, truy vấn chuyển thành async.
+Cursors solve fetching multiple pages of a result set. They do not by themselves make a long-running query asynchronous. For SQL queries that may take a long time, use `wait_for_completion_timeout` so Elasticsearch waits for a set period; if unfinished, the query transitions to async.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /_sql?format=json
@@ -421,44 +421,44 @@ POST /_sql?format=json
 }
 ~~~
 
-Nếu chưa hoàn tất sau 2 giây, response trả id, is_running và is_partial. Khi is_running và is_partial đều là false, truy vấn đã hoàn tất với kết quả đầy đủ. Nếu is_partial vẫn là true, không được coi dữ liệu là báo cáo hoàn chỉnh.
+If not completed after 2 seconds, the response returns `id`, `is_running`, and `is_partial`. When both `is_running` and `is_partial` are `false`, the query has completed with full results. If `is_partial` remains `true`, the data must not be treated as a complete report.
 
-Kiểm tra trạng thái:
+Check status:
 
 ~~~http
 GET /_sql/async/status/ASYNC_SEARCH_ID
 ~~~
 
-Lấy kết quả:
+Retrieve results:
 
 ~~~http
 GET /_sql/async/ASYNC_SEARCH_ID?format=json&wait_for_completion_timeout=2s
 ~~~
 
-Khi cần thay đổi thời gian lưu kết quả, có thể gửi keep_alive ở request đầu hoặc request lấy kết quả. Mặc định hiện hành là 5 ngày cho async hoặc saved synchronous search. Khi không cần kết quả nữa, xóa search:
+When you need to change result retention, you can send `keep_alive` in the initial request or the get-results request. The current default is 5 days for async or saved synchronous searches. When results are no longer needed, delete the search:
 
 ~~~http
 DELETE /_sql/async/delete/ASYNC_SEARCH_ID
 ~~~
 
-Nếu truy vấn vẫn đang chạy, thao tác delete sẽ hủy truy vấn. Async search và cursor là hai cơ chế khác nhau:
+If the query is still running, the delete operation cancels it. Async search and cursors are two different mechanisms:
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 |---|---|
-| Lấy trang tiếp theo của cùng một result set | SQL cursor |
-| Không muốn HTTP request đầu phải chờ truy vấn lâu | Async SQL search |
-| Giữ kết quả async/synchronous đã lưu trong một khoảng thời gian | keep_alive |
-| Giữ trạng thái scroll giữa hai lần fetch cursor | page_timeout |
+| Fetch the next page of the same result set | SQL cursor |
+| Avoid keeping the initial HTTP request waiting on a long query | Async SQL search |
+| Retain saved async/synchronous results for a duration | keep_alive |
+| Keep scroll state alive between cursor fetches | page_timeout |
 
-Không dùng keep_alive để thay cho page_timeout. Hai tham số quản lý hai loại trạng thái khác nhau.
+Do not use `keep_alive` as a substitute for `page_timeout`. The two parameters manage two different types of state.
 
-## 9. Giới hạn kết quả và biểu diễn
+## 9. Result and Presentation Limits
 
-SQL API có nhiều giới hạn ở các tầng khác nhau. Cần xác định giới hạn đến từ câu truy vấn, SQL engine, Elasticsearch, REST response hay driver hiển thị.
+The SQL API has multiple limits across different layers. You must identify whether a limit originates from the query, SQL engine, Elasticsearch, REST response, or presentation driver.
 
-### 9.1. Giới hạn tổng số dòng
+### 9.1. Total Row Limit
 
-SQL LIMIT là cách rõ ràng để giới hạn tổng số dòng cần trả về:
+SQL `LIMIT` is the explicit way to cap total rows returned:
 
 ~~~sql
 SELECT order_id, amount
@@ -468,21 +468,21 @@ ORDER BY created_at DESC
 LIMIT 500;
 ~~~
 
-Nếu nghiệp vụ chỉ cần top N, hãy dùng LIMIT thay vì truy vấn toàn bộ rồi cắt kết quả ở giao diện. Cursor giúp đọc một result set theo trang; nó không loại bỏ giới hạn của phép toán SQL hoặc làm truy vấn nhẹ hơn.
+If business logic only needs top N, use `LIMIT` instead of querying everything and truncating in the UI. Cursors read a result set in pages; they do not remove SQL operation limits or make the underlying query lighter.
 
-### 9.2. Giới hạn query length
+### 9.2. Query Length Limit
 
-SQL parser có giới hạn độ dài câu truy vấn. Setting xpack.sql.max_query_length có giá trị mặc định hiện hành là 1.000.000 ký tự. Truy vấn dài hơn bị từ chối trước khi parse. Giới hạn này giúp tránh parser giữ lượng bộ nhớ quá lớn khi xử lý SQL đầu vào.
+The SQL parser enforces a query length limit. The `xpack.sql.max_query_length` setting currently defaults to 1,000,000 characters. Longer queries are rejected prior to parsing. This limit prevents the parser from holding excessive memory when processing SQL input.
 
-Không nên tăng setting chỉ để nhét hàng nghìn giá trị literal vào IN (...). Hãy dùng params, chia tập dữ liệu hoặc lưu điều kiện lọc thành dữ liệu có thể truy vấn hiệu quả.
+Do not raise the setting just to stuff thousands of literal values into `IN (...)`. Use `params`, split datasets, or store filter criteria as data that can be queried efficiently.
 
-### 9.3. Sắp xếp kết quả aggregation
+### 9.3. Sorting Aggregation Results
 
-Khi SQL dùng GROUP BY, Elasticsearch SQL sử dụng composite aggregation để hỗ trợ duyệt các bucket. Composite aggregation có giới hạn về cách sắp xếp: thứ tự tự nhiên gắn với key của bucket. Nếu cần ORDER BY theo giá trị aggregate, SQL có thể phải sắp xếp phía client.
+When SQL uses `GROUP BY`, Elasticsearch SQL uses a composite aggregation to paginate buckets. Composite aggregations have sorting constraints: natural order is tied to bucket keys. If `ORDER BY` on an aggregate value is required, SQL may have to sort on the client side.
 
-Sắp xếp theo aggregate có giới hạn an toàn về số nhóm để kiểm soát bộ nhớ; tài liệu SQL nêu giới hạn 10.000 entry cho trường hợp ordering theo aggregation và khuyến nghị dùng LIMIT hoặc TOP để lấy top N. Tài liệu cũng mô tả một ngưỡng bảo vệ cao hơn cho client-side sorting. Hãy thiết kế báo cáo có LIMIT rõ ràng thay vì dựa vào các ngưỡng nội bộ này.
+Sorting by aggregate enforces safety limits on the number of groups to control memory; the SQL documentation notes a 10,000-entry limit for ordering by aggregation and recommends using `LIMIT` or `TOP` to retrieve top N. The documentation also describes a higher safeguard threshold for client-side sorting. Design reports with an explicit `LIMIT` rather than relying on these internal thresholds.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT status, COUNT(*) AS total
@@ -492,50 +492,50 @@ ORDER BY total DESC
 LIMIT 20;
 ~~~
 
-ORDER BY theo aggregate chỉ hỗ trợ biểu thức aggregate đơn giản trong phạm vi SQL quy định. Các biểu thức scalar hoặc phép toán kết hợp nhiều aggregate có thể không được chấp nhận làm khóa sắp xếp.
+`ORDER BY` on an aggregate supports only simple aggregate expressions within SQL's defined scope. Scalar expressions or arithmetic combining multiple aggregates may not be accepted as sort keys.
 
-### 9.4. Giới hạn aggregation buckets
+### 9.4. Aggregation Bucket Limit
 
-Nếu truy vấn tạo nhiều bucket, giới hạn bucket của Elasticsearch cũng có thể tác động tới kết quả. Cluster setting search.max_buckets giới hạn số aggregation bucket tối đa trong một response; giá trị mặc định hiện hành là 65.536. Khi vượt ngưỡng, Elasticsearch trả lỗi.
+If a query creates many buckets, Elasticsearch's bucket limit can also affect results. The cluster setting `search.max_buckets` caps the maximum aggregation buckets in a single response; the current default is 65,536. Exceeding this threshold causes Elasticsearch to return an error.
 
-Đừng tăng search.max_buckets như cách xử lý mặc định. Hãy giảm cardinality, thu hẹp thời gian, dùng composite aggregation/cursor khi phù hợp và chỉ trả những nhóm thực sự cần.
+Do not raise `search.max_buckets` as a default fix. Reduce cardinality, narrow time ranges, use composite aggregation/cursors when appropriate, and return only the groups actually needed.
 
-### 9.5. Giới hạn hiển thị của driver
+### 9.5. Driver Presentation Limits
 
-SQL JDBC/ODBC driver có cấu hình riêng như page size, page length (MB), query timeout hoặc varchar limit. Các giới hạn này không nhất thiết là giới hạn của SQL REST API.
+SQL JDBC/ODBC drivers have their own settings such as page size, page length (MB), query timeout, or varchar limit. These limits are not necessarily limits of the SQL REST API.
 
-Ví dụ, ODBC có thể từ chối một HTTP page quá lớn theo giới hạn page length (MB); đây là giới hạn body của một page, không phải tổng dung lượng dữ liệu của cả truy vấn. Varchar limit có thể cắt chuỗi dài theo cấu hình driver. Vì vậy, khi REST API trả đủ dữ liệu nhưng BI tool chỉ hiển thị một phần, hãy kiểm tra cấu hình driver và ứng dụng trước khi thay đổi cluster.
+For example, ODBC may reject an oversized HTTP page due to its page length (MB) limit; this is a per-page body limit, not the total data size of the entire query. Varchar limits may truncate long strings per driver configuration. Therefore, when the REST API returns complete data but a BI tool displays only a subset, check driver and application settings before changing cluster settings.
 
-## 10. Giới hạn về mapping và ngữ nghĩa dữ liệu
+## 10. Mapping and Data Semantics Limitations
 
-Elasticsearch SQL hỗ trợ nhiều kiểu dữ liệu, nhưng không thể biểu diễn mọi cấu trúc Elasticsearch như một bảng quan hệ thông thường.
+Elasticsearch SQL supports many data types, but it cannot represent every Elasticsearch structure as a standard relational table.
 
-### 10.1. Field nhiều giá trị
+### 10.1. Multi-Valued Fields
 
-Như đã trình bày, field có thể chứa nhiều giá trị mà mapping không khai báo riêng array. Mặc định SQL báo lỗi khi một giá trị trả về có nhiều phần tử. field_multi_value_leniency: true lấy phần tử đầu tiên mà không cam kết tính nhất quán.
+As noted, a field can hold multiple values without the mapping explicitly declaring an array. By default, SQL errors when a returned value has multiple elements. `field_multi_value_leniency: true` picks the first element without guaranteeing consistency.
 
-Không dùng leniency khi số liệu cần phản ánh đầy đủ tất cả phần tử, ví dụ tags, danh sách sản phẩm hoặc nhiều địa chỉ email.
+Do not use leniency when metrics must reflect all elements completely, such as tags, product lists, or multiple email addresses.
 
-### 10.2. Nested field
+### 10.2. Nested Fields
 
-SQL có thể tham chiếu sub-field bên trong nested field theo đường dẫn:
+SQL can reference sub-fields inside a nested field by path:
 
 ~~~sql
 SELECT department.name.keyword
 FROM employees;
 ~~~
 
-Tuy nhiên, SQL có giới hạn với nhiều nested field cùng lúc, nested lồng nhiều cấp và việc dùng scalar function trên nested field trong WHERE hoặc ORDER BY. Khi cần quan hệ nested phức tạp, hãy dùng Query DSL nested query hoặc thiết kế projection phù hợp.
+However, SQL has limitations with multiple nested fields at once, deeply nested structures, and scalar functions on nested fields in `WHERE` or `ORDER BY`. When complex nested relationships are needed, use a Query DSL nested query or design an appropriate projection.
 
-Khi SELECT nested field, phân trang có thể trả ít nhất số lượng bản ghi tương ứng page size vì pagination diễn ra trên root nested document, không phải trên từng inner hit. Không giả định số dòng trả về luôn bằng đúng fetch_size trong trường hợp này.
+When selecting nested fields, pagination may return at least as many rows as the page size because pagination occurs on root nested documents, not on individual inner hits. Do not assume the returned row count always equals `fetch_size` in this scenario.
 
-### 10.3. Normalized keyword
+### 10.3. Normalized Keywords
 
-Field keyword có normalizer không được hỗ trợ như field exact thông thường trong Elasticsearch SQL. Nếu truy vấn cần so sánh chuỗi không phân biệt hoa thường hoặc chuẩn hóa, kiểm tra cách mapping và cân nhắc tạo một multi-field keyword phù hợp cho SQL.
+`keyword` fields with a normalizer are not supported as standard exact fields in Elasticsearch SQL. If queries need case-insensitive or normalized string comparisons, review the mapping and consider creating an SQL-compatible `keyword` multi-field.
 
-## 11. Kiểm tra SQL được dịch thành Query DSL
+## 11. Inspecting SQL Translated to Query DSL
 
-Khi một truy vấn SQL chạy chậm hoặc trả kết quả khác kỳ vọng, dùng SQL Translate API để xem Query DSL mà SQL engine tạo ra:
+When an SQL query runs slowly or returns unexpected results, use the SQL Translate API to inspect the Query DSL produced by the SQL engine:
 
 ~~~http
 POST /_sql/translate
@@ -545,38 +545,38 @@ POST /_sql/translate
 }
 ~~~
 
-API trả về request Query DSL tương ứng. Có thể kiểm tra:
+The API returns the corresponding Query DSL request. You can check:
 
-- Field được chọn và cách SQL ánh xạ multi-field.
-- Điều kiện WHERE được dịch thành query/filter nào.
-- GROUP BY thành aggregation nào.
-- ORDER BY và LIMIT ảnh hưởng ra sao.
-- Có script, runtime field hoặc sort tốn kém nào xuất hiện không.
+- Which fields are selected and how SQL maps multi-fields.
+- Which query/filter the `WHERE` conditions translate into.
+- Which aggregation `GROUP BY` becomes.
+- How `ORDER BY` and `LIMIT` take effect.
+- Whether any scripts, runtime fields, or expensive sorts appear.
 
-Translate API giúp giải thích cách SQL được thực thi, nhưng response được dịch không phải kết quả dữ liệu. Nó cũng không thay thế việc đo query trên cluster thực tế.
+The Translate API helps explain how SQL is executed, but the translated response is not actual data output. Nor does it replace benchmarking the query on a real cluster.
 
-## 12. Timeout, partial results và tính đầy đủ
+## 12. Timeouts, Partial Results, and Completeness
 
-SQL API có các tham số liên quan tới timeout:
+The SQL API has parameters related to timeouts:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| request_timeout | Thời gian tối đa một request SQL được chờ trước khi lỗi; mặc định hiện hành là 90 giây |
-| page_timeout | Thời gian giữ cursor scroll giữa các lần fetch; mặc định hiện hành là 45 giây |
-| wait_for_completion_timeout | Thời gian chờ đồng bộ trước khi chuyển một truy vấn dài sang async |
-| keep_alive | Thời gian lưu kết quả async hoặc saved synchronous search |
+| request_timeout | Maximum time an SQL request waits before failing; current default is 90 seconds |
+| page_timeout | Time to keep the scroll cursor alive between fetches; current default is 45 seconds |
+| wait_for_completion_timeout | Synchronous wait duration before switching a long query to async |
+| keep_alive | Duration to retain async or saved synchronous search results |
 
-allow_partial_search_results mặc định là false. Nếu đặt true, SQL API có thể trả kết quả một phần khi shard timeout hoặc shard failure. Điều này hữu ích cho một số dashboard chấp nhận thiếu dữ liệu tạm thời, nhưng báo cáo tài chính hoặc đối soát cần xác nhận kết quả đầy đủ.
+`allow_partial_search_results` defaults to `false`. If set to `true`, the SQL API may return partial results upon shard timeout or shard failure. This is useful for dashboards that tolerate temporary missing data, whereas financial or reconciliation reports require verifying complete results.
 
-Với async SQL, kiểm tra cả is_running và is_partial. Một search đã ngừng chạy nhưng is_partial: true vẫn là kết quả thiếu do lỗi hoặc timeout.
+With async SQL, check both `is_running` and `is_partial`. A search that has finished running with `is_partial: true` is still incomplete due to errors or timeouts.
 
-Không tăng mọi timeout cùng lúc. Trước hết, kiểm tra query plan, số shard, mapping, độ chọn lọc của filter, aggregation cardinality và tài nguyên node. Timeout dài chỉ làm request giữ tài nguyên lâu hơn nếu nguyên nhân gốc vẫn còn.
+Do not raise every timeout at once. First inspect the query plan, shard count, mappings, filter selectivity, aggregation cardinality, and node resources. Longer timeouts only make requests hold resources longer if the root cause remains.
 
-## 13. Tối ưu truy vấn và response
+## 13. Optimizing Queries and Responses
 
-### 13.1. Chỉ chọn cột cần dùng
+### 13.1. Select Only Needed Columns
 
-Tránh SELECT * trong export lớn nếu chỉ cần vài cột. Chọn cột rõ ràng giúp giảm dữ liệu cần đọc, serialize, truyền qua mạng và lưu ở client.
+Avoid `SELECT *` in large exports when only a few columns are needed. Selecting columns explicitly reduces data read, serialization, network transfer, and client storage.
 
 ~~~sql
 SELECT order_id, status, amount, created_at
@@ -586,13 +586,13 @@ WHERE created_at >= '2026-01-01'
 LIMIT 10000;
 ~~~
 
-### 13.2. Lọc sớm và thu hẹp phạm vi
+### 13.2. Filter Early and Narrow Scope
 
-Đưa điều kiện thời gian, trạng thái hoặc tenant vào WHERE. Nếu cần điều kiện Query DSL, dùng filter để giới hạn tài liệu trước khi SQL thực hiện phần trình bày và aggregate.
+Put time, status, or tenant conditions in `WHERE`. If a Query DSL condition is needed, use `filter` to restrict documents before SQL handles presentation and aggregation.
 
-### 13.3. Aggregate tại Elasticsearch
+### 13.3. Aggregate in Elasticsearch
 
-Nếu mục tiêu chỉ là tổng hợp theo trạng thái hoặc ngày, hãy dùng GROUP BY và aggregate trong SQL thay vì tải hàng triệu document về client rồi tính lại.
+If the goal is merely summarizing by status or day, use `GROUP BY` and aggregates in SQL instead of downloading millions of documents to the client and computing them there.
 
 ~~~sql
 SELECT status, COUNT(*) AS order_count, SUM(amount) AS revenue
@@ -603,77 +603,77 @@ ORDER BY revenue DESC
 LIMIT 20;
 ~~~
 
-### 13.4. Chọn định dạng phù hợp
+### 13.4. Choose the Right Format
 
-- Dùng JSON cho ứng dụng cần đọc cấu trúc và cursor trong body.
-- Dùng CSV khi xuất file, nhưng nhớ lấy cursor từ HTTP header.
-- Dùng columnar: true khi client xử lý theo cột và format hỗ trợ.
-- Dùng CBOR hoặc Smile khi cả hai đầu hỗ trợ định dạng nhị phân và cần giảm overhead văn bản.
+- Use JSON for applications needing structured parsing and body cursors.
+- Use CSV for file exports, remembering to read the cursor from the HTTP header.
+- Use `columnar: true` when the client processes column-wise and the format supports it.
+- Use CBOR or Smile when both ends support binary formats and want to reduce text overhead.
 
-### 13.5. Kiểm soát tải export
+### 13.5. Control Export Load
 
-Một dashboard có thể tạo nhiều truy vấn lớn cùng lúc. Đặt giới hạn đồng thời ở tầng ứng dụng, giới hạn số dòng export, page size, thời gian chạy và số lần retry. Dùng hàng đợi hoặc job nền cho tác vụ export dài; tránh giữ HTTP request người dùng mở trong nhiều phút.
+A dashboard can trigger multiple large queries simultaneously. Enforce concurrency limits at the application layer, along with limits on export row count, page size, execution time, and retry counts. Use queues or background jobs for long export tasks; avoid keeping user HTTP requests open for several minutes.
 
-## 14. Bảo mật SQL API
+## 14. Securing the SQL API
 
-SQL API yêu cầu quyền read trên index được truy vấn. Tài khoản dành cho báo cáo nên chỉ được đọc các index cần thiết.
+The SQL API requires `read` privileges on the queried indices. Accounts intended for reporting should only be allowed to read the necessary indices.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng role chỉ có read và giới hạn index pattern.
-- Dùng API key hoặc user riêng cho từng ứng dụng tích hợp.
-- Dùng bind parameters thay cho ghép chuỗi SQL.
-- Allowlist index, field và loại truy vấn ở tầng ứng dụng.
-- Không cho người dùng nhập tự do tên index hoặc câu lệnh SQL tùy ý nếu họ không phải người vận hành tin cậy.
-- Giới hạn page size, số dòng, timeout và số truy vấn đồng thời.
-- Kiểm tra DLS/FLS nếu ứng dụng cần giới hạn dữ liệu theo tenant hoặc vai trò.
-- Bảo vệ cursor và async search ID khỏi log hoặc URL công khai.
+- Use read-only roles scoped to specific index patterns.
+- Use dedicated API keys or users per integrating application.
+- Use bind parameters instead of SQL string concatenation.
+- Allowlist indices, fields, and query types at the application layer.
+- Do not allow untrusted users to enter arbitrary index names or arbitrary SQL statements.
+- Limit page size, row counts, timeouts, and concurrent queries.
+- Check DLS/FLS if the application needs to restrict data by tenant or role.
+- Protect cursors and async search IDs from public logs or URLs.
 
-SQL là giao diện truy vấn; quyền thực tế vẫn dựa trên Elasticsearch security. Không cấp cluster privilege rộng chỉ để một ứng dụng chạy được câu SELECT.
+SQL is a query interface; actual permissions still rely on Elasticsearch security. Never grant broad cluster privileges just so an application can run a `SELECT` statement.
 
-## 15. Tích hợp với JDBC và ODBC
+## 15. Integrating with JDBC and ODBC
 
-Ngoài REST API, Elasticsearch cung cấp JDBC và ODBC driver để công cụ BI kết nối bằng giao thức SQL quen thuộc.
+Beyond the REST API, Elasticsearch provides JDBC and ODBC drivers so BI tools can connect using familiar SQL protocols.
 
-Một số điểm cần kiểm tra khi cấu hình:
+Points to check during configuration:
 
-- Driver version phải tương thích với phiên bản Elasticsearch.
-- Endpoint và chứng chỉ TLS phải được cấu hình đúng.
-- User/API key cần privilege read trên index.
-- Query timeout phù hợp với thời gian báo cáo.
-- Page size phù hợp với kích thước dòng.
-- Page length (MB) đủ cho response lớn nhưng không quá cao.
-- Varchar limit không làm cắt chuỗi quan trọng.
+- Driver version must be compatible with the Elasticsearch version.
+- Endpoint and TLS certificates must be configured correctly.
+- User/API key needs `read` privilege on the indices.
+- Query timeout matches report execution duration.
+- Page size matches row payload size.
+- Page length (MB) is large enough for large responses without being excessive.
+- Varchar limit does not truncate important strings.
 
-Nếu báo cáo bị thiếu dòng, phân biệt lỗi ở SQL REST API, driver và giao diện BI. Hãy thử cùng câu truy vấn qua REST với JSON và cursor để xác định giới hạn xuất phát từ đâu.
+If a report is missing rows, distinguish among errors in the SQL REST API, the driver, and the BI UI. Test the same query via REST with JSON and cursors to pinpoint where the limit originates.
 
-## 16. Bài thực hành: xuất báo cáo đơn hàng theo cursor
+## 16. Hands-On Lab: Exporting an Order Report Using Cursors
 
-### Mục tiêu
+### Objective
 
-Chạy một truy vấn SQL trả nhiều trang, lưu kết quả từng trang, xử lý cursor cuối cùng và kiểm tra hành vi khi hủy export giữa chừng.
+Run an SQL query returning multiple pages, save each page's results, handle the final cursor, and verify behavior when cancelling an export midway.
 
-### Chuẩn bị
+### Prerequisites
 
-- Elasticsearch có index orders với order_id, customer_id, status, amount và created_at.
-- Tài khoản chỉ có quyền đọc index orders.
-- Công cụ gọi REST API như Kibana Console hoặc curl.
-- Bộ dữ liệu có nhiều hơn một trang kết quả.
+- Elasticsearch with an `orders` index containing `order_id`, `customer_id`, `status`, `amount`, and `created_at`.
+- An account with read-only privileges on the `orders` index.
+- A tool for calling the REST API, such as Kibana Console or curl.
+- A dataset larger than one result page.
 
-### Các bước thực hiện
+### Steps
 
-1. Dùng DESCRIBE orders để kiểm tra field và kiểu dữ liệu.
-2. Chạy truy vấn tổng hợp trạng thái với GROUP BY và LIMIT.
-3. Chạy truy vấn chi tiết có LIMIT đủ lớn và fetch_size nhỏ, ví dụ 100.
-4. Lưu columns từ response đầu tiên.
-5. Gửi cursor để lấy trang thứ hai và các trang tiếp theo.
-6. Ghi từng trang vào file hoặc sink thay vì giữ toàn bộ kết quả trong RAM.
-7. Tiếp tục đến khi response không còn cursor.
-8. Chạy lại thử nghiệm và đóng cursor giữa chừng bằng /_sql/close.
-9. Thử format CSV và đọc cursor từ HTTP header.
-10. Đo thời gian, số request, byte response và bộ nhớ client với các fetch_size khác nhau.
+1. Use `DESCRIBE orders` to inspect fields and data types.
+2. Run a status summary query with `GROUP BY` and `LIMIT`.
+3. Run a detail query with a sufficiently large `LIMIT` and a small `fetch_size`, such as 100.
+4. Save `columns` from the first response.
+5. Send the `cursor` to fetch the second and subsequent pages.
+6. Write each page to a file or sink instead of holding all results in RAM.
+7. Continue until the response no longer contains a `cursor`.
+8. Repeat the test and close the cursor midway using `/_sql/close`.
+9. Try the CSV format and read the cursor from the HTTP header.
+10. Measure latency, request count, response bytes, and client memory across different `fetch_size` values.
 
-### Truy vấn mẫu
+### Sample Query
 
 ~~~http
 POST /_sql?format=json
@@ -685,64 +685,64 @@ POST /_sql?format=json
 }
 ~~~
 
-### Kết quả cần xác nhận
+### Verification Criteria
 
-- Client nhận đúng metadata cột ở trang đầu.
-- Mỗi trang tiếp theo được lấy bằng cursor mới nhất.
-- Tổng số dòng xử lý khớp với kết quả truy vấn trong cùng điều kiện.
-- Trang cuối không còn cursor.
-- Khi hủy giữa chừng, cursor được đóng.
-- CSV cursor được đọc từ header thay vì body.
-- Page size lớn hơn làm giảm số request nhưng tăng byte mỗi response.
+- The client correctly receives column metadata on the first page.
+- Each subsequent page is fetched using the latest cursor.
+- Total processed rows match the query result under the same conditions.
+- The last page contains no cursor.
+- When cancelled midway, the cursor is closed.
+- The CSV cursor is read from the header rather than the body.
+- Larger page sizes reduce request count while increasing bytes per response.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Chỉ nhận được 1.000 dòng | Client chưa tiếp tục bằng cursor hoặc fetch_size đang là mặc định | Đọc cursor và lặp đến trang cuối |
-| Response CSV không có cursor trong body | Cursor nằm trong HTTP header Cursor | Đọc header và gửi cursor ở request kế |
-| Cursor hết hạn | Client xử lý trang quá lâu hoặc bỏ lỡ page_timeout | Giảm thời gian xử lý trang, tăng page_timeout hợp lý hoặc chia truy vấn |
-| No cursor found hoặc cursor không hợp lệ | Token cũ, hết hạn hoặc bị sửa | Chạy lại truy vấn và giữ nguyên cursor mới nhất |
-| Field trả về nhiều giá trị gây lỗi | SQL không xử lý array theo cách ứng dụng mong đợi | Kiểm tra mapping; chỉ bật leniency khi chấp nhận lấy phần tử đầu |
-| GROUP BY ... ORDER BY aggregate thất bại | Vượt ngưỡng nhóm/sắp xếp hoặc dùng biểu thức không hỗ trợ | Thêm LIMIT, giảm cardinality và đơn giản hóa biểu thức |
-| Báo cáo thiếu một số shard | Shard timeout/failure và partial results | Kiểm tra allow_partial_search_results, shard health và is_partial |
-| Truy vấn bị timeout | Filter rộng, aggregate lớn hoặc cluster thiếu tài nguyên | Dùng Translate API, thu hẹp điều kiện và tối ưu mapping |
-| Ứng dụng hiển thị ít dòng hơn REST API | Driver page size, page length hoặc giao diện có giới hạn | Kiểm tra JDBC/ODBC và cấu hình ứng dụng |
-| Chuỗi bị cắt khi dùng ODBC | Varchar limit của driver thấp | Điều chỉnh driver limit và xác nhận kích thước response |
-| Async search không lấy được kết quả | ID hết hạn hoặc không đúng user gửi truy vấn | Kiểm tra keep_alive, identity và trạng thái async |
+| Only 1,000 rows received | Client did not continue with cursor or `fetch_size` is at default | Read the cursor and loop until the last page |
+| CSV response has no cursor in body | Cursor is in the HTTP `Cursor` header | Read the header and send the cursor in the next request |
+| Cursor expired | Client processed a page too slowly or missed `page_timeout` | Reduce page processing time, raise `page_timeout` reasonably, or split the query |
+| No cursor found or invalid cursor | Stale, expired, or modified token | Re-run the query and preserve the latest cursor intact |
+| Multi-valued field causes error | SQL does not handle arrays the way the app expects | Check mapping; enable leniency only if taking the first element is acceptable |
+| GROUP BY ... ORDER BY aggregate fails | Exceeded group/sort threshold or used unsupported expression | Add `LIMIT`, reduce cardinality, and simplify expressions |
+| Report missing some shards | Shard timeout/failure and partial results | Check `allow_partial_search_results`, shard health, and `is_partial` |
+| Query times out | Broad filter, huge aggregation, or under-resourced cluster | Use Translate API, narrow conditions, and optimize mappings |
+| App shows fewer rows than REST API | Driver page size, page length, or UI has limits | Check JDBC/ODBC and application configuration |
+| Strings truncated via ODBC | Low driver varchar limit | Adjust driver limit and verify response size |
+| Async search fails to retrieve results | Expired ID or wrong user querying | Check `keep_alive`, identity, and async status |
 
-## 18. Checklist đưa vào vận hành
+## 18. Production Readiness Checklist
 
-- [ ] Đã xác định Elasticsearch SQL hay ES|QL đang được sử dụng.
-- [ ] Đã kiểm tra mapping và kiểu dữ liệu bằng metadata API.
-- [ ] Câu SQL dùng bind parameters cho giá trị đầu vào.
-- [ ] Chỉ chọn field cần thiết, có filter và LIMIT phù hợp.
-- [ ] fetch_size được chọn theo kích thước response thực tế.
-- [ ] Client xử lý cursor cho tới khi hết trang.
-- [ ] Cursor được đóng khi tác vụ bị hủy hoặc lỗi.
-- [ ] Client CSV/TSV/TXT đọc cursor từ HTTP header.
-- [ ] page_timeout, request_timeout và keep_alive được hiểu đúng mục đích.
-- [ ] Async search kiểm tra cả is_running và is_partial.
-- [ ] Các giới hạn aggregation, nested, array và query length đã được đánh giá.
-- [ ] JDBC/ODBC page size và page length phù hợp với workload.
-- [ ] Role/API key chỉ có quyền đọc cần thiết.
-- [ ] Có giới hạn số export đồng thời, thời gian chạy và tổng số dòng.
-- [ ] Có dashboard theo dõi lỗi, timeout, dung lượng response và thời gian truy vấn.
+- [ ] Identified whether Elasticsearch SQL or ES|QL is being used.
+- [ ] Verified mappings and data types via metadata APIs.
+- [ ] SQL queries use bind parameters for input values.
+- [ ] Selects only required fields, with appropriate filters and `LIMIT`.
+- [ ] `fetch_size` chosen based on actual response sizes.
+- [ ] Client handles cursors until all pages are exhausted.
+- [ ] Cursor is closed when tasks are cancelled or fail.
+- [ ] CSV/TSV/TXT clients read the cursor from the HTTP header.
+- [ ] `page_timeout`, `request_timeout`, and `keep_alive` are properly understood.
+- [ ] Async searches check both `is_running` and `is_partial`.
+- [ ] Aggregation, nested, array, and query length limits have been evaluated.
+- [ ] JDBC/ODBC page size and page length suit the workload.
+- [ ] Role/API key has only necessary read privileges.
+- [ ] Limits set on concurrent exports, execution duration, and total rows.
+- [ ] Dashboard monitors errors, timeouts, response size, and query latency.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Elasticsearch SQL overview](https://www.elastic.co/docs/reference/query-languages/sql) — tổng quan SQL, REST, JDBC, ODBC và ngôn ngữ.
-- [SQL REST API overview](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-overview) — gửi truy vấn SQL qua REST.
-- [Paginating through a large response](https://www.elastic.co/docs/reference/query-languages/sql/sql-pagination) — lấy trang kế bằng cursor và đóng cursor.
-- [SQL response data formats](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-format) — JSON, CSV, TSV, TXT, YAML và định dạng nhị phân.
-- [Passing parameters to a query](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-params) — placeholder và bind parameters.
-- [Filtering using Elasticsearch Query DSL](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-filtering) — kết hợp Query DSL filter.
-- [Run an async SQL search](https://www.elastic.co/docs/reference/query-languages/sql/sql-async) — truy vấn bất đồng bộ và lưu kết quả.
-- [SQL limitations](https://www.elastic.co/docs/reference/query-languages/sql/sql-limitations) — giới hạn nested, array, aggregation và query.
-- [Get SQL search results API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-sql-query) — tham số REST, fetch size, timeout và response.
-- [Clear an SQL search cursor API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-sql-clear-cursor) — giải phóng cursor.
-- [SQL Translate API](https://www.elastic.co/docs/reference/query-languages/sql/sql-translate) — xem Query DSL được sinh ra từ SQL.
-- [SQL JDBC driver](https://www.elastic.co/docs/reference/query-languages/sql/sql-jdbc) — kết nối qua JDBC.
-- [SQL ODBC setup](https://www.elastic.co/docs/reference/query-languages/sql/sql-odbc-setup) — cấu hình ODBC và giới hạn page.
+- [Elasticsearch SQL overview](https://www.elastic.co/docs/reference/query-languages/sql) — overview of SQL, REST, JDBC, ODBC, and the language.
+- [SQL REST API overview](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-overview) — sending SQL queries via REST.
+- [Paginating through a large response](https://www.elastic.co/docs/reference/query-languages/sql/sql-pagination) — fetching next pages with cursors and closing cursors.
+- [SQL response data formats](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-format) — JSON, CSV, TSV, TXT, YAML, and binary formats.
+- [Passing parameters to a query](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-params) — placeholders and bind parameters.
+- [Filtering using Elasticsearch Query DSL](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-filtering) — combining Query DSL filters.
+- [Run an async SQL search](https://www.elastic.co/docs/reference/query-languages/sql/sql-async) — asynchronous queries and saving results.
+- [SQL limitations](https://www.elastic.co/docs/reference/query-languages/sql/sql-limitations) — nested, array, aggregation, and query limits.
+- [Get SQL search results API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-sql-query) — REST parameters, fetch size, timeouts, and responses.
+- [Clear an SQL search cursor API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-sql-clear-cursor) — releasing cursors.
+- [SQL Translate API](https://www.elastic.co/docs/reference/query-languages/sql/sql-translate) — inspecting Query DSL generated from SQL.
+- [SQL JDBC driver](https://www.elastic.co/docs/reference/query-languages/sql/sql-jdbc) — connecting via JDBC.
+- [SQL ODBC setup](https://www.elastic.co/docs/reference/query-languages/sql/sql-odbc-setup) — configuring ODBC and page limits.
 
-API và giới hạn có thể thay đổi theo phiên bản Elasticsearch hoặc driver. Trước khi thay đổi cấu hình production, hãy kiểm tra tài liệu đúng phiên bản và đo lại bằng dữ liệu có kích thước đại diện.
+APIs and limits may change across Elasticsearch or driver versions. Before changing production settings, check the documentation for your exact version and re-benchmark with representative data sizes.

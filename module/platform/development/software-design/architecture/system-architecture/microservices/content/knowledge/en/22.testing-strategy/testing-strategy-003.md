@@ -1,24 +1,24 @@
-# Kiểm thử hợp đồng do bên sử dụng định hướng
+# Consumer-Driven Contract Testing
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Chiến lược kiểm thử.  
-> **Trọng tâm:** Consumer-Driven Contract Testing (CDC) giúp các dịch vụ phát triển, kiểm thử và triển khai tương đối độc lập bằng cách xác minh rằng phía cung cấp API vẫn đáp ứng những tương tác mà bên sử dụng thực sự cần.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Testing Strategy.  
+> **Focus:** Consumer-Driven Contract Testing (CDC) enables services to be developed, tested, and deployed relatively independently by verifying that API providers still satisfy the interactions consumers actually need.
 
-## 1. Bài toán trong microservices
+## 1. The Problem in Microservices
 
-Giả sử hệ thống bán hàng có ba dịch vụ:
+Suppose an e-commerce system has three services:
 
-- **Order Service** nhận yêu cầu tạo đơn và cần kiểm tra tồn kho.
-- **Inventory Service** cung cấp API kiểm tra sản phẩm và số lượng còn lại.
-- **Notification Service** tiêu thụ sự kiện đơn hàng đã tạo để gửi thông báo.
+- **Order Service** receives order creation requests and needs to check stock.
+- **Inventory Service** provides an API to check products and available quantities.
+- **Notification Service** consumes order-created events to send notifications.
 
-Order gọi Inventory qua HTTP:
+Order calls Inventory over HTTP:
 
 ~~~http
 GET /api/inventory/BOOK-101 HTTP/1.1
 Accept: application/json
 ~~~
 
-Order chỉ cần một phần nhỏ trong response của Inventory:
+Order only needs a small portion of Inventory's response:
 
 ~~~json
 {
@@ -29,139 +29,139 @@ Order chỉ cần một phần nhỏ trong response của Inventory:
 }
 ~~~
 
-Trong code Order, hai trường **sku** và **available** là thiết yếu. Một ngày, nhóm Inventory đổi tên **available** thành **availableQuantity**. Các unit test của hai dịch vụ vẫn có thể xanh vì mỗi nhóm chỉ kiểm thử code của mình. Sau khi triển khai, Order không đọc được số lượng tồn kho và không tạo đơn được.
+In Order's code, the two fields **sku** and **available** are essential. One day, the Inventory team renames **available** to **availableQuantity**. Unit tests for both services can still stay green because each team only tests its own code. After deployment, Order fails to read stock quantities and cannot create orders.
 
-Nếu dựa chủ yếu vào end-to-end test trên toàn bộ hệ thống, đội phát triển phải khởi động nhiều service, database và môi trường tích hợp; test có thể chậm, không ổn định, tốn công thiết lập dữ liệu và chỉ phát hiện sự cố muộn.
+If relying mainly on end-to-end tests across the whole system, development teams must spin up multiple services, databases, and integration environments; tests can be slow, unstable, costly to set up data for, and only catch issues late.
 
-**Consumer-Driven Contract Testing** cho phép Order mô tả chính xác yêu cầu mà nó dựa vào từ Inventory. Inventory chạy verification để chứng minh bản triển khai mới còn đáp ứng các yêu cầu đó trước khi phát hành.
+**Consumer-Driven Contract Testing** lets Order specify the exact requirements it relies on from Inventory. Inventory runs verification to prove a new release still satisfies those requirements before shipping.
 
-**Ý tưởng chính:** Consumer phát biểu “Tôi gọi như thế này và cần provider trả như thế kia”; provider chứng minh “Tôi vẫn có khả năng đáp ứng tương tác đó”.
+**Core idea:** The consumer states "I call like this and need the provider to respond like that"; the provider proves "I am still capable of fulfilling that interaction."
 
-## 2. Định nghĩa: Consumer, Provider và Contract
+## 2. Definitions: Consumer, Provider, and Contract
 
-Trong một tương tác giữa hai microservice:
+In an interaction between two microservices:
 
-- **Consumer:** ứng dụng sử dụng dữ liệu, API hoặc sự kiện từ dịch vụ khác. Ở ví dụ trên, Order là consumer của Inventory.
-- **Provider:** dịch vụ cung cấp dữ liệu/API hoặc sinh ra message. Inventory là provider.
-- **Contract:** tập hợp kỳ vọng có thể kiểm thử tại ranh giới giao tiếp giữa consumer và provider.
-- **Consumer test:** kiểm tra code consumer hoạt động đúng khi nhận response/message thỏa contract, thường bằng mock server hoặc message fixture sinh từ contract.
-- **Provider verification:** chạy tương tác contract với provider thật trong một môi trường test có kiểm soát, rồi xác nhận provider đáp ứng kỳ vọng.
-- **Contract artifact:** bản biểu diễn có thể chia sẻ/version hóa các tương tác kỳ vọng, ví dụ file Pact.
-- **Contract Broker/repository:** nơi các đội công bố contract, verification result và quan hệ giữa version, environment, deployment.
+- **Consumer:** the application using data, an API, or events from another service. In the example above, Order is Inventory's consumer.
+- **Provider:** the service supplying data/API or producing messages. Inventory is the provider.
+- **Contract:** a set of testable expectations at the communication boundary between consumer and provider.
+- **Consumer test:** checks that consumer code works properly when receiving responses/messages satisfying the contract, typically using a mock server or message fixtures generated from the contract.
+- **Provider verification:** replays contract interactions against the real provider in a controlled test environment and confirms the provider meets expectations.
+- **Contract artifact:** a shareable/versioned representation of expected interactions, e.g., a Pact file.
+- **Contract Broker/repository:** where teams publish contracts, verification results, and relationships across versions, environments, and deployments.
 
-Các vai trò tương đối theo từng tương tác. Order là **consumer** khi gọi Inventory nhưng có thể là **provider** khi xuất API cho Web BFF hoặc phát sự kiện **OrderCreated** cho Notification.
+Roles are relative per interaction. Order is a **consumer** when calling Inventory, yet can be a **provider** when exposing an API to the Web BFF or emitting **OrderCreated** events to Notification.
 
-Cùng một provider có thể phục vụ nhiều consumer. Mỗi consumer có thể cần các trường hoặc hành vi khác nhau. Vì vậy việc “provider test pass” chưa đủ nếu provider test không biết yêu cầu của những consumer đang chạy.
+One provider can serve multiple consumers. Each consumer may require different fields or behaviors. Therefore, "provider tests pass" is not enough if provider tests do not know the requirements of active consumers.
 
 ~~~mermaid
 flowchart LR
-    O[Order Service Consumer] -->|Tạo contract| P[Pact artifact]
-    P -->|Công bố| B[Contract Broker]
-    B -->|Hợp đồng cần xác minh| V[Provider verification]
+    O[Order Service Consumer] -->|Create contract| P[Pact artifact]
+    P -->|Publish| B[Contract Broker]
+    B -->|Contracts to verify| V[Provider verification]
     I[Inventory Service Provider] --> V
-    V -->|Kết quả theo version| B
+    V -->|Versioned results| B
     B --> G{Compatible to deploy?}
     G -->|Yes| D[Deploy]
-    G -->|No / Unknown| H[Giữ bản phát hành]
+    G -->|No / Unknown| H[Hold release]
 ~~~
 
-Các thành phần có thể được hiện thực khác nhau tùy công cụ; đây là mô hình khái niệm, không phải kiến trúc bắt buộc.
+Components may be implemented differently depending on tooling; this is a conceptual model, not a mandatory architecture.
 
-## 3. “Do bên sử dụng định hướng” nghĩa là gì?
+## 3. What Does "Consumer-Driven" Mean?
 
-**Consumer-driven** chỉ ra ai xác định kỳ vọng quan trọng của một interaction: **những ứng dụng thực tế đang dùng API**.
+**Consumer-driven** specifies who defines the critical expectations of an interaction: **the applications actually using the API**.
 
-Thay vì provider tạo bộ kiểm tra khổng lồ cho mọi trường và yêu cầu tất cả client phải khớp toàn bộ response, consumer khai báo những gì mình dùng. Với Order, có thể là:
+Instead of a provider building a massive test suite for every field and forcing all clients to match the entire response, each consumer declares what it uses. For Order, that might be:
 
-- Gửi **GET /api/inventory/{sku}**.
-- Gửi hoặc nhận các header liên quan tới protocol đã thỏa thuận.
-- Khi SKU tồn tại, nhận HTTP **200**.
-- Trong body có **sku** là chuỗi và **available** là số nguyên.
-- Khi SKU không tồn tại, nhận một contract lỗi được thống nhất, ví dụ HTTP **404** và error code rõ ràng.
+- Send **GET /api/inventory/{sku}**.
+- Send or receive protocol-related headers as agreed.
+- When the SKU exists, receive HTTP **200**.
+- In the body, **sku** is a string and **available** is an integer.
+- When the SKU does not exist, receive an agreed error contract, e.g., HTTP **404** and a clear error code.
 
-Nếu provider thêm trường **warehouseZone** mà Order không dùng, contract của Order thường vẫn pass. Nếu provider bỏ **available**, verification thất bại vì thay đổi ảnh hưởng đến nhu cầu thật.
+If the provider adds a **warehouseZone** field that Order does not use, Order's contract usually still passes. If the provider drops **available**, verification fails because the change affects a real need.
 
-Điều đó tạo sự cân bằng:
+This creates a balance:
 
-1. **Consumer có tiếng nói** về các điều kiện nó thật sự dựa vào.
-2. **Provider có tự do tiến hóa** những chi tiết không bị consumer sử dụng.
-3. **Cả hai cùng thấy bằng chứng tương thích** theo version thay vì trao đổi bằng lời hoặc giả định.
+1. **Consumers have a voice** regarding the conditions they genuinely rely on.
+2. **Providers have freedom to evolve** details unused by consumers.
+3. **Both see compatibility evidence** by version rather than relying on verbal agreements or assumptions.
 
-Consumer không được viết contract tùy ý để ép provider triển khai một khả năng chưa được thống nhất. Contract vẫn là **thỏa thuận giữa các nhóm** về endpoint, trạng thái, trường dữ liệu và chính sách lỗi.
+A consumer must not write arbitrary contracts to force a provider to implement an unagreed capability. A contract remains an **agreement between teams** on endpoints, statuses, data fields, and error policies.
 
-## 4. CDC khác gì với các loại kiểm thử khác?
+## 4. How Does CDC Differ from Other Test Types?
 
-| Loại kiểm thử | Câu hỏi chính | Đặc điểm | Giới hạn |
+| Test Type | Primary Question | Characteristics | Limitations |
 | --- | --- | --- | --- |
-| **Unit test** | Hàm/lớp xử lý logic đúng không? | Nhanh, cô lập implementation | Không chứng minh API giữa hai service tương thích |
-| **Component/service test** | Service có hoạt động với dependency giả lập và database test không? | Kiểm tra phạm vi rộng hơn unit | Stub có thể khác provider thực |
-| **Consumer contract test** | Consumer có gửi request và xử lý response theo kỳ vọng không? | Ghi lại tương tác mà client code sử dụng | Một mình consumer test không xác minh provider thực |
-| **Provider contract verification** | Provider có thỏa các tương tác đã công bố không? | Phát hiện thay đổi API làm gãy consumer | Không đo đầy đủ toàn bộ business flow |
-| **Integration test** | Các thành phần thực kết nối và phối hợp được không? | Thử network, DB, security hoặc middleware thật | Chậm/phức tạp hơn test cô lập |
-| **End-to-end test** | Luồng người dùng xuyên nhiều service có thành công không? | Kiểm tra hành vi tổng thể | Khó tìm nguyên nhân, tốn công chuẩn bị môi trường |
-| **Performance/security test** | SLO, tải, phân quyền và bảo vệ có đúng không? | Đánh giá các thuộc tính phi chức năng | CDC không thay thế những kiểm tra này |
+| **Unit test** | Does the function/class handle logic right? | Fast, implementation-isolated | Does not prove API compatibility between two services |
+| **Component/service test** | Does the service work with simulated dependencies and a test database? | Tests wider scope than unit | Stubs can diverge from real providers |
+| **Consumer contract test** | Does the consumer send requests and handle responses per expectations? | Records interactions used by client code | Consumer tests alone do not verify the real provider |
+| **Provider contract verification** | Does the provider satisfy published interactions? | Detects API changes breaking consumers | Does not fully validate entire business flows |
+| **Integration test** | Can real components connect and coordinate? | Exercises real network, DB, security, or middleware | Slower/more complex than isolated tests |
+| **End-to-end test** | Does a user flow across multiple services succeed? | Checks overall behavior | Hard to locate root cause, costly environment setup |
+| **Performance/security test** | Are SLOs, load, authorization, and protections right? | Evaluates non-functional attributes | CDC does not replace these checks |
 
-CDC được dùng **bổ trợ**, không xóa sạch integration hoặc end-to-end test. Một contract HTTP pass chỉ chứng minh giao thức tại boundary; nó không đảm bảo hệ thống giữ tồn kho nhất quán khi nhiều order cùng chạy, không đảm bảo p99 latency, không chứng minh dữ liệu customer không bị truy cập sai quyền.
+CDC is **complementary**, not eliminating integration or end-to-end tests. A passing HTTP contract only proves protocol conformance at the boundary; it does not ensure consistent inventory holds under concurrent orders, guarantee p99 latency, or prove customer data is protected against unauthorized access.
 
-Trong chiến lược kiểm thử microservices, có thể dùng nhiều unit/component/contract test chạy thường xuyên và một tập nhỏ end-to-end test cho luồng quan trọng, cùng các bài security, performance và resilience theo nhu cầu.
+In a microservices testing strategy, you can run many unit/component/contract tests frequently alongside a small set of end-to-end tests for critical flows, plus security, performance, and resilience tests as needed.
 
-## 5. Contract chứa những gì?
+## 5. What Does a Contract Contain?
 
-Với HTTP API, một interaction contract thường có:
+For an HTTP API, an interaction contract typically includes:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Element | Example | Meaning |
 | --- | --- | --- |
-| **Provider state** | “SKU BOOK-101 tồn tại và còn 3 sản phẩm” | Điều kiện dữ liệu trước khi verify |
-| **Request method** | GET | Consumer thực sự sử dụng phương thức nào |
-| **Path/query** | /api/inventory/BOOK-101 | Địa chỉ và tham số được gửi |
-| **Headers cần thiết** | Accept: application/json | Điều kiện protocol mà consumer phụ thuộc |
-| **Request body** | JSON tạo reservation | Cấu trúc lệnh gửi sang provider |
-| **Response status** | 200 hoặc 404 | Cách consumer phân nhánh thành công/thất bại |
-| **Response headers** | Content-Type | Thông tin consumer cần để parse |
-| **Response body matchers** | sku là string, available là integer | Shape và type thực sự sử dụng |
-| **Interaction description** | “Read stock for existing SKU” | Mục đích dễ hiểu khi gặp lỗi |
-| **Contract version** | Commit SHA/version của consumer | Contract thuộc bản consumer nào |
+| **Provider state** | "SKU BOOK-101 exists and has 3 items" | Data precondition prior to verification |
+| **Request method** | GET | Which method the consumer actually uses |
+| **Path/query** | /api/inventory/BOOK-101 | Address and parameters sent |
+| **Required headers** | Accept: application/json | Protocol conditions the consumer depends on |
+| **Request body** | JSON creating a reservation | Command structure sent to the provider |
+| **Response status** | 200 or 404 | How the consumer branches on success/failure |
+| **Response headers** | Content-Type | Information the consumer needs to parse |
+| **Response body matchers** | sku is string, available is integer | Shapes and types actually used |
+| **Interaction description** | "Read stock for existing SKU" | Clear purpose when debugging failures |
+| **Contract version** | Consumer commit SHA/version | Which consumer version the contract belongs to |
 
-Với message/event contract, hình dạng có thể gồm **message body**, metadata, content type, schema version, key/headers và điều kiện sinh message. Cơ chế verify sẽ khác HTTP vì consumer không trực tiếp gọi endpoint đồng bộ.
+For message/event contracts, the structure may include **message body**, metadata, content type, schema version, keys/headers, and conditions producing the message. Verification mechanics differ from HTTP because the consumer does not directly call a synchronous endpoint.
 
-### 5.1. Kỳ vọng nên đủ chặt và đủ linh hoạt
+### 5.1. Expectations should be strict enough and flexible enough
 
-**Quá chặt:** yêu cầu response có đúng mọi trường của provider, timestamp cố định, thứ tự property JSON cố định hoặc request ID cố định. Như vậy thay đổi không ảnh hưởng consumer cũng làm test fail.
+**Too strict:** requiring the response to contain every provider field, fixed timestamps, fixed JSON property ordering, or fixed request IDs. Then changes that do not affect the consumer still break tests.
 
-**Quá lỏng:** chỉ kiểm tra HTTP 200 hoặc JSON là object bất kỳ. Lúc đó provider có thể xóa trường quan trọng mà contract vẫn pass.
+**Too loose:** checking only HTTP 200 or that JSON is an arbitrary object. Then the provider could delete critical fields while contracts still pass.
 
-Ví dụ matcher hợp lý: **sku** là chuỗi theo định dạng SKU, **available** là số nguyên không âm, **status** thuộc tập giá trị mà consumer hiểu. Không nhất thiết assert **lastReconciledAt** nếu Order không dùng.
+Reasonable matcher examples: **sku** is a string matching the SKU format, **available** is a nonnegative integer, **status** belongs to a set of values the consumer understands. No need to assert **lastReconciledAt** if Order does not use it.
 
-Tuy nhiên một số giá trị **phải match chính xác** vì quyết định hành vi, ví dụ status code 404, error code **SKU_NOT_FOUND**, media type hoặc enum nghiệp vụ. Sự linh hoạt không được làm mất ý nghĩa contract.
+However, some values **must match exactly** because they drive control flow, such as status code 404, error code **SKU_NOT_FOUND**, media type, or business enums. Flexibility must never strip away the contract's meaning.
 
-## 6. Quy trình CDC từ góc nhìn Consumer
+## 6. CDC Workflow from the Consumer Perspective
 
-Giả sử nhóm Order đang viết client gọi Inventory. Luồng phát triển:
+Suppose the Order team is writing a client calling Inventory. Development flow:
 
-1. Thiết kế interaction từ **nhu cầu của Order**, gồm case thành công, không tìm thấy SKU và lỗi cần xử lý.
-2. Dùng công cụ hợp đồng như **Pact** định nghĩa request và response matcher.
-3. Chạy **consumer test** với mock server sinh từ contract.
-4. Kiểm tra client thật của Order parse và xử lý response đúng; không chỉ kiểm tra một hàm giả.
-5. Sinh **Pact artifact**, gắn với version/build của Order.
-6. Công bố artifact lên Broker hoặc kho được chọn.
-7. CI của Inventory lấy contract phù hợp và chạy **provider verification**.
-8. Kết quả verification được công bố cùng version provider.
-9. Trước khi triển khai, kiểm tra version consumer/provider chuẩn bị chạy có tương thích với nhau không.
+1. Design interactions from **Order's needs**, including success, SKU-not-found, and error cases to handle.
+2. Use a contract tool like **Pact** to define request and response matchers.
+3. Run **consumer tests** against a mock server generated from the contract.
+4. Verify Order's real client parses and handles responses properly; do not test only a dummy function.
+5. Generate the **Pact artifact**, tied to Order's version/build.
+6. Publish the artifact to the Broker or chosen repository.
+7. Inventory's CI fetches relevant contracts and runs **provider verification**.
+8. Verification results are published alongside the provider version.
+9. Before deployment, check whether the candidate consumer/provider versions are mutually compatible.
 
-Một consumer có thể phát triển trước khi provider triển khai xong endpoint mới. Test sẽ chứng minh consumer hợp lý đối với contract đã định nghĩa, nhưng **chỉ khi provider verification thành công** mới có bằng chứng rằng provider có thể phục vụ interaction đó.
+A consumer can develop before the provider finishes implementing a new endpoint. Tests prove the consumer is sound against the defined contract, though **only when provider verification succeeds** is there proof the provider can serve that interaction.
 
-## 7. Ví dụ xuyên suốt: Order gọi Inventory
+## 7. End-to-End Example: Order Calling Inventory
 
-### 7.1. Hợp đồng API được hai nhóm thống nhất
+### 7.1. API Contract Agreed Between Both Teams
 
-Provider công khai endpoint:
+Provider exposes endpoint:
 
 ~~~http
 GET /api/inventory/BOOK-101 HTTP/1.1
 Accept: application/json
 ~~~
 
-Response thành công:
+Success response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -173,7 +173,7 @@ Content-Type: application/json
 }
 ~~~
 
-Khi SKU không tồn tại:
+When SKU does not exist:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -185,13 +185,13 @@ Content-Type: application/json
 }
 ~~~
 
-Trong ứng dụng thật, trạng thái **không tìm thấy SKU** khác với **tồn kho bằng 0**. Nếu SKU có thật nhưng đã hết hàng, provider có thể trả 200 với available=0 theo contract đã thỏa thuận; không nên dùng 404 cho mọi trường hợp không có hàng.
+In real applications, **SKU not found** differs from **zero inventory**. If a SKU exists but is out of stock, the provider can return 200 with available=0 per agreed contract; avoid returning 404 for every out-of-stock case.
 
-Order cần xử lý cả nhánh **200** và **404**. Nếu chỉ định nghĩa contract thành công, provider có thể thay đổi response lỗi mà CI không phát hiện.
+Order must handle both **200** and **404** branches. Defining only the success contract allows the provider to change error responses without CI catching it.
 
-### 7.2. Client Java dùng RestClient
+### 7.2. Java Client Using RestClient
 
-Ví dụ sử dụng Spring Boot 3.x / Spring Framework 6.1+:
+Example using Spring Boot 3.x / Spring Framework 6.1+:
 
 ~~~java
 import org.springframework.web.client.RestClient;
@@ -216,13 +216,13 @@ public final class InventoryClient {
 }
 ~~~
 
-Đây là ví dụ tối giản để tập trung vào contract. Trong production cần cấu hình **timeout, TLS, authentication, client error mapping, tracing và bulkhead/retry policy** theo thiết kế hệ thống. Không dùng lại đoạn client đơn giản này như một bộ HTTP client production hoàn chỉnh.
+This is a minimal example focusing on the contract. In production, configure **timeouts, TLS, authentication, client error mapping, tracing, and bulkhead/retry policies** per system design. Do not reuse this simple snippet as a complete production HTTP client.
 
-Với Spring RestClient, lỗi 4xx/5xx theo mặc định được xử lý qua cơ chế status handler/exception; để kiểm thử 404 như một nhánh nghiệp vụ, cần triển khai mapping cụ thể của ứng dụng trước khi viết consumer test tương ứng.
+With Spring RestClient, 4xx/5xx errors are handled by default through status handlers/exceptions; to test 404 as a business branch, implement the application's specific mapping before writing the corresponding consumer test.
 
-### 7.3. Tạo consumer test với Pact JVM
+### 7.3. Writing a Consumer Test with Pact JVM
 
-Một minh họa theo kiểu API của **Pact JVM JUnit 5**. Tên package, annotation và cấu hình build có thể khác theo phiên bản Pact đang được sử dụng; giữ đồng nhất dependency Pact plugin và Pact JVM trong dự án.
+An illustration following the **Pact JVM JUnit 5** API style. Package names, annotations, and build configurations may differ depending on the Pact version in use; keep the Pact plugin and Pact JVM dependencies aligned in your project.
 
 ~~~java
 import au.com.dius.pact.consumer.MockServer;
@@ -276,56 +276,56 @@ class InventoryClientContractTest {
 }
 ~~~
 
-Điều quan trọng trong test:
+Key points in the test:
 
-- **@Pact** định nghĩa interaction do Order mong đợi.
-- **MockServer** nhận lời gọi thực từ InventoryClient và trả response của contract.
-- Test gọi **code client thực** của Order; nếu client gửi sai method/path hoặc không parse được body, test thất bại.
-- Provider state “SKU BOOK-101 has 3 items available” mô tả tiền điều kiện cho phía Inventory khi chạy provider verification; consumer mock server không yêu cầu database thật có dữ liệu này.
-- Sau khi consumer test pass, Pact artifact phản ánh tương tác và matchers được khai báo.
-- Trong ví dụ trên, body dùng giá trị cố định để dễ hiểu; contract thực nên khai báo **type matcher** cho dữ liệu thay đổi, nhưng vẫn giữ exact match cho các giá trị thực sự ràng buộc nghiệp vụ.
-- Đây là **một interaction thành công**. Cần thêm interaction/test cho các nhánh lỗi mà consumer thật sử dụng.
+- **@Pact** defines the interaction expected by Order.
+- **MockServer** receives real calls from InventoryClient and returns the contract's response.
+- The test calls Order's **real client code**; if the client sends the wrong method/path or fails to parse the body, the test fails.
+- Provider state "SKU BOOK-101 has 3 items available" describes the precondition for Inventory during provider verification; the consumer mock server does not require a real database with this data.
+- Once the consumer test passes, the Pact artifact reflects the declared interactions and matchers.
+- In the example above, the body uses fixed values for clarity; real contracts should declare **type matchers** for varying data while keeping exact matches for values carrying genuine business constraints.
+- This is **one success interaction**. Additional interactions/tests are needed for the error branches the consumer actually uses.
 
-Nếu test gọi trực tiếp MockServer bằng một HTTP request tự viết trong test nhưng **không đi qua InventoryClient production**, có nguy cơ contract test vẫn xanh trong khi code client thực gửi một request khác. Tốt nhất dùng đúng adapter outbound của application.
+If a test calls MockServer directly using a hand-crafted HTTP request inside the test **without going through the production InventoryClient**, the contract test might stay green while real client code sends a different request. Always go through the application's actual outbound adapter.
 
-### 7.4. Khai báo matcher thay vì đóng đinh tất cả dữ liệu
+### 7.4. Declaring Matchers Instead of Hardcoding All Data
 
-Ví dụ một contract response có thể mang ý nghĩa:
+An example response contract might mean:
 
 ~~~text
 Response HTTP 200
 Content-Type: application/json
 Body:
-  $.sku        -> string, ví dụ "BOOK-101"
-  $.available  -> integer >= 0, ví dụ 3
-Các trường response khác: không bị ràng buộc nếu consumer không dùng
+  $.sku        -> string, e.g. "BOOK-101"
+  $.available  -> integer >= 0, e.g. 3
+Other response fields: unconstrained if unused by consumer
 ~~~
 
-Pact cho phép mô tả kiểu, regex hoặc generator theo phiên bản thư viện. Ví dụ dữ liệu trong body chỉ giúp hình dung và sinh mock response; **matcher** mới là quy tắc provider verification áp dụng. Không nên coi mọi giá trị ví dụ là bất biến.
+Pact lets you describe types, regexes, or generators depending on library version. Example data in the body only illustrates and generates mock responses; **matchers** are the rules applied during provider verification. Do not treat every example value as immutable.
 
-Chọn matcher:
+Choosing matchers:
 
-- Với **available**, integer type hoặc miền giá trị phù hợp contract.
-- Với **sku**, định dạng SKU nếu ứng dụng thực sự dựa vào.
-- Với **currency**, giá trị enum chính xác nếu client chỉ hỗ trợ một tập hữu hạn.
-- Với **requestId** và timestamp do server tạo, thường không so sánh bằng một chuỗi cố định.
-- Với **error code**, match chính xác khi code điều khiển nhánh xử lý.
-- Với danh sách, chỉ ràng buộc shape, cardinality hoặc sort order khi consumer phụ thuộc.
+- For **available**, integer type or a contract-appropriate range.
+- For **sku**, SKU format if the application actually depends on it.
+- For **currency**, exact enum values if the client only supports a finite set.
+- For server-generated **requestId** and timestamps, generally avoid comparing against a fixed string.
+- For **error code**, exact match when code drives branching logic.
+- For lists, only constrain shape, cardinality, or sort order when the consumer depends on them.
 
-## 8. Provider verification: xác minh bằng service thật
+## 8. Provider Verification: Verifying with the Real Service
 
-Provider verification khác với chạy một mock server phía consumer. Đây là lúc **Inventory Service thật** phải trả response khớp contract dưới dữ liệu đã chuẩn bị.
+Provider verification differs from running a mock server on the consumer side. This is where the **real Inventory Service** must return responses matching the contract under prepared data.
 
-Các bước cơ bản:
+Basic steps:
 
-1. CI của Inventory tải những contract từ consumer/version liên quan.
-2. Khởi động Inventory Service ở chế độ test với dependency đã được kiểm soát.
-3. Thiết lập **provider state** cho từng interaction, ví dụ tạo SKU BOOK-101 còn 3 item.
-4. Công cụ contract gửi request trong contract đến provider thật.
-5. So sánh response theo status, header và body matcher.
-6. Lưu/report verification result với **provider version** và **consumer pact version**.
+1. Inventory's CI downloads contracts from relevant consumers/versions.
+2. Start Inventory Service in test mode with controlled dependencies.
+3. Set up **provider state** for each interaction, e.g., create SKU BOOK-101 with 3 items.
+4. The contract tool sends requests from the contract to the real provider.
+5. Compare responses against status, headers, and body matchers.
+6. Store/report verification results with **provider version** and **consumer pact version**.
 
-Ví dụ provider state:
+Provider state example:
 
 ~~~java
 import au.com.dius.pact.provider.junitsupport.State;
@@ -342,9 +342,9 @@ public class InventoryProviderStates {
 }
 ~~~
 
-**InventoryTestFixture** là fixture service giả định thuộc test source; ví dụ chưa bao gồm implementation. Trong hệ thống thật, provider-state callback cần được nối đúng vào lớp verification, transaction/data setup và cleanup. Chỉ báo state đã chuẩn bị khi database hoặc repository test thực sự đã ở trạng thái tương ứng.
+**InventoryTestFixture** is a hypothetical fixture service in test sources; the example omits its implementation. In real systems, provider-state callbacks must wire properly into the verification layer, transaction/data setup, and cleanup. Only report state ready when the test database or repository truly holds the corresponding state.
 
-Một cấu hình provider test JUnit 5 thường gồm ý tưởng:
+A JUnit 5 provider test configuration usually follows this idea:
 
 ~~~java
 import au.com.dius.pact.provider.junit5.HttpTestTarget;
@@ -379,43 +379,43 @@ class InventoryProviderContractTest {
 }
 ~~~
 
-Đoạn provider test trên minh họa **cấu trúc chạy verification**, chưa có hook provider-state hoặc fixture cụ thể. Có thể dùng **@PactBroker** hay cách tải Pact phù hợp CI thay cho **@PactFolder**. Test phải gắn class/state callback để setup SKU và dọn dữ liệu trước hoặc sau interaction. Tên package/import thay đổi theo Pact JVM version cần được đối chiếu khi triển khai thực.
+The provider test snippet demonstrates **the verification runner structure**, without specific provider-state hooks or fixtures. You can use **@PactBroker** or a CI-appropriate Pact loader instead of **@PactFolder**. The test must register state callback classes to seed the SKU and clean data before or after interactions. Package/import names vary across Pact JVM versions and should be checked during real implementation.
 
-**Điểm cần nhớ:** Nếu provider verification chỉ dùng một mock InventoryService khác thay cho ứng dụng thật, ta lại có hai mock đồng ý với nhau nhưng không xác minh implementation provider.
+**Point to remember:** if provider verification merely swaps in another mock InventoryService instead of the real application, you end up with two mocks agreeing with each other without verifying the provider implementation.
 
-## 9. Provider states và dữ liệu kiểm thử ổn định
+## 9. Provider States and Stable Test Data
 
-**Provider state** mô tả điều kiện cần để một tương tác xảy ra. Ví dụ:
+A **provider state** describes the preconditions needed for an interaction to happen. For example:
 
-- “SKU BOOK-101 has 3 items available”.
-- “SKU UNKNOWN-999 does not exist”.
-- “Reservation R-501 is already completed”.
-- “Authenticated tenant A owns order O-100”.
+- "SKU BOOK-101 has 3 items available".
+- "SKU UNKNOWN-999 does not exist".
+- "Reservation R-501 is already completed".
+- "Authenticated tenant A owns order O-100".
 
-Chúng không phải công thức “chạy tất cả migration và toàn bộ database production”. Test setup nên:
+They are not a recipe to "run all migrations and copy the whole production database." Test setup should be:
 
-- **Deterministic:** cùng state tạo ra cùng kết quả.
-- **Isolated:** interaction này không phụ thuộc dữ liệu của interaction khác.
-- **Fast:** dùng database test hoặc fixture tối thiểu khi phù hợp.
-- **Idempotent:** chạy lại state không gây trùng hoặc hỏng dữ liệu.
-- **Clean:** xóa/reset dữ liệu hoặc dùng transaction/container cách ly khi cần.
-- **Safe:** không gọi payment hoặc email thật từ provider test.
+- **Deterministic:** the same state yields the same result.
+- **Isolated:** one interaction does not depend on data from another interaction.
+- **Fast:** use a test database or minimal fixtures where appropriate.
+- **Idempotent:** re-running state setup does not create duplicates or corrupt data.
+- **Clean:** delete/reset data or use isolated transactions/containers as needed.
+- **Safe:** never trigger real payments or emails from provider tests.
 
-Nếu test dựa vào một database staging dùng chung rồi chờ SKU BOOK-101 “có sẵn”, test có thể fail ngẫu nhiên khi dữ liệu thay đổi; đó là vấn đề fixture chứ không chắc là contract break.
+If a test relies on a shared staging database expecting SKU BOOK-101 "to exist," tests can fail randomly when data changes; that is a fixture problem, not necessarily a contract break.
 
-### 9.1. State có tham số
+### 9.1. Parameterized State
 
-Một contract có thể dùng state có tham số như **sku=BOOK-101** và **quantity=3**, nếu công cụ hỗ trợ. Đối với provider thật, callback phải validate tham số và tạo dữ liệu. Tránh xây một bộ fake phức tạp khiến test state không phản ánh các tiền điều kiện mà code provider thực cần.
+A contract can use parameterized state such as **sku=BOOK-101** and **quantity=3**, if the tool supports it. On the real provider, callbacks must validate parameters and create the data. Avoid building an elaborate fake where test state no longer reflects preconditions needed by real provider code.
 
-### 9.2. Authentication trong provider test
+### 9.2. Authentication in Provider Tests
 
-Nếu endpoint yêu cầu xác thực, provider verification vẫn cần kiểm tra **cấu trúc request liên quan đến auth** và chạy với identity test có quyền phù hợp.
+If an endpoint requires authentication, provider verification still needs to check **auth-related request structure** and run with an appropriately authorized test identity.
 
-Một số bộ test có thể thay thế token bằng giá trị sinh trong test để không ghi secret thật vào Pact artifact. Điều đó không chứng minh toàn bộ authn/authz, nhưng phải bảo đảm provider verification chạy qua tuyến xử lý đúng khi contract yêu cầu. Bổ sung security test riêng cho token invalid, cross-tenant, BOLA và forbidden access.
+Some test suites replace tokens with test-generated values to avoid storing real secrets in Pact artifacts. That does not prove all of authn/authz, but must ensure provider verification runs through the proper handling path when required by the contract. Supplement with dedicated security tests for invalid tokens, cross-tenant access, BOLA, and forbidden access.
 
-## 10. Ví dụ thay đổi tương thích và không tương thích
+## 10. Examples of Compatible and Incompatible Changes
 
-Giả sử Order đang dùng response:
+Suppose Order uses the response:
 
 ~~~json
 {
@@ -424,81 +424,81 @@ Giả sử Order đang dùng response:
 }
 ~~~
 
-Các thay đổi có mức ảnh hưởng khác nhau:
+Changes have different impact levels:
 
-| Thay đổi tại Inventory | Tương thích với Order hiện tại? | Lý do |
+| Change in Inventory | Compatible with Current Order? | Reason |
 | --- | --- | --- |
-| Thêm **warehouse** vào response | Thường có | Nếu Order bỏ qua unknown fields |
-| Thêm một endpoint mới | Có | Endpoint cũ không đổi |
-| Đổi **available** thành **quantity** | Không | Order cần tên trường cũ |
-| Đổi **available** từ integer sang string | Không | Client có thể không parse đúng |
-| Trả **204** thay vì **200** khi tồn kho 0 | Có thể không | Contract cũ trông đợi 200 và body |
-| Bắt buộc thêm request header trước đây không yêu cầu | Không đối với consumer cũ nếu nó không gửi header | Provider từ chối request hợp lệ trước đây |
-| Bắt buộc request mới có tham số **region** | Có thể không | Client cũ không gửi |
-| Thêm enum value **BACKORDERED** | Tùy client | Switch exhaustive có thể lỗi |
-| Đổi ý nghĩa **available** từ số lượng có thể bán thành số lượng vật lý | Nguy hiểm dù shape không đổi | Đây là **semantic breaking change** |
-| Thay thuật toán bên trong nhưng giữ contract | Có thể | Cần thêm kiểm thử nghiệp vụ để chứng minh hành vi đúng |
+| Add **warehouse** to response | Usually yes | If Order ignores unknown fields |
+| Add a new endpoint | Yes | Old endpoint unchanged |
+| Rename **available** to **quantity** | No | Order needs the old field name |
+| Change **available** from integer to string | No | Client may fail to parse properly |
+| Return **204** instead of **200** when stock is 0 | Probably not | Old contract expects 200 and a body |
+| Require a previously optional request header | Not for old consumers if they do not send it | Provider rejects previously valid requests |
+| Require new query param **region** | Probably not | Old clients do not send it |
+| Add enum value **BACKORDERED** | Depends on client | Exhaustive switches may fail |
+| Change meaning of **available** from sellable to physical stock | Dangerous even though shape unchanged | This is a **semantic breaking change** |
+| Change internal algorithm while keeping contract | Possibly | Requires business tests to prove behavior stays right |
 
-**Không có quy tắc “thêm trường luôn an toàn” cho mọi consumer.** Client deserializer có thể từ chối unknown field; contract matching hoặc schema policy có thể strict. Phải xét behavior của consumer thực.
+**There is no universal rule that "adding fields is always safe" for every consumer.** A client deserializer may reject unknown fields; contract matching or schema policies may be strict. Actual consumer behavior must be considered.
 
-**CDC kiểm tra contract được mã hóa**. Nếu contract chỉ nói “available là integer” mà không ghi nghĩa “số lượng có thể hứa cho đơn mới”, provider có thể đổi semantics mà test vẫn xanh. Do đó cần mô tả và kiểm thử bất biến nghiệp vụ.
+**CDC checks the encoded contract**. If the contract only says "available is an integer" without encoding its meaning "quantity available to promise for new orders," the provider can alter semantics while tests remain green. Hence business invariants must also be documented and tested.
 
-## 11. Request và response phải được xét theo hai hướng
+## 11. Requests and Responses Must Be Considered in Both Directions
 
-Khả năng tương thích không chỉ là response:
+Compatibility is not only about responses:
 
-- **Consumer gửi request mới:** provider hiện tại có chấp nhận method, path, query, body, header không?
-- **Provider trả response mới:** consumer đang chạy có parse và xử lý được không?
-- **Provider yêu cầu input chặt hơn:** các consumer cũ có tiếp tục gọi được không?
-- **Consumer đòi output mới:** provider đang chạy có cung cấp field/trạng thái đó không?
+- **Consumer sends a new request:** does the current provider accept the method, path, query, body, and headers?
+- **Provider returns a new response:** can running consumers parse and handle it?
+- **Provider tightens input requirements:** can older consumers still call it?
+- **Consumer demands new output:** does the running provider supply that field/status?
 
-Ví dụ Order v2 bắt đầu gửi **warehouseId** trong request; Inventory v1 có thể bỏ qua field tùy chọn đó. Nhưng nếu Order v2 bắt đầu **phụ thuộc** vào response **reservedUntil**, Inventory v1 chưa cung cấp; không thể triển khai Order v2 khi Inventory vẫn là v1 nếu không có fallback tương thích.
+For example, Order v2 starts sending **warehouseId** in the request; Inventory v1 may ignore that optional field. However, if Order v2 starts **depending** on response **reservedUntil**, which Inventory v1 does not yet supply, Order v2 cannot deploy while Inventory is still v1 without a compatible fallback.
 
-Do đó **“provider mới tương thích consumer cũ”** và **“consumer mới tương thích provider đang chạy”** là hai câu hỏi khác nhau. CI/CD phải xét cả hai hướng theo version thực sự ở từng environment.
+Therefore, **"is the new provider compatible with old consumers?"** and **"is the new consumer compatible with the running provider?"** are two distinct questions. CI/CD must evaluate both directions according to actual versions in each environment.
 
-## 12. Consumer-driven contract khi có nhiều consumer
+## 12. Consumer-Driven Contracts with Multiple Consumers
 
-Inventory phục vụ:
+Inventory serves:
 
-- **Order:** dùng sku và available.
-- **Catalog:** dùng sku, displayName và status.
-- **Warehouse Dashboard:** dùng sku, warehouse breakdown và lastReconciledAt.
+- **Order:** uses sku and available.
+- **Catalog:** uses sku, displayName, and status.
+- **Warehouse Dashboard:** uses sku, warehouse breakdown, and lastReconciledAt.
 
-Nếu chỉ kiểm tra contract của Order, Inventory có thể gỡ **lastReconciledAt** mà không ảnh hưởng Order nhưng làm hỏng Dashboard. Vì thế provider phải verify **tập hợp contract của các consumer liên quan**, không chỉ một nhóm hoặc contract mới nhất.
+If checking only Order's contract, Inventory might drop **lastReconciledAt** without affecting Order while breaking Dashboard. Thus, the provider must verify **the set of contracts from relevant consumers**, not just one team or the latest contract.
 
-Một provider không nên kết luận “tất cả consumer đều an toàn” nếu chưa biết:
+A provider should not conclude "all consumers are safe" without knowing:
 
-- Những consumer/version nào đang chạy ở production?
-- Có app mobile lâu không cập nhật hoặc đối tác bên ngoài không tham gia Broker không?
-- Branch nào đang chuẩn bị deploy?
-- Contract từ consumer nào đã được xác minh với provider version dự kiến?
-- Có endpoint public cho bên thứ ba mà Pact không bao phủ không?
+- Which consumers/versions are running in production?
+- Are there slow-updating mobile apps or external partners not participating in the Broker?
+- Which branch is preparing to deploy?
+- Which consumer contracts have been verified against the candidate provider version?
+- Are there public third-party endpoints not covered by Pact?
 
-CDC hoạt động hiệu quả nhất khi **consumer có thể công bố yêu cầu**, provider có thể verify, và hệ thống release biết version nào đang ở đâu.
+CDC works best when **consumers can publish requirements**, providers can verify them, and the release system knows which versions are running where.
 
-## 13. Pact Broker và ma trận tương thích phiên bản
+## 13. Pact Broker and the Version Compatibility Matrix
 
-Một **Pact Broker** (hoặc giải pháp tương đương) giúp lưu:
+A **Pact Broker** (or equivalent solution) stores:
 
-- Contract do **Order version O1/O2** sinh ra.
-- Kết quả Inventory **I1/I2** verify từng contract.
-- Branch, tag hoặc deployment/release metadata.
-- Những version đang chạy ở staging/production.
-- Quyết định khả năng triển khai dựa trên bằng chứng đã có.
+- Contracts produced by **Order versions O1/O2**.
+- Results of Inventory **I1/I2** verifying each contract.
+- Branch, tag, or deployment/release metadata.
+- Versions currently running in staging/production.
+- Deployment eligibility decisions based on recorded evidence.
 
-Ví dụ ma trận:
+Example matrix:
 
 | | Inventory I1 | Inventory I2 |
 | --- | --- | --- |
 | **Order O1** | PASS | PASS |
 | **Order O2** | FAIL | PASS |
 
-Trong ví dụ, **Order O2** bắt đầu cần field mới chỉ có ở Inventory I2.
+In this example, **Order O2** starts needing a new field only present in Inventory I2.
 
-- Nếu production có Inventory I1, không triển khai Order O2 một cách an toàn dựa trên contract này.
-- Inventory I2 có thể được triển khai trước nếu nó còn thỏa Order O1.
-- Khi Inventory I2 đã chạy, có thể triển khai Order O2 nếu các contract liên quan đã được verify.
-- Không thể kết luận tương thích nếu ô kết quả là **UNKNOWN**. Chưa có kết quả không đồng nghĩa PASS.
+- If production has Inventory I1, Order O2 cannot safely deploy based on this contract.
+- Inventory I2 can deploy first if it still satisfies Order O1.
+- Once Inventory I2 is running, Order O2 can deploy if relevant contracts are verified.
+- Compatibility cannot be concluded if the result cell is **UNKNOWN**. Missing results do not equal PASS.
 
 ~~~mermaid
 sequenceDiagram
@@ -506,7 +506,7 @@ sequenceDiagram
     participant B as Pact Broker
     participant I as Inventory CI
     participant D as Deployment Gate
-    O->>O: Chạy consumer tests
+    O->>O: Run consumer tests
     O->>B: Publish Order pact/version
     I->>B: Fetch relevant pacts
     I->>I: Start provider + setup states
@@ -516,11 +516,11 @@ sequenceDiagram
     D->>D: Apply release policy
 ~~~
 
-**Không chỉ hỏi “những bản mới nhất có tương thích không?”**. Một production environment có thể chứa consumer cũ, worker chưa nâng cấp hoặc nhiều version đồng thời. Quyết định deploy cần phản ánh **version thực tế đang được sử dụng và sắp triển khai**.
+**Do not ask only "are the latest versions compatible?"** A production environment may contain older consumers, un-upgraded workers, or multiple concurrent versions. Deployment decisions must reflect **actual versions currently in use and about to be deployed**.
 
 ### 13.1. Can-I-Deploy
 
-Trong hệ sinh thái Pact Broker, lệnh **can-i-deploy** kiểm tra ma trận phiên bản và kết quả verification tương ứng. Cú pháp minh họa:
+In the Pact Broker ecosystem, the **can-i-deploy** command checks the version matrix and corresponding verification results. Illustrative syntax:
 
 ~~~bash
 pact-broker can-i-deploy \
@@ -529,48 +529,48 @@ pact-broker can-i-deploy \
   --to-environment production
 ~~~
 
-Lệnh trên giả định CI đã cấu hình đúng kết nối Broker, token, version, environment và thông tin deployment. Cần xác minh cú pháp chính xác theo Pact CLI đang sử dụng. Việc truyền một version chưa publish, thiếu provider verification hoặc metadata production có thể trả kết quả chưa thể xác nhận.
+The command assumes CI has properly configured Broker connectivity, tokens, versions, environments, and deployment metadata. Verify exact syntax against the Pact CLI version in use. Passing an unpublished version, missing provider verification, or missing production metadata can return an unconfirmed result.
 
-Không hardcode token Broker trong source hoặc log. Dùng secret/credential mechanism của CI.
+Never hardcode Broker tokens in source code or logs. Use CI's secret/credential mechanisms.
 
-### 13.2. Ghi lại deployment
+### 13.2. Recording Deployments
 
-Sau khi triển khai thành công một version, pipeline cần ghi nhận version đó đang ở environment nào để các lần **can-i-deploy** tiếp theo so sánh đúng. Nếu bỏ bước này, Broker có thể dựa trên metadata cũ và đưa ra quyết định không phản ánh trạng thái hiện tại.
+After successfully deploying a version, the pipeline must record which version is in which environment so subsequent **can-i-deploy** checks compare accurately. Skipping this step causes the Broker to rely on stale metadata and make decisions that do not reflect current reality.
 
-Việc record deployment phải xảy ra **sau khi** deployment thật đã hoàn tất theo tiêu chí của pipeline, không ghi nhận sớm như một “ý định triển khai”.
+Recording deployment must happen **after** the real deployment has completed per pipeline criteria, never prematurely as an "intent to deploy."
 
-## 14. Tích hợp vào CI/CD cho hai đội
+## 14. CI/CD Integration for Both Teams
 
-### 14.1. Consumer pipeline — Order Service
+### 14.1. Consumer Pipeline — Order Service
 
-Một chuỗi hợp lý:
+A sensible sequence:
 
-1. Build và chạy unit tests của Order.
-2. Chạy Pact consumer tests đối với outbound InventoryClient.
-3. Sinh Pact artifact có version xác định (thường gắn với commit SHA).
-4. Publish contract đến Broker.
-5. Chạy các component/security tests liên quan.
-6. Trước deployment, kiểm tra **can-i-deploy** với provider versions đang chạy ở target environment.
-7. Chỉ triển khai nếu policy cho phép và những kiểm tra còn lại pass.
+1. Build and run Order's unit tests.
+2. Run Pact consumer tests against outbound InventoryClient.
+3. Generate a versioned Pact artifact (typically tied to commit SHA).
+4. Publish the contract to the Broker.
+5. Run relevant component/security tests.
+6. Before deployment, check **can-i-deploy** against provider versions running in the target environment.
+7. Deploy only if policy allows and remaining checks pass.
 
-### 14.2. Provider pipeline — Inventory Service
+### 14.2. Provider Pipeline — Inventory Service
 
-Một chuỗi hợp lý:
+A sensible sequence:
 
-1. Build Inventory và chạy unit/component tests.
-2. Tải các Pact có liên quan từ Broker theo branch/version/environment policy.
-3. Khởi động service thật ở môi trường test; chuẩn bị provider states.
-4. Verify mọi interaction từ các consumer được chọn.
-5. Publish verification results cho **Inventory version**.
-6. Kiểm tra khả năng triển khai Inventory version mới so với consumer đang dùng ở production.
-7. Triển khai, ghi lại version/environment khi thành công.
+1. Build Inventory and run unit/component tests.
+2. Fetch relevant Pacts from the Broker per branch/version/environment policy.
+3. Start the real service in a test environment; prepare provider states.
+4. Verify all interactions from selected consumers.
+5. Publish verification results for the **Inventory version**.
+6. Check deployment compatibility of the new Inventory version against consumers running in production.
+7. Deploy, recording version/environment upon success.
 
-Cần chú ý **xung đột thời gian**: consumer có thể publish Pact khi provider chưa có code đáp ứng. Đây là tín hiệu hữu ích để phối hợp thay đổi, không nhất thiết là lỗi yêu cầu revert consumer ngay lập tức. Pipeline nên hiểu khác biệt giữa **contract trên nhánh feature** và **contract của consumer production**, tránh chặn mọi phát triển chỉ vì một feature chưa được provider hỗ trợ.
+Watch out for **timing conflicts**: a consumer may publish a Pact before the provider has implementing code. This is a helpful signal to coordinate changes, not necessarily an error requiring immediate consumer rollback. Pipelines should distinguish **feature-branch contracts** from **production consumer contracts**, avoiding blocking all development merely because a feature is not yet supported by the provider.
 
-### 14.3. Ví dụ pipeline khái niệm
+### 14.3. Conceptual Pipeline Example
 
 ~~~yaml
-# Pseudocode workflow để diễn giải thứ tự, không phải GitHub Actions hoàn chỉnh.
+# Pseudocode workflow illustrating ordering, not a complete GitHub Actions file.
 consumer_pipeline:
   - build_and_unit_test
   - run_pact_consumer_tests
@@ -589,15 +589,15 @@ provider_pipeline:
   - record_successful_deployment
 ~~~
 
-Công cụ như **Pact Broker webhooks**, CI triggers và **pending/WIP pacts** có thể hỗ trợ flow phát triển bất đồng bộ giữa các nhóm. Cấu hình thế nào để một Pact mới trên nhánh chưa phát hành không chặn mọi build phải dựa vào release policy; **pending** không có nghĩa một interaction đã an toàn cho production.
+Tools like **Pact Broker webhooks**, CI triggers, and **pending/WIP pacts** can support asynchronous development across teams. Configuring how an unreleased branch's new Pact avoids blocking builds must align with release policy; **pending** does not mean an interaction is safe for production.
 
-## 15. Tránh phụ thuộc vào thứ tự triển khai
+## 15. Avoiding Deployment Order Dependencies
 
-Một lợi ích quan trọng của CDC là phát hiện yêu cầu phối hợp **trước khi hai service triển khai không đồng bộ**.
+A major benefit of CDC is surfacing coordination requirements **before two services deploy out of sync**.
 
-Ví dụ thay đổi field:
+Field change example:
 
-**Trạng thái ban đầu:**
+**Initial state:**
 
 ~~~json
 {
@@ -606,7 +606,7 @@ Ví dụ thay đổi field:
 }
 ~~~
 
-**Mục tiêu cuối cùng:**
+**Final goal:**
 
 ~~~json
 {
@@ -615,12 +615,12 @@ Ví dụ thay đổi field:
 }
 ~~~
 
-Đổi thẳng field sẽ phá Order cũ. Một lộ trình **expand–migrate–contract**:
+Changing the field directly breaks older Order instances. An **expand–migrate–contract** roadmap:
 
-1. **Expand provider:** Inventory trả cả **available** và **availableQuantity**. Provider vẫn pass contract của Order cũ.
-2. **Migrate consumer:** Order phát hành version mới đọc **availableQuantity**, kiểm tra can-i-deploy với provider đã hỗ trợ.
-3. **Observe:** xác nhận mọi consumer cần thiết đã chuyển sang field mới; lưu ý service ít sử dụng hoặc client ngoài Broker.
-4. **Contract phase:** gỡ field **available** khi không còn consumer phụ thuộc; chạy lại provider verification và kiểm tra deployment.
+1. **Expand provider:** Inventory returns both **available** and **availableQuantity**. Provider still passes old Order contracts.
+2. **Migrate consumer:** Order releases a new version reading **availableQuantity**, verifying can-i-deploy with a supporting provider.
+3. **Observe:** confirm all necessary consumers have switched to the new field; watch for low-traffic services or clients outside the Broker.
+4. **Contract phase:** remove **available** once no consumers depend on it; re-run provider verification and deployment checks.
 
 ~~~mermaid
 flowchart TD
@@ -631,48 +631,48 @@ flowchart TD
     D -->|Yes| E[Inventory I3: remove available]
 ~~~
 
-Điều kiện “mọi consumer đã chuyển” cần bằng chứng từ Broker, telemetry, inventory client và thời hạn hỗ trợ của những client không trực tiếp tham gia CDC.
+Confirming "all consumers have migrated" requires evidence from the Broker, telemetry, client inventories, and support windows for clients not directly participating in CDC.
 
-CDC giúp chỉ ra **tương thích giao thức** của lộ trình; nó không thay thế database migration, data backfill, idempotency hay nghiệp vụ.
+CDC illuminates **protocol compatibility** along the roadmap; it does not replace database migrations, data backfills, idempotency, or business logic.
 
-## 16. CDC cho REST, gRPC và GraphQL
+## 16. CDC for REST, gRPC, and GraphQL
 
 ### 16.1. REST/HTTP
 
-Contract thường mô tả request method, path/query/header/body, response status/header/body. Pact hỗ trợ tương tác HTTP theo cơ chế đã minh họa. Cần đặc biệt chú ý:
+Contracts typically describe request methods, path/query/headers/body, and response status/headers/body. Pact supports HTTP interactions as illustrated. Pay special attention to:
 
-- **Error responses:** 400/401/403/404/409/429/503 nếu consumer dựa vào.
-- **Pagination/cursor:** shape và semantics tiếp trang.
-- **Content-Type và encoding:** media type, charset khi có liên quan.
-- **Optional vs required:** null/missing/default.
-- **Enum và số:** thay đổi kiểu hoặc miền giá trị.
-- **Không đóng đinh dynamic fields:** timestamp, correlation ID hoặc server-generated UUID.
+- **Error responses:** 400/401/403/404/409/429/503 if consumers rely on them.
+- **Pagination/cursors:** shape and next-page semantics.
+- **Content-Type and encoding:** media type, charset when relevant.
+- **Optional vs. required:** null/missing/default.
+- **Enums and numbers:** type or value-range changes.
+- **Never pin dynamic fields:** timestamps, correlation IDs, or server-generated UUIDs.
 
 ### 16.2. gRPC/Protobuf
 
-Với gRPC, API contract còn gắn với file **.proto**, service/method, message field number/type và trạng thái gRPC. Một schema compatibility check có thể phát hiện nhiều kiểu break ngay khi CI chạy, chẳng hạn tái sử dụng field number sai hoặc đổi kiểu không tương thích.
+With gRPC, the API contract also ties to **.proto** files, service/method definitions, message field numbers/types, and gRPC status codes. Schema compatibility checks catch many breaking changes directly in CI, such as mis-reusing field numbers or incompatible type changes.
 
-Tuy nhiên schema compatible không đảm bảo consumer xử lý đúng semantics, timeout, retries hoặc business errors. Có thể bổ sung contract/behavior verification theo công cụ phù hợp.
+However, compatible schemas do not guarantee consumers handle semantics, timeouts, retries, or business errors properly. Contract/behavior verification can be added with suitable tooling.
 
-Lưu ý: thay đổi tên field trong Protobuf có thể có mức ảnh hưởng khác thay đổi field number/wire type; phải hiểu wire compatibility và cách code generation của client hoạt động.
+Note: renaming a field in Protobuf can have different impact than changing field numbers/wire types; understand wire compatibility and how client code generation behaves.
 
 ### 16.3. GraphQL
 
-Trong GraphQL, consumer thường chọn field cần dùng trong query. Kiểm thử có thể tập trung vào **query/operation mà consumer thực gửi**, validation schema và behavior của resolver. Xóa field đang được query sẽ phá consumer; thêm field mới thường không phá operation cũ.
+In GraphQL, consumers typically select fields in queries. Testing can focus on **the actual queries/operations consumers send**, schema validation, and resolver behavior. Deleting a queried field breaks consumers; adding new fields usually does not break older operations.
 
-Kiểm tra schema không bảo đảm tất cả field vẫn có ý nghĩa nghiệp vụ hoặc quyền dữ liệu đúng. Cần đo và quản lý consumer operation/contract đang dùng.
+Schema checks do not guarantee all fields retain business meaning or proper data permissions. Track and manage active consumer operations/contracts.
 
-## 17. Consumer-driven contract với message/event
+## 17. Consumer-Driven Contracts with Messages/Events
 
-Trong event-driven architecture, consumer và provider không gặp nhau qua một request HTTP trực tiếp. Ví dụ:
+In event-driven architecture, consumers and providers do not meet over a direct HTTP request. For example:
 
-- **Order Service** phát **OrderCreated**.
-- **Notification Service** nhận event và cần **orderId**, **customerId**, **occurredAt**.
-- **Analytics Service** cũng nhận event và cần thêm **items** và **totalAmount**.
+- **Order Service** emits **OrderCreated**.
+- **Notification Service** receives the event and needs **orderId**, **customerId**, **occurredAt**.
+- **Analytics Service** also receives the event and additionally needs **items** and **totalAmount**.
 
-Ở đây **Notification là message consumer**, còn **Order là message provider/producer**. Notification tạo kỳ vọng về message mà nó có thể xử lý. Provider verification yêu cầu Order sinh một message thỏa kỳ vọng đó.
+Here **Notification is the message consumer**, and **Order is the message provider/producer**. Notification declares expectations on messages it can process. Provider verification requires Order to produce a message satisfying those expectations.
 
-Contract ví dụ:
+Example contract:
 
 ~~~json
 {
@@ -685,253 +685,253 @@ Contract ví dụ:
 }
 ~~~
 
-Message contract có thể bao gồm:
+A message contract can include:
 
-- Key hoặc event type.
-- Content type và schema version.
-- Metadata/header cần cho routing.
-- Body fields và matchers.
-- Điều kiện provider state để tạo event.
-- Quy tắc nullable/optional/enum và backward compatibility.
+- Key or event type.
+- Content type and schema version.
+- Metadata/headers required for routing.
+- Body fields and matchers.
+- Provider state conditions to generate the event.
+- Nullable/optional/enum rules and backward compatibility.
 
-### 17.1. Khác biệt quan trọng giữa HTTP và event
+### 17.1. Key Differences Between HTTP and Events
 
-Provider verification cho message thường gọi một **message generator** của Order để lấy payload và xác minh matcher, thay vì thực hiện một GET/POST trực tiếp.
+Message provider verification typically invokes an Order **message generator** to obtain a payload and verify matchers, rather than performing a direct GET/POST.
 
-Nếu chỉ dựng JSON cứng trong test mà không dùng serializer/event-producing code thật, provider contract có thể pass trong khi event thực được publish khác schema.
+If tests merely construct hardcoded JSON without using real serializers/event-producing code, provider contracts may pass while actually published events differ in schema.
 
-Nhưng ngay cả khi message contract pass, các điều kiện sau vẫn cần **integration/resilience test riêng**:
+Even when message contracts pass, the following still need **separate integration/resilience tests**:
 
-- Topic/exchange/queue có được tạo đúng?
-- Consumer group/subscription có quyền và nhận message không?
-- Message có bị gửi trùng, mất, đảo thứ tự hoặc đến muộn không?
-- Retry, dead-letter queue và poison message xử lý thế nào?
-- Kafka key/partition và ordering có phù hợp?
-- Outbox/inbox, idempotency và transaction boundary có đảm bảo nghiệp vụ?
+- Are topics/exchanges/queues created properly?
+- Do consumer groups/subscriptions have permissions and receive messages?
+- Are messages duplicated, lost, reordered, or delayed?
+- How are retries, dead-letter queues, and poison messages handled?
+- Are Kafka keys/partitions and ordering appropriate?
+- Do outbox/inbox, idempotency, and transaction boundaries preserve business integrity?
 
-Schema Registry, Avro/Protobuf schema compatibility và CDC có thể bổ sung cho nhau. Chúng không hoàn toàn tương đương: schema kiểm tra cấu trúc tổng quát, CDC phản ánh interaction/field mà consumer cụ thể phụ thuộc.
+Schema Registry, Avro/Protobuf schema compatibility, and CDC complement each other. They are not strictly equivalent: schemas check general structure, while CDC reflects interactions/fields specific consumers depend on.
 
-## 18. CDC cho lỗi và trường hợp biên
+## 18. CDC for Errors and Edge Cases
 
-Nhiều sự cố production xảy ra ở **error path**, không phải response 200. Consumer nên tạo contract cho các case nó thực sự xử lý, ví dụ:
+Many production incidents happen on **error paths**, not 200 responses. Consumers should create contracts for cases they actually handle, for example:
 
-| Interaction | Consumer cần | Provider cần chứng minh |
+| Interaction | Consumer Needs | Provider Must Prove |
 | --- | --- | --- |
-| SKU tồn tại, còn hàng | 200 và available >= 1 | Trả shape đúng trong state có hàng |
-| SKU tồn tại, hết hàng | 200 và available=0 | Không nhầm sang 404 nếu contract là 200 |
-| SKU không tồn tại | 404 với code SKU_NOT_FOUND | Lỗi có cấu trúc ổn định |
-| Reservation xung đột | 409 với code rõ | Consumer có thể báo không còn hàng |
-| Request sai | 400 với cấu trúc lỗi | Không đổi contract lỗi âm thầm |
-| Auth thiếu/sai | 401/403 theo API policy | Auth behavior phù hợp contract/security tests |
+| SKU exists, in stock | 200 and available >= 1 | Returns right shape in stocked state |
+| SKU exists, out of stock | 200 and available=0 | Does not confuse with 404 when contract specifies 200 |
+| SKU does not exist | 404 with code SKU_NOT_FOUND | Stable error structure |
+| Reservation conflict | 409 with clear code | Consumer can report out-of-stock |
+| Bad request | 400 with error structure | Does not silently alter error contract |
+| Missing/invalid auth | 401/403 per API policy | Auth behavior matches contract/security tests |
 
-Không nhất thiết biến tất cả lỗi hạ tầng thành Pact interaction: timeout mạng, DNS fail, TLS error hoặc connection reset thường được kiểm thử bằng fault injection, client resilience và integration test. Pact HTTP contract phù hợp hơn với **response có ý nghĩa được provider trả về**.
+Do not turn every infrastructure fault into a Pact interaction: network timeouts, DNS failures, TLS errors, or connection resets are better tested with fault injection, client resilience, and integration tests. Pact HTTP contracts are better suited for **meaningful responses returned by the provider**.
 
-### 18.1. Negative-path consumer test
+### 18.1. Negative-Path Consumer Tests
 
-Nếu Order xử lý **404** thành lỗi domain **UnknownSkuException**, consumer test phải assert mapping đó. Chỉ khai báo Pact 404 mà không chạy client error mapping chưa chứng minh Order có thể xử lý response đúng.
+If Order maps **404** to a domain error **UnknownSkuException**, the consumer test must assert that mapping. Merely declaring Pact 404 without executing client error mapping does not prove Order handles the response properly.
 
-### 18.2. Kiểu lỗi cố định
+### 18.2. Fixed Error Codes
 
-Nếu Order phân nhánh theo **code=SKU_NOT_FOUND**, trường **code** cần được ghi rõ trong contract. **message** thường dùng để hiển thị/ghi log và có thể cần độ linh hoạt hơn, trừ khi consumer có dependency đặc biệt vào chuỗi đó.
+If Order branches on **code=SKU_NOT_FOUND**, the **code** field must be specified in the contract. **message** is typically for display/logging and can allow more flexibility unless the consumer specifically depends on that string.
 
-## 19. Kiểm thử hợp đồng và API specification
+## 19. Contract Testing and API Specifications
 
-**OpenAPI** mô tả giao diện REST rộng hơn một tập Pact interactions. OpenAPI có thể định nghĩa:
+**OpenAPI** describes a broader REST surface than a set of Pact interactions. OpenAPI can define:
 
-- Endpoint, parameters và request/response schema.
-- Authentication scheme.
+- Endpoints, parameters, and request/response schemas.
+- Authentication schemes.
 - Status codes.
 - Constraints, examples, descriptions.
-- API versioning và quy ước chung.
+- API versioning and shared conventions.
 
-CDC/Pact mô tả **những tương tác cụ thể mà consumer đã mã hóa vào test**, thường sát với code gọi thật. Hai cách bổ trợ:
+CDC/Pact describes **specific interactions consumers have encoded into tests**, closely tied to real calling code. Two complementary approaches:
 
-- **OpenAPI diff/schema check** phát hiện những thay đổi bề mặt API có thể không tương thích.
-- **Consumer contract tests** cho biết những consumer nào thực sự phụ thuộc một interaction.
-- **Provider verification** chứng minh provider implementation đáp ứng expectation.
-- **Integration/E2E** kiểm tra deployment wiring và luồng nghiệp vụ thật.
+- **OpenAPI diff/schema checks** catch potentially incompatible API surface changes.
+- **Consumer contract tests** show which consumers actually depend on an interaction.
+- **Provider verification** proves the provider implementation meets expectations.
+- **Integration/E2E** verifies deployment wiring and real business flows.
 
-Một provider có thể **đúng OpenAPI** nhưng consumer vẫn lỗi nếu consumer dựa trên giả định không được mô tả. Ngược lại, Pact pass nhưng API có thể không tuân thủ các phần spec ngoài phạm vi interaction.
+A provider may **conform to OpenAPI** while consumers still break if consumers rely on undocumented assumptions. Conversely, Pact may pass while parts of the API outside tested interactions violate the spec.
 
-Không dùng CDC để làm tài liệu API đầy đủ cho bên ngoài; các đối tác không tham gia contract workflow vẫn cần OpenAPI, versioning, changelog và chính sách deprecation.
+Do not use CDC as complete API documentation for external parties; partners outside the contract workflow still need OpenAPI, versioning, changelogs, and deprecation policies.
 
-## 20. Versioning và backward/forward compatibility
+## 20. Versioning and Backward/Forward Compatibility
 
-### 20.1. Consumer version
+### 20.1. Consumer Version
 
-Pact artifact cần gắn với **version của consumer**. Khi hai commit tạo hai kỳ vọng khác nhau, Broker phải phân biệt chính xác. Có thể dùng Git SHA hoặc version theo release policy.
+Pact artifacts must be tied to **consumer version**. When two commits create different expectations, the Broker must distinguish them accurately. You can use Git SHAs or versions per release policy.
 
-### 20.2. Provider version
+### 20.2. Provider Version
 
-Verification result phải gắn với **version provider đã chạy test**. Một kết quả PASS ở Inventory I1 không tự động chứng minh Inventory I2 tương thích. Nếu I2 đổi endpoint, phải verify lại.
+Verification results must be tied to the **provider version that ran the tests**. A PASS on Inventory I1 does not automatically prove Inventory I2 is compatible. If I2 changes endpoints, re-verification is required.
 
-### 20.3. Version của contract
+### 20.3. Contract Version
 
-Ngoài version ứng dụng, schema/interaction có thể có version theo giao thức (ví dụ event.schemaVersion=2). Không đánh đồng **Pacticipant version** với **schemaVersion** của event.
+Beyond application versions, schemas/interactions may carry protocol versions (e.g., event.schemaVersion=2). Do not conflate **Pacticipant version** with event **schemaVersion**.
 
-### 20.4. Backward compatibility
+### 20.4. Backward Compatibility
 
-Provider mới còn đáp ứng consumer cũ. Ví dụ Inventory I2 vẫn trả field **available** cho Order O1.
+The new provider still satisfies old consumers. For instance, Inventory I2 still returns **available** for Order O1.
 
-### 20.5. Forward compatibility
+### 20.5. Forward Compatibility
 
-Consumer mới có thể hoạt động với provider hiện tại, hoặc consumer được viết để chấp nhận field bổ sung/chưa biết mà không lỗi. Điều này phụ thuộc contract từng API và cách parser hoạt động; không thể suy luận từ Semantic Versioning chung.
+A new consumer can work with the running provider, or the consumer is written to accept additional/unknown fields without failing. This depends on each API's contract and parser behavior; it cannot be inferred solely from general Semantic Versioning.
 
-### 20.6. Mixed-version rollout
+### 20.6. Mixed-Version Rollout
 
-Trong rolling deployment, nhiều phiên bản có thể chạy đồng thời. Nên kiểm tra ma trận:
+In rolling deployments, multiple versions can run simultaneously. Check the matrix:
 
-- Consumer đang chạy ↔ provider mới.
-- Consumer mới ↔ provider đang chạy.
-- Consumer mới ↔ provider mới sau rollout.
-- Consumer cũ còn ngoài Broker ↔ provider mới nếu phải hỗ trợ.
+- Running consumer ↔ new provider.
+- New consumer ↔ running provider.
+- New consumer ↔ new provider post-rollout.
+- Old consumers outside the Broker ↔ new provider if supported.
 
-Đối với event, cần thêm producer mới ↔ consumer cũ, producer cũ ↔ consumer mới do message tồn đọng và consumer lag.
+For events, also include new producer ↔ old consumer and old producer ↔ new consumer due to message backlogs and consumer lag.
 
-## 21. Consumer test không được biến thành implementation test
+## 21. Consumer Tests Must Not Become Implementation Tests
 
-Hợp đồng là **ranh giới công khai**, không phải cách provider lưu dữ liệu hoặc tổ chức code. Tránh yêu cầu:
+A contract is a **public boundary**, not how the provider stores data or structures code. Avoid requiring:
 
-- Tên bảng SQL, tên repository class hay private method.
-- Internal exception message mà caller không nhận.
-- Các header/timestamp kỹ thuật không được consumer sử dụng.
-- Toàn bộ response field chỉ vì hiện tại provider đang trả.
-- Thứ tự property của JSON object không có ý nghĩa giao thức.
-- Một test data ID cố định nếu contract không dựa vào giá trị đó.
+- SQL table names, repository class names, or private methods.
+- Internal exception messages callers do not receive.
+- Technical headers/timestamps unused by the consumer.
+- Every response field simply because the provider currently returns it.
+- JSON object property order without protocol significance.
+- Fixed test data IDs when the contract does not rely on those specific values.
 
-Nếu provider đổi từ JPA sang MongoDB hoặc tách microservice nội bộ, contract nên giữ nguyên miễn API vẫn tương thích.
+If the provider migrates from JPA to MongoDB or splits an internal microservice, contracts should stay intact as long as the API remains compatible.
 
-**CDC tốt tạo tự do đổi implementation bên trong provider mà không phá consumer.**
+**Good CDC grants freedom to change internal provider implementations without breaking consumers.**
 
-## 22. Contract cũng không được quá yếu
+## 22. Contracts Must Not Be Too Weak Either
 
-Một số anti-pattern ngược lại:
+Some opposite anti-patterns:
 
-- Kiểm tra response có status 200 nhưng không assert body mà code consumer cần.
-- Khai báo mọi field đều optional dù client truy cập bắt buộc.
-- Dùng matcher “any string” cho status enum mà client chỉ biết ACTIVE/INACTIVE.
-- Bỏ qua error response vì test happy path đã pass.
-- Test chỉ mock adapter giả, không gọi code HTTP client thật.
-- Cho phép provider verification trả PASS khi không thực sự chạy interaction.
-- Không công bố kết quả theo version; team nhìn thấy test pass cũ và nghĩ build mới an toàn.
+- Checking response status 200 without asserting the body consumer code needs.
+- Marking every field optional even though the client accesses them unconditionally.
+- Using an "any string" matcher for a status enum where the client only understands ACTIVE/INACTIVE.
+- Ignoring error responses just because happy-path tests passed.
+- Testing only a fake mock adapter without invoking real HTTP client code.
+- Allowing provider verification to report PASS when interactions were not actually executed.
+- Not publishing results by version; teams see stale green tests and assume new builds are safe.
 
-Cần để contract phản ánh **dependency thực tế**, nhưng tránh phình thành full provider snapshot.
+Contracts should reflect **actual dependencies**, while avoiding bloating into full provider snapshots.
 
-## 23. Provider state không nên làm giả kết quả API
+## 23. Provider States Should Not Fake API Outcomes
 
-Ví dụ không đáng tin:
+Unreliable examples:
 
-- Một test handler trong Inventory trả JSON cố định khi đang chạy verification.
-- Provider verification được cấu hình chỉ test mock endpoint.
-- State callback đánh dấu “success” nhưng không thực sự tạo dữ liệu.
-- Stub có thể trả 200 trong khi controller thật đang trả 404.
-- Hệ thống test thay route thật bằng route giản lược không có serialization/policy tương ứng.
+- A test handler in Inventory returning hardcoded JSON during verification.
+- Provider verification configured to test only a mock endpoint.
+- State callbacks reporting "success" without actually creating data.
+- Stub returning 200 while the real controller returns 404.
+- Test harness replacing real routes with simplified routes lacking matching serialization/policies.
 
-Mục tiêu provider verification là chứng minh **implementation public boundary** có thể tạo response khớp contract. Có thể mock dependency ngoài phạm vi Inventory (ví dụ payment third party), nhưng phải kiểm tra controller, serialization và logic route thật mà consumer đang phụ thuộc.
+The goal of provider verification is to prove the **public boundary implementation** produces responses matching the contract. Out-of-scope dependencies (such as third-party payments) may be mocked, but the real controllers, serialization, and route logic that consumers depend on must be exercised.
 
-Điều gì phải thật và điều gì được thay bằng test double là quyết định kiến trúc: ưu tiên giữ lớp ứng dụng cung cấp contract ở dạng thật, rồi cô lập những dependency khó kiểm soát bên dưới.
+What must be real vs. what may be replaced with test doubles is an architectural decision: prefer keeping the contract-serving application layer real while isolating hard-to-control dependencies beneath it.
 
-## 24. Tính ổn định của test và chi phí vận hành
+## 24. Test Stability and Operational Cost
 
-Một bộ CDC có thể thất bại bởi thiết kế test kém dù hai service tương thích. Những nguồn flaky phổ biến:
+A CDC suite can fail due to poor test design even when both services are compatible. Common sources of flakiness:
 
-| Nguyên nhân | Triệu chứng | Cách xử lý |
+| Cause | Symptom | Remediation |
 | --- | --- | --- |
-| Dùng database staging chung | State bị đổi giữa hai test | Fixture cô lập hoặc DB container test |
-| Request/response chứa timestamp cố định | Test fail không liên quan contract | Dùng matcher phù hợp |
-| Cố định UUID do server sinh | Mỗi lần chạy khác nhau | Match format/type, không exact |
-| Không reset state | Test order-dependent | Setup/cleanup per interaction |
-| Gọi external provider thật trong unit test | Network/secret làm build fail | Mock outbound dependency theo boundary |
-| Pact và code client không cùng version | Artifact stale | Sinh Pact từ consumer test trong cùng build |
-| Publish kết quả sai commit SHA | Broker kết luận nhầm | Gắn version từ nguồn CI đáng tin |
-| Chọn sai branch/version từ Broker | Thiếu interaction đang hoạt động | Dùng selector policy rõ ràng |
-| Thay môi trường target tùy tiện | Canary khác production | Gắn deployment metadata chính xác |
+| Shared staging database | State altered between tests | Isolated fixtures or test DB containers |
+| Hardcoded timestamps in requests/responses | Unrelated contract test failures | Use appropriate matchers |
+| Pinning server-generated UUIDs | Different every run | Match format/type, not exact value |
+| State not reset | Order-dependent tests | Setup/cleanup per interaction |
+| Calling real external providers in unit tests | Network/secrets break builds | Mock outbound dependencies at boundary |
+| Pact and client code out of version sync | Stale artifacts | Generate Pacts from consumer tests in same build |
+| Publishing results under wrong commit SHA | Broker draws wrong conclusions | Attach versions from reliable CI sources |
+| Selecting wrong branch/version from Broker | Missing active interactions | Use clear selector policies |
+| Arbitrarily swapping target environments | Canary differs from production | Tag accurate deployment metadata |
 
-Contract tests nên có tốc độ và tính ổn định đủ tốt để chạy mỗi pull request/commit liên quan. Test mất nhiều phút vì bootstrap một cluster đầy đủ có thể đã trượt sang integration/E2E; cần xem lại boundary.
+Contract tests should be fast and stable enough to run on every relevant pull request/commit. Tests taking minutes because they bootstrap an entire cluster may have drifted into integration/E2E territory; review boundaries.
 
-## 25. Security trong CDC
+## 25. Security in CDC
 
-CDC có thể kiểm tra các tương tác bảo mật ở mức protocol nhưng **không thay thế security testing**.
+CDC can check security interactions at the protocol level, but **does not replace security testing**.
 
-Có thể contract hóa:
+What can be contracted:
 
-- Request cần **Authorization** hoặc một loại token/identity test.
-- Error schema/status cho 401/403 khi contract yêu cầu.
-- API dùng đúng media type và header cần thiết.
-- Consumer nhận được lỗi có thể xử lý khi token thiếu quyền.
+- Requests require **Authorization** or a specific test token/identity type.
+- Error schemas/statuses for 401/403 when required by contract.
+- API uses the right media types and required headers.
+- Consumers receive handleable errors when tokens lack permissions.
 
-Nhưng cần security test riêng cho:
+Separate security tests are still needed for:
 
-- Chữ ký JWT, issuer, audience, expiry, token replay.
-- Phân quyền mức đối tượng/tenant (**BOLA**).
+- JWT signatures, issuers, audiences, expiry, token replay.
+- Object/tenant-level authorization (**BOLA**).
 - Injection, SSRF, XSS, mass assignment.
-- TLS/mTLS và cấu hình certificate/hostname.
-- Lộ dữ liệu nhạy cảm qua logs/response.
-- Rate limit, abuse và resource exhaustion.
+- TLS/mTLS and certificate/hostname configuration.
+- Sensitive data leaks via logs/responses.
+- Rate limits, abuse, and resource exhaustion.
 
-**Không publish token thật, user password, thông tin thẻ hoặc PII production** trong Pact artifact. Pact thường được chia sẻ giữa nhóm hoặc đưa lên Broker. Dùng dữ liệu synthetic và provider state an toàn.
+**Never publish real tokens, user passwords, card details, or production PII** in Pact artifacts. Pacts are commonly shared across teams or uploaded to Brokers. Use synthetic data and safe provider states.
 
-Nếu endpoint chỉ hoạt động với user đã xác thực, test có thể dùng identity fixture và token test; endpoint vẫn phải được bảo vệ trong cấu hình production.
+If an endpoint only operates for authenticated users, tests can use identity fixtures and test tokens; the endpoint must still remain protected in production configuration.
 
-## 26. Những ranh giới CDC không bao phủ
+## 26. Boundaries CDC Does Not Cover
 
-Để dùng đúng kỳ vọng, cần biết CDC **không tự bảo đảm**:
+To maintain realistic expectations, know that CDC **does not automatically guarantee**:
 
-1. **Performance:** provider có thể trả đúng shape nhưng mất 10 giây.
-2. **Availability:** contract pass nhưng production đang mất mạng hoặc database.
-3. **Distributed transactions:** không chứng minh thanh toán, tồn kho và order cùng nhất quán.
-4. **Business semantics đầy đủ:** matcher kiểu dữ liệu không biết số lượng tồn kho có chính xác không.
-5. **Authorization/tenant isolation:** phải kiểm thử policy độc lập.
-6. **Observability:** Pact pass không đảm bảo trace, log hoặc dashboard đủ tốt.
-7. **Message delivery semantics:** shape đúng không chứng minh at-least-once, ordering hoặc idempotency.
-8. **Unknown consumers:** không bảo vệ đối tác/client không công bố contract.
-9. **Infrastructure routing:** DNS, gateway, service discovery, TLS deployment vẫn cần integration/smoke test.
-10. **Data migration compatibility:** schema contract pass không chứng minh dữ liệu cũ đọc được.
-11. **Rollback toàn hệ thống:** rollback app có thể không tương thích state đã ghi.
-12. **Một môi trường production sạch:** môi trường thực có traffic, volume và dữ liệu phức tạp hơn test.
+1. **Performance:** a provider may return the right shape while taking 10 seconds.
+2. **Availability:** contracts pass while production has network or database outages.
+3. **Distributed transactions:** does not prove payment, inventory, and orders remain mutually consistent.
+4. **Full business semantics:** type matchers do not know whether stock counts are accurate.
+5. **Authorization/tenant isolation:** policy must be tested independently.
+6. **Observability:** passing Pacts do not guarantee traces, logs, or dashboards are adequate.
+7. **Message delivery semantics:** valid shapes do not prove at-least-once, ordering, or idempotency.
+8. **Unknown consumers:** does not protect partners/clients that have not published contracts.
+9. **Infrastructure routing:** DNS, gateways, service discovery, and TLS deployment still need integration/smoke tests.
+10. **Data migration compatibility:** passing schema contracts does not prove historical data is readable.
+11. **System-wide rollback:** rolling back an app may be incompatible with already written state.
+12. **A clean production environment:** real environments have traffic, volume, and data complexities beyond tests.
 
-CDC là bằng chứng về **tương thích tại boundary đã được mô tả**, không phải “chứng nhận hệ thống không lỗi”.
+CDC is evidence of **compatibility at the described boundary**, not a "bug-free system certification."
 
-## 27. Phối hợp giữa các đội khi thay API
+## 27. Cross-Team Coordination When Changing APIs
 
-Một quy trình cộng tác giảm xung đột:
+A collaborative workflow reduces conflict:
 
-1. Consumer đề xuất interaction mới, mô tả business requirement và failure handling.
-2. Provider xác nhận endpoint, schema, ngữ nghĩa và thời gian hỗ trợ.
-3. Consumer commit contract test cùng client code và publish Pact của branch feature.
-4. Provider thực hiện code hỗ trợ và provider verification trong branch tương ứng.
-5. Các nhóm dùng Broker để quan sát trạng thái tương thích, không kết luận chỉ từ merge status.
-6. Triển khai phần hỗ trợ backward compatible của provider trước nếu consumer mới cần tính năng chưa có.
-7. Consumer triển khai sau khi provider phù hợp đã chạy, hoặc có cơ chế rollout đồng bộ rõ.
-8. Sau deprecation window, gỡ trường/call path cũ khi mọi consumer thực tế đã chuyển.
-9. Ghi changelog và cập nhật OpenAPI/schema nếu có thay đổi contract công khai.
+1. Consumer proposes new interactions, describing business requirements and failure handling.
+2. Provider confirms endpoints, schemas, semantics, and support timelines.
+3. Consumer commits contract tests alongside client code and publishes feature-branch Pacts.
+4. Provider implements supporting code and provider verification in its corresponding branch.
+5. Teams use the Broker to observe compatibility status rather than inferring from merge status alone.
+6. Deploy backward-compatible provider support first if the new consumer needs unavailable features.
+7. Deploy the consumer after the supporting provider is running, or use an explicit synchronized rollout mechanism.
+8. After the deprecation window, remove old fields/call paths once all real consumers have migrated.
+9. Record changelogs and update OpenAPI/schemas for public contract changes.
 
-Với thay đổi nhỏ tương thích hoàn toàn, có thể thực hiện nhanh hơn; nhưng vẫn cần verification và deployment evidence cho những service quan trọng.
+For small, fully compatible changes, the cycle can move faster; verification and deployment evidence are still required for critical services.
 
-## 28. Mẫu quyết định triển khai thực tế
+## 28. Practical Deployment Decision Example
 
-Tình huống: Inventory I2 thay đổi cách đặt tên field. Có hai consumer:
+Scenario: Inventory I2 changes field naming. There are two consumers:
 
-- Order O1 đang chạy production, đọc **available**.
-- Catalog C1 đang chạy production, chỉ đọc **sku** và **status**.
+- Order O1 running in production, reading **available**.
+- Catalog C1 running in production, reading only **sku** and **status**.
 
-Nhóm Inventory muốn xóa **available** ngay.
+The Inventory team wants to delete **available** immediately.
 
-**Bằng chứng cần xem:**
+**Evidence to examine:**
 
-| Consumer | Trường phụ thuộc | I2 xóa available | Đánh giá |
+| Consumer | Dependent Fields | I2 Deletes available | Assessment |
 | --- | --- | --- | --- |
-| Order O1 | sku, available | Order không parse được | **Breaking** |
-| Catalog C1 | sku, status | Không bị ảnh hưởng trực tiếp | Có thể compatible |
-| Consumer chưa ghi danh | Chưa biết | Chưa biết | Không được mặc định safe |
+| Order O1 | sku, available | Order fails to parse | **Breaking** |
+| Catalog C1 | sku, status | Not directly affected | Potentially compatible |
+| Unregistered consumers | Unknown | Unknown | Must not be assumed safe |
 
-**Phương án triển khai:** giữ **available**, thêm field mới và verify cả Order/Catalog. Sau khi Order O2 chuyển sang field mới và production không còn consumer cần **available**, mới gỡ trong một release sau.
+**Deployment plan:** keep **available**, add the new field, and verify both Order/Catalog. After Order O2 migrates to the new field and production has no remaining consumers needing **available**, remove it in a later release.
 
-Nếu contract test của Catalog pass nhưng Order fail, không thể tuyên bố Inventory I2 sẵn sàng để triển khai production chung. Quyết định còn phụ thuộc version đang chạy và rollout topology.
+If Catalog's contract test passes while Order's fails, Inventory I2 cannot be declared ready for general production deployment. Decisions also depend on running versions and rollout topology.
 
-## 29. Kịch bản CDC với event OrderCreated
+## 29. CDC Scenario with the OrderCreated Event
 
-Notification yêu cầu event:
+Notification requires the event:
 
 ~~~json
 {
@@ -942,70 +942,70 @@ Notification yêu cầu event:
 }
 ~~~
 
-Đội Order muốn tách **customerId** thành **buyerId** và **recipientId**.
+The Order team wants to split **customerId** into **buyerId** and **recipientId**.
 
-Một lộ trình an toàn:
+A safe roadmap:
 
-1. Notification công bố consumer message contract vẫn cần **customerId**.
-2. Order v2 phát thêm **buyerId** và **recipientId** nhưng tiếp tục phát **customerId**.
-3. Provider message verification kiểm tra Order v2 tạo event hợp lệ với contract Notification v1.
-4. Notification v2 nhận field mới và publish contract mới.
-5. Khi mọi event còn tồn trong broker và mọi consumer liên quan đã hỗ trợ, Order mới bỏ field legacy theo policy.
-6. Consumer vẫn cần xử lý duplicate delivery/retry và idempotency độc lập với message contract.
+1. Notification publishes a consumer message contract still requiring **customerId**.
+2. Order v2 additionally emits **buyerId** and **recipientId** while continuing to emit **customerId**.
+3. Provider message verification checks that Order v2 generates valid events for Notification v1's contract.
+4. Notification v2 adopts the new fields and publishes a new contract.
+5. Once all remaining events in the broker and all relevant consumers support it, Order drops the legacy field per policy.
+6. Consumers still need to handle duplicate delivery/retry and idempotency independently of message contracts.
 
-Nếu schema có quy tắc tương thích tự động, chúng bổ sung cho Pact nhưng không luôn xác minh **đường code producer thực**. Message contract test nên chạy trên serializer/event generator production khi có thể.
+If schemas have automated compatibility rules, they supplement Pact but do not always verify the **real producer code path**. Message contract tests should run against production serializers/event generators when possible.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**1. Nếu consumer test pass với Pact mock server, provider đã chắc chắn tương thích chưa?**  
-Chưa. Consumer test chỉ chứng minh code consumer hoạt động với giả định đã ghi. Phải chạy **provider verification** trên implementation provider thật.
+**1. If consumer tests pass against the Pact mock server, is the provider definitely compatible?**  
+No. Consumer tests only prove consumer code works with recorded assumptions. You must run **provider verification** against the real provider implementation.
 
-**2. Tại sao provider không nên yêu cầu Pact assert mọi field response?**  
-Vì các consumer không nhất thiết dùng tất cả. Test quá chặt làm thay đổi không ảnh hưởng consumer trở thành breaking, tăng coupling giữa hai team.
+**2. Why shouldn't providers require Pact to assert every response field?**  
+Because consumers do not necessarily use all of them. Overly strict tests make consumer-irrelevant changes breaking, increasing coupling between teams.
 
-**3. Một contract chỉ assert status 200 có đủ không?**  
-Thường không. Nếu consumer cần **available** là số nguyên, contract phải thể hiện yêu cầu đó, nếu không provider có thể bỏ field mà vẫn pass.
+**3. Is a contract asserting only status 200 sufficient?**  
+Usually no. If a consumer needs **available** as an integer, the contract must express that requirement; otherwise the provider could drop the field and still pass.
 
-**4. Thêm field response mới có luôn backward compatible không?**  
-Không tuyệt đối; cần xem consumer có chấp nhận unknown fields và contract có strict matching không. Nhưng với consumer tolerant, thêm field không sử dụng thường tương thích.
+**4. Is adding a new response field always backward compatible?**  
+Not unconditionally; it depends on whether consumers accept unknown fields and whether contract matching is strict. Still, for tolerant consumers, adding unused fields is usually compatible.
 
-**5. Khi nào provider được xóa field cũ?**  
-Khi có bằng chứng mọi consumer/version cần hỗ trợ không còn dùng field đó, các client bên ngoài đã qua deprecation window, và provider verification/deployment policy cho phép.
+**5. When may a provider delete an old field?**  
+When evidence shows all supported consumers/versions no longer use that field, external clients have passed the deprecation window, and provider verification/deployment policies allow it.
 
-**6. Vì sao cần provider state?**  
-Để provider thật có dữ liệu/trạng thái phù hợp với interaction, ví dụ SKU tồn tại. Nếu state phụ thuộc dữ liệu staging ngẫu nhiên, verification không đáng tin.
+**6. Why are provider states needed?**  
+So the real provider has data/state appropriate for the interaction, such as an existing SKU. If states depend on random staging data, verification is unreliable.
 
-**7. CDC có bắt được lỗi sai tính tổng tiền nhưng response vẫn đúng schema không?**  
-Chỉ nếu contract có kỳ vọng giá trị/semantics đủ cụ thể. Thông thường cần domain/component/integration test cho logic tính tiền.
+**7. Does CDC catch wrong total-price calculations when the response still matches schema?**  
+Only if the contract encodes sufficiently specific value/semantic expectations. Normally, domain/component/integration tests are needed for calculation logic.
 
-**8. CDC áp dụng cho message/event thế nào?**  
-Message consumer định nghĩa payload cần nhận; producer/provider được verify có thể sinh message thỏa matcher. Queue routing, ordering và delivery semantics cần kiểm thử riêng.
+**8. How does CDC apply to messages/events?**  
+Message consumers define the payloads they need to receive; producers/providers are verified to generate messages satisfying matchers. Queue routing, ordering, and delivery semantics need separate testing.
 
-**9. Tại sao can-i-deploy phải dựa vào version đang chạy thay vì “latest”?**  
-Vì production có thể chạy consumer/provider cũ hoặc nhiều version đồng thời; ma trận tương thích phải phản ánh thực tế deployment.
+**9. Why must can-i-deploy rely on running versions instead of "latest"?**  
+Because production may run older consumers/providers or multiple concurrent versions; the compatibility matrix must reflect actual deployment reality.
 
-**10. Unknown trong ma trận Broker nghĩa là gì?**  
-Chưa có đủ bằng chứng verification cho cặp version. Không thể coi unknown như pass; release gate cần xử lý theo policy xác định.
+**10. What does Unknown in a Broker matrix mean?**  
+Insufficient verification evidence exists for that version pair. Unknown cannot be treated as pass; release gates must handle it per defined policy.
 
-## 31. Checklist áp dụng cho một cặp microservice
+## 31. Adoption Checklist for a Microservice Pair
 
-Trước khi áp dụng CDC:
+Before adopting CDC:
 
-- Xác định **consumer/provider** theo từng interaction.
-- Kiểm kê endpoint/message và các field mà consumer thật dùng.
-- Chọn contract framework thích hợp cho HTTP, gRPC, GraphQL hoặc message.
-- Viết consumer test **qua client adapter thật**, gồm happy/error paths quan trọng.
-- Dùng matchers phản ánh dependency, không đóng đinh dữ liệu động.
-- Tạo provider states deterministic và cô lập side effect.
-- Verify trên implementation provider thật; kiểm soát auth/fixture.
-- Gắn artifact và kết quả verification với version/commit đáng tin.
-- Công bố kết quả và mô hình hóa production/staging deployment trong Broker.
-- Đặt release gate dựa trên version compatibility theo cả hai hướng.
-- Duy trì compatibility policy/deprecation cho consumer không có trong Broker.
-- Kết hợp với unit, integration, E2E, security, performance và resilience tests.
-- Dọn contract không còn được sử dụng sau khi xác minh không còn client cần hỗ trợ.
+- Identify **consumer/provider** roles per interaction.
+- Inventory endpoints/messages and fields consumers actually use.
+- Pick a suitable contract framework for HTTP, gRPC, GraphQL, or messaging.
+- Write consumer tests **through real client adapters**, covering key happy/error paths.
+- Use matchers reflecting dependencies without pinning dynamic data.
+- Create deterministic provider states and isolate side effects.
+- Verify against real provider implementations; control auth/fixtures.
+- Tie artifacts and verification results to trustworthy versions/commits.
+- Publish results and model production/staging deployments in the Broker.
+- Set release gates based on bidirectional version compatibility.
+- Maintain compatibility/deprecation policies for consumers outside the Broker.
+- Combine with unit, integration, E2E, security, performance, and resilience tests.
+- Clean up unused contracts after verifying no clients still require support.
 
-## 32. Tài liệu tham khảo
+## 32. References
 
 - Pact — Consumer Driven Contract Testing: https://docs.pact.io/
 - Pact — What is a Pact? https://docs.pact.io/getting_started/how_pact_works
@@ -1017,4 +1017,4 @@ Trước khi áp dụng CDC:
 - Martin Fowler — Contract Test: https://martinfowler.com/bliki/ContractTest.html
 - OpenAPI Specification: https://spec.openapis.org/oas/latest.html
 
-**Ghi nhớ:** Consumer-Driven Contract Testing xây dựng bằng chứng rằng **những interaction mà consumer đang cần** vẫn được provider hỗ trợ. Consumer test, provider verification và release gating theo version tạo thành một chu trình; thiếu bất kỳ bước nào, một bộ mock test xanh vẫn có thể che giấu thay đổi API làm hỏng microservice khác.
+**Takeaway:** Consumer-Driven Contract Testing builds evidence that **the interactions consumers actually need** remain supported by providers. Consumer tests, provider verification, and version-based release gating form a closed loop; missing any step allows a green mock test suite to mask an API change that breaks another microservice.

@@ -1,118 +1,118 @@
-# Chuẩn hóa phạm vi trước khi so sánh các thành phần
+# Scope Normalization Before Comparing Components
 
-Hai module đều có báo cáo “độ phức tạp trung bình 12”, nhưng một báo cáo chỉ tính mã Java production viết tay, còn báo cáo kia gồm cả test và code được sinh. Một service có 20 lỗi, service khác có 5 lỗi, nhưng số request mà chúng phục vụ chênh nhau hàng trăm lần. Nếu xếp hạng ngay từ các con số đó, nhóm phát triển có thể ưu tiên sai nơi cần cải thiện.
+Two modules both report "average complexity 12," yet one counts only hand-written production Java while the other includes tests and generated code. One service has 20 bugs and another has 5, yet their request volumes differ by a hundredfold. Ranking directly from those raw numbers can push a team to prioritize the wrong improvements.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chỉ số chất lượng là một phần bằng chứng giúp xem mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Chỉ số chất lượng**, trước khi so sánh hai thành phần, cần bảo đảm chúng được đo **cùng định nghĩa, phạm vi, đơn vị, khoảng thời gian và điều kiện liên quan**.
+In the **CODE_QUALITY_FUNDAMENTALS** module, quality metrics provide part of the evidence for assessing whether source code is **reliable, understandable, and easy to change**. In the **Quality Metrics** chapter, before comparing two components, ensure both are measured under **matching definitions, scope, units, timeframes, and relevant conditions**.
 
-Đó là mục tiêu của **chuẩn hóa phạm vi (scope normalization)**: làm rõ và căn chỉnh những gì được đưa vào phép đo, thay vì lấy mọi con số sẵn có đặt cạnh nhau. Chuẩn hóa đúng giúp kết quả có ý nghĩa; chuẩn hóa sai có thể làm một bảng số liệu trông chuyên nghiệp nhưng dẫn tới kết luận thiếu căn cứ.
+That is the goal of **scope normalization**: clarifying and aligning what enters a measurement instead of placing arbitrary available figures side by side. Done right, normalization makes comparisons meaningful; done poorly, it dresses up a table to look rigorous while supporting unfounded claims.
 
-## 1. Chuẩn hóa phạm vi không đơn giản là chia cho số dòng
+## 1. Scope Normalization Is More Than Dividing by Line Count
 
-Khi nói “chuẩn hóa metric”, người ta có thể đang đề cập nhiều việc khác nhau:
+When people say "normalize metrics," they may mean several distinct tasks:
 
-| Hoạt động | Câu hỏi cần trả lời | Ví dụ |
+| Activity | Question to answer | Example |
 | --- | --- | --- |
-| **Chuẩn hóa phạm vi** | Chính xác những gì được đo và những gì bị loại ra? | Chỉ mã Java production viết tay, không gồm test và generated code. |
-| **Chuẩn hóa định nghĩa** | Công cụ tính “dòng mã”, “nhánh” hoặc “lỗi” theo cùng quy tắc không? | Cả hai dùng NCLOC cùng công cụ và cấu hình. |
-| **Chuẩn hóa đơn vị/mẫu số** | Chỉ số là tổng, tỷ lệ, số trên mỗi KLOC hay số trên mỗi request? | Lỗi trên 1.000 NCLOC hoặc lỗi trên 10.000 request. |
-| **Chuẩn hóa thời gian** | Hai thành phần được đo ở cùng kỳ và trạng thái triển khai tương ứng không? | Cùng 90 ngày, cùng chính sách ghi nhận lỗi. |
-| **Phân nhóm đối tượng so sánh** | Chúng có nhiệm vụ và đặc tính đủ gần để đặt cạnh nhau không? | So sánh các API cùng loại thay vì thư viện parser với service thanh toán. |
-| **Điều chỉnh theo bối cảnh** | Có khác biệt tải, môi trường, độ mới, độ rủi ro cần diễn giải riêng không? | Service xử lý ít request nhưng mỗi request có giá trị tài chính cao. |
+| **Scope normalization** | What exactly is measured and what is excluded? | Hand-written production Java only, excluding tests and generated code. |
+| **Definition normalization** | Do tools count "lines," "branches," or "defects" by the same rules? | Both use NCLOC from the same tool and config. |
+| **Unit/denominator normalization** | Is the metric a count, ratio, per KLOC, or per request? | Defects per 1,000 NCLOC or errors per 10,000 requests. |
+| **Timeframe normalization** | Are both components measured over matching periods and deployment states? | Same 90 days, same bug-logging policy. |
+| **Cohort grouping** | Are their roles and traits close enough to place side by side? | Comparing similar APIs rather than a parser library vs. a payment service. |
+| **Contextual adjustment** | Do load, environment, maturity, or risk differences require separate interpretation? | A service handling few requests where each carries high financial value. |
 
-Ví dụ **chia số lỗi cho LOC** chỉ xử lý một phần của vấn đề mẫu số. Nó không làm biến mất sự khác biệt về thời gian vận hành, mức tải, cách phân loại lỗi hoặc mức độ nghiêm trọng.
+For instance, **dividing bugs by LOC** addresses only part of the denominator problem. It does not erase differences in runtime exposure, load, bug classification, or severity.
 
-**Quy tắc nền tảng:** Trước khi tính tỷ lệ, phải biết **tử số và mẫu số có cùng phạm vi hay không**.
+**Foundational rule:** Before computing a ratio, verify **whether numerator and denominator share the exact same scope**.
 
-## 2. Mỗi chỉ số cần có hợp đồng đo lường
+## 2. Every Metric Needs a Measurement Contract
 
-Một phép đo đáng tin nên được mô tả như một **hợp đồng đo lường (measurement contract)**. Hợp đồng này chỉ rõ cách người khác có thể tái tạo cùng kết quả.
+A trustworthy measurement should be specified as a **measurement contract** detailing how someone else can reproduce the same result.
 
-Các trường tối thiểu:
+Minimum fields:
 
-1. **Tên metric:** Ví dụ NCLOC Java production viết tay, branch coverage hoặc tỷ lệ request lỗi.
-2. **Định nghĩa chính xác:** “Dòng” hay “lỗi” được nhận diện theo quy tắc nào?
-3. **Đơn vị quan sát:** File, method, class, module, service, request, giao dịch hay phiên triển khai?
-4. **Phạm vi bao gồm:** Đường dẫn, ngôn ngữ, source set, runtime hoặc thành phần được tính.
-5. **Phạm vi loại trừ:** Test, generated code, dependency bên thứ ba, migration, dữ liệu fixture hay đoạn mã không thuộc trách nhiệm cần đánh giá.
-6. **Khoảng thời gian hoặc revision:** Commit, bản phát hành và thời gian quan sát.
-7. **Công cụ và cấu hình:** Công cụ đếm, phiên bản, filter, profile kiểm thử, cách tổng hợp.
-8. **Mẫu số và quy tắc xử lý thiếu dữ liệu:** Chia cho bao nhiêu? Nếu mẫu số bằng 0 thì ghi **N/A**, không tự ghi 0%.
-9. **Người chịu trách nhiệm và mục đích sử dụng:** Ai xác nhận dữ liệu và kết luận nào được phép rút ra?
+1. **Metric name:** e.g., hand-written production Java NCLOC, branch coverage, or failed request rate.
+2. **Exact definition:** by which rule is a "line" or "defect" recognized?
+3. **Unit of observation:** file, method, class, module, service, request, transaction, or deployment?
+4. **Included scope:** paths, languages, source sets, runtimes, or components counted.
+5. **Excluded scope:** tests, generated code, third-party dependencies, migrations, fixtures, or unowned code.
+6. **Timeframe or revision:** commit, release, and observation window.
+7. **Tool and configuration:** counting tool, version, filters, test profiles, aggregation logic.
+8. **Denominator and missing-data rule:** what do you divide by? If denominator is 0, record **N/A**, never 0%.
+9. **Owner and intended use:** who validates the data, and which conclusions are permitted?
 
-Chỉ khi hai phép đo có hợp đồng tương thích, chúng ta mới có cơ sở so sánh trực tiếp.
+Only when two measurements share compatible contracts do we have grounds for direct comparison.
 
-### Ví dụ một định nghĩa có thể kiểm chứng
+### Example of a Verifiable Definition
 
 ~~~yaml
 metric: java_handwritten_production_ncloc
 unit: lines
 scope:
   include:
-    - Java source thuộc production do nhóm duy trì
+    - Team-maintained production Java sources
   exclude:
-    - Java test source
-    - generated Java source
-    - vendored/dependency source
-definition: dòng không trống và không chỉ chứa comment, theo công cụ đã chọn
-revision: commit được ghi nhận trong báo cáo
-tool: tên công cụ và phiên bản thực tế
-ownership: nhóm sở hữu thành phần
+    - Java test sources
+    - generated Java sources
+    - vendored/dependency sources
+definition: non-blank lines that do not contain only comments, per chosen tool
+revision: commit recorded in the report
+tool: exact tool name and version
+ownership: component owning team
 ~~~
 
-Đây là **ví dụ mô tả hợp đồng**, không phải cấu hình thực thi sẵn cho một công cụ cụ thể. Khi áp dụng, cần thay các trường bằng đường dẫn, filter và phiên bản thật, tránh ghi các giá trị ước lượng như thể đã đo.
+This is an **illustrative contract template**, not a ready-to-run config for a specific tool. In practice, plug in real paths, filters, and versions, and never pass off estimates as measured values.
 
-## 3. Xác định ranh giới thành phần trước khi đếm
+## 3. Define Component Boundaries Before Counting
 
-“Module A” và “Module B” có thể được định nghĩa khác nhau:
+"Module A" and "Module B" can be defined differently:
 
-- Một module build có thể chứa cả production, test, resource và code sinh.
-- Một service triển khai có thể gồm nhiều module build.
-- Một bounded context nghiệp vụ có thể trải qua nhiều repository.
-- Một library có thể được dùng bởi nhiều service nhưng chỉ có một nhóm sở hữu.
-- Một file lớn có thể được chuyển sang module khác mà hành vi sản phẩm không đổi.
+- A build module may contain production code, tests, resources, and generated sources.
+- A deployed service may span multiple build modules.
+- A business bounded context may cross repositories.
+- A library may serve multiple services while owned by one team.
+- A large file may be moved to another module with zero change in product behavior.
 
-Vì vậy, cần chọn **đơn vị sở hữu và đơn vị đo** phù hợp với câu hỏi.
+Choose the **unit of ownership and measurement** that fits your question.
 
-| Câu hỏi | Phạm vi gợi ý | Không nên vô tình trộn |
+| Question | Suggested scope | Avoid accidentally mixing |
 | --- | --- | --- |
-| “Module nào cần review về cấu trúc?” | Mã production viết tay thuộc trách nhiệm module. | Test fixture, generated client và thư viện vendor. |
-| “Thành phần nào có nhiều lỗi vận hành?” | Service hoặc ca sử dụng trong cùng kỳ vận hành. | Lỗi phát hiện ở môi trường khác hoặc sự cố không thuộc thành phần. |
-| “Coverage của mã sản phẩm là bao nhiêu?” | Branch/line được công cụ nhận diện trong production target. | Tập code sinh hoặc class ngoài phạm vi test được thay đổi tùy ý. |
-| “PR nào khó review hơn?” | Diff có ý nghĩa theo từng loại thay đổi. | Dòng format-only trộn với sửa logic mà không phân loại. |
-| “Bản phát hành có chậm hơn không?” | Cùng endpoint/workload, môi trường và cách đo latency. | Benchmark trên máy/traffic khác mà không chú thích. |
+| "Which module needs structural review?" | Hand-written production code owned by the module. | Test fixtures, generated clients, and vendored libraries. |
+| "Which component has the most operational defects?" | Service or use case over matching operational window. | Bugs from other environments or unrelated components. |
+| "What is the product code coverage?" | Branches/lines identified in production targets. | Generated sources or classes dropped arbitrarily from test targets. |
+| "Which PR is harder to review?" | Meaningful diffs broken down by change type. | Format-only lines lumped silently into logic edits. |
+| "Did the release get slower?" | Matching endpoints/workloads, environments, and latency definitions. | Benchmarks from different hardware or traffic without notes. |
 
-**Phạm vi không đồng nghĩa với đường dẫn thư mục duy nhất.** Cần xem đường dẫn có thực sự trùng với ranh giới trách nhiệm và vận hành hay không.
+**Scope is not merely a single folder path.** Check whether folder layout actually matches responsibility and operational boundaries.
 
-## 4. Ví dụ: hai module và cái bẫy của tổng LOC
+## 4. Example: Two Modules and the Total-LOC Trap
 
-Giả sử ta quan sát hai module cùng nhóm sản phẩm trong **một kỳ báo cáo giả định**. Các giá trị sau chỉ dùng để học cách phân tích, không phải đo từ một hệ thống đang chạy.
+Suppose we observe two modules in the same product area over **one hypothetical reporting period**. These numbers are solely for practicing analysis, not measured from a live system.
 
-| Loại mã | Module A | Module B |
+| Code category | Module A | Module B |
 | --- | ---: | ---: |
-| Java production viết tay, NCLOC | 2.400 | 1.800 |
-| Java test, NCLOC | 1.100 | 650 |
-| Java generated, NCLOC | 800 | 2.300 |
-| **Tổng ba nhóm** | **4.300** | **4.750** |
+| Hand-written production Java, NCLOC | 2,400 | 1,800 |
+| Test Java, NCLOC | 1,100 | 650 |
+| Generated Java, NCLOC | 800 | 2,300 |
+| **Total of three categories** | **4,300** | **4,750** |
 
-Nếu chỉ nhìn tổng, B có **4.750 dòng**, nhiều hơn A có **4.300 dòng**. Nhưng nếu câu hỏi là “Đâu là khối lượng Java production viết tay cần review và bảo trì?”, A lại lớn hơn B: **2.400 so với 1.800 NCLOC**.
+Looking only at totals, B has **4,750 lines** vs. A's **4,300 lines**. Yet if the question is "Which module has more hand-written production Java to review and maintain?", A is larger than B: **2,400 vs. 1,800 NCLOC**.
 
-Sự đảo chiều này không phải phép toán phức tạp. Nó xảy ra vì **phạm vi so sánh đã thay đổi**:
+This reversal involves no tricky math. It happens because **comparison scope changed**:
 
-- Tổng ba nhóm là một thước đo quy mô nội dung đã chọn.
-- Java production viết tay là một phạm vi khác, gắn với trách nhiệm khác.
-- Generated code có thể lớn nhưng chủ yếu được thay đổi qua generator hoặc schema.
-- Test code có giá trị riêng và không nên bị coi là mã “thừa” vì làm tổng LOC tăng.
+- The three-category total measures selected file content size.
+- Hand-written production Java is a distinct scope tied to maintenance ownership.
+- Generated code can be bulky while edited mainly via generators or schemas.
+- Test code carries independent value and should never be dismissed as "bloat" just for raising total LOC.
 
-**Không phải cứ bỏ test và generated code thì mọi metric đều trở nên đúng.** Nếu mục tiêu là đánh giá công sức bảo trì test hoặc tác động khi nâng generator, hai nhóm đó phải được đo riêng. Quy tắc là **chọn phạm vi theo câu hỏi**, không phải loại trừ cố định để được con số nhỏ.
+**Dropping tests and generated code does not make every metric right automatically.** If you want to gauge test maintenance effort or generator-upgrade impact, measure those two groups separately. The rule is **pick scope to fit the question**, not permanently exclude categories to shrink numbers.
 
-## 5. Cùng là LOC cũng có thể khác định nghĩa
+## 5. Even "LOC" Can Have Different Definitions
 
-Một công cụ đếm **physical lines**, công cụ khác đếm **non-comment lines of code (NCLOC)**. Một formatter đổi cách xuống dòng; một tool lại phân loại comment cạnh code theo quy tắc riêng.
+One tool counts **physical lines**, another counts **non-comment lines of code (NCLOC)**. A formatter alters line wrapping; another tool classifies trailing inline comments under its own rule.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
-// Cùng logic trong hai cách trình bày.
+// Same logic in two layouts.
 if (accountActive && balance > 0) { process(); }
 ~~~
 
@@ -122,236 +122,236 @@ if (accountActive && balance > 0) {
 }
 ~~~
 
-Số dòng vật lý khác nhau, nhưng không thể từ đó kết luận đoạn thứ hai có nhiều quy tắc nghiệp vụ hơn.
+Physical line counts differ, yet you cannot conclude the second snippet holds more business rules.
 
-Đối với so sánh công bằng:
+For fair comparisons:
 
-- Chọn **một định nghĩa**: physical LOC, NCLOC, logical statements hoặc metric khác.
-- Cố định **công cụ và phiên bản** nếu phép đếm phụ thuộc parser/rule.
-- Cố định **cấu hình include/exclude** và cách nhận diện generated source.
-- Ghi nhận **formatter migration** vì nó có thể tạo biến động dòng lớn.
-- Không gộp số liệu từ hai phép đếm khác nhau chỉ vì cùng dùng chữ “LOC”.
+- Pick **one definition**: physical LOC, NCLOC, logical statements, or another metric.
+- Fix the **tool and version** when counts depend on parser rules.
+- Fix **include/exclude settings** and generated-source detection.
+- Annotate **formatter migrations** since they cause massive line swings.
+- Never combine counts from two distinct counting rules merely because both say "LOC."
 
-Một biểu đồ LOC trước/sau chỉ có ý nghĩa khi cả hai điểm được tính **cùng tiêu chuẩn** hoặc có chú thích rõ về việc tiêu chuẩn đã đổi.
+A before/after LOC chart is meaningful only when both points follow **the same standard** or clearly mark where the standard changed.
 
-## 6. Cùng phạm vi mã nhưng khác thời gian vẫn không so sánh được
+## 6. Same Code Scope Over Different Timeframes Remains Incomparable
 
-Giả sử báo cáo defect count của A lấy **90 ngày gần nhất**, của B lấy **12 tháng**. Nếu A có 9 lỗi và B có 7 lỗi, không thể xếp hạng bằng cách đối chiếu trực tiếp.
+Suppose defect counts cover the **past 90 days** for A and the **past 12 months** for B. If A has 9 bugs and B has 7, comparing raw counts directly cannot rank them.
 
-Cần xác định:
+Check:
 
-- **Cửa sổ thời gian:** cùng 30, 90 ngày hay cùng chu kỳ phát hành?
-- **Điều kiện đưa lỗi vào:** lỗi được phát hiện, xác nhận, tái hiện hoặc đóng trong kỳ?
-- **Ngày ghi nhận:** theo thời điểm báo cáo hay thời điểm lỗi được đưa vào production?
-- **Thời gian vận hành:** cả hai service có hoạt động cùng kỳ hay một service mới ra mắt?
-- **Tải và mức tiếp xúc:** số request, số người dùng hoặc giao dịch khác nhau bao nhiêu?
-- **Thay đổi quy trình:** có lúc nhóm bắt đầu ghi nhận thêm lỗi mức độ thấp không?
+- **Time window:** matching 30 or 90 days, or identical release cycles?
+- **Inclusion criteria:** detected, confirmed, reproduced, or closed within the period?
+- **Timestamp basis:** date reported vs. date introduced into production?
+- **Active exposure:** were both services running over the full window, or did one launch recently?
+- **Load and exposure:** how much do requests, users, or transactions differ?
+- **Process shifts:** did the team start logging lower-severity bugs partway through?
 
-**Đồng nhất kỳ báo cáo chỉ là điều kiện cần.** Lỗi được tìm thấy trong cùng 90 ngày nhưng ở các thành phần có lượng người dùng, kiểu dữ liệu và mức độ kiểm thử rất khác nhau vẫn không tự động phản ánh “chất lượng tốt hơn”.
+**Matching reporting windows is only a necessary condition.** Bugs found over the same 90 days across components with vastly different user counts, data types, and test depth still do not prove "better quality."
 
-### Snapshot và window là hai dạng thời gian khác nhau
+### Snapshots and Windows Are Different Time Forms
 
-**NCLOC tại commit X** là ảnh chụp một trạng thái. **Lỗi trong 90 ngày** là biến cố trong một khoảng thời gian. Khi tạo tỷ lệ lỗi/KLOC, phải chỉ rõ LOC lấy ở **đầu kỳ, cuối kỳ hay trung bình kỳ**, và đánh giá xem kích thước có thay đổi mạnh không.
+**NCLOC at commit X** is a point-in-time snapshot. **Defects in 90 days** aggregate events over a window. When computing defects/KLOC, specify whether LOC was taken at **period start, period end, or period average**, and verify whether size shifted heavily.
 
-Nếu giữa kỳ có migration chuyển một nửa mã sang module khác, lấy số lỗi cả kỳ chia cho NCLOC cuối kỳ có thể dẫn tới kết quả gây hiểu nhầm. Khi ấy, báo cáo cần mô tả thay đổi ranh giới và cân nhắc phân tách giai đoạn.
+If a mid-period migration moved half the code to another module, dividing full-period bugs by ending NCLOC skews the ratio. Reports must note boundary shifts and consider splitting periods.
 
-## 7. Chuẩn hóa mẫu số: mật độ lỗi trên KLOC
+## 7. Denominator Normalization: Defect Density per KLOC
 
-Tiếp tục dùng dữ liệu minh họa. Giả sử cùng kỳ 90 ngày và cùng cách phân loại **lỗi production được xác nhận và quy cho thành phần**:
+Continuing the illustrative data, assume the same 90-day period and identical rules for **confirmed production defects attributed to each component**:
 
 | Metric | Module A | Module B |
 | --- | ---: | ---: |
-| Java production viết tay, NCLOC | 2.400 | 1.800 |
-| Lỗi production được xác nhận trong kỳ | 9 | 7 |
+| Hand-written production Java, NCLOC | 2,400 | 1,800 |
+| Confirmed production defects in period | 9 | 7 |
 
-Một tỷ lệ thường gặp:
+A common ratio:
 
 \[
 \text{Defects per KLOC}
-= \frac{\text{Số lỗi được tính}}{\text{NCLOC sản phẩm}/1000}
+= \frac{\text{Counted defects}}{\text{Production NCLOC}/1000}
 \]
 
-Kết quả:
+Results:
 
-- A: **9 / 2,4 = 3,75 lỗi/KNCLOC**.
-- B: **7 / 1,8 ≈ 3,89 lỗi/KNCLOC**.
+- A: **9 / 2.4 = 3.75 defects/KNCLOC**.
+- B: **7 / 1.8 ≈ 3.89 defects/KNCLOC**.
 
-Tổng lỗi của B ít hơn A (7 so với 9), nhưng mật độ tính theo mẫu số đã chọn hơi cao hơn. Điều này **không chứng minh** B có chất lượng kém hơn: số mẫu ít, khác biệt nhỏ, công sức tìm lỗi, độ phức tạp nghiệp vụ và cách quy lỗi có thể khác nhau.
+B has fewer total bugs than A (7 vs. 9), yet slightly higher density per this chosen denominator. That **does not prove** B has worse quality: sample counts are tiny, the gap is narrow, and testing effort, business complexity, and bug attribution may differ.
 
-### Khi nào tỷ lệ này có ích?
+### When Is This Ratio Useful?
 
-Có thể dùng nó như **tín hiệu khám phá** giữa các nhóm mã có vai trò gần nhau, được đo nhất quán, để đặt câu hỏi: “Có module nào có mật độ lỗi cao bất thường và cần xem thêm không?”
+Use it as an **exploratory signal** across comparable components measured consistently, prompting: "Does any module show unusually high defect density worth inspecting?"
 
-### Khi nào tỷ lệ dễ gây sai lệch?
+### When Does This Ratio Mislead?
 
-- Mã generated bị loại khỏi mẫu số nhưng lỗi của generated code lại tính vào tử số.
-- Lỗi ở một phụ thuộc dùng chung bị tính toàn bộ cho hai module.
-- Service B có ít LOC nhưng chịu trách nhiệm nghiệp vụ rủi ro cao.
-- Module A có tuổi đời 8 năm và B mới ra mắt, mức tiếp xúc khác nhau.
-- LOC giảm do chuyển logic sang thư viện nhưng lỗi vẫn gắn ở module gọi.
-- Một thành phần có nhiều lỗi được tìm ra vì được test kỹ hơn, không nhất thiết vì nó tệ hơn.
+- Generated code is excluded from the denominator while bugs in generated code stay in the numerator.
+- A bug in a shared dependency gets double-counted under two modules.
+- Service B has little LOC yet carries high-risk business logic.
+- Module A is 8 years old while B just launched with different exposure.
+- LOC drops by moving logic into a library while bugs still get logged on the calling module.
+- One component uncovers more bugs simply because it is tested more thoroughly, not because it is worse.
 
-**Tỷ lệ có mẫu số không tự giải quyết vấn đề chất lượng dữ liệu và khả năng so sánh.**
+**Normalized ratios do not automatically fix bad input data or incomparable subjects.**
 
-## 8. Lỗi trên LOC khác lỗi trên lượng sử dụng
+## 8. Defects per LOC Differ From Errors per Usage Volume
 
-Cùng là “error rate” nhưng có thể có nhiều mẫu số:
+"Error rate" can carry different denominators:
 
 ~~~text
-9 lỗi được xác nhận / 2.400 NCLOC
-    -> mật độ lỗi theo kích thước mã
+9 confirmed defects / 2,400 NCLOC
+    -> defect density per code size
 
-25 request lỗi / 5.000 request
-    -> 0,5% request lỗi
+25 failed requests / 5,000 requests
+    -> 0.5% failed requests
 
-50 request lỗi / 50.000 request
-    -> 0,1% request lỗi
+50 failed requests / 50,000 requests
+    -> 0.1% failed requests
 ~~~
 
-Hai ví dụ request cho thấy **số lỗi tuyệt đối 50 lớn hơn 25**, nhưng tỷ lệ request lỗi lại thấp hơn khi lượng request khác nhau.
+The two request examples show **absolute failures 50 > 25**, yet a lower failed-request rate due to different traffic volumes.
 
-Lưu ý:
+Note:
 
-- “Lỗi được xác nhận” là **sự cố/defect** được ghi nhận và phân loại.
-- “Request lỗi” là **lượt thực thi** không đạt hợp đồng theo định nghĩa metric.
-- Một defect có thể gây hàng nghìn request lỗi.
-- Một request thất bại có thể là hành vi hợp lệ, ví dụ 403 do thiếu quyền; không nhất thiết là lỗi chất lượng code.
+- "Confirmed defects" count logged and triaged **bugs/incidents**.
+- "Failed requests" count **executions** failing a metric's contract check.
+- One defect can trigger thousands of failed requests.
+- A failed request can be valid behavior, such as HTTP 403 for unauthorized access, rather than a code bug.
 
-Vì vậy, **không thể thay mẫu số NCLOC bằng request và vẫn giữ nguyên ý nghĩa của metric**. Mỗi metric trả lời một câu hỏi khác.
+Thus, **you cannot swap NCLOC for request count and keep the same meaning**. Each answers a different question.
 
-## 9. Khi tổng hợp tỷ lệ, cần trọng số đúng
+## 9. When Aggregating Ratios, Weight Properly
 
-Giả sử hai module có số nhánh được công cụ coverage nhận diện:
+Suppose two modules have branches detected by a coverage tool:
 
-| Module | Nhánh được bao phủ | Tổng nhánh được tính | Branch coverage |
+| Module | Covered branches | Total counted branches | Branch coverage |
 | --- | ---: | ---: | ---: |
-| A | 72 | 90 | **80,00%** |
-| B | 35 | 40 | **87,50%** |
+| A | 72 | 90 | **80.00%** |
+| B | 35 | 40 | **87.50%** |
 
-Nếu lấy trung bình cộng đơn giản hai phần trăm, ta được:
+A simple unweighted mean of percentages yields:
 
 \[
-(80 + 87,5)/2 = 83,75\%
+(80 + 87.5)/2 = 83.75\%
 \]
 
-Nhưng nếu câu hỏi là **“bao nhiêu nhánh trong toàn bộ phạm vi A+B được bao phủ?”**, phải dùng tỷ lệ từ **tổng tử số và tổng mẫu số**:
+Yet if asking **"what share of branches across A+B combined are covered?"**, divide **total numerator by total denominator**:
 
 \[
 \frac{72+35}{90+40}\times100
 =\frac{107}{130}\times100
-\approx82,31\%
+\approx82.31\%
 \]
 
-Số **82,31%** mô tả coverage gộp theo số nhánh. Số **83,75%** là trung bình hai tỷ lệ với giả định mỗi module có trọng số bằng nhau. Hai phép tính trả lời **hai câu hỏi khác nhau**.
+**82.31%** describes pooled branch coverage. **83.75%** is an unweighted module average treating both modules equally. They answer **two different questions**.
 
-**Không được chọn phép tổng hợp chỉ vì nó tạo ra con số đẹp hơn.** Hãy xác định trước bạn muốn biết tỷ lệ của toàn bộ nhánh hay tỷ lệ trung bình giữa các module.
+**Never choose an aggregation formula just because it produces a prettier number.** Decide upfront whether you want total branch coverage or average coverage across modules.
 
-### Đừng cộng tùy ý các metric khác đơn vị
+### Do Not Arbitrarily Add Metrics With Different Units
 
-Không có ý nghĩa trực tiếp khi cộng:
+Adding across incompatible units makes no direct sense:
 
 ~~~text
 80% branch coverage
-+ 3,75 lỗi/KLOC
-+ 25 điểm cognitive complexity
-= 108,75 “điểm chất lượng”
++ 3.75 defects/KLOC
++ 25 cognitive complexity points
+= 108.75 "quality points"
 ~~~
 
-Các chỉ số này có **đơn vị, hướng diễn giải và giới hạn khác nhau**. Nếu tổ chức xây dựng một điểm tổng hợp, phải thiết kế rõ việc chuẩn hóa, trọng số, độ nhạy và mục tiêu sử dụng; không nên coi phép cộng tùy tiện là bằng chứng khách quan.
+These metrics have **different units, directions of goodness, and limits**. If an organization builds a composite score, document normalization, weights, sensitivity, and intended purpose; never treat arbitrary addition as objective proof.
 
-## 10. Các thành phần khác loại phải được phân nhóm
+## 10. Different Component Types Must Be Grouped Separately
 
-Ngay cả khi cùng metric và cùng công cụ, **đối tượng không cùng loại** có thể không nên được xếp trực tiếp.
+Even with the same metric and tool, **dissimilar components** should rarely be ranked head-to-head.
 
-Ví dụ:
+Examples:
 
-| Thành phần | Đặc điểm chính | Vì sao không nên so sánh máy móc? |
+| Component | Key trait | Why mechanical comparison fails |
 | --- | --- | --- |
-| **Library xử lý định dạng** | Nhiều phép parse, trường hợp biên và lỗi dữ liệu. | Có thể nhiều nhánh và test phức tạp nhưng không chạy như HTTP service. |
-| **REST Controller** | Chủ yếu chuyển HTTP request/response. | Ít logic có thể là do trách nhiệm được tách, không tự chứng minh thiết kế tốt. |
-| **Payment Service** | Quy tắc giao dịch, bảo mật và độ tin cậy cao. | Một lỗi nhỏ có thể nghiêm trọng hơn nhiều lỗi giao diện. |
-| **Batch Worker** | Xử lý dữ liệu lớn, có retry và checkpoint. | Thông lượng và độ trễ cần đánh giá theo batch, không theo request tương tác. |
-| **Generated API Client** | Nhiều dòng do generator quyết định. | LOC cao có thể phản ánh schema lớn, không phải quyết định của lập trình viên. |
-| **Test Utility** | Nhiều fixture, assertion và dữ liệu thử. | Loại mã khác production; metric kích thước và chất lượng nên giải thích riêng. |
+| **Format parsing library** | Heavy parsing, edge cases, data errors. | High branching and intricate tests without HTTP runtime traits. |
+| **REST Controller** | Mainly translates HTTP requests/responses. | Minimal logic may reflect clean layering, not automatically superior design. |
+| **Payment Service** | Transactional rules, security, strict reliability. | One minor flaw outweighs dozens of UI glitches. |
+| **Batch Worker** | Large data processing, retries, checkpoints. | Throughput and latency fit batch metrics, not interactive request targets. |
+| **Generated API Client** | Line counts dictated by generator. | High LOC reflects schema size, not developer choices. |
+| **Test Utility** | Fixtures, assertions, test builders. | Different code role from production; explain size/quality metrics separately. |
 
-**Chuẩn hóa phạm vi không biến những thành phần khác bản chất thành tương đương.** Một cách phân tích tốt hơn là chia thành các **cohort** (nhóm so sánh có đặc điểm gần nhau), hoặc báo cáo từng nhóm và nêu bối cảnh.
+**Scope normalization does not make fundamentally different things equivalent.** Group into comparable **cohorts** (peers with similar roles), or report per group with context.
 
-Ví dụ, có thể so sánh xu hướng NCLOC của hai thư viện Java production viết tay cùng mục đích, sau đó dùng yêu cầu và test để giải thích chênh lệch. Không nên xếp hạng quality của một thư viện parse và một service thanh toán chỉ dựa trên NCLOC hoặc coverage.
+For instance, compare NCLOC trends across two hand-written production Java libraries with similar goals, using requirements and tests to explain gaps. Never rank a parser library against a payment service solely on NCLOC or coverage.
 
-## 11. Cần xem phân bố thay vì một trung bình
+## 11. Inspect Distributions Instead of a Single Average
 
-Giả sử hai module đều có **độ phức tạp trung bình 8 trên mỗi method** theo cùng công cụ. Điều đó chưa cho biết:
+Suppose two modules both average **complexity 8 per method** under the same tool. That hides whether:
 
-- A có nhiều method độ phức tạp 7–9 tương đối đồng đều.
-- B có phần lớn method đơn giản và một method rất phức tạp, ảnh hưởng nhiều đường nghiệp vụ.
+- A has many methods uniformly scoring 7–9.
+- B has mostly simple methods plus one huge, tangled method spanning critical paths.
 
-Một trung bình có thể **che khuất điểm nóng (hotspot)**. Do đó, báo cáo nên kết hợp:
+An average can **hide hotspots**. Combine:
 
-1. Số đối tượng được đo, ví dụ **bao nhiêu method**.
-2. Phân bố (median, percentiles, max) khi đủ dữ liệu và cách tổng hợp có ý nghĩa.
-3. Danh sách trường hợp ngoại lệ cần xem.
-4. Tần suất thay đổi và lỗi thực tế tại những trường hợp đó.
-5. Trách nhiệm nghiệp vụ, không chỉ vị trí của chúng trong bảng xếp hạng.
+1. Count of measured items, e.g., **how many methods**.
+2. Distribution stats (median, percentiles, max) when sample size and aggregation make sense.
+3. Outliers needing manual review.
+4. Change frequency and real bugs at those outliers.
+5. Business responsibility, not only table rank.
 
-**Một method phức tạp chưa chắc xấu.** Nó có thể thực hiện một thuật toán intrinsically phức tạp, có test và diễn giải rõ. Mục đích của metric là chỉ nơi cần đọc và hỏi thêm, không thay người review kết luận chất lượng.
+**A complex method is not automatically bad.** It may implement an inherently intricate algorithm clearly with strong tests. Metrics locate where to read and ask questions; they do not replace reviewer judgment.
 
-### Thận trọng với percentiles và tập dữ liệu nhỏ
+### Be Careful With Percentiles on Small Datasets
 
-Nếu module có 4 method, p95 độ phức tạp có thể không hữu ích theo cách diễn giải thống kê thông thường. Nếu module có hàng nghìn method, xem phân bố có thể giúp nhiều hơn chỉ nhìn trung bình.
+If a module has 4 methods, p95 complexity carries little standard statistical meaning. With thousands of methods, distributions add far more clarity than means.
 
-Khi so sánh p95 latency của hai service, không được **lấy trung bình các p95** rồi gọi đó là p95 của toàn hệ thống. Muốn tính percentile chung, cần phân phối/số liệu thô hoặc cách tổng hợp hỗ trợ phân phối, cùng định nghĩa về request được tính.
+When comparing p95 latency across services, never **average two p95s** and call it overall system p95. Computing combined percentiles requires underlying distributions/histograms and a consistent definition of counted requests.
 
-## 12. Chuẩn hóa coverage: bộ test và vùng mã phải tương ứng
+## 12. Coverage Normalization: Tests and Code Scope Must Match
 
-Coverage nghe có vẻ đơn giản: bao nhiêu dòng hoặc nhánh được test chạy tới? Nhưng để so sánh đúng cần xác định:
+Coverage sounds straightforward: what share of lines or branches did tests execute? Fair comparison requires checking:
 
-- Instrumentation đã áp dụng cho **những class nào**?
-- Có tính **generated code** và lớp hỗ trợ không?
-- Chỉ chạy **unit test** hay gồm integration test?
-- Có chạy cùng build profile và cấu hình feature flag không?
-- Các test có cùng phạm vi platform/version không?
-- Có method không thể chạy bằng test hiện tại do phụ thuộc ngoài hay không?
-- Metric là **line coverage, branch coverage hay instruction coverage**?
+- Which **classes were instrumented**?
+- Are **generated code** and support classes included?
+- Did only **unit tests** run, or integration tests too?
+- Were the same build profiles and feature flags active?
+- Do tests cover matching platform/version scopes?
+- Are certain methods unreachable in tests due to external dependencies?
+- Is the metric **line, branch, or instruction coverage**?
 
-Ví dụ, A có 80% branch coverage từ unit+integration test, B có 90% từ unit test nhưng chỉ instrument các package nhỏ nhất. Hai giá trị không so sánh trực tiếp nếu **tập class và cách chạy khác nhau**.
+For example, A gets 80% branch coverage from unit + integration tests, while B gets 90% from unit tests instrumenting only its tiniest packages. Those numbers are incomparable when **class sets and test runs differ**.
 
-Ngược lại, ép hai nhóm chạy cùng mọi test không phải lúc nào phù hợp. Quan trọng là định nghĩa **hợp đồng đo lường** và trình bày khác biệt; có thể cần báo riêng “unit coverage” và “combined coverage”.
+Conversely, forcing all teams to run identical test suites is not always right. Define the **measurement contract** and surface differences—reporting "unit coverage" and "combined coverage" separately when helpful.
 
-**Coverage cao không chứng minh test oracle đúng.** Test chỉ đi qua nhánh mà không kiểm tra kết quả có thể đạt coverage cao nhưng vẫn bỏ lọt lỗi logic.
+**High coverage does not prove sound test oracles.** Tests executing branches without asserting expected outputs achieve high coverage while letting logic bugs escape.
 
-## 13. Chuẩn hóa churn và phạm vi thay đổi
+## 13. Normalizing Churn and Change Scope
 
-**Churn** thường liên quan số dòng thêm/xóa hoặc số lần sửa trong một kỳ. Để so sánh cần biết:
+**Churn** relates to lines added/deleted or edit counts over a period. Comparing fairly requires knowing:
 
-- Có tính dòng di chuyển hoặc đổi tên file không?
-- Có tính formatter migration không?
-- Có tách test và generated không?
-- “Một lần sửa” tính theo commit, PR hay thay đổi thực tế?
-- Cửa sổ thời gian có giống nhau không?
-- Có bao nhiêu tính năng hoặc yêu cầu được giao trong kỳ?
-- Một module có nhiều release hơn module kia không?
+- Are moved lines or renamed files counted?
+- Are formatter migrations included?
+- Are tests and generated code separated?
+- Is "one edit" counted per commit, PR, or logical change?
+- Are time windows identical?
+- How many features or requirements shipped during the window?
+- Did one module release much more often than the other?
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Đơn vị | Java production NCLOC | Tổng dòng thêm/xóa được tính trong kỳ |
+| Unit | Production Java NCLOC | Total counted added/deleted lines in period |
 | --- | ---: | ---: |
-| A | 2.400 | 800 |
-| B | 1.800 | 300 |
+| A | 2,400 | 800 |
+| B | 1,800 | 300 |
 
-Một tỷ lệ thô:
+Raw ratios:
 
-- A: **800/2.400 ≈ 0,33**.
-- B: **300/1.800 ≈ 0,17**.
+- A: **800 / 2,400 ≈ 0.33**.
+- B: **300 / 1,800 ≈ 0.17**.
 
-Đây **không phải tỷ lệ mã khác nhau duy nhất đã thay đổi**, vì một dòng có thể bị sửa nhiều lần và diff có thể đếm thêm/xóa cho cùng một dòng. Nó chỉ là thước đo churn theo định nghĩa đã chốt, cần diễn giải cùng dữ liệu công việc, file di chuyển và giai đoạn phát triển.
+This is **not the unique fraction of code changed**, since one line may be edited repeatedly and diffs count additions/deletions per line. It is simply a churn ratio under an agreed rule, requiring context on delivered work, file moves, and lifecycle stage.
 
-A có churn cao hơn có thể do thêm tính năng đúng kế hoạch. Nếu xem churn cao đồng nghĩa “mã kém”, nhóm có thể cố giảm số commit hoặc tránh sửa code cần thiết, làm metric mất giá trị.
+Higher churn in A may reflect planned feature delivery. Treating high churn as "bad code" pushes teams to game commits or skip needed edits, ruining the metric.
 
-## 14. Một ví dụ Java 17 để bảo vệ hợp đồng so sánh
+## 14. Java 17 Example Enforcing Comparison Contracts
 
-Khi xây dựng báo cáo tự động, nên để dữ liệu kèm **định nghĩa phạm vi**. Ví dụ Java 17 dưới đây minh họa việc từ chối so sánh hai snapshot dùng **kỳ báo cáo hoặc protocol khác nhau**, đồng thời không âm thầm coi mẫu số bằng 0 là tỷ lệ 0%.
+When automating reports, attach **scope metadata** directly to measurements. The Java 17 example below rejects comparing snapshots from **different periods or protocols**, and avoids silently returning 0% when a denominator is zero.
 
-Đây là lớp minh họa cho **việc tính toán sau khi đã thu thập dữ liệu**. Nó không tự quét repository, đo coverage hay xác minh chất lượng dữ liệu đầu vào.
+This class demonstrates **post-collection calculation**. It does not scan repositories, measure coverage, or audit upstream input quality.
 
 ~~~java
 import java.math.BigDecimal;
@@ -468,22 +468,22 @@ public final class MetricEvidence {
 }
 ~~~
 
-### Vì sao ví dụ cố tình kiểm tra phạm vi?
+### Why Does the Example Enforce Scope Checks?
 
-- **Scope** gắn loại nguồn, phiên bản hợp đồng đo lường và kỳ quan sát với dữ liệu.
-- **compare** từ chối khi hai Scope không trùng, thay vì đặt số liệu khác protocol vào cùng bảng kết luận.
-- **productionNcloc** là mẫu số của mật độ lỗi; không dùng tổng tất cả file.
-- **coveredBranches/totalBranches** là một cặp của metric coverage; không lấy hai phần trăm gộp bằng trung bình cộng.
-- **Mẫu số bằng 0** không được ngầm trả 0 vì “không có đối tượng cần đo” khác “0% được bao phủ”.
-- **BigDecimal** tránh lỗi biểu diễn thập phân không cần thiết trong kết quả báo cáo, đồng thời xác định cách làm tròn.
+- **Scope** binds source category, protocol version, and observation period to the counts.
+- **compare** throws when two Scopes differ instead of putting incompatible data into one table.
+- **productionNcloc** serves as the defect-density denominator rather than mixing all files.
+- **coveredBranches/totalBranches** stay paired so pooling never averages raw percentages.
+- **Zero denominators** never quietly return 0, because "nothing to measure" differs from "0% covered."
+- **BigDecimal** avoids binary floating-point artifacts in reports and fixes rounding behavior.
 
-**Giới hạn quan trọng:** So sánh chuỗi Scope bằng nhau chỉ kiểm tra metadata được cung cấp. Nó **không chứng minh** hai pipeline thực sự đã tuân thủ cùng protocol. Trong hệ thống thật, protocolId nên tham chiếu tới cấu hình đo có kiểm soát và được lưu kèm bằng chứng thu thập. Một Snapshot có thể được ghi sai phạm vi dù tên trường vẫn đúng.
+**Important limit:** Checking Scope string equality only validates supplied metadata. It **does not prove** both pipelines actually followed the same protocol. In real systems, `protocolId` should point to a controlled measurement config stored with collection evidence. A Snapshot can still carry wrong metadata even with clean field names.
 
-Các thành phần cần được xác định **đủ tương đồng về nhiệm vụ** ngoài những trường mà lớp ví dụ có thể kiểm tra tự động.
+Components must also be verified as **comparable in purpose** beyond what this helper class can check automatically.
 
-## 15. Kiểm thử JUnit 5 cho phép so sánh và tổng hợp
+## 15. JUnit 5 Tests for Comparison and Aggregation
 
-JUnit 5 có thể kiểm tra những tính toán quan trọng từ bộ số liệu đã nêu:
+JUnit 5 can verify these exact calculations from the earlier dataset:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -569,171 +569,171 @@ class MetricEvidenceTest {
 }
 ~~~
 
-Ví dụ này minh họa **kiểm tra phép tính và từ chối dữ liệu không so sánh được**. Để dùng thực tế cần thêm quy tắc xử lý trường hợp không có coverage, kiểm tra nguồn số liệu, audit cấu hình và các ngoại lệ nghiệp vụ; không xem test của lớp tính toán là chứng minh toàn bộ metric pipeline đã chính xác.
+This illustrates **testing calculations and rejecting incomparable data**. Production use also requires rules for missing coverage, upstream data checks, config audits, and domain exceptions; never mistake calculator unit tests for proof the whole metric pipeline is accurate.
 
-## 16. Khi nào phải ghi “không thể so sánh” thay vì cố ra tỷ lệ?
+## 16. When to Record "Not Comparable" Instead of Forcing a Ratio
 
-Một báo cáo chất lượng có thể gặp các tình huống:
+Quality reports encounter situations like:
 
-| Tình huống | Cách trình bày có trách nhiệm |
+| Situation | Responsible reporting |
 | --- | --- |
-| Module không có dòng production trong phạm vi đã chọn | Ghi **N/A** hoặc không tính mật độ lỗi/KLOC; giải thích mẫu số 0. |
-| Một module chỉ có 4 method | Có thể báo số liệu thô và từng method; hạn chế diễn giải percentile phức tạp. |
-| Một service mới triển khai được 7 ngày | Ghi thời gian tiếp xúc; không tự so trực tiếp với service đã hoạt động 90 ngày. |
-| Hai tool coverage dùng rule khác nhau | Báo riêng hoặc đo lại theo một quy trình thống nhất. |
-| Lỗi chưa được phân loại theo component | Ghi dữ liệu thiếu; không phân bổ tùy ý chỉ để có tỷ lệ. |
-| Không biết generated code đã được loại trừ hay chưa | Đánh dấu chưa xác minh phạm vi; chưa đưa vào xếp hạng. |
-| Hai service có traffic hoặc nghiệp vụ rất khác | Trình bày theo nhóm và bối cảnh; không gắn nhãn tốt/xấu từ một metric. |
+| Module has zero production lines in selected scope | Record **N/A** or omit defect density; explain zero denominator. |
+| Module has only 4 methods | Report raw counts and per-method figures; avoid heavy percentile claims. |
+| Service deployed for only 7 days | State exposure time; never compare straight to a 90-day service. |
+| Two coverage tools use different rules | Report separately or re-measure with one consistent pipeline. |
+| Defects lack component attribution | Flag missing data; do not allocate arbitrarily just to emit a rate. |
+| Unclear whether generated code was excluded | Mark scope unverified; keep out of rankings. |
+| Two services differ starkly in traffic or domain | Present within cohorts and context; never label good/bad from one metric. |
 
-**N/A không phải 0.** Một tỷ lệ không thể tính do thiếu mẫu số là trạng thái dữ liệu khác với tỷ lệ thật bằng 0%. Biến N/A thành 0 có thể khiến dashboard báo “không có rủi ro” cho thành phần chưa được đo.
+**N/A is not 0.** An uncomputable rate due to missing denominator differs fundamentally from a true 0% rate. Turning N/A into 0 makes dashboards show "zero risk" for unmeasured components.
 
-## 17. Xử lý sự kiện đổi cấu trúc hoặc chuyển ownership
+## 17. Handling Structural Refactors or Ownership Transfers
 
-Một thành phần có thể bị chia đôi, đổi tên hoặc chuyển một phần mã sang module chung. Nếu không xử lý lịch sử, dashboard có thể báo:
+A component may be split, renamed, or moved partially into a shared module. Without adjusting history, dashboards may report:
 
-- LOC của A giảm mạnh.
-- Churn của module mới tăng bất thường.
-- Lỗi của A giảm do cách quy lỗi đổi.
-- Coverage tăng vì phần khó kiểm thử đã chuyển ra ngoài phạm vi.
+- Module A's LOC plummeted.
+- The new module's churn spiked abnormally.
+- Module A's bugs dropped because attribution rules shifted.
+- Coverage jumped because hard-to-test code moved out of scope.
 
-Những thay đổi đó **có thể là biến động của ranh giới đo**, không phải cải thiện thực chất.
+These movements **can be measurement boundary shifts**, not genuine quality changes.
 
-Cần ghi chú các mốc như:
+Annotate milestones such as:
 
-1. **Đổi cấu trúc module:** phần mã nào được chuyển và còn thuộc nhóm nào?
-2. **Đổi ownership:** ai chịu trách nhiệm đo và xử lý lỗi sau chuyển giao?
-3. **Đổi định nghĩa metric:** có cần tính lại chuỗi lịch sử không?
-4. **Đổi công cụ hoặc rule:** kết quả trước/sau có còn tương thích không?
-5. **Tách service/runtime:** lưu lượng và lỗi có phân chia lại không?
+1. **Module restructuring:** which code moved and which team owns it now?
+2. **Ownership transfer:** who handles measurement and bug triage post-handoff?
+3. **Metric definition update:** does history need recalculation?
+4. **Tool or rule change:** are before/after results still compatible?
+5. **Service/runtime split:** were traffic and incident attributions split accordingly?
 
-Nếu muốn tạo chuỗi xu hướng liên tục, chỉ so sánh những kỳ có **phạm vi tương thích** hoặc tái tính theo một định nghĩa chung khi có dữ liệu. Không nối hai chuỗi khác phạm vi mà không đánh dấu giai đoạn chuyển đổi.
+To keep continuous trend series, compare only **scope-compatible periods** or recalculate under one definition when historical data allows. Never splice incompatible scopes together without marking the transition.
 
-## 18. Đừng dùng chuẩn hóa để tạo một bảng xếp hạng tuyệt đối
+## 18. Do Not Use Normalization to Build an Absolute Leaderboard
 
-Chuẩn hóa cần thiết, nhưng nó không biến chỉ số thành phán quyết về chất lượng:
+Normalization is essential, yet it never turns metrics into final quality verdicts:
 
-- **Ít LOC/KLOC** không có nghĩa logic đúng hơn.
-- **Ít lỗi được báo** không chắc ít lỗi tồn tại; có thể ít người dùng hoặc ít test hơn.
-- **Coverage cao** không chứng minh test có expected đúng.
-- **Độ phức tạp thấp** có thể đạt được bằng cách chuyển logic sang các lớp gián tiếp khó lần theo.
-- **Churn thấp** có thể do module ổn định, cũng có thể do ít được bảo trì.
-- **Latency thấp** có thể đi cùng kiểm tra quyền bị bỏ qua hoặc công việc bị xử lý thiếu.
+- **Fewer LOC/KLOC** does not guarantee right logic.
+- **Fewer reported bugs** does not prove fewer bugs exist; usage or tests may simply be lower.
+- **High coverage** does not prove tests have accurate expected values.
+- **Low complexity** can be achieved by hiding logic behind hard-to-trace indirection.
+- **Low churn** can reflect stability, or neglected maintenance.
+- **Low latency** can come from skipped permission checks or incomplete processing.
 
-Một tổ chức dùng metric để thưởng/phạt hoặc xếp hạng cá nhân có thể khiến người thực hiện **tối ưu con số thay vì chất lượng thật**. Chỉ số nên giúp nhận diện rủi ro và điều tra, không thay thế việc đọc yêu cầu, test, code và tác động đến người dùng.
+Organizations using metrics for rewards, penalties, or individual rankings incentivize people to **optimize numbers over real quality**. Metrics should trigger risk discovery and investigation, never replace reading requirements, tests, code, and user impact.
 
-### Một cách ra quyết định có trách nhiệm
+### A Responsible Decision Statement
 
-Thay vì kết luận:
+Instead of concluding:
 
-> “B có 3,89 lỗi/KLOC, A chỉ 3,75, vậy B kém chất lượng hơn.”
+> "B has 3.89 bugs/KLOC while A has 3.75, so B is lower quality."
 
-Nên nói:
+Say:
 
-> “Theo phạm vi Java production viết tay và cùng quy trình đo trong kỳ này, mật độ lỗi của B cao hơn A một chút. Số lượng còn nhỏ và chưa kiểm soát khác biệt về nhiệm vụ, mức tải và cách phát hiện lỗi. Cần xem nhóm lỗi, mức nghiêm trọng và nơi phát sinh trước khi quyết định ưu tiên.”
+> "Under the hand-written production Java scope and matching measurement protocol this period, B's defect density is slightly above A's. Counts remain small and differences in mission, load, and bug detection are not controlled for. Inspect defect types, severities, and root causes before setting priorities."
 
-Phép so sánh lúc này **không bị che giấu**, nhưng cũng không bị diễn giải vượt quá bằng chứng.
+The comparison stays **transparent**, without stretching beyond what the evidence supports.
 
-## 19. Quy trình chuẩn hóa phạm vi trước khi so sánh
+## 19. Workflow for Scope Normalization Before Comparing
 
-Một quy trình có thể áp dụng trong code review hoặc báo cáo chất lượng:
+A practical process for reviews or quality reports:
 
 ~~~mermaid
 flowchart TD
-    A["Nêu câu hỏi quyết định"] --> B["Chọn đơn vị quan sát và cohort"]
-    B --> C["Chốt định nghĩa, nguồn và phạm vi"]
-    C --> D["Cố định kỳ đo / revision / công cụ"]
-    D --> E{"Các dữ liệu có tương thích?"}
-    E -- "Không" --> F["Đo lại, phân nhóm hoặc báo N/A"]
-    E -- "Có" --> G["Tính số liệu gốc và mẫu số"]
-    G --> H["Tổng hợp đúng trọng số / đơn vị"]
-    H --> I["Xem phân bố, chất lượng dữ liệu và bối cảnh"]
-    I --> J["Rút ra câu hỏi điều tra / hành động phù hợp"]
+    A["State decision question"] --> B["Select observation unit and cohorts"]
+    B --> C["Lock definitions, sources, and scope"]
+    C --> D["Fix period / revision / tools"]
+    D --> E{"Is data compatible?"}
+    E -- "No" --> F["Re-measure, group separately, or report N/A"]
+    E -- "Yes" --> G["Compute raw numerators and denominators"]
+    G --> H["Aggregate with proper weights / units"]
+    H --> I["Check distributions, data quality, and context"]
+    I --> J["Identify investigation questions / next actions"]
 ~~~
 
-Chi tiết từng bước:
+Step-by-step:
 
-1. **Bắt đầu từ câu hỏi:** Có muốn tìm nơi review, đo mức lỗi vận hành, hay đánh giá hiệu quả một thay đổi?
-2. **Xác định đối tượng:** Module, service, method, API, request hay bản phát hành?
-3. **Chọn nhóm tương đồng:** Tránh so library parser với endpoint giao diện chỉ vì cùng dùng Java.
-4. **Chốt hợp đồng metric:** Định nghĩa, cách đếm, tử số, mẫu số, include/exclude và nguồn số liệu.
-5. **Cố định điều kiện:** Revision, thời gian, công cụ, test profile, traffic/workload khi có liên quan.
-6. **Kiểm tra độ đầy đủ:** Missing data, zero denominator, phần mã chuyển owner và nguồn lỗi chưa được phân loại.
-7. **Tính và tổng hợp đúng:** Không lấy trung bình các tỷ lệ hoặc percentile khi công thức không phù hợp.
-8. **Đọc kết quả cùng bối cảnh:** Độ rủi ro, quy tắc nghiệp vụ, lịch sử thay đổi, phân bố và mức quan trọng.
-9. **Đưa ra hành động kiểm chứng được:** Chọn vùng đọc code/test sâu hơn, không xếp hạng người dựa vào một con số.
-10. **Lưu protocol và kết quả:** Để người khác có thể tái lập và so sánh trong kỳ tiếp theo.
+1. **Start from the question:** finding review spots, measuring operational bugs, or evaluating a change?
+2. **Identify the subject:** module, service, method, API, request, or release?
+3. **Select peer cohorts:** avoid pitting a parser library against a UI endpoint just because both use Java.
+4. **Lock the metric contract:** definition, counting rule, numerator, denominator, include/exclude, and sources.
+5. **Fix conditions:** revision, window, tool, test profile, traffic/workload where relevant.
+6. **Check completeness:** missing data, zero denominators, transferred code, and unattributed bugs.
+7. **Compute and aggregate right:** never casually average ratios or percentiles when formulas break.
+8. **Read alongside context:** risk profile, business rules, change history, distributions, and criticality.
+9. **Pick verifiable actions:** choose code/tests to inspect deeper, without ranking individuals on a number.
+10. **Save protocol and results:** enable reproducibility and fair future comparisons.
 
-### Checklist nhanh cho reviewer
+### Quick Reviewer Checklist
 
-- **Hai bảng số có cùng định nghĩa metric không?**
-- **Phạm vi include/exclude có giống và có được kiểm tra không?**
-- **Có trộn production, test, generated hoặc dependency không?**
-- **Tử số và mẫu số có thuộc cùng thành phần và kỳ đo không?**
-- **Độ tuổi, workload và mục đích của các thành phần có khác đáng kể không?**
-- **Dữ liệu thiếu và mẫu số 0 đã được xử lý đúng chưa?**
-- **Tỷ lệ gộp có được tính từ số liệu gốc thay vì trung bình tùy ý không?**
-- **Có thay đổi tool, formatter, CI profile hoặc ownership trong kỳ không?**
-- **Kết luận có vượt quá điều metric thật sự đo không?**
-- **Có thể chỉ ra bước điều tra hoặc kiểm thử tiếp theo không?**
+- **Do both tables use the same metric definition?**
+- **Are include/exclude scopes identical and verified?**
+- **Are production, tests, generated code, and dependencies mixed accidentally?**
+- **Do numerator and denominator share the same component and period?**
+- **Do component ages, workloads, and missions differ substantially?**
+- **Are missing data and zero denominators handled properly?**
+- **Are pooled rates computed from raw counts rather than unweighted averages?**
+- **Did tools, formatters, CI profiles, or ownership change mid-period?**
+- **Do conclusions stay within what the metric actually measures?**
+- **Does it point to concrete next checks or tests?**
 
-## 20. Bài tập tự luyện
+## 20. Practice Exercises
 
-### Bài 1 — Tổng LOC gây nhầm lẫn
+### Exercise 1 — Misleading Total LOC
 
-Module X có 1.500 dòng production, 300 dòng test và 5.000 dòng generated. Module Y có 2.000 dòng production, 1.000 dòng test và 0 dòng generated.
+Module X has 1,500 production lines, 300 test lines, and 5,000 generated lines. Module Y has 2,000 production lines, 1,000 test lines, and 0 generated lines.
 
-**Câu hỏi:** Module nào lớn hơn nếu xét tổng tệp? Module nào có nhiều mã production viết tay hơn?
+**Question:** Which module is larger in total file lines? Which holds more hand-written production code?
 
-**Gợi ý:** X có tổng **6.800 dòng**, Y có **3.000 dòng**. Nhưng nếu production đều viết tay và được đo cùng cách, Y có nhiều hơn **500 dòng production**. Hai kết quả đúng với hai phạm vi khác nhau.
+**Hint:** X totals **6,800 lines** vs. Y's **3,000 lines**. Yet if production code is hand-written and counted consistently, Y holds **500 more production lines**. Both answers are right under different scopes.
 
-### Bài 2 — Đếm lỗi khác kỳ
+### Exercise 2 — Defects Over Different Periods
 
-Module A có 12 defect được xác nhận trong 30 ngày; module B có 20 defect trong 180 ngày. Hai nhóm dùng cùng cách phân loại nhưng chưa có dữ liệu traffic.
+Module A has 12 confirmed defects in 30 days; Module B has 20 defects in 180 days. Both use the same bug classification, with no traffic data yet.
 
-**Câu hỏi:** Có thể kết luận A tốt hơn vì 12 ít hơn 20 không?
+**Question:** Can we conclude A is better because 12 is less than 20?
 
-**Gợi ý:** Không. Ít nhất phải căn chỉnh thời gian và mức tiếp xúc; sau đó vẫn cần xem severity, nhiệm vụ và nguồn phát hiện lỗi.
+**Hint:** No. At minimum align timeframes and exposure; then inspect severity, mission, and detection channels.
 
-### Bài 3 — Coverage gộp sai
+### Exercise 3 — Wrongly Pooled Coverage
 
-Module A có 9/10 nhánh được bao phủ; module B có 10/100 nhánh. Một báo cáo lấy trung bình hai tỷ lệ: (90% + 10%)/2 = 50%.
+Module A covers 9/10 branches; Module B covers 10/100 branches. A report averages the percentages: `(90% + 10%)/2 = 50%`.
 
-**Câu hỏi:** Coverage gộp của toàn bộ nhánh A+B là bao nhiêu?
+**Question:** What is the pooled branch coverage across A+B?
 
-**Gợi ý:** **(9+10)/(10+100) = 19/110 ≈ 17,27%**. 50% là trung bình **theo module**, không phải tỷ lệ nhánh được bao phủ trong tập gộp.
+**Hint:** **(9+10)/(10+100) = 19/110 ≈ 17.27%**. 50% is an unweighted **module average**, not the fraction of total branches covered.
 
-### Bài 4 — Mẫu số bằng 0
+### Exercise 4 — Zero Denominator
 
-Một module chỉ chứa generated code. Theo hợp đồng metric, số NCLOC production viết tay của nó bằng 0. Trong kỳ có một lỗi được phát hiện ở client sinh tự động.
+A module contains only generated code. Under the metric contract, its hand-written production NCLOC is 0. One defect was found in the generated client during the period.
 
-**Câu hỏi:** Có thể ghi mật độ lỗi 0/KLOC vì “không có mã viết tay” không?
+**Question:** Can we report 0 defects/KLOC since "there is no hand-written code"?
 
-**Gợi ý:** Không. Phép chia theo mẫu số này **không xác định**, và tử số lại thuộc loại mã bị loại khỏi phạm vi. Cần ghi N/A, chuyển lỗi sang nhóm phân tích thích hợp hoặc dùng một hợp đồng metric khác.
+**Hint:** No. Division by zero is **undefined**, and the numerator lies outside the excluded scope. Report N/A, route the defect to appropriate analysis, or pick a suitable metric contract.
 
-### Bài 5 — Hai service khác đặc tính
+### Exercise 5 — Two Services With Different Traits
 
-Service A là API đọc public catalog, có hàng triệu request mỗi ngày. Service B thực hiện thanh toán, chỉ hàng nghìn giao dịch nhưng có ràng buộc tài chính và phân quyền nghiêm ngặt.
+Service A is a public catalog read API serving millions of requests daily. Service B executes payments with thousands of transactions under strict financial and access rules.
 
-**Câu hỏi:** Cùng tỷ lệ request lỗi 0,1% có nghĩa mức rủi ro ngang nhau không?
+**Question:** Does an identical 0.1% failed-request rate mean equal risk?
 
-**Gợi ý:** Không. Cần xét mức nghiêm trọng, loại lỗi, tác dụng phụ, khả năng khôi phục, khối lượng request và yêu cầu nghiệp vụ. Tỷ lệ bằng nhau chưa phải bằng chứng về rủi ro ngang nhau.
+**Hint:** No. Consider severity, error type, side effects, recoverability, request volume, and business requirements. Equal rates do not prove equal risk.
 
-### Bài 6 — Formatter làm LOC tăng
+### Exercise 6 — Formatter Increases LOC
 
-Một nhóm nâng formatter rồi physical LOC tăng 18%, trong khi số statement logic không đổi đáng kể và không thêm tính năng.
+A team upgrades a formatter and physical LOC rises 18%, while logical statements stay flat and no features were added.
 
-**Câu hỏi:** Có nên báo “độ phức tạp tăng 18%” không?
+**Question:** Should you report "complexity jumped 18%"?
 
-**Gợi ý:** Không. Đây là biến động do cách trình bày. Muốn theo dõi xu hướng, cần giữ cùng phép đo, chú thích mốc formatter và sử dụng metric phù hợp cho độ phức tạp.
+**Hint:** No. That is layout noise. For trend tracking, preserve counting rules, annotate the formatter milestone, and use appropriate complexity metrics.
 
-### Bài 7 — Một bảng xếp hạng đẹp nhưng thiếu định nghĩa
+### Exercise 7 — Slick Leaderboard Missing Definitions
 
-Dashboard xếp module theo “quality score” tạo từ LOC, độ bao phủ test, số lỗi và churn, nhưng không công bố công thức, thời kỳ hoặc cách loại generated code.
+A dashboard ranks modules by a "quality score" built from LOC, test coverage, defect count, and churn without disclosing formulas, periods, or generated-code exclusions.
 
-**Câu hỏi:** Tại sao không nên dùng để quyết định tái cấu trúc ngay?
+**Question:** Why shouldn't it drive immediate refactoring decisions?
 
-**Gợi ý:** Không thể xác minh khả năng so sánh, trọng số hoặc nguồn dữ liệu. Hãy yêu cầu hợp đồng đo lường, các giá trị gốc, giới hạn và mục đích; dùng kết quả làm tín hiệu điều tra, không làm phán quyết tự động.
+**Hint:** Comparability, weights, and data sources cannot be verified. Request the measurement contract, raw values, limits, and purpose; use outputs only as investigation cues, never automated verdicts.
 
 ---
 
-**Ghi nhớ:** Trước khi so sánh chỉ số chất lượng của hai thành phần, hãy **chuẩn hóa ranh giới, định nghĩa, nguồn dữ liệu, mẫu số, thời gian và nhóm đối tượng**. Phép chia cho LOC hay việc hiển thị phần trăm không tự biến dữ liệu khác phạm vi thành so sánh công bằng. Một kết luận tốt phải nói rõ **đang đo điều gì, điều gì chưa đo được và bước kiểm chứng tiếp theo**, để metric hỗ trợ cải thiện mã nguồn thay vì dẫn dắt quyết định sai.
+**Key takeaway:** Before comparing quality metrics across two components, **normalize boundaries, definitions, data sources, denominators, timeframes, and peer groups**. Dividing by LOC or formatting as a percentage does not make apples-to-oranges data fair. A sound conclusion states **what is measured, what remains unmeasured, and what verification comes next**, helping metrics guide code improvement instead of misleading decisions.

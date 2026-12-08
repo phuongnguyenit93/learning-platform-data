@@ -1,90 +1,90 @@
-# Hệ chuyển trạng thái và cách mô tả một phép tính
+# Transition Systems and How to Describe a Computation
 
-Một chương trình có thể được mô tả bằng mã nguồn, nhưng mã nguồn chưa trực tiếp trả lời những câu hỏi như: **Máy tính đang ở tình huống nào? Bước tiếp theo có thể xảy ra là gì? Sau bao nhiêu bước chương trình dừng? Tại sao kết quả cuối cùng đúng?** Hệ chuyển trạng thái là mô hình toán học dùng để trả lời các câu hỏi ấy.
+A program can be described by its source code, yet source code does not directly answer questions such as: **What situation is the computer in right now? What step can happen next? After how many steps does the program halt? Why is the final result correct?** A transition system is the mathematical model used to answer these questions.
 
-Ví dụ, bộ đếm từ 0 lên 3 trải qua các trạng thái 0, 1, 2, 3; một yêu cầu mạng đi qua các trạng thái chờ kết nối, đang trao đổi và đóng kết nối; một chương trình sắp xếp liên tục biến đổi bộ nhớ cho tới khi danh sách có thứ tự. Những hiện tượng rất khác nhau có thể cùng được mô tả bằng **trạng thái**, **quy tắc chuyển** và **chuỗi bước thực thi**.
+For example, a counter going from 0 to 3 passes through states 0, 1, 2, 3; a network request moves through awaiting connection, exchanging data, and closing connection; a sorting program repeatedly transforms memory until the list is ordered. Very different phenomena can all be described using **states**, **transition rules**, and **execution traces**.
 
-Trong chương **Mô hình tính toán** của nền tảng khoa học máy tính, cách nhìn này kết nối tư duy tính toán và logic với thuật toán, cấu trúc dữ liệu, độ phức tạp, máy trừu tượng, cách chương trình chạy trên hệ điều hành, mạng và cơ sở dữ liệu. Mục tiêu của bài là hiểu một phép tính như một quá trình **thay đổi cấu hình có quy tắc**, không chỉ là một phép toán số học.
+In the **Models of Computation** chapter of computer science fundamentals, this perspective connects computational thinking and logic to algorithms, data structures, complexity, abstract machines, and how programs run on operating systems, networks, and databases. The goal of this lesson is to understand a computation as a **rule-governed process of changing configurations**, rather than merely an arithmetic operation.
 
-## 1. Phép tính là một quá trình biến đổi trạng thái
+## 1. Computation as a State-Transformation Process
 
-Trong toán học thông thường, ta có thể viết hàm:
+In ordinary mathematics, we can write the function:
 
 \[
 f(n)=1+2+\cdots+n=\frac{n(n+1)}2,\qquad n\in\mathbb N.
 \]
 
-Biểu thức cho biết **đầu vào và kết quả**, nhưng chưa mô tả các bước mà một chương trình cụ thể thực hiện để tính kết quả. Cùng một hàm có thể được tính bằng vòng lặp, công thức trực tiếp hoặc cách chia để trị. Chúng có thể cùng kết quả nhưng khác số bước, bộ nhớ sử dụng và hành vi khi lỗi.
+The expression specifies the **input and result**, but it does not describe the steps a concrete program takes to compute the result. The same function can be computed using a loop, a direct formula, or divide-and-conquer. They may yield the same output while differing in step count, memory usage, and failure behavior.
 
-Một cách mô hình hóa chương trình là tách thành:
+One way to model a program is to break it down into:
 
-- **Trạng thái (state):** Những thông tin đang có và cần để quyết định bước tiếp theo.
-- **Chuyển trạng thái (transition):** Quy tắc xác định cách một trạng thái biến thành trạng thái khác.
-- **Trạng thái ban đầu (initial state):** Cấu hình khi bắt đầu với dữ liệu đầu vào.
-- **Trạng thái kết thúc hoặc chấp nhận:** Cấu hình dùng để xác định phép tính đã hoàn tất hay đầu vào được chấp nhận.
-- **Vết thực thi (execution trace):** Dãy trạng thái hoặc bước chuyển theo thời gian logic của mô hình.
+- **State:** the information currently held that is needed to decide the next step.
+- **Transition:** the rule determining how one state transforms into another.
+- **Initial state:** the configuration at the start with the input data.
+- **Terminal or accepting state:** the configuration used to determine whether computation is complete or input is accepted.
+- **Execution trace:** the sequence of states or transition steps over the model's logical time.
 
-Ví dụ đếm từ 0 tới 3:
+Example of counting from 0 to 3:
 
 ~~~text
-Trạng thái:       0       1       2       3
-                   \-----> \-----> \----->
-Quy tắc:         Nếu x < 3, thay x bằng x + 1
-Bắt đầu:         x = 0
-Kết thúc:        x = 3
-Vết:             0 -> 1 -> 2 -> 3
+State:           0       1       2       3
+                  \-----> \-----> \----->
+Rule:            If x < 3, replace x with x + 1
+Start:           x = 0
+End:             x = 3
+Trace:           0 -> 1 -> 2 -> 3
 ~~~
 
-Đây là một mô hình **rời rạc**: thời gian được chia thành các bước logic, không nhất thiết mỗi bước mất cùng số micro giây trên máy thật. Một bước có thể đại diện cho một phép gán, một lệnh máy, một giao dịch hoặc một sự kiện giao thức, tùy mức trừu tượng.
+This is a **discrete** model: time is divided into logical steps, and each step does not necessarily take the same number of microseconds on a real machine. One step can represent an assignment, a machine instruction, a transaction, or a protocol event, depending on the abstraction level.
 
-**Phép tính không đồng nghĩa với một giá trị:** đầu ra là điều ta quan sát ở cuối; còn một *quá trình tính* bao gồm cả những trạng thái trung gian, nhánh điều kiện, bước lặp và các khả năng không kết thúc.
+**A computation is not synonymous with a value:** the output is what we observe at the end; a *computational process* encompasses intermediate states, conditional branches, iteration steps, and the possibility of non-termination.
 
-## 2. Định nghĩa hình thức của hệ chuyển trạng thái
+## 2. Formal Definition of a Transition System
 
-Một **hệ chuyển trạng thái không gắn nhãn (unlabelled transition system)** đơn giản có thể định nghĩa bằng bộ ba:
+A simple **unlabelled transition system** can be defined as a triple:
 
 \[
 \mathcal T=(S,I,\longrightarrow)
 \]
 
-với:
+where:
 
-- \(S\) là tập các trạng thái có thể có.
-- \(I\subseteq S\) là tập trạng thái ban đầu; trong một phép tính với đầu vào cố định, thường có một trạng thái ban đầu.
-- \(\longrightarrow\subseteq S\times S\) là quan hệ chuyển. Ký hiệu \(s\longrightarrow t\) có nghĩa hệ thống có thể chuyển từ \(s\) sang \(t\) trong một bước.
+- \(S\) is the set of possible states.
+- \(I\subseteq S\) is the set of initial states; in a computation with a fixed input, there is usually a single initial state.
+- \(\longrightarrow\subseteq S\times S\) is the transition relation. The notation \(s\longrightarrow t\) means the system can transition from \(s\) to \(t\) in one step.
 
-Định nghĩa này không bắt buộc mọi trạng thái có bước tiếp theo, cũng không bắt buộc có duy nhất một bước tiếp theo. Nếu muốn mô tả **hành động** gây chuyển, có thể dùng quan hệ gắn nhãn:
+This definition does not require every state to have a next step, nor does it require a unique next step. If we want to describe the **action** causing a transition, we can use a labelled relation:
 
 \[
 \longrightarrow\ \subseteq S\times Act\times S,
 \qquad s\xrightarrow{a}t,
 \]
 
-trong đó \(a\in Act\) có thể là lệnh gán, gửi thông điệp, nhận dữ liệu hoặc sự kiện người dùng. Một số giáo trình dùng bộ bốn hoặc bộ năm có thêm nhãn quan sát và trạng thái kết thúc; các ký hiệu khác nhau không làm thay đổi ý tưởng cốt lõi.
+where \(a\in Act\) may be an assignment, sending a message, receiving data, or a user event. Some textbooks use a 4-tuple or 5-tuple adding observation labels and terminal states; different notations do not change the core idea.
 
-### 2.1. Ví dụ mô hình bộ đếm
+### 2.1. Counter Model Example
 
-Đặt:
+Let:
 
 \[
 S=\{0,1,2,3\},\quad I=\{0\},
 \]
 
-và quan hệ chuyển:
+and the transition relation:
 
 \[
 \longrightarrow=\{(0,1),(1,2),(2,3)\}.
 \]
 
-Ta có \(0\to1\to2\to3\). Trong mô hình này, 3 không có trạng thái kế tiếp.
+We have \(0\to1\to2\to3\). In this model, 3 has no next state.
 
-**Trạng thái tận cùng (terminal/dead-end)** là trạng thái không có bước chuyển ra. Nhưng cần cẩn thận: không phải mọi trạng thái không có bước chuyển đều là “kết thúc thành công”. Một chương trình có thể bị kẹt do lỗi hoặc một hệ thống có thể rơi vào deadlock. Nếu cần phân biệt kết thúc thành công, chấm dứt vì lỗi và bị kẹt, hãy đưa thêm **nhãn kết quả** hoặc tập trạng thái kết thúc hợp lệ \(F\subseteq S\).
+A **terminal/dead-end state** is a state with no outgoing transitions. However, care is needed: not every state with no outgoing transitions represents "successful termination." A program can get stuck due to an error, or a system can fall into deadlock. If we need to distinguish successful completion, error termination, and getting stuck, we add **outcome labels** or a set of valid terminal states \(F\subseteq S\).
 
-Ví dụ, ta có thể định nghĩa \(F=\{3\}\). Khi đó 3 được đánh dấu là kết thúc thành công. Một trạng thái lỗi riêng như ERROR có thể là trạng thái tận cùng nhưng **không** thuộc \(F\).
+For example, we can define \(F=\{3\}\). Then 3 is marked as successful termination. A separate error state like ERROR can be a terminal state yet **not** belong to \(F\).
 
-### 2.2. Quan hệ nhiều bước và khả năng đạt tới
+### 2.2. Multi-Step Relation and Reachability
 
-Ký hiệu \(s\to^*t\) nghĩa là có một chuỗi **không hoặc nhiều** bước từ \(s\) đến \(t\); đây là bao đóng **phản xạ–bắc cầu** của quan hệ chuyển. Ký hiệu \(s\to^+t\) thường dùng cho **một hoặc nhiều** bước.
+The notation \(s\to^*t\) means there is a sequence of **zero or more** steps from \(s\) to \(t\); this is the **reflexive-transitive closure** of the transition relation. The notation \(s\to^+t\) is commonly used for **one or more** steps.
 
 \[
 s\to^*t
@@ -92,75 +92,75 @@ s\to^*t
 \exists k\geq0,\ s=s_0\to s_1\to\cdots\to s_k=t.
 \]
 
-Khi \(k=0\), mọi trạng thái đều đạt tới chính nó qua không bước. Từ ví dụ bộ đếm:
+When \(k=0\), every state reaches itself in zero steps. From the counter example:
 
-- \(0\to^*0\), vì không cần bước nào.
-- \(0\to^*2\), vì \(0\to1\to2\).
-- \(0\to^*3\), vì có ba bước.
-- \(3\not\to^*0\), vì không có quy tắc quay về.
+- \(0\to^*0\), because zero steps are needed.
+- \(0\to^*2\), because \(0\to1\to2\).
+- \(0\to^*3\), because there are three steps.
+- \(3\not\to^*0\), because there is no rule going backward.
 
-**Khả đạt (reachability)** là câu hỏi: “Từ trạng thái ban đầu, liệu có một chuỗi chuyển dẫn tới trạng thái mục tiêu không?”. Khả đạt là nền tảng để phân tích chương trình, tìm lỗi, khám phá trạng thái của giao thức và kiểm thử hệ thống.
+**Reachability** is the question: "From an initial state, is there a sequence of transitions leading to a target state?" Reachability is fundamental to program analysis, bug finding, protocol state exploration, and system testing.
 
-### 2.3. Trạng thái hữu hạn và vô hạn
+### 2.3. Finite vs. Infinite State Spaces
 
-Nếu \(S\) có hữu hạn phần tử, hệ gọi là **hữu hạn trạng thái**. Ví dụ bộ đếm có giới hạn 0–3 là hữu hạn. Nếu trạng thái chứa số nguyên không giới hạn, ngăn xếp hoặc bộ nhớ có thể tăng tùy ý, tập trạng thái thường **vô hạn**, ngay cả khi mã nguồn chỉ có vài dòng.
+If \(S\) has finitely many elements, the system is called **finite-state**. The bounded 0–3 counter example is finite. If a state contains unbounded integers, a stack, or memory that can grow arbitrarily, the state set is typically **infinite**, even when the source code is only a few lines long.
 
-Một máy tính vật lý với bộ nhớ hữu hạn có số cấu hình vật lý hữu hạn, nhưng rất lớn. Khi nghiên cứu thuật toán, ta thường lý tưởng hóa số nguyên và bộ nhớ không bị chặn để phân tích tổng quát; khi triển khai thực tế phải xét giới hạn RAM, tràn số và tài nguyên.
+A physical computer with finite memory has a finite—though huge—number of physical configurations. When studying algorithms, we often idealize integers and memory as unbounded for general analysis; in real deployment, RAM limits, overflow, and resource constraints must be considered.
 
-## 3. Cấu hình của một chương trình cần chứa những gì?
+## 3. What Must a Program's Configuration Contain?
 
-Không thể mô tả đầy đủ chương trình chỉ bằng giá trị của một biến nếu hành vi tiếp theo còn phụ thuộc vào **vị trí lệnh**, **các biến khác** hoặc **đầu vào**.
+We cannot fully describe a program using only a single variable's value if subsequent behavior also depends on the **instruction position**, **other variables**, or **inputs**.
 
-Một mô hình điển hình dùng cấu hình:
+A typical model uses a configuration:
 
 \[
 c=(pc,\sigma,\iota,\omega)
 \]
 
-trong đó:
+where:
 
-- \(pc\) (*program counter*) chỉ vị trí lệnh hoặc nhãn điều khiển sắp được thực hiện.
-- \(\sigma\) (*store/environment*) là ánh xạ từ tên biến hay địa chỉ bộ nhớ đến giá trị.
-- \(\iota\) mô tả đầu vào còn lại hoặc dữ liệu đầu vào cố định.
-- \(\omega\) là đầu ra đã tạo; có thể không cần trong bài toán thuần tính toán.
+- \(pc\) (*program counter*) indicates the instruction position or control label about to execute.
+- \(\sigma\) (*store/environment*) is a mapping from variable names or memory addresses to values.
+- \(\iota\) describes the remaining input or fixed input data.
+- \(\omega\) is the output produced so far; this can be omitted in purely computational problems.
 
-Nếu một thành phần không ảnh hưởng hành vi cần quan sát thì có thể bỏ khỏi mô hình. Ngược lại, **không được bỏ thông tin làm thay đổi khả năng chuyển**. Ví dụ hai trạng thái có cùng \(x=5\) nhưng \(pc\) khác nhau có thể dẫn tới hai bước hoàn toàn khác nhau.
+If a component does not affect the behavior under observation, it can be omitted from the model. Conversely, **information that changes possible transitions must not be omitted**. For example, two states sharing \(x=5\) but having different \(pc\) values can lead to completely different next steps.
 
-### 3.1. Phân biệt trạng thái và sự kiện
+### 3.1. Distinguishing States and Events
 
-- “Đã kết nối” là trạng thái.
-- “Nhận gói ACK” là sự kiện/hành động.
-- “Đang chờ truy vấn” là trạng thái.
-- “Nhận kết quả truy vấn” là sự kiện.
-- “Bộ đếm bằng 4” là trạng thái.
-- “Tăng bộ đếm thêm 1” là chuyển trạng thái.
+- "Connected" is a state.
+- "Receive ACK packet" is an event/action.
+- "Waiting for query" is a state.
+- "Receive query result" is an event.
+- "Counter equals 4" is a state.
+- "Increment counter by 1" is a state transition.
 
-Trong hệ chuyển có nhãn, sự kiện được ghi trên **cạnh** chứ không nhất thiết là một thành phần của đỉnh. Nếu nội dung sự kiện ảnh hưởng về sau, tác động của nó cần được lưu vào trạng thái mới.
+In a labelled transition system, events are recorded on **edges** rather than necessarily being part of vertices. If an event's contents matter later, its effect must be stored in the new state.
 
-### 3.2. Trạng thái cụ thể và trừu tượng
+### 3.2. Concrete vs. Abstract State
 
-Trạng thái cụ thể của một tiến trình có thể chứa thanh ghi CPU, byte bộ nhớ, con trỏ ngăn xếp và bảng mô tả tệp. Nhưng để phân tích quy tắc “không thể rút tiền khi số dư không đủ”, mô hình đơn giản có thể chỉ cần:
+The concrete state of a process may contain CPU registers, memory bytes, stack pointers, and file descriptor tables. However, to analyze the rule "cannot withdraw money when balance is insufficient," a simple model might only need:
 
 \[
 (\text{balance},\text{requestedAmount},\text{phase}).
 \]
 
-Mức trừu tượng cao giúp giảm số trường hợp cần xét, nhưng có thể bỏ sót lỗi do đồng thời, thứ tự ghi, timeout hoặc tràn số. Muốn kiểm chứng một thuộc tính, phải giữ đủ thông tin để phân biệt các trạng thái ảnh hưởng đến thuộc tính đó.
+A high abstraction level reduces the number of cases to examine, though it may miss bugs caused by concurrency, write ordering, timeouts, or overflow. To verify a property, enough information must be retained to distinguish states affecting that property.
 
-## 4. Mô tả từng bước một thuật toán: tính tổng từ 1 tới n
+## 4. Step-by-Step Description of an Algorithm: Summing from 1 to n
 
-Xét phép tính:
+Consider the computation:
 
 \[
 f(n)=\sum_{k=1}^{n}k,\quad n\in\mathbb N_0.
 \]
 
-Một chương trình có thể là:
+A program might be:
 
 ~~~python
 def sum_first_n(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
 
     total = 0
     i = 1
@@ -170,51 +170,51 @@ def sum_first_n(n: int) -> int:
     return total
 ~~~
 
-Ta sẽ biến đoạn mã thành một hệ chuyển trạng thái **nhỏ bước** (small-step), trong đó mỗi bước đại diện cho một thao tác điều khiển được mô hình hóa.
+We will turn this code snippet into a **small-step** transition system, where each step represents a modeled control operation.
 
-### 4.1. Chọn cấu hình và nhãn lệnh
+### 4.1. Choosing Configurations and Instruction Labels
 
-Với đầu vào \(n\geq0\) cố định, đặt:
+For a fixed input \(n\geq0\), set:
 
 \[
 c=(pc,i,t,n),
 \]
 
-trong đó \(t\) là tổng tạm thời. Các nhãn điều khiển là:
+where \(t\) is the running total. The control labels are:
 
-| Nhãn | Ý nghĩa |
+| Label | Meaning |
 | --- | --- |
-| L0 | Khởi tạo \(i=1,t=0\) |
-| L1 | Kiểm tra điều kiện \(i\leq n\) |
-| L2 | Cộng \(i\) vào tổng \(t\) |
-| L3 | Tăng \(i\) thêm 1 |
-| L4 | Kết thúc và trả về \(t\) |
+| L0 | Initialize \(i=1,t=0\) |
+| L1 | Check condition \(i\leq n\) |
+| L2 | Add \(i\) to total \(t\) |
+| L3 | Increment \(i\) by 1 |
+| L4 | Terminate and return \(t\) |
 
-Trạng thái ban đầu là \((L0,\bot,\bot,n)\), trong đó \(\bot\) biểu thị giá trị chưa được khởi tạo và **không được đọc** trước lệnh L0. Tập kết thúc thành công gồm các cấu hình với \(pc=L4\) được chương trình đạt tới theo các quy tắc dưới đây.
+The initial state is \((L0,\bot,\bot,n)\), where \(\bot\) denotes an uninitialized value that **must not be read** before instruction L0. The successful terminal set consists of configurations with \(pc=L4\) reached by the program under the rules below.
 
-### 4.2. Định nghĩa các quy tắc chuyển
+### 4.2. Defining the Transition Rules
 
-Với \(n\geq0\):
+For \(n\geq0\):
 
 \[
 \begin{aligned}
 (L0,\bot,\bot,n)&\to(L1,1,0,n),\\
-(L1,i,t,n)&\to(L2,i,t,n)&&\text{khi }i\leq n,\\
-(L1,i,t,n)&\to(L4,i,t,n)&&\text{khi }i>n,\\
+(L1,i,t,n)&\to(L2,i,t,n)&&\text{when }i\leq n,\\
+(L1,i,t,n)&\to(L4,i,t,n)&&\text{when }i>n,\\
 (L2,i,t,n)&\to(L3,i,t+i,n),\\
 (L3,i,t,n)&\to(L1,i+1,t,n).
 \end{aligned}
 \]
 
-Không có quy tắc rời khỏi L4. Trong mô hình này, trạng thái L1 chọn **đúng một nhánh** vì điều kiện \(i\leq n\) hoặc \(i>n\) loại trừ nhau. Khi \(n\) cố định, mỗi trạng thái đạt tới có tối đa một bước tiếp theo, nên phép tính là **tất định (deterministic)**.
+There is no rule leaving L4. In this model, state L1 picks **exactly one branch** because the conditions \(i\leq n\) and \(i>n\) are mutually exclusive. When \(n\) is fixed, each reachable state has at most one next step, so the computation is **deterministic**.
 
-### 4.3. Vết thực thi với n = 3
+### 4.3. Execution Trace for n = 3
 
 ~~~text
-(L0, -, -, 3)     bắt đầu
+(L0, -, -, 3)     start
     |
     v
-(L1, 1, 0, 3)     kiểm tra 1 <= 3: đúng
+(L1, 1, 0, 3)     check 1 <= 3: true
     |
     v
 (L2, 1, 0, 3)     t <- t + i
@@ -223,7 +223,7 @@ Không có quy tắc rời khỏi L4. Trong mô hình này, trạng thái L1 ch�
 (L3, 1, 1, 3)     i <- i + 1
     |
     v
-(L1, 2, 1, 3)     kiểm tra 2 <= 3: đúng
+(L1, 2, 1, 3)     check 2 <= 3: true
     |
     v
 (L2, 2, 1, 3)
@@ -232,7 +232,7 @@ Không có quy tắc rời khỏi L4. Trong mô hình này, trạng thái L1 ch�
 (L3, 2, 3, 3)
     |
     v
-(L1, 3, 3, 3)     kiểm tra 3 <= 3: đúng
+(L1, 3, 3, 3)     check 3 <= 3: true
     |
     v
 (L2, 3, 3, 3)
@@ -241,38 +241,38 @@ Không có quy tắc rời khỏi L4. Trong mô hình này, trạng thái L1 ch�
 (L3, 3, 6, 3)
     |
     v
-(L1, 4, 6, 3)     kiểm tra 4 <= 3: sai
+(L1, 4, 6, 3)     check 4 <= 3: false
     |
     v
-(L4, 4, 6, 3)     kết thúc, trả về 6
+(L4, 4, 6, 3)     halt, return 6
 ~~~
 
-Vết cho biết **cách** tính ra 6, chứ không chỉ cho biết \(f(3)=6\). Mỗi dòng là một cấu hình, mỗi mũi tên sử dụng một quy tắc. Kết quả là giá trị \(t=6\) trong cấu hình kết thúc.
+The trace shows **how** 6 is computed, not merely that \(f(3)=6\). Each line is a configuration; each arrow applies a rule. The result is the value \(t=6\) in the terminal configuration.
 
-Nếu \(n=0\), chương trình khởi tạo \(i=1,t=0\), kiểm tra \(1\leq0\) sai và dừng với 0. Đây là **trường hợp biên** cần được bảo toàn trong mô hình, không chỉ ví dụ với \(n>0\).
+If \(n=0\), the program initializes \(i=1,t=0\), checks \(1\leq0\) (false), and halts with 0. This is an **edge case** that must be preserved in the model, not just examples with \(n>0\).
 
-### 4.4. Phép tính như ánh xạ từ đầu vào đến đầu ra
+### 4.4. Computation as an Input-to-Output Mapping
 
-Ta có thể định nghĩa ngữ nghĩa của chương trình theo kết quả cuối:
+We can define a program's semantics by its final result:
 
 \[
 \llbracket P\rrbracket(n)=t
-\quad\text{nếu}\quad
+\quad\text{if}\quad
 c_{\mathrm{init}}(n)\to^*c_{\mathrm{final}}
-\text{ và } \operatorname{output}(c_{\mathrm{final}})=t.
+\text{ and } \operatorname{output}(c_{\mathrm{final}})=t.
 \]
 
-Nếu một chương trình chạy vô hạn hoặc rơi vào trạng thái lỗi không có kết quả hợp lệ, ánh xạ kết quả có thể **không được xác định** ở đầu vào ấy. Vì vậy một chương trình tổng quát thường biểu diễn một **hàm bộ phận (partial function)**, trừ khi ta chứng minh nó kết thúc và có kết quả hợp lệ cho toàn bộ miền đầu vào quy định.
+If a program runs forever or enters an error state with no valid result, the output mapping may be **undefined** on that input. Thus, a general program typically represents a **partial function**, unless we prove it terminates with a valid result across the entire specified input domain.
 
-Cần phân biệt **một chương trình tính hàm nào** (kết quả cuối) với **chương trình tính bằng cách nào** (các bước trung gian, tài nguyên, sự kiện). Hai chương trình có thể cho cùng kết quả trên mọi đầu vào hợp lệ mà vẫn có hệ chuyển trạng thái nội bộ rất khác nhau.
+We must distinguish **which function a program computes** (final output) from **how the program computes it** (intermediate steps, resources, events). Two programs can produce the exact same result on every valid input while having very different internal transition systems.
 
-## 5. Tính đúng của phép tính: bất biến và quy nạp
+## 5. Correctness of Computation: Invariants and Induction
 
-Một vết thực thi với \(n=3\) chứng minh chương trình cho kết quả đúng **ở ví dụ đó**, chưa chứng minh đúng cho mọi \(n\geq0\). Hệ chuyển trạng thái cho phép phát biểu và chứng minh một mệnh đề đúng ở **mọi trạng thái đạt tới một điểm chương trình**.
+An execution trace for \(n=3\) proves the program gives the right result **on that example**, not for all \(n\geq0\). Transition systems let us state and prove a proposition that holds at **every reachable state at a program point**.
 
-### 5.1. Bất biến vòng lặp
+### 5.1. Loop Invariant
 
-Ở mỗi lần tới nhãn L1 của chương trình tính tổng, ta kỳ vọng:
+Each time we reach label L1 of the summation program, we expect:
 
 \[
 \mathcal I(i,t,n):
@@ -283,22 +283,22 @@ t=\sum_{k=1}^{i-1}k
 =\frac{(i-1)i}{2}.
 \]
 
-Đây là **bất biến tại đầu vòng lặp L1**, không phải một điều kiện phải đúng ở tất cả nhãn. Sau L2, tổng đã cộng thêm \(i\) nhưng chỉ số chưa tăng; công thức trên có thể chưa đúng tại nhãn L3. Chọn đúng **điểm quan sát** là điều thiết yếu khi chứng minh tính bất biến.
+This is an **invariant at loop header L1**, not a condition that must hold at all labels. After L2, the sum has already added \(i\) while the index has not incremented yet; the formula above may not hold at label L3. Choosing the right **observation point** is essential when proving invariants.
 
-Chứng minh bằng quy nạp theo số lần quay lại L1:
+Proof by induction on the number of returns to L1:
 
-**Cơ sở:** Sau khởi tạo, trạng thái là \((L1,1,0,n)\). Ta có \(1\leq1\leq n+1\) vì \(n\geq0\), và \(t=0=\sum_{k=1}^{0}k\).
+**Base case:** After initialization, the state is \((L1,1,0,n)\). We have \(1\leq1\leq n+1\) because \(n\geq0\), and \(t=0=\sum_{k=1}^{0}k\).
 
-**Bước quy nạp:** Giả sử tại L1 có \(1\leq i\leq n\) và \(t=\sum_{k=1}^{i-1}k\). Chương trình qua L2 và L3 để trở lại L1 với:
+**Inductive step:** Suppose at L1 we have \(1\leq i\leq n\) and \(t=\sum_{k=1}^{i-1}k\). The program goes through L2 and L3 to return to L1 with:
 
 \[
 i'=i+1,\qquad
 t'=t+i=\sum_{k=1}^{i}k.
 \]
 
-Do \(i\leq n\), suy ra \(i'\leq n+1\). Vì vậy \(\mathcal I(i',t',n)\) vẫn đúng.
+Since \(i\leq n\), it follows that \(i'\leq n+1\). Therefore \(\mathcal I(i',t',n)\) still holds.
 
-**Khi kết thúc:** Ở L1, nếu \(i>n\), kết hợp bất biến \(i\leq n+1\) và tính nguyên suy ra \(i=n+1\). Do đó:
+**Upon termination:** At L1, if \(i>n\), combining the invariant \(i\leq n+1\) with integrality yields \(i=n+1\). Hence:
 
 \[
 t=\sum_{k=1}^{i-1}k
@@ -306,55 +306,55 @@ t=\sum_{k=1}^{i-1}k
 =\frac{n(n+1)}2.
 \]
 
-Như vậy, **nếu chương trình dừng theo nhánh kết thúc**, nó cho kết quả đúng. Đây là phần **tính đúng bộ phận (partial correctness)**.
+Thus, **if the program halts via the termination branch**, it produces the correct result. This is the **partial correctness** part.
 
-### 5.2. Chứng minh tính dừng
+### 5.2. Proving Termination
 
-Bất biến chưa tự bảo đảm vòng lặp không chạy mãi. Để chứng minh dừng, ta dùng một **hàm biến thiên (ranking function/loop variant)** không âm, giảm nghiêm ngặt sau mỗi vòng lặp còn tiếp tục.
+An invariant alone does not guarantee the loop will not run forever. To prove termination, we use a non-negative **ranking function / loop variant** that strictly decreases on every continuing iteration.
 
-Tại L1, khi \(i\leq n\), đặt:
+At L1, when \(i\leq n\), set:
 
 \[
 V(i)=n-i+1\in\mathbb N_{>0}.
 \]
 
-Sau một lượt chạy thân vòng lặp, \(i'=i+1\), nên:
+After one execution of the loop body, \(i'=i+1\), so:
 
 \[
 V(i')=n-(i+1)+1=V(i)-1.
 \]
 
-Không thể có một chuỗi vô hạn các số nguyên không âm giảm nghiêm ngặt. Vì vậy, vòng lặp phải thoát. Kết hợp **tính đúng bộ phận** với **tính dừng** thu được **tính đúng toàn phần (total correctness)** cho mọi \(n\geq0\) trong mô hình số nguyên không tràn.
+There cannot be an infinite strictly decreasing sequence of non-negative integers. Therefore, the loop must exit. Combining **partial correctness** with **termination** yields **total correctness** for all \(n\geq0\) in a non-overflowing integer model.
 
-Thời gian chạy có số lượt lặp đúng bằng \(n\); theo mô hình một phép cộng và một phép so sánh là thao tác chi phí hằng số, thời gian là \(O(n)\), bộ nhớ phụ cho \(i,t,n\) là \(O(1)\) *ô dữ liệu*. Nếu xét chi phí bit với số nguyên tùy ý, các giá trị tăng đến bậc \(n^2\), nên chi phí lưu trữ và cộng số không còn hằng số theo **số bit**. Trong môi trường có số nguyên cố định, tràn số có thể phá vỡ chứng minh và cần kiểm tra ràng buộc đầu vào.
+The runtime performs exactly \(n\) iterations; under a model where one addition and one comparison have constant cost, time is \(O(n)\) and auxiliary memory for \(i,t,n\) is \(O(1)\) *data cells*. If we analyze bit cost for arbitrary-precision integers, values grow to order \(n^2\), so storage and addition costs are no longer constant in the **number of bits**. In fixed-width integer environments, overflow can break the proof and requires input-bound checks.
 
-### 5.3. Tiền điều kiện và hậu điều kiện
+### 5.3. Preconditions and Postconditions
 
-Có thể tóm tắt một yêu cầu đúng đắn bằng bộ ba Hoare:
+We can summarize a correctness requirement using a Hoare triple:
 
 \[
 \{\,n\geq0\,\}\ P\ \{\,t=n(n+1)/2\,\}.
 \]
 
-Theo quy ước thông dụng, bộ ba Hoare riêng nó diễn đạt **tính đúng bộ phận**: nếu chương trình bắt đầu trong trạng thái thỏa tiền điều kiện và kết thúc bình thường, hậu điều kiện được bảo đảm. Để khẳng định nó luôn kết thúc, cần thêm chứng minh tính dừng hoặc sử dụng một quy ước logic đặc tả tính đúng toàn phần.
+By standard convention, a Hoare triple by itself expresses **partial correctness**: if the program starts in a state satisfying the precondition and terminates normally, the postcondition is guaranteed. To assert that it always terminates, an additional termination proof or a total-correctness logic convention is required.
 
-Nếu đầu vào là \(n<0\), chương trình Python ở trên ném ngoại lệ. Ta phải mô tả hành vi ấy bằng điều kiện riêng; không được mở rộng kết luận “trả về \(n(n+1)/2\)” sang các đầu vào không thuộc miền quy định.
+If the input is \(n<0\), the Python program above raises an exception. We must describe that behavior with a separate condition; we must not extend the conclusion "returns \(n(n+1)/2\)" to inputs outside the specified domain.
 
-## 6. Ngữ nghĩa nhỏ bước và lớn bước
+## 6. Small-Step and Big-Step Semantics
 
-Trong lý thuyết ngôn ngữ lập trình, một chương trình có thể được mô tả ở nhiều mức chi tiết.
+In programming language theory, a program can be described at multiple levels of detail.
 
-### 6.1. Ngữ nghĩa hoạt động nhỏ bước (small-step operational semantics)
+### 6.1. Small-Step Operational Semantics
 
-Ngữ nghĩa nhỏ bước viết:
+Small-step semantics writes:
 
 \[
 \langle e,\sigma\rangle\to\langle e',\sigma'\rangle
 \]
 
-để diễn đạt **một bước tính** từ biểu thức/lệnh \(e\) và bộ nhớ \(\sigma\) sang biểu thức/lệnh mới \(e'\) và bộ nhớ \(\sigma'\). Đây là nền tảng phù hợp khi cần theo dõi thứ tự đánh giá, ngoại lệ, tác động phụ hoặc tính đồng thời.
+to express **a single computation step** from expression/command \(e\) and store \(\sigma\) to a new expression/command \(e'\) and store \(\sigma'\). This is the right foundation when tracking evaluation order, exceptions, side effects, or concurrency.
 
-Ví dụ, với biểu thức cộng đơn giản:
+For example, with a simple arithmetic expression:
 
 ~~~text
 (1 + 2) * 3
@@ -366,7 +366,7 @@ Ví dụ, với biểu thức cộng đơn giản:
       9
 ~~~
 
-Ta đang chọn quy tắc rút gọn biểu thức số học. Với lệnh gán, một bước có thể cập nhật trạng thái bộ nhớ:
+We are choosing arithmetic reduction rules. For an assignment command, a step can update the memory state:
 
 \[
 \langle x:=5,\sigma\rangle
@@ -374,312 +374,312 @@ Ta đang chọn quy tắc rút gọn biểu thức số học. Với lệnh gán
 \langle skip,\sigma[x\mapsto5]\rangle.
 \]
 
-Ở đây, \(skip\) nghĩa là không còn thao tác nào trong lệnh ấy; \(\sigma[x\mapsto5]\) là bộ nhớ giống \(\sigma\) nhưng giá trị của biến \(x\) được cập nhật thành 5. Ta đang **lý tưởng hóa** phép gán thành thao tác nguyên tử; trong môi trường nhiều luồng hoặc bộ nhớ phân tán, độ nguyên tử của thao tác thực cần được xác định lại.
+Here, \(skip\) means no operations remain in that command; \(\sigma[x\mapsto5]\) is a store identical to \(\sigma\) except variable \(x\)'s value is updated to 5. We are **idealizing** assignment as an atomic operation; in multithreaded environments or distributed memory, real operation atomicity must be re-examined.
 
-### 6.2. Ngữ nghĩa lớn bước (big-step semantics)
+### 6.2. Big-Step Semantics
 
-Ngữ nghĩa lớn bước tóm tắt việc một biểu thức/chương trình được đánh giá đến kết quả:
+Big-step semantics summarizes an expression/program evaluating all the way to its result:
 
 \[
 \langle e,\sigma\rangle\Downarrow v
 \]
 
-hoặc, với một lệnh thay đổi bộ nhớ:
+or, for a command that modifies memory:
 
 \[
 \langle c,\sigma\rangle\Downarrow\sigma'.
 \]
 
-Nó cho biết **kết quả sau toàn bộ quá trình**, không liệt kê từng cấu hình trung gian. Với biểu thức trên, có thể viết:
+It gives **the result after the entire process**, without listing each intermediate configuration. For the expression above, we can write:
 
 \[
 \langle(1+2)\times3,\sigma\rangle\Downarrow9.
 \]
 
-Big-step ngắn gọn và tự nhiên khi nghiên cứu kết quả cuối của các chương trình kết thúc. Tuy nhiên, trong hệ tiên đề big-step cơ bản, một phép tính không dừng và một phép tính mắc kẹt thường đều **không có dẫn xuất kết quả**; muốn phân biệt phải bổ sung quy tắc ngữ nghĩa thích hợp. Small-step thuận lợi hơn để quan sát vết vô hạn, bế tắc và thay đổi xen kẽ giữa các tiến trình.
+Big-step is concise and natural when studying final results of terminating programs. However, in basic big-step axiom systems, a non-terminating computation and a stuck computation both typically **lack a result derivation**; distinguishing them requires adding appropriate semantic rules. Small-step is more convenient for observing infinite traces, deadlocks, and interleavings among processes.
 
-### 6.3. Hai kiểu mô tả không mâu thuẫn
+### 6.3. Two Descriptions That Do Not Contradict
 
-Với các ngôn ngữ và quy tắc được định nghĩa tương thích, ta có thể chứng minh rằng kết quả big-step tương ứng với giá trị cuối thu được từ một vết small-step kết thúc hợp lệ. Nhưng không phải mọi mô hình small-step hoặc big-step tự nhiên đều tương đương nếu cách xử lý lỗi, không kết thúc, đầu ra hay cạnh tranh khác nhau.
+For languages and rules defined compatibly, we can prove that the big-step result corresponds to the final value obtained from a valid terminating small-step trace. However, not every small-step and big-step model naturally agree if error handling, non-termination, output, or contention differ.
 
-Một bảng định hướng:
+An orientation table:
 
-| Góc nhìn | Câu hỏi chủ đạo | Khi nào hữu ích |
+| Perspective | Primary question | When useful |
 | --- | --- | --- |
-| **Hàm toán học** \(f(n)\) | Đầu vào nào cho đầu ra nào? | Đặc tả kết quả |
-| **Big-step** | Chương trình hoàn tất cho kết quả gì? | Diễn giải biểu thức, chứng minh kết quả |
-| **Small-step** | Từng bước biến đổi cấu hình thế nào? | Vết, thứ tự đánh giá, đồng thời, lỗi |
-| **Máy trừu tượng** | Điều khiển và bộ nhớ được cập nhật qua lệnh nào? | So sánh mô hình tính toán, thiết kế trình thông dịch |
-| **Hệ chuyển có nhãn** | Hành động/sự kiện nào gây chuyển? | Giao thức, tác vụ bất đồng bộ, hệ thống phản ứng |
+| **Mathematical function** \(f(n)\) | Which input gives which output? | Output specification |
+| **Big-step** | What result does a completed program yield? | Expression evaluation, result proofs |
+| **Small-step** | How does each step transform the configuration? | Traces, evaluation order, concurrency, errors |
+| **Abstract machine** | Through which instructions are control and memory updated? | Comparing computation models, interpreter design |
+| **Labelled transition system** | Which actions/events trigger transitions? | Protocols, asynchronous tasks, reactive systems |
 
-## 7. Tất định, phi tất định và sự khác nhau giữa các vết
+## 7. Determinism, Nondeterminism, and Differences Among Traces
 
-Một hệ chuyển được gọi là **tất định** khi mỗi trạng thái có tối đa một trạng thái kế tiếp theo quan hệ chuyển (với mô hình không gắn nhãn đã chọn). Nó **phi tất định (nondeterministic)** nếu từ một trạng thái có thể có nhiều bước chuyển khác nhau.
+A transition system is called **deterministic** when every state has at most one next state under the transition relation (for the chosen unlabelled model). It is **nondeterministic** if multiple distinct transitions can occur from one state.
 
-Ví dụ:
+Example:
 
 ~~~text
-           +----> A ----> C
-           |
-BẮT ĐẦU --+
-           |
-           +----> B ----> C
+         +----> A ----> C
+         |
+START --+
+         |
+         +----> B ----> C
 ~~~
 
-Từ BẮT ĐẦU có hai lựa chọn, nên có ít nhất hai vết khác nhau. Điều này không nhất thiết có nghĩa chương trình “ngẫu nhiên”. **Phi tất định** là cách biểu diễn nhiều khả năng hoặc yếu tố mà mô hình chưa xác định: thứ tự hai luồng được lập lịch, sự kiện mạng đến trước hay sau, hoặc lựa chọn trừu tượng trong thuật toán.
+From START there are two choices, so there are at least two distinct traces. This does not necessarily mean the program is "random." **Nondeterminism** is a way to represent multiple possibilities or factors left unspecified by the model: the scheduling order of two threads, which network event arrives first or second, or abstract choices in an algorithm.
 
-### 7.1. Khả đạt theo “tồn tại” và theo “mọi vết”
+### 7.1. Existential vs. Universal Reachability
 
-Hai câu hỏi khác nhau:
+Two different questions:
 
-- **Có tồn tại một vết** đi tới trạng thái lỗi không? Đây là tìm phản ví dụ cho an toàn.
-- **Mọi vết** có kết thúc thành công không? Đây là yêu cầu mạnh hơn nhiều.
+- **Does there exist a trace** reaching an error state? This is finding a counterexample to safety.
+- **Do all traces** terminate successfully? This is a much stronger requirement.
 
-Một hệ thống phi tất định có thể **có vết thành công** và **có vết thất bại** cùng lúc. Nếu kiểm thử chỉ chạy qua một vết thành công, ta chưa chứng minh an toàn cho mọi khả năng.
+A nondeterministic system can have **both a succeeding trace and a failing trace** at the same time. If testing exercises only one succeeding trace, we have not proven safety for all possibilities.
 
-### 7.2. Ví dụ cạnh tranh cập nhật biến chung
+### 7.2. Concurrent Shared-Variable Update Example
 
-Hai luồng A và B cùng thực hiện thao tác tăng biến chung \(x\) lên một, nhưng thao tác được chia thành **đọc**, **cộng trong biến cục bộ**, rồi **ghi**:
+Two threads A and B both increment a shared variable \(x\) by one, but the operation is split into **read**, **add in local variable**, and **write**:
 
 ~~~text
-Ban đầu: x = 0
+Initially: x = 0
 
-Luồng A: đọc x vào a; a = a + 1; ghi a vào x
-Luồng B: đọc x vào b; b = b + 1; ghi b vào x
+Thread A: read x into a; a = a + 1; write a to x
+Thread B: read x into b; b = b + 1; write b to x
 ~~~
 
-Một lịch trình an toàn:
+A safe schedule:
 
 ~~~text
-A đọc x=0 -> a=0
-A cộng -> a=1
-A ghi x=1
-B đọc x=1 -> b=1
-B cộng -> b=2
-B ghi x=2
-Kết quả: x=2
+A reads x=0 -> a=0
+A adds -> a=1
+A writes x=1
+B reads x=1 -> b=1
+B adds -> b=2
+B writes x=2
+Result: x=2
 ~~~
 
-Một lịch trình bị mất cập nhật:
+A lost-update schedule:
 
 ~~~text
-A đọc x=0 -> a=0
-B đọc x=0 -> b=0
-A cộng -> a=1
-B cộng -> b=1
-A ghi x=1
-B ghi x=1
-Kết quả: x=1
+A reads x=0 -> a=0
+B reads x=0 -> b=0
+A adds -> a=1
+B adds -> b=1
+A writes x=1
+B writes x=1
+Result: x=1
 ~~~
 
-Nếu trạng thái hệ là \((pc_A,pc_B,x,a,b)\), mỗi bước chọn tiến hành một thao tác của A hoặc B. Hệ chuyển có nhiều khả năng vì **bộ lập lịch** có thể chọn luồng khác nhau. Ví dụ minh họa lỗi **lost update** khi ba thao tác không được thực thi nguyên tử cùng nhau.
+If the system state is \((pc_A,pc_B,x,a,b)\), each step chooses to advance one operation of A or B. The transition system has multiple possibilities because the **scheduler** can pick different threads. This example illustrates a **lost update** bug when the three operations are not executed atomically together.
 
-Một cách sửa là dùng cơ chế cập nhật nguyên tử hoặc đồng bộ thích hợp (ví dụ khóa mutex hoặc giao dịch DB có kiểm soát đồng thời). Khi đặc tả yêu cầu “sau hai lần tăng thì \(x=2\)”, mô hình phải xét **mọi lịch trình được phép**, không chỉ lịch trình thuận lợi.
+One fix is using an atomic update mechanism or appropriate synchronization (such as a mutex lock or a DB transaction with concurrency control). When the specification requires "after two increments, \(x=2\)," the model must consider **all permitted schedules**, not only favorable schedules.
 
-### 7.3. Sự kiện bên ngoài và phân nhánh
+### 7.3. External Events and Branching
 
-Với một dịch vụ mạng, trạng thái WAITING có thể nhận phản hồi, nhận thông báo lỗi hoặc hết timeout:
+For a network service, the WAITING state may receive a response, receive an error message, or time out:
 
 ~~~text
-                  nhận thành công
+                  receive success
  WAITING ----------------------------> DONE
     |
     | timeout
     v
   RETRY
     |
-    | hết số lần thử
+    | retries exhausted
     v
   FAILED
 ~~~
 
-Nếu trạng thái còn chứa số lần thử và mã yêu cầu, ta có thể mô tả các quy tắc chuyển chính xác hơn. Cần phân biệt **timeout** với **giao dịch chắc chắn thất bại**: máy chủ có thể đã xử lý yêu cầu trước khi phản hồi bị mất. Một mô hình toàn vẹn có thể cần thêm trạng thái trên máy chủ và cơ chế idempotency để tránh thực hiện thao tác hai lần.
+If the state also stores retry count and request ID, we can describe transition rules more precisely. We must distinguish a **timeout** from a **guaranteed failed transaction**: the server may have already processed the request before the response was lost. A complete model may need server-side state and an idempotency mechanism to avoid performing the operation twice.
 
-## 8. Ôtômat hữu hạn: hệ chuyển trạng thái đọc ký hiệu đầu vào
+## 8. Finite Automata: Transition Systems Reading Input Symbols
 
-**Ôtômat hữu hạn xác định (DFA)** là một ví dụ quan trọng của hệ chuyển trạng thái có nhãn. Nó thường được định nghĩa bởi:
+A **deterministic finite automaton (DFA)** is an important example of a labelled transition system. It is commonly defined by:
 
 \[
 M=(Q,\Sigma,\delta,q_0,F),
 \]
 
-trong đó:
+where:
 
-- \(Q\) là tập trạng thái hữu hạn.
-- \(\Sigma\) là bảng chữ cái đầu vào hữu hạn.
-- \(\delta:Q\times\Sigma\to Q\) là hàm chuyển.
-- \(q_0\in Q\) là trạng thái bắt đầu.
-- \(F\subseteq Q\) là tập trạng thái chấp nhận.
+- \(Q\) is a finite set of states.
+- \(\Sigma\) is a finite input alphabet.
+- \(\delta:Q\times\Sigma\to Q\) is the transition function.
+- \(q_0\in Q\) is the start state.
+- \(F\subseteq Q\) is the set of accepting states.
 
-Một DFA đọc dãy ký hiệu của đầu vào; với mỗi ký hiệu, nó dùng \(\delta\) để chuyển trạng thái. **DFA chấp nhận một chuỗi khi sau khi tiêu thụ hết đầu vào, trạng thái hiện tại thuộc \(F\).**
+A DFA reads an input sequence of symbols; for each symbol, it uses \(\delta\) to transition states. **A DFA accepts a string when, after consuming all input, the current state belongs to \(F\).**
 
-### 8.1. Ví dụ kiểm tra số bit 1 chẵn
+### 8.1. Example: Checking an Even Number of 1 Bits
 
-Xét đầu vào chỉ gồm ký tự 0 và 1. Tạo hai trạng thái:
+Consider inputs consisting only of characters 0 and 1. Create two states:
 
-- \(E\): đã đọc số lượng bit 1 là **chẵn**.
-- \(O\): đã đọc số lượng bit 1 là **lẻ**.
+- \(E\): an **even** number of 1 bits has been read.
+- \(O\): an **odd** number of 1 bits has been read.
 
-Ban đầu chưa đọc ký hiệu nào, số bit 1 là 0 (chẵn), nên \(q_0=E\). Trạng thái chấp nhận là \(F=\{E\}\).
+Initially no symbols have been read, so the number of 1 bits is 0 (even), hence \(q_0=E\). The accepting state set is \(F=\{E\}\).
 
-| Trạng thái hiện tại | Đọc 0 | Đọc 1 |
+| Current state | Read 0 | Read 1 |
 | --- | --- | --- |
 | \(E\) | \(E\) | \(O\) |
 | \(O\) | \(O\) | \(E\) |
 
 ~~~text
-       đọc 1                đọc 1
+       read 1               read 1
    E  ------->  O  ----------------> E
    ^             ^
-   | đọc 0       | đọc 0
-   +-- vòng E    +-- vòng O
+   | read 0      | read 0
+   +-- loop E    +-- loop O
 
-E: chẵn, bắt đầu và chấp nhận
-O: lẻ, không chấp nhận
+E: even, start and accepting
+O: odd, non-accepting
 ~~~
 
-Với chuỗi 1011:
+For the string 1011:
 
 ~~~text
-Đầu vào:        1       0       1       1
-Trạng thái: E -> O  ->  O  ->  E  ->  O
-Kết quả: O không thuộc F => từ chối
+Input:         1       0       1       1
+State:     E -> O  ->  O  ->  E  ->  O
+Result: O is not in F => reject
 ~~~
 
-Với chuỗi 1010, ta đi \(E\to O\to O\to E\to E\): chấp nhận vì có hai bit 1. **Trạng thái chấp nhận không phải trạng thái tận cùng**: \(E\) vẫn có chuyển ra khi còn ký hiệu để đọc. Việc chấp nhận còn phụ thuộc **đã hết đầu vào**, vì vậy nếu muốn dùng hệ chuyển không gắn nhãn để mô tả đầy đủ phép đọc, cấu hình phải chứa ít nhất \((q,\text{phần đầu vào còn lại})\) hoặc vị trí đọc.
+For the string 1010, we go \(E\to O\to O\to E\to E\): accept because there are two 1 bits. **An accepting state is not a terminal state**: \(E\) still has outgoing transitions when symbols remain to be read. Acceptance also depends on **having reached the end of input**, so if we want to use an unlabelled transition system to fully describe reading, the configuration must at least include \((q,\text{remaining input})\) or the reading position.
 
-### 8.2. DFA biểu diễn được và không biểu diễn được gì?
+### 8.2. What Can and Cannot a DFA Express?
 
-DFA có số lượng trạng thái hữu hạn và không có bộ nhớ không giới hạn như ngăn xếp. Nó phù hợp cho kiểm tra mẫu chuỗi hữu hạn trạng thái, từ khóa, giao thức đơn giản và một số bộ phân tích từ vựng. Nhưng một DFA không thể nhận ngôn ngữ:
+A DFA has a finite number of states and no unbounded memory such as a stack. It is suitable for finite-state string pattern matching, keywords, simple protocols, and some lexical analyzers. However, a DFA cannot recognize the language:
 
 \[
 L=\{0^n1^n\mid n\geq0\}
 \]
 
-khi \(n\) không bị chặn, bởi vì phải ghi nhớ số lượng 0 đã đọc để kiểm tra chính xác số lượng 1. **Máy tự động đẩy xuống (pushdown automaton)** với ngăn xếp phù hợp hơn cho kiểu đếm lồng nhau này. Giới hạn của mô hình xuất phát từ **cấu trúc bộ nhớ được cho phép**, không chỉ từ cách vẽ các trạng thái.
+when \(n\) is unbounded, because it must remember the count of 0s read in order to verify the exact count of 1s. A **pushdown automaton** with a stack is more appropriate for this kind of nested counting. The limit of the model comes from the **allowed memory structure**, not merely from how states are drawn.
 
-Một DFA sử dụng trạng thái hữu hạn không có nghĩa mọi hệ chuyển trạng thái đều là DFA: hệ chuyển trạng thái là khái niệm rộng hơn, có thể có dữ liệu số nguyên, bộ nhớ, các chuyển không nhãn hoặc nhiều thành phần chạy đồng thời.
+That a DFA uses finite states does not mean every transition system is a DFA: a transition system is a broader concept that may include integer data, memory, unlabelled transitions, or multiple concurrent components.
 
-## 9. Các mô hình tính toán khác nhau và sức biểu đạt
+## 9. Different Models of Computation and Expressive Power
 
-Hệ chuyển trạng thái là **khung mô tả**: chọn cấu trúc trạng thái và quy tắc chuyển khác nhau sẽ thu được nhiều mô hình tính toán với khả năng khác nhau.
+Transition systems serve as a **descriptive framework**: choosing different state structures and transition rules yields various models of computation with differing capabilities.
 
-| Mô hình | Trạng thái gồm những gì? | Dùng để nghiên cứu điều gì? |
+| Model | What does the state contain? | Used to study what? |
 | --- | --- | --- |
-| **DFA** | Trạng thái điều khiển hữu hạn, đọc từng ký hiệu | Nhận dạng ngôn ngữ chính quy, xử lý mẫu |
-| **Máy tự động đẩy xuống (PDA)** | Trạng thái điều khiển và ngăn xếp | Cú pháp lồng nhau, ngôn ngữ phi ngữ cảnh |
-| **Máy Turing** | Trạng thái điều khiển, băng nhớ, vị trí đầu đọc/ghi | Khả năng tính toán tổng quát và giới hạn tính được |
-| **Máy thanh ghi (register machine)** | Bộ đếm chương trình và các thanh ghi | Mô tả thuật toán qua lệnh và bộ nhớ trừu tượng |
-| **Ngữ nghĩa chương trình** | Lệnh đang chạy, biến, heap, ngăn xếp gọi hàm | Thực thi và chứng minh chương trình |
-| **Hệ chuyển có nhãn của giao thức** | Trạng thái giao tiếp và sự kiện gửi/nhận | Chuỗi tương tác, timeout, điều kiện an toàn |
-| **Hệ sản phẩm của nhiều tiến trình** | Tích các trạng thái riêng, bộ nhớ và kênh chung | Đồng thời, deadlock, race condition |
+| **DFA** | Finite control state, reading symbol by symbol | Regular language recognition, pattern matching |
+| **Pushdown automaton (PDA)** | Control state and a stack | Nested syntax, context-free languages |
+| **Turing machine** | Control state, tape memory, read/write head position | General computability and limits of what is computable |
+| **Register machine** | Program counter and registers | Describing algorithms via instructions and abstract memory |
+| **Program semantics** | Current command, variables, heap, call stack | Execution and program verification |
+| **Protocol labelled transition system** | Communication state and send/receive events | Interaction sequences, timeouts, safety conditions |
+| **Product system of multiple processes** | Product of individual states, shared memory, and channels | Concurrency, deadlock, race conditions |
 
-Một mô hình không tự động “mạnh hơn” mô hình khác theo mọi mục đích. DFA phù hợp và dễ kiểm tra nếu chỉ cần nhận dạng chuỗi dạng chính quy; máy Turing có năng lực mô hình hóa tính toán tổng quát, nhưng phân tích các thuộc tính của nó thường khó hơn.
+One model is not automatically "better" than another for every purpose. A DFA is appropriate and easy to check when only regular string recognition is needed; a Turing machine can model general computation, but analyzing its properties is often harder.
 
-### 9.1. Máy Turing là một hệ chuyển trạng thái như thế nào?
+### 9.1. How Is a Turing Machine a Transition System?
 
-Một máy Turing một băng (ở dạng cơ bản) có:
+A single-tape Turing machine (in basic form) has:
 
-- Tập hữu hạn trạng thái điều khiển \(Q\).
-- Bảng chữ cái của băng \(\Gamma\), ký hiệu trống.
-- Băng nhớ được giả định có thể mở rộng không giới hạn.
-- Một đầu đọc/ghi có thể di chuyển trái hoặc phải.
-- Quy tắc chuyển tùy trạng thái điều khiển và ký hiệu đang đọc.
+- A finite set of control states \(Q\).
+- A tape alphabet \(\Gamma\), including a blank symbol.
+- A tape assumed to be extendable without bound.
+- One read/write head that can move left or right.
+- Transition rules depending on the control state and the symbol being read.
 
-Một cấu hình có thể mô tả bởi:
+A configuration can be described by:
 
 \[
-c=(q,\text{nội dung băng},\text{vị trí đầu đọc}).
+c=(q,\text{tape contents},\text{head position}).
 \]
 
-Bước chuyển của máy thay đổi ký hiệu ở ô hiện tại, di chuyển đầu đọc/ghi và cập nhật trạng thái điều khiển. Dữ liệu không chỉ nằm trong một số lượng hữu hạn trạng thái điều khiển, mà còn trên **băng nhớ**; vì thế tập cấu hình có thể là vô hạn.
+A transition step modifies the symbol at the current cell, moves the read/write head, and updates the control state. Data resides not just in finitely many control states, but also on the **tape**; hence the set of configurations can be infinite.
 
-Ví dụ quy tắc khái niệm:
+Conceptual rule example:
 
 ~~~text
-Nếu đang ở trạng thái q0 và đọc bit 0:
-    ghi bit 1 vào ô hiện tại
-    dịch đầu đọc sang phải
-    chuyển sang q1
+If in state q0 and reading bit 0:
+    write bit 1 to the current cell
+    move head right
+    transition to q1
 ~~~
 
-Máy Turing phù hợp để thảo luận khái niệm **hàm tính được**, sự tương đương giữa các mô hình tính toán tổng quát và những bài toán không thể giải bằng một thuật toán luôn đúng, luôn dừng.
+Turing machines are well suited for discussing **computable functions**, equivalence among general models of computation, and problems that cannot be solved by an always-correct, always-halting algorithm.
 
-### 9.2. Không phải mọi câu hỏi về vết đều quyết định được
+### 9.2. Not Every Question About Traces Is Decidable
 
-**Bài toán dừng (halting problem)** hỏi: cho một chương trình và đầu vào bất kỳ, liệu chương trình có dừng không? Với mô hình tính toán tổng quát như máy Turing, không tồn tại một thuật toán quyết định đúng câu trả lời cho **mọi** cặp chương trình–đầu vào. Đây là một giới hạn toán học, không phải do máy tính hiện tại chưa đủ nhanh.
+The **halting problem** asks: given an arbitrary program and input, does the program halt? For a general model of computation such as Turing machines, there is no algorithm that decides the right answer for **all** program–input pairs. This is a mathematical limit, not because current computers are not fast enough.
 
-Điều đó không có nghĩa ta không thể chứng minh tính dừng của **một chương trình cụ thể**. Bất biến và hàm giảm trong mục 5 chứng minh được vòng lặp tính tổng luôn dừng trên miền \(n\geq0\). Giới hạn nằm ở việc **không thể có công cụ tổng quát quyết định hoàn toàn cho tất cả chương trình tùy ý**.
+That does not mean we cannot prove termination for **a specific program**. The invariant and ranking function in Section 5 prove that the summation loop always halts on \(n\geq0\). The limit lies in the **impossibility of a universal tool that decides completely for all arbitrary programs**.
 
-### 9.3. Các mô hình có cùng kết quả vẫn khác chi phí
+### 9.3. Models with the Same Output Still Differ in Cost
 
-Trong nghiên cứu khả năng tính toán, người ta thường cho phép bộ nhớ lý tưởng hóa không giới hạn và xem một bước lệnh máy trừu tượng có chi phí thống nhất. Trong thực tế, thao tác trên một số nguyên rất lớn không có chi phí giống cộng hai số 32 bit; đọc bộ nhớ đệm cũng khác đọc từ đĩa hoặc qua mạng.
+In computability studies, idealized unbounded memory is often allowed and each abstract machine instruction step is given uniform cost. In practice, operating on a huge integer does not cost the same as adding two 32-bit integers; reading from cache also differs from reading from disk or over a network.
 
-Vì vậy, khi so sánh độ phức tạp phải nêu **mô hình chi phí**: mỗi phép cộng có giá cố định hay tính theo số bit? Bộ nhớ truy cập ngẫu nhiên hay tuần tự? Có nhiều bộ xử lý hay một bộ xử lý? Hệ chuyển giúp mô tả *đúng các bước*; mô hình chi phí bổ sung thông tin về *mỗi bước tốn bao nhiêu*.
+Thus, when comparing complexity one must state the **cost model**: does each addition have fixed cost or cost proportional to bit length? Is memory random-access or sequential? Are there multiple processors or one? Transition systems describe *the exact steps*; a cost model adds information about *how much each step costs*.
 
-## 10. Thuộc tính cần kiểm chứng trên hệ chuyển trạng thái
+## 10. Properties to Verify on Transition Systems
 
-Một hệ chuyển có thể được sử dụng không chỉ để mô phỏng mà còn để **phát biểu và kiểm tra yêu cầu**. Hai nhóm quan trọng là **an toàn (safety)** và **tiến triển (liveness)**.
+A transition system can be used not only for simulation, but also to **state and check requirements**. Two major categories are **safety** and **liveness**.
 
-### 10.1. An toàn: “điều xấu không xảy ra”
+### 10.1. Safety: "Nothing Bad Happens"
 
-Tính an toàn nói rằng không thể xuất hiện một tiền tố hữu hạn của vết chứng minh hệ thống đã vi phạm quy tắc. Ví dụ:
+Safety states that no finite trace prefix can appear proving the system violated a rule. Examples:
 
-- Không có hai tác vụ cùng giữ một khóa độc quyền ở một thời điểm.
-- Tồn kho không âm.
-- Không giải ngân cho người dùng chưa xác thực.
-- Không có bước chuyển từ trạng thái CANCELLED trực tiếp về trạng thái CONFIRMED nếu quy tắc cấm.
+- No two tasks hold an exclusive lock at the same time.
+- Inventory is non-negative.
+- No payout is issued to an unverified user.
+- No transition goes directly from CANCELLED back to CONFIRMED if prohibited by rule.
 
-Nếu đặt \(Bad\subseteq S\) là tập trạng thái lỗi, một yêu cầu đơn giản:
+If we let \(Bad\subseteq S\) be the set of error states, a simple requirement is:
 
 \[
 \forall s_0\in I,\quad
 \neg\exists b\in Bad:\ s_0\to^*b.
 \]
 
-Nghĩa là **không có trạng thái xấu nào đạt tới được từ ban đầu**. Để bác bỏ yêu cầu, chỉ cần tìm một vết từ trạng thái ban đầu tới trạng thái lỗi. Đây là một **phản ví dụ (counterexample)** mà nhà phát triển có thể tái hiện và sửa.
+That means **no bad state is reachable from an initial state**. To refute the requirement, one only needs to find a single trace from an initial state to an error state. This is a **counterexample** that developers can reproduce and fix.
 
-Dưới dạng logic thời gian tuyến tính (LTL), nếu mệnh đề \(bad\) đánh dấu trạng thái lỗi, yêu cầu tương tự có thể viết \(G\neg bad\), nghĩa là “ở mọi thời điểm trên vết, không xảy ra bad”, với quy ước mở rộng hoặc xử lý các vết hữu hạn được xác định rõ.
+In Linear Temporal Logic (LTL), if proposition \(bad\) marks error states, the corresponding requirement can be written \(G\neg bad\), meaning "at every point along the trace, bad does not occur," with well-defined conventions for extending or handling finite traces.
 
-### 10.2. Tiến triển: “điều tốt cuối cùng sẽ xảy ra”
+### 10.2. Liveness: "Something Good Eventually Happens"
 
-**Liveness** nói rằng hệ thống không mãi trì hoãn một sự kiện cần thiết. Ví dụ:
+**Liveness** states that the system does not indefinitely postpone a required event. Example:
 
-> Với mỗi yêu cầu được chấp nhận xử lý, cuối cùng phải có phản hồi hoặc kết quả lỗi được thông báo.
+> For every request accepted for processing, a response or an error notification must eventually be produced.
 
-Trong LTL, có thể diễn đạt ý tưởng:
+In LTL, the idea can be expressed as:
 
 \[
 G(\text{requestAccepted}\Rightarrow F\,\text{response})
 \]
 
-trong đó \(G\) nghĩa là “luôn luôn”, \(F\) nghĩa là “cuối cùng”. Đây là một **yêu cầu lý tưởng hóa**: nếu mạng có thể mất gói mãi mãi, tiến trình có thể bị dừng vô thời hạn hoặc người gửi không bao giờ còn hoạt động, hệ không thể bảo đảm phản hồi mà thiếu giả định bổ sung.
+where \(G\) means "always" and \(F\) means "eventually." This is an **idealized requirement**: if the network can drop packets forever, a process can be paused indefinitely, or the sender stops operating, the system cannot guarantee a response without additional assumptions.
 
-Cần xác định **công bằng (fairness)** của bộ lập lịch hoặc môi trường nếu muốn suy từ “một bước luôn sẵn sàng” đến “bước đó cuối cùng được thực hiện”. Nếu không có giả định công bằng, mô hình phi tất định có thể luôn ưu tiên một tác vụ và bỏ đói tác vụ khác.
+Scheduler or environment **fairness** must be specified if we want to deduce from "a step is always enabled" that "that step is eventually taken." Without fairness assumptions, a nondeterministic model could always favor one task and starve another.
 
-### 10.3. Deadlock, livelock và starvation
+### 10.3. Deadlock, Livelock, and Starvation
 
-Ba hiện tượng khác nhau:
+Three distinct phenomena:
 
-- **Deadlock (bế tắc):** Các tiến trình chờ điều kiện hoặc tài nguyên lẫn nhau và không thể tạo tiến triển. Trong một mô hình, trạng thái chung có thể không có chuyển hợp lệ dù chưa hoàn tất.
-- **Livelock:** Hệ thống vẫn liên tục chuyển trạng thái nhưng không tiến gần tới mục tiêu; chẳng hạn hai tác vụ liên tục nhường nhau mà không hoàn tất việc nào.
-- **Starvation (bỏ đói):** Một tác vụ có thể tiếp tục chờ vô thời hạn vì những tác vụ khác luôn được ưu tiên, dù toàn hệ vẫn tiến triển.
+- **Deadlock:** Processes wait on each other's conditions or resources and cannot make progress. In a model, the joint state may have no valid transitions even though tasks are unfinished.
+- **Livelock:** The system keeps transitioning states continuously without getting closer to its goal; for instance, two tasks continually yield to each other without completing any work.
+- **Starvation:** A task may keep waiting indefinitely because other tasks are always given priority, even though the overall system makes progress.
 
-Một trạng thái không có cạnh ra chưa chắc là deadlock: có thể đó chính là trạng thái **DONE** hợp lệ. Cần nêu rõ tập trạng thái kết thúc và điều kiện tiến triển để phân biệt “đã hoàn tất” với “bị kẹt”.
+A state with no outgoing edges is not necessarily deadlock: it might be the valid **DONE** state. One must clearly specify the terminal state set and progress conditions to distinguish "finished" from "stuck."
 
-### 10.4. Tính dừng và thành công không giống nhau
+### 10.4. Termination and Success Are Not the Same
 
-Một chương trình có thể dừng ở trạng thái ERROR; một chương trình khác có thể chạy mãi mà không gặp lỗi dữ liệu; một chương trình có thể không dừng nhưng vẫn liên tục đáp ứng các yêu cầu của dịch vụ. Vì vậy, câu hỏi “hệ thống dừng không?” phụ thuộc **loại hệ thống**:
+A program can halt in an ERROR state; another program can run forever without encountering data errors; another program can be non-terminating yet continually serve requests as a service. Therefore, the question "does the system halt?" depends on **the kind of system**:
 
-- Với thuật toán tính một kết quả, dừng với kết quả đúng thường là mục tiêu.
-- Với máy chủ mạng, trạng thái đang phục vụ có thể kéo dài vô hạn là bình thường; yêu cầu hợp lý hơn là không vi phạm an toàn và mọi yêu cầu hợp lệ được xử lý theo chính sách.
-- Với một giao dịch DB, cần xác định các trạng thái commit, rollback hoặc không rõ kết quả khi mất kết nối để tránh kết luận sai.
+- For an algorithm computing a result, halting with the right result is usually the goal.
+- For a network server, remaining in a serving state indefinitely is normal; a more reasonable requirement is violating no safety property and handling every valid request according to policy.
+- For a DB transaction, commit, rollback, or indeterminate outcomes upon connection loss must be defined to avoid false conclusions.
 
-## 11. Tìm vết dẫn tới một trạng thái bằng duyệt đồ thị
+## 11. Finding a Trace to a State via Graph Traversal
 
-Với hệ chuyển **hữu hạn và đã liệt kê rõ cạnh**, câu hỏi khả đạt có thể giải bằng BFS hoặc DFS. BFS còn tìm một vết ngắn nhất theo **số cạnh** khi mỗi bước có trọng số bằng nhau. Đây là một ví dụ trực tiếp của việc chuyển bài toán ngữ nghĩa sang thuật toán đồ thị.
+For a **finite transition system with explicitly enumerated edges**, reachability can be solved using BFS or DFS. BFS also finds a shortest trace by **edge count** when every step has equal weight. This is a direct example of turning a semantic problem into a graph algorithm.
 
-### 11.1. Ví dụ trạng thái tác vụ
+### 11.1. Task State Example
 
 ~~~text
 NEW -> READY -> RUNNING -> DONE
@@ -689,9 +689,9 @@ NEW -> READY -> RUNNING -> DONE
 RUNNING -> WAITING -> READY
 ~~~
 
-Các mũi tên là chuyển có thể xảy ra. Một tác vụ có thể bị lỗi khi chờ hoặc khi thực thi; một tác vụ đang WAITING có thể trở về READY. Nếu trạng thái chỉ gồm tên giai đoạn, mô hình này **chưa lưu số lần chạy, tài nguyên, lý do chờ hoặc dữ liệu tác vụ**. Nó là mô hình trừu tượng đủ để phân tích một số khả năng chuyển giai đoạn, chưa đủ để chứng minh mọi yêu cầu hệ điều hành.
+The arrows are possible transitions. A task can fail while waiting or executing; a WAITING task can return to READY. If states consist only of phase names, this model **does not yet store run counts, resources, wait reasons, or task data**. It is an abstract model sufficient to analyze certain phase-transition possibilities, not yet enough to prove all operating system requirements.
 
-### 11.2. Tìm đường tới trạng thái mục tiêu
+### 11.2. Finding a Path to a Target State
 
 ~~~python
 from collections import deque
@@ -737,84 +737,84 @@ assert trace[0] == "NEW" and trace[-1] == "ERROR"
 assert len(trace) == 3  # NEW -> READY -> ERROR.
 ~~~
 
-Thuật toán dùng tập các trạng thái đã gặp để tránh lặp mãi trên chu trình READY → RUNNING → WAITING → READY. Với \(V\) trạng thái và \(E\) cạnh trong đồ thị hữu hạn, BFS có thời gian \(O(|V|+|E|)\) và bộ nhớ \(O(|V|)\) cho hàng đợi và bảng vết (chưa kể lưu đồ thị đầu vào).
+The algorithm keeps a set of seen states to avoid looping endlessly on the cycle READY → RUNNING → WAITING → READY. With \(V\) states and \(E\) edges in a finite graph, BFS takes \(O(|V|+|E|)\) time and \(O(|V|)\) space for the queue and predecessor table (excluding input graph storage).
 
-**Giới hạn:** Nếu tập trạng thái vô hạn hoặc được sinh theo quy tắc, việc duyệt toàn bộ không khả thi. Nếu gặp một vết tới ERROR, nó là bằng chứng lỗi **trong mô hình**. Nếu không tìm thấy ERROR trong một **đồ thị hữu hạn đã khám phá đầy đủ**, ta có thể kết luận ERROR không đạt tới được trong đồ thị đó; không được suy ngay rằng phần mềm thật không có lỗi nếu mô hình bỏ sót hành vi.
+**Limitation:** If the state space is infinite or rule-generated, full traversal is infeasible. Finding a trace to ERROR proves a bug **within the model**. Finding no ERROR in a **fully explored finite graph** lets us conclude ERROR is unreachable in that graph; we must not immediately infer the real software is bug-free if the model omitted behaviors.
 
-### 11.3. Sinh vết từ chương trình bằng kiểm thử
+### 11.3. Generating Traces from Programs via Testing
 
-Một cách kiểm tra mô hình là ghi log cấu hình ở các điểm có ý nghĩa trong chương trình, sau đó đối chiếu với quy tắc cho phép. Ví dụ ghi chuỗi trạng thái đơn hàng **CREATED → PAID → SHIPPED**, và phát hiện vết không hợp lệ **CREATED → SHIPPED** nếu chưa có thanh toán.
+One way to check a model is to log configurations at meaningful points in a program and compare them against allowed rules. For instance, logging the order state sequence **CREATED → PAID → SHIPPED**, and catching an invalid trace **CREATED → SHIPPED** if payment never occurred.
 
-Nhưng log không mặc nhiên là thứ tự thực thi tuyệt đối trong hệ phân tán. Đồng hồ giữa máy có thể lệch, sự kiện có thể ghi trễ, thông điệp có thể đến lại theo thứ tự khác. Nếu cần kiểm tra thứ tự nhân quả, có thể phải dùng ID tương quan, số thứ tự, transaction ID hoặc các cơ chế ghi nhận sự kiện phù hợp.
+However, logs do not automatically reflect absolute execution order in distributed systems. Clocks across machines can drift, events can be written late, and messages can arrive out of order. When causal ordering must be checked, correlation IDs, sequence numbers, transaction IDs, or proper event-recording mechanisms may be needed.
 
-## 12. Bùng nổ trạng thái và nghệ thuật trừu tượng hóa
+## 12. State-Space Explosion and the Art of Abstraction
 
-Một mô hình có thể nhỏ ở từng thành phần nhưng rất lớn khi kết hợp:
+A model may be small in each individual component yet huge when combined:
 
-- Có \(k\) thành phần, mỗi thành phần có 2 trạng thái độc lập ⇒ có tới \(2^k\) cấu hình tổ hợp.
-- Một biến 32 bit có \(2^{32}\) giá trị khả dĩ, trước cả khi xét bộ đếm chương trình.
-- Hai luồng có nhiều bước sẽ tạo ra nhiều **thứ tự xen kẽ** khác nhau.
-- Thông điệp đang truyền, hàng đợi, dữ liệu dùng chung và thời hạn chờ có thể làm tăng số cấu hình rất nhanh.
+- \(k\) components, each with 2 independent states ⇒ up to \(2^k\) combined configurations.
+- One 32-bit variable has \(2^{32}\) possible values, even before considering the program counter.
+- Two threads with many steps create many different **interleavings**.
+- In-flight messages, queues, shared data, and timeouts can cause the configuration count to grow rapidly.
 
-Hiện tượng này gọi là **state-space explosion**. Không phải lúc nào cũng có thể liệt kê mọi trạng thái để kiểm chứng trực tiếp.
+This phenomenon is called **state-space explosion**. It is not always possible to enumerate every state for direct verification.
 
-### 12.1. Giảm chi tiết nhưng giữ thuộc tính cần xét
+### 12.1. Reducing Detail While Preserving Properties of Interest
 
-Nếu cần kiểm tra “tài khoản có quyền hay không”, có thể trừu tượng hóa hàng nghìn người dùng thành hai loại AUTHORIZED và UNAUTHORIZED. Nếu cần kiểm tra race condition, phải giữ lại thông tin đủ để phân biệt các thao tác đọc/ghi đồng thời, thay vì gộp mọi thao tác thành một bước nguyên tử không có căn cứ.
+If we need to verify "whether an account has permission," thousands of users can be abstracted into two classes: AUTHORIZED and UNAUTHORIZED. If we need to verify race conditions, enough detail must be kept to distinguish concurrent reads/writes, rather than collapsing all operations into an unwarranted atomic step.
 
-Một vài kỹ thuật thường gặp:
+Several common techniques:
 
-- **Abstraction:** Gom nhiều trạng thái cụ thể vào một trạng thái trừu tượng theo thuộc tính cần xét.
-- **Symmetry reduction:** Khai thác các thành phần tương tự nhau có thể hoán đổi mà không làm đổi thuộc tính.
-- **Partial-order reduction:** Bỏ một số cách xen kẽ tương đương khi các thao tác độc lập theo điều kiện đã chứng minh.
-- **Bounded exploration:** Chỉ duyệt đến số bước, số đối tượng hoặc giới hạn dữ liệu xác định; kết quả chỉ có giá trị trong phạm vi giới hạn.
-- **Symbolic model checking:** Biểu diễn tập trạng thái và chuyển bằng công thức hoặc cấu trúc ký hiệu thay vì liệt kê từng cấu hình.
+- **Abstraction:** Group many concrete states into one abstract state based on the property under consideration.
+- **Symmetry reduction:** Exploit similar components that can be swapped without changing the property.
+- **Partial-order reduction:** Omit equivalent interleavings when operations are provably independent.
+- **Bounded exploration:** Explore only up to a fixed step count, object count, or data limit; results hold only within the bound.
+- **Symbolic model checking:** Represent sets of states and transitions with formulas or symbolic structures rather than enumerating individual configurations.
 
-### 12.2. Tránh kết luận sai từ mô hình trừu tượng
+### 12.2. Avoiding Wrong Conclusions from Abstract Models
 
-Một mô hình **xấp xỉ trên (over-approximation)** có thể bao gồm cả hành vi không thực sự có ở hệ cụ thể. Nếu kiểm chứng được rằng *không có trạng thái lỗi* trong mô hình xấp xỉ trên được xây dựng đúng, kết luận an toàn có thể chuyển sang hệ thật theo quan hệ trừu tượng phù hợp. Nhưng một vết lỗi trong mô hình ấy có thể chỉ là **phản ví dụ giả (spurious counterexample)** và cần tinh chỉnh.
+An **over-approximation** model may include behaviors that cannot actually occur in the concrete system. If we verify that *no error state* exists in a properly constructed over-approximation, the safety conclusion transfers to the real system under the appropriate abstraction relation. However, an error trace in that model might be a **spurious counterexample** requiring refinement.
 
-Ngược lại, mô hình chỉ chứa **một phần các vết có thể xảy ra** (xấp xỉ dưới) có thể tìm được lỗi thực khi vết được mô phỏng đúng, nhưng việc không thấy lỗi trong mẫu hạn chế **không chứng minh toàn hệ an toàn**.
+Conversely, a model containing only **a subset of possible traces** (under-approximation) can uncover real bugs when traces are faithfully simulated, but finding no bugs in a restricted sample **does not prove the whole system is safe**.
 
-Vì vậy, mô hình không chỉ cần dễ hiểu; cần ghi rõ **nó giữ và bỏ qua những gì**, cùng mối liên hệ giữa những kết luận từ mô hình và hệ thống được mô hình hóa.
+Therefore, a model must not only be easy to understand; it must clearly document **what it retains and what it omits**, along with the relationship between conclusions drawn from the model and the system being modeled.
 
-## 13. Liên hệ với hệ điều hành, mạng và cơ sở dữ liệu
+## 13. Connections to Operating Systems, Networks, and Databases
 
-Hệ chuyển trạng thái không chỉ là công cụ lý thuyết. Nó giúp thiết kế hành vi của những hệ thống mà một hành động riêng lẻ không giải thích hết kết quả.
+Transition systems are not merely theoretical tools. They help design the behavior of systems where a single isolated action cannot explain the full outcome.
 
-### 13.1. Vòng đời tiến trình và bộ lập lịch hệ điều hành
+### 13.1. Process Lifecycle and OS Scheduler
 
-Một mô hình giáo dục đơn giản của tiến trình:
+A simplified educational model of a process:
 
 ~~~text
-          cấp CPU
+          assign CPU
  READY -----------------> RUNNING
    ^                        |
-   |                        | chờ I/O
+   |                        | wait for I/O
    |                        v
-   +----- I/O xong ------ WAITING
+   +----- I/O done ------ WAITING
    ^
    |
-   +---------- RUNNING bị thu hồi CPU
+   +---------- RUNNING preempted from CPU
 
 RUNNING -----------------> TERMINATED
-          hoàn thành
+          finished
 ~~~
 
-Các sự kiện như “được cấp CPU”, “hết lượng thời gian”, “yêu cầu I/O” và “I/O hoàn tất” có thể là **nhãn cạnh**. Trong một hệ điều hành thật, còn có nhiều trạng thái và quy tắc khác, tùy mô hình tiến trình/luồng và cơ chế lập lịch.
+Events like "CPU assigned," "time slice expired," "I/O requested," and "I/O completed" can be **edge labels**. In a real operating system, there are many more states and rules depending on the process/thread model and scheduling mechanism.
 
-Mô hình này hữu ích để trả lời:
+This model helps answer:
 
-- Tại sao tiến trình có thể **READY** nhưng chưa **RUNNING**?
-- Một tiến trình ở **WAITING** có tiêu thụ CPU liên tục hay đang đợi sự kiện?
-- Quy tắc nào khiến tiến trình đi từ RUNNING về READY?
-- Hai tiến trình có thể cùng ở RUNNING không? Câu trả lời phụ thuộc số lõi CPU và mức trừu tượng mô hình.
+- Why can a process be **READY** yet not **RUNNING**?
+- Does a process in **WAITING** continually burn CPU or wait for an event?
+- Which rule moves a process from RUNNING back to READY?
+- Can two processes be RUNNING at once? The answer depends on CPU core count and model abstraction level.
 
-Nếu chỉ lưu nhãn READY/RUNNING, ta không thể suy ra tính công bằng hay thời gian phản hồi. Để phân tích starvation, cần thêm thông tin về ưu tiên, bộ lập lịch, thời gian chờ hoặc quy tắc công bằng.
+If we only store READY/RUNNING labels, we cannot deduce fairness or response time. Analyzing starvation requires adding information about priorities, the scheduler, wait times, or fairness rules.
 
-### 13.2. Giao thức mạng như một máy trạng thái
+### 13.2. Network Protocols as State Machines
 
-Một dịch vụ có thể dùng mô hình giao tiếp tối giản:
+A service can use a minimal communication model:
 
 ~~~text
 DISCONNECTED --connect--> CONNECTING
@@ -824,37 +824,37 @@ CONNECTED    --close----> CLOSED
 CONNECTED    --network-error--> FAILED
 ~~~
 
-Ở đây, **lỗi timeout là một chuyển được quy định** và không cần khiến hệ thống “không xác định”. Tuy nhiên, mô hình gọn này không mô tả đầy đủ các trạng thái TCP hoặc mọi cách xử lý retry. Nếu cần kiểm chứng việc nhận thông điệp đúng một lần, ta còn phải biểu diễn mã định danh thông điệp, khả năng lặp, bộ đệm, phía gửi và phía nhận.
+Here, **timeout failure is a specified transition** and need not make the system "nondeterministic." However, this compact model does not capture full TCP states or every retry policy. If we need to verify exactly-once message delivery, we must also represent message IDs, duplication possibility, buffers, sender, and receiver.
 
-Một trạng thái chung cho hai bên có thể là:
+A joint state for both sides might be:
 
 \[
 (\text{clientState},\text{serverState},
 \text{messagesInFlight},\text{retryCount}).
 \]
 
-Nếu bỏ thành phần **messagesInFlight**, ta có thể vô tình suy ra rằng một thông điệp gửi đi được bên kia nhận ngay lập tức, trong khi mạng có độ trễ, mất gói hoặc nhận trùng. Đây là ví dụ cho thấy **chọn cấu hình quyết định sức mô tả**.
+If **messagesInFlight** is omitted, one might accidentally infer that a sent message is received immediately by the other side, whereas a network has latency, packet loss, and duplicate delivery. This shows how **choosing the configuration determines descriptive power**.
 
-### 13.3. Giao dịch cơ sở dữ liệu và bất biến nghiệp vụ
+### 13.3. Database Transactions and Business Invariants
 
-Giả sử hệ đặt hàng cho phép một đơn đi từ CREATED sang CONFIRMED, rồi sang SHIPPED; hoặc từ CREATED sang CANCELLED:
+Suppose an ordering system allows an order to go from CREATED to CONFIRMED, and then to SHIPPED; or from CREATED to CANCELLED:
 
 ~~~text
- CREATED --thanh toán hợp lệ--> CONFIRMED --gửi hàng--> SHIPPED
+ CREATED --valid payment--> CONFIRMED --shipped--> SHIPPED
     |
-    +--------hủy đơn---------> CANCELLED
+    +--------cancel order---------> CANCELLED
 ~~~
 
-Yêu cầu an toàn: **đơn đã hủy không được tự chuyển sang trạng thái đã gửi**, và **đơn chỉ được xác nhận khi việc thanh toán đã được xác minh theo quy tắc nghiệp vụ**.
+Safety requirements: **a cancelled order must never automatically transition to shipped**, and **an order may only be confirmed once payment has been verified according to business rules**.
 
-Chỉ lưu biến trạng thái của đơn là chưa đủ nếu quy tắc còn phụ thuộc vào thanh toán, tồn kho và giao dịch đồng thời. Khi đó trạng thái trừu tượng có thể là:
+Storing only the order's state variable is insufficient if rules also depend on payment, inventory, and concurrent transactions. Then the abstract state might be:
 
 \[
 s=(\text{orderPhase},\text{paymentStatus},
 \text{stockAvailable},\text{version}).
 \]
 
-Một quy tắc chuyển xác nhận có thể yêu cầu điều kiện bảo vệ (*guard*):
+A confirmation transition rule might require a **guard**:
 
 \[
 \text{orderPhase}=\mathrm{CREATED}
@@ -864,117 +864,117 @@ Một quy tắc chuyển xác nhận có thể yêu cầu điều kiện bảo v
 \text{stockAvailable}>0.
 \]
 
-Nếu điều kiện đúng, một thao tác nhất quán có thể cập nhật orderPhase và phần tồn kho tương ứng. Trong triển khai thực tế, phải quy định rõ mức **nguyên tử** của các cập nhật, ràng buộc DB, giao dịch và cách xử lý dịch vụ ngoài (thanh toán không nhất thiết nằm trong cùng giao dịch DB). Hai yêu cầu đồng thời có thể khiến một phép kiểm tra–ghi tách rời bị sai, dù mô hình một tiến trình đơn lẻ nhìn có vẻ đúng.
+If the guard holds, a consistent operation can update orderPhase and the corresponding stock count. In real deployment, one must clearly specify the **atomicity** level of updates, DB constraints, transactions, and how external services are handled (payment need not lie within the same DB transaction). Two concurrent requests can break a separate check-then-write, even if a single-process model looks correct.
 
-### 13.4. Từ mô hình đến log và giám sát
+### 13.4. From Models to Logs and Monitoring
 
-Có thể gắn một ID cho từng thực thể (đơn hàng, phiên kết nối, tác vụ) và ghi các chuyển quan trọng kèm phiên bản dữ liệu, thời điểm và kết quả. Nếu bộ giám sát thấy một chuyển không được phép, hệ thống có thể cảnh báo để điều tra.
+We can attach an ID to each entity (order, session, task) and log important transitions along with data version, timestamp, and outcome. If a monitor detects an illegal transition, the system can alert for investigation.
 
-Tuy nhiên, một log thiếu sự kiện hoặc bị ghi lệch thứ tự có thể tạo ra vết không tương ứng với thực thi. Cần phân biệt **vết lý thuyết**, **vết quan sát được** và **lịch sử dữ liệu đã được xác nhận**. Đối với hệ thống phân tán, thứ tự nhân quả và tính nhất quán của nguồn log đôi khi quan trọng hơn việc sắp xếp sự kiện theo timestamp.
+However, a log missing events or recorded out of order can produce a trace that does not match actual execution. We must distinguish **theoretical traces**, **observed traces**, and **confirmed data history**. For distributed systems, causal ordering and log-source consistency are sometimes more important than sorting events by timestamp.
 
-## 14. Quy trình xây một hệ chuyển trạng thái cho bài toán mới
+## 14. Process for Building a Transition System for a New Problem
 
-**Bước 1 — Phát biểu mục tiêu.** Cần tính một kết quả, nhận dạng một chuỗi, điều phối tác vụ hay duy trì một dịch vụ? Đầu vào và đầu ra hoặc tiêu chí chấp nhận là gì?
+**Step 1 — State the goal.** Do we need to compute a result, recognize a string, orchestrate a task, or maintain a service? What are the inputs, outputs, or acceptance criteria?
 
-**Bước 2 — Xác định ranh giới và giả định.** Những tác nhân nào thuộc hệ, điều kiện nào thuộc môi trường? Thời gian, đồng thời, lỗi mạng và tràn số có được xét không? Không tự ý giả định “mọi thao tác nguyên tử” nếu bài toán không cho phép.
+**Step 2 — Define boundaries and assumptions.** Which actors belong to the system and which conditions belong to the environment? Are timing, concurrency, network faults, and overflow considered? Do not arbitrarily assume "every operation is atomic" if the problem does not allow it.
 
-**Bước 3 — Chọn trạng thái đủ thông tin.** Viết cấu hình và giải thích từng thành phần. Nếu hai cấu hình có cùng thông tin đã giữ nhưng cần hành vi khác nhau, mô hình có thể đang thiếu thành phần.
+**Step 3 — Choose sufficiently informative states.** Write out the configuration and explain each component. If two configurations carry the same retained information yet require different behavior, the model may be missing a component.
 
-**Bước 4 — Đặt trạng thái ban đầu và kết quả.** Quy định miền đầu vào, tập trạng thái ban đầu, trạng thái thành công, trạng thái lỗi và cách quan sát kết quả. Phân biệt trạng thái không còn chuyển với trạng thái chấp nhận.
+**Step 4 — Set initial and outcome states.** Specify the input domain, initial state set, success states, error states, and how results are observed. Distinguish states with no outgoing transitions from accepting states.
 
-**Bước 5 — Liệt kê quy tắc chuyển và điều kiện.** Mỗi quy tắc nên nêu: từ trạng thái nào, điều kiện nào cho phép chuyển, dữ liệu nào thay đổi, sang trạng thái nào và có tác động phụ nào. Nếu gắn nhãn, làm rõ sự kiện hoặc lệnh tương ứng.
+**Step 5 — List transition rules and guards.** Each rule should specify: from which state, which condition permits the transition, which data changes, to which state, and any side effects. If labelled, clarify the corresponding event or command.
 
-**Bước 6 — Thử vết nhỏ và trường hợp biên.** Kiểm tra đầu vào rỗng, giá trị 0, lần thử lại, lỗi từng phần, đường đi tới lỗi và chu trình. Với chương trình tính toán, thử những đầu vào có thể tính kết quả bằng tay.
+**Step 6 — Test small traces and edge cases.** Check empty input, zero values, retries, partial failures, error paths, and cycles. For computational programs, test inputs whose results can be calculated by hand.
 
-**Bước 7 — Phát biểu thuộc tính cần giữ.** Viết bất biến (an toàn), điều kiện dừng hoặc tiến triển, quy tắc về quyền truy cập, số tài nguyên và các kết quả mong đợi.
+**Step 7 — State properties to maintain.** Write invariants (safety), termination or liveness conditions, access-control rules, resource bounds, and expected outputs.
 
-**Bước 8 — Chứng minh hoặc khám phá.** Dùng quy nạp và hàm giảm cho vòng lặp; BFS/DFS hoặc model checking cho hệ hữu hạn; phân tích phi tất định, công bằng và các vết không thuận lợi khi có đồng thời.
+**Step 8 — Prove or explore.** Use induction and ranking functions for loops; BFS/DFS or model checking for finite systems; analyze nondeterminism, fairness, and unfavorable traces when concurrency exists.
 
-**Bước 9 — Đối chiếu với chương trình thật.** Định nghĩa mỗi bước lý thuyết tương ứng với thao tác nào trong mã hoặc hệ thống. Kiểm tra giả định về nguyên tử, kiểu số, khả năng lưu bền, timeout và biến đổi dữ liệu.
+**Step 9 — Map back to the real program.** Define which code or system operation corresponds to each theoretical step. Verify assumptions about atomicity, numeric types, durability, timeouts, and data mutations.
 
-**Bước 10 — Cập nhật mô hình khi yêu cầu đổi.** Thêm sự kiện, trạng thái lỗi hoặc dữ liệu cần thiết; kiểm chứng lại các bất biến. Một mô hình phù hợp với phiên bản cũ chưa chắc còn đúng khi thêm retry, cache, nhiều tiến trình hoặc trạng thái mới.
+**Step 10 — Update the model when requirements change.** Add necessary events, error states, or data; re-verify invariants. A model suited to an earlier version may no longer hold when retries, caching, multiple processes, or new states are added.
 
-## 15. Các nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhầm lẫn | Vì sao chưa chính xác | Cách hiểu đúng |
+| Misconception | Why it is inaccurate | Correct understanding |
 | --- | --- | --- |
-| “Trạng thái chỉ là giá trị biến” | Vị trí lệnh, dữ liệu đầu vào, đầu ra hoặc bộ nhớ có thể quyết định bước sau | Trạng thái phải chứa đủ thông tin ảnh hưởng chuyển |
-| “Chuyển trạng thái luôn mất một đơn vị thời gian thực” | Bước là đơn vị logic do mô hình chọn | Muốn phân tích thời gian cần mô hình chi phí hoặc đồng hồ |
-| “Không có cạnh ra là thành công” | Có thể là lỗi hoặc deadlock | Phân biệt tập kết thúc hợp lệ và trạng thái bị kẹt |
-| “Hệ phi tất định nghĩa là chương trình dùng số ngẫu nhiên” | Phi tất định có thể mô tả lịch trình, môi trường hoặc trừu tượng | Nhiều khả năng chuyển không đồng nghĩa ngẫu nhiên |
-| “Một vết đúng chứng minh chương trình đúng” | Các đầu vào hoặc lịch trình khác có thể sai | Cần chứng minh cho miền đầu vào và mọi vết liên quan |
-| “Bất biến đúng ở đầu vòng lặp phải đúng sau mọi lệnh” | Bất biến có thể chỉ được duy trì tại vị trí L1 | Ghi rõ điểm kiểm tra và chứng minh bảo toàn qua một lượt |
-| “Có bất biến thì chương trình sẽ dừng” | Bất biến không loại trừ vòng lặp vô hạn | Chứng minh thêm bằng hàm biến thiên hoặc lập luận tiến triển |
-| “DFA chấp nhận ngay khi đi vào trạng thái chấp nhận” | Có thể còn ký hiệu đầu vào làm đổi trạng thái | Với DFA, quyết định sau khi đọc hết chuỗi |
-| “Không tìm thấy lỗi nghĩa là không thể có lỗi” | Duyệt có thể thiếu trạng thái, vết hoặc mô hình sai | Nêu rõ phạm vi khám phá và độ trung thực của mô hình |
-| “Mô hình mạnh hơn luôn tốt hơn” | Mô hình phức tạp làm tăng chi phí chứng minh và kiểm thử | Chọn mức trừu tượng vừa đủ với câu hỏi cần trả lời |
+| "State is just variable values" | Instruction position, input data, output, or memory can dictate the next step | State must hold enough information to determine transitions |
+| "A transition always takes one unit of real time" | A step is a logical unit chosen by the model | Analyzing time requires a cost model or clock |
+| "No outgoing edge means success" | It could be an error or deadlock | Distinguish valid terminal states from stuck states |
+| "A nondeterministic system means the program uses random numbers" | Nondeterminism can model scheduling, environment, or abstraction | Multiple possible transitions do not equate to randomness |
+| "One correct trace proves the program is correct" | Other inputs or schedules may fail | Must prove over the input domain and all relevant traces |
+| "An invariant true at the loop header must hold after every line" | The invariant may only be maintained at point L1 | Specify observation points and prove preservation across one iteration |
+| "Having an invariant means the program will halt" | An invariant does not rule out infinite loops | Additionally prove termination using a ranking function or progress argument |
+| "A DFA accepts immediately upon entering an accepting state" | Remaining input symbols may change the state | For a DFA, decide only after reading the entire string |
+| "Finding no bugs means bugs cannot exist" | Traversal might miss states, traces, or use a flawed model | State exploration scope and model fidelity clearly |
+| "A stronger model is always better" | Complex models increase proof and testing cost | Choose an abstraction level just sufficient for the question being asked |
 
-## 16. Bài tập và lời giải có hướng dẫn
+## 16. Exercises and Guided Solutions
 
-### Bài tập 1 — Mô tả phép tính đếm ngược
+### Exercise 1 — Describing a Countdown Computation
 
-Đặt \(S=\{0,1,2,3\}\), trạng thái ban đầu là 3, quy tắc \(x\to x-1\) khi \(x>0\), trạng thái kết thúc là 0. Viết quan hệ chuyển và vết từ ban đầu.
+Let \(S=\{0,1,2,3\}\), initial state 3, rule \(x\to x-1\) when \(x>0\), and terminal state 0. Write the transition relation and the trace from the start.
 
-**Đáp án:** Quan hệ gồm \((3,2),(2,1),(1,0)\). Vết là \(3\to2\to1\to0\). Có ba bước, kết thúc tại 0. Mỗi trạng thái có tối đa một bước ra nên hệ tất định.
+**Answer:** The relation consists of \((3,2),(2,1),(1,0)\). The trace is \(3\to2\to1\to0\). There are three steps, ending at 0. Every state has at most one outgoing step, so the system is deterministic.
 
-### Bài tập 2 — Tìm bất biến của vòng lặp
+### Exercise 2 — Finding a Loop Invariant
 
-Chương trình bắt đầu với \(x=0\), \(y=10\), và lặp khi \(x<10\): tăng \(x\) thêm 1 rồi giảm \(y\) đi 1. Hãy tìm một bất biến tại đầu vòng lặp và chứng minh dừng.
+A program starts with \(x=0\), \(y=10\), and loops while \(x<10\): increment \(x\) by 1 then decrement \(y\) by 1. Find an invariant at the loop header and prove termination.
 
-**Gợi ý:** \(x+y=10\) và \(0\leq x\leq10\). Sau một lượt, \(x'=x+1\), \(y'=y-1\), nên tổng vẫn 10. Hàm giảm \(V=10-x\) là số nguyên không âm và giảm 1 sau mỗi lượt có thân vòng lặp. Chương trình dừng khi \(x=10,y=0\).
+**Hint:** \(x+y=10\) and \(0\leq x\leq10\). After one iteration, \(x'=x+1\), \(y'=y-1\), so the sum stays 10. The ranking function \(V=10-x\) is a non-negative integer that decreases by 1 after each iteration executing the loop body. The program halts when \(x=10,y=0\).
 
-### Bài tập 3 — Khả đạt và tính an toàn
+### Exercise 3 — Reachability and Safety
 
-Một hệ có các cạnh:
+A system has edges:
 
 ~~~text
 START -> READY
 READY -> DONE
 READY -> ERROR
-DONE  -> (không có cạnh ra)
-ERROR -> (không có cạnh ra)
+DONE  -> (no outgoing edges)
+ERROR -> (no outgoing edges)
 ~~~
 
-Đặt \(I=\{START\}\), \(Bad=\{ERROR\}\). Hệ có bảo đảm “không bao giờ tới ERROR” không?
+Set \(I=\{START\}\), \(Bad=\{ERROR\}\). Does the system guarantee "never reaches ERROR"?
 
-**Đáp án:** Không. Vết \(START\to READY\to ERROR\) là một phản ví dụ. Việc tồn tại vết \(START\to READY\to DONE\) không xóa bỏ khả năng tới ERROR.
+**Answer:** No. The trace \(START\to READY\to ERROR\) is a counterexample. The existence of the trace \(START\to READY\to DONE\) does not eliminate the possibility of reaching ERROR.
 
-### Bài tập 4 — Mô hình đọc chuỗi nhị phân
+### Exercise 4 — Binary String Reading Model
 
-Dùng DFA ở mục 8 để kiểm tra các chuỗi rỗng, 111 và 1100.
+Use the DFA in Section 8 to check the empty string, 111, and 1100.
 
-**Đáp án:** Chuỗi rỗng được chấp nhận vì ở \(E\) và chưa đọc bit 1 nào. Chuỗi 111 có ba bit 1 nên kết thúc ở \(O\), bị từ chối. Chuỗi 1100 có hai bit 1 nên kết thúc ở \(E\), được chấp nhận. Khi tính kết quả phải đợi **đọc hết chuỗi**.
+**Answer:** The empty string is accepted because we start in \(E\) with 0 `1` bits read. String 111 has three `1` bits, so it ends in \(O\) and is rejected. String 1100 has two `1` bits, so it ends in \(E\) and is accepted. To determine the outcome, one must wait until **the entire string is read**.
 
-### Bài tập 5 — Tìm lỗi do xen kẽ
+### Exercise 5 — Finding an Interleaving Bug
 
-Hai luồng độc lập cùng thực hiện “đọc \(x\), cộng 1, ghi lại”. Ban đầu \(x=5\). Hãy đưa ra một lịch trình khiến giá trị cuối là 6 thay vì 7.
+Two independent threads both perform "read \(x\), add 1, write back." Initially \(x=5\). Give a schedule where the final value is 6 instead of 7.
 
-**Gợi ý:** A đọc 5; B đọc 5; A cộng thành 6; B cộng thành 6; A ghi 6; B ghi 6. Cả hai luồng “đã thực hiện phép tăng” nhưng kết quả có **lost update** vì thiếu nguyên tử. Có thể dùng khóa, thao tác atomic hoặc giao dịch phù hợp.
+**Hint:** A reads 5; B reads 5; A adds to get 6; B adds to get 6; A writes 6; B writes 6. Both threads "executed an increment," yet the result suffers a **lost update** due to missing atomicity. Locks, atomic operations, or appropriate transactions can be used.
 
-### Bài tập 6 — Thiết kế máy trạng thái đơn hàng
+### Exercise 6 — Designing an Order State Machine
 
-Yêu cầu: đơn hàng bắt đầu ở CREATED; nếu thanh toán được xác minh thì sang CONFIRMED; người dùng chỉ được hủy trước khi CONFIRMED; sau khi giao hàng sang SHIPPED. Hãy xác định các trạng thái, nhãn chuyển, trạng thái nào được phép kết thúc, và ít nhất hai bất biến cần kiểm tra.
+Requirement: an order starts in CREATED; if payment is verified it goes to CONFIRMED; the user may cancel only before CONFIRMED; after shipping it goes to SHIPPED. Identify the states, transition labels, permitted terminal states, and at least two invariants to check.
 
-**Gợi ý đáp án:** Có thể dùng các trạng thái CREATED, CONFIRMED, SHIPPED, CANCELLED; chuyển CREATED → CONFIRMED cần điều kiện paymentVerified; CREATED → CANCELLED khi yêu cầu hủy hợp lệ; CONFIRMED → SHIPPED khi có xác nhận giao hàng. Bất biến 1: không có đường chuyển từ CANCELLED đến SHIPPED. Bất biến 2: không đạt tới CONFIRMED qua một chuyển hợp lệ nếu paymentVerified chưa đúng. Muốn kiểm chứng bất biến 2 cần đưa paymentVerified vào **trạng thái** hoặc định nghĩa rõ điều kiện của chuyển gắn nhãn; chỉ vẽ bốn ô tên giai đoạn là chưa đủ.
+**Suggested answer:** One can use states CREATED, CONFIRMED, SHIPPED, CANCELLED; transition CREATED → CONFIRMED requires condition paymentVerified; CREATED → CANCELLED upon valid cancellation request; CONFIRMED → SHIPPED upon shipping confirmation. Invariant 1: there is no path from CANCELLED to SHIPPED. Invariant 2: CONFIRMED cannot be reached via a valid transition unless paymentVerified is true. Verifying invariant 2 requires putting paymentVerified in the **state** or clearly defining the guard on the labelled transition; merely drawing four phase boxes is not enough.
 
-### Bài tập 7 — Phân biệt big-step và small-step
+### Exercise 7 — Distinguishing Big-Step and Small-Step
 
-Cho biểu thức \((2+3)\times4\). Viết một vết small-step theo quy tắc tính phép cộng trước, rồi phát biểu kết quả big-step.
+Given expression \((2+3)\times4\). Write a small-step trace following the rule of evaluating addition first, then state the big-step result.
 
-**Đáp án:** Vết \((2+3)\times4 \to 5\times4 \to20\). Big-step viết \(\langle(2+3)\times4,\sigma\rangle\Downarrow20\), với giả định phép nhân và phép cộng số nguyên thông thường.
+**Answer:** Trace \((2+3)\times4 \to 5\times4 \to20\). Big-step writes \(\langle(2+3)\times4,\sigma\rangle\Downarrow20\), assuming standard integer addition and multiplication.
 
-### Bài tập 8 — Giới hạn của khám phá hữu hạn
+### Exercise 8 — Limits of Finite Exploration
 
-Một hệ đếm bắt đầu từ 0, có quy tắc \(x\to x+1\) cho mọi số tự nhiên. Nếu duyệt tới độ sâu 100 bước mà không thấy trạng thái lỗi, có thể khẳng định lỗi không bao giờ xảy ra không?
+A counting system starts at 0, with rule \(x\to x+1\) for all natural numbers. If we explore up to depth 100 steps without seeing an error state, can we assert an error never occurs?
 
-**Đáp án:** Không. Hệ có vô hạn trạng thái, và lỗi có thể chỉ xuất hiện ở \(x=101\) hoặc lớn hơn. Duyệt có giới hạn cung cấp bằng chứng trong phạm vi đã khảo sát. Để chứng minh không bao giờ có lỗi phải dùng lập luận bất biến hoặc kỹ thuật kiểm chứng có khả năng bao phủ tất cả trạng thái liên quan.
+**Answer:** No. The system has infinitely many states, and an error could appear only at \(x=101\) or larger. Bounded exploration provides evidence within the explored range. Proving an error never occurs requires an invariant argument or a verification technique capable of covering all relevant states.
 
-## 17. Tóm tắt và định hướng học tiếp
+## 17. Summary and Further Learning
 
-Một **hệ chuyển trạng thái** mô tả phép tính bằng các thành phần \(S\), \(I\) và quan hệ \(\to\), có thể bổ sung nhãn hành động và trạng thái kết thúc. **Cấu hình** cho biết chương trình ở đâu và có dữ liệu gì; **vết** cho biết nó đã đi qua những bước nào; **khả đạt** và các bất biến giúp hỏi những trạng thái nào có thể xảy ra hoặc không thể xảy ra.
+A **transition system** describes a computation via components \(S\), \(I\), and relation \(\to\), optionally augmented with action labels and terminal states. A **configuration** tells where the program is and what data it holds; a **trace** shows which steps it went through; **reachability** and invariants help ask which states can or cannot occur.
 
-Ở cấp chương trình, **small-step** mô tả các biến đổi trung gian, còn **big-step** tóm tắt kết quả cuối khi phép tính hoàn tất. Chứng minh **tính đúng bộ phận** dựa vào bất biến và hậu điều kiện; chứng minh **tính dừng** cần thêm lập luận tiến triển. Với đa luồng và môi trường không xác định, phải xem xét **nhiều vết**, thay vì chỉ một đường đi thuận lợi.
+At the program level, **small-step** describes intermediate transformations, whereas **big-step** summarizes the final result when computation completes. Proving **partial correctness** relies on invariants and postconditions; proving **termination** requires an additional progress argument. With multithreading and nondeterministic environments, **multiple traces** must be considered rather than a single favorable path.
 
-Từ bộ đếm, vòng lặp, DFA tới máy Turing, các mô hình khác nhau cho phép nghiên cứu khả năng tính toán và giới hạn của nó. Khi đưa vào thực tế, cùng khung tư duy được dùng để thiết kế vòng đời tiến trình, giao thức mạng và giao dịch cơ sở dữ liệu, đồng thời buộc ta xác định điều gì là nguyên tử, cái gì có thể lỗi, tài nguyên nào bị giới hạn và thuộc tính nào cần bảo đảm.
+From counters, loops, and DFAs to Turing machines, different models let us study computability and its limits. In practice, the same mindset is used to design process lifecycles, network protocols, and database transactions, forcing us to specify what is atomic, what can fail, which resources are bounded, and which properties must be guaranteed.
 
-**Thói quen quan trọng nhất:** trước khi khẳng định “chương trình đúng”, hãy hỏi **trạng thái gồm những gì, bước chuyển nào được phép, vết nào có thể xảy ra và bằng chứng nào bảo đảm kết quả**. Đó là cầu nối giữa logic toán học, thuật toán và kỹ nghệ các hệ thống máy tính đáng tin cậy.
+**Most important habit:** before asserting "the program is correct," ask **what the state consists of, which transitions are allowed, which traces can occur, and what evidence guarantees the result**. That is the bridge between mathematical logic, algorithms, and engineering reliable computer systems.

@@ -1,16 +1,16 @@
-# Chặn mass assignment và field overposting
+# Blocking Mass Assignment and Field Overposting
 
-Mass assignment là lỗi bảo mật xảy ra khi API tự động gán dữ liệu từ request vào object hoặc entity nội bộ mà không giới hạn rõ những thuộc tính client được phép thay đổi. Field overposting là cách khai thác thường gặp: client gửi thêm các trường mà giao diện hoặc tài liệu API không yêu cầu, với hy vọng server vẫn bind và lưu chúng. Nếu các trường đó điều khiển quyền, chủ sở hữu, tenant, giá tiền hoặc trạng thái nghiệp vụ, người gọi có thể thay đổi dữ liệu vượt quá quyền được cấp.
+Mass assignment is a security vulnerability that occurs when an API automatically assigns data from a request into an internal object or entity without clearly restricting which properties the client is permitted to modify. Field overposting is a common exploitation technique: the client sends extra fields not requested by the UI or API documentation, hoping the server will still bind and persist them. If those fields control permissions, ownership, tenant, pricing, or business state, the caller can modify data beyond their granted authority.
 
-Ví dụ, chức năng cập nhật hồ sơ chỉ cho phép người dùng đổi tên hiển thị và số điện thoại. Client gửi thêm `role: "ADMIN"`, `tenantId: "tenant-b"` hoặc `isVerified: true`. Nếu controller bind toàn bộ JSON vào entity rồi lưu, các trường ngoài ý định của endpoint có thể bị thay đổi. Người dùng đã đăng nhập nhưng vẫn có thể tự nâng quyền hoặc sửa dữ liệu thuộc người khác.
+For example, a profile update feature allows users to change only their display name and phone number. The client additionally sends `role: "ADMIN"`, `tenantId: "tenant-b"`, or `isVerified: true`. If the controller binds the entire JSON payload into the entity and saves it, fields outside the endpoint's intent can be altered. An authenticated user can still elevate their privileges or modify another party's data.
 
-Trong API Security, mỗi endpoint phải xác định rõ thuộc tính nào được nhận, thuộc tính nào được đọc và thuộc tính nào chỉ server được phép thay đổi. Kiểm soát này là một phần của property-level authorization, đồng thời giúp ngăn mass assignment, field overposting và các lỗi cập nhật dữ liệu ngoài phạm vi.
+In API Security, every endpoint must explicitly define which properties may be accepted, which may be read, and which only the server may modify. This control is part of property-level authorization and helps prevent mass assignment, field overposting, and out-of-scope data updates.
 
-## 1. Mass assignment và field overposting là gì?
+## 1. What are mass assignment and field overposting?
 
-Mass assignment thường xuất hiện khi framework hoặc thư viện tự động ánh xạ nhiều trường của request vào một object. Cách làm này tiện lợi, nhưng nguy hiểm nếu object đích có nhiều thuộc tính hơn hợp đồng API.
+Mass assignment commonly occurs when a framework or library automatically maps multiple request fields onto an object. This is convenient, but dangerous if the target object has more properties than the API contract.
 
-Một entity tài khoản có thể chứa:
+An account entity might contain:
 
 ```java
 public class Account {
@@ -29,7 +29,7 @@ public class Account {
 }
 ```
 
-Trong khi đó, endpoint `PUT /api/me/profile` chỉ nên cho phép người dùng đổi `displayName` và `phone`. Nếu server nhận trực tiếp `Account` làm request body, client có thể thử gửi thêm các trường khác.
+Meanwhile, `PUT /api/me/profile` should allow users to change only `displayName` and `phone`. If the server accepts `Account` directly as the request body, a client can attempt to send additional fields.
 
 ```json
 {
@@ -42,45 +42,45 @@ Trong khi đó, endpoint `PUT /api/me/profile` chỉ nên cho phép người dù
 }
 ```
 
-Nếu các trường được bind và persist mà không có kiểm soát, request có thể thay đổi dữ liệu mà người dùng không được phép sửa.
+If these fields are bound and persisted without checks, the request can modify data the user is not authorized to change.
 
-**Field overposting** mô tả việc client gửi thêm hoặc ghi đè các trường không nằm trong tập dữ liệu mà thao tác dự kiến chấp nhận. Nó có thể khai thác mass assignment, nhưng cũng có thể xảy ra ở API tự viết khi controller chủ động đọc các trường tùy ý từ JSON.
+**Field overposting** describes a client sending additional or overriding fields outside the set the operation intends to accept. It can exploit mass assignment, but can also occur in hand-written APIs when a controller reads arbitrary fields from JSON.
 
-## 2. Phân biệt với BOLA và BFLA
+## 2. Distinguishing from BOLA and BFLA
 
-Các lỗi phân quyền thường kết hợp với nhau, nhưng tập trung vào những ranh giới khác nhau:
+Authorization flaws often combine, but they target different boundaries:
 
-| Lỗi | Ranh giới bị vi phạm | Ví dụ |
+| Flaw | Violated boundary | Example |
 | --- | --- | --- |
-| BOLA (Broken Object Level Authorization) | Quyền trên đối tượng | Alice đổi `accountId` để sửa tài khoản của Bob. |
-| BFLA (Broken Function Level Authorization) | Quyền sử dụng chức năng | Người dùng thường gọi được endpoint quản trị để khóa tài khoản. |
-| BOPLA (Broken Object Property Level Authorization) | Quyền đọc hoặc ghi thuộc tính | Alice sửa `role`, `verified` hoặc `creditLimit` qua endpoint cập nhật hồ sơ. |
-| Mass assignment / overposting | Cách dữ liệu request được ánh xạ vào object | Server bind toàn bộ JSON vào entity và lưu cả field ngoài hợp đồng. |
+| BOLA (Broken Object Level Authorization) | Permissions on an object | Alice changes `accountId` to edit Bob's account. |
+| BFLA (Broken Function Level Authorization) | Permissions to use a function | A regular user calls an administrative endpoint to lock an account. |
+| BOPLA (Broken Object Property Level Authorization) | Permissions to read or write a property | Alice modifies `role`, `verified`, or `creditLimit` through a profile update endpoint. |
+| Mass assignment / overposting | How request data maps to an object | The server binds the entire JSON payload into an entity and persists out-of-contract fields. |
 
-Một endpoint có thể mắc đồng thời nhiều lỗi. Ví dụ, nếu Alice có thể chọn `accountId` của Bob và gửi `role: "ADMIN"`, hệ thống vừa thiếu kiểm tra object-level vừa thiếu kiểm soát property-level.
+An endpoint can have multiple flaws simultaneously. For example, if Alice can pick Bob's `accountId` and send `role: "ADMIN"`, the system lacks both object-level checks and property-level controls.
 
-## 3. Phân loại thuộc tính trước khi thiết kế request
+## 3. Classify properties before designing requests
 
-Trước khi viết DTO hoặc controller, hãy lập danh sách thuộc tính và xác định ai được đọc, ai được ghi, trong điều kiện nào. Không nên phân loại chỉ theo tên trường; cần xét ý nghĩa nghiệp vụ và mức độ ảnh hưởng nếu trường bị thay đổi.
+Before writing DTOs or controllers, list all properties and determine who can read them, who can write them, and under what conditions. Do not classify solely by field name; consider business meaning and the impact if a field is altered.
 
-| Nhóm thuộc tính | Ví dụ | Quy tắc tiếp nhận |
+| Property group | Examples | Acceptance rule |
 | --- | --- | --- |
-| Người dùng được tự sửa | `displayName`, `phone`, `preferredLanguage` | Chỉ nhận ở endpoint và vai trò phù hợp; vẫn phải validate. |
-| Người dùng được đề xuất nhưng server quyết định | `shippingAddress`, `requestedPlan`, `notificationPreference` | Kiểm tra điều kiện nghiệp vụ và quyền trước khi áp dụng. |
-| Server quản lý | `id`, `ownerId`, `tenantId`, `createdAt`, `updatedAt` | Không nhận từ request thông thường; server tự gán hoặc cập nhật. |
-| Nhạy cảm về quyền | `role`, `permissions`, `isAdmin`, `verified`, `enabled` | Chỉ thay đổi qua chức năng quản trị riêng, có authorization và audit. |
-| Tài chính hoặc trạng thái | `price`, `balance`, `creditLimit`, `paymentStatus`, `orderStatus` | Không cho client tự quyết định; dùng command nghiệp vụ chuyên biệt. |
-| Bí mật hoặc nội bộ | `passwordHash`, `apiKeyHash`, `resetToken`, `internalNotes` | Không nhận hoặc trả qua DTO công khai; xử lý bằng luồng riêng. |
+| User-editable | `displayName`, `phone`, `preferredLanguage` | Accept only at appropriate endpoints and roles; still requires validation. |
+| User-proposed, server-decided | `shippingAddress`, `requestedPlan`, `notificationPreference` | Check business preconditions and permissions before applying. |
+| Server-managed | `id`, `ownerId`, `tenantId`, `createdAt`, `updatedAt` | Do not accept from regular requests; assigned or updated by the server. |
+| Permission-sensitive | `role`, `permissions`, `isAdmin`, `verified`, `enabled` | Modify only via dedicated administrative functions with authorization and auditing. |
+| Financial or state | `price`, `balance`, `creditLimit`, `paymentStatus`, `orderStatus` | Do not let clients decide values directly; use dedicated business commands. |
+| Secret or internal | `passwordHash`, `apiKeyHash`, `resetToken`, `internalNotes` | Never accept or return via public DTOs; handle in dedicated flows. |
 
-Một field có thể được phép ghi bởi một nhóm người dùng nhưng không được phép bởi nhóm khác. Ví dụ, nhân viên hỗ trợ có thể cập nhật số điện thoại liên hệ sau khi xác minh danh tính; quản trị viên tenant có thể thay đổi hạn mức tín dụng trong phạm vi tenant; người dùng cuối không được làm hai việc này nếu không có quyền tương ứng.
+A field may be writable by one group of users but not another. For example, a support agent may update a contact phone number after identity verification; a tenant administrator may change credit limits within the tenant scope; end users cannot do either without corresponding permissions.
 
-Vì vậy, danh sách field được phép ghi phải gắn với endpoint, action, principal và resource cụ thể. Không nên tạo một quy tắc chung kiểu “mọi field trừ password đều được cập nhật”.
+Therefore, the list of writable fields must be tied to a specific endpoint, action, principal, and resource. Do not create a generic rule like "every field except password is updatable."
 
-## 4. Nguyên nhân kỹ thuật thường gặp
+## 4. Common technical root causes
 
-### 4.1. Bind request trực tiếp vào entity
+### 4.1. Binding requests directly to entities
 
-Một controller nhận entity làm `@RequestBody` khiến toàn bộ thuộc tính mà Jackson có thể deserialize trở thành ứng viên được client điều khiển.
+A controller accepting an entity as `@RequestBody` turns every property Jackson can deserialize into a candidate controlled by the client.
 
 ```java
 @PutMapping("/accounts/{id}")
@@ -94,23 +94,23 @@ public Account update(
 }
 ```
 
-Đoạn code có hai vấn đề: request được bind vào entity chứa nhiều field nhạy cảm, và `copyProperties` sao chép hàng loạt thuộc tính mà không thể hiện rõ hợp đồng cập nhật. Nếu không có kiểm tra khác, client có thể thử thay `ownerId`, `tenantId`, `role`, `enabled` hoặc `creditLimit`.
+This snippet has two problems: the request is bound into an entity containing many sensitive fields, and `copyProperties` copies attributes in bulk without expressing an explicit update contract. Without further checks, a client can try changing `ownerId`, `tenantId`, `role`, `enabled`, or `creditLimit`.
 
-### 4.2. Dùng mapper tự động không có allowlist
+### 4.2. Using automated mappers without allowlists
 
-MapStruct, ModelMapper, BeanUtils hoặc mapper tự viết đều có thể tạo rủi ro nếu ánh xạ mọi field cùng tên từ request sang entity. Việc dùng thư viện mapping không tự tạo ra property authorization. Cần cấu hình rõ field được phép, hoặc viết mapping tường minh cho thao tác nhạy cảm.
+MapStruct, ModelMapper, `BeanUtils`, or custom mappers all introduce risk if they map every matching field name from request to entity. Using a mapping library does not automatically create property authorization. Explicitly configure permitted fields or write explicit mappings for sensitive operations.
 
-### 4.3. Dùng chung một DTO cho nhiều thao tác
+### 4.3. Sharing one DTO across multiple operations
 
-DTO tạo mới, cập nhật hồ sơ, quản trị tài khoản và phản hồi chi tiết thường có tập field khác nhau. Nếu tái sử dụng một DTO lớn, một endpoint có thể vô tình chấp nhận các field chỉ dành cho endpoint khác. Mỗi use case nên có input model riêng với allowlist cụ thể.
+DTOs for creation, profile updates, account administration, and detail responses usually have different field sets. Reusing a single large DTO can cause an endpoint to accidentally accept fields meant only for another endpoint. Each use case should have its own input model with an explicit allowlist.
 
-### 4.4. Tin vào giao diện hoặc tài liệu API
+### 4.4. Trusting the UI or API documentation
 
-Ẩn field trên giao diện, không hiển thị trong form hoặc ghi chú “không gửi trường role” trong tài liệu không ngăn client tự tạo request. Server phải từ chối hoặc bỏ qua field không được phép theo chính sách đã công bố và phải bảo đảm field đó không thể làm thay đổi trạng thái nội bộ.
+Hiding fields in the UI, omitting them from forms, or noting "do not send `role`" in documentation does not stop clients from crafting requests. The server must reject or ignore unauthorized fields according to published policy and guarantee those fields cannot change internal state.
 
-## 5. Thiết kế input DTO theo allowlist
+## 5. Designing input DTOs with allowlists
 
-Biện pháp nền tảng là tạo request DTO chỉ chứa các thuộc tính mà endpoint được phép nhận. Sau đó ánh xạ tường minh từ DTO sang domain object.
+The foundational control is creating a request DTO containing only the properties the endpoint is allowed to accept, then explicitly mapping from the DTO to the domain object.
 
 ```java
 public record UpdateMyProfileRequest(
@@ -130,7 +130,7 @@ public record ProfileView(
 ) {}
 ```
 
-Controller lấy identity từ principal đã xác thực và không nhận `ownerId` hoặc `tenantId` từ body:
+The controller obtains identity from the authenticated principal and never takes `ownerId` or `tenantId` from the body:
 
 ```java
 @PutMapping("/me/profile")
@@ -143,7 +143,7 @@ public ProfileView updateMyProfile(
 }
 ```
 
-Service tải đúng profile theo identity rồi chỉ cập nhật các field có trong use case:
+The service loads the right profile by identity and updates only the fields belonging to the use case:
 
 ```java
 @Transactional
@@ -161,33 +161,33 @@ public ProfileView updateMyProfile(
 }
 ```
 
-Ví dụ này minh họa allowlist theo endpoint: request không có `role`, `tenantId`, `verified` hoặc `creditLimit`, và service không sao chép các field đó. Trong ứng dụng thực tế, cần bảo đảm `Jwt.getSubject()` đã được xác minh theo issuer/audience và ánh xạ đúng kiểu định danh user của hệ thống. Nếu principal dùng claim khác, hãy dùng một mapper tin cậy để tạo user context.
+This example illustrates an endpoint-specific allowlist: the request does not include `role`, `tenantId`, `verified`, or `creditLimit`, and the service does not copy those fields. In production applications, ensure `Jwt.getSubject()` is verified for issuer/audience and mapped to the system's user identifier type. If the principal uses another claim, use a trusted mapper to construct the user context.
 
-### 5.1. Từ chối hay bỏ qua field lạ?
+### 5.1. Reject or ignore unknown fields?
 
-Khi client gửi field ngoài DTO, ứng dụng có thể:
+When a client sends fields outside the DTO, the application can:
 
-- **Từ chối request:** phù hợp khi muốn phát hiện sớm overposting hoặc contract sai. Trả lỗi validation rõ ràng nhưng không tiết lộ chi tiết nội bộ.
-- **Bỏ qua field lạ:** có thể hữu ích cho một số API cần khả năng tương thích khi schema mở rộng, nhưng chỉ an toàn nếu field bị bỏ qua hoàn toàn và không ảnh hưởng tới entity, log hoặc side effect.
+- **Reject the request:** suitable when you want early detection of overposting or contract errors. Return a clear validation error without exposing internal details.
+- **Ignore unknown fields:** helpful for APIs needing compatibility as schemas evolve, but safe only if unknown fields are completely ignored and cause no entity changes, log leakage, or side effects.
 
-Hành vi phụ thuộc cấu hình Jackson và framework. Không nên giả định mọi ứng dụng Spring Boot đều tự động từ chối unknown properties. Có thể cấu hình `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` cho API hoặc DTO phù hợp, sau khi đánh giá tác động tương thích. Với field nhạy cảm như `role`, `ownerId`, `tenantId` hoặc `price`, cần có kiểm thử chứng minh việc gửi field đó không làm thay đổi dữ liệu; từ chối rõ ràng thường giúp phát hiện lỗi tích hợp tốt hơn.
+Behavior depends on Jackson and framework settings. Do not assume all Spring Boot applications automatically reject unknown properties. You can configure `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` for suitable APIs or DTOs after evaluating compatibility impact. For sensitive fields like `role`, `ownerId`, `tenantId`, or `price`, write tests proving sending them does not modify data; explicit rejection usually catches integration bugs better.
 
-### 5.2. Mapping tường minh và mapper tự động
+### 5.2. Explicit mapping vs. automated mappers
 
-Đối với thao tác nhạy cảm, mapping tường minh làm rõ field nào được cập nhật:
+For sensitive operations, explicit mapping clarifies which fields are updated:
 
 ```java
 profile.setDisplayName(request.displayName());
 profile.setPhone(request.phone());
 ```
 
-Nếu dùng MapStruct, có thể đặt policy mặc định bỏ qua field và chỉ khai báo các mapping được phép, hoặc dùng DTO đích riêng cho use case. Cần review generated mapping và kiểm thử các field server-managed. Không dựa vào convention cùng tên field để quyết định quyền ghi.
+If using MapStruct, set the default policy to ignore unmapped fields and declare only permitted mappings, or use a dedicated target DTO for the use case. Review generated mappers and test server-managed fields. Do not rely on matching-field-name conventions to decide write permissions.
 
-## 6. Property-level authorization cho field có điều kiện
+## 6. Property-level authorization for conditional fields
 
-DTO theo endpoint xử lý tốt các field có quyền tĩnh. Một số field lại phụ thuộc role, tenant, ownership, trạng thái hoặc bước phê duyệt. Khi đó, cần kiểm tra quyền ở service/domain trước khi áp dụng thay đổi.
+Per-endpoint DTOs handle fields with static permissions well. Other fields depend on role, tenant, ownership, state, or approval steps. In those cases, check permissions in the service/domain layer before applying changes.
 
-Ví dụ, chỉ nhân viên có quyền `accounts:credit-limit:write` mới được đổi hạn mức, và họ chỉ được thao tác trong tenant được phân công:
+For example, only staff with `accounts:credit-limit:write` may change credit limits, and only within their assigned tenant:
 
 ```java
 public record ChangeCreditLimitRequest(
@@ -215,31 +215,31 @@ public AccountView changeCreditLimit(
 }
 ```
 
-Endpoint cũng cần kiểm tra quyền chức năng, ví dụ scope `accounts:manage-credit-limit`. Kiểm tra trong service bảo đảm quyền trên object và ngữ cảnh được xác minh ngay trước khi thay đổi. Domain method nên bảo vệ invariant như hạn mức không âm, không vượt chính sách rủi ro và không thay đổi khi tài khoản đang bị khóa.
+The endpoint must also check function authorization, such as the `accounts:manage-credit-limit` scope. Checking inside the service ensures object and context permissions are verified right before mutation. Domain methods should enforce invariants such as non-negative limits, compliance with risk policy, and blocking changes when an account is locked.
 
-### 6.1. Tách quyền đọc và quyền ghi
+### 6.1. Separating read permissions and write permissions
 
-Một người có thể được xem một thuộc tính nhưng không được sửa nó, hoặc được sửa nhưng không được xem giá trị hiện tại. Ví dụ:
+Someone may be allowed to view a property without being allowed to edit it, or allowed to edit it without viewing the current value. For example:
 
-| Field | Quyền đọc | Quyền ghi |
+| Field | Read permission | Write permission |
 | --- | --- | --- |
-| `displayName` | Chủ tài khoản và người được chia sẻ hồ sơ | Chủ tài khoản |
-| `phone` | Chủ tài khoản và nhân viên hỗ trợ được cấp quyền | Chủ tài khoản; hỗ trợ chỉ qua quy trình xác minh |
-| `role` | Quản trị viên có quyền quản lý thành viên | Chỉ quản trị viên được cấp quyền, qua endpoint riêng |
-| `creditLimit` | Nhân viên tài chính trong phạm vi phụ trách | Nhân viên được cấp quyền phê duyệt hạn mức |
-| `passwordHash` | Không trả qua API | Không nhận trực tiếp; chỉ cập nhật qua quy trình đổi mật khẩu |
+| `displayName` | Account owner and users with whom profile is shared | Account owner |
+| `phone` | Account owner and authorized support staff | Account owner; support only via verification flow |
+| `role` | Administrators authorized to manage members | Authorized administrators only, via dedicated endpoint |
+| `creditLimit` | Finance staff within assigned scope | Staff authorized to approve limits |
+| `passwordHash` | Never returned via API | Never accepted directly; updated only via password change flow |
 
-Không nên suy ra quyền ghi từ quyền đọc hoặc ngược lại. Policy cần xác định action cụ thể, field cụ thể và object cụ thể.
+Never infer write permission from read permission or vice versa. Policies must specify the exact action, exact field, and exact object.
 
-## 7. Cẩn trọng với PATCH, nested object và collection
+## 7. Beware of PATCH, nested objects, and collections
 
-### 7.1. PATCH và ý nghĩa của field bị bỏ qua
+### 7.1. PATCH and the meaning of omitted fields
 
-Với `PATCH`, một field không xuất hiện thường có nghĩa là giữ nguyên giá trị; field xuất hiện với `null` có thể mang nghĩa xóa giá trị hoặc không hợp lệ. DTO Java thông thường có thể khó phân biệt field bị bỏ qua với field được gửi rõ ràng là `null`, nhất là khi cả hai đều trở thành `null` sau deserialize.
+With `PATCH`, an omitted field usually means keeping the current value; a field present with `null` may mean clearing the value or being invalid. Plain Java DTOs can make it hard to distinguish an omitted field from a field explicitly sent as `null`, especially when both deserialize to `null`.
 
-Hãy định nghĩa semantics trong contract. Có thể dùng wrapper thể hiện ba trạng thái (không xuất hiện, có giá trị, null), JSON Merge Patch hoặc một command model chuyên biệt. Dù chọn cách nào, chỉ field trong allowlist mới được áp dụng. Không merge request JSON tùy ý vào entity.
+Define semantics in the contract. Use a three-state wrapper (absent, valued, `null`), JSON Merge Patch, or a dedicated command model. Regardless of the choice, apply only fields in the allowlist. Never merge arbitrary request JSON into an entity.
 
-Ví dụ với JSON Merge Patch:
+Example with JSON Merge Patch:
 
 ```http
 PATCH /api/me/profile
@@ -252,11 +252,11 @@ Content-Type: application/merge-patch+json
 }
 ```
 
-Nếu contract chỉ cho phép `displayName` và `phone`, server phải từ chối hoặc bỏ qua `role` theo chính sách unknown field đã công bố. `phone: null` chỉ được phép xóa số điện thoại nếu nghiệp vụ cho phép; không được diễn giải mơ hồ.
+If the contract permits only `displayName` and `phone`, the server must reject or ignore `role` per the published unknown-field policy. `phone: null` may clear the phone number only if business rules allow it; never interpret it ambiguously.
 
-### 7.2. Nested object
+### 7.2. Nested objects
 
-DTO có thể chứa object lồng nhau như địa chỉ, phương thức thanh toán hoặc thông tin doanh nghiệp. Không nên nhận entity lồng nhau trực tiếp vì nó có thể chứa field quản trị và quan hệ ID do client kiểm soát.
+DTOs may contain nested objects such as addresses, payment methods, or business details. Do not accept nested entities directly because they can contain administrative fields and client-controlled relationship IDs.
 
 ```java
 public record ChangeShippingAddressRequest(
@@ -270,17 +270,17 @@ public record AddressInput(
 ) {}
 ```
 
-Nếu địa chỉ tham chiếu `countryId`, `regionId` hoặc một address book entry, server phải xác minh các ID đó hợp lệ và thuộc phạm vi người gọi. Không chỉ kiểm tra object cha rồi tin mọi ID lồng nhau.
+If the address references `countryId`, `regionId`, or an address book entry, the server must verify those IDs are valid and within the caller's scope. Do not check only the parent object and trust all nested IDs.
 
-### 7.3. Collection và danh sách ID
+### 7.3. Collections and lists of IDs
 
-Với request cập nhật nhiều phần tử, cần xác định field nào được sửa, số lượng tối đa, phần tử nào được phép thay đổi và cách xử lý lỗi từng phần. Mỗi object ID trong danh sách phải được kiểm tra quyền; mỗi field trong từng object cũng phải qua allowlist và policy. Không dùng một DTO rộng để cập nhật hàng loạt entity.
+For requests updating multiple items, determine which fields are editable, the maximum item count, which items may change, and how partial errors are handled. Every object ID in the list must be authorized; every field inside each object must pass the allowlist and policy. Do not use a broad DTO to bulk-update entities.
 
-## 8. Bảo vệ response khỏi lộ field nhạy cảm
+## 8. Protecting responses from sensitive field disclosure
 
-Mass assignment chủ yếu là rủi ro ghi dữ liệu, nhưng property-level authorization cũng kiểm soát quyền đọc. Trả trực tiếp entity có thể làm lộ `internalNotes`, `creditLimit`, `riskScore`, `passwordHash`, token hoặc field chỉ dành cho nhân viên.
+Mass assignment is primarily a write risk, but property-level authorization also governs reads. Returning entities directly can expose `internalNotes`, `creditLimit`, `riskScore`, `passwordHash`, tokens, or staff-only fields.
 
-Hãy dùng response DTO hoặc projection riêng:
+Use dedicated response DTOs or projections:
 
 ```java
 public record MyProfileView(
@@ -290,41 +290,41 @@ public record MyProfileView(
 ) {}
 ```
 
-Nếu response khác nhau theo vai trò, có thể dùng mapper/policy rõ ràng để tạo view phù hợp. Không nên serialize entity rồi cố gắng xóa một vài field nhạy cảm sau đó. `@JsonIgnore` hoặc `@JsonProperty(access = READ_ONLY)` có thể là lớp hỗ trợ, nhưng không thay thế input DTO, response DTO và authorization ở service.
+If responses vary by role, use explicit mappers/policies to build the appropriate view. Never serialize an entity and try to strip sensitive fields afterward. `@JsonIgnore` or `@JsonProperty(access = READ_ONLY)` can serve as supporting layers, but they do not replace input DTOs, response DTOs, and service-level authorization.
 
-Với endpoint quản trị, response có thể cần thêm field nhưng chỉ trả cho principal được cấp quyền. Cần kiểm thử cả trường hợp quyền thấp gọi cùng endpoint hoặc truy cập cùng resource qua route khác.
+For administrative endpoints, responses may need extra fields, returned only to authorized principals. Test both low-privilege callers hitting the same endpoint and access to the same resource via alternate routes.
 
-## 9. Validation và bảo vệ tính toàn vẹn dữ liệu
+## 9. Validation and protecting data integrity
 
-Validation kiểm tra dữ liệu có đúng cấu trúc và điều kiện nghiệp vụ hay không; authorization kiểm tra người gọi có quyền thay đổi field đó hay không. Hai kiểm soát này bổ sung cho nhau.
+Validation checks whether data matches structural and business constraints; authorization checks whether the caller has permission to change that field. These two controls complement each other.
 
-- Kiểm tra kiểu, độ dài, format, miền giá trị, số lượng phần tử và trường bắt buộc ở ranh giới API.
-- Kiểm tra quy tắc nghiệp vụ trong domain, ví dụ hạn mức không vượt ngưỡng, trạng thái cho phép cập nhật hoặc số điện thoại đã được xác minh.
-- Dùng decimal cho tiền tệ và kiểm soát scale/rounding; không để client tự tính giá, thuế hoặc số dư có thẩm quyền.
-- Với enum như `status`, không nhận giá trị tùy ý từ client. Dùng command chuyển trạng thái và kiểm tra transition được phép.
-- Dùng transaction và kiểm soát concurrency khi quyết định quyền phụ thuộc vào dữ liệu có thể thay đổi đồng thời.
-- Ràng buộc database như foreign key, unique constraint và tenant-aware constraint có thể bảo vệ tính toàn vẹn, nhưng không thay authorization.
+- Validate types, lengths, formats, value ranges, item counts, and required fields at the API boundary.
+- Enforce business rules in the domain, such as limits not exceeding thresholds, state permitting updates, or phone numbers being verified.
+- Use decimal types for currency and control scale/rounding; never let clients calculate authoritative prices, taxes, or balances.
+- For enums such as `status`, do not accept arbitrary values from the client. Use state-transition commands and verify allowed transitions.
+- Use transactions and concurrency controls when authorization decisions depend on data that can change concurrently.
+- Database constraints such as foreign keys, unique constraints, and tenant-aware constraints protect integrity, but they do not replace authorization.
 
-Nếu quyền thay đổi field phụ thuộc trạng thái hiện tại, hãy tải trạng thái mới nhất và kiểm tra ngay trước khi ghi. Tránh kiểm tra ở controller rồi thực hiện update muộn sau khi object hoặc membership đã thay đổi.
+If permission to change a field depends on current state, load the latest state and verify it immediately before writing. Avoid checking in the controller and performing the update later after the object or membership has changed.
 
-## 10. Kiểm thử mass assignment và property authorization
+## 10. Testing mass assignment and property authorization
 
-Test không chỉ xác nhận field hợp lệ được lưu. Cần chủ động gửi field ngoài hợp đồng và kiểm tra trạng thái persisted, response cùng side effect.
+Tests must do more than confirm valid fields are saved. Actively submit out-of-contract fields and verify persisted state, responses, and side effects.
 
-| Trường hợp | Request hoặc điều kiện | Kết quả mong đợi |
+| Case | Request or condition | Expected outcome |
 | --- | --- | --- |
-| Field hợp lệ | Người dùng cập nhật `displayName` | Field được cập nhật và response đúng schema. |
-| Overposting role | Gửi thêm `role: "ADMIN"` | Request bị từ chối hoặc field bị bỏ qua hoàn toàn; role không đổi. |
-| Overposting tenant | Gửi `tenantId` khác | Không chuyển tenant, không đọc hoặc ghi dữ liệu tenant khác. |
-| Field server-managed | Gửi `ownerId`, `createdAt`, `verified` | Không thay đổi giá trị do server quản lý. |
-| Field tài chính | Gửi `creditLimit`, `balance` hoặc `price` qua endpoint hồ sơ | Không thay đổi dữ liệu tài chính. |
-| Field đọc được nhưng không ghi được | Principal xem được `role` nhưng không có quyền cập nhật | Request cập nhật field bị từ chối. |
-| Nested object | Gửi ID địa chỉ hoặc tài khoản thuộc người khác | Từ chối quan hệ không hợp lệ; không thay đổi object liên quan. |
-| PATCH null/omitted | Bỏ qua field hoặc gửi `null` | Hành vi đúng contract; không xóa dữ liệu ngoài ý muốn. |
-| Collection/bulk | Một số ID thuộc phạm vi, một số ID ngoài phạm vi | Xử lý đúng quy tắc nguyên tử/từng phần; không cập nhật object trái phép. |
-| Response | Đọc profile bằng user thường và admin | Mỗi vai trò chỉ nhận field được phép. |
+| Valid field | User updates `displayName` | Field is updated and response matches schema. |
+| Role overposting | Include `role: "ADMIN"` | Request rejected or field completely ignored; role unchanged. |
+| Tenant overposting | Send a different `tenantId` | Does not switch tenant; does not read or write another tenant's data. |
+| Server-managed fields | Send `ownerId`, `createdAt`, `verified` | Server-managed values remain unchanged. |
+| Financial fields | Send `creditLimit`, `balance`, or `price` on profile endpoint | Financial data remains unchanged. |
+| Readable but non-writable field | Principal can view `role` but lacks update permission | Field update request is rejected. |
+| Nested object | Send an address ID or account ID belonging to someone else | Invalid relationship rejected; related object untouched. |
+| PATCH null/omitted | Omit a field or send `null` | Behavior matches contract; no unintended deletion. |
+| Collection/bulk | Some IDs in scope, some IDs out of scope | Follows atomic/partial rules properly; unauthorized objects untouched. |
+| Response | Read profile as regular user and as admin | Each role receives only permitted fields. |
 
-### 10.1. Ví dụ kiểm thử không thay đổi field nhạy cảm
+### 10.1. Example test verifying sensitive fields remain unchanged
 
 ```java
 @Test
@@ -351,34 +351,34 @@ void profileUpdateMustIgnoreOrRejectOverpostedRole() throws Exception {
 }
 ```
 
-Test minh họa chấp nhận hai contract có chủ đích: reject unknown field với `400`, hoặc bỏ qua field lạ và trả `200`. Dù chọn cách nào, assertion quan trọng là role vẫn là `CUSTOMER`. Trong suite thực tế, nên tách thành test riêng theo đúng hành vi API đã công bố, đồng thời xác minh audit và response không chứa field nhạy cảm.
+This illustrative test allows two intentional contracts: rejecting unknown fields with `400`, or ignoring unknown fields and returning `200`. Either way, the critical assertion is that the role remains `CUSTOMER`. In a real test suite, separate tests by the exact published API behavior, and verify that audits and responses do not contain sensitive fields.
 
-## 11. Logging, audit và giám sát
+## 11. Logging, auditing, and monitoring
 
-Thay đổi field nhạy cảm nên có audit trail đủ để điều tra: principal, tenant, resource, action, field hoặc nhóm field thay đổi, kết quả authorization, thời điểm, correlation ID và phiên bản policy. Với field nhạy cảm, có thể ghi giá trị trước/sau ở dạng đã che hoặc ghi hash/metadata phù hợp; không ghi password, token, secret hay toàn bộ payload cá nhân vào log thông thường.
+Sensitive field changes need an audit trail sufficient for investigation: principal, tenant, resource, action, changed field or field group, authorization result, timestamp, correlation ID, and policy version. For sensitive fields, log masked before/after values or appropriate hashes/metadata; never write passwords, tokens, secrets, or entire personal payloads into general logs.
 
-Theo dõi các dấu hiệu như:
+Monitor indicators such as:
 
-- Request thường xuyên gửi thêm `role`, `tenantId`, `ownerId`, `price`, `balance` hoặc trạng thái quản trị.
-- Nhiều lần validation/authorization thất bại trên cùng endpoint.
-- Một principal cố cập nhật field nhạy cảm ngoài chức năng thông thường.
-- Tỷ lệ lỗi `400`/`403` tăng bất thường sau khi client hoặc schema thay đổi.
-- Giá trị quyền, trạng thái hoặc tài chính thay đổi mà không có actor hay audit event hợp lệ.
+- Requests frequently adding `role`, `tenantId`, `ownerId`, `price`, `balance`, or admin statuses.
+- Repeated validation/authorization failures on the same endpoint.
+- A principal attempting to update sensitive fields outside normal workflows.
+- Unusual spikes in `400`/`403` error rates after client or schema changes.
+- Permission, state, or financial values changing without a valid actor or audit event.
 
-Khi phát hiện overposting thành công, cần xác định field và object bị thay đổi, actor, phạm vi tenant và side effect liên quan. Khôi phục dữ liệu theo quy trình, thu hồi quyền hoặc credential nếu cần, sửa allowlist/mapping, kiểm tra response và thêm regression test.
+When successful overposting is detected, identify affected fields and objects, the actor, tenant scope, and related side effects. Restore data per procedure, revoke permissions or credentials if needed, fix allowlists/mappings, inspect responses, and add regression tests.
 
-## 12. Checklist trước khi đưa endpoint vào sử dụng
+## 12. Pre-deployment endpoint checklist
 
-- [ ] Request DTO chỉ chứa field mà use case thực sự cho phép nhận.
-- [ ] Entity không được bind trực tiếp từ request công khai.
-- [ ] Mapper không sao chép hàng loạt field nhạy cảm; mapping được review và kiểm thử.
-- [ ] `id`, `ownerId`, `tenantId`, role, permission, trạng thái và field tài chính do server quản lý hoặc qua endpoint chuyên biệt.
-- [ ] Quyền đọc và quyền ghi từng field được xác định riêng theo principal, resource và context.
-- [ ] Nested object, collection và mọi ID tham chiếu đều được xác minh.
-- [ ] PATCH phân biệt rõ field bị bỏ qua và field được gửi `null`.
-- [ ] Validation cấu trúc và quy tắc nghiệp vụ được thực hiện phía server.
-- [ ] Response DTO chỉ công bố field được phép cho principal hiện tại.
-- [ ] Test gửi field overposting và xác minh dữ liệu persisted không đổi ngoài allowlist.
-- [ ] Audit và monitoring ghi nhận thay đổi nhạy cảm mà không làm lộ bí mật.
+- [ ] Request DTOs contain only fields the use case genuinely permits.
+- [ ] Entities are never bound directly from public requests.
+- [ ] Mappers do not bulk-copy sensitive fields; mappings are reviewed and tested.
+- [ ] `id`, `ownerId`, `tenantId`, roles, permissions, statuses, and financial fields are server-managed or handled via dedicated endpoints.
+- [ ] Read and write permissions per field are defined separately by principal, resource, and context.
+- [ ] Nested objects, collections, and all referenced IDs are verified.
+- [ ] `PATCH` clearly distinguishes omitted fields from fields sent as `null`.
+- [ ] Structural validation and business rules are enforced on the server.
+- [ ] Response DTOs publish only fields permitted for the current principal.
+- [ ] Tests submit overposted fields and verify persisted data does not change outside the allowlist.
+- [ ] Audits and monitoring record sensitive changes without exposing secrets.
 
-Chặn mass assignment cần bắt đầu từ hợp đồng input rõ ràng, ánh xạ field có chủ đích và kiểm tra property authorization trong ngữ cảnh nghiệp vụ. Mỗi endpoint chỉ nên thay đổi những thuộc tính mà chủ thể hiện tại được phép sửa trên đối tượng cụ thể; các field còn lại phải do server quản lý hoặc đi qua một luồng quản trị riêng có kiểm soát.
+Preventing mass assignment starts with explicit input contracts, intentional field mapping, and property authorization checks in business context. Each endpoint should modify only the properties the current principal is permitted to edit on a specific object; all other fields must remain server-managed or pass through a separate controlled administrative flow.

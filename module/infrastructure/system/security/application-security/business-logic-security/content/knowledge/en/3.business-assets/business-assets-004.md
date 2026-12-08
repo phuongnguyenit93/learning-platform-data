@@ -1,89 +1,89 @@
-# Gói thuê bao và quyền sử dụng dịch vụ — Subscriptions and service access
+# Subscriptions and Service Access
 
-## 1. Vì sao thuê bao là tài sản nghiệp vụ cần bảo vệ?
+## 1. Why Are Subscriptions Business Assets That Must Be Protected?
 
-Một hệ thống bán phần mềm dưới dạng dịch vụ không chỉ bảo vệ dữ liệu và tiền thanh toán. Nó còn phải bảo vệ **quyền được sử dụng dịch vụ**: ai được dùng tính năng nào, trong tổ chức nào, trong bao lâu và với giới hạn nào.
+A system selling software as a service does not just protect data and payment funds. It must also protect **the right to use the service**: who can use which features, in which organization, for how long, and under what limits.
 
-Nếu caller có thể đổi một field để biến gói miễn phí thành gói trả phí, kéo dài ngày hết hạn hoặc thêm thành viên vượt số ghế đã mua, họ đã chiếm được một tài sản có giá trị dù không rút tiền trực tiếp từ hệ thống.
+If a caller can change one field to turn a free plan into a paid plan, extend an expiration date, or add members beyond purchased seats, they have captured a valuable asset even without directly withdrawing money from the system.
 
-Trong chương **Business Assets**, thuê bao và quyền truy cập dịch vụ cần được nhìn như các quyền lợi có vòng đời:
+In the **Business Assets** chapter, subscriptions and service access must be viewed as entitlements with a lifecycle:
 
-- Được tạo từ một căn cứ hợp lệ: thanh toán, trial, hợp đồng hoặc phê duyệt ngoại lệ.
-- Có chủ thể thụ hưởng và phạm vi rõ ràng.
-- Có thời điểm bắt đầu, kết thúc và chính sách thay đổi.
-- Có giới hạn sử dụng như số ghế, lượt gọi hoặc số tác vụ đồng thời.
-- Có thể bị thu hồi hoặc thay thế theo quy tắc.
-- Phải được thực thi ở nơi tạo ra tác động, không chỉ trên giao diện.
+- Created from a valid basis: payment, trial, contract, or exceptional approval.
+- Carrying a clear beneficiary and scope.
+- Having start times, end times, and change policies.
+- Having usage limits such as seats, call counts, or concurrent tasks.
+- Capable of being revoked or replaced according to rules.
+- Enforced where effects are produced, not merely in the UI.
 
-Những rủi ro điển hình gồm sử dụng miễn phí ngoài chính sách, leo thang lên tính năng cao cấp, chia sẻ quyền sai tổ chức, vượt số ghế, đặt lại quota và duy trì quyền sau khi hết hiệu lực.
+Typical risks include off-policy free usage, escalation to premium features, cross-organization sharing, exceeding seat limits, resetting quotas, and retaining access past expiration.
 
-Bài này trình bày mô hình độc lập với nhà cung cấp thanh toán. Các gói, con số và chính sách bên dưới đều là ví dụ học tập.
+This lesson presents a payment-provider-agnostic model. Plans, numbers, and policies below are all learning examples.
 
-## 2. Tách bốn khái niệm dễ bị nhập làm một
+## 2. Separating Four Concepts Easily Merged into One
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Subscription — thuê bao** | Thỏa thuận cung cấp dịch vụ nào đang được quản lý? | Tổ chức Alpha đăng ký gói Team theo kỳ. |
-| **Billing/payment — lập hóa đơn và thanh toán** | Nghĩa vụ thanh toán và kết quả thu tiền là gì? | Hóa đơn của kỳ đã được xác nhận thu tiền. |
-| **Entitlement — quyền lợi sử dụng dịch vụ** | Chủ thể được hưởng tính năng/giới hạn nào trong khoảng nào? | Alpha được dùng xuất báo cáo và tối đa 10 ghế đến hết kỳ. |
-| **Authorization — phân quyền thao tác** | Actor có được làm hành động này trên đối tượng này không? | Thành viên hiện tại của Alpha được xuất báo cáo thuộc Alpha. |
+| **Subscription** | Which service delivery agreement is being managed? | Organization Alpha subscribes to the Team plan per period. |
+| **Billing/payment** | What are the payment obligations and collection results? | The period's invoice has confirmed payment collection. |
+| **Entitlement** | Which features/limits is the subject entitled to over which window? | Alpha can export reports and use up to 10 seats until period end. |
+| **Authorization** | Is the actor permitted to perform this action on this object? | Current member of Alpha may export reports belonging to Alpha. |
 
-Bốn khái niệm liên quan nhưng không tương đương:
+These four concepts are related, not equivalent:
 
-- Thuê bao tồn tại không chứng minh đã có quyền lợi hiệu lực.
-- Có thanh toán thành công không chứng minh tiền đó thuộc đúng tenant hoặc đúng kỳ hiện tại.
-- Tenant có quyền lợi không có nghĩa mọi người dùng đều được truy cập mọi dữ liệu của tenant.
-- Một quản trị viên có quyền mua gói không mặc nhiên có quyền đọc báo cáo nhạy cảm.
-- Thuê bao có thể cấp quyền hợp lệ mà không thu tiền từng kỳ ngay lập tức, nếu có trial, hợp đồng công nợ hoặc ngoại lệ được phê duyệt.
+- An existing subscription does not prove active entitlements exist.
+- A successful payment does not prove those funds belong to the right tenant or current period.
+- A tenant holding an entitlement does not mean every user may access all of that tenant's data.
+- An administrator authorized to purchase plans is not implicitly authorized to read sensitive reports.
+- A subscription may validly grant entitlements without immediate per-period collection if backed by a trial, invoiced contract, or approved exception.
 
-Vì vậy, điều kiện `subscription.status == ACTIVE` không nên được dùng như câu trả lời duy nhất cho toàn bộ quyết định truy cập.
+Therefore, `subscription.status == ACTIVE` should not be used as the sole answer for all access decisions.
 
-### Ví dụ xuyên suốt
+### Running Example
 
-Một dịch vụ quản lý báo cáo có:
+A report management service has:
 
-- Gói Free: tính năng cơ bản.
-- Gói Team: xuất báo cáo, tối đa 10 ghế và 100.000 đơn vị xử lý cho mỗi kỳ quyền lợi.
-- Một trial 7 ngày cho chủ thể đủ điều kiện theo chính sách.
-- Quyền mua gói thuộc billing admin; quyền mời thành viên và quyền đọc/xuất dữ liệu được kiểm tra riêng.
-- Hủy cuối kỳ giữ quyền đã được cấp đến thời điểm kết thúc, không tự cấp kỳ tiếp theo.
-- Nâng gói chỉ có hiệu lực khi thỏa điều kiện thanh toán hoặc phê duyệt mà server áp dụng.
+- Free plan: basic features.
+- Team plan: report export, up to 10 seats, and 100,000 processing units per entitlement period.
+- A 7-day trial for eligible subjects per policy.
+- Plan purchase permission belongs to billing admins; inviting members and reading/exporting data are checked separately.
+- Cancel at period end keeps granted entitlements until the end timestamp without automatically granting the next period.
+- Plan upgrades take effect only when meeting payment or approval conditions enforced by the server.
 
-“Đơn vị xử lý” và “kỳ quyền lợi” phải có định nghĩa riêng. Không mặc định một request luôn bằng một đơn vị hoặc kỳ luôn bắt đầu lúc client bấm mua.
+“Processing unit” and “entitlement period” must have dedicated definitions. Do not assume one request always equals one unit or that a period always starts when the client clicks buy.
 
-## 3. Lập danh mục tài sản và nguồn có thẩm quyền
+## 3. Inventorying Assets and Authoritative Sources
 
-### 3.1. Những dữ liệu mang giá trị nghiệp vụ
+### 3.1. Data Carrying Business Value
 
-| Tài sản | Điều cần giữ đúng | Rủi ro nếu bị thao túng |
+| Asset | What Must Be Kept Accurate | Risk If Manipulated |
 | --- | --- | --- |
-| Danh mục gói và giá | Tính năng, giá, loại tiền, đơn vị và phiên bản chính sách. | Mua gói cao với giá sai hoặc tự gán tính năng. |
-| Thuê bao | Tổ chức sở hữu, gói, lịch thay đổi, kỳ liên quan. | Chuyển quyền lợi sang tổ chức khác. |
-| Hóa đơn và thanh toán | Số tiền, loại tiền, bên mua, dòng hàng và kết quả có thẩm quyền. | Dùng giao dịch khác làm bằng chứng mở quyền. |
-| Bản cấp quyền lợi | Nguồn cấp, chủ thể, tính năng, giới hạn, thời hạn và hiệu lực. | Dùng tính năng ngoài căn cứ được cấp. |
-| Số ghế | Số đã mua và số đang chiếm dụng theo chính sách. | Thêm người dùng vượt giới hạn. |
-| Sổ sử dụng | Mức đã dùng/đang giữ chỗ trong đúng kỳ và loại tài nguyên. | Gọi vượt quota hoặc đặt lại bộ đếm. |
-| Trial và ưu đãi | Điều kiện, chủ thể hưởng, số lần và phạm vi. | Tạo vòng lặp dùng thử miễn phí. |
-| Ngoại lệ quản trị | Người phê duyệt, lý do, phạm vi và ngày hết hạn. | Quyền cao cấp tồn tại vô thời hạn không có căn cứ. |
+| Plan and pricing catalog | Features, price, currency, units, and policy version. | Buying a high tier at the wrong price or self-assigning features. |
+| Subscription | Owning organization, plan, change schedule, relevant periods. | Shifting entitlements to another organization. |
+| Invoices and payments | Amount, currency, payer, line items, and authoritative result. | Reusing another transaction as proof to unlock access. |
+| Entitlement grant | Grant source, subject, features, limits, window, and validity. | Using features beyond the granted basis. |
+| Seat counts | Purchased seats and seats currently occupied per policy. | Adding users past the limit. |
+| Usage ledger | Consumed/reserved amount in the exact period and resource type. | Exceeding quota or resetting counters. |
+| Trials and promotions | Eligibility, beneficiary, redemption count, and scope. | Creating infinite free-trial loops. |
+| Admin exceptions | Approver, reason, scope, and expiration date. | Premium access persisting indefinitely without basis. |
 
-Bản cấp quyền lợi thường được gọi là **entitlement grant**. Nó không nhất thiết là một hàng duy nhất chứa tất cả tính năng; có thể được biểu diễn bằng nhiều bản ghi hoặc một projection được kiểm soát. Dù chọn cách nào, hệ thống vẫn phải giải thích được vì sao quyền hiện tại tồn tại.
+An entitlement grant record is often called an **entitlement grant**. It does not have to be a single row containing every feature; it can be represented across multiple records or a controlled projection. Either way, the system must be able to explain why current access exists.
 
-### 3.2. Mỗi loại sự thật có nguồn riêng
+### 3.2. Each Type of Truth Has Its Own Source
 
-- Danh mục và chính sách phía server quyết định gói nào tồn tại, giá/giới hạn nào được chấp nhận.
-- Cơ chế xác thực và membership quyết định actor là ai, thuộc tổ chức nào.
-- Dữ liệu billing được đối chiếu với bên có thẩm quyền quyết định nghĩa vụ nào đã được thanh toán.
-- Chính sách cấp quyền chuyển các căn cứ đó thành quyền lợi sử dụng.
-- Thành phần thực thi truy cập đọc quyền lợi phù hợp và kiểm tra quyền trên đối tượng.
-- Sổ sử dụng có thẩm quyền quyết định còn ngân sách để chấp nhận tác vụ tiêu thụ hay không.
+- Server-side catalog and policies determine which plans exist and which prices/limits are accepted.
+- Authentication and membership determine who the actor is and which organization they belong to.
+- Billing data reconciled against an authoritative party determines which obligations have been paid.
+- Grant policies translate those bases into service usage entitlements.
+- Access enforcement components read relevant entitlements and check object permissions.
+- Authoritative usage ledgers determine whether budget remains to accept a consuming task.
 
-Client có thể đề xuất `planId` hoặc yêu cầu hủy. Client không được tự xác lập `paid=true`, `seatLimit`, `validUntil` hoặc `tenantId` của người thụ hưởng mà server không kiểm tra.
+The client may propose `planId` or request cancellation. The client must not self-assert `paid=true`, `seatLimit`, `validUntil`, or beneficiary `tenantId` without server verification.
 
-Dữ liệu lưu trong database cũng cần xét nguồn gốc. Một cột `isPremium` từng được bind trực tiếp từ JSON không trở thành bằng chứng đáng tin chỉ vì đã được lưu.
+Data stored in the database must also have its provenance considered. An `isPremium` column once bound straight from JSON does not become trusted evidence merely by being saved.
 
-## 4. Mô hình quyền lợi đủ để ra quyết định
+## 4. An Entitlement Model Sufficient for Decision-Making
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 EntitlementGrant
@@ -100,229 +100,229 @@ EntitlementGrant
   revocationState
 ```
 
-Ý nghĩa của từng phần:
+Meaning of each part:
 
-- **Beneficiary:** bên được hưởng quyền, khác với actor đã thực hiện thanh toán nếu nghiệp vụ cho phép mua hộ.
-- **Feature/resource:** quyền dùng tính năng nào hoặc ngân sách tài nguyên nào.
-- **Validity interval:** khoảng hiệu lực do server xác lập.
-- **Limit definition:** số ghế, đơn vị xử lý, số tác vụ đồng thời hoặc cách tính khác.
-- **Source:** hóa đơn/dòng hàng, trial, hợp đồng hay phê duyệt đã tạo quyền.
-- **Revision/policy:** căn cứ phiên bản để giải thích cập nhật và xử lý thông điệp cũ.
-- **Revocation:** trạng thái thu hồi theo chính sách, không chỉ suy ra từ ngày hết hạn.
+- **Beneficiary:** the party receiving the entitlement, distinct from the actor performing payment if purchasing on someone else's behalf is supported.
+- **Feature/resource:** which feature access or resource budget is granted.
+- **Validity interval:** server-established effective window.
+- **Limit definition:** seats, processing units, concurrent tasks, or other calculation rules.
+- **Source:** invoice/line item, trial, contract, or approval that created the right.
+- **Revision/policy:** version basis to explain updates and handle stale messages.
+- **Revocation:** policy-based revocation state, not merely inferred from expiration date.
 
-Không phải mọi hệ thống cần lưu đúng các field trên. Đây là danh sách câu hỏi mà mô hình dữ liệu cần trả lời được.
+Not every system needs to store these exact fields. This is the checklist of questions the data model must be able to answer.
 
-### 4.1. Khoảng hiệu lực nửa mở
+### 4.1. Half-Open Validity Intervals
 
-Có thể định nghĩa khoảng hiệu lực là `[validFrom, validUntil)`:
+Validity intervals can be defined as `[validFrom, validUntil)`:
 
 ```text
 validFrom <= trustedNow < validUntil
 ```
 
-Theo đó, đúng tại `validUntil`, quyền không còn hiệu lực. Cách biểu diễn này giúp hai kỳ liền nhau có ranh giới rõ.
+Accordingly, right at `validUntil`, the entitlement is no longer valid. This representation gives adjacent periods crisp boundaries.
 
-Cần thống nhất múi giờ và nguồn thời gian. Nếu hợp đồng dựa trên ngày địa phương, chuyển ngày bắt đầu/kết thúc sang thời điểm cụ thể theo chính sách trước khi thực thi. Không lấy đồng hồ hoặc ngày do client cung cấp làm căn cứ.
+Time zones and time sources must be unified. If a contract relies on local calendar dates, convert start/end dates into concrete instants per policy before enforcement. Never use client-supplied clocks or dates as the basis.
 
-### 4.2. Quyền đồng thời tồn tại không luôn được cộng
+### 4.2. Coexisting Entitlements Do Not Always Add Together
 
-Một tenant có thể có quyền cơ bản, trial, gói chính và add-on cùng lúc. Cần định nghĩa cách kết hợp:
+A tenant may simultaneously hold a base plan, a trial, a main subscription, and add-ons. Combination rules must be defined:
 
-- Tính năng có thể là hợp của những quyền đang hiệu lực.
-- Số ghế có thể là gói nền cộng add-on đã mua.
-- Hai bản ghi mô tả cùng một giao dịch không được cộng hai lần.
-- Hai gói thay thế nhau có thể dùng quy tắc ưu tiên thay vì cộng quota.
-- Thu hồi một add-on không nhất thiết thu hồi toàn bộ gói nền.
+- Features may be the union of active grants.
+- Seat counts may be the base plan plus purchased add-ons.
+- Two records describing the same transaction must not be added twice.
+- Mutually exclusive tiers may use precedence rules rather than summing quotas.
+- Revoking an add-on does not necessarily revoke the entire base plan.
 
-Không nên dùng một phép `MAX(validUntil)` hoặc cộng mọi `limit` rồi xem đó là chính sách đầy đủ. Kết quả phụ thuộc loại quyền và nguồn cấp.
+Do not use `MAX(validUntil)` or sum every `limit` and treat that as a complete policy. Results depend on entitlement type and grant source.
 
-## 5. Bất biến bảo vệ thuê bao và quyền dịch vụ
+## 5. Invariants Protecting Subscriptions and Service Access
 
-Những bất biến sau minh họa cách biến tài sản thành yêu cầu có thể kiểm thử:
+The following invariants illustrate turning assets into testable requirements:
 
 ```text
-I1. Mọi quyết định truy cập gắn đúng actor, tenant, action và resource.
+I1. Every access decision binds the exact actor, tenant, action, and resource.
 
-I2. Chỉ grant có nguồn cấp hợp lệ và còn hiệu lực
-    mới tham gia quyết định quyền lợi hiện tại.
+I2. Only grants with a valid source and active validity
+    participate in current entitlement decisions.
 
-I3. Một sự kiện/giao dịch được xử lý lại
-    không tạo thêm quyền lợi ngoài ý nghĩa nghiệp vụ của nó.
+I3. Reprocessing an event or transaction
+    creates no extra entitlement beyond its business meaning.
 
-I4. Quyền có thời hạn không được kéo dài từ dữ liệu client
-    hoặc từ việc phát lại thông điệp cũ.
+I4. Time-bounded entitlements cannot be extended from client data
+    or by replaying stale messages.
 
-I5. Ghế đang hoạt động + ghế đang giữ chỗ
-    <= số ghế có hiệu lực, trong mô hình tính cả hai.
+I5. Active seats + reserved invitation seats
+    <= effective seat limit, in models counting both.
 
-I6. Đã tiêu thụ + đang giữ ngân sách + yêu cầu mới
-    <= quota của đúng tài nguyên và kỳ, trước khi chấp nhận tác vụ.
+I6. Consumed + reserved budget + new request
+    <= quota for the exact resource and period, before accepting a task.
 
-I7. Hủy cuối kỳ không tự tạo quyền cho kỳ tiếp theo.
+I7. Cancel at period end does not auto-create entitlements for the next period.
 
-I8. Mọi cấp thêm, đổi hạn hoặc thu hồi quyền
-    đều có căn cứ và dấu vết phù hợp.
+I8. Every grant addition, limit change, or revocation
+    has appropriate basis and audit trail.
 ```
 
-I5 cần quy tắc chuyển tiếp khi giảm gói. Nếu tổ chức đang có 10 thành viên nhưng hạ xuống gói 5 ghế, không thể vừa giữ nguyên cả 10 ghế vừa tuyên bố giới hạn 5 được áp dụng ngay vô điều kiện. Có thể lên lịch hạ gói sau khi giảm người dùng, từ chối thao tác, hoặc định nghĩa trạng thái vượt hạn mức có kiểm soát. Quyết định phải rõ.
+I5 requires transition rules for downgrades. If an organization currently has 10 members and downgrades to a 5-seat plan, you cannot keep all 10 seats while claiming a hard limit of 5 applies unconditionally right away. You can schedule the downgrade after user reduction, reject the operation, or define a controlled over-limit state. The decision must be explicit.
 
-Tương tự, I6 chỉ áp dụng theo loại quota đã cam kết. Hệ thống tính phí vượt mức có thể cho phép vượt một ngưỡng mềm, nhưng vẫn cần giới hạn cứng hoặc cơ chế phê duyệt khác theo chính sách của mình.
+Similarly, I6 applies according to the committed quota type. Overage-billing systems may allow exceeding a soft threshold, yet still require hard caps or separate approval mechanisms per policy.
 
-## 6. Vòng đời thương mại và hiệu lực truy cập là hai trục khác nhau
+## 6. Commercial Lifecycle and Access Validity Are Two Separate Axes
 
-Một thuê bao có thể có trạng thái thương mại như chờ kích hoạt, dùng thử, đang phục vụ, có vấn đề gia hạn hoặc đã kết thúc. Nhưng một cờ trạng thái thường không đủ mô tả thời hạn đã được cấp, lịch hủy, nợ thanh toán và quyền từng tính năng.
+A subscription may have commercial states like pending activation, trial, active service, renewal issue, or ended. Yet a single status flag rarely captures granted durations, cancellation schedules, payment arrears, and per-feature entitlements.
 
-| Tình huống | Căn cứ cần xét | Quyền truy cập theo chính sách minh họa |
+| Scenario | Basis to Evaluate | Access Under Illustrative Policy |
 | --- | --- | --- |
-| Đã tạo checkout, chưa có căn cứ thanh toán/trial | Chỉ có ý định mua. | Chưa cấp quyền trả phí. |
-| Trial đang hiệu lực | Trial hợp lệ, chưa hết hạn hoặc bị thu hồi. | Dùng các tính năng trial cho phép. |
-| Đã thanh toán kỳ hiện tại | Grant đúng tenant, đúng kỳ và còn hiệu lực. | Dùng tính năng theo grant, vẫn cần phân quyền. |
-| Đã yêu cầu hủy cuối kỳ | Grant hiện tại và thời điểm kết thúc. | Giữ quyền đến hết hạn, không tự gia hạn. |
-| Gia hạn thất bại trước khi kỳ hiện tại kết thúc | Quyền đã cấp của kỳ hiện tại. | Không mặc định thu hồi sớm nếu chính sách không yêu cầu. |
-| Đã hết kỳ, đang trong grace period | Khoảng ân hạn được chính sách cho phép. | Chỉ cấp phần quyền và thời hạn ân hạn đã định nghĩa. |
-| Đã hết cả kỳ và ân hạn | Không còn grant được chấp nhận. | Chuyển sang quyền cơ bản hoặc từ chối tính năng tương ứng. |
-| Hoàn tiền, tranh chấp hoặc thu hồi ngoại lệ | Chính sách thu hồi và sự kiện có thẩm quyền. | Xử lý theo quy tắc cụ thể, không suy đoán từ một nhãn chung. |
+| Checkout created, no payment/trial basis yet | Purchase intent only. | Paid access not yet granted. |
+| Active trial | Valid trial, not expired or revoked. | Access features allowed by trial. |
+| Current period paid | Grant for exact tenant, exact period, still valid. | Access features per grant; still enforce authorization. |
+| Cancel at period end requested | Current grant and end timestamp. | Retain access until expiration; no auto-renewal. |
+| Renewal failed before current period ends | Already-granted right for current period. | Do not revoke early by default unless policy requires. |
+| Period ended, in grace period | Policy-permitted grace window. | Grant only defined grace features and duration. |
+| Both period and grace ended | No accepted grants remain. | Downgrade to basic access or deny corresponding features. |
+| Refund, dispute, or exceptional revocation | Revocation policy and authoritative events. | Handle per specific rules; do not guess from a generic label. |
 
-### 6.1. Hủy cuối kỳ khác hủy ngay
+### 6.1. Cancel at Period End Differs from Immediate Cancellation
 
-Hủy cuối kỳ thường là thay đổi lịch tiếp tục dịch vụ:
+Cancel at period end usually modifies service continuation scheduling:
 
 ```text
 cancelAtPeriodEnd = true
-currentGrant.validUntil = thời điểm kết thúc đã được xác lập
+currentGrant.validUntil = previously established end timestamp
 ```
 
-Không nên tự đặt `validUntil = now` nếu người dùng được quyền dùng hết kỳ đã mua.
+Do not set `validUntil = now` if the user is entitled to use the remainder of the purchased period.
 
-Ngược lại, thao tác hủy ngay hoặc thu hồi vì lý do khác cần quyền và chính sách riêng. Hoàn tiền có thực hiện hay không là một quyết định liên quan nhưng không được tự suy ra chỉ từ việc quyền truy cập đã kết thúc.
+Conversely, immediate cancellation or revocation for another reason requires dedicated permissions and policies. Whether a refund occurs is a related decision, not automatically implied merely because access ended.
 
-### 6.2. Grace period phải có mốc neo
+### 6.2. Grace Periods Must Have an Anchor
 
-Ân hạn không phải là “mỗi khi thấy thanh toán lỗi thì cộng thêm vài ngày”.
+Grace periods do not mean “add a few days whenever a payment failure arrives”.
 
-Một chính sách có thể định nghĩa:
+A policy can define:
 
 ```text
-graceStart = thời điểm kỳ đủ điều kiện kết thúc
-graceEnd = graceStart + khoảng ân hạn được chính sách cho phép
+graceStart = timestamp when the eligible period ended
+graceEnd = graceStart + policy-permitted grace duration
 ```
 
-Retry thanh toán hoặc nhận lại cùng thông báo thất bại không được reset mốc này. Nếu không, caller hoặc chuỗi lỗi tích hợp có thể duy trì quyền miễn phí vô hạn.
+Payment retries or duplicate failure notifications must not reset this anchor. Otherwise, callers or integration failure loops could preserve free access indefinitely.
 
-Cũng cần xác định ân hạn có áp dụng cho mọi tính năng hay chỉ một phần. Quyền đọc dữ liệu, tạo tác vụ tốn tài nguyên và thay đổi cấu hình có thể có chính sách khác nhau.
+You must also define whether grace applies to all features or only a subset. Reading data, creating resource-heavy jobs, and changing configuration may carry different policies.
 
-## 7. Từ ý định mua đến bản cấp quyền
+## 7. From Purchase Intent to Entitlement Grant
 
-Một luồng an toàn không để client tự tuyên bố đã hoàn tất thanh toán:
+A safe flow never lets the client self-declare payment completion:
 
 ```mermaid
 sequenceDiagram
     participant U as Client
-    participant A as API nghiệp vụ
-    participant B as Bên thanh toán
-    participant W as Xử lý kết quả
-    participant E as Kho quyền lợi
+    participant A as Business API
+    participant B as Payment Provider
+    participant W as Outcome Handler
+    participant E as Entitlement Store
 
-    U->>A: Chọn gói và yêu cầu mua
-    A->>A: Kiểm tra billing admin, tenant, catalog và điều kiện
-    A->>B: Tạo giao dịch gắn mã nghiệp vụ
-    B-->>U: Kết quả hiển thị cho người dùng
-    B->>W: Thông báo kết quả
-    W->>W: Kiểm chứng nguồn và đối chiếu giao dịch
-    W->>E: Cập nhật căn cứ và grant theo transaction
-    U->>A: Yêu cầu dùng tính năng
-    A->>E: Đọc quyền lợi hiệu lực và kiểm tra phạm vi
+    U->>A: Select plan and request purchase
+    A->>A: Check billing admin, tenant, catalog, and eligibility
+    A->>B: Create transaction tagged with business ID
+    B-->>U: Display outcome to user
+    B->>W: Notify outcome
+    W->>W: Verify source and match transaction
+    W->>E: Update basis and grant in transaction
+    U->>A: Request feature usage
+    A->>E: Read active entitlement and check scope
 ```
 
-Kết quả hiển thị cho người dùng không phải nguồn cấp quyền. URL quay về chứa `success=true`, màn hình “thanh toán thành công” hoặc request từ trình duyệt đều có thể bị phát lại hoặc tự tạo.
+Display outcomes shown to the user are not grant sources. Return URLs with `success=true`, “payment successful” screens, or browser requests can all be replayed or forged.
 
-### 7.1. Những gì server cần đối chiếu
+### 7.1. What the Server Must Reconcile
 
-Sau khi kiểm chứng thông điệp theo cơ chế tích hợp, vẫn cần xác định:
+After verifying a message per the integration mechanism, still confirm:
 
-- Thông điệp thuộc đúng tài khoản tích hợp/môi trường mà hệ thống chấp nhận.
-- Mã thanh toán hoặc hóa đơn khớp với một giao dịch nghiệp vụ đã được tạo/ghi nhận hợp lệ.
-- Giao dịch thuộc đúng người mua và tenant thụ hưởng theo ánh xạ server quản lý.
-- Dòng hàng, loại tiền, số tiền và trạng thái đáp ứng quy tắc đã xác lập.
-- Khoảng cung cấp dịch vụ và loại quyền được cấp khớp thỏa thuận.
-- Không có thu hồi hoặc thay đổi có thẩm quyền khiến kết quả không còn được áp dụng như cũ.
+- The message belongs to the accepted integration account/environment.
+- The payment or invoice ID matches a validly created/recorded business transaction.
+- The transaction belongs to the right payer and beneficiary tenant per server-managed mapping.
+- Line items, currency, amount, and status meet established rules.
+- Service delivery window and granted entitlement type match the agreement.
+- No authoritative revocation or change renders the outcome inapplicable as before.
 
-Không dùng riêng một field metadata do client kiểm soát để quyết định tenant nhận quyền. Cần liên kết với bản ghi nghiệp vụ có nguồn gốc được kiểm soát.
+Never rely solely on a client-controlled metadata field to decide which tenant receives entitlements. Link to a business record of controlled origin.
 
-Các điều chỉnh như thuế, chiết khấu hoặc phí xử lý phải được đối chiếu theo mô hình đã chọn. Không so sánh tùy tiện số tiền thực nhận sau phí với một giá niêm yết rồi xem đó là toàn bộ kiểm tra.
+Adjustments such as taxes, discounts, or processing fees must be reconciled per the chosen model. Do not arbitrarily compare net settled cash after fees against a list price and treat that as the entire check.
 
-### 7.2. Kiểm chứng nguồn không thay thế kiểm tra nghiệp vụ
+### 7.2. Source Verification Does Not Replace Business Checks
 
-Một webhook có chữ ký hợp lệ chứng minh điều gì đó về nguồn và tính toàn vẹn theo cơ chế đã cấu hình. Nó không tự chứng minh:
+A webhook with a valid signature proves something about source and integrity per its configured mechanism. It does not by itself prove:
 
-- Đây là khoản thanh toán cho tenant đang yêu cầu quyền.
-- Khoản thanh toán đã đủ điều kiện cấp đúng tính năng đó.
-- Sự kiện chưa được xử lý.
-- Sự kiện thuộc kỳ hiện tại.
-- Trạng thái trong thông điệp chưa bị thay thế bởi thông tin mới hơn.
+- This payment belongs to the tenant requesting access.
+- The payment is sufficient to grant that exact feature.
+- The event has not already been processed.
+- The event belongs to the current period.
+- The status in the message has not been superseded by newer information.
 
-Tương tự, service nội bộ không được tùy ý cấp quyền chỉ vì request đi qua mạng nội bộ. Cần kiểm tra danh tính service, phạm vi được cấp và căn cứ nghiệp vụ.
+Likewise, an internal service must not arbitrarily grant entitlements just because a request traversed an internal network. Verify service identity, grantable scope, and business basis.
 
-## 8. Gia hạn, sự kiện trùng và sự kiện đến sai thứ tự
+## 8. Renewals, Duplicate Events, and Out-of-Order Events
 
-### 8.1. Gia hạn phải dựa trên kỳ được mua
+### 8.1. Renewals Must Be Based on the Purchased Period
 
-Cách xử lý nguy hiểm:
+Dangerous pattern:
 
 ```text
-Khi nhận payment_succeeded:
-    validUntil = validUntil + một tháng
+On payment_succeeded:
+    validUntil = validUntil + one month
 ```
 
-Nếu nhận cùng thông điệp hai lần, hệ thống có thể cấp thêm một kỳ không được mua. Nếu nhận muộn, việc cộng vào thời điểm hiện tại cũng có thể làm lệch lịch.
+If the same message arrives twice, the system may grant an unpurchased period. If it arrives late, adding to the current timestamp can also drift the schedule.
 
-Cách diễn đạt tốt hơn:
+Better formulation:
 
 ```text
-Xác định giao dịch/dòng hàng có thẩm quyền.
-Xác định khoảng dịch vụ mà giao dịch đó thanh toán.
-Tạo hoặc cập nhật quyền tương ứng theo định danh nghiệp vụ ổn định.
-Xử lý lại cùng căn cứ không tạo thêm thời gian hoặc quota.
+Identify authoritative transaction/line item.
+Identify the service interval that transaction pays for.
+Create or update the corresponding entitlement under a stable business ID.
+Reprocessing the same basis creates no additional time or quota.
 ```
 
-Ví dụ, hóa đơn thanh toán cho khoảng từ 01/02 đến 01/03 được xác nhận vào ngày 03/02. Theo chính sách đã chọn, quyền có thể được khôi phục cho phần thời gian còn lại đến 01/03. Không tự biến nó thành một tháng mới tính từ 03/02.
+For example, an invoice paying for 01/02 to 01/03 is confirmed on 03/02. Under the chosen policy, entitlement can be restored for the remainder through 01/03. Do not turn it into a new month starting from 03/02.
 
-Kỳ theo tháng lịch không nhất thiết bằng 30 ngày. Mốc bắt đầu/kết thúc phải xuất phát từ thỏa thuận và chính sách lịch của hệ thống, không phải một phép cộng số ngày thuận tiện.
+Calendar months do not always equal 30 days. Start/end boundaries must originate from the agreement and system calendar policy, not a convenient day-count addition.
 
-### 8.2. Khử trùng ở hai cấp
+### 8.2. Deduplication at Two Levels
 
-Có thể cần hai loại khóa:
+Two kinds of keys may be needed:
 
-| Cấp | Ví dụ định danh | Vai trò |
+| Level | Identifier Example | Role |
 | --- | --- | --- |
-| Thông điệp | Tài khoản tích hợp + mã sự kiện từ nguồn. | Tránh áp dụng lại cùng thông điệp. |
-| Tác động nghiệp vụ | Nguồn cấp + dòng hóa đơn + bên thụ hưởng + loại quyền/kỳ phù hợp. | Tránh cấp hai lần khi các sự kiện khác nhau cùng mô tả một giao dịch. |
+| Message | Integration account + source event ID. | Avoid reapplying the same message. |
+| Business effect | Grant source + invoice line + beneficiary + relevant entitlement type/period. | Avoid granting twice when distinct events describe one transaction. |
 
-Khóa cụ thể phụ thuộc mô hình. Một hóa đơn có nhiều dòng hợp lệ không được gộp sai thành một quyền; ngược lại, nhiều message cho cùng một dòng không được nhân thêm quyền.
+Exact keys depend on the model. An invoice with multiple valid lines must not be mistakenly merged into one grant; conversely, multiple messages for the same line must not multiply entitlements.
 
-Việc ghi nhận message đã xử lý, cập nhật căn cứ và cấp quyền cần một ranh giới giao dịch phù hợp. Đánh dấu “đã xử lý” rồi mới cấp quyền ở bước không được bảo vệ có thể làm mất quyền khi tiến trình lỗi giữa hai bước.
+Recording message processing, updating the basis, and granting entitlement need an appropriate transaction boundary. Marking “processed” first and granting in an unprotected step can lose entitlements if the process crashes between steps.
 
-Nếu nhận message vào hàng đợi trước rồi xử lý sau, cần bảo đảm đã lưu bền vững và có đường retry. Đã nhận thông điệp chưa có nghĩa đã hoàn tất cấp quyền.
+If queuing messages first for later processing, ensure durable persistence and retry paths. Receiving a message does not mean granting has finished.
 
-### 8.3. Không dùng thứ tự đến làm thứ tự nghiệp vụ
+### 8.3. Do Not Use Arrival Order as Business Order
 
-Ví dụ:
+Example:
 
-1. Hệ thống đã nhận một thay đổi có hiệu lực kết thúc thuê bao.
-2. Sau đó một message thanh toán cũ mới được giao lại.
-3. Handler gán `ACTIVE` và cộng hạn sử dụng như một sự kiện mới.
+1. The system already received a change effectively ending the subscription.
+2. Later, an old payment message is redelivered.
+3. The handler sets `ACTIVE` and adds duration as a new event.
 
-Kết quả là thuê bao đã kết thúc bị kích hoạt lại sai.
+Result: the terminated subscription is erroneously reactivated.
 
-Có thể xử lý bằng phiên bản nguồn đáng tin, truy vấn lại trạng thái có thẩm quyền hoặc xây dựng quyền từ các sự thật nghiệp vụ theo kỳ. Cách chọn phải phù hợp hợp đồng tích hợp.
+This can be handled using trusted source revisions, re-querying authoritative state, or deriving entitlements from periodic business facts. The chosen approach must match the integration contract.
 
-Timestamp trong payload không tự tạo ra một thứ tự toàn phần đáng tin. Không loại bỏ máy móc mọi sự kiện “cũ” nếu chúng vẫn là sự thật hợp lệ cần ghi nhận, như thanh toán của một hóa đơn trước đó; điều cần ngăn là tác động sai lên quyền hiện tại.
+Timestamps inside payloads do not automatically establish a trusted total order. Do not mechanically discard all “old” events if they remain valid facts to record, such as payment of a prior invoice; what must be prevented is corrupting current access.
 
-## 9. Nâng gói, hạ gói và thay đổi quyền lợi
+## 9. Upgrades, Downgrades, and Entitlement Changes
 
-### 9.1. Yêu cầu đổi gói là ý định, chưa phải quyền mới
+### 9.1. A Plan-Change Request Is Intent, Not a New Right
 
-Client có thể gửi:
+A client might send:
 
 ```json
 {
@@ -331,60 +331,60 @@ Client có thể gửi:
 }
 ```
 
-Server cần xác định:
+The server must determine:
 
-- Actor có quyền đổi thuê bao của tenant này không.
-- Gói đích có được phép chọn trong ngữ cảnh này không.
-- Giá, số ghế và điều kiện từ catalog/chính sách có thẩm quyền.
-- Thời điểm hiệu lực: ngay lập tức, đầu kỳ tiếp theo hay sau phê duyệt.
-- Cách xử lý quyền cũ, quota đã dùng và giao dịch còn đang chờ.
-- Phiên bản thuê bao còn đúng với lựa chọn mà người dùng đã xác nhận không.
+- Whether the actor has permission to modify this tenant's subscription.
+- Whether the target plan is selectable in this context.
+- Price, seat count, and terms from the authoritative catalog/policy.
+- Effective time: immediately, next period start, or post-approval.
+- How old entitlements, used quota, and pending transactions are handled.
+- Whether subscription version still matches what the user confirmed.
 
-Không cho body tự ghi `seatLimit`, `featureFlags`, `paidThrough` hoặc trạng thái thanh toán.
+Never let the body write `seatLimit`, `featureFlags`, `paidThrough`, or payment status.
 
-Nếu quy trình cần phê duyệt ngoại lệ giá hoặc hạn mức, phê duyệt phải gắn đúng tenant, nội dung thay đổi và phiên bản. Không dùng kết quả duyệt của gói rẻ hơn để áp dụng một thay đổi có giá trị lớn hơn.
+If the workflow requires approval for pricing or limit exceptions, approval must bind to the exact tenant, change contents, and version. Never reuse approval for a cheaper plan to apply a higher-value change.
 
-### 9.2. Nâng gói không phải nút đặt lại quota
+### 9.2. Upgrading Is Not a Quota Reset Button
 
-Giả sử tenant đã dùng 80.000 đơn vị trong kỳ có quota 100.000. Sau nâng gói, quota của cùng kỳ được xác lập thành 200.000.
+Suppose a tenant has used 80,000 units in a period with a 100,000 quota. After upgrading, the same period's quota is set to 200,000.
 
-Nếu chính sách là tăng tổng quyền của kỳ, ngân sách còn lại có thể là:
+If the policy increases the period's total allowance, remaining budget may be:
 
 ```text
-200.000 - 80.000 = 120.000
+200,000 - 80,000 = 120,000
 ```
 
-Đặt bộ đếm về 0 sẽ cấp thêm ngoài ý nghĩa chính sách. Một sản phẩm có thể chọn quy tắc khác, nhưng phải biểu diễn và kiểm thử rõ.
+Resetting the counter to 0 would grant extra capacity beyond policy intent. A product may pick a different rule, but must explicitly model and test it.
 
-Caller không được nâng–hạ gói liên tục để nhận lại quota, trial hoặc ưu đãi vốn chỉ được cấp một lần.
+Callers must not upgrade and downgrade repeatedly to regain one-time quotas, trials, or promotions.
 
-### 9.3. Hạ gói cần xử lý nghĩa vụ đang tồn tại
+### 9.3. Downgrades Must Handle Existing Obligations
 
-Trước khi hạ giới hạn, cần xét ghế đã dùng, tác vụ đang chạy, dữ liệu vượt dung lượng và quyền được cấp trong kỳ hiện tại.
+Before lowering limits, consider used seats, running jobs, over-limit storage, and current-period entitlements.
 
-Các lựa chọn có thể gồm lên lịch hạ cuối kỳ, yêu cầu giảm sử dụng trước hoặc chuyển sang trạng thái hạn chế được định nghĩa. Không tự xóa dữ liệu hay ngắt tác vụ đang thực hiện chỉ vì một field plan thay đổi mà chưa có chính sách tương ứng.
+Options include scheduling downgrade at period end, requiring usage reduction first, or transitioning to a defined restricted state. Do not silently delete data or kill running jobs merely because a plan field changed without corresponding policy.
 
-Một yêu cầu đổi gói thất bại cũng không nên vô tình xóa quyền cũ còn hợp lệ. Thay đổi trạng thái, cập nhật grant và ghi căn cứ phải giữ nhất quán theo quy trình đã thiết kế.
+A failed plan change must also not accidentally wipe out valid existing entitlements. State changes, grant updates, and basis recording must remain consistent per designed workflow.
 
-## 10. Thực thi quyền dịch vụ tại nơi tạo tác động
+## 10. Enforcing Service Entitlements Where Effects Occur
 
-Một request xuất báo cáo cần vượt qua cả phân quyền dữ liệu lẫn quyền tính năng:
+A report export request must pass both data authorization and feature entitlement:
 
 ```text
 allowExport =
-    actor đã được xác thực
-    AND actor còn membership hợp lệ trong tenant
-    AND actor được xuất báo cáo cụ thể này
-    AND tenant có quyền export đang hiệu lực
-    AND không bị giới hạn khác của chính sách
+    actor is authenticated
+    AND actor holds valid membership in tenant
+    AND actor is permitted to export this specific report
+    AND tenant holds active export entitlement
+    AND no other policy restrictions apply
 ```
 
-Nếu xuất báo cáo tiêu thụ quota, việc chấp nhận tác vụ còn cần giữ ngân sách nguyên tử. Đọc `remaining > 0` rồi tạo job ở bước rời rạc có thể cho nhiều request cùng vượt hạn mức.
+If report export consumes quota, accepting the task must also reserve budget atomically. Reading `remaining > 0` and creating a job in separate steps can let multiple requests exceed the limit together.
 
-Một bản phác thảo Java:
+A Java sketch:
 
 ```java
-// Minh họa kiến trúc; repository/policy không phải API của một thư viện cụ thể.
+// Architectural illustration; repositories/policies are not a specific library API.
 ExportResult requestExport(
         Actor actor, UUID tenantId, UUID reportId, ExportCommand command) {
 
@@ -398,7 +398,7 @@ ExportResult requestExport(
         EffectiveEntitlement entitlement = entitlements
             .requireFeature(tenantId, Feature.EXPORT, clock.instant());
 
-        // Phải giữ ngân sách và tạo job trong cùng cơ chế bảo vệ bất biến.
+        // Must reserve budget and create job under the same invariant protection.
         UsageReservation budget = usage.reserveForExport(
             tenantId, entitlement.usagePeriodId(),
             report, command.operationId()
@@ -411,32 +411,32 @@ ExportResult requestExport(
 }
 ```
 
-Các giả định quan trọng:
+Key assumptions:
 
-- `Actor` đến từ cơ chế xác thực, không từ body.
-- Tenant được chọn vẫn phải được kiểm tra với membership và đối tượng.
-- `requireFeature` dùng quyền có căn cứ, thời hạn và chính sách thu hồi phù hợp.
-- `reserveForExport` phối hợp idempotency, quota và cạnh tranh; tên hàm không tự bảo đảm những điều đó.
-- `operationId` dùng để nhận diện thao tác theo hợp đồng, không phải bằng chứng cấp quyền.
-- Job, ngân sách và outbox được ghi theo ranh giới transaction đã thiết kế.
+- `Actor` comes from authentication, not the body.
+- Selected tenant is still checked against membership and objects.
+- `requireFeature` uses entitlements with proper basis, validity, and revocation policies.
+- `reserveForExport` coordinates idempotency, quota, and concurrency; the method name alone does not guarantee those.
+- `operationId` identifies the operation per contract, not as proof of entitlement.
+- Job, budget, and outbox are written within the designed transaction boundary.
 
-Nếu membership hoặc quyền lợi có thể đổi đồng thời, cần quyết định mức bảo đảm tại thời điểm nhận việc và thời điểm thực thi. Khóa một hàng job không tự khóa trạng thái ở service cấp quyền khác.
+If membership or entitlements can change concurrently, determine the guarantee level at job acceptance and execution time. Locking a job row does not automatically lock state in a separate entitlement service.
 
-Đối với tác vụ dài, hệ thống cần quy tắc rõ: quyền đã được kiểm tra lúc nhận việc có đủ cho hoàn tất không, hay worker phải kiểm tra lại trước một tác động nhạy cảm. Retry không được làm phát sinh nhiều job hoặc nhiều lần giữ ngân sách cho cùng một thao tác.
+For long-running tasks, define clear rules: is checking entitlement at acceptance enough to finish, or must the worker re-check before a sensitive side effect? Retries must not spawn multiple jobs or multiple budget reservations for the same operation.
 
-## 11. Số ghế và quota là tài sản có thể bị chiếm dụng
+## 11. Seats and Quotas Are Assets Vulnerable to Exhaustion
 
-### 11.1. Số ghế không chỉ là số thành viên đã hoàn tất đăng ký
+### 11.1. Seat Count Is Not Only Completed Registrations
 
-Cần xác định khi nào một ghế bị chiếm. Trong ví dụ tính cả lời mời đang giữ ghế:
+Define when a seat is occupied. In the example, pending invitations holding seats are also counted:
 
 ```text
 activeSeats + reservedInvitationSeats <= effectiveSeatLimit
 ```
 
-Nếu hai quản trị viên cùng thấy còn một ghế rồi mỗi người gửi một lời mời, kiểm tra trước ở giao diện không đủ.
+If two admins both see one seat left and each sends an invitation, a UI pre-check is insufficient.
 
-Một cập nhật có điều kiện có thể minh họa bước giữ ghế:
+A conditional update can illustrate reserving a seat:
 
 ```sql
 UPDATE tenant_seat_usage
@@ -446,23 +446,23 @@ WHERE tenant_id = :tenant_id
   AND active_seats + reserved_seats < :trusted_seat_limit;
 ```
 
-Ứng dụng cần kiểm tra đúng một hàng được cập nhật và tạo lời mời trong cùng transaction. Nếu tạo lời mời thất bại, việc giữ ghế phải rollback. Hàng usage cần duy nhất theo đúng phạm vi; các số đếm không được âm hoặc NULL.
+The application must verify exactly one row updated and create the invitation in the same transaction. If creating the invitation fails, seat reservation must roll back. The usage row must be unique for the exact scope; counts must not be negative or NULL.
 
-Ví dụ này chưa xử lý toàn bộ việc đổi gói đồng thời. Nếu hạn mức hiệu lực có thể thay đổi, cần phối hợp phiên bản/khóa hoặc chính sách chuyển tiếp với thao tác cấp ghế, thay vì chỉ truyền một giá trị đã đọc từ lâu.
+This example does not yet handle concurrent plan changes. If the effective limit can change, coordinate versioning/locks or transition policies with seat allocation rather than passing a stale previously read value.
 
-Vòng đời lời mời cũng phải rõ:
+Invitation lifecycles must also be clear:
 
-- Chấp nhận lời mời chuyển ghế đã giữ thành ghế hoạt động, không chiếm thêm một ghế mới.
-- Hủy hoặc hết hạn hoàn trả phần giữ đúng một lần.
-- Không đồng thời vừa chấp nhận vừa hoàn trả cùng lời mời.
-- Gửi lại email mời không tự gia hạn giữ ghế ngoài chính sách.
-- Mời cùng một thành viên nhiều lần không được tạo các đường né giới hạn.
+- Accepting an invitation converts a reserved seat into an active seat without consuming an extra seat.
+- Cancellation or expiration returns the hold exactly once.
+- Never both accept and refund the same invitation concurrently.
+- Resending an invitation email does not automatically extend the seat hold beyond policy.
+- Inviting the same member multiple times must not create limit bypasses.
 
-Vô hiệu hóa membership có trả ghế hay không cần được định nghĩa. “Không đăng nhập được” và “không còn chiếm một ghế thương mại” là hai trạng thái có thể khác nhau.
+Define whether disabling membership frees a seat. “Cannot log in” and “no longer occupies a commercial seat” can be distinct states.
 
-### 11.2. Quota cần gắn kỳ ổn định
+### 11.2. Quotas Need Stable Periods
 
-Một bản ghi tiêu thụ cần đủ phạm vi, chẳng hạn:
+A consumption record needs full scope, for example:
 
 ```text
 tenantId
@@ -474,179 +474,179 @@ consumedUnits
 status
 ```
 
-Caller không được tự chọn kỳ cũ còn dư hoặc khai một kỳ mới để đặt lại ngân sách.
+Callers must not choose an old period with remaining balance or declare a new period to reset budget.
 
-Với tác vụ bắt đầu ở cuối kỳ và hoàn tất ở đầu kỳ sau, cần chính sách xác định khoản sử dụng thuộc kỳ nào. Nếu đã giữ ngân sách ở kỳ trước, retry không được tự chuyển sang kỳ hiện tại và tạo lần giữ mới cho cùng tác vụ.
+For tasks starting near period end and finishing in the next period, define policy for which period receives the usage. If budget was reserved in the prior period, retries must not silently switch to the current period and create a second reservation for the same task.
 
-Quota theo số lượt, dung lượng lưu trữ và số tác vụ đồng thời có cách hoàn trả khác nhau:
+Quotas by invocation count, storage volume, and concurrent tasks have different refund rules:
 
-- Lượt xử lý đã tiêu thụ có thể không được trả lại.
-- Phần giữ cho job chắc chắn chưa tạo tác động có thể được giải phóng.
-- Dung lượng lưu trữ phụ thuộc dữ liệu còn tồn tại theo quy tắc đo.
-- Slot đồng thời được trả khi tác vụ kết thúc hoặc được xác định đã dừng.
+- Consumed processing turns may not be refundable.
+- Holds for jobs verified never to have caused effects may be released.
+- Storage volume depends on existing data per measurement rules.
+- Concurrency slots return when tasks terminate or are confirmed stopped.
 
-Không dùng một hàm “decrement counter” chung mà bỏ qua vòng đời của từng loại tài nguyên.
+Do not use a generic “decrement counter” function ignoring each resource type's lifecycle.
 
-## 12. Trial, ưu đãi và cấp quyền ngoại lệ
+## 12. Trials, Promotions, and Exceptional Grants
 
-### 12.1. Trial là một lần cấp quyền có căn cứ
+### 12.1. A Trial Is a Basis-Backed Grant
 
-Một trial không chỉ là đặt `trialEndsAt = now + 7 ngày` khi người dùng yêu cầu. Cần xác định:
+A trial is more than setting `trialEndsAt = now + 7 days` when a user asks. Define:
 
-- Chủ thể được hưởng trial: tài khoản, khách hàng hay tổ chức.
-- Phạm vi trial: sản phẩm, chiến dịch hoặc phiên bản chính sách.
-- Những dấu vết nào quyết định đã từng dùng trial.
-- Tính năng, giới hạn và thời hạn được cấp.
-- Hành vi khi xóa tài khoản, đổi email, chuyển quyền sở hữu hoặc tạo tenant mới.
-- Cách xử lý nhiều yêu cầu kích hoạt đồng thời.
+- Trial beneficiary: account, customer, or organization.
+- Trial scope: product, campaign, or policy version.
+- Which traces determine prior trial usage.
+- Granted features, limits, and duration.
+- Behavior upon account deletion, email change, ownership transfer, or creating a new tenant.
+- Handling multiple simultaneous activation requests.
 
-Nếu chính sách là một trial mỗi khách hàng nhưng bộ đếm chỉ gắn tenant, cùng khách hàng có thể tạo tenant mới để nhận lại.
+If policy is one trial per customer while counters attach only to tenants, the same customer can create new tenants to claim again.
 
-Hệ thống chỉ có thể bảo đảm theo loại chủ thể mà nó nhận diện được. Nhiều tài khoản không liên kết có thể cần thêm cơ chế nhận diện hoặc điều kiện tham gia; IP đơn lẻ không đáng tin như một định danh con người duy nhất.
+The system can enforce limits only on subjects it can distinguish. Unlinked multiple accounts may require additional verification or eligibility checks; a single IP is unreliable as a unique human identifier.
 
-### 12.2. Dấu đã dùng trial phải được giữ nhất quán
+### 12.2. Prior Trial Usage Markers Must Remain Consistent
 
-Một khóa nghiệp vụ có thể là:
+A business key can be:
 
 ```text
 (eligibilitySubjectId, productId, trialCampaignId)
 ```
 
-Claim trial và tạo grant cần được bảo vệ cùng nhau. Nếu chỉ kiểm tra “chưa có” rồi ghi ở hai request cạnh tranh, có thể tạo hai trial.
+Claiming the trial and creating the grant must be protected together. Checking “not present” and then writing across two contending requests can create two trials.
 
-Việc xóa dữ liệu vận hành không được vô tình khôi phục quyền lợi một lần nếu chính sách không cho phép. Cách giữ dấu và xử lý yêu cầu dữ liệu cần được thiết kế theo yêu cầu thực tế của sản phẩm.
+Deleting operational records must not accidentally restore one-time entitlements unless policy permits. Marker retention and data deletion requests must be designed to match real product requirements.
 
-Trial cũng cần chống kéo dài qua retry: cùng một lần cấp không được liên tục đổi ngày kết thúc.
+Trials must also resist extension via retry: the same grant must not continually shift its end date.
 
-### 12.3. Ngoại lệ phải có phạm vi và hết hạn
+### 12.3. Exceptions Must Have Scope and Expiration
 
-Bộ phận hỗ trợ có thể cần cấp thêm thời gian hoặc tính năng. Một ngoại lệ nên xác định:
+Support may need to grant extra time or features. An exception should specify:
 
 ```text
-tenant thụ hưởng
-tính năng/giới hạn được cấp
-khoảng hiệu lực
-lý do và tham chiếu yêu cầu
-người yêu cầu và người phê duyệt theo chính sách
-phiên bản nội dung đã được duyệt
+beneficiary tenant
+granted features/limits
+validity window
+reason and ticket reference
+requester and approver per policy
+approved content revision
 ```
 
-Một cờ `premiumOverride=true` không hết hạn rất dễ trở thành quyền vĩnh viễn không ai nhớ.
+An unexpiring `premiumOverride=true` flag easily turns into permanent forgotten access.
 
-Nếu ngoại lệ cần phê duyệt, sửa số ghế, tenant hoặc thời hạn sau khi được duyệt phải kích hoạt quy tắc duyệt lại tương ứng. Công cụ hỗ trợ và batch job cũng phải đi qua đường cấp quyền có kiểm soát.
+If an exception requires approval, modifying seats, tenant, or duration after approval must trigger corresponding re-approval rules. Support tools and batch jobs must also pass through controlled grant paths.
 
-## 13. Token, cache và quyền đã thay đổi
+## 13. Tokens, Caches, and Changed Entitlements
 
-### 13.1. Chữ ký token không bảo đảm quyền còn mới
+### 13.1. Token Signatures Do Not Guarantee Fresh Entitlements
 
-Một token có chữ ký hợp lệ và claim `plan=TEAM` có thể được phát trước khi tenant bị hạ gói hoặc thu hồi quyền. Chữ ký kiểm chứng nguồn/tính toàn vẹn theo cơ chế token; nó không tự làm claim phản ánh trạng thái hiện tại.
+A token with a valid signature and `plan=TEAM` claim might have been issued before the tenant downgraded or lost access. Signatures verify source/integrity per token mechanisms; they do not make claims reflect current live state.
 
-Nếu dùng quyền lợi trong token hoặc cache, cần xác định:
+If storing entitlements in tokens or caches, define:
 
-- Mức độ cũ được chấp nhận.
-- Thời hạn truy cập không được vượt mốc quyền đã cấp.
-- Cách xử lý sự kiện thay đổi/thu hồi.
-- Có dùng phiên bản quyền để phát hiện token/cache cũ không.
-- Hành động nào cần kiểm tra nguồn có thẩm quyền.
-- Hành vi khi không lấy được trạng thái mới.
+- Acceptable staleness tolerance.
+- Access duration cannot exceed the granted entitlement boundary.
+- How change/revocation events are handled.
+- Whether entitlement versions detect stale tokens/caches.
+- Which actions require checking the authoritative source.
+- Behavior when fresh state cannot be fetched.
 
-Cache được đọc đúng hạn sống vẫn phải xét thời điểm hết hiệu lực của grant. Một entry chưa hết TTL không được tự cho phép dùng tính năng sau `validUntil`.
+Caches read within their TTL must still check the grant's validity end timestamp. An unexpired cache entry must not permit feature usage past `validUntil`.
 
-### 13.2. Thu hồi tức thời là một yêu cầu kiến trúc
+### 13.2. Immediate Revocation Is an Architectural Requirement
 
-Nếu chính sách chấp nhận quyền có thể còn được dùng trong một khoảng ngắn sau thay đổi, phải ghi rõ giới hạn đó và thiết kế cache/token tương ứng.
+If policy tolerates entitlements remaining usable briefly after a change, state that bound explicitly and design caches/tokens accordingly.
 
-Nếu một hành động yêu cầu thu hồi có hiệu lực ngay, chỉ xóa cache theo sự kiện hoặc dùng token ngắn hạn chưa chắc đủ. Cần một điểm kiểm tra/cơ chế nhất quán đáp ứng yêu cầu đó ở nơi quyết định tác động.
+If an action requires immediate revocation effect, event-driven cache invalidation or short-lived tokens alone may not suffice. A consistent check/mechanism meeting that requirement is needed where the effect is decided.
 
-Khi service cấp quyền gặp lỗi, không tự tạo grant mới hoặc kéo dài hạn vì “có thể khách đã trả tiền”. Hệ thống có thể dùng căn cứ đã được kiểm chứng còn hiệu lực trong phạm vi chính sách, từ chối hành động chưa đủ căn cứ hoặc đưa vào trạng thái chờ phù hợp.
+When the entitlement service fails, do not auto-create new grants or extend deadlines assuming “the customer probably paid”. The system may rely on already-verified still-valid bases within policy, reject actions lacking sufficient basis, or enter an appropriate pending state.
 
-### 13.3. Mọi bề mặt phải thực thi cùng chính sách
+### 13.3. Every Surface Must Enforce the Same Policy
 
-Gating trên giao diện chỉ giúp hiển thị đúng. Tính năng trả phí còn có thể được gọi qua:
+UI gating only controls display. Paid features might still be invoked via:
 
-- API công khai hoặc API phiên bản cũ.
-- Tải file qua URL.
-- Tác vụ chạy nền.
-- WebSocket hoặc kết nối lâu dài.
-- Import/export hàng loạt.
-- Job được tạo trước khi thuê bao thay đổi.
-- Công cụ nội bộ và endpoint quản trị.
+- Public APIs or legacy API versions.
+- File downloads via URL.
+- Background tasks.
+- WebSockets or long-lived connections.
+- Bulk imports/exports.
+- Jobs created before the subscription changed.
+- Internal tools and admin endpoints.
 
-Ví dụ, ẩn nút tải báo cáo không đủ nếu URL tải cũ cho phép tiếp tục dùng ngoài chính sách. Cần xác định thời hạn và phạm vi của quyền tải, cũng như việc quyền đó còn hợp lệ sau thay đổi thuê bao hay không.
+For instance, hiding a report download button is insufficient if an old download URL stays usable off-policy. Define lifetime and scope of download rights, plus whether those rights stay valid after subscription changes.
 
-Với kết nối dài, cần quy tắc tái kiểm tra hoặc kết thúc quyền khi thay đổi; kiểm tra duy nhất lúc mở kết nối có thể cho quyền tồn tại lâu hơn dự kiến.
+For long-lived connections, define re-check or termination rules upon changes; checking only at connection handshake allows access to persist longer than intended.
 
-## 14. Những chuỗi lạm dụng thường gặp
+## 14. Common Abuse Sequences
 
-| Chuỗi thao tác | Điểm tin sai | Cách bảo vệ cần có |
+| Action Sequence | Misplaced Trust | Required Protection |
 | --- | --- | --- |
-| Tạo checkout rồi tự gọi callback “success”. | Tin kết quả từ client. | Đối chiếu kết quả có thẩm quyền trước khi cấp grant. |
-| Trả tiền gói rẻ nhưng gửi metadata gói cao. | Tin field lựa chọn thay cho giao dịch đã xác lập. | Ánh xạ catalog, dòng giao dịch và loại quyền phía server. |
-| Dùng hóa đơn tenant A để mở tenant B. | Không ràng buộc người thụ hưởng. | Liên kết giao dịch với tenant và kiểm tra quyền thay đổi. |
-| Phát lại thông báo thanh toán thành công. | Mỗi message lại cộng một kỳ. | Khử trùng message và tác động theo nguồn cấp nghiệp vụ. |
-| Giao sự kiện cũ sau khi đã kết thúc. | Gán trạng thái theo thứ tự nhận. | Xử lý phiên bản/kỳ và trạng thái có thẩm quyền. |
-| Nâng–hạ gói để reset ngân sách. | Quota chỉ là bộ đếm gắn nhãn plan hiện tại. | Sổ sử dụng gắn kỳ; chuyển đổi quyền theo chính sách. |
-| Retry trial nhiều lần để đổi ngày hết hạn. | Mỗi request tự tạo một trial mới. | Claim một lần theo chủ thể/phạm vi và grant ổn định. |
-| Mời người dùng đồng thời. | Mỗi request đều đọc thấy còn một ghế. | Giữ ghế nguyên tử, tính cả phần đang chờ. |
-| Dùng token cũ sau thu hồi. | Tin claim cũ như trạng thái tức thời. | Hợp đồng độ mới và cơ chế kiểm tra/thu hồi phù hợp. |
-| Dùng endpoint cũ hoặc job nền. | Chỉ kiểm tra quyền ở giao diện/API mới. | Cùng chính sách tại các điểm tạo tác động. |
+| Create checkout then call “success” callback yourself. | Trusting client-supplied outcome. | Reconcile authoritative outcome before granting. |
+| Pay for cheap plan while sending high-tier metadata. | Trusting selection field over established transaction. | Server-side mapping of catalog, transaction lines, and grant types. |
+| Use tenant A's invoice to unlock tenant B. | Missing beneficiary binding. | Bind transaction to tenant and check modification authority. |
+| Replay payment succeeded notification. | Adding one period per message. | Deduplicate messages and effects by business grant source. |
+| Deliver stale event after termination. | Assigning state by arrival order. | Handle revisions/periods and authoritative state. |
+| Upgrade–downgrade to reset budget. | Quota as a counter tied to current plan label. | Period-bound usage ledger; policy-based entitlement transitions. |
+| Retry trial repeatedly to shift end date. | Each request creates a new trial. | One-time claim per subject/scope and stable grant. |
+| Invite users concurrently. | Every request reads one remaining seat. | Atomic seat reservation, including pending holds. |
+| Use old token after revocation. | Treating stale claims as live state. | Freshness contracts and suitable check/revocation mechanisms. |
+| Use legacy endpoint or background job. | Checking entitlements only in new UI/API. | Same policy at all effect-producing points. |
 
-Các trường hợp này không nhất thiết cần payload bất thường. Nhiều chuỗi chỉ dùng request hợp lệ, nhưng theo thứ tự hoặc quan hệ dữ liệu mà thiết kế chưa bảo vệ.
+These cases do not require malformed payloads. Many sequences use strictly valid requests in an order or data relationship the design failed to guard.
 
-## 15. Kiểm thử theo vòng đời và tác động
+## 15. Testing by Lifecycle and Effects
 
-Không chỉ kiểm tra endpoint trả về thành công hay từ chối. Cần quan sát grant, kỳ quyền lợi, membership, số ghế, usage, job và sự kiện liên quan.
+Do not only check whether endpoints return success or denial. Observe grants, entitlement periods, memberships, seat counts, usage, jobs, and related events.
 
-### 15.1. Ma trận kiểm thử cốt lõi
+### 15.1. Core Test Matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to Prove |
 | --- | --- |
-| Người không có quyền billing đổi gói. | Không thay đổi thuê bao, không tạo giao dịch hoặc grant ngoài quyền. |
-| Billing admin của A dùng ID thuê bao B. | Không thao tác được thuê bao của B. |
-| Tenant có gói trả phí nhưng actor không được đọc báo cáo. | Quyền tính năng không vượt qua phân quyền dữ liệu. |
-| Client gửi giá, hạn hoặc số ghế tùy ý. | Không điều khiển được dữ kiện server quản lý. |
-| Checkout chưa thanh toán nhưng URL báo thành công. | Chưa có quyền trả phí ngoài chính sách. |
-| Webhook hợp lệ nhưng không khớp giao dịch. | Không cấp quyền sai tenant/gói/kỳ. |
-| Cùng sự kiện được giao nhiều lần. | Không tăng thời gian, số ghế hoặc quota nhiều lần. |
-| Hai sự kiện khác ID cùng mô tả một căn cứ cấp. | Không tạo hai tác động nghiệp vụ cho cùng căn cứ. |
-| Lỗi giữa ghi căn cứ và tạo grant. | Retry/rollback không làm mất hoặc nhân quyền. |
-| Sự kiện cũ đến sau thu hồi/kết thúc. | Không tự khôi phục quyền hiện tại sai chính sách. |
-| Hủy cuối kỳ. | Dùng được đến ranh giới đã định; không tự có kỳ sau. |
-| Gia hạn thất bại và retry lặp. | Không kéo dài ân hạn vô hạn. |
-| Nâng gói sau khi đã dùng quota. | Phần đã dùng được xử lý theo chính sách, không tự reset. |
-| Hạ gói khi ghế đang dùng vượt mức mới. | Thực hiện đúng quy tắc chuyển tiếp, không rơi vào trạng thái vô định. |
-| Hai lời mời tranh ghế cuối. | Tổng ghế hoạt động và đang giữ không vượt mức hiệu lực. |
-| Chấp nhận lời mời cạnh tranh với hết hạn. | Chỉ một chuyển đổi hợp lệ; không vừa dùng vừa trả ghế. |
-| Trial đồng thời hoặc sau đổi tài khoản liên kết. | Không vượt quyền dùng thử theo chủ thể mà hệ thống kiểm chứng. |
-| Cache/token còn cũ sau thay đổi quyền. | Độ trễ hiệu lực đúng hợp đồng đã công bố. |
-| Retry job sang kỳ kế tiếp. | Không nhân job hoặc chuyển ngân sách của cùng operation sai quy tắc. |
-| Gọi API cũ, worker hoặc kết nối dài. | Không tạo đường né gating dịch vụ. |
+| Non-billing user changes plan. | No subscription change, transaction, or unauthorized grant created. |
+| Tenant A billing admin uses tenant B's subscription ID. | Cannot mutate B's subscription. |
+| Tenant has paid plan but actor lacks permission to read report. | Feature entitlement does not bypass data authorization. |
+| Client sends arbitrary price, expiry, or seat count. | Cannot control server-managed facts. |
+| Unpaid checkout with return URL claiming success. | No paid entitlement granted off-policy. |
+| Valid webhook not matching transaction. | No grant for wrong tenant/plan/period. |
+| Same event delivered multiple times. | Does not multiply duration, seats, or quota. |
+| Two events with different IDs describing one grant basis. | Does not create two business effects for the same basis. |
+| Crash between writing basis and creating grant. | Retry/rollback neither loses nor duplicates entitlement. |
+| Stale event arrives after revocation/termination. | Does not wrongly restore current entitlement. |
+| Cancel at period end. | Usable until defined boundary; no auto-created next period. |
+| Renewal fails and retries repeat. | Does not extend grace period infinitely. |
+| Upgrade after consuming quota. | Consumed portion handled per policy, not auto-reset. |
+| Downgrade when active seats exceed new limit. | Follows defined transition rules; no undefined state. |
+| Two invitations contend for the last seat. | Active plus reserved seats do not exceed effective limit. |
+| Invitation acceptance contends with expiration. | Only one valid transition; never both consume and refund seat. |
+| Concurrent trial or after changing linked account. | Cannot exceed trial entitlement per server-verifiable subject. |
+| Stale cache/token after entitlement change. | Effective staleness obeys published contract. |
+| Retry job into the next period. | Does not duplicate jobs or shift the same operation's budget wrongly. |
+| Call legacy API, worker, or long-lived connection. | No bypasses around service gating. |
 
-### 15.2. Kiểm thử ranh giới thời gian
+### 15.2. Testing Time Boundaries
 
-Dùng nguồn thời gian điều khiển được trong bộ kiểm thử để xét:
+Use a controllable clock in the test suite to verify:
 
 ```text
-ngay trước validFrom
-đúng tại validFrom
-ngay trước validUntil
-đúng tại validUntil
-ngay sau graceEnd
+just before validFrom
+exactly at validFrom
+just before validUntil
+exactly at validUntil
+just after graceEnd
 ```
 
-Nếu quy tắc dùng khoảng nửa mở, tại `validUntil` quyền đã kết thúc. Kiểm thử cũng cần bao gồm tháng có độ dài khác nhau, lịch theo múi giờ của sản phẩm và thanh toán đến muộn. Không chờ ngày thật để xác nhận các hành vi này.
+If rules use half-open intervals, at `validUntil` entitlement has ended. Tests should also cover varying month lengths, product time zones, and late payments. Do not wait for real wall-clock days to confirm these behaviors.
 
-### 15.3. Kiểm thử đồng thời và khôi phục
+### 15.3. Concurrency and Recovery Testing
 
-Đồng bộ hai luồng để cùng tranh một ghế hoặc một phần quota. Xác nhận dữ liệu sau commit vẫn giữ bất biến; mock repository không chứng minh được tính đúng của khóa, constraint và isolation.
+Synchronize two threads to contend for the same seat or quota portion. Verify post-commit data preserves invariants; mock repositories do not prove correctness of locks, constraints, and isolation.
 
-Mô phỏng tiến trình dừng sau khi nhận kết quả thanh toán nhưng trước khi cập nhật grant. Sau retry hoặc đối soát, hệ thống cần hội tụ về quyền đúng mà không cấp lặp.
+Simulate process crashes after receiving payment outcomes but before updating grants. After retry or reconciliation, the system must converge on the right entitlement without duplicate grants.
 
-Các kiểm thử phải phân biệt “chưa đủ căn cứ cấp quyền” với “thao tác thanh toán chắc chắn thất bại”. Timeout có thể để kết quả chưa rõ; không tự tạo giao dịch mới hoặc quyền mới để che lấp sự không chắc chắn đó.
+Tests must distinguish “insufficient basis to grant” from “payment operation definitively failed”. Timeouts can leave outcomes unknown; never auto-create new transactions or new entitlements to mask that uncertainty.
 
-## 16. Dấu vết và đối soát quyền lợi
+## 16. Audit Trail and Entitlement Reconciliation
 
-Một quyết định truy cập quan trọng nên giải thích được bằng:
+A critical access decision should be explainable via:
 
 ```text
 actorId, tenantId, action, resourceId
@@ -656,43 +656,43 @@ decision, reasonCode, serverTimestamp
 operationId, correlationId
 ```
 
-Không nhất thiết ghi toàn bộ danh sách này cho mọi request; lựa chọn theo nhu cầu kiểm toán, chi phí và mức nhạy cảm. Tránh ghi thông tin thanh toán hoặc token không cần thiết.
+Logging the entire list for every request is not always necessary; choose based on audit needs, cost, and sensitivity. Avoid logging unnecessary payment details or tokens.
 
-Đối soát định kỳ hoặc khi có bất thường có thể tìm:
+Periodic or anomaly-triggered reconciliation can look for:
 
-- Căn cứ thanh toán/hợp đồng đã hợp lệ nhưng chưa có grant tương ứng.
-- Grant không còn căn cứ được chấp nhận.
-- Grant trùng nguồn làm nhân quota.
-- Quyền đã hết hạn nhưng điểm thực thi vẫn cho phép.
-- Ghế hoặc ngân sách lệch với sổ thao tác.
-- Thay đổi thương mại đã ghi nhận nhưng projection quyền chưa cập nhật.
+- Valid payment/contract bases missing corresponding grants.
+- Grants lacking an accepted basis.
+- Duplicate grants from the same source multiplying quota.
+- Expired entitlements still allowed by enforcement points.
+- Seats or budgets diverging from operation ledgers.
+- Recorded commercial changes not yet reflected in entitlement projections.
 
-Đối soát phải dựa vào chính sách hiệu lực và nguồn có thẩm quyền, không chỉ so một nhãn `ACTIVE` giữa hai hệ thống. Nó hỗ trợ phát hiện và sửa chênh lệch; không thay thế kiểm tra trực tiếp tại thời điểm chấp nhận hành động.
+Reconciliation must rely on validity policies and authoritative sources, not merely comparing an `ACTIVE` label between two systems. It supports detecting and repairing discrepancies; it does not replace live checks when accepting actions.
 
-## 17. Bài tập áp dụng
+## 17. Applied Exercise
 
-Một ứng dụng có các cột `plan`, `isPremium`, `expiresAt` và `memberCount`. Handler thanh toán luôn cộng 30 ngày vào `expiresAt`. Hủy gói chỉ ẩn nút nâng cấp. Lời mời chỉ kiểm tra `memberCount < seatLimit` trước khi gửi email. Mỗi lần nâng gói đặt lại số lượt đã dùng về 0.
+An application has columns `plan`, `isPremium`, `expiresAt`, and `memberCount`. The payment handler always adds 30 days to `expiresAt`. Canceling a plan only hides the upgrade button. Invitations only check `memberCount < seatLimit` before sending email. Every upgrade resets used calls to 0.
 
-Hãy thiết kế lại trên giấy:
+Redesign on paper:
 
-1. Xác định dữ liệu nào là thỏa thuận thuê bao, dữ liệu nào là căn cứ thanh toán và dữ liệu nào biểu diễn quyền lợi.
-2. Viết ba bất biến cho thời hạn, số ghế và quota.
-3. Định nghĩa khóa nghiệp vụ ngăn cấp lặp từ cùng dòng giao dịch.
-4. Mô tả hủy cuối kỳ khác hủy ngay như thế nào.
-5. Xử lý hai lời mời tranh một ghế còn lại.
-6. Quyết định phần quota đã dùng được chuyển thế nào khi nâng gói.
-7. Viết một kiểm thử webhook đến muộn và một kiểm thử token chứa quyền cũ.
+1. Identify which data represents the subscription agreement, payment basis, and entitlements.
+2. Write three invariants for duration, seat counts, and quotas.
+3. Define a business key preventing duplicate grants from the same transaction line.
+4. Describe how cancel at period end differs from immediate cancellation.
+5. Handle two invitations contending for one remaining seat.
+6. Decide how consumed quota transfers during an upgrade.
+7. Write one test for late webhooks and one test for tokens holding stale entitlements.
 
-Dấu hiệu thiết kế đã rõ:
+Signs of a clear design:
 
-- Có thể trả lời “vì sao tenant này có quyền dùng tính năng vào thời điểm này”.
-- Không dựa vào body, màn hình thanh toán hoặc một cờ premium đơn lẻ làm bằng chứng.
-- Retry không tự nhân thời gian, ngân sách hoặc ghế.
-- Các đường tạo tác động đều kiểm tra đúng quyền và phạm vi.
-- Thay đổi quyền có thời điểm hiệu lực và cách xử lý dữ liệu cũ được xác định.
+- Can answer “why is this tenant entitled to use this feature at this moment?”.
+- Does not rely on request bodies, checkout screens, or a single premium flag as proof.
+- Retries do not multiply duration, budget, or seats.
+- All effect-producing paths check proper permissions and scope.
+- Entitlement changes have defined effective timestamps and stale-data handling.
 
-## 18. Những điểm cần ghi nhớ
+## 18. Key Takeaways
 
-Thuê bao là thỏa thuận; thanh toán là một căn cứ; quyền lợi là phạm vi dịch vụ được cấp; phân quyền quyết định actor được thao tác gì trên dữ liệu cụ thể. Giữ bốn khái niệm này rõ ràng giúp tránh mở quyền sai chỉ vì một trạng thái hoặc thông điệp thuận tiện.
+A subscription is an agreement; payment is a basis; an entitlement is the granted service scope; authorization decides what an actor can do on specific data. Keeping these four concepts distinct prevents misgranting access merely because of a convenient status or message.
 
-Bảo vệ tài sản thuê bao cần nối đúng **nguồn cấp, chủ thể thụ hưởng, tính năng, thời hạn và giới hạn sử dụng**. Các bước gia hạn, đổi gói, trial, mời thành viên và xử lý nền phải bảo toàn mối nối đó khi có request trùng, sự kiện đến muộn và xử lý đồng thời.
+Protecting subscription assets requires tightly linking **grant source, beneficiary, features, validity window, and usage limits**. Renewals, plan changes, trials, member invitations, and background processing must preserve that link across duplicate requests, late events, and concurrent processing.

@@ -1,61 +1,61 @@
-# Thực hành kiểm tra phép quay cây, xóa bảng băm và mở rộng mảng động
+# Practice Verifying Tree Rotations, Hash Table Deletions, and Dynamic Array Resizing
 
-Kiểm chứng cấu trúc dữ liệu không chỉ là gọi thao tác rồi xem kết quả có vẻ đúng. Một thao tác có thể trả về giá trị mong đợi nhưng vẫn làm hỏng liên kết nội bộ, thứ tự khóa hoặc metadata dùng cho thao tác tiếp theo. Cách kiểm tra đáng tin cậy là xác định **bất biến**, tạo ca kiểm thử nhắm vào ranh giới dễ sai, rồi đối chiếu kết quả với một mô hình tham chiếu đơn giản.
+Verifying data structures goes beyond calling an operation and seeing if the result looks right. An operation can return the expected value while still corrupting internal links, key ordering, or metadata needed for subsequent calls. A reliable approach is defining **invariants**, crafting test cases targeting error-prone boundaries, and comparing outcomes against a simple reference model.
 
-Bài này thực hành ba tình huống thường gặp trong cấu trúc dữ liệu: **phép quay cây AVL**, **xóa phần tử khỏi bảng băm**, và **mở rộng mảng động**. Với cây, ta kiểm tra quan hệ BST, chiều cao và hệ số cân bằng sau các trường hợp LL, RR, LR, RL. Với bảng băm, ta kiểm tra collision chain, tombstone và khả năng tìm phần tử nằm sau một ô đã xóa. Với mảng động, ta kiểm tra size/capacity, sao chép khi tăng dung lượng và chi phí khấu hao của append. Các ví dụ dùng Python để minh họa; trọng tâm là thiết kế kiểm thử và những bất biến cần giữ.
+This lesson practices three classic data structure scenarios: **AVL tree rotations**, **hash table deletion**, and **dynamic array resizing**. For trees, we check BST order, heights, and balance factors across LL, RR, LR, and RL cases. For hash tables, we verify collision chains, tombstones, and lookup reachability past deleted slots. For dynamic arrays, we check size/capacity, copying on expansion, and the amortized cost of `append`. Examples use Python for illustration; the focus is test design and invariants to preserve.
 
-## 1. Mục tiêu thực hành và cách tiếp cận
+## 1. Practice Goals and Approach
 
-Ba cấu trúc trong bài có điểm chung: thao tác cục bộ phải bảo toàn quan hệ toàn cục.
+All three structures share a core theme: local mutations must preserve global relationships.
 
-- Phép quay cây thay đổi liên kết giữa một số node nhưng phải giữ thứ tự BST và cập nhật chiều cao đúng.
-- Xóa bảng băm làm một vị trí trở thành trống hoặc tombstone nhưng không được khiến lookup bỏ sót khóa phía sau.
-- Mảng động thay vùng lưu trữ khi capacity đầy nhưng phải giữ nguyên thứ tự và giá trị của mọi phần tử đang tồn tại.
+- Tree rotations rearrange links among a few nodes while preserving BST order and updating heights accurately.
+- Hash table deletion turns a slot empty or into a tombstone without causing lookups to miss keys stored further down.
+- Dynamic array resizing swaps backing storage when full while preserving the order and values of all existing elements.
 
-Một bài kiểm thử tốt trả lời được bốn câu hỏi:
-1. Trạng thái ban đầu nào được tạo?
-2. Thao tác nào được gọi?
-3. Kết quả quan sát được là gì?
-4. Bất biến nào được kiểm tra ngay sau thao tác?
+A good test answers four questions:
+1. What initial state is constructed?
+2. Which operation is invoked?
+3. What outcome is observed?
+4. Which invariants are checked immediately afterward?
 
-Đừng chỉ kiểm tra kết quả cuối của một chuỗi dài. Hãy kiểm tra sau từng bước để xác định chính xác thao tác nào làm sai cấu trúc.
+Do not check only the final outcome of a long sequence. Check after every step to pinpoint which exact operation corrupted the structure.
 
-## 2. Phân biệt kiểm thử kết quả và kiểm thử bất biến
+## 2. Example-Based Testing vs. Invariant Testing
 
-**Kiểm thử kết quả (example-based test)** kiểm tra đầu ra của một tình huống cụ thể. Ví dụ, chèn 30, 20, 10 vào AVL phải cho root 20 sau phép quay phải.
+**Example-based testing** checks the output for a specific scenario. For instance, inserting 30, 20, 10 into an AVL tree must yield root 20 after a right rotation.
 
-**Kiểm thử bất biến (invariant test)** kiểm tra cấu trúc nội bộ luôn thỏa các điều kiện cần thiết. Ví dụ:
-- Inorder traversal của BST tăng nghiêm ngặt nếu không cho phép khóa trùng.
-- Chiều cao node bằng 1 cộng chiều cao lớn nhất của hai cây con.
-- Hệ số cân bằng AVL nằm trong [-1,1].
-- Bảng băm không làm lookup dừng sai tại tombstone.
-- Mảng động luôn có 0 <= size <= capacity.
+**Invariant testing** checks that internal structure always satisfies required conditions. For example:
+- Inorder traversal of a BST strictly increases if duplicate keys are disallowed.
+- Each node's height equals 1 plus the maximum height of its two subtrees.
+- AVL balance factors stay within `[-1, 1]`.
+- Hash tables never halt lookup prematurely at a tombstone.
+- Dynamic arrays always satisfy `0 <= size <= capacity`.
 
-Hai kiểu kiểm thử bổ sung cho nhau. Đầu ra có thể đúng trong một ca đơn giản dù invariant đã hỏng và lỗi chỉ xuất hiện ở thao tác sau.
+Both styles complement each other. Outputs can look right in a simple case even when an invariant is already broken and will only fail on a later operation.
 
-## 3. Phép quay cây AVL: bất biến cần giữ
+## 3. AVL Tree Rotations: Invariants to Preserve
 
-AVL là cây tìm kiếm nhị phân tự cân bằng. Với mỗi node:
+An AVL tree is a self-balancing binary search tree. For every node:
 
 \[
 balance(node)=height(left)-height(right).
 \]
 
-Một cây AVL hợp lệ phải giữ:
+A valid AVL tree must satisfy:
 
-1. Mọi khóa ở cây con trái nhỏ hơn khóa node.
-2. Mọi khóa ở cây con phải lớn hơn khóa node (giả sử khóa duy nhất).
-3. Chiều cao node bằng 1 + max(height(left), height(right)).
-4. |balance(node)| <= 1 tại mọi node.
-5. Mỗi node có đúng liên kết tới các cây con của nó; không tạo chu trình hoặc làm mất node.
+1. Every key in the left subtree is smaller than the node's key.
+2. Every key in the right subtree is larger than the node's key (assuming unique keys).
+3. Node height equals `1 + max(height(left), height(right))`.
+4. `|balance(node)| <= 1` at every node.
+5. Every node links cleanly to its subtrees with no cycles or dropped nodes.
 
-Phép quay thay đổi hình dạng cây nhưng không thay đổi thứ tự inorder. Đây là oracle quan trọng: nếu tập khóa trước và sau quay khác nhau hoặc inorder không còn tăng, phép quay đã sai.
+Rotations alter tree shape without changing inorder traversal. This gives a vital oracle: if the key set before and after rotation differs, or inorder is no longer sorted, the rotation is wrong.
 
-## 4. Bốn trường hợp mất cân bằng LL, RR, LR và RL
+## 4. Four Imbalance Cases: LL, RR, LR, and RL
 
-Sau insert hoặc delete, một node có thể mất cân bằng. Bốn trường hợp cơ bản:
+After insertion or deletion, a node may lose balance. Four basic cases exist:
 
-**LL — Left-Left:** node lệch trái và cây con trái cũng nặng trái. Sửa bằng một phép quay phải.
+**LL — Left-Left:** node leans left and its left child is also left-heavy. Fixed with one right rotation.
 
 ~~~text
         z                 y
@@ -65,7 +65,7 @@ Sau insert hoặc delete, một node có thể mất cân bằng. Bốn trườn
     x
 ~~~
 
-**RR — Right-Right:** node lệch phải và cây con phải cũng nặng phải. Sửa bằng một phép quay trái.
+**RR — Right-Right:** node leans right and its right child is also right-heavy. Fixed with one left rotation.
 
 ~~~text
     z                       y
@@ -75,7 +75,7 @@ Sau insert hoặc delete, một node có thể mất cân bằng. Bốn trườn
         x
 ~~~
 
-**LR — Left-Right:** node lệch trái nhưng cây con trái nặng phải. Quay trái tại con trái, rồi quay phải tại node.
+**LR — Left-Right:** node leans left while its left child is right-heavy. Rotate left at the left child, then rotate right at the node.
 
 ~~~text
         z                  z                 x
@@ -85,7 +85,7 @@ Sau insert hoặc delete, một node có thể mất cân bằng. Bốn trườn
         x              y
 ~~~
 
-**RL — Right-Left:** node lệch phải nhưng cây con phải nặng trái. Quay phải tại con phải, rồi quay trái tại node.
+**RL — Right-Left:** node leans right while its right child is left-heavy. Rotate right at the right child, then rotate left at the node.
 
 ~~~text
     z                    z                       x
@@ -95,11 +95,11 @@ Sau insert hoặc delete, một node có thể mất cân bằng. Bốn trườn
     x                        y
 ~~~
 
-Bộ kiểm thử tối thiểu phải có cả bốn trường hợp. Chỉ kiểm tra LL và RR sẽ bỏ sót lỗi trong logic quay kép.
+A minimal test suite must include all four cases. Testing only LL and RR misses bugs in double-rotation logic.
 
-## 5. Cài đặt quay phải và quay trái
+## 5. Implementing Right and Left Rotations
 
-Khi quay phải tại node y, con trái x trở thành root mới của cây con. Cây con phải của x chuyển thành cây con trái của y. Thứ tự cập nhật chiều cao rất quan trọng: cập nhật node cũ trước, root mới sau.
+When rotating right at node `y`, left child `x` becomes the new subtree root. `x`'s right subtree becomes `y`'s left subtree. Height update order is critical: update the old node first, then the new root.
 
 ~~~python
 class Node:
@@ -146,9 +146,9 @@ def rotate_left(x):
     return y
 ~~~
 
-Nếu cập nhật chiều cao theo thứ tự ngược, root mới có thể đọc chiều cao cũ của node con và lưu metadata sai. Nếu quên gắn lại root trả về từ rotate vào cha hoặc root toàn cây, phần cây đã quay có thể bị tách khỏi cấu trúc.
+Updating heights in reverse order causes the new root to read stale child heights and store corrupt metadata. Forgetting to reattach the root returned from `rotate` into the parent or tree root detaches the rotated subtree.
 
-Hàm cân bằng dưới đây áp dụng quay đơn hoặc quay kép sau khi chèn. Nó minh họa cách nối các phép quay với thao tác cập nhật đường đi; khi xóa, cũng cần gọi rebalance từ node cha của vị trí bị xóa lên root.
+The rebalancing helper below applies single or double rotations after insertion. It shows how rotations connect to path updates; on deletion, you must similarly invoke `rebalance` from the deleted position's parent up to the root.
 
 ~~~python
 def balance_factor(node):
@@ -182,33 +182,33 @@ def insert_avl(root, key):
     elif key > root.key:
         root.right = insert_avl(root.right, key)
     else:
-        return root  # Quy ước bỏ qua khóa trùng.
+        return root  # Convention: ignore duplicate keys.
     return rebalance(root)
 ~~~
 
-## 6. Kiểm tra bốn phép quay bằng các ca nhỏ
+## 6. Testing All Four Rotations with Small Cases
 
-Các chuỗi insert sau thường tạo ra bốn trường hợp:
+The following insertion sequences trigger all four cases:
 
-| Trường hợp | Thứ tự chèn | Root sau cân bằng |
+| Case | Insertion Order | Root After Rebalance |
 | --- | --- | ---: |
 | LL | 30, 20, 10 | 20 |
 | RR | 10, 20, 30 | 20 |
 | LR | 30, 10, 20 | 20 |
 | RL | 10, 30, 20 | 20 |
 
-Với mỗi trường hợp, kiểm tra:
-- Root có khóa 20.
-- Inorder traversal là [10, 20, 30].
-- Mỗi node có height đúng.
-- Mọi balance factor nằm trong [-1,1].
-- Số node vẫn bằng 3.
+For each case, verify:
+- Root has key 20.
+- Inorder traversal is `[10, 20, 30]`.
+- Every node has the right height.
+- All balance factors sit within `[-1, 1]`.
+- Node count remains 3.
 
-Ví dụ, nếu inorder vẫn đúng nhưng height của node 20 là 1 thay vì 2, phép quay có thể nhìn đúng nhưng thao tác cân bằng tiếp theo sẽ dùng metadata sai.
+For instance, if inorder looks right yet node 20 has height 1 instead of 2, the rotation looks visually fine while later rebalance operations will use stale metadata.
 
-## 7. Hàm kiểm tra invariant AVL
+## 7. AVL Invariant Checker Function
 
-Hàm kiểm tra nên tính lại chiều cao từ các node thay vì tin vào trường height đang lưu. Nếu chỉ kiểm tra balance factor bằng metadata có sẵn, cùng một lỗi cập nhật height có thể khiến cả implementation lẫn test cùng tin vào giá trị sai.
+The checker should recompute heights from child nodes rather than trusting stored `height` fields. Checking balance factors using stored metadata means a single height-update bug can fool both implementation and test.
 
 ~~~python
 def validate_avl(root):
@@ -244,9 +244,9 @@ def validate_avl(root):
     return height_value, ordered_keys
 ~~~
 
-Trong cây có parent pointer, cần kiểm tra thêm quan hệ parent-child hai chiều. Nếu implementation cho phép khóa trùng, thay điều kiện lower/upper bằng quy ước duplicate cụ thể, chẳng hạn đẩy khóa bằng nhau sang một phía hoặc lưu count trong node.
+In trees with parent pointers, also verify bidirectional parent-child links. If the implementation allows duplicate keys, replace lower/upper conditions with the concrete duplicate rule, such as pushing equal keys to one side or storing a count per node.
 
-Có thể chạy bốn chuỗi chèn trong cùng một test. Hàm validator tính lại chiều cao từ cấu trúc và kiểm tra metadata đã lưu:
+All four insertion cases can run in one test. The validator recomputes heights from structure and checks stored metadata:
 
 ~~~python
 rotation_cases = [
@@ -267,103 +267,103 @@ for sequence in rotation_cases:
     assert actual_height == 2
 ~~~
 
-## 8. Kiểm thử xóa trong AVL
+## 8. Testing Deletion in AVL Trees
 
-Xóa node có thể làm chiều cao của một hoặc nhiều tổ tiên giảm, vì vậy cần đi ngược từ vị trí xóa lên root và cân bằng lại mọi node bị ảnh hưởng.
+Deleting a node can decrease heights along multiple ancestors, requiring a walk back up to the root to rebalance every affected node.
 
-Các ca nên có:
-- Xóa lá.
-- Xóa node chỉ có một con.
-- Xóa node có hai con.
-- Xóa root.
-- Xóa khóa không tồn tại.
-- Xóa liên tiếp nhiều khóa khiến cây mất cân bằng ở nhiều mức.
-- Xóa làm xuất hiện trường hợp LL, RR, LR hoặc RL.
+Cases to cover:
+- Deleting a leaf.
+- Deleting a node with one child.
+- Deleting a node with two children.
+- Deleting the root.
+- Deleting a missing key.
+- Deleting multiple keys consecutively to trigger multi-level rebalancing.
+- Deletions triggering LL, RR, LR, or RL rotations.
 
-Sau mỗi lần xóa, so sánh inorder với một tập tham chiếu đã xóa cùng khóa. Đồng thời chạy validate_avl. Một ca xóa root đơn giản không đủ để chứng minh logic rebalance nhiều tổ tiên đúng.
+After each deletion, compare inorder against a reference set with the same keys removed, and run `validate_avl`. Deleting only the root in a tiny tree does not prove multi-ancestor rebalancing works.
 
-## 9. Bảng băm: hai cách xử lý collision phổ biến
+## 9. Hash Tables: Two Common Collision Strategies
 
-Collision xảy ra khi nhiều khóa ánh xạ tới cùng bucket hoặc cùng vị trí probe.
+Collisions occur when multiple keys map to the same bucket or initial probe slot.
 
-Hai cách phổ biến:
+Two common strategies:
 
 **Separate chaining**
-- Mỗi bucket chứa một danh sách hoặc cấu trúc con.
-- Các khóa cùng bucket nằm trong cùng chain.
-- Xóa một entry khỏi chain không làm thay đổi đường tìm kiếm của bucket khác.
+- Each bucket holds a list or substructure.
+- Keys hashing to the same bucket sit in the same chain.
+- Deleting an entry from one chain does not alter lookup paths for other buckets.
 
 **Open addressing**
-- Mọi entry nằm trực tiếp trong mảng slot.
-- Khi slot ban đầu bị chiếm, lookup thử các vị trí tiếp theo theo probe sequence.
-- Xóa phải bảo toàn khả năng tìm các khóa đã được đặt phía sau slot đó.
+- All entries reside directly in the slot array.
+- When the initial slot is taken, lookup probes subsequent slots along a probe sequence.
+- Deletion must preserve reachability for keys placed later along that probe sequence.
 
-Không được dùng cùng một quy tắc xóa cho cả hai loại. Với chaining, có thể gỡ node khỏi chain. Với open addressing, xóa slot thành EMPTY có thể làm lookup dừng quá sớm.
+Never apply the same deletion rule to both types. With chaining, unlinking a node is safe. With open addressing, resetting a slot to `EMPTY` can stop lookups too early.
 
-## 10. Xóa trong separate chaining
+## 10. Deletion in Separate Chaining
 
-Với chaining, lookup tính bucket rồi duyệt chain để tìm khóa. Xóa cần tìm entry trong chain và bỏ liên kết tới node đó.
+With chaining, lookup computes the bucket and traverses its chain to find the key. Deletion locates the entry in the chain and unlinks that node.
 
-Các ca kiểm thử:
-- Xóa node đầu chain.
-- Xóa node giữa chain.
-- Xóa node cuối chain.
-- Xóa khóa duy nhất trong bucket.
-- Xóa khóa không tồn tại.
-- Nhiều khóa có cùng hash.
-- Xóa một khóa rồi xác nhận các khóa còn lại trong chain vẫn tìm được.
+Test cases:
+- Deleting the head node of a chain.
+- Deleting a middle node of a chain.
+- Deleting the tail node of a chain.
+- Deleting the sole key in a bucket.
+- Deleting a missing key.
+- Multiple keys with the exact same hash.
+- Deleting one key and confirming remaining keys in the chain stay reachable.
 
-Nếu chain là linked list đơn, xóa cần giữ con trỏ previous/current. Xóa node đầu phải cập nhật head; nếu quên, node đầu cũ vẫn là điểm bắt đầu và entry bị xóa có thể vẫn xuất hiện.
+If chains are singly linked lists, deletion must track `previous`/`current`. Deleting the head must update the bucket head; forgetting leaves the old head reachable and the deleted entry seemingly present.
 
-## 11. Xóa trong open addressing: vì sao cần tombstone?
+## 11. Deletion in Open Addressing: Why Tombstones Are Needed
 
-Trong linear probing, lookup bắt đầu ở vị trí hash(key) rồi đi lần lượt cho tới khi:
-- Tìm thấy key: trả kết quả.
-- Gặp slot EMPTY chưa từng được dùng: có thể kết luận key không tồn tại.
-- Gặp slot DELETED/tombstone: tiếp tục probe, vì key cần tìm có thể nằm phía sau.
+In linear probing, lookup starts at `hash(key)` and steps sequentially until:
+- Finding the key: return the result.
+- Hitting an `EMPTY` slot never used: conclude the key does not exist.
+- Hitting a `DELETED`/tombstone slot: continue probing, since the key may sit further ahead.
 
-Giả sử các khóa A, B, C cùng probe qua các slot 2, 3, 4:
+Suppose keys A, B, and C probe across slots 2, 3, and 4:
 
 ~~~text
-Trước xóa:
+Before deletion:
 slot:   0  1  2  3  4  5
         .  .  A  B  C  .
 
-Xóa B:
+Delete B:
 slot:   0  1  2  X  4  5
         .  .  A  DEL C  .
 
 Lookup C:
-bắt đầu ở 2 -> A -> DEL -> C
+starts at 2 -> A -> DEL -> C
 ~~~
 
-Nếu đổi slot 3 thành EMPTY, lookup C sẽ dừng ở slot 3 và trả “không có”, dù C vẫn ở slot 4. Tombstone ghi nhận rằng probe chain đã đi qua vị trí này và lookup phải tiếp tục.
+Turning slot 3 into `EMPTY` would stop C's lookup at slot 3 and report "not found" even though C sits at slot 4. A tombstone marks that the probe chain passed through this slot so lookups continue.
 
-## 12. Lookup và insert phải hiểu tombstone đúng cách
+## 12. Lookup and Insert Must Handle Tombstones Correctly
 
-Quy tắc lookup:
-- EMPTY: dừng, key không tồn tại.
-- DELETED: tiếp tục.
-- OCCUPIED với key trùng: tìm thấy.
-- OCCUPIED với key khác: tiếp tục probe.
+Lookup rules:
+- `EMPTY`: stop, key absent.
+- `DELETED`: keep probing.
+- `OCCUPIED` with matching key: found.
+- `OCCUPIED` with different key: keep probing.
 
-Quy tắc insert tinh tế hơn:
-- Có thể nhớ tombstone đầu tiên để tái sử dụng.
-- Nhưng phải tiếp tục probe cho đến khi gặp EMPTY hoặc tìm thấy chính key đó.
-- Nếu dừng ngay ở tombstone và chèn duplicate, cùng một key có thể xuất hiện hai lần ở phía sau.
+Insertion rules are subtler:
+- Remember the first tombstone encountered for reuse.
+- Still keep probing until hitting `EMPTY` or finding that exact key.
+- Stopping at the first tombstone and inserting immediately can create duplicate entries if the same key sits further down.
 
-Ví dụ:
+Example:
 ~~~text
 slot 2: key K
 slot 3: DELETED
-slot 4: key K? (nếu logic trước đó đã tạo duplicate)
+slot 4: key K? (if prior logic allowed duplicates)
 ~~~
 
-Một implementation đúng khi insert K phải tiếp tục tìm và phát hiện K ở slot 4 trước khi dùng tombstone ở slot 3.
+A correct `insert(K)` must keep probing and find `K` at slot 4 before reusing the tombstone at slot 3.
 
-## 13. Ví dụ bảng băm linear probing có tombstone
+## 13. Example: Linear-Probing Map with Tombstones
 
-Đoạn mã sau minh họa bảng băm cố định kích thước, dùng linear probing. Nó không tự resize; mục đích là làm rõ semantics EMPTY và DELETED.
+The following code illustrates a fixed-capacity hash map using linear probing. It does not auto-resize; its goal is clarifying `EMPTY` and `DELETED` semantics.
 
 ~~~python
 _EMPTY = object()
@@ -439,11 +439,11 @@ class LinearProbingMap:
         return self._size
 ~~~
 
-Trong implementation production, cần resize hoặc rehash khi load factor hiệu dụng cao. Load factor hiệu dụng có thể tính cả tombstone: (size + tombstones) / capacity. Rehash tạo bảng mới chỉ chứa entry còn sống, loại tombstone và khôi phục probe chain gọn hơn.
+In production implementations, resize or rehash when effective load factor gets high. Effective load factor can include tombstones: `(size + tombstones) / capacity`. Rehashing allocates a fresh table holding only live entries, clearing tombstones and shortening probe chains.
 
-## 14. Ca kiểm thử cho xóa bảng băm
+## 14. Test Cases for Hash Table Deletion
 
-Với capacity 8, các khóa số nguyên 0 và 8 có cùng vị trí bắt đầu theo phép hash modulo 8 trong Python thông thường cho số nguyên không âm.
+With capacity 8, integer keys 0 and 8 share the same starting bucket under modulo 8 in standard Python hashing for non-negative integers.
 
 ~~~python
 table = LinearProbingMap(capacity=8)
@@ -463,94 +463,94 @@ assert table.get(16) == "sixteen"
 assert len(table) == 2
 ~~~
 
-Các ca bổ sung:
-- Xóa khóa không tồn tại không làm size thay đổi.
-- Xóa cùng khóa hai lần: lần đầu thành công, lần sau trả false.
-- Chèn lại khóa đã xóa.
-- Chèn khóa đã tồn tại sau một tombstone; không tạo duplicate.
-- Bảng đầy không có tombstone: insert báo đầy.
-- Bảng không còn EMPTY nhưng còn tombstone: insert có thể tái sử dụng tombstone.
-- Nhiều khóa va chạm liên tiếp rồi xóa ở đầu, giữa và cuối probe chain.
+Additional test cases:
+- Deleting a missing key leaves `size` unchanged.
+- Deleting the same key twice: first succeeds, second returns `false`.
+- Re-inserting a deleted key.
+- Inserting an existing key positioned after a tombstone; no duplicate created.
+- Full table with no tombstones: insert reports full.
+- Table with no `EMPTY` slots left but containing tombstones: insert reuses a tombstone.
+- Multiple colliding keys, then deleting at the start, middle, and end of the probe chain.
 
-## 15. Bất biến của bảng băm
+## 15. Hash Table Invariants
 
-Với open addressing:
-1. size bằng số slot OCCUPIED.
-2. tombstones bằng số slot DELETED.
-3. size + tombstones không vượt capacity.
-4. Mọi key đang lưu phải được lookup tìm thấy theo probe sequence.
-5. Lookup chỉ dừng ở EMPTY, không dừng ở DELETED.
-6. Insert không tạo hai entry có cùng key.
-7. Rehash giữ nguyên toàn bộ cặp key/value còn sống.
+For open addressing:
+1. `size` equals the number of `OCCUPIED` slots.
+2. `tombstones` equals the number of `DELETED` slots.
+3. `size + tombstones` does not exceed `capacity`.
+4. Every stored key is found by lookup along its probe sequence.
+5. Lookup stops only at `EMPTY`, never at `DELETED`.
+6. Insertion never creates two entries with the same key.
+7. Rehashing preserves all live key/value pairs.
 
-Với separate chaining:
-1. Mỗi entry thuộc đúng một bucket theo hash hiện tại.
-2. Tổng số node trong mọi chain bằng size.
-3. Không node nào xuất hiện hai lần hoặc tạo chu trình ngoài ý muốn.
-4. Xóa một node không làm mất các node còn lại.
-5. Rehash phân phối lại mọi entry theo capacity mới.
+For separate chaining:
+1. Every entry sits in the exact bucket dictated by the current hash.
+2. Total nodes across all chains equal `size`.
+3. No node appears twice or forms an unintended cycle.
+4. Deleting a node never drops remaining nodes.
+5. Rehashing redistributes all entries for the new capacity.
 
-Nên kiểm tra invariant sau mỗi insert, update, delete và rehash trong test. Đặc biệt, không chỉ so sánh size; lookup tất cả key còn sống mới phát hiện được lỗi bị đứt probe chain.
+Verify invariants after every insert, update, delete, and rehash in tests. Specifically, do not check only `size`; looking up every live key is what catches broken probe chains.
 
-## 16. Mảng động: size khác capacity
+## 16. Dynamic Array: Size vs. Capacity
 
-Mảng động có hai đại lượng:
-- size: số phần tử đang tồn tại.
-- capacity: số slot đã cấp phát.
+A dynamic array has two quantities:
+- `size`: number of current elements.
+- `capacity`: number of allocated slots.
 
-Bất biến cơ bản:
+Core invariant:
 
 \[
 0\le size\le capacity.
 \]
 
-Các phần tử hợp lệ nằm trong đoạn [0,size). Vùng [size,capacity) là slot dự trữ, không được xem là dữ liệu.
+Valid elements reside in `[0, size)`. The region `[size, capacity)` consists of spare slots and must not be treated as valid data.
 
-Khi append:
-- Nếu size < capacity, ghi vào slot size rồi tăng size.
-- Nếu size = capacity, cấp phát vùng mới lớn hơn, sao chép phần tử đang tồn tại, rồi append.
+When appending:
+- If `size < capacity`, write into slot `size` and increment `size`.
+- If `size = capacity`, allocate a larger region, copy existing elements, then append.
 
-Nếu capacity tăng theo hệ số g > 1, append có O(1) khấu hao. Một lần resize riêng lẻ vẫn có thể tốn O(n) do sao chép.
+If capacity grows by a factor `g > 1`, `append` is O(1) amortized. Any individual resize remains O(n) due to copying.
 
-## 17. Mở rộng capacity và chi phí khấu hao
+## 17. Capacity Expansion and Amortized Cost
 
-Một chiến lược thường dùng là nhân đôi capacity:
+A common strategy is doubling capacity:
 
 ~~~text
 capacity: 4 -> 8 -> 16 -> 32 -> 64
 size:     0 ... 4 ... 8 ... 16 ...
 ~~~
 
-Khi append vượt capacity:
-1. Tạo vùng mới có capacity lớn hơn.
-2. Sao chép size phần tử cũ.
-3. Thay tham chiếu vùng lưu trữ.
-4. Ghi phần tử mới và tăng size.
+When `append` exceeds capacity:
+1. Allocate a new buffer with larger capacity.
+2. Copy `size` existing elements.
+3. Swap the backing storage reference.
+4. Write the new element and increment `size`.
 
-Với doubling, tổng số lần sao chép qua n lần append bị chặn bởi một cấp số nhân:
+With doubling, total copies across n appends are bounded by a geometric series:
 
 \[
 1+2+4+\cdots+2^k < 2n.
 \]
 
-Vì vậy tổng chi phí append n phần tử là O(n), trung bình khấu hao O(1) mỗi append. Không có nghĩa mọi append đều O(1): append đúng lúc resize có thể O(n).
+Hence total cost of appending n elements is O(n), averaging O(1) amortized per append. That does not mean every append is O(1): an append triggering resize is O(n).
 
-Nếu tăng capacity theo một lượng cố định, ví dụ cộng thêm 10 slot, tổng lượng sao chép có thể là O(n²). Hệ số tăng g lớn giảm số lần resize nhưng để lại nhiều slot trống hơn; g nhỏ tiết kiệm capacity nhưng tăng tần suất sao chép.
+Growing capacity by a fixed increment, e.g., adding 10 slots, can make total copying O(n²). A larger growth factor `g` reduces resizes while leaving more unused slots; a smaller `g` saves capacity at the cost of more frequent copies.
 
-## 18. Co capacity và tránh dao động liên tục
+## 18. Shrinking Capacity and Avoiding Thrashing
 
-Nếu mảng chỉ giảm capacity đúng lúc size vừa giảm một slot dưới ngưỡng đầy, rồi lại tăng ngay ở append tiếp theo, hệ thống có thể liên tục copy qua lại. Đây là hiện tượng thrashing.
+If an array shrinks capacity the moment `size` drops one slot below a threshold, and then immediately grows on the next append, it can copy back and forth repeatedly. This is thrashing.
 
-Một chính sách hysteresis thường dùng:
-- Tăng gấp đôi khi size == capacity.
-- Chỉ giảm capacity khi size <= capacity / 4.
-- Khi giảm, đặt capacity khoảng một nửa, nhưng không thấp hơn minimum capacity.
+A common hysteresis policy:
+- Double capacity when `size == capacity`.
+- Shrink capacity only when `size <= capacity / 4`.
+- When shrinking, halve capacity, but never below a minimum capacity.
 
-Khoảng cách giữa ngưỡng tăng và giảm giúp tránh resize liên tục khi size dao động quanh một ranh giới.
+The gap between growth and shrink thresholds prevents repeated resizing when `size` oscillates near a boundary.
 
-Không phải mọi dynamic array đều tự shrink. Một số thư viện chỉ tăng capacity và giữ bộ nhớ sau khi pop để append sau nhanh hơn. Hãy xem contract của container thay vì giả định pop sẽ trả bộ nhớ ngay.
+Not all dynamic arrays shrink automatically. Many libraries only grow capacity and retain memory after `pop` to speed up future appends. Check the container's contract rather than assuming `pop` frees memory immediately.
 
-## 19. Ví dụ DynamicArray và ca kiểm thử ranh giới
+## 19. DynamicArray Example and Boundary Tests
 
 ~~~python
 class DynamicArray:
@@ -623,48 +623,47 @@ assert array.capacity == 4
 assert [array[i] for i in range(array.size)] == [0, 1]
 ~~~
 
-Ví dụ này dùng capacity tối thiểu 4 và shrink khi size <= capacity/4. Slot ngoài size được gán None để bỏ tham chiếu tới object cũ, giúp garbage collector có thể thu hồi object nếu không còn tham chiếu khác. None là giá trị hợp lệ trong phần tử đang dùng; size mới quyết định slot nào có dữ liệu.
+This example uses minimum capacity 4 and shrinks when `size <= capacity / 4`. Slots beyond `size` are set to `None` to release references to old objects so the garbage collector can reclaim them if unreferenced elsewhere. `None` remains a valid element inside active slots; `size` determines which slots hold live data.
 
-## 20. Ma trận kiểm thử, kiểm thử đối chiếu và câu hỏi tự kiểm tra
+## 20. Test Matrix, Differential Testing, and Self-Check Questions
 
-### Ma trận ca kiểm thử
+### Test Case Matrix
 
-| Cấu trúc | Ca bình thường | Ca biên | Bất biến phải kiểm tra |
+| Structure | Normal Cases | Edge Cases | Invariants to Check |
 | --- | --- | --- | --- |
-| AVL rotation | LL, RR, LR, RL | cây rỗng, một node, quay thiếu child | BST order, height, balance, node count |
-| AVL delete | xóa lá và node hai con | xóa root, khóa không tồn tại, rebalance nhiều mức | Inorder, height, balance |
-| Hash chaining | thêm/tìm/xóa trong chain | xóa head, middle, tail, bucket rỗng | Tổng entry, liên kết chain |
-| Hash open addressing | collision và lookup | tombstone ở đầu probe, bảng đầy, chèn lại | Lookup mọi key sống, size, tombstone count |
-| Dynamic array | append/pop thông thường | capacity vừa đầy, rỗng, shrink threshold | size, capacity, thứ tự phần tử |
+| AVL rotation | LL, RR, LR, RL | empty tree, single node, rotation missing child | BST order, height, balance, node count |
+| AVL delete | deleting leaf and two-child node | deleting root, missing key, multi-level rebalance | Inorder, height, balance |
+| Hash chaining | insert/lookup/delete in chain | delete head, middle, tail, empty bucket | Total entries, chain links |
+| Hash open addressing | collisions and lookup | tombstone at probe start, full table, re-insertion | Lookup all live keys, size, tombstone count |
+| Dynamic array | normal append/pop | capacity just full, empty, shrink threshold | `size`, `capacity`, element order |
 
-### Kiểm thử đối chiếu
+### Differential Testing
 
-Với AVL, dùng set hoặc sorted list làm mô hình tham chiếu: sau mỗi insert/delete, so sánh inorder với các khóa tham chiếu đã sắp xếp.
+For AVL, use a `set` or sorted list as a reference model: after every insert/delete, compare inorder against the sorted reference keys.
 
-Với hash map, dùng dict chuẩn làm oracle: sau mỗi put/delete, so sánh kết quả get và số phần tử. Tạo khóa có hash giống nhau để ép collision; không chỉ dùng các khóa tình cờ phân tán đều.
+For hash maps, use a standard `dict` as an oracle: after every put/delete, compare `get` results and element counts. Construct keys with matching hashes to force collisions instead of relying solely on uniformly spread keys.
 
-Với dynamic array, dùng Python list làm oracle: chạy cùng chuỗi append/pop/get rồi so sánh size và từng phần tử. Theo dõi capacity riêng để xác nhận resize xảy ra đúng ngưỡng.
+For dynamic arrays, use a Python list as an oracle: run the same `append`/`pop`/`get` sequence and compare `size` and every element. Track `capacity` separately to confirm resizing happens at exact thresholds.
 
-Property-based testing có thể sinh ngẫu nhiên chuỗi thao tác, nhưng cần seed cố định khi tái hiện lỗi. Khi một chuỗi dài thất bại, rút gọn chuỗi thành ví dụ nhỏ nhất có thể tái hiện lỗi.
+Property-based testing can generate random operation sequences, using a fixed seed to reproduce failures. When a long sequence fails, shrink it to the smallest sequence reproducing the bug.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao phép quay cây phải giữ nguyên inorder traversal?
-2. LL và RR được sửa bằng phép quay nào?
-3. LR và RL cần bao nhiêu phép quay và theo thứ tự nào?
-4. Vì sao phải cập nhật height của node cũ trước root mới sau rotation?
-5. Vì sao kiểm tra BST order chưa đủ để chứng minh AVL hợp lệ?
-6. Xóa trong separate chaining khác xóa trong open addressing như thế nào?
-7. Vì sao không thể đổi slot đã xóa thành EMPTY trong linear probing?
-8. Lookup phải xử lý tombstone ra sao?
-9. Vì sao insert phải tiếp tục probe sau khi gặp tombstone?
-10. Load factor hiệu dụng nên tính tombstone như thế nào?
-11. Bất biến size và capacity của dynamic array là gì?
-12. Vì sao doubling cho append O(1) khấu hao nhưng một append riêng lẻ vẫn có thể O(n)?
-13. Vì sao tăng capacity bằng một lượng cố định có thể tạo tổng chi phí O(n²)?
-14. Hysteresis giúp tránh hiện tượng nào khi shrink/grow?
-15. Vì sao cần differential testing với cấu trúc tham chiếu?
-16. Những ca nào phải có trong test suite trước khi tin một implementation?
+1. Why must tree rotations preserve inorder traversal?
+2. Which rotations fix LL and RR?
+3. How many rotations do LR and RL require, and in what order?
+4. Why must the old node's height be updated before the new root's height after rotation?
+5. Why is checking BST ordering alone insufficient to prove a valid AVL tree?
+6. How does deletion in separate chaining differ from deletion in open addressing?
+7. Why can deleted slots not be set directly to `EMPTY` in linear probing?
+8. How must lookup handle tombstones?
+9. Why must insert keep probing after hitting a tombstone?
+10. How should effective load factor account for tombstones?
+11. What is the `size` and `capacity` invariant of a dynamic array?
+12. Why does doubling give O(1) amortized `append` while an individual `append` can still cost O(n)?
+13. Why can growing capacity by a fixed increment produce O(n²) total cost?
+14. What phenomenon does hysteresis prevent during grow/shrink?
+15. Why is differential testing against a reference structure valuable?
+16. Which cases must be present in a test suite before trusting an implementation?
 
-**Ghi nhớ:** Kiểm thử cây phải xác minh cả thứ tự BST, chiều cao và balance factor sau LL, RR, LR, RL và sau xóa. Xóa trong open addressing cần tombstone để lookup tiếp tục qua vị trí đã xóa; insert phải tiếp tục dò để tránh tạo duplicate. Mảng động phải giữ 0 <= size <= capacity, sao chép đủ phần tử khi tăng capacity và dùng ngưỡng shrink có hysteresis nếu hỗ trợ co. Hãy kết hợp ca ví dụ, kiểm tra invariant sau từng thao tác và differential/property-based testing để phát hiện lỗi cấu trúc.
-
+**Takeaways:** Tree tests must verify BST ordering, heights, and balance factors after LL, RR, LR, RL, and deletion. Open-addressing deletion needs tombstones so lookups continue past deleted slots; insertions must keep probing to avoid duplicates. Dynamic arrays must keep `0 <= size <= capacity`, copy all elements on expansion, and use hysteresis thresholds if shrinking is supported. Combine example cases, per-operation invariant checks, and differential/property-based testing to expose structural bugs.

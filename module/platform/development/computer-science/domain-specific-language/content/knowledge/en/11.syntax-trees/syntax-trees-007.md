@@ -1,16 +1,16 @@
-﻿# AST bất biến trong DSL
+﻿# Immutable ASTs in DSLs
 
-**Abstract Syntax Tree (AST)** là biểu diễn cây của cấu trúc chương trình sau khi phân tích cú pháp. Mỗi nút trong cây đại diện cho một thành phần có ý nghĩa như literal, phép toán, lời gọi hàm, khai báo hoặc câu lệnh. Trong một DSL, AST là cầu nối giữa văn bản mà người dùng viết và các bước kiểm tra ngữ nghĩa, diễn giải hoặc biên dịch.
+An **Abstract Syntax Tree (AST)** is a tree representation of a program's structure after parsing. Each node in the tree represents a meaningful element such as a literal, operation, function call, declaration, or statement. In a DSL, the AST is the bridge between the text a user writes and the steps of semantic checking, interpretation, or compilation.
 
-Một **AST bất biến** (*immutable AST*) là cây cú pháp mà các nút và dữ liệu cấu thành không thể bị thay đổi sau khi được tạo. Khi cần thay đổi chương trình, bộ xử lý tạo ra một cây mới hoặc một phần cây mới. Những nhánh không thay đổi có thể được dùng chung với cây cũ.
+An **immutable AST** is a syntax tree whose nodes and constituent data cannot be modified after creation. When the program needs to be changed, the processor creates a new tree or part of a new tree. Unchanged branches can be shared with the old tree.
 
-Ví dụ, AST của biểu thức:
+For example, the AST of the expression:
 
 ```text
 price * quantity + shipping
 ```
 
-có thể được biểu diễn như sau:
+can be represented as follows:
 
 ```text
              Add
@@ -21,51 +21,51 @@ có thể được biểu diễn như sau:
     "price"   "quantity"
 ```
 
-Nếu muốn thay `quantity` bằng `itemCount`, một AST bất biến không sửa nút Identifier đang tồn tại. Nó tạo một nút Identifier mới và các nút cha mới trên đường dẫn đến gốc. Cây ban đầu vẫn giữ nguyên.
+If we want to replace `quantity` with `itemCount`, an immutable AST does not modify the existing Identifier node. It creates a new Identifier node and new parent nodes along the path to the root. The original tree remains intact.
 
-Cách tổ chức này giúp AST dễ chia sẻ giữa nhiều bước xử lý, an toàn hơn khi có nhiều tác vụ cùng đọc, thuận lợi cho cache và hỗ trợ so sánh các phiên bản chương trình. Tuy nhiên, bất biến chỉ có ý nghĩa khi dữ liệu bên trong nút cũng được bảo vệ; một record có trường `final` nhưng chứa một danh sách có thể sửa vẫn chưa tạo thành một AST bất biến thực sự.
+This organization makes the AST easy to share across multiple processing steps, safer when multiple tasks read concurrently, favorable for caching, and supportive of comparing program versions. However, immutability is only meaningful when data inside nodes is also protected; a record with a `final` field holding a mutable list does not yet form a truly immutable AST.
 
-## 1. AST là gì và nằm ở đâu trong DSL?
+## 1. What Is an AST and Where Does It Fit in a DSL?
 
-Khi người dùng viết DSL, đầu vào ban đầu thường là văn bản. Bộ xử lý chuyển văn bản qua các bước:
+When a user writes a DSL, the initial input is usually text. The processor passes the text through steps:
 
-1. **Lexical analysis:** nhận diện token như từ khóa, định danh, số, chuỗi và toán tử.
-2. **Parsing:** kết hợp token theo grammar để tạo parse tree hoặc AST.
-3. **Semantic analysis:** kiểm tra tên, kiểu dữ liệu, phạm vi và quy tắc miền.
-4. **Transformation:** chuẩn hóa hoặc chuyển đổi AST sang một dạng phù hợp hơn.
-5. **Interpretation hoặc code generation:** thực thi trực tiếp hoặc sinh mã đích.
+1. **Lexical analysis:** recognizes tokens such as keywords, identifiers, numbers, strings, and operators.
+2. **Parsing:** combines tokens according to the grammar to create a parse tree or AST.
+3. **Semantic analysis:** checks names, data types, scopes, and domain rules.
+4. **Transformation:** normalizes or converts the AST into a more suitable form.
+5. **Interpretation or code generation:** executes directly or generates target code.
 
-AST thường bỏ qua chi tiết trình bày không cần thiết cho xử lý, chẳng hạn một số dấu phân cách hoặc khoảng trắng. Nó giữ lại cấu trúc quan trọng đối với ý nghĩa chương trình.
+An AST typically omits formatting details unnecessary for processing, such as certain delimiters or whitespace. It retains the structure important to program meaning.
 
-Ví dụ, biểu thức `a + b * c` được biểu diễn với nút Add ở gốc và nút Multiply ở nhánh phải nếu phép nhân có ưu tiên cao hơn phép cộng. AST thể hiện grouping đã được xác định bởi grammar và precedence.
+For example, the expression `a + b * c` is represented with an Add node at the root and a Multiply node on the right branch if multiplication has higher precedence than addition. The AST expresses the grouping determined by the grammar and precedence.
 
-### Parse tree và AST
+### Parse Tree and AST
 
-Parse tree thể hiện quá trình dẫn xuất theo grammar và thường giữ nhiều nút trung gian. AST tập trung vào cấu trúc có ý nghĩa cho các bước sau.
+A parse tree shows the derivation process per the grammar and usually retains many intermediate nodes. An AST focuses on meaningful structure for later steps.
 
-| Đặc điểm | Parse tree | AST |
+| Characteristic | Parse tree | AST |
 |---|---|---|
-| Mục tiêu | Thể hiện cấu trúc theo grammar | Thể hiện cấu trúc trừu tượng của chương trình |
-| Nút trung gian | Thường giữ các non-terminal | Thường loại bỏ nút không cần cho ngữ nghĩa |
-| Chi tiết dấu câu | Có thể giữ nhiều chi tiết | Thường chỉ giữ phần cần thiết |
-| Sử dụng | Kiểm tra parsing, diagnostics, tooling | Type checking, transformation, interpretation, compilation |
+| Goal | Show structure according to the grammar | Show abstract structure of the program |
+| Intermediate nodes | Usually retains non-terminals | Usually drops nodes unnecessary for semantics |
+| Punctuation details | May retain extensive detail | Usually keeps only essential parts |
+| Usage | Parsing verification, diagnostics, tooling | Type checking, transformation, interpretation, compilation |
 
-AST không nhất thiết phải loại bỏ mọi dấu câu hoặc chi tiết nguồn. Một công cụ formatter, refactoring hoặc IDE có thể giữ thêm token, comment và source span. Điều quan trọng là phân biệt phần cấu trúc ngữ nghĩa với metadata phục vụ công cụ.
+An AST does not necessarily drop all punctuation or source details. A formatter, refactoring tool, or IDE can additionally keep tokens, comments, and source spans. What matters is distinguishing semantic structure from metadata serving tools.
 
-## 2. Bất biến nghĩa là gì?
+## 2. What Does Immutability Mean?
 
-Một đối tượng bất biến là đối tượng không thay đổi trạng thái quan sát được sau khi được tạo. Khi một thao tác cần tạo trạng thái khác, nó trả về một đối tượng mới.
+An immutable object is an object whose observable state does not change after creation. When an operation needs to produce a different state, it returns a new object.
 
-Với AST, điều này có nghĩa:
+For an AST, this means:
 
-- Không thay đổi loại nút sau khi tạo.
-- Không thay đổi toán tử của một nút.
-- Không thay đổi danh sách con tại chỗ.
-- Không sửa tên định danh, literal hoặc thuộc tính của nút.
-- Không để một tham chiếu mutable bên ngoài thay đổi dữ liệu bên trong cây.
-- Không cho phép metadata ảnh hưởng đến cấu trúc bị thay đổi ngoài dự kiến.
+- Not changing the node kind after creation.
+- Not changing a node's operator.
+- Not mutating child lists in place.
+- Not editing identifier names, literals, or node attributes.
+- Not letting an external mutable reference alter data inside the tree.
+- Not allowing metadata affecting structure to change unexpectedly.
 
-Ví dụ, giả sử có nút cộng:
+For example, suppose there is an addition node:
 
 ```text
 Add(
@@ -74,7 +74,7 @@ Add(
 )
 ```
 
-Nếu muốn đổi số 3 thành 5, kết quả là một nút Add mới:
+If we want to change the number 3 to 5, the result is a new Add node:
 
 ```text
 Add(
@@ -83,15 +83,15 @@ Add(
 )
 ```
 
-Nút Add cũ và các nút con cũ vẫn tồn tại với giá trị ban đầu. Chúng có thể tiếp tục được dùng trong một phép phân tích khác hoặc được lưu làm phiên bản trước của biểu thức.
+The old Add node and old child nodes still exist with their original values. They can continue to be used in another analysis or retained as a previous version of the expression.
 
-### Bất biến nông và bất biến sâu
+### Shallow Immutability and Deep Immutability
 
-**Shallow immutability** (bất biến nông) chỉ bảo vệ tham chiếu hoặc trường ở lớp ngoài. Đối tượng được tham chiếu vẫn có thể thay đổi.
+**Shallow immutability** protects only outer-layer references or fields. Referenced objects can still be mutated.
 
-**Deep immutability** (bất biến sâu) bảo đảm toàn bộ dữ liệu có thể quan sát từ AST không thể bị sửa thông qua bất kỳ tham chiếu nào.
+**Deep immutability** guarantees that all data observable from the AST cannot be modified through any reference.
 
-Ví dụ Java:
+Java example:
 
 ```java
 final class UnsafeNode {
@@ -107,9 +107,9 @@ final class UnsafeNode {
 }
 ```
 
-Trường `children` không thể được gán lại sau khi khởi tạo, nhưng danh sách vẫn có thể bị sửa bởi người giữ tham chiếu ban đầu hoặc người nhận danh sách qua accessor. Vì vậy, lớp này chỉ bất biến nông.
+The `children` field cannot be reassigned after initialization, yet the list can still be modified by whoever holds the original reference or receives the list via the accessor. Therefore, this class is only shallowly immutable.
 
-Một cách an toàn hơn là sao chép và công bố danh sách không thể sửa:
+A safer approach is copying and exposing an unmodifiable list:
 
 ```java
 final class SaferNode {
@@ -125,53 +125,53 @@ final class SaferNode {
 }
 ```
 
-Đoạn mã giả định các phần tử `Node` cũng bất biến. `List.copyOf` bảo vệ cấu trúc danh sách, nhưng không tự biến các đối tượng nằm trong danh sách thành immutable. Muốn có bất biến sâu, từng node và mọi dữ liệu lồng bên trong cũng phải tuân thủ nguyên tắc này.
+This snippet assumes `Node` elements are also immutable. `List.copyOf` protects the list structure, yet does not automatically make objects inside the list immutable. To achieve deep immutability, each node and all nested data must also follow this principle.
 
-## 3. Vì sao AST bất biến hữu ích?
+## 3. Why Are Immutable ASTs Useful?
 
-### An toàn khi chia sẻ
+### Safe to Share
 
-Nhiều thành phần có thể cùng đọc một AST mà không lo một thành phần sửa cây làm thay đổi kết quả của thành phần khác. Parser, validator, formatter và compiler có thể làm việc trên cùng một phiên bản.
+Multiple components can read one AST concurrently without worrying that one component mutating the tree will alter another component's results. The parser, validator, formatter, and compiler can work on the same version.
 
-### Dễ xử lý đồng thời
+### Easier Concurrency
 
-Khi dữ liệu không thay đổi, nhiều thread có thể đọc cùng cây mà không cần khóa chỉ để bảo vệ cấu trúc AST. Điều này không tự làm cho mọi thao tác runtime an toàn, nhưng loại bỏ một nguồn race condition phổ biến.
+When data does not change, multiple threads can read the same tree without locks just to protect AST structure. This does not automatically make all runtime operations safe, yet it eliminates a common source of race conditions.
 
-### Cache đáng tin cậy hơn
+### More Reliable Caching
 
-Kết quả phân tích hoặc tính toán có thể được cache dựa trên cấu trúc AST. Nếu cây không thể thay đổi sau khi cache được tạo, khóa cache không bị mất hiệu lực do một nút bị sửa âm thầm.
+Analysis or computation results can be cached based on AST structure. If the tree cannot change after the cache is populated, cache keys are not invalidated by a node being silently mutated.
 
-### Dễ so sánh phiên bản
+### Easy Version Comparison
 
-Khi một phép biến đổi trả về cây mới, cây cũ có thể được giữ lại. Công cụ có thể so sánh hai phiên bản, tạo diff, hỗ trợ undo/redo hoặc giải thích thay đổi.
+When a transformation returns a new tree, the old tree can be retained. Tools can compare two versions, generate diffs, support undo/redo, or explain changes.
 
-### Dễ kiểm thử
+### Easy to Test
 
-Một hàm transformation nhận AST và trả AST mới có thể được kiểm thử theo kiểu đầu vào/đầu ra. Không cần thiết lập và khôi phục trạng thái mutable dùng chung.
+A transformation function that takes an AST and returns a new AST can be tested in input/output style. There is no need to set up and restore shared mutable state.
 
-### Hạn chế tác dụng phụ
+### Limiting Side Effects
 
-Các bước xử lý không thể âm thầm thay đổi cây mà bước trước đã tạo. Luồng dữ liệu rõ hơn: mỗi bước nhận một giá trị và tạo một giá trị mới.
+Processing steps cannot silently alter the tree produced by a previous step. Data flow is clearer: each step takes a value and produces a new value.
 
-## 4. Thiết kế mô hình nút bất biến
+## 4. Designing an Immutable Node Model
 
-AST thường được xây dựng từ một tập kiểu nút có quan hệ rõ ràng. Với DSL biểu thức, có thể chia thành:
+An AST is usually built from a set of node types with clear relationships. For an expression DSL, they can be divided into:
 
-- **Literal:** số, chuỗi, Boolean, ngày tháng.
-- **Name hoặc Identifier:** tham chiếu đến biến, trường hoặc đối tượng.
-- **Unary expression:** biểu thức có toán tử một ngôi.
-- **Binary expression:** biểu thức có toán tử hai ngôi.
-- **Call expression:** lời gọi hàm hoặc thao tác miền.
-- **Member access:** truy cập thuộc tính hoặc thành viên.
-- **Collection expression:** danh sách, map hoặc tập hợp.
-- **Declaration:** khai báo biến, hàm, rule hoặc cấu hình.
-- **Statement:** hành động hoặc cấu trúc điều khiển nếu DSL có câu lệnh.
+- **Literal:** numbers, strings, Booleans, dates.
+- **Name or Identifier:** references to variables, fields, or objects.
+- **Unary expression:** expressions with a unary operator.
+- **Binary expression:** expressions with a binary operator.
+- **Call expression:** function calls or domain operations.
+- **Member access:** accessing properties or members.
+- **Collection expression:** lists, maps, or sets.
+- **Declaration:** declarations of variables, functions, rules, or configurations.
+- **Statement:** actions or control structures if the DSL has statements.
 
-Một thiết kế tốt dùng các kiểu riêng cho những dạng nút khác nhau thay vì một lớp chung với nhiều trường tùy chọn. Nếu một nút BinaryExpr luôn cần operator, left và right, mô hình nên thể hiện rõ ba thành phần này.
+A good design uses distinct types for different node forms rather than one generic class with many optional fields. If a BinaryExpr node always needs operator, left, and right, the model should explicitly represent these three components.
 
-### Ví dụ với Java records
+### Example with Java Records
 
-Java records cung cấp cú pháp ngắn gọn cho các đối tượng dữ liệu. Kết hợp sealed interface và record, ta có thể biểu diễn một AST nhỏ:
+Java records provide concise syntax for data objects. Combining a sealed interface and records, we can represent a small AST:
 
 ```java
 import java.math.BigDecimal;
@@ -226,19 +226,19 @@ record CallExpr(String function, List<Expr> arguments)
 }
 ```
 
-Trong mô hình này:
+In this model:
 
-- Các record chứa dữ liệu bất biến và tự cung cấp accessor.
-- Sealed interface giới hạn tập kiểu biểu thức có thể triển khai.
-- Các tham chiếu con được kiểm tra null khi tạo node.
-- Danh sách arguments được sao chép thành danh sách không thể sửa.
-- Các node con là Expr và cũng được thiết kế bất biến.
+- Records hold immutable data and automatically provide accessors.
+- The sealed interface restricts the set of expression types that may implement it.
+- Child references are null-checked upon node creation.
+- The arguments list is copied into an unmodifiable list.
+- Child nodes are Expr and are also designed to be immutable.
 
-Record chỉ tạo bất biến ở mức trường của record. Nếu trường là một đối tượng mutable, record vẫn có thể quan sát thay đổi bên trong đối tượng đó. Vì vậy, kiểu dữ liệu được dùng trong AST cũng cần được chọn hoặc bảo vệ phù hợp.
+Records only provide immutability at the record-field level. If a field is a mutable object, the record can still observe internal mutations of that object. Therefore, data types used inside the AST must also be chosen or protected appropriately.
 
-### Vì sao nên dùng kiểu nút cụ thể?
+### Why Use Specific Node Types?
 
-Một lớp tổng quát như:
+A generic class such as:
 
 ```java
 class Node {
@@ -250,15 +250,15 @@ class Node {
 }
 ```
 
-có thể chứa nhiều tổ hợp không hợp lệ: Number node có thể không có value, Call node có thể thiếu tên hàm, hoặc Name node có thể chứa children không cần thiết. Kiểu nút cụ thể giúp chuyển nhiều lỗi từ runtime sang thời điểm biên dịch hoặc khởi tạo.
+can hold many invalid combinations: a Number node might have no value, a Call node might lack a function name, or a Name node might contain unnecessary children. Specific node types help shift many bugs from runtime to compile time or initialization time.
 
-## 5. Bảo đảm bất biến sâu
+## 5. Ensuring Deep Immutability
 
-Chỉ khai báo trường `final` là chưa đủ. Cần xem xét toàn bộ đường đi từ AST đến dữ liệu mà nó tham chiếu.
+Merely declaring `final` fields is not enough. One must examine the entire path from the AST to the data it references.
 
-### 5.1. Defensive copy
+### 5.1. Defensive Copy
 
-Khi nhận collection từ bên ngoài, tạo bản sao trước khi lưu:
+When receiving a collection from outside, make a copy before storing:
 
 ```java
 record ListExpr(List<Expr> elements) implements Expr {
@@ -268,49 +268,49 @@ record ListExpr(List<Expr> elements) implements Expr {
 }
 ```
 
-Sau khi tạo, người gọi không thể thêm hoặc xóa phần tử trong danh sách được trả về. Việc sao chép cũng ngăn thay đổi trên collection gốc làm ảnh hưởng đến AST.
+After creation, callers cannot add or remove elements in the returned list. Copying also prevents changes to the original collection from affecting the AST.
 
-### 5.2. Dùng kiểu giá trị bất biến
+### 5.2. Use Immutable Value Types
 
-Ưu tiên các kiểu có giá trị bất biến như:
+Prefer immutable value types such as:
 
 - String.
-- BigDecimal và các kiểu số immutable phù hợp.
+- BigDecimal and appropriate immutable numeric types.
 - Enum.
-- Các record chỉ chứa dữ liệu immutable.
-- Collection immutable hoặc bản sao không thể sửa.
+- Records containing only immutable data.
+- Immutable collections or unmodifiable copies.
 
-Tránh lưu trực tiếp mutable object như StringBuilder, Date mutable, array có thể ghi hoặc collection có thể sửa mà không có lớp bảo vệ.
+Avoid directly storing mutable objects such as StringBuilder, mutable Date, writable arrays, or modifiable collections without a protective layer.
 
-### 5.3. Không để lộ tham chiếu mutable
+### 5.3. Do Not Expose Mutable References
 
-Accessor không nên trả về mảng nội bộ hoặc collection mutable. Nếu buộc phải lưu dữ liệu dạng mảng, cần sao chép khi nhận và khi trả về. Với dữ liệu nhị phân, có thể dùng wrapper immutable hoặc API chỉ đọc.
+Accessors should not return internal arrays or mutable collections. If array data must be stored, copy on input and on output. For binary data, an immutable wrapper or read-only API can be used.
 
-### 5.4. Kiểm tra giá trị ngay khi tạo
+### 5.4. Validate Values Upon Creation
 
-Constructor hoặc factory nên kiểm tra invariant của node. Ví dụ, toán tử phải thuộc tập được hỗ trợ, danh sách tham số không chứa null và tên định danh không rỗng.
+Constructors or factories should check node invariants. For instance, operators must belong to the supported set, argument lists must not contain null, and identifier names must not be blank.
 
-Việc kiểm tra ngay khi tạo giúp AST luôn ở trạng thái hợp lệ theo những invariant mà kiểu node có thể tự bảo đảm. Các quy tắc phụ thuộc toàn bộ chương trình, chẳng hạn tên biến có được khai báo hay không, vẫn cần semantic analysis.
+Validating at creation keeps the AST constantly valid with respect to invariants a node type can guarantee on its own. Program-wide rules, such as whether a variable name is declared, still require semantic analysis.
 
-### 5.5. Phân biệt bất biến cấu trúc và bất biến ngữ nghĩa
+### 5.5. Distinguish Structural Invariants from Semantic Invariants
 
-Một AST có thể bất biến về cấu trúc nhưng chưa được xác thực ngữ nghĩa. Ví dụ, NameExpr("unknown") là một node bất biến hợp lệ về mặt dữ liệu, nhưng có thể tham chiếu đến tên không tồn tại trong domain model.
+An AST can be structurally immutable yet not semantically validated. For example, NameExpr("unknown") is a data-valid immutable node, yet it may reference a name that does not exist in the domain model.
 
-Có thể biểu diễn các giai đoạn bằng kiểu khác nhau:
+Stages can be represented by different types:
 
 ```text
 ParsedAst -> ResolvedAst -> TypedAst -> ExecutablePlan
 ```
 
-Mỗi giai đoạn tạo một mô hình mới. ParsedAst giữ tên thô; ResolvedAst liên kết tên với symbol; TypedAst bổ sung kiểu đã xác định; ExecutablePlan chứa cấu trúc sẵn sàng thực thi hoặc biên dịch.
+Each stage produces a new model. ParsedAst retains raw names; ResolvedAst links names to symbols; TypedAst adds determined types; ExecutablePlan contains a structure ready for execution or compilation.
 
-## 6. Tạo AST bất biến
+## 6. Creating Immutable ASTs
 
-AST có thể được tạo trực tiếp trong parser, qua factory hoặc qua builder. Lựa chọn phụ thuộc độ phức tạp của node và cách người dùng nội bộ xây dựng cây.
+An AST can be created directly in the parser, via factories, or via builders. The choice depends on node complexity and how internal callers construct trees.
 
-### 6.1. Constructor hoặc record constructor
+### 6.1. Constructors or Record Constructors
 
-Với node nhỏ, constructor là cách đơn giản:
+For small nodes, constructors are straightforward:
 
 ```java
 Expr expression = new BinaryExpr(
@@ -320,11 +320,11 @@ Expr expression = new BinaryExpr(
 );
 ```
 
-Sau khi tạo, expression không thể được sửa. Muốn thay một toán hạng, phải tạo BinaryExpr mới.
+After creation, expression cannot be modified. To change an operand, a new BinaryExpr must be created.
 
-### 6.2. Factory method
+### 6.2. Factory Methods
 
-Factory có thể gom quy tắc tạo node, chuẩn hóa tên toán tử hoặc kiểm tra điều kiện:
+Factories can centralize node creation rules, normalize operator names, or check conditions:
 
 ```java
 final class Exprs {
@@ -340,28 +340,28 @@ final class Exprs {
 }
 ```
 
-Factory giúp parser và transformation không phải lặp lại chi tiết tạo node. Nó cũng là nơi thích hợp để bảo đảm những invariant chung.
+Factories spare the parser and transformations from repeating node-creation details. They are also a suitable place to enforce shared invariants.
 
-### 6.3. Builder
+### 6.3. Builders
 
-Builder hữu ích khi node có nhiều thuộc tính tùy chọn hoặc cấu trúc phức tạp. Tuy nhiên, builder chỉ là công cụ xây dựng; đối tượng được tạo ra vẫn cần bất biến.
+Builders are useful when nodes have many optional attributes or complex structure. However, a builder is only a construction tool; the created object still needs to be immutable.
 
-Một builder tốt:
+A good builder:
 
-- Chỉ cho phép sửa trạng thái tạm trong giai đoạn xây dựng.
-- Kiểm tra trường bắt buộc khi gọi build.
-- Sao chép collection đầu vào.
-- Trả về node immutable.
-- Không giữ tham chiếu mutable có thể ảnh hưởng đến node sau khi build.
+- Only allows mutating temporary state during the build phase.
+- Checks required fields when build is called.
+- Copies input collections.
+- Returns an immutable node.
+- Retains no mutable references that could affect the node after build.
 
-Không nên để builder và node chia sẻ một collection mutable. Sau khi build, người gọi sửa builder cũng không được làm thay đổi AST đã tạo.
+The builder and the node should not share a mutable collection. After build, modifying the builder must not alter the created AST.
 
 
-## 7. Thay đổi AST bằng cách tạo cây mới
+## 7. Modifying an AST by Creating a New Tree
 
-Với AST mutable, một transformation có thể sửa trực tiếp một node. Với AST bất biến, transformation trả về một node mới nếu cần thay đổi.
+With a mutable AST, a transformation can modify a node directly. With an immutable AST, a transformation returns a new node when changes are needed.
 
-Ví dụ, muốn thay tên `quantity` bằng `itemCount`:
+For example, to replace the name `quantity` with `itemCount`:
 
 ```java
 Expr renameQuantity(Expr expr) {
@@ -392,21 +392,21 @@ Expr renameQuantity(Expr expr) {
 }
 ```
 
-Đây là ví dụ rút gọn cho NameExpr và BinaryExpr; một triển khai đầy đủ cần xử lý mọi loại node. Hàm không sửa cây đầu vào. Nếu node không cần đổi, nó trả lại chính node đó. Nếu một nhánh thay đổi, nó tạo node cha mới để trỏ đến nhánh mới.
+This is a condensed example for NameExpr and BinaryExpr; a complete implementation needs to handle every node kind. The function does not modify the input tree. If a node needs no change, it returns that exact node. If a branch changes, it creates a new parent node pointing to the new branch.
 
-### Transformation thuần (pure transformation)
+### Pure Transformations
 
-Một transformation thuần có đặc điểm:
+A pure transformation has the following characteristics:
 
-- Kết quả chỉ phụ thuộc vào đầu vào và tham số tường minh.
-- Không sửa AST đầu vào.
-- Không thay đổi biến hoặc trạng thái bên ngoài.
-- Cùng đầu vào và cùng tham số tạo ra kết quả tương đương.
-- Không dựa vào thời gian, môi trường hoặc trạng thái toàn cục nếu không được truyền rõ ràng.
+- The result depends solely on explicit inputs and parameters.
+- Does not mutate the input AST.
+- Does not modify external variables or state.
+- Same input and same parameters produce equivalent results.
+- Does not rely on time, environment, or global state unless passed explicitly.
 
-Tính thuần giúp transformation dễ kiểm thử, cache và kết hợp thành pipeline.
+Purity makes transformations easy to test, cache, and compose into pipelines.
 
-Ví dụ:
+For example:
 
 ```text
 parsedAst
@@ -416,13 +416,13 @@ parsedAst
     -> lowerToIntermediateForm
 ```
 
-Mỗi bước nhận một cây và trả về một cây hoặc mô hình mới. Các bước không cần chia sẻ trạng thái mutable để phối hợp.
+Each step receives a tree and returns a new tree or model. Steps do not need to share mutable state to coordinate.
 
-## 8. Structural sharing – dùng chung cấu trúc
+## 8. Structural Sharing
 
-Nếu mỗi transformation sao chép toàn bộ cây, chi phí bộ nhớ và thời gian có thể lớn. AST bất biến thường kết hợp với **structural sharing**: cây mới chỉ tạo lại những node nằm trên đường dẫn thay đổi, còn các nhánh không đổi được dùng chung với cây cũ.
+If every transformation copied the entire tree, memory and time costs could be large. Immutable ASTs are often combined with **structural sharing**: the new tree recreates only nodes along the changed path, while unchanged branches are shared with the old tree.
 
-Ví dụ, cây ban đầu:
+For example, initial tree:
 
 ```text
              Add
@@ -432,59 +432,59 @@ Ví dụ, cây ban đầu:
  Name("price") Number(2)
 ```
 
-Khi thay `Number(2)` thành `Number(3)`, cây mới có thể:
+When changing `Number(2)` to `Number(3)`, the new tree can:
 
-- Tạo Number(3) mới.
-- Tạo Multiply mới trỏ đến Name("price") cũ và Number(3) mới.
-- Tạo Add mới trỏ đến Multiply mới và Name("tax") cũ.
+- Create a new Number(3).
+- Create a new Multiply pointing to the old Name("price") and new Number(3).
+- Create a new Add pointing to the new Multiply and old Name("tax").
 
-Name("price") và Name("tax") được dùng chung vì chúng không thay đổi. Cây cũ vẫn tham chiếu đến Multiply cũ và Number(2).
+Name("price") and Name("tax") are shared because they did not change. The old tree still references the old Multiply and Number(2).
 
-### Minh họa hai phiên bản
+### Illustration of Two Versions
 
 ```text
-Cây cũ:
+Old tree:
           Add(old)
           /      \
     Multiply(old) Name("tax")
        /      \
  Name("price") Number(2)
 
-Cây mới:
+New tree:
           Add(new)
           /      \
     Multiply(new) Name("tax")
        /      \
  Name("price") Number(3)
 
-Các node Name("price") và Name("tax") được chia sẻ.
+The Name("price") and Name("tax") nodes are shared.
 ```
 
-Structural sharing giúp transformation trên cây lớn tiết kiệm hơn việc deep-copy toàn bộ node. Chi phí thường tỷ lệ với số node trên đường dẫn thay đổi, cộng với phần dữ liệu collection phải sao chép.
+Structural sharing makes transformations on large trees more economical than deep-copying every node. Cost is typically proportional to the number of nodes on the changed path, plus collection data that must be copied.
 
-### Persistent data structure
+### Persistent Data Structures
 
-Một cấu trúc dữ liệu **persistent** giữ được các phiên bản trước sau khi cập nhật. AST bất biến có thể được tổ chức theo cách này: mỗi phép cập nhật trả về một root mới, còn các root cũ vẫn hợp lệ.
+A **persistent** data structure preserves previous versions after updates. Immutable ASTs can be organized this way: each update returns a new root, while old roots remain valid.
 
-Persistent không có nghĩa là dữ liệu phải được lưu xuống đĩa. Nó nói về khả năng giữ nhiều phiên bản logic của cấu trúc trong bộ nhớ.
+Persistent does not mean data must be saved to disk. It refers to the ability to retain multiple logical versions of the structure in memory.
 
-### Khi nào structural sharing an toàn?
+### When Is Structural Sharing Safe?
 
-Chỉ chia sẻ node khi node và toàn bộ dữ liệu mà nó tham chiếu thực sự bất biến. Nếu một node chia sẻ danh sách mutable, sửa danh sách có thể làm thay đổi đồng thời cả cây cũ lẫn cây mới, phá vỡ tính persistent.
+Share nodes only when the node and all data it references are truly immutable. If a node shares a mutable list, modifying the list can mutate both the old tree and the new tree simultaneously, breaking persistence.
 
-## 9. Traversal – duyệt AST bất biến
+## 9. Traversal – Traversing an Immutable AST
 
-Duyệt cây là thao tác đọc các node theo một thứ tự nhất định. Traversal không cần sửa cây, vì vậy rất phù hợp với AST bất biến.
+Tree traversal is reading nodes in a defined order. Traversal does not need to modify the tree, so it pairs naturally with immutable ASTs.
 
-Một số kiểu duyệt:
+Some traversal kinds:
 
-- **Pre-order:** xử lý node cha trước các node con.
-- **Post-order:** xử lý node con trước node cha.
-- **In-order:** thường dùng cho cây nhị phân, xử lý nhánh trái, node và nhánh phải.
-- **Breadth-first:** duyệt theo từng tầng.
-- **Depth-first:** đi sâu theo một nhánh trước khi quay lui.
+- **Pre-order:** process parent node before child nodes.
+- **Post-order:** process child nodes before parent node.
+- **In-order:** typically used for binary trees, processing left branch, node, and right branch.
+- **Breadth-first:** traverse level by level.
+- **Depth-first:** go deep down one branch before backtracking.
 
-Ví dụ, đếm số node trong AST:
+For example, counting nodes in an AST:
 
 ```java
 int countNodes(Expr expr) {
@@ -511,42 +511,42 @@ int countNodes(Expr expr) {
 }
 ```
 
-Hàm chỉ đọc cấu trúc. Không có trạng thái nào bị thay đổi và không cần bản sao của cây.
+The function only reads the structure. No state is mutated and no copy of the tree is needed.
 
-### Visitor pattern
+### Visitor Pattern
 
-**Visitor pattern** tách thao tác khỏi cấu trúc node. Mỗi loại node cung cấp điểm gọi visitor; visitor triển khai hành vi tương ứng.
+The **Visitor pattern** separates operations from node structure. Each node kind provides a hook to invoke the visitor; the visitor implements the corresponding behavior.
 
-Ví dụ, có thể có các visitor riêng cho:
+For example, there can be separate visitors for:
 
-- In biểu thức thành văn bản.
-- Tính giá trị biểu thức.
-- Kiểm tra kiểu.
-- Thu thập tên được sử dụng.
-- Sinh mã.
-- Tạo diagnostics.
+- Printing expressions as text.
+- Evaluating expression values.
+- Type checking.
+- Collecting used names.
+- Generating code.
+- Producing diagnostics.
 
-Tách visitor giúp cùng một AST được dùng cho nhiều mục tiêu mà không cần nhồi mọi thao tác vào từng lớp node. Tuy nhiên, khi thêm một loại node mới, các visitor có thể cần được cập nhật để xử lý đầy đủ loại node đó.
+Separating visitors lets the same AST serve many goals without cramming every operation into each node class. However, when adding a new node kind, visitors may need updating to handle that node kind completely.
 
-## 10. Rewriting – viết lại AST
+## 10. Rewriting – Rewriting an AST
 
-**AST rewriting** là quá trình tìm một mẫu cấu trúc và thay nó bằng cấu trúc khác. Với AST bất biến, mỗi lần viết lại tạo ra node mới và giữ nguyên node cũ.
+**AST rewriting** is finding a structural pattern and replacing it with another structure. With an immutable AST, each rewrite produces new nodes and leaves old nodes untouched.
 
-Ví dụ, một DSL công thức có thể đơn giản hóa phép cộng với số 0:
+For example, a formula DSL might simplify adding zero:
 
 ```text
 x + 0  ->  x
 0 + x  ->  x
 ```
 
-Hoặc đơn giản hóa phép nhân với 1:
+Or simplify multiplying by one:
 
 ```text
 x * 1  ->  x
 1 * x  ->  x
 ```
 
-Một hàm rewrite rút gọn có thể như sau:
+A condensed rewrite function might look like:
 
 ```java
 Expr simplify(Expr expr) {
@@ -580,34 +580,34 @@ Expr simplify(Expr expr) {
 }
 ```
 
-Đây chỉ là ví dụ minh họa. Hàm isZero cần kiểm tra đúng loại literal và semantics số học của DSL. Không phải mọi phép biến đổi quen thuộc trong toán học đều hợp lệ trong mọi DSL; ví dụ, phép toán có overflow, kiểu số đặc biệt hoặc tác dụng phụ có thể làm thay đổi tính đúng đắn của một phép rewrite.
+This is only an illustrative example. The isZero function must check the exact literal kind and arithmetic semantics of the DSL. Not every familiar mathematical transformation is valid in every DSL; for instance, operations with overflow, special numeric types, or side effects can alter the correctness of a rewrite.
 
-### Rewrite cục bộ và rewrite toàn cây
+### Local Rewrites vs. Whole-Tree Rewrites
 
-- **Rewrite cục bộ:** áp dụng một quy tắc tại một node sau khi các node con đã được xử lý.
-- **Rewrite toàn cây:** duyệt tất cả node để tìm các mẫu cần thay.
-- **Rewrite theo điểm cố định (fixed point):** lặp transformation cho đến khi không còn thay đổi.
-- **Rewrite có điều kiện:** chỉ áp dụng khi biết kiểu, phạm vi hoặc ngữ cảnh phù hợp.
+- **Local rewrite:** applies a rule at a single node after its child nodes have been processed.
+- **Whole-tree rewrite:** traverses all nodes to find patterns to replace.
+- **Fixed-point rewrite:** repeats transformations until no changes remain.
+- **Conditional rewrite:** applies only when type, scope, or context is known to be appropriate.
 
-Nếu lặp đến fixed point, cần bảo đảm quy tắc hội tụ hoặc có giới hạn vòng lặp. Hai quy tắc rewrite xung đột có thể khiến AST dao động giữa hai dạng.
+If iterating to a fixed point, ensure rules converge or set a loop limit. Two conflicting rewrite rules can make the AST oscillate between two forms.
 
 
-## 11. Metadata và vị trí nguồn
+## 11. Metadata and Source Locations
 
-AST thường cần lưu thêm thông tin ngoài cấu trúc biểu thức. Ví dụ:
+ASTs often need to store extra info beyond expression structure. For example:
 
-- Vị trí bắt đầu và kết thúc của node trong tệp nguồn.
-- Tệp hoặc module tạo ra node.
-- Comment hoặc trivia liên quan.
-- Kiểu dữ liệu đã suy luận.
-- Symbol mà một tên được liên kết tới.
-- Thông tin về node được sinh từ macro, include hoặc transformation nào.
+- Start and end position of a node in the source file.
+- File or module that produced the node.
+- Related comments or trivia.
+- Inferred data types.
+- Symbol to which a name is bound.
+- Info on which macro, include, or transformation generated the node.
 
-Metadata cũng cần tuân thủ nguyên tắc bất biến hoặc được lưu trong một cấu trúc riêng có quy tắc cập nhật rõ ràng.
+Metadata also needs to follow immutability principles or be stored in a separate structure with clear update rules.
 
-### Source span bất biến
+### Immutable Source Spans
 
-Có thể mô hình hóa vị trí nguồn bằng một record:
+Source locations can be modeled with a record:
 
 ```java
 record SourceSpan(
@@ -624,9 +624,9 @@ record SourceSpan(
 }
 ```
 
-Span thường dùng khoảng nửa mở: startOffset được tính vào vùng, endOffset nằm ngay sau vùng. Quy ước này giúp tính độ dài bằng endOffset trừ startOffset và dễ biểu diễn vùng rỗng.
+Spans typically use half-open intervals: startOffset is included in the region, and endOffset sits immediately after the region. This convention makes calculating length as endOffset minus startOffset easy and represents empty regions cleanly.
 
-Một node có thể chứa span:
+A node can contain a span:
 
 ```java
 record LocatedExpr(Expr expression, SourceSpan span) {
@@ -637,25 +637,25 @@ record LocatedExpr(Expr expression, SourceSpan span) {
 }
 ```
 
-Nếu transformation giữ nguyên ý nghĩa và nguồn gốc, nó có thể giữ span cũ. Nếu node được tổng hợp từ nhiều node hoặc được sinh ra, cần quy định span đại diện cho nguồn nào. Một số hệ thống dùng source map hoặc origin metadata để lưu quan hệ giữa node sinh ra và đoạn nguồn ban đầu.
+If a transformation preserves meaning and provenance, it can keep the old span. If a node is synthesized from multiple nodes or generated, define which source the span represents. Some systems use source maps or origin metadata to store relationships between generated nodes and original source segments.
 
-### Metadata có nên nằm trực tiếp trong node?
+### Should Metadata Live Directly Inside Nodes?
 
-Có hai hướng thiết kế:
+There are two design directions:
 
-**Metadata nằm trong node:** dễ truy cập và bất biến cùng node. Tuy nhiên, metadata có thể làm equality và hashing phức tạp, đồng thời mỗi transformation cần quyết định cách sao chép metadata.
+**Metadata inside nodes:** easy to access and immutable along with the node. However, metadata can complicate equality and hashing, and each transformation must decide how to copy metadata.
 
-**Metadata nằm trong side table:** AST giữ cấu trúc ngữ nghĩa; một bảng riêng ánh xạ node ID hoặc node identity tới type, symbol hoặc diagnostic. Cách này tách metadata theo từng giai đoạn, nhưng side table cần có vòng đời và cách đồng bộ rõ ràng.
+**Metadata in a side table:** the AST keeps semantic structure; a separate table maps node ID or node identity to type, symbol, or diagnostic. This separates metadata by stage, yet the side table requires a clear lifecycle and synchronization mechanism.
 
-Không có một cách đúng cho mọi DSL. Với AST dùng cho IDE hoặc compiler nhiều giai đoạn, việc tách source metadata, symbol information và inferred type thường giúp kiểm soát tốt hơn.
+There is no single right way for every DSL. For ASTs used in IDEs or multi-stage compilers, separating source metadata, symbol information, and inferred types often gives better control.
 
-## 12. AST đã phân giải tên và AST đã định kiểu
+## 12. Name-Resolved ASTs and Typed ASTs
 
-Một AST sau parsing có thể chỉ chứa tên dưới dạng văn bản. Ví dụ, NameExpr("price") chưa cho biết tên đó là biến cục bộ, thuộc tính của order hay một symbol trong môi trường.
+An AST after parsing may contain names only in text form. For example, NameExpr("price") does not yet indicate whether that name is a local variable, a property of order, or a symbol in the environment.
 
-**Name resolution** liên kết tên với symbol hoặc đối tượng tương ứng. **Type checking** xác định kiểu và kiểm tra các phép toán phù hợp.
+**Name resolution** binds names to corresponding symbols or objects. **Type checking** determines types and validates compatible operations.
 
-Một kiến trúc có thể tạo các dạng AST theo giai đoạn:
+An architecture can produce AST forms by stage:
 
 ```text
 ParsedExpr
@@ -664,82 +664,82 @@ ParsedExpr
     -> LoweredExpr
 ```
 
-Mỗi dạng có thể là một mô hình bất biến riêng:
+Each form can be a separate immutable model:
 
-- ParsedExpr giữ cấu trúc từ nguồn và tên chưa phân giải.
-- ResolvedExpr chứa liên kết đến symbol.
-- TypedExpr bổ sung kiểu của biểu thức.
-- LoweredExpr biểu diễn cấu trúc đã được chuyển về một tập thao tác đơn giản hơn.
+- ParsedExpr retains structure from source and unresolved names.
+- ResolvedExpr contains links to symbols.
+- TypedExpr adds expression types.
+- LoweredExpr represents structure lowered into a simpler set of operations.
 
-### Vì sao không sửa node cũ để thêm kiểu?
+### Why Not Mutate Old Nodes to Add Types?
 
-Nếu semantic analyzer sửa trường type trong từng node, các thành phần đang đọc AST có thể nhìn thấy trạng thái nửa hoàn chỉnh. Một visitor chạy đồng thời có thể đọc node trước khi type được gán hoặc sau khi một phần cây đã được cập nhật.
+If the semantic analyzer mutates a type field in each node, components reading the AST can observe half-finished states. A concurrent visitor might read a node before its type is assigned or after only part of the tree has been updated.
 
-Với mô hình bất biến, semantic analyzer có thể trả về Typed AST mới. Các bước sau nhận một cây đã hoàn chỉnh và có thể tin rằng mọi node trong cây tuân theo invariant của giai đoạn đó.
+With an immutable model, the semantic analyzer can return a new Typed AST. Later steps receive a complete tree and can trust that every node in the tree satisfies that stage's invariants.
 
-### Kiểu dữ liệu có thể là một phần của node hay side table
+### Data Types Can Be Part of Nodes or in a Side Table
 
-Nếu mỗi node chỉ có một kiểu cố định trong một pipeline, Typed AST có thể lưu type trực tiếp. Nếu cần nhiều phân tích độc lập trên cùng Parsed AST, side table có thể phù hợp hơn để tránh tạo một cây mới cho từng bộ phân tích.
+If each node has only one fixed type in a pipeline, the Typed AST can store types directly. If multiple independent analyses are needed on the same Parsed AST, a side table may be more suitable to avoid creating a new tree for each analyzer.
 
-Điều quan trọng là không để một bảng mutable bị chia sẻ mà không có quy tắc đồng bộ. Có thể dùng một bảng immutable sau khi phân tích hoàn tất, hoặc tạo một bảng mới cho mỗi lượt phân tích.
+What matters is not sharing a mutable table without synchronization rules. An immutable table can be built once analysis completes, or a new table can be created per analysis pass.
 
-## 13. Equality, hashing và định danh node
+## 13. Equality, Hashing, and Node Identity
 
-AST bất biến thường có thể so sánh theo **structural equality**: hai cây được xem là bằng nhau nếu loại node và toàn bộ thành phần có ý nghĩa của chúng bằng nhau.
+Immutable ASTs can usually be compared by **structural equality**: two trees are considered equal if their node kinds and all their meaningful components are equal.
 
-Ví dụ:
+For example:
 
 ```text
 Add(Number(2), Number(3))
 Add(Number(2), Number(3))
 ```
 
-Hai cây trên có thể bằng nhau về cấu trúc dù được tạo thành từ các object khác nhau.
+The two trees above can be structurally equal even though constructed from different objects.
 
-### Structural equality
+### Structural Equality
 
-Structural equality hữu ích cho:
+Structural equality is useful for:
 
-- Kiểm thử kết quả parser và transformation.
-- Phát hiện cây không thay đổi sau một phép rewrite.
-- Cache kết quả theo cấu trúc.
-- So sánh AST trước và sau khi chuẩn hóa.
-- Phát hiện các biểu thức tương đương theo mô hình dữ liệu.
+- Testing parser and transformation results.
+- Detecting an unchanged tree after a rewrite.
+- Caching results by structure.
+- Comparing ASTs before and after normalization.
+- Detecting equivalent expressions according to the data model.
 
-Tuy nhiên, cần xác định metadata có tham gia equality hay không. Hai biểu thức cùng cấu trúc nhưng nằm ở hai dòng khác nhau có thể bằng nhau về ngữ nghĩa nhưng khác source span.
+However, one must decide whether metadata participates in equality. Two expressions with identical structure on two different lines can be semantically equal yet have different source spans.
 
-### Identity equality
+### Identity Equality
 
-Identity equality kiểm tra hai tham chiếu có trỏ đến cùng một object hay không. Structural sharing tận dụng identity để nhận biết node được dùng lại.
+Identity equality checks whether two references point to the same object. Structural sharing leverages identity to recognize reused nodes.
 
-Một transformation có thể trả về chính node đầu vào nếu không có thay đổi. Khi đó, phép so sánh identity giúp phát hiện nhanh nhánh không đổi. Tuy nhiên, không nên dùng identity làm định nghĩa duy nhất của sự bằng nhau về ngữ nghĩa.
+A transformation can return the exact input node when nothing changed. In that case, reference comparison quickly detects unchanged branches. However, identity should not be used as the sole definition of semantic equality.
 
-### Hashing và cache
+### Hashing and Caching
 
-Nếu node bất biến và có structural equality, hash code có thể được tính ổn định theo cấu trúc. Điều này hữu ích khi dùng AST làm khóa cache.
+If nodes are immutable and have structural equality, hash codes can be computed stably from structure. This is useful when using ASTs as cache keys.
 
-Cần chú ý:
+Note carefully:
 
-- Các trường tham gia equals và hashCode phải bất biến.
-- Không đưa mutable metadata vào hash nếu metadata có thể thay đổi.
-- Hash collision vẫn có thể xảy ra; hash không thay thế equality.
-- Với cây lớn, có thể cache hash sau lần tính đầu tiên nếu node thực sự immutable.
-- Nếu source location không ảnh hưởng đến semantics, có thể dùng một semantic key riêng thay vì hash toàn bộ node.
+- Fields participating in equals and hashCode must be immutable.
+- Do not include mutable metadata in hashes if metadata can change.
+- Hash collisions can still occur; hashes do not replace equality.
+- For large trees, hashes can be cached after first computation if nodes are truly immutable.
+- If source locations do not affect semantics, a separate semantic key can be used instead of hashing the entire node.
 
-## 14. Serialization và lưu AST
+## 14. Serialization and Storing ASTs
 
-AST bất biến có thể được tuần tự hóa thành JSON, binary format hoặc một định dạng trung gian để lưu, trao đổi hoặc cache.
+Immutable ASTs can be serialized into JSON, binary formats, or an intermediate format for storage, exchange, or caching.
 
-Khi serialize, cần quyết định:
+When serializing, one must decide:
 
-- Node được nhận diện bằng loại nào?
-- Các trường bắt buộc và tùy chọn được biểu diễn ra sao?
-- Metadata nguồn có được lưu không?
-- Phiên bản schema AST là gì?
-- Cách xử lý node hoặc trường không còn được hỗ trợ?
-- Có cần bảo toàn thứ tự danh sách con không?
+- Which kind identifies each node?
+- How are required and optional fields represented?
+- Is source metadata saved?
+- What is the AST schema version?
+- How are unsupported nodes or fields handled?
+- Does child list ordering need to be preserved?
 
-Ví dụ biểu diễn JSON đơn giản:
+Simple JSON representation example:
 
 ```json
 {
@@ -756,15 +756,15 @@ Ví dụ biểu diễn JSON đơn giản:
 }
 ```
 
-Khi deserialize, bộ xử lý cần tạo các node immutable thông qua constructor hoặc factory đã kiểm tra invariant. Không nên khôi phục object bằng cách bỏ qua validation hoặc gán trực tiếp vào trường nội bộ.
+When deserializing, the processor must build immutable nodes via constructors or factories that check invariants. Objects should not be restored by bypassing validation or assigning directly to internal fields.
 
-### Serialization không đồng nghĩa với deep copy
+### Serialization Does Not Mean Deep Copy
 
-Serialize rồi deserialize tạo ra một biểu diễn mới, nhưng không phải cách duy nhất hoặc luôn hiệu quả để sao chép cây. Với AST immutable, thường không cần sao chép toàn bộ cây chỉ để bảo vệ dữ liệu. Có thể chia sẻ node an toàn nếu mọi thành phần đều immutable.
+Serializing and deserializing creates a new representation, yet is neither the only nor always efficient way to copy a tree. With an immutable AST, copying the whole tree just to protect data is usually unnecessary. Nodes can be shared safely if every component is immutable.
 
-## 15. AST bất biến và kiến trúc compiler/DSL
+## 15. Immutable ASTs and Compiler/DSL Architecture
 
-AST bất biến phù hợp với pipeline nhiều giai đoạn. Mỗi giai đoạn có thể nhận một phiên bản và trả về phiên bản mới.
+Immutable ASTs fit multi-stage pipelines naturally. Each stage can receive a version and return a new version.
 
 ```mermaid
 flowchart TD
@@ -775,148 +775,148 @@ flowchart TD
     E --> F["Type checking"]
     F --> G["Typed AST"]
     G --> H["Optimization / Rewriting"]
-    H --> I["Lowered AST hoặc IR"]
+    H --> I["Lowered AST or IR"]
     I --> J["Interpreter / Code generator"]
-    J --> K["Kết quả"]
+    J --> K["Result"]
 ```
 
-Lợi ích của cách chia giai đoạn:
+Benefits of stage separation:
 
-- Mỗi giai đoạn có invariant rõ ràng.
-- Lỗi được phát hiện gần nơi nguyên nhân xuất hiện.
-- Nhiều bước có thể đọc cùng một phiên bản mà không sợ sửa đổi ngoài ý muốn.
-- Có thể lưu hoặc so sánh các phiên bản để hỗ trợ diagnostics.
-- Có thể chạy các phân tích độc lập trên cùng một cây đã parse.
+- Each stage has clear invariants.
+- Errors are detected close to where the cause arises.
+- Multiple steps can read the same version without fear of unintended modification.
+- Versions can be stored or compared to assist diagnostics.
+- Independent analyses can run on the same parsed tree.
 
-Ví dụ, formatter có thể đọc Parsed AST trong khi type checker tạo Typed AST mới. Hai tác vụ không gây ảnh hưởng đến nhau nếu chúng không chia sẻ mutable state khác.
+For example, a formatter can read the Parsed AST while the type checker creates a new Typed AST. The two tasks do not interfere with each other provided they share no other mutable state.
 
 
-## 16. Chi phí và giới hạn của AST bất biến
+## 16. Costs and Limitations of Immutable ASTs
 
-Bất biến đem lại nhiều lợi ích nhưng cũng có chi phí. Thiết kế cần cân bằng giữa độ an toàn, hiệu năng và độ phức tạp triển khai.
+Immutability brings many benefits, yet also carries costs. The design must balance safety, performance, and implementation complexity.
 
-### Chi phí tạo node mới
+### Cost of Creating New Nodes
 
-Mỗi transformation có thay đổi cần tạo node mới. Với cây lớn và thay đổi diện rộng, số object được tạo có thể tăng.
+Every transformation with changes must create new nodes. With large trees and widespread edits, the number of allocated objects can grow.
 
-Structural sharing giảm chi phí bằng cách tái sử dụng nhánh không đổi. Nếu gần như toàn bộ cây thay đổi, lợi ích chia sẻ sẽ ít hơn.
+Structural sharing reduces cost by reusing unchanged branches. If nearly the whole tree changes, sharing yields less benefit.
 
-### Áp lực bộ nhớ
+### Memory Pressure
 
-Khi giữ nhiều phiên bản AST, các node cũ vẫn còn sống nếu còn tham chiếu. Điều này hữu ích cho undo/redo và so sánh phiên bản, nhưng có thể làm tăng bộ nhớ.
+When retaining multiple AST versions, old nodes stay alive as long as references remain. This is helpful for undo/redo and version comparison, yet can increase memory usage.
 
-Ứng dụng cần quản lý vòng đời của các root và không giữ tham chiếu đến phiên bản không còn cần thiết.
+Applications must manage root lifecycles and avoid holding references to versions no longer needed.
 
-### Chi phí collection
+### Collection Costs
 
-Một record chứa List immutable có thể cần sao chép danh sách khi tạo node mới. Với node có rất nhiều con, việc sao chép toàn bộ danh sách có thể tốn kém. Có thể dùng persistent collection hoặc cấu trúc dữ liệu chuyên biệt nếu profiling cho thấy đây là điểm nghẽn.
+A record containing an immutable List may need to copy the list when creating a new node. For nodes with very many children, copying the whole list can be expensive. Persistent collections or specialized data structures can be used if profiling shows this is a bottleneck.
 
-### Độ phức tạp khi cập nhật metadata
+### Complexity When Updating Metadata
 
-Nếu metadata như inferred type hoặc diagnostics được thêm vào sau parsing, mô hình bất biến cần tạo bản ghi hoặc side table mới. Thiết kế các giai đoạn và metadata rõ ràng sẽ tránh việc phải thay đổi node cũ.
+If metadata such as inferred types or diagnostics are added after parsing, an immutable model needs to create new records or a new side table. Designing stages and metadata clearly avoids having to mutate old nodes.
 
-### Bảng so sánh
+### Comparison Table
 
-| Khía cạnh | AST mutable | AST immutable |
+| Aspect | Mutable AST | Immutable AST |
 |---|---|---|
-| Cập nhật node | Sửa trực tiếp | Tạo node mới |
-| Chia sẻ giữa thread | Cần đồng bộ nếu có ghi | Đọc chung an toàn hơn |
-| Cache | Dễ bị vô hiệu hóa khi node đổi | Cấu trúc ổn định hơn |
-| Undo/redo | Cần snapshot hoặc log thay đổi | Có thể giữ root phiên bản cũ |
-| Bộ nhớ | Có thể tái sử dụng object | Có thể tạo thêm object |
-| Transformation | Dễ viết kiểu sửa tại chỗ | Thường dùng hàm trả về cây mới |
-| Kiểm soát trạng thái | Cần quản lý mutation | Dễ suy luận hơn nếu bất biến sâu |
+| Updating nodes | Mutate directly | Create new node |
+| Sharing across threads | Needs synchronization if writing | Safer for shared reads |
+| Caching | Easily invalidated when nodes change | More stable structure |
+| Undo/redo | Needs snapshots or change logs | Can retain old version roots |
+| Memory | Can reuse objects | May allocate extra objects |
+| Transformations | Easy to write in-place mutations | Typically uses functions returning new trees |
+| State control | Must manage mutation | Easier to reason about if deeply immutable |
 
-Không phải mọi AST đều bắt buộc phải immutable. Với parser nhỏ, cây chỉ tồn tại ngắn và không chia sẻ, AST mutable có thể đơn giản và đủ hiệu quả. Với compiler nhiều giai đoạn, IDE, hệ thống phân tích song song hoặc công cụ cần nhiều phiên bản, AST immutable thường đem lại lợi ích rõ hơn.
+Not every AST must be immutable. For small parsers with short-lived, unshared trees, a mutable AST can be simple and sufficiently efficient. For multi-stage compilers, IDEs, parallel analysis systems, or tools needing multiple versions, immutable ASTs usually provide clearer benefits.
 
-## 17. Những nguyên tắc thiết kế thực tế
+## 17. Practical Design Principles
 
-### Mỗi node nên biểu diễn một khái niệm rõ ràng
+### Each Node Should Represent One Clear Concept
 
-Dùng kiểu node cụ thể cho literal, binary expression, declaration hoặc call. Tránh một node tổng quát chứa nhiều trường không liên quan và cho phép trạng thái không hợp lệ.
+Use specific node types for literals, binary expressions, declarations, or calls. Avoid a generic node containing many unrelated fields and allowing invalid states.
 
-### Constructor bảo vệ invariant
+### Constructors Protect Invariants
 
-Kiểm tra null, kiểu, collection và các ràng buộc cục bộ ngay khi tạo node. Nếu cần chuẩn hóa tên hoặc toán tử, thực hiện qua factory thống nhất.
+Check null, types, collections, and local constraints immediately upon node creation. If names or operators need normalizing, perform it through a unified factory.
 
-### Bảo đảm bất biến sâu
+### Guarantee Deep Immutability
 
-Sao chép collection, tránh mảng mutable bị lộ, dùng kiểu giá trị immutable và không trả về tham chiếu mutable nội bộ.
+Copy collections, avoid exposing mutable arrays, use immutable value types, and do not return internal mutable references.
 
-### Transformation nên trả về node cũ nếu không đổi
+### Transformations Should Return Old Nodes When Unchanged
 
-Khi không có con nào thay đổi, trả lại node đầu vào giúp giảm cấp phát và hỗ trợ structural sharing. Identity có thể dùng để nhận biết nhánh không đổi, nhưng structural equality vẫn cần cho so sánh theo giá trị.
+When no children change, returning the input node reduces allocations and enables structural sharing. Identity can detect unchanged branches, though structural equality is still needed for value comparisons.
 
-### Tách cấu trúc khỏi ngữ cảnh phân tích
+### Separate Structure from Analysis Context
 
-Symbol table, type environment và diagnostics có thể được lưu trong các mô hình immutable riêng hoặc side table. Không nên để nhiều giai đoạn cùng ghi vào một AST dùng chung.
+Symbol tables, type environments, and diagnostics can be stored in separate immutable models or side tables. Multiple stages should not write into a shared AST.
 
-### Giữ source metadata cần thiết
+### Retain Necessary Source Metadata
 
-Source span, node ID và origin information giúp diagnostics và tooling. Khi transformation tạo node mới, cần xác định node đó kế thừa vị trí nguồn, kết hợp nhiều span hay được đánh dấu là synthetic.
+Source spans, node IDs, and origin information assist diagnostics and tooling. When a transformation creates a new node, define whether it inherits a source location, combines multiple spans, or is marked synthetic.
 
-### Có chiến lược cho node lớn
+### Have a Strategy for Large Nodes
 
-Với danh sách dài, cân nhắc persistent vector hoặc cấu trúc cây cân bằng thay cho việc sao chép mảng lớn mỗi lần cập nhật. Chỉ nên thêm cấu trúc phức tạp khi nhu cầu hiệu năng đã được xác định.
+For long lists, consider persistent vectors or balanced tree structures instead of copying large arrays on every update. Only add complex structures once performance needs are confirmed.
 
-### Quản lý phiên bản AST
+### Version the AST
 
-Nếu AST được serialize hoặc trao đổi giữa process, schema node cần có version và chính sách tương thích. Thay đổi kiểu node hoặc ý nghĩa trường có thể ảnh hưởng đến dữ liệu đã lưu.
+If the AST is serialized or exchanged between processes, node schemas need versioning and compatibility policies. Changing node kinds or field meanings can affect saved data.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-**Nhầm final field với bất biến sâu.** Trường final chỉ ngăn gán lại tham chiếu. Collection hoặc object mutable bên trong vẫn có thể bị sửa.
+**Confusing final fields with deep immutability.** A final field only prevents reassigning the reference. Collections or mutable objects inside can still be modified.
 
-**Cho rằng record tự động bảo đảm mọi dữ liệu immutable.** Record chỉ bảo vệ việc gán lại component. Nếu component là List mutable và không được sao chép, AST vẫn có thể thay đổi.
+**Assuming records automatically guarantee all data is immutable.** Records only protect component reassignment. If a component is a mutable List and is not copied, the AST can still change.
 
-**Chia sẻ node có chứa trạng thái mutable.** Chỉ một nhánh mutable được chia sẻ cũng có thể làm hỏng tính bất biến của cả cây.
+**Sharing nodes containing mutable state.** Even a single shared mutable branch can compromise the immutability of the entire tree.
 
-**Transformation sửa node cũ qua một tham chiếu phụ.** Một helper hoặc visitor có thể vô tình sửa collection nội bộ. Cần giữ API node chỉ đọc và tạo node mới khi thay đổi.
+**Transformations modifying old nodes through a side reference.** A helper or visitor may accidentally mutate an internal collection. Keep node APIs read-only and create new nodes on change.
 
-**Sao chép toàn bộ cây cho mọi thay đổi.** Deep copy luôn an toàn nếu được thực hiện đúng, nhưng có thể lãng phí. Structural sharing thường hiệu quả hơn khi thay đổi cục bộ.
+**Copying the entire tree for every change.** Deep copying is always safe if done properly, yet can be wasteful. Structural sharing is usually more efficient for local changes.
 
-**Dùng identity equality thay cho structural equality.** Hai cây được tạo độc lập có thể biểu diễn cùng một chương trình nhưng không cùng object. Cần chọn loại so sánh theo mục đích.
+**Using identity equality instead of structural equality.** Two independently constructed trees can represent the same program without being the same object. Choose the comparison type by purpose.
 
-**Đưa metadata mutable vào hash key.** Nếu metadata thay đổi sau khi object được đưa vào HashMap hoặc HashSet, cấu trúc tra cứu có thể hoạt động sai. Trường dùng trong equals/hashCode cần ổn định.
+**Putting mutable metadata into hash keys.** If metadata changes after an object is placed in a HashMap or HashSet, lookup structures can malfunction. Fields used in equals/hashCode must be stable.
 
-**Trộn AST của nhiều giai đoạn.** Parsed node, resolved symbol và typed information có invariant khác nhau. Phân biệt các mô hình hoặc giai đoạn giúp tránh node nửa hoàn chỉnh.
+**Mixing ASTs from multiple stages.** Parsed nodes, resolved symbols, and typed info have different invariants. Distinguishing models or stages prevents half-finished nodes.
 
-**Bỏ qua source span khi rewrite.** AST mới vẫn có thể thực thi đúng nhưng diagnostics trỏ sai vị trí nếu metadata nguồn không được chuyển tiếp hợp lý.
+**Dropping source spans during rewrites.** The new AST may still execute correctly, yet diagnostics point to wrong positions if source metadata is not propagated properly.
 
-## 19. Quy trình xây dựng AST bất biến cho một DSL
+## 19. Workflow for Building an Immutable AST for a DSL
 
-Khi thiết kế AST, có thể thực hiện theo trình tự sau:
+When designing an AST, the following sequence can be used:
 
-1. Xác định các cấu trúc cú pháp và khái niệm miền cần biểu diễn.
-2. Phân nhóm node thành expression, statement, declaration và các loại chuyên biệt khác.
-3. Chọn kiểu dữ liệu cho từng trường và xác định invariant của node.
-4. Dùng constructor, record hoặc factory để tạo node bất biến.
-5. Sao chép collection và bảo vệ mọi tham chiếu mutable.
-6. Quyết định cách lưu source span, comment, symbol và type metadata.
-7. Xây dựng parser tạo AST qua các factory hoặc constructor đã kiểm tra.
-8. Viết visitor hoặc hàm traversal chỉ đọc để phân tích cây.
-9. Viết transformation thuần trả về node mới và tái sử dụng nhánh không đổi.
-10. Kiểm thử structural equality, structural sharing và việc cây cũ không thay đổi.
-11. Đo chi phí cấp phát và bộ nhớ trên các AST đại diện.
-12. Định nghĩa cách serialize, version và quản lý vòng đời nếu AST cần được lưu hoặc trao đổi.
+1. Identify syntactic constructs and domain concepts to represent.
+2. Group nodes into expressions, statements, declarations, and other specialized categories.
+3. Choose data types for each field and define node invariants.
+4. Use constructors, records, or factories to build immutable nodes.
+5. Copy collections and guard all mutable references.
+6. Decide how to store source spans, comments, symbols, and type metadata.
+7. Build the parser to construct the AST through validated factories or constructors.
+8. Write read-only visitors or traversal functions to analyze the tree.
+9. Write pure transformations returning new nodes and reusing unchanged branches.
+10. Test structural equality, structural sharing, and that old trees remain unchanged.
+11. Measure allocation and memory costs on representative ASTs.
+12. Define serialization, versioning, and lifecycle management if ASTs need to be stored or exchanged.
 
-Một bộ kiểm thử bất biến có thể giữ tham chiếu tới cây đầu vào, thực hiện transformation, rồi xác nhận cây cũ vẫn giữ nguyên cấu trúc và giá trị. Đồng thời, kiểm tra rằng collection được công bố không thể sửa và các nhánh không đổi có thể được dùng chung khi thiết kế yêu cầu.
+An immutability test suite can hold a reference to the input tree, run a transformation, and verify the old tree retains its exact structure and values. Simultaneously, verify exposed collections cannot be mutated and unchanged branches can be shared when required by the design.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. AST là gì và khác parse tree ở điểm nào?
-2. AST bất biến có nghĩa là gì?
-3. Vì sao trường final chưa đủ để tạo bất biến sâu?
-4. Defensive copy giải quyết vấn đề nào khi lưu danh sách node con?
-5. Structural sharing hoạt động như thế nào khi thay đổi một node ở sâu trong cây?
-6. Transformation thuần có những đặc điểm gì?
-7. Visitor pattern giúp tách cấu trúc AST khỏi thao tác như thế nào?
-8. Vì sao Parsed AST, Resolved AST và Typed AST có thể được biểu diễn thành các mô hình riêng?
-9. Structural equality khác identity equality như thế nào?
-10. Metadata như source span cần được xử lý ra sao khi rewrite AST?
-11. AST immutable có thể hỗ trợ cache, concurrency và undo/redo như thế nào?
-12. Khi nào chi phí tạo node mới và giữ nhiều phiên bản có thể trở thành vấn đề?
-13. Hãy thiết kế các kiểu node bất biến cho biểu thức cộng, phép gọi hàm và danh sách literal.
-14. Hãy mô tả transformation đổi một định danh trong AST mà không sửa cây ban đầu.
+1. What is an AST and how does it differ from a parse tree?
+2. What does an immutable AST mean?
+3. Why are final fields not enough to achieve deep immutability?
+4. What problem does defensive copying solve when storing child node lists?
+5. How does structural sharing work when changing a node deep in the tree?
+6. What characteristics does a pure transformation have?
+7. How does the Visitor pattern separate AST structure from operations?
+8. Why can Parsed AST, Resolved AST, and Typed AST be represented as separate models?
+9. How does structural equality differ from identity equality?
+10. How must metadata such as source spans be handled when rewriting an AST?
+11. How can an immutable AST support caching, concurrency, and undo/redo?
+12. When can the cost of creating new nodes and keeping multiple versions become a problem?
+13. Design immutable node types for an addition expression, a function call, and a literal list.
+14. Describe a transformation that renames an identifier in an AST without mutating the original tree.
 
-Khi nắm được AST bất biến, người học có thể thiết kế mô hình cây an toàn để chia sẻ, xây dựng các bước phân tích và biến đổi theo hướng không tác dụng phụ, đồng thời cân nhắc structural sharing để kiểm soát chi phí bộ nhớ và hiệu năng.
+Once you understand immutable ASTs, you can design tree models safe for sharing, build analysis and transformation steps without side effects, and leverage structural sharing to control memory and performance costs.

@@ -1,10 +1,10 @@
-# An toàn trước injection
+# Injection Safety
 
-DSL truy vấn (Query Domain-Specific Language) giúp ứng dụng mô tả dữ liệu cần đọc hoặc thay đổi bằng một ngôn ngữ có cấu trúc. Một truy vấn có thể chứa tên bảng, trường, phép so sánh, điều kiện, phép nối, sắp xếp, phân trang và các giá trị do người dùng cung cấp. Nếu ứng dụng ghép dữ liệu đầu vào trực tiếp vào chuỗi truy vấn, dữ liệu có thể bị diễn giải thành cú pháp. Kẻ tấn công khi đó có thể thay đổi ý nghĩa truy vấn, đọc dữ liệu ngoài phạm vi hoặc thực hiện thao tác không được phép. Vấn đề này được gọi là **injection**.
+A Query DSL (Query Domain-Specific Language) lets applications describe data to read or modify using a structured language. A query can contain table names, fields, comparisons, conditions, joins, sorting, pagination, and user-supplied values. If an application concatenates raw input directly into a query string, that input can be interpreted as syntax. An attacker can then alter query meaning, read unauthorized data, or execute unintended operations. This vulnerability is called **injection**.
 
-An toàn trước injection bắt đầu từ một nguyên tắc: **cú pháp truy vấn và dữ liệu truy vấn phải được biểu diễn tách biệt**. Một Query DSL tốt giữ cấu trúc truy vấn trong AST hoặc query model có kiểu, còn giá trị động được truyền qua parameter binding. Backend sinh câu lệnh đích và gửi tham số riêng cho database hoặc query engine. Cách làm này ngăn dữ liệu được hiểu như một phần của grammar.
+Injection safety starts from a single principle: **query syntax and query data must remain separated**. A well-designed Query DSL keeps query structure in an AST or typed query model, passing dynamic values via parameter binding. The backend generates the target statement and sends parameters separately to the database or query engine. This prevents data from being parsed as part of the grammar.
 
-Ví dụ truy vấn tìm người dùng theo email:
+Example query looking up a user by email:
 
 ~~~sql
 SELECT id, display_name
@@ -12,72 +12,72 @@ FROM users
 WHERE email = ?
 ~~~
 
-Giá trị email được truyền bằng parameter riêng. Nếu người dùng nhập một chuỗi có chứa dấu nháy hoặc từ khóa SQL, database vẫn xử lý nó như giá trị của email, không biến nó thành một phần của câu lệnh.
+The email value is passed via a separate parameter. Even if a user supplies a string containing quotes or SQL keywords, the database treats it strictly as the email value rather than part of the SQL statement.
 
-Trong Query DSL, trách nhiệm an toàn trải dài từ thiết kế API, parser, semantic model, code generator, parameter binding, quyền truy cập dữ liệu cho tới kiểm thử và vận hành. Chỉ escape một vài ký tự hoặc dùng một thư viện ORM không tự động bảo đảm hệ thống an toàn.
+In a Query DSL, security spans API design, parsers, semantic models, code generators, parameter binding, data access permissions, testing, and operations. Escaping a few characters or relying blindly on an ORM does not guarantee safety.
 
-## 1. Injection là gì?
+## 1. What Is Injection?
 
-**Injection** xảy ra khi dữ liệu đầu vào không đáng tin cậy được ghép vào một ngôn ngữ có cú pháp và sau đó bị bộ phân tích hoặc engine diễn giải như mã lệnh. Kẻ tấn công tận dụng ranh giới không rõ giữa dữ liệu và cú pháp để thay đổi chương trình mà nhà phát triển dự định thực hiện.
+**Injection** occurs when untrusted input is interpolated into a language with a grammar and subsequently interpreted by a parser or engine as executable syntax. Attackers exploit blurred boundaries between data and syntax to alter the program the developer intended to run.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~javascript
 const sql =
   "SELECT * FROM users WHERE email = '" + email + "'";
 ~~~
 
-Nếu email được cung cấp bởi người dùng và chứa nội dung có thể đóng chuỗi literal rồi thêm điều kiện khác, chuỗi SQL kết quả có thể khác với ý định ban đầu.
+If `email` is user-supplied and contains syntax capable of closing the string literal and appending new clauses, the resulting SQL diverges from the original intent.
 
-Vấn đề không nằm ở việc chuỗi có ký tự đặc biệt. Vấn đề là ứng dụng đã dùng dữ liệu để xây dựng grammar của truy vấn. Một chuỗi có thể hoàn toàn hợp lệ làm dữ liệu nhưng lại có ý nghĩa đặc biệt khi xuất hiện ở vị trí cú pháp.
+The issue is not merely that strings contain special characters; the issue is using data to construct query grammar. A string can be completely valid as data while carrying special syntactic meaning when placed in grammar position.
 
-### 1.1. Hậu quả của SQL injection
+### 1.1. Consequences of SQL Injection
 
-Nhà phát triển muốn tìm đúng một email. Nếu đầu vào được chèn trực tiếp, người dùng có thể cung cấp nội dung làm thay đổi biểu thức WHERE hoặc phần còn lại của câu lệnh. Tùy cách ghép chuỗi, database và quyền của tài khoản kết nối, hậu quả có thể gồm:
+Suppose a developer meant to look up a single email. When input is spliced directly, attackers can supply payloads altering the `WHERE` expression or the rest of the statement. Depending on string construction, database engine, and connection privileges, consequences include:
 
-- Bỏ qua điều kiện xác thực.
-- Đọc bản ghi của người dùng khác.
-- Sửa hoặc xóa dữ liệu.
-- Đọc dữ liệu từ bảng khác.
-- Gọi chức năng database ngoài dự kiến.
-- Làm lộ cấu trúc schema hoặc thông tin nội bộ qua lỗi.
+- Bypassing authentication checks.
+- Reading other users' records.
+- Modifying or deleting data.
+- Reading data from other tables.
+- Invoking unintended database functions.
+- Exposing schema structure or internal details via error messages.
 
-### 1.2. Injection không chỉ xảy ra trong SQL
+### 1.2. Injection Goes Beyond SQL
 
-Mọi ngôn ngữ truy vấn hoặc biểu diễn có grammar đều có nguy cơ tương tự nếu dữ liệu được đưa vào sai vị trí:
+Any query language or structured representation with a grammar carries similar risks when data enters syntactic positions:
 
-| Loại | Ví dụ mục tiêu | Rủi ro |
+| Type | Target example | Risk |
 |---|---|---|
-| SQL injection | SQL database | Thay đổi điều kiện hoặc câu lệnh |
-| NoSQL injection | Document query | Chèn operator hoặc biểu thức truy vấn |
-| GraphQL injection | GraphQL document | Thay đổi cấu trúc query hoặc selection |
-| LDAP injection | LDAP filter | Mở rộng phạm vi tìm kiếm |
-| XPath injection | XPath expression | Thay đổi điều kiện truy vấn XML |
-| Search query injection | Search engine syntax | Thay đổi field, operator hoặc phạm vi tìm kiếm |
+| SQL injection | SQL database | Altering conditions or statements |
+| NoSQL injection | Document query | Injecting query operators or expressions |
+| GraphQL injection | GraphQL document | Altering query or selection structure |
+| LDAP injection | LDAP filter | Broadening search scope |
+| XPath injection | XPath expression | Altering XML query conditions |
+| Search query injection | Search engine syntax | Altering fields, operators, or search scope |
 
-Mỗi ngôn ngữ có quy tắc escaping và parameterization riêng. Biện pháp an toàn cần dựa trên grammar và API chính thức của engine đích.
+Each language has its own escaping and parameterization rules. Mitigations must rely on the target engine's grammar and official APIs.
 
-## 2. Vì sao Query DSL cần quan tâm tới injection?
+## 2. Why Must Query DSLs Care About Injection?
 
-Query DSL thường được giới thiệu như một lớp trừu tượng an toàn hơn so với ghép chuỗi SQL. Điều đó chỉ đúng khi DSL giữ được cấu trúc truy vấn và truyền dữ liệu động theo cách an toàn.
+Query DSLs are often introduced as a safer abstraction than concatenating SQL strings. That holds true only when the DSL preserves query structure and passes dynamic data safely.
 
-Ví dụ một API có vẻ tiện:
+A deceptively convenient API:
 
 ~~~javascript
 query("users")
   .where("email = '" + email + "'");
 ~~~
 
-API này vẫn ghép chuỗi và vẫn có nguy cơ injection. Việc bọc câu lệnh trong một hàm có tên query không làm dữ liệu trở nên an toàn.
+Still concatenates strings and remains vulnerable to injection. Wrapping a statement inside a function named `query` does not make raw strings safe.
 
-Ngược lại, API có cấu trúc:
+Conversely, a structured API:
 
 ~~~javascript
 query(users)
   .where(eq(users.email, value(email)));
 ~~~
 
-có thể tạo AST gồm:
+builds an AST:
 
 ~~~text
 Select
@@ -88,25 +88,25 @@ Select
       Parameter: p1
 ~~~
 
-Backend sinh SQL với placeholder và truyền email trong danh sách parameter. Cấu trúc của truy vấn không bị thay đổi bởi nội dung email.
+The backend emits SQL with placeholders and passes `email` in a separate parameter list. Query structure cannot be altered by the contents of `email`.
 
-Query DSL cần quan tâm injection vì:
+Query DSLs must guard against injection because:
 
-- Query thường nhận dữ liệu từ form, API, file hoặc message bên ngoài.
-- Truy vấn có thể được tạo động theo filter, sort và pagination.
-- Một số API DSL cho phép raw query hoặc raw expression.
-- DSL có thể hỗ trợ nhiều backend với cách bind parameter khác nhau.
-- Truy vấn có thể thực hiện dưới quyền database rộng hơn quyền người dùng cuối.
-- Lỗi truy vấn có thể làm lộ dữ liệu hoặc ảnh hưởng tính toàn vẹn của hệ thống.
+- Queries routinely receive inputs from forms, APIs, files, or external messages.
+- Queries are often assembled dynamically for filtering, sorting, and pagination.
+- Some DSL APIs expose raw queries or raw expressions.
+- DSLs may target multiple backends with differing parameter-binding mechanisms.
+- Queries often run under broader database privileges than end users hold.
+- Faulty queries can leak data or compromise system integrity.
 
-## 3. Nguyên tắc cốt lõi: tách cú pháp khỏi dữ liệu
+## 3. Core Principle: Separate Syntax from Data
 
-Một truy vấn có thể được xem như hai phần:
+A query can be viewed as two distinct parts:
 
-1. **Cấu trúc:** bảng, cột, phép nối, toán tử, điều kiện và thứ tự thực thi.
-2. **Giá trị:** email, tên, ngày tháng, số lượng, trạng thái hoặc dữ liệu do người dùng cung cấp.
+1. **Structure:** tables, columns, joins, operators, conditions, and execution order.
+2. **Values:** emails, names, dates, quantities, statuses, or user-supplied data.
 
-Giá trị động nên được truyền dưới dạng parameter. Cấu trúc truy vấn phải được tạo từ AST, query builder có kiểu, schema hoặc lựa chọn được kiểm soát.
+Dynamic values should travel as parameters. Query structure must be built from ASTs, typed query builders, schemas, or controlled selections.
 
 ~~~mermaid
 flowchart TD
@@ -123,7 +123,7 @@ flowchart TD
 
 ### 3.1. Parameterization
 
-Parameterization là cách truyền giá trị riêng khỏi câu lệnh truy vấn. Ví dụ:
+Parameterization transmits values separately from the query statement. Example:
 
 ~~~java
 String sql = "SELECT id FROM users WHERE email = ?";
@@ -132,35 +132,35 @@ statement.setString(1, email);
 ResultSet result = statement.executeQuery();
 ~~~
 
-Placeholder đại diện cho giá trị. Driver truyền email như một parameter theo protocol database.
+Placeholders stand in for values. The driver sends `email` as a typed parameter over the database protocol.
 
-Các database hoặc driver khác nhau có thể dùng placeholder dạng dấu hỏi, ký hiệu vị trí hoặc tên parameter. Cần dùng đúng API của driver thay vì tự thay placeholder bằng chuỗi.
+Different databases and drivers use `?`, positional tokens, or named parameters. Always use the driver's native binding API rather than string-replacing placeholders yourself.
 
-### 3.2. Prepared statement
+### 3.2. Prepared Statements
 
-Prepared statement cho phép database nhận câu lệnh và giá trị tham số tách biệt. Database hoặc driver có thể chuẩn bị và thực thi câu lệnh với các giá trị khác nhau.
+Prepared statements let databases receive statements and parameter values separately. The database or driver prepares the statement and executes it across varying inputs.
 
-Lợi ích bảo mật quan trọng là giá trị parameter không được parse lại như một phần grammar SQL. Prepared statement cũng có thể hỗ trợ tái sử dụng kế hoạch thực thi, nhưng hiệu năng phụ thuộc database và workload.
+The core security benefit is that parameter values are never re-parsed as SQL grammar. Prepared statements can also enable execution plan reuse, though performance depends on the database and workload.
 
-### 3.3. Parameter không phải identifier
+### 3.3. Parameters Are Not Identifiers
 
-Parameter thường dùng cho giá trị như string, number, date hoặc boolean. Nó không thay thế trực tiếp tên bảng, tên cột, keyword hoặc hướng sắp xếp.
+Parameters represent values such as strings, numbers, dates, or Booleans. They do not substitute table names, column names, keywords, or sort directions.
 
-Ví dụ, câu lệnh sau thường sắp xếp theo một biểu thức giá trị hằng:
+For instance, the following typically sorts by a constant value expression:
 
 ~~~sql
 SELECT * FROM users ORDER BY ?
 ~~~
 
-Nó không có nghĩa parameter được thay bằng tên cột. Không thể dùng parameter binding để chọn tùy ý một identifier trong grammar SQL.
+It does not replace the placeholder with a column name. Parameter binding cannot select arbitrary identifiers in SQL grammar.
 
-Tên bảng, tên cột và operator động cần được chọn từ tập cho phép, tạo bằng AST có kiểu hoặc được kiểm tra bằng allowlist.
+Dynamic table names, column names, and operators must be selected from allowed sets, built via typed ASTs, or validated against allowlists.
 
-## 4. Query DSL an toàn nên biểu diễn truy vấn bằng AST
+## 4. Safe Query DSLs Represent Queries as ASTs
 
-AST (Abstract Syntax Tree) biểu diễn cấu trúc truy vấn thành các node có kiểu. Thay vì giữ một chuỗi SQL duy nhất, DSL lưu từng thành phần như Select, Table, Column, Equal, And, OrderBy và Parameter.
+An AST (Abstract Syntax Tree) models query structure as typed nodes. Rather than storing a single SQL string, the DSL keeps distinct nodes such as `Select`, `Table`, `Column`, `Equal`, `And`, `OrderBy`, and `Parameter`.
 
-Ví dụ truy vấn:
+Example query:
 
 ~~~text
 select users.id, users.email
@@ -169,7 +169,7 @@ where users.status == parameter("status")
   and users.createdAt >= parameter("since")
 ~~~
 
-AST khái niệm:
+Conceptual AST:
 
 ~~~text
 Select
@@ -188,24 +188,24 @@ Select
         Parameter(since, Timestamp)
 ~~~
 
-Code generator chỉ nhận những node mà DSL cho phép. Người dùng không thể thêm một dấu chấm phẩy hay keyword bằng cách đưa chúng vào giá trị parameter.
+The code generator accepts only nodes permitted by the DSL. Users cannot inject semicolons or keywords through parameter values.
 
-### 4.1. Node riêng cho từng khái niệm
+### 4.1. Dedicated Nodes per Concept
 
-AST có thể định nghĩa các node:
+The AST can define:
 
-- Query node: Select, Insert, Update, Delete.
-- Relation node: Table, Join, Subquery.
-- Expression node: Column, Literal, Parameter, FunctionCall.
-- Predicate node: Equal, LessThan, And, Or, Not, IsNull.
-- Ordering node: OrderBy, Ascending, Descending.
-- Pagination node: Limit, Offset hoặc Cursor.
+- Query nodes: `Select`, `Insert`, `Update`, `Delete`.
+- Relation nodes: `Table`, `Join`, `Subquery`.
+- Expression nodes: `Column`, `Literal`, `Parameter`, `FunctionCall`.
+- Predicate nodes: `Equal`, `LessThan`, `And`, `Or`, `Not`, `IsNull`.
+- Ordering nodes: `OrderBy`, `Ascending`, `Descending`.
+- Pagination nodes: `Limit`, `Offset`, or `Cursor`.
 
-Không nên dùng một node RawString cho mọi cấu trúc. Nếu mọi phần đều có thể chứa chuỗi tùy ý, AST không còn bảo vệ được grammar.
+Never use a generic `RawString` node for arbitrary structures. If any slot accepts arbitrary strings, the AST no longer protects the grammar.
 
-### 4.2. Type của node
+### 4.2. Typed Nodes
 
-Node có thể giữ type metadata:
+Nodes can carry type metadata:
 
 ~~~text
 Parameter(name = "age", type = Integer)
@@ -213,19 +213,19 @@ Column(name = "age", type = Integer)
 GreaterThan(left = Column(age), right = Parameter(age))
 ~~~
 
-Type checker xác nhận hai toán hạng tương thích trước khi sinh query. Kiểu giúp ngăn lỗi dữ liệu và có thể hỗ trợ parameter binding chính xác.
+The type checker validates operand compatibility before generating queries. Types catch data errors early and guide accurate parameter binding.
 
-### 4.3. Không serialize rồi parse lại như một cách parameterize
+### 4.3. Never Serialize and Re-Parse to Parameterize
 
-Một cách thiết kế kém là tạo một chuỗi query bằng nối giá trị, sau đó cố escape hoặc parse chuỗi đó để tìm parameter. Cách này khó bảo đảm vì grammar có thể phức tạp và escaping phụ thuộc context.
+A poor design concatenates values into a query string and then tries to escape or parse the string to extract parameters. That approach is brittle due to complex grammars and context-dependent escaping.
 
-Hãy giữ cấu trúc truy vấn trong AST từ lúc xây dựng cho tới lúc backend tạo query và parameter list.
+Keep query structure in the AST from construction all the way through backend query and parameter-list emission.
 
-## 5. Query builder có kiểu
+## 5. Typed Query Builders
 
-Query builder có kiểu (typed query builder) là API tạo truy vấn mà mỗi thao tác trả về một kiểu mô tả phần cấu trúc hiện tại. Các thao tác chỉ cho phép những thành phần hợp lệ theo schema.
+A typed query builder is an API whose methods return types reflecting the query's current structure, permitting only schema-valid operations.
 
-Ví dụ TypeScript minh họa:
+Illustrative TypeScript example:
 
 ~~~typescript
 const result = db
@@ -238,23 +238,23 @@ const result = db
   .limit(50);
 ~~~
 
-API có thể bảo đảm:
+The API guarantees:
 
-- users.status là một column đã biết.
-- eq nhận hai biểu thức có kiểu tương thích.
-- param(status) được bind riêng.
-- limit nhận số nguyên trong range hợp lệ.
-- Query builder không nhận một chuỗi SQL tùy ý ở vị trí điều kiện thông thường.
+- `users.status` is a known column.
+- `eq` accepts two type-compatible expressions.
+- `param(status)` is bound separately.
+- `limit` accepts an integer in a valid range.
+- The builder rejects arbitrary SQL strings in normal condition slots.
 
-### 5.1. Type-safe không tự động có nghĩa injection-safe
+### 5.1. Type-Safe Does Not Automatically Mean Injection-Safe
 
-Một thư viện có type declaration vẫn có thể cung cấp hàm raw. Hàm này chỉ an toàn nếu contract của nó thực sự biến giá trị thành parameter. Nếu nó chỉ nối chuỗi, type system không bảo vệ khỏi injection.
+A typed library may still expose a `raw` helper. That helper is safe only if its contract actually parameterizes values; if it concatenates strings, the type system offers zero injection protection.
 
-Type safety kiểm tra quan hệ kiểu. Injection safety yêu cầu dữ liệu động không trở thành cú pháp. Hai thuộc tính có liên quan nhưng không đồng nhất.
+Type safety checks type relationships. Injection safety ensures dynamic data never becomes syntax. Both properties are related yet distinct.
 
-### 5.2. Schema-generated API
+### 5.2. Schema-Generated APIs
 
-DSL có thể sinh query builder từ database schema:
+A DSL can generate query builders directly from database schemas:
 
 ~~~text
 users.id: Integer
@@ -262,17 +262,17 @@ users.email: String
 users.status: UserStatus
 ~~~
 
-API được sinh chỉ expose column và operator phù hợp. Điều này giảm lỗi chính tả, sai kiểu và truy vấn tới field không tồn tại.
+Generated APIs expose only valid columns and operators, eliminating typos, type mismatches, and queries targeting non-existent fields.
 
-### 5.3. Runtime validation vẫn cần thiết
+### 5.3. Runtime Validation Remains Necessary
 
-TypeScript hoặc Java type chỉ bảo vệ lúc compile trong phạm vi mà type system kiểm soát. Dữ liệu từ HTTP request, JSON hoặc message vẫn cần validate runtime. Một client có thể gửi kiểu dữ liệu không đúng dù code gọi API được type-check.
+TypeScript or Java types protect only within statically checked code. Payloads arriving from HTTP requests, JSON, or message queues still need runtime validation. Clients can submit unexpected types regardless of compile-time checks.
 
-## 6. Ví dụ SQL injection và cách parameterize
+## 6. SQL Injection Example and Parameterization
 
-Giả sử ứng dụng tìm user theo email.
+Suppose an application looks up a user by email.
 
-### 6.1. Cách ghép chuỗi không an toàn
+### 6.1. Unsafe String Concatenation
 
 ~~~javascript
 const sql =
@@ -281,9 +281,9 @@ const sql =
 db.query(sql);
 ~~~
 
-Đầu vào được nối vào chuỗi SQL. Nếu nó chứa cú pháp có ý nghĩa trong SQL, cấu trúc câu lệnh có thể thay đổi.
+Input is spliced into the SQL string. If it contains SQL-significant syntax, statement structure can change.
 
-### 6.2. Dùng parameter binding
+### 6.2. Using Parameter Binding
 
 ~~~javascript
 const sql =
@@ -292,9 +292,9 @@ const sql =
 db.query(sql, [email]);
 ~~~
 
-Ở đây câu lệnh và giá trị được gửi riêng. Nội dung email được xử lý như dữ liệu.
+Here the statement and value are sent separately; `email` is treated strictly as data.
 
-### 6.3. Dùng Query DSL
+### 6.3. Using a Query DSL
 
 ~~~typescript
 const query = select(users.id, users.email)
@@ -304,11 +304,11 @@ const query = select(users.id, users.email)
 const result = await query.execute(db);
 ~~~
 
-DSL giữ cấu trúc bằng node Select, From, Where, Equal và Parameter. Backend sinh placeholder phù hợp với database đích.
+The DSL preserves structure via `Select`, `From`, `Where`, `Equal`, and `Parameter` nodes. The backend emits placeholders matching the target database.
 
-### 6.4. Nhiều điều kiện động
+### 6.4. Multiple Dynamic Conditions
 
-Một form tìm kiếm có thể gửi email, trạng thái và ngày tạo. Thay vì nối điều kiện, hãy xây predicate:
+A search form may supply email, status, and creation date. Instead of concatenating clauses, assemble predicate nodes:
 
 ~~~typescript
 const predicates = [];
@@ -332,13 +332,13 @@ const query = select(users.id, users.email)
   .where(and(...predicates));
 ~~~
 
-Mỗi giá trị được giữ ở node parameter. Các toán tử và column đến từ API/schema đã biết.
+Each value stays inside a `Parameter` node; operators and columns originate from trusted APIs and schemas.
 
-## 7. Identifier động: tên bảng và tên cột
+## 7. Dynamic Identifiers: Table and Column Names
 
-Một ứng dụng đôi khi cho phép người dùng chọn field để sắp xếp hoặc lọc. Vì identifier không thể bind như giá trị thông thường, cần kiểm soát chặt.
+Applications sometimes let users pick fields to sort or filter by. Because identifiers cannot be bound like normal values, strict controls are required.
 
-Ví dụ yêu cầu sắp xếp:
+Example sort request:
 
 ~~~json
 {
@@ -347,7 +347,7 @@ Ví dụ yêu cầu sắp xếp:
 }
 ~~~
 
-Không nên ghép trực tiếp sortBy vào SQL. Thay vào đó, ánh xạ giá trị đầu vào sang các column đã được định nghĩa:
+Never splice `sortBy` directly into SQL. Instead, map input to predefined column symbols:
 
 ~~~typescript
 const sortableColumns = {
@@ -370,35 +370,35 @@ const query = select(users.id, users.email)
   .orderBy(direction(column));
 ~~~
 
-Trong ví dụ, input chỉ chọn một phần tử từ allowlist. Nó không được biến thành identifier tùy ý.
+Here, input merely picks an item from an allowlist; it never becomes an arbitrary identifier.
 
-### 7.1. Allowlist
+### 7.1. Allowlists
 
-Allowlist là tập các giá trị hợp lệ được định nghĩa trước. Với identifier động, allowlist nên chứa object hoặc symbol đã resolve trong schema, không chỉ chuỗi chưa kiểm tra.
+An allowlist is a predefined set of valid choices. For dynamic identifiers, allowlists should map to resolved schema objects or symbols rather than raw unchecked strings.
 
-| Đầu vào client | Ánh xạ được phép |
+| Client input | Allowed mapping |
 |---|---|
 | createdAt | users.createdAt |
 | email | users.email |
 | displayName | users.displayName |
-| passwordHash | Từ chối |
-| bất kỳ chuỗi khác | Từ chối |
+| passwordHash | Rejected |
+| any other string | Rejected |
 
-### 7.2. Không dùng blocklist
+### 7.2. Avoid Blocklists
 
-Blocklist cố gắng loại một số keyword hoặc ký tự bị cho là nguy hiểm. Cách này dễ bỏ sót cú pháp khác, comment, encoding hoặc cách viết hợp lệ khác của database. Allowlist định nghĩa chính xác những lựa chọn được phép và thường dễ kiểm soát hơn.
+Blocklists attempt to strip known dangerous keywords or characters. They easily miss alternative syntax, comments, encodings, or dialect-specific forms. Allowlists explicitly define permitted options and are far easier to verify.
 
-### 7.3. Quote identifier
+### 7.3. Identifier Quoting
 
-Database có cơ chế quote identifier, nhưng quoting chỉ giúp tên được hiểu là identifier đúng cú pháp. Nó không tự xác định người dùng có quyền chọn identifier đó hay không. Vẫn cần allowlist và authorization.
+Databases support quoting identifiers, yet quoting only ensures a name parses as an identifier. It does not determine whether the user has permission to select that identifier. Allowlists and authorization remain essential.
 
-### 7.4. Schema và table động
+### 7.4. Dynamic Schemas and Tables
 
-Nếu tenant hoặc module có database schema riêng, tên schema cần được lấy từ mapping tin cậy của session/tenant. Không dùng trực tiếp một chuỗi schema do client gửi.
+If tenants or modules use separate database schemas, look up schema names from a trusted session/tenant mapping. Never use client-supplied schema strings directly.
 
-## 8. Operator động và cấu trúc điều kiện
+## 8. Dynamic Operators and Condition Structures
 
-Không chỉ identifier, operator cũng là một phần grammar. Nếu API cho phép client gửi operator:
+Operators are also part of grammar, not just identifiers. When an API lets clients specify operators:
 
 ~~~json
 {
@@ -408,7 +408,7 @@ Không chỉ identifier, operator cũng là một phần grammar. Nếu API cho 
 }
 ~~~
 
-hãy ánh xạ operator từ danh sách cho phép:
+map operators from an explicit allowlist:
 
 ~~~typescript
 const operatorBuilders = {
@@ -421,15 +421,15 @@ const operatorBuilders = {
 };
 ~~~
 
-Không nên lấy chuỗi operator rồi chèn trực tiếp vào query text. Đồng thời, cần kiểm tra operator phù hợp với kiểu column. Ví dụ, greater-than có thể hợp lệ với number hoặc date nhưng không nhất thiết hợp lệ với mọi kiểu domain.
+Never interpolate operator strings into query text. Also validate that the operator is compatible with the column's type—for example, greater-than applies to numbers or dates, not necessarily every domain type.
 
-### 8.1. Boolean expression
+### 8.1. Boolean Expressions
 
-Các node And, Or và Not cần được xây từ biểu thức con đã kiểm tra. Không nhận một đoạn WHERE text do client gửi vào API thông thường.
+Build `And`, `Or`, and `Not` nodes from validated sub-expressions. Normal APIs must never accept raw `WHERE` text fragments from clients.
 
-### 8.2. Nhóm điều kiện
+### 8.2. Grouping Conditions
 
-AST nên giữ cấu trúc nhóm rõ ràng:
+The AST should retain explicit grouping structure:
 
 ~~~text
 And(
@@ -441,11 +441,11 @@ And(
 )
 ~~~
 
-Code generator chịu trách nhiệm thêm ngoặc và sinh placeholder đúng thứ tự. Không nên tự ghép chuỗi điều kiện bằng cách nối các đoạn SQL không có metadata.
+The code generator adds parentheses and emits placeholders in the exact corresponding order. Never build compound conditions by concatenating raw SQL snippets without AST metadata.
 
-## 9. IN, danh sách và collection parameter
+## 9. IN Clauses, Lists, and Collection Parameters
 
-Truy vấn có thể dùng danh sách giá trị:
+Queries frequently filter against lists of values:
 
 ~~~sql
 SELECT id
@@ -453,31 +453,31 @@ FROM products
 WHERE category_id IN (?, ?, ?)
 ~~~
 
-Mỗi phần tử phải được bind như một parameter. Không nối các phần tử thành một chuỗi có dấu phẩy.
+Each element must bind as a parameter. Never join elements into a comma-delimited string literal.
 
-### 9.1. Collection binding
+### 9.1. Collection Binding
 
-Một số driver hỗ trợ bind array hoặc collection trực tiếp. Một số driver cần tạo một placeholder cho mỗi phần tử. Query DSL backend phải biết capability của driver.
+Some drivers bind arrays or collections natively; others require emitting one placeholder per element. The Query DSL backend must know its driver's capability.
 
-### 9.2. Danh sách rỗng
+### 9.2. Empty Lists
 
-Nếu danh sách rỗng, DSL cần quy định semantics:
+When a list is empty, the DSL must specify clear semantics:
 
-- Điều kiện luôn false.
-- Bỏ qua điều kiện nếu đó là filter tùy chọn.
-- Báo lỗi đầu vào.
+- Condition evaluates to false.
+- Skip the condition if it is an optional filter.
+- Reject as an input error.
 
-Không nên sinh SQL không hợp lệ hoặc vô tình bỏ điều kiện lọc.
+Never emit invalid SQL or unintentionally drop a mandatory filter.
 
-### 9.3. Giới hạn kích thước
+### 9.3. Size Limits
 
-Danh sách rất lớn có thể vượt giới hạn parameter của database hoặc tạo query tốn tài nguyên. Cần giới hạn số phần tử hoặc dùng cơ chế phù hợp như temporary table, table-valued parameter hoặc array parameter tùy backend.
+Huge lists can exceed database parameter limits or create costly queries. Cap element counts or use appropriate mechanisms such as temporary tables, table-valued parameters, or array parameters depending on the backend.
 
-## 10. LIKE và wildcard injection
+## 10. LIKE and Wildcard Injection
 
-Parameter binding ngăn dữ liệu trở thành cú pháp SQL, nhưng không nhất thiết ngăn người dùng điều khiển wildcard của toán tử LIKE.
+Parameter binding prevents data from becoming SQL syntax, yet does not stop users from controlling `LIKE` pattern wildcards.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id
@@ -485,28 +485,28 @@ FROM users
 WHERE display_name LIKE ?
 ~~~
 
-Nếu ứng dụng bind giá trị phần trăm, truy vấn có thể tìm mọi tên. Đây không phải SQL syntax injection; đó là việc người dùng điều khiển semantics của pattern.
+If an application binds `%`, the query can match every name. This is not SQL syntax injection; it is user control over pattern semantics.
 
-Nếu nghiệp vụ yêu cầu tìm chuỗi literal, cần escape wildcard theo quy tắc của database và chỉ định escape character:
+When business logic requires literal substring matching, escape wildcards per database rules and declare an escape character:
 
 ~~~sql
 WHERE display_name LIKE ? ESCAPE '\\'
 ~~~
 
-Giá trị pattern cần được xử lý để ký tự phần trăm, dấu gạch dưới và escape character được xem như literal. Cú pháp chính xác phụ thuộc dialect SQL.
+Pattern inputs must be escaped so `%`, `_`, and the escape character act as literals. Exact syntax depends on the SQL dialect.
 
-Phân biệt hai mục tiêu:
+Distinguish two goals:
 
-- Injection safety: dữ liệu không thay đổi grammar truy vấn.
-- Input semantics: dữ liệu chỉ được phép tạo loại pattern mà nghiệp vụ cho phép.
+- Injection safety: data never alters query grammar.
+- Input semantics: data only constructs patterns allowed by business rules.
 
-Parameterization giải quyết mục tiêu đầu; validation và pattern escaping theo semantics giải quyết mục tiêu thứ hai.
+Parameterization solves the first goal; validation and semantic pattern escaping solve the second.
 
-## 11. LIMIT, OFFSET và pagination
+## 11. LIMIT, OFFSET, and Pagination
 
-LIMIT và OFFSET thường nhận giá trị số. Nhiều database cho phép bind chúng như parameter, nhưng Query DSL cần kiểm tra kiểu và range.
+`LIMIT` and `OFFSET` take numeric values. Many databases allow binding them as parameters, while the Query DSL must validate types and ranges.
 
-Ví dụ:
+Example:
 
 ~~~typescript
 const pageSize = Math.min(
@@ -522,11 +522,11 @@ const query = select(users.id, users.email)
   .offset(param(offset));
 ~~~
 
-Kiểm tra range ngăn page size âm, quá lớn hoặc offset không hợp lệ. Nó cũng giúp giảm nguy cơ query tiêu tốn tài nguyên bất thường.
+Range checks prevent negative page sizes, excessive limits, and invalid offsets, curbing resource exhaustion.
 
-### 11.1. Cursor pagination
+### 11.1. Cursor Pagination
 
-Cursor pagination thường dùng giá trị khóa cuối cùng của trang trước:
+Cursor pagination typically uses the last key value from the prior page:
 
 ~~~text
 where users.id > parameter("cursor")
@@ -534,17 +534,17 @@ order by users.id ascending
 limit parameter("pageSize")
 ~~~
 
-Cursor cần được validate và có thể được ký hoặc mã hóa để ngăn client sửa cấu trúc hoặc mở rộng phạm vi. Dù cursor được mã hóa, backend vẫn cần bind giá trị như parameter.
+Cursors must be validated and preferably signed or encrypted to prevent clients from altering structure or widening scope. Even when encrypted, bind decoded cursor values as parameters.
 
-### 11.2. Không để pagination bỏ qua authorization
+### 11.2. Never Let Pagination Bypass Authorization
 
-Mỗi trang vẫn phải áp dụng tenant và authorization predicate. Không nên chỉ bảo vệ truy vấn trang đầu rồi dùng cursor không giới hạn cho các trang sau.
+Every page must enforce tenant and authorization predicates. Never protect only page one while trusting unrestricted cursors for later pages.
 
-## 12. NoSQL operator injection
+## 12. NoSQL Operator Injection
 
-NoSQL không có nghĩa là không thể xảy ra injection. Một số document database nhận query dưới dạng object có operator. Nếu ứng dụng nhận object tùy ý từ client và chuyển thẳng cho database, client có thể gửi operator ngoài dự kiến.
+NoSQL does not eliminate injection. Document databases often accept query objects containing operator keys. Forwarding unvalidated client objects straight to the database lets clients inject unexpected operators.
 
-Ví dụ API muốn nhận:
+Suppose an API expects:
 
 ~~~json
 {
@@ -552,7 +552,7 @@ Ví dụ API muốn nhận:
 }
 ~~~
 
-Nhưng client gửi một object thay cho string:
+Instead, a client sends an object in place of a string:
 
 ~~~json
 {
@@ -562,11 +562,11 @@ Nhưng client gửi một object thay cho string:
 }
 ~~~
 
-Nếu backend đưa object này trực tiếp vào filter document, điều kiện có thể trở thành một phép so sánh operator thay vì equality với email string.
+If the backend embeds this object directly in the filter document, the check turns into an operator comparison instead of string equality.
 
-### 12.1. Xây query object từ schema
+### 12.1. Build Query Objects from Schemas
 
-Không chuyển toàn bộ request body thành database filter. Hãy chọn field và toán tử được phép:
+Never pass raw request bodies as database filters. Pick allowed fields and operators explicitly:
 
 ~~~typescript
 const filter = {
@@ -578,27 +578,27 @@ const filter = {
 collection.find(filter);
 ~~~
 
-Ở đây backend tạo operator và chỉ truyền giá trị email đã validate.
+Here the backend constructs the operator and passes only the validated email string.
 
-### 12.2. Reject object ở nơi cần scalar
+### 12.2. Reject Objects Where Scalars Are Expected
 
-Nếu email phải là string, từ chối object, array hoặc giá trị không phải string. Validation cần kiểm tra cả cấu trúc và kiểu runtime.
+If `email` must be a string, reject objects, arrays, and non-strings. Validation must verify runtime structure and types.
 
-### 12.3. Không nhận query operator tùy ý
+### 12.3. Never Accept Arbitrary Query Operators
 
-Một API tìm kiếm nâng cao có thể cho phép operator như eq, contains hoặc in. Hãy ánh xạ từng operator qua enum và builder đã kiểm soát. Không chuyển tiếp nguyên object query của client.
+An advanced search API might permit operators like `eq`, `contains`, or `in`. Map each operator via enums and controlled builders—never forward client query objects wholesale.
 
-### 12.4. Aggregation pipeline
+### 12.4. Aggregation Pipelines
 
-Aggregation pipeline có thể chứa nhiều stage và operator. Nếu client được phép gửi stage tùy ý, họ có thể truy cập collection hoặc biểu thức ngoài dự kiến. Nên định nghĩa một DSL con có schema và whitelist stage, hoặc chỉ cho phép những thao tác nghiệp vụ cần thiết.
+Aggregation pipelines consist of multiple stages and operators. Letting clients supply arbitrary stages can expose restricted collections or expressions. Define a schema-checked sub-DSL with allowlisted stages, or expose only specific business operations.
 
-## 13. GraphQL và các ngôn ngữ truy vấn có cấu trúc
+## 13. GraphQL and Structured Query Languages
 
-GraphQL query cũng là một document có grammar. Nếu server xây GraphQL document bằng cách nối chuỗi chứa input, dữ liệu có thể làm thay đổi cấu trúc query.
+A GraphQL query is also a grammar-governed document. Building GraphQL documents via string concatenation risks altering query structure.
 
-### 13.1. Dùng variables
+### 13.1. Use Variables
 
-GraphQL hỗ trợ variables để tách giá trị khỏi document:
+GraphQL provides variables to separate values from query documents:
 
 ~~~graphql
 query UserByEmail($email: String!) {
@@ -609,27 +609,27 @@ query UserByEmail($email: String!) {
 }
 ~~~
 
-Giá trị email được truyền trong variables object. Không nối nó vào query document.
+The email value passes through the variables object rather than being spliced into the query document.
 
-### 13.2. Kiểm tra quyền ở resolver
+### 13.2. Enforce Permissions in Resolvers
 
-Parameterization không thay thế authorization. Resolver cần xác nhận caller có quyền đọc user hoặc field được yêu cầu.
+Parameterization does not replace authorization. Resolvers must confirm callers are permitted to read requested users or fields.
 
-### 13.3. Giới hạn độ phức tạp
+### 13.3. Complexity Limits
 
-Query GraphQL hợp lệ vẫn có thể quá tốn tài nguyên do nested selections, alias hoặc pagination lớn. Cần giới hạn depth, cost, số lượng node và thời gian thực thi.
+Even syntactically valid GraphQL queries can overwhelm servers via deep nesting, aliases, or huge pagination. Cap depth, cost, node count, and execution time.
 
-## 14. Raw query và escape hatch
+## 14. Raw Queries and Escape Hatches
 
-Một Query DSL có thể cung cấp raw SQL hoặc raw expression để hỗ trợ tính năng database đặc thù. Đây là vùng rủi ro cao vì người gọi có thể quay lại cách ghép chuỗi.
+A Query DSL may expose raw SQL or raw expressions for specialized database features. This is a high-risk area where callers can slip back into string concatenation.
 
-Ví dụ API nguy hiểm:
+Dangerous API example:
 
 ~~~typescript
 db.raw("SELECT * FROM users WHERE email = '" + email + "'");
 ~~~
 
-API raw an toàn hơn nên yêu cầu template hoặc cấu trúc parameter:
+A safer raw API requires parameterized templates or explicit parameter lists:
 
 ~~~typescript
 db.raw(
@@ -638,72 +638,72 @@ db.raw(
 );
 ~~~
 
-Tên API không chứng minh nó an toàn. Cần đọc và hiểu contract của thư viện.
+An API's name never guarantees safety; read and verify the library's contract.
 
-### 14.1. Giới hạn quyền của raw API
+### 14.1. Restricting Raw API Privileges
 
-Có thể:
+Practices include:
 
-- Đặt raw query trong module riêng.
-- Yêu cầu review hoặc annotation.
-- Không expose raw API cho code nghiệp vụ thông thường.
-- Ghi audit nơi raw query được dùng.
-- Dùng static analysis để tìm call site.
-- Cấm raw query trong policy của project.
+- Isolating raw queries in dedicated modules.
+- Requiring code review or annotations.
+- Keeping raw APIs hidden from ordinary business logic.
+- Auditing every raw query call site.
+- Using static analysis to flag raw usage.
+- Prohibiting raw queries via project policies where feasible.
 
-### 14.2. Raw fragment phải có type
+### 14.2. Raw Fragments Should Be Typed
 
-Nếu cần hỗ trợ raw expression, DSL có thể phân biệt:
+When raw expressions are necessary, distinguish:
 
-- RawIdentifier đã được validate và quote.
-- RawExpression được xây từ AST tin cậy.
-- BoundParameter chứa dữ liệu.
-- UnsafeRawText chỉ dùng trong API đặc quyền.
+- `RawIdentifier` validated and quoted.
+- `RawExpression` constructed from trusted ASTs.
+- `BoundParameter` holding data.
+- `UnsafeRawText` restricted to privileged APIs.
 
-Không nên dùng cùng một kiểu String cho cả identifier, expression và value.
+Never use plain `String` interchangeably for identifiers, expressions, and values.
 
-### 14.3. Không tin dữ liệu đã được escape ở nơi khác
+### 14.3. Never Trust Escaping Performed Elsewhere
 
-Một chuỗi được escape cho HTML không tự động an toàn cho SQL. Một chuỗi đã URL encode cũng không phải SQL-safe. Escaping phụ thuộc context và không nên được coi là thuộc tính vĩnh viễn của chuỗi.
+HTML-escaped strings are not SQL-safe; URL-encoded strings are not SQL-safe. Escaping is context-specific and is never a permanent property of a string.
 
-## 15. Escaping không thay thế parameterization
+## 15. Escaping Does Not Replace Parameterization
 
-Escaping cố gắng biến ký tự đặc biệt thành dạng literal theo grammar đích. Tuy nhiên, escaping có nhiều giới hạn:
+Escaping attempts to turn special characters into literal forms in a target grammar. However, escaping has severe limitations:
 
-- Quy tắc khác nhau giữa database và SQL dialect.
-- Context khác nhau: string, identifier, LIKE pattern, JSON path.
-- Encoding và collation có thể ảnh hưởng cách diễn giải.
-- Một lần encode không bảo đảm an toàn khi chuỗi đi qua context khác.
-- Dễ quên escape một trường hợp hoặc escape hai lần.
+- Rules vary across databases and SQL dialects.
+- Contexts differ: string literals, identifiers, `LIKE` patterns, JSON paths.
+- Character encodings and collations affect interpretation.
+- Encoding once does not protect strings crossing into another context.
+- It is easy to miss edge cases or double-escape.
 
-Parameter binding là lựa chọn ưu tiên cho giá trị. Escaping chỉ nên dùng khi grammar hoặc API yêu cầu một trường hợp cụ thể mà parameter không thể biểu diễn, và phải dùng hàm chuyên dụng của backend.
+Parameter binding is the preferred mechanism for values. Use escaping only when an API or grammar requires a construct parameters cannot represent, and rely strictly on backend-supplied escaping functions.
 
-### 15.1. Context-specific escaping
+### 15.1. Context-Specific Escaping
 
-Không có một hàm escape tổng quát dùng an toàn cho mọi ngữ cảnh. Ví dụ:
+There is no universal escape function safe across all contexts:
 
-- SQL string literal.
-- SQL identifier.
-- LIKE pattern.
-- JSON string.
-- XPath literal.
+- SQL string literals.
+- SQL identifiers.
+- `LIKE` patterns.
+- JSON strings.
+- XPath literals.
 - Search query syntax.
 
-Mỗi context có grammar riêng.
+Each context has its own grammar.
 
-### 15.2. Double encoding và normalization
+### 15.2. Double Encoding and Normalization
 
-Nếu dữ liệu được encode nhiều lần hoặc normalize ở những bước khác nhau, hệ thống có thể kiểm tra một dạng nhưng engine lại nhận dạng dạng khác. Nên xác định một canonical representation cho validation và dùng driver binding để truyền dữ liệu.
+If data is encoded multiple times or normalized at different stages, validators may check one form while the engine receives another. Canonicalize representations before validation and rely on driver binding for transport.
 
-### 15.3. Không tự viết SQL escaping
+### 15.3. Never Roll Your Own SQL Escaping
 
-Không nên tự triển khai thuật toán escape quote hoặc comment marker. Hãy dùng parameter binding của driver và identifier quoting API của database khi thật sự cần identifier động.
+Never write custom routines to escape quotes or comment markers. Use driver parameter binding and official database identifier-quoting APIs whenever dynamic identifiers are genuinely unavoidable.
 
-## 16. Stored procedure và dynamic SQL
+## 16. Stored Procedures and Dynamic SQL
 
-Stored procedure có thể giúp tập trung logic trong database, nhưng không tự động an toàn.
+Stored procedures centralize logic inside the database, yet they are not automatically injection-safe.
 
-Ví dụ procedure an toàn về ý tưởng:
+Conceptually safe procedure:
 
 ~~~sql
 CREATE PROCEDURE find_user(IN requested_email VARCHAR(255))
@@ -714,42 +714,42 @@ BEGIN
 END;
 ~~~
 
-Procedure dùng tham số làm giá trị.
+Here the procedure uses the parameter strictly as a value.
 
-Nếu procedure tự ghép requested_email vào dynamic SQL string rồi execute, nó vẫn có nguy cơ injection. Việc đặt logic trong database không thay thế parameterization.
+If a stored procedure concatenates `requested_email` into a dynamic SQL string and executes it, injection remains possible. Moving code into the database never replaces parameterization.
 
-### 16.1. Dynamic table hoặc column
+### 16.1. Dynamic Tables or Columns
 
-Nếu procedure cần chọn bảng theo input, cần validate identifier từ allowlist và dùng API quote identifier phù hợp. Không nối identifier tùy ý vào dynamic SQL.
+If a procedure selects tables from input, validate identifiers against an allowlist and use proper identifier-quoting APIs. Never concatenate unvalidated identifiers into dynamic SQL.
 
-### 16.2. Quyền của procedure
+### 16.2. Procedure Privileges
 
-Một procedure chạy với quyền definer có thể có quyền cao hơn caller. Cần kiểm tra quyền thực thi, phạm vi dữ liệu và cách procedure áp dụng authorization.
+Procedures running with definer rights may carry higher privileges than callers. Audit execution rights, data scopes, and internal authorization checks.
 
-## 17. Second-order injection
+## 17. Second-Order Injection
 
-Second-order injection xảy ra khi dữ liệu đầu vào được lưu trữ trước, sau đó được sử dụng trong một truy vấn khác theo cách không an toàn.
+Second-order injection happens when input is stored safely first, then later retrieved and interpolated unsafely into another query.
 
-Ví dụ:
+Example:
 
-1. Người dùng nhập một chuỗi vào trường cấu hình tìm kiếm.
-2. Ứng dụng lưu chuỗi đó trong database.
-3. Một tác vụ quản trị đọc lại và ghép chuỗi vào SQL.
-4. Nội dung được lưu trước đó được diễn giải thành cú pháp ở truy vấn sau.
+1. A user submits a string into a search configuration field.
+2. The application stores the string safely in the database.
+3. An admin job later reads that stored string and concatenates it into SQL.
+4. The previously stored content executes as syntax in the second query.
 
-Việc dữ liệu đã được lưu trong database không làm nó trở nên đáng tin cậy. Khi sử dụng trong một query context mới, vẫn phải bind như parameter hoặc validate theo vai trò dữ liệu.
+Storing data in a database does not make it trustworthy. Whenever data enters a new query context, bind it as a parameter or validate it for its role.
 
-### 17.1. Taint tracking
+### 17.1. Taint Tracking
 
-Một compiler hoặc Query DSL có thể gắn metadata tainted cho dữ liệu đến từ nguồn không tin cậy. Khi dữ liệu đi vào vị trí cấu trúc, checker cảnh báo; khi đi vào Parameter node, dữ liệu được truyền qua binding.
+A compiler or Query DSL can tag values from untrusted sources as tainted. Checkers warn if tainted data enters structural positions, while `Parameter` nodes accept it for binding.
 
-Taint tracking có thể hỗ trợ phân tích tĩnh nhưng cần hiểu luồng dữ liệu và các hàm sanitize. Nó không thay thế thiết kế API an toàn.
+Taint tracking aids static analysis but requires understanding data flows and sanitizers; it never replaces safe API design.
 
-## 18. Authorization và tenant isolation
+## 18. Authorization and Tenant Isolation
 
-Ngăn injection chỉ bảo vệ cấu trúc truy vấn. Một truy vấn được tạo an toàn vẫn có thể đọc dữ liệu mà caller không được phép xem.
+Preventing injection protects query structure alone. An injection-free query can still read data the caller is forbidden to see.
 
-Ví dụ:
+Example:
 
 ~~~typescript
 const query = select(orders.id, orders.total)
@@ -757,11 +757,11 @@ const query = select(orders.id, orders.total)
   .where(eq(orders.id, param(requestedOrderId)));
 ~~~
 
-Query này không có dấu hiệu injection, nhưng nếu không kiểm tra quyền sở hữu đơn hàng, người dùng có thể đọc order của tenant khác.
+This query has no injection flaw, yet without checking order ownership, a user can read another tenant's order.
 
-### 18.1. Authorization predicate
+### 18.1. Authorization Predicates
 
-Có thể áp dụng tenant filter từ context tin cậy:
+Enforce tenant filters from a trusted context:
 
 ~~~typescript
 const query = select(orders.id, orders.total)
@@ -772,79 +772,79 @@ const query = select(orders.id, orders.total)
   ));
 ~~~
 
-tenant ID phải lấy từ authentication/session context đã xác thực, không lấy trực tiếp từ field do client tự khai báo.
+The tenant ID must come from verified authentication/session context, never from client-supplied payload fields.
 
-### 18.2. Centralized query policy
+### 18.2. Centralized Query Policies
 
-Nếu mỗi developer tự nhớ thêm tenant filter, một truy vấn mới có thể quên điều kiện. Query DSL có thể cung cấp scoped repository hoặc policy layer tự động thêm điều kiện bắt buộc.
+If developers must remember to add tenant filters everywhere manually, a new query will eventually forget one. Provide scoped repositories or centralized policy layers that inject mandatory predicates automatically.
 
-### 18.3. Row-level security
+### 18.3. Row-Level Security
 
-Database row-level security có thể cung cấp lớp bảo vệ bổ sung. Cần cấu hình session context an toàn và kiểm thử quyền thực tế. Không nên giả định RLS đang bật chỉ vì schema hoặc migration có policy.
+Database row-level security adds defense in depth. Configure session contexts securely and test actual permissions—never assume RLS is active simply because migration scripts mention policies.
 
-### 18.4. Không nhầm filtering với authorization
+### 18.4. Do Not Confuse Filtering with Authorization
 
-Filter do người dùng chọn nhằm giới hạn kết quả tìm kiếm. Authorization là quy tắc quyết định người dùng được truy cập dữ liệu nào. Không nên để client tự cung cấp filter rồi coi nó là điều kiện phân quyền.
+User-chosen filters narrow search results. Authorization enforces access boundaries. Never treat client-supplied filters as security rules.
 
-## 19. Least privilege cho query execution
+## 19. Least Privilege for Query Execution
 
-Nếu query vẫn bị khai thác hoặc có bug, quyền của database account quyết định mức độ ảnh hưởng.
+If a query is ever exploited or hits a bug, database account privileges bound the blast radius.
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng account riêng cho từng ứng dụng hoặc service.
-- Chỉ cấp quyền trên schema và bảng cần thiết.
-- Không dùng tài khoản admin hoặc superuser cho request thông thường.
-- Tách quyền đọc và ghi nếu phù hợp.
-- Giới hạn quyền DDL và quản trị.
-- Xem xét quyền execute procedure.
-- Xoay vòng credential và quản lý qua secret manager.
+- Use dedicated accounts per application or service.
+- Grant permissions only on required schemas and tables.
+- Never run normal requests under admin or superuser accounts.
+- Separate read and write accounts where suitable.
+- Restrict DDL and administrative privileges.
+- Review procedure execution rights.
+- Rotate credentials and manage them via secret managers.
 
-Query DSL có thể khai báo operation capability để compiler hoặc runtime xác định truy vấn có quyền thực hiện SELECT, INSERT, UPDATE hay DELETE. Database privilege vẫn là lớp enforce cuối cùng.
+A Query DSL can declare operation capabilities so the compiler or runtime knows whether queries may perform `SELECT`, `INSERT`, `UPDATE`, or `DELETE`. Database privileges remain the final enforcement layer.
 
-## 20. Kiểm soát độ phức tạp và tài nguyên truy vấn
+## 20. Controlling Query Complexity and Resources
 
-Một query không cần injection vẫn có thể gây từ chối dịch vụ nếu quá tốn tài nguyên.
+Even an injection-free query can cause denial of service if it consumes excessive resources.
 
-Các nguồn rủi ro:
+Risk sources include:
 
-- Không có pagination hoặc giới hạn quá lớn.
-- Filter không có index trên bảng lớn.
-- Join nhiều quan hệ không cần thiết.
-- Regex hoặc full-text pattern tốn kém.
-- Subquery lồng sâu.
-- GraphQL selection quá phức tạp.
-- IN list chứa quá nhiều phần tử.
-- Client được phép yêu cầu sort theo expression đắt đỏ.
+- Missing pagination or huge limits.
+- Unindexed filters over large tables.
+- Unnecessary multi-way joins.
+- Expensive regex or full-text patterns.
+- Deeply nested subqueries.
+- Overly complex GraphQL selections.
+- Huge `IN` lists.
+- Allowing clients to sort by expensive expressions.
 
-### 20.1. Query budget
+### 20.1. Query Budgets
 
-DSL hoặc runtime có thể đặt giới hạn:
+The DSL or runtime can enforce limits on:
 
 - Maximum rows.
 - Maximum page size.
 - Maximum join count.
 - Maximum AST depth.
-- Maximum number of predicates.
-- Query timeout.
-- Database statement timeout.
-- Giới hạn số lần truy vấn mỗi request.
+- Maximum predicate count.
+- Query timeouts.
+- Database statement timeouts.
+- Maximum queries per request.
 
-### 20.2. Cost analysis
+### 20.2. Cost Analysis
 
-Một Query DSL có thể ước lượng cost từ AST và schema metadata. Đây chỉ là ước lượng; query planner của database mới có thông tin thực tế về statistics và execution plan.
+A Query DSL can estimate costs from ASTs and schema metadata. These remain estimates; the database's query planner holds actual statistics and execution plans.
 
-### 20.3. Timeout và cancellation
+### 20.3. Timeouts and Cancellation
 
-Runtime cần hỗ trợ timeout ở driver hoặc database khi có thể. Hủy request ở tầng HTTP không nhất thiết dừng query đang chạy. Cần propagate cancellation và giải phóng connection đúng cách.
+Runtimes must enforce driver or database timeouts where supported. Cancelling an HTTP request does not automatically abort an active database query; propagate cancellation and clean up connections properly.
 
-## 21. Error handling và logging
+## 21. Error Handling and Logging
 
-Lỗi database có thể chứa SQL text, tên bảng, column, constraint hoặc thông tin nội bộ. Không nên trả nguyên lỗi database cho người dùng cuối.
+Database errors can expose SQL text, table names, columns, constraints, or internal details. Never return raw database errors to end users.
 
-### 21.1. Thông báo cho người dùng
+### 21.1. User-Facing Messages
 
-Trả message tổng quát và mã lỗi phù hợp:
+Return generic messages with structured error codes:
 
 ~~~json
 {
@@ -855,39 +855,39 @@ Trả message tổng quát và mã lỗi phù hợp:
 }
 ~~~
 
-### 21.2. Log nội bộ
+### 21.2. Internal Logs
 
-Log có thể chứa query template, parameter type, correlation ID và database error code. Cần tránh ghi raw secret, password, token hoặc dữ liệu cá nhân không cần thiết.
+Internal logs may record query templates, parameter types, correlation IDs, and database error codes. Avoid logging raw secrets, passwords, tokens, or unnecessary personal data.
 
-### 21.3. Parameter redaction
+### 21.3. Parameter Redaction
 
-Ngay cả khi query template an toàn, parameter values có thể nhạy cảm. Có thể log:
+Even with safe query templates, parameter values can be sensitive. Log safely:
 
 ~~~text
 Query: SELECT id FROM users WHERE email = ?
 Parameters: [String(<redacted>)]
 ~~~
 
-Hoặc chỉ log kiểu, độ dài và hash đã được thiết kế cho mục đích chẩn đoán. Không nên dùng hash không có salt cho dữ liệu có miền giá trị nhỏ nếu có nguy cơ dò ngược.
+Or log only types, lengths, and hashes designed for diagnostics. Never use unsalted hashes on small-domain data if reverse lookup is feasible.
 
-### 21.4. Error detail không phải bằng chứng injection
+### 21.4. Error Details Are Not Proof of Injection
 
-Một lỗi cú pháp database có thể xuất hiện do bug nội bộ hoặc input không hợp lệ. Không nên tiết lộ stack trace, raw query hoặc schema details qua response công khai.
+Database syntax errors can stem from internal bugs as well as invalid inputs. Never expose stack traces, raw queries, or schema internals in public responses.
 
-## 22. Kiểm thử injection cho Query DSL
+## 22. Testing Query DSLs for Injection
 
-Kiểm thử cần chứng minh rằng dữ liệu đầu vào không thay đổi cấu trúc truy vấn và những lựa chọn cấu trúc động bị giới hạn.
+Tests must prove that input values cannot alter query structure and that dynamic structural choices remain tightly constrained.
 
-### 22.1. Unit test parameterization
+### 22.1. Parameterization Unit Tests
 
-Với một query builder, kiểm tra:
+For a query builder, verify:
 
-- SQL template có placeholder.
-- Parameter values được lưu riêng.
-- Giá trị không xuất hiện trong query text.
-- Thứ tự và kiểu parameter đúng.
+- SQL template contains placeholders.
+- Parameter values are stored separately.
+- Input values never appear inside query text.
+- Parameter order and types match.
 
-Ví dụ kỳ vọng:
+Expected behavior:
 
 ~~~text
 Input value: a string containing quote characters
@@ -895,163 +895,163 @@ Query text: SELECT id FROM users WHERE email = ?
 Parameters: [the original input value]
 ~~~
 
-### 22.2. Test với input có ký tự đặc biệt
+### 22.2. Special Character Input Tests
 
-Thử các đầu vào chứa:
+Test inputs containing:
 
-- Dấu nháy đơn và kép.
-- Dấu gạch chéo ngược.
-- Dấu chấm phẩy.
-- Comment marker.
-- Dấu ngoặc.
-- Unicode và combining characters.
-- Chuỗi rỗng và chuỗi rất dài.
+- Single and double quotes.
+- Backslashes.
+- Semicolons.
+- Comment markers.
+- Parentheses.
+- Unicode and combining characters.
+- Empty and very long strings.
 
-Mục tiêu là xác nhận chúng vẫn là parameter values và không làm đổi AST hoặc query template.
+Confirm all remain parameter values without altering the AST or query template.
 
-### 22.3. Test identifier allowlist
+### 22.3. Identifier Allowlist Tests
 
-- Tên hợp lệ được ánh xạ đúng column.
-- Tên không tồn tại bị từ chối.
-- Column nhạy cảm không được expose.
-- Case sensitivity theo hợp đồng được áp dụng.
-- Không có fallback sang raw identifier.
+- Valid names map to exact columns.
+- Unknown names are rejected.
+- Sensitive columns are never exposed.
+- Contracted case sensitivity is enforced.
+- No fallback to raw identifiers exists.
 
-### 22.4. Test NoSQL structure
+### 22.4. NoSQL Structure Tests
 
-Gửi object thay cho scalar, array lồng nhau hoặc key bắt đầu bằng ký hiệu operator. Xác nhận API từ chối cấu trúc không phù hợp và backend chỉ tạo filter từ schema đã kiểm soát.
+Submit objects instead of scalars, nested arrays, and keys prefixed with operator symbols. Verify APIs reject invalid shapes and backends build filters exclusively from controlled schemas.
 
-### 22.5. Integration test với database thật
+### 22.5. Integration Tests Against Real Databases
 
-Test trên database engine được hỗ trợ để xác nhận driver binding, placeholder syntax, identifier quoting và transaction behavior. Mock có thể không phản ánh chính xác cách driver hoặc database parse query.
+Test against supported database engines to verify driver binding, placeholder syntax, identifier quoting, and transaction behavior. Mocks may miss subtle driver or parser behavior.
 
-### 22.6. Regression tests
+### 22.6. Regression Tests
 
-Mỗi lỗi injection hoặc bypass đã phát hiện nên có test tái hiện. Test cần xác nhận cả kết quả bảo mật và hành vi nghiệp vụ mong muốn.
+Every discovered injection or bypass should have a reproduction test confirming both security invariants and expected business behavior.
 
-## 23. Property-based testing và fuzzing
+## 23. Property-Based Testing and Fuzzing
 
-Property-based testing sinh nhiều giá trị đầu vào để kiểm tra một tính chất tổng quát.
+Property-based testing generates diverse inputs to verify general invariants.
 
-Ví dụ property:
+Example property:
 
-> Với mọi chuỗi email đầu vào, cấu trúc AST và query template của truy vấn tìm user không đổi; chỉ danh sách parameter thay đổi.
+> For any input email string, the AST structure and query template of the user lookup query remain invariant; only the parameter list changes.
 
-Một test có thể:
+A test can:
 
-1. Sinh chuỗi ngẫu nhiên gồm Unicode và ký tự đặc biệt.
-2. Tạo query bằng DSL.
-3. Serialize sang target query.
-4. Kiểm tra query text có template ổn định.
-5. Kiểm tra giá trị đầu vào nằm trong parameter list.
-6. Thực thi trên database test và xác nhận chỉ trả kết quả theo equality.
+1. Generate random strings containing Unicode and special characters.
+2. Construct the query via the DSL.
+3. Serialize to the target query.
+4. Assert the query text matches a stable template.
+5. Assert the input value sits in the parameter list.
+6. Execute against a test database and confirm exact-equality behavior.
 
-Fuzzing parser và query builder có thể tìm lỗi crash, xử lý sai delimiter hoặc trạng thái AST không hợp lệ. Fuzzing không thay thế review thiết kế parameterization và authorization.
+Fuzzing parsers and query builders uncovers crashes, delimiter bugs, and invalid AST states. Fuzzing complements—never replaces—careful parameterization and authorization reviews.
 
-## 24. Static analysis và taint analysis
+## 24. Static Analysis and Taint Analysis
 
-Static analysis có thể tìm các đường đi từ nguồn dữ liệu không tin cậy tới sink truy vấn.
+Static analysis traces data paths from untrusted sources to query sinks.
 
 ### 24.1. Sources
 
-Nguồn dữ liệu có thể gồm:
+Sources include:
 
 - HTTP request parameters.
-- JSON body.
-- Message queue payload.
-- File upload hoặc file cấu hình.
-- Cookie hoặc header.
-- Dữ liệu database đã lưu trước đó.
-- Input từ plugin hoặc extension.
+- JSON bodies.
+- Message queue payloads.
+- File uploads or config files.
+- Cookies or headers.
+- Previously stored database values.
+- Inputs from plugins or extensions.
 
 ### 24.2. Sinks
 
-Sink là nơi truy vấn được thực thi hoặc được parse:
+Sinks are places where queries execute or get parsed:
 
-- Database query API.
-- Raw SQL execution.
-- NoSQL collection filter.
-- GraphQL document parser.
-- Search engine query endpoint.
-- Stored procedure dynamic execution.
+- Database query APIs.
+- Raw SQL execution calls.
+- NoSQL collection filters.
+- GraphQL document parsers.
+- Search engine query endpoints.
+- Dynamic stored procedure executions.
 
-### 24.3. Safe flow
+### 24.3. Safe Flows
 
-Static analyzer có thể nhận diện:
+Static analyzers can recognize:
 
-- Parameter binding API.
-- Query AST builder.
-- Allowlist identifier mapping.
-- Unsafe raw query function.
-- Sanitizer chuyên biệt theo context.
+- Parameter binding APIs.
+- Query AST builders.
+- Allowlisted identifier mappings.
+- Unsafe raw query functions.
+- Context-specific sanitizers.
 
-Không nên đánh dấu một hàm generic tên sanitize là an toàn cho mọi sink. Sanitizer phải gắn với grammar và context cụ thể.
+Never mark a generic `sanitize` helper as universally safe for all sinks. Sanitizers must tie directly to a specific grammar and context.
 
-### 24.4. False positive và false negative
+### 24.4. False Positives and False Negatives
 
-Phân tích tĩnh có thể không hiểu query được xây qua nhiều module hoặc reflection. Nó cũng có thể cảnh báo một chuỗi đã được kiểm soát hợp lệ. Cần kết hợp rule rõ, type metadata, test và review.
+Static analyzers may struggle with queries built across modules or via reflection, or warn on properly validated strings. Combine clear rules, type metadata, testing, and code review.
 
-## 25. Thiết kế API Query DSL an toàn
+## 25. Designing Safe Query DSL APIs
 
-API tốt nên làm cho cách dùng an toàn trở thành con đường mặc định.
+Good APIs make the safe path the default path.
 
-### 25.1. Ưu tiên API có cấu trúc
+### 25.1. Prefer Structured APIs
 
-Ví dụ:
+Example:
 
 ~~~typescript
 where(eq(users.email, param(email)))
 ~~~
 
-thay vì:
+instead of:
 
 ~~~typescript
 where("email = '" + email + "'")
 ~~~
 
-### 25.2. Phân biệt kiểu dữ liệu
+### 25.2. Distinguish Types
 
-Không dùng String cho mọi thành phần. Có thể có các kiểu:
+Avoid using `String` for everything. Define distinct types:
 
-- TableRef.
-- ColumnRef<T>.
-- Parameter<T>.
-- Predicate.
-- OrderExpression.
-- QueryNode.
-- TrustedSqlFragment.
+- `TableRef`.
+- `ColumnRef<T>`.
+- `Parameter<T>`.
+- `Predicate`.
+- `OrderExpression`.
+- `QueryNode`.
+- `TrustedSqlFragment`.
 
-Kiểu giúp API xác định vị trí nào được nhận identifier, expression hoặc parameter.
+Types enforce which slots accept identifiers, expressions, or parameters.
 
-### 25.3. Không expose raw query ở API thông thường
+### 25.3. Keep Raw Queries Out of Standard APIs
 
-Raw query nên là API riêng, có tên và quyền sử dụng rõ. Có thể yêu cầu parameter object và kiểm tra nội dung tại thời điểm build.
+Isolate raw queries in separate APIs with clear names and restricted permissions, requiring parameter objects and build-time checks.
 
-### 25.4. Tạo query từ enum hoặc schema
+### 25.4. Build Queries from Enums or Schemas
 
-Nếu người dùng chọn sort field hoặc filter field, map lựa chọn từ enum/schema sang ColumnRef. Không nhận identifier text tùy ý.
+When users pick sort or filter fields, map choices from enums/schemas to `ColumnRef`. Never accept arbitrary identifier strings.
 
-### 25.5. Immutable query builder
+### 25.5. Immutable Query Builders
 
-Query builder bất biến giúp mỗi thao tác tạo node mới thay vì thay đổi query dùng chung. Điều này giảm lỗi khi nhiều request tái sử dụng builder hoặc query template.
+Immutable query builders return new nodes per method call instead of mutating shared state, reducing bugs when multiple requests reuse builders or query templates.
 
-### 25.6. Backend contract
+### 25.6. Backend Contracts
 
-Mỗi backend cần định nghĩa:
+Each backend must specify:
 
-- Cách bind từng kiểu dữ liệu.
+- How each data type binds.
 - Placeholder syntax.
-- Collection parameter strategy.
+- Collection parameter strategies.
 - Identifier quoting.
-- Hỗ trợ transaction và cancellation.
-- Cách báo lỗi.
-- Giới hạn query và parameter.
+- Transaction and cancellation support.
+- Error reporting.
+- Query and parameter limits.
 
-Không nên giả định cùng một AST được serialize giống hệt cho mọi database.
+Never assume an AST serializes identically across every database.
 
-## 26. Thiết kế compiler và backend cho injection safety
+## 26. Compiler and Backend Design for Injection Safety
 
-Một Query DSL compiler nên giữ phân tách dữ liệu/cú pháp xuyên suốt pipeline.
+A Query DSL compiler should preserve data/syntax separation throughout the pipeline.
 
 ~~~mermaid
 flowchart TD
@@ -1069,72 +1069,72 @@ flowchart TD
 
 ### 26.1. Parser
 
-Parser phải tạo node riêng cho literal, identifier và reference. Không nên mất thông tin về nguồn dữ liệu khi chuyển token thành AST.
+The parser must emit separate AST nodes for literals, identifiers, and references without losing provenance when turning tokens into ASTs.
 
-### 26.2. Name resolution
+### 26.2. Name Resolution
 
-Tên bảng và cột cần được resolve tới schema symbol. Backend dùng symbol đã resolve thay vì chuỗi client gửi.
+Table and column names must resolve to schema symbols. Backends emit resolved symbols rather than raw client strings.
 
-### 26.3. Type checking
+### 26.3. Type Checking
 
-Kiểm tra kiểu expression và parameter. Nếu column là Integer, không nhận một object tùy ý chỉ vì runtime có thể serialize object đó thành JSON.
+Verify expression and parameter types. If a column is `Integer`, reject arbitrary objects even if the runtime could serialize them to JSON.
 
-### 26.4. Policy validation
+### 26.4. Policy Validation
 
-Kiểm tra bảng/cột được phép, operator được phép, giới hạn query và quyền theo context.
+Verify allowed tables/columns, allowed operators, query bounds, and context permissions.
 
-### 26.5. Code generation
+### 26.5. Code Generation
 
-Sinh query template và parameter list riêng. Không thay placeholder bằng cách nối chuỗi. Nếu backend không hỗ trợ một cấu trúc, báo lỗi thay vì fallback sang raw string không an toàn.
+Emit query templates and parameter lists separately. Never interpolate placeholders via string concatenation. If a backend lacks support for a construct, fail explicitly rather than falling back to unsafe raw strings.
 
-### 26.6. Driver execution
+### 26.6. Driver Execution
 
-Gọi API binding chính thức của driver. Không tự format parameter rồi gọi API execute chuỗi thuần.
+Call the driver's official binding API. Never format parameters manually and invoke raw string execution APIs.
 
-## 27. Các tình huống đặc biệt cần xử lý
+## 27. Special Cases to Handle
 
-### 27.1. Dynamic table theo tenant
+### 27.1. Per-Tenant Dynamic Tables
 
-Nếu mỗi tenant có table hoặc schema riêng, resolve tenant từ authenticated context và ánh xạ sang TableRef đã kiểm soát. Không lấy tên bảng từ query parameter.
+When tenants have separate tables or schemas, resolve the tenant from authenticated context and map to a controlled `TableRef`. Never read table names from query parameters.
 
-### 27.2. JSON path
+### 27.2. JSON Paths
 
-Một số database cho phép truy vấn field trong JSON bằng path expression. Nếu path được build động, cần API chuyên dụng hoặc allowlist segment. Parameter value không nhất thiết bind được ở vị trí JSON path.
+Some databases query JSON fields via path expressions. Dynamic JSON paths require dedicated APIs or segment allowlists; parameter binding often cannot stand in for JSON path syntax.
 
-### 27.3. Full-text search
+### 27.3. Full-Text Search
 
-Search engine có grammar riêng như phrase, prefix, field selector hoặc boolean operator. Nếu sản phẩm chỉ cần tìm từ khóa, nên dùng API query object hoặc literal search mode thay vì cho người dùng đưa query syntax tùy ý.
+Search engines have specialized grammars for phrases, prefixes, field selectors, and Boolean operators. If a product needs simple keyword search, use query object APIs or literal search modes rather than exposing raw search query syntax.
 
 ### 27.4. Regex
 
-Regex có thể chứa cú pháp phức tạp và gây ReDoS nếu pattern tốn thời gian. Parameter binding bảo vệ query grammar, nhưng không bảo đảm pattern an toàn hoặc rẻ. Cần giới hạn độ dài, timeout và engine phù hợp.
+Regular expressions can carry complex constructs causing ReDoS. Parameter binding protects query grammar, not pattern cost. Bound pattern length, timeouts, and choose safe regex engines.
 
-### 27.5. Database function
+### 27.5. Database Functions
 
-Nếu Query DSL cho phép function call, chỉ expose function được duyệt. Function có thể đọc dữ liệu nhạy cảm, truy cập filesystem hoặc tạo side effect tùy database và quyền.
+If the Query DSL permits calling functions, expose only approved functions. Functions can read sensitive data, touch filesystems, or trigger side effects depending on the database and grants.
 
-### 27.6. Multi-statement execution
+### 27.6. Multi-Statement Execution
 
-Không nên cho query builder thông thường thực thi nhiều statement trong một raw string. Tắt multi-statement nếu driver hoặc môi trường không cần nó, và dùng API riêng có kiểm soát cho migration hoặc batch.
+Standard query builders must never execute multiple statements in one raw string. Disable multi-statement mode where unneeded, reserving controlled APIs for migrations or batch scripts.
 
-## 28. Quy trình xử lý một truy vấn an toàn
+## 28. Safe Query Handling Flow
 
-Một request tìm kiếm có thể đi qua các bước:
+A search request can follow these steps:
 
-1. Xác thực người gọi và xác định tenant từ context đáng tin cậy.
-2. Validate cấu trúc request theo schema API.
-3. Chuyển field và operator động qua allowlist.
-4. Chuẩn hóa kiểu dữ liệu và kiểm tra range.
-5. Tạo AST hoặc query builder node.
-6. Thêm predicate authorization bắt buộc.
-7. Áp dụng pagination, timeout và query budget.
-8. Type-check và validate query model.
-9. Backend sinh template và parameter list.
-10. Driver thực thi prepared statement hoặc API binding.
-11. Kiểm tra và giới hạn kết quả trả về.
-12. Log metadata an toàn và correlation ID.
+1. Authenticate caller and resolve tenant from trusted context.
+2. Validate request structure against the API schema.
+3. Map dynamic fields and operators through allowlists.
+4. Normalize data types and verify ranges.
+5. Build AST or query builder nodes.
+6. Inject mandatory authorization predicates.
+7. Apply pagination, timeouts, and query budgets.
+8. Type-check and validate the query model.
+9. Backend emits template and parameter list.
+10. Driver runs prepared statement or bound API call.
+11. Validate and bound returned rows.
+12. Log redacted metadata and correlation ID.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -1154,69 +1154,69 @@ sequenceDiagram
     A-->>U: Authorized response
 ~~~
 
-## 29. Những lỗi thiết kế thường gặp
+## 29. Common Design Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Nối input vào SQL string | Input có thể thay đổi grammar | Parameter binding |
-| Nghĩ ORM luôn an toàn | Raw query hoặc string condition vẫn có thể injection | Dùng API có cấu trúc và review raw escape hatch |
-| Bind identifier như value | Query không chọn đúng column hoặc dùng workaround nguy hiểm | Allowlist và typed identifier |
-| Dùng blocklist keyword | Bỏ sót cú pháp hoặc encoding khác | Allowlist cấu trúc được phép |
-| Escape bằng hàm tự viết | Sai theo dialect hoặc context | Dùng driver binding và API quote chuyên dụng |
-| Nhận NoSQL filter object tùy ý | Client có thể chèn operator | Xây filter từ schema và enum operator |
-| Cho raw query trong mọi module | Mất kiểm soát AST và parameterization | Giới hạn API raw và audit |
-| Tin dữ liệu đã lưu là an toàn | Second-order injection | Bind dữ liệu tại mọi query context |
-| Quên tenant predicate | Đọc dữ liệu tenant khác dù query không injection | Authorization layer và RLS |
-| Không giới hạn query cost | Query hợp lệ có thể làm cạn tài nguyên | Query budget, timeout và pagination |
-| Log parameter đầy đủ | Lộ PII hoặc secret | Redaction và log metadata |
-| Chỉ test bằng mock | Bỏ sót khác biệt driver/database | Integration test với engine thật |
-| Dùng sanitizer tổng quát | Escape sai context | Sanitizer chuyên biệt hoặc parameter binding |
-| Fallback sang raw string khi backend thiếu tính năng | Có thể tạo lỗ hổng ở backend phụ | Báo unsupported feature hoặc triển khai AST node an toàn |
+| Concatenating input into SQL strings | Inputs can alter grammar | Use parameter binding |
+| Assuming ORMs are always safe | Raw queries or string conditions still risk injection | Use structured APIs and audit raw escape hatches |
+| Binding identifiers as values | Queries fail to pick columns or use unsafe workarounds | Allowlists and typed identifiers |
+| Using keyword blocklists | Misses alternative syntax or encodings | Allowlist permitted structures |
+| Custom escaping routines | Breaks across dialects or contexts | Use driver binding and official quoting APIs |
+| Accepting arbitrary NoSQL filter objects | Clients can inject operators | Build filters from schemas and operator enums |
+| Exposing raw queries everywhere | Loses AST and parameterization guarantees | Scope and audit raw APIs |
+| Trusting stored data as safe | Second-order injection | Bind data in every query context |
+| Forgetting tenant predicates | Cross-tenant reads without injection | Authorization layers and RLS |
+| Unbounded query costs | Valid queries exhaust resources | Query budgets, timeouts, and pagination |
+| Logging full parameters | Leaks PII or secrets | Redaction and metadata logging |
+| Testing solely with mocks | Misses driver/database parsing differences | Integration tests against real engines |
+| Generic sanitizers | Wrong escaping per context | Context-specific sanitizers or parameter binding |
+| Falling back to raw strings for missing features | Opens holes on secondary backends | Fail unsupported features or add safe AST nodes |
 
-## 30. Checklist thiết kế Query DSL an toàn
+## 30. Checklist for Designing a Safe Query DSL
 
-Khi thiết kế hoặc tích hợp Query DSL, hãy xác nhận:
+When designing or integrating a Query DSL, verify:
 
-- Giá trị động luôn đi qua parameter binding.
-- AST phân biệt literal, parameter, identifier và expression.
-- Identifier động được resolve từ schema hoặc allowlist.
-- Operator động được ánh xạ từ enum hoặc builder cố định.
-- API thông thường không nhận raw query text.
-- Raw escape hatch có phạm vi và contract rõ.
-- NoSQL filter được xây từ schema, không chuyển tiếp object tùy ý.
-- Query áp dụng authorization và tenant context đáng tin cậy.
-- Pagination, list size, query depth và timeout có giới hạn.
-- Secret và dữ liệu cá nhân được redact khỏi log.
-- Mọi backend đều dùng driver binding đúng cách.
-- Lỗi backend không làm lộ query hoặc schema nhạy cảm.
-- Có unit, integration, property-based và regression tests.
-- Có policy kiểm tra raw query và luồng dữ liệu không tin cậy.
+- Dynamic values always pass through parameter binding.
+- The AST separates literals, parameters, identifiers, and expressions.
+- Dynamic identifiers resolve from schemas or allowlists.
+- Dynamic operators map from fixed enums or builders.
+- Standard APIs reject raw query text.
+- Raw escape hatches have tight scope and clear contracts.
+- NoSQL filters are constructed from schemas rather than forwarding arbitrary objects.
+- Queries enforce trusted authorization and tenant context.
+- Pagination, list sizes, query depth, and timeouts are bounded.
+- Secrets and personal data are redacted from logs.
+- Every backend uses driver binding properly.
+- Backend errors never leak queries or sensitive schemas.
+- Unit, integration, property-based, and regression tests exist.
+- Policies monitor raw queries and untrusted data flows.
 
-Checklist này hỗ trợ review thiết kế. Kết quả an toàn vẫn cần được xác nhận bằng implementation, driver behavior, quyền database và kiểm thử thực tế.
+This checklist aids design reviews. Actual security still requires verification of implementations, driver behavior, database grants, and real-world tests.
 
-## 31. Quy trình triển khai an toàn trước injection
+## 31. Process for Implementing Injection Safety
 
-Một kế hoạch triển khai có thể chia thành các bước:
+A rollout plan can follow these steps:
 
-1. **Liệt kê nguồn dữ liệu không tin cậy:** request, message, file, stored value và plugin.
-2. **Xác định query sinks:** SQL, NoSQL, GraphQL, search engine hoặc API truy vấn khác.
-3. **Thiết kế query model:** AST có kiểu, tách parameter khỏi syntax.
-4. **Chuẩn hóa API:** dùng builder và schema-generated symbols cho query thông thường.
-5. **Thiết kế identifier policy:** allowlist table, column, sort key và operator.
-6. **Triển khai backend binding:** dùng API chính thức của từng driver.
-7. **Giới hạn raw query:** yêu cầu review, audit và parameter list.
-8. **Bổ sung authorization:** tenant scope, row-level policy và least privilege.
-9. **Giới hạn tài nguyên:** pagination, timeout, depth và query budget.
-10. **Thiết kế diagnostics/logging:** không lộ parameter nhạy cảm hoặc chi tiết nội bộ.
-11. **Viết kiểm thử:** input đặc biệt, identifier bypass, NoSQL operator, second-order và multi-backend.
-12. **Tích hợp CI/static analysis:** tìm raw query và luồng tainted data.
-13. **Theo dõi vận hành:** query latency, lỗi, timeout và hành vi truy cập bất thường.
+1. **Inventory untrusted data sources:** requests, messages, files, stored values, and plugins.
+2. **Identify query sinks:** SQL, NoSQL, GraphQL, search engines, and query APIs.
+3. **Design the query model:** typed AST separating parameters from syntax.
+4. **Standardize APIs:** use builders and schema-generated symbols for ordinary queries.
+5. **Define identifier policies:** allowlist tables, columns, sort keys, and operators.
+6. **Implement backend binding:** call each driver's official API.
+7. **Restrict raw queries:** require reviews, audits, and parameter lists.
+8. **Add authorization:** tenant scopes, row-level policies, and least privilege.
+9. **Enforce resource bounds:** pagination, timeouts, depth, and query budgets.
+10. **Design diagnostics/logging:** keep sensitive parameters and internal details out of logs.
+11. **Write tests:** special inputs, identifier bypasses, NoSQL operators, second-order flows, and multi-backend runs.
+12. **Integrate CI/static analysis:** flag raw queries and tainted flows.
+13. **Monitor operations:** track latency, errors, timeouts, and anomalous access.
 
-Khi chuyển một hệ thống cũ sang Query DSL an toàn, nên ưu tiên các query nhận input trực tiếp từ người dùng, query có raw string và query chạy bằng quyền cao. Sau đó chuẩn hóa từng nhóm API và giữ regression test cho mỗi lỗ hổng đã xử lý.
+When migrating legacy systems to a safe Query DSL, prioritize queries taking direct user input, queries using raw strings, and queries running with elevated privileges. Standardize APIs incrementally and preserve regression tests for every fixed vulnerability.
 
-## 32. Ví dụ tổng hợp: API tìm kiếm đơn hàng
+## 32. Synthesis Example: Order Search API
 
-Giả sử API cho phép lọc đơn hàng theo trạng thái, ngày tạo và sắp xếp theo một số trường.
+Suppose an API allows filtering orders by status and creation date and sorting by specific fields.
 
 Request:
 
@@ -1230,15 +1230,15 @@ Request:
 }
 ~~~
 
-### 32.1. Validate request
+### 32.1. Validate Request
 
-- status phải thuộc enum OrderStatus.
-- createdAfter phải là timestamp hợp lệ.
-- sortBy chỉ nhận id, createdAt hoặc total.
-- direction chỉ nhận asc hoặc desc.
-- pageSize nằm trong khoảng 1 đến 100.
+- `status` must belong to enum `OrderStatus`.
+- `createdAfter` must be a valid timestamp.
+- `sortBy` accepts only `id`, `createdAt`, or `total`.
+- `direction` accepts only `asc` or `desc`.
+- `pageSize` lies between `1` and `100`.
 
-### 32.2. Build query
+### 32.2. Build Query
 
 ~~~typescript
 const sortColumns = {
@@ -1283,17 +1283,17 @@ const query = select({
   .limit(param(validatePageSize(input.pageSize)));
 ~~~
 
-Ví dụ này dùng builder giả định để minh họa:
+This illustrative builder enforces:
 
-- tenantId đến từ context đã xác thực.
-- status và createdAfter là parameter values.
-- sortBy chỉ chọn column từ allowlist.
-- direction chỉ chọn hai builder asc hoặc desc.
-- pageSize được kiểm tra range và bind theo khả năng backend.
+- `tenantId` comes from authenticated context.
+- `status` and `createdAfter` are parameter values.
+- `sortBy` picks columns strictly from an allowlist.
+- `direction` picks only `asc` or `desc` builders.
+- `pageSize` is range-checked and bound per backend capabilities.
 
-### 32.3. Backend execution
+### 32.3. Backend Execution
 
-Backend có thể sinh template:
+The backend emits a template:
 
 ~~~sql
 SELECT id, status, total, created_at
@@ -1305,31 +1305,31 @@ ORDER BY created_at DESC
 LIMIT ?
 ~~~
 
-Danh sách parameter được gửi riêng theo thứ tự tương ứng. SQL template không chứa dữ liệu request.
+Parameters travel separately in matching order. The SQL template contains no request data.
 
-### 32.4. Authorization và kết quả
+### 32.4. Authorization and Output
 
-Tenant predicate là điều kiện bắt buộc do ứng dụng thêm từ authenticated context. Database account chỉ có quyền cần thiết. Kết quả trả về được giới hạn theo page size và chỉ chứa field caller được phép xem.
+The tenant predicate is mandatory and injected from authenticated context. The database account carries minimal privileges. Returned rows are bounded by page size and include only fields permitted to the caller.
 
-## 33. Tiêu chí của một Query DSL an toàn
+## 33. Criteria for a Safe Query DSL
 
-Một Query DSL an toàn giữ được ranh giới rõ ràng giữa cấu trúc truy vấn và dữ liệu. API thông thường biểu diễn query bằng node có kiểu; backend sinh placeholder và bind parameter qua driver. Những phần cấu trúc động như table, column, operator và sort key được chọn từ schema hoặc allowlist. Raw query được giới hạn và kiểm soát.
+A safe Query DSL maintains a clean boundary between query structure and data. Standard APIs model queries as typed nodes; backends emit placeholders and bind parameters through drivers. Dynamic structural parts such as tables, columns, operators, and sort keys come from schemas or allowlists. Raw queries are tightly restricted and audited.
 
-An toàn trước injection cũng cần được đặt trong bức tranh bảo mật rộng hơn. Query phải áp dụng authorization, tenant isolation và least privilege; đồng thời giới hạn tài nguyên, bảo vệ log và xử lý lỗi phù hợp. Một query không có injection vẫn có thể truy cập sai dữ liệu hoặc gây quá tải nếu thiếu những lớp kiểm soát này.
+Injection safety must also sit within broader security controls. Queries must enforce authorization, tenant isolation, and least privilege while bounding resources, protecting logs, and handling errors safely. Even an injection-free query can access unauthorized data or exhaust resources if these layers are missing.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Giá trị người dùng có bao giờ được nối trực tiếp vào query text không?
-- Query DSL có AST hoặc builder giữ cấu trúc truy vấn không?
-- Parameter được truyền riêng qua driver API nào?
-- Identifier và operator động được chọn từ đâu?
-- Raw query có được giới hạn, audit và kiểm thử không?
-- NoSQL hoặc GraphQL input có được xây từ schema thay vì chuyển tiếp nguyên object không?
-- Dữ liệu đã lưu có được xem là không tin cậy khi dùng trong query mới không?
-- Tenant và authorization predicate đến từ context đã xác thực không?
-- Query có giới hạn pagination, độ sâu, thời gian và số lượng phần tử không?
-- Parameter nhạy cảm có được redact khỏi log và lỗi không?
-- Mọi backend có giữ cùng hợp đồng an toàn không?
-- Test có xác nhận query template không đổi khi giá trị input thay đổi không?
+- Are user values ever concatenated directly into query text?
+- Does the Query DSL preserve query structure in an AST or builder?
+- Which driver APIs pass parameters separately?
+- Where do dynamic identifiers and operators come from?
+- Are raw queries restricted, audited, and tested?
+- Are NoSQL or GraphQL inputs constructed from schemas rather than forwarded as raw objects?
+- Is previously stored data still treated as untrusted in new query contexts?
+- Do tenant and authorization predicates originate from authenticated contexts?
+- Are pagination, depth, duration, and element counts bounded?
+- Are sensitive parameters redacted from logs and errors?
+- Do all backends uphold the same safety contract?
+- Do tests verify query templates remain unchanged across varying input values?
 
-An toàn trước injection không phải một thao tác escape đơn lẻ. Đó là thuộc tính của toàn bộ thiết kế Query DSL: cấu trúc truy vấn được kiểm soát, dữ liệu được bind riêng, lựa chọn động được giới hạn, quyền truy cập được enforce và hành vi được kiểm thử trên backend thực tế. Khi những nguyên tắc này được tích hợp ngay từ API và compiler, Query DSL có thể cung cấp cách truy vấn linh hoạt mà vẫn giữ được ranh giới an toàn giữa mã và dữ liệu.
+Injection safety is not a single escaping call. It is a property of the entire Query DSL design: query structure is controlled, data is bound separately, dynamic choices are restricted, access permissions are enforced, and behavior is verified against real backends. When built into the API and compiler from the start, a Query DSL delivers flexible querying while preserving a firm security boundary between code and data.

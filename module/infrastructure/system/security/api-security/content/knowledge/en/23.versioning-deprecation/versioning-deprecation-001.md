@@ -1,40 +1,40 @@
-# Version trong path, header hoặc media type
+# Versioning in Path, Header, or Media Type
 
-API thay đổi theo thời gian: thêm field, đổi quy tắc validation, sửa semantics của một thao tác hoặc loại bỏ chức năng cũ. Versioning giúp server và client thống nhất hợp đồng nào đang được sử dụng. Với API Security, cách chọn version còn ảnh hưởng đến định tuyến, authorization, chữ ký request, cache, gateway, logging và khả năng thu hồi một phiên bản có lỗ hổng.
+APIs change over time: adding fields, changing validation rules, modifying the semantics of an operation, or removing old functionality. Versioning helps the server and client agree on which contract is being used. For API Security, the choice of versioning mechanism also affects routing, authorization, request signing, caching, gateways, logging, and the ability to retire a vulnerable version.
 
-Ba cách phổ biến để biểu diễn version là đặt trong URL path, gửi qua header hoặc dùng media type trong `Accept`/`Content-Type`. Mỗi cách có ưu điểm vận hành riêng, nhưng không cách nào tự tạo ra ranh giới bảo mật. Một endpoint `/v1` không an toàn hơn `/v2` chỉ vì có số version; server vẫn phải xác thực, phân quyền và validate theo chính sách tương ứng.
+Three common ways to represent a version are placing it in the URL path, sending it via a header, or using a media type in `Accept`/`Content-Type`. Each approach has its own operational advantages, but none of them creates a security boundary on its own. A `/v1` endpoint is not more secure than `/v2` simply because of the version number; the server must still perform authentication, authorization, and validation according to the corresponding policy.
 
-## 1. Vì sao API cần version?
+## 1. Why Does an API Need Versioning?
 
-Version xác định hợp đồng mà client và server cùng hiểu. Một thay đổi có thể tương thích ngược hoặc phá vỡ client hiện tại.
+A version identifies the contract that the client and server mutually understand. A change can either be backward-compatible or break existing clients.
 
-| Thay đổi | Khả năng tương thích | Ví dụ |
+| Change | Compatibility | Example |
 |---|---|---|
-| Thêm field response tùy chọn | Thường tương thích nếu client bỏ qua field lạ | Thêm `displayLabel` |
-| Thêm endpoint mới | Thường tương thích | `GET /reports/summary` |
-| Thêm enum value | Có thể phá client dùng enum đóng | Thêm trạng thái `REVERSED` |
-| Đổi kiểu hoặc ý nghĩa field | Thường là breaking change | `amount` từ integer VND sang decimal theo đơn vị tiền tệ |
-| Thay đổi semantics của endpoint | Có thể phá client dù schema không đổi | `DELETE` trước đây archive, nay xóa vĩnh viễn |
-| Siết validation hoặc authorization | Có thể làm request cũ bị từ chối | Bắt buộc thêm scope hoặc trường xác minh |
-| Bỏ field hoặc endpoint | Breaking change | Xóa `legacyAccountId` |
+| Adding an optional response field | Usually compatible if clients ignore unknown fields | Adding `displayLabel` |
+| Adding a new endpoint | Usually compatible | `GET /reports/summary` |
+| Adding an enum value | Can break clients using closed enums | Adding status `REVERSED` |
+| Changing a field's type or meaning | Usually a breaking change | Changing `amount` from integer VND to decimal by currency |
+| Changing endpoint semantics | Can break clients even when the schema is unchanged | `DELETE` previously archived, now permanently deletes |
+| Tightening validation or authorization | Can cause old requests to be rejected | Requiring an additional scope or verification field |
+| Removing a field or endpoint | Breaking change | Removing `legacyAccountId` |
 
-Không nên tăng major version cho mọi thay đổi nhỏ. Cần có chính sách phân loại thay đổi, quy tắc tương thích và quy trình deprecation. Đặc biệt, một thay đổi bảo mật có thể cần triển khai ngay cả khi nó làm client cũ bị từ chối; không nên giữ lỗ hổng chỉ để bảo toàn tương thích.
+You should not bump the major version for every minor change. You need a change classification policy, compatibility rules, and a deprecation process. In particular, a security change may need to be deployed even if it causes old clients to be rejected; you should not keep a vulnerability just to preserve compatibility.
 
-## 2. Ba vị trí biểu diễn version
+## 2. Three Locations for Representing a Version
 
-| Cách | Ví dụ | Server xác định version từ |
+| Approach | Example | Server determines the version from |
 |---|---|---|
-| URL path | `/api/v2/orders/ORD-42` | Segment trong request target |
-| Custom header | `X-API-Version: 2` | Header được hợp đồng API quy định |
-| Media type | `Accept: application/vnd.example.orders.v2+json` | Content negotiation trong header `Accept` hoặc `Content-Type` |
+| URL path | `/api/v2/orders/ORD-42` | A segment in the request target |
+| Custom header | `X-API-Version: 2` | A header specified by the API contract |
+| Media type | `Accept: application/vnd.example.orders.v2+json` | Content negotiation in the `Accept` or `Content-Type` header |
 
-Version nên có một nguồn xác định chính thức cho mỗi API contract. Nếu cùng lúc cho phép version trong path, header và media type, phải định nghĩa thứ tự ưu tiên và hành vi khi các giá trị mâu thuẫn. Cách đơn giản và an toàn hơn thường là chọn một cơ chế chính cho mỗi API surface.
+A version should have one authoritative source per API contract. If you simultaneously allow versions in the path, header, and media type, you must define precedence and behavior when values conflict. A simpler and safer approach is usually to choose one primary mechanism per API surface.
 
-Version cần được parse theo allowlist. Không dùng chuỗi version do client gửi để tạo tên class, tên file, đường dẫn thư mục, tên bảng hoặc URL nội bộ tùy ý.
+Versions must be parsed using an allowlist. Do not use a client-supplied version string to construct arbitrary class names, file names, directory paths, table names, or internal URLs.
 
-## 3. Version trong URL path
+## 3. Version in the URL Path
 
-Path versioning đặt version ngay trong URI:
+Path versioning places the version directly in the URI:
 
 ```http
 GET /api/v1/orders/ORD-42 HTTP/1.1
@@ -43,7 +43,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Phiên bản mới có path riêng:
+A new version has its own path:
 
 ```http
 GET /api/v2/orders/ORD-42 HTTP/1.1
@@ -52,32 +52,32 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-### 3.1. Ưu điểm
+### 3.1. Advantages
 
-- Dễ nhìn thấy trong log, trace, dashboard, tài liệu và browser history.
-- Dễ cấu hình route ở API gateway, reverse proxy và ingress.
-- Dễ phân biệt cache key vì URI khác nhau.
-- Client có thể gọi trực tiếp version mong muốn mà không cần content negotiation phức tạp.
-- Có thể triển khai hoặc rollback từng route version tương đối độc lập.
+- Easily visible in logs, traces, dashboards, documentation, and browser history.
+- Easy to configure routes in API gateways, reverse proxies, and ingress controllers.
+- Easy to distinguish cache keys because the URIs differ.
+- Clients can call the desired version directly without complex content negotiation.
+- Each versioned route can be deployed or rolled back relatively independently.
 
-### 3.2. Hạn chế
+### 3.2. Limitations
 
-- Version trở thành một phần của resource URI; cùng một dữ liệu có nhiều URI theo từng contract.
-- Link, callback, webhook destination và tài liệu client cần được cập nhật khi chuyển version.
-- Gateway và backend phải thống nhất route normalization; alias hoặc path encoding sai có thể đưa request tới handler khác.
-- Nếu policy chỉ bảo vệ `/api/v1/**` mà quên `/api/v2/**`, phiên bản mới có thể bị bỏ sót authorization.
+- The version becomes part of the resource URI; the same data has multiple URIs across contracts.
+- Links, callbacks, webhook destinations, and client documentation must be updated when switching versions.
+- The gateway and backend must agree on route normalization; incorrect aliases or path encoding can route requests to a different handler.
+- If a policy only protects `/api/v1/**` and forgets `/api/v2/**`, authorization may be missed on the new version.
 
-### 3.3. Kiểm soát bảo mật
+### 3.3. Security Controls
 
-Định tuyến theo path version phải dùng route matcher chính xác. Tránh rule prefix mơ hồ như `startsWith("/api/v1")` nếu có thể khớp nhầm `/api/v10` hoặc route khác. Kiểm thử trailing slash, encoded path segment, duplicate slash và API version cũ.
+Path-based version routing must use exact route matchers. Avoid ambiguous prefix rules such as `startsWith("/api/v1")` if they could mistakenly match `/api/v10` or another route. Test trailing slashes, encoded path segments, duplicate slashes, and old API versions.
 
-Không xem version trong path là bằng chứng về quyền. Token hợp lệ cho API audience vẫn cần scope/permission phù hợp với endpoint và version. Nếu version mới có hành động nhạy cảm hơn, phải định nghĩa permission và object-level authorization riêng.
+Do not treat the version in the path as proof of authorization. A valid token for the API audience still needs the appropriate scope/permission for the endpoint and version. If a new version has more sensitive actions, separate permissions and object-level authorization must be defined.
 
-Ví dụ, `GET /api/v1/users/{id}` và `GET /api/v2/users/{id}` có thể trả response khác nhau nhưng đều phải kiểm tra cùng quyền đọc hồ sơ và cùng tenant scope. Không để version mới bỏ qua kiểm tra chỉ vì controller hoặc DTO được viết lại.
+For example, `GET /api/v1/users/{id}` and `GET /api/v2/users/{id}` may return different responses, but both must check the same profile read permission and the same tenant scope. Do not allow a new version to bypass checks simply because the controller or DTO was rewritten.
 
-## 4. Version trong custom header
+## 4. Version in a Custom Header
 
-Header versioning giữ URI ổn định và gửi version riêng:
+Header versioning keeps the URI stable and sends the version separately:
 
 ```http
 GET /api/orders/ORD-42 HTTP/1.1
@@ -87,34 +87,34 @@ X-API-Version: 2
 Accept: application/json
 ```
 
-Tên header là một phần hợp đồng do nhà cung cấp API lựa chọn. Có thể dùng `X-API-Version`, `Api-Version` hoặc một tên khác; cần công bố duy nhất và xử lý nhất quán.
+The header name is part of the contract chosen by the API provider. You can use `X-API-Version`, `Api-Version`, or another name; publish a single name and handle it consistently.
 
-### 4.1. Ưu điểm
+### 4.1. Advantages
 
-- URI mô tả resource ổn định, không chứa thông tin phiên bản.
-- Có thể triển khai nhiều contract trên cùng route.
-- Dễ chuyển client bằng cách đổi header mà không phải thay mọi URL.
-- Hữu ích khi hệ thống đã có một gateway hoặc SDK quản lý header chung.
+- The URI describing the resource remains stable and does not contain version information.
+- Multiple contracts can be deployed on the same route.
+- Easy to switch clients by changing the header without changing all URLs.
+- Useful when the system already has a gateway or SDK that manages common headers.
 
-### 4.2. Hạn chế
+### 4.2. Limitations
 
-- Version khó nhìn thấy hơn trong URL, access log hoặc khi kiểm tra thủ công nếu log không ghi header đã chuẩn hóa.
-- Shared cache có thể trả response của version khác nếu cache key không tính header.
-- Một số proxy, CDN hoặc client library có thể bỏ header tùy chỉnh.
-- Header trùng lặp hoặc nhiều giá trị có thể được các tầng diễn giải khác nhau.
-- CORS cần cho phép header này trong preflight nếu browser client gửi nó.
+- The version is less visible in URLs, access logs, or during manual inspection if logs do not record normalized headers.
+- Shared caches may return a response from a different version if the cache key does not account for the header.
+- Some proxies, CDNs, or client libraries may strip custom headers.
+- Duplicate headers or multiple values can be interpreted differently by different layers.
+- CORS must allow this header in preflight requests if browser clients send it.
 
-### 4.3. Kiểm soát bảo mật
+### 4.3. Security Controls
 
-Server cần từ chối version thiếu, sai định dạng hoặc không được hỗ trợ theo hợp đồng. Không âm thầm fallback sang version cũ hoặc version mới nhất vì hành vi đó có thể làm client gọi nhầm semantics và policy.
+The server must reject missing, malformed, or unsupported versions according to the contract. Do not silently fall back to an older version or the latest version, as that behavior can cause clients to invoke the wrong semantics and policy.
 
-Với header đơn trị, từ chối nếu header xuất hiện nhiều lần hoặc có giá trị nhập nhằng. Gateway và backend phải dùng cùng một giá trị sau chuẩn hóa. Không để gateway kiểm tra `X-API-Version: 1` nhưng backend chọn giá trị thứ hai `2`.
+For a single-valued header, reject requests if the header appears multiple times or has an ambiguous value. The gateway and backend must use the same normalized value. Do not let the gateway inspect `X-API-Version: 1` while the backend selects a second value `2`.
 
-Nếu browser client cần gửi header version, CORS policy phải cho phép đúng header cần thiết. CORS chỉ cho phép trình duyệt gửi/đọc response theo origin; request vẫn phải được xác thực và phân quyền.
+If browser clients need to send a version header, the CORS policy must allow the exact required header. CORS only permits the browser to send requests or read responses by origin; requests must still be authenticated and authorized.
 
-## 5. Version qua media type
+## 5. Version via Media Type
 
-Media type versioning dùng content negotiation để xác định representation hoặc contract. Client thường gửi media type mong muốn qua `Accept`:
+Media type versioning uses content negotiation to determine the representation or contract. Clients typically send the desired media type via `Accept`:
 
 ```http
 GET /api/orders/ORD-42 HTTP/1.1
@@ -123,7 +123,7 @@ Authorization: Bearer <access-token>
 Accept: application/vnd.example.orders.v2+json
 ```
 
-Với request có body, `Content-Type` mô tả định dạng representation được gửi lên; ví dụ:
+For requests with a body, `Content-Type` describes the format of the representation being sent; for example:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -135,48 +135,48 @@ Accept: application/vnd.example.orders.v2+json
 {"reference":"WEB-42","items":[]}
 ```
 
-Có thể dùng vendor media type như `application/vnd.example.orders.v2+json` hoặc media type parameter theo hợp đồng, chẳng hạn `application/json;version=2`. Cần chọn một dạng và định nghĩa rõ cách parse, so khớp và xử lý quality value (`q`).
+You can use a vendor media type such as `application/vnd.example.orders.v2+json` or a media type parameter defined by the contract, such as `application/json;version=2`. Choose one format and clearly define how to parse, match, and handle quality values (`q`).
 
-### 5.1. Ưu điểm
+### 5.1. Advantages
 
-- Version gắn với representation được yêu cầu hoặc gửi lên.
-- Cùng URI có thể cung cấp nhiều representation.
-- Content negotiation là cơ chế HTTP quen thuộc.
-- Có thể version request và response độc lập nếu hợp đồng cho phép và định nghĩa rõ.
+- The version is tied to the representation being requested or sent.
+- The same URI can provide multiple representations.
+- Content negotiation is a familiar HTTP mechanism.
+- Request and response versions can be versioned independently if the contract allows and clearly defines it.
 
-### 5.2. Hạn chế
+### 5.2. Limitations
 
-- Client và công cụ trung gian cần hỗ trợ `Accept`/`Content-Type` chính xác.
-- Cấu hình cache phải tính đến `Accept` hoặc header negotiation liên quan.
-- API gateway, WAF và observability cần hiểu vendor media type.
-- Dễ nhầm lẫn giữa version của representation và version của business behavior nếu hợp đồng không rõ.
-- `Accept` có thể chứa nhiều media type và quality value, nên server cần quy tắc lựa chọn xác định.
+- Clients and intermediaries must support `Accept`/`Content-Type` accurately.
+- Cache configuration must account for `Accept` or related negotiation headers.
+- API gateways, WAFs, and observability tools must understand vendor media types.
+- It is easy to confuse the representation version with the business behavior version if the contract is unclear.
+- `Accept` can contain multiple media types and quality values, so the server needs deterministic selection rules.
 
-### 5.3. Kiểm soát bảo mật
+### 5.3. Security Controls
 
-Không chọn version bằng cách lấy chuỗi con bất kỳ từ `Accept`. Dùng parser media type chuẩn, allowlist chính xác các loại được hỗ trợ và từ chối giá trị không hợp lệ. Nếu client gửi nhiều media type, chọn theo quy tắc negotiation đã công bố; nếu không có representation phù hợp, trả `406 Not Acceptable`.
+Do not select a version by extracting an arbitrary substring from `Accept`. Use a standard media type parser, strictly allowlist supported types, and reject invalid values. If the client sends multiple media types, select according to published negotiation rules; if no matching representation exists, return `406 Not Acceptable`.
 
-Với request body, `Content-Type` không được hỗ trợ thường trả `415 Unsupported Media Type`. Không để server parse body theo một schema nhưng serialize hoặc authorize như version khác.
+For request bodies, an unsupported `Content-Type` typically returns `415 Unsupported Media Type`. Do not let the server parse the body under one schema while serializing or authorizing as a different version.
 
-Nếu request signing được sử dụng, các header quyết định version hoặc representation phải được bao phủ trong chữ ký theo giao thức. Nếu không, một bên trung gian có thể thay `Accept` hoặc `Content-Type` và làm server diễn giải payload theo contract khác.
+If request signing is used, headers that determine the version or representation must be covered by the signature according to the protocol. Otherwise, an intermediary could alter `Accept` or `Content-Type` and cause the server to interpret the payload under a different contract.
 
-## 6. So sánh và chọn cơ chế
+## 6. Comparison and Mechanism Selection
 
-| Tiêu chí | Path | Header | Media type |
+| Criterion | Path | Header | Media type |
 |---|---|---|---|
-| Dễ quan sát | Cao | Trung bình | Trung bình/thấp |
-| Cấu hình gateway | Thường đơn giản | Cần header-aware routing | Cần content negotiation support |
-| Cache | URI tự phân biệt version | Cần `Vary`/cache key theo header | Cần `Vary: Accept` hoặc header phù hợp |
-| Browser/CORS | Ít cấu hình bổ sung | Cần allow custom header | Thường dùng header chuẩn đã hỗ trợ |
-| Một URI cho nhiều contract | Không | Có | Có |
-| Phân biệt request/response representation | Hạn chế | Theo custom policy | Tự nhiên hơn qua Content-Type/Accept |
-| Độ phức tạp | Thấp đến trung bình | Trung bình | Trung bình đến cao |
+| Observability | High | Medium | Medium/Low |
+| Gateway configuration | Usually simple | Requires header-aware routing | Requires content negotiation support |
+| Caching | URI naturally distinguishes versions | Requires `Vary`/cache key by header | Requires `Vary: Accept` or appropriate header |
+| Browser/CORS | Minimal extra configuration | Must allow custom header | Usually uses standard supported headers |
+| One URI for multiple contracts | No | Yes | Yes |
+| Distinguishing request/response representations | Limited | By custom policy | More natural via Content-Type/Accept |
+| Complexity | Low to medium | Medium | Medium to high |
 
-Chọn dựa trên cách client tích hợp, khả năng gateway, caching, observability và nhu cầu representation. Path versioning thường dễ vận hành với public REST API. Header hoặc media type có thể phù hợp khi muốn giữ URI ổn định hoặc cần content negotiation. Điều quan trọng hơn vị trí đặt version là mọi tầng phải hiểu cùng một version và áp dụng cùng policy.
+Choose based on client integration patterns, gateway capabilities, caching, observability, and representation requirements. Path versioning is usually easiest to operate for public REST APIs. Header or media type versioning can fit when you want to keep URIs stable or need content negotiation. More important than where the version is placed is that every layer understands the same version and applies the same policy.
 
-## 7. Tránh version ambiguity và downgrade
+## 7. Avoiding Version Ambiguity and Downgrades
 
-Version ambiguity xảy ra khi request chứa nhiều tín hiệu version hoặc các tầng xử lý không thống nhất. Ví dụ:
+Version ambiguity occurs when a request contains multiple version signals or when processing layers disagree. For example:
 
 ```http
 GET /api/v1/orders/ORD-42 HTTP/1.1
@@ -184,104 +184,104 @@ X-API-Version: 2
 Accept: application/vnd.example.orders.v3+json
 ```
 
-Nếu path, header và media type cùng xuất hiện nhưng chỉ một tầng kiểm tra, gateway có thể áp dụng policy cho v1 trong khi backend chạy v3. Không nên chấp nhận trạng thái nhập nhằng này.
+If path, header, and media type appear together but only one layer checks them, the gateway might apply policy for v1 while the backend runs v3. This ambiguous state must not be accepted.
 
-Các nguyên tắc:
+Principles:
 
-- Chọn một nguồn version chính thức cho mỗi API surface.
-- Nếu hỗ trợ nhiều nguồn, định nghĩa precedence và từ chối khi các nguồn mâu thuẫn.
-- Không fallback âm thầm khi version thiếu hoặc không hỗ trợ.
-- Không cho client ép downgrade sang version có policy yếu hơn nếu version đó đã bị vô hiệu hóa.
-- Không để route alias hoặc rewrite rule bỏ qua kiểm tra version.
-- Ghi version đã chuẩn hóa vào log/trace để đối chiếu định tuyến và policy.
+- Choose one authoritative version source per API surface.
+- If multiple sources are supported, define precedence and reject requests when sources conflict.
+- Do not silently fall back when a version is missing or unsupported.
+- Do not allow clients to force a downgrade to a version with weaker policies if that version has been disabled.
+- Do not allow route aliases or rewrite rules to bypass version checks.
+- Record the normalized version in logs/traces to reconcile routing and policy enforcement.
 
-Một version cũ vẫn có thể tồn tại trong thời gian migration, nhưng cần áp dụng cùng baseline security hiện tại. Nếu version có lỗ hổng nghiêm trọng, tổ chức có thể phải chặn nó sớm và yêu cầu client nâng cấp.
+An old version may still exist during a migration period, but it must enforce the current security baseline. If a version has a severe vulnerability, the organization may have to block it early and require clients to upgrade.
 
-## 8. Version không phải ranh giới authorization
+## 8. Version Is Not an Authorization Boundary
 
-Không nên gắn quyền chỉ với số version, ví dụ “mọi request v2 là admin” hoặc “v1 chỉ dành cho user thường”. Version mô tả contract; danh tính và permission xác định caller được làm gì.
+Do not bind permissions solely to a version number, such as “all v2 requests are admin” or “v1 is only for regular users.” The version describes the contract; identity and permissions determine what the caller is allowed to do.
 
-Với mỗi version, cần xác minh:
+For every version, verify that:
 
-- Authentication vẫn kiểm tra issuer, audience, expiry và token type theo đúng trust policy.
-- Scope/permission được ánh xạ đúng với hành động trong version đó.
-- Object-level authorization và tenant isolation không bị bỏ qua.
-- Property filtering không trả thêm field nhạy cảm do DTO mới.
-- Validation và business state transition vẫn được thực thi.
-- Rate limit, quota và anti-abuse policy không bị reset hoặc nới lỏng ngoài chủ đích.
-- Audit ghi được version và policy đã áp dụng.
+- Authentication still validates issuer, audience, expiry, and token type according to the trust policy.
+- Scopes/permissions map accurately to the actions in that version.
+- Object-level authorization and tenant isolation are not bypassed.
+- Property filtering does not return extra sensitive fields introduced by a new DTO.
+- Validation and business state transitions remain enforced.
+- Rate limits, quotas, and anti-abuse policies are not unintentionally reset or relaxed.
+- Audit logs record the version and policy applied.
 
-Nếu v2 thay đổi cách biểu diễn role hoặc scope, cần migration mapping rõ ràng. Không tin claim version do client tự gửi nếu token hoặc credential không ràng buộc nó. Version của API cũng không thay thế `aud` của access token: token phải được phát hành cho resource server phù hợp.
+If v2 changes how roles or scopes are represented, a clear migration mapping is required. Do not trust a self-asserted version claim sent by a client if the token or credential does not bind it. An API version also does not replace the access token's `aud`: tokens must be issued for the appropriate resource server.
 
-## 9. Versioning và request signature
+## 9. Versioning and Request Signatures
 
-API sử dụng HMAC, HTTP Message Signatures hoặc chữ ký request riêng cần xác định version ảnh hưởng đến canonical request như thế nào.
+APIs using HMAC, HTTP Message Signatures, or custom request signing must define how the version affects the canonical request.
 
-Với path versioning, path thường nằm trong request target và có thể được chữ ký bao phủ. Với header versioning, header version cần nằm trong danh sách thành phần được ký nếu nó ảnh hưởng đến cách diễn giải request. Với media type versioning, `Accept` và `Content-Type` có thể cần được ký theo giao thức.
+With path versioning, the path is typically part of the request target and can be covered by the signature. With header versioning, the version header must be included in the signed components list if it affects how the request is interpreted. With media type versioning, `Accept` and `Content-Type` may need to be signed according to the protocol.
 
-Nếu chữ ký không bao phủ thông tin quyết định version, một request có thể bị chuyển từ contract này sang contract khác mà chữ ký vẫn hợp lệ. Ngược lại, nếu canonicalization giữa client, gateway và backend khác nhau, request hợp lệ có thể bị từ chối hoặc được diễn giải khác nhau.
+If the signature does not cover the information that determines the version, a request can be switched from one contract to another while the signature remains valid. Conversely, if canonicalization differs between client, gateway, and backend, valid requests may be rejected or interpreted differently.
 
-Hãy kiểm thử:
+Test that:
 
-- Signature được xác minh trên đúng path/header/media type đã chuẩn hóa.
-- Proxy không thay đổi thành phần đã ký sau khi xác minh.
-- Gateway và backend dùng cùng version và cùng canonical request.
-- Không có header trùng lặp hoặc path alias làm thay đổi version sau kiểm tra.
-- Key rotation và thuật toán ký được áp dụng đồng nhất trên các version còn hỗ trợ.
+- The signature is verified over the exact normalized path/header/media type.
+- Proxies do not alter signed components after verification.
+- The gateway and backend use the same version and the same canonical request.
+- There are no duplicate headers or path aliases that change the version after verification.
+- Key rotation and signing algorithms are applied uniformly across all supported versions.
 
-Không tự thêm thành phần vào chữ ký nếu giao thức provider quy định canonical string cụ thể. Với giao thức tiêu chuẩn, tuân thủ đúng spec và thư viện tương thích.
+Do not add components to a signature on your own if a provider protocol specifies a particular canonical string. For standard protocols, follow the specification and compatible libraries strictly.
 
-## 10. Cache, CDN và content negotiation
+## 10. Caching, CDNs, and Content Negotiation
 
-Cache là một điểm dễ gây lẫn response giữa các version. Nếu cùng URL được dùng cho v1 và v2 qua header, shared cache phải phân biệt representation theo header version. Nếu không, client có thể nhận schema hoặc dữ liệu của version khác.
+Caching is an easy place to mix up responses across versions. If the same URL is used for v1 and v2 via a header, a shared cache must differentiate representations by the version header. Otherwise, a client may receive another version's schema or data.
 
-Ví dụ với custom header:
+Example with a custom header:
 
 ```http
 Vary: X-API-Version
 ```
 
-Với media type negotiation:
+With media type negotiation:
 
 ```http
 Vary: Accept
 ```
 
-Nếu response còn phụ thuộc `Accept-Language`, encoding hoặc các header khác, `Vary` cần phản ánh các chiều đó. Không đưa Authorization token vào cache key theo cách gây lưu credential; với response cá nhân hoặc nhạy cảm, dùng cache policy phù hợp như `private` hoặc `no-store`.
+If the response also depends on `Accept-Language`, encoding, or other headers, `Vary` must reflect those dimensions. Do not put an Authorization token into a cache key in a way that causes credentials to be stored; for personal or sensitive responses, use appropriate cache policies such as `private` or `no-store`.
 
-Path versioning thường tạo URI khác nhau nên cache phân biệt tự nhiên hơn, nhưng vẫn cần kiểm soát query, authorization context và các header ảnh hưởng response. Không cache response riêng tư ở shared cache chỉ vì URL chứa version.
+Path versioning naturally creates distinct URIs so caches differentiate them more naturally, but you still need to control query parameters, authorization context, and headers affecting the response. Do not cache private responses in a shared cache simply because the URL contains a version.
 
-## 11. Gateway, routing và observability
+## 11. Gateways, Routing, and Observability
 
-API gateway có thể route version đến backend khác nhau, áp dụng rate limit, TLS policy và một số kiểm soát authorization. Tuy nhiên, backend vẫn cần bảo vệ chức năng nếu có thể được gọi trực tiếp từ mạng nội bộ hoặc một route khác.
+An API gateway can route versions to different backends and apply rate limits, TLS policies, and certain authorization controls. However, the backend still needs to protect its functionality if it can be called directly from an internal network or another route.
 
-Với mọi cơ chế versioning, hãy bảo đảm:
+For every versioning mechanism, ensure that:
 
-- Gateway và backend parse version theo cùng quy tắc.
-- Unknown version bị từ chối; không route về backend mặc định.
-- Rewrite/strip prefix không làm thay đổi route sau authorization.
-- Header version do client gửi được giữ nguyên hoặc chuẩn hóa có kiểm soát.
-- Media type không bị proxy thay đổi mà backend không biết.
-- OpenAPI document và schema đúng với version được route.
-- Metric, log và trace ghi version đã chọn, không ghi credential.
+- The gateway and backend parse the version using the same rules.
+- Unknown versions are rejected; do not route to a default backend.
+- Prefix rewriting/stripping does not alter the route after authorization.
+- Client-sent version headers are preserved or normalized in a controlled manner.
+- Media types are not altered by a proxy without the backend's knowledge.
+- OpenAPI documents and schemas match the routed version.
+- Metrics, logs, and traces record the resolved version without logging credentials.
 
-Theo dõi số request theo version, client, endpoint, status và lỗi validation/authentication. Không dùng raw user ID hoặc token làm metric label. Dashboard cần phát hiện version cũ còn được sử dụng, lỗi tăng sau migration, route version không có traffic hoặc version bị gọi với permission bất thường.
+Track request counts by version, client, endpoint, status, and validation/authentication errors. Do not use raw user IDs or tokens as metric labels. Dashboards should detect old versions still in use, post-migration error spikes, versioned routes with no traffic, or versions called with unusual permissions.
 
-## 12. Deprecation và sunset
+## 12. Deprecation and Sunset
 
-Versioning chỉ hữu ích nếu có vòng đời rõ ràng. Khi một version sắp ngừng hỗ trợ, cần thông báo thời điểm deprecation, thời điểm sunset, client bị ảnh hưởng và đường nâng cấp.
+Versioning is only useful if it has a clear lifecycle. When a version is about to lose support, you must announce the deprecation time, sunset time, affected clients, and upgrade path.
 
-Một kế hoạch deprecation nên có:
+A deprecation plan should include:
 
-1. Xác định version và endpoint bị ảnh hưởng.
-2. Công bố replacement version và tài liệu migration.
-3. Thông báo cho owner/client đang sử dụng version cũ.
-4. Theo dõi traffic theo client và endpoint để xác định mức độ chuyển đổi.
-5. Có thời hạn hỗ trợ và ngày sunset rõ ràng.
-6. Gửi cảnh báo qua response header hoặc kênh quản trị nếu hợp đồng hỗ trợ.
-7. Chặn version cũ sau khi hoàn tất migration hoặc sớm hơn nếu có rủi ro bảo mật nghiêm trọng.
+1. Identifying affected versions and endpoints.
+2. Publishing the replacement version and migration documentation.
+3. Notifying owners/clients using the old version.
+4. Monitoring traffic by client and endpoint to track migration progress.
+5. Establishing a clear support window and sunset date.
+6. Sending warnings via response headers or administrative channels if supported by the contract.
+7. Blocking the old version after migration completes, or earlier if there is a severe security risk.
 
-Có thể sử dụng các header như `Deprecation`, `Sunset` và `Link` theo quy ước hoặc chuẩn được áp dụng. Ví dụ minh họa:
+You can use headers such as `Deprecation`, `Sunset`, and `Link` according to the conventions or standards in use. Illustrative example:
 
 ```http
 HTTP/1.1 200 OK
@@ -290,15 +290,15 @@ Sunset: Wed, 30 Jun 2027 23:59:59 GMT
 Link: <https://api.example.test/docs/migrations/v1-to-v2>; rel="deprecation"
 ```
 
-Header cụ thể và định dạng ngày phải tuân theo spec mà hệ thống chọn. Không gửi ngày sunset giả định hoặc thay đổi liên tục mà không thông báo. Client cần được hướng dẫn xử lý trước khi version bị tắt.
+Specific headers and date formats must follow the specification chosen by the system. Do not send fabricated sunset dates or change them repeatedly without notice. Clients need clear guidance on how to act before the version is turned off.
 
-### 12.1. Không kéo dài version có lỗ hổng chỉ vì còn client
+### 12.1. Do Not Prolong a Vulnerable Version Just Because Clients Remain
 
-Nếu version cũ có lỗ hổng authorization, token validation yếu hoặc lộ dữ liệu, cần đánh giá việc vô hiệu hóa khẩn cấp. Có thể cung cấp migration path hoặc biện pháp giảm thiểu tạm thời, nhưng không nên để một version dễ bị khai thác tồn tại vô thời hạn chỉ vì một số client chưa nâng cấp.
+If an old version has an authorization flaw, weak token validation, or data exposure, evaluate emergency disabling. You can provide a migration path or temporary mitigations, but you should not leave an easily exploitable version running indefinitely just because some clients have not upgraded yet.
 
-## 13. Ví dụ cấu hình và kiểm thử
+## 13. Configuration and Testing Examples
 
-### 13.1. Định tuyến path version trong Spring
+### 13.1. Path Version Routing in Spring
 
 ```java
 @RestController
@@ -320,49 +320,49 @@ class OrdersV2Controller {
 }
 ```
 
-Hai controller minh họa hai response contract. Authorization nên được đặt ở service hoặc method security dùng chung, hoặc được khai báo rõ trên cả hai controller và service. Không để v2 gọi một service method bỏ qua kiểm tra object/tenant chỉ vì response model khác.
+The two controllers illustrate two response contracts. Authorization should be placed in the shared service or method security, or explicitly declared on both the controllers and the service. Do not allow v2 to call a service method that skips object/tenant checks simply because the response model differs.
 
-### 13.2. Ma trận kiểm thử version
+### 13.2. Version Testing Matrix
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Path version được hỗ trợ | Route tới đúng contract và policy |
-| Header version hợp lệ | Chọn đúng contract; cache phân biệt theo header |
-| Media type hợp lệ | Negotiation chọn đúng representation |
-| Version thiếu khi bắt buộc | Bị từ chối hoặc dùng default đã công bố, không fallback ngầm |
-| Version không hỗ trợ | Trả lỗi phù hợp, không route sang backend mặc định |
-| Path v1 nhưng header v2 | Từ chối nếu hai nguồn mâu thuẫn |
-| Header xuất hiện hai lần | Từ chối giá trị nhập nhằng |
-| Accept có nhiều media type | Chọn theo negotiation rule đã công bố |
-| Content-Type không hỗ trợ | `415 Unsupported Media Type` |
-| Accept không có representation phù hợp | `406 Not Acceptable` |
-| Token thiếu scope trên v2 | Bị từ chối; version không cấp thêm quyền |
-| Cùng token gọi resource tenant khác qua v1/v2 | Object authorization vẫn từ chối |
-| Cache nhận response v1 rồi request v2 | Không trả nhầm representation |
-| Request signature không bao phủ version header | Test phát hiện version có thể bị thay đổi |
-| Gateway rewrite path | Backend và gateway thống nhất version/route |
-| Version cũ đã sunset | Bị chặn theo kế hoạch và có phản hồi hướng dẫn |
+| Supported path version | Routes to the correct contract and policy |
+| Valid header version | Selects the right contract; cache differentiates by header |
+| Valid media type | Negotiation selects the right representation |
+| Missing version when required | Rejected or uses the published default, no silent fallback |
+| Unsupported version | Returns an appropriate error, does not route to default backend |
+| Path v1 but header v2 | Rejected if the two sources conflict |
+| Duplicate header | Ambiguous value rejected |
+| Accept with multiple media types | Selected according to published negotiation rules |
+| Unsupported Content-Type | `415 Unsupported Media Type` |
+| Accept with no matching representation | `406 Not Acceptable` |
+| Token missing scope on v2 | Rejected; version does not grant extra permissions |
+| Same token calls another tenant's resource via v1/v2 | Object authorization still denies |
+| Cache receives v1 response then v2 request | Does not return the wrong representation |
+| Request signature does not cover version header | Test detects that the version can be altered |
+| Gateway rewrites path | Backend and gateway agree on version/route |
+| Sunsetted old version | Blocked according to plan with a guiding response |
 
-Nên có contract test cho từng version, authorization regression test, cache integration test và test routing qua gateway. Test một controller riêng lẻ không đủ để chứng minh request đi qua đúng route và đúng policy trong môi trường triển khai.
+There should be contract tests for each version, authorization regression tests, cache integration tests, and routing tests through the gateway. Testing an isolated controller alone is not enough to prove requests traverse the right route and policy in the deployed environment.
 
-## 14. Checklist chọn và triển khai versioning
+## 14. Versioning Selection and Implementation Checklist
 
-- [ ] Đã xác định thay đổi nào là breaking change và cần version mới.
-- [ ] Mỗi API surface có một cơ chế version chính: path, header hoặc media type.
-- [ ] Version được parse bằng allowlist và unknown version bị từ chối rõ ràng.
-- [ ] Không có fallback ngầm hoặc version ambiguity giữa path/header/media type.
-- [ ] Gateway, proxy và backend dùng cùng quy tắc normalization/routing.
-- [ ] Authentication, audience, scope và function authorization không bị nới lỏng ở version mới.
-- [ ] Object authorization, tenant isolation và property filtering được kiểm tra trên mọi version.
-- [ ] Request signature bao phủ thành phần version ảnh hưởng cách diễn giải request.
-- [ ] Cache key/Vary phân biệt representation theo version và không làm lộ response riêng tư.
-- [ ] OpenAPI/schema, SDK và tài liệu được phát hành đúng version.
-- [ ] Deprecation, sunset, migration owner và lịch hỗ trợ được công bố.
-- [ ] Có test unknown version, downgrade, conflicting signals, cache, gateway và quyền truy cập.
-- [ ] Có khả năng tắt version có lỗ hổng nghiêm trọng và theo dõi client còn sử dụng.
+- [ ] Identified which changes are breaking changes requiring a new version.
+- [ ] Each API surface has one primary versioning mechanism: path, header, or media type.
+- [ ] Versions are parsed using an allowlist and unknown versions are explicitly rejected.
+- [ ] No silent fallback or version ambiguity between path/header/media type.
+- [ ] Gateway, proxy, and backend use the same normalization/routing rules.
+- [ ] Authentication, audience, scope, and function authorization are not relaxed in new versions.
+- [ ] Object authorization, tenant isolation, and property filtering are tested across all versions.
+- [ ] Request signatures cover version components that affect request interpretation.
+- [ ] Cache keys/`Vary` differentiate representations by version and do not leak private responses.
+- [ ] OpenAPI/schemas, SDKs, and documentation are published for the correct version.
+- [ ] Deprecation, sunset, migration owners, and support timelines are published.
+- [ ] Tests exist for unknown versions, downgrades, conflicting signals, caching, gateways, and access permissions.
+- [ ] Capability exists to shut down severely vulnerable versions and track remaining client usage.
 
-## 15. Nguyên tắc thiết kế
+## 15. Design Principles
 
-Path, header và media type đều có thể biểu diễn version hợp lệ. Path dễ quan sát và định tuyến; header giữ URI ổn định nhưng cần quản lý cache/CORS; media type phù hợp content negotiation nhưng đòi hỏi parser và gateway hỗ trợ đúng. Chọn một cách phù hợp với hệ sinh thái client và vận hành, sau đó công bố hợp đồng và quy tắc chuyển đổi rõ ràng.
+Path, header, and media type can all validly represent a version. Path is easy to observe and route; header keeps URIs stable but requires cache/CORS management; media type suits content negotiation but requires proper parser and gateway support. Choose an approach that fits your client ecosystem and operations, then publish a clear contract and transition rules.
 
-Trong mọi trường hợp, version chỉ xác định contract được áp dụng. Nó không thay thế authentication, authorization, validation, tenant isolation hoặc output filtering. Gateway và backend phải thống nhất version đã chọn; cache và chữ ký phải ràng buộc với đúng representation; version cũ cần có deprecation/sunset và khả năng bị vô hiệu hóa khi có lỗ hổng. **Một API version an toàn là version có hợp đồng rõ ràng, được định tuyến nhất quán và chịu cùng chuẩn bảo mật nghiêm ngặt như mọi phiên bản khác.**
+In all cases, the version only identifies the contract being applied. It does not replace authentication, authorization, validation, tenant isolation, or output filtering. The gateway and backend must agree on the selected version; caches and signatures must bind to the exact representation; old versions need deprecation/sunset plans and the ability to be disabled when vulnerabilities arise. **A secure API version is one with a clear contract, consistent routing, and the same strict security standard enforced across every other version.**

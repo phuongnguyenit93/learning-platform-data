@@ -1,24 +1,24 @@
-# Hợp, giao và nối dữ liệu đã sắp xếp
+# Union, Intersection, and Join on Sorted Data
 
-## 1. Bài toán trong môi trường ngoài bộ nhớ
+## 1. The Problem in External-Memory Environments
 
-Hai tệp dữ liệu lớn có thể chứa hàng triệu hoặc hàng tỷ dòng, lớn hơn RAM khả dụng. Nếu các bản ghi đã được **sắp theo cùng một khóa**, ta có thể đọc tuần tự từng tệp để tìm khóa xuất hiện ở ít nhất một bên, ở cả hai bên, chỉ ở một bên, hoặc ghép những bản ghi có khóa bằng nhau. Đây là nền tảng của **merge**, **set operations** và **sort-merge join** trong hệ xử lý dữ liệu ngoài bộ nhớ.
+Two large data files may contain millions or billions of lines, exceeding available RAM. If records are already **sorted by the same key**, we can read each file sequentially to find keys appearing on at least one side, on both sides, on only one side, or pair records with matching keys. This forms the foundation of **merge**, **set operations**, and **sort-merge join** in external-memory data processing systems.
 
-Các tác vụ không đồng nghĩa:
+These operations are not synonymous:
 
-- **Union (hợp):** khóa có trong A hoặc B.
-- **Intersection (giao):** khóa có trong cả A và B.
-- **Difference (hiệu):** khóa thuộc A nhưng không thuộc B.
-- **Symmetric difference (hiệu đối xứng):** khóa chỉ xuất hiện ở đúng một bên.
-- **Join (nối quan hệ):** tạo cặp bản ghi (a,b) thỏa a.key=b.key; nếu khóa lặp thì phải sinh mọi cặp khớp.
+- **Union:** keys present in A or B.
+- **Intersection:** keys present in both A and B.
+- **Difference:** keys in A but not in B.
+- **Symmetric difference:** keys appearing on exactly one side.
+- **Join (relational join):** emit pairs of records `(a,b)` satisfying `a.key=b.key`; if keys repeat, every matching pair must be emitted.
 
-Điểm mạnh của thứ tự đã sắp: khi đầu A nhỏ hơn đầu B, khóa hiện tại của A chắc chắn **không thể xuất hiện trong phần B chưa đọc**. Vì vậy hai con trỏ tiến một chiều là đủ, thay cho việc đưa toàn bộ dữ liệu vào HashSet hoặc HashMap.
+The power of sorted order: when A's head is smaller than B's head, A's current key **cannot appear anywhere in the unread portion of B**. Hence two forward-moving pointers suffice instead of loading everything into a `HashSet` or `HashMap`.
 
-Bài học sử dụng **khóa int có dấu, thứ tự tăng không giảm**. Phép tập hợp chỉ làm việc với khóa. Phép join làm việc với bản ghi gồm khóa và payload, và giữ đủ các bản ghi trùng khóa. Các mô hình liên quan SQL, multiset, bộ đệm và tệp tạm sẽ được giải thích rõ.
+This lesson uses **signed `int` keys in nondecreasing order**. Set operations operate purely on keys. Join operates on records with key and payload, retaining all duplicate-key records. Related SQL concepts, multisets, buffering, and temporary files are explained in detail.
 
-## 2. Phân biệt set semantics và bag semantics
+## 2. Distinguishing Set Semantics and Bag Semantics
 
-Một **set** chỉ biết một khóa có xuất hiện hay không, trong khi **bag/multiset** còn biết khóa ấy xuất hiện bao nhiêu lần. Với các tệp đã sắp:
+A **set** tracks only whether a key appears, whereas a **bag/multiset** tracks how many times that key appears. Given sorted files:
 
 ```text
 A: [-2, 1, 1, 3, 5, 5, 8]
@@ -33,85 +33,85 @@ A minus B            : [1, 5]
 A symmetric diff B   : [1, 2, 5, 7]
 ```
 
-Các kết quả trên đều **distinct**: một khóa chỉ xuất tối đa một lần. Nếu nghiệp vụ yêu cầu giữ số lần lặp, mỗi khóa x có hai số lượng c_A(x), c_B(x):
+These results are all **distinct**: each key appears at most once. If business logic requires preserving multiplicity, let each key x have counts c_A(x) and c_B(x):
 
-| Phép toán bag | Số bản sao của khóa x |
+| Bag operation | Copy count of key x |
 |---|---|
 | UNION ALL | c_A(x)+c_B(x) |
 | INTERSECT ALL | min(c_A(x),c_B(x)) |
-| EXCEPT ALL / A trừ B | max(c_A(x)−c_B(x),0) |
-| Hiệu đối xứng theo đa tập | abs(c_A(x)−c_B(x)) |
+| EXCEPT ALL / A minus B | max(c_A(x)−c_B(x),0) |
+| Multiset symmetric difference | abs(c_A(x)−c_B(x)) |
 
-SQL `UNION` thường loại dòng trùng, còn `UNION ALL` giữ bản sao; với `INTERSECT`, `EXCEPT` và các biến thể `ALL` cần kiểm dialect. **Một khóa xuất một lần trong giao tập hợp** hoàn toàn khác với **số cặp bản ghi join**.
+SQL `UNION` typically deduplicates rows while `UNION ALL` preserves duplicates; for `INTERSECT`, `EXCEPT`, and `ALL` variants, check the SQL dialect. **One key appearing once in a set intersection** is completely different from **the number of joined record pairs**.
 
-Ví dụ A có hai bản ghi khóa 4, B có ba bản ghi khóa 4: giao distinct của hai cột khóa chỉ có một giá trị 4, nhưng inner join theo khóa 4 tạo **2×3=6 bản ghi**.
+For instance, if A has two records with key 4 and B has three records with key 4: the distinct intersection of the key columns contains a single value 4, whereas an inner join on key 4 produces **2×3=6 records**.
 
-## 3. Phân tích theo khối I/O
+## 3. Block I/O Analysis
 
-Gọi N_A,N_B là số bản ghi hai tệp, N=N_A+N_B, Z là số bản ghi kết quả. Gọi B là số bản ghi cùng kích thước mỗi block; với bản ghi độ dài thay đổi, dùng tổng số **byte** thay vì chỉ đếm dòng.
+Let N_A, N_B be the record counts of the two files, N=N_A+N_B, and Z the output record count. Let B be the number of fixed-size records per block; for variable-length records, measure total **bytes** instead of line counts alone.
 
-Khi có bộ đệm đọc cho cả hai luồng và bộ đệm ghi cho output, một lượt merge tuần tự có thể đạt số I/O khối khoảng:
+With read buffers for both streams and a write buffer for output, one sequential merge pass achieves block I/O roughly:
 
 **Theta(ceil(N_A/B)+ceil(N_B/B)+ceil(Z/B)).**
 
-Các phép union/intersection/difference theo set distinct có Z≤N, nên đọc/ghi tuần tự là gần tuyến tính. Join có thể có output J lên tới N_A·N_B, phải tính cả **J** trong thời gian và I/O.
+Distinct union/intersection/difference satisfy Z≤N, so sequential reads/writes are near-linear. A join can produce output J up to N_A·N_B, so **J** must be included in both time and I/O.
 
-Bộ nhớ lõi chỉ cần vài khóa hoặc bản ghi đang nhìn cùng buffer. Nhưng `BufferedReader.readLine()` vẫn tạo String có độ dài bằng cả dòng: nếu một dòng dài hàng GB, mô hình O(1) **số bản ghi** không đồng nghĩa O(1) **byte**. Hệ production cần giới hạn record size, parsing streaming hoặc định dạng nhị phân có kích thước rõ ràng.
+Core memory needs only a few current keys/records plus buffers. However, `BufferedReader.readLine()` allocates a `String` as long as the whole line: if one line is gigabytes long, O(1) **record count** does not mean O(1) **bytes**. Production systems require record size caps, streaming parsing, or explicitly sized binary formats.
 
-Chi phí đọc tuần tự thường thuận lợi hơn nhiều lần seek ngẫu nhiên. Mặt khác, nếu hai tệp chưa sắp theo cùng comparator, phải đưa **chi phí external sort** vào bài toán trước khi áp dụng merge.
+Sequential scanning is generally far cheaper than many random seeks. Conversely, if the two files are not yet sorted by the same comparator, **external sorting cost** must be included before merging.
 
-## 4. Hai con trỏ tiến một chiều
+## 4. Two Forward-Moving Pointers
 
-Giữ head a của luồng A và head b của luồng B. Tại mỗi bước:
+Maintain head `a` of stream A and head `b` of stream B. At each step:
 
-- Nếu a<b: mọi khóa chưa đọc của B đều ≥b>a, nên a không còn cơ hội khớp với B.
-- Nếu b<a: lập luận đối xứng.
-- Nếu a=b: cả hai có khóa đó; xử lý kết quả và tiến cả hai.
+- If a<b: every unread key of B is ≥b>a, so `a` can never match B.
+- If b<a: symmetric argument.
+- If a=b: both sides contain the key; handle the output and advance both.
 
-Mỗi bước xử lý ít nhất một khóa, nên thuật toán kết thúc. Với set semantics, các duplicate liền nhau được gom thành một khóa distinct bằng cách **bỏ qua mọi bản sao liên tiếp** ngay khi đọc. Một wrapper `DistinctCursor` có thể làm việc này và kiểm dữ liệu không giảm theo thứ tự số học.
+Each step processes at least one key, so the algorithm terminates. Under set semantics, adjacent duplicates are collapsed into one distinct key by **skipping consecutive identical values** while reading. A `DistinctCursor` wrapper can perform this while verifying nondecreasing numeric order.
 
-**Bất biến chính:** trước mỗi vòng lặp, mọi khóa nhỏ hơn min(headA,headB) đã được phân loại đúng và không còn nằm trong phần chưa đọc. Nếu một luồng hết, mọi khóa còn ở luồng kia chỉ có thể xuất trong những toán tử cần khóa xuất hiện một bên.
+**Core invariant:** before each iteration, every key smaller than min(headA,headB) has been classified properly and cannot appear in the unread tails. Once one stream hits EOF, remaining keys in the other stream can only be emitted by operators that keep single-sided keys.
 
-### 4.1. Union distinct
+### 4.1. Union Distinct
 
 ```text
-while A hoặc B còn khóa:
-    nếu A nhỏ hơn B hoặc B hết:
-        xuất A; tiến A
-    ngược lại nếu B nhỏ hơn A hoặc A hết:
-        xuất B; tiến B
-    ngược lại:  // A == B
-        xuất khóa đó một lần
-        tiến cả A và B
+while A or B has keys remaining:
+    if A is smaller than B or B is exhausted:
+        emit A; advance A
+    else if B is smaller than A or A is exhausted:
+        emit B; advance B
+    else:  // A == B
+        emit that key once
+        advance both A and B
 ```
 
-Kết quả được sắp tăng, không có duplicate. Điều này không cần HashSet vì các occurrence bằng nhau đứng cạnh nhau.
+The result is strictly increasing with no duplicates. No `HashSet` is needed because equal occurrences sit adjacent to each other.
 
-### 4.2. Intersection distinct
+### 4.2. Intersection Distinct
 
-Khi a<b, bỏ a; khi b<a, bỏ b; khi a=b, xuất một lần rồi tiến cả hai. Nếu một luồng đã hết, không còn khóa giao mới. Có thể dừng sớm để tiết kiệm I/O, **nhưng nếu muốn phát hiện tệp chưa sort ở phần đuôi thì phải đọc tiếp**. Chương trình mẫu chọn kiểm toàn bộ input bằng cách quét hết hai luồng.
+When a<b, skip a; when b<a, skip b; when a=b, emit once and advance both. Once either stream hits EOF, no further common keys exist. Early termination saves I/O, **though detecting unsorted data in the trailing tail requires reading to the end**. The sample program chooses to validate full inputs by draining both streams.
 
-### 4.3. A minus B
+### 4.3. A Minus B
 
-Khi a<b, xuất a; khi b<a, bỏ b; khi bằng nhau, bỏ cả hai. Nếu B hết, những khóa distinct còn lại của A đều thuộc kết quả. Nếu A hết thì không còn gì để xuất.
+When a<b, emit a; when b<a, skip b; when equal, skip both. When B hits EOF, all remaining distinct keys of A belong to the result. When A hits EOF, nothing more can be emitted.
 
-### 4.4. Hiệu đối xứng
+### 4.4. Symmetric Difference
 
-Xuất khóa khi chỉ có ở đúng một phía. Khi a=b, bỏ cả hai. Một luồng hết thì xuất nốt các khóa distinct của luồng kia.
+Emit a key when it exists on exactly one side. When a=b, skip both. When one stream hits EOF, emit all remaining distinct keys of the other stream.
 
-| Quan hệ head | Union | Intersection | A minus B | Symmetric diff |
+| Head relation | Union | Intersection | A minus B | Symmetric diff |
 |---|---|---|---|---|
-| a<b | Xuất a | Không | Xuất a | Xuất a |
-| a>b | Xuất b | Không | Không | Xuất b |
-| a=b | Xuất a một lần | Xuất a | Không | Không |
-| Chỉ A còn | Xuất a | Không | Xuất a | Xuất a |
-| Chỉ B còn | Xuất b | Không | Không | Xuất b |
+| a<b | Emit a | None | Emit a | Emit a |
+| a>b | Emit b | None | None | Emit b |
+| a=b | Emit a once | Emit a | None | None |
+| Only A left | Emit a | None | Emit a | Emit a |
+| Only B left | Emit b | None | None | Emit b |
 
-**Đúng đắn:** bởi thứ tự không giảm, không có khóa bé hơn head hiện tại nằm ở phần chưa đọc của luồng. Khi a<b, sự kiện B chứa a đã bị loại trừ; khi a=b, sự hiện diện của cả hai bên được xác nhận. Bảng trên đúng với bốn định nghĩa set, nên theo quy nạp từng khóa được quyết định chính xác một lần.
+**Correctness:** by nondecreasing order, no key smaller than the current head lies in the unread suffix of a stream. When a<b, membership of `a` in B is ruled out; when a=b, presence on both sides is confirmed. The table matches the four set definitions, so by induction every key is decided accurately once.
 
-## 5. Vì sao nối dữ liệu khác giao khóa
+## 5. Why Joining Data Differs from Key Intersection
 
-Cho hai quan hệ đã sắp theo cột `key`:
+Given two relations sorted by `key`:
 
 ```text
 L (key,payload):            R (key,payload):
@@ -122,7 +122,7 @@ L (key,payload):            R (key,payload):
                             (4,V)
 ```
 
-`INNER JOIN L ON L.key=R.key` tạo:
+`INNER JOIN L ON L.key=R.key` yields:
 
 ```text
 (1,A,X)
@@ -133,39 +133,39 @@ L (key,payload):            R (key,payload):
 (4,D,V)
 ```
 
-Có đúng **6 bản ghi**, do khóa 1 có 2×2 cặp và khóa 4 có 1×2 cặp. Khóa 2 chỉ có ở L và khóa 3 chỉ có ở R nên không xuất.
+There are **exactly 6 records**: key 1 produces 2×2 pairs and key 4 produces 1×2 pairs. Key 2 appears only in L and key 3 only in R, so neither emits.
 
-Với một khóa x, gọi L_x và R_x là toàn bộ các bản ghi của hai luồng mang khóa đó. Bản join phải xuất **tích Descartes L_x×R_x**. Vì các luồng đã sắp, mỗi nhóm khóa đứng liên tiếp, ta có thể nhận diện nhóm bằng cách đọc tới khi khóa đổi.
+For a key x, let L_x and R_x be all records from the two streams carrying key x. The join must emit the **Cartesian product L_x×R_x**. Because both streams are sorted, each key group is contiguous, allowing us to identify each group by reading until the key changes.
 
-### 5.1. Chứng minh đúng của sort-merge inner join
+### 5.1. Proof of Correctness for Sort-Merge Inner Join
 
-Giữ hai head. Nếu left.key < right.key, không có bản ghi phía phải chưa đọc với khóa nhỏ hơn right.key; left hiện tại không còn đối tác, nên được bỏ. Nếu left.key > right.key, bỏ bản ghi phải. Khi bằng nhau tại x, tất cả cặp hợp lệ có khóa x nằm trong L_x×R_x; xuất hết tích đó rồi tiêu thụ cả hai nhóm. Không bản ghi nào với khóa x ở phía sau hai nhóm vì đầu vào đã sort.
+Maintain two heads. If `left.key < right.key`, no unread right record has a key smaller than `right.key`; the current left row has no match and is skipped. If `left.key > right.key`, skip the right row. When both equal x, all valid pairs with key x belong to L_x×R_x; emit that full product and consume both groups. No later record has key x because inputs are sorted.
 
-Bất biến: toàn bộ cặp join của các khóa nhỏ hơn key đang xét đã được xuất đúng một lần. Bởi thế thuật toán xuất chính xác mọi cặp có khóa bằng nhau, không bỏ và không nhân đôi.
+Invariant: all join pairs for keys smaller than the current key have been emitted exactly once. Thus the algorithm emits every matching pair accurately without drops or extra copies.
 
-### 5.2. Kích thước kết quả có thể tăng bậc hai
+### 5.2. Output Size Can Grow Quadratically
 
-Số dòng join là:
+The number of joined rows is:
 
 **J = sum_x |L_x| · |R_x|.**
 
-Nếu toàn bộ N_A bản ghi và N_B bản ghi cùng một khóa, J=N_A·N_B. Không thể viết J dòng trong O(N_A+N_B) thời gian khi J lớn, dù thuật toán chỉ quét các tệp nguồn một lượt. Cận đúng phải là **output-sensitive**, thường O(N_A+N_B+J).
+If all N_A records and N_B records share one key, J=N_A·N_B. Writing J rows cannot take O(N_A+N_B) time when J is large, even though source files are scanned once. The right bound is **output-sensitive**, typically O(N_A+N_B+J).
 
-Nếu bài chỉ yêu cầu **đếm số cặp** mà không xuất tất cả, có thể quét từng nhóm, đếm a_x,b_x và cộng a_x·b_x. Khi đó không cần spool/cross product và thời gian O(N_A+N_B) với kiểm tràn số đếm.
+If only **pair count** is needed without materializing rows, scan each group, count a_x and b_x, and add a_x·b_x. That needs no spooling or cross product and runs in O(N_A+N_B) time with overflow checks.
 
-## 6. Nhóm trùng khóa quá lớn so với RAM
+## 6. Duplicate-Key Groups Larger Than RAM
 
-Cách dễ nhất để join một nhóm là giữ toàn bộ nhóm bên phải trong ArrayList, rồi duyệt nhóm này cho từng dòng trái. Nhưng trong external memory, một khóa có thể có hàng triệu dòng; giữ cả nhóm bên phải là **không an toàn về bộ nhớ**.
+The simplest way to join a group is loading the right group into an `ArrayList` and scanning it for each left row. In external memory, however, one key may have millions of rows; buffering the entire right group in RAM is **memory-unsafe**.
 
-Một phương pháp **spool** vào tệp tạm:
+A **spooling** approach using a temporary file:
 
-1. Khi hai head bằng khóa x, ghi **toàn bộ payload nhóm R_x** vào một tệp tạm.
-2. Với từng dòng còn lại trong nhóm L_x, mở đọc từ đầu tệp tạm và xuất từng cặp với payload phải.
-3. Khi xử lý x xong, đóng/xóa tệp tạm, chuyển sang khóa tiếp theo.
-4. Nếu không có nhóm khớp, không tạo tệp tạm.
+1. When both heads match key x, write **all payloads of group R_x** to a temporary file.
+2. For each row in group L_x, re-read the temporary file from the beginning and emit every pair with right payloads.
+3. Once x finishes, close and delete the temporary file, then advance to the next key.
+4. If no group matches, no temporary file is created.
 
 ```text
-khi left.key == right.key == x:
+when left.key == right.key == x:
     temp = createTemporaryFile()
     while right.key == x:
         temp.append(right.payload)
@@ -177,77 +177,77 @@ khi left.key == right.key == x:
     delete temp in finally
 ```
 
-**Bộ nhớ lõi:** O(1) bản ghi đang nhìn và buffer I/O, không tăng theo số bản ghi của nhóm (vẫn phụ thuộc độ dài dòng lớn nhất). **Dung lượng đĩa tạm:** tối đa kích thước nhóm phải được khớp lớn nhất. Việc ghi nhóm tốn O(|R_x|), đọc lại cho từng dòng trái tốn O(|L_x|·|R_x|), cùng bậc với số dòng kết quả của nhóm.
+**Core memory:** O(1) live records plus I/O buffers, independent of group row count (still subject to max line length). **Temp disk space:** bounded by the largest matched right group. Writing the group costs O(|R_x|), and re-reading it per left row costs O(|L_x|·|R_x|), matching the group's output size.
 
-Có thể tối ưu bằng cách chọn nhóm nhỏ hơn để spool, block nested loop hoặc một thuật toán join khác tùy dữ liệu. Đoạn mã bên dưới chủ động chọn **phía phải** để đơn giản hóa, không tự nhận đã tối ưu mọi tình huống.
+Optimizations include spooling the smaller group, block nested loops, or switching join algorithms depending on data. The code below deliberately chooses **the right side** for simplicity rather than claiming optimality in all cases.
 
-Dữ liệu được ghi vào output qua `Writer` ngay khi sinh cặp. `StringWriter` chỉ được dùng trong ví dụ nhỏ để kiểm stdout; nếu dùng StringWriter cho join lớn, output lại bị gom vào RAM và phá ý nghĩa thực tế của external-memory processing.
+Output is written via `Writer` immediately as pairs are generated. `StringWriter` is used only in small tests to verify stdout; using `StringWriter` on large joins would accumulate output in RAM and defeat out-of-core processing.
 
-### 6.1. Quản lý tệp tạm
+### 6.1. Managing Temporary Files
 
-Dùng `Files.createTempFile`, `try-with-resources` và `finally` để đóng và xóa spool. Nếu hết dung lượng, đọc/ghi thất bại thì báo IOException. Đầu ra đã ghi một phần **không được công nhận là giao dịch hoàn chỉnh**; hệ thống production nên ghi sang file đích tạm và chỉ công bố sau khi toàn bộ thao tác thành công.
+Use `Files.createTempFile`, `try-with-resources`, and `finally` to close and delete spool files. On disk full or read/write errors, raise `IOException`. Partially written output **must never be treated as a completed transaction**; production systems should write to a temporary target file and publish only after the entire operation succeeds.
 
-Tệp spool có thể chứa dữ liệu nhạy cảm; cần chính sách quyền truy cập, mã hóa/dọn dẹp, quota đĩa và xử lý sự cố tiến trình. Nếu đoạn mã chạy ở môi trường tệp tạm bị chặn, phải chọn cơ chế lưu trữ tạm khác; không được âm thầm bỏ những cặp khớp.
+Spool files may contain sensitive data; consider file permissions, encryption/wiping, disk quotas, and crash cleanup. If temporary files are disallowed in an environment, select an alternative temporary storage mechanism rather than silently dropping matching pairs.
 
-## 7. Độ phức tạp theo CPU, RAM và I/O
+## 7. Complexity Across CPU, RAM, and I/O
 
-| Tác vụ | Thời gian CPU | Bộ nhớ lõi | I/O (mô hình record cố định) |
+| Operation | CPU time | Core memory | I/O (fixed-record model) |
 |---|---|---|---|
-| Union DISTINCT 2 luồng | O(N_A+N_B) | O(1) head + buffers | O((N+Z)/B) |
-| Intersection DISTINCT | O(N_A+N_B) | O(1) head + buffers | O((N+Z)/B) |
-| Difference DISTINCT | O(N_A+N_B) | O(1) head + buffers | O((N+Z)/B) |
-| Symmetric difference DISTINCT | O(N_A+N_B) | O(1) head + buffers | O((N+Z)/B) |
-| Bag operations theo nhóm | O(N_A+N_B+Z) | O(1) nhóm/counters | O((N+Z)/B) |
-| Sort-merge inner join có spool | O(N_A+N_B+J) | O(1) bản ghi + buffers | O((N+J)/B) và overhead spool |
-| K-way heap merge, k luồng | O(N log k) | O(k) heads + buffers | O((N+Z)/B) khi đủ buffers |
+| 2-stream DISTINCT Union | O(N_A+N_B) | O(1) heads + buffers | O((N+Z)/B) |
+| DISTINCT Intersection | O(N_A+N_B) | O(1) heads + buffers | O((N+Z)/B) |
+| DISTINCT Difference | O(N_A+N_B) | O(1) heads + buffers | O((N+Z)/B) |
+| DISTINCT Symmetric difference | O(N_A+N_B) | O(1) heads + buffers | O((N+Z)/B) |
+| Group-based bag operations | O(N_A+N_B+Z) | O(1) group/counters | O((N+Z)/B) |
+| Sort-merge inner join with spool | O(N_A+N_B+J) | O(1) records + buffers | O((N+J)/B) plus spool overhead |
+| K-way heap merge, k streams | O(N log k) | O(k) heads + buffers | O((N+Z)/B) with sufficient buffers |
 
-Các cận trên cho join có thể cộng số thao tác mở/đóng file tạm theo số **nhóm khóa khớp**. Với bản ghi biến độ dài, dùng số **byte**, không chỉ số dòng; overhead hệ tệp và encoding cũng đáng kể.
+Join bounds also include opening/closing temporary files per **matched key group**. For variable-length records, measure **bytes** instead of line counts alone; filesystem and encoding overhead can be significant.
 
-Một thuật toán có RAM O(1) theo số bản ghi vẫn có thể dùng O(J) dung lượng **output** hoặc tệp tạm O(max |R_x|). Hãy phân biệt rõ **RAM**, **đĩa tạm** và **dữ liệu đầu ra** khi báo cáo.
+An algorithm using O(1) records in RAM can still require O(J) **output** storage or O(max |R_x|) temp disk. Always separate **RAM**, **temp disk**, and **output data** when reporting.
 
-## 8. K-way merge và external merge sort
+## 8. K-Way Merge and External Merge Sort
 
-Nếu có k tệp/run đã sắp, dùng min-heap chứa một head của mỗi luồng. Lấy khóa nhỏ nhất từ heap, xuất hoặc gom duplicate tùy yêu cầu, đọc head tiếp theo của chính run vừa lấy.
+Given k sorted files/runs, maintain a min-heap holding one head per stream. Extract the minimum key, emit or deduplicate as required, and read the next head from that exact run.
 
-- CPU O(N log k) cho tổng N phần tử.
-- RAM O(k) head và k read buffers.
-- Khi đủ bộ nhớ để giữ buffers cho k luồng cùng output, mỗi phần tử đọc tuần tự một lần, I/O gần O((N+Z)/B).
+- CPU O(N log k) for N total elements.
+- RAM O(k) heads plus k read buffers.
+- With enough memory to buffer k streams plus output, each element is read sequentially once, giving I/O near O((N+Z)/B).
 
-Nếu RAM có M đơn vị dữ liệu và mỗi buffer là một block B, fan-in thường cỡ **M/B−1** sau khi dành một buffer output. Không thể merge 1.000 run trong một lượt với chỉ vài buffer mà vẫn lấy cận I/O tối ưu. Phải merge nhiều pass hoặc điều chỉnh chiến lược I/O.
+If RAM holds M data units and each buffer is one block B, fan-in is typically around **M/B−1** after reserving one output buffer. One cannot merge 1,000 runs in one pass using just a few buffers and still obtain optimal I/O bounds; multiple passes or an adjusted I/O strategy are needed.
 
-**External merge sort** dùng hai pha: (1) đọc các chunk vừa RAM, sort rồi tạo các run; (2) k-way merge run thành tệp đã sort. Chi phí chuẩn trong mô hình I/O, với M≫B, có dạng gần **O((N/B)(1+log_(M/B)(N/M)))**. Nếu đề nói “dữ liệu đã được sắp xếp”, bài học này chủ yếu giải **pha merge**, không được cộng nhầm hay giấu chi phí sort.
+**External merge sort** runs in two phases: (1) read RAM-sized chunks, sort, and write runs; (2) k-way merge runs into a sorted file. Standard I/O cost when M≫B takes roughly **O((N/B)(1+log_(M/B)(N/M)))**. When a problem states "data is already sorted," this lesson primarily covers **the merge phase**—do not omit or misstate sorting costs when inputs are unsorted.
 
-### 8.1. UNION ALL không đơn giản là concatenate
+### 8.1. UNION ALL Is Not Simple Concatenation
 
-Nếu A=[1,3,5] và B=[2,4], nối trực tiếp A rồi B cho [1,3,5,2,4] **không còn sorted**. UNION ALL vẫn có thể merge hai luồng và giữ mọi occurrence để có [1,2,3,4,5]. Chỉ khi max(A)≤min(B) mới có thể nối file theo đúng thứ tự mà không cần merge.
+If A=[1,3,5] and B=[2,4], concatenating A followed by B yields [1,3,5,2,4], which is **not sorted**. `UNION ALL` can still merge both streams while keeping every occurrence to yield [1,2,3,4,5]. Only when max(A)≤min(B) can files be concatenated in sorted order without merging.
 
-## 9. Comparator, duplicates, NULL và SQL
+## 9. Comparators, Duplicates, NULL, and SQL
 
-Cả hai tệp phải được sắp theo **cùng quan hệ thứ tự mà thuật toán dùng để so head**. Với khóa int, `Integer.compare(a,b)` hoặc phép `<` và `>` là đúng. Không dùng `a-b`: Integer.MAX_VALUE−Integer.MIN_VALUE có thể tràn.
+Both files must be sorted by **the exact same ordering relation used to compare heads**. For `int` keys, `Integer.compare(a,b)` or `<` and `>` are valid. Never use `a-b`: `Integer.MAX_VALUE−Integer.MIN_VALUE` overflows.
 
-Với khóa String, thứ tự theo UTF-16, Unicode normalization, locale collation và case sensitivity có thể khác nhau. Một bên sort không phân biệt hoa thường và bên kia merge phân biệt hoa thường có thể làm sai kết quả. Với khóa composite (userId,time), phải thống nhất thứ tự các thành phần.
+For `String` keys, UTF-16 order, Unicode normalization, locale collation, and case sensitivity can differ. Sorting one side case-insensitively while merging case-sensitively corrupts results. For composite keys `(userId,time)`, component ordering must match across both sides.
 
-Trong SQL, điều kiện `A.key=B.key` không match NULL theo three-valued logic thông thường; còn điều kiện null-safe có ngữ nghĩa khác. Chương trình Java **không hỗ trợ NULL** và yêu cầu signed int key hợp lệ. Không được tự coi NULL là khóa nguyên 0.
+In SQL, `A.key=B.key` never matches `NULL` under standard three-valued logic, while null-safe equality has different semantics. The Java program **does not support NULL** and requires valid signed `int` keys. Never silently coerce `NULL` to integer key 0.
 
-**INNER JOIN** chỉ giữ cặp khớp. **LEFT OUTER JOIN** phải thêm dòng trái không khớp với payload bên phải NULL; **FULL OUTER JOIN** còn giữ bên phải không khớp; **SEMI JOIN** chỉ giữ dòng trái có đối tác; **ANTI JOIN** giữ dòng trái không có đối tác. Cùng framework merge nhưng output semantics khác nhau.
+**INNER JOIN** retains only matching pairs. **LEFT OUTER JOIN** emits unmatched left rows with NULL right payloads; **FULL OUTER JOIN** also retains unmatched right rows; **SEMI JOIN** emits left rows having a match; **ANTI JOIN** emits left rows lacking a match. They share the merge framework yet differ in output semantics.
 
-Kết quả join của Java được sắp theo key, với mỗi nhóm in dòng trái theo thứ tự xuất hiện rồi quét nhóm phải theo thứ tự xuất hiện. Trong SQL tổng quát, **không có ORDER BY thì không được dựa vào thứ tự dòng** dù một execution plan cụ thể đang dùng merge join.
+The Java join output is ordered by key, iterating left rows within each group in arrival order and scanning the right group in arrival order. In general SQL, **without `ORDER BY`, row order is never guaranteed**, even if a query plan happens to use a merge join.
 
-## 10. Format đầu vào và hợp đồng Java
+## 10. Input Format and Java Contract
 
-Chương trình dùng Java 17, hai định dạng tách biệt:
+The program uses Java 17 with two distinct formats:
 
-- Set operations: **mỗi dòng chỉ một số nguyên int**; dòng trống/không hợp lệ bị từ chối; giá trị lặp được phép và tự loại bởi `DistinctCursor`.
-- Sort-merge join: mỗi dòng `key<TAB>payload`, đúng một tab; key signed int, payload chuỗi UTF-8 không chứa tab/newline, có thể rỗng.
-- Cả hai input phải **không giảm theo giá trị số học**, kể cả khi có số âm, Integer.MIN_VALUE hoặc Integer.MAX_VALUE. Sort theo biểu diễn chuỗi không tương đương sort số: `10` đứng sau `2`.
-- API nhận `Reader` và `Writer` để xử lý tuần tự. Core **đóng input**, **flush output** nhưng không tự đóng output; caller quản lý vòng đời Writer.
-- Input không sắp sẽ bị phát hiện khi đọc tới dòng giảm. Chương trình cố đọc nốt cả hai luồng, kể cả khi một luồng đã EOF, để kiểm toàn bộ đầu vào.
-- Lỗi parse, format hoặc I/O được báo bằng ngoại lệ; không coi output partial là thành công.
-- Khi output lớn, tránh StringWriter. Dùng `Files.newBufferedWriter` vào tệp đích độc lập với nguồn, hoặc cơ chế stream có backpressure.
+- Set operations: **one `int` per line**; blank/invalid lines are rejected; duplicate values are allowed and collapsed by `DistinctCursor`.
+- Sort-merge join: lines of `key<TAB>payload`, with a single tab; `key` is a signed `int`, and `payload` is a UTF-8 string free of tabs/newlines (may be empty).
+- Both inputs must be **nondecreasing numerically**, including negative numbers, `Integer.MIN_VALUE`, and `Integer.MAX_VALUE`. String-order sorting differs from numeric sorting: `"10"` comes after `"2"` numerically but before `"2"` lexicographically.
+- APIs take `Reader` and `Writer` for streaming. Core methods **close inputs** and **flush output** without closing output; the caller manages `Writer` lifecycle.
+- Unsorted inputs are rejected upon reading a decreasing key. The program drains both streams completely, even after one reaches EOF, to validate the entire input.
+- Parse, format, or I/O errors throw exceptions; partial outputs must never be treated as success.
+- For large outputs, avoid `StringWriter`. Pass `Files.newBufferedWriter` pointing to an output file separate from inputs, or a streaming sink with backpressure.
 
-### 10.1. Ví dụ kết nối tệp thực
+### 10.1. Real-File Wiring Example
 
-Đoạn dưới minh họa cách gọi API cho hai file sorted đã có; nó **không phải chương trình độc lập** vì `pathA`, `pathB`, `pathOut` được cung cấp bởi ứng dụng gọi:
+The snippet below illustrates calling the API on two pre-sorted files; it is **not a standalone program** since `pathA`, `pathB`, and `pathOut` are supplied by the caller:
 
 ```java
 try (var a = java.nio.file.Files.newBufferedReader(
@@ -261,58 +261,58 @@ try (var a = java.nio.file.Files.newBufferedReader(
 }
 ```
 
-Muốn inner join, thay lệnh gọi bằng `ExternalSortedMergeDemo.sortMergeInnerJoin(a,b,out)` và đảm bảo format record với tab. Không viết trực tiếp đè tệp nguồn khi đang đọc nó.
+For an inner join, replace the call with `ExternalSortedMergeDemo.sortMergeInnerJoin(a,b,out)` and ensure tab-delimited record formatting. Never write directly over a source file while reading it.
 
-## 11. Khung phép tập hợp có tính đúng và tính kết thúc
+## 11. Set Operation Framework: Correctness and Termination
 
-Pseudo thuật toán tổng quát cho set DISTINCT:
+General pseudocode for DISTINCT set operations:
 
 ```text
 a = nextDistinct(left)
 b = nextDistinct(right)
 while a != EOF or b != EOF:
-    if a nhỏ hơn b (hoặc b hết):
-        xét xuất a theo loại phép toán
+    if a smaller than b (or b exhausted):
+        emit a if dictated by operation
         a = nextDistinct(left)
-    else if b nhỏ hơn a (hoặc a hết):
-        xét xuất b theo loại phép toán
+    else if b smaller than a (or a exhausted):
+        emit b if dictated by operation
         b = nextDistinct(right)
     else:
-        xét xuất một giá trị chung
+        emit shared value if dictated by operation
         a = nextDistinct(left)
         b = nextDistinct(right)
 ```
 
-**Tính kết thúc:** mỗi bước ít nhất một con trỏ tiến qua một khóa distinct hoặc tới EOF. Tổng khóa distinct hữu hạn nên vòng lặp hữu hạn.
+**Termination:** each iteration advances at least one pointer past a distinct key or to EOF. Since total distinct keys are finite, the loop terminates.
 
-**Không mất khóa:** mọi khóa được xử lý ở bước trở thành head nhỏ nhất của phần chưa phân loại. Vì input sorted, nó không thể quay lại xuất hiện như một khóa mới nhỏ hơn ở phía sau. Thứ tự đầu ra do đó tăng dần.
+**No dropped keys:** every key processed at a step is the smallest head of the unclassified suffix. Since inputs are sorted, it cannot reappear as a smaller key later. Output order is therefore strictly increasing.
 
-**Không lặp khóa:** `DistinctCursor` loại duplicate trước khi core emit, và bước a=b emit đúng một lần. Hợp/giao/hiệu theo tập hợp có output chính xác theo định nghĩa.
+**No repeated keys:** `DistinctCursor` strips duplicates before the core emits, and the `a=b` branch emits at most once. Union, intersection, and differences match set definitions exactly.
 
-## 12. Nhận diện lỗi trên dữ liệu có nhiều khóa trùng
+## 12. Detecting Bugs on Heavy-Duplicate Data
 
-Một bản giao sai có thể viết: nếu a=b thì xuất a và tăng i nhưng không tăng j, khiến cùng khóa xuất nhiều lần hoặc vòng lặp lặp vô hạn. Một bản join sai có thể gặp key=7 ở cả hai luồng rồi xuất **một** cặp và tăng cả hai, bỏ hàng nghìn cặp khác của cùng key.
+A buggy intersection might say: if `a=b`, emit `a` and advance `i` without advancing `j`, emitting the same key repeatedly or looping infinitely. A buggy join encountering `key=7` on both sides might emit **one** pair and advance both pointers, silently dropping thousands of other pairs for that key.
 
-Phải kiểm những lớp case sau:
+Test these scenarios:
 
-- Hai file rỗng, một file rỗng, hoặc không có khóa nào chung.
-- Mọi dòng đều cùng một khóa.
-- Một file có nhiều duplicate, file còn lại chỉ một occurrence.
-- Khóa âm và biên int; số lớn không được so bằng phép trừ.
-- Phần đuôi file chưa sort dù prefix có vẻ hợp lệ.
-- Tệp join thiếu tab, có hai tab hoặc payload chứa ký tự xuống dòng.
-- File tạm không ghi được, Writer đích lỗi giữa chừng, output có thể đã ghi dở.
-- StringWriter chỉ dành cho test nhỏ; chạy thực trên file cực lớn phải dùng Writer streaming.
-- Hai nguồn đang bị thay đổi đồng thời: snapshot không nhất quán có thể làm mất giả thiết sortedness.
-- Cùng comparator và cùng null semantics sau serialize/deserialize.
+- Both files empty, one file empty, or disjoint key sets.
+- Every line sharing the same key.
+- One file with many duplicates while the other has one occurrence.
+- Negative keys and `int` extremes; large numbers must never compare via subtraction.
+- Unsorted file tails after a valid-looking prefix.
+- Join lines missing a tab, having two tabs, or payloads containing newlines.
+- Unwritable temp files, failing output `Writer` mid-stream leaving partial output.
+- `StringWriter` reserved strictly for tiny tests; large runs must use a streaming `Writer`.
+- Concurrent input modification: inconsistent snapshots violate sortedness.
+- Identical comparator and null semantics across serialization/deserialization.
 
-Đối chiếu bằng **TreeSet** cho distinct set ops và **nested-loop** cho join trên dữ liệu nhỏ là một cách kiểm thử độc lập: oracle có cấu trúc khác thuật toán hai con trỏ, giúp phát hiện lỗi điều kiện a<b, b<a và xử lý duplicate.
+Comparing against `TreeSet` for distinct set ops and **nested-loop** for joins on small inputs provides an independent oracle: the oracle uses a completely different structure from merge pointers, exposing bugs in `<`, `>`, and duplicate handling.
 
 
 
-## 13. Chương trình Java 17 đầy đủ
+## 13. Complete Java 17 Program
 
-Lưu mã dưới đây thành `ExternalSortedMergeDemo.java`. `writeSetOperation` xử lý union/giao/hiệu/hiệu đối xứng DISTINCT trên hai tệp số nguyên đã sort. `sortMergeInnerJoin` nhận hai luồng dòng `key<TAB>payload` và tạo các cặp theo khóa bằng nhau, dùng file tạm để giữ bộ nhớ không tăng theo số record của nhóm khóa phải.
+Save the code below as `ExternalSortedMergeDemo.java`. `writeSetOperation` performs DISTINCT union/intersection/difference/symmetric difference on two sorted integer streams. `sortMergeInnerJoin` takes two `key<TAB>payload` streams and emits matching pairs, using a temporary file so RAM does not grow with right-group size.
 
 ```java
 import java.io.*;
@@ -674,14 +674,14 @@ public final class ExternalSortedMergeDemo {
 }
 ```
 
-### 13.1. Biên dịch và chạy
+### 13.1. Compile and Run
 
 ```bash
 javac -encoding UTF-8 ExternalSortedMergeDemo.java
 java ExternalSortedMergeDemo
 ```
 
-**Stdout với dữ liệu mẫu và seed trong chương trình:**
+**Stdout with the program's sample data and seed:**
 
 ```text
 Union distinct: [-2, 1, 2, 3, 5, 7, 8]
@@ -696,126 +696,126 @@ Set operations random oracle: 1400 PASS
 Join random oracle: 350 PASS
 ```
 
-### 13.2. Cách đọc phần quan trọng trong code
+### 13.2. Walkthrough of Key Code Parts
 
-**`DistinctCursor`:** đọc từng số nguyên, kiểm giá trị mới không nhỏ hơn `previousRaw` và bỏ occurrence bằng `previousDistinct`. Có thể đọc mọi số âm và các giá trị int biên. Khi tới EOF đặt `current=null`.
+**`DistinctCursor`:** reads integers one by one, checks the new value is no smaller than `previousRaw`, and skips occurrences equal to `previousDistinct`. Handles all negative numbers and `int` edge values. Sets `current=null` at EOF.
 
-**`writeSetOperation`:** ba nhánh a<b, b<a và a=b khớp bảng set semantics. Khi một bên hết, vòng lặp vẫn tiến bên còn lại để kiểm sortedness toàn bộ tệp. `BufferedWriter` được flush nhưng output không bị đóng; chính caller quản lý output.
+**`writeSetOperation`:** three branches (`a<b`, `b<a`, `a=b`) match the set semantics table. When one side finishes, the loop still advances the remaining side to validate sortedness across the entire file. `BufferedWriter` is flushed while output stays open; the caller manages the output stream.
 
-**`RowCursor`:** parse đúng một tab, kiểm `key` tăng không giảm; payload không có tab/newline và có thể rỗng. Parser tách theo tab, không dựa vào trim để không âm thầm thay đổi payload.
+**`RowCursor`:** parses exactly one tab and verifies `key` is nondecreasing; payloads contain no tab/newline and may be empty. Splitting by tab avoids calling `trim()`, which could silently alter payloads.
 
-**`sortMergeInnerJoin`:** với matching key, ghi nhóm phải vào file tạm. Mỗi dòng trái quét lại file tạm và xuất tất cả cặp. `finally` xóa tệp tạm kể cả khi phát sinh lỗi. `matches` dùng long và `Math.addExact` để phát hiện overflow số cặp.
+**`sortMergeInnerJoin`:** on a matching key, writes the right group to a temp file. Each left row re-scans that temp file and emits all pairs. `finally` deletes the temp file even on failure. `matches` uses `long` and `Math.addExact` to catch pair-count overflow.
 
-**Oracle:** `TreeSet` tự tính bốn phép tập hợp trên input nhỏ; nested loops tự tính join cặp bản ghi. Hai oracle độc lập về logic với merge pointers, giúp bắt lỗi duplicate, EOF và điều kiện so sánh.
+**Oracles:** `TreeSet` independently computes all four set operations on small inputs; nested loops compute join pairs independently. Both oracles are structurally distinct from merge pointers, catching duplicate, EOF, and comparison bugs.
 
-Chương trình kiểm **1.400 cặp luồng khóa ngẫu nhiên** với bốn phép toán, và **350 cặp quan hệ ngẫu nhiên** với nested-loop oracle. Test nhỏ dùng StringReader/StringWriter để so kết quả byte/dòng; production dùng buffered file readers/writers, không materialize toàn bộ dữ liệu.
+The program checks **1,400 random key-stream pairs** across the four set operations and **350 random relation pairs** against the nested-loop oracle. Tiny tests use `StringReader`/`StringWriter` for line/byte comparisons; production uses buffered file readers/writers without materializing whole datasets.
 
-### 13.3. Điều kiện giới hạn của demo
+### 13.3. Demo Limitations
 
-Chương trình không tự sort input, không làm outer join, không xử lý NULL, không parse CSV/TSV có quoting/escaping phức tạp, không cung cấp atomic write và không giới hạn độ dài một dòng. Để dùng production, bổ sung validation kích thước, kiểm comparator/collation, quota tệp tạm, an toàn đầu ra khi IOException và giám sát thời gian xử lý những nhóm khóa sinh sản phẩm Descartes cực lớn.
+The program does not sort inputs automatically, perform outer joins, handle NULLs, parse CSV/TSV with complex quoting/escaping, guarantee atomic writes, or enforce line-length limits. Production use requires size validation, comparator/collation alignment, temp file quotas, failure-safe output handling on `IOException`, and monitoring runtime for keys producing giant Cartesian products.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nạp toàn bộ hai file vào HashSet | RAM không đủ | Sequential merge trên dữ liệu sorted |
-| Dùng hai con trỏ khi input chưa sort | Bỏ sót hoặc sai thứ tự | Sort ngoài bộ nhớ hoặc đổi thuật toán |
-| Nhầm DISTINCT với ALL | Kết quả thiếu/thừa occurrence | Xác định bag/set trước khi code |
-| Giao distinct xuất một khóa nhiều lần | Sai semantics | Bỏ các duplicate liền nhau |
-| Khi a=b chỉ tăng một con trỏ | Lặp kết quả hoặc vòng không dừng | Xử lý rồi tăng cả hai |
-| Join a=b chỉ xuất một cặp | Bỏ các cặp trong nhóm trùng khóa | Xuất tích Descartes nhóm |
-| Cho rằng join luôn O(N_A+N_B) | Quên J có thể bậc hai | Tính O(N_A+N_B+J) |
-| Dồn một nhóm khóa lớn vào List | Tràn RAM | Spool ra tệp tạm |
-| Quên xóa spool khi IOException | Rò rỉ ổ đĩa | try-with-resources + finally |
-| Không tính output I/O | Ước lượng sai throughput | Tính Z/B hoặc J/B |
-| So int bằng phép trừ | Overflow | Integer.compare |
-| Hai file dùng comparator khác | Mất bất biến merge | Đồng nhất sort/equality |
-| Không kiểm tail khi intersection kết thúc | Có thể bỏ qua dữ liệu lỗi | Drain cả hai trong strict mode |
-| Coi SQL JOIN tự bảo đảm ORDER BY | Thứ tự tùy plan | ORDER BY nếu cần |
-| Coi NULL như một int | Sai three-valued logic | Quy định null policy |
-| Ghi trực tiếp lên file nguồn | Làm hỏng input đang đọc | Output ra file khác |
-| Xem output partial là thành công | Mất dữ liệu | Atomic publish/rollback |
-| Dùng StringWriter cho output rất lớn | Giữ toàn bộ kết quả trong RAM | Streaming Writer |
-| Xem B records/block cho dòng bất kỳ | Bỏ qua kích thước biến đổi | Đo byte và record max size |
-| Tạo k-way merge nhiều run hơn buffer | Hiệu năng I/O tệ | Giới hạn fan-in, nhiều pass |
-| Bỏ qua tệp temp chứa dữ liệu nhạy cảm | Lộ thông tin | Quyền/erase/encryption phù hợp |
+| Loading both files into a `HashSet` | Exceeds RAM | Sequential merge on sorted data |
+| Using two pointers on unsorted inputs | Missed keys or wrong order | External sort first or switch algorithms |
+| Confusing DISTINCT with ALL | Missing or extra occurrences | Specify bag vs. set semantics upfront |
+| Emitting a key multiple times in distinct intersection | Violates set semantics | Skip adjacent duplicates |
+| Advancing only one pointer when a=b | Repeated outputs or infinite loop | Emit/handle then advance both |
+| Emitting only one pair when a=b in join | Drops pairs in duplicate-key groups | Emit group Cartesian product |
+| Assuming join is always O(N_A+N_B) | Misses quadratic J | Account for O(N_A+N_B+J) |
+| Collecting a large key group in a `List` | Out of memory | Spool to a temporary file |
+| Forgetting to delete spool on `IOException` | Disk space leak | `try-with-resources` + `finally` |
+| Omitting output I/O | Underestimates throughput cost | Include Z/B or J/B |
+| Comparing ints via subtraction | Integer overflow | Use `Integer.compare` |
+| Two files sorted by different comparators | Breaks merge invariant | Align sort and equality rules |
+| Not checking tail after intersection finishes | Skips malformed trailing data | Drain both streams in strict mode |
+| Assuming SQL JOIN guarantees ORDER BY | Order depends on execution plan | Add explicit `ORDER BY` if needed |
+| Treating NULL as an `int` | Violates three-valued logic | Define explicit null policy |
+| Overwriting a source file while reading it | Corrupts unread input | Write output to a separate file |
+| Treating partial output as success | Data loss/corruption | Atomic publish/rollback |
+| Using `StringWriter` for huge outputs | Holds full result in RAM | Use a streaming `Writer` |
+| Assuming B records/block for arbitrary lines | Ignores variable record length | Measure bytes and max record size |
+| K-way merging more runs than buffers allow | Poor I/O efficiency | Cap fan-in, use multiple passes |
+| Ignoring sensitive data in temp files | Data exposure | Apply permissions, wipe, encryption |
 
-## 15. Bài tập có đáp án
+## 15. Practice Exercises with Answers
 
-**Bài 1.** Vì sao sorted input cho phép giao hai tập trong O(N)? *Đáp án:* hai head chỉ tăng và mỗi dòng được đọc một lượt.
+**Exercise 1.** Why do sorted inputs enable intersecting two sets in O(N)? *Answer:* both heads only move forward and each line is read once.
 
-**Bài 2.** Khi a<b trong intersection, tiến phía nào? *Đáp án:* A, vì B chưa đọc chỉ chứa giá trị ≥b>a.
+**Exercise 2.** When a<b in intersection, which side advances? *Answer:* A, because unread B contains only values ≥b>a.
 
-**Bài 3.** A=[1,1,3], B=[1,2,3,3]. UNION DISTINCT? *Đáp án:* [1,2,3].
+**Exercise 3.** A=[1,1,3], B=[1,2,3,3]. What is UNION DISTINCT? *Answer:* [1,2,3].
 
-**Bài 4.** Với cùng dữ liệu, INTERSECTION DISTINCT? *Đáp án:* [1,3].
+**Exercise 4.** With the same data, what is INTERSECTION DISTINCT? *Answer:* [1,3].
 
-**Bài 5.** A MINUS B DISTINCT? *Đáp án:* rỗng.
+**Exercise 5.** What is A MINUS B DISTINCT? *Answer:* empty.
 
-**Bài 6.** B MINUS A DISTINCT? *Đáp án:* [2].
+**Exercise 6.** What is B MINUS A DISTINCT? *Answer:* [2].
 
-**Bài 7.** A △ B DISTINCT? *Đáp án:* [2].
+**Exercise 7.** What is A △ B DISTINCT? *Answer:* [2].
 
-**Bài 8.** Cùng khóa x có c_A=4,c_B=3. UNION ALL có bao nhiêu? *Đáp án:* 7 occurrence.
+**Exercise 8.** For key x with c_A=4, c_B=3, how many appear in UNION ALL? *Answer:* 7 occurrences.
 
-**Bài 9.** INTERSECT ALL? *Đáp án:* min(4,3)=3 occurrence.
+**Exercise 9.** What about INTERSECT ALL? *Answer:* min(4,3)=3 occurrences.
 
-**Bài 10.** A EXCEPT ALL B? *Đáp án:* 1 occurrence.
+**Exercise 10.** What about A EXCEPT ALL B? *Answer:* 1 occurrence.
 
-**Bài 11.** Cùng khóa, A có hai dòng, B có ba dòng. INNER JOIN có bao nhiêu dòng? *Đáp án:* 6.
+**Exercise 11.** For the same key, A has two rows and B has three rows. How many rows in INNER JOIN? *Answer:* 6.
 
-**Bài 12.** Join có thể nhiều hơn input không? *Đáp án:* có, tối đa N_A·N_B khi mọi khóa giống nhau.
+**Exercise 12.** Can a join be larger than its inputs? *Answer:* yes, up to N_A·N_B when all keys match.
 
-**Bài 13.** Vì sao không thể in J dòng trong O(N) nếu J rất lớn? *Đáp án:* riêng ghi output đã có lower bound Ω(J).
+**Exercise 13.** Why cannot J rows be emitted in O(N) when J is huge? *Answer:* writing the output alone has lower bound Ω(J).
 
-**Bài 14.** Với B record/block, đọc N input tuần tự tốn khoảng bao nhiêu I/O? *Đáp án:* O(ceil(N/B)).
+**Exercise 14.** With B records/block, roughly how much I/O to read N inputs sequentially? *Answer:* O(ceil(N/B)).
 
-**Bài 15.** Vì sao cần thêm Z/B vào chi phí I/O? *Đáp án:* phải ghi kết quả ra đĩa/stream.
+**Exercise 15.** Why add Z/B to I/O cost? *Answer:* results must be written out to disk/stream.
 
-**Bài 16.** Khi một nhóm join quá RAM, chiến lược ví dụ? *Đáp án:* spool nhóm phải vào tệp tạm rồi đọc lại.
+**Exercise 16.** When a join group exceeds RAM, what is an example strategy? *Answer:* spool the right group to a temporary file and re-read it.
 
-**Bài 17.** Bộ nhớ lõi của spool join lớn theo nhóm không? *Đáp án:* không theo số dòng nhóm; cần buffer và giới hạn độ dài mỗi dòng.
+**Exercise 17.** Does core memory of a spooled join grow with group row count? *Answer:* no, not with group row count; only buffers and max line length apply.
 
-**Bài 18.** Dung lượng spool tối đa phụ thuộc gì? *Đáp án:* nhóm phải lớn nhất được khớp.
+**Exercise 18.** What determines maximum spool disk space? *Answer:* the largest matched right group.
 
-**Bài 19.** Có cần spool nếu hai head không khớp? *Đáp án:* không.
+**Exercise 19.** Is spooling needed when two heads do not match? *Answer:* no.
 
-**Bài 20.** Nếu chỉ cần count pairs cho join, cách làm? *Đáp án:* đếm số dòng a_x,b_x theo nhóm và cộng a_x·b_x.
+**Exercise 20.** If only pair count is needed for a join, how should it be computed? *Answer:* count rows a_x, b_x per group and accumulate a_x·b_x.
 
-**Bài 21.** Sort-merge join hỗ trợ trực tiếp outer join trong demo? *Đáp án:* không, mã chỉ inner join.
+**Exercise 21.** Does the demo's sort-merge join directly support outer joins? *Answer:* no, the code implements inner join only.
 
-**Bài 22.** SQL JOIN có bảo đảm thứ tự output nếu không ORDER BY? *Đáp án:* không.
+**Exercise 22.** Does SQL JOIN guarantee output order without ORDER BY? *Answer:* no.
 
-**Bài 23.** Tại sao không so int bằng a−b? *Đáp án:* có thể tràn số.
+**Exercise 23.** Why avoid comparing ints via `a−b`? *Answer:* subtraction can overflow.
 
-**Bài 24.** Nếu một tệp sort từ điển String và một tệp sort số, merge có đúng không? *Đáp án:* không, comparator không thống nhất.
+**Exercise 24.** If one file is sorted lexicographically as String and the other numerically, will merge work? *Answer:* no, comparators are inconsistent.
 
-**Bài 25.** Trong SQL, NULL có match phép bằng thông thường không? *Đáp án:* không, kết quả UNKNOWN.
+**Exercise 25.** In SQL, does NULL match under standard equality? *Answer:* no, it evaluates to UNKNOWN.
 
-**Bài 26.** Thời gian k-way heap merge của N dòng, k run? *Đáp án:* O(N log k).
+**Exercise 26.** What is the time complexity of k-way heap merge over N rows and k runs? *Answer:* O(N log k).
 
-**Bài 27.** Cần bao nhiêu head cho k-way merge? *Đáp án:* O(k).
+**Exercise 27.** How many heads does k-way merge keep? *Answer:* O(k).
 
-**Bài 28.** Nếu không đủ buffer cho k run trong RAM, làm gì? *Đáp án:* giảm fan-in và merge qua nhiều pass.
+**Exercise 28.** If RAM lacks buffers for all k runs at once, what should be done? *Answer:* reduce fan-in and merge across multiple passes.
 
-**Bài 29.** UNION ALL bằng concatenation luôn sorted không? *Đáp án:* không; cần max(A)≤min(B) hoặc merge.
+**Exercise 29.** Is UNION ALL by concatenation always sorted? *Answer:* no; requires max(A)≤min(B) or merging.
 
-**Bài 30.** Vì sao tệp chưa sorted phải trả lỗi? *Đáp án:* các lập luận bỏ qua khóa nhỏ hơn sẽ không còn đúng.
+**Exercise 30.** Why must an unsorted file trigger an error? *Answer:* reasoning that skips smaller keys is invalidated.
 
-**Bài 31.** Vì sao dùng TreeSet làm oracle distinct? *Đáp án:* độc lập với thuật toán pointer merge và xử lý membership đúng.
+**Exercise 31.** Why use `TreeSet` as the distinct oracle? *Answer:* it is independent of pointer-merge logic and handles set membership directly.
 
-**Bài 32.** Vì sao nested loops làm oracle join? *Đáp án:* liệt kê mọi cặp, độc lập với xử lý theo nhóm.
+**Exercise 32.** Why use nested loops as the join oracle? *Answer:* it enumerates all pairs independently of group-by-group processing.
 
-**Bài 33.** StringWriter dùng trong demo có áp dụng trực tiếp cho join rất lớn không? *Đáp án:* không, nó tích lũy kết quả trong RAM.
+**Exercise 33.** Is the `StringWriter` used in the demo suitable for huge joins? *Answer:* no, it buffers the entire result in RAM.
 
-**Bài 34.** Nếu temp file hết quota, có được coi join hoàn thành? *Đáp án:* không, báo IOException và xử lý output chưa hoàn chỉnh.
+**Exercise 34.** If the temp file hits a quota limit, should the join be considered complete? *Answer:* no, throw `IOException` and clean up incomplete output.
 
-**Bài 35.** Dữ liệu có payload chứa tab/newline nên làm gì? *Đáp án:* dùng định dạng có escaping/quoting hoặc parser phù hợp.
+**Exercise 35.** What should be done when payloads contain tabs or newlines? *Answer:* use a format with escaping/quoting or an appropriate parser.
 
-**Bài 36.** Vì sao các bản ghi phải được sort theo cùng null/collation policy? *Đáp án:* để head comparison phản ánh đúng equality và thứ tự của join.
+**Exercise 36.** Why must records be sorted under the exact same null/collation policy? *Answer:* so head comparisons accurately reflect join equality and ordering.
 
-## 16. Checklist và kết luận
+## 16. Checklist and Conclusion
 
-Kiểm tra điều kiện sorted input; xác định DISTINCT/ALL và kiểu join; thống nhất comparator, encoding và chính sách NULL; xử lý duplicate theo đúng toán tử; lập kế hoạch dung lượng tệp tạm và output; kiểm tra số khối I/O, số record tối đa và k-way buffer; đảm bảo tài nguyên đóng đúng, kết quả lỗi không được publish như hoàn chỉnh; dùng oracle trên các ca rỗng, trùng khóa, khóa âm và input chưa sorted.
+Verify the sorted-input precondition; distinguish DISTINCT vs. ALL and join types; align comparators, encodings, and NULL policies; handle duplicates per operator semantics; budget temp file and output capacity; track block I/O, max record size, and k-way buffers; ensure resources close cleanly and failed outputs are never published as complete; test with oracles on empty inputs, duplicate keys, negative keys, and unsorted inputs.
 
-**Hợp và giao trên hai luồng đã sắp** chỉ cần tiến các con trỏ đọc tuần tự, với O(N_A+N_B) thời gian, bộ nhớ nhỏ và chi phí I/O tuyến tính theo số khối. **Sort-merge join** cũng tận dụng thứ tự nhưng phải xuất đủ mọi cặp của các nhóm khóa bằng nhau; số dòng kết quả J có thể rất lớn, nên cận đúng phải cộng chi phí O(J). Spool tệp tạm giúp giữ nhóm khóa lớn khỏi RAM, đổi lại cần quản lý thêm I/O và vòng đời tệp. Trong mọi trường hợp, **ngữ nghĩa duplicate và điều kiện sorted** quyết định tính đúng trước cả tối ưu hiệu năng.
+**Union and intersection on two sorted streams** simply advance sequential read pointers in O(N_A+N_B) time, small memory, and linear block I/O. **Sort-merge join** likewise exploits order while emitting every pair of equal-key groups; output size J can be huge, so accurate bounds must include O(J). Spooling to temporary files keeps large key groups out of RAM in exchange for extra I/O and file lifecycle management. In every case, **duplicate semantics and the sorted precondition** govern correctness before any performance optimization.

@@ -1,28 +1,28 @@
-# Chuyển hướng stdin, stdout và stderr trong Apache Ant
+# Redirecting stdin, stdout, and stderr in Apache Ant
 
-Khi dùng task <java> để chạy một chương trình Java trong buildfile, chương trình có thể nhận dữ liệu đầu vào, in kết quả thông thường và gửi thông báo lỗi. Ba luồng này tương ứng với standard input (stdin), standard output (stdout) và standard error (stderr).
+When using the `<java>` task to run a Java program in a buildfile, the program can receive input data, print normal output, and send error messages. These three streams correspond to standard input (stdin), standard output (stdout), and standard error (stderr).
 
-Apache Ant cho phép điều khiển các luồng đó bằng các thuộc tính của task <java>:
+Apache Ant lets you control those streams using attributes of the `<java>` task:
 
-- input hoặc inputstring cung cấp dữ liệu cho stdin.
-- output hoặc outputproperty thu stdout về file hoặc property.
-- error hoặc errorproperty tách stderr ra file hoặc property riêng.
-- logError có thể đưa stderr vào log của Ant khi stdout đã được chuyển hướng.
-- append quyết định ghi nối tiếp hay thay thế nội dung file đầu ra.
+- `input` or `inputstring` supplies data to stdin.
+- `output` or `outputproperty` captures stdout into a file or property.
+- `error` or `errorproperty` separates stderr into its own file or property.
+- `logError` can send stderr to Ant's log when stdout is already redirected.
+- `append` determines whether to append to or overwrite the output file's contents.
 
-Để sử dụng I/O chuyển hướng một cách dự đoán được, trước hết cần hiểu tiến trình Java chạy trong JVM của Ant hay trong JVM riêng. Các ví dụ tương tác với stdin dưới đây dùng fork="true", vì Ant hỗ trợ gửi input đến JVM được fork.
+To use I/O redirection predictably, you first need to understand whether the Java process runs in Ant's JVM or in a separate JVM. The stdin interaction examples below use `fork="true"`, because Ant supports sending input to a forked JVM.
 
-## 1. Ba luồng chuẩn của một chương trình Java
+## 1. The Three Standard Streams of a Java Program
 
-Một chương trình Java thường giao tiếp với môi trường qua ba luồng:
+A Java program typically communicates with its environment through three streams:
 
-| Luồng | Tên trong Java | Mục đích | Ví dụ |
+| Stream | Name in Java | Purpose | Example |
 |---|---|---|---|
-| stdin | System.in | Nhận dữ liệu từ người dùng hoặc nguồn khác | Nhập tên, đọc một dòng lệnh |
-| stdout | System.out | In kết quả bình thường | Kết quả xử lý, thông tin trạng thái |
-| stderr | System.err | In cảnh báo và thông báo lỗi | Lỗi đầu vào, chẩn đoán |
+| stdin | System.in | Receive data from a user or another source | Enter a name, read a command line |
+| stdout | System.out | Print normal output | Processing results, status info |
+| stderr | System.err | Print warnings and error messages | Input errors, diagnostics |
 
-Ví dụ chương trình Java đơn giản:
+Simple Java program example:
 
 ~~~java
 package com.example;
@@ -42,17 +42,17 @@ public class ConsoleApp {
 }
 ~~~
 
-Khi chạy từ terminal, người dùng nhập dữ liệu vào stdin. Dòng Hello được ghi ra stdout, còn thông báo DEBUG được ghi ra stderr.
+When run from a terminal, the user types data into stdin. The `Hello` line is written to stdout, while the `DEBUG` message is written to stderr.
 
-Trong một build tự động, không nên phụ thuộc vào người dùng đang ngồi nhập dữ liệu ở terminal. Ant có thể lấy stdin từ một file hoặc từ chuỗi được khai báo trong buildfile; stdout và stderr cũng có thể được ghi vào file hoặc property để các bước tiếp theo sử dụng.
+In an automated build, you should not depend on a user sitting at a terminal typing input. Ant can read stdin from a file or from a string declared in the buildfile; stdout and stderr can also be written to files or properties for subsequent steps to use.
 
-## 2. Chọn cách chạy chương trình: fork hay không fork
+## 2. Choosing How to Run the Program: Fork or No Fork
 
-Task <java> có thể chạy lớp Java ngay trong JVM của Ant hoặc khởi chạy một JVM khác.
+The `<java>` task can run the Java class directly inside Ant's JVM or launch another JVM.
 
-### 2.1. fork=false: chạy trong JVM của Ant
+### 2.1. `fork=false`: Running in Ant's JVM
 
-Mặc định, fork là false:
+By default, `fork` is `false`:
 
 ~~~xml
 <java classname="com.example.ConsoleApp">
@@ -60,13 +60,13 @@ Mặc định, fork là false:
 </java>
 ~~~
 
-Lớp được gọi trong JVM đang chạy Ant. Cách này tránh tạo tiến trình mới và thường phù hợp với các chương trình đơn giản không cần tách môi trường chạy.
+The class is invoked inside the JVM running Ant. This avoids creating a new process and is typically suitable for simple programs that do not require an isolated runtime environment.
 
-Tuy nhiên, nếu chương trình gọi System.exit() hoặc Runtime.exit(), việc chạy trong JVM Ant có thể ảnh hưởng đến chính tiến trình build. Tài liệu Ant khuyến nghị fork=true trong trường hợp đó.
+However, if the program calls `System.exit()` or `Runtime.exit()`, running inside Ant's JVM can affect the build process itself. Ant documentation recommends `fork=true` in that case.
 
-### 2.2. fork=true: chạy trong JVM riêng
+### 2.2. `fork=true`: Running in a Separate JVM
 
-Khi fork=true, Ant khởi chạy một tiến trình JVM khác:
+When `fork=true`, Ant launches another JVM process:
 
 ~~~xml
 <java classname="com.example.ConsoleApp"
@@ -75,21 +75,21 @@ Khi fork=true, Ant khởi chạy một tiến trình JVM khác:
 </java>
 ~~~
 
-Chế độ này phù hợp khi cần:
+This mode is suitable when you need to:
 
-- Cung cấp stdin bằng file hoặc chuỗi.
-- Chuyển stdout và stderr đến các đích riêng.
-- Cấu hình JVM riêng bằng jvmarg hoặc maxmemory.
-- Cô lập chương trình khỏi JVM đang điều phối Ant.
-- Chạy chương trình có thể gọi System.exit().
+- Supply stdin from a file or string.
+- Redirect stdout and stderr to separate destinations.
+- Configure a dedicated JVM with `jvmarg` or `maxmemory`.
+- Isolate the program from the JVM orchestrating Ant.
+- Run a program that may call `System.exit()`.
 
-Từ Ant 1.6.3, task <java> hỗ trợ tương tác với JVM được fork và gửi dữ liệu đầu vào cho nó bằng input hoặc inputstring.
+Since Ant 1.6.3, the `<java>` task supports interacting with a forked JVM and sending input data to it using `input` or `inputstring`.
 
-## 3. Cung cấp stdin bằng thuộc tính input
+## 3. Supplying stdin with the `input` Attribute
 
-Thuộc tính input chỉ định file mà chương trình Java sẽ đọc từ standard input.
+The `input` attribute specifies a file that the Java program will read from standard input.
 
-Ví dụ, tạo file dữ liệu src/testdata/name.txt có nội dung:
+For example, create a data file `src/testdata/name.txt` containing:
 
 ~~~text
 Lan
@@ -107,26 +107,26 @@ Buildfile:
 </target>
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ant run-from-file
 ~~~
 
-Chương trình ConsoleApp đọc dòng Lan từ System.in mà không cần người dùng nhập trực tiếp.
+The `ConsoleApp` program reads the line `Lan` from `System.in` without requiring direct user input.
 
-Thuộc tính input phù hợp khi dữ liệu đầu vào:
+The `input` attribute is suitable when the input data:
 
-- Có nhiều dòng.
-- Được dùng lại trong nhiều lần chạy.
-- Là dữ liệu mẫu được lưu trong repository.
-- Được tạo bởi một target trước đó.
+- Has multiple lines.
+- Is reused across multiple runs.
+- Is sample data stored in the repository.
+- Was generated by an earlier target.
 
-Đường dẫn tương đối của input được phân giải theo basedir của project. Hãy bảo đảm file tồn tại trước khi task Java được thực hiện.
+Relative paths for `input` are resolved relative to the project's `basedir`. Ensure the file exists before the Java task executes.
 
-## 4. Cung cấp stdin bằng inputstring
+## 4. Supplying stdin with `inputstring`
 
-Nếu dữ liệu đầu vào ngắn, có thể truyền trực tiếp qua inputstring:
+If the input data is short, it can be passed directly via `inputstring`:
 
 ~~~xml
 <target name="run-from-string">
@@ -138,9 +138,9 @@ Nếu dữ liệu đầu vào ngắn, có thể truyền trực tiếp qua input
 </target>
 ~~~
 
-Chương trình đọc chuỗi Lan từ System.in.
+The program reads the string `Lan` from `System.in`.
 
-Nếu chương trình gọi nextLine(), dữ liệu phải kết thúc bằng ký tự xuống dòng để nó nhận được một dòng hoàn chỉnh. Trong XML, có thể dùng ký tự tham chiếu &#10; để chèn newline:
+If the program calls `nextLine()`, the data should end with a newline character so it receives a complete line. In XML, you can use the character reference `&#10;` to insert a newline:
 
 ~~~xml
 <java classname="com.example.ConsoleApp"
@@ -150,19 +150,19 @@ Nếu chương trình gọi nextLine(), dữ liệu phải kết thúc bằng k�
 </java>
 ~~~
 
-### 4.1. input và inputstring loại trừ lẫn nhau
+### 4.1. `input` and `inputstring` Are Mutually Exclusive
 
-Không được khai báo đồng thời input và inputstring trong cùng một task <java>. Chọn một nguồn đầu vào:
+Do not declare both `input` and `inputstring` in the same `<java>` task. Choose one input source:
 
 ~~~xml
-<!-- Lấy stdin từ file -->
+<!-- Read stdin from a file -->
 <java classname="com.example.ConsoleApp"
       fork="true"
       input="src/testdata/input.txt">
     <classpath location="build/classes" />
 </java>
 
-<!-- Hoặc lấy stdin từ chuỗi -->
+<!-- Or read stdin from a string -->
 <java classname="com.example.ConsoleApp"
       fork="true"
       inputstring="Lan&#10;">
@@ -170,15 +170,15 @@ Không được khai báo đồng thời input và inputstring trong cùng một
 </java>
 ~~~
 
-Nếu không đặt input hoặc inputstring, stdin mặc định lấy từ console, trừ trường hợp spawn=true. Với build chạy trong CI hoặc chạy nền, nên cung cấp input rõ ràng cho chương trình không cần tương tác trực tiếp với người dùng.
+If neither `input` nor `inputstring` is set, stdin defaults to reading from the console, unless `spawn=true`. For builds running in CI or in the background, provide explicit input so the program does not require interactive user input.
 
-### 4.2. Không đưa dữ liệu nhạy cảm vào inputstring
+### 4.2. Do Not Put Sensitive Data in `inputstring`
 
-Giá trị inputstring được khai báo trong buildfile và có thể xuất hiện trong log hoặc lịch sử mã nguồn. Không nên dùng cách này để truyền mật khẩu, token hoặc khóa bí mật. Hãy sử dụng cơ chế quản lý secret của môi trường chạy và bảo đảm chương trình nhận dữ liệu theo cách phù hợp.
+The `inputstring` value is declared in the buildfile and may appear in logs or source history. Do not use this approach to pass passwords, tokens, or secret keys. Use the runtime environment's secret management mechanism and ensure the program receives the data appropriately.
 
-## 5. Chuyển hướng stdout bằng output
+## 5. Redirecting stdout with `output`
 
-Thuộc tính output chỉ định file nhận standard output của chương trình Java.
+The `output` attribute specifies the file that receives the Java program's standard output.
 
 ~~~xml
 <target name="run-and-save-output">
@@ -193,15 +193,15 @@ Thuộc tính output chỉ định file nhận standard output của chương tr
 </target>
 ~~~
 
-Sau khi task hoàn tất, nội dung stdout được ghi vào build/logs/app.stdout.log.
+After the task finishes, stdout contents are written to `build/logs/app.stdout.log`.
 
-Nếu không chỉ định error hoặc errorproperty riêng, stderr cũng được đưa vào cùng luồng output. Vì vậy, file output có thể chứa cả kết quả bình thường và thông báo lỗi.
+If no separate `error` or `errorproperty` is specified, stderr is also sent to the same `output` stream. Therefore, the output file may contain both normal output and error messages.
 
-Điều này hữu ích khi muốn lưu toàn bộ nội dung chương trình in ra vào một file. Nếu cần phân tích stdout và stderr riêng, hãy cấu hình thêm error.
+This is useful when you want to save everything the program prints into a single file. If you need to analyze stdout and stderr separately, also configure `error`.
 
-## 6. Chuyển hướng stderr bằng error
+## 6. Redirecting stderr with `error`
 
-Thuộc tính error chỉ định file nhận standard error:
+The `error` attribute specifies the file that receives standard error:
 
 ~~~xml
 <target name="run-with-separate-logs">
@@ -217,27 +217,27 @@ Thuộc tính error chỉ định file nhận standard error:
 </target>
 ~~~
 
-Kết quả:
+Result:
 
-- app.stdout.log chứa dữ liệu được ghi qua System.out.
-- app.stderr.log chứa dữ liệu được ghi qua System.err.
+- `app.stdout.log` contains data written via `System.out`.
+- `app.stderr.log` contains data written via `System.err`.
 
-Tách hai luồng giúp:
+Separating the two streams helps:
 
-- Lưu kết quả chương trình mà không trộn cảnh báo và lỗi.
-- Phân tích log lỗi riêng.
-- Dùng stdout làm dữ liệu đầu vào cho bước xử lý tiếp theo.
-- Giữ log dễ đọc khi chương trình in nhiều thông tin chẩn đoán.
+- Save program output without mixing in warnings and errors.
+- Analyze error logs independently.
+- Use stdout as input data for the next processing step.
+- Keep logs readable when the program prints extensive diagnostic information.
 
-Nếu chỉ đặt output mà không đặt error, Ant gộp stderr vào output. Nếu đặt cả hai, mỗi luồng được chuyển đến file tương ứng.
+If only `output` is set without `error`, Ant merges stderr into `output`. If both are set, each stream is directed to its respective file.
 
-## 7. Thu stdout và stderr vào property
+## 7. Capturing stdout and stderr into Properties
 
-Thay vì ghi log ra file, Ant có thể lưu nội dung luồng vào property.
+Instead of writing logs to files, Ant can store stream contents in properties.
 
-### 7.1. Dùng outputproperty
+### 7.1. Using `outputproperty`
 
-Thuộc tính outputproperty đặt tên property sẽ nhận stdout:
+The `outputproperty` attribute sets the name of the property that will receive stdout:
 
 ~~~xml
 <java classname="com.example.VersionPrinter"
@@ -249,13 +249,13 @@ Thuộc tính outputproperty đặt tên property sẽ nhận stdout:
 <echo message="Program output: ${app.stdout}" />
 ~~~
 
-Sau khi task Java hoàn tất, property app.stdout chứa nội dung đầu ra. Có thể dùng giá trị đó trong các task tiếp theo, chẳng hạn kiểm tra thông tin phiên bản hoặc tạo báo cáo.
+After the Java task completes, the `app.stdout` property holds the output content. That value can be used in subsequent tasks, such as checking version info or generating a report.
 
-Nếu stderr không được chuyển hướng riêng, nó cũng được gộp vào outputproperty. Điều này có nghĩa property có thể chứa cả thông tin lỗi.
+If stderr is not redirected separately, it is also merged into `outputproperty`. This means the property may contain error information as well.
 
-### 7.2. Dùng errorproperty
+### 7.2. Using `errorproperty`
 
-Thuộc tính errorproperty lưu riêng stderr:
+The `errorproperty` attribute captures stderr separately:
 
 ~~~xml
 <java classname="com.example.ConsoleApp"
@@ -270,29 +270,29 @@ Thuộc tính errorproperty lưu riêng stderr:
 <echo message="STDERR: ${app.stderr}" />
 ~~~
 
-Khi cả hai thuộc tính được đặt:
+When both attributes are set:
 
-- app.stdout nhận nội dung System.out.
-- app.stderr nhận nội dung System.err.
+- `app.stdout` receives `System.out` content.
+- `app.stderr` receives `System.err` content.
 
-Đây là cách thuận tiện khi một target cần đọc kết quả và thông báo lỗi của chương trình để quyết định bước tiếp theo.
+This is convenient when a target needs to read both the program's output and error messages to decide the next step.
 
-### 7.3. Property của Ant có tính bất biến
+### 7.3. Ant Properties Are Immutable
 
-Property của Ant thông thường chỉ được thiết lập một lần. Nếu app.stdout đã có giá trị trước khi task chạy, outputproperty="app.stdout" không thay thế giá trị cũ.
+Standard Ant properties can only be set once. If `app.stdout` already had a value before the task ran, `outputproperty="app.stdout"` does not replace the old value.
 
-Vì vậy:
+Therefore:
 
-- Dùng tên property riêng cho từng lần chạy nếu cần lưu nhiều kết quả.
-- Không mong đợi outputproperty tự nối thêm vào property cũ.
-- Nếu cần lưu nhiều lần chạy hoặc log dài, hãy chuyển hướng ra file và dùng append.
-- Chỉ đọc property sau khi task Java đã hoàn tất.
+- Use distinct property names for each run if you need to store multiple results.
+- Do not expect `outputproperty` to automatically append to an existing property.
+- If you need to store multiple runs or long logs, redirect to a file and use `append`.
+- Only read the property after the Java task has completed.
 
-## 8. Dùng logError khi muốn stderr xuất hiện trong log Ant
+## 8. Using `logError` When You Want stderr in Ant's Log
 
-Nếu stdout đã được chuyển hướng ra file hoặc property, đôi khi vẫn muốn xem stderr ngay trong log của Ant.
+If stdout is already redirected to a file or property, sometimes you still want to see stderr directly in Ant's log.
 
-Thuộc tính logError="true" phục vụ trường hợp đó:
+The `logError="true"` attribute serves this case:
 
 ~~~xml
 <java classname="com.example.ConsoleApp"
@@ -304,16 +304,16 @@ Thuộc tính logError="true" phục vụ trường hợp đó:
 </java>
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- stdout được ghi vào app.stdout.log.
-- stderr được đưa vào log của Ant.
-- stderr không được gộp vào file output.
+- stdout is written to `app.stdout.log`.
+- stderr is sent to Ant's log.
+- stderr is not merged into the output file.
 
-Có một quy tắc quan trọng: nếu đã chuyển hướng stderr bằng error hoặc errorproperty, logError không có tác dụng. Hãy chọn một trong hai cách:
+There is an important rule: if stderr is already redirected using `error` or `errorproperty`, `logError` has no effect. Choose one of the two approaches:
 
 ~~~xml
-<!-- stderr vào file riêng -->
+<!-- stderr to a separate file -->
 <java classname="com.example.ConsoleApp"
       fork="true"
       output="build/app.out"
@@ -322,10 +322,10 @@ Có một quy tắc quan trọng: nếu đã chuyển hướng stderr bằng err
 </java>
 ~~~
 
-Hoặc:
+Or:
 
 ~~~xml
-<!-- stdout vào file, stderr vào log Ant -->
+<!-- stdout to a file, stderr to Ant's log -->
 <java classname="com.example.ConsoleApp"
       fork="true"
       output="build/app.out"
@@ -334,16 +334,16 @@ Hoặc:
 </java>
 ~~~
 
-Không nên bật logError khi kỳ vọng stderr đồng thời được ghi vào errorproperty. Hãy chọn nơi nhận stderr phù hợp với nhu cầu theo dõi.
+Do not enable `logError` while expecting stderr to also be written to `errorproperty`. Choose the stderr destination that fits your monitoring needs.
 
-## 9. Ghi nối tiếp hoặc ghi đè file bằng append
+## 9. Appending or Overwriting Files with `append`
 
-Thuộc tính append kiểm soát cách ghi các file output và error:
+The `append` attribute controls how `output` and `error` files are written:
 
-- append="false" là mặc định: file đầu ra cũ bị thay thế khi task ghi file.
-- append="true": nội dung mới được nối vào cuối file.
+- `append="false"` is the default: the old output file is replaced when the task writes the file.
+- `append="true"`: new content is appended to the end of the file.
 
-Ví dụ ghi nối tiếp:
+Example of appending:
 
 ~~~xml
 <java classname="com.example.BatchProcessor"
@@ -355,29 +355,29 @@ Ví dụ ghi nối tiếp:
 </java>
 ~~~
 
-Mỗi lần chạy, stdout được nối vào batch.log và stderr được nối vào batch-error.log.
+On each run, stdout is appended to `batch.log` and stderr is appended to `batch-error.log`.
 
-Nếu append=false, nội dung file cũ được thay thế. Điều này phù hợp khi mỗi lần build cần một log mới để tránh nhầm lẫn với kết quả trước.
+If `append=false`, the old file content is replaced. This is suitable when each build needs a fresh log to avoid confusion with previous results.
 
-append áp dụng cho file output/error. Nó không làm property trở thành biến có thể thay đổi và không nối nội dung vào property outputproperty hoặc errorproperty.
+`append` applies to `output`/`error` files. It does not make properties mutable and does not append content to `outputproperty` or `errorproperty`.
 
-Hãy quyết định chính sách log theo mục tiêu:
+Choose the logging policy based on your goal:
 
-| Nhu cầu | Cấu hình |
+| Need | Configuration |
 |---|---|
-| Mỗi lần chạy có log mới | append="false" |
-| Ghi nhiều lần chạy vào cùng log | append="true" |
-| Lưu stdout và stderr riêng | output và error |
-| Thu nội dung để xử lý trong buildfile | outputproperty và errorproperty |
+| Fresh log on every run | `append="false"` |
+| Write multiple runs to the same log | `append="true"` |
+| Save stdout and stderr separately | `output` and `error` |
+| Capture content for processing in buildfile | `outputproperty` and `errorproperty` |
 
-## 10. Kiểm tra mã thoát bằng resultproperty
+## 10. Checking the Exit Code with `resultproperty`
 
-Ngoài ba luồng chuẩn, chương trình còn trả về mã thoát (exit code). Theo quy ước thông thường:
+In addition to the three standard streams, a program returns an exit code. By standard convention:
 
-- 0 biểu thị chương trình hoàn tất thành công.
-- Khác 0 biểu thị chương trình kết thúc với trạng thái cần được xem xét.
+- `0` indicates the program completed successfully.
+- Non-zero indicates the program ended with a status that needs attention.
 
-Task <java> có thuộc tính resultproperty để lưu mã trả về vào property. Thuộc tính này có ý nghĩa khi fork=true và failonerror=false.
+The `<java>` task has a `resultproperty` attribute to store the return code in a property. This attribute is meaningful when `fork=true` and `failonerror=false`.
 
 ~~~xml
 <java classname="com.example.Validator"
@@ -392,11 +392,11 @@ Task <java> có thuộc tính resultproperty để lưu mã trả về vào prop
 <echo message="Validator exit code: ${validator.exit}" />
 ~~~
 
-Sau khi chương trình kết thúc, Ant lưu mã thoát vào validator.exit. Một target tiếp theo có thể dùng kết quả đó để quyết định bước xử lý.
+After the program exits, Ant stores the exit code in `validator.exit`. A subsequent target can use that result to decide the next step.
 
-Nếu đặt failonerror="true", mã thoát khác 0 khiến build thất bại. Trong trường hợp đó, resultproperty chỉ có thể nhận giá trị 0; task không tiếp tục bình thường để xử lý mã lỗi.
+If `failonerror="true"` is set, a non-zero exit code causes the build to fail. In that case, `resultproperty` can only receive `0`; the task does not continue normally to process the error code.
 
-Ví dụ kiểm tra kết quả bằng condition:
+Example checking the result with `condition`:
 
 ~~~xml
 <condition property="validator.success">
@@ -412,11 +412,11 @@ Ví dụ kiểm tra kết quả bằng condition:
 </target>
 ~~~
 
-Cần bảo đảm property validator.exit được thiết lập trước khi condition được đánh giá. Với những chương trình có thể không chạy hoặc bị timeout, hãy thiết kế xử lý lỗi rõ ràng thay vì giả định luôn có mã thoát hợp lệ.
+Ensure `validator.exit` is set before `condition` is evaluated. For programs that may fail to start or time out, design explicit error handling instead of assuming a valid exit code is always present.
 
-## 11. Ví dụ tổng hợp: cung cấp stdin, tách stdout/stderr và lưu mã thoát
+## 11. Comprehensive Example: Supplying stdin, Separating stdout/stderr, and Saving the Exit Code
 
-Giả sử một chương trình kiểm tra dữ liệu nhận nội dung từ file, in báo cáo ra stdout và ghi lỗi ra stderr. Buildfile có thể tổ chức như sau:
+Suppose a data-checking program reads input from a file, prints a report to stdout, and writes errors to stderr. The buildfile can be structured as follows:
 
 ~~~xml
 <project name="data-check" default="validate" basedir=".">
@@ -445,25 +445,25 @@ Giả sử một chương trình kiểm tra dữ liệu nhận nội dung từ f
 </project>
 ~~~
 
-Luồng thực hiện:
+Execution flow:
 
-1. Target prepare tạo thư mục log.
-2. Task java khởi chạy DataValidator trong JVM riêng.
-3. File request.txt được nối vào stdin của chương trình.
-4. System.out được ghi vào validator.stdout.log.
-5. System.err được ghi vào validator.stderr.log.
-6. Mã thoát được lưu trong validator.exit.
-7. Target có thể đọc mã thoát để quyết định tiếp tục hay báo lỗi.
+1. The `prepare` target creates the log directory.
+2. The `java` task launches `DataValidator` in a separate JVM.
+3. `request.txt` is connected to the program's stdin.
+4. `System.out` is written to `validator.stdout.log`.
+5. `System.err` is written to `validator.stderr.log`.
+6. The exit code is stored in `validator.exit`.
+7. The target can read the exit code to decide whether to continue or report an error.
 
-Nếu muốn giữ log của nhiều lần chạy, thay append="false" bằng append="true". Nếu muốn stderr hiển thị ngay trong log Ant thay vì ghi file riêng, bỏ error và đặt logError="true".
+If you want to keep logs from multiple runs, change `append="false"` to `append="true"`. If you want stderr displayed directly in Ant's log instead of a separate file, remove `error` and set `logError="true"`.
 
-## 12. spawn và giới hạn của I/O chuyển hướng
+## 12. `spawn` and Limitations of I/O Redirection
 
-Task <java> có thuộc tính spawn để khởi chạy tiến trình có thể tiếp tục tồn tại sau khi Ant kết thúc. spawn yêu cầu fork=true.
+The `<java>` task has a `spawn` attribute to launch a process that can continue living after Ant finishes. `spawn` requires `fork=true`.
 
-Tuy nhiên, khi spawn=true, các thuộc tính input, output, error và resultproperty không thể sử dụng theo cách chuyển hướng I/O thông thường. Ant không chờ tiến trình hoàn tất để thu thập kết quả.
+However, when `spawn=true`, `input`, `output`, `error`, and `resultproperty` cannot be used in the standard I/O redirection way. Ant does not wait for the process to finish to collect results.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <java classname="com.example.BackgroundWorker"
@@ -473,68 +473,67 @@ Ví dụ:
 </java>
 ~~~
 
-Cấu hình này phù hợp khi thực sự cần một tiến trình nền tồn tại độc lập. Nó không phù hợp với chương trình cần nhận stdin từ file, cần ghi stdout/stderr vào file do Ant quản lý hoặc cần đọc mã thoát trước khi build tiếp tục.
+This configuration is suitable when you genuinely need an independent background process. It is not suitable for programs that need stdin from a file, need stdout/stderr written to Ant-managed files, or need their exit code read before the build continues.
 
-Nếu cần thu thập log và kết quả, giữ spawn=false (mặc định) để Ant theo dõi tiến trình đến khi hoàn tất.
+If you need to collect logs and results, keep `spawn=false` (the default) so Ant tracks the process until completion.
 
-Một tình huống cần lưu ý: khi chạy Ant như một tiến trình nền trên Unix-like (ví dụ ant &), nếu task java dùng fork=true và spawn=false, Ant có thể bị treo khi chương trình con cố đọc stdin từ console. Hãy cung cấp input hoặc inputstring rõ ràng cho chương trình không cần nhập tương tác.
+One scenario to note: when running Ant as a background process on Unix-like systems (e.g., `ant &`), if the `java` task uses `fork=true` and `spawn=false`, Ant may hang if the child program attempts to read stdin from the console. Supply explicit `input` or `inputstring` for programs that should not wait for interactive input.
 
-## 13. Lỗi thường gặp khi chuyển hướng I/O
+## 13. Common Errors in I/O Redirection
 
-### 13.1. Khai báo input và inputstring cùng lúc
+### 13.1. Declaring `input` and `inputstring` Together
 
-Hai thuộc tính loại trừ lẫn nhau. Hãy chọn file hoặc chuỗi, không dùng cả hai trong cùng task.
+These two attributes are mutually exclusive. Choose either a file or a string, not both in the same task.
 
-### 13.2. Chỉ chuyển hướng output nhưng quên stderr
+### 13.2. Redirecting Only `output` and Forgetting stderr
 
-Nếu không có error hoặc errorproperty riêng, stderr có thể được gộp vào output hoặc outputproperty. Nếu cần hai luồng tách biệt, khai báo cả hai đích.
+Without a separate `error` or `errorproperty`, stderr may be merged into `output` or `outputproperty`. If you need the two streams separated, declare both destinations.
 
-### 13.3. Dùng logError cùng với error hoặc errorproperty
+### 13.3. Using `logError` Together with `error` or `errorproperty`
 
-Khi stderr đã được chuyển hướng riêng bằng error hoặc errorproperty, logError không có tác dụng. Chọn ghi stderr vào file/property hoặc đưa nó vào log Ant.
+When stderr is already redirected separately via `error` or `errorproperty`, `logError` has no effect. Choose either writing stderr to a file/property or sending it to Ant's log.
 
-### 13.4. Mong append nối nội dung vào property
+### 13.4. Expecting `append` to Concatenate into a Property
 
-append áp dụng cho file output và error. Property của Ant bất biến, nên không thể dùng append để cộng dồn kết quả vào một property đã có.
+`append` applies to `output` and `error` files. Ant properties are immutable, so `append` cannot be used to accumulate results into an existing property.
 
-### 13.5. Dùng resultproperty khi spawn=true
+### 13.5. Using `resultproperty` When `spawn=true`
 
-spawn không tương thích với resultproperty. Nếu cần mã thoát, hãy để Ant chờ tiến trình hoàn tất bằng spawn=false.
+`spawn` is incompatible with `resultproperty`. If you need the exit code, let Ant wait for the process to complete with `spawn=false`.
 
-### 13.6. Chương trình chờ stdin nhưng build không cung cấp dữ liệu
+### 13.6. Program Waits on stdin While the Build Provides No Data
 
-Nếu chương trình gọi Scanner hoặc BufferedReader trên System.in mà không có dữ liệu, tiến trình có thể chờ mãi. Dùng input hoặc inputstring, hoặc thiết kế chương trình để xử lý trường hợp không có dữ liệu.
+If the program calls `Scanner` or `BufferedReader` on `System.in` without input data, the process may hang indefinitely. Use `input` or `inputstring`, or design the program to handle the absence of data.
 
-### 13.7. Đọc outputproperty trước khi task chạy
+### 13.7. Reading `outputproperty` Before the Task Runs
 
-Property đầu ra chỉ được thiết lập sau khi task Java hoàn tất. Đặt echo hoặc condition sau task java nếu cần sử dụng giá trị đó.
+The output property is set only after the Java task finishes. Place `echo` or `condition` after the `java` task if you need to use that value.
 
-### 13.8. File log không được tạo vì thư mục cha chưa tồn tại
+### 13.8. Log File Not Created Because the Parent Directory Does Not Exist
 
-Trước khi ghi output hoặc error vào build/logs/app.log, hãy tạo thư mục build/logs bằng mkdir. Không giả định Ant tự tạo mọi thư mục cha cho file chuyển hướng.
+Before writing `output` or `error` to `build/logs/app.log`, create the `build/logs` directory with `mkdir`. Do not assume Ant automatically creates every parent directory for redirected files.
 
-## 14. Thực hành tốt
+## 14. Best Practices
 
-- **Tách stdout và stderr khi cần phân tích.** Dùng output và error hoặc outputproperty và errorproperty.
-- **Dùng input file cho dữ liệu dài hoặc có thể tái sử dụng.** Dùng inputstring cho dữ liệu ngắn, không nhạy cảm.
-- **Bật fork khi cần tương tác với JVM con.** Đặc biệt khi cần cung cấp stdin hoặc chạy chương trình có thể gọi System.exit().
-- **Chọn append theo vòng đời log.** Ghi đè để có log riêng cho từng lượt; ghi nối tiếp khi muốn gom nhiều lần chạy.
-- **Không nhầm logError với error.** logError đưa stderr vào log Ant; error chuyển stderr sang file riêng.
-- **Dùng resultproperty khi cần kiểm tra mã thoát.** Kết hợp failonerror=false nếu build cần tiếp tục để xử lý kết quả khác 0.
-- **Tránh spawn cho quy trình cần kết quả.** Tiến trình nền không phù hợp nếu build cần chờ, thu I/O hoặc đọc mã thoát.
-- **Tạo thư mục log trước khi chạy.** Dùng mkdir để bảo đảm đường dẫn output/error tồn tại.
-- **Không ghi secret vào inputstring hoặc log.** Quản lý dữ liệu nhạy cảm qua cơ chế secret của CI.
-- **Đọc property sau task.** outputproperty, errorproperty và resultproperty được thiết lập khi task xử lý xong; property đã tồn tại không thể bị ghi đè theo cách thông thường.
+- **Separate stdout and stderr when analysis is needed.** Use `output` and `error` or `outputproperty` and `errorproperty`.
+- **Use an `input` file for long or reusable data.** Use `inputstring` for short, non-sensitive data.
+- **Enable `fork` when interacting with the child JVM.** Especially when supplying stdin or running programs that may call `System.exit()`.
+- **Choose `append` according to the log lifecycle.** Overwrite for per-run logs; append when collecting multiple runs.
+- **Do not confuse `logError` with `error`.** `logError` sends stderr to Ant's log; `error` redirects stderr to a separate file.
+- **Use `resultproperty` when inspecting exit codes.** Combine with `failonerror=false` if the build must continue to handle non-zero results.
+- **Avoid `spawn` for workflows that require results.** Background processes do not fit if the build must wait, capture I/O, or read the exit code.
+- **Create log directories before running.** Use `mkdir` to ensure `output`/`error` paths exist.
+- **Do not write secrets into `inputstring` or logs.** Manage sensitive data through CI secret mechanisms.
+- **Read properties after the task.** `outputproperty`, `errorproperty`, and `resultproperty` are populated when the task finishes; an already existing property cannot be overwritten in the usual way.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Task <java> của Apache Ant có thể nhận stdin từ file qua input hoặc từ chuỗi qua inputstring; hai thuộc tính này không thể dùng đồng thời. stdout có thể được chuyển hướng bằng output hoặc outputproperty, còn stderr được tách riêng bằng error hoặc errorproperty. Nếu không tách stderr, nó có thể được gộp vào output. logError cho phép đưa stderr vào log Ant khi stdout đã được chuyển hướng và chưa cấu hình đích stderr riêng.
+Apache Ant's `<java>` task can receive stdin from a file via `input` or from a string via `inputstring`; these two attributes cannot be used simultaneously. stdout can be redirected with `output` or `outputproperty`, while stderr is separated with `error` or `errorproperty`. If stderr is not separated, it may be merged into `output`. `logError` sends stderr to Ant's log when stdout is redirected and no separate stderr target is configured.
 
-append quyết định ghi nối tiếp hay thay thế file log; resultproperty lưu mã thoát khi tiến trình được fork và failonerror=false. spawn=true phù hợp với tiến trình nền nhưng không tương thích với chuyển hướng I/O và thu mã kết quả thông thường. Khi xây dựng pipeline, hãy chọn đúng chế độ fork, cung cấp stdin rõ ràng, lưu riêng các luồng cần phân tích và kiểm tra mã thoát trước khi quyết định bước tiếp theo.
+`append` controls whether log files are appended or overwritten; `resultproperty` captures the exit code when the process is forked and `failonerror=false`. `spawn=true` suits background processes but is incompatible with standard I/O redirection and result-code capture. When building a pipeline, choose the right `fork` mode, supply stdin explicitly, store separate streams as needed for analysis, and check the exit code before deciding the next step.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant Java Task](https://ant.apache.org/manual/Tasks/java.html)
 - [Apache Ant I/O Redirector](https://ant.apache.org/manual/Types/redirector.html)
 - [Apache Ant Exec Task](https://ant.apache.org/manual/Tasks/exec.html)
-

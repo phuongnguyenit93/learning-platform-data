@@ -1,29 +1,29 @@
-# Định nghĩa B-tree và các quy ước về bậc hoặc bậc tối thiểu
+# B-tree Definition and Conventions for Order vs. Minimum Degree
 
-Một **B-tree** là cây tìm kiếm nhiều nhánh được thiết kế để lưu nhiều khóa trong mỗi nút. Thay vì mỗi nút chỉ có một khóa và tối đa hai con như BST, một nút B-tree có thể chứa một dãy khóa đã sắp xếp và nhiều con trỏ tới các cây con. Cấu trúc này giúp cây có **độ cao nhỏ**, giảm số lần phải đọc nút khi dữ liệu nằm trên đĩa, trong trang bộ nhớ hoặc trong khối lưu trữ.
+A **B-tree** is a multiway search tree designed to store multiple keys in each node. Instead of each node holding just one key and at most two children like a BST, a B-tree node can contain a sorted sequence of keys and multiple pointers to subtrees. This structure gives the tree a **small height**, reducing the number of node reads required when data resides on disk, in memory pages, or in storage blocks.
 
-Khi học B-tree, khó khăn đầu tiên thường không nằm ở thuật toán tìm kiếm mà ở từ **bậc (order)**. Một số tài liệu dùng “bậc” để chỉ số con tối đa; tài liệu khác mô tả số khóa tối đa hoặc dùng **bậc tối thiểu (minimum degree)**. Nếu lấy công thức của hai quy ước trộn với nhau, ta có thể kết luận sai số khóa tối thiểu, số con hợp lệ hoặc điều kiện tách nút.
+When learning B-trees, the first difficulty usually lies not in the search algorithm itself, but in the term **order**. Some texts use "order" to mean the maximum number of children; others use it to describe the maximum number of keys, or use **minimum degree**. If you mix formulas from two different conventions, you can derive the wrong minimum key count, valid child count, or node-splitting condition.
 
-Bài thuộc chương **Cây nhiều nhánh** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này xác định B-tree, nêu rõ hai quy ước phổ biến và cách chuyển đổi giữa chúng.
+This lesson belongs to the **Multiway Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data-structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while studying invariants, operations, and time/space complexity to select appropriate structures. This lesson defines B-trees, clarifies the two common conventions, and shows how to convert between them.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao B-tree là **cây tìm kiếm nhiều nhánh tự cân bằng**.
-2. Nêu các bất biến về số khóa, số con, thứ tự khóa và độ sâu lá.
-3. Phân biệt quy ước **minimum degree `t`** với quy ước **order `m` = số con tối đa**.
-4. Tính số khóa tối thiểu/tối đa và số con tối thiểu/tối đa theo từng quy ước.
-5. Nhận biết ngoại lệ dành cho **root** so với các nút không phải root.
-6. Giải thích tại sao B-tree có chiều cao logarithmic và giảm số lần truy cập trang.
-7. Hiểu mối liên hệ giữa bậc lẻ, bậc chẵn và chiến lược tách nút.
-8. Đọc được định nghĩa B-tree trong tài liệu hoặc API mà không nhầm ý nghĩa của “order”, “degree” và “minimum degree”.
+1. Explain why a B-tree is a **self-balancing multiway search tree**.
+2. State the invariants for key counts, child counts, key ordering, and leaf depth.
+3. Distinguish the **minimum degree `t`** convention from the **order `m` = max children** convention.
+4. Compute minimum/maximum key counts and minimum/maximum child counts under each convention.
+5. Recognize the exception applied to the **root** compared to non-root nodes.
+6. Explain why B-trees have logarithmic height and reduce page accesses.
+7. Understand the relationship between odd order, even order, and node-splitting strategies.
+8. Read B-tree definitions in documentation or APIs without confusing "order", "degree", and "minimum degree".
 
-## 2. Vì sao cần cây nhiều nhánh?
+## 2. Why Do We Need Multiway Trees?
 
-Trong BST, một nút thường chứa một khóa và có tối đa hai con. Khi cây lưu hàng triệu khóa, dù có cân bằng thì một lần tìm kiếm vẫn có thể phải đi qua nhiều tầng. Nếu mỗi nút được lưu trên một **disk page** hoặc một **block** có chi phí đọc đáng kể, số tầng là yếu tố quan trọng.
+In a BST, a node typically contains one key and has at most two children. When a tree stores millions of keys, even if balanced, a search may still traverse many levels. If each node is stored on a **disk page** or **block** with significant read cost, the number of levels matters greatly.
 
-B-tree tăng số khóa và số con trong mỗi nút:
+B-trees increase the number of keys and children in each node:
 
 ```text
 BST:                         B-tree:
@@ -31,33 +31,33 @@ BST:                         B-tree:
           8                  [ 10 | 20 | 30 ]
          / \                 /     |    |    \
         3  12            <10     10..20 20..30  >30
-       / \                  các cây con có cùng chiều sâu lá
+       / \                  subtrees share same leaf depth
       ...
-
-Một nút B-tree có thể chứa nhiều khóa đã sắp xếp và
-chia miền khóa thành nhiều khoảng.
 ```
 
-Nếu một nút chứa hàng chục hoặc hàng trăm khóa, nó có thể có nhiều con. **Mỗi lần đi xuống một tầng loại bỏ được một lượng lớn miền tìm kiếm**, nên chiều cao thường nhỏ hơn đáng kể so với BST lưu cùng số khóa.
+A B-tree node can contain many sorted keys and
+partition the key domain into many intervals.
 
-B-tree thường được dùng trong:
+If a node holds dozens or hundreds of keys, it can have many children. **Descending one level eliminates a large portion of the search domain**, so height is typically substantially smaller than a BST storing the same number of keys.
 
-- Chỉ mục cơ sở dữ liệu và các cấu trúc họ B-tree.
-- Hệ thống tệp và thư mục cần truy cập theo khóa.
-- Các cấu trúc lưu trữ ngoài bộ nhớ (external-memory data structures).
-- Những ứng dụng cần số lần đọc block/page thấp và dữ liệu lớn hơn RAM.
+B-trees are commonly used in:
 
-## 3. B-tree là gì?
+- Database indexes and B-tree-family structures.
+- File systems and directories needing keyed access.
+- External-memory data structures.
+- Applications needing low block/page reads with datasets larger than RAM.
 
-**B-tree** là cây tìm kiếm nhiều nhánh thỏa một tập bất biến:
+## 3. What Is a B-tree?
 
-1. Mỗi nút chứa một dãy khóa **được sắp xếp tăng dần**.
-2. Một nút có `k` khóa thì nếu là nút trong, nó có `k+1` cây con.
-3. Các cây con chứa những khoảng khóa được phân chia bởi các khóa trong nút.
-4. Mọi nút lá nằm ở **cùng một độ sâu**.
-5. Số khóa trong mỗi nút (trừ ngoại lệ root) nằm trong một khoảng tối thiểu và tối đa do quy ước B-tree quy định.
+A **B-tree** is a multiway search tree satisfying a set of invariants:
 
-Ví dụ một nút có ba khóa:
+1. Each node contains a sequence of keys **sorted in ascending order**.
+2. A node with `k` keys, if internal, has `k+1` subtrees.
+3. Subtrees contain key intervals partitioned by the keys in the node.
+4. All leaf nodes lie at the **same depth**.
+5. The key count in each node (with the root exception) lies within a minimum and maximum range specified by the B-tree convention.
+
+Example of a node with three keys:
 
 ```text
                   [ 20 | 40 | 70 ]
@@ -70,64 +70,64 @@ C2: 40 < key < 70
 C3: key > 70
 ```
 
-Nếu cho phép khóa trùng, phải quy định khóa tương đương được đặt ở đâu hoặc gom thành một entry có danh sách/count. Bài này giả định **khóa phân biệt** để biểu diễn các khoảng bằng bất đẳng thức nghiêm ngặt.
+If duplicate keys are allowed, the design must specify where equivalent keys are placed or group them into an entry with a list/count. This lesson assumes **distinct keys** to express intervals using strict inequalities.
 
-Tên gọi B-tree không có nghĩa là “binary tree”. Chữ B thường được giữ như tên lịch sử của cấu trúc; một nút có thể có nhiều hơn hai con.
+The name B-tree does not mean "binary tree". The letter B is kept as the historical name of the structure; a node can have more than two children.
 
-## 4. Ba khái niệm không nên đánh đồng
+## 4. Three Concepts Not to Equate
 
-Trong tài liệu B-tree, ba từ sau có thể được dùng khác nhau:
+In B-tree literature, the following three terms may be used differently:
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in this lesson |
 |---|---|
-| **Order `m`** | Số con tối đa của một nút theo quy ước order-max-children |
-| **Minimum degree `t`** | Bậc tối thiểu theo định nghĩa thường dùng trong CLRS |
-| **Fan-out** | Số nhánh/con thực tế hoặc số con tối đa mà một nút có thể trỏ tới; cần đọc đúng ngữ cảnh |
+| **Order `m`** | Maximum number of children of a node under the order-max-children convention |
+| **Minimum degree `t`** | Minimum degree according to the definition commonly used in CLRS |
+| **Fan-out** | Actual or maximum number of branches/children a node can point to; read in context |
 
-Không nên tự suy ra `m=t`, hoặc `m=2t`, nếu tài liệu chưa xác định quy ước. Với quy ước cụ thể dưới đây, khi `m=2t` thì hai hệ công thức tương thích trực tiếp.
+Do not assume `m=t`, or `m=2t`, if a text has not stated its convention. Under the specific conventions below, when `m=2t`, the two formula systems align directly.
 
-## 5. Quy ước A: B-tree theo minimum degree t
+## 5. Convention A: B-tree by Minimum Degree t
 
-Đây là định nghĩa phổ biến trong nhiều giáo trình thuật toán. Gọi **`t` là minimum degree**, với `t ≥ 2`.
+This is a widely used definition in algorithms textbooks. Let **`t` be the minimum degree**, with `t ≥ 2`.
 
-Một B-tree minimum degree `t` thỏa:
+A B-tree of minimum degree `t` satisfies:
 
-| Thuộc tính | Nút không phải root | Root |
+| Property | Non-root node | Root |
 |---|---:|---:|
-| Số khóa tối thiểu | `t − 1` | `1` nếu cây không rỗng |
-| Số khóa tối đa | `2t − 1` | `2t − 1` |
-| Số con tối thiểu nếu là nút trong | `t` | `2` nếu root là nút trong |
-| Số con tối đa | `2t` | `2t` |
+| Minimum keys | `t − 1` | `1` if tree is non-empty |
+| Maximum keys | `2t − 1` | `2t − 1` |
+| Minimum children if internal | `t` | `2` if root is internal |
+| Maximum children | `2t` | `2t` |
 
-Ngoại lệ:
+Exceptions:
 
-- Cây rỗng có thể biểu diễn bằng một root rỗng hoặc root sentinel tùy cài đặt.
-- Nếu cây không rỗng, root có ít nhất một khóa.
-- Root có thể có ít khóa hơn `t−1`; đây là ngoại lệ để cây nhỏ vẫn hợp lệ.
-- Nếu root là nút trong, nó có ít nhất hai con.
+- An empty tree may be represented by an empty root or sentinel root depending on implementation.
+- If the tree is non-empty, the root has at least one key.
+- The root may have fewer keys than `t−1`; this exception keeps small trees valid.
+- If the root is an internal node, it has at least two children.
 
-Với nút trong có `k` khóa, số con là `k+1`. Vì thế:
+For an internal node with `k` keys, the child count is `k+1`. Thus:
 
 \[
 t-1 \le k \le 2t-1
 \]
 
-cho nút không phải root, và:
+for non-root nodes, and:
 
 \[
 t \le \text{children} \le 2t.
 \]
 
-### Ví dụ t = 2
+### Example t = 2
 
-Khi `t=2`:
+When `t=2`:
 
-- Nút không phải root có từ `1` đến `3` khóa.
-- Nút trong không phải root có từ `2` đến `4` con.
-- Root có từ `1` đến `3` khóa nếu cây không rỗng.
-- Một nút có tối đa `4` con.
+- Non-root nodes have from `1` to `3` keys.
+- Non-root internal nodes have from `2` to `4` children.
+- The root has from `1` to `3` keys if the tree is non-empty.
+- A node has at most `4` children.
 
-Đây chính là **2–3–4 tree** (một cách nhìn của B-tree minimum degree 2): mỗi nút có thể là 2-node, 3-node hoặc 4-node, tùy số con 2, 3 hoặc 4.
+This is precisely a **2–3–4 tree** (one view of a B-tree with minimum degree 2): each node can be a 2-node, 3-node, or 4-node, depending on whether it has 2, 3, or 4 children.
 
 ```text
 t = 2:
@@ -137,76 +137,76 @@ t = 2:
 3-key node: [ 10 | 20 | 30 ]   4 children
 ```
 
-### Ví dụ t = 3
+### Example t = 3
 
-Khi `t=3`:
+When `t=3`:
 
-- Mỗi nút không phải root có từ `2` đến `5` khóa.
-- Một nút trong không phải root có từ `3` đến `6` con.
-- Root không rỗng có từ `1` đến `5` khóa.
+- Each non-root node has from `2` to `5` keys.
+- A non-root internal node has from `3` to `6` children.
+- A non-empty root has from `1` to `5` keys.
 
-Một nút chứa tối đa năm khóa nên chia miền tìm kiếm thành tối đa sáu khoảng.
+A node holds up to five keys, thus dividing the search domain into up to six intervals.
 
-## 6. Quy ước B: order m là số con tối đa
+## 6. Convention B: Order m as Maximum Number of Children
 
-Một quy ước khác định nghĩa **order `m` là số con tối đa** của một nút. Khi đó:
+Another convention defines **order `m` as the maximum number of children** of a node. Then:
 
-- Số khóa tối đa là `m−1`.
-- Nút trong không phải root có ít nhất `ceil(m/2)` con.
-- Số khóa tối thiểu của nút không phải root là `ceil(m/2)−1`.
-- Root không phải lá có ít nhất hai con; root không rỗng có ít nhất một khóa.
+- Maximum keys is `m−1`.
+- Non-root internal nodes have at least `ceil(m/2)` children.
+- Minimum keys of a non-root node is `ceil(m/2)−1`.
+- A non-leaf root has at least two children; a non-empty root has at least one key.
 
-Bảng công thức:
+Formula table:
 
-| Thuộc tính | Nút không phải root | Root |
+| Property | Non-root node | Root |
 |---|---:|---:|
-| Số con tối thiểu nếu là nút trong | `ceil(m/2)` | `2` nếu là nút trong |
-| Số con tối đa | `m` | `m` |
-| Số khóa tối thiểu | `ceil(m/2)−1` | `1` nếu cây không rỗng |
-| Số khóa tối đa | `m−1` | `m−1` |
+| Minimum children if internal | `ceil(m/2)` | `2` if internal |
+| Maximum children | `m` | `m` |
+| Minimum keys | `ceil(m/2)−1` | `1` if tree is non-empty |
+| Maximum keys | `m−1` | `m−1` |
 
-Các giới hạn số con chỉ áp dụng cho **nút trong**; nút lá không có con nhưng vẫn phải tuân theo giới hạn số khóa.
+Child-count limits apply only to **internal nodes**; leaf nodes have no children, yet must still obey the key-count bounds.
 
-### Ví dụ order m = 4
+### Example order m = 4
 
-Nếu `m=4` là số con tối đa:
+If `m=4` is the maximum number of children:
 
-- Tối đa `3` khóa mỗi nút.
-- Nút trong không phải root có tối thiểu `2` con, tương đương tối thiểu `1` khóa.
-- Root trong có tối thiểu `2` con.
+- At most `3` keys per node.
+- Non-root internal nodes have at least `2` children, corresponding to at least `1` key.
+- Internal root has at least `2` children.
 
-Vì `m=4=2t`, ta có `t=2`, khớp với định nghĩa minimum degree `t=2`.
+Since `m=4=2t`, we have `t=2`, matching the minimum degree `t=2` definition.
 
-### Ví dụ order m = 5
+### Example order m = 5
 
-Nếu `m=5` là số con tối đa:
+If `m=5` is the maximum number of children:
 
-- Tối đa `4` khóa.
-- Nút trong không phải root có tối thiểu `ceil(5/2)=3` con.
-- Số khóa tối thiểu là `2`.
+- At most `4` keys.
+- Non-root internal nodes have at least `ceil(5/2)=3` children.
+- Minimum key count is `2`.
 
-Một nút trong hợp lệ không phải root vì vậy có `2`, `3` hoặc `4` khóa, tương ứng `3`, `4` hoặc `5` con.
+A valid non-root internal node therefore has `2`, `3`, or `4` keys, corresponding to `3`, `4`, or `5` children.
 
-## 7. Chuyển đổi giữa hai quy ước
+## 7. Converting Between the Two Conventions
 
-Với order `m` là **số con tối đa**, nếu `m` chẵn:
+With order `m` defined as **maximum number of children**, if `m` is even:
 
 \[
 m=2t \quad\Longleftrightarrow\quad t=\frac{m}{2}.
 \]
 
-Khi đó:
+Then:
 
-- Khóa tối đa: `m−1 = 2t−1`.
-- Khóa tối thiểu: `ceil(m/2)−1 = t−1`.
-- Con tối đa: `m = 2t`.
-- Con tối thiểu: `ceil(m/2) = t`.
+- Max keys: `m−1 = 2t−1`.
+- Min keys: `ceil(m/2)−1 = t−1`.
+- Max children: `m = 2t`.
+- Min children: `ceil(m/2) = t`.
 
-Hai quy ước cho cùng giới hạn.
+Both conventions yield the same bounds.
 
-Nếu `m` lẻ, không tồn tại số nguyên `t` để `m=2t`. Khi đó không nên ép công thức order `m` vào minimum degree `t` bằng cách làm tròn tùy ý. Hãy giữ nguyên định nghĩa của từng quy ước.
+If `m` is odd, no integer `t` exists such that `m=2t`. In that case, do not force the order `m` formula into minimum degree `t` via arbitrary rounding. Keep each convention's definition intact.
 
-| Order `m` (max children) | Min keys của node thường | Max keys | Min children của node trong | Max children |
+| Order `m` (max children) | Min keys of regular node | Max keys | Min children of internal node | Max children |
 |---:|---:|---:|---:|---:|
 | 3 | 1 | 2 | 2 | 3 |
 | 4 | 1 | 3 | 2 | 4 |
@@ -215,26 +215,26 @@ Nếu `m` lẻ, không tồn tại số nguyên `t` để `m=2t`. Khi đó khôn
 | 7 | 3 | 6 | 4 | 7 |
 | 8 | 3 | 7 | 4 | 8 |
 
-Bảng giúp thấy rõ: công thức `ceil(m/2)−1` phụ thuộc cách định nghĩa `m` là **max children**. Nếu một tài liệu gọi `m` là max keys, bảng sẽ khác.
+The table makes it clear: the formula `ceil(m/2)−1` depends on defining `m` as **max children**. If a source calls `m` max keys, the table will differ.
 
-## 8. Vì sao bậc lẻ cần chú ý khi split?
+## 8. Why Do Odd Orders Require Care When Splitting?
 
-Trong B-tree minimum degree `t`, một nút đầy có `2t−1` khóa. Khi tách, ta đưa khóa median thứ `t` lên cha, còn lại:
+In a B-tree of minimum degree `t`, a full node has `2t−1` keys. When splitting, we promote the `t`-th median key to the parent, leaving:
 
-- `t−1` khóa ở nút trái.
-- `t−1` khóa ở nút phải.
+- `t−1` keys in the left node.
+- `t−1` keys in the right node.
 
-Hai nút con mới đều đạt đúng số khóa tối thiểu.
+Both new child nodes meet the exact minimum key count.
 
-Với order `m` là max children lẻ, nút tối đa có `m−1` khóa. Nếu tách **ngay khi vừa đầy** trước khi chèn thêm khóa, sau khi đẩy một median lên chỉ còn `m−2` khóa để chia hai phía; không thể cho cả hai phía ít nhất `ceil(m/2)−1` khóa. Vì vậy một cách triển khai cho order lẻ thường **cho phép overflow tạm thời sau khi chèn**, rồi tách nút đã có `m` khóa thành hai nút, mỗi nút có đủ số khóa tối thiểu.
+With an odd max-children order `m`, a full node has at most `m−1` keys. If you split **as soon as it becomes full** before inserting another key, after promoting one median key only `m−2` keys remain to divide between two sides; both sides cannot get at least `ceil(m/2)−1` keys. Therefore, an implementation for odd order often **allows temporary overflow after insertion**, then splits the `m`-key node into two nodes, each having enough keys to meet the minimum.
 
-Ví dụ order `m=5`:
+Example order `m=5`:
 
 ```text
-Nút đầy hợp lệ:
+Valid full node:
     [ 10 | 20 | 30 | 40 ]     4 keys
 
-Sau khi chèn thêm 50, overflow tạm:
+After inserting 50, temporary overflow:
     [ 10 | 20 | 30 | 40 | 50 ] 5 keys
 
 Promote median 30:
@@ -243,33 +243,33 @@ Promote median 30:
  [10 | 20] [40 | 50]
     2 keys     2 keys
 
-Mỗi nút con có ít nhất 2 khóa.
+Each child node has at least 2 keys.
 ```
 
-Đây là một lý do thực tế khiến thuật toán split và định nghĩa order trong sách có thể khác nhau. Với B-tree minimum degree `t`, thuật toán top-down thường **split nút con đầy trước khi đi xuống**, vì cấu trúc đầy có đúng `2t−1` khóa. Với một số quy ước order lẻ, thuật toán có thể cần **overflow rồi split** hoặc dùng một quy tắc phân phối khác được định nghĩa rõ.
+This is a practical reason why splitting algorithms and order definitions in textbooks can differ. For a B-tree of minimum degree `t`, top-down algorithms usually **split a full child before descending into it**, because a full structure has exactly `2t−1` keys. For some odd-order conventions, the algorithm may need **overflow-then-split** or another explicitly defined distribution rule.
 
-## 9. Quy tắc về số khóa và số con
+## 9. Rule Relating Key Count and Child Count
 
-Với mọi nút trong B-tree:
+For any internal node in a B-tree:
 
 \[
-\boxed{\text{số con}=\text{số khóa}+1}
+\boxed{\text{number of children}=\text{number of keys}+1}
 \]
 
-đối với nút trong (internal node).
+for an internal node.
 
-Ví dụ:
+Example:
 
-| Số khóa trong nút | Số con nếu là nút trong |
+| Keys in node | Children if internal node |
 |---:|---:|
 | 1 | 2 |
 | 2 | 3 |
 | 3 | 4 |
 | 4 | 5 |
 
-Nút lá không có con; công thức trên không áp dụng cho lá vì lá là điểm kết thúc của cây.
+Leaf nodes have no children; the formula above does not apply to leaves because leaves are the endpoints of the tree.
 
-Một nút có `k` khóa:
+A node with `k` keys:
 
 ```text
           [ k1 | k2 | ... | kk ]
@@ -283,23 +283,23 @@ key(Ck-1) < kk
 key(Ck) > kk
 ```
 
-Mỗi khóa phân cách một khoảng. Đây là cách tổng quát hóa bất biến BST từ hai nhánh thành nhiều nhánh.
+Each key separates an interval. This generalizes the BST invariant from two branches to multiple branches.
 
-## 10. Mọi lá ở cùng một độ sâu
+## 10. All Leaves Are at the Same Depth
 
-B-tree là cây **cân bằng theo chiều sâu**: mọi nút lá nằm ở cùng một mức.
+A B-tree is **depth-balanced**: every leaf node lies at the same level.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```text
                  [ 20 | 40 ]
                 /     |     \
              [10]   [30]   [50 | 60]
               / \     ...      /  |  \
-         (các lá ở cùng độ sâu)
+         (leaves at the same depth)
 ```
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```text
                  [ 20 | 40 ]
@@ -308,69 +308,69 @@ Ví dụ không hợp lệ:
               / \
             NIL  [5]
 
-Một đường đã tới lá sớm hơn đường khác.
+One path reached a leaf earlier than another.
 ```
 
-Trong ví dụ thứ hai, nếu một nhánh kết thúc trước các nhánh khác, bất biến độ sâu lá bị phá. B-tree không cân bằng bằng cách giữ hai con trái/phải có chiều cao tương đương như AVL; nó duy trì **tất cả lá cùng mức**, còn số khóa tối thiểu trong mỗi nút bảo đảm độ cao không tăng quá nhanh.
+In the second example, if one branch terminates before others, the leaf-depth invariant is broken. A B-tree does not balance by keeping left/right child heights nearly equal like AVL; it maintains **all leaves at the same level**, while minimum keys per node prevent height from growing too quickly.
 
-## 11. Root là ngoại lệ có chủ đích
+## 11. The Root Is an Intentional Exception
 
-Nếu áp dụng máy móc giới hạn tối thiểu của nút thường cho root, cây chỉ có một nút sẽ bị coi là không hợp lệ.
+If we mechanically apply regular-node minimum limits to the root, a single-node tree would be deemed invalid.
 
-Quy tắc thường dùng:
+Standard rules:
 
-- Nếu cây không rỗng, root có ít nhất một khóa.
-- Root có thể có ít khóa hơn `t−1` (minimum degree) hoặc `ceil(m/2)−1` (order max children).
-- Nếu root là nút trong, nó có ít nhất hai con.
-- Nếu root là lá, nó có thể chứa từ một tới số khóa tối đa.
-- Khi root trong chỉ còn một con sau khi xóa, có thể đưa con đó lên làm root mới.
-- Nếu root lá bị xóa hết khóa, cây trở thành rỗng.
+- If the tree is non-empty, the root has at least one key.
+- The root may have fewer than `t−1` keys (minimum degree) or `ceil(m/2)−1` keys (order max children).
+- If the root is an internal node, it has at least two children.
+- If the root is a leaf, it can contain from one up to the maximum number of keys.
+- When an internal root is left with only one child after deletion, that child can be promoted to become the new root.
+- If a leaf root loses its last key, the tree becomes empty.
 
 ```text
-Root một khóa:
+One-key root:
         [ 20 ]
         /   \
       ...   ...
 
-Root rỗng sau khi xóa khóa cuối:
+Empty root after deleting last key:
         (empty tree)
 ```
 
-Root có ngoại lệ vì nó không có cha để nhận khóa khi split hoặc để vay/gộp như nút con. Các thuật toán chèn/xóa phải xử lý root riêng.
+The root has an exception because it has no parent to receive keys on splits or to borrow/merge with as a child node. Insertion/deletion algorithms must handle the root specially.
 
-## 12. Ví dụ một B-tree minimum degree 2
+## 12. Example of a B-tree with Minimum Degree 2
 
-Với `t=2`, mỗi nút thường có từ một tới ba khóa. Một cây hợp lệ:
+With `t=2`, each regular node has from one to three keys. A valid tree:
 
 ```text
                    [ 20 | 40 ]
                   /     |     \
            [ 5 | 10 ] [ 25 | 30 ] [ 50 | 60 | 70 ]
 
-Các lá cùng độ sâu.
-Nút root có 2 keys và 3 children.
-Mỗi nút lá có từ 1 tới 3 keys.
+Leaves at the same depth.
+Root node has 2 keys and 3 children.
+Each leaf node has from 1 to 3 keys.
 ```
 
-Ta kiểm tra:
+Let's verify:
 
-- Root có hai khóa, trong giới hạn `1..3`.
-- Root có ba con, đúng `k+1`.
-- Lá có hai, hai và ba khóa, đều trong `1..3`.
-- Các khoảng khóa đúng thứ tự: trái nhỏ hơn 20, giữa nằm giữa 20 và 40, phải lớn hơn 40.
-- Tất cả lá cùng độ sâu.
+- Root has two keys, within `1..3`.
+- Root has three children, matching `k+1`.
+- Leaves have two, two, and three keys, all within `1..3`.
+- Key intervals are properly ordered: left less than 20, middle between 20 and 40, right greater than 40.
+- All leaves are at the same depth.
 
-Với `t=2`, nếu một nút thường có ba khóa, nó đang **đầy**; nếu chỉ có một khóa, nó đang ở mức tối thiểu.
+With `t=2`, if a regular node has three keys, it is **full**; if it has only one key, it is at minimum occupancy.
 
-## 13. Ví dụ order 5 (max children = 5)
+## 13. Example of Order 5 (Max Children = 5)
 
-Theo quy ước order `m=5`:
+Under the order `m=5` convention:
 
-- Nút thường có tối thiểu hai và tối đa bốn khóa.
-- Nút trong thường có tối thiểu ba và tối đa năm con.
-- Root có thể có một khóa nếu không rỗng.
+- Regular nodes have at least two and at most four keys.
+- Regular internal nodes have at least three and at most five children.
+- The root can have one key if non-empty.
 
-Ví dụ:
+Example:
 
 ```text
                      [ 30 | 60 ]
@@ -378,55 +378,55 @@ Ví dụ:
            [10 | 20] [40 | 50] [70 | 80 | 90]
 
 Root: 2 keys, 3 children.
-Các node lá: 2, 2, 3 keys.
-Tất cả lá ở cùng độ sâu.
+Leaf nodes: 2, 2, 3 keys.
+All leaves at the same depth.
 ```
 
-Nếu một tài liệu khác gọi “order 5” là **tối đa năm khóa**, không được dùng trực tiếp ví dụ này. Phải hỏi rõ hoặc đọc định nghĩa đầu tài liệu.
+If another text calls "order 5" **at most five keys**, do not apply this example directly. Ask for clarification or read the definition at the start of the text.
 
-## 14. B-tree lưu khóa và con trỏ như thế nào?
+## 14. How Does a B-tree Store Keys and Pointers?
 
-Một nút trong có thể được hình dung như:
+An internal node can be pictured as:
 
 ```text
 Node:
-    keys[0 .. k-1]       // đã sắp xếp
-    children[0 .. k]     // k+1 con nếu là nút trong
-    leaf                // có phải lá không
+    keys[0 .. k-1]       // sorted
+    children[0 .. k]     // k+1 children if internal node
+    leaf                 // whether it is a leaf
 ```
 
-Trong cơ sở dữ liệu, mỗi khóa có thể kèm:
+In databases, each key may be accompanied by:
 
-- Row identifier hoặc record pointer.
-- Con trỏ tới trang con (child page pointer).
-- Giá trị nhỏ gọn đủ để phân vùng khóa.
-- Metadata như số khóa, cờ lá, mức độ sử dụng.
+- A row identifier or record pointer.
+- A pointer to a child page (child page pointer).
+- A compact value sufficient to partition keys.
+- Metadata such as key count, leaf flag, and usage level.
 
-Một nút thường được bố trí để vừa một **page/block** có kích thước xác định. Khi đó số khóa tối đa phụ thuộc kích thước page, kích thước khóa, kích thước con trỏ và header.
+A node is typically laid out to fit inside a **page/block** of a fixed size. Then the maximum number of keys depends on page size, key size, pointer size, and header overhead.
 
-Nếu page có dung lượng byte `P`, header chiếm `H`, mỗi khóa/record entry chiếm trung bình `K`, mỗi child pointer chiếm `C`, số khóa `q` phải thỏa gần đúng:
+If a page has byte capacity `P`, header takes `H`, each key/record entry takes `K` on average, and each child pointer takes `C`, the number of keys `q` must roughly satisfy:
 
 \[
 H + qK + (q+1)C \le P
 \]
 
-Đây là mô hình ước lượng đơn giản; bố trí thực tế có thể có slot array, prefix compression, variable-length key và alignment.
+This is a simplified estimation model; actual layouts may include a slot array, prefix compression, variable-length keys, and alignment.
 
-**Bậc của B-tree trong triển khai thực tế thường là hệ quả của kích thước page và entry**, không chỉ là một con số lý thuyết tùy ý.
+**The order of a B-tree in real implementations is usually a consequence of page size and entry size**, not just an arbitrary theoretical number.
 
-## 15. Vì sao B-tree có chiều cao logarithmic?
+## 15. Why Does a B-tree Have Logarithmic Height?
 
-Xét B-tree minimum degree `t`, với `t ≥ 2`. Gọi `h` là số cạnh từ root tới một lá (root ở độ sâu 0).
+Consider a B-tree of minimum degree `t`, with `t ≥ 2`. Let `h` be the number of edges from root to a leaf (root at depth 0).
 
-Để cây có chiều cao `h` mà vẫn có ít nút nhất:
+For a tree of height `h` to have the fewest possible nodes:
 
-- Root có ít nhất một khóa và, nếu `h>0`, ít nhất hai con.
-- Mỗi nút trong ở các mức tiếp theo có ít nhất `t` con.
-- Mỗi nút không phải root có ít nhất `t−1` khóa.
+- The root has at least one key and, if `h>0`, at least two children.
+- Every internal node at subsequent levels has at least `t` children.
+- Every non-root node has at least `t−1` keys.
 
-Số khóa tối thiểu theo mức:
+Minimum keys per level:
 
-| Mức | Số nút tối thiểu | Số khóa tối thiểu ở mức |
+| Level | Min nodes | Min keys at level |
 |---:|---:|---:|
 | 0 (root) | 1 | 1 |
 | 1 | 2 | `2(t−1)` |
@@ -435,36 +435,36 @@ Số khóa tối thiểu theo mức:
 | ... | ... | ... |
 | h | `2t^(h−1)` | `2t^(h−1)(t−1)` |
 
-Cộng lại:
+Summing them up:
 
 \[
 n \ge 1 + 2(t-1)(1+t+\cdots+t^{h-1})
 \]
 
-Vì tổng cấp số nhân là `(t^h−1)/(t−1)`:
+Since the geometric series sum is `(t^h−1)/(t−1)`:
 
 \[
 \boxed{n \ge 2t^h-1.}
 \]
 
-Suy ra:
+Hence:
 
 \[
 \boxed{h \le \log_t\left(\frac{n+1}{2}\right).}
 \]
 
-Do đó chiều cao là `O(log_t n)`. Giá trị `t` càng lớn, fan-out càng cao và số tầng thường càng thấp.
+Therefore, height is `O(log_t n)`. Larger `t` means higher fanout and generally fewer levels.
 
-## 16. Chi phí tìm kiếm và số lần đọc trang
+## 16. Search Cost and Number of Page Reads
 
-Để tìm khóa `q`, bắt đầu ở root:
+To search for key `q`, start at the root:
 
-1. Tìm vị trí của `q` trong dãy khóa của nút hiện tại.
-2. Nếu thấy khóa, trả kết quả.
-3. Nếu không thấy và nút là lá, kết luận không tồn tại.
-4. Nếu không thấy và nút là nút trong, chọn con tương ứng với khoảng khóa rồi đi xuống.
+1. Find the position of `q` in the current node's key sequence.
+2. If found, return the result.
+3. If not found and the node is a leaf, conclude it does not exist.
+4. If not found and the node is internal, pick the child corresponding to the key interval and descend.
 
-Mã giả:
+Pseudocode:
 
 ```text
 search(node, q):
@@ -479,66 +479,66 @@ search(node, q):
     return search(node.children[i], q)
 ```
 
-Mỗi tầng cần đọc một nút. Vì chiều cao `h=O(log_t n)`, số lần truy cập nút/page là:
+Each level reads one node. Since height `h=O(log_t n)`, the number of node/page accesses is:
 
 \[
 O(\log_t n).
 \]
 
-Chi phí so sánh bên trong một nút phụ thuộc cách tìm:
+Comparison cost inside a node depends on the search method:
 
-- Quét tuyến tính `k` khóa: `O(k)` so sánh mỗi nút.
-- Binary search trong mảng khóa đã sắp xếp: `O(log k)` so sánh mỗi nút.
+- Linear scan over `k` keys: `O(k)` comparisons per node.
+- Binary search in the sorted key array: `O(log k)` comparisons per node.
 
-Nếu node có fan-out lớn và nằm trong một page, **một lần đọc page** có thể lấy được nhiều khóa cùng lúc. B-tree tối ưu số lần truy cập page; nó không làm mọi phép so sánh CPU biến mất.
+If a node has high fanout and fits in a single page, **a single page read** fetches many keys at once. B-trees optimize page accesses; they do not make all CPU comparisons vanish.
 
-## 17. B-tree và BST: khác nhau ở đâu?
+## 17. B-tree vs. BST: How Do They Differ?
 
-| Tiêu chí | BST | B-tree |
+| Criterion | BST | B-tree |
 |---|---|---|
-| Số khóa mỗi nút | Thường 1 | Nhiều khóa đã sắp xếp |
-| Số con tối đa | 2 | Nhiều, phụ thuộc bậc/fan-out |
-| Cân bằng | BST thường không tự cân bằng; AVL/RB có quy tắc riêng | Mọi lá cùng độ sâu và có occupancy bounds |
-| Chiều cao | Có thể `Θ(n)` nếu lệch | `O(log_t n)` khi thỏa quy tắc |
-| Truy cập bộ nhớ | Thường qua nhiều node nhỏ | Nút lớn, phù hợp page/block |
-| Tìm kiếm | Đi trái/phải theo từng khóa | Tìm khoảng trong node rồi chọn một trong nhiều con |
-| Ứng dụng điển hình | Cấu trúc trong RAM | Chỉ mục và lưu trữ có block/page lớn |
+| Keys per node | Usually 1 | Multiple sorted keys |
+| Max children | 2 | Many, depending on degree/fanout |
+| Balance | Plain BST is not self-balancing; AVL/RB have own rules | All leaves at same depth with occupancy bounds |
+| Height | Can be `Θ(n)` if skewed | `O(log_t n)` when rules hold |
+| Memory access | Usually across many small nodes | Large nodes suited for pages/blocks |
+| Search | Go left/right per single key | Find interval in node then pick one of many children |
+| Typical applications | In-RAM structures | Indexes and storage with large blocks/pages |
 
-B-tree không chỉ là BST có thêm con. **Quy tắc số khóa tối thiểu/tối đa và độ sâu lá bằng nhau** là phần tạo nên bảo đảm chiều cao.
+A B-tree is not merely a BST with extra children. **Minimum/maximum key bounds and equal leaf depth** are what create the height guarantee.
 
-## 18. Định nghĩa occupancy và tỷ lệ lấp đầy
+## 18. Defining Occupancy and Fill Ratio
 
-Trong một nút, số khóa hiện tại có thể được so với số khóa tối đa để đo mức lấp đầy:
+Within a node, the current key count can be compared against the maximum key count to measure fill level:
 
 \[
 \mathrm{occupancy}(v)=
 \frac{\mathrm{key\_count}(v)}{\mathrm{max\_keys}}.
 \]
 
-Ví dụ B-tree minimum degree `t=3` có tối đa năm khóa:
+For example, in a B-tree of minimum degree `t=3`, max keys is five:
 
-- Nút có hai khóa: occupancy `2/5 = 40%` và đang ở mức tối thiểu.
-- Nút có ba khóa: occupancy `3/5 = 60%`.
-- Nút có năm khóa: occupancy `100%`, đã đầy.
+- A node with two keys: occupancy `2/5 = 40%` and at the minimum bound.
+- A node with three keys: occupancy `3/5 = 60%`.
+- A node with five keys: occupancy `100%`, full.
 
-Occupancy là mô tả mức sử dụng một nút; nó không đồng nghĩa với load factor của hash table. B-tree cần giữ **mức tối thiểu** để tránh cây cao quá mức và **mức tối đa** để bảo đảm một node/page có giới hạn kích thước.
+Occupancy describes a single node's utilization; it is not synonymous with a hash table's load factor. B-trees maintain a **minimum level** to prevent overly tall trees and a **maximum level** to guarantee a size bound per node/page.
 
-Một cây có nhiều nút ở sát mức tối thiểu vẫn hợp lệ, miễn các bất biến được giữ. Việc phân phối khóa trong thực tế phụ thuộc lịch sử insert/delete và chiến lược split/borrow/merge.
+A tree with many nodes near the minimum bound is still valid, provided all invariants hold. Actual key distribution depends on insert/delete history and split/borrow/merge strategies.
 
-## 19. Liên hệ với thao tác chèn và split
+## 19. Relationship to Insertion and Splitting
 
-Định nghĩa occupancy quyết định khi nào một nút phải tách.
+The occupancy definition determines when a node must split.
 
-Với minimum degree `t`, một nút đầy có `2t−1` khóa. Khi cần chèn vào một nút con đầy:
+With minimum degree `t`, a full node has `2t−1` keys. When descending into a full child node during insertion:
 
-1. Tạo hai nút con từ các khóa hai bên median.
-2. Đẩy khóa median thứ `t` lên cha.
-3. Mỗi nút mới giữ `t−1` khóa.
-4. Nếu cha đầy, việc tách có thể tiếp tục lên trên.
-5. Nếu root đầy, tạo root mới với một khóa median và hai con.
+1. Create two child nodes from keys on either side of the median.
+2. Push the `t`-th median key up to the parent.
+3. Each new node retains `t−1` keys.
+4. If the parent is full, splitting may continue upward.
+5. If the root is full, create a new root with one median key and two children.
 
 ```text
-Ví dụ t=2, split node đầy:
+Example t=2, splitting a full node:
 
        [ 10 | 20 | 30 ]
                 │
@@ -549,120 +549,120 @@ Ví dụ t=2, split node đầy:
           [10]      [30]
 ```
 
-Trong cách chèn top-down, thuật toán split một con đầy **trước khi đi xuống con đó**, để nút nhận khóa mới còn chỗ. Vì vậy một node có đúng `2t−1` khóa là trạng thái đầy rõ ràng.
+In top-down insertion, the algorithm splits a full child **before descending into that child**, so the node receiving the new key still has space. Thus, a node with exactly `2t−1` keys is a clear full state.
 
-Với order `m` lẻ theo quy ước max children, như mục 8 đã giải thích, chiến lược split có thể cần cho phép overflow tạm rồi phân chia. Do đó hãy đọc cả **định nghĩa occupancy và thuật toán split** trong cùng một tài liệu.
+For odd order `m` under the max-children convention, as explained in Section 8, the splitting strategy may need to allow temporary overflow before dividing. Therefore, read both the **occupancy definition and split algorithm** in the same document.
 
-## 20. Liên hệ với xóa, borrow và merge
+## 20. Relationship to Deletion, Borrowing, and Merging
 
-Khi xóa, một nút không phải root có thể giảm xuống dưới số khóa tối thiểu. B-tree khôi phục occupancy bằng:
+During deletion, a non-root node may drop below the minimum key count. B-trees restore occupancy by:
 
-- **Borrow/redistribute:** mượn một khóa từ sibling qua cha, đồng thời chuyển một child pointer tương ứng nếu là nút trong.
-- **Merge:** gộp node thiếu khóa với một sibling và đưa khóa phân cách từ cha xuống node mới.
-- **Root shrink:** nếu root mất khóa cuối cùng và chỉ còn một con, đưa con đó lên làm root mới.
+- **Borrow/redistribute:** borrow a key from a sibling through the parent, while also transferring a corresponding child pointer if internal.
+- **Merge:** merge the underflowing node with a sibling and pull the separator key from the parent into the new node.
+- **Root shrink:** if the root loses its last key and has only one child left, promote that child to become the new root.
 
-Ví dụ ở minimum degree `t=2`, một node thường cần ít nhất một khóa. Nếu node con trở thành rỗng, nó không còn hợp lệ; phải mượn hoặc gộp. Bài này tập trung vào định nghĩa và quy ước bậc, nhưng **giới hạn occupancy chính là điều kiện nền cho thuật toán xóa**.
+For example, at minimum degree `t=2`, a regular node needs at least one key. If a child node becomes empty, it is no longer valid; it must borrow or merge. This lesson focuses on definitions and degree conventions, but **occupancy bounds form the foundational condition for the deletion algorithm**.
 
-## 21. Chọn bậc B-tree trong thực tế
+## 21. Choosing B-tree Order in Practice
 
-Không phải cứ chọn `t` lớn nhất là luôn tốt. Bậc/fan-out phụ thuộc:
+Picking the largest `t` is not always best. Degree/fanout depends on:
 
-1. **Kích thước page/block:** nút cần vừa trong đơn vị I/O mong muốn.
-2. **Kích thước khóa:** khóa dài làm số entry trong một page giảm.
-3. **Kích thước con trỏ:** child page ID hoặc pointer chiếm dung lượng.
-4. **Compression:** prefix compression hoặc key truncation có thể tăng fan-out.
-5. **Tỷ lệ insert/delete:** occupancy trung bình ảnh hưởng số split/merge và độ ổn định.
-6. **Cache CPU:** node quá lớn có thể gây chi phí quét khóa hoặc cache miss khác nhau.
-7. **Workload:** tìm kiếm, range scan, chèn, xóa và cập nhật có tỷ lệ khác nhau.
+1. **Page/block size:** nodes must fit in the desired I/O unit.
+2. **Key size:** long keys reduce how many entries fit on a page.
+3. **Pointer size:** child page IDs or pointers consume space.
+4. **Compression:** prefix compression or key truncation can increase fanout.
+5. **Insert/delete rate:** average occupancy affects split/merge counts and stability.
+6. **CPU cache:** overly large nodes can change key-scanning costs or cache misses.
+7. **Workload:** lookups, range scans, inserts, deletes, and updates occur in different proportions.
 
-Trong hệ quản trị cơ sở dữ liệu, bậc thực tế thường được suy ra từ page size và kích thước entry, rồi đo trên workload. Công thức lý thuyết giải thích xu hướng, nhưng benchmark và thiết kế page mới quyết định cấu hình phù hợp.
+In database management systems, practical order is usually derived from page size and entry size, then measured on the workload. Theoretical formulas explain trends, while benchmarks and page layout determine the suitable configuration.
 
-## 22. Những nhầm lẫn thường gặp
+## 22. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai? | Cách hiểu đúng |
+| Misconception | Why is it wrong? | Correct understanding |
 |---|---|---|
-| “Bậc 5 luôn nghĩa là tối đa 5 khóa” | Có tài liệu dùng bậc là số con tối đa | Kiểm tra định nghĩa `order` ở tài liệu |
-| “Order `m` bằng minimum degree `t`” | Hai tham số có nghĩa khác nhau | Ghi rõ `m=max children`, `t=minimum degree` |
-| “Nút nào cũng cần tối thiểu `t−1` khóa, kể cả root” | Root có ngoại lệ | Root không rỗng cần ít nhất một khóa |
-| “Nút có `k` khóa thì có `k` con” | Với nút trong, số con là `k+1` | Một khóa phân chia hai khoảng |
-| “Mọi nút lá có thể ở độ sâu khác nhau” | Phá bất biến cân bằng B-tree | Tất cả lá cùng độ sâu |
-| “B-tree là cây nhị phân” | Nút có thể có nhiều hơn hai con | B-tree là cây tìm kiếm nhiều nhánh |
-| “Bậc càng lớn thì mọi thao tác đều miễn phí hơn” | Node lớn hơn và xử lý nhiều khóa hơn | Fan-out giảm chiều cao nhưng có chi phí trong node |
-| “B-tree chỉ tối ưu so sánh CPU” | Mục tiêu quan trọng là giảm page I/O | Đo cả node/page access và so sánh trong node |
-| “Order lẻ split y hệt minimum degree `t`” | Occupancy và số khóa overflow khác | Xem thuật toán split của đúng quy ước |
-| “Cây chỉ cần đúng thứ tự khóa” | Có thể vi phạm occupancy hoặc leaf depth | Kiểm tra toàn bộ bất biến |
+| "Order 5 always means at most 5 keys" | Some texts define order as max children | Check the text's definition of `order` |
+| "Order `m` equals minimum degree `t`" | The two parameters mean different things | Specify `m=max children`, `t=minimum degree` |
+| "Every node needs at least `t−1` keys, including the root" | The root has an exception | A non-empty root needs at least one key |
+| "A node with `k` keys has `k` children" | For internal nodes, child count is `k+1` | One key separates two intervals |
+| "Leaves can be at different depths" | Breaks the B-tree balance invariant | All leaves share the same depth |
+| "A B-tree is a binary tree" | Nodes can have more than two children | A B-tree is a multiway search tree |
+| "Larger order makes every operation cheaper" | Nodes get larger and process more keys | Fanout reduces height but adds in-node work |
+| "B-trees only optimize CPU comparisons" | A key goal is reducing page I/O | Measure both node/page accesses and in-node comparisons |
+| "Odd order splits identically to minimum degree `t`" | Occupancy and overflow counts differ | Check the split algorithm for that exact convention |
+| "A tree only needs correct key ordering" | It may violate occupancy or leaf depth | Verify all invariants |
 
-## 23. Bài tập vận dụng
+## 23. Practice Exercises
 
-**Bài 1 — Minimum degree.** Với B-tree minimum degree `t=3`, một nút không phải root có tối thiểu và tối đa bao nhiêu khóa? Nút trong có bao nhiêu con tối thiểu/tối đa?
+**Exercise 1 — Minimum degree.** For a B-tree of minimum degree `t=3`, what are the minimum and maximum key counts of a non-root node? What are the minimum/maximum child counts of an internal node?
 
-**Gợi ý:** `2..5` khóa; `3..6` con.
+**Hint:** `2..5` keys; `3..6` children.
 
-**Bài 2 — Root exception.** Một B-tree `t=4` chỉ có root chứa một khóa. Cây có hợp lệ không?
+**Exercise 2 — Root exception.** A B-tree with `t=4` has only a root containing one key. Is the tree valid?
 
-**Gợi ý:** Có. Root không rỗng cần ít nhất một khóa; giới hạn `t−1` áp dụng cho nút không phải root.
+**Hint:** Yes. A non-empty root needs at least one key; the `t−1` bound applies to non-root nodes.
 
-**Bài 3 — Order max children.** Với `m=6`, số khóa tối đa và số khóa tối thiểu của nút thường là bao nhiêu?
+**Exercise 3 — Order max children.** With `m=6`, what are the maximum and minimum key counts of a regular node?
 
-**Gợi ý:** Tối đa `5`; tối thiểu `ceil(6/2)−1=2`.
+**Hint:** Max `5`; min `ceil(6/2)−1=2`.
 
-**Bài 4 — So sánh hai quy ước.** Khi `m=8` là số con tối đa, minimum degree tương ứng là bao nhiêu?
+**Exercise 4 — Comparing conventions.** When `m=8` is the maximum number of children, what is the corresponding minimum degree?
 
-**Gợi ý:** `m=2t`, nên `t=4`.
+**Hint:** `m=2t`, so `t=4`.
 
-**Bài 5 — Order lẻ.** Với `m=5` max children, vì sao split một nút đang có bốn khóa ngay trước khi chèn có thể không tạo được hai nút con đều đủ hai khóa?
+**Exercise 5 — Odd order.** With `m=5` max children, why might splitting a node with four keys immediately before insertion fail to produce two child nodes each with at least two keys?
 
-**Gợi ý:** Đưa một median lên chỉ còn ba khóa để chia hai bên; không thể chia thành hai phía mỗi bên hai khóa. Cần overflow tạm thành năm khóa rồi split median để hai phía có hai khóa.
+**Hint:** Promoting one median leaves only three keys to split between two sides; it cannot give both sides two keys. Temporary overflow to five keys followed by median split is needed so both sides get two keys.
 
-**Bài 6 — Số con.** Một nút trong có ba khóa. Nó phải có bao nhiêu con?
+**Exercise 6 — Child count.** An internal node has three keys. How many children must it have?
 
-**Gợi ý:** Bốn con, vì số con bằng số khóa cộng một.
+**Hint:** Four children, since child count equals key count plus one.
 
-**Bài 7 — Khoảng khóa.** Nút chứa `[20 | 40 | 70]`. Khóa `55` phải đi vào cây con nào?
+**Exercise 7 — Key intervals.** A node contains `[20 | 40 | 70]`. Which subtree must key `55` enter?
 
-**Gợi ý:** Khoảng `(40,70)`, tức child `C2` nếu đánh chỉ số từ 0.
+**Hint:** Interval `(40,70)`, i.e., child `C2` under 0-based indexing.
 
-**Bài 8 — Leaf depth.** Một cây có mọi nút thỏa occupancy nhưng một lá ở độ sâu 2, lá khác ở độ sâu 3. Đây có phải B-tree hợp lệ không?
+**Exercise 8 — Leaf depth.** A tree has every node satisfying occupancy, but one leaf is at depth 2 and another at depth 3. Is this a valid B-tree?
 
-**Gợi ý:** Không. Mọi lá phải cùng độ sâu.
+**Hint:** No. All leaves must be at the same depth.
 
-**Bài 9 — Height bound.** Với `t=2`, nếu cây có chiều cao `h=3` (số cạnh root tới lá), số khóa tối thiểu theo cận `2t^h−1` là bao nhiêu?
+**Exercise 9 — Height bound.** With `t=2`, if a tree has height `h=3` (edges from root to leaf), what is the minimum key count according to `2t^h−1`?
 
-**Gợi ý:** `2·2³−1=15`.
+**Hint:** `2·2³−1=15`.
 
-**Bài 10 — Page layout.** Nếu page có `P=4096` byte, header `H=64`, mỗi khóa entry `K=16`, mỗi child pointer `C=8`, hãy tìm số khóa `q` lớn nhất thỏa `H+qK+(q+1)C≤P`.
+**Exercise 10 — Page layout.** If a page has `P=4096` bytes, header `H=64`, each key entry `K=16`, and each child pointer `C=8`, find the largest key count `q` satisfying `H+qK+(q+1)C≤P`.
 
-**Gợi ý:** `72+24q≤4096`, nên `q≤167` (vì `24·167=4008`, còn `q=168` vượt giới hạn).
+**Hint:** `72+24q≤4096`, so `q≤167` (since `24·167=4008`, while `q=168` exceeds the limit).
 
-**Bài 11 — Root shrink.** Sau khi xóa, root trong chỉ còn một child và không còn khóa. Điều gì nên xảy ra?
+**Exercise 11 — Root shrink.** After deletion, an internal root has only one child left and no keys. What should happen?
 
-**Gợi ý:** Đưa child duy nhất lên làm root mới, đặt parent của nó thành NIL/None theo cài đặt.
+**Hint:** Promote the sole child to become the new root, setting its parent to NIL/None depending on implementation.
 
-**Bài 12 — Đọc tài liệu.** Tài liệu ghi “order 5” nhưng không nói order là max keys hay max children. Có nên áp dụng công thức `ceil(5/2)−1` ngay không?
+**Exercise 12 — Reading documentation.** A document states "order 5" without saying whether order is max keys or max children. Should you immediately apply `ceil(5/2)−1`?
 
-**Gợi ý:** Chưa. Phải xác định ý nghĩa order trước; công thức trong bài chỉ áp dụng khi `m` là số con tối đa.
+**Hint:** Not yet. You must determine what order means first; the formula in this lesson applies only when `m` is max children.
 
-## 24. Checklist đọc hoặc thiết kế một B-tree
+## 24. Checklist for Reading or Designing a B-tree
 
-Trước khi dùng công thức bậc trong sách, API hoặc mã nguồn, hãy hỏi:
+Before using an order formula in a book, API, or source code, ask:
 
-1. **Order đang chỉ điều gì?** Số con tối đa hay số khóa tối đa?
-2. **Có tham số minimum degree `t` không?** Nếu có, `t` là bậc tối thiểu theo công thức nào?
-3. **Số khóa tối đa là bao nhiêu?** `2t−1` hay `m−1` theo quy ước đã chọn?
-4. **Số khóa tối thiểu của node thường là bao nhiêu?**
-5. **Root có ngoại lệ nào?** Root lá, root trong và cây rỗng được biểu diễn ra sao?
-6. **Số con có bằng số khóa cộng một không?** Với node trong, phải là `k+1`.
-7. **Mọi lá có cùng độ sâu không?**
-8. **Khóa trong node và khoảng của các child có được sắp đúng không?**
-9. **Nếu bậc lẻ, split diễn ra trước hay sau overflow?**
-10. **Kích thước node có vừa page/block không?**
-11. **Chi phí đang đo là so sánh CPU, node visit hay page I/O?**
-12. **Thuật toán insert/delete có dùng đúng cùng quy ước occupancy không?**
+1. **What does "order" refer to?** Maximum children or maximum keys?
+2. **Is there a minimum degree `t` parameter?** If so, under which formula is `t` the minimum degree?
+3. **What is the maximum number of keys?** `2t−1` or `m−1` under the chosen convention?
+4. **What is the minimum key count of a regular node?**
+5. **What exceptions apply to the root?** How are a leaf root, internal root, and empty tree represented?
+6. **Does child count equal key count plus one?** For internal nodes, it must be `k+1`.
+7. **Are all leaves at the same depth?**
+8. **Are keys inside nodes and child intervals sorted properly?**
+9. **If order is odd, does splitting occur before or after overflow?**
+10. **Does node size fit inside a page/block?**
+11. **Is the measured cost CPU comparisons, node visits, or page I/O?**
+12. **Do insert/delete algorithms use the exact same occupancy convention?**
 
-## 25. Tổng kết
+## 25. Summary
 
-**B-tree là cây tìm kiếm nhiều nhánh có các nút chứa nhiều khóa đã sắp xếp, các cây con chia miền khóa, và mọi lá ở cùng độ sâu.** Giới hạn số khóa tối thiểu/tối đa giúp giữ cây cân bằng và bảo đảm chiều cao logarithmic; fan-out lớn làm giảm số nút/page phải truy cập khi tìm kiếm.
+**A B-tree is a multiway search tree whose nodes contain multiple sorted keys, whose subtrees partition the key domain, and whose leaves all lie at the same depth.** Minimum/maximum key bounds keep the tree balanced and guarantee logarithmic height; high fanout reduces the number of nodes/pages accessed during search.
 
-Khi nói về bậc, cần ghi rõ quy ước. Với **minimum degree `t`**, nút thường có `t−1..2t−1` khóa và `t..2t` con nếu là nút trong. Với **order `m` là số con tối đa**, nút thường có `ceil(m/2)−1..m−1` khóa và `ceil(m/2)..m` con nếu là nút trong. Root có ngoại lệ: cây không rỗng cần ít nhất một khóa; root trong có ít nhất hai con. Hai quy ước khớp trực tiếp khi `m=2t`.
+When discussing order, state the convention clearly. With **minimum degree `t`**, regular nodes have `t−1..2t−1` keys and `t..2t` children if internal. With **order `m` as max children**, regular nodes have `ceil(m/2)−1..m−1` keys and `ceil(m/2)..m` children if internal. The root has an exception: a non-empty tree requires at least one key; an internal root requires at least two children. The two conventions match directly when `m=2t`.
 
-Đặc biệt, order lẻ có thể yêu cầu chiến lược split sau overflow, trong khi minimum degree `t` thường dùng split-before-descent trên nút đầy `2t−1` khóa. **Đừng áp dụng công thức chỉ dựa trên từ “bậc”**: hãy xác định số con tối đa, số khóa tối đa, mức tối thiểu và ngoại lệ root trước khi phân tích hoặc cài đặt B-tree.
+In particular, odd orders may require a split-after-overflow strategy, whereas minimum degree `t` typically uses split-before-descent on full `2t−1`-key nodes. **Never apply formulas based solely on the word "order"**: determine maximum children, maximum keys, minimum bounds, and root exceptions before analyzing or implementing a B-tree.

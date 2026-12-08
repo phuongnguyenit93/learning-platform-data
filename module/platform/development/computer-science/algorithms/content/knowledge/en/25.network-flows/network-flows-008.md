@@ -1,135 +1,135 @@
-# Khôi phục lát cắt từ mạng dư sau khi tìm luồng cực đại
+# Recovering a Minimum Cut from the Residual Network After Maximum Flow
 
-> **Chủ đề:** Computer Science Algorithms → **Luồng mạng** (*Network Flow*).  
-> **Đề bài trọng tâm:** Sau khi tìm được một **luồng cực đại** từ nguồn s tới đích t, hãy dùng **mạng dư** (*residual network*) để khôi phục một **lát cắt s–t có dung lượng nhỏ nhất** (*minimum s–t cut*): xác định hai phía đỉnh, các cạnh gốc đi qua lát cắt, tổng dung lượng, và chứng minh vì sao kết quả đúng.  
-> **Ngôn ngữ minh họa:** Java 17+, có lệnh `javac/java`, stdout, trường hợp biên và kiểm thử độc lập.
+> **Topic:** Computer Science Algorithms → **Network Flow**.  
+> **Core Problem:** After finding a **maximum flow** from source s to sink t, use the **residual network** to recover an **s–t cut of minimum capacity** (*minimum s–t cut*): identify both vertex sides, the original edges crossing the cut, total capacity, and prove why the result is correct.  
+> **Demo Language:** Java 17+, with `javac/java` commands, stdout, edge cases, and independent verification.
 
-## 1. Kết quả cuối cùng cần lấy ra là gì?
+## 1. What Is the Final Output to Extract?
 
-Đầu vào là một mạng luồng có hướng `G=(V,E)`. Mỗi cạnh gốc e=(u,v) có **dung lượng** `c(e)≥0`. Cho nguồn s và đích t **khác nhau**. Giả sử thuật toán max-flow (Ford–Fulkerson, Edmonds–Karp hoặc Dinic) đã chạy xong và cung cấp **mạng dư cuối cùng**.
+The input is a directed flow network `G=(V,E)`. Each original edge e=(u,v) has **capacity** `c(e)≥0`. Given distinct source s and sink t. Suppose a max-flow algorithm (Ford–Fulkerson, Edmonds–Karp, or Dinic) has finished running and provides the **final residual network**.
 
-Đầu ra của bài toán khôi phục min-cut gồm:
+The output of the min-cut recovery problem consists of:
 
-1. **Tập S:** tất cả đỉnh **còn đi tới được từ s trong mạng dư cuối** bằng những cung có **dung lượng dư >0**.
-2. **Tập T:** `V \ S`. Vì luồng đã cực đại, t **không** tới được từ s trong mạng dư, nên `s∈S`, `t∈T`.
-3. **Các cạnh cắt gốc:** tất cả **cạnh gốc có hướng** `(u→v)` thỏa `u∈S` và `v∈T`.
-4. **Dung lượng lát cắt:**
+1. **Set S:** all vertices **still reachable from s in the final residual network** using arcs with **residual capacity >0**.
+2. **Set T:** `V \ S`. Because the flow is maximum, t is **unreachable** from s in the residual network, so `s∈S`, `t∈T`.
+3. **Original cut edges:** all **original directed edges** `(u→v)` satisfying `u∈S` and `v∈T`.
+4. **Cut capacity:**
 
-   `c(S,T)=Σ_(e gốc: u∈S, v∈T) c(e)`.
+   `c(S,T)=Σ_(original e: u∈S, v∈T) c(e)`.
 
-5. **Chứng nhận tối ưu:** nếu luồng đã cực đại, `c(S,T)=|f|`, trong đó `|f|` là giá trị luồng cực đại.
+5. **Optimality certificate:** if the flow is maximum, `c(S,T)=|f|`, where `|f|` is the maximum flow value.
 
-Điểm then chốt: **không** chọn ngẫu nhiên những cạnh dư bằng 0 rồi gọi đó là lát cắt. Đầu tiên phải **phân chia đỉnh theo tính tới được trong mạng dư**, sau đó mới lấy **các cạnh ban đầu đi từ S sang T**.
+Key point: **do not** arbitrarily pick residual-0 edges and call them the cut. First **partition vertices by reachability in the residual network**, and only then collect **original edges going from S to T**.
 
-### 1.1. Ví dụ nhanh
+### 1.1. Quick Example
 
-Giả sử sau max-flow, s có thể tới các đỉnh 0 và 2 trong mạng dư, nhưng không thể tới 1,3,4,5:
+Suppose after max-flow, s can reach vertices 0 and 2 in the residual network, yet cannot reach 1,3,4,5:
 
 `S={0,2}`, `T={1,3,4,5}`.
 
-Nếu các cạnh gốc đi từ S sang T là `0→1 (8)`, `0→1 (2)` và `2→4 (9)` thì:
+If the original edges going from S to T are `0→1 (8)`, `0→1 (2)`, and `2→4 (9)`, then:
 
 `c(S,T)=8+2+9=19`.
 
-Cạnh `0→1` xuất hiện **hai lần** với hai ID khác nhau; cả hai đều phải tính. Nếu luồng cực đại cũng bằng 19, đó là chứng nhận lát cắt nhỏ nhất.
+Edge `0→1` appears **twice** with two distinct IDs; both must be counted. If max flow is also 19, that certifies a minimum cut.
 
-## 2. Phân biệt luồng, dung lượng và dung lượng dư
+## 2. Distinguishing Flow, Capacity, and Residual Capacity
 
-Với một **cạnh gốc có hướng** `(u,v)`, ký hiệu:
+For an **original directed edge** `(u,v)`, denote:
 
-- `c(u,v)`: dung lượng tối đa được phép truyền, **không âm**.
-- `f(u,v)`: lượng luồng trên cạnh gốc, thoả `0≤f(u,v)≤c(u,v)`.
-- `r_forward(u,v)=c(u,v)−f(u,v)`: **dung lượng dư xuôi** trên cạnh đó.
-- `r_backward(v,u)=f(u,v)`: **dung lượng dư ngược** cho phép hủy bớt luồng đã gửi trước.
+- `c(u,v)`: maximum allowed throughput, **nonnegative**.
+- `f(u,v)`: flow on the original edge, satisfying `0≤f(u,v)≤c(u,v)`.
+- `r_forward(u,v)=c(u,v)−f(u,v)`: **forward residual capacity** on that edge.
+- `r_backward(v,u)=f(u,v)`: **reverse residual capacity** allowing cancellation of earlier flow.
 
-Một cạnh gốc thông thường tạo **hai cung trong mạng dư**:
+A normal original edge creates **two arcs in the residual network**:
 
 ```text
-Cạnh gốc u --c--> v
+Original edge u --c--> v
 
-Cung dư xuôi:  u --(c-f)--> v
-Cung dư ngược: v --(f)----> u
+Forward residual arc:  u --(c-f)--> v
+Reverse residual arc:  v --(f)----> u
 ```
 
-Chỉ những cung dư có **residual capacity >0** mới được phép đi qua khi tìm đường tăng luồng và khi khôi phục S.
+Only residual arcs with **residual capacity >0** may be traversed when searching for augmenting paths and when recovering S.
 
-**Quan trọng:** cung dư ngược **không phải** một cạnh gốc bổ sung với dung lượng mới. Nó là thao tác đảo một phần luồng đã đi trên cạnh tương ứng.
+**Important:** a reverse residual arc is **not** an extra original edge with fresh capacity. It is the operation of reversing part of the flow already sent along the corresponding edge.
 
-### 2.1. Vì sao cần cung ngược?
+### 2.1. Why Are Reverse Arcs Needed?
 
-Một đường tăng trước đó có thể dùng cạnh `u→v`. Về sau, ta phát hiện muốn đi theo tuyến khác thì phải giảm bớt f trên cạnh ấy. Cung dư `v→u` có dung lượng f cho phép gửi luồng “ngược” để **hủy** phần luồng cũ và chuyển sang đường mới.
+An earlier augmenting path might have used edge `u→v`. Later, we discover that taking a different route requires decreasing f on that edge. Residual arc `v→u` of capacity f allows sending flow “backward” to **cancel** the old flow and switch to the new path.
 
-Không duy trì cung ngược sẽ khiến thuật toán dựa trên đường tăng có thể **dừng sai** dù còn khả năng cải thiện luồng.
+Omitting reverse arcs causes augmenting-path algorithms to potentially **stop erroneously** while room for improvement still exists.
 
-### 2.2. Hai cạnh gốc ngược chiều là hai đối tượng khác nhau
+### 2.2. Two Opposing Original Edges Are Distinct Objects
 
-Nếu đầu vào có **hai cạnh gốc** `u→v` và `v→u`, mỗi cạnh gốc có **cặp cung dư riêng**. Không được trộn lẫn cung dư ngược của cạnh thứ nhất với cung dư xuôi gốc của cạnh thứ hai.
+If the input contains **two original edges** `u→v` and `v→u`, each original edge gets **its own residual arc pair**. Do not conflate the reverse residual arc of the first edge with the original forward residual arc of the second edge.
 
-Trong biểu diễn bằng adjacency list, nên tạo **hai đối tượng Edge** cho mỗi cạnh gốc và lưu chỉ số `reverseIndex` trỏ chính xác tới cung đảo tương ứng.
+In an adjacency-list representation, create **two Edge objects** for each original edge and store `reverseIndex` pointing directly to its paired opposite arc.
 
-### 2.3. Đối với cạnh song song
+### 2.3. Parallel Edges
 
-Nếu có hai cạnh gốc `u→v` với dung lượng lần lượt 8 và 2, ta có thể:
+If there are two original edges `u→v` with capacities 8 and 2, you can either:
 
-- Giữ **hai ID và hai cặp cung dư**, để in từng cạnh cắt chính xác.
-- Hoặc gộp dung lượng thành 10 **chỉ khi đề không yêu cầu truy xuất ID cạnh** và mô hình cho phép tổng hợp.
+- Keep **two IDs and two residual pairs**, to print every cut edge accurately.
+- Or merge capacity into 10 **only when the problem does not require per-ID output** and the model allows aggregation.
 
-Trong chương trình minh họa, **giữ nguyên ID cạnh gốc**, vì bài này yêu cầu **khôi phục chính xác danh sách cạnh cắt**.
+In this demo program, we **preserve original edge IDs**, because this lesson requires **accurately recovering the list of cut edges**.
 
-## 3. Luồng hợp lệ và giá trị luồng
+## 3. Feasible Flow and Flow Value
 
-Luồng hợp lệ thỏa ba loại ràng buộc:
+A feasible flow satisfies three kinds of constraints:
 
-1. **Giới hạn dung lượng:** `0≤f(e)≤c(e)` với mọi cạnh gốc e.
-2. **Bảo toàn luồng:** với mọi đỉnh `v∉{s,t}`, tổng luồng đi vào v bằng tổng luồng đi ra v.
-3. **Giá trị:** `|f|` bằng tổng luồng rời s trừ tổng luồng vào s, đồng thời bằng tổng luồng vào t trừ tổng luồng rời t.
+1. **Capacity bounds:** `0≤f(e)≤c(e)` for every original edge e.
+2. **Flow conservation:** for every vertex `v∉{s,t}`, total inflow to v equals total outflow from v.
+3. **Value:** `|f|` equals total flow leaving s minus total flow entering s, and equivalently total flow entering t minus total flow leaving t.
 
-Trong ví dụ không có cạnh quay về s hoặc rời t, ta thường tính `|f|` đơn giản là tổng f trên các cạnh gốc đi ra s.
+In examples with no edges returning to s or leaving t, we often compute `|f|` simply as total f on original edges leaving s.
 
-### 3.1. Giá trị lát cắt
+### 3.1. Cut Value
 
-Một **lát cắt s–t** là một phân hoạch `(S,T)` sao cho:
+An **s–t cut** is a partition `(S,T)` such that:
 
 `S∪T=V`, `S∩T=∅`, `s∈S`, `t∈T`.
 
-Dung lượng của lát cắt **có hướng** là:
+The capacity of a **directed** cut is:
 
 `c(S,T)=Σ_(u∈S,v∈T) c(u,v)`.
 
-**Chỉ cộng cạnh gốc đi từ S sang T.** Cạnh gốc đi từ T về S **không** cộng vào dung lượng cắt. Cạnh có hai đầu cùng phía cũng không cộng. Self-loop không cắt qua phân hoạch nào.
+**Sum only original edges going from S to T.** Original edges going from T back to S are **not** added into cut capacity. Edges with both endpoints on the same side are not added either. Self-loops cross no partition.
 
-Với hai cạnh song song, cộng cả hai dung lượng; với cạnh có dung lượng 0, cộng 0 (nó có thể nằm trong danh sách cạnh qua cut về mặt cấu trúc).
+With parallel edges, sum all their capacities; with capacity-0 edges, add 0 (they may structurally appear in the crossing edge list).
 
-### 3.2. Giới hạn trên từ mọi lát cắt
+### 3.2. Upper Bound from Every Cut
 
-Theo bảo toàn luồng, với mọi lát cắt `(S,T)`:
+By flow conservation, for every cut `(S,T)`:
 
 `|f| = f(S,T) − f(T,S)`,
 
-trong đó `f(S,T)` là tổng luồng trên các cạnh gốc từ S sang T, `f(T,S)` là tổng luồng gốc theo hướng ngược lại.
+where `f(S,T)` is the sum of flows on original edges from S to T, and `f(T,S)` is the sum of original flows in the opposite direction.
 
-Vì `f(S,T)≤c(S,T)` và `f(T,S)≥0`, suy ra:
+Since `f(S,T)≤c(S,T)` and `f(T,S)≥0`, it follows that:
 
 `|f| ≤ c(S,T)`.
 
-Vậy **mọi lát cắt** đều cho một **cận trên** của giá trị luồng hợp lệ. Nếu ta tìm được một lát cắt có dung lượng **bằng** giá trị luồng, đã chứng minh cả luồng cực đại lẫn lát cắt nhỏ nhất.
+Thus **every cut** provides an **upper bound** on the value of any feasible flow. Finding a cut whose capacity **equals** the flow value simultaneously proves both maximum flow and minimum cut.
 
-## 4. Thuật toán khôi phục lát cắt từ mạng dư
+## 4. Algorithm to Recover a Cut from the Residual Network
 
-Giả sử đã chạy max-flow đúng cho s,t và giữ được đồ thị dư cuối cùng.
+Assume max-flow has already run correctly for s,t and the final residual graph is intact.
 
 ### 4.1. Pseudocode
 
 ```text
 recoverMinCut(residualGraph, originalEdges, s, t):
-    visited[v] = false với mọi đỉnh v
+    visited[v] = false for every vertex v
     queue = FIFO queue
     visited[s] = true
     enqueue(s)
 
-    while queue không rỗng:
+    while queue not empty:
         u = dequeue()
-        for mỗi CUNG DƯ u->v có residual > 0:
+        for each RESIDUAL ARC u->v with residual > 0:
             if !visited[v]:
                 visited[v] = true
                 enqueue(v)
@@ -138,180 +138,180 @@ recoverMinCut(residualGraph, originalEdges, s, t):
     T = {v | visited[v] == false}
 
     if visited[t]:
-        báo: chưa thể xác nhận max-flow đã hoàn tất
+        report: max-flow completion cannot be certified yet
 
     cutEdges = []
     capacity = 0
-    for mỗi CẠNH GỐC e=(u,v,c):
+    for each ORIGINAL EDGE e=(u,v,c):
         if visited[u] && !visited[v]:
             cutEdges.add(e)
-            capacity += c   // cộng an toàn, tránh tràn số
+            capacity += c   // safe addition, avoiding overflow
 
     return S, T, cutEdges, capacity
 ```
 
-### 4.2. Tại sao `visited` đánh dấu khi enqueue?
+### 4.2. Why Mark `visited` Upon Enqueueing?
 
-Nếu nhiều cung dư đi tới cùng v, đánh dấu ngay khi enqueue để v vào queue **tối đa một lần**; tránh enqueue trùng lặp làm chậm hoặc tốn bộ nhớ.
+If multiple residual arcs lead to the same v, marking upon enqueueing ensures v enters the queue **at most once**, avoiding duplicate enqueues that slow execution or waste memory.
 
-Thuật toán chỉ cần xét **khả năng tới được**, không tối ưu số cạnh hay tổng trọng số trên mạng dư. Dùng BFS hoặc DFS đều đúng nếu chỉ đi qua cung `residual>0`.
+The algorithm only checks **reachability**, not optimizing edge count or weight on the residual network. Either BFS or DFS is valid as long as it traverses only `residual>0` arcs.
 
-### 4.3. Phân biệt hai lần duyệt
+### 4.3. Distinguishing the Two Passes
 
-- **Duyệt 1:** duyệt **các cung dư** có residual>0 để tìm `S`.
-- **Duyệt 2:** duyệt **các cạnh gốc** và kiểm `inS[u] && !inS[v]` để xác định cạnh cắt và cộng **dung lượng gốc**.
+- **Pass 1:** traverse **residual arcs** with residual>0 to find `S`.
+- **Pass 2:** scan **original edges** and check `inS[u] && !inS[v]` to identify cut edges and sum **original capacities**.
 
-Không thay lần duyệt 2 bằng “in mọi cung dư đang có residual0”. Nhiều cạnh bão hòa nằm **nội bộ S hoặc nội bộ T**, và chúng không thuộc lát cắt đã khôi phục.
+Do not replace Pass 2 with “print all residual arcs currently having residual 0.” Many saturated edges lie **inside S or inside T** and do not belong to the recovered cut.
 
-### 4.4. Độ phức tạp của riêng bước khôi phục
+### 4.4. Complexity of the Recovery Step Alone
 
-Cho V đỉnh, E cạnh gốc; mạng dư có tối đa khoảng `2E` cung nếu biểu diễn mỗi cạnh gốc bằng cặp cung xuôi/ngược:
+Given V vertices and E original edges; the residual network has up to about `2E` arcs when representing each original edge by a forward/reverse pair:
 
 - BFS/DFS: `O(V+E)`.
-- Quét các cạnh gốc để lấy cut edges: `O(E)`.
-- Tổng thời gian sau khi max-flow đã chạy: **`O(V+E)`**.
-- Bộ nhớ phụ: `O(V)` cho visited và queue; lưu danh sách cạnh cắt có thể thêm `O(E)`.
+- Scanning original edges to extract cut edges: `O(E)`.
+- Total time after max-flow finishes: **`O(V+E)`**.
+- Auxiliary memory: `O(V)` for `visited` and queue; storing the cut-edge list can take up to `O(E)`.
 
-Đây là **chi phí khôi phục min-cut**, không phải chi phí chạy max-flow. Ví dụ Dinic tổng quát có cận worst-case `O(V²E)` trước đó.
+This is the **min-cut recovery cost**, not the cost of running max-flow. For example, general Dinic has an earlier worst-case bound of `O(V²E)`.
 
-## 5. Chứng minh lát cắt tìm được là nhỏ nhất
+## 5. Proof That the Recovered Cut Is Minimum
 
-Đặt `S` là tập các đỉnh **tới được từ s** trong mạng dư cuối cùng; `T=V\S`.
+Let `S` be the set of vertices **reachable from s** in the final residual network; `T=V\S`.
 
-### 5.1. Nguồn và đích nằm khác phía
+### 5.1. Source and Sink Lie on Opposite Sides
 
-Hiển nhiên `s∈S` vì đường dài 0 đi từ s tới s.
+Clearly `s∈S` via a path of length 0 from s to s.
 
-Khi luồng đã cực đại, **không còn đường tăng luồng** từ s tới t trong mạng dư (định lý đường tăng của Ford–Fulkerson). Vì vậy `t∉S` và `t∈T`. `(S,T)` thực sự là một lát cắt s–t.
+When flow is maximum, **no augmenting path** remains from s to t in the residual network (Ford–Fulkerson augmenting-path theorem). Hence `t∉S` and `t∈T`. `(S,T)` is indeed an s–t cut.
 
-Nếu chạy BFS dư mà **vẫn thấy t**, ta chưa thể khẳng định luồng cực đại; có thể còn đường tăng hoặc dữ liệu residual bị cập nhật sai.
+If residual BFS **still reaches t**, we cannot certify max-flow; either an augmenting path remains or residual data was updated improperly.
 
-### 5.2. Mọi cạnh gốc đi S→T đều bão hòa
+### 5.2. Every Original Edge Going S→T Is Saturated
 
-Xét cạnh gốc e=(u→v) với `u∈S`, `v∈T`.
+Consider an original edge e=(u→v) with `u∈S`, `v∈T`.
 
-Nếu `c(e)-f(e)>0`, ta có một **cung dư xuôi** từ u sang v với residual>0. Vì u tới được từ s, suy ra v cũng tới được từ s, mâu thuẫn v∈T.
+If `c(e)-f(e)>0`, there is a **forward residual arc** from u to v with residual>0. Since u is reachable from s, v is also reachable from s, contradicting v∈T.
 
-Do đó:
+Therefore:
 
 `c(e)−f(e)=0` ⇒ **`f(e)=c(e)`**.
 
-Tức mọi cạnh gốc đi qua lát cắt **từ S sang T đã bão hòa**. Điều này đúng cả khi c(e)=0, vì f(e)=0.
+That is, every original edge crossing the cut **from S to T is saturated**. This holds even when c(e)=0, because f(e)=0.
 
-### 5.3. Không có luồng dương trên cạnh gốc đi T→S
+### 5.3. No Positive Flow on Original Edges Going T→S
 
-Xét cạnh gốc e=(u→v) với `u∈T`, `v∈S`.
+Consider an original edge e=(u→v) with `u∈T`, `v∈S`.
 
-Nếu `f(e)>0`, trong mạng dư tồn tại cung **ngược** `v→u` có dung lượng dư f(e)>0. Vì v∈S, suy ra u cũng tới được từ s; mâu thuẫn u∈T.
+If `f(e)>0`, the residual network contains **reverse** arc `v→u` with residual capacity f(e)>0. Since v∈S, u would also be reachable from s; contradicting u∈T.
 
-Do đó:
+Therefore:
 
 `f(e)=0`
 
-với mọi cạnh gốc đi từ T về S.
+for every original edge going from T back to S.
 
-### 5.4. Suy ra đẳng thức max-flow min-cut
+### 5.4. Deducing the Max-Flow Min-Cut Equality
 
-Từ bảo toàn luồng:
+From flow conservation:
 
 `|f| = f(S,T)−f(T,S)`.
 
-Vì mọi cạnh S→T bão hòa, `f(S,T)=c(S,T)`; vì mọi cạnh T→S có f=0:
+Since every S→T edge is saturated, `f(S,T)=c(S,T)`; since every T→S edge has f=0:
 
 `|f| = c(S,T)−0 = c(S,T)`.
 
-Mặt khác, mọi luồng hợp lệ ≤ dung lượng **mọi** cut. Vậy luồng f đạt cận trên của một cut và cut này đạt cận dưới của mọi cut:
+On the other hand, every feasible flow ≤ capacity of **every** cut. Thus flow f attains a cut's upper bound and this cut attains the lower bound across all cuts:
 
 **`maxFlow(s,t) = minCutCapacity(s,t)`**.
 
-Kết luận: chính lát cắt `(S,T)` thu được từ **tính tới được trong mạng dư** là một **min-cut**, không chỉ là một cut bất kỳ.
+Conclusion: the cut `(S,T)` obtained from **reachability in the residual network** is specifically a **min-cut**, not just an arbitrary cut.
 
-### 5.5. Chứng nhận dễ kiểm chứng
+### 5.5. Easy-to-Verify Certificate
 
-Để kiểm chứng kết quả độc lập, chỉ cần:
+To verify a result independently, simply check:
 
-- f hợp lệ: không vượt dung lượng và bảo toàn tại các đỉnh trung gian.
-- S chứa s, không chứa t.
-- Mọi cạnh gốc S→T bão hòa.
-- Mọi cạnh gốc T→S có luồng 0.
-- Tổng capacity của S→T bằng giá trị f.
+- f is valid: within capacities and conserved at intermediate vertices.
+- S contains s, excludes t.
+- Every original S→T edge is saturated.
+- Every original T→S edge has flow 0.
+- Sum of S→T capacities equals the value of f.
 
-Những điều kiện trên là một **chứng chỉ tối ưu** mà không cần tin vào hành vi nội bộ của thuật toán đã tạo f.
+These conditions form an **optimality certificate** without trusting the internal behavior of the algorithm that produced f.
 
-## 6. Ví dụ có cạnh song song, self-loop và cạnh ngược chiều
+## 6. Example with Parallel Edges, Self-Loops, and Opposing Edges
 
-Xét mạng **có hướng** 6 đỉnh, `s=0`, `t=5`. Mỗi cạnh là một dòng input có ID.
+Consider a **directed** 6-vertex network, `s=0`, `t=5`. Each edge is an input row with an ID.
 
-| ID | Cạnh gốc | Capacity | Ý nghĩa |
+| ID | Original edge | Capacity | Role |
 |---:|---|---:|---|
-| 0 | 0→1 | 8 | Cạnh song song số 1 |
-| 1 | 0→1 | 2 | Cạnh song song số 2 |
-| 2 | 0→2 | 10 | Đường sang nhánh 2 |
-| 3 | 1→2 | 2 | Cạnh hướng **T→S** theo min-cut cuối |
-| 4 | 1→3 | 4 | Nhánh giữa |
-| 5 | 1→4 | 8 | Nhánh giữa |
-| 6 | 2→4 | 9 | Cạnh qua cut |
-| 7 | 4→3 | 6 | Chuyển nhánh |
-| 8 | 3→5 | 10 | Đi vào đích |
-| 9 | 4→5 | 10 | Đi vào đích |
-| 10 | 2→2 | 7 | Self-loop, không giúp truyền luồng s–t |
-| 11 | 3→4 | 0 | Cạnh gốc dung lượng 0 |
+| 0 | 0→1 | 8 | Parallel edge #1 |
+| 1 | 0→1 | 2 | Parallel edge #2 |
+| 2 | 0→2 | 10 | Route to branch 2 |
+| 3 | 1→2 | 2 | Edge oriented **T→S** in final min-cut |
+| 4 | 1→3 | 4 | Middle branch |
+| 5 | 1→4 | 8 | Middle branch |
+| 6 | 2→4 | 9 | Edge crossing cut |
+| 7 | 4→3 | 6 | Cross-branch |
+| 8 | 3→5 | 10 | Entering sink |
+| 9 | 4→5 | 10 | Entering sink |
+| 10 | 2→2 | 7 | Self-loop, does not help s–t flow |
+| 11 | 3→4 | 0 | Zero-capacity original edge |
 
-Một max-flow hợp lệ có giá trị **19**, ví dụ các luồng trên cạnh gốc ID 0..9 lần lượt:
+A valid max-flow of value **19**, for instance flows on original edges ID 0..9 respectively:
 
 `[8,2,9,0,4,6,9,5,9,10]`.
 
-Kiểm bảo toàn:
+Conservation check:
 
-- Tại đỉnh 1: vào 8+2=10; ra 0+4+6=10.
-- Tại đỉnh 2: vào 9+0=9; ra 9.
-- Tại đỉnh 3: vào 4+5=9; ra 9.
-- Tại đỉnh 4: vào 6+9=15; ra 5+10=15.
-- Đích 5 nhận 9+10=19.
+- At vertex 1: in 8+2=10; out 0+4+6=10.
+- At vertex 2: in 9+0=9; out 9.
+- At vertex 3: in 4+5=9; out 9.
+- At vertex 4: in 6+9=15; out 5+10=15.
+- Sink 5 receives 9+10=19.
 
-Cạnh 0→2 vẫn còn dung lượng dư xuôi `10−9=1`, nên s còn tới được đỉnh 2. Nhưng các cạnh `0→1` (cả ID 0 và 1) và `2→4` đều bão hòa, nên không thể thoát từ `{0,2}` sang các đỉnh còn lại qua cung dư dương.
+Edge 0→2 still has forward residual `10−9=1`, so s still reaches vertex 2. Yet edges `0→1` (both IDs 0 and 1) and `2→4` are all saturated, so nothing can escape `{0,2}` to the remaining vertices via positive residual arcs.
 
-### 6.1. Phân hoạch sau BFS trên mạng dư
+### 6.1. Partition After Residual BFS
 
 `S={0,2}`.
 
 `T={1,3,4,5}`.
 
-Các cạnh gốc **S→T**:
+Original **S→T** edges:
 
 ```text
-ID 0: 0→1, capacity 8,  flow 8, residual xuôi 0
-ID 1: 0→1, capacity 2,  flow 2, residual xuôi 0
-ID 6: 2→4, capacity 9,  flow 9, residual xuôi 0
+ID 0: 0→1, capacity 8,  flow 8, forward residual 0
+ID 1: 0→1, capacity 2,  flow 2, forward residual 0
+ID 6: 2→4, capacity 9,  flow 9, forward residual 0
 ```
 
-Dung lượng cắt:
+Cut capacity:
 
 `8+2+9 = 19`.
 
-Cạnh gốc **1→2** có capacity 2 và nằm theo hướng **T→S**; nó **không** được tính vào c(S,T). Ở max-flow minh họa, f(1→2)=0, đúng điều kiện chứng nhận. Self-loop 2→2 nằm hoàn toàn trong S; cạnh 3→4 dung lượng 0 nằm trong T; cả hai không góp dung lượng cut.
+Original edge **1→2** has capacity 2 and runs in direction **T→S**; it is **not** counted in c(S,T). In the illustrated max-flow, f(1→2)=0, matching the certificate condition. Self-loop 2→2 lies completely inside S; capacity-0 edge 3→4 lies inside T; neither contributes cut capacity.
 
-### 6.2. Đối chiếu với giá trị max-flow
+### 6.2. Comparing with the Max-Flow Value
 
-Thuật toán tìm max-flow cho `|f|=19`. Cut được khôi phục có capacity 19:
+The max-flow solver gives `|f|=19`. The recovered cut has capacity 19:
 
 `|f| = c(S,T) = 19`.
 
-Bởi vì không luồng nào lớn hơn dung lượng một cut, đây là min-cut và 19 là max-flow. Có thể kiểm tra bằng vét cạn các phân hoạch s–t: với ví dụ này có **đúng một min-cut**, phía nguồn là `{0,2}`.
+Since no flow exceeds the capacity of any cut, this is a min-cut and 19 is max-flow. Exhaustive enumeration of s–t partitions confirms this example has **a unique min-cut**, with source side `{0,2}`.
 
-## 7. Java 17 — Dinic + khôi phục S/T và danh sách cạnh gốc qua cut
+## 7. Java 17 — Dinic + Recovering S/T and Original Cut-Edge List
 
-Đây là chương trình **độc lập**. Nó:
+This is a **standalone** program. It:
 
-- Dùng Dinic tìm max-flow trong một mạng có hướng.
-- Lưu đúng từng **cạnh gốc và ID**, kể cả cạnh song song.
-- Định nghĩa hai cung dư có `reverseIndex` riêng cho mỗi cạnh gốc.
-- Với self-loop, **giữ trong danh sách input gốc nhưng không thêm cung vào mạng dư**, vì vòng tự thân không giúp s–t flow/cut.
-- Sau max-flow, BFS trên các cung dư `residual>0` để lấy S.
-- Duyệt cạnh gốc S→T để cộng **capacity gốc**, kiểm tất cả bão hòa, đồng thời kiểm tổng luồng trên cạnh gốc T→S bằng 0.
-- Không nhập nhằng giữa cung dư ngược và cạnh gốc ngược chiều.
+- Uses Dinic to find max-flow in a directed network.
+- Preserves every **original edge and ID**, including parallel edges.
+- Defines two residual arcs with dedicated `reverseIndex` for each original edge.
+- For self-loops, **keeps them in the original input list yet omits adding arcs to the residual network**, because self-loops never contribute to s–t flow/cut.
+- After max-flow, runs BFS over `residual>0` arcs to obtain S.
+- Scans S→T original edges to sum **original capacities**, verifies all are saturated, and checks that total flow on T→S original edges is 0.
+- Never conflates reverse residual arcs with opposing original edges.
 
-Lưu thành **ResidualMinCutDinicDemo.java**:
+Save as **ResidualMinCutDinicDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -364,12 +364,12 @@ public class ResidualMinCutDinicDemo {
 
             int id = originals.size();
             if (from == to) {
-                // Self-loop không giúp truyền luồng s-t hoặc tạo cut.
+                // Self-loops cannot help s-t flow or cross any cut.
                 originals.add(new Original(id, from, to, capacity, null));
                 return;
             }
 
-            // Hai chỉ số rev độc lập, kể cả khi input có cạnh song song.
+            // Two independent rev indices, even when parallel edges exist.
             Arc forward = new Arc(to, graph.get(to).size(), capacity);
             Arc backward = new Arc(from, graph.get(from).size(), 0L);
             graph.get(from).add(forward);
@@ -491,7 +491,7 @@ public class ResidualMinCutDinicDemo {
 
             for (Original edge : originals) {
                 if (edge.from() == edge.to()) {
-                    continue; // Không cắt qua phân hoạch.
+                    continue; // Does not cross any partition.
                 }
 
                 long flow = Math.subtractExact(
@@ -523,9 +523,9 @@ public class ResidualMinCutDinicDemo {
 
     static void sample(Network net) {
         net.add(0, 1, 8);   // ID 0
-        net.add(0, 1, 2);   // ID 1, cạnh song song
+        net.add(0, 1, 2);   // ID 1, parallel edge
         net.add(0, 2, 10);  // ID 2
-        net.add(1, 2, 2);   // ID 3, hướng T->S của cut sau cùng
+        net.add(1, 2, 2);   // ID 3, T->S direction in final cut
         net.add(1, 3, 4);   // ID 4
         net.add(1, 4, 8);   // ID 5
         net.add(2, 4, 9);   // ID 6
@@ -577,7 +577,7 @@ public class ResidualMinCutDinicDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 ResidualMinCutDinicDemo.java
@@ -601,44 +601,44 @@ No-path S: [0, 1]
 No-path cut capacity: 0
 ```
 
-### 7.1. Cấu trúc `reverseIndex` phải chính xác
+### 7.1. The `reverseIndex` Structure Must Be Exact
 
-Giả sử một cung xuôi f được thêm vào adjacency[u] và cung ngược b vào adjacency[v]. Cung f cần lưu chỉ số b **trong adjacency[v]**; cung b cần lưu chỉ số f **trong adjacency[u]**.
+Suppose forward arc f is added to `adjacency[u]` and reverse arc b to `adjacency[v]`. Arc f must store b's index **inside `adjacency[v]`**; arc b must store f's index **inside `adjacency[u]`**.
 
-Khi augment `pushed`, cập nhật:
+When augmenting by `pushed`, update:
 
 ```text
 f.residual -= pushed
 b.residual += pushed
 ```
 
-Nếu có cạnh song song hoặc hai cạnh gốc ngược chiều, **không** tìm cung đảo chỉ bằng cặp `(to,from)` vì có thể có nhiều cung cùng hai đầu. Dùng cặp chỉ số/bản tham chiếu được tạo khi thêm cạnh.
+If there are parallel edges or two opposing original edges, **never** locate the opposite arc solely by `(to,from)` since multiple arcs can share endpoints. Use the paired indices/references recorded when adding the edge.
 
-### 7.2. Tại sao self-loop được xử lý riêng?
+### 7.2. Why Are Self-Loops Handled Separately?
 
-Vòng `(u,u)` không giúp truyền s→t và cũng **không thể vượt qua một cut** vì u không thể thuộc cả S và T. Bỏ nó khỏi mạng dư không thay đổi giá trị max-flow/min-cut. Chương trình vẫn giữ bản ghi gốc để bảo toàn ID đầu vào.
+A loop `(u,u)` cannot transmit s→t flow and also **cannot cross a cut** since u cannot belong to both S and T. Omitting it from the residual network does not change the max-flow/min-cut value. The program still keeps an original record to preserve input IDs.
 
-Nếu muốn thật sự lưu self-loop trong residual graph, phải cài chính xác chỉ số đảo **ngay trong cùng adjacency[u]**; nhiều đoạn code thêm cung kiểu thông thường khi `from==to` bị trỏ `reverseIndex` sai.
+If you actually want to store self-loops in the residual graph, compute reverse indices **within the same `adjacency[u]`** carefully; standard insertion code easily miscomputes `reverseIndex` when `from==to`.
 
-### 7.3. Tại sao cut capacity tính từ danh sách cạnh gốc?
+### 7.3. Why Is Cut Capacity Summed from the Original Edge List?
 
-Sau max-flow, những cung dư S→T có residual 0. Nếu cộng chúng, ta sẽ thu 0 chứ **không phải** dung lượng min-cut.
+After max-flow, S→T residual arcs have residual 0. Summing them would yield 0 rather than the **min-cut capacity**.
 
-Ta phải lấy **capacity gốc** của mỗi cạnh S→T. Mạng dư dùng để tìm **phân hoạch**, không dùng residual như trọng số cut.
+We must sum the **original capacity** of each S→T edge. The residual network determines the **partition**, not the cut weights.
 
-### 7.4. Có cần gọi `maxFlow` trước không?
+### 7.4. Must `maxFlow` Be Called First?
 
-**Có.** `recoverCut` chỉ cung cấp chứng nhận min-cut đúng sau khi luồng đã cực đại. Code kiểm điều kiện t không reachable; tuy nhiên muốn tin kết quả toán học, mạng dư vẫn phải được duy trì đúng từ **một luồng hợp lệ** và mọi bước cập nhật phải theo luật residual.
+**Yes.** `recoverCut` provides a valid min-cut certificate only after flow is maximum. The code verifies t is unreachable; however, to trust the mathematical result, the residual network must still have been maintained properly from a **valid flow** with every update obeying residual rules.
 
-### 7.5. Độ phức tạp Dinic
+### 7.5. Dinic Complexity
 
-Với mạng luồng tổng quát, Dinic có cận worst-case **`O(V²E)`**; bộ nhớ residual/adjacency **`O(V+E)`**. Hàm `send` dùng đệ quy có thể tràn ngăn xếp Java với đường rất dài; khi V cực lớn, cân nhắc DFS dạng stack tường minh.
+For general flow networks, Dinic has a worst-case bound of **`O(V²E)`**; residual/adjacency memory is **`O(V+E)`**. Recursive `send` can overflow the Java stack on very long paths; when V is huge, consider iterative DFS with an explicit stack.
 
-Bước **`recoverCut` riêng** chỉ có `O(V+E)` thời gian sau khi max-flow xong.
+The **`recoverCut` step alone** takes only `O(V+E)` time after max-flow finishes.
 
-## 8. Cạnh dư ngược có thể quyết định tìm đúng max-flow
+## 8. Reverse Residual Arcs Can Decide Whether Max-Flow Is Found Correctly
 
-Một lỗi cơ bản là chỉ tăng dọc cạnh xuôi, không cho phép đi ngược trên cạnh đã có luồng. Xét mạng nhỏ 6 đỉnh:
+A basic bug is augmenting only along forward arcs, disallowing backward traversal on edges already carrying flow. Consider a small 6-vertex network:
 
 ```text
 s=0, t=5
@@ -652,32 +652,32 @@ s=0, t=5
 4→5:1
 ```
 
-Nếu đường tăng đầu tiên là:
+If the first augmenting path is:
 
-`0→1→3→5`, đẩy 1 đơn vị.
+`0→1→3→5`, pushing 1 unit.
 
-Sau đó đường xuôi tự nhiên `0→2→3→5` bị chặn vì `3→5` đã đầy. Nếu không có cung dư ngược, một thuật toán sai có thể kết luận luồng tối đa chỉ bằng 1.
+Then the natural forward path `0→2→3→5` is blocked because `3→5` is full. Without reverse residual arcs, a buggy algorithm might conclude max flow is only 1.
 
-Nhưng mạng dư có **cung ngược `3→1` dung lượng 1** từ luồng trên `1→3`. Vì vậy có đường tăng thứ hai:
+Yet the residual network contains **reverse arc `3→1` of capacity 1** from flow on `1→3`. Hence a second augmenting path exists:
 
 `0→2→3→1→4→5`.
 
-Bước `3→1` **hủy** luồng cũ trên cạnh `1→3`; cuối cùng luồng được bố trí:
+Step `3→1` **cancels** the old flow on edge `1→3`; ultimately the flow is arranged as:
 
 ```text
 0→1→4→5 : 1
 0→2→3→5 : 1
 ```
 
-Giá trị max-flow thành **2**. Sau đó s không còn cung dư đi ra với residual>0, nên `S={0}` và cut capacity bằng `1+1=2`.
+Max-flow becomes **2**. Afterward, s has no outgoing residual arc with `residual>0`, so `S={0}` and cut capacity equals `1+1=2`.
 
-**Bài học:** cung ngược không phải lỗi cần xóa; nó là cơ chế đảm bảo một đường tăng đã chọn trước **không khóa cứng** nghiệm tối ưu.
+**Lesson:** reverse arcs are not a flaw to delete; they are the mechanism ensuring an earlier augmenting path **cannot lock out** the optimal solution.
 
-## 9. Java 17 — Edmonds–Karp và in đường tăng có cung dư ngược
+## 9. Java 17 — Edmonds–Karp Printing an Augmenting Path with a Reverse Residual Arc
 
-Chương trình thứ hai độc lập với Dinic, dùng BFS để tìm **đường tăng ngắn nhất theo số cung** trên residual graph.
+A second program independent of Dinic, using BFS to find **shortest augmenting paths by arc count** on the residual graph.
 
-Lưu thành **ResidualReverseAugmentDemo.java**:
+Save as **ResidualReverseAugmentDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -797,7 +797,6 @@ public class ResidualReverseAugmentDemo {
                         + String.join(", ", steps)
                         + " | delta=" + delta);
             }
-
             return total;
         }
 
@@ -861,7 +860,7 @@ public class ResidualReverseAugmentDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 ResidualReverseAugmentDemo.java
@@ -879,23 +878,23 @@ Residual S: [0]
 Cut capacity: 2
 ```
 
-### 9.1. Vì sao `Final flow on 1->3: 0`?
+### 9.1. Why Is `Final flow on 1->3: 0`?
 
-Ban đầu đường tăng thứ nhất đẩy 1 trên 1→3. Đường tăng thứ hai sử dụng **cung dư ngược** 3→1, làm giảm luồng trên cạnh gốc 1→3 từ 1 xuống **0**. Luồng mới chuyển qua cạnh 1→4 để đến t. Nếu mã in flow trên cạnh 1→3 vẫn là 1, phần cập nhật reverse residual đã bị sai.
+Initially the first augmenting path pushes 1 on 1→3. The second augmenting path uses **reverse residual arc** 3→1, reducing flow on original edge 1→3 from 1 down to **0**. The new flow shifts through edge 1→4 to reach t. If the code still printed flow 1 on edge 1→3, the reverse-residual update would be broken.
 
-### 9.2. Edmonds–Karp có đảm bảo kết thúc không?
+### 9.2. Does Edmonds–Karp Guarantee Termination?
 
-Có. Edmonds–Karp chọn đường tăng bằng **BFS trên residual graph** và có độ phức tạp worst-case `O(VE²)` với E là số cạnh gốc (bỏ qua hằng số do cặp cung dư). Nó kết thúc với max-flow cho dung lượng không âm; trình tự đường tăng có thể khác nếu đổi thứ tự adjacency, nhưng **giá trị max-flow và capacity min-cut không đổi**.
+Yes. Edmonds–Karp picks augmenting paths via **BFS on the residual graph** and has worst-case complexity `O(VE²)` where E is the number of original edges (ignoring constant factors from residual pairs). It terminates with max-flow for nonnegative capacities; the sequence of augmenting paths can vary if adjacency order changes, yet **max-flow value and min-cut capacity stay unchanged**.
 
-### 9.3. Không được xóa các cung dư ngược “để đồ thị nhìn gọn”
+### 9.3. Do Not Delete Reverse Residual Arcs “To Keep the Graph Clean”
 
-Nếu xóa chúng trước khi tính S, ta đang duyệt trên một đồ thị **không còn là residual graph đúng**. S có thể khác và chứng minh min-cut không áp dụng. Chỉ được bỏ cung có **residual=0**, bất kể là xuôi hay ngược; cung ngược residual>0 vẫn phải giữ.
+If you delete them before computing S, you traverse a graph **that is no longer the true residual graph**. S could change and the min-cut proof would fail. Omit only arcs with **residual=0**, whether forward or reverse; reverse arcs with `residual>0` must be kept.
 
-## 10. Có thể có nhiều lát cắt nhỏ nhất không?
+## 10. Can Multiple Minimum Cuts Exist?
 
-**Có.** Thuật toán BFS từ s trong mạng dư sau max-flow trả **một** min-cut, chứ không nhất thiết liệt kê toàn bộ min-cut.
+**Yes.** BFS from s in the residual network after max-flow returns **one** min-cut, not necessarily enumerating all min-cuts.
 
-Ví dụ hình thoi:
+Diamond example:
 
 ```text
 s=0
@@ -906,70 +905,70 @@ s=0
 t=3
 ```
 
-Max-flow bằng 2. Có **bốn** phân hoạch min-cut cùng capacity 2:
+Max-flow equals 2. There are **four** min-cut partitions all with capacity 2:
 
 - `S={0}`.
 - `S={0,1}`.
 - `S={0,2}`.
 - `S={0,1,2}`.
 
-Với một max-flow bão hòa cả bốn cạnh, BFS dư từ s chỉ tới `S={0}`. Đó là **một cut hợp lệ và tối ưu**, nhưng không phải cut duy nhất.
+With a max-flow saturating all four edges, residual BFS from s reaches only `S={0}`. That is **a valid and optimal cut**, yet not the unique cut.
 
-### 10.1. S nhỏ nhất theo bao hàm
+### 10.1. Inclusion-Wise Minimum S
 
-Một tính chất sâu hơn: sau khi có max-flow, đặt:
+A deeper property: after obtaining a max-flow, define:
 
-`S_min = {v : s còn tới được v trong residual graph}`.
+`S_min = {v : s can still reach v in the residual graph}`.
 
-Trong **mọi min-cut** `(A,V\A)`, đều có `S_min ⊆ A`. Nói cách khác, S_min là **phía nguồn nhỏ nhất theo quan hệ bao hàm** trong số các min-cut.
+In **every min-cut** `(A,V\A)`, we have `S_min ⊆ A`. In other words, `S_min` is the **inclusion-wise smallest source side** among all min-cuts.
 
-Lý do: nếu cut A tối ưu, **không có cung dư dương đi từ A sang V\A**. Bắt đầu ở s∈A, mọi đường trong residual phải ở lại A. Vì vậy mọi đỉnh reachable từ s thuộc A.
+Reason: if cut A is optimal, **no positive residual arc crosses from A to V\A**. Starting at s∈A, every residual path must stay inside A. Hence every vertex reachable from s belongs to A.
 
-### 10.2. S lớn nhất theo bao hàm
+### 10.2. Inclusion-Wise Maximum S
 
-Đặt:
+Define:
 
-`R_t = {v : trong residual graph có đường từ v tới t}`.
+`R_t = {v : there is a path from v to t in the residual graph}`.
 
-Tính R_t bằng BFS/DFS **từ t trên đồ thị dư đảo chiều** (chỉ các cung dư dương).
+Compute `R_t` via BFS/DFS **from t on the reversed residual graph** (over positive residual arcs only).
 
-Với mọi min-cut, `R_t` phải thuộc **phía T**, vì nếu một đỉnh thuộc S có đường dư tới t∈T thì sẽ tồn tại cung dư đi qua cut. Suy ra:
+In every min-cut, `R_t` must belong to the **T side**, because if a vertex in S had a residual path to t∈T, a residual arc would cross the cut. Thus:
 
 `S_max = V \ R_t`
 
-là **phía nguồn lớn nhất theo bao hàm** của các min-cut. Nó cũng là một min-cut vì không có cung dư dương từ S_max sang R_t.
+is the **inclusion-wise largest source side** among min-cuts. It is also a min-cut since no positive residual arc goes from `S_max` to `R_t`.
 
-### 10.3. Kiểm tính duy nhất của phân hoạch min-cut
+### 10.3. Checking Uniqueness of the Min-Cut Partition
 
-Nếu:
+If:
 
 `S_min == S_max`
 
-thì mọi min-cut có cùng phía nguồn ⇒ phân hoạch min-cut **duy nhất**. Nếu hai tập khác nhau thì tồn tại ít nhất hai min-cut.
+then every min-cut has the exact same source side ⇒ the min-cut partition is **unique**. If the two sets differ, at least two min-cuts exist.
 
-**Lưu ý:** phân hoạch min-cut duy nhất không đồng nghĩa luồng cực đại duy nhất. Có thể có nhiều cách phân phối luồng đạt cùng giá trị; không được suy ra uniqueness của flow từ uniqueness của cut.
+**Note:** a unique min-cut partition does not imply the maximum flow is unique. Multiple flow assignments can achieve the same value; never infer uniqueness of flow from uniqueness of cut.
 
-## 11. Oracle độc lập: duyệt mọi phân hoạch s–t khi V nhỏ
+## 11. Independent Oracle: Enumerating All s–t Partitions for Small V
 
-Để kiểm tra max-flow/min-cut trên mạng rất nhỏ, có thể **vét cạn tất cả tập S** thỏa `s∈S`, `t∉S`.
+To test max-flow/min-cut on very small networks, **brute-force all sets S** satisfying `s∈S`, `t∉S`.
 
-Với V đỉnh, có `2^(V−2)` phân hoạch như vậy (nếu s,t khác nhau). Mỗi phân hoạch tính:
+With V vertices, there are `2^(V−2)` such partitions (when s,t are distinct). Each partition computes:
 
-`sum capacity(e)` với mọi cạnh **gốc** từ S sang ngoài S.
+`sum capacity(e)` over all **original** edges from S out of S.
 
-Giữ capacity nhỏ nhất và đếm số tập S đạt capacity đó. Cách này **không chạy max-flow và không dùng mạng dư**, nên rất hữu ích làm **oracle độc lập**.
+Track the minimum capacity and count how many sets S achieve it. This method **neither runs max-flow nor uses the residual network**, making it very useful as an **independent oracle**.
 
-Trên ví dụ sáu đỉnh phần 6, brute-force cho:
+On the six-vertex example in Section 6, brute-force gives:
 
 - Minimum cut capacity: **19**.
-- Số phân hoạch min-cut: **1**.
-- Phía nguồn duy nhất: **`[0,2]`**.
+- Number of min-cut partitions: **1**.
+- Unique source side: **`[0,2]`**.
 
-Trên hình thoi, brute-force cho capacity 2, **4 min-cut**.
+On the diamond, brute-force gives capacity 2, **4 min-cuts**.
 
-### 11.1. Java 17 — liệt kê min-cut bằng bitmask
+### 11.1. Java 17 — Enumerating Min-Cuts with a Bitmask
 
-Lưu thành **MinCutBruteForceOracleDemo.java**:
+Save as **MinCutBruteForceOracleDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -1069,7 +1068,7 @@ public class MinCutBruteForceOracleDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 MinCutBruteForceOracleDemo.java
@@ -1087,408 +1086,408 @@ Diamond min-cut count: 4
 Diamond min-cut source sets: [[0], [0, 1], [0, 2], [0, 1, 2]]
 ```
 
-### 11.2. Độ phức tạp của brute force
+### 11.2. Complexity of Brute Force
 
-Có `2^(V−2)` phân hoạch hợp lệ; mỗi phân hoạch quét E cạnh gốc, nên thời gian `O(2^V E)`. Code còn lưu **tất cả tập S tối ưu**, tốn thêm bộ nhớ theo số nghiệm `O(numberOfMinCuts*V)`.
+There are `2^(V−2)` valid partitions; each partition scans E original edges, giving `O(2^V E)` time. The code also stores **all optimal sets S**, using extra memory proportional to the solution count `O(numberOfMinCuts*V)`.
 
-Giới hạn n<=18 để demo không vô tình thử lượng quá lớn. Với V lớn, dùng max-flow + reachability `O(V+E)` sau khi có luồng, **không** liệt kê mọi cut bằng bitmask.
+The limit `n<=18` keeps the demo from accidentally running too long. For large V, use max-flow + `O(V+E)` reachability afterward, **never** bitmask enumeration of every cut.
 
-## 12. Sự khác biệt giữa cut và residual cut
+## 12. Difference Between a Cut and a Residual Cut
 
-Một lỗi thuật ngữ dễ gặp:
+A common terminology confusion:
 
-- **Một cut** là **phân hoạch đỉnh** `(S,T)`.
-- **Các cạnh qua cut** là các cạnh **gốc S→T**.
-- **Dung lượng cut** là tổng capacity **gốc** trên những cạnh đó.
-- **Tập S được khám phá trên residual graph** là cách ta **tìm một min-cut** sau max-flow, không có nghĩa cut có thể được đo bằng tổng residual.
-- **Cung ngược dư** là đối tượng thuật toán; nó không tự động trở thành cạnh gốc qua cut.
+- **A cut** is a **vertex partition** `(S,T)`.
+- **Cut edges** are **original S→T** edges.
+- **Cut capacity** is the sum of **original** capacities on those edges.
+- **Set S discovered on the residual graph** is how we **find a min-cut** after max-flow; it does not mean the cut is measured by summing residuals.
+- **Reverse residual arcs** are algorithmic objects; they never automatically become original edges crossing the cut.
 
-Nếu cạnh gốc `(u,v)` đã bão hòa nhưng u,v **cùng thuộc S**, nó không nằm trong cut. Nếu cạnh `u→v` bão hòa và u∈S, v∈T, nó nằm trong cut. Điều kiện **phân hoạch** mới quyết định membership, còn bão hòa là **hệ quả** của cut tối ưu.
+If an original edge `(u,v)` is saturated yet u,v **both lie in S**, it is not in the cut. If `u→v` is saturated and u∈S, v∈T, it is in the cut. The **partition** condition determines cut membership, while saturation is a **consequence** of optimality.
 
-### 12.1. Có thể chỉ nhìn cạnh bão hòa để tìm min-cut?
+### 12.1. Can You Find a Min-Cut Just by Looking at Saturated Edges?
 
-**Không.** Rất nhiều cạnh có thể bão hòa trong luồng tối ưu mà **không** nằm trên lát cắt khôi phục được.
+**No.** Many edges may be saturated in an optimal flow without lying on the recovered cut.
 
-Thuật toán đúng bắt đầu bằng việc BFS/DFS từ s trên residual graph; sau đó lọc cạnh gốc theo vị trí hai đầu. Chọn “cạnh nào residual0” rồi cộng tất cả capacity có thể cho số lớn hơn min-cut.
+The right algorithm starts with BFS/DFS from s on the residual graph; then filters original edges by endpoint sides. Picking “every edge with residual 0” and summing all their capacities can yield a total larger than min-cut.
 
-### 12.2. Có thể dùng đồ thị gốc để tìm S?
+### 12.2. Can You Use the Original Graph to Find S?
 
-**Không.** Đồ thị gốc có những cạnh đã bão hòa, vẫn tồn tại về mặt cấu trúc nhưng **không còn dung lượng dư**. BFS trên cạnh gốc sẽ đi qua những cạnh không còn cho phép tăng luồng, làm S bị mở rộng sai.
+**No.** The original graph contains saturated edges that still exist structurally yet have **no remaining residual capacity**. BFS on original edges would cross edges that no longer allow augmenting flow, expanding S erroneously.
 
-### 12.3. Có thể dùng đồ thị chỉ có cung dư xuôi?
+### 12.3. Can You Use Only Forward Residual Arcs?
 
-**Không.** Cung dư ngược có thể có residual>0; bỏ chúng sẽ làm sai tính tới được. Quy tắc là xét **mọi cung dư còn dung lượng dương**: xuôi, ngược, kể cả các cung phát sinh do cạnh gốc ngược chiều.
+**No.** Reverse residual arcs can have residual>0; omitting them breaks reachability. The rule is to consider **all residual arcs with positive capacity**: forward, reverse, including arcs spawned by opposing original edges.
 
-## 13. Trường hợp biên cần xử lý rõ
+## 13. Edge Cases Requiring Explicit Handling
 
-| Trường hợp | Kết quả/điều kiện đúng |
+| Case | Correct Result / Condition |
 |---|---|
-| Không có đường có residual>0 từ s tới t ngay từ đầu | Max-flow 0; cut capacity 0, S là phần reachable từ s qua cung dư dương |
-| Cạnh gốc capacity 0 | Không truyền luồng; có thể xuất hiện qua cut với đóng góp 0 |
-| Hai cạnh song song S→T | **Cộng cả hai** capacity; giữ ID nếu cần in |
-| Cạnh gốc T→S | **Không cộng** capacity vào c(S,T) |
-| Cạnh gốc nội bộ S hoặc T | Không thuộc cut |
-| Self-loop u→u | Không vượt cut, không có tác dụng cho s–t flow |
-| Mạng không có cạnh | S thường chỉ có s; cut capacity 0 |
-| Mọi cạnh ra s bão hòa | Thường S chỉ gồm s, nhưng phải **BFS để xác nhận**, không đoán |
-| Mạng có các cạnh gốc ngược hướng | Mỗi cạnh gốc phải có **cặp cung dư riêng** |
-| Có chu trình trong residual graph | BFS visited tránh lặp vô hạn |
-| Luồng chưa cực đại | t vẫn có thể reachable; không gọi cut hiện tại là min-cut |
-| Trọng số âm được nhập làm capacity | **Không hợp lệ** với định nghĩa max-flow chuẩn |
-| Tổng capacity/flow vượt long | Dùng phép cộng checked hoặc `BigInteger`/kiểu lớn hơn |
-| s==t | Bài s–t max-flow/min-cut chuẩn yêu cầu **hai terminal khác nhau** |
-| Nhiều min-cut bằng nhau | BFS dư trả **một** min-cut; không mặc nhiên là duy nhất |
-| Cần đếm số min-cut | Bài nâng cao, không thể chỉ lấy kích thước S; brute force chỉ dùng cho V nhỏ |
-| Đồ thị vô hướng | Phải mô hình hóa dung lượng cẩn thận, thường bằng hai cạnh có hướng và tính **chỉ cạnh gốc S→T** |
-| Nhiều nguồn/đích | Dùng siêu nguồn/siêu đích và kiểm ý nghĩa các cạnh nhân tạo |
+| No path with residual>0 from s to t initially | Max-flow 0; cut capacity 0, S is reachable part from s via positive residual arcs |
+| Original edge with capacity 0 | Carries no flow; may appear crossing the cut contributing 0 |
+| Two parallel edges S→T | **Add both** capacities; preserve IDs if printing is needed |
+| Original edge T→S | **Do not add** capacity into c(S,T) |
+| Original edge internal to S or T | Not part of the cut |
+| Self-loop u→u | Crosses no cut, has no effect on s–t flow |
+| Graph with no edges | S usually contains only s; cut capacity 0 |
+| All edges leaving s saturated | Usually S is just `{s}`, yet **run BFS to verify**, do not guess |
+| Network with opposing original edges | Each original edge must have its **own residual pair** |
+| Cycles in the residual graph | BFS `visited` prevents infinite loops |
+| Flow not yet maximum | t may still be reachable; do not call current cut a min-cut |
+| Negative weight passed as capacity | **Invalid** under standard max-flow definition |
+| Total capacity/flow exceeds `long` | Use checked addition or `BigInteger`/wider type |
+| s==t | Standard s–t max-flow/min-cut requires **two distinct terminals** |
+| Multiple tied min-cuts | Residual BFS returns **one** min-cut; do not assume uniqueness |
+| Need to count all min-cuts | Advanced problem, cannot just use size of S; brute force only for small V |
+| Undirected graph | Model capacity carefully, usually two directed edges counting **only original S→T** |
+| Multiple sources/sinks | Use super-source/super-sink and check semantics of synthetic arcs |
 
-### 13.1. Nguồn không tới được đích
+### 13.1. Source Cannot Reach Sink
 
-Nếu mạng có cạnh 0→1 capacity 5, 1→2 capacity 0, 2→3 capacity 7, chọn s=0, t=3:
+If a network has edges 0→1 capacity 5, 1→2 capacity 0, 2→3 capacity 7, with s=0, t=3:
 
-- Không có đường tăng s–t ngay từ đầu.
+- No s–t augmenting path exists initially.
 - Max-flow = 0.
-- Trong residual graph, s còn tới được 1 qua cạnh capacity 5, nhưng **không thể vượt 1→2** vì residual 0.
-- `S={0,1}`, `T={2,3}`, cạnh gốc qua cut là 1→2 capacity 0.
+- In the residual graph, s still reaches 1 via the capacity-5 edge, yet **cannot cross 1→2** because its residual is 0.
+- `S={0,1}`, `T={2,3}`, original cut edge is 1→2 of capacity 0.
 - `c(S,T)=0`.
 
-Điều này chứng minh **không có đường s–t** không đồng nghĩa S chỉ có s.
+This proves **no s–t path** does not mean S contains only s.
 
-### 13.2. Cạnh vô hướng có capacity
+### 13.2. Undirected Edges with Capacity
 
-Nếu đề mô tả cạnh vô hướng `{u,v}` dung lượng c, một cách mô hình thông dụng là cho **hai cạnh gốc có hướng** `u→v` capacity c và `v→u` capacity c. Với một phân hoạch, chỉ **một hướng** của mỗi cặp đi S→T, nên capacity cut vẫn cộng c một lần cho mỗi cạnh vô hướng vượt cắt.
+If a problem describes an undirected edge `{u,v}` of capacity c, a common model uses **two original directed edges** `u→v` capacity c and `v→u` capacity c. For any partition, only **one direction** of each pair goes S→T, so cut capacity still adds c once per undirected edge crossing the cut.
 
-**Không** cộng cả hai chiều của một cạnh vô hướng vào capacity cut. **Không** nhầm hai cạnh gốc hai hướng này với hai cung dư xuôi/ngược từ **một cạnh gốc có hướng**.
+**Never** add both directions of one undirected edge into cut capacity. **Never** confuse these two bidirectional original edges with the forward/reverse residual pair of **a single directed original edge**.
 
-### 13.3. Siêu nguồn và siêu đích
+### 13.3. Super-Source and Super-Sink
 
-Nếu có nhiều nguồn/đích, có thể thêm `superSource` nối tới các nguồn và các đích nối tới `superSink` bằng các cung đủ capacity. Min-cut trên **mạng mở rộng** phải được diễn giải cẩn thận khi trả lời bài **mạng gốc**; các cạnh nhân tạo có thể ảnh hưởng phân hoạch nếu dung lượng lựa chọn không đủ lớn.
+With multiple sources/sinks, add `superSource` connecting to sources and sinks connecting to `superSink` with sufficient capacities. A min-cut on the **extended network** must be interpreted carefully when answering about the **original network**; synthetic arcs can affect the partition if chosen capacities are not large enough.
 
-Nếu chọn “vô hạn” bằng một sentinel số nguyên, cần tránh tràn và phải bảo đảm nó thật sự lớn hơn mọi luồng hợp lệ theo giới hạn đề.
+If “infinity” is chosen as an integer sentinel, avoid overflow and ensure it strictly exceeds every valid flow under problem bounds.
 
-## 14. Các bất biến để kiểm chất lượng cài đặt
+## 14. Invariants to Audit Implementation Quality
 
-### 14.1. Bất biến của mỗi cặp cung dư
+### 14.1. Invariant of Each Residual Pair
 
-Với cạnh gốc e có capacity c, gọi forward residual là r_f và backward residual là r_b (cặp cung thuộc riêng e):
+For original edge e with capacity c, let forward residual be `r_f` and backward residual be `r_b` (the pair belonging solely to e):
 
 `r_f + r_b = c`
 
-và:
+and:
 
 `f(e) = r_b = c−r_f`.
 
-Ban đầu `(r_f,r_b)=(c,0)`. Khi đẩy delta xuôi, `(r_f,r_b)` thành `(r_f−delta,r_b+delta)`. Khi dùng cung ngược, thao tác đảo lại. Tổng luôn bằng c.
+Initially `(r_f,r_b)=(c,0)`. When pushing `delta` forward, `(r_f,r_b)` becomes `(r_f−delta,r_b+delta)`. When using the reverse arc, the operation reverses. The sum always equals c.
 
-Với self-loop bỏ khỏi residual, có thể coi luồng của nó được cố định bằng 0; nó không liên quan cut.
+With self-loops omitted from the residual graph, their flow can be regarded as fixed at 0; they are irrelevant to cuts.
 
-### 14.2. Bất biến luồng ở đỉnh trung gian
+### 14.2. Flow Conservation Invariant at Intermediate Vertices
 
-Sau mỗi augmentation hoàn chỉnh, tổng f vào v bằng tổng f ra v cho mọi v khác s,t. Đẩy dọc một **đường tăng** làm bảo toàn luồng ở những đỉnh trung gian, kể cả khi đường đi dùng cung dư ngược để giảm f trên cạnh gốc.
+After each complete augmentation, total f into v equals total f out of v for every v other than s,t. Pushing along an **augmenting path** preserves flow at intermediate vertices, even when the path uses a reverse residual arc to reduce f on an original edge.
 
-### 14.3. Điều kiện kiểm chứng cut sau khi chạy
+### 14.3. Cut Verification Conditions After Termination
 
-Khi max-flow kết thúc, cần đồng thời:
+When max-flow finishes, all of the following must hold simultaneously:
 
 1. `inS[s]==true`.
 2. `inS[t]==false`.
-3. Mọi đỉnh inS đều có đường dư dương từ s.
-4. Không tồn tại cung dư dương có đầu ở S và cuối ở T.
-5. Mọi cạnh **gốc S→T** bão hòa.
-6. Mọi cạnh **gốc T→S** có flow 0.
+3. Every vertex in S has a positive residual path from s.
+4. No positive residual arc has its tail in S and head in T.
+5. Every **original S→T** edge is saturated.
+6. Every **original T→S** edge has flow 0.
 7. `cutCapacity == maxFlowValue`.
-8. Danh sách cut edges được lấy theo **cạnh gốc** có ID, không lẫn cung ngược.
+8. The cut-edge list is drawn from **original edges** with IDs, never mixing in reverse arcs.
 
-Nếu chỉ so `maxFlow==cutCapacity` mà không kiểm điều kiện 1–6, code có thể tình cờ in đúng một số trên một ví dụ nhưng sai cấu trúc với input khác.
+Comparing only `maxFlow==cutCapacity` without checking conditions 1–6 might accidentally pass a single example while failing structurally on other inputs.
 
-## 15. Cách kiểm thử bằng oracle và dữ liệu ngẫu nhiên
+## 15. Testing with Oracles and Random Data
 
-Với n nhỏ (2..8) và e nhỏ, sinh đồ thị có hướng ngẫu nhiên có:
+For small n (2..8) and small e, generate random directed graphs with:
 
-- Capacity thuộc miền hẹp 0..6 để tạo **cạnh bão hòa** và tie.
-- Cạnh song song từ u sang v.
-- Cặp cạnh gốc hai chiều u→v và v→u.
-- Self-loop.
-- Đỉnh cô lập, nhiều thành phần.
-- Nhiều cut cùng capacity.
+- Capacities in a small range 0..6 to create **saturated edges** and ties.
+- Parallel edges from u to v.
+- Bidirectional original edge pairs u→v and v→u.
+- Self-loops.
+- Isolated vertices and multiple components.
+- Multiple cuts with equal capacity.
 
-Với mỗi đồ thị:
+For each graph:
 
-1. Chạy Dinic, lấy `maxFlow`.
-2. BFS các cung dư dương từ s để có S.
-3. Tính `cutCapacity` từ **các cạnh gốc**.
-4. Dùng Edmonds–Karp độc lập tìm maxFlow thứ hai.
-5. Vét cạn tất cả phân hoạch s–t để lấy minimum cut capacity.
-6. Kiểm `dinicFlow == edmondsKarpFlow == bruteMinCut`.
-7. Kiểm `cutCapacity == dinicFlow` và S thật sự là một trong các phân hoạch min-cut.
-8. Kiểm mọi cạnh gốc S→T bão hòa; mọi cạnh gốc T→S flow0.
-9. Kiểm luồng gốc trên từng cạnh nằm trong `[0,capacity]`, và bảo toàn tại đỉnh trung gian.
+1. Run Dinic, obtaining `maxFlow`.
+2. Run BFS on positive residual arcs from s to obtain S.
+3. Compute `cutCapacity` from **original edges**.
+4. Use independent Edmonds–Karp to get a second `maxFlow`.
+5. Brute-force all s–t partitions to get the minimum cut capacity.
+6. Check `dinicFlow == edmondsKarpFlow == bruteMinCut`.
+7. Check `cutCapacity == dinicFlow` and that S is genuinely one of the min-cut partitions.
+8. Check every original S→T edge is saturated; every original T→S edge has flow 0.
+9. Check original flow per edge is in `[0,capacity]` and conservation holds at intermediate vertices.
 
-### 15.1. Không yêu cầu các thuật toán chọn cùng S qua mọi lúc
+### 15.1. Do Not Require Both Algorithms to Pick the Same S Intermediate-State-Wise
 
-Với các **luồng chưa cực đại**, mạng dư khác nhau và S chưa là min-cut. Sau khi cả hai thuật toán đều cực đại, tập reachable từ s thực ra là **phía nguồn nhỏ nhất theo bao hàm trong các min-cut**, vì thế nó được quyết định bởi mạng gốc và dung lượng; kết quả S nên khớp, nếu cả hai cài đúng.
+For **non-maximum flows**, residual networks differ and S is not yet a min-cut. Once both algorithms reach maximum flow, the set reachable from s is actually the **inclusion-wise smallest source side among min-cuts**, which is uniquely determined by the original network and capacities; thus S should match when both are implemented properly.
 
-Các thuật toán vẫn có thể có **luồng cực đại khác nhau trên từng cạnh**, nên không bắt buộc so từng f(e) giữa Dinic và Edmonds–Karp. Hãy so giá trị max-flow, cut và tính hợp lệ của luồng.
+The algorithms may still have **different maximum flows per edge**, so do not assert identical `f(e)` between Dinic and Edmonds–Karp. Compare `maxFlow`, cut validity, and flow feasibility.
 
-## 16. Lỗi sai thường gặp và cách sửa
+## 16. Common Bugs and Fixes
 
-### Lỗi 1 — BFS trên cạnh gốc thay vì cạnh dư
+### Bug 1 — BFS on Original Edges Instead of Residual Edges
 
-Cạnh đã bão hòa vẫn tồn tại trong graph gốc. **Sửa:** BFS chỉ trên residual edges có capacity dư `>0`.
+Saturated edges still exist in the original graph. **Fix:** run BFS only on residual edges with residual capacity `>0`.
 
-### Lỗi 2 — Lấy tất cả cạnh có residual 0
+### Bug 2 — Collecting All Edges with Residual 0
 
-Không phải mọi cạnh bão hòa đều vượt min-cut. **Sửa:** xác định S/T trước, sau đó lọc `inS[u] && !inS[v]` trên danh sách **cạnh gốc**.
+Not every saturated edge crosses a min-cut. **Fix:** determine S/T first, then filter `inS[u] && !inS[v]` on the **original edge** list.
 
-### Lỗi 3 — Cộng residual thay vì capacity gốc
+### Bug 3 — Summing Residuals Instead of Original Capacities
 
-Các cung dư S→T đều residual 0 sau max-flow, nên cộng chúng ra 0. **Sửa:** cộng **capacity ban đầu**.
+S→T residual arcs all have residual 0 after max-flow, so summing them gives 0. **Fix:** sum **initial capacities**.
 
-### Lỗi 4 — Cộng cả cạnh T→S
+### Bug 4 — Adding T→S Edges Too
 
-Min-cut trên đồ thị **có hướng** chỉ cộng các cạnh gốc đi **S→T**. Hướng ngược không được cộng.
+Min-cut on a **directed** graph sums only original edges going **S→T**. The opposite direction is not added.
 
-### Lỗi 5 — Bỏ cung dư ngược khỏi graph
+### Bug 5 — Dropping Reverse Residual Arcs from the Graph
 
-Cung dư ngược có thể cho phép hủy luồng đã chọn và quyết định tính tới được; xóa nó làm hỏng max-flow/min-cut.
+Reverse residual arcs can enable undoing prior flow and affect reachability; removing them breaks max-flow/min-cut.
 
-### Lỗi 6 — Nhầm cung dư ngược với cạnh gốc ngược chiều
+### Bug 6 — Confusing Reverse Residual Arcs with Opposing Original Edges
 
-Mỗi cạnh gốc có cặp cung dư riêng. Không thể dùng một arc đối diện bất kỳ làm reverse partner nếu có cạnh song song/hai hướng.
+Every original edge has its own residual pair. You cannot treat an arbitrary opposing arc as the reverse partner when parallel/bidirectional edges exist.
 
-### Lỗi 7 — Quên cạnh song song khi tính dung lượng cut
+### Bug 7 — Forgetting Parallel Edges When Computing Cut Capacity
 
-Nếu input có hai ID cùng `(u,v)`, capacity cut phải cộng **cả hai** nếu chúng đi S→T.
+If input has two IDs for the same `(u,v)`, cut capacity must add **both** if they go S→T.
 
-### Lỗi 8 — Sử dụng dấu `>=0` khi đi residual
+### Bug 8 — Using `>=0` When Traversing Residuals
 
-Phải là **`residual>0`**. Duyệt cung residual0 sẽ bước qua cạnh bị bão hòa và làm S sai.
+It must be **`residual>0`**. Traversing 0-residual arcs crosses saturated edges and corrupts S.
 
-### Lỗi 9 — Chỉ duyệt cung dư xuôi
+### Bug 9 — Traversing Only Forward Residual Arcs
 
-BFS từ s phải duyệt **mọi cung dư dương**, kể cả cung ngược từ những cạnh gốc có luồng dương.
+BFS from s must traverse **all positive residual arcs**, including reverse arcs from original edges carrying positive flow.
 
-### Lỗi 10 — Không đánh dấu visited khi enqueue
+### Bug 10 — Failing to Mark Visited Upon Enqueueing
 
-Một đỉnh có nhiều incoming arcs sẽ bị enqueue lặp, gây thừa xử lý. Đánh dấu lúc đưa vào queue.
+A vertex with multiple incoming arcs gets enqueued repeatedly, causing redundant work. Mark visited when pushing into the queue.
 
-### Lỗi 11 — Tuyên bố min-cut khi t vẫn reachable
+### Bug 11 — Claiming Min-Cut While t Remains Reachable
 
-Nếu t còn reachable trên mạng dư, vẫn còn đường tăng luồng; không thể chứng minh max-flow đã đạt.
+If t is still reachable in the residual network, an augmenting path remains; max-flow cannot be certified yet.
 
-### Lỗi 12 — Đặt capacity âm
+### Bug 12 — Setting Negative Capacities
 
-Max-flow/min-cut chuẩn yêu cầu **capacity không âm**. Trọng số âm của bài shortest path/MST không được đưa nguyên vào đây.
+Standard max-flow/min-cut requires **nonnegative capacities**. Negative weights from shortest paths/MST must not be fed here directly.
 
-### Lỗi 13 — Tràn khi tính capacity hoặc flow
+### Bug 13 — Overflow When Summing Capacities or Flows
 
-Tổng trên nhiều cạnh có thể vượt int/long. Dùng `long` với `Math.addExact` hoặc `BigInteger` nếu cần.
+Summing across many edges can exceed `int`/`long`. Use `long` with `Math.addExact` or `BigInteger` if needed.
 
-### Lỗi 14 — Xử lý self-loop sai reverseIndex
+### Bug 14 — Wrong `reverseIndex` on Self-Loops
 
-Khi `u==v`, cả hai arc nằm trong cùng adjacency; cách tạo chỉ số đảo thông thường rất dễ sai. Có thể bỏ self-loop vì nó không ảnh hưởng s–t flow/cut.
+When `u==v`, both arcs sit in the same adjacency list; naive reverse-index logic easily mispoints. Self-loops can be skipped as they do not affect s–t flow/cut.
 
-### Lỗi 15 — Lẫn tổng capacity qua cut với số cạnh qua cut
+### Bug 15 — Confusing Total Cut Capacity with Cut Edge Count
 
-Minimum cut tối ưu **tổng dung lượng**, không nhất thiết chọn ít cạnh nhất. Nếu muốn minimum **số cạnh** với mỗi cạnh phí1, đó là bài toán/cách mô hình khác.
+Minimum cut minimizes **total capacity**, not necessarily fewest edges. Minimizing **edge count** with unit cost 1 per edge is a different problem/modeling setup.
 
-### Lỗi 16 — Xóa mạng dư sau khi max-flow
+### Bug 16 — Discarding the Residual Network After Max-Flow
 
-Nếu chỉ giữ giá trị luồng mà đã xóa adjacency dư, không còn thông tin BFS để khôi phục S. Giữ mạng dư hoặc xây lại chính xác từ flow theo từng cạnh.
+If only the flow value is kept and residual adjacency is discarded, BFS information to recover S is lost. Retain the residual network or rebuild it accurately from per-edge flows.
 
-### Lỗi 17 — Không bảo toàn ID cạnh gốc
+### Bug 17 — Not Preserving Original Edge IDs
 
-Nếu đề cần danh sách cạnh cắt, việc gộp cạnh song song không lưu ánh xạ khiến không biết phải in các ID nào. Lưu `Original` riêng.
+If a problem asks for the list of cut edges, merging parallel edges without saving the mapping loses which IDs to print. Store `Original` separately.
 
-### Lỗi 18 — Coi min-cut luôn duy nhất
+### Bug 18 — Assuming Min-Cut Is Always Unique
 
-Hình thoi có bốn min-cut bằng capacity2. BFS dư cho một min-cut; muốn liệt kê tất cả cần bài toán khác.
+A diamond has four min-cuts of capacity 2. Residual BFS yields one min-cut; listing all requires a different procedure.
 
-### Lỗi 19 — Đếm min-cut bằng số cạnh bão hòa
+### Bug 19 — Counting Min-Cuts by Number of Saturated Edges
 
-Số min-cut là số **phân hoạch tối ưu**, không liên hệ trực tiếp với số cạnh bão hòa.
+The number of min-cuts is the number of **optimal partitions**, not directly related to saturated edge count.
 
-### Lỗi 20 — Không xử lý đồ thị s/t rời nhau
+### Bug 20 — Not Handling Disconnected s/t Graphs
 
-Khi không có đường tăng, max-flow 0, min-cut0. S vẫn có thể chứa những đỉnh khác s nếu có cung dư dương tới chúng.
+When no augmenting path exists, max-flow is 0 and min-cut is 0. S may still contain vertices besides s if positive residual arcs reach them.
 
-### Lỗi 21 — Cho s=t mà không có quy ước
+### Bug 21 — Allowing s=t Without a Contract
 
-Bài s–t flow và min-cut chuẩn giả định hai terminal **khác nhau**. Hàm giải nên reject hoặc có hợp đồng đặc biệt rõ ràng.
+Standard s–t flow and min-cut assume two **distinct** terminals. The solver should reject or define a clear special convention.
 
-### Lỗi 22 — Dùng mạng dư trung gian thay vì mạng dư cuối
+### Bug 22 — Using an Intermediate Residual Graph Instead of the Final One
 
-Tại một thời điểm giữa quá trình max-flow, S chưa đảm bảo là phía nguồn của một min-cut. Khôi phục **sau khi thuật toán chứng minh không còn đường tăng**.
+Midway through max-flow, S is not guaranteed to be the source side of a min-cut. Recover **after the algorithm proves no augmenting path remains**.
 
-### Lỗi 23 — Coi cut edges là toàn bộ cung dư S→T
+### Bug 23 — Treating Cut Edges as All S→T Residual Arcs
 
-Thực tế sau max-flow, không tồn tại cung dư S→T nào có capacity dương. Cut edges phải là **cạnh gốc** S→T, vốn đã bão hòa.
+In fact, after max-flow, no positive-capacity S→T residual arc exists. Cut edges must be **original** S→T edges, which are already saturated.
 
-### Lỗi 24 — Tính `f(S,T)` mà quên `f(T,S)`
+### Bug 24 — Computing `f(S,T)` Without Subtracting `f(T,S)`
 
-Với đồ thị có các cạnh gốc đi ngược về S, giá trị luồng qua cut là `f(S,T)-f(T,S)`, không phải luôn chỉ `f(S,T)` ở thời điểm bất kỳ. Ở cut được khôi phục từ residual cuối, `f(T,S)=0`, nên mới suy ra đẳng thức.
+In graphs with original edges returning to S, flow across a cut is `f(S,T)-f(T,S)`, not always just `f(S,T)` at an arbitrary time. On the cut recovered from the final residual graph, `f(T,S)=0`, which yields the equality.
 
-## 17. Bài tập tự luyện kèm giải thích
+## 17. Self-Practice Exercises with Explanations
 
-### Bài 1 — Xác định S
+### Exercise 1 — Determining S
 
-Sau max-flow, mạng dư cho phép từ s=0 đi tới 1 và 3, rồi từ 3 tới 4, nhưng không tới 2 hoặc t=5. S là gì?
+After max-flow, the residual network allows going from s=0 to 1 and 3, and from 3 to 4, yet not to 2 or t=5. What is S?
 
-**Đáp án:** `S={0,1,3,4}`, `T={2,5}`. Chỉ xét cung dư capacity>0.
+**Answer:** `S={0,1,3,4}`, `T={2,5}`. Consider only residual arcs with capacity>0.
 
-### Bài 2 — Cạnh gốc qua cut
+### Exercise 2 — Original Edges Crossing the Cut
 
-Với `S={0,2}`, `T={1,3}`, có các cạnh gốc `0→1 cap5`, `1→2 cap8`, `2→3 cap4`, `0→2 cap9`. Cạnh nào thuộc cut?
+With `S={0,2}`, `T={1,3}`, original edges are `0→1 cap5`, `1→2 cap8`, `2→3 cap4`, `0→2 cap9`. Which edges belong to the cut?
 
-**Đáp án:** `0→1 cap5` và `2→3 cap4`; dung lượng cut=9. Cạnh 1→2 là T→S; cạnh 0→2 nội bộ S.
+**Answer:** `0→1 cap5` and `2→3 cap4`; cut capacity=9. Edge 1→2 is T→S; edge 0→2 is internal to S.
 
-### Bài 3 — Saturation
+### Exercise 3 — Saturation
 
-Một cạnh gốc e từ S sang T có capacity7. Sau max-flow, residual xuôi e bằng bao nhiêu?
+An original edge e from S to T has capacity 7. After max-flow, what is the forward residual of e?
 
-**Đáp án:** 0, vì nếu residual>0 sẽ đi được từ S sang T, mâu thuẫn T unreachable.
+**Answer:** 0, because if residual>0, one could cross from S to T, contradicting T being unreachable.
 
-### Bài 4 — Luồng ngược cut
+### Exercise 4 — Reverse Flow Across Cut
 
-Cạnh gốc T→S capacity10. Luồng trên cạnh ấy ở min-cut từ residual cuối có thể dương không?
+Original edge T→S has capacity 10. Can the flow on this edge in a min-cut recovered from the final residual graph be positive?
 
-**Đáp án:** không. Nếu flow>0, cung dư ngược S→T có residual>0, mâu thuẫn S là tập reachable đầy đủ.
+**Answer:** no. If flow>0, the reverse residual arc S→T has residual>0, contradicting S being the full reachable set.
 
-### Bài 5 — Luồng bằng capacity
+### Exercise 5 — Flow Equals Capacity
 
-Max-flow=23, sau BFS dư ta tính một cut capacity23. Kết luận?
+Max-flow=23; after residual BFS we compute a cut of capacity 23. Conclusion?
 
-**Đáp án:** đây là min-cut; `maxFlow=minCut=23` theo định lý và chứng nhận bằng đẳng thức.
+**Answer:** it is a min-cut; `maxFlow=minCut=23` by the theorem and certified by equality.
 
-### Bài 6 — Cạnh song song
+### Exercise 6 — Parallel Edges
 
-Hai cạnh gốc S→T song song capacity3 và 5. Đóng góp của chúng vào cut capacity?
+Two parallel original S→T edges have capacities 3 and 5. What is their contribution to cut capacity?
 
-**Đáp án:** 8, nếu mỗi cạnh là một dòng input. Không được chỉ lấy max hoặc một cạnh.
+**Answer:** 8, if each edge is a separate input row. Do not take only the max or a single edge.
 
-### Bài 7 — Cung dư ngược
+### Exercise 7 — Reverse Residual Arc
 
-Cạnh gốc u→v capacity7 đang có flow4. Residual xuôi và ngược?
+Original edge u→v capacity 7 currently has flow 4. Forward and reverse residuals?
 
-**Đáp án:** xuôi `7−4=3`; ngược `4`.
+**Answer:** forward `7−4=3`; reverse `4`.
 
-### Bài 8 — Hủy flow
+### Exercise 8 — Canceling Flow
 
-Cạnh gốc 1→3 đang có flow1. Nếu đường tăng dùng cung dư ngược 3→1 một đơn vị, flow còn bao nhiêu?
+Original edge 1→3 currently has flow 1. If an augmenting path uses reverse residual arc 3→1 by one unit, what flow remains?
 
-**Đáp án:** 0. Đó là cách thuật toán đổi lựa chọn đường đi trước đó.
+**Answer:** 0. That is how the algorithm revises an earlier path choice.
 
-### Bài 9 — Không có đường
+### Exercise 9 — No Path
 
-Nếu s và t không nối bởi bất kỳ đường dư dương nào ngay ban đầu, giá trị max-flow và min-cut?
+If s and t are not connected by any positive residual path initially, what are the max-flow and min-cut values?
 
-**Đáp án:** cả hai bằng 0. S có thể chứa nhiều đỉnh reachable từ s nhưng không chứa t.
+**Answer:** both equal 0. S may contain multiple vertices reachable from s while excluding t.
 
-### Bài 10 — Residual0
+### Exercise 10 — Residual 0
 
-Một cung dư có capacity0, BFS khôi phục S có được đi qua không?
+A residual arc has capacity 0; can BFS recovering S traverse it?
 
-**Đáp án:** không. Chỉ đi qua cung `residual>0`.
+**Answer:** no. Traverse only `residual>0` arcs.
 
-### Bài 11 — Cạnh gốc T→S
+### Exercise 11 — Original Edge T→S
 
-S chứa 0,2, T chứa 1,3. Cạnh gốc 1→2 capacity99 có cộng vào capacity cut không?
+S contains 0,2 and T contains 1,3. Does original edge 1→2 of capacity 99 add to cut capacity?
 
-**Đáp án:** không, vì hướng T→S. Ở cut tối ưu khôi phục từ residual cuối, flow trên cạnh này phải bằng 0.
+**Answer:** no, because it goes T→S. On the optimal cut recovered from the final residual graph, flow on this edge must be 0.
 
-### Bài 12 — Internal edge
+### Exercise 12 — Internal Edge
 
-Cạnh gốc 0→2 capacity100, cả hai đầu thuộc S. Có thuộc cut không?
+Original edge 0→2 capacity 100 has both endpoints in S. Does it belong to the cut?
 
-**Đáp án:** không; dù bão hòa hay chưa, nó ở nội bộ S.
+**Answer:** no; whether saturated or not, it is internal to S.
 
-### Bài 13 — Hình thoi
+### Exercise 13 — Diamond
 
-Mạng 0→1,0→2,1→3,2→3 mỗi capacity1. Max-flow và số min-cut?
+Network 0→1,0→2,1→3,2→3 each capacity 1. Max-flow and number of min-cuts?
 
-**Đáp án:** max-flow=2, có 4 min-cut capacity2.
+**Answer:** max-flow=2, with 4 min-cuts of capacity 2.
 
-### Bài 14 — S nhỏ nhất
+### Exercise 14 — Minimum S
 
-Trong mọi min-cut của hình thoi, S có thể là {0}, {0,1}, {0,2}, {0,1,2}. BFS dư từ s sau max-flow trả tập nào?
+Among all min-cuts of the diamond, S can be {0}, {0,1}, {0,2}, {0,1,2}. Which set does residual BFS from s after max-flow return?
 
-**Đáp án:** `S_min={0}`, nhỏ nhất theo bao hàm.
+**Answer:** `S_min={0}`, inclusion-wise smallest.
 
-### Bài 15 — S lớn nhất
+### Exercise 15 — Maximum S
 
-Với hình thoi trên, phía nguồn lớn nhất theo bao hàm của các min-cut là gì?
+For the diamond above, what is the inclusion-wise largest source side among min-cuts?
 
-**Đáp án:** `{0,1,2}`, vì chỉ t=3 có thể tới t trong residual cuối.
+**Answer:** `{0,1,2}`, since only t=3 can reach t in the final residual graph.
 
-### Bài 16 — Độ phức tạp
+### Exercise 16 — Complexity
 
-Sau max-flow, BFS dư và lọc cạnh gốc có chi phí bao nhiêu?
+After max-flow, how much do residual BFS and filtering original edges cost?
 
-**Đáp án:** `O(V+E)` thời gian, `O(V)` bộ nhớ phụ chưa kể lưu danh sách cạnh cắt.
+**Answer:** `O(V+E)` time, `O(V)` auxiliary memory excluding storing the cut-edge list.
 
-### Bài 17 — Sai lầm tổng residual
+### Exercise 17 — Residual Sum Mistake
 
-Nếu bạn cộng residual của các cung S→T sau max-flow và nhận0, liệu min-cut capacity luôn là0?
+If you sum residuals of S→T arcs after max-flow and get 0, is the min-cut capacity necessarily 0?
 
-**Đáp án:** không. Residual0 là **bão hòa**, capacity cũ có thể lớn. Phải cộng dung lượng gốc.
+**Answer:** no. Residual 0 means **saturated**; original capacities can be large. You must sum original capacities.
 
-### Bài 18 — Self-loop
+### Exercise 18 — Self-Loop
 
-Cạnh gốc 2→2 capacity1000 có làm tăng capacity cut khi 2∈S không?
+Does original edge 2→2 of capacity 1000 increase cut capacity when 2∈S?
 
-**Đáp án:** không, vì hai đầu cùng một đỉnh nên không vượt S→T.
+**Answer:** no, because both endpoints are the same vertex and never cross S→T.
 
-### Bài 19 — Nhiều nguồn
+### Exercise 19 — Multiple Sources
 
-Khi có ba nguồn, có thể chuyển thành bài s–t chuẩn bằng cách nào?
+When there are three sources, how can this be reduced to standard s–t?
 
-**Đáp án:** tạo siêu nguồn nối tới các nguồn với capacity phù hợp và một siêu đích nếu có nhiều sink; phải giải thích cách suy cut trở lại mạng gốc.
+**Answer:** create a super-source connected to all sources with appropriate capacities, and a super-sink if multiple sinks exist; explain how to map the cut back to the original network.
 
-### Bài 20 — Certificate
+### Exercise 20 — Certificate
 
-Nêu hai điều kiện cạnh cần kiểm trên cut khôi phục.
+State the two edge conditions to verify on a recovered cut.
 
-**Đáp án:** mọi cạnh gốc S→T bão hòa `f=c`; mọi cạnh gốc T→S có `f=0`.
+**Answer:** every original S→T edge is saturated `f=c`; every original T→S edge has `f=0`.
 
-### Bài 21 — Khác biệt dòng và cut
+### Exercise 21 — Difference Between Flow and Cut
 
-Có phải mọi max-flow có cùng f(e) trên từng cạnh không?
+Do all max-flows have the same `f(e)` on every edge?
 
-**Đáp án:** không. Max-flow có thể không duy nhất về phân phối luồng, nhưng giá trị max-flow bằng min-cut capacity là bất biến.
+**Answer:** no. Max-flow need not be unique in flow distribution, yet `max-flow value equals min-cut capacity` is invariant.
 
-### Bài 22 — Dữ liệu cực lớn
+### Exercise 22 — Huge Inputs
 
-Tổng capacity có thể vượt `Long.MAX_VALUE`. `long` cộng unchecked có an toàn không?
+Total capacity may exceed `Long.MAX_VALUE`. Is unchecked `long` addition safe?
 
-**Đáp án:** không. Dùng checked addition, thuật toán số nguyên tùy ý hoặc hợp đồng giới hạn dữ liệu đầu vào; không chấp nhận overflow.
+**Answer:** no. Use checked addition, arbitrary-precision integers, or an input-bound contract; never accept silent overflow.
 
-## 18. Checklist trước khi nộp bài
+## 18. Submission Checklist
 
-1. Đồ thị được coi là **có hướng** đúng theo input?
-2. Capacity mỗi cạnh **không âm**?
-3. Có hai terminal **s khác t**?
-4. Max-flow đã hoàn tất, **không còn đường dư dương từ s tới t**?
-5. Vẫn giữ đúng **mạng dư sau augmentation**, gồm cả reverse arcs?
-6. Có cặp reverseIndex chính xác cho **từng cạnh gốc**?
-7. Có phân biệt reverse residual với cạnh gốc ngược chiều?
-8. BFS/DFS khôi phục S chỉ đi qua cung `residual>0`?
-9. Có đánh dấu visited ngay khi enqueue?
-10. `s∈S` và `t∉S`?
-11. Phía T được tạo bằng **phần bù** V\S?
-12. Cut edges được lọc từ **cạnh gốc** theo hướng S→T?
-13. Có cộng tất cả cạnh song song gốc vượt cut?
-14. Có bỏ cạnh gốc T→S khỏi capacity cut?
-15. Có bỏ self-loop và cạnh nội bộ cùng phía khỏi tổng cut?
-16. Có dùng capacity **gốc**, không dùng residual, để cộng cut?
-17. Mọi cạnh gốc S→T có `flow==capacity`?
-18. Mọi cạnh gốc T→S có `flow==0`?
-19. `maxFlowValue==cutCapacity`?
-20. Đã kiểm bảo toàn luồng tại các đỉnh giữa?
-21. Đã xử lý capacity0, sink unreachable, graph rỗng cạnh và nhiều cut?
-22. Có tính đúng độ phức tạp max-flow và riêng bước khôi phục?
-23. Có tránh overflow khi cộng flow/cut capacity?
-24. Đã đối chiếu với brute-force min-cut trên mạng nhỏ?
-25. Nếu đề yêu cầu **tất cả** min-cut hoặc min-cut duy nhất, đã xử lý bài toán bổ sung thay vì chỉ trả S đầu tiên?
-26. Nếu mạng có nhiều nguồn/đích hoặc cạnh vô hướng, đã mô hình hóa và ánh xạ về bài gốc?
+1. Is the graph treated as **directed** per the input?
+2. Is every edge capacity **nonnegative**?
+3. Are the two terminals **s distinct from t**?
+4. Has max-flow finished, with **no positive residual path remaining from s to t**?
+5. Is the **residual network preserved after augmentations**, including reverse arcs?
+6. Are `reverseIndex` pairs exact for **every original edge**?
+7. Are reverse residual arcs kept distinct from opposing original edges?
+8. Does BFS/DFS recovering S traverse only `residual>0` arcs?
+9. Is `visited` marked immediately upon enqueueing?
+10. Are `s∈S` and `t∉S` satisfied?
+11. Is side T formed as the **complement** V\S?
+12. Are cut edges filtered from **original edges** in direction S→T?
+13. Are all parallel original edges crossing the cut summed?
+14. Are original T→S edges excluded from cut capacity?
+15. Are self-loops and same-side internal edges excluded from cut total?
+16. Are **original** capacities used, not residuals, to sum the cut?
+17. Does every original S→T edge have `flow==capacity`?
+18. Does every original T→S edge have `flow==0`?
+19. Does `maxFlowValue==cutCapacity` hold?
+20. Is flow conservation verified at intermediate vertices?
+21. Are capacity 0, unreachable sink, edgeless graphs, and multiple cuts handled?
+22. Are both max-flow complexity and recovery-step complexity accounted for?
+23. Is overflow avoided when summing flow/cut capacity?
+24. Was it cross-checked against brute-force min-cut on small networks?
+25. If the problem asks for **all** min-cuts or unique min-cut, was the extra requirement handled rather than returning only the first S?
+26. If the network has multiple sources/sinks or undirected edges, was it modeled and mapped back properly?
 
-**Ghi nhớ:** Sau khi tìm luồng cực đại, **BFS/DFS từ nguồn s trên mạng dư qua các cung có dung lượng dư `>0`**. Tập đỉnh tới được là **S**, phần còn lại là **T**. Sau đó duyệt **các cạnh gốc có hướng từ S sang T**, cộng **dung lượng ban đầu** của chúng. Những cạnh ấy đều bão hòa; các cạnh gốc T→S có luồng 0. Từ bảo toàn luồng suy ra `maxFlow=capacity(S,T)`, chứng minh lát cắt tìm được là **nhỏ nhất**. Không được lấy tất cả cạnh bão hòa, cộng residual, xóa cung dư ngược hoặc lẫn cạnh song song.
+**Key Takeaway:** After finding maximum flow, **run BFS/DFS from source s on the residual network over arcs with residual capacity `>0`**. The reachable vertices form **S**, and the rest form **T**. Then scan **original directed edges from S to T** and sum their **initial capacities**. All those edges are saturated; original T→S edges carry 0 flow. By flow conservation, `maxFlow=capacity(S,T)`, proving the recovered cut is **minimum**. Never pick all saturated edges, sum residuals, delete reverse residual arcs, or conflate parallel edges.

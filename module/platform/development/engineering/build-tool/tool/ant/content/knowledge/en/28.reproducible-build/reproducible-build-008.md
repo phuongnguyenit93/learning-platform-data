@@ -1,31 +1,31 @@
-# Cân bằng tính tái lập với thông tin thời điểm phát hành trong Apache Ant
+# Balancing Reproducibility with Release Timestamp Metadata in Apache Ant
 
-## 1. Một bản phát hành cần hai loại sự thật
+## 1. A Release Needs Two Kinds of Truth
 
-Giả sử nhóm phát triển dùng Apache Ant để tạo tệp JAR từ cùng một commit Git. Lần đóng gói thứ nhất thực hiện lúc 09:00, lần thứ hai lúc 15:00. Nếu mã nguồn, thư viện, công cụ và cấu hình giống hệt nhau, mục tiêu của **build tái lập** (*reproducible build*) là hai tệp JAR có cùng nội dung byte và cùng mã băm SHA-256.
+Suppose a development team uses Apache Ant to build a JAR file from the same Git commit. The first packaging run happens at 09:00, and the second at 15:00. If source code, libraries, tools, and configuration are identical, the goal of a **reproducible build** is for both JAR files to have identical byte contents and the exact same SHA-256 hash.
 
-Tuy nhiên, nhóm phát hành vẫn cần biết bản phát hành được công bố lúc nào, pipeline nào đã duyệt nó, ai phê duyệt và khi nào nó được triển khai. Những thông tin này thay đổi theo **sự kiện phát hành**, dù mã nguồn không đổi. Nếu ghi giờ hiện tại vào JAR mỗi lần build, nhóm sẽ làm mất khả năng so sánh hai artifact bằng mã băm.
+However, the release team still needs to know when the release was published, which pipeline approved it, who signed off on it, and when it was deployed. These details change with each **release event**, even when the source code does not change. If the current time is written into the JAR on every build, the team loses the ability to compare two artifacts by hash.
 
-Vì vậy cần phân biệt:
+Therefore, you must distinguish:
 
-- **Định danh của artifact:** được xác định bởi đầu vào build; có thể kiểm chứng và tái tạo.
-- **Nhật ký sự kiện phát hành:** mô tả một lần công bố, ký, phân phối hoặc triển khai artifact; có thời điểm thực tế.
+- **Artifact identity:** determined by build inputs; verifiable and reproducible.
+- **Release event log:** describes a publication, signing, distribution, or deployment of an artifact; carries real wall-clock timestamps.
 
-Một artifact có thể được build một lần rồi phát hành qua nhiều môi trường. Mỗi sự kiện có dấu thời gian riêng, trong khi byte của artifact vẫn giữ nguyên.
+An artifact can be built once and released across multiple environments. Each event has its own timestamp, while the artifact's bytes remain unchanged.
 
-### Ba khái niệm thời gian không được đánh đồng
+### Three Time Concepts That Must Not Be Conflated
 
-| Khái niệm | Ý nghĩa | Tính ổn định | Nơi lưu phù hợp |
+| Concept | Meaning | Stability | Appropriate Storage |
 |---|---|---|---|
-| **Thời điểm nguồn** (*source timestamp*) | Mốc đã chọn từ mã nguồn, commit hoặc lịch phát hành để chuẩn hóa metadata | Cố định với cùng đầu vào | Cấu hình build, timestamp chuẩn hóa trong JAR/ZIP |
-| **Thời điểm thực thi build** (*build execution time*) | Lúc một job thực sự chạy lệnh Ant | Thay đổi giữa các lần chạy | Nhật ký CI, hệ thống theo dõi job |
-| **Thời điểm công bố** (*publishedAt / releasedAt*) | Lúc kho artifact hoặc quy trình phát hành xác nhận đã công bố | Thay đổi theo từng sự kiện | Release record, registry, metadata bên ngoài JAR |
+| **Source timestamp** | A timestamp chosen from source code, a commit, or a release schedule to normalize metadata | Fixed for the same inputs | Build configuration, normalized timestamps in JAR/ZIP |
+| **Build execution time** | When a job actually executes the Ant command | Changes across runs | CI logs, job-tracking systems |
+| **Publication time** (*publishedAt / releasedAt*) | When the artifact repository or release workflow confirms publication | Changes per event | Release records, registry, metadata outside the JAR |
 
-Thời điểm một hệ thống **triển khai** artifact (*deployedAt*) còn là một mốc khác. Nó thuộc bản ghi triển khai của từng môi trường, không phải thuộc tính nội tại của tệp JAR.
+The time when a system **deploys** an artifact (*deployedAt*) is yet another distinct timestamp. It belongs to each environment's deployment record, not as an intrinsic property of the JAR file.
 
-## 2. Vì sao đưa thời gian hiện tại vào JAR phá hủy tính tái lập?
+## 2. Why Does Putting Current Time into a JAR Break Reproducibility?
 
-Ví dụ Ant sau thường xuất hiện trong dự án muốn hiển thị “Build-Time”:
+The following Ant snippet commonly appears in projects wanting to display "Build-Time":
 
 ~~~xml
 <target name="package">
@@ -43,29 +43,29 @@ Ví dụ Ant sau thường xuất hiện trong dự án muốn hiển thị “B
 </target>
 ~~~
 
-Theo mặc định, tác vụ **tstamp** lấy thời gian hiện tại. Lần chạy sau tạo giá trị “Build-Time” khác, làm thay đổi nội dung **META-INF/MANIFEST.MF** và mã băm của JAR. Việc chuyển sang UTC chỉ cố định múi giờ hiển thị, không cố định giá trị thời gian.
+By default, the **tstamp** task reads the current wall-clock time. A later run generates a different "Build-Time" value, altering **META-INF/MANIFEST.MF** and the JAR's hash. Switching to UTC fixes only the display timezone, not the timestamp value itself.
 
-Thậm chí khi không khai báo “Build-Time”, JAR/ZIP vẫn có thể khác nhau vì thời gian sửa đổi của từng entry trong archive. File biên dịch hoặc tài nguyên được tạo ở thời điểm khác sẽ mang metadata thời gian khác, trừ khi được chuẩn hóa. Các nguyên nhân biến thiên khác gồm phiên bản JDK/Ant, dependency không được chốt phiên bản, dữ liệu sinh ngẫu nhiên, thứ tự file, encoding, locale hoặc đường dẫn máy build bị ghi vào sản phẩm.
+Even without declaring "Build-Time", JAR/ZIP files can still differ due to the modification timestamp of each entry inside the archive. Compiled files or resources created at different times carry different timestamp metadata unless normalized. Other sources of variation include JDK/Ant versions, unpinned dependencies, randomly generated data, file ordering, encoding, locale, or build-host paths written into the product.
 
-Như vậy, **bỏ trường Build-Time mới chỉ xử lý một nguồn bất ổn**; muốn hai lần build ra cùng SHA-256 còn cần kiểm soát các đầu vào và metadata khác.
+Thus, **removing the Build-Time field addresses only one source of instability**; achieving identical SHA-256 hashes across two builds also requires controlling other inputs and metadata.
 
-## 3. Quy tắc thiết kế: cố định dữ liệu thuộc artifact, tách dữ liệu thuộc sự kiện
+## 3. Design Rule: Pin Artifact Data, Separate Event Data
 
-| Thông tin | Có thể nhúng trong JAR? | Cách xử lý |
+| Information | Can It Be Embedded in the JAR? | How to Handle It |
 |---|---|---|
-| Tên ứng dụng, phiên bản phát hành | Có | Lấy từ cấu hình phiên bản cố định của lần build |
-| Commit Git hoặc revision của nguồn | Có | Cung cấp từ checkout đã chốt; cùng commit phải cho cùng giá trị |
-| Timestamp chuẩn hóa của ZIP/JAR entry | Có | Chọn một giá trị xác định, bất biến cho cùng bộ đầu vào |
-| Phiên bản Ant, JDK, dependency | Có thể ghi nhận | Khóa trong môi trường build; ghi thêm vào build provenance nếu cần |
-| Giờ job CI bắt đầu/kết thúc | Nên lưu ngoài JAR | Ghi trong log và build record |
-| Số lần chạy pipeline, URL job, người phê duyệt | Nên lưu ngoài JAR | Gắn với lần thực thi hoặc release record |
-| Giờ artifact được công bố, promote, deploy | Lưu ngoài JAR | Registry, release record, deployment history |
+| Application name, release version | Yes | Take from the build's fixed version configuration |
+| Git commit or source revision | Yes | Supply from a pinned checkout; same commit must yield same value |
+| Normalized ZIP/JAR entry timestamp | Yes | Choose a deterministic, immutable value for the same input set |
+| Ant, JDK, and dependency versions | Can be recorded | Pin in the build environment; record in build provenance if needed |
+| CI job start/end times | Should be stored outside the JAR | Record in logs and build records |
+| Pipeline run number, job URL, approvers | Should be stored outside the JAR | Attach to the execution or release record |
+| Artifact publish, promote, and deploy times | Store outside the JAR | Registry, release records, deployment history |
 
-Có thể hình dung luồng dữ liệu như sau:
+You can visualize the data flow as follows:
 
 ~~~text
-Commit + nguồn + dependency khóa + toolchain + phiên bản
-                 + timestamp chuẩn hóa
+Commit + source + pinned dependencies + toolchain + version
+                 + normalized timestamp
                            |
                            v
                   Apache Ant build
@@ -82,13 +82,13 @@ Commit + nguồn + dependency khóa + toolchain + phiên bản
        deployment D1               deployment D2
 ~~~
 
-Mã băm **H** mô tả tệp phát hành. Các mốc **T1**, **T2** mô tả hoạt động xảy ra với tệp đó. Khi promote một artifact đã kiểm chứng qua các môi trường, không cần biên dịch lại chỉ để đổi ngày triển khai.
+The hash **H** identifies the release file. Timestamps **T1** and **T2** describe events happening to that file. When promoting a verified artifact across environments, there is no need to recompile just to update a deployment date.
 
-## 4. Xây dựng một JAR có timestamp ổn định bằng Ant
+## 4. Building a JAR with Stable Timestamps Using Ant
 
-Ví dụ dưới đây giả định dự án đơn giản, chỉ dùng thư viện chuẩn Java, chạy trên **Apache Ant 1.10.2 trở lên** với JDK hỗ trợ Java 17. Thuộc tính **modificationtime** của tác vụ **jar** có từ Ant 1.10.2; thuộc tính này đặt thời gian sửa đổi được lưu cho các entry trong archive. Với dự án thực tế, cần khóa thêm version và checksum của dependency ngoài.
+The example below assumes a simple project using only the Java standard library, running on **Apache Ant 1.10.2 or later** with a JDK supporting Java 17. The **modificationtime** attribute on the **jar** task has been available since Ant 1.10.2; it sets the modification time stored for entries in the archive. For real projects, also pin versions and checksums of external dependencies.
 
-### 4.1. Cấu trúc mẫu
+### 4.1. Sample Structure
 
 ~~~text
 demo/
@@ -99,7 +99,7 @@ demo/
         └── App.java
 ~~~
 
-Trong **release-inputs.properties**, ba giá trị là đầu vào có chủ đích, không được tự thay bằng đồng hồ của máy build:
+In **release-inputs.properties**, all three values are intentional inputs and must never be silently replaced by the build machine's clock:
 
 ~~~properties
 release.version=1.3.0
@@ -107,9 +107,9 @@ source.revision=0123456789abcdef0123456789abcdef01234567
 archive.timestamp=2024-01-01T00:00:00Z
 ~~~
 
-Revision trên chỉ là giá trị minh họa; khi triển khai thực tế phải thay bằng commit đã được chọn để build. Mốc archive có thể lấy từ một commit, một mốc chuẩn do nhóm quy định, hoặc từ một quy tắc xác định khác. Điều kiện là **hai lần build cùng đầu vào chọn cùng mốc**. Giá trị này không tuyên bố sản phẩm đã được phát hành vào ngày 01/01/2024.
+The revision above is illustrative only; in real deployments, replace it with the chosen commit being built. The archive timestamp can come from a commit, a team-defined baseline, or another deterministic rule. The requirement is that **two builds with the same inputs choose the same timestamp**. This value does not claim the product was released on 2024-01-01.
 
-Tệp **src/example/App.java**:
+File **src/example/App.java**:
 
 ~~~java
 package example;
@@ -121,7 +121,7 @@ public final class App {
 }
 ~~~
 
-Tệp **build.xml**:
+File **build.xml**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -172,31 +172,31 @@ Tệp **build.xml**:
 </project>
 ~~~
 
-Điểm cần hiểu trong cấu hình:
+Key points in this configuration:
 
-1. **release-inputs.properties** định nghĩa những giá trị mà artifact được phép chứa. Cùng source revision, version và archive timestamp phải được đưa vào cả hai lần build đối chiếu.
-2. **modificationtime** chuẩn hóa thời điểm của entry trong JAR. Đây là thời gian kỹ thuật nhằm tái lập archive; không phải “ngày công bố”.
-3. **Implementation-Version** và **Source-Revision** là những định danh ổn định, hữu ích khi truy vết một JAR đã nhận.
-4. **release="17"**, **encoding="UTF-8"** và **includeantruntime="false"** giảm phụ thuộc vào mặc định của máy chạy Ant. Muốn kết quả byte-for-byte ổn định vẫn phải dùng cùng phiên bản toolchain và cùng môi trường biên dịch đã chốt.
-5. **update="false"** tránh chủ đích cập nhật nội dung từ một archive cũ; mỗi lần đối chiếu nên chạy trên workspace sạch để không mang class hoặc tài nguyên thừa từ lần build trước.
+1. **release-inputs.properties** defines the values the artifact is allowed to contain. The same source revision, version, and archive timestamp must be supplied to both compared builds.
+2. **modificationtime** normalizes entry timestamps inside the JAR. This is a technical timestamp for archive reproducibility, not a "publication date."
+3. **Implementation-Version** and **Source-Revision** are stable identifiers useful for tracing a received JAR.
+4. **release="17"**, **encoding="UTF-8"**, and **includeantruntime="false"** reduce reliance on Ant host defaults. Byte-for-byte stable results still require using the exact same pinned toolchain versions and compilation environment.
+5. **update="false"** avoids intentionally updating contents from an existing archive; each verification run should execute in a clean workspace so stale classes or resources from a previous build are not carried over.
 
-Trong ví dụ, file properties và revision phải được quản lý bởi quy trình có khả năng xác minh. Nếu CI truyền giá trị qua tham số **-D**, Ant có thể dùng giá trị đó thay cho file properties; bởi vậy tham số CI cũng là một phần của bộ đầu vào cần ghi nhận và cố định.
+In the example, the properties file and revision must be managed by a verifiable process. If CI passes values via **-D** arguments, Ant can use those instead of the properties file; thus, CI parameters are also part of the input set that must be recorded and pinned.
 
-### 4.2. Các mốc trong ZIP/JAR không tự đồng bộ với SOURCE_DATE_EPOCH
+### 4.2. Timestamps Inside ZIP/JAR Do Not Automatically Sync with SOURCE_DATE_EPOCH
 
-Hệ sinh thái reproducible builds thường dùng biến môi trường **SOURCE_DATE_EPOCH**: số giây tính từ Unix epoch, biểu diễn một thời điểm nguồn cố định. Apache Ant hỗ trợ:
+The reproducible builds ecosystem commonly uses the **SOURCE_DATE_EPOCH** environment variable: seconds since the Unix epoch representing a fixed source timestamp. Apache Ant supports:
 
-- Với **tstamp**, từ Ant **1.10.8**, khi biến môi trường SOURCE_DATE_EPOCH hợp lệ được đặt, tác vụ sẽ sử dụng nó thay cho giờ thực hiện build.
-- Từ Ant **1.10.18**, khi tstamp lấy thời gian từ SOURCE_DATE_EPOCH, các định dạng mặc định sử dụng UTC (và locale mặc định cho format lồng bên trong là en_US nếu không đặt tường minh).
-- Với **jar** và **zip**, thuộc tính **modificationtime** nhận thời điểm theo ISO-8601 hoặc số **mili giây** kể từ epoch; đây là cấu hình riêng của archive. Không được giả định chỉ đặt SOURCE_DATE_EPOCH là mọi entry JAR/ZIP đã tự có timestamp chuẩn hóa.
+- For **tstamp**, since Ant **1.10.8**, when a valid `SOURCE_DATE_EPOCH` environment variable is set, the task uses it instead of the build execution time.
+- Since Ant **1.10.18**, when `tstamp` takes its time from `SOURCE_DATE_EPOCH`, default formats use UTC (and the default locale for nested formats is `en_US` if not specified explicitly).
+- For **jar** and **zip**, the **modificationtime** attribute accepts an ISO-8601 timestamp or **milliseconds** since the epoch; this is an archive-specific setting. Never assume that setting `SOURCE_DATE_EPOCH` alone automatically gives all JAR/ZIP entries normalized timestamps.
 
-Điểm dễ nhầm là **SOURCE_DATE_EPOCH có đơn vị giây**, trong khi giá trị dạng số của **modificationtime** là **mili giây**. Không truyền trực tiếp chuỗi số giây của biến môi trường vào modificationtime. Ví dụ ở trên dùng ISO-8601 UTC để tránh nhầm đơn vị. Nếu công cụ CI lấy mốc nguồn từ commit rồi tạo timestamp ISO-8601, bước chuyển đổi đó phải nhất quán và có thể lặp lại.
+A common pitfall is that **SOURCE_DATE_EPOCH is in seconds**, whereas numeric **modificationtime** is in **milliseconds**. Never pass the raw seconds string from the environment variable directly into `modificationtime`. The example above uses ISO-8601 UTC to avoid unit confusion. If CI extracts a source timestamp from a commit and converts it to ISO-8601, that conversion must be consistent and repeatable.
 
-Hơn nữa, khi tstamp đã chịu ảnh hưởng của SOURCE_DATE_EPOCH, giá trị tạo ra từ tstamp là **mốc được kiểm soát cho build**, không nhất thiết là thời điểm phát hành thực tế. Vì vậy không nên dùng chính giá trị đó để ghi “publishedAt” trong registry.
+Moreover, when `tstamp` is governed by `SOURCE_DATE_EPOCH`, the value generated by `tstamp` is a **controlled build timestamp**, not necessarily the actual release time. Therefore, do not use that same value to record `publishedAt` in a registry.
 
-## 5. Lưu thời điểm phát hành thực tế ở đâu?
+## 5. Where Should the Actual Release Timestamp Be Stored?
 
-Sau khi Ant tạo JAR và quy trình đã xác minh artifact, hệ thống phát hành có thể tạo một bản ghi bên ngoài JAR, ví dụ **release-info.json**:
+After Ant builds the JAR and the pipeline verifies the artifact, the release system can create a record outside the JAR, such as **release-info.json**:
 
 ~~~json
 {
@@ -204,90 +204,90 @@ Sau khi Ant tạo JAR và quy trình đã xác minh artifact, hệ thống phát
   "version": "1.3.0",
   "sourceRevision": "0123456789abcdef0123456789abcdef01234567",
   "artifact": "demo.jar",
-  "artifactSha256": "<sha256-do-he-thong-phat-hanh-tinh>",
+  "artifactSha256": "<sha256-computed-by-release-system>",
   "publishedAt": "2026-11-13T02:30:00Z",
   "releaseChannel": "production",
   "releaseId": "release-2026-11-13-01"
 }
 ~~~
 
-Đây là **mẫu cấu trúc dữ liệu**, không phải kết quả thực tế của ví dụ Ant. Trường publishedAt phải do hệ thống xác nhận phát hành điền tại thời điểm công bố thật; artifactSha256 phải được tính từ **byte của JAR đã được kiểm chứng**. Chẳng hạn release registry có thể lưu record này cùng release assets, hoặc hệ thống triển khai có thể lưu nó trong deployment history.
+This is a **data structure template**, not the direct output of the Ant example. The `publishedAt` field must be populated by the release-confirmation system at actual publication time; `artifactSha256` must be computed from the **bytes of the verified JAR**. For instance, a release registry can store this record alongside release assets, or a deployment system can store it in deployment history.
 
-Một workflow thực tế thường làm theo thứ tự:
+A practical workflow typically follows this sequence:
 
-1. Lấy đúng commit đã được duyệt; khóa cấu hình Ant, JDK, dependency và thông số build.
-2. Chạy Ant để tạo JAR; tính SHA-256; kiểm chứng kết quả, kiểm thử và xác định artifact đủ điều kiện phát hành.
-3. Đưa **chính artifact đã kiểm chứng** lên kho phát hành; xác nhận kho đã chấp nhận artifact với đúng mã băm.
-4. Ghi publishedAt theo sự kiện thành công, kèm revision, version, mã băm, release ID và thông tin phê duyệt cần thiết.
-5. Khi promote sang môi trường khác, tham chiếu lại mã băm artifact và ghi **deployedAt** mới theo môi trường; không nhúng timestamp mới rồi build lại.
+1. Check out the exact approved commit; lock Ant, JDK, dependencies, and build parameters.
+2. Run Ant to build the JAR; compute SHA-256; verify outputs, run tests, and confirm the artifact is release-eligible.
+3. Upload **that exact verified artifact** to the release repository; confirm the repository accepted the artifact with the matching hash.
+4. Record `publishedAt` upon the successful event, along with revision, version, hash, release ID, and required approval metadata.
+5. When promoting to another environment, reference the same artifact hash and record a new **deployedAt** per environment; do not embed a new timestamp and rebuild.
 
-Sự khác biệt giữa **thời điểm tạo bản ghi dự kiến phát hành** và **thời điểm công bố đã thành công** cần được thể hiện rõ. Nếu upload hoặc phê duyệt thất bại, không ghi trạng thái “đã phát hành” chỉ vì pipeline đã bắt đầu. Nếu cùng một release được retry, sử dụng release ID hoặc một khóa định danh ổn định để tránh sinh các bản ghi công bố trùng hoặc làm mất dấu vết retry.
+The distinction between **when an intended release record was created** and **when publication actually succeeded** should be explicit. If upload or approval fails, never mark the status as "released" merely because the pipeline started. If the same release is retried, use a release ID or a stable identifier to prevent duplicate publication records or losing retry traceability.
 
-### Còn nếu bắt buộc hiển thị ngày build trong ứng dụng?
+### What If the Application Must Display a Build Date?
 
-Trước tiên cần xác định yêu cầu thực sự:
+First determine the real requirement:
 
-- Nếu người dùng cần biết **mã nào đang chạy**, hiển thị version, revision và checksum đã xác thực là đủ mạnh để truy vết.
-- Nếu người vận hành cần biết **khi nào artifact được công bố**, ứng dụng có thể đọc release metadata từ hệ thống triển khai hoặc một tài nguyên cấu hình runtime được phát hành riêng.
-- Nếu chỉ cần **mốc nguồn ổn định**, có thể nhúng trường “Source-Date” hoặc “Reproducible-Epoch” được mô tả rõ, nhưng không gọi nó là thời điểm build/phát hành thực tế.
+- If users need to know **which code is running**, displaying the verified version, revision, and checksum provides strong traceability.
+- If operators need to know **when the artifact was published**, the application can read release metadata from the deployment system or a separately released runtime configuration resource.
+- If only a **stable source timestamp** is needed, you can embed a clearly named `Source-Date` or `Reproducible-Epoch` field, without calling it the actual build or release time.
 
-Nếu yêu cầu sản phẩm bắt buộc nhúng **giờ build hiện tại** vào JAR, cần chấp nhận rằng mỗi lần build sẽ có nội dung và SHA-256 khác nhau. Có thể coi đó là một artifact mới và quản lý rõ sự đánh đổi, thay vì tuyên bố build này byte-for-byte tái lập.
+If product requirements strictly mandate embedding the **current build wall-clock time** inside the JAR, accept that every build will have different contents and a different SHA-256. Treat each as a distinct artifact and explicitly manage that trade-off rather than claiming the build is byte-for-byte reproducible.
 
-## 6. Kiểm chứng tính tái lập và khả năng truy vết
+## 6. Verifying Reproducibility and Traceability
 
-Để xác minh một quy trình Ant đã được cấu hình tái lập, hãy chạy hai build độc lập trên hai workspace sạch, dùng **cùng bộ đầu vào đã chốt**. Trên môi trường có Ant và JDK phù hợp, chuỗi lệnh minh họa là:
+To verify an Ant pipeline configured for reproducibility, run two independent builds on two clean workspaces using the **exact same pinned inputs**. In an environment with suitable Ant and JDK, the illustrative commands are:
 
 ~~~bash
 ant clean package
 sha256sum build/dist/demo.jar
 ~~~
 
-Trên PowerShell, có thể tính mã băm bằng:
+On PowerShell, compute the hash with:
 
 ~~~powershell
 Get-FileHash -Path build/dist/demo.jar -Algorithm SHA256
 ~~~
 
-Ghi lại SHA-256 của lần thứ nhất, xóa output, build lại ở workspace sạch thứ hai và so sánh SHA-256. Nên thử cả khi giờ thực hiện build và thư mục workspace khác nhau; nếu hai môi trường khác hệ điều hành hoặc JDK, cần xác định rõ liệu đó có phải là phạm vi tính tái lập mà dự án cam kết hay không.
+Record the SHA-256 from the first run, remove outputs, rebuild in a second clean workspace, and compare SHA-256 hashes. Test across different build wall-clock times and workspace paths; if the two environments differ in OS or JDK, clarify whether cross-platform reproducibility is within the scope the project commits to.
 
-| Kết quả | Cách diễn giải |
+| Result | Interpretation |
 |---|---|
-| Hai JAR cùng SHA-256, source và toolchain giống nhau | Có bằng chứng thực nghiệm cho tính tái lập ở bộ điều kiện đã thử |
-| Hai JAR khác SHA-256 nhưng class Java giống nhau | Kiểm tra manifest, entry timestamps, tài nguyên sinh, thứ tự entry, metadata nén |
-| Hai JAR khác class bytecode | Kiểm tra JDK/compiler, classpath, annotation processor, code generation, encoding, cấu hình và đầu vào |
-| Một JAR được công bố hai lần, release metadata có hai thời điểm khác nhau | Bình thường nếu registry lưu các sự kiện riêng; SHA-256 của artifact vẫn có thể giống nhau |
+| Two JARs have the same SHA-256, identical sources and toolchain | Empirical evidence of reproducibility under the tested conditions |
+| Two JARs have different SHA-256, but Java classes match | Check manifest, entry timestamps, generated resources, entry order, compression metadata |
+| Two JARs have different class bytecode | Check JDK/compiler, classpath, annotation processors, code generation, encoding, config, and inputs |
+| One JAR published twice, release metadata shows two different timestamps | Normal if the registry records separate events; the artifact's SHA-256 can still match |
 
-**Đừng dùng việc tên file giống nhau hoặc chương trình chạy giống nhau để kết luận tái lập byte-for-byte.** Hai archive có thể chạy giống nhau nhưng khác timestamp hoặc manifest. Ngược lại, hai release record có thể khác publishedAt dù trỏ đến cùng một artifact.
+**Do not use identical filenames or identical runtime behavior to conclude byte-for-byte reproducibility.** Two archives can behave identically yet differ in timestamps or manifests. Conversely, two release records can have different `publishedAt` values while pointing to the exact same artifact.
 
-### Những nguồn sai khác thường bị bỏ sót
+### Commonly Overlooked Sources of Divergence
 
-- **Dependency động:** lấy “latest” hoặc bản SNAPSHOT thay đổi làm đầu vào thực tế không còn giống nhau. Cần khóa phiên bản và lý tưởng là checksum của dependency.
-- **Đầu ra sinh lúc build:** file Java, JSON, tài nguyên hoặc manifest chứa thời gian hiện tại, UUID ngẫu nhiên, đường dẫn máy chủ hay số job CI.
-- **Archive metadata:** thời gian sửa đổi của entry, quyền file, encoding tên file, thứ tự đóng gói, metadata do tool khác nhau ghi.
-- **Môi trường biên dịch:** phiên bản JDK/Ant, compiler flags, locale, timezone, ký tự xuống dòng hoặc annotation processor không ổn định.
-- **Đóng gói nhiều lần:** unpack/repack, cập nhật trực tiếp một JAR đã phát hành hoặc ký lại JAR có thể tạo byte mới. Với chữ ký số có timestamp, hãy xác định rõ đang kiểm chứng **JAR chưa ký**, **JAR đã ký**, hay **chữ ký tách rời**; không trộn các đối tượng vào cùng một phép so sánh.
+- **Dynamic dependencies:** fetching "latest" or mutable SNAPSHOT versions causes actual inputs to diverge. Pin versions and ideally dependency checksums.
+- **Build-time generated outputs:** Java, JSON, resource, or manifest files containing current timestamps, random UUIDs, host paths, or CI job numbers.
+- **Archive metadata:** entry modification times, file permissions, filename encoding, packaging order, or metadata written by differing tools.
+- **Compilation environment:** JDK/Ant versions, compiler flags, locale, timezone, line endings, or non-deterministic annotation processors.
+- **Multiple packaging passes:** unpacking/repacking, updating a released JAR in place, or re-signing a JAR can introduce new bytes. For timestamped digital signatures, explicitly distinguish whether you are verifying the **unsigned JAR**, the **signed JAR**, or a **detached signature**; do not mix them into one comparison.
 
-Trong vận hành, nên bảo quản checksum và build provenance (nguồn, toolchain, dependency, tham số build) cùng artifact. Metadata có thể được ký hoặc kiểm chứng để ngăn gắn một release record giả với tệp khác. Cần phân biệt phép kiểm tra “hai build cho cùng byte” với kiểm tra “artifact đến từ quy trình và nguồn đáng tin cậy”: hai mục tiêu bổ trợ nhau nhưng không tương đương.
+In operations, preserve checksums and build provenance (source, toolchain, dependencies, build parameters) alongside artifacts. Metadata can be signed or verified to prevent attaching a forged release record to a different file. Distinguish checking "two builds produce identical bytes" from checking "the artifact came from a trusted process and source": the two goals complement each other but are not equivalent.
 
-## 7. Tình huống áp dụng và lựa chọn phù hợp
+## 7. Practical Scenarios and Appropriate Choices
 
-**Tình huống A — Cùng mã nguồn, hai giờ build khác nhau.** Cả hai build dùng cùng revision, cùng file release-inputs.properties và cùng toolchain. Nếu artifact tái lập đúng, SHA-256 trùng nhau; log của CI vẫn ghi các giờ chạy khác nhau. Đây là kết quả mong muốn.
+**Scenario A — Same source code, two different build times.** Both builds use the same revision, the same `release-inputs.properties` file, and the same toolchain. If the artifact is properly reproducible, the SHA-256 hashes match; CI logs still record the distinct execution times. This is the desired outcome.
 
-**Tình huống B — Phát hành lại một artifact sang môi trường production.** Bản JAR đã được kiểm chứng ở staging được promote sang production. Không sửa manifest để thêm ngày production; lưu deployedAt và release ID trong hệ thống triển khai, tham chiếu cùng checksum.
+**Scenario B — Promoting an artifact to production.** A JAR verified in staging is promoted to production. Do not edit the manifest to insert the production date; store `deployedAt` and the release ID in the deployment system, referencing the same checksum.
 
-**Tình huống C — Cần truy vấn ngày khách hàng nhận bản cập nhật.** Dùng thời gian từ release registry hoặc deployment record gắn với khách hàng/kênh phân phối. Timestamp trong JAR, kể cả đã chuẩn hóa, không thể trả lời chính xác một sự kiện phân phối xảy ra sau thời điểm build.
+**Scenario C — Querying the date customers received an update.** Use the timestamp from the release registry or deployment record linked to the customer/distribution channel. A timestamp inside the JAR, even when normalized, cannot accurately answer when a post-build distribution event occurred.
 
-**Tình huống D — Đổi version hoặc commit.** Đây là thay đổi đầu vào có chủ đích. JAR mới có thể mang version/revision mới và mã băm mới. Tính tái lập yêu cầu build lại **cùng bộ đầu vào** cho cùng byte; nó không yêu cầu hai phiên bản sản phẩm phải có cùng mã băm.
+**Scenario D — Changing the version or commit.** This is an intentional input change. The new JAR may carry the new version/revision and a new hash. Reproducibility requires that rebuilding the **same set of inputs** yields the same bytes; it does not require two different product versions to share the same hash.
 
-## 8. Nguyên tắc cần ghi nhớ
+## 8. Principles to Remember
 
-Build tái lập hướng đến mối quan hệ **đầu vào xác định → artifact có thể tái tạo và kiểm chứng bằng byte**. Phát hành hướng đến mối quan hệ **artifact đã kiểm chứng → sự kiện công bố hoặc triển khai có dấu thời gian thực**. Trong Apache Ant, có thể thực hiện sự phân tách này bằng cách chốt version/revision, chuẩn hóa timestamp archive qua **jar/zip modificationtime**, kiểm soát môi trường biên dịch và quản lý thông tin releasedAt/deployedAt trong hệ thống release bên ngoài artifact.
+Reproducible builds target the relationship **deterministic inputs → reproducible, byte-verifiable artifact**. Release management targets the relationship **verified artifact → publication or deployment event with real timestamps**. In Apache Ant, this separation is achieved by pinning version/revision, normalizing archive timestamps via **jar/zip modificationtime**, controlling the compilation environment, and managing `releasedAt`/`deployedAt` metadata in release systems outside the artifact.
 
-Không nên hy sinh thông tin kiểm toán chỉ để có SHA-256 ổn định; cũng không nên đưa thông tin kiểm toán vốn biến thiên vào JAR rồi làm mất tính tái lập. Hai nhu cầu hoàn toàn có thể cùng tồn tại khi chúng được gắn vào **đúng đối tượng dữ liệu**.
+Do not sacrifice auditability just to obtain a stable SHA-256; and do not inject inherently variable audit data into the JAR at the cost of reproducibility. Both needs coexist cleanly when attached to **the right data objects**.
 
-### Tài liệu tham khảo
+### References
 
-- Apache Ant Manual — [TStamp Task](https://ant.apache.org/manual/Tasks/tstamp.html): thuộc tính thời gian, ant.tstamp.now, SOURCE_DATE_EPOCH.
-- Apache Ant Manual — [Jar Task](https://ant.apache.org/manual/Tasks/jar.html): đóng gói JAR, manifest, modificationtime.
-- Apache Ant Manual — [Zip Task](https://ant.apache.org/manual/Tasks/zip.html): timestamp, encoding, duplicate entries, ZIP metadata.
-- [SOURCE_DATE_EPOCH specification](https://reproducible-builds.org/specs/source-date-epoch/): quy ước thời điểm nguồn phục vụ build tái lập.
+- Apache Ant Manual — [TStamp Task](https://ant.apache.org/manual/Tasks/tstamp.html): time properties, `ant.tstamp.now`, `SOURCE_DATE_EPOCH`.
+- Apache Ant Manual — [Jar Task](https://ant.apache.org/manual/Tasks/jar.html): JAR packaging, manifest, `modificationtime`.
+- Apache Ant Manual — [Zip Task](https://ant.apache.org/manual/Tasks/zip.html): timestamps, encoding, duplicate entries, ZIP metadata.
+- [SOURCE_DATE_EPOCH specification](https://reproducible-builds.org/specs/source-date-epoch/): source timestamp convention for reproducible builds.

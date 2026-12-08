@@ -1,104 +1,104 @@
-# Kiểm soát thời gian, locale và yếu tố ngẫu nhiên
+# Controlling Time, Locale, and Randomness
 
-Trong module **VALIDATION_TESTING_STRATEGY**, thời gian, locale và yếu tố ngẫu nhiên là những nguồn biến thiên thường khiến kiểm thử cho kết quả khác nhau giữa máy phát triển, CI, môi trường tích hợp và sản xuất. Một kiểm thử có thể chạy đạt hôm nay nhưng thất bại vào ngày mai vì dữ liệu vừa hết hạn; cùng một ngày giờ có thể được hiểu khác nhau theo múi giờ; một số tiền có thể được định dạng bằng dấu phẩy hoặc dấu chấm tùy locale; một bộ dữ liệu sinh ngẫu nhiên có thể không tái tạo được khi lỗi xảy ra.
+In the **VALIDATION_TESTING_STRATEGY** module, time, locale, and randomness are common sources of variation that cause tests to produce different results across developer machines, CI, integration environments, and production. A test may pass today yet fail tomorrow because data just expired; the same date and time may be interpreted differently across timezones; an amount may be formatted with a comma or a dot depending on locale; a randomly generated dataset may be impossible to reproduce when a defect occurs.
 
-Để kiểm thử đáng tin cậy, cần kiểm soát các yếu tố này một cách có chủ đích. **Kiểm soát thời gian** giúp xác định chính xác thời điểm, múi giờ, thời hạn và tiến trình xử lý. **Kiểm soát locale** giúp xác minh cách hệ thống diễn giải và trình bày ngôn ngữ, ngày giờ, số, tiền tệ và thứ tự sắp xếp. **Kiểm soát yếu tố ngẫu nhiên** giúp tạo dữ liệu đa dạng nhưng vẫn có thể tái hiện khi phát hiện lỗi.
+For reliable testing, these factors must be controlled deliberately. **Controlling time** precisely establishes timestamps, timezones, deadlines, and processing timelines. **Controlling locale** verifies how the system interprets and presents language, dates, numbers, currency, and sorting order. **Controlling randomness** creates diverse data while preserving reproducibility when defects appear.
 
-Bài học này trình bày cách nhận diện các nguồn biến thiên, thiết kế kiểm thử với đồng hồ và múi giờ rõ ràng, chọn locale phù hợp, quản lý seed và dữ liệu ngẫu nhiên, kiểm tra các trường hợp biên, cũng như ghi lại thông tin để tái tạo kết quả. Mục tiêu là bảo đảm mỗi lần chạy có điều kiện xác định, kết quả có thể giải thích và lỗi có thể được điều tra.
+This lesson covers how to identify sources of variation, design tests with explicit clocks and timezones, choose appropriate locales, manage seeds and random data, test boundary cases, and record information to reproduce results. The goal is to ensure every run has deterministic conditions, explainable outcomes, and investigable failures.
 
-## 1. Vì sao cần kiểm soát các yếu tố biến thiên?
+## 1. Why Control Sources of Variation?
 
-### 1.1. Thời gian có thể làm thay đổi kết quả
+### 1.1. Time Can Change Outcomes
 
-Nhiều quy tắc nghiệp vụ phụ thuộc vào thời điểm:
+Many business rules depend on timing:
 
-- Token hoặc phiên đăng nhập còn hiệu lực hay đã hết hạn.
-- Mã giảm giá đã bắt đầu hoặc kết thúc.
-- Người dùng có thể hủy lịch trước một ngưỡng thời gian.
-- Giao dịch đã quá hạn thanh toán.
-- Báo cáo tổng hợp dữ liệu theo ngày, tuần hoặc tháng.
-- Tác vụ nền chạy theo lịch.
-- Dữ liệu được giữ trong một khoảng thời gian rồi lưu trữ hoặc xóa.
-- Hệ thống giới hạn số lần thao tác trong một cửa sổ thời gian.
+- Whether a token or login session is active or expired.
+- Whether a discount code has started or ended.
+- Whether a user can cancel an appointment before a time threshold.
+- Whether a transaction is overdue for payment.
+- Reports aggregating data by day, week, or month.
+- Scheduled background jobs.
+- Data retained for a duration before archival or deletion.
+- Rate limits counting operations within a time window.
 
-Nếu kiểm thử dùng đồng hồ thực của máy, kết quả có thể thay đổi theo ngày chạy, múi giờ, thời gian thực thi hoặc độ trễ của CI. Một test kiểm tra token còn hạn trong 5 phút có thể thất bại nếu pipeline chạy chậm hoặc đồng hồ giữa các máy lệch nhau.
+If tests use the machine's real clock, outcomes can vary by run date, timezone, execution duration, or CI latency. A test verifying a token valid for 5 minutes can fail if a pipeline runs slowly or clocks drift between machines.
 
-### 1.2. Locale có thể làm thay đổi cách hiểu dữ liệu
+### 1.2. Locale Can Change How Data Is Interpreted
 
-Locale ảnh hưởng đến cách hiển thị và đôi khi cách phân tích dữ liệu:
+Locale affects presentation and sometimes data parsing:
 
-- Ngày có thể được viết theo thứ tự ngày/tháng/năm hoặc tháng/ngày/năm.
-- Dấu phân cách phần thập phân và hàng nghìn khác nhau.
-- Ký hiệu tiền tệ và vị trí ký hiệu thay đổi.
-- Tên tháng, thứ trong tuần và lịch có thể khác.
-- Quy tắc sắp xếp chữ có thể khác giữa ngôn ngữ.
-- Chữ có dấu, ký tự kết hợp, chữ viết từ phải sang trái và quy tắc viết hoa có thể khác.
+- Dates may be written as day/month/year or month/day/year.
+- Decimal and thousands separators differ.
+- Currency symbols and symbol placement vary.
+- Month names, weekday names, and calendars can differ.
+- Text sorting rules vary across languages.
+- Accented letters, combining characters, right-to-left scripts, and casing rules can differ.
 
-Ví dụ, chuỗi `03/04/2026` có thể được hiểu là ngày 3 tháng 4 hoặc ngày 4 tháng 3 tùy quy ước. Nếu kiểm thử phụ thuộc locale mặc định của máy, cùng một dữ liệu có thể được diễn giải khác giữa các môi trường.
+For example, the string `03/04/2026` can mean April 3 or March 4 depending on convention. If tests depend on the machine's default locale, the same data can be interpreted differently across environments.
 
-### 1.3. Ngẫu nhiên có thể làm kiểm thử khó tái hiện
+### 1.3. Randomness Can Make Tests Hard to Reproduce
 
-Dữ liệu ngẫu nhiên hữu ích để mở rộng phạm vi và tìm trường hợp chưa nghĩ đến. Tuy nhiên, nếu không lưu seed hoặc thông tin đầu vào, lỗi có thể chỉ xuất hiện một lần rồi biến mất.
+Random data helps broaden coverage and uncover unexpected cases. However, without saving the seed or input values, a bug may appear once and vanish.
 
-Ví dụ:
+Examples:
 
-- Một bộ sinh dữ liệu tạo số lượng, giá hoặc chuỗi ngẫu nhiên.
-- Property-based testing sinh hàng trăm đầu vào.
-- Fuzz testing tạo chuỗi hoặc payload bất thường.
-- ID hoặc thứ tự xử lý được tạo ngẫu nhiên.
-- Một test chọn ngẫu nhiên bản ghi từ tập dữ liệu lớn.
+- A data generator creating random quantities, prices, or strings.
+- Property-based testing generating hundreds of inputs.
+- Fuzz testing creating unusual strings or payloads.
+- Randomly generated IDs or processing orders.
+- A test randomly sampling records from a large dataset.
 
-Nếu không ghi seed, phiên bản bộ sinh và cấu hình, nhóm có thể không tái tạo được dữ liệu gây lỗi.
+Without recording the seed, generator version, and configuration, the team may be unable to reproduce the failing data.
 
-### 1.4. Tính xác định và khả năng tái lập
+### 1.4. Determinism and Reproducibility
 
-Một kiểm thử có tính xác định (deterministic) khi cùng điều kiện đầu vào và cấu hình tạo ra kết quả có thể dự đoán. Khả năng tái lập (reproducibility) là khả năng chạy lại một trường hợp với cùng điều kiện để xác minh lỗi hoặc kết quả.
+A test is deterministic when identical inputs and configuration yield predictable outcomes. Reproducibility is the ability to rerun a case under the same conditions to verify a defect or result.
 
-Không phải mọi kiểm thử đều cần dữ liệu cố định. Có thể dùng dữ liệu ngẫu nhiên để khám phá, miễn là lưu đủ thông tin để tái hiện trường hợp thất bại. Nguyên tắc là **đa dạng trong lúc tìm kiếm, xác định khi điều tra và xác nhận**.
+Not every test needs static data. Random data can be used for exploration, provided sufficient information is saved to reproduce failures. The rule is **diversity while searching, determinism when investigating and confirming**.
 
-## 2. Kiểm soát thời gian trong kiểm thử
+## 2. Controlling Time in Tests
 
-### 2.1. Phân biệt các khái niệm thời gian
+### 2.1. Distinguishing Time Concepts
 
-Cần chọn đúng kiểu thời gian cho mục đích sử dụng:
+Choose the right time type for the intended purpose:
 
-| Khái niệm | Ý nghĩa | Trường hợp thường dùng |
+| Concept | Meaning | Common use cases |
 |---|---|---|
-| Instant | Một thời điểm tuyệt đối trên dòng thời gian, thường biểu diễn theo UTC | Thời điểm tạo giao dịch, sự kiện hoặc log |
-| LocalDate | Ngày lịch không kèm giờ hoặc múi giờ | Ngày sinh, ngày nghỉ, ngày hiệu lực |
-| LocalTime | Giờ trong ngày không kèm ngày hoặc múi giờ | Giờ mở cửa, giờ hẹn lặp hằng ngày |
-| LocalDateTime | Ngày và giờ địa phương nhưng chưa xác định múi giờ | Thời gian người dùng nhập trước khi gắn múi giờ |
-| ZonedDateTime | Ngày giờ gắn với múi giờ cụ thể | Lịch hẹn theo địa điểm hoặc quy tắc vùng |
-| Duration | Khoảng thời gian theo độ dài thời gian | Timeout, thời hạn 15 phút, thời gian chạy |
-| Period | Khoảng thời gian theo đơn vị lịch như năm, tháng, ngày | Một tháng sau ngày đăng ký, một năm gia hạn |
+| Instant | An absolute point on the timeline, typically represented in UTC | Transaction, event, or log creation timestamps |
+| LocalDate | Calendar date without time or timezone | Date of birth, holiday, effective date |
+| LocalTime | Time of day without date or timezone | Opening hours, recurring daily appointment time |
+| LocalDateTime | Local date and time without a specified timezone | User-entered time before attaching a timezone |
+| ZonedDateTime | Date and time tied to a specific timezone | Appointments by location or regional rules |
+| Duration | Time span by elapsed length of time | Timeouts, 15-minute expiration, execution time |
+| Period | Time span in calendar units like years, months, days | One month after registration, one-year renewal |
 
-Không nên dùng một kiểu duy nhất cho mọi trường hợp. “Hết hạn sau 24 giờ” thường là khoảng thời gian tuyệt đối; “hết hạn vào cuối ngày địa phương” là quy tắc theo lịch và múi giờ. Hai khái niệm này có thể cho kết quả khác nhau khi chuyển giờ mùa hè hoặc qua ranh giới ngày.
+Do not use one single type for every case. "Expires after 24 hours" is usually an absolute duration; "expires at the end of the local day" is a calendar and timezone rule. These two concepts can yield different results across Daylight Saving Time transitions or date boundaries.
 
-### 2.2. Phân biệt thời gian thực và thời gian đơn điệu
+### 2.2. Distinguishing Wall-Clock Time and Monotonic Time
 
-Có hai cách đo thời gian thường gặp:
+Two ways of measuring time are common:
 
-- **Wall-clock time:** thời gian lịch mà người dùng nhìn thấy, có thể thay đổi do đồng bộ đồng hồ hoặc điều chỉnh hệ thống. Dùng cho ngày giờ nghiệp vụ và timestamp.
-- **Monotonic time:** bộ đếm tăng liên tục trong tiến trình, phù hợp đo khoảng thời gian và timeout vì không bị lùi khi đồng hồ lịch được điều chỉnh.
+- **Wall-clock time:** calendar time visible to users, which can jump due to clock sync or system adjustments. Used for business dates/times and timestamps.
+- **Monotonic time:** a continuously increasing counter within a process, suitable for measuring elapsed durations and timeouts because it does not step backward when wall clocks adjust.
 
-Ví dụ trong Java:
+Example in Java:
 
 ```java
 Instant startedAt = Instant.now();
 
-// Đo thời lượng thực thi:
+// Measure execution duration:
 long startNanos = System.nanoTime();
 performOperation();
 long elapsedNanos = System.nanoTime() - startNanos;
 ```
 
-Dùng `Instant` để ghi thời điểm và `System.nanoTime()` để đo thời lượng. Không nên tính timeout bằng cách so sánh timestamp lịch nếu hệ thống có thể điều chỉnh đồng hồ trong lúc chạy.
+Use `Instant` to record points in time and `System.nanoTime()` to measure durations. Do not compute timeouts by comparing wall-clock timestamps if the system clock can be adjusted during execution.
 
-### 2.3. Đưa đồng hồ thành phụ thuộc có thể kiểm soát
+### 2.3. Making the Clock a Controllable Dependency
 
-Nếu logic gọi trực tiếp đồng hồ hệ thống ở nhiều nơi, kiểm thử khó kiểm soát thời điểm. Nên đưa nguồn thời gian vào thành phần cần dùng, chẳng hạn thông qua abstraction hoặc dependency injection.
+If logic calls the system clock directly in many places, tests struggle to control timestamps. Inject the time source into components that need it, such as via an abstraction or dependency injection.
 
-Ví dụ Java với `Clock`:
+Java example with `Clock`:
 
 ```java
 import java.time.Clock;
@@ -122,7 +122,7 @@ public final class TokenService {
 }
 ```
 
-Trong môi trường thực, có thể truyền `Clock.systemUTC()`. Trong kiểm thử, dùng đồng hồ cố định:
+In production, pass `Clock.systemUTC()`. In tests, use a fixed clock:
 
 ```java
 Clock testClock = Clock.fixed(
@@ -133,64 +133,64 @@ Clock testClock = Clock.fixed(
 TokenService service = new TokenService(testClock);
 ```
 
-Khi đó, kết quả không phụ thuộc thời gian thực của máy. Với trường hợp cần tiến thời gian, có thể dùng một clock giả lập có khả năng thay đổi hoặc một abstraction riêng do nhóm kiểm soát.
+This way, outcomes do not depend on the machine's real time. When tests need time to advance, use a mutable mock clock or a team-controlled abstraction.
 
-### 2.4. Kiểm tra ranh giới thời hạn
+### 2.4. Testing Deadline Boundaries
 
-Với một quy tắc hết hạn tại thời điểm (T), cần làm rõ điều kiện có bao gồm đúng thời điểm (T) hay không.
+For an expiration rule at time $T$, clarify whether the condition includes $T$ itself.
 
-Ví dụ token hết hạn tại 10:00:00 UTC:
+Example of a token expiring at 10:00:00 UTC:
 
-| Thời điểm kiểm thử | Câu hỏi | Kết quả theo quy tắc hết hạn tại hoặc sau T |
+| Test timestamp | Question | Result under rule "expired at or after T" |
 |---|---|---|
-| 09:59:59.999 | Còn trước hạn không? | Còn hiệu lực |
-| 10:00:00.000 | Đúng thời điểm hết hạn? | Hết hiệu lực |
-| 10:00:00.001 | Đã qua hạn? | Hết hiệu lực |
+| 09:59:59.999 | Still before deadline? | Active |
+| 10:00:00.000 | Exactly at expiration? | Expired |
+| 10:00:00.001 | Past expiration? | Expired |
 
-Dùng đồng hồ cố định giúp kiểm tra chính xác các trường hợp này. Cần chú ý độ chính xác của timestamp trong hệ thống: giây, mili giây hay nano giây. Nếu database lưu đến mili giây nhưng test so sánh nano giây, kết quả có thể khác do làm tròn hoặc cắt độ chính xác.
+Using a fixed clock lets you test these cases precisely. Pay attention to timestamp precision in the system: seconds, milliseconds, or nanoseconds. If the database stores milliseconds yet tests compare nanoseconds, results can diverge due to rounding or truncation.
 
-### 2.5. Không dùng sleep để điều khiển thời gian nghiệp vụ
+### 2.5. Do Not Use Sleep to Control Business Time
 
-Một cách kiểm thử dễ gặp là gọi `Thread.sleep()` để chờ token hết hạn hoặc tác vụ nền chạy. Cách này thường làm test chậm và không ổn định:
+A common pitfall is calling `Thread.sleep()` to wait for tokens to expire or background jobs to run. This makes tests slow and flaky:
 
-- CI có thể chạy chậm hoặc bị tạm dừng.
-- Thời gian ngủ không bảo đảm tác vụ đã hoàn tất.
-- Test mất nhiều phút khi cần kiểm tra nhiều mốc thời gian.
-- Lỗi có thể phụ thuộc tải máy.
+- CI may run slowly or pause temporarily.
+- Sleep duration does not guarantee a task finished.
+- Tests take minutes when checking multiple time milestones.
+- Failures become dependent on machine load.
 
-Ưu tiên:
+Prefer:
 
-- Clock có thể cố định hoặc tiến thời gian.
-- Scheduler giả lập hoặc bộ điều khiển tác vụ nền.
-- API kiểm thử để kích hoạt job trong môi trường chuyên biệt.
-- Chờ theo điều kiện có thể quan sát với thời hạn tối đa rõ ràng khi kiểm tra tích hợp bất đồng bộ.
+- Fixed or advanceable test clocks.
+- Simulated schedulers or background task controllers.
+- Test APIs to trigger jobs in dedicated environments.
+- Polling on observable conditions with clear maximum timeouts when testing asynchronous integration.
 
-Ví dụ, thay vì ngủ 60 giây để chờ mã giảm giá hết hạn, đặt clock kiểm thử tiến qua thời điểm hết hạn rồi gọi lại logic xác minh.
+For example, instead of sleeping 60 seconds waiting for a discount code to expire, advance the test clock past the expiration timestamp and invoke verification logic again.
 
-## 3. Kiểm soát múi giờ và quy tắc lịch
+## 3. Controlling Timezones and Calendar Rules
 
-### 3.1. Múi giờ là một phần của ý nghĩa thời gian
+### 3.1. Timezone Is Part of Time's Meaning
 
-Một timestamp tuyệt đối có thể được hiển thị ở nhiều múi giờ. Ngược lại, một giờ địa phương như 09:00 không xác định được thời điểm tuyệt đối nếu chưa biết ngày và múi giờ.
+An absolute timestamp can be displayed in multiple timezones. Conversely, a local time like 09:00 does not identify an absolute point in time without knowing the date and timezone.
 
-Ví dụ:
+Examples:
 
-- Người dùng ở Việt Nam đặt lịch lúc 09:00 theo giờ địa phương.
-- Hệ thống lưu thời điểm tuyệt đối để các dịch vụ xử lý thống nhất.
-- Giao diện hiển thị lại theo múi giờ của người dùng hoặc địa điểm cung cấp dịch vụ.
+- A user in Vietnam books an appointment for 09:00 local time.
+- The system stores the absolute timestamp so services process it consistently.
+- The UI displays it in the user's timezone or the service location's timezone.
 
-Cần xác định múi giờ thuộc về người dùng, địa điểm, tổ chức hay cấu hình hệ thống. Không nên ngầm lấy múi giờ của máy chạy test.
+Identify whether the timezone belongs to the user, location, organization, or system config. Never implicitly adopt the test runner's timezone.
 
-### 3.2. Lưu và chuyển đổi thời gian
+### 3.2. Storing and Converting Time
 
-Một chiến lược phổ biến:
+A common strategy:
 
-- Lưu sự kiện đã xảy ra dưới dạng thời điểm tuyệt đối, thường UTC.
-- Lưu múi giờ IANA khi quy tắc nghiệp vụ phụ thuộc địa điểm.
-- Chuyển đổi sang giờ địa phương ở biên giao tiếp hoặc hiển thị.
-- Giữ ngày lịch như ngày sinh hoặc ngày nghỉ dưới dạng ngày, không tự biến thành timestamp nếu không cần.
+- Store past events as absolute timestamps, typically UTC.
+- Store IANA timezone IDs when business rules depend on location.
+- Convert to local time at communication or display boundaries.
+- Keep calendar dates like dates of birth or holidays as dates without turning them into timestamps unnecessarily.
 
-Ví dụ Java:
+Java example:
 
 ```java
 Instant eventTime = Instant.parse("2026-06-01T03:00:00Z");
@@ -200,67 +200,67 @@ ZonedDateTime localTime = eventTime.atZone(vietnamZone);
 System.out.println(localTime);
 ```
 
-Không nên lưu chuỗi giờ địa phương không có múi giờ rồi giả định mọi hệ thống sẽ diễn giải giống nhau. Với lịch hẹn theo địa điểm, lưu cả quy tắc múi giờ liên quan để diễn giải đúng khi quy định vùng thay đổi.
+Do not store local time strings without timezones and assume every system will interpret them identically. For location-based appointments, also store the relevant timezone rule so future regional rule changes are interpreted accurately.
 
-### 3.3. Kiểm tra giờ mùa hè (DST)
+### 3.3. Testing Daylight Saving Time (DST)
 
-Ở một số khu vực, đồng hồ được điều chỉnh theo giờ mùa hè (Daylight Saving Time, DST). Điều này tạo ra hai tình huống đặc biệt:
+In some regions, clocks adjust for Daylight Saving Time (DST). This creates two special situations:
 
-- **Giờ không tồn tại:** đồng hồ nhảy qua một khoảng, ví dụ từ 01:59 lên 03:00 nên 02:30 không xảy ra trong ngày đó.
-- **Giờ bị lặp:** đồng hồ lùi lại, một khoảng giờ địa phương xuất hiện hai lần và cần phân biệt hai thời điểm tuyệt đối.
+- **Non-existent hour:** the clock jumps forward—for instance, from 01:59 to 03:00—so 02:30 does not occur that day.
+- **Ambiguous / repeated hour:** the clock moves back, causing one local hour to occur twice and requiring disambiguation between two absolute instants.
 
-Kiểm thử lịch theo múi giờ có DST cần bao gồm ngày chuyển đổi. Xác định hệ thống sẽ từ chối giờ không tồn tại, tự điều chỉnh hay yêu cầu người dùng chọn giờ khác. Với giờ bị lặp, xác định cách chọn offset hoặc lần xuất hiện.
+Calendar tests for DST-observing timezones must cover transition days. Define whether the system rejects non-existent times, adjusts automatically, or prompts the user to pick another time. For repeated hours, define how the offset or occurrence is chosen.
 
-Không nên chỉ kiểm thử ở một múi giờ không có DST rồi kết luận quy tắc lịch hoạt động đúng trên toàn cầu.
+Do not test only in a non-DST timezone and conclude calendar rules work globally.
 
-### 3.4. Kiểm tra năm nhuận, cuối tháng và chuyển năm
+### 3.4. Testing Leap Years, Month Ends, and Year Rollover
 
-Các tình huống lịch thường tạo lỗi:
+Calendar scenarios that frequently cause bugs:
 
-- Ngày 29 tháng 2 trong năm nhuận và năm thường.
-- Cộng một tháng từ ngày 29, 30 hoặc 31.
-- Chuyển từ tháng 12 sang tháng 1.
-- Ngày cuối tháng và ngày đầu tháng.
-- Tuần bắt đầu vào thứ Hai hay Chủ nhật.
-- Tuần hoặc năm tài chính khác năm dương lịch.
-- Ngày nghỉ hoặc ngày làm việc theo khu vực.
+- February 29 in leap and non-leap years.
+- Adding one month to day 29, 30, or 31.
+- Transitioning from December to January.
+- End-of-month and start-of-month dates.
+- Weeks starting on Monday versus Sunday.
+- Fiscal weeks or years differing from calendar years.
+- Holidays or business days by region.
 
-Ví dụ, “gia hạn một tháng” từ ngày 31 tháng 1 có thể được diễn giải thành ngày cuối tháng 2, ngày 3 tháng 3 hoặc một quy tắc khác tùy chính sách. Không tự giả định cách cộng tháng; cần có ví dụ nghiệp vụ và kết quả được xác nhận.
+For example, "renew for one month" from January 31 might be interpreted as the end of February, March 3, or another policy rule. Do not assume how months are added; obtain confirmed business examples and outcomes.
 
-### 3.5. Kiểm thử ranh giới ngày và báo cáo
+### 3.5. Testing Day Boundaries and Reports
 
-Với báo cáo theo ngày, cần xác định:
+For daily reports, clarify:
 
-- Ngày được tính theo UTC hay múi giờ nghiệp vụ.
-- Khoảng thời gian là đóng hay nửa mở.
-- Giao dịch đúng lúc nửa đêm thuộc ngày nào.
-- Dữ liệu đến muộn được đưa vào kỳ nào.
-- Ngày bắt đầu và kết thúc của tuần, tháng hoặc quý.
-- Thời điểm chuyển ngày khi có DST.
+- Are days calculated in UTC or a business timezone?
+- Are time intervals closed or half-open?
+- Which day does a transaction at exact midnight belong to?
+- Which period does late-arriving data enter?
+- Start and end dates of weeks, months, or quarters.
+- Day transitions under DST.
 
-Một cách biểu diễn khoảng thời gian thường dễ kiểm soát là khoảng nửa mở ([start, end)): bao gồm thời điểm bắt đầu và không bao gồm thời điểm kết thúc. Khi đó hai khoảng liền nhau không chồng lấn. Tuy nhiên, phải dùng đúng quy tắc của báo cáo hoặc nghiệp vụ.
+An easily controlled interval representation is half-open (`[start, end)`): inclusive of start, exclusive of end. Adjacent intervals then never overlap. Still, follow the exact rule of the report or domain.
 
-## 4. Kiểm soát locale và ngôn ngữ
+## 4. Controlling Locale and Language
 
-### 4.1. Locale khác với múi giờ
+### 4.1. Locale Differs from Timezone
 
-Locale mô tả quy tắc ngôn ngữ và định dạng theo vùng; múi giờ mô tả quan hệ giữa giờ địa phương và thời điểm tuyệt đối.
+Locale defines language and regional formatting rules; timezone defines the relationship between local time and absolute instants.
 
-Một người có thể dùng giao diện tiếng Việt nhưng làm việc tại múi giờ khác. Một người ở Việt Nam có thể chọn giao diện tiếng Anh. Không nên suy ra múi giờ chỉ từ ngôn ngữ hoặc locale.
+Someone may use a Vietnamese interface while working in another timezone. Someone in Vietnam may choose an English interface. Never infer timezone solely from language or locale.
 
-Nên quản lý riêng:
+Manage separately:
 
-- Ngôn ngữ giao diện.
-- Locale định dạng số, ngày và tiền tệ.
-- Múi giờ hiển thị hoặc quy tắc nghiệp vụ.
-- Lịch sử dụng nếu sản phẩm hỗ trợ lịch khác dương lịch.
-- Quy tắc sắp xếp và tìm kiếm theo ngôn ngữ.
+- UI language.
+- Formatting locale for numbers, dates, and currency.
+- Display or business-rule timezone.
+- Calendar system if non-Gregorian calendars are supported.
+- Language-specific sorting and search rules.
 
-### 4.2. Dùng locale tường minh trong kiểm thử
+### 4.2. Using Explicit Locales in Tests
 
-Không nên phụ thuộc locale mặc định của máy. Hãy truyền locale rõ ràng khi định dạng hoặc phân tích dữ liệu.
+Do not rely on the machine's default locale. Pass locales explicitly when formatting or parsing data.
 
-Ví dụ Java:
+Java example:
 
 ```java
 Locale vietnamese = Locale.forLanguageTag("vi-VN");
@@ -273,78 +273,78 @@ NumberFormat germanyFormat =
     NumberFormat.getNumberInstance(germany);
 ```
 
-Kết quả định dạng có thể khác nhau về dấu phân cách. Test nên kiểm tra giá trị ngữ nghĩa và chuỗi hiển thị theo locale mục tiêu, không dùng một chuỗi cố định cho mọi locale.
+Formatted outputs can differ in separators. Tests should verify semantic values and display strings against the target locale rather than hardcoding one string for every locale.
 
-### 4.3. Ngày tháng và lịch
+### 4.3. Dates and Calendars
 
-Các định dạng ngày phổ biến có thể khác nhau:
+Common date formats can differ:
 
-| Locale minh họa | Cách hiển thị thường gặp | Lưu ý |
+| Illustrative locale | Common display | Note |
 |---|---|---|
-| vi-VN | 31/12/2026 | Ngày trước tháng |
-| en-US | 12/31/2026 | Tháng trước ngày |
-| en-GB | 31/12/2026 | Ngày trước tháng |
-| ja-JP | Có thể dùng thứ tự năm/tháng/ngày | Có thể có quy tắc lịch và ký tự riêng |
+| vi-VN | 31/12/2026 | Day before month |
+| en-US | 12/31/2026 | Month before day |
+| en-GB | 31/12/2026 | Day before month |
+| ja-JP | May use year/month/day order | May have distinct calendar rules and characters |
 
-Các định dạng cụ thể phụ thuộc thư viện và cấu hình. Không nên parse ngày bằng cách tách chuỗi theo dấu gạch chéo hoặc giả định vị trí ngày/tháng. Dùng parser theo locale hoặc định dạng máy đọc được đã được quy định.
+Exact formats depend on libraries and configurations. Never parse dates by splitting strings on slashes or assuming day/month positions. Use locale-aware parsers or defined machine-readable formats.
 
-Đối với API, nên thống nhất định dạng máy đọc được, chẳng hạn ISO 8601 cho timestamp, và quy định rõ timezone. Đối với giao diện, hiển thị theo locale người dùng hoặc chính sách sản phẩm.
+For APIs, standardize on machine-readable formats—such as ISO 8601 for timestamps—and specify timezones clearly. For UIs, format per user locale or product policy.
 
-### 4.4. Số, tiền tệ và quy tắc làm tròn
+### 4.4. Numbers, Currency, and Rounding Rules
 
-Locale có thể ảnh hưởng:
+Locale can affect:
 
-- Dấu phân cách thập phân.
-- Dấu phân cách hàng nghìn.
-- Vị trí ký hiệu tiền tệ.
-- Khoảng trắng hoặc ký tự đặc biệt.
-- Số chữ số thập phân được hiển thị.
-- Quy tắc định dạng âm.
+- Decimal separator.
+- Thousands separator.
+- Currency symbol position.
+- Spaces or special characters.
+- Number of displayed decimal digits.
+- Negative formatting rules.
 
-Ví dụ chuỗi `1.234,56` và `1,234.56` có thể biểu diễn cùng giá trị theo quy ước khác nhau. Kiểm thử cần phân biệt parsing, giá trị nội bộ và định dạng hiển thị.
+For example, `1.234,56` and `1,234.56` can represent the same value under different conventions. Tests must distinguish parsing, internal values, and display formatting.
 
-Với tiền tệ, không nên dùng số thực nhị phân để kiểm tra phép tính tiền nếu hệ thống yêu cầu độ chính xác thập phân. Xác định currency, đơn vị nhỏ nhất, scale và quy tắc làm tròn. Locale định dạng không được làm thay đổi giá trị tiền nghiệp vụ.
+For currency, do not use binary floating-point numbers to check monetary calculations when decimal precision is required. Define currency, minor unit, scale, and rounding rules. Display locale must never alter underlying business monetary values.
 
-### 4.5. Ngôn ngữ, Unicode và sắp xếp
+### 4.5. Language, Unicode, and Sorting
 
-Kiểm tra nội dung với:
+Test content with:
 
-- Ký tự có dấu và dấu kết hợp.
-- Tên người hoặc địa chỉ dài.
-- Ký tự ngoài bảng Latin.
-- Chữ viết từ phải sang trái nếu hỗ trợ.
-- Chuỗi hỗn hợp nhiều ngôn ngữ.
-- Quy tắc viết hoa và chuyển chữ.
-- Sắp xếp tên, tìm kiếm không dấu hoặc dấu phụ nếu sản phẩm hỗ trợ.
-- Chuỗi có emoji hoặc ký tự đặc biệt.
+- Accented characters and combining diacritics.
+- Long person names or addresses.
+- Non-Latin characters.
+- Right-to-left scripts if supported.
+- Mixed-language strings.
+- Casing and case-conversion rules.
+- Name sorting and accent-insensitive or diacritic search if supported.
+- Strings with emojis or special characters.
 
-Hai chuỗi trông giống nhau có thể có cách mã hóa Unicode khác nhau, ví dụ ký tự dựng sẵn và ký tự cơ sở cộng dấu kết hợp. Kiểm thử nên xác định hệ thống cần chuẩn hóa, so sánh hoặc lưu chuỗi ra sao.
+Two visually identical strings can have different Unicode encodings, such as precomposed characters versus base characters plus combining marks. Tests should verify how the system normalizes, compares, or stores strings.
 
-### 4.6. Locale mặc định là nguồn lỗi tiềm ẩn
+### 4.6. Default Locale as a Hidden Bug Source
 
-Nếu code gọi `Locale.getDefault()` hoặc formatter không chỉ định locale, kết quả phụ thuộc môi trường. Điều này có thể gây lỗi chỉ xuất hiện trên máy developer hoặc runner có cấu hình khác.
+If code calls `Locale.getDefault()` or a formatter without specifying locale, results depend on the environment. This causes bugs that appear only on developer machines or runners with different settings.
 
-Trong test, đặt locale tường minh cho từng trường hợp. Nếu sản phẩm chủ đích hỗ trợ locale mặc định của người dùng, hãy kiểm tra cả cơ chế chọn locale và fallback khi không có bản dịch.
+In tests, set locales explicitly per case. If the product intentionally supports the user's default locale, also test locale selection and fallback behavior when translations are missing.
 
-## 5. Kiểm soát yếu tố ngẫu nhiên
+## 5. Controlling Randomness
 
-### 5.1. Vì sao dùng dữ liệu ngẫu nhiên?
+### 5.1. Why Use Random Data?
 
-Dữ liệu ngẫu nhiên có thể giúp:
+Random data helps:
 
-- Khám phá đầu vào mà người viết test chưa nghĩ đến.
-- Tạo nhiều giá trị và tổ hợp dữ liệu.
-- Kiểm tra bất biến trên một tập đầu vào rộng.
-- Tìm lỗi xử lý chuỗi, số, cấu trúc lồng nhau và dữ liệu biên.
-- Tăng khả năng phát hiện lỗi trong property-based testing và fuzzing.
+- Discover inputs test authors had not thought of.
+- Generate many values and data combinations.
+- Verify invariants across a broad input space.
+- Catch string, numeric, nested structure, and boundary handling bugs.
+- Increase defect detection in property-based testing and fuzzing.
 
-Tuy nhiên, random không tự động đồng nghĩa với bao phủ tốt. Bộ sinh cần có phân bố, giới hạn và mục tiêu. Nếu chỉ sinh số nguyên đều trong một khoảng rộng, các giá trị biên hoặc trạng thái hiếm có thể ít xuất hiện.
+However, randomness does not automatically equal good coverage. Generators need distributions, bounds, and objectives. Generating uniform integers over a wide range may rarely hit boundary values or rare states.
 
-### 5.2. Seed và khả năng tái tạo
+### 5.2. Seeds and Reproducibility
 
-Pseudo-random number generator (PRNG) tạo chuỗi giá trị có vẻ ngẫu nhiên nhưng có thể tái tạo từ seed và thuật toán tương ứng.
+A pseudo-random number generator (PRNG) produces sequences that look random yet are reproducible from a seed and matching algorithm.
 
-Ví dụ Java:
+Java example:
 
 ```java
 long seed = 20261116L;
@@ -353,37 +353,37 @@ Random random = new Random(seed);
 int quantity = random.nextInt(10) + 1;
 ```
 
-Với cùng seed và cùng cách gọi generator trong cùng môi trường tương thích, chuỗi giá trị có thể được tái tạo. Khi test thất bại, ghi lại:
+With the same seed and identical generator calls in a compatible environment, the sequence can be reproduced. When a test fails, record:
 
 - Seed.
-- Thuật toán hoặc thư viện generator.
-- Phiên bản thư viện.
-- Cấu hình và giới hạn sinh dữ liệu.
-- Thứ tự hoặc số lần gọi generator nếu cần.
-- Giá trị đầu vào thực tế đã gây lỗi.
+- Generator algorithm or library.
+- Library version.
+- Data generation configuration and bounds.
+- Call order or count if needed.
+- Actual failing input values.
 
-Chỉ lưu seed đôi khi chưa đủ nếu phiên bản thư viện, thứ tự chạy hoặc số lần gọi đã thay đổi. Đối với lỗi quan trọng, lưu luôn bộ dữ liệu thất bại hoặc fixture đã thu nhỏ.
+Saving only the seed is sometimes insufficient if library versions, execution order, or call counts changed. For critical defects, also save the failing dataset or minimized fixture.
 
-### 5.3. Phân biệt PRNG với nguồn ngẫu nhiên bảo mật
+### 5.3. Distinguishing PRNGs from Cryptographic Random Sources
 
-PRNG thông thường phù hợp tạo dữ liệu kiểm thử có thể tái lập. `SecureRandom` phục vụ mục tiêu sinh giá trị khó dự đoán cho bảo mật, chẳng hạn token hoặc nonce. Không nên dùng một seed cố định trong môi trường thực để làm yếu tính bảo mật.
+Standard PRNGs suit reproducible test data generation. `SecureRandom` serves security goals requiring unpredictable values, such as tokens or nonces. Never use a fixed seed in production environments in a way that weakens security.
 
-Khi kiểm thử logic bảo mật, không nên thay nguồn ngẫu nhiên bảo mật bằng generator yếu trong production. Có thể thiết kế abstraction hoặc điểm tiêm phụ thuộc dành cho test để kiểm tra logic với giá trị xác định, đồng thời có kiểm tra riêng bảo đảm cấu hình thực dùng nguồn ngẫu nhiên phù hợp.
+When testing security logic, do not replace secure random sources with weak generators in production. Design test-only abstractions or dependency injection points to verify logic with deterministic values, paired with separate checks ensuring production configuration uses an appropriate random source.
 
-### 5.4. Quản lý generator riêng cho từng test
+### 5.4. Managing Separate Generators per Test
 
-Một generator dùng chung cho nhiều test có thể làm kết quả phụ thuộc thứ tự chạy. Nếu một test gọi thêm một lần random, các test sau nhận chuỗi giá trị khác.
+A single generator shared across multiple tests makes outcomes order-dependent. If one test makes an extra random call, subsequent tests receive different values.
 
-Để cô lập:
+To isolate:
 
-- Tạo generator riêng cho từng test hoặc từng test run.
-- Dùng seed được ghi nhận.
-- Truyền generator vào factory thay vì dùng trạng thái toàn cục.
-- Không để test song song chia sẻ generator có trạng thái thay đổi.
-- Ghi dữ liệu cuối cùng khi thất bại.
-- Giữ seed ổn định cho test hồi quy đã tái hiện lỗi.
+- Create a dedicated generator per test or test run.
+- Use a recorded seed.
+- Pass the generator into factories rather than relying on global state.
+- Never allow parallel tests to share a mutable generator.
+- Log the final failing data on failure.
+- Keep seeds stable for regression tests that reproduce bugs.
 
-Ví dụ:
+Example:
 
 ```java
 Random randomForCase(long seed) {
@@ -391,236 +391,236 @@ Random randomForCase(long seed) {
 }
 ```
 
-Không nên tạo seed từ thời gian hiện tại mà không ghi lại. Cách đó tạo biến thiên mới mỗi lần và khiến lỗi khó tái hiện.
+Avoid seeding from current wall time without logging it. Doing so introduces fresh variation every run and makes defects hard to reproduce.
 
-## 6. Property-based testing và fuzz testing
+## 6. Property-Based Testing and Fuzz Testing
 
-### 6.1. Property-based testing
+### 6.1. Property-Based Testing
 
-Property-based testing kiểm tra các thuộc tính phải đúng với nhiều đầu vào được sinh tự động, thay vì chỉ kiểm tra một số ví dụ cố định.
+Property-based testing checks properties that must hold across many automatically generated inputs, rather than checking only a few hardcoded examples.
 
-Ví dụ thuộc tính cho phép tính tổng:
+Example properties for total calculation:
 
-- Tổng của danh sách rỗng bằng 0 nếu quy tắc cho phép.
-- Thêm một mặt hàng có giá không âm không làm tổng giảm.
-- Hoán đổi thứ tự các dòng không làm thay đổi tổng.
-- Tổng phải bằng tổng các dòng sau khi áp dụng quy tắc thuế và giảm giá.
+- Total of an empty list equals 0 if rules allow.
+- Adding an item with non-negative price does not decrease the total.
+- Swapping line-item order does not change the total.
+- Total equals the sum of line items after applying tax and discount rules.
 
-Một framework có thể sinh nhiều đầu vào, kiểm tra thuộc tính và cố gắng thu nhỏ dữ liệu khi phát hiện lỗi. Khi thất bại, cần lưu seed và trường hợp đã thu nhỏ để tạo regression test ổn định.
+A framework can generate many inputs, check properties, and attempt to shrink data when a failure occurs. Upon failure, save the seed and shrunk case to create a stable regression test.
 
-### 6.2. Fuzz testing
+### 6.2. Fuzz Testing
 
-Fuzz testing tạo đầu vào đa dạng hoặc bất thường để tìm lỗi về parser, validation, bộ nhớ, bảo mật và xử lý ngoại lệ.
+Fuzz testing generates diverse or malformed inputs to uncover parser, validation, memory, security, and exception-handling bugs.
 
-Có thể fuzz:
+Targets for fuzzing include:
 
-- Chuỗi Unicode và ký tự đặc biệt.
-- JSON lồng sâu hoặc thiếu trường.
-- Số rất lớn, rất nhỏ hoặc giá trị biên.
-- Ngày giờ sai định dạng.
-- Header hoặc payload không hợp lệ.
-- Tệp có kích thước và cấu trúc khác nhau.
+- Unicode strings and special characters.
+- Deeply nested or incomplete JSON.
+- Very large, very small, or boundary numbers.
+- Malformed dates and times.
+- Invalid headers or payloads.
+- Files of varying sizes and structures.
 
-Fuzzing cần giới hạn tài nguyên và chạy trong môi trường phù hợp. Không dùng dữ liệu fuzz tùy tiện lên hệ thống sản xuất hoặc endpoint bên ngoài khi chưa được phép.
+Fuzzing requires resource limits and an appropriate environment. Never send arbitrary fuzz payloads to production systems or external endpoints without authorization.
 
-### 6.3. Từ phát hiện ngẫu nhiên đến kiểm thử hồi quy
+### 6.3. From Random Discovery to Regression Tests
 
-Khi random hoặc property-based test tìm được lỗi:
+When a random or property-based test finds a defect:
 
-1. Lưu seed, phiên bản generator và cấu hình.
-2. Lưu đầu vào thất bại.
-3. Thu nhỏ đầu vào nếu công cụ hỗ trợ.
-4. Xác định thuộc tính hoặc quy tắc bị vi phạm.
-5. Tạo test hồi quy với đầu vào tối thiểu và rõ nghĩa.
-6. Giữ test khám phá ngẫu nhiên trong suite phù hợp.
-7. Ghi liên kết giữa lỗi, seed và test hồi quy.
+1. Save seed, generator version, and configuration.
+2. Save the failing input.
+3. Shrink the input if the tool supports it.
+4. Identify the violated property or rule.
+5. Create a regression test with minimal, meaningful input.
+6. Keep exploratory random tests in an appropriate suite.
+7. Link the defect, seed, and regression test.
 
-Test hồi quy cố định giúp xác nhận lỗi đã được sửa trong các lần chạy sau. Test ngẫu nhiên tiếp tục tìm biến thể khác.
+Fixed regression tests confirm the bug stays fixed in future runs. Random tests continue hunting for other variants.
 
-## 7. Kiểm soát kết hợp thời gian, locale và ngẫu nhiên
+## 7. Controlling Combinations of Time, Locale, and Randomness
 
-Các yếu tố này thường tương tác với nhau. Một test có thể sinh ngày ngẫu nhiên, định dạng theo locale và chuyển đổi qua múi giờ. Nếu không kiểm soát cả ba, lỗi có thể khó xác định nguyên nhân.
+These factors frequently interact. A test may generate a random date, format it by locale, and convert across timezones. Without controlling all three, failures become hard to diagnose.
 
-### 7.1. Thiết kế dữ liệu với thời gian và locale rõ ràng
+### 7.1. Designing Data with Explicit Time and Locale
 
-Với mỗi trường hợp, ghi:
+For each case, record:
 
-- Thời điểm tham chiếu.
-- Múi giờ.
+- Reference timestamp.
+- Timezone.
 - Locale.
-- Lịch nếu có.
-- Seed hoặc dữ liệu sinh.
-- Phiên bản generator và formatter.
-- Kết quả kỳ vọng ở dạng giá trị máy và dạng hiển thị.
+- Calendar if applicable.
+- Seed or generated data.
+- Generator and formatter versions.
+- Expected results in both machine value and display format.
 
-Ví dụ, kiểm thử hóa đơn cho khách tại Việt Nam có thể cố định một `Instant`, dùng `Asia/Ho_Chi_Minh` để xác định ngày nghiệp vụ, dùng `vi-VN` để định dạng và dùng dữ liệu sản phẩm được tạo từ seed đã ghi nhận.
+For example, an invoice test for a customer in Vietnam can fix an `Instant`, use `Asia/Ho_Chi_Minh` to determine the business date, use `vi-VN` for formatting, and use product data generated from a recorded seed.
 
-### 7.2. Tránh phụ thuộc cấu hình mặc định
+### 7.2. Avoiding Reliance on Default Settings
 
-Không giả định:
+Do not assume:
 
-- Múi giờ máy chạy là UTC.
-- Locale mặc định là tiếng Anh.
-- Ngày hiện tại giống nhau trên tất cả runner.
-- Thứ tự dữ liệu sinh ngẫu nhiên không đổi.
-- Đồng hồ giữa các dịch vụ luôn đồng bộ tuyệt đối.
+- The runner machine's timezone is UTC.
+- The default locale is English.
+- The current date is identical across all runners.
+- Random generation ordering never changes.
+- Clocks across services are always perfectly synchronized.
 
-Đặt cấu hình tường minh trong test và kiểm tra các biến môi trường có thể ảnh hưởng. Với hệ thống phân tán, cần hiểu đồng hồ của từng dịch vụ, độ lệch cho phép và nguồn timestamp được xem là có thẩm quyền.
+Set configurations explicitly in tests and check environment variables that can influence behavior. In distributed systems, understand each service's clock, acceptable skew, and which timestamp source is authoritative.
 
-### 7.3. Kiểm tra đồng hồ lệch và sự kiện đến muộn
+### 7.3. Testing Clock Skew and Late Events
 
-Trong hệ thống phân tán, các máy có thể có độ lệch đồng hồ. Sự kiện có timestamp sớm hơn sự kiện khác không nhất thiết được xử lý trước. Cần phân biệt:
+In distributed systems, machines can have clock skew. An event with an earlier timestamp is not necessarily processed first. Distinguish:
 
-- Thời điểm sự kiện xảy ra.
-- Thời điểm dịch vụ nhận sự kiện.
-- Thời điểm sự kiện được xử lý.
-- Thời điểm dữ liệu được ghi.
-- Thứ tự được xác định bởi sequence hoặc version nếu có.
+- When the event occurred.
+- When the service received the event.
+- When the event was processed.
+- When data was persisted.
+- Ordering determined by sequence or version if available.
 
-Kiểm thử nên xem xét sự kiện đến muộn, lặp hoặc sai thứ tự nếu hệ thống có yêu cầu xử lý chúng. Không dùng timestamp đơn lẻ làm bằng chứng duy nhất cho thứ tự nếu kiến trúc không bảo đảm điều đó.
+Tests should cover late-arriving, duplicate, or out-of-order events if the system is required to handle them. Do not rely on a single timestamp as sole proof of ordering if the architecture does not guarantee it.
 
-### 7.4. Kiểm thử song song và nguồn biến thiên dùng chung
+### 7.4. Parallel Testing and Shared Sources of Variation
 
-Khi nhiều test chạy đồng thời, các nguồn biến thiên dùng chung có thể gây xung đột:
+When multiple tests run concurrently, shared sources of variation can cause conflicts:
 
-- Hai test cùng tạo dữ liệu với ID ngẫu nhiên nhưng trùng do generator bị khởi tạo giống nhau.
-- Hai test thay đổi locale mặc định toàn tiến trình.
-- Một test thay đổi clock dùng chung trong khi test khác đang chạy.
-- Test cùng sửa cấu hình timezone hoặc biến môi trường.
-- Test dùng chung tài khoản và trạng thái.
+- Two tests generating data with random IDs that collide because generators were initialized identically.
+- Two tests altering process-wide default locale.
+- One test mutating a shared clock while another test is running.
+- Tests modifying shared timezone settings or environment variables.
+- Tests sharing accounts and states.
 
-Giải pháp là cô lập phụ thuộc theo test, tránh thay đổi cấu hình toàn cục và dùng namespace hoặc mã test run riêng.
+The fix is isolating dependencies per test, avoiding global config mutations, and using dedicated namespaces or run IDs.
 
-## 8. Mẫu thiết kế kiểm thử cho từng yếu tố
+## 8. Test Design Templates for Each Factor
 
-### 8.1. Mẫu kiểm thử thời hạn
+### 8.1. Deadline Test Template
 
-Mục tiêu: xác nhận token hết hạn đúng tại thời điểm quy định.
+Objective: confirm a token expires at the exact specified timestamp.
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 |---|---|
 | Clock | Fixed clock |
-| Instant tham chiếu | 2026-06-01T10:00:00Z |
-| Token hết hạn | 2026-06-01T10:05:00Z |
-| Trường hợp trước hạn | 10:04:59.999Z |
-| Trường hợp đúng hạn | 10:05:00.000Z |
-| Trường hợp sau hạn | 10:05:00.001Z |
-| Kết quả cần xác minh | Còn hiệu lực trước hạn; hết hạn tại hoặc sau thời điểm hết hạn theo quy tắc |
+| Reference Instant | 2026-06-01T10:00:00Z |
+| Token expiration | 2026-06-01T10:05:00Z |
+| Before deadline case | 10:04:59.999Z |
+| At deadline case | 10:05:00.000Z |
+| After deadline case | 10:05:00.001Z |
+| Result to verify | Active before deadline; expired at or after expiration timestamp per rule |
 
-### 8.2. Mẫu kiểm thử locale
+### 8.2. Locale Test Template
 
-Mục tiêu: hiển thị cùng một giá trị theo locale được chọn.
+Objective: display the same value according to the selected locale.
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 |---|---|
-| Giá trị nội bộ | Số thập phân đã xác định |
+| Internal value | Defined decimal number |
 | Locale A | vi-VN |
 | Locale B | en-US |
 | Locale C | de-DE |
-| Điều cần kiểm tra | Dấu phân cách, ký hiệu, thứ tự và parsing |
-| Bằng chứng | Giá trị nội bộ không đổi; chuỗi hiển thị phù hợp locale |
+| Things to check | Separators, symbols, ordering, and parsing |
+| Evidence | Internal value unchanged; display string matches locale |
 
-Không so sánh chuỗi định dạng của locale này với chuỗi của locale khác như thể chúng phải giống nhau. Xác minh cả giá trị ngữ nghĩa sau parse nếu chức năng có hỗ trợ nhập dữ liệu.
+Do not compare one locale's formatted string to another's as though they should match. Verify semantic values after parsing if the feature supports data input.
 
-### 8.3. Mẫu kiểm thử dữ liệu ngẫu nhiên
+### 8.3. Random Data Test Template
 
-Mục tiêu: tìm lỗi trong phép tính giỏ hàng.
+Objective: uncover bugs in shopping cart calculations.
 
-| Thuộc tính | Cách kiểm soát |
+| Attribute | Control method |
 |---|---|
-| Generator | PRNG được chỉ định |
-| Seed | Lưu cùng kết quả chạy |
-| Miền dữ liệu | Số lượng, giá, giảm giá trong giới hạn nghiệp vụ |
-| Bất biến | Tổng không âm và khớp tổng dòng theo quy tắc |
-| Khi thất bại | Lưu seed, đầu vào và dữ liệu đã thu nhỏ |
-| Hồi quy | Tạo test cố định cho trường hợp gây lỗi |
+| Generator | Designated PRNG |
+| Seed | Saved alongside run results |
+| Data domain | Quantities, prices, discounts within business limits |
+| Invariant | Non-negative total matching line-item sum per rules |
+| On failure | Save seed, inputs, and shrunk data |
+| Regression | Create a fixed test for the failing case |
 
-### 8.4. Mẫu thông tin cần lưu khi thất bại
+### 8.4. Template for Information to Save on Failure
 
-Một báo cáo đủ để tái hiện nên gồm:
+A report sufficient for reproduction should include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Test ID | Mã kiểm thử |
-| Build / commit | Phiên bản chạy |
-| Thời điểm chạy | Timestamp và timezone |
-| Clock mode | System, fixed, offset hoặc mutable |
-| Reference time | Thời điểm kiểm thử sử dụng |
-| Zone ID | Múi giờ áp dụng |
-| Locale | Ngôn ngữ và vùng |
-| Random seed | Seed và loại generator |
-| Generator version | Phiên bản thư viện hoặc thuật toán |
-| Input data | Dữ liệu thực tế gây lỗi |
-| Environment | Runner, hệ điều hành và cấu hình liên quan |
-| Expected / actual | Kết quả mong đợi và thực tế |
-| Evidence | Log, trace, report hoặc fixture |
+| Test ID | Test identifier |
+| Build / commit | Version executed |
+| Execution time | Timestamp and timezone |
+| Clock mode | System, fixed, offset, or mutable |
+| Reference time | Time used by the test |
+| Zone ID | Applicable timezone |
+| Locale | Language and region |
+| Random seed | Seed and generator type |
+| Generator version | Library or algorithm version |
+| Input data | Actual failing input data |
+| Environment | Runner, OS, and relevant configuration |
+| Expected / actual | Expected and actual results |
+| Evidence | Logs, traces, reports, or fixtures |
 
-## 9. Quy trình thực hiện và duy trì
+## 9. Execution and Maintenance Workflow
 
-### 9.1. Trước khi chạy
+### 9.1. Before Running
 
-1. Xác định mục tiêu và quy tắc có phụ thuộc thời gian, locale hoặc random không.
-2. Chọn kiểu thời gian phù hợp và xác định clock tham chiếu.
-3. Ghi múi giờ và locale rõ ràng.
-4. Chọn generator, seed và miền dữ liệu.
-5. Chuẩn bị dữ liệu biên và trạng thái cần thiết.
-6. Kiểm tra cấu hình runner và biến môi trường.
-7. Xác nhận các phụ thuộc được cô lập.
+1. Identify which objectives and rules depend on time, locale, or randomness.
+2. Choose appropriate time types and define the reference clock.
+3. Explicitly record timezone and locale.
+4. Select generator, seed, and data domains.
+5. Prepare required boundary data and states.
+6. Check runner configuration and environment variables.
+7. Confirm dependencies are isolated.
 
-### 9.2. Trong khi chạy
+### 9.2. During Execution
 
-- Không dùng đồng hồ hệ thống trực tiếp nếu logic cần thời gian có thể kiểm soát.
-- Không dựa vào locale mặc định.
-- Ghi seed và đầu vào thực tế khi dùng random.
-- Tránh sleep tùy ý để chờ thời hạn hoặc job.
-- Dùng thời hạn chờ và điều kiện quan sát rõ ràng cho xử lý bất đồng bộ.
-- Thu thập bằng chứng tại thời điểm lỗi.
+- Do not use the system clock directly if logic requires controllable time.
+- Do not rely on default locale.
+- Record seeds and actual inputs when using randomness.
+- Avoid arbitrary sleeps to wait for deadlines or jobs.
+- Use clear timeouts and observable conditions for async processing.
+- Collect evidence at the moment of failure.
 
-### 9.3. Sau khi chạy
+### 9.3. After Running
 
-- Lưu thông tin cấu hình đủ để tái hiện.
-- Giữ lại fixture gây lỗi theo chính sách.
-- Tạo test hồi quy cho lỗi đã xác nhận.
-- Kiểm tra không còn dữ liệu hoặc cấu hình toàn cục bị thay đổi.
-- Đánh giá lỗi có phải do logic, môi trường hay dữ liệu không ổn định.
-- Cập nhật tài liệu nếu quy tắc thời gian, locale hoặc generator thay đổi.
+- Save configuration info sufficient to reproduce.
+- Retain failing fixtures per policy.
+- Create regression tests for confirmed bugs.
+- Verify no leftover data or global config was modified.
+- Evaluate whether failures stem from logic, environment, or unstable data.
+- Update documentation if time, locale, or generator rules change.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-1. **Dùng đồng hồ hệ thống trong mọi test:** kết quả phụ thuộc ngày giờ thực và tốc độ CI.
-2. **Dùng sleep để chờ hết hạn:** làm test chậm và không bảo đảm tác vụ đã hoàn tất.
-3. **Không xác định múi giờ:** diễn giải timestamp khác nhau giữa máy.
-4. **Nhầm locale với timezone:** cấu hình ngôn ngữ nhưng bỏ qua múi giờ nghiệp vụ.
-5. **Parse ngày theo chuỗi cố định:** giả định thứ tự ngày/tháng không thay đổi.
-6. **Bỏ qua DST và năm nhuận:** lỗi chỉ xuất hiện ở một số ngày hoặc khu vực.
-7. **Dùng locale mặc định:** kết quả phụ thuộc cấu hình máy developer hoặc runner.
-8. **So sánh chuỗi tiền tệ thay cho giá trị:** nhầm định dạng hiển thị với giá trị nghiệp vụ.
-9. **Dùng random không lưu seed:** không thể tái tạo dữ liệu gây lỗi.
-10. **Chia sẻ generator toàn cục:** test phụ thuộc thứ tự hoặc ảnh hưởng lẫn nhau.
-11. **Dùng PRNG cho mục đích bảo mật:** làm suy yếu token hoặc giá trị cần khó dự đoán.
-12. **Chỉ lưu seed mà không lưu đầu vào:** thay đổi phiên bản hoặc thứ tự gọi khiến lỗi khó tái hiện.
-13. **Không kiểm tra cấu hình song song:** clock, locale hoặc dữ liệu dùng chung tạo flaky test.
-14. **Không chuyển lỗi random thành regression test:** lỗi đã tìm được có thể xuất hiện lại mà không có kiểm tra cố định.
+1. **Using system clock in all tests:** results depend on actual date/time and CI speed.
+2. **Using sleep to wait for expiration:** slows tests and does not guarantee tasks finished.
+3. **Not specifying timezones:** timestamps are interpreted differently across machines.
+4. **Confusing locale with timezone:** configuring language while omitting business timezone.
+5. **Parsing dates with fixed strings:** assuming day/month ordering never changes.
+6. **Ignoring DST and leap years:** bugs appear only on specific dates or regions.
+7. **Using default locale:** outcomes depend on developer or runner machine settings.
+8. **Comparing currency strings instead of values:** confusing display formatting with business value.
+9. **Using randomness without saving seeds:** unable to reproduce failing data.
+10. **Sharing global generators:** tests become order-dependent or interfere with each other.
+11. **Using PRNGs for security purposes:** weakens tokens or values that must be unpredictable.
+12. **Saving only seeds without inputs:** library or call-order changes make bugs hard to reproduce.
+13. **Not testing parallel config:** shared clocks, locales, or data create flaky tests.
+14. **Not turning random failures into regression tests:** discovered bugs can resurface without fixed checks.
 
-## 11. Checklist kiểm soát thời gian, locale và yếu tố ngẫu nhiên
+## 11. Checklist for Controlling Time, Locale, and Randomness
 
-- [ ] Đã xác định mục tiêu nào phụ thuộc vào thời gian, locale hoặc dữ liệu ngẫu nhiên.
-- [ ] Đã chọn đúng kiểu thời gian: Instant, LocalDate, LocalDateTime, ZonedDateTime, Duration hoặc Period.
-- [ ] Logic thời gian có thể nhận clock được kiểm soát trong test.
-- [ ] Đã xác định timezone và quy tắc lưu, chuyển đổi, hiển thị.
-- [ ] Đã kiểm tra thời hạn tại trước, đúng và sau ranh giới.
-- [ ] Đã xem xét DST, năm nhuận, cuối tháng và ranh giới ngày.
-- [ ] Dùng monotonic time cho đo thời lượng và timeout khi phù hợp.
-- [ ] Không dùng sleep tùy ý thay cho clock hoặc điều kiện chờ.
-- [ ] Locale được chỉ định tường minh trong các test liên quan.
-- [ ] Đã kiểm tra định dạng ngày, số, tiền tệ, Unicode và sắp xếp theo phạm vi hỗ trợ.
-- [ ] Đã phân biệt locale, ngôn ngữ giao diện và múi giờ.
-- [ ] Generator ngẫu nhiên có seed và phạm vi dữ liệu được kiểm soát.
-- [ ] Mỗi test có generator riêng hoặc cách cô lập trạng thái random.
-- [ ] Đã phân biệt PRNG dùng cho test với nguồn ngẫu nhiên bảo mật.
-- [ ] Khi random test thất bại, đã lưu seed, phiên bản generator và đầu vào thực tế.
-- [ ] Đã chuyển trường hợp lỗi được xác nhận thành test hồi quy.
-- [ ] Đã kiểm tra tác động của chạy song song và cấu hình toàn cục.
-- [ ] Báo cáo có đủ thông tin để tái tạo kết quả và giải thích giới hạn.
+- [ ] Identified which objectives depend on time, locale, or random data.
+- [ ] Selected appropriate time types: Instant, LocalDate, LocalDateTime, ZonedDateTime, Duration, or Period.
+- [ ] Time-dependent logic accepts controllable clocks in tests.
+- [ ] Defined timezones and storage, conversion, and display rules.
+- [ ] Tested deadlines before, exactly at, and after boundaries.
+- [ ] Considered DST, leap years, month ends, and day boundaries.
+- [ ] Used monotonic time for measuring durations and timeouts when appropriate.
+- [ ] Avoided arbitrary sleeps in place of clocks or wait conditions.
+- [ ] Locales are explicitly specified in relevant tests.
+- [ ] Tested date, number, currency, Unicode, and sorting formats across supported scope.
+- [ ] Distinguished locale, UI language, and timezone.
+- [ ] Random generators have controlled seeds and data ranges.
+- [ ] Each test has its own generator or isolated random state.
+- [ ] Distinguished test PRNGs from cryptographic random sources.
+- [ ] On random test failure, saved seed, generator version, and actual inputs.
+- [ ] Converted confirmed failing cases into regression tests.
+- [ ] Checked impact of parallel execution and global configuration.
+- [ ] Reports contain sufficient info to reproduce results and explain limitations.
 
-Kiểm soát thời gian, locale và yếu tố ngẫu nhiên giúp kiểm thử phản ánh đúng quy tắc thay vì vô tình phụ thuộc vào máy chạy hoặc thời điểm chạy. Khi clock, múi giờ, locale, seed và dữ liệu được khai báo rõ ràng, nhóm có thể kiểm tra các trường hợp biên một cách nhanh chóng, tái hiện lỗi đáng tin cậy và duy trì bộ kiểm thử ổn định qua nhiều môi trường.
+Controlling time, locale, and randomness ensures tests reflect true rules instead of accidentally depending on the host machine or execution moment. When clocks, timezones, locales, seeds, and data are declared explicitly, teams can verify boundary cases rapidly, reproduce defects reliably, and maintain stable test suites across environments.

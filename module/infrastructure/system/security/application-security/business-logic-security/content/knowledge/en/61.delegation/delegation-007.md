@@ -1,91 +1,91 @@
-# Delegation audit — Dấu vết kiểm toán cho hành động được ủy quyền
+# Delegation audit — Audit trails for delegated actions
 
-## 1. Audit phải giải thích được ai đã dùng quyền của ai
+## 1. Audit must explain who used whose authority
 
-Trong chương **Delegation**, audit là việc lưu bằng chứng có cấu trúc về quá trình cấp, thay đổi, sử dụng và thu hồi quyền ủy quyền. Mục tiêu không chỉ là biết “có một request thành công”, mà là giải thích một tác động nghiệp vụ đã được cho phép và thực hiện như thế nào.
+In the **Delegation** chapter, auditing is the structured recording of evidence across the issuance, modification, usage, and revocation of delegated authority. The goal is not merely knowing "a request succeeded", but explaining how a business effect was authorized and executed.
 
-Ví dụ, quản lý A ủy quyền cho B duyệt hoàn tiền tại cửa hàng S1. B duyệt một yêu cầu; worker sau đó gửi lệnh cho bên thanh toán. Nếu log chỉ ghi “A hoàn tiền thành công”, hệ thống đã làm mất cả danh tính người thực sự thao tác lẫn sự khác nhau giữa duyệt và chuyển tiền.
+For example, manager A delegates to B the authority to approve refunds at store S1. B approves a request; a worker then dispatches a command to the payment provider. If logs record only "A refunded successfully", the system has lost both the identity of the person who actually acted and the distinction between approving and transferring funds.
 
-Một dấu vết có ích cần trả lời:
+A useful trail must answer:
 
-- Ai thực sự thực hiện hành động, có service nào làm trung gian?
-- Người đó dựa trên grant nào, phiên bản nào và nguồn thẩm quyền nào?
-- Họ được phép thao tác trên đối tượng, số tiền và nội dung nào?
-- Chính sách nào được dùng và kết quả kiểm tra là gì?
-- Quyết định mới được tính là cho phép, đã commit hay đã tạo tác dụng phụ bên ngoài?
-- Grant có bị thay đổi, hết hạn hoặc thu hồi trước ranh giới quyết định không?
-- Có retry, sự kiện lặp, thiếu sự kiện hoặc dấu hiệu sửa dấu vết không?
+- Who actually performed the action, and did any service act as an intermediary?
+- Which grant, version, and source authority did that person rely on?
+- Which object, amount, and content were they permitted to operate on?
+- Which policy was applied and what was the check outcome?
+- Does the decision represent only permission granted, a committed state change, or an external side effect?
+- Was the grant modified, expired, or revoked before the decision boundary?
+- Were there retries, duplicate events, missing events, or signs of log tampering?
 
-Audit hỗ trợ điều tra và phát hiện sai lệch. Nó không thay thế phân quyền, state machine, transaction hoặc kiểm tra bất biến nghiệp vụ.
+Auditing supports investigation and anomaly detection. It does not replace authorization, the state machine, transactions, or business invariant checks.
 
-## 2. Những sự kiện nào cần được ghi?
+## 2. Which events must be recorded?
 
-### 2.1. Vòng đời quyền ủy quyền
+### 2.1. Delegation authority lifecycle
 
-| Nhóm sự kiện | Thông tin cần giải thích |
+| Event category | Information to explain |
 |---|---|
-| Đề nghị và cấp grant | Ai đề nghị, ai được phép cấp, cấp cho ai, phạm vi nào |
-| Kích hoạt hoặc chấp thuận grant | Điều kiện nào đã thỏa, phiên bản nào có hiệu lực |
-| Sửa phạm vi | Trước/sau khác nhau thế nào, ai cho phép mở rộng hoặc thu hẹp |
-| Đình chỉ và khôi phục | Lý do, người ra quyết định, thời điểm hiệu lực |
-| Thu hồi | Ai yêu cầu, khi nào thu hồi có hiệu lực, phiên bản quyền sau thay đổi |
-| Hết hạn | Hạn đã chốt và thời điểm hệ thống ghi nhận việc hết hạn |
-| Ủy quyền tiếp | Quan hệ grant cha/con, nguồn gốc và điều kiện chuyển giao |
-| Thay đổi quyền nguồn | Grant nào có thể bị ảnh hưởng và chính sách xử lý |
+| Grant proposal and issuance | Who proposed, who was authorized to issue, issued to whom, under what scope |
+| Grant activation or acceptance | Which conditions were satisfied, which version took effect |
+| Scope modification | How before/after differ, who authorized expansion or narrowing |
+| Suspension and restoration | Reason, decision-maker, effective timestamp |
+| Revocation | Who requested, when revocation took effect, post-change authority version |
+| Expiration | Finalized deadline and when the system recorded expiration |
+| Redelegation | Parent/child grant relationship, provenance, and transfer conditions |
+| Source authority change | Which grants may be affected and handling policy |
 
-Không ghi “đã thu hồi” chỉ vì nhận được yêu cầu thu hồi. Nếu quy trình còn chờ xác nhận hoặc đồng bộ, phải phân biệt yêu cầu và trạng thái có hiệu lực.
+Do not log "revoked" merely upon receiving a revocation request. If the workflow still awaits confirmation or synchronization, distinguish the request from the effective state.
 
-Tương tự, một job chạy trễ lúc 10:05 ghi nhận grant hết hạn từ 10:00 không được làm 10:05 trở thành thời điểm kết thúc quyền. Hạn hiệu lực và thời điểm quan sát là hai dữ liệu khác nhau.
+Similarly, a late job running at 10:05 noting a grant expired at 10:00 must not make 10:05 the authority termination time. Effective deadline and observation time are two distinct facts.
 
-### 2.2. Sử dụng và kết quả nghiệp vụ
+### 2.2. Usage and business outcomes
 
-Tên sự kiện cần phản ánh đúng điều đã được chứng minh:
+Event names must reflect exactly what has been proven:
 
-| Sự kiện minh họa | Ý nghĩa |
+| Illustrative event | Meaning |
 |---|---|
-| `DELEGATED_ACTION_DENIED` | Một lần thử bị từ chối; chưa khẳng định có tác động nghiệp vụ |
-| `DELEGATED_APPROVAL_COMMITTED` | Quyết định duyệt đã được ghi bền vững vào trạng thái nghiệp vụ |
-| `EXECUTION_COMMAND_COMMITTED` | Lệnh thực thi bất biến đã được tiếp nhận trong transaction |
-| `EXECUTION_SUBMITTED` | Có bằng chứng đã gửi lệnh đến bên xử lý |
-| `EXECUTION_CONFIRMED` | Kết quả bên ngoài đã được xác minh theo hợp đồng |
-| `EXECUTION_OUTCOME_UNKNOWN` | Chưa đủ bằng chứng kết luận kết quả |
-| `IDEMPOTENT_RESULT_RETURNED` | Trả lại kết quả cũ, không thực hiện một ý định mới |
+| `DELEGATED_ACTION_DENIED` | An attempt was rejected; asserts no business effect occurred |
+| `DELEGATED_APPROVAL_COMMITTED` | Approval decision was durably persisted into business state |
+| `EXECUTION_COMMAND_COMMITTED` | Immutable execution command was accepted inside the transaction |
+| `EXECUTION_SUBMITTED` | Evidence exists that the command was sent to the processor |
+| `EXECUTION_CONFIRMED` | External outcome was verified per contract |
+| `EXECUTION_OUTCOME_UNKNOWN` | Insufficient evidence to conclude outcome |
+| `IDEMPOTENT_RESULT_RETURNED` | Returned prior result without executing a new intent |
 
-Đây là bộ tên minh họa của ứng dụng, không phải chuẩn giao thức bắt buộc.
+This is an illustrative application naming set, not a mandatory protocol standard.
 
-Không dùng một sự kiện `SUCCESS` chung cho tất cả các giai đoạn. Một kiểm tra quyền trả allow chưa chứng minh transaction đã commit; một lệnh đã gửi chưa chứng minh tiền đã hoàn thành công.
+Do not use a generic `SUCCESS` event for all stages. An authorization check returning allow does not prove the transaction committed; a dispatched command does not prove funds were successfully refunded.
 
-## 3. Lưu đúng các danh tính và đường quyền
+## 3. Recording exact identities and authority paths
 
-### 3.1. Không làm mất actor
+### 3.1. Do not lose the actor
 
-Các trường có thể gồm:
+Fields may include:
 
-| Trường | Ngữ nghĩa cần được định nghĩa rõ |
+| Field | Semantics to define clearly |
 |---|---|
-| `actorPrincipalId` | Chủ thể đã xác thực thực sự thực hiện thao tác nghiệp vụ |
-| `delegatorPrincipalId` | Chủ thể cấp grant trực tiếp được dùng |
-| `sourceAuthorityOwnerId` | Chủ thể cung cấp thẩm quyền gốc nếu có chuỗi |
-| `executingService` | Service thực thi hoặc ghi nhận sự kiện |
-| `initiatingActorId` | Người khởi tạo lệnh, nếu tác vụ chạy bất đồng bộ |
-| `grantPath` | Đường grant và phiên bản từ nguồn đến actor |
+| `actorPrincipalId` | Authenticated principal who actually performed the business operation |
+| `delegatorPrincipalId` | Principal who issued the direct grant used |
+| `sourceAuthorityOwnerId` | Principal providing the root source authority if chained |
+| `executingService` | Service executing or recording the event |
+| `initiatingActorId` | Person who initiated the command, if the task runs asynchronously |
+| `grantPath` | Grant path and versions from source to actor |
 
-Với A → B → C:
+With A -> B -> C:
 
 ~~~text
-Actor thực hiện: C
-Người cấp grant trực tiếp cho C: B
-Chủ thể nguồn gốc: A
-Đường grant: grant A->B, rồi grant B->C
+Acting principal: C
+Direct grantor to C: B
+Root source principal: A
+Grant path: grant A->B, then grant B->C
 ~~~
 
-Một service account gửi lệnh không tự thay thế danh tính C trong lịch sử nghiệp vụ. Ngược lại, không được ghi service đang chạy là C nếu nó chỉ đại diện cho một lệnh C đã khởi tạo.
+A service account sending a command does not replace C's identity in business history. Conversely, do not record the running service as C if it merely acted on a command C initiated.
 
-RFC 8693 phân biệt delegation với impersonation và mô tả claim actor khi trao đổi token. Audit ứng dụng cần quy định cách ánh xạ ngữ cảnh đã xác thực vào các trường của mình; không tự suy ra mọi trường từ một claim duy nhất. [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)
+RFC 8693 distinguishes delegation from impersonation and describes the actor claim during token exchange. Application auditing must specify how verified authentication context maps to its own fields; never infer every field from a single claim. [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)
 
-### 3.2. Tách dữ liệu đã xác minh khỏi dữ liệu tự khai
+### 3.2. Separate verified data from self-declared data
 
-Không lấy các trường sau từ body rồi ghi như sự thật:
+Do not take fields like these from the request body and log them as truth:
 
 ~~~json
 {
@@ -97,61 +97,61 @@ Không lấy các trường sau từ body rồi ghi như sự thật:
 }
 ~~~
 
-Actor đến từ ngữ cảnh xác thực; grant và nguồn quyền đến từ dữ liệu được kiểm tra; số tiền và đối tượng đến từ snapshot nghiệp vụ.
+The actor comes from authentication context; grant and authority source come from verified data; amount and object come from the business snapshot.
 
-Nếu request cố dùng grant của người khác, có thể ghi một tham chiếu được khai báo để điều tra, nhưng phải phân biệt với grant đã xác minh. Không tự gán hành động cho chủ grant bị nhắm tới.
+If a request tries to use someone else's grant, a claimed reference may be logged for investigation, yet must be distinguished from a verified grant. Never attribute the action to the targeted grant owner.
 
-Nếu xác thực chưa thành công, không bịa một actor đã được chứng minh. Sự kiện xác thực thất bại và sự kiện một người đã xác thực bị từ chối ủy quyền có ý nghĩa khác nhau.
+If authentication has not succeeded, do not fabricate a verified actor. An authentication-failure event and an authenticated-principal-denied-delegation event have different meanings.
 
-### 3.3. Correlation ID không phải bằng chứng danh tính
+### 3.3. Correlation IDs are not proof of identity
 
-Request ID, trace ID và thông tin client gửi có ích để nối sự kiện. Chúng không chứng minh người gọi là ai hoặc ai đã cấp quyền.
+Request IDs, trace IDs, and client-sent metadata are helpful for linking events. They do not prove who the caller is or who granted authority.
 
-Giới hạn kích thước, định dạng và nguồn của các giá trị này. Nếu giữ ID do client cung cấp, phân biệt nó với ID server tạo; không để người gọi giả correlation rồi làm audit trông như hành động của một phiên khác.
+Bound the size, format, and origin of these values. If retaining a client-supplied ID, distinguish it from server-generated IDs; never let callers spoof correlation IDs to make audit logs appear as actions from another session.
 
-## 4. Giữ bằng chứng quyết định tại thời điểm sử dụng
+## 4. Preserving decision evidence at use time
 
-### 4.1. Không tái dựng quá khứ từ cấu hình hiện tại
+### 4.1. Do not reconstruct the past from current configuration
 
-Giả sử B đã duyệt lúc 09:10 bằng grant phiên bản 3. Đến 09:30, grant được thu hẹp còn phiên bản 4.
+Suppose B approved at 09:10 using grant version 3. At 09:30, the grant is narrowed to version 4.
 
-Nếu điều tra bằng cách lấy grant hiện tại rồi áp vào hành động 09:10, hệ thống có thể kết luận sai rằng B đã vượt phạm vi.
+If an investigation loads the current grant and applies it to the 09:10 action, the system may falsely conclude B exceeded scope.
 
-Cần giữ hoặc tham chiếu tới bằng chứng bất biến của:
+Preserve or reference immutable evidence of:
 
-- Grant và phiên bản đã dùng, bao gồm các grant cha có liên quan.
-- Quyền nguồn và phiên bản hoặc snapshot có thể giải thích.
-- Phạm vi hiệu lực đã được tính: action, tenant, đơn vị, tiền tệ, trần và thời gian.
-- Chính sách, quy tắc tách biệt trách nhiệm và điều kiện áp dụng.
-- Nội dung đối tượng, số tiền và phiên bản mà quyết định dựa vào.
-- Trạng thái và thời điểm tại ranh giới quyết định.
-- Cơ chế kiểm tra hiệu lực quyền, bao gồm giới hạn tính mới nếu có.
+- Grant and version used, including relevant parent grants.
+- Source authority and explainable version or snapshot.
+- Computed effective scope: action, tenant, unit, currency, caps, and time window.
+- Policy, separation-of-duties rules, and applicable conditions.
+- Object content, amount, and version on which the decision relied.
+- State and timestamp at the decision boundary.
+- Authority-validity checking mechanism, including freshness bounds if any.
 
-Không phải lúc nào cũng phải sao chép mọi dữ liệu vào từng event. Có thể dùng tham chiếu đến snapshot bất biến được bảo vệ và có thời gian lưu phù hợp.
+Not all data must be copied inline into every event. References to protected immutable snapshots with appropriate retention periods can be used.
 
-Một tham chiếu trỏ tới bản ghi sẽ bị sửa đè hoặc xóa sớm không đủ để giải thích quá khứ.
+A reference pointing to a record that gets overwritten or deleted early cannot explain the past.
 
-### 4.2. Ghi cả phạm vi được cấp và phạm vi thực dùng
+### 4.2. Record both granted scope and actual scope used
 
-Grant có thể bao phủ nhiều cửa hàng, nhưng hành động cụ thể chỉ liên quan S1. Cần biết cả grant cho phép gì và lần này đã dùng phần nào.
+A grant may cover multiple stores, while a specific action involves only S1. Both what the grant permitted and which portion was used this time must be known.
 
-Với hoàn tiền, snapshot có thể gồm:
+For refunds, the snapshot may contain:
 
 ~~~text
-request ID và contentVersion
-giao dịch gốc và cửa hàng phía server
-số tiền, tiền tệ, đích hoàn theo quan hệ hợp lệ
-action thực hiện
-grant ID/version và đường nguồn
+request ID and contentVersion
+original transaction and store on server
+amount, currency, refund destination per valid relationship
+action performed
+grant ID/version and source path
 policyVersion
-envelope hạn mức và tham chiếu bản ghi giữ tiền nếu có
+limit envelope and hold-record reference if applicable
 ~~~
 
-Không lưu chỉ một chuỗi “scope hợp lệ”. Điều tra cần dữ liệu đủ để kiểm tra vì sao hợp lệ.
+Never log merely a string "valid scope". Investigations need sufficient data to verify why it was valid.
 
-### 4.3. Lý do ổn định, thông điệp có thể thay đổi
+### 4.3. Stable reason codes, changeable messages
 
-Dùng mã lý do như:
+Use reason codes such as:
 
 ~~~text
 DELEGATION_EXPIRED
@@ -163,13 +163,13 @@ SELF_APPROVAL_FORBIDDEN
 CONTENT_VERSION_MISMATCH
 ~~~
 
-Mã phục vụ truy vấn và phát hiện. Thông điệp hiển thị có thể được dịch hoặc thay câu chữ mà không làm mất khả năng phân loại.
+Codes support querying and detection. Display messages can be translated or reworded without losing classification.
 
-Chi tiết nội bộ không nhất thiết được trả hết cho client. Audit phải có quyền đọc phù hợp; nó không phải kênh công khai để dò grant hoặc tài nguyên của tenant khác.
+Internal details need not all be returned to the client. Audit logs must have appropriate read permissions; they must not serve as a public channel to probe grants or resources of other tenants.
 
-## 5. Một audit event có cấu trúc
+## 5. A structured audit event
 
-### 5.1. Ví dụ sự kiện đã commit
+### 5.1. Example committed event
 
 ~~~json
 {
@@ -210,98 +210,98 @@ Chi tiết nội bộ không nhất thiết được trả hết cho client. Aud
 }
 ~~~
 
-Các giá trị là dữ liệu giả định. Event khẳng định quyết định duyệt đã commit, không khẳng định tiền đã chuyển.
+Values are hypothetical data. The event asserts the approval decision committed, not that funds were transferred.
 
-`schemaVersion` là phiên bản cấu trúc event. Nó khác phiên bản grant, phiên bản nội dung đối tượng và phiên bản chính sách.
+`schemaVersion` is the event structure version. It differs from grant version, object content version, and policy version.
 
-### 5.2. ID theo mục đích
+### 5.2. Purpose-specific IDs
 
-| ID | Dùng để làm gì? |
+| ID | Purpose |
 |---|---|
-| `eventId` | Định danh duy nhất một sự kiện; không thay đổi khi phát lại |
-| `decisionId` | Nối bằng chứng kiểm tra quyền với kết quả liên quan |
-| `operationId` | Định danh ý định hoặc thao tác nghiệp vụ được tiếp nhận |
-| `delegationId` và version | Xác định grant đã dùng |
-| Target ID và contentVersion | Xác định nội dung đã được duyệt |
-| `requestId` | Nối log của một lần gọi |
-| Command hoặc provider operation ID | Nối lệnh thực thi và kết quả bên ngoài |
+| `eventId` | Uniquely identifies one event; unchanged on replay |
+| `decisionId` | Links authorization check evidence to the related outcome |
+| `operationId` | Identifies the accepted business intent or operation |
+| `delegationId` and version | Identifies the grant used |
+| Target ID and `contentVersion` | Identifies the exact approved content |
+| `requestId` | Correlates logs of a single call |
+| Command or provider operation ID | Links execution command and external outcome |
 
-Một operation có thể có nhiều request retry và nhiều event theo các giai đoạn. Không dùng request ID làm định danh duy nhất của quyền lợi hoặc khoản chi.
+One operation may have multiple retry requests and multiple events across stages. Never use a request ID as the unique identifier for an entitlement or payout.
 
-ID vẫn có thể là dữ liệu nhạy cảm trong bối cảnh cụ thể. Không coi việc thay tên người bằng ID là đã loại bỏ mọi yêu cầu bảo vệ.
+IDs can still be sensitive data in specific contexts. Do not assume replacing human names with IDs eliminates all protection requirements.
 
-## 6. Ghi audit cùng transaction nghiệp vụ
+## 6. Writing audit logs in the same business transaction
 
-### 6.1. Tránh khoảng trống giữa thay đổi và ghi dấu vết
+### 6.1. Avoiding gaps between state change and trail recording
 
-Hai cách triển khai dễ sai:
+Two error-prone implementations:
 
 ~~~text
-A. Ghi log "duyệt thành công", rồi commit nghiệp vụ.
-   -> Commit thất bại nhưng log vẫn trông như đã thành công.
+A. Log "approval succeeded", then commit business change.
+   -> Commit fails yet log still looks as though it succeeded.
 
-B. Commit nghiệp vụ, rồi gọi hệ thống audit qua mạng.
-   -> Tiến trình chết giữa hai bước, giao dịch có thật nhưng thiếu audit.
+B. Commit business change, then call audit system over network.
+   -> Process crashes between steps, real transaction exists without audit.
 ~~~
 
-Với thao tác nhạy cảm, một phương án là lưu thay đổi nghiệp vụ và audit event trong cùng transaction nội bộ. Cùng transaction đó ghi outbox để chuyển event sang kho tra cứu tập trung.
+For sensitive operations, one approach is storing the business change and the audit event in the same local transaction. That same transaction writes an outbox entry to forward the event to a central search store.
 
 ~~~text
 BEGIN
-  - Kiểm tra và điều phối grant, quyền nguồn và đối tượng.
-  - Kiểm tra scope, trạng thái và phiên bản nội dung.
-  - Kiểm tra idempotency và các bất biến nghiệp vụ.
-  - Ghi quyết định duyệt hoặc lệnh nghiệp vụ.
-  - Ghi audit event cho thay đổi này.
-  - Ghi outbox tham chiếu cùng eventId.
-  - Lưu kết quả idempotency.
+  - Verify and coordinate grant, source authority, and target object.
+  - Verify scope, state, and content version.
+  - Verify idempotency and business invariants.
+  - Record approval decision or business command.
+  - Write audit event for this change.
+  - Write outbox referencing the same eventId.
+  - Save idempotency result.
 COMMIT
 
-Sau commit:
-  - Publisher chuyển event từ outbox.
-  - Kho audit tập trung nhận và xử lý lặp an toàn.
+After commit:
+  - Publisher forwards event from outbox.
+  - Central audit store receives and handles duplicates safely.
 ~~~
 
-Một event có tên “committed” có thể được chuẩn bị trước commit, nhưng nó chỉ trở thành bằng chứng đã commit khi bản ghi đó thực sự nằm trong transaction thành công. Một log stdout in ra trước commit không có cùng mức bảo đảm.
+An event named "committed" can be prepared before commit, yet it becomes committed evidence only when that record actually resides inside a successful transaction. A stdout log printed before commit does not carry the same guarantee.
 
-### 6.2. Audit sự kiện bị từ chối không được biến mất theo rollback
+### 6.2. Audits of denied events must not vanish on rollback
 
-Nếu ghi sự kiện từ chối trong transaction rồi ném exception làm rollback toàn bộ, sự kiện đó có thể mất theo.
+If a denial event is written inside a transaction and then an exception rolls back the whole transaction, that event may be lost with it.
 
-Cần một đường ghi bền vững cho lần thử bị từ chối: transaction độc lập thích hợp, kênh security event có xác nhận hoặc cơ chế khác được thiết kế rõ. Đường đó không được vô tình commit thay đổi nghiệp vụ đang bị từ chối.
+A durable write path is needed for denied attempts: an appropriate independent transaction, a confirmed security event channel, or another explicitly designed mechanism. That path must never accidentally commit the rejected business change.
 
-Phân biệt:
+Distinguish:
 
 ~~~text
 DELEGATED_ACTION_DENIED:
-    Có lần thử, không được phép thực hiện.
+    An attempt occurred and was not permitted to execute.
 
 TRANSACTION_ABORTED:
-    Thao tác chưa được commit theo thông tin hệ thống biết.
+    Operation did not commit as far as the system knows.
 
 DELEGATED_APPROVAL_COMMITTED:
-    Có thay đổi nghiệp vụ đã commit.
+    A business change committed.
 ~~~
 
-Không đánh dấu committed khi chỉ mới vượt qua kiểm tra quyền. Nếu trạng thái commit chưa rõ do mất kết nối, cần tra cứu/đối soát theo operation ID trước khi kết luận.
+Never mark committed when only the authorization check passed. If commit status is unknown due to connection loss, query/reconcile by operation ID before concluding.
 
-### 6.3. Hành vi khi hệ thống audit gặp lỗi
+### 6.3. Behavior when the audit system fails
 
-| Lỗi | Hành vi trong thiết kế minh họa |
+| Failure | Behavior in illustrative design |
 |---|---|
-| Không ghi được audit bắt buộc trong transaction nội bộ | Không commit thao tác nhạy cảm đó |
-| Kho tập trung tạm không nhận nhưng audit và outbox cục bộ đã bền vững | Có thể tiếp tục trong giới hạn backlog đã thiết kế |
-| Backlog gần vượt khả năng lưu an toàn | Cảnh báo và áp dụng chính sách tiếp nhận phù hợp |
-| Không ghi được sự kiện từ chối | Hành động vẫn bị từ chối; kích hoạt cơ chế xử lý mất khả năng quan sát |
-| Chỉ công cụ tìm kiếm audit lỗi | Không suy ra dữ liệu nguồn đã mất; kiểm tra kho và tiến độ chuyển |
+| Cannot write mandatory audit in local transaction | Do not commit that sensitive operation |
+| Central store temporarily unavailable while local audit and outbox are durable | May proceed within designed backlog bounds |
+| Backlog nearing safe storage capacity | Alert and apply appropriate admission policy |
+| Cannot write denial event | Action remains denied; trigger observability-loss handling |
+| Only audit search tool fails | Do not infer source data is lost; inspect store and forwarding progress |
 
-Đây là lựa chọn kiến trúc cần được quy định theo độ nhạy cảm. Không để một lệnh ghi audit lỗi bị nuốt im lặng trong khi giao dịch vẫn được báo có bằng chứng đầy đủ.
+This is an architectural choice to define based on sensitivity. Never silently swallow an audit write failure while reporting the transaction as having full evidence.
 
-Cũng không buộc mọi thao tác phải chờ một hệ thống tra cứu ở xa nếu đã có bằng chứng cục bộ và đường chuyển bền vững phù hợp.
+Nor must every operation wait synchronously on a remote search engine if local evidence and a suitable durable forwarding path already exist.
 
-## 7. Minh họa Java: dựng sự kiện từ quyết định đã xác minh
+## 7. Java illustration: constructing events from verified decisions
 
-Đoạn mã Java 17+ chỉ minh họa việc ánh xạ dữ liệu nội bộ sang event có cấu trúc. Nó không thực hiện kiểm tra quyền hoặc transaction.
+The Java 17+ snippet illustrates mapping internal data to a structured event only. It does not perform authorization checks or transactions.
 
 ~~~java
 import java.time.Instant;
@@ -333,7 +333,7 @@ final class DelegationAuditFactory {
             long contentVersion,
             String snapshotRef) {}
 
-    // Chỉ được tạo từ kết quả đánh giá đã xác minh ở server.
+    // Created only from server-verified evaluation results.
     record CheckedApproval(
             String tenantId,
             UUID decisionId,
@@ -377,251 +377,251 @@ final class DelegationAuditFactory {
 }
 ~~~
 
-Các điều kiện sử dụng cần giữ:
+Usage conditions to preserve:
 
-1. `CheckedApproval` đến từ tầng đánh giá quyền và snapshot, không bind trực tiếp từ JSON client.
-2. Kiểm tra trường bắt buộc, nguồn danh tính và phạm vi tenant nằm trong đường tạo dữ liệu nội bộ.
-3. `eventId` được tạo khi ghi sự kiện mới, sau đó lưu và dùng lại khi phát lại; không tạo ID khác mỗi lần publisher retry.
-4. Event này chỉ có ý nghĩa committed khi được lưu cùng thay đổi nghiệp vụ trong transaction thành công.
-5. Serializer có schema rõ ràng; không serialize nguyên token, request body hoặc đối tượng security context.
-6. `List.copyOf` tránh việc bên gọi sửa danh sách đường grant sau khi dựng bằng chứng; nó không tạo xác thực mật mã.
+1. `CheckedApproval` originates from the authorization-evaluation and snapshot layer, never bound directly from client JSON.
+2. Required-field checks, identity provenance, and tenant scope reside in the internal data creation path.
+3. `eventId` is generated when recording the new event, then stored and reused on replay; never generate a different ID on each publisher retry.
+4. This event has committed meaning only when persisted together with the business change in a successful transaction.
+5. Serializers have explicit schemas; never serialize raw tokens, request bodies, or security context objects.
+6. `List.copyOf` prevents callers from mutating the grant path list after constructing evidence; it provides no cryptographic authentication.
 
-Mô hình record giúp giữ cấu trúc tường minh, nhưng bản thân một đối tượng Java không chứng minh các dữ liệu bên trong là đúng. Độ tin cậy đến từ nguồn dữ liệu, kiểm tra và cơ chế lưu trữ.
+Record models keep structure explicit, yet a Java object alone does not prove the data inside is truthful. Trustworthiness comes from data sources, checks, and storage mechanisms.
 
-## 8. Retry, phát lại và thứ tự sự kiện
+## 8. Retries, replays, and event ordering
 
-### 8.1. Một event được chuyển nhiều lần vẫn là một event
+### 8.1. An event delivered multiple times is still one event
 
-Publisher có thể gửi event thành công rồi mất xác nhận. Nó gửi lại cùng `eventId`; phía nhận phải xử lý lặp an toàn bằng khóa duy nhất phù hợp, chẳng hạn theo nguồn phát và event ID.
+A publisher may send an event successfully and lose the acknowledgment. It resends the same `eventId`; the receiver must handle duplicates safely via an appropriate unique key, such as source and event ID.
 
-Nếu cùng ID xuất hiện với payload khác, cần coi đó là bất thường về tính toàn vẹn hoặc lỗi triển khai, không âm thầm ghi đè.
+If the same ID appears with a different payload, treat it as an integrity anomaly or implementation bug, never silently overwriting.
 
-Không cộng tiền hoặc số lần sử dụng grant dựa trên mọi message nhận được. Một event duyệt, một event tạo lệnh và một event xác nhận có thể cùng liên quan một khoản tiền nhưng không phải ba khoản.
+Do not add money or grant usage counts for every received message. An approval event, command-creation event, and confirmation event may all relate to one sum rather than three sums.
 
-Sổ ngân sách và giao dịch nghiệp vụ có thẩm quyền riêng. Audit tập trung hỗ trợ đối chiếu, không nên trở thành bộ đếm cấp quyền chỉ vì tiện truy vấn log.
+The budget ledger and business transactions are their own authorities. Central audit supports reconciliation and should not become an authorization counter merely because querying logs is convenient.
 
-### 8.2. Retry của request không phải sử dụng quyền mới
+### 8.2. Request retries are not fresh authority usages
 
-Nếu client retry cùng ý định đã commit:
+If a client retries the same already-committed intent:
 
-- Trả kết quả cũ theo hợp đồng idempotency.
-- Không thêm một phê duyệt độc lập.
-- Không giữ thêm ngân sách hoặc tạo lệnh chi mới.
-- Nếu ghi sự kiện trả kết quả cũ, liên kết với operation ban đầu.
-- Vẫn kiểm tra quyền đọc kết quả hiện tại.
+- Return the old result per the idempotency contract.
+- Do not add an independent approval.
+- Do not reserve additional budget or create a new payout command.
+- If logging a prior-result-returned event, link it to the original operation.
+- Still check current permission to read the result.
 
-Nếu grant đã bị thu hồi sau giao dịch cũ, việc được xem lại kết quả không có nghĩa được phép thực hiện lại hành động. Quyền đọc và quyền tạo tác động mới cần được đánh giá theo chính sách tương ứng.
+If the grant was revoked after the old transaction, being allowed to view the result again does not mean permission to repeat the action. Read permissions and new-effect permissions must be evaluated under their respective policies.
 
-### 8.3. Thời gian và thứ tự cần nhiều bằng chứng
+### 8.3. Time and ordering require multiple pieces of evidence
 
-Phân biệt:
+Distinguish:
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 |---|---|
-| `occurredAt` | Mốc nghiệp vụ được event mô tả, chẳng hạn lúc ra quyết định |
-| `recordedAt` | Lúc nguồn tạo hoặc ghi bản ghi |
-| `ingestedAt` | Lúc kho tập trung nhận được event |
-| Version hoặc thứ tự theo đối tượng | Liên hệ giữa các thay đổi của cùng grant hoặc yêu cầu |
+| `occurredAt` | Business instant described by the event, such as decision time |
+| `recordedAt` | When the source created or persisted the record |
+| `ingestedAt` | When the central store received the event |
+| Per-object version or sequence | Relationship among changes to the same grant or request |
 
-Các mốc thời gian không tự tạo thứ tự toàn cục chính xác giữa các máy. Thời gian trong một event cũng không nhất thiết là thời điểm commit vật lý.
+Timestamps do not establish exact global ordering across machines. An event's timestamp is not necessarily its physical commit time either.
 
-Dùng version, quan hệ nhân quả và ID thao tác để bổ sung. Nếu hệ thống dùng sequence, phải hiểu cách cấp số: khoảng trống có thể do rollback hoặc cơ chế cấp số, không mặc định chứng minh đã bị xóa log.
+Supplement with versions, causal links, and operation IDs. If the system uses sequences, understand how numbers are allocated: gaps can stem from rollbacks or allocation mechanisms, not necessarily deleted logs.
 
-Event đến muộn hoặc đến sai thứ tự ở kho tập trung không tự chứng minh hệ thống nghiệp vụ xử lý sai.
+Events arriving late or out of order at the central store do not prove the business system processed them wrongly.
 
-## 9. Điều tra việc sử dụng quanh thời điểm thu hồi
+## 9. Investigating usage around revocation time
 
-### 9.1. Ví dụ timeline
+### 9.1. Timeline example
 
-Giả sử chính sách yêu cầu đường ủy quyền còn hợp lệ ở cổng tạo lệnh thực thi:
+Suppose policy requires the delegation path to remain valid at the execution-command creation gateway:
 
-| Mốc tại nguồn | Sự kiện |
+| Source time | Event |
 |---|---|
-| 09:00 | A cấp grant cho B |
-| 09:10 | B duyệt yêu cầu bản 4; approval và audit commit |
-| 09:11 | Grant bị thu hồi có hiệu lực |
-| 09:12 | Worker kiểm tra trước khi tạo lệnh thực thi, bị chặn vì thu hồi |
-| 09:13 | Kho tập trung mới nhận event duyệt của 09:10 do chuyển trễ |
+| 09:00 | A issues grant to B |
+| 09:10 | B approves request version 4; approval and audit commit |
+| 09:11 | Grant revocation takes effect |
+| 09:12 | Worker checks before creating execution command, blocked due to revocation |
+| 09:13 | Central store receives 09:10 approval event due to delivery lag |
 
-Không kết luận “B duyệt sau thu hồi” chỉ vì event duyệt xuất hiện trong kho lúc 09:13.
+Do not conclude "B approved after revocation" merely because the approval event appeared in the store at 09:13.
 
-Cũng không kết luận “tiền đã được hoàn” chỉ vì có event approval committed. Cần tìm lệnh thực thi và kết quả được xác nhận.
+Nor conclude "money was refunded" merely because an approval committed event exists. Locate the execution command and confirmed external outcome.
 
-### 9.2. Race giữa thu hồi và sử dụng
+### 9.2. Race between revocation and usage
 
-Nếu thu hồi và tiếp nhận thao tác mới cùng lúc, cần một ranh giới quyết định nhất quán.
+If revocation and a new operation arrive simultaneously, a consistent decision boundary is required.
 
-Khi chúng dùng cùng dữ liệu và giao thức khóa, có thể xác định thao tác nào được cam kết trước trong phạm vi đó. PostgreSQL cung cấp khóa hàng phục vụ điều phối, nhưng phải áp dụng đúng vào các bản ghi tham gia bất biến. [PostgreSQL Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html)
+When they share data and a locking protocol, which operation committed first within that boundary can be determined. PostgreSQL provides row locks for coordination, yet they must be applied properly to the records participating in the invariant. [PostgreSQL Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html)
 
-Khóa bản ghi hoàn tiền không tự khóa quyền trong IAM bên ngoài. Audit nên ghi bằng chứng nguồn và phiên bản đã kiểm tra cùng mức bảo đảm của cơ chế sử dụng, thay vì khẳng định luôn thấy quyền mới nhất.
+Locking a refund record does not lock authority in an external IAM system. Audit logs should record the checked source evidence, checked version, and the usage mechanism's guarantee level, rather than claiming it always observes the latest authority.
 
-Nếu lệnh đã được tiếp nhận hợp lệ trước thu hồi và chính sách cho hoàn thành lệnh đã cam kết, việc thực thi sau đó không tự là vi phạm. Nếu chính sách yêu cầu kiểm tra ngay trước gửi ra ngoài, phải có bằng chứng của bước đó.
+If a command was validly accepted before revocation and policy allows completing committed commands, subsequent execution is not automatically a violation. If policy requires checking immediately before external dispatch, evidence of that step must exist.
 
-### 9.3. Các bước điều tra một thao tác
+### 9.3. Steps to investigate an operation
 
-1. Xác định operation ID và đối tượng đúng tenant.
-2. Tìm actor, service và đường grant đã dùng.
-3. Lấy snapshot của grant, quyền nguồn và chính sách đúng phiên bản.
-4. Đối chiếu nội dung, số tiền, trạng thái và điều kiện scope tại quyết định.
-5. Kiểm tra quan hệ với người lập và tập phê duyệt độc lập.
-6. Kiểm tra ngân sách và phần nghĩa vụ đã ghi nhận.
-7. Nối tới lệnh thực thi, lần gửi và kết quả bên ngoài.
-8. Đối chiếu thu hồi, hết hạn, thay đổi và retry.
-9. Phân biệt dữ liệu đã có với phần còn thiếu hoặc chưa đủ tin cậy.
+1. Identify the operation ID and target object in the right tenant.
+2. Locate the actor, executing service, and grant path used.
+3. Retrieve snapshots of the grant, source authority, and policy at the exact versions.
+4. Reconcile content, amount, state, and scope conditions at the decision.
+5. Check relationships with creator and independent approval set.
+6. Check budget and recorded obligation portions.
+7. Trace forward to execution commands, dispatch attempts, and external outcomes.
+8. Cross-check revocations, expirations, edits, and retries.
+9. Separate known facts from missing or insufficiently reliable data.
 
-Một bộ audit thiếu event không cho phép khẳng định chắc chắn rằng hành động chưa xảy ra. Cần đối chiếu với dữ liệu nghiệp vụ, outbox và nguồn kết quả.
+An audit set missing an event does not allow concluding with certainty that an action never occurred. Cross-check against business records, outbox, and outcome sources.
 
-## 10. Bảo vệ audit khỏi sửa, xóa và giả mạo
+## 10. Protecting audit logs from modification, deletion, and spoofing
 
-### 10.1. Phân tách quyền ghi, đọc và quản trị
+### 10.1. Separating write, read, and administrative permissions
 
-Người được ủy quyền thực hiện nghiệp vụ không mặc nhiên được sửa dấu vết của mình. Các quyền sau cần được tách theo nhu cầu:
+Someone delegated to perform business operations is not implicitly allowed to alter their own trail. Separate these permissions as needed:
 
-- Ghi event từ các service được xác thực.
-- Đọc lịch sử trong phạm vi tenant hoặc hồ sơ được phép.
-- Điều tra liên tenant theo quyền kiểm toán riêng.
-- Xuất dữ liệu, thay thời gian lưu hoặc quản trị kho.
-- Xóa theo quy trình vòng đời được kiểm soát.
+- Writing events from authenticated services.
+- Reading history within permitted tenant or case scope.
+- Cross-tenant investigation under dedicated audit authority.
+- Exporting data, altering retention, or administering the store.
+- Deletion via controlled lifecycle workflows.
 
-Một tài khoản chỉ được insert theo giao diện ứng dụng chưa tạo ra kho bất biến trước quản trị viên database. Mức bảo vệ thực tế phải được mô tả đúng.
+An account restricted to inserts at the application UI does not create an immutable store against a database administrator. Actual protection levels must be described accurately.
 
-OWASP khuyến nghị bảo vệ log khỏi truy cập và sửa đổi không được phép, đồng thời kiểm tra khả năng ghi log và vận hành đường thu thập. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+OWASP recommends protecting logs against unauthorized access and modification, as well as testing logging capabilities and operating the collection pipeline. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 
-### 10.2. Hash không tự chứng minh nguồn gốc
+### 10.2. Hashes do not by themselves prove origin
 
-Hash payload có ích để so sánh hai bản event. Nếu kẻ xấu sửa được cả payload và hash, nó không tự ngăn được giả mạo.
+Payload hashes help compare two event copies. If an attacker can modify both payload and hash, hashing does not prevent tampering.
 
-Một chuỗi hash cũng có giới hạn:
+Hash chains also have limitations:
 
-- Cần quy tắc serialization và phiên bản schema ổn định.
-- Kẻ có thể viết lại toàn chuỗi có thể tính lại hash.
-- Xóa phần đuôi có thể khó nhận ra nếu không có mốc đối chiếu độc lập.
-- Chuỗi đúng không chứng minh ứng dụng đã ghi đủ mọi hành động ngay từ đầu.
+- Requires stable serialization rules and schema versions.
+- An attacker able to rewrite the entire chain can recompute hashes.
+- Truncating the tail can be hard to detect without an independent checkpoint.
+- A valid chain does not prove the application logged every action in the first place.
 
-Theo mô hình đe dọa, có thể cần chữ ký, khóa được quản lý tách biệt, mốc kiểm chứng bên ngoài, bản sao độc lập hoặc kho lưu có cơ chế chống sửa phù hợp.
+Depending on the threat model, signatures, separately managed keys, external verification anchors, independent replicas, or tamper-resistant storage may be needed.
 
-Không gọi một log “không thể chối bỏ” chỉ vì nó có SHA-256 hoặc nằm trên một database riêng.
+Never call a log "non-repudiable" merely because it includes SHA-256 or sits on a separate database.
 
-### 10.3. Sửa sai bằng sự kiện bổ sung
+### 10.3. Correcting errors with supplemental events
 
-Nếu ghi sai metadata hoặc phát hiện bằng chứng cũ không chính xác, không âm thầm sửa lịch sử để làm nó trông như chưa có lỗi.
+If wrong metadata was logged or old evidence proves inaccurate, never silently edit history to make it look error-free.
 
-Có thể thêm sự kiện hiệu chỉnh tham chiếu event cũ, nêu nguồn, lý do và người có quyền hiệu chỉnh. Giữ được dữ liệu ban đầu và diễn giải đã được thay đổi.
+A corrective event referencing the old event can be appended, stating source, reason, and authorized corrector. Both original data and the revised interpretation remain preserved.
 
-Không tạo một event xác nhận thành công chỉ để lấp một khoảng trống chưa biết kết quả.
+Never fabricate a success-confirmation event merely to fill an unknown-outcome gap.
 
-## 11. Dữ liệu nhạy cảm và log injection
+## 11. Sensitive data and log injection
 
-### 11.1. Ghi đủ bằng chứng, không sao chép mọi dữ liệu
+### 11.1. Record enough evidence without copying everything
 
-Tránh ghi trực tiếp:
+Avoid logging directly:
 
-- Access token, refresh token, khóa API, cookie phiên hoặc OTP.
-- Toàn bộ request body chứa thông tin thanh toán.
-- Bí mật dùng ký hoặc mã hóa.
-- Dữ liệu cá nhân không liên quan đến quyết định.
-- Toàn bộ idempotency key nếu một tham chiếu nội bộ đủ dùng.
+- Access tokens, refresh tokens, API keys, session cookies, or OTPs.
+- Full request bodies containing payment details.
+- Signing or encryption secrets.
+- Personal data irrelevant to the decision.
+- Full idempotency keys if an internal reference suffices.
 
-OWASP lưu ý loại bỏ hoặc xử lý phù hợp các dữ liệu nhạy cảm trong log và bảo vệ đường ghi trước dữ liệu không đáng tin. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+OWASP notes removing or properly handling sensitive data in logs and protecting logging pipelines against untrusted input. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 
-Một fingerprint của dữ liệu ít khả năng biến đổi vẫn có thể bị dò nếu miền giá trị nhỏ. Không coi hash của email hoặc số điện thoại là tự động ẩn danh an toàn.
+A fingerprint of low-entropy data can still be brute-forced if the value space is small. Do not treat hashes of email addresses or phone numbers as automatically safe anonymization.
 
-Nếu cần bảo vệ tham chiếu bằng kỹ thuật mật mã, phải chọn cơ chế và quản lý khóa theo mục tiêu truy vết, quyền đọc và mô hình đe dọa của hệ thống.
+If cryptographic protection for references is needed, choose mechanisms and key management aligned with traceability goals, read permissions, and the system's threat model.
 
-### 11.2. Không để comment giả thành một event
+### 11.2. Do not let comments masquerade as events
 
-Người dùng có thể nhập comment chứa xuống dòng, ký tự điều khiển hoặc chuỗi giống một log hệ thống.
+Users can submit comments containing newlines, control characters, or strings mimicking a system log entry.
 
-Dùng serializer có cấu trúc, giới hạn độ dài và xử lý ký tự theo kênh xuất. Không nối chuỗi không tin cậy vào dòng log để người đọc hiểu nhầm thành một sự kiện thứ hai.
+Use structured serializers, length limits, and output-channel escaping. Never concatenate untrusted strings into log lines such that readers mistake them for a second event.
 
-Khi dựng giao diện xem audit, xử lý an toàn nội dung hiển thị. Khi xuất bảng dữ liệu, xét cả nguy cơ nội dung người dùng bị diễn giải thành công thức bởi công cụ mở file.
+When building audit viewer UIs, render content safely. When exporting spreadsheets, account for the risk of user content being interpreted as formulas by file-opening tools.
 
-Không ghi exception bằng cách dump toàn bộ security context. Chi tiết phục vụ debug phải đi qua cùng quy tắc bảo vệ dữ liệu.
+Never log exceptions by dumping the entire security context. Debug details must pass through the same data-protection rules.
 
-### 11.3. Retention phải giữ được liên kết bằng chứng
+### 11.3. Retention must preserve evidence links
 
-Chọn thời gian lưu theo chính sách đã được tổ chức xác định, mục tiêu điều tra và yêu cầu áp dụng. Không có một số ngày chung phù hợp cho mọi hệ thống.
+Choose retention periods per organization-defined policy, investigative needs, and applicable requirements. No single day count fits all systems.
 
-Cần bảo đảm một event còn được lưu không trỏ đến snapshot đã bị xóa ngoài dự kiến. Thiết kế cả backup, archive, khôi phục và các bản xuất; không chỉ bảng đang hoạt động.
+Ensure retained events never point to snapshots deleted unexpectedly. Design backups, archives, restores, and exports—not only active tables.
 
-Mọi thao tác đọc nhạy cảm, xuất hàng loạt hoặc thay chính sách lưu audit cũng có thể cần dấu vết riêng.
+Sensitive read operations, bulk exports, or changes to audit retention policy may themselves require their own trail.
 
-## 12. Phát hiện lạm dụng và kiểm tra tính đầy đủ
+## 12. Abuse detection and completeness verification
 
-### 12.1. Các tín hiệu nên xem xét
+### 12.1. Signals worth reviewing
 
-| Dấu hiệu | Cần đối chiếu |
+| Signal | What to cross-check |
 |---|---|
-| Một actor thử nhiều grant không thuộc mình | Danh tính đã xác minh, ID bị khai và nguồn request |
-| Nhiều lần vượt cửa hàng hoặc tenant | Scope thực, target phía server và mã từ chối |
-| Sử dụng grant đã thu hồi | Mốc quyết định, hiệu lực thu hồi và giới hạn đồng bộ |
-| Nhiều grant ngắn hạn cùng nguồn | Envelope, ngân sách và hành vi hủy/cấp lại |
-| A lập yêu cầu rồi B dùng grant của A duyệt | Quan hệ người lập và chính sách tách biệt |
-| Hai delegate cùng nguồn được tính hai vị trí độc lập | Provenance và tập bằng chứng thực sự được chọn |
-| Tăng tiền hoặc đổi người hưởng sau duyệt | ContentVersion và snapshot trước cổng thực thi |
-| Có lệnh thực thi nhưng thiếu bằng chứng duyệt bắt buộc | Sổ nghiệp vụ, audit nguồn và outbox |
-| Event cùng ID nhưng payload khác | Nguồn phát, schema và dấu hiệu sửa dữ liệu |
-| Backlog kéo dài hoặc thiếu một producer | Tiến độ gửi, watermark và số lượng đối chiếu |
+| One actor probes multiple grants not belonging to them | Verified identity, claimed ID, and request origin |
+| Repeated out-of-store or out-of-tenant attempts | Actual scope, server-side target, and denial code |
+| Usage of revoked grants | Decision time, revocation effectiveness, and sync bounds |
+| Multiple short-lived grants from the same source | Envelopes, budgets, and cancel/re-issue behavior |
+| A creates request then B approves with A's grant | Creator relationship and separation policy |
+| Two delegates from same source counted as two independent slots | Provenance and exact evidence set chosen |
+| Amount raised or beneficiary changed after approval | `ContentVersion` and snapshot before execution gate |
+| Execution command exists without required approval evidence | Business ledger, source audit, and outbox |
+| Events with same ID yet different payload | Emitter, schema, and signs of data tampering |
+| Persistent backlog or missing producer | Dispatch progress, watermarks, and reconciliation counts |
 
-Tín hiệu không tự là kết luận gian lận. Một lần gửi sau thu hồi có thể là retry trả kết quả cũ, và một event đến muộn có thể do đường chuyển.
+A signal does not automatically conclude fraud. A post-revocation submission could be a retry returning an old result, and a late event could result from delivery paths.
 
-### 12.2. Đối soát với dữ liệu có thẩm quyền
+### 12.2. Reconciling with authoritative data
 
-Một số kiểm tra nền:
+Baseline checks:
 
 ~~~text
-Mỗi approval đã commit có bằng chứng audit tương ứng.
-Mỗi lệnh thực thi có operation ID và snapshot nguồn.
-Mỗi event trong outbox có trạng thái chuyển có thể truy vết.
-Event đã chuyển có thể được tìm theo cùng eventId ở nơi nhận.
-Không cộng event lặp thành giao dịch mới.
-Tổng nghĩa vụ được đối soát theo sổ nghiệp vụ, không theo mọi dòng log.
+Every committed approval has corresponding audit evidence.
+Every execution command has an operation ID and source snapshot.
+Every outbox event has traceable forwarding status.
+Forwarded events can be found by the same eventId at the destination.
+Duplicate events are not summed into new transactions.
+Total obligation is reconciled against the business ledger, not raw log lines.
 ~~~
 
-Không so sánh số event tổng một cách máy móc: một operation có thể sinh nhiều loại event, một request bị từ chối không có bản ghi giao dịch và một publisher có thể phát lại.
+Do not mechanically compare total event counts: one operation can emit multiple event types, a rejected request has no transaction record, and a publisher may replay.
 
-Với event nghiệp vụ bắt buộc, tránh sampling làm mất bằng chứng từng thao tác. Với từ chối khối lượng lớn, nếu dùng tổng hợp hoặc giới hạn lưu chi tiết để bảo vệ tài nguyên, phải ghi rõ giới hạn quan sát và không tuyên bố có đủ từng lần thử.
+For mandatory business events, avoid sampling that loses per-operation evidence. For high-volume denials, if summarizing or capping detail storage to protect resources, document the observability limits clearly and do not claim complete per-attempt capture.
 
-## 13. Kiểm thử tình huống tấn công và lỗi vận hành
+## 13. Testing attack scenarios and operational failures
 
-Bảng này là kịch bản cho một triển khai, không phải kết quả đã chạy kiểm thử hệ thống cụ thể.
+This table lists scenarios for an implementation, not results executed against a specific system.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Client tự gửi actor, delegator hoặc outcome | Audit dùng dữ liệu đã xác minh, phân biệt dữ liệu tự khai |
-| Dùng grant của tenant khác | Không gán hành động sai chủ thể hoặc làm lộ dữ liệu tenant khác |
-| Chuỗi A → B → C qua service | Giữ được actor thực, delegator trực tiếp, nguồn gốc và đường grant |
-| Scope hoặc quyền nguồn đổi sau hành động | Tái dựng được quyết định từ đúng snapshot |
-| Nghiệp vụ rollback sau khi chuẩn bị event | Không xuất hiện event committed có thẩm quyền cho thay đổi chưa commit |
-| Audit bắt buộc ghi lỗi | Không commit thao tác nhạy cảm theo chính sách đã chọn |
-| Bị từ chối rồi transaction rollback | Dấu vết lần thử được ghi theo đường độc lập đã thiết kế |
-| Tiến trình chết ngay sau commit | Audit và outbox vẫn có thể được phục hồi |
-| Publisher mất xác nhận rồi gửi lại | Cùng eventId, không nhân số giao dịch |
-| Cùng eventId nhưng payload khác | Không ghi đè im lặng |
-| Kho nhận sự kiện sai thứ tự hoặc chậm | Không suy luận thu hồi/sử dụng chỉ từ thứ tự đến |
-| Duyệt và thu hồi đồng thời | Dấu vết đủ giải thích ranh giới quyết định và phiên bản đã dùng |
-| Timeout bên thanh toán | Ghi kết quả chưa rõ, không bịa thành công hoặc thất bại cuối |
-| Một người dùng hai tài khoản | Có định danh chủ thể để kiểm tra tính độc lập |
-| Comment chứa dòng log giả hoặc nội dung thực thi | Không tạo event giả hoặc thực thi khi hiển thị/xuất |
-| Token hoặc bí mật xuất hiện trong lỗi | Không bị sao chép vào audit chung |
-| Người dùng đọc audit ngoài tenant | Bị chặn theo quyền đối tượng |
-| Admin sửa hoặc xóa dấu vết | Cơ chế bảo vệ và phát hiện đúng mô hình đe dọa |
-| Archive hoặc snapshot hết thời gian lưu | Liên kết bằng chứng và chính sách xóa được kiểm tra |
-| Khôi phục từ backup | Đối soát được operation, audit và tiến độ chuyển |
+| Client sends actor, delegator, or outcome | Audit uses verified data, distinguishes self-declared fields |
+| Using another tenant's grant | Never attributes action to wrong principal or leaks cross-tenant data |
+| Chain A -> B -> C across services | Preserves actual actor, direct delegator, root source, and grant path |
+| Scope or source authority changes after action | Decision reconstructible from exact snapshot |
+| Business rollback after preparing event | No authoritative committed event appears for uncommitted change |
+| Mandatory audit fails to write | Sensitive operation does not commit per chosen policy |
+| Denied then transaction rolls back | Attempt trail persisted via designed independent path |
+| Process crashes right after commit | Audit and outbox remain recoverable |
+| Publisher loses ack and resends | Same `eventId`, never multiplies transactions |
+| Same `eventId` with different payload | Never silently overwrites |
+| Store receives events out of order or delayed | Does not infer revocation/usage order solely from arrival order |
+| Concurrent approval and revocation | Trail suffices to explain decision boundary and version used |
+| Payment provider timeout | Records unknown outcome, never fabricates final success or failure |
+| One person uses two accounts | Principal identifier available to verify independence |
+| Comment contains fake log lines or executable content | Creates no fake events or execution when displayed/exported |
+| Token or secret appears in an error | Not copied into general audit logs |
+| User reads audit outside tenant | Blocked by object-level authorization |
+| Admin modifies or deletes trail | Protection and detection match threat model |
+| Archive or snapshot hits retention limit | Evidence links and deletion policy verified |
+| Restoring from backup | Operations, audits, and forwarding progress reconcile |
 
-Kiểm thử nên quan sát dữ liệu sau commit và sau phục hồi, không chỉ xác nhận một hàm logger đã được gọi. Một mock xác nhận “append được gọi một lần” chưa chứng minh audit tồn tại khi tiến trình chết hoặc transaction rollback.
+Tests should inspect data after commit and after recovery, not merely assert a logger method was called. A mock asserting "append was called once" does not prove the audit record survives a process crash or transaction rollback.
 
-## 14. Các bất biến của delegation audit
+## 14. Invariants of delegation auditing
 
-Một hệ thống audit hữu ích cần giữ:
+A useful audit system must maintain:
 
-- Không đánh tráo actor với người cung cấp quyền hoặc service thực thi.
-- Mỗi quyết định có thể gắn với đúng đường grant, chính sách và nội dung.
-- Sự kiện phân biệt lần thử, quyết định, commit, gửi và xác nhận kết quả.
-- Thao tác nhạy cảm đã commit không mất dấu vết bắt buộc trong khoảng lỗi được thiết kế.
-- Retry và phát lại không tạo thêm hành động nghiệp vụ trong báo cáo.
-- Thứ tự đến và timestamp không bị dùng như bằng chứng vượt quá khả năng của chúng.
-- Audit được bảo vệ về quyền truy cập, tính toàn vẹn, khả năng lưu và dữ liệu nhạy cảm.
-- Điều tra nêu rõ phần đã biết, phần chưa rõ và nguồn đối chiếu.
+- Never swap the actor with the authority provider or executing service.
+- Each decision can be tied to the exact grant path, policy, and content.
+- Events distinguish attempts, decisions, commits, dispatches, and outcome confirmations.
+- Committed sensitive operations never lose mandatory trails within designed failure bounds.
+- Retries and replays do not create extra business actions in reports.
+- Arrival order and timestamps are not used as evidence beyond what they can support.
+- Audit logs are protected for access control, integrity, retention, and sensitive data.
+- Investigations state clearly what is known, what remains unclear, and reconciliation sources.
 
-Dấu vết kiểm toán tốt cho phép nối từ người đã hành động, qua quyền được ủy quyền, tới thay đổi nghiệp vụ thực sự xảy ra. Chính mối liên hệ đó giúp phát hiện việc vượt scope, lách phê duyệt hoặc tạo tác dụng phụ trùng.
+A strong audit trail connects the person who acted, through the delegated authority used, to the business change that actually occurred. That link is what uncovers scope bypasses, approval evasion, and duplicate side effects.

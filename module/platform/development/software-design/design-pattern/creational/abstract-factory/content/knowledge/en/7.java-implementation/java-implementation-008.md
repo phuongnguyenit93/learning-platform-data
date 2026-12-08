@@ -1,33 +1,33 @@
-# Tổ chức package, phạm vi truy cập và constructor để hạn chế phụ thuộc sai
+# Organizing Packages, Access Modifiers, and Constructors to Prevent Invalid Dependencies
 
-Khi hiện thực **Abstract Factory bằng Java**, chỉ khai báo một interface factory và vài concrete factory vẫn chưa đủ để bảo vệ kiến trúc. Nếu lớp nghiệp vụ có thể tùy tiện `new` một sản phẩm cụ thể, import một triển khai của nhà cung cấp, hoặc kết hợp các sản phẩm được tạo ở những nơi khác nhau, hệ thống vẫn dễ **phụ thuộc sai tầng** và **trộn các họ sản phẩm không tương thích**.
+When implementing **Abstract Factory in Java**, merely declaring a factory interface and a few concrete factories is not enough to protect the architecture. If business classes can arbitrarily `new` a concrete product, import a vendor-specific implementation, or mix products created in different places, the system remains prone to **wrong-layer dependencies** and **mixing incompatible product families**.
 
-Ba công cụ quen thuộc của Java giúp thu hẹp rủi ro đó:
+Three familiar Java tools help narrow that risk:
 
-1. **Package:** đặt interface công khai, lớp triển khai và điểm lắp ghép ở những vị trí có chủ đích.
-2. **Phạm vi truy cập:** chỉ `public` hóa những kiểu cần cho client; giữ implementation và constructor trong phạm vi package khi có thể.
-3. **Constructor và dependency injection:** để application service nhận **abstraction** thay vì tự tạo concrete class; đặt quyền chọn họ tại một điểm cấu hình rõ ràng.
+1. **Packages:** place public interfaces, implementation classes, and the wiring point in deliberate locations.
+2. **Access modifiers:** make only types needed by clients `public`; keep implementations and constructors package-private whenever possible.
+3. **Constructors and dependency injection:** pass **abstractions** into application services instead of letting them instantiate concrete classes; keep family selection at one clear configuration point.
 
-Bài học thuộc chương **Hiện thực bằng Java** của Abstract Factory. Mục tiêu là biết cách biến ý tưởng “client phụ thuộc vào abstract products và abstract factory” thành **cấu trúc mã nguồn cụ thể**, không chỉ thành một sơ đồ lớp.
+This lesson belongs to the **Java Implementation** chapter of Abstract Factory. The goal is knowing how to turn the idea "clients depend on abstract products and an abstract factory" into **concrete source-code structure**, not just a class diagram.
 
-## 1. Kiến trúc mong muốn: phụ thuộc hướng về hợp đồng
+## 1. Desired architecture: dependencies pointing toward contracts
 
-Xét hệ thống hỗ trợ hai nhà cung cấp thanh toán **ACME** và **NOVA**. Một yêu cầu thanh toán có thể cần:
+Consider a system supporting two payment providers, **ACME** and **NOVA**. A payment workflow may require:
 
-- `ChargeGateway`: thực hiện thu tiền.
-- `RefundGateway`: hoàn tiền cho giao dịch được tạo bởi gateway thu tiền cùng nhà cung cấp.
-- `PaymentFactory`: tạo hai sản phẩm cùng họ.
-- `OrderService`: kiểm tra đơn hàng và điều phối thời điểm sử dụng những sản phẩm đó.
+- `ChargeGateway`: processes a charge.
+- `RefundGateway`: refunds a transaction created by the charge gateway of the same provider.
+- `PaymentFactory`: creates both products from the same family.
+- `OrderService`: validates orders and coordinates when those products are used.
 
-Ma trận sản phẩm:
+Product matrix:
 
-| Loại sản phẩm / Họ | ACME | NOVA |
+| Product type / Family | ACME | NOVA |
 | --- | --- | --- |
 | `ChargeGateway` | `AcmeChargeGateway` | `NovaChargeGateway` |
 | `RefundGateway` | `AcmeRefundGateway` | `NovaRefundGateway` |
 | Concrete factory | `AcmePaymentFactory` | `NovaPaymentFactory` |
 
-Client chỉ cần biết những interface của hàng đầu tiên, hàng thứ hai và `PaymentFactory`. Tên lớp `AcmeChargeGateway` hoặc `NovaRefundGateway` là **chi tiết triển khai** được giới hạn trong phần cung cấp sản phẩm.
+The client only needs to know the interfaces in the first two rows and `PaymentFactory`. Class names such as `AcmeChargeGateway` or `NovaRefundGateway` are **implementation details** confined to the provider layer.
 
 ```mermaid
 flowchart TD
@@ -44,13 +44,13 @@ flowchart TD
     RefundImpl -. implements .-> R
 ```
 
-**Phụ thuộc mong muốn:** `OrderService → PaymentFactory / ChargeGateway / RefundGateway`. **Phụ thuộc cần tránh:** `OrderService → AcmeChargeGateway` hay `OrderService → NovaPaymentFactory`.
+**Desired dependencies:** `OrderService → PaymentFactory / ChargeGateway / RefundGateway`. **Dependencies to avoid:** `OrderService → AcmeChargeGateway` or `OrderService → NovaPaymentFactory`.
 
-Điểm lắp ghép (*composition root*) là nơi chấp nhận biết **cách chọn một họ cụ thể**. Nó thường nằm ở tầng khởi động ứng dụng hoặc cấu hình dependency injection, không nằm rải rác trong các use case.
+The *composition root* is the one place permitted to know **how to select a specific family**. It typically lives in the application startup layer or dependency injection configuration, not scattered across use cases.
 
-## 2. Tổ chức package theo ranh giới API và implementation
+## 2. Organizing packages along API and implementation boundaries
 
-Một cấu trúc phù hợp cho ví dụ:
+A clean layout for this example:
 
 ```text
 src/
@@ -69,58 +69,58 @@ src/
             └── Main.java
 ```
 
-Trong ví dụ tự chứa, `PaymentFactories.java` sẽ chứa một **lớp facade `public`** và một số lớp top-level **package-private** cho ACME/NOVA để giảm số tệp cần đọc. Ở dự án lớn, các lớp package-private có thể nằm trong **những tệp riêng nhưng cùng package `com.example.payment`**, không bắt buộc dồn chung một tệp.
+In this self-contained example, `PaymentFactories.java` holds one **`public` facade class** and several **package-private** top-level classes for ACME/NOVA to reduce the number of files to read. In larger projects, package-private classes can live in **separate files within the same `com.example.payment` package** rather than being grouped into one file.
 
-| Khu vực | Nên đặt gì? | Ai cần phụ thuộc? |
+| Area | What goes here? | Who should depend on it? |
 | --- | --- | --- |
-| `com.example.payment.api` | Abstract products, abstract factory, kiểu dữ liệu giao tiếp | Client và implementation |
-| `com.example.payment` | Điểm chọn factory công khai; các concrete factory/product không công khai | Composition root và mã nội bộ của package |
-| `com.example.order` | Quy tắc đặt/hủy đơn, phối hợp thao tác nghiệp vụ | Phụ thuộc `payment.api`, không import implementation |
-| `com.example.app` | Đọc cấu hình và lắp ghép dependency | Có thể gọi `PaymentFactories` để chọn họ |
+| `com.example.payment.api` | Abstract products, abstract factory, communication data types | Clients and implementations |
+| `com.example.payment` | Public factory selector; non-public concrete factories/products | Composition root and internal code in the package |
+| `com.example.order` | Order placement/cancellation rules, business orchestration | Depends on `payment.api`, never imports implementations |
+| `com.example.app` | Reads configuration and wires dependencies | May call `PaymentFactories` to select a family |
 
-**Quan trọng:** trong Java, `com.example.payment` và `com.example.payment.internal` là **hai package khác nhau**. Quan hệ tên cha–con **không cấp quyền package-private**. Nếu chuyển concrete class vào `internal`, một facade ở `com.example.payment` không thể gọi constructor package-private của nó chỉ vì hai tên package có chung tiền tố. Khi chia package, phải thiết kế lại ranh giới khởi tạo, chẳng hạn đặt điểm chọn factory cùng package với implementation hoặc sử dụng provider/registration interface phù hợp.
+**Important:** in Java, `com.example.payment` and `com.example.payment.internal` are **two completely separate packages**. A parent–child naming hierarchy **grants zero package-private access**. Moving concrete classes into `internal` means a facade in `com.example.payment` cannot call their package-private constructors merely because the package names share a prefix. If splitting packages further, redesign the instantiation boundary—for instance, keep the selector in the same package as the implementations or use an appropriate provider/registration interface.
 
-## 3. Chọn access modifier theo loại trách nhiệm
+## 3. Choosing access modifiers by responsibility
 
-Java có bốn mức truy cập thường gặp:
+Java provides four standard access levels:
 
-| Mức truy cập | Truy cập từ đâu? | Cách dùng thích hợp ở đây |
+| Access level | Accessible from where? | Appropriate use here |
 | --- | --- | --- |
-| `public` | Mã nguồn có thể nhìn thấy kiểu/thành viên theo các quy tắc truy cập của Java và module | Interface sản phẩm, `PaymentFactory`, facade và constructor injection của service |
-| `protected` | Cùng package và các trường hợp lớp con được phép theo quy tắc Java | Ít cần thiết trong thiết kế ưu tiên composition; có thể hữu ích ở abstraction có kế thừa chủ đích |
-| *Package-private* (không viết modifier) | Chỉ mã trong **cùng package** | Concrete factory và sản phẩm chỉ dành cho hạ tầng nội bộ |
-| `private` | Trong phạm vi khai báo tương ứng (với các quy tắc nestmates của Java) | Trường dữ liệu, hàm hỗ trợ và constructor của utility/facade không cần instance |
+| `public` | Code that can see the type/member under Java and module visibility rules | Product interfaces, `PaymentFactory`, the facade, and the service's injection constructor |
+| `protected` | Same package plus permitted subclasses per Java rules | Rarely needed in composition-first designs; useful in abstractions designed for inheritance |
+| *Package-private* (no modifier) | Only code in **the same package** | Concrete factories and products meant solely for internal infrastructure |
+| `private` | Within the enclosing declaration scope (per Java nestmate rules) | Fields, helper methods, and utility/facade constructors not meant to be instantiated |
 
-Ví dụ:
+Example:
 
 ```java
 // PaymentFactories.java, package com.example.payment
 public final class PaymentFactories {
     private PaymentFactories() {
-        throw new AssertionError("Không tạo instance facade");
+        throw new AssertionError("Do not instantiate facade");
     }
 }
 
-// Cùng tệp và cùng package; KHÔNG có public.
+// Same file and same package; NO public modifier.
 final class AcmePaymentFactory implements PaymentFactory {
-    AcmePaymentFactory() { } // Constructor package-private.
-    // ... các phương thức của interface ...
+    AcmePaymentFactory() { } // Package-private constructor.
+    // ... interface methods ...
 }
 ```
 
-Mục tiêu không phải là “ẩn tất cả lớp” bằng mọi giá. Ta **công khai những hợp đồng mà client thực sự cần**, còn tên lớp và chi tiết khởi tạo cụ thể được giữ sau một điểm cung cấp ổn định. Khi có yêu cầu plugin bên ngoài tự triển khai factory, có thể cần công khai thêm provider interface hoặc contract đăng ký, nhưng nên làm **có chủ đích**.
+The goal is not to "hide every class" at all costs. We **expose the contracts that clients actually need**, while concrete class names and instantiation details sit behind a stable provider boundary. If external plugins must implement factories themselves, exposing a provider interface or registration contract may be necessary, and should be done **deliberately**.
 
-### Vì sao package-private giúp hạn chế phụ thuộc sai?
+### Why does package-private help prevent invalid dependencies?
 
-Nếu `OrderService` nằm trong package `com.example.order`, nó **không thể import và tạo trực tiếp** một lớp package-private `AcmeChargeGateway` trong `com.example.payment` bằng Java source code thông thường. Compiler sẽ từ chối truy cập không hợp lệ.
+Because `OrderService` resides in `com.example.order`, it **cannot import or directly instantiate** a package-private `AcmeChargeGateway` class in `com.example.payment` using normal Java source code. The compiler rejects the illegal access.
 
-Nhờ đó, việc phụ thuộc vào implementation không chỉ bị ngăn bởi quy ước review; một phần ranh giới được **hệ thống truy cập Java thực thi khi biên dịch**. Tuy nhiên, điều này **không thay thế cơ chế bảo mật** và không chặn mọi cách tạo phụ thuộc (ví dụ mã khác cùng package hoặc reflective access trong môi trường được cho phép). Cần kết hợp thiết kế package với quy định phụ thuộc và kiểm thử kiến trúc.
+Thus, depending on implementations is discouraged not only by code-review conventions; part of the boundary is **enforced at compile time by Java's access control**. Still, this **does not replace security controls** and does not block every possible access path (such as other code in the same package or permitted reflection). Combine package design with dependency rules and architecture tests.
 
-## 4. Constructor là nơi thể hiện quyền sở hữu dependency
+## 4. Constructors express dependency ownership
 
-Có hai loại constructor khác nhau cần chú ý:
+Pay attention to two distinct kinds of constructors:
 
-**Constructor của application service.** Service cần được cung cấp `PaymentFactory` qua tham số:
+**Application service constructors.** The service should receive `PaymentFactory` as a parameter:
 
 ```java
 public OrderService(PaymentFactory factory) {
@@ -128,23 +128,23 @@ public OrderService(PaymentFactory factory) {
 }
 ```
 
-Đây là **constructor injection**: dependency bắt buộc được khai báo rõ ràng, không cần lấy từ biến toàn cục hoặc service locator. Trường `final` còn giúp ngăn việc đổi factory ngầm sau khi service đã được cấu hình.
+This is **constructor injection**: required dependencies are declared explicitly rather than fetched from globals or a service locator. A `final` field also prevents silently swapping the factory after the service has been configured.
 
-**Constructor của concrete product/factory.** Nếu chỉ factory và lớp cùng package cần tạo sản phẩm cụ thể, constructor nên để **package-private** (hoặc `private` nếu chỉ dùng bên trong một lớp và có phương thức tạo thích hợp). Không cần cung cấp constructor `public` cho client chỉ để mã ví dụ tiện chạy.
+**Concrete product/factory constructors.** When only the factory and same-package classes need to instantiate concrete products, constructors should be **package-private** (or `private` if only used within one class alongside an appropriate factory method). Do not make constructors `public` for clients just for sample convenience.
 
-| Thành phần | Mức constructor gợi ý | Vì sao? |
+| Component | Suggested constructor visibility | Why? |
 | --- | --- | --- |
-| `OrderService` | `public OrderService(PaymentFactory factory)` | Client hoặc điểm lắp ghép được phép inject abstraction |
-| `PaymentFactories` (utility/facade) | `private PaymentFactories()` | Chỉ gọi các phương thức tạo `static` |
-| `AcmePaymentFactory` | Package-private | Chỉ thành phần cùng package chịu trách nhiệm chọn họ có thể tạo |
-| `AcmeChargeGateway` | Package-private | Client không cần tạo trực tiếp một sản phẩm của họ |
-| `PaymentReceipt` | `public` constructor có kiểm tra dữ liệu (trong ví dụ) | Giá trị giao tiếp được phép khởi tạo, nhưng phải giữ bất biến dữ liệu |
+| `OrderService` | `public OrderService(PaymentFactory factory)` | Clients or wiring code are allowed to inject the abstraction |
+| `PaymentFactories` (utility/facade) | `private PaymentFactories()` | Only `static` creation methods should be called |
+| `AcmePaymentFactory` | Package-private | Only same-package family-selection code can instantiate it |
+| `AcmeChargeGateway` | Package-private | Clients have no need to instantiate one family product directly |
+| `PaymentReceipt` | `public` constructor with validation (in this example) | Communication value object allowed to be constructed, kept immutable |
 
-Access modifier của constructor **không bảo đảm tương thích ngữ nghĩa**. Một factory bị viết sai vẫn có thể trả về sản phẩm của họ khác qua interface chung. Cần kiểm thử hợp đồng cho từng concrete factory và đảm bảo cùng ngữ cảnh cấu hình.
+Constructor visibility **does not guarantee semantic compatibility**. A buggy factory could still return a product from another family through the shared interface. Contract tests for each concrete factory and consistent configuration context remain essential.
 
-## 5. Ví dụ Java đa tệp: API công khai, implementation giới hạn
+## 5. Multi-file Java example: public API, restricted implementations
 
-Ví dụ dưới đây dùng **Java 8+**, không cần thư viện bên ngoài. Mỗi khối mã là nội dung đầy đủ của tệp được ghi trong tiêu đề. Để dễ học, adapter ACME/NOVA chỉ in thông báo, không kết nối cổng thanh toán thật. Việc đặt hàng rồi hủy ngay sau đó chỉ để minh họa cặp sản phẩm cùng họ.
+The example below uses **Java 8+** with no external libraries. Each code block is the full contents of the file named in its heading. To keep the focus on learning, ACME/NOVA adapters simply print messages rather than connecting to real payment gateways. Placing and immediately canceling an order serves only to illustrate using a same-family product pair.
 
 ### 5.1. Abstract product: `ChargeGateway.java`
 
@@ -170,9 +170,9 @@ public interface RefundGateway {
 }
 ```
 
-Hai interface mô tả **vai trò nghiệp vụ của sản phẩm**, không phụ thuộc vào tên nhà cung cấp cụ thể.
+Both interfaces describe **the business role of the products**, free of specific provider names.
 
-### 5.3. Kiểu dữ liệu giao tiếp: `PaymentReceipt.java`
+### 5.3. Communication data type: `PaymentReceipt.java`
 
 **`src/com/example/payment/api/PaymentReceipt.java`**
 
@@ -191,7 +191,7 @@ public final class PaymentReceipt {
         this.providerId = requireNonBlank(providerId, "providerId");
         this.orderId = requireNonBlank(orderId, "orderId");
         if (amountMinor <= 0) {
-            throw new IllegalArgumentException("amountMinor phải dương");
+            throw new IllegalArgumentException("amountMinor must be positive");
         }
         this.amountMinor = amountMinor;
     }
@@ -199,7 +199,7 @@ public final class PaymentReceipt {
     private static String requireNonBlank(String value, String field) {
         Objects.requireNonNull(value, field);
         if (value.trim().isEmpty()) {
-            throw new IllegalArgumentException(field + " không được rỗng");
+            throw new IllegalArgumentException(field + " must not be blank");
         }
         return value;
     }
@@ -218,7 +218,7 @@ public final class PaymentReceipt {
 }
 ```
 
-Các trường `private final` tránh để client tự ý thay đổi một chứng từ sau khi tạo. Kiểu dữ liệu mang `providerId` để minh họa **ngữ cảnh tương thích** khi hoàn tiền. Đối với hệ thống thật, dữ liệu giao dịch cần được kiểm tra tính xác thực ở hệ thống có thẩm quyền; **một constructor công khai không khiến chứng từ trở thành bằng chứng thanh toán đáng tin**.
+`private final` fields prevent clients from altering a receipt after creation. Carrying `providerId` illustrates **compatibility context** during refunds. In real systems, transaction records must be verified against an authoritative backend; **a public constructor does not make a receipt trustworthy proof of payment**.
 
 ### 5.4. Abstract factory: `PaymentFactory.java`
 
@@ -233,9 +233,9 @@ public interface PaymentFactory {
 }
 ```
 
-Đây là hợp đồng duy nhất mà service cần để **yêu cầu cả một họ sản phẩm**. Không có `new Acme...` và không có phương thức điều phối `placeOrder()` trong interface này.
+This is the only contract the service needs to **request an entire product family**. There is no `new Acme...` and no `placeOrder()` orchestration method in this interface.
 
-### 5.5. Facade chọn họ và các lớp implementation: `PaymentFactories.java`
+### 5.5. Family-selection facade and implementations: `PaymentFactories.java`
 
 **`src/com/example/payment/PaymentFactories.java`**
 
@@ -248,10 +248,10 @@ import com.example.payment.api.PaymentReceipt;
 import com.example.payment.api.RefundGateway;
 import java.util.Objects;
 
-// Public facade: composition root chỉ biết tên lớp này.
+// Public facade: composition root only knows this class name.
 public final class PaymentFactories {
     private PaymentFactories() {
-        throw new AssertionError("Không khởi tạo PaymentFactories");
+        throw new AssertionError("Do not instantiate PaymentFactories");
     }
 
     public static PaymentFactory forProvider(String providerId) {
@@ -262,11 +262,11 @@ public final class PaymentFactories {
             return new NovaPaymentFactory();
         }
         throw new IllegalArgumentException(
-                "Nhà cung cấp không được hỗ trợ: " + providerId);
+                "Unsupported provider: " + providerId);
     }
 }
 
-// Tất cả lớp dưới đây đều package-private.
+// All classes below are package-private.
 final class AcmePaymentFactory implements PaymentFactory {
     AcmePaymentFactory() { }
 
@@ -342,23 +342,23 @@ final class PaymentChecks {
         Objects.requireNonNull(receipt, "receipt");
         if (!expected.equals(receipt.providerId())) {
             throw new IllegalArgumentException(
-                    "Giao dịch không thuộc nhà cung cấp " + expected);
+                    "Transaction does not belong to provider " + expected);
         }
     }
 }
 ```
 
-Trong Java, một tệp `.java` chỉ được có **tối đa một top-level class/interface `public`**, và tên tệp phải trùng tên top-level `public` đó. Các lớp top-level khác trong ví dụ được phép đặt cùng tệp vì **không có modifier `public`**. Chúng vẫn thuộc package `com.example.payment`.
+In Java, a `.java` file can contain **at most one `public` top-level class/interface**, and the file name must match that `public` type. The other top-level classes in this example can share the file because they have **no `public` modifier**. They still belong to package `com.example.payment`.
 
-Đáng chú ý:
+Notably:
 
-- `PaymentFactories` là **lối vào công khai** để chọn một họ.
-- `AcmePaymentFactory` và `NovaPaymentFactory` là những concrete factory **không công khai**.
-- Các gateway cụ thể cũng **không công khai**, nên mã ở `com.example.order` không thể gọi constructor của chúng.
-- Những phương thức implement interface `public` vẫn phải khai báo `public`, vì implementation không được thu hẹp quyền truy cập của phương thức interface.
-- `PaymentChecks` là lớp hỗ trợ nội bộ; client không cần biết sự tồn tại của nó.
+- `PaymentFactories` is the **public entry point** for selecting a family.
+- `AcmePaymentFactory` and `NovaPaymentFactory` are **non-public** concrete factories.
+- Concrete gateways are also **non-public**, so code in `com.example.order` cannot invoke their constructors.
+- Methods implementing a `public` interface must still be declared `public`, because an implementation cannot narrow the visibility of an interface method.
+- `PaymentChecks` is an internal helper class; clients do not need to know it exists.
 
-### 5.6. Service chỉ phụ thuộc abstraction: `OrderService.java`
+### 5.6. Service depending only on abstractions: `OrderService.java`
 
 **`src/com/example/order/OrderService.java`**
 
@@ -383,13 +383,13 @@ public final class OrderService {
 
     public PaymentReceipt placeOrder(String orderId, long amountMinor) {
         if (orderId == null || orderId.trim().isEmpty()) {
-            throw new IllegalArgumentException("Mã đơn không hợp lệ");
+            throw new IllegalArgumentException("Invalid order ID");
         }
         if (amountMinor <= 0) {
-            throw new IllegalArgumentException("Số tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid amount");
         }
         if (orders.containsKey(orderId)) {
-            throw new IllegalStateException("Đơn đã được ghi nhận");
+            throw new IllegalStateException("Order already recorded");
         }
 
         ChargeGateway gateway = factory.createChargeGateway();
@@ -401,7 +401,7 @@ public final class OrderService {
     public void cancelOrder(String orderId) {
         PaymentReceipt receipt = orders.get(orderId);
         if (receipt == null) {
-            throw new IllegalStateException("Không tìm thấy đơn");
+            throw new IllegalStateException("Order not found");
         }
 
         RefundGateway gateway = factory.createRefundGateway();
@@ -411,9 +411,9 @@ public final class OrderService {
 }
 ```
 
-Import của `OrderService` chỉ trỏ đến `com.example.payment.api`. Đây là một dấu hiệu đơn giản để review ranh giới phụ thuộc. Khi thêm một nhà cung cấp mới đáp ứng `PaymentFactory`, không cần sửa logic của service.
+`OrderService`'s imports point exclusively to `com.example.payment.api`. That gives a simple signal when reviewing dependency boundaries. When adding a new provider implementing `PaymentFactory`, the service logic needs no edits.
 
-Ví dụ lưu đơn trong `HashMap` nhằm tập trung vào kiến trúc, **không phải thiết kế an toàn cho hệ thống thanh toán thật**. Nó không lưu bền, không đồng bộ đa luồng và không giải quyết tình huống thu tiền thành công nhưng lưu đơn thất bại.
+Storing orders in a `HashMap` keeps the example focused on architecture and **is not a safe design for real payment systems**. It lacks persistence, thread safety, and handling for cases where charging succeeds but saving the order fails.
 
 ### 5.7. Composition root: `Main.java`
 
@@ -430,10 +430,10 @@ public final class Main {
     public static void main(String[] args) {
         String provider = args.length == 0 ? "ACME" : args[0];
 
-        // Nơi duy nhất ứng dụng chọn họ sản phẩm cụ thể.
+        // The single place where the app chooses a concrete product family.
         PaymentFactory factory = PaymentFactories.forProvider(provider);
 
-        // Service nhận abstraction qua constructor.
+        // Service receives the abstraction via constructor.
         OrderService service = new OrderService(factory);
         service.placeOrder("ORDER-001", 120_000L);
         service.cancelOrder("ORDER-001");
@@ -441,11 +441,11 @@ public final class Main {
 }
 ```
 
-`Main` có quyền biết `PaymentFactories` vì nó thực hiện công việc **lắp ghép hệ thống**. Nhưng `OrderService` không biết ACME hay NOVA là lớp nào.
+`Main` is allowed to know `PaymentFactories` because it handles **system assembly**. Meanwhile, `OrderService` has no knowledge of ACME or NOVA classes.
 
-### 5.8. Biên dịch và chạy ví dụ
+### 5.8. Compiling and running the example
 
-Tạo đúng bảy tệp theo các đường dẫn trong phần 5.1–5.7, sau đó chạy từ thư mục chứa `src`:
+Create all seven files at the paths given in sections 5.1–5.7, then run from the directory containing `src`:
 
 ```bash
 javac -encoding UTF-8 -d out -sourcepath src src/com/example/app/Main.java
@@ -453,30 +453,30 @@ java -cp out com.example.app.Main
 java -cp out com.example.app.Main NOVA
 ```
 
-Lệnh `javac` sẽ tìm source của những lớp phụ thuộc theo `-sourcepath src` và biên dịch các tệp cần thiết. `-d out` đặt những tệp `.class` dưới cấu trúc package tương ứng. Chạy ví dụ bằng **tên lớp đầy đủ theo package**, không dùng `java Main`.
+`javac` locates dependent source files via `-sourcepath src` and compiles what is needed. `-d out` places `.class` files in matching package directories. Run the example using the **fully qualified class name**, not `java Main`.
 
-Đầu ra kỳ vọng khi chạy với ACME:
+Expected output with ACME:
 
 ```text
 ACME thu 120000
 ACME hoàn 120000
 ```
 
-Với tham số `NOVA`:
+With argument `NOVA`:
 
 ```text
 NOVA thu 120000
 NOVA hoàn 120000
 ```
 
-Kết quả giống nhau ở tầng nghiệp vụ, trong khi concrete factory và bộ gateway được thay theo cấu hình.
+The business-level outcome is identical, while the concrete factory and gateway pair swap according to configuration.
 
-## 6. Kiểm tra compiler có thực sự ngăn phụ thuộc sai không?
+## 6. Checking whether the compiler actually blocks invalid dependencies
 
-Từ một lớp thuộc package `com.example.order`, giả sử lập trình viên cố gắng tạo trực tiếp sản phẩm:
+Suppose a developer inside package `com.example.order` tries to directly instantiate a product:
 
 ```java
-// Minh họa đoạn KHÔNG biên dịch nếu đặt ngoài com.example.payment.
+// Illustrates code that WILL NOT compile outside com.example.payment.
 import com.example.payment.AcmeChargeGateway;
 
 class BadOrderService {
@@ -484,34 +484,34 @@ class BadOrderService {
 }
 ```
 
-Vì `AcmeChargeGateway` là top-level class **package-private**, Java không cho phép mã ở package khác truy cập nó. Nếu dùng tên đầy đủ `new com.example.payment.AcmeChargeGateway()` thì cũng không giải quyết được.
+Because `AcmeChargeGateway` is a **package-private** top-level class, Java forbids code in other packages from accessing it. Even writing the fully qualified `new com.example.payment.AcmeChargeGateway()` will not work.
 
-Tuy nhiên, nên phân biệt ba mức bảo đảm:
+However, distinguish three levels of assurance:
 
-| Cơ chế | Giúp ngăn điều gì? | Không tự ngăn điều gì? |
+| Mechanism | What it helps prevent | What it does not automatically prevent |
 | --- | --- | --- |
-| Interface và constructor injection | Client không cần biết concrete class; dependency rõ ràng | Client vẫn có thể tự tạo concrete class khác nếu lớp đó công khai |
-| Lớp/constructor package-private | Mã nguồn ở package khác không thể trực tiếp tạo implementation | Mã cùng package; reflection được cho phép; factory viết sai |
-| Contract/integration tests | Phát hiện sản phẩm khác họ hoặc không tương thích về hành vi | Không thay thế thiết kế quyền sở hữu, phân quyền hoặc quy trình vận hành |
+| Interfaces and constructor injection | Client does not need to know concrete classes; dependencies are explicit | Client can still instantiate another concrete class if that class is public |
+| Package-private classes/constructors | Source code in other packages cannot directly instantiate implementations | Code in the same package; permitted reflection; buggy factories |
+| Contract/integration tests | Detects cross-family products or behavioral incompatibility | Does not replace ownership design, authorization, or operational processes |
 
-**Access modifier là cơ chế quản lý cấu trúc mã nguồn, không phải ranh giới bảo mật cho dữ liệu nhạy cảm.** Đừng dựa vào việc lớp không `public` để bảo vệ khóa API, tài khoản hoặc quyền truy cập dữ liệu.
+**Access modifiers are a source-structure control mechanism, not a security boundary for sensitive data.** Never rely on non-`public` classes to protect API keys, credentials, or data access rights.
 
-## 7. Tại sao không đặt mọi thứ trong cùng một package?
+## 7. Why not put everything in the same package?
 
-Nếu `OrderService`, `AcmeChargeGateway` và `PaymentFactory` cùng nằm trong `com.example.payment`, mã trong service sẽ **nhìn thấy** các lớp package-private và có thể dễ dàng tạo chúng trực tiếp. Ta sẽ mất một phần rào chắn do access modifier đem lại.
+If `OrderService`, `AcmeChargeGateway`, and `PaymentFactory` all sat in `com.example.payment`, code inside the service would **see** the package-private classes and could easily instantiate them directly. We would lose part of the guardrail provided by access modifiers.
 
-Ngược lại, chia package quá vụn cũng gây bất tiện nếu các implementation cần hợp tác nội bộ với nhau. Nên chọn ranh giới phản ánh **ai được phép phụ thuộc vào ai**:
+Conversely, splitting packages too finely is inconvenient if implementations must collaborate internally. Choose boundaries reflecting **who is allowed to depend on whom**:
 
-- Client nằm ở package ứng dụng hoặc nghiệp vụ riêng.
-- API mà client được phép dùng nằm ở package công khai.
-- Implementation có phạm vi truy cập hẹp, đủ dùng cho factory và những helper cùng package.
-- Composition root có một điểm mở phù hợp để chọn family mà không phải làm mọi implementation thành `public`.
+- Clients live in dedicated application or domain packages.
+- APIs clients are allowed to use live in a public API package.
+- Implementations have narrow visibility, accessible to factories and same-package helpers.
+- The composition root has an appropriate entry point to select a family without making every implementation `public`.
 
-Package của Java không tự tạo hệ thống module mạnh: nhiều lớp `public` trong classpath vẫn có thể bị import từ bất kỳ nơi nào được phép theo quy tắc Java. Vì vậy, việc **không export concrete class và không import implementation trong client** vẫn cần được duy trì bằng review, kiểm thử kiến trúc và thiết kế module.
+Java packages do not form a strong module system on their own: `public` classes on the classpath can still be imported from anywhere allowed by Java rules. Therefore, **avoiding exporting concrete classes and avoiding importing implementations in clients** must still be maintained through reviews, architecture tests, and module design.
 
-## 8. Java 9+ module: tăng kiểm soát API khi cần
+## 8. Java 9+ modules: stronger API control when needed
 
-Nếu dự án dùng **Java Platform Module System (JPMS)**, `module-info.java` có thể khai báo những package được export cho các module khác. Với kiến trúc có module payment riêng, một khai báo **minh họa** có thể là:
+If a project uses the **Java Platform Module System (JPMS)**, `module-info.java` can declare which packages are exported to other modules. In an architecture with a separate payment module, an **illustrative** declaration could look like:
 
 ```java
 module com.example.payment.module {
@@ -520,19 +520,19 @@ module com.example.payment.module {
 }
 ```
 
-Hai package được export vì module khác cần sử dụng interface và facade `PaymentFactories`. Các lớp cụ thể package-private vẫn **không trở thành public** chỉ vì package của chúng được export.
+Both packages are exported because other modules need the interfaces and the `PaymentFactories` facade. Package-private concrete classes still **do not become public** simply because their package is exported.
 
-Với ứng dụng thật, có thể dùng một cơ chế đăng ký provider hoặc một package API khác để giới hạn bề mặt export hơn nữa. Một module không export package implementation sẽ giúp giảm khả năng code module ngoài phụ thuộc tĩnh vào các kiểu `public` trong package ấy. Cần nhớ:
+In real applications, a provider registration mechanism or separate API package can narrow the exported surface even further. A module that does not export its implementation package reduces the chance that external modules statically depend on `public` types inside that package. Keep in mind:
 
-- `exports` điều khiển truy cập tới **public types và thành viên public/protected phù hợp** của package từ module khác; nó không thay đổi package-private thành public.
-- `opens` là cơ chế khác phục vụ reflective access trong JPMS; không nên mở package rộng chỉ để sửa một thiết kế dependency chưa hợp lý.
-- Khi chỉ chạy ví dụ Java 8/classpath ở phần 5, **không cần** `module-info.java`. Đoạn JPMS ở đây là một bước tổ chức nâng cao, không nằm trong bảy tệp cần biên dịch của ví dụ.
+- `exports` controls access to **public types and eligible public/protected members** of a package from other modules; it never makes package-private types public.
+- `opens` is a separate mechanism for reflective access in JPMS; do not open packages broadly just to work around a poor dependency design.
+- When running the Java 8/classpath example in section 5, `module-info.java` is **not needed**. This JPMS section is an advanced organizational step, not one of the seven files to compile for the example.
 
-## 9. Các biến thể về constructor và DI nên cân nhắc
+## 9. Constructor and DI variations to consider
 
-### Constructor injection so với service locator
+### Constructor injection vs. service locator
 
-Thiết kế dễ đọc:
+Readable design:
 
 ```java
 public OrderService(PaymentFactory factory) {
@@ -540,61 +540,61 @@ public OrderService(PaymentFactory factory) {
 }
 ```
 
-So với việc service tự làm:
+Compared with letting the service fetch it itself:
 
 ```java
-// Anti-pattern minh họa: service tự chọn và lấy dependency.
+// Illustrative anti-pattern: the service selects and fetches its dependency.
 // this.factory = GlobalServiceLocator.getPaymentFactory();
 ```
 
-Constructor injection thể hiện rõ service cần gì để hoạt động. Khi kiểm thử, có thể cung cấp một `PaymentFactory` giả hoặc một implementation chỉ dành cho test mà **không sửa mã service**.
+Constructor injection makes explicit what the service requires to work. During testing, you can supply a fake `PaymentFactory` or test-only implementation **without editing the service**.
 
-### Public constructor của concrete factory có luôn sai không?
+### Is a public concrete factory constructor always wrong?
 
-Không. Khi concrete factory là **extension point** cho plugin, module bên ngoài hoặc DI framework cần khởi tạo trực tiếp, constructor `public` có thể hợp lý. Điều quan trọng là **client nghiệp vụ không được phụ thuộc vào lớp ấy một cách không cần thiết**.
+No. When a concrete factory is an **extension point** for plugins, external modules, or a DI framework that needs direct instantiation, a `public` constructor can be reasonable. What matters is that **business clients do not unnecessarily depend on that class**.
 
-Thậm chí một concrete factory `public` có thể có constructor hạn chế và được tạo thông qua provider API phù hợp. Cách tổ chức phải tương thích với cơ chế lắp ghép, framework, JPMS và yêu cầu vận hành thực tế. **Không nên ép mọi lớp thành package-private nếu làm mất khả năng cấu hình được yêu cầu.**
+Even a `public` concrete factory can have restricted constructors and be created through a suitable provider API. The organization must fit the assembly mechanism, framework, JPMS, and operational requirements. **Do not force every class to be package-private if doing so breaks required configurability.**
 
-### Constructor tạo sản phẩm nên nhận cấu hình gì?
+### What configuration should product-creating constructors accept?
 
-Một factory của nhà cung cấp có thể được khởi tạo cùng `accountId`, `region`, `apiEndpoint` hoặc dependency HTTP client. Các cấu hình đó nên được kiểm tra sớm và lưu **bất biến** khi chúng phải nhất quán trong cùng họ. Tránh:
+A provider factory may be initialized with `accountId`, `region`, `apiEndpoint`, or an HTTP client dependency. Such configuration should be validated early and stored **immutably** when consistency across the family is required. Avoid:
 
 ```java
-// Minh họa hướng cần tránh nếu factory đang được nhiều request chia sẻ.
+// Illustrates a pattern to avoid if a factory is shared across requests.
 // sharedFactory.setProvider("ACME");
-// ... request khác ...
+// ... another request ...
 // sharedFactory.setProvider("NOVA");
 ```
 
-Biến cấu hình chung có thể bị đổi giữa lúc tạo `ChargeGateway` và `RefundGateway`, khiến client vô tình nhận hai sản phẩm khác họ. Thay vì dùng mutable singleton factory, hãy **chọn factory bất biến theo scope** hoặc truyền một đối tượng ngữ cảnh bất biến cho từng luồng.
+Shared mutable configuration can be modified between creating `ChargeGateway` and `RefundGateway`, causing a client to receive products from two different families. Instead of a mutable singleton factory, **select an immutable factory per scope** or pass an immutable context object per thread.
 
-## 10. Chặn phụ thuộc sai mà không lẫn trách nhiệm nghiệp vụ
+## 10. Blocking invalid dependencies without mixing business responsibilities
 
-Không nên xem factory là nơi chứa mọi logic liên quan đến nhà cung cấp. Trong ví dụ:
+Do not treat the factory as a dumping ground for all provider-related logic. In this example:
 
-- `PaymentFactories.forProvider(...)`: **chọn concrete factory** theo cấu hình.
-- `AcmePaymentFactory.createChargeGateway()`: **tạo sản phẩm** với cấu hình ACME.
-- `OrderService.placeOrder(...)`: **kiểm tra quy tắc nghiệp vụ**, gọi gateway và lưu kết quả.
-- `OrderService.cancelOrder(...)`: **kiểm tra trạng thái đơn**, gọi gateway hoàn tiền và cập nhật trạng thái.
+- `PaymentFactories.forProvider(...)`: **selects the concrete factory** from configuration.
+- `AcmePaymentFactory.createChargeGateway()`: **creates the product** with ACME configuration.
+- `OrderService.placeOrder(...)`: **checks business rules**, invokes the gateway, and records the result.
+- `OrderService.cancelOrder(...)`: **checks order state**, invokes the refund gateway, and updates state.
 
-Nếu concrete factory bắt đầu xử lý cả giảm giá, trạng thái đơn, retry nghiệp vụ và ghi database, hãy xem lại việc trộn **khởi tạo sản phẩm** với **điều phối use case**.
+If a concrete factory starts handling discounts, order status, business retries, and database writes, re-examine whether **product creation** is being mixed with **use-case orchestration**.
 
-Một dịch vụ khác có thể cần `PaymentFactory` nhưng không cần toàn bộ quy trình đặt hàng. Khi trách nhiệm được tách đúng, factory vẫn tái sử dụng được ở nhiều use case, còn mỗi service chỉ phụ thuộc các hợp đồng mà nó thực sự sử dụng.
+Another service might need `PaymentFactory` without needing the entire order placement flow. When responsibilities are cleanly separated, the factory stays reusable across multiple use cases, while each service depends only on the contracts it actually uses.
 
-## 11. Kiểm thử và kiểm soát kiến trúc
+## 11. Testing and architectural governance
 
-Các access modifier giúp compiler chặn **một số** phụ thuộc không hợp lệ. Để kiểm tra cả **ý định kiến trúc** và **hành vi ngữ nghĩa**, cần kết hợp nhiều loại kiểm thử:
+Access modifiers let the compiler block **some** invalid dependencies. To verify both **architectural intent** and **semantic behavior**, combine several kinds of checks:
 
-| Kiểm thử | Điều cần xác minh | Ví dụ |
+| Check | What to verify | Example |
 | --- | --- | --- |
-| Biên dịch / kiểm tra truy cập | Client không thể trực tiếp import implementation package-private | `AcmeChargeGateway` không truy cập được từ `com.example.order` |
-| Unit test service | Service chỉ điều phối qua abstraction | Inject factory test và theo dõi gọi `charge` / `refund` |
-| Contract test factory | Mỗi factory tạo đủ loại sản phẩm và cùng họ | ACME charge tạo biên lai mà ACME refund chấp nhận |
-| Negative test | Phát hiện trộn sản phẩm không tương thích | NOVA refund từ chối biên lai ACME theo hợp đồng ví dụ |
-| Kiểm thử kiến trúc | Code nghiệp vụ không phụ thuộc package implementation | Quy tắc phụ thuộc trong review hoặc công cụ như ArchUnit |
-| Integration test thật | Adapter cùng nhà cung cấp phối hợp đúng qua API/DB thực | Thu và hoàn tiền trong sandbox với account/môi trường phù hợp |
+| Compilation / access checks | Clients cannot directly import package-private implementations | `AcmeChargeGateway` is inaccessible from `com.example.order` |
+| Service unit tests | Service orchestrates strictly through abstractions | Inject a test factory and observe `charge` / `refund` calls |
+| Factory contract tests | Each factory creates all product types from the same family | ACME charge produces a receipt accepted by ACME refund |
+| Negative tests | Detects mixing incompatible products | NOVA refund rejects an ACME receipt per the example contract |
+| Architecture tests | Business code does not depend on implementation packages | Dependency rules in reviews or tools like ArchUnit |
+| Real integration tests | Same-provider adapters interoperate over real API/DB | Charging and refunding in sandbox with matching account/environment |
 
-Ví dụ một đoạn kiểm tra đơn giản có thể viết trong **bài test riêng** có quyền dùng API:
+Example of a simple check that can live in a **separate test** with access to the API:
 
 ```java
 PaymentFactory acme = PaymentFactories.forProvider("ACME");
@@ -605,69 +605,69 @@ acme.createRefundGateway().refund(receipt);
 PaymentFactory nova = PaymentFactories.forProvider("NOVA");
 try {
     nova.createRefundGateway().refund(receipt);
-    throw new AssertionError("Đã chấp nhận biên lai sai provider");
+    throw new AssertionError("Accepted receipt from wrong provider");
 } catch (IllegalArgumentException expected) {
-    // Phù hợp hợp đồng ví dụ: hai nhà cung cấp không dùng chung biên lai.
+    // Matches the example contract: providers do not share receipts.
 }
 ```
 
-Với hệ thống thật, kiểm tra `providerId` đơn thuần **không chứng minh** các sản phẩm cùng tài khoản merchant, môi trường sandbox/production hoặc quyền truy cập giao dịch. Những ràng buộc ấy cần xuất hiện trong **hợp đồng cấu hình và kiểm thử tích hợp**. Access modifier cũng không thay thế xác thực/phân quyền khi gọi hệ thống bên ngoài.
+In real systems, checking `providerId` alone **does not prove** products share the same merchant account, sandbox/production environment, or transaction permissions. Those constraints belong in **configuration contracts and integration tests**. Access modifiers also never substitute for authentication/authorization when calling external systems.
 
-### Tình huống cần đặc biệt chú ý: thêm provider mới
+### Scenario to watch closely: adding a new provider
 
-Khi bổ sung nhà cung cấp ORBIT, nhóm phát triển có thể:
+When adding provider ORBIT, the development team can:
 
-1. Thêm những implementation `OrbitChargeGateway`, `OrbitRefundGateway` và `OrbitPaymentFactory` vào package implementation hoặc module phù hợp.
-2. Bổ sung cách chọn/đăng ký ORBIT ở điểm lắp ghép.
-3. Chạy cùng một bộ contract test cho ORBIT, kiểm tra tương thích về ngữ nghĩa.
-4. Giữ nguyên `OrderService` nếu hợp đồng `PaymentFactory` và hành vi nghiệp vụ chung không thay đổi.
+1. Add implementations `OrbitChargeGateway`, `OrbitRefundGateway`, and `OrbitPaymentFactory` in the appropriate implementation package or module.
+2. Add selection/registration for ORBIT at the assembly point.
+3. Run the same contract test suite for ORBIT, checking semantic compatibility.
+4. Keep `OrderService` unchanged if the `PaymentFactory` contract and shared business behavior stay unchanged.
 
-Nếu việc thêm ORBIT bắt buộc sửa các câu lệnh import trong `OrderService` để trỏ tới `OrbitChargeGateway`, đó là dấu hiệu **abstraction đang bị vượt qua**.
+If adding ORBIT forces editing imports in `OrderService` to point to `OrbitChargeGateway`, that is a sign **the abstraction is being bypassed**.
 
-## 12. Những lỗi tổ chức Java thường gặp
+## 12. Common Java organization mistakes
 
-### Đặt interface và implementation vào cùng package nghiệp vụ
+### Putting interfaces and implementations in the same business package
 
-Điều này làm lớp nghiệp vụ dễ truy cập implementation package-private, tăng khả năng `new` trực tiếp và trộn họ. Nên tách API và mã điều phối ra package khác khi có ranh giới phụ thuộc rõ.
+This lets business classes see package-private implementations, increasing the chance of direct `new` calls and family mixing. Separate API and orchestration code into different packages when clear dependency boundaries exist.
 
-### Cho mọi class và constructor là `public` để “dễ sử dụng”
+### Making every class and constructor `public` "for convenience"
 
-Điều đó mở rộng bề mặt phụ thuộc. Sau này thay concrete class có thể ảnh hưởng nhiều client đã import nó. Chỉ nên công khai những điểm extension hoặc integration thực sự cần thiết.
+That widens the dependency surface. Later changes to concrete classes can break many clients that imported them. Expose only genuine extension or integration points.
 
-### Chuyển implementation sang subpackage rồi cho rằng vẫn có quyền package-private
+### Moving implementations to a subpackage and assuming package-private still applies
 
-`com.example.payment.internal` **không** được quyền truy cập package-private của `com.example.payment`, và ngược lại. Nếu muốn bảo vệ constructor trong cùng package, các lớp phải **thực sự cùng package**, không phải chỉ có tiền tố giống nhau.
+`com.example.payment.internal` does **not** have package-private access to `com.example.payment`, and vice versa. To guard constructors within a package, classes must be in **the exact same package**, not just share a prefix.
 
-### Public constructor của service tự gọi `new` implementation
+### Having a service's public constructor instantiate implementations via `new`
 
-Một `OrderService()` không tham số tự tạo `AcmePaymentFactory` sẽ khóa service vào ACME. Constructor injection qua `PaymentFactory` giúp cấu hình rõ ràng và dễ kiểm thử hơn.
+A no-arg `OrderService()` that creates `AcmePaymentFactory` locks the service to ACME. Constructor injection of `PaymentFactory` keeps configuration explicit and testing straightforward.
 
-### Dùng mutable singleton factory cho nhiều tenant
+### Using a mutable singleton factory across multiple tenants
 
-Nếu factory bị đổi provider hoặc account khi đang phục vụ request khác, các sản phẩm tạo ở hai thời điểm có thể không cùng ngữ cảnh. Cần scope và dữ liệu cấu hình bất biến.
+If a factory has its provider or account mutated while serving another request, products created at two different moments may belong to different contexts. Use scoped factories and immutable configuration data.
 
-### Giấu quá kỹ khiến việc cấu hình trở nên bất khả thi
+### Over-hiding until configuration becomes impossible
 
-Khi hệ thống cần plugin hoặc module độc lập, một API provider/registration công khai có thể là cần thiết. Package-private là **phương tiện**, không phải mục đích cuối cùng; nên thiết kế đường mở rộng có chủ đích thay vì tạo một hệ thống không thể lắp ghép.
+When a system needs plugins or independent modules, a public provider/registration API may be necessary. Package-private is **a means**, not the end goal; design intentional extension paths rather than building an unwireable system.
 
-## 13. Bài tập thiết kế: hệ thống xuất báo cáo
+## 13. Design exercise: report export system
 
-Một ứng dụng hỗ trợ **Cloud A** và **Cloud B**. Khi xuất báo cáo, nó cần `ReportUploader` và `ShareLinkGenerator` cùng nhà cung cấp. Phần nghiệp vụ `ExportService` phải kiểm tra quyền, tải báo cáo lên, tạo link và ghi nhận kết quả. Các lớp triển khai của cloud **không được là dependency trực tiếp** của `ExportService`.
+An application supports **Cloud A** and **Cloud B**. When exporting a report, it needs a `ReportUploader` and a `ShareLinkGenerator` from the same provider. Business logic `ExportService` must check permissions, upload the report, generate a link, and record the outcome. Cloud implementation classes **must not be direct dependencies** of `ExportService`.
 
-Hãy trả lời:
+Answer the following:
 
-1. Bạn sẽ tổ chức những package nào cho abstract products, abstract factory, implementation và application service?
-2. Interface và facade nào nên `public`? Concrete class nào có thể package-private?
-3. Constructor `ExportService` nên nhận kiểu nào? Nó có nên nhận chuỗi `"CloudA"` rồi tự tạo adapter không?
-4. Nếu concrete factory giữ `accountId` và `region`, làm sao giữ hai sản phẩm được tạo cùng ngữ cảnh?
-5. Nếu thêm Cloud C, phần nào của hệ thống cần sửa và phần nào nên giữ nguyên?
-6. Nếu dự án dùng nhiều module Java 9+, bạn sẽ export package nào và vì sao?
-7. Bài kiểm thử nào chứng minh `ExportService` không tạo implementation trực tiếp và cặp uploader/link generator tương thích?
+1. Which packages would you organize for abstract products, the abstract factory, implementations, and the application service?
+2. Which interfaces and facades should be `public`? Which concrete classes can be package-private?
+3. What type should `ExportService`'s constructor accept? Should it take the string `"CloudA"` and instantiate adapters itself?
+4. If a concrete factory holds `accountId` and `region`, how do you keep both created products in the same context?
+5. If Cloud C is added, which parts of the system change and which should stay untouched?
+6. If the project uses multiple Java 9+ modules, which packages would you export and why?
+7. Which tests prove that `ExportService` never directly instantiates implementations and that the uploader/link generator pair is compatible?
 
-**Gợi ý:** xây `StorageFactory` với `createUploader()` và `createLinkGenerator()`; giữ abstract products trong một package API công khai. Đặt concrete factory và các sản phẩm trong phạm vi implementation được kiểm soát, cung cấp một điểm chọn factory cho composition root. Inject `StorageFactory` vào `ExportService`; lưu ngữ cảnh account/region bất biến, đưa nó vào cả hai adapter và kiểm tra bằng contract/integration tests. Khi thêm Cloud C, bổ sung implementation, đăng ký và kiểm thử; logic điều phối không phải biết tên lớp cụ thể.
+**Hint:** build `StorageFactory` with `createUploader()` and `createLinkGenerator()`; keep abstract products in a public API package. Place concrete factories and products inside a controlled implementation scope, providing a factory selector for the composition root. Inject `StorageFactory` into `ExportService`; store `accountId`/`region` context immutably, pass it to both adapters, and verify with contract/integration tests. When adding Cloud C, add implementations, registration, and tests; orchestration logic never needs to know concrete class names.
 
-## Tổng kết
+## Summary
 
-Trong Java, Abstract Factory đạt hiệu quả tốt khi **kiến trúc package, access modifier và constructor cùng thể hiện một hướng phụ thuộc rõ ràng**. Client sử dụng interface sản phẩm và interface factory; implementation có phạm vi truy cập hẹp; một điểm lắp ghép công khai chọn họ; service nhận factory qua constructor injection thay vì tự tạo lớp cụ thể.
+In Java, Abstract Factory works best when **package structure, access modifiers, and constructors all reinforce one clear dependency direction**. Clients use product interfaces and the factory interface; implementations have narrow visibility; one public assembly entry point selects the family; and services receive the factory via constructor injection instead of instantiating concrete classes directly.
 
-Package-private và constructor hạn chế giúp compiler chặn một phần phụ thuộc sai, nhưng **không tự chứng minh tương thích ngữ nghĩa, không thay thế kiểm thử và không phải cơ chế bảo mật**. Quyết định cuối cùng là giữ API nhỏ, quyền khởi tạo có chủ đích, ngữ cảnh họ nhất quán và các quy tắc dependency đủ rõ để đội phát triển bảo trì khi thêm nhà cung cấp hoặc thay đổi cấu trúc hệ thống.
+Package-private visibility and restricted constructors let the compiler block part of invalid dependencies, yet they **do not automatically prove semantic compatibility, do not replace testing, and are not security mechanisms**. The overarching goal is keeping APIs small, instantiation intentional, family contexts consistent, and dependency rules clear enough for teams to maintain as providers are added or structures evolve.

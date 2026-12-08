@@ -1,305 +1,305 @@
-# Big Ball of Mud: nhận diện vùng thiếu ranh giới và hướng cô lập
+# Big Ball of Mud: Identifying Boundaryless Areas and Isolation Strategies
 
-## Vì sao cần nhận diện Big Ball of Mud khi lập bản đồ ngữ cảnh?
+## Why Identify Big Ball of Mud When Building a Context Map?
 
-Trong một hệ thống phát triển qua nhiều năm, các chức năng mới thường được thêm vào để đáp ứng nhu cầu trước mắt. Khi thiếu ranh giới rõ ràng, mã nguồn, dữ liệu và quy tắc nghiệp vụ dần phụ thuộc chéo. Một thay đổi nhỏ có thể lan sang nhiều phần, cùng một khái niệm được hiểu theo nhiều cách, và không ai chắc chắn thành phần nào thực sự sở hữu một quyết định nghiệp vụ. Đây là tình trạng thường được gọi là **Big Ball of Mud**.
+In a system evolving over many years, new features are frequently added to satisfy immediate demands. Without clear boundaries, source code, data, and business rules gradually become cross-coupled. A small change can ripple across many parts, a single concept gets interpreted in multiple ways, and nobody is certain which component truly owns a business decision. This condition is commonly called a **Big Ball of Mud**.
 
-Trong Domain-Driven Design (DDD), bản đồ ngữ cảnh (Context Map) giúp mô tả các bounded context và quan hệ giữa chúng. Nhưng khi khảo sát một hệ thống cũ, nhóm có thể chưa tìm thấy những ranh giới đủ rõ để gọi là bounded context. Khi đó, việc ghi nhận một vùng Big Ball of Mud trên bản đồ là cách trung thực để thể hiện phần chưa có mô hình nhất quán, các phụ thuộc đan xen và nhu cầu cần khảo sát hoặc cô lập dần.
+In Domain-Driven Design (DDD), a Context Map describes bounded contexts and the relationships between them. Yet when surveying a legacy system, teams may not yet find boundaries clear enough to call bounded contexts. In that case, marking a Big Ball of Mud area on the map is an honest way to represent parts lacking a consistent model, entangled dependencies, and the need for further investigation or gradual isolation.
 
-Big Ball of Mud không chỉ là vấn đề mã nguồn khó đọc. Nó có thể phản ánh việc nhiều mô hình nghiệp vụ bị trộn lẫn, quyền sở hữu dữ liệu không rõ, các nhóm dùng thuật ngữ khác nhau hoặc quy trình thay đổi không có chủ sở hữu. Vì vậy, hướng xử lý cần kết hợp hiểu nghiệp vụ, xác định ranh giới và cải thiện kiến trúc theo từng bước.
+Big Ball of Mud is not just messy code. It can reflect multiple business models mixed together, unclear data ownership, teams using differing terminology, or unowned change workflows. Therefore, remediation must combine understanding the business domain, establishing boundaries, and improving architecture step by step.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích Big Ball of Mud và phân biệt nó với một ứng dụng nguyên khối có cấu trúc tốt.
-- Nhận diện dấu hiệu thiếu ranh giới ở mã nguồn, dữ liệu, ngôn ngữ nghiệp vụ và quy trình thay đổi.
-- Biểu diễn vùng chưa rõ ranh giới trên Context Map với giả định và mức độ tin cậy minh bạch.
-- Tìm các điểm tiếp giáp phù hợp để cô lập từng phần mà không cần viết lại toàn bộ hệ thống.
-- Chọn cách bảo vệ mô hình mới bằng hợp đồng tích hợp, Published Language hoặc Anti-Corruption Layer.
+- Explain Big Ball of Mud and distinguish it from a well-structured monolithic application.
+- Recognize signs of missing boundaries across source code, data, domain language, and change workflows.
+- Represent unclear-boundary areas on a Context Map with transparent assumptions and confidence levels.
+- Find suitable seams to isolate portions incrementally without rewriting the entire system.
+- Choose ways to protect new models via integration contracts, Published Language, or Anti-Corruption Layer.
 
-## Big Ball of Mud là gì?
+## What Is Big Ball of Mud?
 
-Thuật ngữ **Big Ball of Mud** mô tả một hệ thống phần mềm có cấu trúc lộn xộn, khó nhận ra kiến trúc và ranh giới trách nhiệm. Các thành phần phụ thuộc lẫn nhau theo cách thiếu kiểm soát; logic nghiệp vụ có thể nằm rải rác trong giao diện, dịch vụ, truy vấn dữ liệu, thủ tục lưu trữ hoặc các tiến trình nền. Hệ thống vẫn có thể chạy và tạo ra giá trị, nhưng chi phí hiểu, thay đổi và kiểm soát rủi ro ngày càng cao.
+The term **Big Ball of Mud** describes a software system with a tangled structure where architecture and responsibility boundaries are hard to discern. Components depend on one another uncontrollably; business logic may lie scattered across UI, services, database queries, stored procedures, or background jobs. The system may still run and deliver value, yet the cost of understanding, changing, and controlling risk continually rises.
 
-Một Big Ball of Mud thường hình thành dần qua những quyết định riêng lẻ có vẻ hợp lý tại thời điểm thực hiện: thêm một nhánh điều kiện để xử lý khách hàng đặc biệt, dùng chung một bảng để tránh đồng bộ dữ liệu, gọi trực tiếp một hàm nội bộ để kịp tiến độ, hoặc sao chép quy tắc từ một màn hình sang một tiến trình khác. Khi những đường nối này tăng lên mà không có ranh giới và quyền sở hữu, hệ thống trở nên khó thay đổi một cách an toàn.
+A Big Ball of Mud usually forms gradually through isolated decisions that seemed sensible at the time: adding an `if` branch for a special customer, sharing a table to avoid syncing data, directly calling an internal function to hit a deadline, or copying rules from one screen to a background job. As these shortcuts accumulate without boundaries and ownership, the system becomes hard to change safely.
 
-**Big Ball of Mud là một mô tả về tình trạng cấu trúc**, không phải tên của một công nghệ, một kiểu triển khai hay một cấp độ trưởng thành chính thức. Một ứng dụng nguyên khối (monolith) có thể có module rõ ràng, phụ thuộc một chiều và mô hình miền nhất quán. Ngược lại, một hệ thống gồm nhiều microservice vẫn có thể là Big Ball of Mud nếu các dịch vụ phụ thuộc vòng, dùng chung cơ sở dữ liệu, chia sẻ mô hình không thống nhất và cần triển khai đồng thời.
+**Big Ball of Mud describes a structural condition**, not the name of a technology, deployment style, or formal maturity stage. A monolithic application can feature clean modules, unidirectional dependencies, and a consistent domain model. Conversely, a system of many microservices can still be a Big Ball of Mud if services have circular dependencies, share databases, share inconsistent models, and require synchronized deployments.
 
-### Những dấu hiệu thường gặp
+### Common Warning Signs
 
-| Nhóm dấu hiệu | Biểu hiện | Rủi ro đối với nghiệp vụ và thay đổi |
+| Sign Category | Manifestation | Risk to Business and Change |
 |---|---|---|
-| Phụ thuộc mã nguồn | Module gọi trực tiếp lẫn nhau, vòng phụ thuộc, lớp tiện ích chứa nhiều quy tắc không liên quan | Thay đổi ở một vùng gây lỗi ngoài dự kiến |
-| Quy tắc nghiệp vụ | Cùng một chính sách được cài đặt ở nhiều nơi; quy tắc quan trọng nằm trong câu lệnh điều kiện rải rác | Kết quả xử lý không nhất quán giữa các kênh |
-| Ngôn ngữ miền | Một từ như “khách hàng”, “đơn hàng” hoặc “trạng thái” có nhiều ý nghĩa nhưng dùng chung cấu trúc | Mô hình bị nhập nhằng, nhóm hiểu khác nhau |
-| Dữ liệu | Nhiều thành phần cùng sửa một bảng; không rõ ai sở hữu dữ liệu; khóa ngoại xuyên qua các vùng | Khó thay đổi schema, khó xác định nguồn dữ liệu đáng tin cậy |
-| Tích hợp | Gọi trực tiếp cơ sở dữ liệu hoặc hàm nội bộ của vùng khác; hợp đồng không ổn định | Các thành phần bị khóa chặt vào cách triển khai của nhau |
-| Tổ chức | Nhiều nhóm cùng sửa một vùng; không rõ ai quyết định quy tắc | Thay đổi chậm, xung đột và trách nhiệm bị phân tán |
-| Vận hành | Triển khai một chức năng buộc phát hành nhiều phần không liên quan; lỗi khó khoanh vùng | Rủi ro phát hành và chi phí phục hồi tăng |
+| Code dependencies | Modules call each other directly, dependency cycles, utility classes holding unrelated rules | Changes in one area cause unexpected failures elsewhere |
+| Business rules | Same policy implemented in multiple places; critical rules scattered across conditional statements | Processing results vary inconsistently across channels |
+| Domain language | Terms like "customer", "order", or "status" carry multiple meanings while sharing one structure | Ambiguous model, teams interpret things differently |
+| Data | Multiple components modify one table; unclear data ownership; foreign keys crossing areas | Hard to change schemas, hard to determine authoritative data source |
+| Integration | Direct calls to another area's database or internal functions; unstable contracts | Components locked tightly to each other's implementation details |
+| Organization | Multiple teams edit the same area; unclear who decides rules | Slow changes, conflicts, and diffused accountability |
+| Operations | Deploying one feature forces releasing unrelated parts; errors hard to isolate | Rising release risk and recovery costs |
 
-Không nên kết luận Big Ball of Mud chỉ từ một dấu hiệu. Một module lớn chưa chắc đã mất ranh giới; một bảng được dùng chung có thể là lựa chọn có chủ đích; một lần triển khai đồng bộ có thể do yêu cầu vận hành. Cần xem xét nhiều bằng chứng và hỏi vì sao cấu trúc đó tồn tại.
+Do not conclude Big Ball of Mud from a single sign alone. A large module has not necessarily lost its boundaries; a shared table may be an intentional choice; a synchronized deployment may stem from operational requirements. Weigh multiple pieces of evidence and ask why that structure exists.
 
-### Phân biệt triệu chứng với nguyên nhân
+### Distinguishing Symptoms from Root Causes
 
-Một số triệu chứng kỹ thuật có thể bắt nguồn từ vấn đề nghiệp vụ hoặc tổ chức:
+Several technical symptoms stem from business or organizational issues:
 
-- Một bảng `customer` được nhiều nhóm cập nhật có thể cho thấy chưa thống nhất ai chịu trách nhiệm về thông tin định danh, thông tin liên hệ, hồ sơ tín dụng hoặc quan hệ khách hàng.
-- Một lớp `OrderService` khổng lồ có thể đang chứa nhiều quy trình khác nhau như bán hàng, thanh toán, giao hàng, hoàn tiền và chăm sóc sau bán.
-- Một API trả về hàng trăm trường có thể phản ánh việc một mô hình dữ liệu nội bộ đang bị dùng làm hợp đồng chung cho nhiều nhu cầu.
-- Một thay đổi phải phát hành đồng thời nhiều ứng dụng có thể cho thấy hợp đồng giữa chúng chưa ổn định hoặc quyền sở hữu chưa rõ.
+- A `customer` table updated by multiple teams may indicate no agreement on who owns identity info, contact info, credit profiles, or customer relationships.
+- A massive `OrderService` class may contain multiple distinct workflows like sales, payment, shipping, refunds, and after-sales support.
+- An API returning hundreds of fields may reflect an internal data model serving as a catch-all contract for many needs.
+- A change forcing simultaneous releases across multiple applications may indicate unstable contracts or unclear ownership.
 
-Mục tiêu khám phá không phải là gắn nhãn một nhóm hay một đoạn mã là “xấu”. Mục tiêu là hiểu phần nào đang trộn lẫn những trách nhiệm khác nhau, phụ thuộc nào khiến việc thay đổi khó khăn và ai có thể xác nhận quy tắc nghiệp vụ liên quan.
+The goal of discovery is not labeling a team or codebase as "bad". The goal is understanding where distinct responsibilities are tangled, which dependencies hinder change, and who can verify related business rules.
 
-## Big Ball of Mud trên Context Map
+## Big Ball of Mud on a Context Map
 
-Context Map thường mô tả các bounded context và quan hệ giữa chúng, ví dụ Customer-Supplier, Conformist, Shared Kernel, Anti-Corruption Layer, Open Host Service hoặc Published Language. Một vùng Big Ball of Mud cho biết nhóm chưa thể mô tả phần hệ thống đó bằng các bounded context có ranh giới và mô hình rõ ràng.
+A Context Map typically depicts bounded contexts and their relationships—such as Customer-Supplier, Conformist, Shared Kernel, Anti-Corruption Layer, Open Host Service, or Published Language. A Big Ball of Mud region indicates the team cannot yet describe that system portion using bounded contexts with clear boundaries and models.
 
-Vì vậy, **Big Ball of Mud không đồng nghĩa với một bounded context đã được xác định tốt**. Có thể đánh dấu một vùng nghi vấn trên bản đồ hiện trạng (as-is), ghi lại các hệ thống hoặc nhóm liên quan, các luồng dữ liệu đã biết và những điểm chưa rõ. Sau khi khảo sát, vùng đó có thể được tách thành nhiều bounded context, được tổ chức lại thành một context có ranh giới rõ, hoặc vẫn được giữ nguyên trong một giai đoạn nếu chi phí thay đổi quá lớn.
+Thus, **Big Ball of Mud is not synonymous with a well-defined bounded context**. Teams can mark a suspect region on an as-is map, noting involved systems or teams, known data flows, and unclear areas. After exploration, that region may be split into multiple bounded contexts, reorganized into one context with clear boundaries, or left intact temporarily if change costs are too high.
 
-Không có một ký hiệu đồ họa duy nhất bắt buộc cho Big Ball of Mud trong mọi cách biểu diễn Context Map. Nhóm nên chọn một quy ước dễ hiểu, chẳng hạn vùng nền gạch chéo hoặc khung nét đứt có nhãn `Big Ball of Mud`, và ghi chú rõ đây là ranh giới tạm thời. Điều quan trọng là người đọc không nhầm vùng nghi vấn với một bounded context đã được xác nhận.
+There is no single mandatory graphic symbol for Big Ball of Mud across all Context Map notations. Teams should pick a clear convention, such as a hatched area or dashed box labeled `Big Ball of Mud`, and explicitly note it as a provisional boundary. What matters is ensuring readers do not mistake the suspect region for a confirmed bounded context.
 
-Ví dụ sơ đồ hiện trạng dưới đây chỉ minh họa cách ghi nhận vùng chưa rõ ranh giới:
+The as-is diagram below merely illustrates how to document an unclear-boundary area:
 
 ```mermaid
 flowchart LR
-    Customer[Khách hàng]
-    Channel[Kênh bán hàng]
-    Mud["Big Ball of Mud<br/>Hệ thống nghiệp vụ cũ<br/>Bán hàng · Thanh toán · Kho · Hoàn tiền"]
-    Carrier[Đơn vị vận chuyển]
-    Finance[Hệ thống kế toán]
+    Customer[Customer]
+    Channel[Sales Channel]
+    Mud["Big Ball of Mud<br/>Legacy business system<br/>Sales · Payment · Inventory · Refunds"]
+    Carrier[Shipping Carrier]
+    Finance[Accounting System]
     Customer --> Channel
     Channel --> Mud
     Mud --> Carrier
     Mud --> Finance
 ```
 
-Sơ đồ này chưa khẳng định bên trong `Mud` có bao nhiêu bounded context. Nó ghi lại những kết nối quan sát được và đặt câu hỏi cần khảo sát: ai sở hữu trạng thái đơn hàng, ai quyết định giá, ai chịu trách nhiệm ghi nhận thanh toán, ai quản lý tồn kho và ai quyết định hoàn tiền?
+This diagram does not assert how many bounded contexts sit inside `Mud`. It records observed connections and raises discovery questions: who owns order status, who decides pricing, who records payments, who manages stock, and who approves refunds?
 
-### Những gì cần ghi chú khi đánh dấu vùng Big Ball of Mud
+### What to Annotate When Marking a Big Ball of Mud Area
 
-Để bản đồ có ích cho quyết định tiếp theo, hãy ghi tối thiểu:
+To make the map useful for next decisions, record at minimum:
 
-- **Phạm vi quan sát:** ứng dụng, module, cơ sở dữ liệu, quy trình hoặc nhóm nào đang nằm trong vùng nghi vấn.
-- **Chức năng nghiệp vụ đã biết:** các năng lực hoặc quy trình được phục vụ, kèm thuật ngữ đang được sử dụng.
-- **Các điểm tiếp giáp:** người dùng, hệ thống bên ngoài, API, tệp trao đổi, hàng đợi, bảng dữ liệu hoặc quy trình thủ công kết nối với vùng đó.
-- **Phụ thuộc quan trọng:** thành phần nào gọi hoặc sửa dữ liệu của thành phần nào; điều gì buộc các phần phải phát hành cùng nhau.
-- **Chủ sở hữu và chuyên gia:** nhóm vận hành, người quyết định chính sách và người có thể xác nhận cách xử lý thực tế.
-- **Mức độ chắc chắn:** điều đã quan sát, điều do người khác mô tả và giả thuyết cần kiểm chứng.
-- **Rủi ro thay đổi:** phần nào thường xuyên thay đổi, phần nào dễ gây sự cố hoặc có tác động kinh doanh lớn.
+- **Observed scope:** which apps, modules, databases, workflows, or teams sit inside the suspect region.
+- **Known business functions:** capabilities or workflows served, along with terms currently used.
+- **Contact points:** users, external systems, APIs, exchange files, queues, tables, or manual processes connecting to that region.
+- **Key dependencies:** which component calls or alters whose data; what forces parts to release together.
+- **Owners and experts:** operations teams, policy makers, and people who can verify real processing behavior.
+- **Confidence level:** what has been observed, what others described, and hypotheses requiring verification.
+- **Change risk:** which parts change frequently, break easily, or carry heavy business impact.
 
-Không nên tự vẽ ranh giới cứng chỉ dựa trên tên thư mục, tên bảng hoặc cấu trúc triển khai. Ranh giới bounded context phải được xác nhận bằng mô hình và ngôn ngữ nghiệp vụ nhất quán.
+Avoid drawing rigid boundaries based solely on folder names, table names, or deployment layouts. Bounded context boundaries must be validated through consistent business models and language.
 
-## Quy trình nhận diện vùng thiếu ranh giới
+## Process for Identifying Boundaryless Areas
 
-### Bước 1: Bắt đầu từ một luồng nghiệp vụ có thật
+### Step 1: Start from a Real Business Flow
 
-Chọn một luồng đầu-cuối có giá trị đối với doanh nghiệp, ví dụ từ lúc khách đặt hàng đến khi đơn được giao hoặc hủy. Hỏi những vai trò nào tham gia, quyết định nào được đưa ra, trạng thái nào thay đổi và thông tin được chuyển qua đâu.
+Pick an end-to-end flow valuable to the business, such as from customer order placement through delivery or cancellation. Ask which roles participate, what decisions are made, which statuses change, and where info passes.
 
-Không bắt đầu bằng việc phân loại toàn bộ repository hoặc vẽ sơ đồ tất cả ứng dụng. Một luồng có thật giúp nhóm tập trung vào nơi phụ thuộc đang ảnh hưởng đến kết quả kinh doanh.
+Do not start by cataloging entire repositories or diagramming every application. A real flow focuses the team on where dependencies impact business outcomes.
 
-### Bước 2: Ghi nhận thuật ngữ và quy tắc ở từng nơi
+### Step 2: Record Terminology and Rules at Each Point
 
-Với mỗi bộ phận hoặc hệ thống tham gia, ghi lại cách họ định nghĩa các khái niệm như khách hàng, đơn hàng, sản phẩm, thanh toán và hoàn tiền. Hỏi cùng một từ có mang cùng ý nghĩa, vòng đời và quy tắc ở các nơi hay không.
+For each participating department or system, record how they define concepts like customer, order, product, payment, and refund. Ask whether the same word carries identical meaning, lifecycle, and rules across places.
 
-Ví dụ, “khách hàng” trong bán hàng có thể là người đặt mua; trong kế toán có thể là pháp nhân chịu trách nhiệm thanh toán; trong vận chuyển có thể là người nhận kiện hàng. Việc dùng chung tên không chứng minh ba mô hình này giống nhau.
+For example, "customer" in sales may be the buyer; in accounting, the legal entity liable for payment; in shipping, the parcel recipient. Sharing a word does not prove these three models are identical.
 
-### Bước 3: Lần theo quyền sở hữu dữ liệu và quyết định
+### Step 3: Trace Data and Decision Ownership
 
-Với mỗi dữ liệu quan trọng, xác định ai có quyền tạo, sửa, xác nhận và thay đổi trạng thái. Tìm nguồn dữ liệu được xem là đáng tin cậy cho từng quyết định. Nếu nhiều thành phần cùng ghi một dữ liệu, hỏi quy tắc giải quyết xung đột là gì.
+For each critical piece of data, identify who has authority to create, modify, confirm, and change state. Find the authoritative data source for each decision. If multiple components write the same data, ask what conflict-resolution rules apply.
 
-Quyền sở hữu không chỉ là quyền ghi vào một bảng. Nó bao gồm trách nhiệm giải thích ý nghĩa dữ liệu, bảo vệ bất biến và quyết định khi quy tắc thay đổi.
+Ownership is more than table write permissions. It includes accountability for explaining data meaning, protecting invariants, and deciding when rules change.
 
-### Bước 4: Theo dõi phụ thuộc và tác động thay đổi
+### Step 4: Track Dependencies and Change Impact
 
-Quan sát luồng gọi, truy vấn, sự kiện, tệp trao đổi và các bước triển khai. Chọn một thay đổi gần đây, lần theo những thành phần phải sửa hoặc phát hành cùng nhau. Hỏi điều gì khiến thay đổi lan rộng: dùng chung mô hình, truy cập dữ liệu trực tiếp, hợp đồng chưa ổn định hay quy tắc bị sao chép?
+Observe call flows, queries, events, exchange files, and deployment steps. Pick a recent change and trace which components had to be edited or released together. Ask what caused the change to spread: shared models, direct data access, unstable contracts, or duplicated rules?
 
-Các chỉ số như số thành phần bị ảnh hưởng, tần suất phát hành phối hợp, số lỗi hồi quy và thời gian khoanh vùng sự cố có thể giúp đánh giá mức độ liên kết. Chúng là bằng chứng hỗ trợ, không tự động xác định ranh giới miền.
+Metrics such as affected component count, coordinated release frequency, regression count, and incident isolation time help evaluate coupling. They serve as supporting evidence, not automatic determinants of domain boundaries.
 
-### Bước 5: Phân biệt vùng có mô hình rõ với vùng chưa rõ
+### Step 5: Separate Areas with Clear Models from Unclear Ones
 
-Tìm nơi có ngôn ngữ, quy tắc, trách nhiệm và vòng đời nhất quán. Đó có thể là ứng viên bounded context. Phần còn lại có nhiều mô hình chồng lấn, phụ thuộc không kiểm soát hoặc chưa có chủ sở hữu rõ ràng có thể được đánh dấu là vùng Big Ball of Mud tạm thời.
+Look for places with consistent language, rules, responsibilities, and lifecycles. Those are bounded context candidates. Remaining portions with overlapping models, uncontrolled dependencies, or unclear ownership can be marked as provisional Big Ball of Mud regions.
 
-Nếu một vùng có cấu trúc kỹ thuật chưa tốt nhưng nghiệp vụ và mô hình vẫn nhất quán, hãy ghi nhận vấn đề kiến trúc cụ thể thay vì mặc định toàn vùng là Big Ball of Mud. Ngược lại, một vùng có nhiều ứng dụng tách biệt vẫn có thể thiếu ranh giới miền.
+If an area has poor technical structure yet consistent business logic and model, document the specific architectural issue instead of labeling the whole area a Big Ball of Mud by default. Conversely, an area with many separate apps can still lack domain boundaries.
 
-### Bước 6: Xác nhận với chuyên gia và nhóm vận hành
+### Step 6: Validate with Experts and Operations Teams
 
-Đọc lại bản đồ với những người hiểu công việc thực tế. Xác nhận thuật ngữ, quyền quyết định, ngoại lệ và điểm bàn giao. Ghi rõ bất đồng thay vì ép thành một câu trả lời duy nhất. Những bất đồng về ý nghĩa thường là tín hiệu quan trọng để khám phá bounded context.
+Review the map with people who understand daily operations. Confirm terms, decision rights, exceptions, and handoff points. Record disagreements instead of forcing one unanimous answer. Disagreements over meaning are often vital signals for discovering bounded contexts.
 
-### Bước 7: Chọn một điểm cô lập có giá trị
+### Step 7: Pick a High-Value Isolation Point
 
-Ưu tiên một vùng có ranh giới nghiệp vụ tương đối rõ, phụ thuộc có thể kiểm soát và giá trị cải thiện đo được. Tránh chọn điểm tách chỉ vì một module có ít dòng mã. Hãy cân nhắc rủi ro vận hành, mức độ quan trọng, tần suất thay đổi và khả năng sở hữu của nhóm.
+Prioritize an area with relatively clear business boundaries, manageable dependencies, and measurable improvement value. Avoid choosing a split point merely because a module has few lines of code. Weigh operational risk, criticality, change frequency, and team ownership capacity.
 
-## Ví dụ: Hệ thống thương mại điện tử phát triển lâu năm
+## Example: Long-Lived E-Commerce System
 
-Giả sử một doanh nghiệp có một ứng dụng cũ phục vụ nhiều năm. Theo thời gian, ứng dụng bổ sung bán hàng, khuyến mãi, thanh toán, kho, giao hàng và hoàn tiền. Một số kênh bán hàng cập nhật trực tiếp cùng bảng đơn hàng; quy tắc tính giá xuất hiện trong cả màn hình bán hàng và tiến trình xử lý đơn; bộ phận kho tự sửa trạng thái đơn khi thiếu hàng; kế toán đọc dữ liệu đơn hàng để suy ra khoản phải thu.
+Suppose a business has a legacy application running for years. Over time, the app added sales, promotions, payments, inventory, shipping, and refunds. Several sales channels directly update the same orders table; pricing rules appear in both sales screens and order-processing jobs; warehouse staff manually edit order statuses when stock runs short; accounting reads order data to infer receivables.
 
-### Dấu hiệu được quan sát
+### Observed Signs
 
-| Quan sát | Câu hỏi khám phá |
+| Observation | Discovery Question |
 |---|---|
-| Bảng đơn hàng chứa thông tin giá, thanh toán, kho và giao hàng | Những thông tin này có cùng chủ sở hữu và vòng đời không? |
-| Nhiều thành phần cập nhật trạng thái đơn | Ai có quyền quyết định trạng thái và điều kiện chuyển trạng thái? |
-| Quy tắc khuyến mãi được sao chép ở nhiều nơi | Ai sở hữu chính sách giá và cách các kênh áp dụng chính sách? |
-| Hoàn tiền được xử lý bằng cách sửa trực tiếp dữ liệu thanh toán | Ai chịu trách nhiệm về giao dịch tài chính và lịch sử điều chỉnh? |
-| Một thay đổi về đơn hàng buộc phát hành cả kho và kế toán | Các bên phụ thuộc vào hợp đồng nào và có thể thay đổi độc lập đến đâu? |
+| Order table holds pricing, payment, stock, and shipping info | Do these pieces share the same owner and lifecycle? |
+| Multiple components update order status | Who holds authority to decide status and transition rules? |
+| Promotion rules duplicated in multiple places | Who owns pricing policy and how channels apply it? |
+| Refunds processed by directly editing payment data | Who is accountable for financial transactions and adjustment history? |
+| An order change forces releasing both warehouse and accounting | Which contracts do parties depend on and how independently can they change? |
 
-Nhóm chưa nên kết luận ngay rằng cần tạo năm microservice. Trước tiên, hãy xác minh các năng lực và mô hình: quản lý đơn hàng, định giá/khuyến mãi, thanh toán, quản lý tồn kho, thực hiện giao hàng và kế toán. Chúng là ứng viên để khảo sát; không mặc định mỗi năng lực phải tương ứng với một bounded context hoặc một dịch vụ triển khai riêng.
+The team should not immediately conclude five microservices are needed. First, verify capabilities and models: order management, pricing/promotions, payments, inventory management, fulfillment, and accounting. These are exploration candidates; do not assume each capability must map one-to-one to a bounded context or separate deployed service.
 
-### Từ bản đồ hiện trạng đến hướng cô lập
+### From As-Is Map to Isolation Direction
 
-Sau workshop, nhóm có thể nhận thấy một số ranh giới nghiệp vụ tương đối rõ:
+After workshops, the team may identify relatively clear business boundaries:
 
-- **Order Management:** chịu trách nhiệm về vòng đời đơn hàng và các quyết định chấp nhận, xác nhận hoặc hủy đơn.
-- **Pricing:** chịu trách nhiệm xác định giá áp dụng và điều kiện khuyến mãi.
-- **Payment:** chịu trách nhiệm về yêu cầu thanh toán, kết quả giao dịch và hoàn tiền.
-- **Inventory:** chịu trách nhiệm về lượng hàng có thể đáp ứng và việc giữ hoặc giải phóng hàng.
-- **Fulfillment:** chịu trách nhiệm chuẩn bị và bàn giao hàng để giao.
+- **Order Management:** responsible for order lifecycle and decisions to accept, confirm, or cancel orders.
+- **Pricing:** responsible for determining applied prices and promotion conditions.
+- **Payment:** responsible for payment requests, transaction outcomes, and refunds.
+- **Inventory:** responsible for fulfillable stock quantities and reserving or releasing stock.
+- **Fulfillment:** responsible for preparing and handing over goods for delivery.
 
-Đây là mô hình mục tiêu giả định để minh họa. Doanh nghiệp cần xác nhận các ranh giới này bằng ngôn ngữ, quy tắc và quyền sở hữu thực tế. Chẳng hạn, có nơi xem giữ hàng là trách nhiệm của Order Management, nơi khác lại thuộc Inventory. Quyết định phải xuất phát từ nghiệp vụ và khả năng vận hành.
+This is a hypothetical target model for illustration. The business must validate these boundaries using actual language, rules, and ownership. For example, some organizations place stock reservation in Order Management, others in Inventory. Decisions must arise from business operations and operational capability.
 
-Một sơ đồ mục tiêu có thể được biểu diễn như sau:
+A target diagram could be represented as follows:
 
 ```mermaid
 flowchart LR
-    Channel[Kênh bán hàng]
+    Channel[Sales Channel]
     Order[Order Management]
     Pricing[Pricing]
     Payment[Payment]
     Inventory[Inventory]
     Fulfillment[Fulfillment]
     Accounting[Accounting]
-    Channel -->|Yêu cầu đặt hàng| Order
-    Order -->|Yêu cầu báo giá| Pricing
-    Order -->|Yêu cầu thanh toán| Payment
-    Order -->|Yêu cầu giữ hàng| Inventory
-    Order -->|Đơn đã xác nhận| Fulfillment
-    Payment -->|Kết quả giao dịch| Order
-    Inventory -->|Kết quả giữ hàng| Order
-    Payment -->|Thông tin đối soát| Accounting
+    Channel -->|Order request| Order
+    Order -->|Quote request| Pricing
+    Order -->|Payment request| Payment
+    Order -->|Reservation request| Inventory
+    Order -->|Confirmed order| Fulfillment
+    Payment -->|Transaction outcome| Order
+    Inventory -->|Reservation outcome| Order
+    Payment -->|Reconciliation info| Accounting
 ```
 
-Sơ đồ cho thấy các trách nhiệm và điểm trao đổi dự kiến. Nó chưa quy định giao thức đồng bộ hay bất đồng bộ, cũng chưa chứng minh rằng mọi context cần một tiến trình riêng. Hợp đồng, dữ liệu và quan hệ tích hợp cần được thiết kế sau khi các bên xác nhận mô hình.
+The diagram shows expected responsibilities and exchange points. It does not prescribe synchronous or asynchronous protocols, nor prove every context needs a separate process. Contracts, data, and integration relationships must be designed after parties validate models.
 
-## Hướng cô lập Big Ball of Mud theo từng bước
+## Step-by-Step Strategy for Isolating a Big Ball of Mud
 
-Mục tiêu thực tế thường là giảm phạm vi ảnh hưởng của thay đổi, làm rõ quyền sở hữu và tạo ranh giới có thể bảo vệ. Không nên mặc định phải viết lại toàn bộ hệ thống. Một cuộc viết lại lớn có thể kéo dài nhiều năm, trong khi nghiệp vụ vẫn phải tiếp tục vận hành và các quy tắc cũ có thể chưa được hiểu đầy đủ.
+The practical goal is usually shrinking change blast radius, clarifying ownership, and creating defensible boundaries. Do not default to rewriting the entire system. A big rewrite can drag on for years while business must continue running and legacy rules may remain poorly understood.
 
-### 1. Tạo bản đồ hiện trạng và chọn lát cắt
+### 1. Build an As-Is Map and Choose a Slice
 
-Ghi lại các luồng nghiệp vụ, phụ thuộc, nguồn dữ liệu và nhóm sở hữu. Chọn một lát cắt theo năng lực nghiệp vụ hoặc một hành vi đầu-cuối có thể quan sát được. Lát cắt nên có đầu vào, kết quả và tiêu chí hoàn thành rõ ràng.
+Document business flows, dependencies, data sources, and owning teams. Pick a slice around a business capability or observable end-to-end behavior. The slice should have clear inputs, outputs, and completion criteria.
 
-Một điểm bắt đầu tốt thường có các đặc điểm:
+A good starting point usually has these traits:
 
-- Có nhu cầu thay đổi hoặc rủi ro đang gây ảnh hưởng rõ.
-- Có chuyên gia nghiệp vụ và nhóm chịu trách nhiệm xác nhận quy tắc.
-- Có thể xác định dữ liệu đầu vào, kết quả và các ngoại lệ chính.
-- Có một điểm tiếp giáp kỹ thuật để chuyển hướng lưu lượng hoặc trao đổi dữ liệu.
-- Phạm vi đủ nhỏ để kiểm soát nhưng đủ có ý nghĩa để chứng minh lợi ích.
+- Clear change pressure or risk currently causing pain.
+- Domain experts and an owning team available to confirm rules.
+- Identifiable input data, outcomes, and main exceptions.
+- A technical seam to reroute traffic or exchange data.
+- Scope small enough to control yet meaningful enough to prove value.
 
-### 2. Xác định quyền sở hữu và hợp đồng
+### 2. Define Ownership and Contracts
 
-Trước khi tách mã nguồn, hãy thống nhất thành phần nào sở hữu quyết định và dữ liệu của lát cắt. Các phần khác nên tương tác qua một hợp đồng có ý nghĩa nghiệp vụ, chẳng hạn API, thông điệp hoặc Published Language. Hợp đồng cần xác định ý nghĩa trường dữ liệu, trạng thái, lỗi, phiên bản và trách nhiệm khi thay đổi.
+Before splitting code, agree on which component owns decisions and data for the slice. Other parts should interact through a contract carrying business meaning, such as an API, messages, or Published Language. The contract must specify field meanings, statuses, errors, versions, and change responsibilities.
 
-Không nên chỉ đổi tên một bảng hoặc bọc một hàm cũ bằng API rồi tuyên bố đã có bounded context. Nếu thành phần mới vẫn phải hiểu toàn bộ cấu trúc nội bộ và quy tắc của vùng cũ, ranh giới chưa thực sự được bảo vệ.
+Do not merely rename a table or wrap an old function in an API and declare a bounded context. If the new component still has to understand the legacy area's entire internal structure and rules, the boundary is not truly protected.
 
-### 3. Bảo vệ mô hình mới bằng Anti-Corruption Layer
+### 3. Protect the New Model with an Anti-Corruption Layer
 
-**Anti-Corruption Layer (ACL)** là lớp chuyển đổi giúp mô hình của một bounded context không bị chi phối bởi mô hình hoặc hợp đồng của context khác. ACL dịch dữ liệu, thuật ngữ và ý nghĩa giữa hai phía. Nó đặc biệt hữu ích khi phải tích hợp với hệ thống cũ có mô hình không ổn định hoặc không phù hợp với ngôn ngữ miền mới.
+An **Anti-Corruption Layer (ACL)** is a translation layer preventing a bounded context's model from being dominated by another context's model or contract. The ACL translates data, terms, and meanings between both sides. It is especially helpful when integrating with legacy systems holding unstable models or ones ill-suited to the new domain language.
 
-Ví dụ, hệ thống cũ trả về một bản ghi `Customer` chứa cả người mua, người nhận hàng và bên thanh toán. Context Order Management có thể chỉ cần thông tin người đặt và người nhận; Context Accounting lại cần pháp nhân chịu trách nhiệm thanh toán. ACL chuyển đổi dữ liệu từ mô hình cũ sang các khái niệm đúng với từng context.
+For example, the legacy system returns a `Customer` record containing buyer, recipient, and payer details together. Order Management may only need buyer and recipient info; Accounting needs the legal payer entity. The ACL converts legacy model data into concepts matching each context.
 
-ACL cần có phạm vi rõ, quy tắc chuyển đổi được kiểm thử và người sở hữu. Nếu mọi logic nghiệp vụ mới đều bị dồn vào ACL, lớp này sẽ trở thành một Big Ball of Mud mới. Hãy giữ chính sách nghiệp vụ bên trong context sở hữu chính sách đó; ACL chủ yếu làm nhiệm vụ dịch và bảo vệ ranh giới.
+An ACL needs clear scope, tested translation rules, and an owner. If all new business logic gets stuffed into the ACL, that layer becomes a new Big Ball of Mud. Keep business policies inside the context owning them; the ACL primarily translates and guards the boundary.
 
-### 4. Tạo cấu trúc module và kiểm soát phụ thuộc
+### 4. Establish Module Structure and Control Dependencies
 
-Nếu hệ thống hiện tại là monolith, có thể bắt đầu bằng modular monolith: chia module theo trách nhiệm nghiệp vụ, kiểm soát quyền truy cập và hướng phụ thuộc, rồi thay thế các lời gọi trực tiếp bằng giao diện nội bộ rõ ràng. Cơ sở dữ liệu có thể vẫn dùng chung trong giai đoạn đầu, nhưng cần xác định module nào sở hữu bảng hoặc vùng dữ liệu nào và ngăn các module khác ghi trực tiếp.
+If the current system is a monolith, start with a modular monolith: split modules by business responsibility, control access permissions and dependency directions, then replace direct calls with clear internal interfaces. The database may remain shared early on, yet define which module owns which tables or data regions and block direct writes from other modules.
 
-Chỉ khi ranh giới và nhu cầu triển khai độc lập đã rõ, nhóm mới cân nhắc tách tiến trình hoặc dịch vụ. Tách module và tách dịch vụ là hai quyết định khác nhau; tách dịch vụ sớm có thể thêm chi phí mạng, vận hành, nhất quán dữ liệu và xử lý lỗi phân tán.
+Only when boundaries and independent deployment needs are clear should the team consider splitting processes or services. Splitting modules and splitting services are two separate decisions; premature service extraction adds network, operational, data consistency, and distributed failure overhead.
 
-### 5. Chuyển dần luồng xử lý
+### 5. Shift Processing Flows Incrementally
 
-Có thể áp dụng **Strangler Fig Pattern**: đặt một điểm định tuyến trước hệ thống cũ, sau đó chuyển từng chức năng hoặc luồng nghiệp vụ sang phần mới. Trong thời gian chuyển tiếp, phần cũ vẫn xử lý các luồng chưa được thay thế.
+The **Strangler Fig Pattern** can be applied: place a routing point in front of the legacy system, then migrate individual functions or business flows to the new component. During transition, the legacy side continues handling unmigrated flows.
 
-Một chiến lược khác là **Branch by Abstraction**: tạo một giao diện ổn định trước phần triển khai hiện tại, chuyển các caller sang giao diện đó, rồi thay thế từng phần triển khai phía sau. Cách này hữu ích khi chưa thể thay đổi điểm gọi cùng lúc.
+Another strategy is **Branch by Abstraction**: create a stable interface in front of the current implementation, migrate callers to that interface, then swap implementations behind it incrementally. This helps when all call sites cannot be updated simultaneously.
 
-Khi chuyển luồng, phải xác định rõ:
+When shifting flows, clearly define:
 
-- Hệ thống nào là nơi xử lý chính tại thời điểm chuyển đổi?
-- Làm sao tránh hai phía cùng thực hiện một hành động có tác động tài chính hoặc tồn kho?
-- Cách xử lý yêu cầu đang chạy dở và thông điệp đến trễ là gì?
-- Có cơ chế đối soát để phát hiện chênh lệch không?
-- Điều kiện nào cho phép chuyển tiếp, dừng hoặc quay lại luồng cũ?
+- Which system is the primary handler at migration time?
+- How do we prevent both sides from executing actions with financial or inventory impact?
+- How are in-flight requests and delayed messages handled?
+- Is there a reconciliation mechanism to detect discrepancies?
+- Under what conditions do we proceed, pause, or roll back to the legacy flow?
 
-Tránh để hai hệ thống cùng ghi một nguồn dữ liệu mà không có quy tắc phân xử. Nếu cần chạy song song để so sánh, hãy giới hạn phía ghi phụ ở chế độ quan sát hoặc thiết kế rõ cơ chế đồng bộ, idempotency và đối soát.
+Avoid letting two systems write to the same data source without arbitration rules. If running in parallel for comparison, restrict the secondary writer to observe-only mode or explicitly design synchronization, idempotency, and reconciliation.
 
-### 6. Chuyển quyền sở hữu dữ liệu có kiểm soát
+### 6. Transfer Data Ownership in a Controlled Way
 
-Tách quyền sở hữu dữ liệu thường khó hơn tách mã nguồn. Hãy lập kế hoạch cho nguồn dữ liệu chính, chuyển dữ liệu, đồng bộ thay đổi trong giai đoạn chuyển tiếp, kiểm tra tính đầy đủ và chuyển quyền ghi vào thời điểm được kiểm soát.
+Separating data ownership is often harder than splitting code. Plan the primary data source, data migration, transitional change sync, completeness checks, and controlled write cutover.
 
-Không nên duy trì hai nguồn sự thật lâu dài. Nếu dữ liệu cần được sao chép sang context khác, hãy xác định bản sao đó phục vụ mục đích gì, độ trễ chấp nhận được, cách xử lý sự kiện đến lặp hoặc sai thứ tự và cách tái đồng bộ khi lỗi. Context nhận dữ liệu không nên tự ý cập nhật ngược dữ liệu do context khác sở hữu.
+Avoid maintaining two long-term sources of truth. If data must replicate to another context, clarify what the replica serves, acceptable latency, duplicate or out-of-order event handling, and resync on error. Receiving contexts should not arbitrarily write back to data owned by another context.
 
-### 7. Loại bỏ đường đi cũ và cập nhật bản đồ
+### 7. Retire Legacy Paths and Update the Map
 
-Khi luồng mới đã ổn định, xóa hoặc khóa đường gọi cũ, loại bỏ quyền ghi không còn hợp lệ và cập nhật tài liệu tích hợp. Đo lại thời gian thay đổi, số thành phần bị ảnh hưởng, tỷ lệ lỗi và chi phí vận hành. Sau mỗi lát cắt, cập nhật Context Map để phản ánh quan hệ mới và những vùng còn chưa rõ.
+Once the new flow is stable, remove or lock legacy call paths, revoke obsolete write permissions, and update integration documentation. Re-measure change lead time, affected component counts, error rates, and operational costs. After each slice, update the Context Map to reflect new relationships and remaining unclear areas.
 
-## Chọn mẫu quan hệ phù hợp khi cô lập
+## Choosing Suitable Relationship Patterns During Isolation
 
-Context Map không chỉ là sơ đồ các hộp. Nó thể hiện cách các context phối hợp và mức độ ảnh hưởng lẫn nhau. Một số mẫu quan hệ thường hữu ích khi làm việc với hệ thống cũ:
+A Context Map is more than boxes. It shows how contexts coordinate and influence one another. Common relationship patterns useful when working with legacy systems include:
 
-| Mẫu quan hệ | Khi nào cân nhắc | Điều cần chú ý |
+| Relationship Pattern | When to Consider | What to Watch Out For |
 |---|---|---|
-| Anti-Corruption Layer | Context mới cần bảo vệ mô hình khỏi mô hình cũ hoặc đối tác | Phải có phạm vi dịch rõ ràng; không để ACL chứa toàn bộ nghiệp vụ |
-| Open Host Service | Muốn cung cấp một dịch vụ truy cập ổn định cho nhiều context tiêu thụ | Hợp đồng phải được thiết kế và vận hành như một sản phẩm tích hợp |
-| Published Language | Các bên cần trao đổi bằng một định dạng hoặc ngôn ngữ chung đã công bố | Định nghĩa và phiên bản phải được quản lý; không để lộ cấu trúc nội bộ tùy tiện |
-| Customer-Supplier | Một context cung cấp năng lực cho context khác có thể nêu nhu cầu và thương lượng ưu tiên | Cần làm rõ quyền quyết định, cam kết và cách xử lý khi nhu cầu xung đột |
-| Conformist | Context tiêu thụ chấp nhận mô hình của upstream vì không thể tác động đến nó | Phù hợp khi lợi ích của ACL không đủ bù chi phí, nhưng cần hiểu rõ sự phụ thuộc |
-| Shared Kernel | Hai context có một phần mô hình nhỏ cần thay đổi phối hợp | Phạm vi phải nhỏ và có quy trình đồng thuận; nếu mở rộng sẽ làm tăng liên kết |
-| Separate Ways | Chi phí tích hợp lớn hơn giá trị trao đổi và hai bên có thể hoạt động độc lập | Cần kiểm tra nghĩa vụ pháp lý, đối soát và nhu cầu nghiệp vụ trước khi tách rời |
+| Anti-Corruption Layer | New context must protect its model from legacy or partner models | Needs clear translation scope; do not dump all business logic into ACL |
+| Open Host Service | Want to provide a stable access service for multiple consuming contexts | Contract must be designed and operated like an integration product |
+| Published Language | Parties need to exchange via a published shared format or language | Definitions and versions must be managed; avoid leaking arbitrary internal structures |
+| Customer-Supplier | One context supplies capability to another that can state needs and negotiate priorities | Must clarify decision authority, commitments, and handling conflicting needs |
+| Conformist | Consuming context accepts upstream's model because it cannot influence it | Fits when ACL benefit fails to outweigh cost, yet understand dependency clearly |
+| Shared Kernel | Two contexts have a small model portion needing coordinated change | Scope must stay small with consensus workflow; expanding increases coupling |
+| Separate Ways | Integration cost exceeds exchange value and both sides can run independently | Check legal duties, reconciliation, and business needs before separating |
 
-Không có một mẫu nào luôn đúng. Một context mới có thể dùng ACL để tích hợp với hệ thống cũ trong giai đoạn đầu, rồi chuyển sang Published Language hoặc Open Host Service khi phía cũ được cải tổ. Mẫu quan hệ nên phản ánh thực tế quyền lực, trách nhiệm và khả năng phối hợp giữa các nhóm.
+No single pattern is universally right. A new context might use an ACL to integrate with a legacy system initially, then transition to Published Language or Open Host Service once the legacy side is refactored. Patterns should reflect actual authority, accountability, and collaboration capacity across teams.
 
-## Những sai lầm thường gặp khi xử lý Big Ball of Mud
+## Common Mistakes When Dealing with a Big Ball of Mud
 
-| Sai lầm | Vì sao gây vấn đề | Cách làm tốt hơn |
+| Mistake | Why It Causes Problems | Better Approach |
 |---|---|---|
-| Gọi mọi monolith là Big Ball of Mud | Bỏ qua khả năng có cấu trúc module và mô hình nhất quán | Đánh giá phụ thuộc, ngôn ngữ, quyền sở hữu và khả năng thay đổi |
-| Tách mỗi bảng hoặc module thành một microservice | Ranh giới kỹ thuật có thể không khớp ranh giới nghiệp vụ | Bắt đầu từ năng lực, quy tắc và quyền sở hữu |
-| Viết lại toàn bộ ngay lập tức | Phải tái khám phá nhiều quy tắc ẩn và chịu rủi ro chuyển đổi lớn | Cô lập theo lát cắt, chuyển luồng từng bước |
-| Chỉ thêm API trước cơ sở dữ liệu dùng chung | Các bên vẫn phụ thuộc vào cùng mô hình và quyền ghi | Xác định chủ sở hữu dữ liệu, hợp đồng và quy tắc truy cập |
-| Đưa mọi chuyển đổi vào ACL | ACL trở thành nơi chứa nghiệp vụ và phụ thuộc mới | Giữ quy tắc trong context sở hữu; ACL chỉ dịch qua ranh giới |
-| Chạy song song hai nơi cùng ghi | Phát sinh xung đột, trùng giao dịch và dữ liệu sai lệch | Chỉ định nguồn ghi chính, idempotency và đối soát |
-| Vẽ Context Map một lần rồi bỏ quên | Bản đồ nhanh chóng lệch với hệ thống thực tế | Cập nhật sau mỗi thay đổi ranh giới hoặc hợp đồng |
-| Chỉ dựa vào sơ đồ kỹ thuật | Không phát hiện các mô hình nghiệp vụ khác nghĩa | Xác nhận bằng workshop và ví dụ thực tế |
+| Calling every monolith a Big Ball of Mud | Ignores possibility of modular structure and consistent model | Evaluate dependencies, language, ownership, and changeability |
+| Splitting every table or module into a microservice | Technical boundaries may mismatch business boundaries | Start from capabilities, rules, and ownership |
+| Rewriting everything immediately | Must rediscover hidden rules and bear huge cutover risk | Isolate by slice, shift flows step by step |
+| Merely adding an API over a shared database | Parties still depend on same model and write access | Define data owner, contracts, and access rules |
+| Putting every transformation into an ACL | ACL turns into a new container of business logic and coupling | Keep rules in owning context; ACL only translates across boundary |
+| Running two parallel writers | Causes conflicts, duplicate transactions, and data drift | Designate primary writer, idempotency, and reconciliation |
+| Drawing Context Map once and forgetting it | Map quickly diverges from the real system | Update after every boundary or contract change |
+| Relying solely on technical diagrams | Fails to detect business models with diverging meanings | Validate via workshops and real examples |
 
-## Đo lường tiến triển sau khi cô lập
+## Measuring Progress After Isolation
 
-Không nên đo thành công chỉ bằng số service mới hoặc số module đã tách. Hãy theo dõi những thay đổi mà nhóm và doanh nghiệp thực sự cảm nhận được:
+Do not measure success solely by count of new services or split modules. Track improvements teams and the business actually feel:
 
-- **Phạm vi ảnh hưởng:** một thay đổi nghiệp vụ cần sửa bao nhiêu context hoặc thành phần?
-- **Khả năng triển khai:** một context có thể phát hành độc lập trong những điều kiện nào?
-- **Quyền sở hữu:** có xác định được nhóm chịu trách nhiệm về quy tắc và dữ liệu không?
-- **Tính nhất quán:** có giảm các trường hợp cùng một quy tắc cho kết quả khác nhau không?
-- **Độ tin cậy tích hợp:** hợp đồng có được kiểm thử, quản lý phiên bản và giám sát không?
-- **Thời gian phục hồi:** khi có lỗi, nhóm có thể khoanh vùng và khôi phục nhanh đến đâu?
-- **Khả năng hiểu miền:** chuyên gia và nhà phát triển có thống nhất được thuật ngữ và trạng thái không?
+- **Impact radius:** how many contexts or components must change for one business update?
+- **Deployability:** under what conditions can a context release independently?
+- **Ownership:** is there an identifiable team accountable for rules and data?
+- **Consistency:** are cases of the same rule yielding differing outcomes decreasing?
+- **Integration reliability:** are contracts tested, versioned, and monitored?
+- **Recovery time:** when failures occur, how fast can teams isolate and recover?
+- **Domain understanding:** do experts and developers align on terms and statuses?
 
-Thiết lập số liệu ban đầu trước khi thay đổi để có thể so sánh. Mục tiêu là giảm phụ thuộc không cần thiết và tăng khả năng thay đổi an toàn; số lượng dịch vụ tăng lên tự nó không chứng minh điều đó.
+Establish baseline metrics before changes for comparison. The goal is reducing unnecessary dependencies and increasing safe changeability; more services alone do not prove that.
 
-## Checklist cho buổi đánh giá Context Map
+## Checklist for Context Map Review Sessions
 
-Trước khi đề xuất cô lập một vùng Big Ball of Mud, hãy kiểm tra:
+Before proposing isolation of a Big Ball of Mud region, verify:
 
-- [ ] Đã chọn một luồng nghiệp vụ thực tế và xác định kết quả cần đạt.
-- [ ] Đã ghi nhận các vai trò, thuật ngữ, quy tắc và ngoại lệ quan trọng.
-- [ ] Đã xác định các hệ thống, module, dữ liệu và nhóm liên quan.
-- [ ] Đã có bằng chứng về phụ thuộc hoặc quyền sở hữu chưa rõ.
-- [ ] Đã phân biệt điều quan sát được với giả thuyết cần xác minh.
-- [ ] Đã xác định chuyên gia nghiệp vụ và nhóm có quyền quyết định.
-- [ ] Đã chọn một lát cắt có giá trị và điểm tiếp giáp kỹ thuật khả thi.
-- [ ] Đã xác định context nào sở hữu dữ liệu và quyết định sau khi tách.
-- [ ] Đã chọn hợp đồng tích hợp và cách bảo vệ mô hình mới.
-- [ ] Đã có kế hoạch chuyển luồng, xử lý lỗi, đối soát và quay lui.
-- [ ] Đã có tiêu chí đo lường và kế hoạch cập nhật Context Map.
+- [ ] Selected a real business flow and defined target outcomes.
+- [ ] Recorded key roles, terms, rules, and exceptions.
+- [ ] Identified involved systems, modules, data, and teams.
+- [ ] Gathered evidence of dependencies or unclear ownership.
+- [ ] Distinguished observed facts from hypotheses needing verification.
+- [ ] Identified domain experts and teams holding decision authority.
+- [ ] Chose a valuable slice and feasible technical seam.
+- [ ] Defined which context owns data and decisions post-split.
+- [ ] Selected integration contracts and ways to protect the new model.
+- [ ] Planned flow cutover, error handling, reconciliation, and rollback.
+- [ ] Established measurement criteria and a plan to update the Context Map.
 
-## Kết luận
+## Conclusion
 
-Big Ball of Mud là dấu hiệu cho thấy cấu trúc phần mềm, mô hình nghiệp vụ hoặc quyền sở hữu đã bị đan xen đến mức khó thay đổi an toàn. Khi lập Context Map, hãy ghi nhận vùng này như một phần chưa có ranh giới được xác nhận, thu thập bằng chứng từ luồng nghiệp vụ, ngôn ngữ, dữ liệu và phụ thuộc, rồi cùng chuyên gia xác định các ranh giới phù hợp. Hướng xử lý bền vững thường bắt đầu bằng một lát cắt có giá trị, hợp đồng rõ ràng và cơ chế bảo vệ mô hình mới; sau đó chuyển luồng và quyền sở hữu từng bước, đo kết quả và cập nhật bản đồ theo thực tế.
+Big Ball of Mud indicates software structure, business models, or ownership have become entangled to the point of making safe change difficult. When building a Context Map, record this area as an unconfirmed boundary, gather evidence from business flows, language, data, and dependencies, then work with experts to define proper boundaries. A sustainable approach typically starts with a valuable slice, clear contracts, and model protection mechanisms; then shifts flows and ownership step by step, measures outcomes, and updates the map to match reality.

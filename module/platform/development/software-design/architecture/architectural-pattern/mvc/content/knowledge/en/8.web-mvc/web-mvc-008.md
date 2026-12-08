@@ -1,114 +1,114 @@
-# Phân giải View và kết xuất HTML phía máy chủ
+# View Resolution and Server-Side HTML Rendering
 
-Trong ứng dụng MVC trên web, Controller thường không tự tạo toàn bộ HTML. Thay vào đó, Controller xử lý request, chuẩn bị dữ liệu cho giao diện và trả về tên View logic. Framework dùng cơ chế phân giải View để tìm template hoặc thành phần trình bày tương ứng, sau đó kết xuất HTML bằng dữ liệu trong Model và gửi phản hồi về trình duyệt.
+In a web MVC application, the Controller usually does not generate all the HTML itself. Instead, the Controller processes the request, prepares data for the UI, and returns a logical View name. The framework uses a View resolution mechanism to find the corresponding template or presentation component, then renders HTML using data in the Model and sends the response back to the browser.
 
-Quá trình này được gọi là phân giải View (View resolution) và kết xuất phía máy chủ (server-side rendering – SSR). Nó tạo ra ranh giới giữa xử lý request, dữ liệu nghiệp vụ và cách trình bày. Controller quyết định cần hiển thị trang nào; ViewResolver tìm cách dựng trang; template engine kết hợp template với dữ liệu để tạo HTML.
+This process is called View resolution and server-side rendering (SSR). It establishes a boundary between request processing, business data, and presentation. The Controller decides which page to show; the `ViewResolver` figures out how to construct the page; the template engine combines the template with data to produce HTML.
 
-## 1. View resolution và server-side rendering là gì?
+## 1. What Are View Resolution and Server-Side Rendering?
 
-### 1.1. Phân giải View
+### 1.1. View Resolution
 
-Phân giải View là quá trình chuyển một tên View logic hoặc thông tin điều khiển phản hồi thành đối tượng View có thể thực hiện việc trình bày.
+View resolution is the process of turning a logical View name or response control directive into a `View` object capable of performing presentation.
 
-Ví dụ, Controller có thể trả về:
+For example, a Controller might return:
 
 ```java
 return "orders/detail";
 ```
 
-Chuỗi `orders/detail` là tên logic. Nó không nhất thiết là đường dẫn file trực tiếp. ViewResolver sẽ tìm cấu hình phù hợp, chẳng hạn một template có tên `orders/detail.html`, hoặc một View được tạo bởi JSP, Thymeleaf hay công nghệ khác.
+The string `orders/detail` is a logical name. It is not necessarily a direct file path. `ViewResolver` consults configuration to locate a matching View, such as a template named `orders/detail.html`, or a View implemented with JSP, Thymeleaf, or another technology.
 
-Lợi ích của tên logic là Controller không phải phụ thuộc vào vị trí vật lý của template. Có thể thay đổi thư mục template, tiền tố, hậu tố hoặc công nghệ trình bày thông qua cấu hình mà không cần sửa mọi Controller.
+The benefit of logical names is that the Controller does not depend on the physical location of templates. You can change the template folder, prefix, suffix, or presentation technology through configuration without modifying every Controller.
 
-### 1.2. Kết xuất HTML phía máy chủ
+### 1.2. Server-Side HTML Rendering
 
-Server-side rendering là cách máy chủ tạo HTML hoàn chỉnh hoặc phần lớn HTML cho request rồi gửi nội dung đó về trình duyệt.
+Server-side rendering is an approach where the server produces the full HTML—or most of the HTML—for a request and sends that content to the browser.
 
-Ví dụ:
+For example:
 
-1. Người dùng truy cập `GET /orders/123`.
-2. Controller gọi Service lấy thông tin đơn hàng.
-3. Controller đưa dữ liệu cần thiết vào Model.
-4. Controller trả tên View `orders/detail`.
-5. Framework phân giải View và gọi template engine.
-6. Template engine kết hợp template với dữ liệu Model để tạo HTML.
-7. Máy chủ gửi HTML cùng status code và header.
-8. Trình duyệt phân tích HTML và hiển thị trang.
+1. The user navigates to `GET /orders/123`.
+2. The Controller calls a Service to retrieve order information.
+3. The Controller puts the necessary data into the Model.
+4. The Controller returns the View name `orders/detail`.
+5. The framework resolves the View and invokes the template engine.
+6. The template engine combines the template with Model data to produce HTML.
+7. The server sends the HTML along with status code and headers.
+8. The browser parses the HTML and displays the page.
 
-Trình duyệt vẫn có thể chạy JavaScript để xử lý tương tác sau khi trang được tải. SSR chỉ mô tả cách HTML ban đầu được tạo; nó không có nghĩa ứng dụng không dùng JavaScript.
+The browser can still execute JavaScript to handle interactions after the page loads. SSR only describes how the initial HTML is generated; it does not mean the application uses no JavaScript.
 
-### 1.3. SSR khác với trả JSON cho frontend
+### 1.3. How SSR Differs from Returning JSON to a Frontend
 
-| Cách phản hồi | Máy chủ trả về | Thành phần dựng giao diện |
+| Response Style | Server Returns | UI Construction |
 |---|---|---|
-| Server-side rendering | HTML đã kết xuất | Template engine trên máy chủ |
-| API JSON | Dữ liệu JSON | Frontend phía trình duyệt hoặc ứng dụng khác |
-| Hybrid | HTML ban đầu và dữ liệu/API cho tương tác tiếp | Kết hợp máy chủ và frontend |
+| Server-side rendering | Rendered HTML | Template engine on the server |
+| JSON API | JSON data | Browser-side frontend or another application |
+| Hybrid | Initial HTML plus data/APIs for further interaction | Combination of server and frontend |
 
-Cùng một nghiệp vụ có thể cung cấp cả trang HTML và API JSON. Hai kiểu phản hồi có thể dùng chung Service và Model nghiệp vụ, nhưng hợp đồng đầu ra khác nhau.
+The same business logic can serve both HTML pages and JSON APIs. Both response types can share Services and business Models, while their output contracts differ.
 
-## 2. Vai trò của các thành phần trong quá trình kết xuất
+## 2. Roles of Components in the Rendering Process
 
-### 2.1. DispatcherServlet và bộ định tuyến
+### 2.1. DispatcherServlet and the Router
 
-Trong Spring MVC, `DispatcherServlet` là front controller tiếp nhận request và điều phối đến handler phù hợp. HandlerMapping tìm Controller/action theo URL, HTTP method và cấu hình mapping. HandlerAdapter gọi phương thức handler tương ứng.
+In Spring MVC, `DispatcherServlet` is the front controller that receives requests and dispatches them to appropriate handlers. `HandlerMapping` locates the Controller/action by URL, HTTP method, and mapping configuration. `HandlerAdapter` invokes the matching handler method.
 
-Các framework khác có thể dùng tên và cấu trúc khác, nhưng thường vẫn có một thành phần điều phối trung tâm nhận request và chọn handler.
+Other frameworks may use different names and structures, but typically still have a central coordinator receiving requests and selecting handlers.
 
 ### 2.2. Controller
 
-Controller tiếp nhận request, gọi các lớp xử lý phù hợp và quyết định kiểu phản hồi. Với trang HTML, Controller thường:
+The Controller receives the request, invokes the appropriate processing layers, and decides the response type. For HTML pages, a Controller typically:
 
-- Đọc path variable, query parameter và dữ liệu request.
-- Gọi Service để lấy dữ liệu.
-- Chọn các thuộc tính cần cung cấp cho View.
-- Đưa dữ liệu vào Model.
-- Trả tên View logic hoặc một kiểu kết quả điều hướng.
+- Reads path variables, query parameters, and request data.
+- Calls Services to retrieve data.
+- Selects attributes to supply to the View.
+- Puts data into the Model.
+- Returns a logical View name or a navigation result.
 
-Controller không nên tự nối chuỗi HTML hoặc chứa truy vấn cơ sở dữ liệu phức tạp. Việc đó khiến xử lý request và trình bày bị trộn lẫn.
+A Controller should not manually concatenate HTML strings or embed complex database queries. Doing so mixes request handling and presentation together.
 
-### 2.3. Model dùng để truyền dữ liệu cho View
+### 2.3. Model Used to Pass Data to the View
 
-Trong Spring MVC, `org.springframework.ui.Model` là một vùng chứa các thuộc tính mà View có thể truy cập khi render.
+In Spring MVC, `org.springframework.ui.Model` is a container of attributes that the View can access when rendering.
 
-Ví dụ:
+Example:
 
 ```java
 model.addAttribute("order", orderView);
-model.addAttribute("pageTitle", "Chi tiết đơn hàng");
+model.addAttribute("pageTitle", "Order Details");
 ```
 
-Cần phân biệt `Model` của framework với Domain Model. Domain Model mô tả trạng thái và quy tắc nghiệp vụ; `Model` trong phương thức Controller chỉ là cơ chế đưa dữ liệu đến View.
+Distinguish the framework's `Model` from the Domain Model. The Domain Model describes business state and rules; `Model` in a Controller method is merely a mechanism for passing data to the View.
 
-Nên đưa DTO hoặc ViewModel đã giới hạn trường cần hiển thị vào Model. Không nên đưa toàn bộ Entity có thể chứa dữ liệu nội bộ, quan hệ lazy hoặc thông tin nhạy cảm vào template.
+Place DTOs or ViewModels with restricted display fields into the Model. Never pass full Entities containing internal data, lazy relationships, or sensitive fields into a template.
 
 ### 2.4. ViewResolver
 
-ViewResolver nhận tên View logic và tìm một View phù hợp. Trong Spring MVC, có thể cấu hình một hoặc nhiều ViewResolver. Nếu có nhiều resolver, thứ tự ưu tiên và khả năng một resolver xử lý tên View cần được cấu hình rõ.
+`ViewResolver` takes a logical View name and locates a matching `View`. In Spring MVC, one or more `ViewResolver`s can be configured. If multiple resolvers exist, priority ordering and whether a resolver handles a given View name must be configured clearly.
 
-Ví dụ, một resolver có thể tìm template Thymeleaf, resolver khác có thể xử lý JSP. Khi một resolver không xử lý được tên View, framework có thể thử resolver tiếp theo tùy cấu hình.
+For example, one resolver might look up Thymeleaf templates while another handles JSP. When one resolver cannot handle a View name, the framework can try the next resolver depending on configuration.
 
-### 2.5. Template engine và View
+### 2.5. Template Engine and View
 
-Template engine đọc template, đánh giá biểu thức, lặp qua danh sách, áp dụng điều kiện và tạo nội dung HTML.
+The template engine reads the template, evaluates expressions, iterates over lists, applies conditionals, and generates HTML content.
 
-Một số công nghệ thường gặp:
+Common technologies include:
 
-- **Thymeleaf:** tích hợp phổ biến với Spring MVC, hỗ trợ biểu thức và thuộc tính `th:*`.
-- **JSP/JSTL:** công nghệ trang máy chủ lâu đời trong hệ sinh thái Java.
-- **FreeMarker:** template engine tổng quát, có thể dùng để tạo HTML và các văn bản khác.
-- **Mustache:** template engine dựa trên cú pháp đơn giản và logic hạn chế.
+- **Thymeleaf:** commonly integrated with Spring MVC, supporting expressions and `th:*` attributes.
+- **JSP/JSTL:** a longstanding server-page technology in the Java ecosystem.
+- **FreeMarker:** a general-purpose template engine usable for HTML and other text formats.
+- **Mustache:** a template engine built around simple syntax and logic-less templates.
 
-View là thành phần thực hiện việc kết xuất. Template engine cung cấp ngôn ngữ và cơ chế xử lý template; hai khái niệm thường được nhắc cùng nhau nhưng không hoàn toàn đồng nghĩa.
+A View is the component that executes rendering. A template engine supplies the language and processing engine for templates; the two concepts are often mentioned together though they are not strictly identical.
 
-## 3. Luồng phân giải và kết xuất View
+## 3. View Resolution and Rendering Flow
 
-Sơ đồ dưới đây mô tả luồng phổ biến trong Spring MVC khi Controller trả về tên View:
+The diagram below illustrates the common flow in Spring MVC when a Controller returns a View name:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant D as DispatcherServlet
     participant C as Controller
     participant S as Service
@@ -116,28 +116,28 @@ sequenceDiagram
     participant T as Template Engine
     participant V as View
 
-    U->>B: Mở trang chi tiết
+    U->>B: Open detail page
     B->>D: HTTP GET /orders/123
-    D->>C: Gọi handler phù hợp
-    C->>S: Lấy dữ liệu đơn hàng
+    D->>C: Invoke matching handler
+    C->>S: Fetch order data
     S-->>C: DTO/ViewModel
-    C->>C: Đưa dữ liệu vào Model
-    C-->>D: Tên View orders/detail
-    D->>R: Phân giải tên View
-    R-->>D: Đối tượng View
-    D->>V: Render với Model
-    V->>T: Xử lý template
+    C->>C: Populate Model with data
+    C-->>D: View name orders/detail
+    D->>R: Resolve View name
+    R-->>D: View object
+    D->>V: Render with Model
+    V->>T: Process template
     T-->>V: HTML
-    V-->>D: Nội dung HTML
+    V-->>D: HTML content
     D-->>B: HTTP response
-    B-->>U: Hiển thị trang
+    B-->>U: Display page
 ```
 
-Luồng có thể có thêm interceptor, filter, exception resolver, content negotiation hoặc thành phần bảo mật. Sơ đồ tập trung vào nhánh trả View HTML để làm rõ vai trò của ViewResolver và template engine.
+The flow may also include interceptors, filters, exception resolvers, content negotiation, or security components. The diagram focuses on the HTML View branch to clarify the roles of `ViewResolver` and the template engine.
 
-### 3.1. Controller trả tên View logic
+### 3.1. Controller Returns Logical View Name
 
-Trong một Controller có `@Controller`, phương thức trả về `String` thường được hiểu là tên View logic nếu không có `@ResponseBody` và không thuộc cơ chế xử lý khác.
+In a `@Controller` class, a method returning `String` is usually interpreted as a logical View name if `@ResponseBody` is absent and no other handling mechanism applies.
 
 ```java
 @Controller
@@ -155,20 +155,20 @@ public class OrderPageController {
         OrderDetailView order = orderQueryService.getDetail(id);
 
         model.addAttribute("order", order);
-        model.addAttribute("pageTitle", "Chi tiết đơn hàng");
+        model.addAttribute("pageTitle", "Order Details");
 
         return "orders/detail";
     }
 }
 ```
 
-Controller trả tên logic `orders/detail`. Framework sẽ dùng cấu hình ViewResolver để tìm template tương ứng.
+The Controller returns the logical name `orders/detail`. The framework uses the `ViewResolver` configuration to locate the matching template.
 
-### 3.2. ViewResolver tìm template
+### 3.2. ViewResolver Locates the Template
 
-Với Thymeleaf, Spring thường tích hợp một `ThymeleafViewResolver` cùng `SpringTemplateEngine` và template resolver. Cấu hình có thể xác định thư mục template, hậu tố file, chế độ cache và encoding.
+With Thymeleaf, Spring typically integrates a `ThymeleafViewResolver` together with a `SpringTemplateEngine` and a template resolver. Configuration can specify the template directory, file suffix, caching mode, and encoding.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```yaml
 spring:
@@ -179,91 +179,91 @@ spring:
     encoding: UTF-8
 ```
 
-Với cấu hình này, tên logic `orders/detail` thường ánh xạ tới template:
+With this configuration, the logical name `orders/detail` typically maps to the template:
 
 ```text
 src/main/resources/templates/orders/detail.html
 ```
 
-Đây là quy ước cấu hình phổ biến của Spring Boot khi dùng Thymeleaf; dự án có thể thay đổi prefix, suffix hoặc cách tổ chức template.
+This is a common Spring Boot convention when using Thymeleaf; a project can customize the prefix, suffix, or template organization.
 
-### 3.3. Template engine kết xuất HTML
+### 3.3. Template Engine Renders HTML
 
-Template Thymeleaf có thể truy cập thuộc tính trong Model:
+A Thymeleaf template can access attributes in the Model:
 
 ```html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="UTF-8" />
-  <title th:text="${pageTitle}">Chi tiết đơn hàng</title>
+  <title th:text="${pageTitle}">Order Details</title>
 </head>
 <body>
   <main>
-    <h1 th:text="${pageTitle}">Chi tiết đơn hàng</h1>
+    <h1 th:text="${pageTitle}">Order Details</h1>
 
     <dl>
-      <dt>Mã đơn</dt>
+      <dt>Order Code</dt>
       <dd th:text="${order.orderNumber}">ORD-001</dd>
 
-      <dt>Trạng thái</dt>
-      <dd th:text="${order.statusLabel}">Đã xác nhận</dd>
+      <dt>Status</dt>
+      <dd th:text="${order.statusLabel}">Confirmed</dd>
 
-      <dt>Tổng tiền</dt>
-      <dd th:text="${order.totalText}">1.000.000 ₫</dd>
+      <dt>Total</dt>
+      <dd th:text="${order.totalText}">1,000,000 VND</dd>
     </dl>
   </main>
 </body>
 </html>
 ```
 
-Template quy định cấu trúc và cách trình bày. Các biểu thức như `${order.orderNumber}` đọc dữ liệu từ Model. Thuộc tính `th:text` thay nội dung phần tử bằng giá trị tương ứng và escape văn bản theo mặc định.
+The template defines structure and presentation. Expressions like `${order.orderNumber}` read data from the Model. The `th:text` attribute replaces element text with the corresponding value and escapes text by default.
 
-Template không nên tự truy vấn cơ sở dữ liệu, quyết định quyền truy cập hoặc thực hiện quy tắc nghiệp vụ. Những trách nhiệm đó thuộc các tầng xử lý phía máy chủ.
+Templates should not query databases, enforce access permissions, or execute business rules. Those responsibilities belong to server-side processing layers.
 
-## 4. Cấu hình và lựa chọn ViewResolver
+## 4. Configuring and Selecting ViewResolvers
 
-### 4.1. Logical view name và đường dẫn template
+### 4.1. Logical View Name and Template Path
 
-Tên View logic là định danh mà Controller trả về. Đường dẫn template là vị trí vật lý hoặc định danh tài nguyên mà resolver dùng để tìm nội dung.
+A logical View name is the identifier returned by the Controller. A template path is the physical location or resource identifier used by the resolver to load content.
 
-Ví dụ:
+Example:
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---|
-| Tên View logic | `orders/detail` |
+| Logical View name | `orders/detail` |
 | Prefix | `classpath:/templates/` |
 | Suffix | `.html` |
 | Template | `classpath:/templates/orders/detail.html` |
 
-Tách tên logic khỏi đường dẫn vật lý giúp Controller không bị phụ thuộc vào cấu trúc thư mục. Nếu thay đổi công nghệ View, phần cấu hình và template có thể được thay đổi mà không phải viết lại toàn bộ luồng nghiệp vụ.
+Decoupling logical names from physical paths keeps Controllers independent of directory layouts. If you switch View technologies, configuration and templates can change without rewriting business flows.
 
-### 4.2. Nhiều ViewResolver
+### 4.2. Multiple ViewResolvers
 
-Một ứng dụng có thể cần nhiều cách trình bày, chẳng hạn:
+An application may require multiple presentation mechanisms, such as:
 
-- Thymeleaf cho trang HTML.
-- JSP cho một khu vực cũ.
-- RedirectView cho điều hướng.
-- View tạo file hoặc nội dung đặc biệt.
+- Thymeleaf for HTML pages.
+- JSP for a legacy area.
+- `RedirectView` for navigation.
+- Views generating files or specialized content.
 
-Khi có nhiều resolver, cần chú ý thứ tự. Resolver có độ ưu tiên cao có thể nhận một tên View trước resolver khác. Cấu hình không rõ ràng có thể dẫn đến resolver chọn sai View hoặc không tìm thấy template.
+When multiple resolvers exist, pay attention to ordering. A higher-priority resolver may claim a View name before another resolver. Unclear configuration can cause the wrong View to be chosen or templates not to be found.
 
-Không nên thêm nhiều resolver nếu ứng dụng chỉ có một công nghệ View. Cấu hình càng đơn giản càng dễ hiểu và bảo trì.
+Do not add multiple resolvers if the application uses only one View technology. Simpler configuration is easier to understand and maintain.
 
-### 4.3. ViewResolver và Content Negotiation
+### 4.3. ViewResolver and Content Negotiation
 
-Content negotiation xác định dạng biểu diễn phù hợp dựa trên request, thường có xét header `Accept`, loại tài nguyên và cấu hình ứng dụng.
+Content negotiation determines the appropriate representation based on the request, often considering the `Accept` header, resource type, and application configuration.
 
-Ví dụ, một endpoint có thể trả HTML cho trình duyệt và JSON cho client API. Tuy nhiên, trong Spring MVC, lựa chọn HTML hay JSON thường được thể hiện rõ qua kiểu handler và cơ chế message converter:
+For example, an endpoint might return HTML for browsers and JSON for API clients. However, in Spring MVC, choosing between HTML and JSON is usually expressed explicitly through handler types and message converters:
 
-- Phương thức `@Controller` trả tên View có thể kích hoạt quá trình phân giải View.
-- Phương thức có `@ResponseBody` trả dữ liệu để `HttpMessageConverter` serialize.
-- `@RestController` tương đương `@Controller` kết hợp `@ResponseBody` ở cấp lớp.
+- A `@Controller` method returning a View name triggers View resolution.
+- A method with `@ResponseBody` returns data for `HttpMessageConverter` to serialize.
+- `@RestController` equals `@Controller` combined with class-level `@ResponseBody`.
 
-Không nên mặc định mọi phản hồi đều đi qua ViewResolver. API JSON thường dùng message converter chứ không render template HTML.
+Do not assume every response passes through `ViewResolver`. JSON APIs typically use message converters rather than rendering HTML templates.
 
-Ví dụ:
+Example:
 
 ```java
 @Controller
@@ -284,13 +284,13 @@ public class OrderController {
 }
 ```
 
-Hai handler có thể dùng chung Service nhưng có hợp đồng phản hồi khác nhau: một handler trả trang HTML, handler còn lại trả dữ liệu có thể serialize thành JSON.
+Both handlers can share the same Service while having different response contracts: one returns an HTML page, and the other returns data serializable to JSON.
 
-## 5. Truyền dữ liệu từ Controller đến View
+## 5. Passing Data from Controller to View
 
-### 5.1. Dùng Model và ModelAndView
+### 5.1. Using Model and ModelAndView
 
-Spring MVC cho phép truyền dữ liệu bằng tham số `Model`:
+Spring MVC lets you pass data using a `Model` parameter:
 
 ```java
 @GetMapping
@@ -300,7 +300,7 @@ public String list(Model model) {
 }
 ```
 
-Hoặc trả về `ModelAndView` khi muốn gói tên View và dữ liệu trong cùng một đối tượng:
+Or return `ModelAndView` when bundling the View name and data in one object:
 
 ```java
 @GetMapping("/recent")
@@ -311,11 +311,11 @@ public ModelAndView recent() {
 }
 ```
 
-Cả hai cách đều có thể phục vụ việc phân giải và render View. Chọn một phong cách nhất quán theo quy ước của dự án.
+Both approaches support View resolution and rendering. Choose one consistent style based on project conventions.
 
-### 5.2. Dùng DTO/ViewModel thay vì đưa Entity trực tiếp
+### 5.2. Using DTO/ViewModel Instead of Passing Entities Directly
 
-Một ViewModel có thể chứa đúng những trường mà trang cần:
+A ViewModel can hold strictly the fields the page needs:
 
 ```java
 public record OrderDetailView(
@@ -327,77 +327,77 @@ public record OrderDetailView(
 ) {}
 ```
 
-ViewModel có thể chứa các chuỗi đã định dạng cho giao diện. Tuy nhiên, dữ liệu dùng để tính toán hoặc kiểm tra nghiệp vụ phải tiếp tục nằm trong các kiểu dữ liệu có ý nghĩa, không lấy ngược từ chuỗi trình bày.
+A ViewModel can hold preformatted strings for the UI. However, data used for calculations or business checks must remain in typed domain data, never parsed back from presentation strings.
 
-Không đưa thông tin nội bộ như mật khẩu, token, ghi chú riêng của nhân viên hoặc dữ liệu cá nhân không liên quan vào Model của View.
+Never include internal information such as passwords, tokens, private staff notes, or unrelated personal data in the View's Model.
 
-### 5.3. Model attribute và tên thuộc tính
+### 5.3. Model Attributes and Attribute Naming
 
-Tên thuộc tính cần rõ ràng và nhất quán:
+Attribute names should be clear and consistent:
 
 ```java
 model.addAttribute("order", orderView);
 model.addAttribute("canCancel", permissions.canCancel());
-model.addAttribute("pageTitle", "Chi tiết đơn hàng");
+model.addAttribute("pageTitle", "Order Details");
 ```
 
-Template có thể dùng các thuộc tính đó để hiển thị hoặc quyết định phần giao diện có được phép xuất hiện hay không. Giá trị `canCancel` chỉ giúp trình bày đúng giao diện; request hủy đơn vẫn phải được kiểm tra quyền và điều kiện nghiệp vụ ở máy chủ.
+The template can use these attributes for display or to decide whether a UI element should appear. The `canCancel` flag only helps render the UI properly; any cancel request must still check permissions and business preconditions on the server.
 
-## 6. Layout, fragment và tái sử dụng template
+## 6. Layouts, Fragments, and Template Reuse
 
-Một ứng dụng thường có nhiều trang cùng sử dụng header, navigation, footer, thông báo hoặc thành phần hiển thị lặp lại. Template engine hỗ trợ layout và fragment để tránh sao chép markup.
+An application typically has many pages sharing headers, navigation, footers, alerts, or repeated UI widgets. Template engines support layouts and fragments to avoid duplicating markup.
 
-### 6.1. Fragment trong Thymeleaf
+### 6.1. Fragments in Thymeleaf
 
-Ví dụ tạo fragment header:
+Example of creating a header fragment:
 
 ```html
 <!-- templates/fragments/header.html -->
 <header th:fragment="siteHeader">
-  <a th:href="@{/}">Trang chủ</a>
+  <a th:href="@{/}">Home</a>
   <nav>
-    <a th:href="@{/orders}">Đơn hàng</a>
-    <a th:href="@{/profile}">Tài khoản</a>
+    <a th:href="@{/orders}">Orders</a>
+    <a th:href="@{/profile}">Account</a>
   </nav>
 </header>
 ```
 
-Trang sử dụng fragment:
+Page using the fragment:
 
 ```html
 <body>
   <div th:replace="~{fragments/header :: siteHeader}"></div>
 
   <main>
-    <h1 th:text="${pageTitle}">Trang</h1>
+    <h1 th:text="${pageTitle}">Page</h1>
   </main>
 </body>
 ```
 
-Fragment giúp sửa một thành phần dùng chung tại một nơi. Cần giữ fragment đủ tập trung; nếu một fragment nhận quá nhiều tham số hoặc chứa nhiều logic điều kiện, nên tách thành những phần nhỏ có trách nhiệm rõ.
+Fragments allow updating shared components in one place. Keep fragments focused; if a fragment takes too many parameters or contains heavy conditional logic, split it into smaller parts with clear responsibilities.
 
-### 6.2. Layout dùng chung
+### 6.2. Shared Layouts
 
-Layout thường xác định cấu trúc tổng thể của trang, còn nội dung riêng được chèn vào vùng nội dung. Tùy template engine, có thể dùng layout dialect, decorator hoặc cơ chế include/fragment.
+A layout typically defines the overall page structure, while page-specific content is inserted into a content region. Depending on the template engine, you can use layout dialects, decorators, or include/fragment mechanisms.
 
-Nên thống nhất:
+Standardize across pages:
 
-- Cấu trúc HTML chung.
-- Vị trí tiêu đề và nội dung chính.
-- Vùng hiển thị thông báo.
-- Thành phần điều hướng.
-- Cách nạp CSS và JavaScript.
-- Ngữ cảnh Locale và thuộc tính `lang`.
+- Common HTML structure.
+- Placement of headings and main content.
+- Notification/alert display areas.
+- Navigation components.
+- How CSS and JavaScript are loaded.
+- Locale context and the `lang` attribute.
 
-Không nên sao chép nguyên header/footer vào từng trang vì thay đổi nhỏ sẽ phải sửa ở nhiều nơi.
+Do not copy-paste full headers/footers into every page, as small changes will require updating many files.
 
-## 7. Redirect, forward và Post/Redirect/Get
+## 7. Redirect, Forward, and Post/Redirect/Get
 
-Không phải mọi kết quả Controller trả về đều là tên template.
+Not every Controller return value is a template name.
 
 ### 7.1. Redirect
 
-Redirect yêu cầu trình duyệt gửi request mới đến URL khác. Trong Spring MVC, tên View có tiền tố `redirect:` thường được xử lý như chuyển hướng:
+A redirect asks the browser to send a new request to another URL. In Spring MVC, View names prefixed with `redirect:` are typically handled as redirects:
 
 ```java
 @PostMapping
@@ -405,45 +405,45 @@ public String create(@Valid @ModelAttribute OrderForm form,
                      RedirectAttributes redirectAttributes) {
     UUID id = orderCommandService.create(form);
     redirectAttributes.addFlashAttribute(
-        "notice", "Đã tạo đơn hàng."
+        "notice", "Order created."
     );
     return "redirect:/orders/" + id;
 }
 ```
 
-Redirect thường tạo phản hồi 3xx cùng header `Location`. Trình duyệt sau đó gửi request mới đến URL đích.
+Redirects usually generate a 3xx response with a `Location` header. The browser then issues a new request to the target URL.
 
 ### 7.2. Forward
 
-Forward chuyển tiếp request nội bộ trong máy chủ. Trình duyệt không nhất thiết biết URL đích đã được chuyển tiếp. Forward thường dùng trong một số trường hợp xử lý nội bộ, nhưng trong ứng dụng Spring MVC hiện đại, trả tên View logic thường là cách rõ ràng hơn cho render template.
+A forward transfers the request internally within the server. The browser does not necessarily know the target internal URL. Forwarding is occasionally used for internal dispatch cases, though in modern Spring MVC applications returning a logical View name is usually clearer for template rendering.
 
 ### 7.3. Post/Redirect/Get
 
-Sau khi xử lý POST thành công, ứng dụng có thể redirect đến trang GET. Mẫu này gọi là Post/Redirect/Get (PRG).
+After handling a POST successfully, an application can redirect to a GET page. This pattern is called Post/Redirect/Get (PRG).
 
-Lợi ích:
+Benefits:
 
-- Tải lại trang không gửi lại POST vừa thực hiện.
-- URL cuối cùng thể hiện tài nguyên hoặc trang kết quả.
-- Người dùng có thể đánh dấu trang hoặc chia sẻ URL GET phù hợp.
-- Flash attribute có thể chuyển thông báo ngắn qua redirect.
+- Refreshing the page does not resubmit the previous POST.
+- The final URL represents the resource or result page.
+- Users can bookmark or share the GET URL where appropriate.
+- Flash attributes can carry short notices across the redirect.
 
-PRG không thay thế idempotency hoặc chống gửi lặp ở phía máy chủ. Người dùng vẫn có thể nhấn gửi nhiều lần hoặc client gửi lại request; các thao tác ghi quan trọng cần có cơ chế nghiệp vụ phù hợp.
+PRG does not replace idempotency or duplicate-submission prevention on the server. Users can still click submit multiple times or clients can retry requests; critical write operations need appropriate business safeguards.
 
-## 8. Xử lý lỗi trong quá trình phân giải và render
+## 8. Error Handling During Resolution and Rendering
 
-Lỗi có thể xuất hiện ở nhiều giai đoạn:
+Errors can occur at multiple stages:
 
-- Không tìm thấy template hoặc tên View không hợp lệ.
-- Biểu thức trong template tham chiếu thuộc tính không tồn tại.
-- Dữ liệu đầu vào không hợp lệ.
-- Service hoặc Repository phát sinh lỗi.
-- Template engine gặp lỗi cú pháp hoặc không thể kết xuất.
-- Client ngắt kết nối trong lúc máy chủ đang tạo phản hồi.
+- Template not found or invalid View name.
+- Template expression referencing a non-existent attribute.
+- Invalid input data.
+- Service or Repository throwing an error.
+- Template engine encountering syntax errors or failing to render.
+- Client disconnecting while the server is writing the response.
 
-Ứng dụng nên phân biệt lỗi nghiệp vụ dự kiến với lỗi kỹ thuật. Ví dụ, không tìm thấy đơn hàng có thể ánh xạ thành 404; lỗi template hoặc lỗi máy chủ bất ngờ nên được ghi log và trả trang lỗi chung.
+Applications should distinguish expected business errors from technical errors. For instance, an order not found can map to `404`; template errors or unexpected server errors should be logged and return a generic error page.
 
-Trong Spring MVC, có thể dùng `@ControllerAdvice` cùng `@ExceptionHandler` để tập trung xử lý ngoại lệ:
+In Spring MVC, `@ControllerAdvice` with `@ExceptionHandler` can centralize exception handling:
 
 ```java
 @ControllerAdvice
@@ -458,157 +458,156 @@ public class WebExceptionHandler {
 }
 ```
 
-Đây là ví dụ rút gọn. Trang lỗi nên tránh hiển thị stack trace, câu SQL, đường dẫn nội bộ hoặc thông tin cấu hình. Có thể cung cấp mã tham chiếu để người dùng gửi cho bộ phận hỗ trợ trong khi log máy chủ lưu chi tiết kỹ thuật có kiểm soát.
+This is an abbreviated example. Error pages should avoid displaying stack traces, SQL statements, internal paths, or configuration details. A reference code can be shown so users can report it to support while server logs store controlled technical details.
 
-## 9. Bảo mật khi render HTML
+## 9. Security When Rendering HTML
 
-Kết xuất HTML là ranh giới quan trọng giữa dữ liệu máy chủ và trình duyệt. Dữ liệu động có thể chứa nội dung do người dùng nhập, vì vậy cần bảo vệ theo ngữ cảnh.
+HTML rendering is a critical boundary between server data and the browser. Dynamic data can contain user-supplied content, so it must be protected contextually.
 
-### 9.1. Escape đầu ra
+### 9.1. Output Escaping
 
-Với Thymeleaf, dùng `th:text` để hiển thị văn bản đã escape:
+With Thymeleaf, use `th:text` to display escaped text:
 
 ```html
-<p th:text="${comment.content}">Nội dung bình luận</p>
+<p th:text="${comment.content}">Comment content</p>
 ```
 
-Không dùng `th:utext` cho nội dung người dùng chưa được kiểm soát, vì nó cho phép diễn giải nội dung như HTML và có thể dẫn đến XSS.
+Do not use `th:utext` for untrusted user content, as it interprets content as HTML and can lead to XSS.
 
-Escape cần phù hợp ngữ cảnh: HTML text, HTML attribute, URL, JavaScript và CSS có quy tắc khác nhau. Không nên tự thay thế vài ký tự bằng chuỗi thủ công rồi xem đó là biện pháp bảo vệ đầy đủ.
+Escaping must match context: HTML text, HTML attributes, URLs, JavaScript, and CSS each have different rules. Never manually replace a few characters with string operations and assume it provides adequate protection.
 
-### 9.2. CSRF cho biểu mẫu thay đổi dữ liệu
+### 9.2. CSRF for Data-Modifying Forms
 
-Với ứng dụng dùng cookie/session để xác thực, các biểu mẫu POST/PUT/DELETE cần được bảo vệ khỏi Cross-Site Request Forgery theo cơ chế của framework.
+For applications using cookies/sessions for authentication, `POST`/`PUT`/`DELETE` forms must be protected against Cross-Site Request Forgery using the framework's mechanism.
 
-Spring Security có thể cung cấp CSRF token cho template. Cách tích hợp phụ thuộc phiên bản và cấu hình bảo mật; cần xác nhận token được đưa vào biểu mẫu hoặc header phù hợp khi gửi request bằng JavaScript.
+Spring Security can provide CSRF tokens to templates. Integration details depend on version and security configuration; ensure tokens are included in forms or appropriate headers when sending JavaScript requests.
 
-### 9.3. Không dựa vào View để phân quyền
+### 9.3. Do Not Rely on Views for Authorization
 
-Template có thể ẩn nút “Hủy đơn” nếu người dùng không có quyền. Tuy nhiên, Controller hoặc Service vẫn phải kiểm tra quyền mỗi khi request hủy được gửi. Ẩn thành phần giao diện không phải biện pháp kiểm soát truy cập.
+A template can hide a "Cancel order" button if the user lacks permission. However, the Controller or Service must still check permissions every time a cancel request arrives. Hiding UI elements is not access control.
 
-### 9.4. Các biện pháp bổ sung
+### 9.4. Additional Measures
 
-- Đặt `Content-Type: text/html; charset=UTF-8` phù hợp cho phản hồi HTML.
-- Dùng Content Security Policy khi phù hợp với cấu trúc ứng dụng.
-- Không chèn trực tiếp dữ liệu không tin cậy vào script inline.
-- Không đưa bí mật vào HTML, comment template hoặc thuộc tính data.
-- Thiết lập cache phù hợp cho trang chứa dữ liệu riêng tư.
+- Set `Content-Type: text/html; charset=UTF-8` appropriately for HTML responses.
+- Use Content Security Policy where suited to the application structure.
+- Never inject untrusted data directly into inline scripts.
+- Never put secrets in HTML, template comments, or `data-*` attributes.
+- Configure appropriate caching for pages containing private data.
 
-## 10. Locale, nội dung và trạng thái trang
+## 10. Locale, Content, and Page States
 
-View thường cần hiển thị ngày giờ, số, tiền tệ và thông báo theo ngôn ngữ người dùng. Controller hoặc middleware có thể xác định Locale và múi giờ; View hoặc lớp mapper trình bày dùng chúng để định dạng.
+Views often need to display dates, times, numbers, currency, and messages in the user's language. Controllers or middleware can determine Locale and timezone; Views or presentation mappers use them for formatting.
 
-Nội dung nghiệp vụ nên giữ dữ liệu gốc có kiểu. Ví dụ, thời điểm lưu dưới dạng `Instant`, tiền lưu dưới dạng `BigDecimal` cùng mã tiền tệ, trạng thái lưu dưới dạng enum hoặc mã ổn định. Chỉ chuyển thành chuỗi ở bước chuẩn bị trình bày.
+Business data should retain strongly typed values. For example, store timestamps as `Instant`, money as `BigDecimal` plus currency code, and statuses as enums or stable codes. Only convert to display strings when preparing presentation.
 
-Ngoài nội dung chính, một trang thường có các trạng thái:
+Beyond main content, a page typically has several states:
 
-- Đang tải hoặc chờ dữ liệu khi có tương tác bất đồng bộ.
-- Có dữ liệu.
-- Danh sách rỗng.
-- Không tìm thấy tài nguyên.
-- Không đủ quyền.
-- Lỗi tạm thời hoặc lỗi hệ thống.
+- Loading or waiting for data during async interactions.
+- Populated with data.
+- Empty list.
+- Resource not found.
+- Insufficient permissions.
+- Temporary or system error.
 
-Với SSR, máy chủ thường render sẵn trạng thái ban đầu. JavaScript có thể tiếp tục cập nhật các vùng giao diện sau đó. Cần tránh tạo hai nguồn dữ liệu không đồng bộ khiến nội dung server-render và client-render khác nhau mà không có quy tắc rõ ràng.
+With SSR, the server usually renders the initial state. JavaScript may subsequently update UI regions. Avoid creating two unsynchronized sources of truth that cause server-rendered and client-rendered content to diverge without clear rules.
 
-## 11. Hiệu năng và cache của View
+## 11. View Performance and Caching
 
-### 11.1. Cache template
+### 11.1. Template Caching
 
-Template engine có thể cache template đã phân tích để tránh đọc và phân tích lại file trong mỗi request. Môi trường phát triển có thể tắt cache để thấy thay đổi nhanh; môi trường sản xuất thường bật cache theo cấu hình phù hợp.
+Template engines can cache parsed templates to avoid re-reading and re-parsing files on every request. Development environments may disable caching to see edits quickly; production environments usually enable caching with appropriate configuration.
 
-Cache template khác với cache dữ liệu. Cache template lưu cấu trúc trình bày; cache dữ liệu lưu kết quả truy vấn hoặc phản hồi. Hai loại cache có điều kiện hết hạn và rủi ro khác nhau.
+Template caching differs from data caching. Template caching stores presentation structure; data caching stores query results or responses. The two cache types have different expiration rules and risks.
 
-### 11.2. Tránh render quá nhiều dữ liệu
+### 11.2. Avoid Rendering Excessive Data
 
-Không đưa toàn bộ danh sách hàng nghìn bản ghi vào một trang HTML. Hãy phân trang, giới hạn trường, truy vấn projection và chỉ render phần người dùng cần xem.
+Do not dump thousands of records onto a single HTML page. Paginate, restrict fields, query projections, and render only what the user needs to see.
 
-Nếu trang có nhiều thành phần, cân nhắc fragment hoặc endpoint riêng để tải một vùng giao diện sau khi trang ban đầu được render.
+If a page has many sections, consider fragments or separate endpoints to load a UI region after the initial page renders.
 
-### 11.3. Cache HTTP
+### 11.3. HTTP Caching
 
-Phản hồi HTML có thể dùng `ETag`, `Last-Modified` hoặc Cache-Control để giảm truyền tải khi nội dung phù hợp. Trang cá nhân hóa hoặc chứa dữ liệu nhạy cảm cần chính sách cache riêng. Không đánh dấu trang có dữ liệu riêng tư là public chỉ để tăng cache hit.
+HTML responses can use `ETag`, `Last-Modified`, or `Cache-Control` to reduce transfer when content permits. Personalized pages or pages with sensitive data require strict cache policies. Never mark pages with private data as public just to improve cache hit rates.
 
-### 11.4. SSR và trải nghiệm người dùng
+### 11.4. SSR and User Experience
 
-SSR có thể giúp nội dung ban đầu hiển thị sớm, hỗ trợ trình thu thập thông tin và giảm yêu cầu dựng giao diện ban đầu ở client. Tuy nhiên, SSR không tự bảo đảm hiệu năng: truy vấn chậm, template phức tạp hoặc tải dữ liệu quá nhiều vẫn làm phản hồi chậm.
+SSR can allow initial content to appear quickly, assist crawlers, and reduce initial client-side UI assembly overhead. However, SSR does not guarantee performance on its own: slow queries, complex templates, or over-fetching data will still slow responses down.
 
-Cần đo thời gian xử lý request, truy vấn dữ liệu, thời gian render template, kích thước HTML và tài nguyên trình duyệt tải thêm.
+Measure request processing time, data queries, template rendering time, HTML size, and additional assets loaded by the browser.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-### Trả tên View nhưng không có template tương ứng
+### Returning a View Name Without a Matching Template
 
-Tên logic sai, prefix/suffix không đúng hoặc template không nằm trong thư mục được cấu hình sẽ khiến framework không tìm được View. Kiểm tra tên View và cấu hình resolver.
+An incorrect logical name, wrong prefix/suffix, or misplaced template file prevents the framework from finding the View. Check the View name and resolver configuration.
 
-### Nhầm tên View với URL
+### Confusing View Names with URLs
 
-`orders/detail` là tên logic dùng để phân giải View; nó không nhất thiết là URL của trang. URL được xác định bởi mapping của Controller và redirect nếu có.
+`orders/detail` is a logical name used for View resolution; it is not necessarily the page's URL. URLs are defined by Controller mappings and redirects if any.
 
-### Dùng @RestController nhưng mong template được render
+### Using @RestController While Expecting a Template to Render
 
-`@RestController` trả nội dung response qua message converter. Nếu muốn render View HTML bằng tên logic, dùng `@Controller` và không đánh dấu phương thức bằng `@ResponseBody`.
+`@RestController` writes response content via message converters. To render an HTML View by logical name, use `@Controller` without `@ResponseBody` on the method.
 
-### Đưa Entity trực tiếp vào template
+### Passing Entities Directly into Templates
 
-Entity có thể làm lộ dữ liệu không cần thiết, kích hoạt truy vấn lazy hoặc tạo vòng lặp khi serialize. Hãy dùng DTO/ViewModel cho màn hình.
+Entities can expose unneeded data, trigger lazy queries, or cause serialization cycles. Use DTOs/ViewModels designed for screens.
 
-### Đặt logic nghiệp vụ trong template
+### Putting Business Logic Inside Templates
 
-Template nên tập trung vào trình bày và điều kiện hiển thị đơn giản. Quy tắc như người dùng có được hủy đơn hay đơn có thể hoàn tiền phải được kiểm tra ở phía máy chủ.
+Templates should focus on presentation and simple display conditions. Rules such as whether a user can cancel an order or whether an order is refundable must be enforced on the server.
 
-### Không escape dữ liệu động
+### Failing to Escape Dynamic Data
 
-Render nội dung người dùng như HTML có thể dẫn đến XSS. Dùng cơ chế escape mặc định và chỉ cho phép HTML đã được kiểm soát, sanitize theo chính sách cụ thể.
+Rendering user input as raw HTML can lead to XSS. Use default escaping mechanisms and allow only controlled HTML sanitized under an explicit policy.
 
-### Dùng redirect không giữ thông báo hoặc trạng thái cần thiết
+### Using Redirects Without Preserving Needed Messages or State
 
-Redirect tạo request mới nên dữ liệu Model của request cũ không tự động tồn tại. Dùng flash attribute cho thông báo ngắn; dữ liệu cần bền vững phải được tải lại từ nguồn có thẩm quyền.
+Redirects start a new request, so Model data from the previous request does not persist automatically. Use flash attributes for short notices; durable data must be reloaded from an authoritative source.
 
-### Tắt cache template ở môi trường sản xuất mà không có lý do
+### Disabling Template Caching in Production Without Reason
 
-Phân tích template lặp lại có thể làm tăng chi phí xử lý. Chọn cấu hình cache theo môi trường và cách triển khai.
+Re-parsing templates repeatedly increases processing overhead. Choose cache settings based on environment and deployment mode.
 
-## 13. Kiểm thử View resolution và SSR
+## 13. Testing View Resolution and SSR
 
-Kiểm thử nên bao phủ cả việc Controller chọn đúng View và nội dung được kết xuất chính xác.
+Tests should cover both that the Controller chooses the right View and that content renders accurately.
 
-| Mức kiểm thử | Điều cần xác nhận |
+| Test Level | What to Verify |
 |---|---|
-| Controller test | Request đúng route, Controller trả tên View và đưa đúng thuộc tính vào Model |
-| View/template test | Template được phân giải, biểu thức và fragment render đúng |
-| Integration test | ViewResolver và template engine hoạt động với cấu hình thực tế |
-| Security test | Nội dung động được escape, quyền truy cập và CSRF được áp dụng |
-| HTTP test | Status, Content-Type, redirect và header cache phù hợp |
-| UI/E2E test | Trình duyệt hiển thị nội dung, trạng thái rỗng, lỗi và điều hướng đúng |
+| Controller test | Request matches route, Controller returns View name and populates expected Model attributes |
+| View/template test | Template resolves, expressions and fragments render properly |
+| Integration test | `ViewResolver` and template engine work with real configuration |
+| Security test | Dynamic content is escaped, access permissions and CSRF are enforced |
+| HTTP test | Status, `Content-Type`, redirects, and cache headers are correct |
+| UI/E2E test | Browser displays content, empty states, errors, and navigation properly |
 
-Ví dụ các trường hợp cần kiểm tra:
+Example cases to test:
 
-- Controller trả `orders/detail` và template tương ứng được tìm thấy.
-- Model có thuộc tính `order` và `pageTitle`.
-- Đơn hàng không tồn tại trả trang lỗi với status 404.
-- Nội dung bình luận chứa chuỗi HTML độc hại được hiển thị như văn bản.
-- POST thành công redirect sang GET và flash message xuất hiện một lần.
-- Trang riêng tư không bị cache công khai.
-- Template thiếu hoặc sai cú pháp tạo lỗi được ghi nhận mà không lộ chi tiết nội bộ.
+- Controller returns `orders/detail` and the matching template is found.
+- Model contains `order` and `pageTitle` attributes.
+- Non-existent order returns an error page with status 404.
+- Comment content containing malicious HTML strings renders as escaped plain text.
+- Successful POST redirects to GET and flash message displays once.
+- Private pages are not publicly cached.
+- Missing or malformed templates trigger logged errors without leaking internal details.
 
-Trong Spring MVC, `MockMvc` có thể kiểm tra route, status, model và tên View. Để kiểm tra HTML thực sự được render, cần cấu hình template engine trong test context hoặc thực hiện integration/UI test phù hợp; chỉ kiểm tra tên View chưa chứng minh template kết xuất thành công.
+In Spring MVC, `MockMvc` can verify routes, statuses, models, and View names. To verify actual rendered HTML, configure the template engine in the test context or run appropriate integration/UI tests; asserting only the View name does not prove the template renders without errors.
 
-## 14. Checklist triển khai View resolution và SSR
+## 14. Checklist for Implementing View Resolution and SSR
 
-1. Controller trả tên View logic rõ ràng và nhất quán.
-2. ViewResolver được cấu hình đúng prefix, suffix, thứ tự và công nghệ template.
-3. Template tồn tại ở vị trí mà resolver có thể tìm thấy.
-4. Model chỉ chứa DTO/ViewModel với các trường cần thiết.
-5. Template tập trung vào trình bày, không truy vấn dữ liệu hoặc quyết định nghiệp vụ.
-6. HTML được escape đúng ngữ cảnh; nội dung HTML đặc biệt được sanitize.
-7. Redirect, forward và PRG được dùng đúng mục đích.
-8. Lỗi phân giải hoặc render được ánh xạ thành phản hồi phù hợp.
-9. Locale, múi giờ và trạng thái giao diện được xử lý nhất quán.
-10. Cache template và cache HTTP phù hợp môi trường, đặc biệt với dữ liệu riêng tư.
-11. Có kiểm thử Controller, ViewResolver, template, bảo mật và phản hồi HTTP.
+1. Controller returns clear and consistent logical View names.
+2. `ViewResolver` is configured with the right prefix, suffix, priority order, and template technology.
+3. Templates exist where the resolver can locate them.
+4. Model contains only DTOs/ViewModels with necessary fields.
+5. Templates focus on presentation, not querying data or making business decisions.
+6. HTML is contextually escaped; special HTML content is sanitized.
+7. Redirect, forward, and PRG are used appropriately.
+8. Resolution or rendering errors map to appropriate responses.
+9. Locale, timezone, and UI states are handled consistently.
+10. Template caching and HTTP caching suit the environment, especially for private data.
+11. Tests cover Controllers, `ViewResolver`, templates, security, and HTTP responses.
 
-## Kết luận
+## Conclusion
 
-Phân giải View và kết xuất HTML phía máy chủ là bước nối giữa kết quả xử lý request và giao diện mà người dùng nhìn thấy. Controller cung cấp tên View logic cùng dữ liệu trong Model; ViewResolver tìm View phù hợp; template engine kết hợp template với dữ liệu để tạo HTML; framework gửi phản hồi về trình duyệt. Khi hợp đồng dữ liệu rõ ràng, cấu hình phân giải nhất quán, template tập trung vào trình bày và đầu ra được bảo vệ đúng cách, ứng dụng MVC trên web có thể tạo giao diện dễ bảo trì, an toàn và hiệu quả.
-
+View resolution and server-side HTML rendering bridge request processing outcomes and the interface users see. The Controller supplies a logical View name and Model data; `ViewResolver` locates the matching View; the template engine combines the template with data to generate HTML; and the framework sends the response to the browser. With explicit data contracts, consistent resolution configuration, presentation-focused templates, and properly protected output, a web MVC application can deliver maintainable, secure, and effective user interfaces.

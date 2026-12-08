@@ -1,43 +1,43 @@
-# Server authoritative decisions: quyết định nghiệp vụ có thẩm quyền ở máy chủ
+# Server authoritative decisions: authoritative business decisions on the server
 
-Trong chương **Client Trust**, server authoritative decisions có nghĩa là máy chủ chịu trách nhiệm xác lập những kết quả nghiệp vụ có hiệu lực: ai được thao tác, số tiền nào được chấp nhận, trạng thái nào được ghi và tài nguyên hoặc tính năng nào được cấp. Client gửi ý định, tham chiếu và dữ liệu được phép đề xuất; máy chủ kiểm chứng chúng theo nguồn dữ liệu và chính sách có thẩm quyền.
+In the **Client Trust** chapter, server authoritative decisions mean the server is responsible for establishing effective business outcomes: who may act, which amount is accepted, which state is persisted, and which resources or features are granted. The client sends intent, references, and permitted proposed data; the server verifies them against authoritative data sources and policies.
 
-Trong module bảo vệ logic nghiệp vụ, nguyên tắc này giúp ngăn sửa giá, tự cấp quyền, bỏ qua phê duyệt hoặc gửi lại yêu cầu để tạo thêm hiệu ứng. Chỉ chuyển mã JavaScript sang backend chưa đủ nếu backend vẫn tin trực tiếp những kết luận do client khai.
+In the business logic security module, this principle prevents price tampering, self-granted permissions, approval bypassing, or resending requests to trigger extra effects. Merely moving JavaScript code to the backend is insufficient if the backend still directly trusts conclusions declared by the client.
 
-Bài học dùng ví dụ nâng cấp gói dịch vụ trả phí cho một tenant. Quy trình được giản lược để tập trung vào quyền quản lý, báo giá, thanh toán, cập nhật gói và kiểm tra quyền sử dụng tính năng.
+This lesson uses the example of upgrading a paid subscription plan for a tenant. The flow is simplified to focus on management permissions, quoting, payment, plan updates, and feature entitlement checks.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ý định client với kết luận mà máy chủ phải xác lập.
-- Chỉ ra nguồn có thẩm quyền cho từng dữ liệu tham gia quyết định.
-- Tách nhận yêu cầu, xác nhận kết quả bên ngoài và áp dụng quyền sử dụng.
-- Đặt quyết định trong ranh giới transaction, version và idempotency phù hợp.
-- Kiểm thử server không tin cờ, giá, quyền hoặc trạng thái do client tự gửi.
+- Distinguish client intent from conclusions the server must establish.
+- Identify the authoritative source for each piece of data involved in a decision.
+- Separate request intake, external outcome confirmation, and entitlement application.
+- Place decisions within appropriate transaction, version, and idempotency boundaries.
+- Test that the server does not trust flags, prices, permissions, or states self-sent by the client.
 
-## 1. Máy chủ có thẩm quyền không có nghĩa mọi dữ liệu tới backend đều đáng tin
+## 1. An authoritative server does not mean all data reaching the backend is trustworthy
 
-Một endpoint có thể chạy hoàn toàn ở backend nhưng vẫn mắc lỗi:
+An endpoint can run entirely on the backend yet still contain a flaw:
 
 ```text
-nhận plan = TEAM_PRO, amount = 1, paid = true từ client
-kiểm tra các trường đúng kiểu
-lưu subscription thành TEAM_PRO
-cấp tính năng nâng cao
+receive plan = TEAM_PRO, amount = 1, paid = true from client
+check that fields have valid types
+save subscription as TEAM_PRO
+grant advanced features
 ```
 
-Backend đã thực hiện việc lưu, nhưng client lại quyết định giá và bằng chứng thanh toán. Nơi chạy câu lệnh không thay thế việc kiểm chứng căn cứ quyết định.
+The backend performed the save, yet the client decided the price and payment proof. Where the code executes does not replace verifying the basis of the decision.
 
-Tương tự, dữ liệu trong database không tự đáng tin nếu trước đó được ghi từ một API mass assignment. Message trong hàng đợi không tự có thẩm quyền chỉ vì consumer là một service nội bộ.
+Similarly, data in the database is not automatically trustworthy if it was previously written by a mass-assignment API. Messages in a queue do not become authoritative just because the consumer is an internal service.
 
-Cần hỏi với từng kết luận:
+Ask for every conclusion:
 
-> Ai hoặc hệ thống nào được phép xác lập kết luận này, dữ liệu được kiểm chứng như thế nào và nó còn áp dụng cho đối tượng hiện tại không?
+> Who or which system is permitted to establish this conclusion, how is the data verified, and does it still apply to the current object?
 
-Ví dụ nhà cung cấp thanh toán có thể cung cấp bằng chứng giao dịch đã thành công. Việc tenant được nhận gói nào từ giao dịch đó vẫn do hệ thống đối chiếu operation và chính sách sản phẩm, không lấy tùy ý một tên gói từ callback.
+For example, a payment provider can supply proof that a transaction succeeded. Which plan the tenant receives from that transaction is still determined by the system reconciling the operation and product policy, rather than arbitrarily taking a plan name from a callback.
 
-## 2. Ví dụ sai: dùng kết quả giao diện làm quyết định cấp gói
+## 2. Bad example: using UI outcomes as plan-granting decisions
 
-Giả sử ứng dụng cho người quản lý chọn gói và chuyển tới bước thanh toán. Khi quay lại, client gọi:
+Suppose the app lets a manager choose a plan and proceed to payment. Upon returning, the client calls:
 
 ```http
 POST /subscriptions/sub-17/complete-upgrade
@@ -54,65 +54,65 @@ Content-Type: application/json
 }
 ```
 
-Nếu máy chủ dùng body để xác lập subscription, caller có thể:
+If the server uses the body to establish the subscription, the caller can:
 
-- Chọn giá không tương ứng gói và số lượng.
-- Tự khai thanh toán thành công.
-- Đổi tenant hoặc subscription đích.
-- Bật tính năng không thuộc gói.
-- Gửi lại để ghi đè một thay đổi gói mới hơn.
+- Pick a price that does not match the plan and seat count.
+- Self-declare payment success.
+- Swap the target tenant or subscription.
+- Enable features not belonging to the plan.
+- Resend to overwrite a newer plan change.
 
-Ngay cả caller đã đăng nhập và có quyền quản lý thanh toán cũng không có quyền tự quyết định nhà cung cấp đã thu tiền hay không. Quyền yêu cầu một hành động và thẩm quyền xác nhận kết quả của hành động là hai việc khác nhau.
+Even a logged-in caller with billing management permissions does not have authority to decide whether the provider collected funds. Permission to request an action and authority to confirm the outcome of an action are two different things.
 
-## 3. Xây dựng bảng nguồn có thẩm quyền
+## 3. Building a table of authoritative sources
 
-Với ví dụ nâng cấp gói:
+For the plan upgrade example:
 
-| Dữ liệu hoặc kết luận | Nguồn có thẩm quyền | Client được làm gì? |
+| Data or conclusion | Authoritative source | What is the client allowed to do? |
 | --- | --- | --- |
-| Danh tính actor | Cơ chế xác thực được máy chủ kiểm chứng | Cung cấp credential theo giao thức |
-| Tenant đang được dùng | Lựa chọn scope đã xác minh membership và policy | Đề xuất tenant làm việc theo hợp đồng |
-| Quyền quản lý subscription | Policy và quan hệ với subscription cụ thể | Yêu cầu hành động, không tự khai role để được phép |
-| Gói và định nghĩa tính năng | Danh mục sản phẩm và version được quản lý | Chọn một gói được cung cấp |
-| Giá và loại tiền | Báo giá được máy chủ xác lập theo chính sách | Đề xuất số lượng, mã hoặc lựa chọn hợp lệ |
-| Kết quả thanh toán | Bằng chứng từ nguồn thanh toán đã xác thực và đối chiếu | Điều hướng hoặc yêu cầu đọc kết quả |
-| Gói đang có hiệu lực | Trạng thái subscription được áp dụng hợp lệ | Hiển thị và gửi điều kiện version đã xem |
-| Hạn mức còn dùng | Dữ liệu sử dụng và cơ chế nhận tài nguyên có thẩm quyền | Gửi ý định sử dụng một lượng tài nguyên |
-| Thời điểm quyết định | Nguồn thời gian máy chủ phù hợp | Gửi timestamp chỉ với ý nghĩa metadata nếu cần |
+| Actor identity | Server-verified authentication mechanism | Supply credentials per protocol |
+| Active tenant | Scope selection with verified membership and policy | Propose working tenant per contract |
+| Subscription management rights | Policy and relationship to the specific subscription | Request action, not self-declare roles to be permitted |
+| Plans and feature definitions | Managed product catalog and version | Choose an offered plan |
+| Price and currency | Server-established quote per policy | Propose valid quantities, codes, or options |
+| Payment outcome | Evidence from authenticated and reconciled payment source | Navigate or request reading outcome |
+| Currently active plan | Validly applied subscription state | Display and send seen version precondition |
+| Remaining quota | Usage data and authoritative resource-claiming mechanism | Send intent to consume a quantity of resources |
+| Decision instant | Suitable server time source | Send timestamp strictly as metadata if needed |
 
-Không nhất thiết mọi nguồn nằm trong cùng một database. Điều cần thiết là biết phạm vi thẩm quyền, phiên bản, hiệu lực và cách xác minh khi kết hợp các nguồn đó.
+Not every source must live in the same database. What is essential is knowing scope of authority, version, validity, and how to verify when combining those sources.
 
-Một giá trị có nguồn đúng nhưng dùng sai đối tượng vẫn có thể nguy hiểm. Báo giá thật của tenant B không phải báo giá được tenant A sử dụng; kết quả thanh toán thật của operation cũ không cấp quyền cho operation mới.
+A value from a legitimate source used on the wrong object can still be dangerous. A real quote for tenant B is not a quote usable by tenant A; a real payment outcome for an old operation does not grant rights for a new operation.
 
-## 4. Thiết kế chuỗi quyết định thay vì một endpoint công nhận mọi kết quả
+## 4. Design a decision chain instead of one endpoint approving everything
 
-Quy trình ví dụ có các bước:
+The example workflow has these steps:
 
 ```mermaid
 flowchart TD
-    I["Client đề xuất gói và số lượng"] --> Q["Máy chủ kiểm tra quyền và tạo báo giá"]
-    Q --> C["Client đồng ý báo giá cụ thể"]
-    C --> O["Máy chủ nhận yêu cầu nâng cấp và ghi operation"]
-    O --> P["Gửi thanh toán bằng dữ liệu operation"]
-    P --> V["Xác minh và đối chiếu kết quả thanh toán"]
-    V --> A["Áp dụng gói nếu trạng thái và version còn phù hợp"]
-    A --> E["Cổng tính năng kiểm tra entitlement và quyền actor"]
+    I["Client proposes plan and seat count"] --> Q["Server verifies permissions and creates quote"]
+    Q --> C["Client agrees to specific quote"]
+    C --> O["Server accepts upgrade request and writes operation"]
+    O --> P["Send payment using operation data"]
+    P --> V["Verify and reconcile payment outcome"]
+    V --> A["Apply plan if state and version still match"]
+    A --> E["Feature gate checks entitlement and actor permissions"]
 ```
 
-Các đối tượng có trách nhiệm riêng:
+Distinct entities carry separate responsibilities:
 
-- `subscription`: gói và trạng thái sử dụng hiện tại của tenant.
-- `quote`: nội dung giá được chốt cho một lựa chọn, chủ thể và thời hạn cụ thể.
-- `upgrade_request`: yêu cầu nâng cấp có snapshot và version nguồn.
-- `payment_operation`: một ý định thanh toán được định danh ổn định.
-- `payment_result`: kết quả đã được xác thực và gắn đúng operation.
-- Dữ liệu entitlement: những tính năng hoặc hạn mức được hệ thống công nhận theo gói đã áp dụng.
+- `subscription`: current plan and usage state of the tenant.
+- `quote`: locked pricing content for a specific selection, principal, and validity window.
+- `upgrade_request`: upgrade request holding snapshot and source version.
+- `payment_operation`: a stably identified payment intent.
+- `payment_result`: authenticated outcome bound to the exact operation.
+- Entitlement data: features or quotas recognized by the system per the applied plan.
 
-Không dùng một trường `isPro` từ client để thay thế cả chuỗi này. Cũng không dùng `HTTP 200` từ bước tạo yêu cầu làm bằng chứng mọi bước sau đã hoàn tất.
+Do not use an `isPro` field from the client to replace this entire chain. Nor use `HTTP 200` from the request-creation step as proof that all subsequent steps completed.
 
-## 5. Hợp đồng đầu vào chỉ thể hiện ý định và điều kiện
+## 5. Input contracts express only intent and preconditions
 
-Ví dụ:
+Example:
 
 ```http
 POST /subscriptions/sub-17/upgrade-requests
@@ -127,22 +127,22 @@ Content-Type: application/json
 }
 ```
 
-Theo hợp đồng này:
+Under this contract:
 
-- `targetPlanId` là lựa chọn sản phẩm, không phải quyền được cấp ngay.
-- `seats` là số lượng được đề xuất, phải khớp báo giá và giới hạn áp dụng.
-- `quoteId` là tham chiếu phải kiểm tra quyền, quan hệ và hiệu lực.
-- `expectedSubscriptionVersion` là điều kiện đối chiếu, không phải version mới client được ghi.
+- `targetPlanId` is a product choice, not an immediately granted entitlement.
+- `seats` is a proposed quantity that must match the quote and applicable limits.
+- `quoteId` is a reference whose permissions, relationships, and validity must be verified.
+- `expectedSubscriptionVersion` is a reconciliation precondition, not a new version writable by the client.
 
-Không có `paid`, `amountMinor`, `enabledFeatures`, người duyệt hoặc role quản trị trong lệnh này. Danh tính actor và tenant lấy từ ngữ cảnh đã được xác minh, không bị body ghi đè.
+There is no `paid`, `amountMinor`, `enabledFeatures`, approver, or admin role in this command. Actor identity and tenant come from verified context, never overridden by the body.
 
-Hợp đồng có thể chỉ nhận quote nếu mọi lựa chọn đã nằm trong quote. Nếu nhận cả lựa chọn và quote như ví dụ, máy chủ phải đối chiếu chúng khớp nhau, không chọn từng giá trị thuận lợi từ hai nguồn khác nhau.
+A contract may accept only a quote if all selections are already inside the quote. If both selections and a quote are accepted as in the example, the server must verify they match rather than cherry-picking favorable values from two different sources.
 
-Các trường không được hỗ trợ cần được xử lý nhất quán theo schema. Không để một mapper tổng quát nhận thêm thuộc tính và đưa trực tiếp vào subscription hoặc payment operation.
+Unsupported fields must be handled consistently per schema. Do not let a generic mapper accept extra properties and copy them directly into the subscription or payment operation.
 
-## 6. Minh họa Java: nhận một ý định nâng cấp trả phí
+## 6. Java illustration: accepting a paid upgrade intent
 
-Đoạn mã dùng record của Java 16 trở lên. `VerifiedActor`, `SubscriptionSnapshot` và `TrustedQuote` là dữ liệu phía máy chủ đã xác minh; chúng không được bind từ body của client. Ví dụ chỉ tạo ý định nâng cấp, chưa công nhận đã thanh toán hoặc cấp tính năng.
+The snippet uses Java 16+ records. `VerifiedActor`, `SubscriptionSnapshot`, and `TrustedQuote` are server-verified data; they are never bound from the client body. The example only creates an upgrade intent, without marking paid or granting features.
 
 ```java
 import java.time.Instant;
@@ -246,177 +246,177 @@ final class UpgradeDecisionPolicy {
 }
 ```
 
-`mayManageThisSubscription` phải là kết quả kiểm tra có thẩm quyền cho chính subscription đang xử lý, không phải một cờ hoặc role client tự gửi. Báo giá phải được tạo theo danh mục, hạn mức sản phẩm, loại tiền và chính sách đúng trước khi được dùng như `TrustedQuote`.
+`mayManageThisSubscription` must be the result of an authoritative check for the exact subscription being processed, not a client-sent flag or role. The quote must have been created against the catalog, product limits, currency, and proper policy before being used as `TrustedQuote`.
 
-Đoạn mã lược bỏ validation đầy đủ của các record, việc xác minh quyền hiện hành và kiểm soát đồng thời. Nó không tự chứng minh quote được phát hành đúng hoặc operation đã được ghi. Tên lớp có chữ `Trusted` không thay thế quy trình tải và xác minh nguồn.
+The snippet omits full record validation, current permission verification, and concurrency controls. It does not by itself prove the quote was validly issued or the operation was persisted. Having `Trusted` in the class name does not replace loading and verifying the source.
 
-Nếu có luồng gói miễn phí hoặc thay đổi không thu tiền, mô hình hóa quyết định đó riêng theo policy. Không giả một kết quả thanh toán thành công để ép mọi loại thay đổi qua cùng một nhánh.
+If there are free-tier flows or zero-charge changes, model those decisions separately per policy. Do not spoof a successful payment outcome to force every change type through the same branch.
 
-## 7. Nhận yêu cầu không đồng nghĩa cấp tính năng
+## 7. Accepting a request does not equal granting features
 
-Sau khi có ý định hợp lệ, máy chủ cần nhận nó một cách bền vững:
+Once a valid intent exists, the server must accept it durably:
 
 ```text
 BEGIN TRANSACTION
-  nhận quyền xử lý idempotency key theo tenant, actor và loại lệnh
-  tải và bảo vệ subscription trong phạm vi được phép
-  kiểm tra quyền, version, trạng thái và quote
-  kiểm tra quy tắc không có thay đổi đang chờ xung đột
-  ghi upgrade request với snapshot giá và version nguồn
-  tạo payment operationId ổn định
-  ghi outbox yêu cầu thanh toán, audit và kết quả tiếp nhận
+  claim idempotency key processing rights by tenant, actor, and command type
+  load and protect subscription within allowed scope
+  check permissions, version, state, and quote
+  check rules preventing conflicting pending changes
+  write upgrade request with price snapshot and source version
+  create stable payment operationId
+  write payment request outbox, audit, and acceptance result
 COMMIT
 ```
 
-Kết quả lúc này có thể là `AWAITING_PAYMENT`. Tenant chưa được cấp gói chỉ vì request đã được nhận hoặc frontend đã chuyển sang màn hình tiếp theo.
+The outcome at this stage can be `AWAITING_PAYMENT`. The tenant has not been granted the plan merely because the request was accepted or the frontend moved to the next screen.
 
-Giá trị gửi sang nhà cung cấp lấy từ operation đã chốt. Không nhận lại một số tiền do client gửi ở bước sau rồi dùng nó thay thế snapshot.
+Values sent to the provider come from the finalized operation. Do not accept another amount sent by the client in a later step and use it to replace the snapshot.
 
-Chính sách giữ giá cần rõ ràng. Nếu quote cam kết một giá đến thời hạn nhất định, có thể dùng giá đó khi đúng điều kiện. Nếu chính sách yêu cầu báo giá lại, người dùng phải được xử lý theo hợp đồng đó; không âm thầm tính một giá mới rồi coi người dùng đã đồng ý.
+Price-locking policy must be explicit. If a quote guarantees a price until a specific deadline, that price can be used when conditions hold. If policy requires re-quoting, users must be handled per that contract; do not silently compute a new price and treat the user as having consented.
 
-Thuế, phí, điều chỉnh kỳ hoặc phân bổ theo thời gian nếu có phải được mô hình hóa trong pricing engine và snapshot tương ứng. Không để các khoản chưa mô hình hóa được bù bằng một `total` tùy ý từ client.
+Taxes, fees, billing-cycle adjustments, or proration if applicable must be modeled inside the pricing engine and corresponding snapshot. Do not let unmodeled items be patched via an arbitrary `total` from the client.
 
-## 8. Xác nhận thanh toán từ nguồn có thẩm quyền
+## 8. Confirming payment from an authoritative source
 
-Các dữ liệu sau không tự chứng minh đã thanh toán:
+The following do not by themselves prove payment succeeded:
 
-- Query string `paymentStatus=success` trên trang quay lại.
-- Một cờ thành công do SDK hoặc bộ nhớ client gửi lên mà chưa được đối chiếu.
-- Ảnh chụp màn hình giao dịch.
-- Một transaction ID thật nhưng thuộc operation hoặc tài khoản khác.
-- Một message có tên `PaymentSucceeded` từ nguồn không được phép xác nhận.
+- Query string `paymentStatus=success` on a return URL.
+- A success flag sent by an SDK or client storage without reconciliation.
+- A transaction screenshot.
+- A real transaction ID belonging to another operation or account.
+- A message named `PaymentSucceeded` from an unauthorized source.
 
-Máy chủ cần kiểm tra theo giao thức của nguồn thanh toán:
-
-```text
-nguồn và tính xác thực của bằng chứng
-đúng loại sự kiện và tài khoản nhận tương ứng
-đúng operation đã được máy chủ tạo
-đúng số tiền và loại tiền cần xác nhận
-trạng thái giao dịch đáp ứng chính sách công nhận thanh toán
-định danh giao dịch chưa được dùng cho một hậu quả khác trái quy tắc
-cách xử lý sự kiện lặp, cũ hoặc mâu thuẫn
-```
-
-Tenant và gói được tra từ operation có thẩm quyền, không lấy tùy ý một `tenantId` hoặc `planCode` do callback khai mà không đối chiếu.
-
-Việc nhận và áp dụng một kết quả cục bộ cần chống lặp bằng transaction hoặc cơ chế tương đương. Nếu có inbox sự kiện, ghi nhận đã xử lý và cập nhật kết quả cần có ranh giới nhất quán phù hợp.
-
-Timeout không chứng minh chưa thu tiền. Khi chưa biết kết quả, giữ operation và đối soát; không tạo một lần thanh toán mới chỉ vì client thử lại.
-
-## 9. Áp dụng gói và kiểm tra entitlement là các quyết định riêng
-
-Một kết quả thanh toán đúng là điều kiện quan trọng, nhưng bước áp dụng vẫn phải bảo đảm nó thuộc đúng thay đổi hiện tại.
-
-Các kiểm tra có thể gồm:
-
-- Upgrade request và payment operation liên kết đúng nhau.
-- Snapshot gói, số lượng và giá là bản đã được chấp nhận.
-- Subscription vẫn ở version hoặc điều kiện nguồn phù hợp.
-- Không có thay đổi mới hơn đã được áp dụng theo một quy trình khác.
-- Operation chưa được dùng để áp dụng gói thêm lần nữa.
-- Những guard hiện tại mà policy yêu cầu vẫn đúng.
-
-Trong transaction áp dụng, cập nhật gói và dữ liệu entitlement cục bộ bắt buộc, tăng version, ghi kết quả cùng outbox liên quan. Không chỉ đặt `isPro=true` mà bỏ qua số lượng, thời hạn và định nghĩa tính năng.
-
-Khi một người gọi tính năng, cổng thực thi cần kiểm tra thêm:
+The server must verify according to the payment source's protocol:
 
 ```text
-tenant có entitlement đang có hiệu lực cho tính năng
-AND actor có membership và permission phù hợp
-AND đối tượng thuộc phạm vi được phép
-AND trạng thái và hạn mức sử dụng còn cho phép
+origin and authenticity of the evidence
+matching event type and corresponding receiving account
+matching server-created operation
+matching amount and currency to confirm
+transaction state satisfying payment recognition policy
+transaction identifier not already used for another effect against rules
+handling for duplicate, stale, or conflicting events
 ```
 
-Một tenant mua gói nâng cao không làm mọi thành viên trở thành quản trị viên. Ngược lại, có role quản trị không tự chứng minh tenant đã có entitlement trả phí mà policy yêu cầu.
+Tenant and plan are looked up from the authoritative operation, not taken arbitrarily from a callback-declared `tenantId` or `planCode` without reconciliation.
 
-Nếu tính năng có quota dùng chung, việc nhận tài nguyên phải được bảo vệ ở máy chủ. Bộ đếm hiển thị trên trình duyệt hoặc điện thoại không ngăn hai request đồng thời cùng vượt hạn mức.
+Accepting and applying an outcome locally requires deduplication via transaction or equivalent mechanism. If using an event inbox, recording processed status and updating outcomes need an appropriate consistency boundary.
 
-## 10. Quyết định phải còn đúng tại ranh giới có hiệu lực
+Timeouts do not prove no charge occurred. When outcomes are unknown, retain the operation and reconcile; do not create a new payment attempt just because the client retries.
 
-Lỗi kiểm tra trước, sử dụng sau có thể xảy ra ngay trong backend:
+## 9. Applying plans and checking entitlements are separate decisions
+
+A valid payment outcome is a critical condition, yet the application step must still ensure it belongs to the right current change.
+
+Checks can include:
+
+- The upgrade request and payment operation link properly to each other.
+- The plan, seat count, and price snapshot are the accepted version.
+- The subscription is still at a matching version or source condition.
+- No newer change was already applied via another workflow.
+- The operation has not already been used to apply the plan again.
+- Current policy-required guards remain valid.
+
+In the application transaction, update the plan and required local entitlement data, increment version, and write outcome and related outbox. Do not merely set `isPro=true` while ignoring seat counts, expiration, and feature definitions.
+
+When someone invokes a feature, the execution gate must check further:
 
 ```text
-đọc subscription version 12
-kiểm tra có thể nâng cấp
-                    request khác áp dụng một thay đổi và lên version 13
-ghi gói dựa trên kết luận của version 12 mà không kiểm tra lại
+tenant has an active entitlement for the feature
+AND actor has appropriate membership and permissions
+AND object belongs to allowed scope
+AND state and usage quotas still permit
 ```
 
-Cần khóa, version hoặc cập nhật có điều kiện để quyết định không được dùng sai trên trạng thái mới. Các bước ghi liên quan phải tham gia cùng giao thức nhất quán.
+A tenant purchasing an upgraded plan does not make every member an administrator. Conversely, having an admin role does not prove the tenant holds the paid entitlement required by policy.
 
-Nếu quyền quản lý bị thu hồi đồng thời, hệ thống cần định nghĩa thời điểm quyền được tiêu thụ để nhận yêu cầu. Một cờ lấy từ cache cũ không đủ nếu hợp đồng đòi hiệu lực tại ranh giới hiện hành.
+If a feature has shared quotas, claiming resources must be protected on the server. Counters displayed on a browser or phone do not stop two concurrent requests from exceeding the limit together.
 
-Kết quả bên ngoài làm tình huống phức tạp hơn. Nếu đã thu tiền nhưng subscription đổi version trước khi áp dụng, không được tùy tiện bỏ qua khoản thu hoặc ghi đè gói mới. Cần trạng thái xử lý ngoại lệ hoặc đối soát với quy tắc điều chỉnh, áp dụng lại có thẩm quyền hay hoàn tiền phù hợp.
+## 10. Decisions must still hold at the effective boundary
 
-Một transaction cục bộ không tạo transaction nguyên tử với nhà cung cấp. Nguồn quyền, payment operation và subscription phải có những ranh giới được mô tả chính xác, không chỉ một hàm tên `upgradeAtomically`.
-
-## 11. Bằng chứng do client mang theo vẫn có thể sử dụng nếu được xác minh đúng
-
-Server authoritative không có nghĩa mọi dữ liệu hợp lệ bắt buộc phải nằm trong một bảng trên cùng máy chủ. Client có thể mang một token, ticket hoặc báo giá được phát hành qua cơ chế có tính toàn vẹn phù hợp.
-
-Điểm nhận vẫn phải xác minh:
-
-- Bên phát hành và loại bằng chứng được chấp nhận.
-- Mục đích và API hoặc đối tượng nhận được phép sử dụng.
-- Tenant, actor hoặc tài nguyên mà bằng chứng ràng buộc theo thiết kế.
-- Nội dung, version, thời hạn và trạng thái hiệu lực liên quan.
-- Cơ chế chống dùng lại nếu nghiệp vụ yêu cầu một lần sử dụng.
-
-Chữ ký hợp lệ không tự cấp quyền cho người cầm một báo giá của người khác. Một bằng chứng còn nguyên vẹn cũng có thể đã cũ hoặc không còn áp dụng cho nội dung hiện tại.
-
-Không đặt bí mật phát hành quyền chung trong client rồi coi client là bên có thẩm quyền ký mọi quyết định. Việc bảo vệ credential thiết bị, xác thực môi trường hoặc kênh truyền cần được hiểu theo đúng bảo đảm của từng cơ chế.
-
-CSRF token, CORS hoặc kiểm tra nguồn request có mục đích riêng. Chúng không tự xác lập giá, entitlement hoặc bằng chứng đã thanh toán. Request hợp lệ theo cơ chế phiên vẫn cần kiểm tra nghiệp vụ đầy đủ.
-
-## 12. Idempotency và xử lý bất đồng bộ giữ nguyên một ý định
-
-Một lần nâng cấp có thể đi qua nhiều lần gửi:
+Time-of-check to time-of-use bugs can occur right inside the backend:
 
 ```text
-client gửi → mất phản hồi
-client retry cùng lệnh
-outbox gửi lại yêu cầu
-nhà cung cấp gửi lại callback
-worker áp dụng chạy lại sau restart
+read subscription version 12
+check upgrade allowed
+                    another request applies a change and bumps to version 13
+write plan based on version 12's conclusion without rechecking
 ```
 
-Mỗi ranh giới cần có định danh và invariant tương ứng:
+Locking, versioning, or conditional updates are needed so decisions are not misapplied onto a newer state. Related writes must participate in the same consistency protocol.
 
-| Ranh giới | Điều cần bảo vệ |
+If management permissions are revoked concurrently, the system must define when permissions are consumed to accept the request. A flag taken from a stale cache is insufficient if the contract demands validity at the current boundary.
+
+External outcomes complicate the situation. If payment was collected yet the subscription changed version before application, one cannot arbitrarily ignore the charge or overwrite the new plan. An exception-handling or reconciliation state is needed with rules for adjustment, authoritative re-application, or appropriate refund.
+
+A local transaction does not create an atomic transaction with the provider. Permission sources, payment operations, and subscriptions must have accurately described boundaries, not just a function named `upgradeAtomically`.
+
+## 11. Client-carried evidence can still be used if verified properly
+
+Server authoritative does not mean all valid data must live in one table on the same server. A client can carry a token, ticket, or quote issued through an appropriate integrity-protected mechanism.
+
+The receiving point must still verify:
+
+- Accepted issuer and evidence type.
+- Intended purpose and allowed receiving API or object.
+- Tenant, actor, or resource bound by design.
+- Relevant content, version, expiration, and validity state.
+- Anti-reuse mechanism if business requires single use.
+
+A valid signature does not grant authority to someone holding someone else's quote. Intact evidence can also be stale or no longer applicable to current content.
+
+Do not place shared permission-issuing secrets inside the client and treat the client as authorized to sign decisions. Device credential protection, environment attestation, or transport security must be understood according to the exact guarantees of each mechanism.
+
+CSRF tokens, CORS, or request-origin checks serve distinct purposes. They do not establish price, entitlements, or proof of payment. A session-valid request still needs full business validation.
+
+## 12. Idempotency and asynchronous processing preserve a single intent
+
+A single upgrade may go through multiple deliveries:
+
+```text
+client sends → response lost
+client retries same command
+outbox resends request
+provider resends callback
+apply worker reruns after restart
+```
+
+Each boundary needs corresponding identifiers and invariants:
+
+| Boundary | What to protect |
 | --- | --- |
-| Nhận lệnh client | Cùng key và cùng ý định không tạo thêm upgrade request |
-| Tạo payment operation | Một yêu cầu không tạo nhiều lần thu tiền trái policy |
-| Gửi ra ngoài | Tiếp tục cùng operation, dùng cơ chế chống lặp hoặc đối soát phù hợp |
-| Nhận kết quả | Một giao dịch không bị ghi nhận hoặc dùng cấp quyền nhiều lần |
-| Áp dụng subscription | Callback hoặc worker lặp không áp dụng lại một thay đổi cũ |
+| Receiving client command | Same key and same intent do not create extra upgrade requests |
+| Creating payment operation | One request does not create multiple charges against policy |
+| Sending externally | Continue the same operation, use suitable deduplication or reconciliation |
+| Receiving outcome | One transaction is not recorded or used to grant entitlements multiple times |
+| Applying subscription | Duplicate callbacks or worker reruns do not re-apply an old change |
 
-Idempotency key không phải credential và không cấp quyền. Phạm vi cần gắn với tenant, actor và loại thao tác phù hợp; dấu vân tay phải phản ánh đúng quote, lựa chọn và điều kiện của lệnh.
+An idempotency key is not a credential and grants no permission. Its scope must bind to tenant, actor, and appropriate operation type; its fingerprint must accurately reflect the quote, selections, and command preconditions.
 
-Sự kiện cũ không được ghi đè một gói mới hơn chỉ vì nó có tên `PaymentConfirmed`. Consumer cần đối chiếu operation, version và trạng thái. Nếu có tiền thật đã thu, giữ bằng chứng để đối soát thay vì xóa sự kiện như thể chưa từng xảy ra.
+Stale events must not overwrite a newer plan simply because the event is named `PaymentConfirmed`. Consumers must reconcile operation, version, and state. If real money was collected, retain evidence for reconciliation rather than deleting the event as if it never happened.
 
-Không dùng quy tắc “gói cao hơn luôn thắng” hoặc timestamp từ client để giải quyết mọi xung đột. Chúng có thể trái ý định hoặc chính sách của một thay đổi mới đã được chấp nhận.
+Do not use rules like “higher plan always wins” or client timestamps to resolve every conflict. They can violate intent or policies of a newer accepted change.
 
-## 13. Nguồn dữ liệu phân tán, cache và lỗi phụ thuộc
+## 13. Distributed data sources, caches, and dependency failures
 
-Một hệ thống có thể dùng dịch vụ danh tính, policy, pricing và thanh toán riêng. Quyết định có thẩm quyền cần biết thông tin nào được đọc từ nguồn gốc, thông tin nào là bản chiếu và độ cũ nào được chấp nhận.
+A system may use separate identity, policy, pricing, and billing services. Authoritative decisions must know which data comes from origin sources, which are projections, and what staleness is acceptable.
 
-Ví dụ:
+For example:
 
-- Bản sao danh mục có version có thể đủ để hiển thị lựa chọn.
-- Báo giá đã chốt có thể có hiệu lực trong một khoảng thời gian theo cam kết giữ giá.
-- Bản chiếu subscription cập nhật chậm có thể dùng cho giao diện, nhưng chưa chắc đủ cho cổng tạo một hậu quả nhạy cảm.
-- Cache quyền cần đáp ứng chính sách thu hồi tại ranh giới hành động.
+- A versioned catalog replica may suffice for displaying options.
+- A finalized quote may remain valid for a window under a price-lock commitment.
+- An eventually consistent subscription projection may serve UI display, yet fall short for a gate creating sensitive side effects.
+- Permission caches must satisfy revocation policies at the action boundary.
 
-Cache key phải phân biệt tenant, đối tượng và các chiều quyền phù hợp. Một kết quả cho phép hoặc báo giá của tenant A không được trả cho B chỉ vì cùng tên gói hoặc ID cục bộ.
+Cache keys must distinguish tenant, object, and relevant permission dimensions. An allow decision or quote for tenant A must not be served to B just because of a shared plan name or local ID.
 
-Nếu không lấy được dữ liệu bắt buộc để xác lập thẩm quyền, không mặc định cho phép bằng quyền rộng của service. Với hành động nhạy cảm, có thể trả lỗi tạm thời hoặc giữ tiến trình chờ theo hợp đồng, nhưng không tự tạo kết quả thành công.
+If mandatory data needed to establish authority cannot be retrieved, do not default to allowing via broad service permissions. For sensitive actions, return a temporary error or hold progress pending per contract, rather than fabricating a successful outcome.
 
-Các điều kiện hiệu lực cần thực tế với kiến trúc. Nếu nhiều nguồn không chia sẻ một transaction, phải xác định snapshot, version, lease hoặc ranh giới chấp nhận tương ứng. Gọi một nguồn là “source of truth” không tự giải quyết độ trễ giữa đọc và thực hiện.
+Validity conditions must be realistic for the architecture. If multiple sources do not share a transaction, define corresponding snapshots, versions, leases, or acceptance boundaries. Calling one source “source of truth” does not by itself eliminate latency between read and execution.
 
-## 14. Preview và giao diện hỗ trợ người dùng, quyết định cuối nằm ở đường thực thi
+## 14. Previews and UIs assist the user; final decisions sit on the execution path
 
-API preview có thể trả:
+A preview API may return:
 
 ```json
 {
@@ -427,94 +427,94 @@ API preview có thể trả:
 }
 ```
 
-Phản hồi giúp giao diện hiển thị giá và trạng thái nút. Khi người dùng xác nhận, backend vẫn phải kiểm tra request theo hiệu lực của quote, quyền và dữ liệu liên quan.
+The response helps the UI display price and button state. When the user confirms, the backend must still verify the request against quote validity, permissions, and relevant data.
 
-Không yêu cầu client gửi lại `canRequestUpgrade=true` để chứng minh đã preview. Nếu cần chứng minh người dùng đang đồng ý một báo giá, dùng tham chiếu hoặc bằng chứng được ràng buộc đúng nội dung và kiểm tra tại máy chủ.
+Do not require the client to send back `canRequestUpgrade=true` to prove it previewed. If proof that the user agrees to a quote is needed, use a reference or evidence bound to exact content and verified on the server.
 
-Các trạng thái phản hồi phải đúng mức kết quả:
+Response states must match actual outcome levels:
 
-- Đã nhận yêu cầu không phải đã thu tiền.
-- Đã xác nhận thanh toán không phải mọi thay đổi subscription đã hoàn tất.
-- Đã cập nhật gói cục bộ không tự chứng minh mọi hệ thống ngoài đã đồng bộ.
-- Lỗi tạm thời chưa chắc là thất bại nghiệp vụ cuối cùng.
+- Request accepted is not funds collected.
+- Payment confirmed is not all subscription changes finished.
+- Local plan updated does not automatically prove all external systems synced.
+- Temporary errors are not necessarily final business failures.
 
-Lỗi như quote cũ, xung đột version hoặc không có quyền cần mã ổn định theo hợp đồng. Không lộ dữ liệu của tenant khác để giải thích tại sao một quote không được dùng, và không trả entity đầy đủ khi một bước kiểm tra thất bại.
+Errors such as stale quote, version conflict, or unauthorized need stable codes per contract. Do not expose another tenant's data to explain why a quote cannot be used, and do not return full entities when a check fails.
 
-## 15. Mọi đường tạo hiệu ứng phải đi qua cùng nguyên tắc
+## 15. Every side-effect path must follow the same principle
 
-Một luồng web an toàn có thể bị đi vòng qua mobile, API cũ, công cụ hỗ trợ hoặc worker. Cần lập danh mục các đường có thể tạo cùng kết quả.
+A secure web flow can be bypassed via mobile, legacy APIs, support tools, or workers. Catalog all paths capable of producing the same outcome.
 
-| Đường | Điểm cần kiểm tra |
+| Path | What to verify |
 | --- | --- |
-| Web và mobile | Không tin giá, role, trạng thái hoặc entitlement cục bộ |
-| API trực tiếp | Cùng policy và invariant dù caller không qua giao diện |
-| Import và hàng loạt | Không biến cột hoặc thuộc tính thành kết quả có thẩm quyền |
-| Worker | Phân biệt quyền kỹ thuật với căn cứ nghiệp vụ của operation |
-| Callback | Chỉ nguồn được phép xác nhận và chỉ đúng operation |
-| Công cụ quản trị | Quyền và điều kiện ngoại lệ cụ thể, không ghi tùy ý toàn entity |
-| Cấu hình sản phẩm và policy | Thay đổi được quản lý vì chúng là nguồn của quyết định |
+| Web and mobile | Do not trust local prices, roles, states, or entitlements |
+| Direct API | Same policies and invariants even when caller bypasses UI |
+| Imports and batch jobs | Do not turn columns or attributes into authoritative conclusions |
+| Workers | Separate technical privileges from business basis of the operation |
+| Callbacks | Only authorized sources confirm and only for the exact operation |
+| Admin tools | Specific permissions and exception conditions, not arbitrary whole-entity writes |
+| Product and policy configuration | Changes are governed because they are the source of decisions |
 
-Nếu nhân viên hỗ trợ được cấp gói ngoại lệ, đó là hành động riêng có phạm vi, thời hạn và audit phù hợp. Không giả một payment result để hệ thống tưởng khách đã thanh toán.
+If support staff are allowed to grant exception plans, that is a separate action with appropriate scope, duration, and audit. Do not spoof a payment result to trick the system into thinking the customer paid.
 
-Danh mục gói, định nghĩa tính năng, mapping tenant và credential của executor thuộc ranh giới tin cậy. Một người có thể tự sửa giá thành 0 hoặc bật mọi feature trong policy có thể làm mất bảo đảm nếu những thay đổi đó không được kiểm soát tương xứng.
+Plan catalogs, feature definitions, tenant mappings, and executor credentials sit inside the trust boundary. Someone able to set prices to 0 or enable all features in policy can break guarantees if those changes are not commensurately controlled.
 
-Nguyên tắc cũng áp dụng cho quyền theo trường và quan hệ: một command hợp lệ không được mang thêm `ownerId`, `tenantId`, cờ duyệt hoặc metadata để mapper gán ngoài ý định đã được kiểm tra.
+The principle also applies to field-level and relationship permissions: a valid command must not carry extra `ownerId`, `tenantId`, approval flags, or metadata for a mapper to assign beyond the verified intent.
 
-## 16. Ma trận kiểm thử quyết định có thẩm quyền
+## 16. Test matrix for authoritative decisions
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Outcome to preserve |
 | --- | --- |
-| Actor hợp lệ gửi lựa chọn và quote đúng | Chỉ tạo ý định thanh toán cho đúng snapshot |
-| Thêm `paid=true` hoặc `paymentStatus=SUCCEEDED` | Không công nhận thanh toán hay cấp gói |
-| Thêm số tiền thấp hơn hoặc danh sách feature tùy ý | Không thay dữ liệu có thẩm quyền của operation |
-| Quote đúng định dạng nhưng thuộc tenant khác | Không dùng được ngoài scope |
-| Chọn gói hoặc số lượng khác quote | Bị chặn hoặc yêu cầu báo giá mới theo hợp đồng |
-| Actor có role ở tenant khác | Không quản lý subscription ngoài phạm vi |
-| Actor là thành viên nhưng không có quyền billing | Không được tạo thay đổi chỉ vì có quyền sử dụng app |
-| Có quyền billing nhưng tenant chưa có entitlement | Không tự được dùng tính năng trả phí ngoài quy trình |
-| Redirect hoặc client SDK báo thành công | Không áp dụng gói khi chưa có bằng chứng được xác minh |
-| Giao dịch thật nhưng sai operation, số tiền hoặc loại tiền | Không dùng làm căn cứ cấp gói tương ứng |
-| Quyền hoặc quote hết hiệu lực trước ranh giới chấp nhận | Xử lý theo chính sách thời gian và thu hồi đã chọn |
-| Dịch vụ bắt buộc không khả dụng | Không mặc định cho phép hoặc tạo thành công giả |
+| Valid actor sends matching selection and quote | Creates only payment intent for exact snapshot |
+| Add `paid=true` or `paymentStatus=SUCCEEDED` | Neither recognizes payment nor grants plan |
+| Add lower amount or arbitrary feature list | Does not alter authoritative operation data |
+| Well-formed quote belonging to another tenant | Unusable outside scope |
+| Select plan or seats differing from quote | Blocked or requires new quote per contract |
+| Actor holds role in another tenant | Cannot manage subscription outside scope |
+| Actor is a member without billing rights | Cannot make changes merely by having app access |
+| Has billing rights while tenant lacks entitlement | Cannot use paid features outside flow |
+| Redirect or client SDK reports success | Plan not applied without verified evidence |
+| Real transaction for wrong operation, amount, or currency | Not used as basis to grant corresponding plan |
+| Permission or quote expires before acceptance boundary | Handled per chosen time and revocation policy |
+| Required service unavailable | Does not default to allow or fake success |
 
-Mỗi nhóm cần ca đối chứng thành công. Một request bị chặn bởi schema sai chưa chứng minh quyền tenant hoạt động; một token hết hạn chưa chứng minh hệ thống không tin `paid=true` khi token hợp lệ.
+Every group needs successful control cases. A request blocked by bad schema does not prove tenant permissions work; an expired token does not prove the system ignores `paid=true` when the token is valid.
 
-Oracle nên dựa trên hợp đồng nghiệp vụ và fixture có thẩm quyền độc lập, không lấy chính hàm production tính expected rồi tự so với kết quả của nó.
+Oracles should derive from business contracts and independent authoritative fixtures, not by calling the production function itself to compute expected values and comparing against its own output.
 
-## 17. Kiểm thử cạnh tranh, tác dụng phụ và khả năng giải thích
+## 17. Testing concurrency, side effects, and explainability
 
-Các lịch thực thi cần quan sát:
+Execution schedules to observe:
 
-| Kịch bản | Invariant hoặc hành vi cần giữ |
+| Scenario | Invariant or behavior to preserve |
 | --- | --- |
-| Hai request nâng cấp cùng subscription version | Không tạo thay đổi đang chờ xung đột trái policy |
-| Retry sau mất phản hồi | Không tạo thêm operation hoặc lần thu tiền |
-| Callback lặp và worker chạy lại | Không cấp entitlement hoặc áp dụng gói nhiều lần |
-| Thanh toán xác nhận sau một thay đổi gói mới | Không ghi đè version mới; giữ tiền và operation để xử lý đúng |
-| Thu hồi quyền đồng thời với nhận yêu cầu | Kết quả theo ranh giới hiệu lực đã định |
-| Cache có dữ liệu cũ hoặc sai tenant | Không cho phép hành động ngoài hợp đồng |
-| Hai request cùng dùng phần quota còn lại | Hạn mức vẫn đúng sau mọi commit |
-| Lỗi giữa lưu operation và ghi outbox | Không để ý định thiếu độ bền hoặc được gửi ngoài commit |
-| Nhà cung cấp thành công nhưng response timeout | Không giả định chưa thu tiền và tạo lại tùy ý |
+| Two upgrade requests on same subscription version | Does not create conflicting pending changes against policy |
+| Retry after lost response | Does not create extra operations or charges |
+| Duplicate callbacks and worker reruns | Does not grant entitlements or apply plan multiple times |
+| Payment confirmed after a newer plan change | Does not overwrite newer version; preserves funds and operation for proper handling |
+| Permission revoked concurrently with request intake | Result matches defined validity boundary |
+| Cache holds stale or wrong-tenant data | Does not allow out-of-contract actions |
+| Two requests compete for remaining quota | Quota remains accurate after all commits |
+| Failure between saving operation and writing outbox | Does not leave intent lacking durability or sent outside commit |
+| Provider succeeds while response times out | Does not assume uncharged and arbitrarily recreate |
 
-Kiểm tra cả subscription, quote, upgrade request, payment operation, entitlement, outbox, sổ quota và lời gọi tới fake provider. Một response lỗi không chứng minh an toàn nếu hiệu ứng ngoài đã được gửi.
+Inspect subscription, quote, upgrade request, payment operation, entitlement, outbox, quota ledger, and calls to fake providers. An error response does not prove safety if external effects were already sent.
 
-Audit cần chỉ ra actor thực tế, tenant, hành động, snapshot, các version, căn cứ quyền, operation và kết quả đã commit. Phân biệt request bị từ chối, operation được tiếp nhận, thanh toán được xác nhận và quyền sử dụng đã áp dụng.
+Audits should show actual actor, tenant, action, snapshot, versions, permission basis, operation, and committed outcome. Distinguish rejected request, accepted operation, confirmed payment, and applied entitlement.
 
-Không log token, credential hoặc toàn bộ dữ liệu thanh toán. Lưu định danh và bằng chứng cần thiết tại nơi có quyền truy cập phù hợp để giải thích quyết định mà không tạo nguồn rò rỉ mới.
+Do not log tokens, credentials, or full payment details. Store necessary identifiers and evidence with proper access controls to explain decisions without creating new leak sources.
 
-Các kiểm thử transaction và concurrency cần cơ chế lưu trữ cùng lịch đồng bộ phù hợp. Mock một kết quả cho phép hoặc gửi hai request tuần tự không chứng minh cửa sổ giữa kiểm tra và commit đã được bảo vệ.
+Transaction and concurrency tests need real storage mechanisms and synchronization schedules. Mocking an allow outcome or sending two requests sequentially does not prove the check-to-commit window is protected.
 
-## 18. Cách áp dụng server authoritative decisions vào một tính năng
+## 18. How to apply server authoritative decisions to a feature
 
-1. Liệt kê các kết quả có hậu quả: đổi quyền, đổi trạng thái, nhận tiền, cấp tài nguyên hoặc sử dụng quota.
-2. Xác định nguồn có thẩm quyền, phạm vi và hiệu lực của từng dữ liệu tham gia quyết định.
-3. Thiết kế lệnh client chỉ chứa ý định, tham chiếu và các điều kiện phù hợp.
-4. Xác minh actor, tenant, quyền đối tượng và quyền trường trước khi tạo hiệu ứng.
-5. Dùng dữ liệu máy chủ hoặc bằng chứng đã được xác minh để tính và kiểm tra kết quả.
-6. Đặt ranh giới nhận quyết định với transaction, version và invariant chống cạnh tranh.
-7. Tách ý định, kết quả bên ngoài và bước áp dụng; dùng operation ổn định, chống lặp và đối soát.
-8. Thực thi quyền sử dụng tại các cổng tính năng, không chỉ dựa vào trạng thái giao diện.
-9. Bao phủ mọi kênh gọi, cấu hình nguồn, lỗi phụ thuộc và các lịch retry hoặc concurrency trong kiểm thử.
+1. List consequential outcomes: permission changes, state changes, collecting money, granting resources, or consuming quotas.
+2. Identify authoritative source, scope, and validity for every piece of data participating in the decision.
+3. Design client commands to contain only intent, references, and appropriate preconditions.
+4. Verify actor, tenant, object permissions, and field permissions before creating effects.
+5. Use server data or verified evidence to calculate and check outcomes.
+6. Place the decision-acceptance boundary inside transactions, versions, and anti-concurrency invariants.
+7. Separate intent, external outcomes, and application steps; use stable operations, deduplication, and reconciliation.
+8. Enforce usage entitlements at feature gates, not merely relying on UI state.
+9. Cover all invocation channels, source configurations, dependency failures, and retry or concurrency schedules in testing.
 
-Quyết định có thẩm quyền đến từ căn cứ đúng nguồn, đúng đối tượng và còn hiệu lực tại ranh giới được hệ thống chấp nhận. Máy chủ cần biến ý định thành kết quả bằng quy tắc được thực thi và dữ liệu bền vững, rồi để client hiển thị kết quả đó thay vì tự xác lập nó.
+Authoritative decisions come from the right source, right object, and current validity at the system's acceptance boundary. The server must turn intent into outcomes through enforced rules and durable data, then let the client display those outcomes rather than establishing them itself.

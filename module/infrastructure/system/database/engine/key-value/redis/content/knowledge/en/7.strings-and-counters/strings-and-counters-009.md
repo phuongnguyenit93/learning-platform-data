@@ -1,18 +1,18 @@
-# Giới hạn kích thước, chi phí sao chép và lựa chọn cấu trúc
+# Size Limits, Copying Costs, and Choosing Data Structures
 
-## 1. Vì sao một khóa Redis nhỏ về số lượng có thể lớn về chi phí?
+## 1. Why Can a Small Number of Redis Keys Still Be Expensive?
 
-Redis là cơ sở dữ liệu khóa–giá trị thường giữ tập dữ liệu làm việc trong RAM. Dù Redis có các cấu trúc String, Hash, List, Set, Sorted Set và Streams, nhiều ứng dụng bắt đầu bằng lựa chọn đơn giản nhất: serialize toàn bộ đối tượng thành JSON rồi lưu vào một **String**. Cách làm này thuận tiện khi dữ liệu nhỏ và thường được đọc nguyên khối; nhưng khi đối tượng lớn dần hoặc chỉ một phần nhỏ được cập nhật, chi phí có thể tăng nhanh.
+Redis is a key–value database that typically keeps its working dataset in RAM. Even though Redis offers String, Hash, List, Set, Sorted Set, and Streams, many applications start with the simplest option: serializing an entire object into JSON and storing it in a single **String**. This works nicely when payloads are small and read as a whole; however, as objects grow or only a small part changes, costs escalate quickly.
 
-Ví dụ, dịch vụ quản lý giỏ hàng ghi cả giỏ hàng thành một JSON String:
+For example, a shopping-cart service stores the whole cart as a JSON String:
 
 ~~~redis
 SET cart:user:42 "{\"items\":[{\"sku\":\"A\",\"quantity\":1},{\"sku\":\"B\",\"quantity\":2}]}" EX 1800
 ~~~
 
-Nếu muốn tăng số lượng của sản phẩm A, ứng dụng phải đọc toàn bộ JSON, deserialize, sửa một trường, serialize lại và ghi toàn bộ chuỗi. Nếu có nhiều instance Java cùng làm việc, chuỗi `GET` rồi `SET` còn có thể gây **mất cập nhật (lost update)**. Khi giỏ hàng lớn, các byte không thay đổi vẫn phải được truyền qua mạng và xử lý lại.
+To increment the quantity of product A, the app must read the entire JSON, deserialize it, update one field, serialize it back, and overwrite the entire string. With multiple concurrent Java instances, `GET` followed by `SET` also risks **lost updates**. As the cart grows, unchanged bytes are repeatedly transmitted over the network and reprocessed.
 
-Với cùng nghiệp vụ, có thể dùng Hash:
+For the same business requirement, you can use a Hash:
 
 ~~~redis
 HSET cart:user:42:items A 1 B 2
@@ -20,28 +20,28 @@ HINCRBY cart:user:42:items A 1
 HGET cart:user:42:items A
 ~~~
 
-`HINCRBY` diễn đạt phép cập nhật một field ngay trên Redis. Ứng dụng không cần đọc và gửi lại toàn bộ giỏ hàng, đồng thời phép tăng của một lệnh là nguyên tử trên Redis server.
+`HINCRBY` expresses a single-field update directly inside Redis. The app no longer reads and resends the entire cart, and that single-command increment executes atomically on the Redis server.
 
-Đây là trọng tâm của bài trong chương **Chuỗi và bộ đếm**: hiểu **giới hạn kích thước**, **chi phí sao chép/truyền/ghi lại dữ liệu**, rồi **chọn cấu trúc lưu trữ theo thao tác nghiệp vụ**. Cùng một Redis có thể làm cache, database, bộ đếm hay nơi truyền sự kiện, nhưng cách thiết kế khóa quyết định hiệu năng và khả năng vận hành.
+This is the focus of this lesson in the **Strings and Counters** chapter: understanding **size limits**, **copying/transfer/rewrite costs**, and **choosing storage structures around actual business operations**. The same Redis can serve as cache, database, counter, or event buffer, yet key design dictates performance and operability.
 
-Sau bài học, người học cần có thể:
+After this lesson, learners should be able to:
 
-1. Phân biệt kích thước **một value String** với tổng RAM mà Redis dùng.
-2. Nhận diện tác động của String lớn tới kết nối client, CPU, bộ nhớ, snapshot, AOF và replication.
-3. Chọn giữa String, Hash, List, Set, Sorted Set và Streams dựa trên truy cập thực tế.
-4. Sử dụng lệnh kiểm tra kích thước, kiểu và bộ nhớ để chẩn đoán big key.
-5. Thiết kế bộ đếm và dữ liệu phân mảnh hợp lý, tránh đọc–sửa–ghi nguyên khối.
+1. Distinguish the size of **one String value** from the total RAM consumed by Redis.
+2. Recognize the impact of large Strings on client connections, CPU, memory, snapshots, AOF, and replication.
+3. Choose among String, Hash, List, Set, Sorted Set, and Streams based on actual access patterns.
+4. Use inspection commands for size, type, and memory to diagnose big keys.
+5. Design counters and partitioned data cleanly, avoiding full-object read–modify–write cycles.
 
-## 2. String của Redis là chuỗi byte, không chỉ là văn bản
+## 2. Redis Strings Are Byte Sequences, Not Just Text
 
-Redis String là một dãy byte **binary-safe**. Nó có thể chứa:
+A Redis String is a **binary-safe** byte sequence. It can hold:
 
-- Văn bản UTF-8, mã định danh, token hoặc thông báo ngắn.
-- Số nguyên hoặc biểu diễn số được các lệnh bộ đếm xử lý.
-- JSON, CSV, Protobuf, MessagePack hoặc dữ liệu nhị phân.
-- Nội dung nén, bitmap hay dữ liệu tuần tự hóa do ứng dụng định nghĩa.
+- UTF-8 text, identifiers, tokens, or short messages.
+- Integers or numeric representations operated on by counter commands.
+- JSON, CSV, Protobuf, MessagePack, or raw binary payloads.
+- Compressed content, bitmaps, or application-defined serialized data.
 
-Ví dụ:
+Example:
 
 ~~~redis
 SET lab:string:text "hello"
@@ -58,27 +58,27 @@ TYPE lab:string:json
 # string
 ~~~
 
-Việc Redis thấy `string` không có nghĩa nó hiểu schema JSON hay luôn xem số là số thực. Nội dung do ứng dụng chịu trách nhiệm mã hóa và diễn giải.
+Seeing `string` does not mean Redis understands JSON schemas or treats numbers as floats everywhere. The application owns encoding and interpretation.
 
-### Giới hạn kích thước của một String
+### Size Limit of a Single String
 
-Theo giới hạn thông dụng của Redis, một giá trị String có kích thước tối đa khoảng **512 MiB (536.870.912 byte)**. Đây là giới hạn **cho một value String**, không phải giới hạn tổng kích thước dữ liệu của Redis instance. Khi dùng bản Redis hoặc dịch vụ được quản lý có thiết lập/giới hạn khác, cần kiểm tra tài liệu và cấu hình thực tế.
+Under standard Redis defaults, a single String value has a maximum size of about **512 MiB (536,870,912 bytes)**. This is the limit **for one String value**, not the total dataset limit of a Redis instance. When using a custom build or managed Redis service with different settings/limits, verify its documentation and live configuration.
 
-Không nên lấy giới hạn tối đa làm mục tiêu thiết kế. Một value chỉ vài MiB cũng có thể là **big key** nếu xuất hiện trong đường truy cập nóng, được truyền hàng nghìn lần mỗi giây hoặc phải serialize/deserialize liên tục. Ngược lại, nhiều khóa nhỏ cộng lại cũng có thể chiếm rất nhiều RAM do chi phí metadata, bộ cấp phát và số lượng đối tượng lớn.
+Never treat the maximum ceiling as a design target. Even a few MiB can act as a **big key** if accessed on a hot path, transferred thousands of times per second, or repeatedly serialized/deserialized. Conversely, millions of tiny keys can also consume substantial RAM due to metadata, allocator overhead, and object counts.
 
-| Phạm vi | Điều cần tính | Sai lầm thường gặp |
+| Scope | What to Account For | Common Mistake |
 |---|---|---|
-| Một value String | Số byte của value, chi phí đọc/ghi nguyên khối | Nghĩ rằng nhỏ hơn 512 MiB là luôn an toàn |
-| Một khóa Redis | Tên khóa, kiểu, metadata, value và expiry nếu có | Chỉ nhìn dung lượng payload |
-| Một collection lớn | Số field/member/entry, độ dài mỗi phần tử, cấu trúc nội bộ | Một Hash/Set có một triệu phần tử vẫn chỉ là “một khóa” |
-| Toàn instance | Dữ liệu, overhead, client buffers, fragmentation, replication/persistence | Cộng `STRLEN` rồi coi đó là RAM thực |
-| Hệ thống đa node | Mỗi shard, replica và tải phân phối theo khóa | Nhìn tổng RAM cluster mà bỏ qua shard nóng |
+| One String value | Payload byte count, whole-value read/write cost | Assuming anything under 512 MiB is automatically safe |
+| One Redis key | Key name, type, metadata, value, and optional expiry | Looking only at payload size |
+| One large collection | Field/member/entry count, element sizes, internal structure | Treating a Hash/Set with 1M entries as "just one key" |
+| Whole instance | Data, overhead, client buffers, fragmentation, replication/persistence | Summing `STRLEN` and assuming that equals actual RAM |
+| Multi-node system | Per-shard, per-replica, and per-key load distribution | Checking cluster-wide RAM while ignoring one hot shard |
 
-**String không tự động tốt hơn Hash chỉ vì tên “String” ngắn hơn**, cũng không phải mọi đối tượng có nhiều thuộc tính đều nên chuyển sang Hash. Phải xét loại thao tác và cách dữ liệu thay đổi.
+**A String is not automatically cheaper than a Hash just because "String" sounds simpler**, nor should every multi-attribute object automatically become a Hash. Evaluate operations and mutation patterns.
 
-## 3. STRLEN đo byte, MEMORY USAGE ước tính RAM
+## 3. STRLEN Measures Bytes; MEMORY USAGE Estimates RAM
 
-Redis cung cấp các góc nhìn khác nhau về kích thước:
+Redis exposes distinct views of size:
 
 ~~~redis
 STRLEN lab:string:text
@@ -87,68 +87,68 @@ TYPE lab:string:text
 OBJECT ENCODING lab:string:text
 ~~~
 
-- `STRLEN` trả **độ dài giá trị String tính theo byte**, thường có độ phức tạp O(1). Nó không bao gồm byte của tên khóa, metadata Redis hay chi phí allocator.
-- `MEMORY USAGE` cho biết lượng bộ nhớ Redis ước tính dùng để lưu khóa và giá trị đó, gồm overhead liên quan; con số phụ thuộc encoding, phiên bản, allocator và cách lấy mẫu của một số kiểu tập hợp.
-- `TYPE` cho biết kiểu dữ liệu logic của khóa.
-- `OBJECT ENCODING` giúp quan sát biểu diễn nội bộ, nhưng không phải API schema hay hợp đồng ứng dụng nên phụ thuộc vào encoding cụ thể.
+- `STRLEN` returns the **String value length in bytes**, typically in O(1) time. It excludes the key name's bytes, Redis metadata, and allocator overhead.
+- `MEMORY USAGE` reports Redis's estimated RAM usage for storing that key and value including overhead; the figure depends on encoding, version, allocator, and sampling for certain collection types.
+- `TYPE` reports the logical Redis data type of the key.
+- `OBJECT ENCODING` reveals internal representation for diagnostics, not an application schema or contract to depend upon.
 
-Ví dụ với ký tự Unicode:
+Example with Unicode characters:
 
 ~~~redis
 SET lab:string:unicode "Việt"
 STRLEN lab:string:unicode
-# (integer) 6 trong UTF-8: V(1) + i(1) + ệ(3) + t(1) = 6 byte
+# (integer) 6 in UTF-8: V(1) + i(1) + ệ(3) + t(1) = 6 bytes
 ~~~
 
-**Chú ý:** chuỗi `Việt` gồm bốn ký tự hiển thị nhưng sử dụng **6 byte** trong UTF-8. Khi thực hành, terminal hoặc client phải gửi đúng UTF-8 mới cho kết quả dự kiến.
+**Note:** `"Việt"` has four visible characters yet occupies **6 bytes** in UTF-8. In practice, your terminal or client must actually send UTF-8 to observe the expected count.
 
-`STRLEN` áp dụng cho String. Muốn biết Hash có bao nhiêu field dùng `HLEN`; List có bao nhiêu phần tử dùng `LLEN`; Set dùng `SCARD`; Sorted Set dùng `ZCARD`; Stream có số entry qua `XLEN`. Các lệnh đếm phần tử không trực tiếp cho biết số **byte trong RAM**.
+`STRLEN` applies only to Strings. Check Hash field count with `HLEN`, List length with `LLEN`, Set cardinality with `SCARD`, Sorted Set cardinality with `ZCARD`, and Stream entry count with `XLEN`. Element counts do not directly tell you **RAM bytes**.
 
-### Vì sao MEMORY USAGE không trùng STRLEN?
+### Why Doesn't `MEMORY USAGE` Match `STRLEN`?
 
-Một khóa có tên dài, expiry, con trỏ, metadata cấu trúc và overhead allocator. Với nhiều khóa rất nhỏ, chi phí này có thể đáng kể so với payload. Với Hash/Set/Sorted Set, Redis còn có thể dùng các biểu diễn tối ưu theo kích thước phần tử và số lượng member; giới hạn chuyển encoding phụ thuộc phiên bản/cấu hình. `OBJECT ENCODING` có ích khi điều tra, nhưng **không nên viết logic Java dựa vào nó**.
+A key carries its key name, optional expiry, pointers, structural metadata, and allocator overhead. For numerous tiny keys, this overhead can dwarf the payload itself. For Hashes, Sets, and Sorted Sets, Redis also uses memory-efficient compact encodings below version/config thresholds. `OBJECT ENCODING` helps during investigation, yet **Java business logic must never depend on it**.
 
-Ví dụ:
+Example:
 
 ~~~redis
 MEMORY USAGE lab:string:json
 MEMORY USAGE lab:string:missing
-# nil nếu khóa không tồn tại
+# nil if the key does not exist
 ~~~
 
-Khi khảo sát collection lớn, đọc hướng dẫn của `MEMORY USAGE ... SAMPLES` theo phiên bản server để hiểu độ chính xác và chi phí của phép đo. Không chạy liên tục các phép đo quét toàn bộ collection đang rất lớn chỉ để tạo dashboard.
+When inspecting large collections, check your server version's documentation for `MEMORY USAGE ... SAMPLES` to understand accuracy and CPU cost. Never continuously run full-collection scans on huge live structures merely for a dashboard.
 
-## 4. Một GET lớn tốn gì?
+## 4. What Does a Large GET Cost?
 
-Giả sử ứng dụng lưu bản JSON 4 MiB ở khóa `cache:report:daily` và một request chỉ cần một trường nhỏ `totalOrders`. Với Redis String thông thường:
+Suppose an application stores a 4 MiB JSON document at `cache:report:daily` while a request only needs one small field, `totalOrders`. With a standard Redis String:
 
 ~~~text
 Java client              Redis server
      |                        |
      |-- GET report --------->|
-     |                        | Chuẩn bị phản hồi
-     |<-- 4 MiB dữ liệu ------|
-     | Giải mã JSON            |
-     | Lấy totalOrders         |
+     |                        | Prepare response
+     |<-- 4 MiB of data ------|
+     | Decode JSON            |
+     | Extract totalOrders    |
 ~~~
 
-Thao tác này có nhiều loại chi phí:
+This incurs costs across multiple layers:
 
-| Nơi phát sinh | Chi phí |
+| Where Cost Occurs | Cost |
 |---|---|
-| Redis | Xử lý lệnh và chuẩn bị dữ liệu phản hồi; phục vụ một payload lớn |
-| Mạng | Truyền toàn bộ value dù ứng dụng chỉ dùng một phần |
-| Java client | Nhận byte, giải mã UTF-8, phân tích JSON, tạo đối tượng trong heap |
-| JVM | Cấp phát bộ nhớ, tạo áp lực garbage collection nếu thường xuyên tải payload lớn |
-| Độ trễ | Chờ truyền dữ liệu và giải mã; có thể ảnh hưởng các request khác cùng connection |
+| Redis | Processing command and serializing response buffers for a large payload |
+| Network | Transmitting the entire value even though the app uses only a fraction |
+| Java client | Receiving bytes, UTF-8 decoding, JSON parsing, allocating heap objects |
+| JVM | Memory allocations and GC pressure under frequent large-payload reads |
+| Latency | Transmission and decoding delays; can stall other requests on the same connection |
 
-Nếu một response có kích thước `B` byte và được phục vụ `R` lần trong khoảng thời gian đo, riêng lượng dữ liệu phản hồi đã xấp xỉ `B × R`, chưa kể header, request, TLS và replication. Giảm số lần đi mạng bằng pipeline **không làm biến mất** số byte phải chuyển.
+If a `B`-byte response is served `R` times in an observation interval, response payload bytes alone are roughly `B × R`, before headers, requests, TLS, and replication. Reducing network round-trips via pipelining **does not eliminate** the bytes transferred.
 
-Redis xử lý lệnh rất nhanh trên dữ liệu nhỏ, nhưng thông lượng của một đường truy cập vẫn chịu giới hạn băng thông, CPU, kết nối, serialization và bộ nhớ. Đừng dùng một con số benchmark tổng quát để suy rằng một `GET` nhiều MiB luôn có độ trễ thấp.
+Redis executes commands very quickly on small values, yet path throughput remains bound by bandwidth, CPU, connections, serialization, and memory. Never cite a generic benchmark to claim multi-MiB `GET` calls have low latency.
 
-### GETRANGE chỉ hữu ích khi dữ liệu thực sự là chuỗi byte có thể chia phạm vi
+### GETRANGE Helps Only When Data Is Truly a Byte-Addressable Sequence
 
-Redis hỗ trợ đọc một đoạn String:
+Redis supports reading a String slice:
 
 ~~~redis
 SET lab:range "abcdefghij"
@@ -159,38 +159,38 @@ GETRANGE lab:range 4 7
 # "efgh"
 ~~~
 
-Chỉ số đầu/cuối là **offset byte tính từ 0**, và **vị trí cuối được lấy cùng**. Với dữ liệu văn bản UTF-8, cắt byte có thể rơi giữa một ký tự nhiều byte; client sẽ không giải mã thành văn bản hợp lệ. Với JSON, chỉ cắt một đoạn byte thường không tạo JSON độc lập hợp lệ.
+Start and end are **0-based byte offsets, and the end position is inclusive**. On UTF-8 text, slicing bytes can split inside a multi-byte character so the client cannot decode valid text. On JSON, slicing bytes rarely yields valid standalone JSON.
 
-`GETRANGE` có ích cho định dạng nhị phân hoặc payload đã thiết kế sẵn cho truy cập theo offset, không thay thế lựa chọn Hash/field access khi ứng dụng cần lấy các trường nghiệp vụ.
+`GETRANGE` fits binary formats or payloads explicitly structured around byte offsets, not replacing Hash field access when an application needs business attributes.
 
-## 5. Ghi đè String lớn: phần chưa đổi vẫn bị xử lý lại
+## 5. Overwriting Large Strings: Unchanged Bytes Are Still Reprocessed
 
-Khi một String chứa cả đối tượng, cập nhật trường nhỏ theo lối thông thường:
+When a single String holds an entire object, updating a small field typically follows:
 
 ~~~text
 GET key
-deserialize toàn bộ JSON
-đổi field nhỏ
-serialize toàn bộ JSON
+deserialize entire JSON
+update small field
+serialize entire JSON
 SET key newJson
 ~~~
 
-Tác động:
+Consequences:
 
-1. Ứng dụng nhận lại **toàn bộ String** rồi gửi lại **toàn bộ String**.
-2. Java có thể cần đồng thời giữ bản cũ, cấu trúc đối tượng trung gian và bản mới.
-3. Redis phải xử lý giá trị mới; trong quá trình thay thế có thể có thời điểm cần thêm bộ nhớ tạm.
-4. Thao tác `GET` và `SET` tách biệt; client khác có thể ghi đè giá trị ở giữa, dẫn đến lost update.
-5. `SET` mặc định **xóa TTL cũ** của khóa nếu không dùng tùy chọn expiry/`KEEPTTL` phù hợp.
+1. The application receives **the entire String** and sends back **the entire String**.
+2. Java may temporarily hold the old string, intermediate objects, and the new string simultaneously.
+3. Redis must allocate/store the new value; during replacement, temporary extra memory may be needed.
+4. `GET` and `SET` are separate commands; another client can overwrite in between, causing lost updates.
+5. `SET` **clears the key's existing TTL** by default unless an expiry option or `KEEPTTL` is supplied.
 
-Đối với counter, cách sau dễ sai:
+For counters, this pattern breaks easily:
 
 ~~~text
 value = GET counter:orders
 SET counter:orders (value + 1)
 ~~~
 
-Nên dùng:
+Prefer:
 
 ~~~redis
 SET counter:orders 0
@@ -200,11 +200,11 @@ GET counter:orders
 # "11"
 ~~~
 
-`INCR`/`INCRBY` vừa đọc vừa thay đổi giá trị trong cùng **một lệnh nguyên tử trên Redis server**, tránh mất cập nhật do các instance ứng dụng cùng tăng counter. Kiểu của khóa vẫn là `string`.
+`INCR`/`INCRBY` read and update the value in **one atomic command on the Redis server**, avoiding lost updates across app instances. The key's type remains `string`.
 
-### SETRANGE có phải giải pháp cho mọi String lớn?
+### Is `SETRANGE` the Solution for All Large Strings?
 
-`SETRANGE` ghi dữ liệu ở offset byte trong String:
+`SETRANGE` writes bytes at a byte offset inside a String:
 
 ~~~redis
 SET lab:range:write "abcdefgh"
@@ -213,11 +213,11 @@ GET lab:range:write
 # "abXYefgh"
 ~~~
 
-Nó hữu ích khi định dạng dữ liệu là một mảng byte với offset ổn định. Nhưng nếu ghi vượt độ dài hiện tại, Redis có thể phải mở rộng value và điền byte `0` vào phần trống; một offset rất xa tạo ra String lớn ngoài dự kiến. Cũng không nên dùng `SETRANGE` để cập nhật “ký tự thứ N” trong UTF-8 hoặc một field JSON: vị trí byte có thể thay đổi khi nội dung được serialize lại.
+It works well when data is a byte buffer with stable offsets. However, writing past the current length extends the value with `0` bytes; a distant offset creates an unexpectedly huge String. Never use `SETRANGE` to patch "the Nth UTF-8 character" or a JSON field: byte offsets shift whenever content is re-serialized.
 
-## 6. APPEND và tăng trưởng không giới hạn
+## 6. APPEND and Unbounded Growth
 
-Redis cho phép nối byte vào cuối String:
+Redis allows appending bytes to the end of a String:
 
 ~~~redis
 SET lab:append:log "event-1\n"
@@ -225,7 +225,7 @@ APPEND lab:append:log "event-2\n"
 STRLEN lab:append:log
 ~~~
 
-`APPEND` thuận tiện với String ngắn, nhưng nếu mỗi event được ghép vào cùng một value, khóa có thể tăng không giới hạn:
+`APPEND` is convenient for short Strings, yet appending every event onto one key causes unbounded growth:
 
 ~~~text
 event-1
@@ -235,20 +235,20 @@ event-3
 event-1000000
 ~~~
 
-Vấn đề của cách lưu log dưới một String:
+Problems with storing a log inside one String:
 
-- Chỉ cần đọc `GET` là tải toàn bộ lịch sử.
-- Xóa event cũ ở đầu chuỗi không phải thao tác queue thuận tiện.
-- Không có ID sự kiện và ack/retry tích hợp.
-- Value ngày càng lớn, tạo big key và nhiều chi phí bộ nhớ/sao chép.
+- A single `GET` downloads the entire history.
+- Trimming old events from the front is not a clean queue operation.
+- No built-in event IDs or ack/retry tracking.
+- The value grows into a big key with escalating memory and replication costs.
 
-Nếu bài toán là **hàng đợi**, cân nhắc List với `RPUSH`/`LPOP` hoặc giao thức queue thích hợp. Nếu là **sự kiện cần ID, consumer group, ack và retention**, cân nhắc Redis Streams với `XADD`, `XREADGROUP`, `XACK` và quy tắc trim. Nếu là **nội dung log dài hạn**, có thể cần một hệ thống lưu trữ log chuyên dụng.
+For **queues**, consider Lists with `RPUSH`/`LPOP` or an appropriate queue protocol. For **events needing IDs, consumer groups, acks, and retention**, consider Redis Streams (`XADD`, `XREADGROUP`, `XACK`, and trimming rules). For **long-term log storage**, use a dedicated logging store.
 
-`APPEND` không sai; sai là dùng nó cho một lịch sử không giới hạn mà không xác định chính sách tăng trưởng, cách đọc và dọn dữ liệu.
+`APPEND` itself is not wrong; using it for unbounded histories without growth caps, read patterns, and cleanup rules is.
 
-## 7. Counter: String phù hợp vì mỗi lần cập nhật nhỏ và nguyên tử
+## 7. Counters: Strings Fit Because Every Update Is Small and Atomic
 
-Redis String rất phù hợp cho số đếm:
+Redis Strings are well suited for counters:
 
 ~~~redis
 SET lab:counter:views 0
@@ -260,45 +260,45 @@ GET lab:counter:views
 # "3"
 ~~~
 
-Các lệnh tăng/giảm số nguyên làm việc trên String chứa biểu diễn số nguyên hợp lệ. Nếu khóa không tồn tại, `INCR` thường khởi tạo giá trị từ `0` rồi tăng. Nếu khóa chứa nội dung không phải số nguyên hợp lệ, lệnh trả lỗi và không tự chuyển JSON hay văn bản thành số.
+Integer increment/decrement commands act on Strings containing valid integer representations. When the key does not exist, `INCR` starts from `0` and increments. When the key holds non-integer text, the command returns an error instead of coercing JSON or arbitrary text to a number.
 
 ~~~redis
 SET lab:counter:bad "not-a-number"
 INCR lab:counter:bad
-# Lỗi: value không phải integer hoặc nằm ngoài phạm vi hỗ trợ
+# Error: value is not an integer or out of range
 ~~~
 
-### Giới hạn số nguyên và tràn
+### Integer Bounds and Overflow
 
-Các lệnh số nguyên như `INCR`/`INCRBY` hoạt động với số nguyên có dấu **64 bit**; phạm vi biểu diễn là:
+Integer commands such as `INCR`/`INCRBY` operate on **64-bit signed integers**, spanning:
 
 ~~~text
 -9,223,372,036,854,775,808
-đến
+to
  9,223,372,036,854,775,807
 ~~~
 
-Nếu phép tăng/giảm vượt phạm vi, Redis báo lỗi, không âm thầm wrap thành số âm. Dù giới hạn rất lớn, hệ thống có bộ đếm tích lũy nhiều năm hoặc gộp dữ liệu từ nhiều nguồn cần tính toán giới hạn trước.
+If an update exceeds this range, Redis returns an error rather than silently wrapping to negative values. Even though this limit is huge, multi-year cumulative counters or aggregated counts should verify bounds upfront.
 
-`INCRBYFLOAT` hỗ trợ cập nhật số thực trên String, nhưng kết quả và độ chính xác của biểu diễn số thực không phù hợp để thay thế cơ chế tính tiền/sổ cái cần quy tắc làm tròn chặt chẽ. Với dữ liệu tiền tệ, thường nên dùng **đơn vị nguyên nhỏ nhất** và quy tắc nghiệp vụ/transaction có kiểm soát.
+`INCRBYFLOAT` supports floating-point updates on Strings, yet floating-point precision is unsuitable for monetary/ledger math requiring strict rounding rules. For financial values, prefer **integers in the smallest currency unit** with controlled business/transactional safeguards.
 
-### Counter không giải quyết mọi điều kiện nghiệp vụ
+### Counters Do Not Enforce All Business Rules
 
 ~~~redis
 DECR stock:sku-42
 ~~~
 
-Lệnh này là nguyên tử, nhưng vẫn có thể đưa tồn kho xuống âm. Nếu yêu cầu là “chỉ giảm nếu còn hàng”, cần gộp kiểm tra điều kiện và cập nhật trong một Lua script/Redis Function hoặc dùng cơ chế giao dịch phù hợp. Đừng nhầm **atomic increment** với việc Redis tự kiểm tra mọi quy tắc nghiệp vụ.
+This command is atomic, yet it can drive stock below zero. If business rules demand "decrement only while in stock," combine the condition check and update in a Lua script / Redis Function or use an appropriate transactional store. Never confuse **atomic increment/decrement** with Redis enforcing arbitrary business invariants.
 
-## 8. Khi nào thay một String JSON bằng Hash?
+## 8. When to Replace a JSON String with a Hash?
 
-Giả sử hồ sơ người dùng được lưu như sau:
+Suppose a user profile is stored as:
 
 ~~~redis
 SET profile:user:42 "{\"name\":\"An\",\"city\":\"Da Nang\",\"visits\":10}"
 ~~~
 
-Khi chỉ tăng `visits` hoặc cập nhật `city`, ứng dụng phải xử lý lại toàn bộ JSON. Với Hash:
+Incrementing `visits` or updating `city` alone forces reprocessing the whole JSON. With a Hash:
 
 ~~~redis
 HSET profile:user:42 name "An" city "Da Nang" visits 10
@@ -308,83 +308,83 @@ HGET profile:user:42 city
 HMGET profile:user:42 name visits
 ~~~
 
-Ưu điểm của Hash khi nghiệp vụ cập nhật từng field:
+Advantages of Hashes when updating individual fields:
 
-- `HGET`/`HSET` truy cập field cụ thể.
-- `HINCRBY` tăng số nguyên ở field theo một lệnh.
-- Có thể giảm băng thông so với đọc/ghi JSON nguyên khối.
-- Các Hash nhỏ, field/value ngắn có thể hưởng lợi từ encoding tiết kiệm bộ nhớ, tùy phiên bản và cấu hình Redis.
+- `HGET`/`HSET` access specific fields directly.
+- `HINCRBY` increments an integer field in one command.
+- Can reduce network bandwidth compared to reading/writing whole JSON payloads.
+- Small Hashes with short fields/values can benefit from compact internal encodings, depending on Redis version and configuration.
 
-Giới hạn cần cân nhắc:
+Trade-offs to evaluate:
 
-- Một Hash có **rất nhiều field hoặc field/value rất lớn** vẫn là big key.
-- `HGETALL` đọc tất cả field, nên có nguy cơ phản hồi rất lớn; chỉ lấy field cần thiết hoặc dùng `HSCAN` khi cần duyệt theo lô.
-- Redis core không tự xác thực kiểu `city`, `visits` như schema ứng dụng.
-- TTL ở cấp khóa Hash áp dụng cho toàn Hash. Các phiên bản Redis mới còn có tính năng expiry ở cấp field Hash; phải xác minh server/client hỗ trợ nếu muốn dùng.
-- Nhiều field thay đổi cùng lúc với điều kiện phức tạp vẫn có thể cần transaction hoặc script; Hash không tự giải quyết toàn bộ nhất quán nghiệp vụ.
+- A Hash with **huge numbers of fields or massive field values** is still a big key.
+- `HGETALL` returns every field, risking huge replies; fetch only required fields or iterate in batches with `HSCAN`.
+- Core Redis does not enforce application schemas on `city` or `visits`.
+- Key-level TTL on a Hash applies to the whole Hash. Newer Redis versions support Hash field-level expiration; confirm server/client support before relying on it.
+- Multi-field updates with complex preconditions may still require a transaction or script; Hashes do not automatically solve cross-field consistency.
 
-### Hash hay String: chọn theo thao tác
+### Hash vs. String: Choose by Access Pattern
 
-| Đặc điểm | String JSON | Hash |
+| Characteristic | JSON String | Hash |
 |---|---|---|
-| Đọc toàn bộ đối tượng nhỏ | Đơn giản, một `GET` | `HGETALL` hoặc nhiều field |
-| Chỉ đọc 1–2 thuộc tính | Thường phải nhận và parse toàn JSON | `HGET`/`HMGET` đúng field |
-| Cập nhật một thuộc tính | Có thể cần read–modify–write nguyên khối | `HSET` tại field |
-| Tăng một trường số nguyên | Cần logic và đồng bộ bên ngoài | `HINCRBY` nguyên tử |
-| Dữ liệu lồng nhau phức tạp | Dễ giữ cấu trúc khi serialize | Cần quy ước flatten hoặc tách Hash |
-| Sử dụng JSON query chuyên dụng | Cần module phù hợp | Hash không thay thế đầy đủ truy vấn JSON |
-| Kích thước quá lớn | Big String vẫn tốn truyền/copy | Big Hash vẫn tốn RAM/duyệt |
+| Reading an entire small object | Simple, single `GET` | `HGETALL` or listing fields |
+| Reading only 1–2 attributes | Usually transfers and parses full JSON | `HGET`/`HMGET` exact fields |
+| Updating a single attribute | Often requires full read–modify–write | `HSET` on that field |
+| Incrementing an integer field | Requires external logic and concurrency control | Atomic `HINCRBY` |
+| Deeply nested structures | Easy to preserve when serialized | Requires flattening conventions or separate Hashes |
+| Specialized JSON querying | Requires an appropriate module | Hashes do not replace full JSON queries |
+| Oversized data | Big String still costly to transfer/copy | Big Hash still costly in RAM/iteration |
 
-Không nên tự động chuyển mọi JSON nhỏ sang Hash. Nếu dữ liệu gần như bất biến và mọi request đều đọc toàn bộ, một String serialized có thể đơn giản và hiệu quả hơn.
+Do not automatically convert every tiny JSON into a Hash. If data is mostly immutable and every request reads the entire object, a serialized String can be simpler and more efficient.
 
-## 9. Một String khổng lồ so với nhiều khóa nhỏ
+## 9. One Huge String vs. Multiple Smaller Keys
 
-Không có một đáp án “chia càng nhỏ càng tốt”. Có thể cân nhắc ba thiết kế cho một đối tượng lớn:
+There is no blanket "smaller is always better" rule. Consider three layouts for a large entity:
 
 ~~~text
-Phương án A:
-  product:42 -> String JSON chứa toàn bộ thông tin
+Option A:
+  product:42 -> JSON String containing all details
 
-Phương án B:
-  product:42:summary -> String JSON nhỏ
+Option B:
+  product:42:summary -> Small JSON String
   product:42:price   -> String
   product:42:stock   -> String
 
-Phương án C:
+Option C:
   product:42 -> Hash {name, price, stock, ...}
 ~~~
 
-**Phương án A** phù hợp nếu tất cả dữ liệu nhỏ, thường được đọc cùng lúc, cập nhật không nhiều. **Phương án B** cho phép quản lý TTL/vòng đời riêng, nhưng tăng số lượng khóa và overhead metadata; thao tác nhiều khóa có thể tạo khoảng trống nhất quán. **Phương án C** hợp lý khi fields có chung vòng đời và ứng dụng cần truy cập từng field.
+**Option A** fits when everything is small, usually read together, and rarely updated. **Option B** allows independent TTLs/lifecycles, at the expense of more keys, metadata overhead, and potential consistency gaps across multi-key updates. **Option C** fits when fields share a lifecycle and require per-field reads/writes.
 
-Các câu hỏi phải đặt trước khi chia dữ liệu:
+Questions to ask before splitting data:
 
-1. Từng trường có **được đọc cùng nhau** không, hay chỉ vài trường là nóng?
-2. Có cần **TTL riêng** cho từng loại dữ liệu?
-3. Cập nhật yêu cầu **nguyên tử** giữa những trường nào?
-4. Một khóa có thể tăng đến hàng triệu field/member không?
-5. Môi trường chạy Redis Cluster có cần các khóa cùng **hash slot** cho thao tác đa khóa không?
-6. Tổng số khóa mới có khiến metadata, RDB/AOF hoặc quản lý dữ liệu tốn hơn lợi ích nhận được không?
+1. Are fields **always read together**, or are only a few fields hot?
+2. Do different data categories require **separate TTLs**?
+3. Which fields require **atomic updates** together?
+4. Could a single key grow to millions of fields or members?
+5. In Redis Cluster, do multi-key operations require keys to share a **hash slot**?
+6. Will the added key count inflate metadata, RDB/AOF size, or operational overhead beyond the savings?
 
-Giải pháp hợp lý đôi khi là tách **phần tóm tắt nóng** vào Redis, còn **phần mô tả lớn/ít dùng** nằm ở database hoặc object storage.
+Often the cleanest solution is putting **hot summary data** in Redis while leaving **large/rarely read descriptions** in the database or object storage.
 
-## 10. Lựa chọn cấu trúc theo kiểu thao tác
+## 10. Choosing Data Structures by Access Pattern
 
-Redis cung cấp nhiều cấu trúc để ứng dụng diễn đạt truy cập dữ liệu rõ hơn một String chung.
+Redis offers specialized structures so applications express access patterns more cleanly than stuffing everything into a generic String.
 
-| Nhu cầu chính | Cấu trúc thường phù hợp | Lệnh ví dụ | Rủi ro khi kích thước tăng |
+| Primary Need | Typically Suitable Structure | Example Commands | Risks at Large Scale |
 |---|---|---|---|
-| Giá trị đơn, JSON nhỏ, token, counter | **String** | `GET`, `SET`, `INCR` | GET/SET payload lớn, read–modify–write |
-| Bản ghi có các field độc lập | **Hash** | `HGET`, `HSET`, `HINCRBY` | `HGETALL` rất lớn; Hash có quá nhiều field |
-| Hàng đợi hoặc chuỗi phần tử theo vị trí | **List** | `LPUSH`, `RPUSH`, `LPOP`, `LRANGE` | List không giới hạn; đọc phạm vi quá dài |
-| Tập phần tử không trùng lặp | **Set** | `SADD`, `SISMEMBER`, `SCARD` | `SMEMBERS` trả toàn tập rất lớn |
-| Xếp hạng/phần tử có score | **Sorted Set** | `ZADD`, `ZINCRBY`, `ZRANGE` | Member rất nhiều; truy vấn phạm vi rộng |
-| Dòng sự kiện có ID/consumer group | **Stream** | `XADD`, `XREADGROUP`, `XACK` | Stream tăng không giới hạn nếu thiếu retention |
+| Single value, small JSON, token, counter | **String** | `GET`, `SET`, `INCR` | Large `GET`/`SET` payloads, read–modify–write |
+| Record with independent fields | **Hash** | `HGET`, `HSET`, `HINCRBY` | Huge `HGETALL`; too many fields in one Hash |
+| Queue or position-ordered items | **List** | `LPUSH`, `RPUSH`, `LPOP`, `LRANGE` | Unbounded Lists; overly wide range reads |
+| Unique membership set | **Set** | `SADD`, `SISMEMBER`, `SCARD` | `SMEMBERS` returning huge sets |
+| Rankings / scored items | **Sorted Set** | `ZADD`, `ZINCRBY`, `ZRANGE` | Huge member counts; wide range queries |
+| Event stream with IDs / consumer groups | **Stream** | `XADD`, `XREADGROUP`, `XACK` | Unbounded growth without retention trimming |
 
-Để cập nhật một thuộc tính trong Hash, không cần đọc toàn bộ Hash; để tăng một score, `ZINCRBY` tránh đọc toàn bộ leaderboard. Tuy nhiên, **kiểu cấu trúc không tự đặt giới hạn bộ nhớ**. Mỗi thiết kế phải có quy tắc xóa/trim, TTL hoặc quy hoạch dữ liệu.
+Updating one Hash field does not read the whole Hash; updating one score via `ZINCRBY` avoids fetching the entire leaderboard. Still, **no structure enforces a memory cap automatically**. Every design requires explicit deletion/trimming, TTLs, or capacity planning.
 
-### Một số ví dụ thay thế String lớn
+### Examples Replacing Large Strings
 
-Thành viên một nhóm:
+Group membership:
 
 ~~~redis
 SADD group:42:members user:1 user:2 user:3
@@ -392,7 +392,7 @@ SISMEMBER group:42:members user:2
 SCARD group:42:members
 ~~~
 
-Điểm xếp hạng:
+Leaderboard scores:
 
 ~~~redis
 ZADD leaderboard:weekly 120 user:1 90 user:2
@@ -400,38 +400,38 @@ ZINCRBY leaderboard:weekly 5 user:2
 ZREVRANGE leaderboard:weekly 0 9 WITHSCORES
 ~~~
 
-Sự kiện đơn hàng:
+Order events:
 
 ~~~redis
 XADD events:orders MAXLEN ~ 10000 * type created orderId 1001
 ~~~
 
-Trong ví dụ Streams, `MAXLEN ~ 10000` yêu cầu **trim xấp xỉ theo số entry**, không phải giới hạn chính xác số byte trong RAM. Với bài toán cần giao nhận tin cậy, vẫn phải thiết kế retention, consumer group, pending/ack và trường hợp consumer tụt hậu.
+In the Streams example, `MAXLEN ~ 10000` requests **approximate trimming by entry count**, not an exact RAM byte cap. For reliable delivery, still design retention, consumer groups, pending/ack handling, and lagging-consumer strategies.
 
-## 11. Chi phí của lệnh phụ thuộc lượng dữ liệu thực sự xử lý
+## 11. Command Cost Depends on Actual Data Processed
 
-Độ phức tạp danh nghĩa là một điểm bắt đầu, nhưng **độ dài phản hồi và việc cấp phát bộ nhớ** có thể quyết định độ trễ thực.
+Nominal complexity is only a starting point; **response size and memory allocation** often dominate real latency.
 
-| Lệnh | Đặc điểm chi phí cần chú ý |
+| Command | Cost Characteristics to Watch |
 |---|---|
-| `STRLEN key` | Thường O(1); chỉ lấy độ dài String, không truyền toàn value |
-| `GET key` | Trả toàn value; byte truyền/copy tăng theo kích thước |
-| `GETRANGE key start end` | Trả đoạn được chọn; chi phí theo độ dài đoạn nhận |
-| `SET key value` | Ghi toàn payload, có thể thay thế value lớn |
-| `APPEND key value` | Thêm byte; giá trị tích lũy có thể ngày càng lớn |
-| `HGET key field` | Trả một field; tránh `HGETALL` nếu không cần |
-| `HGETALL key` | Trả mọi field/value; chi phí tăng cùng quy mô Hash |
-| `SMEMBERS key` | Trả toàn bộ Set; dễ tạo phản hồi lớn |
-| `LRANGE` / `ZRANGE` | Chọn phạm vi vừa phải thay vì toàn collection |
-| `XRANGE` / `XREAD` | Giới hạn số entry và quản lý điểm đọc |
-| `DEL big-key` | Giải phóng dữ liệu lớn có thể tốn thời gian trên đường lệnh |
-| `UNLINK big-key` | Tách khóa khỏi keyspace rồi thu hồi bộ nhớ bất đồng bộ nếu phù hợp |
+| `STRLEN key` | Usually O(1); fetches String length without transferring the value |
+| `GET key` | Returns full value; transfer/copy scales with payload size |
+| `GETRANGE key start end` | Returns selected slice; cost scales with slice length |
+| `SET key value` | Writes full payload; can replace huge values |
+| `APPEND key value` | Appends bytes; cumulative value can keep growing |
+| `HGET key field` | Returns one field; avoids `HGETALL` when unnecessary |
+| `HGETALL key` | Returns all fields/values; cost scales with Hash size |
+| `SMEMBERS key` | Returns entire Set; easily creates huge responses |
+| `LRANGE` / `ZRANGE` | Request bounded slices rather than the whole collection |
+| `XRANGE` / `XREAD` | Bound entry counts and manage stream positions |
+| `DEL big-key` | Freeing huge structures synchronously can stall command execution |
+| `UNLINK big-key` | Unlinks key from keyspace and reclaims memory asynchronously when appropriate |
 
-`UNLINK` thường hữu ích để tránh việc giải phóng dữ liệu rất lớn làm tăng độ trễ xử lý lệnh. Tuy nhiên, nó **không phải bảo đảm giải phóng RAM ngay lập tức**, và có thể vẫn cần tài nguyên cho công việc nền. Chỉ dùng để xóa dữ liệu đã được phép xóa, vì việc một khóa biến mất vẫn là thay đổi nghiệp vụ.
+`UNLINK` helps avoid blocking command processing when freeing very large keys. However, it **does not guarantee instant RAM release** and still consumes background resources. Only use it on data authorized for deletion, since removing a key remains a business state change.
 
-### COPY và DUMP/RESTORE cũng có giá
+### `COPY` and `DUMP`/`RESTORE` Have Costs Too
 
-Redis hỗ trợ `COPY` (trên phiên bản tương thích) để nhân bản giá trị giữa khóa nguồn và khóa đích; thao tác sao chép có chi phí phụ thuộc lượng dữ liệu/cấu trúc được nhân bản và có thể làm tăng bộ nhớ. Không nên nhầm `COPY` với một phép gán alias không tốn tài nguyên.
+Redis supports `COPY` (on compatible versions) to duplicate a value from source to destination key; copying cost scales with the duplicated data/structure and increases memory usage. Do not mistake `COPY` for a zero-cost alias.
 
 ~~~redis
 SET lab:copy:source "small-value"
@@ -439,47 +439,47 @@ COPY lab:copy:source lab:copy:destination
 GET lab:copy:destination
 ~~~
 
-Với giá trị lớn, `GET` rồi `SET` qua client còn khiến payload đi **ra khỏi server và quay lại**, tạo thêm lượt mạng và bộ nhớ client. `DUMP`/`RESTORE` phục vụ serialization và nạp lại dữ liệu nhưng cũng tiêu tốn CPU/byte truyền và cần kiểm soát TTL, phiên bản, quyền và topology; không coi chúng là phương án miễn phí cho việc chia nhỏ một String lớn.
+For large values, `GET` then `SET` via a client additionally drags the payload **off the server and back**, consuming network bandwidth and client memory. `DUMP`/`RESTORE` serialize and reload keys yet also consume CPU and network bytes while requiring attention to TTL, versions, ACLs, and topology; they are not a free substitute for avoiding oversized Strings.
 
-Trong Redis Cluster, thao tác liên quan nhiều khóa còn chịu ràng buộc slot/định tuyến. Không giả định một lệnh sao chép hoặc giao dịch nhiều khóa có thể tự động chạy xuyên các shard.
+In Redis Cluster, multi-key commands are also subject to slot/routing constraints. Do not assume multi-key copies or transactions automatically run across shards.
 
-## 12. Big key tác động ra ngoài chính lệnh GET/SET
+## 12. Big Keys Impact More Than Just GET and SET
 
-Một khóa rất lớn có thể ảnh hưởng đến nhiều phần của hệ thống Redis:
+An oversized key affects multiple subsystems of a Redis deployment:
 
-### Sao chép qua replication
+### Replication
 
-Khi primary ghi giá trị lớn, thông tin thay đổi và dữ liệu cần đồng bộ với replica có thể tăng lưu lượng replication, buffer và thời gian truyền. Khi replica phải đồng bộ lại từ đầu, dataset và file snapshot có thể gây tải I/O/băng thông đáng kể.
+When a primary writes a huge value, the replication stream and sync buffers face higher bandwidth and transfer times. When a replica performs a full resync, dataset snapshots can impose heavy I/O and network load.
 
-Replication Redis thường **bất đồng bộ**. Việc ghi một String lớn trên primary không bảo đảm replica đã có giá trị đó ngay lập tức. Nếu ứng dụng đọc từ replica, phải hiểu khả năng nhìn thấy dữ liệu cũ sau khi ghi.
+Redis replication is normally **asynchronous**. Writing a large String on the primary does not guarantee replicas hold it immediately. Applications reading from replicas must account for stale reads after writes.
 
-### Snapshot RDB và AOF rewrite
+### RDB Snapshots and AOF Rewrites
 
-Redis dùng cơ chế persistence như RDB và AOF để phục hồi. Với các quá trình lưu nền dựa trên fork, hệ điều hành có thể sử dụng **copy-on-write**: các trang bộ nhớ cần được sao chép khi dữ liệu đang thay đổi trong lúc tiến trình con tồn tại. Cập nhật nhiều dữ liệu, nhất là tập dữ liệu lớn, có thể làm tăng RAM phát sinh trong thời gian snapshot/rewrite.
+Redis uses RDB and AOF persistence for recovery. Fork-based background saves rely on OS **copy-on-write**: memory pages must be duplicated when modified while the child process runs. Heavy writes—especially touching large structures—can spike RAM usage during snapshots or rewrites.
 
-Không thể suy rằng “Redis có 8 GiB dữ liệu thì chỉ cần đúng 8 GiB RAM” trong mọi thời điểm. Còn có overhead của cấu trúc, client buffers, fragmentation, dữ liệu mới được cấp phát, bộ nhớ phục vụ persistence/replication và các yếu tố của hệ điều hành.
+Never assume "8 GiB of Redis data requires only 8 GiB of RAM" at all times. You must reserve headroom for structural overhead, client buffers, fragmentation, new allocations, persistence/replication overhead, and OS behavior.
 
-### Luồng thực thi và độ trễ
+### Execution Threading and Latency
 
-Một lệnh thao tác trên dữ liệu lớn có thể tiêu thụ nhiều thời gian, làm các client khác chờ thêm. Chẳng hạn đọc toàn bộ Set rất lớn bằng `SMEMBERS` hoặc giải phóng một key lớn bằng `DEL` có thể gây latency spike. Bản thân cấu trúc được lưu trong RAM không làm mọi thao tác có chi phí hằng số.
+A single command processing a huge payload takes longer, queuing behind-it clients. Reading a massive Set with `SMEMBERS` or deleting a big key with `DEL` can trigger latency spikes. Living in RAM does not make every operation constant-time.
 
-### Cluster và hot key
+### Cluster and Hot Keys
 
-Redis Cluster phân phối key theo hash slot. Nếu một key cực lớn hoặc cực nóng tập trung trên một shard, tổng dung lượng/toàn cluster còn thừa không nhất thiết giúp shard đó. Cần đo tải của **node sở hữu key** và xét thiết kế dữ liệu, caching nhiều tầng, phân vùng hoặc thay đổi cách truy cập khi cần.
+Redis Cluster distributes keys across hash slots. If a giant or ultra-hot key lands on one shard, spare cluster-wide capacity does not protect that shard. Measure per-**key-owning-node** load and adjust data design, multi-tier caching, sharding, or access patterns accordingly.
 
-## 13. Mô hình lựa chọn: một value lớn, nhiều field, nhiều khóa hay lưu ngoài Redis?
+## 13. Design Options: One Large Value, Multiple Fields, Multiple Keys, or External Storage?
 
-Giả sử một nội dung có kích thước vài MiB và chỉ có tiêu đề, trạng thái cùng một phần preview được đọc thường xuyên.
+Suppose an item is several MiB in size and only its title, status, and preview are read frequently.
 
-| Phương án | Đọc/ghi | Khi nào hợp lý |
+| Option | Read/Write Pattern | When Appropriate |
 |---|---|---|
-| Một String chứa toàn bộ nội dung | GET tải cả value; SET ghi lại cả value | Payload nhỏ, bất biến, luôn cần đọc đủ |
-| Một Hash với các field | HGET field nhỏ; HSET field nhỏ | Dữ liệu dạng thuộc tính, thay đổi độc lập, cùng vòng đời |
-| Nhiều khóa String/Hash có namespace | Đọc riêng phần nóng; TTL riêng | Các phần có vòng đời, tần suất truy cập khác nhau |
-| Redis chỉ giữ metadata và đường dẫn đối tượng | Đọc phần nhỏ từ Redis; tải nội dung lớn khi cần | Blob lớn, ít truy cập, cần lưu dài hạn/tiết kiệm RAM |
-| Một String chia thành các chunk có chỉ mục | Tải từng đoạn; cần ghép/kiểm tra phiên bản | Payload binary thực sự cần truy cập theo block; chấp nhận thêm độ phức tạp |
+| One String holding full content | `GET` downloads all; `SET` rewrites all | Small, immutable payloads always read in full |
+| One Hash with fields | `HGET` small field; `HSET` small field | Attribute-oriented records updated independently with shared lifecycle |
+| Multiple namespaced String/Hash keys | Read hot parts separately; independent TTLs | Parts with differing lifecycles and access frequencies |
+| Redis holds metadata and object reference | Read small metadata from Redis; fetch blob on demand | Large blobs, infrequently read, durable long-term / RAM-conscious |
+| Indexed chunk Strings | Fetch chunks; reassemble/verify version | Binary payloads truly needing block-level access; justifies complexity |
 
-### Thiết kế theo phần nóng/phần lạnh
+### Separating Hot and Cold Data
 
 ~~~text
 Redis:
@@ -487,14 +487,14 @@ Redis:
   article:42:blob-ref -> object://bucket/articles/42/v7
 
 Object storage / database:
-  article 42 version 7 -> nội dung đầy đủ
+  article 42 version 7 -> full content
 ~~~
 
-Lợi ích là request thông thường chỉ cần summary, không tải cả blob. Nhưng kiến trúc có thêm trách nhiệm: quản lý version, quyền truy cập object, thời gian hết hạn của cache, invalidation và xử lý khi Redis có metadata mới còn blob chưa sẵn sàng. Với dữ liệu quan trọng, **nguồn dữ liệu có thẩm quyền** phải được chỉ rõ.
+The benefit is that normal requests fetch only the summary without pulling the blob. The trade-off is added architectural responsibilities: version management, object access control, cache TTLs, invalidation, and handling cases where Redis holds new metadata before the blob is ready. For critical data, clearly designate the **authoritative source of truth**.
 
-### Nếu buộc chia String thành chunk
+### If Forced to Chunk a Large String
 
-Ví dụ ý tưởng:
+Conceptual layout:
 
 ~~~text
 doc:42:manifest -> {version: 7, chunkCount: 3}
@@ -503,13 +503,13 @@ doc:42:v7:part:1 -> binary block 1
 doc:42:v7:part:2 -> binary block 2
 ~~~
 
-Không đơn giản `SET` từng chunk và coi cả tài liệu được commit nguyên tử. Có thể ghi một **bộ chunk theo version mới**, rồi cập nhật manifest ở bước cuối chỉ khi tất cả chunk đã sẵn sàng. Reader cần kiểm tra version và định nghĩa cách xử lý khi chunk thiếu; cleanup các version cũ cũng cần tránh xóa dữ liệu còn đang được reader dùng. Trong Redis Cluster, cần đánh giá hash slot nếu muốn thao tác đa khóa.
+Do not naively `SET` chunks and assume the document commits atomically. Write a **new versioned set of chunks**, then update the manifest last once all chunks are written. Readers must verify versions and handle missing chunks cleanly; cleanup of old versions must avoid deleting chunks still read by active readers. In Redis Cluster, evaluate hash slots if multi-key operations are needed.
 
-Chia chunk chỉ nên được chọn khi yêu cầu thực tế biện minh cho sự phức tạp; với blob lớn, object storage thường là phương án tự nhiên hơn.
+Chunking should only be adopted when requirements justify the added complexity; for large blobs, object storage is usually a far more natural fit.
 
-## 14. Kiểm tra big key và memory trên Redis
+## 14. Inspecting Big Keys and Memory in Redis
 
-Những lệnh chẩn đoán hữu ích:
+Useful diagnostic commands:
 
 ~~~redis
 TYPE cache:report:daily
@@ -521,42 +521,42 @@ INFO memory
 INFO stats
 ~~~
 
-Giải thích:
+Explanation:
 
-- `TYPE` cho biết cấu trúc Redis dự kiến; chỉ gọi `STRLEN` nếu khóa có kiểu String.
-- `MEMORY USAGE` giúp đo overhead ở cấp khóa.
-- `INFO memory` hiển thị bức tranh sử dụng bộ nhớ chung, bao gồm các chỉ số như `used_memory`, `used_memory_rss` và fragmentation theo phiên bản.
-- `INFO stats` có các chỉ số liên quan key eviction như `evicted_keys`; cần đối chiếu với chính sách `maxmemory-policy`.
-- `TTL` giúp phân biệt khóa có expiry với khóa có thể tồn tại cho đến khi bị xóa hoặc eviction.
+- `TYPE` shows the Redis type; call `STRLEN` only if the key is a String.
+- `MEMORY USAGE` measures per-key overhead.
+- `INFO memory` presents overall memory usage, including `used_memory`, `used_memory_rss`, and fragmentation metrics depending on version.
+- `INFO stats` reports key eviction stats such as `evicted_keys`; compare against `maxmemory-policy`.
+- `TTL` distinguishes expiring keys from keys that persist until deleted or evicted.
 
-Ví dụ CLI có chức năng quét tìm khóa lớn:
+CLI command that scans for large keys:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379 --bigkeys
 ~~~
 
-`--bigkeys` sử dụng cơ chế duyệt keyspace để báo những khóa có độ lớn nổi bật theo kiểu dữ liệu. Đây là công cụ **khám phá**, không phải phép đo chính xác mọi byte RAM, và vẫn phát sinh lệnh/quét trên server. Dùng vào thời điểm thích hợp, trong phạm vi được cấp phép; đừng quét dữ liệu production liên tục hoặc để lộ tên khóa nhạy cảm trong báo cáo.
+`--bigkeys` walks the keyspace to highlight notably large keys per data type. It is an **exploratory** tool rather than an exact byte-for-byte RAM audit, and it still executes scan/size commands on the server. Run it at appropriate times with authorization; never scan production continuously or expose sensitive key names in reports.
 
-Redis cũng có thể hỗ trợ:
+Redis also provides incremental scanning:
 
 ~~~redis
 SCAN 0 MATCH cache:* COUNT 100
 ~~~
 
-`SCAN` duyệt tăng dần theo cursor, không tạo snapshot nhất quán khi tập khóa thay đổi. Nó có thể trả phần rỗng trước khi cursor về `0` và có thể trả lặp tên khóa; không dùng `KEYS *` để thay thế trên dataset lớn. Với Redis Cluster, một lần quét trên một node không mặc định bao phủ mọi shard.
+`SCAN` iterates incrementally by cursor without creating a consistent point-in-time snapshot across mutations. It may return empty batches before the cursor returns to `0` and may emit duplicate key names; never use `KEYS *` on large datasets instead. In Redis Cluster, scanning one node does not cover all shards automatically.
 
-### SLOWLOG và giám sát độ trễ
+### `SLOWLOG` and Latency Monitoring
 
 ~~~redis
 SLOWLOG GET 10
 LATENCY DOCTOR
 ~~~
 
-`SLOWLOG` giúp phát hiện lệnh mất nhiều thời gian thực thi trên Redis, nhưng **không bao gồm toàn bộ thời gian truyền dữ liệu qua mạng hay chờ phía Java**. Vì thế `GET` trả một payload lớn đôi khi có độ trễ ứng dụng cao mà slowlog không phản ánh đầy đủ. Kết hợp metrics client (request latency, bytes received, timeout, pool wait), metrics node và đo kích thước value để kết luận.
+`SLOWLOG` spots commands taking excessive server execution time, yet **excludes network transfer time and Java client wait time**. Thus, a `GET` returning a massive payload can cause high application latency without standing out in slowlog. Combine client metrics (request latency, bytes received, timeouts, pool wait), node metrics, and value-size checks to draw conclusions.
 
-## 15. Java Lettuce: tránh kéo cả blob vào heap khi không cần
+## 15. Java Lettuce: Avoiding Pulling Whole Blobs into the Heap Unnecessarily
 
-Ví dụ Java sau thể hiện việc cập nhật counter và Hash mà không cần trao đổi một JSON lớn qua lại:
+The Java example below shows updating a counter and a Hash without exchanging a large JSON payload back and forth:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -591,65 +591,65 @@ public class RedisStringSizeDemo {
 }
 ~~~
 
-Ví dụ giả định Redis lab cục bộ không yêu cầu xác thực và không dùng Redis Cluster. Với môi trường thực, cung cấp ACL/TLS/topology thông qua cấu hình client; không viết secret trực tiếp vào source code.
+This example assumes a local lab Redis without auth or Cluster mode. In real environments, supply ACL/TLS/topology settings through client configuration; never hardcode secrets in source code.
 
-### Lưu ý về Java String và dữ liệu nhị phân
+### Notes on Java Strings and Binary Data
 
-- `String.length()` trong Java đếm **đơn vị mã UTF-16**, không phải byte UTF-8 Redis sẽ nhận.
-- `value.getBytes(StandardCharsets.UTF_8).length` gần với số byte value khi ứng dụng dùng codec UTF-8; codec thực tế có thể khác.
-- Khi tải một blob lớn qua Lettuce, thư viện có thể tạo buffer, sau đó Java tạo String/đối tượng đã parse. Phải tính cả **peak memory** và GC, không chỉ dung lượng trong Redis.
-- Nếu dữ liệu thực sự là binary, dùng codec/kiểu byte phù hợp thay vì ép dữ liệu ngẫu nhiên qua `String`.
-- Với dữ liệu thường xuyên đọc theo field, `HGET` có thể giảm byte truyền nhiều hơn việc tối ưu một lời gọi `GET` nguyên khối.
+- Java `String.length()` counts **UTF-16 code units**, not the UTF-8 bytes Redis receives.
+- `value.getBytes(StandardCharsets.UTF_8).length` matches the stored byte count when using a UTF-8 codec; actual codecs may differ.
+- When Lettuce receives a large blob, it allocates network buffers and then Java allocates Strings/parsed objects. Account for **peak memory** and GC, not just Redis RAM.
+- For genuine binary data, use a byte-oriented codec/type rather than forcing arbitrary bytes through `String`.
+- When fields are commonly read individually, `HGET` can reduce bytes transferred far more than tuning a full-object `GET`.
 
-**Không dựa vào `redis.strlen(key)` để chặn việc ghi ngay trước một `SET` lớn trong tình huống nhiều client.** Giá trị có thể thay đổi giữa hai lệnh; giới hạn kích thước payload cần được kiểm tra tại phía ứng dụng trước khi gửi, đồng thời cần quota và kiểm soát tài nguyên phù hợp.
+**Never rely on `redis.strlen(key)` to gate a huge `SET` across concurrent clients.** Values can change between the two commands; validate payload size limits inside the application before sending, alongside quotas and resource controls.
 
-## 16. Pipelining, MGET và batch không triệt tiêu chi phí dữ liệu lớn
+## 16. Pipelining, MGET, and Batches Do Not Eliminate Large-Payload Costs
 
-Ứng dụng có thể giảm round trip bằng pipeline, hoặc lấy nhiều khóa String với `MGET`:
+Applications can reduce round-trips with pipelining or fetch multiple String keys via `MGET`:
 
 ~~~redis
 MGET cache:product:1 cache:product:2 cache:product:3
 ~~~
 
-Đây là cách đọc nhiều giá trị có thể giảm overhead đi/về mạng, nhưng **tổng byte của tất cả response vẫn phải được truyền**. Nếu mỗi key chứa một JSON rất lớn, batch hàng trăm key có thể tạo response lớn và áp lực client memory.
+Reading multiple values together lowers network round-trip overhead, yet **the combined bytes of every response still travel over the wire**. If each key holds a large JSON payload, batching hundreds of keys generates massive replies and client memory pressure.
 
-Thiết kế batch cần xác định:
+Batch design must specify:
 
-1. Số lượng key tối đa trong một lần gọi.
-2. Kích thước response dự kiến, không chỉ số key.
-3. Giới hạn timeout, concurrency, connection buffers và khả năng backpressure.
-4. Cách xử lý một key không tồn tại hoặc một shard phản hồi chậm.
-5. Ràng buộc multi-key trong Redis Cluster: `MGET` trên các key khác hash slot có thể không được thực thi như trên standalone; dùng API cluster-aware hoặc bố trí khóa cùng slot khi cần.
+1. Maximum key count per call.
+2. Expected total response size in bytes, not just key count.
+3. Timeouts, concurrency caps, connection buffer limits, and backpressure.
+4. Handling missing keys or one slow shard.
+5. Redis Cluster multi-key rules: `MGET` across different hash slots does not work like standalone Redis; use cluster-aware APIs or co-locate keys in the same slot when required.
 
-Pipeline **không tạo giao dịch nguyên tử nhiều lệnh**. Nếu ứng dụng đọc một String rồi gửi `SET` trong cùng pipeline, vẫn phải xử lý lost update bằng lệnh nguyên tử, `WATCH` hoặc Lua/Redis Function tùy nghiệp vụ.
+Pipelining **does not create an atomic multi-command transaction**. If an app reads a String and sends a `SET` in a pipeline, you still need atomic commands, `WATCH`, or Lua/Redis Functions to prevent lost updates.
 
-## 17. Bộ nhớ, TTL và eviction: dữ liệu lớn có thể biến mất sớm
+## 17. Memory, TTL, and Eviction: Large Keys Can Disappear Early
 
-Redis cho phép đặt TTL:
+Redis supports TTLs:
 
 ~~~redis
 SET cache:report:daily "small-report" EX 300
 TTL cache:report:daily
 ~~~
 
-TTL là quy tắc hết hạn theo thời gian, còn **eviction** là cơ chế loại khóa khi Redis chịu áp lực `maxmemory` tùy chính sách cấu hình. Một khóa có TTL vẫn có thể bị eviction trước khi hết hạn; ở chính sách có `allkeys-*`, khóa không có TTL cũng có thể bị loại bỏ.
+TTL enforces time-based expiration, whereas **eviction** removes keys under `maxmemory` pressure according to the configured policy. A key with a TTL can still be evicted before expiring; under `allkeys-*` policies, keys without TTLs can be evicted as well.
 
-Một số rủi ro với value lớn:
+Risks with large values:
 
-- Một thay đổi nhỏ nhưng ghi `SET` lại cả value có thể làm tăng đột biến dung lượng RAM tạm.
-- Dữ liệu cache lớn chiếm chỗ của nhiều khóa nóng nhỏ và ảnh hưởng hit ratio.
-- Nếu `SET` ghi đè String, TTL cũ **mặc định mất** trừ khi dùng `KEEPTTL` hoặc đặt expiry mới.
-- Khi ghi nhiều dữ liệu vào primary, replication/persistence có thể cần thêm bộ đệm, làm việc duy trì headroom quan trọng hơn.
+- A tiny change rewriting the whole value via `SET` can temporarily spike RAM.
+- Oversized cache entries crowd out many small hot keys and degrade cache hit ratio.
+- Overwriting a String with plain `SET` **drops the old TTL by default** unless `KEEPTTL` or a new expiry is specified.
+- Heavy writes to a primary require replication/persistence buffer headroom, making spare memory margins even more important.
 
-Nếu key là dữ liệu chính không thể tái tạo, cấu hình eviction có thể khiến mất dữ liệu nghiệp vụ. Với cache, phải bảo đảm cache miss dẫn tới fallback có giới hạn tải; với database, cần quyết định persistence và khôi phục theo yêu cầu.
+If a key holds primary data that cannot be reconstructed, eviction policies can cause data loss. For caches, ensure cache misses fall back safely with bounded load; for primary state, configure persistence and recovery appropriately.
 
-### Big key không tự bảo đảm dữ liệu bền vững
+### Big Keys Do Not Guarantee Durability
 
-`SET` trả `OK` hoặc `INCR` trả giá trị mới nghĩa là primary đã xử lý lệnh; điều đó khác với việc AOF đã fsync, snapshot đã chứa dữ liệu, replica đã đồng bộ hay failover không thể làm mất ghi. Kích thước lớn có thể làm hoạt động đồng bộ và khôi phục nặng hơn, nhưng chính sách durability vẫn phải được cấu hình riêng.
+`SET` returning `OK` or `INCR` returning the new value means the primary processed the command; it does not mean AOF has fsynced, an RDB snapshot contains it, replicas have synced it, or failover cannot lose it. Large payloads make sync and recovery heavier, while durability depends on explicit persistence and replication settings.
 
-## 18. Case study: giỏ hàng từ JSON String sang Hash
+## 18. Case Study: Shopping Cart from JSON String to Hash
 
-Giả sử hai instance ứng dụng Java cùng thêm sản phẩm vào giỏ hàng. Thiết kế ban đầu:
+Suppose two Java app instances concurrently add items to a cart. Initial design:
 
 ~~~text
 GET cart:user:42
@@ -658,13 +658,13 @@ cart.items["A"] += 1
 SET cart:user:42 newJson
 ~~~
 
-Hai request đồng thời đều đọc giá trị ban đầu `A = 1`; mỗi bên tăng thành `2` rồi ghi lại. Kết quả cuối có thể là `2` thay vì `3`. Vấn đề gồm:
+Two concurrent requests both read `A = 1`, each increments to `2`, and both write back. The final value becomes `2` instead of `3`. Issues include:
 
-- **Lost update** do nhiều lệnh độc lập.
-- **Chi phí sao chép** cả JSON dù chỉ tăng một con số.
-- **Rủi ro mất TTL** khi gọi `SET` không kèm expiry.
+- **Lost updates** from separate commands.
+- **Copying overhead** for the whole JSON just to increment one number.
+- **Risk of losing TTL** when `SET` omits an expiration.
 
-Thiết kế dùng Hash:
+Hash-based design:
 
 ~~~redis
 HSET cart:user:42:items A 1
@@ -675,19 +675,19 @@ HGET cart:user:42:items A
 # "3"
 ~~~
 
-`HINCRBY` tránh lost update cho **một field counter**. Tuy nhiên, hai lệnh `HINCRBY` và `EXPIRE` riêng không bảo đảm cập nhật số lượng và đặt TTL trong cùng một đơn vị nguyên tử. Nếu chính sách của giỏ hàng là “mỗi lần thay đổi phải gia hạn TTL”, có thể dùng Lua/Redis Function phù hợp.
+`HINCRBY` prevents lost updates on **a single field counter**. However, separate `HINCRBY` and `EXPIRE` calls do not update quantity and reset TTL atomically together. If the cart policy requires "every change extends TTL," use an appropriate Lua script / Redis Function.
 
-Hãy đánh giá lại thiết kế nếu giỏ hàng có hàng trăm nghìn sản phẩm (bất thường nhưng có thể xảy ra với dữ liệu lỗi), có nhiều field không cần thiết hoặc nghiệp vụ đòi hỏi mọi cập nhật giỏ hàng cùng một transaction với database. Hash giúp các thao tác nhỏ hiệu quả hơn, **không tự thay thế giới hạn nghiệp vụ hay giao dịch xuyên hệ thống**.
+Re-evaluate the design if a cart could accumulate hundreds of thousands of items (anomalous or invalid input), unused fields, or if business rules demand cart updates share an atomic database transaction. Hashes make small operations more efficient, **without replacing business caps or cross-system transactions**.
 
-## 19. Case study: báo cáo lớn nhưng giao diện chỉ cần số tổng
+## 19. Case Study: Large Report When the UI Needs Only Totals
 
-Giả sử một dashboard thường yêu cầu tổng số lượt xem và tổng đơn hàng trong báo cáo JSON vài MiB. Một thiết kế đơn giản:
+Suppose a dashboard frequently requests total views and total orders from a multi-MiB JSON report. Naive design:
 
 ~~~text
-report:dashboard:today -> String JSON vài MiB
+report:dashboard:today -> multi-MiB JSON String
 ~~~
 
-Mỗi lần refresh giao diện, client phải tải và parse toàn bộ. Có thể tách phần dữ liệu nóng:
+Every UI refresh downloads and parses the entire payload. You can split out the hot counters:
 
 ~~~redis
 HSET metrics:dashboard:today totalViews 1000 totalOrders 25
@@ -696,15 +696,15 @@ HINCRBY metrics:dashboard:today totalViews 1
 HINCRBY metrics:dashboard:today totalOrders 1
 ~~~
 
-Nếu người dùng mở biểu đồ chi tiết hiếm khi mới cần tải báo cáo lớn từ database hoặc object storage. Đối với metric lũy kế, cần xác định nguồn dữ liệu có thẩm quyền, tính đúng khi mất Redis, thời điểm rollover sang ngày mới, và cách đồng bộ khi có late event.
+Only when a user opens detailed charts—rarely—does the app fetch the large report from the database or object storage.
 
-Lựa chọn Hash ở đây dựa vào **các trường thường được đọc riêng**, không dựa vào việc String luôn tệ hoặc Hash luôn nhanh hơn trong mọi bài toán.
+Choosing Hash here is driven by **which fields are frequently read independently**, not by a blanket rule that Strings are always bad or Hashes are always faster everywhere.
 
-## 20. Bài thực hành chẩn đoán và lựa chọn cấu trúc
+## 20. Hands-On Diagnostics and Structure Selection Lab
 
-Thực hiện trên Redis lab với khóa có prefix `lab:`. Không tạo value nhiều trăm MiB hoặc quét toàn bộ production chỉ để kiểm chứng giới hạn lý thuyết.
+Run on a lab Redis instance using `lab:`-prefixed keys. Never create multi-hundred-MiB values or scan live production solely to test theoretical limits.
 
-### Bài A: Phân biệt số ký tự và số byte
+### Exercise A: Distinguishing Character Count and Byte Count
 
 ~~~redis
 SET lab:size:ascii "abc"
@@ -713,9 +713,9 @@ STRLEN lab:size:ascii
 STRLEN lab:size:utf8
 ~~~
 
-**Kỳ vọng:** ASCII có 3 byte; `Việt` có 6 byte khi mã hóa UTF-8. Giải thích vì sao Java `String.length()` không đủ để dự đoán kích thước dữ liệu gửi cho Redis.
+**Expected:** ASCII takes 3 bytes; `Việt` takes 6 bytes in UTF-8. Explain why Java `String.length()` is insufficient to predict payload size sent to Redis.
 
-### Bài B: Quan sát value và memory
+### Exercise B: Observing Value and Memory
 
 ~~~redis
 SET lab:size:value "hello"
@@ -724,20 +724,20 @@ MEMORY USAGE lab:size:value
 OBJECT ENCODING lab:size:value
 ~~~
 
-**Câu hỏi:** Tại sao `MEMORY USAGE` có thể lớn hơn 5 byte?
+**Question:** Why is `MEMORY USAGE` larger than 5 bytes?
 
-**Gợi ý:** Tên khóa, metadata và allocator overhead cũng dùng bộ nhớ; representation nội bộ thay đổi theo phiên bản.
+**Hint:** Key name, metadata, and allocator overhead also consume RAM; internal representations vary across versions.
 
-### Bài C: Chỉ lấy một phần String
+### Exercise C: Reading Only Part of a String
 
 ~~~redis
 SET lab:size:range "0123456789"
 GETRANGE lab:size:range 2 5
 ~~~
 
-**Kỳ vọng:** `2345`. Hỏi vì sao `GETRANGE` không thích hợp để lấy trường `price` từ một JSON String nếu không có chỉ mục byte/định dạng ổn định.
+**Expected:** `2345`. Explain why `GETRANGE` is unsuitable for reading a `price` field from a JSON String without fixed byte layouts/indices.
 
-### Bài D: So sánh bộ đếm String và Hash
+### Exercise D: Comparing String and Hash Counters
 
 ~~~redis
 SET lab:size:counter 0
@@ -750,9 +750,9 @@ HINCRBY lab:size:hash views 3
 HGET lab:size:hash views
 ~~~
 
-**Kỳ vọng:** cả hai kết quả là `3`. Phân tích khi nào nên dùng một khóa counter riêng, khi nào nên nhóm các counter của cùng đối tượng vào Hash.
+**Expected:** both return `3`. Analyze when to use a standalone counter key versus grouping related counters for one entity inside a Hash.
 
-### Bài E: Thấy chi phí ghi lại toàn bộ JSON
+### Exercise E: Observing Full-JSON Rewrite Costs
 
 ~~~redis
 SET lab:size:profile "{\"name\":\"An\",\"visits\":1}" EX 120
@@ -761,9 +761,9 @@ SET lab:size:profile "{\"name\":\"An\",\"visits\":2}"
 TTL lab:size:profile
 ~~~
 
-**Kỳ vọng:** sau `SET` thứ hai, khóa không còn TTL (`-1`), vì `SET` mặc định thay expiry hiện có. Nêu hai cách sửa: `SET ... EX` đặt TTL mới hoặc `SET ... KEEPTTL` khi cần giữ hạn cũ và server hỗ trợ.
+**Expected:** after the second `SET`, the key has no TTL (`-1`) because `SET` clears existing expiration by default. List two fixes: `SET ... EX` for a new TTL, or `SET ... KEEPTTL` when preserving the old deadline on supported servers.
 
-### Bài F: Phát hiện một collection có thể thành big key
+### Exercise F: Spotting a Collection That Could Become a Big Key
 
 ~~~redis
 HSET lab:size:cart sku:A 2 sku:B 5
@@ -772,57 +772,57 @@ MEMORY USAGE lab:size:cart
 HGET lab:size:cart sku:A
 ~~~
 
-Mô tả điều gì xảy ra nếu thay `HGET` bằng `HGETALL` trên một Hash rất lớn. Khi cần duyệt hàng nghìn field mà không tải hết một lượt, chọn `HSCAN` và xử lý cursor đúng cách.
+Describe what happens if `HGET` is replaced with `HGETALL` on a massive Hash. When iterating thousands of fields without loading everything at once, choose `HSCAN` and handle the cursor properly.
 
-### Bài G: Chọn cấu trúc dựa trên yêu cầu
+### Exercise G: Picking Structures from Requirements
 
-Với từng yêu cầu sau, chọn cấu trúc phù hợp và giải thích:
+Choose an appropriate structure and justify it for each requirement:
 
-1. Một counter lượt xem được nhiều instance tăng liên tục.
-2. Một hồ sơ người dùng thường chỉ sửa `lastLogin` và `visits`.
-3. Một bảng xếp hạng cần top 10 theo score.
-4. Một tập user ID cần kiểm tra có là thành viên hay không.
-5. Một dòng sự kiện cần ID, consumer group và ack.
-6. Một ảnh lớn hiếm khi được đọc, chỉ cần URL và kích thước ở Redis.
+1. A view counter incremented concurrently by many app instances.
+2. A user profile where usually only `lastLogin` and `visits` change.
+3. A leaderboard needing the top 10 by score.
+4. A set of user IDs needing membership checks.
+5. An event stream requiring IDs, consumer groups, and acks.
+6. A large image rarely read, needing only its URL and size in Redis.
 
-**Đáp án gợi ý:** lần lượt String + `INCR`; Hash; Sorted Set; Set; Stream; object storage giữ ảnh và Redis giữ metadata hoặc cache link. Phải xét TTL, quyền sở hữu dữ liệu, số lượng phần tử và các yêu cầu đảm bảo giao nhận cho từng trường hợp.
+**Suggested answers:** respectively String + `INCR`; Hash; Sorted Set; Set; Stream; object storage for the image with Redis holding metadata or a cached link. Always account for TTL, data ownership, item counts, and delivery guarantees for each case.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| “String tối đa 512 MiB nên String 200 MiB là bình thường.” | Giới hạn kỹ thuật không bảo đảm chi phí latency/memory/network có thể chấp nhận. |
-| “STRLEN là RAM key đang dùng.” | STRLEN chỉ đếm byte value String; dùng MEMORY USAGE/INFO memory để xem góc nhìn RAM. |
-| “String là văn bản nên GETRANGE theo ký tự.” | String là byte; offset GETRANGE theo byte, có thể cắt giữa ký tự UTF-8. |
-| “Một khóa luôn nhẹ hơn nhiều khóa.” | Một big key có thể rất nặng, nhưng nhiều khóa nhỏ cũng tốn overhead; cần đo theo workload. |
-| “Hash giải quyết mọi vấn đề big key.” | Hash cũng có thể có rất nhiều field hoặc value lớn; HGETALL có thể trả payload khổng lồ. |
-| “Chuyển JSON sang Hash tự có transaction nghiệp vụ.” | Atomicity của một lệnh field khác với kiểm tra/cập nhật nhiều bước hoặc nhiều hệ thống. |
-| “Pipelining làm GET payload lớn trở thành nhỏ.” | Pipeline giảm round trip, không giảm byte phải truyền. |
-| “MSET/MGET luôn chạy trên mọi khóa trong Cluster.” | Multi-key operations chịu ràng buộc hash slot/topology. |
-| “APPEND là lựa chọn tốt cho lịch sử sự kiện vô hạn.” | String sẽ tăng mãi; nên xét Streams/queue và retention. |
-| “DEL big key luôn tức thì và rẻ.” | Giải phóng nhiều phần tử có thể tốn thời gian; UNLINK có thể giảm ảnh hưởng lên luồng lệnh. |
-| “INCR chắc chắn tránh số âm.” | INCR/DECR nguyên tử nhưng không tự áp đặt ngưỡng nghiệp vụ. |
-| “Redis trong RAM không cần nghĩ đến persistence.” | Snapshot/AOF/rewrite và replication có thể tạo tải bổ sung, nhất là với dữ liệu lớn. |
+| "Strings support up to 512 MiB, so a 200 MiB String is fine." | A technical cap does not mean latency, memory, and network costs are acceptable. |
+| "`STRLEN` equals RAM used by the key." | `STRLEN` counts only String payload bytes; use `MEMORY USAGE`/`INFO memory` for RAM. |
+| "Strings are text, so `GETRANGE` slices by characters." | Strings are bytes; `GETRANGE` uses byte offsets and can split UTF-8 characters. |
+| "One key is always lighter than multiple keys." | One big key can be heavy, yet numerous tiny keys also add overhead; measure for your workload. |
+| "Hashes solve every big-key problem." | A Hash can still accumulate huge field counts or large values; `HGETALL` can return massive payloads. |
+| "Moving JSON to a Hash provides business transactions automatically." | Single-field command atomicity differs from multi-step or cross-system consistency checks. |
+| "Pipelining shrinks large `GET` payloads." | Pipelining reduces round-trips, not total bytes transferred. |
+| "`MSET`/`MGET` always work across all keys in Cluster." | Multi-key operations must obey hash slot/topology rules. |
+| "`APPEND` is great for unbounded event histories." | The String grows forever; consider Streams/queues with retention. |
+| "`DEL` on a big key is always instant and cheap." | Freeing many elements synchronously can block; `UNLINK` helps reduce command-thread impact. |
+| "`INCR` guarantees counters never go negative." | `INCR`/`DECR` are atomic, not business-bound guards. |
+| "In-memory Redis does not need persistence planning." | Snapshots, AOF rewrites, and replication create extra memory/I/O load, especially on big keys. |
 
-## 22. Checklist thiết kế trước khi lưu một String hoặc counter
+## 22. Design Checklist Before Storing a String or Counter
 
-- [ ] Đã ước lượng kích thước value trung bình, p95/p99 và tốc độ tăng trưởng chưa?
-- [ ] Dữ liệu được đọc **nguyên khối** hay thường chỉ lấy một số field?
-- [ ] Có thao tác cập nhật một phần rất nhỏ nhưng vẫn phải serialize toàn bộ không?
-- [ ] Có counter cần `INCR`/`INCRBY`/`HINCRBY` thay vì `GET` rồi `SET` không?
-- [ ] Có giới hạn độ dài payload và số lượng field/member/entry ở tầng nghiệp vụ không?
-- [ ] Đã tính byte truyền và memory peak của Java client/codec chưa?
-- [ ] Có TTL, retention hoặc cơ chế xóa để tránh key tăng vô hạn không?
-- [ ] Có nguy cơ big key làm nghẽn shard nóng hoặc tăng thời gian snapshot/AOF rewrite không?
-- [ ] Đã xem `STRLEN`, `MEMORY USAGE`, `INFO memory` và metrics độ trễ thực tế chưa?
-- [ ] Có dữ liệu lớn nên lưu ở object storage/database, chỉ giữ metadata trong Redis không?
-- [ ] Có yêu cầu consistency giữa nhiều field/key hay với hệ thống khác không?
-- [ ] Redis Cluster, replication và persistence có làm thay đổi quyết định phân mảnh dữ liệu không?
+- [ ] Have you estimated average, p95/p99 value sizes and growth rate?
+- [ ] Is the data read **as a whole**, or are only specific fields needed?
+- [ ] Are tiny updates forcing full re-serialization and overwrites?
+- [ ] Should counters use `INCR`/`INCRBY`/`HINCRBY` instead of `GET` then `SET`?
+- [ ] Are payload lengths and field/member/entry counts bounded at the business layer?
+- [ ] Have you accounted for wire bytes and Java client/codec peak memory?
+- [ ] Is there a TTL, retention limit, or cleanup policy preventing unbounded growth?
+- [ ] Could a big key bottleneck a hot shard or bloat snapshot/AOF rewrite overhead?
+- [ ] Have you checked `STRLEN`, `MEMORY USAGE`, `INFO memory`, and real latency metrics?
+- [ ] Should large blobs live in object storage/databases with only metadata cached in Redis?
+- [ ] Are there consistency requirements across multiple fields/keys or external systems?
+- [ ] Do Redis Cluster, replication, and persistence affect how data should be partitioned?
 
-## 23. Tổng kết
+## 23. Summary
 
-Redis String là lựa chọn tốt cho **giá trị nhỏ, dữ liệu nhị phân, bộ đếm và đối tượng thường đọc toàn bộ**. Nhưng lưu một JSON lớn rồi `GET`/`SET` nguyên khối có thể tiêu tốn băng thông, CPU, RAM và làm tăng nguy cơ mất cập nhật, mất TTL hoặc độ trễ khi tải cao. Giới hạn kích thước của một value không phải ngưỡng bảo đảm an toàn về hiệu năng.
+Redis Strings are well suited for **small values, binary data, counters, and objects normally read in full**. However, storing large JSON blobs and performing whole-object `GET`/`SET` wastes bandwidth, CPU, and RAM while raising risks of lost updates, dropped TTLs, and tail-latency spikes. The maximum byte ceiling of a String is not a safe performance target.
 
-Khi dữ liệu có nhiều field truy cập độc lập, **Hash** có thể giảm chi phí sao chép. Với danh sách, thành viên duy nhất, bảng xếp hạng và dòng sự kiện, hãy xem xét **List, Set, Sorted Set và Streams** theo đúng ngữ nghĩa truy cập. Với blob lớn, cân nhắc đặt nội dung ở nơi lưu trữ phù hợp rồi chỉ giữ cache/metadata trong Redis.
+When fields are accessed independently, **Hashes** reduce copying overhead. For queues, unique memberships, leaderboards, and event streams, choose **List, Set, Sorted Set, and Streams** to match access semantics. For large blobs, keep contents in appropriate external storage and hold only caches or metadata in Redis.
 
-Thiết kế tốt cần kết hợp **kích thước dữ liệu, thao tác nóng, TTL, tính nguyên tử, bộ nhớ thực dùng, replication, persistence và hành vi client Java**. Hãy đo theo workload thực tế, giới hạn tăng trưởng và ưu tiên các lệnh Redis trực tiếp thao tác trên phần dữ liệu nghiệp vụ cần thay đổi.
+Good design balances **payload size, hot operations, TTLs, atomicity, real memory footprint, replication, persistence, and Java client behavior**. Measure against realistic workloads, bound growth, and favor Redis commands that operate directly on the business slice you need to change.

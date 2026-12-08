@@ -1,41 +1,41 @@
-# Phụ thuộc được khai báo rõ so với phụ thuộc ẩn
+# Explicit Dependencies vs. Hidden Dependencies
 
-Trong một chương trình Java, một lớp thường phải nhờ đối tượng hoặc dịch vụ khác để hoàn thành công việc: lưu dữ liệu, gửi thông báo, lấy thời gian hiện tại, đọc cấu hình hoặc gọi API. Cách lớp đó **bộc lộ và nhận các phụ thuộc** quyết định mức độ dễ hiểu, dễ kiểm thử và dễ thay thế của thiết kế.
+In a Java program, a class often relies on other objects or services to complete its work: saving data, sending notifications, getting the current time, reading configuration, or calling an API. How that class **exposes and receives its dependencies** determines how easy the design is to understand, test, and replace.
 
-Bài này thuộc chương **Mô hình phụ thuộc** của chủ đề **Dependency Injection (DI)**. Trọng tâm là phân biệt phụ thuộc được khai báo rõ với phụ thuộc ẩn, sau đó dùng **constructor injection** và **composition root** để tách việc *sử dụng* phụ thuộc khỏi việc *tạo và lắp ghép* đối tượng. Các ví dụ sử dụng Java thuần, chưa cần DI container.
+This lesson belongs to the **Dependency Model** chapter of **Dependency Injection (DI)**. The focus is on distinguishing explicit dependencies from hidden dependencies, then using **constructor injection** and a **composition root** to separate *using* dependencies from *creating and wiring* objects. Examples use plain Java, without a DI container yet.
 
-## 1. Phụ thuộc là gì và thế nào là “rõ”?
+## 1. What Is a Dependency and What Makes It "Explicit"?
 
-Giả sử `ReservationService` xác nhận một lượt đặt chỗ. Nó cần lưu thông tin vào kho dữ liệu, gửi thông báo và ghi nhận thời điểm xác nhận. `ReservationStore`, `NoticeSender` và nguồn thời gian (`Clock`) là các phụ thuộc của nghiệp vụ đó.
+Suppose `ReservationService` confirms a reservation. It needs to save information to a store, send a notice, and record the confirmation timestamp. `ReservationStore`, `NoticeSender`, and a time source (`Clock`) are dependencies of that business operation.
 
-Một phụ thuộc **được khai báo rõ** khi người đọc có thể xác định từ hợp đồng sử dụng đối tượng (thường là constructor hoặc tham số phương thức) rằng cần cung cấp khả năng nào để đối tượng làm việc. Ví dụ:
+A dependency is **explicit** when a reader can tell from the object's usage contract (typically the constructor or method parameters) which capabilities must be provided for the object to work. For example:
 
 ```java
 ReservationService(ReservationStore store, NoticeSender sender, Clock clock)
 ```
 
-Chỉ cần nhìn chữ ký constructor, ta biết lớp cần ba cộng tác viên. Người gọi quyết định cung cấp hiện thực nào và thời điểm tạo chúng.
+Just by looking at the constructor signature, we know the class needs three collaborators. The caller decides which implementations to supply and when to create them.
 
-Một phụ thuộc **ẩn** khi lớp tự tìm, tự tạo hoặc truy cập một khả năng từ môi trường ở bên trong phương thức, trong khi hợp đồng bên ngoài không cho thấy yêu cầu đó. Ví dụ: `new JdbcReservationStore(...)`, `System.getenv(...)`, `Instant.now()`, singleton toàn cục hoặc `ServiceLocator.get(...)` được gọi ngay trong nghiệp vụ.
+A dependency is **hidden** when a class looks up, creates, or accesses a capability from the environment inside a method while the external contract gives no indication of that requirement. Examples include `new JdbcReservationStore(...)`, `System.getenv(...)`, `Instant.now()`, global singletons, or `ServiceLocator.get(...)` called right inside business logic.
 
-> “Ẩn” là nói về khả năng nhận biết và kiểm soát phụ thuộc tại ranh giới của lớp, không có nghĩa Java không nhìn thấy tên kiểu trong mã nguồn. Đọc thân phương thức có thể phát hiện được phụ thuộc ẩn; vấn đề là người sử dụng lớp khó biết và khó thay thế nó một cách có chủ đích.
+> "Hidden" refers to the visibility and controllability of dependencies at the class boundary; it does not mean Java cannot see the type name in source code. Reading the method body can reveal hidden dependencies; the issue is that users of the class cannot easily see or intentionally replace them.
 
-### Nhận biết qua hợp đồng
+### Recognizing Through the Contract
 
-| Cách viết | Người tạo `ReservationService` nhìn thấy gì? | Hệ quả |
+| Approach | What does the creator of `ReservationService` see? | Consequence |
 | --- | --- | --- |
-| `ReservationService(ReservationStore store)` | Cần cung cấp một kho lưu trữ | Có thể chọn bản thật hoặc bản giả khi kiểm thử |
-| `confirm(String code, Clock clock)` | Mỗi lần gọi phải cung cấp nguồn thời gian | Thích hợp khi phụ thuộc thay đổi theo lần gọi |
-| `new FileReservationStore(...)` trong `confirm()` | Không thấy yêu cầu lưu trữ từ constructor | Nghiệp vụ bị gắn với cách tạo kho lưu trữ |
-| `GlobalSender.INSTANCE.send(...)` | Không thấy yêu cầu gửi thông báo | Phụ thuộc trạng thái/cấu hình toàn cục |
-| `ServiceLocator.get(NoticeSender.class)` | Không thấy yêu cầu ở chữ ký | Có thể lỗi lúc chạy khi chưa đăng ký dịch vụ |
-| `Instant.now()` | Không thấy phụ thuộc vào đồng hồ thực | Kiểm thử theo thời gian khó tái lập |
+| `ReservationService(ReservationStore store)` | Must provide a storage store | Can choose a real or fake version in tests |
+| `confirm(String code, Clock clock)` | Must provide a time source on every call | Suitable when the dependency varies per call |
+| `new FileReservationStore(...)` in `confirm()` | No storage requirement visible in constructor | Business logic is tied to how the store is created |
+| `GlobalSender.INSTANCE.send(...)` | No notification requirement visible | Depends on global state/configuration |
+| `ServiceLocator.get(NoticeSender.class)` | No requirement visible in signature | May fail at runtime if the service is unregistered |
+| `Instant.now()` | No dependency on the real clock visible | Time-dependent tests are hard to reproduce |
 
-**Lưu ý:** phụ thuộc được khai báo rõ không bắt buộc là một `interface`. Có thể tiêm một lớp cụ thể phù hợp, như `java.time.Clock`. Điều quan trọng là bên sử dụng nhận phụ thuộc từ ngoài và có hợp đồng dễ nhận biết. Ngược lại, chỉ khai báo một trường kiểu interface rồi tự `new` hiện thực trong constructor vẫn chưa tách được trách nhiệm tạo đối tượng.
+**Note:** an explicit dependency does not have to be an `interface`. You can inject an appropriate concrete class, such as `java.time.Clock`. What matters is that the consumer receives the dependency from outside and has a clearly visible contract. Conversely, merely declaring an interface-typed field and calling `new` on an implementation inside the constructor still fails to separate object creation.
 
-## 2. Ví dụ phụ thuộc ẩn: nghiệp vụ tự quyết định hạ tầng
+## 2. Example of Hidden Dependencies: Business Logic Deciding Infrastructure
 
-Đoạn Java sau ghi một xác nhận vào tệp của người dùng máy và lấy thời gian từ đồng hồ hệ thống:
+The following Java snippet writes a confirmation to a user's local file and gets the time from the system clock:
 
 ```java
 import java.io.IOException;
@@ -47,7 +47,7 @@ import java.time.Instant;
 
 final class HiddenReservationService {
     void confirm(String code) {
-        Instant confirmedAt = Instant.now(); // Đồng hồ hệ thống ẩn
+        Instant confirmedAt = Instant.now(); // Hidden system clock
         Path file = Path.of(System.getProperty("user.home"), "reservations.log");
 
         try {
@@ -61,20 +61,20 @@ final class HiddenReservationService {
             throw new UncheckedIOException(error);
         }
 
-        System.out.println("Đã xác nhận: " + code); // Đích thông báo cố định
+        System.out.println("Đã xác nhận: " + code); // Hardcoded notification target
     }
 }
 ```
 
-`new HiddenReservationService()` trông như không có yêu cầu nào, nhưng `confirm()` cần quyền ghi tệp, thư mục người dùng, đồng hồ thực và kênh xuất chuẩn. Để kiểm thử, ta phải kiểm soát tệp, trạng thái môi trường và thời gian; nếu có nhiều kiểm thử chạy đồng thời, chúng còn có nguy cơ ảnh hưởng lẫn nhau. Khi đổi sang cơ sở dữ liệu hoặc dịch vụ thông báo, phải sửa mã nghiệp vụ.
+`new HiddenReservationService()` looks like it has no requirements, yet `confirm()` needs file-write permissions, the user's home directory, the real clock, and standard output. To test it, you must control files, environment state, and time; if multiple tests run concurrently, they also risk interfering with each other. Switching to a database or a notification service requires editing business code.
 
-Vấn đề chính không phải là lời gọi `Files.writeString` tự nó sai; vấn đề là **quyết định dùng tệp nào, đồng hồ nào và kênh thông báo nào đã bị khóa bên trong lớp nghiệp vụ**. Trong ứng dụng nhỏ, cách viết trực tiếp có thể chấp nhận được. Khi cần thay môi trường chạy hoặc kiểm thử độc lập, ranh giới đó trở thành điểm gây khó khăn.
+The main issue is not that calling `Files.writeString` is inherently wrong; the issue is that **the decisions of which file, which clock, and which notification channel to use are locked inside the business class**. In a small script or app, direct calls may be acceptable. When you need to swap runtime environments or test independently, that boundary becomes a friction point.
 
-## 3. Khai báo phụ thuộc bằng constructor injection
+## 3. Declaring Dependencies With Constructor Injection
 
-Ta tách ba khả năng mà nghiệp vụ cần: nơi lưu đặt chỗ, nơi gửi thông báo và nguồn thời gian. `ReservationService` chỉ điều phối quy tắc xác nhận; mã tạo đối tượng nằm ở `main()`.
+We separate the three capabilities the business logic needs: reservation storage, notification delivery, and a time source. `ReservationService` only coordinates confirmation rules; object-creation code lives in `main()`.
 
-Lưu đoạn mã sau vào `ReservationExample.java`:
+Save the following code in `ReservationExample.java`:
 
 ```java
 import java.time.Clock;
@@ -138,7 +138,7 @@ public final class ReservationExample {
     }
 
     public static void main(String[] args) {
-        // Composition root: nơi tạo và lắp ghép đồ thị đối tượng.
+        // Composition root: where the object graph is created and wired.
         InMemoryReservationStore store = new InMemoryReservationStore();
         NoticeSender sender = new ConsoleNoticeSender();
         Clock clock = Clock.systemUTC();
@@ -150,26 +150,26 @@ public final class ReservationExample {
 }
 ```
 
-Chạy bằng JDK 11 trở lên:
+Run with JDK 11 or later:
 
 ```bash
 javac ReservationExample.java
 java ReservationExample
 ```
 
-Thời gian in ra sẽ phụ thuộc thời điểm chạy. Điều đáng chú ý là `ReservationService` không biết `HashMap`, màn hình console hay cách khởi tạo đồng hồ hệ thống. Nó chỉ biết hợp đồng `ReservationStore`, `NoticeSender` và `Clock`.
+The printed timestamp depends on when it runs. Noticeably, `ReservationService` knows nothing about `HashMap`, the console screen, or how the system clock is initialized. It knows only the `ReservationStore`, `NoticeSender`, and `Clock` contracts.
 
-Có ba quyết định thiết kế khác nhau:
+There are three distinct design decisions:
 
-1. **Lớp nghiệp vụ quy định cần gì:** constructor khai báo các cộng tác viên bắt buộc.
-2. **Lớp nghiệp vụ quy định làm gì:** `confirm()` kiểm tra đầu vào, lấy thời gian, lưu và gửi thông báo theo thứ tự.
-3. **Composition root quy định dùng cái nào:** `main()` tạo hiện thực và truyền chúng vào constructor.
+1. **The business class specifies what it needs:** the constructor declares required collaborators.
+2. **The business class specifies what it does:** `confirm()` validates input, gets the time, saves, and sends the notification in order.
+3. **The composition root specifies which ones to use:** `main()` creates implementations and passes them into the constructor.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```mermaid
 flowchart TD
-    Root["main(): composition root"] -->|"tạo và truyền vào"| Service["ReservationService"]
+    Root["main(): composition root"] -->|"creates and passes in"| Service["ReservationService"]
     Root --> Store["InMemoryReservationStore"]
     Root --> Sender["ConsoleNoticeSender"]
     Root --> Clock["Clock.systemUTC()"]
@@ -178,13 +178,13 @@ flowchart TD
     Service -->|"Clock"| Clock
 ```
 
-Các phụ thuộc đi vào qua constructor và được giữ trong các trường `final`, giúp đối tượng luôn có đủ điều kiện sử dụng sau khi khởi tạo. `Objects.requireNonNull()` làm lỗi cấu hình lộ ra ngay ở điểm tạo thay vì xuất hiện muộn trong một nhánh nghiệp vụ. Nó không thay cho việc kiểm tra mọi tính hợp lệ của cấu hình thực tế, nhưng là ranh giới bảo vệ hữu ích.
+Dependencies enter through the constructor and are stored in `final` fields, ensuring the object always has everything it needs after construction. `Objects.requireNonNull()` exposes configuration errors right at creation time rather than late in a business branch. It does not replace full validation of real configuration, but it is a useful protective boundary.
 
-## 4. Kiểm thử thuần Java: thay phụ thuộc mà không sửa nghiệp vụ
+## 4. Plain Java Testing: Swapping Dependencies Without Editing Business Logic
 
-Mục tiêu của DI không chỉ là viết constructor dài hơn. Khi phụ thuộc được khai báo rõ, kiểm thử có thể đưa vào một bản ghi nhớ thay vì thực hiện I/O thật và dùng đồng hồ cố định thay vì chờ thời gian thực.
+The goal of DI is not simply writing longer constructors. When dependencies are explicit, tests can pass in recording implementations instead of performing real I/O and use a fixed clock instead of waiting on wall-clock time.
 
-Tạo thêm `ReservationServiceCheck.java` cùng thư mục với ví dụ trên:
+Create `ReservationServiceCheck.java` in the same directory as the example above:
 
 ```java
 import java.time.Clock;
@@ -251,51 +251,51 @@ javac ReservationExample.java ReservationServiceCheck.java
 java ReservationServiceCheck
 ```
 
-Khi đúng, chương trình in `PASS: mọi kiểm tra đều đúng`. Đây là kiểm tra bằng Java thuần, không cần JUnit hay DI container. Bản `RecordingStore` và `RecordingSender` chỉ ghi nhận tương tác, không chạm cơ sở dữ liệu, tệp hay mạng. `Clock.fixed(...)` làm thời gian ổn định qua mọi lần chạy; phép kiểm `check(...)` chủ động ném lỗi ngay cả khi JVM không bật cơ chế `assert`.
+When everything is correct, the program prints `PASS: mọi kiểm tra đều đúng`. This is a plain Java check requiring no JUnit or DI container. `RecordingStore` and `RecordingSender` only record interactions without touching a database, file, or network. `Clock.fixed(...)` keeps time deterministic across runs; `check(...)` actively throws an error even when the JVM does not have `assert` enabled.
 
-Kiểm tra này chứng minh được mã xác nhận được lưu, thời điểm được lấy từ đồng hồ tiêm vào, thông báo được yêu cầu và đầu vào trắng bị từ chối. Nó **chưa** kiểm tra tích hợp với một kho dữ liệu hoặc kênh thông báo thật; các phần đó cần kiểm thử tích hợp riêng nếu triển khai thực tế.
+This check verifies that the confirmation code is saved, the timestamp comes from the injected clock, the notification is requested, and blank input is rejected. It does **not** verify integration with a real data store or real notification channel; those require separate integration tests in a real implementation.
 
-## 5. Liên hệ giữa DI, Inversion of Control và composition root
+## 5. Connections Between DI, Inversion of Control, and Composition Root
 
-**Dependency Injection** là cách cung cấp cộng tác viên từ bên ngoài cho đối tượng sử dụng chúng. **Inversion of Control (IoC)** là nguyên tắc rộng hơn: một phần quyền điều khiển, chẳng hạn quyết định tạo/lắp ghép dịch vụ nào, được chuyển ra khỏi đối tượng nghiệp vụ. DI là một cách thể hiện IoC, nhưng IoC không đồng nghĩa với việc phải dùng thư viện DI.
+**Dependency Injection** is the technique of supplying collaborators from the outside to the object that uses them. **Inversion of Control (IoC)** is the broader principle: part of the control—such as deciding which services to create and wire—is moved out of the business object. DI is one way to express IoC, though IoC is not synonymous with using a DI library.
 
-Trong ví dụ trên, `ReservationService` vẫn chủ động điều khiển thứ tự **lưu rồi gửi** vì đó là quy tắc nghiệp vụ. Phần được đảo chiều là quyền chọn **lưu ở đâu, gửi bằng cách nào và lấy thời gian từ đâu**.
+In the example above, `ReservationService` still actively controls the **save-then-send** order because that is a business rule. What is inverted is the authority to choose **where to save, how to send, and where to get the time**.
 
-**Composition root** là điểm tập trung việc tạo và nối các đối tượng, thường ở `main()`, bootstrap của ứng dụng, hoặc ranh giới khởi động một request/job. Tại đó có thể có nhiều lệnh `new`, vì đây chính là nơi có trách nhiệm lắp ghép. Các lớp nghiệp vụ nhận cộng tác viên đã được tạo, thay vì tự lắp ghép trong mỗi phương thức.
+The **composition root** is the central place where objects are created and connected, typically in `main()`, application bootstrap, or the entry boundary of a request/job. Many `new` calls can live there because that is precisely the layer responsible for wiring. Business classes receive already-created collaborators instead of wiring them inside each method.
 
-Container như Spring có thể tự động thực hiện một phần công việc của composition root, nhưng không tạo ra thiết kế tốt chỉ nhờ annotation. Nếu một lớp vẫn gọi singleton toàn cục hoặc tự `new` client hạ tầng, phụ thuộc đó vẫn ẩn dù ứng dụng đã dùng framework.
+Containers like Spring can automate part of the composition root's work, but annotations alone do not create good design. If a class still calls a global singleton or calls `new` on an infrastructure client internally, that dependency remains hidden even when the app uses a framework.
 
-## 6. Độ rõ của phụ thuộc ảnh hưởng đến scope và vòng đời
+## 6. How Dependency Explicitness Affects Scope and Lifecycle
 
-Khi phần tạo đối tượng được đưa về composition root, nơi đó cũng cần quyết định **đối tượng tồn tại bao lâu** và có thể được chia sẻ hay không:
+Once object creation moves to the composition root, that location must also decide **how long an object lives** and whether it can be shared:
 
-| Phụ thuộc | Vòng đời minh họa | Điều cần chú ý |
+| Dependency | Illustrative lifecycle | What to watch out for |
 | --- | --- | --- |
-| `ReservationService` không giữ trạng thái theo lượt đặt | Có thể tái sử dụng | Không lưu `currentReservationCode` trong một service dùng chung |
-| `InMemoryReservationStore` | Sống theo lần chạy ví dụ | Mỗi bản instance có `Map` riêng; không tự nhiên trở thành kho dữ liệu toàn cục |
-| `ConsoleNoticeSender` | Có thể chia sẻ | Hiện thực này không giữ trạng thái nghiệp vụ |
-| `Clock` | Thường có thể chia sẻ | `Clock.fixed` phù hợp cho kiểm thử; `Clock.systemUTC` cho môi trường chạy thật |
-| Đối tượng chứa dữ liệu của một request hoặc transaction | Theo đúng request/transaction | Không giữ chúng trong singleton nếu có trạng thái thay đổi |
+| `ReservationService` holding no per-booking state | Can be reused | Do not store `currentReservationCode` inside a shared service |
+| `InMemoryReservationStore` | Lives for the duration of the example run | Each instance has its own `Map`; does not automatically become a global store |
+| `ConsoleNoticeSender` | Can be shared | This implementation holds no business state |
+| `Clock` | Usually shareable | `Clock.fixed` fits tests; `Clock.systemUTC` fits production runs |
+| Objects holding data for a single request or transaction | Strictly per request/transaction | Do not retain them in a singleton if they hold mutable state |
 
-Scope và vòng đời **không tự động** được giải quyết chỉ bằng constructor injection. Chẳng hạn, nếu nhiều luồng dùng chung `InMemoryReservationStore` trong ví dụ, `HashMap` chưa bảo đảm an toàn luồng; muốn chạy đồng thời cần chọn cấu trúc dữ liệu hoặc cơ chế đồng bộ phù hợp. Bài học ở đây là composition root làm rõ nơi ta đưa ra quyết định chia sẻ, chứ không mặc định mọi phụ thuộc đều có thể làm singleton.
+Scope and lifecycle are **not automatically solved** by constructor injection alone. For example, if multiple threads share `InMemoryReservationStore` in the example, `HashMap` is not thread-safe; concurrent runs require an appropriate data structure or synchronization mechanism. The takeaway here is that the composition root clarifies where sharing decisions are made, rather than assuming every dependency can be a singleton.
 
-## 7. Khi nào nên làm rõ phụ thuộc, khi nào không cần tiêm?
+## 7. When Should Dependencies Be Made Explicit, and When Need They Not Be Injected?
 
-Ưu tiên khai báo rõ các khả năng tác động đến hành vi hoặc môi trường chạy: truy cập cơ sở dữ liệu, gửi HTTP/email, phát thông điệp, đọc cấu hình, thời gian, số ngẫu nhiên cần tái lập và các chính sách có khả năng thay đổi. Những ranh giới này thường quyết định chi phí kiểm thử hoặc thay thế hiện thực.
+Prefer making explicit any capability that affects behavior or runtime environment: database access, sending HTTP/email, publishing messages, reading configuration, time, reproducible random numbers, and policies likely to vary. These boundaries often dictate testing cost and implementation replaceability.
 
-Không cần biến mọi lời gọi `new` thành DI. Việc tạo `new ArrayList<>()` làm biến tạm trong một thuật toán, `new BigDecimal(...)` để tính toán, hay sử dụng hàm thuần như `Math.max(...)` không khiến mã nghiệp vụ lệ thuộc vào tài nguyên bên ngoài. Tiêm các giá trị/tác vụ nội bộ như vậy đôi khi chỉ làm API cồng kềnh.
+There is no need to turn every `new` call into DI. Creating `new ArrayList<>()` as a temporary local variable in an algorithm, `new BigDecimal(...)` for calculation, or calling pure functions like `Math.max(...)` does not couple business code to external resources. Injecting such internal values/operations sometimes only bloats the API.
 
-Các lựa chọn phổ biến:
+Common options:
 
-- **Constructor injection:** dành cho phụ thuộc bắt buộc, dùng xuyên suốt vòng đời đối tượng. Phù hợp mặc định cho service có trạng thái cấu hình bất biến.
-- **Method parameter injection:** dành cho dữ liệu hoặc khả năng thay đổi theo từng lần gọi. Ví dụ truyền `Clock` vào một phép tính độc lập thay vì giữ thành trường nếu chỉ một phương thức cần nó.
-- **Setter injection:** có thể dùng khi thật sự cần cấu hình lại sau khi khởi tạo, nhưng phải xác định trạng thái hợp lệ trước khi gọi nghiệp vụ. Với phụ thuộc bắt buộc, setter dễ tạo giai đoạn đối tượng chưa sẵn sàng.
+- **Constructor injection:** for required dependencies used throughout the object's lifecycle. Suitable as the default for services with immutable configuration state.
+- **Method parameter injection:** for data or capabilities that vary per call. For instance, passing `Clock` into a standalone calculation rather than storing it as a field if only one method needs it.
+- **Setter injection:** usable when post-construction reconfiguration is genuinely needed, provided valid state is established before business methods are called. For required dependencies, setters easily create a window where the object is not yet ready.
 
-Một constructor có quá nhiều phụ thuộc có thể báo hiệu lớp đang gánh nhiều trách nhiệm. Không nên che tình trạng ấy bằng một `Dependencies` object khổng lồ hay service locator chỉ để chữ ký trông ngắn hơn; hãy xem lại ranh giới trách nhiệm trước.
+A constructor with too many dependencies can signal that the class carries too many responsibilities. Do not mask that by bundling them into a giant `Dependencies` object or using a service locator just to shorten the signature; review responsibility boundaries first.
 
-### Những bẫy thường gặp
+### Common Traps
 
-**Ẩn phụ thuộc dưới một interface:**
+**Hiding a dependency behind an interface:**
 
 ```java
 class ReportService {
@@ -303,9 +303,9 @@ class ReportService {
 }
 ```
 
-`ReportStore` là abstraction, nhưng cách tạo `JdbcReportStore` vẫn bị cố định trong `ReportService`. Muốn chọn bản giả cần sửa lớp. (Đoạn này chỉ minh họa cấu trúc; `ReportStore` và `JdbcReportStore` là tên kiểu giả định.)
+`ReportStore` is an abstraction, yet how `JdbcReportStore` is created remains hardcoded inside `ReportService`. Choosing a fake requires editing the class. (This snippet illustrates structure only; `ReportStore` and `JdbcReportStore` are hypothetical type names.)
 
-**Constructor chỉ chuyển chỗ tạo phụ thuộc:**
+**Constructor merely relocating dependency creation:**
 
 ```java
 class ReportService {
@@ -317,28 +317,28 @@ class ReportService {
 }
 ```
 
-Không có `ReportStore` trong chữ ký constructor nên người tạo service vẫn không lựa chọn được hiện thực. Phân tách đúng là nhận `ReportStore store` từ bên ngoài và đặt `new JdbcReportStore()` tại composition root.
+Because `ReportStore` is absent from the constructor signature, the caller creating the service still cannot choose the implementation. Proper separation means receiving `ReportStore store` from outside and placing `new JdbcReportStore()` at the composition root.
 
-**Service locator cho cảm giác linh hoạt:** `ServiceLocator.get(ReportStore.class)` cho phép đổi đăng ký trong một registry nhưng che mất yêu cầu của `ReportService` đối với người gọi. Nó còn tạo lỗi cấu hình lúc chạy nếu registry không có dịch vụ phù hợp. Nếu có thể, truyền phụ thuộc rõ qua constructor để phát hiện thiếu đối số ngay tại nơi lắp ghép.
+**Service locator giving an illusion of flexibility:** `ServiceLocator.get(ReportStore.class)` allows swapping registrations in a registry, but hides `ReportService`'s requirements from callers. It also introduces runtime configuration errors if the registry lacks the expected service. When possible, pass dependencies explicitly via constructor so missing arguments are caught right at the wiring site.
 
-## 8. Quy trình chuyển một phụ thuộc ẩn thành phụ thuộc rõ
+## 8. Step-by-Step Process for Turning a Hidden Dependency Into an Explicit One
 
-1. **Vẽ ranh giới cần bảo vệ.** Xem lớp nghiệp vụ đang gọi tài nguyên bên ngoài hoặc tạo cộng tác viên nào, kể cả thời gian, cấu hình và singleton.
-2. **Xác định khả năng thực sự cần.** Thay vì truyền cả thư viện HTTP, có thể định nghĩa `NoticeSender` với đúng thao tác gửi xác nhận mà nghiệp vụ dùng.
-3. **Khai báo qua constructor hoặc tham số.** Dùng trường `final` và kiểm tra các phụ thuộc bắt buộc ngay khi khởi tạo.
-4. **Chuyển lệnh tạo về composition root.** Tại đây chọn hiện thực production, cấu hình, scope và cách tái sử dụng.
-5. **Kiểm thử bằng hiện thực thay thế.** Dùng stub/fake/recording implementation và đầu vào cố định để kiểm tra quy tắc nghiệp vụ.
-6. **Kiểm thử tích hợp tại ranh giới hạ tầng.** Xác nhận riêng rằng adapter thật kết nối được với cơ sở dữ liệu, mạng hoặc tệp.
+1. **Draw the boundary to protect.** Inspect which external resources or collaborators the business class invokes or instantiates, including time, configuration, and singletons.
+2. **Identify the capability actually needed.** Instead of passing an entire HTTP library, define a `NoticeSender` with the exact confirmation operation the business logic uses.
+3. **Declare it via constructor or parameter.** Use `final` fields and validate required dependencies at initialization.
+4. **Move creation calls to the composition root.** Choose production implementations, configuration, scope, and reuse strategy there.
+5. **Test with substitute implementations.** Use stubs/fakes/recording implementations and fixed inputs to verify business rules.
+6. **Run integration tests at the infrastructure boundary.** Separately verify that the real adapter connects properly to the database, network, or file system.
 
-### Tình huống tự kiểm tra
+### Self-Check Scenario
 
-Bạn gặp lớp `InvoiceService` có constructor không tham số, bên trong gọi `LocalDate.now()`, `new EmailClient(...)` và `TaxPolicyRegistry.getDefault()`. Hãy tự trả lời:
+You encounter an `InvoiceService` class with a no-arg constructor that internally calls `LocalDate.now()`, `new EmailClient(...)`, and `TaxPolicyRegistry.getDefault()`. Answer for yourself:
 
-1. Những khả năng nào đang bị ẩn đối với người tạo `InvoiceService`?
-2. Nên đưa khả năng nào vào constructor, khả năng nào có thể nhận theo từng lần gọi?
-3. Composition root cần tạo và truyền những đối tượng nào?
-4. Làm sao kiểm thử hóa đơn ngày cuối tháng, không gửi email thật và không phụ thuộc vào registry toàn cục?
+1. Which capabilities are hidden from someone instantiating `InvoiceService`?
+2. Which capabilities belong in the constructor, and which could be passed per call?
+3. Which objects must the composition root create and pass in?
+4. How would you test an end-of-month invoice without sending real emails and without depending on a global registry?
 
-Một hướng giải hợp lý là dùng `Clock` (hoặc truyền ngày nghiệp vụ khi nó là dữ liệu đầu vào), một `NotificationSender` và một `TaxPolicy` được cấp từ ngoài. Bản test tiêm đồng hồ cố định, sender ghi nhận lời gọi và tax policy giả lập theo các trường hợp biên. Tên interface cụ thể có thể khác; tiêu chí là người đọc chữ ký biết rõ lớp cần gì và có thể quyết định cung cấp khả năng đó bằng cách nào.
+A reasonable solution is to use `Clock` (or pass the business date when it is input data), a `NotificationSender`, and a `TaxPolicy` supplied from outside. The test injects a fixed clock, a recording sender, and a simulated tax policy covering boundary cases. Exact interface names may vary; the criterion is that someone reading the signature clearly sees what the class needs and can decide how to supply those capabilities.
 
-**Ghi nhớ:** Phụ thuộc rõ giúp thấy yêu cầu của đối tượng trước khi sử dụng; DI chuyển quyền lựa chọn hiện thực về điểm lắp ghép; IoC giải thích sự dịch chuyển quyền điều khiển đó. Hiệu quả thực tế là mã nghiệp vụ ít ràng buộc hơn với môi trường chạy, kiểm thử dễ tái lập hơn và vòng đời cộng tác viên có nơi được quyết định rõ ràng.
+**Takeaway:** Explicit dependencies reveal an object's requirements before use; DI shifts implementation choice to the wiring site; IoC explains that shift in control. In practice, business code becomes less tied to the runtime environment, tests become more reproducible, and collaborator lifecycles have a clear place to be decided.

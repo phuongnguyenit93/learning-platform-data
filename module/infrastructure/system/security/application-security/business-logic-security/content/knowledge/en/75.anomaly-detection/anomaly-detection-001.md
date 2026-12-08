@@ -1,106 +1,106 @@
-# Normal behavior baseline — Xây dựng đường cơ sở hành vi bình thường
+# Normal behavior baseline — Building a baseline for normal behavior
 
-## Mục tiêu và phạm vi
+## Objectives and scope
 
-Normal behavior baseline là mô hình tham chiếu mô tả hành vi thường gặp trong một ngữ cảnh xác định. Hệ thống so sánh hành vi đang quan sát với đường cơ sở này để phát hiện những thay đổi cần chú ý.
+A normal behavior baseline is a reference model describing typical behavior within a defined context. The system compares observed behavior against this baseline to detect changes that warrant attention.
 
-Trong bảo mật logic nghiệp vụ, đường cơ sở có thể giúp phát hiện một nhân viên hỗ trợ đột ngột sửa nhiều đơn hàng, tài khoản sử dụng ưu đãi với nhịp độ khác thường hoặc một nhóm tài khoản phối hợp tạo giá trị ngoài dự kiến.
+In business logic security, a baseline can help detect a support agent suddenly modifying many orders, an account redeeming promotions at an unusual pace, or a group of accounts coordinating to generate unexpected value.
 
-Tuy nhiên, “thường xảy ra” không đồng nghĩa “được phép”. Một thao tác sai quyền vẫn phải bị chặn dù trông giống lịch sử. Một thao tác khác lịch sử có thể hoàn toàn hợp lệ, chẳng hạn xử lý tồn đọng sau sự cố.
+However, "frequently occurring" does not mean "permitted." An unauthorized action must still be blocked even if it resembles historical patterns. An action that differs from history can also be completely valid, such as clearing a backlog after an incident.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn hành vi, đơn vị quan sát và nhóm tham chiếu phù hợp.
-- Phân biệt dữ liệu bằng 0 với thiếu quan sát hoặc không có cơ hội thực hiện.
-- Xây dựng baseline theo actor, cohort, tenant và thời điểm.
-- Sử dụng các thống kê đơn giản, hiểu giới hạn của điểm bất thường.
-- Xử lý cold start, mùa vụ, drift và hành vi đầu độc dữ liệu.
-- Gắn tín hiệu bất thường với quyền theo đối tượng, state machine, transaction và idempotency.
-- Kiểm thử tính đúng đắn của dữ liệu, baseline và phản ứng nghiệp vụ.
+- Select the appropriate behavior, unit of observation, and reference group.
+- Distinguish zero data from missing observations or lack of opportunity to act.
+- Build baselines by actor, cohort, tenant, and time context.
+- Use simple statistics and understand the limitations of anomaly scores.
+- Handle cold start, seasonality, drift, and data poisoning behavior.
+- Connect anomaly signals with object-level authorization, state machines, transactions, and idempotency.
+- Test the correctness of data, baselines, and business responses.
 
-Các khoảng thời gian và ngưỡng trong bài chỉ là minh họa thiết kế, không phải mức chuẩn áp dụng cho mọi hệ thống.
+The time intervals and thresholds in this lesson are design illustrations only, not standard levels applicable to every system.
 
-## 1. Baseline mô tả hành vi, không cấp quyền nghiệp vụ
+## 1. A baseline describes behavior, not business authorization
 
-Giả sử một nền tảng có nhân viên hỗ trợ được phép sửa địa chỉ giao hàng trước khi đơn được bàn giao. Hệ thống muốn biết khi nào số lần sửa địa chỉ của một nhân viên tăng mạnh so với nhịp làm việc thường thấy.
+Suppose a platform has support agents who are permitted to modify delivery addresses before an order is handed over. The system wants to know when the number of address changes by an agent spikes compared to their usual work pace.
 
-Có ba câu hỏi khác nhau:
+There are three different questions:
 
-| Câu hỏi | Cơ chế phù hợp |
+| Question | Appropriate mechanism |
 | --- | --- |
-| Nhân viên có quyền sửa đơn hàng này không? | Authorization theo tenant, đối tượng và hành động |
-| Đơn đã bàn giao có còn được sửa không? | Bất biến nghiệp vụ và state machine |
-| Nhân viên đang sửa nhiều hoặc theo cách khác thường không? | Baseline và phát hiện bất thường |
+| Does the agent have permission to modify this order? | Authorization by tenant, object, and action |
+| Can an already handed-over order still be modified? | Business invariants and state machine |
+| Is the agent modifying orders more often or in an unusual way? | Baseline and anomaly detection |
 
-Không dùng câu trả lời cho câu hỏi thứ ba để thay thế hai câu hỏi đầu.
+Do not use the answer to the third question to replace the first two.
 
-Ví dụ:
+For example:
 
-- Nhân viên thường sửa 20 đơn mỗi ca nhưng sửa một đơn thuộc tenant khác: phải chặn vì sai quyền.
-- Nhân viên thường sửa 2 đơn mỗi nửa giờ nhưng hôm nay sửa 8 đơn sau đợt nhập địa chỉ lỗi: cần ngữ cảnh bổ sung.
-- Nhân viên thực hiện hành vi lạm dụng đều đặn trong nhiều tuần: hành vi có thể đã trở nên “quen thuộc” trong dữ liệu nhưng vẫn sai nghiệp vụ.
+- An agent normally modifies 20 orders per shift, yet modifies an order belonging to another tenant: this must be blocked due to missing authorization.
+- An agent normally modifies 2 orders per half-hour, yet today modifies 8 orders after a batch of erroneous address imports: additional context is needed.
+- An agent carries out abusive behavior steadily for several weeks: the behavior may have become "familiar" in the data, yet it remains a business violation.
 
-OWASP khuyến nghị kiểm soát workflow, quyền và các thao tác nhạy cảm ngay tại tầng nghiệp vụ. Trong thiết kế này, anomaly detection bổ sung tín hiệu quan sát; các bất biến bắt buộc vẫn được thực thi độc lập. [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP recommends enforcing workflow, authorization, and sensitive action controls directly at the business layer. In this design, anomaly detection adds observability signals; mandatory invariants are still enforced independently. [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-### 1.1. Phân biệt baseline, ngưỡng và hạn mức
+### 1.1. Distinguishing baselines, thresholds, and limits
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Baseline | Phân bố tham chiếu của hành vi | Median và độ phân tán của số lần sửa mỗi 30 phút |
-| Ngưỡng phát hiện | Điều kiện đánh dấu lệch khỏi tham chiếu | Điểm vượt ngưỡng đã hiệu chỉnh |
-| Hạn mức nghiệp vụ | Giới hạn bắt buộc độc lập với lịch sử | Một đơn không được sửa sau khi bàn giao |
-| Chính sách phản ứng | Hành động khi có tín hiệu | Ghi nhận, xác minh, review hoặc chặn theo quyền và bằng chứng |
+| Baseline | Reference distribution of behavior | Median and dispersion of the number of edits per 30 minutes |
+| Detection threshold | Condition for flagging deviation from the reference | Calibrated score exceeding the threshold |
+| Business limit | Mandatory limit independent of history | An order cannot be modified after handover |
+| Response policy | Action taken when a signal occurs | Log, verify, review, or block based on authorization and evidence |
 
-Baseline có thể thay đổi khi sản phẩm hoặc cách làm việc thay đổi. Điều đó không tự nới hạn mức nghiệp vụ.
+A baseline can change when the product or workflow changes. That does not automatically relax business limits.
 
-### 1.2. Chọn rõ phát hiện sau sự kiện hay ngăn trước thao tác
+### 1.2. Explicitly choosing post-event detection vs. pre-action prevention
 
-Bài này dùng ví dụ chính là:
+This lesson uses the following main example:
 
 ~~~text
-Số lần thay đổi địa chỉ đã commit,
-theo từng actor trong từng cửa sổ 30 phút đã đóng.
+Number of committed address changes,
+per actor in each closed 30-minute window.
 ~~~
 
-Đây là tín hiệu phát hiện sau khi cửa sổ kết thúc. Nó không thể tự ngăn các thay đổi đã xảy ra trong cửa sổ đó.
+This is a post-window detection signal. It cannot retroactively prevent changes that already occurred within that window.
 
-Nếu cần ra quyết định trước thao tác, phải định nghĩa feature online riêng, chẳng hạn số lần thử logic trong cửa sổ trượt có tính cả lần hiện tại. Baseline và cơ chế đếm của feature online phải được xây tương ứng.
+If a decision is required before an action executes, a separate online feature must be defined—such as the number of logical attempts in a sliding window including the current attempt. The baseline and counting mechanism for the online feature must be built accordingly.
 
-Không lấy phân bố của các cửa sổ cố định đã đóng rồi mặc định áp dụng nguyên xi cho cửa sổ trượt, cửa sổ đang chạy hoặc giá trị dự đoán sau thao tác.
+Do not take a distribution built from closed fixed windows and apply it directly by default to a sliding window, an in-progress window, or a post-action projected value.
 
-## 2. Định nghĩa hành vi trước khi tính thống kê
+## 2. Defining the behavior before computing statistics
 
-### 2.1. Một metric cần contract đầy đủ
+### 2.1. A metric requires a complete contract
 
-Với ví dụ sửa địa chỉ:
+For the address modification example:
 
 ~~~text
 metricName: address_changes_committed_per_30m
 metricVersion: 1
 entity: tenantId + actorId
 action: CHANGE_DELIVERY_ADDRESS
-unit: số operationId thành công khác nhau
-window: 30 phút cố định, biên [start, end)
-eligibility: actor thuộc nhóm hỗ trợ phù hợp và có ca làm được xác định
-outcome: thay đổi đã commit
-source: sự kiện nghiệp vụ do backend tạo
+unit: number of distinct successful operationIds
+window: fixed 30 minutes, boundary [start, end)
+eligibility: actor belongs to an eligible support group with a defined shift
+outcome: committed change
+source: backend-generated business event
 ~~~
 
-Mốc 10:00:00 thuộc cửa sổ 10:00–10:30, không thuộc cửa sổ 09:30–10:00 theo định nghĩa trên.
+Timestamp 10:00:00 belongs to the 10:00–10:30 window, not the 09:30–10:00 window under the definition above.
 
-Cần xác định thêm:
+It is also necessary to specify:
 
-- Một thao tác sửa nhiều trường trong cùng đơn là một operation hay nhiều operation?
-- Retry cùng thao tác có được đếm thêm không?
-- Một đơn bị sửa hai lần có tính hai thay đổi không?
-- Tính theo người trực tiếp thao tác hay tài khoản dịch vụ thực thi thay?
-- Actor đang chuyển vai trò hoặc tenant thì gắn hành vi vào ngữ cảnh nào?
+- Is modifying multiple fields in the same order one operation or multiple operations?
+- Are retries of the same operation counted again?
+- Does modifying the same order twice count as two changes?
+- Is it attributed to the direct human actor or the service account executing on their behalf?
+- If an actor switches roles or tenants, which context is the behavior attributed to?
 
-Trong ví dụ, mỗi thay đổi nghiệp vụ đã commit có một `operationId` riêng. Retry của cùng operation không tăng số đếm. Hai lần thay đổi có chủ đích khác nhau được tính riêng dù cùng một đơn hàng.
+In the example, each committed business change has its own `operationId`. Retries of the same operation do not increment the count. Two separate intentional modifications are counted separately even on the same order.
 
-### 2.2. Tách danh tính, nguồn dữ liệu và phạm vi
+### 2.2. Separating identity, data source, and scope
 
-Actor và tenant phải đến từ ngữ cảnh được xác thực và bản ghi nghiệp vụ. Không cho client tự gửi:
+Actor and tenant must come from the authenticated context and authoritative business records. Do not allow the client to self-assert:
 
 ~~~json
 {
@@ -112,106 +112,106 @@ Actor và tenant phải đến từ ngữ cảnh được xác thực và bản 
 }
 ~~~
 
-Client không được chọn cohort ít chặt chẽ hơn hoặc tự khai dữ liệu lịch sử để làm hành vi hiện tại trông bình thường.
+The client must not be able to choose a less strict cohort or self-report historical data to make current behavior appear normal.
 
-Nếu thao tác qua tài khoản dịch vụ, nên lưu cả chủ thể được ủy quyền và chủ thể thực thi theo contract. Nếu chỉ gộp mọi hoạt động vào một service account, hành vi của từng nhân viên có thể bị che khuất.
+If an action runs through a service account, both the delegated principal and the executing principal should be recorded according to the contract. Aggregating all activity under a single service account can obscure individual agent behavior.
 
-### 2.3. Số 0 không giống thiếu dữ liệu
+### 2.3. Zero is not the same as missing data
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `OBSERVED(0)` | Hệ thống quan sát đầy đủ một cửa sổ đủ điều kiện và không có hành động |
-| `MISSING` | Không biết có bao nhiêu hành động |
-| `PARTIAL` | Chỉ quan sát được một phần cửa sổ hoặc một phần nguồn |
-| `NOT_ELIGIBLE` | Cửa sổ không thuộc tập cơ hội thực hiện đã định nghĩa |
-| `STALE` | Dữ liệu chưa cập nhật đến thời điểm cần thiết |
+| `OBSERVED(0)` | The system fully observed an eligible window and zero actions occurred |
+| `MISSING` | Unknown how many actions occurred |
+| `PARTIAL` | Only part of the window or part of the sources was observed |
+| `NOT_ELIGIBLE` | The window is outside the defined set of opportunities to act |
+| `STALE` | Data has not been updated up to the required time |
 
-Nếu pipeline mất dữ liệu 3 giờ, không tạo sáu cửa sổ giá trị 0 rồi đưa vào baseline. Điều đó có thể làm đường cơ sở thấp giả tạo và gây hàng loạt cảnh báo khi dữ liệu trở lại.
+If the pipeline loses data for 3 hours, do not generate six zero-valued windows and feed them into the baseline. Doing so can artificially depress the baseline and trigger a flood of alerts when data resumes.
 
-Ngược lại, nếu chỉ lưu những cửa sổ có sự kiện mà bỏ mọi cửa sổ 0 được quan sát đầy đủ, baseline có thể bị đẩy cao. Cần tạo tập cửa sổ đủ điều kiện trước, rồi gắn giá trị và chất lượng dữ liệu.
+Conversely, storing only windows with events while discarding every fully observed zero window can inflate the baseline. Generate the set of eligible windows first, then attach values and data quality statuses.
 
-### 2.4. Cơ hội thực hiện là một phần của ngữ cảnh
+### 2.4. Opportunity to act is part of the context
 
-Nhân viên có 200 đơn được phân công và người có 5 đơn không có cùng mức tiếp xúc với hành vi sửa địa chỉ.
+An agent assigned 200 orders and an agent assigned 5 orders do not have the same exposure to address modification behavior.
 
-Ngoài số đếm tuyệt đối, có thể xét:
+In addition to absolute counts, you can consider:
 
 ~~~text
-tỷ lệ sửa = số đơn được sửa / số đơn đủ điều kiện được phân công
+modification rate = number of modified orders / number of eligible assigned orders
 ~~~
 
-Phải xác định tử số, mẫu số, cửa sổ và tiêu chí đủ điều kiện. Với mẫu số bằng 0, tỷ lệ là không xác định hoặc không áp dụng, không mặc định bằng 0.
+Numerator, denominator, window, and eligibility criteria must all be defined. When the denominator is 0, the rate is undefined or not applicable, never defaulting to 0.
 
-Mẫu số nhỏ làm tỷ lệ biến động mạnh. Một lần sửa trên một đơn không thể được diễn giải giống 100 lần sửa trên 100 đơn chỉ vì cùng tỷ lệ 100%. Khi dùng tỷ lệ, lưu cả tử số, mẫu số và mức hỗ trợ dữ liệu.
+Small denominators cause rates to fluctuate sharply. One modification out of one order cannot be interpreted the same way as 100 modifications out of 100 orders merely because both equal 100%. When using rates, store the numerator, denominator, and data support level.
 
-## 3. Chọn đúng nhóm tham chiếu
+## 3. Selecting the right reference group
 
-### 3.1. Baseline cá nhân và baseline nhóm
+### 3.1. Individual baselines and group baselines
 
-| Loại baseline | Điểm hữu ích | Giới hạn |
+| Baseline type | Where it is useful | Limitations |
 | --- | --- | --- |
-| Theo actor | Phát hiện thay đổi so với chính người đó | Thiếu lịch sử, đổi nhiệm vụ, có thể học theo hành vi lạm dụng |
-| Theo cohort | So với nhóm cùng vai trò và bối cảnh | Nhóm không đồng nhất có thể tạo so sánh sai |
-| Theo tenant | Phản ánh quy mô và cách vận hành riêng | Tenant mới ít dữ liệu, dễ bị một actor chi phối |
-| Theo hệ thống | Dễ có nhiều mẫu | Có thể che khuất khác biệt quy mô và bối cảnh |
-| Kết hợp phân cấp | Có fallback khi dữ liệu riêng chưa đủ | Cần ghi rõ baseline thực sự được dùng |
+| Per actor | Detects changes relative to that specific person | Lacks history, role changes, may learn abusive behavior |
+| Per cohort | Compares against peers with the same role and context | Heterogeneous groups can produce invalid comparisons |
+| Per tenant | Reflects tenant-specific scale and operations | New tenants have sparse data, easily dominated by one actor |
+| System-wide | Easy to obtain many samples | Can obscure scale and contextual differences |
+| Hierarchical combination | Provides fallback when entity-specific data is insufficient | Must explicitly record which baseline was actually used |
 
-Một cohort có thể dựa trên tenant, vai trò, kênh hỗ trợ, loại đơn và ca làm việc. Không tạo quá nhiều chiều đến mức mỗi nhóm chỉ còn vài mẫu.
+A cohort can be based on tenant, role, support channel, order type, and work shift. Do not add so many dimensions that each group only retains a handful of samples.
 
-Các thuộc tính phân nhóm phải có nguồn và thời điểm hiệu lực rõ ràng. Một người đổi vai trò không nên được gán toàn bộ lịch sử cũ sang cohort mới như thể đã luôn làm cùng nhiệm vụ.
+Grouping attributes must have an explicit source and effective timestamp. A person who switches roles should not have all their prior history assigned to the new cohort as if they had always performed the same job.
 
-### 3.2. Fallback cần công khai trong kết quả
+### 3.2. Fallbacks must be explicit in results
 
-Một chuỗi fallback minh họa:
-
-~~~text
-baseline cá nhân đủ dữ liệu
-    -> nếu không đủ: cohort cùng tenant và nhiệm vụ
-    -> nếu không đủ: baseline rộng hơn đã được phê duyệt
-    -> nếu vẫn không đủ: INSUFFICIENT_BASELINE
-~~~
-
-Baseline rộng hơn không tự được phép trộn dữ liệu tenant khác. Nếu sản phẩm dùng thống kê tổng hợp liên tenant, phải thiết kế riêng cách phân vùng, quyền truy cập và độ phù hợp; nó không phải fallback ngầm.
-
-Kết quả cần ghi `baselineScope`, lý do fallback và lượng dữ liệu hỗ trợ. Không trả cùng một điểm nhưng giấu việc một người được so với chính mình, còn người khác được so với toàn hệ thống.
-
-### 3.3. Mùa vụ và thay đổi khối lượng công việc
-
-Ca sáng, ca đêm, ngày trong tuần và đợt phát hành sản phẩm có thể có nhịp khác nhau. Có thể:
-
-- Tách nhóm theo ca hoặc khung giờ nghiệp vụ.
-- So sánh cùng loại ngày hoặc cùng giai đoạn chiến dịch.
-- Chuẩn hóa theo số đơn đủ điều kiện xử lý.
-- Đánh dấu các sự kiện vận hành đã biết, như xử lý tồn đọng.
-
-NIST mô tả seasonality là biến động có tính chu kỳ và nhấn mạnh cần đưa yếu tố này vào mô hình chuỗi thời gian khi nó hiện diện. Với hành vi nghiệp vụ, điều đó gợi ý so sánh các khoảng có bối cảnh tương ứng thay vì dùng một mức trung bình chung. [NIST, Seasonality](https://www.itl.nist.gov/div898/handbook/pmc/section4/pmc443.htm).
-
-Khi cohort phụ thuộc lịch địa phương, lưu múi giờ nghiệp vụ và quy tắc phân nhóm. Timestamp sự kiện vẫn nên biểu diễn thời điểm tuyệt đối; thay đổi múi giờ hiển thị không được đổi baseline một cách tùy ý.
-
-## 4. Xây dựng baseline từ dữ liệu lịch sử đủ chất lượng
-
-### 4.1. Xác định tập huấn luyện
-
-Một cấu hình xây dựng baseline có thể quy định:
+An illustrative fallback chain:
 
 ~~~text
-trainingRange: một giai đoạn lịch sử đã đóng
-windowSpec: cửa sổ 30 phút cố định
-cohortDefinitionVersion: phiên bản phân nhóm
-featureSchemaVersion: phiên bản metric
-eligibilityPolicy: cửa sổ nào được tham gia
-qualityPolicy: độ đầy đủ và độ trễ cho phép
-minimumSupport: số cửa sổ, số ngày và mức đa dạng cần thiết
-exclusionPolicy: xử lý sự cố, dữ liệu lỗi và hành vi đã xác nhận lạm dụng
+individual baseline with sufficient data
+    -> if insufficient: cohort within same tenant and job function
+    -> if insufficient: approved broader baseline
+    -> if still insufficient: INSUFFICIENT_BASELINE
 ~~~
 
-Không đánh đồng nhiều bản ghi với nhiều bằng chứng độc lập. Hàng nghìn cửa sổ trượt chồng lấn có thể cùng chứa một nhóm sự kiện; chúng không tạo mức hỗ trợ giống hàng nghìn quan sát độc lập.
+A broader baseline must not automatically mix data from other tenants. If the product uses cross-tenant aggregate statistics, data partitioning, access control, and relevance must be explicitly designed; it is not an implicit fallback.
 
-Một lịch sử dài cũng chưa chắc phù hợp nếu sản phẩm vừa thay đổi workflow hoặc cách ghi sự kiện.
+Results must record `baselineScope`, the fallback reason, and the amount of supporting data. Do not return the same score while hiding that one person was compared against themselves and another against the entire system.
 
-### 4.2. Đếm trùng và sự kiện đến muộn phải được xử lý
+### 3.3. Seasonality and workload shifts
 
-Sự kiện nghiệp vụ nên có tối thiểu:
+Morning shifts, night shifts, days of the week, and product launches can all have different rhythms. Options include:
+
+- Separating cohorts by shift or business time slot.
+- Comparing the same day type or campaign phase.
+- Normalizing by the number of eligible orders processed.
+- Tagging known operational events, such as backlog clearance.
+
+NIST describes seasonality as periodic fluctuations and emphasizes incorporating it into time-series models when present. For business behavior, this suggests comparing intervals with matching contexts rather than using a single overall average. [NIST, Seasonality](https://www.itl.nist.gov/div898/handbook/pmc/section4/pmc443.htm).
+
+When a cohort depends on a local schedule, store the business timezone and grouping rules. Event timestamps should still represent absolute instants; changing a display timezone must not arbitrarily alter a baseline.
+
+## 4. Building baselines from sufficiently high-quality historical data
+
+### 4.1. Defining the training set
+
+A baseline build configuration may specify:
+
+~~~text
+trainingRange: a closed historical period
+windowSpec: fixed 30-minute window
+cohortDefinitionVersion: grouping version
+featureSchemaVersion: metric version
+eligibilityPolicy: which windows qualify
+qualityPolicy: required completeness and allowable lag
+minimumSupport: required number of windows, days, and diversity
+exclusionPolicy: handling incidents, corrupted data, and confirmed abuse
+~~~
+
+Do not equate many records with many independent pieces of evidence. Thousands of overlapping sliding windows can contain the same cluster of events; they do not provide the same level of support as thousands of independent observations.
+
+A long history may also be unsuitable if the product recently changed its workflow or event logging.
+
+### 4.2. Duplicates and late-arriving events must be handled
+
+A business event should include at minimum:
 
 ~~~text
 eventId, operationId
@@ -221,90 +221,90 @@ occurredAt, ingestedAt
 sourceVersion, schemaVersion
 ~~~
 
-- Deduplicate theo định danh phù hợp, không chỉ theo timestamp.
-- Xác định cách xử lý sự kiện đến sau khi cửa sổ đã đóng.
-- Phân biệt thời điểm xảy ra và thời điểm tiếp nhận.
-- Không tin timestamp tùy ý do client gửi.
-- Ghi nhận bản chỉnh sửa hoặc version khi kết quả cửa sổ thay đổi.
+- Deduplicate by appropriate identifiers, not just by timestamp.
+- Define how events arriving after a window closes are handled.
+- Distinguish occurrence time from ingestion time.
+- Do not trust arbitrary client-supplied timestamps.
+- Record revisions or versions when window results change.
 
-Nếu dữ liệu lịch sử được sửa, tạo artifact baseline mới hoặc version mới. Không thay âm thầm mẫu số hoặc thống kê của baseline đang phục vụ mà vẫn giữ cùng ID.
+If historical data is corrected, produce a new baseline artifact or a new version. Do not silently alter the denominator or statistics of a serving baseline while keeping the same ID.
 
-### 4.3. Tránh học từ hiện tại và nhìn thấy tương lai
+### 4.3. Avoiding learning from the present and peeking into the future
 
-Để chấm một cửa sổ kết thúc tại `t`, baseline tham chiếu không được học từ chính cửa sổ đó hoặc các cửa sổ tương lai.
+To score a window ending at `t`, the reference baseline must not have learned from that window itself or any future windows.
 
-Một nguyên tắc minh họa:
+An illustrative rule:
 
 ~~~text
 trainingEnd <= observationStart
 
-mọi dữ liệu, nhãn và mapping dùng khi replay
-phải có sẵn theo thời điểm mà phép đánh giá giả định
+all data, labels, and mappings used during replay
+must be available as of the time the evaluation assumes
 ~~~
 
-Có thể thêm khoảng cách an toàn để đợi dữ liệu ổn định hoặc nhãn kiểm tra. Khoảng cách đó cần được ghi trong contract.
+A safety buffer can be added to wait for data stabilization or inspection labels. That buffer must be documented in the contract.
 
-Khi backtest, không dùng kết luận điều tra thu được tuần sau như thể hệ thống đã biết tại thời điểm sự kiện. Có thể dùng nhãn về sau để đánh giá chất lượng dự báo, nhưng không đưa chúng vào feature hoặc lựa chọn baseline của lần chấm trong quá khứ.
+During backtesting, do not use investigation conclusions obtained a week later as though the system knew them at the time of the event. Later labels can be used to evaluate prediction quality, but must not be fed into features or baseline selection for past scoring runs.
 
-### 4.4. Dữ liệu được chấp nhận chưa chắc là dữ liệu lành tính
+### 4.4. Accepted data is not necessarily benign data
 
-Một thao tác đã commit chỉ chứng minh hệ thống đã chấp nhận nó theo các kiểm soát lúc đó. Nó chưa chứng minh người thực hiện không lạm dụng.
+A committed operation only proves that the system accepted it under the controls in place at that time. It does not prove the actor was not being abusive.
 
-Cần có quy tắc xử lý dữ liệu:
+Data handling rules are needed:
 
-- Hành vi đã xác nhận lạm dụng được loại hoặc gắn cờ theo chính sách có audit.
-- Dữ liệu lỗi kỹ thuật được sửa hoặc loại với lý do cụ thể.
-- Khoảng sự cố và chiến dịch bất thường được phân loại theo bối cảnh.
-- Dữ liệu chưa có kết luận được xử lý theo chính sách rõ ràng, không tự gọi là “trusted”.
+- Confirmed abusive behavior is excluded or flagged under an audited policy.
+- Technically corrupted data is repaired or excluded with a specific reason.
+- Incident periods and unusual campaigns are classified by context.
+- Unresolved data is handled under an explicit policy, rather than automatically labeled "trusted."
 
-Không loại mọi điểm cao chỉ vì mô hình hiện tại cho là bất thường. Cách làm đó có thể tạo vòng lặp tự xác nhận và xóa mất những thay đổi hợp lệ cần được học.
+Do not exclude every high data point simply because the current model flags it as anomalous. That approach can create a self-reinforcing feedback loop and erase legitimate shifts that need to be learned.
 
-## 5. Chọn mô hình đơn giản nhưng hiểu giới hạn
+## 5. Choosing simple models while understanding their limits
 
-### 5.1. Một số lựa chọn thường gặp
+### 5.1. Common options
 
-| Phương pháp | Phù hợp khi | Cần chú ý |
+| Method | Suitable when | Watch out for |
 | --- | --- | --- |
-| Mean và standard deviation | Dữ liệu tương đối ổn định, phân bố phù hợp | Dễ bị ảnh hưởng bởi các giá trị rất lớn |
-| Median và MAD | Cần tham chiếu ít nhạy hơn với đuôi phân bố | MAD có thể bằng 0, nhất là dữ liệu số đếm thưa |
-| Quantile thực nghiệm | Muốn so với các phân vị lịch sử | Phân vị cao cần đủ dữ liệu hỗ trợ |
-| Mô hình số đếm có ngữ cảnh | Số sự kiện phụ thuộc mức tiếp xúc, thời gian | Phải kiểm tra giả định và chất lượng ước lượng |
-| Trung bình thích nghi | Hành vi có thay đổi dần cần theo dõi | Dễ học theo lạm dụng nếu cập nhật không kiểm soát |
+| Mean and standard deviation | Data is relatively stable with a suitable distribution | Heavily influenced by extreme values |
+| Median and MAD | Need a reference less sensitive to distribution tails | MAD can be 0, especially for sparse count data |
+| Empirical quantiles | Want to compare against historical percentiles | High percentiles require sufficient supporting data |
+| Contextual count models | Event count depends on exposure and time | Must validate assumptions and estimation quality |
+| Adaptive averages | Behavior shifts gradually and needs tracking | Prone to learning abuse if updated without controls |
 
-Không cần bắt đầu bằng mô hình phức tạp. Một metric có contract rõ và baseline được kiểm soát thường dễ kiểm chứng hơn mô hình mạnh nhưng dữ liệu mơ hồ.
+You do not need to start with a complex model. A metric with a clear contract and controlled baseline is usually easier to verify than a powerful model fed ambiguous data.
 
-Đừng diễn giải “phân vị 99” là có thể ước lượng tin cậy chỉ từ vài chục mẫu. Phải lưu kích thước mẫu, cách tính quantile và đánh giá độ ổn định theo cohort.
+Do not assume a "99th percentile" can be reliably estimated from just a few dozen samples. Store sample size, quantile computation method, and evaluate stability per cohort.
 
-### 5.2. Median và MAD
+### 5.2. Median and MAD
 
-Với các giá trị lịch sử `x_i`:
+For historical values `x_i`:
 
 ~~~text
 m   = median(x_i)
 MAD = median(|x_i - m|)
 ~~~
 
-MAD đo độ phân tán quanh median. Nó thường ít bị các giá trị cực đoan chi phối hơn standard deviation, nhưng không biến dữ liệu nhiễm bẩn thành dữ liệu đáng tin cậy. [NIST, Measures of Scale](https://www.itl.nist.gov/div898/handbook/eda/section3/eda356.htm).
+MAD measures dispersion around the median. It is generally less dominated by extreme values than standard deviation, though it does not turn contaminated data into trustworthy data. [NIST, Measures of Scale](https://www.itl.nist.gov/div898/handbook/eda/section3/eda356.htm).
 
-Một modified Z-score được biểu diễn:
+A modified Z-score is expressed as:
 
 ~~~text
 M = 0.6745 × (x - m) / MAD
 ~~~
 
-NIST trình bày cách đánh dấu các điểm có `|M| > 3.5` như những ngoại lệ tiềm năng trong hướng dẫn về outlier. Đây không phải ngưỡng chặn gian lận phổ quát; cần kiểm tra phân bố và hiệu chỉnh theo dữ liệu nghiệp vụ. [NIST, Detection of Outliers](https://www.itl.nist.gov/div898/handbook/eda/section3/eda35h.htm).
+NIST presents flagging points with `|M| > 3.5` as potential outliers in its outlier detection guidance. This is not a universal fraud-blocking threshold; the distribution must be checked and calibrated against business data. [NIST, Detection of Outliers](https://www.itl.nist.gov/div898/handbook/eda/section3/eda35h.htm).
 
-Với bài toán chỉ quan tâm số lần sửa tăng cao, chính sách minh họa dùng phía trên:
+For a problem concerned only with spikes in modification counts, the illustrative policy uses the upper tail:
 
 ~~~text
-M > threshold => tín hiệu tăng bất thường
+M > threshold => anomalous high signal
 ~~~
 
-Nếu muốn phát hiện cả mức giảm, cần chính sách hai phía hoặc detector riêng. Không tự coi nhân viên nghỉ phép là một sự cố gian lận vì số lần sửa giảm về 0.
+If drops also need to be detected, a two-sided policy or a separate detector is required. Do not automatically treat an agent on leave as a fraud incident because their edit count drops to 0.
 
-### 5.3. Ví dụ tính tay
+### 5.3. Manual calculation example
 
-Dùng một tập nhỏ để minh họa phép tính:
+Using a small set to illustrate the calculation:
 
 ~~~text
 0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4
@@ -313,119 +313,119 @@ median = 2
 MAD    = 1
 ~~~
 
-Nếu một cửa sổ tương ứng có 8 thay đổi:
+If a corresponding window has 8 changes:
 
 ~~~text
 M = 0.6745 × (8 - 2) / 1
   = 4.047
 ~~~
 
-Với ngưỡng minh họa 3.5, cửa sổ được đánh dấu để xử lý tiếp theo. Nó chưa chứng minh nhân viên lạm dụng.
+With an illustrative threshold of 3.5, the window is flagged for further handling. It does not prove the agent is abusing the system.
 
-Tập 12 giá trị trên phục vụ kiểm tra số học. Nó không tự đáp ứng yêu cầu minimum support của một baseline sản xuất.
+The 12-value set above is for arithmetic verification. It does not by itself satisfy the minimum support requirement of a production baseline.
 
-### 5.4. MAD bằng 0 không có nghĩa mọi thứ bình thường
+### 5.4. A MAD of 0 does not mean everything is normal
 
-Ví dụ:
+Example:
 
 ~~~text
 0, 0, 0, 0, 0, 0, 1, 1
 ~~~
 
-Median và MAD đều bằng 0. Không thể tính modified Z-score bằng phép chia thông thường.
+Both median and MAD are 0. The modified Z-score cannot be computed by ordinary division.
 
-Những cách sai:
+Incorrect approaches:
 
-- Catch lỗi chia rồi trả điểm 0.
-- Gán mọi trường hợp MAD bằng 0 thành “không bất thường”.
-- Thêm một epsilon cực nhỏ nhưng không hiệu chỉnh, khiến một thay đổi nhỏ tạo điểm khổng lồ.
-- Tự dùng mean của toàn hệ thống mà không ghi nhận fallback.
+- Catching the division error and returning a score of 0.
+- Labeling every `MAD == 0` case as "not anomalous."
+- Adding an arbitrarily tiny epsilon without calibration, causing a small change to produce a huge score.
+- Automatically falling back to the system-wide mean without recording the fallback.
 
-Các lựa chọn có thể chấp nhận tùy chính sách:
+Acceptable options depending on policy:
 
-- Chuyển sang baseline cohort đủ hỗ trợ.
-- Dùng phương pháp phù hợp với dữ liệu số đếm hoặc ngưỡng tuyệt đối đã hiệu chỉnh.
-- Trả `UNSCORABLE_BASELINE` và dùng chính sách xử lý thiếu baseline.
-- Kết hợp số đếm với mức tiếp xúc để phân biệt hoạt động hiếm nhưng hợp lệ.
+- Fall back to a cohort baseline with sufficient support.
+- Use a method suited to count data or calibrated absolute thresholds.
+- Return `UNSCORABLE_BASELINE` and apply the missing-baseline policy.
+- Combine counts with exposure to distinguish rare but legitimate activity.
 
-Trong ví dụ mã nguồn ở phần sau, MAD bằng 0 tạo kết quả không chấm được, không tạo một điểm bình thường giả.
+In the code example later in this lesson, `MAD == 0` produces an unscorable result rather than a fake normal score.
 
-## 6. Cold start, drift và hành vi đầu độc baseline
+## 6. Cold start, drift, and baseline poisoning
 
-### 6.1. Cold start là thiếu thông tin, không phải rủi ro bằng 0
+### 6.1. Cold start is missing information, not zero risk
 
-Actor mới, tenant mới hoặc hành động vừa được ra mắt có thể chưa có lịch sử phù hợp.
+A new actor, new tenant, or newly launched action may lack suitable history.
 
-Kết quả nên diễn đạt được:
+The result should be able to express:
 
 ~~~text
 status: INSUFFICIENT_BASELINE
 reason: INSUFFICIENT_HISTORY
-fallbackScope: APPROVED_COHORT hoặc NONE
-support: số cửa sổ và số ngày thực tế
+fallbackScope: APPROVED_COHORT or NONE
+support: actual number of windows and days
 ~~~
 
-Một chính sách có thể áp dụng giới hạn ban đầu, xác minh bổ sung hoặc review cho hành động nhạy cảm. Cần tránh vừa coi mọi người mới là gian lận, vừa cho mọi người mới quyền vượt kiểm soát vì không có dữ liệu.
+A policy may apply initial limits, additional verification, or review for sensitive actions. Avoid both treating every newcomer as fraudulent and letting every newcomer bypass controls due to lack of data.
 
-Khi chuyển từ cohort sang baseline cá nhân, ghi lại version và đánh giá ảnh hưởng. Không đổi cách chấm liên tục ở mỗi request mà thiếu dấu vết.
+When transitioning from a cohort baseline to an individual baseline, record the version and evaluate the impact. Do not continuously switch scoring methods per request without leaving an audit trail.
 
-### 6.2. Concept drift cần được xác nhận bằng ngữ cảnh
+### 6.2. Concept drift requires contextual confirmation
 
-Nhịp hành vi có thể thay đổi vì:
+Behavioral rhythms can change because:
 
-- Nhân viên được chuyển nhóm hoặc nhận thêm nhiệm vụ.
-- Một workflow mới giảm hoặc tăng số thao tác cần thực hiện.
-- Chiến dịch kinh doanh làm tăng khối lượng.
-- Hệ thống khác bị lỗi tạo tồn đọng.
-- Kẻ lạm dụng tăng dần hoạt động để kéo baseline đi lên.
+- An agent is transferred to another team or takes on new duties.
+- A new workflow reduces or increases the required number of steps.
+- A business campaign increases volume.
+- Another system fails and creates a backlog.
+- An abuser gradually increases activity to pull the baseline upward.
 
-Theo dõi thay đổi phân bố và chất lượng dữ liệu giúp nhận ra drift. Nhưng drift không tự cho biết nguyên nhân là hợp lệ hay độc hại.
+Monitoring distribution shifts and data quality helps detect drift. However, drift alone does not indicate whether the cause is legitimate or malicious.
 
-Khi có thay đổi nghiệp vụ được xác nhận, có thể tạo cohort mới, metric version mới hoặc baseline mới. Không đơn giản tắt detector vô thời hạn cho mọi đối tượng.
+When a business change is confirmed, a new cohort, new metric version, or new baseline can be created. Do not simply disable the detector indefinitely for everyone.
 
-### 6.3. Chấm trước, học sau và có kiểm soát
+### 6.3. Score first, learn later, and with controls
 
-Một quy trình nguy hiểm:
+A dangerous workflow:
 
 ~~~text
-nhận x hiện tại
-cập nhật baseline bằng x
-so sánh x với baseline vừa cập nhật
+receive current x
+update baseline with x
+compare x against the newly updated baseline
 ~~~
 
-Giá trị bất thường có thể kéo mức tham chiếu về phía chính nó.
+An anomalous value can pull the reference level toward itself.
 
-Quy trình nên tách:
+The workflow should be separated:
 
 ~~~text
-chấm bằng baseline bất biến đã được chọn
-ghi quyết định và dữ liệu quan sát
-phân loại chất lượng, bối cảnh và kết quả kiểm tra
-chỉ đưa dữ liệu đủ điều kiện vào phiên xây dựng tiếp theo
+score using the selected immutable baseline
+record decision and observation data
+classify quality, context, and inspection results
+include only eligible data in the next build cycle
 ~~~
 
-Nếu dùng mô hình thích nghi, cần giới hạn tốc độ cập nhật, ảnh hưởng của một actor và điều kiện tiếp nhận mẫu. Dữ liệu bị cách ly không được âm thầm quay lại chỉ vì đã cũ hơn một số ngày.
+If an adaptive model is used, limit update velocity, the influence of any single actor, and sample admission criteria. Quarantined data must not silently re-enter merely because it is older than a certain number of days.
 
-Median/MAD không chống được mọi kiểu poisoning. Nếu phần lớn dữ liệu bị chi phối bởi một nguồn lạm dụng hoặc cohort đã chọn sai, thống kê robust cũng có thể tạo tham chiếu sai.
+Median/MAD does not resist every poisoning technique. If the majority of data is dominated by an abusive source or the cohort was poorly chosen, even robust statistics can produce an invalid reference.
 
-### 6.4. Chống tạo nhiều danh tính và chia nhỏ hành vi
+### 6.4. Guarding against multi-identity creation and action splitting
 
-Chỉ dùng baseline cá nhân có thể bỏ sót hành vi phân tán:
+Relying solely on individual baselines can miss distributed behavior:
 
-- Mỗi tài khoản thực hiện ít thao tác.
-- Nhiều tài khoản cùng nhắm một nhóm đối tượng.
-- Nhân viên chia hoạt động giữa nhiều tài khoản.
-- Một actor tăng dần nhưng giữ mỗi cửa sổ dưới ngưỡng.
+- Each account performs a small number of actions.
+- Multiple accounts target the same group of objects.
+- An agent splits activity across multiple accounts.
+- One actor increases activity gradually while keeping each window below threshold.
 
-Có thể bổ sung tham chiếu theo tenant, đối tượng, loại tài nguyên hoặc liên hệ được hệ thống xác thực. Các tín hiệu liên kết phải có chất lượng và ngữ cảnh; không coi IP dùng chung là bằng chứng chắc chắn nhiều tài khoản thuộc cùng một người.
+References can be added by tenant, object, resource type, or system-verified links. Linkage signals must have defined quality and context; do not treat a shared IP as conclusive proof that multiple accounts belong to the same person.
 
-Các giới hạn tuyệt đối và bất biến vẫn cần độc lập. Một baseline thích nghi không được tự nâng hạn mức cấp ưu đãi hoặc quyền phê duyệt.
+Absolute limits and invariants must remain independent. An adaptive baseline must never automatically raise promotion grant limits or approval authorities.
 
-## 7. Vòng đời và version của baseline
+## 7. Baseline lifecycle and versioning
 
-### 7.1. Baseline là một artifact có contract
+### 7.1. A baseline is an artifact with a contract
 
-Một bản ghi có thể gồm:
+A record may include:
 
 ~~~text
 baselineId, baselineVersion, status
@@ -437,55 +437,55 @@ builtAt, validatedAt, validFrom, validUntil
 sampleCount, distinctDays, contributingActors
 coverageSummary, exclusionPolicyVersion
 estimatorType, estimatorParameters
-center, scale, quantiles nếu có
+center, scale, quantiles if present
 trainingDataReference, artifactDigest
 ~~~
 
-Tách các tham số mô tả dữ liệu khỏi chính sách phản ứng. Ví dụ, baseline lưu median và MAD; policy version quyết định mức điểm nào cần review trong ngữ cảnh đó.
+Separate parameters describing data from response policies. For example, the baseline stores median and MAD; the policy version decides which score level triggers a review in that context.
 
-Không đổi nội dung baseline đã sử dụng mà giữ nguyên ID và version. Nếu cần tái lập một quyết định, phải biết chính artifact nào đã được dùng.
+Do not mutate the contents of an in-use baseline while keeping the same ID and version. Reproducing a past decision requires knowing the exact artifact used.
 
-### 7.2. State machine cho phát hành
+### 7.2. State machine for release
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> CANDIDATE
-    CANDIDATE --> VALIDATED: Kiểm tra dữ liệu và tiêu chí hỗ trợ
-    VALIDATED --> SHADOW: Chấm thử không tác động nghiệp vụ
-    SHADOW --> ACTIVE: Được phê duyệt phát hành
-    CANDIDATE --> REJECTED: Không đạt điều kiện
-    VALIDATED --> REJECTED: Phát hiện lỗi hoặc không phù hợp
-    SHADOW --> REJECTED: Kết quả không đạt
-    ACTIVE --> SUSPENDED: Dữ liệu hoặc artifact có vấn đề
-    ACTIVE --> RETIRED: Có bản thay thế hoặc hết vòng đời
-    SUSPENDED --> RETIRED: Kết thúc sử dụng bản cũ
+    CANDIDATE --> VALIDATED: Data and support criteria verified
+    VALIDATED --> SHADOW: Shadow scoring without business impact
+    SHADOW --> ACTIVE: Approved for release
+    CANDIDATE --> REJECTED: Criteria not met
+    VALIDATED --> REJECTED: Error or mismatch detected
+    SHADOW --> REJECTED: Unsatisfactory results
+    ACTIVE --> SUSPENDED: Data or artifact issue
+    ACTIVE --> RETIRED: Superseded or end of lifecycle
+    SUSPENDED --> RETIRED: Old version decommissioned
 ~~~
 
-Hết `validUntil` phải làm baseline ngừng được dùng cho chấm mới theo contract, dù job cập nhật trạng thái chưa chạy.
+Once `validUntil` expires, the baseline must stop being used for new scoring per the contract, even if a status-update job has not run yet.
 
-Khi thay baseline, cập nhật tham chiếu đang phục vụ một cách nguyên tử. Một lần chấm ghim một version; không lấy median từ bản cũ và MAD từ bản mới.
+When swapping baselines, update the serving reference atomically. A single scoring evaluation pins one version; never take the median from an old version and the MAD from a new version.
 
-Việc replay quyết định cũ dùng đường riêng có kiểm soát và artifact lịch sử. Nó không chứng minh artifact đã retire được dùng cho quyết định mới.
+Replaying past decisions uses a separate controlled path and historical artifacts. It does not justify using a retired artifact for new decisions.
 
-### 7.3. Shadow và kiểm tra trước phát hành
+### 7.3. Shadow mode and pre-release checks
 
-Đánh giá ít nhất:
+Evaluate at minimum:
 
-- Mức hỗ trợ theo từng cohort, không chỉ tổng số mẫu.
-- Tỷ lệ không chấm được và fallback.
-- Tỷ lệ cảnh báo theo vai trò, ca, tenant và mức tiếp xúc.
-- Các tình huống vận hành hợp lệ từng tạo đột biến.
-- Các tình huống lạm dụng đã biết hoặc được mô phỏng.
-- Khả năng tái lập điểm và giải thích.
-- Độ nhạy khi có mất dữ liệu, duplicate và sự kiện đến muộn.
+- Support levels per cohort, not just total sample count.
+- Unscorable rate and fallback rate.
+- Alert rate by role, shift, tenant, and exposure level.
+- Legitimate operational scenarios that previously caused spikes.
+- Known or simulated abuse scenarios.
+- Score reproducibility and explainability.
+- Sensitivity to data loss, duplicates, and late-arriving events.
 
-Shadow không được sửa quyền, phát challenge thật, tạo nghiệp vụ bồi hoàn hay tăng lại bộ đếm. Nó chỉ đánh giá và ghi nhận theo quyền truy cập được cấp.
+Shadow mode must not alter permissions, issue real challenges, trigger compensating actions, or increment live counters. It only evaluates and records under granted access permissions.
 
-## 8. Ví dụ Java: không chấm điểm khi điều kiện tham chiếu không đủ
+## 8. Java example: refusing to score when reference conditions are insufficient
 
-Đoạn mã sau minh họa chấm cửa sổ đã đóng, dùng modified Z-score phía trên. Nó không phải hệ thống anomaly detection hoàn chỉnh.
+The following code illustrates scoring a closed window using the modified Z-score above. It is not a complete anomaly detection system.
 
-Giả định selector đã kiểm tra đúng tenant, actor hoặc cohort, metric, phiên bản cửa sổ và artifact được phép phục vụ. Các kiểu và import được rút gọn.
+Assume the selector has already verified the correct tenant, actor or cohort, metric, window version, and an artifact eligible for serving. Types and imports are abbreviated.
 
 ~~~java
 enum DataQuality {
@@ -590,23 +590,23 @@ ScoreResult score(
 }
 ~~~
 
-Các điểm cần giữ khi hiện thực:
+Points to maintain during implementation:
 
-- `score = null` biểu diễn không có điểm, khác với điểm 0.
-- `WITHIN_BASELINE` chỉ có nghĩa không vượt ngưỡng phía trên đã chọn.
-- Các giá trị policy phải được kiểm tra trước: minimum support dương, threshold hữu hạn và phù hợp.
-- Metadata, timestamp và schema cần được kiểm tra đầy đủ khi nạp artifact.
-- Cửa sổ đúng 30 phút, quy tắc alignment và scope phải được selector xác minh; hàm trên chỉ minh họa một phần kiểm tra.
-- Dùng nguồn thời gian backend đáng tin cậy và ghim artifact cho cả lần chấm.
-- Không catch lỗi rồi trả `WITHIN_BASELINE`.
+- `score = null` represents the absence of a score, distinct from a score of 0.
+- `WITHIN_BASELINE` only means the chosen upper threshold was not exceeded.
+- Policy values must be validated upfront: positive minimum support, finite and appropriate threshold.
+- Metadata, timestamps, and schema must be thoroughly validated when loading the artifact.
+- Exact 30-minute window duration, alignment rules, and scope must be verified by the selector; the function above only illustrates part of the checks.
+- Use a trusted backend clock and pin the artifact for the entire scoring evaluation.
+- Never catch errors and return `WITHIN_BASELINE`.
 
-`double` ở đây phục vụ thống kê số đếm. Nếu bổ sung feature tiền, không dùng nó thay cho biểu diễn tiền chính xác trong các kiểm tra giá, số dư hoặc transaction.
+`double` here is used for count statistics. If monetary features are added, do not use `double` in place of exact monetary representations in price, balance, or transaction checks.
 
-## 9. Đưa tín hiệu baseline vào quyết định nghiệp vụ
+## 9. Integrating baseline signals into business decisions
 
-### 9.1. Tách quan sát, điểm và hành động
+### 9.1. Separating observations, scores, and actions
 
-Một kết quả phân tích có thể gồm:
+An analysis result may include:
 
 ~~~text
 observationId, observationVersion
@@ -621,11 +621,11 @@ policyVersion, evaluatedAt
 reasonCodes
 ~~~
 
-Kết quả này mô tả một quan sát trong quá khứ. Nếu dùng nó để điều chỉnh xử lý một yêu cầu mới, cần tạo quyết định nghiệp vụ riêng gắn với yêu cầu mới đó.
+This result describes a past observation. If used to adjust how a new request is handled, a separate business decision bound to that new request must be created.
 
-Ví dụ chính sách có thể quy định: sau một cửa sổ tăng bất thường đã được xác nhận đủ chất lượng, các yêu cầu sửa địa chỉ tiếp theo của actor phải qua xác minh hoặc review trong một khoảng hữu hạn.
+For example, a policy may specify that after a confirmed high-quality anomalous spike window, subsequent address change requests from that actor must undergo verification or review for a bounded period.
 
-Quyết định cho yêu cầu mới cần gắn với:
+A decision for a new request must be bound to:
 
 ~~~text
 tenantId + actorId + objectId + action
@@ -636,221 +636,221 @@ requiredObligations
 validUntil
 ~~~
 
-Không coi điểm của cửa sổ vừa đóng là bằng chứng đã đánh giá chính xác mọi chi tiết của yêu cầu mới.
+Do not treat the score of a just-closed window as proof that all details of a new request have been properly evaluated.
 
-### 9.2. Một bảng phản ứng minh họa
+### 9.2. An illustrative response table
 
-| Tình huống | Phản ứng có thể chọn |
+| Situation | Possible response |
 | --- | --- |
-| Trong baseline, quyền và bất biến đều đúng | Tiếp tục luồng nghiệp vụ bình thường |
-| Tăng bất thường, dữ liệu đầy đủ, chưa có bằng chứng khác | Ghi nhận, bổ sung ngữ cảnh hoặc review theo mức nhạy cảm |
-| Bất thường đi kèm vi phạm quyền hay trạng thái bắt buộc | Chặn vì điều kiện bắt buộc bị vi phạm |
-| Không đủ baseline cá nhân nhưng cohort phù hợp | Chấm bằng fallback, ghi rõ phạm vi và hỗ trợ |
-| Không có baseline hoặc dữ liệu không đầy đủ | Dùng chính sách thiếu dữ liệu, không giả điểm an toàn |
-| Sự kiện vận hành hợp lệ đã được phê duyệt | Dùng ngữ cảnh hoặc phiên chính sách riêng có hạn, vẫn giữ bất biến |
+| Within baseline, authorization and invariants valid | Continue normal business flow |
+| Anomalous spike, complete data, no other evidence | Log, enrich context, or route to review based on sensitivity |
+| Anomaly accompanied by authorization or mandatory state violation | Block because mandatory conditions are violated |
+| Insufficient individual baseline, suitable cohort available | Score via fallback, explicitly recording scope and support |
+| No baseline or incomplete data | Apply missing-data policy; do not fabricate a safe score |
+| Approved legitimate operational event | Use context or a bounded policy session while preserving invariants |
 
-Một điểm không vượt ngưỡng không được đặt lại trạng thái `REVIEW_REQUIRED` do một nguồn khác tạo ra. Phải có quy tắc hợp nhất các quyết định và nghĩa vụ.
+An in-threshold score must not reset a `REVIEW_REQUIRED` status created by another source. Rules for merging decisions and obligations must be defined.
 
-Tương tự, tín hiệu bất thường không tự cấp quyền cho nhân viên điều tra đọc tất cả dữ liệu tenant. Quyền quan sát và quyền phản ứng cũng cần được giới hạn.
+Similarly, an anomaly signal does not automatically grant an investigator permission to read all tenant data. Observation permissions and response permissions must also be scoped.
 
-### 9.3. State machine giữ các bước review và xác minh
+### 9.3. State machine enforcing review and verification steps
 
-Một luồng xử lý yêu cầu mới có thể là:
+A new request processing flow may look like:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> CONTEXT_CHECKED: Kiểm tra quyền và bất biến
-    CONTEXT_CHECKED --> READY: Chính sách không yêu cầu bước bổ sung
-    CONTEXT_CHECKED --> REVIEW_REQUIRED: Có nghĩa vụ xem xét
-    CONTEXT_CHECKED --> VERIFICATION_REQUIRED: Có nghĩa vụ xác minh
-    CONTEXT_CHECKED --> DATA_UNAVAILABLE: Không đủ dữ liệu cần thiết
-    REVIEW_REQUIRED --> READY: Kết quả xem xét hợp lệ
-    VERIFICATION_REQUIRED --> READY: Bằng chứng đúng scope
-    DATA_UNAVAILABLE --> CONTEXT_CHECKED: Đánh giá lại có kiểm soát
-    READY --> CONTEXT_CHECKED: Dữ liệu liên quan đổi hoặc quyết định hết hạn
-    READY --> EXECUTING: Chấp nhận thao tác nguyên tử
-    EXECUTING --> COMPLETED: Thành công
+    REQUESTED --> CONTEXT_CHECKED: Check authorization and invariants
+    CONTEXT_CHECKED --> READY: Policy requires no extra steps
+    CONTEXT_CHECKED --> REVIEW_REQUIRED: Review obligation required
+    CONTEXT_CHECKED --> VERIFICATION_REQUIRED: Verification obligation required
+    CONTEXT_CHECKED --> DATA_UNAVAILABLE: Required data insufficient
+    REVIEW_REQUIRED --> READY: Valid review outcome
+    VERIFICATION_REQUIRED --> READY: Properly scoped evidence
+    DATA_UNAVAILABLE --> CONTEXT_CHECKED: Controlled re-evaluation
+    READY --> CONTEXT_CHECKED: Related data changed or decision expired
+    READY --> EXECUTING: Atomic operation acceptance
+    EXECUTING --> COMPLETED: Succeeded
 ~~~
 
-Các chuyển tiếp sang READY chỉ thỏa nghĩa vụ tương ứng. Cổng thực thi vẫn kiểm tra scope, thời hạn, quyền hiện tại và trạng thái đối tượng.
+Transitions to `READY` only satisfy the corresponding obligations. The execution gate still checks scope, expiration, current permissions, and object state.
 
-Không cho client gửi `baselineNormal = true` hoặc `reviewDone = true` để chuyển trạng thái. Kết quả review và xác minh phải là bằng chứng server có thể đối chiếu.
+Do not allow the client to send `baselineNormal = true` or `reviewDone = true` to transition states. Review and verification outcomes must be server-verifiable evidence.
 
-Một yêu cầu chờ review cần deadline và đường xử lý kết thúc. Không để trạng thái chờ tồn tại vô hạn hoặc tự chuyển thành READY chỉ vì quá lâu chưa có người xem.
+A request waiting for review needs a deadline and a terminal handling path. Do not let a pending state persist indefinitely or automatically transition to `READY` simply because no one reviewed it in time.
 
-### 9.4. Transaction và idempotency vẫn bảo vệ hiệu ứng thật
+### 9.4. Transactions and idempotency still protect real effects
 
-Với thay đổi địa chỉ:
+For an address change:
 
-1. Xác thực và kiểm tra quyền trên đơn.
-2. Xử lý khóa idempotency theo tenant, actor và hành động.
-3. Đọc hoặc khóa đơn và quyết định cần dùng theo mô hình cạnh tranh đã chọn.
-4. Kiểm tra đơn chưa bàn giao, phiên bản còn đúng và nghĩa vụ đã hoàn tất.
-5. Cập nhật địa chỉ và trạng thái thao tác.
-6. Ghi sự kiện nghiệp vụ và outbox trong cùng transaction.
+1. Authenticate and check authorization on the order.
+2. Handle the idempotency key scoped by tenant, actor, and action.
+3. Read or lock the order and decision to be used under the chosen concurrency model.
+4. Verify the order has not been handed over, the version is still current, and obligations are fulfilled.
+5. Update the address and operation state.
+6. Write the business event and outbox record in the same transaction.
 7. Commit.
 
-Event consumer xây cửa sổ quan sát từ sự kiện đã commit, với deduplication phù hợp. Việc giao outbox nhiều lần không được biến một thay đổi thành nhiều lần trong baseline.
+The event consumer builds observation windows from committed events with appropriate deduplication. Repeated outbox deliveries must not turn one change into multiple changes in the baseline.
 
-Một khóa deduplication có thể dựa trên `tenantId + operationId + action + effectType` theo contract. Chỉ dựa vào event ID là chưa đủ nếu nguồn có thể tạo nhiều event ID cho cùng một hiệu ứng.
+A deduplication key can be based on `tenantId + operationId + action + effectType` per contract. Relying solely on event ID is insufficient if a source can emit multiple event IDs for the same effect.
 
-Một kết quả “trong baseline” không giải quyết việc hai request cạnh tranh cùng sửa đơn hoặc dùng một quyền một lần. Vẫn cần khóa, version có điều kiện, unique constraint hoặc cơ chế nguyên tử thích hợp.
+A "within baseline" result does not resolve two concurrent requests modifying the same order or consuming a one-time permission. Locks, conditional versioning, unique constraints, or appropriate atomic mechanisms are still needed.
 
-Nếu hiệu ứng được giao sang hệ thống ngoài, transaction nội bộ không làm nó nguyên tử với hệ thống đích. Dùng idempotency hoặc đối soát theo contract của kênh đó.
+If an effect is handed off to an external system, a local transaction does not make it atomic with the target system. Use idempotency or reconciliation according to that channel's contract.
 
-### 9.5. Phát hiện muộn không tự hoàn tác
+### 9.5. Late detection does not automatically revert actions
 
-Với detector cửa sổ đã đóng, khi một cửa sổ bị đánh dấu, các thay đổi bên trong có thể đã hoàn tất.
+With a closed-window detector, by the time a window is flagged, the changes inside it may already have completed.
 
-Phản ứng có thể là kiểm tra các operation liên quan, thu hồi quyền cho thao tác tương lai theo thẩm quyền, yêu cầu review hoặc khởi tạo quy trình khắc phục. Không giả định đánh dấu bất thường sẽ rollback được giao dịch đã commit.
+Responses may include auditing related operations, revoking permission for future operations within authority, requiring review, or initiating remediation workflows. Do not assume flagging an anomaly will roll back a committed transaction.
 
-Hoàn tác, nếu được nghiệp vụ cho phép, là hành động mới với quyền và kiểm tra hiện tại. Ví dụ đơn đã được giao vận có thể không còn cho phép sửa về địa chỉ trước đó bằng cùng một API.
+Reverting, if permitted by business rules, is a new action subject to current permissions and checks. For example, an order already dispatched for shipping may no longer allow reverting to the previous address via the same API.
 
-## 10. Kiểm thử đường cơ sở bằng tình huống nghiệp vụ
+## 10. Testing baselines with business scenarios
 
-### 10.1. Kiểm thử phép tính và điều kiện đủ
+### 10.1. Testing calculations and sufficiency conditions
 
-Với baseline minh họa có median 2, MAD 1 và ngưỡng phía trên 3.5:
+Given an illustrative baseline with median 2, MAD 1, and upper threshold 3.5:
 
-| Quan sát hoặc điều kiện | Kết quả mong đợi |
+| Observation or condition | Expected result |
 | --- | --- |
-| x = 2, dữ liệu và hỗ trợ đầy đủ | Điểm 0, không vượt ngưỡng phía trên |
-| x = 8, cùng ngữ cảnh | Điểm 4.047, tín hiệu tăng bất thường |
-| Điểm đúng bằng threshold | Không vượt nếu contract chọn điều kiện `>` |
-| MAD = 0 | Không chấm được bằng công thức này; áp dụng fallback |
-| Thiếu baseline hoặc chưa đủ ngày hỗ trợ | INSUFFICIENT_BASELINE |
-| Cửa sổ chưa kết thúc | Không được coi là quan sát hoàn chỉnh |
-| Dữ liệu PARTIAL hoặc MISSING | Không chấm như số 0 |
-| `evaluatedAt = validUntil` | Baseline không còn hợp lệ cho chấm mới |
-| Training bao gồm chính cửa sổ cần chấm | Bị chặn vì rò rỉ dữ liệu |
-| Baseline khác metric version hoặc scope | Không được chọn làm tham chiếu |
+| x = 2, complete data and support | Score 0, does not exceed upper threshold |
+| x = 8, same context | Score 4.047, anomalous high signal |
+| Score equals threshold | Does not exceed if contract specifies `>` |
+| MAD = 0 | Unscorable by this formula; apply fallback |
+| Missing baseline or insufficient days of support | INSUFFICIENT_BASELINE |
+| Window not yet closed | Must not be treated as a complete observation |
+| Data is PARTIAL or MISSING | Do not score as 0 |
+| `evaluatedAt = validUntil` | Baseline is no longer valid for new scoring |
+| Training includes the window being scored | Rejected due to data leakage |
+| Baseline has a different metric version or scope | Must not be selected as reference |
 
-Đối với hàm chấm, dùng các thời điểm cố định hoặc inject clock. Không chờ thật 30 phút để kiểm thử một cửa sổ.
+For the scoring function, use fixed timestamps or an injected clock. Do not wait a real 30 minutes to test a window.
 
-### 10.2. Ma trận lạm dụng và sai lệch dữ liệu
+### 10.2. Abuse and data skew test matrix
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Retry thao tác đã commit | Chỉ một hiệu ứng và một lần đếm nghiệp vụ |
-| Consumer nhận cùng event nhiều lần | Không tăng số đếm trùng |
-| Hai event ID khác nhau cùng chỉ một hiệu ứng | Xử lý theo khóa nghiệp vụ đã định nghĩa |
-| Sự kiện đến sau khi cửa sổ đã đóng | Có quy tắc version hoặc hiệu chỉnh; không sửa baseline âm thầm |
-| Client tự khai timestamp, role hoặc tenant | Không đổi ngữ cảnh tin cậy |
-| Nhân viên chọn baseline của nhóm khác | Selector từ chối |
-| Pipeline mất dữ liệu một khoảng | Không tạo các cửa sổ 0 giả |
-| Không có sự kiện nhưng pipeline hoạt động đầy đủ | Tạo 0 nếu cửa sổ đủ điều kiện |
-| Nhân viên ngoài ca hoặc không được giao việc | Không nhập nhằng với hành vi ít hoạt động trong ca |
-| Mẫu số tỷ lệ bằng 0 hoặc rất nhỏ | Không tạo tỷ lệ an toàn giả; giữ thông tin hỗ trợ |
-| Cửa sổ đang chạy được so với baseline cửa sổ đầy đủ | Bị phát hiện không tương thích |
-| Baseline đang phục vụ được thay giữa lúc chấm | Một lần chấm dùng một version nhất quán |
-| Actor tạo nhiều hoạt động để đẩy baseline lên | Không tự tiếp nhận tất cả vào tham chiếu đang dùng |
-| Nhiều actor chia nhỏ hành vi trên cùng tài nguyên | Có kiểm thử các chiều tham chiếu và giới hạn bổ sung |
-| Vai trò hoặc workflow đổi | Cohort và schema không tái diễn giải lịch sử sai |
-| Backtest dùng nhãn có sau thời điểm chấm | Không đưa nhãn tương lai vào feature hoặc chọn baseline |
-| Nới baseline nhưng đối tượng đã sai quyền | Authorization vẫn chặn |
-| Hai request đồng thời đều có điểm thấp | Bất biến và idempotency vẫn được giữ |
-| Quyết định review cũ được dùng cho payload mới | Binding hoặc object version làm nó mất hiệu lực |
-| Shadow được chạy lại nhiều lần | Không tạo hiệu ứng hay cập nhật dữ liệu nguồn thật |
+| Retry of a committed operation | Only one effect and one business count |
+| Consumer receives the same event multiple times | Does not increment duplicate counts |
+| Two different event IDs pointing to the same effect | Handled according to the defined business key |
+| Event arrives after window closes | Versioning or correction rule applies; baseline not silently altered |
+| Client self-asserts timestamp, role, or tenant | Does not alter trusted context |
+| Agent selects another group's baseline | Selector rejects |
+| Pipeline drops data for an interval | Does not create fake zero windows |
+| No events while pipeline is fully operational | Creates 0 if window is eligible |
+| Agent off-shift or unassigned | Not confused with low activity during shift |
+| Rate denominator is 0 or very small | Does not generate fake safe rate; preserves support info |
+| In-progress window compared against full-window baseline | Detected as incompatible |
+| Serving baseline swapped mid-scoring | Single scoring evaluation uses one consistent version |
+| Actor generates high volume to inflate baseline | Not automatically admitted wholesale into active reference |
+| Multiple actors split activity across same resources | Reference dimensions and supplementary limits tested |
+| Role or workflow changes | Cohorts and schemas do not misinterpret history |
+| Backtest uses labels obtained after scoring time | Future labels not leaked into features or baseline selection |
+| Baseline relaxed while object authorization fails | Authorization still blocks |
+| Two concurrent requests both score low | Invariants and idempotency still hold |
+| Old review decision reused for new payload | Binding or object version invalidates it |
+| Shadow mode re-run multiple times | Produces no side effects and does not mutate live source data |
 
-### 10.3. Kiểm thử theo thời gian thay vì trộn ngẫu nhiên mọi mẫu
+### 10.3. Time-based testing instead of random sample shuffling
 
-Một cách đánh giá có thể là:
+An evaluation split can be structured as:
 
 ~~~text
-giai đoạn A: xây baseline
-giai đoạn B: chọn hoặc hiệu chỉnh chính sách
-giai đoạn C: kiểm tra trên dữ liệu thời gian về sau
+Phase A: build baseline
+Phase B: select or calibrate policy
+Phase C: evaluate on subsequent chronological data
 ~~~
 
-Khi tiến dần thời gian, mỗi phiên chỉ sử dụng dữ liệu đã có ở thời điểm tương ứng. Không đưa các cửa sổ trùng hoặc chồng lấn mạnh vào cả tập xây baseline và tập đánh giá rồi xem đó là bằng chứng độc lập.
+Advancing chronologically, each scoring run uses only data available at that point in time. Do not put identical or heavily overlapping windows into both baseline training and evaluation sets and treat them as independent evidence.
 
-Giữ riêng các giai đoạn có thay đổi sản phẩm, sự cố và chiến dịch để thấy detector hoạt động ra sao trong từng bối cảnh. Một số trung bình toàn hệ thống có thể che mất việc một cohort nhỏ bị cảnh báo liên tục.
+Keep periods with product changes, incidents, and campaigns separate to see how the detector behaves in each context. A system-wide average can hide a small cohort being alerted continuously.
 
-### 10.4. Một số thuộc tính cần giữ
+### 10.4. Properties to preserve
 
 ~~~text
-Một hiệu ứng nghiệp vụ không bị đếm nhiều lần vì retry.
+A business effect is not counted multiple times due to retries.
 
-Dữ liệu thiếu không tạo kết quả WITHIN_BASELINE giả.
+Missing data does not produce a false WITHIN_BASELINE result.
 
-Một lần chấm chỉ dùng một artifact và một metric contract.
+One scoring run uses one artifact and one metric contract.
 
-Dữ liệu tương lai không tác động tới lần chấm quá khứ
-trong mô phỏng điều kiện thời điểm đó.
+Future data does not influence past scoring runs
+when simulating conditions as of that time.
 
-Tín hiệu bất thường không mở rộng quyền.
+An anomaly signal does not expand authorization.
 
-Tín hiệu bình thường không xóa bất biến bắt buộc.
+A normal signal does not bypass mandatory invariants.
 
-Replay cùng snapshot, baseline và policy
-tạo cùng kết quả theo ngữ nghĩa đã công bố.
+Replaying the same snapshot, baseline, and policy
+produces the same result under the published semantics.
 ~~~
 
-Các thuộc tính này kiểm tra giá trị nghiệp vụ của detector, không chỉ kiểm tra một hàm tính median.
+These properties test the business value of the detector, not merely a median calculation function.
 
-## 11. Quan sát vận hành và bảo vệ dữ liệu baseline
+## 11. Operational observability and protecting baseline data
 
-### 11.1. Theo dõi chất lượng trước khi tin điểm
+### 11.1. Monitor data quality before trusting scores
 
-Các nhóm chỉ số hữu ích:
+Useful metric groups:
 
-| Nhóm | Ví dụ |
+| Group | Examples |
 | --- | --- |
-| Coverage | Tỷ lệ cửa sổ đầy đủ, thiếu, đến muộn, không đủ điều kiện |
-| Hỗ trợ baseline | Số cửa sổ, số ngày, số actor, tỷ lệ fallback |
-| Hiệu lực artifact | Hết hạn, suspended, sai schema, version đang dùng |
-| Phân bố tín hiệu | Theo cohort, ca, mức tiếp xúc và phiên chính sách |
-| Drift | Thay đổi trung tâm, độ phân tán và tỷ lệ không tương thích |
-| Tác động nghiệp vụ | Số review, thời gian xử lý, gián đoạn thao tác hợp lệ |
-| Kết quả kiểm tra | Bất thường hợp lệ, lỗi dữ liệu, lạm dụng được xác nhận |
+| Coverage | Rates of complete, missing, late, and ineligible windows |
+| Baseline support | Number of windows, days, actors, fallback rate |
+| Artifact validity | Expired, suspended, schema mismatch, active versions |
+| Signal distribution | By cohort, shift, exposure level, and policy version |
+| Drift | Shifts in center, dispersion, and incompatibility rate |
+| Business impact | Number of reviews, handling time, disruption to valid actions |
+| Inspection outcomes | Legitimate anomalies, data bugs, confirmed abuse |
 
-Một baseline đột nhiên ít cảnh báo hơn có thể do hành vi ổn định, nhưng cũng có thể do mất dữ liệu, đổi cohort hoặc ngưỡng bị nâng sai. Quan sát cả dữ liệu đầu vào và kết quả.
+A sudden drop in alerts from a baseline might mean stable behavior, or it might mean data loss, a cohort change, or an erroneously raised threshold. Observe both input data and outputs.
 
-Không xem mọi cảnh báo là true positive, cũng không xem mọi giao dịch được thực hiện là dữ liệu lành tính. Cần quy trình phản hồi có nhãn và thời điểm kết luận.
+Do not treat every alert as a true positive, nor every executed transaction as benign data. A feedback process with labels and conclusion timestamps is required.
 
-### 11.2. Baseline có thể tiết lộ thông tin nhạy cảm
+### 11.2. Baselines can reveal sensitive information
 
-Thống kê hành vi có thể suy ra lịch làm việc, khối lượng xử lý và quan hệ với đối tượng nghiệp vụ.
+Behavioral statistics can reveal work schedules, processing volume, and relationships to business objects.
 
-Áp dụng:
+Apply:
 
-- Quyền đọc theo vai trò và tenant.
-- Tối thiểu hóa dữ liệu cá nhân trong artifact, trace và log.
-- Hạn lưu phù hợp cho sự kiện, cửa sổ và thống kê tổng hợp.
-- Tách quyền xây baseline với quyền thay chính sách phản ứng.
-- Kiểm toán việc sửa dữ liệu huấn luyện, exclusions và cohort mapping.
-- Bảo vệ tham chiếu dữ liệu để người xem điểm không tự truy cập mọi sự kiện gốc.
+- Role- and tenant-based read authorization.
+- Personal data minimization in artifacts, traces, and logs.
+- Appropriate retention periods for events, windows, and aggregated statistics.
+- Separation of permissions between baseline building and response policy changes.
+- Auditing edits to training data, exclusions, and cohort mappings.
+- Protecting data references so score viewers do not automatically gain access to all raw events.
 
-Không đưa ID cá nhân hoặc object ID có độ đa dạng cao vào metric label công khai. Hash định danh đơn thuần không làm dữ liệu tự trở thành vô danh.
+Do not put personal IDs or high-cardinality object IDs into public metric labels. Simply hashing an identifier does not make data automatically anonymous.
 
-### 11.3. Xử lý khi baseline không còn đáng tin
+### 11.3. Handling an untrustworthy baseline
 
-Khi phát hiện nguồn dữ liệu lỗi hoặc nghi ngờ poisoning:
+When a faulty data source or suspected poisoning is detected:
 
-1. Ngừng tiếp nhận dữ liệu liên quan vào vòng xây baseline tiếp theo.
-2. Đánh dấu artifact bị ảnh hưởng và ngừng dùng theo chính sách.
-3. Chuyển sang fallback đã được phê duyệt hoặc trạng thái không đủ baseline.
-4. Giữ các kiểm soát quyền, trạng thái và hạn mức bắt buộc.
-5. Điều tra các observation và quyết định chịu ảnh hưởng.
-6. Xây artifact mới, chạy shadow và xác minh trước khi phát hành.
+1. Stop admitting the affected data into the next baseline build cycle.
+2. Flag affected artifacts and stop serving them per policy.
+3. Switch to an approved fallback or insufficient-baseline state.
+4. Keep mandatory authorization, state, and limit controls intact.
+5. Investigate affected observations and decisions.
+6. Build a new artifact, run shadow evaluation, and verify before release.
 
-Không xóa dấu vết rồi xây lại một bản có cùng ID. Cũng không tự cho tất cả thao tác qua chỉ vì detector đang tạm ngừng.
+Do not delete traces and rebuild an artifact under the same ID. Nor should all actions be allowed through simply because the detector is paused.
 
-Cần thông báo nội bộ rõ phần nào là lỗi dữ liệu, phần nào là phát hiện hành vi và phần nào đã tác động tới quyết định nghiệp vụ. Điều đó giúp tránh xử lý một nhân viên như đã vi phạm chỉ vì pipeline bị lỗi.
+Communicate clearly internally which part was a data error, which was behavioral detection, and what impacted business decisions. This prevents treating an employee as a policy violator merely due to a pipeline bug.
 
-## 12. Những quyết định cần chốt trước khi sử dụng baseline
+## 12. Decisions to finalize before using a baseline
 
-Một thiết kế có thể kiểm chứng phải trả lời được:
+A verifiable design must be able to answer:
 
-1. Đang mô tả hành vi nào, đơn vị đếm nào và cửa sổ nào?
-2. Dữ liệu nào chứng minh một cửa sổ được quan sát đầy đủ?
-3. Actor được so với chính mình hay cohort nào, theo phiên định nghĩa nào?
-4. Dữ liệu lịch sử đủ hỗ trợ chưa và có dùng thông tin tương lai không?
-5. Khi MAD bằng 0, cold start hoặc drift xuất hiện thì kết quả là gì?
-6. Dữ liệu hiện tại được chấm trước khi đưa vào vòng học tiếp theo như thế nào?
-7. Tín hiệu được dùng sau sự kiện hay tại cổng quyết định cho thao tác mới?
-8. Transaction, idempotency và quyền theo đối tượng bảo vệ hiệu ứng thật ở đâu?
-9. Có thể giải thích và replay kết quả bằng đúng artifact đã dùng không?
+1. Which behavior, unit of count, and window are being described?
+2. What data proves a window was fully observed?
+3. Is the actor compared against themselves or which cohort, and under which definition version?
+4. Is historical data sufficient for support, and is future data excluded?
+5. What is the output when MAD is 0, during cold start, or when drift occurs?
+6. How is current data scored before entering the next learning cycle?
+7. Is the signal used post-event or at a decision gate for new actions?
+8. Where do transactions, idempotency, and object-level authorization protect real effects?
+9. Can results be explained and replayed using the exact artifact that was served?
 
-Đường cơ sở tốt mô tả hành vi trong đúng bối cảnh và biểu đạt trung thực mức thông tin hệ thống đang có. Nó hỗ trợ phát hiện lạm dụng khi được kết hợp với các quy tắc nghiệp vụ có thể cưỡng chế, thay vì biến lịch sử quan sát thành một nguồn cấp quyền.
+A good baseline describes behavior in the proper context and truthfully expresses the level of information the system holds. It supports abuse detection when combined with enforceable business rules, rather than turning observed history into a source of authorization.

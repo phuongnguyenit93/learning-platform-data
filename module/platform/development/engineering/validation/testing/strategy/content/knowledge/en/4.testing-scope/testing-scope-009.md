@@ -1,276 +1,276 @@
-# Liên kết phạm vi với yêu cầu, rủi ro và giới hạn nguồn lực
+# Linking Scope to Requirements, Risks, and Resource Constraints
 
-Phạm vi kiểm thử xác định **những gì sẽ được kiểm tra, ở mức độ nào, trong điều kiện nào và phần nào được chủ động đưa ra ngoài phạm vi**. Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, phạm vi không nên được chọn chỉ bằng cách liệt kê các chức năng hoặc chia đều số lượng test cho từng nhóm. Phạm vi cần xuất phát từ yêu cầu phải đáp ứng, rủi ro nếu sản phẩm thất bại và nguồn lực thực tế có thể huy động.
+Testing scope defines **what will be tested, at what depth, under what conditions, and what is deliberately placed out of scope**. In a `VALIDATION_TESTING_STRATEGY` testing strategy, scope should not be selected merely by listing features or dividing test counts evenly across teams. Scope must stem from the requirements to satisfy, the risks if the product fails, and the actual resources available to mobilize.
 
-Ba yếu tố này tạo thành một quyết định có liên hệ trực tiếp. Yêu cầu cho biết hành vi và chất lượng nào cần bằng chứng. Rủi ro cho biết nơi nào cần kiểm tra sâu hoặc sớm hơn. Nguồn lực xác định mức kiểm tra nào có thể thực hiện trong thời gian, nhân lực, môi trường và công cụ hiện có. Khi một phần kiểm thử không thể thực hiện, nhóm cần hiểu rủi ro còn lại và quyết định có chủ đích thay vì âm thầm bỏ qua.
+These three factors form an interconnected decision. Requirements state which behaviors and quality attributes need evidence. Risks indicate where deeper or earlier testing is needed. Resources determine what level of testing is achievable within available time, staff, environments, and tools. When part of testing cannot be performed, the team must understand the residual risk and make a deliberate decision instead of silently skipping it.
 
-## 1. Phạm vi kiểm thử bao gồm những gì?
+## 1. What Does Testing Scope Include?
 
-Phạm vi kiểm thử là ranh giới của hoạt động kiểm thử trong một sản phẩm, phiên bản, đợt phát hành hoặc thay đổi cụ thể. Nó mô tả cả đối tượng được kiểm tra lẫn cách kiểm tra. Một mô tả phạm vi có thể bao gồm:
+Testing scope is the boundary of testing activities for a specific product, version, release, or change. It describes both what is tested and how it is tested. A scope description can include:
 
-- **Đối tượng:** chức năng, dịch vụ, module, API, giao diện, dữ liệu, cấu hình, thiết bị hoặc quy trình nghiệp vụ.
-- **Yêu cầu và thuộc tính:** yêu cầu chức năng, quy tắc nghiệp vụ, hiệu năng, độ tin cậy, bảo mật, khả năng sử dụng, khả năng tiếp cận, tương thích và khả năng phục hồi.
-- **Mức kiểm thử:** đơn vị, tích hợp, hệ thống, chấp nhận, kiểm thử hồi quy hoặc các mức phù hợp khác.
-- **Phương pháp và chiều sâu:** kiểm tra luồng chính, trường hợp biên, dữ liệu bất thường, tải, lỗi phụ thuộc, phân quyền, khả năng khôi phục hoặc thử nghiệm với người dùng.
-- **Điều kiện:** môi trường, phiên bản phần mềm, thiết bị, cấu hình, dữ liệu, vai trò người dùng, dịch vụ phụ thuộc và tải thử nghiệm.
-- **Ranh giới:** phần nằm trong phạm vi, phần ngoài phạm vi, giả định, giới hạn đã biết và điều kiện cần để bắt đầu kiểm thử.
-- **Bằng chứng và tiêu chí hoàn tất:** kết quả cần lưu, yêu cầu cần truy vết, tiêu chí đạt/không đạt và điều kiện dừng hoặc chuyển cấp xử lý.
+- **Objects:** features, services, modules, APIs, UIs, data, configurations, devices, or business workflows.
+- **Requirements and attributes:** functional requirements, business rules, performance, reliability, security, usability, accessibility, compatibility, and recoverability.
+- **Test levels:** unit, integration, system, acceptance, regression testing, or other suitable levels.
+- **Approach and depth:** checking main flows, boundary cases, abnormal data, load, dependency failures, authorization, recovery capabilities, or user testing.
+- **Conditions:** environments, software versions, devices, configurations, data, user roles, dependent services, and test loads.
+- **Boundaries:** in-scope items, out-of-scope items, assumptions, known limitations, and entry criteria required to start testing.
+- **Evidence and completion criteria:** results to retain, traceability requirements, pass/fail criteria, and stop or escalation conditions.
 
-Phạm vi kiểm thử có thể thay đổi theo mục đích. Phạm vi của một lần kiểm thử đơn vị cho hàm tính giá nhỏ hơn nhiều so với phạm vi kiểm thử chấp nhận của toàn bộ quy trình bán hàng. Một đợt phát hành sửa lỗi cũng có thể cần phạm vi hẹp hơn một lần thay đổi kiến trúc, nhưng vẫn phải xem xét các thành phần phụ thuộc và nguy cơ hồi quy.
+Testing scope can vary by purpose. The scope of a unit test for a pricing function is much smaller than the acceptance testing scope for the entire sales process. A bug-fix release may also warrant a narrower scope than an architectural change, though dependent components and regression risks must still be examined.
 
-### Phân biệt phạm vi kiểm thử và kế hoạch kiểm thử
+### Distinguishing Testing Scope from Test Plan
 
-Phạm vi trả lời câu hỏi *cái gì được kiểm tra và ranh giới ở đâu*. Kế hoạch kiểm thử giải thích cách tổ chức công việc để thực hiện phạm vi đó: lịch, người phụ trách, môi trường, dữ liệu, công cụ, ước lượng, lịch chạy, cách báo cáo và phối hợp. Hai nội dung liên quan nhưng không thay thế nhau.
+Scope answers *what is tested and where the boundaries lie*. A test plan explains how work is organized to execute that scope: schedules, owners, environments, data, tools, estimates, run schedules, reporting, and coordination. The two are related, not interchangeable.
 
-Ví dụ, “kiểm thử API tạo phiếu nhập kho, bao gồm kiểm tra quyền, quy tắc số lượng, tích hợp tồn kho và xử lý gửi lại yêu cầu” là mô tả phạm vi. “Hai tester thực hiện trong ba ngày trên môi trường staging, dùng bộ dữ liệu X và báo lỗi trên hệ thống theo dõi” là một phần của kế hoạch thực hiện.
+For example, "test the warehouse receipt creation API, including permission checks, quantity rules, inventory integration, and duplicate request handling" is a scope description. "Two testers execute over three days in staging using dataset X and file bugs in the issue tracker" is part of an execution plan.
 
-## 2. Bắt đầu từ yêu cầu và test basis
+## 2. Starting from Requirements and Test Basis
 
-Yêu cầu là căn cứ đầu tiên để xác định điều gì cần bằng chứng. Nhóm nên thu thập và phân loại các nguồn làm căn cứ kiểm thử (test basis), chẳng hạn:
+Requirements are the primary basis for identifying what needs evidence. The team should gather and classify sources forming the test basis, such as:
 
-- Yêu cầu chức năng, user story, tiêu chí chấp nhận và quy tắc nghiệp vụ.
-- Đặc tả API, hợp đồng sự kiện, schema dữ liệu và mô hình trạng thái.
-- Thiết kế kiến trúc, giao diện, luồng xử lý và cấu hình.
-- Yêu cầu phi chức năng, mục tiêu chất lượng, chính sách bảo mật và cam kết dịch vụ.
-- Quy trình vận hành, hướng dẫn người dùng, quy định tuân thủ và phản hồi từ các phiên bản trước.
+- Functional requirements, user stories, acceptance criteria, and business rules.
+- API specifications, event contracts, data schemas, and state models.
+- Architecture designs, UI designs, processing flows, and configurations.
+- Non-functional requirements, quality targets, security policies, and service commitments.
+- Operational procedures, user guides, compliance regulations, and feedback from prior versions.
 
-Không phải tài liệu nào cũng có cùng độ tin cậy. Nếu yêu cầu mâu thuẫn, lỗi thời hoặc thiếu tiêu chí đo, nhóm cần làm rõ với chủ sở hữu trước khi lập kết luận kiểm thử. Một yêu cầu chưa rõ không thể được coi là đã kiểm tra đầy đủ chỉ vì có một test case gắn với nó.
+Not all documents carry equal reliability. If requirements are contradictory, outdated, or lack measurement criteria, clarify them with owners before drawing test conclusions. An unclear requirement cannot be considered thoroughly tested simply because a test case is attached to it.
 
-### Chuyển yêu cầu thành nội dung kiểm thử
+### Translating Requirements into Test Content
 
-Với mỗi yêu cầu, hãy xác định hành vi mong đợi, điều kiện đầu vào, trạng thái trước và sau, vai trò, dữ liệu, ngoại lệ và bằng chứng cần thu thập. Yêu cầu chức năng thường dẫn đến kiểm tra luồng chính, điều kiện biên và quy tắc nghiệp vụ. Yêu cầu phi chức năng cần nêu điều kiện đo cụ thể, ví dụ tải, môi trường, phân vị độ trễ, cửa sổ đo hoặc mức độ lỗ hổng được chấp nhận.
+For each requirement, identify expected behavior, input conditions, pre- and post-states, roles, data, exceptions, and evidence to collect. Functional requirements typically lead to main flows, boundary conditions, and business rules. Non-functional requirements must state concrete measurement conditions, such as load, environment, latency percentiles, measurement windows, or acceptable vulnerability levels.
 
-Một yêu cầu như “nhân viên chỉ được xác nhận phiếu nhập thuộc kho mình phụ trách” có thể được chuyển thành các kiểm tra: người đúng kho được phép xác nhận; người thuộc kho khác bị từ chối; người không có vai trò phù hợp bị từ chối; thay đổi quyền trong phiên làm việc được xử lý theo chính sách; thao tác bị từ chối không làm thay đổi dữ liệu. Như vậy, phạm vi được mô tả bằng hành vi và rủi ro cụ thể thay vì một nhãn chung chung như “test phân quyền”.
+A requirement such as "staff may only confirm receipts belonging to their assigned warehouse" can translate into checks: staff from the right warehouse can confirm; staff from another warehouse are rejected; users lacking the proper role are rejected; mid-session permission changes follow policy; rejected actions do not modify data. Thus, scope is described by concrete behaviors and risks instead of a vague label like "test authorization."
 
-### Duy trì truy vết hai chiều
+### Maintaining Bidirectional Traceability
 
-Ma trận truy vết giúp nối yêu cầu với rủi ro, hoạt động kiểm thử và kết quả. Truy vết từ yêu cầu đến test cho biết yêu cầu nào chưa có bằng chứng. Truy vết ngược từ test đến yêu cầu hoặc rủi ro giúp phát hiện test không có mục đích rõ ràng, trùng lặp hoặc chưa được giải thích.
+A traceability matrix connects requirements with risks, testing activities, and results. Tracing forward from requirements to tests reveals which requirements lack evidence. Tracing backward from tests to requirements or risks exposes tests without clear purpose, duplicates, or unexplained checks.
 
-| Mã yêu cầu | Yêu cầu / tiêu chí | Rủi ro liên quan | Nội dung kiểm thử | Bằng chứng |
+| Requirement ID | Requirement / criterion | Related risk | Testing content | Evidence |
 |---|---|---|---|---|
-| REQ-01 | Chỉ nhân viên thuộc kho phụ trách mới được xác nhận phiếu nhập | Người không có quyền thay đổi tồn kho | Kiểm tra quyền hợp lệ, sai kho, sai vai trò và thao tác bị từ chối | Kết quả API/UI, log phân quyền, trạng thái dữ liệu trước/sau |
-| REQ-02 | Số lượng nhập phải là số dương và theo đơn vị hợp lệ | Tồn kho sai do dữ liệu không hợp lệ | Kiểm tra 0, số âm, số thập phân, giới hạn lớn và đơn vị không tương thích | Kết quả kiểm tra dữ liệu và bản ghi tồn kho |
-| REQ-03 | Xác nhận phiếu nhập chỉ cập nhật tồn kho một lần | Gửi lại yêu cầu làm tăng tồn kho trùng | Gửi lặp, timeout, retry và xử lý đồng thời | Số lần cập nhật, mã giao dịch và log |
+| REQ-01 | Only staff assigned to the warehouse may confirm receipts | Unauthorized personnel altering inventory | Test valid permissions, wrong warehouse, wrong role, and rejected actions | API/UI results, authorization logs, before/after data state |
+| REQ-02 | Inbound quantity must be positive and use valid units | Inventory corrupted by invalid data | Test 0, negative numbers, decimals, large bounds, and incompatible units | Data validation results and inventory records |
+| REQ-03 | Confirming a receipt updates inventory only once | Resubmitting requests increments inventory twice | Duplicate submissions, timeouts, retries, and concurrent processing | Update count, transaction IDs, and logs |
 
-Ma trận không nhất thiết phải là một bảng lớn duy nhất. Có thể dùng công cụ quản lý yêu cầu, test management hoặc hệ thống theo dõi công việc. Điều quan trọng là mỗi liên kết có định danh ổn định và có thể cập nhật khi yêu cầu thay đổi.
+The matrix does not have to be a single massive table. You can use requirements management, test management, or work-tracking tools. What matters is that each link has a stable identifier and can be updated when requirements change.
 
-## 3. Dùng rủi ro để xác định độ sâu và thứ tự
+## 3. Using Risk to Determine Depth and Order
 
-Không phải yêu cầu nào cũng có hậu quả như nhau khi thất bại. Phân tích rủi ro giúp xác định phần nào cần được kiểm tra kỹ hơn, kiểm tra sớm hơn hoặc có nhiều lớp bảo vệ hơn.
+Not every requirement carries the same consequence when it fails. Risk analysis identifies which areas need deeper testing, earlier testing, or multiple layers of protection.
 
-Rủi ro sản phẩm thường được xem xét qua hai thành phần:
+Product risk is commonly examined through two components:
 
-- **Khả năng xảy ra:** xác suất hoặc mức độ dễ phát sinh lỗi trong điều kiện cụ thể, dựa trên độ phức tạp, thay đổi gần đây, lịch sử lỗi, phụ thuộc và độ trưởng thành của công nghệ.
-- **Mức độ tác động:** hậu quả nếu lỗi xảy ra, chẳng hạn mất dữ liệu, giao dịch sai, gián đoạn vận hành, lộ thông tin, vi phạm tuân thủ, tổn thất tài chính hoặc ảnh hưởng người dùng.
+- **Likelihood:** probability or ease of defects occurring under specific conditions, based on complexity, recent changes, defect history, dependencies, and technology maturity.
+- **Impact:** consequences if a defect occurs, such as data loss, erroneous transactions, operational outages, data leaks, compliance violations, financial loss, or user harm.
 
-Nhóm có thể xếp hạng rủi ro theo mức thấp, trung bình, cao, nghiêm trọng. Nếu dùng điểm số, chẳng hạn khả năng xảy ra nhân với tác động, hãy coi đó là công cụ hỗ trợ ưu tiên tương đối. Điểm số không phải xác suất chính xác và không thay thế thảo luận về hậu quả hoặc nghĩa vụ bắt buộc.
+Teams can rank risks as low, medium, high, or critical. If using numeric scores—such as likelihood multiplied by impact—treat them as relative prioritization aids. Scores are not exact probabilities and do not replace discussions about consequences or mandatory obligations.
 
-### Ví dụ bảng đánh giá rủi ro
+### Example Risk Assessment Table
 
-| Khu vực | Khả năng | Tác động | Mức ưu tiên minh họa | Định hướng kiểm thử |
+| Area | Likelihood | Impact | Illustrative priority | Testing direction |
 |---|---|---|---|---|
-| Phân quyền xác nhận phiếu nhập | Trung bình | Nghiêm trọng | Rất cao | Kiểm thử dương/âm, vai trò, kho khác, API trực tiếp và log kiểm toán |
-| Cập nhật tồn kho khi gửi lại yêu cầu | Cao | Cao | Rất cao | Kiểm thử idempotency, retry, timeout, xử lý đồng thời và phục hồi |
-| Định dạng ngày trên màn hình lịch sử | Trung bình | Thấp | Thấp | Kiểm tra định dạng, múi giờ và các trình duyệt được hỗ trợ |
-| Xuất báo cáo tồn kho lớn | Trung bình | Trung bình | Trung bình | Kiểm tra dữ liệu lớn, thời gian xử lý, bộ nhớ và quyền tải xuống |
+| Receipt confirmation authorization | Medium | Critical | Very high | Positive/negative checks, roles, cross-warehouse access, direct API, and audit logs |
+| Inventory updates on request retries | High | High | Very high | Idempotency, retry, timeout, concurrency, and recovery tests |
+| Date formatting on history screen | Medium | Low | Low | Formatting, time zones, and supported browsers checks |
+| Exporting large inventory reports | Medium | Medium | Medium | Large dataset, processing time, memory, and download permissions tests |
 
-Mức ưu tiên trong bảng chỉ là ví dụ. Nhóm cần dùng tiêu chí thống nhất và điều chỉnh theo bối cảnh. Một lỗi có khả năng xảy ra thấp vẫn có thể cần ưu tiên rất cao nếu hậu quả nghiêm trọng hoặc có yêu cầu pháp lý, bảo mật, an toàn bắt buộc.
+Priorities in the table are examples only. Teams need consistent criteria adjusted to context. A low-likelihood defect can still require very high priority if consequences are severe or tied to mandatory legal, security, or safety requirements.
 
-### Từ rủi ro đến độ sâu kiểm thử
+### From Risk to Testing Depth
 
-Rủi ro cao thường cần nhiều loại bằng chứng hơn. Với chức năng cập nhật tồn kho, nhóm có thể kết hợp review logic, kiểm thử đơn vị, tích hợp cơ sở dữ liệu, kiểm thử đồng thời, kiểm tra retry, kiểm thử phục hồi và đối chiếu log. Với định dạng ngày ít tác động, có thể chỉ cần kiểm tra các trường hợp đại diện trên phạm vi trình duyệt được hỗ trợ.
+High risks typically require multiple forms of evidence. For inventory updates, the team might combine logic reviews, unit tests, database integration, concurrency tests, retry checks, recovery tests, and log reconciliation. For low-impact date formatting, representative checks across supported browsers may suffice.
 
-Rủi ro cũng quyết định thứ tự. Các kiểm tra có thể phát hiện lỗi nghiêm trọng nên được chạy sớm, nhất là khi kết quả của chúng ảnh hưởng đến quyết định tiếp tục kiểm thử hoặc phát hành. Kiểm thử khám phá có định hướng rủi ro có thể bổ sung cho test case đã viết, đặc biệt ở các khu vực mới, phức tạp hoặc có nhiều trạng thái.
+Risk also dictates order. Checks capable of catching critical defects should run early, especially when their results govern whether testing or releasing continues. Risk-directed exploratory testing can complement scripted test cases, particularly in new, complex, or stateful areas.
 
-Không nên hiểu ưu tiên rủi ro là bỏ toàn bộ kiểm tra ở vùng rủi ro thấp. Các yêu cầu cơ bản, tiêu chí tuân thủ và kiểm tra hồi quy tối thiểu vẫn cần được duy trì. Ưu tiên giúp phân bổ độ sâu và thứ tự, đồng thời làm rõ những gì chưa được kiểm tra.
+Risk-based prioritization does not mean dropping all checks in low-risk areas. Baseline requirements, compliance criteria, and minimum regression checks still must be maintained. Prioritization allocates depth and sequence while clarifying what remains untested.
 
-## 4. Đưa giới hạn nguồn lực vào quyết định phạm vi
+## 4. Incorporating Resource Constraints into Scope Decisions
 
-Nguồn lực không chỉ là số người hoặc số ngày. Những giới hạn thường ảnh hưởng đến phạm vi gồm:
+Resources are more than headcount or days. Constraints commonly affecting scope include:
 
-- **Nhân lực và kỹ năng:** số người, kinh nghiệm kiểm thử, kiến thức nghiệp vụ, năng lực tự động hóa, bảo mật, hiệu năng hoặc kiểm thử thiết bị.
-- **Thời gian:** ngày phát hành, thời gian chờ build, thời gian sửa lỗi, cửa sổ kiểm thử, lịch của người dùng nghiệm thu và thời gian cần để chạy test dài.
-- **Môi trường:** số môi trường khả dụng, mức tương đồng với production, khả năng mô phỏng lỗi, dữ liệu đại diện và quyền truy cập.
-- **Công cụ và hạ tầng:** giấy phép, thiết bị, dịch vụ giả lập, công cụ quan sát, năng lực tạo tải và chi phí vận hành.
-- **Phụ thuộc:** API bên thứ ba, nhóm khác, dữ liệu từ đối tác, phê duyệt bảo mật, tài khoản thử nghiệm hoặc lịch triển khai của hệ thống liên quan.
-- **Tính sẵn sàng của sản phẩm:** build chưa ổn định, yêu cầu thay đổi liên tục, dữ liệu chưa hoàn chỉnh hoặc chức năng chưa tích hợp.
+- **Staff and skills:** headcount, testing experience, domain knowledge, automation skills, security, performance, or device testing capability.
+- **Time:** release date, build wait time, bug-fix time, testing windows, UAT availability, and duration needed for long-running tests.
+- **Environments:** available environments, production parity, fault-injection capability, representative data, and access permissions.
+- **Tools and infrastructure:** licenses, devices, mock services, observability tools, load-generation capacity, and operating costs.
+- **Dependencies:** third-party APIs, other teams, partner data, security approvals, test accounts, or deployment schedules of related systems.
+- **Product readiness:** unstable builds, continuously changing requirements, incomplete data, or unintegrated features.
 
-Một phạm vi chỉ khả thi khi các điều kiện cần được xác định. Ví dụ, kiểm thử tích hợp thanh toán với đối tác không thể hoàn tất nếu chưa có sandbox, thông tin xác thực và dữ liệu thử nghiệm hợp lệ. Việc ghi nhận phụ thuộc này giúp tránh coi một hạng mục chưa thể thực hiện là đã được kiểm thử.
+A scope is feasible only when prerequisites are established. For instance, partner payment integration testing cannot finish without a sandbox, credentials, and valid test data. Documenting this dependency avoids treating an unexecutable item as tested.
 
-### Ước lượng công việc theo hoạt động
+### Estimating Work by Activity
 
-Thay vì ước lượng chung “kiểm thử toàn bộ trong năm ngày”, hãy chia thành các hoạt động: phân tích yêu cầu, chuẩn bị dữ liệu, cấu hình môi trường, thiết kế test, tự động hóa, thực thi, điều tra lỗi, kiểm thử lại, hồi quy và báo cáo. Ước lượng cần tính cả thời gian chờ, phối hợp và xử lý kết quả.
+Instead of estimating broadly ("test everything in five days"), break work down into activities: requirements analysis, data preparation, environment configuration, test design, automation, execution, defect investigation, retesting, regression, and reporting. Estimates must include waiting time, coordination, and result processing.
 
-Ví dụ, một ngày chạy kiểm thử không có nghĩa chỉ cần một ngày lịch. Nếu môi trường chỉ được cấp vào buổi chiều, dữ liệu cần đội nghiệp vụ chuẩn bị, hoặc build được tạo vào cuối ngày, lịch thực tế phải phản ánh những phụ thuộc này.
+For example, one day of test execution does not mean one calendar day. If environments are provisioned only in the afternoon, data must be prepared by business teams, or builds arrive late in the day, the realistic schedule must reflect those dependencies.
 
-### Chọn phương án khi nguồn lực không đủ
+### Choosing Options When Resources Are Insufficient
 
-Khi năng lực không đáp ứng toàn bộ nhu cầu, nhóm nên cân nhắc các phương án theo thứ tự có kiểm soát:
+When capacity cannot meet total demand, consider options in controlled order:
 
-1. **Giảm trùng lặp:** hợp nhất các kiểm tra có cùng mục tiêu, tái sử dụng dữ liệu và thành phần kiểm thử đáng tin cậy.
-2. **Tự động hóa phần lặp lại phù hợp:** ưu tiên hồi quy ổn định, kiểm tra hợp đồng hoặc các trường hợp có tần suất chạy cao; tính cả chi phí xây dựng và bảo trì tự động hóa.
-3. **Điều chỉnh thứ tự:** chạy trước kiểm tra rủi ro cao, kiểm tra khói và các điều kiện có thể chặn sớm.
-4. **Thu hẹp phạm vi có lý do:** giới hạn phiên bản, thiết bị, dữ liệu hoặc luồng ít rủi ro nếu có cơ sở và ghi rõ phần bị loại trừ.
-5. **Bổ sung hoặc điều chuyển nguồn lực:** mượn chuyên gia, thêm môi trường, dùng dịch vụ kiểm thử phù hợp hoặc điều chỉnh lịch.
-6. **Chia đợt phát hành hoặc giảm phạm vi sản phẩm:** nếu rủi ro không thể được kiểm soát trong thời hạn hiện tại, cân nhắc phát hành theo phần hoặc hoãn tính năng.
+1. **Reduce duplication:** consolidate checks with the same goal, reuse reliable data and test components.
+2. **Automate suitable repetitive work:** prioritize stable regression, contract checks, or frequently executed cases; include automation build and maintenance costs.
+3. **Adjust ordering:** run high-risk checks, smoke tests, and early-blocking conditions first.
+4. **Narrow scope with rationale:** limit low-risk versions, devices, data, or flows if justified and explicitly record exclusions.
+5. **Add or reallocate resources:** borrow specialists, add environments, use appropriate testing services, or adjust timelines.
+6. **Split releases or reduce product scope:** if risk cannot be controlled within current deadlines, consider phased releases or deferring features.
 
-Mọi lựa chọn cần ghi lại tác động và rủi ro còn lại. Không nên giảm kiểm thử một cách cơ học theo tỷ lệ phần trăm hoặc bỏ ngẫu nhiên các trường hợp cuối danh sách. Nếu phải loại một hạng mục, hãy nêu lý do, người chấp thuận, biện pháp thay thế nếu có và thời điểm đánh giá lại.
+Every choice must document its impact and residual risk. Do not cut tests mechanically by a fixed percentage or randomly drop items at the end of a list. If an item must be excluded, state rationale, approver, alternative measures if any, and review timing.
 
-## 5. Ví dụ xuyên suốt: ứng dụng nhập hàng cho kho
+## 5. End-to-End Example: Warehouse Receiving Mobile App
 
-Giả sử tổ chức triển khai ứng dụng để nhân viên kho tạo và xác nhận phiếu nhập hàng trên thiết bị di động. Hệ thống tích hợp với dịch vụ quản lý tồn kho và hệ thống danh tính. Đợt phát hành này có thời hạn hai tuần, một tester nghiệp vụ, một tester tự động hóa bán thời gian và một môi trường staging.
+Suppose an organization deploys an app enabling warehouse staff to create and confirm receiving receipts on mobile devices. The system integrates with an inventory management service and an identity system. This release has a two-week window, one domain tester, one part-time automation tester, and one staging environment.
 
-### Xác định yêu cầu và rủi ro
+### Identifying Requirements and Risks
 
-Nhóm nhận diện các yêu cầu quan trọng:
+The team identifies critical requirements:
 
-- Nhân viên chỉ xem và xác nhận phiếu thuộc kho mình được phân công.
-- Số lượng nhập phải hợp lệ theo đơn vị sản phẩm.
-- Một phiếu đã xác nhận chỉ cập nhật tồn kho một lần, kể cả khi thiết bị gửi lại yêu cầu sau timeout.
-- Người dùng phải nhận được trạng thái rõ ràng khi hệ thống tồn kho tạm thời không khả dụng.
-- Ứng dụng cần hoạt động trên các phiên bản thiết bị nằm trong danh sách hỗ trợ.
+- Staff only view and confirm receipts for their assigned warehouse.
+- Inbound quantities must be valid per product unit.
+- A confirmed receipt updates inventory only once, even if the device retries after a timeout.
+- Users receive clear status when the inventory system is temporarily unavailable.
+- The app must run on device versions on the supported list.
 
-Nhóm đánh giá sai quyền có thể làm thay đổi dữ liệu kho trái phép; gửi lại yêu cầu có thể làm tăng tồn kho trùng; mất kết nối có thể khiến nhân viên không biết phiếu đã được ghi nhận hay chưa. Đây là các rủi ro cao cần kiểm tra sâu. Định dạng một nhãn phụ ít ảnh hưởng hơn và có thể kiểm tra trên một tập đại diện.
+The team assesses that wrong permissions could alter warehouse data without authorization; retries could double-increment inventory; connection drops could leave staff unsure whether a receipt was recorded. These are high risks requiring deep testing. Formatting of a secondary label has lower impact and can be checked on a representative set.
 
-### Chốt phạm vi trong và ngoài
+### Finalizing In-Scope and Out-of-Scope
 
-| Hạng mục | Quyết định phạm vi | Lý do / điều kiện |
+| Item | Scope decision | Rationale / conditions |
 |---|---|---|
-| Phân quyền xem và xác nhận phiếu | Trong phạm vi, ưu tiên cao | Rủi ro dữ liệu và truy cập trái phép; kiểm tra qua UI và API |
-| Quy tắc số lượng, đơn vị | Trong phạm vi | Ảnh hưởng tính đúng đắn của tồn kho; gồm biên và dữ liệu không hợp lệ |
-| Gửi lặp, timeout và cập nhật tồn kho | Trong phạm vi, ưu tiên cao | Rủi ro tạo bản ghi hoặc cập nhật trùng; cần kiểm tra tích hợp và đồng thời |
-| Trạng thái khi dịch vụ tồn kho lỗi | Trong phạm vi | Cần kiểm tra thông báo, retry và khả năng tiếp tục an toàn |
-| Tương thích thiết bị | Trong phạm vi có giới hạn | Kiểm tra thiết bị đại diện trong danh sách hỗ trợ đã thống nhất |
-| Kiểm thử tải quy mô lớn trên toàn hệ thống | Ngoài phạm vi đợt này | Chưa có môi trường và công cụ tạo tải tương đương production; ghi nhận là rủi ro còn lại và lập kế hoạch riêng |
-| Phiên bản hệ điều hành ngoài danh sách hỗ trợ | Ngoài phạm vi | Không thuộc cam kết hỗ trợ của phiên bản phát hành |
+| Viewing and confirming receipt permissions | In scope, high priority | Data and unauthorized access risk; test via UI and API |
+| Quantity and unit rules | In scope | Affects inventory accuracy; includes boundaries and invalid data |
+| Duplicate submission, timeout, and inventory updates | In scope, high priority | Risk of duplicate records or updates; needs integration and concurrency tests |
+| Status when inventory service fails | In scope | Must check messages, retries, and safe resumption |
+| Device compatibility | In scope with limits | Check representative devices from agreed supported list |
+| Full-system large-scale load testing | Out of scope for this cycle | Lacks production-equivalent environment and load tools; log as residual risk and plan separately |
+| OS versions outside supported list | Out of scope | Outside release support commitments |
 
-Việc đưa kiểm thử tải lớn ra ngoài phạm vi không có nghĩa rủi ro hiệu năng đã được loại bỏ. Chủ sở hữu sản phẩm và vận hành cần biết giới hạn này, xác định liệu có thể phát hành với điều kiện hiện tại hay cần bổ sung bằng chứng trước khi quyết định.
+Placing large-scale load testing out of scope does not mean performance risk has been eliminated. Product and operations owners must know this limit and decide whether releasing under current conditions is acceptable or whether additional evidence is needed first.
 
-### Phân bổ nguồn lực và cách thực hiện
+### Resource Allocation and Execution Approach
 
-Với một tester nghiệp vụ, nhóm ưu tiên chuẩn bị kịch bản phân quyền, quy tắc số lượng, luồng xác nhận và lỗi kết nối. Tester tự động hóa tập trung vào kiểm thử API, kiểm tra hợp đồng và hồi quy cho các quy tắc ổn định. Môi trường staging được đặt lịch để chạy trước các kiểm tra tích hợp rủi ro cao; dữ liệu được chuẩn bị cho nhiều kho, nhiều vai trò và các trạng thái phiếu khác nhau.
+With one domain tester, the team prioritizes scenarios for permissions, quantity rules, confirmation flows, and connection failures. The automation tester focuses on API tests, contract checks, and regression for stable rules. Staging is scheduled first for high-risk integration checks; data is prepared across multiple warehouses, roles, and receipt statuses.
 
-Nhóm có thể chia công việc theo các chặng:
+The team can structure work into phases:
 
-1. Làm rõ yêu cầu và quyền, thống nhất dữ liệu, điều kiện môi trường và tiêu chí đạt.
-2. Chạy kiểm tra khói để xác nhận build, đăng nhập, kết nối dịch vụ và dữ liệu cơ bản hoạt động.
-3. Kiểm tra phân quyền, quy tắc số lượng, gửi lặp, timeout và phục hồi.
-4. Chạy hồi quy trên luồng chính và thiết bị đại diện.
-5. Tổng hợp bằng chứng, lỗi còn mở, hạng mục ngoài phạm vi và rủi ro tồn dư để trình quyết định phát hành.
+1. Clarify requirements and permissions, align on data, environment conditions, and pass criteria.
+2. Run smoke tests to verify build, login, service connectivity, and basic data operation.
+3. Verify authorization, quantity rules, duplicate submissions, timeouts, and recovery.
+4. Run regression across main flows and representative devices.
+5. Compile evidence, open defects, out-of-scope items, and residual risks for release decision-making.
 
-Nếu staging không thể mô phỏng đồng thời nhiều yêu cầu, nhóm không được suy ra rằng hành vi đồng thời đã được kiểm chứng. Cần ghi rõ giới hạn, đề xuất môi trường hoặc phương pháp bổ sung và xem xét mức rủi ro trước khi phát hành.
+If staging cannot simulate concurrent requests, the team must not infer concurrency behavior was verified. Document the limit, propose supplemental environments or methods, and review risk levels before release.
 
-## 6. Ghi rõ phần ngoài phạm vi và rủi ro tồn dư
+## 6. Explicitly Documenting Out-of-Scope Items and Residual Risks
 
-Phần ngoài phạm vi cần được mô tả cụ thể như phần trong phạm vi. Một ghi chú tốt trả lời được:
+Out-of-scope items need to be described as concretely as in-scope items. A good note answers:
 
-- Hạng mục hoặc điều kiện nào không được kiểm thử?
-- Vì sao bị loại: không thuộc phiên bản, thiếu môi trường, thiếu dữ liệu, thiếu công cụ, phụ thuộc chưa sẵn sàng hay rủi ro thấp hơn các ưu tiên khác?
-- Hậu quả có thể xảy ra nếu hạng mục đó có lỗi?
-- Có biện pháp thay thế nào, chẳng hạn review, kiểm tra thủ công, giám sát tăng cường, giới hạn tính năng hoặc triển khai theo giai đoạn?
-- Ai chấp thuận rủi ro còn lại và khi nào cần đánh giá lại?
+- Which items or conditions are not tested?
+- Why excluded: not part of release, missing environment, missing data, missing tools, dependency unavailable, or lower risk than other priorities?
+- What consequences could occur if that item has a bug?
+- Are there alternative controls, such as reviews, manual checks, heightened monitoring, feature limits, or staged rollouts?
+- Who accepts the residual risk and when should it be re-evaluated?
 
-Không dùng những câu như “không kiểm thử các phần ít quan trọng” mà không định nghĩa phần nào và dựa trên tiêu chí gì. Phạm vi loại trừ cũng không nên được hiểu là miễn trách nhiệm: nếu có nghĩa vụ pháp lý, hợp đồng hoặc chính sách bắt buộc, nhóm phải xử lý theo quy trình có thẩm quyền.
+Avoid phrases like "not testing less important parts" without defining which parts and based on what criteria. Exclusions also do not absolve responsibility: if legal, contractual, or mandatory policy obligations exist, follow authorized exception processes.
 
-Rủi ro tồn dư là phần rủi ro vẫn còn sau các hoạt động kiểm soát và kiểm thử đã thực hiện. Báo cáo phạm vi nên nêu rõ rủi ro này thay vì chỉ liệt kê số test pass. Ví dụ: “Chưa kiểm thử tải cao điểm trên môi trường tương đương production vì môi trường chưa sẵn sàng; rủi ro nghẽn dịch vụ dưới tải cao vẫn còn; chủ sở hữu vận hành cần đánh giá trước khi mở rộng lưu lượng.”
+Residual risk is the risk remaining after controls and tests have been executed. Scope reports should state this risk clearly rather than listing only test pass counts. Example: "Peak load testing in a production-equivalent environment was not performed because the environment was unavailable; risk of service bottlenecks under high load remains; operations owner must evaluate before expanding traffic."
 
-## 7. Quản lý thay đổi phạm vi
+## 7. Managing Scope Changes
 
-Phạm vi thường thay đổi khi yêu cầu mới xuất hiện, lỗi nghiêm trọng được phát hiện, kiến trúc thay đổi, build trễ hoặc nguồn lực bị điều chuyển. Mỗi thay đổi có thể làm tăng hoặc giảm rủi ro, vì vậy cần đánh giá lại thay vì chỉ thêm hoặc xóa test case.
+Scope often changes when new requirements appear, critical defects are discovered, architecture shifts, builds arrive late, or resources are reassigned. Each change can raise or lower risk, so re-evaluate instead of merely adding or deleting test cases.
 
-Khi có thay đổi, thực hiện các bước sau:
+When a change occurs, follow these steps:
 
-1. Ghi nhận yêu cầu thay đổi và lý do.
-2. Xác định yêu cầu, thành phần, giao diện và dữ liệu bị ảnh hưởng.
-3. Đánh giá lại rủi ro mới và rủi ro hồi quy ở các phần liên quan.
-4. Ước lượng tác động đến thời gian, nhân lực, môi trường và công cụ.
-5. Đề xuất điều chỉnh phạm vi, lịch hoặc nguồn lực; nêu rõ phần nào bị hoãn hoặc loại trừ.
-6. Xin quyết định từ người có thẩm quyền và cập nhật ma trận truy vết, kế hoạch cùng báo cáo trạng thái.
+1. Record the change request and rationale.
+2. Identify affected requirements, components, interfaces, and data.
+3. Re-assess new risks and regression risks in related areas.
+4. Estimate impact on time, staff, environments, and tools.
+5. Propose adjustments to scope, schedule, or resources; state clearly what is deferred or excluded.
+6. Obtain approval from authorized owners and update the traceability matrix, plan, and status reports.
 
-Ví dụ, thay đổi cách tính số lượng quy đổi từ thùng sang đơn vị lẻ có thể ảnh hưởng đến dữ liệu, API, giao diện, báo cáo và tồn kho hiện tại. Phạm vi hồi quy cần dựa trên các đường đi dữ liệu và quy tắc phụ thuộc, không chỉ kiểm tra màn hình vừa thay đổi.
+For instance, changing unit conversion calculations from cases to single units can impact data, APIs, UI, reports, and existing inventory. Regression scope must follow data paths and dependent rules, not just check the modified screen.
 
-## 8. Tiêu chí hoàn tất và báo cáo phạm vi
+## 8. Completion Criteria and Scope Reporting
 
-Phạm vi cần gắn với tiêu chí hoàn tất có thể đánh giá. Một bộ tiêu chí thường xem xét:
+Scope must connect to evaluable completion criteria. A typical criteria set considers:
 
-- Các yêu cầu bắt buộc có liên kết đến bằng chứng kiểm thử hoặc có ghi rõ lý do chưa kiểm tra.
-- Các rủi ro cao đã được kiểm tra theo chiều sâu đã thống nhất, hoặc có quyết định chấp nhận rủi ro đúng thẩm quyền.
-- Các lỗi nghiêm trọng và lỗi chặn phát hành được xử lý theo chính sách.
-- Kết quả được lưu cùng phiên bản build, môi trường, dữ liệu, cấu hình và thời điểm chạy.
-- Các hạng mục ngoài phạm vi, giới hạn nguồn lực và rủi ro tồn dư được báo cáo.
-- Các bên chịu trách nhiệm đã xem xét kết quả trước quyết định phát hành.
+- Mandatory requirements are linked to test evidence or have explicit explanations for being untested.
+- High risks are tested to the agreed depth, or have authorized risk-acceptance decisions.
+- Critical and release-blocking defects are resolved per policy.
+- Results are stored with build version, environment, data, configuration, and run timestamps.
+- Out-of-scope items, resource limits, and residual risks are reported.
+- Accountable parties reviewed results prior to the release decision.
 
-Không nên dùng riêng tỷ lệ test pass làm tiêu chí hoàn tất. Tỷ lệ này có thể cao dù những yêu cầu quan trọng chưa có test, hoặc các test chỉ bao phủ luồng thuận lợi. Cần xem cả độ bao phủ yêu cầu, mức bao phủ rủi ro, chất lượng bằng chứng và các ngoại lệ.
+Never use test pass rate alone as completion criteria. Pass rates can be high even when critical requirements lack tests or tests only cover happy paths. Look at requirement coverage, risk coverage, evidence quality, and exceptions.
 
-### Mẫu tóm tắt phạm vi
+### Scope Summary Template
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| Phiên bản / đợt phát hành | Định danh build, phạm vi thay đổi và thời gian áp dụng |
-| Đối tượng trong phạm vi | Module, API, quy trình, thiết bị, vai trò và thuộc tính chất lượng |
-| Căn cứ kiểm thử | Yêu cầu, tiêu chí chấp nhận, thiết kế, chính sách và phiên bản tài liệu |
-| Ưu tiên rủi ro | Rủi ro cao, vừa, thấp và lý do xếp hạng |
-| Phương pháp / chiều sâu | Mức kiểm thử, loại test, dữ liệu, điều kiện và số lần chạy |
-| Ngoài phạm vi | Hạng mục bị loại, lý do, tác động và biện pháp thay thế |
-| Nguồn lực / phụ thuộc | Người, kỹ năng, lịch, môi trường, công cụ và điều kiện chờ |
-| Tiêu chí hoàn tất | Bằng chứng bắt buộc, điều kiện lỗi, ngưỡng và phê duyệt |
-| Rủi ro tồn dư | Điều chưa được kiểm tra, ảnh hưởng và người chấp nhận |
+| Version / release | Build identifier, change scope, and applicable timeframe |
+| In-scope objects | Modules, APIs, workflows, devices, roles, and quality attributes |
+| Test basis | Requirements, acceptance criteria, designs, policies, and doc versions |
+| Risk prioritization | High, medium, low risks and ranking rationale |
+| Approach / depth | Test levels, test types, data, conditions, and run counts |
+| Out of scope | Excluded items, rationale, impact, and alternative measures |
+| Resources / dependencies | People, skills, schedule, environments, tools, and prerequisites |
+| Completion criteria | Required evidence, defect conditions, thresholds, and approvals |
+| Residual risks | Untested areas, impacts, and risk acceptor |
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-**Chỉ liệt kê chức năng mà không gắn với yêu cầu.** Danh sách màn hình hoặc module không chứng minh được mục tiêu kiểm thử. Hãy liên kết từng hạng mục với yêu cầu, tiêu chí chấp nhận hoặc rủi ro cần kiểm soát.
+**Listing features without tying to requirements.** A list of screens or modules does not prove testing objectives. Link each item to requirements, acceptance criteria, or risks to control.
 
-**Chia đều nỗ lực cho mọi hạng mục.** Cách làm này có thể dành quá nhiều thời gian cho phần ít tác động và thiếu bằng chứng ở luồng có hậu quả nghiêm trọng. Hãy ưu tiên theo khả năng xảy ra, tác động và nghĩa vụ bắt buộc.
+**Spreading effort evenly across all items.** This spends too much time on low-impact areas while leaving high-consequence flows under-evidenced. Prioritize by likelihood, impact, and mandatory obligations.
 
-**Đồng nhất phạm vi với những gì có thể kiểm tra ngay.** Việc môi trường hoặc dữ liệu chưa sẵn sàng là một giới hạn cần được báo cáo và giải quyết; nó không tự làm biến mất yêu cầu hoặc rủi ro.
+**Equating scope with what is immediately testable.** Unavailable environments or data are constraints to report and resolve; they do not make requirements or risks vanish.
 
-**Không ghi phần ngoài phạm vi.** Người đọc có thể hiểu nhầm rằng toàn bộ sản phẩm đã được kiểm tra. Hãy nêu rõ điều kiện, lý do, tác động và người chấp thuận.
+**Omitting out-of-scope sections.** Readers may mistakenly assume the entire product was tested. State conditions, rationale, impact, and approvers clearly.
 
-**Ước lượng chỉ dựa trên thời gian chạy test.** Phân tích, chuẩn bị dữ liệu, cấu hình, điều tra lỗi, kiểm thử lại và hồi quy đều tiêu tốn nguồn lực. Hãy tính toàn bộ vòng đời công việc.
+**Estimating solely on test execution time.** Analysis, data prep, configuration, defect investigation, retesting, and regression all consume resources. Account for the full work lifecycle.
 
-**Tự động hóa mọi thứ khi thiếu nhân lực.** Tự động hóa cần thời gian xây dựng, dữ liệu ổn định và bảo trì. Ưu tiên các kiểm tra lặp lại, có giá trị và có thể tự động hóa tin cậy; giữ kiểm thử khám phá hoặc đánh giá trải nghiệm cho nơi cần phán đoán của con người.
+**Automating everything when understaffed.** Automation requires build time, stable data, and maintenance. Prioritize repetitive, high-value, reliably automatable checks; reserve exploratory testing or UX evaluation for areas requiring human judgment.
 
-**Coi mọi rủi ro thấp là không cần kiểm tra.** Rủi ro có thể thay đổi khi có dữ liệu mới hoặc thay đổi kiến trúc. Duy trì kiểm tra cơ bản và xem xét lại đánh giá khi bối cảnh thay đổi.
+**Treating low risks as needing zero checks.** Risks shift when new data arrives or architecture changes. Maintain baseline checks and revisit assessments when context changes.
 
-**Thay đổi phạm vi mà không cập nhật truy vết và quyết định.** Điều này làm báo cáo không còn phản ánh công việc thực tế. Mọi thay đổi cần có lý do, đánh giá tác động và người phê duyệt.
+**Changing scope without updating traceability and decisions.** This disconnects reports from actual work performed. Every change needs rationale, impact assessment, and an approver.
 
-## 10. Checklist xác định phạm vi kiểm thử
+## 10. Testing Scope Checklist
 
-Khi bắt đầu:
+At start:
 
-- [ ] Đã xác định phiên bản, thay đổi và mục tiêu của đợt kiểm thử.
-- [ ] Đã thu thập test basis và kiểm tra tính rõ ràng, nhất quán của yêu cầu.
-- [ ] Đã xác định đối tượng, giao diện, dữ liệu, môi trường, vai trò và thuộc tính chất lượng liên quan.
-- [ ] Mỗi yêu cầu quan trọng có tiêu chí hoặc bằng chứng cần thu thập.
+- [ ] Release version, changes, and testing cycle objectives are defined.
+- [ ] Test basis is collected and requirements are checked for clarity and consistency.
+- [ ] Relevant objects, interfaces, data, environments, roles, and quality attributes are identified.
+- [ ] Each critical requirement has criteria or evidence to collect.
 
-Khi ưu tiên và phân bổ nguồn lực:
+When prioritizing and allocating resources:
 
-- [ ] Rủi ro được đánh giá theo khả năng xảy ra và mức độ tác động.
-- [ ] Hạng mục rủi ro cao và yêu cầu bắt buộc được ưu tiên về độ sâu hoặc thứ tự.
-- [ ] Nhân lực, kỹ năng, thời gian, môi trường, dữ liệu, công cụ và phụ thuộc đã được xác nhận.
-- [ ] Ước lượng gồm cả chuẩn bị, thực thi, điều tra, kiểm thử lại và báo cáo.
-- [ ] Phần ngoài phạm vi có lý do, tác động và người chấp thuận rõ ràng.
+- [ ] Risks are evaluated by likelihood and impact.
+- [ ] High-risk items and mandatory requirements are prioritized in depth or order.
+- [ ] Staff, skills, time, environments, data, tools, and dependencies are confirmed.
+- [ ] Estimates cover preparation, execution, investigation, retesting, and reporting.
+- [ ] Out-of-scope items have clear rationale, impact, and approvers.
 
-Trước khi kết thúc:
+Before completion:
 
-- [ ] Truy vết yêu cầu, rủi ro, test và kết quả được cập nhật.
-- [ ] Tiêu chí hoàn tất và điều kiện phát hành được đánh giá.
-- [ ] Giới hạn kiểm thử và rủi ro tồn dư được báo cáo minh bạch.
-- [ ] Các thay đổi phạm vi đã được phê duyệt và cập nhật tài liệu liên quan.
-- [ ] Người có thẩm quyền đã xem xét bằng chứng trước khi quyết định phát hành.
+- [ ] Traceability among requirements, risks, tests, and results is updated.
+- [ ] Completion criteria and release gates are evaluated.
+- [ ] Testing limits and residual risks are reported transparently.
+- [ ] Scope changes are approved and related docs updated.
+- [ ] Authorized owners reviewed evidence before release decisions.
 
-## 11. Tự kiểm tra mức độ hiểu
+## 11. Self-Check of Understanding
 
-**Tình huống 1:** Một thay đổi nhỏ ở màn hình phiếu nhập cũng cập nhật API và quy tắc tồn kho. Nếu chỉ kiểm tra giao diện, phạm vi chưa phản ánh đầy đủ rủi ro. Cần truy vết thay đổi đến API, dữ liệu, quyền và các luồng phụ thuộc để chọn kiểm thử hồi quy phù hợp.
+**Scenario 1:** A small change on the receipt screen also updates the API and inventory rules. Testing only the UI does not reflect full risk. Trace the change to APIs, data, permissions, and dependent flows to select proper regression tests.
 
-**Tình huống 2:** Nhóm không có môi trường để kiểm thử tải cao điểm. Hạng mục này có thể được ghi ngoài phạm vi của đợt hiện tại, nhưng phải nêu rõ lý do, rủi ro hiệu năng còn lại, biện pháp thay thế nếu có và người chịu trách nhiệm quyết định phát hành. Không được báo cáo rằng hiệu năng cao điểm đã đạt.
+**Scenario 2:** The team lacks an environment for peak load testing. This item can be placed out of scope for the current cycle, provided rationale, remaining performance risk, alternative controls if any, and the release decision-maker are stated explicitly. Do not report that peak performance passed.
 
-**Tình huống 3:** Một lỗi phân quyền có khả năng xảy ra thấp nhưng có thể cho phép nhân viên sửa tồn kho của kho khác. Tác động nghiêm trọng khiến rủi ro vẫn cần ưu tiên cao. Nhóm nên kiểm tra cả quyền ở giao diện lẫn API và xác minh dữ liệu không đổi khi thao tác bị từ chối.
+**Scenario 3:** A low-likelihood authorization bug could allow staff to edit another warehouse's inventory. Severe impact still warrants high priority. Test permissions in both UI and API and verify data remains unchanged when rejected.
 
-**Tình huống 4:** Chỉ còn một ngày trước phát hành và có nhiều test hồi quy chưa chạy. Nhóm cần xem xét rủi ro của từng luồng, ưu tiên kiểm tra bắt buộc và rủi ro cao, đánh giá khả năng chia đợt hoặc hoãn phát hành. Việc bỏ test phải được ghi nhận như giới hạn và rủi ro tồn dư, có quyết định đúng thẩm quyền.
+**Scenario 4:** Only one day remains before release with many unrun regression tests. Review risk per flow, prioritize mandatory and high-risk checks, and assess phased rollout or release delay options. Dropping tests must be logged as a limit and residual risk with authorized approval.
 
-Khi xác định phạm vi, hãy tự hỏi: **yêu cầu nào cần bằng chứng, điều gì có thể xảy ra nếu nó thất bại, và nguồn lực hiện có cho phép kiểm tra đến mức nào?** Trả lời rõ ba câu hỏi này giúp phạm vi có cơ sở, có thể thực hiện và minh bạch về rủi ro.
+When defining scope, ask: **which requirements need evidence, what happens if they fail, and how far do available resources allow testing?** Answering these three questions clearly makes scope justified, executable, and transparent about risk.
 
-## Kết luận
+## Conclusion
 
-Phạm vi kiểm thử cần liên kết yêu cầu với rủi ro và khả năng thực hiện. Yêu cầu xác định điều cần chứng minh; rủi ro quyết định mức ưu tiên và chiều sâu; nguồn lực giúp nhóm chọn cách triển khai khả thi và nhận diện giới hạn. Khi truy vết được các mối liên hệ, ghi rõ phần trong và ngoài phạm vi, đồng thời báo cáo rủi ro tồn dư, nhóm có cơ sở đáng tin cậy hơn để đánh giá chất lượng và ra quyết định phát hành.
+Testing scope must connect requirements to risks and execution capability. Requirements define what needs proving; risks dictate priority and depth; resources guide feasible execution and expose limitations. By maintaining traceability, documenting in-scope and out-of-scope boundaries, and reporting residual risks, teams gain a more trustworthy basis for assessing quality and making release decisions.

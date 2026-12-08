@@ -1,23 +1,23 @@
-# Servlet API và nguy cơ đóng gói trùng API container
+# Servlet API and the Risk of Packaging Duplicate Container APIs
 
-Servlet API là hợp đồng mà web application dùng để giao tiếp với servlet container. Tomcat cung cấp implementation của hợp đồng này khi triển khai WAR. Vì vậy, WAR thông thường cần biên dịch với Servlet API tương thích nhưng không đóng gói thêm một bản Servlet API vào `WEB-INF/lib`.
+The Servlet API is the contract a web application uses to communicate with the servlet container. Tomcat provides the implementation of this contract when deploying a WAR. Therefore, a typical WAR needs to compile against a compatible Servlet API without packaging another copy of the Servlet API inside `WEB-INF/lib`.
 
-Nếu đóng gói sai, ứng dụng có thể chạy với API khác phiên bản container cung cấp, gặp lỗi liên kết class, lỗi kiểu dữ liệu hoặc thất bại khi deploy. Rủi ro còn tăng khi chuyển ứng dụng giữa Tomcat 9 dùng namespace `javax.servlet` và Tomcat 10 trở lên dùng namespace `jakarta.servlet`. Cần chọn đúng API theo phiên bản đích và khai báo dependency ở phạm vi chỉ phục vụ biên dịch/kiểm thử.
+If packaged improperly, the application can run against an API version different from the one provided by the container, encountering class linkage errors, type errors, or deployment failures. The risk increases when moving applications between Tomcat 9 using the `javax.servlet` namespace and Tomcat 10 or later using the `jakarta.servlet` namespace. You must choose the exact API for the target version and declare the dependency in a scope limited to compilation and testing.
 
-## 1. Servlet API là hợp đồng giữa ứng dụng và container
+## 1. The Servlet API Is the Contract Between Application and Container
 
-Servlet API định nghĩa các kiểu mà ứng dụng web sử dụng, ví dụ:
+The Servlet API defines the types used by web applications, for example:
 
-- `Servlet`, `HttpServlet` và `Filter` để xử lý request.
-- `ServletRequest`, `HttpServletRequest` và các kiểu response.
-- `ServletContext`, `ServletConfig` để truy cập môi trường ứng dụng.
-- `HttpSession` để quản lý session.
-- Annotation như `@WebServlet`, `@WebFilter` và `@WebListener`.
-- Các kiểu hỗ trợ async, multipart, listener và dispatch.
+- `Servlet`, `HttpServlet`, and `Filter` for handling requests.
+- `ServletRequest`, `HttpServletRequest`, and response types.
+- `ServletContext`, `ServletConfig` for accessing the application environment.
+- `HttpSession` for managing sessions.
+- Annotations such as `@WebServlet`, `@WebFilter`, and `@WebListener`.
+- Types supporting async, multipart, listeners, and dispatching.
 
-API mô tả tên class/interface, phương thức, annotation và quy tắc mà ứng dụng được phép sử dụng. Container hiện thực các hợp đồng đó: tạo request/response, quản lý Servlet lifecycle, gọi Filter Chain, quản lý session, xử lý mapping và tích hợp với Connector.
+The API describes class/interface names, methods, annotations, and rules that the application is allowed to use. The container implements those contracts: creating requests/responses, managing the Servlet lifecycle, invoking the Filter Chain, managing sessions, processing mappings, and integrating with the Connector.
 
-Có thể hình dung:
+This can be visualized as:
 
 ```mermaid
 flowchart LR
@@ -31,93 +31,93 @@ flowchart LR
     CONTAINER -. "implements and provides" .-> API
 ```
 
-Ứng dụng biên dịch dựa trên API để biết cách gọi container. Khi deploy, Tomcat cung cấp các lớp API và implementation cần thiết. Với WAR chạy trên Tomcat bên ngoài, ứng dụng không cần mang theo implementation của Servlet container.
+The application compiles against the API so it knows how to call the container. Upon deployment, Tomcat supplies the required API classes and implementation. For a WAR running on external Tomcat, the application does not need to carry the servlet container implementation.
 
-Cần phân biệt ba loại dependency:
+Distinguish three kinds of dependencies:
 
-| Loại | Ví dụ | Nơi cung cấp khi chạy WAR |
+| Type | Example | Where Provided When Running a WAR |
 |---|---|---|
-| Specification API | Servlet API, JSP API, EL API | Container tương thích |
-| Container implementation | Catalina, Coyote, Jasper của Tomcat | Bản cài Tomcat |
-| Thư viện riêng của ứng dụng | Jackson, thư viện nghiệp vụ, JDBC driver nếu ứng dụng tự quản lý | Thường nằm trong `WEB-INF/lib` hoặc được cung cấp có chủ đích ở shared classpath |
+| Specification API | Servlet API, JSP API, EL API | Compatible container |
+| Container implementation | Tomcat's Catalina, Coyote, Jasper | Tomcat installation |
+| Application-specific libraries | Jackson, business libraries, JDBC driver if managed by app | Usually inside `WEB-INF/lib` or intentionally provided on shared classpath |
 
-Không nên đóng gói toàn bộ thư viện Tomcat vào WAR để “đảm bảo đủ dependency”. Làm vậy trộn lẫn ranh giới giữa ứng dụng và container, gây xung đột classloader và khiến artifact phụ thuộc vào chi tiết triển khai của một máy chủ cụ thể.
+Do not package all Tomcat libraries into the WAR to "guarantee enough dependencies." Doing so blurs the boundary between application and container, causes classloader conflicts, and ties the artifact to implementation details of a specific server.
 
-## 2. Tomcat cung cấp API nào?
+## 2. Which APIs Does Tomcat Provide?
 
-Tomcat là Servlet container. Tùy phiên bản, nó triển khai các specification web như Servlet, Pages/JSP, Expression Language, WebSocket và các thành phần liên quan. Các API tương ứng được cung cấp bởi Tomcat khi ứng dụng được triển khai.
+Tomcat is a Servlet container. Depending on its version, it implements web specifications such as Servlet, Pages/JSP, Expression Language, WebSocket, and related components. The corresponding APIs are supplied by Tomcat when the application is deployed.
 
-Một số file thư viện trong bản phân phối Tomcat có thể chứa API hoặc implementation. Không nên sao chép chúng vào `WEB-INF/lib` của ứng dụng WAR.
+Certain library files in the Tomcat distribution contain APIs or implementations. You should not copy them into the WAR application's `WEB-INF/lib`.
 
-Ví dụ, một ứng dụng dùng `jakarta.servlet.http.HttpServlet` cần dependency `jakarta.servlet-api` để biên dịch. Khi chạy trên Tomcat 10.1, Tomcat cung cấp Servlet API tương ứng. WAR không cần đóng gói JAR API đó.
+For instance, an application using `jakarta.servlet.http.HttpServlet` needs the `jakarta.servlet-api` dependency to compile. When running on Tomcat 10.1, Tomcat supplies the matching Servlet API. The WAR does not need to package that API JAR.
 
-Quy tắc này áp dụng tương tự với API khác do container cung cấp. Hãy kiểm tra specification và phiên bản Tomcat đích trước khi chọn dependency cho JSP, EL hoặc WebSocket. Nếu ứng dụng dùng một thư viện không thuộc specification được Tomcat cung cấp, thư viện đó vẫn cần được đóng gói hoặc cung cấp bằng cơ chế shared library đã được quản lý.
+The same rule applies to other container-provided APIs. Check the specifications and target Tomcat version before picking dependencies for JSP, EL, or WebSocket. If the application uses a library outside the specifications provided by Tomcat, that library still needs to be packaged or supplied via a managed shared library mechanism.
 
-## 3. Namespace javax và jakarta: ranh giới tương thích quan trọng
+## 3. javax and jakarta Namespaces: A Critical Compatibility Boundary
 
-Từ Jakarta EE 9, các API Java EE được chuyển từ namespace `javax.*` sang `jakarta.*`. Thay đổi này ảnh hưởng trực tiếp đến Servlet API.
+Starting in Jakarta EE 9, Java EE APIs moved from the `javax.*` namespace to `jakarta.*`. This change directly impacts the Servlet API.
 
-| Nền tảng Tomcat | Servlet specification | Namespace Servlet |
+| Tomcat Platform | Servlet Specification | Servlet Namespace |
 |---|---:|---|
 | Tomcat 9.0 | Servlet 4.0 | `javax.servlet.*` |
 | Tomcat 10.0 | Servlet 5.0 | `jakarta.servlet.*` |
 | Tomcat 10.1 | Servlet 6.0 | `jakarta.servlet.*` |
 | Tomcat 11.0 | Servlet 6.1 | `jakarta.servlet.*` |
 
-Bảng này giúp chọn họ API. Ngoài namespace, cần kiểm tra mức Java, specification và các thay đổi API của phiên bản Tomcat mục tiêu.
+This table helps select the API family. Beyond namespace, check the Java level, specification level, and API changes of the target Tomcat version.
 
-Ví dụ, class được biên dịch với:
+For example, a class compiled with:
 
 ```java
 import javax.servlet.http.HttpServlet;
 ```
 
-không thể được coi là cùng một kiểu với:
+cannot be treated as the same type as:
 
 ```java
 import jakarta.servlet.http.HttpServlet;
 ```
 
-Tên nhị phân của hai class khác nhau. Một class triển khai `javax.servlet.Servlet` không tự động triển khai `jakarta.servlet.Servlet`. Vì vậy, WAR biên dịch cho Tomcat 9 không thể chỉ đổi tên file WAR rồi chạy nguyên trạng trên Tomcat 10+.
+The binary names of the two classes differ. A class implementing `javax.servlet.Servlet` does not automatically implement `jakarta.servlet.Servlet`. Therefore, a WAR compiled for Tomcat 9 cannot simply be renamed and run unmodified on Tomcat 10+.
 
-### Không thay thế mọi javax thành jakarta
+### Do Not Replace Every javax with jakarta
 
-Chỉ những API thuộc Java EE/Jakarta EE được chuyển namespace mới cần đổi. Các package Java SE vẫn giữ namespace `javax.*` nếu thuộc JDK, ví dụ `javax.crypto`, `javax.net` và `javax.sql`.
+Only Java EE/Jakarta EE APIs whose namespaces moved need to change. Java SE packages retain the `javax.*` namespace when belonging to the JDK, such as `javax.crypto`, `javax.net`, and `javax.sql`.
 
-Không thực hiện thay thế chuỗi `javax.` trên toàn repository. Cần phân loại import, dependency, descriptor XML, TLD, service provider và cấu hình framework theo API thực sự được chuyển đổi.
+Do not perform a blind `javax.` string replacement across the entire repository. Classify imports, dependencies, XML descriptors, TLDs, service providers, and framework configurations according to the APIs that actually migrated.
 
-### Chọn dependency đúng phiên bản
+### Choosing the Right Dependency Version
 
-Với ứng dụng chạy trên Tomcat 9, dùng Servlet API thuộc họ `javax.servlet`. Với Tomcat 10.1, dùng họ `jakarta.servlet` và API tương ứng Servlet 6.0. Không lấy phiên bản dependency mới nhất một cách tự động nếu container đích chưa hỗ trợ specification đó.
+For applications running on Tomcat 9, use the Servlet API from the `javax.servlet` family. For Tomcat 10.1, use the `jakarta.servlet` family and the API matching Servlet 6.0. Do not automatically grab the latest dependency version if the target container does not yet support that specification.
 
-## 4. Vì sao không đóng gói Servlet API trong WAR?
+## 4. Why Not Package the Servlet API Inside the WAR?
 
-WAR thông thường nên chứa code và thư viện riêng của ứng dụng. Servlet API là dependency do container cung cấp. Nếu đưa JAR API vào WAR, ứng dụng tạo thêm một bản sao của hợp đồng mà container đã cung cấp.
+A standard WAR should contain only the application's own code and libraries. The Servlet API is a container-provided dependency. Including the API JAR in the WAR creates a duplicate copy of the contract the container already supplies.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- Ứng dụng biên dịch với API mới hơn nhưng Tomcat chỉ cung cấp API cũ hơn.
-- Một thư viện transitively kéo Servlet API vào `WEB-INF/lib`.
-- Nhiều classloader nhìn thấy các bản class cùng tên nhưng không cùng identity.
-- Một môi trường container có quy tắc delegation khác môi trường kiểm thử.
-- WAR chứa các lớp container implementation như Catalina/Coyote, tạo xung đột với bản Tomcat đang chạy.
-- Ứng dụng hoạt động trên máy phát triển nhưng lỗi khi deploy lên server thật.
+- The application compiles against a newer API while Tomcat only provides an older API.
+- A library transitively pulls the Servlet API into `WEB-INF/lib`.
+- Multiple classloaders see identically named classes lacking the same identity.
+- A container environment has delegation rules different from the test environment.
+- The WAR contains container implementation classes like Catalina/Coyote, conflicting with the running Tomcat instance.
+- The application works on a developer machine but fails when deployed to a real server.
 
-Trên Tomcat, web application classloader có các quy tắc đặc biệt: những lớp nền tảng Java và các API mà Tomcat triển khai được ưu tiên nạp từ classloader cha. Vì vậy, một JAR Servlet API nằm trong `WEB-INF/lib` không nhất thiết ghi đè được API do Tomcat cung cấp. Tuy nhiên, việc đóng gói trùng vẫn là sai cấu hình: nó làm artifact không rõ dependency, có thể gây lệch compile/runtime và tạo vấn đề khi chuyển container hoặc dùng classloader tùy chỉnh.
+In Tomcat, the web application classloader has special rules: Java platform classes and APIs implemented by Tomcat are loaded preferentially from the parent classloader. Thus, a Servlet API JAR in `WEB-INF/lib` does not necessarily override Tomcat's provided API. However, redundant packaging is still a misconfiguration: it obscures artifact dependencies, can cause compile/runtime drift, and creates issues when switching containers or using custom classloaders.
 
-Ví dụ tình huống:
+Example scenario:
 
-- Ứng dụng biên dịch với Servlet API phiên bản có phương thức mới.
-- Tomcat đích chỉ cung cấp API cũ hơn.
-- Runtime nạp API của container theo quy tắc delegation.
-- Code ứng dụng gọi phương thức không tồn tại ở runtime.
-- Kết quả có thể là `NoSuchMethodError` hoặc lỗi liên kết tương tự.
+- The application compiles against a Servlet API version introducing a new method.
+- The target Tomcat instance only provides an older API.
+- At runtime, the container's API is loaded per delegation rules.
+- Application code invokes a method absent at runtime.
+- The result can be `NoSuchMethodError` or a similar linkage error.
 
-Một trường hợp khác là thư viện framework được đóng gói với namespace `javax.servlet` nhưng ứng dụng chạy trên Tomcat 10.1. Container cung cấp `jakarta.servlet`; hai loại không tương thích dù tên phương thức nhìn giống nhau.
+Another case is a framework library packaged against the `javax.servlet` namespace while the application runs on Tomcat 10.1. The container provides `jakarta.servlet`; the two types are incompatible even though method names look identical.
 
-## 5. Khai báo đúng dependency trong Maven
+## 5. Declaring the Dependency Correctly in Maven
 
-Với WAR chạy trên Tomcat 10.1, khai báo Servlet API ở scope `provided`:
+For a WAR running on Tomcat 10.1, declare the Servlet API in scope `provided`:
 
 ```xml
 <dependencies>
@@ -128,18 +128,18 @@ Với WAR chạy trên Tomcat 10.1, khai báo Servlet API ở scope `provided`:
         <scope>provided</scope>
     </dependency>
 
-    <!-- Các dependency riêng của ứng dụng -->
+    <!-- Application-specific dependencies -->
 </dependencies>
 ```
 
-`provided` có ý nghĩa:
+`provided` means:
 
-- Dependency có mặt trên compile classpath để biên dịch Servlet, Filter và Listener.
-- Dependency được cung cấp khi kiểm thử theo mô hình Maven.
-- Dependency không được đóng gói như thư viện runtime thông thường vào WAR.
-- Container đích chịu trách nhiệm cung cấp API khi ứng dụng chạy.
+- The dependency is on the compile classpath to compile Servlets, Filters, and Listeners.
+- The dependency is available during testing per Maven's model.
+- The dependency is not packaged as a regular runtime library inside the WAR.
+- The target container is responsible for providing the API when the application runs.
 
-Với Tomcat 9, dùng dependency thuộc namespace cũ, ví dụ:
+For Tomcat 9, use the dependency from the old namespace, for example:
 
 ```xml
 <dependency>
@@ -150,11 +150,11 @@ Với Tomcat 9, dùng dependency thuộc namespace cũ, ví dụ:
 </dependency>
 ```
 
-Không khai báo đồng thời cả hai dependency `javax.servlet-api` và `jakarta.servlet-api` trong cùng một WAR chỉ để hỗ trợ hai đời Tomcat. Một artifact nên nhắm đến một namespace và một nền tảng runtime xác định. Nếu cần phát hành cho hai thế hệ container, tạo hai build profile/artifact riêng hoặc chuyển đổi ứng dụng có kiểm soát.
+Do not declare both `javax.servlet-api` and `jakarta.servlet-api` simultaneously in the same WAR just to support two Tomcat generations. A single artifact should target one namespace and one defined runtime platform. If you must release for two container generations, produce two separate build profiles/artifacts or migrate the application in a controlled way.
 
-## 6. Khai báo đúng dependency trong Gradle
+## 6. Declaring the Dependency Correctly in Gradle
 
-Với dự án Gradle sử dụng plugin `war`, dùng `compileOnly` cho API mà Tomcat cung cấp:
+For a Gradle project using the `war` plugin, use `compileOnly` for APIs provided by Tomcat:
 
 ```groovy
 plugins {
@@ -172,11 +172,11 @@ dependencies {
 }
 ```
 
-`compileOnly` đưa API vào compile classpath của source chính nhưng không đưa nó vào runtime classpath dùng để đóng gói WAR. `testImplementation` chỉ phục vụ test; WAR task không đóng gói dependency của test.
+`compileOnly` puts the API onto the compile classpath of main sources without adding it to the runtime classpath used to package the WAR. `testImplementation` serves only tests; the WAR task does not package test dependencies.
 
-Kiểm tra lại dependency configuration nếu dự án dùng convention plugin, custom WAR task hoặc tự tạo configuration. Không nên giả định mọi plugin nội bộ đều giữ đúng semantics của `compileOnly`.
+Double-check dependency configurations if the project uses convention plugins, custom WAR tasks, or custom configurations. Do not assume every internal plugin preserves the exact semantics of `compileOnly`.
 
-Với Tomcat 9, thay dependency bằng:
+For Tomcat 9, replace the dependency with:
 
 ```groovy
 dependencies {
@@ -185,30 +185,30 @@ dependencies {
 }
 ```
 
-Không dùng `implementation` hoặc `runtimeOnly` cho Servlet API trong một WAR thông thường, vì các cấu hình đó có thể khiến API được đưa vào artifact.
+Do not use `implementation` or `runtimeOnly` for the Servlet API in a normal WAR, because those configurations can cause the API to be included in the artifact.
 
-## 7. Phân biệt API do container cung cấp và thư viện ứng dụng
+## 7. Distinguishing Container-Provided APIs from Application Libraries
 
-Không phải mọi dependency có từ `jakarta` hoặc `javax` đều phải đặt provided. Hãy xác định container đích có triển khai specification/API đó hay không.
+Not every dependency containing `jakarta` or `javax` must be marked provided. Determine whether the target container actually implements that specification/API.
 
-| Dependency | Cách xử lý điển hình với WAR trên Tomcat |
+| Dependency | Typical Handling for WAR on Tomcat |
 |---|---|
-| Servlet API tương thích với Tomcat | `provided` hoặc `compileOnly` |
-| JSP/EL API do phiên bản Tomcat cung cấp | Thường để provided/compileOnly khi ứng dụng cần compile trực tiếp |
-| Tomcat Catalina/Coyote implementation | Không đóng gói vào WAR |
-| Tomcat embedded core dùng để chạy standalone | Chỉ dùng trong kiến trúc embedded; không đưa tùy tiện vào WAR ngoài |
-| Jackson hoặc thư viện nghiệp vụ | Thường đóng gói trong WAR |
-| JDBC driver | Đóng gói trong WAR hoặc cung cấp ở shared classpath theo quyết định vận hành |
-| Logging API/framework | Theo kiến trúc logging của ứng dụng và container; tránh nhiều binding/provider xung đột |
-| Thư viện riêng của framework | Kiểm tra dependency tree và phạm vi classloader trước khi quyết định |
+| Servlet API compatible with Tomcat | `provided` or `compileOnly` |
+| JSP/EL APIs supplied by the Tomcat version | Usually `provided`/`compileOnly` when app compiles against them directly |
+| Tomcat Catalina/Coyote implementation | Do not package in WAR |
+| Tomcat embedded core used to run standalone | Used only in embedded architectures; do not arbitrarily place in an external WAR |
+| Jackson or business libraries | Usually packaged in WAR |
+| JDBC driver | Packaged in WAR or provided on shared classpath per operational decision |
+| Logging API/framework | Follows application and container logging architecture; avoid conflicting bindings/providers |
+| Framework-specific libraries | Check dependency tree and classloader scope before deciding |
 
-Ví dụ, một ứng dụng dùng Jackson để parse JSON thường cần Jackson ở runtime. Tomcat không tự cung cấp Jackson chỉ vì nó là web server. Ngược lại, `HttpServletRequest` là Servlet API mà Tomcat cung cấp.
+For example, an application using Jackson to parse JSON generally needs Jackson at runtime. Tomcat does not automatically supply Jackson just because it is a web server. Conversely, `HttpServletRequest` is a Servlet API supplied by Tomcat.
 
-Một thư viện có thể phụ thuộc transitively vào Servlet API. Khi đó cần kiểm tra dependency tree và loại trừ dependency API ở scope runtime nếu container sẽ cung cấp. Không loại trừ thư viện implementation mà ứng dụng thực sự cần.
+A library may depend transitively on the Servlet API. In that case, inspect the dependency tree and exclude the API dependency at runtime scope if the container will provide it. Do not exclude implementation libraries that the application genuinely needs.
 
-## 8. Classloader của Tomcat và vị trí của API
+## 8. Tomcat Classloaders and API Placement
 
-Tomcat sử dụng hệ thống classloader để tách lớp nền tảng, thư viện dùng chung và từng web application. Mô hình thường được mô tả qua các lớp:
+Tomcat uses a classloader hierarchy to separate platform classes, shared libraries, and individual web applications. The model is typically illustrated through layers:
 
 ```mermaid
 flowchart TB
@@ -226,57 +226,57 @@ flowchart TB
     WEB2 -. "uses API" .-> API
 ```
 
-Chi tiết classloader có thể khác theo cấu hình `catalina.properties` và phiên bản. Nhưng các nguyên tắc quan trọng là:
+Classloader details may vary by `catalina.properties` configuration and version. However, the core principles are:
 
-- `WEB-INF/classes` chứa class của ứng dụng.
-- `WEB-INF/lib` chứa thư viện runtime của ứng dụng.
-- Common classloader cung cấp các thư viện dùng chung và thành phần Tomcat theo cấu hình.
-- Mỗi web application có classloader riêng, giúp tách biệt class và tài nguyên giữa các ứng dụng.
-- Các API nền tảng và API mà Tomcat triển khai có quy tắc delegation đặc biệt để ứng dụng dùng đúng hợp đồng của container.
+- `WEB-INF/classes` holds application classes.
+- `WEB-INF/lib` holds application runtime libraries.
+- Common classloader provides shared libraries and Tomcat components per configuration.
+- Each web application has its own classloader, isolating classes and resources across applications.
+- Platform classes and APIs implemented by Tomcat follow special delegation rules so applications use the container's exact contract.
 
-Class có cùng tên đầy đủ nhưng được định nghĩa bởi hai classloader khác nhau có thể được JVM coi là hai kiểu khác nhau. Đây là lý do một object từ classloader A không thể luôn ép kiểu sang class cùng tên được nạp bởi classloader B.
+Classes with the same fully qualified name defined by two different classloaders can be treated by the JVM as two distinct types. This is why an object from classloader A cannot always be cast to a class of the same name loaded by classloader B.
 
-### Classloader leak khi redeploy
+### Classloader Leaks on Redeploy
 
-Nếu một thread do ứng dụng tạo ra vẫn giữ reference đến class của web application sau khi Context bị undeploy, classloader cũ có thể không được garbage collector thu hồi. Executor, ThreadLocal, JDBC driver registration, logging thread hoặc static cache có thể giữ reference ngoài ý muốn.
+If a thread created by the application retains a reference to a web application class after the Context is undeployed, the old classloader may fail to be reclaimed by the garbage collector. Executors, ThreadLocals, JDBC driver registrations, logging threads, or static caches can retain references unintentionally.
 
-Khi dùng thư viện hoặc tạo thread trong ứng dụng, cần dừng executor, xóa ThreadLocal, đóng tài nguyên và hủy listener đúng lúc Context dừng. Không đặt bản sao Servlet API trong WAR để cố sửa lỗi classloader; điều đó không giải quyết reference leak.
+When using libraries or spawning threads in the application, stop executors, clear ThreadLocals, close resources, and remove listeners properly when the Context stops. Do not put a copy of the Servlet API in the WAR trying to fix classloader errors; that does not resolve reference leaks.
 
-## 9. Những JAR không nên nằm trong WEB-INF/lib
+## 9. JARs That Should Not Be in WEB-INF/lib
 
-Với WAR triển khai trên Tomcat bên ngoài, cần kiểm tra và loại khỏi artifact các thư viện container mà runtime đã cung cấp.
+For a WAR deployed to external Tomcat, inspect and exclude container libraries already supplied by the runtime from the artifact.
 
-Những loại thường không nên đóng gói:
+Types that typically should not be packaged:
 
-- `servlet-api.jar` hoặc `jakarta.servlet-api-*.jar`.
-- `javax.servlet-api-*.jar` khi ứng dụng đích là Tomcat 10+.
-- Catalina, Coyote và các JAR nội bộ Tomcat.
-- JSP/EL API trùng với specification mà Tomcat đang cung cấp.
-- Các bản sao khác phiên bản của thư viện mà container quản lý và yêu cầu dùng chung.
+- `servlet-api.jar` or `jakarta.servlet-api-*.jar`.
+- `javax.servlet-api-*.jar` when targeting Tomcat 10+.
+- Catalina, Coyote, and internal Tomcat JARs.
+- JSP/EL APIs duplicating the specification supplied by Tomcat.
+- Different version copies of libraries managed and required to be shared by the container.
 
-Không phải mọi JAR có tên `tomcat` đều chắc chắn sai: dự án embedded Tomcat có mục tiêu đóng gói khác. Nhưng nếu artifact là WAR được triển khai lên Tomcat độc lập, việc đưa các implementation JAR của Tomcat vào `WEB-INF/lib` thường là dấu hiệu dependency bị cấu hình sai.
+Not every JAR containing `tomcat` in its name is necessarily wrong: embedded Tomcat projects have a different packaging goal. However, if the artifact is a WAR deployed to standalone Tomcat, finding Tomcat implementation JARs in `WEB-INF/lib` usually signals misconfigured dependencies.
 
-Các thư viện ứng dụng như JSON parser, validation library, HTTP client, ORM hoặc JDBC driver thường cần có trong WAR nếu không được cung cấp qua một shared classpath có quản lý. Đừng loại bỏ thư viện chỉ vì tên package của nó gần giống API container.
+Application libraries such as JSON parsers, validation libraries, HTTP clients, ORMs, or JDBC drivers normally belong in the WAR unless provided via a managed shared classpath. Do not exclude a library solely because its package name resembles a container API.
 
-## 10. Kiểm tra dependency tree trước khi đóng gói
+## 10. Inspecting the Dependency Tree Before Packaging
 
-Lỗi đóng gói trùng thường đến từ dependency bắc cầu, không phải dependency khai báo trực tiếp. Vì vậy cần xem cây dependency.
+Duplicate packaging errors often originate from transitive dependencies rather than directly declared ones. Therefore, inspect the dependency tree.
 
 ### Maven
 
-Liệt kê dependency liên quan Servlet:
+List Servlet-related dependencies:
 
 ```bash
 mvn dependency:tree -Dincludes=javax.servlet:*,jakarta.servlet:*
 ```
 
-Xem dependency nào kéo API vào:
+See which dependency pulls the API in:
 
 ```bash
 mvn dependency:tree -Dverbose
 ```
 
-Nếu một thư viện kéo API không cần thiết ở runtime, có thể loại trừ tại dependency đó:
+If a library pulls in an API unneeded at runtime, exclude it on that dependency:
 
 ```xml
 <dependency>
@@ -292,23 +292,23 @@ Nếu một thư viện kéo API không cần thiết ở runtime, có thể lo�
 </dependency>
 ```
 
-Chỉ thêm exclusion sau khi xác nhận thư viện đó không yêu cầu một API khác ở runtime. Nếu dependency là implementation cần thiết, phải chọn phiên bản tương thích hoặc thay thư viện.
+Add an exclusion only after verifying that the library does not require a different API at runtime. If the dependency is a required implementation, choose a compatible version or replace the library.
 
 ### Gradle
 
-Xem dependency runtime của WAR:
+Inspect WAR runtime dependencies:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Xem dependency compile:
+Inspect compile dependencies:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ```
 
-Tìm dependency kéo Servlet API:
+Trace which dependency pulls in the Servlet API:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -316,27 +316,27 @@ Tìm dependency kéo Servlet API:
   --configuration runtimeClasspath
 ```
 
-Mục tiêu là Servlet API có mặt trên compile classpath nhưng không xuất hiện trong runtime dependency set được đóng gói vào WAR. Với Gradle multi-project, kiểm tra đúng subproject tạo WAR.
+The objective is for the Servlet API to appear on the compile classpath without appearing in the runtime dependency set packaged into the WAR. In multi-project Gradle builds, inspect the specific subproject producing the WAR.
 
-## 11. Kiểm tra nội dung file WAR
+## 11. Inspecting WAR File Contents
 
-WAR là một ZIP archive. Có thể liệt kê nội dung bằng JDK `jar` hoặc công cụ ZIP.
+A WAR is a ZIP archive. You can list its contents with the JDK `jar` tool or a ZIP utility.
 
-Trên Linux:
+On Linux:
 
 ```bash
 jar tf build/libs/orders.war | grep -Ei \
   'WEB-INF/lib/.*(servlet-api|catalina|coyote|jasper)'
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 jar tf .\build\libs\orders.war |
     Select-String -Pattern 'WEB-INF/lib/.*(servlet-api|catalina|coyote|jasper)'
 ```
 
-Nếu lệnh trả về JAR Servlet API hoặc implementation Tomcat trong `WEB-INF/lib`, hãy xác định dependency nào đưa chúng vào và sửa build configuration. Một WAR hợp lệ thường chứa:
+If the command returns Servlet API or Tomcat implementation JARs in `WEB-INF/lib`, identify which dependency introduced them and fix the build configuration. A valid WAR typically contains:
 
 ```text
 orders.war
@@ -352,48 +352,48 @@ orders.war
 └── index.html
 ```
 
-Ví dụ trên không có Servlet API trong `WEB-INF/lib`. Tên và số lượng thư viện thực tế tùy ứng dụng.
+The example above contains no Servlet API in `WEB-INF/lib`. Actual library names and counts vary by application.
 
-Có thể tạo bước kiểm tra trong CI để fail build khi WAR chứa tên artifact không được phép. Tuy nhiên, nên kiểm tra nội dung và tọa độ dependency thay vì chỉ dựa trên tên file, vì một JAR có thể đổi tên mà vẫn chứa class API trùng.
+You can add a CI check to fail builds when a WAR contains disallowed artifact names. However, inspect contents and dependency coordinates rather than relying purely on filenames, since a JAR can be renamed while still carrying duplicate API classes.
 
-## 12. Các lỗi thường gặp khi API bị trùng hoặc sai namespace
+## 12. Common Errors When APIs Are Duplicated or Mismatched by Namespace
 
-| Lỗi / triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Error / Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `ClassNotFoundException: javax.servlet...` trên Tomcat 10+ | Ứng dụng hoặc thư viện vẫn tham chiếu namespace cũ | Chuyển ứng dụng và dependency sang Jakarta namespace hoặc dùng công cụ migration có kiểm soát |
-| `ClassNotFoundException: jakarta.servlet...` trên Tomcat 9 | Artifact được biên dịch cho Tomcat 10+ | Build lại cho Servlet 4.0/`javax.servlet` |
-| `NoSuchMethodError` | Compile API mới hơn API runtime hoặc thư viện không tương thích | So sánh compile classpath với API Tomcat cung cấp |
-| `NoClassDefFoundError` | Thiếu class ở runtime, dependency bị loại nhầm hoặc namespace không khớp | Kiểm tra WAR, dependency tree và stack trace đầy đủ |
-| `ClassCastException` giữa hai class cùng tên | Class được nạp bởi classloader khác nhau hoặc hai API namespace khác nhau | Xem classloader nguồn, loại JAR trùng và thống nhất API |
-| `LinkageError` / `AbstractMethodError` | Bất tương thích binary giữa interface/API và implementation | Đồng bộ phiên bản framework, API và container |
-| `Servlet class ... is not a Servlet` | Class không triển khai đúng Servlet API mà container nhận diện | Kiểm tra import namespace và dependency |
-| Deploy thất bại khi khởi tạo Filter/Listener | Class được compile với API không phù hợp hoặc thiếu dependency | Kiểm tra class signature, annotation và startup log |
+| `ClassNotFoundException: javax.servlet...` on Tomcat 10+ | Application or library still references old namespace | Migrate application and dependencies to Jakarta namespace or use a controlled migration tool |
+| `ClassNotFoundException: jakarta.servlet...` on Tomcat 9 | Artifact compiled for Tomcat 10+ | Rebuild for Servlet 4.0/`javax.servlet` |
+| `NoSuchMethodError` | Compiled against newer API than runtime API or incompatible library | Compare compile classpath with Tomcat-provided API |
+| `NoClassDefFoundError` | Missing class at runtime, mistakenly excluded dependency, or namespace mismatch | Inspect WAR, dependency tree, and full stack trace |
+| `ClassCastException` between two classes of the same name | Class loaded by different classloaders or different API namespaces | Check source classloader, remove duplicate JARs, and unify API |
+| `LinkageError` / `AbstractMethodError` | Binary incompatibility between interface/API and implementation | Align framework, API, and container versions |
+| `Servlet class ... is not a Servlet` | Class does not implement the Servlet API recognized by container | Check import namespace and dependencies |
+| Deploy fails initializing Filter/Listener | Class compiled against wrong API or missing dependency | Check class signatures, annotations, and startup logs |
 
-Không chỉ nhìn dòng exception đầu tiên. Đọc toàn bộ `Caused by`, xác định JAR chứa class và classloader đã nạp class đó. Log startup của Tomcat thường cho biết Context nào và component nào thất bại.
+Do not look only at the first exception line. Read the entire `Caused by` chain, identify the JAR containing the class, and check which classloader loaded it. Tomcat startup logs usually indicate which Context and component failed.
 
-## 13. Chuyển ứng dụng từ Tomcat 9 sang Tomcat 10+
+## 13. Migrating an Application from Tomcat 9 to Tomcat 10+
 
-Nâng cấp từ Tomcat 9 lên Tomcat 10+ là một thay đổi namespace. Kế hoạch migration nên bao gồm:
+Upgrading from Tomcat 9 to Tomcat 10+ is a namespace transition. A migration plan should include:
 
-1. Liệt kê import `javax.servlet` và API Java EE khác trong source.
-2. Xác định framework và thư viện bên thứ ba có bản hỗ trợ Jakarta namespace.
-3. Chuyển dependency Servlet API sang `jakarta.servlet-api` phù hợp với phiên bản Tomcat đích.
-4. Chuyển `web.xml`, tag library descriptor và cấu hình liên quan sang schema/namespace phù hợp.
-5. Kiểm tra `ServiceLoader` metadata, annotation, reflection string và tên class lưu trong cấu hình.
-6. Build WAR sạch, kiểm tra dependency tree và nội dung `WEB-INF/lib`.
-7. Deploy lên Tomcat mục tiêu trong môi trường staging và kiểm tra toàn bộ endpoint, Filter, Listener, JSP, session và upload.
-8. Kiểm tra log startup, runtime linkage error, classloader và hành vi thư viện tích hợp.
-9. Chỉ phát hành sau khi có phương án rollback về artifact và container tương thích trước đó.
+1. Inventory `javax.servlet` and other Java EE API imports in source code.
+2. Identify frameworks and third-party libraries that have releases supporting the Jakarta namespace.
+3. Switch the Servlet API dependency to the `jakarta.servlet-api` matching the target Tomcat version.
+4. Update `web.xml`, tag library descriptors, and related configs to the matching schema/namespace.
+5. Check `ServiceLoader` metadata, annotations, reflection strings, and class names stored in configuration.
+6. Build a clean WAR, inspect the dependency tree and `WEB-INF/lib` contents.
+7. Deploy to the target Tomcat in staging and test all endpoints, Filters, Listeners, JSPs, sessions, and uploads.
+8. Inspect startup logs, runtime linkage errors, classloaders, and integrated library behavior.
+9. Release only after having a rollback plan to the prior compatible artifact and container.
 
-Apache Tomcat Migration Tool for Jakarta EE có thể hỗ trợ chuyển đổi một số artifact từ Java EE namespace sang Jakarta EE namespace. Công cụ không thay thế việc nâng cấp framework và dependency không tương thích, cũng không bảo đảm mọi cấu hình reflection hoặc tích hợp riêng đều được chuyển đổi đúng. Hãy dùng nó trong pipeline migration có kiểm tra diff và test.
+The Apache Tomcat Migration Tool for Jakarta EE can help convert certain artifacts from the Java EE namespace to the Jakarta EE namespace. The tool does not replace upgrading incompatible frameworks and dependencies, nor does it guarantee that every reflection config or custom integration converts cleanly. Use it in a migration pipeline with diff inspection and testing.
 
-Không dùng một WAR đã chuyển đổi namespace để chạy ngược lại Tomcat 9. Hai artifact có thể cần được build và phát hành riêng.
+Do not run a namespace-converted WAR backward on Tomcat 9. Two separate artifacts may need to be built and released.
 
-## 14. WAR bên ngoài và ứng dụng Embedded Tomcat là hai mô hình khác nhau
+## 14. External WARs and Embedded Tomcat Applications Are Two Different Models
 
-Quy tắc `provided` áp dụng cho WAR được triển khai lên một Tomcat container đã cài đặt. Trong mô hình embedded, ứng dụng tự khởi tạo Tomcat trong tiến trình Java và cần các dependency runtime của embedded container.
+The `provided` rule applies to a WAR deployed onto an installed Tomcat container. In the embedded model, the application starts Tomcat itself inside the Java process and requires the embedded container's runtime dependencies.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 Tomcat tomcat = new Tomcat();
@@ -403,24 +403,24 @@ tomcat.start();
 tomcat.getServer().await();
 ```
 
-Đây là cách dùng Tomcat embedded ở cấp API, không phải cấu hình WAR thông thường. Với embedded, dependency Tomcat core/implementation có thể cần trên runtime classpath của ứng dụng launcher. Không nên sao chép nguyên quy tắc đóng gói WAR sang mô hình embedded, cũng không nên đưa toàn bộ embedded Tomcat JAR vào một WAR để triển khai lên Tomcat độc lập.
+This is API-level embedded Tomcat usage, not a normal WAR configuration. With embedded, Tomcat core/implementation dependencies may be needed on the launcher application's runtime classpath. Do not copy WAR packaging rules directly to the embedded model, nor place embedded Tomcat JARs into a WAR intended for deployment onto standalone Tomcat.
 
-Trước khi chọn scope, hãy trả lời: artifact cuối cùng là WAR chạy trên container bên ngoài, hay executable JAR/ứng dụng tự khởi tạo Tomcat? Hai mô hình có trách nhiệm cung cấp API và implementation khác nhau.
+Before selecting scopes, answer: is the final artifact a WAR running on an external container, or an executable JAR/application bootstrapping Tomcat itself? The two models differ in who supplies APIs and implementations.
 
-## 15. Checklist dependency trước khi phát hành WAR
+## 15. Dependency Checklist Before Releasing a WAR
 
-- [ ] Xác định Tomcat target và Servlet specification mà phiên bản đó triển khai.
-- [ ] Chọn đúng namespace `javax.servlet` hoặc `jakarta.servlet`.
-- [ ] Khai báo Servlet API là `provided` trong Maven hoặc `compileOnly` trong Gradle.
-- [ ] Kiểm tra dependency bắc cầu để không kéo API vào runtime WAR.
-- [ ] Không đóng gói Catalina/Coyote và implementation JAR của Tomcat trong WAR bên ngoài.
-- [ ] Kiểm tra JSP, EL, WebSocket API nếu ứng dụng sử dụng.
-- [ ] Đóng gói các thư viện ứng dụng thực sự cần tại runtime.
-- [ ] Kiểm tra `WEB-INF/lib` sau khi build.
-- [ ] Đảm bảo framework và thư viện hỗ trợ namespace của container đích.
-- [ ] Kiểm tra descriptor XML, annotation, reflection và ServiceLoader metadata.
-- [ ] Deploy thử trên đúng phiên bản Tomcat production target.
-- [ ] Theo dõi ClassNotFoundException, NoSuchMethodError, ClassCastException và LinkageError.
-- [ ] Lưu artifact theo phiên bản container mục tiêu và có phương án rollback.
+- [ ] Identify the target Tomcat version and the Servlet specification it implements.
+- [ ] Choose the right namespace: `javax.servlet` or `jakarta.servlet`.
+- [ ] Declare the Servlet API as `provided` in Maven or `compileOnly` in Gradle.
+- [ ] Check transitive dependencies so APIs are not pulled into WAR runtime.
+- [ ] Do not package Catalina/Coyote and Tomcat implementation JARs in an external WAR.
+- [ ] Check JSP, EL, and WebSocket APIs if used by the application.
+- [ ] Package the application libraries actually needed at runtime.
+- [ ] Inspect `WEB-INF/lib` after building.
+- [ ] Ensure frameworks and libraries support the target container's namespace.
+- [ ] Check XML descriptors, annotations, reflection, and ServiceLoader metadata.
+- [ ] Test deploy on the exact production target Tomcat version.
+- [ ] Monitor for ClassNotFoundException, NoSuchMethodError, ClassCastException, and LinkageError.
+- [ ] Store artifacts by target container version and maintain a rollback plan.
 
-Servlet API là hợp đồng do Tomcat cung cấp cho WAR. Ứng dụng cần API trên compile classpath để biên dịch, nhưng WAR triển khai trên container bên ngoài không nên mang một bản sao API hoặc implementation của container. Chọn đúng namespace, đúng specification và đúng dependency scope giúp artifact có ranh giới rõ ràng, giảm lỗi classloader và làm cho việc nâng cấp Tomcat có thể kiểm soát.
+The Servlet API is the contract Tomcat provides to a WAR. Applications need the API on the compile classpath to build, but a WAR deployed to an external container should not carry a copy of the container's API or implementation. Choosing the right namespace, specification, and dependency scopes gives artifacts clear boundaries, reduces classloader errors, and keeps Tomcat upgrades controllable.

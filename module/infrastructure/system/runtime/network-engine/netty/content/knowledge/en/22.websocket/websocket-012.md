@@ -1,21 +1,21 @@
-# Quản lý tham chiếu của WebSocketFrame trong Netty
+# Reference Counting Management for WebSocketFrame in Netty
 
-## 1. Vì sao WebSocketFrame cần quản lý tham chiếu?
+## 1. Why Does WebSocketFrame Require Reference Counting Management?
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, chúng ta xây dựng client/server bất đồng bộ với Netty, kết hợp `EventLoop`, `Channel`, `ChannelPipeline`, codec và các transport TCP/UDP. Khi chuyển sang WebSocket, dữ liệu không còn được xử lý trực tiếp dưới dạng chuỗi byte tùy ý: Netty giải mã các frame theo giao thức và chuyển các đối tượng như `TextWebSocketFrame`, `BinaryWebSocketFrame`, `PingWebSocketFrame`, `PongWebSocketFrame` vào pipeline.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, we build asynchronous clients/servers with Netty, combining `EventLoop`, `Channel`, `ChannelPipeline`, codecs, and TCP/UDP transports. When switching to WebSocket, data is no longer handled directly as raw byte streams: Netty decodes frames per protocol and passes objects like `TextWebSocketFrame`, `BinaryWebSocketFrame`, `PingWebSocketFrame`, and `PongWebSocketFrame` down the pipeline.
 
-Điểm dễ bỏ sót: **`WebSocketFrame` là đối tượng có quản lý số lượng tham chiếu (reference counting)** vì nó chứa một `ByteBuf`. Chỉ cần lưu một frame để xử lý sau, chuyển tiếp nó sai cách hoặc phát cùng frame tới nhiều client là có thể gặp hai nhóm lỗi:
+An easily overlooked detail: **`WebSocketFrame` is a reference-counted object** because it wraps a `ByteBuf`. Saving a frame for later processing, forwarding it incorrectly, or broadcasting the same frame to multiple clients can trigger two categories of bugs:
 
-- **Rò rỉ bộ nhớ (memory leak):** không giải phóng tham chiếu còn sở hữu, đặc biệt nguy hiểm với pooled/direct memory khi hệ thống duy trì hàng chục nghìn WebSocket channel.
-- **Sử dụng bộ nhớ đã giải phóng:** `IllegalReferenceCountException` hoặc đọc dữ liệu không còn hợp lệ do một thành phần `release()` frame trong khi thành phần khác vẫn dùng nó.
+- **Memory leaks:** failing to release an owned reference, which is especially dangerous with pooled/direct memory when a server holds tens of thousands of WebSocket channels.
+- **Use-after-free:** `IllegalReferenceCountException` or reading corrupted data because one component called `release()` on the frame while another still uses it.
 
-Ví dụ, một server chat nhận `TextWebSocketFrame` từ client A và muốn phát tới B, C. Nếu handler nhận frame rồi tự giải phóng nó, trong khi vẫn chuyển cùng frame cho hai lần ghi outbound, một client có thể nhận lỗi hoặc dữ liệu không hợp lệ. Ngược lại, nếu mỗi lần chuyển tiếp đều `retain()` nhưng không ai `release()` đúng số lần, bộ nhớ có thể tăng đều qua mỗi tin nhắn.
+For instance, a chat server receives a `TextWebSocketFrame` from client A and wants to broadcast it to B and C. If the handler receives the frame and releases it while also passing the exact same frame to two outbound writes, one client may hit an error or corrupt data. Conversely, if every forward calls `retain()` without matching `release()` calls, memory climbs steadily with every message.
 
-**Mục tiêu:** nhận diện ai sở hữu một reference tại mỗi ranh giới xử lý, phân biệt `retain`/`release` với `copy`/`duplicate`, sử dụng đúng cơ chế tự giải phóng của handler, và kiểm chứng vòng đời frame bằng `EmbeddedChannel`.
+**Objective:** identify who owns a reference at every processing boundary, distinguish `retain`/`release` from `copy`/`duplicate`, use handler auto-release properly, and verify frame lifecycles with `EmbeddedChannel`.
 
-## 2. Mô hình đối tượng: WebSocketFrame, ByteBuf và refCnt
+## 2. Object Model: WebSocketFrame, ByteBuf, and refCnt
 
-Trong Netty 4.1, các frame WebSocket kế thừa `WebSocketFrame`; lớp này dựa trên `DefaultByteBufHolder` và triển khai hành vi `ReferenceCounted` thông qua bộ đệm nội dung.
+In Netty 4.1, WebSocket frames extend `WebSocketFrame`; this class builds on `DefaultByteBufHolder` and implements `ReferenceCounted` via its content buffer.
 
 ```text
 WebSocketFrame (ByteBufHolder / ReferenceCounted)
@@ -26,77 +26,77 @@ WebSocketFrame (ByteBufHolder / ReferenceCounted)
  ├─ PongWebSocketFrame
  └─ CloseWebSocketFrame
           │
-          └── content() → ByteBuf (có refCnt)
+          └── content() → ByteBuf (has refCnt)
 ```
 
-Các phương thức quan trọng:
+Key methods:
 
-| API | Tác dụng | Khi dùng |
+| API | Effect | When to use |
 | --- | --- | --- |
-| `frame.content()` | Lấy `ByteBuf` chứa payload của frame | Đọc/ghi payload trong khi reference vẫn hợp lệ |
-| `frame.refCnt()` | Quan sát số tham chiếu của bộ đệm | Gỡ lỗi và kiểm thử vòng đời |
-| `frame.retain()` | Tăng reference count thêm một; không sao chép dữ liệu | Cần giữ quyền truy cập sau thời điểm bên hiện tại sẽ `release` |
-| `frame.release()` | Giảm reference count một; có thể giải phóng vùng nhớ khi về 0 | Khi hoàn tất quyền sở hữu tương ứng |
-| `frame.copy()` | Tạo frame với dữ liệu payload được sao chép độc lập | Cần một bản dữ liệu riêng không phụ thuộc nguồn |
-| `frame.duplicate()` | Tạo một view/frame khác dùng chung nội dung, **không tăng refCnt** | Chỉ an toàn khi bảo đảm vòng đời nguồn còn hiệu lực |
-| `frame.retainedDuplicate()` | Tạo view/frame khác dùng chung dữ liệu **và tăng refCnt** | Gửi đến nhiều nơi mà không cần copy payload |
-| `frame.touch(hint)` | Gắn gợi ý truy vết truy cập bộ nhớ nếu leak detector hỗ trợ | Điều tra leak trong môi trường kiểm thử |
+| `frame.content()` | Returns the `ByteBuf` holding the frame payload | Reading/writing payload while the reference is still valid |
+| `frame.refCnt()` | Inspects the buffer's reference count | Debugging and lifecycle testing |
+| `frame.retain()` | Increments reference count by one; does not copy data | Need to keep access past when the current owner will `release` |
+| `frame.release()` | Decrements reference count by one; may free memory at 0 | When done with the corresponding ownership |
+| `frame.copy()` | Creates a frame with an independently copied payload | Need an isolated copy detached from the source |
+| `frame.duplicate()` | Creates another view/frame sharing content, **does not increment refCnt** | Safe only when the source lifetime is guaranteed to remain valid |
+| `frame.retainedDuplicate()` | Creates another view/frame sharing data **and increments refCnt** | Sending to multiple destinations without copying payloads |
+| `frame.touch(hint)` | Records a memory-access trace hint if leak detector supports it | Investigating leaks in test environments |
 
-**Cần phân biệt đối tượng Java và vùng nhớ payload:** hai đối tượng frame khác nhau có thể cùng trỏ tới bộ nhớ nền; hai view chia sẻ reference count của vùng nhớ đó. `duplicate()` có thể trả ra đối tượng Java mới nhưng không cấp thêm quyền sở hữu bộ nhớ.
+**Distinguish the Java object from the payload memory:** two different frame objects can point to the same underlying memory; two views share that memory's reference count. `duplicate()` returns a new Java wrapper yet grants no extra memory ownership.
 
-Với bộ đệm thông thường, vòng đời có thể hình dung:
+For a normal buffer, the lifecycle looks like:
 
 ```mermaid
 flowchart LR
-    A["Tạo WebSocketFrame<br/>refCnt = 1"] --> B["retain()<br/>refCnt = 2"]
-    B --> C["release() quyền A<br/>refCnt = 1"]
-    C --> D["release() quyền B<br/>refCnt = 0"]
-    D --> E["Bộ đệm không còn sử dụng được"]
+    A["Create WebSocketFrame<br/>refCnt = 1"] --> B["retain()<br/>refCnt = 2"]
+    B --> C["release() owner A<br/>refCnt = 1"]
+    C --> D["release() owner B<br/>refCnt = 0"]
+    D --> E["Buffer no longer usable"]
 ```
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 
 TextWebSocketFrame frame = new TextWebSocketFrame("xin chào");
 
-System.out.println(frame.refCnt()); // Thông thường là 1.
+System.out.println(frame.refCnt()); // Normally 1.
 frame.retain();
 System.out.println(frame.refCnt()); // 2
 
-frame.release(); // 1: vẫn còn một quyền sở hữu hợp lệ.
+frame.release(); // 1: one valid ownership still remains.
 System.out.println(frame.refCnt()); // 1
 
-frame.release(); // 0: không còn quyền truy cập payload.
+frame.release(); // 0: no further permission to access payload.
 System.out.println(frame.refCnt()); // 0
 
-// frame.text(); // SAI: có thể ném IllegalReferenceCountException.
+// frame.text(); // WRONG: may throw IllegalReferenceCountException.
 ```
 
-`release()` trả về `true` khi lần gọi đó thực sự khiến reference count về 0; trả về `false` nếu vẫn còn reference khác. **Không gọi `release()` lần thứ hai chỉ vì lần thứ nhất trả về `false`**. Phải dựa vào số quyền sở hữu mà mã của mình nhận được. Một số buffer đặc biệt có hành vi quản lý khác (chẳng hạn buffer rỗng không giải phóng được); do đó đừng suy luận ownership chỉ từ việc quan sát `refCnt()`.
+`release()` returns `true` when that call brings the reference count to 0; it returns `false` if other references remain. **Never call `release()` a second time just because the first call returned `false`**. Track ownership strictly by the number of references your code holds. Certain special buffers have different management behavior (e.g., empty buffers that are unreleasable); therefore do not deduce ownership solely by inspecting `refCnt()`.
 
-## 3. Quy tắc ownership tại các ranh giới pipeline
+## 3. Ownership Rules at Pipeline Boundaries
 
-`ChannelPipeline` chuyển message qua nhiều handler. Netty không thể tự biết một handler có lưu message để dùng sau hay không; mã xử lý phải tuân theo một quy tắc nhất quán: **mỗi reference được nhận phải được chuyển giao hoặc giải phóng đúng một lần**.
+`ChannelPipeline` passes messages through multiple handlers. Netty cannot automatically know whether a handler stored a message for later use; handler code must obey one consistent rule: **every received reference must be handed off or released exactly once**.
 
-| Tình huống | Bên đang sở hữu | Hành động đúng |
+| Situation | Current owner | Correct action |
 | --- | --- | --- |
-| Handler inbound nhận frame và xử lý xong tại chỗ | Handler đang nhận, tùy cơ chế quản lý của lớp cha | `release` khi tự quản lý; để auto-release làm việc nếu dùng `SimpleChannelInboundHandler` mặc định |
-| Handler inbound chuyển tiếp nguyên message cho handler sau | Chuyển quyền xuống pipeline | Gọi `ctx.fireChannelRead(msg)`; không tự `release` nếu đã chuyển giao và đang tự quản lý |
-| Handler auto-release muốn chuyển tiếp frame mình nhận | Handler tự giải phóng sau callback | Gọi `ctx.fireChannelRead(frame.retain())` để trao một reference hợp lệ cho handler sau |
-| Muốn dùng frame sau khi callback auto-release kết thúc | Cần quyền sở hữu mới | `retain()` trước khi callback trả về và `release()` khi công việc sau hoàn tất; hoặc copy nội dung cần dùng |
-| Tạo frame mới để ghi outbound | Mã tạo frame giữ quyền sở hữu trước khi gọi write | Gọi `writeAndFlush(frame)` để chuyển quyền cho Netty; không `release` lại chỉ vì ghi chưa hoàn tất |
-| Có frame tạo ra nhưng quyết định không gửi | Mã tạo frame vẫn sở hữu | `release()` trong nhánh bỏ qua |
-| Phát cùng payload đến nhiều channel | Mỗi lần ghi cần một reference riêng | Dùng `retainedDuplicate()` hoặc `copy()` cho từng lần ghi; giải phóng reference gốc |
+| Inbound handler receives frame and finishes synchronously | Receiving handler, per superclass policy | `release` when managing manually; let auto-release run with default `SimpleChannelInboundHandler` |
+| Inbound handler forwards message unchanged downstream | Transfers ownership down pipeline | Call `ctx.fireChannelRead(msg)`; do not `release` when managing manually after handoff |
+| Auto-releasing handler wants to forward the received frame | Handler auto-releases after callback | Call `ctx.fireChannelRead(frame.retain())` to hand a valid reference downstream |
+| Need to use frame after auto-release callback returns | Requires new ownership | `retain()` before returning and `release()` when background work ends; or copy needed data |
+| Created new frame to write outbound | Creating code owns frame until write | Call `writeAndFlush(frame)` to transfer ownership to Netty; do not `release` again just because write hasn't finished |
+| Created frame but decided not to send | Creating code still owns it | `release()` on the skip branch |
+| Broadcasting same payload to many channels | Each write needs its own reference | Use `retainedDuplicate()` or `copy()` per write; release the original template reference |
 
-**Điểm mấu chốt:** `writeAndFlush` trả về `ChannelFuture`, nhưng mã gọi không giữ thêm quyền `release` đối với đối tượng đã giao cho pipeline. Kể cả khi future thất bại, không tự giải phóng lần nữa vì Netty thường xử lý giải phóng message trong đường ghi thất bại. Việc gọi `release` sau write rất dễ tạo double-release.
+**Key point:** `writeAndFlush` returns a `ChannelFuture`, yet callers retain no `release` duty for the object handed to the pipeline. Even when the future fails, do not release again because Netty releases the message along the failed write path. Calling `release` after writing easily creates a double-release.
 
-## 4. SimpleChannelInboundHandler: dễ dùng nhưng có auto-release
+## 4. SimpleChannelInboundHandler: Convenient, Yet Auto-Releasing
 
-`SimpleChannelInboundHandler<I>` mặc định được cấu hình `autoRelease = true`. Sau khi xử lý frame **khớp kiểu I** trong `channelRead0`, lớp cha tự gọi `ReferenceCountUtil.release(msg)`. Message không khớp kiểu `I` được chuyển tiếp qua pipeline theo cơ chế của lớp cha.
+`SimpleChannelInboundHandler<I>` defaults to `autoRelease = true`. After processing a frame **matching type `I`** in `channelRead0`, the superclass calls `ReferenceCountUtil.release(msg)`. Messages not matching type `I` are forwarded down the pipeline by the superclass.
 
-### 4.1. Chỉ đọc và phản hồi bằng frame mới
+### 4.1. Reading Only and Replying with a New Frame
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -111,22 +111,22 @@ public final class EchoTextHandler
             ChannelHandlerContext ctx,
             TextWebSocketFrame inbound) {
 
-        // text() được gọi khi inbound vẫn hợp lệ.
+        // text() is called while inbound is still valid.
         String text = inbound.text();
 
-        // Frame phản hồi có ByteBuf riêng; quyền sở hữu được chuyển cho write.
+        // Reply frame owns its own ByteBuf; ownership moves to write.
         ctx.writeAndFlush(new TextWebSocketFrame("Echo: " + text));
 
-        // KHÔNG gọi inbound.release(): lớp cha sẽ auto-release.
+        // DO NOT call inbound.release(): superclass will auto-release.
     }
 }
 ```
 
-Khi `channelRead0` kết thúc, nếu không có ai tăng reference count, `inbound.refCnt()` thường về 0. Bản `String` tạo bằng `inbound.text()` độc lập với vùng nhớ của frame; có thể dùng nó sau callback. Không lưu `inbound.content()` hoặc bản view của buffer cho tác vụ khác nếu không có chiến lược sở hữu rõ ràng.
+Once `channelRead0` finishes, if nothing incremented the reference count, `inbound.refCnt()` normally drops to 0. The `String` produced by `inbound.text()` is independent of the frame's memory and can safely outlive the callback. Do not retain `inbound.content()` or buffer views for other tasks without an explicit ownership strategy.
 
-### 4.2. Chuyển tiếp một frame đã khớp kiểu
+### 4.2. Forwarding a Type-Matched Frame
 
-Trong handler dưới đây, ta chỉ xử lý frame văn bản bắt đầu bằng `/local`; các frame văn bản còn lại được gửi tiếp cho handler kế tiếp:
+In the handler below, we handle text frames starting with `/local` locally and forward all remaining text frames to the next handler:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -141,31 +141,31 @@ public final class CommandGate
             ChannelHandlerContext ctx, TextWebSocketFrame frame) {
 
         if (frame.text().startsWith("/local")) {
-            ctx.writeAndFlush(new TextWebSocketFrame("Đã xử lý tại chỗ"));
-            return; // Lớp cha giải phóng frame gốc.
+            ctx.writeAndFlush(new TextWebSocketFrame("Handled locally"));
+            return; // Superclass releases original frame.
         }
 
-        // Thêm một reference trước khi lớp cha auto-release.
+        // Add one reference before superclass auto-releases.
         ctx.fireChannelRead(frame.retain());
     }
 }
 ```
 
-Diễn biến với frame ban đầu có `refCnt=1`: `retain()` đưa count lên 2, handler sau nhận một reference, rồi `SimpleChannelInboundHandler` tự giảm count về 1. Handler nhận tiếp chịu trách nhiệm tiêu thụ/chuyển giao reference còn lại.
+Step-by-step with an initial frame having `refCnt=1`: `retain()` raises the count to 2, the downstream handler receives one reference, and `SimpleChannelInboundHandler` decrements the count back to 1. The next handler is responsible for consuming or forwarding the remaining reference.
 
-**Lỗi thường gặp:**
+**Common mistake:**
 
 ```java
-// SAI khi viết bên trong SimpleChannelInboundHandler.channelRead0:
+// WRONG inside SimpleChannelInboundHandler.channelRead0:
 ctx.fireChannelRead(frame);
-// Sau đó lớp cha vẫn auto-release -> handler sau có thể gặp refCnt = 0.
+// Afterward superclass still auto-releases -> downstream may see refCnt = 0.
 ```
 
-Cũng **không** nên gọi `release()` trong `channelRead0` rồi trả về để lớp cha tự release lần nữa. Nếu thật sự muốn tự quản lý toàn bộ vòng đời, có thể dùng constructor `super(false)` và xây dựng trách nhiệm giải phóng rõ ràng, nhưng phần lớn handler nghiệp vụ nên giữ mặc định để giảm rủi ro.
+Likewise, **never** call `release()` inside `channelRead0` and then return to let the superclass release again. If you genuinely want to manage the entire lifecycle manually, pass `super(false)` and enforce explicit release rules, though most business handlers should keep the default to minimize risk.
 
-## 5. ChannelInboundHandlerAdapter: tự quyết định chuyển giao hoặc release
+## 5. ChannelInboundHandlerAdapter: Manual Forwarding or Release
 
-`ChannelInboundHandlerAdapter` **không tự giải phóng** inbound message. Nó phù hợp khi handler xử lý nhiều kiểu message nhưng đòi hỏi kỷ luật ownership cao hơn:
+`ChannelInboundHandlerAdapter` **does not auto-release** inbound messages. It fits handlers processing multiple message types, though it demands stricter ownership discipline:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -179,41 +179,41 @@ public final class ManualOwnershipHandler extends ChannelInboundHandlerAdapter {
         if (msg instanceof TextWebSocketFrame) {
             TextWebSocketFrame textFrame = (TextWebSocketFrame) msg;
             try {
-                // Tiêu thụ frame tại đây, không chuyển tiếp msg gốc.
+                // Consume frame here; do not forward original msg.
                 String text = textFrame.text();
                 ctx.writeAndFlush(new TextWebSocketFrame("OK: " + text));
             } finally {
-                // Bắt buộc giải phóng dù xử lý phía trên có ném exception.
+                // Must release even if processing above throws an exception.
                 textFrame.release();
             }
         } else {
-            // Chuyển quyền sở hữu message không xử lý cho handler sau.
+            // Transfer ownership of unhandled message to downstream handler.
             ctx.fireChannelRead(msg);
-            // KHÔNG release msg sau khi đã forward.
+            // DO NOT release msg after forwarding.
         }
     }
 }
 ```
 
-Mẫu này phân biệt hai nhánh rõ ràng: **tiêu thụ thì release; chuyển tiếp thì nhường quyền sở hữu**. Không được vừa `ctx.fireChannelRead(msg)` vừa `release(msg)` trong cùng nhánh khi không có `retain` riêng.
+This pattern separates two clear paths: **if consumed, release; if forwarded, yield ownership**. Never both call `ctx.fireChannelRead(msg)` and `release(msg)` in the same branch without a separate `retain`.
 
-Nếu có handler outbound tự tùy biến encoding, cùng nguyên tắc áp dụng với `MessageToMessageEncoder` hoặc `MessageToByteEncoder`: cần hiểu hành vi tự giải phóng đầu vào do lớp codec cung cấp trước khi giữ lại hay chuyển tiếp message. Tránh giả định tất cả handler trong pipeline có cùng chính sách auto-release.
+For custom outbound encoding handlers (`MessageToMessageEncoder` or `MessageToByteEncoder`), the same discipline applies: understand the input auto-release behavior provided by the codec base class before retaining or forwarding messages. Never assume all handlers in a pipeline share identical auto-release rules.
 
-## 6. Giữ frame để xử lý bất đồng bộ
+## 6. Retaining Frames for Asynchronous Processing
 
-Netty xử lý nhiều kết nối trên các `EventLoop`. Một callback hoàn tất rất nhanh nhưng có thể tạo công việc chạy sau: đưa vào hàng đợi, đợi timer hoặc chuyển sang thread pool. Nếu callback thuộc `SimpleChannelInboundHandler` thì frame sẽ bị tự giải phóng ngay sau khi callback trả về.
+Netty drives many connections on `EventLoop`s. A callback returns very quickly yet may schedule work to run later: queueing, timers, or thread pools. Inside `SimpleChannelInboundHandler`, the frame is auto-released right as the callback returns.
 
-### 6.1. Cách ưu tiên: trích dữ liệu thành đối tượng độc lập
+### 6.1. Preferred Approach: Extract Data into an Independent Object
 
 ```java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, TextWebSocketFrame frame) {
 
-    String command = frame.text(); // Sao chép thành String.
+    String command = frame.text(); // Copy into a String.
 
     workerPool.execute(() -> {
-        // Xử lý nghiệp vụ trên worker thread, không giữ ByteBuf gốc.
+        // Run business logic on worker thread without holding original ByteBuf.
         String result = handleCommand(command);
 
         ctx.executor().execute(() -> {
@@ -223,15 +223,15 @@ protected void channelRead0(
         });
     });
 
-    // Frame inbound được auto-release bình thường.
+    // Inbound frame auto-releases normally.
 }
 ```
 
-Đoạn trên minh họa `workerPool` và `handleCommand` là thành phần ứng dụng có sẵn. Trong triển khai thật, phải xử lý lỗi của worker, trường hợp executor từ chối task và việc channel đóng giữa các bước. Ưu điểm quan trọng là công việc nền không còn giữ tham chiếu vào buffer inbound.
+This illustrates `workerPool` and `handleCommand` as existing application components. Real implementations must handle worker errors, executor task rejection, and channel closure between steps. The key benefit is that background work retains no reference to the inbound buffer.
 
-Với payload nhị phân lớn, copy có thể tốn bộ nhớ. Nếu cần giữ nguyên `ByteBuf` cho xử lý bất đồng bộ, hãy tăng reference count trước khi trả về:
+For large binary payloads, copying can be expensive. If you must keep the `ByteBuf` itself for asynchronous processing, increment its reference count before returning:
 
-### 6.2. Retain trước khi lên lịch, release trong finally
+### 6.2. Retain Before Scheduling, Release in finally
 
 ```java
 import java.util.concurrent.RejectedExecutionException;
@@ -240,37 +240,37 @@ import java.util.concurrent.RejectedExecutionException;
 protected void channelRead0(
         ChannelHandlerContext ctx, TextWebSocketFrame frame) {
 
-    frame.retain(); // Giữ thêm 1 reference cho tác vụ chạy sau.
+    frame.retain(); // Keep 1 extra reference for the deferred task.
     try {
         ctx.executor().execute(() -> {
             try {
-                // Chạy trên EventLoop; chỉ thực hiện thao tác ngắn, không blocking.
+                // Runs on EventLoop; do only brief, non-blocking work.
                 String text = frame.text();
                 if (ctx.channel().isActive()) {
-                    ctx.writeAndFlush(new TextWebSocketFrame("Đã nhận: " + text));
+                    ctx.writeAndFlush(new TextWebSocketFrame("Received: " + text));
                 }
             } finally {
-                frame.release(); // Trả lại reference của tác vụ.
+                frame.release(); // Return the task's reference.
             }
         });
     } catch (RejectedExecutionException rejected) {
-        frame.release(); // Task không được nhận, không ai giải phóng hộ.
+        frame.release(); // Task was rejected; nobody else will release it.
         throw rejected;
     }
 
-    // Sau khi return, SimpleChannelInboundHandler auto-release reference ban đầu.
+    // Upon return, SimpleChannelInboundHandler auto-releases the initial reference.
 }
 ```
 
-Ở ví dụ này, `execute()` chỉ xếp công việc ngắn lên `EventLoop`; **không dùng nó để chạy tác vụ chặn I/O, sleep hoặc tính toán nặng**. Khi chuyển sang thread pool khác, cần bảo đảm callback và mã cleanup tuân theo mô hình đa luồng, và mọi nhánh hủy task đều hoàn trả reference đã giữ. Nếu timer có thể bị hủy trước khi task chạy, chỉ `release` trong callback là chưa đủ; nhánh hủy cũng cần một cơ chế cleanup chính xác và duy nhất.
+In this example, `execute()` only schedules short work onto the `EventLoop`; **never use it for blocking I/O, sleeping, or heavy computation**. When offloading to another thread pool, ensure callbacks and cleanup follow thread-safety rules, and every task-cancellation path returns the held reference. If a timer can be cancelled before the task runs, releasing inside the callback alone is not enough; the cancellation branch also needs an exact, single-execution cleanup path.
 
-Một cách khác là tạo `frame.copy()` rồi cho bên nhận quản lý độc lập, phù hợp khi yêu cầu dữ liệu bất biến hoặc vòng đời nhiệm vụ rất dài. Cần cân nhắc chi phí sao chép với rủi ro giữ một pooled buffer lớn chỉ vì một vùng dữ liệu nhỏ vẫn còn tham chiếu.
+Another option is creating `frame.copy()` and giving the recipient independent ownership, suitable when immutability or very long task lifetimes are needed. Weigh copy cost against the risk of pinning a large pooled buffer merely because a small slice remains referenced.
 
-## 7. Phát một thông điệp tới nhiều WebSocket channel
+## 7. Broadcasting a Message to Multiple WebSocket Channels
 
-Broadcast là bài toán ownership phổ biến. **Không gửi lặp lại cùng một đối tượng `WebSocketFrame` vào nhiều lần `writeAndFlush`**: mỗi lần ghi có thể tiêu thụ reference, thay đổi trạng thái đọc của encoder và hoàn tất ở thời điểm khác nhau.
+Broadcasting is a classic ownership pitfall. **Do not pass the same `WebSocketFrame` instance repeatedly into multiple `writeAndFlush` calls**: each write may consume the reference, mutate encoder read indices, and complete at different times.
 
-Giải pháp là tạo một template frame rồi cấp cho từng lần ghi một bản sao tham chiếu riêng:
+The solution is creating a template frame and giving each write its own reference-counted view:
 
 ```java
 import io.netty.channel.Channel;
@@ -291,37 +291,37 @@ public final class Broadcaster {
                     continue;
                 }
 
-                // Mỗi channel nhận một frame/view riêng và một reference riêng.
+                // Each channel gets its own frame/view and its own reference.
                 WebSocketFrame outbound = template.retainedDuplicate();
                 recipient.writeAndFlush(outbound);
-                // Quyền sở hữu outbound đã trao cho pipeline ghi.
+                // Ownership of outbound has moved to the write pipeline.
             }
         } finally {
-            template.release(); // Trả reference của template.
+            template.release(); // Release the template's own reference.
         }
     }
 }
 ```
 
-Ví dụ trên giả định danh sách chỉ chứa các channel đã nâng cấp WebSocket và payload không bị chỉnh sửa sau khi broadcast bắt đầu. Mỗi `retainedDuplicate()` có chỉ số reader/writer riêng, nhưng **vẫn chia sẻ nội dung byte với template**; chỉ dùng khi coi payload là chỉ đọc. Nếu cần sửa payload riêng cho từng client, thay `retainedDuplicate()` bằng `copy()` hoặc tạo `TextWebSocketFrame` mới từ dữ liệu riêng.
+This assumes the list contains only WebSocket-upgraded channels and the payload is never mutated after broadcast begins. Each `retainedDuplicate()` maintains independent reader/writer indices while **sharing the underlying byte storage with the template**; use this only when treating payloads as read-only. If payloads must be customized per client, use `copy()` or construct a fresh `TextWebSocketFrame` from independent data.
 
-Khi các channel dùng các `EventLoop` khác nhau, kết quả ghi đến từng client có thể hoàn tất không theo thứ tự. Kỹ thuật chia sẻ vùng nhớ với reference count hỗ trợ nhiều write bất đồng bộ nhưng **không thay thế** chính sách backpressure: một client chậm có thể tích lũy outbound buffer. Cần giới hạn backlog, xét `Channel.isWritable()`, điều chỉnh `WriteBufferWaterMark` và chính sách loại bỏ/đóng client khi phù hợp.
+When channels belong to different `EventLoop`s, writes to individual clients can finish out of order. Reference-counted memory sharing assists multiple async writes, yet **does not replace** backpressure policies: slow clients can still accumulate outbound buffers. Bound backlogs, check `Channel.isWritable()`, tune `WriteBufferWaterMark`, and drop/close slow clients as appropriate.
 
-Đối với fan-out từ một **frame inbound đang nằm trong `SimpleChannelInboundHandler`**, có thể gọi `retainedDuplicate()` cho từng lần gửi ngay trong callback và để handler tự giải phóng frame đầu vào sau khi kết thúc. Không gọi `inbound.release()` thêm lần nữa.
+When fanning out from an **inbound frame inside `SimpleChannelInboundHandler`**, you can call `retainedDuplicate()` for each send directly in the callback and let the handler auto-release the inbound frame upon return. Never call `inbound.release()` additionally.
 
-## 8. Phân biệt copy, duplicate, retainedDuplicate và slice
+## 8. Comparing copy, duplicate, retainedDuplicate, and slice
 
-Các cách lấy view ảnh hưởng trực tiếp đến lifetime:
+Different ways of creating views directly affect lifetimes:
 
-| Tác vụ | Vùng nhớ payload | Tăng refCnt của vùng nhớ gốc? | Có thể dùng sau khi nguồn được release? |
+| Operation | Payload storage | Increments source `refCnt`? | Usable after source is released? |
 | --- | --- | --- | --- |
-| `frame.copy()` | Bản sao độc lập | Không | Có, nếu quản lý reference của bản sao đúng |
-| `frame.duplicate()` | Chia sẻ vùng nhớ | Không | Không bảo đảm; chỉ an toàn nếu còn reference hợp lệ ở nơi khác |
-| `frame.retainedDuplicate()` | Chia sẻ vùng nhớ | Có | Có, đến khi reference của bản retained duplicate được release |
-| `frame.content().slice(...)` | View chia sẻ vùng nhớ | Không | Không bảo đảm |
-| `frame.content().retainedSlice(...)` | View chia sẻ vùng nhớ | Có | Có, đến khi quyền sở hữu slice được release |
+| `frame.copy()` | Independent copy | No | Yes, if the copy's reference is managed properly |
+| `frame.duplicate()` | Shared storage | No | Not guaranteed; safe only while another valid reference exists |
+| `frame.retainedDuplicate()` | Shared storage | Yes | Yes, until the retained duplicate's reference is released |
+| `frame.content().slice(...)` | Shared view | No | Not guaranteed |
+| `frame.content().retainedSlice(...)` | Shared view | Yes | Yes, until the slice's ownership is released |
 
-Ví dụ với retained duplicate:
+Example using `retainedDuplicate`:
 
 ```java
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
@@ -331,20 +331,20 @@ TextWebSocketFrame source = new TextWebSocketFrame("thông điệp");
 WebSocketFrame anotherView = source.retainedDuplicate();
 
 System.out.println(source.refCnt());      // 2
-source.release();                         // Còn 1 reference do anotherView giữ.
+source.release();                         // 1 reference remains, held by anotherView.
 System.out.println(anotherView.refCnt()); // 1
 
-// Có thể đọc anotherView.content() ở thời điểm này.
-anotherView.release();                    // Về 0.
+// Reading anotherView.content() is valid here.
+anotherView.release();                    // Drops to 0.
 ```
 
-Lưu ý, `retain()` làm tăng bộ đếm của cùng nội dung, **không biến nội dung thành thread-safe để sửa đồng thời**. Truy cập đọc từ nhiều thread chỉ an toàn khi dữ liệu được công bố đúng cách, không có bên ghi sửa và các reference tồn tại trong suốt khoảng đọc. Đừng dùng `refCnt() > 0` làm phép kiểm tra rồi tin rằng bộ đệm chắc chắn an toàn đến lúc dùng: một thread khác có thể `release()` ngay sau phép kiểm tra đó.
+Note that `retain()` increments the count for the same underlying content—**it does not make that content thread-safe for concurrent writes**. Multi-threaded reads are safe only when data is safely published, no writer mutates it, and references remain alive throughout the reads. Never check `refCnt() > 0` and assume the buffer stays safe until later use: another thread could `release()` immediately after that check.
 
-## 9. Control frame và vị trí handler trong pipeline
+## 9. Control Frames and Handler Placement in the Pipeline
 
-`TextWebSocketFrame` và `BinaryWebSocketFrame` là hai kiểu thường gặp ở nghiệp vụ, nhưng control frame `PingWebSocketFrame`, `PongWebSocketFrame` và `CloseWebSocketFrame` **cũng mang semantics reference-counted**. Nếu handler nhận và tiêu thụ một control frame, nó phải xử lý ownership theo cùng nguyên tắc.
+`TextWebSocketFrame` and `BinaryWebSocketFrame` are the common business types, yet control frames (`PingWebSocketFrame`, `PongWebSocketFrame`, and `CloseWebSocketFrame`) **also carry reference-counted semantics**. If a handler receives and consumes a control frame, it must obey the exact same ownership rules.
 
-Ví dụ pipeline cho WebSocket server:
+Example WebSocket server pipeline:
 
 ```java
 pipeline.addLast(new HttpServerCodec());
@@ -353,52 +353,52 @@ pipeline.addLast(new WebSocketServerProtocolHandler("/ws"));
 pipeline.addLast(new EchoTextHandler());
 ```
 
-`WebSocketServerProtocolHandler` có thể xử lý một số control frame trực tiếp (chẳng hạn phản hồi Ping và xử lý Close), nên handler nghiệp vụ phía sau không nhất thiết nhìn thấy mọi frame. Hành vi chuyển tiếp Pong còn tùy cấu hình, ví dụ `dropPongFrames(false)` khi chủ động theo dõi Pong.
+`WebSocketServerProtocolHandler` can handle certain control frames directly (e.g., replying to Ping and handling Close), so downstream business handlers will not necessarily see every frame. Pong forwarding also depends on configuration, such as `dropPongFrames(false)` when actively tracking Pongs.
 
-Điều này ảnh hưởng đến **nơi ownership được chuyển giao**: nếu một handler codec/protocol đã tiêu thụ frame thì handler nghiệp vụ không được tự giải phóng lại. Chỉ xử lý những object thực sự đến callback của mình. Một `WebSocketFrame` bị bỏ qua khi viết handler không có nghĩa buffer của nó được giải phóng tự động, trừ khi handler cha hay thành phần pipeline chịu trách nhiệm đã được xác định.
+This affects **where ownership transfers**: if a codec/protocol handler already consumed a frame, the business handler must not try releasing it again. Handle only objects that actually enter your callback. Skipping a `WebSocketFrame` type when writing a handler does not mean its buffer is freed automatically, unless the parent handler or a responsible pipeline component is configured to do so.
 
-## 10. Phân tích hai lỗi điển hình
+## 10. Analyzing Two Classic Bugs
 
-### 10.1. Double release khi forward sai
+### 10.1. Double Release from Wrong Forwarding
 
 ```java
-// Nằm trong SimpleChannelInboundHandler<TextWebSocketFrame>:
+// Inside SimpleChannelInboundHandler<TextWebSocketFrame>:
 protected void channelRead0(ChannelHandlerContext ctx,
                             TextWebSocketFrame frame) {
-    ctx.fireChannelRead(frame); // SAI: không retain.
+    ctx.fireChannelRead(frame); // WRONG: forgot retain.
 }
 ```
 
-Luồng diễn ra: frame vào với `refCnt=1` → handler chuyển tiếp reference mà nó còn đang sở hữu → callback kết thúc và lớp cha `release` xuống 0 → handler tiếp theo có thể đọc buffer đã bị giải phóng. Lỗi đôi khi không lộ ngay nếu handler phía sau chạy đồng bộ trước khi lớp cha thực hiện auto-release, nhưng vẫn vi phạm hợp đồng lifetime vì handler sau có thể lưu frame hoặc xử lý bất đồng bộ.
+What happens: frame enters with `refCnt=1` → handler forwards the reference it still owns → callback exits and superclass calls `release`, dropping `refCnt` to 0 → the next handler may read a freed buffer. The bug may hide temporarily if the downstream handler executes synchronously before the superclass auto-releases, yet it violates the lifetime contract because downstream could store the frame or go async.
 
-**Sửa:** `ctx.fireChannelRead(frame.retain())`, hoặc dùng `ChannelInboundHandlerAdapter` với nghĩa vụ chuyển giao rõ ràng.
+**Fix:** `ctx.fireChannelRead(frame.retain())`, or use `ChannelInboundHandlerAdapter` with explicit handoff discipline.
 
-### 10.2. Memory leak khi lưu frame trong queue
+### 10.2. Memory Leak When Queueing Frames
 
 ```java
-// SAI: giữ frame mà không xác định ai release.
+// WRONG: retaining frame without defining who releases it.
 pendingFrames.add(frame.retain());
-// Hàng đợi tồn tại lâu, không có nhánh giải phóng lúc timeout/đóng Channel.
+// Long-lived queue lacks release paths on timeout/Channel close.
 ```
 
-Ở đây `retain()` là đúng để frame còn sống sau callback, nhưng queue giữ reference vô thời hạn. Mỗi đường đi cần xử lý: đã tiêu thụ, lỗi, timeout, cancel, channel đóng và shutdown. Nếu xóa queue, phải release các frame chưa bàn giao cho nơi khác. Một bất biến dễ kiểm tra: **số reference được queue nhận = số reference được chuyển giao hoặc release**.
+Here `retain()` is right so the frame survives the callback, yet the queue holds references indefinitely. Every exit path must be handled: consumed, error, timeout, cancel, channel close, and shutdown. When clearing the queue, release all frames not yet handed elsewhere. An easy invariant to audit: **references admitted by queue = references handed off or released**.
 
-Ví dụ drain:
+Drain example:
 
 ```java
 WebSocketFrame queued;
 while ((queued = pendingFrames.poll()) != null) {
-    queued.release(); // Chỉ dành cho các frame queue vẫn còn sở hữu.
+    queued.release(); // Only for frames the queue still owns.
 }
 ```
 
-Không áp dụng vòng drain này với frame đã được chuyển cho một lần `writeAndFlush`: ở thời điểm đó queue đã chuyển quyền và không còn được release reference ấy. Khi queue hỗ trợ nhiều thread, cần bảo đảm việc `poll`/xóa và chuyển quyền sở hữu là nguyên tử ở mức cấu trúc dữ liệu.
+Do not run this drain loop on frames already handed off to `writeAndFlush`: at that point the queue yielded ownership and must not release that reference. When a queue supports multiple threads, ensure `poll`/removal and ownership transfer are atomic at the data-structure level.
 
-## 11. Kiểm thử vòng đời với EmbeddedChannel
+## 11. Testing Lifecycles with EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm thử các handler mà không cần mở socket thật. Trong bài này, kiểm thử quan trọng nhất là kiểm tra **reference count trước và sau nhánh xử lý**, đồng thời giải phóng những frame còn nằm trong hàng đợi inbound/outbound của EmbeddedChannel.
+`EmbeddedChannel` lets us test handlers without opening real sockets. In this lesson, the most important tests verify **reference counts before and after processing branches**, while releasing any frames left in `EmbeddedChannel`'s inbound/outbound queues.
 
-Ví dụ dùng JUnit 5 và Netty 4.1:
+JUnit 5 and Netty 4.1 example:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -427,8 +427,8 @@ class WebSocketFrameOwnershipTest {
         assertEquals(1, inbound.refCnt());
 
         ch.writeInbound(inbound);
-        assertEquals(0, inbound.refCnt()); // Auto-release hoàn tất.
-        ch.finishAndReleaseAll();          // Dọn các message còn trong queue.
+        assertEquals(0, inbound.refCnt()); // Auto-release completed.
+        ch.finishAndReleaseAll();          // Clean up any queued messages.
     }
 
     @Test
@@ -451,7 +451,7 @@ class WebSocketFrameOwnershipTest {
         assertEquals("forward", received.text());
         assertEquals(1, received.refCnt());
 
-        received.release();               // Quyền sở hữu của người đọc queue.
+        received.release();               // Queue reader's ownership.
         assertEquals(0, inbound.refCnt());
         ch.finishAndReleaseAll();
     }
@@ -473,57 +473,57 @@ class WebSocketFrameOwnershipTest {
 }
 ```
 
-Với test có nhánh ghi outbound, có thể gọi `ch.readOutbound()` để lấy message, xác minh nội dung và `release()` khi kết thúc. Nếu không đọc từng message thì `finishAndReleaseAll()` là bước cleanup cần thiết.
+For tests with outbound writes, call `ch.readOutbound()` to pull messages, assert contents, and call `release()` when done. When not draining every message manually, `finishAndReleaseAll()` is required for cleanup.
 
-Mở rộng kiểm thử cho hệ thống thật:
+Expanding tests for real systems:
 
-1. Chuyển tiếp inbound frame qua nhiều handler và kiểm tra không có frame nào bị release trước khi handler cuối xử lý.
-2. Broadcast một payload đến nhiều `EmbeddedChannel` hoặc channel test; bảo đảm từng outbound frame được release đúng một lần.
-3. Tạo nhánh ngoại lệ trong callback và xác nhận `try/finally` vẫn giải phóng reference thuộc handler.
-4. Mô phỏng task bất đồng bộ bị từ chối hoặc hủy; kiểm tra không còn reference kẹt trong queue.
-5. Bật leak detection trong môi trường test/load test để tìm code path bỏ quên release; tránh dựa hoàn toàn vào một test chạy nhanh vì leak detector lấy mẫu.
+1. Forward an inbound frame across multiple handlers and verify none is released before the final handler finishes.
+2. Broadcast a payload to multiple `EmbeddedChannel`s or test channels; ensure each outbound frame is released exactly once.
+3. Throw an exception inside a callback and verify `try/finally` still releases the handler's reference.
+4. Simulate rejected or cancelled async tasks; verify no references stay stuck in queues.
+5. Enable leak detection in test/load-test environments to catch forgotten release paths; do not rely exclusively on one fast test because the leak detector samples.
 
-## 12. Quan sát memory leak trong vận hành
+## 12. Detecting Memory Leaks in Operations
 
-Khi thấy direct memory tăng mà heap tương đối ổn định, hoặc xuất hiện cảnh báo `LEAK: ByteBuf.release() was not called`, cần điều tra đường đời của từng frame. Netty có `ResourceLeakDetector`, có thể cấu hình mức độ phát hiện phù hợp cho môi trường kiểm thử. Ví dụ khi cần điều tra sâu bằng system property:
+When direct memory grows while heap stays relatively flat, or `LEAK: ByteBuf.release() was not called` warnings appear, trace the lifecycle of every frame. Netty offers `ResourceLeakDetector`, configurable at an appropriate detection level for test environments. For instance, for deep investigation via system property:
 
 ```text
 -Dio.netty.leakDetection.level=advanced
 ```
 
-Mức `advanced` bổ sung thông tin truy vết hữu ích nhưng có chi phí tài nguyên. Không nên bật cấu hình `paranoid` cho mọi hệ thống production mà chưa đánh giá overhead. `touch("đang chờ broadcast")` có thể giúp gắn điểm truy vết cho các buffer hỗ trợ leak detector.
+`advanced` adds helpful trace records at some resource cost. Do not leave `paranoid` enabled across all production systems without evaluating overhead. `touch("pending broadcast")` can attach trace hints to buffers supported by the leak detector.
 
-Khi phân tích log leak, nên dò:
+When analyzing leak logs, trace:
 
-- Handler nào nhận một frame nhưng không forward hoặc release?
-- Có đoạn lưu `frame` hoặc `frame.content()` vào field, queue, cache, future hay timer không?
-- Có nhánh error/cancel/timeout bỏ qua cleanup?
-- Một frame có bị write nhiều lần mà không cấp reference riêng?
-- Handler đang dùng `SimpleChannelInboundHandler` mặc định hay tự quản lý trong `ChannelInboundHandlerAdapter`?
+- Which handler received a frame without forwarding or releasing it?
+- Did code store `frame` or `frame.content()` in a field, queue, cache, future, or timer?
+- Did an error/cancel/timeout branch bypass cleanup?
+- Was one frame written multiple times without creating separate references?
+- Is the handler using default `SimpleChannelInboundHandler` or managing manually inside `ChannelInboundHandlerAdapter`?
 
-Tránh gọi `ReferenceCountUtil.safeRelease(...)` ở mọi nơi như cách che lỗi. API này hữu ích khi cleanup có thể gặp object null hoặc bất thường, nhưng việc nuốt lỗi double-release có thể làm mất dấu bug ownership cốt lõi. Cách bền vững là thiết kế rõ ràng ai sở hữu reference và tại thời điểm nào quyền đó được chuyển giao.
+Avoid scattering `ReferenceCountUtil.safeRelease(...)` everywhere to mask bugs. It is useful during cleanup when an object may be null or unknown, yet swallowing double-release errors hides root ownership bugs. The durable solution is designing clearly who owns each reference and when ownership transfers.
 
-## 13. Checklist thực hành
+## 13. Practical Checklist
 
-Trước khi hoàn thành một handler WebSocket, hãy tự xác nhận:
+Before finishing a WebSocket handler, verify:
 
-- Mọi frame mình nhận được **hoặc** bị tiêu thụ và release đúng một lần **hoặc** được chuyển giao đúng một lần.
-- Khi dùng `SimpleChannelInboundHandler` mặc định, không tự release frame đã được xử lý trong `channelRead0` và chỉ forward frame đã `retain`.
-- Không giữ `ByteBuf`/frame qua ranh giới bất đồng bộ nếu chưa retain, copy hoặc trích xuất dữ liệu độc lập.
-- Mỗi reference tăng thêm đều có nhánh giải phóng cả khi thành công, thất bại, cancel và đóng channel.
-- Một message outbound sau `writeAndFlush` thuộc quyền quản lý của pipeline; không release lần hai ở caller.
-- Broadcast tạo view/reference riêng cho mỗi lần ghi và giải phóng template gốc.
-- Test với `EmbeddedChannel` kiểm chứng `refCnt()`, dọn inbound/outbound message và kiểm tra nhánh lỗi.
+- Every frame received is **either** consumed and released exactly once **or** handed off exactly once.
+- When using default `SimpleChannelInboundHandler`, never manually release handled frames in `channelRead0`, and only forward `retain`ed frames.
+- Never keep `ByteBuf`/frames across asynchronous boundaries without retaining, copying, or extracting independent data.
+- Every added reference has a release path across success, failure, cancellation, and channel close.
+- Outbound messages after `writeAndFlush` belong to the pipeline; never release a second time in the caller.
+- Broadcasts allocate separate views/references per write and release the original template.
+- `EmbeddedChannel` tests check `refCnt()`, release inbound/outbound messages, and cover error paths.
 
-### Bài tập vận dụng
+### Practical Exercise
 
-Xây dựng một WebSocket server Netty nhận `TextWebSocketFrame` và phát đến các client cùng phòng chat. So sánh ba cách gửi: tạo frame mới cho mỗi recipient, `copy()`, và `retainedDuplicate()`. Dùng `EmbeddedChannel` để đo `refCnt()` trước/sau broadcast, cố tình tạo một bản sai thiếu `retain()` để quan sát hậu quả, rồi sửa sao cho mọi nhánh hoàn tất với reference count hợp lệ. Sau đó bổ sung một queue lưu tin nhắn chờ gửi, giới hạn số lượng và bảo đảm giải phóng khi channel đóng.
+Build a Netty WebSocket server receiving `TextWebSocketFrame` and broadcasting to clients in the same chat room. Compare three sending strategies: creating a new frame per recipient, `copy()`, and `retainedDuplicate()`. Use `EmbeddedChannel` to check `refCnt()` before/after broadcast, intentionally create a broken version missing `retain()` to observe the failure, and then fix it so every branch finishes with valid reference counts. Afterward, add a bounded pending-message queue per client and ensure it releases properly when the channel closes.
 
-## 14. Tổng kết
+## 14. Summary
 
-`WebSocketFrame` là lớp bao quanh `ByteBuf` có reference count; vì thế một frame “còn là đối tượng Java” không có nghĩa payload của nó còn hợp lệ. Hãy đọc `retain()` là **nhận thêm quyền sở hữu**, `release()` là **trả lại quyền sở hữu**, và `writeAndFlush()`/`fireChannelRead()` là **ranh giới chuyển giao**. Khi phối hợp đúng với `SimpleChannelInboundHandler`, `ChannelInboundHandlerAdapter`, `EventLoop` và kiểm thử bằng `EmbeddedChannel`, hệ thống WebSocket có thể tránh được cả memory leak lẫn lỗi dùng bộ nhớ đã giải phóng.
+`WebSocketFrame` is a wrapper around a reference-counted `ByteBuf`; thus a frame "still existing as a Java object" does not mean its payload remains valid. Read `retain()` as **acquiring another ownership**, `release()` as **returning ownership**, and `writeAndFlush()`/`fireChannelRead()` as **ownership handoff boundaries**. Combined properly with `SimpleChannelInboundHandler`, `ChannelInboundHandlerAdapter`, `EventLoop`, and `EmbeddedChannel` testing, a WebSocket system can avoid both memory leaks and use-after-free bugs.
 
-### Tài liệu tham khảo
+### References
 
 - [Netty 4.1 API — WebSocketFrame](https://netty.io/4.1/api/io/netty/handler/codec/http/websocketx/WebSocketFrame.html).
 - [Netty 4.1 API — ByteBuf](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html).

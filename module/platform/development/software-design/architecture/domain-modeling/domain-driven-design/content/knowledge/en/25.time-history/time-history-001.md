@@ -1,179 +1,179 @@
-# Phân biệt thời điểm xử lý với thời điểm có hiệu lực nghiệp vụ
+# Distinguishing Processing Time from Business Effective Time
 
-Trong Domain-Driven Design (DDD), thời gian không chỉ là một thuộc tính kỹ thuật để ghi log. Nhiều quy tắc nghiệp vụ phụ thuộc vào câu hỏi một sự kiện xảy ra lúc nào, hệ thống tiếp nhận hoặc xử lý nó lúc nào, và thay đổi đó có hiệu lực đối với nghiệp vụ từ thời điểm nào.
+In Domain-Driven Design (DDD), time is not merely a technical attribute for logging. Many business rules depend on when an event occurred, when the system received or processed it, and from what point in time the change takes effect for the business.
 
-Ba thời điểm này có thể khác nhau. Một hợp đồng được nhập vào hệ thống hôm nay nhưng có hiệu lực từ đầu tháng trước. Một lệnh chuyển tiền được tiếp nhận lúc 10 giờ, xử lý lúc 10 giờ 2 phút, nhưng ngày giá trị của giao dịch là ngày làm việc tiếp theo. Một sự kiện giao hàng xảy ra tại kho lúc 23 giờ 55 nhưng đến hệ thống trung tâm sau nửa đêm vì mất kết nối.
+These three points in time can differ. A contract is entered into the system today but takes effect from the beginning of last month. A funds transfer order is received at 10:00, processed at 10:02, yet the transaction's value date is the next business day. A delivery event occurs at the warehouse at 23:55 but reaches the central system after midnight due to a connection loss.
 
-Nếu chỉ lưu một trường timestamp rồi dùng nó cho mọi mục đích, hệ thống có thể tính sai giá, thuế, hạn mức, trạng thái hợp đồng hoặc báo cáo lịch sử. Bài học này phân biệt thời điểm xử lý, thời điểm ghi nhận và thời điểm có hiệu lực nghiệp vụ; hướng dẫn mô hình hóa khoảng hiệu lực, múi giờ, lịch sử thay đổi và dữ liệu hai chiều thời gian (bitemporal); đồng thời đưa ra ví dụ Java, SQL và cách kiểm thử các trường hợp thời gian biên.
+If only a single timestamp field is stored and used for every purpose, the system can miscalculate prices, taxes, limits, contract statuses, or historical reports. This lesson distinguishes processing time, recorded time, and business effective time; guides how to model effective periods, time zones, change history, and bitemporal data; and provides Java and SQL examples along with strategies for testing boundary time cases.
 
-## 1. Vì sao phải phân biệt các loại thời điểm?
+## 1. Why Must Different Types of Points in Time Be Distinguished?
 
-### 1.1. Một hành động có thể có nhiều mốc thời gian
+### 1.1. A Single Action Can Have Multiple Timestamps
 
-Giả sử một công ty nhập mức phí dịch vụ mới vào hệ thống ngày 12 tháng 6. Chính sách được phê duyệt có hiệu lực từ ngày 1 tháng 6.
+Suppose a company enters a new service fee rate into the system on June 12. The approved policy takes effect from June 1.
 
-Ta có ít nhất ba mốc:
+We have at least three milestones:
 
-- Thời điểm có hiệu lực nghiệp vụ: ngày 1 tháng 6.
-- Thời điểm hệ thống ghi nhận thay đổi: ngày 12 tháng 6.
-- Thời điểm một tiến trình đọc hoặc tính toán lại dữ liệu: có thể là ngày 12 tháng 6 hoặc muộn hơn.
+- Business effective time: June 1.
+- Time the system records the change: June 12.
+- Time a process reads or recalculates data: could be June 12 or later.
 
-Nếu báo cáo trả lời câu hỏi “mức phí nào áp dụng cho dịch vụ ngày 5 tháng 6?”, hệ thống cần dùng ngày có hiệu lực. Nếu câu hỏi là “đến ngày 8 tháng 6, hệ thống đã biết mức phí nào?”, cần biết thời điểm ghi nhận. Hai câu hỏi khác nhau và có thể có hai câu trả lời khác nhau.
+If a report answers the question "which fee rate applies to a service on June 5?", the system must use the effective date. If the question is "as of June 8, which fee rate did the system know about?", the recorded time is needed. These are two different questions and can have two different answers.
 
-### 1.2. Dùng nhầm thời điểm dẫn đến sai nghiệp vụ
+### 1.2. Using the Wrong Point in Time Leads to Business Errors
 
-Một số lỗi thường gặp:
+Common mistakes include:
 
-- Dùng createdAt thay cho effectiveFrom khiến chính sách hồi tố không áp dụng cho giao dịch trong quá khứ.
-- Dùng ngày xử lý message thay cho thời điểm sự kiện xảy ra khiến báo cáo theo ngày bị lệch khi message đến muộn.
-- Dùng UTC date thay cho ngày địa phương khiến giao dịch gần nửa đêm bị tính vào sai ngày kinh doanh.
-- Ghi đè giá trị cũ khiến không thể giải thích vì sao một hóa đơn trước đây được tính theo mức giá khác.
-- Dùng thời điểm hiện tại để xác định chính sách cho một giao dịch có ngày giá trị trong tương lai.
+- Using `createdAt` instead of `effectiveFrom`, causing retroactive policies not to apply to past transactions.
+- Using the message processing date instead of the event occurrence time, skewing daily reports when messages arrive late.
+- Using a UTC date instead of a local date, causing transactions near midnight to be counted in the wrong business day.
+- Overwriting old values, making it impossible to explain why a previous invoice was calculated at a different price.
+- Using the current time to determine the policy for a transaction with a future value date.
 
-Thời gian cần được mô hình hóa theo ý nghĩa nghiệp vụ. Tên trường rõ ràng là bước đầu tiên để tránh nhầm lẫn.
+Time must be modeled according to its business meaning. Clear field names are the first step to avoiding confusion.
 
-## 2. Các loại thời gian cần phân biệt
+## 2. Types of Time to Distinguish
 
-Không phải hệ thống nào cũng cần tất cả các trường dưới đây. Hãy chọn những mốc có ý nghĩa trong quy trình.
+Not every system needs all of the fields below. Choose the milestones that are meaningful in the workflow.
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ tên trường |
+| Concept | Question Answered | Example Field Names |
 |---|---|---|
-| Occurrence time / Event time | Sự việc xảy ra khi nào? | occurredAt, eventTime |
-| Received time | Hệ thống nhận dữ liệu khi nào? | receivedAt |
-| Processing time | Hệ thống bắt đầu hoặc hoàn tất xử lý khi nào? | processingStartedAt, processedAt |
-| Recorded time / Transaction time | Dữ liệu được ghi nhận vào hệ thống khi nào? | recordedAt, transactionFrom |
-| Effective time / Valid time | Dữ liệu hoặc quy tắc có hiệu lực đối với nghiệp vụ khi nào? | effectiveFrom, validFrom |
-| Scheduled time | Hành động được lên lịch diễn ra khi nào? | scheduledAt |
-| Expiration time | Quyền hoặc trạng thái hết hiệu lực khi nào? | expiresAt |
+| Occurrence time / Event time | When did the event happen? | `occurredAt`, `eventTime` |
+| Received time | When did the system receive the data? | `receivedAt` |
+| Processing time | When did the system start or finish processing? | `processingStartedAt`, `processedAt` |
+| Recorded time / Transaction time | When was the data recorded into the system? | `recordedAt`, `transactionFrom` |
+| Effective time / Valid time | When does the data or rule take effect for the business? | `effectiveFrom`, `validFrom` |
+| Scheduled time | When is the action scheduled to happen? | `scheduledAt` |
+| Expiration time | When does the right or status expire? | `expiresAt` |
 
-Các tên này không phải lúc nào cũng có định nghĩa thống nhất giữa mọi tổ chức. Điều quan trọng là mỗi hệ thống phải định nghĩa rõ semantics của chúng và dùng nhất quán trong API, event, database và báo cáo.
+These names do not always have a uniform definition across every organization. What matters is that each system clearly defines their semantics and uses them consistently across APIs, events, databases, and reports.
 
-### 2.1. Occurrence time — thời điểm sự việc xảy ra
+### 2.1. Occurrence time — when the event happened
 
-Occurrence time mô tả thời điểm một hành động hoặc sự kiện thực tế diễn ra theo nguồn phát sinh.
+Occurrence time describes when a real-world action or event took place according to the originating source.
 
-Ví dụ:
+Examples:
 
-- Thiết bị quét kiện hàng lúc 23:55.
-- Khách xác nhận đơn lúc 09:15.
-- Nhân viên ký biên bản lúc 14:30.
-- Máy ATM ghi nhận khách rút tiền lúc 08:02.
+- A device scans a parcel at 23:55.
+- A customer confirms an order at 09:15.
+- A staff member signs a report at 14:30.
+- An ATM records a customer withdrawal at 08:02.
 
-Thời điểm này có thể được thiết bị hoặc hệ thống nguồn cung cấp. Cần xem xét độ tin cậy của đồng hồ nguồn, timezone và độ chính xác. Một timestamp từ thiết bị chưa đồng bộ giờ không nên mặc nhiên được xem là thời gian chuẩn tuyệt đối.
+This point in time may be supplied by a device or source system. Clock reliability, time zone, and precision of the source must be considered. A timestamp from an unsynchronized device clock should not be assumed by default to be absolute standard time.
 
-### 2.2. Received time — thời điểm hệ thống tiếp nhận
+### 2.2. Received time — when the system received the data
 
-Received time là thời điểm một hệ thống nhận được thông điệp hoặc dữ liệu.
+Received time is when a system receives a message or piece of data.
 
-Ví dụ, thiết bị quét kiện hàng xảy ra lúc 23:55 nhưng mất kết nối. Message được gửi và nhận lúc 00:10 ngày hôm sau.
+For example, a device scans a parcel at 23:55 but loses connectivity. The message is sent and received at 00:10 the next day.
 
-Khi đó:
+In that case:
 
-- occurredAt: 23:55.
-- receivedAt: 00:10.
+- `occurredAt`: 23:55.
+- `receivedAt`: 00:10.
 
-Nếu báo cáo hoạt động của kho dựa trên ngày xảy ra, dùng occurredAt. Nếu đo độ trễ truyền dữ liệu, dùng receivedAt trừ occurredAt.
+If warehouse activity reports are based on the day of occurrence, use `occurredAt`. If measuring data transmission latency, use `receivedAt` minus `occurredAt`.
 
-### 2.3. Processing time — thời điểm xử lý
+### 2.3. Processing time — when processing occurred
 
-Processing time mô tả khi hệ thống thực hiện công việc xử lý dữ liệu. Tùy quy trình, có thể cần cả thời điểm bắt đầu và kết thúc:
+Processing time describes when the system performs the work of processing data. Depending on the workflow, both start and completion times may be needed:
 
-- processingStartedAt: lúc worker bắt đầu xử lý.
-- processedAt: lúc xử lý hoàn tất.
-- failedAt: lúc ghi nhận xử lý thất bại.
+- `processingStartedAt`: when the worker begins processing.
+- `processedAt`: when processing finishes.
+- `failedAt`: when processing failure is recorded.
 
-Một message có thể được nhận lúc 10:00, bắt đầu xử lý lúc 10:01 và hoàn tất lúc 10:03. Các mốc này hữu ích để đo queue lag, thời gian xử lý và điều tra sự cố.
+A message may be received at 10:00, begin processing at 10:01, and finish at 10:03. These milestones are useful for measuring queue lag, processing duration, and investigating incidents.
 
-Processing time thường do hệ thống xử lý ghi nhận. Nó không tự quyết định ngày nghiệp vụ mà giao dịch thuộc về.
+Processing time is usually recorded by the processing system. It does not by itself determine which business day a transaction belongs to.
 
-### 2.4. Recorded time — thời điểm dữ liệu được hệ thống ghi nhận
+### 2.4. Recorded time — when the data was recorded by the system
 
-Recorded time cho biết từ lúc nào hệ thống lưu giữ một phiên bản thông tin trong cơ sở dữ liệu hoặc sổ ghi nhận.
+Recorded time indicates from what point in time the system stores a version of information in a database or ledger.
 
-Ví dụ, nhân viên nhập một quyết định vào ngày 12 tháng 6. Hệ thống ghi nhận phiên bản đó từ ngày 12 tháng 6, dù quyết định có hiệu lực từ ngày 1 tháng 6.
+For example, a staff member enters a decision on June 12. The system records that version starting from June 12, even though the decision takes effect from June 1.
 
-Recorded time rất quan trọng khi cần trả lời câu hỏi lịch sử: “Tại thời điểm ngày 8 tháng 6, hệ thống đang lưu thông tin nào?”
+Recorded time is crucial when answering a historical question: "At June 8, what information was the system storing?"
 
-Trong mô hình bitemporal, recorded time thường được gọi là transaction time hoặc system time. Nó mô tả lịch sử mà hệ thống biết và lưu trữ, không nhất thiết là thời điểm nghiệp vụ thực sự thay đổi.
+In a bitemporal model, recorded time is often called transaction time or system time. It describes the history that the system knows and stores, not necessarily when the business reality actually changed.
 
-### 2.5. Effective time / Valid time — thời điểm có hiệu lực nghiệp vụ
+### 2.5. Effective time / Valid time — when it takes business effect
 
-Effective time cho biết một dữ liệu, chính sách hoặc trạng thái được xem là đúng trong thế giới nghiệp vụ từ lúc nào.
+Effective time indicates when a piece of data, policy, or state is considered true in the business world.
 
-Ví dụ:
+Examples:
 
-- Mức lương mới có hiệu lực từ ngày 1 tháng 7.
-- Hợp đồng bảo hiểm có hiệu lực từ 00:00 ngày 1 tháng 1.
-- Giá sản phẩm mới áp dụng cho đơn tạo từ ngày mai.
-- Địa chỉ giao hàng mới có hiệu lực từ thời điểm khách xác nhận thay đổi.
+- A new salary takes effect from July 1.
+- An insurance contract takes effect from 00:00 on January 1.
+- A new product price applies to orders created starting tomorrow.
+- A new delivery address takes effect from the moment the customer confirms the change.
 
-Effective time có thể nằm trong quá khứ, hiện tại hoặc tương lai so với thời điểm hệ thống ghi nhận.
+Effective time can be in the past, present, or future relative to the time the system records it.
 
-### 2.6. Scheduled time — thời điểm dự kiến thực hiện
+### 2.6. Scheduled time — when execution is planned
 
-Scheduled time cho biết một hành động được lên lịch, không khẳng định nó đã xảy ra hoặc đã được xử lý.
+Scheduled time indicates that an action is scheduled; it does not assert that it has occurred or been processed.
 
-Ví dụ, một lệnh thanh toán được lên lịch vào ngày làm việc tiếp theo. Nếu worker xử lý muộn, scheduledAt vẫn giữ nguyên; processedAt ghi thời điểm thực tế.
+For example, a payment order is scheduled for the next business day. If a worker processes it late, `scheduledAt` remains unchanged; `processedAt` records the actual time.
 
-Không nên dùng scheduledAt làm occurrence time. Hành động có thể bị hủy, trì hoãn hoặc thất bại.
+`scheduledAt` should not be used as the occurrence time. An action can be canceled, delayed, or fail.
 
-## 3. Processing time và effective time khác nhau như thế nào?
+## 3. How Do Processing Time and Effective Time Differ?
 
-### 3.1. Ví dụ thay đổi chính sách có hiệu lực hồi tố
+### 3.1. Example of a policy change with retroactive effect
 
-Một doanh nghiệp phê duyệt mức phí mới vào ngày 12 tháng 6 và xác định mức phí áp dụng từ ngày 1 tháng 6.
+A business approves a new fee rate on June 12 and specifies that the fee applies starting June 1.
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 |---|---|
 | effectiveFrom | 2026-06-01 |
 | approvedAt | 2026-06-12T09:00:00Z |
 | recordedAt | 2026-06-12T09:05:00Z |
 | processedAt | 2026-06-12T09:06:00Z |
 
-Khi tính phí cho dịch vụ diễn ra ngày 5 tháng 6, hệ thống phải chọn chính sách có effectiveFrom phù hợp với ngày đó.
+When calculating fees for a service that took place on June 5, the system must select the policy whose `effectiveFrom` matches that date.
 
-Nếu chỉ truy vấn bản ghi mới nhất theo recordedAt, hệ thống có thể áp dụng sai chính sách cho một ngày khác hoặc không thể tái tạo kết quả lịch sử.
+If it only queries the latest record by `recordedAt`, the system may apply the wrong policy for another date or fail to reproduce historical results.
 
-### 3.2. Ví dụ thay đổi có hiệu lực trong tương lai
+### 3.2. Example of a change taking effect in the future
 
-Khách hàng ký hợp đồng ngày 20 tháng 8, nhưng hợp đồng bắt đầu có hiệu lực ngày 1 tháng 9.
+A customer signs a contract on August 20, but the contract takes effect on September 1.
 
-- occurredAt: thời điểm ký hợp đồng.
-- recordedAt: thời điểm hợp đồng được lưu.
-- effectiveFrom: ngày bắt đầu hiệu lực.
+- `occurredAt`: time the contract was signed.
+- `recordedAt`: time the contract was saved.
+- `effectiveFrom`: effective start date.
 
-Trong khoảng từ ngày 20 đến hết ngày 31 tháng 8, hợp đồng đã tồn tại trong hệ thống nhưng chưa có hiệu lực. Mô hình cần phân biệt trạng thái hồ sơ với trạng thái hiệu lực.
+Between August 20 and the end of August 31, the contract already exists in the system but is not yet in effect. The model must distinguish record status from effective status.
 
-### 3.3. Ví dụ sự kiện đến muộn
+### 3.3. Example of a late-arriving event
 
-Một thiết bị tại kho ghi nhận hàng đã rời kho lúc 23:58. Message đến hệ thống trung tâm lúc 00:07 ngày hôm sau và được xử lý lúc 00:08.
+A warehouse device records that goods left the warehouse at 23:58. The message arrives at the central system at 00:07 the next day and is processed at 00:08.
 
-Nếu báo cáo xuất kho theo ngày dùng processedAt, số lượng xuất sẽ bị chuyển sang ngày hôm sau. Nếu dùng occurredAt đã được xác thực, báo cáo phản ánh ngày thực tế sự kiện diễn ra.
+If daily outbound inventory reports use `processedAt`, the outbound quantity shifts to the next day. If validated `occurredAt` is used, the report reflects the actual day the event took place.
 
-Tuy nhiên, nếu đồng hồ thiết bị sai hoặc timestamp không đáng tin, hệ thống cần quy tắc xử lý chất lượng thời gian nguồn. Không phải mọi timestamp do client gửi đều đáng tin hơn thời điểm server nhận.
+However, if the device clock is wrong or the timestamp is untrustworthy, the system needs rules for handling source time quality. Not every timestamp sent by a client is more trustworthy than the time the server received it.
 
-## 4. Mô hình hóa thời gian trong Java
+## 4. Modeling Time in Java
 
-### 4.1. Chọn kiểu thời gian theo ý nghĩa
+### 4.1. Choosing time types by meaning
 
-Java Time API cung cấp các kiểu có semantics khác nhau:
+The Java Time API provides types with different semantics:
 
-| Kiểu | Ý nghĩa | Dùng khi |
+| Type | Meaning | When to Use |
 |---|---|---|
-| Instant | Một điểm trên dòng thời gian toàn cục | occurredAt, recordedAt, processedAt |
-| LocalDate | Ngày lịch, không có giờ hoặc timezone | Ngày hiệu lực theo lịch, ngày sinh, ngày đáo hạn |
-| LocalTime | Giờ trong ngày, không có ngày | Giờ mở cửa, giờ chốt nhận đơn |
-| LocalDateTime | Ngày và giờ địa phương, không có timezone | Giá trị lịch địa phương trước khi xác định vùng |
-| OffsetDateTime | Ngày giờ cùng UTC offset cụ thể | Giao tiếp timestamp có offset |
-| ZonedDateTime | Ngày giờ gắn với vùng timezone và quy tắc lịch | Lịch địa phương có DST |
-| Duration | Khoảng thời gian theo giây/nano | Thời gian xử lý, timeout |
-| Period | Khoảng thời gian theo năm/tháng/ngày lịch | Kỳ hạn theo lịch, tuổi |
+| Instant | A point on the global timeline | `occurredAt`, `recordedAt`, `processedAt` |
+| LocalDate | Calendar date without time or timezone | Calendar effective date, birth date, due date |
+| LocalTime | Time of day without a date | Opening hours, order cut-off time |
+| LocalDateTime | Local date and time without a timezone | Local calendar value before determining the zone |
+| OffsetDateTime | Date and time with a specific UTC offset | Exchanging timestamps with an offset |
+| ZonedDateTime | Date and time tied to a timezone region and calendar rules | Local schedules with DST |
+| Duration | Time span in seconds/nanoseconds | Processing duration, timeout |
+| Period | Time span in calendar years/months/days | Calendar terms, age |
 
-Không chọn kiểu chỉ vì nó tiện chuyển đổi. Hãy xác định dữ liệu biểu diễn một điểm trên timeline hay một ngày/giờ theo lịch nghiệp vụ.
+Do not choose a type just because it is convenient to convert. Determine whether the data represents a point on the timeline or a date/time on a business calendar.
 
-### 4.2. Dùng Instant cho thời điểm tuyệt đối
+### 4.2. Using Instant for absolute points in time
 
-Ví dụ:
+Example:
 
 ~~~java
 public record ProcessingMetadata(
@@ -188,11 +188,11 @@ public record ProcessingMetadata(
 }
 ~~~
 
-Instant không chứa timezone. Nó biểu diễn một điểm trên timeline, thường được lưu và trao đổi ở UTC. Khi hiển thị cho người dùng, chuyển đổi sang timezone phù hợp với nghiệp vụ hoặc người dùng.
+`Instant` contains no timezone. It represents a point on the timeline, typically stored and exchanged in UTC. When displaying to users, convert to the timezone appropriate for the business or user.
 
-### 4.3. Dùng LocalDate cho ngày hiệu lực theo lịch
+### 4.3. Using LocalDate for calendar effective dates
 
-Nếu chính sách nói “có hiệu lực từ ngày 1 tháng 7 tại thị trường Việt Nam” và không có ý nghĩa theo một thời điểm chính xác trong ngày, LocalDate có thể phù hợp.
+If a policy states "effective from July 1 in the Vietnam market" and has no meaning tied to an exact instant within the day, `LocalDate` may be appropriate.
 
 ~~~java
 public record EmploymentPeriod(
@@ -218,77 +218,77 @@ public record EmploymentPeriod(
 }
 ~~~
 
-Không chuyển một ngày lịch thành Instant lúc 00:00 UTC nếu quy tắc thực chất là ngày địa phương. 00:00 UTC có thể rơi vào buổi sáng cùng ngày ở một timezone khác hoặc ngày khác ở phía tây UTC.
+Do not convert a calendar date to an `Instant` at 00:00 UTC if the rule is actually a local date. 00:00 UTC may fall in the morning of the same day in another timezone or on a different day west of UTC.
 
-### 4.4. LocalDateTime không xác định được một thời điểm tuyệt đối
+### 4.4. LocalDateTime does not identify an absolute point in time
 
-LocalDateTime như 2026-10-25T02:30 không cho biết nó thuộc timezone nào. Ở một số vùng có daylight saving time, một giờ địa phương có thể xảy ra hai lần hoặc không xảy ra lần nào khi đồng hồ đổi giờ.
+A `LocalDateTime` such as `2026-10-25T02:30` does not state which timezone it belongs to. In some regions with daylight saving time, a local hour can occur twice or not occur at all when clocks change.
 
-Nếu cần chuyển LocalDateTime thành Instant, phải có ZoneId và quy tắc xử lý trường hợp gap/overlap. Không dựa vào timezone mặc định của máy.
+If you need to convert a `LocalDateTime` to an `Instant`, you must have a `ZoneId` and rules for handling gap/overlap cases. Do not rely on the machine's default timezone.
 
-### 4.5. Offset và ZoneId không giống nhau
+### 4.5. Offset and ZoneId are not the same
 
-Offset như +07:00 chỉ cho biết độ lệch so với UTC tại một thời điểm. ZoneId như Asia/Ho_Chi_Minh mang quy tắc timezone theo vùng và lịch sử thay đổi.
+An offset such as `+07:00` only tells the difference from UTC at a given moment. A `ZoneId` such as `Asia/Ho_Chi_Minh` carries regional timezone rules and historical changes.
 
-Nếu nghiệp vụ cần tái hiện lịch địa phương, lưu ZoneId. Nếu chỉ cần trao đổi một timestamp đã xác định, Instant hoặc OffsetDateTime có thể phù hợp.
+If the business needs to reproduce a local schedule, store `ZoneId`. If you only need to exchange an already resolved timestamp, `Instant` or `OffsetDateTime` may be suitable.
 
-## 5. Khoảng thời gian có hiệu lực
+## 5. Effective Time Periods
 
-### 5.1. Dùng khoảng nửa mở [from, to)
+### 5.1. Using half-open intervals [from, to)
 
-Một quy ước dễ quản lý là khoảng hiệu lực bao gồm điểm bắt đầu và không bao gồm điểm kết thúc:
+An easy-to-manage convention is an effective period that includes the start point and excludes the end point:
 
 \[
 [from, to)
 \]
 
-Nghĩa là:
+This means:
 
-- Tại from, bản ghi có hiệu lực.
-- Trước to, bản ghi có hiệu lực.
-- Tại to, bản ghi đã hết hiệu lực.
+- At `from`, the record is in effect.
+- Before `to`, the record is in effect.
+- At `to`, the record is no longer in effect.
 
-Ví dụ:
+Examples:
 
-- Mức giá A: [2026-01-01, 2026-04-01).
-- Mức giá B: [2026-04-01, 2026-07-01).
+- Price tier A: `[2026-01-01, 2026-04-01)`.
+- Price tier B: `[2026-04-01, 2026-07-01)`.
 
-Hai khoảng liền kề không bị chồng lấn và không có khoảng trống ở thời điểm chuyển giao. Ngày 1 tháng 4 thuộc mức giá B.
+Adjacent intervals neither overlap nor leave a gap at the transition point. April 1 belongs to price tier B.
 
-### 5.2. Vì sao tránh dùng 23:59:59.999?
+### 5.2. Why avoid using 23:59:59.999?
 
-Cách biểu diễn kết thúc ngày bằng 23:59:59.999 phụ thuộc độ chính xác timestamp của database và ứng dụng. Một hệ thống có microsecond hoặc nanosecond có thể ghi nhận thời điểm nằm sau giá trị đó nhưng vẫn thuộc ngày cần xét.
+Representing the end of a day as `23:59:59.999` depends on the timestamp precision of the database and application. A system with microsecond or nanosecond precision can record a point in time after that value that still belongs to the day in question.
 
-Khoảng nửa mở tránh phải đoán độ chính xác cuối ngày. Với LocalDate, dùng ngày kết thúc exclusive. Với Instant, dùng thời điểm chuyển giao exclusive.
+Half-open intervals avoid guessing end-of-day precision. With `LocalDate`, use an exclusive end date. With `Instant`, use an exclusive transition instant.
 
-### 5.3. Khoảng mở ở đầu hoặc cuối
+### 5.3. Open-ended intervals at the start or end
 
-Một quy tắc có thể không có ngày kết thúc:
+A rule may have no end date:
 
-- effectiveFrom có giá trị.
-- effectiveTo null nghĩa là chưa có thời điểm kết thúc.
+- `effectiveFrom` has a value.
+- A `null` `effectiveTo` means there is no end time yet.
 
-Một số mô hình cũng cần khoảng không xác định thời điểm bắt đầu, nhưng chỉ nên cho phép nếu nghiệp vụ có ý nghĩa rõ. Tránh dùng null tùy tiện khiến không biết nó có nghĩa “vô hạn”, “chưa xác định” hay “dữ liệu thiếu”.
+Some models also need intervals with an unspecified start time, but this should only be allowed if it has clear business meaning. Avoid using `null` arbitrarily so it does not become ambiguous between "infinite", "undetermined", or "missing data".
 
-### 5.4. Kiểm tra khoảng chồng lấn
+### 5.4. Checking for overlapping intervals
 
-Hai khoảng nửa mở [aStart, aEnd) và [bStart, bEnd) chồng lấn khi:
+Two half-open intervals `[aStart, aEnd)` and `[bStart, bEnd)` overlap when:
 
 \[
-aStart < bEnd \quad \text{và} \quad bStart < aEnd
+aStart < bEnd \quad \text{and} \quad bStart < aEnd
 \]
 
-Nếu một end là vô hạn, có thể xem như không có giới hạn trên khi tính toán.
+If one end is infinite, it can be treated as having no upper bound during calculation.
 
-Không phải mọi loại dữ liệu đều cấm chồng lấn. Một khách hàng có thể có nhiều hợp đồng cùng hiệu lực ở các phạm vi khác nhau. Nhưng với một mức thuế duy nhất cho cùng sản phẩm, khu vực và loại giao dịch, chồng lấn có thể là lỗi dữ liệu.
+Not every kind of data forbids overlap. A customer can have multiple contracts simultaneously in effect across different scopes. But for a single tax rate for the same product, region, and transaction type, overlap may be a data error.
 
-Quy tắc uniqueness phải xác định đầy đủ chiều phân loại: cùng sản phẩm, cùng thị trường, cùng loại khách, cùng loại chính sách hoặc phạm vi nào khác.
+Uniqueness rules must specify all classification dimensions: same product, same market, same customer type, same policy type, or other scope.
 
-## 6. Mô hình hóa chính sách có hiệu lực trong Domain Model
+## 6. Modeling Effective Policies in the Domain Model
 
-### 6.1. Tách giá trị chính sách khỏi thời gian hiệu lực
+### 6.1. Separating policy values from effective time
 
-Một chính sách có thể gồm giá trị và khoảng thời gian mà giá trị đó áp dụng.
+A policy can consist of a value and the period during which that value applies.
 
 ~~~java
 public record EffectivePeriod(
@@ -327,9 +327,9 @@ public record EffectivePeriod(
 }
 ~~~
 
-EffectivePeriod có thể là Value Object vì nó được nhận diện bằng hai đầu mút và quy tắc khoảng. Các phương thức contains và overlaps diễn đạt hành vi miền của khoảng hiệu lực.
+`EffectivePeriod` can be a Value Object because it is identified by its two endpoints and interval rules. The `contains` and `overlaps` methods express the domain behavior of an effective period.
 
-### 6.2. Chính sách thuế có hiệu lực theo ngày
+### 6.2. Tax policy effective by date
 
 ~~~java
 public record TaxRate(
@@ -360,11 +360,11 @@ public record TaxRate(
 }
 ~~~
 
-Mức thuế không cần chứa processing time để xác định ngày áp dụng. Thời điểm tạo hoặc ghi nhận phiên bản được quản lý riêng trong lịch sử thay đổi.
+A tax rate does not need to hold processing time to determine its applicable date. Version creation or recording time is managed separately in change history.
 
-### 6.3. Lịch chính sách chọn phiên bản theo ngày nghiệp vụ
+### 6.3. Policy schedule selecting a version by business date
 
-Một PolicySchedule có thể chứa nhiều phiên bản hiệu lực theo thời gian. Khi tìm chính sách, nó dùng businessDate:
+A `PolicySchedule` can hold multiple time-effective versions. When looking up a policy, it uses `businessDate`:
 
 ~~~java
 public final class TaxPolicySchedule {
@@ -391,93 +391,93 @@ public final class TaxPolicySchedule {
 }
 ~~~
 
-Ví dụ giả định danh sách đã được kiểm tra để không có khoảng chồng lấn. Trong triển khai thực tế, nên xác nhận tính duy nhất ngay khi thêm phiên bản hoặc trong constructor/factory của schedule.
+The example assumes the list has already been checked to have no overlapping intervals. In a real implementation, uniqueness should be validated as soon as a version is added or inside the schedule's constructor/factory.
 
-### 6.4. Không dùng createdAt để chọn chính sách có hiệu lực
+### 6.4. Do not use createdAt to select an effective policy
 
-Một bản ghi mới được tạo hôm nay có thể có hiệu lực từ tháng trước hoặc tháng sau. Vì vậy, truy vấn “chính sách áp dụng ngày X” phải lọc theo effective period.
+A new record created today may take effect starting last month or next month. Therefore, queries for "policy applicable on date X" must filter by the effective period.
 
-createdAt hoặc recordedAt chỉ trả lời bản ghi được lưu khi nào. Nếu cần biết “hệ thống đã biết điều gì tại thời điểm Y”, phải kết hợp thêm transaction time.
+`createdAt` or `recordedAt` only answers when the record was saved. If you need to know "what did the system know at time Y", you must also combine transaction time.
 
-## 7. Lịch sử thay đổi và hiệu lực hồi tố
+## 7. Change History and Retroactive Effect
 
-### 7.1. Ghi đè dữ liệu hiện tại làm mất lịch sử
+### 7.1. Overwriting current data loses history
 
-Giả sử mức phí ban đầu là 5%. Sau đó doanh nghiệp điều chỉnh thành 6% từ ngày 1 tháng 4.
+Suppose an initial fee rate is 5%. Later, the business adjusts it to 6% starting April 1.
 
-Nếu chỉ UPDATE rate = 6% trên cùng bản ghi, hệ thống mất thông tin mức phí cũ. Không thể trả lời chính xác giao dịch tháng 3 được tính theo chính sách nào, hoặc tại thời điểm tháng 3 nhân viên đã nhìn thấy mức phí nào.
+If you only run `UPDATE rate = 6%` on the same record, the system loses the old fee rate information. It cannot accurately answer which policy applied to March transactions, or what fee rate staff saw back in March.
 
-Có thể lưu mỗi phiên bản thành một bản ghi riêng với effective period. Khi thay đổi, đóng khoảng cũ và tạo khoảng mới thay vì xóa lịch sử.
+Each version can be stored as a separate record with an effective period. When a change occurs, close the old period and create a new period instead of erasing history.
 
-### 7.2. Thay đổi trong tương lai
+### 7.2. Future-effective changes
 
-Một chính sách được phê duyệt hôm nay nhưng có hiệu lực tháng sau có thể được lưu ngay với effectiveFrom trong tương lai.
+A policy approved today that takes effect next month can be saved immediately with a future `effectiveFrom`.
 
-Khi truy vấn tại ngày hiện tại, hệ thống chưa chọn phiên bản đó. Đến ngày bắt đầu, phiên bản tự động trở thành chính sách áp dụng theo dữ liệu thời gian.
+When querying on the current date, the system does not yet select that version. Once the start date arrives, the version automatically becomes the active policy based on temporal data.
 
-Không cần chờ đến ngày hiệu lực mới ghi nhận quyết định đã được phê duyệt. Tuy nhiên, cần phân biệt trạng thái phê duyệt, trạng thái đã ghi nhận và trạng thái có hiệu lực.
+There is no need to wait until the effective date to record an already approved decision. However, approval status, recorded status, and effective status must be distinguished.
 
-### 7.3. Thay đổi hồi tố
+### 7.3. Retroactive changes
 
-Thay đổi hồi tố xảy ra khi hôm nay hệ thống nhận được thông tin rằng một giá trị đáng lẽ có hiệu lực từ trước đó.
+A retroactive change occurs when the system receives information today stating that a value should have taken effect earlier.
 
-Ví dụ, ngày 12 tháng 6 nhận quyết định điều chỉnh phí áp dụng từ ngày 1 tháng 6. Hệ thống cần xác định:
+For example, on June 12 a decision is received adjusting fees effective from June 1. The system must determine:
 
-- Những giao dịch nào trong khoảng bị ảnh hưởng?
-- Hóa đơn đã phát hành có cần điều chỉnh không?
-- Có cần tính lại báo cáo hoặc công nợ không?
-- Phiên bản cũ có được giữ để giải thích kết quả trước khi biết quyết định mới không?
-- Ai phê duyệt thay đổi hồi tố?
+- Which transactions in the period are affected?
+- Do already issued invoices need adjustment?
+- Do reports or balances need recalculation?
+- Is the old version retained to explain results before the new decision was known?
+- Who approved the retroactive change?
 
-Không nên tự động sửa mọi giao dịch lịch sử chỉ vì một chính sách được nhập hồi tố. Quy trình điều chỉnh cần tuân theo quy tắc pháp lý và nghiệp vụ.
+You should not automatically modify every historical transaction just because a policy was entered retroactively. Adjustment workflows must follow legal and business rules.
 
-### 7.4. Tách hành động thay đổi khỏi khoảng thời gian hiệu lực
+### 7.4. Separating the change action from the effective period
 
-Một lệnh thay đổi có thể chứa:
+A change command can contain:
 
-- effectiveFrom: ngày bắt đầu áp dụng.
-- requestedAt: thời điểm yêu cầu được gửi.
-- approvedAt: thời điểm được phê duyệt.
-- recordedAt: thời điểm phiên bản được lưu.
+- `effectiveFrom`: effective start date.
+- `requestedAt`: time the request was submitted.
+- `approvedAt`: time it was approved.
+- `recordedAt`: time the version was saved.
 
-Không nhất thiết phải lưu tất cả nếu không có nhu cầu. Nhưng nếu cần audit và giải thích quyết định, các mốc phải có semantics riêng.
+It is not strictly necessary to store all of them if there is no need. But if auditing and decision explanation are required, each milestone must have its own semantics.
 
-## 8. Bitemporal — quản lý hai chiều thời gian
+## 8. Bitemporal — Managing Two Dimensions of Time
 
-### 8.1. Hai câu hỏi lịch sử khác nhau
+### 8.1. Two different historical questions
 
-Bitemporal modeling quản lý đồng thời hai chiều:
+Bitemporal modeling manages two dimensions simultaneously:
 
-- **Valid time**: khoảng thời gian thông tin đúng trong thế giới nghiệp vụ.
-- **Transaction time**: khoảng thời gian hệ thống lưu phiên bản thông tin đó như dữ liệu hiện hành đã biết.
+- **Valid time**: the period during which information is true in the business world.
+- **Transaction time**: the period during which the system stores that version of information as current known data.
 
-Ví dụ:
+Example:
 
-Ngày 12 tháng 6, hệ thống mới ghi nhận rằng mức phí 6% có hiệu lực từ ngày 1 tháng 6.
+On June 12, the system first records that a 6% fee rate takes effect from June 1.
 
-| Phiên bản | Valid time | Transaction time | Rate |
+| Version | Valid time | Transaction time | Rate |
 |---|---|---|---|
-| A | [01/01, vô hạn) | [01/01, 12/06) | 5% |
-| B1 | [01/01, 01/06) | [12/06, vô hạn) | 5% |
-| B2 | [01/06, vô hạn) | [12/06, vô hạn) | 6% |
+| A | [01/01, infinity) | [01/01, 12/06) | 5% |
+| B1 | [01/01, 01/06) | [12/06, infinity) | 5% |
+| B2 | [01/06, infinity) | [12/06, infinity) | 6% |
 
-Bảng rút gọn này cho thấy:
-- Hỏi “mức phí có hiệu lực ngày 5 tháng 6 theo hiểu biết hiện tại?” → 6%.
-- Hỏi “ngày 8 tháng 6 hệ thống đang lưu mức phí nào cho ngày 5 tháng 6?” → 5%.
+This condensed table shows:
+- Asking "what fee rate is effective on June 5 according to current knowledge?" -> 6%.
+- Asking "on June 8, what fee rate was the system storing for June 5?" -> 5%.
 
-Nếu chỉ có valid time, câu hỏi thứ hai không thể được trả lời chính xác sau khi lịch sử bị cập nhật.
+With only valid time, the second question cannot be answered accurately after history is updated.
 
-### 8.2. Valid time và transaction time không thay thế nhau
+### 8.2. Valid time and transaction time do not replace each other
 
-Valid time trả lời thông tin áp dụng trong nghiệp vụ khi nào. Transaction time trả lời hệ thống biết hoặc lưu thông tin đó khi nào.
+Valid time answers when information applies in the business. Transaction time answers when the system knew or stored that information.
 
-Một quyết định có thể được ghi nhận hôm nay và có hiệu lực trong quá khứ. Một quyết định khác có thể được ghi nhận hôm nay và có hiệu lực trong tương lai.
+One decision can be recorded today and take effect in the past. Another decision can be recorded today and take effect in the future.
 
-Bitemporal không phải là việc thêm hai cột timestamp cho đủ. Nó cần giữ các phiên bản lịch sử theo cả hai chiều và có quy tắc cập nhật không phá hủy thông tin đã ghi nhận.
+Bitemporal modeling is not just adding two timestamp columns for completeness. It requires retaining historical versions along both axes and having update rules that do not destroy previously recorded information.
 
-### 8.3. Mô hình dữ liệu bitemporal đơn giản
+### 8.3. A simple bitemporal data model
 
-Ví dụ bảng lưu lịch sử mức phí:
+Example table storing fee rate history:
 
 ~~~sql
 CREATE TABLE service_rate_history (
@@ -495,17 +495,17 @@ CREATE TABLE service_rate_history (
 );
 ~~~
 
-Quy ước:
-- valid_from inclusive.
-- valid_to exclusive; null nghĩa là chưa có ngày kết thúc.
-- recorded_from inclusive.
-- recorded_to exclusive; null nghĩa là phiên bản đang được hệ thống giữ như hiện hành.
+Conventions:
+- `valid_from` inclusive.
+- `valid_to` exclusive; `null` means no end date yet.
+- `recorded_from` inclusive.
+- `recorded_to` exclusive; `null` means the version is currently retained by the system as active knowledge.
 
-Đây là schema minh họa. Cần bổ sung khóa nghiệp vụ, ràng buộc không chồng lấn và chiến lược cập nhật phù hợp với database đang sử dụng.
+This is an illustrative schema. Business keys, non-overlapping constraints, and update strategies suited to the target database must be added.
 
-### 8.4. Truy vấn theo thời điểm nghiệp vụ và thời điểm hệ thống biết
+### 8.4. Querying by business time and system-known time
 
-Muốn biết mức phí có hiệu lực tại businessDate theo thông tin hệ thống đã biết ở knownAt:
+To find the fee rate effective at `businessDate` according to what the system knew at `knownAt`:
 
 ~~~sql
 SELECT service_code, rate
@@ -517,37 +517,37 @@ WHERE service_code = :serviceCode
   AND (recorded_to IS NULL OR :knownAt < recorded_to);
 ~~~
 
-Truy vấn có hai điều kiện thời gian độc lập. Nếu bỏ điều kiện recorded time, hệ thống chỉ trả phiên bản đang được biết hiện tại, không tái hiện được góc nhìn lịch sử.
+The query has two independent time conditions. If the recorded time condition is omitted, the system only returns the version currently known, without reproducing the historical perspective.
 
-### 8.5. Ghi nhận điều chỉnh hồi tố mà không xóa lịch sử đã biết
+### 8.5. Recording retroactive adjustments without erasing known history
 
-Khi nhận thay đổi mới:
+When receiving a new change:
 
-1. Đóng transaction time của phiên bản đang được hệ thống xem là hiện hành bằng cách đặt recorded_to.
-2. Tạo một hoặc nhiều phiên bản mới với recorded_from là thời điểm ghi nhận mới.
-3. Chia valid period nếu chỉ một đoạn thời gian bị điều chỉnh.
-4. Giữ phiên bản cũ để có thể trả lời câu hỏi hệ thống đã biết gì trước thời điểm sửa.
-5. Thực hiện trong transaction để không để lộ lịch sử ở trạng thái nửa chừng.
+1. Close the transaction time of the versions currently considered active by the system by setting `recorded_to`.
+2. Create one or more new versions with `recorded_from` set to the new recording timestamp.
+3. Split the valid period if only a portion of time is adjusted.
+4. Keep the old versions so questions about what the system knew before the edit can still be answered.
+5. Execute inside a transaction so half-updated history is never exposed.
 
-Việc chia khoảng phải bảo đảm các phiên bản hiện hành không chồng lấn trong cùng phạm vi nghiệp vụ nếu chính sách yêu cầu duy nhất.
+Interval splitting must ensure that active versions do not overlap within the same business scope if the policy requires uniqueness.
 
-### 8.6. Khi nào cần bitemporal?
+### 8.6. When is bitemporal needed?
 
-Bitemporal hữu ích khi cần trả lời đồng thời:
+Bitemporal is useful when you need to answer all of the following simultaneously:
 
-- Điều gì thực sự có hiệu lực tại một ngày trong quá khứ?
-- Tại thời điểm đó hệ thống đã biết thông tin nào?
-- Ai đã ghi nhận thay đổi và khi nào?
-- Một báo cáo cũ được tạo dựa trên phiên bản dữ liệu nào?
-- Một quyết định hồi tố ảnh hưởng thế nào đến kết quả trước đây?
+- What was actually in effect on a past date?
+- At that point in time, what information did the system know?
+- Who recorded the change and when?
+- Which data version was an old report generated from?
+- How does a retroactive decision affect prior results?
 
-Không phải mọi bảng đều cần bitemporal. Với dữ liệu không cần tái dựng góc nhìn lịch sử, validFrom/validTo cùng audit log có thể đủ. Hãy cân nhắc chi phí lưu trữ, truy vấn, chỉnh sửa khoảng và vận hành.
+Not every table needs bitemporal modeling. For data that does not require reconstructing historical perspectives, `validFrom`/`validTo` plus an audit log may suffice. Weigh storage, querying, interval-splitting, and operational costs.
 
-## 9. Thời gian trong Domain Event và Event Sourcing
+## 9. Time in Domain Events and Event Sourcing
 
-### 9.1. Một event có thể mang nhiều mốc thời gian
+### 9.1. An event can carry multiple timestamps
 
-Ví dụ event xác nhận hợp đồng:
+Example contract activation event:
 
 ~~~java
 public record ContractActivated(
@@ -560,91 +560,91 @@ public record ContractActivated(
 }
 ~~~
 
-Trong đó:
-- occurredAt là lúc sự kiện xác nhận được phát sinh.
-- effectiveFrom là ngày hợp đồng bắt đầu có hiệu lực.
-- eventId nhận diện message hoặc event cụ thể.
+Where:
+- `occurredAt` is when the activation event was raised.
+- `effectiveFrom` is the date the contract starts taking effect.
+- `eventId` identifies the specific message or event.
 
-Consumer có thể nhận event muộn hơn. Consumer cần ghi receivedAt và processedAt riêng nếu cần theo dõi vận hành.
+A consumer may receive the event later. The consumer should record `receivedAt` and `processedAt` separately if operational monitoring is needed.
 
-### 9.2. Event time không phải processing time
+### 9.2. Event time is not processing time
 
-Trong event-driven system, event time thường mô tả lúc sự kiện xảy ra ở nguồn. Processing time là lúc consumer xử lý sự kiện.
+In an event-driven system, event time typically describes when the event occurred at the source. Processing time is when a consumer processes the event.
 
-Nếu consumer xử lý lại message sau một ngày, event time không thay đổi. Nếu dùng processing time để dựng lịch sử nghiệp vụ, thứ tự hoặc ngày của sự kiện có thể bị sai.
+If a consumer replays a message a day later, event time does not change. If processing time is used to build business history, the ordering or dates of events can become wrong.
 
-### 9.3. Event Sourcing không tự động giải quyết mọi câu hỏi thời gian
+### 9.3. Event Sourcing does not automatically solve every time question
 
-Event Sourcing lưu chuỗi sự kiện để tái dựng trạng thái. Tuy nhiên, cần xác định timestamp của event có ý nghĩa gì:
+Event Sourcing stores a sequence of events to reconstruct state. However, you must define what an event's timestamp means:
 
-- Thời điểm hành động nghiệp vụ xảy ra?
-- Thời điểm command được chấp nhận?
-- Thời điểm event được append vào event store?
-- Thời điểm event có hiệu lực trong nghiệp vụ?
+- When the business action occurred?
+- When the command was accepted?
+- When the event was appended to the event store?
+- When the event takes effect in the business?
 
-Một event stream có thứ tự append, nhưng thứ tự append không luôn giống thứ tự xảy ra ngoài đời. Message có thể đến muộn hoặc được hiệu chỉnh hồi tố.
+An event stream has an append order, but append order is not always the same as real-world occurrence order. Messages can arrive late or be corrected retroactively.
 
-Nếu cần tái dựng trạng thái “theo hiệu lực nghiệp vụ tại ngày X”, projection phải áp dụng semantics effective time và xử lý event đến muộn. Không chỉ replay theo thứ tự append rồi giả định kết quả luôn đúng với mọi câu hỏi lịch sử.
+If state needs to be reconstructed "as of business effective date X", the projection must apply effective time semantics and handle late-arriving events. Do not simply replay in append order and assume the result is always right for every historical question.
 
-### 9.4. Xử lý event đến muộn và ngoài thứ tự
+### 9.4. Handling late-arriving and out-of-order events
 
-Consumer cần phân biệt:
+Consumers must distinguish:
 
-- Event trùng: đã xử lý cùng Event ID.
-- Event đến muộn: occurredAt cũ hơn những event đã xử lý.
-- Event ngoài thứ tự: sequence hoặc version không theo thứ tự mong đợi.
-- Event hồi tố: sự kiện mới ghi nhận một thay đổi có hiệu lực trong quá khứ.
+- Duplicate event: already processed the same Event ID.
+- Late-arriving event: `occurredAt` is older than already processed events.
+- Out-of-order event: sequence or version is not in the expected order.
+- Retroactive event: a new event recording a change effective in the past.
 
-Cách xử lý có thể là:
-- Deduplicate theo Event ID.
-- Kiểm tra Aggregate version hoặc sequence.
-- Lưu event chờ nếu thiếu sự kiện trước.
-- Rebuild projection hoặc tính lại khoảng hiệu lực.
-- Phát lệnh bù trừ theo quy trình nghiệp vụ.
+Handling strategies can include:
+- Deduplicating by Event ID.
+- Checking Aggregate version or sequence.
+- Buffering pending events if preceding events are missing.
+- Rebuilding projections or recalculating effective periods.
+- Issuing compensating commands per business workflows.
 
-Không nên tự động loại bỏ mọi event có occurredAt nhỏ hơn event gần nhất. Có thể đó là dữ liệu đến muộn nhưng vẫn hợp lệ.
+Do not automatically discard every event whose `occurredAt` is earlier than the most recent event. It may be late-arriving yet completely valid data.
 
-## 10. Múi giờ và lịch nghiệp vụ
+## 10. Time Zones and Business Calendars
 
-### 10.1. Lưu thời điểm tuyệt đối, hiển thị theo timezone có nghĩa
+### 10.1. Store absolute instants, display in a meaningful timezone
 
-Với thời điểm xảy ra chính xác, lưu Instant hoặc kiểu timestamp có timezone semantics rõ ràng. Khi hiển thị, chuyển sang timezone được quy định bởi nghiệp vụ hoặc người dùng.
+For exact points of occurrence, store `Instant` or a timestamp type with clear timezone semantics. When displaying, convert to the timezone specified by the business or user.
 
-Ví dụ một giao dịch được lưu là 2026-11-18T16:30:00Z có thể hiển thị thành sáng hôm sau ở một timezone khác. Không nên đổi timestamp gốc chỉ để phù hợp màn hình.
+For example, a transaction stored as `2026-11-18T16:30:00Z` may display as the next morning in another timezone. Do not alter the original timestamp just to match a screen display.
 
-### 10.2. Ngày kinh doanh có thể khác ngày UTC
+### 10.2. Business date can differ from UTC date
 
-Một ngân hàng có thể chốt ngày kinh doanh theo timezone của chi nhánh. Một giao dịch lúc 00:30 UTC có thể vẫn thuộc ngày kinh doanh trước đó ở một khu vực khác.
+A bank may close its business day according to a branch's timezone. A transaction at `00:30 UTC` might still belong to the previous business day in another region.
 
-Hãy định nghĩa rõ:
-- Business timezone của tổ chức hoặc chi nhánh.
-- Thời điểm cut-off trong ngày.
-- Quy tắc ngày nghỉ và cuối tuần.
-- Cách xử lý giao dịch sau giờ cut-off.
+Clearly define:
+- The business timezone of the organization or branch.
+- The daily cut-off time.
+- Holiday and weekend rules.
+- How transactions after the cut-off time are handled.
 
-Không dùng LocalDate.now() không tham số trong logic miền vì nó dựa vào timezone mặc định của máy. Hãy nhận Clock hoặc business date được xác định rõ từ tầng ứng dụng.
+Do not use parameterless `LocalDate.now()` in domain logic because it relies on the machine's default timezone. Accept a `Clock` or a business date explicitly resolved by the application layer.
 
-### 10.3. Daylight Saving Time tạo ra khoảng trống và thời điểm lặp
+### 10.3. Daylight Saving Time creates gaps and repeated times
 
-Ở các vùng có DST:
-- Khi đồng hồ tiến lên, một số giờ địa phương không tồn tại.
-- Khi đồng hồ lùi lại, một số giờ địa phương xảy ra hai lần.
+In regions with DST:
+- When clocks spring forward, certain local hours do not exist.
+- When clocks fall back, certain local hours occur twice.
 
-Nếu lịch hẹn được lưu bằng LocalDateTime mà không có ZoneId hoặc offset, một số thời điểm có thể mơ hồ.
+If appointments are stored as `LocalDateTime` without a `ZoneId` or offset, some points in time become ambiguous.
 
-Khi nhận lịch hẹn địa phương, cần có timezone vùng và quy tắc giải quyết gap/overlap. Có thể yêu cầu người dùng chọn một trong hai offset khi giờ xảy ra hai lần.
+When accepting local appointment times, require a regional timezone and rules for resolving gaps/overlaps. Users can be prompted to choose one of the two offsets when an hour occurs twice.
 
-### 10.4. Không dùng timezone mặc định của server
+### 10.4. Do not rely on the server's default timezone
 
-Server có thể chạy UTC trong khi người dùng ở múi giờ khác. Một node khác có thể được cấu hình timezone khác. Nếu code dựa vào default timezone, kết quả có thể khác giữa máy phát triển, CI và production.
+Servers may run in UTC while users are in different timezones. Different nodes may be configured with different timezones. If code relies on the default timezone, results can differ across development machines, CI, and production.
 
-Hãy cấu hình timezone rõ ràng, ưu tiên UTC cho timestamp tuyệt đối và truyền ZoneId cụ thể khi tính lịch nghiệp vụ.
+Configure timezones explicitly, prefer UTC for absolute timestamps, and pass a specific `ZoneId` when calculating business calendars.
 
-## 11. API và hợp đồng tích hợp về thời gian
+## 11. Time in APIs and Integration Contracts
 
-### 11.1. Tên trường phải thể hiện semantics
+### 11.1. Field names must express semantics
 
-Tránh API chỉ có một trường timestamp không rõ nghĩa:
+Avoid APIs with a single ambiguous `timestamp` field:
 
 ~~~json
 {
@@ -652,7 +652,7 @@ Tránh API chỉ có một trường timestamp không rõ nghĩa:
 }
 ~~~
 
-Thay vào đó, dùng tên cụ thể:
+Instead, use specific names:
 
 ~~~json
 {
@@ -662,27 +662,27 @@ Thay vào đó, dùng tên cụ thể:
 }
 ~~~
 
-Consumer biết mốc nào dùng cho lịch sử nghiệp vụ và mốc nào dùng để audit.
+Consumers know which milestone is for business history and which is for auditing.
 
-### 11.2. Định dạng timestamp nên có offset hoặc UTC
+### 11.2. Timestamp formats should include an offset or UTC
 
-Với Instant, API thường trao đổi ISO 8601/RFC 3339 có Z hoặc offset, ví dụ 2026-06-12T09:00:00Z. Không gửi local datetime không có timezone nếu consumer cần xác định thời điểm tuyệt đối.
+For `Instant`, APIs typically exchange ISO 8601/RFC 3339 strings with `Z` or an offset, such as `2026-06-12T09:00:00Z`. Do not send local datetimes without a timezone if consumers need to determine an absolute point in time.
 
-Với ngày hiệu lực theo lịch, dùng chuỗi ngày ISO như 2026-06-01 và định nghĩa rõ đó là ngày lịch của phạm vi nghiệp vụ nào.
+For calendar effective dates, use an ISO date string like `2026-06-01` and clearly define which business scope's calendar date it represents.
 
-### 11.3. Hợp đồng cần xác định độ chính xác
+### 11.3. Contracts must specify precision
 
-Database và ngôn ngữ có thể hỗ trợ độ chính xác khác nhau: giây, mili giây, micro giây hoặc nano giây.
+Databases and programming languages may support different precisions: seconds, milliseconds, microseconds, or nanoseconds.
 
-Nếu một hệ thống lưu microsecond còn hệ thống khác chỉ giữ millisecond, so sánh timestamp có thể lệch. Hãy thống nhất precision, rounding/truncation và quy tắc so sánh trong hợp đồng.
+If one system stores microseconds while another only keeps milliseconds, timestamp comparisons may diverge. Agree on precision, rounding/truncation, and comparison rules in the contract.
 
-### 11.4. Không suy diễn effective time từ receivedAt
+### 11.4. Do not infer effective time from receivedAt
 
-Một consumer nhận message lúc 10:05 không có nghĩa thay đổi có hiệu lực lúc 10:05. Nếu producer không cung cấp effectiveFrom, cần xác định chính sách mặc định hoặc từ chối dữ liệu thiếu thay vì tự gán receivedAt một cách âm thầm.
+A consumer receiving a message at 10:05 does not mean the change took effect at 10:05. If the producer does not provide `effectiveFrom`, define an explicit default policy or reject missing data instead of silently assigning `receivedAt`.
 
-## 12. Kiểm thử logic thời gian
+## 12. Testing Time Logic
 
-### 12.1. Tiêm Clock để test lặp lại được
+### 12.1. Inject Clock for repeatable tests
 
 ~~~java
 public final class PolicyService {
@@ -705,7 +705,7 @@ public final class PolicyService {
 }
 ~~~
 
-Test dùng Clock cố định:
+Tests use a fixed `Clock`:
 
 ~~~java
 Clock fixedClock = Clock.fixed(
@@ -714,157 +714,156 @@ Clock fixedClock = Clock.fixed(
 );
 ~~~
 
-Sau đó truyền ZoneId của nghiệp vụ để xác định business date. Cùng một test sẽ cho kết quả giống nhau trên mọi máy.
+Then pass the business `ZoneId` to determine the business date. The same test will produce the same result on every machine.
 
-### 12.2. Kiểm tra boundary của khoảng hiệu lực
+### 12.2. Checking boundaries of effective periods
 
-Với khoảng [from, to), test cần xác nhận:
+For the interval `[from, to)`, tests should verify:
 
-- Ngày trước from: false.
-- Đúng from: true.
-- Ngày nằm giữa: true.
-- Ngày trước to: true.
-- Đúng to: false.
-- Ngày sau to: false.
+- Date before `from`: `false`.
+- Exactly `from`: `true`.
+- Date in between: `true`.
+- Date before `to`: `true`.
+- Exactly `to`: `false`.
+- Date after `to`: `false`.
 
-Nếu to là null, xác nhận khoảng vẫn hiệu lực ở các ngày sau from theo chính sách.
+If `to` is `null`, verify the period remains effective on dates after `from` according to policy.
 
-### 12.3. Kiểm tra khoảng chồng lấn và liền kề
+### 12.3. Checking overlapping and adjacent intervals
 
-Ví dụ:
-- [01/01, 01/04) và [01/04, 01/07) không chồng lấn.
-- [01/01, 01/05) và [01/04, 01/07) chồng lấn.
-- [01/01, vô hạn) và [01/04, 01/07) chồng lấn.
+Examples:
+- `[01/01, 01/04)` and `[01/04, 01/07)` do not overlap.
+- `[01/01, 01/05)` and `[01/04, 01/07)` overlap.
+- `[01/01, infinity)` and `[01/04, 01/07)` overlap.
 
-Kiểm thử các trường hợp này giúp phát hiện lỗi khi thêm phiên bản chính sách.
+Testing these cases helps catch bugs when adding policy versions.
 
-### 12.4. Kiểm thử timezone và DST
+### 12.4. Testing timezones and DST
 
-Với nghiệp vụ phụ thuộc timezone:
-- Kiểm tra cùng Instant được chuyển thành ngày khác nhau ở hai timezone.
-- Kiểm tra thời điểm nằm trong DST gap.
-- Kiểm tra thời điểm lặp khi DST kết thúc.
-- Kiểm tra timezone mặc định của máy không ảnh hưởng kết quả.
+For timezone-dependent business logic:
+- Verify the same `Instant` converts to different dates in two timezones.
+- Verify points in time falling inside a DST gap.
+- Verify repeated times when DST ends.
+- Verify the machine's default timezone does not affect results.
 
-Không chỉ test UTC nếu nghiệp vụ thực sự dùng lịch địa phương.
+Do not test only UTC if the business genuinely uses local calendars.
 
-### 12.5. Kiểm thử event đến muộn và điều chỉnh hồi tố
+### 12.5. Testing late-arriving events and retroactive adjustments
 
-Tạo test theo thứ tự:
-1. Ghi nhận một chính sách hiện hành.
-2. Ghi nhận một giao dịch theo chính sách đó.
-3. Nhận thay đổi có effectiveFrom nằm trong quá khứ.
-4. Kiểm tra kết quả hiện tại theo valid time.
-5. Kiểm tra góc nhìn tại recorded time trước thay đổi.
-6. Xác nhận lịch sử cũ vẫn có thể truy vấn.
+Create tests in sequence:
+1. Record a currently active policy.
+2. Record a transaction under that policy.
+3. Receive a change with `effectiveFrom` in the past.
+4. Check the current result by valid time.
+5. Check the perspective at a recorded time prior to the change.
+6. Confirm old history remains queryable.
 
-Những test này đặc biệt quan trọng với dữ liệu tài chính, hợp đồng, bảo hiểm và tuân thủ.
+These tests are especially important for financial, contract, insurance, and compliance data.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-### Dùng một trường timestamp cho mọi mục đích
+### Using a single timestamp field for every purpose
 
-occurredAt, processedAt, recordedAt và effectiveAt trả lời các câu hỏi khác nhau. Hãy đặt tên và semantics rõ.
+`occurredAt`, `processedAt`, `recordedAt`, and `effectiveAt` answer different questions. Give them clear names and semantics.
 
-### Dùng processing time thay cho business time
+### Using processing time instead of business time
 
-Message đến muộn có thể bị tính vào sai ngày hoặc sai kỳ. Dùng event time hoặc effective time theo quy tắc nghiệp vụ.
+Late-arriving messages may be counted in the wrong day or period. Use event time or effective time according to business rules.
 
-### Dùng createdAt để chọn phiên bản chính sách
+### Using createdAt to select a policy version
 
-Phiên bản mới nhất được ghi nhận không nhất thiết là phiên bản có hiệu lực cho giao dịch đang xét. Truy vấn theo effective period.
+The most recently recorded version is not necessarily the version effective for the transaction under consideration. Query by effective period.
 
-### Ghi đè lịch sử
+### Overwriting history
 
-UPDATE giá trị hiện tại mà không giữ phiên bản cũ khiến hệ thống không thể tái dựng kết quả lịch sử. Dùng version history hoặc bitemporal khi cần.
+Running `UPDATE` on current values without keeping old versions leaves the system unable to reconstruct historical results. Use version history or bitemporal modeling when needed.
 
-### Lưu LocalDateTime như thể nó là Instant
+### Storing LocalDateTime as if it were an Instant
 
-LocalDateTime không xác định timezone và có thể mơ hồ khi chuyển DST. Hãy dùng kiểu phù hợp với ý nghĩa dữ liệu.
+`LocalDateTime` does not identify a timezone and can be ambiguous across DST transitions. Use a type suited to the data's meaning.
 
-### Dùng timezone mặc định của server
+### Using the server's default timezone
 
-Kết quả có thể khác giữa môi trường. Dùng UTC cho thời điểm tuyệt đối và ZoneId được định nghĩa cho lịch nghiệp vụ.
+Results can differ across environments. Use UTC for absolute points in time and an explicit `ZoneId` for business calendars.
 
-### Kết thúc khoảng bằng 23:59:59.999
+### Ending intervals with 23:59:59.999
 
-Độ chính xác timestamp có thể khác nhau. Dùng khoảng nửa mở [from, to).
+Timestamp precision may vary. Use half-open intervals `[from, to)`.
 
-### Giả định event append order là business order
+### Assuming event append order is business order
 
-Event có thể đến muộn hoặc được ghi nhận hồi tố. Cần semantics thời gian và version rõ ràng.
+Events can arrive late or be recorded retroactively. Clear temporal semantics and versioning are required.
 
-### Bitemporal ở mọi nơi
+### Using bitemporal everywhere
 
-Bitemporal tăng chi phí lưu trữ, truy vấn và vận hành. Chỉ dùng khi cần trả lời cả câu hỏi valid time và “hệ thống đã biết gì tại thời điểm đó”.
+Bitemporal modeling increases storage, query, and operational overhead. Use it only when you need to answer both valid-time questions and "what did the system know at that time".
 
-### Không kiểm thử ngày biên
+### Not testing boundary dates
 
-Các lỗi thường nằm đúng tại effectiveFrom, effectiveTo, cut-off và DST. Hãy biến chúng thành test case cụ thể.
+Bugs often hide right at `effectiveFrom`, `effectiveTo`, cut-offs, and DST transitions. Turn them into concrete test cases.
 
-## 14. Bài tập thực hành: quản lý phiên bản giá dịch vụ
+## 14. Practice Exercise: Managing Service Price Versions
 
-Một nền tảng dịch vụ có bảng giá thay đổi theo thị trường. Nhân viên có thể nhập bảng giá hôm nay nhưng áp dụng từ đầu tháng sau. Đôi khi doanh nghiệp nhận quyết định điều chỉnh hồi tố từ đầu tháng hiện tại.
+A service platform has pricing tables that vary by market. Staff can enter a pricing table today that takes effect at the beginning of next month. Sometimes the business receives a retroactive adjustment decision effective from the start of the current month.
 
-Yêu cầu:
+Requirements:
 
-- Mỗi thị trường và loại dịch vụ có một mức giá có hiệu lực tại một ngày nghiệp vụ.
-- Các khoảng hiệu lực của cùng phạm vi không được chồng lấn.
-- Hệ thống phải lưu thời điểm nhập và người nhập.
-- Có thể truy vấn mức giá hiện hành cho một ngày bất kỳ.
-- Có thể giải thích ngày 10 tháng này hệ thống đã biết mức giá nào cho ngày 5 tháng này.
-- Một thay đổi hồi tố không được xóa lịch sử phiên bản đã ghi nhận trước đó.
+- Each market and service type has one effective price rate on a given business day.
+- Effective periods within the same scope must not overlap.
+- The system must store the entry timestamp and the user who entered it.
+- It must be possible to query the currently active price rate for any date.
+- It must be possible to explain which price rate the system knew for the 5th of this month as of the 10th of this month.
+- A retroactive change must not delete previously recorded version history.
 
-Hãy thực hiện:
+Tasks:
 
-1. Xác định trường nào là valid time, trường nào là transaction time.
-2. Chọn LocalDate hay Instant cho effective period và giải thích.
-3. Thiết kế Value Object EffectivePeriod.
-4. Thiết kế Aggregate hoặc repository quản lý các phiên bản giá.
-5. Xác định quy tắc khoảng nửa mở và kiểm tra overlap.
-6. Thiết kế bảng bitemporal và truy vấn theo businessDate/knownAt.
-7. Viết test cho thay đổi tương lai, thay đổi hồi tố và khoảng liền kề.
-8. Xác định quy trình phê duyệt và tính lại hóa đơn nếu giá hồi tố ảnh hưởng giao dịch đã hoàn tất.
+1. Identify which fields represent valid time and which represent transaction time.
+2. Choose `LocalDate` or `Instant` for the effective period and explain why.
+3. Design the `EffectivePeriod` Value Object.
+4. Design an Aggregate or repository managing price versions.
+5. Define half-open interval rules and overlap checking.
+6. Design a bitemporal table and queries by `businessDate`/`knownAt`.
+7. Write tests for future changes, retroactive changes, and adjacent intervals.
+8. Define the approval and invoice recalculation workflow if retroactive pricing affects completed transactions.
 
-### 14.1. Gợi ý bộ dữ liệu
+### 14.1. Suggested dataset
 
-| Phiên bản | Giá | Valid time | Recorded time |
+| Version | Price | Valid time | Recorded time |
 |---|---:|---|---|
-| A | 5% | [01/01, vô hạn) | [01/01, 12/06) |
-| B1 | 5% | [01/01, 01/06) | [12/06, vô hạn) |
-| B2 | 6% | [01/06, vô hạn) | [12/06, vô hạn) |
+| A | 5% | [01/01, infinity) | [01/01, 12/06) |
+| B1 | 5% | [01/01, 01/06) | [12/06, infinity) |
+| B2 | 6% | [01/06, infinity) | [12/06, infinity) |
 
-Các câu hỏi cần trả lời:
-- Giá áp dụng cho ngày 05/06 theo hiểu biết hiện tại là bao nhiêu?
-- Ngày 08/06, hệ thống đang lưu giá nào cho ngày 05/06?
-- Ngày 15/06, hệ thống lưu giá nào cho ngày 10/06?
-- Nếu có một điều chỉnh mới ngày 20/06 có hiệu lực từ 10/06, các câu trả lời lịch sử thay đổi thế nào?
+Questions to answer:
+- What is the applicable rate for June 5 according to current knowledge?
+- On June 8, what rate was the system storing for June 5?
+- On June 15, what rate is the system storing for June 10?
+- If a new adjustment arrives on June 20 effective from June 10, how do the historical answers change?
 
-## 15. Checklist thiết kế thời gian và lịch sử
+## 15. Time and History Design Checklist
 
-Trước khi hoàn thành một mô hình hoặc use case có yếu tố thời gian, hãy kiểm tra:
+Before finalizing a model or use case with a temporal aspect, check:
 
-- Đã định nghĩa rõ occurredAt, receivedAt, processedAt và recordedAt nếu cần.
-- Đã xác định effective time thuộc ngày lịch hay một thời điểm tuyệt đối.
-- Đã chọn Instant, LocalDate, ZonedDateTime hoặc kiểu phù hợp với semantics.
-- Business timezone và cut-off được xác định rõ.
-- Không phụ thuộc timezone mặc định của máy.
-- Khoảng hiệu lực dùng quy ước inclusive/exclusive nhất quán.
-- Quy tắc overlap được xác định theo đúng phạm vi nghiệp vụ.
-- Thay đổi tương lai và thay đổi hồi tố có quy trình rõ.
-- Lịch sử cũ được giữ nếu cần tái dựng góc nhìn trước đây.
-- Bitemporal chỉ được dùng khi cần cả valid time và transaction time.
-- Event time không bị nhầm với consumer processing time.
-- API/event contract nêu rõ semantics và precision của timestamp.
-- Có unit test cho boundary, timezone, DST và Clock.
-- Có integration test cho lưu trữ và truy vấn lịch sử.
-- Có quy trình phê duyệt, audit và tính lại dữ liệu bị ảnh hưởng.
+- Are `occurredAt`, `receivedAt`, `processedAt`, and `recordedAt` clearly defined where needed?
+- Is effective time determined to be a calendar date or an absolute instant?
+- Are `Instant`, `LocalDate`, `ZonedDateTime`, or other types chosen to match semantics?
+- Are the business timezone and cut-off clearly defined?
+- Is there no dependency on the machine's default timezone?
+- Do effective periods use consistent inclusive/exclusive conventions?
+- Are overlap rules defined for the exact business scope?
+- Do future and retroactive changes have clear workflows?
+- Is old history preserved when reconstructing past views is required?
+- Is bitemporal modeling used only when both valid time and transaction time are required?
+- Is event time not confused with consumer processing time?
+- Do API/event contracts state timestamp semantics and precision?
+- Are there unit tests for boundaries, timezones, DST, and `Clock`?
+- Are there integration tests for storing and querying history?
+- Are approval, auditing, and recalculation processes in place for affected data?
 
-## Kết luận
+## Conclusion
 
-Thời điểm xử lý cho biết hệ thống thực hiện công việc khi nào; thời điểm ghi nhận cho biết hệ thống lưu phiên bản thông tin khi nào; thời điểm có hiệu lực nghiệp vụ cho biết thông tin được xem là đúng trong thế giới nghiệp vụ từ lúc nào. Chúng có thể trùng nhau nhưng không nên mặc định là một.
+Processing time indicates when the system performed the work; recorded time indicates when the system saved a version of information; business effective time indicates when information is considered true in the business world. They may coincide, but they should never be assumed to be identical by default.
 
-Mô hình thời gian tốt bắt đầu bằng việc xác định câu hỏi nghiệp vụ cần trả lời. Dùng Instant cho điểm thời gian tuyệt đối, LocalDate cho ngày lịch, ZoneId cho quy tắc timezone và khoảng nửa mở cho các phiên bản hiệu lực khi phù hợp. Khi cần biết cả điều gì có hiệu lực trong quá khứ lẫn hệ thống đã biết gì tại một thời điểm trước đây, bitemporal modeling giữ lại hai chiều lịch sử đó.
+A good temporal model starts by identifying the business questions that need to be answered. Use `Instant` for absolute points in time, `LocalDate` for calendar dates, `ZoneId` for timezone rules, and half-open intervals for effective versions when appropriate. When you need to know both what was in effect in the past and what the system knew at an earlier time, bitemporal modeling preserves both historical dimensions.
 
-Phân biệt đúng các mốc thời gian giúp hệ thống xử lý message đến muộn, chính sách hồi tố, thay đổi tương lai và báo cáo lịch sử một cách có thể giải thích. Quan trọng nhất, mỗi trường thời gian phải nói rõ nó đại diện cho sự kiện nào và được dùng để trả lời câu hỏi nào.
-
+Properly distinguishing temporal milestones helps a system handle late-arriving messages, retroactive policies, future changes, and historical reports in an explainable way. Most importantly, every time field must make clear which event it represents and which question it answers.

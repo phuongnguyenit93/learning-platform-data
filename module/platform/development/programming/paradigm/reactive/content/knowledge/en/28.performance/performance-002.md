@@ -1,17 +1,17 @@
-# Giới hạn số luồng con thay vì khởi chạy không kiểm soát
+# Limiting Inner Streams Instead of Launching Unbounded Work
 
-Một pipeline reactive thường biến mỗi phần tử đầu vào thành một thao tác bất đồng bộ khác. Ví dụ, một luồng đơn hàng có thể gọi API khách hàng để làm giàu dữ liệu, ghi kết quả vào database hoặc gửi yêu cầu đến một dịch vụ tính giá. Nếu khởi chạy mọi thao tác cùng lúc, ứng dụng có thể vượt giới hạn connection pool, làm đầy hàng đợi, tăng bộ nhớ và khiến dịch vụ phụ thuộc bị quá tải.
+A reactive pipeline often turns each input element into another asynchronous operation. For example, a stream of orders might call a customer API to enrich data, write results to a database, or send requests to a pricing service. Launching every operation at once can exhaust connection pools, fill queues, increase memory usage, and overload dependent services.
 
-Reactor cho phép giới hạn số publisher con đang hoạt động bằng các overload có tham số concurrency của `flatMap` và `flatMapSequential`. Đây là cách kiểm soát lượng công việc đang bay (*in-flight work*) ngay trong pipeline. Cần phân biệt giới hạn này với số thread, prefetch, tốc độ request mỗi giây và giới hạn tài nguyên của hệ thống bên ngoài.
+Reactor lets you bound the number of active inner publishers using concurrency-parameterized overloads of `flatMap` and `flatMapSequential`. This controls the amount of in-flight work directly within the pipeline. Distinguish this limit from thread count, prefetch, requests-per-second rate, and external system resource limits.
 
-Bài học thuộc chương **Hiệu năng** của module `REACTIVE_PROGRAMMING`, nơi người học thực hành các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời sử dụng `Mono`, `Flux`, operator, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.
+This lesson belongs to the **Performance** chapter of the `REACTIVE_PROGRAMMING` module, where learners practice asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure while using `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem.
 
-## 1. Vấn đề khi khởi chạy mọi tác vụ cùng lúc
+## 1. The problem with launching all tasks at once
 
-Giả sử một nguồn phát 50.000 đơn hàng. Với mỗi đơn, ứng dụng gọi dịch vụ khách hàng và chờ kết quả. Nếu mỗi phần tử tạo một tác vụ độc lập bằng `subscribe()` bên trong callback, các tác vụ con tách khỏi pipeline chính:
+Suppose a source emits 50,000 orders. For each order, the application calls the customer service and waits for the result. If each element spawns an independent task via `subscribe()` inside a callback, the child tasks detach from the main pipeline:
 
 ```java
-// Không nên: subscription con bị tách khỏi lifecycle của pipeline.
+// Avoid: inner subscriptions are detached from the pipeline's lifecycle.
 Flux<Order> orders = orderRepository.findPending();
 
 orders.doOnNext(order ->
@@ -20,9 +20,9 @@ orders.doOnNext(order ->
 ).subscribe();
 ```
 
-Pipeline ngoài không chờ các publisher con hoàn tất. Nó không kiểm soát được số request đang chạy, không tổng hợp lỗi của các tác vụ con và việc cancel pipeline ngoài không nhất thiết hủy những subscription đã tạo riêng. Nếu nguồn phát nhanh, số tác vụ có thể tăng đến mức làm cạn connection, thread hoặc bộ nhớ.
+The outer pipeline does not wait for the inner publishers to finish. It cannot control how many requests are running, does not aggregate inner task errors, and cancelling the outer pipeline does not necessarily cancel independently created subscriptions. If the source emits quickly, task counts can grow until connections, threads, or memory are exhausted.
 
-Cách đúng là trả publisher con về operator kết hợp:
+The right approach is to return the inner publisher to a combining operator:
 
 ```java
 Flux<EnrichedOrder> enriched = orders.flatMap(order ->
@@ -31,21 +31,21 @@ Flux<EnrichedOrder> enriched = orders.flatMap(order ->
 );
 ```
 
-`flatMap` giữ các publisher con trong cùng chuỗi xử lý. Nó phối hợp subscription, tín hiệu lỗi và cancellation giữa luồng ngoài với các luồng con. Tuy nhiên, khi cần bảo đảm một giới hạn cụ thể, hãy chọn overload có concurrency tường minh.
+`flatMap` keeps inner publishers inside the same processing chain. It coordinates subscriptions, error signals, and cancellation between the outer stream and the inner streams. However, when you need to guarantee a specific bound, choose an overload with an explicit concurrency parameter.
 
-## 2. `flatMap` giới hạn số publisher con đang hoạt động
+## 2. `flatMap` bounds active inner publishers
 
-Overload quan trọng của Reactor có dạng:
+Reactor's key overload has the signature:
 
 ```java
 flatMap(mapper, concurrency, prefetch)
 ```
 
-- `mapper` chuyển mỗi phần tử nguồn thành một `Publisher` con.
-- `concurrency` là số publisher con tối đa được subscribe và xử lý đồng thời.
-- `prefetch` điều chỉnh lượng phần tử được yêu cầu trước từ mỗi publisher con.
+- `mapper` transforms each source element into an inner `Publisher`.
+- `concurrency` is the maximum number of inner publishers subscribed to and processed concurrently.
+- `prefetch` controls how many elements are requested in advance from each inner publisher.
 
-Ví dụ giới hạn 12 lời gọi API đang hoạt động:
+Example limiting active API calls to 12:
 
 ```java
 Flux<EnrichedOrder> enrichedOrders = orderRepository.findPending()
@@ -57,9 +57,9 @@ Flux<EnrichedOrder> enrichedOrders = orderRepository.findPending()
     );
 ```
 
-Tại một thời điểm, `flatMap` chỉ cho phép tối đa 12 publisher con đang hoạt động. Khi một publisher con hoàn tất, operator có thể subscribe vào publisher con tiếp theo. Vì mỗi lời gọi ở ví dụ trả về `Mono` chỉ phát tối đa một giá trị, `prefetch = 1` là lựa chọn dễ hiểu; với inner publisher phát nhiều phần tử, cần chọn prefetch phù hợp.
+At any given time, `flatMap` allows at most 12 active inner publishers. When one inner publisher completes, the operator can subscribe to the next one. Because each call in this example returns a `Mono` emitting at most one value, `prefetch = 1` is straightforward; for inner publishers emitting multiple elements, choose an appropriate prefetch.
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ```text
 Flux<Order>
@@ -67,114 +67,114 @@ Flux<Order>
      v
   flatMap(concurrency = 3)
      |
-     +---- inner A: đang chạy -----+
-     +---- inner B: đang chạy -----+----> kết quả được phát khi sẵn sàng
-     +---- inner C: đang chạy -----+
+     +---- inner A: running -----+
+     +---- inner B: running -----+----> results emitted when ready
+     +---- inner C: running -----+
      |
-     | Chờ một inner hoàn tất
+     | Wait for one inner to complete
      v
   Subscribe inner D
 ```
 
-Khi ba publisher con A, B, C đang hoạt động, phần tử tiếp theo chưa được mở thành publisher con thứ tư. Khi một trong ba hoàn tất, slot được giải phóng để xử lý phần tử tiếp theo.
+While three inner publishers A, B, and C are active, the next element is not yet opened as a fourth inner publisher. Once one of the three finishes, a slot is freed to process the next element.
 
-### Concurrency không phải số thread
+### Concurrency is not thread count
 
-Đây là điểm rất quan trọng: `concurrency = 12` giới hạn số publisher con đang được subscribe, không có nghĩa Reactor tạo đúng 12 thread.
+This is an essential point: `concurrency = 12` limits how many inner publishers are currently subscribed, not that Reactor creates exactly 12 threads.
 
-Một publisher con có thể là một lời gọi HTTP non-blocking. Nhiều lời gọi có thể đang chờ response mà không giữ một thread riêng cho từng lời gọi. Ngược lại, nếu mỗi publisher con tự khởi chạy một thread hoặc gọi `subscribe()` riêng, giới hạn của `flatMap` không kiểm soát được các công việc đã tách ra ngoài.
+An inner publisher can be a non-blocking HTTP call. Many calls can await responses without holding a dedicated thread per call. Conversely, if each inner publisher spawns its own thread or calls `subscribe()` separately, `flatMap`'s limit cannot control work that has detached outside.
 
-Vì vậy, hãy giữ toàn bộ công việc thuộc một phần tử bên trong publisher mà `flatMap` nhận được. Không tạo tác vụ fire-and-forget ở bên trong mapper.
+Therefore, keep all work belonging to an element inside the publisher returned to `flatMap`. Do not launch fire-and-forget tasks inside the mapper.
 
-## 3. Chọn `concurrency` dựa trên capacity thực tế
+## 3. Choosing `concurrency` based on real capacity
 
-Không có một con số concurrency phù hợp cho mọi ứng dụng. Giới hạn cần dựa trên tài nguyên nhỏ nhất trong đường xử lý và phần capacity cần dành cho các luồng khác.
+No single concurrency number fits every application. The limit should reflect the smallest resource in the processing path and the capacity reserved for other flows.
 
-Ví dụ, một pipeline gọi database có thể bị giới hạn bởi:
+For example, a pipeline calling a database may be limited by:
 
-- Số connection còn khả dụng trong pool.
-- Số query database có thể xử lý đồng thời.
-- Thời gian trung bình và p95 của query.
-- Bộ nhớ cần giữ cho mỗi query đang hoạt động.
-- Số request khác cũng dùng chung pool.
+- Available connections in the pool.
+- How many queries the database can handle concurrently.
+- Average and p95 query duration.
+- Memory required per active query.
+- Other requests sharing the same pool.
 
-Nếu pool có 40 connection, không nên mặc định dành cả 40 connection cho một pipeline. Các request khác, transaction, health check và tác vụ nền cũng cần connection. Có thể dành tối đa 24 slot cho pipeline này rồi điều chỉnh theo metric thực tế.
+If a pool has 40 connections, you should not allocate all 40 connections to one pipeline by default. Other requests, transactions, health checks, and background tasks also need connections. You might allocate at most 24 slots to this pipeline and tune based on observed metrics.
 
-Một cách ước lượng ban đầu là dùng định luật Little:
+An initial way to estimate is using Little’s Law:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L` là số công việc trung bình đang ở trong hệ thống.
-- `λ` là throughput mục tiêu, tính bằng công việc mỗi giây.
-- `W` là thời gian xử lý trung bình, tính bằng giây.
+- `L` is the average number of work items in the system.
+- `λ` is the target throughput, in work items per second.
+- `W` is the average processing time, in seconds.
 
-Nếu muốn xử lý 120 request/giây và thời gian phản hồi trung bình là 150 ms, số request đang bay trung bình cần khoảng:
+If you want to process 120 requests/second and average response time is 150 ms, the average number of in-flight requests needed is roughly:
 
 \[
 L = 120 \times 0.15 = 18
 \]
 
-Đây là ước lượng để bắt đầu đo, không phải cấu hình tối ưu. Latency thay đổi theo tải, p95/p99 có thể cao hơn trung bình và dependency có thể có giới hạn riêng. Hãy thử nghiệm tải, quan sát queue và đặt giới hạn có khoảng dự phòng.
+This is a starting estimate for measurement, not an optimal configuration. Latency changes under load, p95/p99 can exceed the average, and dependencies may have their own limits. Run load tests, observe queues, and set limits with headroom.
 
-### Mô hình capacity theo dependency
+### Capacity model by dependency
 
-| Dependency | Điều cần giới hạn | Nguồn số liệu |
+| Dependency | What to limit | Metric source |
 |---|---|---|
-| Database | Query đang chạy và connection đang mượn. | Connection pool, query latency, database capacity. |
-| HTTP service | Request đang bay và connection đang mở. | Connection pool, quota, latency, 429/503. |
-| Message broker | Record đang xử lý và chưa acknowledge. | Prefetch, consumer lag, partition assignment. |
-| CPU transform | Công việc tính toán đồng thời. | Số core, CPU utilization, thời gian xử lý. |
-| File hoặc API blocking | Worker blocking đang sử dụng. | `boundedElastic` active threads, queue và thời gian chờ. |
+| Database | Running queries and borrowed connections. | Connection pool, query latency, database capacity. |
+| HTTP service | In-flight requests and open connections. | Connection pool, quota, latency, 429/503. |
+| Message broker | In-flight unacknowledged records. | Prefetch, consumer lag, partition assignment. |
+| CPU transform | Concurrent computation tasks. | Core count, CPU utilization, processing time. |
+| Blocking file or API | Blocking workers in use. | `boundedElastic` active threads, queue, and wait time. |
 
-Nếu pipeline gọi nhiều dependency nối tiếp, hãy xem xét giới hạn tại từng ranh giới. Concurrency phù hợp với HTTP service có thể quá cao đối với connection pool database nhỏ hơn ở bước tiếp theo.
+If a pipeline calls multiple dependencies in sequence, evaluate limits at each boundary. Concurrency suitable for an HTTP service may overwhelm a smaller database connection pool at the next step.
 
-## 4. `prefetch` khác `concurrency`
+## 4. `prefetch` differs from `concurrency`
 
-Hai tham số này thường bị nhầm lẫn:
+These two parameters are frequently confused:
 
-- `concurrency` giới hạn số publisher con đang hoạt động.
-- `prefetch` điều chỉnh số phần tử được yêu cầu trước từ mỗi publisher con.
+- `concurrency` limits the number of active inner publishers.
+- `prefetch` controls how many elements are requested upfront from each inner publisher.
 
-Với inner publisher là `Mono`, mỗi publisher chỉ có tối đa một giá trị nên prefetch thường ít ảnh hưởng. Với inner publisher là `Flux`, prefetch ảnh hưởng đến lượng phần tử mà operator có thể yêu cầu trước và giữ trong hàng đợi.
+When the inner publisher is a `Mono`, each publisher emits at most one value, so prefetch usually has little effect. When the inner publisher is a `Flux`, prefetch affects how many elements the operator may request ahead and hold in queues.
 
-Ví dụ mỗi đơn hàng trả về một luồng nhiều dòng chi tiết:
+For example, each order returns a stream of multiple line items:
 
 ```java
 Flux<OrderLine> allLines = orders.flatMap(
     order -> orderService.streamLines(order.id()),
-    8,   // tối đa 8 luồng đơn hàng hoạt động
-    16   // yêu cầu trước tối đa 16 phần tử từ mỗi luồng con
+    8,   // at most 8 active order streams
+    16   // prefetch at most 16 elements from each inner stream
 );
 ```
 
-Ở đây có tối đa tám publisher con hoạt động, mỗi publisher có thể được yêu cầu trước 16 phần tử theo chính sách prefetch. Đây không phải cam kết rằng luôn có chính xác 128 object nằm trong bộ nhớ; queue, fusion và cách nguồn thực thi có thể ảnh hưởng lượng thực tế. Tuy nhiên, concurrency và prefetch cùng quyết định mức độ dữ liệu có thể được đưa vào pipeline trước khi downstream tiêu thụ hết.
+Here, at most eight inner publishers are active, and each publisher may have 16 elements prefetched according to the prefetch policy. This is not a guarantee that exactly 128 objects always reside in memory; queues, fusion, and how the source executes can affect the actual count. Still, concurrency and prefetch together determine how much data can enter the pipeline before downstream finishes consuming it.
 
-Nếu downstream xử lý chậm, giảm prefetch có thể giảm dữ liệu đệm. Nếu prefetch quá thấp, pipeline có thể tạo thêm round trip request giữa operator và inner publisher. Hãy đo throughput và memory thay vì chỉ chọn giá trị nhỏ nhất.
+If downstream processes slowly, lowering prefetch can reduce buffered data. If prefetch is too low, the pipeline may incur extra request round trips between the operator and inner publishers. Measure throughput and memory instead of blindly picking the smallest value.
 
-## 5. Chọn operator theo yêu cầu thứ tự
+## 5. Choosing operators by ordering requirements
 
-`flatMap` cho phép các publisher con chạy đồng thời và phát kết quả ngay khi sẵn sàng. Vì vậy, thứ tự đầu ra có thể khác thứ tự phần tử nguồn.
+`flatMap` allows inner publishers to run concurrently and emit results as soon as they are ready. Thus, output order may differ from source element order.
 
 ```java
 Flux<String> result = Flux.just("A", "B", "C")
     .flatMap(value -> remoteLookup(value), 3);
 ```
 
-Nếu lời gọi cho B hoàn tất trước A, kết quả của B có thể được phát trước A. Đây là hành vi phù hợp khi các phần tử độc lập và throughput quan trọng hơn thứ tự.
+If the call for B completes before A, B's result may be emitted before A's. This behavior is appropriate when elements are independent and throughput matters more than ordering.
 
-Ba lựa chọn thường gặp:
+Three common choices:
 
-| Operator | Số inner publisher hoạt động | Thứ tự đầu ra | Khi phù hợp |
+| Operator | Active inner publishers | Output order | When appropriate |
 |---|---:|---|---|
-| `concatMap(mapper)` | 1 | Giữ thứ tự nguồn. | Các thao tác phụ thuộc thứ tự hoặc cần xử lý tuần tự. |
-| `flatMap(mapper, concurrency, prefetch)` | Tối đa `concurrency`. | Có thể xen kẽ theo thời điểm hoàn tất. | Các thao tác độc lập, cần concurrency có giới hạn. |
-| `flatMapSequential(mapper, concurrency, prefetch)` | Tối đa `concurrency`. | Giữ thứ tự nguồn khi phát kết quả. | Muốn chạy đồng thời nhưng kết quả phải theo thứ tự đầu vào. |
+| `concatMap(mapper)` | 1 | Preserves source order. | Order-dependent operations or sequential processing required. |
+| `flatMap(mapper, concurrency, prefetch)` | Up to `concurrency`. | May interleave by completion time. | Independent operations needing bounded concurrency. |
+| `flatMapSequential(mapper, concurrency, prefetch)` | Up to `concurrency`. | Preserves source order on emission. | Concurrent execution wanted, but results must match input order. |
 
-### `concatMap`: đơn giản và tuần tự
+### `concatMap`: simple and sequential
 
 ```java
 Flux<Receipt> receipts = orders.concatMap(order ->
@@ -183,9 +183,9 @@ Flux<Receipt> receipts = orders.concatMap(order ->
 );
 ```
 
-Chỉ một publisher con được xử lý tại một thời điểm. Điều này giữ thứ tự và tránh nhiều thao tác ghi đồng thời. Đổi lại, một thao tác chậm sẽ làm các phần tử sau phải chờ.
+Only one inner publisher is processed at a time. This preserves order and avoids concurrent writes. In return, a slow operation makes subsequent elements wait.
 
-### `flatMapSequential`: đồng thời nhưng phát theo thứ tự
+### `flatMapSequential`: concurrent execution with ordered emission
 
 ```java
 Flux<EnrichedOrder> ordered = orders.flatMapSequential(
@@ -196,13 +196,13 @@ Flux<EnrichedOrder> ordered = orders.flatMapSequential(
 );
 ```
 
-Tối đa tám publisher con có thể chạy cùng lúc. Nếu publisher con thứ hai hoàn tất trước publisher con thứ nhất, kết quả thứ hai có thể phải chờ trong buffer cho đến khi kết quả đầu tiên sẵn sàng. Cách này giữ thứ tự đầu ra nhưng có thể tăng bộ nhớ và độ trễ khi một publisher con đầu luồng bị chậm.
+Up to eight inner publishers can run simultaneously. If the second inner publisher finishes before the first, the second result may have to wait in a buffer until the first result is ready. This preserves output order, but can increase memory and latency if an earlier inner publisher is slow.
 
-Đừng dùng `flatMapSequential` nếu thứ tự không có ý nghĩa nghiệp vụ. `flatMap` thường tận dụng kết quả sớm hơn và tránh phải giữ kết quả chỉ để chờ thứ tự.
+Do not use `flatMapSequential` if order has no business meaning. `flatMap` generally utilizes early results sooner and avoids buffering results solely to wait for ordering.
 
-## 6. Giới hạn công việc blocking bằng `boundedElastic`
+## 6. Bounding blocking work with `boundedElastic`
 
-Khi phải tích hợp thư viện đồng bộ, hãy đưa lời gọi vào `Mono.fromCallable` hoặc `Flux.defer` và dùng `boundedElastic`. Đồng thời, giới hạn số publisher con để không gửi quá nhiều tác vụ blocking vào scheduler.
+When integrating a synchronous library, wrap the call in `Mono.fromCallable` or `Flux.defer` and use `boundedElastic`. At the same time, bound the number of inner publishers so too many blocking tasks are not submitted to the scheduler.
 
 ```java
 int maxBlockingCalls = 12;
@@ -215,32 +215,32 @@ Flux<LegacyResult> results = requests.flatMap(
 );
 ```
 
-`boundedElastic` dành cho tác vụ blocking có giới hạn; `flatMap` đảm bảo pipeline này chỉ có tối đa 12 publisher con đang hoạt động. Nếu mỗi tác vụ blocking chiếm một worker trong suốt thời gian chờ, concurrency hữu hạn giúp kiểm soát số worker mà pipeline này có thể sử dụng.
+`boundedElastic` is intended for bounded blocking tasks; `flatMap` ensures this pipeline has at most 12 active inner publishers. If each blocking task occupies a worker for its wait duration, finite concurrency helps control how many workers this pipeline can consume.
 
-Không nên chuyển một lời gọi blocking lên `Schedulers.parallel()`. Scheduler đó dành cho công việc CPU-bound không blocking. Cũng không nên gọi `block()` trong mapper để chờ kết quả. Hãy trả publisher con để `flatMap` phối hợp vòng đời và cancellation.
+Do not move blocking calls onto `Schedulers.parallel()`. That scheduler is meant for non-blocking CPU-bound work. Also avoid calling `block()` inside a mapper to wait for a result. Return the inner publisher so `flatMap` coordinates lifecycle and cancellation.
 
-Nếu thư viện blocking không hỗ trợ interrupt hoặc cancellation, hủy subscription có thể không dừng lời gọi đang chạy ngay lập tức. Hãy cấu hình timeout ở client/driver và theo dõi thời gian hoàn tất của các worker.
+If a blocking library does not support interruption or cancellation, cancelling the subscription may not stop an in-progress call immediately. Configure timeouts at the client/driver level and monitor worker completion times.
 
-## 7. Giới hạn concurrency không phải rate limit
+## 7. Concurrency limits are not rate limits
 
-Concurrency giới hạn số thao tác đang hoạt động cùng lúc. Rate limit giới hạn số thao tác bắt đầu trong một đơn vị thời gian. Hai giới hạn này giải quyết hai vấn đề khác nhau.
+Concurrency limits how many operations are active at the same time. Rate limits restrict how many operations start within a unit of time. These two limits solve different problems.
 
-Ví dụ, nếu mỗi request hoàn tất trong 5 ms và `flatMap` concurrency là 10, hệ thống có thể bắt đầu rất nhiều request mỗi giây vì các slot được giải phóng nhanh. Điều đó vẫn có thể vượt quota 100 request/giây của dịch vụ bên ngoài.
+For example, if each request finishes in 5 ms and `flatMap` concurrency is 10, the system can start many requests per second because slots are freed quickly. That can still exceed an external service's quota of 100 requests/second.
 
-| Cơ chế | Giới hạn | Ví dụ mục tiêu |
+| Mechanism | Limit | Example goal |
 |---|---|---|
-| `flatMap(..., 10)` | Tối đa 10 publisher con đang hoạt động. | Không quá 10 request đồng thời. |
-| Rate limiter/token bucket | Tối đa một số request trong một cửa sổ thời gian. | Không quá 100 request/giây. |
-| `limitRate(32)` | Điều tiết các đợt request upstream theo demand. | Không request upstream một lượng quá lớn trong một đợt. |
-| `delayElements(...)` | Trì hoãn tín hiệu giữa các phần tử downstream. | Tạo khoảng cách thời gian trong một luồng đơn giản. |
+| `flatMap(..., 10)` | At most 10 active inner publishers. | No more than 10 concurrent requests. |
+| Rate limiter/token bucket | At most a number of requests per time window. | No more than 100 requests/second. |
+| `limitRate(32)` | Throttles upstream request batches by demand. | Do not request too large a batch upstream at once. |
+| `delayElements(...)` | Delays signals between downstream elements. | Space out timing in a single simple stream. |
 
-`limitRate` không phải rate limiter theo giây. Nó thay đổi cách operator yêu cầu dữ liệu từ upstream, không bảo đảm số request đến một API trong một giây. `delayElements` cũng không phải giải pháp tổng quát cho quota khi có nhiều subscription hoặc nhiều instance.
+`limitRate` is not a per-second rate limiter. It alters how an operator requests data from upstream, without guaranteeing how many requests hit an API per second. `delayElements` is likewise not a general quota solution when there are multiple subscriptions or multiple instances.
 
-Nếu dependency quy định quota, hãy dùng rate limiter chuyên dụng hoặc cơ chế token bucket được chia sẻ phù hợp với phạm vi quota. Kết hợp rate limit với giới hạn concurrency để bảo vệ cả tốc độ lẫn số request đang bay.
+If a dependency enforces a quota, use a dedicated rate limiter or shared token bucket matching the quota scope. Combine rate limits with concurrency limits to protect both request rate and in-flight request count.
 
-## 8. Đặt giới hạn ở đúng ranh giới dependency
+## 8. Placing limits at the right dependency boundaries
 
-Một pipeline có thể gọi HTTP, database và một dịch vụ tính toán. Không nên dùng một concurrency lớn cho toàn bộ chuỗi nếu mỗi dependency có capacity khác nhau.
+A pipeline may call HTTP, a database, and a compute service. Avoid using one large concurrency value for the entire chain if each dependency has a different capacity.
 
 ```java
 Flux<EnrichedOrder> enriched = orders
@@ -260,7 +260,7 @@ Flux<EnrichedOrder> enriched = orders
     );
 ```
 
-Ví dụ trên giới hạn số đơn hàng đang đi qua chuỗi xử lý ở mức 16, nhưng các thao tác nối tiếp bên trong mỗi đơn hàng vẫn có capacity riêng. Nếu cần kiểm soát chính xác hơn, tách từng ranh giới thành adapter hoặc service có giới hạn riêng:
+The example above limits orders moving through the processing chain to 16, yet sequential steps inside each order still have distinct capacities. If finer control is needed, split each boundary into an adapter or service with its own limit:
 
 ```java
 Flux<Customer> customers = orders.flatMap(
@@ -276,16 +276,16 @@ Flux<Inventory> inventories = skuRequests.flatMap(
 );
 ```
 
-Ví dụ minh họa các giới hạn riêng, không phải khuyến nghị chạy hai pipeline độc lập nếu dữ liệu cần được ghép theo đơn hàng. Trong code thực tế, có thể xây dựng service adapter nhận một request và áp dụng semaphore/rate limiter hoặc giới hạn concurrency ở nơi sở hữu dependency.
+This illustrates separate limits, not a recommendation to run two independent pipelines if data must be correlated per order. In production code, build service adapters that accept a request and apply a semaphore/rate limiter or concurrency cap where the dependency is owned.
 
-Nếu một publisher con thực hiện nhiều request bên trong, giới hạn ở outer `flatMap` chỉ giới hạn số publisher con, không nhất thiết giới hạn số request nội bộ. Hãy đảm bảo adapter không tự tạo fan-out không kiểm soát.
+If an inner publisher performs multiple internal requests, a cap on the outer `flatMap` only limits the number of inner publishers, not necessarily internal requests. Ensure adapters do not create uncontrolled fan-out internally.
 
-## 9. Không tạo fan-out không giới hạn bên trong mapper
+## 9. Do not create unbounded fan-out inside a mapper
 
-Giới hạn của `flatMap` chỉ có tác dụng khi công việc được trả về trong publisher con. Đoạn mã sau vi phạm nguyên tắc đó:
+`flatMap`'s limit only works when work is returned inside the inner publisher. The following code violates that principle:
 
 ```java
-// Không nên: mỗi phần tử tự subscribe một loạt request riêng.
+// Avoid: each element independently subscribes to a burst of separate requests.
 Flux<Order> unsafe = orders.doOnNext(order -> {
     for (String sku : order.skus()) {
         inventoryClient.findBySku(sku)
@@ -294,9 +294,9 @@ Flux<Order> unsafe = orders.doOnNext(order -> {
 });
 ```
 
-Outer publisher không biết số publisher con được tạo trong vòng lặp. Cancel outer subscription cũng không quản lý đầy đủ các subscription độc lập. Nếu một đơn hàng có hàng nghìn SKU, số request có thể tăng đột ngột.
+The outer publisher has no knowledge of the inner publishers created in the loop. Cancelling the outer subscription also fails to properly manage those independent subscriptions. If an order contains thousands of SKUs, request counts can spike abruptly.
 
-Hãy biến danh sách SKU thành luồng con và giới hạn concurrency ở đó:
+Turn the SKU list into an inner stream and limit concurrency there:
 
 ```java
 Flux<Inventory> loadInventory(Order order) {
@@ -313,13 +313,13 @@ Flux<OrderInventory> enriched = orders.flatMap(order ->
 );
 ```
 
-Ở ví dụ này, mỗi đơn hàng có tối đa tám truy vấn inventory đang hoạt động trong luồng con; outer pipeline có tối đa 12 đơn hàng đang được xử lý. Vì vậy, số truy vấn inventory đang bay có thể lên đến khoảng 12 × 8 nếu mọi đơn hàng đều dùng đủ slot. Hãy tính giới hạn lồng nhau theo tổng capacity của dependency, không chỉ nhìn một con số concurrency riêng lẻ.
+In this example, each order has at most eight active inventory queries in the inner stream; the outer pipeline has at most 12 orders in progress. Thus, in-flight inventory queries can reach up to around 12 × 8 if all orders use all their slots. Calculate nested limits against the dependency's total capacity rather than looking at a single concurrency number in isolation.
 
-`collectList()` gom kết quả SKU của một đơn hàng vào bộ nhớ. Nếu một đơn hàng có số SKU không giới hạn, cần giới hạn kích thước hoặc xử lý streaming thay vì thu thập toàn bộ.
+`collectList()` gathers an order's SKU results into memory. If an order can have an unbounded number of SKUs, bound the size or process in streaming fashion instead of collecting everything.
 
-## 10. Retry và lỗi trong luồng con
+## 10. Retries and errors in inner streams
 
-Retry nên đặt trong publisher con để một thao tác lỗi chỉ được thử lại trong phạm vi phần tử tương ứng. Nếu đặt retry quá rộng ở ngoài, toàn bộ nguồn có thể bị đăng ký lại và các phần tử trước đó có thể được xử lý lần nữa.
+Retries should be placed inside the inner publisher so a failed operation is retried only for the corresponding element. Placing retry too broadly outside can re-subscribe to the entire source and reprocess earlier elements.
 
 ```java
 Retry retryPolicy = Retry.backoff(
@@ -345,17 +345,17 @@ Flux<Result> results = requests.flatMap(request ->
 );
 ```
 
-Trong ví dụ, mỗi request có tối đa hai lần retry sau lần đầu. Slot concurrency của publisher con được giữ trong lúc retry/backoff và được giải phóng khi publisher con kết thúc. Điều này giúp không tạo thêm một đợt request vô hạn trong thời gian chờ.
+In the example, each request gets at most two retries after the initial attempt. The inner publisher's concurrency slot is held during retry/backoff and released when the inner publisher terminates. This prevents spawning an unbounded wave of requests while waiting.
 
-Nếu `onErrorResume` phục hồi lỗi và trả publisher thay thế, outer `Flux` có thể tiếp tục xử lý phần tử khác. Nếu lỗi thoát khỏi publisher con, `flatMap` mặc định có thể phát lỗi ra downstream và hủy các publisher con còn lại. Hãy chọn rõ chính sách: lỗi một phần tử có làm dừng toàn bộ batch hay được ghi nhận và tiếp tục.
+If `onErrorResume` recovers from an error and returns a fallback publisher, the outer `Flux` can continue processing other elements. If an error escapes the inner publisher, `flatMap` by default propagates the error downstream and cancels remaining inner publishers. Choose a clear policy: whether a single element error halts the batch or is recorded and processing continues.
 
-Với thao tác ghi, retry cần tính lũy đẳng hoặc idempotency key. Giới hạn concurrency không ngăn side effect bị lặp nếu một lần gọi đã thành công ở server nhưng response bị mất.
+For write operations, retries require idempotency or an idempotency key. Concurrency limits do not prevent repeated side effects if a call succeeded on the server but the response was lost.
 
-## 11. Cancellation giải phóng slot và dừng công việc không còn cần thiết
+## 11. Cancellation frees slots and stops unneeded work
 
-Khi downstream hủy subscription, Reactor truyền cancellation về upstream và các publisher con đang hoạt động. Khi một publisher con hoàn tất hoặc bị hủy, slot concurrency tương ứng được giải phóng theo vòng đời operator.
+When downstream cancels a subscription, Reactor propagates cancellation upstream and to active inner publishers. When an inner publisher completes or is cancelled, its concurrency slot is freed according to the operator's lifecycle.
 
-Ví dụ một client chỉ cần năm kết quả đầu tiên:
+For example, a client only needs the first five results:
 
 ```java
 Flux<SearchResult> topResults = searchRequests
@@ -363,13 +363,13 @@ Flux<SearchResult> topResults = searchRequests
     .take(5);
 ```
 
-Sau khi nhận đủ năm kết quả, `take(5)` hoàn tất downstream và hủy upstream. Các request còn hoạt động được yêu cầu cancel. Khả năng dừng ngay phụ thuộc client và giao thức; một request đã gửi đến server có thể vẫn được xử lý ở phía server.
+After receiving five results, `take(5)` completes downstream and cancels upstream. Remaining active requests are requested to cancel. Immediate termination depends on the client and protocol; a request already sent to the server may still be processed server-side.
 
-Không nên bỏ qua cancellation khi viết adapter. Nếu adapter mở socket, đăng ký listener hoặc tạo tác vụ nền, cần gắn cleanup với dispose/cancel để giải phóng tài nguyên. Với nguồn có cleanup bất đồng bộ, dùng cơ chế quản lý resource phù hợp như `usingWhen` trong Reactor.
+Do not ignore cancellation when writing adapters. If an adapter opens a socket, registers a listener, or spawns background work, tie cleanup to dispose/cancel to release resources. For resources requiring asynchronous cleanup, use an appropriate resource management mechanism such as Reactor's `usingWhen`.
 
-## 12. Kết hợp `limitRate` với giới hạn inner concurrency
+## 12. Combining `limitRate` with inner concurrency limits
 
-`limitRate` điều tiết demand mà operator downstream gửi lên publisher upstream. Nó hữu ích khi muốn chia request thành các đợt nhỏ, nhưng không thay thế giới hạn publisher con.
+`limitRate` throttles the demand a downstream operator sends to an upstream publisher. It is useful when splitting requests into smaller batches, but it does not replace bounding inner publishers.
 
 ```java
 Flux<Result> results = source
@@ -377,23 +377,23 @@ Flux<Result> results = source
     .flatMap(this::callDependency, 12, 1);
 ```
 
-Trong ví dụ:
+In the example:
 
-- `limitRate(128)` điều chỉnh cách `flatMap` yêu cầu phần tử từ `source`.
-- `flatMap(..., 12, 1)` giới hạn tối đa 12 publisher con đang hoạt động.
-- `prefetch = 1` điều chỉnh request trước từ mỗi inner publisher.
+- `limitRate(128)` shapes how `flatMap` requests elements from `source`.
+- `flatMap(..., 12, 1)` bounds active inner publishers to at most 12.
+- `prefetch = 1` controls advance requests from each inner publisher.
 
-Nếu nguồn là một adapter có buffer nội bộ hoặc broker đã fetch batch trước, `limitRate` không thể thu hồi dữ liệu đã được lấy vào bộ nhớ. Cần cấu hình prefetch/fetch của adapter và broker tương ứng.
+If the source is an adapter with an internal buffer or a broker that already prefetches batches, `limitRate` cannot recall data already pulled into memory. Configure adapter and broker prefetch/fetch settings accordingly.
 
-Không nên thêm `onBackpressureBuffer()` với capacity lớn để che giấu downstream chậm. Buffer chỉ giữ dữ liệu chờ; nếu tốc độ đầu vào lâu dài cao hơn tốc độ xử lý, queue sẽ đầy hoặc bộ nhớ tăng đến giới hạn. Hãy giảm concurrency đầu vào, điều tiết nguồn, giới hạn buffer hoặc tăng capacity có kiểm soát.
+Avoid adding a large-capacity `onBackpressureBuffer()` to hide a slow downstream. A buffer only holds waiting data; if the long-term input rate exceeds processing speed, the queue will fill or memory will grow to the limit. Lower input concurrency, throttle the source, bound the buffer, or scale real capacity under control.
 
-## 13. Xử lý CPU-bound và blocking theo cách khác nhau
+## 13. Handling CPU-bound vs. blocking work differently
 
-Giới hạn publisher con và chọn scheduler là hai quyết định riêng.
+Bounding inner publishers and selecting a scheduler are two separate decisions.
 
-### Công việc CPU-bound
+### CPU-bound work
 
-Với phép biến đổi tính toán nặng, số công việc đồng thời nên tương ứng với số core và mức độ cạnh tranh tài nguyên. Có thể dùng `parallel()` cùng `runOn()` cho các phép biến đổi độc lập:
+For compute-heavy transformations, concurrent work count should match core count and resource contention. You can use `parallel()` with `runOn()` for independent transformations:
 
 ```java
 int cpuParallelism = Runtime.getRuntime().availableProcessors();
@@ -405,11 +405,11 @@ Flux<Score> scores = inputs
     .sequential();
 ```
 
-`parallel(cpuParallelism)` chia luồng thành các rail; `runOn` xác định scheduler thực thi từng rail; `sequential()` ghép kết quả thành `Flux` trở lại. Cách này phù hợp với phép tính CPU độc lập, không blocking. Nó không phải cách thay thế trực tiếp cho `flatMap` khi mỗi phần tử tạo một publisher bất đồng bộ.
+`parallel(cpuParallelism)` splits the stream into rails; `runOn` sets the scheduler executing each rail; `sequential()` merges results back into a `Flux`. This suits independent, non-blocking CPU calculations. It is not a direct replacement for `flatMap` when each element produces an asynchronous publisher.
 
-### Công việc blocking
+### Blocking work
 
-Với API blocking, dùng `boundedElastic` và giới hạn số publisher con:
+For blocking APIs, use `boundedElastic` and limit inner publisher count:
 
 ```java
 Flux<LegacyResult> results = inputs.flatMap(
@@ -420,31 +420,31 @@ Flux<LegacyResult> results = inputs.flatMap(
 );
 ```
 
-Concurrency 8 giới hạn số tác vụ blocking đang hoạt động từ pipeline này. `boundedElastic` có capacity hữu hạn; nếu nhiều pipeline khác cũng dùng chung scheduler, cần quan sát tổng tải và cân nhắc scheduler được cấu hình riêng cho workload.
+Concurrency 8 limits active blocking tasks from this pipeline. `boundedElastic` has finite capacity; if multiple other pipelines share the same scheduler, monitor total load and consider a dedicated scheduler configured for the workload.
 
-Không dùng `parallel()` cho JDBC hoặc lời gọi mạng đồng bộ. Không dùng `boundedElastic` cho vòng lặp CPU nặng kéo dài nếu có thể xử lý trên scheduler CPU-bound.
+Do not use `parallel()` for JDBC or synchronous network calls. Do not use `boundedElastic` for long-running CPU-heavy loops if they can run on a CPU-bound scheduler.
 
-## 14. Tính giới hạn lồng nhau và ngân sách tài nguyên
+## 14. Calculating nested limits and resource budgets
 
-Một pipeline có thể có nhiều tầng fan-out. Ví dụ, mỗi đơn hàng gọi tối đa 4 API khách hàng và mỗi khách hàng gọi tối đa 3 dịch vụ thông tin khác. Trong trường hợp tất cả nhánh cùng hoạt động, số thao tác ở tầng sâu có thể lên đến 12 cho mỗi đơn hàng đang xử lý.
+A pipeline can have multiple fan-out layers. For example, each order calls up to 4 customer APIs, and each customer calls up to 3 additional profile services. When all branches run simultaneously, operations at the deepest layer can reach 12 per order in flight.
 
-Nếu outer concurrency là 10, giới hạn lý thuyết ở tầng sâu có thể là 10 × 4 × 3 = 120 publisher con, trước khi tính các giới hạn riêng ở từng adapter. Vì vậy, hãy tính tổng fan-out khi lồng `flatMap`.
+If outer concurrency is 10, the theoretical limit at the deepest layer can be 10 × 4 × 3 = 120 inner publishers, before accounting for per-adapter caps. Therefore, calculate total fan-out when nesting `flatMap`.
 
-Một bảng ngân sách ví dụ:
+An example budget table:
 
-| Tầng | Concurrency mỗi parent | Parent đồng thời | Giới hạn lý thuyết ở tầng |
+| Layer | Concurrency per parent | Concurrent parents | Theoretical limit at layer |
 |---|---:|---:|---:|
-| Đơn hàng | — | 10 | 10 |
-| API khách hàng | 4 | 10 | 40 |
-| API hồ sơ phụ | 3 | 40 | 120 |
+| Orders | — | 10 | 10 |
+| Customer API | 4 | 10 | 40 |
+| Sub-profile API | 3 | 40 | 120 |
 
-Nếu API hồ sơ phụ chỉ cho phép 50 request đồng thời, giới hạn 120 là quá cao. Hãy giảm concurrency ở tầng con, dùng rate limiter chung hoặc tách xử lý thành queue có kiểm soát.
+If the sub-profile API only permits 50 concurrent requests, a limit of 120 is too high. Reduce concurrency at the inner layer, use a shared rate limiter, or offload processing to a controlled queue.
 
-Với nhiều instance service, concurrency trong một process không phải giới hạn toàn hệ thống. Nếu mỗi instance cho phép 20 request đồng thời và có 10 instance, dependency có thể nhận đến 200 request đồng thời. Cần phối hợp giới hạn per-instance với quota toàn cluster hoặc capacity của dependency.
+With multiple service instances, single-process concurrency is not a system-wide limit. If each instance allows 20 concurrent requests and there are 10 instances, a dependency can receive up to 200 concurrent requests. Coordinate per-instance limits with cluster-wide quotas or dependency capacity.
 
-## 15. Kiểm thử concurrency có giới hạn
+## 15. Testing bounded concurrency
 
-Có thể dùng `AtomicInteger` để đo số publisher con đang hoạt động cao nhất trong một test. Dùng `Mono.delay` và scheduler ảo để mô phỏng tác vụ bất đồng bộ mà không cần `Thread.sleep`.
+You can use `AtomicInteger` to measure peak active inner publishers in a test. Use `Mono.delay` and virtual time schedulers to simulate asynchronous tasks without `Thread.sleep`.
 
 ```java
 AtomicInteger active = new AtomicInteger();
@@ -470,63 +470,63 @@ assertTrue(maximum.get() <= 4);
 assertEquals(0, active.get());
 ```
 
-Test xác minh số publisher con đang hoạt động không vượt quá bốn và mọi publisher đã kết thúc khi pipeline hoàn tất. `Mono.defer` đặt phép tăng bộ đếm tại thời điểm inner publisher được subscribe; `doFinally` giảm bộ đếm khi complete, error hoặc cancel.
+The test verifies that active inner publishers never exceed four and that all publishers finish when the pipeline completes. `Mono.defer` increments the counter at the moment the inner publisher is subscribed; `doFinally` decrements it on completion, error, or cancellation.
 
-Trong test dùng scheduler ảo, publisher thời gian phải được tạo bên trong supplier của `withVirtualTime` để scheduler ảo được cài đặt trước khi pipeline khởi tạo. Nếu một nguồn dùng scheduler tùy chỉnh không được thay thế, `thenAwait` không điều khiển được clock của nguồn đó.
+In tests using virtual time, time-based publishers must be created inside `withVirtualTime`'s supplier so the virtual scheduler is installed before the pipeline initializes. If a source uses a custom scheduler that is not replaced, `thenAwait` cannot control that source's clock.
 
-### Kiểm thử thứ tự của `flatMapSequential`
+### Testing ordering of `flatMapSequential`
 
-Tạo inner publisher có thời gian hoàn tất khác nhau rồi xác minh kết quả vẫn theo thứ tự đầu vào. Với `flatMap`, không nên assert thứ tự nếu nghiệp vụ không yêu cầu; hãy kiểm tra tập kết quả hoặc dùng `expectNextMatches` phù hợp.
+Create inner publishers with different completion times and verify results still follow input order. With `flatMap`, do not assert order unless business requirements mandate it; verify the result set or use `expectNextMatches` as appropriate.
 
-### Kiểm thử lỗi và cancellation
+### Testing errors and cancellation
 
-Ngoài concurrency tối đa, nên xác minh:
+Beyond maximum concurrency, verify:
 
-- Một inner publisher lỗi có làm dừng toàn bộ outer stream theo chính sách hay không.
-- `onErrorResume` trong inner có giúp các phần tử khác tiếp tục không.
-- Cancel downstream có hủy các inner publisher còn hoạt động không.
-- Slot concurrency được giải phóng khi inner complete, error hoặc cancel.
-- Retry nằm trong inner có giữ giới hạn tổng số publisher con đang hoạt động không.
-- Nguồn upstream không bị yêu cầu quá mức khi downstream chậm.
+- Whether a failing inner publisher stops the entire outer stream per policy.
+- Whether `onErrorResume` inside the inner publisher lets other elements proceed.
+- Whether cancelling downstream cancels active inner publishers.
+- Whether concurrency slots are released on inner completion, error, or cancellation.
+- Whether retries inside an inner publisher preserve the total active inner publisher limit.
+- Whether the upstream source is not over-requested when downstream is slow.
 
-## 16. Quan sát tải và điều chỉnh giới hạn trong production
+## 16. Observing load and tuning limits in production
 
-Concurrency cần được xác nhận bằng metric. Một giá trị phù hợp trong môi trường local có thể quá cao khi nhiều instance chạy đồng thời hoặc dependency có tải nền.
+Concurrency must be validated with metrics. A value that works locally can be too high when multiple instances run concurrently or dependencies have background load.
 
-Nên theo dõi:
+Monitor:
 
-- Số publisher con đang hoạt động và số slot concurrency đã sử dụng.
-- Số phần tử đang chờ được xử lý và thời gian chờ trong queue.
-- Throughput đầu vào/đầu ra theo giây.
-- Latency trung bình, p95 và p99 của mỗi dependency.
-- Tỷ lệ timeout, lỗi, retry và rate limit.
-- Connection pool active/idle/pending và thời gian chờ lấy connection.
-- Scheduler active threads, queue và thời gian chờ tác vụ.
-- Bộ nhớ heap, garbage collection và kích thước buffer.
-- Consumer lag nếu nguồn đến từ message broker.
+- Active inner publishers and utilized concurrency slots.
+- Waiting items and queue wait time.
+- Input/output throughput per second.
+- Mean, p95, and p99 latency for each dependency.
+- Timeout, error, retry, and rate-limit rates.
+- Active/idle/pending connections and connection acquisition wait time.
+- Scheduler active threads, queues, and task wait times.
+- Heap memory, garbage collection, and buffer sizes.
+- Consumer lag when the source is a message broker.
 
-### Dấu hiệu concurrency quá cao
+### Signs concurrency is too high
 
-- Latency của dependency tăng khi tăng concurrency nhưng throughput không tăng tương ứng.
-- Connection pool có nhiều request chờ lấy connection.
-- Tỷ lệ timeout, 429 hoặc 503 tăng.
-- Queue và heap tăng theo tải.
-- Số retry tăng khiến dependency càng quá tải.
+- Dependency latency rises as concurrency increases without corresponding throughput gains.
+- Connection pools show many requests waiting for a connection.
+- Timeout, 429, or 503 rates increase.
+- Queues and heap grow with load.
+- Rising retry counts further overload the dependency.
 
-### Dấu hiệu concurrency quá thấp
+### Signs concurrency is too low
 
-- Dependency còn capacity nhưng throughput của ứng dụng thấp.
-- Connection pool thường xuyên nhàn rỗi.
-- Queue upstream tăng dù downstream có khả năng xử lý thêm.
-- Latency của từng thao tác thấp nhưng tổng thời gian hoàn thành batch cao do xử lý tuần tự không cần thiết.
+- Dependencies still have spare capacity, yet application throughput is low.
+- Connection pools are frequently idle.
+- Upstream queues grow even though downstream can handle more work.
+- Individual operation latency is low, yet total batch completion time is high due to unnecessary serialization.
 
-Điều chỉnh từng bước, thay đổi một giới hạn tại một thời điểm và so sánh throughput, latency cùng tài nguyên. Không tăng concurrency chỉ vì CPU còn thấp; workload có thể đang bị giới hạn bởi database, network hoặc quota.
+Tune step by step, changing one limit at a time and comparing throughput, latency, and resource metrics. Do not raise concurrency just because CPU is low; the workload may be constrained by database, network, or quota.
 
-## 17. Tình huống thực tế: làm giàu dữ liệu đơn hàng với giới hạn API
+## 17. Real-world scenario: enriching order data under API limits
 
-Một batch xử lý 20.000 đơn hàng. Mỗi đơn hàng cần gọi API khách hàng và API tính giá. Dịch vụ khách hàng cho phép tối đa 30 request đồng thời; dịch vụ tính giá chỉ cho phép 12. Connection pool database có 40 connection nhưng cần giữ lại một phần cho request trực tuyến.
+A batch processes 20,000 orders. Each order needs to call a customer API and a pricing API. The customer service allows up to 30 concurrent requests; the pricing service allows only 12. The database connection pool has 40 connections, though some must be reserved for online requests.
 
-Có thể đặt giới hạn ở từng ranh giới:
+You can set limits at each boundary:
 
 ```java
 Flux<EnrichedOrder> enrich(Flux<Order> orders) {
@@ -541,9 +541,9 @@ Flux<EnrichedOrder> enrich(Flux<Order> orders) {
 }
 ```
 
-Outer concurrency 12 giới hạn số đơn hàng đang đi qua chuỗi. Vì mỗi đơn hàng chỉ gọi customer rồi mới gọi pricing, số request pricing đang hoạt động tối đa cũng không vượt quá 12 trong ví dụ này. Giới hạn đó nằm dưới capacity 12 của pricing service. Nếu bước customer có thể được chạy song song độc lập với pricing hoặc có fan-out riêng, cần đặt giới hạn adapter tương ứng và tính lại tổng số request.
+Outer concurrency of 12 caps the number of orders flowing through the chain. Because each order calls customer and then pricing sequentially, active pricing requests will not exceed 12 in this example either. That cap stays within the pricing service's capacity of 12. If the customer step could run in parallel independently of pricing or involved separate fan-out, set limits at the respective adapters and recalculate total requests.
 
-Khi lưu kết quả:
+When saving results:
 
 ```java
 Mono<Void> processBatch(Flux<Order> orders) {
@@ -557,25 +557,25 @@ Mono<Void> processBatch(Flux<Order> orders) {
 }
 ```
 
-Ví dụ minh họa bước lưu có concurrency 8. Trong một pipeline production, có thể nối trực tiếp các bước để giữ giới hạn và lỗi trong cùng chuỗi, đồng thời bảo đảm transaction và idempotency phù hợp. Không nên subscribe riêng cho từng bước hoặc gom toàn bộ 20.000 kết quả vào một danh sách nếu không cần.
+This example illustrates a save step with concurrency 8. In a production pipeline, steps can be chained directly to keep bounds and errors in the same sequence while ensuring proper transactions and idempotency. Avoid subscribing separately for each step or collecting all 20,000 results into a list unless required.
 
-Nếu pricing service có quota 100 request/giây, concurrency 12 vẫn chưa đủ để bảo đảm quota. Cần thêm rate limiter theo đúng phạm vi quota. Nếu batch chạy trên nhiều instance, limiter phải phối hợp giữa các instance hoặc quota phải được chia rõ cho từng instance.
+If the pricing service has a quota of 100 requests/second, concurrency 12 alone does not guarantee that quota. Add a rate limiter scoped to the quota. If the batch runs across multiple instances, the limiter must coordinate across instances or the quota must be partitioned explicitly per instance.
 
-## 18. Checklist giới hạn luồng con an toàn
+## 18. Checklist for safely bounding inner streams
 
-- Dùng `flatMap(mapper, concurrency, prefetch)` thay vì tạo subscription con fire-and-forget.
-- Chọn concurrency theo capacity của dependency, connection pool, bộ nhớ và tổng tải của các instance.
-- Hiểu concurrency giới hạn publisher con đang hoạt động, không phải số thread.
-- Chọn prefetch riêng theo cardinality và tốc độ tiêu thụ của inner publisher.
-- Dùng `concatMap` khi cần tuần tự; dùng `flatMapSequential` khi cần đồng thời nhưng giữ thứ tự phát.
-- Tính fan-out lồng nhau và tổng request có thể đến dependency.
-- Đặt giới hạn ở đúng ranh giới HTTP, database, broker và tác vụ blocking.
-- Dùng rate limiter riêng khi dependency giới hạn request/giây; không nhầm với `limitRate`.
-- Không gọi `subscribe()` bên trong mapper hoặc callback để tạo công việc ngoài pipeline.
-- Đặt retry trong phạm vi inner publisher phù hợp, giới hạn số lần và bảo vệ side effect bằng idempotency.
-- Đảm bảo cancellation truyền đến publisher con và cleanup tài nguyên được thực hiện.
-- Kiểm thử concurrency tối đa, thứ tự, lỗi và cancel bằng `StepVerifier`.
-- Theo dõi active work, queue, latency, throughput, retry, pool và scheduler metrics.
-- Điều chỉnh dựa trên tải thực tế; tránh tăng concurrency khi dependency đã bão hòa.
+- Use `flatMap(mapper, concurrency, prefetch)` instead of spawning fire-and-forget inner subscriptions.
+- Choose concurrency based on dependency capacity, connection pools, memory, and total load across instances.
+- Remember concurrency bounds active inner publishers, not thread count.
+- Choose prefetch separately based on inner publisher cardinality and consumption speed.
+- Use `concatMap` when sequential execution is needed; use `flatMapSequential` when concurrent execution with ordered emission is needed.
+- Account for nested fan-out and total requests reaching dependencies.
+- Place limits at the right boundaries for HTTP, database, broker, and blocking tasks.
+- Use a dedicated rate limiter when dependencies limit requests/second; do not confuse it with `limitRate`.
+- Never call `subscribe()` inside a mapper or callback to launch work outside the pipeline.
+- Place retries inside the appropriate inner publisher scope, cap retry attempts, and protect side effects with idempotency.
+- Ensure cancellation propagates to inner publishers and resource cleanup runs.
+- Test max concurrency, ordering, errors, and cancellation with `StepVerifier`.
+- Track active work, queues, latency, throughput, retries, pool, and scheduler metrics.
+- Tune based on real load; avoid raising concurrency when dependencies are already saturated.
 
-Giới hạn publisher con giúp pipeline reactive duy trì lượng công việc đang hoạt động trong phạm vi mà dependency và ứng dụng có thể phục vụ. `flatMap` cung cấp concurrency tường minh; `concatMap` và `flatMapSequential` đáp ứng yêu cầu thứ tự khác nhau. Khi kết hợp các giới hạn đó với prefetch, rate limiter, scheduler, cancellation và metric, ứng dụng có thể tăng throughput mà không tạo fan-out vượt khả năng hệ thống.
+Bounding inner publishers helps a reactive pipeline keep active work within what dependencies and the application can serve. `flatMap` provides explicit concurrency; `concatMap` and `flatMapSequential` address different ordering needs. Combining those bounds with prefetch, rate limiters, schedulers, cancellation, and metrics lets an application increase throughput without creating fan-out beyond system capacity.

@@ -1,93 +1,93 @@
-# Phân biệt cắt ngang hành vi với cắt ngang cấu trúc
+# Distinguishing Behavioral Crosscutting from Structural Crosscutting
 
-## 1. Vấn đề: aspect có thể tác động lên **cách code chạy** hoặc **hình dạng kiểu**
+## 1. The problem: an aspect can affect **how code runs** or **the shape of a type**
 
-**Aspect-Oriented Programming (AOP)** tổ chức các mối quan tâm cắt ngang (cross-cutting concerns) tách khỏi mã nghiệp vụ chính. Khi học AOP, nhiều người chỉ hình dung một aspect ghi log trước và sau method. Đó là **cắt ngang hành vi (behavioral crosscutting)**: bổ sung việc xảy ra **trong quá trình thực thi**. Tuy nhiên, một số mô hình AOP còn cho phép **cắt ngang cấu trúc (structural crosscutting)**: biểu đạt hoặc bổ sung quan hệ kiểu, interface, thành viên, ràng buộc khai báo hoặc metadata của chương trình.
+**Aspect-Oriented Programming (AOP)** organizes cross-cutting concerns separately from the main business code. When learning AOP, many people only picture an aspect that logs before and after a method. That is **behavioral crosscutting**: adding work that happens **during execution**. However, some AOP models also allow **structural crosscutting**: expressing or adding type relationships, interfaces, members, declarative constraints, or metadata of a program.
 
-Hai khái niệm khác nhau ở **đối tượng chịu thay đổi**:
+The two concepts differ in **what is changed**:
 
-- **Cắt ngang hành vi:** can thiệp *khi một join point xảy ra* — thực hiện before/after/around, quan sát exception, quyết định gọi tiếp, biến đổi result hoặc áp đặt chính sách cho lời gọi.
-- **Cắt ngang cấu trúc:** can thiệp vào *những gì một type/module biểu hiện* — chẳng hạn một type có thêm interface, một hợp đồng thành viên được giới thiệu, hoặc một quan hệ khai báo được áp dụng cho nhiều class mà không phải chỉnh sửa thủ công từng class.
+- **Behavioral crosscutting:** intervenes *when a join point occurs* — executing before/after/around, observing exceptions, deciding whether to proceed, transforming results, or enforcing policies on a call.
+- **Structural crosscutting:** intervenes in *what a type/module exposes* — for example, a type gains an interface, a member contract is introduced, or a declarative relationship is applied to multiple classes without manually editing each class.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
                       AOP crosscutting
                        /             \
                       /               \
           BEHAVIORAL                     STRUCTURAL
-         "Khi run() chạy?"              "Type này có thể có gì?"
+         "When run() runs?"             "What can this type have?"
            |                                  |
    before / after / around           interface / method / field
    logging, timing, policy           type relationship / declaration
            |                                  |
-   Thay đổi luồng thực thi           Thay đổi cấu trúc hoặc contract
-   của join point được chọn          mà công cụ cho phép bổ sung
+   Alters execution flow             Alters structure or contract
+   of selected join points           that the tool allows adding
 ~~~
 
-**Không có bảo đảm rằng mọi AOP engine hỗ trợ cả hai dạng.** Một implementation chỉ dùng dynamic proxy có thể can thiệp vào các lời gọi đi qua proxy và tạo wrapper hiện thực thêm interface, nhưng **không biến đổi cấu trúc của class target gốc**. Ngược lại, một hệ thống weaving có hỗ trợ *inter-type declarations* có thể thêm hành vi thành viên hoặc quan hệ kiểu ở mức class đã dệt; chi tiết phụ thuộc thời điểm weaving, khả năng công cụ và ràng buộc JVM.
+**There is no guarantee that every AOP engine supports both forms.** An implementation that uses only dynamic proxies can intercept calls going through the proxy and create a wrapper implementing additional interfaces, but **does not alter the structure of the original target class**. Conversely, a weaving system that supports *inter-type declarations* can add member behaviors or type relationships at the woven-class level; the details depend on weaving time, tool capabilities, and JVM constraints.
 
-Bài này học **Aspect/AOP tổng quát**: cách phân biệt, tình huống sử dụng, giới hạn công nghệ, ví dụ Java 17, kiểm thử, rủi ro tương thích và thiết kế bảo trì.
+This lesson covers **general Aspect/AOP**: how to distinguish them, use cases, technology limitations, a Java 17 example, testing, compatibility risks, and maintainable design.
 
-## 2. Nền tảng: join point, pointcut và advice là phía hành vi
+## 2. Foundation: join point, pointcut, and advice are on the behavioral side
 
-**Join point** là một điểm/sự kiện chương trình được mô hình AOP hỗ trợ, ví dụ method call hoặc method execution. **Pointcut** là quy tắc chọn các join point. **Advice** là hành vi được thực hiện tại những điểm được chọn.
+A **join point** is a program point/event supported by the AOP model, such as method call or method execution. A **pointcut** is a rule for selecting join points. **Advice** is the behavior executed at those selected points.
 
-Ví dụ về ý định hành vi:
+Example of behavioral intent:
 
 ~~~text
-Khi execution của AccountService.transfer(...) xảy ra:
-  BEFORE: bắt đầu trace
-  AROUND: đo duration, gọi hoạt động gốc
-  AFTER RETURNING: ghi outcome thành công
-  AFTER THROWING: ghi thông tin lỗi thích hợp
-  FINALLY: giải phóng context
+When execution of AccountService.transfer(...) occurs:
+  BEFORE: start trace
+  AROUND: measure duration, invoke original operation
+  AFTER RETURNING: record success outcome
+  AFTER THROWING: record appropriate error information
+  FINALLY: release context
 ~~~
 
-Những hành vi này có thể thay đổi **runtime semantics**: số lần target thực thi, thứ tự side effects, kết quả và exception. Một cache around advice có thể không gọi target; một retry around advice có thể gọi target nhiều lần. Vì vậy “cắt ngang hành vi” không chỉ là “thêm log” — nó có thể điều khiển cả **luồng thực thi**.
+These behaviors can alter **runtime semantics**: how many times the target executes, the order of side effects, results, and exceptions. A caching around advice might not invoke the target; a retry around advice might invoke the target multiple times. Therefore, "behavioral crosscutting" is not merely "adding logging" — it can control the entire **execution flow**.
 
-Tuy nhiên, ngay cả khi advice biến đổi result `"ok"` thành `"[ok]"`, sự thay đổi đó **không tự chứng minh class của target có thêm public method hay interface**. Đó vẫn là một can thiệp vào behavior của invocation.
+However, even if an advice transforms the result `"ok"` into `"[ok]"`, that change **does not prove the target's class gained a new public method or interface**. It is still an intervention in the behavior of the invocation.
 
-### 2.1. Tại sao khái niệm "join point" không đủ mô tả cấu trúc?
+### 2.1. Why is the concept of "join point" insufficient to describe structure?
 
-Một method có thể **không bao giờ được gọi** trong một lần chạy mà class vẫn có một interface hoặc field khai báo. Đặc tính cấu trúc được xem xét ở mức type definition, compilation, class loading hoặc reflection. Nó không chỉ tồn tại trong khoảng thời gian một invocation đang active.
+A method might **never be called** during a run while the class still has a declared interface or field. Structural properties are examined at the level of type definition, compilation, class loading, or reflection. They do not exist solely during the span of an active invocation.
 
-Do đó, không mô tả introduction bằng câu “advice before chạy lúc object được tạo”, trừ khi một cơ chế cụ thể có lifecycle như vậy. **Mở rộng hợp đồng kiểu** và **khởi chạy code khi constructor thực thi** là hai vấn đề khác nhau.
+Therefore, do not describe an introduction as "a before advice that runs when an object is created," unless a specific mechanism has such a lifecycle. **Extending a type contract** and **running code when a constructor executes** are two different issues.
 
-## 3. So sánh trực tiếp hai dạng cắt ngang
+## 3. Direct comparison of the two forms of crosscutting
 
-| Tiêu chí | Cắt ngang hành vi | Cắt ngang cấu trúc |
+| Criterion | Behavioral crosscutting | Structural crosscutting |
 | --- | --- | --- |
-| Câu hỏi trung tâm | Khi join point xảy ra, ta làm gì? | Type/module có những member hoặc quan hệ nào? |
-| Đối tượng thay đổi | Execution, call, event, outcome | Type shape, interface membership, declarations |
-| Khái niệm điển hình | Pointcut, before/after/around advice | Introduction, inter-type declaration, type relationship |
-| Thời điểm có hiệu lực | Khi lời gọi/event được can thiệp | Tùy công cụ: build/weave/load/proxy creation |
-| Có cần target thực thi để quan sát? | Thường cần một join point thực sự xảy ra | Không nhất thiết: reflection/type checking có thể thấy khi class/proxy tồn tại |
-| Ví dụ | Đo duration cho mọi `pay()` | Làm một nhóm types đáp ứng interface `Auditable` |
-| Có thêm method vào class gốc? | Không phải mục tiêu định nghĩa | Có thể nếu engine thực sự hỗ trợ structural weaving |
-| Có thể đổi giá trị trả về? | Có, nhất là around advice nếu API cho phép | Một introduction method cũng có body riêng, nhưng ý chính là thêm contract |
-| Compiler thấy API mới? | Thường không có API mới để thấy | Tùy thời điểm weaving, compiler/plugin và kiểu tĩnh tham chiếu |
-| Reflection trên target gốc đổi không? | Thường không do interceptor đơn thuần | Phụ thuộc structural weaving; proxy wrapper không làm target gốc đổi |
-| Rủi ro chính | Thứ tự advice, side effects, exceptions, performance | Collisions, binary compatibility, type identity, initialization, tooling |
+| Central question | When a join point occurs, what do we do? | What members or relationships does a type/module have? |
+| Subject of change | Execution, call, event, outcome | Type shape, interface membership, declarations |
+| Typical concepts | Pointcut, before/after/around advice | Introduction, inter-type declaration, type relationship |
+| When it takes effect | When the call/event is intercepted | Tool-dependent: build/weave/load/proxy creation |
+| Does the target need to execute to observe it? | Usually requires a join point to actually occur | Not necessarily: reflection/type checking can see it once the class/proxy exists |
+| Example | Measure duration for every `pay()` | Make a group of types satisfy the `Auditable` interface |
+| Adds a method to the original class? | Not the defining goal | Possible if the engine truly supports structural weaving |
+| Can it change return values? | Yes, especially around advice if the API allows | An introduced method also has its own body, but the main point is adding a contract |
+| Does the compiler see the new API? | Usually there is no new API to see | Depends on weaving time, compiler/plugin, and static reference type |
+| Does reflection on the original target change? | Usually not from a plain interceptor | Depends on structural weaving; a proxy wrapper does not change the original target |
+| Main risks | Advice ordering, side effects, exceptions, performance | Collisions, binary compatibility, type identity, initialization, tooling |
 
-**Một giải pháp có thể kết hợp cả hai.** Ví dụ, một introduction cho type `Auditable` bổ sung phương thức `auditId()`, rồi một behavioral advice ghi audit mỗi khi method `save()` được gọi. Introduction định nghĩa **khả năng mới của type**; advice định nghĩa **khi nào khả năng đó được sử dụng**.
+**A solution can combine both.** For example, an introduction adds the `Auditable` type with the `auditId()` method, and then a behavioral advice records an audit entry whenever the `save()` method is called. The introduction defines **a new capability of the type**; the advice defines **when that capability is used**.
 
-## 4. Behavioral crosscutting: điểm mạnh và phạm vi
+## 4. Behavioral crosscutting: strengths and scope
 
-Các concern thường phù hợp với behavioral advice:
+Concerns typically suited for behavioral advice:
 
-- Ghi log, đo latency, tracing, audit theo invocation.
-- Kiểm tra quyền hoặc quota tại method boundary.
-- Retry có kiểm soát hoặc fallback với các operation idempotent.
-- Caching khi kết quả phụ thuộc input và policy.
-- Validation đầu vào, chuẩn hóa result theo hợp đồng.
-- Quan sát exception hoặc đóng scope.
-- Mở hoặc đóng tài nguyên theo invocation, nếu ownership rõ.
+- Logging, latency measurement, tracing, per-invocation auditing.
+- Permission or quota checks at method boundaries.
+- Controlled retry or fallback for idempotent operations.
+- Caching when results depend on input and policy.
+- Input validation, normalizing results according to a contract.
+- Observing exceptions or closing scopes.
+- Opening or closing resources per invocation, when ownership is clear.
 
-Ví dụ pseudo-API tổng quát:
+General pseudo-API example:
 
 ~~~java
-// Pseudocode: Proceed và Metrics do hệ thống cung cấp.
+// Pseudocode: Proceed and Metrics are provided by the system.
 Object around(Proceed next, Metrics metrics) throws Throwable {
     long started = System.nanoTime();
     try {
@@ -98,45 +98,45 @@ Object around(Proceed next, Metrics metrics) throws Throwable {
 }
 ~~~
 
-Đây là **minh họa không độc lập**, không phải API phổ quát của mọi engine. Nó cho thấy “cắt ngang hành vi” xoay quanh một lần `proceed()` tại join point.
+This is an **non-standalone illustration**, not a universal API across all engines. It shows that "behavioral crosscutting" revolves around a `proceed()` call at a join point.
 
-### 4.1. Hành vi không đồng nghĩa không có trạng thái
+### 4.1. Behavioral does not mean stateless
 
-Behavioral aspect có thể dùng fields, counters, context objects và cả external resources. Nó có thể **làm thay đổi state runtime** hoặc side effects nghiệp vụ. Điều phân biệt với structural crosscutting không phải “có state hay không”, mà là **có thêm thành viên/hợp đồng vào type hay chỉ xử lý invocation theo contract đã có**.
+A behavioral aspect can use fields, counters, context objects, and even external resources. It can **modify runtime state** or business side effects. What distinguishes it from structural crosscutting is not "whether it has state," but **whether it adds members/contracts to a type or merely handles invocations under an existing contract**.
 
-Một field nội bộ của handler dùng để đếm số lời gọi **không tự biến thành field mới của target class**. Nếu reflection trên target gốc vẫn không có field đó, đừng gọi nó là “structural introduction vào target”.
+An internal field on a handler used to count invocations **does not automatically become a new field of the target class**. If reflection on the original target still does not show that field, do not call it a "structural introduction into the target."
 
-### 4.2. Hành vi vẫn có thể làm sai hợp đồng
+### 4.2. Behavior can still break the contract
 
-Advice có thể ném exception sau khi target đã commit, retry gây side effects trùng, hoặc thay result. Cần test:
+Advice can throw an exception after the target has already committed, retry can cause duplicate side effects, or advice can alter the result. You need to test:
 
-- Giá trị caller nhìn thấy.
-- Ngoại lệ gốc và causal chain.
-- Số lần target chạy.
-- Thứ tự và số lượng side effects.
-- Những join points không được chọn.
+- The value seen by the caller.
+- The original exception and causal chain.
+- The number of times the target executes.
+- The order and count of side effects.
+- Join points that were not selected.
 - Concurrent requests/async completion.
 
-**Không vì “chỉ thêm advice” mà coi tính đúng đắn của chương trình là bất biến.**
+**Do not assume program correctness is invariant just because "only advice was added."**
 
-## 5. Structural crosscutting: introduction và inter-type declaration
+## 5. Structural crosscutting: introduction and inter-type declaration
 
-Trong những mô hình AOP có hỗ trợ **structural crosscutting**, một aspect có thể mô tả rằng các type đã có thêm khả năng hay khai báo ở mức cấu trúc.
+In AOP models that support **structural crosscutting**, an aspect can declare that existing types gain additional capabilities or declarations at the structural level.
 
-Những loại tính năng thường được gọi là **introductions** hoặc **inter-type declarations**:
+Features commonly called **introductions** or **inter-type declarations**:
 
-1. **Giới thiệu interface/type relationship:** một tập classes được khai báo đáp ứng một contract mới.
-2. **Giới thiệu method:** thêm member method với signature/implementation được xác định.
-3. **Giới thiệu field/property:** thêm trạng thái có lifecycle và visibility phù hợp.
-4. **Giới thiệu constructor hoặc member khác:** tùy đúng khả năng của công cụ và ngôn ngữ.
-5. **Thay đổi kiểu cha hoặc quan hệ khai báo:** có thể có công cụ hỗ trợ, nhưng thường chịu giới hạn nghiêm ngặt về type hierarchy.
-6. **Áp quy tắc khai báo/checking:** ví dụ quy tắc lỗi/cảnh báo cho những quan hệ thiết kế không hợp lệ; đây là đặc tính declarative có thể đi cùng mô hình AOP.
+1. **Introducing an interface/type relationship:** a set of classes is declared to satisfy a new contract.
+2. **Introducing a method:** adding a member method with a defined signature/implementation.
+3. **Introducing a field/property:** adding state with appropriate lifecycle and visibility.
+4. **Introducing a constructor or other member:** depending on the exact capabilities of the tool and language.
+5. **Changing a parent type or declarative relationship:** may be supported by tools, but is usually subject to strict type hierarchy limits.
+6. **Applying declarative/checking rules:** e.g., error/warning rules for invalid design relationships; this is a declarative feature that can accompany an AOP model.
 
-**Đây là danh sách khả năng theo mô hình, không phải lời khẳng định mọi tool đều thêm được từng loại thành viên.** Trong Java, type hierarchy, final classes, interface compatibility, access rules, visibility, classloader và verifier đều ảnh hưởng tính khả thi.
+**This is a list of model-level capabilities, not a claim that every tool can add every kind of member.** In Java, type hierarchy, final classes, interface compatibility, access rules, visibility, classloaders, and the verifier all affect feasibility.
 
-### 5.1. Ví dụ khái niệm một introduction
+### 5.1. Conceptual example of an introduction
 
-Một codebase có nhiều đối tượng:
+A codebase has several domain objects:
 
 ~~~text
 Order
@@ -144,7 +144,7 @@ Invoice
 Shipment
 ~~~
 
-Ứng dụng muốn chúng có thể cung cấp cùng contract:
+The application wants them to provide the same contract:
 
 ~~~java
 interface Trackable {
@@ -152,28 +152,28 @@ interface Trackable {
 }
 ~~~
 
-Đây chỉ là **declaration Java** để minh họa hợp đồng.
+This is just a **Java declaration** to illustrate the contract.
 
-Một structural weaving tool có thể cho phép diễn đạt ở cấp aspect:
+A structural weaving tool might allow expressing at the aspect level:
 
 ~~~text
 INTRODUCE: Order, Invoice, Shipment IMPLEMENT Trackable
 INTRODUCE METHOD trackingId(): return a type-specific identifier
 ~~~
 
-Hai dòng trên là **pseudocode AOP**, không phải cú pháp Java hay cú pháp bảo đảm của bất kỳ engine cụ thể nào. Nếu công cụ hỗ trợ và weaving đúng, các types đã được dệt có thể đáp ứng contract mới.
+The two lines above are **AOP pseudocode**, not valid Java syntax or guaranteed syntax of any specific engine. If the tool supports it and weaves properly, the woven types can satisfy the new contract.
 
-**Một behavioral advice đo `trackingId()` khi nó được gọi là chuyện khác.** Nó không tự làm ba classes có thêm method.
+**A behavioral advice measuring `trackingId()` when it is called is a different matter.** It does not by itself give the three classes an extra method.
 
-### 5.2. Introduction có thể có body nhưng vẫn là cấu trúc
+### 5.2. An introduction can have a body and still be structural
 
-Khi introduction thêm một method `trackingId()` có implementation, method ấy tất nhiên có hành vi khi được gọi. Nhưng tính năng **giới thiệu method vào contract của type** được xếp vào structural crosscutting, trong khi việc advice chạy trước/sau execution của method đó thuộc behavioral crosscutting.
+When an introduction adds a `trackingId()` method with an implementation, that method naturally has behavior when called. However, the feature of **introducing a method into a type's contract** is classified as structural crosscutting, whereas running advice before/after the execution of that method belongs to behavioral crosscutting.
 
-Hai trục có thể giao nhau mà không đồng nhất.
+The two axes can intersect without being identical.
 
-## 6. Một ví dụ đối chiếu đơn giản
+## 6. A simple contrasting example
 
-Giả sử trước can thiệp:
+Suppose before intervention:
 
 ~~~java
 interface Operation {
@@ -181,11 +181,11 @@ interface Operation {
 }
 ~~~
 
-Có hai yêu cầu:
+There are two requirements:
 
-**Yêu cầu A — hành vi:** mọi invocation `process()` qua một đường can thiệp phải ghi `before` và `after`, nhưng caller vẫn dùng `Operation`.
+**Requirement A — behavioral:** every `process()` invocation through an interception path must log `before` and `after`, while the caller still uses `Operation`.
 
-**Yêu cầu B — cấu trúc:** một object quan sát được cần có thêm contract `Tagged` với method `tag()`.
+**Requirement B — structural:** an observed object needs an additional `Tagged` contract with a `tag()` method.
 
 ~~~java
 interface Tagged {
@@ -193,39 +193,39 @@ interface Tagged {
 }
 ~~~
 
-Các kết quả có thể:
+Possible outcomes:
 
 ~~~text
 BEHAVIORAL WRAPPER:
   Operation proxy -> intercept process(input)
-  -> CoreOperation vẫn chỉ implements Operation
+  -> CoreOperation still only implements Operation
 
 STRUCTURAL-LIKE WRAPPER INTRODUCTION:
   Proxy object implements Operation + Tagged
-  -> caller có thể cast proxy sang Tagged
-  -> CoreOperation gốc vẫn KHÔNG implements Tagged
+  -> caller can cast proxy to Tagged
+  -> original CoreOperation STILL does NOT implement Tagged
 
-TRUE TARGET-CLASS INTRODUCTION (chỉ nếu engine hỗ trợ):
+TRUE TARGET-CLASS INTRODUCTION (only if the engine supports it):
   Woven CoreOperation implements Operation + Tagged
-  -> cấu trúc class đã dệt có thể thay đổi
-  -> cần điều kiện weaving, type-checking và binary compatibility
+  -> woven class structure can change
+  -> requires weaving conditions, type-checking, and binary compatibility
 ~~~
 
-**Bẫy quan trọng:** proxy implementing additional interface **không chứng minh target class có thêm interface**. Nó đổi **type của wrapper**, không đổi type của object đang được wrapper bao.
+**Critical pitfall:** a proxy implementing an additional interface **does not prove the target class gained that interface**. It changes the **type of the wrapper**, not the type of the object being wrapped.
 
-## 7. Java 17 chạy được: so sánh advice hành vi và interface trên wrapper
+## 7. Runnable Java 17: comparing behavioral advice and an interface on a wrapper
 
-Chương trình sau dùng **JDK dynamic proxy**. Mục đích của nó là kiểm thử:
+The following program uses **JDK dynamic proxy**. Its purpose is to verify:
 
-- Một proxy `Operation` ghi trước/sau `process` nhưng **không bổ sung contract `Tagged`**.
-- Một proxy khác triển khai **hai interfaces `Operation` và `Tagged`**, cho phép gọi `tag()` trên proxy.
-- Type `CoreOperation` gốc vẫn **không implements `Tagged`** trước và sau khi tạo cả hai proxies.
-- Hai lượt gọi `process` đi đến cùng core và tăng `calls` đúng hai lần.
-- Reflection/runtime type checks phân biệt thành viên trên wrapper với thành viên trên target.
+- An `Operation` proxy logs before/after `process` but **does not add the `Tagged` contract**.
+- Another proxy implements **two interfaces `Operation` and `Tagged`**, allowing `tag()` to be called on the proxy.
+- The original `CoreOperation` type still **does not implement `Tagged`** before and after creating both proxies.
+- Two calls to `process` reach the same core and increment `calls` exactly twice.
+- Reflection/runtime type checks distinguish members on the wrapper from members on the target.
 
-**Điểm giới hạn:** ví dụ không dùng một structural weaver và không giới thiệu method vào bytecode của `CoreOperation`. Đây là mô phỏng bằng **adapter/proxy**, đủ để học sự khác biệt giữa **behavior at invocation boundary** và **new interface contract exposed by another object**. Một engine inter-type declaration thật có semantics riêng phải kiểm bằng integration test trên woven class.
+**Limitation:** the example does not use a structural weaver and does not introduce methods into `CoreOperation`'s bytecode. This is a simulation via **adapter/proxy**, sufficient to learn the difference between **behavior at the invocation boundary** and **a new interface contract exposed by another object**. A real inter-type declaration engine has its own semantics that must be verified via integration tests on the woven class.
 
-Tạo file `AspectStructureDemo.java`:
+Create the file `AspectStructureDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -311,14 +311,14 @@ public final class AspectStructureDemo {
 }
 ~~~
 
-Biên dịch và chạy (JDK 17 trở lên):
+Compile and run (JDK 17 or higher):
 
 ~~~bash
 javac --release 17 -encoding UTF-8 AspectStructureDemo.java
 java AspectStructureDemo
 ~~~
 
-Đầu ra **đã được xác minh bằng biên dịch/chạy thực**:
+Output **verified by actual compilation/execution**:
 
 ~~~text
 CORE Operation=true Tagged=false
@@ -338,49 +338,49 @@ CORE calls=2
 ALL ASSERTIONS PASSED
 ~~~
 
-### 7.1. Tại sao `behavior instanceof Tagged` là false?
+### 7.1. Why is `behavior instanceof Tagged` false?
 
-`addBehavior()` tạo proxy chỉ với `new Class<?>[]{Operation.class}`. Invocation handler biết thêm before/after cho `process`, nhưng không có interface mới được đăng ký. Caller có thể dùng nó như `Operation`; không thể dùng như `Tagged`.
+`addBehavior()` creates a proxy with only `new Class<?>[]{Operation.class}`. The invocation handler knows how to add before/after for `process`, but no new interface is registered. The caller can use it as an `Operation`; it cannot use it as a `Tagged`.
 
-**Logic trước/sau là behavioral crosscutting ở ranh giới proxy**, không phải structural modification của target.
+**Before/after logic is behavioral crosscutting at the proxy boundary**, not a structural modification of the target.
 
-### 7.2. Tại sao `introduced instanceof Tagged` là true?
+### 7.2. Why is `introduced instanceof Tagged` true?
 
-`addProxyInterface()` tạo proxy với **hai interfaces**: `Operation` và `Tagged`. JVM tạo một proxy object hiện thực cả hai, handler cung cấp kết quả khi method `tag` được gọi.
+`addProxyInterface()` creates a proxy with **two interfaces**: `Operation` and `Tagged`. The JVM creates a proxy object implementing both, and the handler supplies the result when the `tag` method is called.
 
-Do đó cast `(Tagged)introduced` hợp lệ. Đây là **mở rộng contract của proxy object**. Tuy nhiên `CoreOperation` ban đầu không hề implements `Tagged`, vì vậy `Tagged.class.isAssignableFrom(CoreOperation.class)` vẫn false.
+Therefore, the cast `(Tagged)introduced` is valid. This is a **contract extension of the proxy object**. However, the original `CoreOperation` never implements `Tagged`, so `Tagged.class.isAssignableFrom(CoreOperation.class)` remains false.
 
-### 7.3. Tại sao phải kiểm riêng proxy và target?
+### 7.3. Why must proxy and target be checked separately?
 
-Hai objects có thể triển khai hai contracts khác nhau:
+Two objects can implement two different contracts:
 
 ~~~text
 introduced: proxy class implements Operation, Tagged
 core:       CoreOperation implements Operation only
 ~~~
 
-Một test chỉ kiểm `introduced instanceof Tagged` có thể tạo **ảo giác class gốc được weave**. Ta cần kiểm `CoreOperation.class` riêng để biết chính xác đâu là ranh giới cấu trúc.
+A test that only checks `introduced instanceof Tagged` can create the **illusion that the original class was woven**. We must check `CoreOperation.class` separately to know precisely where the structural boundary lies.
 
-### 7.4. Hai lượt `process` có làm thay đổi class không?
+### 7.4. Do two `process` calls change the class?
 
-Không. `CoreOperation.calls` bằng 2 chỉ chứng minh hai lần target thực thi; việc invocation handler ghi before/after không khiến `CoreOperation` nhận thêm public method hoặc interface. Đó là thay đổi **hành vi trên đường gọi proxy**.
+No. `CoreOperation.calls` equaling 2 only proves two target executions; the invocation handler logging before/after does not cause `CoreOperation` to gain a public method or interface. That is a **behavioral change on the proxy call path**.
 
-### 7.5. Vì sao dùng `Tagged.class.isInstance(core)` thay vì `core instanceof Tagged`?
+### 7.5. Why use `Tagged.class.isInstance(core)` instead of `core instanceof Tagged`?
 
-`CoreOperation` trong ví dụ là một class **`final`** đã biết chắc không implement `Tagged`. Với compile-time type `CoreOperation` cụ thể ấy, biểu thức `core instanceof Tagged` bị Java compiler từ chối vì không có khả năng chuyển đổi kiểu. `Tagged.class.isInstance(core)` là runtime reflective check trả false, tiện để demo điều kiện này mà chương trình vẫn biên dịch.
+`CoreOperation` in the example is a **`final`** class known with certainty not to implement `Tagged`. With that concrete compile-time type `CoreOperation`, the expression `core instanceof Tagged` is rejected by the Java compiler because there is no possible type conversion. `Tagged.class.isInstance(core)` is a runtime reflective check returning false, convenient for demonstrating this condition while the program still compiles.
 
-Điểm này cũng cho thấy **type compatibility là một hợp đồng compile-time**, không chỉ một chuỗi log runtime.
+This point also shows that **type compatibility is a compile-time contract**, not merely a runtime log string.
 
-### 7.6. Giới hạn kỹ thuật khác của JDK dynamic proxy
+### 7.6. Other technical limitations of JDK dynamic proxy
 
-- Nó được tạo để hiện thực **interfaces**, không sửa classfile `CoreOperation`.
-- Lời gọi qua **raw target** sẽ bỏ qua behavior của proxy.
-- Nó không tự can thiệp vào field access, private methods, constructors hay toàn bộ self-invocation.
-- Caller giữ biến tĩnh kiểu `Operation` không thể gọi `tag()` trực tiếp nếu không cast sang `Tagged` hoặc dùng API trả đúng type.
-- Proxy method dispatch, Object methods, checked exceptions và method name collisions cần được xử lý theo hợp đồng khi triển khai đầy đủ.
-- Handler ở demo chỉ phục vụ `process`, `tag` và những `Object` methods được chuyển tiếp; nó không phải một interception framework tổng quát.
+- It is created to implement **interfaces**, not to modify the `CoreOperation` classfile.
+- Calls through the **raw target** bypass the proxy's behavior.
+- It does not automatically intercept field access, private methods, constructors, or all self-invocation.
+- A caller holding a variable of static type `Operation` cannot call `tag()` directly without casting to `Tagged` or using an API returning the right type.
+- Proxy method dispatch, `Object` methods, checked exceptions, and method name collisions must be handled according to contract in a full implementation.
+- The handler in the demo only serves `process`, `tag`, and forwarded `Object` methods; it is not a general interception framework.
 
-## 8. Introduction thực sự ở mức class khác adapter wrapper như thế nào?
+## 8. How does a true class-level introduction differ from an adapter wrapper?
 
 ### 8.1. Adapter/composition (wrapper)
 
@@ -391,83 +391,83 @@ Caller -> Wrapper implements NewInterface
 OriginalTarget class unchanged
 ~~~
 
-Caller chỉ thấy new contract **khi có wrapper instance đúng loại**. Nếu một thành phần giữ original target reference, nó không thấy interface bổ sung. Hai references có thể chỉ vào hai objects khác nhau, làm ảnh hưởng identity, `equals`, serialization và lifecycle.
+The caller only sees the new contract **when holding the wrapper instance of the right type**. If a component holds the original target reference, it does not see the added interface. Two references can point to two different objects, affecting identity, `equals`, serialization, and lifecycle.
 
-### 8.2. Structural weaving vào class
+### 8.2. Structural weaving into a class
 
 ~~~text
 Source definition: OriginalTarget
           |
-          +-- Weaving / transformation (nếu engine hỗ trợ)
+          +-- Weaving / transformation (if engine supports it)
           |
 Woven class: OriginalTarget + introduced relationship/member
           |
 New instances / type reflection on woven artifact
 ~~~
 
-Nếu weaving thêm interface/member vào bytecode của **chính class được load**, những instance của **woven class** có thể hiện thực contract mới, không cần một wrapper riêng. Nhưng khả năng đó phụ thuộc bytecode verifier, classloader, thứ tự load và thời điểm transformation.
+If weaving adds an interface/member to the bytecode of the **class itself being loaded**, instances of the **woven class** can implement the new contract without needing a separate wrapper. However, that capability depends on the bytecode verifier, classloader, load order, and transformation timing.
 
-Không khẳng định mọi structural introduction đều xuất hiện như một method Java public thường trong mọi kiểu inspection. Có mô hình xây proxy contract, có mô hình thay đổi class, có mô hình chỉ thêm declaration trong compiler. Phải chỉ ra **công nghệ nào** và **điểm quan sát nào** đang nói đến.
+Do not claim that every structural introduction appears as a normal public Java method under every form of inspection. Some models build a proxy contract, some modify the class, and some only add declarations in the compiler. You must specify **which technology** and **which observation point** you are talking about.
 
-### 8.3. Hành vi có thể được thêm qua code weaving mà không phải structural introduction
+### 8.3. Behavior can be added via code weaving without being a structural introduction
 
-Một weaver có thể chèn instructions before/after vào thân method đã có, **không thêm một public interface mới**. Đây vẫn là thay đổi runtime behavior của method, dù class bytes bị biến đổi về mặt vật lý.
+A weaver can insert before/after instructions into the body of an existing method **without adding a new public interface**. This is still a change to the method's runtime behavior, even though the class bytes are physically modified.
 
-Do vậy:
+Therefore:
 
-> **“Bytecode bị thay đổi” không tự đồng nghĩa “structural crosscutting”.**
+> **"Modified bytecode" does not automatically mean "structural crosscutting."**
 
-Tiêu chí là **contract/type shape và loại biến đổi có thể quan sát**, không chỉ việc bytes được patch.
+The criterion is **the observable contract/type shape and kind of transformation**, not merely whether bytes were patched.
 
-## 9. Compile-time type checking và khả năng gọi member mới
+## 9. Compile-time type checking and ability to call new members
 
-Nếu một introduction làm một class có thêm method `tag()`, liệu source code khác có gọi `obj.tag()` được không? Câu trả lời không chỉ phụ thuộc JVM runtime mà còn **compiler đã thấy type bổ sung ở thời điểm compile hay chưa**.
+If an introduction gives a class a new `tag()` method, can other source code call `obj.tag()`? The answer depends not only on the JVM runtime but also on **whether the compiler saw the added type at compile time**.
 
-Ba trường hợp:
+Three cases:
 
-1. **Source compile với structural information:** compiler/extension có thể biết introduction và cho phép compile lời gọi theo contract mới.
-2. **Source compile trước introduction:** compiler Java thông thường chỉ thấy type declaration trước khi weave, có thể không chấp nhận `obj.tag()`.
-3. **Proxy object với interface mới:** nếu API trả kiểu `Tagged` hoặc caller cast runtime thành `Tagged`, source compile theo contract của interface đó; `CoreOperation` gốc vẫn không có method.
+1. **Source compiled with structural information:** the compiler/extension can know about the introduction and allow compiling calls against the new contract.
+2. **Source compiled before introduction:** a standard Java compiler only sees the type declaration before weaving and may reject `obj.tag()`.
+3. **Proxy object with a new interface:** if an API returns `Tagged` or the caller casts at runtime to `Tagged`, source compiles against that interface's contract; the original `CoreOperation` still lacks the method.
 
-Một quy trình build dùng weaving có thể yêu cầu **compiler/IDE hỗ trợ phù hợp**, generated sources/stubs, hoặc dependency ordering. Đừng viết code rồi mong javac tự hiểu một method dự kiến được thêm bởi một bước xử lý xảy ra sau javac.
+A build workflow using weaving may require **appropriate compiler/IDE support**, generated sources/stubs, or dependency ordering. Do not write code and expect `javac` to magically understand a method scheduled to be added by a post-`javac` processing step.
 
-### 9.1. Một ví dụ compile-time không hợp lệ cần nhận diện
+### 9.1. An invalid compile-time example to recognize
 
 ~~~java
 final class Core {}
 
-// Không thể tự mặc định:
+// Cannot assume:
 Core core = new Core();
-// core.tag(); // javac không biết tag() nếu class không khai báo nó.
+// core.tag(); // javac does not know tag() if the class does not declare it.
 ~~~
 
-Đây là **đoạn minh họa**, không phải standalone demo hoàn chỉnh. Với code Java thông thường, `Core` không có member `tag()`. Nếu một công cụ external transformation về sau thêm method, caller được biên dịch trước đó vẫn cần có một **hợp đồng compile-time rõ ràng** hoặc gọi qua reflection/dynamic interface phù hợp.
+This is an **illustrative snippet**, not a complete standalone demo. In ordinary Java code, `Core` has no `tag()` member. If an external transformation tool later adds the method, a caller compiled earlier still needs an **explicit compile-time contract** or must invoke via reflection/an appropriate dynamic interface.
 
 ### 9.2. Binary compatibility
 
-Thay đổi type hierarchy hoặc thêm interface có thể ảnh hưởng:
+Changing the type hierarchy or adding an interface can affect:
 
-- Method resolution và overload selection.
-- Serialization metadata và reflective frameworks.
+- Method resolution and overload selection.
+- Serialization metadata and reflective frameworks.
 - Casting, `instanceof`, generic bounds.
-- Conflicting default methods của interfaces.
-- Return type/throws contract của method được giới thiệu.
-- Những thư viện đã compile dựa trên class shape cũ.
-- Access control giữa package/module/classloader.
-- Incremental builds hoặc cached woven artifacts.
+- Conflicting default methods from interfaces.
+- Return type/throws contract of the introduced method.
+- Libraries already compiled against the old class shape.
+- Access control across packages/modules/classloaders.
+- Incremental builds or cached woven artifacts.
 
-Không thể coi introduction chỉ là “thêm một method nhỏ”: nó có thể trở thành **thay đổi công khai về API** của nhiều types.
+An introduction cannot be treated as merely "adding a small method": it can become a **public API change** across many types.
 
-## 10. Thời điểm weaving và trạng thái class đang được nạp
+## 10. Weaving timing and the state of a class being loaded
 
-Structural transformation phải phù hợp với lifecycle của class trong JVM:
+Structural transformation must fit the class lifecycle in the JVM:
 
 ~~~text
 Source files / binaries
        |
        +-> Compile-time / post-compile weaving
        |
-       +-> Load-time transformation (trước class definition)
+       +-> Load-time transformation (before class definition)
        |
        v
 JVM defines class + verifier checks
@@ -476,422 +476,422 @@ JVM defines class + verifier checks
 Runtime type identity and instances
 ~~~
 
-**Weaving trước khi JVM định nghĩa class** thường có không gian biến đổi cấu trúc rộng hơn hot replacement của class đã được định nghĩa. Trong Java thông thường, **class redefinition/retransformation của JVM instrumentation API bị giới hạn với những thay đổi schema**, không thể mặc định thêm/bớt fields/methods, đổi signature hay inheritance sau khi class đã load. Khả năng công cụ mở rộng hoặc cơ chế JVM đặc biệt nếu có phải được xem xét riêng, không suy ra từ ngôn ngữ AOP tổng quát.
+**Weaving before the JVM defines the class** generally has a broader structural transformation space than hot replacement of an already-defined class. In standard Java, **class redefinition/retransformation via the JVM Instrumentation API is restricted regarding schema changes**, and cannot by default freely add/remove fields/methods or change signatures or inheritance after a class is loaded. Extended tool capabilities or special JVM mechanisms, if any, must be examined separately rather than inferred from general AOP terminology.
 
-### 10.1. Classloading và class initialization khác nhau
+### 10.1. Class loading and class initialization are different
 
-- **Class definition/loading:** JVM tiếp nhận và định nghĩa type.
-- **Class initialization:** chạy initialization logic theo quy tắc JVM vào những thời điểm sử dụng thích hợp.
-- **Aspect instantiation:** tạo object chứa advice/state nếu mô hình cần.
-- **Advice invocation:** thực thi hành vi tại join point.
+- **Class definition/loading:** the JVM receives and defines the type.
+- **Class initialization:** runs initialization logic per JVM rules at appropriate points of use.
+- **Aspect instantiation:** creates the object holding advice/state if the model requires it.
+- **Advice invocation:** executes behavior at a join point.
 
-Cắt ngang cấu trúc vào lúc load **không nhất thiết** gọi constructor của aspect, cũng không có nghĩa advice đã được kích hoạt. Đừng trộn bốn mốc này.
+Structural crosscutting at load time **does not necessarily** invoke the aspect's constructor, nor does it mean advice has already been triggered. Do not conflate these four milestones.
 
-### 10.2. Nhiều classloaders
+### 10.2. Multiple classloaders
 
-Class identity trong JVM được phân biệt bằng binary name và defining classloader. Một công cụ weaving chỉ áp dụng trong một loader có thể làm hai phiên bản “cùng tên” có class shapes khác nhau giữa các loader.
+Class identity in the JVM is distinguished by binary name and defining classloader. A weaving tool that only applies within one loader can cause two versions "with the same name" to have different class shapes across loaders.
 
-Với plugin/module runtime, kiểm đúng loader là điều thiết yếu. Một `ClassCastException` giữa hai types cùng tên có thể đến từ classloader mismatch, không nhất thiết do introduction viết sai.
+In plugin/module runtimes, verifying the right loader is essential. A `ClassCastException` between two types with the same name may stem from a classloader mismatch, not necessarily from a wrongly written introduction.
 
-## 11. Khả năng structural introduction và những giới hạn Java
+## 11. Structural introduction capabilities and Java limitations
 
-Một engine có thể hỗ trợ một số phép thay đổi nhưng không phải tất cả. Cần cân nhắc:
+An engine may support some changes but not all. Consider:
 
-### 11.1. `final` class hoặc `final` method
+### 11.1. `final` class or `final` method
 
-Một Java class `final` không thể có subclass Java thông thường. Điều đó ảnh hưởng subclass-proxy và một số cơ chế mixin. Nhưng không tự kết luận “một class final không thể được bytecode-transform bởi mọi cơ chế”: khả năng thực còn phụ thuộc loại thay đổi, verifier và công cụ.
+A `final` Java class cannot have a standard Java subclass. That affects subclass proxies and certain mixin mechanisms. However, do not automatically conclude that "a final class cannot be bytecode-transformed by any mechanism": actual feasibility depends on the kind of change, the verifier, and the tool.
 
-Một `final` method không override được theo quy tắc Java, nhưng một weaver có thể thực hiện insertion bên trong method body đã tồn tại nếu engine và runtime cho phép. **Override** khác **bytecode weaving**.
+A `final` method cannot be overridden under Java rules, but a weaver may insert instructions inside an existing method body if the engine and runtime allow it. **Overriding** differs from **bytecode weaving**.
 
 ### 11.2. Private members
 
-Một JDK interface proxy không thêm private method vào target. Một structural weaver có thể có các quy tắc riêng cho introduced private members, nhưng không được ngụ ý mọi member mới có cùng access như method public. Module/access checks vẫn có hiệu lực.
+A JDK interface proxy does not add private methods to the target. A structural weaver may have its own rules for introduced private members, but it must not be assumed that every new member has the same access as a public method. Module/access checks remain in effect.
 
 ### 11.3. Interface method conflicts
 
-Giả sử class đã có method `tag()` với chữ ký/return không tương thích hoặc hai interfaces đưa ra default methods xung đột. Introduction không thể lờ đi contract của Java language và JVM verification. Cần xác định quy tắc precedence, conflict resolution hoặc từ chối transformation.
+Suppose a class already has a `tag()` method with an incompatible signature/return type, or two interfaces provide conflicting default methods. An introduction cannot ignore Java language contracts and JVM verification. Precedence, conflict resolution, or rejecting the transformation must be defined.
 
-### 11.4. Tên field và state
+### 11.4. Field names and state
 
-Giới thiệu field vào nhiều objects tạo câu hỏi:
+Introducing a field into multiple objects raises questions:
 
-- Field có scope **per-instance** hay static?
-- Giá trị mặc định, initialization, visibility là gì?
-- Thứ tự initialization tương quan constructor và weaving ra sao?
-- Thread safety nếu advice truy cập state mới từ nhiều threads?
-- Serialization/copy/deserialization xử lý field mới thế nào?
-- Reflection hay một ORM có hiểu field đó không?
+- Is the field **per-instance** or static scoped?
+- What are the default value, initialization, and visibility?
+- How does initialization order relate to constructors and weaving?
+- What about thread safety if advice accesses the new state from multiple threads?
+- How do serialization/copy/deserialization handle the new field?
+- Will reflection or an ORM understand that field?
 
-Một field trên **wrapper** không phải field trên **target**, dù hai objects có thể chia sẻ reference.
+A field on a **wrapper** is not a field on the **target**, even if both objects share a reference.
 
-### 11.5. Visibility và module boundary
+### 11.5. Visibility and module boundaries
 
-Với Java modules, package access, exported/open packages, reflection và classloader có thể hạn chế khả năng thao tác. Không cố “cứ thêm interface” mà bỏ qua yêu cầu access và legal type relationships.
+With Java modules, package access, exported/open packages, reflection, and classloaders can restrict manipulation. Do not blindly "just add an interface" while ignoring access requirements and legal type relationships.
 
-## 12. Phân biệt structural AOP với các kỹ thuật OOP quen thuộc
+## 12. Distinguishing structural AOP from familiar OOP techniques
 
-Không phải mọi hành động “thêm hành vi chung” đều là structural AOP.
+Not every action of "adding shared behavior" is structural AOP.
 
-| Kỹ thuật | Cách hoạt động | Tính chất cần phân biệt |
+| Technique | How it works | Property to distinguish |
 | --- | --- | --- |
-| **Interface + implements trong source** | Tác giả sửa type trực tiếp | Cấu trúc đổi nhưng không nhất thiết dùng aspect |
-| **Inheritance** | Subclass nhận/override members | Thay class hierarchy theo OOP thông thường |
-| **Decorator / adapter** | Wrapper delegate sang object khác | Wrapper có contract khác target |
-| **Dynamic proxy** | Object proxy hiện thực interfaces và dispatch invocation | Can thiệp lời gọi qua proxy; không sửa target class |
-| **Mixin/trait composition** | Tổ hợp behaviors/contracts theo ngôn ngữ/công cụ | Có thể là static composition, không tự đồng nghĩa AOP |
-| **Bytecode advice weaving** | Thêm hành vi vào một số join points | Có thể không thêm API mới |
-| **Structural introduction/weaving** | Bổ sung declarations/type relationship theo capability engine | Thay contract type của artifact được dệt |
-| **Source generator** | Sinh code/class/interface trước compile | Có thể tạo cấu trúc mới mà không dùng AOP |
-| **Reflection/dynamic dispatch** | Gọi members tồn tại hoặc dispatch theo runtime | Không tự tạo member mới trong original class |
+| **Interface + `implements` in source** | Author edits the type directly | Structure changes, but does not necessarily use an aspect |
+| **Inheritance** | Subclass inherits/overrides members | Changes class hierarchy via ordinary OOP |
+| **Decorator / adapter** | Wrapper delegates to another object | Wrapper has a different contract from the target |
+| **Dynamic proxy** | Proxy object implements interfaces and dispatches invocations | Intercepts calls through proxy; does not modify target class |
+| **Mixin/trait composition** | Composes behaviors/contracts per language/tool | Can be static composition, not automatically AOP |
+| **Bytecode advice weaving** | Adds behavior at certain join points | Might not add any new API |
+| **Structural introduction/weaving** | Adds declarations/type relationships per engine capability | Changes type contract of the woven artifact |
+| **Source generator** | Generates code/classes/interfaces before compile | Can create new structure without using AOP |
+| **Reflection/dynamic dispatch** | Invokes existing members or dispatches at runtime | Does not create new members in the original class |
 
-**Structural crosscutting là về mục đích modular hóa những thay đổi cấu trúc theo concern**, không đơn thuần là có code được sinh hoặc một adapter được tạo.
+**Structural crosscutting is about modularizing structural changes by concern**, not merely generating code or creating an adapter.
 
-### 12.1. Khi nào adapter đủ thay cho introduction?
+### 12.1. When is an adapter sufficient instead of an introduction?
 
-Nếu chỉ một subsystem cần `Tagged` trên một service instance, wrapper/adapter có thể đơn giản, tường minh và dễ test hơn thay đổi class thật. Nếu rất nhiều types trong cả codebase cần một contract chung ở cả compile time và reflection, structural introduction có thể giảm lặp lại — **nếu toolchain chịu được việc contract bị dệt**.
+If only one subsystem needs `Tagged` on a service instance, a wrapper/adapter can be simpler, more explicit, and easier to test than altering the real class. If many types across the codebase need a shared contract at both compile time and via reflection, structural introduction can reduce duplication — **if the toolchain can reliably handle woven contracts**.
 
-### 12.2. Không nhầm “mixin” với subclassing tự do
+### 12.2. Do not confuse "mixin" with arbitrary subclassing
 
-Một mixin có thể được hiện thực bằng delegation, generated subclass hoặc structural weaving. Mỗi phương án có type identity và lifecycle riêng. Muốn giải thích chính xác, phải nói **đối tượng nào** thêm interface và **đối tượng nào** giữ state.
+A mixin can be implemented via delegation, generated subclasses, or structural weaving. Each option has its own type identity and lifecycle. To explain accurately, state **which object** gains the interface and **which object** holds the state.
 
-## 13. Kết hợp behavioral và structural crosscutting đúng cách
+## 13. Combining behavioral and structural crosscutting properly
 
-Một kịch bản phối hợp:
+A coordinated scenario:
 
 ~~~text
 STRUCTURAL CONCERN:
-  Nhóm domain objects đáp ứng Auditable
-  Có contract auditId(): String
+  Group of domain objects satisfy Auditable
+  Provides contract auditId(): String
 
 BEHAVIORAL CONCERN:
-  Mỗi lần operation save() thực thi thành công
-  ghi event dùng auditId() của object
+  Each time operation save() succeeds
+  record an event using the object's auditId()
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Contract `Auditable` nói lên khả năng **một type có thể cung cấp gì**.
-- Advice nói rõ **lúc nào audit phải xảy ra**.
-- Không cần nhét logic audit vào tất cả method nghiệp vụ.
+- The `Auditable` contract states **what capability a type can provide**.
+- The advice states **when auditing must occur**.
+- No need to stuff audit logic into every business method.
 
-Nhưng vẫn cần kiểm:
+Yet you still need to check:
 
-1. `Auditable` được giới thiệu vào **đúng type** chưa?
-2. Advice có can thiệp vào đúng `save` join point chưa?
-3. Nếu object không có contract ở runtime, việc advice cast có lỗi không?
-4. Khi `save()` thất bại sau partial commit, event phải mang trạng thái gì?
-5. Nếu cache/short-circuit bỏ qua target, audit theo request hay target execution?
-6. Nếu có hai aspects cùng introduce cùng tên method, precedence/collision xử lý ra sao?
-7. State của introduced member có thread-safe và lifecycle đúng không?
+1. Has `Auditable` been introduced onto the **right types**?
+2. Does the advice intercept the right `save` join point?
+3. If an object lacks the contract at runtime, will the advice's cast fail?
+4. When `save()` fails after a partial commit, what status must the event carry?
+5. If a cache/short-circuit skips the target, should auditing track the request or target execution?
+6. If two aspects introduce the same method name, how are precedence/collisions handled?
+7. Is the introduced member's state thread-safe with a proper lifecycle?
 
-**Không dùng việc “đã thêm Auditable” làm bằng chứng mọi thao tác save đều được audit.** Contract và runtime interception là hai bài test độc lập.
+**Do not use "Auditable was added" as proof that every save operation is audited.** The contract and runtime interception are two independent tests.
 
-## 14. Pointcut matching không phải một structural declaration
+## 14. Pointcut matching is not a structural declaration
 
-Một pointcut theo method signature, annotation hoặc enclosing type có thể nhận diện nhiều join points, nhưng **việc chọn join point không bổ sung member vào class**.
+A pointcut based on method signature, annotation, or enclosing type can identify many join points, but **selecting join points does not add members to a class**.
 
-Ví dụ ý niệm:
+Conceptual example:
 
 ~~~text
 SELECT Q = execution of all service methods matching a signature
 RUN advice before Q
 ~~~
 
-Đây là behavioral selection. Dù Q match hàng nghìn methods và module hóa concern rất tốt, type shapes không phải đã được biến đổi bởi chính rule Q.
+This is behavioral selection. Even if Q matches thousands of methods and modularizes a concern well, type shapes have not been altered by rule Q itself.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 DECLARE all matching classes implement Trackable
 INTRODUCE trackingId() implementation
 ~~~
 
-Đây là structural intent. Nó không yêu cầu một method execution đã xảy ra để mô tả contract.
+This is structural intent. It does not require a method execution to have occurred in order to describe the contract.
 
-### 14.1. “Pointcut theo cấu trúc” là cụm dễ gây nhầm
+### 14.1. "Structural pointcut" is a phrase prone to confusion
 
-Một pointcut có thể match dựa trên **cấu trúc tĩnh** (method/annotation/type) nhưng tác động của nó vẫn là **behavioral advice**. “Static matching criterion” không đồng nghĩa “structural crosscutting”.
+A pointcut can match based on **static structure** (method/annotation/type), yet its effect is still **behavioral advice**. "Static matching criterion" does not equal "structural crosscutting."
 
-Hãy hỏi rõ:
+Ask clearly:
 
-> Rule đang **chọn điểm thực thi để chạy advice**, hay **thay đổi khai báo/type relationship**?
+> Is the rule **selecting execution points to run advice**, or **changing declarations/type relationships**?
 
-Đây là phép phân biệt hữu ích nhất.
+This is the most useful distinction.
 
-## 15. Crosscutting structure có ảnh hưởng runtime behavior không?
+## 15. Does structural crosscutting affect runtime behavior?
 
-Có. Một introduced interface có thể:
+Yes. An introduced interface can:
 
-- Thay điều kiện `instanceof` và đường dispatch.
-- Khiến reflection nhìn thấy một method/member mới.
-- Mở một overload/adapter path khác.
-- Tạo state mới cần initialization và concurrent protection.
-- Được một library khác phát hiện rồi kích hoạt workflow mới.
+- Change `instanceof` conditions and dispatch paths.
+- Cause reflection to see a new method/member.
+- Open a different overload/adapter path.
+- Create new state requiring initialization and concurrency protection.
+- Be detected by another library and trigger a new workflow.
 
-Vì vậy “structural” không có nghĩa “không ảnh hưởng hành vi”. Nó nghĩa **điểm tác động chủ đích là contract/hình dạng type**, sau đó runtime behavior có thể thay đổi như hệ quả.
+Therefore, "structural" does not mean "has no effect on behavior." It means **the intended point of impact is the contract/type shape**, after which runtime behavior may change as a consequence.
 
-Ngược lại, behavioral advice có thể được dệt bằng cách chèn instructions vào bytecode — bytes vật lý của class thay đổi — nhưng không nhất thiết thêm public API. **Phân loại theo semantics, không theo thao tác công cụ trên file bytes.**
+Conversely, behavioral advice can be woven by inserting instructions into bytecode — the physical bytes of the class change — without necessarily adding a public API. **Classify by semantics, not by tool operations on class-file bytes.**
 
-## 16. Interface introduction: thiết kế API cẩn thận
+## 16. Interface introduction: design the API carefully
 
-Nếu thêm một interface vào nhiều types, tránh đặt contract quá lớn. Ví dụ `Auditable` có 15 methods vừa về security, logging, lifecycle và database sẽ buộc nhiều objects phải đáp ứng những trách nhiệm không đồng nhất.
+If adding an interface to many types, avoid making the contract too large. For instance, an `Auditable` with 15 methods spanning security, logging, lifecycle, and database concerns forces many objects to satisfy heterogeneous responsibilities.
 
-Hướng tốt:
+Good guidelines:
 
-- Chỉ giới thiệu một contract có **ý nghĩa miền rõ ràng**.
-- Ưu tiên interface nhỏ, không buộc target expose internals.
-- Không giới thiệu mutators nếu concern chỉ cần read-only identity.
-- Định nghĩa type-safe return values và failure semantics.
-- Xác định có state per-instance không và ai sở hữu.
-- Tránh đặt tên member dễ collision với target hiện có.
-- Bảo toàn contract của interface trên tất cả types được chọn.
-- Không làm lộ dữ liệu nhạy cảm qua method mới hoặc reflective access.
-- Viết tài liệu type visibility: thấy từ compiler, reflection, wrapper hay woven class?
+- Only introduce a contract with a **clear domain meaning**.
+- Prefer small interfaces that do not force targets to expose internals.
+- Do not introduce mutators if the concern only needs read-only identity.
+- Define type-safe return values and failure semantics.
+- Determine whether there is per-instance state and who owns it.
+- Avoid member names prone to collision with existing target members.
+- Preserve the interface contract across all selected types.
+- Do not expose sensitive data through new methods or reflective access.
+- Document type visibility: visible from compiler, reflection, wrapper, or woven class?
 
-Nếu introduction có ý nghĩa công khai lâu dài, cần versioning và compatibility strategy như một API bình thường.
+If the introduction has long-term public significance, it needs a versioning and compatibility strategy like a normal API.
 
-## 17. Rủi ro khi áp một structural aspect trên diện rộng
+## 17. Risks when applying a structural aspect broadly
 
-Một advice match nhiều methods có thể tạo overhead runtime; một structural introduction match nhiều classes có thể tác động **compile/runtime compatibility trên diện rộng**, kể cả những type không trực tiếp gọi method mới.
+An advice matching many methods can create runtime overhead; a structural introduction matching many classes can affect **compile/runtime compatibility broadly**, even for types that do not directly call the new method.
 
-Một số hệ quả:
+Some consequences:
 
-- **Name collision:** nhiều types có method trùng signature nhưng semantic khác.
-- **Conflicting implementations:** hai introductions cung cấp cùng method.
-- **Type ambiguity:** một overload mới được chọn khác sau compile.
-- **Serialization change:** object graph khác khi thêm state.
-- **Reflective behavior:** tool khám phá methods/annotations có thể chọn thêm thành viên.
-- **ORM mapping:** một ORM có thể đọc field/property mới theo convention, gây mapping ngoài ý định.
-- **Classloader identity:** woven và raw versions cùng tên nhưng từ loaders khác nhau.
-- **Incremental build drift:** module này thấy intro, module khác dùng raw dependency.
-- **Security surface:** interface mới mở capabilities trên một object vốn chỉ lộ API hẹp.
-- **Rollback difficulty:** khôi phục code cũ có thể không giải được persisted data/schema đã tạo bởi contract mới.
+- **Name collision:** multiple types have a method with the same signature but different semantics.
+- **Conflicting implementations:** two introductions supply the same method.
+- **Type ambiguity:** a different overload is chosen after recompilation.
+- **Serialization change:** the object graph changes when state is added.
+- **Reflective behavior:** tools discovering methods/annotations may pick up extra members.
+- **ORM mapping:** an ORM may read a new field/property by convention, causing unintended mapping.
+- **Classloader identity:** woven and raw versions share the same name but come from different loaders.
+- **Incremental build drift:** one module sees the intro while another uses a raw dependency.
+- **Security surface:** a new interface opens capabilities on an object that previously exposed a narrow API.
+- **Rollback difficulty:** reverting to old code may not handle persisted data/schema created by the new contract.
 
-**Đừng dùng structural introduction chỉ để tránh sửa một dòng khai báo interface**, nếu chi phí tooling và compatibility lớn hơn lợi ích modular hóa.
+**Do not use structural introduction merely to avoid editing a one-line interface declaration**, if the tooling and compatibility costs outweigh the modularization benefit.
 
-## 18. Runtime reflection: phải quan sát đúng đối tượng
+## 18. Runtime reflection: observe the right object
 
-Để kiểm tra có một contract mới, cần phân biệt:
+To verify a new contract exists, distinguish:
 
-1. **Type của target gốc** (`CoreOperation.class`).
-2. **Class của proxy/wrapper** (`proxy.getClass()`).
-3. **Type của class đã được weave** sau transformation.
-4. **Type tĩnh mà code caller được compile dựa vào**.
+1. **Original target's type** (`CoreOperation.class`).
+2. **Proxy/wrapper's class** (`proxy.getClass()`).
+3. **Woven class's type** after transformation.
+4. **Static type** against which caller code was compiled.
 
-Kết quả các kiểm tra có thể khác nhau.
+Check results can differ.
 
-Bảng đọc ví dụ Java:
+Reading table for the Java example:
 
-| Đối tượng/kiểu | `Operation`? | `Tagged`? | Ý nghĩa |
+| Object/type | `Operation`? | `Tagged`? | Meaning |
 | --- | --- | --- | --- |
-| `CoreOperation` raw | Có | Không | Source class gốc |
-| `behavior` proxy | Có | Không | Behavioral invocation interceptor |
-| `introduced` proxy | Có | Có | Wrapper hiện thực thêm interface |
-| `CoreOperation.class` sau tạo proxy | Có | Không | Tạo wrapper không sửa target class |
+| Raw `CoreOperation` | Yes | No | Original source class |
+| `behavior` proxy | Yes | No | Behavioral invocation interceptor |
+| `introduced` proxy | Yes | Yes | Wrapper implementing an extra interface |
+| `CoreOperation.class` after proxy creation | Yes | No | Creating a wrapper does not modify the target class |
 
-Một `instanceof` trên proxy không đủ để kết luận class gốc đã biến đổi. Một `getDeclaredMethods()` trên class gốc cũng không đủ để nói wrapper không có capability, vì đó là **hai objects/types khác nhau**.
+An `instanceof` check on a proxy is not enough to conclude the original class was transformed. A `getDeclaredMethods()` check on the original class is also not enough to say the wrapper lacks a capability, because they are **two different objects/types**.
 
-### 18.1. Kiểm phương thức mới qua `getMethods()` hay `getDeclaredMethods()`?
+### 18.1. Check new methods via `getMethods()` or `getDeclaredMethods()`?
 
-- `getMethods()` thường trả public methods có thể truy cập theo quy tắc reflection, gồm inherited public methods.
-- `getDeclaredMethods()` chỉ trả methods khai báo trực tiếp bởi class đó, bất kể visibility, không gồm inherited ones.
+- `getMethods()` typically returns public methods accessible per reflection rules, including inherited public methods.
+- `getDeclaredMethods()` only returns methods declared directly by that class, regardless of visibility, excluding inherited ones.
 
-Nếu một method đến từ interface hoặc được giới thiệu theo kỹ thuật đặc biệt, vị trí quan sát có thể khác. Trước khi assert, cần biết contract reflection cụ thể của sản phẩm weaving/proxy.
+If a method comes from an interface or was introduced by a special technique, the observation point may differ. Before asserting, know the specific reflection contract of the weaving/proxy product.
 
-## 19. Tests nên tách thành hai nhóm và một nhóm phối hợp
+## 19. Tests should be split into two groups plus a coordination group
 
 ### 19.1. Behavior tests
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Join point match | Advice chạy tại đúng call/execution |
-| Join point không match | Không có advice event |
-| Normal return | Result bảo toàn hoặc transform đúng hợp đồng |
-| Target throws | Lỗi gốc được ném lại hoặc chuyển đổi có chủ đích |
-| Around short-circuit | Target không chạy nếu policy cho phép |
-| Retry | Số lần target chạy đúng |
-| Concurrency | Per-invocation state không bị ghi đè |
-| Proxy bypass | Test đường gọi raw target và self-invocation |
-| Async completion | Không nhầm method return với task completion |
-| Performance | Latency/overhead phù hợp workload |
+| Join point match | Advice runs at the right call/execution |
+| Join point non-match | No advice event occurs |
+| Normal return | Result is preserved or transformed per contract |
+| Target throws | Original error is rethrown or intentionally converted |
+| Around short-circuit | Target does not run if policy permits |
+| Retry | Target execution count is exact |
+| Concurrency | Per-invocation state is not overwritten |
+| Proxy bypass | Test raw target call path and self-invocation |
+| Async completion | Do not confuse method return with task completion |
+| Performance | Latency/overhead fits the workload |
 
 ### 19.2. Structural tests
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Target được giới thiệu đúng type | Type thực sự có interface/member cần thiết |
-| Target không được chọn | Không thêm interface/member ngoài ý định |
-| Member signature | Name, parameters, return type, access đúng |
-| Conflict detection | Collision bị từ chối hoặc giải quyết theo policy rõ |
-| State initialization | Introduced fields/behavior có lifecycle đúng |
-| Reflection | Reflection nhìn thấy contract theo khả năng engine |
-| Compile-time use | Downstream sources compile theo API đã được expose |
-| Binary compatibility | Client binaries tương thích theo contract |
-| Serialization | Schema/serialVersion và backward compatibility được xét |
-| Multiple classloaders | Đúng defining classloader và woven artifact |
-| Incremental build | Không chạy nhầm raw/woven outputs |
-| Unweave/redeploy | Không rò state/metadata/cached class assumptions |
+| Introduced target has right type | Type actually has the required interface/member |
+| Unselected target | No unintended interface/member added |
+| Member signature | Name, parameters, return type, access are correct |
+| Conflict detection | Collisions are rejected or resolved per clear policy |
+| State initialization | Introduced fields/behavior have proper lifecycle |
+| Reflection | Reflection sees the contract per engine capabilities |
+| Compile-time use | Downstream sources compile against the exposed API |
+| Binary compatibility | Client binaries are compatible per contract |
+| Serialization | Schema/serialVersion and backward compatibility considered |
+| Multiple classloaders | Correct defining classloader and woven artifact |
+| Incremental build | No accidental mixing of raw/woven outputs |
+| Unweave/redeploy | No leaked state/metadata/cached class assumptions |
 
 ### 19.3. Composition/integration tests
 
-Khi structural `Auditable` và behavioral audit advice phối hợp:
+When structural `Auditable` and behavioral audit advice work together:
 
-1. Khởi tạo object qua **artifact thật** (proxy/weaver đúng).
-2. Khẳng định object cung cấp `auditId()` qua contract cần dùng.
-3. Gọi method nghiệp vụ được chọn và assert advice chạy đúng số lần.
-4. Xác minh advice đọc đúng `auditId()` và ghi đúng event.
-5. Gọi một method không được chọn và assert không bị audit nhầm.
-6. Ép target throw để kiểm exception/audit policy.
-7. Kiểm short-circuit, retry, async nếu có.
-8. Kiểm raw target/direct calls khi dùng proxy.
-9. Kiểm không có type được thêm không mong muốn.
-10. Test trên chính classloader/build artifact sẽ release.
+1. Instantiate the object via the **real artifact** (proper proxy/weaver).
+2. Assert the object provides `auditId()` through the required contract.
+3. Call the selected business method and assert the advice runs the exact number of times.
+4. Verify the advice reads the right `auditId()` and records the right event.
+5. Call an unselected method and assert it is not mistakenly audited.
+6. Force the target to throw to check the exception/audit policy.
+7. Check short-circuit, retry, async if applicable.
+8. Check raw target/direct calls when using proxies.
+9. Verify no unwanted types were added.
+10. Test on the exact classloader/build artifact to be released.
 
-Một **unit test trực tiếp gọi hàm handler** không đủ chứng minh weaving hay introduction thực tế có hiệu lực.
+A **unit test directly calling the handler function** is insufficient to prove that actual weaving or introduction took effect.
 
-## 20. Khi nào lựa chọn behavioral, structural hay mô hình khác?
+## 20. When to choose behavioral, structural, or another model?
 
-### Chọn behavioral advice khi
+### Choose behavioral advice when
 
-- Mục tiêu là theo dõi/thay đổi **thời điểm thực thi**.
-- Không cần thêm type contract mới.
-- Caller API nên giữ nguyên.
-- Concern liên quan logging, metrics, authorization tại boundary rõ.
-- Có thể giải quyết bằng interceptor/proxy hoặc code weaving với phạm vi kiểm soát được.
+- The goal is to observe/alter **execution time**.
+- No new type contract is needed.
+- The caller API should remain unchanged.
+- The concern involves logging, metrics, or authorization at clear boundaries.
+- It can be solved with an interceptor/proxy or code weaving within a controllable scope.
 
-### Cân nhắc structural introduction khi
+### Consider structural introduction when
 
-- Nhiều types độc lập cần cùng một **interface/member contract** có ý nghĩa rõ.
-- Đã có engine hỗ trợ đúng loại introduction, build/compiler tích hợp tốt.
-- Cần contract xuất hiện ở **type level**, không chỉ wrapper riêng.
-- Có kế hoạch xử lý collisions, versioning, reflection, serialization và classloaders.
-- Mục tiêu modular hóa cấu trúc mang lợi ích đủ lớn so với chi phí tooling.
+- Multiple independent types need the same clearly meaningful **interface/member contract**.
+- An engine supporting the right kind of introduction is available, with good build/compiler integration.
+- The contract needs to appear at the **type level**, not just on a separate wrapper.
+- There is a plan to handle collisions, versioning, reflection, serialization, and classloaders.
+- The structural modularization goal brings enough benefit relative to tooling costs.
 
-### Cân nhắc adapter, decorator hoặc sửa source trực tiếp khi
+### Consider an adapter, decorator, or editing source directly when
 
-- Chỉ vài types cần mở rộng.
-- Contract mới chỉ cần tại một API boundary.
-- Tooling structural weaving làm type checking khó dự đoán.
-- Cần type behavior tường minh, dễ IDE navigation và debugging.
-- Module có public API ổn định không nên bị thay đổi ngầm.
-- Cần wrapper per-instance mà không muốn rewrite class gốc.
+- Only a few types need extending.
+- The new contract is only needed at one API boundary.
+- Structural weaving tooling makes type checking unpredictable.
+- Explicit type behavior, easy IDE navigation, and debugging are needed.
+- A module has a stable public API that should not be implicitly altered.
+- A per-instance wrapper is needed without rewriting the original class.
 
-**Không có quy tắc “structural AOP luôn hiện đại hơn”**. Giá trị của nó tùy nhu cầu và khả năng vận hành an toàn.
+**There is no rule that "structural AOP is always more modern."** Its value depends on the need and the ability to operate safely.
 
-## 21. Những nhầm lẫn phổ biến
+## 21. Common misconceptions
 
-1. **“Aspect nào cũng chỉ có advice.”** Không nhất thiết; một số mô hình hỗ trợ introductions.
-2. **“Thêm logging là structural vì bytecode thay đổi.”** Phân loại theo contract: logging là behavioral.
-3. **“Behavioral advice không có state.”** Có thể có state/counters; không vì thế thành structural introduction.
-4. **“Proxy mới implements Tagged thì CoreOperation cũng implements Tagged.”** Sai: hai objects có types khác nhau.
-5. **“`instanceof` trên wrapper chứng minh target đã được weave.”** Không.
-6. **“Giới thiệu method nghĩa chỉ chèn before advice.”** Không: thêm declaration/member là khác với interception.
-7. **“Điều kiện pointcut dựa trên class là structural crosscutting.”** Không: đó có thể là static matching cho behavioral advice.
-8. **“Structural introduction tự chạy mỗi khi method bị gọi.”** Type contract không phải một advice invocation.
-9. **“Runtime classloader thấy method mới thì compiler mọi module tự biết.”** Không nếu compilation không có thông tin intro.
-10. **“Cứ hot reload là thêm field/interface mới được.”** Java redefinition thường có giới hạn schema.
-11. **“`final` method không bao giờ bị woven behavior.”** Override và bytecode instrumentation là hai cơ chế khác nhau.
-12. **“Một intro interface không có breaking changes.”** Nó có thể ảnh hưởng overloads, reflection, serialization.
-13. **“Structural weaving và adapter luôn tương đương.”** Không: object identity/type contract và coverage khác.
-14. **“Aspect instantiation xảy ra ở lúc weave.”** Không có quy tắc chung.
-15. **“Một class name xác định duy nhất type trong JVM.”** Còn defining classloader.
-16. **“Method được thêm ở wrapper cũng thuộc original class reflection.”** Không.
-17. **“Giới thiệu field không ảnh hưởng concurrency.”** Introduced state vẫn cần thread safety nếu dùng chung.
-18. **“Mọi bytecode weaving tool hỗ trợ inter-type declarations.”** Không.
-19. **“Behavioral và structural không thể kết hợp.”** Chúng có thể bổ sung cho nhau.
-20. **“Có Auditable contract nghĩa mọi save đã được audit.”** Cần behavioral interception riêng.
-21. **“Test mỗi advice đủ chứng minh structural member tồn tại.”** Không; cần type/reflective/build tests.
-22. **“Chỉ cần test proxy, không cần test raw target.”** Khi phân biệt introduction, cả hai cực kỳ quan trọng.
-23. **“Mọi structural declaration đều visible như Java source member.”** Phụ thuộc engine/build/classloader.
-24. **“Cứ thêm interface là auto an toàn.”** Contract có thể mở capability trái policy.
-25. **“Mọi class loader đều thấy cùng woven class.”** Không nếu instrumentation scope khác.
-26. **“Structural introduction thay cả database schema.”** Không tự động; đây là type/program structure, không phải migration dữ liệu.
-27. **“Một method `tag()` được gọi tức là aspect đang hoạt động.”** Có thể chỉ là method thường của proxy/target; phải phân biệt.
-28. **“Thay đổi type contract không cần versioning.”** Đặc biệt nguy hiểm với public APIs.
+1. **"Every aspect only has advice."** Not necessarily; some models support introductions.
+2. **"Adding logging is structural because bytecode changes."** Classify by contract: logging is behavioral.
+3. **"Behavioral advice has no state."** It can have state/counters; that does not make it a structural introduction.
+4. **"If the new proxy implements `Tagged`, `CoreOperation` also implements `Tagged`."** False: the two objects have different types.
+5. **"`instanceof` on a wrapper proves the target was woven."** No.
+6. **"Introducing a method means just inserting before advice."** No: adding declarations/members differs from interception.
+7. **"A class-based pointcut condition is structural crosscutting."** No: that can be static matching for behavioral advice.
+8. **"A structural introduction automatically runs whenever a method is called."** A type contract is not an advice invocation.
+9. **"If the runtime classloader sees the new method, every module's compiler automatically knows it."** Not if compilation lacks the intro information.
+10. **"Hot reload can always add new fields/interfaces."** Java redefinition usually has schema limits.
+11. **"A `final` method can never have woven behavior."** Overriding and bytecode instrumentation are two different mechanisms.
+12. **"An intro interface has no breaking changes."** It can affect overloads, reflection, serialization.
+13. **"Structural weaving and adapters are always equivalent."** No: object identity/type contract and coverage differ.
+14. **"Aspect instantiation occurs at weave time."** There is no universal rule.
+15. **"A class name uniquely identifies a type in the JVM."** There is also the defining classloader.
+16. **"A method added on a wrapper also belongs to the original class's reflection."** No.
+17. **"Introducing a field does not affect concurrency."** Introduced state still requires thread safety if shared.
+18. **"Every bytecode weaving tool supports inter-type declarations."** No.
+19. **"Behavioral and structural cannot be combined."** They can complement each other.
+20. **"Having the `Auditable` contract means every save is audited."** Separate behavioral interception is needed.
+21. **"Testing advice alone proves structural members exist."** No; type/reflective/build tests are needed.
+22. **"Only testing the proxy is enough, no need to test the raw target."** When distinguishing introduction, both are crucial.
+23. **"Every structural declaration is visible like a Java source member."** Depends on engine/build/classloader.
+24. **"Adding an interface is automatically safe."** A contract can open capabilities against policy.
+25. **"Every class loader sees the same woven class."** Not if instrumentation scope differs.
+26. **"Structural introduction also alters the database schema."** Not automatically; this is type/program structure, not data migration.
+27. **"A `tag()` method being called means an aspect is active."** It might just be a normal method on the proxy/target; distinguish carefully.
+28. **"Changing a type contract needs no versioning."** Especially dangerous for public APIs.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**Câu 1.** Advice ghi `before/after` cho `process()` có phải structural crosscutting không?  
-**Đáp án:** Không; đó là behavioral crosscutting tại join point.
+**Question 1.** Is an advice logging `before/after` for `process()` structural crosscutting?  
+**Answer:** No; that is behavioral crosscutting at a join point.
 
-**Câu 2.** Một introduction khiến nhiều classes implements `Trackable` thuộc dạng nào?  
-**Đáp án:** Structural crosscutting, nếu nó thật sự thay type contract của classes được chọn.
+**Question 2.** Which category does an introduction causing multiple classes to implement `Trackable` belong to?  
+**Answer:** Structural crosscutting, if it truly changes the type contract of the selected classes.
 
-**Câu 3.** `Operation` proxy cũng implements `Tagged` thì `CoreOperation` gốc có tự implements `Tagged` không?  
-**Đáp án:** Không. Proxy và core có runtime classes riêng.
+**Question 3.** If an `Operation` proxy also implements `Tagged`, does the original `CoreOperation` automatically implement `Tagged`?  
+**Answer:** No. Proxy and core have separate runtime classes.
 
-**Câu 4.** Bytecode được instrument before/after làm class file khác đi; có tự là structural AOP không?  
-**Đáp án:** Không. Việc sửa instructions để can thiệp hành vi không nhất thiết thêm member/type relationship.
+**Question 4.** Bytecode instrumented before/after alters the class file; is that automatically structural AOP?  
+**Answer:** No. Modifying instructions to intervene in behavior does not necessarily add members/type relationships.
 
-**Câu 5.** Có thể dùng chỉ tên method signature để quyết định advice chạy; đó là structural pointcut hay behavioral?  
-**Đáp án:** Matching có thể dựa trên đặc tính tĩnh, nhưng nếu kết quả chỉ chọn join point để chạy advice thì tác động là behavioral.
+**Question 5.** Can method signature names alone be used to decide when advice runs; is that a structural pointcut or behavioral?  
+**Answer:** Matching can rely on static properties, but if the result only selects join points to run advice, the effect is behavioral.
 
-**Câu 6.** Vì sao compiler có thể từ chối `core.tag()` dù tool dự kiến weave `tag()` về sau?  
-**Đáp án:** Compiler không có contract method ở thời điểm compile; cần tooling/type information hoặc gọi qua interface/API đã biết.
+**Question 6.** Why might the compiler reject `core.tag()` even though a tool is expected to weave `tag()` later?  
+**Answer:** The compiler lacks the method contract at compile time; tooling/type information or calls through a known interface/API are needed.
 
-**Câu 7.** `Tagged.class.isInstance(core)` trả false trong ví dụ vì sao?  
-**Đáp án:** Class `CoreOperation` gốc không implements `Tagged`; proxy introduction không sửa target.
+**Question 7.** Why does `Tagged.class.isInstance(core)` return false in the example?  
+**Answer:** The original `CoreOperation` class does not implement `Tagged`; proxy introduction does not modify the target.
 
-**Câu 8.** Một structural introduction tạo field mutable per-object, có phải nghĩ đến thread safety không?  
-**Đáp án:** Có; nếu nhiều threads truy cập cùng instance/state, vẫn có race như field thông thường.
+**Question 8.** If a structural introduction creates a mutable per-object field, must thread safety be considered?  
+**Answer:** Yes; if multiple threads access the same instance/state, races still occur just like with normal fields.
 
-**Câu 9.** `final` class có thể được subclass proxy bình thường không?  
-**Đáp án:** Không; nhưng giới hạn đó không tự mô tả mọi kiểu bytecode weaving.
+**Question 9.** Can a `final` class have a normal subclass proxy?  
+**Answer:** No; however, that limitation does not describe all types of bytecode weaving.
 
-**Câu 10.** Structural introduction có thể ảnh hưởng overload resolution không?  
-**Đáp án:** Có, nếu compile-time type/member set thay đổi; cần kiểm compilation compatibility.
+**Question 10.** Can a structural introduction affect overload resolution?  
+**Answer:** Yes, if the compile-time type/member set changes; compilation compatibility must be checked.
 
-**Câu 11.** Chỉ test `getMethods()` trên proxy có chứng minh woven target type đã đổi không?  
-**Đáp án:** Không. Cần test woven target class hoặc loại artifact đang được giới thiệu.
+**Question 11.** Does only testing `getMethods()` on a proxy prove the woven target type changed?  
+**Answer:** No. You must test the woven target class or the specific artifact being introduced into.
 
-**Câu 12.** Khi nào một wrapper/adapter có thể phù hợp hơn introduction?  
-**Đáp án:** Khi chỉ cần interface mới trên một object boundary và muốn tránh thay type gốc/toolchain phức tạp.
+**Question 12.** When might a wrapper/adapter be more suitable than an introduction?  
+**Answer:** When a new interface is only needed at an object boundary and you want to avoid changing the original type/complex toolchain.
 
-**Câu 13.** Một aspect giới thiệu `Auditable` và advice thực hiện audit khi `save()` thành công. Cần mấy nhóm test?  
-**Đáp án:** Test structural contract, behavioral join points, và integration test sự phối hợp.
+**Question 13.** An aspect introduces `Auditable` and an advice performs auditing when `save()` succeeds. How many test groups are needed?  
+**Answer:** Test the structural contract, behavioral join points, and integration tests for their coordination.
 
-**Câu 14.** Load-time transformation có nghĩa mọi aspect instance đã được tạo ở class load không?  
-**Đáp án:** Không. Class transformation, class initialization, aspect instantiation và advice invocation là các mốc khác nhau.
+**Question 14.** Does load-time transformation mean every aspect instance is already created at class load?  
+**Answer:** No. Class transformation, class initialization, aspect instantiation, and advice invocation are distinct milestones.
 
-## 23. Checklist thiết kế và QA
+## 23. Design and QA checklist
 
-### Trước khi chọn cơ chế
+### Before choosing a mechanism
 
-- [ ] Mục tiêu là can thiệp **invocation** hay thêm **type contract**?
-- [ ] Thêm interface cho **wrapper** có đủ hay phải bổ sung vào **woven target class**?
-- [ ] Source/compiler/caller cần nhìn thấy API mới tại thời điểm nào?
-- [ ] Engine thực tế hỗ trợ đúng loại introduction nào?
-- [ ] Điểm matching có đủ hẹp, không mở rộng thay đổi ngoài ý định?
-- [ ] Cần thay đổi type thật hay decorator/composition rõ ràng đã đủ?
+- [ ] Is the goal to intercept **invocations** or add a **type contract**?
+- [ ] Is adding an interface to a **wrapper** sufficient, or must it be added to the **woven target class**?
+- [ ] At what point do source/compiler/callers need to see the new API?
+- [ ] Which exact kinds of introduction does the actual engine support?
+- [ ] Is the matching point narrow enough not to expand changes unintentionally?
+- [ ] Is a real type change needed, or is an explicit decorator/composition enough?
 
-### Khi triển khai
+### During implementation
 
-- [ ] Xác định runtime type và classloader thực tế của target và proxy.
-- [ ] Tránh name/signature collisions và conflicting interface defaults.
-- [ ] Xử lý member visibility, module access và method dispatch.
-- [ ] Định nghĩa state initialization, lifecycle và thread safety của introduced members.
-- [ ] Định nghĩa pointcut/advice precedence riêng cho behavioral logic.
-- [ ] Kiểm thử raw target path và self-invocation nếu dùng proxy.
-- [ ] Tài liệu hóa public API/versioning của contract mới.
-- [ ] Không giả định class đã định nghĩa có thể hot-redefine schema tự do.
+- [ ] Identify the actual runtime types and classloaders of target and proxy.
+- [ ] Avoid name/signature collisions and conflicting interface defaults.
+- [ ] Handle member visibility, module access, and method dispatch.
+- [ ] Define state initialization, lifecycle, and thread safety of introduced members.
+- [ ] Define pointcut/advice precedence separately for behavioral logic.
+- [ ] Test raw target paths and self-invocation if using proxies.
+- [ ] Document the public API/versioning of the new contract.
+- [ ] Do not assume an already-defined class can freely hot-redefine its schema.
 
-### Khi kiểm thử/phát hành
+### During testing/release
 
-- [ ] Unit test behavior before/after/around và exception path.
-- [ ] Test interface membership đúng **đối tượng/kiểu**.
-- [ ] Test member signature và reflective visibility.
-- [ ] Test classes không được chọn không bị thêm member.
-- [ ] Test build/compile consumers trước và sau introduction theo contract.
-- [ ] Test correct woven artifact hoặc proxy factory ở môi trường phát hành.
-- [ ] Kiểm type identity ở nhiều classloaders khi ứng dụng có plugins.
-- [ ] Kiểm serialization/ORM discovery nếu dựa trên reflection.
-- [ ] Test quan hệ structural + behavioral bằng workflow end-to-end.
-- [ ] Quan sát hiệu năng runtime và tác động tương thích của structural changes.
+- [ ] Unit test before/after/around behavior and exception paths.
+- [ ] Test interface membership on the exact **object/type**.
+- [ ] Test member signatures and reflective visibility.
+- [ ] Test that unselected classes do not receive added members.
+- [ ] Test building/compiling consumers before and after introduction per contract.
+- [ ] Test the right woven artifact or proxy factory in the release environment.
+- [ ] Verify type identity across multiple classloaders when the application has plugins.
+- [ ] Verify serialization/ORM discovery if reflection-based.
+- [ ] Test structural + behavioral relationships via end-to-end workflows.
+- [ ] Observe runtime performance and compatibility impact of structural changes.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Cắt ngang hành vi** mô tả **điều gì xảy ra khi join point thực thi**: before, after, around, tracing, policy, retry, caching, result và exception handling. **Cắt ngang cấu trúc** mô tả **type/module có thể mang thêm những khai báo hoặc quan hệ nào**: interface, member hoặc loại introduction khác mà engine thực sự hỗ trợ.
+**Behavioral crosscutting** describes **what happens when a join point executes**: before, after, around, tracing, policy, retry, caching, result, and exception handling. **Structural crosscutting** describes **what additional declarations or relationships a type/module can carry**: interfaces, members, or other forms of introduction that the engine genuinely supports.
 
-Sự phân biệt không nằm ở việc có sửa bytecode hay không, vì một behavioral weaver cũng có thể sửa classfile để chèn instructions. Nó nằm ở **tác động chủ đích lên execution flow hay type contract**. Một proxy có thể cung cấp interface bổ sung cho **wrapper**, nhưng điều đó không làm class target gốc tự biến thành một woven type mới. Structural weaving thật cần kiểm timing, compiler visibility, classloader, API compatibility, access rules và reflective shape.
+The distinction does not lie in whether bytecode is modified, because a behavioral weaver can also modify a classfile to insert instructions. It lies in **the intended impact on execution flow versus type contract**. A proxy can provide an additional interface for a **wrapper**, but that does not turn the original target class into a new woven type. True structural weaving requires checking timing, compiler visibility, classloaders, API compatibility, access rules, and reflective shape.
 
-Trong thực hành, hãy **xác định đúng đối tượng được bổ sung khả năng, ranh giới can thiệp và công nghệ đang dùng**, rồi viết test riêng cho behavior, riêng cho structure và test tích hợp khi hai kiểu crosscutting phối hợp. Đây là cơ sở để dùng AOP như một công cụ modular hóa có chủ đích thay vì lẫn lộn giữa “gọi thêm code” và “thay đổi hình dạng chương trình”.
+In practice, **identify the exact object receiving the capability, the interception boundary, and the technology in use**, then write separate tests for behavior, separate tests for structure, and integration tests when both kinds of crosscutting work together. This is the foundation for using AOP as an intentional modularization tool rather than confusing "calling extra code" with "changing the shape of the program."

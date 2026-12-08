@@ -1,124 +1,124 @@
-# Kiểm thử phần xử lý của advice độc lập với bộ dệt trong AOP
+# Testing Advice Processing Logic Independently of the Weaver in AOP
 
-## 1. Bài toán: logic đúng chưa đủ nếu chỉ kiểm thử cả hệ thống dệt
+## 1. The problem: correct logic is not enough if you only test the whole woven system
 
-Trong **Aspect-Oriented Programming (AOP)**, một aspect thường kết hợp hai trách nhiệm: **chọn nơi can thiệp** và **thực thi hành vi xuyên suốt**. Một pointcut xác định những join point phù hợp; advice thực hiện logging, đo thời gian, kiểm tra quyền, quản lý scope, retry hoặc một chính sách khác. Bộ dệt (**weaver**) hoặc cơ chế interception có nhiệm vụ đưa advice vào đường chạy của chương trình.
+In **Aspect-Oriented Programming (AOP)**, an aspect typically combines two responsibilities: **selecting where to intercept** and **executing cross-cutting behavior**. A pointcut identifies matching join points; advice performs logging, timing, authorization checks, scope management, retries, or another policy. The **weaver** or interception mechanism is responsible for integrating advice into the program's execution path.
 
-Nếu mọi bài kiểm thử đều phải khởi tạo weaver, nạp lớp đã instrument và chạy một luồng nghiệp vụ lớn, việc kiểm thử logic advice có thể chậm, giòn, khó tạo các trường hợp lỗi và khó xác định nguyên nhân khi test thất bại.
+If every test has to initialize the weaver, load instrumented classes, and run a large business flow, testing advice logic can become slow, brittle, difficult to reproduce error cases for, and hard to diagnose when a test fails.
 
-**Mục tiêu của bài:** thiết kế và kiểm thử **phần xử lý bên trong advice** như một thành phần Java thông thường, có thể gọi trực tiếp bằng fake invocation, stub policy, fake clock và bộ ghi sự kiện trong bộ nhớ. Kiểm thử logic không cần bộ dệt; kiểm thử pointcut/weaving được thực hiện riêng ở tầng tích hợp.
+**Goal of this lesson:** design and test **the internal processing of advice** as an ordinary Java component that can be invoked directly using a fake invocation, stub policy, fake clock, and in-memory event sink. Logic testing does not require a weaver; pointcut/weaving testing is performed separately at the integration layer.
 
-Phương pháp này không phủ nhận vai trò của weaving. Nó giải quyết hai câu hỏi khác nhau:
+This approach does not deny the role of weaving. It answers two distinct questions:
 
-- **Logic advice có đúng không?** Khi cho một join point giả lập với kết quả hoặc exception xác định, advice có xử lý đúng, gọi tiếp đúng số lần, giữ nguyên hợp đồng, cleanup scope và phát event đúng không?
-- **Aspect có được áp dụng đúng trong chương trình không?** Pointcut có khớp đúng method, thứ tự advice có đúng, các lời gọi nội bộ có được intercept theo cơ chế đã chọn không?
+- **Is the advice logic correct?** Given a simulated join point with a deterministic result or exception, does the advice handle it properly, proceed the right number of times, preserve the contract, clean up scope, and emit the right events?
+- **Is the aspect applied properly in the program?** Does the pointcut match the right methods, is advice ordering correct, and are internal calls intercepted according to the chosen mechanism?
 
-Một bài test chỉ chứng minh câu đầu tiên **không chứng minh** câu thứ hai. Ngược lại, một test dệt thành công có thể không bao phủ các nhánh lỗi tinh vi của logic advice.
+A test that proves only the first question **does not prove** the second. Conversely, a test that proves weaving succeeds may miss subtle error branches in the advice logic.
 
-## 2. Đọc đúng các thuật ngữ AOP
+## 2. Reading AOP terminology accurately
 
-| Thuật ngữ | Ý nghĩa đối với kiểm thử |
+| Term | Meaning for testing |
 | --- | --- |
-| **Join point** | Điểm thực thi thật có thể được intercept, ví dụ method call/execution |
-| **Pointcut** | Điều kiện chọn join point; cần kiểm thử ở mức weaving/integration |
-| **Advice** | Hành vi chạy before, after, around, on throwing; có thể tách logic để unit test |
-| **Aspect** | Đơn vị tập hợp pointcut/advice, có thể chứa state và quy tắc composition |
-| **Weaver** | Cơ chế nối aspect với bytecode/đường thực thi; không bắt buộc cho unit test của phần logic |
-| **Proceed** | Tiếp tục tới phần còn lại của chuỗi advice hoặc computation tại join point |
-| **Invocation adapter** | Lớp mỏng chuyển dữ liệu của join point thật thành lời gọi tới advice logic |
-| **Test double** | Fake/stub/spy thay thế invocation, logger, policy, clock, executor hoặc context |
+| **Join point** | A real execution point that can be intercepted, such as method call/execution |
+| **Pointcut** | Condition selecting join points; must be tested at the weaving/integration level |
+| **Advice** | Behavior running before, after, around, or on throwing; logic can be extracted for unit testing |
+| **Aspect** | Unit grouping pointcuts/advice, which may hold state and composition rules |
+| **Weaver** | Mechanism connecting aspects with bytecode/execution paths; not required for unit testing logic |
+| **Proceed** | Continue to the remainder of the advice chain or computation at the join point |
+| **Invocation adapter** | Thin layer translating real join point data into a call to the advice logic |
+| **Test double** | Fake/stub/spy replacing invocation, logger, policy, clock, executor, or context |
 
-Một **before advice** thường cần dữ liệu về operation và một handler được gọi ở trước phần thân. Một **around advice** khó hơn vì phải kiểm soát lệnh tiếp tục và bảo toàn kết quả/ngoại lệ. Vì vậy bài này tập trung vào around advice và những trường hợp dễ sai: gọi tiếp hai lần, gọi tiếp khi chưa cho phép, nuốt exception, phát log sai, giữ state xuyên invocation.
+A **before advice** typically needs operation data and a handler called before the body. An **around advice** is harder because it must control the proceed command and preserve the result/exception. Therefore, this lesson focuses on around advice and common pitfalls: calling proceed twice, proceeding when unauthorized, swallowing exceptions, emitting wrong logs, or retaining state across invocations.
 
-## 3. Nguyên tắc kiến trúc: tách phần gắn dệt và phần xử lý
+## 3. Architectural principle: separate weaving attachment from processing logic
 
-Một thiết kế dễ kiểm thử chia thành hai lớp trách nhiệm:
+A testable design splits responsibilities into two layers:
 
 ~~~text
-             Bộ dệt / interceptor thật
+             Real weaver / interceptor
                         |
                 Thin AOP adapter
       (pointcut, binding args, this/target,
        convert proceed into callable)
                         |
                         v
-                Advice handler
+                 Advice handler
        (policy, timing, logging, cleanup)
              /          |          \
        Clock fake    Sink fake     Invocation fake
 ~~~
 
-**Adapter** phụ thuộc vào cú pháp/cơ chế interception; **handler** nên phụ thuộc vào các interface nhỏ có ý nghĩa. Một handler có thể nhận:
+The **adapter** depends on the interception syntax/mechanism; the **handler** should depend on small, meaningful interfaces. A handler may receive:
 
-- tên operation ổn định;
-- metadata đã được binding/validate;
-- một đối tượng có khả năng **proceed** đúng hợp đồng;
-- đồng hồ dùng đo duration;
-- event sink/logger;
-- authorization policy hoặc context provider;
-- cơ chế tạo/đóng scope.
+- a stable operation name;
+- bound/validated metadata;
+- an object capable of calling **proceed** according to contract;
+- a clock for measuring duration;
+- an event sink/logger;
+- an authorization policy or context provider;
+- a mechanism to open/close scope.
 
-Nếu adapter chỉ thực hiện chuyển đổi tham số và gọi handler, phần lớn nhánh xử lý có thể được unit test mà không nạp aspect hoặc weaver.
+If the adapter only converts arguments and calls the handler, most processing branches can be unit tested without loading aspects or a weaver.
 
-Tuy nhiên, **không cố loại mọi đặc trưng AOP** khỏi test: các điều kiện match pointcut, sự khác nhau giữa call và execution, self-invocation, precedence hoặc per-clause instantiation cần test với cơ chế AOP thực sự.
+However, **do not try to eliminate all AOP-specific features** from tests: pointcut match conditions, differences between call and execution, self-invocation, precedence, or per-clause instantiation must be tested with the real AOP mechanism.
 
-## 4. Viết hợp đồng cho advice trước khi kiểm thử
+## 4. Writing the advice contract before testing
 
-Một advice đáng tin có hợp đồng quan sát được. Ví dụ với advice logging:
+Reliable advice has an observable contract. For example, with logging advice:
 
-1. Nếu target trả bình thường, trả **đúng giá trị** đó cho caller.
-2. Nếu target ném exception, để **nguyên exception hợp lệ** tới caller.
-3. Gọi phần computation tiếp theo **đúng một lần**, không âm thầm lặp nghiệp vụ.
-4. Phát một event hoàn tất theo contract của **invocation đồng bộ**.
-5. Đo duration bằng đồng hồ đơn điệu, không đòi số nanosecond cố định từ máy thật.
-6. Khi sink lỗi, hành vi theo chính sách: logging best-effort không được che lỗi nghiệp vụ; audit bắt buộc có hợp đồng thất bại khác.
-7. Không tự log dữ liệu đầu vào/đầu ra nhạy cảm.
-8. Với scope, phải cleanup trong `finally` kể cả khi target ném exception.
+1. If the target returns normally, return **that exact value** to the caller.
+2. If the target throws an exception, pass the **original valid exception** through to the caller.
+3. Call the next computation **exactly once**, without silently repeating business work.
+4. Emit a completion event according to the **synchronous invocation** contract.
+5. Measure duration using a monotonic clock, without asserting fixed real-machine nanoseconds.
+6. When the sink fails, behave according to policy: best-effort logging must not mask a business error; mandatory audit has a different failure contract.
+7. Do not automatically log sensitive input/output data.
+8. With scopes, clean up in `finally` even when the target throws an exception.
 
-Với authorization advice, contract khác:
+For authorization advice, the contract differs:
 
-1. Lấy danh tính từ nguồn tin cậy; định danh đúng action/resource.
-2. **DENY** khi không đủ quyền hoặc không thể xác định quyền theo chính sách an toàn.
-3. Khi DENY, **không gọi proceed**, tức target không được thực hiện side effect.
-4. Khi ALLOW, gọi proceed đúng một lần và giữ nguyên result/exception.
-5. Không lấy quyền từ dữ liệu caller tự gán hoặc một ThreadLocal chưa được thiết lập đáng tin.
+1. Obtain identity from a trusted source; identify the correct action/resource.
+2. **DENY** when permissions are insufficient or cannot be determined under a fail-safe policy.
+3. On DENY, **do not call proceed**, meaning the target must not execute any side effect.
+4. On ALLOW, call proceed exactly once and preserve the result/exception.
+5. Do not derive permissions from caller-supplied arguments or an untrusted ThreadLocal.
 
-Với retry advice, `proceed` có thể được gọi nhiều lần **có chủ đích**; cần một hợp đồng riêng về idempotency, số attempt, retryable failure, deadline và backoff. Không dùng cùng assertion “proceed luôn bằng 1” cho mọi kiểu advice.
+With retry advice, `proceed` may be called multiple times **intentionally**; it requires a separate contract covering idempotency, attempt count, retryable failures, deadline, and backoff. Do not apply the same "proceed always equals 1" assertion to every kind of advice.
 
-## 5. Đặt seam kiểm thử ở đâu?
+## 5. Where to place testing seams?
 
-**Seam** là điểm có thể thay dependency thật bằng dependency kiểm thử. Những seam phổ biến:
+A **seam** is a point where a real dependency can be replaced with a test dependency. Common seams include:
 
-| Dependency thật | Test double | Điều cần xác minh |
+| Real dependency | Test double | What to verify |
 | --- | --- | --- |
-| Proceed tới computation tiếp theo | Fake invocation/spy action | Số lần gọi, result, exception, thứ tự |
-| System clock | Fake monotonic clock | Duration theo các mốc chủ động |
-| Logger/telemetry exporter | In-memory event sink | Event count, schema, outcome, không lộ dữ liệu |
-| Policy engine | Stub permit/deny/throw | Quyết định ALLOW/DENY, fail closed |
-| Context source | Fake trusted context provider | Context hiện hành đúng, không rò |
-| Scope manager | Spy open/close | Cleanup dù exception |
-| Retry sleeper | Fake sleeper | Attempt count, delay policy, không ngủ thật |
+| Proceed to next computation | Fake invocation/spy action | Call count, result, exception, ordering |
+| System clock | Fake monotonic clock | Duration across controlled timestamps |
+| Logger/telemetry exporter | In-memory event sink | Event count, schema, outcome, no data leaks |
+| Policy engine | Stub permit/deny/throw | ALLOW/DENY decision, fail closed |
+| Context source | Fake trusted context provider | Correct current context, no leaks |
+| Scope manager | Spy open/close | Cleanup even on exception |
+| Retry sleeper | Fake sleeper | Attempt count, delay policy, no real sleeping |
 | Executor | Controlled/manual executor | Submission, propagation, completion |
-| Repository/resource resolver | Fake metadata provider | Quyền trên đúng resource, lỗi dữ liệu |
+| Repository/resource resolver | Fake metadata provider | Permissions on the right resource, data errors |
 
-Ưu tiên interface nhỏ gắn với hành vi, thay vì mock toàn bộ API reflection/weaver. Một interface có phương thức `T proceed() throws Exception` đã đủ cho nhiều unit test đồng bộ.
+Prefer small behavior-focused interfaces rather than mocking the entire reflection/weaver API. An interface with `T proceed() throws Exception` is sufficient for many synchronous unit tests.
 
-Hạn chế của abstraction: join point thật có thể cho phép ném `Throwable`, có return type đặc biệt, hoặc có metadata về target/this/args. Adapter cần giải quyết sự khác biệt đó và được kiểm thử tích hợp, không âm thầm đổi loại ngoại lệ hoặc tham số.
+Limitation of the abstraction: a real join point may throw `Throwable`, have special return types, or carry metadata about target/this/args. The adapter must handle those differences and be integration tested without silently altering exception types or parameters.
 
-## 6. Ví dụ Java 17 hoàn chỉnh: unit test handler không cần weaver
+## 6. Complete Java 17 example: unit testing handlers without a weaver
 
-Chương trình dưới đây chạy **chỉ với JDK 17+**, không cần một thư viện AOP, test framework hay quá trình weaving. Nó minh họa:
+The program below runs **with JDK 17+ only**, without needing an AOP library, test framework, or weaving step. It demonstrates:
 
-- `CheckedAction<T>`: một invocation giả, tương đương khái niệm proceed;
-- `ObservationAdvice`: advice logic ghi event cho return/exception;
-- `SequenceClock`: đồng hồ giả cho duration hoàn toàn xác định;
-- `List<Observed>`: fake event sink để assert event;
-- `AuthorizationAdvice`: advice logic kiểm tra policy trước khi gọi tiếp;
-- các test bằng assertion tường minh, có stdout xác định.
+- `CheckedAction<T>`: a fake invocation equivalent to the proceed concept;
+- `ObservationAdvice`: advice logic recording events for returns/exceptions;
+- `SequenceClock`: a fake clock producing fully deterministic durations;
+- `List<Observed>`: a fake event sink to assert events;
+- `AuthorizationAdvice`: advice logic checking policy before proceeding;
+- tests using explicit assertions with deterministic stdout.
 
-Trong chương trình thật, một adapter mỏng tại join point sẽ tạo action gọi proceed rồi chuyển cùng metadata vào handler. **Chương trình sau chỉ kiểm thử handler; nó cố ý không tuyên bố kiểm thử weaving.**
+In a real application, a thin adapter at the join point would build an action calling proceed and pass the same metadata to the handler. **The following program tests only the handler; it intentionally does not claim to test weaving.**
 
-Tạo tệp **AdviceLogicUnitDemo.java**:
+Create **AdviceLogicUnitDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -194,8 +194,8 @@ public final class AdviceLogicUnitDemo {
             try {
                 sink.accept(event);
             } catch (RuntimeException ignored) {
-                // Chỉ thích hợp cho telemetry best-effort.
-                // Một hệ thống audit bắt buộc cần hợp đồng riêng.
+                // Only suitable for best-effort telemetry.
+                // A mandatory audit system requires its own contract.
             }
         }
     }
@@ -330,14 +330,14 @@ public final class AdviceLogicUnitDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac AdviceLogicUnitDemo.java
 java AdviceLogicUnitDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 PASS success: result, once, event
@@ -347,35 +347,35 @@ PASS authorization: deny=0, allow=1
 ALL TESTS PASSED
 ~~~
 
-### Điều gì đã được kiểm chứng?
+### What was verified?
 
-**testSuccess:** fake invocation trả ACCEPTED, advice trả lại giá trị nguyên vẹn, action được gọi một lần và đúng một event `returned` có duration 35 nanosecond theo đồng hồ giả. Đây là số **giả lập để kiểm thử**, không phải duration đo máy thật.
+**testSuccess:** the fake invocation returns ACCEPTED, the advice returns the value intact, the action is called once, and exactly one `returned` event has a duration of 35 nanoseconds per the fake clock. This is a **simulated number for testing**, not a real machine duration measurement.
 
-**testFailure:** action ném một đối tượng DomainFailure cụ thể. Test xác minh caller nhận **chính cùng đối tượng exception** (so sánh tham chiếu), proceed đúng một lần và event `threw` ghi đúng loại lỗi.
+**testFailure:** the action throws a specific DomainFailure instance. The test verifies that the caller receives **the exact same exception object** (reference equality), proceed ran once, and the `threw` event records the right error type.
 
-**testBrokenObserver:** sink ném IllegalStateException nhưng kết quả nghiệp vụ vẫn OK vì mẫu này quy định **telemetry best-effort**. Không áp dụng mô hình nuốt lỗi này cho audit bắt buộc hoặc những log được coi là bằng chứng nghiệp vụ.
+**testBrokenObserver:** the sink throws IllegalStateException, yet the business result remains OK because this sample specifies **best-effort telemetry**. Do not apply this error-swallowing pattern to mandatory audit or logs treated as business evidence.
 
-**testAuthorization:** policy từ chối resource "other" trước khi computation chạy, nên proceed count bằng 0. Với resource "owned", policy cho phép, invocation chạy đúng một lần và trả APPROVED.
+**testAuthorization:** the policy denies the "other" resource before the computation runs, so proceed count equals 0. For the "owned" resource, the policy allows it, the invocation runs exactly once, and it returns APPROVED.
 
-**Không có weaver trong bốn bài test.** Điều được kiểm thử là các branch và hợp đồng của handler, không phải khả năng AspectJ hoặc một cơ chế AOP cụ thể chặn đúng method.
+**No weaver is present in these four tests.** What is tested are the branches and contracts of the handlers, not the ability of AspectJ or a specific AOP mechanism to intercept the right methods.
 
-### Giới hạn quan trọng của ví dụ
+### Important limitations of the example
 
-Ví dụ dùng `Exception` để có chữ ký Java đơn giản. Một advice quanh API có thể ném `Throwable`, bao gồm `Error`; adapter thực phải có chiến lược lan truyền lỗi tương ứng. Ngoài ra, `ObservationAdvice` trong ví dụ giả định clock có sẵn và monotonic; trường hợp clock selbst ném lỗi, hoặc overflow/âm do nguồn đồng hồ sai, cần chính sách phù hợp. Đo **System.nanoTime()** trong chương trình thật là cách đo chênh lệch cùng tiến trình; fake clock giúp test không phụ thuộc tốc độ máy.
+The example uses `Exception` to keep Java signatures simple. An advice around an API may throw `Throwable`, including `Error`; the real adapter must have an appropriate error propagation strategy. Furthermore, `ObservationAdvice` in the example assumes the clock is available and monotonic; cases where the clock itself throws, or overflows/goes negative due to a faulty clock source, need appropriate policy. Measuring **System.nanoTime()** in a real program is the standard way to measure intra-process elapsed time; a fake clock keeps tests independent of machine speed.
 
-Trong mã ví dụ, `ObservationAdvice` phân loại **lời gọi đồng bộ** thành returned/threw, không tự xác định business success/failure của một `Result` object hoặc Future chưa hoàn tất. Khi yêu cầu là outcome nghiệp vụ, nên dùng bộ phân loại outcome riêng có test tương ứng.
+In the sample code, `ObservationAdvice` classifies **synchronous calls** into returned/threw and does not determine the business success/failure of a `Result` object or an incomplete Future. When business outcome is required, use a dedicated outcome classifier with corresponding tests.
 
-## 7. Cách gắn handler vào advice thật
+## 7. How to attach the handler to real advice
 
-Ở mã có cơ chế AOP thực, lớp adapter chịu trách nhiệm:
+In code using a real AOP mechanism, the adapter layer is responsible for:
 
-1. Chọn join point bằng pointcut hoặc cấu hình tương đương.
-2. Lấy tên operation ổn định và các binding phù hợp.
-3. Chuyển lời gọi proceed của công cụ AOP thành một callback đáp ứng interface handler.
-4. Trả result hoặc lan truyền throwable đúng contract.
-5. Không tự lặp lại policy hoặc logic logging bên trong adapter.
+1. Selecting join points via pointcut or equivalent configuration.
+2. Extracting a stable operation name and appropriate bindings.
+3. Adapting the AOP tool's proceed call into a callback satisfying the handler interface.
+4. Returning the result or propagating throwables according to contract.
+5. Not duplicating policy or logging logic inside the adapter.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
 around selectedJoinPoint:
@@ -384,61 +384,61 @@ around selectedJoinPoint:
     return adviceHandler.around(metadata.operation, action)
 ~~~
 
-Đây là **giả mã** để minh họa ranh giới trách nhiệm, không phải một đoạn AspectJ có thể biên dịch nguyên xi. Mỗi công cụ AOP có kiểu advice và chữ ký proceed khác nhau; một số áp dụng weaving ở compile time hoặc load time, một số dùng proxy/interceptor. Adapter phải xử lý các quy tắc đó thay vì buộc handler phụ thuộc trực tiếp vào toàn bộ API weaving.
+This is **pseudocode** illustrating responsibility boundaries, not a compilable AspectJ snippet. Each AOP tool has different advice forms and proceed signatures; some apply compile-time or load-time weaving, while others use proxies/interceptors. The adapter must handle those rules rather than forcing the handler to depend directly on the entire weaving API.
 
-Một adapter mỏng có thể được review riêng: nó không nên biết giá, inventory, policy nghiệp vụ, hay cách serialize log; handler và các policy phụ trợ sở hữu hành vi đó. Khi đổi cơ chế weaving, phần lớn unit tests của handler vẫn giữ nguyên, còn adapter/integration tests phải được cập nhật.
+A thin adapter can be reviewed separately: it should not know about pricing, inventory, business policies, or how logs are serialized; the handler and supporting policies own that behavior. When switching weaving mechanisms, most handler unit tests remain intact, while adapter/integration tests must be updated.
 
-## 8. Unit test advice, test adapter và test weaving khác nhau thế nào?
+## 8. How do advice unit tests, adapter tests, and weaving tests differ?
 
-| Cấp kiểm thử | Đối tượng | Cần weaver không? | Ví dụ câu hỏi |
+| Test level | Subject | Weaver needed? | Example questions |
 | --- | --- | --- | --- |
-| Pure policy test | Bộ tính policy, classifier, formatter | Không | Lỗi nào là rejected? Ai được quyền? |
-| Advice handler unit test | Xử lý proceed/exception/scope/event | Không | Có gọi đúng một lần, trả đúng value? |
-| Adapter unit test | Binding và chuyển tiếp metadata/callback | Có thể không nếu adapter tách được | Có lấy đúng operation, args và throwable? |
-| Weaving/pointcut test | Pointcut + advice thật + code được instrument | Có | Method này có thật sự được chặn? |
-| Composition test | Nhiều aspect cùng join point | Có | Precedence, retry, transaction đúng? |
-| End-to-end test | Business flow qua ranh giới thật | Thường có hoặc chạy hệ thống thực | Thao tác hoàn tất đúng và telemetry nhất quán? |
+| Pure policy test | Policy evaluator, classifier, formatter | No | Which errors are rejected? Who is authorized? |
+| Advice handler unit test | Proceed/exception/scope/event handling | No | Does it call once and return the right value? |
+| Adapter unit test | Metadata/callback binding and forwarding | Maybe not if adapter is decoupled | Does it extract the right operation, args, and throwable? |
+| Weaving/pointcut test | Pointcut + real advice + instrumented code | Yes | Is this method actually intercepted? |
+| Composition test | Multiple aspects at the same join point | Yes | Are precedence, retry, and transaction correct? |
+| End-to-end test | Business flow across real boundaries | Usually yes or running real system | Does the operation complete properly and is telemetry consistent? |
 
-**Không thay thế test weaving bằng test handler.** Một handler hoàn hảo nhưng pointcut sai package sẽ không chạy. Một advice unit test thành công cũng không chứng minh rằng gọi nội bộ trong cùng object đi qua proxy, hoặc execution/call join point được công cụ hỗ trợ như dự kiến.
+**Do not replace weaving tests with handler tests.** A perfect handler with a wrong-package pointcut will not run. A passing advice unit test also does not prove that internal calls within the same object go through a proxy, or that execution/call join points are supported by the tool as expected.
 
-Một suite cân bằng dùng nhiều unit tests nhanh để bao phủ hành vi, một số ít integration tests có mục tiêu để kiểm tra **điểm nối với AOP** và một vài end-to-end tests quan trọng cho các đường nghiệp vụ nhạy cảm.
+A balanced suite uses many fast unit tests to cover behavior, a focused set of integration tests to check **the AOP attachment points**, and a few critical end-to-end tests for sensitive business paths.
 
-## 9. Kiểm thử proceed: một lần, không lần nào, hay nhiều lần có chủ đích?
+## 9. Testing proceed: once, zero times, or intentionally multiple times?
 
-**Around advice** có quyền tác động tới số lần tiếp tục computation. Vì thế số lần proceed là một trong những assertion có giá trị nhất.
+**Around advice** has the power to affect how many times the computation proceeds. Therefore, proceed count is one of the most valuable assertions.
 
-### Observer thuần
+### Pure observer
 
-Ghi log, metric hoặc tracing thông thường nên gọi proceed **đúng một lần**. Nếu lời gọi bị ném lỗi, advice vẫn lan truyền lỗi và cleanup các scope mà nó tạo.
+Ordinary logging, metrics, or tracing should call proceed **exactly once**. If the call throws an error, the advice still propagates the error and cleans up any scopes it created.
 
 ### Authorization/guard
 
-Khi DENY trước side effect, phải gọi proceed **0 lần**. Khi ALLOW, thường gọi **1 lần**. Ngoài assert response hoặc exception, cần spy đếm hành vi thật để đảm bảo target không chạy sau DENY.
+When DENY occurs before side effects, proceed must be called **0 times**. When ALLOW occurs, it is typically called **1 time**. Beyond asserting the response or exception, use a spy to count actual behavior to ensure the target never ran after DENY.
 
 ### Retry
 
-Một retry advice có thể gọi proceed **N lần** theo policy. Unit tests phải kiểm tra:
+A retry advice may call proceed **N times** according to policy. Unit tests must verify:
 
-- Lỗi retryable được thử lại đúng số lần tối đa.
-- Lỗi non-retryable không bị thử lại.
-- Khi lần sau thành công, trả đúng result.
-- Khi hết số lượt, giữ hoặc chuyển exception theo hợp đồng đã định.
-- Delay/backoff/deadline kiểm thử qua fake sleeper/clock, không ngủ thật.
-- Các side effect có idempotency hoặc không được retry nếu unsafe.
-- Attempt metric và operation metric không bị đếm trùng.
+- Retryable errors are retried up to the maximum attempt count.
+- Non-retryable errors are not retried.
+- When a subsequent attempt succeeds, the right result is returned.
+- When attempts are exhausted, the exception is preserved or translated according to the defined contract.
+- Delay/backoff/deadline are tested via fake sleeper/clock, without real sleeping.
+- Side effects are idempotent or unsafe operations are not retried.
+- Attempt metrics and operation metrics are not double-counted.
 
-### Cache hoặc circuit breaker
+### Cache or circuit breaker
 
-Cache hit có thể khiến proceed bằng **0**, cache miss bằng **1**. Circuit breaker open có thể fail fast không gọi target. Unit test phải đối chiếu hành vi với policy và trạng thái giả của breaker, không mặc định mọi advice đều thực thi computation.
+A cache hit may result in proceed count **0**, a cache miss **1**. An open circuit breaker may fail fast without calling the target. Unit tests must verify behavior against the policy and simulated breaker state, rather than assuming every advice executes the underlying computation.
 
-**Điểm chung:** expected proceed count đến từ hợp đồng của concern, không đến từ một nguyên tắc duy nhất áp dụng cho toàn bộ AOP.
+**Common thread:** expected proceed count comes from the concern's contract, not from a single universal rule across all AOP.
 
-## 10. Dùng spy invocation để kiểm thử thứ tự side effect
+## 10. Using an invocation spy to test side-effect ordering
 
-Một spy đơn giản có thể lưu trình tự sự kiện:
+A simple spy can record event sequences:
 
 ~~~java
-// Đoạn minh họa riêng: event log cho kiểm thử thứ tự.
+// Standalone illustrative snippet: event log for ordering tests.
 List<String> steps = new ArrayList<>();
 CheckedAction<String> action = () -> {
     steps.add("proceed");
@@ -446,7 +446,7 @@ CheckedAction<String> action = () -> {
 };
 ~~~
 
-Nếu handler có scope:
+If the handler uses a scope:
 
 ~~~text
 open-scope
@@ -456,9 +456,9 @@ after-log
 close-scope
 ~~~
 
-Test nên assert **toàn bộ thứ tự** theo contract, chứ không chỉ kiểm tra "có đủ 5 event". Bởi đóng scope trước khi ghi log có thể làm mất correlation context, còn log trước khi cập nhật outcome có thể khiến bản ghi mô tả sai trạng thái.
+Tests should assert **the entire sequence** per contract, rather than merely checking "all 5 events exist". Closing the scope before logging can lose correlation context, while logging before updating the outcome can cause records to describe the wrong state.
 
-Một cách tổ chức rõ ràng là dùng in-memory recorder chung cho những dependency giả: logger fake, scope fake và invocation spy cùng append vào một danh sách. Với exception, danh sách mong đợi có thể là:
+A clean way to organize this is using a shared in-memory recorder across test doubles: fake logger, fake scope, and invocation spy all append to the same list. On exception, the expected list might be:
 
 ~~~text
 open-scope
@@ -468,90 +468,90 @@ error-log
 close-scope
 ~~~
 
-Nếu code cần cleanup ngay cả khi event sink lỗi, test thêm đường sink throw và kiểm tra close vẫn xảy ra. Không nên dựa vào sleep hoặc điều kiện race để xác nhận thứ tự trong unit test đồng bộ.
+If code must clean up even when the event sink fails, add a test where the sink throws and verify close still occurs. Do not rely on sleep or race conditions to confirm ordering in synchronous unit tests.
 
-## 11. Kiểm thử bảo toàn result và exception
+## 11. Testing preservation of results and exceptions
 
-Một advice chỉ quan sát không được ngầm chuyển đổi kết quả. Các trường hợp cần thử:
+An observation-only advice must not silently transform results. Cases to test:
 
-| Trường hợp | Assertion |
+| Case | Assertion |
 | --- | --- |
-| Target trả object | Chính cùng object được trả nếu contract giữ tham chiếu |
-| Target trả null | Vẫn trả null, không ép thành Optional hoặc lỗi |
-| Target trả primitive qua adapter | Boxing/unboxing hoặc return type không bị đổi |
-| Target ném checked exception | Caller nhận exception hợp lệ ban đầu |
-| Target ném runtime exception | Không bị nuốt hoặc bọc bất ngờ |
-| Target ném Error | Cần bảo toàn/cleanup theo chính sách, adapter có test riêng |
-| Handler precondition sai | Không tự tiến hành nghiệp vụ nếu không hợp lệ |
-| Observer ném lỗi | Không che lỗi gốc nếu observer là best-effort |
-| Handler thay result có chủ đích | Phải có contract riêng và test chuyển đổi |
+| Target returns an object | Exact same object returned if contract preserves reference |
+| Target returns null | Still returns null, not coerced to Optional or error |
+| Target returns a primitive via adapter | Boxing/unboxing or return type is not altered |
+| Target throws checked exception | Caller receives the original valid exception |
+| Target throws runtime exception | Not swallowed or unexpectedly wrapped |
+| Target throws Error | Preserved/cleaned up per policy; adapter tested separately |
+| Invalid handler precondition | Does not proceed with business logic if invalid |
+| Observer throws error | Does not mask original error if observer is best-effort |
+| Handler intentionally alters result | Must have an explicit contract and transformation tests |
 
-Với reflection, `Method.invoke` thường bọc lỗi target trong `InvocationTargetException`; adapter phải unwrap khi hợp đồng yêu cầu giữ lỗi gốc. Fake invocation không tự kiểm chứng được chi tiết reflection đó. Vì vậy cần một adapter test bổ sung với một method thật ném exception.
+With reflection, `Method.invoke` typically wraps target errors in `InvocationTargetException`; the adapter must unwrap it when the contract requires preserving the original error. A fake invocation cannot verify that reflection detail by itself. Therefore, add a supplementary adapter test with a real method that throws an exception.
 
-Nếu advice cố ý chuyển lỗi sang một loại exception chung, hãy xác định **nguyên nhân, stack/cause và mã lỗi** nào được giữ lại. Không biến mọi checked exception thành generic RuntimeException chỉ vì interface test double cho tiện.
+If advice intentionally translates errors into a common exception type, specify which **cause, stack/cause chain, and error codes** are preserved. Do not turn every checked exception into a generic RuntimeException merely for test-double convenience.
 
-## 12. Kiểm thử timing mà không phụ thuộc đồng hồ thật
+## 12. Testing timing without depending on a real clock
 
-Việc viết test dạng “method chạy trong khoảng 5–10 ms” rất dễ flaky vì CPU scheduling, JIT warm-up, GC, máy CI và sleep không có độ chính xác tuyệt đối.
+Writing tests like "method runs within 5–10 ms" is prone to flakiness because CPU scheduling, JIT warm-up, GC, CI machines, and sleep are not strictly deterministic.
 
-Phương án tốt hơn:
+Better approach:
 
-1. Truyền clock qua dependency.
-2. Dùng fake clock trả một dãy thời điểm xác định.
-3. Cho invocation fake trả kết quả hoặc ném lỗi.
-4. Kiểm tra duration = end − start và event được phát đúng một lần.
-5. Test clock được gọi bao nhiêu lần nếu đó là phần của contract.
+1. Inject the clock as a dependency.
+2. Use a fake clock returning a deterministic sequence of timestamps.
+3. Have the fake invocation return a result or throw an error.
+4. Verify duration = end − start and that the event is emitted exactly once.
+5. Test how many times the clock is read if that is part of the contract.
 
-Ví dụ trong chương trình Java ở trên, fake clock trả `100` và `135`, nên elapsed = `35` chính xác. Không cần sleep.
+In the Java program above, the fake clock returns `100` and `135`, so elapsed = `35` deterministically. No sleep needed.
 
-Trong môi trường thật, dùng đồng hồ **đơn điệu** như `System.nanoTime()` để đo duration; không dùng chênh lệch wall clock để suy ra thời gian trôi qua vì đồng hồ hệ thống có thể được điều chỉnh.
+In production, use a **monotonic** clock such as `System.nanoTime()` to measure duration; do not use wall-clock differences to infer elapsed time because system clocks can be adjusted.
 
-Nếu advice đo thời gian task bất đồng bộ, unit test đồng hồ vẫn chưa đủ: cần fake completion signal hoặc controlled executor để kiểm tra lúc nào "done" xảy ra. Đây là một hợp đồng lifecycle khác.
+If advice times an asynchronous task, a clock unit test is not enough: you need a fake completion signal or controlled executor to check when "done" happens. That is a different lifecycle contract.
 
-## 13. Kiểm thử logging và metric ở mức semantics
+## 13. Testing logging and metrics at the semantic level
 
-Một advice ghi log/metric cần được test theo **schema và ý nghĩa**, không lệ thuộc vào một chuỗi text formatting ngẫu nhiên.
+An advice that logs or emits metrics should be tested on **schema and semantics**, rather than brittle arbitrary text formatting.
 
-**Nên assert:**
+**Should assert:**
 
-- event type ổn định (invocation_returned, operation_finished, attempt_failed...);
-- operation name ổn định;
-- outcome đúng theo contract;
-- duration và đơn vị chính xác;
-- số event: một hay nhiều theo từng occurrence;
-- correlation ID được dùng đúng hoặc bị bỏ nếu không hợp lệ;
-- error code/exception class đã được chuẩn hóa;
-- không chứa secret hoặc dữ liệu nhạy cảm.
+- stable event type (invocation_returned, operation_finished, attempt_failed...);
+- stable operation name;
+- correct outcome per contract;
+- accurate duration and unit;
+- event count: single or multiple per occurrence;
+- correlation ID used properly or omitted if invalid;
+- standardized error code/exception class;
+- no secrets or sensitive data included.
 
-**Không nên gắn test vào:** timestamp thực của máy, địa chỉ bộ nhớ, thứ tự trường JSON nếu schema không yêu cầu, log formatter của thư viện hoặc sleep time.
+**Should not couple tests to:** real machine timestamps, memory addresses, JSON field order unless required by schema, library log formatters, or sleep durations.
 
-Một test kiểm tra count cũng cần biết **đơn vị đo**. Một operation có retry ba lần có thể hợp lệ với một event cấp operation và ba event cấp attempt. Đừng viết test “mọi event cùng trace ID phải có đúng một bản ghi”; trace có thể chứa rất nhiều sự kiện hợp lệ.
+A count-checking test must also know the **unit of measurement**. An operation retried three times may validly produce one operation-level event and three attempt-level events. Do not write tests saying "every event with the same trace ID must have exactly one record"; a trace can validly contain many events.
 
-Nếu instrumentation có sampling, unit test nên dùng sampler fake luôn cho phép hoặc luôn từ chối, rồi assert event count tương ứng; không dựa vào random sampling trong bài test quyết định.
+If instrumentation uses sampling, unit tests should use a fake sampler that always permits or always rejects, and assert the corresponding event count; do not rely on random sampling in deterministic tests.
 
-## 14. Authorization và context: lỗi unit test phải bắt được
+## 14. Authorization and context: bugs unit tests must catch
 
-Một authorization handler có thể phụ thuộc vào trusted identity context. Test nên bao phủ:
+An authorization handler may depend on a trusted identity context. Tests should cover:
 
-- Không có context → DENY.
-- Danh tính đã xác thực nhưng thiếu permission → DENY.
-- Có permission nhưng không có quyền trên resource/tenant → DENY.
-- Policy evaluator trả lỗi/timeout → xử lý theo chính sách fail-closed.
-- Đủ điều kiện → proceed một lần.
-- DENY → proceed bằng 0 và không có side effect.
-- Caller cố giả mạo role/tenant trong args → không được nâng thành quyền.
-- Delegation có scope → không được mở rộng action/resource ngoài scope được cấp.
-- Audit event cho DENY không chứa token hoặc thông tin nhạy cảm.
+- Missing context → DENY.
+- Authenticated identity lacking permission → DENY.
+- Has permission, but lacks access to the target resource/tenant → DENY.
+- Policy evaluator returns error/timeout → handle via fail-closed policy.
+- Conditions satisfied → proceed once.
+- DENY → proceed equals 0 and no side effects.
+- Caller attempts to spoof role/tenant in args → must not elevate privileges.
+- Scoped delegation → must not expand action/resource beyond granted scope.
+- Audit event for DENY contains no tokens or sensitive info.
 
-Thay policy evaluator bằng stub `Permit` như ví dụ giúp kiểm tra chính xác **behavior của advice**. Nhưng việc context thật được lấy từ nguồn xác thực, binding resource đúng và mọi protected method đều được chặn phải có integration/security tests riêng.
+Replacing the policy evaluator with a `Permit` stub as in the example accurately tests **advice behavior**. However, verifying that real context comes from an authenticated source, resources bind correctly, and all protected methods are intercepted requires separate integration/security tests.
 
-Một lời gọi ALLOW ở method entry cũng không bảo đảm quyền chưa bị thu hồi trước lúc commit. Nếu thao tác nhạy cảm phụ thuộc vào state thay đổi, cần test domain/storage invariant hoặc kiểm tra quyền tại mốc cập nhật có thẩm quyền; unit test advice không tự khử race condition này.
+An ALLOW check at method entry also does not guarantee permissions were not revoked before commit. If a sensitive operation depends on mutable state, test domain/storage invariants or check permissions at the authoritative update point; advice unit tests alone do not eliminate this race condition.
 
-## 15. Cleanup scope trong success, throw và early return
+## 15. Scope cleanup on success, throw, and early return
 
-Nhiều aspect tạo scope: trace span, thread context, lock, permit hoặc transaction. Mỗi resource có vòng đời khác nhau và không phải resource nào cũng phù hợp với quanh một lời gọi ngắn.
+Many aspects create scopes: trace spans, thread contexts, locks, permits, or transactions. Each resource has a different lifecycle, and not every resource fits around a short synchronous call.
 
-Đối với scope invocation đồng bộ, cấu trúc đúng thường là:
+For a synchronous invocation scope, the right structure is typically:
 
 ~~~text
 scope = open()
@@ -561,107 +561,107 @@ finally:
     scope.close()
 ~~~
 
-Đây là giả mã. Unit tests nên kiểm tra:
+This is pseudocode. Unit tests should verify:
 
-1. Target trả → scope được đóng đúng một lần.
-2. Target ném exception → scope vẫn đóng đúng một lần.
-3. Advice từ chối trước proceed → những scope đã mở vẫn được cleanup.
-4. Scope đóng ném lỗi → exception precedence/cause tuân hợp đồng; không vô tình che lỗi gốc.
-5. Nested scopes → khôi phục parent context, không chỉ remove vô điều kiện.
-6. Không giữ ThreadLocal cũ sau lời gọi; đặc biệt với pooled threads.
-7. Không đóng scope được tạo ở caller thread từ một callback chạy trên worker khác nếu scope yêu cầu thread affinity.
+1. Target returns → scope is closed exactly once.
+2. Target throws exception → scope is still closed exactly once.
+3. Advice rejects before proceed → any opened scopes are still cleaned up.
+4. Scope close throws an error → exception precedence/cause follows contract; does not accidentally mask the original error.
+5. Nested scopes → restore parent context, rather than unconditionally removing it.
+6. No stale ThreadLocal retained after the call, especially with pooled threads.
+7. Do not close a scope created on the caller thread from a callback running on a different worker if the scope requires thread affinity.
 
-Với một transaction hoặc audit có yêu cầu bền vững, việc đóng scope có thể tác động business behavior. Hãy kiểm thử cả thứ tự commit/rollback và error semantics; không dùng quy tắc best-effort logging cho mọi resource.
+For a transaction or durable audit requirement, closing the scope can impact business behavior. Test both commit/rollback ordering and error semantics; do not apply best-effort logging rules to every resource.
 
-## 16. Test advice có state và concurrency
+## 16. Testing stateful advice and concurrency
 
-Một singleton aspect có thể chứa field mutable dùng chung giữa các lời gọi. Unit test tuần tự đôi khi vẫn pass dù production có race.
+A singleton aspect may hold mutable fields shared across calls. Sequential unit tests can sometimes pass even when production has a race condition.
 
-Những điều cần xác minh:
+What to verify:
 
-- Counter dùng cho metrics có cơ chế atomic/thread-safe thích hợp.
-- Mutable context không được lưu trong field singleton rồi dùng chung giữa request.
-- State per-object không bị nhầm là per-request nếu service instance sống lâu.
-- State per-control-flow không tự động đi theo task qua executor.
-- Khi task chạy song song, context snapshot của task A không bị lẫn với B.
-- Callback hoàn tất không gọi lại observer hai lần nếu contract yêu cầu một event duy nhất.
-- Scope/thread-local luôn cleanup, kể cả khi cancellation hoặc exception.
+- Metrics counters use appropriate atomic/thread-safe mechanisms.
+- Mutable context is not stored in singleton fields and shared across requests.
+- Per-object state is not mistaken for per-request state when service instances are long-lived.
+- Per-control-flow state does not automatically follow tasks across executors.
+- When tasks run concurrently, task A's context snapshot does not mix with B's.
+- Completion callbacks do not invoke observers twice when the contract specifies a single event.
+- Scopes/thread-locals always clean up, even on cancellation or exception.
 
-Có thể dùng **CountDownLatch** hoặc controlled executor để điều phối một interleaving có ý nghĩa thay vì sleep và cầu may. Nhưng một test chạy được không chứng minh tuyệt đối code không có race; dùng thêm thiết kế immutable data, synchronization và kiểm tra tải phù hợp.
+You can use **CountDownLatch** or a controlled executor to coordinate meaningful interleavings instead of sleeping and hoping. However, a passing test does not mathematically prove code is race-free; combine with immutable data designs, synchronization, and appropriate load testing.
 
-Nếu logic advice dùng một map cache, cần test eviction, lifetime, key collisions, size limit, tenant separation và concurrency. Một fake clock giúp kiểm thử TTL ổn định.
+If advice logic uses a cache map, test eviction, lifetime, key collisions, size limits, tenant separation, and concurrency. A fake clock helps test TTL deterministically.
 
-## 17. Async advice: callback được kích hoạt ở mốc nào?
+## 17. Async advice: at which point does the callback fire?
 
-Với một API trả `CompletionStage<T>`, method return chỉ nói rằng caller có một handle tới kết quả, không đồng nghĩa task đã hoàn thành. Một observer muốn ghi **operation outcome** phải hiểu completion lifecycle.
+For an API returning `CompletionStage<T>`, method return only means the caller has a handle to the result, not that the task has finished. An observer intending to record **operation outcome** must understand the completion lifecycle.
 
-Một thiết kế phù hợp là tách:
+A sound design separates:
 
-- **invocation_returned**: xảy ra khi method trả stage;
-- **operation_completed**: xảy ra khi stage hoàn tất theo contract;
-- **task_terminated**: xảy ra khi công việc nền thực sự dừng và cleanup.
+- **invocation_returned**: occurs when the method returns the stage;
+- **operation_completed**: occurs when the stage completes according to contract;
+- **task_terminated**: occurs when background work actually stops and cleans up.
 
-Ba sự kiện này có thể khác nhau. Nếu timeout/cancellation chỉ tác động lên wrapper stage, task nền có thể tiếp tục chạy.
+These three events can differ. If timeout/cancellation only affects the wrapper stage, the background task may continue running.
 
-Bài test async nên dùng một `CompletableFuture` điều khiển được, không hoàn tất ngay từ đầu:
+Async tests should use a controllable `CompletableFuture` that is not already completed at the start:
 
 ~~~java
-// Chỉ là đoạn minh họa cho một test khác, không thuộc
-// chương trình runnable ở mục 6.
+// Illustrative snippet only for another test, not part of
+// the runnable program in section 6.
 CompletableFuture<String> future = new CompletableFuture<>();
 
-// Gọi adapter/handler async đã được định nghĩa trong dự án.
-// Tại đây future chưa xong: chưa được phát final completion.
+// Invoke the async adapter/handler defined in the project.
+// At this point the future is pending: final completion must not be emitted yet.
 future.complete("DONE");
 
-// Bây giờ assertion mới mong có final success event.
+// Only now should assertions expect the final success event.
 ~~~
 
-Nếu có lỗi, dùng `completeExceptionally` để xác nhận outcome failure, exception unwrapping và số callback event. Với cancellation, test semantic contract của API, không mặc định task thực sự dừng.
+For errors, use `completeExceptionally` to verify failure outcome, exception unwrapping, and callback event count. For cancellation, test the API's semantic contract without assuming the underlying task actually stopped.
 
-Một callback observer có thể chạy ngay khi đăng ký nếu stage đã hoàn tất, hoặc chạy ở thread hoàn tất về sau. Bởi vậy không nên giả định ThreadLocal caller tự còn hợp lệ; context cần được truyền theo task và cleanup đúng scope.
+An observer callback may execute immediately on registration if the stage is already complete, or later on the completing thread. Therefore, never assume caller ThreadLocals remain valid; context must be propagated with the task and scoped cleanly.
 
-**Kiểm thử logic async độc lập với weaver** vẫn là phương pháp hữu ích, nhưng cần một handler/adapter cho completion, không dùng around handler đồng bộ rồi gán nhầm returned thành success.
+**Testing async logic independently of the weaver** remains useful, but requires a completion handler/adapter rather than reusing a synchronous around handler and mistaking returned for success.
 
-## 18. Không cần mock cả đối tượng join point
+## 18. No need to mock the entire join point object
 
-Một lỗi thường gặp là viết hàng chục mock cho method signature, declaring type, annotation, args, this, target, source location và proceed chỉ để kiểm thử việc phát một event.
+A common mistake is writing dozens of mocks for method signature, declaring type, annotations, args, this, target, source location, and proceed just to test emitting an event.
 
-Cách tốt hơn:
+Better approach:
 
-1. Tách phần **đọc metadata từ join point** vào adapter nhỏ.
-2. Biến metadata thành một record bất biến như `OperationInfo(name, category, resourceId)`.
-3. Cho handler nhận record đó cùng `CheckedAction<T>`.
-4. Test handler bằng record và fake action.
-5. Test adapter riêng bằng một số case có metadata đặc trưng.
-6. Test pointcut thực với weaver ở tầng tích hợp.
+1. Extract **reading metadata from the join point** into a small adapter.
+2. Convert metadata into an immutable record such as `OperationInfo(name, category, resourceId)`.
+3. Have the handler accept that record along with `CheckedAction<T>`.
+4. Test the handler using the record and fake action.
+5. Test the adapter separately with a few cases featuring representative metadata.
+6. Test real pointcuts with the weaver at the integration layer.
 
-Nếu handler thật sự cần reflection metadata, vẫn có thể dùng interface trung gian hoặc fixture Method/Annotation thật, nhưng đừng để unit test phụ thuộc vào toàn bộ hệ thống weaving.
+If the handler genuinely needs reflection metadata, you can still use an intermediate interface or real Method/Annotation fixtures, without coupling unit tests to the entire weaving system.
 
-Ưu điểm là các bài test mô tả **hành vi cần đạt** thay vì thao tác của API. Điều này giúp đổi cơ chế weaving hoặc nâng cấp thư viện AOP với ít test giòn hơn.
+The benefit is that tests describe **desired behavior** rather than API mechanics. This makes swapping weaving mechanisms or upgrading AOP libraries far less brittle.
 
-## 19. Điều gì bắt buộc phải kiểm thử với bộ dệt?
+## 19. What must be tested with the weaver?
 
-Các thuộc tính sau không được chứng minh chỉ bằng unit test của advice handler:
+The following properties cannot be proven solely by unit testing the advice handler:
 
-| Thuộc tính weaving | Ví dụ kiểm thử |
+| Weaving property | Testing example |
 | --- | --- |
-| Pointcut matching | Method có annotation thực sự bị chọn; method khác không bị chọn |
-| Call vs execution join point | Advice chạy ở điểm caller hay trong method execution theo cấu hình |
-| Self-invocation/direct call | Những đường gọi này có đi qua interception không |
-| Type/argument binding | Advice lấy đúng tham số, target, this và annotation |
-| Advice precedence | Around/before/after lồng nhau theo thứ tự đã khai báo |
-| Abstract aspect inheritance | Concrete subaspect thực sự áp dụng inherited advice/pointcut |
-| Aspect instantiation | Singleton, per-object, per-flow hoặc per-type theo mô hình hỗ trợ |
-| Weaving scope | Class/library cần instrument thật sự được xử lý |
-| Exception boundary | Exception được truyền qua các lớp advice với semantics đúng |
-| Multiple aspects | Không gây duplicate business completion hoặc thay đổi thứ tự ngoài ý muốn |
+| Pointcut matching | Annotated method is actually selected; other methods are not |
+| Call vs execution join point | Advice runs at the caller site or inside method execution as configured |
+| Self-invocation/direct call | Whether these call paths go through interception |
+| Type/argument binding | Advice receives the right arguments, target, this, and annotations |
+| Advice precedence | Nested around/before/after run in the declared order |
+| Abstract aspect inheritance | Concrete subaspect actually applies inherited advice/pointcut |
+| Aspect instantiation | Singleton, per-object, per-flow, or per-type per supported model |
+| Weaving scope | Classes/libraries requiring instrumentation are actually processed |
+| Exception boundary | Exceptions propagate across advice layers with correct semantics |
+| Multiple aspects | Does not cause duplicate business completion or unintended ordering shifts |
 
-Với chương trình Java, tích hợp thực tế có thể là compile-time weaving, load-time weaving hoặc proxy/interceptor, tùy công cụ được sử dụng. Mỗi cách có những đường gọi, khả năng join point và chi phí khác nhau. Test chỉ dùng fake invocation sẽ không phát hiện lỗi không nạp agent, không weave bytecode hoặc pointcut vô tình không khớp.
+For Java programs, real integration may use compile-time weaving, load-time weaving, or proxies/interceptors, depending on the tool. Each approach has different call paths, join point capabilities, and overhead. Tests using only fake invocations will not catch a missing agent, unwoven bytecode, or an unintentionally non-matching pointcut.
 
-## 20. Tổ chức test suite theo hai lớp
+## 20. Organizing the test suite in two layers
 
-Một tổ chức dễ duy trì:
+A maintainable layout:
 
 ~~~text
 tests/
@@ -682,128 +682,128 @@ tests/
     transaction-and-outcome
 ~~~
 
-Đây là sơ đồ cấu trúc, không phải các tệp bắt buộc hay dự án đã tồn tại. Mục tiêu là tách lỗi:
+This is a structural diagram, not mandatory files or an existing project. The goal is fault isolation:
 
-- **Logic test thất bại:** nhiều khả năng bug trong handler/policy.
-- **Logic test pass, integration test thất bại:** xem adapter, pointcut, weaving configuration, thứ tự hoặc giới hạn join point.
-- **Integration pass, end-to-end thất bại:** xem dữ liệu, transaction, concurrency, lifecycle, external dependencies hoặc assumptions giữa các module.
+- **Logic test fails:** likely a bug in handler/policy.
+- **Logic test passes, integration test fails:** inspect adapter, pointcut, weaving configuration, ordering, or join point limitations.
+- **Integration passes, end-to-end fails:** inspect data, transactions, concurrency, lifecycle, external dependencies, or cross-module assumptions.
 
-Không nhất thiết tạo test case cho từng method helper chỉ vì pointcut từng khớp nó. Hãy kiểm thử behavior được hứa hẹn và vài trường hợp đại diện bao phủ cả match lẫn exclusion.
+You do not need a test case for every helper method simply because a pointcut once matched it. Test promised behaviors and representative cases covering both matches and exclusions.
 
-## 21. Anti-pattern trong kiểm thử Advice
+## 21. Anti-patterns in Advice testing
 
-### Anti-pattern A: gọi thẳng method bị instrument rồi coi là unit test của advice
+### Anti-pattern A: calling instrumented methods directly and treating it as an advice unit test
 
-Test này có thể hữu ích ở tầng integration, nhưng buộc logic test phụ thuộc weaver, cấu hình, thứ tự aspect và môi trường. Khó mô phỏng lỗi sink hoặc clock.
+Such tests can be useful at the integration level, but force logic tests to depend on the weaver, configuration, aspect ordering, and environment. It is hard to simulate sink or clock failures.
 
-**Cải thiện:** rút logic vào handler rồi test trực tiếp; giữ một số test dệt thật.
+**Improvement:** extract logic into a handler and test directly; keep a focused set of real woven tests.
 
-### Anti-pattern B: kiểm thử chỉ bằng số dòng stdout
+### Anti-pattern B: testing solely by stdout line count
 
-Một lời gọi có thể in hai dòng start/end hợp lệ; nhiều logger hoặc appenders có thể tạo bản sao. Thay đổi định dạng cũng làm test vỡ.
+One call might validly print two start/end lines; multiple loggers or appenders might produce duplicates. Formatting changes also break tests.
 
-**Cải thiện:** kiểm tra event có schema/type/scope và số occurrence đúng; dùng in-memory sink.
+**Improvement:** verify events have the right schema/type/scope and occurrence count; use an in-memory sink.
 
-### Anti-pattern C: sleep để ép timeout/latency
+### Anti-pattern C: using sleep to force timeouts/latency
 
-Test thất bại ngẫu nhiên khi CPU scheduler/CI thay đổi.
+Tests fail sporadically when CPU scheduler/CI conditions change.
 
-**Cải thiện:** fake clock, fake sleeper hoặc controlled executor.
+**Improvement:** fake clock, fake sleeper, or controlled executor.
 
-### Anti-pattern D: kiểm tra exception type nhưng không kiểm tra nguyên nhân gốc
+### Anti-pattern D: checking exception type without checking root cause
 
-Advice có thể bọc lại hoặc thay stack/cause ngoài ý muốn.
+Advice might unintentionally wrap or alter stack/cause.
 
-**Cải thiện:** assert exact reference khi contract là preserve; nếu transform có chủ đích, assert cause và error code.
+**Improvement:** assert exact reference when the contract is preservation; if intentionally transformed, assert cause and error code.
 
-### Anti-pattern E: bỏ qua proceed call count
+### Anti-pattern E: ignoring proceed call count
 
-Một advice có thể gọi target hai lần trong đường success hoặc gọi dù authorization DENY.
+An advice might call target twice on the success path or call it despite authorization DENY.
 
-**Cải thiện:** spy đếm proceed, quan sát side effect và kiểm tra đúng số lần theo policy.
+**Improvement:** spy counting proceed calls, observe side effects, and assert exact count per policy.
 
-### Anti-pattern F: dùng static shared fixture mutable
+### Anti-pattern F: using mutable static shared fixtures
 
-Các bài test có thể ảnh hưởng nhau và thất bại khi chạy song song.
+Tests can interfere with each other and fail when run in parallel.
 
-**Cải thiện:** tạo handler và fake dependencies mới cho mỗi test; cleanup ThreadLocal/registry và test isolation.
+**Improvement:** create fresh handlers and fake dependencies per test; clean up ThreadLocals/registries and isolate tests.
 
-### Anti-pattern G: giả lập outcome thành công cho Future chưa hoàn tất
+### Anti-pattern G: assuming a successful outcome for an incomplete Future
 
-Method return không chứng minh task success.
+Method return does not prove task success.
 
-**Cải thiện:** tách test invocation khỏi test completion, dùng CompletableFuture do test kiểm soát.
+**Improvement:** separate invocation testing from completion testing using a test-controlled CompletableFuture.
 
-### Anti-pattern H: cho rằng test handler pass nên bảo mật đầy đủ
+### Anti-pattern H: assuming passing handler tests mean complete security
 
-Pointcut có thể bỏ sót protected operation hoặc target vẫn được gọi trực tiếp ngoài proxy.
+The pointcut may miss protected operations or the target might still be called directly bypassing the proxy.
 
-**Cải thiện:** integration/architecture tests xác minh interception coverage và domain invariants trên các đường quan trọng.
+**Improvement:** integration/architecture tests verifying interception coverage and domain invariants on critical paths.
 
-## 22. Ma trận test cho các loại Advice thường gặp
+## 22. Test matrix for common Advice types
 
-| Loại advice | Test logic độc lập với weaver | Cần test weaving riêng |
+| Advice type | Logic testing independent of weaver | Requires separate weaving tests |
 | --- | --- | --- |
-| Logging | Event, level, outcome, sanitize, sink failure | Những operation nào được log |
-| Metrics | Counter/histogram, duration, sampling, dedup | Không đo trùng khi nhiều aspect |
-| Tracing | Start/end, span status, scope close | Parent/child binding và order |
-| Authorization | ALLOW/DENY, no proceed on deny, resource scope | Protected methods đều bị chặn |
-| Retry | Attempt count, backoff, exception classification | Join points an toàn cho retry |
-| Transaction boundary | Begin/commit/rollback contract, cleanup | Advice order và phạm vi thật |
-| Caching | Hit/miss, key, TTL, invalidation | Những method được cache |
-| Rate limiting | Permit/reject/release, timeout | Boundary và identity/key binding |
-| Async completion | Return vs completion, failure, cancellation | Binding callback tới lời gọi thật |
-| Audit | Event meaning, identity, durability policy | Event phát ở đúng business milestone |
+| Logging | Event, level, outcome, sanitization, sink failure | Which operations are logged |
+| Metrics | Counter/histogram, duration, sampling, dedup | No double counting with multiple aspects |
+| Tracing | Start/end, span status, scope close | Parent/child binding and ordering |
+| Authorization | ALLOW/DENY, no proceed on deny, resource scope | Protected methods are all intercepted |
+| Retry | Attempt count, backoff, exception classification | Join points safe for retry |
+| Transaction boundary | Begin/commit/rollback contract, cleanup | Advice order and real scope |
+| Caching | Hit/miss, key, TTL, invalidation | Which methods are cached |
+| Rate limiting | Permit/reject/release, timeout | Boundary and identity/key binding |
+| Async completion | Return vs completion, failure, cancellation | Binding callback to real calls |
+| Audit | Event meaning, identity, durability policy | Events emitted at right business milestones |
 
-Không phải mọi loại concern đều phù hợp để đưa vào aspect. Một business invariant quan trọng có thể cần được kiểm tra trong domain/storage boundary thay vì chỉ dựa vào advice được chọn bằng pointcut.
+Not every concern belongs in an aspect. A critical business invariant may need enforcement at the domain/storage boundary rather than relying solely on pointcut-selected advice.
 
-## 23. Rà soát thiết kế trước khi áp dụng
+## 23. Design review before implementation
 
-**Bước 1:** viết một bản mô tả đầu vào, đầu ra, exception và side effect cho advice. Quy định đây là observer, guard, retry hay transaction manager.
+**Step 1:** write a description of inputs, outputs, exceptions, and side effects for the advice. Specify whether it is an observer, guard, retry, or transaction manager.
 
-**Bước 2:** tách phần weaving-specific thành adapter mỏng. Không để handler truy cập trực tiếp quá nhiều API của trình dệt.
+**Step 2:** isolate weaving-specific parts into a thin adapter. Keep handlers from accessing too much of the weaver API directly.
 
-**Bước 3:** tạo interface nhỏ cho proceed, clock, event sink, policy/context và scheduler nếu cần.
+**Step 3:** create small interfaces for proceed, clock, event sink, policy/context, and scheduler if needed.
 
-**Bước 4:** thiết kế test doubles chủ động: fake invocation trả value/throw, clock trả dãy mốc, sink ghi list, policy trả allow/deny.
+**Step 4:** design active test doubles: fake invocation returning values/throwing, clock returning timestamp sequences, sink recording to a list, policy returning allow/deny.
 
-**Bước 5:** kiểm thử các nhánh chính và đường lỗi: success, exception, denial, observer failure, cleanup, null result, retry, nested calls.
+**Step 5:** test main branches and error paths: success, exception, denial, observer failure, cleanup, null result, retry, nested calls.
 
-**Bước 6:** bổ sung test state/concurrency/async nếu logic advice liên quan. Dùng controlled executor và coordination primitive thay vì sleep.
+**Step 6:** add state/concurrency/async tests if the advice logic involves them. Use controlled executors and coordination primitives instead of sleep.
 
-**Bước 7:** triển khai adapter cho cơ chế AOP đã chọn, kiểm thử riêng việc chuyển dữ liệu và exception.
+**Step 7:** implement the adapter for the chosen AOP mechanism and separately test data and exception forwarding.
 
-**Bước 8:** chạy ít nhất một integration test với weaving thật để xác minh pointcut, order, instantiation và một số đường bypass.
+**Step 8:** run at least one integration test with real weaving to verify pointcuts, ordering, instantiation, and bypass paths.
 
-**Bước 9:** kiểm thử end-to-end cho operation có side effect hoặc invariant quan trọng.
+**Step 9:** run end-to-end tests for operations with side effects or critical invariants.
 
-**Bước 10:** giữ tốc độ của tầng unit test để team có thể chạy thường xuyên; chỉ tăng số test weaving khi có rủi ro thực sự, không thay mọi test bằng integration.
+**Step 10:** keep the unit test layer fast so the team runs it frequently; increase weaving tests only where real risk exists rather than replacing every test with integration tests.
 
-## 24. Checklist hoàn thành một Advice có thể kiểm thử
+## 24. Checklist for completing a testable Advice
 
-- [ ] Logic advice có thể được gọi bằng interface thông thường mà không nạp weaver.
-- [ ] Invocation giả có thể trả result, ném exception và đếm proceed.
-- [ ] Result và exception gốc được bảo toàn theo contract.
-- [ ] Deny/circuit-break/cache-hit không vô tình gọi target.
-- [ ] Retry có attempt count, idempotency và failure semantics rõ.
-- [ ] Clock, logger, metric sink và policy có thể thay bằng test doubles.
-- [ ] Unit test không dùng sleep để khẳng định duration.
-- [ ] Audit/telemetry failure có chính sách phù hợp, không che lỗi bất ngờ.
-- [ ] Scope được đóng/khôi phục trong success, exception và early exit.
-- [ ] Thread-local hoặc state của aspect không rò giữa các bài test.
-- [ ] Async return và completion được kiểm thử theo mốc riêng.
-- [ ] Pointcut, adapter, precedence và weaving coverage có integration tests.
-- [ ] Một test bảo mật kiểm tra không có đường gọi nguy hiểm bypass enforcement.
-- [ ] Không nhầm test logic handler thành bằng chứng rằng aspect đã được gắn vào runtime.
-- [ ] Test tập trung vào **nghĩa** của event và policy, không vào chi tiết formatter.
+- [ ] Advice logic can be called via ordinary interfaces without loading a weaver.
+- [ ] Fake invocation can return results, throw exceptions, and count proceed calls.
+- [ ] Original result and exception are preserved according to contract.
+- [ ] Deny/circuit-break/cache-hit does not accidentally invoke the target.
+- [ ] Retry has clear attempt count, idempotency, and failure semantics.
+- [ ] Clock, logger, metric sink, and policy can be swapped for test doubles.
+- [ ] Unit tests do not use sleep to assert duration.
+- [ ] Audit/telemetry failures follow an explicit policy without unexpectedly masking errors.
+- [ ] Scopes are closed/restored on success, exception, and early exit.
+- [ ] Thread-locals or aspect state do not leak across tests.
+- [ ] Async return and completion are tested at distinct milestones.
+- [ ] Pointcuts, adapters, precedence, and weaving coverage have integration tests.
+- [ ] A security test verifies no dangerous call path bypasses enforcement.
+- [ ] Handler logic tests are not mistaken for proof that the aspect is wired in runtime.
+- [ ] Tests focus on the **semantics** of events and policies rather than formatter details.
 
-## 25. Ghi nhớ
+## 25. Key takeaways
 
-**Kiểm thử advice độc lập với bộ dệt** là kỹ thuật tách hai loại rủi ro:
+**Testing advice independently of the weaver** is a technique for separating two classes of risk:
 
-1. **Rủi ro xử lý:** code quanh invocation có gọi tiếp đúng số lần, bảo toàn return/throw, cleanup, tính duration, kiểm tra quyền và phát event chính xác hay không.
-2. **Rủi ro gắn kết:** pointcut có chọn đúng join point, adapter có binding đúng, weaving có hiệu lực, precedence và mô hình tạo aspect có phù hợp hay không.
+1. **Processing risk:** whether code around the invocation calls proceed the right number of times, preserves returns/throws, cleans up, computes duration, checks permissions, and emits accurate events.
+2. **Attachment risk:** whether the pointcut selects the right join points, the adapter binds properly, weaving is active, and precedence and aspect instantiation models are appropriate.
 
-Đưa xử lý có thể tái sử dụng vào một handler được gọi trực tiếp giúp test nhanh, xác định và dễ ép các nhánh khó như sink failure hoặc authorization DENY. **Sau đó vẫn phải kiểm thử bằng cơ chế AOP thật** ở những ranh giới quan trọng: logic đúng mà không được weave thì không có tác dụng; pointcut đúng nhưng advice logic sai cũng không an toàn.
+Moving reusable processing into a directly callable handler makes tests fast, deterministic, and easy to drive through tricky branches like sink failure or authorization DENY. **Afterward, you must still test with the real AOP mechanism** at critical boundaries: correct logic without weaving has no effect; a right pointcut with buggy advice logic is equally unsafe.
 
-Đây là cách đạt cả **khả năng kiểm thử ở mức đơn vị** lẫn **độ tin cậy của tích hợp AOP** mà không biến mọi bài kiểm thử thành một bài thử hệ thống lớn.
+This is how you achieve both **unit-level testability** and **AOP integration reliability** without turning every test into a heavy system-wide test.

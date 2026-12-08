@@ -1,127 +1,127 @@
-# Kiểm chứng chi phí hoặc rủi ro đã giảm sau khi xử lý
+# Verifying Cost or Risk Reduction After Remediation
 
-Một nhóm dành ba ngày để xử lý nợ kỹ thuật trong chức năng tính phí giao hàng. Hai đoạn điều kiện giống nhau được đưa về một lớp chính sách chung, độ trùng lặp trong báo cáo giảm và số dòng mã ít hơn. Bản thay đổi được merge, mọi test đều xanh. Người quản lý hỏi: **“Vậy từ nay việc sửa chức năng có nhanh hơn, hay khả năng tính phí sai đã giảm đi bao nhiêu?”**
+A team spends three days addressing technical debt in the shipping fee feature. Two similar conditional blocks are consolidated into one shared policy class, duplication reports drop, and line counts shrink. The PR merges, and all tests pass. The manager asks: **"So from now on, will editing this feature be faster, or how much has the chance of miscalculating fees dropped?"**
 
-Nếu nhóm chỉ trả lời “đã xóa được 80 dòng” hoặc “điểm chất lượng tăng”, họ mới mô tả **hoạt động đã thực hiện**, chưa chứng minh **lợi ích của việc trả nợ**. Xử lý nợ kỹ thuật không kết thúc ở lúc refactor hoàn tất; nó còn cần xác minh rủi ro nào được giảm, chi phí nào thay đổi và bằng chứng nào đủ sức hỗ trợ kết luận.
+If the team replies only "we deleted 80 lines" or "our quality score went up," they have described **activities performed**, without proving **paydown benefits**. Addressing technical debt does not end when refactoring completes; it requires verifying which risks dropped, which costs changed, and what evidence is strong enough to back the conclusion.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học các thuộc tính giúp mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở chương **Nợ kỹ thuật**, bài này tập trung vào cách **kiểm chứng chi phí hoặc rủi ro đã giảm sau khi xử lý**, từ việc xác định giả thuyết trước khi sửa, bảo vệ hành vi hiện có, thu thập số liệu so sánh được, đến đánh giá kết quả và rủi ro còn lại.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study attributes that make source code **reliable, understandable, and easy to change**. In the **Technical Debt** chapter, this lesson focuses on how to **verify cost or risk reduction after remediation**, from stating hypotheses beforehand, preserving existing behavior, and collecting comparable metrics to evaluating results and residual risks.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **nợ đã được xử lý về mặt cấu trúc** với **chi phí hoặc rủi ro được chứng minh là đã giảm**.
-- Đặt giả thuyết cải tiến có chỉ số, đường cơ sở (baseline), phạm vi, mốc đo và tiêu chí xác nhận rõ ràng.
-- Kết hợp các tín hiệu như trùng lặp, độ phức tạp, thời gian sửa đổi, tỷ lệ lỗi hồi quy, thời gian xử lý sự cố và bằng chứng kiểm thử.
-- Thiết kế kiểm thử Java/JUnit 5 để **bảo toàn hành vi** khi refactor và kiểm chứng quy tắc nghiệp vụ quan trọng.
-- Đọc kết quả trước–sau mà không đánh đồng tương quan với quan hệ nguyên nhân–kết quả hoặc xem số sự cố bằng không là không còn rủi ro.
-- Báo cáo minh bạch lợi ích đã quan sát, giới hạn bằng chứng, chi phí xử lý và phần nợ còn lại.
+- Distinguish **structurally resolved debt** from **proven reductions in cost or risk**.
+- Formulate improvement hypotheses with explicit metrics, baselines, scope, measurement milestones, and confirmation criteria.
+- Combine signals such as duplication, complexity, edit duration, regression rates, incident resolution times, and test evidence.
+- Design Java/JUnit 5 tests to **preserve behavior** during refactoring and verify critical business rules.
+- Interpret before–after results without equating correlation with causation or zero incidents with zero risk.
+- Report observed benefits, evidence limits, remediation costs, and residual debt transparently.
 
-## 1. Trả nợ kỹ thuật nhằm thay đổi điều gì?
+## 1. What Does Paying Down Technical Debt Aim to Change?
 
-**Nợ kỹ thuật (technical debt)** là cách nói về những lựa chọn hoặc cấu trúc kỹ thuật làm tăng **chi phí hay rủi ro của công việc về sau** so với một phương án phù hợp hơn trong bối cảnh dự án. Nợ có thể phát sinh từ một quyết định đánh đổi có chủ đích để ra mắt sớm, hoặc từ thiết kế cũ không còn phù hợp sau khi yêu cầu và quy mô thay đổi.
+**Technical debt** refers to technical choices or structures that raise **future work cost or risk** relative to a better-fitting option in the project context. Debt can stem from an intentional trade-off to launch early, or an old design outgrown as requirements and scale evolved.
 
-Một khoản nợ có thể biểu hiện ở:
+A debt item can manifest as:
 
-- **Chi phí thay đổi:** muốn sửa một quy tắc phải chỉnh nhiều lớp, nhiều module hoặc phối hợp nhiều nhóm.
-- **Chi phí kiểm chứng:** mỗi lần sửa phải dựng môi trường phức tạp, test không ổn định, cần kiểm tra thủ công nhiều đường đi.
-- **Chi phí vận hành:** sự cố khó chẩn đoán, thời gian phục hồi lâu, nhiều bước triển khai thủ công.
-- **Rủi ro đúng đắn và an toàn:** logic bị lặp dễ sửa lệch, cấu trúc dữ liệu cho phép trạng thái bất hợp lệ, thiếu điểm kiểm soát quyền hoặc transaction.
-- **Rủi ro tương lai:** thay đổi đối tác, tăng tải hoặc bổ sung loại nghiệp vụ có thể làm giải pháp hiện tại trở nên mong manh.
+- **Change cost:** modifying one rule requires editing multiple classes, modules, or coordinating teams.
+- **Verification cost:** every edit requires heavy environment setup, dealing with flaky tests, or manually checking many paths.
+- **Operational cost:** hard-to-diagnose incidents, long recovery times, manual deployment steps.
+- **Correctness and safety risks:** duplicated logic prone to drift, data models permitting invalid states, missing authorization or transaction checks.
+- **Future fragility:** partner swaps, traffic spikes, or added business types making the current approach brittle.
 
-Tư duy hữu ích là phân biệt **chi phí xử lý** một khoản nợ với **chi phí tiếp tục mang nợ**. Chẳng hạn, bỏ hai ngày để gom quy tắc tính phí có thể đáng giá nếu mỗi thay đổi tiếp theo bớt phải sửa ở nhiều nơi và giảm nguy cơ áp dụng chính sách không nhất quán. Nhưng lợi ích ấy cần được **đánh giá theo công việc thực tế**, không được mặc định chỉ vì mã ngắn hơn.
+A useful mindset distinguishes **cost to fix** a debt item from **cost of continuing to carry debt**. Spending two days unifying fee rules may pay off if future changes edit fewer places and reduce policy-mismatch risks. Yet those benefits must be **evaluated through real work**, not assumed merely because code is shorter.
 
-### Ba mức kết luận khác nhau
+### Three Distinct Levels of Conclusion
 
-| Mức | Câu hỏi | Ví dụ bằng chứng |
+| Level | Question | Example Evidence |
 | --- | --- | --- |
-| **Đã thực hiện việc sửa** | Cấu trúc có thay đổi như kế hoạch không? | PR đã merge, hai nhánh logic lặp được thay bằng một chính sách chung |
-| **Hành vi vẫn đúng** | Refactor có giữ hợp đồng và sửa đúng những sai lệch được phép không? | Test đặc tả, test biên, integration test và kết quả review |
-| **Chi phí/rủi ro đã giảm** | Công việc tương lai có thực sự bớt tốn kém, ít lỗi hơn hoặc dễ khôi phục hơn không? | Số nơi cần sửa, thời gian thay đổi thực tế, lỗi hồi quy theo cơ hội thay đổi, sự cố và dữ liệu vận hành |
+| **Fix was executed** | Did structure change as planned? | PR merged; two duplicated logic branches replaced by one shared policy |
+| **Behavior stayed right** | Did refactoring keep contracts and fix only authorized bugs? | Spec tests, boundary tests, integration tests, and review findings |
+| **Cost/risk actually dropped** | Is future work genuinely cheaper, less error-prone, or easier to recover? | Edit sites needed, actual change durations, regressions per change opportunity, incidents and ops data |
 
-Mức thứ nhất **không tự chứng minh** mức thứ hai; hai mức đầu cũng **không tự chứng minh** mức thứ ba. Một khoản nợ có thể đã được xử lý tốt về cấu trúc nhưng chưa có đủ lần thay đổi tiếp theo để quan sát lợi ích dài hạn. Khi đó, kết luận đúng là **“đã hoàn tất cải tiến và có chỉ báo sớm tích cực; hiệu quả dài hạn cần tiếp tục đo”**.
+Level one **does not automatically prove** level two; the first two **do not automatically prove** level three. A debt item may be cleanly restructured yet lack enough subsequent changes to observe long-term gains. In that case, the right conclusion is **"improvement completed with positive early indicators; long-term impact remains under measurement."**
 
-## 2. Bắt đầu bằng giả thuyết, không bắt đầu bằng công cụ
+## 2. Start with a Hypothesis, Not a Tool
 
-Trước khi refactor, hãy ghi rõ:
+Before refactoring, write down:
 
-1. **Vấn đề hiện tại:** Điều gì khiến chi phí hoặc rủi ro tăng? Có ví dụ công việc hoặc sự cố cụ thể không?
-2. **Cơ chế gây ra vấn đề:** Tại sao cấu trúc mã hiện tại dẫn đến chi phí hoặc rủi ro ấy?
-3. **Thay đổi dự kiến:** Sẽ sửa ranh giới, dữ liệu, phụ thuộc hoặc luồng xử lý nào?
-4. **Tác động kỳ vọng:** Sau sửa, điều gì sẽ ít xảy ra hơn, nhanh hơn hoặc dễ kiểm tra hơn?
-5. **Cách kiểm chứng:** Chỉ số, test, review và dữ liệu thực tế nào có thể xác nhận hoặc bác bỏ giả thuyết?
-6. **Điều kiện không được đánh đổi:** Những hành vi, giới hạn hiệu năng, phân quyền và điều kiện vận hành nào phải được giữ?
+1. **Current problem:** What drives up cost or risk? Are there concrete tasks or incidents?
+2. **Mechanism causing the issue:** Why does the current code structure create that cost or risk?
+3. **Planned change:** Which boundaries, data, dependencies, or flows will change?
+4. **Expected impact:** Afterward, what will happen less often, faster, or become easier to verify?
+5. **Verification method:** Which metrics, tests, reviews, and real data can confirm or refute the hypothesis?
+6. **Non-negotiable constraints:** Which behaviors, latency bounds, permissions, and ops rules must hold?
 
-Ví dụ:
+Example:
 
-> **Giả thuyết:** Hai nơi tự tính phí giao hàng khiến mỗi lần đổi ngưỡng miễn phí phải sửa ở hai điểm, dễ quên một nơi và gây kết quả không nhất quán. Nếu gom chính sách vào một thành phần dùng chung, những thay đổi chính sách sau đó chỉ cần sửa **một nơi chịu trách nhiệm**, trong khi checkout và hóa đơn vẫn cho cùng kết quả đối với cùng loại đơn hàng.
+> **Hypothesis:** Having two independent shipping fee implementations forces every threshold update to touch two places, risking forgetting one and yielding inconsistent fees. Consolidating the policy into a shared component lets subsequent policy edits modify **one responsible place**, while checkout and invoicing keep matching outputs for identical orders.
 
-Giả thuyết này tốt hơn mục tiêu “giảm độ trùng lặp xuống 0%” vì nó nêu **tại sao trùng lặp gây hại** và **hành vi nào cần bảo vệ**.
+This hypothesis beats "cut duplication to 0%" because it explains **why duplication hurts** and **which behavior must stay intact**.
 
-### Mẫu kế hoạch đo lường tối giản
+### Minimal Measurement Plan Template
 
-| Trường | Ví dụ minh họa |
+| Field | Illustrative Example |
 | --- | --- |
-| Vấn đề | Quy tắc phí giao hàng bị lặp ở checkout và lập hóa đơn |
-| Mục tiêu | Một thay đổi chính sách cần sửa ít nơi hơn và không tạo kết quả lệch |
-| Baseline | Hai vị trí triển khai chính sách; số file sửa và thời gian review của những thay đổi tương tự trong kỳ trước |
-| Tiêu chí tức thời | Chỉ còn một nguồn quy tắc; hai đường gọi dùng cùng hợp đồng; test giá trị biên đạt |
-| Tiêu chí theo dõi | Thời gian/độ rộng thay đổi chính sách, số lỗi hồi quy trên số thay đổi có cơ hội gây lỗi |
-| Điều không được làm xấu đi | Quy tắc nghiệp vụ đã xác nhận, thời gian xử lý trong giới hạn, khả năng tính hóa đơn cũ |
-| Mốc xem lại | Sau một số thay đổi cùng loại hoặc sau giai đoạn quan sát đã thống nhất |
-| Chủ sở hữu | Nhóm chịu trách nhiệm chính sách vận chuyển |
+| Problem | Shipping fee rule duplicated in checkout and invoicing |
+| Goal | Policy edits touch fewer places and stop generating mismatched fees |
+| Baseline | Two policy implementation sites; edited file counts and review times on prior similar edits |
+| Immediate criteria | One rule source remains; both callers share contract; boundary tests pass |
+| Tracking criteria | Policy change duration/scope; regressions per change opportunity |
+| Must not degrade | Confirmed business rules, processing latency within limits, historical invoice accuracy |
+| Review milestone | After several changes of the same kind or an agreed observation period |
+| Owner | Team accountable for shipping policy |
 
-Các mốc thời gian, tiêu chí và ngưỡng phải được **đội dự án quyết định theo điều kiện thật**; không có một con số chung chứng minh mọi khoản nợ đã được trả hiệu quả.
+Timelines, criteria, and thresholds must be **set by the project team based on real conditions**; no universal number proves every debt item was paid effectively.
 
-## 3. Đo chi phí thực tế khác với đo hình dạng mã
+## 3. Measuring Real Cost Differs from Measuring Code Shape
 
-Những chỉ số cấu trúc rất hữu ích để phát hiện và theo dõi một dấu hiệu nợ, nhưng chúng thường là **chỉ số thay thế (proxy)** cho chi phí hoặc rủi ro.
+Structural metrics help detect and track debt signals, yet usually act as **proxies** for cost or risk.
 
-| Nhóm tín hiệu | Ví dụ | Có thể kết luận gì? | Chưa thể kết luận gì? |
+| Signal Group | Examples | What Can Be Concluded? | What Cannot Be Concluded Yet? |
 | --- | --- | --- | --- |
-| **Cấu trúc** | Số nơi lặp quy tắc, coupling, complexity | Phạm vi cấu trúc đã thay đổi theo hướng nào | Thời gian sửa lỗi chắc chắn giảm |
-| **Quy trình thay đổi** | Thời gian từ bắt đầu đến review xong, số file phải sửa | Độ rộng và chi phí của những thay đổi đã quan sát | Tất cả thay đổi tương lai sẽ nhanh hơn |
-| **Kiểm chứng** | Test biên, mutation score, thời gian chạy test | Một số đường hành vi được kiểm tra tốt hơn | Không còn bug hoặc test đã đúng mọi yêu cầu |
-| **Vận hành** | Lỗi hồi quy, thời gian khôi phục, số lần rollback | Những hậu quả đã được ghi nhận trong một kỳ | Không xảy ra lỗi nếu chưa quan sát thấy |
-| **Đánh giá định tính** | Review về trách nhiệm, độ dễ hiểu, ranh giới thay đổi | Lý do giảm liên kết hoặc rủi ro được giải thích | Nhận định chủ quan tự nó là kết quả sản xuất |
+| **Structural** | Rule copy count, coupling, complexity | How code structure shifted | That bug-fix time will definitely drop |
+| **Change process** | Start-to-review-complete time, edited file count | Scope and cost of observed edits | That all future edits will be faster |
+| **Verification** | Boundary tests, mutation score, test runtime | Specific paths are better checked | Zero bugs remain or tests match all specs |
+| **Operations** | Regressions, recovery time, rollback count | Recorded consequences in a period | Zero risk if no failures seen yet |
+| **Qualitative review** | Responsibility clarity, readability, change boundaries | Rationale for reduced coupling/risk explained | Subjective assessment alone equals production outcome |
 
-Ví dụ, sau khi gộp hai phương thức thành một, **số nơi sửa giảm từ hai xuống một** là kết quả có thể kiểm tra ngay. Nhưng “thời gian thay đổi giảm 50%” vẫn chỉ là **dự đoán** cho đến khi có dữ liệu về những lần sửa sau đó trong điều kiện tương đối so sánh được.
+For example, after merging two methods into one, **edit points dropping from two to one** is immediately verifiable. Yet "change time dropped 50%" remains a **prediction** until measured across comparable subsequent edits.
 
-Một mô hình suy luận thực tế:
+A practical reasoning chain:
 
 ~~~text
-Vấn đề & cơ chế gây nợ
+Problem & debt-causing mechanism
           |
           v
-Thay đổi cấu trúc đã hoàn tất
+Structural change completed
           |
-          +----> Test/review chứng minh hành vi còn đúng
-          |
-          v
-Chỉ báo sớm: số nơi phải sửa, điểm phụ thuộc, độ dễ kiểm thử
+          +----> Tests/reviews prove behavior remains right
           |
           v
-Kết quả thực tế: thời gian thay đổi, lỗi hồi quy, sự cố, MTTR
+Leading indicators: edit sites, dependencies, testability
           |
           v
-Kết luận có phạm vi + rủi ro còn lại
+Actual outcomes: change time, regressions, incidents, MTTR
+          |
+          v
+Scoped conclusion + residual risk
 ~~~
 
-**Không nên đánh đồng một chỉ báo sớm tích cực với kết quả dài hạn đã được xác nhận.**
+**Never equate a positive leading indicator with confirmed long-term results.**
 
-## 4. Ví dụ xuyên suốt: nợ do lặp quy tắc phí giao hàng
+## 4. Running Example: Debt from Duplicated Shipping Fee Rules
 
-Giả sử hệ thống Java có hai luồng: **checkout** tính phí giao hàng để hiển thị cho khách và **lập hóa đơn** tính lại phí để ghi chứng từ. Chính sách giả định đã được xác nhận:
+Suppose a Java system has two flows: **checkout** calculates shipping fees for customer display, and **invoicing** recalculates fees for official billing records. Confirmed hypothetical policy:
 
-- Tổng tiền hàng được biểu diễn bằng số nguyên VND, không âm.
-- Giao **STANDARD** được miễn phí nếu tổng tiền hàng **từ 500.000 VND trở lên**; nếu thấp hơn, phí là 20.000 VND.
-- Giao **EXPRESS** luôn có phí 30.000 VND, không áp dụng miễn phí theo ngưỡng trên.
-- Hai luồng cần dùng cùng chính sách đối với cùng một yêu cầu nghiệp vụ.
-- Hàm tính phí không tự ghi database hoặc thu tiền.
+- Merchandise subtotal is a non-negative integer in VND.
+- **STANDARD** delivery is free if merchandise subtotal is **500,000 VND or above**; otherwise, the fee is 20,000 VND.
+- **EXPRESS** delivery always costs 30,000 VND, with no free threshold above.
+- Both flows must apply the same policy for identical business requests.
+- The fee function makes no DB writes and takes no payments.
 
-Ví dụ dùng **Java 17 trở lên**; trong dự án thật, mỗi kiểu `public` cần đặt ở file Java riêng. Các con số và chính sách là **dữ liệu minh họa**, không phải quy định áp dụng cho một doanh nghiệp cụ thể.
+Examples use **Java 17+**; in real projects, each `public` type belongs in its own Java file. Numbers and policies are **illustrative data**, not rules for any real company.
 
-### 4.1. Trước khi xử lý: hai nơi tự quyết định cùng một quy tắc
+### 4.1. Before Remediation: Two Places Independently Deciding One Rule
 
 ~~~java
 public enum DeliveryType {
@@ -172,11 +172,11 @@ public final class InvoiceDeliveryCalculator {
 }
 ~~~
 
-**Mùi nợ kỹ thuật** là hai nơi cùng chịu trách nhiệm một chính sách. Khi ngưỡng miễn phí đổi từ 500.000 sang một giá trị khác, người sửa phải nhớ cập nhật **cả hai**. Nếu chỉ cập nhật checkout, khách có thể nhìn thấy một khoản phí nhưng hóa đơn ghi khoản khác.
+The **debt smell** is two places owning the same policy. When the free threshold shifts from 500,000 to another figure, developers must remember to update **both**. Updating only checkout lets customers see one fee while invoices record another.
 
-Lưu ý: **hai đoạn giống nhau không tự động là nợ kỹ thuật**. Nếu checkout và hóa đơn có các quy tắc thực sự khác nhau, gộp chúng có thể là thiết kế sai. Trong ví dụ này, yêu cầu đã xác nhận rằng chúng phải **dùng cùng một chính sách**; đó là cơ sở để gộp.
+Note: **two identical blocks are not automatically technical debt**. If checkout and invoicing have genuinely distinct rules, merging them could be bad design. In this example, requirements confirmed both must **use the same policy**; that justifies merging.
 
-### 4.2. Sau khi xử lý: một trách nhiệm chính sách
+### 4.2. After Remediation: Single Policy Responsibility
 
 ~~~java
 import java.util.Objects;
@@ -202,7 +202,7 @@ public final class DeliveryFeePolicy {
 }
 ~~~
 
-Hai thành phần sử dụng lại chính sách:
+Both components reuse the policy:
 
 ~~~java
 import java.util.Objects;
@@ -236,26 +236,26 @@ public final class InvoiceDeliveryCalculator {
 }
 ~~~
 
-Ví dụ trước và sau minh họa **hai phiên bản thiết kế thay thế**, không phải các class trùng tên cần biên dịch cùng lúc. Trong phiên bản sau, có thể tạo một `DeliveryFeePolicy` và truyền vào cả hai thành phần ở nơi khởi tạo ứng dụng.
+Before and after illustrate **two alternative design versions**, not identically named classes to compile together. In the improved version, instantiate one `DeliveryFeePolicy` and inject it into both components at application wiring.
 
-**Điểm cải thiện được thấy ngay:** quy tắc ngưỡng và mức phí có một nơi chịu trách nhiệm. Nhưng sự tập trung này cũng tạo **điểm ảnh hưởng chung**: nếu sửa sai `DeliveryFeePolicy`, cả checkout và hóa đơn cùng sai. Vì vậy giảm số bản sao phải đi kèm **hợp đồng và bộ kiểm thử mạnh tại ranh giới chính sách**, không chỉ giảm dòng mã.
+**Immediate observable gain:** threshold and fee rules have one owner. Yet centralization creates a **shared blast radius**: a bug introduced in `DeliveryFeePolicy` breaks both checkout and invoicing together. Thus, deduplication must pair with **strong contracts and boundary tests**, not just fewer lines.
 
-## 5. Bước đầu tiên của kiểm chứng: giữ đúng hành vi
+## 5. First Verification Step: Preserving Correct Behavior
 
-Refactor khác với thay đổi chính sách. Với ví dụ trên, mục tiêu là **giữ nguyên kết quả được xác nhận** cho những đầu vào hợp lệ, và giữ cách xử lý đầu vào sai nếu đó là hợp đồng đã được công bố.
+Refactoring differs from changing policy. Here, the goal is **preserving confirmed outputs** on valid inputs and keeping invalid-input handling where published as part of the contract.
 
-Trước khi xóa hai nhánh cũ, nhóm nên có **bảng quyết định dựa trên yêu cầu**, không chỉ sao chép biểu thức từ implementation cũ:
+Before deleting the two old branches, build a **requirement-driven decision table**, not merely copying expressions from the legacy code:
 
-| Tổng tiền (VND) | Loại giao | Kỳ vọng phí (VND) | Vì sao cần test? |
+| Subtotal (VND) | Delivery Type | Expected Fee (VND) | Why Test It? |
 | ---: | --- | ---: | --- |
-| 0 | STANDARD | 20.000 | Biên thấp hợp lệ |
-| 499.999 | STANDARD | 20.000 | Ngay dưới ngưỡng |
-| **500.000** | **STANDARD** | **0** | **Đúng ngưỡng, dễ nhầm `>=` với `>`** |
-| 500.001 | STANDARD | 0 | Ngay trên ngưỡng |
-| 500.000 | EXPRESS | 30.000 | EXPRESS không dùng ưu đãi |
-| -1 | STANDARD | Lỗi | Không cho giá trị âm |
+| 0 | STANDARD | 20,000 | Valid lower boundary |
+| 499,999 | STANDARD | 20,000 | Just below threshold |
+| **500,000** | **STANDARD** | **0** | **Exact threshold, easy to confuse `>=` with `>`** |
+| 500,001 | STANDARD | 0 | Just above threshold |
+| 500,000 | EXPRESS | 30,000 | EXPRESS gets no free threshold |
+| -1 | STANDARD | Error | Negative values disallowed |
 
-### Kiểm thử quy tắc bằng JUnit 5
+### Testing the Rule with JUnit 5
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -298,7 +298,7 @@ class DeliveryFeePolicyTest {
 }
 ~~~
 
-### Kiểm thử hai đường gọi dùng cùng chính sách
+### Testing Both Callers Use the Same Policy
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -328,244 +328,244 @@ class DeliveryFeeIntegrationOfComponentsTest {
 }
 ~~~
 
-Test thứ hai **không chỉ kiểm tra hai kết quả bằng nhau**. Nếu cả hai cùng trả kết quả sai, phép so sánh `checkoutFee == invoiceFee` vẫn xanh. Vì vậy test dùng **giá trị kỳ vọng độc lập từ chính sách**, sau đó xác minh cả hai thành phần cùng tuân thủ.
+The second test **does not merely check whether two results equal each other**. If both returned the same wrong answer, `checkoutFee == invoiceFee` would still pass. Hence it checks **independent expected values from the policy**, verifying both components comply.
 
-### Có thể dùng differential testing không?
+### Can Differential Testing Be Used?
 
-Trong quá trình chuyển đổi, có thể chạy cùng tập đầu vào qua **phiên bản cũ và mới** để tìm sai khác ngoài ý muốn (*differential testing*). Cách này giúp phát hiện lỗi refactor khi hành vi cũ đã được xác nhận đúng trong phạm vi đó.
+During migration, you can run identical inputs through **old and new versions** to spot unintended deviations (*differential testing*). This catches refactoring bugs whenever legacy behavior was confirmed right within that scope.
 
-Nhưng nếu phiên bản cũ vốn có lỗi nghiệp vụ, kết quả giống nhau **không chứng minh** hai bên đều đúng. Hãy kết hợp so sánh cũ–mới với **bộ đặc tả độc lập** và quyết định rõ những sai khác nào là sửa lỗi có chủ đích. Với mã điều khiển tác dụng phụ như thanh toán, không chạy hai triển khai cùng tạo giao dịch thật chỉ để so sánh; cần môi trường thử an toàn và chiến lược quan sát thích hợp.
+If the old version had business bugs, however, matching results **do not prove** both are right. Pair old–new comparisons with an **independent specification suite** and label which differences are intentional bug fixes. For side-effecting paths like payments, never fire both implementations concurrently on live transactions just to compare; use safe test sandboxes and proper observability.
 
-## 6. Sau khi test xanh, chi phí thay đổi đã giảm chưa?
+## 6. Once Tests Pass, Has Change Cost Actually Dropped?
 
-Ngay sau refactor, nhóm có thể kiểm chứng những điều **cấu trúc** sau:
+Right after refactoring, the team can verify these **structural** facts:
 
-- Một chính sách về ngưỡng và mức phí chỉ có một điểm cài đặt.
-- Hai đường gọi phụ thuộc vào cùng hợp đồng `DeliveryFeePolicy`.
-- Khi đổi ngưỡng trong mô phỏng review, không phải cập nhật hai biểu thức phí độc lập.
-- Test có thể kiểm tra riêng chính sách mà không dựng môi trường checkout và hóa đơn đầy đủ.
+- One threshold/fee policy has a single implementation site.
+- Both call paths depend on the same `DeliveryFeePolicy` contract.
+- Simulating a threshold change in review no longer edits two separate fee expressions.
+- Tests verify the policy directly without booting full checkout and invoicing environments.
 
-Đây là **bằng chứng sớm** rằng chi phí sửa đổi *có khả năng* giảm. Để biết chi phí **thực tế**, cần quan sát những lần thay đổi tương tự sau đó.
+This is **early evidence** that change cost *is likely* to drop. To know **actual** cost, observe subsequent similar changes.
 
-### Chọn chỉ số phản ánh đúng công việc
+### Pick Metrics Reflecting Real Work
 
-| Chỉ số | Cách thu thập | Rủi ro diễn giải |
+| Metric | How to Collect | Interpretation Risk |
 | --- | --- | --- |
-| **Số nơi phải đổi quy tắc** | Review diff của những PR thay chính sách | Một nơi sửa ít hơn chưa chắc toàn bộ việc ít công hơn |
-| **Số file/module bị tác động** | Git diff/PR và tài liệu review | Đếm file không phản ánh mức khó của thay đổi |
-| **Thời gian làm thay đổi** | Mốc bắt đầu hợp lý → PR sẵn sàng review/hoàn tất | Phụ thuộc độ lớn yêu cầu, người làm, lịch chờ review |
-| **Thời gian kiểm chứng** | Thời gian chạy test, setup và kiểm tra thủ công | Test chạy nhanh hơn nhưng có thể bỏ sót ca quan trọng |
-| **Số lần review lại** | Chu kỳ review cho thay đổi cùng loại | Review kỹ hơn có thể tăng số vòng nhưng giảm lỗi |
-| **Lỗi hồi quy theo cơ hội thay đổi** | Số thay đổi gây lỗi / số thay đổi cùng loại trong kỳ | Mẫu nhỏ, chất lượng phát hiện, mức tác động khác nhau |
-| **Thời gian xử lý sự cố** | Từ nhận diện tới khôi phục theo quy ước | Phụ thuộc severity, vận hành và hệ thống ngoài |
+| **Places needing rule edits** | Review diffs of policy-change PRs | Fewer rule sites does not guarantee less overall work |
+| **Affected files/modules** | Git diffs/PRs and review notes | File count ignores edit difficulty |
+| **Time to make changes** | Sensible start milestone → PR ready/merged | Varies by requirement size, author, review wait times |
+| **Verification duration** | Test runtime, setup, and manual check time | Faster tests might skip vital scenarios |
+| **Review iterations** | Review cycles for comparable changes | Stricter review can raise rounds while cutting bugs |
+| **Regressions per change opportunity** | Changes causing bugs / similar changes in period | Small samples, varying detection quality, impact scale |
+| **Incident resolution time** | Detection to recovery per agreed convention | Depends on severity, ops, and external systems |
 
-Các chỉ số này cần được định nghĩa **trước khi so sánh**. Chẳng hạn, “thời gian sửa” có tính thời gian đợi người review nghỉ phép không? Nếu tính toàn bộ lead time, thay đổi ở lịch review có thể làm số đo giảm/tăng mà không liên quan tới cấu trúc code.
+Define these metrics **before comparing**. For instance, does "fix time" include waiting while a reviewer is on leave? Counting full lead time means review schedules can skew figures unrelated to code structure.
 
-**Không nên đo năng suất chỉ bằng số dòng code xóa đi.** Xóa 500 dòng nhưng thêm một tầng trừu tượng khó hiểu có thể tăng chi phí sửa; đôi khi thêm một lớp domain rõ nghĩa lại làm việc về sau dễ hơn dù số dòng tăng.
+**Never measure productivity solely by deleted lines.** Deleting 500 lines while adding a cryptic abstraction layer can raise edit cost; adding a clear domain class can make future work easier even as line count grows.
 
-## 7. So sánh trước và sau phải cùng phạm vi
+## 7. Before–After Comparisons Must Share Scope
 
-Giả sử nhóm có dữ liệu minh họa từ các thay đổi **cùng loại** về chính sách phí giao hàng:
+Suppose a team gathers illustrative data from **comparable** shipping-fee policy changes:
 
-| Số liệu minh họa | Trước khi xử lý | Sau khi xử lý |
+| Illustrative Metric | Before Remediation | After Remediation |
 | --- | ---: | ---: |
-| Số vị trí độc lập chứa quy tắc | 2 | 1 |
-| Trung vị thời gian làm một thay đổi chính sách | 6 giờ | 4 giờ |
-| Trung vị số file mã phải sửa | 4 | 2 |
-| Số thay đổi cùng loại được quan sát | 20 | 24 |
-| Thay đổi phát sinh lỗi hồi quy được ghi nhận | 3 | 1 |
+| Independent locations holding the rule | 2 | 1 |
+| Median time to implement a policy change | 6 hours | 4 hours |
+| Median code files modified | 4 | 2 |
+| Observed changes of the same category | 20 | 24 |
+| Changes with logged regression bugs | 3 | 1 |
 
-Từ bảng:
+From the table:
 
-- Số điểm cài đặt quy tắc giảm **2 → 1**: đây là kết quả cấu trúc trực tiếp.
-- Trung vị thời gian thay đổi giảm **6 → 4 giờ** trong hai mẫu đã quan sát.
-- Tỷ lệ thay đổi có lỗi hồi quy được ghi nhận là **3/20 = 15%** trước và **1/24 ≈ 4,2%** sau.
+- Rule implementation points fell **2 → 1**: a direct structural outcome.
+- Median edit time dropped **6 → 4 hours** across the two observed samples.
+- Logged regression rate per change was **3/20 = 15%** before vs. **1/24 ≈ 4.2%** after.
 
-**Đây chỉ là số liệu minh họa về cách đọc báo cáo**, không phải kết quả đo của dự án nào. Sự khác biệt trong mẫu **không đủ chứng minh riêng refactor gây ra mức giảm**. Ngoài ra, 20 và 24 thay đổi là mẫu khá nhỏ để rút ra kết luận chắc chắn về tỷ lệ lỗi tương lai.
+**These are purely illustrative numbers showing how to read reports**, not measurements from any real project. Sample differences **do not prove refactoring alone caused the drop**. Moreover, 20 and 24 changes form a fairly small sample for drawing firm conclusions about future bug rates.
 
-### Các yếu tố gây nhiễu cần kiểm tra
+### Confounders to Check
 
-- **Độ khó của yêu cầu:** sau refactor chỉ có thay đổi đổi hằng số, trước đó gồm bổ sung nhiều loại giao hàng mới?
-- **Nhân sự:** nhóm có thêm người nhiều kinh nghiệm hoặc vừa hoàn thành onboarding?
-- **Quy trình:** CI, test automation hoặc thời gian review có đổi cùng kỳ không?
-- **Mức độ sử dụng:** số đơn hàng, thị trường và các loại đơn có tương đương không?
-- **Cách ghi nhận lỗi:** nhóm có thay đổi định nghĩa hồi quy hoặc hệ thống báo lỗi không?
-- **Phiên bản và cấu hình:** cùng JDK, cùng luồng nghiệp vụ, cùng cách triển khai hay không?
-- **Tác động ngoài vùng sửa:** một quy tắc dùng chung có làm tăng lỗi ở tính năng khác không?
+- **Requirement difficulty:** did post-refactor edits only tweak constants, whereas prior edits added new delivery types?
+- **Staffing:** did the team add senior engineers or finish onboarding?
+- **Process:** did CI, test automation, or review turnarounds shift during the same period?
+- **Usage volume:** were order volume, markets, and order mixes comparable?
+- **Bug logging:** did regression definitions or bug-reporting systems change?
+- **Versions and configs:** same JDK, business flows, and deployment setup?
+- **Side effects outside edited area:** did a shared policy increase bugs in another feature?
 
-Nếu những yếu tố này thay đổi lớn, cần **ghi nhận và điều chỉnh cách diễn giải**. Có thể so sánh các nhóm thay đổi tương tự, phân tầng theo độ khó, xem xu hướng trước cải tiến hoặc dùng một vùng đối chứng phù hợp nếu có. Tuy nhiên, không được thực hiện thí nghiệm nguy hiểm trên người dùng thật chỉ để đo rủi ro đã giảm.
+When these factors shift heavily, **document and qualify interpretations**. Compare similar change cohorts, stratify by difficulty, examine pre-improvement trends, or use a fitting control area if available. Never run risky experiments on real users just to measure risk reduction.
 
-## 8. “Ít sự cố hơn” phải được đọc cùng cơ hội phát sinh sự cố
+## 8. "Fewer Incidents" Must Be Read Alongside Incident Opportunity
 
-Giả sử sau sửa, trong một tháng không có lỗi tính phí nào được báo. Có thể nói:
+Suppose after remediation, zero fee bugs are reported for one month. You may say:
 
-> “Trong phạm vi theo dõi của tháng này, chưa ghi nhận lỗi tính phí.”
+> "Within this month's monitoring scope, no fee calculation bugs were observed."
 
-**Không nên nói:**
+**Never say:**
 
-> “Đã loại bỏ hoàn toàn khả năng tính phí sai.”
+> "We completely eliminated any possibility of miscalculating fees."
 
-Lỗi có thể rất hiếm; số giao dịch có thể ít; một số dữ liệu chưa được đi qua; giám sát có thể chưa phát hiện các sai khác nhỏ. **Số quan sát bằng không không có nghĩa xác suất bằng không.**
+Bugs can be rare; transaction volume might be low; edge data might not have appeared yet; monitoring might miss minor discrepancies. **Zero observed events does not mean zero probability.**
 
-Khi đo rủi ro vận hành, nên ghi:
+When measuring operational risk, record:
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| **Sự kiện cần ngăn** | “Hóa đơn khác phí đã báo ở checkout” hay “mọi lỗi giao hàng”? |
-| **Mẫu số / cơ hội xảy ra** | Số đơn được xử lý, số lần đổi chính sách, số yêu cầu của tính năng? |
-| **Khoảng thời gian** | Quan sát từ ngày nào đến ngày nào và phiên bản nào? |
-| **Cách phát hiện** | Đối soát dữ liệu, cảnh báo, báo cáo của khách hay test hồi quy? |
-| **Mức tác động** | Sai phí bao nhiêu, số khách bị ảnh hưởng, có cần hoàn tiền không? |
-| **Khả năng bỏ sót** | Có dữ liệu không được đối soát hoặc luồng ngoài hệ thống không? |
+| **Event to prevent** | "Invoice disagrees with checkout fee" or "all delivery bugs"? |
+| **Denominator / opportunity** | Orders processed, policy updates, feature requests? |
+| **Time window** | Observed from which date to which date, and which versions? |
+| **Detection method** | Data reconciliation, alerts, customer reports, or regression tests? |
+| **Impact level** | Fee discrepancy size, affected customers, refunds needed? |
+| **Blind spots** | Is any data unreconciled or flowing outside the system? |
 
-Một chỉ số có thể là **số đơn phát hiện lệch phí trên 10.000 đơn có cả dữ liệu checkout và hóa đơn**, thay vì chỉ đếm số ticket. Nhưng chỉ số này có ý nghĩa khi hai nguồn dữ liệu **được đối soát đúng cách**, mẫu số được định nghĩa rõ và độ phủ ghi nhận được biết.
+A useful metric might be **orders showing fee discrepancies per 10,000 orders with both checkout and invoice data**, rather than raw ticket counts. Still, this only means something if both data sources are **properly reconciled**, the denominator is clear, and detection coverage is known.
 
-Ngay cả khi xu hướng lỗi giảm, cần xem liệu **một lỗi đơn lẻ có tác động lớn hơn trước không**. Gộp logic vào một thành phần chung có thể làm nhiều luồng cùng phụ thuộc vào cùng một sai sót.
+Even as bug rates fall, check whether **a single bug now carries a bigger blast radius**. Consolidating logic into one shared component puts multiple flows at the mercy of one shared mistake.
 
-## 9. Kiểm chứng giảm rủi ro bằng chứng cứ theo tầng
+## 9. Verifying Risk Reduction via Layered Evidence
 
-Với một khoản nợ liên quan tới đúng đắn, bảo mật hoặc đồng thời, không nên đợi lỗi production xuất hiện mới đánh giá.
+For debt touching correctness, security, or concurrency, never wait for production outages before evaluating.
 
-| Tầng bằng chứng | Điều có thể kiểm chứng sớm | Giới hạn |
+| Evidence Layer | What Can Be Verified Early | Limitations |
 | --- | --- | --- |
-| **Code/design review** | Một nơi sở hữu quy tắc; phụ thuộc, tiền điều kiện và tác dụng phụ rõ | Review không tự chứng minh mọi đường chạy |
-| **Unit test** | Kết quả đúng ở giá trị biên và tổ hợp chính | Chưa kiểm tra database, API hoặc cấu hình thật |
-| **Mutation/property testing** | Test nhạy với một số biến thể logic, bất biến được giữ trên tập đầu vào sinh | Chỉ trong phạm vi mutant/generator và oracle đã chọn |
-| **Integration/contract test** | Hai thành phần thật trao đổi kết quả và dữ liệu theo hợp đồng | Môi trường test có thể khác production |
-| **Staging/canary có kiểm soát** | Hành vi qua luồng gần thực tế, hiệu năng và tín hiệu lỗi khi triển khai | Không đại diện mọi tải/trạng thái |
-| **Quan sát production** | Lỗi lệch phí, khiếu nại và sự cố sau phát hành | Có độ trễ, yếu tố gây nhiễu và vấn đề phát hiện |
+| **Code/design review** | Single rule owner; clear dependencies, preconditions, side effects | Review does not prove all runtime paths |
+| **Unit tests** | Correct outputs on boundaries and key combinations | Does not test live DB, APIs, or real config |
+| **Mutation/property testing** | Tests catch specific logic mutations; invariants hold across generated inputs | Limited to chosen mutants/generators and oracles |
+| **Integration/contract tests** | Real components exchange results and data per contract | Test environment can differ from production |
+| **Controlled staging/canary** | Near-real flow behavior, latency, and error signals on deploy | Does not represent all loads/states |
+| **Production observation** | Fee mismatches, complaints, post-release incidents | Reporting lag, confounders, detection blind spots |
 
-### Những kiểm chứng quan trọng trong ví dụ phí giao hàng
+### Key Verifications in the Shipping Fee Example
 
-1. **Tính đúng đắn:** phí tại 499.999, 500.000, 500.001 VND và loại EXPRESS có khớp quy tắc không?
-2. **Tính nhất quán:** checkout và hóa đơn lấy kết quả từ cùng chính sách, hay còn một đường khác tự tính riêng?
-3. **Tương thích:** những hóa đơn đã phát hành có bị tính lại sai khi chính sách thay đổi theo thời gian không?
-4. **Hiệu năng:** lớp chính sách chung có thêm I/O hoặc làm tăng độ trễ trên đường quan trọng không?
-5. **Tính sẵn sàng:** một thay đổi chính sách sai có làm tất cả kênh cùng ảnh hưởng không? Có test, giám sát và phương án rollback không?
-6. **Dữ liệu đầu vào:** `subtotalVnd` ở checkout và hóa đơn có cùng định nghĩa về thuế, giảm giá, làm tròn và thời điểm áp dụng không?
+1. **Correctness:** do fees at 499,999, 500,000, 500,001 VND and EXPRESS match the rules?
+2. **Consistency:** do checkout and invoicing pull from the same policy, or does another path still calculate separately?
+3. **Compatibility:** do issued invoices avoid wrongly recalculating when policy changes over time?
+4. **Performance:** did the shared policy introduce I/O or raise critical-path latency?
+5. **Availability:** can one bad policy update break every channel together? Are tests, alerts, and rollback ready?
+6. **Input data:** does `subtotalVnd` in checkout and invoicing share exact definitions for tax, discounts, rounding, and timing?
 
-Điểm thứ sáu đặc biệt quan trọng: **cùng gọi một hàm không đủ bảo đảm cùng kết quả nếu hai nơi truyền vào các giá trị mang ngữ nghĩa khác nhau**. Cần xác nhận hợp đồng dữ liệu chứ không chỉ hợp nhất mã.
+Point six is vital: **calling the same function does not guarantee matching results if two callers pass values with different semantics**. Verify data contracts, not just code consolidation.
 
-## 10. Đừng biến mục tiêu giảm rủi ro thành việc chạy theo điểm số
+## 10. Do Not Turn Risk Reduction into Score Chasing
 
-Một số trường hợp dễ dẫn tới kết luận sai:
+Common traps leading to false conclusions:
 
-| Sau khi sửa, chỉ số... | Điều có thể đã tốt lên | Điều vẫn cần kiểm chứng |
+| After Fixing, Metric... | What May Have Improved | What Still Needs Verification |
 | --- | --- | --- |
-| Duplication giảm | Bớt bản sao logic, giảm điểm phải sửa | Hai trường hợp có thật sự cùng quy tắc? |
-| Complexity giảm | Ít nhánh trong một phương thức | Tổng luồng có dễ hiểu hơn hay logic bị dàn trải? |
-| Coverage tăng | Nhiều dòng/nhánh được chạy trong test | Assertion có đúng kỳ vọng nghiệp vụ không? |
-| Cảnh báo phân tích tĩnh giảm | Một số vấn đề đã được xử lý | Có tắt rule hoặc exclude tệp không? |
-| Thời gian CI giảm | Feedback có thể nhanh hơn | Test quan trọng có bị bỏ đi hoặc giảm mức kiểm chứng không? |
-| Số ticket lỗi giảm | Ít lỗi được ghi nhận hơn | Mẫu số, tải sử dụng, cơ chế phát hiện có đổi không? |
-| Thời gian review giảm | PR có thể dễ hiểu hơn | Review có còn kiểm tra đúng rủi ro không? |
+| Duplication drops | Fewer logic copies, fewer edit points | Do both cases truly share the same rule? |
+| Complexity drops | Fewer branches inside one method | Is overall flow clearer, or just fragmented? |
+| Coverage rises | More lines/branches executed by tests | Do assertions verify real business expectations? |
+| Static warnings drop | Some issues were resolved | Were rules silenced or files excluded? |
+| CI duration drops | Faster feedback loop | Were critical tests deleted or weakened? |
+| Bug tickets drop | Fewer bugs logged | Did denominator, traffic, or reporting change? |
+| Review time drops | PRs may be easier to read | Are reviews still checking real risks? |
 
-Vì vậy, trước khi công bố “đã giảm nợ”, cần kết hợp **chỉ số + lời giải thích cơ chế + kiểm chứng hành vi**. Một chỉ số bị tối ưu vì nó có thể đánh mất giá trị như tín hiệu chất lượng.
+Before announcing "debt reduced," combine **metrics + causal mechanism explanation + behavioral verification**. Any metric turned into a target loses value as a quality signal.
 
-## 11. Chi phí trả nợ và lợi ích không đến cùng lúc
+## 11. Paydown Cost and Benefit Do Not Arrive Simultaneously
 
-Xử lý nợ kỹ thuật cũng có chi phí:
+Fixing technical debt carries costs too:
 
-- Thời gian phân tích, thiết kế và viết test đặc tả.
-- Thời gian thực hiện refactor và review.
-- Chi phí triển khai, chuyển dữ liệu hoặc hỗ trợ tương thích.
-- Rủi ro hồi quy do thay đổi cấu trúc.
-- Chi phí bảo trì abstraction mới hoặc vận hành hệ thống sau sửa.
+- Analysis, design, and writing characterization/spec tests.
+- Refactoring and code review effort.
+- Deployment, data migration, or compatibility support.
+- Regression risk from structural changes.
+- Ongoing maintenance of new abstractions or post-fix operations.
 
-Vì vậy, **lợi ích thuần** nên được đánh giá theo giai đoạn, không chỉ theo những giờ tiết kiệm ở một PR.
+Therefore, evaluate **net benefit** over a period, not just hours saved on a single PR.
 
-Ví dụ **giả định**: nhóm bỏ ra 16 giờ để hợp nhất chính sách và viết test. Nếu sau đó mỗi thay đổi chính sách tương đương bớt trung bình 2 giờ, thì sau **8 thay đổi cùng loại**, phần giờ tiết kiệm quan sát được có thể **bù 16 giờ xử lý ban đầu**, *nếu* cách đo và phạm vi công việc so sánh được.
+**Hypothetical** example: a team spends 16 hours consolidating policy and adding tests. If each subsequent similar policy edit saves ~2 hours on average, then after **8 comparable changes**, observed saved hours may **offset the initial 16 hours**, *provided* measurement and task scope remain comparable.
 
-Đây chỉ là **mô hình hòa vốn giản lược**; chưa tính chi phí vận hành, chi phí kiểm thử mới, hiệu quả của những công việc khác, mức độ chắc chắn của lợi ích hoặc giá trị tránh được sự cố. Với một rủi ro có tác động rất cao, lợi ích chính có thể là **giảm xác suất thiệt hại**, không phải tiết kiệm ngay vài giờ làm việc.
+This is only a **simplified break-even model**; it omits ops cost, new test maintenance, opportunity costs of other work, benefit certainty, and avoided-incident value. For high-impact risks, the primary gain may be **cutting probability of major loss**, not immediately saving a few work hours.
 
-Không nên giả vờ tính được giá trị tiền tệ chính xác của mọi rủi ro nếu không có dữ liệu về xác suất và mức tác động. Có thể trình bày **khoảng ước lượng**, giả định và những yếu tố chưa biết, thay vì một điểm ROI giả chính xác.
+Never pretend to compute exact dollar values for every risk without probability and impact data. Present **estimate ranges**, assumptions, and unknowns instead of a pseudo-precise ROI figure.
 
-## 12. Khi nào kết luận “đã giảm”, “có dấu hiệu” hay “chưa rõ”?
+## 12. When to Conclude "Reduced," "Early Signs," or "Unclear"?
 
-Một báo cáo trung thực cần phân biệt **mức độ bằng chứng**:
+Honest reporting separates **levels of evidence**:
 
-| Trạng thái đánh giá | Khi nào phù hợp | Ví dụ cách viết |
+| Assessment Status | When Appropriate | Example Wording |
 | --- | --- | --- |
-| **Đã xác nhận cải tiến cấu trúc** | Có diff/review chứng minh trách nhiệm hoặc phụ thuộc được thay đổi | “Hai nơi tính phí độc lập đã được hợp nhất thành một chính sách.” |
-| **Đã xác nhận hành vi trong phạm vi test** | Test và review phù hợp đã đạt | “Các ca biên STANDARD/EXPRESS đạt ở mức unit và các caller đã kiểm tra.” |
-| **Có chỉ báo sớm giảm chi phí/rủi ro** | Số nơi phải sửa hoặc khả năng kiểm thử cải thiện, chưa có đủ dữ liệu dài hạn | “Thay đổi chính sách nay cần sửa một nơi; sẽ theo dõi PR cùng loại.” |
-| **Đã quan sát chi phí/rủi ro giảm trong mẫu đo** | Có dữ liệu trước–sau cùng định nghĩa, số mẫu và điều kiện công bố | “Trung vị thời gian sửa giảm trong các PR cùng loại thuộc kỳ quan sát.” |
-| **Chưa đủ bằng chứng** | Ít lần thay đổi, thiếu baseline, môi trường không so sánh được | “Chưa thể kết luận ảnh hưởng tới tỷ lệ hồi quy.” |
-| **Không đạt hoặc phát sinh nợ mới** | Sau sửa có hồi quy, cấu trúc chung cản thay đổi hoặc chi phí tăng | “Bộ policy chung làm tăng phạm vi ảnh hưởng; cần điều chỉnh ranh giới.” |
+| **Confirmed structural improvement** | Diffs/reviews prove responsibilities or dependencies changed | "Two independent fee calculators were consolidated into one policy." |
+| **Confirmed behavior within test scope** | Fitting tests and reviews passed | "STANDARD/EXPRESS boundary cases pass at unit level and across checked callers." |
+| **Early indicators of lower cost/risk** | Edit sites or testability improved, lacking long-term data yet | "Policy edits now touch one place; monitoring upcoming similar PRs." |
+| **Observed cost/risk drop in sample** | Before–after data using matching definitions, sample size, and declared conditions | "Median edit time dropped across comparable PRs during the observation window." |
+| **Insufficient evidence** | Too few changes, missing baseline, non-comparable environments | "Cannot yet conclude effect on regression rate." |
+| **Failed or new debt created** | Regressions appeared, shared structure slows edits, or cost rose | "Shared policy widened blast radius; boundary needs adjustment." |
 
-**Không nên dùng một trạng thái “DONE” duy nhất cho cả tiến độ thực hiện và lợi ích đã kiểm chứng.** Một ticket có thể hoàn thành về mặt kỹ thuật trong khi phần theo dõi tác động vẫn đang mở với mốc và người phụ trách cụ thể.
+**Never use a single "DONE" state for both execution progress and verified impact.** A ticket can be technically complete while impact monitoring remains open with a specific milestone and owner.
 
-## 13. Quy trình kiểm chứng sau khi xử lý nợ kỹ thuật
+## 13. Post-Remediation Verification Process
 
-Một quy trình có thể áp dụng cho nhiều khoản nợ:
+A repeatable workflow for many debt items:
 
-1. **Lập hồ sơ trước khi sửa.** Mô tả cơ chế gây nợ, những thay đổi/sự cố làm bằng chứng, phạm vi mã và tác động nghiệp vụ. Tránh chỉ viết “code rất xấu”.
-2. **Chọn baseline và tiêu chí thành công.** Định nghĩa cùng cách đo, kỳ quan sát, mẫu số và giới hạn. Tách tiêu chí cấu trúc, hành vi và kết quả thực tế.
-3. **Bảo vệ hành vi trước refactor.** Viết test đặc tả và kiểm thử hồi quy cho những đường quan trọng. Xác nhận đúng yêu cầu thay vì mặc định mã cũ là chuẩn.
-4. **Sửa theo phạm vi có thể kiểm soát.** Refactor từng bước, giữ ranh giới API và tác dụng phụ; tách thay đổi chính sách có chủ đích khỏi thay đổi cấu trúc.
-5. **Kiểm chứng ngay sau sửa.** Unit/integration tests, review cấu trúc, so sánh hành vi và test biên; ghi rõ phần chưa kiểm tra.
-6. **Theo dõi thay đổi và sự cố sau đó.** Đo số lần sửa, thời gian, khả năng tái hiện lỗi, sự cố theo cơ hội xảy ra và hiệu năng theo những điều kiện đã định.
-7. **Đánh giá yếu tố gây nhiễu.** Thay đổi nhân sự, tải, quy trình, công cụ, độ khó yêu cầu và cách báo lỗi có ảnh hưởng kết quả không?
-8. **Kết luận theo mức bằng chứng.** Có thể xác nhận cấu trúc tốt hơn nhưng chưa kết luận chi phí dài hạn đã giảm. Nếu hiệu quả không đạt, điều chỉnh cách tổ chức hoặc giả thuyết.
-9. **Lưu rủi ro còn lại và bài học.** Bổ sung vào ADR, ticket nợ, tài liệu thiết kế hoặc báo cáo đo, tùy cách dự án quản lý.
+1. **Document before fixing.** Describe the debt mechanism, evidencing changes/incidents, code scope, and business impact. Avoid merely writing "ugly code."
+2. **Pick baseline and success criteria.** Define matching metrics, observation windows, denominators, and limits. Separate structural, behavioral, and real-world outcome criteria.
+3. **Protect behavior before refactoring.** Write spec and regression tests for critical paths. Verify real requirements instead of assuming old code is the oracle.
+4. **Fix in controllable scope.** Refactor step by step, keeping API boundaries and side effects; separate intentional policy edits from structural edits.
+5. **Verify right after fixing.** Unit/integration tests, structural review, behavioral checks, and boundary tests; document what remains untested.
+6. **Monitor subsequent changes and incidents.** Track edit counts, duration, bug reproducibility, incidents per opportunity, and performance under set conditions.
+7. **Evaluate confounders.** Did staffing, load, processes, tools, requirement difficulty, or bug-reporting practices influence outcomes?
+8. **Conclude by evidence level.** You may confirm cleaner structure without claiming long-term costs dropped yet. If gains miss, adjust the design or hypothesis.
+9. **Record residual risk and lessons.** Update ADRs, debt tickets, design docs, or measurement reports per project conventions.
 
-Khi code review, câu hỏi hữu ích là: **“Chúng ta đã loại bỏ cơ chế nào khiến thay đổi trở nên đắt đỏ hoặc dễ lỗi, và bằng chứng nào cho thấy điều đó không chỉ đúng trên sơ đồ?”**
+In code review, a useful question is: **"Which mechanism making changes costly or error-prone did we eliminate, and what evidence shows that holds beyond a diagram?"**
 
-## 14. Mẫu báo cáo kết quả có thể hành động
+## 14. Actionable Result Report Template
 
-Một bản tổng kết ngắn có thể ghi:
+A concise summary can record:
 
-| Mục | Nội dung minh họa |
+| Item | Illustrative Content |
 | --- | --- |
-| **Khoản nợ** | Hai nhánh tính phí giao hàng độc lập ở checkout và hóa đơn |
-| **Vấn đề đã gặp** | Sửa chính sách phải động vào nhiều nơi; có nguy cơ kết quả lệch |
-| **Giả thuyết** | Gom quy tắc sẽ giảm điểm phải sửa và rủi ro bỏ sót một luồng |
-| **Thay đổi đã làm** | Tạo `DeliveryFeePolicy` và đưa hai caller dùng lại |
-| **Bằng chứng cấu trúc** | Hai điểm cài đặt → một điểm; không còn hai hằng ngưỡng độc lập |
-| **Bằng chứng hành vi** | Test tại 499.999/500.000/500.001 VND và EXPRESS; test cả hai caller |
-| **Dữ liệu sau thay đổi** | Theo dõi thời gian, số file sửa và lỗi hồi quy ở các PR cùng loại |
-| **Giới hạn** | Chưa có đủ thay đổi tương đương để kết luận tỷ lệ lỗi dài hạn |
-| **Rủi ro còn lại** | Cùng một bug policy ảnh hưởng cả hai luồng; khác biệt nguồn subtotal |
-| **Hành động tiếp theo** | Thêm integration test end-to-end và xem lại kết quả sau kỳ quan sát |
+| **Debt item** | Two independent shipping fee branches in checkout and invoicing |
+| **Encountered issue** | Policy updates touched multiple places; risk of mismatched results |
+| **Hypothesis** | Consolidating rules cuts edit sites and risk of missing a flow |
+| **Changes made** | Created `DeliveryFeePolicy` and wired both callers to reuse it |
+| **Structural evidence** | Two implementation sites → one site; eliminated two separate threshold constants |
+| **Behavioral evidence** | Tested 499,999/500,000/500,001 VND and EXPRESS; tested both callers |
+| **Post-change data** | Tracking time, edited files, and regressions on comparable PRs |
+| **Limitations** | Insufficient comparable changes yet to conclude long-term defect rate |
+| **Residual risks** | One policy bug affects both flows; potential subtotal definition differences |
+| **Next actions** | Add end-to-end integration test and review results after observation period |
 
-Không cần biến mỗi khoản nợ nhỏ thành một báo cáo lớn. Nhưng với khoản nợ ảnh hưởng **thanh toán, quyền truy cập, dữ liệu nhạy cảm hoặc khả dụng**, việc giữ bằng chứng, giả định và quyết định xử lý sẽ đặc biệt quan trọng.
+No need to turn every minor debt fix into a huge report. Yet for debt affecting **payments, access control, sensitive data, or availability**, preserving evidence, assumptions, and decisions is vital.
 
-## 15. Bài tập tình huống
+## 15. Case Exercise
 
-Một nhóm vừa thay thế ba đoạn xử lý timeout trùng nhau bằng `RetryPolicy` dùng chung. Họ đưa ra báo cáo:
+A team just replaced three duplicated timeout handlers with a shared `RetryPolicy`. They report:
 
 ~~~text
-Trước: 3 nơi có logic retry, 420 dòng, 12 bài kiểm thử.
-Sau: 1 nơi có logic retry, 300 dòng, 20 bài kiểm thử.
-Kết luận: Nợ kỹ thuật đã giảm 50%, hệ thống an toàn hơn.
+Before: 3 retry logic locations, 420 lines, 12 tests.
+After: 1 retry logic location, 300 lines, 20 tests.
+Conclusion: Technical debt reduced by 50%, system is safer.
 ~~~
 
-Giả sử hệ thống gửi yêu cầu tạo giao dịch sang một đối tác. Có trường hợp **đối tác đã xử lý thành công nhưng phản hồi tới ứng dụng bị mất**.
+Suppose the system sends transaction-creation requests to a partner. Cases occur where **the partner succeeded in processing, yet the response back to our app was lost**.
 
-**Câu hỏi A.** Báo cáo trên đã chứng minh được những điều gì? Điều gì chưa được chứng minh?
+**Question A.** What did the report actually prove? What remains unproven?
 
-**Câu hỏi B.** Nêu một rủi ro quan trọng nếu gộp retry nhưng chưa xử lý idempotency.
+**Question B.** Name one major risk of consolidating retries without handling idempotency.
 
-**Câu hỏi C.** Hãy đề xuất những kiểm thử và bằng chứng vận hành phù hợp trước khi khẳng định rủi ro đã giảm.
+**Question C.** Propose appropriate tests and operational evidence before claiming risk dropped.
 
-**Câu hỏi D.** Sau một tháng không có sự cố được báo cáo, có thể khẳng định rủi ro trùng giao dịch bằng 0 không? Cần thêm dữ liệu nào?
+**Question D.** After one month with zero reported incidents, can you claim duplicate-transaction risk is 0? What extra data is needed?
 
-**Câu hỏi E.** Hãy viết lại kết luận theo cách phân biệt kết quả cấu trúc, hành vi đã kiểm chứng và hiệu quả dài hạn còn phải theo dõi.
+**Question E.** Rewrite the conclusion separating structural outcomes, verified behaviors, and long-term impact needing continued monitoring.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**A.** Báo cáo cho thấy **số vị trí chứa logic retry** và **số dòng mã** giảm, số bài test tăng. Nó **chưa đo** thời gian sửa đổi, độ phủ những đường lỗi quan trọng, số giao dịch trùng, tỷ lệ sự cố hoặc chi phí vận hành. Số test tăng không chứng minh test đã kiểm tra đúng rủi ro; không có cơ sở nói “nợ giảm 50%” chỉ từ số dòng.
+**A.** The report shows **retry logic locations** and **line counts** fell while test count rose. It **did not measure** edit duration, coverage of critical failure paths, duplicate transaction counts, incident rates, or operational costs. More tests do not prove tests check the right risks; there is no basis for claiming "debt dropped 50%" from line counts.
 
-**B.** Khi đối tác đã hoàn tất giao dịch nhưng client nhận timeout, retry có thể tạo **giao dịch lần thứ hai** nếu không có khóa nhận diện yêu cầu lặp lại hoặc cơ chế đối soát. Việc gom logic có thể khiến cùng một lỗi được áp dụng cho nhiều luồng hơn.
+**B.** When the partner completed the transaction yet the client timed out, retrying can create a **second transaction** without an idempotency key or reconciliation check. Centralizing retry logic can even spread that same bug across more flows.
 
-**C.** Cần review hợp đồng retry và idempotency; test đường thành công bình thường; test timeout trước khi đối tác xử lý; **test timeout sau khi đối tác đã xử lý**; test nhận lại cùng request ID; test giới hạn số lần retry, backoff và lỗi không được phép retry. Ở ranh giới tích hợp, cần xác minh không phát sinh hai giao dịch cho cùng yêu cầu logic, và quan sát số giao dịch lặp, timeout, retry thực tế theo mẫu số phù hợp.
+**C.** Review retry and idempotency contracts; test normal success paths; test timeouts before partner processing; **test timeouts after partner processing**; test re-submitting the same request ID; test max retry caps, backoff, and non-retryable errors. At integration boundaries, verify two transactions are never created for one logical request, and track real duplicate transactions, timeouts, and retries against an appropriate denominator.
 
-**D.** Không. Có thể chưa có đủ giao dịch, chưa gặp đúng kiểu timeout hoặc không có cơ chế phát hiện giao dịch trùng. Cần số lượng request, số lần timeout/retry, dữ liệu đối soát, độ phủ giám sát, khoảng thời gian và môi trường triển khai. Ngay cả số ghi nhận bằng không vẫn có độ bất định.
+**D.** No. Traffic might be insufficient, that specific timeout case might not have hit, or duplicate detection might be missing. You need request counts, timeout/retry counts, reconciliation records, monitoring coverage, time window, and deployment environment. Even zero logged cases carry uncertainty.
 
-**E.** Có thể báo cáo: “Đã hợp nhất logic retry từ ba vị trí còn một và bổ sung tám test. Các tình huống đã kiểm chứng được liệt kê theo phạm vi; hiện chưa đủ dữ liệu khẳng định nguy cơ giao dịch trùng hoặc chi phí thay đổi dài hạn đã giảm. Nhóm sẽ bổ sung test timeout sau thành công, đối soát giao dịch và theo dõi thay đổi cùng loại trong kỳ tiếp theo.” Đó là kết luận có cơ sở hơn một tỷ lệ “giảm nợ” không được định nghĩa.
+**E.** A grounded report reads: "Consolidated retry logic from three places into one and added eight tests. Verified scenarios are listed by scope; currently there is insufficient data to confirm duplicate-transaction risk or long-term change costs dropped. The team will add post-success timeout tests, transaction reconciliation, and monitor similar changes next cycle." That beats an undefined "debt reduction" percentage.
 
-## Ghi nhớ
+## Takeaway
 
-**Xử lý nợ kỹ thuật là một khoản đầu tư nhằm giảm chi phí hoặc rủi ro của công việc về sau.** PR được merge, mã ít dòng hơn, complexity hay duplication giảm chỉ là **bằng chứng về thay đổi cấu trúc**. Để chứng minh lợi ích, cần kiểm tra **hành vi còn đúng**, xác nhận **cơ chế gây nợ đã bị loại bỏ**, rồi quan sát **chi phí và rủi ro ở những thay đổi hoặc hoạt động thực tế**.
+**Addressing technical debt is an investment aimed at cutting future work cost or risk.** Merged PRs, fewer lines, or lower complexity/duplication are only **evidence of structural change**. To prove benefit, verify **behavior stays right**, confirm **the debt-causing mechanism was removed**, then observe **cost and risk across real edits or operations**.
 
-Hãy đặt giả thuyết và baseline trước khi sửa, đo cùng định nghĩa, nêu mẫu số và yếu tố gây nhiễu, dùng kiểm thử/review phù hợp, đồng thời báo cáo rõ **điều đã xác nhận, điều mới là chỉ báo và điều chưa đủ bằng chứng**. Mục tiêu không phải làm bảng đo đẹp hơn, mà là khiến mã nguồn **đáng tin cậy hơn, dễ hiểu hơn và có thể thay đổi với ít chi phí và rủi ro hơn**.
+State hypotheses and baselines beforehand, measure under consistent definitions, declare denominators and confounders, use proper tests and reviews, and report clearly **what is confirmed, what is only an early indicator, and what lacks sufficient evidence**. The goal is not prettier dashboards, but making source code **more reliable, understandable, and changeable with lower cost and risk**.

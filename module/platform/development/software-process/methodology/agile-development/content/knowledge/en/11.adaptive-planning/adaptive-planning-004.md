@@ -1,512 +1,512 @@
-# Giới hạn thời gian bằng timebox và lựa chọn nhịp phản hồi
+# Limiting Time with Timeboxes and Choosing Feedback Cadences
 
-Một nhóm phát triển nền tảng học trực tuyến đang tranh luận về tính năng “Học tiếp”. Người phụ trách sản phẩm muốn thử ngay với học viên, nhóm kỹ thuật cần kiểm tra cách đồng bộ tiến độ, còn các bên liên quan đề nghị “cứ nghiên cứu cho chắc rồi mới làm”. Nếu không giới hạn, hoạt động nghiên cứu có thể kéo dài mà chưa tạo bằng chứng cho quyết định. Nhưng nếu áp hạn chót cứng cho toàn bộ tính năng rồi bỏ qua kiểm thử để kịp ngày, nhóm lại tăng rủi ro mất dữ liệu.
+A team building an online learning platform is debating the "Continue learning" feature. The product lead wants to test with learners right away, engineering needs to check how to sync progress, and stakeholders suggest "just research until it's certain, then build." Without limits, research can drag on without generating evidence for a decision. Yet imposing a hard deadline on the whole feature and skipping testing to hit the date raises the risk of losing user data.
 
-**Timebox** giúp giới hạn thời gian dành cho một hoạt động, buộc nhóm tập trung vào mục tiêu và cách sử dụng thời gian. **Nhịp phản hồi (feedback cadence)** xác định khi nào và bằng cách nào nhóm chủ động kiểm tra thông tin mới để điều chỉnh quyết định. Hai khái niệm liên quan nhưng không đồng nhất: có thể kết thúc một timebox mà chưa nhận được phản hồi có giá trị; cũng có thể nhận phản hồi liên tục mà không tổ chức công việc theo Sprint.
+A **timebox** limits the time spent on an activity, forcing the team to focus on its goal and how time is used. A **feedback cadence** defines when and how the team proactively inspects new information to adjust decisions. The two concepts are related but distinct: a timebox can end without receiving valuable feedback, and feedback can arrive continuously without organizing work into Sprints.
 
-Bài thuộc chương **Kế hoạch thích ứng** của module **AGILE_DEVELOPMENT**. Mục tiêu là biết lựa chọn nhịp phối hợp phù hợp để **giao sản phẩm tăng dần, kiểm tra user story và backlog, nhận phản hồi sớm, phối hợp Scrum/Kanban/XP và cải tiến dòng công việc**. Kế hoạch có ích khi giúp nhóm ra quyết định tốt hơn trước bất định, thay vì biến ngày tháng thành mục đích.
+This lesson belongs to the **Adaptive Planning** chapter of the **AGILE_DEVELOPMENT** module. The goal is to select coordination rhythms suitable for **delivering products incrementally, inspecting user stories and backlogs, receiving early feedback, combining Scrum/Kanban/XP, and improving workflow**. Planning is useful when it helps the team make better decisions under uncertainty, rather than turning dates into the goal itself.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **timebox, deadline, cadence, cycle time, lead time** và các loại phản hồi.
-2. Thiết kế một timebox có mục tiêu, phạm vi lựa chọn, sản phẩm đầu ra, tiêu chí dừng và quyết định tiếp theo.
-3. Hiểu các timebox trong Scrum và tránh xem mọi buổi họp định kỳ là một sự kiện Scrum bắt buộc.
-4. Thiết kế nhịp phản hồi cho nhóm vận hành theo **Scrum, Kanban hoặc cách kết hợp phù hợp**, phân biệt phản hồi kỹ thuật với phản hồi giá trị sản phẩm.
-5. Chọn tần suất kiểm tra theo độ bất định, hậu quả nếu sai, thời gian tạo bằng chứng, khả năng tham gia của người dùng và chi phí phối hợp.
-6. Dùng số liệu dòng công việc và chất lượng để đánh giá nhịp đã chọn, rồi điều chỉnh bằng thử nghiệm nhỏ.
-7. Bảo vệ tiêu chuẩn chất lượng và nhịp làm việc bền vững khi thời gian đã hết mà công việc chưa hoàn tất.
+1. Distinguish **timebox, deadline, cadence, cycle time, lead time**, and types of feedback.
+2. Design a timebox with a goal, selectable scope, outputs, stop criteria, and next decision.
+3. Understand Scrum's timeboxes and avoid treating every recurring meeting as a mandatory Scrum event.
+4. Design feedback cadences for teams operating under **Scrum, Kanban, or an appropriate combination**, separating technical feedback from product value feedback.
+5. Choose inspection frequencies based on uncertainty, cost of being wrong, time to generate evidence, user availability, and coordination overhead.
+6. Use workflow and quality metrics to evaluate the chosen cadence, then adjust through small experiments.
+7. Protect quality standards and sustainable pace when time expires before work is finished.
 
-## 2. Từ vựng cốt lõi: giống nhau ở chỗ có thời gian, khác nhau ở mục đích
+## 2. Core Vocabulary: All Involve Time, Different in Purpose
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ | Điều cần tránh |
+| Concept | Question It Answers | Example | What to Avoid |
 | --- | --- | --- | --- |
-| **Timebox** | Chúng ta dành **tối đa bao lâu** cho hoạt động này, rồi đánh giá/ra quyết định gì? | Dành tối đa hai ngày kiểm tra rủi ro đồng bộ tiến độ | Nghĩ rằng hết giờ thì kết quả phải được tuyên bố “xong” |
-| **Deadline / hạn chót** | Đến thời điểm nào một nghĩa vụ hoặc kết quả phải được đáp ứng? | Ngày phải cung cấp báo cáo cho đối tác | Tưởng deadline tự cho biết phạm vi nào có thể hoàn thành an toàn |
-| **Cadence / nhịp** | Hoạt động kiểm tra, phối hợp hoặc ra quyết định **lặp lại khi nào**? | Họp làm rõ backlog mỗi tuần; xem phản hồi người dùng hai lần/tháng | Tổ chức buổi họp chỉ vì lịch có sẵn, dù không có mục tiêu |
-| **Cycle time** | Mất bao lâu từ mốc **bắt đầu xử lý** đến mốc **hoàn tất** đã định nghĩa? | Một work item hoàn tất trong 4 ngày sau khi bắt đầu | Đánh đồng thời gian xử lý một item với thời lượng Sprint |
-| **Lead time** | Người yêu cầu phải chờ bao lâu từ mốc **đưa yêu cầu** đến lúc nhận kết quả? | Yêu cầu được ghi nhận ngày 1, giao ngày 9 | So sánh số liệu khi các nhóm dùng mốc đo khác nhau |
-| **Feedback latency / độ trễ phản hồi** | Sau khi có điều cần kiểm chứng, bao lâu mới có thông tin đủ để điều chỉnh? | Phải đợi 3 tuần mới gặp được học viên để quan sát luồng mới | Chỉ đếm số buổi review mà không xét độ trễ học hỏi |
-| **Release / phát hành** | Khi nào phần sản phẩm được đưa đến môi trường/đối tượng sử dụng? | Giao Increment đạt Done cho một nhóm thử nghiệm khi an toàn | Mặc định mỗi timebox đều phải có phát hành production |
+| **Timebox** | At **most how long** do we spend on this activity before evaluating/deciding? | Spend at most two days checking progress-sync risks | Thinking that when time expires the result must be declared "done" |
+| **Deadline** | By what point in time must an obligation or result be met? | Date when a report must be delivered to a partner | Assuming a deadline tells you which scope can be safely completed |
+| **Cadence** | **When do** inspection, coordination, or decision activities repeat? | Backlog refinement every week; user feedback review twice a month | Holding meetings just because they are on the calendar, with no goal |
+| **Cycle time** | How long from **starting work** to defined **completion**? | A work item finishes 4 days after starting | Equating single-item cycle time with Sprint duration |
+| **Lead time** | How long does a requester wait from **submitting a request** to receiving the result? | Request logged day 1, delivered day 9 | Comparing metrics when teams use different start/end points |
+| **Feedback latency** | Once there is something to validate, how long until enough info arrives to adjust? | Waiting 3 weeks to meet learners to observe a new flow | Counting review meetings without considering learning delay |
+| **Release** | When is part of the product made available to a target environment/audience? | Deliver a Done Increment to a trial group when safe | Assuming every timebox must produce a production release |
 
-Ví dụ: Nhóm chọn **Sprint hai tuần** là nhịp làm việc có timebox. Một user story có thể có **cycle time ba ngày**, được phát hành vào ngày thứ năm và nhận phản hồi từ học viên ngay ngày thứ sáu. Các mốc này có thể khác nhau. Scrum không bắt buộc chỉ phát hành ở cuối Sprint.
+Example: A team chooses a **two-week Sprint** as a timeboxed work rhythm. A user story may have a **three-day cycle time**, be released on day five, and receive learner feedback on day six. These milestones can differ. Scrum does not require releasing only at the end of a Sprint.
 
-### Timebox không phải “cố làm cho xong bằng mọi giá”
+### A Timebox Is Not "Finish at All Costs"
 
-Một timebox tốt thường **giữ giới hạn thời gian và điều chỉnh phạm vi hoặc cách tiếp cận** khi phát hiện thực tế khác dự tính. Nó không cho phép bỏ qua Definition of Done, kiểm thử an toàn, quyền truy cập hoặc nghĩa vụ tuân thủ để gọi công việc là hoàn tất.
+A good timebox usually **keeps the time limit fixed and adjusts scope or approach** when reality differs from expectations. It never permits bypassing the Definition of Done, safety tests, access permissions, or compliance obligations just to mark work complete.
 
-Kết thúc timebox khám phá có thể cho ba kết quả hợp lệ:
+Ending an exploratory timebox can yield three valid outcomes:
 
-- Bằng chứng đã đủ để chọn một giải pháp.
-- Bằng chứng bác bỏ giả định ban đầu và nhóm thay đổi hướng.
-- Bằng chứng chưa đủ; nhóm trình bày rõ điều đã học, rủi ro còn lại và đề xuất có gia hạn khám phá bằng **một quyết định mới** hay không.
+- Evidence is sufficient to choose a solution.
+- Evidence disproves the initial assumption and the team changes direction.
+- Evidence is insufficient; the team states clearly what was learned, remaining risks, and proposes whether to extend exploration through **a new decision**.
 
-Khác với timebox nghiên cứu, một cam kết giao hàng theo hợp đồng có thể có ngày hoàn thành không được tự ý thay đổi. Nhóm cần chủ động làm rõ phạm vi, ưu tiên, dự phòng và cách xử lý nếu dự báo cho thấy không kịp hạn.
+Unlike an exploratory timebox, a contractual delivery commitment may have a completion date that cannot be changed unilaterally. The team must proactively clarify scope, priorities, contingencies, and how to handle forecasts showing the deadline is at risk.
 
-## 3. Vì sao timebox có ích cho kế hoạch thích ứng?
+## 3. Why Are Timeboxes Useful for Adaptive Planning?
 
-Trong môi trường phức tạp, nhiều quyết định không thể giải bằng cách “lập kế hoạch thật chi tiết ngay từ đầu”. Timebox hữu ích vì:
+In complex environments, many decisions cannot be resolved by "planning everything in full detail upfront." Timeboxes help because they:
 
-1. **Giới hạn chi phí học hỏi:** Nhóm không dành vô hạn thời gian cho một câu hỏi chưa chắc quan trọng.
-2. **Buộc làm rõ mục tiêu:** “Hai ngày để biết cơ chế đồng bộ có khả thi không” cụ thể hơn “nghiên cứu đồng bộ”.
-3. **Tạo mốc kiểm tra:** Đến hạn, nhóm đối chiếu giả thuyết, bằng chứng và mức rủi ro còn lại.
-4. **Giảm trì hoãn quyết định:** Những lựa chọn đủ cơ sở được chốt trong phạm vi quyền hạn; câu hỏi chưa rõ được nêu minh bạch.
-5. **Tăng khả năng phối hợp:** Các bên biết thời điểm cần cung cấp thông tin và tham gia phản hồi.
-6. **Bảo vệ sự tập trung:** Giới hạn một cuộc họp hay phiên phân tích giúp giảm thời gian lan man, đặc biệt khi mục tiêu đã rõ.
+1. **Cap learning costs:** The team does not spend unlimited time on a question that might not matter.
+2. **Force goal clarity:** "Two days to learn if the sync mechanism is feasible" is more concrete than "research sync."
+3. **Create checkpoints:** When time runs out, the team compares hypotheses, evidence, and remaining risks.
+4. **Reduce decision procrastination:** Options with enough evidence are settled within delegated authority; unclear questions are surfaced transparently.
+5. **Improve coordination:** Stakeholders know when to supply information and participate in feedback.
+6. **Protect focus:** Capping a meeting or analysis session cuts down meandering, especially when the goal is clear.
 
-Tuy vậy, timebox **không tự tạo ra giá trị**. Nếu nhóm dành một giờ họp nhưng thiếu người có quyền quyết định hoặc không có thông tin cần thiết, kết quả vẫn có thể là một giờ bị mất. Cần thiết kế **điều kiện trước, cách làm trong timebox và hành động sau**.
+However, a timebox **does not create value by itself**. If the team spends an hour in a meeting without decision-makers or required data, the outcome can still be a wasted hour. Design **preconditions, execution inside the timebox, and post-timebox actions**.
 
-## 4. Thiết kế một timebox có thể kiểm chứng
+## 4. Designing a Verifiable Timebox
 
-Một timebox thực hành có thể được mô tả qua sáu thành phần:
+A practical timebox can be described with six components:
 
-| Thành phần | Câu hỏi cụ thể | Ví dụ kiểm chứng kỹ thuật |
+| Component | Concrete Question | Technical Validation Example |
 | --- | --- | --- |
-| **Mục tiêu/điều cần học** | Sau hoạt động, phải biết hoặc quyết định được gì? | Chọn cách xử lý hai thiết bị cùng cập nhật tiến độ |
-| **Giới hạn thời gian** | Bắt đầu, kết thúc và tối đa bao lâu? | Tối đa hai ngày làm việc |
-| **Phạm vi/giới hạn an toàn** | Những tình huống nào sẽ xem, những gì chưa cần xây? | Mô phỏng cập nhật cạnh tranh; không triển khai thử nghiệm vào production |
-| **Người và nguồn lực** | Ai tham gia, ai có quyền quyết định, cần môi trường nào? | Hai Developers, người kiểm thử, môi trường staging |
-| **Đầu ra/bằng chứng** | Dấu vết nào chứng minh điều đã làm hoặc đã học? | Kịch bản thử, kết quả, giới hạn, khuyến nghị và rủi ro |
-| **Tiêu chí dừng/điểm quyết định** | Khi hết thời gian hoặc đủ bằng chứng, tiếp tục như thế nào? | Chọn cơ chế A/B, kiểm chứng thêm câu hỏi hẹp hơn hoặc đổi thiết kế |
+| **Goal / what to learn** | After the activity, what must we know or decide? | Choose how to handle two devices updating progress simultaneously |
+| **Time limit** | Start, end, and maximum duration? | Maximum two working days |
+| **Scope / safety bounds** | Which scenarios will be examined, and what will not be built yet? | Simulate concurrent updates; do not deploy experiments to production |
+| **People and resources** | Who participates, who holds decision authority, which environment is needed? | Two Developers, a tester, staging environment |
+| **Outputs / evidence** | What trace proves what was done or learned? | Test scenarios, results, limitations, recommendation, and risks |
+| **Stop criteria / decision point** | When time expires or evidence suffices, how do we proceed? | Pick option A/B, validate a narrower question, or change design |
 
-### Mẫu timebox ngắn
+### Short Timebox Template
 
 ~~~text
-Vấn đề/giả định:
-  [Điều gì chưa rõ, vì sao đáng kiểm chứng?]
+Problem/assumption:
+  [What is unclear, and why is it worth testing?]
 
-Quyết định cần hỗ trợ:
-  [Sau khi có bằng chứng, ta phải chọn điều gì?]
+Decision to support:
+  [Once we have evidence, what must we choose?]
 
 Timebox:
-  [Bắt đầu] → [Kết thúc], tối đa [...]
+  [Start] -> [End], maximum [...]
 
-Đối tượng/phạm vi:
-  [Những trường hợp thử; điều gì nằm ngoài phạm vi]
+Target/scope:
+  [Test cases; what is out of scope]
 
-Sản phẩm đầu ra:
-  [Kết quả đo, mẫu thử, quyết định, danh sách rủi ro...]
+Outputs:
+  [Measurements, prototypes, decisions, risk list...]
 
-Điều kiện chất lượng/an toàn:
-  [Những giới hạn không được bỏ qua]
+Quality/safety conditions:
+  [Non-negotiable boundaries]
 
-Khi hết timebox:
-  [Ai xem bằng chứng; chọn tiếp tục/đổi hướng/thử thêm/dừng]
+When timebox ends:
+  [Who reviews evidence; choose proceed/pivot/test more/stop]
 ~~~
 
-**Ví dụ tốt:** “Trong tối đa 90 phút, Product Owner, Developers và người hiểu nghiệp vụ sẽ tìm ra ba lát cắt user story có thể kiểm chứng, xác định quy tắc phân quyền bắt buộc và đánh dấu câu hỏi chưa rõ để xử lý trước Sprint Planning.”
+**Strong example:** "In at most 90 minutes, the Product Owner, Developers, and domain expert will identify three testable user story slices, define mandatory authorization rules, and flag open questions to resolve before Sprint Planning."
 
-**Ví dụ yếu:** “Họp đến khi mọi người thống nhất toàn bộ yêu cầu của quý.” Câu này thiếu giới hạn và có thể ép nhóm giả vờ chắc chắn về những điều chưa kiểm chứng.
+**Weak example:** "Meet until everyone agrees on all requirements for the quarter." This lacks bounds and can pressure the team into pretending certainty about unverified things.
 
-## 5. Timebox và nhịp phản hồi tác động nhau như thế nào?
+## 5. How Do Timeboxes and Feedback Cadences Interact?
 
-Timebox là **giới hạn của một hoạt động hoặc chu kỳ**; cadence là **tần suất lặp lại những cơ hội kiểm tra/thích ứng**. Một nhóm có thể tổ chức Sprint đều nhưng vẫn thiếu phản hồi từ người dùng, hoặc có hệ thống CI phản hồi trong vài phút nhưng chỉ xem lại giá trị sản phẩm sau nhiều tháng.
+A timebox is **the boundary of an activity or cycle**; cadence is **the recurring frequency of inspection/adaptation opportunities**. A team can run steady Sprints yet still lack user feedback, or have CI giving feedback in minutes while reviewing product value only after many months.
 
 ~~~mermaid
 flowchart LR
-    A["Đặt mục tiêu và giả thuyết"] --> B["Tạo lát cắt giá trị<br/>trong giới hạn thời gian"]
-    B --> C["Kiểm tra kỹ thuật<br/>và chất lượng"]
-    C --> D["Giao hoặc thử an toàn"]
-    D --> E["Nhận phản hồi<br/>đủ dùng cho quyết định"]
-    E --> F["Điều chỉnh backlog,<br/>cách làm và dự báo"]
+    A["Set goals and hypotheses"] --> B["Build value slices<br/>within a timebox"]
+    B --> C["Technical and<br/>quality checks"]
+    C --> D["Deliver or test safely"]
+    D --> E["Gather feedback<br/>sufficient for decisions"]
+    E --> F["Adjust backlog,<br/>approach, and forecast"]
     F --> B
 ~~~
 
-Các vòng phản hồi có thể chạy **đồng thời ở nhiều tốc độ**:
+Feedback loops can run **concurrently at multiple speeds**:
 
-| Cấp độ | Phản hồi cần nhận | Nhịp khả thi thường gặp | Cách dùng |
+| Level | Feedback Needed | Common Feasible Cadence | How It Is Used |
 | --- | --- | --- | --- |
-| **Kỹ thuật** | Kiểm thử, review mã, tích hợp, bảo mật, chất lượng build | Mỗi thay đổi hoặc nhiều lần trong ngày, tùy hệ thống | Sửa sớm lỗi mới phát sinh |
-| **Công việc hằng ngày** | Trở ngại, ưu tiên ngắn hạn, WIP và tiến độ mục tiêu | Liên tục qua bảng/trao đổi; có thể họp ngắn hằng ngày | Điều phối để hoàn thành việc đang làm |
-| **Sản phẩm/khách hàng** | Tính khả dụng, hành vi người dùng, outcome và giả định giá trị | Ngay khi có lát cắt thử được; nhiều ngày/tuần tùy cách đo | Điều chỉnh giải pháp và ưu tiên |
-| **Quy trình/nhóm** | Điểm nghẽn, chất lượng cộng tác, năng lực và học hỏi | Mỗi Sprint hoặc chu kỳ cải tiến được chọn | Thử thay đổi cách làm và kiểm tra tác động |
-| **Chiến lược/đầu tư** | Mục tiêu, thị trường, chi phí cơ hội, phụ thuộc và nguồn lực | Theo mốc quyết định của tổ chức | Giữ, thay đổi hoặc dừng hướng đầu tư |
+| **Technical** | Tests, code review, integration, security, build quality | Every change or multiple times a day, depending on system | Fix newly introduced defects early |
+| **Daily work** | Impediments, short-term priorities, WIP, and goal progress | Continuous via board/chat; optional short daily sync | Coordinate to finish in-progress work |
+| **Product/customer** | Usability, user behavior, outcomes, and value assumptions | As soon as a testable slice exists; days/weeks per measurement method | Adjust solution and priorities |
+| **Process/team** | Bottlenecks, collaboration quality, capacity, and learning | Every Sprint or chosen improvement cycle | Trial process changes and check impact |
+| **Strategy/investment** | Goals, market, opportunity cost, dependencies, and resources | At organizational decision checkpoints | Keep, change, or stop investment direction |
 
-Các tần suất trên chỉ là **ví dụ**, không phải chuẩn chung. Phản hồi kỹ thuật nhanh không thay thế nghiên cứu người dùng, còn họp sản phẩm mỗi tuần không thay thế kiểm thử và giám sát lỗi mỗi lần triển khai.
+These frequencies are **examples**, not universal standards. Fast technical feedback does not replace user research, and weekly product meetings do not replace automated tests and error monitoring on every deployment.
 
-### Phản hồi nhanh phải là phản hồi có chất lượng
+### Fast Feedback Must Be Quality Feedback
 
-Một CI pipeline báo lỗi sau 5 phút nhưng thường xuyên “đỏ giả” có thể khiến nhóm bỏ qua cảnh báo. Một nghiên cứu hỏi người dùng “Bạn có thích tính năng không?” trong 10 phút có thể rẻ nhưng quá yếu cho quyết định đầu tư lớn. Nhịp tốt phải cân đối **tốc độ, độ tin cậy của tín hiệu và chi phí hành động**.
+A CI pipeline that reports failures in 5 minutes yet frequently shows "false reds" causes teams to ignore alerts. A study asking users "Do you like this feature?" in 10 minutes may be cheap yet too weak for major investment decisions. A good cadence balances **speed, signal reliability, and cost of action**.
 
-## 6. Chọn nhịp phản hồi theo bối cảnh công việc
+## 6. Choosing Feedback Cadences by Work Context
 
-Không có câu trả lời “mọi nhóm Agile nên họp review mỗi tuần” hoặc “Sprint ngắn hơn luôn tốt hơn”. Hãy xem năm nhóm yếu tố:
+There is no answer like "every Agile team should hold weekly reviews" or "shorter Sprints are always better." Consider five factor groups:
 
-1. **Mức bất định:** Nhu cầu thay đổi nhanh hay giải pháp kỹ thuật còn nhiều giả định chưa kiểm chứng? Bất định cao thường cần cơ hội học sớm hơn.
-2. **Hậu quả của quyết định sai:** Sai có thể làm mất dữ liệu, tốn chi phí lớn, ảnh hưởng an toàn hay chỉ là màu nút dễ đảo ngược? Rủi ro cao cần kiểm chứng và bảo vệ phù hợp.
-3. **Thời gian để có bằng chứng:** CI có thể phản hồi sau vài phút, nhưng retention bảy ngày không thể đánh giá đầy đủ ngay trong ngày đầu.
-4. **Khả năng tham gia của người có thông tin:** Người dùng, Product Owner, bộ phận vận hành hoặc đối tác có thể phản hồi theo kênh và thời gian nào?
-5. **Chi phí điều phối:** Mỗi cuộc họp, chuyển trạng thái hay phát hành đều có chi phí; nhịp quá dày có thể làm giảm thời gian tạo sản phẩm.
+1. **Level of uncertainty:** Are needs changing quickly or does the technical solution have many untested assumptions? High uncertainty usually calls for earlier learning opportunities.
+2. **Consequence of wrong decisions:** Could a mistake lose data, incur major cost, harm safety, or is it just an easily reversible button color? High risk requires stronger validation and protection.
+3. **Time needed to produce evidence:** CI gives feedback in minutes, whereas seven-day retention cannot be evaluated fully on day one.
+4. **Availability of informed participants:** On what channels and schedules can users, Product Owner, operations, or partners give feedback?
+5. **Coordination overhead:** Every meeting, state transition, or release has a cost; overly frequent cadences can reduce time spent building the product.
 
-| Bối cảnh | Nhịp nên cân nhắc | Lý do |
+| Context | Cadence to Consider | Rationale |
 | --- | --- | --- |
-| Xây tính năng mới với giả định người dùng còn yếu | Prototype/khảo sát tác vụ sớm khi có bản thử; review outcome theo cửa sổ quan sát | Tránh hoàn tất nhiều tháng phát triển trước khi xác minh nhu cầu |
-| Sửa lỗi sản xuất nghiêm trọng | Giám sát liên tục, phối hợp theo diễn biến sự cố; hậu kiểm khi hệ thống ổn định | Tác động đòi hỏi phản ứng ngay, không chờ tới Sprint Review |
-| Dịch vụ hỗ trợ có việc đến không đều | Quản lý flow liên tục, bổ sung việc theo năng lực; review dịch vụ theo lịch phù hợp | Công việc không nhất thiết gom được thành Sprint Goal ổn định |
-| Nhóm sản phẩm liên chức năng giải quyết vấn đề phức tạp | Scrum với Sprint đủ ngắn để kiểm tra tiến độ và mục tiêu thường xuyên | Có nhịp lập kế hoạch, quan sát Increment và cải tiến rõ |
-| Hệ thống cần kiểm thử/tuân thủ nghiêm ngặt | Tự động hóa phản hồi kỹ thuật càng sớm càng phù hợp; review rủi ro theo mốc ra quyết định | Rút ngắn phát hiện lỗi nhưng không bỏ bằng chứng chất lượng bắt buộc |
-| Phụ thuộc đối tác trả dữ liệu hai tuần/lần | Thống nhất thời điểm nhận dữ liệu, mock contract và các bước nội bộ không bị chặn | Chọn nhịp dựa trên khả năng có bằng chứng, giảm thời gian chờ |
+| Building new features with weak user assumptions | Early prototypes/task usability checks as soon as testable; outcome review per observation window | Avoid months of build before verifying demand |
+| Fixing severe production defects | Continuous monitoring, incident-driven coordination; postmortem once system stabilizes | Impact requires immediate response, not waiting for Sprint Review |
+| Support service with irregular incoming work | Continuous flow management, pull work by capacity; service reviews on suitable schedule | Work does not neatly bundle into a stable Sprint Goal |
+| Cross-functional product team solving complex problems | Scrum with Sprints short enough to inspect progress and goals regularly | Provides clear rhythm for planning, inspecting Increments, and improving |
+| Systems needing strict testing/compliance | Automate technical feedback as early as practical; risk reviews at decision gates | Speeds up defect detection without skipping mandatory quality evidence |
+| Partner dependency delivering data biweekly | Agree on data handoff times, mock contracts, and unblocked internal steps | Base cadence on evidence availability and reduce wait time |
 
-Vấn đề không phải chọn một nhịp duy nhất cho mọi việc. Nhóm có thể có **nhịp Scrum hai tuần**, **CI mỗi lần thay đổi**, **theo dõi vận hành liên tục** và **đánh giá outcome sau khi đủ cửa sổ dữ liệu**.
+The point is not picking a single cadence for everything. A team can have a **two-week Scrum rhythm**, **CI on every change**, **continuous operational monitoring**, and **outcome reviews once data windows mature**.
 
-## 7. Timebox trong Scrum: điều gì thực sự được quy định?
+## 7. Timeboxes in Scrum: What Is Actually Prescribed?
 
-Scrum là framework dựa trên kinh nghiệm thực tế với các trụ cột **minh bạch, kiểm tra và thích ứng**. Scrum Guide đưa ra những timebox cụ thể:
+Scrum is an empirical framework built on **transparency, inspection, and adaptation**. The Scrum Guide specifies exact timeboxes:
 
-| Sự kiện Scrum | Giới hạn theo Scrum Guide | Mục đích |
+| Scrum Event | Limit per Scrum Guide | Purpose |
 | --- | --- | --- |
-| **Sprint** | **Tối đa một tháng**, thời lượng cố định trong một Sprint | Tạo nhịp để Scrum Team hướng tới Sprint Goal, tạo Increment và kiểm tra/thích ứng |
-| **Sprint Planning** | Tối đa **8 giờ cho Sprint một tháng**; Sprint ngắn hơn thường có sự kiện ngắn hơn | Làm rõ vì sao Sprint có giá trị, có thể làm gì và thực hiện như thế nào |
-| **Daily Scrum** | **15 phút** | Developers kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh kế hoạch |
-| **Sprint Review** | Tối đa **4 giờ cho Sprint một tháng**; thường ngắn hơn với Sprint ngắn | Cùng bên liên quan kiểm tra kết quả Sprint và xác định thích ứng sản phẩm |
-| **Sprint Retrospective** | Tối đa **3 giờ cho Sprint một tháng**; thường ngắn hơn với Sprint ngắn | Lập kế hoạch tăng chất lượng và hiệu quả làm việc |
+| **Sprint** | **One month or less**, consistent length throughout a Sprint | Creates cadence for the Scrum Team toward the Sprint Goal, creating Increments and inspecting/adapting |
+| **Sprint Planning** | Maximum **8 hours for a one-month Sprint**; shorter Sprints usually have shorter events | Clarifies why the Sprint is valuable, what can be Done, and how work will get done |
+| **Daily Scrum** | **15 minutes** | Developers inspect progress toward the Sprint Goal and adapt their plan |
+| **Sprint Review** | Maximum **4 hours for a one-month Sprint**; usually shorter for shorter Sprints | Inspect Sprint outcomes with stakeholders and determine product adaptations |
+| **Sprint Retrospective** | Maximum **3 hours for a one-month Sprint**; usually shorter for shorter Sprints | Plan ways to increase quality and effectiveness |
 
-**Đây là giới hạn trên, không phải yêu cầu phải dùng hết thời gian.** Ví dụ nhóm dùng Sprint hai tuần có thể chọn Sprint Planning 2 giờ nếu đủ để làm rõ mục tiêu và kế hoạch; không có quy tắc Scrum bắt buộc “Sprint hai tuần phải Planning chính xác 4 giờ”. Thời lượng thực tế phụ thuộc mức phức tạp và sự chuẩn bị của nhóm.
+**These are upper limits, not requirements to consume the full time.** For example, a team using two-week Sprints might take 2 hours for Sprint Planning if that suffices to clarify the goal and plan; there is no Scrum rule forcing "two-week Sprints must have exactly 4-hour Planning." Actual duration depends on complexity and team readiness.
 
-Ngoài các sự kiện trên:
+Beyond those events:
 
-- **Product Backlog refinement** là hoạt động liên tục để làm rõ và chia nhỏ backlog item, **không phải một sự kiện Scrum có timebox cố định** trong Scrum Guide.
-- Sprint mới bắt đầu ngay sau Sprint trước; không cần thêm “tuần nghỉ giữa Sprint”.
-- Một Sprint có thể có nhiều Increment; Increment đạt Definition of Done có thể được giao/phát hành **trước khi Sprint kết thúc**.
-- **Sprint Goal** là cam kết định hướng, còn phạm vi chi tiết có thể được làm rõ và thương lượng giữa Developers với Product Owner khi biết thêm thông tin.
-- Không được giảm chất lượng để ép công việc vào thời lượng Sprint. Hạng mục chưa đạt Definition of Done không được coi là Increment hoàn tất.
-- Chỉ Product Owner có thẩm quyền hủy Sprint khi Sprint Goal trở nên lỗi thời; đây không phải cách xử lý thông thường cho mọi sai lệch dự báo nhỏ.
+- **Product Backlog refinement** is an ongoing activity to clarify and break down backlog items, **not a Scrum event with a fixed timebox** in the Scrum Guide.
+- A new Sprint starts immediately after the previous Sprint; no "buffer week between Sprints" is required.
+- One Sprint can produce multiple Increments; an Increment meeting the Definition of Done can be delivered/released **before the Sprint ends**.
+- The **Sprint Goal** is the directional commitment, while detailed scope can be clarified and negotiated between Developers and the Product Owner as more is learned.
+- Quality must never be lowered to squeeze work into a Sprint's duration. Items not meeting the Definition of Done are not considered completed Increments.
+- Only the Product Owner has authority to cancel a Sprint if the Sprint Goal becomes obsolete; this is not a normal reaction to minor forecast variances.
 
-### Vì sao Sprint là một timebox đặc biệt?
+### Why Is the Sprint a Special Timebox?
 
-Sprint không chỉ là “đặt deadline mỗi hai tuần”. Nó tổ chức một vòng thực nghiệm: có Sprint Goal, kế hoạch, tạo Increment, kiểm tra kết quả và cách làm. Một Sprint kết thúc dù mọi backlog item dự định chưa hoàn thành; nhóm minh bạch phần đã Done, phần chưa Done và điều học được, sau đó lập kế hoạch thực tế cho Sprint tiếp theo.
+A Sprint is not just "setting a deadline every two weeks." It structures an empirical loop: Sprint Goal, plan, Increment creation, inspecting results, and inspecting how the team works. A Sprint ends even if not every planned backlog item is finished; the team makes transparent what is Done, what is not Done, and what was learned, then plans realistically for the next Sprint.
 
-**Không gọi hạng mục chưa đạt Done là hoàn tất** chỉ để giữ vẻ ngoài “Sprint đúng hạn”. Cách dùng timebox đúng là bảo vệ nhịp kiểm tra, giảm phạm vi khi có lý do và giữ chuẩn chất lượng.
+**Never label an item as Done if it has not met Done** just to maintain an appearance of "Sprints always on time." Proper timeboxing protects the inspection cadence, trims scope when justified, and keeps quality intact.
 
-### Daily Scrum không phải buổi điểm danh
+### Daily Scrum Is Not Roll Call
 
-Daily Scrum có timebox 15 phút để Developers kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh kế hoạch thực hiện. Nhóm có thể sử dụng câu hỏi “Việc nào cần phối hợp để đạt mục tiêu?” thay vì mặc định từng người báo cho quản lý đã làm gì hôm qua. Những cuộc thảo luận kỹ thuật chi tiết có thể diễn ra ngay sau đó giữa người cần tham gia.
+The Daily Scrum is timeboxed to 15 minutes for Developers to inspect progress toward the Sprint Goal and adapt their execution plan. Teams can ask "What needs coordination to hit the goal?" rather than defaulting to each person reporting yesterday's tasks to a manager. Detailed technical discussions can happen immediately afterward among the people needed.
 
-### Sprint Review và Sprint Retrospective cho hai loại phản hồi
+### Sprint Review and Sprint Retrospective Serve Two Types of Feedback
 
-Sprint Review kiểm tra **sản phẩm và môi trường sản phẩm** với các bên liên quan để thích ứng Product Backlog. Sprint Retrospective kiểm tra **cách Scrum Team làm việc** để cải thiện chất lượng và hiệu quả. Chúng khác nhau về mục tiêu; gom cả hai thành một buổi “báo cáo tiến độ” thường khiến nhóm bỏ sót cả phản hồi sản phẩm lẫn cải tiến quy trình.
+The Sprint Review inspects the **product and product environment** with stakeholders to adapt the Product Backlog. The Sprint Retrospective inspects **how the Scrum Team works** to improve quality and effectiveness. Their goals differ; merging them into a single "progress report meeting" often causes teams to miss both product feedback and process improvement.
 
-## 8. Kanban: luồng liên tục và các nhịp xem xét có chủ đích
+## 8. Kanban: Continuous Flow and Deliberate Review Cadences
 
-Kanban tập trung vào việc **định nghĩa, trực quan hóa và quản lý luồng công việc**, kiểm soát WIP và cải tiến qua phản hồi. Nhóm dùng Kanban có thể kéo công việc mới khi có năng lực và chính sách cho phép, thay vì chỉ nhận việc ở đầu một Sprint.
+Kanban focuses on **defining, visualizing, and managing workflow**, controlling WIP, and improving through feedback. A team using Kanban can pull new work whenever capacity and policies allow, rather than only taking work at the start of a Sprint.
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu đầu vào"] --> B["Ready / sẵn sàng"]
-    B --> C["Đang thực hiện<br/>WIP được giới hạn"]
-    C --> D["Kiểm tra và xác nhận<br/>WIP được giới hạn"]
-    D --> E["Done / kết quả sẵn sàng"]
-    E -. "Dữ liệu flow và phản hồi" .-> F["Điều chỉnh chính sách,<br/>ưu tiên và năng lực"]
+    A["Incoming requests"] --> B["Ready"]
+    B --> C["In progress<br/>WIP limited"]
+    C --> D["Inspect and verify<br/>WIP limited"]
+    D --> E["Done / ready results"]
+    E -. "Flow data and feedback" .-> F["Adjust policies,<br/>priorities, and capacity"]
     F -.-> B
 ~~~
 
-Các nhịp phản hồi có thể thiết lập trong cách quản lý Kanban:
+Feedback cadences that can be established in Kanban management:
 
-| Hoạt động | Câu hỏi | Tần suất có thể cân nhắc |
+| Activity | Question | Possible Frequency |
 | --- | --- | --- |
-| **Kiểm tra flow hằng ngày** | Việc nào đang già đi, bị chặn, sắp vi phạm kỳ vọng? | Hằng ngày hoặc liên tục qua công cụ |
-| **Replenishment / bổ sung công việc** | Khi có năng lực, kéo việc ưu tiên nào vào hệ thống? | Khi đạt điều kiện kéo, hoặc theo buổi ngắn định kỳ |
-| **Service delivery review** | Dịch vụ có đáp ứng kỳ vọng thời gian/độ tin cậy không? | Theo tuần hoặc tháng tùy lưu lượng và độ biến thiên |
-| **Risk review** | Lớp công việc nào có rủi ro cao, tắc nghẽn hoặc phụ thuộc đáng chú ý? | Theo mốc phù hợp với mức rủi ro |
-| **Operations/strategy review** | Luồng và năng lực nhiều dịch vụ có còn phù hợp ưu tiên tổ chức? | Nhịp dài hơn, dựa trên quyết định chiến lược |
+| **Daily flow check** | Which items are aging, blocked, or about to breach expectations? | Daily or continuously via tooling |
+| **Replenishment** | When capacity opens, which priority work enters the system? | When pull conditions are met, or short periodic sessions |
+| **Service delivery review** | Is the service meeting time/reliability expectations? | Weekly or monthly depending on volume and variability |
+| **Risk review** | Which work classes face high risk, bottlenecks, or notable dependencies? | At intervals suited to risk levels |
+| **Operations/strategy review** | Do flows and capacities across services still fit organizational priorities? | Longer cadence, aligned with strategic decisions |
 
-Tên gọi và tần suất khác nhau giữa các cách triển khai Kanban. **Không nên hiểu các nhịp trong bảng là toàn bộ những sự kiện bắt buộc giống Scrum.** Điều cần có là cơ hội đủ rõ để quan sát dữ liệu dòng chảy và thay đổi chính sách.
+Names and frequencies differ across Kanban implementations. **Do not treat the cadences in the table as a set of mandatory events like Scrum.** What matters is having clear opportunities to observe flow data and evolve policies.
 
-### Chỉ số hỗ trợ chọn nhịp Kanban
+### Metrics Supporting Kanban Cadence Selection
 
-- **WIP:** số mục đã bắt đầu nhưng chưa hoàn tất trong ranh giới workflow xác định.
-- **Throughput:** số mục hoàn tất trong một khoảng thời gian.
-- **Cycle time:** thời gian xử lý từng mục từ điểm bắt đầu đến Done.
-- **Work item age:** thời gian một mục đang mở đã tồn tại kể từ điểm bắt đầu đo.
-- **Service Level Expectation (SLE):** kỳ vọng về thời gian hoàn thành và xác suất/độ tin cậy, dựa trên bằng chứng lịch sử phù hợp; không nên biến thành lời hứa chắc chắn cho từng mục.
+- **WIP:** number of items started but not yet completed within the defined workflow boundaries.
+- **Throughput:** number of items completed over a period of time.
+- **Cycle time:** processing time per item from start point to Done.
+- **Work item age:** how long an open item has existed since its measurement start point.
+- **Service Level Expectation (SLE):** an expectation of completion time and probability/confidence based on suitable historical evidence; it should not be turned into an absolute promise per item.
 
-Ví dụ: Nếu phần lớn hạng mục hỗ trợ hoàn tất trong vài ngày nhưng có một số việc kéo dài quá ba tuần do chờ quyền truy cập, nhóm nên theo dõi **work item age trong ngày**, đồng thời đánh giá chính sách cấp quyền theo nhịp dài hơn. Chỉ họp báo cáo mỗi tháng có thể phát hiện điểm nghẽn quá muộn.
+Example: If most support items finish within a few days yet some drag past three weeks waiting for access permissions, the team should track **work item age daily** while reviewing permission-granting policies on a longer cadence. Holding a monthly report meeting alone would spot bottlenecks too late.
 
-### Nhóm Scrum có thể dùng thực hành Kanban không?
+### Can a Scrum Team Use Kanban Practices?
 
-Có. Một Scrum Team có thể trực quan hóa các bước, giới hạn WIP, quan sát cycle time và work item age để cải thiện dòng chảy trong Sprint. Nhịp Sprint và trách nhiệm Scrum vẫn được duy trì; các thực hành Kanban hỗ trợ nhóm hoàn thành Increment đều đặn.
+Yes. A Scrum Team can visualize steps, limit WIP, and observe cycle time and work item age to improve flow inside a Sprint. The Sprint rhythm and Scrum accountabilities stay intact; Kanban practices help the team finish Increments steadily.
 
-## 9. XP: vòng phản hồi kỹ thuật ngắn để hỗ trợ thay đổi
+## 9. XP: Short Technical Feedback Loops Supporting Change
 
-Extreme Programming (XP) nhấn mạnh kỷ luật kỹ thuật, cộng tác và các vòng phản hồi ngắn. Những thực hành của XP bổ sung cho Scrum hoặc Kanban vì **nhóm không thể thích ứng nhanh nếu mỗi thay đổi mã đều dễ gây lỗi**.
+Extreme Programming (XP) emphasizes technical discipline, collaboration, and short feedback loops. XP practices complement Scrum or Kanban because **a team cannot adapt quickly if every code change is prone to breaking things**.
 
-| Thực hành | Vòng phản hồi | Kết quả kỳ vọng |
+| Practice | Feedback Loop | Expected Outcome |
 | --- | --- | --- |
-| **TDD** | Kiểm thử nhỏ → mã tối thiểu → cải thiện thiết kế; có thể trong vài phút | Phát hiện sớm hiểu sai hành vi và lỗi khi sửa mã |
-| **Pair programming** | Phản hồi liên tục giữa hai người cùng giải quyết vấn đề | Chất lượng quyết định kỹ thuật, chia sẻ hiểu biết |
-| **Continuous Integration** | Mỗi lần tích hợp hoặc thay đổi đủ điều kiện chạy pipeline | Sớm phát hiện xung đột, kiểm thử hỏng, lỗi tích hợp |
-| **Refactoring** | Những bước nhỏ có kiểm thử bảo vệ | Giữ cấu trúc mã dễ thay đổi khi quy tắc nghiệp vụ mở rộng |
-| **Small releases** | Phát hành các lát cắt sử dụng được khi an toàn | Nhận phản hồi người dùng sớm, giảm phạm vi rủi ro của từng lần giao |
+| **TDD** | Small test → minimal code → improve design; possibly in minutes | Catch behavioral misunderstandings and change defects early |
+| **Pair programming** | Continuous feedback between two people solving a problem together | Stronger technical decisions and shared knowledge |
+| **Continuous Integration** | Every integration or qualifying change runs the pipeline | Early detection of conflicts, broken tests, integration errors |
+| **Refactoring** | Small steps protected by tests | Keep code structure easy to modify as business rules grow |
+| **Small releases** | Releasing usable slices when safe | Get early user feedback and lower blast radius per delivery |
 
-Các khoảng “vài phút” chỉ là minh họa. Một pipeline lớn có thể cần lâu hơn; mục tiêu là **phản hồi đủ nhanh và đáng tin** để Developers có thể sửa vấn đề khi ngữ cảnh công việc còn mới.
+Intervals like "a few minutes" are illustrative. A large pipeline may take longer; the goal is **feedback fast and reliable enough** for Developers to fix issues while the work context is still fresh.
 
-Thực hành XP không thay thế đo outcome sau phát hành. Kiểm thử xanh cho biết mã đáp ứng các trường hợp đã kiểm tra; nó **không chứng minh** người dùng cần chức năng hoặc chức năng giúp học viên học tốt hơn.
+XP practices do not replace post-release outcome measurement. Green tests show code satisfies tested cases; they **do not prove** users need the feature or that it helps learners study better.
 
-## 10. Timebox khám phá: trả lời câu hỏi trước khi đầu tư lớn
+## 10. Exploratory Timeboxes: Answering Questions Before Big Investments
 
-Trong lập kế hoạch thích ứng, nhóm có thể dùng timebox cho một **spike**, một phiên phỏng vấn, một prototype hoặc một thí nghiệm kỹ thuật. Điểm chung là giới hạn chi phí tìm hiểu và tạo bằng chứng phục vụ quyết định.
+In adaptive planning, a team can timebox a **spike**, an interview round, a prototype, or a technical experiment. The common goal is capping investigation cost and generating evidence for decisions.
 
-### Ví dụ spike hai ngày
+### Example Two-Day Spike
 
-**Vấn đề:** Nhóm chưa biết phải xử lý cập nhật tiến độ cạnh tranh từ hai thiết bị thế nào để tránh mất dữ liệu.
+**Problem:** The team does not yet know how to handle concurrent progress updates from two devices without losing data.
 
-**Quyết định cần hỗ trợ:** Chọn phương án đồng bộ hoặc xác định một ràng buộc kỹ thuật khiến thiết kế hiện tại cần đổi.
+**Decision to support:** Choose a sync approach or identify a technical constraint requiring a change to current design.
 
-**Timebox:** Tối đa hai ngày làm việc; chủ động dừng sớm nếu đã có bằng chứng đủ dùng.
+**Timebox:** Maximum two working days; proactively stop early if sufficient evidence is already obtained.
 
-**Phạm vi:** Mô phỏng hai thiết bị cập nhật một bài gần cùng lúc, thử retry và thứ tự nhận thông điệp khác nhau. Không tích hợp toàn bộ giao diện đa thiết bị hoặc triển khai production.
+**Scope:** Simulate two devices updating one lesson nearly simultaneously, testing retries and out-of-order message arrival. Do not integrate the entire cross-device UI or deploy to production.
 
-**Đầu ra:** Danh sách kịch bản, kết quả kiểm thử, nhược điểm mỗi phương án, rủi ro chưa giải quyết và đề xuất bước tiếp theo.
+**Outputs:** Scenario list, test results, trade-offs of each option, unresolved risks, and recommended next steps.
 
-**Khi hết thời gian:** Developers cùng người hiểu hệ thống xem xét bằng chứng. Nếu chưa đủ, họ đề xuất **câu hỏi hẹp hơn, thời gian bổ sung, chi phí và hậu quả** để người có thẩm quyền quyết định tiếp; không tự gọi prototype là giải pháp đã hoàn thành.
+**When time runs out:** Developers review the evidence with domain experts. If insufficient, they propose **a narrower question, extra time, cost, and consequences** for accountable people to decide; never label the prototype a finished solution.
 
-### Spike khác story như thế nào?
+### How Does a Spike Differ from a Story?
 
-| Tiêu chí | Spike / khám phá giới hạn thời gian | User story giao giá trị |
+| Criterion | Spike / Timeboxed Exploration | Value-Delivering User Story |
 | --- | --- | --- |
-| Mục tiêu | Giảm bất định để ra quyết định | Tạo hành vi/kết quả có ích cho người dùng |
-| Đầu ra | Bằng chứng, hiểu biết, rủi ro, lựa chọn | Phần sản phẩm sử dụng được đạt tiêu chuẩn Done |
-| Ranh giới | Câu hỏi cụ thể và giới hạn thời gian | Hành vi, quy tắc và tiêu chí chấp nhận |
-| Nếu hết timebox mà chưa đủ | Ghi điều biết/chưa biết; quyết định bước khám phá mới | Chỉ công nhận phần thực sự Done; điều chỉnh phạm vi/kế hoạch |
+| Goal | Reduce uncertainty to make a decision | Create useful user behavior/outcomes |
+| Output | Evidence, insights, risks, options | Usable product increment meeting Done criteria |
+| Boundary | Specific question and time limit | Behavior, rules, and acceptance criteria |
+| If timebox ends incomplete | Record knowns/unknowns; decide new exploration step | Count only truly Done work; adjust scope/plan |
 
-Không cần gọi mọi công việc kỹ thuật chưa rõ là spike. Nếu có thể kiểm chứng rủi ro **trong một lát cắt giá trị nhỏ**, cách đó thường tạo thêm phản hồi từ người dùng so với một prototype chỉ dùng nội bộ.
+Not every unclear technical task needs to be called a spike. If risk can be validated **inside a small value slice**, that often generates additional user feedback compared to an internal-only prototype.
 
-## 11. Chọn độ dài timebox bằng đánh đổi có kiểm chứng
+## 11. Choosing Timebox Length Through Evidence-Based Trade-offs
 
-Timebox ngắn giúp phản hồi thường xuyên nhưng làm tăng tần suất chuyển nhịp và nhu cầu chia nhỏ việc. Timebox dài giảm số lần lập kế hoạch hình thức nhưng có thể làm chậm phát hiện sai hướng.
+Short timeboxes yield frequent feedback but increase cadence switching and splitting overhead. Long timeboxes reduce formal planning frequency but slow down detecting wrong directions.
 
-| Khi nhịp quá ngắn | Khi nhịp quá dài |
+| When Cadence Is Too Short | When Cadence Is Too Long |
 | --- | --- |
-| Nhóm dành quá nhiều thời gian lập kế hoạch, review và chuyển trạng thái | Giả định sai tồn tại lâu trước khi được kiểm tra |
-| Công việc lớn bị chia vụn thành ticket kỹ thuật chưa tạo giá trị | Phạm vi tăng, rủi ro tích lũy và phản hồi đến muộn |
-| Người dùng/bên liên quan chưa đủ thời gian trải nghiệm để cho phản hồi hữu ích | Cơ hội điều chỉnh ưu tiên bị bỏ lỡ |
-| Các đo lường có cửa sổ dài bị đánh giá vội vàng | Vấn đề chất lượng hoặc phụ thuộc có thể chỉ lộ ra sát cuối chu kỳ |
+| Team spends too much time planning, reviewing, and changing states | Wrong assumptions persist long before being tested |
+| Large work gets fragmented into technical tickets with no value | Scope grows, risk accumulates, and feedback arrives late |
+| Users/stakeholders lack enough time to experience and give useful feedback | Opportunities to reprioritize are missed |
+| Long-window metrics are evaluated prematurely | Quality or dependency issues may surface only near cycle end |
 
-### Quy trình lựa chọn nhịp
+### Process for Selecting Cadences
 
-1. **Liệt kê quyết định cần phản hồi:** quy tắc nghiệp vụ, kiến trúc, nhu cầu người dùng, chất lượng vận hành hay chiến lược.
-2. **Định nghĩa bằng chứng hữu ích:** ví dụ kiểm thử kỹ thuật ngay trong ngày, phiên usability test sau prototype, dữ liệu retention sau bảy ngày.
-3. **Ước lượng độ trễ hiện tại:** mất bao lâu từ lúc xuất hiện câu hỏi đến lúc có bằng chứng đủ dùng?
-4. **Chọn timebox và kênh phản hồi:** ưu tiên tạo vòng học ngắn nhất có ích với rủi ro và chi phí chấp nhận được.
-5. **Thử trong vài chu kỳ:** quan sát chất lượng Increment, khả năng đạt mục tiêu, thời gian chờ và phản hồi của người tham gia.
-6. **Điều chỉnh dựa trên bằng chứng:** đổi thời lượng, cách chuẩn bị, số người tham gia hoặc cách lấy phản hồi nếu nhịp đang không hiệu quả.
+1. **List decisions needing feedback:** business rules, architecture, user demand, operational quality, or strategy.
+2. **Define useful evidence:** e.g., same-day technical tests, usability sessions after prototypes, retention data after seven days.
+3. **Estimate current latency:** how long from raising a question to having usable evidence?
+4. **Pick timebox and feedback channel:** aim for the shortest useful learning loop at acceptable risk and cost.
+5. **Trial over several cycles:** observe Increment quality, goal achievement, wait times, and participant feedback.
+6. **Adjust based on evidence:** tune duration, preparation, participants, or feedback collection if the cadence is ineffective.
 
-**Đừng chỉ hỏi “Sprint nên dài một hay hai tuần?”** Hỏi thêm: “Lát cắt sản phẩm có đủ nhỏ để hoàn tất không?”, “Bên liên quan có tham gia được không?”, “Chúng ta có thể biết được điều gì sau mỗi chu kỳ?” và “Năng lực kiểm thử/phát hành có hỗ trợ nhịp này không?”.
+**Do not only ask "Should Sprints be one week or two weeks?"** Also ask: "Are slices small enough to finish?", "Can stakeholders participate?", "What can we actually learn each cycle?", and "Does our testing/release capability support this cadence?"
 
-## 12. Ví dụ lập lịch: nhóm Scrum hai tuần phát triển tính năng “Học tiếp”
+## 12. Scheduling Example: Two-Week Scrum Team Building "Continue Learning"
 
-Lịch dưới là **minh họa**, không phải công thức bắt buộc. Nhóm giả sử dùng Sprint hai tuần (10 ngày làm việc), có Product Owner, Scrum Master và Developers, sử dụng CI và phản hồi người học khi có lát cắt thử được.
+The schedule below is **illustrative**, not a mandatory formula. Suppose the team uses two-week Sprints (10 working days) with a Product Owner, Scrum Master, and Developers, running CI and gathering learner feedback when testable slices are ready.
 
-| Thời điểm minh họa | Hoạt động và giới hạn | Phản hồi/đầu ra cần có |
+| Illustrative Timing | Activity and Limit | Feedback / Output Needed |
 | --- | --- | --- |
-| **Ngày 1** | Sprint Planning có timebox phù hợp; xác định Sprint Goal và kế hoạch | Sprint Goal: học viên đã đăng nhập quay lại đúng bài dở trong phạm vi an toàn |
-| **Mỗi ngày làm việc** | Daily Scrum 15 phút; Developers phối hợp thêm khi cần | Kịp phát hiện chặn việc và cập nhật cách đạt Sprint Goal |
-| **Mỗi thay đổi mã** | CI, kiểm thử tự động và review theo chính sách nhóm | Phản hồi nhanh về tính đúng đắn và khả năng tích hợp |
-| **Ngày 2–3** | Prototype hoặc lát cắt nhỏ; phiên quan sát người dùng theo lịch đã thống nhất | Học viên có tìm thấy nút và hiểu cách tiếp tục học không? |
-| **Ngày 4–6** | Hoàn thiện Increment và kiểm thử; dùng bảng workflow theo giới hạn WIP phù hợp | Hành vi đạt acceptance criteria và Definition of Done |
-| **Khi Increment sẵn sàng** | Phát hành có kiểm soát theo điều kiện vận hành | Dữ liệu hành vi, lỗi và phản hồi sớm từ nhóm dùng thử |
-| **Ngày 7–9** | Quan sát kết quả đã có, refine backlog; quyết định phần tiếp theo theo dữ liệu | Nêu rõ điều đã biết, giả định chưa kiểm chứng và rủi ro |
-| **Ngày 10** | Sprint Review và Sprint Retrospective có timebox phù hợp | Thích ứng Product Backlog; chọn cải tiến cách làm cho Sprint sau |
+| **Day 1** | Appropriately timeboxed Sprint Planning; define Sprint Goal and plan | Sprint Goal: logged-in learners return to the right paused lesson within safe scope |
+| **Every workday** | 15-minute Daily Scrum; Developers coordinate further as needed | Spot blockers early and update how to achieve Sprint Goal |
+| **Every code change** | CI, automated tests, and reviews per team policy | Fast feedback on correctness and integrability |
+| **Days 2–3** | Prototype or small slice; scheduled user observation session | Do learners spot the button and understand how to continue? |
+| **Days 4–6** | Finish Increment and testing; use workflow board with suitable WIP limits | Behavior meets acceptance criteria and Definition of Done |
+| **When Increment is ready** | Controlled release under operational conditions | Behavioral data, errors, and early trial-group feedback |
+| **Days 7–9** | Inspect available results, refine backlog; decide next part from data | State knowns, untested assumptions, and risks clearly |
+| **Day 10** | Appropriately timeboxed Sprint Review and Sprint Retrospective | Adapt Product Backlog; pick workflow improvements for next Sprint |
 
-Nếu chỉ số sản phẩm là “tỷ lệ quay lại trong bảy ngày”, học viên mới được đưa vào thử ở ngày 9 **chưa có đủ cửa sổ quan sát** khi Sprint kết thúc ngày 10. Nhóm cần tiếp tục theo dõi sau Sprint, không tuyên bố outcome đã được chứng minh chỉ để có con số ở Sprint Review.
+If the product metric is "seven-day return rate," a learner entering the trial on day 9 **does not yet have a full observation window** when the Sprint ends on day 10. The team must keep tracking post-Sprint rather than claiming the outcome is proven just to show a number at Sprint Review.
 
-### Ba loại công việc có thể diễn ra song song
+### Three Types of Work Running in Parallel
 
 ~~~text
-Trong Sprint hai tuần:
-  Phát triển:  [lát cắt A] → [lát cắt B] → kiểm tra/Done
-  Chất lượng: [CI & kiểm thử lặp lại ở mỗi thay đổi...]
-  Phản hồi:   [usability] → [thử dùng] → [dữ liệu đủ cửa sổ]
-                                           ↘ có thể sau Sprint
+Within a two-week Sprint:
+  Development: [slice A] -> [slice B] -> verify/Done
+  Quality:     [CI & automated tests on every change...]
+  Feedback:    [usability] -> [trial use] -> [full data window]
+                                              \-> possibly post-Sprint
 ~~~
 
-Timebox của Sprint bảo đảm **mốc xem xét và điều chỉnh kế hoạch**; nó không ép tất cả thông tin từ thị trường phải xuất hiện đúng ngày cuối Sprint.
+The Sprint timebox guarantees **a checkpoint to inspect and adapt the plan**; it does not force all market evidence to appear on the last day of the Sprint.
 
-## 13. Ví dụ khác: đội hỗ trợ theo Kanban không có Sprint cố định
+## 13. Another Example: A Kanban Support Team Without Fixed Sprints
 
-Một nhóm phụ trách lỗi và yêu cầu hỗ trợ nền tảng có công việc đến không đều, trong đó có sự cố cần xử lý ngay. Nếu ép toàn bộ công việc vào Sprint hai tuần, việc ưu tiên khẩn có thể làm Sprint Goal liên tục không ổn định. Nhóm cân nhắc quản lý theo Kanban:
+A team handling platform bugs and support requests receives uneven arrivals, including incidents needing immediate action. Forcing everything into two-week Sprints could constantly destabilize the Sprint Goal. The team considers managing via Kanban:
 
-- **Khi nhận yêu cầu:** Phân loại tác động, điều kiện khẩn cấp và mức độ rủi ro theo chính sách công khai.
-- **Khi có năng lực:** Kéo việc ưu tiên từ Ready, giữ giới hạn WIP và tránh khởi động thêm quá nhiều việc.
-- **Hằng ngày:** Kiểm tra item già đi, công việc bị chặn và các trường hợp cần hỗ trợ giữa vai trò.
-- **Hằng tuần hoặc hai tuần:** Xem phân bố cycle time, lý do chờ và phản hồi người yêu cầu để thử cải tiến workflow.
-- **Hằng tháng hoặc khi cần quyết định lớn:** Xem nhu cầu năng lực, rủi ro vận hành và cải tiến có thể cần quản lý cấp tổ chức.
+- **On intake:** Classify impact, urgency criteria, and risk levels per public policies.
+- **When capacity opens:** Pull prioritized items from Ready, keep WIP limits, and avoid starting too many items.
+- **Daily:** Inspect aging items, blocked work, and cases needing cross-role help.
+- **Weekly or biweekly:** Review cycle time distributions, wait causes, and requester feedback to trial workflow improvements.
+- **Monthly or at major decision points:** Review capacity needs, operational risks, and improvements requiring organizational management.
 
-Nhịp trên là **quy ước gợi ý**, điều chỉnh theo số lượng việc và mức độ biến thiên. Dòng công việc có thể liên tục dù nhóm vẫn có những **timebox ngắn cho giải quyết sự cố, điều tra nguyên nhân, review chính sách hoặc thử nghiệm kỹ thuật**.
+These cadences are **suggested conventions**, adjusted for volume and variability. Workflow can be continuous while the team still uses **short timeboxes for incident resolution, root-cause investigation, policy reviews, or technical experiments**.
 
-### Một ngày có sự cố
+### A Day with an Incident
 
-Giả sử hệ thống lỗi lưu tiến độ khiến người dùng mất dữ liệu. Nhóm không chờ đến buổi replenishment tiếp theo; chính sách xử lý khẩn cấp kích hoạt ngay, ưu tiên khôi phục an toàn và thông báo người có trách nhiệm. Sau sự cố, nhóm có thể timebox một phiên hậu kiểm để xác định các điều kiện dẫn đến lỗi và hành động phòng ngừa.
+Suppose a progress-save bug causes users to lose data. The team does not wait for the next replenishment session; the emergency handling policy activates immediately, prioritizing safe recovery and notifying accountable people. Afterward, the team can timebox a postmortem to identify contributing conditions and preventive actions.
 
-Điều này minh họa rằng **nhịp định kỳ là mặc định cho công việc bình thường, không thay thế cơ chế phản ứng theo sự kiện nghiêm trọng**.
+This illustrates that **recurring cadences are the default for normal work, not a replacement for responding to severe events**.
 
-## 14. Đo hiệu quả nhịp phản hồi bằng dữ liệu phù hợp
+## 14. Measuring Cadence Effectiveness with Suitable Data
 
-Không nên đánh giá timebox chỉ bằng tỷ lệ cuộc họp kết thúc đúng giờ. Hãy xem liệu nó có giúp nhóm **phát hiện vấn đề sớm, quyết định nhanh và giao giá trị an toàn hơn**.
+Do not judge a timebox solely by the percentage of meetings ending on time. Examine whether it helps the team **detect problems earlier, decide faster, and deliver value more safely**.
 
-| Góc nhìn | Cách quan sát | Điều có thể học |
+| Perspective | What to Observe | What You Can Learn |
 | --- | --- | --- |
-| **Thời gian chờ phản hồi** | Khoảng từ lúc cần quyết định đến lúc nhận bằng chứng đủ dùng | Người có thông tin hoặc quy trình nào đang làm chậm việc học? |
-| **Thời gian hoàn tất công việc** | Cycle time theo loại việc và ranh giới nhất quán | Timebox có đang kèm theo việc chia nhỏ, giảm chờ và hoàn thành nhanh hơn? |
-| **Khả năng dự báo** | Phân bố cycle time, tỷ lệ hoàn tất mục tiêu, lý do mục chưa Done | Cam kết có phù hợp năng lực và bất định không? |
-| **Chất lượng kỹ thuật** | Lỗi hồi quy, lỗi production, độ tin cậy CI, thời gian phục hồi | Tăng nhịp có làm giảm chất lượng hay tăng việc làm lại không? |
-| **Giá trị sản phẩm** | Tỷ lệ hoàn thành tác vụ, retention, phản hồi khả dụng theo phân khúc | Các lát cắt có giải quyết vấn đề người dùng hay không? |
-| **Chi phí phối hợp** | Thời gian họp, số người tham gia, số quyết định hoặc vấn đề được tháo gỡ | Buổi nào đang quá dày, thiếu thông tin hoặc có thể chuyển sang bất đồng bộ? |
-| **Nhịp làm việc bền vững** | Gián đoạn, làm thêm giờ thường xuyên, công việc chuyển chu kỳ, phản hồi nhóm | Cách tổ chức có tạo áp lực không bền vững không? |
+| **Feedback wait time** | Elapsed time from needing a decision to having usable evidence | Which informed person or process is slowing learning? |
+| **Work completion time** | Cycle time by work type with consistent boundaries | Is the timebox paired with smaller slices, less waiting, and faster completion? |
+| **Predictability** | Cycle time distribution, goal hit rate, reasons items miss Done | Are commitments aligned with capacity and uncertainty? |
+| **Technical quality** | Regression bugs, production defects, CI reliability, recovery time | Is increasing cadence degrading quality or raising rework? |
+| **Product value** | Task completion rate, retention, usability feedback by segment | Are slices actually solving user problems? |
+| **Coordination cost** | Meeting time, attendee count, decisions made or blockers cleared | Which sessions are too heavy, under-informed, or suited for async? |
+| **Sustainable pace** | Interruptions, frequent overtime, carried-over work, team feedback | Is the work structure creating unsustainable pressure? |
 
-### Ví dụ đo phản hồi sau khi đổi nhịp
+### Example: Measuring Feedback After Changing Cadence
 
-Giả sử nhóm thay phiên review sản phẩm mỗi tháng thành **review lát cắt với người dùng mỗi tuần khi có bản thử**. Trước thay đổi, một vấn đề giao diện thường chỉ được phát hiện sau 20 ngày; sau vài chu kỳ, nhiều vấn đề được phát hiện trong 5–7 ngày. Đây là tín hiệu tốt về **độ trễ học hỏi**. Nhưng cần tiếp tục kiểm tra:
+Suppose a team switches from monthly product reviews to **weekly slice reviews with users whenever a trial build exists**. Before the change, a UI issue typically surfaced after 20 days; after several cycles, many issues are spotted within 5–7 days. This is a good signal on **learning latency**. Still, keep checking:
 
-- Mẫu người dùng có phù hợp không?
-- Buổi review có tạo quyết định hoặc thay đổi backlog không?
-- Có phát hiện sớm hơn nhưng phát hành chậm hơn do họp quá nhiều không?
-- Lỗi, nợ kỹ thuật và kết quả học tập có bị ảnh hưởng không?
+- Is the user sample representative?
+- Do reviews lead to decisions or backlog changes?
+- Are issues found earlier yet released slower due to excessive meetings?
+- Are defects, technical debt, and learning outcomes affected?
 
-Các số trong ví dụ là **giả định minh họa**, chưa chứng minh một công thức cải tiến chung. Khi thay đổi độ dài Sprint hoặc cách tách story, các chỉ số flow cũng có thể đổi ý nghĩa; nhóm phải chú thích và so sánh có bối cảnh.
+Numbers in the example are **illustrative assumptions**, not proof of a universal improvement formula. When changing Sprint length or story splitting, flow metrics can shift in meaning too; teams must annotate and compare in context.
 
-## 15. Khi timebox hết mà công việc chưa xong
+## 15. When the Timebox Expires Before Work Is Done
 
-Đây là thời điểm thể hiện rõ nhất liệu nhóm hiểu timebox đúng hay không. Các bước xử lý:
+This moment shows most clearly whether a team understands timeboxing properly. Steps to handle it:
 
-1. **Nêu trạng thái thật:** phần nào đã đạt acceptance criteria và Definition of Done, phần nào chưa; không đổi nhãn chỉ để báo cáo đẹp.
-2. **Bảo vệ tiêu chuẩn bắt buộc:** kiểm thử quan trọng, phân quyền, tính đúng đắn dữ liệu, yêu cầu vận hành và tuân thủ không bị bỏ qua.
-3. **Kiểm tra mục tiêu:** mục tiêu học hỏi hoặc Sprint Goal đã đạt chưa? Điều gì còn rủi ro?
-4. **Phân loại nguyên nhân:** việc quá lớn, giả định sai, nhiều phụ thuộc, sự cố phát sinh, nguồn lực thay đổi hay thiếu kỹ năng?
-5. **Chọn hành động:** thu hẹp hoặc tách phần còn lại, làm rõ thêm, thay đổi thứ tự backlog, bổ sung năng lực hoặc điều chỉnh cam kết tương lai.
-6. **Đưa bài học vào nhịp kế tiếp:** thay cách chuẩn bị, giới hạn WIP, thử phương pháp học sớm hơn hoặc xem lại thời lượng timebox nếu cần.
+1. **State true status:** what met acceptance criteria and Definition of Done, and what did not; never relabel items just to make reports look good.
+2. **Protect mandatory standards:** essential tests, permissions, data correctness, operational requirements, and compliance are not skipped.
+3. **Inspect the goal:** was the learning goal or Sprint Goal met? What remains at risk?
+4. **Classify root causes:** work too big, wrong assumptions, heavy dependencies, incidents, capacity shifts, or missing skills?
+5. **Choose action:** narrow or split remaining work, clarify further, reorder backlog, add support, or adjust future commitments.
+6. **Feed lessons into the next cycle:** change preparation, WIP limits, earlier learning methods, or revisit timebox length if needed.
 
-### Ví dụ với Sprint
+### Example with a Sprint
 
-Sprint Goal là “Học viên có thể tiếp tục bài đang dở”. Đến cuối Sprint, Developers đã có giao diện nhưng đường dẫn đôi khi hiển thị tiến độ của phiên đăng nhập cũ. Không thể gọi Increment đó Done hoặc phát hành cho người dùng rộng chỉ để đáp ứng mốc. Nhóm nêu rủi ro trung thực trong Sprint Review, hoàn thiện hoặc điều chỉnh backlog trong kỳ tiếp theo theo quyết định của Product Owner và Developers, đồng thời cải thiện cơ chế kiểm thử.
+The Sprint Goal is "Learners can resume their paused lesson." By Sprint end, Developers built the UI yet the route occasionally shows progress from a prior login session. The Increment cannot be called Done or released broadly just to hit the milestone. The team reports the risk honestly at Sprint Review, finishes or adjusts the backlog in the next cycle per Product Owner and Developers' decisions, and improves test coverage.
 
-### Ví dụ với spike
+### Example with a Spike
 
-Spike hai ngày chưa xác định được cơ chế đồng bộ an toàn. Kết quả hợp lệ là: “Đã loại trừ phương án A qua trường hợp ghi đè; phương án B có triển vọng nhưng cần thử khi mất kết nối; đề xuất thêm một ngày với kịch bản rõ”. Người có trách nhiệm đánh đổi chi phí và rủi ro để quyết định có duyệt bước khám phá mới hay thay chiến lược.
+A two-day spike has not identified a safe sync mechanism. A valid outcome is: "Ruled out option A via overwrite edge case; option B looks promising but needs testing on connection loss; proposing one extra day with explicit scenarios." Accountable people weigh cost and risk to decide whether to approve further exploration or change strategy.
 
-**Hết timebox là điểm quyết định, không phải phép màu biến phần chưa đủ chất lượng thành công việc hoàn thành.**
+**Timebox expiration is a decision point, not magic turning sub-quality work into finished work.**
 
-## 16. Những sai lầm phổ biến
+## 16. Common Pitfalls
 
-### 16.1. Xem timebox như deadline phải hoàn thành mọi thứ
+### 16.1. Treating Timeboxes as Deadlines to Finish Everything
 
-Timebox giới hạn hoạt động và tạo mốc phản hồi; các tiêu chuẩn an toàn không mất hiệu lực khi hết giờ. Nếu nội dung quá lớn, giảm phạm vi thành lát cắt tạo giá trị, không “đẩy Done giả”.
+A timebox bounds an activity and creates a feedback checkpoint; safety standards do not expire when the clock runs out. If scope is too large, trim to a valuable slice—do not "push fake Done."
 
-### 16.2. Sprint ngắn hơn chắc chắn tạo nhiều giá trị hơn
+### 16.2. Assuming Shorter Sprints Always Create More Value
 
-Nếu CI chậm, quy tắc chưa rõ và không có lát cắt sử dụng được, Sprint một tuần chỉ làm nhóm lập kế hoạch thường xuyên hơn. Nhịp cần phù hợp năng lực tạo Increment và nhận bằng chứng.
+If CI is slow, rules are unclear, and no usable slice exists, a one-week Sprint just makes the team plan more often. Cadence must match the capability to produce Increments and gather evidence.
 
-### 16.3. Dùng Sprint Review như lễ báo cáo hoàn thành nhiệm vụ
+### 16.3. Using Sprint Review as a Task-Completion Status Ceremony
 
-Sprint Review cần quan sát kết quả và môi trường sản phẩm với các bên liên quan, sau đó điều chỉnh ưu tiên. Báo số ticket không thay thế được phản hồi về giá trị.
+Sprint Review should inspect outcomes and the product environment with stakeholders, then adapt priorities. Reporting ticket counts cannot replace feedback on value.
 
-### 16.4. Cho rằng có Daily Scrum thì mọi trở ngại sẽ tự biến mất
+### 16.4. Assuming Daily Scrum Makes Every Impediment Vanish
 
-Daily Scrum giúp Developers nhìn và điều chỉnh kế hoạch; điểm nghẽn về quyền truy cập, phê duyệt, nhân sự hoặc công cụ có thể cần sự tham gia của quản lý và bộ phận liên quan.
+Daily Scrum helps Developers inspect and adapt their plan; bottlenecks involving permissions, approvals, staffing, or tooling may require management and external partners to step in.
 
-### 16.5. Tổ chức phản hồi quá dày mà không có bằng chứng mới
+### 16.5. Running Feedback Sessions Too Often Without New Evidence
 
-Mời người dùng họp mỗi ngày khi sản phẩm chưa thay đổi hoặc câu hỏi không rõ thường gây mệt mỏi. Nhịp tốt là **khi có điều đáng học và đủ dữ liệu để thảo luận**.
+Inviting users daily when the product has not changed or questions are unclear causes fatigue. Good cadence happens **when there is something worth learning and enough data to discuss**.
 
-### 16.6. Chỉ chờ cuộc họp định kỳ mới sửa vấn đề khẩn cấp
+### 16.6. Waiting Only for Scheduled Meetings to Fix Urgent Issues
 
-Sự cố bảo mật, lỗi mất dữ liệu hoặc vấn đề khách hàng nghiêm trọng cần cơ chế xử lý theo rủi ro, không chờ Sprint Review hoặc buổi service delivery review.
+Security incidents, data-loss bugs, or critical customer issues need risk-based response workflows, not waiting for Sprint Review or a service delivery review.
 
-### 16.7. Dùng timebox để né câu hỏi khó
+### 16.7. Using Timeboxes to Dodge Hard Questions
 
-Kết thúc cuộc thảo luận đúng giờ nhưng không ghi quyết định, người phụ trách và câu hỏi còn mở sẽ làm công việc bị lặp lại. Cần dùng phần cuối timebox để chốt **điều đã biết, điều chưa biết và bước tiếp theo**.
+Ending a discussion on time without recording decisions, owners, and open questions causes work to repeat. Use the end of a timebox to lock in **knowns, unknowns, and next steps**.
 
-### 16.8. Đánh đồng cadence và tốc độ làm việc của từng cá nhân
+### 16.8. Equating Cadence with Individual Work Speed
 
-Nhiều lần họp hơn hoặc nhiều ticket Done hơn không chứng minh năng suất cao. Nên quan sát outcome, flow, chất lượng và sự bền vững; tránh xếp hạng cá nhân từ cycle time hay story point.
+More meetings or more Done tickets do not prove high productivity. Observe outcomes, flow, quality, and sustainability; avoid ranking individuals by cycle time or story points.
 
-### 16.9. Đo outcome khi chưa đủ cửa sổ quan sát
+### 16.9. Evaluating Outcomes Before the Observation Window Completes
 
-Một thử nghiệm muốn đánh giá retention bảy ngày cần đủ bảy ngày theo dõi cho những người tham gia phù hợp. Không được thay “số người mở trang trong hai giờ” thành kết luận về retention chỉ vì timebox sắp hết.
+An experiment evaluating seven-day retention needs seven full days of tracking eligible participants. Do not substitute "page opens in two hours" as a retention conclusion just because the timebox is ending.
 
-### 16.10. Chọn nhịp rồi không bao giờ xem lại
+### 16.10. Picking a Cadence and Never Reviewing It
 
-Nhịp phù hợp khi nhóm có bốn người và sản phẩm còn mới có thể không còn tốt khi nhóm phát triển, phụ thuộc thay đổi hoặc công việc chuyển sang vận hành. Cần định kỳ đánh giá cơ chế đang dùng bằng bằng chứng thực tế.
+A cadence that fit a four-person team on a new product may stop working when the team grows, dependencies shift, or work moves into operations. Periodically evaluate current mechanisms using real evidence.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập A — Phân biệt khái niệm
+### Exercise A — Distinguishing Concepts
 
-Phân loại từng phát biểu:
+Classify each statement:
 
-1. “Dành tối đa 60 phút để làm rõ ba story ưu tiên.”
-2. “Mỗi sáng Developers kiểm tra cách đạt Sprint Goal trong 15 phút.”
-3. “Một ticket mất 3,5 ngày từ lúc bắt đầu làm tới Done.”
-4. “Bên đối tác cần bản báo cáo trước 17:00 thứ Sáu.”
-5. “Ngay khi có tính năng thử được, nhóm mời năm học viên phù hợp thực hiện tác vụ.”
+1. "Spend at most 60 minutes clarifying three top-priority stories."
+2. "Every morning Developers inspect how to reach the Sprint Goal in 15 minutes."
+3. "A ticket took 3.5 days from starting work to Done."
+4. "The partner needs the report before 17:00 Friday."
+5. "As soon as a testable feature is ready, the team invites five suitable learners to perform the task."
 
-**Gợi ý:** (1) timebox; (2) vừa là timebox của Daily Scrum vừa thuộc nhịp hằng ngày; (3) cycle time nếu ranh giới đo rõ; (4) deadline; (5) vòng phản hồi theo sự kiện có giá trị, không nhất thiết theo lịch cố định.
+**Hint:** (1) timebox; (2) both the Daily Scrum timebox and a daily cadence; (3) cycle time if measurement boundaries are clear; (4) deadline; (5) an event-driven feedback loop tied to value, not necessarily a fixed calendar interval.
 
-### Bài tập B — Thiết kế timebox khám phá
+### Exercise B — Designing an Exploratory Timebox
 
-Tình huống: Nhóm định thêm nhắc học qua ứng dụng nhưng chưa biết học viên có thực sự muốn nhận thông báo.
+Scenario: The team plans to add in-app study reminders yet does not know whether learners actually want notifications.
 
-Hãy điền:
+Fill in:
 
 ~~~text
-Giả định cần kiểm chứng:
-Đối tượng người học:
-Quyết định cần hỗ trợ:
-Timebox tối đa:
-Phương pháp quan sát/thử nghiệm:
-Sản phẩm đầu ra:
-Giới hạn an toàn và quyền riêng tư:
-Khi nào đủ bằng chứng để tiếp tục:
-Nếu chưa đủ bằng chứng thì làm gì:
+Assumption to validate:
+Target learner audience:
+Decision to support:
+Maximum timebox:
+Observation / experiment method:
+Output:
+Safety and privacy boundaries:
+When evidence is enough to proceed:
+What to do if evidence is insufficient:
 ~~~
 
-**Gợi ý:** Có thể bắt đầu bằng phỏng vấn tình huống đã xảy ra và prototype thông báo; nếu cần chứng minh tác động hành vi, phải thiết kế phép đo có nhóm so sánh hoặc phương pháp phù hợp hơn. Đừng tuyên bố “người dùng thích” chỉ vì vài người nói “có thể hữu ích”.
+**Hint:** Start with interviews about past situations and notification prototypes; if behavioral impact must be proven, design an experiment with a comparison group or stronger method. Do not declare "users like it" just because a few say "might be useful."
 
-### Bài tập C — Chọn nhịp cho ba nhóm khác nhau
+### Exercise C — Choosing Cadences for Three Different Teams
 
-| Nhóm | Bối cảnh | Nhịp cần đề xuất |
+| Team | Context | Cadence to Propose |
 | --- | --- | --- |
-| **A** | Xây sản phẩm mới; nhiều giả định giá trị; nhóm liên chức năng và tiếp xúc được người dùng | Chọn độ dài Sprint hoặc timebox học hỏi; giải thích khi nào kiểm tra outcome |
-| **B** | Xử lý lỗi sản xuất và yêu cầu hỗ trợ đến liên tục, thay đổi độ khẩn thường xuyên | Chọn workflow, WIP, cách replenishment và phản ứng theo sự cố |
-| **C** | Làm tính năng xử lý dữ liệu nhạy cảm, kiểm thử tích hợp tốn thời gian | Chọn nhịp CI và kiểm chứng rủi ro, thời gian review tuân thủ, cơ chế giao phần nhỏ an toàn |
+| **A** | Building a new product; many value assumptions; cross-functional team with user access | Pick Sprint length or learning timebox; explain when to check outcomes |
+| **B** | Handling continuous incoming production bugs and support requests with shifting urgency | Pick workflow, WIP, replenishment method, and incident response |
+| **C** | Building features processing sensitive data with slow integration testing | Pick CI and risk-validation cadence, compliance review timing, and safe small-delivery mechanism |
 
-Hãy trả lời **vì sao chọn nhịp ấy, tín hiệu nào cho thấy nhịp không hiệu quả và khi nào phải điều chỉnh**. Không có một tần suất đúng cho mọi tình huống.
+Answer **why that cadence fits, what signals show it is ineffective, and when to adjust**. There is no single frequency right for every situation.
 
-### Bài tập D — Khi kết thúc timebox không có Increment
+### Exercise D — When a Timebox Ends Without an Increment
 
-Một nhóm đặt Sprint hai tuần để phát hành chức năng “Học tiếp”. Cuối Sprint, giao diện hoạt động nhưng dữ liệu tiến độ của hai thiết bị còn có nguy cơ ghi đè sai.
+A team sets a two-week Sprint to release "Continue learning." At Sprint end, the UI works yet progress data across two devices still risks incorrect overwrites.
 
-1. Hạng mục này có thể coi là Done không? Vì sao?
-2. Có thể trình bày điều gì tại Sprint Review một cách trung thực?
-3. Developers, Product Owner và các bên liên quan cần quyết định gì về phạm vi và ưu tiên kế tiếp?
-4. Nhóm nên thay đổi cách chia story, kiểm thử hoặc giới hạn WIP ra sao?
-5. Nếu muốn rút ngắn Sprint từ hai tuần xuống một tuần, bằng chứng nào cần có trước khi quyết?
+1. Can this item be considered Done? Why or why not?
+2. What can be presented honestly at Sprint Review?
+3. What must Developers, the Product Owner, and stakeholders decide about next scope and priorities?
+4. How should the team change story splitting, testing, or WIP limits?
+5. If wanting to shorten Sprints from two weeks to one week, what evidence is needed before deciding?
 
-**Gợi ý:** Không gọi Increment Done nếu chưa đáp ứng Definition of Done. Có thể trình bày bài học, rủi ro và phần đã thực hiện mà không tuyên bố hoàn thành. Tối ưu nhịp phải đi cùng cách chia lát cắt và chất lượng, không chỉ thay con số “hai” thành “một”.
+**Hint:** Do not call an Increment Done if it fails the Definition of Done. Present lessons, risks, and completed parts without claiming completion. Optimizing cadence must go hand in hand with slicing and quality, not just changing "two" to "one."
 
-## 18. Checklist áp dụng trong nhóm
+## 18. Team Application Checklist
 
-- [ ] Nêu rõ **quyết định hoặc kết quả** mà timebox cần hỗ trợ.
-- [ ] Đặt **giới hạn thời gian** và người có trách nhiệm chốt bước tiếp theo.
-- [ ] Nêu **phạm vi có thể thay đổi** và **tiêu chuẩn chất lượng không được bỏ qua**.
-- [ ] Xác định **sản phẩm đầu ra hoặc bằng chứng** có thể đọc/kiểm tra.
-- [ ] Phân biệt **deadline, timebox, cadence, cycle time và lead time**.
-- [ ] Chọn nhịp dựa trên **độ bất định, rủi ro, tốc độ tạo bằng chứng và chi phí phối hợp**.
-- [ ] Thiết lập vòng phản hồi kỹ thuật đủ nhanh và đáng tin.
-- [ ] Có cách nhận phản hồi người dùng **trước khi tích lũy quá nhiều chức năng chưa kiểm chứng**.
-- [ ] Không chờ cuộc họp định kỳ khi có sự cố hoặc rủi ro nghiêm trọng cần xử lý ngay.
-- [ ] Nếu dùng Scrum, bảo vệ **Sprint Goal, Definition of Done và các timebox sự kiện**.
-- [ ] Nếu dùng Kanban, quan sát **flow, WIP, work item age và chính sách kéo việc**.
-- [ ] Chỉ đánh giá các chỉ số sản phẩm khi **cửa sổ quan sát và chất lượng dữ liệu** đủ phù hợp.
-- [ ] Khi timebox hết, ghi **điều đã học, công việc chưa Done và quyết định tiếp theo**.
-- [ ] Có mốc đánh giá lại xem nhịp hiện tại có tạo phản hồi hữu ích và bền vững không.
+- [ ] Clearly state the **decision or outcome** the timebox needs to support.
+- [ ] Set a **time limit** and designate who is accountable for deciding next steps.
+- [ ] Specify **adjustable scope** and **non-negotiable quality standards**.
+- [ ] Define **outputs or evidence** that can be read/inspected.
+- [ ] Distinguish **deadline, timebox, cadence, cycle time, and lead time**.
+- [ ] Select cadences based on **uncertainty, risk, speed of evidence generation, and coordination cost**.
+- [ ] Establish technical feedback loops that are fast and reliable enough.
+- [ ] Include ways to get user feedback **before accumulating too many unverified features**.
+- [ ] Do not wait for scheduled meetings when severe incidents or risks require immediate action.
+- [ ] If using Scrum, protect the **Sprint Goal, Definition of Done, and event timeboxes**.
+- [ ] If using Kanban, monitor **flow, WIP, work item age, and pull policies**.
+- [ ] Evaluate product metrics only when **observation windows and data quality** are adequate.
+- [ ] When a timebox ends, record **what was learned, unfinished work, and the next decision**.
+- [ ] Set checkpoints to review whether the current cadence produces useful, sustainable feedback.
 
-## 19. Tài liệu đọc tiếp và điểm cần nhớ
+## 19. Further Reading and Key Takeaways
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 nguyên tắc](https://agilemanifesto.org/principles.html): giao phần mềm sớm, hợp tác thường xuyên, phản hồi và cải tiến.
-- [The Scrum Guide](https://scrumguides.org/): Sprint và các timebox Scrum chính thức; trách nhiệm của Scrum Team, Sprint Goal, Increment và Definition of Done.
-- [The Kanban Guide](https://kanbanguides.org/): định nghĩa và quản lý workflow, WIP, SLE, cycle time và các số đo dòng chảy.
-- Kent Beck và Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004): những thực hành phát triển phần mềm dựa trên phản hồi kỹ thuật nhanh, hợp tác và chất lượng.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html): early software delivery, frequent collaboration, feedback, and improvement.
+- [The Scrum Guide](https://scrumguides.org/): Sprints and official Scrum timeboxes; accountabilities of the Scrum Team, Sprint Goal, Increment, and Definition of Done.
+- [The Kanban Guide](https://kanbanguides.org/): defining and managing workflows, WIP, SLE, cycle time, and flow metrics.
+- Kent Beck and Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd ed. (2004): software practices built on fast technical feedback, collaboration, and quality.
 
-**Điều cốt lõi:** Timebox hữu ích khi nhóm dùng **giới hạn thời gian để tập trung, học và ra quyết định**, còn nhịp phản hồi hữu ích khi giúp **phát hiện sớm điều cần thay đổi**. Một cách lập kế hoạch thích ứng tốt kết hợp những vòng phản hồi nhanh phù hợp với từng loại công việc, giữ tiêu chuẩn chất lượng và cập nhật kế hoạch bằng bằng chứng thực tế thay vì cố bảo vệ dự báo ban đầu.
+**Core point:** Timeboxes work when teams use **time limits to focus, learn, and decide**, and feedback cadences work when they help **spot what needs changing early**. Good adaptive planning pairs fast feedback loops suited to each type of work, upholds quality standards, and updates plans from real evidence instead of defending initial forecasts.

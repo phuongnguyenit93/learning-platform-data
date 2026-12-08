@@ -1,138 +1,138 @@
-# Transferred ownership — Chuyển quyền sở hữu đối tượng an toàn
+# Transferred ownership — Safely transferring object ownership
 
-## 1. Chuyển owner là thay đổi thẩm quyền trên đối tượng
+## 1. Transferring owner is a change of authority over the object
 
-**Transferred ownership** là trạng thái hoặc kết quả sau khi quyền sở hữu nghiệp vụ của một đối tượng được chuyển từ chủ thể này sang chủ thể khác theo một quy trình được cấp phép.
+**Transferred ownership** is the state or outcome after business ownership of an object is transferred from one principal to another through an authorized process.
 
-Nếu policy cho owner được đọc, chỉnh sửa, chia sẻ hoặc quản lý đối tượng, thay `owner_id` cũng làm thay đổi người có những khả năng đó. Vì vậy, đây là một operation bảo mật và nghiệp vụ, không chỉ là cập nhật thông tin hiển thị.
+If policy allows the owner to read, edit, share, or manage an object, changing `owner_id` also changes who holds those capabilities. Therefore, this is both a security and business operation, not merely a display-metadata update.
 
-Bài thuộc chương **Object Ownership** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là bảo vệ quy tắc nghiệp vụ khi đổi owner: đúng người chuyển, đúng người nhận, đúng tenant, đúng phiên bản đối tượng và không làm mất lịch sử phục vụ phê duyệt độc lập.
+This lesson belongs to the **Object Ownership** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module. The focus is on protecting business rules during an owner change: the right transferor, the right recipient, the right tenant, the right object version, and preserving history for independent approval.
 
-Ví dụ xuyên suốt là một bản nháp đơn mua hàng:
+The running example is a purchase order draft:
 
-- An đang là owner hiện tại.
-- Bình là người nhận được đề nghị tiếp quản.
-- Cả hai là người dùng còn hoạt động trong cùng tenant.
-- Chuyển quyền chỉ được chấp nhận khi đơn còn `DRAFT` trong policy minh họa.
-- Bình phải xác nhận nhận quyền; trước đó An vẫn là owner.
-- Creator, requester và lịch sử maker không được viết lại chỉ vì đổi owner.
+- An is the current owner.
+- Binh is the proposed recipient taking over.
+- Both are active users in the same tenant.
+- Ownership transfer is only allowed while the order is in `DRAFT` under the illustrative policy.
+- Binh must confirm acceptance; prior to that, An remains the owner.
+- Creator, requester, and maker history must not be rewritten merely because the owner changed.
 
-Những thiết kế yếu thường cho phép owner tự gán một `owner_id` bất kỳ, cho owner cũ tiếp tục dùng quyền cache hoặc đổi requester theo owner mới để xóa dấu vết tự duyệt. Một luồng chuyển quyền an toàn phải xử lý rõ các hậu quả đó.
+Weak designs often let an owner arbitrarily assign any `owner_id`, allow the former owner to keep using cached permissions, or overwrite the requester with the new owner to erase self-approval traces. A safe transfer flow must handle those consequences explicitly.
 
-## 2. Owner hiện tại khác creator, requester và assignee
+## 2. Current owner differs from creator, requester, and assignee
 
-| Thuộc tính hoặc quan hệ | Ý nghĩa | Có tự đổi khi chuyển owner không? |
+| Attribute or relationship | Meaning | Does it automatically change on owner transfer? |
 | --- | --- | --- |
-| Current owner | Chủ thể đang giữ quyền/trách nhiệm sở hữu mà policy định nghĩa | Có, đây là mục tiêu của operation |
-| Creator | Chủ thể thực sự tạo đối tượng ban đầu | Không viết lại lịch sử |
-| Requester | Chủ thể đứng phía yêu cầu nghiệp vụ | Không mặc nhiên đổi theo owner |
-| Assignee | Người đang được giao một công việc cụ thể | Theo policy phân công riêng |
-| Reviewer | Người có quyền/assignment xét duyệt | Không tự cấp hoặc thay bằng owner mới |
-| Tenant sở hữu dữ liệu | Miền tổ chức quản lý đối tượng | Không đổi trong luồng cùng tenant của bài |
-| Maker history | Những người đã tham gia phía tạo/sửa/gửi yêu cầu | Không xóa để làm sạch xung đột |
+| Current owner | Principal holding ownership rights/responsibilities defined by policy | Yes, this is the target of the operation |
+| Creator | Principal who actually created the object initially | History is not rewritten |
+| Requester | Principal on the business-request side | Does not implicitly change with the owner |
+| Assignee | Person assigned to a specific task | Follows separate assignment policy |
+| Reviewer | Person with review authority/assignment | Not automatically granted or replaced by the new owner |
+| Owning tenant | Organizational domain managing the object | Does not change in this lesson's same-tenant flow |
+| Maker history | Those involved in creating/editing/submitting the request | Not erased to clear conflicts |
 
-Ví dụ An tạo đề nghị rồi chuyển việc quản lý bản nháp cho Bình. An vẫn là creator và có thể vẫn là requester. Bình trở thành owner không làm đề nghị biến thành một yêu cầu “chưa từng do An tạo”.
+For example, An creates a request and then transfers draft management to Binh. An remains the creator and may remain the requester. Binh becoming the owner does not turn the request into one "never created by An."
 
-Nếu Bình sửa đơn giá hoặc nội dung quan trọng, policy maker–checker có thể đưa Bình vào tập maker. Việc chỉ nhận ownership có được tính là tham gia phía maker hay không phải được nghiệp vụ định nghĩa; không nên tự suy ra chỉ từ tên field.
+If Binh edits unit prices or material content, maker–checker policy may add Binh to the maker set. Whether merely accepting ownership counts as maker participation must be defined by business rules; it should not be inferred solely from field names.
 
-Ownership cũng không nhất thiết luôn thuộc một người dùng. Một số hệ thống có team-owned resource hoặc service-owned resource. Bài này chọn owner là một principal người dùng để minh họa; chuyển sang team/service cần thêm quy tắc về thành viên, năng lực tiếp nhận và trách nhiệm thực hiện.
+Ownership also does not always belong to an individual user. Some systems have team-owned or service-owned resources. This lesson uses a user principal as the owner for illustration; moving to teams/services requires additional rules on membership, acceptance capability, and execution accountability.
 
-## 3. Định nghĩa quyền trước, trong và sau khi chuyển
+## 3. Defining permissions before, during, and after transfer
 
-### 3.1. Chọn semantics của ownership
+### 3.1. Choosing ownership semantics
 
-Trước khi viết API, cần xác định owner được làm gì. Ví dụ policy có thể cho owner sửa nháp nhưng không được tự phê duyệt hoặc thay tenant.
+Before writing the API, determine what the owner is allowed to do. For example, policy may allow an owner to edit drafts but not self-approve or change tenants.
 
 ```text
-Quyền của principal trên object
-    = các nguồn grant/role/quan hệ phù hợp
-      kết hợp với điều kiện theo đối tượng và nghiệp vụ.
+Principal's permission on object
+    = applicable grant/role/relationship sources
+      combined with object-level and business conditions.
 
-Ownership là một nguồn quan hệ,
-không phải quyền bỏ qua mọi điều kiện khác.
+Ownership is one relationship source,
+not a privilege that bypasses every other constraint.
 ```
 
-OWASP nhấn mạnh kiểm tra quyền theo đúng request và quan hệ/thuộc tính đối tượng. Thay đổi quan hệ owner phải được phản ánh trong quyết định quyền thực tế, không chỉ ở màn hình hiển thị. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP emphasizes checking permissions per request and against object relationships/attributes. Ownership relationship changes must be reflected in actual authorization decisions, not just on display screens. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 3.2. Luồng minh họa cần sự chấp nhận của người nhận
+### 3.2. Illustrative flow requiring recipient acceptance
 
-| Giai đoạn | Owner hiện tại | Quyền của người nhận từ đề nghị chuyển | Điều cần tránh |
+| Phase | Current owner | Recipient's permissions from the transfer request | What to avoid |
 | --- | --- | --- | --- |
-| Chưa có đề nghị | An | Không có quyền mới | Đoán recipient ID rồi coi người đó đã nhận |
-| Đề nghị `PENDING` | An | Chỉ xem preview/nhận/từ chối theo policy của transfer | Cấp toàn bộ quyền owner trước khi accept |
-| Chuyển được commit | Bình | Quyền từ quan hệ owner mới, trong giới hạn policy | Owner cũ tiếp tục dùng quan hệ cũ |
-| Đề nghị bị hủy/hết hạn | An nếu chưa có operation khác đổi owner | Không nhận quyền owner từ đề nghị đó | Token hoặc job cũ tự hồi sinh đề nghị |
+| No request yet | An | No new permissions | Guessing recipient ID and treating them as having accepted |
+| Request `PENDING` | An | Only preview/accept/decline per transfer policy | Granting full owner permissions before acceptance |
+| Transfer committed | Binh | Permissions from the new owner relationship, within policy limits | Former owner continuing to use the old relationship |
+| Request cancelled/expired | An (unless another operation changed the owner) | Receives no owner permissions from that request | Old tokens or jobs reviving the request |
 
-Preview trước khi nhận nên chỉ cung cấp dữ liệu cần thiết và được phép tiết lộ cho người nhận. Có một transfer request không mặc nhiên cấp quyền đọc toàn bộ attachment, dữ liệu nhạy cảm hoặc lịch sử nội bộ.
+Pre-acceptance previews should expose only necessary data permitted to be disclosed to the recipient. Having a pending transfer request does not implicitly grant read access to all attachments, sensitive data, or internal history.
 
-### 3.3. Owner cũ có mất mọi quyền không?
+### 3.3. Does the former owner lose all permissions?
 
-Sau commit, An không còn được dùng **quan hệ owner cũ** làm nguồn cho phép hành động mới. Nhưng An có thể vẫn có grant đọc độc lập hoặc quyền auditor hợp lệ.
+After commit, An can no longer use the **former owner relationship** as a source to authorize new actions. However, An might still hold an independent read grant or valid auditor role.
 
-Do đó cần phân biệt:
+Therefore, distinguish between:
 
-- Thu hồi quyền suy ra từ ownership cũ.
-- Thu hồi mọi khả năng truy cập của An trên object.
+- Revoking permissions derived from the former ownership.
+- Revoking every access capability An has on the object.
 
-Hai mục tiêu không giống nhau. Nếu sản phẩm hứa owner cũ mất toàn bộ quyền, phải xem xét cả grant, group, role, link chia sẻ và credential liên quan. Nếu giữ grant độc lập, người nhận cần được biết chính sách chia sẻ sẽ tiếp tục áp dụng.
+These two goals are not identical. If the product promises the former owner loses all access, all grants, groups, roles, sharing links, and related credentials must be examined. If independent grants are kept, the recipient needs to know that existing sharing policies continue to apply.
 
-## 4. Chính sách và state machine của transfer
+## 4. Policy and transfer state machine
 
-### 4.1. Policy được chọn cho ví dụ
+### 4.1. Policy chosen for the example
 
-1. Chỉ chuyển trong cùng tenant; target phải là người dùng còn hoạt động, đủ điều kiện tiếp nhận.
-2. Người tạo đề nghị là owner hiện tại và có quyền transfer theo policy.
-3. Người nhận phải là đúng principal đã được chỉ định, được xác thực khi accept.
-4. Chỉ đối tượng ở `DRAFT` được chuyển bằng luồng này.
-5. Đề nghị gắn với owner, ownership epoch và content version tại lúc tạo.
-6. Có tối đa một đề nghị `PENDING` cho một object.
-7. Đề nghị có thời hạn; retry, xem trang hoặc gửi lại thông báo không tự gia hạn.
-8. Creator, requester, maker history và tenant giữ nguyên.
-9. Owner mới, transfer state, quyền phái sinh cần cập nhật, audit và kết quả idempotency cùng commit.
+1. Transfers occur only within the same tenant; the target must be an active, eligible user.
+2. The request creator is the current owner and holds transfer permission per policy.
+3. The recipient must be the exact designated principal, authenticated at acceptance.
+4. Only objects in `DRAFT` may be transferred via this flow.
+5. The request binds to the owner, ownership epoch, and content version at creation time.
+6. At most one `PENDING` request exists per object.
+7. Requests have an expiration; retries, page views, or resending notifications do not auto-extend it.
+8. Creator, requester, maker history, and tenant remain unchanged.
+9. The new owner, transfer state, derived permissions requiring update, audit, and idempotency result commit together.
 
-Luồng chuyển bắt buộc bởi quản trị, chuyển team hoặc chuyển tenant là các biến thể riêng; chúng không được ngầm dùng chung một endpoint bỏ qua điều kiện.
+Forced administrative transfers, team transfers, or cross-tenant transfers are separate variants; they must not secretly share an endpoint that skips conditions.
 
-### 4.2. Trạng thái của đề nghị khác trạng thái của object
+### 4.2. Request state differs from object state
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Owner đề nghị chuyển
-    PENDING --> ACCEPTED: Người nhận chấp nhận hợp lệ
-    PENDING --> DECLINED: Người nhận từ chối
-    PENDING --> CANCELLED: Người có quyền hủy
-    PENDING --> EXPIRED: Đến deadline
-    PENDING --> SUPERSEDED: Binding owner hoặc nội dung không còn phù hợp
+    [*] --> PENDING: Owner proposes transfer
+    PENDING --> ACCEPTED: Valid recipient accepts
+    PENDING --> DECLINED: Recipient declines
+    PENDING --> CANCELLED: Authorized party cancels
+    PENDING --> EXPIRED: Deadline reached
+    PENDING --> SUPERSEDED: Owner binding or content no longer matches
 ```
 
-`PENDING` không có nghĩa object đã đổi owner. `ACCEPTED` chỉ được công bố như một kết quả thành công khi transaction thay owner đã commit.
+`PENDING` does not mean the object has changed owners. `ACCEPTED` may only be published as a successful result once the owner-changing transaction has committed.
 
-Không mở lại cùng transfer ID sau khi đã đóng. Nếu muốn đề nghị lại, tạo transfer mới với ID và điều kiện mới. Cách đó giúp phân biệt link cũ, retry và một lần chuyển thực sự khác.
+Do not reopen the same transfer ID once closed. To propose again, create a new transfer with a new ID and fresh conditions. This distinguishes stale links, retries, and genuinely new transfers.
 
-### 4.3. Các invariant chính
+### 4.3. Core invariants
 
 ```text
-Transfer thành công từ A sang B:
-    tenant giữ nguyên
-    owner đổi A -> B
-    ownership_epoch tăng k -> k + 1
-    content_version không bị sửa bởi riêng thao tác đổi owner
-    creator/requester/maker history được bảo toàn
-    transfer ACCEPTED và audit commit cùng thay đổi owner.
+Successful transfer from A to B:
+    tenant remains unchanged
+    owner changes A -> B
+    ownership_epoch increments k -> k + 1
+    content_version is not modified by the owner-change operation alone
+    creator/requester/maker history is preserved
+    transfer ACCEPTED and audit commit together with the owner change.
 
-Transfer không thành công:
-    không có owner mới do thao tác đó tạo ra.
+Unsuccessful transfer:
+    no new owner is created by that operation.
 
-Chỉ đúng người nhận, đúng đề nghị còn hiệu lực,
-đúng owner/epoch/content binding mới được accept.
+Only the exact recipient, exact valid request,
+and matching owner/epoch/content binding may accept.
 ```
 
-`ownership_epoch` xác định thế hệ ownership. `row_version` phục vụ concurrency của hàng dữ liệu; `content_version` xác định nội dung nghiệp vụ. Chúng có nhiệm vụ khác nhau và cần quy tắc tăng rõ ràng.
+`ownership_epoch` identifies the ownership generation. `row_version` handles row-level concurrency; `content_version` identifies business content. They serve different purposes and require explicit increment rules.
 
-## 5. Mô hình dữ liệu minh họa
+## 5. Illustrative data model
 
-### 5.1. Lưu owner hiện tại và transfer history riêng
+### 5.1. Storing current owner and transfer history separately
 
-Schema PostgreSQL phần lõi:
+Core PostgreSQL schema:
 
 ```sql
 CREATE TABLE tenant_member (
@@ -211,25 +211,25 @@ ON ownership_transfer (tenant_id, object_id)
 WHERE state = 'PENDING';
 ```
 
-Các bảng còn lại như grant, audit, outbox và idempotency không được triển khai trong schema minh họa này.
+Other tables such as grants, audit, outbox, and idempotency are omitted from this illustrative schema.
 
-Foreign key cùng tenant ngăn target chỉ có membership ở tenant khác được gắn vào cùng cặp khóa. Nó không kiểm tra membership còn `ACTIVE`, nguồn danh tính đúng hay target có đủ điều kiện nghiệp vụ; application policy vẫn phải làm các việc đó.
+Same-tenant foreign keys prevent a target who only has membership in another tenant from being linked under the same key pair. They do not verify that the membership is still `ACTIVE`, that the identity source is valid, or that the target satisfies business eligibility; application policy must still check those.
 
-`requested_by = from_owner_id` thể hiện luồng owner trực tiếp của ví dụ. Nếu hỗ trợ admin thực hiện thay, cần mô hình lưu actor thật và căn cứ riêng, không giả danh owner để vượt constraint.
+`requested_by = from_owner_id` reflects the direct-owner flow of this example. If admin-assisted transfers are supported, a model storing the actual actor and separate basis is needed rather than impersonating the owner to pass the constraint.
 
-### 5.2. Unique pending không tự chạy đồng hồ
+### 5.2. Unique pending index does not run a clock
 
-Partial unique index bảo vệ tối đa một hàng `PENDING` trên mỗi object. PostgreSQL hỗ trợ unique partial index để ràng buộc tính duy nhất trên một tập con các hàng. [PostgreSQL: Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
+The partial unique index enforces at most one `PENDING` row per object. PostgreSQL supports unique partial indexes to enforce uniqueness over a subset of rows. [PostgreSQL: Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
 
-Đề nghị đã quá hạn nhưng state còn `PENDING` vẫn chiếm vị trí đó. Khi tạo đề nghị mới, đường xử lý có thể khóa object và transfer cũ, xác định nó đã hết hiệu lực rồi ghi `EXPIRED` hoặc `SUPERSEDED` theo policy trước khi tạo mới. Job nền cũng có thể thực hiện việc kết thúc, nhưng không thay thế deadline check trên đường accept.
+An overdue request whose state is still `PENDING` continues to occupy that slot. When creating a new request, the handler can lock the object and old transfer, determine it is expired, and mark it `EXPIRED` or `SUPERSEDED` per policy before inserting the new one. Background jobs may also close expired rows, but they do not replace deadline checks on the accept path.
 
-Các binding `object_id`, source, target, epoch và content version của transfer đã tạo phải được bảo vệ khỏi sửa tùy ý. Đổi target là đề nghị mới, không phải sửa âm thầm một link đã gửi cho người khác.
+The bindings `object_id`, source, target, epoch, and content version of a created transfer must be protected from arbitrary edits. Changing the target is a new request, not silently mutating a link already sent to someone else.
 
-## 6. Tạo đề nghị và xác minh người nhận
+## 6. Creating a request and verifying the recipient
 
-### 6.1. Dùng action riêng, không mở field owner trong API sửa thông thường
+### 6.1. Use a dedicated action; do not expose the owner field in normal edit APIs
 
-Ví dụ command:
+Example command:
 
 ```java
 public record RequestOwnershipTransferCommand(
@@ -241,45 +241,45 @@ public record RequestOwnershipTransferCommand(
 ) {}
 ```
 
-Actor, tenant, source owner, policy version và deadline được server xác định. Target ID là lựa chọn cần kiểm tra, không phải bằng chứng rằng người nhận hợp lệ.
+Actor, tenant, source owner, policy version, and deadline are determined by the server. The target ID is a requested selection to validate, not proof that the recipient is valid.
 
-API sửa mô tả hoặc sửa các dòng hàng không được bind thêm `owner_principal_id`, `created_by` hoặc `requester` từ body. DTO/allowlist giúp giới hạn field được ghi; chúng vẫn phải đi cùng authorization trên object và action. [OWASP Mass Assignment Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html).
+APIs for editing descriptions or line items must not also bind `owner_principal_id`, `created_by`, or `requester` from the body. DTOs/allowlists restrict writable fields; they must still pair with object-level and action-level authorization. [OWASP Mass Assignment Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html).
 
-### 6.2. Kiểm tra tại thời điểm đề nghị
+### 6.2. Checks at proposal time
 
-Backend cần xác minh owner hiện tại, quyền transfer, trạng thái cho phép, epoch/content version khớp và người nhận đủ điều kiện trong cùng tenant. Đồng thời xử lý transfer pending cũ theo policy, rồi lưu đề nghị, audit và outbox thông báo trong cùng transaction.
+The backend must verify the current owner, transfer permission, allowed state, matching epoch/content version, and eligible recipient in the same tenant. It must also handle any prior pending transfer per policy, then save the request, audit, and notification outbox in the same transaction.
 
-Tạo đề nghị không thay owner. Không gửi thông báo “đã trở thành owner” trước khi người nhận accept và transaction đổi owner commit.
+Creating a request does not change the owner. Do not send a "became owner" notification before the recipient accepts and the owner-change transaction commits.
 
-### 6.3. Invitation hoặc link không tự chứng minh danh tính người nhận
+### 6.3. An invitation or link does not prove recipient identity
 
-Một link có transfer ID không nên đủ để bất kỳ người cầm link nào chiếm object trong mô hình đã chọn. Backend yêu cầu phiên xác thực và đối chiếu principal với target đã lưu.
+A link containing a transfer ID should not suffice for any bearer to take over the object under the chosen model. The backend requires an authenticated session and matches the principal against the stored target.
 
-Nếu dùng token mời, ràng buộc nó với đúng transfer, action, target/context cần thiết và thời hạn; không để client thay object ID sau khi token được kiểm tra. Token không ghi đè state, epoch hoặc deadline server.
+If an invitation token is used, bind it to the exact transfer, action, required target/context, and expiration; do not let the client swap `objectId` after the token is validated. Tokens must not override server state, epoch, or deadlines.
 
-Không dùng một địa chỉ email tự khai làm định danh cuối cùng khi chưa hoàn tất quy trình xác minh phù hợp. Nếu sản phẩm cho mời người chưa có tài khoản, cần bước liên kết invitation với principal đã xác minh trước khi nhận quyền.
+Do not use a self-asserted email address as a final identifier before completing proper verification. If the product allows inviting users without accounts yet, an explicit step linking the invitation to a verified principal is required before receiving permissions.
 
-## 7. Accept trong transaction và cập nhật có điều kiện
+## 7. Transactional acceptance and conditional updates
 
-### 7.1. Khóa những dữ kiện cần được giữ ổn định
+### 7.1. Lock the facts that must remain stable
 
-Core model cần giữ ổn định object và transfer trong lúc accept. Nếu yêu cầu source/target membership phải còn hoạt động đến commit, membership status cũng phải được bảo vệ bằng khóa hoặc cơ chế tương đương.
+The core model must keep the object and transfer stable during acceptance. If policy requires source/target memberships to stay active until commit, membership status must also be protected via locks or an equivalent mechanism.
 
-Một giao thức minh họa:
+An illustrative protocol:
 
-1. Đọc routing metadata của transfer trong đúng tenant/object để biết các principal liên quan; đây là dữ liệu nội bộ, chưa cấp quyền cho caller.
-2. Lấy shared lock trên các hàng membership liên quan theo thứ tự principal xác định.
-3. Khóa object, rồi khóa transfer; đọc lại và đối chiếu các binding bất biến.
-4. Kiểm tra quyền, idempotency, state, owner/epoch/content version và deadline.
-5. Ghi owner mới, chuyển transfer state và dữ liệu liên quan cùng transaction.
+1. Read routing metadata of the transfer within the proper tenant/object to learn the involved principals; this is internal lookup data and does not yet authorize the caller.
+2. Acquire shared locks on the relevant membership rows in deterministic principal order.
+3. Lock the object, then lock the transfer; re-read and verify immutable bindings.
+4. Check permissions, idempotency, state, owner/epoch/content version, and deadline.
+5. Write the new owner, transition the transfer state, and update related data in the same transaction.
 
-Các đường create/cancel/expire/accept và đường khác cần cùng nhóm khóa phải tuân thứ tự thống nhất. Việc thay đổi membership status phải dùng update có khóa xung đột tương ứng; không tuyên bố bảo đảm nguyên tử với một directory bên ngoài chỉ vì đã khóa một bản copy nội bộ.
+Create/cancel/expire/accept and other paths needing the same lock group must follow a consistent lock order. Membership status updates must use conflicting locks accordingly; do not claim atomicity with an external directory solely because a local copy was locked.
 
-PostgreSQL giữ row lock đến khi transaction kết thúc; writer hoặc locker xung đột phải chờ theo mode khóa. Khóa không thay thế việc đọc lại state và thực thi policy sau khi chờ. [PostgreSQL: Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
+PostgreSQL holds row locks until transaction end; conflicting writers or lockers wait according to lock mode. Locking does not replace re-reading state and enforcing policy after waiting. [PostgreSQL: Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
 
-### 7.2. Khung application service Java
+### 7.2. Java application service skeleton
 
-Ví dụ dùng `TransactionTemplate` của Spring và giả định các repository cùng một database/transaction manager. Các kiểu dữ liệu và helper là hợp đồng minh họa.
+This example uses Spring's `TransactionTemplate` and assumes repositories share one database/transaction manager. Types and helpers represent illustrative contracts.
 
 ```java
 public TransferAcceptanceOutcome acceptTransfer(
@@ -345,18 +345,18 @@ public TransferAcceptanceOutcome acceptTransfer(
 }
 ```
 
-Những hợp đồng quan trọng:
+Critical contracts:
 
-- `TransferRoute` chỉ lấy metadata định tuyến từ transfer đúng tenant/object; source/target không được sửa sau tạo. Sau khi khóa, `requireSameRoute` xác nhận dữ liệu vẫn đúng.
-- Các hàng membership được giữ ổn định trước khi kiểm tra trạng thái. Source vẫn phải được phép chuyển theo policy hiện tại; target còn đủ điều kiện nhận. Mức độ nhất quán của các nguồn quyền khác cũng phải được định nghĩa nếu có.
-- `requireReceiptAccess` chỉ cho caller đọc kết quả transfer phù hợp, không yêu cầu caller đã là owner hiện tại. Nếu buộc current owner trước replay, retry có thể sai sau một lần chuyển tiếp hợp lệ.
-- `requireSourceStillOwnsCurrentDraft` kiểm tra owner, ownership epoch và business state. So sánh owner ID đơn lẻ là chưa đủ.
-- Thời gian quyết định lấy từ nguồn có thẩm quyền sau các bước chờ khóa. Ví dụ chấp nhận khi `decision_at < expires_at`; bằng deadline là hết hạn. Đây là policy theo điểm quyết định, không phải lời hứa commit trước deadline.
-- `expireLocked` ghi transfer hết hạn và audit phù hợp nhưng không đổi owner; trả kết quả nghiệp vụ để transaction có thể commit. Ném exception ngay sau khi ghi hết hạn trong cùng transaction có thể làm mất chính thay đổi đó.
-- `reconcileManagedGrants` chỉ cập nhật grant phái sinh từ ownership theo policy đã chọn, trong cùng transaction. Grant độc lập được giữ hay gỡ phải có quy tắc rõ, không xóa mọi ACL vô điều kiện.
-- Owner, transfer, grant cần cập nhật, audit, outbox và kết quả idempotency cùng commit hoặc cùng rollback. Lỗi lưu không bị nuốt và không trả thành công trước commit.
+- `TransferRoute` only reads routing metadata from a tenant/object-scoped transfer; source/target are immutable after creation. After locking, `requireSameRoute` confirms the data still matches.
+- Membership rows are held stable before checking statuses. The source must still be permitted to transfer under current policy; the target remains eligible to receive. Consistency guarantees of any other permission sources must also be defined if applicable.
+- `requireReceiptAccess` only checks whether the caller may read the transfer result appropriately, without requiring the caller to already be the current owner. Requiring current ownership before replay could break retries after a subsequent valid transfer.
+- `requireSourceStillOwnsCurrentDraft` checks owner, ownership epoch, and business state. Comparing `ownerId` alone is insufficient.
+- Decision time comes from an authoritative source after lock acquisition. For instance, acceptance requires `decision_at < expires_at`; exactly at the deadline counts as expired. This is a decision-point policy, not a guarantee to commit before the deadline.
+- `expireLocked` records the expired transfer and appropriate audit without changing the owner, returning a business outcome so the transaction can commit. Throwing an exception immediately after marking expiration inside the same transaction would roll back that very state update.
+- `reconcileManagedGrants` only updates grants derived from ownership per chosen policy within the same transaction. Rules for keeping or removing independent grants must be explicit rather than unconditionally wiping all ACLs.
+- Owner, transfer, required grant updates, audit, outbox, and idempotency result commit or roll back together. Persistence failures must not be swallowed, and success must not be returned before commit.
 
-### 7.3. Điều kiện cập nhật owner ở database
+### 7.3. Database conditional update for the owner
 
 ```sql
 UPDATE purchase_order
@@ -372,180 +372,180 @@ WHERE tenant_id = :verified_tenant_id
   AND row_version = :locked_row_version;
 ```
 
-Các tham số nguồn/đích lấy từ transfer đã xác minh, không từ cặp owner ID tùy ý trong body accept. Phải kiểm tra số hàng thay đổi bằng một.
+Source/target parameters come from the verified transfer, not from an arbitrary owner ID pair in the acceptance body. Verify that the affected row count equals one.
 
-Creator, requester, tenant và content version không bị sửa trong câu lệnh đổi owner. Việc chuyển quyền được ghi riêng với các giá trị trước/sau để phục vụ điều tra.
+Creator, requester, tenant, and content version are untouched by the owner-change statement. The permission transfer is recorded separately with before/after values for investigation.
 
-## 8. Các cuộc đua và lý do cần ownership epoch
+## 8. Races and why ownership epoch is needed
 
-### 8.1. Hai người hoặc hai request cùng accept
+### 8.1. Two users or two requests accepting concurrently
 
-Cùng một target có thể gửi hai request do nhấp lặp hoặc retry. Khóa và state/version của transfer bảo đảm chỉ một lần đổi owner có hiệu lực.
+The same target may send two requests due to double-clicks or retries. Locks and transfer state/version ensure only one effective owner change occurs.
 
-Cùng idempotency key và cùng fingerprint trả kết quả đã lưu. Key khác gửi vào một transfer đã đóng nhận xung đột theo hợp đồng ví dụ, không tăng epoch thêm lần nữa.
+The same idempotency key with the same fingerprint returns the saved result. A different key sent to an already closed transfer receives a conflict under the example contract rather than incrementing the epoch again.
 
-### 8.2. Cancel hoặc expire tranh chấp với accept
+### 8.2. Cancel or expire racing against accept
 
-Cả hai action tranh chấp cùng object/transfer theo giao thức khóa. Transaction xử lý sau phải đọc lại state và deadline; không được dựa vào trạng thái đã đọc ngoài transaction.
+Both actions contend on the same object/transfer under the locking protocol. The transaction executing second must re-read state and deadline; it must not rely on state read outside the transaction.
 
-Nếu accept commit trước, cancel không hoàn tác bằng cách đổi transfer về `CANCELLED`. Muốn chuyển lại phải là một operation mới. Nếu cancel hoặc expire thắng trước, link cũ không được đổi owner.
+If accept commits first, cancel cannot undo it by flipping the transfer back to `CANCELLED`. Transferring back requires a new operation. If cancel or expire wins first, the old link must not change the owner.
 
-### 8.3. Owner quay về cùng ID nhưng khác thế hệ
+### 8.3. Owner returns to the same ID in a different generation
 
-Giả sử từng có đề nghị An → Cường ở epoch 7. Sau đó một chuỗi chuyển hợp lệ đưa object từ An → Bình → An, làm epoch tăng đến 9.
+Suppose there was a request An → Cuong at epoch 7. Later, a valid sequence of transfers moves the object An → Binh → An, raising the epoch to 9.
 
-Chỉ kiểm tra `owner == An` có thể khiến đề nghị cũ tưởng vẫn hợp lệ. Kiểm tra `base_ownership_epoch == 7` sẽ phát hiện nó không còn gắn với thế hệ ownership hiện tại. Trạng thái terminal của transfer cũng phải được giữ và không mở lại.
+Checking only `owner == An` could make the old request appear valid again. Checking `base_ownership_epoch == 7` catches that it no longer binds to the current ownership generation. Terminal transfer states must also be preserved and never reopened.
 
-### 8.4. Nội dung thay đổi trong lúc chờ nhận
+### 8.4. Content changing while awaiting acceptance
 
-Nếu An đổi giá hoặc nội dung quan trọng sau khi gửi đề nghị, Bình không nên bị buộc nhận một nội dung khác với bản đã xem mà không có policy rõ.
+If An changes the price or material content after sending the request, Binh should not be forced to accept content different from what was reviewed without explicit policy.
 
-Ví dụ ràng buộc `bound_content_version` làm accept bị từ chối khi nội dung đổi. Đường chỉnh sửa có thể đánh dấu đề nghị cũ `SUPERSEDED` trong cùng transaction, rồi tạo đề nghị mới sau đó nếu cần.
+For example, binding `bound_content_version` causes acceptance to be rejected when content changes. The edit path can mark the pending request `SUPERSEDED` in the same transaction, allowing a new request afterwards if needed.
 
-Các thay đổi chỉ mang tính trình bày có thể được policy xử lý khác, nhưng backend phải xác định chúng từ dữ liệu thực, không tin cờ `minor_change` do client khai để né version check.
+Presentational changes may be handled differently by policy, but the backend must determine them from actual data rather than trusting a client-asserted `minor_change` flag to bypass version checks.
 
-### 8.5. Membership bị vô hiệu đồng thời
+### 8.5. Membership disabled concurrently
 
-Nếu source hoặc target bị disable trước khi accept giành các khóa/bằng chứng cần thiết, accept phải đánh giá lại và từ chối theo policy. Nếu khóa local membership được giữ đến commit trong mô hình này, thao tác disable xung đột sẽ có thứ tự rõ với lần chuyển.
+If the source or target is disabled before acceptance acquires the required locks/evidence, acceptance must re-evaluate and reject per policy. If local membership locks are held until commit in this model, conflicting disable operations are clearly ordered against the transfer.
 
-Nếu membership đến từ dịch vụ ngoài hoặc chỉ có cache, cần cam kết độ mới tương ứng. Không dùng từ “nguyên tử” cho những hệ thống không cùng tham gia giao thức.
+If membership comes from an external service or only a cache exists, state the corresponding freshness guarantees. Do not use the word "atomic" for systems that do not participate in the same protocol.
 
-## 9. Cập nhật quyền suy ra, cache, file và job
+## 9. Updating derived permissions, caches, files, and jobs
 
-### 9.1. Không để owner cũ tiếp tục hành động bằng snapshot cũ
+### 9.1. Do not let the former owner continue acting on a stale snapshot
 
-Sau chuyển quyền, các action dựa vào ownership cần đọc quan hệ hiện tại hoặc kiểm tra ownership epoch theo cơ chế đủ mới. Một token/session claim `is_owner = true` không tự thay đổi khi database đổi owner.
+After ownership transfer, actions relying on ownership must read the current relationship or check the ownership epoch with sufficient freshness. A token/session claim `is_owner = true` does not automatically update when the database changes the owner.
 
-Nếu yêu cầu chặt chẽ về thứ tự ghi, đường sửa của owner và đường transfer phải cùng khóa/kiểm tra object, giữ điều kiện owner/epoch/state khi ghi. Như vậy một lệnh của owner cũ chờ phía sau transfer sẽ thấy quan hệ mới trước khi tạo tác dụng.
+If strict write ordering is required, owner edit paths and transfer paths must lock/check the object together, enforcing owner/epoch/state predicates on write. That way, a former owner's command queued behind a transfer sees the new relationship before taking effect.
 
-Cache authorization hoặc projection phải xét phạm vi principal, tenant, object và version quan hệ cần thiết. Publish event invalidation có thể hỗ trợ làm mới, nhưng node dùng cache cũ vẫn cần giới hạn độ mới phù hợp với rủi ro.
+Authorization caches or projections must scope by principal, tenant, object, and required relationship version. Publishing invalidation events helps refresh, but nodes holding stale caches still need bounded staleness appropriate to the risk.
 
-### 9.2. Phân biệt grant phái sinh và grant độc lập
+### 9.2. Distinguishing derived grants from independent grants
 
-Có thể tính quyền owner trực tiếp từ object, hoặc materialize grant có provenance như `OWNER_DERIVED`. Nếu materialize, việc chuyển phải gỡ/đổi những grant quản lý bởi cơ chế đó một cách nhất quán.
+Owner permissions can be computed directly from the object or materialized as grants carrying provenance like `OWNER_DERIVED`. If materialized, the transfer must consistently remove/update grants managed under that mechanism.
 
-Một grant auditor hoặc chia sẻ tường minh không được tự nhận là quyền phái sinh chỉ vì holder cũng là owner cũ. Ngược lại, giữ nguyên mọi ACL có thể trái cam kết rằng owner cũ mất quyền. Cần phân loại nguồn và ghi rõ kết quả trong policy/receipt phù hợp.
+An auditor grant or explicit share must not be mistaken for a derived permission just because the holder happens to be the former owner. Conversely, keeping all ACLs intact may violate a promise that the former owner loses access. Classify sources and record clear outcomes in policy/receipts as appropriate.
 
-### 9.3. Attachment và signed URL
+### 9.3. Attachments and signed URLs
 
-Attachment kế thừa quyền từ parent cần dùng quan hệ owner hiện tại theo policy, không chỉ lưu một owner riêng đã lỗi thời. Nếu attachment có ACL độc lập, quy tắc chuyển phải nói rõ ACL đó thay đổi thế nào.
+Attachments inheriting permissions from a parent must use the current owner relationship per policy rather than storing a separate stale owner. If attachments have independent ACLs, transfer rules must specify how those ACLs change.
 
-Signed URL đã cấp có thể tiếp tục truy cập trong thời hạn theo mô hình capability của nó. Nếu yêu cầu thu hồi ngay quyền tải sau transfer, cần cơ chế kiểm tra trực tuyến hoặc thiết kế link/credential đáp ứng được yêu cầu; chỉ đổi `owner_id` không hủy được mọi URL đã phát.
+Issued signed URLs may remain accessible until expiration under their capability model. If immediate download revocation after transfer is required, an online check or link/credential design supporting that requirement is needed; changing `owner_id` alone does not cancel every issued URL.
 
-### 9.4. Job đang chờ và service thực thi
+### 9.4. Pending jobs and executing services
 
-Job được tạo bởi owner cũ cần policy rõ: tiếp tục theo một ý định đã được chấp nhận, kiểm tra lại ownership lúc chạy, hủy hay chuyển sang owner mới.
+Jobs created by the former owner need explicit policy: proceed under an accepted intent, re-check ownership at runtime, cancel, or reassign to the new owner.
 
-Nếu cần kiểm tra lại, job lưu object, tenant, ownership epoch và căn cứ ủy quyền thích hợp, rồi xác minh tại điểm thực thi. Không tự thay `requested_by` thành owner mới để làm job hợp lệ.
+If re-checking is required, the job stores the object, tenant, ownership epoch, and appropriate delegation basis, then verifies at execution time. Do not rewrite `requested_by` to the new owner to make the job look valid.
 
-Thông báo, search index và các projection có thể cập nhật bất đồng bộ. Chúng không nên là nguồn duy nhất quyết định quyền ghi nhạy cảm nếu còn có cửa sổ lỗi thời không được chấp nhận.
+Notifications, search indexes, and projections may update asynchronously. They should not be the sole authority for sensitive write permissions if an unacceptable staleness window exists.
 
-## 10. Không dùng transfer để lách phê duyệt hoặc tenant isolation
+## 10. Never use transfers to bypass approvals or tenant isolation
 
-### 10.1. Creator/requester không bị đổi để “rửa” xung đột
+### 10.1. Creator/requester must not be changed to "launder" conflicts
 
-An tạo một đơn, chuyển owner cho Bình rồi xin quyền reviewer. Nếu backend chỉ so reviewer với owner hiện tại, An có thể tự duyệt yêu cầu do mình tạo.
+An creates an order, transfers ownership to Binh, and then requests reviewer permissions. If the backend only compares the reviewer against the current owner, An can self-approve their own created request.
 
-Policy maker–checker phải dùng đúng quan hệ lịch sử và danh tính được xác minh, không chỉ một field ownership có thể thay đổi. Chủ thể thực hiện transfer, source và target đều phải được ghi riêng, không ghi đè creator.
+Maker–checker policy must use true historical relationships and verified identities, not just a mutable ownership field. The actor executing the transfer, source, and target must be stored separately without overwriting the creator.
 
-Nếu cần chuyển requester nghiệp vụ thật sự, đó là action khác với chính sách, bằng chứng và tác động lên vòng phê duyệt được xác định. Không gom vào transfer owner để tránh các kiểm tra bổ sung.
+If actually transferring the business requester is needed, that is a distinct action with its own policy, evidence, and impact on approval rounds. Do not bundle it into owner transfer to evade extra checks.
 
-### 10.2. Mở rộng sang trạng thái đang duyệt cần thiết kế riêng
+### 10.2. Extending to under-review states requires dedicated design
 
-Ví dụ chính chỉ cho chuyển draft. Nếu sản phẩm muốn cho chuyển trong khi `PENDING_APPROVAL` hoặc sau `APPROVED`, cần xác định:
+The core example only permits transferring drafts. If the product allows transferring during `PENDING_APPROVAL` or after `APPROVED`, determine:
 
-- Ownership có phải dữ kiện mà reviewer đã chấp thuận không?
-- Có cần đóng vòng, tạo snapshot mới hoặc phê duyệt lại không?
-- Người nhận có tạo xung đột với các reviewer đã ghi quyết định không?
-- Assignment, hạn mức hoặc trách nhiệm thực thi thay đổi ra sao?
-- Tác dụng đã xảy ra có thể tiếp tục hay cần quy trình điều chỉnh?
+- Was ownership a fact that reviewers approved?
+- Should the round close, create a new snapshot, or require re-approval?
+- Does the recipient conflict with reviewers who already recorded decisions?
+- How do assignments, limits, or execution responsibilities change?
+- Can already triggered side effects continue, or is an adjustment workflow needed?
 
-Không giữ nguyên hiệu lực phê duyệt cho nội dung/ngữ cảnh khác chỉ vì danh sách mặt hàng chưa thay đổi. Cũng không xóa quyết định cũ; nếu cần vô hiệu quyền sử dụng nó, ghi action mới và cập nhật trạng thái hiệu lực.
+Do not keep prior approvals valid for different content/context merely because the line-item list is unchanged. Nor should old decisions be deleted; if invalidating their usability is required, record a new action and update validity status.
 
-### 10.3. Chuyển owner không phải chuyển tenant
+### 10.3. Changing owner is not changing tenant
 
-Target thuộc tenant B không được nhận object trong tenant A qua API cùng tenant chỉ vì có một principal ID hợp lệ ở đâu đó.
+A target belonging to tenant B must not receive an object in tenant A via a same-tenant API merely because a valid principal ID exists elsewhere.
 
-Mô hình guest hoặc liên tổ chức phải xác định quyền tham gia trong tenant sở hữu hoặc dùng operation cross-tenant riêng. Chuyển tenant có thể ảnh hưởng dữ liệu con, storage, grant, audit và retention; nó không phải một biến thể tùy ý của việc sửa owner.
+Guest or cross-organization models must define participation rights within the owning tenant or use a dedicated cross-tenant operation. Moving tenants can affect child data, storage, grants, audits, and retention; it is not an arbitrary variant of editing an owner.
 
-## 11. Audit, receipt và sửa sai sau chuyển
+## 11. Auditing, receipts, and post-transfer remediation
 
-### 11.1. Ghi điều gì đã xảy ra và vì sao được phép
+### 11.1. Record what happened and why it was permitted
 
-Một audit record có thể chứa:
+An audit record may include:
 
 ```text
 tenant_id, object_id, transfer_id
-actor nhận quyền và actor đã đề nghị
+receiving actor and proposing actor
 from_owner, to_owner
-ownership_epoch trước/sau
-content_version đã ràng buộc
-policy_version, reason/căn cứ chuyển
+before/after ownership_epoch
+bound content_version
+policy_version, transfer reason/basis
 decision_at, request/command/correlation ID
 ```
 
-Không ghi token mời nguyên văn hoặc bí mật xác thực. Quyền xem lịch sử ownership có thể khác quyền đọc toàn bộ object và phải được kiểm tra riêng.
+Do not log raw invitation tokens or authentication secrets. Permission to view ownership history may differ from permission to read the full object and must be checked separately.
 
-`OwnershipTransferred` là sự kiện về thay đổi đã commit. `TransferRequested` chỉ mô tả đề nghị. Đừng phát sự kiện thành công cuối cùng khi mới tạo invitation.
+`OwnershipTransferred` is an event about a committed change. `TransferRequested` only describes a proposal. Never emit the final completion event when merely creating an invitation.
 
-### 11.2. Receipt retry là bằng chứng lịch sử
+### 11.2. Retry receipts are historical evidence
 
-Receipt nên đặt tên rõ như `owner_after_transfer` và `ownership_epoch_after_transfer`, thay vì mô tả chúng là owner hiện tại vĩnh viễn.
+Receipts should use clear field names like `owner_after_transfer` and `ownership_epoch_after_transfer`, rather than describing them as the permanent current owner.
 
-Nếu sau đó Bình chuyển tiếp cho Cường, retry của lần An → Bình vẫn trả receipt cũ theo policy đọc receipt. Nó không được chuyển object quay lại Bình hoặc tăng epoch. Muốn xem owner hiện tại cần truy vấn trạng thái hiện tại với quyền phù hợp.
+If Binh later transfers to Cuong, retrying An → Binh still returns the old receipt under receipt-read policy. It must not revert the object back to Binh or bump the epoch. Viewing the current owner requires querying current state with appropriate permissions.
 
-### 11.3. Sửa sai bằng operation mới
+### 11.3. Remediate mistakes with a new operation
 
-Nếu chuyển nhầm nhưng transaction đã commit, không sửa event cũ hoặc xóa transfer history. Thực hiện chuyển lại hoặc action phục hồi có thẩm quyền, với epoch mới và audit mới.
+If a transfer was made in error and already committed, do not edit old events or delete transfer history. Execute an authorized transfer back or recovery action with a new epoch and new audit entry.
 
-Không để một request “undo” bỏ qua quyền của owner hiện tại hoặc trạng thái object đã thay đổi. Khôi phục nhầm owner có thể là một lần chiếm quyền khác nếu chỉ dựa vào quyền từng tồn tại trong quá khứ.
+Do not let an "undo" request bypass the current owner's rights or the object's changed state. Restoring a past owner improperly can become another hijacking if it relies solely on authority that existed in the past.
 
-## 12. Các tình huống kiểm thử cần có
+## 12. Required test scenarios
 
-| Tình huống | Kết quả cần bảo đảm theo mô hình ví dụ |
+| Scenario | Outcome to guarantee under example model |
 | --- | --- |
-| Tạo đề nghị hợp lệ | Owner chưa đổi; chỉ có pending transfer và dữ liệu/audit cần thiết |
-| Target accept đúng người, cùng tenant, còn hạn | Owner/epoch, transfer, ACL cần đổi, audit/outbox và idempotency commit cùng nhau |
-| Người không phải target có link hoặc transfer ID | Không nhận quyền |
-| Target chỉ có membership ở tenant khác | Bị từ chối |
-| Source không còn owner hoặc mất điều kiện chuyển | Không accept bằng thẩm quyền cũ |
-| Target bị disable trong lúc chờ | Đánh giá lại theo policy và không nhận sai điều kiện |
-| Object không còn draft | Không dùng luồng draft để đổi owner |
-| Content version thay đổi sau đề nghị | Không nhận nội dung khác bằng binding cũ |
-| Hai pending transfer đồng thời | Không vượt ràng buộc một pending trên object |
-| Pending đã quá hạn nhưng job chưa chạy | Accept bị chặn; tạo mới xử lý pending cũ đúng transaction |
-| Accept đúng mốc expiry | Bị coi là hết hạn theo quy ước đã chọn |
-| Cancel/expire tranh chấp với accept | Chỉ một trạng thái terminal phù hợp được commit |
-| Owner đi An → Bình → An rồi dùng đề nghị cũ | Epoch cũ không còn hợp lệ |
-| Cùng key/cùng nội dung sau khi mất response | Trả outcome gốc, không đổi owner hoặc tăng epoch lần nữa |
-| Cùng key nhưng đổi transfer/object | Từ chối xung đột |
-| Key mới cho transfer đã accepted | Không tạo lần chuyển thứ hai |
-| Lỗi ghi ACL, audit, outbox hoặc idempotency | Rollback owner và transfer state cùng nhau |
-| Owner cũ dùng request/cache/session cũ | Không tạo tác dụng mới từ quan hệ owner đã mất ngoài cam kết độ mới |
-| Owner cũ còn grant đọc độc lập | Hành vi đúng policy giữ/gỡ grant, không nhầm nguồn quyền |
-| Transfer rồi requester cũ tự approve | Vẫn bị policy maker–checker chặn |
-| PATCH chung có owner/creator/requester | Không mass assignment các quan hệ nhạy cảm |
-| Attachment, URL tải, search và job sau transfer | Đúng policy kế thừa, hiệu lực và độ mới đã định nghĩa |
-| Undo sau khi object đã đổi trạng thái hoặc chuyển tiếp | Không dùng quyền lịch sử để ghi đè owner hiện tại |
+| Valid request creation | Owner unchanged; only pending transfer and required data/audit exist |
+| Correct target accepts, same tenant, unexpired | Owner/epoch, transfer, required ACL changes, audit/outbox, and idempotency commit together |
+| Someone other than target holds link or transfer ID | Receives no permissions |
+| Target only holds membership in another tenant | Rejected |
+| Source no longer owns or lost transfer eligibility | Cannot accept using stale authority |
+| Target disabled while pending | Re-evaluated per policy; cannot accept under invalid conditions |
+| Object is no longer a draft | Cannot use draft flow to change owner |
+| Content version changes after proposal | Cannot accept different content with stale binding |
+| Two concurrent pending transfers | Does not violate single-pending constraint per object |
+| Pending expired but cleanup job has not run | Accept blocked; new creation handles old pending in transaction |
+| Accept exactly at expiry boundary | Treated as expired per chosen convention |
+| Cancel/expire races with accept | Only one valid terminal state commits |
+| Owner goes An → Binh → An then old proposal used | Old epoch is no longer valid |
+| Same key/content after lost response | Returns original outcome; does not change owner or bump epoch again |
+| Same key with different transfer/object | Conflict rejected |
+| New key for already accepted transfer | Does not execute a second transfer |
+| Failure writing ACL, audit, outbox, or idempotency | Owner and transfer state roll back together |
+| Former owner uses old request/cache/session | Causes no new side effects from lost ownership beyond freshness guarantees |
+| Former owner retains independent read grant | Behavior matches grant retention/removal policy without conflating sources |
+| Transfer followed by former requester self-approving | Still blocked by maker–checker policy |
+| General PATCH includes owner/creator/requester | No mass assignment of sensitive relationships |
+| Attachments, download URLs, search, and jobs after transfer | Match defined inheritance, validity, and freshness policies |
+| Undo after object changed state or transferred onward | Historical permission cannot overwrite current owner |
 
-Với race condition, dùng hai kết nối/transaction thật, chủ động giữ/nhả các khóa để kiểm tra cả hai thứ tự. Đọc dữ liệu đã commit từ kết nối khác và đối chiếu owner, epoch, transfer state, grant và event.
+For race conditions, use two real connections/transactions, actively holding/releasing locks to test both orderings. Read committed data from another connection and verify owner, epoch, transfer state, grants, and events.
 
-Không chỉ kiểm tra API trả thành công hoặc mock của hàm cập nhật owner được gọi. Bảo đảm không có owner mới mà thiếu transfer/audit, cũng không có event thành công cho một transaction đã rollback.
+Do not merely assert that the API returned success or that an owner-update mock was called. Ensure no new owner exists without the transfer/audit, and no success event exists for a rolled-back transaction.
 
-Các schema và khung Java trong bài mang tính minh họa thiết kế; chúng chưa được chạy như một ứng dụng hoàn chỉnh.
+The schemas and Java skeleton in this lesson illustrate design concepts; they are not runnable as a complete application.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một người tạo đơn chuyển owner cho đồng nghiệp, giữ grant đọc độc lập và có một job đang chờ chạy. Trong lúc invitation còn pending, người tạo sửa tổng tiền. Sau khi accept được thử lại, object đã được một operation khác chuyển tiếp rồi quay về owner ban đầu.
+A user creates an order, transfers ownership to a colleague while retaining an independent read grant, and has a pending job queued. While the invitation is pending, the creator modifies the total amount. After acceptance is retried, the object is transferred onward by another operation and later returned to the initial owner.
 
-Hãy thiết kế:
+Design:
 
-1. Những quan hệ nào thay đổi và những dữ kiện lịch sử nào phải giữ nguyên?
-2. Transfer phải ràng buộc owner, epoch, content version và người nhận như thế nào?
-3. Lúc nào target được xem preview, đọc toàn bộ dữ liệu và tạo tác dụng owner?
-4. Grant đọc của owner cũ, cache, file URL và job đang chờ được xử lý theo policy nào?
-5. Cơ chế nào ngăn invitation cũ hợp lệ trở lại khi owner ID quay về giá trị cũ?
-6. Đường accept, cancel, expiry và sửa nội dung dùng thứ tự khóa và điều kiện ghi ra sao?
-7. Receipt retry và action phục hồi cần được đặt tên/lưu bằng chứng thế nào để không bị hiểu là trạng thái hiện tại hoặc quyền undo vô hạn?
+1. Which relationships change and which historical facts must remain unchanged?
+2. How must the transfer bind owner, epoch, content version, and recipient?
+3. When may the target view a preview, read full data, and exercise owner effects?
+4. Under what policies are the former owner's read grant, caches, file URLs, and pending job handled?
+5. What mechanism prevents the old invitation from becoming valid again when the owner ID returns to its previous value?
+6. What lock ordering and write predicates do the accept, cancel, expiry, and content-edit paths use?
+7. How must retry receipts and recovery actions be named/evidenced so they are not mistaken for current state or an unlimited undo right?
 
-Chuyển ownership an toàn phải cập nhật đúng quan hệ quyền hiện tại mà vẫn giữ chính xác nguồn gốc và lịch sử nghiệp vụ. Một lần đổi owner chỉ hoàn tất khi thẩm quyền chuyển/nhận, binding dữ liệu, quyền phái sinh và bằng chứng commit cùng tuân policy đã xác định.
+Safe ownership transfer must accurately update current permission relationships while preserving provenance and business history. An owner change is complete only when transfer/acceptance authority, data bindings, derived permissions, and commit evidence all conform to defined policy.

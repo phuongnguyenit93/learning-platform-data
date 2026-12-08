@@ -1,254 +1,254 @@
-# Ưu tiên thời gian thực, hạn chót và giới hạn bảo đảm
+# Real-Time Priorities, Deadlines, and Guarantee Limits
 
-## 1. Hệ thống thời gian thực là gì?
+## 1. What Is a Real-Time System?
 
-Trong một hệ thống thông thường, kết quả đúng nhưng đến chậm đôi khi vẫn còn hữu ích. Trong hệ thống thời gian thực (real-time system), tính đúng đắn còn phụ thuộc vào thời điểm kết quả được tạo ra. Một bộ điều khiển phanh phải phản ứng trước khi xe đi thêm một khoảng nguy hiểm; một bộ điều khiển công nghiệp phải cập nhật đầu ra trong chu kỳ đã định; một bộ giải mã âm thanh phải xử lý mẫu trước khi bộ đệm phát cạn.
+In an ordinary system, a correct result that arrives late may still be useful. In a real-time system, correctness also depends on the time at which the result is produced. A brake controller must react before the vehicle travels a dangerous distance; an industrial controller must update outputs within its specified cycle; an audio decoder must process samples before the playback buffer runs dry.
 
-**Real-time không có nghĩa là chạy nhanh nhất có thể.** Nó có nghĩa là hệ thống phải đáp ứng yêu cầu thời gian đã xác định, trong điều kiện tải và lỗi được mô hình hóa. Một thuật toán mất 2 ms ổn định có thể phù hợp hơn thuật toán thường mất 0,2 ms nhưng thỉnh thoảng mất 100 ms.
+**Real-time does not mean running as fast as possible.** It means the system must meet specified timing requirements under modeled load and fault conditions. An algorithm taking a consistent 2 ms can be far more suitable than one taking 0.2 ms on average yet occasionally taking 100 ms.
 
-Một thiết kế thời gian thực cần trả lời:
+A real-time design must answer:
 
-- Công việc nào phải hoàn thành?
-- Khi nào công việc được phát hành?
-- Công việc có bao nhiêu thời gian CPU tối đa?
-- Hạn chót là thời điểm nào?
-- Những công việc nào có thể ngắt hoặc trì hoãn công việc khác?
-- Hệ thống bảo đảm điều gì và dựa trên giả định nào?
+- Which work must be completed?
+- When is the work released?
+- What is the maximum CPU time the work requires?
+- What is the deadline?
+- Which work can preempt or delay other work?
+- What does the system guarantee, and under which assumptions?
 
-Trong môn **Computer Science System Foundations**, chủ đề này nối luồng, tiến trình, bộ lập lịch, ngắt, đồng hồ, đồng bộ, bộ nhớ và kiến trúc CPU với các yêu cầu của hệ thống điều khiển và dịch vụ có giới hạn thời gian.
+In **Computer Science System Foundations**, this topic connects threads, processes, schedulers, interrupts, clocks, synchronization, memory, and CPU architecture with the requirements of control systems and time-bounded services.
 
-## 2. Deadline là gì?
+## 2. What Is a Deadline?
 
-**Deadline (hạn chót)** là thời điểm muộn nhất mà một công việc cần hoàn thành để kết quả còn đáp ứng yêu cầu.
+A **deadline** is the latest point in time by which a job must complete for its result to remain valid.
 
-Cần phân biệt ba mốc:
+Distinguish three milestones:
 
-- **Release time:** thời điểm công việc trở nên sẵn sàng để thực thi.
-- **Start time:** thời điểm CPU bắt đầu thực thi công việc.
-- **Completion time:** thời điểm công việc hoàn thành.
+- **Release time:** point when the job becomes ready to execute.
+- **Start time:** point when the CPU begins executing the job.
+- **Completion time:** point when the job finishes.
 
-Nếu công việc được phát hành tại thời điểm \(r_i\), có deadline tương đối \(D_i\), thì deadline tuyệt đối là:
+If a job is released at time \(r_i\) with relative deadline \(D_i\), its absolute deadline is:
 
 \[
 d_i = r_i + D_i
 \]
 
-Thời gian phản hồi (response time) là khoảng từ lúc phát hành đến lúc hoàn thành:
+Response time is the duration from release to completion:
 
 \[
 R_i = f_i - r_i
 \]
 
-Trong đó \(f_i\) là completion time. Công việc đáp ứng deadline nếu:
+Where \(f_i\) is completion time. The job meets its deadline if:
 
 \[
 R_i \le D_i
 \]
 
-Một công việc có thể bắt đầu đúng lúc nhưng vẫn trễ hạn nếu bị ngắt quá lâu hoặc phải chờ khóa. Vì vậy, chỉ đo thời gian CPU thực thi chưa đủ; cần đo cả thời gian chờ và thời gian bị preempt.
+A job can start on time yet still miss its deadline if it is preempted for too long or waits on a lock. Measuring only CPU execution time is therefore insufficient; waiting time and preemption time must also be measured.
 
-## 3. Hard, firm và soft real-time
+## 3. Hard, Firm, and Soft Real-Time
 
-Không phải mọi deadline đều có cùng hậu quả khi bị bỏ lỡ.
+Not all deadlines carry the same consequence when missed.
 
-| Loại | Ý nghĩa khi trễ hạn | Ví dụ |
+| Type | Consequence of Missing Deadline | Examples |
 |---|---|---|
-| Hard real-time | Bỏ lỡ deadline được xem là lỗi hệ thống có thể gây hậu quả nghiêm trọng | Điều khiển bay, bảo vệ máy công nghiệp, kích hoạt túi khí |
-| Firm real-time | Kết quả đến sau deadline không còn giá trị; một số lần trễ có thể được chấp nhận trong mô hình hệ thống | Bản tin cảm biến cho một chu kỳ điều khiển, kết quả đấu giá theo vòng |
-| Soft real-time | Trễ hạn làm giảm chất lượng nhưng kết quả vẫn có thể sử dụng | Phát video, hội nghị trực tuyến, giao diện tương tác |
+| Hard real-time | Missing a deadline is treated as a system failure with potentially severe consequences | Flight control, industrial safety protection, airbag deployment |
+| Firm real-time | Results arriving after the deadline have zero value; occasional misses may be tolerated in the system model | Sensor message for a control cycle, round-based auction bid |
+| Soft real-time | Missing a deadline degrades quality, yet results remain usable | Video playback, video conferencing, interactive UI |
 
-Ranh giới phụ thuộc ứng dụng và hazard analysis. Một hệ thống video có thể có yêu cầu deadline nghiêm ngặt cho từng khung hình để tránh giật, nhưng việc bỏ lỡ một khung hình thường không gây hậu quả như trễ một lệnh điều khiển máy móc.
+Boundaries depend on the application and hazard analysis. A video system may have strict per-frame deadlines to avoid stutter, yet dropping one frame rarely causes the same harm as delaying a machine control command.
 
-Không nên gọi hệ thống là hard real-time chỉ vì nó dùng thread ưu tiên cao hoặc có thời gian phản hồi trung bình thấp. Hard real-time đòi hỏi lập luận về giới hạn thời gian trong các điều kiện đã xác định.
+Do not call a system hard real-time merely because it uses high-priority threads or achieves low average response times. Hard real-time requires reasoning about timing bounds under defined conditions.
 
-## 4. Độ trễ, jitter và tính dự đoán được
+## 4. Latency, Jitter, and Predictability
 
-Các đại lượng thường gặp:
+Common metrics:
 
-- **Latency:** thời gian từ sự kiện đầu vào đến phản hồi.
-- **Execution time:** thời gian CPU thực sự thực thi một công việc.
-- **Response time:** thời gian từ release đến completion, bao gồm cả thời gian chờ.
-- **Jitter:** độ biến thiên thời điểm phát hành, bắt đầu hoặc hoàn thành giữa các chu kỳ.
-- **Deadline miss:** công việc hoàn thành sau hạn chót.
-- **Throughput:** số công việc hoàn thành trong một đơn vị thời gian.
+- **Latency:** time from input event to response.
+- **Execution time:** time the CPU actively spends executing a job.
+- **Response time:** time from release to completion, including wait time.
+- **Jitter:** variation in release, start, or completion timing across cycles.
+- **Deadline miss:** job finishing after its deadline.
+- **Throughput:** number of jobs completed per unit time.
 
-Ví dụ, một tác vụ cảm biến chạy mỗi 10 ms. Nếu các lần chạy bắt đầu ở 0, 10, 20, 30 ms thì jitter phát hành gần 0. Nếu các lần chạy bắt đầu ở 0, 11, 19, 32 ms thì thời điểm bắt đầu biến động, dù mỗi lần vẫn có thể hoàn thành nhanh.
+For example, a sensor task runs every 10 ms. If runs start at 0, 10, 20, 30 ms, release jitter is near 0. If runs start at 0, 11, 19, 32 ms, start times fluctuate even if each run finishes quickly.
 
-Jitter có thể đến từ timer, ngắt, bộ lập lịch, tranh chấp bus, cache miss, khóa, garbage collection hoặc hoạt động của thiết bị. Một hệ thống cần kiểm soát jitter phải xem toàn bộ đường đi từ sự kiện đến phản hồi.
+Jitter can stem from timers, interrupts, the scheduler, bus contention, cache misses, locks, garbage collection, or device activity. A system that must control jitter has to examine the entire path from event to response.
 
-## 5. Mô hình tác vụ thời gian thực
+## 5. Real-Time Task Model
 
-Một tác vụ thường được mô tả bằng các tham số:
+A task is commonly described using these parameters:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| \(C_i\) | Thời gian thực thi CPU tối đa được giả định hoặc chứng minh cho tác vụ i |
-| \(T_i\) | Chu kỳ hoặc khoảng cách tối thiểu giữa hai lần phát hành |
-| \(D_i\) | Deadline tương đối |
-| \(r_i\) | Release time của một job |
-| \(d_i\) | Deadline tuyệt đối của job |
-| \(J_i\) | Release jitter hoặc độ biến thiên phát hành, nếu mô hình có xét |
-| \(B_i\) | Thời gian blocking tối đa do tài nguyên dùng chung |
-| \(R_i\) | Response time cần phân tích |
+| \(C_i\) | Maximum assumed or proven CPU execution time for task i |
+| \(T_i\) | Period or minimum separation between releases |
+| \(D_i\) | Relative deadline |
+| \(r_i\) | Release time of a job |
+| \(d_i\) | Absolute deadline of a job |
+| \(J_i\) | Release jitter or release variation, if modeled |
+| \(B_i\) | Maximum blocking time caused by shared resources |
+| \(R_i\) | Response time to analyze |
 
-Một **task** có thể phát hành nhiều **job**. Ví dụ, task đọc cảm biến chạy mỗi 10 ms là một task; mỗi lần đọc và xử lý dữ liệu là một job.
+A **task** can release many **jobs**. For example, a sensor-reading task running every 10 ms is a task; each individual read-and-process invocation is a job.
 
-Các loại tác vụ:
+Task types:
 
-- **Periodic:** phát hành theo chu kỳ cố định.
-- **Sporadic:** phát hành không đều nhưng có khoảng cách tối thiểu giữa hai lần phát hành.
-- **Aperiodic:** phát hành không theo chu kỳ và không nhất thiết có giới hạn khoảng cách tối thiểu.
+- **Periodic:** released at fixed intervals.
+- **Sporadic:** released irregularly, with a guaranteed minimum inter-arrival time between releases.
+- **Aperiodic:** released irregularly without necessarily having a minimum separation bound.
 
-Mô hình sporadic hữu ích để phân tích sự kiện bất thường nhưng vẫn có giới hạn tốc độ đến, chẳng hạn gói mạng hoặc cảnh báo cảm biến.
+The sporadic model is useful for analyzing irregular events that still have a bounded arrival rate, such as network packets or sensor alerts.
 
-## 6. Deadline và period không nhất thiết bằng nhau
+## 6. Deadline and Period Are Not Always Equal
 
-Ba trường hợp quan trọng:
+Three important cases:
 
-- **Implicit deadline:** \(D_i = T_i\). Deadline của mỗi job trùng thời điểm phát hành job kế tiếp.
-- **Constrained deadline:** \(D_i \le T_i\). Deadline không vượt chu kỳ.
-- **Arbitrary deadline:** \(D_i\) có thể lớn hơn \(T_i\). Nhiều job của cùng task có thể cùng tồn tại trước khi job cũ hoàn thành.
+- **Implicit deadline:** \(D_i = T_i\). Each job's deadline coincides with the release of the next job.
+- **Constrained deadline:** \(D_i \le T_i\). Deadline does not exceed the period.
+- **Arbitrary deadline:** \(D_i\) can exceed \(T_i\). Multiple jobs of the same task may coexist before an earlier job finishes.
 
-Không nên mặc định một task chạy mỗi 20 ms thì luôn có deadline 20 ms. Một vòng điều khiển có thể phát hành mỗi 20 ms nhưng cần hoàn thành trong 8 ms để dành thời gian cho giao tiếp và cập nhật actuator.
+Do not assume a task running every 20 ms always has a 20 ms deadline. A control loop may release every 20 ms yet need to finish within 8 ms to leave time for communication and actuator updates.
 
-Ngược lại, một tác vụ nền có thể có deadline dài hơn chu kỳ phát hành nếu ứng dụng cho phép các job chồng lấn. Khi phân tích, phải dùng deadline thực tế chứ không suy ra từ tên hoặc tần suất.
+Conversely, a background task may have a deadline longer than its release period if the application allows overlapping jobs. Always use the true deadline in analysis rather than inferring it from a task's name or frequency.
 
-## 7. WCET: thời gian thực thi tệ nhất
+## 7. WCET: Worst-Case Execution Time
 
-**Worst-Case Execution Time (WCET)** là giới hạn trên của thời gian CPU mà một công việc cần trong mô hình phần cứng, phần mềm và môi trường đã xác định.
+**Worst-Case Execution Time (WCET)** is an upper bound on the CPU time a job requires within a defined hardware, software, and environmental model.
 
-WCET khác với:
+WCET differs from:
 
-- Thời gian trung bình.
-- Thời gian đo được trong một lần chạy.
-- Percentile p99 của latency.
-- Thời gian chạy trong môi trường phát triển.
+- Average execution time.
+- Measured runtime of a single run.
+- p99 latency percentile.
+- Runtime in a development environment.
 
-Một chương trình đo 1 ms trong 10.000 lần thử không chứng minh WCET bằng 1 ms. Có thể tồn tại nhánh hiếm, cache miss, tranh chấp bộ nhớ, ngắt hoặc dữ liệu đầu vào khiến lần chạy tiếp theo lâu hơn.
+A program measuring 1 ms over 10,000 trials does not prove WCET is 1 ms. Rare branches, cache misses, memory contention, interrupts, or specific inputs may make a future run take longer.
 
-Các cách ước lượng và phân tích WCET:
+Approaches to estimating and analyzing WCET:
 
-- Phân tích tĩnh mã máy và đường đi điều khiển.
-- Đo trên nền tảng đích với tập đầu vào đại diện và tình huống bất lợi.
-- Phân tích cache, pipeline, branch prediction và bộ nhớ.
-- Tính phần overhead của ngắt, context switch và kernel.
-- Kết hợp phân tích và đo đạc có kiểm soát.
+- Static analysis of machine code and control-flow paths.
+- Measurements on target hardware using representative inputs and adverse conditions.
+- Analysis of caches, pipelines, branch prediction, and memory.
+- Accounting for interrupt, context-switch, and kernel overhead.
+- Combining static analysis with controlled measurement.
 
-Trên CPU hiện đại, WCET khó xác định vì nhiều cơ chế tối ưu làm thời gian biến động. Hệ thống cần xác định rõ mô hình phần cứng, cấu hình cache, DMA, bus và mức nhiễu được phép.
+On modern CPUs, WCET is difficult to pin down because many microarchitectural optimizations cause timing variation. Systems must clearly define the hardware model, cache configuration, DMA, buses, and permitted interference.
 
-## 8. Vì sao thời gian trung bình không tạo ra bảo đảm?
+## 8. Why Averages Do Not Create Guarantees
 
-Giả sử một job thường chạy 2 ms và deadline là 5 ms. Nếu thỉnh thoảng job mất 8 ms do page fault hoặc khóa bị giữ lâu, hệ thống vẫn có deadline miss dù trung bình rất thấp.
+Suppose a job typically runs in 2 ms and has a 5 ms deadline. If the job occasionally takes 8 ms due to a page fault or a long-held lock, the system still suffers deadline misses despite a very low average.
 
-Một percentile như p99 mô tả phân phối quan sát được trong một tập mẫu. Nó không phải giới hạn cứng: 1% trường hợp có thể chậm hơn p99 và workload tương lai có thể khác dữ liệu đo.
+A percentile such as p99 describes the observed distribution in a sample set. It is not a hard bound: 1% of cases can be slower than p99, and future workloads may differ from measured data.
 
-Với soft real-time, percentile và tỷ lệ deadline miss có thể là chỉ số SLO hữu ích. Với hard real-time, cần giới hạn WCET, blocking, jitter và interference để chứng minh response time không vượt deadline trong mô hình đã chọn.
+For soft real-time, percentiles and deadline-miss rates can serve as useful SLO metrics. For hard real-time, WCET, blocking, jitter, and interference must be bounded to prove response time does not exceed the deadline under the chosen model.
 
-## 9. Bộ lập lịch ưu tiên cố định và ưu tiên động
+## 9. Fixed-Priority and Dynamic-Priority Schedulers
 
-Hai họ thuật toán phổ biến:
+Two common algorithm families:
 
-- **Fixed-priority scheduling:** mỗi task có mức ưu tiên cố định. Bộ lập lịch chọn task sẵn sàng có ưu tiên cao nhất.
-- **Dynamic-priority scheduling:** mức ưu tiên của job có thể thay đổi theo deadline hoặc trạng thái hiện tại.
+- **Fixed-priority scheduling:** each task has a fixed priority. The scheduler selects the ready task with the highest priority.
+- **Dynamic-priority scheduling:** a job's priority can change based on its deadline or current state.
 
-Với lập lịch preemptive, một task ưu tiên cao có thể ngắt task ưu tiên thấp đang chạy. Điều này giúp phản ứng nhanh với công việc khẩn cấp nhưng có thể khiến task thấp bị đói tài nguyên (starvation).
+With preemptive scheduling, a higher-priority task can interrupt a running lower-priority task. This enables fast response to urgent work, though it can starve lower-priority tasks.
 
-Ưu tiên chỉ quyết định ai được chạy trước trong số các task sẵn sàng. Nó không tự bảo đảm deadline: task ưu tiên cao vẫn có thể trễ nếu WCET quá lớn, release dồn dập, bị blocking hoặc hệ thống quá tải.
+Priority only decides who runs first among ready tasks. It does not automatically guarantee deadlines: a high-priority task can still miss its deadline if its WCET is too large, releases burst, blocking occurs, or the system is overloaded.
 
 ## 10. Rate Monotonic (RM)
 
-**Rate Monotonic (RM)** là thuật toán fixed-priority phổ biến cho các task periodic. Task có chu kỳ ngắn hơn được gán ưu tiên cao hơn.
+**Rate Monotonic (RM)** is a widely used fixed-priority algorithm for periodic tasks. Tasks with shorter periods are assigned higher priorities.
 
-Ví dụ:
+Example:
 
-| Task | Chu kỳ | WCET | Ưu tiên RM |
+| Task | Period | WCET | RM Priority |
 |---|---:|---:|---|
-| A | 5 ms | 1 ms | Cao nhất |
-| B | 10 ms | 2 ms | Trung bình |
-| C | 20 ms | 3 ms | Thấp nhất |
+| A | 5 ms | 1 ms | Highest |
+| B | 10 ms | 2 ms | Medium |
+| C | 20 ms | 3 ms | Lowest |
 
-Ý tưởng: task có chu kỳ ngắn cần được phục vụ thường xuyên hơn. RM có tính tối ưu trong lớp fixed-priority preemptive cho các task độc lập với implicit deadlines và các giả định chuẩn.
+Idea: tasks with shorter periods need service more frequently. RM is optimal among fixed-priority preemptive schedulers for independent tasks with implicit deadlines under standard assumptions.
 
-RM không tự động tối ưu cho mọi mô hình. Khi deadline tương đối khác period, có blocking, release jitter, tài nguyên chia sẻ hoặc overhead đáng kể, cần phân tích phù hợp thay vì chỉ sắp xếp theo chu kỳ.
+RM is not automatically optimal for every model. When relative deadlines differ from periods, or when blocking, release jitter, shared resources, or significant overhead exist, proper analysis is needed instead of simply sorting by period.
 
 ## 11. Deadline Monotonic (DM)
 
-**Deadline Monotonic (DM)** là fixed-priority scheduling gán ưu tiên cao hơn cho task có deadline tương đối ngắn hơn.
+**Deadline Monotonic (DM)** is fixed-priority scheduling that assigns higher priority to tasks with shorter relative deadlines.
 
-Nếu mọi task có \(D_i = T_i\), thứ tự DM trùng với RM. Khi deadline ngắn hơn period, DM thường phản ánh mức khẩn cấp tốt hơn RM.
+If every task has \(D_i = T_i\), DM ordering coincides with RM. When deadlines are shorter than periods, DM generally reflects urgency better than RM.
 
-Trong mô hình preemptive với task độc lập và constrained deadlines, DM là lựa chọn tối ưu trong lớp fixed-priority theo các giả định kinh điển. Điều đó không có nghĩa DM luôn cho lịch khả thi nếu tải quá cao hoặc hệ thống có blocking không được kiểm soát.
+In a preemptive model with independent tasks and constrained deadlines, DM is optimal within the fixed-priority class under classical assumptions. That does not mean DM always yields a feasible schedule if load is excessive or blocking is unbounded.
 
 ## 12. Earliest Deadline First (EDF)
 
-**Earliest Deadline First (EDF)** là thuật toán dynamic-priority: job có absolute deadline gần nhất được ưu tiên chạy trước.
+**Earliest Deadline First (EDF)** is a dynamic-priority algorithm: the ready job with the closest absolute deadline is prioritized to run first.
 
 ~~~mermaid
 flowchart TD
-    A["Các job sẵn sàng"]
-    B["So sánh absolute deadline"]
-    C["Chọn job có deadline sớm nhất"]
-    D["Chạy job được chọn"]
-    E["Có job mới hoặc job hoàn tất?"]
+    A["Ready jobs"]
+    B["Compare absolute deadlines"]
+    C["Pick job with earliest deadline"]
+    D["Run selected job"]
+    E["New job arrived or job finished?"]
     A --> B --> C --> D --> E
-    E -->|Có thay đổi| A
-    E -->|Không| D
+    E -->|Change occurred| A
+    E -->|No| D
 ~~~
 
-EDF có thể tận dụng CPU tốt trên một bộ xử lý hơn RM trong mô hình lý tưởng. Với task độc lập, preemptive, implicit deadlines trên một CPU và bỏ qua overhead, điều kiện tổng utilization không vượt 1 là điều kiện cần và đủ cho khả năng lập lịch EDF.
+EDF can utilize a single processor more effectively than RM in ideal models. For independent, preemptive tasks with implicit deadlines on one CPU and zero overhead, total utilization not exceeding 1 is a necessary and sufficient condition for EDF schedulability.
 
-Khi có blocking, interrupt, kernel overhead, non-preemptive section hoặc nhiều CPU, điều kiện đơn giản đó không đủ để chứng minh deadline.
+When blocking, interrupts, kernel overhead, non-preemptive sections, or multiple CPUs are present, that simple condition is not enough to prove deadlines are met.
 
-## 13. Utilization và giới hạn Liu-Layland
+## 13. Utilization and the Liu-Layland Bound
 
-Với tập task periodic, utilization là phần năng lực CPU được yêu cầu theo thời gian:
+For a set of periodic tasks, utilization is the fraction of CPU capacity required over time:
 
 \[
 U = \sum_{i=1}^{n}\frac{C_i}{T_i}
 \]
 
-Ví dụ task cần 1 ms mỗi 5 ms sử dụng 20% CPU theo mô hình lý tưởng.
+For example, a task needing 1 ms every 5 ms uses 20% of the CPU in the ideal model.
 
-Với EDF trên một CPU, task độc lập, preemptive và implicit deadlines, điều kiện:
+For EDF on a single CPU with independent, preemptive tasks and implicit deadlines, the condition:
 
 \[
 U \le 1
 \]
 
-là điều kiện khả thi trong mô hình chuẩn.
+is the feasibility condition in the standard model.
 
-Với RM, trong mô hình một CPU, task periodic độc lập, preemptive và implicit deadlines, một điều kiện đủ nổi tiếng là giới hạn Liu-Layland:
+For RM on a single CPU with independent periodic preemptive tasks and implicit deadlines, a famous sufficient condition is the Liu-Layland bound:
 
 \[
 U \le n(2^{1/n}-1)
 \]
 
-Khi số task tăng, giới hạn đủ này tiến gần:
+As the number of tasks grows, this sufficient bound approaches:
 
 \[
 \ln 2 \approx 0.693
 \]
 
-Đây là điều kiện đủ, không phải điều kiện cần. Nếu utilization lớn hơn giới hạn, chưa thể kết luận task chắc chắn không lập lịch được; cần dùng phân tích response time hoặc kiểm tra chính xác hơn. Nếu utilization nhỏ hơn giới hạn nhưng mô hình bỏ qua overhead thực tế, vẫn chưa chứng minh được deadline trong triển khai.
+This is a sufficient condition, not a necessary condition. If utilization exceeds the bound, you cannot immediately conclude the tasks are unschedulable; response-time analysis or an exact test is needed. Conversely, if utilization is below the bound in a model that ignores real overhead, deadlines are still not proven in the actual implementation.
 
-## 14. Ví dụ tính utilization
+## 14. Utilization Calculation Example
 
-Có ba task độc lập:
+Consider three independent tasks:
 
 | Task | \(C_i\) | \(T_i\) | \(C_i/T_i\) |
 |---|---:|---:|---:|
-| A | 1 ms | 4 ms | 0,25 |
-| B | 2 ms | 5 ms | 0,40 |
-| C | 2 ms | 10 ms | 0,20 |
-| Tổng | | | **0,85** |
+| A | 1 ms | 4 ms | 0.25 |
+| B | 2 ms | 5 ms | 0.40 |
+| C | 2 ms | 10 ms | 0.20 |
+| Total | | | **0.85** |
 
-Với EDF và implicit deadlines, \(U=0,85 \le 1\), nên tập task đáp ứng điều kiện utilization trong mô hình một CPU lý tưởng.
+Under EDF with implicit deadlines, \(U=0.85 \le 1\), so the task set satisfies the utilization condition in the ideal single-CPU model.
 
-Với RM, giới hạn Liu-Layland cho ba task xấp xỉ 0,78. Vì 0,85 lớn hơn giới hạn đủ này, phép kiểm tra đơn giản chưa thể kết luận. Ta cần phân tích response time cho từng task. Phần tiếp theo thực hiện phép kiểm tra đó.
+Under RM, the Liu-Layland bound for three tasks is roughly 0.78. Because 0.85 exceeds this sufficient bound, the simple test is inconclusive. We need response-time analysis for each task. The next section performs that check.
 
-## 15. Response-time analysis cho fixed priority
+## 15. Response-Time Analysis for Fixed Priority
 
-Với một CPU, task preemptive fixed-priority độc lập, periodic hoặc sporadic có minimum inter-arrival time, constrained deadlines (\(D_i \le T_i\)), không có release jitter và không có self-suspension, response time của task i có thể được tính lặp. Công thức cơ bản dưới đây giả định không có blocking:
+With one CPU, independent preemptive fixed-priority tasks, periodic or sporadic with minimum inter-arrival time, constrained deadlines (\(D_i \le T_i\)), no release jitter, and no self-suspension, the response time of task i can be computed iteratively. The basic formula below assumes zero blocking:
 
 \[
 R_i^{(k+1)} = C_i +
@@ -256,15 +256,15 @@ R_i^{(k+1)} = C_i +
 \left\lceil \frac{R_i^{(k)}}{T_j}\right\rceil C_j
 \]
 
-Trong đó \(hp(i)\) là tập task có ưu tiên cao hơn task i. Số hạng trần biểu diễn số lần task ưu tiên cao hơn có thể phát hành và chiếm CPU trong cửa sổ response time.
+Where \(hp(i)\) is the set of tasks with higher priority than task i. The ceiling term represents how many times higher-priority tasks can release and claim the CPU within the response-time window.
 
-Bắt đầu với \(R_i^{(0)}=C_i\), lặp cho tới khi:
+Starting from \(R_i^{(0)}=C_i\), iterate until:
 
-- Giá trị hội tụ: đạt response-time fixed point.
-- Giá trị vượt deadline: task không đạt điều kiện kiểm tra.
-- Giá trị tăng không giới hạn hoặc vượt giới hạn phân tích: không thể chứng minh khả thi bằng mô hình này.
+- The value converges: the response-time fixed point is reached.
+- The value exceeds the deadline: the task fails the test.
+- The value grows unboundedly or exceeds the analysis limit: feasibility cannot be proven with this model.
 
-Nếu có blocking tối đa \(B_i\), công thức cơ bản trở thành:
+With maximum blocking \(B_i\), the basic formula becomes:
 
 \[
 R_i = C_i + B_i +
@@ -272,22 +272,22 @@ R_i = C_i + B_i +
 \left\lceil \frac{R_i}{T_j}\right\rceil C_j
 \]
 
-Công thức này là mô hình phân tích có giả định. Khi có release jitter, self-suspension, non-preemptive region hoặc overhead phức tạp, cần dùng mô hình mở rộng thích hợp.
+This formula is an analytical model with assumptions. When release jitter, self-suspension, non-preemptive regions, or complex overhead are present, an appropriate extended model is required.
 
-## 16. Ví dụ response-time analysis cho ba task
+## 16. Response-Time Analysis Example for Three Tasks
 
-Dùng tập task ở trên và gán ưu tiên RM: A cao nhất, B tiếp theo, C thấp nhất. Bỏ qua blocking và overhead để minh họa.
+Use the task set above with RM priorities: A highest, B next, C lowest. Ignore blocking and overhead for illustration.
 
-- Task A: \(C_A=1\), không có task ưu tiên cao hơn nên \(R_A=1\) ms. Deadline 4 ms: đạt.
-- Task B: \(C_B=2\), bị A gây nhiễu.
+- Task A: \(C_A=1\), no higher-priority tasks so \(R_A=1\) ms. Deadline 4 ms: passes.
+- Task B: \(C_B=2\), interfered with by A.
 
 \[
 R_B = 2 + \left\lceil \frac{R_B}{4}\right\rceil 1
 \]
 
-Bắt đầu 2: giá trị tiếp theo là 3; lặp lại vẫn là 3. Vậy \(R_B=3\) ms, nhỏ hơn deadline 5 ms.
+Starting at 2: next value is 3; repeating yields 3. Thus \(R_B=3\) ms, less than its 5 ms deadline.
 
-- Task C: bị A và B gây nhiễu.
+- Task C: interfered with by A and B.
 
 \[
 R_C = 2 +
@@ -295,155 +295,155 @@ R_C = 2 +
 \left\lceil \frac{R_C}{5}\right\rceil 2
 \]
 
-Các vòng lặp:
+Iterations:
 
-| Lần | Giá trị trước | Giá trị mới |
+| Iteration | Previous value | New value |
 |---|---:|---:|
 | 1 | 2 | 5 |
 | 2 | 5 | 6 |
 | 3 | 6 | 8 |
 | 4 | 8 | 8 |
 
-Kết quả hội tụ \(R_C=8\) ms, nhỏ hơn deadline 10 ms. Tập task đạt phép kiểm tra response time theo mô hình đang dùng.
+This converges to \(R_C=8\) ms, less than its 10 ms deadline. The task set passes the response-time check under the model used.
 
-Trong hệ thống thực, cần cộng blocking, interrupt và scheduler overhead; các giá trị WCET cũng phải có căn cứ. Kết quả minh họa không phải bảo đảm cho một chương trình bất kỳ.
+In a real system, blocking, interrupts, and scheduler overhead must be added; WCET values must also be well-founded. Illustrative results do not constitute a guarantee for an arbitrary program.
 
-## 17. Priority inversion là gì?
+## 17. What Is Priority Inversion?
 
-**Priority inversion (đảo ngược ưu tiên)** xảy ra khi task ưu tiên cao phải chờ tài nguyên do task ưu tiên thấp đang giữ.
+**Priority inversion** occurs when a high-priority task must wait for a resource currently held by a low-priority task.
 
-Ví dụ:
+Example:
 
-1. Task L (ưu tiên thấp) khóa mutex M.
-2. Task H (ưu tiên cao) cần M và bị block.
-3. Task M (ưu tiên trung bình) trở nên runnable và preempt L.
-4. L không thể chạy để nhả M; H tiếp tục chờ M.
+1. Task L (low priority) locks mutex M.
+2. Task H (high priority) needs M and blocks.
+3. Task M (medium priority) becomes runnable and preempts L.
+4. L cannot run to release M; H keeps waiting for M.
 
-Task trung bình không cần dùng mutex vẫn có thể làm task cao chờ lâu hơn. Nếu task M liên tục chiếm CPU, thời gian H chờ có thể không có giới hạn hữu ích.
+A medium-priority task that does not even use the mutex can lengthen the high-priority task's wait. If task M continuously occupies the CPU, H's waiting time may have no useful bound.
 
 ~~~mermaid
 sequenceDiagram
-    participant L as Task L (thấp)
-    participant M as Task M (trung bình)
-    participant H as Task H (cao)
+    participant L as Task L (low)
+    participant M as Task M (medium)
+    participant H as Task H (high)
     L->>L: Lock mutex M
-    H->>L: Cần mutex M
-    Note over H: H bị block
-    M->>M: Preempt L và chạy
-    Note over L,H: L chưa thể nhả mutex
-    M-->>L: Kết thúc hoặc bị ngắt
+    H->>L: Need mutex M
+    Note over H: H is blocked
+    M->>M: Preempt L and run
+    Note over L,H: L cannot release mutex yet
+    M-->>L: Finishes or is interrupted
     L->>L: Unlock mutex M
-    L-->>H: Mutex được giải phóng
-    H->>H: Tiếp tục công việc
+    L-->>H: Mutex released
+    H->>H: Resume work
 ~~~
 
-Priority inversion có thể làm hỏng phân tích deadline dù tổng utilization thấp. Cần giới hạn critical section và dùng giao thức quản lý ưu tiên phù hợp.
+Priority inversion can break deadline analysis even when total utilization is low. Keep critical sections bounded and use appropriate priority management protocols.
 
-## 18. Priority inheritance và priority ceiling
+## 18. Priority Inheritance and Priority Ceiling
 
-Hai giao thức thường dùng để giảm priority inversion:
+Two protocols commonly used to mitigate priority inversion:
 
-- **Priority Inheritance Protocol (PIP):** khi task ưu tiên cao bị block bởi mutex do task thấp giữ, task giữ mutex tạm thời được nâng lên mức ưu tiên của task đang chờ cao nhất. Khi nhả mutex, ưu tiên gốc được khôi phục theo quy tắc.
-- **Priority Ceiling Protocol (PCP):** tài nguyên có mức priority ceiling; giao thức kiểm soát việc khóa để giới hạn blocking và ngăn một số dạng deadlock/chain blocking theo mô hình.
+- **Priority Inheritance Protocol (PIP):** when a high-priority task blocks on a mutex held by a low-priority task, the lock-holding task is temporarily elevated to the priority of the highest-priority waiting task. Upon unlocking, original priority is restored according to rules.
+- **Priority Ceiling Protocol (PCP):** resources have priority ceilings; the protocol regulates locking to bound blocking and prevent certain forms of deadlock/chain blocking under the model.
 
-Priority inheritance không làm critical section biến mất; nó giúp task đang giữ khóa được chạy để nhả khóa. Nếu task giữ khóa tự chờ I/O vô hạn hoặc bị treo, inheritance không thể bảo đảm deadline.
+Priority inheritance does not eliminate critical sections; it helps the lock holder run so it can release the lock. If the lock holder itself waits indefinitely on I/O or hangs, inheritance cannot guarantee deadlines.
 
-Thiết kế nên:
+Design practices should:
 
-- Giữ critical section ngắn.
-- Không thực hiện I/O không giới hạn khi giữ mutex.
-- Tránh khóa lồng nhau hoặc xác định thứ tự khóa.
-- Chọn mutex hỗ trợ priority inheritance/ceiling khi nền tảng cung cấp và yêu cầu cần.
-- Tính blocking vào response-time analysis.
+- Keep critical sections short.
+- Avoid unbounded I/O while holding a mutex.
+- Avoid nested locks or enforce a lock ordering.
+- Choose mutexes supporting priority inheritance/ceiling when the platform provides them and requirements demand them.
+- Include blocking in response-time analysis.
 
-## 19. Preemption, non-preemptive section và interrupt
+## 19. Preemption, Non-Preemptive Sections, and Interrupts
 
-**Preemption** cho phép scheduler tạm dừng task đang chạy để chạy task có ưu tiên cao hơn. Nó giúp giảm response time của công việc khẩn cấp, nhưng có chi phí:
+**Preemption** allows the scheduler to pause a running task to run a higher-priority task. It reduces response time for urgent work, but incurs costs:
 
-- Context switch.
-- Lưu và khôi phục trạng thái CPU.
-- Ảnh hưởng cache và TLB.
-- Đồng bộ với kernel hoặc thiết bị.
-- Thời gian scheduler quyết định task tiếp theo.
+- Context switches.
+- Saving and restoring CPU state.
+- Cache and TLB effects.
+- Synchronization with the kernel or devices.
+- Scheduler time spent selecting the next task.
 
-Một đoạn **non-preemptive** không thể bị ngắt bởi task khác trong khoảng thời gian nhất định. Nếu đoạn này dài, task ưu tiên cao có thể bị chặn dù CPU không bận bởi task có ưu tiên cao hơn.
+A **non-preemptive** section cannot be interrupted by another task for a period. If such a section is long, a high-priority task can be delayed even when the CPU is not busy with higher-priority tasks.
 
-Interrupt handler cũng tiêu thụ thời gian CPU và có thể làm trễ task. Nhiều hệ thống tách phần xử lý ngắt tối thiểu khỏi phần xử lý deferred/threaded để giữ thời gian interrupt ngắn và có thể lập lịch phần việc còn lại.
+Interrupt handlers also consume CPU time and can delay tasks. Many systems split minimal interrupt handling from deferred/threaded handling to keep interrupt handlers short and make remaining work schedulable.
 
-Trong phân tích deadline, không được coi interrupt và context switch là miễn phí.
+In deadline analysis, never treat interrupts and context switches as free.
 
-## 20. Tác vụ periodic, sporadic và aperiodic
+## 20. Periodic, Sporadic, and Aperiodic Tasks
 
-Cách phát hành task ảnh hưởng tới khả năng dự đoán tải:
+Task release patterns affect load predictability:
 
-- **Periodic task:** phát hành theo chu kỳ; dễ mô hình hóa bằng \(C_i,T_i,D_i\).
-- **Sporadic task:** sự kiện đến không đều nhưng có minimum inter-arrival time; có thể phân tích như một nguồn tải bị giới hạn.
-- **Aperiodic task:** đến tùy ý; nếu không có giới hạn tốc độ hoặc ngân sách, khó đưa ra bảo đảm cho các task khác.
+- **Periodic task:** released on a regular period; easily modeled with \(C_i,T_i,D_i\).
+- **Sporadic task:** arrives irregularly but has a minimum inter-arrival time; can be analyzed as a bounded load source.
+- **Aperiodic task:** arrives arbitrarily; without rate limits or budgets, it is hard to provide guarantees to other tasks.
 
-Một hệ thống có thể dùng server hoặc budget để xử lý công việc aperiodic mà không làm ảnh hưởng không kiểm soát đến task periodic:
+A system may use a server or budget to process aperiodic work without causing unbounded interference to periodic tasks:
 
-- **Polling server:** dành ngân sách định kỳ để phục vụ công việc bất đồng bộ.
-- **Deferrable server:** giữ ngân sách để dùng khi có request trong một cửa sổ theo chính sách.
-- **Sporadic server:** bổ sung lại ngân sách theo quy tắc nhằm giới hạn interference.
+- **Polling server:** reserves periodic budget to serve asynchronous work.
+- **Deferrable server:** preserves budget to use when requests arrive within a policy window.
+- **Sporadic server:** replenishes budget according to rules to bound interference.
 
-Các server này cần phân tích theo thuật toán và quy tắc replenishment cụ thể. Tên gọi không tự bảo đảm tính khả thi.
+These servers must be analyzed according to their specific algorithms and replenishment rules. The name alone does not guarantee feasibility.
 
-## 21. Admission control và kiểm soát quá tải
+## 21. Admission Control and Overload Control
 
-**Admission control** quyết định có nhận thêm task hoặc workload mới hay không dựa trên năng lực còn lại và điều kiện lập lịch.
+**Admission control** decides whether to accept new tasks or workloads based on remaining capacity and schedulability conditions.
 
-Quy trình khái quát:
+General workflow:
 
-1. Nhận mô tả task: WCET, period/minimum inter-arrival, deadline, blocking và tài nguyên.
-2. Chạy phép kiểm tra schedulability theo chính sách đang dùng.
-3. Nếu tập task vẫn đạt điều kiện, chấp nhận task.
-4. Nếu không, từ chối, trì hoãn hoặc chuyển sang mức dịch vụ khác.
+1. Receive task specification: WCET, period/minimum inter-arrival, deadline, blocking, and resources.
+2. Run a schedulability check under the active policy.
+3. If the task set still meets conditions, accept the task.
+4. Otherwise, reject, defer, or downgrade to another service tier.
 
-Không nên nhận vô hạn task rồi hy vọng scheduler ưu tiên sẽ giải quyết. Khi tổng tải vượt khả năng CPU, ít nhất một số deadline sẽ bị trễ.
+Do not admit unbounded tasks and hope priority scheduling sorts it out. When total load exceeds CPU capacity, at least some deadlines will be missed.
 
-Với soft real-time, hệ thống có thể giảm chất lượng có kiểm soát: giảm độ phân giải, bỏ frame cũ, giảm tần suất cập nhật hoặc hạ mức công việc nền. Với hard real-time, cần chính sách quá tải được thiết kế trước và trạng thái an toàn phù hợp.
+With soft real-time, systems can degrade quality gracefully: reduce resolution, drop stale frames, lower update rates, or demote background work. With hard real-time, predefined overload policies and safe states are required.
 
-## 22. Deadline miss và hành vi khi quá tải
+## 22. Deadline Misses and Overload Behavior
 
-Khi một job không thể hoàn thành đúng hạn, hệ thống cần xác định cách xử lý:
+When a job cannot finish on time, the system must define how to handle it:
 
-- Bỏ kết quả nếu đã hết giá trị.
-- Hoàn thành muộn và ghi nhận chất lượng giảm.
-- Dùng kết quả cũ nếu chính sách cho phép.
-- Chuyển sang chế độ suy giảm.
-- Kích hoạt cảnh báo hoặc safe state.
-- Từ chối job mới để bảo vệ các job đã nhận.
+- Discard the result if it has lost all value.
+- Finish late and record degraded quality.
+- Reuse an older result if policy allows.
+- Transition to a degraded mode.
+- Trigger an alert or enter a safe state.
+- Reject new jobs to protect already-admitted jobs.
 
-Không phải mọi job trễ đều cần tiếp tục chạy. Trong firm real-time, kết quả muộn có thể gây thêm tải nhưng không còn giá trị. Hệ thống nên hủy hoặc bỏ công việc hết hạn khi an toàn.
+Not every late job should continue running. In firm real-time, late results consume extra CPU while yielding zero value. The system should cancel or drop expired work when safe.
 
-Cần tránh để backlog tăng vô hạn: job cũ tiếp tục chiếm CPU trong khi job mới có deadline gần hơn. Queue cần giới hạn, deadline-aware dropping và backpressure.
+Prevent unbounded backlogs: old jobs continuing to burn CPU while new jobs have closer deadlines. Queues need bounds, deadline-aware dropping, and backpressure.
 
-## 23. End-to-end deadline và ngân sách từng giai đoạn
+## 23. End-to-End Deadlines and Per-Stage Budgets
 
-Một thao tác có thể đi qua nhiều giai đoạn:
+An operation may pass through multiple stages:
 
 ~~~text
-Nhận sự kiện
-  -> lập lịch
-  -> xử lý dữ liệu
-  -> giao tiếp thiết bị
-  -> cập nhật đầu ra
+Receive event
+  -> schedule
+  -> process data
+  -> communicate with device
+  -> update output
 ~~~
 
-Nếu deadline đầu-cuối là 20 ms, không thể cấp 20 ms cho mỗi giai đoạn. Cần chia ngân sách:
+If the end-to-end deadline is 20 ms, you cannot allocate 20 ms to each stage. Budgets must be divided:
 
 \[
 D_{\text{end-to-end}} \ge
 D_1 + D_2 + \cdots + D_n + D_{\text{margin}}
 \]
 
-Trong đó mỗi giai đoạn có ngân sách riêng và phần margin dành cho jitter, giao tiếp hoặc biến động được mô hình hóa.
+Where each stage has its own budget plus a margin for jitter, communication, or modeled variance.
 
-Nếu các giai đoạn chạy song song, thời gian đầu-cuối không đơn giản là tổng mọi thời lượng; phải xét critical path và các phụ thuộc. Với pipeline, cần phân biệt latency của một item với throughput của cả pipeline.
+If stages run in parallel, end-to-end time is not simply the sum of all durations; one must analyze the critical path and dependencies. In pipelines, distinguish single-item latency from overall pipeline throughput.
 
-## 24. Đồng hồ và timer trong hệ thống thời gian thực
+## 24. Clocks and Timers in Real-Time Systems
 
-Task periodic thường cần được đánh thức theo timer. Dùng sleep tương đối sau khi xử lý xong có thể gây drift:
+Periodic tasks typically need timer wakeups. Using a relative sleep after processing finishes can cause drift:
 
 ~~~text
 sleep(period)
@@ -452,9 +452,9 @@ sleep(period)
 do_work()
 ~~~
 
-Nếu do_work mất thời gian biến động, chu kỳ thực tế sẽ dài hơn period và sai lệch tích lũy.
+If `do_work` takes variable time, actual periods grow longer than `period` and timing errors accumulate.
 
-Một cách thường tốt hơn là dùng lịch thời điểm tuyệt đối theo monotonic clock:
+A generally better approach is scheduling absolute timestamps on a monotonic clock:
 
 ~~~c
 struct timespec next;
@@ -468,212 +468,211 @@ for (;;) {
 }
 ~~~
 
-Đây là pseudocode C rút gọn; hàm add_duration cần xử lý carry của nanosecond và kiểm tra lỗi. Nếu job đã chạy quá thời điểm kế tiếp, chương trình cần chính sách catch-up, bỏ chu kỳ hay báo deadline miss rõ ràng.
+This is simplified C pseudocode; `add_duration` must handle nanosecond carry and error checking. If a job overruns the next target timestamp, the program needs an explicit catch-up, cycle-skip, or deadline-miss reporting policy.
 
-CLOCK_MONOTONIC phù hợp để đo khoảng thời gian vì không nhảy theo chỉnh giờ lịch. Đồng hồ realtime wall-clock có thể bị điều chỉnh bởi NTP hoặc người quản trị, nên không nên dùng trực tiếp cho deadline cục bộ.
+`CLOCK_MONOTONIC` is appropriate for measuring intervals because it does not jump on wall-clock adjustments. Real-time wall clocks can jump due to NTP or admin changes and should not drive local deadlines directly.
 
-## 25. Scheduling trong Linux: các policy phổ biến
+## 25. Scheduling in Linux: Common Policies
 
-Linux cung cấp nhiều scheduling policy. Các chi tiết phụ thuộc kernel, cấu hình và quyền của tiến trình.
+Linux provides multiple scheduling policies. Specific behavior depends on kernel, configuration, and process privileges.
 
-| Policy | Cách hoạt động khái quát | Trường hợp thường gặp |
+| Policy | High-Level Behavior | Common Use Cases |
 |---|---|---|
-| SCHED_OTHER | Lập lịch công bằng cho tác vụ thông thường | Ứng dụng desktop/server thông thường |
-| SCHED_BATCH | Tác vụ batch ít cần tương tác | Công việc nền thiên về throughput |
-| SCHED_IDLE | Mức ưu tiên rất thấp | Công việc chỉ chạy khi CPU rảnh |
-| SCHED_FIFO | Real-time fixed priority; task runnable có ưu tiên cao hơn có thể chiếm CPU cho đến khi block/yield/bị task cao hơn preempt | Tác vụ RT có hành vi được kiểm soát |
-| SCHED_RR | Tương tự FIFO nhưng task cùng mức ưu tiên chia CPU theo quantum | Nhiều task RT cùng priority |
-| SCHED_DEADLINE | Deadline scheduling theo runtime, deadline và period với cơ chế CBS | Workload cần budget/deadline được khai báo |
+| SCHED_OTHER | Fair scheduling for normal tasks | Typical desktop/server applications |
+| SCHED_BATCH | Batch tasks needing little interactivity | Throughput-oriented background work |
+| SCHED_IDLE | Very low priority | Work running only when CPU is idle |
+| SCHED_FIFO | Real-time fixed priority; higher-priority runnable task holds CPU until block/yield/higher preemption | RT tasks with controlled behavior |
+| SCHED_RR | Like FIFO, but equal-priority tasks share CPU by quantum | Multiple RT tasks at equal priority |
+| SCHED_DEADLINE | Deadline scheduling by runtime, deadline, and period with CBS | Workloads needing declared budget/deadlines |
 
-SCHED_FIFO không tự ngắt task chỉ vì task đã chạy lâu; một task ưu tiên cao chạy vòng lặp không block có thể làm đói task khác. SCHED_RR thêm quantum giữa các task cùng priority, nhưng vẫn cần thiết kế tải và blocking cẩn thận.
+`SCHED_FIFO` does not preempt a task simply because it has run a long time; a high-priority loop that never blocks can starve other tasks. `SCHED_RR` adds quanta among tasks at the same priority, yet load and blocking still require careful design.
 
-## 26. SCHED_DEADLINE và runtime/deadline/period
+## 26. SCHED_DEADLINE and Runtime/Deadline/Period
 
-Linux SCHED_DEADLINE dùng ba tham số chính:
+Linux `SCHED_DEADLINE` uses three main parameters:
 
-- **Runtime:** ngân sách CPU mà task được cấp trong mỗi chu kỳ.
-- **Deadline:** khoảng thời gian tương đối mà ngân sách cần được sử dụng xong.
-- **Period:** khoảng cách giữa các lần bổ sung ngân sách.
+- **Runtime:** CPU budget granted to the task each period.
+- **Deadline:** relative time within which the budget should be consumed.
+- **Period:** interval between budget replenishments.
 
-Thông thường cần bảo đảm:
+Typically, one must satisfy:
 
 \[
 0 < Runtime \le Deadline \le Period
 \]
 
-Kernel dùng Constant Bandwidth Server (CBS) để quản lý ngân sách và hạn chế mức CPU mà task có thể tiêu thụ theo thời gian. Khi runtime đã dùng hết, task có thể bị throttling cho đến lần replenishment tiếp theo theo quy tắc CBS. Admission control kiểm tra khả năng tiếp nhận task theo giới hạn hệ thống.
+The kernel uses a Constant Bandwidth Server (CBS) to manage budgets and cap how much CPU a task consumes over time. Once runtime is exhausted, the task can be throttled until the next replenishment per CBS rules. Admission control checks whether the task can be admitted within system limits.
 
-SCHED_DEADLINE không biến chương trình thành hard real-time tự động. WCET phải phù hợp runtime; công việc phải có hành vi blocking và release được kiểm soát; kernel, driver, firmware, IRQ và phần cứng vẫn có thể tạo độ trễ. Cấu hình sai hoặc yêu cầu quyền không phù hợp có thể khiến thao tác thiết lập policy thất bại.
+`SCHED_DEADLINE` does not turn a program into hard real-time automatically. WCET must fit within runtime; blocking and release behavior must be controlled; kernels, drivers, firmware, IRQs, and hardware can still introduce latency. Misconfiguration or missing privileges can cause policy assignment to fail.
 
-## 27. Giới hạn bảo đảm trên Linux và hệ điều hành đa dụng
+## 27. Guarantee Limits on Linux and General-Purpose OSes
 
-Một hệ điều hành đa dụng có thể cung cấp cơ chế real-time nhưng vẫn không bảo đảm mọi đường đi có giới hạn cứng trong mọi cấu hình.
+A general-purpose OS may provide real-time mechanisms yet still not guarantee hard bounds on every path in every configuration.
 
-Các nguồn jitter và latency gồm:
+Sources of jitter and latency include:
 
-- Interrupt và firmware/SMI.
-- Driver không preemptible hoặc giữ lock lâu.
-- Page fault và cấp phát bộ nhớ.
-- Cache miss, TLB miss và tranh chấp RAM.
-- Nhiệt độ, frequency scaling và power management.
-- DMA, bus contention và thiết bị chậm.
-- Scheduler tick, timer resolution và kernel configuration.
-- Container/cgroup quota và CPU throttling.
-- Virtualization và host scheduling.
+- Interrupts and firmware/SMI.
+- Non-preemptible drivers or long lock holds.
+- Page faults and memory allocation.
+- Cache misses, TLB misses, and RAM contention.
+- Thermals, frequency scaling, and power management.
+- DMA, bus contention, and slow devices.
+- Scheduler ticks, timer resolution, and kernel configuration.
+- Container/cgroup quotas and CPU throttling.
+- Virtualization and host scheduling.
 
-PREEMPT_RT giảm một số vùng kernel không preemptible và chuyển nhiều interrupt handler thành thread có thể lập lịch. Nhưng vẫn cần kiểm tra driver, phần cứng, firmware và cấu hình thực tế. Một hệ thống được gọi là real-time Linux không mặc nhiên đáp ứng mọi deadline hard real-time.
+`PREEMPT_RT` reduces certain non-preemptible kernel sections and converts many interrupt handlers into schedulable threads. Even so, drivers, hardware, firmware, and actual configuration must still be verified. A system called real-time Linux does not inherently meet every hard real-time deadline.
 
-## 28. CPU affinity, isolation và tài nguyên
+## 28. CPU Affinity, Isolation, and Resources
 
-Một số kỹ thuật giúp giảm biến động:
+Several techniques help reduce variability:
 
-- **CPU affinity:** giới hạn task chạy trên một tập CPU nhất định.
-- **CPU isolation:** giảm tác vụ không liên quan trên CPU dành cho workload quan trọng.
-- **Memory locking:** tránh một số page fault do swap đối với vùng đã khóa trong RAM.
-- **Pre-faulting:** chạm trước vào trang nhớ cần dùng để giảm fault bất ngờ trong đường xử lý.
-- **IRQ affinity:** định tuyến ngắt tới CPU được chọn.
-- **Cgroup controls:** giới hạn hoặc phân bổ tài nguyên theo nhóm.
+- **CPU affinity:** confines a task to run on a specific set of CPUs.
+- **CPU isolation:** reduces unrelated tasks on CPUs reserved for critical workloads.
+- **Memory locking:** prevents swap-related page faults for regions locked in RAM.
+- **Pre-faulting:** touches required memory pages upfront to avoid unexpected faults on the critical path.
+- **IRQ affinity:** routes interrupts to selected CPUs.
+- **Cgroup controls:** bounds or allocates resources per group.
 
-Các kỹ thuật này có tradeoff. Pin task vào một CPU có thể giảm migration nhưng làm mất cân bằng tải. Isolation có thể làm CPU khác bận hơn. Memory locking cần giới hạn bộ nhớ và quyền phù hợp. Cgroup quota có thể gây throttling nếu ngân sách CPU cạn.
+These techniques carry trade-offs. Pinning tasks to one CPU reduces migration but can cause load imbalance. Isolation can leave other CPUs busier. Memory locking requires appropriate memory limits and privileges. Cgroup quotas can trigger throttling if CPU budgets run out.
 
-Tối ưu phải dựa trên phép đo và mô hình tải, không phải bật tất cả tùy chọn cùng lúc.
+Tuning must be guided by measurements and load models rather than enabling every option at once.
 
-## 29. Multiprocessor và giới hạn của phân tích một CPU
+## 29. Multiprocessors and Limits of Single-CPU Analysis
 
-Trên nhiều CPU/core, task có thể chạy song song. Tuy nhiên, việc phân tích khó hơn:
+On multiple CPUs/cores, tasks can run in parallel. Analysis becomes harder:
 
-- **Partitioned scheduling:** gán mỗi task vào một CPU và lập lịch cục bộ.
-- **Global scheduling:** các task runnable được chọn trên toàn bộ tập CPU.
-- **Clustered scheduling:** chia CPU thành nhóm và lập lịch trong từng nhóm.
+- **Partitioned scheduling:** assigns each task to a specific CPU and schedules locally.
+- **Global scheduling:** runnable tasks are picked across the entire CPU set.
+- **Clustered scheduling:** divides CPUs into clusters and schedules within each cluster.
 
-Một tập task khả thi trên một CPU không có nghĩa có thể phân phối tùy ý lên nhiều CPU mà vẫn giữ deadline. Migration, cache affinity, shared lock, memory bus, interrupt routing và contention liên CPU đều ảnh hưởng.
+A task set feasible on a single CPU cannot simply be distributed arbitrarily across multiple CPUs while keeping deadlines. Migration, cache affinity, shared locks, memory buses, interrupt routing, and cross-CPU contention all play a role.
 
-Trong một số hệ thống, phân vùng task giúp phân tích đơn giản và ổn định hơn; đổi lại có thể để CPU này quá tải trong khi CPU khác còn rảnh. Global scheduling tận dụng linh hoạt hơn nhưng tăng overhead và độ phức tạp phân tích.
+In some systems, partitioning tasks simplifies analysis and improves predictability; the trade-off is that one CPU may overload while another remains idle. Global scheduling uses capacity more flexibly at the cost of higher overhead and analytical complexity.
 
-## 30. Tác vụ thời gian thực và tài nguyên dùng chung
+## 30. Real-Time Tasks and Shared Resources
 
-Task có thể cần cùng truy cập:
+Tasks may need shared access to:
 
-- Mutex hoặc semaphore.
-- Bus thiết bị.
-- DMA channel.
-- Database hoặc bộ đệm.
-- Bộ cấp phát bộ nhớ.
-- Driver và hàng đợi I/O.
+- Mutexes or semaphores.
+- Device buses.
+- DMA channels.
+- Databases or buffers.
+- Memory allocators.
+- Drivers and I/O queues.
 
-Blocking cần được giới hạn và đưa vào phân tích. Một task ưu tiên cao có thể phải chờ tài nguyên dù CPU đang rảnh. Nếu tài nguyên được giữ qua thao tác I/O không giới hạn, không thể đưa ra bound hữu ích.
+Blocking must be bounded and factored into analysis. A high-priority task can wait on a resource even when CPUs are idle. If a resource is held across unbounded I/O, no useful bound can be established.
 
-Các nguyên tắc:
+Principles:
 
-- Xác định tất cả shared resource.
-- Giới hạn thời gian giữ khóa.
-- Tránh cấp phát động trong đường xử lý cần thời gian xác định nếu allocator không có bound phù hợp.
-- Dùng buffer có kích thước cố định hoặc pool đã chuẩn bị trước khi cần.
-- Thiết kế timeout và recovery cho thiết bị.
-- Xác định rõ task nào có quyền truy cập tài nguyên nào.
+- Identify all shared resources.
+- Bound lock hold durations.
+- Avoid dynamic allocation on deterministic paths unless the allocator has appropriate bounds.
+- Use fixed-size buffers or pre-allocated pools before entering time-critical paths.
+- Design timeouts and recovery for devices.
+- Define clearly which tasks have access to which resources.
 
-## 31. Đo lường và kiểm chứng deadline
+## 31. Measuring and Verifying Deadlines
 
-Một quy trình kiểm chứng nên kết hợp:
+A verification process should combine:
 
-1. Xác định release event và điểm completion.
-2. Ghi timestamp bằng clock phù hợp.
-3. Đo response time, execution time, jitter và deadline miss.
-4. Đo cả khi tải cao, I/O bận và các lỗi được dự kiến.
-5. Theo dõi context switch, interrupt, page fault, lock wait và CPU migration.
-6. So sánh kết quả với WCET bound và schedulability analysis.
-7. Lặp lại trên phần cứng và kernel đích.
-8. Ghi lại cấu hình firmware, driver, CPU frequency, affinity và policy.
+1. Identifying release events and completion points.
+2. Recording timestamps using an appropriate clock.
+3. Measuring response time, execution time, jitter, and deadline misses.
+4. Measuring under high load, heavy I/O, and anticipated fault conditions.
+5. Monitoring context switches, interrupts, page faults, lock waits, and CPU migrations.
+6. Comparing measurements against WCET bounds and schedulability analysis.
+7. Repeating on target hardware and kernel.
+8. Recording firmware, driver, CPU frequency, affinity, and policy configurations.
 
-Instrumentation có thể làm thay đổi timing (observer effect). Log đồng bộ hoặc ghi ra console trong critical path có thể phá vỡ kết quả đo. Nên dùng bộ đệm không khóa hoặc tracing phù hợp và đánh giá overhead của công cụ.
+Instrumentation can alter timing (observer effect). Synchronous logging or console writes on the critical path can invalidate measurements. Use lock-free buffers or low-overhead tracing and evaluate tool overhead.
 
-Stress test hữu ích để tìm vấn đề nhưng không tự chứng minh WCET. Bằng chứng cần phù hợp mức bảo đảm mà hệ thống tuyên bố.
+Stress tests help uncover bugs but do not prove WCET on their own. Evidence must match the strength of the guarantees the system claims.
 
-## 32. Ví dụ thiết kế: chu kỳ điều khiển 10 ms
+## 32. Design Example: 10 ms Control Cycle
 
-Giả sử một bộ điều khiển cần đọc cảm biến, tính toán và cập nhật đầu ra trong mỗi chu kỳ 10 ms. Deadline của job là 8 ms để dành 2 ms cho giao tiếp và dự phòng.
+Suppose a controller must read sensors, compute, and update outputs in each 10 ms period. The job's deadline is 8 ms, leaving 2 ms for communication and reserve.
 
-| Giai đoạn | WCET mục tiêu |
+| Stage | Target WCET |
 |---|---:|
-| Đọc và kiểm tra cảm biến | 1,0 ms |
-| Tính toán điều khiển | 2,0 ms |
-| Kiểm tra giới hạn an toàn | 0,5 ms |
-| Gửi lệnh tới actuator | 0,5 ms |
-| Blocking và overhead được phân bổ | 1,0 ms |
-| Tổng ngân sách | 5,0 ms |
-| Margin còn lại trong deadline | 3,0 ms |
+| Read and validate sensors | 1.0 ms |
+| Control computation | 2.0 ms |
+| Safety limit checks | 0.5 ms |
+| Send command to actuator | 0.5 ms |
+| Allocated blocking and overhead | 1.0 ms |
+| Total budget | 5.0 ms |
+| Remaining margin within deadline | 3.0 ms |
 
-Tổng WCET dự kiến 5 ms nhỏ hơn deadline 8 ms. Nhưng cần kiểm tra xem các giai đoạn có thực sự tuần tự, có task ưu tiên cao khác gây interference, có page fault hoặc lock dài hay không. Margin không phải bằng chứng tự thân nếu các nguồn interference chưa được giới hạn.
+Expected total WCET of 5 ms is less than the 8 ms deadline. Still, verify whether stages are truly sequential, whether higher-priority tasks cause interference, and whether page faults or long locks can occur. Margin is not self-proving if interference sources remain unbounded.
 
-Nếu một task giám sát ưu tiên cao hơn chiếm 4 ms trong cùng cửa sổ, response time của bộ điều khiển có thể vượt 8 ms. Cần đưa workload đó vào response-time analysis hoặc dành CPU budget riêng.
+If a higher-priority monitoring task takes 4 ms within the same window, the controller's response time could exceed 8 ms. That workload must be included in response-time analysis or given a separate CPU budget.
 
-## 33. Khi nào deadline được bảo đảm và khi nào chỉ là mục tiêu?
+## 33. When Is a Deadline Guaranteed vs. Merely a Target?
 
-Có thể phân biệt ba mức tuyên bố:
+We can distinguish three levels of claims:
 
-- **Observed target:** hệ thống thường hoàn thành trong thời gian mục tiêu theo số liệu đã đo.
-- **Statistical objective:** một tỷ lệ xác định request/job hoàn thành trong ngưỡng, ví dụ 99,9% dưới 10 ms trong cửa sổ đo.
-- **Analytical guarantee:** với các giả định và giới hạn đầu vào đã nêu, phân tích chứng minh mọi job liên quan hoàn thành trước deadline.
+- **Observed target:** the system typically finishes within the target time in measured runs.
+- **Statistical objective:** a specified fraction of requests/jobs finish within a threshold, e.g., 99.9% under 10 ms within a measurement window.
+- **Analytical guarantee:** under stated assumptions and input bounds, analysis proves every relevant job finishes before its deadline.
 
-Một bảo đảm luôn có phạm vi. Nó phụ thuộc vào:
+Every guarantee has a scope. It depends on:
 
-- Mô hình release và giới hạn arrival.
-- WCET và cách tính overhead.
-- Scheduler policy và priority assignment.
-- Blocking, resource protocol và interrupt interference.
-- Số CPU và mô hình migration.
-- Kernel, driver, firmware và phần cứng.
-- Hành vi khi overload và lỗi.
+- Release models and arrival bounds.
+- WCET and overhead accounting.
+- Scheduler policy and priority assignment.
+- Blocking, resource protocols, and interrupt interference.
+- CPU count and migration model.
+- Kernel, drivers, firmware, and hardware.
+- Behavior during overload and faults.
 
-Nếu một giả định thay đổi, chẳng hạn driver được cập nhật hoặc WCET tăng, phân tích cũ cần được xem xét lại.
+If an assumption changes—for example, a driver is updated or WCET increases—the prior analysis must be revisited.
 
-## 34. Các sai lầm thường gặp
+## 34. Common Mistakes
 
-- **Đồng nhất real-time với tốc độ cao:** điều quan trọng là deadline và tính dự đoán được.
-- **Dùng average thay WCET:** trung bình không giới hạn trường hợp xấu nhất.
-- **Coi p99 là hard guarantee:** percentile là thống kê, không phải bound tuyệt đối.
-- **Cho rằng ưu tiên cao luôn đúng hạn:** blocking và interference vẫn có thể gây trễ.
-- **Dùng RM cho mọi task:** RM phù hợp với mô hình giả định cụ thể; deadline khác period có thể cần DM hoặc phân tích khác.
-- **Coi Liu-Layland là điều kiện cần:** vượt bound đủ không có nghĩa chắc chắn không khả thi.
-- **Bỏ qua priority inversion:** mutex có thể làm task cao chờ task thấp.
-- **Quên interrupt và context switch:** overhead cũng tiêu thụ thời gian CPU.
-- **Dùng sleep tương đối cho chu kỳ dài:** sai lệch thời gian có thể tích lũy.
-- **Retry công việc đã hết deadline:** tạo thêm tải nhưng kết quả không còn hữu ích.
-- **Nhận task vô hạn:** overload làm mất khả năng bảo đảm.
-- **Cho rằng SCHED_FIFO/SCHED_DEADLINE tự tạo hard real-time:** vẫn cần WCET, cấu hình, driver và phân tích.
-- **Chỉ đo trên máy phát triển:** timing trên phần cứng đích có thể khác.
-- **Đưa log đồng bộ vào critical path:** công cụ quan sát có thể làm tăng jitter.
+- **Equating real-time with high speed:** what matters is deadlines and predictability.
+- **Using average instead of WCET:** averages do not bound the worst case.
+- **Treating p99 as a hard guarantee:** percentiles are statistics, not absolute bounds.
+- **Assuming high priority always finishes on time:** blocking and interference can still cause misses.
+- **Using RM for every task:** RM fits a specific model; deadlines differing from periods may need DM or different analysis.
+- **Treating Liu-Layland as a necessary condition:** exceeding the sufficient bound does not prove infeasibility.
+- **Ignoring priority inversion:** mutexes can make high-priority tasks wait on low-priority tasks.
+- **Forgetting interrupts and context switches:** overhead also consumes CPU time.
+- **Using relative sleep for long periodic loops:** timing drift accumulates over time.
+- **Retrying expired jobs:** adds load for results that are no longer useful.
+- **Admitting unbounded tasks:** overload breaks guarantees.
+- **Assuming `SCHED_FIFO`/`SCHED_DEADLINE` creates hard real-time automatically:** WCET, configuration, drivers, and analysis are still required.
+- **Measuring only on development machines:** timing on target hardware can differ.
+- **Putting synchronous logging on critical paths:** observation tools can introduce jitter.
 
-## 35. Quy trình thiết kế và kiểm tra hệ thống thời gian thực
+## 35. Real-Time System Design and Verification Workflow
 
-1. Xác định sự kiện đầu vào, đầu ra và hậu quả khi trễ.
-2. Phân loại hard, firm hay soft real-time.
-3. Xác định release pattern, period/minimum inter-arrival và deadline.
-4. Ước lượng hoặc chứng minh WCET cho từng task.
-5. Liệt kê shared resource, blocking, interrupt và overhead.
-6. Chọn fixed-priority hoặc dynamic-priority theo mô hình task.
-7. Chạy utilization test và response-time/schedulability analysis phù hợp.
-8. Đặt admission control và chính sách overload.
-9. Chọn timer, clock, affinity và memory policy phù hợp.
-10. Đo response time, jitter, deadline miss trên phần cứng đích.
-11. Kiểm tra các tình huống lỗi, mất thiết bị, quá tải và deadline miss.
-12. Ghi rõ giả định, giới hạn bảo đảm và điều kiện cần phân tích lại.
+1. Identify input events, outputs, and consequences of lateness.
+2. Classify as hard, firm, or soft real-time.
+3. Define release patterns, periods/minimum inter-arrival times, and deadlines.
+4. Estimate or prove WCET for each task.
+5. Enumerate shared resources, blocking, interrupts, and overhead.
+6. Select fixed-priority or dynamic-priority according to the task model.
+7. Run utilization tests and appropriate response-time/schedulability analysis.
+8. Configure admission control and overload policies.
+9. Choose appropriate timers, clocks, affinity, and memory policies.
+10. Measure response times, jitter, and deadline misses on target hardware.
+11. Test fault scenarios, device loss, overload, and deadline misses.
+12. Document assumptions, guarantee bounds, and conditions requiring re-analysis.
 
-## 36. Ghi nhớ
+## 36. Key Takeaways
 
-- Real-time là tính đúng đắn gắn với thời điểm hoàn thành, không đơn thuần là tốc độ.
-- Hard, firm và soft real-time có hậu quả khác nhau khi bỏ lỡ deadline.
-- Release time, execution time, response time và deadline là các đại lượng khác nhau.
-- Mô hình task thường gồm WCET \(C_i\), period \(T_i\), deadline \(D_i\), jitter và blocking.
-- WCET là bound theo mô hình, không phải thời gian trung bình hoặc p99.
-- RM ưu tiên chu kỳ ngắn; DM ưu tiên deadline tương đối ngắn; EDF ưu tiên absolute deadline gần nhất.
-- Utilization \(U=\sum C_i/T_i\) hỗ trợ kiểm tra khả năng lập lịch trong mô hình cụ thể.
-- Liu-Layland là điều kiện đủ cho RM trong mô hình chuẩn, không phải điều kiện cần.
-- Response-time analysis tính interference từ task ưu tiên cao hơn và blocking.
-- Priority inversion có thể làm task ưu tiên cao chờ task thấp; PIP/PCP giúp giới hạn một số dạng blocking.
-- Interrupt, context switch, cache, page fault và driver đều ảnh hưởng deadline.
-- Admission control và overload policy bảo vệ các công việc đã được chấp nhận.
-- Timer tuyệt đối trên monotonic clock giúp tránh drift của chu kỳ.
-- Linux cung cấp SCHED_FIFO, SCHED_RR và SCHED_DEADLINE nhưng policy không tự tạo ra hard guarantee.
-- Mọi bảo đảm đều phụ thuộc giả định về workload, WCET, tài nguyên, kernel và phần cứng.
-
+- Real-time is correctness tied to completion timing, not merely raw speed.
+- Hard, firm, and soft real-time carry different consequences for missed deadlines.
+- Release time, execution time, response time, and deadline are distinct quantities.
+- Task models typically include WCET \(C_i\), period \(T_i\), deadline \(D_i\), jitter, and blocking.
+- WCET is a model-based upper bound, not an average or p99 time.
+- RM prioritizes short periods; DM prioritizes short relative deadlines; EDF prioritizes earliest absolute deadline.
+- Utilization \(U=\sum C_i/T_i\) aids schedulability checks under specific models.
+- Liu-Layland is a sufficient condition for RM in the standard model, not a necessary condition.
+- Response-time analysis accounts for interference from higher-priority tasks and blocking.
+- Priority inversion can make high-priority tasks wait on low-priority tasks; PIP/PCP help bound certain blocking cases.
+- Interrupts, context switches, caches, page faults, and drivers all affect deadlines.
+- Admission control and overload policies protect admitted work.
+- Absolute timers on a monotonic clock prevent periodic drift.
+- Linux provides `SCHED_FIFO`, `SCHED_RR`, and `SCHED_DEADLINE`, though policies alone do not create hard guarantees.
+- Every guarantee depends on assumptions about workload, WCET, resources, kernel, and hardware.

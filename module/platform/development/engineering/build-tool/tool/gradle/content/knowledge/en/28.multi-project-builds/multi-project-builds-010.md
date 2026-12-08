@@ -1,45 +1,45 @@
-# Tổng hợp báo cáo và artifact mà không làm mất ranh giới module — Build nhiều dự án với Gradle
+# Aggregating Reports and Artifacts Without Breaking Module Boundaries — Multi-Project Builds with Gradle
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Trong một hệ thống **Build nhiều dự án** (*Gradle multi-project build*), những module như `:core`, `:app`, `:web` và `:data` được xây dựng độc lập về source sets, dependencies, tasks và outputs. Tuy nhiên, một nhóm kỹ thuật vẫn cần nhìn **toàn bộ sản phẩm**: tất cả tests đã chạy chưa, coverage toàn hệ thống ra sao, các JAR nào cần bàn giao, CI sẽ lưu những report/artifact nào.
+In a **Gradle multi-project build**, modules such as `:core`, `:app`, `:web`, and `:data` are built independently with their own source sets, dependencies, tasks, and outputs. Even so, engineering teams still need a **product-wide view**: did every test run, what is the overall system coverage, which JARs must be shipped, and which reports/artifacts should CI archive?
 
-Nguy cơ xuất hiện khi root project cố gắng đọc và sửa mọi thứ của các module:
+Risks arise when the root project tries to directly read and mutate everything across modules:
 
-- Root copy toàn bộ `*/build/libs/*` rồi vô tình gom artifact cũ, source JAR, Javadoc JAR hoặc trùng tên.
-- Hai modules cùng ghi `root/build/reports/test/index.html` dẫn tới ghi đè/race.
-- Root truy cập `project(':core').tasks`, `project(':app').layout` khi configuration, làm các projects gắn chặt với nhau và có thể vi phạm **Isolated Projects**.
-- Một task dùng `dependsOn ':core:jar'` nhưng tự đọc file path đoán trước, không khai data input để Gradle quản lý.
-- CI copy nhiều HTML sites vào một folder rồi gọi đó là “test report tổng hợp”, trong khi các `index.html`/CSS paths đã đè lên nhau.
-- Một test thất bại nhưng pipeline chỉ thấy file report tồn tại và cho deploy.
+- Root copies all `*/build/libs/*` and accidentally sweeps up stale artifacts, source JARs, Javadoc JARs, or colliding filenames.
+- Two modules write to the same `root/build/reports/test/index.html`, causing overwrites or race conditions.
+- Root accesses `project(':core').tasks` or `project(':app').layout` during configuration, tightly coupling projects and potentially violating **Isolated Projects**.
+- A task uses `dependsOn ':core:jar'` yet reads a guessed file path manually instead of declaring a Gradle-managed data input.
+- CI copies multiple HTML sites into one directory and calls it an “aggregated test report”, even though `index.html` and CSS paths overwrite each other.
+- A test fails, yet the pipeline only checks that a report file exists and proceeds to deploy.
 
-**Nguyên tắc trung tâm:** **Module vẫn là chủ sở hữu nguồn, kết quả test và artifact.** Một project chuyên trách aggregation có quyền **tiêu thụ những outputs đã được module công bố qua hợp đồng**, rồi tạo output của chính mình; root chỉ điều phối lifecycle tasks khi không cần dữ liệu.
+**Central principle:** **Modules remain the owners of their sources, test results, and artifacts.** A dedicated aggregation project may **consume outputs published by modules via explicit contracts** and produce its own output; root only orchestrates lifecycle tasks when no data is consumed.
 
-### 1.1. Ba loại tổng hợp
+### 1.1. Three kinds of aggregation
 
-| Việc cần làm | Ví dụ | Mô hình Gradle thích hợp |
+| Goal | Example | Appropriate Gradle Model |
 | --- | --- | --- |
-| **Điều phối** | Chạy `:core:check` và `:app:check` | Root task `dependsOn ':core:check', ':app:check'` |
-| **Thu artifact** | Lấy JAR binary từ `:core` và `:app`, tạo ZIP | Incoming resolvable configuration + outgoing Java variants/project dependencies |
-| **Gộp dữ liệu report** | HTML test report chung hoặc JaCoCo coverage toàn hệ thống | `test-report-aggregation` hoặc `jacoco-report-aggregation` plugin |
-| **Tập hợp report sites** | Lưu HTML Checkstyle của từng module | Giữ namespace `core/`, `app/` và tạo index link; không giả vờ đã merge dữ liệu |
+| **Orchestration** | Run `:core:check` and `:app:check` | Root task `dependsOn ':core:check', ':app:check'` |
+| **Artifact collection** | Gather binary JARs from `:core` and `:app` into a ZIP | Incoming resolvable configuration + outgoing Java variants / project dependencies |
+| **Report data merging** | Unified HTML test report or system-wide JaCoCo coverage | `test-report-aggregation` or `jacoco-report-aggregation` plugin |
+| **Report site staging** | Archive per-module Checkstyle HTML sites | Keep namespaces `core/`, `app/` and generate an index link; do not pretend data was merged |
 
-**Task ordering không đồng nghĩa data dependency.** `dependsOn` chỉ đảm bảo tác vụ trước/sau. Khi một task thực sự **đọc output** từ task khác, Gradle cần biết **file collection/variant/input** ấy là gì và task nào sản xuất nó.
+**Task ordering is not a data dependency.** `dependsOn` only enforces before/after ordering. When a task actually **reads outputs** from another task, Gradle needs to know what that **file collection/variant/input** is and which task produces it.
 
-### 1.2. Học xong bạn làm được gì?
+### 1.2. What will you be able to do?
 
-1. Hiểu project path, task path, source/output ownership trong multi-project build.
-2. Tạo root lifecycle task để chạy quality checks mà không sửa module.
-3. Dùng `runtimeElements` và variant attributes để gom đúng binary JARs của các module.
-4. Dùng `test-report-aggregation` tạo HTML test report hợp nhất từ các test-result variants.
-5. Phân biệt test results với JaCoCo execution data, không tính coverage tổng bằng trung bình phần trăm.
-6. Chạy một **ví dụ Java 17, Gradle Groovy DSL hoàn chỉnh** có hai modules Java và hai modules aggregator.
-7. Kiểm tra stdout, JAR contents, report ownership, duplicate paths và CI failure behavior.
-8. Nhận biết cross-project coupling, data dependencies bị thiếu, cache/parallel/race issues.
+1. Understand project paths, task paths, and source/output ownership in a multi-project build.
+2. Create root lifecycle tasks to run quality checks without mutating modules.
+3. Use `runtimeElements` and variant attributes to collect exact binary JARs across modules.
+4. Use `test-report-aggregation` to produce a merged HTML test report from test-result variants.
+5. Distinguish test results from JaCoCo execution data, and never compute total coverage by averaging percentages.
+6. Run a **complete Java 17, Gradle Groovy DSL example** with two Java modules and two aggregator modules.
+7. Verify stdout, JAR contents, report ownership, duplicate paths, and CI failure behavior.
+8. Identify cross-project coupling, missing data dependencies, and cache/parallel/race issues.
 
-## 2. Nắm ranh giới của multi-project build
+## 2. Understanding Multi-Project Build Boundaries
 
-Dự án mẫu có cấu trúc:
+The sample project has the layout:
 
 ~~~text
 multi-evidence/
@@ -62,37 +62,37 @@ multi-evidence/
     └── gradle-wrapper.properties
 ~~~
 
-Trong `settings.gradle`:
+In `settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'multi-evidence'
 include 'core', 'app', 'bundle', 'reports'
 ~~~
 
-Project paths chính xác là `:core`, `:app`, `:bundle`, `:reports`. Mỗi project có:
-- File `build.gradle` độc lập.
-- `tasks` và `configurations` thuộc phạm vi project đó.
-- `layout.projectDirectory` và `layout.buildDirectory` riêng.
-- Source/resources/test conventions riêng.
-- Quyền quyết định output nào **được xuất ra ngoài** qua consumable configuration/variant.
+The exact project paths are `:core`, `:app`, `:bundle`, and `:reports`. Each project has:
+- An independent `build.gradle` file.
+- `tasks` and `configurations` scoped to that project.
+- Its own `layout.projectDirectory` and `layout.buildDirectory`.
+- Its own source/resource/test conventions.
+- Ownership over which outputs are **exposed externally** via consumable configurations/variants.
 
-Từ Gradle 9.0, những subproject directories được `include` phải tồn tại và có thể ghi khi build chạy; không khai `include 'ghost'` nếu thư mục `ghost/` chưa được tạo.
+Starting in Gradle 9.0, included subproject directories must exist and be writable when the build runs; do not declare `include 'ghost'` if the `ghost/` directory has not been created.
 
 ### 2.1. Module ownership
 
-| Module | Sở hữu gì? | Output điển hình |
+| Module | What Does It Own? | Typical Outputs |
 | --- | --- | --- |
 | `:core` | Java library, tests, Java component | `core/build/libs/core-1.0.0.jar`, `core/build/test-results/test` |
-| `:app` | Java application, tests, dependency vào core | `app/build/libs/app-1.0.0.jar`, `app/build/test-results/test` |
-| `:bundle` | Chính sách bàn giao JAR và ZIP | `bundle/build/distribution/libs`, `bundle/build/archives/module-jars-1.0.0.zip` |
-| `:reports` | Chính sách tổng hợp test results | HTML dưới `reports/build/reports` theo plugin/task |
-| Root `:` | Orchestrating named lifecycle tasks | Không sở hữu lại class/test reports/JAR gốc |
+| `:app` | Java application, tests, dependency on core | `app/build/libs/app-1.0.0.jar`, `app/build/test-results/test` |
+| `:bundle` | Policy for packaging JARs and ZIPs | `bundle/build/distribution/libs`, `bundle/build/archives/module-jars-1.0.0.zip` |
+| `:reports` | Policy for aggregating test results | HTML under `reports/build/reports` per plugin/task |
+| Root `:` | Orchestrating named lifecycle tasks | Does not re-own original classes, test reports, or JARs |
 
-**Không cho hai project cùng ghi một output directory.** Gradle up-to-date checking/build cache/parallel execution khó chính xác nếu các tasks khác project cùng sửa một tập files mà không có owner rõ.
+**Never let two projects write into the same output directory.** Gradle up-to-date checking, build caching, and parallel execution break easily if tasks from different projects modify the same file tree without a clear owner.
 
-## 3. Root làm orchestration, không làm “siêu module”
+## 3. Root Orchestrates—It Does Not Become a “Super Module”
 
-Với nhu cầu đơn giản là kiểm tra tất cả modules:
+For the simple need of checking all modules:
 
 ~~~groovy
 plugins {
@@ -106,35 +106,35 @@ tasks.register('verifyModules') {
 }
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ./gradlew verifyModules
 ~~~
 
-Gradle thực thi `:core:check` và `:app:check` cùng dependencies như `test`/static analysis nếu được cấu hình. Root **không đọc** XML reports hoặc JARs, nên dependency theo task path là đủ.
+Gradle runs `:core:check` and `:app:check` along with their dependencies such as `test`/static analysis if configured. Root **does not read** XML reports or JARs, so task-path dependencies suffice.
 
-Gradle Isolated Projects cho phép tham chiếu **task path** từ module khác khi nó chỉ là **orchestration dependency**. Tuy nhiên, nó không cho phép truy cập mutable state của project khác như:
+Gradle Isolated Projects permits referencing a **task path** from another module when it is strictly an **orchestration dependency**. However, it forbids accessing mutable state of another project, such as:
 
 ~~~groovy
-// Chống chỉ định trong root aggregator:
+// Prohibited in root aggregator:
 project(':core').tasks.named('jar')
 project(':app').configurations.runtimeClasspath
 project(':core').layout.buildDirectory
 ~~~
 
-Đó là direct cross-project access, có thể vi phạm Isolated Projects hoặc gây coupling khiến configuration cache, configuration on demand và parallel configuration khó hoạt động.
+Those are direct cross-project accesses that violate Isolated Projects or create coupling hurting Configuration Cache, Configuration on Demand, and parallel configuration.
 
-### 3.1. `dependsOn` không tự khai file inputs
+### 3.1. `dependsOn` does not declare file inputs
 
-Đoạn sau là **anti-pattern**:
+The following is an **anti-pattern**:
 
 ~~~groovy
 tasks.register('mergeAll') {
     dependsOn ':core:jar', ':app:jar'
 
     doLast {
-        // Sai: tự đoán output paths của project khác.
+        // Wrong: guessing output paths of other projects.
         copy {
             from 'core/build/libs'
             from 'app/build/libs'
@@ -144,28 +144,28 @@ tasks.register('mergeAll') {
 }
 ~~~
 
-Nó có thể chạy được tạm thời nhưng thiếu hợp đồng file inputs, output ownership/variants, dễ copy file cũ và có thể ghi đè tên JAR trùng. `dependsOn` chỉ đảm bảo task order, không thay thế data dependency.
+It may work temporarily, yet lacks declared file inputs, output ownership/variants, risks copying stale files, and can overwrite colliding JAR names. `dependsOn` only ensures task ordering; it does not replace data dependencies.
 
-### 3.2. Không sửa tất cả subprojects từ root
+### 3.2. Do not mutate all subprojects from root
 
-Một pattern cũ:
+An older pattern:
 
 ~~~groovy
 subprojects {
     apply plugin: 'java'
     tasks.named('test') {
-        // Root trực tiếp sửa cấu hình project con.
+        // Root directly mutates child project configuration.
     }
 }
 ~~~
 
-Gradle vẫn cho phép một số kiểu cross-project configuration ở chế độ thông thường, nhưng hướng thiết kế bền vững hơn là **module tự cấu hình mình** hoặc dùng **convention plugin** áp tại module. Root không cần biết chi tiết private tasks/plugins của mọi module.
+Gradle still permits certain cross-project configurations in traditional mode, yet a much more sustainable design is **each module configuring itself** or using **convention plugins** applied per module. Root does not need to know the private tasks or plugins of every module.
 
-## 4. Hai kiểu phụ thuộc cần phân biệt
+## 4. Two Kinds of Dependencies to Distinguish
 
 ### 4.1. Java project dependency
 
-Trong `app/build.gradle`:
+In `app/build.gradle`:
 
 ~~~groovy
 dependencies {
@@ -173,47 +173,47 @@ dependencies {
 }
 ~~~
 
-Điều này tạo compile/runtime dependency từ app đến core. Gradle chọn variants của core, thêm classes/JAR và transitive dependencies phù hợp vào classpath app. Khi `:app:compileJava` chạy, Gradle xây các outputs cần thiết của core trước.
+This creates a compile/runtime dependency from app to core. Gradle chooses core's variants and adds the proper classes/JAR and transitive dependencies to app's classpath. When `:app:compileJava` runs, Gradle builds core's required outputs first.
 
-### 4.2. Artifact dependency để đóng gói
+### 4.2. Artifact dependency for packaging
 
-`:bundle` không compile app; nó cần **files** do modules tạo ra. Dùng project dependencies vào một configuration riêng, kèm attributes:
+`:bundle` does not compile app; it needs **files** produced by modules. Use project dependencies in a dedicated configuration with attributes:
 - `Usage.JAVA_RUNTIME`.
 - `Category.LIBRARY`.
 - `LibraryElements.JAR`.
 
-Gradle giải quyết các **outgoing variants** `runtimeElements`/Java component tương thích, biết producer task nào tạo binary JAR. Không hard-code `../core/build/libs/core-1.0.0.jar` làm input.
+Gradle resolves the compatible **`runtimeElements`/Java component outgoing variants** and knows which producer task builds each binary JAR. Never hardcode `../core/build/libs/core-1.0.0.jar` as an input.
 
-Có thể quan sát các variants với:
+You can inspect these variants with:
 
 ~~~bash
 ./gradlew :core:outgoingVariants
 ./gradlew :app:outgoingVariants
 ~~~
 
-Thông tin thường gồm `org.gradle.usage`, `org.gradle.category`, `org.gradle.libraryelements`, JVM target version, artifacts. Đây là mô hình rõ ràng cho **data flow qua module boundary**.
+Output typically includes `org.gradle.usage`, `org.gradle.category`, `org.gradle.libraryelements`, JVM target version, and artifacts. This provides an explicit model for **data flow across module boundaries**.
 
-### 4.3. Báo cáo test cũng có outgoing variants
+### 4.3. Test reports also have outgoing variants
 
-Java plugin/JVM Test Suite Plugin xuất **binary test-result artifacts** cho từng suite. `test-report-aggregation` chọn các result variants có:
+The Java plugin / JVM Test Suite Plugin publishes **binary test-result artifacts** for each suite. `test-report-aggregation` selects result variants carrying:
 - `org.gradle.category = verification`.
 - `org.gradle.testsuite.name = test`.
 - `org.gradle.verificationtype = test-results`.
 
-Nhờ đó `:reports` không phải đọc `../core/build/reports/tests/test/index.html`. Plugin dựng một HTML summary từ **test results**, không copy/mashup HTML thủ công.
+Thanks to this, `:reports` never has to read `../core/build/reports/tests/test/index.html`. The plugin builds one HTML summary from **test results**, rather than manually copying or mashing up HTML files.
 
-## 5. Bài thực hành trọn vẹn: Java 17, JUnit 5, bốn Gradle projects
+## 5. Complete Lab: Java 17, JUnit 5, Four Gradle Projects
 
-Bài lab gồm:
-- `:core` tạo Java library `Greeter` và một JUnit test.
-- `:app` tạo Java program `Main` dùng Greeter và một JUnit test.
-- `:bundle` tạo distribution folder và ZIP chứa **hai binary JAR**.
-- `:reports` sinh aggregated HTML test report từ **hai tests**.
-- Root tạo tasks `verifyModules`, `collectEvidence`, `releaseEvidence`.
+The lab includes:
+- `:core` builds Java library `Greeter` and one JUnit test.
+- `:app` builds Java program `Main` using `Greeter` and one JUnit test.
+- `:bundle` produces a distribution folder and ZIP containing **both binary JARs**.
+- `:reports` generates an aggregated HTML test report from **both tests**.
+- Root defines tasks `verifyModules`, `collectEvidence`, and `releaseEvidence`.
 
-**Môi trường:** Gradle Wrapper tương thích JDK 17 và JVM Test Suite/Test Report Aggregation APIs, Java 17 cài sẵn hoặc toolchain có thể tìm JDK 17. JUnit Jupiter 5.11.4 và launcher 1.11.4 cần có trong cache hoặc tải từ Maven Central. Không có server publish/deploy ở lab.
+**Environment:** Gradle Wrapper compatible with JDK 17 and JVM Test Suite / Test Report Aggregation APIs; Java 17 installed or discoverable by toolchains. JUnit Jupiter 5.11.4 and launcher 1.11.4 must be cached or reachable from Maven Central. There is no publish/deploy server in the lab.
 
-### 5.1. Cấu trúc cụ thể
+### 5.1. Concrete layout
 
 ~~~text
 multi-evidence/
@@ -238,7 +238,7 @@ multi-evidence/
     └── gradle-wrapper.properties
 ~~~
 
-Nếu chưa có Wrapper, dùng bản Gradle đã cài tương thích để tạo `gradle wrapper` rồi lưu đầy đủ bộ Wrapper vào repository. Tạo đủ bốn project directories trước khi chạy.
+If no Wrapper exists yet, use a compatible installed Gradle to run `gradle wrapper` and commit the complete Wrapper set to the repository. Create all four project directories before running.
 
 ### 5.2. `settings.gradle`
 
@@ -273,7 +273,7 @@ tasks.register('releaseEvidence') {
 }
 ~~~
 
-Root tasks là **orchestrators**, không có `doLast` đọc source hoặc output của modules khác. `collectEvidence` không merge HTML/JAR vào root; nó điều phối hai specialized aggregation tasks có output owners riêng.
+Root tasks are **orchestrators**, containing no `doLast` reading other modules' sources or outputs. `collectEvidence` does not merge HTML/JARs into root; it orchestrates two specialized aggregation tasks that own their own outputs.
 
 ### 5.4. `core/build.gradle`
 
@@ -310,7 +310,7 @@ tasks.named('test', Test) {
 }
 ~~~
 
-`java-library` sở hữu Java component và `runtimeElements`. JUnit chỉ là **test dependency**, không thuộc binary runtime JAR. Java Toolchain 17 kết hợp `options.release=17` đảm bảo target Java 17 và `options.encoding` cho source UTF-8.
+`java-library` owns the Java component and `runtimeElements`. JUnit is strictly a **test dependency**, excluded from the binary runtime JAR. Java Toolchain 17 paired with `options.release=17` enforces the Java 17 target, and `options.encoding` ensures UTF-8 source handling.
 
 ### 5.5. `core/src/main/java/dev/demo/core/Greeter.java`
 
@@ -387,7 +387,7 @@ tasks.named('test', Test) {
 }
 ~~~
 
-`application` áp Java plugin, tạo `run`; `implementation project(':core')` là **runtime/compile dependency** hợp lệ và mô tả app dùng library core. Không dùng absolute path hoặc file source của core.
+`application` applies the Java plugin and adds `run`; `implementation project(':core')` is a valid **runtime/compile dependency** expressing that app consumes core. Never use absolute paths or direct core source files.
 
 ### 5.8. `app/src/main/java/dev/demo/app/Main.java`
 
@@ -411,13 +411,13 @@ public final class Main {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :app:run --quiet
 ~~~
 
-**Stdout chính xác của Java application** (bỏ qua thông báo Gradle):
+**Exact stdout of the Java application** (ignoring Gradle messages):
 
 ~~~text
 Hello, modules!
@@ -441,15 +441,15 @@ class MainTest {
 }
 ~~~
 
-Khi test sources và dependencies được giải quyết thành công, hai modules có tổng cộng **hai JUnit tests**:
+When test sources and dependencies resolve properly, the two modules have **two JUnit tests** in total:
 - `:core:GreeterTest.greetsTheRecipient`.
 - `:app:MainTest.applicationUsesCore`.
 
-Mỗi task `test` vẫn sở hữu binary results/HTML reports của module tương ứng. Không đặt cả hai task outputs vào shared root directory.
+Each `test` task still owns its respective module's binary results and HTML reports. Do not put both task outputs into a shared root directory.
 
-## 6. `:bundle`: gom JAR qua resolvable configuration thay vì cross-project task access
+## 6. `:bundle`: Collecting JARs via a Resolvable Configuration Instead of Cross-Project Task Access
 
-### 6.1. Toàn bộ `bundle/build.gradle`
+### 6.1. Complete `bundle/build.gradle`
 
 ~~~groovy
 import org.gradle.api.attributes.Category
@@ -466,7 +466,7 @@ configurations {
         canBeResolved = true
         canBeConsumed = false
 
-        // Chỉ lấy hai modules trực tiếp, tránh kéo dependencies bắc cầu.
+        // Take only the two direct modules; avoid pulling transitive dependencies.
         transitive = false
 
         attributes {
@@ -517,20 +517,20 @@ tasks.register('packJars', Zip) {
 }
 ~~~
 
-### 6.2. Phân tích configuration
+### 6.2. Analyzing the configuration
 
-- `moduleJars.canBeResolved=true` cho phép consumer `:bundle` resolve artifacts.
-- `canBeConsumed=false` bảo đảm nó **không** được các projects khác tiêu thụ như outgoing variant của bundle.
-- `transitive=false` có chủ đích: lab muốn **đúng hai JAR trực tiếp** của core và app, không thêm dependencies bắc cầu. Vì app đã phụ thuộc core, nếu cho transitive, core có thể xuất hiện qua cả app và direct dependency. Mặt khác, nếu app có external runtime dependencies, một distribution dùng `transitive=false` có thể **không đủ để chạy**. Bài lab chỉ có Java standard library và core runtime dependency nên hai JAR là đủ.
-- Attributes yêu cầu `java-runtime`, `library`, `jar` để chọn binary Jar variants, tránh source/Javadoc/compiled classes variants không phù hợp.
-- `moduleJars project(':core')` và `project(':app')` là **project dependencies**, không tham chiếu trực tiếp task providers của project khác.
-- `Sync` tiêu thụ file collection `configurations.moduleJars`; Gradle có dependency/provenance của selected artifacts.
-- `Sync.into(layout.buildDirectory.dir(...))` ghi dưới **bundle's own build directory**, không ghi đè outputs producer.
-- `DuplicatesStrategy.FAIL` giúp phát hiện collisions giữa filenames thay vì silently discard artifacts.
-- `packJars` đọc output `collectJars` qua **task provider trong cùng project**; không cần raw path tới `:core:jar`.
-- ZIP options làm archive order/timestamps ổn định; compiled JAR content vẫn cần deterministic compiler/source/generator inputs.
+- `moduleJars.canBeResolved=true` allows consumer `:bundle` to resolve artifacts.
+- `canBeConsumed=false` ensures other projects **cannot** consume it as an outgoing variant of bundle.
+- `transitive=false` is intentional: the lab wants **strictly the two direct JARs** of core and app without transitive dependencies. Because app already depends on core, enabling transitivity would resolve core via both app and the direct dependency. On the other hand, if app has external runtime dependencies, a distribution using `transitive=false` will **not be complete enough to run**. Since the lab uses only the Java standard library and core at runtime, two JARs suffice.
+- Attributes request `java-runtime`, `library`, and `jar` to select binary JAR variants, avoiding mismatched sources, Javadoc, or compiled classes variants.
+- `moduleJars project(':core')` and `project(':app')` are **project dependencies**, never directly referencing task providers of another project.
+- `Sync` consumes file collection `configurations.moduleJars`; Gradle maintains dependency provenance for the selected artifacts.
+- `Sync.into(layout.buildDirectory.dir(...))` writes under **bundle's own build directory**, never overwriting producer outputs.
+- `DuplicatesStrategy.FAIL` catches filename collisions immediately instead of silently dropping artifacts.
+- `packJars` reads `collectJars`'s output via a **within-project task provider**; no raw path to `:core:jar` is needed.
+- ZIP options make archive ordering and timestamps deterministic; compiled JAR contents still rely on deterministic compiler/source/generator inputs.
 
-### 6.3. Kết quả dự kiến
+### 6.3. Expected results
 
 ~~~bash
 ./gradlew :bundle:collectJars
@@ -549,70 +549,70 @@ bundle/build/
     └── module-jars-1.0.0.zip
 ~~~
 
-ZIP có những entries quan trọng:
+The ZIP contains these key entries:
 
 ~~~text
 libs/core-1.0.0.jar
 libs/app-1.0.0.jar
 ~~~
 
-Kiểm tra bằng JDK `jar` tool:
+Inspect with the JDK `jar` tool:
 
 ~~~bash
 jar tf bundle/build/archives/module-jars-1.0.0.zip
 ~~~
 
-`jar tf` có thể hiển thị thêm directory entries; đừng phụ thuộc vào một thứ tự dòng cụ thể. Quan trọng là đúng hai binary JARs, không có `-sources.jar`, `-javadoc.jar` hay JUnit jars trong gói lab.
+`jar tf` may also display directory entries; do not rely on a specific line order. What matters is having exactly two binary JARs, with no `-sources.jar`, `-javadoc.jar`, or JUnit JARs in the lab bundle.
 
-### 6.4. Chạy ứng dụng từ JARs đã gom
+### 6.4. Running the application from the collected JARs
 
-Linux/macOS, từ root:
+Linux/macOS, from root:
 
 ~~~bash
 java -cp "bundle/build/distribution/libs/app-1.0.0.jar:bundle/build/distribution/libs/core-1.0.0.jar" dev.demo.app.Main
 ~~~
 
-PowerShell trên Windows (dấu `;` phân tách classpath):
+PowerShell on Windows (`;` separates classpath entries):
 
 ~~~powershell
 java -cp 'bundle/build/distribution/libs/app-1.0.0.jar;bundle/build/distribution/libs/core-1.0.0.jar' dev.demo.app.Main
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello, modules!
 ~~~
 
-Đây là **bundle nhiều JAR**, không phải fat JAR. Lệnh `java -jar app-1.0.0.jar` không nhất thiết chạy được vì plain Java JAR không tự có executable main manifest và dependency classpath. Nếu cần app distribution cho người dùng cuối, cân nhắc Application plugin distribution, startup scripts hoặc container/image tooling chuyên dụng.
+This is a **multi-JAR bundle**, not a fat JAR. `java -jar app-1.0.0.jar` will not run as-is because a plain Java JAR lacks an executable `Main-Class` manifest entry and dependency classpath. For end-user application distributions, consider the Application plugin distribution, startup scripts, or dedicated container/image tooling.
 
-### 6.5. Tại sao không dùng `from('../core/build/libs')`?
+### 6.5. Why not use `from('../core/build/libs')`?
 
-Nếu bạn copy nguyên thư mục:
-- Có thể bao gồm sources/Javadoc JARs khác classifier.
-- Có thể bao gồm file cũ sau khi project đổi version.
-- Copy sẽ không tự biết producer task/variant dependency.
-- Có thể trùng filename khi modules dùng chung `archiveBaseName`.
-- Khi plugin đổi output path, aggregator hỏng.
+Copying the raw directory directly:
+- Can sweep up sources/Javadoc JARs with other classifiers.
+- Can sweep up stale files after a project version bump.
+- Loses producer task/variant dependency tracking.
+- Can collide on filenames when modules share an `archiveBaseName`.
+- Breaks the aggregator whenever a plugin changes output paths.
 
-Một resolvable configuration lấy **outgoing artifacts** theo Gradle model giúp tách “cái gì cần dùng” khỏi “module đã ghi file vào đâu”.
+Using a resolvable configuration to consume **outgoing artifacts** per Gradle's model decouples “what is needed” from “where a module happened to write the file”.
 
-## 7. `:reports`: tạo HTML test report tổng hợp đúng nghĩa
+## 7. `:reports`: Building a True Aggregated HTML Test Report
 
-### 7.1. Không copy hai HTML report sites vào chung thư mục
+### 7.1. Do not copy two HTML report sites into the same folder
 
-Cả hai modules có thể tạo:
+Both modules produce:
 
 ~~~text
 core/build/reports/tests/test/index.html
 app/build/reports/tests/test/index.html
 ~~~
 
-Nếu copy file cùng tên vào `reports/build/all/index.html`, bạn sẽ bị overwrite/duplicate handling và hỏng relative CSS/JS assets. Điều đó **không** tạo counts/testcase summary hợp nhất.
+Copying identically named files into `reports/build/all/index.html` causes overwrites/duplicate conflicts and breaks relative CSS/JS assets. It does **not** merge test counts or test case summaries.
 
-Vì Java test results có schema và outgoing variants chuẩn, dùng Gradle `test-report-aggregation` plugin.
+Because Java test results have a standard schema and outgoing variants, use Gradle's `test-report-aggregation` plugin.
 
-### 7.2. `reports/build.gradle` — toàn bộ
+### 7.2. `reports/build.gradle` — complete
 
 ~~~groovy
 plugins {
@@ -624,8 +624,8 @@ dependencies {
     testReportAggregation project(':app')
 }
 
-// Standalone aggregator không áp jvm-test-suite.
-// Đăng ký report cho suite tên "test".
+// Standalone aggregator does not apply jvm-test-suite.
+// Register the report for the suite named "test".
 reporting {
     reports {
         testAggregateTestReport(AggregateTestReport) {
@@ -635,39 +635,39 @@ reporting {
 }
 ~~~
 
-Gradle plugin tạo configuration `testReportAggregation`, chọn **test-results verification variants** từ `:core`/`:app` và tạo backing task `testAggregateTestReport`.
+The Gradle plugin creates `testReportAggregation`, selects **test-results verification variants** from `:core` and `:app`, and creates the backing task `testAggregateTestReport`.
 
-**Tại sao không gọi `project(':core').tasks.named('test')`?** Bởi vì Gradle biết producers qua outgoing variants và project dependencies, tránh cross-project mutable state reads. `:reports` chỉ khai mình muốn “test results của core và app”, không ép task internals của core/app thành public API.
+**Why not call `project(':core').tasks.named('test')`?** Because Gradle discovers producers through outgoing variants and project dependencies, avoiding cross-project mutable state reads. `:reports` simply states it wants “test results of core and app” without turning core/app's internal tasks into public APIs.
 
-### 7.3. Chạy report aggregation
+### 7.3. Running report aggregation
 
 ~~~bash
 ./gradlew :reports:testAggregateTestReport
 ~~~
 
-Khi hai JUnit test tasks PASS, bạn sẽ có HTML report tổng hợp hiển thị **hai tests**, không có failure:
-- Test trong `dev.demo.core.GreeterTest`.
-- Test trong `dev.demo.app.MainTest`.
+When both JUnit test tasks PASS, you get an aggregated HTML report showing **two tests** with zero failures:
+- Test in `dev.demo.core.GreeterTest`.
+- Test in `dev.demo.app.MainTest`.
 
-Output HTML thường nằm trong `reports/build/reports/...` với report name `testAggregateTestReport`. Tên thư mục cuối có thể khác giữa Gradle versions/report configuration; xem logs/output property thay vì hard-code path cho consumer khác.
+The HTML output typically sits under `reports/build/reports/...` named `testAggregateTestReport`. The exact final folder name can vary across Gradle versions and report configurations; inspect logs or output properties rather than hardcoding paths for downstream consumers.
 
-**Không khẳng định** stdout Gradle, timings, HTML labels hoặc task order là cố định; chỉ kỳ vọng test counts và nội dung tương ứng với hai tests thực tế.
+**Do not assume** Gradle stdout, timings, HTML labels, or task order are fixed; expect only accurate test counts and contents matching the two real tests.
 
-### 7.4. `--continue` khi test bị lỗi
+### 7.4. `--continue` when a test fails
 
-Nếu một task `test` fail, Gradle mặc định dừng các tasks còn lại theo failure handling. Để thu thêm báo cáo:
+If one `test` task fails, Gradle normally halts remaining tasks per failure handling. To gather more reports:
 
 ~~~bash
 ./gradlew :reports:testAggregateTestReport --continue
 ~~~
 
-`--continue` cho phép chạy những tasks có thể tiếp tục, nhưng những tasks bị blocked bởi failed dependencies vẫn có thể không chạy. **Overall build vẫn FAIL** nếu tests fail. Nó không chữa lỗi test và không biến failed suite thành passed suite.
+`--continue` lets Gradle execute unblocked tasks, though tasks blocked by failed dependencies still will not run. **The overall build still FAILS** when tests fail. It neither fixes failing tests nor turns a failed suite into a passing one.
 
-Trên CI nên upload **raw module reports** kể cả khi HTML aggregate không tạo được, phục vụ chẩn đoán. Không nên đặt `ignoreFailures=true` bừa bãi chỉ để lấy báo cáo.
+In CI, upload **raw module reports** even when the aggregate HTML cannot be generated, for diagnostics. Never blindly set `ignoreFailures=true` just to get a report.
 
-## 8. Root gọi các task đúng vai trò
+## 8. Root Invoking Tasks in Their Proper Roles
 
-Với root build đã khai ở phần 5:
+With the root build declared in section 5:
 
 ~~~bash
 ./gradlew verifyModules
@@ -675,11 +675,11 @@ Với root build đã khai ở phần 5:
 ./gradlew releaseEvidence
 ~~~
 
-- `verifyModules`: orchestration checks, không tiêu thụ report/JAR data.
-- `collectEvidence`: gọi hai aggregators, nhưng chúng tự khai inputs/output ownership.
-- `releaseEvidence`: nối hai lifecycle workflows, phù hợp một quality gate.
+- `verifyModules`: check orchestration, consuming no report/JAR data.
+- `collectEvidence`: invokes both aggregators, each owning its declared inputs and output directories.
+- `releaseEvidence`: combines both lifecycle workflows, suitable for a quality gate.
 
-Kiểm tra từng phần khi debug:
+Test parts individually while debugging:
 
 ~~~bash
 ./gradlew :core:test
@@ -689,17 +689,17 @@ Kiểm tra từng phần khi debug:
 ./gradlew :app:run --quiet
 ~~~
 
-Với Java program, stdout ứng dụng là:
+For the Java program, application stdout is:
 
 ~~~text
 Hello, modules!
 ~~~
 
-Các Gradle tasks khác có log phụ thuộc môi trường, cache và JDK, không cần một output text hằng.
+Other Gradle tasks produce logs varying by environment, cache, and JDK, with no fixed text output.
 
-### 8.1. Kiểm tra ownership bằng output tree
+### 8.1. Checking ownership via the output tree
 
-Sau build:
+After building:
 
 ~~~text
 core/build/libs/core-1.0.0.jar
@@ -717,23 +717,23 @@ bundle/build/archives/module-jars-1.0.0.zip
 reports/build/reports/.../index.html
 ~~~
 
-**Không có task aggregator nào được phép xóa/ghi đè `core/build` hoặc `app/build`**. Việc bundle có bản copy của binary JAR là **tạo output mới**, không chuyển ownership của JAR producer.
+**No aggregator task is permitted to delete or overwrite `core/build` or `app/build`.** Having a copy of binary JARs inside `bundle` **creates new outputs** without transferring ownership of the producer JARs.
 
-## 9. Coverage aggregation bằng JaCoCo: phần mở rộng
+## 9. Coverage Aggregation with JaCoCo: Extension
 
-**Test report khác code coverage report.**
+**A test report is not a code coverage report.**
 
-- Test report cho biết tests nào PASS/FAIL/SKIPPED, durations và classes/suites.
-- JaCoCo coverage dựa trên binary execution data và class/source definitions, đo covered vs total instructions/branches/lines tùy report.
-- Không thể tính coverage toàn hệ thống bằng trung bình số phần trăm coverage của modules. Mẫu số của mỗi module khác nhau.
+- A test report shows which tests PASSED/FAILED/SKIPPED, durations, and classes/suites.
+- JaCoCo coverage relies on binary execution data plus class/source definitions, measuring covered vs. total instructions/branches/lines depending on the report.
+- You cannot compute system-wide coverage by averaging module coverage percentages. Each module's denominator differs.
 
-Gradle `jacoco-report-aggregation` plugin hỗ trợ thu coverage từ nhiều Gradle Java/JVM projects khi các modules đã cung cấp JaCoCo execution data variants.
+Gradle's `jacoco-report-aggregation` plugin aggregates coverage across Gradle Java/JVM projects once modules expose JaCoCo execution data variants.
 
-### 9.1. Mở rộng với `:coverage`
+### 9.1. Extending with `:coverage`
 
-Đây là **snippet mở rộng**, **không phải phần bắt buộc của lab bốn modules**. Muốn thử cần thêm `include 'coverage'` trong `settings.gradle` và tạo project directory `coverage/`.
+This is an **extension snippet**, **not a required part of the four-module lab**. To try it, add `include 'coverage'` to `settings.gradle` and create the `coverage/` project directory.
 
-Trong từng Java producer, áp JaCoCo bên cạnh Java plugin:
+In each Java producer, apply JaCoCo alongside the Java plugin:
 
 ~~~groovy
 plugins {
@@ -741,7 +741,7 @@ plugins {
 }
 ~~~
 
-Giữ các JUnit tests như trong lab. Trong `coverage/build.gradle`:
+Keep the lab's JUnit tests as-is. In `coverage/build.gradle`:
 
 ~~~groovy
 plugins {
@@ -762,35 +762,35 @@ reporting {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :coverage:testCodeCoverageReport
 ~~~
 
-Với standalone aggregation project, report type được đăng ký thủ công. Dữ liệu được chọn từ `jacoco-results` verification variants của producer. Chỉ áp `jacoco-report-aggregation` ở consumer mà producer không tạo execution data thì không có coverage thực sự để merge.
+For a standalone aggregation project, the report type is registered explicitly. Data is pulled from producers' `jacoco-results` verification variants. Applying `jacoco-report-aggregation` in the consumer without producers generating execution data leaves no real coverage to merge.
 
-### 9.2. Test aggregation vs coverage aggregation
+### 9.2. Test aggregation vs. coverage aggregation
 
-| Gradle plugin | Input chính | Output thường gặp |
+| Gradle Plugin | Primary Input | Typical Output |
 | --- | --- | --- |
-| `test-report-aggregation` | Binary Test results variants | HTML test summary |
+| `test-report-aggregation` | Binary test results variants | HTML test summary |
 | `jacoco-report-aggregation` | JaCoCo execution data + class/source context | Aggregate JaCoCo HTML/XML |
-| `jacoco` module | Execution data trên Test tasks | Per-module JaCoCo reports |
+| `jacoco` (per-module) | Execution data on `Test` tasks | Per-module JaCoCo reports |
 | `checkstyle`/`pmd` | Static analysis | Per-module quality reports |
 
-Theo Gradle core plugin documentation, các report aggregators này không phải giải pháp trực tiếp cho `com.android.application`. Android build/test/coverage có toolchain và variants riêng; không sao chép Groovy DSL Java này sang Android mà không xem plugin docs.
+Per Gradle core plugin documentation, these report aggregators are not direct out-of-the-box solutions for `com.android.application`. Android builds/tests/coverage have their own toolchains and variants; do not copy this Java Groovy DSL directly to Android without consulting plugin docs.
 
-## 10. Khi nào chỉ nên tập hợp report folders?
+## 10. When Should You Only Stage Report Folders?
 
-Không phải mọi report đều có common schema để merge:
-- Checkstyle HTML của nhiều modules.
-- PMD reports với rule sets khác nhau.
-- Vulnerability scanners với severity models riêng.
-- API docs/sites của từng service.
+Not all reports share a common schema suitable for merging:
+- Checkstyle HTML across multiple modules.
+- PMD reports using differing rule sets.
+- Vulnerability scanners with distinct severity models.
+- Per-service API docs/sites.
 - Generated architecture reports.
 
-Trong các trường hợp đó, **đặt cạnh nhau theo namespace** thường đúng hơn gộp nội dung:
+In such cases, **staging side by side under namespaces** is usually more accurate than merging contents:
 
 ~~~text
 evidence/
@@ -801,37 +801,37 @@ evidence/
 └── index.html
 ~~~
 
-File `evidence/index.html` có thể chứa các links tới từng module report. Nó là **portal/index**, không được gọi là “test count/coverage merged result” nếu chưa có data aggregation thực sự.
+`evidence/index.html` can contain links to each module's report. It is a **portal/index**, and must not be called a “merged test count/coverage result” when no real data aggregation occurred.
 
-Để giữ links nội bộ của HTML sites, copy **toàn bộ site tree** vào subdirectory riêng, không chỉ `index.html`. Với các reports có schema JSON/CSV hợp lệ, có thể viết custom merge task nhưng phải khai chính xác inputs, schema validation, duplicate handling và output.
+To preserve internal links within HTML sites, copy **the entire site tree** into its own subdirectory rather than only `index.html`. For reports with valid JSON/CSV schemas, you can write a custom merge task, declaring inputs, schema validation, duplicate handling, and outputs accurately.
 
-### 10.1. Giữ provenance
+### 10.1. Preserving provenance
 
-Mỗi report artifact nên có:
+Every report artifact should retain:
 - Module/project path.
-- Report kind/test suite name.
-- Version/build ID/commit provenance nếu release policy yêu cầu.
-- Tool version và rules version khi cần.
-- Result status và số tests/failures thật.
-- Thời điểm CI/job metadata **ngoài artifact content** nếu muốn báo cáo tái lập.
-- Không lộ secrets từ logs và test data.
+- Report kind / test suite name.
+- Version / build ID / commit provenance if release policy requires it.
+- Tool version and rules version when needed.
+- Result status and actual test/failure counts.
+- CI timestamp/job metadata **kept outside the artifact content** if reproducible reports are desired.
+- No secrets leaked from logs or test data.
 
-Nếu chỉ có một `index.html` bị overwrite, mất thông tin module sở hữu báo cáo, pipeline không đạt mục tiêu.
+If a single `index.html` overwrites everything and loses which module owns the report, the pipeline fails its goal.
 
-## 11. Custom artifact variants khi module không có Java JAR
+## 11. Custom Artifact Variants When a Module Has No Java JAR
 
-Trong lab, Java plugin đã tạo `runtimeElements`; `:bundle` không cần định nghĩa outgoing variants mới. Nhưng nếu module tạo `api-schema.json`, `analysis.json` hoặc `generated-contract.zip`, Gradle không tự biết đây là artifact nào cần chia sẻ.
+In the lab, the Java plugin already creates `runtimeElements`; `:bundle` did not need to define new outgoing variants. However, if a module produces `api-schema.json`, `analysis.json`, or `generated-contract.zip`, Gradle cannot automatically know how that artifact should be shared.
 
-Khi đó:
-1. Producer task khai `@Input`/`@InputFiles`, `@OutputFile`/`@OutputDirectory`.
-2. Module tạo **consumable configuration** cho artifact loại đó, có attributes khác biệt.
-3. Đưa task output vào `artifacts` của configuration, có producer dependency.
-4. Consumer khai **resolvable configuration** với compatible attributes và project dependency.
-5. Consumer task nhận resolved artifact files như inputs và xuất output mới của riêng mình.
+In that case:
+1. Producer task declares `@Input`/`@InputFiles` and `@OutputFile`/`@OutputDirectory`.
+2. Module creates a **consumable configuration** for that artifact kind with distinct attributes.
+3. Add the task output to the configuration's `artifacts` with producer provenance.
+4. Consumer declares a **resolvable configuration** with compatible attributes and a project dependency.
+5. Consumer task accepts resolved artifact files as inputs and writes its own output.
 
-### 11.1. Snippet ở producer
+### 11.1. Producer snippet
 
-Đây là **snippet có điều kiện**, không phải full runnable lab (task `generateApiSchema` cần được định nghĩa trước):
+This is a **conditional snippet**, not a full runnable lab (`generateApiSchema` must be defined beforehand):
 
 ~~~groovy
 import org.gradle.api.attributes.Attribute
@@ -859,63 +859,63 @@ artifacts {
 }
 ~~~
 
-Cấu hình này công bố một schema output có **artifact identity** rõ hơn “file đuôi json bất kỳ trong build”. Task generate cần thật sự tạo output `schemaOutput` và khai output property. `builtBy` mô tả task producer.
+This publishes a schema output with a clearer **artifact identity** than “some `.json` file inside build”. The generate task must genuinely produce `schemaOutput` and declare its output property. `builtBy` records the producer task.
 
-### 11.2. Consumer phải chọn đúng variant
+### 11.2. Consumer must select the exact variant
 
-Consumer cấu hình matching attribute `dev.demo.artifact.kind=api-schema` và khai project dependency tương ứng. Nếu module có nhiều outgoing artifacts nhưng không có attributes phân biệt, Gradle có thể báo **ambiguous variant selection** hoặc lấy sai artifact.
+The consumer configures matching attribute `dev.demo.artifact.kind=api-schema` and declares the corresponding project dependency. If a module publishes multiple outgoing artifacts without distinguishing attributes, Gradle can fail with **ambiguous variant selection** or pick the wrong artifact.
 
-Dùng Gradle diagnostics:
+Use Gradle diagnostics:
 
 ~~~bash
 ./gradlew :core:outgoingVariants
 ./gradlew :bundle:resolvableConfigurations
 ~~~
 
-Đừng chỉ dựa vào tên file/classifier; một contract tốt cần phân biệt **semantic artifact kind**, producer task và data format/version.
+Do not rely solely on filenames or classifiers; a solid contract distinguishes **semantic artifact kind**, producer task, and data format/version.
 
-## 12. Duplicate file names và ranh giới module
+## 12. Duplicate File Names and Module Boundaries
 
-Nếu hai modules cùng tạo `library.jar`, việc copy vào một folder phẳng khiến hai artifacts cạnh tranh cùng destination path.
+If two modules both produce `library.jar`, copying them into a flat folder makes both artifacts compete for the same destination path.
 
-Trong lab `:bundle` đã đặt:
+In the lab, `:bundle` sets:
 
 ~~~groovy
 duplicatesStrategy = DuplicatesStrategy.FAIL
 ~~~
 
-để **fail-fast**. Không “chữa” bằng `EXCLUDE`/`INCLUDE` tùy tiện:
-- `EXCLUDE` bỏ artifact thứ hai dựa trên thứ tự copy, có thể làm mất module quan trọng.
-- `INCLUDE` trong ZIP có thể dẫn tới duplicate entry names, consumer đọc không nhất quán.
-- `WARN` cảnh báo nhưng không giải quyết ownership.
-- `FAIL` buộc người thiết kế xác định tên/namespace.
+to **fail-fast**. Never “fix” collisions blindly with `EXCLUDE` or `INCLUDE`:
+- `EXCLUDE` drops the second artifact depending on copy order, potentially losing a critical module.
+- `INCLUDE` in a ZIP creates duplicate entry names, leading to inconsistent reads by consumers.
+- `WARN` logs a warning without resolving ownership.
+- `FAIL` forces engineers to establish unique names or namespaces.
 
-**Cách sửa:**
-- Đặt archiveBaseName/artifact filename độc nhất theo module.
-- Dùng output hierarchy `libs/core/...`, `libs/app/...` khi có hai files cùng tên, với CopySpecs có producer inputs tách biệt.
-- Nếu cần “fat JAR”, chọn plugin shading/merging chuyên dụng, kiểm tra `META-INF/services`/licenses/duplicate resources; không coi ZIP chứa nhiều JAR là fat JAR.
+**Proper fixes:**
+- Give each module a unique `archiveBaseName` / artifact filename.
+- Use an output hierarchy like `libs/core/...`, `libs/app/...` when identical names exist, using `CopySpec`s with separated producer inputs.
+- If you actually need a “fat JAR”, use a dedicated shading/merging plugin and handle `META-INF/services`, licenses, and duplicate resources properly; never treat a ZIP containing multiple JARs as a fat JAR.
 
-## 13. Configuration cache và Isolated Projects
+## 13. Configuration Cache and Isolated Projects
 
 ### 13.1. Isolated Projects
 
-Gradle Isolated Projects hạn chế quan sát/mutate mutable state của project khác trong project-scope configuration:
-- Không gọi `project(':core').tasks` để lấy TaskProvider cho root.
-- Không gọi `project(':app').layout.buildDirectory`.
-- Không dùng `subprojects { ... }` để sửa tất cả modules như một cơ chế mặc định.
+Gradle Isolated Projects restricts reading or mutating another project's mutable state during project-scoped configuration:
+- Do not call `project(':core').tasks` to grab a `TaskProvider` for root.
+- Do not call `project(':app').layout.buildDirectory`.
+- Do not use `subprojects { ... }` to mutate all modules by default.
 
-Lệnh task-path-only `dependsOn ':core:check'` **được phép** cho lifecycle orchestration. Khi thực sự đọc output cross-project, dùng project dependency/outgoing variant.
+Task-path-only `dependsOn ':core:check'` is **permitted** for lifecycle orchestration. Whenever actually reading cross-project outputs, use project dependencies / outgoing variants.
 
-### 13.2. Configuration cache khác build cache
+### 13.2. Configuration cache vs. build cache
 
-| Cơ chế | Tái sử dụng gì? | Điều không được khẳng định |
+| Mechanism | What Does It Reuse? | What Must Not Be Assumed? |
 | --- | --- | --- |
-| Configuration cache | Task graph/configuration state | Không bảo đảm artifact output đã được tạo |
-| Build cache | Cacheable task outputs dựa trên inputs/implementation | Không thay thế đúng logic producer/consumer |
-| Up-to-date check | Output có thể không cần tính lại khi inputs hợp lệ | Không phải quality assurance của CI |
-| Artifact variants | Contract của outgoing/incoming artifacts | Không tự kiểm tra mọi release policy/security |
+| Configuration cache | Task graph / configuration state | Does not guarantee artifact outputs were created |
+| Build cache | Cacheable task outputs keyed on inputs/implementation | Does not replace proper producer/consumer logic |
+| Up-to-date check | Output may skip recomputation when inputs match | Not a substitute for CI quality assurance |
+| Artifact variants | Contract for outgoing/incoming artifacts | Does not automatically enforce every release/security policy |
 
-Custom aggregator action phụ thuộc thời gian hiện tại, OS user, đường dẫn tuyệt đối hoặc đọc task/project state chưa khai input sẽ khó tái lập và có thể gây configuration-cache errors.
+Custom aggregator actions relying on current timestamps, OS usernames, absolute paths, or reading undeclared task/project state are hard to reproduce and can fail Configuration Cache checks.
 
 ### 13.3. Parallel execution
 
@@ -923,71 +923,71 @@ Custom aggregator action phụ thuộc thời gian hiện tại, OS user, đư�
 ./gradlew releaseEvidence --parallel
 ~~~
 
-Với ranh giới output rõ, các modules có thể chạy song song trong điều kiện Gradle task graph cho phép. Nhưng nếu `:core:test` và `:app:test` cùng ghi vào `root/build/reports/test` thì vẫn có race dù tool tự động hóa tốt đến đâu.
+With clear output boundaries, modules can execute in parallel where the Gradle task graph allows. Yet if `:core:test` and `:app:test` both write into `root/build/reports/test`, race conditions occur no matter how advanced the automation tool is.
 
-**Không dùng shared output directory cho producers.** Aggregator output mới của `:reports` là một dữ liệu khác, không thay thế quyền sở hữu report gốc.
+**Never use a shared output directory for producers.** `:reports`'s newly aggregated output is distinct data—it does not replace original per-module report ownership.
 
-## 14. CI, failed tests và release gating
+## 14. CI, Failed Tests, and Release Gating
 
-### 14.1. `--continue` không làm failed tests thành PASS
+### 14.1. `--continue` does not turn failed tests into a PASS
 
 ~~~bash
 ./gradlew releaseEvidence --continue
 ~~~
 
-Khi một task `test` fail, Gradle cố chạy tasks khác không bị blocked để thu diagnostics. **Overall build phải vẫn FAIL**; aggregation report có thể không sinh đủ nếu task phụ thuộc producer thất bại.
+When a `test` task fails, Gradle tries to run unblocked tasks to collect diagnostics. **The overall build must still FAIL**; the aggregated report may be incomplete if the task depends on a failed producer.
 
-Trong CI, bạn có thể upload:
-- Aggregate HTML dưới `reports/build/reports/**` khi có.
-- Raw test results `core/build/test-results/test/**` và `app/build/test-results/test/**`.
+In CI, you can upload:
+- Aggregate HTML under `reports/build/reports/**` when present.
+- Raw test results `core/build/test-results/test/**` and `app/build/test-results/test/**`.
 - Per-module HTML reports.
-- ZIP `bundle/build/archives/module-jars-1.0.0.zip` chỉ được **phát hành** sau khi quality gate PASS.
+- ZIP `bundle/build/archives/module-jars-1.0.0.zip`, which must be **released** only after the quality gate PASSES.
 
-### 14.2. Artifact tồn tại không đồng nghĩa đã đạt chất lượng
+### 14.2. An existing artifact does not mean quality checks passed
 
-Một ZIP có thể được tạo trước khi test fail trong cùng Gradle graph. Không được coi việc file tồn tại là tín hiệu “release approved”. CI cần kiểm tra exit code và trusted release context.
+A ZIP can be created before a test fails inside the same Gradle graph. Never treat a file's mere existence as “release approved”. CI must verify exit codes and a trusted release context.
 
-Một nguyên tắc workflow:
-1. Checkout commit/tag.
-2. Setup JDK/Gradle Wrapper/caches.
-3. Chạy `releaseEvidence` hoặc `verifyModules`/`collectEvidence` theo policy.
-4. Lưu reports để debug (kể cả khi failed).
-5. Chỉ publish binary artifacts vào repository sản phẩm nếu tests/checks PASS và job có quyền release.
-6. Không cấp release credentials cho untrusted Pull Request builds.
+A sound workflow pattern:
+1. Check out commit/tag.
+2. Set up JDK, Gradle Wrapper, and caches.
+3. Run `releaseEvidence` or `verifyModules`/`collectEvidence` per policy.
+4. Archive reports for debugging (even on failure).
+5. Publish binary artifacts to production repositories only if tests/checks PASS and the job is authorized for release.
+6. Never grant release credentials to untrusted Pull Request builds.
 
-### 14.3. Tách CI artifacts theo mục đích
+### 14.3. Separate CI artifacts by purpose
 
 - **Distribution binary:** `bundle/build/archives/module-jars-1.0.0.zip`.
-- **Aggregate test report:** output của `:reports:testAggregateTestReport`.
+- **Aggregate test report:** output of `:reports:testAggregateTestReport`.
 - **Per-module raw results:** `core/build/test-results/test`, `app/build/test-results/test`.
-- **Per-module code quality reports:** từng `module/build/reports/checkstyle`/PMD/... khi có.
+- **Per-module code quality reports:** `module/build/reports/checkstyle`/PMD/... when present.
 
-Giữ module labels và retention/security policy phù hợp. Test logs có thể chứa thông tin môi trường hoặc dữ liệu test, nên không phát tán công khai như bản release binary nếu chính sách không cho phép.
+Maintain clear module labels and appropriate retention/security policies. Test logs can contain environment details or test data, so do not distribute them publicly alongside release binaries unless policy permits.
 
-## 15. Lỗi thường gặp
+## 15. Common Errors
 
-| Triệu chứng | Nguyên nhân | Giải pháp |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| `moduleJars` không resolve | Wrong attributes hoặc thiếu Java outgoing variants | Xem `outgoingVariants`/`resolvableConfigurations` |
-| `No matching variant` | Usage/Category/LibraryElements/JVM mismatch | Chọn đúng binary runtime variant |
-| `Ambiguous variants` | Attributes thiếu | Bổ sung semantic attributes |
-| JAR trùng trong distribution | Copy transitive và direct hoặc cùng filename | Direct-only config, unique names, fail-fast |
-| Bundle không chạy trên CI | Thiếu external runtime dependencies | Dùng distribution/application plugin hoặc tính đủ runtime classpath |
-| Task chỉ chạy sau `jar` nhưng output stale | `dependsOn` không khai file inputs | Dùng outgoing artifact/consuming configuration |
-| Root truy cập `project(':core').tasks` bị lỗi | Cross-project mutable access | Dùng task paths cho orchestration, variants cho data |
-| HTML report gộp sai | Copy nhiều `index.html` vào chung folder | Test Report Aggregation hoặc folder namespaces |
-| Report aggregation rỗng | Không có Test suites/results, project dependency thiếu | Kiểm tra producer tests và `testReportAggregation` |
-| `testAggregateTestReport` không tồn tại | Report đăng ký sai hoặc plugin thiếu | Dùng standalone `reporting.reports` DSL |
-| Test failed nhưng không có aggregate HTML | Producer failure blocked report task | `--continue` và upload raw reports |
-| JaCoCo aggregated report trống | Producers chưa áp JaCoCo/có execution data | Kiểm tra `jacoco` plugins, test execution |
-| Aggregate “coverage” sai | Tính trung bình % thay vì data merge | Dùng JaCoCo aggregation tool |
-| Config cache fail | Task action capture Project/cross-project mutable state | Managed task inputs/providers/isolated plugin |
-| ZIP có file cũ | Raw directory glob thay vì selected outgoing artifact | Variant-aware project dependency |
-| CI pass sai khi tests failed | `ignoreFailures`/exit code bị bỏ qua | Fail job/release gate đúng |
-| Release ZIP không reproducible | Generator/JDK/source/timestamps thay đổi | Pin toolchain, archive options và verify hashes |
-| Module report bị xóa khi chạy aggregator | Shared output hoặc `clean` sai thứ tự | Mỗi module sở hữu outputs; Gradle data edges |
+| `moduleJars` fails to resolve | Wrong attributes or missing Java outgoing variants | Inspect `outgoingVariants`/`resolvableConfigurations` |
+| `No matching variant` | `Usage`/`Category`/`LibraryElements`/JVM mismatch | Match the proper binary runtime variant |
+| `Ambiguous variants` | Missing distinguishing attributes | Add semantic attributes |
+| Duplicate JARs in distribution | Copied both transitive and direct, or identical filenames | Direct-only config, unique names, fail-fast |
+| Bundle fails to run in CI | Missing external runtime dependencies | Use distribution/Application plugin or resolve full runtime classpath |
+| Task runs after `jar` yet output is stale | `dependsOn` declared no file inputs | Use outgoing artifacts / consuming configuration |
+| Root accessing `project(':core').tasks` fails | Cross-project mutable access | Use task paths for orchestration, variants for data |
+| Merged HTML report is broken | Copied multiple `index.html` files into one folder | Use Test Report Aggregation or separate folder namespaces |
+| Report aggregation is empty | Missing test suites/results or missing project dependency | Check producer tests and `testReportAggregation` |
+| `testAggregateTestReport` does not exist | Report misregistered or plugin missing | Use standalone `reporting.reports` DSL |
+| Test failed and no aggregate HTML exists | Producer failure blocked report task | Use `--continue` and upload raw reports |
+| JaCoCo aggregated report is empty | Producers lack `jacoco` or execution data | Check `jacoco` plugins and test execution |
+| Aggregated “coverage” is wrong | Averaged percentages instead of merging execution data | Use JaCoCo aggregation tooling |
+| Configuration cache fails | Task action captures `Project` or cross-project mutable state | Use managed task inputs/providers/isolated plugins |
+| ZIP contains old files | Raw directory glob instead of selected outgoing artifacts | Use variant-aware project dependencies |
+| CI falsely passes when tests fail | `ignoreFailures`/exit code ignored | Fail job and release gate properly |
+| Release ZIP is non-reproducible | Generator/JDK/source/timestamps vary | Pin toolchain, archive options, and verify hashes |
+| Module report deleted by aggregator | Shared output or misordered `clean` | Keep per-module output ownership and Gradle data edges |
 
-### 15.1. Lệnh điều tra
+### 15.1. Diagnostic commands
 
 ~~~bash
 ./gradlew projects
@@ -1004,116 +1004,116 @@ Giữ module labels và retention/security policy phù hợp. Test logs có th�
 ./gradlew releaseEvidence --continue
 ~~~
 
-`--dry-run` chỉ hiển thị task graph, không chạy tests/aggregation. Không dùng `./gradlew releaseEvidence --dry-run` để chứng minh báo cáo đúng.
+`--dry-run` only shows the task graph without running tests or aggregation. Never use `./gradlew releaseEvidence --dry-run` as proof that reports are valid.
 
-## 16. Bài tập và đáp án
+## 16. Exercises and Answers
 
-### Bài 1 — Task orchestration
-**Hỏi:** Root chỉ cần chạy `:core:check` và `:app:check`, không dùng output. Cách gì?
+### Exercise 1 — Task orchestration
+**Question:** Root only needs to run `:core:check` and `:app:check` without consuming outputs. How?
 
-**Đáp án:** `dependsOn ':core:check', ':app:check'` ở lifecycle task. Đây là task ordering theo path.
+**Answer:** `dependsOn ':core:check', ':app:check'` on a lifecycle task. This is path-based task ordering.
 
-### Bài 2 — Artifact data dependency
-**Hỏi:** Muốn lấy binary Jar của core từ bundle. Có nên dùng `project(':core').tasks.named('jar')`?
+### Exercise 2 — Artifact data dependency
+**Question:** You want to grab `core`'s binary JAR from `bundle`. Should you use `project(':core').tasks.named('jar')`?
 
-**Đáp án:** Không nên vượt module boundary. Dùng project dependencies vào resolvable configuration với attributes phù hợp.
+**Answer:** Do not reach across module boundaries. Add project dependencies to a resolvable configuration with appropriate attributes.
 
-### Bài 3 — Gộp HTML
-**Hỏi:** Copy `core/index.html` và `app/index.html` vào cùng folder, liệu có tạo report tổng hợp đúng?
+### Exercise 3 — Merging HTML
+**Question:** Does copying `core/index.html` and `app/index.html` into the same folder produce a proper aggregated report?
 
-**Đáp án:** Không. Có thể overwrite/duplicate/links hỏng; dùng `test-report-aggregation` hoặc giữ folder riêng.
+**Answer:** No. Files overwrite/duplicate and links break; use `test-report-aggregation` or keep separate folders.
 
-### Bài 4 — `transitive=false`
-**Hỏi:** Vì sao bundle lab chỉ gồm hai JAR?
+### Exercise 4 — `transitive=false`
+**Question:** Why does the lab bundle contain only two JARs?
 
-**Đáp án:** Configuration `moduleJars` lấy hai project dependencies trực tiếp, `transitive=false`. Nếu app cần third-party runtime libs, cách này không tạo complete distribution.
+**Answer:** Configuration `moduleJars` requests two direct project dependencies with `transitive=false`. If app required third-party runtime libraries, this would not produce a complete distribution.
 
-### Bài 5 — Coverage
-**Hỏi:** Core 100% coverage, app 20%. Có thể cho coverage tổng 60%?
+### Exercise 5 — Coverage
+**Question:** Core has 100% coverage and app has 20%. Can total coverage be declared 60%?
 
-**Đáp án:** Không, cần execution data/class/source context và tổng mẫu số chính xác, không lấy trung bình đơn giản.
+**Answer:** No; you need execution data, class/source context, and exact combined denominators—not a naive average.
 
-### Bài 6 — Failure
-**Hỏi:** `--continue` có cho CI PASS khi `:core:test` FAIL không?
+### Exercise 6 — Failure
+**Question:** Does `--continue` let CI PASS when `:core:test` FAILS?
 
-**Đáp án:** Không. Nó chỉ tiếp tục tasks khả thi, overall build vẫn FAIL.
+**Answer:** No. It only proceeds with unblocked tasks; the overall build still FAILS.
 
-### Bài 7 — ZIP
-**Hỏi:** `module-jars-1.0.0.zip` có phải executable fat JAR?
+### Exercise 7 — ZIP
+**Question:** Is `module-jars-1.0.0.zip` an executable fat JAR?
 
-**Đáp án:** Không; ZIP chứa hai JAR. Runtime cần classpath thích hợp hoặc distribution plugin.
+**Answer:** No; it is a ZIP containing two JARs. Runtime needs an appropriate classpath or the distribution plugin.
 
-### Bài 8 — Outputs
-**Hỏi:** Vì sao không để `:core:test` và `:app:test` cùng ghi `root/build/reports/test`?
+### Exercise 8 — Outputs
+**Question:** Why shouldn't `:core:test` and `:app:test` both write to `root/build/reports/test`?
 
-**Đáp án:** Hai tasks cùng sở hữu một output path gây data races, overwrite và làm incremental/task caching sai.
+**Answer:** Two tasks owning the same output path cause data races, overwrites, and broken incremental/task caching.
 
-### Bài 9 — Consumer variant
-**Hỏi:** `:bundle` nên chọn `java-api` hay `java-runtime` cho binary distribution?
+### Exercise 9 — Consumer variant
+**Question:** Should `:bundle` request `java-api` or `java-runtime` for a binary distribution?
 
-**Đáp án:** `java-runtime` cùng `library` và `jar` phù hợp để lấy runtime JAR artifacts theo mục tiêu lab.
+**Answer:** `java-runtime` combined with `library` and `jar` is appropriate for fetching runtime JAR artifacts per the lab's goal.
 
-### Bài 10 — Report owner
-**Hỏi:** Project nào sở hữu aggregate HTML output?
+### Exercise 10 — Report owner
+**Question:** Which project owns the aggregated HTML output?
 
-**Đáp án:** `:reports`. Raw test reports vẫn do `:core`/`:app` sở hữu.
+**Answer:** `:reports`. Raw test reports remain owned by `:core` and `:app`.
 
-### Bài 11 — Module version thay đổi
-**Hỏi:** Đổi `:core` version/`archiveBaseName`, điều gì xảy ra khi aggregator hard-code filename?
+### Exercise 11 — Module version changes
+**Question:** `:core`'s version or `archiveBaseName` changes; what happens if an aggregator hardcodes the filename?
 
-**Đáp án:** Dễ bị stale/missing file. Variant-aware consumer lấy artifact được Gradle công bố theo model mới.
+**Answer:** It breaks with stale or missing files. A variant-aware consumer automatically receives the artifact published under Gradle's updated model.
 
-### Bài 12 — Thực hành tự kiểm tra
-1. Tạo project bốn modules với đủ files phần 5–7.
-2. Chạy `./gradlew :core:test :app:test`, xác nhận hai tests PASS.
-3. Chạy `verifyModules`, xem các module vẫn tự tạo test reports.
-4. Chạy `:reports:testAggregateTestReport`, xác nhận HTML gồm hai test cases.
-5. Chạy `:bundle:collectJars`/`packJars`, kiểm tra có đúng hai binary JARs.
-6. Chạy `jar tf` trên ZIP và kiểm tra entries.
-7. Chạy `:app:run --quiet` và `java -cp` bằng bundled JARs; đối chiếu stdout.
-8. Cố tình làm core unit test fail, chạy `releaseEvidence --continue`; overall build vẫn FAIL.
-9. Đổi một module's `archiveBaseName` và xác minh collector dùng variant output mới.
-10. Thử Gradle `--parallel` và kiểm tra các output directories độc lập.
-11. Giải thích cách thêm JaCoCo report aggregation khi có coverage data.
-12. Chỉ ra vì sao root không được đọc mutable state của subprojects.
+### Exercise 12 — Self-check hands-on practice
+1. Create the four-module project with all files from sections 5–7.
+2. Run `./gradlew :core:test :app:test`, confirming both tests PASS.
+3. Run `verifyModules`, verifying modules still produce their own test reports.
+4. Run `:reports:testAggregateTestReport`, verifying the HTML lists both test cases.
+5. Run `:bundle:collectJars`/`packJars`, checking that exactly two binary JARs are present.
+6. Run `jar tf` on the ZIP and verify entries.
+7. Run `:app:run --quiet` and `java -cp` using the bundled JARs; compare stdout.
+8. Intentionally fail the core unit test and run `releaseEvidence --continue`; verify the overall build still FAILS.
+9. Change a module's `archiveBaseName` and verify the collector picks up the new variant output.
+10. Test Gradle `--parallel` and verify output directories remain independent.
+11. Explain how to add JaCoCo report aggregation when coverage data is available.
+12. Explain why root must not read mutable state of subprojects.
 
-**Tiêu chí đạt:** giải thích và thực hành được root orchestration, variant-aware artifact flow, test result aggregation, CI failure handling mà không làm mất ranh giới module.
+**Success criteria:** explain and demonstrate root orchestration, variant-aware artifact flow, test result aggregation, and CI failure handling without breaking module boundaries.
 
-## 17. Checklist áp dụng thực tế
+## 17. Practical Adoption Checklist
 
-- [ ] `settings.gradle` khai modules rõ và directories tồn tại.
-- [ ] Từng module sở hữu source/tests/JAR/reports.
-- [ ] Root chỉ điều phối named lifecycle tasks, không truy cập mutable task state của module khác.
-- [ ] Artifact aggregation qua project dependencies/outgoing variants, không raw `../module/build` paths.
-- [ ] Incoming configuration chỉ rõ resolvable/consumable role và variant attributes.
-- [ ] Tránh copy stale artifacts/classifiers không mong đợi.
-- [ ] Duplicates strategy FAIL hoặc chính sách namespace rõ.
-- [ ] Transitive runtime dependencies được xử lý đúng theo mục tiêu bàn giao.
-- [ ] Test report dùng test results variants, không chỉ copy HTML sites.
-- [ ] JaCoCo coverage tính trên execution data/class context, không trung bình phần trăm.
-- [ ] Root report index giữ module identity khi chỉ tập hợp sites.
-- [ ] `:bundle`/`:reports` có output directories riêng, không rewrite module outputs.
-- [ ] Generated data có input/output ownership rõ và deterministic.
-- [ ] Tests fail dẫn tới CI/release gate fail, dù `--continue` thu reports.
-- [ ] Không cấp release permissions cho untrusted PRs.
-- [ ] Raw module reports được giữ lại khi aggregate report không tạo được.
-- [ ] Gradle Wrapper/JDK/tool/plugin versions được kiểm soát.
-- [ ] Có QA cho output ZIP/report paths và artifact provenance.
-- [ ] Configuration cache/isolated projects behavior được kiểm tra theo môi trường thật.
-- [ ] Multi-project convention plugins thay cross-project configuration injection khi cần chia sẻ logic.
+- [ ] `settings.gradle` declares modules cleanly and directories exist.
+- [ ] Each module owns its sources, tests, JARs, and reports.
+- [ ] Root orchestrates only named lifecycle tasks without accessing other modules' mutable task state.
+- [ ] Artifact aggregation uses project dependencies/outgoing variants, never raw `../module/build` paths.
+- [ ] Incoming configurations explicitly set resolvable/consumable roles and variant attributes.
+- [ ] Avoid copying stale artifacts or unintended classifiers.
+- [ ] `DuplicatesStrategy.FAIL` or explicit namespace policy is enforced.
+- [ ] Transitive runtime dependencies are handled appropriately for the delivery goal.
+- [ ] Test reports aggregate from test-results variants rather than copying HTML sites.
+- [ ] JaCoCo coverage is computed from execution data and class context, never averaged percentages.
+- [ ] Root report indexes preserve module identity when only staging sites.
+- [ ] `:bundle` and `:reports` use dedicated output directories without rewriting module outputs.
+- [ ] Generated data has explicit input/output ownership and is deterministic.
+- [ ] Failing tests fail the CI/release gate even when `--continue` collects reports.
+- [ ] Release permissions are never granted to untrusted PRs.
+- [ ] Raw module reports are preserved when aggregated reports cannot be built.
+- [ ] Gradle Wrapper, JDK, tool, and plugin versions are controlled.
+- [ ] Output ZIP/report paths and artifact provenance have QA checks.
+- [ ] Configuration Cache and Isolated Projects behavior is tested against the real environment.
+- [ ] Multi-project convention plugins replace cross-project configuration injection when sharing logic.
 
-## 18. Tài liệu Gradle chính thức
+## 18. Official Gradle Documentation
 
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): project layout, module boundaries và project dependencies.
-- [Gradle — Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/intro_multi_project_builds.html): project/task paths và root orchestration.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): project layout, module boundaries, and project dependencies.
+- [Gradle — Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/intro_multi_project_builds.html): project/task paths and root orchestration.
 - [Gradle — How to Share Artifacts Between Projects](https://docs.gradle.org/current/userguide/how_to_share_outputs_between_projects.html): outgoing artifacts, consumable/resolvable configurations, attributes.
-- [Gradle — Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html): hạn chế cross-project mutable state, task-path orchestration.
-- [Gradle — Test Report Aggregation Plugin](https://docs.gradle.org/current/userguide/test_report_aggregation_plugin.html): `testReportAggregation`, `AggregateTestReport` và test-result variants.
-- [Gradle — JaCoCo Report Aggregation Plugin](https://docs.gradle.org/current/userguide/jacoco_report_aggregation_plugin.html): `jacocoAggregation` và coverage report variants.
-- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): `test` suite outputs và verification attributes.
+- [Gradle — Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html): cross-project mutable state restrictions, task-path orchestration.
+- [Gradle — Test Report Aggregation Plugin](https://docs.gradle.org/current/userguide/test_report_aggregation_plugin.html): `testReportAggregation`, `AggregateTestReport`, and test-result variants.
+- [Gradle — JaCoCo Report Aggregation Plugin](https://docs.gradle.org/current/userguide/jacoco_report_aggregation_plugin.html): `jacocoAggregation` and coverage report variants.
+- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): `test` suite outputs and verification attributes.
 - [Gradle — Variant Attributes](https://docs.gradle.org/current/userguide/variant_attributes.html): `Usage`, `Category`, `LibraryElements`.
 - [Gradle — Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): resolvable/consumable/dependency-scope configurations.
 - [Gradle — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html): `Sync`, `Copy`, `Zip`, duplicates handling.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register` và `tasks.named`.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): build logic requirements và cached graph.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): inputs/outputs, task caching và reproducibility.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register` and `tasks.named`.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): build logic requirements and cached graphs.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): inputs/outputs, task caching, and reproducibility.

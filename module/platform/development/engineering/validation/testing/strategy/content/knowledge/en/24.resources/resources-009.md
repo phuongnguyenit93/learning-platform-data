@@ -1,651 +1,651 @@
-# Điều chỉnh phạm vi theo nguồn lực và công khai rủi ro phát sinh
+# Adjusting Scope to Resources and Disclosing Resulting Risks
 
-Trong một dự án kiểm thử, thời gian, nhân lực, môi trường, dữ liệu và ngân sách luôn có giới hạn. Một kế hoạch có thể yêu cầu kiểm tra hàng trăm luồng nghiệp vụ, nhiều nền tảng, nhiều phiên bản dịch vụ và các thuộc tính phi chức năng, trong khi nhóm chỉ có một số ngày trước mốc phát hành. Khi nguồn lực thay đổi, nhóm phải điều chỉnh phạm vi kiểm thử để tập trung vào những bằng chứng quan trọng nhất và công khai phần rủi ro còn lại.
+In any testing project, time, staffing, environments, data, and budget are always bounded. A plan may call for verifying hundreds of business flows, multiple platforms, multiple service versions, and non-functional attributes, while the team has only a handful of days before release. When resources shift, the team must adjust test scope to focus on the most vital evidence and transparently disclose the remaining risk.
 
-Điều chỉnh phạm vi là quyết định quản lý rủi ro. Nó xác định những gì sẽ được kiểm tra, kiểm tra ở mức nào, dùng phương pháp nào, thời điểm nào và điều gì chưa thể xác minh. Quyết định tốt cần dựa trên mức độ quan trọng của hành vi, khả năng xảy ra lỗi, hậu quả, thay đổi trong phiên bản, bằng chứng đã có và chi phí để thu thập thêm bằng chứng. Quyết định cũng cần được truyền đạt cho người có thẩm quyền chấp nhận rủi ro.
+Scope adjustment is a risk-management decision. It defines what will be checked, at what depth, by which method, when, and what remains unverified. Sound decisions weigh behavioral criticality, defect likelihood, consequences, release changes, existing evidence, and the cost of gathering additional evidence. Decisions must also be communicated to someone authorized to accept the risk.
 
-Trong chiến lược kiểm thử, thiếu nguồn lực không làm rủi ro biến mất. Nếu một kịch bản không được chạy, một môi trường không được kiểm tra hoặc một thuộc tính chưa được đo, tổ chức cần biết khoảng trống đó và tác động có thể xảy ra. Việc ghi nhận rõ giúp đội ngũ lựa chọn có trách nhiệm, tránh tạo ấn tượng rằng toàn bộ phạm vi đã được xác minh.
+In a testing strategy, resource constraints do not make risks vanish. If a scenario goes unexecuted, an environment goes untested, or an attribute remains unmeasured, the organization must understand that gap and its potential impact. Explicit disclosure enables responsible choices and prevents the false impression that full scope was verified.
 
-## 1. Hiểu đúng phạm vi kiểm thử và nguồn lực
+## 1. Understanding Test Scope and Resources Correctly
 
-Phạm vi kiểm thử (test scope) mô tả những sản phẩm, thành phần, hành vi, yêu cầu, rủi ro, nền tảng và thuộc tính chất lượng sẽ được kiểm tra trong một giai đoạn cụ thể. Phạm vi thường được xác định trong kế hoạch kiểm thử và có thể thay đổi khi sản phẩm, rủi ro hoặc nguồn lực thay đổi.
+Test scope describes the products, components, behaviors, requirements, risks, platforms, and quality attributes to be verified within a given phase. Scope is typically set in the test plan and evolves as the product, risks, or resources change.
 
-Nguồn lực kiểm thử không chỉ là số người trong nhóm. Cần xem xét nhiều loại nguồn lực:
+Testing resources encompass more than headcount. Consider multiple resource types:
 
-- **Thời gian:** thời gian phát triển, thời gian kiểm thử, cửa sổ triển khai, thời gian chờ môi trường và hạn chót phát hành.
-- **Nhân lực và kỹ năng:** số người có thể tham gia, kiến thức nghiệp vụ, kỹ năng tự động hóa, bảo mật, hiệu năng và khả năng vận hành.
-- **Môi trường:** môi trường tích hợp, staging, thiết bị, trình duyệt, sandbox, tài khoản và dịch vụ phụ thuộc.
-- **Dữ liệu:** dữ liệu đại diện, dữ liệu biên, dữ liệu nhạy cảm đã được xử lý phù hợp và khả năng tạo/reset dữ liệu.
-- **Công cụ và hạ tầng:** runner CI, thiết bị kiểm thử, license, hệ thống quan sát, lưu trữ artifact và năng lực tính toán.
-- **Ngân sách:** chi phí cloud, thiết bị, dịch vụ bên thứ ba, chuyên gia và thời gian của các nhóm liên quan.
-- **Quyền truy cập và phối hợp:** quyền triển khai, quyền truy cập hệ thống, lịch làm việc của nhóm phụ thuộc và thời gian phê duyệt.
+- **Time:** development time, testing time, deployment windows, environment wait times, and release deadlines.
+- **Staffing and skills:** available participants, domain expertise, automation, security, performance, and operational skills.
+- **Environments:** integration, staging, devices, browsers, sandboxes, accounts, and dependent services.
+- **Data:** representative data, boundary data, properly sanitized sensitive data, and creation/reset capabilities.
+- **Tools and infrastructure:** CI runners, test hardware, licenses, observability stacks, artifact storage, and compute capacity.
+- **Budget:** cloud spend, devices, third-party services, specialists, and cross-team support time.
+- **Access and coordination:** deployment rights, system access permissions, dependent-team schedules, and approval lead times.
 
-Một kế hoạch chỉ ghi “có ba tester” chưa đủ để đánh giá năng lực. Ba người có thể cùng thiếu quyền truy cập môi trường hoặc không có chuyên môn kiểm thử bảo mật cần thiết. Ngược lại, một nhóm nhỏ có thể kiểm tra được phạm vi lớn nếu có test tự động ổn định, dữ liệu độc lập và pipeline đáng tin cậy.
+A plan saying only "three testers available" cannot prove readiness. All three may lack environment permissions or necessary security expertise. Conversely, a small team can cover broad scope when backed by stable automated tests, isolated data, and reliable pipelines.
 
-### Phân biệt năng lực, công suất và nguồn lực sẵn có
+### Distinguish Capability, Capacity, and Availability
 
-- **Năng lực (capability):** nhóm có kỹ năng, công cụ và quyền cần thiết để thực hiện loại kiểm thử nào.
-- **Công suất (capacity):** lượng công việc nhóm có thể hoàn thành trong một khoảng thời gian, sau khi tính thời gian họp, hỗ trợ, xử lý sự cố và công việc vận hành.
-- **Nguồn lực sẵn có (availability):** thời gian hoặc tài nguyên thực sự có thể dành cho nhiệm vụ trong giai đoạn đó.
+- **Capability:** which test types the team has the skills, tools, and permissions to execute.
+- **Capacity:** volume of work the team can complete over a period after subtracting meetings, support, incident response, and operations.
+- **Availability:** actual time or resources genuinely assignable to the task during that window.
 
-Ví dụ, một kỹ sư kiểm thử có thể có kỹ năng viết automation nhưng chỉ dành 30% thời gian cho dự án vì còn trực vận hành. Năng lực tồn tại nhưng công suất của dự án thấp hơn một người làm toàn thời gian.
+For instance, an engineer may know test automation yet have only 30% availability due to on-call duties. Capability exists, yet project capacity falls well below one full-time person.
 
-## 2. Xác định phạm vi ban đầu trước khi điều chỉnh
+## 2. Define Baseline Scope Before Adjusting
 
-Không thể đánh giá phần nào nên cắt nếu phạm vi ban đầu chưa rõ. Trước khi điều chỉnh, hãy tạo một danh sách các mục cần kiểm chứng và gắn chúng với yêu cầu hoặc rủi ro.
+You cannot decide what to cut if baseline scope is fuzzy. Before adjusting, build an inventory of verification items linked to requirements or risks.
 
-Một mục phạm vi có thể là:
+A scope item might be:
 
-- Một luồng nghiệp vụ, chẳng hạn tạo đơn, hoàn tiền hoặc phê duyệt.
-- Một quy tắc hoặc nhóm điều kiện đầu vào.
-- Một API hoặc hợp đồng tích hợp.
-- Một nền tảng, phiên bản runtime, trình duyệt hoặc thiết bị.
-- Một thuộc tính phi chức năng như hiệu năng, bảo mật, khả năng phục hồi hoặc khả năng truy cập.
-- Một hoạt động như kiểm thử migration, backup/restore hoặc kiểm tra vận hành.
+- A business journey, such as order creation, refunds, or approvals.
+- A business rule or input-condition group.
+- An API or integration contract.
+- A platform, runtime version, browser, or device.
+- A non-functional attribute such as performance, security, resilience, or accessibility.
+- An operational activity such as migration testing, backup/restore, or operational checks.
 
-Với mỗi mục, ghi nhận:
+For each item, record:
 
-1. Mục tiêu và hành vi cần xác minh.
-2. Yêu cầu, người dùng hoặc quy trình chịu ảnh hưởng.
-3. Rủi ro nếu hành vi sai.
-4. Mức độ thay đổi trong phiên bản.
-5. Test hoặc bằng chứng hiện có.
-6. Phương pháp và môi trường cần thiết.
-7. Ước lượng thời gian và nguồn lực.
-8. Phụ thuộc và điều kiện tiên quyết.
-9. Người chịu trách nhiệm.
-10. Tiêu chí hoàn tất hoặc bằng chứng chấp nhận.
+1. Objective and behavior to verify.
+2. Affected requirements, users, or processes.
+3. Risk if behavior fails.
+4. Degree of change in this release.
+5. Existing tests or evidence.
+6. Required method and environment.
+7. Time and resource estimates.
+8. Dependencies and prerequisites.
+9. Owner.
+10. Completion criteria or acceptance evidence.
 
-### Phân biệt phạm vi sản phẩm và phạm vi kiểm thử
+### Distinguish Product Scope from Test Scope
 
-Phạm vi sản phẩm là những chức năng hoặc thay đổi được đưa vào phiên bản. Phạm vi kiểm thử là phần bằng chứng nhóm sẽ thu thập cho phiên bản đó. Khi nguồn lực giảm, không tự động đồng nghĩa phải giảm chức năng sản phẩm. Có thể giảm mức kiểm tra, thay đổi phương pháp, hoãn một tính năng, chia đợt phát hành hoặc trì hoãn mốc phát hành. Mỗi lựa chọn có tác động khác nhau và cần được quyết định bởi người có thẩm quyền.
+Product scope covers the features or changes shipped in a release. Test scope covers the evidence the team gathers for that release. Shrinking resources does not automatically force cutting product features. Teams can scale back test depth, swap verification methods, defer a feature, split releases, or push back release dates. Each choice carries different consequences and requires an authorized decision.
 
-## 3. Lập danh mục công việc và ước lượng nguồn lực
+## 3. Group Work Items and Estimate Resources
 
-Một danh sách test case riêng lẻ thường khó dùng để điều chỉnh phạm vi. Hãy nhóm công việc theo luồng, rủi ro hoặc mục tiêu chất lượng để có thể so sánh và ra quyết định.
+Flat lists of individual test cases make poor tools for scope trade-offs. Group work by user journey, risk, or quality objective to enable clear comparisons and decisions.
 
-Ví dụ:
+Example:
 
-| Nhóm công việc | Hoạt động | Nguồn lực chính |
+| Work Group | Activities | Key Resources |
 |---|---|---|
-| Nghiệp vụ thanh toán | Kiểm tra tính tiền, thanh toán, retry, hoàn tiền | Tester nghiệp vụ, API, sandbox, dữ liệu |
-| Phân quyền | Kiểm tra vai trò, tenant và truy cập trái phép | Chuyên gia bảo mật, tài khoản và dữ liệu |
-| Tích hợp | Kiểm tra API, message, database và webhook | Môi trường tích hợp, dịch vụ phụ thuộc |
-| Hiệu năng | Load, stress, soak và phân tích bottleneck | Môi trường đại diện, công cụ tải, metric |
-| Trình duyệt | Smoke và hồi quy giao diện | Browser runner, thiết bị, automation |
-| Phát hành | Smoke, migration, rollback và xác nhận vận hành | Staging, DevOps, chủ sở hữu dịch vụ |
+| Payment flows | Verify pricing, payment, retries, and refunds | Domain tester, APIs, sandbox, data |
+| Authorization | Verify roles, tenants, and unauthorized access | Security specialist, accounts, data |
+| Integration | Verify APIs, messages, databases, and webhooks | Integration environment, dependent services |
+| Performance | Load, stress, soak, and bottleneck analysis | Representative environment, load tools, metrics |
+| Browser | UI smoke and regression | Browser runners, devices, automation |
+| Release | Smoke, migration, rollback, and ops validation | Staging, DevOps, service owners |
 
-Ước lượng không nên chỉ dựa vào thời gian thực thi test. Tổng chi phí thường gồm chuẩn bị, thiết lập môi trường, tạo dữ liệu, thực hiện, điều tra lỗi, sửa test, chạy lại và lưu bằng chứng.
+Never estimate from test run time alone. Total cost covers prep, environment setup, data creation, execution, failure investigation, test fixes, reruns, and evidence archiving.
 
-Có thể dùng mô hình đơn giản:
+A simple model:
 
 \[
 T_{total}=T_{setup}+T_{execution}+T_{analysis}+T_{rerun}+T_{report}
 \]
 
-Đối với công việc cần nhiều vai trò, hãy ghi rõ phần thời gian của từng vai trò và thời điểm họ cần tham gia. Một kiểm thử bảo mật có thể chỉ chạy vài giờ nhưng cần nhiều ngày để sắp lịch chuyên gia, cấp quyền và khắc phục phát hiện.
+For cross-role tasks, record each role's hours and *when* they are needed. A security test might run for just a few hours yet take days to schedule specialists, grant access, and remediate findings.
 
-### Ước lượng theo khoảng
+### Estimate in Ranges
 
-Khi độ bất định cao, nên dùng khoảng thay vì một con số có vẻ chính xác. Ví dụ:
+Under high uncertainty, use ranges rather than false single-point precision. Example:
 
-- Ước lượng thấp: 4 giờ nếu môi trường và dữ liệu sẵn sàng.
-- Ước lượng thường gặp: 1 ngày nếu cần chuẩn bị và điều tra.
-- Ước lượng cao: 2 ngày nếu dịch vụ phụ thuộc hoặc dữ liệu gặp sự cố.
+- Low estimate: 4 hours if environments and data are ready.
+- Typical estimate: 1 day if setup and investigation are needed.
+- High estimate: 2 days if dependent services or data hit issues.
 
-Khoảng ước lượng giúp người quyết định hiểu rằng kế hoạch có thể thay đổi. Hãy ghi giả định đi kèm, chẳng hạn môi trường đã được provision, build đã ổn định và tài khoản kiểm thử được cấp trước.
+Ranges signal to decision-makers that plans can shift. Record paired assumptions—for example, environments provisioned, builds stable, and test accounts granted beforehand.
 
-## 4. Đánh giá ưu tiên dựa trên rủi ro
+## 4. Risk-Based Prioritization
 
-Khi không thể kiểm tra mọi thứ, hãy ưu tiên những mục có rủi ro cao và hậu quả đáng kể. Một cách phổ biến là đánh giá:
+When everything cannot be tested, prioritize high-risk items with severe consequences. Common evaluation factors:
 
-- **Khả năng xảy ra (likelihood):** lỗi có thể xuất hiện đến mức nào, xét thay đổi, độ phức tạp, lịch sử defect và độ mới của thành phần.
-- **Tác động (impact):** hậu quả đối với người dùng, dữ liệu, tài chính, vận hành, bảo mật, pháp lý và uy tín.
-- **Khả năng phát hiện (detectability):** lỗi có dễ được phát hiện trước khi gây ảnh hưởng không, qua monitoring, kiểm soát khác hoặc người dùng.
-- **Mức độ bất định:** bằng chứng hiện có có đáng tin và có phù hợp với phiên bản này không.
+- **Likelihood:** how probable a defect is given churn, complexity, bug history, and component novelty.
+- **Impact:** consequences to users, data, finances, operations, security, compliance, and reputation.
+- **Detectability:** how easily an issue is caught before causing harm via monitoring, other controls, or users.
+- **Uncertainty:** whether existing evidence is trustworthy and valid for this release.
 
-Có thể dùng ma trận định tính để phân loại:
+A qualitative matrix can help categorize:
 
-| Khả năng xảy ra | Tác động thấp | Tác động vừa | Tác động cao |
+| Likelihood | Low Impact | Medium Impact | High Impact |
 |---|---|---|---|
-| Thấp | Thấp | Thấp/Vừa | Vừa |
-| Vừa | Thấp/Vừa | Vừa | Cao |
-| Cao | Vừa | Cao | Rất cao |
+| Low | Low | Low/Medium | Medium |
+| Medium | Low/Medium | Medium | High |
+| High | Medium | High | Very High |
 
-Đây là công cụ thảo luận, không phải phép đo xác suất chính xác. Nhóm cần định nghĩa tiêu chí cho từng mức và không nên để một điểm số tổng hợp che mất hậu quả đặc biệt nghiêm trọng. Ví dụ, một lỗi hiếm nhưng có thể làm lộ dữ liệu của tenant khác vẫn có thể cần ưu tiên cao.
+This matrix facilitates discussion—not exact probability math. Teams must define criteria for each tier and never let aggregate scores mask catastrophic outcomes. For example, a rare defect exposing cross-tenant data still demands top priority.
 
-### Các tín hiệu làm tăng ưu tiên
+### Signals That Raise Priority
 
-- Thay đổi mới hoặc tái cấu trúc lớn.
-- Thành phần có nhiều defect trong quá khứ.
-- Luồng ảnh hưởng đến thanh toán, dữ liệu, phân quyền hoặc thao tác không thể hoàn tác.
-- Tích hợp với hệ thống ngoài hoặc giao thức không ổn định.
-- Migration hoặc thay đổi schema.
-- Logic đồng thời, retry, timeout và xử lý sự kiện.
-- Tính năng được nhiều người dùng hoặc khách hàng quan trọng sử dụng.
-- Thiếu monitoring hoặc khó khôi phục khi có lỗi.
-- Yêu cầu pháp lý, hợp đồng hoặc chính sách nội bộ.
+- New changes or major refactoring.
+- Components with heavy historical bug counts.
+- Flows touching payments, data integrity, authorization, or irreversible actions.
+- External integrations or unstable protocols.
+- Migrations or schema changes.
+- Concurrency, retries, timeouts, and event processing logic.
+- Features serving high traffic or key customers.
+- Weak monitoring or difficult recovery on failure.
+- Legal, contractual, or internal policy mandates.
 
-### Xác định phần có thể giảm mức kiểm tra
+### Identifying Candidates for Reduced Verification
 
-Các mục có thể được xem xét giảm mức kiểm tra khi:
+Items can be considered for reduced verification when:
 
-- Hành vi ít thay đổi và có bằng chứng hồi quy đáng tin cậy.
-- Tác động lỗi thấp và có cách phát hiện nhanh.
-- Được bảo vệ bởi test ở tầng khác hoặc kiểm soát độc lập.
-- Có thể khôi phục dễ dàng và không gây mất dữ liệu.
-- Mức sử dụng thấp nhưng vẫn nằm trong phạm vi hỗ trợ.
-- Chi phí kiểm thử cao hơn giá trị bằng chứng trong giai đoạn hiện tại.
+- Behavior changed minimally and holds strong regression evidence.
+- Failure impact is low and fast detection exists.
+- Lower-layer tests or independent controls protect the behavior.
+- Recovery is trivial with zero data loss.
+- Usage is low while still inside supported scope.
+- Testing cost outweighs evidence value in the current phase.
 
-“Có thể giảm” không có nghĩa là tự động bỏ. Cần ghi lý do, bằng chứng thay thế và điều kiện để kiểm tra lại.
+"Candidate for reduction" does not mean automatically skipping. Record rationale, substitute evidence, and conditions to test later.
 
-## 5. Phân biệt giảm phạm vi, giảm chiều sâu và thay đổi phương pháp
+## 5. Distinguishing Scope Reduction, Depth Reduction, and Method Substitution
 
-Khi nguồn lực thiếu, có nhiều cách điều chỉnh. Mỗi cách làm giảm một loại bằng chứng khác nhau.
+Resource shortages allow multiple adjustments, each trading off a different type of evidence.
 
-### Giảm phạm vi (scope reduction)
+### Scope Reduction
 
-Không kiểm tra một số hành vi, nền tảng hoặc thuộc tính trong đợt hiện tại. Ví dụ, hoãn kiểm thử một báo cáo ít sử dụng hoặc một trình duyệt cũ vẫn nằm trong lịch hỗ trợ theo quý.
+Omitting certain behaviors, platforms, or attributes in the current cycle. For instance, deferring tests for a rarely used report or an older browser still within quarterly support.
 
-Đây là lựa chọn tạo ra khoảng trống rõ nhất. Cần ghi cụ thể mục nào không được kiểm tra và rủi ro phát sinh.
+This option leaves the clearest gap. Record specifically what went untested and the resulting risks.
 
-### Giảm chiều sâu (depth reduction)
+### Depth Reduction
 
-Vẫn kiểm tra hành vi nhưng dùng ít kịch bản hơn, ít dữ liệu hơn hoặc giảm số vòng lặp. Ví dụ, chạy smoke test trên một tập luồng chính thay vì hồi quy toàn bộ.
+Still testing the behavior, yet with fewer scenarios, smaller datasets, or fewer iterations. For example, running smoke checks across core journeys instead of full regression.
 
-Giảm chiều sâu có thể bỏ qua trường hợp biên hoặc tương tác hiếm. Hãy nêu rõ các lớp dữ liệu và nhánh chưa được kiểm tra.
+Reducing depth risks missing edge cases or rare interactions. State which data partitions and branches went uncovered.
 
-### Thay đổi phương pháp (method substitution)
+### Method Substitution
 
-Thay phương pháp tốn kém bằng phương pháp rẻ hơn nhưng vẫn tạo được một phần bằng chứng. Ví dụ:
+Replacing costly checks with cheaper methods that still produce partial evidence. Examples:
 
-- Chạy API test thay cho một số kịch bản E2E khi mục tiêu là kiểm tra quy tắc nghiệp vụ.
-- Dùng contract test để xác nhận schema trước khi có môi trường tích hợp đầy đủ.
-- Dùng phân tích tĩnh để phát hiện một số lỗi trước khi chạy kiểm thử động.
-- Dùng dữ liệu mô phỏng cho kiểm tra logic, sau đó giữ một số test với phụ thuộc thật ở ranh giới quan trọng.
-- Dùng smoke test tự động trên thiết bị đại diện và thực hiện kiểm tra thủ công có mục tiêu trên thiết bị đặc biệt.
+- Running API tests instead of some E2E scenarios when verifying business rules.
+- Using contract tests to validate schemas ahead of full integration environments.
+- Applying static analysis to catch defect classes before dynamic runs.
+- Using simulated data for logic checks while keeping targeted real-dependency runs at critical boundaries.
+- Running automated smoke checks on representative devices paired with targeted manual checks on specialized hardware.
 
-Phương pháp thay thế không tương đương hoàn toàn. Ví dụ, API test không chứng minh người dùng có thể hoàn thành luồng qua giao diện; contract test không chứng minh mạng, cấu hình và giao dịch thật hoạt động. Báo cáo cần nêu phần bằng chứng được thay thế và phần còn thiếu.
+Substitutes are never 100% equivalent. API tests do not prove UI completion; contract tests do not prove live networking, configuration, or end-to-end transactions. Reports must state both the substituted evidence and what remains unproven.
 
-### Chia phạm vi theo đợt
+### Phasing Scope Across Waves
 
-Một số kiểm tra có thể chuyển sang đợt tiếp theo hoặc lịch chạy sau phát hành nếu rủi ro và chính sách cho phép. Cần phân biệt rõ:
+Some verification can move to a subsequent wave or post-release schedule if risk and policy allow. Clearly distinguish:
 
-- Chưa kiểm tra trước phát hành.
-- Sẽ kiểm tra sau triển khai.
-- Được theo dõi bằng monitoring hoặc kiểm soát khác.
-- Được chấp nhận tạm thời bởi người có thẩm quyền.
-- Không còn nằm trong phạm vi hỗ trợ.
+- Untested pre-release.
+- Scheduled for post-deployment verification.
+- Guarded by monitoring or compensating controls.
+- Temporarily accepted by an authorized role.
+- Removed from supported scope.
 
-Không gọi một test là “đã hoàn thành” nếu nó chỉ được lên lịch cho tương lai.
+Never label a test "done" simply because it is scheduled in the future.
 
-## 6. Bảo vệ các kiểm tra không nên cắt
+## 6. Protecting Checks That Should Not Be Cut
 
-Một số kiểm tra cần được giữ ngay cả khi nguồn lực bị giới hạn, vì hậu quả nếu bỏ qua có thể quá lớn. Tùy sản phẩm, nhóm nên xem xét các nhóm sau:
+Certain checks merit protection even under severe constraints because skipping them invites unacceptable harm. Depending on the product, protect:
 
-- Luồng đăng nhập, xác thực và phân quyền cốt lõi.
-- Cách ly dữ liệu giữa người dùng, tenant hoặc tổ chức.
-- Thanh toán, hoàn tiền, tính tiền và đối soát.
-- Tạo, cập nhật, xóa và khôi phục dữ liệu quan trọng.
-- Migration, backup/restore và khả năng tương thích dữ liệu.
-- Xử lý retry, idempotency, timeout và sự kiện trùng.
-- Các yêu cầu bảo mật hoặc pháp lý bắt buộc.
-- Luồng nghiệp vụ quan trọng nhất của người dùng.
-- Smoke test và khả năng rollback của bản phát hành.
+- Core login, authentication, and authorization flows.
+- Data isolation across users, tenants, or organizations.
+- Payments, refunds, billing calculations, and reconciliation.
+- Creation, updates, deletion, and recovery of critical data.
+- Migrations, backup/restore, and data compatibility.
+- Retry, idempotency, timeout, and duplicate-event handling.
+- Mandatory security or regulatory compliance checks.
+- Most critical user business journeys.
+- Release smoke checks and rollback capability.
 
-Danh sách này không phải quy tắc cứng cho mọi hệ thống. Nhóm phải xác định kiểm tra trọng yếu dựa trên kiến trúc và tác động thực tế. Một sản phẩm y tế, tài chính, thương mại điện tử hoặc công cụ nội bộ có các rủi ro khác nhau.
+This list is not rigid dogma for every system. Identify mission-critical checks from your own architecture and impact profile. Healthcare, finance, e-commerce, and internal tools face different risk landscapes.
 
-### Dùng tầng kiểm thử để giữ bằng chứng với chi phí phù hợp
+### Using Test Layers to Preserve Evidence Cost-Effectively
 
-Nếu không đủ thời gian chạy nhiều E2E, có thể giữ:
+When time is short for heavy E2E suites, retain:
 
-- Unit test cho các quy tắc và trường hợp biên.
-- API/contract test cho hợp đồng và quyền truy cập.
-- Integration test cho giao dịch và phụ thuộc quan trọng.
-- Một số E2E cho hành trình người dùng trọng yếu.
-- Kiểm tra thủ công có mục tiêu cho những điều khó tự động hóa.
+- Unit tests for business rules and edge cases.
+- API/contract tests for interfaces and permissions.
+- Integration tests for transactions and key dependencies.
+- Targeted E2E tests for core user journeys.
+- Focused manual checks for hard-to-automate areas.
 
-Mục tiêu là giữ bằng chứng cho các ranh giới rủi ro chính. Không nên chỉ cắt tầng cao mà không xác nhận các tầng thấp có thực sự bao phủ rủi ro liên quan.
+Aim to protect key risk boundaries. Never cut higher layers without confirming lower layers actually cover the underlying risk.
 
-## 7. Tối ưu kế hoạch theo thời gian và công suất
+## 7. Optimizing Plans Around Time and Capacity
 
-Một kế hoạch có thể được chia thành các nhóm ưu tiên để đội ngũ biết việc nào cần hoàn thành trước khi đưa ra quyết định phát hành.
+Plans can be tiered by priority so teams know what must finish before release decisions.
 
-### Phân nhóm ưu tiên
+### Priority Tiers
 
-| Nhóm | Mô tả | Cách xử lý |
+| Tier | Description | Handling |
 |---|---|---|
-| P0 - Bắt buộc | Rủi ro nghiêm trọng, yêu cầu bắt buộc hoặc điều kiện phát hành | Phải có bằng chứng đạt hoặc quyết định dừng/hoãn |
-| P1 - Cao | Luồng quan trọng, thay đổi lớn, tác động đáng kể | Hoàn thành trước release candidate nếu có thể |
-| P2 - Trung bình | Rủi ro vừa, có biện pháp phát hiện/khôi phục | Chạy theo thời gian còn lại hoặc theo lịch |
-| P3 - Thấp | Tác động thấp, ít sử dụng, ít thay đổi | Có thể giảm tần suất hoặc đưa vào lịch định kỳ |
+| P0 - Mandatory | Critical risk, compliance requirement, or release gate | Must pass with evidence or trigger hold/delay |
+| P1 - High | Core flows, major changes, significant impact | Complete before release candidate if possible |
+| P2 - Medium | Moderate risk, detection/recovery controls exist | Run with remaining time or on schedule |
+| P3 - Low | Low impact, rare usage, minimal churn | Reduce cadence or run periodically |
 
-Mức ưu tiên cần có tiêu chí cụ thể. Không nên dùng P0/P1 chỉ theo ý kiến cá nhân mà không liên hệ với hậu quả và cam kết.
+Priorities need concrete criteria. Never slap P0/P1 labels based on personal preference disconnected from impact and commitments.
 
-### Lập lịch ngược từ mốc quyết định
+### Backward Scheduling from Decision Milestones
 
-Bắt đầu từ thời điểm cần quyết định phát hành, sau đó phân bổ thời gian cho:
+Start from the release decision timestamp, then allocate time backward for:
 
-1. Chuẩn bị build và môi trường.
-2. Chạy kiểm thử bắt buộc.
-3. Điều tra và phân loại lỗi.
-4. Sửa lỗi và chạy lại.
-5. Kiểm thử hồi quy sau sửa.
-6. Đánh giá rủi ro còn lại và phê duyệt.
+1. Preparing builds and environments.
+2. Executing mandatory tests.
+3. Investigating and triaging failures.
+4. Fixing bugs and rerunning.
+5. Running post-fix regression.
+6. Assessing residual risks and securing approvals.
 
-Nếu kế hoạch không dành thời gian cho điều tra và chạy lại, một lỗi phát hiện vào cuối kỳ có thể không được xử lý kịp. Hãy giữ buffer cho sự cố môi trường và thay đổi bất ngờ.
+If plans omit investigation and retest buffers, late-cycle defects miss release gates. Keep buffers for environment failures and sudden churn.
 
-### Tính công suất thực tế
+### Calculating Real Capacity
 
-Ví dụ, nhóm có 3 người trong 5 ngày làm việc. Mỗi người dành trung bình 6 giờ/ngày cho nhiệm vụ kiểm thử sau khi trừ họp, hỗ trợ và công việc khác:
+For example, a 3-person team works 5 business days, averaging 6 testing hours/day after subtracting meetings, support, and overhead:
 
 \[
-Capacity = 3 \times 5 \times 6 = 90\text{ giờ}
+\text{Capacity} = 3 \times 5 \times 6 = 90\text{ hours}
 \]
 
-Nếu danh mục kiểm thử ước lượng 110 giờ, thiếu 20 giờ. Nhóm không nên giả định làm thêm giờ sẽ tự động bù đủ. Cần xác định phần nào có thể rút ngắn, chuyển phương pháp, bổ sung người có kỹ năng phù hợp hoặc điều chỉnh thời hạn/phạm vi.
+If the test catalog totals 110 hours, there is a 20-hour shortfall. Do not assume overtime automatically bridges the gap. Decide what to trim, substitute, reinforce with skilled help, or adjust in timelines/scope.
 
-### Theo dõi công việc đang bị chặn
+### Tracking Blocked Work
 
-Công suất có thể bị tiêu hao bởi các việc chờ:
+Capacity gets drained by waits:
 
-- Chưa có build ổn định.
-- Thiếu dữ liệu hoặc tài khoản.
-- Môi trường chưa sẵn sàng.
-- Chờ nhóm khác triển khai hoặc sửa lỗi.
-- Chờ quyền truy cập hoặc phê duyệt.
-- Runner CI hoặc sandbox bị giới hạn.
+- Unstable or missing builds.
+- Missing data or accounts.
+- Unready environments.
+- Waiting on other teams to deploy or fix bugs.
+- Waiting on permissions or approvals.
+- Constrained CI runners or sandboxes.
 
-Ghi thời gian chờ và nguyên nhân giúp phân biệt thiếu nhân lực với nút thắt phụ thuộc. Nếu môi trường thường xuyên sẵn sàng muộn, thêm tester có thể không cải thiện thời gian hoàn thành.
+Logging wait times and causes separates staffing gaps from dependency bottlenecks. If environments arrive late, adding testers will not accelerate delivery.
 
-## 8. Đánh giá các phương án điều chỉnh
+## 8. Evaluating Adjustment Options
 
-Không nên đưa ra một quyết định cắt phạm vi duy nhất khi có nhiều lựa chọn. Hãy so sánh các phương án theo chi phí, bằng chứng, rủi ro còn lại và tác động đến mốc phát hành.
+Never settle on one blanket scope cut when multiple options exist. Compare alternatives by cost, evidence gained, residual risk, and milestone impact.
 
-Ví dụ:
+Example:
 
-| Phương án | Nguồn lực/chi phí | Bằng chứng thu được | Rủi ro còn lại |
+| Option | Resource / Cost | Evidence Obtained | Residual Risk |
 |---|---|---|---|
-| Chạy full regression | Cao | Rộng trên các luồng và môi trường đã chọn | Có thể vẫn thiếu tổ hợp ngoài ma trận |
-| Chạy smoke + test rủi ro cao | Thấp hơn | Tập trung vào hành vi trọng yếu | Ít bằng chứng cho nhánh ít dùng và trường hợp biên |
-| Chuyển một phần E2E thành API/integration | Trung bình | Tốt cho hợp đồng và logic ở ranh giới dịch vụ | Ít bằng chứng về trải nghiệm UI xuyên suốt |
-| Thuê chuyên gia kiểm thử bảo mật ngắn hạn | Tăng chi phí tiền mặt, giảm thời gian thiếu kỹ năng | Bằng chứng chuyên sâu cho phạm vi được giao | Không bao phủ toàn bộ sản phẩm nếu phạm vi giới hạn |
-| Hoãn phát hành để hoàn tất test | Tăng thời gian phát hành | Có thêm thời gian cho kiểm tra và sửa lỗi | Tác động lịch kinh doanh và phụ thuộc |
-| Phát hành theo nhóm người dùng nhỏ | Cần năng lực rollout/monitoring | Bằng chứng production trong phạm vi giới hạn | Rủi ro vẫn tồn tại và cần khả năng rollback |
+| Run full regression | High | Broad coverage across selected flows and environments | Untested combinations outside the matrix may still fail |
+| Run smoke + high-risk tests | Lower | Focused on critical behaviors | Less evidence for edge cases and rare paths |
+| Shift part of E2E to API/integration | Medium | Strong for service contracts and boundary logic | Thin evidence for end-to-end UI experience |
+| Hire short-term security specialist | Higher cash cost, reduces skill bottleneck | Deep evidence for assigned scope | Whole product uncovered if scope is narrow |
+| Delay release to finish testing | Extends release timeline | Time for full verification and bug fixes | Business schedule and dependency impacts |
+| Progressive rollout to small user cohort | Needs rollout/monitoring capability | Limited-blast-radius production evidence | Risk remains live; requires fast rollback |
 
-Bảng là ví dụ định hướng. Phương án tốt nhất phụ thuộc vào hậu quả lỗi, chi phí trì hoãn, khả năng giám sát và năng lực khôi phục.
+This table is illustrative. The best option depends on failure consequences, cost of delay, observability, and recovery capability.
 
-### Tìm phương án giảm chi phí nhưng giữ bằng chứng
+### Finding Ways to Cut Cost While Preserving Evidence
 
-Trước khi bỏ một kiểm tra, hãy xem có thể:
+Before dropping a check, ask whether you can:
 
-- Tự động hóa bước lặp lại đang làm thủ công.
-- Chạy song song khi dữ liệu và môi trường được cô lập.
-- Dùng test ở tầng thấp hơn cho các quy tắc phù hợp.
-- Tái sử dụng fixture và môi trường đã chuẩn hóa.
-- Chỉ chạy nhóm test bị ảnh hưởng bởi thay đổi.
-- Dùng smoke test để sàng lọc trước bộ hồi quy dài.
-- Tách nhóm test độc lập để chạy theo lịch.
-- Bổ sung log và trace để giảm thời gian điều tra.
-- Dùng kiểm thử theo phiên hoặc thăm dò có mục tiêu cho vùng bất định.
+- Automate repetitive manual steps.
+- Parallelize tests safely with isolated data and environments.
+- Push eligible rule checks down to lower layers.
+- Reuse standardized fixtures and environments.
+- Run only tests impacted by recent changes.
+- Use smoke tests as fast filters ahead of long suites.
+- Split independent suites onto separate schedules.
+- Add logs and traces to slash debugging time.
+- Use targeted session-based or exploratory testing on uncertain areas.
 
-Không nên tối ưu thời gian bằng cách chạy song song trên dữ liệu dùng chung hoặc bỏ qua bước chuẩn bị. Điều đó có thể làm kết quả không đáng tin và tạo thêm thời gian điều tra.
+Never chase speed by running tests in parallel over shared mutable data or skipping setup checks. Unreliable results create far costlier debugging loops.
 
-## 9. Công khai rủi ro phát sinh khi điều chỉnh
+## 9. Disclosing Risks Introduced by Adjustments
 
-Mỗi thay đổi phạm vi đều có thể tạo ra hoặc làm tăng rủi ro còn lại. Rủi ro phải được mô tả cụ thể, tránh các câu chung chung như “có thể còn lỗi”.
+Every scope adjustment can introduce or elevate residual risk. Describe risks concretely—never with vague lines like "bugs may remain."
 
-Một bản ghi rủi ro nên gồm:
+A risk record should include:
 
-- **ID và tên:** định danh duy nhất, dễ tham chiếu.
-- **Mô tả:** điều gì có thể xảy ra, trong điều kiện nào.
-- **Nguyên nhân:** vì sao rủi ro tồn tại, ví dụ một kịch bản chưa được chạy.
-- **Hậu quả:** ảnh hưởng đến người dùng, dữ liệu, tài chính, bảo mật hoặc vận hành.
-- **Khả năng và mức độ:** đánh giá theo tiêu chí thống nhất.
-- **Bằng chứng hiện có:** test đã chạy, monitoring, lịch sử lỗi hoặc kiểm soát khác.
-- **Khoảng trống:** điều gì chưa được xác minh.
-- **Biện pháp giảm thiểu:** kiểm soát có thể áp dụng trước hoặc sau phát hành.
-- **Chủ sở hữu:** người theo dõi và xử lý.
-- **Người chấp nhận:** vai trò có thẩm quyền chấp nhận rủi ro.
-- **Thời hạn xem xét:** khi nào cần kiểm tra lại.
-- **Trạng thái:** mở, đang giảm thiểu, được chấp nhận tạm thời, đã đóng hoặc đã xảy ra.
+- **ID and title:** unique, easily referenced identifier.
+- **Description:** what could happen and under what conditions.
+- **Cause:** why the risk exists, e.g., an unexecuted scenario.
+- **Consequence:** impact on users, data, finances, security, or operations.
+- **Likelihood and severity:** rated against agreed criteria.
+- **Existing evidence:** executed tests, monitoring, bug history, or other controls.
+- **Gap:** specifically what remains unverified.
+- **Mitigation:** controls deployable pre- or post-release.
+- **Owner:** person monitoring and driving resolution.
+- **Acceptor:** role authorized to accept the risk.
+- **Review deadline:** when the risk must be re-evaluated.
+- **Status:** open, mitigating, temporarily accepted, closed, or materialized.
 
-### Mô tả rủi ro theo điều kiện và hậu quả
+### Describing Risk by Condition and Consequence
 
-Cấu trúc hữu ích:
+Useful template:
 
-> Do [nguyên nhân hoặc khoảng trống], trong [điều kiện], có thể xảy ra [sự kiện], dẫn đến [hậu quả].
+> Because of [cause or gap], under [condition], [event] may occur, resulting in [consequence].
 
-Ví dụ:
+Example:
 
-> Do chưa chạy hồi quy trên PostgreSQL 14 sau thay đổi migration, khi khách hàng nâng cấp từ schema cũ, migration có thể thất bại hoặc chuyển đổi dữ liệu không đầy đủ, dẫn đến gián đoạn nâng cấp và cần khôi phục thủ công.
+> Because regression was not run on PostgreSQL 14 after migration changes, when customers upgrade from legacy schemas, migrations may fail or convert data incompletely, resulting in upgrade downtime and manual recovery.
 
-Mô tả này hữu ích hơn “rủi ro database” vì nó cho biết điều gì chưa được kiểm tra, tình huống nào có thể kích hoạt và hậu quả có thể xảy ra.
+This beats "database risk" by naming what went untested, trigger conditions, and business impact.
 
-### Không che giấu bằng cách đổi tên trạng thái
+### Do Not Hide Gaps Behind Renamed Statuses
 
-Một test bị bỏ qua vì thiếu thời gian vẫn là chưa chạy. Không đổi trạng thái thành pass, không tính nó vào coverage như đã đạt và không ghi “đã xác minh” nếu chỉ có kế hoạch thực hiện. Báo cáo cần phân biệt:
+A test skipped for lack of time remains unexecuted. Never mark it passed, count it as covered pass percentage, or claim "verified" when it is merely planned. Reports must distinguish:
 
-- Passed: đã chạy và đạt tiêu chí.
-- Failed: đã chạy và không đạt.
-- Blocked: không thể chạy vì điều kiện phụ thuộc.
-- Not run: chưa thực hiện.
-- Skipped: được bỏ qua có chủ đích theo quyết định.
-- Not applicable: không áp dụng theo phạm vi được xác định.
+- Passed: executed and met criteria.
+- Failed: executed and failed criteria.
+- Blocked: unable to run due to dependencies.
+- Not run: not yet executed.
+- Skipped: intentionally omitted by decision.
+- Not applicable: outside defined scope.
 
-Nếu một test được thay bằng phương pháp khác, ghi cả test gốc chưa chạy và bằng chứng thay thế, kèm giới hạn của phương pháp thay thế.
+When substituting methods, report both the unexecuted original test and the substitute evidence along with its limits.
 
-## 10. Truyền đạt rủi ro cho đúng người
+## 10. Communicating Risk to the Right Audience
 
-Rủi ro không chỉ là vấn đề của nhóm kiểm thử. Người quản lý sản phẩm, chủ sở hữu nghiệp vụ, kỹ thuật, vận hành, bảo mật và người có quyền phát hành có thể cần thông tin khác nhau.
+Risk does not belong solely to QA. Product managers, business owners, engineering, operations, security, and release authorities need tailored details.
 
-### Người ra quyết định cần biết gì?
+### What Decision-Makers Need to Know
 
-Một báo cáo ngắn cho người quyết định nên trả lời:
+A concise executive summary should answer:
 
-1. Phạm vi ban đầu là gì?
-2. Nguồn lực thực tế còn bao nhiêu và thiếu ở đâu?
-3. Những mục nào đã hoàn thành, chưa chạy hoặc bị chặn?
-4. Phương án điều chỉnh nào được đề xuất và vì sao?
-5. Rủi ro mới hoặc rủi ro tăng thêm là gì?
-6. Có biện pháp giảm thiểu hoặc rollback nào?
-7. Ai có thẩm quyền chấp nhận rủi ro?
-8. Quyết định cần được đưa ra trước thời điểm nào?
+1. What was the baseline scope?
+2. How much real capacity remains and where are shortages?
+3. Which items passed, remain unrun, or are blocked?
+4. Which adjustments are proposed and why?
+5. What new or increased risks arise?
+6. What mitigations or rollbacks exist?
+7. Who holds authority to accept the risk?
+8. By when must a decision be made?
 
-Không gửi một danh sách test case dài mà thiếu tác động. Hãy chuyển thông tin kỹ thuật thành hậu quả có thể hiểu: ví dụ “chưa xác minh luồng hoàn tiền khi webhook đến trễ; có thể ghi nhận sai trạng thái giao dịch và cần đối soát thủ công”.
+Never dump a massive test case spreadsheet without explaining impact. Translate technical gaps into understandable consequences: e.g., "Refund flow on delayed webhooks was not verified; transaction status could misrecord and require manual reconciliation."
 
-### Công khai sớm và cập nhật khi có thay đổi
+### Disclose Early and Update on Changes
 
-Không chờ đến cuộc họp phát hành mới báo rằng thiếu nguồn lực. Khi thấy một mốc có nguy cơ không đạt, thông báo sớm với dữ liệu hiện có, giả định và lựa chọn. Cập nhật khi:
+Do not wait until the final release meeting to announce shortages. Whenever a milestone looks shaky, alert stakeholders early with current data, assumptions, and options. Update whenever:
 
-- Ước lượng thay đổi đáng kể.
-- Một phụ thuộc bị chậm.
-- Một test trọng yếu thất bại.
-- Có thêm nguồn lực hoặc môi trường.
-- Rủi ro được giảm thiểu hoặc xuất hiện mới.
-- Phương án phát hành thay đổi.
+- Estimates shift materially.
+- A dependency slips.
+- A critical test fails.
+- Extra staffing or environments arrive.
+- Risks get mitigated or new ones appear.
+- Rollout plans change.
 
-Thông tin cần có thời điểm cập nhật để người đọc biết báo cáo còn mới hay không.
+Timestamp updates so readers know whether reports reflect current reality.
 
-## 11. Quy trình phê duyệt và chấp nhận rủi ro
+## 11. Risk Approval and Acceptance Workflow
 
-Nhóm kiểm thử có trách nhiệm đưa ra bằng chứng và khuyến nghị, nhưng không phải lúc nào cũng có thẩm quyền chấp nhận mọi rủi ro kinh doanh. Cần xác định người có quyền quyết định theo chính sách tổ chức.
+Testing teams supply evidence and recommendations, yet rarely hold authority to accept every business risk. Define decision authorities according to organizational policy.
 
-Một quy trình điển hình:
+Typical workflow:
 
-1. Tester hoặc test lead phát hiện nguồn lực thiếu hoặc một phạm vi không thể hoàn thành.
-2. Nhóm phân tích các lựa chọn: bổ sung nguồn lực, thay phương pháp, giảm phạm vi, chia đợt hoặc hoãn mốc.
-3. Test lead cập nhật kế hoạch và danh sách rủi ro, ghi rõ phần bằng chứng còn thiếu.
-4. Chủ sở hữu kỹ thuật và nghiệp vụ đánh giá hậu quả, biện pháp giảm thiểu.
-5. Người có thẩm quyền quyết định chấp nhận, yêu cầu giảm thiểu thêm, hoãn hoặc không phát hành.
-6. Quyết định được ghi nhận cùng người phê duyệt, ngày, điều kiện và thời hạn.
-7. Nhóm triển khai biện pháp đã thống nhất và theo dõi rủi ro.
-8. Khi có bằng chứng mới, xem xét lại quyết định.
+1. Tester or test lead spots resource shortages or uncompletable scope.
+2. Team evaluates options: add resources, swap methods, narrow scope, phase delivery, or delay milestones.
+3. Test lead updates the plan and risk register, explicitly noting evidence gaps.
+4. Technical and business owners assess consequences and mitigations.
+5. Authorized decision-maker chooses to accept, require extra mitigation, delay, or block release.
+6. Decision is logged with approver, date, conditions, and expiration.
+7. Team implements agreed controls and monitors risks.
+8. Revisit the decision as fresh evidence arrives.
 
-### Chấp nhận rủi ro không có nghĩa là xóa rủi ro
+### Accepting Risk Does Not Erase It
 
-Một rủi ro được chấp nhận vẫn có thể xảy ra. Bản ghi cần giữ:
+An accepted risk can still occur. Records must preserve:
 
-- Lý do chấp nhận.
-- Người có thẩm quyền và phạm vi quyết định.
-- Phiên bản hoặc khoảng thời gian áp dụng.
-- Biện pháp giám sát và ứng phó.
-- Điều kiện làm quyết định hết hiệu lực.
-- Thời điểm bắt buộc đánh giá lại.
+- Rationale for acceptance.
+- Authorized acceptor and scope of approval.
+- Applicable release version or timeframe.
+- Monitoring and incident-response controls.
+- Conditions invalidating the approval.
+- Mandatory reassessment date.
 
-Không dùng một phê duyệt chung cho mọi phiên bản tương lai nếu rủi ro, kiến trúc hoặc phạm vi thay đổi.
+Never carry one blanket approval forward across future releases if risks, architecture, or scope change.
 
-### Những điều kiện không nên được bỏ qua
+### Non-Waivable Conditions
 
-Một số tổ chức có yêu cầu pháp lý, hợp đồng, bảo mật hoặc an toàn bắt buộc. Không thể tự ý giảm các kiểm tra này chỉ bằng một quyết định của test lead. Khi thiếu năng lực thực hiện, cần báo đúng chủ sở hữu và tuân theo cơ chế ngoại lệ được phê duyệt. Nếu không có cơ chế hợp lệ, lựa chọn có thể là hoãn phát hành hoặc thay đổi phạm vi sản phẩm.
+Organizations often carry mandatory legal, contractual, security, or safety requirements. A test lead cannot unilaterally waive them. When capacity fails to cover them, escalate to owners and follow formal exception processes. Without a valid exception path, delay release or narrow product scope.
 
-## 12. Thiết kế biện pháp giảm thiểu cho phần chưa kiểm tra
+## 12. Designing Mitigations for Untested Areas
 
-Khi một mục chưa thể được kiểm tra đầy đủ, có thể dùng các biện pháp khác để giảm khả năng hoặc hậu quả của lỗi. Biện pháp cần phù hợp với rủi ro và có người chịu trách nhiệm.
+When full pre-release verification is impossible, compensating controls can reduce likelihood or blast radius. Controls must fit the risk and have clear owners.
 
-Ví dụ:
+Examples:
 
-| Khoảng trống kiểm thử | Biện pháp giảm thiểu có thể cân nhắc |
+| Testing Gap | Candidate Mitigations |
 |---|---|
-| Chưa kiểm tra hết tổ hợp trình duyệt | Giới hạn rollout, theo dõi lỗi client và giữ smoke test trên browser đại diện |
-| Chưa chạy kiểm thử tải đầy đủ | Giới hạn traffic ban đầu, theo dõi latency/error rate, chuẩn bị capacity rollback |
-| Chưa xác minh toàn bộ migration | Backup, rehearsal trên bản sao dữ liệu đại diện, kiểm tra restore và có kế hoạch rollback |
-| Chưa kiểm tra mọi tình huống webhook | Idempotency, reconciliation job, log giao dịch và cảnh báo sự kiện tồn đọng |
-| Chưa kiểm thử hết quyền theo vai trò | Giữ kiểm soát authorization ở server, rà soát policy và monitoring truy cập bất thường |
-| Chưa chạy toàn bộ E2E | Giữ API/integration cho ranh giới trọng yếu, smoke trên hành trình chính và kiểm tra thủ công có mục tiêu |
+| Unverified across full browser matrix | Staged rollout, client error monitoring, smoke checks on representative browsers |
+| Incomplete full-load testing | Throttle initial traffic, monitor latency/error rates, prepare capacity rollback |
+| Incomplete full migration verification | Backups, rehearsal on representative data copy, restore verification, rollback plan |
+| Unverified across all webhook edge cases | Idempotency, reconciliation jobs, transaction logs, dead-letter queue alerts |
+| Incomplete role-based permission matrix | Enforce server-side authorization, policy review, anomalous-access alerts |
+| Incomplete full E2E suite | Keep API/integration on key boundaries, core journey smoke checks, targeted manual tests |
 
-Biện pháp giảm thiểu không tự động tương đương với kiểm thử. Ví dụ monitoring có thể phát hiện lỗi sau phát hành nhưng không ngăn lỗi xảy ra. Backup giúp khôi phục dữ liệu nhưng không chứng minh migration không gây gián đoạn. Cần nêu rõ biện pháp giảm xác suất, giảm tác động hay chỉ cải thiện khả năng phát hiện.
+Mitigations do not automatically equal testing. Monitoring catches post-release bugs rather than preventing them. Backups aid recovery without proving zero migration downtime. Clarify whether a control reduces probability, limits impact, or merely improves detection.
 
-### Chuẩn bị kế hoạch ứng phó
+### Prepare Incident Response Plans
 
-Với rủi ro có hậu quả lớn, hãy xác định trước:
+For high-consequence risks, pre-define:
 
-- Tín hiệu nào kích hoạt cảnh báo hoặc dừng rollout.
-- Ai nhận cảnh báo và ai có quyền hành động.
-- Cách giới hạn ảnh hưởng hoặc tắt tính năng.
-- Cách rollback hoặc khôi phục.
-- Cách xác minh sau khôi phục.
-- Cách thông báo cho người dùng hoặc nhóm liên quan.
+- Signals triggering alerts or rollout halts.
+- On-call responders and action authorities.
+- Mechanisms to limit blast radius or disable features.
+- Rollback or recovery procedures.
+- Post-recovery verification checks.
+- Communication plan for users or affected teams.
 
-Một kế hoạch ứng phó chỉ hữu ích nếu đã được kiểm tra ở mức phù hợp và có thể thực hiện trong điều kiện thực tế.
+Response plans work only when tested appropriately and executable under real pressure.
 
-## 13. Sử dụng rollout có kiểm soát để bổ sung bằng chứng
+## 13. Using Controlled Rollouts to Supplement Evidence
 
-Khi sản phẩm hỗ trợ triển khai từng phần, có thể dùng canary, feature flag hoặc progressive delivery để giới hạn số người dùng chịu ảnh hưởng ban đầu. Đây là một biện pháp giảm thiểu sau khi kiểm thử, không thay thế việc xác minh trước phát hành.
+Where architecture supports progressive delivery, canary releases, feature flags, or staged rollouts limit initial user exposure. These mitigate post-test risk without replacing pre-release verification.
 
-Một quy trình rollout có thể gồm:
+Typical rollout sequence:
 
-1. Triển khai cho môi trường nội bộ hoặc nhóm người dùng thử nghiệm.
-2. Xác nhận smoke và các chỉ số vận hành.
-3. Mở rộng cho một tỷ lệ nhỏ người dùng.
-4. Theo dõi lỗi, latency, tỷ lệ giao dịch thất bại và các chỉ số nghiệp vụ.
-5. Mở rộng từng bước khi đạt ngưỡng.
-6. Dừng hoặc rollback nếu tín hiệu vượt ngưỡng.
-7. Hoàn tất mở rộng và tiếp tục giám sát.
+1. Deploy to internal staff or pilot cohorts.
+2. Confirm smoke checks and operational metrics.
+3. Expand to a small traffic percentage.
+4. Watch error rates, latency, transaction failures, and business KPIs.
+5. Expand incrementally while metrics stay within thresholds.
+6. Halt or rollback if metrics breach thresholds.
+7. Complete rollout and sustain monitoring.
 
-Cần xác định ngưỡng trước khi rollout. Ví dụ: tỷ lệ lỗi 5xx, độ trễ p95, tỷ lệ thanh toán thất bại hoặc số sự kiện tồn đọng. Ngưỡng cần dựa trên baseline và mức chịu đựng của sản phẩm, không chọn tùy tiện.
+Define thresholds before starting rollout—for example, 5xx rate, p95 latency, payment failure rate, or queue backlog. Ground thresholds in baselines and product tolerance, never guesswork.
 
-Nếu không có telemetry đáng tin cậy, rollback nhanh hoặc người trực theo dõi, rollout nhỏ có thể chỉ chuyển rủi ro sang production mà không kiểm soát được nó.
+Without reliable telemetry, fast rollback, and active monitoring, small rollouts merely push unmanaged risk into production.
 
-## 14. Theo dõi tiến độ và rủi ro trong suốt giai đoạn
+## 14. Tracking Progress and Risk Across the Cycle
 
-Kế hoạch điều chỉnh cần được theo dõi như một phần của công việc phát hành. Một bảng theo dõi tối thiểu có thể gồm:
+Manage scope adjustments like core release work. A minimum tracking table includes:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Work item | Hành vi, test suite hoặc môi trường |
-| Priority | Mức ưu tiên theo rủi ro |
-| Planned scope | Phạm vi dự kiến ban đầu |
-| Current scope | Phạm vi sau điều chỉnh |
-| Status | Passed, failed, blocked, not run, skipped hoặc N/A |
-| Evidence | Link report, log, trace hoặc artifact |
-| Effort remaining | Công sức còn lại |
-| Dependency | Điều kiện hoặc nhóm đang chờ |
-| Risk ID | Rủi ro liên quan |
-| Owner | Người thực hiện hoặc theo dõi |
-| Decision | Quyết định và người phê duyệt |
+| Work item | Behavior, test suite, or environment |
+| Priority | Risk-based tier |
+| Planned scope | Initial baseline scope |
+| Current scope | Adjusted scope |
+| Status | Passed, failed, blocked, not run, skipped, or N/A |
+| Evidence | Links to reports, logs, traces, or artifacts |
+| Effort remaining | Remaining work hours |
+| Dependency | Waiting prerequisite or team |
+| Risk ID | Linked risk entry |
+| Owner | Executor or tracker |
+| Decision | Choice made and approver |
 
-### Chỉ số giúp nhận biết kế hoạch đang lệch
+### Indicators That the Plan Is Drifting
 
-- Tỷ lệ test trọng yếu đã hoàn thành.
-- Số mục bị block và thời gian bị block.
-- Công suất còn lại so với công việc chưa hoàn thành.
-- Thời gian điều tra và sửa lỗi.
-- Tỷ lệ test flaky hoặc phải chạy lại.
-- Số rủi ro mở theo mức độ.
-- Số ngoại lệ đang chờ quyết định.
-- Số mục chưa kiểm tra trước mốc phát hành.
+- Completion rate of critical tests.
+- Count and duration of blocked items.
+- Remaining capacity vs. unfinished work.
+- Time spent investigating and fixing defects.
+- Flaky test or rerun rates.
+- Open risks by severity.
+- Pending exception decisions.
+- Items remaining untested ahead of release cutoffs.
 
-Không nên chỉ dùng tổng số test pass làm chỉ số thành công. Một nhóm có thể đạt tỷ lệ pass cao vì đã bỏ nhiều test khó chạy. Cần đọc tỷ lệ đó cùng mẫu số, trạng thái skip, phạm vi và rủi ro chưa được kiểm tra.
+Never treat raw test pass count as proof of success. Teams can inflate pass rates by dropping hard tests. Always read pass rates alongside denominator, skipped counts, scope, and untested risks.
 
-## 15. Ví dụ thực hành: thiếu nguồn lực trước đợt phát hành thanh toán
+## 15. Practical Example: Resource Shortage Before a Payment Release
 
-Giả sử một phiên bản thương mại điện tử có thay đổi ở tính tiền, tích hợp cổng thanh toán và giao diện checkout. Kế hoạch ban đầu cần 120 giờ kiểm thử trong tuần cuối, nhưng nhóm chỉ còn 80 giờ do một thành viên nghỉ và sandbox thanh toán bị gián đoạn.
+Suppose an e-commerce release updates pricing, payment gateway integration, and checkout UI. The baseline plan needed 120 test hours in the final week, yet capacity dropped to 80 hours due to unplanned leave and a payment sandbox outage.
 
-### Phạm vi ban đầu
+### Baseline Scope
 
-| Nhóm | Ước lượng | Rủi ro |
+| Group | Estimate | Risk |
 |---|---:|---|
-| Unit test tính tiền, thuế và chiết khấu | 16 giờ | Cao |
-| API và integration thanh toán | 24 giờ | Rất cao |
-| E2E checkout và xác nhận đơn | 20 giờ | Cao |
-| Hồi quy trình duyệt | 16 giờ | Vừa |
-| Kiểm tra retry, webhook và hoàn tiền | 20 giờ | Rất cao |
-| Kiểm tra hiệu năng checkout | 12 giờ | Cao |
-| Kiểm tra smoke và rollback | 12 giờ | Cao |
-| **Tổng** | **120 giờ** | |
+| Unit tests for pricing, tax, and discounts | 16 hours | High |
+| Payment API and integration | 24 hours | Very high |
+| Checkout E2E and order confirmation | 20 hours | High |
+| Browser regression | 16 hours | Medium |
+| Retry, webhook, and refund checks | 20 hours | Very high |
+| Checkout performance checks | 12 hours | High |
+| Smoke and rollback verification | 12 hours | High |
+| **Total** | **120 hours** | |
 
-Nguồn lực sẵn có là 80 giờ. Chênh lệch 40 giờ cần được giải quyết rõ ràng.
+Available capacity is 80 hours. The 40-hour deficit must be addressed transparently.
 
-### Phân tích lựa chọn
+### Analyzing Options
 
-Nhóm không cắt đều từng mục 1/3 vì các mục có rủi ro khác nhau. Một phương án đề xuất:
+The team refuses a flat 1/3 cut across everything because risks vary sharply. Proposed plan:
 
-- Giữ unit test tính tiền và các trường hợp biên.
-- Ưu tiên API/integration cho idempotency, trạng thái giao dịch và quyền truy cập.
-- Giữ một E2E cho hành trình checkout chính.
-- Giảm hồi quy trình duyệt xuống smoke trên browser chuẩn, đưa phần còn lại vào nightly.
-- Giữ một số kiểm tra webhook trùng, đến trễ và retry với môi trường mô phỏng; ghi rõ sandbox chưa xác minh được phần nào.
-- Chạy kiểm tra hiệu năng mục tiêu trên checkout với tải đại diện thấp hơn, ghi rõ giới hạn của phép đo.
-- Giữ smoke, backup/rollback và xác nhận vận hành.
+- Keep pricing unit tests and boundary cases.
+- Prioritize API/integration checks for idempotency, transaction state, and permissions.
+- Keep one E2E covering the primary checkout journey.
+- Trim browser regression to smoke checks on standard browsers; defer the rest to nightly.
+- Keep key duplicate, delayed, and retry webhook checks in simulation; log what the sandbox left unverified.
+- Run targeted checkout performance checks at reduced representative load; document measurement limits.
+- Keep smoke, backup/rollback, and operational checks intact.
 
-Phương án này có thể phân bổ 80 giờ như sau:
+Adjusted 80-hour allocation:
 
-| Nhóm | Giờ sau điều chỉnh | Quyết định |
+| Group | Adjusted Hours | Decision |
 |---|---:|---|
-| Unit test tính tiền | 14 | Giảm nhẹ nhưng giữ trường hợp biên |
-| API/integration thanh toán | 20 | Ưu tiên hành vi giao dịch và quyền |
-| E2E checkout | 10 | Giữ hành trình chính |
-| Hồi quy trình duyệt | 5 | Smoke trên browser chuẩn |
-| Retry, webhook, hoàn tiền | 15 | Giữ kịch bản rủi ro cao; một số xác minh sandbox bị chặn |
-| Hiệu năng checkout | 7 | Kiểm tra mục tiêu, phạm vi tải hạn chế |
-| Smoke và rollback | 9 | Giữ điều kiện phát hành |
-| **Tổng** | **80** | |
+| Pricing unit tests | 14 | Slight trim while keeping boundary cases |
+| Payment API/integration | 20 | Prioritize transaction behavior and permissions |
+| Checkout E2E | 10 | Keep primary journey |
+| Browser regression | 5 | Smoke on standard browsers |
+| Retries, webhooks, refunds | 15 | Keep high-risk cases; some sandbox checks blocked |
+| Checkout performance | 7 | Targeted check, limited load scope |
+| Smoke and rollback | 9 | Protect release conditions |
+| **Total** | **80** | |
 
-Các con số chỉ minh họa cách lập phương án; nhóm cần ước lượng lại dựa trên năng lực thực tế và điều kiện môi trường.
+Numbers only illustrate planning mechanics; re-estimate using actual team capacity and environment conditions.
 
-### Ghi nhận rủi ro còn lại
+### Logging Residual Risks
 
-| Rủi ro | Khoảng trống | Giảm thiểu | Quyết định cần có |
+| Risk | Gap | Mitigation | Decision Required |
 |---|---|---|---|
-| R-01: Tương thích browser | Chưa hồi quy đầy đủ trên mọi browser hỗ trợ | Smoke trên browser chuẩn, theo dõi lỗi client, nightly khi browser runner sẵn sàng | Chủ sản phẩm chấp nhận phạm vi kiểm tra giảm cho đợt này |
-| R-02: Webhook thật | Sandbox không ổn định, chưa xác minh đầy đủ callback bên ngoài | Test logic với mô phỏng, giữ idempotency, reconciliation và cảnh báo | Chủ dịch vụ thanh toán đánh giá khả năng phát hành hoặc yêu cầu hoãn |
-| R-03: Hiệu năng đỉnh | Không đủ thời gian chạy tải cực đại và soak dài | Giới hạn rollout, theo dõi latency/error rate, chuẩn bị scale/rollback | Chủ kỹ thuật xác nhận ngưỡng vận hành |
-| R-04: Hoàn tiền | Chỉ chạy một phần biến thể | Giữ kiểm tra API trọng yếu, đối soát giao dịch và theo dõi sau phát hành | Chủ nghiệp vụ xác nhận rủi ro còn lại |
+| R-01: Browser compatibility | Incomplete regression across all supported browsers | Standard-browser smoke, client error alerts, nightly run once runners free up | Product owner accepts reduced matrix coverage for this release |
+| R-02: Live webhooks | Sandbox unstable; external callbacks not fully verified | Simulated logic tests, idempotency, reconciliation, and alerts | Payment service owner assesses release readiness or requests delay |
+| R-03: Peak performance | Insufficient time for peak load and long soak | Phased rollout, latency/error alerts, scale/rollback readiness | Technical owner confirms operational thresholds |
+| R-04: Refunds | Only partial variants executed | Keep critical API checks, transaction reconciliation, post-release monitoring | Business owner confirms residual risk |
 
-### Quyết định phát hành
+### Release Decision
 
-Test lead cung cấp báo cáo về 80 giờ công suất, các kiểm tra đã đạt, phần chưa chạy và các rủi ro. Chủ sở hữu thanh toán, sản phẩm và kỹ thuật đánh giá. Nếu webhook thật là điều kiện bắt buộc theo hợp đồng hoặc chính sách, không thể dùng một phê duyệt chung để bỏ qua; cần chờ sandbox hoặc thay đổi kế hoạch phát hành theo quy trình ngoại lệ hợp lệ.
+The test lead reports the 80-hour capacity, passed checks, skipped scope, and residual risks. Payment, product, and engineering owners evaluate. If live webhook validation is contractually or policy-mandated, a generic waiver cannot bypass it; either wait for the sandbox or alter release plans via formal exception governance.
 
-Nếu được phép rollout giới hạn, nhóm phải xác định tỷ lệ mở ban đầu, chỉ số theo dõi, người trực, ngưỡng dừng và phương án rollback trước khi mở traffic. Sau khi sandbox phục hồi, các kiểm tra bị chặn cần được chạy và kết quả cập nhật vào hồ sơ phiên bản.
+If phased rollout is approved, define initial traffic share, monitored metrics, on-call owner, halt thresholds, and rollback steps before opening traffic. Once the sandbox recovers, run blocked checks and update release records.
 
-## 16. Những sai lầm thường gặp khi điều chỉnh phạm vi
+## 16. Common Mistakes When Adjusting Scope
 
-- **Cắt đều mọi nhóm test:** bỏ qua sự khác biệt về tác động và xác suất lỗi.
-- **Chỉ nhìn số lượng test:** không phản ánh độ sâu, chất lượng dữ liệu hoặc mức rủi ro được bao phủ.
-- **Giảm kiểm thử bảo mật hoặc dữ liệu mà không đánh giá thẩm quyền:** có thể vi phạm yêu cầu bắt buộc.
-- **Gọi test bị bỏ qua là pass:** làm sai lệch báo cáo và quyết định phát hành.
-- **Dùng monitoring thay cho kiểm thử:** monitoring thường phát hiện sau khi lỗi đã ảnh hưởng người dùng.
-- **Dùng mock thay cho mọi kiểm tra thật:** có thể bỏ sót sai lệch giao tiếp, cấu hình và giao dịch.
-- **Không tính thời gian điều tra và chạy lại:** kế hoạch không có buffer cho lỗi phát hiện muộn.
-- **Giả định làm thêm giờ giải quyết mọi thiếu hụt:** bỏ qua mệt mỏi, chất lượng và kỹ năng cần thiết.
-- **Không công khai rủi ro cho người quyết định:** người phê duyệt không hiểu phần bằng chứng còn thiếu.
-- **Chấp nhận rủi ro không có thời hạn:** ngoại lệ tạm thời trở thành vĩnh viễn.
-- **Không gắn rủi ro với owner:** không ai chịu trách nhiệm theo dõi và đóng rủi ro.
-- **Không cập nhật sau khi điều kiện thay đổi:** báo cáo nhanh chóng lỗi thời.
+- **Cutting all test groups equally:** ignores differences in impact and defect likelihood.
+- **Counting only test quantity:** overlooks depth, data quality, and covered risk.
+- **Cutting security or data tests without authority:** risks breaching mandatory obligations.
+- **Marking skipped tests as passed:** distorts reports and release decisions.
+- **Substituting monitoring for testing:** monitoring usually detects bugs only after users are hit.
+- **Replacing all live checks with mocks:** misses protocol, configuration, and real transaction mismatches.
+- **Omitting investigation and rerun time:** leaves zero buffer for late findings.
+- **Assuming overtime fixes every shortfall:** ignores fatigue, quality drops, and specialized skill needs.
+- **Hiding risks from decision-makers:** leaves approvers blind to missing evidence.
+- **Accepting risks without expiration dates:** turns temporary exceptions into permanent holes.
+- **Failing to assign risk owners:** leaves risks unmonitored and unclosed.
+- **Leaving stale reports un-updated after conditions shift:** breaks alignment rapidly.
 
-## 17. Mẫu ghi nhận điều chỉnh phạm vi và rủi ro
+## 17. Scope Adjustment and Risk Disclosure Template
 
-Có thể dùng mẫu sau trong test plan, release note nội bộ hoặc báo cáo readiness:
+Use a template like this in test plans, internal release notes, or readiness reports:
 
 ~~~text
-Mã quyết định:
-Phiên bản / mốc phát hành:
-Ngày cập nhật:
-Người đề xuất:
-Người phê duyệt:
+Decision ID:
+Version / Release Milestone:
+Last Updated:
+Proposer:
+Approver:
 
-1. Lý do điều chỉnh
-- Nguồn lực thiếu:
-- Phụ thuộc hoặc môi trường bị chặn:
-- Thay đổi lịch hoặc phạm vi sản phẩm:
+1. Reason for Adjustment
+- Resource shortfall:
+- Blocked dependencies or environments:
+- Schedule or product scope change:
 
-2. Phạm vi ban đầu
-- Các nhóm kiểm thử dự kiến:
-- Tiêu chí hoàn tất:
+2. Baseline Scope
+- Planned test groups:
+- Completion criteria:
 
-3. Phạm vi sau điều chỉnh
-- Giữ nguyên:
-- Giảm chiều sâu:
-- Chuyển phương pháp:
-- Hoãn hoặc bỏ khỏi đợt hiện tại:
+3. Adjusted Scope
+- Retained unchanged:
+- Reduced depth:
+- Substituted method:
+- Deferred or dropped from current cycle:
 
-4. Bằng chứng
+4. Evidence
 - Passed:
 - Failed:
 - Blocked:
 - Not run / Skipped:
-- Phương pháp thay thế và giới hạn:
+- Substitute methods and limits:
 
-5. Rủi ro còn lại
+5. Residual Risks
 - ID:
-- Điều kiện kích hoạt:
-- Hậu quả:
-- Mức độ:
-- Biện pháp giảm thiểu:
+- Trigger condition:
+- Consequence:
+- Severity:
+- Mitigations:
 - Owner:
-- Người chấp nhận:
-- Hạn xem xét:
+- Acceptor:
+- Review deadline:
 
-6. Điều kiện phát hành
-- Điều kiện bắt buộc:
-- Ngưỡng theo dõi:
-- Điều kiện dừng rollout:
-- Kế hoạch rollback:
-- Mốc chạy bù:
+6. Release Conditions
+- Mandatory prerequisites:
+- Monitoring thresholds:
+- Rollout halt conditions:
+- Rollback plan:
+- Follow-up backfill test milestone:
 
-7. Quyết định
-- Chấp nhận / yêu cầu giảm thiểu / hoãn / không phát hành:
-- Người quyết định:
-- Thời điểm:
-- Phạm vi hiệu lực:
+7. Decision
+- Accept / require mitigation / delay / block release:
+- Decision-maker:
+- Timestamp:
+- Effective scope:
 ~~~
 
-Mẫu cần được điều chỉnh theo quy trình quản trị của tổ chức. Không lưu thông tin nhạy cảm hoặc dữ liệu người dùng trong tài liệu rủi ro nếu không cần thiết.
+Adapt the template to fit organizational governance. Avoid storing sensitive data or user records in risk documents unnecessarily.
 
-## 18. Danh sách kiểm tra trước khi chốt phạm vi
+## 18. Pre-Lock Scope Checklist
 
-**Nguồn lực và ước lượng**
+**Resources and Estimates**
 
-- Đã xác định thời gian, công suất, kỹ năng, môi trường, dữ liệu và quyền truy cập chưa?
-- Ước lượng đã tính setup, thực thi, điều tra, sửa lỗi, chạy lại và báo cáo chưa?
-- Các giả định và phụ thuộc có được ghi rõ không?
-- Có buffer cho sự cố và thay đổi bất ngờ không?
+- Are time, capacity, skills, environments, data, and access permissions identified?
+- Do estimates include setup, execution, investigation, bug fixes, reruns, and reporting?
+- Are assumptions and dependencies explicitly stated?
+- Are buffers included for incidents and unexpected changes?
 
-**Ưu tiên và phương án**
+**Priorities and Options**
 
-- Mỗi mục phạm vi có liên kết với yêu cầu hoặc rủi ro không?
-- Các luồng dữ liệu, phân quyền, thanh toán và điều kiện bắt buộc đã được đánh giá chưa?
-- Đã so sánh giảm phạm vi, giảm chiều sâu, thay phương pháp và chia đợt chưa?
-- Phương án thay thế có nêu rõ giới hạn bằng chứng không?
-- Các mục bị hoãn có thời điểm hoặc điều kiện chạy lại không?
+- Is every scope item linked to requirements or risks?
+- Have data, authorization, payment, and mandatory flows been evaluated?
+- Were scope reduction, depth reduction, method substitution, and phased delivery compared?
+- Do substitute methods state evidence limits clearly?
+- Do deferred items have target backfill dates or conditions?
 
-**Rủi ro và quyết định**
+**Risks and Decisions**
 
-- Mỗi khoảng trống có mô tả điều kiện và hậu quả cụ thể không?
-- Có bằng chứng hiện có và biện pháp giảm thiểu không?
-- Owner và người có thẩm quyền chấp nhận đã rõ chưa?
-- Ngoại lệ có thời hạn và điều kiện xem xét lại không?
-- Yêu cầu pháp lý, hợp đồng và bảo mật có được xử lý đúng quy trình không?
+- Does every gap describe concrete trigger conditions and consequences?
+- Are existing evidence and compensating mitigations documented?
+- Are owners and authorized risk acceptors clear?
+- Do exceptions carry expiration dates and review conditions?
+- Are legal, contractual, and security mandates handled via proper governance?
 
-**Truyền đạt và theo dõi**
+**Communication and Tracking**
 
-- Người ra quyết định đã nhận báo cáo trước thời điểm cần quyết định chưa?
-- Passed, failed, blocked, not run, skipped và N/A có được phân biệt không?
-- Báo cáo có ghi phiên bản, thời điểm và nguồn bằng chứng không?
-- Có chỉ số theo dõi sau phát hành và điều kiện dừng/rollback không?
-- Kế hoạch được cập nhật khi nguồn lực hoặc môi trường thay đổi không?
+- Did decision-makers receive the report ahead of the decision deadline?
+- Are passed, failed, blocked, not run, skipped, and N/A statuses separated?
+- Do reports record version, timestamp, and evidence sources?
+- Are post-release metrics and halt/rollback conditions defined?
+- Is the plan updated whenever resources or environments shift?
 
-## Kết luận
+## Conclusion
 
-Điều chỉnh phạm vi theo nguồn lực là một quyết định dựa trên rủi ro, bằng chứng và công suất thực tế. Nhóm cần hiểu rõ phạm vi ban đầu, xác định nguồn lực và phụ thuộc, ưu tiên các hành vi có hậu quả lớn, rồi so sánh việc giảm phạm vi, giảm chiều sâu, thay phương pháp hoặc chia đợt. Mọi khoảng trống phải được ghi nhận trung thực, gắn với hậu quả, biện pháp giảm thiểu, owner và người có thẩm quyền chấp nhận. Khi thông tin được công khai sớm và cập nhật theo bằng chứng, tổ chức có thể đưa ra quyết định phát hành có hiểu biết, theo dõi rủi ro còn lại và bổ sung kiểm thử đúng thời điểm.
+Adjusting scope to resources is a decision grounded in risk, evidence, and realistic capacity. Teams must establish baseline scope, inventory resources and dependencies, prioritize high-consequence behaviors, and weigh scope reduction, depth reduction, method substitution, or phased delivery. Every gap must be disclosed honestly with concrete consequences, mitigations, an owner, and an authorized acceptor. When disclosed early and updated continuously with evidence, the organization can make informed release choices, monitor residual risk, and backfill missing tests on schedule.

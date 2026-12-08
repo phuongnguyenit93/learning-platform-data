@@ -1,52 +1,52 @@
-# Đóng gói dữ liệu và kiểm soát quyền thay đổi
+# Encapsulating Data and Controlling Mutation Rights
 
-Trong kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, Model giữ dữ liệu và hành vi mà ứng dụng cần quản lý; View trình bày dữ liệu; Controller tiếp nhận request và điều phối thao tác. Ranh giới này chỉ có ý nghĩa khi trạng thái quan trọng được bảo vệ đúng chỗ. Nếu bất kỳ đoạn mã nào cũng có thể sửa trực tiếp dữ liệu của Model, các quy tắc nghiệp vụ sẽ bị phân tán giữa controller, biểu mẫu, View và những dịch vụ khác. Ứng dụng khi đó khó giữ tính nhất quán, khó xác định ai được phép thay đổi dữ liệu và khó kiểm thử.
+In the **MODEL_VIEW_CONTROLLER (MVC)** architecture, the Model holds the data and behavior the application must manage; the View presents data; the Controller receives requests and coordinates operations. This boundary is meaningful only when critical state is protected in the right place. If any piece of code can directly modify the Model's data, business rules end up scattered across controllers, forms, Views, and other services. The application then becomes hard to keep consistent, hard to audit for who can modify data, and hard to test.
 
-**Đóng gói dữ liệu** là cách tổ chức một đối tượng sao cho dữ liệu nội bộ được truy cập và thay đổi thông qua một giao diện có chủ đích. **Kiểm soát quyền thay đổi** là việc xác định thao tác nào được phép, trong điều kiện nào, do thành phần nào thực hiện và phải kiểm tra những quyền hạn gì. Hai ý này kết hợp để bảo vệ trạng thái Model trong suốt vòng đời request.
+**Data encapsulation** is the practice of organizing an object so that internal data is accessed and modified through an intentional interface. **Controlling mutation rights** is determining which operations are allowed, under what conditions, by which components, and with what permission checks. Together, these two ideas protect Model state throughout the request lifecycle.
 
-Bài học tập trung vào cách đóng gói trạng thái nghiệp vụ trong Model của ứng dụng web MVC, cách thiết kế API đọc và thay đổi dữ liệu, cách Controller và application service sử dụng API đó, cũng như cách tránh các lỗi phổ biến khi binding request, lưu trữ và xử lý đồng thời.
+This lesson focuses on encapsulating business state in the Model of an MVC web application, designing APIs for reading and mutating data, how Controllers and application services use those APIs, and avoiding common mistakes in request binding, persistence, and concurrency handling.
 
-## 1. Đóng gói dữ liệu có ý nghĩa gì?
+## 1. What Does Data Encapsulation Mean?
 
-Một đối tượng nghiệp vụ thường chứa dữ liệu và các quy tắc liên quan đến dữ liệu đó. Ví dụ, đơn hàng có trạng thái, các dòng hàng, số lượng, giá tại thời điểm đặt hàng và những thao tác được phép trong từng giai đoạn. Nếu các trường này có thể bị sửa tùy ý, đối tượng có thể rơi vào trạng thái vô nghĩa: đơn đã thanh toán lại bị chuyển về bản nháp, dòng hàng có số lượng bằng không, hoặc tổng tiền không khớp với các dòng hàng.
+A business object typically holds data and the rules associated with that data. For example, an order has a status, order lines, quantities, prices at order time, and operations allowed at each stage. If these fields can be edited arbitrarily, the object can fall into a nonsensical state: a paid order reverted to draft, an order line with zero quantity, or a total that does not match the order lines.
 
-Đóng gói dữ liệu yêu cầu đối tượng:
+Data encapsulation requires an object to:
 
-- Che giấu cách biểu diễn nội bộ, chẳng hạn danh sách đang được lưu bằng `ArrayList` hay trạng thái được lưu bằng một enum.
-- Công khai những thao tác có ý nghĩa đối với người sử dụng đối tượng, chẳng hạn `addLine`, `confirm` hoặc `cancel`.
-- Tự kiểm tra các điều kiện và bất biến mà nó chịu trách nhiệm bảo vệ trước khi chấp nhận thay đổi.
-- Giới hạn khả năng sửa trực tiếp dữ liệu bằng cách kiểm soát phạm vi truy cập, tránh công khai trường hoặc setter tổng quát không cần thiết.
-- Cung cấp dữ liệu đọc theo cách không cho bên gọi vô tình sửa cấu trúc nội bộ.
+- Hide its internal representation, such as whether lines are stored in an `ArrayList` or status is stored as an enum.
+- Expose operations meaningful to users of the object, such as `addLine`, `confirm`, or `cancel`.
+- Validate the conditions and invariants it is responsible for enforcing before accepting changes.
+- Limit direct data modification by controlling visibility, avoiding public fields or unnecessary general-purpose setters.
+- Expose read data in a way that prevents callers from accidentally mutating internal structures.
 
-Vì vậy, đóng gói không chỉ là khai báo các trường `private`. Nếu một lớp có trường private nhưng cung cấp `setStatus`, `setTotal` và `setLines` công khai mà không có kiểm tra, trạng thái vẫn có thể bị sửa tùy ý. Điều quan trọng là **giao diện công khai phải thể hiện những thay đổi hợp lệ mà đối tượng cho phép**.
+Thus, encapsulation is more than declaring fields `private`. If a class has private fields yet exposes public `setStatus`, `setTotal`, and `setLines` without checks, state can still be altered arbitrarily. What matters is that **the public interface expresses the valid changes the object permits**.
 
-## 2. Bất biến và quyền thay đổi
+## 2. Invariants and Mutation Rights
 
-**Bất biến (invariant)** là điều kiện phải luôn đúng đối với một đối tượng hợp lệ. Bất biến có thể được áp dụng cho một giá trị, một entity hoặc một nhóm đối tượng có quan hệ với nhau.
+An **invariant** is a condition that must always hold true for a valid object. Invariants can apply to a single value, an entity, or a group of related objects.
 
-Ví dụ với đơn hàng:
+Examples for an order:
 
-- Số lượng mỗi dòng hàng phải lớn hơn 0.
-- Đơn hàng cần có ít nhất một dòng hàng trước khi xác nhận.
-- Đơn đã thanh toán không thể chuyển ngược về trạng thái bản nháp.
-- Tổng tiền phải được tính từ các dòng hàng hợp lệ, không nhận một con số tùy ý từ biểu mẫu.
-- Chỉ đơn hàng ở những trạng thái được chính sách cho phép mới có thể bị hủy.
+- The quantity of each order line must be greater than 0.
+- An order must have at least one line before confirmation.
+- A paid order cannot transition back to draft status.
+- The total amount must be computed from valid order lines rather than accepting an arbitrary number from a form.
+- Only orders in policy-permitted statuses may be cancelled.
 
-Cần phân biệt hai nhóm điều kiện. Điều kiện nội tại của đối tượng, như số lượng phải dương hoặc không thể xác nhận đơn hàng rỗng, thường thuộc trách nhiệm của Model. Điều kiện phụ thuộc vào người đang thao tác, như người dùng có quyền xác nhận đơn của bộ phận khác hay không, thường cần được kiểm tra tại application service hoặc lớp chính sách truy cập. Một đối tượng có thể bảo vệ trạng thái hợp lệ của chính nó, nhưng không nên phải biết toàn bộ cơ chế xác thực và phân quyền của ứng dụng web.
+Two groups of conditions must be distinguished. Intrinsic object conditions—such as positive quantity or refusing to confirm an empty order—generally belong to the Model. Actor-dependent conditions—such as whether a user has permission to confirm orders from another department—generally belong in the application service or an access policy class. An object can protect its own valid state, yet it should not need to know the entire authentication and authorization machinery of the web application.
 
-| Câu hỏi | Trách nhiệm thường thuộc về | Ví dụ |
+| Question | Typical Responsibility Owner | Example |
 |---|---|---|
-| Giá trị có hợp lệ về mặt miền không? | Value object hoặc Model | Số lượng phải lớn hơn 0 |
-| Chuyển trạng thái này có hợp lệ không? | Model hoặc domain service | Đơn đã thanh toán không được hủy theo luồng thông thường |
-| Người dùng hiện tại có được thực hiện thao tác không? | Application service hoặc authorization policy | Nhân viên chỉ được xác nhận đơn thuộc phạm vi phụ trách |
-| Request có đúng định dạng không? | Tầng tiếp nhận/validation | Mã đơn không được để trống |
-| Dữ liệu nào được phép hiển thị? | Query service, mapper và ViewModel | Không đưa ghi chú nội bộ vào trang khách hàng |
+| Is the value domain-valid? | Value object or Model | Quantity must be greater than 0 |
+| Is this state transition valid? | Model or domain service | A paid order cannot be cancelled via the standard flow |
+| Is the current user allowed to perform the operation? | Application service or authorization policy | Staff may only confirm orders within their assigned scope |
+| Is the request properly formatted? | Ingestion/validation layer | Order ID must not be blank |
+| Which data is allowed to be displayed? | Query service, mapper, and ViewModel | Do not include internal notes on customer pages |
 
-Phân chia này tránh hai cực đoan: để controller quyết định tất cả quy tắc, hoặc nhồi toàn bộ HTTP session, người dùng hiện tại và quyền truy cập vào entity nghiệp vụ.
+This division avoids two extremes: letting the controller decide every rule, or stuffing HTTP sessions, current users, and access permissions into business entities.
 
-## 3. Thiết kế Model với API thay đổi có chủ đích
+## 3. Designing a Model with an Intentional Mutation API
 
-Một ví dụ đơn giản cho thấy cách Model bảo vệ trạng thái bằng phương thức nghiệp vụ. Mã dưới đây dùng Java 17 trở lên để minh họa `record` và `switch` expression.
+A simple example shows how a Model protects state via business methods. The code below uses Java 17+ to illustrate `record` and `switch` expressions.
 
 ```java
 import java.math.BigDecimal;
@@ -145,48 +145,48 @@ final class Order {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Trường `id`, `lines` và `status` đều là `private`; bên ngoài không thể gán trực tiếp.
-- Không có `setStatus` hoặc `setTotal`. Bên gọi yêu cầu một hành động có ý nghĩa như `confirm()` hoặc `cancel()`.
-- `confirm()` kiểm tra trạng thái hiện tại và yêu cầu đơn hàng có ít nhất một dòng.
-- `getTotal()` tính tổng từ các dòng hàng, nhờ đó không tồn tại một trường tổng tiền riêng bị lệch với dữ liệu chi tiết.
-- `getLines()` trả về bản sao không thể sửa của danh sách. `OrderLine` là record bất biến nên bên gọi không thể thay đổi một dòng đã nhận được.
+- Fields `id`, `lines`, and `status` are all `private`; external code cannot assign them directly.
+- There is no `setStatus` or `setTotal`. Callers request a meaningful action such as `confirm()` or `cancel()`.
+- `confirm()` checks the current status and requires the order to have at least one line.
+- `getTotal()` computes the total from the order lines, ensuring there is no separate total field drifting out of sync with line details.
+- `getLines()` returns an unmodifiable copy of the list. `OrderLine` is an immutable record, so callers cannot mutate a line they receive.
 
-Đây là ví dụ miền nghiệp vụ rút gọn, chưa bao gồm tích hợp ORM, tiền tệ đa đơn vị, giảm giá, thuế, tồn kho hoặc giao dịch thanh toán thực tế. Trong ứng dụng thật, các quy tắc đó cần được bổ sung theo miền và nguồn dữ liệu có thẩm quyền. Điểm cần giữ là mọi đường thay đổi trạng thái đều phải đi qua API có kiểm tra.
+This is a simplified business domain example, excluding ORM integration, multi-currency money, discounts, taxes, inventory, or real payment transactions. In a real application, those rules must be added according to the domain and authoritative data sources. The key point to retain is that every path mutating state must pass through a validated API.
 
-## 4. Getter, setter và giao diện công khai
+## 4. Getters, Setters, and the Public Interface
 
-Getter và setter không phải lúc nào cũng sai. Getter hữu ích khi bên gọi cần đọc dữ liệu; setter có thể phù hợp với một đối tượng cấu hình đơn giản hoặc một DTO dùng để binding. Vấn đề xuất hiện khi dùng setter công khai cho mọi trường của một đối tượng có bất biến nghiệp vụ.
+Getters and setters are not always wrong. Getters are useful when callers need to read data; setters may fit a simple configuration object or a DTO used for binding. Problems arise when public setters are exposed for every field of an object with business invariants.
 
-| Thiết kế | Hệ quả |
+| Design | Consequence |
 |---|---|
-| `setStatus(OrderStatus status)` công khai | Bên gọi có thể bỏ qua các bước chuyển trạng thái hợp lệ |
-| `setTotal(BigDecimal total)` công khai | Tổng tiền có thể không khớp với các dòng hàng |
-| `setLines(List<OrderLine> lines)` công khai | Có thể thay thế toàn bộ cấu trúc mà không kiểm tra trạng thái hoặc nội dung |
-| `confirm()` và `cancel()` có kiểm tra | Ý định thay đổi rõ ràng, Model tự bảo vệ quy tắc |
-| Getter trả về danh sách nội bộ | Bên gọi có thể thêm, xóa hoặc thay thế phần tử ngoài kiểm soát |
-| Getter trả về bản sao/collection chỉ đọc | Bên gọi chỉ quan sát được dữ liệu theo hợp đồng |
+| Public `setStatus(OrderStatus status)` | Callers can skip valid state transition steps |
+| Public `setTotal(BigDecimal total)` | Total amount may mismatch the order lines |
+| Public `setLines(List<OrderLine> lines)` | Entire structure can be replaced without validating status or content |
+| Guarded `confirm()` and `cancel()` | Clear mutation intent; Model enforces rules itself |
+| Getter returning internal list | Callers can add, remove, or replace elements outside control |
+| Getter returning unmodifiable copy/collection | Callers can only observe data per contract |
 
-Trước khi thêm một setter, hãy xác định:
+Before adding a setter, determine:
 
-1. Ai thực sự cần thay đổi thuộc tính này?
-2. Thuộc tính có thể thay đổi độc lập hay phải thay cùng các thuộc tính khác?
-3. Có điều kiện nào phải đúng trước và sau khi thay đổi không?
-4. Thay đổi có phải là một hành động nghiệp vụ với ý nghĩa riêng không?
-5. Có thể tính lại giá trị từ dữ liệu khác thay vì lưu một bản sao dễ mất đồng bộ không?
+1. Who genuinely needs to change this property?
+2. Can the property change independently, or must it change together with other properties?
+3. Are there conditions that must hold before and after the change?
+4. Is the change a business action with its own distinct meaning?
+5. Can the value be recomputed from other data instead of storing a duplicate prone to drift?
 
-Nếu thay đổi mang ý nghĩa nghiệp vụ, hãy ưu tiên một phương thức diễn đạt hành động đó. Nếu giá trị chỉ là dữ liệu đầu vào chưa được chấp nhận, hãy giữ nó trong request DTO hoặc form object cho đến khi tầng nghiệp vụ xác thực và áp dụng thay đổi.
+If a change carries business meaning, prefer a method expressing that action. If a value is merely unaccepted input data, keep it in a request DTO or form object until the business layer validates and applies the change.
 
-## 5. Không để View hoặc request sở hữu Model
+## 5. Do Not Let the View or Request Own the Model
 
-Trong MVC, View cần dữ liệu để trình bày, còn Controller tiếp nhận dữ liệu do người dùng gửi. Cả hai đều không nên nắm quyền sửa trực tiếp entity nghiệp vụ.
+In MVC, the View needs data to present, and the Controller receives user-submitted data. Neither should hold direct permission to mutate business entities.
 
-### Tách request DTO khỏi entity
+### Separating Request DTOs from Entities
 
-Giả sử form xác nhận đơn hàng chỉ cần một ghi chú xác nhận. Nếu Controller bind request thẳng vào entity `Order`, người dùng có thể gửi thêm các trường mà giao diện không hiển thị, như `status`, `total`, `ownerId` hoặc `paidAt`. Đây là một dạng over-posting/mass assignment: request có thể cố gắng ghi những thuộc tính mà thao tác hiện tại không được phép thay đổi.
+Suppose an order confirmation form only needs a confirmation note. If the Controller binds the request directly into the `Order` entity, users can submit extra fields that the UI does not display, such as `status`, `total`, `ownerId`, or `paidAt`. This is a form of over-posting/mass assignment: the request may attempt to overwrite properties the current operation is not allowed to change.
 
-Hãy tạo DTO chỉ chứa các trường được phép nhận:
+Create a DTO containing only permitted input fields:
 
 ```java
 import jakarta.validation.constraints.Size;
@@ -196,7 +196,7 @@ record ConfirmOrderRequest(
 ) {}
 ```
 
-Controller chuyển request thành lời gọi có chủ đích:
+The Controller translates the request into an intentional call:
 
 ```java
 @PostMapping("/orders/{orderId}/confirm")
@@ -218,16 +218,16 @@ public String confirm(
     );
 
     redirectAttributes.addFlashAttribute(
-            "notice", "Đơn hàng đã được xác nhận");
+            "notice", "Order has been confirmed");
     return "redirect:/orders/" + orderId;
 }
 ```
 
-Ví dụ sử dụng Spring MVC để minh họa; tên API và kiểu binding có thể khác ở framework khác. `ConfirmOrderRequest` chỉ đại diện cho dữ liệu người dùng được phép gửi. Dịch vụ vẫn phải tải đơn hàng từ repository, xác định người dùng hiện tại, kiểm tra quyền và gọi `order.confirm()` trong một giao dịch phù hợp. Không dùng dữ liệu `status` hoặc `total` do trình duyệt tự gửi để thay đổi entity.
+The example uses Spring MVC for illustration; API names and binding types may differ in other frameworks. `ConfirmOrderRequest` represents only the data the user is permitted to submit. The service must still load the order from the repository, identify the current user, check permissions, and call `order.confirm()` inside an appropriate transaction. Never use browser-submitted `status` or `total` values to mutate the entity.
 
-### Tách ViewModel khỏi entity
+### Separating ViewModels from Entities
 
-View thường chỉ cần một phần dữ liệu và một số giá trị đã được định dạng. Hãy tạo ViewModel chuyên cho màn hình:
+The View usually needs only a subset of data plus some formatted values. Create a ViewModel tailored to the screen:
 
 ```java
 import java.math.BigDecimal;
@@ -248,145 +248,145 @@ record OrderDetailView(
 }
 ```
 
-Mapper hoặc query service tạo ViewModel từ dữ liệu có thẩm quyền. View chỉ đọc `orderNumber`, `statusLabel`, `total`, `lines` và cờ hiển thị. Khi người dùng chọn hủy, View gửi một request hủy đến endpoint tương ứng; nó không tự gán `status = CANCELLED` vào Model.
+A mapper or query service builds the ViewModel from authoritative data. The View only reads `orderNumber`, `statusLabel`, `total`, `lines`, and display flags. When the user chooses to cancel, the View sends a cancel request to the corresponding endpoint; it never assigns `status = CANCELLED` directly onto the Model.
 
-Lưu ý rằng cờ `showCancelAction` chỉ quyết định có nên hiển thị nút. Nó không phải cơ chế phân quyền. Endpoint vẫn phải kiểm tra quyền và trạng thái mới nhất vì request có thể được gửi thủ công hoặc trang đã cũ.
+Note that the `showCancelAction` flag only decides whether to display the button. It is not an authorization mechanism. The endpoint must still check permissions and latest state because requests can be submitted manually or from a stale page.
 
-## 6. Luồng thay đổi dữ liệu trong MVC
+## 6. Data Mutation Flow in MVC
 
-Một luồng thay đổi điển hình gồm các bước sau:
+A typical mutation flow consists of these steps:
 
-1. Người dùng thao tác trên View và gửi request chứa ý định, ví dụ xác nhận đơn hàng.
-2. Controller nhận request, xác thực cấu trúc và binding dữ liệu đầu vào vào một request DTO phù hợp.
-3. Application service xác định người dùng, tải Model từ repository và kiểm tra quyền thực hiện hành động trên tài nguyên.
-4. Model kiểm tra bất biến nội tại và điều kiện chuyển trạng thái trước khi thay đổi dữ liệu.
-5. Repository lưu thay đổi trong transaction. Nếu có lỗi, transaction được rollback theo cấu hình và cơ chế lưu trữ.
-6. Controller trả redirect hoặc response phù hợp. Một query mới tạo ViewModel từ trạng thái đã lưu để View trình bày kết quả.
+1. The user interacts with the View and submits a request expressing intent, such as confirming an order.
+2. The Controller receives the request, validates structure, and binds input data into an appropriate request DTO.
+3. The application service identifies the user, loads the Model from the repository, and checks permission to perform the action on the resource.
+4. The Model checks intrinsic invariants and state transition conditions before mutating data.
+5. The repository persists changes within a transaction. If an error occurs, the transaction rolls back according to configuration and storage mechanics.
+6. The Controller returns a redirect or appropriate response. A fresh query builds a ViewModel from the persisted state for the View to present the outcome.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant View as View
     participant Controller as Controller
     participant Service as Application Service
     participant Model as Order Model
     participant Repository as Repository
 
-    User->>View: Chọn Xác nhận
+    User->>View: Select Confirm
     View->>Controller: POST /orders/42/confirm
-    Controller->>Controller: Bind và validate request DTO
+    Controller->>Controller: Bind and validate request DTO
     Controller->>Service: confirm(42, currentUser, note)
-    Service->>Repository: Tải Order 42
-    Repository-->>Service: Order hiện tại
-    Service->>Service: Kiểm tra quyền truy cập
+    Service->>Repository: Load Order 42
+    Repository-->>Service: Current Order
+    Service->>Service: Check access permissions
     Service->>Model: confirm()
-    Model->>Model: Kiểm tra bất biến và trạng thái
-    Model-->>Service: Thay đổi hợp lệ
-    Service->>Repository: Lưu trong transaction
+    Model->>Model: Check invariants and state
+    Model-->>Service: Valid change
+    Service->>Repository: Save in transaction
     Repository-->>Service: Commit
-    Service-->>Controller: Kết quả
-    Controller-->>View: Redirect hoặc response
-    View->>Controller: GET chi tiết đơn hàng
-    Controller->>Repository: Đọc dữ liệu để trình bày
+    Service-->>Controller: Result
+    Controller-->>View: Redirect or response
+    View->>Controller: GET order details
+    Controller->>Repository: Read data for presentation
 ```
 
-Luồng này làm rõ quyền thay đổi nằm ở đâu. View có thể phát sinh ý định, Controller có thể kiểm tra request, application service kiểm tra quyền và điều phối, còn Model bảo vệ trạng thái nội tại. Việc lưu trữ xác nhận thay đổi đã được ghi nhận thành công.
+This flow clarifies where mutation rights reside. The View can originate intent, the Controller can validate requests, the application service checks permissions and orchestrates, and the Model protects internal state. Persistence confirms the change was recorded successfully.
 
-## 7. Validation, authorization và business rule
+## 7. Validation, Authorization, and Business Rules
 
-Ba khái niệm này liên quan nhưng có mục đích khác nhau:
+These three concepts are related yet serve different purposes:
 
-- **Validation đầu vào** kiểm tra dữ liệu request có đúng hình thức và giới hạn cơ bản không: trường bắt buộc, độ dài chuỗi, định dạng email, số lượng có phải số dương. Nó giúp phản hồi sớm cho người dùng.
-- **Business rule** xác định hành động có hợp lệ theo miền và trạng thái hiện tại không: đơn rỗng không thể xác nhận, đơn đã thanh toán không thể hủy theo luồng thông thường. Model hoặc domain service bảo vệ các quy tắc này.
-- **Authorization** xác định chủ thể hiện tại có quyền thực hiện hành động trên tài nguyên cụ thể không: người dùng có được xác nhận đơn này hay không. Thường do application service hoặc policy kiểm tra ở phía máy chủ.
+- **Input validation** checks whether request data satisfies basic shape and bounds: required fields, string length, email format, whether quantity is positive. It enables early feedback to the user.
+- **Business rules** determine whether an action is valid given the domain and current state: an empty order cannot be confirmed, a paid order cannot be cancelled via the standard flow. The Model or domain service enforces these rules.
+- **Authorization** determines whether the current principal has permission to perform the action on a specific resource: whether this user is allowed to confirm this order. Typically enforced on the server side by the application service or policy.
 
-Không nên coi validation phía trình duyệt là hàng rào bảo vệ. Người dùng có thể bỏ qua JavaScript hoặc gửi request trực tiếp. Cũng không nên nhầm việc người dùng đã đăng nhập với việc họ có quyền sửa mọi Model. Mỗi thao tác thay đổi cần kiểm tra quyền trên đúng tài nguyên và đúng hành động.
+Do not treat browser-side validation as a security barrier. Users can bypass JavaScript or send requests directly. Nor should being signed in be equated with having permission to edit every Model. Each mutating operation must check permissions against the exact resource and action.
 
-## 8. Collection, value object và dữ liệu lồng nhau
+## 8. Collections, Value Objects, and Nested Data
 
-Đóng gói thường bị phá vỡ thông qua tham chiếu đến đối tượng con. Nếu Model trả về một `List` nội bộ, bên gọi có thể thêm hoặc xóa phần tử mà không đi qua các phương thức kiểm tra. Ngay cả khi getter trả về danh sách không thể sửa, phần tử bên trong vẫn có thể mutable; khi đó bên gọi vẫn có thể thay đổi trạng thái thông qua tham chiếu phần tử.
+Encapsulation is frequently broken via references to child objects. If a Model returns an internal `List`, callers can add or remove items without going through validation methods. Even when a getter returns an unmodifiable list, elements inside may still be mutable; callers could then alter state through element references.
 
-Một số cách bảo vệ thường dùng:
+Common protective practices:
 
-- Dùng value object bất biến cho các giá trị như tiền, địa chỉ đã chuẩn hóa hoặc dòng hàng có giá chụp tại thời điểm đặt.
-- Trả về `List.copyOf(...)` hoặc một bản sao phù hợp thay vì tham chiếu đến collection nội bộ.
-- Nếu phần tử con cần thay đổi, cung cấp phương thức trên Model hoặc aggregate root để điều phối thay đổi và kiểm tra bất biến tổng thể.
-- Không trả về map hoặc collection mutable chứa trực tiếp cấu trúc nội bộ.
-- Tránh lưu cùng một dữ kiện ở nhiều nơi nếu có thể tính lại an toàn. Ví dụ, tổng tiền có thể được tính từ các dòng hàng, hoặc được lưu như một giá trị đã chốt nếu miền cần snapshot; trong trường hợp lưu snapshot, phải bảo đảm cập nhật đồng bộ.
+- Use immutable value objects for values such as money, normalized addresses, or order lines carrying snapshot prices.
+- Return `List.copyOf(...)` or an appropriate copy rather than a reference to an internal collection.
+- If child elements need updating, expose methods on the Model or aggregate root to coordinate changes and enforce aggregate-wide invariants.
+- Do not return mutable maps or collections exposing internal structure directly.
+- Avoid storing the same fact in multiple places if it can be recomputed safely. For example, order total can be calculated from order lines, or stored as a locked-in snapshot if the domain requires it; when storing a snapshot, ensure synchronized updates.
 
-Khi nhiều đối tượng phải thay đổi cùng nhau để giữ một bất biến, hãy xác định ranh giới nhất quán phù hợp. Trong thiết kế domain-driven, aggregate root là cổng thay đổi cho các đối tượng thuộc cùng aggregate. Không nhất thiết mọi ứng dụng MVC đều phải áp dụng đầy đủ DDD, nhưng nguyên tắc một điểm kiểm soát cho một nhóm trạng thái nhất quán vẫn hữu ích.
+When multiple objects must change together to preserve an invariant, define an appropriate consistency boundary. In domain-driven design, an aggregate root acts as the mutation gatekeeper for objects belonging to the same aggregate. Not every MVC application needs full DDD, yet the principle of a single control point for a consistent cluster of state remains valuable.
 
-## 9. ORM và persistence không phải lý do để mở toàn bộ dữ liệu
+## 9. ORM and Persistence Are Not Reasons to Expose All Data
 
-Một số ORM cần constructor, proxy hoặc cơ chế truy cập trường để khôi phục đối tượng từ cơ sở dữ liệu. Điều đó có thể tạo áp lực thêm setter công khai vào entity. Hãy chọn cách ánh xạ phù hợp với ORM và giữ API nghiệp vụ rõ ràng. Nhiều ORM hỗ trợ field access hoặc constructor visibility hạn chế; chi tiết tùy framework và cấu hình.
+Some ORMs require constructors, proxies, or field-access mechanisms to rehydrate objects from the database. That can create pressure to add public setters to entities. Choose an ORM mapping approach that preserves a clean business API. Many ORMs support field access or restricted constructor visibility; exact details depend on the framework and configuration.
 
-Không nên mặc định rằng:
+Do not assume that:
 
-- Mọi cột đều cần setter public.
-- Entity phải được bind trực tiếp từ request.
-- Cấu trúc entity phải trùng cấu trúc JSON hoặc form.
-- Việc ORM có thể sửa trường đồng nghĩa mọi service khác cũng được phép sửa trường đó.
+- Every column needs a public setter.
+- Entities must be bound directly from requests.
+- Entity structure must mirror JSON or form structure.
+- Because the ORM can set fields, every other service should also be allowed to set those fields.
 
-Repository có thể đảm nhiệm việc tải và lưu entity. Application service điều phối transaction và các thao tác nghiệp vụ. Việc persistence framework ghi trường khi hydrate entity là chi tiết kỹ thuật được kiểm soát trong tầng lưu trữ; nó không phải lý do để cung cấp quyền sửa tùy ý cho View hoặc Controller.
+The repository can handle loading and saving entities. The application service coordinates transactions and business operations. The persistence framework setting fields during entity hydration is a technical detail confined to the storage layer; it is not a reason to grant arbitrary mutation rights to the View or Controller.
 
-## 10. Kiểm soát thay đổi đồng thời
+## 10. Controlling Concurrent Mutations
 
-Đóng gói bảo vệ một đối tượng trong một luồng thực thi, nhưng ứng dụng web có thể nhận nhiều request cùng lúc. Hai người dùng có thể mở cùng một đơn hàng; một người xác nhận trong khi người kia hủy. Mỗi request đều có thể đã đọc một bản trạng thái cũ.
+Encapsulation protects an object within a single execution flow, yet a web application can receive multiple simultaneous requests. Two users may open the same order; one confirms while the other cancels. Each request may have read a stale copy of the state.
 
-Để tránh ghi đè hoặc chuyển trạng thái sai:
+To avoid overwrites or invalid transitions:
 
-- Đọc trạng thái mới nhất trong transaction khi thực hiện lệnh.
-- Dùng optimistic locking với trường version nếu ORM/cơ sở dữ liệu hỗ trợ; khi version đã đổi, yêu cầu thao tác đọc lại hoặc trả lỗi xung đột phù hợp.
-- Dùng khóa bi quan khi cần tuần tự hóa thao tác và chi phí khóa được chấp nhận.
-- Đặt ràng buộc cần thiết ở cơ sở dữ liệu cho những điều kiện có thể biểu diễn bằng constraint, chẳng hạn unique key hoặc check constraint. Constraint bổ sung cho quy tắc miền, không thay thế toàn bộ logic nghiệp vụ.
-- Với lệnh có thể được gửi lại do retry, cân nhắc idempotency key hoặc thiết kế thao tác có tính lặp an toàn.
+- Read the latest state inside a transaction when executing a command.
+- Use optimistic locking with a version field if supported by the ORM/database; when the version has changed, require the operation to re-read or return an appropriate conflict error.
+- Use pessimistic locking when operations must be serialized and lock overhead is acceptable.
+- Place necessary database constraints for conditions expressible as constraints, such as unique keys or check constraints. Constraints complement domain rules rather than replacing all business logic.
+- For commands that may be retried, consider idempotency keys or designing operations to be safely repeatable.
 
-Ví dụ, nếu một request xác nhận đơn đã đọc version 4 nhưng một request thanh toán đã ghi version 5, request xác nhận không được âm thầm ghi đè dữ liệu mới. Hệ thống cần phát hiện xung đột và quyết định cách xử lý. Các thao tác ngoài cơ sở dữ liệu như gửi email hoặc phát thông báo cũng cần được tổ chức phù hợp với transaction; không nên gửi thông báo “đã xác nhận” trước khi thay đổi được commit thành công.
+For example, if an order confirmation request read version 4 while a payment request already wrote version 5, the confirmation request must not silently overwrite the newer data. The system must detect the conflict and decide how to handle it. Non-database actions such as sending emails or emitting notifications must also be aligned with transactions; do not send a "confirmed" notification before the change has committed successfully.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### Công khai setter cho mọi trường
+### Exposing Setters for Every Field
 
-Lớp có thể bị đưa vào bất kỳ trạng thái nào mà không thông qua quy tắc. Hãy thay setter của thuộc tính nghiệp vụ bằng phương thức hành động có kiểm tra, hoặc chỉ cho phép thay đổi ở phạm vi thật sự cần thiết.
+A class can be driven into any state without passing through rules. Replace setters for business properties with validated action methods, or restrict mutability to the scope truly needed.
 
-### Trả về collection nội bộ
+### Returning Internal Collections
 
-Bên gọi có thể sửa danh sách hoặc đối tượng con mà Model không biết. Hãy trả về bản sao/collection chỉ đọc và dùng value object bất biến khi thích hợp.
+Callers can mutate lists or child objects without the Model knowing. Return unmodifiable copies/collections and use immutable value objects where appropriate.
 
-### Bind request trực tiếp vào entity
+### Binding Requests Directly to Entities
 
-Request có thể ghi vào các trường ngoài ý định của form, gây over-posting và lộ bề mặt thay đổi. Hãy dùng DTO theo từng thao tác và chỉ ánh xạ các trường được phép.
+Requests can write to fields outside the form's intent, causing over-posting and exposing mutation surface. Use per-operation DTOs and map only permitted fields.
 
-### Đặt mọi quy tắc trong Controller
+### Putting All Rules in the Controller
 
-Một endpoint có thể kiểm tra đúng nhưng endpoint khác hoặc tác vụ nền có thể quên kiểm tra. Đưa bất biến và quy tắc chuyển trạng thái vào Model/domain service dùng chung; Controller giữ vai trò điều phối.
+One endpoint may check properly while another endpoint or background job forgets. Move invariants and state transition rules into shared Models/domain services; keep Controllers focused on coordination.
 
-### Cho rằng ẩn nút là phân quyền
+### Treating Hidden Buttons as Authorization
 
-Người dùng vẫn có thể gọi endpoint trực tiếp. Luôn xác thực và phân quyền ở phía máy chủ trên từng thao tác.
+Users can still call endpoints directly. Always authenticate and authorize on the server side for every operation.
 
-### Dùng ViewModel làm entity có thể ghi
+### Using a ViewModel as a Writable Entity
 
-ViewModel phục vụ hợp đồng trình bày, có thể chứa nhãn, cờ hiển thị hoặc giá trị đã định dạng. Không nên dùng nó làm nguồn sự thật để ghi trực tiếp trạng thái nghiệp vụ. Hãy chuyển dữ liệu được phép thành command/request rồi xử lý qua application service.
+A ViewModel serves a presentation contract and may contain labels, display flags, or formatted values. It should not be used as the source of truth to directly write business state. Translate permitted data into a command/request and process it through the application service.
 
-### Lưu trùng dữ liệu dẫn xuất
+### Storing Redundant Derived Data
 
-Lưu cả danh sách dòng hàng và tổng tiền mà không có cơ chế đồng bộ sẽ tạo nguy cơ sai lệch. Hãy xác định dữ liệu nào là nguồn sự thật, dữ liệu nào được tính lại và dữ liệu nào cần snapshot vì lý do nghiệp vụ.
+Storing both order lines and a total without a synchronization mechanism creates drift risk. Decide which data is the source of truth, which is recomputed, and which requires a snapshot for business reasons.
 
-## 12. Kiểm thử khả năng đóng gói và quyền thay đổi
+## 12. Testing Encapsulation and Mutation Rights
 
-Kiểm thử nên xác minh rằng mọi con đường công khai đều giữ được quy tắc, thay vì chỉ kiểm tra getter/setter có tồn tại.
+Tests should verify that all public paths uphold rules, rather than merely checking that getters/setters exist.
 
-| Cấp kiểm thử | Nội dung cần xác minh | Ví dụ |
+| Test Level | What to Verify | Example |
 |---|---|---|
-| Unit test Model | Bất biến và chuyển trạng thái | Không xác nhận đơn rỗng; không hủy đơn đã thanh toán |
-| Unit test value object | Dữ liệu đầu vào hợp lệ và bất biến | Không tạo dòng hàng có số lượng bằng 0 |
-| Unit test mapper | ViewModel chỉ chứa dữ liệu cần hiển thị | Không đưa ghi chú nội bộ vào View khách hàng |
-| Test application service | Quyền và điều phối thao tác | Người không phụ trách không thể xác nhận đơn |
-| Controller/MVC test | Binding, validation, response và lỗi | Request có trường ngoài DTO không làm thay đổi trạng thái ngoài ý muốn |
-| Integration test | Transaction, persistence và concurrency | Version cũ bị từ chối khi có cập nhật đồng thời |
+| Model unit test | Invariants and state transitions | Cannot confirm empty order; cannot cancel paid order |
+| Value object unit test | Valid input and immutability | Cannot create order line with quantity 0 |
+| Mapper unit test | ViewModel contains only intended display data | Internal notes excluded from customer View |
+| Application service test | Permissions and operation coordination | Unauthorized person cannot confirm order |
+| Controller/MVC test | Binding, validation, responses, and errors | Request with extra fields outside DTO causes no unintended state change |
+| Integration test | Transactions, persistence, and concurrency | Stale version rejected under concurrent updates |
 
-Ví dụ các trường hợp kiểm thử Model:
+Examples of Model test cases:
 
 ```java
 @Test
@@ -421,23 +421,23 @@ void returnedLinesCannotChangeInternalCollection() {
 }
 ```
 
-Các đoạn kiểm thử minh họa dùng JUnit 5 và giả định lớp `Order` ở ví dụ trước. Trong dự án thật, cần bổ sung test cho quyền truy cập, lỗi lưu trữ, transaction và hành vi đồng thời ở cấp phù hợp.
+These illustrative snippets use JUnit 5 and assume the `Order` class from the earlier example. In a real project, add tests for access control, persistence errors, transactions, and concurrent behavior at the appropriate levels.
 
-## 13. Quy trình thiết kế một thao tác thay đổi Model
+## 13. Workflow for Designing a Model Mutation Operation
 
-Khi thêm chức năng thay đổi dữ liệu trong ứng dụng MVC, có thể dùng trình tự sau:
+When adding a data-mutating feature in an MVC application, you can follow this sequence:
 
-1. **Xác định ý định người dùng:** thao tác là tạo, xác nhận, hủy, cập nhật địa chỉ hay điều chỉnh số lượng? Đặt tên command theo hành động có ý nghĩa.
-2. **Liệt kê dữ liệu đầu vào được phép:** tạo request DTO chỉ chứa những trường thao tác cần nhận. Không nhận toàn bộ entity từ trình duyệt.
-3. **Xác định bất biến:** điều kiện nào phải đúng trước và sau thao tác? Model nào chịu trách nhiệm bảo vệ chúng?
-4. **Xác định quyền truy cập:** ai được thực hiện hành động trên tài nguyên nào? Kiểm tra ở phía máy chủ trong application service hoặc policy.
-5. **Thiết kế API Model:** cung cấp phương thức hành động thay vì setter tổng quát; kiểm soát getter và collection để không lộ khả năng sửa nội bộ.
-6. **Xác định transaction và concurrency:** thao tác cần lưu những gì, có thể xung đột với request khác không, retry có an toàn không?
-7. **Tạo dữ liệu trình bày riêng:** sau khi xử lý, tạo ViewModel chứa đúng dữ liệu mà View cần đọc.
-8. **Kiểm thử từng trách nhiệm:** Model bảo vệ bất biến, service kiểm tra quyền, controller xử lý request, repository bảo đảm lưu trữ.
+1. **Identify user intent:** is the operation create, confirm, cancel, update address, or adjust quantity? Name the command after a meaningful action.
+2. **List permitted input fields:** create a request DTO containing only the fields the operation needs to accept. Never receive the entire entity from the browser.
+3. **Identify invariants:** which conditions must hold before and after the operation? Which Model is responsible for enforcing them?
+4. **Define access permissions:** who is allowed to perform the action on which resource? Check on the server side in the application service or policy.
+5. **Design the Model API:** provide action methods instead of general setters; control getters and collections so internal mutation capability is not exposed.
+6. **Determine transactions and concurrency:** what must be saved together, could requests collide, and are retries safe?
+7. **Create separate presentation data:** after processing, build a ViewModel containing only the data the View needs to read.
+8. **Test each responsibility:** the Model protects invariants, the service checks permissions, the controller handles requests, and the repository handles persistence.
 
-## Kết luận
+## Conclusion
 
-Đóng gói dữ liệu giúp Model bảo vệ cách biểu diễn và trạng thái nội bộ thông qua một giao diện công khai có chủ đích. Kiểm soát quyền thay đổi xác định ai được yêu cầu hành động, điều kiện nào phải thỏa mãn và thành phần nào chịu trách nhiệm thực thi. Trong MVC, View gửi ý định và đọc dữ liệu trình bày; Controller tiếp nhận request và điều phối; application service kiểm tra quyền và transaction; Model bảo vệ bất biến và các chuyển đổi trạng thái hợp lệ.
+Data encapsulation enables the Model to protect its internal representation and state through an intentional public interface. Controlling mutation rights determines who may request an action, which conditions must be met, and which component is responsible for enforcement. In MVC, the View submits intent and reads presentation data; the Controller receives requests and dispatches; the application service enforces authorization and transactions; the Model protects invariants and valid state transitions.
 
-Thiết kế tốt không phụ thuộc vào việc có bao nhiêu getter hay setter, mà phụ thuộc vào việc mọi thay đổi có đi qua đúng ranh giới và giữ được các quy tắc của hệ thống hay không. Khi request DTO, Model, application service và ViewModel có trách nhiệm riêng, ứng dụng dễ kiểm thử, dễ mở rộng và an toàn hơn trước dữ liệu đầu vào không đáng tin cậy.
+Good design does not depend on how many getters or setters exist, but on whether every mutation crosses the right boundaries and preserves system rules. When request DTOs, Models, application services, and ViewModels each have clear responsibilities, the application is easier to test, easier to extend, and safer against untrusted input.

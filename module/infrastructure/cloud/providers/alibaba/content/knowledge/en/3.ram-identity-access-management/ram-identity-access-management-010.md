@@ -1,307 +1,307 @@
-# Quản lý vòng đời AccessKey và thu hồi quyền trên Alibaba Cloud
+# AccessKey lifecycle management and permission revocation on Alibaba Cloud
 
-## 1. Mục tiêu bài học và bối cảnh
+## 1. Lesson objectives and context
 
-Trong hệ thống vận hành trên **Alibaba Cloud**, một dịch vụ Spring Boot có thể gọi OSS để tải tài liệu, công cụ triển khai có thể quản lý ECS/VPC và tác vụ định kỳ có thể truy cập cơ sở dữ liệu hoặc dịch vụ sự kiện. Mỗi yêu cầu API phải được xác thực bằng một danh tính và có quyền phù hợp. Nếu một ứng dụng lưu **AccessKey** trực tiếp trong mã nguồn hoặc dùng chung một khóa không được xoay vòng, việc lộ khóa có thể cho phép bên ngoài gọi API dưới danh tính của ứng dụng đó.
+In a system operating on **Alibaba Cloud**, a Spring Boot service may call OSS to download documents, deployment tools may manage ECS/VPC, and scheduled jobs may access databases or event services. Every API request must be authenticated with an identity and hold appropriate permissions. If an application stores an **AccessKey** directly in source code or shares an unrotated key, exposing that key lets external parties invoke APIs under the application's identity.
 
-**Resource Access Management (RAM)** quản lý danh tính và phân quyền truy cập tài nguyên Alibaba Cloud. Trong phạm vi module **CLOUD_PROVIDERS_ALIBABA**, bài học này tập trung vào hai công việc vận hành thường xuyên:
+**Resource Access Management (RAM)** manages identities and access permissions to Alibaba Cloud resources. Within the **CLOUD_PROVIDERS_ALIBABA** module, this lesson focuses on two routine operational tasks:
 
-1. **Quản lý vòng đời AccessKey:** kiểm soát từ khi xác định nhu cầu, cấp phát, lưu giữ, sử dụng, giám sát, xoay vòng đến vô hiệu hóa và xóa.
-2. **Thu hồi quyền truy cập:** ngừng hiệu lực của một credential hoặc loại bỏ quyền mà một user, group, role hay phiên truy cập đang có; xác minh kết quả và xử lý rủi ro phiên còn tồn tại.
+1. **AccessKey lifecycle management:** controlling everything from requirement identification, provisioning, secure storage, usage, monitoring, and rotation to disabling and deletion.
+2. **Access revocation:** ending the validity of a credential or removing permissions held by a user, group, role, or access session; verifying the outcome and handling risks from remaining sessions.
 
-Sau bài học, người học có thể thiết kế quy trình xoay vòng có kiểm thử, xử lý khóa bị lộ, phân biệt vô hiệu hóa khóa với gỡ quyền RAM và lựa chọn credential tạm thời cho ECS, container, serverless, hệ thống CI/CD hay tích hợp sự kiện. Những kỹ năng này hỗ trợ xây dựng hạ tầng **an toàn, có khả năng mở rộng, giám sát được và kiểm soát chi phí**.
+After this lesson, learners can design tested rotation workflows, respond to compromised keys, distinguish disabling a key from detaching RAM permissions, and select temporary credentials for ECS, containers, serverless, CI/CD systems, or event integrations. These skills support building infrastructure that is **secure, scalable, observable, and cost-controlled**.
 
-## 2. AccessKey là gì và vì sao cần quản lý vòng đời?
+## 2. What is an AccessKey and why manage its lifecycle?
 
-### 2.1. Thành phần của một credential API
+### 2.1. Components of an API credential
 
-Một **AccessKey pair** dài hạn thường có hai phần:
+A long-term **AccessKey pair** typically has two parts:
 
-- **AccessKey ID:** định danh của cặp khóa, được gửi kèm yêu cầu để dịch vụ nhận biết credential đang được dùng.
-- **AccessKey Secret:** bí mật dùng để tạo chữ ký xác thực yêu cầu API; phải bảo vệ như mật khẩu có quyền thao tác tài nguyên.
+- **AccessKey ID:** the identifier of the key pair, sent with requests so services know which credential is being used.
+- **AccessKey Secret:** the secret used to generate authentication signatures for API requests; must be protected like a password carrying resource permissions.
 
-Cặp khóa thường gắn với một **RAM user** hoặc loại chủ thể được Alibaba Cloud hỗ trợ. Khóa chỉ chứng minh danh tính; thao tác có được thực hiện hay không còn tùy thuộc **RAM permission policies, giới hạn có hiệu lực và chính sách của dịch vụ đích**.
+A key pair is normally attached to a **RAM user** or a principal type supported by Alibaba Cloud. The key only proves identity; whether an operation executes still depends on **RAM permission policies, effective restrictions, and target service policies**.
 
-**Security Token Service (STS)** có thể cấp **temporary credentials**, thường gồm AccessKey ID, AccessKey Secret và Security Token kèm thời hạn. Credentials này không tương đương một AccessKey dài hạn cần xoay vòng thủ công: chúng được cấp theo phiên, có hạn sử dụng và cần cơ chế tự làm mới.
+**Security Token Service (STS)** can issue **temporary credentials**, typically comprising AccessKey ID, AccessKey Secret, and Security Token with an expiration. These credentials are not equivalent to a long-term AccessKey needing manual rotation: they are issued per session, expire automatically, and require an auto-refresh mechanism.
 
-| Loại thông tin xác thực | Thời hạn và cách dùng | Rủi ro đặc trưng | Hướng ưu tiên |
+| Credential type | Lifetime and usage | Typical risk | Priority guidance |
 | --- | --- | --- | --- |
-| AccessKey dài hạn của tài khoản Alibaba Cloud chính | Gắn với tài khoản có phạm vi quyền rất lớn | Lộ khóa có thể ảnh hưởng rộng | Tránh tạo và sử dụng cho ứng dụng, công cụ tự động |
-| AccessKey dài hạn của RAM user | Tồn tại cho đến khi bị vô hiệu hóa/xóa hoặc thay đổi theo quản trị | Dễ tồn tại lâu trong pipeline, máy chủ, biến môi trường | Chỉ dùng khi chưa có cơ chế danh tính tạm thời phù hợp; giới hạn quyền |
-| Credentials STS của RAM role | Có hạn phiên, thường được SDK/runtime cấp mới khi cần | Token vẫn nhạy cảm trong thời gian còn hiệu lực; role quá rộng vẫn nguy hiểm | Ưu tiên cho workload, truy cập liên tài khoản và federation nếu được hỗ trợ |
-| Mật khẩu console/MFA | Dùng cho xác thực đăng nhập người dùng | Bị đánh cắp phiên, lừa đảo đăng nhập | Quản lý riêng; không nhầm với AccessKey API |
+| Primary Alibaba Cloud account long-term AccessKey | Tied to account with very broad permission scope | Key leakage can cause widespread impact | Avoid creating and using for apps or automation tools |
+| RAM user long-term AccessKey | Persists until disabled/deleted or changed administratively | Easily lingers in pipelines, servers, environment variables | Use only when no suitable temporary identity mechanism exists; restrict permissions |
+| RAM role STS credentials | Session-bounded, typically re-issued by SDK/runtime as needed | Tokens remain sensitive while valid; overly broad roles remain dangerous | Prefer for workloads, cross-account access, and federation when supported |
+| Console password / MFA | Used for human sign-in authentication | Session hijacking, login phishing | Manage separately; do not confuse with API AccessKeys |
 
-**MFA cho đăng nhập console không tự động bảo vệ những API call đã ký bằng AccessKey bị lộ.** Việc ngừng rủi ro API phải được thực hiện trên credential, quyền hoặc các lớp kiểm soát phù hợp.
+**MFA for console sign-in does not automatically protect API calls signed with an exposed AccessKey.** Stopping API risk must be carried out on the credential, permissions, or appropriate control layers.
 
-### 2.2. Phân biệt bốn hành động quan trọng
+### 2.2. Distinguishing four critical actions
 
-| Hành động | Tác động trực tiếp | Điểm cần nhớ |
+| Action | Direct impact | Important reminder |
 | --- | --- | --- |
-| Vô hiệu hóa AccessKey (Disable / Inactive) | Ngăn khóa dài hạn đó tiếp tục được dùng để xác thực yêu cầu mới khi trạng thái có hiệu lực | Danh tính RAM user và các quyền khác vẫn tồn tại |
-| Xóa AccessKey | Loại bỏ vĩnh viễn cặp khóa khỏi cấu hình quản trị | Phải thay thế phụ thuộc trước khi xóa theo quy trình thường |
-| Gỡ/sửa permission policy hoặc group membership | Thay đổi tập quyền của user, group hoặc role | AccessKey vẫn có thể hợp lệ cho các hành động khác còn được cho phép |
-| Thay đổi trust policy/gỡ liên kết role | Hạn chế chủ thể hoặc workload có thể tiếp tục nhận role | Cần xét cả các temporary credentials đã cấp và thời gian hiệu lực |
+| Disable AccessKey (Disable / Inactive) | Prevents that long-term key from authenticating new requests while status is effective | The RAM user identity and other permissions still exist |
+| Delete AccessKey | Permanently removes the key pair from administrative config | Dependencies must be replaced before deletion per standard procedure |
+| Detach/edit permission policy or group membership | Changes the permission set of a user, group, or role | The AccessKey may still remain valid for other permitted actions |
+| Modify trust policy / detach role | Restricts which principals or workloads can continue assuming the role | Already-issued temporary credentials and their validity windows must still be assessed |
 
-Vì vậy, **vô hiệu hóa AccessKey** và **thu hồi quyền RAM** không phải cùng một thao tác. Nếu chỉ tháo policy đọc OSS, người sở hữu khóa có thể vẫn gọi những API khác mà danh tính còn quyền. Nếu chỉ xóa AccessKey, các cách truy cập còn lại của RAM user hoặc những phiên role đã cấp cần được đánh giá riêng.
+Therefore, **disabling an AccessKey** and **revoking RAM permissions** are not the same operation. If you only detach an OSS read policy, the key holder may still invoke other APIs the identity remains authorized for. If you only delete an AccessKey, remaining access paths of the RAM user or already-issued role sessions must be evaluated separately.
 
-## 3. Vòng đời chuẩn của một AccessKey
+## 3. Standard lifecycle of an AccessKey
 
-Một hệ thống quản trị credential nên nhìn AccessKey như tài sản có người chịu trách nhiệm, mục đích và thời hạn, không phải chuỗi bí mật được cấp một lần rồi quên.
+A credential governance system should treat an AccessKey as an asset with an accountable owner, purpose, and lifetime—not a secret string issued once and forgotten.
 
 ~~~mermaid
 flowchart LR
-    A[Đề xuất nhu cầu] --> B[Phê duyệt phạm vi]
-    B --> C[Tạo AccessKey]
-    C --> D[Lưu giữ an toàn]
-    D --> E[Sử dụng và giám sát]
-    E --> F{Đến kỳ xoay vòng hoặc đổi nhu cầu?}
-    F -- Xoay vòng --> G[Tạo credential thay thế]
-    G --> H[Cập nhật các consumer]
-    H --> I[Kiểm thử rồi vô hiệu hóa khóa cũ]
-    I --> J[Xóa khóa cũ khi an toàn]
-    F -- Không còn nhu cầu --> K[Ngừng consumer và thu hồi]
+    A[Propose requirement] --> B[Approve scope]
+    B --> C[Create AccessKey]
+    C --> D[Store securely]
+    D --> E[Use and monitor]
+    E --> F{Rotation due or requirement changed?}
+    F -- Rotate --> G[Create replacement credential]
+    G --> H[Update consumers]
+    H --> I[Test then disable old key]
+    I --> J[Delete old key when safe]
+    F -- No longer needed --> K[Decommission consumers and revoke]
     K --> J
-    J --> L[Cập nhật inventory / lưu bằng chứng]
+    J --> L[Update inventory / archive evidence]
 ~~~
 
-Trong tình huống **nghi lộ khóa**, ưu tiên vô hiệu hóa credential bị ảnh hưởng ngay theo runbook ứng cứu, không chờ hoàn thành quy trình chuyển đổi thông thường.
+In a **suspected key leak** scenario, prioritize disabling the affected credential immediately per the incident response runbook rather than waiting to complete normal transition procedures.
 
-### 3.1. Giai đoạn xác định nhu cầu
+### 3.1. Requirement identification phase
 
-Trước khi tạo khóa, phải trả lời:
+Before creating a key, answer:
 
-1. Chủ thể gọi API là **con người, ứng dụng, máy ảo, container, serverless hay công cụ CI/CD**?
-2. Có hỗ trợ RAM role, STS, federation hoặc cơ chế **workload identity** thay cho khóa dài hạn không?
-3. Cần những **Action/Resource** nào trong RAM; môi trường nào (**dev, staging, prod**) và tài khoản nào?
-4. Người chịu trách nhiệm vận hành là ai; nơi nào lưu secret; ứng dụng nào phụ thuộc?
-5. Có thể xác định **thời điểm đánh giá lại nhu cầu**, quy trình thu hồi và cách xử lý khi khóa mất hiệu lực không?
+1. Is the API caller a **human, application, VM, container, serverless function, or CI/CD tool**?
+2. Is there support for RAM roles, STS, federation, or a **workload identity** mechanism instead of a long-term key?
+3. Which **Action/Resource** permissions are needed in RAM; which environment (**dev, staging, prod**) and which account?
+4. Who is the operational owner; where will the secret be stored; which applications depend on it?
+5. Can a **re-evaluation date**, revocation procedure, and outage plan if the key stops working be defined?
 
-Nếu workload chạy trên ECS, nên đánh giá **instance RAM role** trước. Với ACK hoặc dịch vụ serverless, chọn cơ chế role/credential phù hợp sản phẩm và SDK đang dùng. Một khóa dài hạn chỉ nên là ngoại lệ đã được giải thích.
+If a workload runs on ECS, evaluate an **instance RAM role** first. With ACK or serverless services, pick the role/credential mechanism fitting the product and SDK in use. A long-term key should only be a justified exception.
 
-### 3.2. Giai đoạn cấp phát
+### 3.2. Provisioning phase
 
-Với một RAM user thực sự cần AccessKey:
+For a RAM user that genuinely requires an AccessKey:
 
-- Tạo danh tính RAM user riêng cho phạm vi sử dụng có thể truy vết; tránh chia sẻ một user giữa nhiều hệ thống độc lập.
-- Gán **custom policy** giới hạn hành động và tài nguyên, kiểm tra cả các quyền quản trị RAM và các đường leo thang đặc quyền.
-- Tạo AccessKey bằng giao diện hoặc API quản lý được cấp quyền; ghi nhận **AccessKey ID, chủ sở hữu, mục đích, nơi dùng, thời điểm tạo và kỳ đánh giá** vào inventory an toàn.
-- Lưu **AccessKey Secret** ngay khi được tạo vào cơ chế quản lý bí mật được chấp thuận. Không kỳ vọng có thể đọc lại bí mật từ console ở lần sau.
-- Không gửi secret bằng chat, ticket, email, tệp chia sẻ công cộng, lệnh shell bị ghi lịch sử hoặc nhật ký pipeline.
+- Create a dedicated RAM user for a traceable usage scope; avoid sharing one user across independent systems.
+- Attach a **custom policy** restricting actions and resources, checking RAM admin permissions and privilege-escalation paths as well.
+- Create the AccessKey via authorized management UI or API; record **AccessKey ID, owner, purpose, where used, creation time, and review period** in a secure inventory.
+- Store **AccessKey Secret** immediately upon creation in an approved secrets manager. Do not expect to read the secret again from the console later.
+- Never send secrets via chat, tickets, email, public shared files, shell commands recorded in history, or pipeline logs.
 
-Khả năng tạo đồng thời bao nhiêu cặp AccessKey, trạng thái và thao tác quản trị cụ thể có thể tùy loại danh tính và phiên bản dịch vụ. **Kiểm tra giới hạn hiện hành** trước khi thiết kế vòng xoay có thời gian tồn tại song song hai khóa.
+How many AccessKey pairs can exist simultaneously, their statuses, and exact management actions can depend on identity type and service version. **Check current limits** before designing a rotation window with two keys coexisting in parallel.
 
-### 3.3. Giai đoạn lưu trữ và phân phối
+### 3.3. Storage and distribution phase
 
-Lựa chọn điển hình là kho bí mật có kiểm soát truy cập, chẳng hạn **Secrets Manager** của Alibaba Cloud KMS khi phù hợp. Kho lưu trữ phải có quyền đọc giới hạn theo workload, ghi nhật ký truy cập, chính sách mã hóa, lịch đánh giá và cơ chế triển khai ứng dụng nhận giá trị mới.
+A typical choice is an access-controlled secrets store, such as Alibaba Cloud KMS **Secrets Manager** when suitable. The store must have workload-scoped read permissions, access logging, encryption policies, review schedules, and a deployment mechanism for applications to pick up new values.
 
-Tránh các vị trí dễ lộ:
+Avoid leak-prone locations:
 
-- File cấu hình đưa lên Git, image container, JAR hoặc Dockerfile.
-- File môi trường được sao lưu, chia sẻ hoặc ghi vào artifact build mà không kiểm soát.
-- Biến môi trường bị in ra khi bật chế độ debug hay xuất báo cáo sự cố.
-- Tham số truy vấn URL, stdout/stderr, log exception và telemetry chứa nguyên secret.
-- Một khóa chung cho nhiều dịch vụ làm khó khoanh vùng khi cần thu hồi.
+- Config files committed to Git, container images, JARs, or Dockerfiles.
+- Environment files backed up, shared, or written into build artifacts without controls.
+- Environment variables printed when enabling debug mode or exporting incident reports.
+- URL query parameters, stdout/stderr, exception logs, and telemetry containing raw secrets.
+- One shared key across many services, making isolation hard when revocation is needed.
 
-**Biến môi trường** có thể là kênh truyền cấu hình trong một số nền tảng, nhưng không tự trở thành kho bí mật an toàn; cần đánh giá ai có quyền xem biến, bản sao tiến trình, bản ghi CI/CD và cơ chế thay đổi giá trị.
+**Environment variables** can serve as a config delivery channel on some platforms, yet are not inherently a secure secrets vault; evaluate who can inspect variables, process copies, CI/CD logs, and value-change mechanisms.
 
-### 3.4. Giai đoạn sử dụng và giám sát
+### 3.4. Usage and monitoring phase
 
-Ứng dụng dùng SDK/credential provider chính thức phù hợp, giao tiếp qua TLS, giới hạn quyền mạng và không xây dựng logic ký yêu cầu riêng nếu không cần. Cần quan sát:
+Applications use compatible official SDKs/credential providers, communicate over TLS, restrict network access, and avoid writing custom request-signing logic unless necessary. Observe:
 
-- Hoạt động API của principal và AccessKey ID khi dịch vụ ghi nhận.
-- Hành động nhạy cảm như tạo tài nguyên, thay đổi policy, gán role, đọc/xóa dữ liệu, tạo khóa khác.
-- Đột biến số lượng yêu cầu, lỗi xác thực/ủy quyền, truy cập bất thường từ địa chỉ hoặc vùng không mong đợi.
-- Credential cũ không rõ owner, khóa ít dùng hoặc không còn dùng nhưng vẫn Active.
-- Ứng dụng còn phụ thuộc khóa cũ sau khi đã triển khai khóa mới.
+- API activity of the principal and AccessKey ID when recorded by services.
+- Sensitive actions such as creating resources, changing policies, attaching roles, reading/deleting data, or creating additional keys.
+- Spikes in request counts, authentication/authorization errors, or anomalous access from unexpected addresses or regions.
+- Old credentials with unclear owners, rarely used or unused keys remaining Active.
+- Applications still relying on an old key after a new key has been rolled out.
 
-**ActionTrail** và cơ chế audit liên quan có thể hỗ trợ điều tra thao tác API; khả năng hiển thị principal, AccessKey ID, log theo dịch vụ và thời gian lưu tùy cấu hình. Chỉ ghi metadata cần thiết; tuyệt đối không log AccessKey Secret hoặc STS Security Token.
+**ActionTrail** and related audit mechanisms can help investigate API operations; visibility of principal, AccessKey ID, per-service logs, and retention period depend on configuration. Record only necessary metadata; never log AccessKey Secrets or STS Security Tokens.
 
-## 4. Kiểm kê credential: điều kiện để thu hồi an toàn
+## 4. Credential inventory: prerequisite for safe revocation
 
-Không thể xoay vòng chắc chắn nếu không biết khóa đang được ai sử dụng. Mỗi cặp khóa dài hạn nên có một bản ghi inventory tối thiểu:
+Rotation cannot be executed reliably without knowing who uses a key. Every long-term key pair should have a minimal inventory record:
 
-| Trường | Ví dụ minh họa | Tại sao cần |
+| Field | Illustrative example | Why needed |
 | --- | --- | --- |
-| Credential ID | ID đã che bớt, chẳng hạn AKID-...-7X2 | Đối chiếu audit; không chứa secret |
-| Principal | RAM user: svc-legacy-report | Xác định danh tính chịu quyền |
-| Owner | Nhóm tích hợp báo cáo | Người nhận cảnh báo và quyết định |
-| Môi trường | production | Tránh nhầm với dev |
-| Hệ thống tiêu thụ | Job report trên máy chủ bên ngoài cloud | Biết nơi phải cập nhật khóa |
-| Quyền | OSS GetObject với bucket/prefix cụ thể | Đánh giá quyền tối thiểu |
-| Lưu trữ | Secrets Manager / kho bí mật được phê duyệt | Tìm nơi quản lý giá trị mới |
-| Trạng thái | Active / Inactive / đã xóa | Theo dõi vòng đời |
-| Ngày tạo, kỳ đánh giá | Theo hồ sơ thực tế | Lập lịch kiểm tra/xoay vòng |
-| Quy trình thay thế | Runbook và người trực | Phục hồi khi deploy lỗi |
-| Bằng chứng sử dụng | Log/audit và ngày kiểm tra cuối | Xác định khóa thực sự không còn dùng |
+| Credential ID | Masked ID, e.g., AKID-...-7X2 | Audit correlation; contains no secret |
+| Principal | RAM user: svc-legacy-report | Identifies the authorized identity |
+| Owner | Reporting integration team | Recipient of alerts and decisions |
+| Environment | production | Avoids confusing with dev |
+| Consuming systems | Report job on external non-cloud server | Identifies where the key must be updated |
+| Permissions | OSS GetObject with specific bucket/prefix | Evaluates least privilege |
+| Storage | Secrets Manager / approved vault | Locates where new values are managed |
+| Status | Active / Inactive / deleted | Tracks lifecycle state |
+| Creation date, review period | Per actual record | Schedules reviews/rotations |
+| Replacement procedure | Runbook and on-call owner | Recovery if deployment fails |
+| Usage evidence | Logs/audit and last verified date | Confirms the key is truly unused |
 
-Inventory **không được chứa AccessKey Secret**. Nếu cần ghi AccessKey ID đầy đủ trong hệ thống quản trị nội bộ, cũng phải kiểm soát quyền xem và không chuyển nó thành nơi lưu credential hoàn chỉnh.
+The inventory **must never contain AccessKey Secrets**. Even if full AccessKey IDs are stored in an internal governance system, restrict view access and never turn it into a complete credential store.
 
-Một lỗi phổ biến là tạo khóa cho một script nhỏ rồi không ghi tên hệ thống sở hữu; vài tháng sau không ai dám vô hiệu hóa vì sợ gián đoạn. Ghi nhận consumer từ đầu giúp việc thu hồi có thể kiểm chứng.
+A common mistake is creating a key for a small script without recording the owning system; months later no one dares disable it for fear of an outage. Recording consumers from the start makes revocation verifiable.
 
-## 5. Xoay vòng AccessKey khi hệ thống đang hoạt động
+## 5. Rotating an AccessKey while the system is running
 
-**Rotation** thay credential đang sử dụng bằng credential mới mà vẫn giữ chức năng nghiệp vụ. Với hệ thống production, hãy tách bạch **đưa khóa mới vào dùng** và **vô hiệu hóa/xóa khóa cũ**.
+**Rotation** replaces an active credential with a new one while preserving business functionality. For production systems, separate **putting the new key into use** from **disabling/deleting the old key**.
 
-### 5.1. Chuẩn bị
+### 5.1. Preparation
 
-1. Xác nhận khóa cũ thuộc RAM user nào, đang Active hay Inactive, có policy nào và có bao nhiêu consumer.
-2. Kiểm tra giới hạn số AccessKey cùng tồn tại và khả năng tạo khóa thay thế trước khi vô hiệu hóa khóa hiện tại.
-3. Lập danh sách máy chủ, bản sao ứng dụng, worker, cron job, CI/CD, tool quản trị và môi trường recovery.
-4. Xác định cách ứng dụng **đọc lại secret**: tải cấu hình mỗi lần khởi động, refresh theo phiên hay cần restart/rollout.
-5. Xác định bài kiểm thử API thành công, bài kiểm thử Deny, biểu đồ lỗi xác thực, người chịu trách nhiệm và rollback.
-6. Chọn cửa sổ triển khai nếu hệ thống không có cơ chế thay đổi secret không gián đoạn.
+1. Confirm which RAM user owns the old key, whether it is Active or Inactive, its attached policies, and how many consumers use it.
+2. Check concurrent AccessKey count limits and ability to create a replacement key before disabling the current key.
+3. List all servers, app replicas, workers, cron jobs, CI/CD, admin tools, and recovery environments.
+4. Determine how the application **re-reads secrets**: loaded at startup only, refreshed per session, or requiring restart/rollout.
+5. Define positive API tests, Deny tests, auth error charts, accountable owners, and rollback plans.
+6. Pick a maintenance window if the system lacks zero-downtime secret reload.
 
-### 5.2. Quy trình overlap có kiểm soát
+### 5.2. Controlled overlap procedure
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Quản trị RAM
-    participant S as Kho bí mật
-    participant W as Workload / các consumer
-    participant API as Dịch vụ Alibaba Cloud
-    A->>A: Tạo AccessKey mới cho principal được phép
-    A->>S: Lưu secret mới / phiên bản mới
-    S-->>W: Phân phối theo cơ chế an toàn
-    W->>API: Gọi thử API bằng credential mới
-    API-->>W: Phản hồi thành công và đúng quyền
-    W-->>A: Kết quả kiểm thử / xác nhận rollout
-    A->>A: Vô hiệu hóa AccessKey cũ
-    W->>API: Gọi lại sau vô hiệu hóa
-    API-->>W: Ứng dụng tiếp tục dùng khóa mới
-    A->>A: Kiểm tra audit, xóa khóa cũ theo runbook
+    participant A as RAM Admin
+    participant S as Secrets Store
+    participant W as Workloads / Consumers
+    participant API as Alibaba Cloud Services
+    A->>A: Create new AccessKey for authorized principal
+    A->>S: Save new secret / new version
+    S-->>W: Distribute via secure mechanism
+    W->>API: Test API call with new credential
+    API-->>W: Success response with right permissions
+    W-->>A: Test results / rollout confirmation
+    A->>A: Disable old AccessKey
+    W->>API: Call again after disabling
+    API-->>W: App continues using new key
+    A->>A: Check audit logs, delete old key per runbook
 ~~~
 
-**Các bước thực hiện:**
+**Execution steps:**
 
-**Bước 1 — Tạo khóa mới.** Tạo AccessKey thứ hai cho danh tính hiện hữu nếu sản phẩm và giới hạn cho phép. Nếu không thể tồn tại song song, cần một phương án chuyển đổi khác đã kiểm thử (ví dụ chuyển consumer sang role hoặc danh tính thay thế) và kế hoạch gián đoạn có kiểm soát.
+**Step 1 — Create new key.** Create a second AccessKey for the existing identity if product and limits allow. If two keys cannot coexist, prepare another tested transition plan (e.g., migrating consumers to a role or alternate identity) and a controlled downtime window.
 
-**Bước 2 — Lưu phiên bản secret mới.** Ghi vào kho bí mật; đánh dấu phiên bản hoặc alias rõ ràng. Không ghi giá trị vào issue tracker hoặc pipeline log.
+**Step 2 — Store new secret version.** Write it to the secrets vault; mark the version or alias clearly. Never paste values into issue trackers or pipeline logs.
 
-**Bước 3 — Cập nhật từng consumer.** Triển khai cấu hình mới trên toàn bộ instance, worker, tác vụ theo lịch, môi trường standby và bước chạy CI/CD có liên quan. Nếu ứng dụng chỉ tải cấu hình khi khởi động thì phải restart/rollout đúng quy trình. Kiểm tra các process cũ và bản sao không còn giữ secret cũ trong bộ nhớ.
+**Step 3 — Update each consumer.** Deploy the new configuration across all instances, workers, scheduled jobs, standby environments, and relevant CI/CD steps. If an application loads config only on startup, restart/roll out per procedure. Verify old processes and replicas no longer hold the old secret in memory.
 
-**Bước 4 — Kiểm thử quyền và tính ổn định.** Thực hiện API call hợp lệ, một API call ngoài phạm vi quyền và tác vụ nghiệp vụ end-to-end. Theo dõi lỗi xác thực, lỗi STS (nếu có), thời gian đáp ứng và thông tin audit có thể đối chiếu.
+**Step 4 — Verify permissions and stability.** Run a valid API call, an out-of-scope API call, and an end-to-end business task. Monitor authentication errors, STS errors (if any), latency, and correlatable audit events.
 
-**Bước 5 — Vô hiệu hóa khóa cũ.** Chỉ khi các consumer đã được xác nhận dùng khóa mới và đã có rollback hợp lý, chuyển khóa cũ sang trạng thái Inactive/Disabled. Tiếp tục giám sát để phát hiện consumer bị bỏ sót.
+**Step 5 — Disable old key.** Only after consumers are confirmed on the new key and a reasonable rollback exists, switch the old key to Inactive/Disabled. Continue monitoring to catch any missed consumer.
 
-**Bước 6 — Xóa khóa cũ.** Khi thời gian theo dõi và tiêu chí xác nhận an toàn theo runbook đã đạt, xóa khóa cũ để giảm số credential có hiệu lực và tránh vô tình kích hoạt lại.
+**Step 6 — Delete old key.** Once the observation window and safety confirmation criteria in the runbook are met, delete the old key to reduce active credentials and prevent accidental reactivation.
 
-**Bước 7 — Cập nhật inventory.** Ghi ngày thay thế, trạng thái cũ/mới, kết quả kiểm thử, hệ thống ảnh hưởng và người phê duyệt. Chuẩn bị kỳ kiểm tra tiếp theo.
+**Step 7 — Update inventory.** Record replacement date, old/new statuses, test results, impacted systems, and approver. Schedule the next review cycle.
 
-### 5.3. Rollback khi triển khai khóa mới không thành công
+### 5.3. Rollback if new key rollout fails
 
-Nếu ứng dụng lỗi **trước khi vô hiệu hóa** khóa cũ, có thể khôi phục consumer về phiên bản secret trước đó trong thời gian ngắn, điều tra và triển khai lại. Nếu đã vô hiệu hóa khóa cũ nhưng rollback cần dùng lại nó, **chỉ kích hoạt lại trong trường hợp khóa cũ không bị nghi xâm phạm**, sau khi người có trách nhiệm đánh giá rủi ro.
+If the application fails **before disabling** the old key, consumers can briefly revert to the previous secret version, investigate, and redeploy. If the old key was already disabled and rollback requires reusing it, **re-enable it only if the old key is not suspected of compromise**, after risk assessment by the accountable owner.
 
-Nếu rotation phát sinh từ **sự cố lộ khóa**, không bật lại khóa cũ để khôi phục dịch vụ. Hãy sửa cấu hình, tạo khóa mới hoặc chuyển sang role và khôi phục theo kế hoạch ứng cứu.
+If rotation stemmed from a **key leakage incident**, never re-enable the old key to restore service. Fix the configuration, issue a new key or migrate to a role, and recover per incident plan.
 
-Rollback phải xử lý cả biến môi trường, bộ nhớ tiến trình, container rollout, cache, tác vụ định kỳ và cấu hình standby. Chỉ đổi giá trị trong kho bí mật chưa đảm bảo mọi consumer đã nạp lại.
+Rollback must account for environment variables, process memory, container rollouts, caches, scheduled jobs, and standby configs. Changing the value in the secrets store alone does not ensure every consumer has reloaded it.
 
-### 5.4. Các cơ chế rotation cần phân biệt
+### 5.4. Rotation mechanisms to distinguish
 
-| Cơ chế | Ưu điểm | Điều cần xác minh |
+| Mechanism | Advantage | What to verify |
 | --- | --- | --- |
-| Thay thủ công có runbook | Rõ người kiểm soát và kết quả kiểm thử | Dễ bỏ sót consumer, phụ thuộc lịch và con người |
-| Tự động tạo/cập nhật secret theo workflow được phê duyệt | Giảm thao tác lặp lại | Phải có kiểm thử, đồng bộ nhiều consumer, cơ chế rollback và xử lý lỗi |
-| Dùng RAM role + STS thay AccessKey dài hạn | Giảm nhu cầu quản trị khóa cố định trong ứng dụng | Trust policy, permission policy, SDK refresh, thời lượng phiên |
-| Federation/SSO cho người dùng | Giảm số khóa API cấp cho nhân sự | Khả năng tích hợp IdP, lifecycle nhân sự và nhật ký audit |
+| Manual replacement with runbook | Clear human oversight and test results | Easy to miss a consumer; depends on schedules and people |
+| Automated secret creation/update via approved workflow | Reduces repetitive toil | Must include tests, multi-consumer sync, rollback, and error handling |
+| RAM role + STS instead of long-term AccessKey | Eliminates fixed key management in apps | Trust policy, permission policy, SDK refresh, session duration |
+| Federation/SSO for human users | Reduces API keys issued to staff | IdP integration capability, personnel lifecycle, and audit logs |
 
-Không mặc định một chức năng tự động rotation có sẵn cho mọi loại AccessKey hoặc mọi sản phẩm. Kiểm tra phiên bản dịch vụ, SDK và cách cấu hình thực tế.
+Do not assume an automatic rotation feature exists out of the box for every AccessKey type or product. Verify service version, SDK, and actual configuration options.
 
-## 6. Thu hồi quyền: chọn đúng đối tượng cần ngăn truy cập
+## 6. Permission revocation: choosing the right target to block access
 
-"Thu hồi quyền" có thể có nhiều phạm vi. Phải xác định rõ yêu cầu là **chặn một khóa**, **chặn toàn bộ user**, **gỡ một loại hành động**, **ngăn cấp phiên role mới**, hay **chấm dứt truy cập một tài nguyên**.
+"Revoking permissions" can take many scopes. Clarify whether the requirement is **blocking one key**, **blocking an entire user**, **removing one action type**, **preventing new role sessions**, or **terminating access to a resource**.
 
-### 6.1. Ma trận hành động và phạm vi
+### 6.1. Action and scope matrix
 
-| Mục tiêu | Biện pháp điển hình | Cần kiểm tra thêm |
+| Goal | Typical measure | Additional checks needed |
 | --- | --- | --- |
-| Ngừng một AccessKey bị lộ | Vô hiệu hóa/xóa đúng cặp khóa | Những khóa khác của user; audit các hành động đã xảy ra |
-| Ngừng quyền OSS của một RAM user | Gỡ/sửa policy trực tiếp và group liên quan; xem xét resource policy | Khóa user có thể vẫn dùng cho quyền khác |
-| Ngừng toàn bộ hoạt động của một RAM user | Vô hiệu hóa tất cả AccessKey, quyền console và đường truy cập khác; thu hồi/sửa quyền theo quy trình | Các phiên đã xác thực, vai trò có thể assume và tài nguyên còn liên kết |
-| Nhân sự rời nhóm | Xóa membership, gỡ policy trực tiếp không còn phù hợp | Quyền từ group khác, role/federation và token hiện hữu |
-| Ngừng ứng dụng ECS gọi OSS | Sửa quyền của role hoặc gỡ role khỏi ECS; đóng đường truy cập nếu cần | Temporary credentials đã cấp, ứng dụng dùng credential nguồn khác |
-| Chặn đối tác nhận cross-account role mới | Sửa trust policy và quyền assume role liên quan | Các phiên đã được cấp, role khác cùng đối tác |
-| Chặn ghi/xóa vào bucket | Dùng các lớp policy, cấu hình bảo vệ tài nguyên và quy trình bảo mật thích hợp | Những principal khác còn quyền và cơ chế truy cập ngoài ý muốn |
+| Stop a leaked AccessKey | Disable/delete that exact key pair | Other keys of the user; audit past actions |
+| Stop a RAM user's OSS permissions | Detach/edit direct and group policies; check resource policies | User's key may still work for other remaining permissions |
+| Stop all activity of a RAM user | Disable all AccessKeys, console access, and other access paths; revoke/edit policies per workflow | Authenticated sessions, assumable roles, and still-linked resources |
+| Personnel leaves a team | Remove membership, detach direct policies no longer fitting | Permissions from other groups, roles/federation, and existing tokens |
+| Stop an ECS app from calling OSS | Edit role permissions or detach role from ECS; close access paths if needed | Already-issued temporary credentials, apps using another credential source |
+| Block partner from obtaining new cross-account role | Edit trust policy and related assume-role permissions | Already-issued sessions, other roles with the same partner |
+| Block writes/deletes to a bucket | Use policy layers, resource protection settings, and appropriate security workflows | Other principals holding permissions and unintended access paths |
 
-Đừng dựa vào **tên RAM user** hoặc tên máy chủ để suy diễn credential đang dùng. Cần kiểm tra principal thực sự trong request, môi trường SDK và lịch sử audit.
+Do not rely on a **RAM user's name** or hostname to guess which credential is being used. Inspect the actual principal in requests, SDK environment, and audit history.
 
-### 6.2. Đánh giá chính sách khi thu hồi
+### 6.2. Policy evaluation during revocation
 
-RAM áp dụng nguyên tắc **mặc định từ chối khi không có Allow phù hợp**, đồng thời một **Deny tường minh** có thể chặn quyền dù nơi khác có Allow. Ví dụ, user thuộc group Developers còn có policy đọc OSS gắn trực tiếp; chỉ xóa khỏi group chưa chắc thu hồi được quyền đọc đó.
+RAM applies **default deny when no matching Allow exists**, and an **explicit Deny** can block permission even when an Allow exists elsewhere. For example, a user in the Developers group also has an OSS read policy attached directly; merely removing them from the group may not revoke that read permission.
 
-Trước khi tuyên bố quyền đã được thu hồi:
+Before declaring permissions revoked:
 
-1. Xác định các policy gán trực tiếp, qua group, trên role hoặc các giới hạn khác có liên quan.
-2. Xem **Action** và **Resource** của request thực tế, không chỉ tên policy.
-3. Xem policy tài nguyên (ví dụ bucket) và các quyền truy cập đặc biệt như URL được ký theo thời hạn nếu ứng dụng phát hành chúng.
-4. Gửi một yêu cầu API thử nghiệm bằng đúng danh tính hoặc phiên đang đánh giá; kết quả mong đợi là bị từ chối.
-5. Lưu lại bằng chứng và xác định có cần kiểm thử lại sau khi chính sách lan truyền đầy đủ hay không.
+1. Identify all direct policies, group-inherited policies, role policies, or other relevant constraints.
+2. Check the actual request's **Action** and **Resource**, not just policy names.
+3. Inspect resource policies (e.g., bucket) and special access grants such as time-limited signed URLs if the app issues them.
+4. Send a test API request using the exact identity or session under evaluation; expected outcome is denial.
+5. Save evidence and determine whether re-testing is needed once policy changes propagate fully.
 
-**Lưu ý về signed URL:** Nếu ứng dụng phát URL truy cập OSS đã ký và chưa hết hạn, việc gỡ quyền của người dùng trong ứng dụng chưa chắc lập tức làm URL đã phát mất hiệu lực. Cần thiết kế thời hạn URL, khóa ký, chính sách bucket và cơ chế chặn truy cập theo yêu cầu sản phẩm. Không coi thu hồi ở tầng ứng dụng là cơ chế tức thời cho mọi đường truy cập cloud.
+**Note on signed URLs:** If an application issues unexpired signed OSS URLs, revoking the user's application permissions does not necessarily invalidate already-issued URLs immediately. Design URL lifetimes, signing keys, bucket policies, and blocking mechanisms per product requirements. Do not treat application-layer revocation as an instant cutoff for all cloud access paths.
 
-### 6.3. Thu hồi RAM role và temporary credentials
+### 6.3. Revoking RAM roles and temporary credentials
 
-Một RAM role có hai phần cần kiểm soát:
+A RAM role has two parts to control:
 
-- **Trust policy:** ai được phép tiếp tục assume role.
-- **Permission policy:** phiên role được làm gì sau khi assume.
+- **Trust policy:** who can continue assuming the role.
+- **Permission policy:** what a role session can do after assuming.
 
-Khi gỡ một principal khỏi trust policy hoặc gỡ role khỏi ECS, principal có thể không lấy được **phiên mới**. Tuy nhiên, **temporary credentials đã phát hành trước đó có thời hạn riêng**. Khả năng chặn ngay các phiên đã phát còn phụ thuộc cách đánh giá permission policy và cơ chế thu hồi/giới hạn phiên được dịch vụ hỗ trợ.
+Removing a principal from a trust policy or detaching a role from ECS stops the principal from obtaining **new sessions**. However, **previously issued temporary credentials have their own expiration window**. Whether active sessions are blocked immediately depends on how permission policies are evaluated and on session revocation/limitation mechanisms supported by the service.
 
-Vì vậy, khi cần dừng truy cập khẩn cấp:
+Therefore, when emergency access termination is required:
 
-- Chặn việc cấp phiên mới.
-- Giảm hoặc thu hồi quyền của role theo phạm vi sự cố.
-- Áp dụng các kiểm soát bổ sung ở tài nguyên hoặc mạng khi cần, cân nhắc tác động.
-- Xác minh bằng yêu cầu API thực tế và audit đến hết cửa sổ rủi ro.
-- Xem lại thời lượng phiên mặc định/tối đa khi thiết kế mới; phiên quá dài làm tăng thời gian phơi nhiễm.
+- Block issuance of new sessions.
+- Reduce or revoke the role's permissions per incident scope.
+- Apply additional controls at the resource or network layer as needed, weighing impact.
+- Verify with real API requests and audits through the end of the risk window.
+- Review default/maximum session durations in new designs; overly long sessions increase the exposure window.
 
-Không cam kết rằng "xóa role" hoặc "xóa AccessKey" sẽ tức thì vô hiệu hóa mọi temporary token đã cấp trong mọi trường hợp.
+Never promise that "deleting a role" or "deleting an AccessKey" instantaneously invalidates every issued temporary token in all cases.
 
-### 6.4. Thu hồi khi nhân sự nghỉ việc hoặc đổi vai trò
+### 6.4. Revocation when staff leave or change roles
 
-Quy trình offboarding bao gồm nhiều lớp hơn thao tác xóa user:
+Offboarding involves more layers than deleting a user:
 
-1. Ghi nhận thời điểm ngừng truy cập, danh sách tài khoản và phạm vi hệ thống.
-2. Vô hiệu hóa đường đăng nhập phù hợp; thu hồi các AccessKey do người đó sở hữu.
-3. Loại bỏ group membership và policy trực tiếp không còn cần.
-4. Kiểm tra các role mà danh tính được phép assume, cơ chế federation và phiên đã cấp.
-5. Thu hồi quyền trên kho bí mật, CI/CD, máy quản lý, backup và công cụ khác có thể vẫn chứa credential.
-6. Kiểm tra tác vụ tự động phụ thuộc danh tính cá nhân; chuyển sang service identity/role thuộc nhóm quản lý.
-7. Xác minh login/API bị từ chối tại các ranh giới chính, theo dõi audit và lưu bằng chứng.
+1. Record access cutoff time, account list, and system scope.
+2. Disable appropriate login paths; revoke AccessKeys owned by that person.
+3. Remove group memberships and unneeded direct policies.
+4. Check roles the identity could assume, federation mechanisms, and issued sessions.
+5. Revoke access on secrets vaults, CI/CD, bastion/admin hosts, backups, and other tools that might still hold credentials.
+6. Check automated jobs relying on personal identities; migrate them to team-managed service identities/roles.
+7. Verify login/API denial at key boundaries, monitor audits, and archive evidence.
 
-Giữ lại bản ghi audit theo chính sách tổ chức, không xóa log chỉ vì user đã bị thu hồi.
+Retain audit logs per organizational policy; never delete logs simply because the user has been revoked.
 
-## 7. Runbook sự cố: AccessKey bị lộ hoặc bị nghi dùng trái phép
+## 7. Incident runbook: AccessKey leaked or suspected unauthorized use
 
-Giả sử khóa RAM user của một dịch vụ tạo báo cáo bị đưa lên repository. Đây là sự cố bảo mật cần **khoanh vùng và thu hồi nhanh**, khác với rotation định kỳ.
+Suppose a RAM user key for a report-generation service was pushed to a repository. This is a security incident requiring **rapid containment and revocation**, distinct from routine rotation.
 
-### 7.1. Thứ tự xử lý
+### 7.1. Response sequence
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện nghi lộ khóa] --> B[Khoanh vùng principal và credential]
-    B --> C[Vô hiệu hóa khóa bị ảnh hưởng]
-    C --> D[Chặn đường cấp quyền/phiên khác nếu cần]
-    D --> E[Kiểm tra audit và phạm vi tác động]
-    E --> F[Tạo danh tính/credential an toàn thay thế]
-    F --> G[Khôi phục consumer và kiểm thử]
-    G --> H[Xóa secret lộ khỏi nguồn phân phối]
-    H --> I[Rà soát hậu sự cố và kiểm soát ngăn tái diễn]
+    A[Detect suspected key leak] --> B[Scope principal and credential]
+    B --> C[Disable affected key]
+    C --> D[Block other permission/session paths if needed]
+    D --> E[Audit logs and impact scope]
+    E --> F[Provision safe replacement identity/credential]
+    F --> G[Restore consumers and test]
+    G --> H[Purge leaked secret from distribution sources]
+    H --> I[Post-incident review and preventive controls]
 ~~~
 
-**Bước 1 — Xác định sự cố.** Từ cảnh báo quét secret, phản ánh của đối tác hoặc audit bất thường, xác nhận loại credential và chủ sở hữu. Tránh sao chép bí mật sang hệ thống ghi chép mới để "đối chiếu".
+**Step 1 — Confirm the incident.** From secret-scanning alerts, partner reports, or anomalous audits, verify credential type and owner. Avoid copying the secret into new tracking systems "for cross-checking."
 
-**Bước 2 — Khoanh vùng và vô hiệu hóa.** Xác định cặp AccessKey cụ thể, vô hiệu hóa ngay theo quyền hạn và playbook; nếu không chắc credential nào bị lộ, đánh giá các khóa còn lại của cùng principal. Cân nhắc tạm hạn chế quyền hoặc chủ thể liên quan khi có dấu hiệu lạm dụng đang diễn ra.
+**Step 2 — Scope and disable.** Identify the specific AccessKey pair and disable it immediately per authorization and playbook; if unsure which credential leaked, evaluate remaining keys of the same principal. Consider temporarily restricting permissions or related principals if active abuse is detected.
 
-**Bước 3 — Kiểm tra truy cập còn lại.** Xem các API đã gọi, thay đổi policy, tạo AccessKey mới, cấp role, thay đổi tài nguyên, truy xuất dữ liệu, hoạt động bất thường và các temporary credentials có thể đã phát hành.
+**Step 3 — Check remaining access.** Inspect called APIs, policy changes, newly created AccessKeys, role assumptions, resource changes, data access, unusual activity, and temporary credentials that may have been issued.
 
-**Bước 4 — Phục hồi an toàn.** Cấp credential mới ở mức quyền tối thiểu hoặc chuyển workload sang role/STS, cập nhật kho bí mật và mọi consumer. Chỉ mở lại luồng nghiệp vụ sau khi thử chức năng và quyền từ chối.
+**Step 4 — Recover safely.** Issue a new least-privilege credential or migrate the workload to a role/STS, updating the secrets vault and all consumers. Reopen business flows only after testing functionality and denied permissions.
 
-**Bước 5 — Thu dọn đường lộ.** Loại bỏ secret khỏi mã/config/tài liệu, kiểm tra bản sao trong artifact, log, cache, pipeline và lịch sử commit theo khả năng, đồng thời xử lý bằng chứng đúng quy trình. **Xóa khỏi Git không làm khóa đã lộ trở nên an toàn**; vô hiệu hóa mới là biện pháp chính.
+**Step 5 — Clean up leak path.** Remove the secret from code/configs/docs, check copies in artifacts, logs, caches, pipelines, and commit history where feasible, while preserving evidence properly. **Deleting from Git does not make a leaked key safe**; disabling the key is the primary mitigation.
 
-**Bước 6 — Hậu kiểm.** Tổng kết nguyên nhân, mức ảnh hưởng, thời điểm phát hiện và thu hồi, thiết kế cảnh báo, cải thiện quyền tối thiểu và tiêu chuẩn phân phối secret.
+**Step 6 — Post-mortem.** Summarize root cause, blast radius, detection and revocation timestamps, design alerts, tighten least privilege, and improve secret distribution standards.
 
-### 7.2. Ví dụ điều tra bằng dấu vết đã che
+### 7.2. Investigation example with masked trace
 
 ~~~text
 2026-11-29T10:10:00Z  finding=secret-exposed
@@ -313,22 +313,22 @@ result=success
 evidence=incident-ticket-internal
 ~~~
 
-Đây là log **minh họa**, không phải định dạng audit chuẩn của Alibaba Cloud; chỉ chứa thông tin đủ truy vết. Trong thực tế cần xác thực từ nguồn audit được cấu hình, giữ timestamp đúng múi giờ và kiểm soát quyền xem hồ sơ sự cố.
+This log is **illustrative**, not Alibaba Cloud's standard audit format; it contains only enough details for traceability. In practice, verify against configured audit sources, keep timestamps in consistent timezones, and restrict access to incident records.
 
-### 7.3. Tránh những phản ứng làm tình hình xấu hơn
+### 7.3. Avoid reactions that make things worse
 
-- **Chỉ thay mật khẩu console:** không nhất thiết chặn API đã ký bằng AccessKey.
-- **Chỉ xóa dòng secret khỏi Git:** lịch sử, fork, cache hoặc người đã sao chép vẫn có thể giữ giá trị.
-- **Chỉ thay khóa cho một instance:** worker, cron job, image, hệ thống standby có thể vẫn dùng khóa cũ.
-- **Tạo khóa mới nhưng để khóa cũ Active vô thời hạn:** credential đã lộ vẫn còn khả năng truy cập.
-- **Cấp policy Administrator để ứng dụng chạy lại:** tăng đáng kể tác động nếu credential mới tiếp tục bị lộ.
-- **Xóa chứng cứ audit trước khi điều tra:** làm mất khả năng xác định phạm vi sự cố.
+- **Changing only the console password:** does not necessarily block APIs signed with an AccessKey.
+- **Deleting only the secret line from Git:** history, forks, caches, or anyone who already copied it may still hold the value.
+- **Rotating the key on only one instance:** workers, cron jobs, images, or standby systems may still use the old key.
+- **Creating a new key while leaving the old key Active indefinitely:** the leaked credential remains usable.
+- **Granting an Administrator policy to get the app running again:** vastly increases impact if the new credential also leaks.
+- **Deleting audit evidence before investigating:** destroys the ability to determine incident scope.
 
-## 8. Ví dụ chính sách quyền tối thiểu và điều kiện thu hồi
+## 8. Least-privilege policy and revocation condition examples
 
-### 8.1. Quyền đọc tài liệu OSS cho một dịch vụ
+### 8.1. OSS document read permissions for a service
 
-Giả sử một ứng dụng Spring Boot trên ECS cần đọc object trong prefix **materials/** của bucket riêng **learning-oss-private**. Permission policy RAM được minh họa:
+Suppose a Spring Boot application on ECS needs to read objects under prefix **materials/** in private bucket **learning-oss-private**. An illustrative RAM permission policy:
 
 ~~~json
 {
@@ -347,54 +347,54 @@ Giả sử một ứng dụng Spring Boot trên ECS cần đọc object trong pr
 }
 ~~~
 
-Policy này mô tả quyền đọc object theo prefix. Nó **không tự cấp** ListObjects, PutObject, DeleteObject, quản trị RAM hoặc truy cập bucket khác. Cấu trúc ARN và quyền bổ sung cần được đối chiếu với API/region/tài nguyên thực tế khi triển khai. Đối với ứng dụng ECS, nên gắn permission policy này vào **RAM role dành riêng cho ứng dụng**, sử dụng credentials tạm thời thay cho một AccessKey lưu trong JAR.
+This policy describes prefix-scoped object read permissions. It **does not implicitly grant** ListObjects, PutObject, DeleteObject, RAM administration, or access to other buckets. ARN structure and supplementary permissions must be verified against real APIs/regions/resources at deployment time. For an ECS application, attach this permission policy to a **dedicated RAM role for the application**, using temporary credentials instead of an AccessKey stored inside a JAR.
 
-### 8.2. Trường hợp cần thu hồi ngay quyền xóa
+### 8.2. Case requiring immediate revocation of delete permissions
 
-Giả sử người vận hành tạm có quyền ghi để chạy migration. Sau khi hoàn tất, quy trình cần:
+Suppose an operator temporarily received write permissions to run a migration. Upon completion, the procedure requires:
 
-1. Kiểm tra job đã hoàn thành và không còn thao tác ghi đang chờ.
-2. Tháo quyền ghi/xóa tương ứng từ policy hoặc group/role được ủy quyền.
-3. Kiểm tra user/role không còn Allow từ nơi khác, và nếu cần áp dụng Deny phù hợp.
-4. Thử yêu cầu **PutObject/DeleteObject** trong môi trường kiểm thử hoặc bằng công cụ kiểm tra quyền theo cơ chế hỗ trợ; mong đợi AccessDenied.
-5. Tiếp tục theo dõi log đối với API nhạy cảm.
+1. Verify the job completed and no pending writes remain.
+2. Remove the corresponding write/delete permissions from the authorized policy or group/role.
+3. Verify the user/role has no remaining Allow elsewhere, and apply an appropriate Deny if needed.
+4. Test **PutObject/DeleteObject** in a test environment or via supported permission-checking tools; expect AccessDenied.
+5. Continue monitoring logs for sensitive APIs.
 
-**Thu hồi permission** không nhất thiết đòi hỏi xóa AccessKey nếu credential còn được dùng hợp lệ cho thao tác đọc. Tuy nhiên, nếu chính credential đã bị lộ hoặc không còn chủ sở hữu, phải xử lý riêng vòng đời khóa.
+**Revoking a permission** does not necessarily require deleting the AccessKey if the credential remains validly used for read operations. However, if the credential itself leaked or lacks an owner, handle the key lifecycle separately.
 
-## 9. Bài thực hành: xoay vòng credential cho dịch vụ Spring Boot
+## 9. Hands-on practice: rotating credentials for a Spring Boot service
 
-### 9.1. Đề bài
+### 9.1. Problem statement
 
-Một ứng dụng tên **lesson-exporter** xử lý yêu cầu xuất tài liệu bài học. Ứng dụng chạy trên một máy chủ bên ngoài Alibaba Cloud, hiện dùng RAM user **svc-lesson-exporter** và AccessKey dài hạn để đọc OSS. Nhóm đang chuẩn bị chuyển ứng dụng lên ECS/ACK nhưng cần xoay vòng khóa hiện tại an toàn trước.
+An application named **lesson-exporter** handles lesson document export requests. It runs on a server outside Alibaba Cloud and currently uses RAM user **svc-lesson-exporter** with a long-term AccessKey to read OSS. The team is preparing to migrate the application onto ECS/ACK, yet needs to safely rotate its current key first.
 
-Mục tiêu:
+Objectives:
 
-- Không làm lộ secret trong mã nguồn hay log.
-- Duy trì tác vụ đọc tài liệu và giới hạn quyền ở đúng prefix.
-- Vô hiệu hóa/xóa khóa cũ sau khi xác nhận mọi consumer đã chuyển.
-- Xác minh thao tác ghi/xóa OSS vẫn bị từ chối.
-- Ghi nhận phương án về sau chuyển sang role/STS khi môi trường triển khai hỗ trợ.
+- Avoid exposing secrets in source code or logs.
+- Maintain document-reading jobs and keep permissions restricted to the right prefix.
+- Disable/delete the old key after confirming every consumer switched.
+- Verify OSS write/delete operations remain denied.
+- Document a future plan to migrate to role/STS when the target environment supports it.
 
-### 9.2. Thiết kế inventory và đường cấp secret
+### 9.2. Designing inventory and secret delivery path
 
 ~~~mermaid
 flowchart LR
-    ADMIN[Quản trị RAM] -->|Tạo AccessKey mới| STORE[Kho bí mật có kiểm soát]
-    STORE -->|Phân phối theo quyền| JOB1[lesson-exporter A]
-    STORE -->|Phân phối theo quyền| JOB2[lesson-exporter B]
+    ADMIN[RAM Admin] -->|Create new AccessKey| STORE[Controlled Secrets Store]
+    STORE -->|Distribute by permission| JOB1[lesson-exporter A]
+    STORE -->|Distribute by permission| JOB2[lesson-exporter B]
     JOB1 -->|oss:GetObject| OSS[(OSS: materials/*)]
     JOB2 -->|oss:GetObject| OSS
-    AUDIT[Audit và cảnh báo] -. Theo dõi truy cập .-> JOB1
-    AUDIT -. Theo dõi truy cập .-> JOB2
+    AUDIT[Audit & Alerts] -. Monitor access .-> JOB1
+    AUDIT -. Monitor access .-> JOB2
 ~~~
 
-Ví dụ metadata inventory không chứa bí mật:
+Example secret-free inventory metadata:
 
 ~~~yaml
 credentialRecord:
   principal: "RAM user: svc-lesson-exporter"
   environment: production
-  owner: "Nhom van hanh nen tang hoc tap"
+  owner: "Learning platform operations team"
   consumers:
     - lesson-exporter-A
     - lesson-exporter-B
@@ -407,150 +407,150 @@ credentialRecord:
   rollbackContact: "on-call-owner"
 ~~~
 
-Các tên, bucket, reference ở đây đều là dữ liệu mẫu. Trường **secretLocation** chỉ là tham chiếu đến kho bí mật; không chứa giá trị AccessKey Secret.
+Names, buckets, and references here are all sample data. Field **secretLocation** is only a reference to the secrets vault; it contains no AccessKey Secret value.
 
-### 9.3. Thực hiện rotation theo kịch bản
+### 9.3. Executing scripted rotation
 
-| Thời điểm | Hành động | Bằng chứng cần thu |
+| Time | Action | Evidence to collect |
 | --- | --- | --- |
-| T0 | Kiểm kê consumer và quyền, chọn kỳ triển khai | Inventory được xác nhận |
-| T1 | Tạo khóa mới, lưu vào kho bí mật | Phiên bản bí mật và người thao tác; không lưu secret trong biên bản |
-| T2 | Cập nhật job A và B, scheduled task; rollout/restart khi cần | Mọi consumer đã nạp phiên bản mới |
-| T3 | Thử đọc object hợp lệ và thử xóa object trong môi trường kiểm soát | Đọc thành công, xóa bị từ chối |
-| T4 | Vô hiệu hóa khóa cũ | Trạng thái khóa cũ Inactive/Disabled |
-| T5 | Giám sát đủ thời gian bao phủ các job định kỳ | Không còn request lệ thuộc khóa cũ, tỷ lệ lỗi ổn định |
-| T6 | Xóa khóa cũ, cập nhật hồ sơ | Bản ghi đóng rotation và kế hoạch kỳ tiếp theo |
+| T0 | Inventory consumers and permissions, select rollout window | Confirmed inventory |
+| T1 | Create new key, save to secrets vault | Secret version and operator; never store secret in report |
+| T2 | Update job A, job B, and scheduled task; roll out/restart as needed | All consumers loaded new version |
+| T3 | Test valid object read and object delete in controlled environment | Read succeeds, delete denied |
+| T4 | Disable old key | Old key status Inactive/Disabled |
+| T5 | Monitor long enough to cover scheduled job cycles | No requests depending on old key, stable error rates |
+| T6 | Delete old key, update records | Rotation closure record and next cycle plan |
 
-Cần chọn khoảng thời gian theo dõi phù hợp **chu kỳ chạy của scheduled task**. Nếu job chạy mỗi tuần, việc chỉ quan sát vài phút sau rollout không chứng minh đã thay khóa ở nơi đó; có thể dùng bài chạy kiểm thử có kiểm soát.
+Pick a monitoring duration covering **the schedule cycle of scheduled tasks**. If a job runs weekly, observing for a few minutes after rollout does not prove the key was replaced there; controlled test runs can be used.
 
-### 9.4. Kiểm tra hành vi ứng dụng bằng SDK
+### 9.4. Verifying application behavior with the SDK
 
-Không nên minh họa bằng mã nguồn nhúng AccessKey Secret. Luồng triển khai Spring Boot được mô tả ở mức độc lập phiên bản SDK:
+Do not illustrate with source code embedding an AccessKey Secret. The Spring Boot implementation flow is described SDK-version-agnostically:
 
 ~~~text
-1. Runtime nhận credential reference từ cấu hình đã cấp quyền.
-2. Credential provider đọc bí mật hoặc lấy temporary credentials qua role.
-3. OSS SDK ký yêu cầu bằng thông tin xác thực hiện hành.
-4. Ứng dụng thực hiện GetObject trên object materials/chapter-01.pdf.
-5. Thành công: xử lý nội dung; thất bại: phân biệt xác thực, quyền, mạng.
-6. Nhật ký chỉ lưu request id, mã lỗi, tên thao tác và principal khi thích hợp.
-7. Khi thay phiên bản secret: provider reload hoặc workload được rollout lại.
+1. Runtime receives credential reference from authorized configuration.
+2. Credential provider reads secret or obtains temporary credentials via role.
+3. OSS SDK signs request with current credentials.
+4. App executes GetObject on object materials/chapter-01.pdf.
+5. Success: process content; failure: distinguish auth, permissions, network.
+6. Logs record only request id, error code, operation name, and principal where appropriate.
+7. When secret version changes: provider reloads or workload rolls out again.
 ~~~
 
-Việc cấp/refresh credentials tự động phụ thuộc thư viện, phiên bản SDK và loại môi trường. **Khi chuyển lên ECS/ACK**, nhóm nên loại bỏ AccessKey cố định khỏi cấu hình ứng dụng bằng role và provider tương thích, kiểm thử lại tương đương trước khi xóa khóa cũ.
+Automatic credential provisioning/refreshing depends on libraries, SDK version, and runtime environment. **When migrating to ECS/ACK**, the team should eliminate fixed AccessKeys from app configs using compatible roles and providers, re-running equivalent tests before deleting old keys.
 
-### 9.5. Ma trận kiểm thử tích cực và tiêu cực
+### 9.5. Positive and negative test matrix
 
-| Điều kiện | Thao tác | Kết quả mong đợi |
+| Condition | Operation | Expected result |
 | --- | --- | --- |
-| Khóa mới Active, policy đúng | Đọc object trong materials/ | Thành công |
-| Khóa mới Active, không có quyền ghi | PutObject hoặc DeleteObject | AccessDenied |
-| Khóa mới Active, object ngoài prefix được cấp | GetObject ngoài materials/ | AccessDenied |
-| Khóa cũ đã Inactive | Gửi yêu cầu mới đã ký bằng khóa cũ | Từ chối xác thực/quyền theo hành vi dịch vụ |
-| Quyền đọc bị thu hồi khỏi principal | Gửi GetObject bằng khóa còn Active | Từ chối cấp quyền |
-| Workload còn dùng credential cũ sau T4 | Chạy tác vụ định kỳ có kiểm soát | Phát hiện thất bại; rollback/sửa consumer theo runbook |
-| Chuyển sang role/STS | Gọi API, làm mới phiên trước/sau khi hết hạn | Tiếp tục hoạt động không cần AccessKey dài hạn |
+| New key Active, policy right | Read object in materials/ | Success |
+| New key Active, no write permission | PutObject or DeleteObject | AccessDenied |
+| New key Active, object outside granted prefix | GetObject outside materials/ | AccessDenied |
+| Old key Inactive | Send new request signed with old key | Authentication/permission rejected per service behavior |
+| Read permission revoked from principal | Send GetObject with still-Active key | Authorization denied |
+| Workload still uses old credential after T4 | Run controlled scheduled task | Failure detected; roll back/fix consumer per runbook |
+| Migrated to role/STS | Call API, refresh session before/after expiry | Continues operating without long-term AccessKey |
 
-Chỉ thử các thao tác phá hủy (ghi/xóa) trên **bucket, prefix hoặc object kiểm thử** do nhóm kiểm soát. Không dùng tài liệu thật của học viên làm dữ liệu để thử lệnh xóa.
+Only test destructive operations (write/delete) on **buckets, prefixes, or test objects** controlled by the team. Never use real student documents to test delete commands.
 
-## 10. Lỗi thường gặp và cách điều tra
+## 10. Common errors and how to investigate
 
-### 10.1. Xoay vòng xong nhưng hệ thống vẫn lỗi
+### 10.1. Rotation finished yet system still errors
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Secret mới đã vào kho nhưng process **chưa reload**.
-- Một worker/cron job hoặc môi trường dự phòng chưa được cập nhật.
-- Credential mới gắn với RAM user khác, không có policy tương ứng.
-- AccessKey ID và Secret không phải cùng một cặp.
-- Ứng dụng dùng provider khác (ví dụ biến môi trường ưu tiên hơn kho bí mật).
-- Cấu hình token STS không đủ thành phần hoặc phiên đã hết hạn.
-- Policy giới hạn resource khác với đường object thực tế.
-- Lỗi endpoint, mạng, DNS hoặc đồng hồ hệ thống bị nhầm với lỗi quyền.
+- New secret is in the vault yet the process **has not reloaded**.
+- A worker/cron job or standby environment was not updated.
+- New credential belongs to a different RAM user without matching policies.
+- AccessKey ID and Secret are not from the same pair.
+- Application uses another provider (e.g., environment variables take precedence over the secrets vault).
+- STS token configuration is missing a component or the session expired.
+- Policy resource restriction differs from the actual object path.
+- Endpoint, network, DNS, or system clock errors are mistaken for permission errors.
 
-Khi điều tra, ghi **mã lỗi, request ID, Action, Resource, principal và phiên bản credential** đã che; không ghi secret, raw Authorization header hoặc token.
+When investigating, record masked **error code, request ID, Action, Resource, principal, and credential version**; never log secrets, raw Authorization headers, or tokens.
 
-### 10.2. Khó phân biệt lỗi xác thực và lỗi phân quyền
+### 10.2. Difficulty distinguishing authentication errors from authorization errors
 
-- **Lỗi xác thực:** credential thiếu, sai, bị vô hiệu hóa, hết hạn hoặc chữ ký không hợp lệ. Thường xảy ra trước khi dịch vụ đánh giá quyền của tài nguyên.
-- **Lỗi phân quyền:** danh tính được nhận diện nhưng không có Allow phù hợp, bị Deny hoặc không thỏa điều kiện tài nguyên.
-- **Lỗi hạ tầng:** không kết nối đến endpoint, lỗi DNS/TLS, giới hạn dịch vụ, sai region hoặc timeout.
+- **Authentication error:** credential missing, wrong, disabled, expired, or invalid signature. Typically occurs before the service evaluates resource permissions.
+- **Authorization error:** identity is recognized yet lacks a matching Allow, hits a Deny, or fails a resource condition.
+- **Infrastructure error:** cannot reach endpoint, DNS/TLS error, service quota/throttling, wrong region, or timeout.
 
-Tên/mã lỗi cụ thể phụ thuộc API và SDK. Không lấy một mã lỗi chung rồi kết luận chắc chắn do RAM policy mà không kiểm tra response và audit.
+Specific error names/codes depend on the API and SDK. Do not grab one generic error code and definitively blame a RAM policy without checking the response and audit logs.
 
-### 10.3. Những chống mẫu cần tránh
+### 10.3. Anti-patterns to avoid
 
-**Một cặp khóa cho toàn công ty.** Không thể phân tách trách nhiệm, khó thu hồi một ứng dụng và không biết dịch vụ nào gây truy cập bất thường.
+**One key pair for the entire company.** Impossible to separate accountability, hard to revoke one app, and unclear which service caused anomalous access.
 
-**Chỉ xoay vòng khi có nhân sự nhớ tới.** Dẫn đến khóa tồn tại nhiều năm, mất owner và khó kiểm chứng phụ thuộc.
+**Rotating only when staff remember.** Results in keys persisting for years, losing owners, and making dependency verification hard.
 
-**Cấp quyền quản trị để sửa AccessDenied.** Che lỗi Action/Resource và tạo nguy cơ leo thang quyền.
+**Granting admin permissions to fix AccessDenied.** Masks Action/Resource bugs and creates privilege escalation risks.
 
-**Giữ nhiều khóa Active vĩnh viễn để dự phòng.** Tăng số credential có thể bị lộ, đặc biệt nếu secret cũ nằm trong backup hay máy thử nghiệm.
+**Keeping multiple keys Active indefinitely as backups.** Increases the number of exposable credentials, especially if old secrets sit in backups or test machines.
 
-**Tin rằng TTL ngắn là đủ.** Temporary credentials vẫn cần permission tối thiểu, trust đúng principal, bảo vệ token và audit.
+**Believing short TTL alone suffices.** Temporary credentials still require least privilege, exact principal trust, token protection, and auditing.
 
-**Không xác minh yêu cầu bị từ chối.** Một lần gọi API thành công chỉ chứng minh quyền được cấp; chưa chứng minh quyền ngoài phạm vi đã bị chặn.
+**Failing to verify denied requests.** One successful API call proves only that a permission was granted; it does not prove out-of-scope access is blocked.
 
-## 11. Kiểm soát quy trình và chỉ số vận hành
+## 11. Process controls and operational metrics
 
-### 11.1. Kiểm soát định kỳ
+### 11.1. Periodic controls
 
-Đội vận hành nên có quy trình rà soát theo chu kỳ do tổ chức xác định, có thể tự động hóa các bước kiểm tra:
+Operations teams should maintain a review process on an organization-defined cadence, with automated checks where possible:
 
-- Phát hiện AccessKey dài hạn không rõ owner, không còn consumer hoặc không được rà soát theo chính sách.
-- Phát hiện quyền RAM rộng hơn nhu cầu thực tế, nhất là quản trị tài khoản, RAM, OSS dữ liệu và thao tác xóa.
-- Xác nhận ứng dụng mới ưu tiên role/STS, không phát sinh AccessKey dài hạn không cần thiết.
-- Theo dõi trạng thái rotation, thời gian dùng song song khóa mới/cũ và khóa cũ chưa vô hiệu hóa.
-- Kiểm tra sự kiện bất thường trong audit và cảnh báo truy cập API nhạy cảm.
-- Diễn tập thu hồi credential bị lộ trong môi trường thử nghiệm có phạm vi kiểm soát.
-- Rà soát chi phí dịch vụ giám sát/log, lưu trữ bí mật và thời gian vận hành để thiết kế vừa an toàn vừa phù hợp ngân sách.
+- Detect long-term AccessKeys lacking clear owners, lacking active consumers, or overdue for policy review.
+- Detect RAM permissions broader than actual needs, especially account admin, RAM admin, OSS data access, and delete actions.
+- Confirm new applications prefer roles/STS, avoiding unnecessary long-term AccessKeys.
+- Track rotation progress, parallel overlap duration for new/old keys, and un-disabled old keys.
+- Monitor anomalous events in audits and alerts for sensitive API access.
+- Run leaked-credential revocation drills in controlled test environments.
+- Review monitoring/log service costs, secret storage, and operational toil so designs stay both secure and within budget.
 
-### 11.2. Các chỉ số có thể đo
+### 11.2. Measurable indicators
 
-| Chỉ số | Cách hiểu | Mục đích |
+| Indicator | How to interpret | Purpose |
 | --- | --- | --- |
-| Tỷ lệ AccessKey có owner và consumer rõ ràng | Số khóa có inventory đầy đủ / tổng số khóa quản lý | Giảm khóa "mồ côi" |
-| Tỷ lệ workload dùng role/temporary credentials | Số workload sử dụng cơ chế tạm thời / workload có nhu cầu API | Theo dõi quá trình giảm phụ thuộc khóa dài hạn |
-| Tuổi credential | Thời gian từ khi cấp hoặc xoay vòng gần nhất | Ưu tiên rà soát theo chính sách tổ chức |
-| Thời gian phát hiện đến vô hiệu hóa | Độ trễ xử lý tình huống nghi lộ khóa | Đánh giá năng lực ứng cứu |
-| Số rotation còn giữ khóa cũ Active | Số đợt chuyển đổi chưa đóng | Phát hiện công việc bỏ dở |
-| Số kiểm thử Deny thành công | Các trường hợp quyền ngoài phạm vi thực sự bị chặn | Chứng minh chính sách tối thiểu hoạt động |
-| Số sự cố do credential hết hạn/thay khóa | Sự cố triển khai hoặc refresh credential | Cải thiện quy trình không gián đoạn |
+| Ratio of AccessKeys with clear owner and consumer | Keys with complete inventory / total managed keys | Reduces "orphan" keys |
+| Ratio of workloads using roles/temporary credentials | Workloads using temporary mechanisms / workloads calling APIs | Tracks reduction in long-term key reliance |
+| Credential age | Time since issuance or last rotation | Prioritizes reviews per organizational policy |
+| Time from detection to disabling | Response latency in suspected key-leak incidents | Evaluates incident response capability |
+| Rotations still leaving old keys Active | Unclosed transition batches | Catches unfinished tasks |
+| Successful Deny tests | Cases where out-of-scope permissions are truly blocked | Proves least privilege works |
+| Outages from expired credentials/key swaps | Deployment or credential refresh incidents | Improves zero-downtime procedures |
 
-Các chỉ số là **đề xuất quản trị**, không phải SLA mặc định của Alibaba Cloud. Ngưỡng cảnh báo và kỳ rotation cần dựa trên chính sách an toàn, quy định và tính chất ứng dụng.
+These metrics are **governance suggestions**, not default Alibaba Cloud SLAs. Alert thresholds and rotation intervals should reflect security policy, regulations, and application characteristics.
 
-## 12. Checklist triển khai và câu hỏi tự đánh giá
+## 12. Deployment checklist and self-assessment questions
 
-### 12.1. Checklist trước khi đưa vào production
+### 12.1. Pre-production checklist
 
-- [ ] Mỗi credential có principal, owner, môi trường, consumer, phạm vi quyền và ngày đánh giá.
-- [ ] Đã xác minh không thể dùng RAM role/STS hoặc federation trước khi cấp AccessKey dài hạn.
-- [ ] Không sử dụng AccessKey tài khoản chính cho ứng dụng thường ngày.
-- [ ] AccessKey Secret được lưu trong kho bí mật phù hợp và không xuất hiện trong Git, image, log hoặc ticket.
-- [ ] Policy RAM gắn đúng Action và Resource, không cấp quyền quản trị rộng theo thói quen.
-- [ ] Kịch bản rotation đã kiểm thử cả consumer chạy liên tục, scheduled task và môi trường standby.
-- [ ] Có xác nhận workload đã nạp secret mới trước khi vô hiệu hóa khóa cũ.
-- [ ] Khóa cũ được vô hiệu hóa rồi xóa khi đạt điều kiện an toàn; trạng thái được ghi lại.
-- [ ] Có kịch bản xử lý khóa lộ và không kích hoạt lại khóa nghi bị xâm phạm.
-- [ ] Khi thu hồi quyền đã rà soát cả direct policy, group, role, trust, bucket/resource policy và token còn hiệu lực.
-- [ ] Có kiểm thử ít nhất một API được phép và một API phải bị từ chối.
-- [ ] Audit, cảnh báo, retention và truy cập log được cấu hình phù hợp.
-- [ ] Đã phân công người trực, người phê duyệt và liên hệ khôi phục khi đổi credential gây lỗi.
+- [ ] Every credential has a principal, owner, environment, consumers, permission scope, and review date.
+- [ ] Confirmed RAM role/STS or federation cannot be used before issuing a long-term AccessKey.
+- [ ] Primary account AccessKeys are never used for routine applications.
+- [ ] AccessKey Secrets are stored in an approved secrets vault and absent from Git, images, logs, or tickets.
+- [ ] RAM policies attach exact Actions and Resources, never granting broad admin permissions out of habit.
+- [ ] Rotation scenarios tested across always-on consumers, scheduled tasks, and standby environments.
+- [ ] Verified workloads loaded the new secret before disabling the old key.
+- [ ] Old keys are disabled then deleted once safety criteria are met; statuses recorded.
+- [ ] Leaked-key response playbook exists and prohibits reactivating suspected compromised keys.
+- [ ] Permission revocations reviewed direct policies, groups, roles, trust, bucket/resource policies, and remaining valid tokens.
+- [ ] At least one allowed API and one denied API have been tested.
+- [ ] Auditing, alerts, retention, and log access are appropriately configured.
+- [ ] On-call owners, approvers, and recovery contacts are assigned if credential changes cause errors.
 
-### 12.2. Câu hỏi ôn tập
+### 12.2. Review questions
 
-1. Vì sao AccessKey ID không có cùng mức độ bí mật như AccessKey Secret, nhưng inventory vẫn cần kiểm soát quyền xem?
-2. Vô hiệu hóa AccessKey và gỡ permission policy của RAM user khác nhau như thế nào?
-3. Vì sao cần kiểm kê **mọi consumer** trước khi thực hiện rotation của một khóa dùng cho production?
-4. Khi AccessKey bị nghi lộ trên Git, tại sao xóa commit hoặc thay mật khẩu console không đủ?
-5. Thay trust policy của RAM role có đảm bảo mọi phiên STS đã cấp bị chặn tức thì không?
-6. Nếu ứng dụng Spring Boot chỉ cần đọc prefix materials/ trên OSS, nên thiết kế policy và credential như thế nào?
-7. Vì sao cần chạy cả kiểm thử Allow và kiểm thử Deny sau khi thay credential hoặc quyền?
-8. Trong một hệ thống có job chạy mỗi tuần, tại sao vài phút giám sát sau rotation chưa đủ để xác nhận mọi phụ thuộc đã chuyển?
-9. Khi API báo lỗi sau khi xoay khóa, cần phân biệt những nhóm nguyên nhân nào?
-10. Làm thế nào đo được đội vận hành đang giảm phụ thuộc vào AccessKey dài hạn?
+1. Why does AccessKey ID not carry the same secrecy level as AccessKey Secret, yet inventories still need view access controls?
+2. How do disabling an AccessKey and removing a RAM user's permission policy differ?
+3. Why must **every consumer** be inventoried before rotating a production key?
+4. When an AccessKey is suspected leaked on Git, why are deleting the commit or changing the console password insufficient?
+5. Does changing a RAM role's trust policy guarantee every already-issued STS session is blocked immediately?
+6. If a Spring Boot app only needs to read prefix materials/ on OSS, how should its policy and credentials be designed?
+7. Why must both Allow tests and Deny tests be run after changing credentials or permissions?
+8. In a system with a weekly job, why is monitoring for a few minutes after rotation insufficient to confirm all dependencies switched?
+9. When an API returns errors after key rotation, which categories of causes must be distinguished?
+10. How can an operations team measure whether it is reducing reliance on long-term AccessKeys?
 
-**Gợi ý trả lời:** (1) ID là định danh không phải secret ký yêu cầu, nhưng có thể hỗ trợ suy luận/đối chiếu và phải quản lý hợp lý. (2) Disable chặn một credential, sửa policy chặn hành động/tài nguyên với principal nhưng credential có thể vẫn hợp lệ. (3) Consumer bỏ sót sẽ lỗi khi khóa cũ bị vô hiệu hóa. (4) Bí mật đã có thể bị sao chép và AccessKey API không phụ thuộc trực tiếp mật khẩu console. (5) Không thể mặc định như vậy; phải xét thời hạn và cơ chế đánh giá/thu hồi phiên. (6) Dùng role/STS khi phù hợp và policy GetObject giới hạn bucket/prefix. (7) Cần chứng minh cả chức năng được phép lẫn ranh giới bị từ chối. (8) Job chưa chạy nên chưa thử credential mới. (9) Xác thực, phân quyền, cấu hình provider và hạ tầng. (10) Kiểm kê tỷ lệ workload dùng role, tuổi khóa và số AccessKey dài hạn còn hoạt động.
+**Answer hints:** (1) ID is an identifier rather than the signing secret, yet aids inference/correlation and must be managed properly. (2) Disabling blocks one credential; editing policies blocks actions/resources for the principal while the credential may stay valid. (3) Missed consumers fail when the old key is disabled. (4) Secrets may already be copied and API AccessKeys do not depend directly on the console password. (5) That cannot be assumed by default; check session lifetime and evaluation/revocation mechanisms. (6) Use role/STS when fitting and a GetObject policy scoped to bucket/prefix. (7) Must prove both allowed functionality and denied boundaries. (8) The job has not run yet and thus has not exercised the new credential. (9) Authentication, authorization, provider config, and infrastructure. (10) Track ratio of workloads using roles, key age, and active long-term AccessKey counts.
 
-Quản lý tốt **vòng đời AccessKey và thu hồi quyền** giúp các ứng dụng và hạ tầng Alibaba Cloud giữ được khả năng kiểm soát danh tính, giảm rủi ro lộ bí mật, phản ứng nhanh khi có sự cố, duy trì vận hành ổn định và kiểm soát được công sức cũng như chi phí bảo mật theo quy mô.
+Effective **AccessKey lifecycle management and permission revocation** helps Alibaba Cloud applications and infrastructure retain identity control, reduce secret-leakage risk, respond rapidly to incidents, maintain stable operations, and keep security effort and cost predictable at scale.

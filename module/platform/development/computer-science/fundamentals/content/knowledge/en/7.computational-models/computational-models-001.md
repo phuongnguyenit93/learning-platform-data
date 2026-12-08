@@ -1,84 +1,84 @@
-# Mô hình tính toán và lý do cần tách cách tính khỏi thiết bị thực hiện
+# Models of Computation and Why Computation Must Be Separated from the Execution Device
 
-Một chương trình có thể tính tổng các số trên máy tính xách tay, máy chủ, điện thoại hoặc một thiết bị nhúng. Các thiết bị này dùng bộ xử lý, hệ điều hành, bộ nhớ và cơ chế nhập/xuất khác nhau, nhưng ta vẫn có thể mô tả chung: **đọc lần lượt các số, cộng chúng vào biến tổng và trả kết quả**. Sự mô tả độc lập với thiết bị chính là một bước tiến quan trọng của khoa học máy tính.
+A program can compute the sum of numbers on a laptop, a server, a phone, or an embedded device. These devices use different processors, operating systems, memory, and input/output mechanisms, yet we can still describe the process uniformly: **read the numbers one by one, add them to a sum variable, and return the result**. Describing computation independently of the device is an important step forward in computer science.
 
-**Mô hình tính toán** (*model of computation*) là một hệ thống trừu tượng quy định cách biểu diễn trạng thái, các thao tác được phép thực hiện và cách một quá trình tính toán chuyển từ trạng thái này sang trạng thái khác. Nó giúp ta nghiên cứu *máy có thể làm được gì*, *thuật toán hoạt động ra sao* và *cần bao nhiêu tài nguyên* trước khi quan tâm đến chip, hệ điều hành hay ngôn ngữ cụ thể.
+A **model of computation** is an abstract system that specifies how state is represented, which operations are permitted, and how a computational process transitions from one state to another. It lets us study *what a machine can do*, *how an algorithm works*, and *how many resources are needed* before worrying about a specific chip, operating system, or programming language.
 
-Không phải mọi mô hình đều có cùng khả năng biểu đạt: **máy trạng thái hữu hạn** xử lý tốt quy tắc với số trạng thái cố định; **máy dùng ngăn xếp** phù hợp cho cấu trúc lồng nhau; **máy Turing** thường dùng để khảo sát khả năng tính toán nói chung; còn **mô hình RAM** gần cách lập trình với biến và mảng, thuận tiện phân tích thuật toán. Bài học này xây dựng trực giác để chọn đúng mô hình và hiểu rõ giới hạn của nó.
+Not every model has the same expressive power: **finite-state machines** handle rules with a fixed number of states well; **stack-based machines** suit nested structures; **Turing machines** are commonly used to study computability in general; and the **RAM model** is close to programming with variables and arrays, making it convenient for analyzing algorithms. This lesson builds the intuition to choose the right model and understand its limits.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **đề bài**, **mô hình tính toán**, **thuật toán**, **chương trình** và **thiết bị thực thi**.
-2. Nhận diện trong một mô hình các thành phần: trạng thái, dữ liệu đầu vào, quy tắc chuyển trạng thái, điều kiện dừng và đầu ra.
-3. Mô tả một bài toán kiểm tra dãy bit bằng máy trạng thái hữu hạn và cài đặt quy tắc tương ứng trong Python.
-4. So sánh khả năng biểu đạt của máy hữu hạn, máy có ngăn xếp, máy Turing và mô hình RAM.
-5. Giải thích sự khác nhau giữa **tính được**, **tính đúng** và **tính hiệu quả**; hiểu vai trò của độ phức tạp và giới hạn vật lý.
-6. Nêu lý do việc tách cách tính khỏi phần cứng giúp chứng minh, kiểm thử, tối ưu, chuyển nền tảng và thiết kế các hệ thống thực.
+1. Distinguish between a **problem**, a **model of computation**, an **algorithm**, a **program**, and an **execution device**.
+2. Identify the components of a model: state, input data, state transition rules, halting conditions, and output.
+3. Describe a bit-string checking problem using a finite-state machine and implement the corresponding rules in Python.
+4. Compare the expressive power of finite-state machines, stack-based machines, Turing machines, and the RAM model.
+5. Explain the difference between **computability**, **correctness**, and **efficiency**; understand the role of complexity and physical limits.
+6. State why separating computation from hardware helps with proving, testing, optimizing, porting across platforms, and designing real systems.
 
-## 1. Ba câu hỏi khác nhau về một phép tính
+## 1. Three Different Questions About a Computation
 
-Giả sử cần xét một dãy bit có **số bit 1 chẵn hay lẻ**. Ta có thể đặt ba câu hỏi:
+Suppose we need to check whether a bit string has an **even or odd number of 1 bits**. We can ask three questions:
 
-| Câu hỏi | Đối tượng cần nghiên cứu | Ví dụ |
+| Question | Subject of study | Example |
 | --- | --- | --- |
-| **Bài toán là gì?** | Đầu vào, đầu ra và tiêu chuẩn đúng | Nhận dãy bit; trả `true` khi số lượng `1` là số chẵn |
-| **Giải bằng cách nào?** | Quy tắc và các bước tính toán | Mỗi lần gặp `1` thì đổi giữa hai trạng thái chẵn/lẻ |
-| **Chạy trên thiết bị nào?** | Cách cài đặt và tài nguyên vật lý | Python chạy trên CPU; mạch số cập nhật một bit trạng thái |
+| **What is the problem?** | Inputs, outputs, and correctness criteria | Receive a bit string; return `true` when the count of `1`s is even |
+| **How to solve it?** | Rules and computational steps | Each time `1` is seen, switch between the two even/odd states |
+| **Which device does it run on?** | Implementation and physical resources | Python running on a CPU; a digital circuit updating a one-bit state |
 
-Đề bài không buộc phải dùng Python, mạch điện hay máy Turing. Thuật toán không buộc phải phụ thuộc vào hệ điều hành. Thiết bị có thể khác nhau nhưng vẫn hiện thực cùng một quy tắc tính toán.
+The problem statement does not force the use of Python, an electronic circuit, or a Turing machine. The algorithm does not have to depend on an operating system. Different devices can still implement the same computational rule.
 
-### Sơ đồ các tầng
+### Layered Diagram
 
 ```mermaid
 flowchart TD
-    A["Bài toán / đặc tả\nInput, Output, yêu cầu đúng"] --> B["Chọn mô hình tính toán\nTrạng thái và thao tác cho phép"]
-    B --> C["Thiết kế thuật toán\nQuy tắc chuyển và điều kiện dừng"]
-    C --> D["Hiện thực chương trình / mạch\nKiểu dữ liệu, lệnh, API"]
-    D --> E["Thiết bị và môi trường thực\nCPU, RAM, OS, mạng"]
-    E --> F["Kết quả quan sát được"]
-    F -. "Kiểm chứng so với đặc tả" .-> A
+    A["Problem / specification\nInput, Output, correctness requirements"] --> B["Choose model of computation\nStates and allowed operations"]
+    B --> C["Design algorithm\nTransition rules and halting condition"]
+    C --> D["Implement program / circuit\nData types, instructions, APIs"]
+    D --> E["Real device and environment\nCPU, RAM, OS, network"]
+    E --> F["Observed result"]
+    F -. "Verify against specification" .-> A
 ```
 
-Sơ đồ là một luồng thiết kế phổ biến; thực tế các tầng có thể được điều chỉnh qua lại. Ví dụ, một thuật toán rất phù hợp với mô hình xử lý tuần tự có thể cần thay đổi để tận dụng GPU song song; tuy nhiên **yêu cầu đầu vào/đầu ra** của bài toán có thể được giữ ổn định.
+The diagram shows a common design flow; in practice, the layers can be adjusted back and forth. For example, an algorithm well suited to a sequential processing model may need changes to take advantage of a parallel GPU; however, the **input/output requirements** of the problem can remain stable.
 
-## 2. Một mô hình tính toán cần định nghĩa những gì?
+## 2. What Does a Model of Computation Need to Define?
 
-Ở mức khái quát, mô hình tính toán nêu:
+At a high level, a model of computation specifies:
 
-1. **Dữ liệu và biểu diễn:** các ký hiệu, giá trị hoặc cấu trúc mà hệ thống có thể đọc và lưu.
-2. **Trạng thái:** thông tin cần để mô tả tình hình tại một bước, chẳng hạn vị trí đọc, biến đếm hoặc nội dung bộ nhớ.
-3. **Phép chuyển:** từ trạng thái hiện tại và dữ liệu đang xét, hệ thống có thể tạo trạng thái tiếp theo như thế nào.
-4. **Điều kiện bắt đầu:** chương trình nhận đầu vào và được khởi tạo ở trạng thái nào.
-5. **Điều kiện dừng/chấp nhận:** khi nào hoàn tất, khi nào chấp nhận hoặc từ chối đầu vào.
-6. **Cách xác định đầu ra:** trạng thái hay dữ liệu cuối cùng được diễn giải thành kết quả ra sao.
+1. **Data and representation:** the symbols, values, or structures the system can read and store.
+2. **State:** the information needed to describe the situation at a step, such as the reading position, a counter, or memory contents.
+3. **Transitions:** from the current state and the data being examined, how the system can produce the next state.
+4. **Initial condition:** how the program receives input and which state it is initialized in.
+5. **Halting/accepting condition:** when computation finishes, and when input is accepted or rejected.
+6. **Output determination:** how the final state or data is interpreted as a result.
 
-Ta có thể hình dung một bước tính toán dưới dạng:
+We can visualize a single computational step as:
 
 ```text
-(trạng thái hiện tại, dữ liệu đang xử lý)
+(current state, data being processed)
                  |
-            quy tắc chuyển
+          transition rule
                  v
-(trạng thái tiếp theo, dữ liệu/đầu ra được cập nhật)
+(next state, updated data/output)
 ```
 
-Không phải mô hình nào cũng tổ chức từng thành phần giống nhau. Chẳng hạn, máy hữu hạn chỉ có **một số trạng thái hữu hạn**; máy Turing có thể đọc/ghi trên một băng nhớ lý tưởng không bị chặn trước; chương trình trên mô hình RAM dùng các thao tác với ô nhớ và thanh ghi. Điều chung là ta có **quy tắc đủ rõ để mô tả phép tính** mà không cần nhắc tới một thiết bị vật lý cụ thể.
+Not every model organizes each component the same way. For instance, a finite-state machine has only **a finite number of states**; a Turing machine can read/write on an idealized tape without a preset bound; a program on the RAM model uses operations on memory cells and registers. What they share is **rules clear enough to describe computation** without referring to a specific physical device.
 
-### Tính xác định và tính không xác định
+### Determinism and Nondeterminism
 
-Nếu mỗi trạng thái và ký hiệu đầu vào chỉ cho phép **một** bước chuyển tiếp, ta đang nói về một quá trình **xác định** (*deterministic*) theo định nghĩa thích hợp của mô hình. Trong một mô hình **không xác định** (*nondeterministic*), có thể tồn tại nhiều bước chuyển hợp lệ từ cùng trạng thái.
+If each state and input symbol allows only **one** next transition, we are talking about a **deterministic** process under the appropriate definition of the model. In a **nondeterministic** model, multiple valid transitions may exist from the same state.
 
-Không xác định trong lý thuyết tính toán là công cụ toán học để mô tả các nhánh khả dĩ; nó **không đồng nghĩa** với việc một máy vật lý ngẫu nhiên «đoán đúng» nhánh thành công. Khi hiện thực, cần một cơ chế tìm kiếm, mô phỏng hoặc quy tắc xử lý cụ thể.
+Nondeterminism in computation theory is a mathematical tool for describing possible branches; it is **not synonymous** with a physical machine randomly "guessing" a successful branch. When implemented, a concrete search, simulation, or handling rule is required.
 
-## 3. Ví dụ xuyên suốt: máy hai trạng thái kiểm tra số bit 1 chẵn
+## 3. Running Example: A Two-State Machine Checking Even Parity of 1 Bits
 
-**Đề bài:** nhận chuỗi chỉ gồm `0` và `1`; trả về `true` nếu chuỗi chứa **số lượng bit 1 chẵn**, ngược lại trả về `false`. Chuỗi rỗng có 0 bit 1 nên được xem là chẵn.
+**Problem:** receive a string consisting only of `0` and `1`; return `true` if the string contains an **even number of 1 bits**, otherwise return `false`. The empty string has 0 `1` bits, so it is considered even.
 
-Ví dụ:
+Examples:
 
-| Đầu vào | Số bit 1 | Kết quả |
+| Input | Number of 1 bits | Result |
 | --- | ---: | --- |
 | `""` | 0 | `true` |
 | `"0"` | 0 | `true` |
@@ -87,18 +87,18 @@ Ví dụ:
 | `"101101"` | 4 | `true` |
 | `"10110"` | 3 | `false` |
 
-Ta **không cần nhớ toàn bộ chuỗi hay số bit 1 chính xác**. Để quyết định chẵn/lẻ tại một thời điểm, chỉ cần biết số bit 1 đã đọc có tính chẵn hay lẻ. Đây là ví dụ của **trừu tượng hóa trạng thái**: giữ đúng thông tin đủ để giải bài toán.
+We **do not need to remember the entire string or the exact count of 1 bits**. To decide even/odd at any moment, we only need to know whether the number of `1` bits read so far is even or odd. This is an example of **state abstraction**: keeping just enough information to solve the problem.
 
-### 3.1. Xây dựng máy trạng thái hữu hạn
+### 3.1. Building a Finite-State Machine
 
-Định nghĩa hai trạng thái:
+Define two states:
 
-- `E` (*even*): đã đọc một số lượng bit 1 chẵn.
-- `O` (*odd*): đã đọc một số lượng bit 1 lẻ.
+- `E` (*even*): an even number of `1` bits has been read.
+- `O` (*odd*): an odd number of `1` bits has been read.
 
-Máy bắt đầu ở `E` vì chưa đọc bit nào, tức đã thấy 0 bit 1. Mỗi lần đọc `0`, tính chẵn/lẻ giữ nguyên; mỗi lần đọc `1`, trạng thái đảo ngược.
+The machine starts at `E` because no bits have been read yet, meaning 0 `1` bits have been seen. Each time `0` is read, parity stays the same; each time `1` is read, the state flips.
 
-| Trạng thái hiện tại | Đọc `0` | Đọc `1` |
+| Current state | Read `0` | Read `1` |
 | --- | --- | --- |
 | `E` | `E` | `O` |
 | `O` | `O` | `E` |
@@ -112,43 +112,43 @@ stateDiagram-v2
     O --> E: 1
 ```
 
-Khi đọc hết chuỗi, **chấp nhận** nếu đang ở `E`; **từ chối** nếu ở `O`. Sơ đồ chỉ mô tả quy tắc máy; không yêu cầu biết thông số bộ xử lý, địa chỉ ô nhớ hay thời gian vật lý giữa các lần chuyển.
+When the entire string has been read, **accept** if in `E`; **reject** if in `O`. The diagram only describes the machine's rules; it does not require knowing processor specs, memory cell addresses, or physical time between transitions.
 
-### 3.2. Mô tả hình thức bằng bộ năm thành phần
+### 3.2. Formal Description as a 5-Tuple
 
-Một **máy hữu hạn xác định** (*deterministic finite automaton*, DFA) thường được ký hiệu:
+A **deterministic finite automaton** (DFA) is commonly denoted:
 
 $$
 M=(Q,\Sigma,\delta,q_0,F),
 $$
 
-trong đó:
+where:
 
-| Thành phần | Ý nghĩa | Máy kiểm tra chẵn/lẻ |
+| Component | Meaning | Parity-checking machine |
 | --- | --- | --- |
-| `Q` | Tập trạng thái hữu hạn | `{E,O}` |
-| `Σ` | Bảng chữ cái đầu vào | `{0,1}` |
-| `δ` | Hàm chuyển trạng thái | Bảng ở phần 3.1 |
-| `q₀` | Trạng thái bắt đầu | `E` |
-| `F` | Tập trạng thái chấp nhận | `{E}` |
+| `Q` | Finite set of states | `{E,O}` |
+| `Σ` | Input alphabet | `{0,1}` |
+| `δ` | State transition function | Table in Section 3.1 |
+| `q₀` | Start state | `E` |
+| `F` | Set of accepting states | `{E}` |
 
-Hàm chuyển có kiểu toán học `δ: Q × Σ → Q`. Với ví dụ này, `δ(E,1)=O` và `δ(O,1)=E`. Sau khi đọc hết một chuỗi, ta nhìn trạng thái cuối để quyết định chuỗi có được chấp nhận hay không.
+The transition function has mathematical type `δ: Q × Σ → Q`. In this example, `δ(E,1)=O` and `δ(O,1)=E`. After reading an entire string, we look at the final state to decide whether the string is accepted.
 
-Tập các chuỗi mà máy chấp nhận được gọi là **ngôn ngữ** của máy:
+The set of strings accepted by the machine is called the **language** of the machine:
 
 $$
-L=\{w\in\{0,1\}^{*}\mid \text{số ký hiệu 1 trong }w\text{ là chẵn}\}.
+L=\{w\in\{0,1\}^{*}\mid \text{the number of 1 symbols in }w\text{ is even}\}.
 $$
 
-Ký hiệu `{0,1}*` ở đây có nghĩa là mọi chuỗi **hữu hạn** trên bảng chữ cái `{0,1}`, kể cả chuỗi rỗng. Ta đang mô tả một **tập hợp các chuỗi**, chứ không phải chỉ một ví dụ đầu vào.
+The notation `{0,1}*` here means all **finite** strings over the alphabet `{0,1}`, including the empty string. We are describing a **set of strings**, not just a single input example.
 
-### 3.3. Lần theo một phép tính
+### 3.3. Tracing a Computation
 
-Xét chuỗi `"101101"`. Trạng thái ban đầu là `E`:
+Consider the string `"101101"`. The initial state is `E`:
 
-| Bước | Ký hiệu vừa đọc | Trạng thái sau bước | Số bit 1 đã gặp |
+| Step | Symbol just read | State after step | Number of 1 bits seen |
 | ---: | --- | --- | ---: |
-| 0 | Chưa đọc | `E` | 0 |
+| 0 | None yet | `E` | 0 |
 | 1 | `1` | `O` | 1 |
 | 2 | `0` | `O` | 1 |
 | 3 | `1` | `E` | 2 |
@@ -156,23 +156,23 @@ Xét chuỗi `"101101"`. Trạng thái ban đầu là `E`:
 | 5 | `0` | `O` | 3 |
 | 6 | `1` | `E` | 4 |
 
-Máy kết thúc tại `E` nên trả về **chẵn**. Bảng đếm số bit 1 chỉ dùng để giải thích và kiểm chứng; **bản thân DFA không cần giữ bộ đếm số nguyên**.
+The machine ends at `E`, so it returns **even**. The column counting `1` bits is only for explanation and verification; **the DFA itself does not need to maintain an integer counter**.
 
-### 3.4. Cài đặt cùng quy tắc bằng Python
+### 3.4. Implementing the Same Rules in Python
 
 ```python
 def so_bit_mot_chan(bits: str) -> bool:
-    """Trả True khi chuỗi bit hợp lệ chứa số lượng '1' chẵn."""
+    """Return True when a valid bit string contains an even number of '1's."""
     if not isinstance(bits, str):
-        raise TypeError("Đầu vào phải là chuỗi")
+        raise TypeError("Input must be a string")
 
-    chan = True  # Ban đầu có 0 bit '1'.
+    chan = True  # Initially there are 0 '1' bits.
     for vi_tri, ky_tu in enumerate(bits):
         if ky_tu == "1":
             chan = not chan
         elif ky_tu != "0":
             raise ValueError(
-                f"Ký tự tại vị trí {vi_tri} không phải '0' hoặc '1'"
+                f"Character at position {vi_tri} is not '0' or '1'"
             )
     return chan
 
@@ -182,103 +182,103 @@ print(so_bit_mot_chan("10110"))   # False
 print(so_bit_mot_chan(""))        # True
 ```
 
-Biến Boolean `chan` biểu diễn `E` khi `True` và `O` khi `False`. Vòng lặp mô phỏng quá trình đọc dãy ký hiệu. Lớp xác thực đầu vào phân biệt **chuỗi bit hợp lệ nhưng có số bit 1 lẻ** với **chuỗi không hợp lệ**, ví dụ `"10x1"`; trong thiết kế dịch vụ, không nên gộp hai trường hợp thành cùng một kết quả `False`.
+The Boolean variable `chan` represents `E` when `True` and `O` when `False`. The loop simulates reading the sequence of symbols. The input validation layer distinguishes a **valid bit string with an odd number of 1 bits** from an **invalid string**, such as `"10x1"`; in service design, these two cases should not be collapsed into the same `False` result.
 
-Hàm không tự đọc tệp, nhận gói mạng hay cập nhật cơ sở dữ liệu; nó xử lý một chuỗi theo quy tắc xác định. Một ứng dụng web, công cụ dòng lệnh hoặc chương trình nhúng có thể gọi phần logic tương đương thông qua cách nhận và biểu diễn đầu vào phù hợp.
+The function does not read files, receive network packets, or update a database; it processes a string according to deterministic rules. A web application, command-line tool, or embedded program can invoke equivalent logic through an appropriate way of receiving and representing input.
 
-### 3.5. Chứng minh tính đúng đắn bằng bất biến
+### 3.5. Proving Correctness with an Invariant
 
-**Bất biến vòng lặp:** sau khi đọc xong một tiền tố của chuỗi, biến `chan` bằng `True` **khi và chỉ khi** số ký hiệu `1` trong tiền tố đó là số chẵn.
+**Loop invariant:** after reading a prefix of the string, the variable `chan` equals `True` **if and only if** the number of `1` symbols in that prefix is even.
 
-1. **Khởi tạo:** tiền tố rỗng có 0 ký hiệu `1` nên `chan=True` là đúng.
-2. **Duy trì:** đọc `0` không làm thay đổi số lượng `1`, và mã giữ nguyên `chan`. Đọc `1` làm thay đổi tính chẵn/lẻ, và mã đảo `chan`.
-3. **Kết thúc:** sau khi đã đọc hết chuỗi hợp lệ, bất biến cho biết `chan` đúng chính xác khi tổng số bit `1` là chẵn.
+1. **Initialization:** the empty prefix has 0 `1` symbols, so `chan=True` is correct.
+2. **Maintenance:** reading `0` does not change the count of `1`s, and the code keeps `chan` unchanged. Reading `1` flips the parity, and the code negates `chan`.
+3. **Termination:** after reading the entire valid string, the invariant guarantees `chan` is true precisely when the total number of `1` bits is even.
 
-Do đó thuật toán thỏa đặc tả. Với chuỗi độ dài `n`, nó xét mỗi ký tự một lần, nên thời gian **`O(n)`**; chỉ lưu một biến trạng thái và biến vòng lặp nên sử dụng **`O(1)` bộ nhớ phụ** trong mô hình coi truy cập từng ký tự là chi phí hằng số. Bộ nhớ chứa chuỗi đầu vào không được tính vào bộ nhớ phụ đó.
+Therefore, the algorithm satisfies the specification. For a string of length `n`, it examines each character once, so the time is **`O(n)`**; storing only one state variable and a loop variable uses **`O(1)` auxiliary memory** in a model that treats per-character access as constant cost. The memory holding the input string is not counted in that auxiliary memory.
 
-Nếu cần phân biệt hàng triệu khả năng về **số lượng cụ thể**, hai trạng thái không còn đủ; mô hình phải bổ sung khả năng ghi nhớ thích hợp. Điều đó cho thấy sức mạnh và giới hạn của phép trừu tượng hóa: giữ ít thông tin thì đơn giản, nhưng không được bỏ mất thông tin quyết định kết quả.
+If we need to distinguish millions of possibilities for an **exact count**, two states are no longer enough; the model must add appropriate memory capacity. This shows the power and limit of abstraction: keeping minimal information is simple, but we must not discard information that determines the outcome.
 
-## 4. Khi nào máy trạng thái hữu hạn không đủ?
+## 4. When Is a Finite-State Machine Not Enough?
 
-DFA chỉ có **một số hữu hạn trạng thái**. Nó nhận biết được các **ngôn ngữ chính quy** (*regular languages*) nhưng không thể ghi nhớ một lượng thông tin tăng không giới hạn theo độ dài đầu vào.
+A DFA has only **a finite number of states**. It recognizes **regular languages**, but it cannot remember an amount of information that grows without bound as input length increases.
 
-### 4.1. Ví dụ dấu ngoặc lồng nhau
+### 4.1. Nested Parentheses Example
 
-Xét bài toán: một chuỗi gồm `(` và `)` có phải một dãy ngoặc cân bằng hợp lệ không?
+Consider the problem: is a string consisting of `(` and `)` a valid balanced parentheses sequence?
 
 ```text
-""       hợp lệ
-"()"     hợp lệ
-"(())"   hợp lệ
-"()()"   hợp lệ
-"(()"    không hợp lệ
-")("     không hợp lệ
+""       valid
+"()"     valid
+"(())"   valid
+"()()"   valid
+"(()"    invalid
+")("     invalid
 ```
 
-Muốn biết một dấu `)` có dấu `(` chưa đóng tương ứng hay không, phải theo dõi **độ sâu lồng**. Độ sâu có thể lớn tùy ý nếu không đặt giới hạn đầu vào, nên một máy chỉ có số trạng thái hữu hạn **không thể nhận biết mọi chuỗi ngoặc cân bằng với độ sâu không bị chặn**.
+To know whether a `)` has a corresponding unclosed `(`, we must track the **nesting depth**. The depth can be arbitrarily large if no bound is placed on the input, so a machine with only a finite number of states **cannot recognize all balanced parentheses strings of unbounded depth**.
 
-Trong trường hợp **chỉ có một loại ngoặc**, một bộ đếm không âm là đủ để kiểm tra khi duyệt: gặp `(` thì tăng, gặp `)` thì giảm; không cho độ sâu âm và cuối chuỗi độ sâu phải bằng 0. Nhưng bộ đếm ấy phải có khả năng tăng tùy độ dài đầu vào. Nếu có nhiều loại ngoặc `()`, `[]`, `{}` và yêu cầu ghép đúng loại tại các mức lồng nhau, một **ngăn xếp** giúp nhớ thứ tự các dấu đang mở.
+In the case of **only one kind of bracket**, a non-negative counter suffices when scanning: increment on `(`, decrement on `)`; never allow the depth to become negative, and at the end of the string the depth must be 0. However, that counter must be able to grow with input length. If there are multiple bracket types `()`, `[]`, `{}` and matching types at each nesting level is required, a **stack** helps remember the order of open brackets.
 
-### 4.2. Máy tự động ngăn xếp (pushdown automaton)
+### 4.2. Pushdown Automaton
 
-**Máy tự động ngăn xếp** (*pushdown automaton*, PDA) mở rộng máy hữu hạn bằng một **ngăn xếp**:
+A **pushdown automaton** (PDA) extends a finite-state machine with a **stack**:
 
-- Đọc dấu mở: đẩy loại dấu vào ngăn xếp (*push*).
-- Đọc dấu đóng: kiểm tra phần tử trên đỉnh ngăn xếp; nếu cùng loại thì lấy ra (*pop*), nếu không khớp thì từ chối.
-- Đọc hết chuỗi: chấp nhận nếu không có lỗi và ngăn xếp đã trở về trạng thái kết thúc hợp lệ.
+- Read an opening bracket: push the bracket type onto the stack (*push*).
+- Read a closing bracket: check the top element of the stack; if it is the same type, remove it (*pop*); if it does not match, reject.
+- Read to the end of the string: accept if there were no errors and the stack has returned to a valid accepting configuration.
 
-Ví dụ đối với `"([{}])"`, các dấu mở được đẩy lần lượt vào ngăn xếp; các dấu đóng phải lấy ra theo **thứ tự ngược lại**. Đó là lý do cấu trúc **LIFO** (vào sau, ra trước) thích hợp.
+For example, with `"([{}])"`, the opening brackets are pushed onto the stack in sequence; the closing brackets must be popped in **reverse order**. That is why a **LIFO** (last in, first out) structure is appropriate.
 
-PDA dùng để mô hình hóa cấu trúc lồng nhau, liên quan đến **cú pháp ngôn ngữ lập trình**, phân tích biểu thức và bộ phân tích cú pháp. Tuy nhiên, xử lý mọi đặc tính ngữ nghĩa của một ngôn ngữ lập trình hiện đại còn cần những cơ chế khác ngoài việc nhận biết ngoặc hay văn phạm.
+PDAs model nested structures, relating to **programming language syntax**, expression analysis, and parsers. However, handling all semantic properties of a modern programming language requires mechanisms beyond bracket recognition or context-free grammars.
 
-## 5. Máy Turing: mô hình nền tảng để hỏi điều gì tính được
+## 5. Turing Machines: The Foundational Model for Asking What Is Computable
 
-**Máy Turing** là mô hình toán học gồm:
+A **Turing machine** is a mathematical model consisting of:
 
-- Một **bộ điều khiển hữu hạn** với các trạng thái.
-- Một **băng ô nhớ** lý tưởng, có thể mở rộng không bị chặn trước theo mô hình, trên mỗi ô chứa ký hiệu thuộc bảng chữ cái hữu hạn.
-- Một **đầu đọc/ghi** đứng tại một ô trên băng.
-- Một **hàm chuyển** dựa trên trạng thái và ký hiệu đang đọc: ghi ký hiệu, đổi trạng thái và dịch đầu đọc/ghi theo quy định.
+- A **finite control unit** with states.
+- An idealized **tape of cells** that can extend without a preset bound in the model, where each cell holds a symbol from a finite alphabet.
+- A **read/write head** positioned at one cell on the tape.
+- A **transition function** based on the current state and the symbol being read: write a symbol, change state, and move the read/write head as specified.
 
 ```mermaid
 flowchart TD
-    T["Băng: … | 0 | 1 | 1 | □ | □ | …"] --> H["Đầu đọc/ghi tại một ô"]
-    H --> Q["Trạng thái hữu hạn"]
-    Q --> R["Tra quy tắc chuyển:\nghi, đổi trạng thái, di chuyển"]
+    T["Tape: … | 0 | 1 | 1 | □ | □ | …"] --> H["Read/write head at one cell"]
+    H --> Q["Finite state"]
+    Q --> R["Look up transition rule:\nwrite, change state, move"]
     R --> T
 ```
 
-Trong các cách định nghĩa thông dụng, mỗi bước tính toán là một thao tác rất đơn giản. Nhưng nhờ khả năng ghi nhớ trên băng lý tưởng, máy có thể mô phỏng những phép tính phức tạp hơn nhiều so với một DFA.
+In standard definitions, each computational step is a very simple operation. Yet because of its ability to store information on the idealized tape, the machine can simulate computations far more complex than a DFA.
 
-Máy Turing **không phải bản thiết kế chế tạo phần cứng** theo nghĩa một máy thật cần có băng vô hạn. Băng không bị chặn là giả định toán học để nghiên cứu khả năng tính toán **không gắn vào một mức RAM cố định**. Một thiết bị thật luôn có bộ nhớ, thời gian, năng lượng và độ chính xác hữu hạn.
+A Turing machine is **not a hardware manufacturing blueprint** in the sense that a real machine needs an infinite tape. An unbounded tape is a mathematical assumption for studying computability **without tying it to a fixed RAM capacity**. A real device always has finite memory, time, energy, and precision.
 
-### 5.1. Máy Turing phổ dụng
+### 5.1. Universal Turing Machine
 
-Một **máy Turing phổ dụng** (*universal Turing machine*) có thể nhận **mô tả của một máy Turing khác** cùng dữ liệu đầu vào, rồi mô phỏng các bước tính của máy đó.
+A **universal Turing machine** can take the **description of another Turing machine** along with input data, and then simulate the computational steps of that machine.
 
-Ý tưởng này giúp làm rõ sự khác nhau giữa:
+This idea clarifies the difference between:
 
-- **Chương trình:** mô tả các quy tắc phải thực hiện.
-- **Dữ liệu:** đầu vào mà chương trình xử lý.
-- **Máy thực thi chung:** một cơ chế có thể đọc mô tả chương trình để thực hiện nhiều bài toán.
+- **Program:** the description of the rules to be executed.
+- **Data:** the input that the program processes.
+- **General-purpose execution machine:** a single mechanism that can read a program description to solve many problems.
 
-Đó là nền tảng khái niệm cho việc dùng một thiết bị đa dụng để chạy nhiều chương trình, dù cách hiện thực thực tế của CPU, trình biên dịch và hệ điều hành phức tạp hơn nhiều.
+This is the conceptual foundation for using one general-purpose device to run many programs, even though real implementations of CPUs, compilers, and operating systems are much more complex.
 
-### 5.2. Khả năng tính toán và luận đề Church–Turing
+### 5.2. Computability and the Church–Turing Thesis
 
-Nhiều mô hình hình thức như **máy Turing**, **lambda calculus** và một số hệ hàm đệ quy đã được chứng minh có cùng lớp các hàm tính được khi diễn giải đúng. **Luận đề Church–Turing** phát biểu, ở mức phi hình thức, rằng những gì được xem là *có thể tính bằng quy trình hiệu quả/thuật toán* có thể được tính bởi máy Turing.
+Several formal models such as **Turing machines**, **lambda calculus**, and certain recursive function systems have been proven to compute the same class of computable functions under proper interpretation. The **Church–Turing thesis** states, informally, that whatever is considered *computable by an effective procedure/algorithm* can be computed by a Turing machine.
 
-Luận đề này **không phải định lý suy ra chỉ từ một định nghĩa toán học về «thuật toán» trong đời thực**; nó liên hệ một khái niệm trực giác với một mô hình hình thức. Còn các kết quả nói rằng **những mô hình hình thức cụ thể mô phỏng được lẫn nhau** là các mệnh đề toán học có thể chứng minh.
+This thesis is **not a theorem derived solely from a single mathematical definition of "algorithm" in the real world**; it connects an intuitive concept with a formal model. By contrast, results stating that **specific formal models can simulate one another** are provable mathematical theorems.
 
-Việc hai mô hình có **khả năng tính toán tương đương** không khẳng định chúng luôn dùng **cùng số bước**, cùng bộ nhớ hay có hiệu năng như nhau trên phần cứng cụ thể.
+Two models having **equivalent computational power** does not mean they always use the **same number of steps**, the same memory, or have the same performance on specific hardware.
 
-## 6. Mô hình RAM: gần cách phân tích thuật toán trong chương trình
+## 6. The RAM Model: Closer to Algorithm Analysis in Programs
 
-Trong lập trình thường ngày, ta thao tác với **biến, mảng, chỉ số, phép toán số học và truy cập bộ nhớ**. **Mô hình RAM** (*Random Access Machine*) trừu tượng hóa cách làm việc này bằng các ô nhớ có thể truy cập theo địa chỉ và một bộ thao tác cơ bản.
+In everyday programming, we work with **variables, arrays, indices, arithmetic operations, and memory accesses**. The **RAM model** (*Random Access Machine*) abstracts this workflow using addressable memory cells and a set of basic operations.
 
-Trong một biến thể RAM đơn giản, ta thường **quy ước** mỗi thao tác cơ bản như đọc ô nhớ, gán, so sánh và cộng hai giá trị có kích thước phù hợp mất một đơn vị chi phí. Nhờ đó có thể phân tích thuật toán mà không phải tính số chu kỳ CPU thật cho từng lệnh.
+In a simple RAM variant, we commonly **adopt the convention** that each basic operation—such as reading a memory cell, assigning, comparing, and adding two appropriately sized values—costs one unit. This lets us analyze algorithms without counting real CPU cycles for every instruction.
 
-Ví dụ:
+Example:
 
 ```python
 def tong_day(so: list[int]) -> int:
@@ -288,283 +288,283 @@ def tong_day(so: list[int]) -> int:
     return tong
 ```
 
-Với `n` phần tử, vòng lặp thực hiện `n` phép cộng nên được đánh giá là **`O(n)` thời gian** trong mô hình chi phí thích hợp; bộ nhớ phụ `O(1)` nếu không tính bộ nhớ chứa danh sách đầu vào và xem biến tích lũy là một ô nhớ có kích thước phù hợp.
+With `n` elements, the loop performs `n` additions, so it is evaluated as **`O(n)` time** in an appropriate cost model; auxiliary memory is `O(1)` if we exclude the memory holding the input list and treat the accumulator variable as a single word-sized memory cell.
 
-### 6.1. Giả định đơn vị chi phí có giới hạn
+### 6.1. Limits of the Unit-Cost Assumption
 
-Một mô hình RAM **đơn giá** nếu cho phép mỗi ô chứa số nguyên lớn tùy ý mà vẫn tính phép nhân/cộng là `O(1)` thì có thể **đánh giá quá lạc quan**. Trên máy thật, số nguyên đủ lớn cần nhiều từ máy để lưu; phép toán cũng tốn thời gian tùy số bit.
+A **unit-cost** RAM model that allows each cell to hold arbitrarily large integers while still counting multiplication/addition as `O(1)` can give **overly optimistic estimates**. On a real machine, sufficiently large integers require multiple machine words to store; operations also take time depending on the number of bits.
 
-Vì vậy, khi dùng `O(1)` cho thao tác RAM, cần nêu **giới hạn kích thước từ máy** và lớp phép toán được tính là cơ bản. Trong phân tích thuật toán hiện đại, một lựa chọn quen thuộc là **word-RAM**, nơi một từ máy có đủ bit để đánh địa chỉ vùng nhớ đang xét (thường biểu diễn bằng `w = Θ(log n)` theo quy mô `n` trong bối cảnh phù hợp). Với số nguyên có kích thước vượt từ máy, phải sử dụng **phân tích độ phức tạp theo bit** hoặc mô hình chi phí phù hợp hơn.
+Therefore, when using `O(1)` for RAM operations, one must state the **word-size bound** and the class of operations counted as basic. In modern algorithm analysis, a familiar choice is the **word-RAM**, where one machine word has enough bits to address the memory region under consideration (often expressed as `w = Θ(log n)` for input scale `n` in an appropriate context). For integers exceeding the word size, **bit-complexity analysis** or a more suitable cost model must be used.
 
-### 6.2. Một thuật toán, nhiều cách hiện thực
+### 6.2. One Algorithm, Many Implementations
 
-Để tính tổng dãy số, ta có thể:
+To sum a sequence of numbers, we can:
 
-- Dùng vòng lặp tuần tự trên CPU.
-- Dùng các phép cộng theo cây để cộng nhiều phần tử song song khi phù hợp.
-- Đưa dữ liệu vào GPU và thực hiện phép **reduction**.
-- Chia dữ liệu thành các phần rồi tổng hợp từ nhiều máy.
+- Use a sequential loop on a CPU.
+- Use tree-based additions to add multiple elements in parallel when appropriate.
+- Send the data to a GPU and perform a **reduction**.
+- Partition the data across multiple machines and aggregate the results.
 
-Mục tiêu «tính tổng» vẫn có thể giống nhau, nhưng **thứ tự phép toán, cách chia việc, chi phí di chuyển dữ liệu và xử lý lỗi** sẽ khác. Đặc biệt với **số thực dấu phẩy động**, thay đổi thứ tự cộng có thể làm **sai khác kết quả do làm tròn**; do đó muốn tuyên bố «cùng kết quả», phải xác định hợp đồng về độ chính xác và cách so sánh.
+The goal "compute the sum" may stay the same, but **operation order, work partitioning, data movement cost, and error handling** will differ. Especially with **floating-point numbers**, changing the addition order can cause **different results due to rounding**; therefore, to claim "the same result," one must specify a contract for precision and comparison.
 
-## 7. Các mô hình khác và cách chọn mô hình phù hợp
+## 7. Other Models and How to Choose the Right Model
 
-| Mô hình | Bộ nhớ và thao tác đặc trưng | Phù hợp để nghiên cứu | Giới hạn/điều cần chú ý |
+| Model | Characteristic memory and operations | Suitable for studying | Limits / caveats |
 | --- | --- | --- | --- |
-| **Máy trạng thái hữu hạn (DFA)** | Số trạng thái hữu hạn, đọc ký hiệu và chuyển trạng thái | Quy tắc chuỗi chính quy, giao thức đơn giản, máy trạng thái điều khiển | Không ghi nhớ độ sâu lồng nhau không bị chặn |
-| **Máy tự động ngăn xếp (PDA)** | Trạng thái hữu hạn cộng ngăn xếp | Cấu trúc lồng nhau, văn phạm phi ngữ cảnh | Không thể giải mọi bài toán mà máy Turing có thể tính |
-| **Máy Turing** | Bộ điều khiển, đầu đọc/ghi, băng nhớ lý tưởng | Tính được/không tính được, giới hạn thuật toán | Mô hình lý tưởng; phân tích số bước có thể khác mô hình khác |
-| **RAM / word-RAM** | Thanh ghi, ô nhớ địa chỉ trực tiếp, thao tác cơ bản | Thuật toán mảng, cấu trúc dữ liệu, độ phức tạp thực dụng | Cần rõ giả định về chi phí thao tác và kích thước từ |
-| **Lambda calculus** | Biến, hàm trừu tượng và áp dụng hàm | Bản chất của hàm và đánh giá biểu thức, nền tảng lập trình hàm | Chưa mô tả trực tiếp toàn bộ chi phí chạy trên CPU |
-| **Mạch Boolean** | Cổng logic liên kết thành mạch; độ lớn và độ sâu | Phần cứng số, tính toán song song, độ phức tạp mạch | Chi phí gắn với số cổng, độ sâu và mô hình mạch |
-| **Mô hình tính toán phân tán** | Nhiều nút, thông điệp và quy tắc phối hợp | Đồng thuận, chịu lỗi, tính nhất quán, giao tiếp mạng | Phải nêu giả định về thời gian, lỗi nút, độ tin cậy mạng |
+| **Finite-state machine (DFA)** | Finite number of states, read symbols and transition | Regular string rules, simple protocols, control state machines | Cannot remember unbounded nesting depth |
+| **Pushdown automaton (PDA)** | Finite states plus a stack | Nested structures, context-free grammars | Cannot solve every problem computable by a Turing machine |
+| **Turing machine** | Control unit, read/write head, idealized tape | Computability/uncomputability, algorithmic limits | Idealized model; step counts can differ from other models |
+| **RAM / word-RAM** | Registers, directly addressable cells, basic operations | Array algorithms, data structures, practical complexity | Requires clear assumptions about operation costs and word size |
+| **Lambda calculus** | Variables, function abstraction, and function application | Nature of functions and expression evaluation, foundations of functional programming | Does not directly model full CPU execution costs |
+| **Boolean circuits** | Logic gates wired into circuits; size and depth | Digital hardware, parallel computation, circuit complexity | Cost tied to gate count, depth, and circuit family |
+| **Distributed computing models** | Multiple nodes, messages, and coordination rules | Consensus, fault tolerance, consistency, network communication | Must state assumptions on timing, node failures, and network reliability |
 
-**Không có một mô hình duy nhất là «đúng nhất» cho mọi câu hỏi.** Để xét một bộ kiểm tra chuỗi ngắn, DFA thường đơn giản và đủ mạnh. Để phân tích bộ phân tích cú pháp lồng nhau, PDA cho cấu trúc trực quan. Để hỏi «mọi chương trình có thể được xác định là dừng hay không?», máy Turing hoặc mô hình đủ mạnh tương đương là thích hợp. Để đánh giá thuật toán trên mảng, word-RAM thường gần cách đếm thao tác mà người lập trình quan tâm.
+**There is no single "best" model for every question.** To examine a short string validator, a DFA is usually simple and sufficient. To analyze nested syntax parsers, a PDA provides an intuitive structure. To ask "can every program be decided to halt or not?", a Turing machine or an equivalently powerful model is appropriate. To evaluate array algorithms, word-RAM is usually closest to the operation counts programmers care about.
 
-### 7.1. Chọn mức trừu tượng thích hợp
+### 7.1. Choosing the Appropriate Abstraction Level
 
-Nếu mô hình quá yếu, ta không thể biểu diễn bài toán đầy đủ. Nếu mô hình quá nhiều chi tiết, ta dễ bị phân tán bởi các vấn đề không ảnh hưởng đến yêu cầu cốt lõi.
+If a model is too weak, we cannot fully represent the problem. If a model includes too many details, we easily get distracted by issues that do not affect the core requirement.
 
-Ví dụ, kiểm tra chuỗi bit có số bit 1 chẵn có thể dùng một biến trạng thái; dùng cấu trúc dữ liệu lớn hoặc mô phỏng cả băng máy Turing là không cần thiết để giải thích **ý tưởng**. Nhưng nếu yêu cầu đổi sang «trả **chính xác tổng số bit 1** cho chuỗi dài tùy ý», phải cho phép trạng thái lưu lượng thông tin tăng theo đầu vào.
+For instance, checking whether a bit string has an even number of `1` bits can use a single state variable; using a large data structure or simulating an entire Turing tape is unnecessary to explain **the idea**. But if the requirement changes to "return **the exact total number of 1 bits** for strings of arbitrary length," the state must be allowed to store an amount of information that grows with the input.
 
-## 8. Tính được khác với tính đúng và tính nhanh
+## 8. Computability Differs from Correctness and Speed
 
-Ba câu hỏi thường bị trộn lẫn:
+Three questions are often confused:
 
-| Câu hỏi | Ý nghĩa | Cách kiểm tra điển hình |
+| Question | Meaning | Typical way to check |
 | --- | --- | --- |
-| **Có thể tính được không?** | Có tồn tại thuật toán kết thúc và trả lời đúng trên mọi đầu vào trong phạm vi yêu cầu không? | Lý thuyết khả tính, xây dựng thuật toán hoặc chứng minh bất khả |
-| **Thuật toán này đúng không?** | Với mọi đầu vào hợp lệ, thuật toán có thực hiện đúng đặc tả không? | Bất biến, chứng minh, kiểm thử và phản ví dụ |
-| **Có đủ hiệu quả không?** | Thời gian, bộ nhớ, truyền thông và chi phí có phù hợp quy mô không? | Phân tích độ phức tạp, đo hiệu năng và giới hạn tài nguyên |
+| **Is it computable?** | Does an algorithm exist that terminates and answers correctly on all inputs in scope? | Computability theory, constructing an algorithm or proving impossibility |
+| **Is this algorithm correct?** | For all valid inputs, does the algorithm fulfill the specification? | Invariants, proofs, testing, and counterexamples |
+| **Is it efficient enough?** | Do time, memory, communication, and cost fit the scale? | Complexity analysis, benchmarking, and resource limits |
 
-Một bài toán có thể **tính được về mặt lý thuyết** nhưng không khả thi trong giới hạn thực tế. Thuật toán duyệt mọi tập con của `n` phần tử có thể cần xem tới `2^n` trường hợp; với `n=60`, số tập con là khoảng `1,15×10^18`, quá lớn để duyệt vét cạn trong nhiều bối cảnh thực tế.
+A problem can be **theoretically computable** yet infeasible under practical limits. An algorithm that enumerates every subset of `n` elements may need to inspect `2^n` cases; at `n=60`, the number of subsets is about `1.15×10^18`, far too large for brute-force search in many practical settings.
 
-Ngược lại, một chương trình chạy nhanh trên vài đầu vào kiểm thử vẫn có thể **sai** hoặc không bao giờ kết thúc ở các đầu vào khác. Kiểm thử hữu hạn giúp phát hiện lỗi, nhưng không tự chứng minh tính đúng đắn cho **mọi** đầu vào vô hạn.
+Conversely, a program that runs fast on a few test inputs can still be **wrong** or never terminate on other inputs. Finite testing helps detect bugs, but it does not by itself prove correctness for **all** infinitely many inputs.
 
-### 8.1. Bài toán dừng (*halting problem*)
+### 8.1. The Halting Problem
 
-Giả sử muốn viết một chương trình tổng quát `HALT(P, x)` luôn kết thúc và dự đoán chính xác liệu **chương trình bất kỳ** `P` có dừng khi nhận đầu vào `x` hay không.
+Suppose we want to write a general program `HALT(P, x)` that always terminates and accurately predicts whether **any program** `P` halts when given input `x`.
 
-Đối với một mô hình đủ mạnh như máy Turing, **không tồn tại** một thuật toán tổng quát giải quyết đúng mọi trường hợp. Ý tưởng chứng minh phản chứng:
+For a sufficiently powerful model like Turing machines, **no** general algorithm exists that solves every case correctly. Idea of the proof by contradiction:
 
-1. Giả sử có bộ dự đoán `HALT(P, x)` luôn trả lời đúng.
-2. Xây dựng chương trình `D(P)`: nếu `HALT(P, P)` nói `P` sẽ dừng, thì `D` lặp vô hạn; nếu nói `P` không dừng, thì `D` kết thúc.
-3. Xét `D(D)`: nếu bộ dự đoán nói dừng, `D` lại không dừng; nếu nói không dừng, `D` lại dừng.
-4. Cả hai trường hợp đều mâu thuẫn với giả định bộ dự đoán luôn đúng.
+1. Suppose there is a predictor `HALT(P, x)` that always answers correctly.
+2. Construct a program `D(P)`: if `HALT(P, P)` says `P` will halt, then `D` loops forever; if it says `P` does not halt, then `D` terminates.
+3. Consider `D(D)`: if the predictor says it halts, `D` does not halt; if it says it does not halt, `D` halts.
+4. Both cases contradict the assumption that the predictor is always right.
 
-Kết luận là **không thể có bộ quyết định dừng chính xác cho mọi chương trình và đầu vào** trong mô hình ấy. Điều đó **không có nghĩa** ta không bao giờ chứng minh được một chương trình cụ thể sẽ dừng, hoặc không thể phát hiện một số vòng lặp vô hạn. Nó chỉ nêu giới hạn của một **phương pháp quyết định phổ quát**.
+The conclusion is that **there cannot be an exact halting decider for all programs and inputs** in that model. This **does not mean** we can never prove a specific program halts, or cannot detect certain infinite loops. It only states the limit of a **universal decision procedure**.
 
-### 8.2. Khả tính, khả thi và máy vật lý
+### 8.2. Computability, Feasibility, and Physical Machines
 
-Máy Turing lý tưởng có thể dùng số ô nhớ tùy lớn nếu phép tính cần, không bị áp đặt sẵn giới hạn vật lý. Máy thực có RAM hữu hạn, CPU hữu hạn, điện năng hữu hạn và thời gian chạy hữu hạn.
+An idealized Turing machine can use arbitrarily many tape cells if a computation requires them, without a pre-imposed physical limit. A real machine has finite RAM, finite CPU, finite energy, and finite execution time.
 
-Vì thế:
+Therefore:
 
-- «Có thuật toán» **không bảo đảm** có máy hiện tại đủ tài nguyên để chạy.
-- «Không giải được trong một cấu hình máy cụ thể» **không chứng minh** bài toán bất khả tính.
-- «Hai ngôn ngữ/hệ thống đều có khả năng biểu diễn phép tính tổng quát» **không bảo đảm** cùng hiệu năng hoặc hành vi I/O.
-- Muốn dự đoán chi phí thật, phải bổ sung thông số dữ liệu, cách hiện thực, giới hạn tài nguyên và môi trường vận hành.
+- "An algorithm exists" **does not guarantee** current machines have enough resources to run it.
+- "Unsolvable on a specific machine configuration" **does not prove** a problem is uncomputable.
+- "Two languages/systems can both express general computation" **does not guarantee** the same performance or I/O behavior.
+- To predict real cost, one must add data parameters, implementation details, resource limits, and the operating environment.
 
-## 9. Vì sao phải tách cách tính khỏi thiết bị thực hiện?
+## 9. Why Separate Computation from the Execution Device?
 
-### 9.1. Mô tả và chứng minh thuật toán không phụ thuộc nhà sản xuất chip
+### 9.1. Describing and Proving Algorithms Independently of Chip Vendors
 
-Ta có thể chứng minh thuật toán kiểm tra chẵn/lẻ đúng bằng **bất biến trạng thái**, không cần biết CPU có bao nhiêu lõi hoặc máy chạy hệ điều hành gì. Khi thuật toán được hiện thực trên nền tảng mới, chứng minh về **ý tưởng** vẫn hữu ích, dù phần cài đặt mới vẫn cần được kiểm tra xem có thực sự tuân thủ mô hình và hợp đồng hay không.
+We can prove the parity-checking algorithm correct using a **state invariant**, without knowing how many cores the CPU has or which operating system the machine runs. When the algorithm is implemented on a new platform, the proof of **the idea** remains useful, although the new implementation still needs to be checked to ensure it faithfully adheres to the model and contract.
 
-### 9.2. Tái sử dụng cùng logic trên nhiều môi trường
+### 9.2. Reusing the Same Logic Across Environments
 
-Một quy tắc nghiệp vụ như «đơn hàng được giảm giá nếu thỏa ngưỡng» có thể xuất hiện ở web, điện thoại và dịch vụ nền. Nếu đầu vào, điều kiện và đầu ra được định nghĩa độc lập với giao diện, nhóm phát triển có thể tái sử dụng logic hoặc kiểm tra các hiện thực bằng cùng bộ ví dụ.
+A business rule like "an order receives a discount if it meets a threshold" may appear on the web, on mobile, and in a background service. If inputs, conditions, and outputs are defined independently of the interface, the engineering team can reuse the logic or test implementations against the same suite of examples.
 
-Điều này **không đòi hỏi mọi nền tảng dùng cùng mã nguồn**; điều cốt lõi là chúng thực hiện cùng một **đặc tả có thể đối chiếu**.
+This **does not require every platform to share the same source code**; the essence is that they implement the same **verifiable specification**.
 
-### 9.3. Hiểu độ phức tạp trước khi tối ưu phần cứng
+### 9.3. Understanding Complexity Before Optimizing Hardware
 
-Nếu thuật toán cần `O(2^n)` trường hợp, tăng tốc CPU một hệ số hằng số có thể giúp trong phạm vi nhỏ nhưng không loại bỏ tốc độ tăng theo hàm mũ khi `n` tăng. Ngược lại, nếu đổi thuật toán làm giảm bậc tăng thời gian, lợi ích có thể lớn hơn việc thay thiết bị.
+If an algorithm requires `O(2^n)` cases, speeding up the CPU by a constant factor may help within a small range but does not eliminate exponential growth as `n` increases. Conversely, changing the algorithm to reduce the time growth rate can yield gains far larger than replacing hardware.
 
-**Big-O** mô tả xu hướng tăng của chi phí theo kích thước đầu vào trong một **mô hình chi phí đã nêu**, không phải cam kết «chạy trong bao nhiêu giây» trên một máy cụ thể. Một hiện thực `O(n)` có thể chậm hơn hiện thực `O(n log n)` ở miền kích thước nhỏ do hằng số, cách truy cập bộ nhớ hay tối ưu máy.
+**Big-O** describes the growth trend of cost with input size in a **stated cost model**, not a promise of "how many seconds it runs" on a particular machine. An `O(n)` implementation can be slower than an `O(n log n)` implementation for small sizes due to constants, memory access patterns, or machine optimizations.
 
-### 9.4. Phân lập lỗi giữa các tầng
+### 9.4. Isolating Faults Across Layers
 
-Nếu kết quả sai, có thể đặt câu hỏi theo thứ tự:
+If the result is wrong, we can ask questions in order:
 
-1. **Đặc tả:** đầu vào/đầu ra đã đúng yêu cầu nghiệp vụ chưa?
-2. **Thuật toán:** có áp dụng đúng điều kiện và đủ các trường hợp biên không?
-3. **Hiện thực:** code có chuyển chính xác thuật toán thành phép toán trên kiểu dữ liệu thực không?
-4. **Môi trường:** có lỗi đọc tệp, mất mạng, ghi dữ liệu cũ, tràn số hoặc cạnh tranh đồng thời không?
+1. **Specification:** do the inputs/outputs match business requirements?
+2. **Algorithm:** are the conditions applied properly and are all edge cases covered?
+3. **Implementation:** does the code accurately translate the algorithm into operations on real data types?
+4. **Environment:** are there file read errors, network drops, stale writes, integer overflows, or concurrency races?
 
-Phân tầng giúp khoanh vùng nguyên nhân. Một lỗi mạng không nhất thiết là lỗi thuật toán, và một thuật toán sai không thể sửa bằng cách thêm RAM.
+Layering helps localize root causes. A network error is not necessarily an algorithm bug, and a wrong algorithm cannot be fixed by adding RAM.
 
-## 10. Thiết bị thực thay đổi những gì?
+## 10. What Does a Real Device Change?
 
-Tách thuật toán khỏi thiết bị là cách **quản lý độ phức tạp**, không có nghĩa thiết bị chẳng ảnh hưởng gì. Khi đưa mô hình vào đời thực, cần kiểm tra các giả định đã dùng:
+Separating the algorithm from the device is a way to **manage complexity**, not a claim that the device has no effect. When bringing a model into reality, we must check the assumptions used:
 
-| Vấn đề thực tế | Mô hình đơn giản thường giả định | Điều cần bổ sung khi triển khai |
+| Real-world issue | What a simple model often assumes | What must be added in deployment |
 | --- | --- | --- |
-| **Số nguyên** | Phép tính trên số nguyên chính xác | Giới hạn số bit, tràn số, chi phí số nguyên lớn |
-| **Số thực** | Phép toán theo số thực toán học | Làm tròn, NaN, vô cực, thứ tự phép tính |
-| **Bộ nhớ** | Truy cập giá trị theo quy tắc mô hình | Cache, phân trang, truy cập ổ đĩa, giới hạn RAM |
-| **Song song** | Một chuỗi bước tính toán | Lịch thực thi, đồng bộ hóa, tranh chấp dữ liệu |
-| **Mạng** | Thông điệp có thể gửi/nhận theo quy tắc đã nêu | Độ trễ, thất lạc, retry, thứ tự, timeout |
-| **Cơ sở dữ liệu** | Đọc/ghi trạng thái lý tưởng | Giao dịch, nhất quán, khóa, cô lập giữa các truy vấn |
-| **Hệ điều hành** | Chương trình có quyền truy cập tài nguyên | Phân quyền, tiến trình, lỗi I/O, giới hạn tài nguyên |
+| **Integers** | Exact integer arithmetic | Bit-width limits, overflow, big-integer cost |
+| **Floating point** | Mathematical real arithmetic | Rounding, NaN, infinity, operation ordering |
+| **Memory** | Accessing values per model rules | Cache, paging, disk access, RAM limits |
+| **Concurrency** | A single sequence of steps | Scheduling, synchronization, data races |
+| **Network** | Messages can be sent/received per stated rules | Latency, packet loss, retries, ordering, timeouts |
+| **Database** | Idealized state reads/writes | Transactions, consistency, locks, query isolation |
+| **Operating system** | Program has access to resources | Permissions, processes, I/O errors, resource quotas |
 
-### 10.1. Ví dụ tràn số
+### 10.1. Overflow Example
 
-Thuật toán cộng hai số nguyên về mặt toán học cho:
+Mathematically adding two integers gives:
 
 $$
 2147483647+1=2147483648.
 $$
 
-Nhưng trong một kiểu **số nguyên có dấu 32 bit** thường có miền giá trị từ `−2^31` đến `2^31−1`, kết quả phía trên **không biểu diễn được**. Hành vi của phép cộng tràn phụ thuộc ngôn ngữ, kiểu dữ liệu và quy tắc thực thi: có môi trường báo lỗi, có môi trường quay vòng theo modulo, có môi trường xem tràn số có dấu là hành vi không xác định.
+However, in a **32-bit signed integer** type—typically having range `−2^31` to `2^31−1`—the result above **cannot be represented**. Overflow behavior depends on the language, data type, and execution rules: some environments raise an error, some wrap around modulo `2^32`, and some treat signed overflow as undefined behavior.
 
-Ví dụ, Python `int` hỗ trợ số nguyên có độ lớn tùy ý trong giới hạn bộ nhớ, còn các kiểu số nguyên cố định trong ngôn ngữ và hệ thống khác có quy tắc riêng. Vì vậy, để kết quả vật lý khớp đặc tả toán học, **chọn kiểu dữ liệu và xử lý giới hạn** là một phần của hiện thực đúng.
+For example, Python `int` supports integers of arbitrary magnitude within memory limits, whereas fixed-width integer types in other languages and systems have their own rules. Thus, for physical results to match mathematical specifications, **choosing data types and handling bounds** is part of a correct implementation.
 
-### 10.2. Ví dụ chương trình phụ thuộc hệ điều hành và mạng
+### 10.2. Example of a Program Depending on the OS and Network
 
-Xét dịch vụ kiểm tra quyền đăng ký khóa học:
+Consider a course enrollment eligibility service:
 
 ```mermaid
 flowchart LR
-    A["Yêu cầu HTTP"] --> B["Giải mã và xác thực đầu vào"]
-    B --> C["Đọc trạng thái học viên/lớp từ CSDL"]
-    C --> D["Áp dụng quy tắc nghiệp vụ"]
-    D --> E["Ghi đăng ký bằng giao dịch phù hợp"]
-    E --> F["Phản hồi HTTP"]
+    A["HTTP Request"] --> B["Decode and validate input"]
+    B --> C["Read student/class state from DB"]
+    C --> D["Apply business rules"]
+    D --> E["Write enrollment using an appropriate transaction"]
+    E --> F["HTTP Response"]
 ```
 
-Logic «còn chỗ và đủ điều kiện thì được đăng ký» có thể mô tả bằng phép toán Boolean và một thuật toán xét điều kiện. Nhưng **hai người cùng đăng ký chỗ cuối cùng** có thể làm quy tắc sai nếu hệ thống chỉ đọc số chỗ, rồi ghi độc lập mà không có cơ chế đồng bộ/giao dịch phù hợp.
+The logic "if seats remain and prerequisites are met, allow enrollment" can be described using Boolean operations and an eligibility algorithm. However, **two users enrolling for the last seat simultaneously** can break the rule if the system only reads the seat count and then writes independently without proper synchronization or transactions.
 
-Ở đây cần **mô hình tính toán có trạng thái và đồng thời** chứ không chỉ hàm thuần từ đầu vào sang đầu ra. Mô hình lý tưởng giúp xác định điều gì phải đúng; hệ điều hành, cơ sở dữ liệu và giao thức cung cấp cơ chế để hiện thực điều đó trong thế giới có lỗi và cạnh tranh.
+Here we need a **model of computation with state and concurrency**, not just a pure input-to-output function. The idealized model helps determine what must hold true; the operating system, database, and protocols provide the mechanisms to realize it in a world with failures and contention.
 
-### 10.3. Không nhầm thời gian lý thuyết với thời gian đo được
+### 10.3. Do Not Confuse Theoretical Time with Measured Time
 
-Chi phí lý thuyết đếm thao tác theo quy tắc mô hình; thời gian thật có thể chịu ảnh hưởng lớn bởi:
+Theoretical cost counts operations under model rules; real time can be heavily influenced by:
 
-- Dữ liệu đã ở cache hay phải đọc ổ đĩa.
-- CPU có tận dụng được vector hóa hoặc nhiều lõi không.
-- Chương trình có phải chờ mạng hoặc thiết bị I/O không.
-- Trình biên dịch/interpreter tối ưu những gì.
-- Khối lượng công việc khác có đang chiếm tài nguyên không.
+- Whether data is already in cache or must be read from disk.
+- Whether the CPU can utilize vectorization or multiple cores.
+- Whether the program must wait on network or I/O devices.
+- What optimizations the compiler/interpreter performs.
+- Whether other workloads are competing for resources.
 
-Vì vậy, phân tích độ phức tạp và **đo hiệu năng** bổ sung cho nhau. Đo trên một máy không thay thế chứng minh thuật toán; một chứng minh Big-O cũng chưa cho biết độ trễ thực tế trên thiết bị được dùng.
+Thus, complexity analysis and **benchmarking** complement each other. Measuring on one machine does not replace an algorithm proof; a Big-O proof also does not tell you actual latency on the target device.
 
-## 11. Tư duy mô hình hóa khi giải một bài toán mới
+## 11. Modeling Mindset When Solving a New Problem
 
-Một quy trình thực dụng gồm năm bước:
+A practical workflow consists of five steps:
 
-### Bước 1 — Xác định đầu vào, đầu ra và tiêu chí đúng
+### Step 1 — Specify Inputs, Outputs, and Correctness Criteria
 
-Ví dụ: cho chuỗi bit `w`, trả `true` khi số lượng `1` chẵn. Quy định chuỗi rỗng hợp lệ và ký tự ngoài `{0,1}` phải bị từ chối.
+Example: given bit string `w`, return `true` when the count of `1`s is even. Specify that the empty string is valid and characters outside `{0,1}` must be rejected.
 
-### Bước 2 — Chọn mức trạng thái cần ghi nhớ
+### Step 2 — Choose the Level of State to Retain
 
-Không cần lưu toàn bộ số đếm; chỉ cần `E/O`. Với bài toán ngoặc lồng nhiều loại, phải nhớ dấu mở chưa được đóng bằng ngăn xếp. Với chương trình tổng quát, có thể cần bộ nhớ đọc/ghi nhiều hơn.
+No need to store the entire count; only `E/O` is needed. For multi-type nested brackets, unclosed opening brackets must be remembered with a stack. For general programs, more read/write memory may be needed.
 
-### Bước 3 — Định nghĩa quy tắc chuyển và điều kiện kết thúc
+### Step 3 — Define Transition Rules and Halting Conditions
 
-Ví dụ `δ(E,0)=E`, `δ(E,1)=O`, `δ(O,0)=O`, `δ(O,1)=E`. Đọc hết chuỗi, chấp nhận nếu trạng thái cuối là `E`.
+For example, `δ(E,0)=E`, `δ(E,1)=O`, `δ(O,0)=O`, `δ(O,1)=E`. Read until the end of the string, and accept if the final state is `E`.
 
-### Bước 4 — Chứng minh hoặc kiểm tra tính đúng đắn
+### Step 4 — Prove or Verify Correctness
 
-Nêu bất biến: sau mỗi tiền tố, trạng thái phản ánh đúng tính chẵn/lẻ của số ký hiệu `1` đã đọc. Kiểm tra thêm đầu vào rỗng, một ký tự, chuỗi dài và dữ liệu không hợp lệ.
+State the invariant: after each prefix, the state accurately reflects the parity of the `1` symbols read so far. Also test empty input, single character, long strings, and invalid data.
 
-### Bước 5 — Hiện thực và kiểm tra ranh giới thiết bị
+### Step 5 — Implement and Check Device Boundaries
 
-Chọn cách đọc dữ liệu (chuỗi, tệp, gói mạng), xử lý ký tự, giới hạn tài nguyên và trả kết quả. Đo thời gian, bộ nhớ trên môi trường đích nếu có yêu cầu hiệu năng. Nếu cài đặt song song hoặc trên thiết bị đặc thù, kiểm tra lại các giả định về thứ tự và độ chính xác.
+Choose how data is read (string, file, network packet), character handling, resource bounds, and return values. Measure time and memory on the target environment if performance requirements exist. If implementing in parallel or on specialized hardware, re-check assumptions about ordering and precision.
 
-### Mẫu mô tả ngắn cho một mô hình
+### Short Model Specification Template
 
 ```text
-Tên bài toán:            Kiểm tra số ký hiệu 1 chẵn
-Miền đầu vào:            Chuỗi hữu hạn trên {0,1}
-Miền đầu ra:             Boolean
-Trạng thái cần giữ:      E, O
-Trạng thái ban đầu:      E
-Quy tắc chuyển:         Đọc 0 -> giữ; đọc 1 -> đảo
-Điều kiện kết thúc:     Đọc hết chuỗi
-Điều kiện chấp nhận:    Trạng thái E
-Giả định:               Đầu vào đã/được xác thực đúng bảng chữ cái
-Độ phức tạp mô hình:    O(n) thời gian, O(1) bộ nhớ phụ
-Điều cần kiểm chứng:    Kết quả đúng trên mọi chuỗi hợp lệ
+Problem name:            Even number of 1 symbols check
+Input domain:            Finite strings over {0,1}
+Output domain:           Boolean
+State to maintain:       E, O
+Initial state:           E
+Transition rule:         Read 0 -> stay; read 1 -> toggle
+Halting condition:       End of string reached
+Accepting condition:     State E
+Assumptions:             Input is / has been validated to match the alphabet
+Model complexity:        O(n) time, O(1) auxiliary space
+Verification target:     Correct result on all valid strings
 ```
 
-Mẫu này đủ rõ để một người khác hiện thực bằng Python, JavaScript hoặc một máy trạng thái nhúng, rồi đối chiếu kết quả với cùng một đặc tả.
+This template is clear enough for another person to implement in Python, JavaScript, or an embedded state machine, and then verify results against the same specification.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Vì sao không chính xác | Cách hiểu đúng |
+| Misconception | Why it is inaccurate | Correct understanding |
 | --- | --- | --- |
-| «Mô hình tính toán là tên một loại CPU» | CPU là thiết bị vật lý, mô hình là hệ thống quy tắc trừu tượng | Một mô hình có thể được hiện thực trên nhiều thiết bị |
-| «Thuật toán và chương trình là một» | Thuật toán là phương pháp tính; chương trình là cách hiện thực bằng ngôn ngữ và môi trường cụ thể | Cùng thuật toán có nhiều hiện thực |
-| «Máy hữu hạn xử lý được mọi chuỗi» | Máy hữu hạn có số trạng thái bị chặn | Nó không nhận biết được mọi cấu trúc có độ sâu lồng không bị chặn |
-| «Máy Turing phải có băng vô hạn thật» | Băng không bị chặn là lý tưởng toán học | Máy vật lý có tài nguyên hữu hạn |
-| «Hai mô hình tính được như nhau thì chạy nhanh như nhau» | Cách biểu diễn và chi phí bước khác nhau | Phân biệt khả tính với độ phức tạp và hiệu năng |
-| «O(1) nghĩa là chạy ngay lập tức» | O(1) chỉ nói bậc tăng theo tham số trong mô hình | Vẫn có hằng số, bộ nhớ và chi phí thiết bị |
-| «Tăng CPU sẽ giải quyết mọi thuật toán chậm» | Tăng hệ số hằng số không đổi bậc tăng | Cần xem xét lại thuật toán và quy mô |
-| «Chạy qua vài ví dụ là chứng minh đúng» | Có thể còn trường hợp biên hoặc đầu vào chưa thử | Dùng bất biến, chứng minh và kiểm thử phù hợp |
-| «Logic đúng thì hệ thống đồng thời luôn đúng» | Trạng thái và thời điểm đọc/ghi có thể thay đổi | Cần mô hình tính đồng thời và giao dịch |
-| «Mọi chương trình đều có thể kiểm tra trước xem có dừng không» | Bài toán dừng tổng quát là bất khả quyết trên mô hình đủ mạnh | Chỉ có thể giải những lớp trường hợp cụ thể |
+| "A model of computation is the name of a CPU type" | A CPU is a physical device; a model is an abstract system of rules | One model can be implemented on many devices |
+| "An algorithm and a program are the same thing" | An algorithm is a computational method; a program is an implementation in a specific language and environment | The same algorithm can have many implementations |
+| "A finite-state machine can handle any string" | A finite-state machine has a bounded number of states | It cannot recognize all structures with unbounded nesting depth |
+| "A Turing machine must have a real infinite tape" | An unbounded tape is a mathematical idealization | Physical machines have finite resources |
+| "Two models with the same computability run equally fast" | Representations and step costs differ | Distinguish computability from complexity and performance |
+| "O(1) means it runs instantaneously" | O(1) only describes asymptotic growth with parameters in the model | Constants, memory, and device costs still exist |
+| "Upgrading the CPU fixes every slow algorithm" | Speeding up by a constant factor does not change the growth rate | Re-examine the algorithm and input scale |
+| "Passing a few examples proves correctness" | Edge cases or untested inputs may remain | Use invariants, proofs, and appropriate testing |
+| "If logic is correct, a concurrent system is always correct" | State and read/write timing can interleave | Concurrency models and transactions are needed |
+| "Every program can be checked in advance to see if it halts" | The general halting problem is undecidable in sufficiently powerful models | Only specific classes of cases can be decided |
 
-## 13. Bài tập thực hành và gợi ý
+## 13. Practice Exercises and Hints
 
-### Bài 1 — Thiết kế máy hữu hạn
+### Exercise 1 — Designing a Finite-State Machine
 
-Hãy thiết kế một DFA trên bảng chữ cái `{0,1}` chấp nhận những chuỗi có **số bit 1 lẻ**. Chỉ rõ trạng thái, chuyển tiếp, trạng thái đầu và trạng thái chấp nhận.
+Design a DFA over the alphabet `{0,1}` that accepts strings with an **odd number of 1 bits**. Clearly specify the states, transitions, start state, and accepting states.
 
-**Gợi ý:** dùng chính hai trạng thái `E/O` của phần 3; quy tắc chuyển không đổi nhưng đổi tập trạng thái chấp nhận thành `{O}`. Chuỗi rỗng phải bị từ chối.
+**Hint:** reuse the exact two states `E/O` from Section 3; keep the transition rules unchanged, but change the accepting state set to `{O}`. The empty string must be rejected.
 
-### Bài 2 — Thay đổi bài toán và bộ nhớ cần thiết
+### Exercise 2 — Changing the Problem and Required Memory
 
-Một bộ kiểm tra phải trả **số lượng bit 1 chính xác** thay vì chỉ trả chẵn/lẻ cho chuỗi có độ dài không bị chặn. Hai trạng thái `E/O` có còn đủ không? Hãy nêu trạng thái hoặc cấu trúc dữ liệu cần thay thế.
+A checker must return **the exact number of 1 bits** instead of just even/odd for strings of unbounded length. Are the two states `E/O` still sufficient? State the states or data structure needed as a replacement.
 
-**Gợi ý:** phải lưu bộ đếm có thể tăng theo số bit đã gặp, nghĩa là số trạng thái khác nhau cần phân biệt không còn bị chặn trước bởi một hằng số. Với giới hạn chuỗi tối đa `n`, có thể dùng `n+1` trạng thái đếm riêng, nhưng một máy hữu hạn cố định như vậy không xử lý được mọi độ dài không bị chặn.
+**Hint:** a counter must be stored that can grow with the number of bits seen, meaning the number of distinct states to distinguish is no longer bounded by a constant. With a maximum string length bound `n`, `n+1` separate counting states can be used, but such a fixed finite-state machine cannot handle arbitrary unbounded lengths.
 
-### Bài 3 — Chọn mô hình
+### Exercise 3 — Choosing a Model
 
-Chọn mô hình phù hợp nhất trong **DFA, PDA, Turing, RAM** và nêu lý do:
+Choose the most appropriate model among **DFA, PDA, Turing, RAM** and explain why:
 
-1. Xác định chuỗi nhị phân có số bit `1` chẵn.
-2. Kiểm tra dấu ngoặc nhiều loại lồng nhau với độ sâu không giới hạn.
-3. Phân tích thuật toán tìm phần tử trong mảng theo số lần truy cập ô nhớ.
-4. Nghiên cứu liệu một thuật toán tổng quát có quyết định được sự dừng của mọi chương trình không.
+1. Determining whether a binary string has an even number of `1` bits.
+2. Checking multiple types of nested brackets with unbounded depth.
+3. Analyzing an array search algorithm by number of memory cell accesses.
+4. Studying whether a general algorithm can decide the halting of all programs.
 
-**Đáp án gợi ý:** lần lượt **DFA, PDA, RAM, Turing**. Đây là lựa chọn về **mức diễn đạt thuận tiện**, không có nghĩa các mô hình mạnh hơn tuyệt đối không thể mô phỏng các bài toán đơn giản hơn.
+**Suggested answer:** respectively **DFA, PDA, RAM, Turing**. This is a choice of **convenient level of expression**, not a claim that stronger models strictly cannot simulate simpler problems.
 
-### Bài 4 — Phân tích độ phức tạp
+### Exercise 4 — Complexity Analysis
 
-Một thuật toán duyệt mọi tập con của tập `n` phần tử. Có bao nhiêu tập con? Với `n=10` và `n=20`, số trường hợp khác nhau bao nhiêu lần?
+An algorithm iterates over every subset of an `n`-element set. How many subsets are there? For `n=10` and `n=20`, by what factor does the number of cases differ?
 
-**Đáp án:** `2^n`. Với `n=10` có `1024`; với `n=20` có `1.048.576`, tức gấp **1024 lần**. Một CPU nhanh hơn hai lần chỉ tác động thời gian theo hệ số, không làm số trường hợp giảm đi.
+**Answer:** `2^n`. For `n=10` there are `1024`; for `n=20` there are `1,048,576`, which is **1024 times** larger. A CPU twice as fast only scales time by a constant factor; it does not reduce the number of cases.
 
-### Bài 5 — Phân biệt lỗi thuật toán và lỗi hiện thực
+### Exercise 5 — Distinguishing Algorithm Errors from Implementation Errors
 
-Một công thức dùng số nguyên toán học trả `2147483648`, nhưng chương trình dùng số nguyên có dấu 32 bit nhận kết quả sai hoặc báo lỗi. Thuật toán toán học có sai không? Cần kiểm tra phần nào?
+A formula using mathematical integers returns `2147483648`, but a program using 32-bit signed integers gets a wrong result or raises an error. Is the mathematical algorithm wrong? Which part should be checked?
 
-**Gợi ý:** công thức `2147483647+1` là đúng trong số nguyên. Vấn đề nằm ở **giới hạn biểu diễn và quy tắc tràn** của kiểu dữ liệu thực; cần chọn kiểu đủ rộng hoặc xử lý trường hợp vượt giới hạn.
+**Hint:** the formula `2147483647+1` is correct over the integers. The issue lies in the **representation bounds and overflow rules** of the concrete data type; a sufficiently wide type or out-of-range handling is needed.
 
-### Bài 6 — Tư duy hệ thống
+### Exercise 6 — Systems Thinking
 
-Một dịch vụ đặt vé thực hiện: «Đọc số ghế trống; nếu dương, trừ một ghế rồi trả thành công». Hai yêu cầu đồng thời đều nhìn thấy còn một ghế và cùng trả thành công. Hãy chỉ ra vì sao mô hình tính toán tuần tự chưa đủ và yếu tố nào cần thêm.
+A ticket booking service executes: "Read available seats; if positive, subtract one seat and return success." Two concurrent requests both see one seat remaining and both return success. Explain why a sequential computation model is insufficient and what element must be added.
 
-**Gợi ý:** phải mô hình hóa **trạng thái chia sẻ và sự xen kẽ thao tác** giữa các yêu cầu. Một cơ chế cập nhật nguyên tử, giao dịch phù hợp hoặc kiểm soát tranh chấp giúp bảo đảm không bán cùng một ghế hai lần.
+**Hint:** **shared state and operation interleaving** between requests must be modeled. An atomic update mechanism, an appropriate transaction, or concurrency control prevents selling the same seat twice.
 
-### Bài 7 — Chứng minh tính đúng của vòng lặp
+### Exercise 7 — Proving Loop Correctness
 
-Với hàm `so_bit_mot_chan`, hãy viết lại ba phần của chứng minh bất biến: **khởi tạo**, **duy trì** và **kết thúc**. Sau đó giải thích vì sao đầu vào `"10x"` được xem là lỗi hợp đồng thay vì «không chấp nhận do lẻ».
+For the function `so_bit_mot_chan`, write out the three parts of the invariant proof: **initialization**, **maintenance**, and **termination**. Then explain why the input `"10x"` is treated as a contract error rather than "rejected for being odd."
 
-**Gợi ý:** bất biến áp dụng cho các tiền tố hợp lệ trên `{0,1}`. Ký tự `x` không thuộc bảng chữ cái của DFA; hàm xác thực cần từ chối để phân biệt «ngoài miền đầu vào» với «chuỗi hợp lệ không thuộc ngôn ngữ».
+**Hint:** the invariant applies to valid prefixes over `{0,1}`. The character `x` is not in the DFA's alphabet; the validation function should reject it to distinguish "outside the input domain" from "valid string not in the language."
 
-## 14. Bảng kiểm khi áp dụng mô hình tính toán
+## 14. Checklist When Applying Models of Computation
 
-1. **Đề bài:** đầu vào, đầu ra, điều kiện chấp nhận và lỗi đầu vào đã xác định rõ chưa?
-2. **Mức trừu tượng:** mô hình lưu đủ trạng thái để quyết định kết quả mà không gánh chi tiết thừa không?
-3. **Quy tắc:** phép chuyển, thao tác được phép và điều kiện dừng có mô tả chính xác không?
-4. **Tính đúng:** có bất biến, lập luận chứng minh hoặc ca kiểm thử phản ví dụ phù hợp không?
-5. **Giới hạn mô hình:** có yêu cầu bộ nhớ, ngăn xếp, trạng thái hoặc khả năng xử lý mà mô hình hiện tại thiếu không?
-6. **Độ phức tạp:** đang đếm thao tác và tài nguyên theo giả định chi phí nào; kích thước đầu vào là gì?
-7. **Hiện thực:** kiểu dữ liệu, độ chính xác số, thứ tự thực hiện và ranh giới I/O có giữ đúng đặc tả không?
-8. **Môi trường:** nếu có đồng thời, mạng hoặc cơ sở dữ liệu, đã xét lỗi và tính nhất quán chưa?
-9. **Kiểm chứng:** kết quả trên thiết bị thật có được đối chiếu với đặc tả trừu tượng không?
+1. **Problem statement:** are inputs, outputs, accepting conditions, and input errors clearly defined?
+2. **Abstraction level:** does the model store enough state to determine the result without carrying unnecessary detail?
+3. **Rules:** are transitions, allowed operations, and halting conditions accurately described?
+4. **Correctness:** is there an invariant, proof argument, or appropriate counterexample test case?
+5. **Model limits:** does the problem require memory, a stack, states, or processing power that the current model lacks?
+6. **Complexity:** under which cost assumptions are operations and resources being counted, and what is the input size?
+7. **Implementation:** do data types, numeric precision, execution order, and I/O boundaries preserve the specification?
+8. **Environment:** if concurrency, networking, or databases are involved, have faults and consistency been considered?
+9. **Verification:** have results on real hardware been checked against the abstract specification?
 
-**Ghi nhớ:** mô hình tính toán trả lời **phép tính có thể được biểu diễn và thực hiện theo những quy tắc nào**; thuật toán cho biết **cách giải** trên mô hình ấy; còn chương trình và phần cứng là **cách hiện thực**. Tách các lớp này cho phép nghiên cứu tính đúng đắn, khả tính và độ phức tạp độc lập với một thiết bị, rồi kiểm tra lại những giả định khi đưa lời giải vào hệ điều hành, mạng, cơ sở dữ liệu và phần cứng thực.
+**Remember:** a model of computation answers **under which rules computation can be represented and carried out**; an algorithm tells **how to solve** a problem within that model; and a program and hardware are **how it is implemented**. Separating these layers enables studying correctness, computability, and complexity independently of any single device, and then re-checking assumptions when deploying the solution onto real operating systems, networks, databases, and hardware.

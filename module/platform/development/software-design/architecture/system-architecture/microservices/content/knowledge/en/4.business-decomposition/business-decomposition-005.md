@@ -1,113 +1,113 @@
-# Ánh xạ ngữ cảnh và quan hệ giữa các nhóm sở hữu
+# Context Mapping and Relationships Between Owning Teams
 
-## 1. Mở đầu: vì sao vẽ các hộp Microservices vẫn chưa đủ?
+## 1. Introduction: Why Drawing Microservices Boxes Is Not Enough
 
-Khi phân rã một hệ thống lớn thành Microservices, ta thường bắt đầu bằng các ô như Customer Service, Order Service, Payment Service và Inventory Service. Sơ đồ này cho thấy những thành phần dự kiến, nhưng chưa trả lời được các câu hỏi thực tế:
+When decomposing a large system into Microservices, we often start with boxes like `Customer Service`, `Order Service`, `Payment Service`, and `Inventory Service`. Such a diagram shows anticipated components, yet fails to answer practical questions:
 
-- **Từ “khách hàng” nghĩa là gì** trong bán hàng, thanh toán và chăm sóc khách hàng?
-- Dịch vụ nào có quyền quyết định đơn đã thanh toán hay chưa, hàng đã được giữ hay chưa?
-- Nhóm nào sở hữu cách tính giá; nhóm nào chỉ sử dụng kết quả đã công bố?
-- Khi hai nhóm cần thay đổi API hoặc định nghĩa của một sự kiện, ai phải chủ động phối hợp?
-- Nếu hệ thống cũ có khái niệm “trạng thái đơn” khác hệ thống mới, bên nào phải chuyển đổi cách hiểu?
-- Một nhóm phát triển chịu trách nhiệm cho những ranh giới nào, và phải làm gì khi ranh giới đó thay đổi?
+- **What does the word "customer" mean** in sales, payments, and customer support?
+- Which service holds authority to decide whether an order is paid or inventory is reserved?
+- Which team owns pricing calculation rules; which teams merely consume published quotes?
+- When two teams need to change an API or an event definition, who must proactively coordinate?
+- If a legacy system defines "order status" differently from the new system, who translates the interpretation?
+- Which boundaries is a development team accountable for, and what must happen when those boundaries change?
 
-Những câu hỏi này là nội dung của **Context Mapping** trong Domain-Driven Design (DDD): hiểu các **Bounded Context** (ngữ cảnh giới hạn), chỉ rõ quan hệ giữa chúng và làm rõ quan hệ hợp tác giữa những nhóm chịu trách nhiệm.
+These questions lie at the heart of **Context Mapping** in Domain-Driven Design (DDD): understanding **Bounded Contexts**, specifying the relationships between them, and clarifying collaboration among owning teams.
 
-Context Map là bản đồ **ý nghĩa nghiệp vụ, quyền sở hữu và phụ thuộc tích hợp**. Nó bổ sung cho sơ đồ container, network hay deployment. Sơ đồ hạ tầng trả lời “phần mềm chạy ở đâu và gọi nhau thế nào”; Context Map giúp trả lời “mô hình nào đúng trong phạm vi nào, ai quyết định mô hình đó và hai phạm vi tương tác ra sao”.
+A Context Map is a map of **business meaning, ownership, and integration dependencies**. It complements container, network, and deployment diagrams. Infrastructure diagrams answer "where does software run and how do components call each other?"; a Context Map answers "which model holds within which scope, who decides that model, and how do two scopes interact?".
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Domain, Subdomain, Bounded Context, Microservice, Team và Context Map.
-2. Vẽ bản đồ quan hệ giữa các ngữ cảnh trong một bài toán thương mại điện tử.
-3. Xác định upstream/downstream và các kiểu quan hệ như Customer–Supplier, Partnership, Conformist, Anti-Corruption Layer, Shared Kernel, Open Host Service, Published Language và Separate Ways.
-4. Ghi rõ nhóm sở hữu, nguồn dữ liệu có thẩm quyền, hợp đồng tích hợp và cách quản lý thay đổi.
-5. Phát hiện các ranh giới làm phát sinh phụ thuộc chặt hoặc tranh chấp quyền quyết định.
-6. Sử dụng Context Map để đưa ra quyết định phân rã và phối hợp phát triển phù hợp.
+1. Distinguish Domain, Subdomain, Bounded Context, Microservice, Team, and Context Map.
+2. Draw a relationship map between contexts in an e-commerce problem.
+3. Identify upstream/downstream roles and relationship patterns such as Customer–Supplier, Partnership, Conformist, Anti-Corruption Layer, Shared Kernel, Open Host Service, Published Language, and Separate Ways.
+4. Document owning teams, authoritative data sources, integration contracts, and change-management practices.
+5. Detect boundaries that cause tight coupling or contention over decision authority.
+6. Use a Context Map to guide sound decomposition and development coordination decisions.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Domain và Subdomain
+### 2.1. Domain and Subdomain
 
-**Domain** là lĩnh vực vấn đề doanh nghiệp cần giải quyết, ví dụ thương mại điện tử. **Subdomain** là phần vấn đề có đặc điểm và năng lực nghiệp vụ riêng, ví dụ quản lý danh mục, định giá, đặt hàng, thanh toán và giao vận.
+A **Domain** is the problem space a business needs to solve, such as e-commerce. A **Subdomain** is a problem area with distinct business characteristics and capabilities, such as catalog management, pricing, ordering, payments, and shipping.
 
-Trong DDD, có thể phân loại subdomain thành:
+In DDD, subdomains can be categorized into:
 
-- **Core:** năng lực mang lại khác biệt cạnh tranh cần đầu tư thiết kế cẩn thận.
-- **Supporting:** hỗ trợ core nhưng thường không phải nguồn khác biệt chính.
-- **Generic:** năng lực phổ biến, có thể tái sử dụng hoặc mua giải pháp ngoài nếu phù hợp.
+- **Core:** capabilities delivering competitive differentiation that warrant careful modeling investment.
+- **Supporting:** supports the core, typically not the primary source of differentiation.
+- **Generic:** common capabilities that can be reused or bought off the shelf when appropriate.
 
-Việc phân loại tùy **chiến lược của tổ chức**. Với một sàn giao dịch, định giá theo thời gian thực có thể là core; với cửa hàng đơn giản, khả năng đó có thể chỉ là supporting. Không gán “core” chỉ vì thành phần quan trọng hoặc phức tạp về kỹ thuật.
+Classification depends on **organizational strategy**. For an exchange platform, real-time pricing might be core; for a simple storefront, it might only be supporting. Never label something "core" solely because it is technically complex or critical to keep running.
 
 ### 2.2. Bounded Context
 
-**Bounded Context** là ranh giới mà bên trong đó một mô hình domain, ngôn ngữ nghiệp vụ và các quy tắc nhất quán có ý nghĩa rõ ràng. Mỗi ngữ cảnh có cách dùng thuật ngữ, bất biến, quy trình và dữ liệu phù hợp nhiệm vụ của nó.
+A **Bounded Context** is a boundary within which a domain model, business language, and consistency rules hold clear meaning. Each context uses terminology, invariants, processes, and data tailored to its mission.
 
-Ví dụ cùng từ **Order**:
+Consider the same word **Order**:
 
-- Trong **Ordering Context**, Order là cam kết mua hàng, gồm dòng hàng, giá chốt, địa chỉ, trạng thái chấp nhận và hủy.
-- Trong **Payment Context**, đối tượng trung tâm có thể là Payment Attempt, Charge và Refund; Order ID chỉ là tham chiếu đến yêu cầu thanh toán.
-- Trong **Shipping Context**, đơn có thể được nhìn qua Shipment, Package, Waybill và Delivery Attempt. Một Order có thể tương ứng nhiều kiện hàng.
+- In **Ordering Context**, an Order is a purchase commitment comprising line items, locked prices, shipping address, acceptance, and cancellation states.
+- In **Payment Context**, central concepts may be Payment Attempt, Charge, and Refund; Order ID is merely a reference to the payment request.
+- In **Shipping Context**, an order may be viewed via Shipment, Package, Waybill, and Delivery Attempt. One Order may map to multiple parcels.
 
-Các mô hình không cần dùng chung một class Order khổng lồ. Ngữ cảnh giới hạn cho phép mỗi nhóm dùng khái niệm chính xác trong phạm vi mình phụ trách.
+Models do not need to share one giant `Order` class. Bounded contexts let each team use precise concepts within the scope they own.
 
 ### 2.3. Ubiquitous Language
 
-**Ubiquitous Language** là ngôn ngữ chung giữa chuyên gia nghiệp vụ và nhóm kỹ thuật **trong một Bounded Context**. Từ vựng phải đủ chính xác để dùng trong thảo luận, API, event, mã nguồn và kiểm thử.
+**Ubiquitous Language** is the shared language spoken by domain experts and engineering teams **within a single Bounded Context**. Vocabulary must be precise enough for discussions, APIs, events, source code, and tests.
 
-Ví dụ trong Inventory, **AvailableStock**, **ReservedStock** và **StockOnHand** không được dùng lẫn lộn. Trong Shipping, **ShipmentCreated** khác **ShipmentDelivered**. Một thuật ngữ giống nhau ở hai ngữ cảnh không có nghĩa chúng có cùng định nghĩa.
+For instance, inside Inventory, **AvailableStock**, **ReservedStock**, and **StockOnHand** must not be conflated. Inside Shipping, **ShipmentCreated** differs from **ShipmentDelivered**. Identical terms appearing in two contexts do not imply identical definitions.
 
 ### 2.4. Context Map
 
-**Context Map** thể hiện các Bounded Context và **kiểu quan hệ giữa chúng**. Bản đồ có thể diễn đạt bằng sơ đồ, bảng hoặc tài liệu thỏa thuận. Mỗi đường nối nên có lý do nghiệp vụ, chiều phụ thuộc và cơ chế tích hợp.
+A **Context Map** depicts Bounded Contexts and **the types of relationships between them**. A map can be expressed as diagrams, tables, or written agreements. Each connecting edge should carry a business reason, dependency direction, and integration mechanism.
 
-Ví dụ đường nối “Ordering sử dụng kết quả thanh toán từ Payments” chưa đủ. Cần biết Payments cung cấp trạng thái gì, Ordering chấp nhận độ trễ nào, ai sở hữu hợp đồng và điều gì xảy ra khi nhà cung cấp trả timeout.
+For example, an edge stating "Ordering uses payment results from Payments" is insufficient. You need to know which statuses Payments provides, what latency Ordering tolerates, who owns the contract, and what happens when a provider times out.
 
-### 2.5. Nhóm sở hữu (Owning Team)
+### 2.5. Owning Team
 
-**Nhóm sở hữu** chịu trách nhiệm lâu dài với mô hình, hợp đồng, chất lượng vận hành và tiến hóa của ngữ cảnh hoặc capability được giao. Quyền sở hữu có thể gồm:
+The **Owning Team** bears long-term responsibility for the model, contracts, operational quality, and evolution of an assigned context or capability. Ownership typically includes:
 
-- Quyết định định nghĩa thuật ngữ và bất biến nghiệp vụ trong phạm vi đã thống nhất.
-- Phát triển, thử nghiệm, triển khai, vận hành và xử lý sự cố các thành phần do nhóm quản lý.
-- Duy trì API/event schema, tài liệu, SLO và quy trình thay đổi.
-- Trao đổi với các nhóm phụ thuộc khi cần mở rộng hoặc thay đổi hợp đồng.
+- Deciding term definitions and business invariants within agreed bounds.
+- Developing, testing, deploying, operating, and resolving incidents for components the team manages.
+- Maintaining API/event schemas, documentation, SLOs, and change procedures.
+- Coordinating with dependent teams when contracts must expand or change.
 
-Một Bounded Context **không bắt buộc** tương đương chính xác một Microservice hoặc một nhóm. Một context có thể tạm được triển khai trong một module của monolith, hoặc chia thành nhiều thành phần kỹ thuật. Một nhóm có thể quản lý nhiều context nhỏ. Điều quan trọng là có **ranh giới khái niệm rõ và chủ sở hữu quyết định rõ**, tránh nhiều nhóm cùng sửa dữ liệu và quy tắc của nhau không có cơ chế phối hợp.
+One Bounded Context does **not** strictly correspond to one Microservice or one team. A context may temporarily reside inside a monolith module or split across multiple technical deployables. One team may manage several small contexts. What matters is having **clear conceptual boundaries and clear decision ownership**, avoiding multiple teams editing each other's data and rules without coordination.
 
-## 3. Phân biệt các lớp bản đồ trong cùng hệ thống
+## 3. Distinguishing Map Layers Within the Same System
 
-| Lớp nhìn | Câu hỏi chính | Đơn vị quan sát | Ví dụ |
+| View layer | Primary question | Unit of observation | Example |
 | --- | --- | --- | --- |
-| Domain/Subdomain | Doanh nghiệp cần giải quyết năng lực nào? | Vùng vấn đề nghiệp vụ | Đặt hàng, Thanh toán, Giao vận |
-| Bounded Context | Mô hình và ngôn ngữ nào đúng trong phạm vi này? | Ngữ cảnh giới hạn | Ordering, Payments, Fulfillment |
-| Context Map | Các ngữ cảnh quan hệ và phụ thuộc nhau thế nào? | Cạnh quan hệ, upstream/downstream, pattern | Ordering → Payments qua hợp đồng thanh toán |
-| Team Ownership | Ai quyết định, xây dựng và vận hành? | Nhóm chịu trách nhiệm | Team Commerce owns Ordering |
-| Service Architecture | Thành phần phần mềm nào hiện thực hóa năng lực? | API, application, service, broker | order-service, payment-service |
-| Deployment | Các thành phần đang chạy ở đâu, bao nhiêu bản? | Pod, VM, container, process | 3 replica order-service |
+| Domain/Subdomain | Which capabilities does the business need? | Business problem area | Ordering, Payments, Shipping |
+| Bounded Context | Which model and language hold in this scope? | Semantic boundary | Ordering, Payments, Fulfillment |
+| Context Map | How do contexts relate and depend on one another? | Relationship edges, upstream/downstream, patterns | Ordering → Payments via payment contract |
+| Team Ownership | Who decides, builds, and operates? | Accountable team | Team Commerce owns Ordering |
+| Service Architecture | Which software components realize the capability? | APIs, apps, services, brokers | `order-service`, `payment-service` |
+| Deployment | Where do components run, and in how many instances? | Pods, VMs, containers, processes | 3 replicas of `order-service` |
 
-Không thể kết luận rằng hai service cần gộp lại chỉ vì chúng cùng gọi một database cũ; cũng không thể kết luận hai context giống nhau chỉ vì dùng chung từ “customer”. Quan hệ giữa các lớp là đầu vào để đánh giá quyết định kiến trúc, không phải quy tắc ánh xạ một-một.
+You cannot conclude two services should merge simply because they both query a legacy database; nor can you conclude two contexts are the same because both use the word "customer". Relationships across layers inform architectural judgment rather than imposing a one-to-one mapping rule.
 
-Trong một dự án chuyển đổi, **Context Map mục tiêu** có thể khác **bản đồ hệ thống đang chạy**. Cần ghi rõ đâu là hiện trạng, đâu là đích dự kiến, phần nào đã được di chuyển và phần nào còn phụ thuộc legacy.
+During a migration, the **target Context Map** may differ from the **map of the currently running system**. Clearly distinguish current state from target state, noting what has migrated and what still depends on legacy.
 
-## 4. Ví dụ xuyên suốt: hệ thống bán hàng
+## 4. End-to-End Example: An E-Commerce System
 
-Giả sử một doanh nghiệp vận hành cửa hàng trực tuyến. Khách chọn sản phẩm, xem giá, đặt đơn, giữ hàng, thanh toán và nhận hàng. Một bản phân rã nghiệp vụ ban đầu có thể gồm:
+Suppose a business operates an online store. Customers browse products, check prices, place orders, reserve stock, pay, and receive deliveries. An initial business decomposition might include:
 
-| Bounded Context | Mô hình và bất biến chính | Nguồn dữ liệu có thẩm quyền trong phạm vi | Nhóm sở hữu ví dụ |
+| Bounded Context | Primary model and invariants | Authoritative data source in scope | Example owning team |
 | --- | --- | --- | --- |
-| Identity & Customer Profile | Danh tính, hồ sơ, địa chỉ được xác thực | Customer identity/profile | Team Identity |
-| Catalog | Sản phẩm, SKU, mô tả, thuộc tính bán hàng | Product catalog | Team Merchandising |
-| Pricing | Quy tắc giá, khuyến mãi, điều kiện áp dụng | Price rule, quote | Team Pricing |
-| Ordering | Giỏ chuyển thành đơn, giá được chốt, vòng đời đơn | Order, order line, order status | Team Commerce |
-| Inventory | Số lượng khả dụng, reservation, giải phóng tồn | Stock balance, reservation | Team Inventory |
-| Payments | Khoản thu, xác nhận cổng, hoàn tiền, đối soát | Payment attempt, charge, refund | Team Payments |
-| Fulfillment & Shipping | Chuẩn bị kiện, vận đơn, theo dõi giao nhận | Shipment, tracking, delivery status | Team Logistics |
-| Notifications | Thông báo, template, kết quả gửi | Notification job, delivery result | Team Engagement |
+| Identity & Customer Profile | Identity, profile, verified addresses | Customer identity/profile | Team Identity |
+| Catalog | Products, SKUs, descriptions, merchandising attributes | Product catalog | Team Merchandising |
+| Pricing | Pricing rules, promotions, applicability rules | Price rules, quotes | Team Pricing |
+| Ordering | Cart converted to order, locked prices, order lifecycle | Order, order lines, order status | Team Commerce |
+| Inventory | Available quantities, reservations, stock release | Stock balance, reservations | Team Inventory |
+| Payments | Captures, gateway confirmations, refunds, reconciliation | Payment attempts, charges, refunds | Team Payments |
+| Fulfillment & Shipping | Parcel preparation, waybills, delivery tracking | Shipments, tracking, delivery status | Team Logistics |
+| Notifications | Notifications, templates, delivery outcomes | Notification jobs, delivery results | Team Engagement |
 
-Tên nhóm và ranh giới trên là **ví dụ thiết kế**, không phải danh sách bắt buộc cho mọi tổ chức. Với hệ thống nhỏ, Catalog và Pricing có thể nằm trong cùng một context; với quy mô lớn, Fulfillment và Carrier Integration có thể có ranh giới riêng.
+Team names and boundaries above are **design examples**, not a mandatory template for every organization. In smaller systems, Catalog and Pricing may live inside one context; at larger scale, Fulfillment and Carrier Integration may warrant separate boundaries.
 
-Điểm quan trọng là mỗi ô phải kèm **ý nghĩa và quyền quyết định**. Việc đặt tên “Payment Service” chưa nói rõ đó là context quản lý tiền thực nhận, một adapter tới cổng thanh toán, hay chỉ là API giao diện.
+Crucially, every box must carry **meaning and decision authority**. Naming something "Payment Service" does not clarify whether it manages settled money, acts as a gateway adapter, or merely exposes a UI API.
 
-### Một Context Map minh họa
+### An Illustrative Context Map
 
 ~~~mermaid
 flowchart LR
@@ -120,158 +120,158 @@ flowchart LR
     SH["Fulfillment & Shipping\nTeam Logistics"]
     NO["Notifications\nTeam Engagement"]
 
-    OR -->|"đọc danh tính/địa chỉ hợp lệ"| ID
-    OR -->|"lấy thông tin sản phẩm"| CA
-    OR -->|"xin quote để chốt giá"| PR
-    OR -->|"yêu cầu giữ hoặc trả hàng"| IN
-    OR -->|"yêu cầu thu/hoàn tiền"| PA
-    OR -->|"yêu cầu tạo shipment"| SH
-    OR -->|"công bố OrderPlaced/OrderCancelled"| NO
-    SH -->|"công bố ShipmentDelivered"| OR
-    PA -->|"công bố PaymentSucceeded/RefundSucceeded"| OR
+    OR -->|"reads verified identity/address"| ID
+    OR -->|"fetches product details"| CA
+    OR -->|"requests quote to lock price"| PR
+    OR -->|"requests stock hold or release"| IN
+    OR -->|"requests charge/refund"| PA
+    OR -->|"requests shipment creation"| SH
+    OR -->|"publishes OrderPlaced/OrderCancelled"| NO
+    SH -->|"publishes ShipmentDelivered"| OR
+    PA -->|"publishes PaymentSucceeded/RefundSucceeded"| OR
 ~~~
 
-**Quy ước mũi tên của sơ đồ này:** mũi tên “A → B” có nghĩa **A giao tiếp với hoặc sử dụng năng lực của B**, ngoại trừ cạnh ghi rõ sự kiện do A công bố. Nó **không tự định nghĩa** upstream/downstream theo DDD. Upstream/downstream sẽ được xác định riêng theo chiều ảnh hưởng của **mô hình và hợp đồng** ở từng quan hệ.
+**Arrow convention for this diagram:** an arrow "A → B" means **A communicates with or invokes a capability of B**, except on edges explicitly labeled as events published by A. It **does not automatically define** DDD upstream/downstream roles. Upstream/downstream must be determined per relationship based on **model and contract influence**.
 
-Ví dụ, với tích hợp đọc profile, Identity có thể là upstream cung cấp hợp đồng, Ordering là downstream tiếp nhận. Với event OrderPlaced do Ordering công bố, Ordering là upstream của Notifications trong quan hệ tiêu thụ sự kiện đó. Một cặp context có thể có **nhiều tương tác**, và chiều upstream/downstream của các hợp đồng có thể khác nhau; cần mô tả từng cạnh rõ ràng.
+For instance, for profile lookups, Identity may be upstream supplying the contract while Ordering is downstream consuming it. For the `OrderPlaced` event published by Ordering, Ordering is upstream to Notifications in that event-consumption relationship. A pair of contexts can have **multiple interactions**, and upstream/downstream directions may differ across contracts; document each edge explicitly.
 
-## 5. Xác định ranh giới bằng ngôn ngữ và bất biến nghiệp vụ
+## 5. Defining Boundaries via Language and Business Invariants
 
-Để vẽ Context Map đúng, trước tiên phải biết mỗi context sở hữu câu trả lời cho những câu hỏi nào.
+To draw an accurate Context Map, first establish which questions each context owns the answers to.
 
-### Ví dụ 1: “Giá sản phẩm” không phải một giá trị duy nhất
+### Example 1: "Product Price" Is Not a Single Value
 
-Catalog nói **giá niêm yết**, Pricing tính **giá sau khuyến mãi** theo thời điểm, còn Ordering lưu **giá đã chốt lúc đặt đơn**. Nếu sau này Pricing điều chỉnh bảng giá, đơn đã được chốt thường không tự thay đổi số tiền phải trả.
+Catalog speaks of **list price**, Pricing computes **post-promotion price** at a moment in time, and Ordering stores the **locked price at checkout**. If Pricing later updates price lists, already-confirmed orders normally do not retroactively change the amount owed.
 
-Một cách phân công:
+One allocation of responsibility:
 
-- Catalog sở hữu định danh và thuộc tính SKU.
-- Pricing sở hữu thuật toán, điều kiện ưu đãi và kết quả báo giá có thời hạn.
-- Ordering ghi lại snapshot dòng hàng, giá, thuế/phí theo hợp đồng đã áp dụng khi đặt.
-- Payments chỉ thu số tiền được xác nhận hợp lệ cho yêu cầu thanh toán, không tự tính lại chương trình khuyến mãi.
+- Catalog owns SKU identity and product attributes.
+- Pricing owns calculation algorithms, promotion eligibility, and time-bounded quote results.
+- Ordering records line-item snapshots, prices, taxes/fees per the contract applied at checkout.
+- Payments charges only the validated amount requested for the payment operation, without recalculating promotions.
 
-Nếu mọi nhóm cùng ghi vào một bảng price chung, không ai chịu trách nhiệm cuối cùng về lý do đơn nhận giá X thay vì Y.
+If every team writes to one shared `price` table, no one bears final accountability for why an order received price X instead of Y.
 
-### Ví dụ 2: “Còn hàng” khác “đã giữ hàng”
+### Example 2: "In Stock" Differs from "Reserved"
 
-Inventory có thể công bố lượng hàng có thể bán, nhưng một request chỉ hỏi còn hàng không đồng nghĩa đã **reserve** thành công. Khi nhiều đơn cạnh tranh số lượng cuối cùng, Inventory phải sở hữu thao tác giữ hàng nguyên tử và cung cấp reservationId/stock status cho Ordering.
+Inventory can publish sellable stock counts, yet a query asking whether stock exists does not mean a **reservation** succeeded. When multiple orders compete for the last units, Inventory must own the atomic reservation operation and return a `reservationId`/stock status to Ordering.
 
-Ordering không nên trực tiếp cập nhật balance trong cơ sở dữ liệu Inventory. Ordering nhận kết quả StockReserved hoặc ReservationRejected rồi cập nhật tiến trình đơn thuộc quyền mình.
+Ordering must not directly decrement balances in Inventory's database. Ordering receives `StockReserved` or `ReservationRejected` and updates its own order workflow accordingly.
 
-### Ví dụ 3: “Đã thanh toán” không phải “đã giao”
+### Example 3: "Paid" Is Not "Delivered"
 
-Payments biết giao dịch đã được cổng thanh toán xác nhận, đang chờ hoặc đã hoàn tiền. Fulfillment biết kiện hàng đã được giao cho hãng vận chuyển hay đã giao thành công. Ordering tổng hợp những dữ kiện đó thành trạng thái đơn cho khách.
+Payments knows whether a transaction was confirmed by the gateway, is pending, or was refunded. Fulfillment knows whether a parcel was handed to the carrier or successfully delivered. Ordering aggregates those facts into the customer-facing order status.
 
-Không nên đặt một enum status chung rồi ép mọi context dùng cùng cách hiểu. Có thể dùng **mapping trạng thái** ở ranh giới:
+Do not define one shared `status` enum and force every context to share the same interpretation. Use **status translation** at boundaries:
 
-| Từ/Trạng thái ở context nguồn | Context tiếp nhận | Diễn giải bên tiếp nhận |
+| Source context term/state | Receiving context | Receiver interpretation |
 | --- | --- | --- |
-| PaymentSucceeded | Ordering | Đơn đã có thanh toán được xác nhận cho payment attempt phù hợp |
-| RefundSucceeded | Ordering | Nghĩa vụ hoàn tiền tương ứng đã được xác nhận |
-| ShipmentCreated | Ordering | Đơn đã có vận đơn, chưa được coi là giao thành công |
-| ShipmentDelivered | Ordering | Có bằng chứng giao nhận hợp lệ để chuyển trạng thái giao hàng |
-| StockReserved | Ordering | Có reservation hợp lệ gắn với đơn và SKU được yêu cầu |
+| `PaymentSucceeded` | Ordering | Order has confirmed payment for the corresponding payment attempt |
+| `RefundSucceeded` | Ordering | Corresponding refund obligation has been confirmed |
+| `ShipmentCreated` | Ordering | Order has a waybill, not yet considered delivered |
+| `ShipmentDelivered` | Ordering | Valid delivery proof exists to advance delivery state |
+| `StockReserved` | Ordering | Valid reservation exists linked to the order and requested SKUs |
 
-Mô hình riêng biệt giúp từng đội thay đổi quy trình nội bộ mà không bắt mọi context viết lại logic.
+Separate models let each team evolve internal workflows without forcing every context to rewrite logic.
 
-## 6. Upstream và Downstream: ai ảnh hưởng mô hình của ai?
+## 6. Upstream and Downstream: Whose Model Influences Whom?
 
-Trong **một quan hệ tích hợp cụ thể**, **upstream** là phía cung cấp mô hình/hợp đồng/dữ liệu mà bên khác phụ thuộc; **downstream** là phía tiếp nhận và phải phản ứng khi mô hình/hợp đồng đó thay đổi.
+Within a **specific integration relationship**, **upstream** is the side providing the model/contract/data that another side depends on; **downstream** is the side consuming it and having to react when that model/contract changes.
 
-Ví dụ:
+Example:
 
 ~~~text
-[Payments: upstream cung cấp PaymentSucceeded]
+[Payments: upstream providing PaymentSucceeded]
                     |
                     v
-[Ordering: downstream diễn giải sự kiện và cập nhật đơn]
+[Ordering: downstream interpreting event and updating order]
 ~~~
 
-Khi Payments thay đổi ý nghĩa hoặc schema PaymentSucceeded, Ordering có thể bị ảnh hưởng. Vì thế, quyền phát hành hợp đồng đi kèm trách nhiệm quản lý tương thích và thông báo thay đổi.
+When Payments changes the meaning or schema of `PaymentSucceeded`, Ordering can be affected. Hence, the authority to publish a contract comes with responsibility for managing compatibility and announcing changes.
 
-Tuy vậy, **upstream không mặc nhiên là đội có quyền ưu tiên cao hơn**; đây là cách mô tả chiều phụ thuộc của mô hình. Một khách hàng API lớn có thể yêu cầu upstream thay đổi; upstream cũng có thể không đủ năng lực đáp ứng. Context Mapping ghi rõ **kiểu quan hệ xã hội và kỹ thuật** để hai phía phối hợp thực tế.
+However, **upstream does not automatically mean the higher-priority team**; it describes the direction of model dependency. A major API consumer may request changes from upstream; upstream might also lack capacity to accommodate every consumer. Context Mapping records **social and technical dynamics** so both sides coordinate realistically.
 
-### Một ví dụ hai chiều về nhu cầu nhưng khác hợp đồng
+### A Bidirectional Need with Distinct Contracts
 
-Ordering gọi Payments yêu cầu thu tiền:
+Ordering calls Payments to collect funds:
 
 ~~~text
 Ordering -- ChargePayment(command) --> Payments
 Payments -- PaymentSucceeded(event) --> Ordering
 ~~~
 
-Tại hợp đồng ChargePayment, Payments sở hữu khả năng thực hiện thanh toán và quy tắc hợp lệ đầu vào. Tại PaymentSucceeded, Payments sở hữu sự thật đã được xác nhận. Ordering sở hữu quy trình nghiệp vụ “đơn nên làm gì tiếp”. Hai phía cùng phối hợp, nhưng không có nghĩa hai đội cùng sở hữu dữ liệu thanh toán.
+On the `ChargePayment` contract, Payments owns payment execution capability and input validation rules. On `PaymentSucceeded`, Payments owns the confirmed monetary fact. Ordering owns the workflow decision "what should the order do next?". Both sides collaborate, without co-owning payment records.
 
-### Bộ câu hỏi tối thiểu trên mỗi cạnh
+### Minimum Questions per Edge
 
-1. Ai cung cấp contract, ai tiêu thụ?
-2. Điều gì được chia sẻ: lệnh, truy vấn, sự kiện, file hay dữ liệu tham chiếu?
-3. Thuật ngữ và điều kiện hợp lệ được định nghĩa theo mô hình của bên nào?
-4. Có sự khác biệt ngôn ngữ cần dịch không?
-5. Ai phê duyệt thay đổi tương thích/bất tương thích, công bố phiên bản và thời hạn chuyển đổi?
-6. Các giả định về độ trễ, sẵn sàng, retry, idempotency và bảo mật là gì?
-7. Nếu upstream lỗi hoặc đổi contract, downstream sẽ hoạt động suy giảm thế nào?
+1. Who provides the contract, and who consumes it?
+2. What is exchanged: commands, queries, events, files, or reference data?
+3. Whose model defines terminology and validity constraints?
+4. Are there semantic differences requiring translation?
+5. Who approves compatible/breaking changes, publishes versions, and sets migration windows?
+6. What assumptions apply regarding latency, availability, retries, idempotency, and security?
+7. If upstream fails or changes its contract, how does downstream degrade gracefully?
 
-Một cạnh chỉ ghi “REST” hoặc “Kafka” mới mô tả phương tiện vận chuyển, chưa đủ để diễn tả **quan hệ Context Mapping**.
+An edge labeled only "REST" or "Kafka" merely describes transport, not the **Context Mapping relationship**.
 
-## 7. Các kiểu quan hệ Context Mapping quan trọng
+## 7. Key Context Mapping Patterns
 
-DDD có nhiều pattern quan hệ. Đây là **ngôn ngữ để mô tả thực tế phụ thuộc và mức hợp tác**, không phải bộ nhãn bắt buộc dùng hết trong mọi hệ thống.
+DDD offers several relationship patterns. They serve as **vocabulary to describe real dependencies and collaboration levels**, not checkboxes you must all use in every system.
 
-### 7.1. Partnership — hai context cùng phối hợp chặt
+### 7.1. Partnership — Tight Joint Coordination
 
-Hai nhóm có mục tiêu gần nhau, cần chủ động lên kế hoạch và thay đổi đồng bộ ở một số điểm. Không đội nào chỉ đơn giản công bố hợp đồng rồi bỏ mặc đội kia.
+Two teams have aligned goals and must proactively plan and synchronize changes at certain integration points. Neither team can simply publish a contract and leave the other on its own.
 
-Ví dụ, Ordering và Fulfillment cùng triển khai tính năng giao nhiều đợt trong một đơn. Ordering phải thay đổi mô hình split shipment, Fulfillment phải hỗ trợ nhiều vận đơn và đối soát trạng thái. Các nhóm lên kế hoạch chung, có lịch kiểm thử tích hợp và thống nhất cách phát hành.
+For example, Ordering and Fulfillment jointly build multi-leg split shipments per order. Ordering must revise its order model for split shipments while Fulfillment supports multiple waybills and status reconciliation. Both teams plan jointly, schedule integration testing, and coordinate releases.
 
-**Phù hợp khi:** kết quả nghiệp vụ đòi hỏi thay đổi phối hợp thường xuyên, hai phía có năng lực cam kết và tác động qua lại lớn.
+**Fits when:** business outcomes demand frequent coordinated changes, both sides can commit, and mutual impact is high.
 
-**Rủi ro:** quá nhiều quyết định bắt buộc họp chung có thể làm chậm triển khai độc lập. Partnership cần giới hạn rõ phần phối hợp, không biến thành quyền sở hữu mơ hồ.
+**Risk:** requiring joint meetings for too many decisions slows independent delivery. Limit Partnership to shared initiatives rather than blurring ownership everywhere.
 
-### 7.2. Customer–Supplier — downstream có tiếng nói trong contract
+### 7.2. Customer–Supplier — Downstream Has a Voice in the Contract
 
-**Supplier (upstream)** cung cấp năng lực/hợp đồng; **customer (downstream)** nêu nhu cầu và cùng kiểm thử để upstream phục vụ tốt các use case thực tế.
+The **Supplier (upstream)** provides capabilities/contracts; the **Customer (downstream)** articulates needs and collaborates on tests so upstream serves real use cases effectively.
 
-Ví dụ Pricing phục vụ Ordering. Ordering cần quote có mã tham chiếu, hiệu lực và phân rã giá; Pricing thống nhất hợp đồng phục vụ việc chốt đơn. Ordering viết consumer-driven contract test hoặc ví dụ payload; Pricing kiểm tra trước khi triển khai thay đổi.
+For example, Pricing serves Ordering. Ordering needs quotes with reference IDs, expiration windows, and price breakdowns; Pricing aligns its contract to support checkout locking. Ordering writes consumer-driven contract tests or sample payloads; Pricing verifies them prior to deploying changes.
 
-**Phù hợp khi:** có quan hệ nhà cung cấp–người dùng nội bộ rõ ràng và hai bên có thể thương lượng.
+**Fits when:** there is a clear internal provider–consumer relationship and both teams can negotiate.
 
-**Rủi ro:** Supplier phục vụ nhiều consumer; không thể ưu tiên mọi yêu cầu riêng nếu làm sai ranh giới hoặc khiến API quá phức tạp.
+**Risk:** Suppliers serving multiple consumers cannot prioritize every custom request if it distorts boundaries or bloats APIs.
 
-### 7.3. Conformist — downstream phải theo mô hình upstream
+### 7.3. Conformist — Downstream Follows Upstream's Model
 
-Downstream chấp nhận mô hình của upstream vì không có ảnh hưởng đáng kể để yêu cầu upstream chỉnh sửa, và việc chống lại cấu trúc đó không có lợi ích đủ lớn.
+Downstream adopts upstream's model because it lacks leverage to request upstream changes, and building a separate defensive model yields insufficient benefit.
 
-Ví dụ một dịch vụ báo cáo phải tiêu thụ API của một nền tảng SaaS bên ngoài với schema và định nghĩa cố định. Team báo cáo viết bộ chuyển đổi cần thiết nhưng chủ yếu tuân theo contract có sẵn.
+For example, a reporting service consumes an external SaaS platform's API with fixed schemas and definitions. The reporting team writes necessary adapters while largely conforming to the available contract.
 
-**Phù hợp khi:** mô hình upstream có thể chấp nhận được, phạm vi phụ thuộc hẹp và chi phí xây lớp mô hình riêng không đáng.
+**Fits when:** upstream's model is acceptable, dependency scope is narrow, and building an isolated model isn't justified.
 
-**Rủi ro:** ngôn ngữ/giả định của vendor dễ tràn sâu vào domain nếu sử dụng trực tiếp trong mọi module.
+**Risk:** vendor terminology and assumptions seep deep into your domain if used directly across modules.
 
-### 7.4. Anti-Corruption Layer (ACL) — bảo vệ mô hình downstream
+### 7.4. Anti-Corruption Layer (ACL) — Protecting Downstream's Model
 
-**ACL** là lớp chuyển đổi giữa hai ngữ cảnh có mô hình khác biệt, giúp downstream không bị buộc dùng ngôn ngữ hoặc cấu trúc dữ liệu của upstream.
+An **ACL** is a translation layer between two contexts with divergent models, preventing downstream from adopting upstream's vocabulary or data structures.
 
-Ví dụ một ERP cũ gọi “OrderStatus=90” là đã hoàn tất quy trình đối soát, còn Ordering mới cần trạng thái riêng ACCEPTED, PAID, FULFILLING, DELIVERED. Tầng adapter giải thích mã 90 theo đúng ngữ nghĩa nguồn và chuyển nó thành **một thông tin phù hợp**, không gán bừa 90 = DELIVERED.
+For example, a legacy ERP uses `OrderStatus=90` to mean "reconciliation workflow closed", whereas the new Ordering context needs explicit statuses `ACCEPTED`, `PAID`, `FULFILLING`, `DELIVERED`. The adapter layer interprets code 90 according to source semantics and translates it into **an accurate concept**, instead of blindly equating `90 = DELIVERED`.
 
 ~~~mermaid
 flowchart LR
-    LEG["Legacy ERP\nmã trạng thái và quy tắc cũ"] --> ACL["Anti-Corruption Layer\nadapter + translator"]
-    ACL --> NEW["Ordering Context\nmodel đơn hàng mới"]
+    LEG["Legacy ERP\nlegacy status codes and rules"] --> ACL["Anti-Corruption Layer\nadapter + translator"]
+    ACL --> NEW["Ordering Context\nnew order model"]
 ~~~
 
-Ví dụ chuyển đổi khái niệm:
+Conceptual translation example:
 
 ~~~java
 public interface LegacyOrderGateway {
     LegacyOrderDto findByLegacyId(String legacyId);
 }
 
-// Cấu trúc minh họa; các type được định nghĩa bởi ứng dụng.
+// Illustrative structure; types are defined by the application.
 public final class LegacyOrderTranslator {
     public ExternalOrderSnapshot translate(LegacyOrderDto legacy) {
-        // Mapping nghiệp vụ phải được xác nhận với chủ sở hữu ERP.
-        // Không chuyển mã trạng thái không rõ nghĩa thành DELIVERED.
+        // Business mapping must be verified with the ERP owner.
+        // Never map an ambiguous status code directly to DELIVERED.
         return new ExternalOrderSnapshot(
             legacy.externalId(),
             legacy.totalAmount(),
@@ -290,27 +290,27 @@ public final class LegacyOrderTranslator {
 }
 ~~~
 
-Đây là mã minh họa của lớp translator; không phải quy định rằng ERP thật sử dụng các mã 10/20/90 như trên. Lớp ACL cần tests bằng fixture thực tế do chủ sở hữu upstream xác nhận.
+This illustrates the translator structure; it does not claim real ERPs use codes `10/20/90`. An ACL requires tests backed by realistic fixtures confirmed by the upstream owner.
 
-**Phù hợp khi:** hệ thống legacy, vendor, context của tổ chức khác hoặc hai mô hình có ngữ nghĩa khó ghép trực tiếp.
+**Fits when:** integrating legacy systems, external vendors, other organizations' contexts, or models with incompatible semantics.
 
-**Rủi ro:** ACL không có owner dễ trở thành một service “mọi thứ đều đi qua” chứa quy tắc nghiệp vụ lẫn lộn. Chỉ đặt chuyển đổi ở ranh giới cần thiết.
+**Risk:** an unowned ACL can grow into a "pass-everything-through" service mixing business rules. Place translation strictly at boundaries where needed.
 
-### 7.5. Open Host Service (OHS) — giao diện tích hợp công khai, ổn định
+### 7.5. Open Host Service (OHS) — Stable Public Integration Surface
 
-Upstream cung cấp bộ giao diện/điểm tích hợp có chủ đích cho nhiều downstream thay vì xây một API tùy biến riêng cho từng bên.
+Upstream intentionally exposes a standardized integration surface for multiple downstream consumers instead of crafting bespoke APIs for each one.
 
-Ví dụ Payments công bố API kiểm tra trạng thái giao dịch, tạo hoàn tiền và nhận sự kiện thanh toán theo hợp đồng rõ ràng cho Ordering, Customer Support và Reconciliation.
+For example, Payments exposes well-defined APIs for querying transaction status, initiating refunds, and subscribing to payment events for Ordering, Customer Support, and Reconciliation.
 
-**Phù hợp khi:** có nhiều consumer cần khả năng cốt lõi tương tự và nhóm upstream có thể duy trì contract chung.
+**Fits when:** multiple consumers need similar core capabilities and the upstream team can maintain a shared contract.
 
-**Rủi ro:** API chung quá rộng hoặc rò rỉ cấu trúc cơ sở dữ liệu nội bộ khiến việc thay đổi domain bị khóa chặt.
+**Risk:** an overly broad API or one leaking internal database structures locks down domain evolution.
 
-### 7.6. Published Language (PL) — ngôn ngữ trao đổi được công bố
+### 7.6. Published Language (PL) — Published Exchange Language
 
-Published Language là schema/định nghĩa dữ liệu trao đổi đã được các bên thống nhất và công bố, thường qua API schema, event schema hoặc tài liệu chuẩn. Ngôn ngữ này **không nhất thiết giống domain model nội bộ** của bất kỳ context nào.
+A Published Language is an agreed, published exchange schema/data definition—typically an API schema, event schema, or standard specification. This language **does not have to mirror any context's internal domain model**.
 
-Ví dụ Payments công bố event:
+For example, Payments publishes an event:
 
 ~~~json
 {
@@ -325,92 +325,92 @@ Ví dụ Payments công bố event:
 }
 ~~~
 
-Ordering dùng bản published contract này để cập nhật quy trình, không phụ thuộc trực tiếp vào bảng provider_attempt nội bộ của Payments. OHS thường kết hợp PL: **OHS** nói về bề mặt tích hợp mà upstream mở; **PL** nói về từ vựng và cấu trúc dữ liệu được dùng trong trao đổi.
+Ordering uses this published contract to advance its workflow without depending on Payments' internal `provider_attempt` table. OHS frequently pairs with PL: **OHS** refers to the integration surface upstream opens; **PL** refers to the vocabulary and data schema used across that exchange.
 
-**Rủi ro:** schema được công bố nhưng ý nghĩa các field, điều kiện phát event và quy tắc versioning không rõ sẽ gây tích hợp sai dù JSON parse thành công.
+**Risk:** publishing a schema without clear field meanings, emission triggers, and versioning rules causes semantic integration bugs even when JSON parses cleanly.
 
-### 7.7. Shared Kernel — chia sẻ một phần mô hình nhỏ có chủ sở hữu chung
+### 7.7. Shared Kernel — Narrow Jointly Owned Model Subset
 
-Hai Bounded Context phối hợp **cùng sở hữu một phần mô hình hoặc code quan trọng, có phạm vi hẹp**, và mọi thay đổi ở phần chung phải được thống nhất.
+Two collaborating Bounded Contexts **co-own a narrow, critical subset of model or code**, and any change to the shared piece must be mutually agreed upon.
 
-Ví dụ hai context xử lý tài chính nội bộ có thể chia sẻ một mô hình Money được kiểm soát chặt: amount, currency, rounding policy. Nhưng nếu chia sẻ cả entity Order, Payment, Shipment và toàn bộ validation, hai context sẽ không còn khả năng tiến hóa độc lập.
+For instance, two internal finance contexts might share a tightly controlled `Money` model specifying amount, currency, and rounding rules. However, sharing entire `Order`, `Payment`, and `Shipment` entities plus all validations eliminates independent evolution.
 
-**Phù hợp khi:** ngôn ngữ chung thật sự ổn định, phạm vi rất nhỏ, hai nhóm có cơ chế governance rõ.
+**Fits when:** shared concepts are genuinely stable, scope is tiny, and both teams have explicit governance.
 
-**Rủi ro:** Shared Kernel mở rộng thành “shared domain library” chứa mọi class. Cập nhật nhỏ có thể buộc nhiều team phát hành đồng thời.
+**Risk:** a Shared Kernel ballooning into a "shared domain library" holding all classes, forcing multiple teams into lockstep releases for small updates.
 
-### 7.8. Separate Ways — tránh tích hợp khi không cần
+### 7.8. Separate Ways — Avoiding Integration When Unneeded
 
-Hai context có thể giải quyết vấn đề tương tự bằng mô hình riêng mà **không phụ thuộc trực tiếp**, nếu lợi ích tích hợp thấp hơn chi phí phối hợp.
+Two contexts solve similar problems with independent models and **no direct dependency**, when integration benefits are smaller than coordination costs.
 
-Ví dụ hai hệ thống phân tích nội bộ cần phân loại khách hàng theo mục tiêu khác nhau; không nhất thiết biến hai mô hình phân loại thành một enum chung nếu không có nhu cầu nghiệp vụ trao đổi.
+For example, two internal analytics systems categorize customers for different goals; turning both taxonomies into one shared enum is unnecessary if there is no business need to exchange classifications.
 
-**Phù hợp khi:** sự trùng lặp có chủ ý, chi phí đồng bộ cao và khác biệt ngôn ngữ là hợp lý.
+**Fits when:** duplication is deliberate, synchronization cost is high, and semantic differences are justified.
 
-**Rủi ro:** có thể gây dữ liệu trùng, khó quản trị hoặc trải nghiệm không nhất quán nếu lẽ ra phải có một nguồn sự thật chung.
+**Risk:** can produce duplicate data, governance friction, or inconsistent customer experiences where a single source of truth actually mattered.
 
-### So sánh ngắn các pattern
+### Quick Pattern Comparison
 
-| Pattern | Cách các nhóm tương tác | Tình huống minh họa | Điểm cần kiểm soát |
+| Pattern | How teams interact | Illustrative scenario | What to watch out for |
 | --- | --- | --- | --- |
-| Partnership | Phối hợp chặt, cùng lịch thay đổi | Ordering + Fulfillment triển khai giao nhiều đợt | Rõ quyền quyết định và lịch phối hợp |
-| Customer–Supplier | Consumer thương lượng nhu cầu với provider | Ordering cần quote của Pricing | Contract tests và quy trình ưu tiên |
-| Conformist | Consumer chấp nhận mô hình upstream | Ứng dụng đọc API SaaS cứng | Giới hạn mức lan truyền phụ thuộc |
-| ACL | Consumer dịch mô hình nguồn sang mô hình riêng | ERP cũ → Ordering mới | Mapping ngữ nghĩa, lỗi không rõ mã |
-| OHS | Provider mở giao diện ổn định cho nhiều consumer | Payments public internal API | Không lộ chi tiết implementation |
-| Published Language | Dùng schema và thuật ngữ trao đổi đã công bố | PaymentSucceeded v1 | Version, ý nghĩa, consumer compatibility |
-| Shared Kernel | Cùng quản một mô hình chung nhỏ | Value object Money chung | Scope nhỏ, ownership chia sẻ minh bạch |
-| Separate Ways | Không tích hợp trực tiếp | Hai phân loại phục vụ mục đích khác nhau | Tránh trùng lặp gây lệch nghiệp vụ quan trọng |
+| Partnership | Tight coordination, shared change schedule | Ordering + Fulfillment launching split shipments | Clear decision rights and sync schedule |
+| Customer–Supplier | Consumer negotiates needs with provider | Ordering needs quotes from Pricing | Contract tests and prioritization process |
+| Conformist | Consumer accepts upstream's model | App consuming rigid SaaS API | Contain dependency spread |
+| ACL | Consumer translates source model into its own | Legacy ERP → new Ordering | Semantic mapping, unknown code handling |
+| OHS | Provider opens stable surface to many consumers | Payments exposing internal API | Avoid leaking implementation details |
+| Published Language | Use published exchange schema and terms | `PaymentSucceeded` v1 | Versioning, semantics, consumer compatibility |
+| Shared Kernel | Co-maintain a small shared model | Shared `Money` value object | Keep scope tiny, transparent shared ownership |
+| Separate Ways | No direct integration | Two separate classifications for different goals | Avoid divergence where single truth is needed |
 
-**Lưu ý:** Một quan hệ có thể dùng nhiều pattern cùng lúc, ví dụ **Customer–Supplier + OHS + Published Language**. ACL có thể nằm ở phía downstream ngay cả khi upstream đã có API chính thức. Pattern dùng để mô tả lựa chọn kiến trúc và quan hệ tổ chức, không phải “nhãn chấm điểm trưởng thành”.
+**Note:** One relationship can combine multiple patterns, e.g., **Customer–Supplier + OHS + Published Language**. A downstream context can place an ACL even in front of an official upstream API. Patterns describe architectural choices and team dynamics, not "maturity scores".
 
-## 8. Gắn Context Map với nhóm sở hữu
+## 8. Tying the Context Map to Owning Teams
 
-Bản đồ ngữ cảnh chỉ có giá trị vận hành khi người tham gia biết **ai trả lời câu hỏi nghiệp vụ, ai sửa hợp đồng, ai nhận cảnh báo và ai chịu trách nhiệm khi tích hợp lỗi**.
+A context map becomes operationally useful only when participants know **who answers business questions, who updates contracts, who receives pages, and who owns broken integrations**.
 
-Một bảng ownership thực tế nên chứa:
+A practical ownership table should include:
 
-| Context | Accountable owner (ví dụ) | Quyền quyết định | Contract cung cấp | Phụ thuộc quan trọng |
+| Context | Accountable owner (example) | Decision authority | Provided contracts | Key dependencies |
 | --- | --- | --- | --- | --- |
-| Ordering | Team Commerce | Vòng đời đơn, quy tắc hủy, trạng thái tổng hợp | Order API; OrderPlaced, OrderCancelled | Pricing, Inventory, Payments, Fulfillment |
-| Pricing | Team Pricing | Quote, điều kiện giá, khuyến mãi | Pricing Quote API | Catalog, dữ liệu chiến dịch |
-| Inventory | Team Inventory | Reservation, tồn khả dụng, nghiệp vụ hoàn kho | ReserveStock; StockReserved/Rejected | Kho/WMS |
-| Payments | Team Payments | Thu/hoàn tiền, đối soát, xử lý webhook | Payment API; PaymentSucceeded/Failed | PSP/bank |
-| Fulfillment | Team Logistics | Kiện hàng, vận đơn, trạng thái giao | Shipping API; ShipmentCreated/Delivered | Hãng vận chuyển |
+| Ordering | Team Commerce | Order lifecycle, cancellation rules, aggregate status | Order API; `OrderPlaced`, `OrderCancelled` | Pricing, Inventory, Payments, Fulfillment |
+| Pricing | Team Pricing | Quotes, pricing conditions, promotions | Pricing Quote API | Catalog, campaign data |
+| Inventory | Team Inventory | Reservations, available stock, restocking rules | `ReserveStock`; `StockReserved/Rejected` | Warehouse/WMS |
+| Payments | Team Payments | Captures/refunds, reconciliation, webhook handling | Payment API; `PaymentSucceeded/Failed` | PSP/bank |
+| Fulfillment | Team Logistics | Parcels, waybills, delivery states | Shipping API; `ShipmentCreated/Delivered` | Carriers |
 
-**Accountable owner** là một đầu mối chịu trách nhiệm cuối cùng cho thay đổi và vận hành của context. Các vai trò khác có thể cùng tham gia, nhưng quyền quyết định cần cụ thể:
+An **Accountable owner** is a single point of final accountability for changes and operations of a context. Other roles participate, while decision rights stay clear:
 
-- **Nghiệp vụ:** Product Owner/domain expert xác nhận ý nghĩa và quy tắc.
-- **Kỹ thuật:** Owning team quản implementation, hiệu năng, bảo mật và schema.
-- **Vận hành:** On-call/service owner nhận cảnh báo, xử lý sự cố và điều tra nguyên nhân.
-- **Tiêu thụ:** Downstream team xác nhận yêu cầu tích hợp, tính tương thích và điều kiện dữ liệu sử dụng.
+- **Business:** Product Owner/domain expert confirms meanings and rules.
+- **Technical:** Owning team manages implementation, performance, security, and schemas.
+- **Operational:** On-call/service owner receives alerts, resolves incidents, investigates root causes.
+- **Consumer:** Downstream teams validate integration needs, compatibility, and data consumption constraints.
 
-Đây không nhất thiết là bốn người hoặc bốn nhóm khác nhau. Nhiều tổ chức để một team end-to-end phụ trách phần lớn các vai trò. Quan trọng là **không bỏ trống trách nhiệm**.
+These do not have to be four separate people or groups. Many organizations assign one end-to-end team to cover most roles. What matters is **leaving no responsibility unowned**.
 
-### Mối quan hệ Team ↔ Context không luôn 1:1
+### Team ↔ Context Is Not Always 1:1
 
-Có các trường hợp hợp lý:
+Reasonable configurations include:
 
-- **Một team, một context:** dễ tập trung ownership, thường tốt nếu khối lượng phù hợp.
-- **Một team, nhiều context nhỏ:** phù hợp hệ thống còn nhỏ; vẫn giữ ranh giới mô hình và contract rõ.
-- **Một context, nhiều nhóm thực hiện:** có thể xảy ra khi quy mô lớn; cần một cơ chế ownership/decision rõ, tránh hai nhóm phát triển hai cách hiểu mâu thuẫn.
-- **Một nền tảng dùng chung, nhiều team sản phẩm:** platform team sở hữu hạ tầng/runtime; domain team vẫn sở hữu ngữ nghĩa và luật nghiệp vụ của mình.
+- **One team, one context:** concentrates ownership; works well when workload fits.
+- **One team, multiple small contexts:** suits smaller systems; still keep model boundaries and contracts crisp.
+- **One context, multiple teams:** occurs at large scale; needs clear governance/decision authority so teams do not build conflicting interpretations.
+- **Shared platform, multiple product teams:** platform team owns infrastructure/runtime; domain teams retain ownership of business semantics and rules.
 
-Không nên đổi tên service theo tên phòng ban một cách máy móc. Cơ cấu tổ chức có thể thay đổi nhanh hơn mô hình domain. Context Map phải được cập nhật khi quyền sở hữu thực sự thay đổi.
+Do not mechanically rename services after departments. Org structures change faster than domain models. Update the Context Map whenever real ownership changes.
 
-## 9. Quy trình dựng Context Map từ nghiệp vụ thật
+## 9. Step-by-Step Workflow for Building a Context Map from Real Business Operations
 
-### Bước 1 — Xác định phạm vi và mục tiêu
+### Step 1 — Define Scope and Objective
 
-Chọn một luồng nghiệp vụ có đầu-cuối rõ, chẳng hạn **khách đặt hàng đến lúc giao thành công**. Ghi mục tiêu hiện tại: tìm ranh giới để tách monolith, cải thiện ownership, giảm phụ thuộc phát hành hay thống nhất contract trước khi mở rộng hệ thống.
+Select a clear end-to-end business flow, such as **customer places order through successful delivery**. State the current goal: finding boundaries to break up a monolith, clarifying ownership, reducing release coupling, or aligning contracts before scaling.
 
-Nếu chỉ nghiên cứu luồng đặt hàng, không cần vẽ toàn bộ doanh nghiệp trong một lần. Phạm vi nhỏ giúp xác minh đúng ngôn ngữ.
+If studying only order placement, do not try to map the whole enterprise at once. A focused scope ensures accurate terminology verification.
 
-### Bước 2 — Mời đúng đại diện nghiệp vụ và kỹ thuật
+### Step 2 — Invite the Right Business and Technical Representatives
 
-Nên có người hiểu quy tắc đặt hàng, quản lý kho, thanh toán, vận chuyển và hệ thống hiện tại. Mỗi người cung cấp thuật ngữ, trường hợp ngoại lệ và trách nhiệm. Tránh chỉ dựa vào sơ đồ database hoặc chia theo tên bảng.
+Include people who understand ordering rules, warehouse operations, payments, shipping, and current systems. Each contributes terms, edge cases, and responsibilities. Avoid relying solely on database diagrams or slicing by table names.
 
-Một buổi **Event Storming** có thể bắt đầu bằng các sự kiện nghiệp vụ:
+An **Event Storming** session can start with business events:
 
 ~~~text
 ProductSelected
@@ -422,73 +422,73 @@ ProductSelected
     → ShipmentDelivered
 ~~~
 
-Sau đó đặt các nhánh lỗi: StockReservationRejected, PaymentFailed, RefundRequested, RefundSucceeded, ShipmentCreationFailed. Dòng sự kiện giúp phát hiện **ai biết sự thật nào** và **quyết định nghiệp vụ nào phải xảy ra**.
+Then add error branches: `StockReservationRejected`, `PaymentFailed`, `RefundRequested`, `RefundSucceeded`, `ShipmentCreationFailed`. Event flows expose **who knows which facts** and **which business decisions must occur**.
 
-### Bước 3 — Gom sự kiện và thuật ngữ theo mô hình nhất quán
+### Step 3 — Group Events and Terms by Consistent Model
 
-Hỏi từng thuật ngữ:
+Question each term:
 
-- “Order” có cùng ý nghĩa ở bộ phận bán hàng và vận chuyển không?
-- “Paid” là tiền được authorized, captured hay settled?
-- “Available stock” tính trừ reservation đã hết hạn chưa?
-- “Cancel” trước và sau khi tạo vận đơn có cùng quy trình không?
+- Does "Order" mean the same thing to sales and shipping?
+- Does "Paid" mean authorized, captured, or settled?
+- Does "Available stock" already deduct expired reservations?
+- Do "Cancel" before and after waybill creation follow the same process?
 
-Nơi có ngôn ngữ, bất biến và vòng đời khác nhau là ứng viên cho **ranh giới context**. Không dùng số lượng bảng hoặc file code làm tiêu chí duy nhất.
+Wherever language, invariants, and lifecycles diverge are candidates for **context boundaries**. Never use table count or source-file count as the sole criterion.
 
-### Bước 4 — Xác định nguồn sự thật và quyền thay đổi
+### Step 4 — Identify Sources of Truth and Mutation Authority
 
-Với mỗi dữ liệu quan trọng, trả lời:
+For every key dataset, answer:
 
-1. Context nào **tạo** dữ liệu?
-2. Context nào được quyền **thay đổi trạng thái**?
-3. Context khác đọc bằng API, sự kiện, projection hay bản sao?
-4. Nếu dữ liệu bị lệch, **nguồn nào có thẩm quyền phân xử**?
-5. Bất biến nào cần giao dịch cục bộ và nhất quán mạnh?
+1. Which context **creates** the data?
+2. Which context holds authority to **change its state**?
+3. Do other contexts read via API, events, projections, or replicas?
+4. If data diverges, **which source has authority to arbitrate**?
+5. Which invariants require local transactions and strong consistency?
 
-Ví dụ Inventory là nguồn sự thật cho reservation; Ordering có thể lưu reservationId và trạng thái nhận được nhưng không tự quyết định số lượng hàng thực tế đã được giữ.
+For example, Inventory is the source of truth for reservations; Ordering may store `reservationId` and received status, but does not independently decide actual reserved stock counts.
 
-### Bước 5 — Vẽ đường quan hệ với chiều phụ thuộc
+### Step 5 — Draw Relationship Edges with Dependency Directions
 
-Không chỉ nối các hộp. Mỗi cạnh phải gắn **hợp đồng cụ thể** và ghi rõ:
+Do not merely connect boxes. Every edge must attach a **concrete contract** specifying:
 
-- Consumer/downstream và provider/upstream theo hợp đồng đó.
-- Thuật ngữ nguồn và thuật ngữ đích.
-- Pattern hợp tác phù hợp.
-- Cách truyền: synchronous API, event, batch/file, adapter.
-- Mức độ cần có ngay, độ trễ chấp nhận, retry và xử lý lỗi.
-- Contract owner và contact của downstream.
+- Consumer/downstream and provider/upstream for that contract.
+- Source terms and target terms.
+- Appropriate collaboration pattern.
+- Transport: synchronous API, events, batch/file, adapter.
+- Freshness needs, acceptable latency, retries, and error handling.
+- Contract owner and downstream point of contact.
 
-Nếu hai context trao đổi nhiều loại thông tin, tách thành những cạnh có ý nghĩa khác nhau thay vì ép một quan hệ chung khó hiểu.
+If two contexts exchange multiple types of information, draw separate meaningful edges instead of cramming them into one ambiguous line.
 
-### Bước 6 — Gắn nhóm chịu trách nhiệm và quy trình thay đổi
+### Step 6 — Assign Accountable Teams and Change Processes
 
-Ghi một chủ sở hữu chính cho từng context và mỗi published contract. Ghi nhóm tiêu thụ quan trọng, người tham gia thiết kế và quy trình thông báo khi breaking change. Một API không rõ chủ sở hữu dễ bị thay đổi hoặc bỏ quên trong lúc đội triển khai gấp.
+Record a primary owner for every context and published contract. List key consumers, design reviewers, and breaking-change notification procedures. An unowned API easily breaks or gets abandoned during rushed releases.
 
-### Bước 7 — Kiểm tra bằng một luồng thành công và một luồng lỗi
+### Step 7 — Walk Through One Success Flow and One Failure Flow
 
-Đi lần lượt qua đường đi của đơn ORD-1001:
+Trace order `ORD-1001` step by step:
 
-- Ai chốt giá? Ai giữ hàng? Ai thu tiền?
-- Nếu timeout khi Payments thu tiền, ai xác minh kết quả?
-- Nếu Shipping không tạo vận đơn, ai quyết định hủy hay đổi nhà vận chuyển?
-- Khi RefundSucceeded tới muộn, ai cập nhật Order và ai thông báo khách?
+- Who locks the price? Who reserves stock? Who captures funds?
+- If Payments times out while charging, who verifies the outcome?
+- If Shipping cannot create a waybill, who decides whether to cancel or switch carriers?
+- When `RefundSucceeded` arrives late, who updates Order and who notifies the customer?
 
-Nếu một quyết định phải do hai nhóm cùng cập nhật trong một transaction database “ngầm”, ranh giới cần được xem lại.
+If a decision requires two teams updating a shared database inside an implicit transaction, revisit the boundary.
 
-### Bước 8 — Ghi rõ mức chắc chắn và cập nhật liên tục
+### Step 8 — Annotate Confidence Levels and Keep Updating
 
-Đánh dấu các cạnh:
+Tag edges as:
 
-- **As-is:** quan hệ tồn tại trong hệ thống đang chạy.
-- **To-be:** quan hệ thiết kế đích đã thống nhất.
-- **Under discussion:** chưa rõ dữ liệu, owner hoặc điều kiện hợp đồng.
-- **Legacy transition:** một phần tương tác đang được chuyển dần qua ACL hoặc adapter.
+- **As-is:** relationship exists in the live system.
+- **To-be:** agreed target design relationship.
+- **Under discussion:** data, owner, or contract terms not yet settled.
+- **Legacy transition:** interaction partially migrating through an ACL or adapter.
 
-Bản đồ là tài liệu tiến hóa theo hệ thống, không phải hiện vật vẽ một lần rồi cất đi. Cập nhật khi quy tắc nghiệp vụ, ownership và hợp đồng thay đổi đáng kể.
+A map is a living artifact that evolves with the system, not a one-off diagram filed away. Update it whenever business rules, ownership, or contracts shift materially.
 
-## 10. Mẫu ghi một quan hệ Context Map
+## 10. Template for Recording a Context Map Relationship
 
-Ví dụ hợp đồng giữa Ordering và Payments:
+Example contract between Ordering and Payments:
 
 ~~~yaml
 relationship:
@@ -514,8 +514,8 @@ relationship:
     correlationKey: orderId
     idempotencyKey: paymentOperationId
   semantics:
-    paymentSucceeded: "Khoản thu tương ứng đã được xác nhận."
-    timeout: "Chưa rõ kết quả; phải tra cứu hoặc đối soát."
+    paymentSucceeded: "The corresponding payment capture has been confirmed."
+    timeout: "Outcome unknown; must query or reconcile."
   failurePolicy:
     retry: bounded-with-backoff
     ambiguousResult: reconciliation-required
@@ -525,22 +525,22 @@ relationship:
     compatibility: backward-compatible-first
 ~~~
 
-Mẫu YAML là **tài liệu thiết kế minh họa**, không phải một schema chuẩn hoặc file cấu hình phải nạp vào một framework. Cần thay giá trị bằng hợp đồng thật khi áp dụng.
+This YAML template is an **illustrative design artifact**, not a standard schema or configuration file loaded by a framework. Substitute real contract details when applying it.
 
-Một mối quan hệ được mô tả tốt trả lời được:
+A well-documented relationship answers:
 
-- Ai phát hành PaymentSucceeded và khi nào được phép phát?
-- Khoản tiền trong event là số tiền dự kiến, đã authorized, đã captured hay đã settled?
-- Event có thể phát lặp hoặc đến muộn không?
-- Nếu có ChargePayment cùng paymentOperationId hai lần, kết quả phải là gì?
-- Ai nhận cảnh báo nếu PaymentSucceeded đã xảy ra nhưng Order vẫn PENDING quá lâu?
-- Điều gì được phép thay đổi trong version 1 mà không phá consumer?
+- Who publishes `PaymentSucceeded` and when is emission allowed?
+- Is the event amount expected, authorized, captured, or settled?
+- Can events arrive duplicated or late?
+- If `ChargePayment` arrives twice with the same `paymentOperationId`, what must happen?
+- Who gets paged if `PaymentSucceeded` occurred yet Order stays `PENDING` too long?
+- What may change within version 1 without breaking consumers?
 
-## 11. Ví dụ hợp đồng dữ liệu: cùng ý nghĩa nhưng không dùng chung model nội bộ
+## 11. Data Contract Example: Same Meaning Without Sharing Internal Models
 
-Giả sử Payments xử lý một khoản thu cho ORD-1001.
+Suppose Payments processes a charge for `ORD-1001`.
 
-**Bên trong Payments**, domain model có thể gồm:
+**Inside Payments**, the domain model may include:
 
 ~~~text
 PaymentAttempt
@@ -555,7 +555,7 @@ PaymentAttempt
     settlementReference
 ~~~
 
-**Bên trong Ordering**, mô hình cần thông tin thích hợp cho vòng đời đơn:
+**Inside Ordering**, the model needs details suited to the order lifecycle:
 
 ~~~text
 OrderPaymentSummary
@@ -567,7 +567,7 @@ OrderPaymentSummary
     confirmedAt
 ~~~
 
-Ordering không cần copy toàn bộ PaymentAttempt từ Payments. Hai context chỉ cần thống nhất **Published Language** ở ranh giới, ví dụ:
+Ordering does not need to copy every `PaymentAttempt` field from Payments. Both contexts only need to agree on a **Published Language** at the boundary, for instance:
 
 ~~~json
 {
@@ -583,9 +583,9 @@ Ordering không cần copy toàn bộ PaymentAttempt từ Payments. Hai context 
 }
 ~~~
 
-Event mẫu chỉ ghi các trường cần cho use case. Trong hệ thống thực, cần định nghĩa chính xác **đơn vị tiền, hành vi khi partial payment, refund, phiên bản event và quy tắc bảo vệ dữ liệu nhạy cảm**.
+This sample event includes only fields needed by the use case. In production, define exact **currency units, partial payment behavior, refunds, event versioning, and sensitive-data protection rules**.
 
-Một consumer có thể có adapter:
+A consumer can maintain an adapter:
 
 ~~~java
 public final class PaymentEventMapper {
@@ -601,118 +601,118 @@ public final class PaymentEventMapper {
 }
 ~~~
 
-Các record/interface/class trong ví dụ được giả định là đã định nghĩa trong module tương ứng. Ý chính là **dịch sự kiện giao tiếp sang khái niệm của Ordering**, thay vì phụ thuộc vào entity hoặc database schema nội bộ của Payments.
+Records/interfaces/classes in the snippet are assumed defined in their respective modules. The key idea is **translating integration events into Ordering's concepts**, rather than depending on Payments' internal entities or database schema.
 
-Khi thanh toán chuyển sang mô hình nhiều lần capture, Ordering cần thay đổi mô hình tiếp nhận một cách có chủ đích. Không thể tự gán “PaymentSucceeded” là “đơn đã được thu đủ tiền” nếu chưa có định nghĩa và điều kiện phát hợp lệ.
+When payments evolve to support multiple captures, Ordering must deliberately update its consumption model. Never assume `PaymentSucceeded` means "order paid in full" without verifying definitions and emission rules.
 
-## 12. Context Map ảnh hưởng đến cách tích hợp như thế nào?
+## 12. How Does a Context Map Guide Integration Choices?
 
-Mỗi cạnh có thể dẫn đến một lựa chọn kỹ thuật khác nhau.
+Different edges can lead to different technical choices.
 
-### 12.1. API đồng bộ khi cần phản hồi ngay
+### 12.1. Synchronous APIs When Immediate Answers Are Required
 
-Ordering có thể gọi Pricing để nhận quote trước khi chốt đơn. Kết quả cần đủ mới và có thời hạn hiệu lực rõ. API có timeout, retry phù hợp, và client không nên giữ transaction database mở trong lúc chờ một dịch vụ ngoài quá lâu.
+Ordering may call Pricing for a quote prior to locking an order. Results must be sufficiently fresh with explicit expiration windows. APIs need proper timeouts and retries, and clients should not hold database transactions open while waiting on slow external services.
 
-Nếu Pricing không khả dụng, sản phẩm có thể từ chối checkout với thông báo rõ hoặc dùng quote còn hiệu lực theo chính sách đã thống nhất. Không tự lấy một giá trong cache cũ nếu chưa biết giá đó được phép dùng.
+If Pricing is unavailable, checkout may reject with a clear message or honor a still-valid quote under agreed policy. Never silently pull stale cached prices unless policy permits it.
 
-### 12.2. Event bất đồng bộ để công bố sự thật
+### 12.2. Asynchronous Events to Publish Facts
 
-Ordering có thể phát OrderPlaced sau khi ghi đơn; Notifications lắng nghe để gửi xác nhận. Notifications không cần quyền viết trạng thái đơn. Event giúp giảm phụ thuộc thời gian, nhưng đòi hỏi xử lý trùng, độ trễ và khả năng phát lại.
+Ordering can emit `OrderPlaced` after persisting the order; Notifications listens to send confirmations. Notifications needs no permission to mutate order states. Events reduce temporal coupling, while requiring duplicate handling, latency tolerance, and replay capability.
 
-Với thay đổi database rồi phát event, **Transactional Outbox** là một cách tránh tình huống commit thành công nhưng event bị thất lạc. Consumer phải idempotent vì message có thể đến nhiều lần.
+When updating a database and publishing events, **Transactional Outbox** helps prevent committing successfully while losing the event. Consumers must remain idempotent because messages can arrive multiple times.
 
-### 12.3. Command và Saga cho quy trình nhiều context
+### 12.3. Commands and Sagas for Multi-Context Workflows
 
-Luồng đặt hàng gồm ReserveStock, ChargePayment và CreateShipment đi qua nhiều nguồn dữ liệu. Không có rollback ACID mặc định trên tất cả context. Một Saga hoặc process manager có thể theo dõi tiến trình và thực hiện bù khi cần, ví dụ ReleaseStock hoặc RefundPayment.
+An ordering flow involving `ReserveStock`, `ChargePayment`, and `CreateShipment` spans multiple data owners. There is no default ACID rollback across all contexts. A Saga or process manager can track progress and trigger compensations when needed, such as `ReleaseStock` or `RefundPayment`.
 
-**Saga điều phối quy trình**, không làm mất quyền sở hữu quyết định cục bộ: Inventory quyết định có giữ được hàng, Payments xác nhận kết quả tiền, Fulfillment xác nhận vận đơn. Ordering/Saga chọn bước kế tiếp theo chính sách checkout đã được thỏa thuận.
+**A Saga coordinates the flow** without taking over local decision authority: Inventory decides whether stock can be held, Payments confirms monetary outcomes, Fulfillment confirms waybills. Ordering/Saga picks the next step under the agreed checkout policy.
 
-### 12.4. Projection để đọc dữ liệu tổng hợp
+### 12.4. Projections for Aggregated Reads
 
-Một màn hình “Chi tiết đơn” cần tên sản phẩm, giá, trạng thái thanh toán và tracking. Không nhất thiết mở quyền truy vấn trực tiếp mọi bảng của các context khác. Có thể tổng hợp qua API hoặc lưu projection đọc riêng dựa trên sự kiện.
+An "Order Details" screen needs product names, prices, payment status, and tracking. You do not have to grant direct SQL access to every context's tables. You can aggregate via APIs or maintain a dedicated read projection fed by events.
 
-Projection có thể **chậm hơn nguồn**; UI cần thể hiện trạng thái cập nhật và thời điểm dữ liệu có hiệu lực. Quyền phân xử dữ liệu vẫn thuộc context sở hữu từng sự thật.
+Projections may **lag behind the source**; UIs should communicate update freshness and effective timestamps. Arbitration authority still belongs to each fact's owning context.
 
-## 13. Giao dịch xuyên context và khả năng chịu lỗi
+## 13. Cross-Context Transactions and Fault Tolerance
 
-Giả sử Pricing cung cấp quote, Inventory giữ hàng, Payments thu tiền, Fulfillment tạo vận đơn. Context Map ghi rõ các hợp đồng:
+Suppose Pricing provides quotes, Inventory reserves stock, Payments collects payment, and Fulfillment creates shipments. The Context Map defines the contracts:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor C as Khách hàng
+    actor C as Customer
     participant O as Ordering
     participant P as Pricing
     participant I as Inventory
     participant M as Payments
     participant F as Fulfillment
 
-    C->>O: Đặt hàng
+    C->>O: Place order
     O->>P: GetPriceQuote
-    P-->>O: Quote hợp lệ
-    O->>O: Chốt giá và lưu Order
+    P-->>O: Valid quote
+    O->>O: Lock price and save Order
     O->>I: ReserveStock
     I-->>O: StockReserved
     O->>M: ChargePayment
     M-->>O: PaymentSucceeded
     O->>F: CreateShipment
     F-->>O: ShipmentCreated
-    O-->>C: Đơn đang được thực hiện
+    O-->>C: Order is being fulfilled
 ~~~
 
-Sơ đồ thể hiện thứ tự nghiệp vụ, không bắt buộc tất cả mũi tên là HTTP đồng bộ. Tùy kiến trúc, lệnh và sự kiện có thể được chuyển qua broker.
+The diagram depicts business sequence; not every arrow has to be synchronous HTTP. Depending on architecture, commands and events may travel via a broker.
 
-Nếu **Inventory từ chối**, Ordering không tiếp tục thu tiền. Nếu **Payments từ chối sau khi giữ hàng**, Ordering/Saga yêu cầu Inventory giải phóng reservation. Nếu **Payments xác nhận đã thu tiền nhưng Fulfillment không thể tạo vận đơn**, chính sách nghiệp vụ có thể thử nhà vận chuyển khác hoặc hủy đơn và yêu cầu hoàn tiền. Mọi bước bù phải có trạng thái theo dõi và xác nhận; timeout không được đồng nhất với “thất bại” nếu bên kia đã thực hiện thành công.
+If **Inventory rejects**, Ordering stops before charging payment. If **Payments declines after stock hold**, Ordering/Saga instructs Inventory to release the reservation. If **Payments confirms capture yet Fulfillment cannot create a shipment**, business policy may retry another carrier or cancel the order and request a refund. Every compensation step needs tracked state and confirmation; never equate a timeout with "failed" when the downstream party may have succeeded.
 
-Context Map giúp xác định người trả lời từng câu hỏi:
+The Context Map clarifies who answers each question:
 
-| Sự cố | Chủ sở hữu sự thật / hành động | Bên cần phản ứng |
+| Incident | Owner of truth / action | Who must react |
 | --- | --- | --- |
-| Giá quote không hợp lệ | Pricing xác nhận quy tắc/quote | Ordering từ chối hoặc xin quote mới |
-| Không đủ tồn kho | Inventory quyết định reservation | Ordering cập nhật đơn |
-| Giao dịch tài chính chưa rõ kết quả | Payments đối soát cổng thanh toán | Ordering giữ trạng thái chờ |
-| Hoàn tiền quá hạn | Payments xử lý và xác nhận refund | Ordering/Saga tiếp tục theo dõi bù |
-| Không tạo được vận đơn | Fulfillment xác nhận lý do | Ordering quyết định tiếp tục/hủy theo chính sách |
-| Khách không nhận thông báo | Notifications kiểm tra gửi lại | Ordering không tự hoàn tác nghiệp vụ |
+| Invalid price quote | Pricing verifies rules/quote | Ordering rejects or requests a fresh quote |
+| Insufficient inventory | Inventory decides reservation | Ordering updates order |
+| Ambiguous financial transaction | Payments reconciles with gateway | Ordering holds pending state |
+| Overdue refund | Payments processes and confirms refund | Ordering/Saga keeps tracking compensation |
+| Failed shipment creation | Fulfillment confirms reason | Ordering decides retry/cancel per policy |
+| Customer missed notification | Notifications checks redelivery | Ordering does not undo core business state |
 
-Việc mỗi team sở hữu một sự thật giúp tránh tình trạng nhiều hệ thống đưa ra kết luận cuối cùng trái nhau.
+Having one team own each fact prevents multiple systems from reaching conflicting final conclusions.
 
-## 14. Contract, versioning và quản lý thay đổi giữa nhóm
+## 14. Contracts, Versioning, and Cross-Team Change Management
 
-Một Bounded Context tiến hóa độc lập **trong phạm vi hợp đồng đã cam kết**. Điều đó không đồng nghĩa được quyền thay đổi schema tùy ý. Khi downstream dựa vào upstream, hai nhóm phải có cơ chế bảo đảm tương thích.
+A Bounded Context evolves independently **within the bounds of its committed contracts**. That does not mean changing schemas arbitrarily. When downstream relies on upstream, both teams need compatibility safeguards.
 
-### 14.1. Contract phải mô tả ngữ nghĩa, không chỉ cấu trúc
+### 14.1. Contracts Must Describe Semantics, Not Just Structure
 
-Với PaymentSucceeded, tài liệu nên giải thích:
+For `PaymentSucceeded`, documentation should clarify:
 
-- Điều kiện nào khiến Payments phát sự kiện?
-- Một order có thể có bao nhiêu successful payment?
-- Đơn vị tiền và quy tắc làm tròn?
-- Có thể có partial payment, chargeback, refund hay không?
-- Event có thể bị gửi trùng, trễ hoặc đảo thứ tự?
-- Những field nào bắt buộc và có thể null?
-- Mất callback thì nguồn có cơ chế truy vấn/đối soát nào?
-- Chính sách dữ liệu nhạy cảm trong payload và log?
+- What condition triggers Payments to emit the event?
+- How many successful payments can a single order have?
+- Currency units and rounding rules?
+- Are partial payments, chargebacks, or refunds possible?
+- Can events arrive duplicated, delayed, or out of order?
+- Which fields are required versus nullable?
+- If callbacks are lost, what query/reconciliation mechanism does the producer expose?
+- What policy governs sensitive data in payloads and logs?
 
-Hai event JSON có cùng field name nhưng khác ý nghĩa vẫn là một **breaking semantic change** đối với consumer.
+Two JSON payloads sharing identical field names yet carrying altered meanings still constitute a **breaking semantic change** for consumers.
 
-### 14.2. Ví dụ thay đổi tương thích
+### 14.2. Example of a Compatible Change
 
-Nếu Payments bổ sung một trường mới tùy chọn, consumer cũ bỏ qua trường không biết có thể tiếp tục hoạt động. Nhưng nếu đổi capturedAmount từ đơn vị VND sang hàng nghìn VND mà không đổi tên/schema/version, downstream có thể xử lý sai nghiêm trọng.
+If Payments adds a new optional field, older consumers ignoring unknown fields keep working. Yet changing `capturedAmount` from VND to thousands of VND without changing field names, schemas, or versions can cause severe downstream miscalculations.
 
-Các nguyên tắc thường dùng:
+Common guidelines:
 
-1. Ưu tiên thêm trường tùy chọn với default/semantics rõ khi phù hợp.
-2. Không xóa/đổi nghĩa field đã có consumer đang dùng mà chưa có kế hoạch chuyển đổi.
-3. Khi cần breaking change, công bố version mới, giai đoạn chạy song song và thời hạn ngừng version cũ.
-4. Dùng schema validation và consumer-driven contract tests để thấy rủi ro sớm.
-5. Theo dõi consumer thực tế trước khi loại bỏ hợp đồng cũ; tài liệu một mình không chứng minh còn/không còn phụ thuộc.
+1. Prefer adding optional fields with clear defaults/semantics where appropriate.
+2. Never remove or alter the meaning of fields actively used by consumers without a migration plan.
+3. For breaking changes, publish a new version, provide a parallel run window, and set a deprecation cutoff.
+4. Use schema validation and consumer-driven contract tests to catch risks early.
+5. Monitor live consumer usage before retiring old contracts; documentation alone never proves zero remaining dependents.
 
-### 14.3. Quyền quyết định thay đổi
+### 14.3. Change Decision Rights
 
-Bên upstream chịu trách nhiệm chất lượng và tính nhất quán của contract mình công bố. Bên downstream chịu trách nhiệm kiểm chứng giả định đang dùng. Khi làm Customer–Supplier hoặc Partnership, cần cam kết thực tế về review và phối hợp.
+Upstream is responsible for the quality and consistency of published contracts. Downstream is responsible for validating its own assumptions. Under Customer–Supplier or Partnership, commit realistically to reviews and coordination.
 
-Một **Contract Ownership Record** có thể gồm:
+A **Contract Ownership Record** may look like:
 
 ~~~text
 Contract: PaymentSucceeded v1
@@ -726,136 +726,136 @@ Support: on-call Team Payments
 Deprecation: announce, measure use, migrate, remove by agreed policy
 ~~~
 
-Không dùng ownership để chặn mọi thay đổi; dùng để giảm bất ngờ cho các nhóm phụ thuộc và kiểm soát tiến trình đổi mới.
+Do not use ownership to block all change; use it to reduce surprises for dependent teams and govern evolution cleanly.
 
-## 15. Khi cần đổi ranh giới context hoặc nhóm sở hữu
+## 15. When to Adjust Context Boundaries or Owning Teams
 
-Context Map thường lộ ra những chỗ phân rã chưa phù hợp.
+Context Maps often expose flawed decompositions.
 
-### Tình huống A — Một nghiệp vụ bị chia đôi bất thường
+### Scenario A — One Business Rule Split Unnaturally Across Two Places
 
-Giả sử quy tắc tính giá sau chiết khấu nằm một nửa trong Ordering và một nửa trong Payments. Mỗi lần thay đổi khuyến mãi phải sửa hai codebase, đồng thời dễ xuất hiện tổng tiền khác nhau. Cần đánh giá lại nguồn quyết định giá, có thể gom logic vào Pricing, để Ordering chốt quote và Payments dùng số tiền yêu cầu đã được xác nhận.
+Suppose post-discount pricing logic sits half in Ordering and half in Payments. Every promotion tweak requires editing two codebases and risks mismatched totals. Re-evaluate the pricing decision owner—perhaps consolidating logic in Pricing so Ordering locks a quote and Payments charges the confirmed amount.
 
-### Tình huống B — Một context quá rộng
+### Scenario B — An Overly Broad Context
 
-Giả sử “Commerce Context” chứa catalog, pricing, checkout, payment và vận chuyển, với nhiều ngôn ngữ và cadence thay đổi không tương thích. Có thể chia theo invariant và luồng giá trị, nhưng phải xác định đường tích hợp mới trước khi tách runtime.
+Suppose "Commerce Context" contains catalog, pricing, checkout, payments, and shipping, with clashing terminology and incompatible release cadences. You can split by invariants and value streams, provided new integration contracts are defined before separating runtimes.
 
-### Tình huống C — Một nguồn dữ liệu có hai chủ sửa
+### Scenario C — One Data Source with Two Writers
 
-Cả Ordering và Inventory cùng update quantity_available. Lúc này khó biết ai đúng khi hai câu lệnh cạnh tranh. Cần chọn nguồn quyền quyết định tồn kho và chuyển đội còn lại sang API/command/event thích hợp.
+Both Ordering and Inventory directly update `quantity_available`. When concurrent updates collide, nobody knows which is right. Establish one authority for inventory decisions and move the other team onto an appropriate API/command/event.
 
-### Tình huống D — Ranh giới tốt nhưng team quá tải
+### Scenario D — Good Boundaries, Overloaded Team
 
-Một team sở hữu ba context riêng biệt vì tổ chức còn nhỏ; khi hệ thống tăng trưởng, nhóm không đáp ứng nổi SLO và thời gian thay đổi. Có thể chia team theo ownership mà vẫn giữ context boundary, không cần làm lại toàn bộ mô hình domain.
+One team owns three separate contexts because the organization started small; as the system grows, the team misses SLOs and slows down. Reassign team ownership while keeping context boundaries intact, without rebuilding the domain model.
 
-### Tình huống E — Tên nhóm thay đổi liên tục
+### Scenario E — Constantly Shifting Team Names
 
-Nếu Context Map dùng tên phòng ban làm tên domain, mỗi lần tái cơ cấu tổ chức sẽ khiến bản đồ khó hiểu. Nên giữ **tên nghiệp vụ ổn định**, đồng thời cập nhật trường owning team và contact.
+If a Context Map uses department names as domain names, every reorganization makes the map confusing. Keep **business capability names stable**, updating only owning-team and contact fields.
 
-### Dấu hiệu ranh giới cần xem xét lại
+### Signals That Boundaries Need Re-Examination
 
-- Hai đội liên tục cần deploy cùng thời điểm cho thay đổi nhỏ.
-- Một nghiệp vụ cần transaction cập nhật dữ liệu riêng của nhiều context.
-- Một bảng có nhiều owner đều có quyền sửa.
-- Event chứa nguyên entity nội bộ và consumer phụ thuộc mọi field.
-- Cùng một thuật ngữ có hai nghĩa nhưng code dùng chung một class.
-- Một lớp “shared” phình to, chứa logic domain của nhiều nhóm.
-- Thay đổi upstream gây lỗi âm thầm ở downstream mà không có contract test.
-- Không biết đội nào nhận xử lý một sự kiện bị kẹt hoặc dữ liệu bị lệch.
+- Two teams constantly need synchronized deployments for minor changes.
+- One business operation requires a transaction updating private data across multiple contexts.
+- Multiple owners hold write privileges to the same table.
+- Events leak full internal entities and consumers rely on every field.
+- The same term carries two meanings while code shares one class.
+- A "shared" module bloats with domain logic from multiple teams.
+- Upstream changes silently break downstream due to missing contract tests.
+- Nobody knows which team owns a stuck event or data discrepancy.
 
-Các dấu hiệu này là tín hiệu **điều tra**, không tự động chứng minh phải tạo thêm Microservice. Có khi giải pháp phù hợp là một module tách biệt, ACL, hợp đồng mới hoặc tái phân công owner.
+These signals warrant **investigation**, not an automatic mandate to spin up another Microservice. Sometimes the right fix is a clean module, an ACL, a new contract, or reassigning ownership.
 
-## 16. Ghi Context Map dưới dạng một bảng vận hành
+## 16. Capturing the Context Map as an Operational Table
 
-Một bản đồ cần dễ kiểm tra lại. Có thể dùng mẫu như sau:
+A map should be easy to audit. Use a template like:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to answer |
 | --- | --- |
-| Context | Mô hình và năng lực nghiệp vụ nào nằm trong ranh giới? |
-| Owning team | Ai chịu trách nhiệm phát triển, hợp đồng và vận hành? |
-| Upstream/downstream | Với hợp đồng này, ai phát hành mô hình, ai phụ thuộc? |
-| Relationship pattern | Partnership, Customer–Supplier, ACL, Conformist, v.v.? |
-| Contract | API/event/schema nào truyền thông tin? |
-| Ownership of facts | Dữ liệu hoặc quyết định nào thuộc nguồn nào? |
-| Translation | Có thuật ngữ nào khác nghĩa cần chuyển đổi? |
-| Consistency | Cần đồng bộ tức thời hay chấp nhận eventual consistency? |
-| Failure handling | Timeout, retry, duplicate, compensation, manual review? |
-| Change policy | Cách version, kiểm thử tương thích, thông báo và ngừng hỗ trợ? |
+| Context | Which model and business capability lie inside the boundary? |
+| Owning team | Who owns development, contracts, and operations? |
+| Upstream/downstream | For this contract, who publishes the model and who depends on it? |
+| Relationship pattern | Partnership, Customer–Supplier, ACL, Conformist, etc.? |
+| Contract | Which API/event/schema carries the information? |
+| Ownership of facts | Which data or decision belongs to which source? |
+| Translation | Are there terms with differing meanings requiring mapping? |
+| Consistency | Is immediate sync needed or is eventual consistency acceptable? |
+| Failure handling | Timeouts, retries, duplicates, compensation, manual review? |
+| Change policy | Versioning, compatibility testing, notification, and deprecation rules? |
 
-Ví dụ rút gọn:
+Condensed example:
 
-| Downstream | Upstream | Quan hệ | Contract | Ownership/rủi ro |
+| Downstream | Upstream | Relationship | Contract | Ownership/risks |
 | --- | --- | --- | --- | --- |
-| Ordering | Pricing | Customer–Supplier | GetPriceQuote | Pricing sở hữu quote; Ordering chốt snapshot |
-| Ordering | Inventory | Customer–Supplier | ReserveStock, StockReserved | Inventory sở hữu reservation; retry idempotent |
-| Ordering | Payments | Customer–Supplier + PL | ChargePayment, PaymentSucceeded | Payments sở hữu khoản thu; timeout cần đối soát |
-| Ordering | Legacy ERP | ACL + Conformist | Legacy Order API | Dịch trạng thái, không để mã legacy tràn vào domain |
-| Notifications | Ordering | OHS/PL ở phía Ordering | OrderPlaced | Notifications tiêu thụ, không sửa đơn |
-| Support Read Model | Shipping | PL | ShipmentDelivered | Shipping là nguồn sự thật giao nhận |
+| Ordering | Pricing | Customer–Supplier | `GetPriceQuote` | Pricing owns quotes; Ordering locks snapshot |
+| Ordering | Inventory | Customer–Supplier | `ReserveStock`, `StockReserved` | Inventory owns reservations; idempotent retries |
+| Ordering | Payments | Customer–Supplier + PL | `ChargePayment`, `PaymentSucceeded` | Payments owns capture; timeouts need reconciliation |
+| Ordering | Legacy ERP | ACL + Conformist | Legacy Order API | Translate statuses, keep legacy codes out of domain |
+| Notifications | Ordering | OHS/PL on Ordering side | `OrderPlaced` | Notifications consumes, never mutates orders |
+| Support Read Model | Shipping | PL | `ShipmentDelivered` | Shipping is source of truth for delivery |
 
-Không nhất thiết mỗi cạnh chỉ có một pattern. Điều cần tránh là ghi pattern nhưng không mô tả **hậu quả kỹ thuật và cách phối hợp** của nó.
+An edge does not need to pick only one pattern. Avoid naming a pattern without documenting its **technical consequences and collaboration rules**.
 
-## 17. Workshop thực hành: tự lập bản đồ ngữ cảnh
+## 17. Practice Workshop: Building Your Own Context Map
 
-Giả sử doanh nghiệp muốn triển khai tính năng **giao một đơn hàng thành nhiều đợt** vì một số sản phẩm có thể ở nhiều kho. Hãy làm theo các bước:
+Suppose a company wants to launch **multi-shipment split delivery per order** because items may sit across different warehouses. Follow these steps:
 
-1. Liệt kê các thuật ngữ cần làm rõ: Order, OrderLine, Reservation, Package, Shipment, DeliveryAttempt, PaidAmount, Refund.
-2. Chọn context sở hữu từng khái niệm. OrderLine thuộc Ordering; Reservation thuộc Inventory; Shipment thuộc Fulfillment.
-3. Vẽ các sự kiện chính: OrderPlaced, StockPartiallyReserved, ShipmentCreated, ShipmentDelivered, ShipmentFailed.
-4. Xác định liệu một Order có thể có nhiều Shipment, và trạng thái tổng hợp của Ordering khi mới giao một phần.
-5. Ghi đội có quyền quyết định “đã giao đủ đơn” theo quy tắc nghiệp vụ, không nhầm với một ShipmentDelivered.
-6. Xác định quan hệ Ordering–Fulfillment: tính năng mới cần Partnership hay Customer–Supplier có đủ?
-7. Thiết kế hợp đồng cho số lượng giao theo dòng hàng; tránh copy nguyên entity Shipment nội bộ.
-8. Ghi trường hợp lỗi: một shipment hỏng, hoàn tiền một phần, khách hủy phần chưa giao.
-9. Kiểm tra tiêu chí tương thích với client cũ vốn chỉ biết một trackingCode.
-10. Lập một Context Map hiện trạng và một bản đồ mục tiêu, ghi người chịu trách nhiệm cho từng thay đổi.
+1. List terms needing clarification: Order, OrderLine, Reservation, Package, Shipment, DeliveryAttempt, PaidAmount, Refund.
+2. Assign owning contexts per concept. `OrderLine` belongs to Ordering; `Reservation` belongs to Inventory; `Shipment` belongs to Fulfillment.
+3. Sketch key events: `OrderPlaced`, `StockPartiallyReserved`, `ShipmentCreated`, `ShipmentDelivered`, `ShipmentFailed`.
+4. Decide whether one Order can map to multiple Shipments, and define Ordering's aggregate status during partial delivery.
+5. Identify the team holding authority to declare an order "fully delivered" by business rules, distinct from a single `ShipmentDelivered`.
+6. Determine the Ordering–Fulfillment relationship: does the new feature require Partnership, or is Customer–Supplier enough?
+7. Design line-item delivery quantity contracts; avoid copying internal `Shipment` entities directly.
+8. Document failure cases: one shipment damaged, partial refunds, customer cancelling undelivered items.
+9. Check backward compatibility with legacy clients expecting only a single `trackingCode`.
+10. Produce both a current-state Context Map and a target Context Map, listing owners for each change.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Một đội quản lý hai Bounded Context khác nhau có sai nguyên tắc DDD không?
+**Question 1.** Does having one team manage two different Bounded Contexts violate DDD principles?
 
-Không nhất thiết. Điều cần giữ là ranh giới ngôn ngữ, mô hình và ownership của từng context. Số team không bắt buộc bằng số context.
+Not necessarily. What matters is preserving separate language, models, and ownership per context. Team count does not have to equal context count.
 
-**Câu 2.** Ordering gọi API của Payments thì bên nào upstream?
+**Question 2.** Ordering calls Payments' API—who is upstream?
 
-Trong quan hệ Ordering tiêu thụ khả năng thanh toán do Payments công bố, Payments là upstream của hợp đồng đó, Ordering là downstream. Cần chỉ rõ hợp đồng cụ thể thay vì suy ra chỉ từ hướng mũi tên network.
+In the relationship where Ordering consumes payment capabilities exposed by Payments, Payments is upstream on that contract and Ordering is downstream. Identify the specific contract rather than guessing solely from network call direction.
 
-**Câu 3.** Hai context đều có class Customer thì nên dùng một thư viện domain chung?
+**Question 3.** Both contexts have a `Customer` class—should they share a common domain library?
 
-Chưa chắc. Trong Identity, Customer có thể là danh tính và quyền truy cập; trong Billing, Customer có thể là chủ thể thanh toán và thông tin hóa đơn. Nếu nghĩa khác nhau, hai model độc lập và mapping ở ranh giới thường đúng hơn việc ép chung class.
+Not automatically. In Identity, `Customer` may represent credentials and permissions; in Billing, `Customer` may represent a legal payer and invoicing details. When meanings differ, two independent models with boundary mapping are usually cleaner than forcing one shared class.
 
-**Câu 4.** Có Published Language rồi có cần ACL nữa không?
+**Question 4.** If we already have a Published Language, do we still need an ACL?
 
-Có thể có. Published Language định nghĩa schema trao đổi; ACL bảo vệ model của consumer khi ngôn ngữ nguồn khác biệt. Một event chuẩn không làm biến mất nhu cầu dịch ngữ nghĩa.
+Possibly yes. Published Language standardizes exchange schemas; an ACL shields the consumer's model when source terminology differs. A clean event schema does not eliminate semantic translation needs.
 
-**Câu 5.** Một context có nhiều Microservices có mất ý nghĩa của Bounded Context không?
+**Question 5.** Does one context having multiple Microservices defeat the point of a Bounded Context?
 
-Không tự động. Bounded Context là phạm vi mô hình/ngôn ngữ. Có thể có nhiều thành phần triển khai hỗ trợ cùng một context, nhưng cần cẩn trọng tránh tách cơ sở dữ liệu và hành vi theo cách khiến bất biến nghiệp vụ bị phân mảnh.
+Not automatically. A Bounded Context is a model/language boundary. Multiple deployables may serve one context, though you must be careful not to split databases and behavior in ways that fracture business invariants.
 
-**Câu 6.** Nếu đổi schema PaymentSucceeded nhưng consumer không báo lỗi parse thì có nghĩa thay đổi tương thích?
+**Question 6.** If changing `PaymentSucceeded` causes no consumer JSON parse errors, is the change backward compatible?
 
-Không. Ý nghĩa nghiệp vụ có thể đã đổi trong khi cú pháp vẫn hợp lệ. Contract tests và tài liệu phải kiểm tra cả semantics.
+No. Business meaning may have shifted while syntax remained valid. Contract tests and documentation must verify semantics as well.
 
-**Câu 7.** Vì sao vẽ Context Map trước khi quyết định tách container?
+**Question 7.** Why draw a Context Map before deciding how to split containers?
 
-Vì ranh giới nghiệp vụ, quyền sở hữu dữ liệu và quan hệ thay đổi quyết định cấu trúc ứng dụng và API. Tách process trước khi hiểu ranh giới thường biến lời gọi nội bộ thành mạng, nhưng vẫn giữ phụ thuộc chặt.
+Because business boundaries, data ownership, and change relationships determine application and API structure. Splitting processes before understanding boundaries merely turns local calls into network calls while preserving tight coupling.
 
-## 18. Một cách đọc Context Map khi review thiết kế
+## 18. How to Read a Context Map in a Design Review
 
-Khi review một bản vẽ, hãy đi theo thứ tự:
+When reviewing a diagram, walk through in order:
 
-1. **Ý nghĩa:** mỗi ngữ cảnh có ngôn ngữ và bất biến đủ rõ chưa?
-2. **Nguồn sự thật:** từng dữ kiện do đúng một context chịu trách nhiệm quyết định chưa?
-3. **Quan hệ:** upstream/downstream và kiểu hợp tác có ghi theo từng contract chưa?
-4. **Ranh giới:** consumer có phụ thuộc domain model hoặc database riêng của provider không?
-5. **Độ tin cậy:** timeout, retry, duplicate, eventual consistency và compensation đã có người sở hữu chưa?
-6. **Con người:** chủ sở hữu, người review contract và người trực sự cố có xác định chưa?
-7. **Thay đổi:** khi schema/semantics đổi, các consumer hiện hữu có đường di chuyển an toàn chưa?
+1. **Meaning:** does each context have crisp language and invariants?
+2. **Source of truth:** is every fact owned decisively by exactly one context?
+3. **Relationships:** are upstream/downstream roles and collaboration patterns noted per contract?
+4. **Boundaries:** do consumers depend on the provider's internal domain model or private database?
+5. **Reliability:** do timeouts, retries, duplicates, eventual consistency, and compensations have clear owners?
+6. **People:** are contract owners, reviewers, and on-call responders identified?
+7. **Evolution:** when schemas or semantics change, do existing consumers have a safe migration path?
 
-Một Context Map hữu ích khiến những câu hỏi này trả lời được bằng **đường nối, ghi chú và hợp đồng cụ thể**, chứ không chỉ bằng lời nói “các team sẽ phối hợp”.
+A useful Context Map answers these questions through **explicit edges, notes, and concrete contracts**, rather than hand-waving "the teams will coordinate".
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Bounded Context** giới hạn nơi một mô hình nghiệp vụ có ý nghĩa nhất quán. **Context Map** cho thấy các ngữ cảnh cần trao đổi gì, ai là upstream/downstream và quan hệ của họ nên được tổ chức ra sao. **Nhóm sở hữu** biến ranh giới khái niệm đó thành quyền quyết định, cam kết hợp đồng và trách nhiệm vận hành thực tế.
+A **Bounded Context** defines where a business model holds consistent meaning. A **Context Map** shows what contexts exchange, who is upstream/downstream, and how their collaboration should be structured. **Owning teams** turn conceptual boundaries into real decision authority, contract commitments, and operational accountability.
 
-Trong kiến trúc Microservices, một sơ đồ có các hộp Order, Payment, Inventory và Shipping chỉ là điểm bắt đầu. Thiết kế trở nên đáng tin cậy khi mỗi đội biết chính xác **mình sở hữu sự thật nào, mình cung cấp hợp đồng gì, mình phụ thuộc những ai và mình phải xử lý thế nào khi ngữ cảnh bên cạnh thay đổi hoặc gặp lỗi**.
+In Microservices architecture, a box diagram showing Order, Payment, Inventory, and Shipping is only the starting line. Design becomes dependable when each team knows precisely **which truth it owns, which contracts it provides, whom it depends on, and how it must respond when neighboring contexts change or fail**.

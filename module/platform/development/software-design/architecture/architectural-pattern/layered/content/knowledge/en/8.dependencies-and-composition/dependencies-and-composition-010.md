@@ -1,47 +1,47 @@
-# Tổ chức package, module biên dịch và tự động kiểm tra phụ thuộc bị cấm
+# Organizing Packages, Compile Modules, and Automated Checks for Forbidden Dependencies
 
-Kiến trúc phân tầng chỉ có giá trị lâu dài khi cấu trúc mã nguồn giúp người phát triển nhìn thấy và giữ được ranh giới giữa các trách nhiệm. Nếu tất cả lớp nằm trong một package lớn, hoặc bất kỳ package nào cũng có thể gọi trực tiếp bất kỳ package nào khác, quy tắc kiến trúc nhanh chóng bị phá vỡ khi dự án mở rộng.
+Layered architecture provides lasting value only when source code structure helps developers see and preserve boundaries between responsibilities. If every class sits in one huge package, or any package can directly call any other package, architectural rules quickly break down as the project scales.
 
-Có ba mức tổ chức thường được dùng cùng nhau:
+Three levels of organization are commonly used together:
 
-- **Package** nhóm lớp theo khái niệm và tạo namespace. Package giúp mã nguồn dễ tìm, nhưng tự nó không ngăn một lớp import lớp ở package khác.
-- **Module biên dịch** tạo ranh giới phụ thuộc ở mức build hoặc ngôn ngữ. Gradle multi-project và Java Platform Module System (JPMS) có thể giới hạn module nào được phụ thuộc vào module nào.
-- **Kiểm tra kiến trúc tự động** đọc cấu trúc lớp hoặc bytecode để phát hiện dependency đi sai hướng, package phụ thuộc bị cấm hoặc chu trình giữa các phần.
+- **Packages** group classes by concept and create namespaces. Packages make source code easy to find, yet by themselves do not prevent a class from importing a class in another package.
+- **Compile modules** establish dependency boundaries at the build or language level. Gradle multi-project setups and the Java Platform Module System (JPMS) can restrict which module may depend on which module.
+- **Automated architecture checks** inspect class structures or bytecode to detect wrong-way dependencies, forbidden package dependencies, or cycles between parts.
 
-Ba mức này bổ sung cho nhau. Package thể hiện cách nhóm mã; module làm ranh giới có thể được công cụ biên dịch/build thực thi; kiểm tra kiến trúc biến các quy tắc thiết kế thành điều kiện có thể chạy lặp lại trong CI. Bài học này thuộc module học tổ chức phần mềm theo kiến trúc phân tầng, tập trung vào cách tổ chức và bảo vệ dependency trong mã Java.
+These three levels complement each other. Packages express how code is grouped; modules make boundaries enforceable by compiler/build tools; architecture checks turn design rules into conditions repeatable in CI. This lesson belongs to the curriculum on organizing software with layered architecture, focusing on organizing and protecting dependencies in Java code.
 
-## 1. Bắt đầu từ hướng phụ thuộc mong muốn
+## 1. Starting from the Desired Dependency Direction
 
-Trước khi tạo package hoặc module, hãy xác định phần nào được phép biết phần nào. Với một layered application có presentation, application, domain và infrastructure, một hướng phụ thuộc thường gặp là:
+Before creating packages or modules, decide which parts are permitted to know which parts. For a layered application with presentation, application, domain, and infrastructure, a common dependency direction is:
 
 ```mermaid
 flowchart TB
     Web[Presentation<br/>Controller / HTTP] --> App[Application<br/>Use case]
-    App --> Domain[Domain<br/>Mô hình và quy tắc nghiệp vụ]
+    App --> Domain[Domain<br/>Models and business rules]
     Infra[Infrastructure<br/>JPA / HTTP adapters] --> AppPort[Application ports]
     Infra --> Domain
-    Bootstrap[Composition root<br/>Cấu hình và lắp ráp] --> Web
+    Bootstrap[Composition root<br/>Configuration and wiring] --> Web
     Bootstrap --> App
     Bootstrap --> Infra
 ```
 
-Sơ đồ biểu diễn dependency trong mã nguồn. Application có thể khai báo port để đọc/ghi dữ liệu hoặc gọi hệ thống ngoài; infrastructure adapter triển khai các port đó. Adapter có thể phụ thuộc vào application để biết hợp đồng và vào domain để ánh xạ mô hình. Domain không phụ thuộc vào application, presentation hoặc infrastructure. Composition root là nơi biết các thành phần cụ thể để lắp ráp ứng dụng, vì vậy nó có thể phụ thuộc vào nhiều module.
+The diagram depicts source-code dependencies. Application can declare ports to read/write data or call external systems; infrastructure adapters implement those ports. Adapters can depend on application for contracts and on domain to map models. Domain does not depend on application, presentation, or infrastructure. The composition root is where concrete components are known to wire the application, so it may depend on multiple modules.
 
-Một ma trận đơn giản giúp thống nhất quy tắc trước khi viết code:
+A simple matrix helps align on rules before writing code:
 
-| Thành phần gọi | Được phép phụ thuộc | Không được phụ thuộc trực tiếp |
+| Calling Component | Allowed to Depend On | Forbidden Direct Dependencies |
 |---|---|---|
-| Presentation | Application API | Infrastructure, chi tiết domain không được use case công khai |
-| Application | Domain và các abstraction/port do use case sở hữu | Presentation, adapter hạ tầng cụ thể |
-| Domain | Các kiểu Java thuần và những abstraction thực sự thuộc miền | Application, Presentation, Infrastructure, framework kỹ thuật nếu mục tiêu là domain độc lập |
-| Infrastructure | Port của Application và mô hình Domain cần triển khai/lưu trữ | Presentation |
-| Composition root | Các thành phần cần thiết để cấu hình và khởi động ứng dụng | Không áp dụng quy tắc cấm dependency như các tầng nghiệp vụ; cần giữ package này nhỏ và tập trung |
+| Presentation | Application API | Infrastructure, domain details not exposed by use cases |
+| Application | Domain and abstractions/ports owned by use cases | Presentation, concrete infrastructure adapters |
+| Domain | Plain Java types and abstractions genuinely belonging to the domain | Application, Presentation, Infrastructure, technical frameworks if the goal is an independent domain |
+| Infrastructure | Application ports and Domain models needed for implementation/persistence | Presentation |
+| Composition root | Components needed to configure and boot the application | Does not apply the same dependency-ban rules as business layers; keep this package small and focused |
 
-Đây là một quy ước phổ biến, không phải sơ đồ duy nhất cho mọi hệ thống. Nếu repository port thuộc domain vì nó diễn đạt vòng đời aggregate, infrastructure sẽ phụ thuộc domain để triển khai; nếu port thuộc application vì nó phục vụ riêng một use case, adapter có thể phụ thuộc application. Điều quan trọng là domain không bị buộc phụ thuộc vào adapter và các tầng ngoài không bỏ qua use case để thao tác tùy tiện với dữ liệu.
+This is a common convention, not the sole diagram for every system. If a repository port belongs to domain because it expresses aggregate lifecycles, infrastructure will depend on domain to implement it; if a port belongs to application because it serves a specific use case, the adapter may depend on application. What matters is that domain is not forced to depend on adapters and outer layers do not bypass use cases to manipulate data arbitrarily.
 
-## 2. Tổ chức package để người đọc thấy ranh giới
+## 2. Organizing Packages So Readers See Boundaries
 
-Trong một module Java duy nhất, có thể tổ chức package theo tầng:
+Within a single Java module, packages can be organized by layer:
 
 ```text
 com.example.shop
@@ -72,9 +72,9 @@ com.example.shop
         └── HttpPaymentGateway.java
 ```
 
-Cấu trúc trên đặt tên tầng ở gần gốc package. Nó dễ nhìn khi dự án có ít feature hoặc nhóm muốn rà soát toàn bộ controller, application service hay adapter theo từng loại. Tuy nhiên, khi số feature tăng lên, một thay đổi cho chức năng đơn hàng có thể đòi hỏi mở nhiều nhánh package khác nhau.
+The structure above places layer names near the package root. It is easy to scan when a project has few features or the team wants to review all controllers, application services, or adapters by category. However, as feature count grows, changing an order feature may require opening many different package branches.
 
-Một cách khác là tổ chức theo feature trước, rồi chia trách nhiệm bên trong feature:
+Another approach is organizing by feature first, then splitting responsibilities inside each feature:
 
 ```text
 com.example.shop
@@ -93,25 +93,25 @@ com.example.shop
 └── bootstrap
 ```
 
-Feature-first giúp mã liên quan một chức năng nằm gần nhau và hỗ trợ việc chia module theo feature khi cần. Cấu trúc layer-first lại thuận tiện nếu các tầng có quy mô riêng biệt hoặc quy ước chung được chia sẻ rộng. Có thể kết hợp hai cách: nhóm theo feature ở mức đầu, sau đó dùng package con để thể hiện tầng.
+Feature-first keeps code related to one feature close together and supports extracting modules by feature when needed. Layer-first structure is convenient when layers have distinct scales or shared conventions are applied broadly. Both can be combined: group by feature at the top level, then use subpackages to express layers.
 
-### Tránh package chung chung làm mờ trách nhiệm
+### Avoid Generic Packages That Blur Responsibilities
 
-Các package như `common`, `utils`, `helpers` hoặc `services` rất dễ trở thành nơi chứa mọi thứ không biết đặt ở đâu. Sau một thời gian, chúng có thể chứa cả quy tắc nghiệp vụ, lớp chuyển đổi HTTP, repository và hàm tiện ích không liên quan. Hãy đặt lớp gần khái niệm hoặc feature sở hữu nó. Chỉ tạo package dùng chung khi có một khái niệm thật sự được nhiều phần sử dụng và có quy tắc sở hữu rõ ràng.
+Packages like `common`, `utils`, `helpers`, or `services` easily become dumping grounds for anything without an obvious home. Over time, they can accumulate business rules, HTTP converters, repositories, and unrelated utility functions. Place classes near the concept or feature owning them. Create shared packages only when a concept is genuinely used by multiple parts and has clear ownership rules.
 
-Không nên tạo package cho từng lớp hoặc chia package quá sâu chỉ để thể hiện sơ đồ. Mục tiêu là làm cho dependency dễ hiểu và giới hạn truy cập có ý nghĩa. Package-private visibility của Java có thể giúp giữ một số lớp nội bộ trong package; chỉ công khai API cần thiết.
+Do not create a package per class or nest packages too deeply merely to mirror diagrams. The goal is making dependencies easy to understand and restricting access meaningfully. Java's package-private visibility can help keep certain classes internal to a package; expose only necessary APIs as public.
 
-## 3. Package không phải module biên dịch
+## 3. Packages Are Not Compile Modules
 
-Hai lớp ở hai package khác nhau vẫn có thể import nhau nếu lớp và thành viên được khai báo `public` và nằm trong cùng một module biên dịch có thể truy cập. Vì thế, cấu trúc thư mục đẹp không đủ để bảo đảm dependency direction. Quy tắc “domain không được phụ thuộc infrastructure” có thể bị vi phạm ngay cả khi hai phần nằm trong hai nhánh package rất rõ ràng.
+Two classes in different packages can still import each other if classes and members are declared `public` and reside in the same accessible compile module. Thus, a tidy folder layout is insufficient to guarantee dependency direction. The rule "domain must not depend on infrastructure" can be violated even when both sit in very clear separate package trees.
 
-Một **Gradle subproject** hoặc **Maven module** tạo một đơn vị build riêng với dependency được khai báo. Nếu `orders-domain` không khai báo phụ thuộc vào `orders-infrastructure`, mã domain không thể sử dụng trực tiếp kiểu chỉ có trong module infrastructure trên compile classpath của nó. Đây là một hàng rào mạnh hơn package thông thường.
+A **Gradle subproject** or **Maven module** creates a separate build unit with declared dependencies. If `orders-domain` does not declare a dependency on `orders-infrastructure`, domain code cannot directly use types present only in the infrastructure module on its compile classpath. This is a stronger barrier than regular packages.
 
-Java còn có **JPMS** (Java Platform Module System), được mô tả bằng `module-info.java`. JPMS cho phép khai báo module nào được đọc bằng `requires` và package nào được công khai bằng `exports`. Nó bổ sung cơ chế đóng gói ở cấp module của Java. JPMS và Gradle multi-project giải quyết hai khía cạnh khác nhau: Gradle tổ chức build và dependency giữa project; JPMS quy định module Java và khả năng truy cập khi biên dịch/chạy. Một dự án có thể dùng Gradle mà không dùng JPMS.
+Java also has **JPMS** (Java Platform Module System), described via `module-info.java`. JPMS allows declaring which modules are read via `requires` and which packages are exposed via `exports`. It adds Java module-level encapsulation. JPMS and Gradle multi-project address two different aspects: Gradle organizes builds and dependencies between projects; JPMS governs Java modules and compile/runtime accessibility. A project can use Gradle without using JPMS.
 
-## 4. Tách module Gradle theo ranh giới cần bảo vệ
+## 4. Splitting Gradle Modules Along Boundaries Needing Protection
 
-Khi một codebase lớn lên, có thể tách các thành phần thành module biên dịch. Ví dụ:
+As a codebase grows, components can be split into compile modules. For example:
 
 ```text
 shop/
@@ -124,7 +124,7 @@ shop/
 └── bootstrap/
 ```
 
-Trong `settings.gradle`:
+In `settings.gradle`:
 
 ```groovy
 rootProject.name = 'shop'
@@ -136,7 +136,7 @@ include 'orders:persistence'
 include 'bootstrap'
 ```
 
-Dependency được khai báo tại module cần sử dụng kiểu của module khác:
+Dependencies are declared in the module needing types from another module:
 
 ```groovy
 // orders/application/build.gradle
@@ -169,7 +169,7 @@ dependencies {
 }
 ```
 
-Sơ đồ dependency của các module:
+Dependency diagram of the modules:
 
 ```mermaid
 flowchart BT
@@ -187,19 +187,19 @@ flowchart BT
     Bootstrap --> Persistence
 ```
 
-Mũi tên trong sơ đồ đi từ module phụ thuộc tới module mà nó sử dụng. `orders:domain` không khai báo dependency vào module nào trong các module ứng dụng. `orders:application` phụ thuộc domain để điều phối use case. `orders:web` phụ thuộc application để gọi use case. `orders:persistence` phụ thuộc application để triển khai repository port và phụ thuộc domain để chuyển đổi aggregate/entity. `bootstrap` biết các adapter cụ thể để cấu hình dependency injection và khởi động ứng dụng.
+Arrows in the diagram point from the depending module to the module it uses. `orders:domain` declares no dependencies on any application modules. `orders:application` depends on domain to orchestrate use cases. `orders:web` depends on application to invoke use cases. `orders:persistence` depends on application to implement repository ports and depends on domain to convert aggregates/entities. `bootstrap` knows concrete adapters to configure dependency injection and start the application.
 
-Ví dụ giả định port `OrderRepository` được khai báo trong application. Nếu dự án đặt repository contract trong domain, cần điều chỉnh dependency tương ứng: persistence phụ thuộc domain; application vẫn phụ thuộc domain. Không thêm dependency chỉ để tiện import một lớp; trước tiên hãy xem lớp đó có thuộc đúng module và đúng API công khai không.
+The example assumes the `OrderRepository` port is declared in application. If the project places repository contracts in domain, adjust dependencies accordingly: persistence depends on domain; application still depends on domain. Do not add a dependency merely for the convenience of importing a class; first check whether that class belongs in the right module and right public API.
 
-### Module hóa đem lại gì và tốn gì?
+### What Does Modularization Gain and Cost?
 
-Module biên dịch giúp phát hiện sớm dependency không được khai báo và khiến việc chia sẻ API trở nên có chủ đích. Module domain có thể được build và kiểm thử độc lập; adapter có thể được thay thế mà không cần đưa thư viện JPA vào compile classpath của domain.
+Compile modules catch undeclared dependencies early and make API sharing intentional. The domain module can be built and tested independently; adapters can be swapped without putting JPA libraries onto domain's compile classpath.
 
-Đổi lại, module hóa tạo thêm cấu hình build, quản lý dependency, ranh giới API và đôi khi cần module tích hợp để lắp ráp. Với một ứng dụng nhỏ, chia thành nhiều module quá sớm có thể làm việc di chuyển lớp và chạy test phức tạp hơn mà chưa đem lại lợi ích. Có thể bắt đầu bằng package và kiểm tra kiến trúc, rồi tách module khi ranh giới đã ổn định hoặc cần được compiler/build thực thi.
+In exchange, modularization adds build configuration, dependency management, API boundaries, and sometimes requires integration modules for wiring. For a small application, splitting into many modules too early can complicate moving classes and running tests before delivering real benefits. You can start with packages and architecture tests, then extract modules once boundaries stabilize or require compiler/build enforcement.
 
-## 5. Dùng JPMS để giới hạn khả năng truy cập
+## 5. Using JPMS to Restrict Accessibility
 
-Một module domain có thể khai báo API công khai bằng `module-info.java`:
+A domain module can declare its public API via `module-info.java`:
 
 ```java
 module com.example.shop.orders.domain {
@@ -208,7 +208,7 @@ module com.example.shop.orders.domain {
 }
 ```
 
-Module application có thể đọc domain và chỉ xuất package chứa use case mà module web cần gọi:
+The application module can read domain and export only the package containing use cases the web module needs to invoke:
 
 ```java
 module com.example.shop.orders.application {
@@ -218,19 +218,19 @@ module com.example.shop.orders.application {
 }
 ```
 
-Các package không được `exports` không trở thành API công khai cho module khác theo quy tắc truy cập JPMS thông thường. Điều này giúp tránh việc module web hoặc bootstrap phụ thuộc vào lớp triển khai nội bộ của application.
+Packages not listed in `exports` do not become public API for other modules under standard JPMS access rules. This prevents the web or bootstrap module from depending on internal implementation classes of application.
 
-Nếu chữ ký public của use case để lộ kiểu thuộc module domain, module gọi có thể cần đọc cả domain. Nên cân nhắc dùng command/result types thuộc application để giữ API độc lập; chỉ dùng `requires transitive` khi thực sự muốn công khai dependency đó cho mọi module đọc application.
+If public use case signatures expose types from the domain module, the calling module may also need to read domain. Consider using application-owned command/result types to keep the API independent; use `requires transitive` only when genuinely wanting to expose that dependency to every module reading application.
 
-Module adapter sẽ khai báo `requires` cho các module mà nó sử dụng và cho các thư viện bên ngoài có tên module phù hợp với phiên bản đang dùng. Tên module của một thư viện có thể đến từ module descriptor hoặc automatic module name trong JAR; cần kiểm tra tài liệu và artifact thực tế trước khi ghi `requires`. Không nên đoán tên module từ tên Maven artifact.
+Adapter modules declare `requires` for modules they use and for external libraries with module names matching the version in use. A library's module name can come from its module descriptor or an automatic module name in the JAR; check actual documentation and artifacts before writing `requires`. Do not guess module names from Maven artifact names.
 
-Một số framework, đặc biệt framework dùng reflection để tạo proxy hoặc truy cập thành viên, có thể cần package được mở có giới hạn bằng `opens`. Hãy chỉ mở package cần thiết và theo đúng yêu cầu framework. JPMS làm tăng tính đóng gói, nhưng cấu hình không phù hợp có thể khiến Spring hoặc thư viện persistence không truy cập được kiểu cần thiết. Vì vậy, không phải mọi ứng dụng Spring Boot đều cần bật JPMS ngay từ đầu.
+Some frameworks, especially those using reflection to create proxies or access members, may need packages opened selectively via `opens`. Open only required packages and follow framework requirements strictly. JPMS strengthens encapsulation, yet misconfiguration can prevent Spring or persistence libraries from accessing required types. Therefore, not every Spring Boot application needs JPMS enabled from day one.
 
-## 6. Tự động kiểm tra dependency bị cấm bằng ArchUnit
+## 6. Automatically Checking Forbidden Dependencies with ArchUnit
 
-Ngay cả khi đã có quy ước package, một pull request vẫn có thể thêm import sai tầng. ArchUnit cho phép viết kiểm tra kiến trúc bằng Java và chạy chúng như test thông thường. Công cụ phân tích bytecode đã biên dịch để tìm quan hệ phụ thuộc giữa lớp, package và module trong phạm vi được import.
+Even with package conventions in place, a pull request can still introduce a wrong-layer import. ArchUnit allows writing architecture checks in Java and running them like ordinary tests. The tool analyzes compiled bytecode to inspect dependency relationships among classes, packages, and modules within the imported scope.
 
-Với JUnit 5, thêm dependency kiểm thử `archunit-junit5` vào module chứa các bài kiểm tra kiến trúc, dùng phiên bản tương thích với JDK và bộ JUnit của dự án. Sau đó tạo một test:
+With JUnit 5, add the `archunit-junit5` test dependency to the module holding architecture tests, using a version compatible with the project's JDK and JUnit suite. Then create a test:
 
 ```java
 package com.example.shop.architecture;
@@ -264,13 +264,13 @@ class LayerDependencyTest {
 }
 ```
 
-Quy tắc trên diễn đạt một lựa chọn dependency cụ thể: bootstrap được phép lắp ráp presentation, application và infrastructure; presentation gọi application; application gọi domain; infrastructure phụ thuộc vào application port và domain để triển khai. Các tầng nghiệp vụ không được gọi ngược vào infrastructure hoặc bootstrap. `ensureAllClassesAreContainedInArchitecture()` yêu cầu mọi lớp trong phạm vi import thuộc một layer đã khai báo; nếu dự án có package khác, hãy thêm layer hoặc thu hẹp phạm vi quét có chủ đích.
+The rule above expresses one specific dependency choice: bootstrap may wire presentation, application, and infrastructure; presentation calls application; application calls domain; infrastructure depends on application ports and domain to implement them. Business layers may not call back into infrastructure or bootstrap. `ensureAllClassesAreContainedInArchitecture()` requires every class in the imported scope to belong to a declared layer; if the project has other packages, add layers or intentionally narrow the scan scope.
 
-Nếu cấu trúc package của dự án khác, hãy sửa pattern `..presentation..`, `..application..`, `..domain..` và `..infrastructure..` theo package thật. Nếu repository port nằm trong domain, điều chỉnh mô hình kiểm tra cho phù hợp. Không nên sao chép một rule mà không hiểu dependency hợp lệ của hệ thống.
+If the project's package layout differs, adjust the `..presentation..`, `..application..`, `..domain..`, and `..infrastructure..` patterns to match actual packages. If repository ports live in domain, adjust the check model accordingly. Do not copy a rule without understanding valid system dependencies.
 
-### Viết rule cấm trực tiếp một số dependency
+### Writing Rules Directly Banning Specific Dependencies
 
-Khi cần một quy tắc hẹp và dễ đọc, có thể dùng `noClasses()`:
+When a narrow, readable rule is needed, `noClasses()` can be used:
 
 ```java
 import com.tngtech.archunit.junit.AnalyzeClasses;
@@ -309,11 +309,11 @@ class ForbiddenDependencyTest {
 }
 ```
 
-Rule đầu tiên ngăn domain phụ thuộc các tầng ngoài và Spring. Rule thứ hai ngăn application gọi ngược presentation hoặc adapter cụ thể. Rule thứ ba ngăn controller truy cập trực tiếp infrastructure. Có thể thêm các package hoặc thư viện cấm khác, nhưng nên cấm theo lý do kiến trúc cụ thể thay vì lập một danh sách lớn thiếu chủ đích.
+The first rule stops domain from depending on outer layers and Spring. The second stops application from calling back to presentation or concrete adapters. The third stops controllers from accessing infrastructure directly. Additional forbidden packages or libraries can be added, yet bans should follow concrete architectural reasons rather than forming an arbitrary large blacklist.
 
-### Phát hiện chu trình giữa các feature
+### Detecting Cycles Between Features
 
-Nếu tổ chức package theo feature, một feature có thể vô tình gọi trực tiếp implementation nội bộ của feature khác, tạo thành chu trình. ArchUnit có thể kiểm tra các slice không phụ thuộc vòng:
+If organizing packages by feature, one feature might accidentally call internal implementations of another feature directly, creating a cycle. ArchUnit can check that slices have no cyclic dependencies:
 
 ```java
 import com.tngtech.archunit.junit.AnalyzeClasses;
@@ -333,52 +333,52 @@ class FeatureDependencyTest {
 }
 ```
 
-Pattern này xem package con trực tiếp dưới `com.example.shop` như một slice, ví dụ `order`, `customer` hoặc `inventory`. Nếu dự án dùng cấu trúc package khác, hãy điều chỉnh pattern để mỗi slice tương ứng một feature thực sự. Một chu trình được phát hiện không luôn có nghĩa phải tách service; trước tiên hãy xem hai feature đang chia sẻ khái niệm nào và liệu có thể đưa hợp đồng chung về vị trí sở hữu phù hợp hay không.
+This pattern treats each immediate subpackage under `com.example.shop` as a slice, such as `order`, `customer`, or `inventory`. If the project uses a different package layout, adjust the pattern so each slice corresponds to an actual feature. A detected cycle does not always mean splitting services; first examine which concept the two features share and whether a shared contract can be placed under appropriate ownership.
 
-## 7. Tự động kiểm tra module và build dependency
+## 7. Automatically Checking Module and Build Dependencies
 
-ArchUnit kiểm tra quan hệ phụ thuộc ở mức lớp/package trong bytecode. Gradle hoặc Maven lại kiểm soát dependency giữa các module build. Hai cơ chế nên được dùng bổ sung:
+ArchUnit checks class/package dependency relationships in bytecode. Gradle or Maven controls dependencies between build modules. Both mechanisms should be used complementarily:
 
-- Nếu domain không được dùng thư viện Spring, không khai báo Spring trong `dependencies` của module domain. Việc build domain độc lập giúp phát hiện import không có dependency ngay ở compile time.
-- Kiểm tra cả dependency bắc cầu: một thư viện có thể xuất dependency của nó ra compile classpath qua cấu hình `api` hoặc cơ chế tương đương. Tránh công khai dependency không cần thiết và xem compile classpath thực tế khi điều tra một kiểu không mong muốn vẫn truy cập được.
-- Chỉ export API cần thiết từ module; giữ implementation package ở dạng nội bộ.
-- Trong JPMS, dùng `requires` đúng chiều và `exports` có chọn lọc. Hạn chế `requires transitive` nếu không có lý do công khai dependency đó cho người dùng module.
-- Đưa ArchUnit tests vào CI để kiểm tra dependency trong các package được quét, kể cả khi tất cả package vẫn nằm trong cùng một Gradle module.
-- Xem xét dependency report của Gradle/Maven khi một thư viện không mong muốn xuất hiện trên compile classpath của module domain.
+- If domain must not use Spring libraries, do not declare Spring in `dependencies` of the domain module. Building domain independently catches missing-dependency imports right at compile time.
+- Check transitive dependencies as well: a library may expose its dependencies onto the compile classpath via `api` configuration or an equivalent mechanism. Avoid exposing unnecessary dependencies and inspect the actual compile classpath when investigating why an unwanted type remains accessible.
+- Export only needed APIs from modules; keep implementation packages internal.
+- In JPMS, use `requires` in the right direction and `exports` selectively. Limit `requires transitive` when there is no reason to expose that dependency to module consumers.
+- Put ArchUnit tests in CI to verify dependencies across scanned packages, even while all packages still reside in one Gradle module.
+- Review Gradle/Maven dependency reports when an unwanted library appears on the domain module's compile classpath.
 
-Build tool có thể bảo vệ ranh giới module, nhưng không hiểu ý nghĩa nghiệp vụ. Nếu toàn bộ mã được đặt trong một module duy nhất, compiler không tự biết `presentation` bị cấm phụ thuộc `infrastructure`; khi đó ArchUnit hoặc một công cụ kiểm tra kiến trúc tương tự là cần thiết. Ngược lại, ArchUnit không thay thế việc khai báo dependency module chính xác và có thể chỉ kiểm tra những lớp nằm trong phạm vi import.
+Build tools can guard module boundaries, yet do not understand business semantics. If all code lives in a single module, the compiler does not inherently know `presentation` is forbidden from depending on `infrastructure`; in that case, ArchUnit or a similar architecture-checking tool is necessary. Conversely, ArchUnit does not replace declaring module dependencies properly and only checks classes within the imported scope.
 
-## 8. Đưa kiểm tra kiến trúc vào quy trình phát triển
+## 8. Bringing Architecture Checks into the Development Workflow
 
-Kiểm tra kiến trúc chỉ hữu ích khi được chạy thường xuyên và có kết quả dễ hiểu. Có thể đặt ArchUnit tests trong source set test của module phù hợp và chạy cùng unit/integration test trong CI. Khi một rule thất bại, thông báo nên chỉ ra lớp nào phụ thuộc vào package bị cấm để người sửa biết phải chuyển trách nhiệm, đổi hợp đồng hay điều chỉnh rule có chủ đích.
+Architecture checks are only useful when run regularly with clear output. ArchUnit tests can live in the test source set of an appropriate module and run alongside unit/integration tests in CI. When a rule fails, the message should pinpoint which class depends on a forbidden package so the author knows whether to move responsibilities, change contracts, or deliberately adjust the rule.
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Thống nhất sơ đồ dependency và các ngoại lệ hợp lệ của dự án.
-2. Tổ chức package sao cho tên package thể hiện feature và tầng.
-3. Tách Gradle/Maven module ở những ranh giới cần compiler/build bảo vệ.
-4. Viết ArchUnit rules cho dependency direction, package cấm và chu trình.
-5. Chạy các rule trong CI cùng các test khác; yêu cầu mọi ngoại lệ có giải thích và người chịu trách nhiệm.
-6. Khi kiến trúc thay đổi, cập nhật sơ đồ và test cùng một thay đổi để tài liệu và quy tắc không lệch nhau.
+1. Agree on the project's dependency diagram and valid exceptions.
+2. Organize packages so package names express features and layers.
+3. Split Gradle/Maven modules at boundaries needing compiler/build protection.
+4. Write ArchUnit rules for dependency direction, forbidden packages, and cycles.
+5. Run rules in CI with other tests; require every exception to carry an explanation and owner.
+6. When architecture changes, update diagrams and tests in the same change so documentation and rules do not drift.
 
-Không nên tạo rule quá chặt đến mức mọi thay đổi hợp lệ đều phải sửa test, hoặc thêm ngoại lệ vô hạn để làm test xanh. Khi rule liên tục bị vi phạm, hãy xem lại ranh giới package/module hoặc cách diễn đạt use case. Nếu chỉ một adapter cần được composition root gọi trực tiếp, hãy giới hạn ngoại lệ ở package bootstrap thay vì cho phép toàn bộ application truy cập infrastructure.
+Avoid making rules so rigid that every valid change requires fixing tests, or adding endless exceptions just to turn tests green. When a rule is repeatedly violated, revisit package/module boundaries or how use cases are expressed. If only one adapter needs to be called directly by the composition root, restrict the exception to the bootstrap package rather than letting all of application access infrastructure.
 
-## 9. Ví dụ nhận diện một dependency sai
+## 9. Example Identifying a Wrong Dependency
 
-Giả sử một controller gọi thẳng `JpaOrderRepository` để tải đơn hàng và tự tính tổng tiền. Code có thể chạy, nhưng nó tạo ra hai vấn đề: presentation phụ thuộc vào công nghệ lưu trữ và quy tắc tính tổng bị đặt ngoài mô hình nghiệp vụ. Cách sửa là controller gọi `GetOrderUseCase`; application service điều phối repository port và domain model; adapter JPA triển khai port. ArchUnit có thể phát hiện dependency presentation → infrastructure ngay khi test chạy.
+Suppose a controller calls `JpaOrderRepository` directly to load an order and calculates the total itself. The code may run, yet creates two problems: presentation depends on storage technology and total calculation rules sit outside the business model. The fix is having the controller call `GetOrderUseCase`; the application service coordinates the repository port and domain model; the JPA adapter implements the port. ArchUnit can catch the presentation → infrastructure dependency as soon as tests run.
 
-Tương tự, nếu `Order` import `org.springframework.data.jpa.repository.JpaRepository` để tự tải dữ liệu, domain đã biết chi tiết persistence. Cách sửa là đưa thao tác tải dữ liệu ra khỏi entity: application service tải aggregate qua repository rồi gọi hành vi của `Order`. Rule cấm domain phụ thuộc Spring giúp ngăn lỗi này quay trở lại.
+Similarly, if `Order` imports `org.springframework.data.jpa.repository.JpaRepository` to load data itself, domain knows persistence details. The fix is moving data loading out of the entity: the application service loads the aggregate via a repository and invokes `Order`'s behavior. A rule banning domain from depending on Spring prevents this mistake from returning.
 
-## 10. Chọn mức bảo vệ vừa đủ
+## 10. Choosing an Appropriate Level of Protection
 
-| Quy mô hoặc nhu cầu | Cách bảo vệ phù hợp |
+| Scale or Need | Appropriate Protection |
 |---|---|
-| Ứng dụng nhỏ, một build module | Package rõ ràng và ArchUnit rules cho dependency direction |
-| Nhiều feature, nhiều nhóm cùng phát triển | Package theo feature, kiểm tra chu trình giữa slice và API công khai rõ ràng |
-| Domain cần độc lập thư viện hạ tầng | Tách Gradle/Maven module và kiểm tra dependency của module domain |
-| Cần đóng gói module ở cấp Java runtime | Cân nhắc JPMS với `module-info.java`, `exports` và `requires` có chọn lọc |
-| Hệ thống lớn, nhiều ngoại lệ tích hợp | Composition root rõ ràng, architecture tests trong CI và quy trình duyệt ngoại lệ |
+| Small application, single build module | Clear packages and ArchUnit rules for dependency direction |
+| Multiple features, multiple teams developing together | Feature-based packages, cycle checks between slices, and clear public APIs |
+| Domain needs independence from infrastructure libraries | Separate Gradle/Maven module and verify domain module dependencies |
+| Need module encapsulation at Java runtime level | Consider JPMS with `module-info.java`, selective `exports` and `requires` |
+| Large system, multiple integration exceptions | Clear composition root, architecture tests in CI, and exception review process |
 
-Không nhất thiết phải triển khai đồng thời mọi cơ chế. Hãy bắt đầu từ ranh giới đang gây rủi ro và chọn công cụ có thể thực thi quy tắc đó. Package giúp con người định vị trách nhiệm; module giúp compiler/build giới hạn dependency; ArchUnit giúp phát hiện các quan hệ lớp vi phạm quy ước; CI bảo đảm các quy tắc được kiểm tra ở mỗi thay đổi.
+You do not need to deploy every mechanism simultaneously. Start at boundaries currently posing risk and pick tools capable of enforcing those rules. Packages help humans locate responsibilities; modules help compiler/build tools restrict dependencies; ArchUnit catches class relationships violating conventions; CI ensures rules are checked on every change.
 
-Khi package, module và architecture tests cùng phản ánh một hướng phụ thuộc nhất quán, cấu trúc phần mềm trở nên dễ đọc và khó bị phá vỡ ngoài ý muốn. Nhờ đó, nhóm có thể phát triển từng tầng hoặc feature với phạm vi ảnh hưởng rõ ràng, đồng thời giữ cho domain và application ít bị ràng buộc bởi chi tiết hạ tầng.
+When packages, modules, and architecture tests all reflect one consistent dependency direction, software structure becomes easy to read and hard to break accidentally. Consequently, the team can develop each layer or feature with clear blast radius while keeping domain and application lightly constrained by infrastructure details.

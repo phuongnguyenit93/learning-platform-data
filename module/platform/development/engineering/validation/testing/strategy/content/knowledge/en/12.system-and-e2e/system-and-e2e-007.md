@@ -1,69 +1,69 @@
-# Lập phạm vi cho luồng bất đồng bộ hoặc đi qua nhiều dịch vụ
+# Scoping Asynchronous or Multi-Service Flows
 
-Kiểm thử hệ thống và kiểm thử đầu cuối (end-to-end, E2E) trở nên khó thiết kế khi một nghiệp vụ không diễn ra trong một lời gọi duy nhất. Một hành động của người dùng có thể tạo yêu cầu vào dịch vụ đầu tiên, phát sự kiện lên hàng đợi, kích hoạt nhiều consumer, cập nhật dữ liệu ở các hệ thống khác nhau và chỉ hoàn tất sau một khoảng thời gian. Nếu phạm vi kiểm thử quá hẹp, nhóm có thể bỏ sót lỗi phối hợp; nếu phạm vi quá rộng, kiểm thử dễ chậm, không ổn định và khó xác định nguyên nhân.
+System testing and end-to-end (E2E) testing become difficult to design when a business operation does not complete within a single call. One user action may send a request to an entry service, publish events to a queue, trigger multiple consumers, update data across distinct systems, and finish only after some delay. If test scope is too narrow, the team risks missing coordination bugs; if too broad, tests turn slow, unstable, and hard to diagnose.
 
-Muốn lập phạm vi phù hợp, nhóm cần bắt đầu từ kết quả nghiệp vụ cần chứng minh, lần theo các tương tác và trạng thái quan trọng, rồi chọn những ranh giới cần chạy cùng nhau. Với luồng bất đồng bộ, kiểm thử còn phải xác định thời điểm được xem là hoàn tất, cách liên kết các sự kiện, cách xử lý thử lại và thông điệp trùng lặp. Mục tiêu là thu thập đủ bằng chứng cho rủi ro quan trọng với chi phí và độ phức tạp có thể quản lý.
+To scope effectively, start from the business outcome requiring proof, trace key interactions and states, and select which boundaries must run together. For asynchronous flows, tests must also define when completion occurs, how events correlate, and how retries and duplicate messages are handled. The goal is gathering adequate evidence for critical risks at manageable cost and complexity.
 
-## 1. Hiểu luồng nghiệp vụ trước khi chọn phạm vi
+## 1. Understanding the business flow before scoping
 
-Luồng nghiệp vụ là chuỗi hành động, quyết định và chuyển trạng thái dẫn đến một kết quả mà người dùng hoặc tổ chức quan tâm. Luồng có thể đi qua một dịch vụ hoặc nhiều dịch vụ, sử dụng giao tiếp đồng bộ, bất đồng bộ hoặc kết hợp cả hai.
+A business flow is a sequence of actions, decisions, and state transitions leading to an outcome users or the organization care about. A flow can span one service or many, using synchronous communication, asynchronous communication, or both.
 
-Ví dụ, khi người dùng đặt hàng:
+For example, when a user places an order:
 
-1. Giao diện gửi yêu cầu tạo đơn hàng.
-2. Order Service xác thực giỏ hàng và tạo đơn ở trạng thái `PENDING_PAYMENT`.
-3. Payment Service xử lý thanh toán với nhà cung cấp bên ngoài.
-4. Khi thanh toán thành công, một sự kiện `PaymentSucceeded` được phát lên broker.
-5. Order Service nhận sự kiện và chuyển đơn sang `PAID`.
-6. Inventory Service giữ hoặc trừ hàng tồn kho.
-7. Shipping Service tạo yêu cầu giao hàng và phát sinh trạng thái vận chuyển.
-8. Notification Service gửi xác nhận cho người dùng.
+1. UI sends an order creation request.
+2. Order Service validates the cart and creates an order in `PENDING_PAYMENT` state.
+3. Payment Service processes payment with an external provider.
+4. When payment succeeds, a `PaymentSucceeded` event is published to the broker.
+5. Order Service consumes the event and transitions the order to `PAID`.
+6. Inventory Service reserves or deducts stock.
+7. Shipping Service creates a shipment request and generates shipping status.
+8. Notification Service sends confirmation to the user.
 
-Một kiểm thử chỉ xác minh API tạo đơn trả về `202 Accepted` chưa chứng minh đơn đã thanh toán, hàng đã được giữ hoặc thông báo đã được gửi. Ngược lại, một kiểm thử duy nhất cố gắng xác minh mọi dịch vụ, mọi trạng thái lỗi và toàn bộ hạ tầng trong một kịch bản có thể trở nên rất khó bảo trì.
+A test verifying only that the order API returns `202 Accepted` does not prove payment finished, stock was reserved, or notifications were sent. Conversely, one single test trying to verify every service, every error state, and all infrastructure in one scenario becomes extremely difficult to maintain.
 
-Trước khi chọn phạm vi, hãy mô tả:
+Before choosing scope, describe:
 
-- **Mục tiêu nghiệp vụ:** người dùng hoặc hệ thống muốn đạt được điều gì?
-- **Điểm bắt đầu:** hành động hoặc sự kiện nào kích hoạt luồng?
-- **Kết quả cuối:** trạng thái hoặc tác động nào chứng minh nghiệp vụ đã hoàn thành?
-- **Các bước trung gian:** dịch vụ nào xử lý, sự kiện nào được phát và dữ liệu nào thay đổi?
-- **Các nhánh quan trọng:** thành công, từ chối, timeout, hủy, thử lại hoặc xử lý một phần?
-- **Điều kiện hoàn tất:** kết quả phải xuất hiện ngay hay có thể hội tụ sau một khoảng thời gian?
+- **Business goal:** what is the user or system trying to achieve?
+- **Entry point:** which action or event triggers the flow?
+- **End outcome:** which state or effect proves the workflow finished?
+- **Intermediate steps:** which services process, what events emit, and what data changes?
+- **Key branches:** success, decline, timeout, cancel, retry, or partial processing?
+- **Completion criteria:** must results appear immediately or converge after some time?
 
-## 2. Phân biệt kiểm thử hệ thống, E2E và kiểm thử tích hợp
+## 2. Distinguishing system testing, E2E, and integration testing
 
-Ba loại kiểm thử có thể cùng tham gia đánh giá một luồng, nhưng trả lời những câu hỏi khác nhau.
+All three test types can evaluate a flow, yet they answer different questions.
 
-| Loại kiểm thử | Phạm vi thường gặp | Câu hỏi chính |
+| Test type | Typical scope | Primary question |
 | --- | --- | --- |
-| Kiểm thử tích hợp | Một ranh giới hoặc nhóm thành phần cụ thể, như service với database, broker hoặc API khác | Các thành phần có giao tiếp và xử lý dữ liệu đúng tại ranh giới này không? |
-| Kiểm thử hệ thống | Một hệ thống hoặc một phần hệ thống được tích hợp trong phạm vi xác định | Hệ thống có đáp ứng các yêu cầu chức năng và phi chức năng trong điều kiện đã chọn không? |
-| Kiểm thử đầu cuối (E2E) | Một hành trình nghiệp vụ xuyên qua các thành phần cần thiết từ điểm kích hoạt đến kết quả người dùng hoặc hệ thống | Toàn bộ hành trình quan trọng có tạo ra kết quả đúng không? |
+| Integration testing | Specific boundary or group of components, such as service with database, broker, or another API | Do components communicate and handle data properly across this boundary? |
+| System testing | An integrated system or subsystem within a defined scope | Does the system meet functional and non-functional requirements under chosen conditions? |
+| End-to-end (E2E) testing | A business journey crossing necessary components from trigger to user/system outcome | Does the entire critical journey produce the right outcome? |
 
-Ranh giới giữa kiểm thử hệ thống và E2E có thể khác nhau theo tổ chức. Điều quan trọng là ghi rõ những thành phần thật, thành phần mô phỏng, điểm bắt đầu, điểm kết thúc và điều gì được xem là bằng chứng.
+The boundary between system testing and E2E can vary by organization. What matters is documenting real components, simulated components, starting points, ending points, and what counts as evidence.
 
-Ví dụ, kiểm thử tích hợp có thể xác minh Order Service phát đúng sự kiện `OrderCreated` và broker nhận thông điệp. Kiểm thử hệ thống có thể xác minh Order Service xử lý trạng thái đơn và lưu dữ liệu đúng. Kiểm thử E2E có thể bắt đầu từ thao tác đặt hàng của người dùng và kết thúc khi giao diện hiển thị đơn đã được xác nhận sau khi các dịch vụ liên quan hoàn thành.
+For example, integration testing may verify Order Service emits `OrderCreated` properly and the broker receives it. System testing may verify Order Service manages order states and persists data accurately. E2E testing may start from user checkout and end when the UI displays order confirmation after dependent services finish.
 
-Không phải mọi dịch vụ đều phải chạy thật trong mọi kiểm thử E2E. Một dịch vụ bên ngoài có thể được mô phỏng nếu rủi ro của nhà cung cấp đã được kiểm tra ở phạm vi khác và mục tiêu của kịch bản hiện tại không phụ thuộc vào nó. Cần ghi rõ phần nào đã được thay thế để không kết luận vượt quá bằng chứng.
+Not every service must run live in every E2E test. An external service can be simulated if vendor risks are covered elsewhere and the current scenario does not depend on it. Document replaced parts clearly so conclusions never exceed evidence.
 
-## 3. Vẽ ranh giới và luồng phụ thuộc
+## 3. Mapping boundaries and dependency flows
 
-Để xác định phạm vi, hãy lập sơ đồ từ điểm kích hoạt đến kết quả, bao gồm cả các luồng dữ liệu và sự kiện. Đánh dấu:
+To determine scope, diagram the flow from trigger to outcome, including data and event streams. Mark:
 
-- Các dịch vụ hoặc thành phần sở hữu trạng thái.
-- Các giao diện đồng bộ như HTTP, RPC hoặc truy vấn dữ liệu.
-- Các kênh bất đồng bộ như queue, topic hoặc event stream.
-- Các phụ thuộc bên ngoài và thành phần được mô phỏng.
-- Nơi lưu dữ liệu và nơi có thể quan sát trạng thái.
-- Các điểm có thể phát sinh retry, timeout, lỗi một phần hoặc xử lý trùng.
+- Services or components owning state.
+- Synchronous interfaces like HTTP, RPC, or data queries.
+- Asynchronous channels like queues, topics, or event streams.
+- External dependencies and simulated components.
+- Where data is stored and where state can be observed.
+- Points prone to retries, timeouts, partial failures, or duplicate processing.
 
-Ví dụ luồng đặt hàng có thể được mô tả như sau:
+Example ordering flow diagram:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|Tạo đơn| O[Order Service]
-    O -->|Yêu cầu thanh toán| P[Payment Service]
-    P --> G[Cổng thanh toán]
+    U[User] -->|Place order| O[Order Service]
+    O -->|Payment request| P[Payment Service]
+    P --> G[Payment Gateway]
     P -->|PaymentSucceeded| B[(Message Broker)]
     B --> O
     B --> I[Inventory Service]
@@ -73,56 +73,56 @@ flowchart LR
     S -->|ShipmentCreated| B
 ```
 
-Sơ đồ này cho thấy một nghiệp vụ có nhiều nhánh và nhiều điểm hoàn tất. Nhóm cần quyết định E2E nào xác minh kết quả đặt hàng, E2E nào xác minh giao hàng, và kiểm thử tích hợp nào xác minh riêng hợp đồng của broker hoặc nhà cung cấp.
+This diagram reveals multiple branches and completion points. The team must decide which E2E verifies ordering completion, which verifies shipping, and which integration tests separately verify broker or provider contracts.
 
-Không nên đưa mọi phụ thuộc xuất hiện trên sơ đồ vào một bài E2E lớn. Hãy xác định ranh giới theo câu hỏi và rủi ro: những tương tác nào cần chạy thật cùng nhau để chứng minh kết quả; những tương tác nào có thể được xác minh riêng bằng kiểm thử hợp đồng hoặc tích hợp.
+Do not cram every dependency on the diagram into one giant E2E test. Set boundaries by question and risk: which interactions must run live together to prove an outcome, and which can be verified separately via contract or integration tests.
 
-## 4. Chọn điểm bắt đầu và điểm kết thúc có ý nghĩa
+## 4. Choosing meaningful entry and exit points
 
-Một phạm vi kiểm thử cần có điểm bắt đầu và điều kiện kết thúc quan sát được.
+A test scope needs an entry point and an observable exit condition.
 
-**Điểm bắt đầu** có thể là:
+**Entry points** may include:
 
-- Người dùng gửi yêu cầu qua giao diện hoặc API công khai.
-- Một thông điệp được đưa vào queue.
-- Một lịch chạy kích hoạt tác vụ nền.
-- Một webhook từ hệ thống bên ngoài.
+- User submitting a request via UI or public API.
+- A message published into a queue.
+- A schedule triggering a background job.
+- A webhook from an external system.
 
-**Điểm kết thúc** có thể là:
+**Exit points** may include:
 
-- Trạng thái cuối được ghi nhận trong hệ thống sở hữu dữ liệu.
-- Một sự kiện kết quả được phát và có thể quan sát.
-- Người dùng nhận được thông báo hoặc nhìn thấy trạng thái đúng.
-- Một tác vụ hoàn tất và các hệ thống liên quan đạt trạng thái nhất quán theo quy tắc nghiệp vụ.
+- Final state recorded in the data-owning system.
+- An observable outcome event emitted.
+- User receiving notification or seeing the right status.
+- A job finishing with related systems reaching consistent state per business rules.
 
-Điểm kết thúc phải gắn với mục tiêu kiểm thử. Nếu chỉ kiểm tra API đầu vào, kết quả HTTP có thể là đủ. Nếu kiểm tra toàn bộ nghiệp vụ, cần xác minh kết quả ở nơi sở hữu trạng thái cuối, chẳng hạn đơn hàng đã chuyển sang `PAID` và kho đã giữ hàng.
+The exit point must match the test objective. If testing only the ingress API, the HTTP response may suffice. If testing the full business workflow, verify outcomes where final state lives—such as order moving to `PAID` and stock reserved.
 
-Không nên chỉ dựa vào việc một thông điệp đã được gửi để kết luận consumer đã xử lý thành công. Broker xác nhận nhận thông điệp và ứng dụng hoàn tất nghiệp vụ là hai sự kiện khác nhau. Tương tự, một thông báo đã được đưa vào hàng đợi gửi email không chứng minh email đã được nhà cung cấp chấp nhận hoặc người dùng đã nhận.
+Do not conclude consumers succeeded solely because a message was published. Broker acknowledgment of receipt and application completion of business work are two separate events. Likewise, queuing an email notification does not prove the provider accepted it or the user received it.
 
-## 5. Xử lý tính bất đồng bộ và eventual consistency
+## 5. Handling asynchrony and eventual consistency
 
-Trong hệ thống bất đồng bộ, một dịch vụ có thể hoàn thành phần việc của mình trước khi các dịch vụ khác cập nhật trạng thái. Trong khoảng thời gian chuyển tiếp, dữ liệu ở các hệ thống có thể tạm thời khác nhau. Đây là eventual consistency: nếu các bước tiếp tục được xử lý thành công và không có thay đổi mới mâu thuẫn, các trạng thái liên quan sẽ hội tụ theo quy tắc hệ thống.
+In asynchronous systems, one service may finish its work before others update their states. During transition windows, data across systems can differ temporarily. This is eventual consistency: if processing continues successfully without conflicting updates, related states converge according to system rules.
 
-Vì vậy, kiểm thử cần phân biệt:
+Accordingly, tests must distinguish:
 
-- **Trạng thái tức thời:** điều gì đúng ngay sau khi yêu cầu được chấp nhận?
-- **Trạng thái trung gian:** những trạng thái nào hợp lệ trong khi các consumer đang xử lý?
-- **Trạng thái cuối:** điều kiện nào cho biết luồng đã hội tụ hoặc thất bại dứt điểm?
+- **Immediate state:** what holds immediately after the request is accepted?
+- **Intermediate states:** which states are valid while consumers process?
+- **Final state:** what condition shows the flow converged or failed terminally?
 
-Ví dụ, ngay sau khi tạo đơn, trạng thái `PENDING_PAYMENT` là hợp lệ. Sau khi cổng thanh toán xác nhận nhưng trước khi Order Service xử lý sự kiện, đơn vẫn có thể tạm thời ở trạng thái chờ. Kiểm thử không nên thất bại chỉ vì trạng thái cuối chưa xuất hiện trong vài mili giây đầu tiên.
+For example, right after order creation, `PENDING_PAYMENT` is valid. After gateway confirmation but before Order Service consumes the event, the order may stay pending briefly. Tests must not fail merely because the final state did not appear in the first few milliseconds.
 
-### Chờ theo điều kiện thay vì chờ cố định
+### Condition waits instead of fixed sleeps
 
-Không nên dùng một khoảng `sleep` cố định làm cơ chế đồng bộ chính. Thời gian xử lý có thể thay đổi theo tải, lịch chạy và môi trường. Chờ quá ngắn tạo lỗi không ổn định; chờ quá lâu làm pipeline chậm.
+Do not use fixed `sleep` intervals as primary synchronization. Processing durations vary with load, scheduling, and environment. Sleeping too briefly causes flaky failures; sleeping too long slows pipelines.
 
-Ưu tiên chờ theo điều kiện có thời hạn:
+Prefer bounded condition waits:
 
-1. Gửi yêu cầu và nhận mã tương quan hoặc định danh nghiệp vụ.
-2. Thăm dò một điểm quan sát ổn định, hoặc chờ sự kiện thông báo kết quả.
-3. Dừng khi điều kiện cuối được thỏa mãn.
-4. Nếu vượt thời hạn, kết thúc thất bại với thông tin chẩn đoán.
+1. Submit request and obtain correlation or business ID.
+2. Poll a stable observation point, or await a result notification event.
+3. Stop once final condition is satisfied.
+4. On timeout, fail with diagnostic context.
 
-Ví dụ giả mã:
+Example pseudocode:
 
 ```text
 orderId = submitOrder(validCart)
@@ -138,161 +138,161 @@ await until timeout 30s:
 return FAIL with lastObservedState
 ```
 
-Thời hạn phải dựa trên mục tiêu dịch vụ và đặc điểm môi trường. Có thể dùng polling với khoảng cách tăng dần, callback hoặc sự kiện quan sát được. Cần tránh truy vấn quá dày làm tăng tải hoặc thay đổi hành vi hệ thống.
+Timeouts must reflect service goals and environment traits. Use backoff polling, callbacks, or observable events. Avoid aggressive tight polling that adds load or alters system behavior.
 
-## 6. Theo dõi nguyên nhân và liên kết các bước trong luồng
+## 6. Tracing causality and linking flow steps
 
-Khi một luồng đi qua nhiều dịch vụ, cần biết sự kiện nào thuộc về yêu cầu ban đầu. Có thể dùng:
+When a flow spans multiple services, you must know which events belong to the original request. Use:
 
-- **Correlation ID:** định danh dùng để liên kết log, trace hoặc sự kiện của cùng một luồng nghiệp vụ.
-- **Trace ID và span ID:** định danh trong distributed tracing để kết nối các thao tác qua nhiều tiến trình.
-- **Business ID:** định danh nghiệp vụ ổn định, chẳng hạn `orderId` hoặc `paymentId`.
-- **Event ID:** định danh duy nhất cho một sự kiện cụ thể, giúp nhận biết thông điệp trùng.
+- **Correlation ID:** identifier linking logs, traces, or events of a single business flow.
+- **Trace ID and span ID:** distributed tracing identifiers connecting operations across processes.
+- **Business ID:** stable business identifier such as `orderId` or `paymentId`.
+- **Event ID:** unique identifier for a specific event instance to detect duplicates.
 
-Không nên dùng một định danh duy nhất cho mọi mục đích. `orderId` có thể liên kết nghiệp vụ qua nhiều sự kiện, trong khi `eventId` phân biệt từng lần phát và trace ID gắn với một lần thực thi hoặc một trace theo cách hệ thống quan sát định nghĩa.
+Do not overload one single ID for every role. `orderId` links business activity across events, while `eventId` distinguishes emissions and trace IDs attach to an execution trace as defined by the observability setup.
 
-Trong môi trường kiểm thử, hãy ghi lại các định danh này cùng thời điểm, phiên bản dịch vụ và trạng thái quan sát được. Khi kiểm thử thất bại, nhóm có thể tìm trace và log của đúng luồng thay vì dò toàn bộ dữ liệu.
+In test environments, log these identifiers alongside timestamps, service versions, and observed states. When tests fail, the team can pull exact traces and logs instead of scanning unrelated data.
 
-Thông tin quan sát nên đủ để chẩn đoán nhưng không chứa bí mật hoặc dữ liệu cá nhân không cần thiết. Token, thông tin xác thực và dữ liệu thanh toán nhạy cảm cần được che hoặc loại khỏi log.
+Observability data should suffice for diagnosis without leaking secrets or unnecessary personal data. Tokens, credentials, and sensitive payment details must be masked or stripped from logs.
 
-## 7. Lập phạm vi cho retry, thông điệp trùng và thứ tự xử lý
+## 7. Scoping retries, duplicate messages, and ordering
 
-Giao tiếp bất đồng bộ thường có thể gửi lại thông điệp khi consumer không xác nhận đúng hạn hoặc gặp lỗi tạm thời. Điều này tạo ra các trường hợp mà kiểm thử E2E cần xem xét.
+Asynchronous messaging frequently redelivers messages if consumers fail to acknowledge on time or hit transient errors. E2E testing must account for these cases.
 
-### Retry
+### Retries
 
-Retry có thể xảy ra ở client, service, thư viện HTTP hoặc broker. Cần xác định:
+Retries can occur in clients, services, HTTP libraries, or brokers. Identify:
 
-- Lỗi nào được xem là tạm thời và có thể thử lại?
-- Lỗi nào là lỗi nghiệp vụ hoặc lỗi vĩnh viễn cần dừng?
-- Số lần thử, khoảng cách giữa các lần và giới hạn tổng thời gian?
-- Hệ thống có giới hạn retry để tránh tạo tải dây chuyền không?
-- Sau khi hết lượt thử, thông điệp đi đâu và ai xử lý?
+- Which errors are transient and retryable?
+- Which are business or permanent errors requiring immediate stop?
+- Retry counts, backoff intervals, and total time limits?
+- Whether retry limits prevent cascading load spikes?
+- After exhausting retries, where do messages go and who handles them?
 
-Kiểm thử nên mô phỏng lỗi tạm thời rồi thành công, lỗi kéo dài đến khi hết lượt thử và lỗi vĩnh viễn. Cần xác minh không có tác động nghiệp vụ bị nhân đôi.
+Tests should simulate transient failures followed by recovery, sustained errors exhausting retries, and permanent failures. Verify no business effects are duplicated.
 
-### Thông điệp trùng lặp và idempotency
+### Duplicate messages and idempotency
 
-Trong nhiều hệ thống, giao nhận thông điệp có thể là at-least-once: một thông điệp có thể được giao nhiều lần. Consumer cần xử lý lặp an toàn nếu cùng một sự kiện đến lại.
+Many messaging systems provide at-least-once delivery: the same message may arrive multiple times. Consumers must handle duplicates safely if an identical event recurs.
 
-Ví dụ, nhận hai lần `PaymentSucceeded` không được làm giảm tồn kho hai lần hoặc tạo hai vận đơn. Kiểm thử có thể gửi cùng `eventId` nhiều lần và xác minh kết quả nghiệp vụ chỉ được áp dụng một lần theo quy tắc.
+For example, receiving `PaymentSucceeded` twice must not deduct inventory twice or create two shipments. Tests can replay the same `eventId` multiple times and verify the business outcome applies only once per rules.
 
-Idempotency không chỉ là bỏ qua mọi lần gọi thứ hai. Cần xác định khóa idempotency, phạm vi lưu khóa, thời hạn, cách xử lý khi cùng khóa nhưng payload khác và hành vi khi lần đầu đang xử lý dở.
+Idempotency is more than ignoring every second call. Define idempotency keys, storage scope, TTL, handling when the same key carries a different payload, and behavior while the first call is still in flight.
 
-### Thứ tự sự kiện
+### Event ordering
 
-Không phải broker hoặc hệ thống phân tán nào cũng bảo đảm thứ tự toàn cục. Nếu nghiệp vụ phụ thuộc thứ tự, cần xác định phạm vi bảo đảm, chẳng hạn theo partition key hoặc theo từng đơn hàng.
+Not every broker or distributed system guarantees global ordering. If business logic depends on order, clarify the guarantee boundary—such as per partition key or per order ID.
 
-Ví dụ, `OrderCancelled` đến trước `PaymentSucceeded` có thể cần xử lý khác với thứ tự ngược lại. Kiểm thử nên xác minh các chuyển trạng thái được phép, sự kiện đến muộn, sự kiện trùng và sự kiện không hợp lệ. Không nên giả định thứ tự từ một lần chạy thành công.
+For example, `OrderCancelled` arriving before `PaymentSucceeded` may require different handling than the reverse order. Tests should validate allowed state transitions, late events, duplicate events, and invalid events. Never infer ordering guarantees from one lucky run.
 
-## 8. Kiểm tra lỗi một phần và các nhánh nghiệp vụ
+## 8. Testing partial failures and business branches
 
-Trong luồng nhiều dịch vụ, một bước có thể thành công trong khi bước khác thất bại. Đây là lỗi một phần (partial failure). Kiểm thử cần tập trung vào cách hệ thống giữ tính toàn vẹn và hoàn tất, bù trừ hoặc chuyển sang trạng thái có thể xử lý.
+In multi-service flows, one step may succeed while another fails. This is a partial failure. Tests must focus on how the system preserves integrity and completes, compensates, or transitions to an actionable state.
 
-Các tình huống thường cần xem xét:
+Scenarios commonly worth considering:
 
-- Một dịch vụ không phản hồi hoặc phản hồi sau timeout.
-- Broker tạm thời không sẵn sàng.
-- Consumer xử lý xong nhưng không gửi acknowledgement.
-- Cơ sở dữ liệu ghi thành công nhưng phát sự kiện thất bại, hoặc ngược lại.
-- Một bước thành công, bước tiếp theo thất bại.
-- Webhook được gửi lại hoặc đến sai thứ tự.
-- Dịch vụ khởi động lại trong lúc đang xử lý.
-- Thông điệp bị chuyển vào dead-letter queue (DLQ).
+- A service stops responding or responds after timeout.
+- Broker becomes temporarily unavailable.
+- Consumer finishes work but fails to send acknowledgment.
+- Database write succeeds while event publish fails, or vice versa.
+- One step succeeds, the next step fails.
+- Webhooks arrive repeatedly or out of order.
+- A service restarts mid-processing.
+- Messages land in the dead-letter queue (DLQ).
 
-Với quy trình dài có nhiều bước, hệ thống có thể dùng Saga. Saga điều phối chuỗi giao dịch cục bộ và các hành động bù trừ khi một bước thất bại. Ví dụ, nếu thanh toán đã thành công nhưng không thể giữ hàng, hệ thống có thể khởi tạo hoàn tiền hoặc chuyển đơn sang trạng thái cần xử lý.
+For long multi-step workflows, systems may use Sagas. A Saga coordinates local transactions and compensating actions when a step fails. For example, if payment succeeds yet stock cannot be reserved, the system triggers a refund or moves the order to an exception-handling state.
 
-Kiểm thử Saga cần xác minh cả đường thành công và đường bù trừ: bước nào đã hoàn tất, hành động bù nào được thực hiện, trạng thái cuối là gì và liệu retry có tạo ra hành động bù lặp hay không. Không nên chỉ kiểm tra rằng một thông điệp lỗi đã được phát.
+Saga tests must verify both the success path and compensation paths: which steps completed, which compensations ran, final state, and whether retries trigger duplicate compensations. Do not check only that an error message was emitted.
 
-## 9. Chọn phạm vi kiểm thử theo rủi ro
+## 9. Selecting test scope based on risk
 
-Không phải mọi đường đi đều cần một E2E bao phủ toàn bộ dịch vụ. Nên chọn phạm vi dựa trên hậu quả nếu luồng thất bại, khả năng xảy ra và độ khó phát hiện.
+Not every path needs an E2E spanning all services. Scope according to failure consequences, likelihood, and difficulty of detection.
 
-Có thể dùng các tiêu chí:
+Criteria to apply:
 
-- **Giá trị nghiệp vụ:** luồng có ảnh hưởng đến tiền, dữ liệu, quyền truy cập, đơn hàng hoặc nghĩa vụ quan trọng không?
-- **Tần suất sử dụng:** luồng có được nhiều người dùng hoặc hệ thống gọi thường xuyên không?
-- **Số lượng ranh giới:** càng nhiều dịch vụ và giao thức, càng có nhiều cơ hội không tương thích.
-- **Tính bất đồng bộ:** có retry, trễ, thứ tự, consumer độc lập hoặc trạng thái hội tụ không?
-- **Khả năng phục hồi:** nếu một bước thất bại, hệ thống có thể tiếp tục, bù trừ hoặc khôi phục không?
-- **Mức độ quan sát:** nhóm có thể liên kết và chẩn đoán các bước không?
-- **Chi phí chạy và bảo trì:** môi trường, dữ liệu và thời gian cần thiết có phù hợp với tần suất chạy không?
+- **Business value:** does the flow impact money, data, access rights, orders, or critical obligations?
+- **Usage frequency:** do many users or systems invoke it frequently?
+- **Boundary count:** more services and protocols create more incompatibility risks.
+- **Asynchrony:** are there retries, delays, ordering, independent consumers, or converging states?
+- **Recoverability:** if a step fails, can the system resume, compensate, or recover?
+- **Observability:** can the team link and diagnose steps?
+- **Execution and maintenance cost:** do environment, data, and runtime costs match execution frequency?
 
-Phân bổ bằng chứng theo nhiều tầng:
+Distribute evidence across layers:
 
-| Phạm vi | Mục tiêu | Ví dụ |
+| Scope | Objective | Example |
 | --- | --- | --- |
-| Kiểm thử thành phần | Xác minh logic và quy tắc từng dịch vụ | Chuyển trạng thái đơn, xử lý trùng `eventId`, tính số tiền |
-| Kiểm thử tích hợp | Xác minh giao diện và hạ tầng tại ranh giới | Serialization, broker acknowledgement, transaction, API provider |
-| Kiểm thử hệ thống | Xác minh hành vi của một hệ thống tích hợp | Order Service nhận sự kiện và cập nhật trạng thái chính xác |
-| E2E có chọn lọc | Xác minh hành trình nghiệp vụ quan trọng qua nhiều dịch vụ | Đặt đơn, thanh toán, giữ hàng và xác nhận đơn |
+| Component testing | Verify individual service logic and rules | Order state transitions, duplicate `eventId` handling, amount calculation |
+| Integration testing | Verify interfaces and infra at boundaries | Serialization, broker acks, transactions, provider APIs |
+| System testing | Verify behavior of an integrated system | Order Service consumes events and updates state accurately |
+| Selective E2E | Verify critical business journeys across services | Place order, pay, reserve stock, and confirm order |
 
-Các kiểm thử thành phần và tích hợp cung cấp phản hồi nhanh, dễ khoanh vùng. E2E nên tập trung vào một số hành trình có giá trị cao để xác minh sự phối hợp thật. Không có tỷ lệ cố định giữa các tầng; phạm vi phải dựa trên kiến trúc và rủi ro.
+Component and integration tests deliver fast feedback and tight fault isolation. E2E should focus on a handful of high-value journeys verifying real coordination. There is no fixed ratio across layers; base scope on architecture and risk.
 
-## 10. Môi trường, dữ liệu và phụ thuộc bên ngoài
+## 10. Environments, data, and external dependencies
 
-Kiểm thử nhiều dịch vụ đòi hỏi môi trường có thể tái tạo. Trước khi chạy, cần xác định:
+Multi-service testing requires reproducible environments. Before running, specify:
 
-- Phiên bản hoặc build của từng dịch vụ.
-- Cấu hình broker, database, queue, topic và subscription.
-- Các endpoint bên ngoài đang dùng thật hay sandbox.
-- Dữ liệu ban đầu, tài khoản và quyền truy cập.
-- Cách tạo dữ liệu, dọn dẹp và tránh xung đột giữa các lần chạy.
-- Thời hạn xử lý và giới hạn tài nguyên.
+- Versions or builds of every service.
+- Broker, database, queue, topic, and subscription configurations.
+- Whether external endpoints use live or sandbox targets.
+- Initial data, accounts, and access permissions.
+- Data creation, cleanup, and collision-avoidance rules across runs.
+- Processing deadlines and resource limits.
 
-### Dữ liệu kiểm thử
+### Test data
 
-Dữ liệu nên được tạo theo từng kịch bản và có định danh riêng. Tránh phụ thuộc vào một đơn hàng dùng chung hoặc dữ liệu còn sót lại từ lần chạy trước. Cần có cơ chế dọn dẹp trạng thái ở database, queue, cache và hệ thống phụ thuộc khi kiểm thử kết thúc.
+Generate data per scenario with unique identifiers. Avoid relying on a shared order or leftover records from earlier runs. Clean up state in databases, queues, caches, and dependent systems upon completion.
 
-Nếu cần kiểm thử sự kiện đến muộn hoặc retry, không nên xóa dữ liệu trước khi consumer đã hoàn tất. Việc dọn dẹp cần hiểu vòng đời của thông điệp và các tác vụ nền.
+When testing late events or retries, do not delete data before consumers finish. Cleanup logic must understand message lifecycles and background tasks.
 
-### Mô phỏng phụ thuộc
+### Simulating dependencies
 
-Có thể mô phỏng một dịch vụ bên ngoài khi mục tiêu là kiểm tra phản ứng của luồng với các kết quả có kiểm soát. Ví dụ, Payment Gateway sandbox hoặc server giả lập có thể trả về thành công, từ chối, timeout và lỗi kết nối.
+External services can be simulated when testing how the flow reacts to controlled responses. For instance, a Payment Gateway sandbox or mock server can return success, decline, timeout, and connection errors.
 
-Tuy nhiên, nếu rủi ro nằm ở giao thức hoặc hành vi thật của nhà cung cấp, cần có kiểm thử hợp đồng hoặc tích hợp riêng với sandbox chính thức. Nếu thay thế một dịch vụ trong E2E, phải ghi rõ phạm vi đã mô phỏng và không dùng kết quả đó để khẳng định dịch vụ thật đã được xác minh.
+However, if risks lie in real provider protocols or behaviors, run dedicated contract or integration tests against the official sandbox. Whenever replacing a service in E2E, document the simulated scope clearly and never claim the real service was verified.
 
-## 11. Quan sát và chẩn đoán khi E2E thất bại
+## 11. Observability and diagnosing E2E failures
 
-Kiểm thử E2E thất bại có thể bắt nguồn từ nhiều dịch vụ. Để giảm thời gian điều tra, mỗi kịch bản nên thu thập:
+Failed E2E runs can originate in any participating service. To speed up investigation, every scenario should collect:
 
-- ID nghiệp vụ, correlation ID, trace ID và event ID khi có.
-- Thời điểm gửi yêu cầu, thời điểm phát và nhận sự kiện, thời điểm cập nhật trạng thái.
-- Log có cấu trúc từ các dịch vụ liên quan.
-- Trace phân tán và span lỗi nếu hệ thống hỗ trợ.
-- Trạng thái queue, số lần retry, thông điệp DLQ và consumer lag nếu có liên quan.
-- Phiên bản dịch vụ, cấu hình và môi trường.
-- Trạng thái cuối cùng quan sát được và thời hạn đã chờ.
+- Business IDs, correlation IDs, trace IDs, and event IDs where available.
+- Timestamps for request submission, event emission/receipt, and state updates.
+- Structured logs from involved services.
+- Distributed traces and error spans if supported.
+- Queue status, retry counts, DLQ messages, and consumer lag if relevant.
+- Service versions, configuration, and environment.
+- Last observed state and wait timeout reached.
 
-Khi timeout, báo cáo nên chỉ ra trạng thái cuối cùng đã thấy, bước gần nhất đã hoàn tất và các định danh để tra cứu. Một thông báo chung như “E2E timeout” không đủ giúp nhóm phân biệt broker chậm, consumer lỗi hay assertion đang chờ sai trạng thái.
+On timeout, reports should show the last seen state, the latest completed step, and lookup identifiers. A generic "E2E timeout" message fails to distinguish broker lag, consumer crash, or assertions waiting for the wrong state.
 
-Không nên để kiểm thử phụ thuộc vào nội dung log không ổn định nếu có thể xác minh qua API trạng thái, dữ liệu có kiểm soát hoặc trace. Log và trace nên hỗ trợ chẩn đoán, còn assertion chính cần dựa trên hợp đồng hoặc trạng thái nghiệp vụ đã xác định.
+Avoid tying tests to brittle log text when status APIs, controlled data, or traces can verify outcomes. Logs and traces aid diagnosis, while primary assertions should rest on defined contracts or business state.
 
-## 12. Ví dụ thực hành: kiểm thử luồng đặt hàng bất đồng bộ
+## 12. Practical example: testing an asynchronous ordering flow
 
-Giả sử yêu cầu nghiệp vụ là: khi người dùng đặt hàng và thanh toán thành công, hệ thống giữ hàng, tạo yêu cầu giao hàng và hiển thị đơn đã được xác nhận. Nếu không đủ hàng sau khi thanh toán, hệ thống phải khởi tạo quy trình hoàn tiền hoặc chuyển sang trạng thái xử lý ngoại lệ.
+Suppose the business requirement states: when a user places an order and payment succeeds, the system reserves inventory, creates a shipping request, and shows the order as confirmed. If stock is insufficient after payment, the system initiates a refund or moves the order to exception handling.
 
-### Phạm vi chính
+### Primary scope
 
-- **Điểm bắt đầu:** gửi yêu cầu tạo đơn qua API công khai.
-- **Kết quả cần xác minh:** đơn đạt trạng thái `CONFIRMED`, hàng được giữ đúng một lần và có yêu cầu giao hàng tương ứng.
-- **Dịch vụ trong phạm vi:** Order, Payment, Inventory, Shipping và broker.
-- **Phụ thuộc có thể mô phỏng:** cổng thanh toán sandbox hoặc giả lập trong kịch bản kiểm tra nhánh lỗi.
-- **Điều kiện hoàn tất:** trạng thái cuối được quan sát trong thời hạn đã định, không chỉ xác nhận thông điệp đã được publish.
+- **Entry point:** submit order creation request via public API.
+- **Outcomes to verify:** order reaches `CONFIRMED`, stock reserved exactly once, and matching shipping request exists.
+- **In-scope services:** Order, Payment, Inventory, Shipping, and broker.
+- **Simulatable dependencies:** payment gateway sandbox or mock in error-branch tests.
+- **Completion criteria:** final state observed within defined timeout—not merely verifying message publish.
 
-### Các kịch bản quan trọng
+### Key scenarios
 
-| Kịch bản | Điều kiện | Kết quả mong đợi |
+| Scenario | Condition | Expected outcome |
 | --- | --- | --- |
-| Thanh toán và giữ hàng thành công | Cổng thanh toán chấp nhận, tồn kho đủ | Đơn `CONFIRMED`, thanh toán `PAID`, hàng được giữ một lần và yêu cầu giao hàng được tạo |
-| Thanh toán bị từ chối | Gateway trả về từ chối | Đơn chuyển sang trạng thái phù hợp, không giữ hàng và không tạo vận đơn |
-| Sự kiện thanh toán được gửi trùng | Cùng `eventId` được giao nhiều lần | Trạng thái thanh toán và số lượng hàng chỉ được cập nhật theo một lần xử lý nghiệp vụ |
-| Consumer tạm thời lỗi | Inventory Service lỗi ở lần đầu rồi hoạt động lại | Retry xử lý thành công trong giới hạn, không giữ hàng trùng |
-| Không đủ hàng sau thanh toán | Payment thành công, Inventory từ chối giữ hàng | Saga thực hiện hành động bù trừ hoặc chuyển sang trạng thái ngoại lệ đã quy định |
-| Sự kiện đến muộn | Sự kiện cũ đến sau khi đơn đã hủy | Không làm đơn quay về trạng thái không hợp lệ; sự kiện được xử lý hoặc ghi nhận theo quy tắc |
-| Hết thời hạn xử lý | Consumer không hoàn tất trong thời hạn | Kiểm thử thất bại với trạng thái và trace để chẩn đoán; hệ thống cảnh báo hoặc chuyển DLQ theo thiết kế |
+| Payment and stock reservation succeed | Gateway accepts, stock sufficient | Order `CONFIRMED`, payment `PAID`, stock reserved once, shipping request created |
+| Payment declined | Gateway returns decline | Order moves to appropriate status, no stock reserved, no shipment created |
+| Duplicate payment event delivered | Same `eventId` delivered multiple times | Payment status and stock count update once per business processing rule |
+| Transient consumer failure | Inventory Service fails first attempt then recovers | Retry succeeds within limits, no duplicate reservation |
+| Insufficient stock after payment | Payment succeeds, Inventory rejects reservation | Saga triggers compensation or moves to defined exception state |
+| Late event arrives | Stale event arrives after order cancellation | Order does not revert to invalid state; event handled or logged per rules |
+| Processing timeout | Consumer does not finish within deadline | Test fails with state and traces for diagnosis; system alerts or routes to DLQ per design |
 
-### Luồng kiểm thử
+### Test flow
 
 ```mermaid
 sequenceDiagram
@@ -317,80 +317,80 @@ sequenceDiagram
     T->>S: Verify shipment request
 ```
 
-Test Runner nên lưu `orderId` và `correlationId`, sau đó chờ trạng thái cuối theo điều kiện và thời hạn. Các bước xác minh nên đọc từ nguồn dữ liệu hoặc API kiểm thử ổn định của từng dịch vụ. Nếu cần kiểm tra sự kiện trùng, test runner hoặc broker test fixture gửi lại cùng event ID theo kịch bản đã xác định.
+The Test Runner stores `orderId` and `correlationId`, then polls final status within conditions and timeouts. Verification steps read from stable data stores or test APIs on each service. To test duplicate events, the test runner or broker fixture replays the same event ID per scenario design.
 
-Không nhất thiết một bài E2E phải chạy mọi kịch bản ở trên. Có thể giữ một hành trình thành công đại diện và một số nhánh rủi ro cao; các trường hợp retry, thứ tự, DLQ và bù trừ được kiểm tra sâu hơn ở kiểm thử tích hợp hoặc kiểm thử hệ thống theo từng dịch vụ. E2E chỉ cần bao phủ những nhánh xuyên dịch vụ mà kết quả nghiệp vụ phụ thuộc.
+One E2E test does not have to run all scenarios above. Keep a representative happy path plus high-risk branches; test deeper retry, ordering, DLQ, and compensation mechanics at integration or service-level system tests. E2E only needs to cover cross-service branches upon which business outcomes depend.
 
-## 13. Tiêu chí hoàn tất và cách báo cáo
+## 13. Completion criteria and reporting
 
-Một kịch bản đa dịch vụ nên định nghĩa tiêu chí đạt trước khi chạy. Ví dụ:
+A multi-service scenario should define pass criteria upfront. Examples:
 
-- Yêu cầu đầu vào được chấp nhận và có định danh nghiệp vụ.
-- Mọi trạng thái trung gian quan sát được đều thuộc tập trạng thái hợp lệ.
-- Trạng thái cuối xuất hiện trong thời hạn được thống nhất.
-- Các tác động nghiệp vụ chỉ xảy ra số lần đúng theo quy tắc.
-- Không có thông điệp liên quan bị kẹt ở DLQ ngoài dự kiến.
-- Các dịch vụ và sự kiện liên quan có thể truy nguyên qua định danh.
-- Dữ liệu và tài nguyên kiểm thử được dọn dẹp an toàn.
+- Input request accepted with a business identifier.
+- All observed intermediate states belong to valid state sets.
+- Final state appears within agreed deadline.
+- Business effects occur the exact expected number of times.
+- No related messages stuck unexpectedly in DLQ.
+- Participating services and events are traceable via identifiers.
+- Test data and resources cleaned up safely.
 
-Báo cáo nên ghi:
+Reports should record:
 
-1. Mục tiêu và ranh giới của kịch bản.
-2. Các dịch vụ, phiên bản, môi trường và phụ thuộc thật hoặc mô phỏng.
-3. Dữ liệu ban đầu, định danh nghiệp vụ và correlation ID.
-4. Trạng thái trung gian và trạng thái cuối quan sát được.
-5. Thời gian hoàn tất, số lần retry và các lỗi phát sinh.
-6. Bằng chứng như log, trace, trạng thái queue và kết quả truy vấn.
-7. Những phần chưa kiểm tra hoặc giới hạn của môi trường.
+1. Scenario objective and boundary.
+2. Services, versions, environment, and real vs. simulated dependencies.
+3. Initial data, business IDs, and correlation IDs.
+4. Observed intermediate and final states.
+5. Completion duration, retry counts, and errors encountered.
+6. Evidence including logs, traces, queue states, and query outputs.
+7. Untested areas or environment limitations.
 
-Trạng thái `PASS` chỉ có nghĩa là kịch bản đạt tiêu chí trong điều kiện đã chạy. Nó không chứng minh mọi thứ tự sự kiện, mọi mức tải hoặc mọi tình huống lỗi đều đúng.
+A `PASS` status means only that the scenario met criteria under executed conditions. It does not prove every event ordering, load level, or failure mode is defect-free.
 
-## 14. Những lỗi thường gặp khi lập phạm vi
+## 14. Common scoping mistakes
 
-- **Chỉ xác minh phản hồi đầu vào:** API trả về thành công nhưng các bước bất đồng bộ phía sau chưa hoàn tất.
-- **Chờ một khoảng thời gian cố định:** tạo kiểm thử chập chờn và không giải thích được vì sao chậm.
-- **Không có định danh tương quan:** khó liên kết log và sự kiện của một lần chạy qua nhiều dịch vụ.
-- **Giả định sự kiện chỉ đến một lần:** bỏ sót retry và giao nhận trùng lặp.
-- **Giả định thứ tự toàn cục:** kiểm thử đạt tình cờ trong môi trường đơn giản nhưng thất bại khi tải hoặc partition thay đổi.
-- **Chỉ kiểm tra trạng thái cuối:** bỏ qua tác động lặp như trừ tồn kho hai lần hoặc phát nhiều yêu cầu giao hàng.
-- **Dùng mock cho mọi dịch vụ:** không có bằng chứng tại các ranh giới thật có rủi ro cao.
-- **Đưa mọi dịch vụ vào một E2E:** thời gian chạy dài, môi trường phức tạp và lỗi khó định vị.
-- **Không chuẩn bị dữ liệu và dọn dẹp:** các lần chạy ảnh hưởng lẫn nhau hoặc để lại thông điệp tồn đọng.
-- **Không ghi giới hạn:** kết luận bị hiểu rộng hơn phần hệ thống đã thực sự được kiểm tra.
+- **Checking only the ingress response:** API returns success before downstream async steps complete.
+- **Using fixed wait durations:** creates flaky tests and fails to explain slowdowns.
+- **Lacking correlation IDs:** hard to link logs and events of one run across services.
+- **Assuming exactly-once event delivery:** misses retries and duplicate deliveries.
+- **Assuming global ordering:** tests pass by coincidence in simple setups yet fail when load or partitions shift.
+- **Checking only final state:** misses duplicated effects like double stock deductions or duplicate shipments.
+- **Mocking every service:** provides zero evidence at high-risk real boundaries.
+- **Putting every service into one E2E:** long runtimes, complex environments, and hard-to-locate bugs.
+- **Skipping data setup and cleanup:** runs interfere with each other or leave stale messages behind.
+- **Omitting limitations:** conclusions get stretched beyond the system slice actually verified.
 
-## 15. Checklist lập phạm vi
+## 15. Scoping checklist
 
-- [ ] Mục tiêu nghiệp vụ và rủi ro cần xác minh được mô tả rõ.
-- [ ] Điểm bắt đầu, các bước quan trọng và điều kiện kết thúc được xác định.
-- [ ] Các dịch vụ, giao diện đồng bộ, queue, topic và phụ thuộc bên ngoài được liệt kê.
-- [ ] Trạng thái trung gian và trạng thái cuối hợp lệ được xác định.
-- [ ] Có correlation ID, business ID hoặc event ID để truy nguyên khi cần.
-- [ ] Retry, thông điệp trùng, sự kiện đến muộn và thứ tự xử lý được xem xét.
-- [ ] Lỗi một phần, timeout, DLQ và hành động bù trừ được đưa vào phạm vi phù hợp.
-- [ ] Thành phần thật và thành phần mô phỏng được ghi rõ.
-- [ ] Dữ liệu kiểm thử độc lập, có thể tái tạo và có cách dọn dẹp.
-- [ ] Điều kiện chờ có thời hạn và không dựa chủ yếu vào sleep cố định.
-- [ ] Assertion kiểm tra kết quả nghiệp vụ và số lần tác động, không chỉ việc publish thông điệp.
-- [ ] Báo cáo có phiên bản, môi trường, trạng thái, thời gian và bằng chứng chẩn đoán.
+- [ ] Business objective and risks to verify are clearly described.
+- [ ] Entry point, key steps, and exit criteria are defined.
+- [ ] Services, sync interfaces, queues, topics, and external dependencies are listed.
+- [ ] Valid intermediate states and terminal states are defined.
+- [ ] Correlation ID, business ID, or event ID exists for traceability.
+- [ ] Retries, duplicate messages, late events, and ordering are accounted for.
+- [ ] Partial failures, timeouts, DLQs, and compensations are scoped appropriately.
+- [ ] Real and simulated components are clearly documented.
+- [ ] Test data is independent, reproducible, and cleanable.
+- [ ] Wait conditions are bounded and avoid relying primarily on fixed sleeps.
+- [ ] Assertions verify business outcomes and effect counts, not merely message publishing.
+- [ ] Reports include versions, environment, states, timings, and diagnostic evidence.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key takeaways
 
-- Lập phạm vi từ mục tiêu nghiệp vụ và kết quả cuối, sau đó lần theo các dịch vụ và sự kiện cần thiết.
-- Kiểm thử tích hợp xác minh ranh giới; kiểm thử hệ thống đánh giá một hệ thống tích hợp; E2E xác minh một hành trình nghiệp vụ xuyên các thành phần được chọn.
-- Với luồng bất đồng bộ, cần xác định trạng thái trung gian, trạng thái cuối và thời hạn hoàn tất.
-- Dùng correlation ID, trace ID, business ID và event ID phù hợp để truy nguyên luồng.
-- Kiểm tra retry, giao nhận trùng, thứ tự sự kiện, lỗi một phần và hành động bù trừ theo rủi ro.
-- Chờ theo điều kiện có thời hạn, chuẩn bị dữ liệu riêng và dọn dẹp tài nguyên có kiểm soát.
-- Không đưa mọi dịch vụ vào một bài E2E; phân bổ bằng chứng giữa kiểm thử thành phần, tích hợp, hệ thống và E2E.
-- Báo cáo phải nêu rõ phạm vi, môi trường, thành phần mô phỏng, kết quả và giới hạn của bằng chứng.
+- Scope from business objectives and final outcomes, then trace backward through required services and events.
+- Integration tests verify boundaries; system tests evaluate an integrated system; E2E verifies a business journey across selected components.
+- For asynchronous flows, define intermediate states, final states, and completion deadlines.
+- Use correlation IDs, trace IDs, business IDs, and event IDs appropriately to trace flows.
+- Test retries, duplicate deliveries, event ordering, partial failures, and compensations according to risk.
+- Use bounded condition waits, isolated data preparation, and controlled resource cleanup.
+- Do not pack every service into one E2E test; distribute evidence across component, integration, system, and E2E tests.
+- Reports must state scope, environment, simulated parts, outcomes, and evidence limits.
 
-## Câu hỏi tự kiểm tra
+## Self-check questions
 
-1. Vì sao phản hồi `202 Accepted` từ API tạo đơn chưa đủ để kết luận luồng đặt hàng đã hoàn tất?
-2. Hãy phân biệt kiểm thử tích hợp, kiểm thử hệ thống và E2E bằng một luồng đi qua nhiều dịch vụ.
-3. Với một luồng bất đồng bộ, bạn xác định điểm bắt đầu, trạng thái trung gian và điều kiện kết thúc như thế nào?
-4. Vì sao chờ theo điều kiện có thời hạn thường đáng tin cậy hơn sleep cố định?
-5. Correlation ID, business ID và event ID giúp chẩn đoán các vấn đề khác nhau ra sao?
-6. Hãy thiết kế trường hợp kiểm thử cho thông điệp được giao hai lần và sự kiện đến sai thứ tự.
-7. Trong một Saga, cần xác minh điều gì khi bước giữ hàng thất bại sau khi thanh toán đã thành công?
-8. Hãy lập phạm vi E2E cho một luồng nghiệp vụ trong hệ thống của bạn, nêu rõ dịch vụ thật, phụ thuộc mô phỏng, điều kiện hoàn tất và giới hạn bằng chứng.
+1. Why is a `202 Accepted` response from an order creation API insufficient to conclude the ordering flow is complete?
+2. Distinguish integration testing, system testing, and E2E using a flow spanning multiple services.
+3. For an asynchronous flow, how do you define entry points, intermediate states, and exit criteria?
+4. Why are bounded condition waits usually more reliable than fixed sleeps?
+5. How do correlation IDs, business IDs, and event IDs help diagnose different issues?
+6. Design test cases for a message delivered twice and an event arriving out of order.
+7. In a Saga, what must be verified when inventory reservation fails after payment succeeded?
+8. Scope an E2E flow for a business workflow in your system, specifying real services, simulated dependencies, completion criteria, and evidence limits.

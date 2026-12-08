@@ -1,206 +1,206 @@
-# Phân biệt chuyển giao liên tục với triển khai liên tục
+# Distinguishing Continuous Delivery from Continuous Deployment
 
-Nhóm phát triển một nền tảng học trực tuyến đã tự động chạy kiểm thử mỗi lần thay đổi mã. Sau ba tuần, mã của tính năng “Học tiếp” vẫn nằm ở môi trường thử nghiệm vì chưa ai dám đưa lên production. Một nhóm khác tự động đưa mọi thay đổi vượt qua pipeline lên production, nhưng không có cơ chế quan sát lỗi mất tiến độ hoặc tắt tính năng khi gặp sự cố. Cả hai nhóm đều nói: “Chúng tôi làm CD”. Thực ra họ đang nói về **những mức tự động hóa và năng lực giao phần mềm khác nhau**.
+A team developing an online learning platform automated running tests on every code change. Three weeks later, code for the "Continue Learning" feature still sits in the test environment because nobody dares push it to production. Another team automatically pushes every change that passes its pipeline to production, yet lacks mechanisms to monitor lost-progress bugs or disable the feature during an incident. Both teams say: "We do CD." In reality, they are talking about **different levels of automation and software delivery capability**.
 
-**Continuous Delivery (chuyển giao liên tục)** là năng lực giữ phần mềm ở **trạng thái có thể triển khai/phát hành một cách tin cậy theo yêu cầu**, nhờ tích hợp thường xuyên, tự động hóa kiểm chứng và một quy trình giao hàng có thể lặp lại. **Continuous Deployment (triển khai liên tục)** đi xa hơn: **mỗi thay đổi đạt các điều kiện của pipeline được tự động triển khai tới production**, không cần một bước phê duyệt triển khai thủ công thường lệ cho từng thay đổi. Cả hai đều dựa vào những nền tảng kỹ thuật như Continuous Integration (CI), kiểm thử, quản lý cấu hình và khả năng quan sát.
+**Continuous Delivery** is the capability to keep software in a **reliably deployable/releasable state on demand**, achieved through frequent integration, test automation, and a repeatable delivery process. **Continuous Deployment** goes further: **every change passing the pipeline's conditions is automatically deployed to production**, without a routine manual deployment approval step for each change. Both rely on engineering foundations such as Continuous Integration (CI), testing, configuration management, and observability.
 
-Hai thuật ngữ dễ bị viết tắt giống nhau là **CD**. Trong bài này, để tránh nhầm lẫn, chúng ta viết đầy đủ **Continuous Delivery** hoặc **Continuous Deployment** khi cần phân biệt. Ngoài ra, **deployment** không hoàn toàn đồng nghĩa với **release**: mã đã ở production có thể vẫn được giấu sau feature flag và chưa mở cho người dùng.
+Both terms share the same abbreviation **CD**. In this lesson, to prevent confusion, we write out **Continuous Delivery** or **Continuous Deployment** in full whenever distinguishing them. Furthermore, **deployment** is not strictly synonymous with **release**: code already in production may remain hidden behind a feature flag and not yet exposed to users.
 
-Bài thuộc chương **Thực hành kỹ thuật** của module **AGILE_DEVELOPMENT**. Hiểu đúng các khái niệm giúp nhóm thực hành Agile theo hướng **giao sản phẩm tăng dần, lấy phản hồi sớm, điều chỉnh backlog và cải tiến liên tục**. Năng lực này bổ trợ cho user story, Scrum, Kanban và Extreme Programming (XP), nhưng không thể thay thế việc xác định giá trị người dùng hay bảo vệ chất lượng.
+This lesson belongs to the **Engineering Practices** chapter of the **AGILE_DEVELOPMENT** module. Understanding these concepts accurately helps teams practice Agile toward **incremental product delivery, early feedback, backlog adaptation, and continuous improvement**. This capability complements user stories, Scrum, Kanban, and Extreme Programming (XP), yet cannot substitute for identifying user value or protecting quality.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **Continuous Integration (CI), Continuous Delivery, Continuous Deployment** bằng điều kiện đầu ra và quyền quyết định đưa thay đổi tới production.
-2. Phân biệt **build, artifact, deploy, release, feature exposure, Increment và outcome**, tránh gọi mọi lần chạy pipeline là một bản phát hành có giá trị.
-3. Thiết kế một pipeline cơ bản có **build, kiểm thử, kiểm tra bảo mật, tạo artifact, triển khai thử, xác nhận, triển khai production và giám sát**.
-4. Giải thích vì sao Continuous Delivery **không đồng nghĩa mọi lần triển khai đều phải làm thủ công**, và Continuous Deployment **không đồng nghĩa bỏ mọi bước kiểm soát**.
-5. Đánh giá các cơ chế **quality gate, policy gate, feature flag, canary, blue–green, rollback/roll-forward** theo rủi ro.
-6. Xử lý ví dụ thay đổi dữ liệu, phân quyền và tương thích khi chuyển từ triển khai hiếm sang triển khai thường xuyên.
-7. Kết hợp pipeline với Definition of Done, Sprint Goal, quản lý WIP và các thực hành XP.
-8. Đề xuất lộ trình phát triển từ CI tới Continuous Delivery rồi cân nhắc Continuous Deployment, dùng số đo và bằng chứng thay vì chọn nhãn theo phong trào.
+1. Distinguish **Continuous Integration (CI), Continuous Delivery, and Continuous Deployment** by output criteria and authority over pushing changes to production.
+2. Distinguish **build, artifact, deploy, release, feature exposure, Increment, and outcome**, avoiding calling every pipeline run a valuable release.
+3. Design a basic pipeline featuring **build, testing, security checks, artifact creation, staging deployment, verification, production deployment, and monitoring**.
+4. Explain why Continuous Delivery **does not mean every deployment must be manual**, and Continuous Deployment **does not mean dropping all controls**.
+5. Evaluate **quality gates, policy gates, feature flags, canary, blue–green, and rollback/roll-forward** mechanisms by risk.
+6. Address data, authorization, and compatibility examples when shifting from rare deployments to frequent deployments.
+7. Connect pipelines with Definition of Done, Sprint Goal, WIP management, and XP practices.
+8. Propose a growth roadmap from CI to Continuous Delivery and then consider Continuous Deployment, using metrics and evidence rather than chasing buzzword labels.
 
-## 2. Ba khái niệm nền tảng: CI, Continuous Delivery và Continuous Deployment
+## 2. Three Foundational Concepts: CI, Continuous Delivery, and Continuous Deployment
 
-| Khái niệm | Câu hỏi trọng tâm | Năng lực cốt lõi | Điều **không** thể suy ra |
+| Concept | Core Question | Core Capability | What **Cannot** Be Inferred |
 | --- | --- | --- | --- |
-| **Continuous Integration — CI** | Các thay đổi nhỏ đã được tích hợp và kiểm tra cùng nhau sớm chưa? | Developers tích hợp thường xuyên; build, kiểm thử tự động và tín hiệu lỗi có thể chạy nhanh | Build xanh chưa chứng minh sản phẩm sẵn sàng phát hành, không tự triển khai production |
-| **Continuous Delivery — chuyển giao liên tục** | Nếu quyết định giao phiên bản hiện tại, chúng ta có thể triển khai một cách tin cậy không? | Pipeline tạo và kiểm tra một phiên bản sẵn sàng triển khai, quy trình đưa tới production được chuẩn hóa, có thể thực hiện **theo yêu cầu** | Không bắt buộc mỗi commit phải tự động đến production; cũng không bắt buộc có một người bấm nút thủ công trong mọi tình huống |
-| **Continuous Deployment — triển khai liên tục** | Thay đổi đủ điều kiện có tự đi tới production không? | Sau các quality/policy gates, pipeline **tự động** triển khai các thay đổi hợp lệ tới production theo chính sách | Không đồng nghĩa bật tính năng cho mọi người, bỏ kiểm thử, bỏ bảo mật hay không thể dừng pipeline khi có rủi ro |
+| **Continuous Integration — CI** | Have small changes been integrated and tested together early? | Developers integrate frequently; builds, automated tests, and failure signals can run fast | A green build does not prove the product is release-ready, nor does it deploy to production |
+| **Continuous Delivery** | If we decide to deliver the current version, can we deploy it reliably? | Pipeline builds and verifies a deploy-ready version; production delivery process is standardized and executable **on demand** | Does not require every commit to auto-deploy to production; nor does it require someone clicking a manual button in every case |
+| **Continuous Deployment** | Do qualified changes automatically go to production? | After quality/policy gates pass, the pipeline **automatically** deploys valid changes to production per policy | Does not mean enabling features for all users, skipping tests, skipping security, or being unable to halt the pipeline on risk |
 
-### Một cách nhận biết rất nhanh
+### A Very Quick Recognition Check
 
-- **CI:** “Chúng ta biết các thay đổi có tích hợp được và qua những kiểm tra đã thiết lập không?”
-- **Continuous Delivery:** “Chúng ta có thể **chọn lúc** đưa một phiên bản đã được kiểm chứng tới môi trường đích một cách tin cậy không?”
-- **Continuous Deployment:** “Với một thay đổi đã đủ điều kiện, **pipeline tự đưa** phiên bản đó tới production theo chính sách hay còn phải chờ quyết định triển khai thủ công thường lệ?”
+- **CI:** "Do we know whether changes integrate cleanly and pass established checks?"
+- **Continuous Delivery:** "Can we **choose the moment** to push a verified version to the target environment reliably?"
+- **Continuous Deployment:** "For a qualified change, does the **pipeline automatically push** that version to production per policy, or must it still wait for a routine manual deployment decision?"
 
-**Mối quan hệ thực hành:**
+**Practical relationship:**
 
 ~~~text
-Tích hợp và kiểm tra sớm
+Early integration and verification
           |
           v
 Continuous Integration (CI)
           |
           v
-Có thể đưa phiên bản đã kiểm chứng tới production theo yêu cầu
+Ability to push a verified version to production on demand
           |
           v
 Continuous Delivery
           |
           v
-Tự động đưa mọi thay đổi đủ điều kiện tới production
+Automatically pushing every qualified change to production
           |
           v
 Continuous Deployment
 ~~~
 
-Sơ đồ thể hiện **mức năng lực thường cần xây dựng**, không phải ba chứng chỉ hoặc ba giai đoạn tổ chức buộc mọi đội phải trải qua đúng cùng một lịch. Một hệ thống có thể đạt Continuous Delivery nhưng **chủ ý không tự động triển khai** vì có nghĩa vụ phối hợp phát hành hoặc kiểm soát rủi ro đặc thù.
+The diagram shows **capability levels typically built**, not three certifications or organizational stages every team must pass on the exact same schedule. A system may achieve Continuous Delivery yet **intentionally not auto-deploy** due to release-coordination obligations or specialized risk controls.
 
-### “Continuous” không có nghĩa “cứ 5 phút là production thay đổi”
+### "Continuous" Does Not Mean "Production Changes Every 5 Minutes"
 
-“Continuous” nhấn mạnh **khả năng thực hiện thường xuyên và theo một luồng tự động hóa lặp lại**, không phải một con số thời gian áp dụng cho mọi sản phẩm. Có nhóm thay đổi vài lần một ngày; có nhóm ít thay đổi hơn nhưng vẫn có khả năng triển khai phiên bản đã kiểm chứng bất kỳ lúc nào cần. Nếu không có thay đổi nào được chấp nhận, Continuous Deployment không có lý do gì để triển khai một phiên bản mới.
+"Continuous" emphasizes **the ability to execute frequently through a repeatable automated flow**, not a fixed clock interval applied to every product. Some teams change several times a day; others change less often yet retain the capability to deploy a verified version whenever needed. If no approved change exists, Continuous Deployment has no reason to deploy a new version.
 
-## 3. Trình bày bằng một pipeline: khác biệt nằm ở điểm kích hoạt production
+## 3. Illustrating with a Pipeline: The Difference Lies at the Production Trigger
 
-Giả sử mọi thay đổi được tích hợp vào nhánh chính đều đi qua cùng quy trình xác minh.
+Suppose every change integrated into the main branch passes through the same verification workflow.
 
 ~~~mermaid
 flowchart TD
-    A["Thay đổi nhỏ được tích hợp"] --> B["CI: build, unit tests,<br/>static checks"]
-    B --> C["Kiểm tra tích hợp,<br/>bảo mật, chất lượng"]
-    C --> D["Đóng gói artifact<br/>định danh và kiểm soát phiên bản"]
-    D --> E["Triển khai môi trường thử<br/>và xác minh hệ thống"]
-    E --> F{"Đạt mọi điều kiện<br/>giao hàng?"}
-    F -->|Không| X["Dừng, báo lỗi,<br/>sửa và kiểm tra lại"]
-    F -->|Có| G{"Chính sách triển khai production"}
-    G -->|"Continuous Delivery: chọn thời điểm"| H["Kích hoạt theo yêu cầu<br/>hoặc lịch/quyết định phát hành"]
-    G -->|"Continuous Deployment: tự động"| I["Tự triển khai tới production<br/>theo quality/policy gates"]
-    H --> J["Triển khai production"]
+    A["Small change integrated"] --> B["CI: build, unit tests,<br/>static checks"]
+    B --> C["Integration, security,<br/>and quality checks"]
+    C --> D["Package identified and<br/>versioned artifact"]
+    D --> E["Deploy to test environment<br/>and verify system"]
+    E --> F{"Meets all delivery<br/>conditions?"}
+    F -->|No| X["Stop, report error,<br/>fix and retest"]
+    F -->|Yes| G{"Production deployment policy"}
+    G -->|"Continuous Delivery: pick timing"| H["Triggered on demand<br/>or schedule/release decision"]
+    G -->|"Continuous Deployment: automatic"| I["Auto-deploy to production<br/>per quality/policy gates"]
+    H --> J["Production deployment"]
     I --> J
-    J --> K["Smoke checks, quan sát,<br/>bảo vệ và phản ứng sự cố"]
-    K --> L["Release / bật feature<br/>nếu chính sách cho phép"]
-    L --> M["Phản hồi người dùng<br/>và cập nhật ưu tiên"]
+    J --> K["Smoke checks, monitoring,<br/>protection, and incident response"]
+    K --> L["Release / enable feature<br/>if policy permits"]
+    L --> M["User feedback and<br/>priority updates"]
 ~~~
 
-Sơ đồ cố ý tách **kích hoạt triển khai** khỏi **các bước kiểm chứng bắt buộc**. Ở cả hai nhánh, một thay đổi không đạt các điều kiện chất lượng hoặc rủi ro phải bị chặn/khắc phục theo chính sách; không có quy tắc Agile nào cho phép vượt kiểm thử phân quyền để “giữ nhịp”.
+The diagram intentionally separates **deployment triggering** from **mandatory verification steps**. On both branches, a change failing quality or risk conditions must be blocked/remediated per policy; no Agile rule permits bypassing authorization tests to "keep cadence."
 
-### Có thể tự động hóa mọi bước của Continuous Delivery không?
+### Can Every Step of Continuous Delivery Be Automated?
 
-Có. Continuous Delivery thường có **pipeline tự động hóa đến mức sẵn sàng giao**, bao gồm cả thao tác triển khai. Điều khác biệt là **thời điểm đưa một thay đổi đủ điều kiện lên production có thể được chọn theo nhu cầu**. Chẳng hạn:
+Yes. Continuous Delivery usually has a **fully automated pipeline up to ready-to-deliver**, including the deployment execution itself. The difference is that **the moment a qualified change moves to production can be chosen on demand**. For instance:
 
-> Mọi commit được build và kiểm chứng tự động, có artifact đã định danh sẵn sàng đưa lên production. Product Owner và đội vận hành quyết định phát hành vào thời điểm thuận tiện; một lần kích hoạt pipeline sẽ triển khai tự động, không cần ai SSH vào server và chép file bằng tay.
+> Every commit is built and verified automatically, producing an identified artifact ready for production. The Product Owner and operations decide to release at a convenient time; one pipeline trigger deploys automatically, without anyone SSHing into servers to copy files manually.
 
-Đó là Continuous Delivery, không vì có thao tác kích hoạt theo yêu cầu mà mất tính tự động hóa của quy trình triển khai.
+That is Continuous Delivery—having an on-demand trigger does not diminish the automation of the deployment procedure.
 
-### Continuous Deployment có thể có quality gate nghiêm ngặt không?
+### Can Continuous Deployment Have Strict Quality Gates?
 
-Có, và **nên có**. Pipeline có thể từ chối phiên bản nếu unit/integration tests hỏng, kiểm tra bảo mật không đạt, hợp đồng API bị phá vỡ hoặc canary metrics vượt giới hạn. “Không cần duyệt tay từng lần triển khai” không có nghĩa “không có quy tắc”. **Các quy tắc được thể hiện thành kiểm tra tự động và cơ chế phản ứng có trách nhiệm**.
+Yes, and it **should**. A pipeline can reject a version if unit/integration tests fail, security checks fail, API contracts break, or canary metrics breach thresholds. "No manual approval per deployment" does not mean "no rules." **Rules are expressed as automated checks and responsible response mechanisms**.
 
-## 4. Phân biệt build, artifact, deploy, release và outcome
+## 4. Distinguishing Build, Artifact, Deploy, Release, and Outcome
 
-Một nguồn nhầm lẫn lớn là dùng từ “phát hành” để mô tả mọi thao tác trong đường đi của mã.
+A major source of confusion is using "release" for every step along the code path.
 
-| Sự kiện | Điều thực sự xảy ra | Ví dụ với “Học tiếp” | Chưa chứng minh điều gì? |
+| Event | What Actually Happens | Example with "Continue Learning" | What Is Not Yet Proven? |
 | --- | --- | --- | --- |
-| **Build** | Biên dịch/đóng gói/chuẩn bị mã thành sản phẩm chạy được | Tạo tệp ứng dụng và container image | Chưa biết ứng dụng vận hành đúng ở production |
-| **Artifact** | Bản phần mềm được định danh, có thể phân phối và kiểm chứng | Image mang digest xác định hoặc gói ứng dụng có phiên bản | Chưa có người dùng nhận tính năng |
-| **Deploy** | Đưa artifact vào môi trường thực thi và cấu hình để chạy | Container mới chạy trên production với feature flag tắt | Tính năng có thể chưa được bật |
-| **Release / feature exposure** | Cho phép người dùng hoặc nhóm người dùng sử dụng khả năng mới | Bật “Học tiếp” cho 5% học viên đủ điều kiện | Chưa chứng minh người dùng được lợi |
-| **Increment sử dụng được** | Phần sản phẩm tích hợp đáp ứng tiêu chuẩn chất lượng để sử dụng | Luồng đọc, lưu tiến độ và phân quyền đạt Done | Chưa bảo đảm mục tiêu sản phẩm dài hạn |
-| **Outcome** | Hành vi/kết quả thực tế thay đổi theo điều cần học | Học viên tìm lại đúng bài nhanh hơn và giảm lỗi mất tiến độ | Không nên suy chỉ từ việc deploy thành công |
+| **Build** | Compiling/packaging/preparing code into runnable software | Create app binary and container image | Unknown whether app runs right in production |
+| **Artifact** | Identified software package that can be distributed and verified | Image with specific digest or versioned package | No users have received the feature yet |
+| **Deploy** | Placing artifact into runtime environment and configuring it to run | New container runs in production with feature flag off | Feature may not be enabled yet |
+| **Release / feature exposure** | Allowing users or cohorts to use a new capability | Enable "Continue Learning" for 5% of eligible learners | Does not prove users benefit |
+| **Usable Increment** | Integrated product slice meeting quality standards for use | Read, progress-save, and authorization flows reach Done | Does not guarantee long-term product goal |
+| **Outcome** | Real behavior/result changes per learning goals | Learners resume the right lesson faster with fewer progress-loss bugs | Should not infer solely from deployment success |
 
-**Deploy ≠ release ≠ outcome.** Có thể deploy ứng dụng mới lên production trong khi tính năng còn tắt. Cũng có thể **release lại một tính năng bằng cách đổi feature flag** mà không cần deploy artifact mới. Việc dùng từ đúng giúp Scrum Team, Product Owner và vận hành không đánh đồng năng lực kỹ thuật với giá trị người dùng.
+**Deploy ≠ release ≠ outcome.** A new app can be deployed to production while the feature stays off. One can also **release a feature by toggling a feature flag** without deploying a new artifact. Using accurate terms prevents the Scrum Team, Product Owner, and ops from conflating technical capability with user value.
 
-### Cần nêu rõ đối tượng của từ “liên tục”
+### Clarify What "Continuous" Refers To
 
-- **Triển khai liên tục** nói tới **đường đi của thay đổi đủ điều kiện đến môi trường production**.
-- **Phát hành tăng dần** nói tới **khả năng người dùng tiếp cận một phần sản phẩm**.
-- **Phản hồi liên tục** nói tới **mức độ nhanh và đáng tin của thông tin giúp nhóm điều chỉnh**.
+- **Continuous deployment** refers to **the path of qualified changes to production**.
+- **Incremental release** refers to **user access to part of the product**.
+- **Continuous feedback** refers to **the speed and trustworthiness of insights helping the team adapt**.
 
-Chúng bổ trợ nhưng không thay thế nhau. Tự động deploy nhanh mà không quan sát người dùng chỉ giải quyết một phần của vòng học hỏi Agile.
+They complement rather than replace each other. Fast auto-deployment without observing users solves only part of Agile's learning loop.
 
-## 5. “Luôn sẵn sàng triển khai” có nghĩa cụ thể là gì?
+## 5. What Does "Always Deployable" Specifically Mean?
 
-Continuous Delivery không chỉ là có một nút Deploy trong công cụ CI. Năng lực **always deployable** phụ thuộc vào việc nhóm tin cậy trạng thái sản phẩm và có thể thực hiện quy trình giao hàng **lặp lại, kiểm tra được, không dựa vào những bước bí mật trong đầu một người**.
+Continuous Delivery is not merely having a Deploy button in a CI tool. The **always deployable** capability rests on the team trusting product state and running a delivery process that is **repeatable, verifiable, and independent of secret steps in one person's head**.
 
-Một số điều kiện thực tế:
+Practical conditions include:
 
-1. **Các thay đổi được tích hợp sớm.** Không tồn tại nhiều nhánh sống lâu chênh lệch lớn khiến lúc ghép mã mới biết có lỗi.
-2. **Build có thể lặp lại.** Dependency, cấu hình, công cụ và phiên bản đầu vào đủ rõ để tạo artifact đáng tin.
-3. **Kiểm thử và xác minh phù hợp rủi ro.** Test unit, integration, contract, bảo mật, migration và các kiểm tra khác được bố trí hợp lý.
-4. **Artifact có định danh rõ.** Biết phiên bản nào đã qua kiểm tra và đang chạy ở môi trường nào.
-5. **Triển khai có thể lặp lại.** Pipeline, cấu hình môi trường, bí mật và thao tác hệ thống được quản lý có kiểm soát.
-6. **Không giữ lỗi pipeline kéo dài.** Khi kiểm thử bắt buộc thất bại, nhóm sửa trước khi tiếp tục tích lũy nhiều thay đổi.
-7. **Khả năng theo dõi và phản ứng.** Sau triển khai có health checks, tín hiệu lỗi và phương án xử lý khi điều xấu xảy ra.
-8. **Những ràng buộc ngoài kỹ thuật được làm rõ.** Ví dụ chính sách thay đổi, quyền phê duyệt, hỗ trợ khách hàng và nghĩa vụ tuân thủ có thể được đáp ứng trong quy trình.
+1. **Changes integrate early.** No long-lived branches diverging widely until merge time reveals bugs.
+2. **Builds are repeatable.** Dependencies, configs, tools, and input versions are clear enough to yield trustworthy artifacts.
+3. **Testing and verification match risk.** Unit, integration, contract, security, migration, and other checks are sensibly placed.
+4. **Artifacts have clear identity.** Knowing which version passed which checks and runs in which environment.
+5. **Deployments are repeatable.** Pipelines, environment configs, secrets, and system operations are managed under control.
+6. **Pipeline failures do not linger.** When mandatory checks fail, the team fixes them before piling up changes.
+7. **Observability and response capability.** Post-deploy health checks, error signals, and remediation plans exist for when things go wrong.
+8. **Non-technical constraints are explicit.** Change policies, approval rights, customer support, and compliance obligations are satisfied within the process.
 
-### “Mọi commit đều releasable” phải hiểu thế nào?
+### How Should "Every Commit Is Releasable" Be Understood?
 
-Mục tiêu là **mỗi phiên bản đủ điều kiện tại nhánh/chặng giao hàng đều có thể đưa ra khi được chọn**, không phải bất kỳ commit chưa được kiểm tra nào cũng an toàn. Một build hỏng, thiếu migration hoặc vi phạm chính sách bảo mật **không được coi là sẵn sàng**.
+The target is **every qualified version at the delivery branch/stage can be shipped when selected**, not that any arbitrary unchecked commit is safe. A broken build, missing migration, or security policy violation **is never considered ready**.
 
-Nếu nhánh chính thường xuyên đỏ trong nhiều ngày, hoặc phải gom sửa lỗi thủ công vào “tuần đóng gói cuối tháng” mới deploy được, nhóm **chưa có một trạng thái Continuous Delivery đáng tin** dù pipeline có tên “CD”.
+If the main branch stays red for days, or manual bug-fixing must happen during a "month-end packaging week" before deploying, the team **does not yet have reliable Continuous Delivery**, even if the pipeline is named "CD."
 
-## 6. Continuous Integration là nền móng, không phải đích cuối
+## 6. Continuous Integration Is the Foundation, Not the Final Destination
 
-CI tập trung vào việc **gộp thay đổi nhỏ và nhận phản hồi kỹ thuật sớm**. Phát hiện lỗi ngay khi ngữ cảnh code còn mới thường rẻ hơn phát hiện sau nhiều ngày các nhánh thay đổi đã đi xa nhau.
+CI focuses on **merging small changes and getting early technical feedback**. Catching bugs while code context is still fresh is usually cheaper than catching them days later after branches have drifted apart.
 
-### Một vòng CI thông thường
+### A Typical CI Loop
 
 ~~~mermaid
 flowchart LR
-    A["Thay đổi mã nhỏ"] --> B["Review / merge<br/>theo chính sách nhóm"]
+    A["Small code change"] --> B["Review / merge<br/>per team policy"]
     B --> C["Build + static checks"]
-    C --> D["Unit & integration tests<br/>phù hợp từng chặng"]
-    D --> E{"Pipeline đạt?"}
-    E -->|Không| F["Sửa sớm, giữ nhánh chính đáng tin"]
+    C --> D["Unit & integration tests<br/>per stage"]
+    D --> E{"Pipeline passes?"}
+    E -->|No| F["Fix early, keep main branch trustworthy"]
     F --> A
-    E -->|Có| G["Artifact và tín hiệu tích hợp"]
-    G -. "Phản hồi tiếp theo" .-> A
+    E -->|Yes| G["Artifact and integration signal"]
+    G -. "Further feedback" .-> A
 ~~~
 
-**Tích hợp thường xuyên** là điểm quan trọng hơn việc đặt tên nhánh. Một nhóm có nhánh chính và các nhánh nhỏ tồn tại rất ngắn có thể thực hành tốt nếu tích hợp, kiểm tra nhanh. Một nhóm có pipeline tự động nhưng mỗi người làm trên nhánh dài hàng tháng và tích hợp trước phát hành vẫn chịu rủi ro tích hợp muộn.
+**Frequent integration** matters more than branch naming. A team with a main branch and very short-lived branches can practice well by integrating and verifying fast. A team with automated pipelines where everyone keeps month-long branches and merges before release still suffers late-integration risks.
 
-### CI nên phản hồi điều gì?
+### What Should CI Report On?
 
-| Nhóm kiểm tra | Mục tiêu | Ví dụ |
+| Check Group | Goal | Example |
 | --- | --- | --- |
-| **Build và cấu trúc** | Thay đổi biên dịch và đóng gói được | Java project build thành artifact đúng phiên bản |
-| **Unit tests** | Quy tắc nhỏ có hành vi đúng | Từ chối checkpoint không hợp lệ |
-| **Static analysis / lint** | Phát hiện lỗi thường gặp, cấu trúc và quy chuẩn | Không đưa mã lỗi rõ ràng hoặc secret vào repository |
-| **Contract/integration tests** | Các thành phần phối hợp đúng | UI/backend không hiểu sai API tiến độ |
-| **Security checks phù hợp** | Phát hiện thư viện, mã hoặc cấu hình rủi ro | Kiểm tra dependency có lỗ hổng và chính sách quyền |
-| **Artifact checks** | Tạo được bản để theo dõi và triển khai | Định danh phiên bản, checksum/digest, metadata xây dựng |
+| **Build and structure** | Change compiles and packages | Java project builds into properly versioned artifact |
+| **Unit tests** | Small rules behave properly | Reject invalid progress checkpoints |
+| **Static analysis / lint** | Catch common defects, structural issues, convention breaches | No obvious bug patterns or secrets committed to repo |
+| **Contract/integration tests** | Components cooperate properly | UI/backend do not misread progress API |
+| **Appropriate security checks** | Detect risky libraries, code, or configs | Dependency vulnerability checks and permission policies |
+| **Artifact checks** | Produce traceable, deployable packages | Version ID, checksum/digest, build metadata |
 
-Không cần chạy mọi bài kiểm thử cực kỳ tốn thời gian tại mỗi thao tác gõ mã. Có thể tổ chức **nhiều chặng phản hồi**: kiểm tra nhanh ở commit, kiểm tra sâu trước khi cho phép phát hành và một số xác nhận sau triển khai. Nhưng **các kiểm tra bắt buộc không được bị bỏ chỉ vì pipeline cần xanh nhanh**.
+Not every ultra-expensive test must run on every keystroke. Use **multiple feedback stages**: fast checks on commits, deeper checks before release eligibility, and selected post-deploy validations. **Mandatory checks must never be skipped merely to keep the pipeline green fast.**
 
-### Một pipeline xanh có giới hạn gì?
+### What Are the Limits of a Green Pipeline?
 
-Các bài kiểm tra chỉ xác nhận điều **được mô tả và có thể kiểm tra**. Nếu chưa có test “không trả tiến độ tài khoản khác”, CI vẫn có thể xanh dù lỗi phân quyền tồn tại. Vì vậy, chất lượng CI phụ thuộc **đúng câu hỏi, đúng dữ liệu thử và sự quan tâm tới rủi ro thực**.
+Tests only confirm what is **described and testable**. Without a test for "never return another account's progress," CI stays green even if an authorization flaw exists. Hence CI quality depends on **right questions, right test data, and attention to real risks**.
 
-## 7. Cấu trúc một pipeline chuyển giao liên tục
+## 7. Structure of a Continuous Delivery Pipeline
 
-Continuous Delivery mở rộng vòng CI để nhóm có thể lấy artifact đã được kiểm tra và **triển khai tới môi trường đích tin cậy**.
+Continuous Delivery extends the CI loop so the team can take a verified artifact and **deploy it to target environments reliably**.
 
-### Pipeline tham khảo
+### Reference Pipeline
 
-| Chặng | Đầu vào | Điều kiện đi tiếp | Đầu ra |
+| Stage | Input | Criteria to Advance | Output |
 | --- | --- | --- | --- |
-| **1. Source / CI** | Thay đổi đã được tích hợp | Build, unit tests, kiểm tra mã và quy tắc cơ bản đạt | Bản thay đổi có tín hiệu chất lượng |
-| **2. Package artifact** | Mã/nguồn đã đủ điều kiện | Artifact được định danh, kiểm soát dependency và nguồn gốc | Image/package có thể theo dõi |
-| **3. Verify** | Artifact xác định | Integration, contract, bảo mật và kiểm tra cần thiết đạt | Bằng chứng artifact đủ điều kiện thử |
-| **4. Stage/pre-production** | **Chính artifact đó**, cấu hình môi trường | Kiểm tra triển khai, migration, E2E/smoke và tính tương thích | Bản được xác nhận trước production |
-| **5. Ready to deploy** | Artifact và bằng chứng kiểm tra | Các quality/policy gates đạt, rủi ro còn lại được nêu rõ | Phiên bản sẵn sàng triển khai theo yêu cầu |
-| **6. Production deploy** | Lệnh kích hoạt hợp lệ theo chính sách | Thực hiện quy trình tự động, sức khỏe hệ thống phù hợp | Phiên bản chạy ở production |
-| **7. Verify/monitor** | Phiên bản mới hoạt động | Smoke checks, giám sát, khả năng ứng phó | Tín hiệu xác nhận hoặc kích hoạt xử lý |
+| **1. Source / CI** | Integrated change | Build, unit tests, code checks, and basic rules pass | Change with quality signal |
+| **2. Package artifact** | Qualified code/source | Artifact identified, dependencies and provenance controlled | Traceable image/package |
+| **3. Verify** | Specific artifact | Integration, contract, security, and required tests pass | Evidence artifact qualifies for trial |
+| **4. Stage/pre-production** | **That exact artifact**, env config | Deployment, migration, E2E/smoke, and compatibility checks | Version verified ahead of production |
+| **5. Ready to deploy** | Artifact and verification evidence | Quality/policy gates pass, residual risks stated | Version ready to deploy on demand |
+| **6. Production deploy** | Valid authorized trigger per policy | Automated procedure runs, system health meets criteria | Version running in production |
+| **7. Verify/monitor** | New version active | Smoke checks, monitoring, response readiness | Confirmation signals or remediation trigger |
 
-**Lưu ý:** “Stage” không cần giống production tuyệt đối ở mọi thứ, nhưng sự khác biệt về cấu hình, dữ liệu, mạng, tải và quyền có thể tạo rủi ro. Đối với thay đổi ảnh hưởng dữ liệu, cần kiểm tra tương thích **với cách môi trường đích thực sự hoạt động**.
+**Note:** "Stage" need not mirror production in every detail, yet gaps in config, data, networking, load, and permissions create risk. For data-affecting changes, test compatibility **against how the target environment truly behaves**.
 
-### Ví dụ cấu hình dạng giả mã
+### Pseudocode Configuration Example
 
 ~~~yaml
-# MINH HỌA LOGIC, KHÔNG PHẢI CẤU HÌNH CHẠY TRỰC TIẾP
+# LOGIC ILLUSTRATION, NOT A DIRECTLY RUNNABLE CONFIG
 on_change_to_main:
   - run: build_and_unit_tests
   - run: integration_and_security_checks
@@ -215,22 +215,22 @@ on_authorized_release_request:
   - run: monitor_and_respond
 ~~~
 
-Đặc điểm của ví dụ là **mỗi thay đổi có một đường kiểm chứng tự động**, còn việc đưa lên production xảy ra **khi có yêu cầu hợp lệ**. Yêu cầu có thể phát ra bằng nút bấm, API, lịch công bố hay quy trình quản trị thay đổi đã định nghĩa. Không cần thao tác thủ công như copy file bằng SSH.
+The example shows **every change gets an automated verification path**, while moving to production happens **upon a valid request**. Triggers may come from a button click, API, scheduled window, or defined change-governance workflow—without manual SSH file copying.
 
-### Build một lần, thúc đẩy đúng artifact qua các môi trường
+### Build Once, Promote the Exact Same Artifact Across Environments
 
-Một nguyên tắc thiết kế hữu ích là **build artifact một lần** và dùng cùng artifact đã xác minh để triển khai trên nhiều môi trường, thay vì tạo một bản nhị phân khác ở từng bước. Như vậy, bằng chứng từ staging gắn với đúng phiên bản sẽ chạy ở production.
+A useful design principle is **build the artifact once** and promote that same verified artifact across environments rather than compiling a fresh binary at each step. Thus staging evidence binds directly to the exact version running in production.
 
-Điều này không có nghĩa cấu hình production phải giống dữ liệu thử hoặc secrets đều được đóng vào artifact. **Artifact và cấu hình môi trường** cần có ranh giới rõ, được quản lý và kiểm chứng phù hợp; không để bí mật thật nằm trong source code hay image.
+This does not mean production configs mirror test data or secrets get baked into artifacts. **Artifacts and environment configs** need clear boundaries, controlled management, and verification; never keep real secrets in source code or images.
 
-## 8. Continuous Deployment thay đổi điều gì?
+## 8. What Does Continuous Deployment Change?
 
-Continuous Deployment sử dụng một hệ thống kiểm chứng và triển khai tương tự, nhưng **không chờ quyết định triển khai production thủ công thường lệ cho mỗi thay đổi đã đủ điều kiện**. Khi pipeline xác nhận một phiên bản phù hợp chính sách, phiên bản được triển khai tới production tự động.
+Continuous Deployment uses a similar verification and deployment system, yet **does not wait for a routine manual production-deploy decision for each qualified change**. Once the pipeline confirms a version meets policy, it deploys to production automatically.
 
-### Một biến thể giả mã
+### Pseudocode Variant
 
 ~~~yaml
-# MINH HỌA LOGIC CONTINUOUS DEPLOYMENT
+# CONTINUOUS DEPLOYMENT LOGIC ILLUSTRATION
 on_change_to_main:
   - run: build_and_unit_tests
   - run: integration_and_security_checks
@@ -244,69 +244,69 @@ on_change_to_main:
   - run: record_version_and_deployment_evidence
 ~~~
 
-**Khác biệt chính:** Bước từ “đủ điều kiện” tới “production deploy” được **tự động kích hoạt theo chính sách**, thay vì chờ lệnh phát hành thường lệ. Nhóm vẫn thiết kế cơ chế **tạm dừng pipeline, giới hạn phạm vi rollout, bảo vệ secret, kiểm tra an toàn và phục hồi khi có sự cố**.
+**Key difference:** The step from "qualified" to "production deploy" is **automatically triggered per policy**, instead of awaiting a routine release command. The team still designs **pipeline pauses, rollout scoping, secret protection, safety checks, and incident recovery**.
 
-### Nếu còn duyệt tay trước mọi deploy thì gọi thế nào?
+### What If Manual Approval Precedes Every Deploy?
 
-Nếu **mỗi thay đổi** đều phải chờ một người xem và bấm duyệt **trước khi được triển khai production**, hệ thống thường được mô tả đúng hơn là **Continuous Delivery với bước phê duyệt triển khai**. Nó vẫn có thể là một quy trình tốt, đặc biệt khi nghĩa vụ quản trị chưa cho phép tự động.
+If **every change** must wait for someone to review and click approve **before production deployment**, the system is more accurately described as **Continuous Delivery with a deployment approval step**. That can still be a good process, especially when governance obligations forbid full automation.
 
-Trong thực tế, có những **ngoại lệ**: hệ thống triển khai tự động hằng ngày nhưng tạm dừng khi xảy ra sự cố, trong change freeze hoặc khi kiểm tra không đạt. Một cơ chế tạm dừng **dựa trên chính sách và tình huống bất thường** không tự động phủ nhận toàn bộ năng lực Continuous Deployment của con đường thay đổi bình thường. Tuy nhiên, nếu hầu hết thay đổi phải phê duyệt tay thì không nên tự nhận “mọi thay đổi đủ điều kiện đều tự lên production”.
+In practice, **exceptions** exist: a system auto-deploys daily yet pauses during incidents, change freezes, or failed checks. Pausing **based on policy and abnormal situations** does not negate Continuous Deployment capability for the normal change path. However, if most changes require manual sign-off, do not claim "all qualified changes deploy automatically to production."
 
-### Triển khai tự động không đồng nghĩa mọi feature bật ngay
+### Automatic Deployment Does Not Mean Every Feature Turns On Immediately
 
-Một phiên bản có thể được tự deploy sau khi đạt kiểm chứng, nhưng những chức năng còn thử nghiệm vẫn nằm sau feature flag và **chưa có người dùng thực sử dụng**. Điều đó phù hợp với Continuous Deployment: **hệ thống vận hành phiên bản mới**, còn **quyết định bật một hành vi sản phẩm** có thể độc lập và được điều phối theo rủi ro.
+A version can auto-deploy after verification while experimental capabilities stay behind feature flags and **unused by real users**. That fits Continuous Deployment cleanly: **the system runs the new version**, while **turning on a product behavior** remains independent and risk-governed.
 
-## 9. Quality gates và policy gates: tự động hóa kiểm soát, không bỏ kiểm soát
+## 9. Quality Gates and Policy Gates: Automating Control, Not Removing Control
 
-Muốn triển khai thường xuyên mà vẫn an toàn, nhóm cần rõ **những điều kiện nào phải đúng trước và sau mỗi lần thay đổi**.
+To deploy frequently and safely, the team must clarify **which conditions must hold before and after every change**.
 
-| Gate | Câu hỏi | Cách thực hiện có thể phù hợp |
+| Gate | Question | Potentially Suitable Implementation |
 | --- | --- | --- |
-| **Unit/contract/integration gate** | Quy tắc và giao diện giữa thành phần có đúng không? | Automated tests với dữ liệu và môi trường phù hợp |
-| **Security gate** | Có cấu hình rủi ro, dependency nguy hiểm hoặc quyền truy cập sai không? | SAST/SCA, secret scan, kiểm tra quyền và các bài thử theo threat model |
-| **Data/migration gate** | Schema và dữ liệu có tương thích với phiên bản đang chạy không? | Kiểm thử migration, contract, dữ liệu mẫu và khả năng phục hồi |
-| **Infrastructure/config gate** | Hạ tầng có thay đổi đáng tin và có thể truy vết không? | IaC review, policy-as-code, kiểm tra cấu hình quyền |
-| **Artifact/provenance gate** | Có biết bản nào được build, từ nguồn nào và đã kiểm tra gì? | Digest, metadata, ký artifact khi phù hợp, danh mục dependency |
-| **Performance/reliability gate** | Phiên bản mới có gây suy giảm không? | Load tests chọn lọc, smoke checks, latency/error thresholds |
-| **Operational gate** | Có đủ cách quan sát, cảnh báo và xử lý lỗi? | Readiness checks, canary analysis, circuit breaker/kill switch theo bối cảnh |
-| **Compliance/governance gate** | Có đáp ứng chính sách tổ chức và nghĩa vụ pháp lý? | Lưu bằng chứng, segregation of duties, policy checks hoặc phê duyệt khi thật sự bắt buộc |
+| **Unit/contract/integration gate** | Are rules and component interfaces right? | Automated tests with suitable data and environments |
+| **Security gate** | Are there risky configs, dangerous dependencies, or flawed permissions? | SAST/SCA, secret scan, authorization tests, threat-model checks |
+| **Data/migration gate** | Are schemas and data compatible with live versions? | Migration, contract, sample-data, and recovery tests |
+| **Infrastructure/config gate** | Are infra changes reliable and traceable? | IaC review, policy-as-code, permission-config checks |
+| **Artifact/provenance gate** | Do we know what was built, from what source, and what was tested? | Digest, metadata, artifact signing where appropriate, dependency manifests |
+| **Performance/reliability gate** | Does the new version cause degradation? | Selective load tests, smoke checks, latency/error thresholds |
+| **Operational gate** | Are observability, alerting, and error handling sufficient? | Readiness checks, canary analysis, circuit breakers/kill switches per context |
+| **Compliance/governance gate** | Does it satisfy org policies and legal obligations? | Evidence retention, segregation of duties, policy checks, or approvals where truly mandatory |
 
-Không nên tuyên bố các công cụ SAST/SCA hoặc tỷ lệ coverage cao **bảo đảm tuyệt đối không có lỗi bảo mật**. Chúng là lớp phòng vệ trong hệ thống gồm thiết kế, review, kiểm thử, giám sát và phản ứng.
+Never claim SAST/SCA tools or high coverage **guarantee absolute zero security defects**. They are defensive layers within a system of design, reviews, testing, monitoring, and response.
 
-### Phê duyệt và Continuous Deployment có xung đột tuyệt đối không?
+### Do Approvals and Continuous Deployment Fundamentally Conflict?
 
-Không phải mọi hoạt động kiểm soát đều phải là **một người bấm duyệt trước mỗi deployment**. Tổ chức có thể phê duyệt **chính sách, điều kiện triển khai, hệ thống pipeline và quyền truy cập** từ trước; khi artifact đáp ứng các điều kiện đã được kiểm chứng, đường triển khai bình thường tự chạy. Các thay đổi rủi ro cao vẫn có thể cần cơ chế ngoại lệ.
+Not every control requires **someone clicking approve before every deployment**. An organization can pre-approve **policies, deployment conditions, pipeline systems, and access permissions**; when an artifact passes verified checks, the normal path runs automatically. High-risk changes can still invoke exception mechanisms.
 
-Tuy nhiên, nếu quy định pháp lý hoặc hợp đồng **thực sự đòi phê duyệt riêng theo từng lần**, phải tôn trọng điều đó. Continuous Delivery có quy trình triển khai được tự động hóa nhưng có **cổng phê duyệt con người** có thể là lựa chọn đúng; không nên cố tự động hóa để đạt danh hiệu “Continuous Deployment”.
+However, if laws or contracts **genuinely demand per-release manual sign-off**, respect that obligation. Continuous Delivery with automated deployment plus a **human approval gate** may be the right choice; never force automation merely to claim the "Continuous Deployment" title.
 
-## 10. Vai trò của feature flags trong việc tách deploy và release
+## 10. Role of Feature Flags in Decoupling Deploy and Release
 
-**Feature flag** là một cơ chế điều khiển cho phép bật/tắt khả năng sản phẩm mà không nhất thiết xây và triển khai lại code mỗi lần. Nó giúp nhóm đưa một phần mã chưa mở cho toàn bộ người dùng vào production, **nếu phần mã đó vẫn an toàn ở trạng thái tắt**.
+A **feature flag** is a control mechanism enabling/disabling product capabilities without necessarily rebuilding and redeploying code each time. It lets teams ship code not yet open to all users into production, **provided that code remains safe while disabled**.
 
 ~~~mermaid
 flowchart LR
-    A["Artifact đã được kiểm chứng"] --> B["Deploy production"]
+    A["Verified artifact"] --> B["Production deploy"]
     B --> C{"Feature flag"}
-    C -->|Tắt| D["Luồng cũ tiếp tục<br/>hoạt động"]
-    C -->|"Bật cho nhóm nhỏ"| E["Học viên thử nghiệm"]
-    E --> F["Quan sát lỗi và phản hồi"]
-    F -->|Phù hợp| G["Mở rộng phạm vi"]
-    F -->|Rủi ro| H["Tắt tính năng / xử lý"]
+    C -->|Off| D["Old flow continues<br/>operating"]
+    C -->|"On for small cohort"| E["Pilot learners"]
+    E --> F["Observe errors and feedback"]
+    F -->|Suitable| G["Expand scope"]
+    F -->|Risky| H["Disable feature / remediate"]
 ~~~
 
-### Các kiểu flag thường gặp
+### Common Flag Types
 
-| Kiểu flag | Mục đích | Rủi ro cần quản lý |
+| Flag Type | Purpose | Risk to Manage |
 | --- | --- | --- |
-| **Release flag** | Bật một tính năng khi đã sẵn sàng với người dùng | Cấu hình sai làm mở chức năng chưa đủ điều kiện |
-| **Experiment flag** | Chia đối tượng hợp lệ để so sánh trải nghiệm | Mẫu không phù hợp, đo lường gây sai hoặc làm lộ dữ liệu |
-| **Operational kill switch** | Tắt một khả năng gây sự cố mà không cần chờ deploy | Phải kiểm chứng flag thật sự chặn đường lỗi và không làm mất dữ liệu |
-| **Permission/entitlement control** | Điều khiển chức năng theo quyền | Không được thay kiểm soát phân quyền bắt buộc bằng một flag client-side dễ bị sửa |
+| **Release flag** | Enable a feature once user-ready | Misconfiguration exposes unqualified functionality |
+| **Experiment flag** | Split eligible cohorts to compare UX | Unsuitable samples, skewed metrics, or data leaks |
+| **Operational kill switch** | Disable a failing capability without waiting for deploy | Must verify the flag truly stops the faulty path without losing data |
+| **Permission/entitlement control** | Govern feature access by privilege | Never replace mandatory server-side authorization with an easily tampered client flag |
 
-### Ví dụ giả mã tính năng “Học tiếp”
+### Pseudocode Example for "Continue Learning"
 
 ~~~java
-// Ví dụ minh họa: không dùng flag để thay kiểm soát quyền
+// Illustrative example: never use flags to replace permission checks
 public ContinueResult continueLearning(User user, Course course) {
     accessPolicy.requireAuthorized(user, course);
 
@@ -319,444 +319,444 @@ public ContinueResult continueLearning(User user, Course course) {
 }
 ~~~
 
-Thứ tự quan trọng: **feature flag kiểm soát khả năng hiển thị/phát hành**, còn **server phải kiểm tra quyền truy cập thật**. Flag tắt không thể bào chữa cho việc endpoint vẫn trả dữ liệu của tài khoản khác.
+Order matters: **feature flags control visibility/exposure**, whereas **the server must enforce real access permissions**. A disabled flag cannot excuse an endpoint leaking another account's data.
 
-### Nợ kỹ thuật từ feature flags
+### Technical Debt from Feature Flags
 
-Flags cần có **chủ sở hữu, ngày rà soát, trạng thái mặc định và kế hoạch loại bỏ**. Nếu để hàng trăm flag tồn tại lâu dài, tổ hợp bật/tắt khiến kiểm thử phức tạp và hành vi khó dự đoán. Cần kiểm tra những trạng thái có rủi ro thực, không chỉ test duy nhất khi flag bật.
+Flags require **owners, review dates, default states, and removal plans**. Leaving hundreds of flags around permanently creates flag-combination explosions that complicate testing and make behavior unpredictable. Test genuinely risky combinations, not just the flag-on case.
 
-## 11. Kiểm thử phù hợp với phát hành nhỏ
+## 11. Testing Suited to Small Releases
 
-Năng lực Continuous Delivery/Deployment dựa vào **phản hồi nhanh nhưng đáng tin**. Nếu mỗi lần deploy phải kiểm tra tay toàn bộ hệ thống trong hai ngày, nhóm khó duy trì thay đổi nhỏ liên tục. Nhưng tự động hóa mọi thứ một cách vô chọn lọc cũng khiến pipeline chậm và dễ cảnh báo giả.
+Continuous Delivery/Deployment relies on **fast yet reliable feedback**. If every deploy requires two days of full manual system testing, keeping up continuous small changes is hard. Yet indiscriminate automation slows pipelines and breeds false alerts.
 
-### Các lớp kiểm thử theo mục đích
+### Test Layers by Purpose
 
-| Lớp kiểm thử | Ví dụ với “Học tiếp” | Vị trí cân nhắc trong pipeline |
+| Test Layer | Example with "Continue Learning" | Potential Pipeline Position |
 | --- | --- | --- |
-| **Unit** | Chọn checkpoint hợp lệ, xử lý trạng thái bài | Phản hồi nhanh ở CI |
-| **Component/contract** | API tiến độ giữ hợp đồng và không trả trường nhạy cảm sai | CI và chặng tích hợp |
-| **Integration** | UI–API–storage xác nhận đọc/ghi đúng tài khoản | Trước khi đủ điều kiện deploy |
-| **End-to-end** | Học viên hợp lệ mở đúng bài, hết quyền bị từ chối | Tập ca thiết yếu trước release/đủ điều kiện triển khai |
-| **Security** | IDOR/đọc tiến độ sai tài khoản, secret và dependency | Tùy rủi ro: kiểm tra tự động thường xuyên và kiểm tra chuyên sâu bổ sung |
-| **Data migration** | Chuyển checkpoint cũ sang cấu trúc mới không mất dữ liệu | Trước khi đổi schema/prod |
-| **Performance/reliability** | API tiến độ đáp ứng tải dự kiến, timeout hợp lý | Kiểm tra có chọn lọc, staging hoặc canary |
-| **Production smoke/health** | Ứng dụng lên đúng phiên bản, thao tác cơ bản không lỗi | Ngay sau deploy, kết hợp giám sát |
-| **Exploratory/usability** | Người học có nhận ra và hiểu nút “Học tiếp” không? | Khi có bản thử phù hợp; bổ sung phản hồi sản phẩm |
+| **Unit** | Pick valid checkpoint, handle lesson status | Fast feedback in CI |
+| **Component/contract** | Progress API honors contract and hides sensitive fields | CI and integration stage |
+| **Integration** | UI–API–storage verifies reading/writing right account | Before deploy eligibility |
+| **End-to-end** | Eligible learner opens right lesson; expired access blocked | Essential cases ahead of release/deploy eligibility |
+| **Security** | IDOR/reading wrong account's progress, secrets, dependencies | Risk-based: frequent automated checks plus deeper reviews |
+| **Data migration** | Migrate old checkpoints without data loss | Before prod schema changes |
+| **Performance/reliability** | Progress API meets expected load and sensible timeouts | Selective checks, staging or canary |
+| **Production smoke/health** | App starts right version, basic actions succeed | Immediately post-deploy with monitoring |
+| **Exploratory/usability** | Do learners spot and understand the "Continue Learning" button? | When suitable trial builds exist; feeds product insights |
 
-Không tồn tại quy tắc “cứ có 100% unit test coverage là an toàn”. Coverage có thể cao mà thiếu kiểm thử phân quyền, dữ liệu cạnh tranh hoặc hành vi người dùng. Tương tự, tỷ lệ test xanh không có ý nghĩa nếu nhiều test flaky và nhóm thường xuyên bỏ qua chúng.
+No rule says "100% unit test coverage means safety." Coverage can be high while missing authorization, concurrent data, or user behavior tests. Similarly, green test rates are meaningless if flaky tests get routinely ignored.
 
-### Giữ pipeline nhanh mà không bỏ rủi ro
+### Keeping Pipelines Fast Without Dropping Risk Coverage
 
-- Ưu tiên kiểm tra nhanh, đáng tin cho các lỗi thường gặp.
-- Tách những suite tốn thời gian thành các chặng có mục tiêu và điều kiện rõ.
-- Chạy kiểm thử chuyên sâu cho thay đổi liên quan dữ liệu, bảo mật hoặc tích hợp quan trọng.
-- Giải quyết flaky tests hoặc cơ sở hạ tầng thử nghiệm thay vì vô hiệu hóa cả bộ test.
-- Tự động thu bằng chứng để người chịu trách nhiệm có thể hiểu **phiên bản nào đã qua những điều kiện nào**.
-- Khi rủi ro không thể kiểm chứng hoàn toàn trước production, sử dụng **giám sát, canary, giới hạn exposure và phương án ứng phó**.
+- Prioritize fast, reliable checks for common defects.
+- Split time-consuming suites into stages with clear goals and triggers.
+- Run deep checks for edits touching data, security, or key integrations.
+- Fix flaky tests or test infrastructure rather than disabling entire suites.
+- Automatically collect evidence so accountable owners see **which version passed which criteria**.
+- For risks that cannot be fully verified pre-production, use **monitoring, canaries, limited exposure, and response plans**.
 
-**Tốc độ và chất lượng hỗ trợ nhau khi cách kiểm tra đúng**: thay đổi nhỏ dễ khoanh vùng lỗi, kiểm thử tốt giúp tự tin deploy và phản hồi sớm giúp giảm chi phí sửa.
+**Speed and quality support each other when verification fits the work**: small changes isolate bugs easily, good tests build deployment confidence, and early feedback lowers fix costs.
 
-## 12. Dữ liệu và database migration: phần khó của Continuous Deployment
+## 12. Data and Database Migrations: The Hard Part of Continuous Deployment
 
-Thay đổi mã có thể tự động, nhưng thay đổi dữ liệu và schema đôi khi ảnh hưởng **cả phiên bản đang chạy lẫn phiên bản mới**. Nếu thay tên cột ngay khi ứng dụng cũ vẫn đang phục vụ request, deployment rolling có thể hỏng giữa chừng.
+Code changes can be automated, yet data and schema changes often touch **both running and new versions**. Renaming a column immediately while old instances still serve requests can break rolling deployments mid-flight.
 
-### Mẫu expand–migrate–contract
+### The Expand–Migrate–Contract Pattern
 
-Ví dụ ban đầu bảng tiến độ có cột **last_lesson_id**. Nhóm muốn chuyển sang cấu trúc **learning_checkpoint** phong phú hơn.
+Suppose the progress table initially has column **last_lesson_id**, and the team wants a richer **learning_checkpoint** structure.
 
-| Bước | Thay đổi | Điều kiện an toàn |
+| Step | Change | Safety Condition |
 | --- | --- | --- |
-| **Expand** | Thêm cấu trúc mới theo cách tương thích, không xóa cột cũ ngay | Phiên bản ứng dụng cũ vẫn đọc/ghi được trong giai đoạn chuyển tiếp |
-| **Migrate / backfill** | Chuyển dữ liệu cũ sang cấu trúc mới, quan sát lỗi và độ đầy đủ | Chạy idempotent hoặc có cơ chế tiếp tục; không làm mất dữ liệu |
-| **Transition** | Ứng dụng mới đọc/ghi theo chiến lược chuyển tiếp được kiểm chứng | Kiểm tra tính nhất quán, xử lý concurrent updates và rollback |
-| **Contract** | Loại bỏ trường/đường cũ chỉ khi không còn thành phần phụ thuộc | Đảm bảo các phiên bản cũ đã ngừng sử dụng và dữ liệu đã ổn định |
+| **Expand** | Add new structure compatibly without immediately dropping old column | Old app versions continue reading/writing during transition |
+| **Migrate / backfill** | Move legacy data to new structure, monitoring errors and completeness | Run idempotently or resumable; avoid losing data |
+| **Transition** | New app reads/writes via verified transition strategy | Verify consistency, concurrent updates, and rollback |
+| **Contract** | Drop old fields/paths only when zero dependencies remain | Confirm old instances stopped and data stabilized |
 
-**Không được tự động xóa cột cũ ngay trong deploy đầu** nếu hệ thống vẫn có phiên bản cũ hoặc job nền dùng cột đó. Một migration có thể cần nhiều đợt release, quan sát và điều kiện xác nhận rõ ràng.
+**Never drop old columns automatically on the first deploy** if older instances or background jobs still use them. A migration may span multiple releases, observation periods, and explicit verification gates.
 
-### Hai câu hỏi đặc biệt quan trọng
+### Two Especially Important Questions
 
-1. **Nếu deploy mã mới thất bại, có thể quay về mã cũ mà không làm dữ liệu không tương thích không?**
-2. **Nếu migration đã ghi/xóa dữ liệu thật, rollback code có hoàn tác đúng dữ liệu không?**
+1. **If deploying new code fails, can we revert to old code without breaking data compatibility?**
+2. **If a migration already altered/deleted real data, does code rollback undo data changes?**
 
-Với câu hỏi thứ hai, câu trả lời thường là **không tự động**. Rollback mã không phải phép quay ngược thời gian của dữ liệu. Cần kế hoạch **backup, tính tương thích, roll-forward, phục hồi có kiểm soát và kiểm chứng sau sự cố** tương ứng mức rủi ro.
+For the second question, the answer is usually **not automatically**. Code rollback is not a time machine for persisted data. Risk-appropriate plans need **backups, compatibility, roll-forward, controlled recovery, and post-incident data verification**.
 
-### Gắn migration vào pipeline thế nào?
+### Wiring Migrations into the Pipeline
 
-Thay vì một lệnh migration chạy tự do:
+Instead of running an ad-hoc migration command:
 
 ~~~text
-Kiểm tra schema hiện tại
-    → xác minh migration tương thích
-    → chạy theo cơ chế an toàn/định danh version
-    → đo lỗi và thời gian
-    → kiểm tra dữ liệu mẫu và contract
-    → cho phép phiên bản ứng dụng mới nhận tải
-    → theo dõi sau triển khai
+Inspect current schema
+    → verify migration compatibility
+    → run via safe/version-tracked mechanism
+    → measure errors and duration
+    → verify sample data and contracts
+    → let new application version receive traffic
+    → monitor post-deployment
 ~~~
 
-Quy trình thực tế có thể khác theo loại database và kiến trúc. Điều cần giữ là **tính lặp lại, truy vết, xác nhận dữ liệu và phương án khắc phục**.
+Actual flows vary by database engine and architecture. Preserve **repeatability, traceability, data verification, and remediation options**.
 
-## 13. Chiến lược đưa thay đổi vào production một cách an toàn
+## 13. Strategies for Safely Introducing Changes to Production
 
-Continuous Deployment chỉ khả thi khi nhóm có cách **giới hạn hậu quả của một thay đổi sai**. Một số chiến lược triển khai có thể được dùng ở cả Continuous Delivery lẫn Continuous Deployment:
+Continuous Deployment is feasible only when the team can **contain the blast radius of a bad change**. Several deployment strategies apply to both Continuous Delivery and Continuous Deployment:
 
-| Chiến lược | Ý tưởng | Điểm mạnh | Rủi ro/giới hạn |
+| Strategy | Idea | Strength | Risk / Limitation |
 | --- | --- | --- | --- |
-| **Rolling update** | Thay dần từng instance | Không cần dừng toàn bộ hệ thống | Phiên bản cũ/mới cùng tồn tại, cần tương thích API/schema |
-| **Blue–green** | Chuẩn bị môi trường mới, chuyển traffic khi đủ điều kiện | Dễ quay traffic về môi trường trước trong nhiều trường hợp | Database và shared state có thể khiến rollback không đơn giản; chi phí tài nguyên |
-| **Canary** | Đưa phiên bản mới tới một phần traffic, quan sát rồi tăng dần | Giới hạn đối tượng bị ảnh hưởng, có thể phát hiện lỗi production sớm | Cần số liệu đáng tin và cơ chế dừng; canary quá nhỏ khó thấy lỗi hiếm |
-| **Feature flag / progressive exposure** | Deploy sẵn nhưng bật khả năng mới theo nhóm | Tách deploy khỏi quyết định sản phẩm, có kill switch | Flag/permission có thể sai; chưa bảo vệ khỏi lỗi ảnh hưởng đường đi chung |
-| **Rollback** | Trở lại artifact/config trước | Có thể giảm thời gian khôi phục khi nguyên nhân là mã | Dữ liệu hoặc thay đổi ngoài hệ thống không nhất thiết đảo ngược |
-| **Roll-forward** | Đưa bản sửa tiếp theo để khắc phục | Phù hợp khi schema không thể quay lại đơn giản | Phải giữ khả năng sửa, kiểm thử và đưa bản mới an toàn |
+| **Rolling update** | Replace instances gradually | No full-system downtime | Old/new versions coexist; demands API/schema compatibility |
+| **Blue–green** | Prepare new environment, switch traffic when ready | Easy traffic revert in many cases | Databases and shared state complicate rollback; resource cost |
+| **Canary** | Route a slice of traffic to new version, watch, then expand | Limits affected audience; catches prod bugs early | Needs reliable metrics and stop mechanisms; tiny canaries miss rare bugs |
+| **Feature flag / progressive exposure** | Deploy dark, enable capabilities by cohort | Decouples deploy from product decision; provides kill switch | Flag/permission flaws; does not isolate shared-path failures |
+| **Rollback** | Revert to prior artifact/config | Cuts recovery time when cause is code | Data or external side effects do not auto-revert |
+| **Roll-forward** | Ship a follow-up fix | Fits when schema cannot revert cleanly | Requires keeping fix, test, and safe-deploy paths fast |
 
-### Canary có thể tự động hóa điều kiện mở rộng
+### Canaries Can Automate Expansion Criteria
 
 ~~~mermaid
 flowchart TD
-    A["Deploy canary tới phạm vi nhỏ"] --> B["Smoke checks + metrics"]
-    B --> C{"Đạt guardrails<br/>đã thống nhất?"}
-    C -->|Có| D["Tự tăng traffic theo bậc"]
-    D --> E{"Đủ điều kiện mở rộng?"}
-    E -->|Có| F["Hoàn tất rollout"]
-    E -->|Không| G["Dừng/giảm traffic,<br/>thông báo và xử lý"]
-    C -->|Không| G
-    G --> H["Điều tra, khôi phục an toàn<br/>và học từ sự cố"]
+    A["Deploy canary to small scope"] --> B["Smoke checks + metrics"]
+    B --> C{"Meets agreed<br/>guardrails?"}
+    C -->|Yes| D["Automatically ramp traffic in steps"]
+    D --> E{"Qualified to expand?"}
+    E -->|Yes| F["Complete rollout"]
+    E -->|No| G["Stop/reduce traffic,<br/>alert and remediate"]
+    C -->|No| G
+    G --> H["Investigate, recover safely,<br/>and learn from incident"]
 ~~~
 
-Ví dụ một canary cho API tiến độ có thể xem **tỷ lệ lỗi, latency, số lần ghi checkpoint bất thường và tín hiệu sai dữ liệu**. Không được chỉ xem “CPU bình thường” rồi tuyên bố một thay đổi về tính đúng đắn dữ liệu đã an toàn.
+For example, a progress API canary can watch **error rates, latency, abnormal checkpoint writes, and data-corruption signals**. Never inspect only "CPU looks normal" and declare a data-correctness change safe.
 
-### Khả năng dừng tự động quan trọng như khả năng triển khai tự động
+### Automated Stopping Matters as Much as Automated Deploying
 
-Nếu pipeline có thể tự deploy nhưng **không thể ngắt rollout khi guardrails thất bại**, rủi ro có thể tăng nhanh. Điều kiện dừng phải được xác định **trước** khi đưa traffic mới, gồm cả người/nhóm phản ứng khi sự kiện xảy ra ngoài giờ hành chính.
+If a pipeline can auto-deploy yet **cannot halt rollout when guardrails trip**, risk escalates fast. Stop conditions must be defined **before** routing new traffic, including responders if events happen off-hours.
 
-**Đến đây cần phân biệt:** “Tự động triển khai” nói tới **cách thay đổi đủ điều kiện tới production**; “tự động phát hành rộng” là một quyết định khác và có thể diễn ra theo nhiều bậc với kiểm soát riêng.
+**Distinguish clearly:** "Auto-deploy" refers to **how qualified changes reach production**; "auto-broad-release" is a separate decision that can proceed in stages with dedicated controls.
 
-## 14. Observability và vòng phản hồi sau triển khai
+## 14. Observability and Post-Deployment Feedback Loops
 
-Trước triển khai, pipeline có thể xác minh logic dự kiến; sau triển khai, hệ thống phải trả lời **phiên bản mới có thực sự vận hành an toàn trong điều kiện production không?** Đây là lý do Continuous Delivery và Continuous Deployment cần năng lực quan sát, phản ứng và học từ sự cố.
+Pre-deploy pipelines verify expected logic; post-deploy systems must answer **does the new version actually operate safely in production?** That is why both Continuous Delivery and Continuous Deployment require observability, incident response, and learning.
 
-### Ba góc nhìn cần tách
+### Three Perspectives to Separate
 
-| Góc nhìn | Câu hỏi | Tín hiệu minh họa |
+| Perspective | Question | Illustrative Signals |
 | --- | --- | --- |
-| **Sức khỏe kỹ thuật** | Hệ thống còn cung cấp dịch vụ ổn định không? | Error rate, latency, saturation, availability, lỗi phụ thuộc |
-| **Tính đúng đắn và an toàn** | Hành vi nghiệp vụ có đúng, có gây tổn hại không? | Sai chủ tài khoản, checkpoint bị ghi đè, số lần cập nhật thất bại, vi phạm chính sách |
-| **Giá trị sản phẩm** | Người dùng có đạt mục tiêu dễ dàng hơn không? | Thời gian tìm lại bài, tỷ lệ mở đúng bài, hoàn thành tác vụ, phản hồi nghiên cứu |
+| **Technical health** | Does the service stay stable and available? | Error rate, latency, saturation, availability, dependency errors |
+| **Correctness and safety** | Is business behavior accurate and non-harmful? | Wrong account ownership, overwritten checkpoints, failed updates, policy violations |
+| **Product value** | Do users accomplish their goals more easily? | Time to resume lesson, right-lesson open rate, task completion, research feedback |
 
-Nếu một bản triển khai mới không tạo lỗi HTTP 500 nhưng **ghi sai tiến độ cho học viên**, dashboard hạ tầng có thể vẫn xanh trong khi sản phẩm đang gây hại. Do đó, những **business guardrails** quan trọng phải được thiết kế cùng kiểm thử và monitoring.
+If a new deploy triggers zero HTTP 500s yet **saves wrong learner progress**, infra dashboards can look green while the product causes harm. Thus key **business guardrails** must be designed alongside testing and monitoring.
 
-### Các nguồn tín hiệu
+### Signal Sources
 
-- **Metrics:** tỷ lệ lỗi, thời gian phản hồi, số tác vụ thành công/thất bại, bất thường theo phiên bản.
-- **Structured logs:** thông tin đủ truy vết yêu cầu mà không lộ dữ liệu cá nhân nhạy cảm, token hoặc nội dung riêng tư.
-- **Traces:** tìm thời gian và điểm lỗi trên chuỗi gọi UI–API–storage khi có nhiều dịch vụ.
-- **Synthetic checks:** mô phỏng một hành trình an toàn để phát hiện dịch vụ không hoạt động.
-- **Real user monitoring/feedback:** quan sát những trường hợp thực sự phát sinh và vấn đề người dùng gặp.
-- **Deployment metadata:** phiên bản/digest, thời điểm, phạm vi rollout, flag state, migration và người/automation kích hoạt.
+- **Metrics:** error rates, response times, task successes/failures, anomalies by version.
+- **Structured logs:** enough detail to trace requests without leaking sensitive personal data, tokens, or private content.
+- **Traces:** pinpointing latency and failure spots across UI–API–storage chains in multi-service flows.
+- **Synthetic checks:** simulating safe journeys to catch service outages.
+- **Real user monitoring/feedback:** observing real issues and edge cases users hit.
+- **Deployment metadata:** version/digest, timestamp, rollout scope, flag state, migrations, and actor/automation trigger.
 
-**Không phải càng nhiều log càng tốt.** Quan sát cần vừa đủ để hỗ trợ quyết định, có bảo vệ quyền riêng tư, thời hạn lưu phù hợp và kiểm soát truy cập theo vai trò.
+**More logs is not always better.** Telemetry should suffice to guide decisions while protecting privacy, enforcing retention limits, and applying role-based access control.
 
-### SLI, SLO và guardrails
+### SLIs, SLOs, and Guardrails
 
-Một **Service Level Indicator (SLI)** là cách đo đặc tính dịch vụ, ví dụ tỷ lệ yêu cầu truy xuất tiến độ hợp lệ thành công. **Service Level Objective (SLO)** đặt mục tiêu mức dịch vụ trong một cửa sổ thời gian. Nhóm có thể dùng ngưỡng vận hành để quyết định có tiếp tục rollout.
+A **Service Level Indicator (SLI)** quantifies a service aspect, such as the ratio of valid progress retrieval requests succeeding. A **Service Level Objective (SLO)** sets a target level over a time window. Teams can use operational thresholds to decide whether rollout proceeds.
 
-Ví dụ minh họa: “Nếu bản canary làm tỷ lệ lỗi checkpoint cao hơn ngưỡng đã thống nhất trong một cửa sổ có dữ liệu đủ đại diện, dừng mở rộng và điều tra”. Ngưỡng không nên chọn tùy tiện, nhất là khi traffic thấp gây nhiễu số liệu. Một SLO dịch vụ **không tự thay thế** tiêu chí đúng/sai tuyệt đối về phân quyền.
+Illustrative example: "If the canary causes checkpoint error rates to exceed the agreed threshold over a representative data window, stop expansion and investigate." Thresholds should not be arbitrary, particularly when low traffic creates noisy ratios. A service SLO **does not replace** binary correctness rules on authorization.
 
-### Quy trình phản ứng sau deploy
+### Post-Deploy Response Flow
 
 ~~~text
-Triển khai artifact xác định
+Deploy identified artifact
     |
     v
 Health / smoke / business checks
     |
-    +-- đạt điều kiện ---> tiếp tục rollout hoặc giữ trạng thái an toàn
+    +-- criteria met ------> continue rollout or maintain safe state
     |
-    '-- không đạt ------> dừng mở rộng, cảnh báo người chịu trách nhiệm
+    '-- criteria failed ---> halt expansion, alert accountable owner
                            |
-                           +--> tắt feature nếu an toàn
-                           +--> rollback/roll-forward khi phù hợp
-                           +--> kiểm tra dữ liệu và tác động người dùng
-                           '--> hậu kiểm và đưa bài học về backlog
+                           +--> disable feature if safe
+                           +--> rollback/roll-forward as appropriate
+                           +--> check data and user impact
+                           '--> postmortem and feed lessons to backlog
 ~~~
 
-Một hệ thống có **đường đưa thay đổi lên production nhanh** nhưng không có **đường phát hiện và sửa tác động xấu nhanh** chưa phải một hệ thống giao hàng đáng tin cậy.
+A system with a **fast highway to production** yet no **fast path to detect and fix bad impacts** is not a trustworthy delivery system.
 
-## 15. Bảo mật, chuỗi cung ứng và quyền triển khai
+## 15. Security, Supply Chain, and Deployment Permissions
 
-Tự động hóa mang lại khả năng lặp lại, nhưng cũng có thể làm lan truyền nhanh một artifact không đáng tin. Vì vậy, cần bảo vệ **nguồn mã, pipeline, artifact và môi trường production**.
+Automation brings repeatability, yet can also propagate untrusted artifacts quickly. Protect **source code, pipelines, artifacts, and production environments**.
 
-| Lớp kiểm soát | Vấn đề cần tránh | Thực hành hữu ích |
+| Control Layer | Issue to Prevent | Useful Practices |
 | --- | --- | --- |
-| **Source control** | Mã độc hoặc thay đổi trái phép vào nhánh phát hành | Quyền phù hợp, review/required checks, bảo vệ nhánh |
-| **Pipeline credentials** | Token production bị lộ trong log hoặc repository | Secret manager, quyền tối thiểu, credential ngắn hạn khi có thể |
-| **Dependencies** | Phụ thuộc bị thay đổi độc hại hoặc có lỗ hổng quan trọng | Lockfile/digest, SCA, giám sát cập nhật và đánh giá rủi ro |
-| **Build provenance** | Không biết artifact được tạo từ mã nào | Metadata build, digest, ký/xác nhận nguồn gốc khi phù hợp |
-| **Infrastructure** | Quyền và cài đặt khác giữa môi trường gây lỗi | IaC, review, policy-as-code, kiểm tra cấu hình |
-| **Deploy authorization** | Ai cũng có thể thay đổi production không có dấu vết | RBAC, tài khoản dịch vụ được giới hạn, audit trail |
-| **Runtime** | Phiên bản mới mở rộng quyền hoặc làm lộ dữ liệu | Runtime security, monitoring, kiểm tra quyền server-side |
-| **Incident response** | Có lỗi nhưng không ai biết ai chịu trách nhiệm | On-call, runbook, rollback/roll-forward và liên lạc phù hợp |
+| **Source control** | Malicious code or unauthorized edits to release branches | Proper permissions, reviews/required checks, branch protection |
+| **Pipeline credentials** | Production tokens leaked in logs or repo | Secret managers, least privilege, short-lived credentials when feasible |
+| **Dependencies** | Compromised or vulnerable dependencies | Lockfiles/digests, SCA, update monitoring, and risk evaluation |
+| **Build provenance** | Unknown source behind an artifact | Build metadata, digests, provenance signing/attestation when suited |
+| **Infrastructure** | Environment permission/config drift causing bugs | IaC, reviews, policy-as-code, configuration audits |
+| **Deploy authorization** | Anyone altering production untracked | RBAC, scoped service accounts, audit trails |
+| **Runtime** | New version escalates privileges or leaks data | Runtime security, monitoring, server-side permission checks |
+| **Incident response** | Failures with unclear ownership | On-call, runbooks, rollback/roll-forward, and clear communication |
 
-### Policy-as-code có ích thế nào?
+### How Policy-as-Code Helps
 
-Thay vì phụ thuộc hoàn toàn vào kiểm tra miệng, nhóm có thể mô tả những điều kiện kiểm tra được thành **quy tắc tự động**, chẳng hạn:
+Instead of relying solely on verbal checks, teams can encode verifiable conditions into **automated rules**, such as:
 
 ~~~text
-IF artifact thiếu provenance bắt buộc:
-    KHÔNG deploy.
+IF artifact lacks mandatory provenance:
+    DO NOT deploy.
 
-IF kiểm thử phân quyền quan trọng thất bại:
-    KHÔNG deploy.
+IF critical authorization tests fail:
+    DO NOT deploy.
 
-IF migration không tương thích với phiên bản đang chạy:
-    KHÔNG deploy.
+IF migration is incompatible with running versions:
+    DO NOT deploy.
 
-IF canary vượt ngưỡng lỗi đã định nghĩa:
-    DỪNG rollout và kích hoạt xử lý.
+IF canary exceeds defined error threshold:
+    HALT rollout and trigger response.
 ~~~
 
-Không phải mọi đánh giá rủi ro có thể chuyển hoàn toàn thành mã. Threat modeling, đánh giá dữ liệu cá nhân, kiểm tra tuân thủ và những quyết định chính sách có thể vẫn cần con người ở **thời điểm thiết kế hoặc các mốc ngoại lệ**. Tự động hóa nên giúp con người tập trung vào đánh giá có giá trị, không hợp thức hóa việc bỏ kiểm soát.
+Not all risk assessments convert cleanly into code. Threat modeling, personal-data reviews, compliance audits, and policy judgments may still require humans at **design time or exception gates**. Automation should free humans for high-value judgment, not rubber-stamp skipping controls.
 
-### Tránh hai cực đoan
+### Avoiding Two Extremes
 
-- **“Có Continuous Deployment thì không được có bảo vệ thủ công”:** Sai. Vẫn cần cơ chế dừng khẩn, quyền quản trị và ngoại lệ hợp lệ.
-- **“Bảo mật phải duyệt bằng tay mọi bước mới an toàn”:** Không nhất thiết. Nhiều kiểm soát có thể được thực thi nhất quán hơn bằng tự động hóa và audit trail, miễn tổ chức đã đánh giá chính sách đúng.
+- **"With Continuous Deployment, no manual safeguards are allowed":** False. Emergency stops, governance rights, and valid exceptions remain essential.
+- **"Security requires manual sign-off at every step to be safe":** Not necessarily. Many controls run more consistently via automation and audit trails once policies are properly vetted.
 
-## 16. Từ thay đổi nhỏ đến độ an toàn: kích thước lô và quản lý flow
+## 16. From Small Changes to Safety: Batch Size and Flow Management
 
-Một deployment lớn chứa hàng trăm thay đổi khiến khi có sự cố, nhóm khó xác định nguyên nhân và rollback có thể ảnh hưởng nhiều chức năng. **Chia nhỏ thay đổi, tích hợp thường xuyên và giảm thời gian chờ** thường giúp phản hồi kỹ thuật dễ sử dụng hơn.
+A huge deployment bundling hundreds of changes makes incident root-causing hard and rollbacks risky across many features. **Splitting changes small, integrating frequently, and reducing wait times** usually makes engineering feedback easier to act on.
 
-Tuy nhiên, **nhỏ không có nghĩa không rủi ro**: một thay đổi một dòng có thể làm lộ dữ liệu hoặc tính sai học phí. Rủi ro phụ thuộc mức ảnh hưởng, cách thiết kế, điều kiện kiểm tra và khả năng phục hồi — không chỉ số dòng mã.
+However, **small does not mean risk-free**: a single-line edit can expose private data or miscalculate tuition. Risk depends on impact, design, verification coverage, and recoverability—not line count alone.
 
-### Dòng công việc thường có các nút thắt
+### Typical Workflow Bottlenecks
 
 ~~~mermaid
 flowchart LR
-    A["Ý tưởng / Product Backlog"] --> B["Developing"]
+    A["Idea / Product Backlog"] --> B["Developing"]
     B --> C["Code review"]
     C --> D["Build & tests"]
-    D --> E["Chờ môi trường / duyệt"]
+    D --> E["Waiting on environment / approval"]
     E --> F["Deploy"]
-    F --> G["Quan sát & phản hồi"]
-    C -. "WIP cao" .-> H["Chờ review kéo dài"]
-    E -. "Bottleneck" .-> I["Hàng đợi release"]
+    F --> G["Observation & feedback"]
+    C -. "High WIP" .-> H["Long review waits"]
+    E -. "Bottleneck" .-> I["Release queue"]
 ~~~
 
-Nhóm có CI rất nhanh nhưng **chờ hai tuần mới được deploy** chưa chắc nhận được phản hồi production sớm hơn. Continuous Delivery giúp giảm công việc thủ công và tăng **khả năng chọn mốc giao hàng**, còn Continuous Deployment giảm thêm độ trễ do quyết định triển khai thường lệ.
+A team with ultra-fast CI that **waits two weeks to deploy** still gets delayed production feedback. Continuous Delivery cuts manual work and increases **release-timing flexibility**, while Continuous Deployment further trims delays caused by routine deployment approvals.
 
-### Liên hệ Kanban
+### Kanban Connection
 
-| Chỉ số flow | Dùng để hỏi điều gì? | Ví dụ |
+| Flow Metric | What Question Does It Ask? | Example |
 | --- | --- | --- |
-| **WIP** | Bao nhiêu thay đổi đang làm nhưng chưa đạt điểm kết thúc đã chọn? | Nhiều feature chưa Done cùng chờ kiểm thử |
-| **Throughput** | Bao nhiêu work item thực sự hoàn tất trong một kỳ? | Số user story đạt Done trong tuần |
-| **Cycle time** | Từ lúc bắt đầu đến Done của một item mất bao lâu? | Story “Học tiếp” mất 6 ngày làm việc |
-| **Work item age** | Item đang dở nào đã kéo dài quá lâu? | Một yêu cầu chờ quyết định API 9 ngày |
-| **Deployment waiting time** | Từ lúc artifact đủ điều kiện đến deploy production phải chờ bao lâu? | Phải đợi release committee 10 ngày |
+| **WIP** | How many changes are started yet have not reached the finish line? | Many uncompleted features waiting on QA |
+| **Throughput** | How many work items genuinely complete in a period? | User stories reaching Done per week |
+| **Cycle time** | How long does an item take from start to Done? | "Continue Learning" story took 6 working days |
+| **Work item age** | Which active items have lingered too long? | Request waiting 9 days on an API decision |
+| **Deployment waiting time** | How long does a qualified artifact wait for production deploy? | Waiting 10 days for a release committee |
 
-**Không được đánh đồng throughput story với deployment frequency.** Một lần deploy có thể chứa nhiều story, và một story có thể liên quan nhiều deployments/flags. Cần định nghĩa đúng đơn vị để thấy chỗ nghẽn thật.
+**Do not equate story throughput with deployment frequency.** One deploy may hold multiple stories, and one story may span multiple deployments/flags. Define units accurately to spot real bottlenecks.
 
-### Giới hạn WIP hỗ trợ giao hàng ra sao?
+### How Limiting WIP Helps Delivery
 
-Nếu 12 story cùng đang Doing nhưng không có cái nào đạt Done, tự động hóa triển khai không giải quyết hết vấn đề. Nhóm có thể giảm số item mở mới, ưu tiên hoàn tất một lát cắt end-to-end và tháo chặn review/test. Khi lượng công việc đạt chuẩn để phát hành tăng ổn định, năng lực Continuous Delivery mới thực sự được sử dụng.
+If 12 stories sit in Doing with none reaching Done, deployment automation alone will not solve the problem. Reduce newly started items, prioritize completing one end-to-end slice, and clear review/test blocks. When qualified releasable output rises steadily, Continuous Delivery capability becomes truly exercised.
 
-## 17. Đo năng lực giao thay đổi: đừng chỉ đếm số lần deploy
+## 17. Measuring Change-Delivery Capability: Do Not Only Count Deploys
 
-Các nghiên cứu và thực hành **DevOps/DORA** thường sử dụng những chỉ số về **tốc độ đưa thay đổi tới người dùng và độ ổn định khi thay đổi**. Tên bộ chỉ số có thể được mở rộng hoặc trình bày khác nhau theo thời điểm, vì vậy dưới đây là những khái niệm thực hành cần hiểu, không phải khẳng định mọi bộ đo đều chỉ có đúng bốn chỉ số.
+**DevOps/DORA** research and practice often use metrics around **speed of delivering changes to users and stability during change**. Metric set names may expand or shift across editions, so the concepts below explain practical usage rather than claiming every framework has strictly four numbers.
 
-| Chỉ số/nhóm | Định nghĩa thực hành | Điều cần tránh |
+| Metric / Group | Practical Definition | What to Avoid |
 | --- | --- | --- |
-| **Deployment frequency** | Tần suất thay đổi được triển khai production, theo định nghĩa tổ chức | Tăng số deploy bằng cách triển khai rỗng hoặc chẻ nhỏ giả tạo |
-| **Change lead time** | Thời gian từ lúc thay đổi mã được ghi nhận theo điểm bắt đầu xác định tới production | Nhầm với lead time từ ý tưởng sản phẩm tới lúc người dùng nhận giá trị |
-| **Change failure rate** | Tỷ lệ thay đổi production gây suy giảm cần khắc phục, theo định nghĩa sự cố | Dùng số lỗi thô để so sánh nhóm có độ rủi ro sản phẩm rất khác |
-| **Failed-deployment recovery time** | Thời gian khôi phục dịch vụ sau một triển khai thất bại | Báo “rollback xong” khi dữ liệu người dùng vẫn bị hỏng |
-| **Deployment rework / tỷ lệ phục hồi ngoài kế hoạch** | Công sức sửa/làm lại do thay đổi production | Chỉ đo số deploy mà không đo chi phí hậu quả |
-| **Pipeline duration / reliability** | Thời gian và độ tin cậy của các chặng kiểm chứng | Bỏ test quan trọng để giảm thời gian chạy |
-| **Product outcome** | Hành vi người dùng và kết quả giá trị sau release | Suy ra hiệu quả sản phẩm chỉ từ tốc độ giao mã |
+| **Deployment frequency** | How often changes deploy to production, per org definition | Inflating counts via empty deploys or artificial slicing |
+| **Change lead time** | Elapsed time from defined code commit point to production | Confusing with lead time from product idea to user value |
+| **Change failure rate** | Ratio of production deployments/changes causing degradation needing remediation, per incident definition | Using raw defect counts to compare teams with vastly different product risks |
+| **Failed-deployment recovery time** | Time to restore service after a failed deployment | Reporting "rollback complete" while user data stays corrupted |
+| **Deployment rework / unplanned recovery rate** | Effort fixing/reworking production-induced issues | Measuring deploy counts without measuring fallout costs |
+| **Pipeline duration / reliability** | Duration and trustworthiness of verification stages | Dropping key tests to shrink run time |
+| **Product outcome** | User behavior and post-release value outcomes | Inferring product success solely from code-shipping speed |
 
-### Ví dụ hai nhóm có cùng deployment frequency
+### Example of Two Teams with Identical Deployment Frequency
 
-**Nhóm A:** deploy mỗi ngày, thường xuyên gây lỗi đăng nhập và phải khôi phục thủ công nhiều giờ.
+**Team A:** deploys daily, frequently breaks login, and spends hours on manual recovery.
 
-**Nhóm B:** deploy mỗi ngày, mỗi thay đổi nhỏ có kiểm thử và canary, lỗi hiếm và được phát hiện/phục hồi nhanh.
+**Team B:** deploys daily, keeps changes small with tests and canaries, rarely breaks, and detects/recovers rapidly.
 
-Cùng có một lần deploy mỗi ngày **không có nghĩa năng lực giao hàng tương đương**. Cần xem **độ ổn định, thời gian sửa sai, chất lượng dữ liệu và giá trị thực**.
+Deploying once per day **does not mean equal delivery capability**. Examine **stability, fix speed, data quality, and real value**.
 
-### Đo những mốc khác nhau phải ghi rõ
+### Clearly State Which Milestones Are Measured
 
-- “Từ **commit đến production**” là một loại lead time kỹ thuật.
-- “Từ **Product Backlog item được yêu cầu tới Increment Done**” là dòng công việc phát triển.
-- “Từ **ý tưởng đến người dùng nhận được tính năng**” là thời gian tới giá trị.
-- “Từ **release đến có đủ dữ liệu retention bảy ngày**” là độ trễ học về outcome.
+- "From **commit to production**" is a technical lead time.
+- "From **Product Backlog item started to Increment Done**" reflects development workflow.
+- "From **idea to users receiving the feature**" is time to value.
+- "From **release to seven-day retention evidence**" is outcome-learning latency.
 
-Không nên gộp thành một chỉ số mà không thống nhất ranh giới. Một đội có change lead time rất ngắn nhưng mất nhiều tháng chọn đúng vấn đề người dùng vẫn còn cơ hội cải tiến lớn ở phần phát hiện sản phẩm.
+Do not lump them into one metric without agreed boundaries. A team with ultra-short change lead time yet taking months to pick the right user problem still has huge room to improve in product discovery.
 
-## 18. Continuous Delivery và Continuous Deployment trong Scrum, Kanban, XP
+## 18. Continuous Delivery and Continuous Deployment in Scrum, Kanban, and XP
 
-Hai năng lực kỹ thuật này **không phải framework quản trị sản phẩm**. Chúng giúp tạo các Increment và nhận phản hồi với ít ma sát kỹ thuật hơn, còn mục tiêu và cách phối hợp được quyết định theo bối cảnh.
+These two technical capabilities **are not product management frameworks**. They help produce Increments and gather feedback with less technical friction, while goals and coordination are governed by context.
 
-### Với Scrum
+### With Scrum
 
-Scrum có **Sprint Goal, Product Backlog, Sprint Backlog, Increment** và các sự kiện kiểm tra/thích ứng. Scrum **không yêu cầu chỉ được triển khai vào cuối Sprint**.
+Scrum defines **Product Goal, Sprint Goal, Product Backlog, Sprint Backlog, Increment**, and inspect/adapt events. Scrum **never requires deploying only at Sprint end**.
 
-- Developers có thể tích hợp, kiểm thử và tạo nhiều Increment đáp ứng Definition of Done trong một Sprint.
-- Increment đủ điều kiện có thể được giao/phát hành **trước Sprint Review** nếu phù hợp.
-- Sprint Review giúp Scrum Team và bên liên quan kiểm tra kết quả sản phẩm; không phải bước phê duyệt bắt buộc để mã được deploy.
-- Continuous Delivery giúp Product Owner và Scrum Team có khả năng **chọn thời điểm giao giá trị** mà không phụ thuộc một kỳ phát hành cứng.
-- Continuous Deployment có thể giúp từng thay đổi đạt chuẩn tự tới production, nhưng việc **bật tính năng** vẫn có thể theo Sprint Goal, chiến lược rollout và phản hồi người dùng.
+- Developers can integrate, test, and produce multiple DoD-compliant Increments within one Sprint.
+- Qualified Increments can be delivered/released **prior to Sprint Review** when appropriate.
+- Sprint Review lets the Scrum Team and stakeholders inspect product outcomes; it is not a mandatory approval gate before code can deploy.
+- Continuous Delivery gives the Product Owner and Scrum Team the capability to **choose when to deliver value** independent of rigid release schedules.
+- Continuous Deployment can move qualified changes to production automatically, while **feature activation** can still follow Sprint Goals, rollout strategies, and user feedback.
 
-**Definition of Done** bảo vệ tính chất Increment. Một PBI chưa đạt Done không được gọi thành Increment hoàn tất chỉ vì pipeline đã build được mã.
+**Definition of Done** protects Increment integrity. An unfinished PBI never becomes a completed Increment merely because the pipeline built code.
 
-### Với Kanban
+### With Kanban
 
-Kanban giúp quan sát thay đổi từ Ready đến Developing, Test, Deploy và Done, với **Definition of Workflow, WIP, SLE và các flow metrics**. Một hàng đợi “Ready to Deploy” dài cho thấy vấn đề có thể nằm ở khâu phát hành chứ không phải coding.
+Kanban visualizes changes from Ready through Developing, Test, Deploy, and Done, using **Definition of Workflow, WIP, SLE, and flow metrics**. A long "Ready to Deploy" queue points to a release bottleneck rather than coding speed.
 
-Nhóm theo Kanban có thể triển khai theo dòng liên tục mà không cần Sprint cố định. Nhưng muốn dự báo đáng tin, cần theo dõi biến thiên theo loại việc và phát hiện **work item age** trước khi những thay đổi bị kẹt quá lâu.
+Kanban teams can deploy continuously without fixed Sprints. Yet reliable forecasting still requires tracking variance by work-item type and watching **work item age** before changes stall too long.
 
-### Với Extreme Programming (XP)
+### With Extreme Programming (XP)
 
-Các thực hành **TDD/test-first, continuous integration, refactoring, pair programming, simple design và small releases** giảm chi phí thay đổi. CI/CD tạo hạ tầng thực thi để những nguyên tắc đó khả thi ở quy mô đội ngũ và production.
+Practices like **TDD/test-first, continuous integration, refactoring, pair programming, simple design, and small releases** lower the cost of change. CI/CD builds the execution infrastructure making those principles workable at team and production scale.
 
-Không có TDD không đồng nghĩa không thể Continuous Delivery; nhưng **thiếu kỷ luật kiểm thử, tích hợp và thiết kế có thể khiến pipeline nhanh mà không đáng tin**. XP giúp giảm nhu cầu kiểm tra tay lặp đi lặp lại bằng những vòng phản hồi kỹ thuật nhỏ.
+Not practicing TDD does not preclude Continuous Delivery; however, **lacking test, integration, and design discipline yields fast yet untrustworthy pipelines**. XP cuts repetitive manual checking via tight technical feedback loops.
 
-### Ba khía cạnh luôn cần đi cùng
+### Three Dimensions That Must Move Together
 
-| Khía cạnh | Câu hỏi | Thực hành liên quan |
+| Dimension | Question | Related Practices |
 | --- | --- | --- |
-| **Giá trị và ưu tiên** | Chúng ta nên tạo khả năng gì cho ai? | Product Goal, user stories, backlog, nghiên cứu người dùng |
-| **Năng lực giao kỹ thuật** | Làm thế nào đưa thay đổi đúng chuẩn tới production? | CI, Continuous Delivery/Deployment, XP, kiểm thử, rollout |
-| **Dòng công việc và phản hồi** | Việc bị chặn ở đâu, người dùng đã phản hồi gì? | Kanban, flow metrics, monitoring, Sprint Review/retrospective |
+| **Value and priority** | What capability should we build for whom? | Product Goal, user stories, backlog, user research |
+| **Technical delivery capability** | How do we ship compliant changes safely to production? | CI, Continuous Delivery/Deployment, XP, testing, rollouts |
+| **Workflow and feedback** | Where is work blocked, and what did users tell us? | Kanban, flow metrics, monitoring, Sprint Review/retrospective |
 
-Nếu chỉ tối ưu một khía cạnh, nhóm có thể **giao nhanh sản phẩm sai**, hoặc **chọn đúng giá trị nhưng không thể đưa đến người dùng kịp thời**.
+Optimizing only one dimension risks **shipping the wrong product fast**, or **picking the right value yet failing to get it to users on time**.
 
-## 19. Tình huống xuyên suốt: nền tảng học trực tuyến đi từ CI tới triển khai tự động
+## 19. End-to-End Scenario: Online Learning Platform Going from CI to Automated Deployment
 
-Đây là **case study giả định**; mốc thời gian, mức rollout và kết quả minh họa không phải số liệu của một dự án thật.
+This is a **hypothetical case study**; timelines, rollout tiers, and illustrative results are not real project data.
 
-### 19.1. Nhu cầu sản phẩm
+### 19.1. Product Need
 
-Người học muốn nhấn “Học tiếp” để quay về đúng bài đang dở. Product Owner chia chức năng thành các lát cắt:
+Learners want to click "Continue Learning" to jump back to their exact in-progress lesson. The Product Owner splits the capability into slices:
 
-| Lát cắt | Giá trị | Rủi ro cần kiểm chứng |
+| Slice | Value | Risks Needing Verification |
 | --- | --- | --- |
-| **S1** — Hiển thị bài đang dở trên cùng thiết bị | Giảm thời gian tìm lại bài | Truy xuất đúng tài khoản, dữ liệu checkpoint hợp lệ |
-| **S2** — Tiếp tục trên thiết bị thứ hai | Người học chuyển thiết bị thuận tiện | Thứ tự và tính nhất quán của cập nhật |
-| **S3** — Thông báo trạng thái khi mất mạng | Người học không bị hiểu lầm là đã lưu | Retry, dữ liệu trùng, xung đột và khôi phục |
-| **S4** — Cải thiện hành vi khi khóa học hết quyền | Trải nghiệm rõ hơn khi bị chặn nội dung | Không được mở nội dung được bảo vệ |
+| **S1** — Show in-progress lesson on same device | Cuts search time | Correct account retrieval, valid checkpoint data |
+| **S2** — Resume on a second device | Seamless device switching | Update ordering and consistency |
+| **S3** — Status feedback on network loss | Prevents learners thinking progress saved falsely | Retries, duplicates, conflicts, and recovery |
+| **S4** — Improved handling when course access expires | Clear UX when content is blocked | Never serve protected content |
 
-**Quyền truy cập và dữ liệu đúng** là điều kiện xuyên suốt ngay từ S1, không phải được hoãn tới S4.
+**Access permissions and accurate data** apply from S1 onward, never deferred until S4.
 
-### 19.2. Giai đoạn đầu: CI có nhưng phát hành theo đợt lớn
+### 19.2. Initial Stage: CI Exists Yet Releases Are Large Batches
 
-Nhóm đã có:
+The team currently has:
 
-- Build và unit tests tự động mỗi lần merge.
-- Integration tests chạy không thường xuyên, nhiều bài phải kiểm tra bằng tay.
-- Mỗi cuối tháng một người vận hành copy artifact vào server.
-- Migration database được thực hiện bằng các bước ghi trong chat nội bộ.
-- Sự cố được phát hiện khi khách hàng báo; chưa có chỉ số riêng cho lỗi checkpoint.
+- Automated builds and unit tests on merge.
+- Infrequently run integration tests, with many manual checks.
+- Monthly manual artifact copying onto servers by one operator.
+- Database migrations executed from steps pasted in internal chat.
+- Incidents surfaced via customer complaints; no dedicated metric for checkpoint errors.
 
-**Chẩn đoán:** CI mới bao phủ một phần; đường đến production **không tự động, khó lặp lại và có nhiều điểm phụ thuộc vào con người**. Chưa thể khẳng định có Continuous Delivery đáng tin, càng không phải Continuous Deployment.
+**Diagnosis:** CI covers only part of the path; the road to production is **manual, unrepeatable, and heavily person-dependent**. They cannot yet claim reliable Continuous Delivery, much less Continuous Deployment.
 
-### 19.3. Cải thiện để đạt Continuous Delivery
+### 19.3. Improving to Reach Continuous Delivery
 
-Nhóm chọn mục tiêu đầu: “Mỗi khi S1 đạt Definition of Done và các gate bắt buộc, có thể triển khai theo yêu cầu bằng quy trình có kiểm chứng”.
+The team sets an initial target: "Whenever S1 meets the Definition of Done and mandatory gates, it can deploy on demand via a verified workflow."
 
-Các thay đổi:
+Changes:
 
-1. Tự động kiểm thử phân quyền cho API checkpoint, bao gồm người dùng truy cập sai ID.
-2. Thêm integration tests và smoke tests cho luồng học tiếp cơ bản.
-3. Build một artifact có digest, lưu bản và metadata kiểm tra.
-4. Tự động triển khai artifact đó tới staging và xác minh.
-5. Đưa migration vào quy trình có version, kiểm tra tương thích khi old/new versions cùng chạy.
-6. Chuẩn hóa việc deploy production bằng pipeline theo yêu cầu, không copy file thủ công.
-7. Thêm monitoring tỷ lệ ghi checkpoint thất bại, số lần mở sai bài và cảnh báo bảo mật.
-8. Ghi rõ người chịu trách nhiệm khi deploy lỗi và cách giảm tác động.
+1. Automate authorization tests for the checkpoint API, including wrong-ID access attempts.
+2. Add integration and smoke tests for the basic continue-learning flow.
+3. Build one digest-identified artifact, storing versions and check metadata.
+4. Auto-deploy that artifact to staging and verify it.
+5. Move migrations into a versioned workflow checking compatibility when old/new versions coexist.
+6. Standardize production deploys via an on-demand pipeline—no manual file copies.
+7. Monitor checkpoint write-failure rates, wrong-lesson opens, and security alerts.
+8. Assign clear incident ownership and blast-radius mitigation steps for failed deploys.
 
-**Kết quả mong muốn:** Khi phát hành S1, nhóm không cần một tuần đóng gói riêng; phiên bản đã kiểm tra **sẵn sàng triển khai khi có quyết định hợp lệ**. Đây là năng lực Continuous Delivery. Chưa cần tự động đưa mọi thay đổi lên production.
+**Desired result:** When shipping S1, the team skips dedicated packaging weeks; verified versions are **deploy-ready upon valid decision**. That is Continuous Delivery—no need yet to auto-deploy every change straight to production.
 
-### 19.4. Quyết định khi nào phát hành S1
+### 19.4. Deciding When to Release S1
 
-Giả sử Product Owner muốn thử với một nhóm học viên đăng ký tự nguyện. Nhóm thực hiện:
+Suppose the Product Owner trials S1 with opt-in learners. The team executes:
 
 ~~~text
-CI và toàn bộ gates bắt buộc: PASS
-Artifact: định danh rõ, đã kiểm tra trên staging
-Yêu cầu phát hành: được xác nhận
-Pipeline: deploy artifact đã kiểm tra lên production
-Feature flag: bật cho nhóm thử nghiệm theo chính sách
-Monitoring: quan sát dữ liệu và lỗi
-Kết quả: đo hành vi "Học tiếp", xử lý phản hồi
+CI and all mandatory gates: PASS
+Artifact: clearly identified, verified on staging
+Release request: confirmed
+Pipeline: deploy verified artifact to production
+Feature flag: enabled for pilot cohort per policy
+Monitoring: watch data and errors
+Outcome: measure "Continue Learning" behavior, process feedback
 ~~~
 
-**Đã deploy** và **đã release cho nhóm thử** là hai mốc khác nhau; người phụ trách phải nắm cả hai.
+**Deployed** and **released to pilot** are two separate milestones; accountable owners must track both.
 
-### 19.5. Cân nhắc Continuous Deployment
+### 19.5. Considering Continuous Deployment
 
-Sau một số chu kỳ, nhóm quan sát rằng:
+After several cycles, the team observes:
 
-- Pipeline có độ tin cậy cao và test quan trọng được bảo trì tốt.
-- Đa số thay đổi nhỏ không cần quyết định thời điểm riêng.
-- Có hệ thống canary, smoke checks, health metrics và dừng rollout khi rủi ro.
-- Quy trình bảo mật, truy vết và quyền triển khai đáp ứng chính sách.
-- Có người chịu trách nhiệm vận hành và phương án sửa lỗi khi production thay đổi.
+- High pipeline reliability and well-maintained critical tests.
+- Most small changes do not need separate timing decisions.
+- Canaries, smoke checks, health metrics, and risk-triggered rollout halts exist.
+- Security, provenance, and deploy permissions satisfy policies.
+- Clear operational owners and fix paths exist for production changes.
 
-Nhóm có thể thử chuyển **một lớp thay đổi phù hợp** sang Continuous Deployment: sau khi mọi gate đạt, thay đổi tự lên production, ban đầu với exposure có kiểm soát. Với thay đổi **migration phá tương thích, dữ liệu nhạy cảm hoặc chính sách đòi kiểm tra thêm**, nhóm không giả định tự động hóa toàn bộ ngay.
+The team can pilot moving **an appropriate class of changes** to Continuous Deployment: once all gates pass, changes deploy automatically to production, initially with controlled exposure. For **compatibility-breaking migrations, sensitive data, or policies demanding extra scrutiny**, do not assume full automation overnight.
 
-**Bài học:** Continuous Deployment là **quyết định vận hành dựa trên năng lực kiểm soát rủi ro**, không chỉ bật một tùy chọn “auto deploy”.
+**Lesson:** Continuous Deployment is an **operational decision grounded in risk-control capability**, not merely flipping an "auto-deploy" switch.
 
-### 19.6. Sự cố giả định: API trả sai checkpoint cho một số học viên
+### 19.6. Hypothetical Incident: API Returns Wrong Checkpoint for Some Learners
 
-Trong một canary, nhóm thấy số lần “mở bài không phù hợp checkpoint” tăng. Tuy tỷ lệ HTTP error vẫn bình thường, đây là lỗi nghiệp vụ nghiêm trọng.
+During a canary, the team observes rising "opened lesson mismatching checkpoint" events. Though HTTP error rates remain normal, this is a severe business defect.
 
-Quy trình phản ứng:
+Response procedure:
 
-1. Dừng tăng traffic và không bật tính năng cho thêm người dùng.
-2. Nếu flag có thể tắt an toàn, tắt luồng mới cho nhóm thử; nếu cần, rollback/roll-forward artifact.
-3. Kiểm tra **dữ liệu tiến độ đã ghi** để xác định có bị mất/sai không; không giả định rollback code đã sửa dữ liệu.
-4. Thông báo cho người chịu trách nhiệm sản phẩm/vận hành theo mức ảnh hưởng, hỗ trợ người dùng theo chính sách.
-5. Tạo kiểm thử hồi quy và bổ sung business guardrail trước khi rollout lại.
-6. Cập nhật Product Backlog, Sprint Backlog hoặc workflow theo cách nhóm đang vận hành.
+1. Halt traffic ramp-up and stop enabling the feature for more users.
+2. If toggling the flag off is safe, disable the new flow for the pilot group; if needed, rollback/roll-forward the artifact.
+3. Inspect **persisted progress data** to check for loss/corruption; never assume code rollback fixed data.
+4. Notify product/operations owners per impact severity and support affected users per policy.
+5. Create regression tests and add business guardrails before re-rolling out.
+6. Update the Product Backlog, Sprint Backlog, or workflow per team practice.
 
-**Tự động triển khai tốt phải đi cùng khả năng tự động nhận tín hiệu xấu và phản ứng có trách nhiệm.**
+**Good auto-deployment must pair with automated bad-signal detection and responsible response.**
 
-### 19.7. Phản hồi giá trị khác phản hồi kỹ thuật
+### 19.7. Value Feedback Differs from Technical Feedback
 
-Sau khi S1 hoạt động ổn định, nhóm có thể phát hiện học viên vẫn khó nhận ra nút. Điều đó không chứng minh pipeline kém: **pipeline có thể giao chính xác một trải nghiệm chưa phù hợp**. Product Owner và Developers cần quan sát người học, điều chỉnh story hoặc thiết kế.
+Once S1 runs stably, the team might discover learners still miss the button. That does not mean the pipeline failed: **a pipeline can accurately deliver an unsuitable UX**. The Product Owner and Developers must observe learners and adjust stories or design.
 
-Ngược lại, người dùng có thể thích trải nghiệm nhưng dữ liệu tiến độ bị sai; nhóm phải bảo vệ an toàn trước khi mở rộng. **Cả phản hồi kỹ thuật và phản hồi giá trị đều cần thiết cho Agile**.
+Conversely, users might love the UX while progress data corrupts; safety must be secured before expanding. **Both technical feedback and value feedback are vital for Agile**.
 
-## 20. Chọn Continuous Delivery hay Continuous Deployment theo bối cảnh
+## 20. Choosing Continuous Delivery vs. Continuous Deployment by Context
 
-Không có bảng xếp hạng “Continuous Deployment luôn tốt hơn Continuous Delivery” phù hợp với mọi sản phẩm. Cần xác định **rủi ro, năng lực và mục tiêu phản hồi**.
+No universal ranking claims "Continuous Deployment always beats Continuous Delivery" across all products. Assess **risk, capability, and feedback goals**.
 
-| Bối cảnh | Hướng thường đáng cân nhắc | Câu hỏi cần làm rõ |
+| Context | Direction Worth Considering | Questions to Clarify |
 | --- | --- | --- |
-| Nền tảng dịch vụ web có kiểm thử/quan sát tốt, thay đổi nhỏ | Continuous Deployment cho những thay đổi đủ điều kiện; exposure có thể tiến dần | Nếu bản mới gây lỗi, canary/flag/rollback có chặn nhanh không? |
-| Hệ thống đang deploy tay hiếm, test thiếu | Xây Continuous Delivery đáng tin trước | Có thể tái tạo build, kiểm thử và deploy an toàn theo yêu cầu không? |
-| Phần mềm nhúng cần cấp chứng nhận riêng hoặc quy trình bên ngoài | Continuous Delivery cho artifact đã kiểm chứng; phát hành theo nghĩa vụ | “Production” ở đây có nghĩa gì, và ai có quyền phát hành tới thiết bị? |
-| Nền tảng xử lý dữ liệu nhạy cảm, migration phức tạp | Cơ chế phân lớp theo rủi ro; pipeline mạnh, có thể giữ gate người cho thay đổi đặc biệt | Những thay đổi nào có thể tự deploy, thay đổi nào đòi kiểm tra trước? |
-| Ứng dụng có nhiều tính năng đang thí nghiệm | Deploy có thể tự động; release/exposure có chiến lược flag hoặc cohort | Mẫu người dùng, quan sát và cơ chế tắt có đáng tin không? |
-| Nhóm sản phẩm nhỏ, ít người on-call | Continuous Delivery trước; đánh giá khả năng tự deploy ngoài giờ cẩn thận | Ai xử lý lỗi, pipeline có giới hạn thời gian triển khai và bảo vệ năng lực nhóm không? |
+| Web service platform with strong tests/observability, small edits | Continuous Deployment for qualified edits; progressive exposure | If a new version fails, can canary/flags/rollback stop it fast? |
+| System with rare manual deploys and weak tests | Build reliable Continuous Delivery first | Can builds, tests, and deploys repeat safely on demand? |
+| Embedded software needing external certification or workflows | Continuous Delivery for verified artifacts; release per obligations | What does "production" mean here, and who authorizes device rollouts? |
+| Sensitive-data platform, complex migrations | Risk-tiered approach; strong pipeline, keep human gates for special edits | Which edits auto-deploy, and which demand prior checks? |
+| App running many experimental features | Auto-deploy possible; flag or cohort-controlled release/exposure | Are user sampling, monitoring, and kill switches trustworthy? |
+| Small product team with thin on-call coverage | Continuous Delivery first; weigh off-hours auto-deploys carefully | Who handles failures, does the pipeline enforce deploy windows and protect team health? |
 
-### Một khung quyết định sáu câu hỏi
+### A Six-Question Decision Framework
 
-1. **Thay đổi có thể được kiểm chứng tự động đến mức nào?** Những rủi ro nào chưa có tín hiệu?
-2. **Hậu quả nếu sai là gì?** Chỉ ảnh hưởng giao diện hay có thể mất dữ liệu, tài chính, quyền riêng tư?
-3. **Khả năng phát hiện và phục hồi ra sao?** Có giám sát, rollback/roll-forward, feature flag, backup cần thiết?
-4. **Có nghĩa vụ phê duyệt thật sự không?** Pháp lý, hợp đồng, phối hợp đối tác, quản trị thay đổi?
-5. **Môi trường và artifact có đủ nhất quán?** Có kiểm soát cấu hình, migration, dependency và quyền truy cập?
-6. **Độ trễ chờ deploy có phải nút thắt chính?** Hay nhóm đang kẹt ở phân tích nhu cầu, kiểm thử hoặc WIP quá cao?
+1. **To what extent can changes be verified automatically?** Which risks lack signals?
+2. **What is the fallout if wrong?** Cosmetic UI issue, or lost data, money, or privacy?
+3. **What are detection and recovery capabilities?** Are monitoring, rollback/roll-forward, feature flags, and backups ready?
+4. **Are there genuine approval obligations?** Legal, contractual, partner coordination, change governance?
+5. **Are environments and artifacts consistent enough?** Are configs, migrations, dependencies, and permissions governed?
+6. **Is deployment wait time the main bottleneck?** Or is the team stuck in requirement discovery, testing, or excessive WIP?
 
-Nếu câu trả lời cho phần lớn câu hỏi còn mơ hồ, **đầu tư vào Continuous Delivery vững chắc và khả năng quan sát** có thể tạo nhiều giá trị hơn bật Continuous Deployment ngay.
+If most answers remain murky, **investing in solid Continuous Delivery and observability** yields more value than turning on Continuous Deployment prematurely.
 
-## 21. Lộ trình triển khai từ CI đến khả năng giao hàng đáng tin
+## 21. Implementation Roadmap from CI to Reliable Delivery Capability
 
-Dưới đây là **lộ trình gợi ý**, không phải các bước chứng nhận bắt buộc.
+Below is a **suggested roadmap**, not mandatory certification steps.
 
-### Bước 1 — mô tả đường đi hiện tại
+### Step 1 — Map the Current Path
 
-Theo dõi một thay đổi thật:
+Follow one real change:
 
 ~~~text
 Code change
@@ -772,301 +772,301 @@ Code change
   → feedback
 ~~~
 
-Ghi **điểm chờ, thao tác thủ công, trách nhiệm, điều kiện kiểm chứng, lỗi thường gặp và thời gian**. Không thể tối ưu nơi tắc nếu chưa thống nhất đường đi.
+Record **waits, manual steps, owners, verification criteria, recurring defects, and durations**. You cannot optimize bottlenecks without agreeing on the path.
 
-### Bước 2 — làm CI đáng tin
+### Step 2 — Make CI Trustworthy
 
-- Developers tích hợp thay đổi nhỏ, tránh branch sống quá lâu.
-- Mọi thay đổi quan trọng có build và bộ kiểm tra nhanh đáng tin.
-- Nhánh chính luôn được quan tâm sửa khi pipeline thất bại.
-- Bổ sung kiểm thử theo rủi ro thực, không chỉ tăng coverage để đẹp báo cáo.
-- Theo dõi và giải quyết flaky tests.
+- Developers integrate small changes, avoiding long-lived branches.
+- Important edits have reliable builds and fast check suites.
+- Main branch failures get prompt attention.
+- Add tests by real risk, not inflating coverage just for pretty reports.
+- Track and resolve flaky tests.
 
-**Điều kiện kiểm tra:** Khi một thay đổi làm hỏng hành vi đã kiểm thử, nhóm nhận tín hiệu đủ sớm để xử lý trước khi tích lũy nhiều thay đổi khác.
+**Check condition:** When a change breaks tested behavior, the team gets early signals quickly enough to fix before stacking more edits.
 
-### Bước 3 — tạo artifact và pipeline deploy lặp lại
+### Step 3 — Build Repeatable Artifacts and Deploy Pipelines
 
-- Artifact có version/digest và nguồn gốc xác định.
-- Hạn chế tạo lại artifact khác nhau ở mỗi môi trường.
-- Quản lý cấu hình và secrets tách khỏi artifact, theo quyền tối thiểu.
-- Tự động triển khai staging, kiểm tra hợp đồng, migration và smoke.
-- Chuẩn hóa production deploy, audit trail và quy trình phục hồi.
+- Artifacts carry clear versions/digests and provenance.
+- Avoid rebuilding different artifacts per environment.
+- Manage configs and secrets outside source/artifacts with least privilege.
+- Auto-deploy to staging; check contracts, migrations, and smoke behavior.
+- Standardize production deploys, audit trails, and recovery workflows.
 
-**Điều kiện kiểm tra:** Với artifact đã qua gate, nhóm có thể triển khai theo yêu cầu mà không cần thao tác bí mật và không phá các điều kiện chất lượng.
+**Check condition:** Given a gate-passed artifact, the team can deploy on demand without secret manual steps or bypassing quality conditions.
 
-### Bước 4 — đạt Continuous Delivery
+### Step 4 — Achieve Continuous Delivery
 
-- Các thay đổi đủ điều kiện liên tục ở trạng thái có thể giao.
-- Có đường triển khai production rõ và lặp lại.
-- Quyết định thời điểm hoặc đối tượng release không buộc build lại ứng dụng.
-- Biết cách xử lý khi môi trường, cấu hình hoặc dữ liệu lệch kỳ vọng.
-- Có giám sát sau deploy và khả năng dừng phát hành.
+- Qualified changes continuously stay in a deliverable state.
+- Clear, repeatable production deployment path exists.
+- Choosing release timing or cohorts never requires rebuilding the app.
+- Team knows how to respond when environments, configs, or data drift.
+- Post-deploy monitoring and rollout-stop capability exist.
 
-**Điều kiện kiểm tra:** Nhóm không phải gom mã trong nhiều tuần để “ổn định trước release”; bản phù hợp có thể được triển khai khi được chọn, với rủi ro chấp nhận được.
+**Check condition:** The team avoids weeks of code freezes to "stabilize before release"; qualified builds deploy when chosen at acceptable risk.
 
-### Bước 5 — thử Continuous Deployment có kiểm soát
+### Step 5 — Pilot Controlled Continuous Deployment
 
-1. Chọn loại thay đổi tương đối nhỏ, dễ quan sát và có mức rủi ro phù hợp.
-2. Thể hiện các quality/policy gates thành điều kiện tự động.
-3. Bật auto deploy trên đường thay đổi bình thường của loại đã chọn.
-4. Áp canary/progressive rollout hoặc cơ chế bảo vệ phù hợp.
-5. Theo dõi thời gian phát hiện, tỷ lệ lỗi, thời gian phục hồi và sức khỏe nhóm.
-6. Giữ cơ chế **pause** và quay lại Continuous Delivery theo yêu cầu khi cần.
+1. Pick relatively small, observable, risk-appropriate change types.
+2. Express quality/policy gates as automated checks.
+3. Enable auto-deploy on the normal path for selected change types.
+4. Apply canary/progressive rollout or suitable safeguards.
+5. Watch detection time, failure rate, recovery time, and team health.
+6. Retain a **pause** switch and fallback to on-demand Continuous Delivery when needed.
 
-**Điều kiện kiểm tra:** Tần suất tăng nhưng chất lượng và năng lực phản ứng vẫn được bảo vệ; các bên hiểu cách triển khai tự động tương tác với chính sách release.
+**Check condition:** Frequency rises while quality and response capability stay protected; stakeholders understand how auto-deployment interacts with release policies.
 
-### Bước 6 — dùng phản hồi để cải tiến lâu dài
+### Step 6 — Use Feedback for Long-Term Improvement
 
-Thường xuyên xem xét:
+Regularly examine:
 
-- Pipeline đang mắc ở đâu?
-- Gate nào cảnh báo giả, gate nào còn thiếu?
-- Loại thay đổi nào gây lỗi production?
-- Thay đổi nhỏ có tạo Increment dùng được và giá trị cho người dùng?
-- Có cần điều chỉnh WIP, ownership, CI hoặc môi trường thử?
-- Quy trình có bền vững với on-call và thời gian làm việc không?
+- Where is the pipeline stalling?
+- Which gates give false alarms, and which are missing?
+- Which change types cause production defects?
+- Do small changes yield usable Increments and user value?
+- Do WIP, ownership, CI, or test environments need adjustment?
+- Is the process sustainable for on-call and working hours?
 
-**Mục tiêu không phải “đạt được CD rồi dừng” mà là một năng lực học hỏi và giao hàng có thể duy trì.**
+**The goal is not "reach CD and stop," but sustaining a learning and delivery capability.**
 
-## 22. Những phản mẫu thường gặp
+## 22. Common Anti-Patterns
 
-### 22.1. Gọi CI xanh là Continuous Delivery
+### 22.1. Calling Green CI "Continuous Delivery"
 
-Một build thành công không có nghĩa có thể tự tin triển khai production. Cần quy trình đóng gói, xác minh artifact, cấu hình, migration, triển khai và ứng phó.
+A successful build does not guarantee safe production deployment. Packaging, artifact verification, configs, migrations, deploy mechanics, and incident response are still required.
 
-### 22.2. Gọi deploy mỗi tháng là Continuous Deployment chỉ vì chạy bằng script
+### 22.2. Calling Monthly Scripted Deploys "Continuous Deployment"
 
-Một script deploy theo yêu cầu có thể là bước tiến tốt cho Continuous Delivery. Nhưng nếu phải đợi phê duyệt tay thường lệ và một lịch cố định cho mọi thay đổi, nó **không phải mô hình tự động deploy mọi thay đổi đủ điều kiện**.
+An on-demand deploy script can be a fine step toward Continuous Delivery. Yet if routine manual approvals and fixed monthly schedules govern all changes, it is **not automatic deployment of every qualified change**.
 
-### 22.3. Nhầm Continuous Delivery với deploy hoàn toàn thủ công
+### 22.3. Confusing Continuous Delivery with Fully Manual Deployment
 
-Continuous Delivery **không yêu cầu copy file hay chạy lệnh tay**. Khả năng triển khai theo yêu cầu phải đáng tin và nên tự động hóa mạnh. Bước chọn thời điểm khác với cách thực hiện triển khai.
+Continuous Delivery **does not require copying files or typing manual server commands**. On-demand deploy capability must be reliable and strongly automated. Picking timing differs from executing deployment mechanics.
 
-### 22.4. Tự động deploy nhưng không có khả năng dừng hoặc phục hồi
+### 22.4. Auto-Deploying Without Stop or Recovery Capability
 
-Đưa phiên bản sai đến production nhanh có thể làm rủi ro tăng. Cần observability, guardrails, ownership và phương án rollback/roll-forward thích hợp.
+Shipping faulty versions fast raises risk. Observability, guardrails, ownership, and suitable rollback/roll-forward plans are mandatory.
 
-### 22.5. Cho rằng kiểm thử tự động chứng minh tuyệt đối an toàn
+### 22.5. Assuming Automated Tests Prove Absolute Safety
 
-CI xanh chỉ có giá trị trong phạm vi ca thử và công cụ hiện có. Thiếu bài kiểm thử phân quyền, mất dữ liệu hoặc contract có thể khiến sản phẩm vẫn sai.
+Green CI is only as valid as current test cases and tools. Missing authorization, data-loss, or contract checks still leave products broken.
 
-### 22.6. Chỉ tăng deployment frequency làm KPI
+### 22.6. Turning Deployment Frequency into the Sole KPI
 
-Đếm lần deploy mà bỏ qua change failure rate, thời gian phục hồi, chất lượng dữ liệu và outcome dẫn đến tối ưu sai. Không nên thưởng/phạt từng người bằng số deploy.
+Counting deploys while ignoring change failure rate, recovery time, data quality, and outcomes drives perverse optimization. Never reward/punish individuals by deploy counts.
 
-### 22.7. Build lại một artifact khác ở mỗi môi trường
+### 22.7. Rebuilding a Separate Artifact per Environment
 
-Nếu production chạy bản nhị phân không trùng bản đã qua test staging, bằng chứng chất lượng bị suy yếu. Nên giữ artifact được định danh và promote cùng bản, với cấu hình được kiểm soát.
+If production runs binaries different from what passed staging, quality evidence weakens. Keep identified artifacts and promote the exact build with governed configs.
 
-### 22.8. Để database migration phá tương thích trong một bước
+### 22.8. Making Compatibility-Breaking Database Migrations in One Step
 
-Ứng dụng cũ/mới cùng chạy sẽ hỏng nếu schema bị thay đổi đột ngột. Dùng chiến lược tương thích, mở rộng rồi thu hẹp khi đủ điều kiện; hiểu giới hạn của rollback.
+Coexisting old/new app instances crash if schemas change abruptly. Use compatible expand-then-contract strategies when qualified; understand rollback limits.
 
-### 22.9. Lạm dụng feature flags
+### 22.9. Misusing Feature Flags
 
-Flags không thay thế authorization server-side, không tự sửa lỗi dữ liệu và có thể tăng nợ kỹ thuật. Cần owner, kiểm thử trạng thái và kế hoạch loại bỏ.
+Flags do not replace server-side authorization, auto-fix data bugs, or remove technical debt. Keep owners, state tests, and cleanup plans.
 
-### 22.10. Bỏ qua quy tắc dữ liệu vì release chỉ cho 1% người dùng
+### 22.10. Skipping Data Rules Because Release Targets Only 1% of Users
 
-Một lỗi làm lộ dữ liệu hoặc ghi tiến độ sai vẫn gây hại cho nhóm 1%. Rollout hẹp giới hạn phạm vi tác động **nhưng không hợp thức hóa** việc bỏ kiểm tra bắt buộc.
+Data-leak or progress-corruption bugs still harm that 1%. Narrow rollouts limit blast radius **yet never excuse** skipping mandatory checks.
 
-### 22.11. Pipeline quá chậm rồi bỏ kiểm thử để nhanh lên
+### 22.11. Dropping Tests to Speed Up a Slow Pipeline
 
-Đầu tư vào phân tầng phản hồi, dữ liệu thử, môi trường và sửa flaky tests trước khi cắt bỏ kiểm tra quan trọng. Tốc độ pipeline không phải mục tiêu duy nhất.
+Invest in tiered feedback, test data, environments, and fixing flaky tests before cutting critical verification. Pipeline speed is not the sole goal.
 
-### 22.12. Giữ nhánh sống quá lâu
+### 22.12. Keeping Long-Lived Branches
 
-CI chỉ chạy khi merge sau ba tuần khiến phản hồi tích hợp muộn. Chia thay đổi nhỏ, tích hợp thường xuyên và dùng kỹ thuật bảo vệ hành vi chưa sẵn sàng.
+Running CI only when merging after three weeks delays integration feedback. Split changes small, integrate frequently, and guard unready behavior cleanly.
 
-### 22.13. Chỉ tối ưu bước deploy, bỏ qua nút thắt sản phẩm
+### 22.13. Optimizing Deploy Steps While Ignoring Product Bottlenecks
 
-Một nhóm có thể tự deploy trong vài phút nhưng mất hai tháng mới xác định được story đúng. Hãy đo end-to-end và cải tiến cách làm rõ nhu cầu, ưu tiên, tách story và kiểm tra giá trị.
+A team can deploy in minutes yet spend two months figuring out the right story. Measure end-to-end and improve discovery, prioritization, story splitting, and value validation.
 
-### 22.14. Dùng “Agile” để bỏ trách nhiệm phê duyệt thật
+### 22.14. Using "Agile" to Bypass Real Approval Obligations
 
-Nếu có nghĩa vụ tuân thủ hoặc chính sách bắt buộc, cần đáp ứng và tìm cách thực hiện nhất quán. Không đánh đổi an toàn/pháp lý chỉ để đạt nhãn Continuous Deployment.
+If compliance or mandatory policies apply, satisfy them consistently. Never trade safety or legal duties merely to claim Continuous Deployment.
 
-### 22.15. Triển khai ngoài giờ không có cơ chế hỗ trợ
+### 22.15. Deploying Off-Hours Without Support Coverage
 
-Auto deploy vào thời điểm không có khả năng giám sát và xử lý có thể kéo dài hậu quả. Thiết kế chính sách triển khai theo mức rủi ro, phạm vi, tự động dừng và khả năng ứng trực thực tế.
+Auto-deploying when monitoring and responders are unavailable prolongs fallout. Align deploy windows, scope, auto-halts, and realistic on-call capacity with risk.
 
-### 22.16. Tưởng deploy thành công là người dùng đã nhận giá trị
+### 22.16. Assuming Deploy Success Means Users Received Value
 
-Một tính năng có thể còn tắt hoặc không giải quyết vấn đề người dùng. Cần phân biệt deploy, release, adoption, outcome và phản hồi sau sản phẩm.
+A feature may remain toggled off or fail to solve user problems. Separate deploy, release, adoption, outcome, and post-product feedback.
 
-## 23. Bài thực hành: phân loại pipeline
+## 23. Practice Exercise: Classifying Pipelines
 
-Đọc bốn tình huống sau rồi xác định **CI, Continuous Delivery hay Continuous Deployment**, giải thích điều kiện quyết định. Chúng là tình huống minh họa, không phải mô tả các nhóm thực.
+Read four scenarios and classify each as **CI, Continuous Delivery, or Continuous Deployment**, explaining the deciding criterion. These are illustrative scenarios, not real teams.
 
-| Nhóm | Cách làm hiện tại | Phân loại phù hợp nhất |
+| Team | Current Practice | Best Classification |
 | --- | --- | --- |
-| **A** | Mỗi lần merge chạy build và unit tests, nhưng mỗi ba tháng gom mã rồi thao tác thủ công trên server | Có **CI ở phạm vi nhất định**; chưa đủ bằng chứng đạt Continuous Delivery |
-| **B** | Build, test, scan, đóng gói, staging và production deploy tự động hóa; production chỉ được kích hoạt khi có yêu cầu phát hành hợp lệ | **Continuous Delivery** |
-| **C** | Mọi thay đổi đạt quality/policy gates được tự động đưa tới production; theo dõi canary và dừng khi có lỗi | **Continuous Deployment** trên đường thay đổi đã mô tả |
-| **D** | Auto deploy nhưng phải tắt toàn bộ test và không có monitoring vì pipeline thường xuyên thất bại | Có cơ chế **auto deploy**, nhưng **không phải hệ thống triển khai liên tục đáng tin cậy** |
+| **A** | Runs build and unit tests on merge, yet batches code quarterly with manual server steps | **Scoped CI**; insufficient evidence for Continuous Delivery |
+| **B** | Build, test, scan, package, staging, and production deploys are automated; production runs only upon valid release request | **Continuous Delivery** |
+| **C** | Every change passing quality/policy gates auto-deploys to production; monitors canaries and halts on error | **Continuous Deployment** on the described change path |
+| **D** | Auto-deploys yet disables all tests and lacks monitoring because pipeline kept failing | Has **auto-deploy mechanics**, yet is **not trustworthy Continuous Deployment** |
 
-### Câu hỏi thảo luận
+### Discussion Questions
 
-1. Điều kiện nào khiến B và C khác nhau?
-2. B có thể hoàn toàn không cần thao tác SSH thủ công không?
-3. Nếu C dùng feature flag để chưa bật tính năng, nó có còn triển khai tự động không?
-4. D cần sửa những gì trước khi tuyên bố năng lực này có thể sử dụng an toàn?
-5. Nếu C có cơ chế dừng tự động khi xảy ra sự cố, vì sao điều đó không mâu thuẫn với auto deploy?
+1. What single factor separates B and C?
+2. Can B operate with zero manual SSH steps?
+3. If C uses feature flags keeping capabilities disabled, does it still count as Continuous Deployment?
+4. What must D fix before claiming safe capability?
+5. If C auto-halts during incidents, why does that not contradict auto-deployment?
 
-**Gợi ý:** Khác biệt cốt lõi của B và C là **điểm kích hoạt deploy production thường lệ**, không phải việc cả hai có tự động chạy test hay không. B vẫn có thể tự động hóa toàn bộ thao tác deploy; C có thể tách exposure bằng flag và vẫn kiểm soát rủi ro.
+**Hint:** The core distinction between B and C is **the routine production-deploy trigger**, not whether tests run automatically. B can still automate all deploy mechanics; C can decouple exposure via flags while controlling risk.
 
-## 24. Bài tập áp dụng vào một hệ thống cụ thể
+## 24. Application Exercises for a Concrete System
 
-### Bài tập A — Vẽ pipeline từ trạng thái hiện tại
+### Exercise A — Map a Pipeline from Current State
 
-Giả sử nhóm đang làm tính năng “Học tiếp” có:
+Suppose the team building "Continue Learning" has:
 
-- Unit tests tự động khi merge.
-- Tester tự chạy kiểm thử phân quyền trên staging.
-- Mỗi hai tuần quản trị viên deploy bằng lệnh tay.
-- Không có cảnh báo sai checkpoint.
-- Có migration database chưa kiểm tra rollback.
+- Automated unit tests on merge.
+- Tester manually running authorization checks on staging.
+- Admin running manual deploy commands biweekly.
+- No alerts for wrong checkpoints.
+- Database migrations lacking rollback checks.
 
-Hãy vẽ luồng **từ commit đến phản hồi người học**, đánh dấu:
+Draw the flow **from commit to learner feedback**, marking:
 
-1. Bước nào đã có CI?
-2. Những điểm nào còn phụ thuộc con người hoặc thiếu bằng chứng chất lượng?
-3. Điều gì cần tự động hóa để đạt Continuous Delivery trước?
-4. Những điều kiện nào phải có trước khi thử Continuous Deployment?
-5. Những rủi ro nào không thể giải quyết chỉ bằng tự động hóa pipeline?
+1. Which steps already have CI?
+2. Where are human bottlenecks or missing quality evidence?
+3. What must be automated first to reach Continuous Delivery?
+4. What prerequisites must hold before trying Continuous Deployment?
+5. Which risks cannot be solved by pipeline automation alone?
 
-**Gợi ý:** Bảo mật, dữ liệu và monitoring phải nằm trong kế hoạch. Tự động deploy một artifact chưa được kiểm chứng đúng chỉ làm lỗi tới người dùng nhanh hơn.
+**Hint:** Security, data, and monitoring must be planned. Auto-deploying unverified artifacts merely ships bugs to users faster.
 
-### Bài tập B — Phân biệt deploy và release
+### Exercise B — Distinguish Deploy and Release
 
-Pipeline tự đưa mã của tính năng mới lên production sau khi kiểm thử đạt, nhưng feature flag vẫn tắt. Ba ngày sau, Product Owner cho bật tính năng với một nhóm học viên, không deploy thêm mã.
+The pipeline auto-deploys new feature code to production after tests pass, while the feature flag remains off. Three days later, the Product Owner enables the feature for one learner cohort without deploying new code.
 
-Trả lời:
+Answer:
 
-1. Khi nào đã **deploy**?
-2. Khi nào đã **release** cho nhóm dùng thử?
-3. Đây có thể là Continuous Deployment không? Vì sao?
-4. Khi nào mới có thể kết luận outcome sản phẩm?
-5. Vì sao flag không được thay thế kiểm tra phân quyền ở backend?
+1. When was it **deployed**?
+2. When was it **released** to the trial group?
+3. Can this qualify as Continuous Deployment? Why?
+4. When can product outcomes be concluded?
+5. Why must flags never replace backend authorization checks?
 
-**Gợi ý:** Deploy và release là hai mốc. Quyết định exposure độc lập không tự làm mất khả năng auto deploy. Outcome phải được kiểm tra bằng dữ liệu và quan sát phù hợp.
+**Hint:** Deploy and release are separate milestones. Independent exposure decisions do not negate auto-deployment capability. Outcomes require proper data and observation.
 
-### Bài tập C — Thiết kế quality gates
+### Exercise C — Designing Quality Gates
 
-Đối với một API xử lý tiến độ học tập, hãy đề xuất:
+For a study-progress API, propose:
 
-| Rủi ro | Bằng chứng nên có trước production | Tín hiệu sau production |
+| Risk | Pre-Production Evidence | Post-Production Signal |
 | --- | --- | --- |
-| Trả dữ liệu tài khoản khác | ... | ... |
-| Retry gây ghi đè tiến độ | ... | ... |
-| Migration làm mất checkpoint | ... | ... |
-| API quá chậm vào giờ cao điểm | ... | ... |
-| Người dùng không nhận ra nút Học tiếp | ... | ... |
+| Returning another account's data | ... | ... |
+| Retries overwriting progress | ... | ... |
+| Migration losing checkpoints | ... | ... |
+| API too slow during peak hours | ... | ... |
+| Users failing to notice Continue Learning button | ... | ... |
 
-**Gợi ý:** Không phải tất cả vấn đề có thể kiểm tra hoàn toàn trước deploy. Chất lượng nghiệp vụ và vận hành cần test phù hợp; khả dụng sản phẩm cần thử với người dùng và theo dõi phản hồi thực tế.
+**Hint:** Not everything can be fully tested pre-deploy. Business and operational quality require proper tests; usability requires user trials and real-world monitoring.
 
-### Bài tập D — Lựa chọn chiến lược triển khai
+### Exercise D — Selecting a Deployment Strategy
 
-Một thay đổi API mới tương thích với ứng dụng cũ, có feature flag và metrics đáng tin. Một thay đổi khác xóa cột database đang dùng bởi nhiều dịch vụ.
+One API change is backward-compatible with old apps, guarded by a feature flag and reliable metrics. Another change drops a database column used by several services.
 
-1. Thay đổi nào phù hợp thử canary/auto deploy trước?
-2. Thay đổi nào cần thiết kế expand–migrate–contract?
-3. Điều gì xảy ra nếu rolling update khiến old/new versions cùng chạy?
-4. Vì sao rollback code có thể không cứu được dữ liệu?
-5. Quyết định gì phải được đưa vào backlog trước khi release?
+1. Which change suits trying canary/auto-deploy first?
+2. Which requires an expand–migrate–contract design?
+3. What happens if rolling updates run old and new versions side by side?
+4. Why might code rollback fail to save data?
+5. Which decisions belong in the backlog ahead of release?
 
-**Gợi ý:** Đừng dùng cùng một cơ chế “auto deploy ngay” cho mọi loại thay đổi nếu rủi ro và điều kiện tương thích khác nhau.
+**Hint:** Avoid forcing identical "auto-deploy immediately" mechanics onto changes with vastly different risks and compatibility constraints.
 
-### Bài tập E — Đo hiệu quả sau khi tự động hóa
+### Exercise E — Measuring Post-Automation Effectiveness
 
-Trước cải tiến, thay đổi mất trung bình 12 ngày từ merge tới deploy vì đợi phát hành; sau cải tiến, phần lớn thay đổi đủ điều kiện tới production trong cùng ngày. Tuy nhiên, lỗi production cũng tăng.
+Before improvement, changes averaged 12 days from merge to deploy waiting on releases; afterward, most qualified changes reach production the same day. However, production errors also rose.
 
-Hãy đề xuất ít nhất **ba phép đo** và **hai hành động** để kiểm tra liệu quá trình đã cải thiện thật hay chưa. Tách thời gian chờ, chất lượng và tác động người dùng.
+Propose at least **three measures** and **two actions** to verify whether the system genuinely improved. Separate wait times, quality, and user impact.
 
-**Gợi ý:** Xem change lead time, deployment frequency, change failure rate, thời gian phục hồi, work item age, chỉ số lỗi nghiệp vụ và phản hồi người dùng. Hành động có thể là điều chỉnh gate, canary, test, phạm vi auto deploy hoặc giảm WIP.
+**Hint:** Inspect change lead time, deployment frequency, change failure rate, recovery time, work item age, business-error metrics, and user feedback. Actions can tune gates, canaries, tests, auto-deploy scope, or lower WIP.
 
-### Bài tập F — Thực hành cùng Scrum và Kanban
+### Exercise F — Practicing Alongside Scrum and Kanban
 
-Một Scrum Team chọn Sprint Goal “Học viên tiếp tục đúng bài đang dở”. Trong Sprint, Developers tạo hai Increment đã Done, nhưng lịch phát hành chỉ có ở cuối tháng. Bảng Kanban nội bộ cho thấy nhiều thẻ chờ ở “Ready to Deploy”.
+A Scrum Team sets the Sprint Goal "Learners resume the exact in-progress lesson." Mid-Sprint, Developers create two Done Increments, yet the release calendar runs only monthly. The internal Kanban board shows many cards queued at "Ready to Deploy."
 
-Hãy trả lời:
+Answer:
 
-1. Scrum có bắt buộc chờ Sprint Review mới deploy không?
-2. Continuous Delivery có thể giải quyết điểm nghẽn nào?
-3. Nếu có auto deploy, Product Owner còn quyết định điều gì về feature exposure?
-4. Chỉ số Kanban nào giúp đo hàng đợi phát hành?
-5. XP có thể giúp tăng độ tin cậy của thay đổi ra sao?
+1. Does Scrum mandate waiting until Sprint Review to deploy?
+2. Which bottleneck can Continuous Delivery clear?
+3. With auto-deploy active, what does the Product Owner still decide regarding feature exposure?
+4. Which Kanban metric measures the release queue?
+5. How can XP raise confidence in changes?
 
-**Gợi ý:** Kết hợp các thực hành có chủ đích: Scrum giữ Sprint Goal và Done; Kanban cho thấy điểm nghẽn; XP giúp kiểm thử/tích hợp; pipeline giúp đưa phần mềm đúng chuẩn tới production khi phù hợp.
+**Hint:** Combine practices deliberately: Scrum preserves Sprint Goal and Done; Kanban exposes bottlenecks; XP drives testing/integration; pipelines move compliant software to production when appropriate.
 
-## 25. Workshop mô phỏng: chọn mô hình CD và chính sách rollout
+## 25. Simulation Workshop: Choosing a CD Model and Rollout Policy
 
-Đây là **workshop 60–75 phút** dành cho học viên hoặc Scrum Team, không phải sự kiện bắt buộc trong Scrum hay DevOps.
+This is a **60–75 minute workshop** for learners or Scrum Teams, not a mandatory event in Scrum or DevOps.
 
-| Bước | Thời lượng gợi ý | Hoạt động | Đầu ra |
+| Step | Suggested Time | Activity | Output |
 | --- | ---: | --- | --- |
-| **1. Chọn một thay đổi** | 10 phút | Chọn user story nhỏ có hành vi và rủi ro rõ | Mục tiêu và phạm vi tính năng |
-| **2. Vẽ đường giao hàng hiện tại** | 10 phút | Liệt kê commit, CI, artifact, test, stage, deploy, release | Bản đồ hệ thống và điểm chờ |
-| **3. Thiết kế Continuous Delivery** | 15 phút | Chọn gates, artifact, deploy theo yêu cầu, monitoring | Pipeline có thể đưa bản đạt chuẩn lên production |
-| **4. Đánh giá Continuous Deployment** | 10 phút | Xem loại thay đổi, risk gates, canary, flag và chính sách dừng | Quyết định có/không auto deploy và lý do |
-| **5. Kịch bản sự cố** | 10 phút | Giả lập lỗi dữ liệu hoặc latency trong canary | Phương án dừng/khôi phục và chủ sở hữu |
-| **6. Đo lường và học hỏi** | 10–20 phút | Chọn chỉ số speed, stability và value | Cách kiểm tra tác động sau vài chu kỳ |
+| **1. Pick a change** | 10 min | Select a small user story with clear behavior and risks | Feature goal and scope |
+| **2. Map current delivery path** | 10 min | List commit, CI, artifact, tests, staging, deploy, release | System map and waits |
+| **3. Design Continuous Delivery** | 15 min | Choose gates, artifacts, on-demand deploy, monitoring | Pipeline able to push qualified builds to prod |
+| **4. Evaluate Continuous Deployment** | 10 min | Review change types, risk gates, canary, flags, stop rules | Auto-deploy yes/no decision and rationale |
+| **5. Incident scenario** | 10 min | Simulate data bug or latency spike in canary | Stop/recovery plan and owners |
+| **6. Measure and learn** | 10–20 min | Pick speed, stability, and value metrics | Plan to inspect impact after several cycles |
 
-### Tiêu chí đánh giá kết quả workshop
+### Workshop Evaluation Criteria
 
-- Pipeline có **đường đi của đúng artifact** và những gate cần thiết không?
-- Có phân biệt **điểm chọn thời gian deploy** với **cơ chế triển khai tự động** không?
-- Có cơ chế **phát hiện, dừng và khôi phục** khi rủi ro xảy ra không?
-- Phạm vi rollout có phù hợp rủi ro và quyền truy cập người dùng không?
-- Có cách lấy phản hồi sản phẩm sau khi người dùng thật được trải nghiệm không?
-- Các số đo có giúp ra quyết định thay vì chỉ tạo báo cáo nhiều đồ thị không?
+- Does the pipeline trace **the exact artifact** across required gates?
+- Does it distinguish **deploy-timing decisions** from **automated deploy mechanics**?
+- Are **detection, halt, and recovery** mechanisms defined for materialized risks?
+- Does rollout scope match risk and user permissions?
+- Is there a way to gather product feedback after real user exposure?
+- Do metrics support decisions rather than merely generating crowded dashboards?
 
-Một kết quả tốt có thể là **chọn Continuous Delivery thay cho Continuous Deployment** nếu lý do dựa trên bằng chứng và rủi ro được trình bày rõ. Không chấm điểm dựa trên “tự động hóa càng nhiều càng tốt”.
+A great outcome may be **choosing Continuous Delivery over Continuous Deployment** when grounded in clear evidence and risk rationale. Never grade based on "automate as much as possible."
 
-## 26. Checklist trước khi tuyên bố Continuous Delivery
+## 26. Checklist Before Declaring Continuous Delivery
 
-- [ ] Developers tích hợp thay đổi đủ thường xuyên để phát hiện lỗi sớm.
-- [ ] CI có build, kiểm thử và tín hiệu lỗi đáng tin; nhánh chính không đỏ kéo dài.
-- [ ] Các yêu cầu chất lượng và bảo mật quan trọng có gate hoặc bằng chứng rõ.
-- [ ] Artifact được định danh; biết bản nào đã kiểm tra và bản nào đang chạy.
-- [ ] Pipeline có thể triển khai **đúng artifact đó** tới môi trường đích theo yêu cầu.
-- [ ] Secrets và cấu hình được quản lý ngoài source/artifact theo chính sách phù hợp.
-- [ ] Các thay đổi database có chiến lược tương thích và phục hồi.
-- [ ] Triển khai không phụ thuộc những thao tác thủ công không được ghi lại.
-- [ ] Có health/smoke checks, monitoring và người chịu trách nhiệm sau deploy.
-- [ ] Có cách giải quyết lỗi triển khai hoặc sự cố dữ liệu; không giả định rollback code là đủ.
-- [ ] Quyền và chính sách phê duyệt được làm rõ và có bằng chứng tuân thủ khi cần.
-- [ ] Phiên bản đạt các điều kiện bắt buộc có thể được **giao khi được chọn**, không phải chờ nhiều tuần đóng gói.
-- [ ] Phân biệt **deploy, release và outcome**, không báo giá trị giả từ một build xanh.
+- [ ] Developers integrate changes frequently enough to catch bugs early.
+- [ ] CI provides reliable builds, tests, and failure signals; main branch never stays red long.
+- [ ] Critical quality and security requirements have explicit gates or evidence.
+- [ ] Artifacts are clearly identified; team knows which build passed checks and which runs live.
+- [ ] Pipeline can deploy **that exact artifact** to target environments on demand.
+- [ ] Secrets and configs are governed outside source/artifacts per policy.
+- [ ] Database changes carry compatibility and recovery strategies.
+- [ ] Deployments do not rely on undocumented manual operations.
+- [ ] Post-deploy health/smoke checks, monitoring, and owners exist.
+- [ ] Deployment or data incident remediation exists; never assume code rollback suffices.
+- [ ] Permissions and approval policies are explicit with compliance evidence where needed.
+- [ ] Qualified versions can be **delivered when selected**, without multi-week packaging delays.
+- [ ] **Deploy, release, and outcome** are kept distinct; never claim false value from a green build.
 
-## 27. Checklist trước khi bổ sung Continuous Deployment
+## 27. Checklist Before Adding Continuous Deployment
 
-- [ ] Continuous Delivery đã đủ ổn định trong bối cảnh đang xét.
-- [ ] Đã định nghĩa chính xác loại thay đổi nào được auto deploy và loại nào cần ngoại lệ.
-- [ ] Quality/policy gates cho đường auto deploy được kiểm tra và tin cậy.
-- [ ] Mỗi phiên bản đủ điều kiện trên đường bình thường **tự được triển khai** production, không chờ duyệt tay từng lần.
-- [ ] Pipeline có cơ chế pause, stop hoặc chặn rollout khi điều kiện không còn phù hợp.
-- [ ] Rủi ro dữ liệu, bảo mật, tính tương thích và quyền hạn được quản lý trước khi tự triển khai.
-- [ ] Có canary/rolling/blue–green/flags khi phù hợp, với guardrails có căn cứ.
-- [ ] Monitoring đo cả **sức khỏe kỹ thuật lẫn tính đúng đắn nghiệp vụ**.
-- [ ] Có người/chức năng đáp ứng được khi auto deploy gây sự cố trong khung giờ vận hành.
-- [ ] Cơ chế rollback/roll-forward và khôi phục dữ liệu được kiểm chứng theo rủi ro.
-- [ ] Feature exposure được điều khiển riêng khi cần, không mở toàn bộ tính năng chỉ vì mã đã ở production.
-- [ ] Đã có số đo về tốc độ, tỷ lệ lỗi, thời gian phục hồi và kết quả người dùng.
-- [ ] Khi có tác động xấu, tổ chức sẵn sàng giảm nhịp hoặc quay lại deploy theo yêu cầu thay vì giữ một danh hiệu.
+- [ ] Continuous Delivery is sufficiently stable in the target context.
+- [ ] Clear definitions specify which change types auto-deploy vs. require exceptions.
+- [ ] Quality/policy gates on the auto-deploy path are verified and trusted.
+- [ ] Qualified versions along the normal path **deploy automatically** to production without routine per-change manual sign-off.
+- [ ] Pipeline supports pausing, halting, or blocking rollouts when conditions degrade.
+- [ ] Data, security, compatibility, and permission risks are governed before auto-deploying.
+- [ ] Canary/rolling/blue–green/flags apply where suitable, backed by justified guardrails.
+- [ ] Monitoring tracks both **technical health and business correctness**.
+- [ ] Designated people/functions can respond if auto-deploy triggers incidents within operating windows.
+- [ ] Rollback/roll-forward and data-recovery mechanisms are verified proportionally to risk.
+- [ ] Feature exposure is controlled separately when needed, avoiding exposing everything just because code is in production.
+- [ ] Speed, failure rate, recovery time, and user-outcome metrics are active.
+- [ ] When adverse impacts arise, the organization willingly slows cadence or reverts to on-demand deploys rather than clinging to a label.
 
-## 28. Tài liệu đọc tiếp và kết luận
+## 28. Further Reading and Conclusion
 
-- Jez Humble và David Farley, *Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation* (2010): nền tảng về deployment pipeline, khả năng phát hành theo yêu cầu, kiểm thử và tự động hóa.
-- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html): tư duy tích hợp thay đổi thường xuyên và nhận phản hồi sớm.
-- [Martin Fowler — Continuous Delivery](https://martinfowler.com/bliki/ContinuousDelivery.html): giải thích năng lực phần mềm luôn sẵn sàng phát hành.
-- [DORA — DevOps Research and Assessment](https://dora.dev/): nghiên cứu và các chỉ số đánh giá năng lực giao thay đổi, độ ổn định và cải tiến.
-- [Google SRE Books](https://sre.google/books/): reliability, SLO, monitoring, incident response và vận hành dịch vụ.
-- [The Scrum Guide](https://scrumguides.org/): Increment, Definition of Done, Sprint Goal và các sự kiện kiểm tra/thích ứng; Scrum không bắt buộc chỉ phát hành cuối Sprint.
-- [The Kanban Guide](https://kanbanguides.org/): Definition of Workflow, WIP, throughput, cycle time, work item age và cách cải tiến luồng.
-- Kent Beck và Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004): test-first, continuous integration, refactoring và small releases.
-- [Agile Manifesto](https://agilemanifesto.org/): các giá trị ưu tiên phần mềm hoạt động, cộng tác, phản hồi và thích ứng với thay đổi.
+- Jez Humble and David Farley, *Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation* (2010): foundation on deployment pipelines, releasability on demand, testing, and automation.
+- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html): mindset of frequent integration and early feedback.
+- [Martin Fowler — Continuous Delivery](https://martinfowler.com/bliki/ContinuousDelivery.html): explaining always-releasable software capability.
+- [DORA — DevOps Research and Assessment](https://dora.dev/): research and metrics assessing delivery capability, stability, and improvement.
+- [Google SRE Books](https://sre.google/books/): reliability, SLOs, monitoring, incident response, and service operations.
+- [The Scrum Guide](https://scrumguides.org/): Increment, Definition of Done, Sprint Goal, and inspect/adapt events; Scrum does not limit releases to Sprint end.
+- [The Kanban Guide](https://kanbanguides.org/): Definition of Workflow, WIP, throughput, cycle time, work item age, and flow improvement.
+- Kent Beck and Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd ed. (2004): test-first, continuous integration, refactoring, and small releases.
+- [Agile Manifesto](https://agilemanifesto.org/): values prioritizing working software, collaboration, feedback, and responding to change.
 
-**Kết luận:** **Continuous Integration** giúp thay đổi nhỏ được tích hợp và kiểm tra sớm. **Continuous Delivery** giúp một phiên bản đã kiểm chứng **luôn có thể triển khai tin cậy theo yêu cầu**. **Continuous Deployment** tự động đưa **mọi thay đổi đủ điều kiện** trên đường triển khai bình thường tới production mà không cần phê duyệt triển khai thủ công thường lệ từng lần. Cả hai mô hình giao hàng đều phải bảo vệ **chất lượng, bảo mật, dữ liệu, khả năng quan sát và ứng phó sự cố**.
+**Conclusion:** **Continuous Integration** ensures small changes integrate and verify early. **Continuous Delivery** keeps a verified version **reliably deployable on demand**. **Continuous Deployment** automatically moves **every qualified change** on the normal delivery path to production without routine per-change manual deployment approval. Both delivery models must safeguard **quality, security, data, observability, and incident response**.
 
-Đích đến của Agile **không phải số lần deploy cao nhất**. Đó là khả năng **đưa phần mềm có ích tới người dùng sớm, đo phản hồi đáng tin, thay đổi backlog và cải tiến kỹ thuật liên tục**. Một nhóm chọn Continuous Delivery có kiểm soát nhưng giao giá trị thường xuyên và an toàn có thể phù hợp hơn nhóm tự deploy mọi thứ nhưng không biết khi nào sản phẩm gây hại. Hãy chọn chính sách triển khai phù hợp rủi ro, đo kết quả thực và xây năng lực để luôn có thể thay đổi khi học được điều mới.
+Agile's destination is **not maximizing deploy counts**. It is the capability to **deliver useful software to users early, measure trustworthy feedback, adapt the backlog, and improve engineering continuously**. A team choosing controlled Continuous Delivery while delivering value reliably and often may outperform one auto-deploying everything without knowing when its product causes harm. Pick deployment policies aligned with risk, measure real outcomes, and build the capability to always change when new insights arrive.

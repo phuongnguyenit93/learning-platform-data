@@ -1,138 +1,138 @@
-# Xác minh lại kiểm thử và classpath sau khi giải quyết xung đột phiên bản trong Maven
+# Re-Verifying Tests and Classpath After Resolving Version Conflicts in Maven
 
-## 1. Vì sao sửa dependency conflict chưa phải là hoàn tất?
+## 1. Why Is Fixing a Dependency Conflict Not the Finish Line?
 
-Trong Maven, một thư viện có thể đi vào dự án qua nhiều đường phụ thuộc với những phiên bản khác nhau. Maven chọn một phiên bản theo các quy tắc phân giải (*dependency mediation*, `dependencyManagement`, dependency trực tiếp, phạm vi scope và các yếu tố khác). Việc sửa `pom.xml` để không còn một xung đột hiển thị trong `dependency:tree` chỉ là **bước đầu**.
+In Maven, a library can enter a project via multiple dependency paths with different versions. Maven picks one version according to resolution rules (*dependency mediation*, `dependencyManagement`, direct dependencies, scopes, and other factors). Editing `pom.xml` so that a conflict no longer appears in `dependency:tree` is only **the first step**.
 
-Một thay đổi phiên bản có thể:
+A version change can:
 
-- Làm mã sản phẩm **biên dịch được nhưng thất bại khi chạy** vì API hoặc binary compatibility đã thay đổi.
-- Giúp unit test chạy nhưng ứng dụng triển khai thực tế lại dùng **JAR khác** trên runtime classpath.
-- Tạo lỗi như `NoSuchMethodError`, `NoClassDefFoundError` hoặc `ClassCastException` chỉ khi một nhánh nghiệp vụ cụ thể được thực thi.
-- Thay đổi test classpath vì dependency test hoặc plugin đã sử dụng một phiên bản khác.
-- Khiến module A và module B trong cùng Maven Reactor phân giải **những graph khác nhau**.
-- Tạo artifact mới nhưng script khởi chạy vẫn trỏ tới JAR cũ trong `lib/` hoặc image/container.
-- Chỉ hoạt động trên laptop vì local repository còn cache; agent CI sạch không tái tạo được.
+- Allow production code **to compile yet fail at runtime** because API or binary compatibility changed.
+- Let unit tests pass while the deployed application loads a **different JAR** on the runtime classpath.
+- Trigger `NoSuchMethodError`, `NoClassDefFoundError`, or `ClassCastException` only when a specific business branch executes.
+- Alter the test classpath because test dependencies or plugins used a different version.
+- Cause Module A and Module B in the same Maven Reactor to resolve **different graphs**.
+- Build a new artifact while a launch script still points to an old JAR in `lib/` or an image/container.
+- Work only on a developer's laptop due to stale local repository caches; a clean CI agent cannot reproduce it.
 
-Vì vậy, tiêu chuẩn hoàn tất sau khi giải quyết xung đột phải gồm **cả cấu hình, dependency graph, classpath thực tế và kết quả kiểm thử**:
+Therefore, the definition of done after resolving a conflict must cover **configuration, the dependency graph, the actual classpath, and test results**:
 
-1. **Đúng phiên bản đã chọn:** artifact mong đợi xuất hiện trong graph của đúng module và scope.
-2. **Không còn đường xung đột chưa được giải thích:** so sánh tree đầy đủ, nhất là các nhánh bị bỏ qua hoặc được quản lý.
-3. **Biên dịch và test thực sự chạy:** thực hiện build sạch, đọc số lượng test, failure và error.
-4. **Runtime tải đúng thư viện:** kiểm tra JAR được class loader nạp, không chỉ tên artifact trong POM.
-5. **Đầu ra triển khai phù hợp:** kiểm tra JAR, thư mục `lib`, WAR, container hoặc cấu hình launcher thực tế.
-6. **Kết quả tái lập trên CI:** cùng commit, Maven/JDK, profile, repository và lệnh build.
+1. **Right selected version:** the expected artifact appears in the graph of the right module and scope.
+2. **No unexplained conflict paths remain:** compare the full tree, especially omitted or managed branches.
+3. **Compilation and tests actually execute:** perform a clean build and read test counts, failures, and errors.
+4. **Runtime loads the right library:** inspect the JAR loaded by the classloader, not just artifact names in the POM.
+5. **Deployment output matches:** inspect the JAR, `lib` directory, WAR, container, or actual launcher configuration.
+6. **Reproducible results on CI:** same commit, Maven/JDK, profiles, repositories, and build command.
 
-**Thông điệp chính:** “Maven đã chọn version X” và “ứng dụng/test đang nạp bytecode của version X” là **hai khẳng định khác nhau**, phải có bằng chứng riêng.
+**Core message:** "Maven selected version X" and "the application/tests are loading version X's bytecode" are **two separate claims**, each requiring its own evidence.
 
-## 2. Nhắc lại cơ chế chọn version để biết cần xác minh điều gì
+## 2. Reviewing Version Selection Mechanisms to Know What to Verify
 
-Giả sử ứng dụng `app` phụ thuộc vào module `api`, và cả hai liên quan tới Apache Commons Lang:
+Suppose application `app` depends on module `api`, and both involve Apache Commons Lang:
 
 ```text
 app
 ├── demo:api:1.0.0:compile
 │   └── org.apache.commons:commons-lang3:3.14.0:compile
-└── org.apache.commons:commons-lang3:3.12.0:compile  ← app khai báo trực tiếp
+└── org.apache.commons:commons-lang3:3.12.0:compile  ← declared directly by app
 ```
 
-Đây là **sơ đồ hai đường yêu cầu dependency trước khi Maven chốt graph hiệu lực**, không phải output của một lệnh Maven cụ thể. Nếu app trực tiếp yêu cầu `commons-lang3:3.12.0` trong khi api yêu cầu `3.14.0` qua một đường bắc cầu, đường trực tiếp thường thắng theo quy tắc **nearest definition** của Maven 3. Điều đó **không đồng nghĩa bản 3.12.0 tương thích** với tất cả các API mà api được biên dịch dựa trên 3.14.0.
+This is a **diagram of two dependency request paths before Maven finalizes the effective graph**, not output from a specific Maven command. If app directly requests `commons-lang3:3.12.0` while api requests `3.14.0` via a transitive path, the direct path usually wins under Maven 3's **nearest definition** rule. That **does not mean 3.12.0 is compatible** with every API api was compiled against in 3.14.0.
 
-Các cơ chế chính:
+Key mechanisms:
 
-| Cơ chế | Maven làm gì? | Cần kiểm tra sau sửa |
+| Mechanism | What Does Maven Do? | What to Check After Fixing |
 | --- | --- | --- |
-| **Nearest definition** | Với các version cạnh tranh, ưu tiên đường dependency gần project hơn; nếu cùng độ sâu, thứ tự khai báo có thể quyết định | Đường dẫn dẫn tới version được chọn có đúng ý định? |
-| **Dependency trực tiếp** | Một dependency ở chính POM của app thường có độ sâu 1 | Có direct declaration vô tình ghim bản cũ không? |
-| **`dependencyManagement`** | Có thể quản lý version/scope của dependency phù hợp, kể cả thông tin hiệu lực của nhánh bắc cầu | POM con có kế thừa management? Có ghi đè version trực tiếp? |
-| **`exclusions`** | Loại một dependency bắc cầu qua một cạnh chỉ định | Sau loại trừ, runtime/test còn class cần thiết không? |
-| **`optional=true`** | Dependency tùy chọn không tự lan sang project tiêu thụ thư viện | Module sử dụng tính năng có khai báo direct dependency chưa? |
-| **Scope propagation** | Xác định `compile`, `runtime`, `test`... của dependency khi đi qua nhiều cạnh | JAR có ở classpath cần thiết không? |
-| **Reactor** | Xây module có quan hệ phụ thuộc trong một lần Maven session | Đúng module/artifact nội bộ được build hay đang dùng bản cache? |
+| **Nearest definition** | Among competing versions, prefers the dependency path closer to the project; at equal depth, declaration order can decide | Does the path leading to the selected version match intent? |
+| **Direct dependency** | A dependency in app's own POM normally has depth 1 | Is a direct declaration accidentally pinning an old version? |
+| **`dependencyManagement`** | Can manage version/scope of matching dependencies, including effective info on transitive branches | Do child POMs inherit management? Is a direct version overriding it? |
+| **`exclusions`** | Removes a transitive dependency along a specified edge | After excluding, do runtime/tests still have the classes they need? |
+| **`optional=true`** | Optional dependencies do not propagate automatically to consuming projects | Have modules using the feature declared a direct dependency? |
+| **Scope propagation** | Determines `compile`, `runtime`, `test`, etc. of a dependency across multiple edges | Is the JAR on the required classpath? |
+| **Reactor** | Builds interdependent modules in a single Maven session | Are the right internal modules/artifacts built, or is a cached copy used? |
 
-**Lưu ý:** bảng “nearest definition” và bảng lan truyền scope giải quyết những câu hỏi khác nhau: **version nào được chọn** và **artifact đó xuất hiện ở scope nào**. Một version đúng nhưng scope sai vẫn có thể dẫn đến lỗi compile hoặc runtime.
+**Note:** the "nearest definition" rules and scope propagation rules answer different questions: **which version is chosen** and **in which scope that artifact appears**. The right version in the wrong scope can still cause compile or runtime errors.
 
-## 3. Bộ bằng chứng cần thu trước và sau khi sửa
+## 3. Evidence Bundle to Capture Before and After Fixing
 
-Nên lưu trạng thái **trước khi thay đổi** và **sau khi thay đổi** bằng cùng Maven/JDK và cùng tập module để so sánh được. Những công cụ chính:
+Save the state **before the change** and **after the change** using the same Maven/JDK and the same module set so they can be compared. Key tools:
 
-| Bằng chứng | Lệnh/cách kiểm tra | Trả lời câu hỏi |
+| Evidence | Command/Inspection Method | Question Answered |
 | --- | --- | --- |
-| Version Maven/JDK | `mvn -version` hoặc Maven Wrapper `./mvnw -version` | Công cụ đang dùng là gì? |
-| Cấu hình hiệu lực | `mvn help:effective-pom` | Parent, dependencyManagement, plugin, profile nào đang áp dụng? |
-| Dependency graph | `mvn dependency:tree` | Đã chọn phiên bản/scope nào? |
-| Nhánh bị bỏ qua | `dependency:tree -Dverbose` với plugin hỗ trợ | Version hoặc nhánh nào bị loại do conflict/duplicate? |
-| Classpath theo Maven | `dependency:build-classpath` hoặc cơ chế của plugin | Đường dẫn JAR được resolve trong classpath dự kiến? |
-| Test Maven | `mvn clean test` và `target/surefire-reports` | Test có chạy và có fail không? |
-| Kiểm thử tích hợp | `mvn verify` với Failsafe/plugin đã cấu hình | Các luồng tích hợp có chạy sau đóng gói không? |
-| JAR được nạp thật | `CodeSource`, log class loading hoặc launcher | JVM thực tế lấy class từ file nào? |
-| Artifact đã đóng gói | `jar tf ...`, `target/lib`, image manifest/SBOM | Bản giao hàng chứa/cấp dependency nào? |
+| Maven/JDK versions | `mvn -version` or Maven Wrapper `./mvnw -version` | Which tools are running? |
+| Effective configuration | `mvn help:effective-pom` | Which parent, dependencyManagement, plugins, and profiles apply? |
+| Dependency graph | `mvn dependency:tree` | Which versions/scopes were selected? |
+| Omitted branches | `dependency:tree -Dverbose` on supporting plugins | Which versions or branches were eliminated by conflict/duplicate? |
+| Maven-resolved classpath | `dependency:build-classpath` or plugin output | Which JAR paths are resolved onto the expected classpath? |
+| Maven tests | `mvn clean test` and `target/surefire-reports` | Did tests actually run and pass/fail? |
+| Integration tests | `mvn verify` with configured Failsafe/plugins | Do integration flows pass after packaging? |
+| Actually loaded JAR | `CodeSource`, class-loading logs, or launcher | Which file did the JVM actually load classes from? |
+| Packaged artifact | `jar tf ...`, `target/lib`, image manifest/SBOM | Which dependencies does the deliverable contain/supply? |
 
-Đừng rút ngắn quy trình thành “đổi version → chạy `mvn package` → thấy `BUILD SUCCESS`”. Nếu Surefire bị skip hoặc không tìm thấy test, build có thể thành công mà không chứng minh hành vi sau thay đổi.
+Never shortcut the process to "change version → run `mvn package` → see `BUILD SUCCESS`". If Surefire was skipped or found no tests, the build can succeed without proving post-change behavior.
 
-## 4. Đọc dependency:tree đúng module và đúng phiên bản plugin
+## 4. Reading dependency:tree for the Right Module and Plugin Version
 
-### 4.1. Dùng Maven Dependency Plugin để xem graph
+### 4.1. Using Maven Dependency Plugin to Inspect the Graph
 
-Tại thư mục gốc một dự án Maven:
+In a Maven project root:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Lệnh gọi đầy đủ theo `groupId:artifactId:version:goal` giúp biết chính xác Maven Dependency Plugin `3.6.1` đang được dùng. Nếu POM đã quản lý version, có thể gọi ngắn `mvn dependency:tree`.
+Invoking by full `groupId:artifactId:version:goal` ensures Maven Dependency Plugin `3.6.1` is used. If the POM already manages the version, you can use the short `mvn dependency:tree`.
 
-Trong một Reactor nhiều module, khi muốn xem app và những module cần xây kèm theo:
+In a multi-module Reactor, when inspecting `app` and the modules built alongside it:
 
 ```bash
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-`-pl :app` chọn artifactId `app`; `-am` bổ sung project liên quan theo quan hệ Reactor. Goal có thể in cây cho nhiều project được chọn: cần đọc **phần cây của app**, không lấy scope/version ở cây của api làm bằng chứng về app.
+`-pl :app` selects artifactId `app`; `-am` adds related projects per Reactor dependencies. The goal may print trees for multiple selected projects: read **app's tree section**, rather than taking scopes/versions from api's tree as evidence for app.
 
-### 4.2. Hiển thị các nhánh omitted
+### 4.2. Displaying Omitted Branches
 
-Với phiên bản 3.6.1, tham số `verbose` được tài liệu goal xác nhận là hỗ trợ hiển thị các node bị loại khỏi dependency tree được trình bày:
+In version 3.6.1, the `verbose` parameter is documented on the goal to display nodes omitted from the rendered dependency tree:
 
 ```bash
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree -Dverbose
 ```
 
-Các node có thể được chú thích kiểu `omitted for conflict with ...` hoặc `omitted for duplicate`. **Không tự khẳng định mọi node bị loại là lỗi**: một số bị loại hợp lệ vì trùng, scope, optional, exclusions hoặc quy tắc mediation. Cần hiểu **tại sao bỏ** và **version cuối cùng được chọn**.
+Nodes may carry annotations such as `omitted for conflict with ...` or `omitted for duplicate`. **Do not assume every omitted node is an error**: some are validly omitted due to duplicates, scope, optional, exclusions, or mediation rules. Understand **why it was omitted** and **which final version was selected**.
 
-Có thể lọc theo nhóm và artifact sau khi đã xem cây đầy đủ:
+You can filter by group and artifact after inspecting the full tree:
 
 ```bash
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree -Dverbose -Dincludes=org.apache.commons:commons-lang3
 ```
 
-Tùy chọn `includes` chỉ thay **cây được in/lọc**, không tạo hoặc xóa dependency khỏi dự án. Khi debug conflict phức tạp, đừng chỉ dùng bản lọc: bản tree đầy đủ cho biết đường trung gian và những artifact khác bị ảnh hưởng.
+The `includes` option only filters **the printed tree**, without adding or removing project dependencies. When debugging complex conflicts, do not rely solely on filtered output: the full tree reveals intermediate paths and other affected artifacts.
 
-### 4.3. Ghi snapshot an toàn cho pull request
+### 4.3. Saving a Safe Snapshot for Pull Requests
 
-Maven Dependency Plugin 3.6.1 cho phép chọn `outputFile` hoặc `outputType`, ví dụ:
+Maven Dependency Plugin 3.6.1 accepts `outputFile` or `outputType`, for example:
 
 ```bash
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree -DoutputType=text -DoutputFile=target/dependency-tree.txt
 ```
 
-Trong multi-module, output file tương đối có thể được đặt theo basedir của **từng project đang chạy goal**. Hãy xác định đúng file ứng với app khi thu bằng chứng. Không đặt nhiều module cùng ghi vào **một đường dẫn tuyệt đối chung** nếu chưa kiểm soát việc ghi đè.
+In multi-module builds, a relative output file path may resolve relative to **each running project's basedir**. Identify the exact file corresponding to `app` when collecting evidence. Do not point multiple modules to **one shared absolute path** without controlling overwrites.
 
-Lưu ý cây dependency có thể tiết lộ tên artifact và repository nội bộ; nếu chia sẻ ngoài tổ chức, rà soát trước.
+Note that dependency trees can expose internal artifact and repository names; review them before sharing outside the organization.
 
-## 5. Ví dụ Java 17: xung đột 3.12.0 ↔ 3.14.0 và kiểm chứng sau khi sửa
+## 5. Java 17 Example: 3.12.0 ↔ 3.14.0 Conflict and Post-Fix Verification
 
-Ta tạo một repository Maven gồm root, `api` và `app`. Mục tiêu học tập:
+We create a Maven repository with root, `api`, and `app`. Learning goals:
 
-1. `api` dùng Commons Lang phiên bản **3.14.0** theo parent.
-2. `app` khai báo **trực tiếp Commons Lang 3.12.0** để cố ý tạo xung đột.
-3. Các test hành vi có thể vẫn chạy được, vì ví dụ chỉ gọi các API có ở cả hai phiên bản.
-4. Một **test chẩn đoán version JAR được nạp** giúp phát hiện 3.12.0 dù test hành vi thông thường không báo lỗi.
-5. Ta sửa app để nhận bản quản lý **3.14.0**, chạy lại mọi test, kiểm tra graph, runtime classpath và file JAR thực sự được nạp.
+1. `api` uses Commons Lang version **3.14.0** via the parent.
+2. `app` declares **Commons Lang 3.12.0 directly** to intentionally create a conflict.
+3. Behavioral tests can still pass because the example calls only APIs present in both versions.
+4. A **diagnostic test checking the loaded JAR version** detects 3.12.0 even though regular behavioral tests report no error.
+5. We fix `app` to take the managed **3.14.0**, re-run all tests, and inspect the graph, runtime classpath, and actual loaded JAR file.
 
-Các bản trong ví dụ được chọn để có tọa độ cụ thể và hiểu rõ kết quả, **không phải khuyến nghị chọn bản mới nhất**. Cần JDK 17+, Maven có thể thực thi plugin đã nêu và quyền tải artifact từ repository hợp lệ.
+Versions in the example are chosen for concrete coordinates and clear outcomes, **not as a recommendation to always pick the newest release**. You need JDK 17+, Maven able to execute the listed plugins, and access to download artifacts from a valid repository.
 
-### 5.1. Cây thư mục
+### 5.1. Directory Tree
 
 ```text
 version-conflict-lab/
@@ -146,9 +146,9 @@ version-conflict-lab/
     └── src/test/java/demo/app/MainTest.java
 ```
 
-### 5.2. Root pom.xml: quản lý version và tổng hợp module
+### 5.2. Root pom.xml: Version Management and Module Aggregation
 
-Tệp `version-conflict-lab/pom.xml`:
+File `version-conflict-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -214,11 +214,11 @@ Tệp `version-conflict-lab/pom.xml`:
 </project>
 ```
 
-Root có hai vai trò: parent POM cho `api`/`app` và aggregator liệt kê các module cho Maven Reactor. `dependencyManagement` chốt version mặc định, **không tự thêm thư viện**. Nếu module khai báo version cụ thể ngay trong dependency trực tiếp, version đó có thể ghi đè giá trị mặc định được quản lý — chính là tình huống ta tạo trong app.
+The root serves two roles: parent POM for `api`/`app` and aggregator listing modules for the Maven Reactor. `dependencyManagement` sets default versions without automatically adding libraries. If a module declares a concrete version directly in `<dependencies>`, that version can override the managed default — which is the scenario we create in `app`.
 
-### 5.3. Module api: dùng Commons Lang bản 3.14.0
+### 5.3. Module api: Using Commons Lang 3.14.0
 
-Tệp `version-conflict-lab/api/pom.xml`:
+File `version-conflict-lab/api/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -245,7 +245,7 @@ Tệp `version-conflict-lab/api/pom.xml`:
 </project>
 ```
 
-`api` không ghi version riêng cho Commons Lang nên nhận `3.14.0` từ parent. Tệp `version-conflict-lab/api/src/main/java/demo/api/Greeter.java`:
+`api` does not declare a separate version for Commons Lang, so it inherits `3.14.0` from the parent. File `version-conflict-lab/api/src/main/java/demo/api/Greeter.java`:
 
 ```java
 package demo.api;
@@ -265,11 +265,11 @@ public final class Greeter {
 }
 ```
 
-Class dùng `StringUtils.isBlank` và `StringUtils.capitalize`; những API này có ở cả các phiên bản 3.12.0 và 3.14.0. Đây là chủ ý để nhấn mạnh: **một vài test chức năng qua vẫn không chứng minh đúng phiên bản artifact**.
+The class uses `StringUtils.isBlank` and `StringUtils.capitalize`; these APIs exist in both 3.12.0 and 3.14.0. This is deliberate to emphasize: **passing a few functional tests does not prove the right artifact version is loaded**.
 
-### 5.4. Module app — trạng thái trước sửa, cố ý có xung đột
+### 5.4. Module app — Pre-Fix State, Intentionally Conflicting
 
-Tệp `version-conflict-lab/app/pom.xml`:
+File `version-conflict-lab/app/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -332,16 +332,16 @@ Tệp `version-conflict-lab/app/pom.xml`:
 </project>
 ```
 
-Bốn điểm quan trọng:
+Four key points:
 
-- App phụ thuộc **trực tiếp** vào `demo:api:1.0.0`.
-- App cũng phụ thuộc **trực tiếp** vào Commons Lang `3.12.0`. Đường trực tiếp này có thể được Maven chọn thay vì yêu cầu `3.14.0` bắc cầu từ api. Parent quản lý 3.14.0 nhưng một version được ghi rõ ngay ở direct dependency của app vẫn có ý nghĩa.
-- JUnit Jupiter được khai báo `scope=test` và nhận version 5.10.2 từ parent.
-- Dependency Plugin được cấu hình để **sau khi test đạt yêu cầu**, ở phase `prepare-package` sao chép các dependency runtime và compile cần thiết vào `app/target/lib`. Trong goal `copy-dependencies`, `includeScope=runtime` **bao gồm dependency compile và runtime**, không lấy JUnit chỉ có scope test. Đây là tiện ích cho demo classpath, **không tạo fat JAR**.
+- App depends **directly** on `demo:api:1.0.0`.
+- App also depends **directly** on Commons Lang `3.12.0`. This direct path can be chosen by Maven over the transitive `3.14.0` request from api. The parent manages 3.14.0, yet a version explicitly written on app's direct dependency still applies.
+- JUnit Jupiter is declared with `scope=test` and inherits version 5.10.2 from the parent.
+- The Dependency Plugin is configured so that **after tests pass**, in the `prepare-package` phase it copies required runtime and compile dependencies into `app/target/lib`. In `copy-dependencies`, `includeScope=runtime` **includes compile and runtime dependencies**, excluding test-only JUnit. This is a convenience for the classpath demo, **not building a fat JAR**.
 
-### 5.5. Mã Main.java dùng cả api và Commons Lang
+### 5.5. Main.java Using Both api and Commons Lang
 
-Tệp `version-conflict-lab/app/src/main/java/demo/app/Main.java`:
+File `version-conflict-lab/app/src/main/java/demo/app/Main.java`:
 
 ```java
 package demo.app;
@@ -377,13 +377,13 @@ public final class Main {
 }
 ```
 
-`Main.render` thật sự sử dụng Commons Lang nên **app cần khai báo dependency trực tiếp vào Commons Lang**. Tùy chọn `--origin` là công cụ chẩn đoán: thay vì tự tin rằng Maven đã chọn bản đúng, Java lấy `CodeSource` của class `StringUtils` **đã được class loader nạp** và in tên file chứa class đó.
+`Main.render` genuinely uses Commons Lang, so **app should declare a direct dependency on Commons Lang**. The `--origin` option is a diagnostic aid: instead of blindly trusting Maven picked the right version, Java reads the `CodeSource` of the `StringUtils` class **already loaded by the classloader** and prints its filename.
 
-Với chương trình đơn giản chạy từ JAR gốc trong local repository hoặc `target/lib`, tên file có thể phản ánh version chính xác. **Nhưng đừng biến kiểm tra tên file này thành tiêu chuẩn chung cho mọi production**: shaded JAR, classloader container, Java module layer hoặc cách đóng gói lại có thể làm tên file đổi hoặc không có CodeSource.
+For a simple program running from original JARs in a local repository or `target/lib`, the filename reflects the exact version. **However, do not turn filename assertions like this into a universal production check**: shaded JARs, container classloaders, Java module layers, or repackaging can alter filenames or yield no CodeSource.
 
-### 5.6. JUnit 5: kiểm tra hành vi và bản JAR thực sự được nạp
+### 5.6. JUnit 5: Testing Behavior and the Actual Loaded JAR
 
-Tệp `version-conflict-lab/app/src/test/java/demo/app/MainTest.java`:
+File `version-conflict-lab/app/src/test/java/demo/app/MainTest.java`:
 
 ```java
 package demo.app;
@@ -428,52 +428,52 @@ class MainTest {
 }
 ```
 
-Phân biệt ba ý nghĩa của test:
+Distinguish the three tests' purposes:
 
-1. `rendersValidInput` kiểm tra nghiệp vụ thường dùng.
-2. `rejectsBlankInput` kiểm tra đường lỗi và exception.
-3. `loadsApprovedCommonsLangArtifact` là **test chẩn đoán có chủ đích cho ví dụ**; nó kiểm tra tên JAR Commons Lang đang nạp khi Surefire chạy. Nếu hiện tại app thật sự dùng `commons-lang3-3.12.0.jar` thì test thứ ba thất bại, dù hai test chức năng có thể vẫn thành công.
+1. `rendersValidInput` tests normal business behavior.
+2. `rejectsBlankInput` tests the error path and exception.
+3. `loadsApprovedCommonsLangArtifact` is an **intentional diagnostic test for this example**; it checks the name of the Commons Lang JAR loaded when Surefire runs. If app currently loads `commons-lang3-3.12.0.jar`, the third test fails even though both functional tests pass.
 
-Trong hệ thống sản phẩm, không nên duy trì vô điều kiện một assertion phụ thuộc tên file JAR như trên: phải thích nghi với cách đóng gói thật, hoặc chuyển việc chốt version sang **dependency policy + báo cáo artifact/SBOM + một số bài kiểm tra class loading phù hợp**. Mục đích của test này là thể hiện sự khác biệt giữa “test nghiệp vụ pass” và “đúng artifact đã được nạp”.
+In production systems, do not unconditionally keep an assertion coupled to JAR filenames like this: adapt to your actual packaging, or enforce versions via **dependency policy + artifact/SBOM reports + appropriate class-loading checks**. The goal of this test is illustrating the difference between "business tests pass" and "the right artifact was loaded".
 
-## 6. Thực hành trước sửa: chứng minh vấn đề thay vì chỉ đoán
+## 6. Pre-Fix Practice: Proving the Problem Instead of Guessing
 
-Từ thư mục `version-conflict-lab/`, chạy:
+From `version-conflict-lab/`, run:
 
 ```bash
 mvn -version
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree -Dverbose
 ```
 
-Nếu các POM được tạo đúng như trên, app trực tiếp yêu cầu Commons Lang **3.12.0**, còn api yêu cầu **3.14.0**. Khi xem phần tree của app, tìm đường trực tiếp và đường bắc cầu; một nhánh có thể hiển thị là bị bỏ qua do conflict. Đừng chép một đoạn log giả làm stdout vì thứ tự node, mức độ verbose và log Reactor có thể khác theo môi trường.
+If the POMs were created as above, `app` directly requests Commons Lang **3.12.0**, while `api` requests **3.14.0**. Looking at app's section of the tree, inspect the direct and transitive paths; one branch may appear omitted for conflict. Do not copy a fake log snippet as expected stdout because node ordering, verbosity, and Reactor logs can vary by environment.
 
-Sau đó:
+Next:
 
 ```bash
 mvn -B -pl :app -am clean test
 ```
 
-Kỳ vọng trong môi trường Maven/Surefire thông thường với project chưa chỉnh:
+Expected behavior in a typical Maven/Surefire environment before fixing:
 
-- `api` biên dịch được nhờ Commons Lang 3.14.0.
-- `app` biên dịch được nhờ Commons Lang 3.12.0; cả hai API dùng trong ví dụ đều tồn tại.
-- Hai test kiểm tra hành vi có thể **PASS**.
-- Test `loadsApprovedCommonsLangArtifact` có chủ đích sẽ **FAIL** nếu class được nạp từ `commons-lang3-3.12.0.jar`, vì assertion yêu cầu 3.14.0.
-- Maven báo `BUILD FAILURE` do assertion này; đây là **kết quả mong đợi của giai đoạn trước sửa**, không phải lỗi của ví dụ.
+- `api` compiles against Commons Lang 3.14.0.
+- `app` compiles against Commons Lang 3.12.0; both APIs used in the example exist.
+- The two behavioral tests can **PASS**.
+- The intentional `loadsApprovedCommonsLangArtifact` test will **FAIL** if the class was loaded from `commons-lang3-3.12.0.jar`, because the assertion expects 3.14.0.
+- Maven reports `BUILD FAILURE` because of this assertion; this is the **expected pre-fix outcome**, not an error in the lab.
 
-Kiểm tra báo cáo ở:
+Check the reports in:
 
 ```text
 app/target/surefire-reports/
 ```
 
-Đọc phần tổng kết của `MainTest` để xác định test nào thất bại và **tên file JAR thật sự quan sát được**. Nếu môi trường custom hóa class loader hoặc cache khiến kết quả khác, đừng cưỡng ép kết luận từ tên JAR trong ví dụ: mở dependency tree và kiểm tra cơ chế nạp class thực tế.
+Read `MainTest`'s summary to confirm which test failed and **the exact JAR filename observed**. If a custom classloader or cache makes the result differ, do not force conclusions from the example's JAR name: open the dependency tree and check actual class loading.
 
-## 7. Cách sửa đúng: bỏ bản ghim cũ ở dependency trực tiếp
+## 7. Proper Fix: Removing the Stale Pin on the Direct Dependency
 
-Trong `app/pom.xml`, **chỉ bỏ dòng version `3.12.0`** của dependency Commons Lang:
+In `app/pom.xml`, **remove only the `<version>3.12.0</version>` line** from the Commons Lang dependency:
 
-**Trước sửa:**
+**Before:**
 
 ```xml
 <dependency>
@@ -483,7 +483,7 @@ Trong `app/pom.xml`, **chỉ bỏ dòng version `3.12.0`** của dependency Comm
 </dependency>
 ```
 
-**Sau sửa:**
+**After:**
 
 ```xml
 <dependency>
@@ -492,37 +492,37 @@ Trong `app/pom.xml`, **chỉ bỏ dòng version `3.12.0`** của dependency Comm
 </dependency>
 ```
 
-Lúc này parent `dependencyManagement` đã chốt `commons.version=3.14.0` cho dependency này. `app` vẫn giữ **direct dependency** vì mã `Main.java` gọi `StringUtils`. Không xóa toàn bộ dependency chỉ vì api cũng dùng Commons Lang; làm vậy khiến app dựa vào một nhánh bắc cầu để biên dịch API mà chính app import trực tiếp.
+Now the parent's `dependencyManagement` sets `commons.version=3.14.0` for this dependency. `app` retains its **direct dependency** because `Main.java` calls `StringUtils`. Do not delete the entire dependency just because `api` also uses Commons Lang; doing so makes `app` rely on a transitive path to compile an API that `app` itself directly imports.
 
-Ở dự án thật, chọn version sửa chữa sau khi đánh giá **yêu cầu Java, tương thích API/ABI, thay đổi hành vi, bảo mật, license và yêu cầu của các thư viện khác**. Không mặc định cứ chọn số version cao nhất là đủ.
+In real projects, pick the remediation version after evaluating **Java requirements, API/ABI compatibility, behavioral changes, security, licenses, and other libraries' requirements**. Never assume picking the highest version number is sufficient.
 
-### 7.1. Vì sao không sửa bằng cách thêm exclusion tùy tiện?
+### 7.1. Why Not Fix by Adding an Arbitrary Exclusion?
 
-Nếu thêm exclusion Commons Lang vào dependency `demo:api` nhưng app vẫn dùng 3.12.0, Maven có thể không còn hiển thị đường xung đột từ api, nhưng **chưa có bằng chứng api tương thích 3.12.0**. Exclusion làm graph “đẹp hơn” không đồng nghĩa đã giải quyết tính tương thích.
+If you add an exclusion for Commons Lang on `demo:api` while app still uses 3.12.0, Maven may stop showing a conflict path from api, yet **you have no proof api is compatible with 3.12.0**. Making the tree "look cleaner" with exclusions does not mean compatibility is solved.
 
-Nếu bản 3.14.0 thực sự không tương thích với một thư viện nào đó, cần quyết định ở mức kiến trúc/version và test sau thay đổi, thay vì che đường dependency để lệnh tree không thấy conflict.
+If 3.14.0 were genuinely incompatible with some library, you would need an architectural/version decision and post-change testing, rather than hiding dependency paths so the tree shows no conflicts.
 
-## 8. Xác minh sau sửa: một chuỗi kiểm tra có thứ tự
+## 8. Post-Fix Verification: An Ordered Verification Sequence
 
-### 8.1. Chạy sạch tới verify
+### 8.1. Clean Build Through verify
 
-Từ root của dự án:
+From the project root:
 
 ```bash
 mvn -B clean verify
 ```
 
-Với ví dụ đã sửa, kỳ vọng:
+For the fixed example, expectations are:
 
-- `api` được build trước `app` theo dependency Reactor.
-- Main và Greeter được biên dịch bằng Java release 17.
-- Surefire ở app chạy **3 test, 0 failure, 0 error** trong môi trường ví dụ bình thường.
-- Dependency Plugin ở app chạy goal `copy-dependencies` tại `prepare-package`, đưa runtime dependency vào `app/target/lib`.
-- App được đóng gói thành `app/target/app-1.0.0.jar`. API được đóng gói thành `api/target/api-1.0.0.jar`.
+- `api` builds before `app` per Reactor dependencies.
+- `Main` and `Greeter` compile targeting Java release 17.
+- Surefire in `app` runs **3 tests, 0 failures, 0 errors** in a normal example environment.
+- Dependency Plugin in `app` executes `copy-dependencies` at `prepare-package`, placing runtime dependencies into `app/target/lib`.
+- App is packaged as `app/target/app-1.0.0.jar`. API is packaged as `api/target/api-1.0.0.jar`.
 
-Đây là kết quả **kỳ vọng theo cấu hình**, cần xem log và report thật ở máy chạy. Nếu môi trường có profile/flags skip test, `BUILD SUCCESS` không tự chứng minh 3 test đã được chạy.
+These are **expectations based on the configuration**; inspect the actual logs and reports on your machine. If your environment has profiles/flags skipping tests, `BUILD SUCCESS` does not prove 3 tests ran.
 
-Các output cần quan sát:
+Outputs to verify:
 
 ```text
 api/target/api-1.0.0.jar
@@ -532,41 +532,41 @@ app/target/lib/api-1.0.0.jar
 app/target/lib/commons-lang3-3.14.0.jar
 ```
 
-Trong ví dụ, `clean` trước khi copy đặc biệt quan trọng: nếu thư mục `target/lib` còn cả JAR 3.12.0 và 3.14.0 từ hai lần build, một Java classpath wildcard có thể nạp bản bất ngờ. **Không chỉ kiểm tra file mới có mặt; phải kiểm tra bản cũ không còn trong tập thư viện dùng để chạy.**
+In this example, `clean` before copying is especially important: if `target/lib` contains both 3.12.0 and 3.14.0 JARs from two runs, a Java wildcard classpath can load an unexpected version. **Do not check only that the new file is present; check that the old copy is gone from the runtime library set.**
 
-### 8.2. Kiểm tra dependency graph sau sửa
+### 8.2. Inspect the Dependency Graph After Fixing
 
 ```bash
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree -Dverbose
 ```
 
-Từ góc nhìn `app`, bản Commons Lang được chọn phải là **3.14.0** ở scope phù hợp. Bản 3.12.0 không còn được yêu cầu trực tiếp bởi POM sau sửa. Một nhánh 3.14.0 có thể được báo là duplicate, điều đó không nhất thiết là lỗi.
+From `app`'s perspective, the selected Commons Lang must be **3.14.0** in the appropriate scope. Version 3.12.0 is no longer requested directly by the fixed POM. A 3.14.0 branch may be marked duplicate, which is not inherently an error.
 
-Chạy bản lọc để tập trung:
+Run the filtered version to focus:
 
 ```bash
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree -Dincludes=org.apache.commons:commons-lang3
 ```
 
-**Ghi nhận ở cả api và app**: scope/version tại cây api có thể khác cây app trong hệ thống lớn. Với demo đồng bộ hai module, cả hai dự kiến nhận Commons Lang 3.14.0.
+**Verify in both api and app**: scopes/versions in api's tree can differ from app's tree in large systems. With this aligned two-module demo, both are expected to receive Commons Lang 3.14.0.
 
-### 8.3. Kiểm tra test report thật
+### 8.3. Inspect Real Test Reports
 
-Không chỉ nhìn dòng `BUILD SUCCESS`. Trong `app/target/surefire-reports`, mở báo cáo JUnit tương ứng với `demo.app.MainTest`:
+Do not just look at `BUILD SUCCESS`. Inside `app/target/surefire-reports`, open the JUnit report for `demo.app.MainTest`:
 
-- Test `rendersValidInput` đã chạy và pass?
-- Test `rejectsBlankInput` đã chạy và pass?
-- Test `loadsApprovedCommonsLangArtifact` đã chạy và pass?
-- Tổng có đúng **3 test** (theo ví dụ) và số test skipped/error/failure bằng 0?
-- Có profile, cờ `-DskipTests` hoặc `-Dmaven.test.skip=true` vô tình bật không?
+- Did `rendersValidInput` run and pass?
+- Did `rejectsBlankInput` run and pass?
+- Did `loadsApprovedCommonsLangArtifact` run and pass?
+- Is the total **3 tests** (for the example) with 0 skipped/errors/failures?
+- Were any profiles or `-DskipTests` / `-Dmaven.test.skip=true` flags accidentally active?
 
-Trong dự án thật, cần chạy lại **toàn bộ các bộ test liên quan** chứ không chỉ test mới thêm. Mục đích là phát hiện regression ở những module/thành phần dùng cùng thư viện.
+In a real project, re-run **all relevant test suites**, not only newly added tests, to catch regressions across modules sharing the library.
 
-## 9. Runtime classpath: chứng minh JVM đang nạp đúng JAR
+## 9. Runtime Classpath: Proving the JVM Loads the Right JAR
 
-### 9.1. Chạy chương trình với dependency runtime đã được copy
+### 9.1. Running the Program with Copied Runtime Dependencies
 
-Goal `copy-dependencies` trong app đã chuẩn bị `app/target/lib`. Từ root của ví dụ:
+The `copy-dependencies` goal in `app` prepared `app/target/lib`. From the example root:
 
 **Linux/macOS:**
 
@@ -580,19 +580,19 @@ java -cp "app/target/classes:app/target/lib/*" demo.app.Main
 java -cp "app\target\classes;app\target\lib\*" demo.app.Main
 ```
 
-Sau khi sửa và build đúng, stdout của lệnh Java chạy chương trình là:
+After fixing and building cleanly, stdout of the Java run is:
 
 ```text
 Hello, Maven!
 ```
 
-Dấu `:` phân tách classpath entry trên Unix/Linux/macOS; Windows dùng dấu `;`. `lib/*` là wildcard Java launcher để nạp các JAR trực tiếp dưới thư mục lib, không phải lệnh copy JAR.
+`:` separates classpath entries on Unix/Linux/macOS; Windows uses `;`. `lib/*` is the Java launcher wildcard loading JARs directly inside `lib`, not a copy command.
 
-**Đây là kiểm tra hành vi ở JVM runtime riêng**, không phải JVM thực thi Maven Surefire. Một bài test pass trong Surefire chưa bảo đảm thư viện ở JVM mà script deploy sẽ nạp giống hệt nhau.
+**This checks behavior in a separate JVM runtime**, not the JVM running Maven Surefire. A passing Surefire test does not guarantee the JVM launched by deployment scripts loads the exact same libraries.
 
-### 9.2. In tên JAR của class thực sự được nạp
+### 9.2. Printing the JAR Name of the Actually Loaded Class
 
-Với tùy chọn `--origin` đã được code trong `Main.java`, chạy:
+Using the `--origin` option coded in `Main.java`, run:
 
 Linux/macOS:
 
@@ -606,150 +606,150 @@ Windows PowerShell:
 java -cp "app\target\classes;app\target\lib\*" demo.app.Main --origin
 ```
 
-Trong ví dụ sau sửa (với layout JAR nguyên bản), stdout là:
+In the post-fix example (with the original JAR layout), stdout is:
 
 ```text
 commons-lang3-3.14.0.jar
 ```
 
-Lệnh này quan sát `StringUtils.class.getProtectionDomain().getCodeSource()` của **class đã được JVM nạp**. Nó gần với sự thật runtime hơn việc chỉ đọc POM, nhưng vẫn cần hiểu giới hạn: tên file có thể khác khi dùng shade/uber JAR, Java agents, custom class loader hoặc container. Kết luận hợp lệ trong demo là `StringUtils` đến từ file JAR có tên đã hiển thị trên classpath của lệnh Java đó.
+This command inspects `StringUtils.class.getProtectionDomain().getCodeSource()` of the **class actually loaded by the JVM**. It is closer to runtime truth than reading the POM alone, though note its limits: filenames can differ with shade/uber JARs, Java agents, custom classloaders, or containers. The valid conclusion in the demo is that `StringUtils` came from the displayed JAR on that Java command's classpath.
 
-Nếu muốn xem log nạp class của Java 17 thay vì thêm mã chẩn đoán:
+To view Java 17 class-loading logs instead of adding diagnostic code:
 
 ```bash
 java -Xlog:class+load=info -cp "app/target/classes:app/target/lib/*" demo.app.Main
 ```
 
-Lệnh này in **rất nhiều dòng**. Trong log, tìm `org.apache.commons.lang3.StringUtils` và nguồn tải class; không sao chép một dòng log cố định vì định dạng và thứ tự có thể khác theo JVM/launcher. Chạy riêng trên môi trường bạn kiểm soát, không gửi debug log chứa đường dẫn nội bộ khi chưa rà soát.
+This prints **many lines**. In the logs, find `org.apache.commons.lang3.StringUtils` and its load source; do not assert against a fixed log line since format and order vary by JVM/launcher. Run this only in controlled environments, and do not publish debug logs containing internal paths without review.
 
-### 9.3. Kiểm tra không còn hai JAR xung đột trên runtime path
+### 9.3. Verify No Two Conflicting JARs Remain on the Runtime Path
 
-Với `target/lib` của demo, thông thường **chỉ có một phiên bản Commons Lang được chọn**. Nếu tồn tại cả:
+In the demo's `target/lib`, normally **only one version of Commons Lang is selected**. If both exist:
 
 ```text
 app/target/lib/commons-lang3-3.12.0.jar
 app/target/lib/commons-lang3-3.14.0.jar
 ```
 
-thì phải dừng việc kết luận classpath đã đúng. Có thể một JAR là output cũ được copy từ lần build trước hoặc được thêm bởi script khác. Java wildcard không phải quy tắc ưu tiên phiên bản Maven và thứ tự JAR trong wildcard classpath không nên được dựa vào để xử lý conflict.
+then stop before concluding the classpath is healthy. One JAR may be stale output from an earlier build or added by another script. Java wildcards are not Maven version-priority rules, and JAR ordering in wildcard classpaths must not be relied on to resolve conflicts.
 
-Làm sạch `target` rồi đóng gói lại theo quy trình chính thức; kiểm tra nguồn copy và script runtime. Trong ứng dụng thật, còn cần kiểm tra thư viện được cấp bởi **application server, Docker image hoặc plugin framework**, vì chúng có thể đưa JAR khác vào parent classloader.
+Clean `target` and repackage via the official workflow; inspect copy sources and runtime scripts. In real applications, also check libraries supplied by **application servers, Docker images, or plugin frameworks**, as they can place another JAR into a parent classloader.
 
-### 9.4. Cẩn trọng với JAR thường và executable JAR
+### 9.4. Be Careful with Plain JARs vs. Executable JARs
 
-Lệnh:
+Command:
 
 ```bash
 jar tf app/target/app-1.0.0.jar
 ```
 
-liệt kê entry bên trong JAR của app. Với POM này, app là **JAR thường** và không tự chứa toàn bộ class của `api`/Commons Lang; plugin đã copy dependency sang `target/lib` để có thể dùng `java -cp`. Cũng chưa cấu hình `Main-Class` trong manifest nên `java -jar app/target/app-1.0.0.jar` không phải lệnh chạy demo phù hợp.
+lists entries inside the app JAR. With this POM, `app` is a **plain JAR** and does not embed classes from `api`/Commons Lang; the plugin copied dependencies into `target/lib` so `java -cp` can be used. Neither is `Main-Class` configured in the manifest, so `java -jar app/target/app-1.0.0.jar` is not the right command to run this demo.
 
-Với Shade Plugin, Spring Boot repackaging, WAR hay container, phải kiểm tra output **sau bước đóng gói tương ứng**, không kết luận từ `target/classes` đơn lẻ.
+With Shade Plugin, Spring Boot repackaging, WARs, or containers, inspect the output **after the corresponding packaging step**, rather than drawing conclusions from `target/classes` alone.
 
-## 10. Xác minh các classpath compile, runtime, test khác nhau như thế nào
+## 10. Verifying How Compile, Runtime, and Test Classpaths Differ
 
-Scope của dependency ảnh hưởng việc nó có trên **compile**, **runtime** và **test** classpath. Bảng tổng quát với dependency thông thường:
+A dependency's scope determines whether it appears on **compile**, **runtime**, and **test** classpaths. General table for normal dependencies:
 
-| Scope hiệu lực | Compile của mã chính | Runtime của sản phẩm | Test |
+| Effective Scope | Main Compile | Production Runtime | Test |
 | --- | --- | --- | --- |
-| `compile` | Có | Có | Có |
-| `provided` | Có | Không (thường do container cấp) | Có |
-| `runtime` | Không | Có | Có |
-| `test` | Không | Không | Có |
+| `compile` | Yes | Yes | Yes |
+| `provided` | Yes | No (usually supplied by container) | Yes |
+| `runtime` | No | Yes | Yes |
+| `test` | No | No | Yes |
 
-Điều cần kiểm tra sau giải quyết xung đột:
+What to check after resolving a conflict:
 
-- **Compile classpath:** mã chính còn biên dịch khi dependency mới đổi version/scope không? Có import API mà runtime-only dependency không cung cấp cho compiler?
-- **Test classpath:** JUnit/Mockito/test helper và các nhánh bắc cầu có đúng version? Test có đang nạp cùng thư viện khác version với ứng dụng không?
-- **Runtime classpath:** sản phẩm được chạy theo launcher thực tế có đủ JAR và chỉ có bản phù hợp của những class quan trọng không?
-- **Plugin classpath:** plugin Maven chạy trong classloader/cấu hình riêng; dependency của plugin không tự trở thành dependency của ứng dụng.
+- **Compile classpath:** does main code still compile after the new version/scope change? Are you importing an API that a runtime-only dependency does not supply to the compiler?
+- **Test classpath:** are JUnit/Mockito/test helpers and their transitive branches at the right versions? Are tests loading a different version of a library than the application?
+- **Runtime classpath:** does the product launched via the real launcher have all needed JARs and only the right versions of critical classes?
+- **Plugin classpath:** Maven plugins run in separate classloaders/configurations; plugin dependencies do not become application dependencies.
 
-Theo tài liệu Maven Surefire, test classpath thường gồm **`target/test-classes`, `target/classes`, project dependencies ở các scope thích hợp và những mục được bổ sung hợp lệ**. Test thành công có thể do test-only dependency cung cấp lớp mà runtime sản phẩm không có. Vì vậy, luôn thêm kiểm tra runtime nếu xung đột ảnh hưởng code thực thi sau deployment.
+Per Maven Surefire documentation, the test classpath typically contains **`target/test-classes`, `target/classes`, project dependencies in applicable scopes, and valid additional elements**. Passing tests might rely on a test-only dependency providing a class absent in production runtime. Always add runtime checks if the conflict affects deployed execution paths.
 
-### 10.1. Xuất dependency classpath bằng plugin
+### 10.1. Exporting Dependency Classpaths with the Plugin
 
-Maven Dependency Plugin 3.6.1 có goal `dependency:build-classpath`, hỗ trợ `includeScope` và `mdep.outputFile`. Vì goal này lấy đường dẫn artifact từ local repository, trong một ví dụ nhiều module, nên trước hết **cài những artifact liên quan vào local repository của chính môi trường kiểm tra**:
+Maven Dependency Plugin 3.6.1 has `dependency:build-classpath`, supporting `includeScope` and `mdep.outputFile`. Because this goal resolves artifact paths from the local repository, in a multi-module example first **install the relevant artifacts into the test environment's local repository**:
 
 ```bash
 mvn -B clean install
 ```
 
-Sau khi toàn bộ test thành công, từ root dùng POM app riêng để in runtime dependency path:
+After all tests pass, from the root, target `app`'s POM to output the runtime dependency path:
 
 ```bash
 mvn -B -f app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.6.1:build-classpath -DincludeScope=runtime -Dmdep.outputFile=target/runtime.classpath
 ```
 
-Với goal này, `includeScope=runtime` nghĩa là **lấy dependency compile và runtime**, không phải chỉ những dependency được khai báo literal `<scope>runtime</scope>`. File đầu ra nằm ở `app/target/runtime.classpath` khi đường dẫn tương đối được giải quyết từ basedir của app. Nó chứa đường dẫn JAR local; nếu dùng `-f` ở môi trường khác hoặc cấu hình dự án riêng, kiểm tra vị trí file thực tế theo log.
+In this goal, `includeScope=runtime` means **collect compile and runtime dependencies**, not solely dependencies declared literally `<scope>runtime</scope>`. The output file lands at `app/target/runtime.classpath` as relative paths resolve from app's basedir. It contains local JAR paths; if using `-f` in another environment or custom project layout, verify the actual file path in the logs.
 
-Nếu cần đối chiếu compile classpath:
+To inspect the compile classpath:
 
 ```bash
 mvn -B -f app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.6.1:build-classpath -DincludeScope=compile -Dmdep.outputFile=target/compile.classpath
 ```
 
-Ở Dependency Plugin 3.6.1, `includeScope=compile` có ngữ nghĩa lọc classpath gồm compile, provided và system khi thích hợp. Đừng hiểu nó đơn giản là “chỉ dependencies khai báo compile”.
+In Dependency Plugin 3.6.1, `includeScope=compile` filters for compile, provided, and system where appropriate. Do not mistake it for "only dependencies declared `compile`".
 
-Đối với test:
+For tests:
 
 ```bash
 mvn -B -f app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.6.1:build-classpath -DincludeScope=test -Dmdep.outputFile=target/test.classpath
 ```
 
-`includeScope=test` lấy các dependency ở các scope phục vụ test. **Các file do build-classpath sinh chỉ liệt kê dependency JAR**, không tự thể hiện toàn bộ output directories như `target/classes`, `target/test-classes` hoặc mọi classloader đặc biệt mà Surefire/app server dùng. Vì vậy, không đồng nhất chúng với chính xác mọi runtime launch command.
+`includeScope=test` includes dependencies across scopes serving tests. **Files generated by `build-classpath` list only dependency JARs**; they do not automatically include output directories like `target/classes`, `target/test-classes`, or special classloaders used by Surefire/app servers. Therefore, do not equate them directly with every exact runtime launch command.
 
-### 10.2. Vì sao test và ứng dụng có thể nạp hai version khác nhau?
+### 10.2. Why Can Tests and the Application Load Two Different Versions?
 
-Ví dụ một plugin thử nghiệm có `additionalClasspathElements` hoặc một test runner đặt JAR khác lên test classpath, trong khi script triển khai lại nạp thư viện từ container/image. Hoặc một dependency chỉ có scope `test` khiến test được bổ sung một JAR mà runtime không có.
+For instance, a test plugin has `additionalClasspathElements` or a test runner puts a different JAR on the test classpath, while deployment scripts load libraries from a container/image. Or a `test`-scoped dependency gives tests a JAR that runtime lacks.
 
-Để xác minh:
+To verify:
 
-1. Xem graph/scope của app và những module liên quan.
-2. Xem cấu hình Surefire, fork/class loading và báo cáo test thực tế.
-3. Chạy chương trình qua **đường chạy thật của sản phẩm**.
-4. Nếu cần, ghi `CodeSource` của những lớp gây conflict và so artifact/manifest/SBOM với release.
+1. Inspect graphs/scopes of `app` and related modules.
+2. Inspect Surefire configuration, forking/class loading, and actual test reports.
+3. Run the program through **the product's real execution path**.
+4. When needed, log `CodeSource` of conflicting classes and compare artifacts/manifests/SBOMs against the release.
 
-Không sửa `surefire.additionalClasspathElements` hoặc classloader flags chỉ để “ép test pass” khi vấn đề nằm ở version/scope dependency chưa được quản lý đúng.
+Do not tweak `surefire.additionalClasspathElements` or classloader flags just to "force tests to pass" when the issue is an unmanaged dependency version/scope.
 
-## 11. Kiểm thử hồi quy: test gì sau khi giải quyết xung đột?
+## 11. Regression Testing: What to Test After Resolving a Conflict?
 
-Một chiến lược hợp lý có nhiều lớp kiểm tra:
+A sound strategy covers multiple verification layers:
 
-| Nhóm kiểm thử | Mục đích | Ví dụ |
+| Test Group | Purpose | Examples |
 | --- | --- | --- |
-| **Compile sạch** | Phát hiện API/class không tồn tại tại compile time | `mvn clean compile` |
-| **Unit test** | Kiểm tra logic và exception ở mức module | JUnit test của `Greeter`/`Main` |
-| **Classpath origin check** | Đối chiếu version JAR/class đã được nạp trong môi trường kiểm tra | `CodeSource` của `StringUtils` |
-| **Integration test** | Phát hiện lỗi khi nhiều module/dịch vụ/hệ thống phối hợp | HTTP client, database driver, serialization |
-| **Smoke test runtime** | Chạy artifact/launcher gần với production | `java -cp`, container, application server |
-| **Contract/API compatibility** | Phát hiện đổi kiểu dữ liệu, phương thức, reflection, SPI | Test gọi API có nguy cơ đổi sau nâng version |
-| **Security/license check** | Kiểm tra chính sách thư viện mới | SBOM, vulnerability scanner, license policy |
-| **Reproducibility/CI** | Phát hiện phụ thuộc cache/profile/JDK riêng | Clean checkout, build trên agent chuẩn |
+| **Clean compile** | Catch missing APIs/classes at compile time | `mvn clean compile` |
+| **Unit tests** | Verify module-level logic and exceptions | JUnit tests for `Greeter`/`Main` |
+| **Classpath origin check** | Verify which JAR/class version was loaded in the test environment | `CodeSource` of `StringUtils` |
+| **Integration tests** | Catch failures across collaborating modules/services/systems | HTTP clients, database drivers, serialization |
+| **Runtime smoke test** | Run packaged artifact/launcher close to production | `java -cp`, container, application server |
+| **Contract/API compatibility** | Detect changes to types, methods, reflection, SPI | Tests calling APIs prone to breaking on upgrades |
+| **Security/license checks** | Validate policy on new library versions | SBOM, vulnerability scanner, license policy |
+| **Reproducibility/CI** | Catch reliance on local caches/profiles/JDK quirks | Clean checkout, build on standard CI agent |
 
-Với dự án thực tế, không phải mọi trường hợp đều cần đủ từng công cụ, nhưng **hạng mục kiểm tra phải tương xứng rủi ro thay đổi**. Ví dụ nâng major version của Jackson, Hibernate hoặc driver cần kiểm tra serialization, mapping, database interactions hoặc behavior xuyên module; chỉ test getter/setter sẽ bỏ sót nhiều lỗi.
+In real projects, not every case needs every single tool, yet **verification effort must match change risk**. For instance, bumping a major version of Jackson, Hibernate, or a database driver requires checking serialization, mappings, database interactions, or cross-module behavior; testing only getters/setters will miss major defects.
 
-### 11.1. Surefire và Failsafe không thay thế nhau
+### 11.1. Surefire and Failsafe Do Not Replace Each Other
 
-Trong dự án Java thông thường, **Surefire** chạy unit test tại phase `test`, còn **Failsafe** thường được cấu hình để chạy integration test tại `integration-test` và kiểm tra kết quả tại `verify`. Nếu POM không gắn Failsafe hoặc công cụ tích hợp khác, `mvn verify` **không tự bảo đảm có integration test**.
+In typical Java projects, **Surefire** runs unit tests in the `test` phase, whereas **Failsafe** is usually configured to run integration tests in `integration-test` and check results in `verify`. If a POM binds neither Failsafe nor another integration tool, `mvn verify` **does not automatically run integration tests**.
 
-Sau khi giải quyết conflict ảnh hưởng tới dịch vụ, nên có ít nhất một smoke/integration test chạy cùng classpath đóng gói/triển khai, nếu quy trình dự án cho phép. Đừng chỉ trông vào unit test có test-scoped dependencies rộng hơn runtime.
+After resolving a conflict affecting a service, run at least one smoke/integration test against the actual packaged/deployed classpath if the project workflow permits. Never rely solely on unit tests backed by broader test-scoped dependencies than runtime.
 
-### 11.2. Kiểm tra đường lỗi, không chỉ happy path
+### 11.2. Test Error Paths, Not Just Happy Paths
 
-Một binary incompatibility có thể chỉ xảy ra khi API được gọi trong một nhánh hiếm, khi một nhà cung cấp SPI được chọn hoặc khi class được load theo phản chiếu (*reflection*). Tùy thư viện, thêm test bao phủ:
+A binary incompatibility may surface only when an API is called on a rare branch, when an SPI provider is chosen, or when a class is loaded via reflection. Depending on the library, add tests covering:
 
-- Đường xử lý thành công và các giá trị rỗng/biên.
-- Ngoại lệ và lỗi phân giải class/method.
-- Serialization/deserialization nếu thư viện xử lý dữ liệu.
-- SPI/ServiceLoader, JDBC driver hoặc classloader plugin nếu dự án dùng.
-- Đa luồng/transaction/timezone nếu thay đổi thư viện có tác động tới các yếu tố đó.
+- Happy paths as well as null/boundary inputs.
+- Exceptions and class/method resolution paths.
+- Serialization/deserialization if the library processes data.
+- SPI/ServiceLoader, JDBC drivers, or plugin classloaders if used.
+- Concurrency/transactions/timezones if the library change affects them.
 
-Các test này không xuất hiện trong demo Commons Lang đơn giản nhưng là trọng tâm khi sửa dependency conflict của hệ thống thật.
+These tests do not appear in our minimal Commons Lang demo, yet they are central when fixing dependency conflicts in production systems.
 
-## 12. Dependency convergence và quy tắc tự động trong CI
+## 12. Dependency Convergence and Automated Guardrails in CI
 
-Nếu dự án thường xuyên gặp conflict, có thể bổ sung Maven Enforcer Plugin như một hàng rào. Ví dụ **đoạn plugin để đặt vào `<build><plugins>` của POM muốn kiểm tra**:
+If a project frequently suffers from conflicts, you can add the Maven Enforcer Plugin as a guardrail. Example **plugin snippet to place inside `<build><plugins>` of the target POM**:
 
 ```xml
 <plugin>
@@ -773,83 +773,83 @@ Nếu dự án thường xuyên gặp conflict, có thể bổ sung Maven Enforc
 </plugin>
 ```
 
-Rule `dependencyConvergence` có thể làm build thất bại khi các đường trong tree yêu cầu các version khác nhau của cùng một artifact. Nó giúp phát hiện conflict bị cơ chế nearest definition che đi.
+The `dependencyConvergence` rule can fail the build whenever paths in the tree request different versions of the same artifact. It uncovers conflicts otherwise masked by nearest definition.
 
-**Nhưng phải hiểu sự khác biệt:**
+**Understand the distinctions:**
 
-- `dependencyConvergence` kiểm tra **sự nhất quán yêu cầu version trên các đường liên quan**, theo cấu hình scope/exclusions của rule. Nó có thể nghiêm ngặt hơn điều mà Maven cần để build thành công.
-- `requireUpperBoundDeps` là rule khác: kiểm tra version được chọn có thấp hơn một version được yêu cầu ở đường khác hay không, theo ngữ nghĩa rule. Nó **không thay thế bài test tương thích**.
-- Hai rule không chứng minh rằng “mọi thư viện cùng version là an toàn”. API behavior có thể đổi dù graph đã convergence.
-- Một số dự án có ngoại lệ hợp lệ theo scope, BOM hoặc hệ sinh thái thư viện; nếu cần exception, phải ghi rõ lý do, đường phụ thuộc và kế hoạch xử lý.
+- `dependencyConvergence` checks **consistency of requested versions across relevant paths**, per the rule's scope/exclusion settings. It can be stricter than what Maven requires to build successfully.
+- `requireUpperBoundDeps` is a different rule: checking whether the selected version is lower than a version requested on another path, per the rule's semantics. It **does not replace compatibility tests**.
+- Neither rule proves "every library at the same version is safe". API behavior can still change even after the graph converges.
+- Some projects have valid exceptions by scope, BOM, or library ecosystem; if an exception is needed, document the reason, dependency path, and remediation plan.
 
-Trong demo, chỉ thêm rule này **sau khi đã quan sát test chẩn đoán trước sửa** nếu muốn trải nghiệm cả hai cách phát hiện. Nếu gắn Enforcer ngay từ đầu và rule fail tại `validate`, Maven sẽ dừng trước khi Surefire thực thi test; đó là hành vi chính xác của quy trình có chốt kiểm soát sớm, không phải lỗi Maven.
+In the demo, add this rule only **after observing the pre-fix diagnostic test** if you want to experience both detection mechanisms. Enabling Enforcer from the start causes `validate` to fail before Surefire runs any tests; that is the expected behavior of an early gate, not a Maven bug.
 
-## 13. Những nguyên nhân khiến “sửa conflict rồi build xanh” vẫn chưa ổn
+## 13. Reasons Why "Fixed Conflict and Green Build" Still Is Not Healthy
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra | Cách xác minh |
+| Symptom | Cause to Investigate | How to Verify |
 | --- | --- | --- |
-| Tree hiển thị bản mới nhưng `NoSuchMethodError` khi chạy | Runtime nạp JAR cũ từ lib/container; binary incompatibility | `CodeSource`, runtime launcher, class loading log |
-| Test pass nhưng ứng dụng không tìm thấy class | Test classpath có thư viện test-only, runtime không có | Scope, Surefire config, runtime smoke test |
-| Có cả hai bản JAR trong `target/lib` | Output cũ hoặc copy task không xóa bản cũ | `mvn clean verify` và kiểm tra thư mục lib sau build |
-| CI fail nhưng laptop pass | Cache khác, profile/settings/mirror khác, JDK khác | Maven/JDK version, effective POM, clean agent |
-| Một module pass, module khác fail | Chỉ sửa dependencyManagement ở một POM/module | Tree của từng module, effective POM từng module |
-| `mvn package -DskipTests` xanh | Test không được thực thi | Đọc Surefire reports, chạy lại không skip |
-| `dependency:tree` chỉ thấy một version nhưng enforcer fail | Version yêu cầu ở các nhánh không hội tụ, dù mediation đã chọn một bản | `-Dverbose` và quy tắc Enforcer cụ thể |
-| `ClassCastException` liên quan API | Class cùng tên được load bằng nhiều classloader hoặc API type đổi | Classloader identity, CodeSource, plugin/container realms |
-| `ServiceConfigurationError` hoặc SPI không thấy provider | Resource/provider JAR thiếu trong gói runtime | `META-INF/services`, runtime jars và integration test |
-| `java -jar` lỗi nhưng `mvn test` pass | Thiếu manifest, thiếu dependency JAR hoặc khác launcher | `jar tf`, manifest, packaging/plugin và lệnh triển khai |
-| Tree lấy từ root khác tree app | Project root/aggregator có POM và dependency riêng | Xác định đúng module với `-pl`/`-f` |
-| Conflict được “sửa” bằng exclusion nhưng runtime fail | Đã loại luôn thư viện mà một tính năng cần | Chạy test nghiệp vụ, kiểm tra dependency graph và classpath |
-| Version mới cần JDK cao hơn | Bytecode hoặc API yêu cầu runtime JDK khác | `mvn -version`, compiler release và runtime thật |
-| Maven plugin báo lỗi sau nâng dependency | Nhầm project dependency với dependency của plugin | POM `build/plugins`, plugin realms, plugin version |
+| Tree shows new version, yet `NoSuchMethodError` at runtime | Runtime loads old JAR from lib/container; binary incompatibility | `CodeSource`, runtime launcher, class-loading logs |
+| Tests pass, yet app cannot find class | Test classpath has a test-only library missing at runtime | Scopes, Surefire config, runtime smoke test |
+| Both JAR versions exist in `target/lib` | Stale output or copy task did not delete old version | `mvn clean verify` and inspect `lib` folder post-build |
+| CI fails while laptop passes | Different cache, profiles/settings/mirrors, or JDK | Maven/JDK versions, effective POM, clean agent |
+| One module passes, another fails | Edited `dependencyManagement` in only one POM/module | Tree per module, effective POM per module |
+| `mvn package -DskipTests` is green | Tests were not executed | Read Surefire reports, re-run without skipping |
+| `dependency:tree` shows one version, yet enforcer fails | Requested versions across branches do not converge, even though mediation chose one | `-Dverbose` and exact Enforcer rule output |
+| API-related `ClassCastException` | Same class name loaded by multiple classloaders or changed API type | Classloader identity, CodeSource, plugin/container realms |
+| `ServiceConfigurationError` or SPI misses provider | Resource/provider JAR missing in runtime package | `META-INF/services`, runtime JARs, and integration tests |
+| `java -jar` fails while `mvn test` passes | Missing manifest, missing dependency JARs, or different launcher | `jar tf`, manifest, packaging/plugins, and deployment command |
+| Root tree differs from app tree | Root/aggregator project has its own POM and dependencies | Target the exact module with `-pl`/`-f` |
+| Conflict "fixed" via exclusion, yet runtime fails | Excluded a library still needed by a feature | Run business tests, inspect dependency graph and classpath |
+| New version requires higher JDK | Bytecode or API requires a different runtime JDK | `mvn -version`, compiler release, and actual runtime |
+| Maven plugin fails after upgrading dependency | Confused project dependency with plugin dependency | POM `build/plugins`, plugin realms, plugin versions |
 
-Không phải lỗi nào cũng xuất phát từ Maven mediation. Có những vấn đề đến từ bản thân source code, classloader container, cấu trúc package, reflection hoặc đóng gói. Hãy dùng **bằng chứng đã quan sát** để phân loại trước khi sửa tiếp.
+Not every error originates from Maven mediation. Some stem from source code itself, container classloaders, package layouts, reflection, or packaging. Use **observed evidence** to classify the root cause before making further edits.
 
-## 14. Quy trình dành cho pull request và pipeline CI
+## 14. Workflow for Pull Requests and CI Pipelines
 
-Một thay đổi version có thể được review và kiểm chứng bằng thứ tự:
+A version change can be reviewed and verified in this sequence:
 
-1. **Ghi nguyên nhân:** artifact nào có conflict, các đường nào yêu cầu version gì, version nào đang được chọn và rủi ro nếu giữ nguyên.
-2. **Chọn chiến lược sửa:** direct dependency đúng version, parent/BOM `dependencyManagement`, nâng cấp các thư viện liên quan, hoặc exclusion có cơ sở; giải thích vì sao.
-3. **Tạo bản diff POM tối thiểu:** không đồng thời thay quá nhiều nhóm library nếu không có lý do; tránh khó định vị regression.
-4. **So tree trước/sau:** dùng cùng Dependency Plugin version, đúng module, kiểm tra `verbose` và scope.
-5. **Build sạch + unit test:** `mvn -B clean verify`; xác nhận thực tế số test, failure và skipped.
-6. **Kiểm tra runtime classpath:** runtime jars/output sau đóng gói, không còn bản cũ ở launcher, class origin của API dễ xung đột.
-7. **Chạy integration/smoke test:** đúng môi trường gần production, nhất là với API có serialization, SPI hoặc driver.
-8. **Đối chiếu Maven/JDK/settings và cache:** tái lập trên agent CI sạch, không dựa artifact còn trong cache cá nhân.
-9. **Lưu kết quả review:** phạm vi thay đổi, version được duyệt, dependency tree đã ẩn dữ liệu nhạy cảm, tóm tắt test, bằng chứng artifact/CodeSource khi phù hợp.
-10. **Chốt chính sách phòng ngừa:** quản lý version tập trung, Enforcer/baseline kiểm tra dependency và theo dõi cập nhật sau phát hành.
+1. **Document the cause:** which artifact conflicted, which paths requested which versions, which version was being chosen, and the risk of leaving it unchanged.
+2. **Choose the remediation strategy:** direct dependency at right version, parent/BOM `dependencyManagement`, upgrading related libraries, or justified exclusions; explain why.
+3. **Keep the POM diff minimal:** avoid changing too many unrelated library groups at once without reason; make regressions easy to isolate.
+4. **Compare before/after trees:** use the same Dependency Plugin version, on the right module, checking `verbose` and scope.
+5. **Clean build + unit tests:** `mvn -B clean verify`; confirm actual test, failure, and skipped counts.
+6. **Verify runtime classpath:** runtime JARs/packaged outputs, no stale copies in launcher, class origin for conflict-prone APIs.
+7. **Run integration/smoke tests:** in an environment close to production, especially for APIs involving serialization, SPI, or drivers.
+8. **Cross-check Maven/JDK/settings and caches:** reproduce on a clean CI agent, without relying on personal local caches.
+9. **Attach review evidence:** scope of change, approved version, sanitized dependency tree, test summary, and artifact/`CodeSource` evidence where relevant.
+10. **Enforce preventive policies:** centralized version management, Enforcer/baseline dependency checks, and post-release update tracking.
 
-Một pipeline đơn giản có thể dùng Maven Wrapper nếu dự án đã cài Wrapper an toàn:
+A simple pipeline can use the Maven Wrapper if configured securely in the project:
 
 ```bash
 ./mvnw -B -ntp clean verify
 ```
 
-`-ntp` tắt hiển thị tiến độ tải trong các bản Maven hỗ trợ; `-B` là batch mode. **Lệnh này chỉ chạy những goal đã được POM cấu hình**. Nếu dự án có integration test, smoke test container hoặc quét SBOM riêng, cần thêm stage/goal tương ứng; đừng tự nhận những bước chưa chạy là đã hoàn tất.
+`-ntp` suppresses download progress output on supporting Maven versions; `-B` enables batch mode. **This command runs only the goals configured in the POM.** If the project has separate integration tests, container smoke tests, or SBOM scans, add corresponding stages/goals; never claim unexecuted steps passed.
 
-Khi build quan trọng, tuyệt đối không chấp nhận “PASS nhờ `-DskipTests`” như bằng chứng đã kiểm tra regression. Có thể dùng skip trong một stage tạm thời có chủ đích, nhưng phải có một stage khác **thực sự chạy test** trước khi chấp thuận thay đổi.
+For critical builds, never accept "PASS with `-DskipTests`" as proof of regression testing. Skipping may be used in a deliberate temporary stage only if another stage **actually executes the tests** before approving the change.
 
-## 15. Checklist kết luận một conflict đã được xử lý
+## 15. Checklist to Close Out a Resolved Conflict
 
-Trước khi đóng vấn đề, trả lời có bằng chứng:
+Before closing the issue, answer with evidence:
 
-- [ ] Dependency cần sửa đã xác định đúng **`groupId:artifactId`, version, type/classifier và scope**?
-- [ ] Đã hiểu **đường trực tiếp và bắc cầu** nào khiến Maven chọn version cũ?
-- [ ] Sau sửa, `dependency:tree` của **đúng module** có phiên bản mong đợi?
-- [ ] Các node bị omit trong `-Dverbose` được hiểu và không che đường quan trọng chưa xử lý?
-- [ ] `dependencyManagement`/BOM được áp dụng đồng bộ, không còn module override version ngoài ý muốn?
-- [ ] Build sạch thành công với đúng JDK/Maven và **không skip những test cần thiết**?
-- [ ] Test reports chứng minh **test thực sự chạy**, không chỉ log `BUILD SUCCESS`?
-- [ ] Test chức năng, đường lỗi và integration test liên quan đến library mới đều pass?
-- [ ] Runtime launcher hoặc artifact triển khai thực sự nạp **bản JAR/class** mong đợi?
-- [ ] Không còn bản JAR cũ nằm song song ở thư mục lib, container image hoặc nơi classloader có thể nạp?
-- [ ] Phiên bản plugin, profile và cache giữa local/CI đã được kiểm tra nếu kết quả khác nhau?
-- [ ] Có bằng chứng lưu trong PR/ticket và quy tắc phòng ngừa conflict tái xuất hiện?
+- [ ] Identified the exact **`groupId:artifactId`, version, type/classifier, and scope** of the dependency to fix?
+- [ ] Understood which **direct and transitive paths** caused Maven to pick the old version?
+- [ ] Post-fix, does `dependency:tree` on **the right module** show the expected version?
+- [ ] Are nodes omitted in `-Dverbose` understood and not hiding an unhandled critical path?
+- [ ] Is `dependencyManagement`/BOM applied consistently, with no unintended module-level version overrides?
+- [ ] Does a clean build succeed with the right JDK/Maven and **without skipping required tests**?
+- [ ] Do test reports prove **tests actually ran**, beyond just a `BUILD SUCCESS` log?
+- [ ] Do functional, error-path, and integration tests touching the updated library pass?
+- [ ] Does the runtime launcher or deployed artifact actually load **the expected JAR/class version**?
+- [ ] Are no stale JAR copies sitting alongside in `lib`, container images, or classloader-visible paths?
+- [ ] Were plugin versions, profiles, and caches compared between local and CI if outcomes differed?
+- [ ] Is evidence recorded in the PR/ticket along with rules preventing the conflict from recurring?
 
-**Kết luận:** Maven là công cụ chọn version và dựng classpath; nó không thể tự chứng minh mọi chương trình dùng thư viện đó tương thích về hành vi. Sau khi giải quyết xung đột, cần kiểm tra đồng thời **resolved dependency graph**, **test classpath**, **runtime classpath**, **JAR thực sự được nạp** và **kết quả kiểm thử hồi quy**. Khi tất cả các lớp bằng chứng này nhất quán, thay đổi mới đủ cơ sở để đưa vào CI và phát hành.
+**Conclusion:** Maven is a tool for selecting versions and assembling classpaths; it cannot prove that every program using those libraries is behaviorally compatible. After resolving a conflict, verify **the resolved dependency graph**, **test classpath**, **runtime classpath**, **actual loaded JARs**, and **regression test results** together. Only when all of these layers of evidence align is the change ready for CI and release.
 
-### Tài liệu chính thức để tra cứu
+### Official Documentation for Reference
 
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Working with Multiple Modules / Reactor](https://maven.apache.org/guides/mini/guide-multiple-modules.html)

@@ -1,16 +1,16 @@
-# Quy hoạch động trên đồ thị có hướng không chu trình
+# Dynamic Programming on Directed Acyclic Graphs
 
-**Quy hoạch động trên đồ thị có hướng không chu trình** (*dynamic programming on a directed acyclic graph – DAG DP*) là kỹ thuật tính kết quả ở mỗi đỉnh dựa trên kết quả của các đỉnh tiền nhiệm, theo một thứ tự bảo đảm **mọi dữ liệu cần thiết đã có trước khi xử lý đỉnh hiện tại**. DAG là trường hợp đặc biệt thuận lợi: vì không có chu trình có hướng, ta luôn tìm được **thứ tự tô-pô** (*topological order*) để tính các trạng thái chỉ trong một lượt qua các đỉnh và cạnh.
+**Dynamic programming on a directed acyclic graph** (*DAG DP*) is a technique for computing the result at each vertex based on the results of its predecessor vertices, in an order that guarantees **all required data is already available before processing the current vertex**. A DAG is a particularly favorable case: because there are no directed cycles, we can always find a **topological order** to compute the states in a single pass over the vertices and edges.
 
-Nhiều bài toán có vẻ khác nhau thực chất dùng chung cơ chế này: **đếm đường đi**, **đường đi ngắn nhất có trọng số**, **đường đi dài nhất**, **đường găng của dự án**, hay **tối ưu chi phí theo các bước phụ thuộc**. Điểm khác nhau chủ yếu nằm ở **ý nghĩa trạng thái**, **giá trị khởi tạo** và **phép gộp khi chuyển trạng thái**.
+Many seemingly different problems actually share this same mechanism: **counting paths**, **weighted shortest paths**, **longest paths**, **project critical paths**, or **optimizing costs along dependent steps**. The main differences lie in the **state meaning**, **initial values**, and **combination operation during state transitions**.
 
-Bài học tập trung vào bốn câu hỏi: quan hệ phụ thuộc trên DAG được biểu diễn như thế nào; vì sao phải xử lý theo thứ tự tô-pô; cách viết truy hồi đúng cho từng bài toán; và làm thế nào nhận diện đỉnh không tới được, chu trình, trọng số âm và lỗi tràn số khi triển khai bằng **Java 17+**.
+This lesson focuses on four questions: how dependency relationships on a DAG are represented; why processing must follow topological order; how to write the correct recurrence for each problem; and how to handle unreachable vertices, cycles, negative weights, and integer overflow when implementing in **Java 17+**.
 
-## 1. Đồ thị DAG và ý nghĩa của quan hệ phụ thuộc
+## 1. DAGs and the Meaning of Dependency Relationships
 
-Cho một đồ thị có hướng \(G=(V,E)\), trong đó cạnh \(u\to v\) biểu thị một quan hệ có hướng từ đỉnh u tới đỉnh v. **DAG** (*Directed Acyclic Graph*) là đồ thị **không tồn tại chu trình có hướng**: không có đường đi theo chiều cạnh xuất phát từ một đỉnh rồi quay lại chính đỉnh đó bằng ít nhất một cạnh.
+Given a directed graph \(G=(V,E)\), where an edge \(u\to v\) represents a directed relationship from vertex u to vertex v. A **DAG** (*Directed Acyclic Graph*) is a graph in which **no directed cycle exists**: there is no directed path starting from a vertex and returning to that same vertex using at least one edge.
 
-Ví dụ các cạnh:
+For example, the edges:
 
 ~~~text
 0 -> 1
@@ -21,172 +21,172 @@ Ví dụ các cạnh:
 3 -> 4
 ~~~
 
-lập thành DAG. Có thể xử lý các đỉnh theo thứ tự `0,1,2,3,4` hoặc `0,2,1,3,4`. Cả hai đều đảm bảo với mọi cạnh `u -> v`, u xuất hiện **trước** v.
+form a DAG. The vertices can be processed in the order `0,1,2,3,4` or `0,2,1,3,4`. Both ensure that for every edge `u -> v`, u appears **before** v.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 A -> B -> C -> A
 ~~~
 
-là chu trình có hướng; không thể tìm một thứ tự tuyến tính vừa đặt A trước B, B trước C, lại đặt C trước A. Vì vậy không có thứ tự tô-pô cho đồ thị trên.
+is a directed cycle; it is impossible to find a linear order that simultaneously places A before B, B before C, and C before A. Therefore, no topological order exists for that graph.
 
-### Vì sao quan hệ phụ thuộc dẫn tới DP?
+### Why Do Dependency Relationships Lead to DP?
 
-Giả sử một giá trị \(dp[v]\) phải được tính từ các giá trị \(dp[u]\) trên những cạnh \(u\to v\):
+Suppose a value \(dp[v]\) must be computed from the values \(dp[u]\) along edges \(u\to v\):
 
 \[
 dp[v]=F_v\bigl(\{dp[u]\mid u\to v\}\bigr).
 \]
 
-Các đỉnh u là **tiền nhiệm** (*predecessors*) của v. Nếu tính v trước khi tất cả những u liên quan đã sẵn sàng, ta có thể bỏ sót đóng góp của một số đường đi. Thứ tự tô-pô giải quyết điều này bằng cách đặt **mọi tiền nhiệm trước đỉnh sử dụng kết quả**.
+The vertices u are the **predecessors** of v. If v is computed before all relevant u are ready, we may miss the contribution of some paths. Topological ordering resolves this by placing **all predecessors before any vertex that uses their results**.
 
-**Lưu ý:** Không phải mọi cạnh của một đồ thị đều tự động có nghĩa là công thức phụ thuộc theo hướng đó. Cần đọc đặc tả để xác định chiều chuyển trạng thái. Ví dụ nếu một bài toán tính kết quả từ đích ngược về nguồn, ta có thể cần duyệt **thứ tự tô-pô đảo ngược**.
+**Note:** Not every edge in a graph automatically means the formula depends in that direction. You must read the specification to determine the direction of state transitions. For example, if a problem computes results backward from a target to a source, you may need to traverse the **reversed topological order**.
 
-## 2. Thứ tự tô-pô: lịch tính toán hợp lệ
+## 2. Topological Order: A Valid Evaluation Schedule
 
-Một thứ tự tô-pô là danh sách tất cả đỉnh:
+A topological order is a list of all vertices:
 
 \[
 v_1,v_2,\ldots,v_{|V|}
 \]
 
-sao cho với mọi cạnh \(u\to v\), u nằm trước v trong danh sách.
+such that for every edge \(u\to v\), u appears before v in the list.
 
-Tính chất quan trọng:
+Important properties:
 
-- **DAG luôn có ít nhất một thứ tự tô-pô.**
-- Thứ tự tô-pô **có thể không duy nhất**; những đỉnh không có ràng buộc thứ tự trực tiếp hoặc gián tiếp có thể đổi vị trí.
-- **Số hiệu đỉnh không phải thứ tự tô-pô.** Ví dụ với cạnh `5 -> 2`, đỉnh 5 bắt buộc phải đứng trước 2 dù số 5 lớn hơn 2.
-- Đỉnh **không tới được từ nguồn truy vấn** vẫn có thể xuất hiện trong thứ tự tô-pô của toàn đồ thị. Ta phải xử lý nó an toàn thay vì giả sử mọi đỉnh đều có đường đi từ nguồn.
+- **Every DAG has at least one topological order.**
+- The topological order **may not be unique**; vertices with no direct or indirect ordering constraint between them can swap positions.
+- **Vertex indices are not a topological order.** For instance, with the edge `5 -> 2`, vertex 5 must come before 2 even though 5 is numerically larger than 2.
+- Vertices **unreachable from the query source** can still appear in the topological order of the whole graph. We must handle them safely rather than assuming every vertex has a path from the source.
 
-### Thuật toán Kahn để tạo thứ tự tô-pô
+### Kahn's Algorithm for Constructing a Topological Order
 
-Kahn dùng **bậc vào** (*indegree*) và một hàng đợi.
+Kahn's algorithm uses **indegree** and a queue.
 
-1. Tính `indegree[v]`: số cạnh có hướng đi vào v.
-2. Đưa tất cả đỉnh có indegree bằng 0 vào hàng đợi.
-3. Lấy một đỉnh u ra và đưa vào danh sách tô-pô.
-4. Với mỗi cạnh \(u\to v\), giảm `indegree[v]` một đơn vị. Khi nó bằng 0, đưa v vào hàng đợi.
-5. Lặp đến khi hàng đợi rỗng.
-6. Nếu số đỉnh đã lấy ra **nhỏ hơn \(|V|\)**, còn tồn tại chu trình trong đồ thị; không có thứ tự tô-pô cho toàn đồ thị.
+1. Compute `indegree[v]`: the number of directed edges entering v.
+2. Enqueue all vertices with indegree 0.
+3. Dequeue a vertex u and append it to the topological list.
+4. For each edge \(u\to v\), decrement `indegree[v]` by one. When it reaches 0, enqueue v.
+5. Repeat until the queue is empty.
+6. If the number of dequeued vertices is **less than \(|V|\)**, a cycle remains in the graph; no topological order exists for the entire graph.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 topologicalOrder(graph):
-    indegree[v] = số cạnh đi vào v cho mỗi đỉnh v
-    ready = hàng đợi các v có indegree[v] = 0
-    order = danh sách rỗng
+    indegree[v] = number of incoming edges to v for each vertex v
+    ready = queue of vertices v with indegree[v] = 0
+    order = empty list
 
-    while ready không rỗng:
+    while ready is not empty:
         u = ready.removeFirst()
         order.append(u)
 
-        for mỗi cạnh u -> v:
+        for each edge u -> v:
             indegree[v]--
             if indegree[v] == 0:
                 ready.addLast(v)
 
-    if order.size() != số đỉnh:
-        báo lỗi: đồ thị có chu trình
+    if order.size() != number of vertices:
+        report error: graph contains a cycle
 
     return order
 ~~~
 
-Đối với danh sách kề, Kahn chạy trong **\(O(V+E)\)** thời gian: mỗi đỉnh vào/ra hàng đợi một lần, mỗi cạnh làm giảm indegree đúng một lần. Các biến indegree, hàng đợi và danh sách thứ tự chiếm \(O(V)\) bộ nhớ phụ, chưa kể bộ nhớ danh sách kề.
+With an adjacency list, Kahn's algorithm runs in **\(O(V+E)\)** time: each vertex enters and leaves the queue once, and each edge decrements an indegree exactly once. The indegree array, queue, and order list take \(O(V)\) auxiliary space, excluding the adjacency list storage.
 
-**Tính đúng của Kahn:** Một đỉnh chỉ được đưa vào hàng đợi khi tất cả cạnh đi vào nó đã bị loại trong quá trình lấy các đỉnh trước đó ra. Vì vậy, khi đưa v vào `order`, tất cả tiền nhiệm u của v đã xuất hiện. Nếu còn đỉnh chưa xử lý mà không còn đỉnh indegree=0, phần đồ thị còn lại phải chứa chu trình có hướng.
+**Correctness of Kahn's algorithm:** A vertex is enqueued only when all edges entering it have been removed by processing earlier vertices. Thus, when v is added to `order`, all predecessors u of v have already appeared. If unprocessed vertices remain while no vertex has indegree 0, the remaining subgraph must contain a directed cycle.
 
-### Cách khác: DFS postorder
+### Alternative: DFS Postorder
 
-Có thể dùng **DFS** với ba trạng thái `UNVISITED`, `VISITING`, `DONE`; khi hoàn tất duyệt tất cả các hậu duệ từ một đỉnh, đẩy đỉnh đó vào danh sách hậu thứ tự. **Đảo ngược danh sách hậu thứ tự** tạo một thứ tự tô-pô nếu không tìm thấy cạnh dẫn tới một đỉnh đang `VISITING`. DFS cũng có thời gian \(O(V+E)\), nhưng cài đệ quy trong Java có thể gặp `StackOverflowError` trên DAG rất sâu. Ví dụ chạy được phía dưới dùng Kahn với `ArrayDeque`.
+One can use **DFS** with three states `UNVISITED`, `VISITING`, `DONE`; after finishing all descendants from a vertex, push that vertex onto a postorder list. **Reversing the postorder list** yields a topological order if no edge leads to a vertex currently in `VISITING`. DFS also runs in \(O(V+E)\) time, but a recursive implementation in Java can hit `StackOverflowError` on very deep DAGs. The runnable example below uses Kahn's algorithm with `ArrayDeque`.
 
-## 3. Ba bài toán DP trên cùng một DAG
+## 3. Three DP Problems on the Same DAG
 
-Đặt s là **đỉnh nguồn** cho truy vấn. Với cạnh \(u\to v\) có trọng số \(w(u,v)\), ba bài toán sau có thể giải sau khi có thứ tự tô-pô.
+Let s be the **source vertex** for a query. With edge \(u\to v\) having weight \(w(u,v)\), the following three problems can be solved once a topological order is available.
 
-### 3.1. Đếm số đường đi từ nguồn
+### 3.1. Counting Paths from the Source
 
-Định nghĩa:
+Definition:
 
 \[
-ways[v]=\text{số đường đi có hướng từ }s\text{ tới }v.
+ways[v]=\text{number of directed paths from }s\text{ to }v.
 \]
 
-Ta tính **mỗi cạnh như một lựa chọn chuyển tiếp riêng**. Khi đồ thị có các cạnh song song, các đường đi phân biệt bằng cạnh được tính là khác nhau; nếu đề muốn đếm theo dãy đỉnh thì phải quy định cách xử lý cạnh song song.
+We treat **each edge as a distinct transition choice**. When the graph has parallel edges, paths differing by edge choice are counted as distinct; if a problem specifies counting by vertex sequences, it must define how parallel edges are handled.
 
-Trạng thái cơ sở:
+Base state:
 
 \[
 ways[s]=1,\qquad ways[v]=0\quad (v\ne s).
 \]
 
-Giá trị 1 ở nguồn đếm **đường đi độ dài 0** từ s tới chính nó. Với mỗi cạnh \(u\to v\), khi duyệt u theo thứ tự tô-pô:
+The value 1 at the source counts the **path of length 0** from s to itself. For each edge \(u\to v\), when visiting u in topological order:
 
 \[
 \boxed{ways[v]\mathrel{+}=ways[u].}
 \]
 
-Mọi đường đi tới v (khác đường đi độ dài 0 ở chính nguồn) đều kết thúc bằng một cạnh từ tiền nhiệm u. Mỗi đường đi tới u có thể nối thêm cạnh u→v để thành một đường đi tới v. Vì mỗi cạnh được duyệt một lần, đóng góp không bị bỏ sót.
+Every path to v (other than the length-0 path at the source itself) ends with an edge from a predecessor u. Each path to u can be extended by the edge u→v to form a path to v. Since every edge is processed once, no contribution is missed.
 
-**Không cần đếm đường đi bằng cách liệt kê tất cả đường đi.** Số đường đi trên một DAG có thể **tăng theo hàm mũ** của số tầng, nhưng mỗi cạnh chỉ cần một phép cộng để cập nhật số lượng. Tuy nhiên chính **giá trị ways[v]** có thể rất lớn, vượt kiểu `long`.
+**Do not count paths by enumerating all paths.** The number of paths in a DAG can **grow exponentially** with the number of layers, yet each edge only needs a single addition to update the count. However, the **value of `ways[v]` itself** can become very large and overflow `long`.
 
-### 3.2. Đường đi ngắn nhất trên DAG có trọng số
+### 3.2. Shortest Path on a Weighted DAG
 
-Định nghĩa:
+Definition:
 
 \[
-dist_{\min}[v]=\text{tổng trọng số nhỏ nhất của một đường đi từ }s\text{ tới }v.
+dist_{\min}[v]=\text{minimum total weight of a path from }s\text{ to }v.
 \]
 
-Trạng thái cơ sở: `distMin[s]=0`; đỉnh không tới được chưa có khoảng cách hợp lệ.
+Base state: `distMin[s]=0`; unreachable vertices do not yet have a valid distance.
 
-Với mỗi cạnh \(u\to v\), nếu u tới được từ s, xét:
+For each edge \(u\to v\), if u is reachable from s, consider:
 
 \[
 candidate=dist_{\min}[u]+w(u,v),
 \]
 
-và cập nhật:
+and update:
 
 \[
 \boxed{dist_{\min}[v]\leftarrow
 \min\bigl(dist_{\min}[v],candidate\bigr).}
 \]
 
-Nếu v chưa từng được tới, ứng viên đầu tiên tạo giá trị ban đầu cho nó. Nếu đã tới, chỉ thay khi ứng viên nhỏ hơn.
+If v has not been reached before, the first candidate initializes its value. If already reached, replace it only when the candidate is smaller.
 
-Điểm đặc biệt: **trọng số âm vẫn được phép** khi tính đường đi ngắn nhất trên **DAG**. Vì không có chu trình có hướng, không tồn tại chu trình âm mà ta có thể lặp lại vô hạn để giảm chi phí. Khác với Dijkstra chuẩn (cần điều kiện trọng số không âm để bảo đảm tính đúng), DP theo thứ tự tô-pô vẫn đúng cho cạnh trọng số âm.
+Special point: **negative weights are allowed** when computing shortest paths on a **DAG**. Because there are no directed cycles, no negative cycle exists that could be traversed infinitely to reduce cost. Unlike standard Dijkstra's algorithm (which requires non-negative weights for correctness), DP in topological order remains valid for edges with negative weights.
 
-### 3.3. Đường đi dài nhất trên DAG có trọng số
+### 3.3. Longest Path on a Weighted DAG
 
-Định nghĩa:
+Definition:
 
 \[
-dist_{\max}[v]=\text{tổng trọng số lớn nhất của một đường đi từ }s\text{ tới }v.
+dist_{\max}[v]=\text{maximum total weight of a path from }s\text{ to }v.
 \]
 
-Trạng thái cơ sở tương tự: `distMax[s]=0`; chưa thể coi các đỉnh không tới được có giá trị 0.
+Base state is similar: `distMax[s]=0`; unreachable vertices must not be treated as having value 0.
 
-Với mỗi cạnh \(u\to v\) từ một u tới được:
+For each edge \(u\to v\) from a reachable u:
 
 \[
 \boxed{dist_{\max}[v]\leftarrow
 \max\bigl(dist_{\max}[v],dist_{\max}[u]+w(u,v)\bigr).}
 \]
 
-Công thức giống đường ngắn nhất nhưng thay **min** bằng **max**.
+The formula mirrors shortest path, replacing **min** with **max**.
 
-**Không được khởi tạo toàn bộ distMax bằng 0 và coi đó là giá trị hợp lệ** nếu có thể có đường đi âm. Ví dụ chỉ có cạnh s→v trọng số -5: đường đi duy nhất tới v có giá trị -5, không phải 0. Dùng cờ `reachable[v]` hoặc một sentinel âm vô cùng an toàn để phân biệt “chưa tới được” với “đường đi có tổng bằng 0”.
+**Do not initialize all of `distMax` to 0 and treat that as a valid value** if negative paths are possible. For example, if the only edge is s→v with weight -5: the sole path to v has value -5, not 0. Use a `reachable[v]` flag or a safe negative-infinity sentinel to distinguish "not yet reached" from "a path with total weight 0".
 
-Trên DAG, đường đi dài nhất từ một nguồn xác định có thể tính trong \(O(V+E)\), kể cả với trọng số âm. Trên đồ thị có chu trình tổng quát, bài toán đường đi đơn dài nhất khó hơn nhiều; **không được tự áp dụng kết quả DAG cho đồ thị bất kỳ**.
+On a DAG, the longest path from a given source can be computed in \(O(V+E)\), even with negative weights. On general graphs with cycles, the longest simple path problem is much harder; **never blindly apply the DAG result to arbitrary graphs**.
 
-## 4. Hai cách viết chuyển trạng thái
+## 4. Two Ways to Write State Transitions
 
-### Cách 1: Kéo thông tin từ các tiền nhiệm (*pull*)
+### Approach 1: Pulling Information from Predecessors (*Pull*)
 
-Khi tới v, mọi u có cạnh u→v đã tính xong:
+When reaching v, every u with an edge u→v has already been computed:
 
 \[
 ways[v]=\sum_{u\to v}ways[u],
@@ -197,45 +197,45 @@ dist_{\min}[v]=\min_{u\to v,\ reachable[u]}
 (dist_{\min}[u]+w(u,v)).
 \]
 
-Đối với đường dài nhất, dùng max. Cách pull thuận tiện nếu ta có **danh sách cạnh đi vào** mỗi v.
+For the longest path, use max. The pull approach is convenient if we have an **incoming edge list** for each v.
 
-### Cách 2: Đẩy thông tin theo cạnh đi ra (*push*)
+### Approach 2: Pushing Information Along Outgoing Edges (*Push*)
 
-Khi lấy u theo thứ tự tô-pô, coi giá trị của u đã hoàn tất; với mỗi cạnh u→v, đóng góp từ u vào trạng thái đang xây của v:
+When taking u in topological order, consider u's value finalized; for each edge u→v, push u's contribution into the state being built for v:
 
 ~~~text
-for u trong topologicalOrder:
-    if u không tới được từ s:
+for u in topologicalOrder:
+    if u is not reachable from s:
         continue
 
-    for cạnh (u -> v, weight):
+    for edge (u -> v, weight):
         ways[v] += ways[u]
         shortest[v] = min(shortest[v], shortest[u] + weight)
         longest[v]  = max(longest[v], longest[u] + weight)
 ~~~
 
-Đây là cách dùng trong mã Java. Một đỉnh v có thể được **cập nhật nhiều lần từ các tiền nhiệm** khi chưa tới lượt v, nhưng chỉ được **phát tán kết quả sang các đỉnh sau khi đã đến lượt v** trong thứ tự tô-pô. Không được lấy giá trị tạm thời của v đem xử lý các cạnh đi ra sớm hơn, vì v có thể còn một tiền nhiệm chưa đóng góp.
+This is the approach used in the Java code. A vertex v may be **updated multiple times from its predecessors** before v's turn arrives, but it only **propagates its result forward after its own turn** in topological order. You must never take a temporary value of v and process its outgoing edges early, because v might still have an unprocessed predecessor yet to contribute.
 
-Trong cả hai cách, điều kiện đúng giống nhau: **khi một đỉnh được coi là hoàn tất, mọi tiền nhiệm của nó đã đóng góp đầy đủ**.
+In both approaches, the correctness condition is the same: **by the time a vertex is treated as finalized, all of its predecessors have already made their full contributions**.
 
-## 5. Bài toán ví dụ: một DAG có cạnh âm và đỉnh không tới được
+## 5. Worked Example: A DAG with a Negative Edge and an Unreachable Vertex
 
-Xét 7 đỉnh `0,1,2,3,4,5,6`, với các cạnh có trọng số:
+Consider 7 vertices `0,1,2,3,4,5,6`, with weighted edges:
 
-| Cạnh | Trọng số | Ghi chú |
+| Edge | Weight | Notes |
 |---|---:|---|
-| 0 → 1 | 2 | Nhánh đầu |
-| 0 → 2 | 4 | Nhánh thứ hai |
-| 1 → 3 | 3 | Qua đỉnh 1 |
-| 2 → 3 | **-2** | Trọng số âm hợp lệ trên DAG |
-| 1 → 4 | 6 | Đi thẳng từ 1 tới 4 |
-| 3 → 4 | 2 | Qua đỉnh 3 |
-| 4 → 5 | 1 | Đường tới đích 5 |
-| 2 → 5 | 10 | Nhánh đi thẳng từ 2 tới 5 |
+| 0 → 1 | 2 | First branch |
+| 0 → 2 | 4 | Second branch |
+| 1 → 3 | 3 | Via vertex 1 |
+| 2 → 3 | **-2** | Negative weight valid on a DAG |
+| 1 → 4 | 6 | Direct from 1 to 4 |
+| 3 → 4 | 2 | Via vertex 3 |
+| 4 → 5 | 1 | Path to target 5 |
+| 2 → 5 | 10 | Direct branch from 2 to 5 |
 
-Đỉnh **6 cô lập**, không có cạnh vào/ra. Nguồn là **0**; đích quan tâm là **5**.
+Vertex **6 is isolated**, with no incoming or outgoing edges. The source is **0**; the target of interest is **5**.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ~~~text
           (2)        (3)
@@ -250,10 +250,10 @@ Sơ đồ quan hệ:
          \---------> 5
                 (10)
 
-     4 ---------> 5  (1)       6 (cô lập)
+     4 ---------> 5  (1)       6 (isolated)
 ~~~
 
-**Lưu ý:** sơ đồ chữ ở trên chỉ gợi ý mối liên hệ; **bảng cạnh mới là dữ liệu chính xác**. Có thể vẽ gọn đồ thị bằng Mermaid để tránh nhầm:
+**Note:** the ASCII diagram above only illustrates the connections; **the edge table is the authoritative data**. We can draw the graph cleanly with Mermaid to avoid confusion:
 
 ~~~mermaid
 flowchart LR
@@ -265,110 +265,110 @@ flowchart LR
   D -->|"2"| E
   E -->|"1"| F["5"]
   C -->|"10"| F
-  G["6: cô lập"]
+  G["6: isolated"]
 ~~~
 
-Với Kahn, nếu bắt đầu các đỉnh indegree=0 theo **số hiệu tăng**, rồi xét cạnh theo đúng thứ tự bảng, một thứ tự tô-pô nhận được là:
+With Kahn's algorithm, if vertices with indegree 0 are initially enqueued in **increasing vertex index order**, and edges are examined in the exact table order, one topological order obtained is:
 
 ~~~text
 [0, 6, 1, 2, 3, 4, 5]
 ~~~
 
-Đỉnh 6 có thể xuất hiện ngay sau 0 vì nó độc lập; điều đó **không** có nghĩa 0 đi tới được 6. Một thứ tự tô-pô khác cũng có thể đúng. Thuật toán DP chỉ lan truyền từ những đỉnh **reachable** từ s.
+Vertex 6 can appear right after 0 because it is independent; that does **not** mean 0 can reach 6. Other topological orders can also be valid. The DP algorithm only propagates from vertices **reachable** from s.
 
-### Mô phỏng các chuyển trạng thái
+### Tracing State Transitions
 
-Bắt đầu `reachable[0]=true`, `ways[0]=1`, `shortest[0]=longest[0]=0`. Các đỉnh khác chưa tới được và có ways=0.
+Start with `reachable[0]=true`, `ways[0]=1`, `shortest[0]=longest[0]=0`. All other vertices are unreachable and have `ways=0`.
 
-| Đỉnh vừa xử lý | Cập nhật quan trọng | Kết quả trung gian |
+| Vertex processed | Key updates | Intermediate results |
 |---|---|---|
 | **0** | 0→1 (2), 0→2 (4) | ways[1]=1, shortest[1]=2; ways[2]=1, shortest[2]=4 |
-| **6** | Không tới được từ 0; bỏ qua | ways[6]=0, reachable[6]=false |
+| **6** | Unreachable from 0; skipped | ways[6]=0, reachable[6]=false |
 | **1** | 1→3 (3), 1→4 (6) | ways[3]=1, shortest[3]=5; ways[4]=1, shortest[4]=8 |
 | **2** | 2→3 (-2), 2→5 (10) | ways[3]=2, shortest[3]=2; ways[5]=1, shortest[5]=14 |
 | **3** | 3→4 (2) | ways[4]=3, shortest[4]=4 |
 | **4** | 4→5 (1) | ways[5]=4, shortest[5]=5 |
-| **5** | Đỉnh đích, không có cạnh ra | Kết thúc |
+| **5** | Target vertex, no outgoing edges | Finished |
 
-Các giá trị cuối:
+Final values:
 
-| Đỉnh v | Tới được từ 0? | ways[v] | Đường ngắn nhất từ 0 | Đường dài nhất từ 0 |
+| Vertex v | Reachable from 0? | ways[v] | Shortest path from 0 | Longest path from 0 |
 |---:|---|---:|---:|---:|
-| 0 | Có | 1 | 0 | 0 |
-| 1 | Có | 1 | 2 | 2 |
-| 2 | Có | 1 | 4 | 4 |
-| 3 | Có | 2 | **2** | **5** |
-| 4 | Có | 3 | **4** | **8** |
-| 5 | Có | **4** | **5** | **14** |
-| 6 | Không | 0 | Không xác định | Không xác định |
+| 0 | Yes | 1 | 0 | 0 |
+| 1 | Yes | 1 | 2 | 2 |
+| 2 | Yes | 1 | 4 | 4 |
+| 3 | Yes | 2 | **2** | **5** |
+| 4 | Yes | 3 | **4** | **8** |
+| 5 | Yes | **4** | **5** | **14** |
+| 6 | No | 0 | Undefined | Undefined |
 
-Đường đi **ngắn nhất** từ 0 tới 5 là:
+The **shortest** path from 0 to 5 is:
 
 \[
 0\to2\to3\to4\to5,\qquad 4+(-2)+2+1=\boxed{5}.
 \]
 
-Đường đi **dài nhất** từ 0 tới 5 là:
+The **longest** path from 0 to 5 is:
 
 \[
 0\to2\to5,\qquad 4+10=\boxed{14}.
 \]
 
-Có **4** đường đi khác nhau từ 0 tới 5:
+There are **4** distinct paths from 0 to 5:
 
 1. \(0\to1\to3\to4\to5\).
 2. \(0\to1\to4\to5\).
 3. \(0\to2\to3\to4\to5\).
 4. \(0\to2\to5\).
 
-**Phân biệt:** `ways[5]=4` là tổng số **mọi đường đi**, không phải số đường đi ngắn nhất. Muốn đếm **các đường đi ngắn nhất**, ta phải dùng thêm một trạng thái đếm kết hợp với thao tác chọn min: khi tìm được khoảng cách tốt hơn thì thay số cách, khi bằng khoảng cách tốt nhất thì cộng số cách. Không được nhầm hai đại lượng này.
+**Distinction:** `ways[5]=4` is the total count of **all paths**, not the count of shortest paths. To count **shortest paths**, we must maintain an additional count state paired with the min update: replace the count when a strictly better distance is found, and add to the count when an equal best distance is found. Never confuse these two quantities.
 
-## 6. Chứng minh DP trên DAG luôn tính đúng
+## 6. Proof That DP on a DAG Always Computes Correctly
 
-Chứng minh dùng **quy nạp theo thứ tự tô-pô** \(v_1,\ldots,v_{|V|}\).
+The proof uses **induction on the topological order** \(v_1,\ldots,v_{|V|}\).
 
-### 6.1. Cơ sở
+### 6.1. Base Case
 
-Trước khi xử lý đỉnh nào, nguồn s có:
+Before any vertex is processed, the source s has:
 
 \[
 ways[s]=1,\quad dist_{\min}[s]=dist_{\max}[s]=0.
 \]
 
-Các đỉnh khác chưa có đường đi từ s được phát hiện, nên `reachable=false` và `ways=0`. Mọi kết quả ban đầu phù hợp với đường đi rỗng tại nguồn và việc chưa lan truyền.
+Other vertices have no discovered path from s, so `reachable=false` and `ways=0`. All initial values match the empty path at the source and the absence of propagation elsewhere.
 
-### 6.2. Bước quy nạp
+### 6.2. Inductive Step
 
-Giả sử mọi đỉnh xuất hiện trước v trong thứ tự tô-pô đều đã hoàn tất đúng.
+Assume every vertex appearing before v in the topological order has been finalized correctly.
 
-Mỗi đường đi khác rỗng từ s tới v phải kết thúc bằng một cạnh \(u\to v\), trong đó u nằm **trước v** theo thứ tự tô-pô. Vì kết quả ở u đã đúng:
+Every nonempty path from s to v must end with an edge \(u\to v\), where u lies **before v** in topological order. Because the results at u are already correct:
 
-- Mỗi đường đi tới u được kéo dài bằng cạnh u→v và góp đúng một vào `ways[v]`. Cộng qua các cạnh vào v đếm đủ các đường đi tới v.
-- Mỗi đường đi tới v có tổng trọng số bằng tổng của một đường đi tới u cộng \(w(u,v)\). Lấy min các ứng viên từ mọi tiền nhiệm tới được cho ra **đường ngắn nhất**.
-- Lấy max các ứng viên tương tự cho ra **đường dài nhất**.
+- Each path to u is extended by edge u→v and contributes exactly one to `ways[v]`. Summing over all incoming edges to v counts all paths to v completely.
+- Each path to v has total weight equal to the total weight of a path to u plus \(w(u,v)\). Taking the min of candidates across all reachable predecessors yields the **shortest path**.
+- Taking the max of candidates similarly yields the **longest path**.
 
-Các cập nhật từ mọi u đã diễn ra **trước khi bắt đầu phát tán kết quả từ v**, nên khi tới lượt v, các trạng thái của v là chính xác.
+Updates from all u occur **before propagating results out of v**, so when v's turn arrives, v's states are exact.
 
-### 6.3. Kết luận và điều kiện không chu trình
+### 6.3. Conclusion and Acyclicity Requirement
 
-Theo quy nạp, mọi đỉnh có trạng thái đúng sau khi hoàn tất vòng lặp; câu trả lời tại đích là đúng. Mỗi cạnh chỉ dùng một lần, không cần duyệt lặp đến khi ổn định.
+By induction, every vertex holds the correct state after the loop completes; the answer at the target is correct. Each edge is used only once, with no need for repeated relaxation passes until convergence.
 
-Nếu đồ thị có **chu trình có hướng**, không tồn tại thứ tự tô-pô cho toàn đồ thị. Việc cố tính DP một lượt theo số hiệu đỉnh có thể dùng trạng thái chưa hoàn tất; với bài toán đếm **walks** qua chu trình, số cách có thể không hữu hạn. Vì vậy **phải kiểm tra điều kiện DAG** hoặc dùng thuật toán khác phù hợp với đặc tả trên đồ thị có chu trình.
+If the graph has a **directed cycle**, no topological order exists for the entire graph. Attempting a single-pass DP in vertex-index order can read incomplete states or omit contributions; for counting **walks** through a cycle, the count may not even be finite. Therefore, you **must verify the DAG condition** or use an algorithm suited to the specification on cyclic graphs.
 
-## 7. Java 17+: đếm, ngắn nhất, dài nhất và truy vết
+## 7. Java 17+: Counting, Shortest, Longest, and Path Reconstruction
 
-Chương trình dưới đây là một ví dụ Java 17 **hoàn chỉnh, biên dịch/chạy được**. Nó thực hiện:
+The program below is a **complete, compilable, and runnable** Java 17 example. It performs:
 
-- Xây danh sách kề từ danh sách cạnh có hướng có trọng số.
-- Sinh thứ tự tô-pô bằng **Kahn**, phát hiện chu trình ở bất kỳ thành phần nào của đồ thị.
-- Tính đồng thời **số đường đi**, **tổng trọng số nhỏ nhất**, **tổng trọng số lớn nhất** từ một nguồn.
-- Lưu **parentShortest[v]** để khôi phục một đường đi ngắn nhất khi có thể tới đích.
-- Dùng `reachable` để phân biệt **đỉnh chưa tới được** và **đường đi có tổng bằng 0 hoặc âm**.
-- Dùng `Math.addExact` cho các phép cộng `long` để **phát hiện tràn số** thay vì im lặng quay vòng.
+- Building an adjacency list from a list of weighted directed edges.
+- Generating a topological order using **Kahn's algorithm**, detecting cycles in any component of the graph.
+- Computing simultaneously **path counts**, **minimum total weight**, and **maximum total weight** from a single source.
+- Storing **parentShortest[v]** to reconstruct a shortest path when the target is reachable.
+- Using `reachable` to distinguish **unreachable vertices** from **paths with total weight 0 or negative**.
+- Using `Math.addExact` for `long` additions to **detect overflow** rather than silently wrapping around.
 
-**Quy ước:** mỗi cạnh trong danh sách là một cạnh riêng; nếu có cạnh song song, khi đếm `ways` chúng được xem như lựa chọn khác nhau. Các nhãn đỉnh là số nguyên từ 0 tới `vertices-1`.
+**Convention:** each edge in the list is a distinct edge; if parallel edges exist, `ways` counts them as separate choices. Vertex labels are integers from 0 to `vertices-1`.
 
-Lưu thành tệp **DagDpDemo.java**:
+Save as **DagDpDemo.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -529,14 +529,14 @@ public class DagDpDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac DagDpDemo.java
 java DagDpDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Topological order: [0, 6, 1, 2, 3, 4, 5]
@@ -549,132 +549,132 @@ Paths 0 -> 6: 0
 Cycle rejected: graph is not a DAG
 ~~~
 
-### Giải thích những lựa chọn kỹ thuật
+### Explanation of Engineering Choices
 
-**Phát hiện chu trình trên toàn bộ đồ thị.** Thuật toán Kahn chạy cả với các đỉnh không tới được từ nguồn. Nếu một thành phần không liên thông có chu trình, `topo.size()!=vertices` vẫn phát hiện và từ chối, đúng với hợp đồng đầu vào phải là DAG.
+**Whole-graph cycle detection.** Kahn's algorithm runs even on vertices unreachable from the source. If a disconnected component contains a cycle, `topo.size()!=vertices` still detects and rejects it, matching the contract that the input must be a DAG.
 
-**Nguồn không nhất thiết có indegree bằng 0.** Một đỉnh nguồn cho truy vấn có thể có cạnh đi vào từ các đỉnh khác mà nguồn không thể đi tới. Ta vẫn khởi tạo `ways[source]=1` để đếm đường đi bắt đầu tại nguồn; các tiền nhiệm không tới được không đóng góp. Thứ tự tô-pô trên toàn đồ thị bảo đảm việc lan truyền đúng.
+**The source does not necessarily have indegree 0.** A query source vertex may have incoming edges from other vertices that the source itself cannot reach. We still initialize `ways[source]=1` to count paths starting at the source; unreachable predecessors contribute nothing. A whole-graph topological order guarantees correct propagation.
 
-**Đỉnh không tới được không dùng khoảng cách mặc định.** Các mảng `shortest`, `longest` trong Java mặc định chứa 0; chỉ các chỉ số có `reachable[v]=true` mới có ý nghĩa khoảng cách. Nếu `reachable[v]=false`, giá trị 0 ở mảng khoảng cách **không phải một đường đi có chi phí 0**.
+**Unreachable vertices do not use default distances.** Java's `shortest` and `longest` arrays default to 0; only indices with `reachable[v]=true` represent valid distances. If `reachable[v]=false`, a 0 in the distance array is **not a path of cost 0**.
 
-**Khi có nhiều đường ngắn nhất cùng chi phí**, mã chỉ cập nhật cha khi ứng viên **nhỏ hơn hẳn**. Vì vậy `shortestPath` trả **một đường đi ngắn nhất** bất kỳ theo thứ tự duyệt cạnh, không bảo đảm đường đi ít cạnh nhất hoặc thứ tự từ điển nhỏ nhất. Muốn quy tắc phá hòa khác phải bổ sung tiêu chí.
+**When multiple shortest paths tie in cost**, the code updates the parent only when a candidate is **strictly smaller**. Thus `shortestPath` returns **an arbitrary shortest path** determined by edge traversal order, without guaranteeing fewest edges or lexicographically smallest order. A different tie-breaking rule requires extra criteria.
 
-**Khi cạnh có trọng số âm**, `Math.addExact` cộng `long` với `long` và ném `ArithmeticException` nếu tràn. Việc dùng `long` không tự đảm bảo kết quả vô hạn chính xác; nếu bài toán có tổng đường đi hoặc số đường đi vượt miền `long`, cần `BigInteger` hoặc quy tắc modulo khi phù hợp với đặc tả.
+**With negative edge weights**, `Math.addExact` adds `long` values and throws `ArithmeticException` on overflow. Using `long` does not automatically guarantee exact unbounded results; if a problem's path sums or path counts exceed the `long` range, use `BigInteger` or modular arithmetic as specified.
 
-**Bộ nhớ kết quả** chứa cả ba mảng DP và mảng `parent` để truy vết. Không nên ghi đè mảng `parentShortest` khi đang cập nhật đường dài nhất; đó là hai mục tiêu khác nhau. Nếu cần truy vết đường dài nhất, hãy lưu một `parentLongest` riêng và cập nhật chỉ khi có ứng viên max tốt hơn.
+**The result record** stores all three DP arrays plus `parent` for path reconstruction. Never overwrite `parentShortest` when updating the longest path; those are separate objectives. If longest-path reconstruction is needed, maintain a separate `parentLongest` array and update it only when a strictly better max candidate is found.
 
-**Không nên đưa ra một sentinel số cố định thay cho reachability** mà quên phép cộng. Ví dụ `Long.MAX_VALUE + weight` có thể tràn, và khoảng cách thực bằng sentinel cũng gây nhập nhằng. Cờ `reachable` giúp làm rõ trạng thái có/không có đường đi.
+**Do not introduce a fixed numeric sentinel instead of reachability** while ignoring addition. For example, `Long.MAX_VALUE + weight` can overflow, and an actual path distance equal to the sentinel creates ambiguity. The `reachable` flag keeps path existence distinct from numeric distance.
 
-## 8. Phân tích độ phức tạp
+## 8. Complexity Analysis
 
-Đặt \(V=|V|\) là số đỉnh và \(E=|E|\) là số cạnh.
+Let \(V=|V|\) be the number of vertices and \(E=|E|\) be the number of edges.
 
-| Công đoạn | Thời gian | Bộ nhớ ngoài đầu vào |
+| Step | Time | Space beyond input |
 |---|---:|---:|
-| Dựng danh sách kề và indegree | \(O(V+E)\) | \(O(V+E)\) |
-| Kahn: tạo thứ tự tô-pô | \(O(V+E)\) | \(O(V)\) cho indegree, queue, order |
-| Khởi tạo các mảng DP | \(O(V)\) | \(O(V)\) |
-| Duyệt topo, chuyển qua mỗi cạnh đúng một lần | \(O(V+E)\) | \(O(V)\) cho mảng DP và cha |
-| Truy vết một đường tới đích | \(O(L)\) với L số đỉnh trên đường | \(O(L)\) cho danh sách đường đi |
+| Build adjacency list and indegree | \(O(V+E)\) | \(O(V+E)\) |
+| Kahn: construct topological order | \(O(V+E)\) | \(O(V)\) for indegree, queue, order |
+| Initialize DP arrays | \(O(V)\) | \(O(V)\) |
+| Traverse topo, process each edge once | \(O(V+E)\) | \(O(V)\) for DP and parent arrays |
+| Reconstruct one path to target | \(O(L)\) with L vertices on path | \(O(L)\) for path list |
 
-Tổng thời gian:
-
-\[
-\boxed{O(V+E)}.
-\]
-
-Tổng bộ nhớ trong chương trình minh họa, bao gồm danh sách kề và kết quả:
+Total time:
 
 \[
 \boxed{O(V+E)}.
 \]
 
-Nếu danh sách kề đã được cung cấp và không cần lưu toàn bộ thứ tự tô-pô/kết quả riêng, chi phí **bổ sung** có thể chỉ là \(O(V)\) cho indegree, queue và các trạng thái, ngoài dữ liệu graph.
-
-Đây là lợi thế đặc biệt của DAG: các bài toán đường đi có thể được giải bằng một lượt DP, không cần vòng lặp thư giãn cạnh nhiều lần để “hội tụ”. Tuy nhiên không nên tuyên bố DP trên DAG luôn \(O(V+E)\) cho **mọi loại trạng thái**: kết luận này đúng với những bài toán mà mỗi đỉnh/cạnh được xử lý O(1) công việc. Nếu mỗi trạng thái lưu một tập lớn, đa thức hoặc một phân phối dài, chi phí gộp có thể cao hơn.
-
-### Số đường đi có thể rất lớn
-
-Một DAG với nhiều lớp rẽ nhánh và hợp nhất có thể chứa **số đường đi tăng theo hàm mũ**, mặc dù chỉ có O(V+E) phép cộng để đếm. Với cách tính chính xác, giá trị kết quả có thể vượt `long`. Có thể:
-
-- Dùng **BigInteger** nếu đề yêu cầu số nguyên chính xác không giới hạn.
-- Dùng **modulo M** nếu đề chỉ yêu cầu phần dư; khi đó tính phép cộng mô-đun và xử lý an toàn tràn số theo kiểu dữ liệu.
-- Dùng `Math.addExact` để phát hiện tràn khi đề yêu cầu kiểu long và không có quy tắc modulo.
-
-Không được coi `long` đủ lớn cho mọi đồ thị DAG. Bộ nhớ/thời gian của `BigInteger` còn phụ thuộc số bit của kết quả.
-
-## 9. Đường găng của công việc phụ thuộc là một DP trên DAG
-
-Một ứng dụng rất gần với bài toán thực tế là **lập lịch công việc có quan hệ tiên quyết** (*critical path method* trong mô hình đơn giản).
-
-Mỗi đỉnh v là một công việc có thời lượng \(duration[v]\ge0\); cạnh \(u\to v\) nghĩa là **u phải hoàn thành trước khi v có thể bắt đầu**. Giả sử:
-
-- Không có giới hạn số nhân sự/máy móc, nên công việc độc lập có thể chạy song song.
-- Không có thời gian chờ ngoài các quan hệ tiên quyết.
-- Không ngắt một công việc giữa chừng.
-
-Đặt:
+Total space in the demo program, including the adjacency list and results:
 
 \[
-finish[v]=\text{thời điểm hoàn thành sớm nhất của công việc v}.
+\boxed{O(V+E)}.
 \]
 
-Nếu v không có tiền nhiệm:
+If the adjacency list is already provided and storing the full topological order/separate result structure is not needed, the **extra** auxiliary space can be just \(O(V)\) for indegree, queue, and state arrays beyond the graph data.
+
+This is the distinct advantage of a DAG: path problems can be solved in a single DP pass without repeated edge-relaxation loops to "converge". However, never claim that DAG DP is always \(O(V+E)\) for **all state types**: that bound holds when each vertex/edge does O(1) work. If each state stores a large set, polynomial, or long distribution, merging states can cost more.
+
+### Path Counts Can Grow Extremely Large
+
+A DAG with many branching and merging layers can have an **exponentially growing number of paths**, even though counting them takes only O(V+E) additions. For exact counts, the result can exceed `long`. Options include:
+
+- Use **BigInteger** if the problem requires exact arbitrary-precision integers.
+- Use **modulo M** if the problem asks only for the remainder; perform modular addition and guard against data-type overflow.
+- Use `Math.addExact` to detect overflow when `long` is required and no modulo rule applies.
+
+Never assume `long` is large enough for every DAG. With `BigInteger`, time and memory also depend on the bit length of the resulting numbers.
+
+## 9. Critical Path of Dependent Tasks as DAG DP
+
+A practical application closely related to this model is **task scheduling with precedence constraints** (*critical path method* in its simplified form).
+
+Each vertex v is a task with duration \(duration[v]\ge0\); an edge \(u\to v\) means **u must finish before v can start**. Assume:
+
+- Unlimited staff/machines, so independent tasks can run in parallel.
+- No waiting time beyond precedence dependencies.
+- Tasks are non-preemptive (cannot be interrupted mid-way).
+
+Define:
+
+\[
+finish[v]=\text{earliest completion time of task v}.
+\]
+
+If v has no predecessors:
 
 \[
 finish[v]=duration[v].
 \]
 
-Nếu có tiền nhiệm:
+If it has predecessors:
 
 \[
 \boxed{finish[v]=duration[v]
 +\max_{u\to v}finish[u].}
 \]
 
-Ta duyệt các công việc theo **thứ tự tô-pô**. Khi tới v, mọi `finish[u]` cần thiết đã được tính, nên có thể lấy max chính xác. Thời gian hoàn thành tối thiểu của **toàn bộ dự án** khi mọi việc đều phải xong là:
+We process tasks in **topological order**. When reaching v, every required `finish[u]` is already computed, so taking the max is exact. The minimum completion time for the **entire project** when all tasks must finish is:
 
 \[
 \max_v finish[v].
 \]
 
-Một đường đi tạo ra giá trị lớn nhất này có thể được gọi là **đường găng** trong mô hình trên: các công việc dọc đường đó quyết định cận dưới thời gian hoàn thành dự án.
+A path achieving this maximum value can be called a **critical path** in this model: the tasks along that path determine the lower bound on project completion time.
 
-**Đừng nhầm với đường ngắn nhất trên đồ thị có trọng số cạnh.** Ở đây thời lượng nằm trên **đỉnh**, và kết quả phải cộng thời lượng công việc hiện tại. Có thể chuyển mô hình trọng số đỉnh sang cạnh hoặc viết trực tiếp công thức như trên, nhưng phải nhất quán về việc có tính công việc nguồn và công việc đích.
+**Do not confuse this with shortest paths on edge-weighted graphs.** Here durations live on **vertices**, and the result must add the current task's duration. You can convert vertex weights to edge weights or write the recurrence directly as above, provided you stay consistent about whether source and target task durations are included.
 
-### Ví dụ công việc
+### Task Example
 
-Các công việc A, B, C, D có thời lượng:
+Tasks A, B, C, D have durations:
 
-| Việc | Thời lượng | Tiền nhiệm |
+| Task | Duration | Predecessors |
 |---|---:|---|
-| A | 3 | Không |
-| B | 5 | Không |
-| C | 4 | A và B |
+| A | 3 | None |
+| B | 5 | None |
+| C | 4 | A and B |
 | D | 2 | C |
 
-Tính theo thứ tự A, B, C, D:
+Evaluating in order A, B, C, D:
 
 - `finish[A]=3`.
 - `finish[B]=5`.
 - `finish[C]=4+max(3,5)=9`.
 - `finish[D]=2+9=11`.
 
-Dự án cần tối thiểu **11** đơn vị thời gian nếu có đủ tài nguyên để chạy A/B song song. Đường găng là **B → C → D** với \(5+4+2=11\).
+The project needs at least **11** time units if enough resources exist to run A and B in parallel. The critical path is **B → C → D** with \(5+4+2=11\).
 
-Nếu có giới hạn tài nguyên (chỉ một máy, số người hạn chế, chia ca, phòng chuyên dụng), việc tìm lịch tối ưu có thể phức tạp hơn; công thức DAG cơ bản **không tự giải** các ràng buộc nguồn lực đó.
+If there are resource constraints (only one machine, limited staff, shift schedules, dedicated rooms), finding an optimal schedule can be much harder; the basic DAG recurrence **does not automatically solve** those resource constraints.
 
-## 10. Đếm đường đi ngắn nhất cần trạng thái khác đếm mọi đường đi
+## 10. Counting Shortest Paths Needs a Different State from Counting All Paths
 
-Một nhầm lẫn thường gặp là sau khi tính `shortest[v]`, xem luôn `ways[v]` của phần 3 là **số đường ngắn nhất**. Điều đó không đúng: `ways` đang cộng **mọi đường đi**, kể cả đường dài hơn.
+A common mistake is computing `shortest[v]` and then treating `ways[v]` from section 3 as the **number of shortest paths**. That is wrong: `ways` sums **all paths**, including longer ones.
 
-Nếu yêu cầu đồng thời khoảng cách ngắn nhất và **số đường đạt khoảng cách đó**, đặt `cntMin[s]=1`. Khi duyệt một cạnh \(u\to v\) từ u tới được, tính `candidate=distMin[u]+w`.
+If you need both the shortest distance and the **number of paths achieving that distance**, set `cntMin[s]=1`. When inspecting an edge \(u\to v\) from a reachable u, compute `candidate=distMin[u]+w`.
 
-- Nếu v **chưa tới được**, hoặc candidate **nhỏ hơn** giá trị distMin[v] hiện có: cập nhật `distMin[v]=candidate`, đồng thời **gán `cntMin[v]=cntMin[u]`**.
-- Nếu candidate **bằng** distMin[v] hiện có: giữ nguyên khoảng cách, **cộng `cntMin[u]` vào `cntMin[v]`**.
-- Nếu candidate **lớn hơn**: bỏ qua cho mục tiêu đếm đường ngắn nhất.
+- If v is **not yet reachable**, or candidate is **strictly less than** the current `distMin[v]`: update `distMin[v]=candidate`, and **set `cntMin[v]=cntMin[u]`**.
+- If candidate **equals** the current `distMin[v]`: keep the distance unchanged, and **add `cntMin[u]` to `cntMin[v]`**.
+- If candidate is **greater**: ignore it for shortest-path counting.
 
-Ví dụ:
+Example:
 
 ~~~text
 0 -> 1 (1)
@@ -683,15 +683,15 @@ Ví dụ:
 2 -> 3 (2)
 ~~~
 
-Có hai đường 0→3 có cùng tổng trọng số **3**: `0→1→3` và `0→2→3`. Vì cả hai cho ứng viên bằng giá trị tốt nhất, `cntMin[3]=2`. Nếu một nhánh có tổng lớn hơn, nó vẫn được đếm trong **tổng số đường đi**, nhưng không được tính vào `cntMin`.
+There are two paths from 0 to 3 with the same total weight **3**: `0→1→3` and `0→2→3`. Because both give candidates equal to the best value, `cntMin[3]=2`. If another branch had a larger total weight, it would still be counted in **total paths**, but not in `cntMin`.
 
-Với các cạnh trọng số âm trên DAG, quy tắc trên vẫn đúng vì không có chu trình có hướng và mọi tiền nhiệm đã hoàn tất khi chuyển tiếp. Nếu có nhiều cạnh song song, việc đếm theo cạnh hay theo dãy đỉnh cần được xác định riêng.
+With negative edge weights on a DAG, this rule remains valid because there are no directed cycles and all predecessors are finalized before transitions out of them occur. If parallel edges exist, whether paths are counted by edge or by vertex sequence must be specified separately.
 
-## 11. Khi nào cần duyệt tô-pô đảo ngược?
+## 11. When Do You Need Reversed Topological Order?
 
-Không phải công thức nào trên DAG cũng phụ thuộc vào **tiền nhiệm**. Có bài yêu cầu kết quả của đường đi **từ v tới một đích t**, tức cần các trạng thái ở **hậu nhiệm** của v.
+Not every formula on a DAG depends on **predecessors**. Some problems ask for the result of paths **from v to a target t**, which requires states at the **successors** of v.
 
-Ví dụ:
+For example:
 
 \[
 bestToTarget[t]=0,
@@ -703,114 +703,114 @@ bestToTarget[u]
 (w(u,v)+bestToTarget[v])
 \]
 
-cho những u có đường đi tới t, còn u không thể tới t được đánh dấu không hợp lệ.
+for vertices u that have a path to t, while any u that cannot reach t is marked invalid.
 
-Để tính `bestToTarget[u]`, cần biết `bestToTarget[v]` của các đỉnh đi **sau u**. Vì vậy phải duyệt **thứ tự tô-pô ngược**: nếu topo là `[0,1,2,3]`, thì tính các trạng thái theo `[3,2,1,0]`.
+To compute `bestToTarget[u]`, we need `bestToTarget[v]` for vertices appearing **after u**. Therefore, we must traverse the **reversed topological order**: if the topological order is `[0,1,2,3]`, evaluate states in order `[3,2,1,0]`.
 
-Một cách khác là **đảo hướng mọi cạnh** rồi tính bài toán từ nguồn mới là t, nhưng khi đảo phải đồng thời diễn giải lại công thức và điều kiện reachability cho đúng. Việc “dùng topo ngược” thường đơn giản hơn khi chỉ muốn DP về một đích.
+An alternative is to **reverse every edge** and solve from a new source t, though reversing edges requires reinterpreting both the recurrence and reachability conditions accurately. Using "reversed topological order" is often simpler when doing DP toward a single target.
 
-**Nguyên tắc chọn chiều duyệt:** nếu trạng thái ở v dùng **dp của các tiền nhiệm**, đi theo topo **xuôi**; nếu nó dùng **dp của các hậu nhiệm**, đi theo topo **ngược**.
+**Rule for choosing traversal direction:** if the state at v uses **dp of predecessors**, go in **forward** topological order; if it uses **dp of successors**, go in **reverse** topological order.
 
-## 12. Trạng thái không tới được và các trường hợp biên
+## 12. Unreachable States and Edge Cases
 
-Các thuật toán DAG thường dùng một giá trị cực lớn `INF` cho đường ngắn nhất và cực nhỏ `-INF` cho đường dài nhất. Cách này tiện nhưng dễ gặp các lỗi:
+DAG algorithms often use a huge value `INF` for shortest paths and `-INF` for longest paths. That approach is convenient, but prone to bugs:
 
-- Cộng `INF + weight` gây tràn hoặc tạo kết quả sai.
-- Khoảng cách thật có thể bằng giá trị sentinel được chọn.
-- Không kiểm tra `dist[u]` hợp lệ trước khi thư giãn các cạnh từ u.
-- Dùng 0 để khởi tạo longest và vô tình bỏ mất những đường đi có tổng âm.
+- Computing `INF + weight` overflows or produces bogus results.
+- A real path distance may happen to equal the chosen sentinel.
+- Failing to check whether `dist[u]` is valid before relaxing edges out of u.
+- Initializing longest paths to 0 and accidentally discarding negative-total paths.
 
-Mã Java chọn **`reachable[]`** để tách sự tồn tại đường đi khỏi giá trị trọng số. Vì vậy **đường tới được có tổng 0** và **đỉnh không tới được** là hai trạng thái khác nhau.
+The Java code chooses **`reachable[]`** to separate path existence from weight values. Thus **a reachable path of total 0** and **an unreachable vertex** are two distinct states.
 
-| Trường hợp | Cách xử lý đúng |
+| Case | Correct handling |
 |---|---|
-| Chỉ có một đỉnh và không có cạnh | Từ đỉnh đó tới chính nó: ways=1, khoảng cách min/max=0 |
-| Đỉnh không tới được từ s | ways=0, reachable=false; không đọc min/max như khoảng cách hợp lệ |
-| Đồ thị gồm nhiều thành phần | Thứ tự tô-pô vẫn chứa mọi đỉnh; DP từ s chỉ lan tới những đỉnh có đường đi từ s |
-| Đỉnh nguồn có cạnh đi vào từ thành phần không tới được | Vẫn có thể chọn s làm nguồn truy vấn; các tiền nhiệm không tới được đóng góp 0 |
-| Có nhiều cạnh song song u→v | Nếu đếm đường theo **cạnh**, mỗi cạnh là một lựa chọn riêng |
-| Có cạnh trọng số âm | Ngắn nhất/dài nhất trên DAG vẫn có thể tính bằng topo, không cần Dijkstra |
-| Mọi đường đi hợp lệ tới v đều âm | longest[v] có thể âm; không thay bằng 0 mặc định |
-| Có nhiều đường ngắn nhất bằng nhau | parent có thể chọn một đường; muốn đếm tất cả phải có cntMin |
-| Có chu trình ở bất cứ thành phần nào | Kahn xử lý ít hơn V đỉnh; báo đầu vào không phải DAG |
-| Có cạnh tự nối v→v | Là chu trình; báo lỗi |
-| Số đường đi vượt long | Dùng BigInteger/modulo hoặc báo overflow theo hợp đồng |
-| Cộng trọng số vượt long | Phát hiện overflow; không dựa vào phép cộng `long` im lặng |
+| Single vertex and no edges | From that vertex to itself: ways=1, min/max distance=0 |
+| Vertex unreachable from s | ways=0, reachable=false; do not read min/max as a valid distance |
+| Graph with multiple components | Topological order still includes all vertices; DP from s propagates only to vertices reachable from s |
+| Source has incoming edges from unreachable component | Can still pick s as query source; unreachable predecessors contribute 0 |
+| Multiple parallel edges u→v | If counting paths by **edge**, each edge is a distinct choice |
+| Edges with negative weight | Shortest/longest on a DAG still work via topological order, no Dijkstra needed |
+| All valid paths to v are negative | longest[v] can be negative; do not replace with default 0 |
+| Multiple tied shortest paths | parent records one path; counting all optimal paths requires cntMin |
+| Cycle in any component | Kahn processes fewer than V vertices; reject input as not a DAG |
+| Self-loop v→v | Counts as a cycle; report error |
+| Path count overflows long | Use BigInteger/modulo or report overflow per contract |
+| Weight sum overflows long | Detect overflow; do not rely on silent `long` wrapping |
 
-**Lưu ý về thuật toán DFS:** một đồ thị có chu trình vẫn có thể có đường đi đơn hữu hạn; điều đó không làm nó thành DAG. Bài toán đếm đường đi **đơn** hoặc đường đi dài nhất trên đồ thị có chu trình cần phương pháp và phân tích khác. Không nên áp dụng công thức topo khi không có topo.
+**Note on DFS:** a graph with a cycle can still have finite simple paths; that does not make it a DAG. Counting **simple** paths or finding the longest simple path on a cyclic graph requires different methods and analysis. Never apply topological DP formulas when no topological order exists.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Duyệt các đỉnh theo số hiệu 0,1,2,... và coi đó là topo:** sai nếu có cạnh từ số lớn tới số nhỏ.
-2. **Không xác minh đồ thị không chu trình:** tính một lượt có thể đọc trạng thái chưa hoàn tất hoặc bỏ sót đóng góp.
-3. **Chỉ topo trên phần tới được nhưng vẫn khẳng định kiểm tra DAG toàn đồ thị:** có thể bỏ sót chu trình ở thành phần khác. Nếu hợp đồng yêu cầu DAG toàn đồ thị, nên kiểm tra toàn bộ.
-4. **Khởi tạo `ways[v]=1` cho mọi đỉnh:** điều đó đếm đường đi từ chính từng đỉnh, không phải chỉ từ nguồn s; cần `ways[s]=1` và những đỉnh khác bằng 0.
-5. **Nhầm `ways[s]=0`:** bỏ mất đường đi độ dài 0, khiến mọi đóng góp từ nguồn có thể thành 0.
-6. **Cộng số cách từ đỉnh chưa tới được:** phải giữ `ways[u]=0` và không xử lý khoảng cách không hợp lệ.
-7. **Khởi tạo đường dài nhất của mọi đỉnh bằng 0:** làm sai khi những đường đi hợp lệ có tổng âm.
-8. **Đặt `INF` nhưng không bảo vệ phép cộng với INF:** có thể tràn số hoặc tạo đường giả.
-9. **Xử lý cạnh ra của đỉnh v trước khi tất cả cạnh vào v đóng góp:** các trạng thái downstream nhận giá trị chưa hoàn chỉnh.
-10. **Cập nhật một lần rồi đánh dấu v là “xong” ngay khi vừa được tới:** v có thể còn các tiền nhiệm chưa duyệt; chỉ topo mới cho lịch hoàn tất chắc chắn.
-11. **Đếm đường đi ngắn nhất bằng tổng `ways[v]` của mọi đường:** hai đại lượng khác nhau.
-12. **Khi đếm đường đi ngắn nhất, không đặt lại số cách khi có khoảng cách tốt hơn:** sẽ giữ cả những đường không còn tối ưu.
-13. **Dùng Dijkstra chuẩn trên đồ thị có cạnh âm:** điều kiện áp dụng của Dijkstra không còn bảo đảm; trên DAG có thể tính ngắn nhất theo topo.
-14. **Giả định đường đi dài nhất trên đồ thị bất kỳ cũng tuyến tính:** cận \(O(V+E)\) nêu ở đây dựa vào tính DAG.
-15. **Quên trường hợp nguồn không có indegree=0:** nguồn của truy vấn không nhất thiết là nguồn topo của toàn đồ thị.
-16. **Khẳng định topo duy nhất:** nhiều DAG có các đỉnh độc lập tạo nhiều thứ tự hợp lệ.
-17. **Lưu một mảng parent rồi dùng nó cho cả min và max:** phải truy vết theo mục tiêu được lưu.
-18. **Không xử lý cạnh trùng/lặp trong đếm đường:** phải chốt đếm đường khác nhau theo cạnh hay theo chuỗi đỉnh.
-19. **Không kiểm tra overflow của số đường và tổng trọng số:** kết quả có thể sai âm thầm nếu dùng phép cộng thường.
-20. **Cho rằng mọi DP DAG đều chỉ có một trạng thái mỗi đỉnh:** một số bài phải giữ thêm chiều thời gian, số bước, số tài nguyên hoặc một tập trạng thái; topo chỉ quyết định lịch, không tự giảm số trạng thái.
+1. **Iterating vertices in numerical order 0,1,2,... and treating that as topological:** wrong whenever an edge goes from a larger index to a smaller one.
+2. **Not verifying acyclicity:** a single-pass computation may read incomplete states or miss contributions.
+3. **Running topological sort only on the reachable part while claiming whole-graph DAG validation:** cycles in disconnected components can slip through. If the contract requires the whole graph to be a DAG, check the whole graph.
+4. **Initializing `ways[v]=1` for all vertices:** this counts paths starting from every vertex, not only from source s; set `ways[s]=1` and all others to 0.
+5. **Setting `ways[s]=0` by mistake:** drops the length-0 path, causing all counts from the source to stay 0.
+6. **Adding counts from unreachable vertices:** keep `ways[u]=0` and skip invalid distances.
+7. **Initializing longest path of every vertex to 0:** produces wrong answers when valid paths have negative total weight.
+8. **Using `INF` without guarding additions against `INF`:** can overflow or create fake paths.
+9. **Processing outgoing edges of v before all incoming edges to v have contributed:** downstream states receive incomplete values.
+10. **Updating v once and marking it "done" on first visit:** v may still have unvisited predecessors; only topological order guarantees readiness.
+11. **Counting shortest paths using total `ways[v]`:** those are two different quantities.
+12. **When counting shortest paths, forgetting to reset the count when a strictly better distance is found:** retains non-optimal paths in the count.
+13. **Using standard Dijkstra on a graph with negative edges:** Dijkstra's invariant breaks; on a DAG, use topological DP for shortest paths.
+14. **Assuming longest path on arbitrary graphs is also linear time:** the \(O(V+E)\) bound here relies on the graph being a DAG.
+15. **Forgetting that the query source might not have indegree 0:** the query source need not be a topological source of the whole graph.
+16. **Claiming topological order is unique:** many DAGs have independent vertices that yield multiple valid orders.
+17. **Using one parent array for both min and max:** trace back according to the objective stored.
+18. **Ignoring duplicate/parallel edges when counting paths:** clarify whether distinct paths are counted by edge sequence or vertex sequence.
+19. **Not checking overflow on path counts and weight sums:** results can fail silently with ordinary addition.
+20. **Assuming every DAG DP has only one state per vertex:** some problems must track extra dimensions such as time, step count, resources, or a state set; topological order determines evaluation order, not state dimensionality.
 
-## 14. Bài tập và câu hỏi tự kiểm tra
+## 14. Practice Exercises and Self-Check Questions
 
-**Bài 1 — Chọn thứ tự.** Với các cạnh `5→2`, `5→3`, `2→1`, thứ tự `1,2,3,5` có hợp lệ không? Cho một thứ tự hợp lệ.
+**Exercise 1 — Choosing an order.** Given edges `5→2`, `5→3`, `2→1`, is `1,2,3,5` valid? Give a valid order.
 
-*Đáp án:* **Không** vì 5 phải đứng trước 2 và 3, còn 2 phải đứng trước 1. Một thứ tự hợp lệ là **5,2,3,1** (hoặc **5,3,2,1**).
+*Answer:* **No**, because 5 must precede 2 and 3, and 2 must precede 1. A valid order is **5,2,3,1** (or **5,3,2,1**).
 
-**Bài 2 — Đếm đường đi.** Với cạnh `0→1`, `0→2`, `1→3`, `2→3`, đặt nguồn 0. Hãy tính `ways[3]`.
+**Exercise 2 — Counting paths.** Given edges `0→1`, `0→2`, `1→3`, `2→3`, with source 0, compute `ways[3]`.
 
-*Đáp án:* **2**, từ hai đường đi `0→1→3` và `0→2→3`.
+*Answer:* **2**, from the two paths `0→1→3` and `0→2→3`.
 
-**Bài 3 — Cạnh âm.** Một DAG gồm `0→1` trọng số 5, `0→2` trọng số 2 và `2→1` trọng số -4. Đường ngắn nhất từ 0 tới 1 là bao nhiêu?
+**Exercise 3 — Negative edge.** A DAG has `0→1` weight 5, `0→2` weight 2, and `2→1` weight -4. What is the shortest path from 0 to 1?
 
-*Đáp án:* **-2** qua đường `0→2→1`, vì \(2+(-4)=-2<5\). DAG cho phép giải đường ngắn nhất có trọng số âm bằng topo.
+*Answer:* **-2** via `0→2→1`, since \(2+(-4)=-2<5\). A DAG allows solving shortest paths with negative weights using topological order.
 
-**Bài 4 — Đường dài nhất âm.** Đồ thị chỉ có một cạnh `0→1` trọng số -7, nguồn 0. Giá trị longest[1] đúng là bao nhiêu?
+**Exercise 4 — Negative longest path.** A graph has only one edge `0→1` of weight -7, source 0. What is the exact value of `longest[1]`?
 
-*Đáp án:* **-7**, không phải 0. Đỉnh 1 có đường đi hợp lệ nhưng tổng trọng số âm.
+*Answer:* **-7**, not 0. Vertex 1 has a valid path whose total weight is negative.
 
-**Bài 5 — Đỉnh không tới được.** Trong ví dụ chính có đỉnh 6 cô lập. Vì sao 6 có trong thứ tự tô-pô nhưng `ways[6]=0`?
+**Exercise 5 — Unreachable vertex.** In the main example, vertex 6 is isolated. Why is 6 in the topological order while `ways[6]=0`?
 
-*Đáp án:* Tô-pô liệt kê **mọi đỉnh của DAG** để bảo đảm thứ tự cạnh; nó không khẳng định nguồn 0 đi tới mọi đỉnh. Không có đường 0→6, nên đếm cách từ 0 đến 6 bằng 0.
+*Answer:* Topological order lists **all vertices of the DAG** to respect edge constraints; it does not imply source 0 can reach every vertex. There is no path 0→6, so the path count from 0 to 6 is 0.
 
-**Bài 6 — Chu trình.** Nếu thêm cạnh `4→1` vào đồ thị đang có `1→3→4`, còn dùng Kahn để tính DP một lượt được không?
+**Exercise 6 — Cycles.** If edge `4→1` is added to a graph already containing `1→3→4`, can Kahn's algorithm still compute single-pass DP?
 
-*Đáp án:* **Không**, vì tạo chu trình \(1\to3\to4\to1\). Kahn không xử lý được toàn bộ đỉnh và phải báo đầu vào không phải DAG.
+*Answer:* **No**, because it creates a cycle \(1\to3\to4\to1\). Kahn's algorithm will fail to process all vertices and must report that the input is not a DAG.
 
-**Bài 7 — Truy vết.** Nếu hai đường đi ngắn nhất tới v có cùng trọng số, một mảng `parent[v]` lưu được bao nhiêu đường đi?
+**Exercise 7 — Path reconstruction.** If two shortest paths to v have the same total weight, how many paths can a single `parent[v]` array reconstruct?
 
-*Đáp án:* Thông thường chỉ lưu **một** tiền nhiệm được chọn, nên truy vết được **một** đường. Muốn đếm hoặc liệt kê nhiều đường tối ưu cần thêm dữ liệu và có thể tốn chi phí lớn theo số kết quả.
+*Answer:* Usually it stores **one** chosen predecessor, so it reconstructs **one** path. Counting or enumerating multiple optimal paths requires additional data and can be expensive relative to the output size.
 
-**Bài 8 — Critical path.** Công việc A dài 2, B dài 5, C dài 3 và cả A/B đều phải hoàn thành trước C. Nếu có đủ tài nguyên cho A và B chạy song song, dự án kết thúc sớm nhất lúc nào?
+**Exercise 8 — Critical path.** Task A takes 2, B takes 5, C takes 3, and both A and B must complete before C. With enough resources to run A and B in parallel, what is the earliest project finish time?
 
-*Đáp án:* \(finish[C]=3+\max(2,5)=\boxed{8}\). Nhánh B→C là đường găng.
+*Answer:* \(finish[C]=3+\max(2,5)=\boxed{8}\). Branch B→C is the critical path.
 
-**Bài 9 — Chiều duyệt ngược.** Nếu \(dp[u]\) cần giá trị ở các đỉnh hậu nhiệm v với cạnh u→v, cần dùng topo theo chiều nào?
+**Exercise 9 — Reverse traversal.** If \(dp[u]\) needs the values of successor vertices v for edges u→v, which topological direction should be used?
 
-*Đáp án:* **Đảo ngược thứ tự tô-pô**, vì mỗi v phải được tính trước u.
+*Answer:* **Reversed topological order**, because each v must be computed before u.
 
-## 15. Quy trình thực hành khi gặp bài DP trên DAG mới
+## 15. Practical Workflow for New DAG DP Problems
 
-1. **Kiểm tra cấu trúc:** đồ thị có hướng và có bảo đảm không chu trình không? Nếu không, có thể dùng Kahn/DFS để xác nhận; đừng mặc nhiên áp dụng topo cho graph tổng quát.
-2. **Xác định nguồn/đích hoặc tập nguồn/đích:** bài toán tính từ một đỉnh, nhiều đỉnh hay trên mọi đường đi của graph?
-3. **Định nghĩa trạng thái rõ ràng:** `ways[v]`, `distMin[v]`, `distMax[v]`, `finish[v]` hay một trạng thái nhiều chiều khác biểu diễn chính xác điều gì?
-4. **Chốt cơ sở:** ví dụ `ways[source]=1`, `dist[source]=0`, và các đỉnh khác ban đầu **chưa tới được**.
-5. **Viết phép chuyển trên từng cạnh:** cộng, min, max hoặc một phép gộp cụ thể. Kiểm tra điều kiện có thể chuyển từ u sang v.
-6. **Chọn hướng topo:** chuyển kết quả từ tiền nhiệm sang hậu nhiệm → topo xuôi; dùng kết quả của hậu nhiệm → topo ngược.
-7. **Duyệt mỗi cạnh từ một trạng thái đã hoàn tất:** trong push-DP, chỉ phát thông tin từ u khi tới đúng lượt u trong order.
-8. **Lưu dữ liệu truy vết nếu cần đường đi:** cha cho min, cha cho max, số cách riêng cho bài đếm; không lẫn lộn mục tiêu.
-9. **Xử lý biên và số học:** đỉnh không tới được, trọng số âm, cạnh song song, nhiều đáp án bằng nhau, tràn số và chu trình.
-10. **Phân tích độ phức tạp theo trạng thái/thao tác:** với một giá trị và O(1) công việc mỗi cạnh, DP thường \(O(V+E)\) thời gian, không gian \(O(V+E)\) nếu giữ toàn bộ graph.
+1. **Verify structure:** is the graph directed and guaranteed acyclic? If not, use Kahn/DFS to confirm; never apply topological order blindly to a general graph.
+2. **Identify source/target or source/target sets:** is the problem from one vertex, multiple vertices, or over all paths in the graph?
+3. **Define states clearly:** what exactly do `ways[v]`, `distMin[v]`, `distMax[v]`, `finish[v]`, or a multi-dimensional state represent?
+4. **Fix base cases:** e.g. `ways[source]=1`, `dist[source]=0`, and all other vertices initially **unreachable**.
+5. **Write the transition on each edge:** addition, min, max, or a specific combine operation. Check conditions for transitioning from u to v.
+6. **Choose topological direction:** predecessor-to-successor transitions → forward topo; using successor results → reverse topo.
+7. **Relax edges only from finalized states:** in push-DP, propagate from u only when u's turn arrives in the topological order.
+8. **Store reconstruction metadata if paths are needed:** parent for min, parent for max, separate counts for counting problems; never mix objectives.
+9. **Handle boundaries and arithmetic:** unreachable vertices, negative weights, parallel edges, ties, overflow, and cycles.
+10. **Analyze complexity by state and transition cost:** with one scalar value and O(1) work per edge, DP usually takes \(O(V+E)\) time, and \(O(V+E)\) space if storing the whole graph.
 
-**Ghi nhớ:** Bản chất của DP trên DAG là **tính trạng thái theo một thứ tự tôn trọng mọi quan hệ phụ thuộc**. Sắp thứ tự tô-pô một lần, khởi tạo đúng nguồn và trạng thái không tới được, rồi chuyển thông tin theo cạnh bằng phép **cộng / min / max** thích hợp. Nhờ không có chu trình, các tiền nhiệm luôn hoàn tất trước hậu nhiệm: ta có thể đếm đường đi và tìm đường ngắn nhất/dài nhất **trong \(O(V+E)\)** khi mỗi cạnh chỉ cần O(1) công việc, kể cả khi đồ thị có cạnh trọng số âm.
+**Takeaway:** The essence of DAG DP is **computing states in an order that respects every dependency**. Sort topologically once, initialize the source and unreachable states properly, and propagate across edges with the appropriate **sum / min / max** operation. Because there are no cycles, predecessors always finish before successors: we can count paths and find shortest/longest paths **in \(O(V+E)\)** when each edge takes O(1) work, even when the graph contains negative edge weights.

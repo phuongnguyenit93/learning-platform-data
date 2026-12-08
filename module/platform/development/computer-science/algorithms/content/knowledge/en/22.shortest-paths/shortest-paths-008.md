@@ -1,92 +1,92 @@
-# Thuật toán Floyd–Warshall và thứ tự vòng lặp
+# Floyd–Warshall Algorithm and Loop Order
 
-## 1. Bài toán: đường đi ngắn nhất giữa mọi cặp đỉnh
+## 1. Problem: Shortest Paths Between All Pairs of Vertices
 
-Cho một **đồ thị có trọng số** `G=(V,E)` với `n` đỉnh đánh số `0,1,\ldots,n-1`. Mỗi cạnh có trọng số (chi phí) `w`. Ta muốn biết chi phí đường đi ngắn nhất từ **mọi đỉnh nguồn `i`** tới **mọi đỉnh đích `j`**.
+Given a **weighted graph** `G=(V,E)` with `n` vertices numbered `0,1,\ldots,n-1`. Each edge has a weight (cost) `w`. We want to know the shortest-path cost from **every source vertex `i`** to **every target vertex `j`**.
 
-Bài toán này được gọi là **All-Pairs Shortest Paths (APSP)**. Nếu phải trả lời rất nhiều truy vấn `(i,j)` trên cùng một đồ thị có số đỉnh vừa phải, thuật toán **Floyd–Warshall** là một lựa chọn cơ bản, dễ triển khai:
+This problem is called **All-Pairs Shortest Paths (APSP)**. When many `(i,j)` queries must be answered on the same graph of moderate size, the **Floyd–Warshall** algorithm is a fundamental, easy-to-implement choice:
 
-- Giải đồng thời đường đi ngắn nhất cho **mọi cặp đỉnh**.
-- Chấp nhận **cạnh có trọng số âm**, không đòi hỏi mọi trọng số không âm như Dijkstra.
-- Có công thức quy hoạch động cực ngắn và thời gian **`O(n^3)`**.
-- Dùng một ma trận khoảng cách **`O(n^2)`** bộ nhớ, có thể thêm ma trận truy vết.
-- Phát hiện chu trình âm nhờ phần tử đường chéo và chỉ ra cặp nguồn–đích có khoảng cách **không bị chặn dưới (`-\infty`)**.
+- Solves shortest paths simultaneously for **all pairs of vertices**.
+- Accepts **negative-weight edges**, without requiring all weights to be nonnegative like Dijkstra.
+- Features a very short dynamic programming recurrence and **`O(n^3)`** time.
+- Uses a single distance matrix of **`O(n^2)`** memory, optionally with a path-reconstruction matrix.
+- Detects negative cycles via diagonal entries and identifies source–target pairs whose distance is **unbounded below (`-\infty`)**.
 
-**Điểm mấu chốt của bài học:** thứ tự ba vòng lặp **không thể đảo tùy ý**. Với công thức Floyd–Warshall chuẩn tính tại chỗ, **đỉnh trung gian `k` phải được đưa vào theo từng giai đoạn ở vòng ngoài**. Hai vòng trong theo `i` và `j` có thể hoán đổi cho nhau; chuyển `k` vào vòng trong có thể làm kết quả sai dù code vẫn biên dịch và có vẻ hợp lý.
+**Key point of the lesson:** the order of the three loops **cannot be swapped arbitrarily**. In the standard in-place Floyd–Warshall recurrence, **intermediate vertex `k` must be introduced stage by stage in the outermost loop**. The two inner loops over `i` and `j` can be swapped with each other; moving `k` inside can produce wrong results even though the code compiles and looks plausible.
 
-Bài này giải thích **vì sao**, cung cấp **phản ví dụ nhỏ có thể tính bằng tay**, chứng minh tính đúng, mô tả xử lý chu trình âm và chương trình Java 17 đầy đủ kèm kết quả chạy mẫu.
+This lesson explains **why**, provides a **small hand-traceable counterexample**, proves correctness, describes negative-cycle handling, and includes a complete Java 17 program with sample run output.
 
-## 2. Khái niệm và hợp đồng dữ liệu
+## 2. Concepts and Data Contract
 
-### 2.1. Đường đi, đường đi bộ và chi phí
+### 2.1. Paths, Walks, and Costs
 
-Một **walk** từ `i` tới `j` là một dãy đỉnh:
+A **walk** from `i` to `j` is a sequence of vertices:
 
 \[
 i=v_0\to v_1\to\cdots\to v_t=j,
 \]
 
-trong đó mỗi bước có một cạnh hợp lệ. Walk được phép lặp đỉnh/cạnh; **simple path** không lặp đỉnh (trừ quy ước đặc biệt của chu trình). Tổng chi phí là tổng trọng số các cạnh đã đi qua.
+where each step has a valid edge. A walk may repeat vertices/edges; a **simple path** does not repeat vertices (aside from the special convention for cycles). Total cost is the sum of traversed edge weights.
 
-Bài toán đường đi ngắn nhất tìm **chi phí nhỏ nhất** trong các walk từ `i` tới `j`. Khi không có chu trình âm nào có thể được sử dụng trên tuyến từ `i` tới `j`, chi phí tối thiểu là một số hữu hạn nếu `j` tới được từ `i`.
+The shortest-path problem seeks the **minimum cost** among walks from `i` to `j`. When no negative cycle can be used on any route from `i` to `j`, the minimum cost is a finite number if `j` is reachable from `i`.
 
-Nếu tồn tại một chu trình có tổng trọng số âm mà từ `i` có thể đi tới nó, rồi từ đó đi tiếp tới `j`, ta có thể đi vòng chu trình đó **tùy ý nhiều lần** để giảm tổng chi phí vô hạn. Khi ấy không tồn tại “đường đi ngắn nhất” theo nghĩa chi phí nhỏ nhất hữu hạn; ta ký hiệu:
+If there exists a cycle of negative total weight that can be reached from `i`, and from which `j` can be reached, one can traverse that cycle **arbitrarily many times** to lower total cost infinitely. Then no “shortest path” exists in the sense of finite minimum cost; we denote:
 
 \[
 dist(i,j)=-\infty.
 \]
 
-**Không tới được** và **`-\infty`** là hai trạng thái khác nhau:
+**Unreachable** and **`-\infty`** are two distinct states:
 
-- **`+\infty` / INF / UNREACHABLE:** không có walk nào từ `i` tới `j`.
-- **Số hữu hạn:** có walk và có giá trị tối thiểu đạt được.
-- **`-\infty`:** có các walk từ `i` tới `j` với chi phí giảm không giới hạn do có thể đi qua chu trình âm.
+- **`+\infty` / INF / UNREACHABLE:** no walk exists from `i` to `j`.
+- **Finite number:** walks exist and a minimum value is attained.
+- **`-\infty`:** walks from `i` to `j` exist with unboundedly decreasing cost because a negative cycle can be traversed.
 
-### 2.2. Đồ thị có hướng và vô hướng
+### 2.2. Directed and Undirected Graphs
 
-Floyd–Warshall áp dụng cho **đồ thị có hướng** và **vô hướng**. Với đồ thị có hướng, cạnh `u\to v` không tự tạo cạnh `v\to u`. Với cạnh vô hướng `\{u,v\}` trọng số `w`, ta đưa cả hai cung `u\to v` và `v\to u` vào ma trận khoảng cách ban đầu.
+Floyd–Warshall applies to both **directed** and **undirected** graphs. For directed graphs, edge `u\to v` does not automatically create `v\to u`. For an undirected edge `\{u,v\}` of weight `w`, insert both arcs `u\to v` and `v\to u` into the initial distance matrix.
 
-**Lưu ý về trọng số âm vô hướng:** nếu một cạnh vô hướng có trọng số âm và walk được phép đi qua cạnh đó nhiều lần, đi `u\to v\to u` tạo một walk đóng có tổng chi phí `2w<0`. Vì vậy thành phần liên thông chứa cạnh âm có thể tạo các cặp `-\infty`. Điều này khác với một số bài toán giới hạn **simple path**, nơi không được quay qua cạnh rồi trở lại. Không được coi Floyd–Warshall với chu trình âm là lời giải cho bài **simple path nhỏ nhất trong mọi đồ thị âm** mà không xem xét định nghĩa.
+**Note on negative undirected weights:** if an undirected edge has negative weight and walks may traverse that edge repeatedly, going `u\to v\to u` creates a closed walk of total cost `2w<0`. Thus the connected component containing the negative edge can yield `-\infty` pairs. This differs from problems restricted to **simple paths**, where traversing an edge and immediately returning is disallowed. Never treat Floyd–Warshall with negative cycles as a solver for **minimum simple paths in arbitrary negative graphs** without checking the definition.
 
-### 2.3. Cạnh song song, khuyên và đường rỗng
+### 2.3. Parallel Edges, Self-Loops, and Empty Paths
 
-- Nếu có nhiều cạnh `u\to v`, chỉ cần giữ **trọng số nhỏ nhất** của chúng trong ma trận khởi tạo. Hai cạnh song song có cùng đầu–cuối không làm mất tính đúng khi lấy min.
-- Với mỗi đỉnh `i`, walk rỗng từ `i` tới chính nó có chi phí **0**, vì vậy khởi tạo `dist[i][i]=0`.
-- Nếu có **khuyên âm** `i\to i` trọng số `-3`, giữ min giữa `0` và `-3`; khuyên ấy là một chu trình âm và sẽ được phát hiện.
-- Nếu có khuyên dương, đường rỗng chi phí `0` vẫn tốt hơn.
-- Nếu hoàn toàn không có đường từ `i` tới `j`, giữ trạng thái **unreachable**, tuyệt đối không xem nó là một đường có chi phí `0`.
+- If multiple edges `u\to v` exist, keep only the **smallest weight** among them in the initial matrix. Parallel edges with identical endpoints do not break correctness when taking the minimum.
+- For every vertex `i`, the empty walk from `i` to itself costs **0**, so initialize `dist[i][i]=0`.
+- If a **negative self-loop** `i\to i` of weight `-3` exists, take the minimum of `0` and `-3`; that self-loop is a negative cycle and will be detected.
+- If a positive self-loop exists, the empty walk costing `0` remains better.
+- If no path exists from `i` to `j` at all, maintain the **unreachable** state—never treat it as a cost-`0` path.
 
-## 3. Quy hoạch động theo tập các đỉnh trung gian
+## 3. Dynamic Programming over Sets of Intermediate Vertices
 
-Để hiểu lý do `k` đứng ở ngoài, cần đặt đúng ý nghĩa của trạng thái DP, thay vì chỉ học thuộc ba vòng `for`.
+To understand why `k` belongs on the outside, state the exact meaning of the DP state rather than memorizing three `for` loops.
 
-Đặt `D^{(k)}[i][j]` là chi phí tối thiểu của một walk từ `i` tới `j` mà **các đỉnh trung gian** thuộc tập `\{0,1,\ldots,k\}`. Hai đầu `i` và `j` **không bị giới hạn** bởi tập này.
+Let `D^{(k)}[i][j]` be the minimum cost of a walk from `i` to `j` whose **intermediate vertices** belong to `\{0,1,\ldots,k\}`. The two endpoints `i` and `j` are **not restricted** by this set.
 
-Trước khi cho phép bất kỳ đỉnh trung gian nào, đặt:
+Before allowing any intermediate vertex, set:
 
 \[
 D^{(-1)}[i][j]=
 \begin{cases}
 0,&i=j,\\
-\min\limits_{(i,j,w)\in E}w,&\text{nếu có cạnh trực tiếp},\\
-+\infty,&\text{nếu không có cạnh trực tiếp}.
+\min\limits_{(i,j,w)\in E}w,&\text{if a direct edge exists},\\
++\infty,&\text{if no direct edge exists}.
 \end{cases}
 \]
 
-Khi `i=j` và có khuyên âm, lấy min giữa `0` và trọng số khuyên. Khi không có chu trình âm có thể liên quan đến cặp đang xét, các phép lấy min trong quy hoạch động biểu diễn giá trị nhỏ nhất hữu hạn.
+When `i=j` and a negative self-loop exists, take the minimum of `0` and the self-loop weight. When no negative cycle can affect the pairs considered, the DP minima represent finite minimum values.
 
-### 3.1. Hai khả năng của một đường đi tối ưu
+### 3.1. Two Possibilities for an Optimal Path
 
-Khi bắt đầu cho phép **đỉnh `k`** làm trung gian, một đường đi tối ưu từ `i` tới `j` có hai khả năng:
+When first allowing **vertex `k`** as an intermediate vertex, an optimal path from `i` to `j` has two possibilities:
 
-1. **Không đi qua `k` làm trung gian**: chi phí tốt nhất vẫn là `D^{(k-1)}[i][j]`.
-2. **Có đi qua `k` làm trung gian**: tách đường ở `k` thành đoạn `i\rightsquigarrow k` và đoạn `k\rightsquigarrow j`. Mỗi đoạn chỉ cần dùng các đỉnh trung gian trước đó `0,\ldots,k-1`, nên chi phí tốt nhất được ứng viên:
+1. **Does not use `k` as an intermediate vertex**: the best cost remains `D^{(k-1)}[i][j]`.
+2. **Uses `k` as an intermediate vertex**: split the path at `k` into segment `i\rightsquigarrow k` and segment `k\rightsquigarrow j`. Each segment needs only earlier intermediate vertices `0,\ldots,k-1`, giving candidate cost:
 
 \[
 D^{(k-1)}[i][k]+D^{(k-1)}[k][j].
 \]
 
-Suy ra công thức **Floyd–Warshall**:
+This yields the **Floyd–Warshall** recurrence:
 
 \[
 \boxed{
@@ -99,24 +99,24 @@ D^{(k-1)}[i][k]+D^{(k-1)}[k][j]
 }
 \]
 
-Ta thực hiện các giai đoạn `k=0,1,\ldots,n-1`. Cuối cùng mọi đỉnh đều được phép làm trung gian, nên `D^{(n-1)}` là ma trận đường đi ngắn nhất khi khoảng cách hữu hạn và bài toán không bị ảnh hưởng bởi chu trình âm.
+We iterate through stages `k=0,1,\ldots,n-1`. At the end, every vertex is allowed as an intermediate, so `D^{(n-1)}` is the shortest-path matrix when distances are finite and unaffected by negative cycles.
 
-### 3.2. Vì sao được tách thành hai đoạn?
+### 3.2. Why Can It Be Split into Two Segments?
 
-Với đồ thị không chứa chu trình âm trên các đường đi đang xét, có một đường đi tối ưu không cần lặp đỉnh, ngoại trừ các chu trình trọng số `0` có thể bỏ đi mà không tăng chi phí. Nếu đường đi tối ưu có `k` làm trung gian, ta có thể chọn một đường đi tối ưu không cần lặp `k` rồi tách **một lần duy nhất** tại `k`.
+In a graph with no negative cycles along the paths considered, an optimal path exists that need not repeat vertices, except possibly weight-`0` cycles that can be removed without increasing cost. If an optimal path uses `k` as an intermediate, we can pick an optimal path that does not repeat `k` and split **exactly once** at `k`.
 
-Đây là lý do công thức dựa trên “có/không dùng trung gian `k`” là hợp lệ. Nếu có chu trình âm đi qua `k`, bài toán walk ngắn nhất có thể không có minimum hữu hạn; cần **phân loại `-\infty` riêng** sau khi chạy thuật toán, thay vì coi mọi số trong ma trận là câu trả lời hữu hạn đúng.
+This is why the recurrence based on “using/not using intermediate `k`” is valid. If a negative cycle passes through `k`, the shortest-walk problem may lack a finite minimum; **`-\infty` must be classified separately** after running the algorithm, rather than treating every matrix entry as a valid finite answer.
 
-### 3.3. Từ trạng thái nhiều lớp tới một ma trận
+### 3.3. From Layered States to a Single Matrix
 
-Công thức tham chiếu cả hai giá trị của **giai đoạn `k-1`**. Nếu lưu đủ ma trận cho mọi `k`, ta cần khoảng **`O(n^3)` bộ nhớ**. Floyd–Warshall chuẩn cập nhật **tại chỗ trên một ma trận `dist[][]`**, vẫn chạy đúng trong trường hợp không có chu trình âm nhờ bất biến giai đoạn.
+The recurrence references two values from **stage `k-1`**. Storing a separate matrix for every `k` would require **`O(n^3)` memory**. Standard Floyd–Warshall updates **in place on one `dist[][]` matrix**, which remains valid without negative cycles due to the stage invariant.
 
-Mã chuẩn:
+Standard code:
 
 ```text
 dist[i][i] = 0
 dist[u][v] = min(dist[u][v], weight(u,v))
-dist[i][j] = INF nếu không có đường trực tiếp và i != j
+dist[i][j] = INF if no direct path and i != j
 
 for k = 0 .. n-1:
     for i = 0 .. n-1:
@@ -128,19 +128,19 @@ for k = 0 .. n-1:
                 )
 ```
 
-Khi vòng `k` kết thúc, `dist[i][j]` đã tích hợp lựa chọn đi qua tất cả trung gian trong `\{0,\ldots,k\}`, và không cần lưu lại riêng `D^{(k-1)}`.
+When iteration `k` finishes, `dist[i][j]` has incorporated choices passing through all intermediates in `\{0,\ldots,k\}`, without needing to store `D^{(k-1)}` separately.
 
-## 4. Tại sao vòng k phải ở ngoài?
+## 4. Why Must the `k` Loop Be Outermost?
 
-**Bất biến cốt lõi:**
+**Core invariant:**
 
-> Trước lượt `k`, `dist[i][j]` chứa đáp án tốt nhất chỉ dùng các đỉnh trung gian có chỉ số nhỏ hơn `k`. Sau lượt `k`, nó chứa đáp án tốt nhất khi cho phép thêm `k`.
+> Before pass `k`, `dist[i][j]` holds the best answer using only intermediate vertices with indices less than `k`. After pass `k`, it holds the best answer when `k` is also allowed.
 
-Nếu đặt `k` làm vòng trong và thay đổi nhiều ô theo `i` hoặc `j`, một ô có thể được tính **trước khi** một đoạn đường tốt hơn cần cho nó được phát hiện. Sau đó chương trình không quay lại ô cũ, nên đường đi nhiều trung gian có thể bị bỏ sót.
+If `k` is placed in an inner loop and many cells change along `i` or `j`, a cell can be computed **before** a better subpath it needs has been discovered. Afterward, the program never revisits that cell, so multi-intermediate paths can be missed.
 
-### 4.1. Thứ tự đúng
+### 4.1. Valid Orders
 
-Hai dạng chuẩn:
+Two standard forms:
 
 ```java
 for (int k = 0; k < n; k++) {
@@ -152,7 +152,7 @@ for (int k = 0; k < n; k++) {
 }
 ```
 
-Và:
+And:
 
 ```java
 for (int k = 0; k < n; k++) {
@@ -164,12 +164,12 @@ for (int k = 0; k < n; k++) {
 }
 ```
 
-Cả hai đều thực hiện **từng giai đoạn theo `k`**. Khi không có chu trình âm, việc đổi thứ tự hai vòng trong `i` và `j` không làm sai bất biến DP.
+Both execute **stage by stage over `k`**. When there are no negative cycles, swapping the two inner loops `i` and `j` does not violate the DP invariant.
 
-### 4.2. Thứ tự sai thường thấy
+### 4.2. Commonly Seen Wrong Order
 
 ```java
-// SAI nếu chạy đúng một lượt như một thuật toán APSP tổng quát:
+// WRONG if run for a single pass as a general APSP algorithm:
 for (int i = 0; i < n; i++) {
     for (int j = 0; j < n; j++) {
         for (int k = 0; k < n; k++) {
@@ -179,136 +179,136 @@ for (int i = 0; i < n; i++) {
 }
 ```
 
-Nó lần lượt “chốt” các cặp `(i,j)` quá sớm. Không có bảo đảm rằng `dist[i][k]` và `dist[k][j]` tại thời điểm đó đã cho phép đủ những trung gian cần thiết.
+It “finalizes” pairs `(i,j)` one by one too early. There is no guarantee that `dist[i][k]` and `dist[k][j]` at that moment have allowed all necessary intermediate vertices.
 
-**Quan trọng:** không khẳng định “mọi thuật toán có `k` ở vòng trong đều vô dụng”. Có thể thiết kế thuật toán lặp đến điểm cố định, hoặc thuật toán khác với chứng minh khác. Phát biểu chính xác là **ba vòng lặp chuẩn Floyd–Warshall cập nhật tại chỗ một lượt `O(n^3)` yêu cầu thứ tự giai đoạn `k` ở ngoài**; không được tùy tiện hoán vị các vòng và vẫn dùng chứng minh cũ.
+**Important:** never claim “any algorithm with `k` in the inner loop is useless.” One can design algorithms that iterate to a fixed point, or different algorithms with different proofs. The exact statement is that **standard single-pass `O(n^3)` in-place Floyd–Warshall requires stage `k` on the outside**; you cannot arbitrarily permute the loops and still rely on the same proof.
 
-## 5. Phản ví dụ nhỏ: i–j–k trả sai
+## 5. Small Counterexample: `i–j–k` Returns Wrong Answer
 
-Xét đồ thị **có hướng**, không có chu trình, có đúng bốn đỉnh:
+Consider an acyclic **directed** graph with exactly four vertices:
 
 ```text
 0 --(1)--> 3 --(1)--> 2 --(1)--> 1
 
-Các cạnh:
-0 -> 3, trọng số 1
-3 -> 2, trọng số 1
-2 -> 1, trọng số 1
+Edges:
+0 -> 3, weight 1
+3 -> 2, weight 1
+2 -> 1, weight 1
 
-Không có cạnh trực tiếp 0 -> 1 hoặc 0 -> 2.
+No direct edge 0 -> 1 or 0 -> 2.
 ```
 
-Đáp án đúng:
+Exact answer:
 
 \[
 dist(0,1)=1+1+1=3.
 \]
 
-Các đỉnh trung gian của đường tốt nhất là `3` và `2`.
+The intermediate vertices on the best path are `3` and `2`.
 
-### 5.1. Khi k ở ngoài
+### 5.1. With `k` Outside
 
-- Ở giai đoạn `k=2`, ta nhận ra `3\to1` có chi phí `2` từ `3\to2\to1`.
-- Ở giai đoạn `k=3`, ta nhận ra `0\to1` có chi phí `3` từ `0\to3\to1`.
-- Cuối cùng `dist[0][1]=3`.
+- At stage `k=2`, we discover `3\to1` has cost `2` via `3\to2\to1`.
+- At stage `k=3`, we discover `0\to1` has cost `3` via `0\to3\to1`.
+- Finally `dist[0][1]=3`.
 
-Bất biến giai đoạn được giữ, vì chương trình luôn cho phép các trung gian `0,1,2,3` theo thứ tự mở rộng.
+The stage invariant holds because the program always introduces intermediates `0,1,2,3` in expanding order.
 
-### 5.2. Khi chạy i–j–k
+### 5.2. Running `i–j–k`
 
-Ở `i=0, j=1`, vòng `k` chạy ngay, nhưng:
+At `i=0, j=1`, the `k` loop runs immediately, yet:
 
-- `dist[0][2]=INF` vì chưa xử lý cặp `(0,2)`.
-- `dist[3][1]=INF` vì chưa xử lý các cặp liên quan `(3,1)`.
-- Không có `k` nào giúp giảm `dist[0][1]`; nó vẫn là **INF**.
+- `dist[0][2]=INF` because pair `(0,2)` has not been processed yet.
+- `dist[3][1]=INF` because pairs related to `(3,1)` have not been processed yet.
+- No `k` reduces `dist[0][1]`; it remains **INF**.
 
-Sau đó tới `i=0,j=2`, code có thể tìm được `dist[0][2]=2` qua `3`. Nhưng ô `dist[0][1]` **đã qua lượt xử lý**, không được xét lại. Đến cuối vòng lặp, nó vẫn là **INF**, sai với đáp án `3`.
+Later at `i=0,j=2`, the code finds `dist[0][2]=2` via `3`. However, cell `dist[0][1]` **has already had its turn** and is never revisited. At the end of the loops, it stays **INF**, contradicting the true answer `3`.
 
-Bảng:
+Table:
 
-| Cách chạy | `dist(0,1)` |
+| Execution | `dist(0,1)` |
 |---|---|
 | Floyd–Warshall `k–i–j` | **3** |
 | Floyd–Warshall `k–j–i` | **3** |
-| Một lượt cập nhật `i–j–k` | **INF — sai** |
+| Single-pass update `i–j–k` | **INF — wrong** |
 
-Đây là phản ví dụ chỉ có **trọng số dương và là DAG**, nên lỗi **không** xuất phát từ cạnh âm hoặc chu trình âm. Nó hoàn toàn do **thứ tự quy hoạch động**.
+This counterexample has only **positive weights and is a DAG**, so the bug **does not** come from negative edges or negative cycles. It comes purely from **dynamic programming order**.
 
-### 5.3. Vì sao có dữ liệu mà thứ tự sai vẫn qua?
+### 5.3. Why Do Some Inputs Pass with the Wrong Order?
 
-Trên nhiều đồ thị đơn giản, đường tối ưu chỉ cần một trung gian hoặc đã được tìm trước khi một ô được xử lý. Khi ấy các vòng lặp đảo sai vẫn có thể tình cờ cho kết quả trùng với cách đúng. Một bộ kiểm thử chỉ gồm tam giác, đồ thị đầy đủ hoặc đường chỉ hai cạnh có thể bỏ sót lỗi.
+On many simple graphs, optimal paths need only one intermediate or are already found before a cell is processed. Then swapped loops can accidentally match the right answer. A test suite consisting only of triangles, complete graphs, or two-edge paths can miss the bug.
 
-Muốn kiểm tra thứ tự vòng lặp, phải dùng ca mà đường tốt nhất **phụ thuộc vào một ô được cải thiện muộn**, chẳng hạn phản ví dụ `0\to3\to2\to1`.
+To test loop order, you must include cases where the best path **depends on a cell improved late**, such as counterexample `0\to3\to2\to1`.
 
-## 6. Vì sao cập nhật tại chỗ vẫn hợp lệ khi k ở ngoài?
+## 6. Why Is In-Place Updating Still Valid When `k` Is Outside?
 
-Một lo ngại hợp lý: công thức `D^{(k)}` dùng giá trị của `D^{(k-1)}`, nhưng code lại ghi trực tiếp lên `dist[][]` trong lúc xử lý cùng giai đoạn `k`. Vậy tại sao không bị dùng “giá trị vừa cập nhật của cùng tầng”?
+A natural concern: the formula for `D^{(k)}` uses values from `D^{(k-1)}`, yet the code writes directly into `dist[][]` during the same stage `k`. Why doesn't it read “newly updated values from the same layer”?
 
-Trong đồ thị **không có chu trình âm**, sau các giai đoạn trước `k`, ta có:
+In a graph **with no negative cycles**, after stages prior to `k`, we have:
 
 \[
 dist[k][k]=0.
 \]
 
-Khi xử lý `k`, các ô `dist[i][k]` và `dist[k][j]` không được cải thiện bằng cách **chèn thêm trung gian `k`** vào chính một đoạn đã kết thúc hoặc bắt đầu ở `k`, vì:
+While processing `k`, cells `dist[i][k]` and `dist[k][j]` are not improved by **inserting intermediate `k`** into a segment already ending or starting at `k`, because:
 
 \[
 \min(dist[i][k],dist[i][k]+dist[k][k])
 =dist[i][k]
 \]
 
-và tương tự cho `dist[k][j]`. Ở đây `dist[k][k]=0` khi không có chu trình âm.
+and similarly for `dist[k][j]`. Here `dist[k][k]=0` when there are no negative cycles.
 
-Do đó các giá trị **hàng `k` và cột `k`** dùng làm nguồn cho các phép relax không thay đổi trong giai đoạn `k`. Mỗi ô `dist[i][j]` nhận đúng ứng viên `dist[i][k]+dist[k][j]` của giai đoạn trước, nên việc cập nhật tại chỗ tương đương dùng hai ma trận trước/sau trong trường hợp bài toán có đáp án hữu hạn.
+Hence the **row `k` and column `k`** values used as sources for relaxations remain unchanged during stage `k`. Every cell `dist[i][j]` receives the exact candidate `dist[i][k]+dist[k][j]` from the previous stage, making in-place updates equivalent to using two separate before/after matrices when finite answers exist.
 
-Nếu có **chu trình âm**, `dist[k][k]` có thể âm. Lập luận “hàng/cột `k` không đổi” không còn đúng; các số hữu hạn đang tính có thể tiếp tục giảm tùy thứ tự xử lý. Tuy nhiên, thuật toán Floyd–Warshall với phép relax chuẩn vẫn dùng được để **phát hiện chu trình âm** và xác định các cặp `-\infty`, chứ không phải để trả một “khoảng cách hữu hạn” ở những cặp bị ảnh hưởng.
+When a **negative cycle** exists, `dist[k][k]` can become negative. The “row/column `k` unchanged” argument no longer holds; computed finite numbers may continue shrinking depending on processing order. Nevertheless, Floyd–Warshall with standard relaxation still serves to **detect negative cycles** and identify `-\infty` pairs, not to return “finite distances” for affected pairs.
 
-**Không lấy nguyên giá trị số `dist[i][j]` sau ba vòng làm kết quả ngắn nhất** cho cặp có thể đi qua chu trình âm. Phải đánh dấu riêng trạng thái `-\infty`.
+**Never take raw `dist[i][j]` numbers after three loops as shortest-path answers** for pairs that can traverse a negative cycle. The `-\infty` state must be marked separately.
 
-## 7. Khoảng cách INF: không được cộng một giá trị “không tới được”
+## 7. `INF` Distances: Never Add an “Unreachable” Value
 
-Nếu dùng mảng kiểu số nguyên có sentinel `INF`, đừng viết:
+If using integer arrays with an `INF` sentinel, never write:
 
 ```java
-// Nguy hiểm khi một đoạn chưa tới được, hoặc phép cộng tràn:
+// Dangerous if one segment is unreachable, or addition overflows:
 dist[i][j] = Math.min(
     dist[i][j],
     dist[i][k] + dist[k][j]
 );
 ```
 
-Nếu một trong hai đoạn là `INF` thì ứng viên đi qua `k` **không phải một walk hợp lệ**. Mọi phép tính trên sentinel lúc đó chỉ là thao tác số học giả.
+If either segment is `INF`, the candidate through `k` **is not a valid walk**. Any arithmetic on the sentinel then is bogus math.
 
-Cần kiểm tra trước:
+Check first:
 
 ```java
 if (dist[i][k] != INF && dist[k][j] != INF) {
-    // Sau khi chắc chắn hai đoạn tồn tại mới cộng.
+    // Only add after confirming both segments exist.
 }
 ```
 
-### 7.1. Vấn đề tràn số
+### 7.1. Overflow Issues
 
-Ngay cả khi hai giá trị đều hữu hạn, phép cộng `long+long` vẫn có thể vượt `Long.MAX_VALUE` hoặc nhỏ hơn `Long.MIN_VALUE`. Nếu dùng `INF=Long.MAX_VALUE/4`, ta phải bảo đảm **mọi tổng đường đi hữu hạn cần xét** có trị tuyệt đối nằm trong phạm vi cho phép và không vượt sentinel; nếu không, một đường hợp lệ nhưng rất đắt có thể bị nhầm thành không tới được.
+Even when both values are finite, `long+long` can exceed `Long.MAX_VALUE` or fall below `Long.MIN_VALUE`. If using `INF=Long.MAX_VALUE/4`, you must guarantee **all finite path sums under consideration** stay in range and strictly below the sentinel; otherwise, a valid yet very expensive path can be mislabeled unreachable.
 
-Cách an toàn với giới hạn cạnh/trọng số lớn:
+Safe options for large edges/weights:
 
-- Dùng `Math.addExact` và báo lỗi khi tổng vượt phạm vi kiểu số, nếu bài toán chỉ cho phép kết quả trong `long`.
-- Hoặc dùng **`BigInteger`** cho chi phí và dùng **`null` biểu diễn unreachable**, như chương trình hoàn chỉnh trong bài này.
+- Use `Math.addExact` and error when sums exceed type bounds, if the problem only allows results fitting in `long`.
+- Or use **`BigInteger`** for costs and **`null` to represent unreachable**, as in this lesson's complete program.
 
-Khi dùng `BigInteger`, tổng lớn hơn `Long.MAX_VALUE` vẫn được biểu diễn chính xác. `null` đại diện **không tồn tại đường**, nên ta không cộng sentinel giả. Đổi lại phép tính số lớn tốn thời gian và bộ nhớ hơn `long`.
+With `BigInteger`, sums larger than `Long.MAX_VALUE` remain accurately represented. `null` denotes **no path exists**, so no fake sentinel is ever added. In trade-off, big-integer arithmetic uses more time and memory than `long`.
 
-### 7.2. Không nhầm INF với -INF
+### 7.2. Do Not Confuse `INF` with `-INF`
 
-- `null` trong ma trận chi phí của ví dụ Java = **INF, không tới được**.
-- `negativeInfinite[i][j]==true` = **-INF, có thể giảm chi phí không giới hạn**.
-- `BigInteger.ZERO` = một chi phí hữu hạn thực sự bằng **0**.
+- `null` in the Java example's cost matrix = **INF, unreachable**.
+- `negativeInfinite[i][j]==true` = **`-INF`, cost can decrease unboundedly**.
+- `BigInteger.ZERO` = an actual finite cost equal to **0**.
 
-Ba trạng thái này cần được xử lý riêng trong API và kết quả hiển thị.
+These three states must be handled distinctly in APIs and displayed output.
 
-## 8. Cạnh âm và chu trình âm
+## 8. Negative Edges and Negative Cycles
 
-Floyd–Warshall chấp nhận cạnh có trọng số âm, ví dụ:
+Floyd–Warshall accepts negative-weight edges, for example:
 
 ```text
 0 -> 1  (4)
@@ -316,62 +316,62 @@ Floyd–Warshall chấp nhận cạnh có trọng số âm, ví dụ:
 2 -> 3  (3)
 ```
 
-Đường `0\to1\to2\to3` có tổng `4-2+3=5`. Nếu không có chu trình âm trên một tuyến từ `0` tới `3`, khoảng cách `5` hoàn toàn hợp lệ.
+Path `0\to1\to2\to3` totals `4-2+3=5`. If no negative cycle exists on any route from `0` to `3`, distance `5` is completely valid.
 
-Cạnh âm **không đồng nghĩa** với chu trình âm. Một DAG có thể có nhiều cạnh âm mà không có chu trình nào.
+Negative edges **are not synonymous** with negative cycles. A DAG can have many negative edges without any cycle.
 
-### 8.1. Phát hiện chu trình âm qua đường chéo
+### 8.1. Detecting Negative Cycles via the Diagonal
 
-Sau khi chạy Floyd–Warshall, nếu tồn tại `k` với:
+After running Floyd–Warshall, if there exists `k` with:
 
 \[
 dist[k][k]<0,
 \]
 
-đồ thị có một **walk đóng trọng số âm**, tức có **chu trình âm**.
+the graph has a **negative-weight closed walk**, i.e., a **negative cycle**.
 
-Vì sao? Ban đầu `dist[k][k]=0` (walk rỗng). Nếu cuối cùng nhỏ hơn `0`, phải tồn tại một walk từ `k` về `k` với tổng âm. Mọi walk đóng có tổng âm chứa ít nhất một chu trình âm.
+Why? Initially `dist[k][k]=0` (empty walk). If it ends up strictly less than `0`, there must exist a walk from `k` back to `k` with negative sum. Every closed walk with negative sum contains at least one negative cycle.
 
-Ngược lại, nếu có chu trình âm, trong quá trình xử lý các đỉnh của chu trình, Floyd–Warshall sẽ ghi nhận một giá trị đường chéo âm tại một đỉnh trên chu trình. Vì vậy:
+Conversely, if a negative cycle exists, while processing vertices of that cycle Floyd–Warshall records a negative diagonal value at some vertex on the cycle. Thus:
 
 \[
-\boxed{\text{Có chu trình âm}
+\boxed{\text{Negative cycle exists}
 \iff \exists k:\ dist[k][k]<0.}
 \]
 
-**Không cần mọi `dist[k][k]` đều âm**. Chỉ một đường chéo âm đã đủ chứng minh chu trình âm tồn tại đâu đó trong đồ thị.
+**Not every `dist[k][k]` needs to be negative.** A single negative diagonal entry suffices to prove a negative cycle exists somewhere in the graph.
 
-### 8.2. Không phải tất cả cặp đều -INF
+### 8.2. Not All Pairs Are `-INF`
 
-Xét đồ thị:
+Consider the graph:
 
 ```text
 4 -> 0 -> 1 -> 2 -> 3
           ^    |
           |    |
           +----+
-Cạnh và trọng số:
+Edges and weights:
 4 -> 0 :  5
 0 -> 1 :  2
 1 -> 2 :  1
 2 -> 1 : -3
 2 -> 3 :  2
 
-Chu trình 1 -> 2 -> 1 có tổng 1 + (-3) = -2.
+Cycle 1 -> 2 -> 1 has sum 1 + (-3) = -2.
 ```
 
-- Từ `0` tới `3`: đi tới chu trình âm, lặp bao nhiêu lần tùy ý, rồi đi `2\to3` ⇒ **`-\infty`**.
-- Từ `4` tới `3`: qua `4\to0` rồi vào chu trình âm ⇒ **`-\infty`**.
-- Từ `4` tới `0`: đi cạnh trực tiếp chi phí `5`; chu trình âm phía sau **không cho phép quay về `0`** ⇒ khoảng cách **hữu hạn 5**.
-- Từ `3` tới `0`: không có đường ⇒ **INF**.
-- Từ `0` tới chính `0`: walk rỗng chi phí `0`; không có đường quay lại `0` qua chu trình âm ⇒ **hữu hạn 0**.
-- Từ `1` tới chính `1`: có chu trình âm lặp lại ⇒ **`-\infty`**.
+- From `0` to `3`: reach the negative cycle, loop arbitrarily, then take `2\to3` ⇒ **`-\infty`**.
+- From `4` to `3`: via `4\to0` into the negative cycle ⇒ **`-\infty`**.
+- From `4` to `0`: direct edge costs `5`; the downstream negative cycle **cannot return to `0`** ⇒ **finite distance 5**.
+- From `3` to `0`: no path ⇒ **INF**.
+- From `0` to `0` itself: empty walk costs `0`; no path returns to `0` through the negative cycle ⇒ **finite 0**.
+- From `1` to `1` itself: repeatable negative cycle ⇒ **`-\infty`**.
 
-Không được đánh dấu **toàn bộ ma trận** là `-\infty` chỉ vì phát hiện một chu trình âm.
+Never mark the **entire matrix** `-\infty` merely because a negative cycle was detected.
 
-### 8.3. Điều kiện chính xác cho một cặp -INF
+### 8.3. Exact Condition for a `-INF` Pair
 
-Sau khi tính các đường đi đủ để biết **tính tới được** và các đỉnh thuộc vùng chu trình âm, đánh dấu:
+After computing paths sufficiently to determine **reachability** and vertices in negative-cycle regions, mark:
 
 \[
 negativeInfinite[i][j]
@@ -384,56 +384,56 @@ k\rightsquigarrow j.
 \end{cases}
 \]
 
-Trong ma trận, `i\rightsquigarrow k` biểu diễn `dist[i][k]` khác INF, và `k\rightsquigarrow j` biểu diễn `dist[k][j]` khác INF.
+In the matrix, `i\rightsquigarrow k` means `dist[i][k]` is not `INF`, and `k\rightsquigarrow j` means `dist[k][j]` is not `INF`.
 
-Khi điều kiện thỏa, ta có thể đi từ `i` đến `k`, lặp một walk đóng âm xuất phát/kết thúc tại `k` tùy ý, rồi tới `j`. Chi phí giảm không giới hạn.
+When the condition holds, one can travel from `i` to `k`, repeat a negative closed walk starting/ending at `k` arbitrarily, and then reach `j`. Cost drops without bound.
 
-Nếu một cặp **không** có bất kỳ chu trình âm nào trên tuyến nối như vậy, chi phí đường đi ngắn nhất của nó vẫn có thể hữu hạn hoặc là INF tùy tính tới được.
+If a pair has **no** negative cycle on any connecting route like that, its shortest-path cost remains finite or `INF` depending on reachability.
 
-### 8.4. Vì sao không truy vết đường ở cặp -INF?
+### 8.4. Why Not Reconstruct a Path for `-INF` Pairs?
 
-Với `-\infty`, không có một walk **hữu hạn duy nhất** đạt giá trị `-\infty`. Mọi walk hữu hạn đi được vẫn có một tổng số nguyên cụ thể; ta luôn có thể giảm thêm chi phí bằng cách lặp chu trình âm. Vì vậy một mảng `next[][]` không thể biểu diễn một “đường đi ngắn nhất hữu hạn” cho cặp bị ảnh hưởng.
+For `-\infty`, no **unique finite walk** attains `-\infty`. Any finite walk traversed still has a concrete integer sum; one can always reduce cost further by looping the negative cycle. Therefore a `next[][]` array cannot represent a “finite shortest path” for an affected pair.
 
-API tốt nên trả trạng thái **`NEGATIVE_INFINITY`** thay vì cố dựng `List<Integer>`. Với cặp INF cũng không thể dựng đường vì không có đường nào.
+A good API should return status **`NEGATIVE_INFINITY`** instead of trying to build a `List<Integer>`. For `INF` pairs, no path can be built either since none exists.
 
-## 9. Truy vết đường đi bằng ma trận next
+## 9. Path Reconstruction Using the `next` Matrix
 
-Nếu chỉ cần giá trị khoảng cách, `dist[][]` là đủ. Nếu cần in **một đường đi ngắn nhất cụ thể** cho các cặp có chi phí hữu hạn, dùng thêm:
+If only distance values are needed, `dist[][]` suffices. To print a **concrete shortest path** for pairs with finite cost, also maintain:
 
 ```text
-next[i][j] = đỉnh kế tiếp ngay sau i
-             trên một đường đi đang được chọn từ i tới j.
+next[i][j] = the vertex immediately following i
+             on a currently chosen path from i to j.
 ```
 
-Khởi tạo:
+Initialization:
 
-- `next[i][i]=i` cho walk rỗng.
-- Nếu có cạnh trực tiếp tốt nhất `i\to j` với `i\ne j` thì `next[i][j]=j`.
-- Nếu không có đường trực tiếp thì `next[i][j]=-1`.
+- `next[i][i]=i` for the empty walk.
+- If a best direct edge `i\to j` exists with `i\ne j`, then `next[i][j]=j`.
+- If no direct path exists, `next[i][j]=-1`.
 
-Khi phép relax qua `k` tạo chi phí **nhỏ hơn nghiêm ngặt**:
+When relaxing through `k` yields a **strictly smaller** cost:
 
 ```java
 dist[i][j] = via;
 next[i][j] = next[i][k];
 ```
 
-Lý do: nếu đường tốt hơn là `i\rightsquigarrow k\rightsquigarrow j`, bước đầu tiên chính là bước đầu tiên của đường `i\rightsquigarrow k`.
+Reason: if the better path is `i\rightsquigarrow k\rightsquigarrow j`, its first step is the first step of path `i\rightsquigarrow k`.
 
-Không cập nhật `next` khi ứng viên **bằng** chi phí hiện tại trong ví dụ này. Đó là chính sách phá hòa nhằm tránh thay đường một cách không cần thiết; nhiều đường ngắn nhất khác nhau đều có thể đúng.
+Do not update `next` when the candidate **equals** current cost in this example. That tie-breaking policy avoids changing paths needlessly; multiple different shortest paths may all be valid.
 
-### 9.1. Khôi phục đường
+### 9.1. Reconstructing a Path
 
-Đối với `i,j` có khoảng cách hữu hạn:
+For `i,j` with finite distance:
 
 ```text
 path = [i]
 while i != j:
     i = next[i][j]
-    thêm i vào path
+    append i to path
 ```
 
-Ví dụ nếu:
+For example, if:
 
 ```text
 next[0][3] = 1
@@ -441,30 +441,30 @@ next[1][3] = 2
 next[2][3] = 3
 ```
 
-thì trả `[0,1,2,3]`.
+it returns `[0,1,2,3]`.
 
-### 9.2. Những điều cần bảo vệ khi truy vết
+### 9.2. Safeguards When Backtracking
 
-1. **UNREACHABLE:** `dist[i][j]==null`, không có đường.
-2. **-INF:** `negativeInfinite[i][j]==true`, không có đáp án hữu hạn, không truy vết.
-3. **Chỉ số không hợp lệ:** kiểm tra `0\le i,j<n`.
-4. **Vòng lặp bất thường trong `next`:** giới hạn số bước truy vết; nếu vượt số đỉnh cho một cặp hữu hạn thì báo lỗi cài đặt/trạng thái thay vì chạy vô hạn.
-5. **Cạnh song song:** chỉ lấy cạnh trực tiếp có trọng số nhỏ nhất khi khởi tạo.
-6. **Nhiều đường tối ưu:** đường được trả phụ thuộc thứ tự cập nhật và quy tắc hòa, không nhất thiết duy nhất.
-7. **Tính đúng của đường:** tổng trọng số các cạnh trên đường phải khớp `dist[i][j]`. Nếu có cạnh song song, mỗi cặp đỉnh liên tiếp phải khớp **một cạnh thật** với trọng số đã dùng trong việc chọn đường.
+1. **UNREACHABLE:** `dist[i][j]==null`, no path.
+2. **-INF:** `negativeInfinite[i][j]==true`, no finite answer, do not reconstruct.
+3. **Invalid indices:** validate `0\le i,j<n`.
+4. **Unexpected cycle in `next`:** cap backtracking steps; if exceeding vertex count for a finite pair, report an implementation/state error instead of looping infinitely.
+5. **Parallel edges:** keep only the minimum-weight direct edge during initialization.
+6. **Multiple optimal paths:** the returned path depends on update order and tie-breaking rules, not necessarily unique.
+7. **Path validity:** total weight of edges along the path must match `dist[i][j]`. With parallel edges, each consecutive vertex pair must match **an actual edge** with the weight used when choosing the path.
 
-## 10. Java 17+ hoàn chỉnh: đúng vòng k, phản ví dụ đảo vòng và chu trình âm
+## 10. Complete Java 17+: Correct `k` Loop, Swapped-Loop Counterexample, and Negative Cycles
 
-Đoạn mã dưới đây là **một chương trình chạy độc lập**, không phải pseudocode. Nó có:
+The code below is a **standalone runnable program**, not pseudocode. It includes:
 
-- `floydWarshall`: triển khai chuẩn với `k` ngoài cùng, `BigInteger` cho khoảng cách, `null` cho không tới được, `next[][]` để truy vết, và `negativeInfinite[][]` đánh dấu các cặp bị chu trình âm ảnh hưởng.
-- `wrongIJk`: phiên bản **cố ý sai** (chạy `i–j–k` đúng một lượt) **chỉ dùng minh họa phản ví dụ**. Không dùng để giải APSP thực tế.
-- Kiểm tra **cạnh song song, khuyên âm, đồ thị rỗng, giá trị vượt `long`**.
-- Truy vấn kết quả theo ba trạng thái: **số hữu hạn kèm đường**, **UNREACHABLE**, **-INF**.
+- `floydWarshall`: standard implementation with `k` outermost, `BigInteger` for distances, `null` for unreachable, `next[][]` for path reconstruction, and `negativeInfinite[][]` marking pairs affected by negative cycles.
+- `wrongIJk`: an **intentionally wrong** version (running single-pass `i–j–k`) **solely to demonstrate the counterexample**. Never use it to solve actual APSP.
+- Tests for **parallel edges, negative self-loops, empty graphs, and values exceeding `long`**.
+- Querying results across all three states: **finite number with path**, **UNREACHABLE**, **-INF**.
 
-Mảng khoảng cách `BigInteger[][]` tránh phải giả định mọi tổng nhỏ hơn một sentinel `INF`. Đổi lại, chi phí phép cộng/so sánh `BigInteger` phụ thuộc độ lớn các số; `O(n^3)` dưới đây là số **phép relax**, không phải chặn chi phí bit chính xác cho đầu vào số tùy ý lớn.
+Using `BigInteger[][]` avoids assuming all sums stay below an `INF` sentinel. In return, `BigInteger` addition/comparison costs depend on operand magnitude; `O(n^3)` below measures **number of relaxations**, not exact bit-level cost for arbitrarily huge numbers.
 
-**Tên tệp:** `FloydWarshallLoopOrderDemo.java`.
+**Filename:** `FloydWarshallLoopOrderDemo.java`.
 
 ```java
 import java.math.BigInteger;
@@ -580,7 +580,7 @@ public final class FloydWarshallLoopOrderDemo {
         }
     }
 
-    // null = không tới được; giữ cạnh trực tiếp nhỏ nhất.
+    // null = unreachable; keep smallest direct edge.
     private static BigInteger[][] initialDistances(
             int n, List<Edge> edges) {
         validate(n, edges);
@@ -614,7 +614,7 @@ public final class FloydWarshallLoopOrderDemo {
             }
         }
 
-        // THỨ TỰ ĐÚNG: giai đoạn k là vòng ngoài.
+        // CORRECT ORDER: stage k is the outermost loop.
         for (int k = 0; k < n; k++) {
             for (int i = 0; i < n; i++) {
                 if (dist[i][k] == null) {
@@ -669,7 +669,7 @@ public final class FloydWarshallLoopOrderDemo {
         );
     }
 
-    // CỐ Ý SAI với đồ thị tổng quát: chỉ dùng làm phản ví dụ.
+    // INTENTIONALLY WRONG for general graphs: counterexample demo only.
     public static BigInteger[][] wrongIJk(
             int n, List<Edge> edges) {
         BigInteger[][] dist = initialDistances(n, edges);
@@ -699,7 +699,7 @@ public final class FloydWarshallLoopOrderDemo {
 
     public static void main(String[] args) {
         List<Edge> dag = List.of(
-            new Edge(0, 1, 9),  // Cạnh song song kém hơn.
+            new Edge(0, 1, 9),  // Worse parallel edge.
             new Edge(0, 1, 4),
             new Edge(0, 2, 11),
             new Edge(0, 3, 20),
@@ -794,14 +794,14 @@ public final class FloydWarshallLoopOrderDemo {
 }
 ```
 
-Lưu tệp nguồn UTF-8 rồi biên dịch và chạy với **JDK 17 hoặc mới hơn**:
+Save the UTF-8 source file, then compile and run with **JDK 17 or newer**:
 
 ```bash
 javac -encoding UTF-8 FloydWarshallLoopOrderDemo.java
 java FloydWarshallLoopOrderDemo
 ```
 
-**Đầu ra chuẩn:**
+**Exact standard output:**
 
 ```text
 DAG negative cycle: false
@@ -825,289 +825,289 @@ Empty vertices: 0
 Invalid edge rejected: true
 ```
 
-### 10.1. Ý nghĩa kết quả nhóm DAG
+### 10.1. Meaning of the DAG Group Results
 
-- `DAG row 0` là các chi phí ngắn nhất từ `0`: `[0,4,2,5]`.
-- Cạnh `1\to2` có trọng số âm `-2`, nhưng không có chu trình âm vì đồ thị không chứa chu trình nào.
-- `0\to3` tốt nhất đi qua `0\to1\to2\to3`, tổng `4+(-2)+3=5`, không phải cạnh trực tiếp trọng số `20`.
-- `3\to0` không đi được theo hướng cạnh, nên trạng thái **UNREACHABLE**.
-- `2\to2` dùng walk rỗng chi phí `0` và trả đường `[2]`.
+- `DAG row 0` gives shortest costs from `0`: `[0,4,2,5]`.
+- Edge `1\to2` has negative weight `-2`, yet there is no negative cycle because the graph has no cycles at all.
+- Best `0\to3` goes through `0\to1\to2\to3`, totaling `4+(-2)+3=5`, not the direct edge of weight `20`.
+- `3\to0` cannot be traversed along edge direction, so status is **UNREACHABLE**.
+- `2\to2` uses the empty walk costing `0` and returns path `[2]`.
 
-### 10.2. Ý nghĩa kết quả nhóm chu trình âm
+### 10.2. Meaning of the Negative-Cycle Group Results
 
-- Chu trình `1\to2\to1` có trọng số `-2`, làm `0\to3` và `4\to3` không bị chặn dưới.
-- `4\to0` vẫn hữu hạn `5` vì không thể đi chu trình âm rồi quay về `0`.
-- `3\to0` **không tới được** chứ không phải `-\infty`.
-- `0\to0` vẫn hữu hạn bằng `0`; nhưng `1\to1` có thể lặp chu trình âm nên là `-\infty`.
+- Cycle `1\to2\to1` has weight `-2`, making `0\to3` and `4\to3` unbounded below.
+- `4\to0` stays finite `5` because one cannot traverse the negative cycle and return to `0`.
+- `3\to0` is **unreachable**, not `-\infty`.
+- `0\to0` remains finite at `0`; yet `1\to1` can repeat the negative cycle so it is `-\infty`.
 
-### 10.3. Ý nghĩa phản ví dụ thứ tự vòng
+### 10.3. Meaning of the Loop-Order Counterexample
 
-`wrongIJk` không phải “Floyd–Warshall thay cách viết vẫn đúng”. Nó cố ý đặt `i,j` ngoài `k` và chỉ relax mỗi bộ ba đúng một lần. Đồ thị `0\to3\to2\to1` buộc chương trình phải tái sử dụng một kết quả trung gian được tìm ra muộn. Với `i–j–k`, ô `(0,1)` đã được duyệt qua và không cập nhật lại, nên ra **INF** dù có đường chi phí **3**.
+`wrongIJk` is not “an alternative valid Floyd–Warshall.” It deliberately puts `i,j` outside `k` and relaxes each triple exactly once. Graph `0\to3\to2\to1` forces the program to reuse an intermediate result discovered late. With `i–j–k`, cell `(0,1)` is already passed and never updated again, yielding **INF** despite a cost-**3** path existing.
 
-### 10.4. Vì sao dùng BigInteger thay vì INF lớn?
+### 10.4. Why Use `BigInteger` Instead of a Large `INF`?
 
-Chi phí đường `0\to1\to2` ở ví dụ cuối là:
+The cost of path `0\to1\to2` in the last example is:
 
 \[
 2\cdot Long.MAX\_VALUE
 =18446744073709551614.
 \]
 
-Số này vượt phạm vi `long` có dấu nhưng hoàn toàn hợp lệ là tổng của hai cạnh trọng số `long`. Dùng `BigInteger` và `null` tránh cả **tràn** và **nhầm đường rất đắt với sentinel INF**.
+This number exceeds signed `long` range yet is a completely valid sum of two `long`-weighted edges. Using `BigInteger` and `null` avoids both **overflow** and **confusing very expensive paths with the `INF` sentinel**.
 
-Với bài thi có bảo đảm tổng luôn nằm trong `long` và giới hạn rõ ràng, có thể thay bằng `long[][]` để chạy nhanh hơn; nhưng phải chọn cận sentinel và kiểm tra phép cộng phù hợp với đặc tả.
+For problems guaranteeing sums always fit in `long` with clear bounds, `long[][]` can be substituted for speed; however, sentinel bounds and checked addition must match the specification.
 
-## 11. Chứng minh tính đúng của Floyd–Warshall (không chu trình âm)
+## 11. Proof of Correctness for Floyd–Warshall (No Negative Cycles)
 
-Ta chứng minh bằng quy nạp theo tập trung gian được cho phép.
+We prove by induction on the allowed intermediate set.
 
-### 11.1. Cơ sở
+### 11.1. Base Case
 
-Trước giai đoạn `k=0`, không có đỉnh trung gian nào được phép. Một walk từ `i` tới `j` không có trung gian chỉ có thể là:
+Before stage `k=0`, no intermediate vertex is allowed. A walk from `i` to `j` with no intermediates can only be:
 
-- Walk rỗng chi phí `0` nếu `i=j`; hoặc
-- Một cạnh trực tiếp `i\to j`; hoặc
-- Không tồn tại, tương ứng INF.
+- The empty walk costing `0` if `i=j`; or
+- A direct edge `i\to j`; or
+- Nonexistent, corresponding to `INF`.
 
-Ma trận khởi tạo giữ chính xác min của những khả năng đó (tính cả các cạnh song song và khuyên).
+The initial matrix stores the exact minimum among those options (accounting for parallel edges and self-loops).
 
-### 11.2. Bước quy nạp
+### 11.2. Inductive Step
 
-Giả sử trước giai đoạn `k`, `dist[i][j]` đúng bằng chi phí ngắn nhất khi chỉ dùng trung gian trong tập `\{0,\ldots,k-1\}`.
+Assume before stage `k`, `dist[i][j]` equals the shortest cost using only intermediates in `\{0,\ldots,k-1\}`.
 
-Một đường ngắn nhất khi được thêm `k`:
+A shortest path when `k` is added:
 
-- Hoặc không có `k` làm trung gian, đã được `dist[i][j]` của giai đoạn trước bao phủ.
-- Hoặc có `k` làm trung gian. Trong đồ thị không có chu trình âm, có thể chọn một đường ngắn nhất không cần lặp `k`. Tách ở `k`, hai đoạn tốt nhất có các trung gian trước `k`, nên ứng viên bằng `dist[i][k]+dist[k][j]`.
+- Either does not use `k` as an intermediate, already covered by `dist[i][j]` from the previous stage.
+- Or uses `k` as an intermediate. In a graph with no negative cycles, an optimal path can be chosen that does not repeat `k`. Splitting at `k`, both optimal halves use intermediates prior to `k`, so the candidate equals `dist[i][k]+dist[k][j]`.
 
-Lấy min đúng theo công thức cho đáp án ở giai đoạn `k`. Trong cập nhật tại chỗ, vì `dist[k][k]=0`, các ô hỗ trợ hàng/cột `k` không đổi trong giai đoạn, nên mọi relax đều dùng nguồn phù hợp với giả thiết quy nạp.
+Taking the minimum per the formula produces the stage-`k` answer. During in-place updates, since `dist[k][k]=0`, supporting cells in row/column `k` do not change during the stage, so every relaxation reads sources satisfying the inductive hypothesis.
 
-Sau giai đoạn `n-1`, mọi đỉnh được phép làm trung gian. Vì vậy ma trận chứa chi phí ngắn nhất của mọi cặp tới được; những cặp không tới được vẫn là INF.
+After stage `n-1`, all vertices are allowed as intermediates. Thus the matrix holds shortest costs for all reachable pairs; unreachable pairs remain `INF`.
 
-### 11.3. Chứng minh truy vết
+### 11.3. Proof of Path Reconstruction
 
-Ở thời điểm khởi tạo, nếu `i\ne j` và có cạnh trực tiếp tối ưu `i\to j`, đỉnh kế là `j` nên `next[i][j]=j` đúng.
+At initialization, if `i\ne j` and an optimal direct edge `i\to j` exists, the next vertex is `j`, so `next[i][j]=j` is correct.
 
-Khi tìm thấy đường tốt hơn qua `k`, đoạn đầu của đường mới là một đường tốt nhất từ `i` tới `k`; do đó bước tiếp theo của đường `i\to j` chính là `next[i][k]`. Cập nhật `next[i][j]=next[i][k]` giữ đúng ý nghĩa “bước đầu của một đường có chi phí `dist[i][j]`”.
+When a better path is found through `k`, the first segment of the new path is an optimal path from `i` to `k`; hence the next step of the `i\to j` path is `next[i][k]`. Updating `next[i][j]=next[i][k]` preserves the meaning “first step on a path of cost `dist[i][j]`.”
 
-Với cặp có **khoảng cách hữu hạn** và không bị chu trình âm ảnh hưởng, việc lặp bước kế tiếp dựng một đường đạt tổng chi phí đúng bằng `dist[i][j]`. Do không thể có một chu trình **âm** cần lặp để cải thiện vô hạn, và ví dụ chỉ cập nhật khi chi phí giảm nghiêm ngặt, một đường đi ngắn nhất đơn có thể được truy vết trong tối đa `n-1` cạnh khi `i\ne j`. Mã có kiểm tra bảo vệ phòng sai sót của ma trận.
+For pairs with **finite distance** unaffected by negative cycles, repeating the next step constructs a path whose total weight equals `dist[i][j]`. Because no **negative** cycle exists to loop infinitely, and the example updates only on strictly smaller cost, a simple shortest path can be traced in at most `n-1` edges when `i\ne j`. The code includes a guard against matrix corruption.
 
-### 11.4. Phạm vi chứng minh khi có chu trình âm
+### 11.4. Scope of Proof When Negative Cycles Exist
 
-Nếu một cặp nguồn–đích có thể đi qua chu trình âm, “giá trị ngắn nhất hữu hạn” không tồn tại. Trong khi đó, sau phép relax ba vòng, các phần tử đường chéo âm và ma trận tính tới được vẫn cho phép đánh dấu những cặp **`-\infty`** như mục 8.3.
+If a source–target pair can traverse a negative cycle, a “finite shortest value” does not exist. Meanwhile, after the three-loop relaxation, negative diagonal elements and reachability still enable marking **`-\infty`** pairs as in Section 8.3.
 
-Đây không phải là khẳng định rằng giá trị số cuối cùng của `dist[i][j]` chính là `-\infty`. Nó chỉ là một số **đại diện trong quá trình relax**, và API phải kiểm tra `negativeInfinite[][]` trước khi trả chi phí hoặc truy vết.
+This does not claim the final numeric value of `dist[i][j]` itself equals `-\infty`. It is merely a **placeholder number left by relaxation**, and the API must check `negativeInfinite[][]` before returning a cost or reconstructing a path.
 
-## 12. Độ phức tạp thời gian và bộ nhớ
+## 12. Time and Memory Complexity
 
-Với `n=|V|`, `m=|E|`:
+With `n=|V|`, `m=|E|`:
 
-- Xây ma trận `n\times n`: **`O(n^2+m)`**.
-- Ba vòng `k,i,j`: có **`O(n^3)`** bộ ba, mỗi bộ ba thực hiện một phép kiểm tra và có thể cộng/so sánh chi phí.
-- Đánh dấu cặp bị ảnh hưởng bởi chu trình âm: thêm tối đa **`O(n^3)`** kiểm tra.
-- Kiểm tra một cặp `i,j` là INF/hữu hạn/-INF: **`O(1)`** sau khi tiền xử lý.
-- Truy vết một đường hữu hạn: **`O(\ell)`** với `\ell` là số cạnh trên đường, không quá `n-1` nếu chọn đường đơn.
-- Bộ nhớ ma trận `dist,next,negativeInfinite`: **`O(n^2)`**.
+- Building the `n\times n` matrix: **`O(n^2+m)`**.
+- Three loops `k,i,j`: **`O(n^3)`** triples, each performing a check and potentially a cost addition/comparison.
+- Marking pairs affected by negative cycles: at most **`O(n^3)`** additional checks.
+- Checking whether a pair `i,j` is `INF`/finite/`-INF`: **`O(1)`** after preprocessing.
+- Reconstructing a finite path: **`O(\ell)`** where `\ell` is the number of edges on the path, at most `n-1` if simple.
+- Matrix memory for `dist,next,negativeInfinite`: **`O(n^2)`**.
 
-Tổng:
+Total:
 
 \[
-\boxed{\text{Thời gian }O(n^3+m),\qquad
-\text{bộ nhớ }O(n^2).}
+\boxed{\text{Time }O(n^3+m),\qquad
+\text{Memory }O(n^2).}
 \]
 
-Đó là độ phức tạp theo **số phép toán ma trận**. Với `BigInteger`, mỗi phép cộng/so sánh số có chi phí theo độ dài bit của giá trị; với trọng số nhỏ gọn cố định, ta thường coi đây là chi phí hằng trong phân tích thuật toán tiêu chuẩn.
+This is complexity in **number of matrix operations**. With `BigInteger`, each numeric addition/comparison costs proportional to value bit length; with compact fixed-width weights, this is treated as constant cost in standard algorithm analysis.
 
-### Khi nào nên dùng Floyd–Warshall?
+### When Should Floyd–Warshall Be Used?
 
-- **Nên dùng:** số đỉnh vừa phải, nhiều truy vấn mọi cặp, trọng số có thể âm, đồ thị có thể dày, muốn mã DP rõ ràng.
-- **Cân nhắc thuật toán khác:** `n` rất lớn và đồ thị thưa, chỉ cần một nguồn, hoặc cần xử lý nhiều lần thêm/xóa cạnh động.
-- **Dijkstra:** từ một nguồn, hiệu quả với trọng số **không âm**; không áp dụng trực tiếp cho đồ thị có cạnh âm tùy ý.
-- **Bellman–Ford:** từ một nguồn, xử lý được cạnh âm và phát hiện chu trình âm có thể tới từ nguồn; chạy `O(nm)` trên cách cài phổ biến.
-- **Johnson:** giải APSP trên đồ thị thưa bằng phép đổi trọng số và chạy Dijkstra; cần xử lý chu trình âm theo hợp đồng thuật toán.
-- **BFS:** nếu mọi cạnh có trọng số như nhau (đặc biệt trọng số `1`), có thể tìm khoảng cách ít cạnh hơn; thường đơn giản và nhanh hơn Floyd cho một nguồn.
+- **Use it when:** moderate vertex count, many all-pairs queries, negative weights possible, graph may be dense, clean DP code desired.
+- **Consider alternatives when:** `n` is very large and the graph is sparse, only one source is needed, or frequent dynamic edge additions/deletions occur.
+- **Dijkstra:** single-source, efficient for **nonnegative** weights; not directly applicable to graphs with arbitrary negative edges.
+- **Bellman–Ford:** single-source, handles negative edges and detects negative cycles reachable from source; runs in `O(nm)` in typical implementations.
+- **Johnson:** solves APSP on sparse graphs by reweighting and running Dijkstra; handles negative cycles per algorithm contract.
+- **BFS:** if all edges share the same weight (especially `1`), finds fewest-edge distances; typically simpler and faster than Floyd for single source.
 
-Không nên chọn Floyd–Warshall nếu chỉ cần trả một đường từ `s` tới `t` trong một đồ thị rất lớn, thưa, trọng số không âm; một thuật toán một nguồn phù hợp sẽ tiết kiệm đáng kể.
+Never pick Floyd–Warshall if only one path from `s` to `t` is needed in a huge, sparse, nonnegative graph; an appropriate single-source algorithm saves substantial work.
 
-## 13. Kiểm thử đối chứng độc lập với Bellman–Ford
+## 13. Independent Cross-Checking Against Bellman–Ford
 
-Vì đảo vòng lặp sai có thể qua nhiều ví dụ, nên kiểm thử thuật toán bằng một **oracle có cấu trúc khác**, không chỉ so hai phiên bản Floyd.
+Because swapped loops can pass many examples, test the algorithm using a **structurally different oracle**, not merely comparing two Floyd variants.
 
-### 13.1. Oracle cho đồ thị nhỏ
+### 13.1. Oracle for Small Graphs
 
-Với mỗi nguồn `s`:
+For each source `s`:
 
-1. Chạy **Bellman–Ford** từ `s`, thư giãn tất cả cạnh trong tối đa `n-1` lượt.
-2. Nếu còn một cạnh `u\to v` có thể relax khi `u` tới được, đánh dấu `v` là có thể bị ảnh hưởng bởi chu trình âm.
-3. Từ các đỉnh mới bị ảnh hưởng, duyệt theo hướng cạnh để đánh dấu **mọi đỉnh tới được từ vùng chu trình âm**. Các cặp `(s,t)` được đánh dấu có trạng thái `-\infty`.
-4. Các đỉnh chưa bị ảnh hưởng: nếu vẫn không tới được thì INF; nếu tới được thì khoảng cách Bellman–Ford sau `n-1` lượt là kết quả hữu hạn.
-5. So **toàn bộ `n^2` trạng thái** với Floyd–Warshall: phân biệt chính xác **INF, -INF và số hữu hạn**.
+1. Run **Bellman–Ford** from `s`, relaxing all edges for up to `n-1` passes.
+2. If an edge `u\to v` can still relax when `u` is reachable, mark `v` as potentially affected by a negative cycle.
+3. From newly affected vertices, traverse along edge direction to mark **every vertex reachable from negative-cycle regions**. Those pairs `(s,t)` have status `-\infty`.
+4. Unaffected vertices: if still unreachable, `INF`; if reachable, Bellman–Ford distance after `n-1` passes is the finite result.
+5. Compare **all `n^2` states** against Floyd–Warshall: strictly distinguish **`INF`, `-INF`, and finite numbers**.
 
-Để oracle thật sự độc lập, Bellman–Ford không dùng công thức trung gian `k` của Floyd và không dùng chính ma trận `dist[][]` do Floyd tạo.
+For a truly independent oracle, Bellman–Ford does not use Floyd's intermediate `k` formula and does not read Floyd's `dist[][]` matrix.
 
-### 13.2. Kiểm tra đường trả về
+### 13.2. Verifying Returned Paths
 
-Với một cặp có khoảng cách hữu hạn:
+For a pair with finite distance:
 
-- `path[0]==source` và phần tử cuối bằng `target`.
-- Mỗi cặp đỉnh liên tiếp trên đường phải có cạnh thật theo đúng hướng.
-- Nếu có nhiều cạnh song song, chọn đúng trọng số của cạnh đã dùng hoặc kiểm tra rằng có một lựa chọn cạnh hợp lệ tạo tổng bằng khoảng cách được báo.
-- Tổng trọng số dọc đường bằng khoảng cách Floyd báo; không phải chỉ kiểm tra có đủ đỉnh.
-- Với `i=j` và không có chu trình âm ảnh hưởng: đường `[i]` có chi phí `0`.
+- `path[0]==source` and the last element equals `target`.
+- Each consecutive vertex pair on the path must have an actual edge in the right direction.
+- With parallel edges, pick the exact edge weight used or verify a valid edge selection sums to the reported distance.
+- Total weight along the path equals Floyd's reported distance; do not merely check vertex presence.
+- For `i=j` with no affecting negative cycle: path `[i]` costs `0`.
 
-Với cặp `-\infty`, **không đòi hỏi path hữu hạn**. Với cặp INF, **không đòi hỏi path** vì đường không tồn tại.
+For `-\infty` pairs, **do not require a finite path**. For `INF` pairs, **do not require a path** because none exists.
 
-### 13.3. Các ca biên quan trọng
+### 13.3. Important Boundary Cases
 
 ```text
-n=0: đồ thị rỗng
-n=1: không cạnh, khoảng cách 0->0 = 0
-n=1: khuyên âm 0->0 = -1, trạng thái -INF
-n=2: có một chiều 0->1 nhưng không có 1->0
-n=4: 0->3->2->1, phản ví dụ i-j-k
-Cạnh song song với trọng số khác nhau
-Cạnh âm trong DAG nhưng không có chu trình âm
-Chu trình âm mà chỉ vài cặp nguồn–đích bị ảnh hưởng
-Hai vùng không liên thông, mỗi vùng có/không có chu trình âm
-Đường ngắn nhất đi qua nhiều đỉnh trung gian
-Đồ thị dày, đồ thị thưa và đỉnh cô lập
-Tổng đường đi lớn hơn Long.MAX_VALUE
-Cạnh có trọng số Long.MIN_VALUE (BigInteger tránh lỗi cộng)
-Nhiều đường bằng nhau (kiểm tra tie-break truy vết)
+n=0: empty graph
+n=1: no edges, distance 0->0 = 0
+n=1: negative self-loop 0->0 = -1, status -INF
+n=2: one-way 0->1 without 1->0
+n=4: 0->3->2->1, i-j-k counterexample
+Parallel edges with differing weights
+Negative edges in a DAG without negative cycles
+Negative cycle affecting only certain source-target pairs
+Two disconnected components, each with/without negative cycles
+Shortest path passing through many intermediate vertices
+Dense graphs, sparse graphs, and isolated vertices
+Path sum exceeding Long.MAX_VALUE
+Edges weighted Long.MIN_VALUE (BigInteger avoids addition errors)
+Multiple equal paths (testing reconstruction tie-breaking)
 ```
 
-### 13.4. Sinh test ngẫu nhiên có seed
+### 13.4. Seeded Random Test Generation
 
-Sinh `n` nhỏ, thêm cạnh có hướng với trọng số trong `[-10,10]`, cho phép cả **khuyên** và **cạnh song song**. So Floyd–Warshall với Bellman–Ford từ mọi nguồn.
+Generate small `n`, add directed edges with weights in `[-10,10]`, allowing both **self-loops** and **parallel edges**. Compare Floyd–Warshall against Bellman–Ford from every source.
 
-Cần có đủ ba loại ca:
+Include all three case types:
 
-- **DAG**: các cạnh chỉ đi từ chỉ số nhỏ sang lớn, có cạnh âm nhưng không thể có chu trình.
-- **Đồ thị có hướng tùy ý**: có thể xuất hiện chu trình âm.
-- **Đồ thị nhiều thành phần**: có những cặp INF và những cặp hữu hạn/-INF.
+- **DAG**: edges only go from smaller to larger indices, with negative edges yet no cycles possible.
+- **Arbitrary directed graphs**: negative cycles may appear.
+- **Multi-component graphs**: yielding `INF` pairs alongside finite/`-INF` pairs.
 
-Nếu sai khác, lưu seed, danh sách cạnh, source/target và trạng thái đầu tiên không khớp. Sau đó xóa bớt cạnh, giảm số đỉnh và đơn giản hóa trọng số để tạo **phản ví dụ ngắn**.
+On any mismatch, save the seed, edge list, source/target, and first mismatched state. Then strip edges, reduce vertices, and simplify weights to produce a **minimal counterexample**.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đảo vòng thành `i–j–k` hoặc `j–i–k` | Không giữ giai đoạn trung gian, có thể bỏ đường tốt hơn | Đặt `k` ngoài cùng; chỉ hoán đổi `i`/`j` bên trong |
-| Ghi nhận “cả ba vòng O(n³) nên hoán đổi như nhau” | Nhầm độ phức tạp với tính đúng | Chứng minh bất biến theo `k` |
-| Không khởi tạo `dist[i][i]=0` | Sai đường rỗng và phát hiện chu trình âm | Đường chéo khởi tạo `0`, lấy min với khuyên |
-| Gán cạnh song song sau đè lên cạnh tốt hơn | Tăng giả khoảng cách | Khởi tạo min trọng số các cạnh `u\to v` |
-| Tự gán cạnh ngược cho đồ thị có hướng | Tạo đường không tồn tại | Chỉ gán `dist[u][v]` đúng chiều |
-| Không kiểm tra INF trước khi cộng | Sinh đường giả, sai do sentinel | Bỏ relax nếu một đoạn không tới được |
-| Chọn INF quá nhỏ | Nhầm đường hợp lệ rất đắt thành unreachable | Dùng giới hạn đủ lớn có chứng minh hoặc `BigInteger` + `null` |
-| Để `long` tràn khi cộng | Khoảng cách âm/dương giả | `Math.addExact` hoặc số nguyên lớn |
-| Coi cạnh âm đồng nghĩa chu trình âm | Từ chối sai DAG có cạnh âm | Kiểm tra đường chéo sau Floyd |
-| Thấy chu trình âm là đặt cả ma trận -INF | Đánh dấu sai những cặp không thể đi qua chu trình | Kiểm tra `i\rightsquigarrow k\rightsquigarrow j` cho từng cặp |
-| Cố truy vết `next` cho cặp -INF | Không có đường ngắn nhất hữu hạn, có thể lặp vô hạn | Trả trạng thái riêng |
-| Coi INF và -INF như nhau | Nhầm không tới được với chi phí giảm vô hạn | Dùng enum/trạng thái tách biệt |
-| Cập nhật `next[i][j]` theo `next[k][j]` | Bước đầu sai khi `i\ne k` | Dùng `next[i][k]` |
-| Không xác minh đường truy vết | Có thể trả dãy đỉnh không khớp khoảng cách | Kiểm tra cạnh/hướng và tổng trọng số |
-| Không giới hạn truy vết | Ma trận `next` lỗi có thể gây loop | Giới hạn bước, báo lỗi rõ |
-| So đường đi giống hệt khi có hòa | Hai đường ngắn nhất hợp lệ có thể khác | So chi phí và tính hợp lệ, chốt tie-break nếu cần |
-| Dùng Floyd trên đồ thị vô hướng có cạnh âm và vẫn đòi đáp án hữu hạn | Walk có thể lặp cạnh âm qua lại, chi phí -INF | Kiểm tra chu trình âm và đúng định nghĩa bài |
-| Chỉ so `dist[n-1][n-1]` trong test | Bỏ sót lỗi ở các cặp khác | So toàn bộ ma trận trạng thái |
-| Không thử phản ví dụ đảo vòng | Thứ tự sai có thể vẫn đúng trên ca đơn giản | Giữ ca `0\to3\to2\to1` làm regression test |
-| Lưu từng ma trận `D^k` không cần thiết | Tốn `O(n³)` bộ nhớ | Cập nhật tại chỗ với `k` ở ngoài |
-| Tính mọi cặp khi chỉ cần một nguồn | Lãng phí trên đồ thị lớn | Chọn Dijkstra/Bellman–Ford thích hợp |
+| Swapping loops to `i–j–k` or `j–i–k` | Breaks intermediate stage invariant, can miss better paths | Keep `k` outermost; swap only `i`/`j` inside |
+| Thinking “all three loops are `O(n³)` so swapping is equivalent” | Confuses complexity with correctness | Prove the invariant over `k` |
+| Not initializing `dist[i][i]=0` | Breaks empty walks and negative-cycle detection | Initialize diagonal `0`, min with self-loops |
+| Later parallel edge overwriting a better edge | Inflates distances | Initialize with min weight of `u\to v` edges |
+| Automatically adding reverse edges for directed graphs | Invents nonexistent paths | Assign `dist[u][v]` in direction only |
+| Not checking `INF` before adding | Spurious paths, sentinel corruption | Skip relax if either segment is unreachable |
+| Choosing `INF` too small | Misclassifies expensive valid paths as unreachable | Use proven bounds or `BigInteger` + `null` |
+| Allowing `long` overflow when adding | Spurious negative/positive distances | `Math.addExact` or big integers |
+| Equating negative edges with negative cycles | Wrongly rejects DAGs with negative edges | Check diagonal after Floyd |
+| Setting entire matrix to `-INF` upon finding one negative cycle | Mislabels pairs that cannot traverse the cycle | Check `i\rightsquigarrow k\rightsquigarrow j` per pair |
+| Trying to trace `next` for `-INF` pairs | No finite shortest path exists, risk of infinite loop | Return dedicated status |
+| Treating `INF` and `-INF` identically | Confuses unreachable with unboundedly low cost | Use separate enum/status |
+| Updating `next[i][j]` with `next[k][j]` | Wrong first step when `i\ne k` | Use `next[i][k]` |
+| Not validating reconstructed paths | May return vertex sequence not matching distance | Verify edges/direction and weight sum |
+| No step limit in reconstruction | Corrupted `next` matrix causes infinite loop | Cap steps, throw clear error |
+| Comparing exact paths on ties | Two valid shortest paths can differ | Compare cost and validity, fix tie-break if needed |
+| Using Floyd on undirected negative-edge graphs demanding finite answers | Walks bounce back and forth costing `-INF` | Check negative cycles and problem definition |
+| Checking only `dist[n-1][n-1]` in tests | Misses bugs in other pairs | Compare the entire status matrix |
+| Not testing the loop-order counterexample | Wrong order may still pass simple tests | Keep `0\to3\to2\to1` as a regression test |
+| Storing every `D^k` matrix needlessly | Wastes `O(n³)` memory | Update in place with `k` outside |
+| Computing all pairs when only one source is needed | Wasteful on large graphs | Pick Dijkstra/Bellman–Ford appropriately |
 
-## 15. Bài tập tự luyện và đáp án
+## 15. Self-Practice Exercises and Answers
 
-**Bài 1 — Khởi tạo.** Với hai đỉnh `0,1` chỉ có cạnh `0\to1` trọng số `7`, ma trận ban đầu là gì?
+**Exercise 1 — Initialization.** For two vertices `0,1` with only edge `0\to1` weight `7`, what is the initial matrix?
 
-*Đáp án:* `[[0,7],[INF,0]]`, vì đường `1\to0` không tồn tại.
+*Answer:* `[[0,7],[INF,0]]`, since path `1\to0` does not exist.
 
-**Bài 2 — Cạnh song song.** Nếu có hai cạnh `0\to1` trọng số `9` và `4`, giá trị khởi tạo `dist[0][1]` bằng bao nhiêu?
+**Exercise 2 — Parallel edges.** If two edges `0\to1` have weights `9` and `4`, what is the initial value of `dist[0][1]`?
 
-*Đáp án:* `4`, không phụ thuộc thứ tự hai cạnh trong danh sách input.
+*Answer:* `4`, regardless of the order of the two edges in the input list.
 
-**Bài 3 — Trung gian.** Đồ thị có `0\to1` trọng số `5`, `1\to2` trọng số `-2`, `0\to2` trọng số `10`. Sau khi cho phép `k=1` làm trung gian, `dist[0][2]` là bao nhiêu?
+**Exercise 3 — Intermediate.** Graph has `0\to1` weight `5`, `1\to2` weight `-2`, `0\to2` weight `10`. After allowing `k=1` as intermediate, what is `dist[0][2]`?
 
-*Đáp án:* `min(10,5-2)=3`.
+*Answer:* `min(10,5-2)=3`.
 
-**Bài 4 — Đảo vòng.** Với chuỗi `0\to3\to2\to1`, mỗi cạnh trọng số `1`, vì sao `i–j–k` có thể trả INF cho `(0,1)`?
+**Exercise 4 — Loop swap.** With chain `0\to3\to2\to1`, each edge weight `1`, why can `i–j–k` return `INF` for `(0,1)`?
 
-*Đáp án:* ô `(0,1)` được xét trước khi `(0,2)` có khoảng cách `2` hoặc `(3,1)` có khoảng cách `2`; sau đó không được xét lại. `k–i–j` trả `3`.
+*Answer:* Cell `(0,1)` is processed before `(0,2)` gets distance `2` or `(3,1)` gets distance `2`; afterward it is never revisited. `k–i–j` returns `3`.
 
-**Bài 5 — Hai vòng trong.** Vì sao `k–j–i` vẫn là một thứ tự hợp lệ cho Floyd–Warshall chuẩn?
+**Exercise 5 — Two inner loops.** Why is `k–j–i` still a valid order for standard Floyd–Warshall?
 
-*Đáp án:* mọi phép relax của cùng một `k` vẫn nằm trong giai đoạn `k`. Khi không có chu trình âm, hàng/cột `k` dùng làm nguồn không đổi trong giai đoạn; chỉ thứ tự cập nhật các cặp `(i,j)` bị hoán đổi.
+*Answer:* All relaxations for a given `k` still belong to stage `k`. Without negative cycles, row/column `k` used as sources stay constant during the stage; only the order of updating `(i,j)` pairs changes.
 
-**Bài 6 — Chu trình âm.** Có cạnh `0\to1` trọng số `2`, `1\to2` trọng số `1` và `2\to1` trọng số `-3`. `dist(0,2)` là hữu hạn hay `-\infty`?
+**Exercise 6 — Negative cycle.** Edges `0\to1` weight `2`, `1\to2` weight `1`, and `2\to1` weight `-3`. Is `dist(0,2)` finite or `-\infty`?
 
-*Đáp án:* `-\infty`. Chu trình `1\to2\to1` có tổng `-2`, có thể đi từ `0` vào và tới `2` sau khi lặp tùy ý.
+*Answer:* `-\infty`. Cycle `1\to2\to1` totals `-2`, reachable from `0` and reaching `2` after arbitrary repetitions.
 
-**Bài 7 — Cặp không bị ảnh hưởng.** Trong ví dụ phần 8, vì sao `dist(4,0)=5` chứ không phải `-\infty`?
+**Exercise 7 — Unaffected pair.** In the Section 8 example, why is `dist(4,0)=5` rather than `-\infty`?
 
-*Đáp án:* từ `4` đi được tới chu trình âm, nhưng từ chu trình ấy **không quay về `0`**. Điều kiện tới chu trình rồi đi từ chu trình tới đích `0` không thỏa.
+*Answer:* From `4` one can reach the negative cycle, yet from that cycle **one cannot return to `0`**. The condition of reaching the cycle and then going from the cycle to target `0` fails.
 
-**Bài 8 — Không tới được.** Nếu `dist[3][0]=INF`, có nên trả `-\infty` chỉ vì ở vùng khác đồ thị có chu trình âm không?
+**Exercise 8 — Unreachable.** If `dist[3][0]=INF`, should `-\infty` be returned merely because a negative cycle exists elsewhere in the graph?
 
-*Đáp án:* không. Không có walk từ `3` tới `0`, nên kết quả là **INF**, không phải `-\infty`.
+*Answer:* No. There is no walk from `3` to `0`, so the result is **INF**, not `-\infty`.
 
-**Bài 9 — Cạnh âm nhưng không chu trình.** Một DAG có cạnh âm có bắt buộc phải báo chu trình âm không?
+**Exercise 9 — Negative edges without cycles.** Must a DAG with negative edges report a negative cycle?
 
-*Đáp án:* không; DAG không có chu trình nào. Floyd xử lý cạnh âm bình thường.
+*Answer:* No; a DAG has no cycles at all. Floyd handles negative edges normally.
 
-**Bài 10 — Truy vết.** Khi tìm được đường tốt hơn `i\rightsquigarrow k\rightsquigarrow j`, tại sao phải dùng `next[i][j]=next[i][k]`?
+**Exercise 10 — Backtracking.** When finding a better path `i\rightsquigarrow k\rightsquigarrow j`, why use `next[i][j]=next[i][k]`?
 
-*Đáp án:* bước đầu từ `i` trên đường mới là bước đầu của đoạn `i\rightsquigarrow k`, không phải bước từ `k` tới `j`.
+*Answer:* The first step from `i` on the new path is the first step of segment `i\rightsquigarrow k`, not the step from `k` to `j`.
 
-**Bài 11 — Số học.** Nếu hai cạnh liên tiếp đều có trọng số `Long.MAX_VALUE`, tổng chi phí phải biểu diễn là gì?
+**Exercise 11 — Arithmetic.** If two consecutive edges both have weight `Long.MAX_VALUE`, what must the total cost be represented as?
 
-*Đáp án:* `18446744073709551614`, vượt `long` có dấu. `BigInteger` có thể lưu chính xác; cộng `long` thông thường sẽ tràn.
+*Answer:* `18446744073709551614`, exceeding signed `long`. `BigInteger` stores it accurately; normal `long` addition overflows.
 
-**Bài 12 — Tự kiểm thử.** Sinh đồ thị có hướng tối đa `8` đỉnh, trọng số từ `-10` tới `10`, có thể chứa khuyên/cạnh song song. Hãy dùng Bellman–Ford từ từng nguồn làm oracle cho Floyd.
+**Exercise 12 — Self-testing.** Generate directed graphs up to `8` vertices, weights from `-10` to `10`, possibly containing self-loops/parallel edges. Use Bellman–Ford from each source as an oracle for Floyd.
 
-*Đáp án mong đợi:* mọi cặp phải khớp đúng trạng thái **INF / hữu hạn / -INF**. Với cặp hữu hạn, kiểm tra đường trả về theo đúng hướng và tổng chi phí.
+*Expected answer:* every pair must match status **INF / finite / -INF**. For finite pairs, verify returned paths follow directed edges and match total cost.
 
-**Bài 13 — Giới hạn bộ nhớ.** Nếu lưu toàn bộ `D^{(k)}` cho `k=-1,\ldots,n-1` thay vì cập nhật tại chỗ, độ phức tạp bộ nhớ tăng từ bao nhiêu lên bao nhiêu?
+**Exercise 13 — Memory limit.** If storing all `D^{(k)}` for `k=-1,\ldots,n-1` instead of updating in place, memory complexity increases from what to what?
 
-*Đáp án:* từ `O(n^2)` lên `O(n^3)`.
+*Answer:* From `O(n^2)` to `O(n^3)`.
 
-**Bài 14 — Đúng phạm vi.** Có thể dùng bảng khoảng cách Floyd sau ba vòng để trả một con số “ngắn nhất” cho cặp đi qua chu trình âm không?
+**Exercise 14 — Scope.** Can Floyd's distance table after three loops be used directly to return a “shortest” number for a pair passing through a negative cycle?
 
-*Đáp án:* không; cặp đó có infimum `-\infty`, không có minimum hữu hạn. Phải đánh dấu `negativeInfinite[i][j]` và trả trạng thái riêng.
+*Answer:* No; that pair has infimum `-\infty` and no finite minimum. `negativeInfinite[i][j]` must be marked and a separate status returned.
 
-## 16. Checklist khi viết Floyd–Warshall trong bài thi
+## 16. Exam Checklist When Writing Floyd–Warshall
 
-Trước khi tin vào kết quả, hãy kiểm tra tuần tự:
+Before trusting the output, verify sequentially:
 
-1. Đồ thị là **có hướng hay vô hướng**? Có tạo cạnh ngược đúng khi cần?
-2. `dist[i][i]` đã được khởi tạo bằng `0` chưa? Có khuyên âm cần lấy min không?
-3. Cạnh song song có được lấy **min trọng số** không?
-4. Có trạng thái riêng cho **không tới được** không?
-5. Có bảo vệ phép cộng khỏi **INF và overflow** không?
-6. **`k` đã ở vòng ngoài cùng chưa?** Hai vòng trong `i,j` có thể đổi, nhưng không kéo `k` vào trong một cách tùy tiện.
-7. Có chứng minh bất biến “cho phép trung gian `0..k`” không?
-8. Có cạnh âm? Có kiểm tra `dist[k][k]<0` sau ba vòng không?
-9. Khi có chu trình âm, có đánh dấu **đúng cặp** `i\rightsquigarrow k\rightsquigarrow j` là `-\infty` không?
-10. Có phân biệt **INF, số hữu hạn và -INF** trong kết quả/API không?
-11. Khi cần in đường, đã dùng và kiểm tra `next[][]`, tránh truy vết cặp INF/-INF chưa?
-12. Đã thử **phản ví dụ đảo vòng** `0\to3\to2\to1` chưa?
-13. Đã đối chứng mọi cặp trên đồ thị nhỏ với một oracle **khác cấu trúc** như Bellman–Ford chưa?
-14. Độ phức tạp **`O(n^3)`** có phù hợp với `n` và số truy vấn của đề bài không?
+1. Is the graph **directed or undirected**? Were reverse edges added properly when needed?
+2. Was `dist[i][i]` initialized to `0`? Are there negative self-loops to minimize with?
+3. Did parallel edges take the **minimum weight**?
+4. Is there a separate state for **unreachable**?
+5. Are additions guarded against **INF and overflow**?
+6. **Is `k` the outermost loop?** Inner `i,j` can swap, yet never pull `k` inside arbitrarily.
+7. Can you justify the invariant “allowing intermediates `0..k`”?
+8. Are there negative edges? Did you check `dist[k][k]<0` after the three loops?
+9. When negative cycles exist, did you mark the **exact pairs** `i\rightsquigarrow k\rightsquigarrow j` as `-\infty`?
+10. Are **INF, finite numbers, and -INF** distinguished in results/APIs?
+11. If printing paths, did you use and check `next[][]`, avoiding reconstruction on `INF`/`-INF` pairs?
+12. Did you test the **loop-swap counterexample** `0\to3\to2\to1`?
+13. Did you cross-check all pairs on small graphs against a **structurally different** oracle like Bellman–Ford?
+14. Does **`O(n^3)`** complexity fit the problem's `n` and query count?
 
-## Ghi nhớ
+## Takeaway
 
-Floyd–Warshall là một DP theo **tập các đỉnh trung gian được phép sử dụng**:
+Floyd–Warshall is a DP over **the set of allowed intermediate vertices**:
 
 \[
 \boxed{
 dist[i][j]\gets
 \min\bigl(dist[i][j],dist[i][k]+dist[k][j]\bigr)
-\quad\text{với }k\text{ là vòng ngoài}.
+\quad\text{with }k\text{ outermost}.
 }
 \]
 
-- **`k–i–j` hoặc `k–j–i`** giữ bất biến quy hoạch động; **`i–j–k`** một lượt có thể sai ngay trên DAG `0\to3\to2\to1` với trọng số dương.
-- Có cạnh âm **vẫn chạy được**; có chu trình âm thì phải phân loại những cặp bị ảnh hưởng là **`-\infty`**.
-- `dist[k][k]<0` phát hiện chu trình âm; một cặp `(i,j)` là `-\infty` khi có thể đi từ `i` tới chu trình rồi tới `j`.
-- **UNREACHABLE** khác **-INF**; không được cộng sentinel INF hoặc để phép cộng tràn.
-- Có thể dùng `next[][]` truy vết một đường ngắn nhất **hữu hạn**; không truy vết cặp không tới được hoặc bị chu trình âm làm không bị chặn dưới.
-- Thời gian chuẩn **`O(n^3)`**, bộ nhớ **`O(n^2)`**.
+- **`k–i–j` or `k–j–i`** preserves the dynamic programming invariant; single-pass **`i–j–k`** fails even on DAG `0\to3\to2\to1` with positive weights.
+- Negative edges **still work**; with negative cycles, affected pairs must be classified as **`-\infty`**.
+- `dist[k][k]<0` detects negative cycles; a pair `(i,j)` is `-\infty` when one can walk from `i` to the cycle and then to `j`.
+- **UNREACHABLE** differs from **`-INF`**; never add an `INF` sentinel or let addition overflow.
+- `next[][]` can reconstruct a **finite** shortest path; never trace paths for unreachable or negative-cycle-unbounded pairs.
+- Standard time **`O(n^3)`**, memory **`O(n^2)`**.
 
-**Thứ tự vòng lặp ở Floyd–Warshall không phải chuyện cú pháp. Nó biểu diễn thứ tự mở rộng không gian trạng thái DP. Hiểu bất biến theo `k` sẽ giúp triển khai đúng, phát hiện lỗi đảo vòng và giải thích được vì sao thuật toán tìm đủ mọi đường đi ngắn nhất.**
+**Loop order in Floyd–Warshall is not a matter of syntax. It represents the expansion order of the DP state space. Understanding the invariant on `k` ensures correct implementation, catches swapped-loop bugs, and explains why the algorithm finds all shortest paths.**

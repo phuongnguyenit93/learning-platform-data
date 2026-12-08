@@ -1,294 +1,294 @@
-# Hồi quy: Thêm hồi quy cho lỗi thực tế ở tầng phát hiện phù hợp
+# Regression: Adding Regressions for Real Defects at the Appropriate Detection Layer
 
-## 1. Vì sao mỗi lỗi thực tế cần tạo ra một lớp bảo vệ?
+## 1. Why Should Every Real Defect Create a Layer of Protection?
 
-Khi một defect được phát hiện trong quá trình phát triển, kiểm thử, UAT hoặc production, việc sửa mã nguồn chỉ giải quyết lần xuất hiện hiện tại. Nếu không bổ sung kiểm thử hồi quy phù hợp, cùng nguyên nhân có thể quay lại trong lần refactor, thay đổi cấu hình, nâng cấp dependency hoặc mở rộng tính năng tiếp theo.
+When a defect is found during development, testing, UAT, or production, fixing the source code only resolves the current occurrence. Without adding an appropriate regression test, the same root cause can return during the next refactor, configuration change, dependency upgrade, or feature expansion.
 
-Regression test là kiểm thử được giữ lại để phát hiện hành vi đã từng sai nếu lỗi tái xuất hiện. Một regression test có giá trị cần tái hiện được điều kiện gây lỗi, kiểm tra kết quả đúng theo yêu cầu và chạy ổn định ở tầng phù hợp.
+A regression test is a retained test designed to catch previously broken behavior if the bug recurs. A valuable regression test must reproduce the triggering condition, verify the right outcome per requirements, and run reliably at the appropriate layer.
 
-Trong **VALIDATION_TESTING_STRATEGY**, mục tiêu không phải tạo một E2E test cho mọi defect. Cần xác định lỗi nằm ở đâu, điều kiện nào làm lỗi xuất hiện và tầng nào có thể bắt được lỗi với chi phí, độ tin cậy và phạm vi phù hợp:
+Within **VALIDATION_TESTING_STRATEGY**, the goal is not to create an E2E test for every defect. You must determine where the bug lies, what conditions triggered it, and which layer can catch it with suitable cost, reliability, and scope:
 
-- Lỗi trong một quy tắc tính toán thường được bảo vệ bằng unit test.
-- Lỗi trong một thành phần và cách nó quản lý trạng thái có thể cần component test.
-- Lỗi ở giao tiếp giữa hai dịch vụ cần integration hoặc contract test.
-- Lỗi trong hành vi API có thể cần API/system test.
-- Lỗi chỉ xuất hiện qua hành trình người dùng xuyên nhiều ranh giới có thể cần E2E test.
+- A bug in a calculation rule is usually protected by a unit test.
+- A bug in a component and how it manages state may need a component test.
+- A bug in communication between two services needs an integration or contract test.
+- A bug in API behavior may need an API/system test.
+- A bug appearing only across a multi-boundary user journey may need an E2E test.
 
-Tầng phát hiện phù hợp là tầng có thể tái hiện nguyên nhân hoặc điều kiện gây lỗi một cách đáng tin cậy, đồng thời kiểm tra được hợp đồng bị vi phạm. Nơi người dùng nhìn thấy triệu chứng không nhất thiết là nơi nên đặt toàn bộ kiểm thử hồi quy.
+The appropriate detection layer is the layer capable of reliably reproducing the root cause or triggering condition while verifying the violated contract. Where users observe the symptom is not necessarily where all regression tests should live.
 
-## 2. Phân biệt nơi phát hiện, nguyên nhân và tầng kiểm thử
+## 2. Distinguishing Detection Point, Root Cause, and Test Layer
 
-### 2.1. Triệu chứng không luôn chỉ ra nguyên nhân
+### 2.1. Symptoms Do Not Always Point Directly to the Cause
 
-Một lỗi có thể được báo ở giao diện nhưng nguyên nhân nằm trong API, database, event consumer hoặc quy tắc nghiệp vụ. Ví dụ, người dùng không thấy lịch đã thanh toán có thể do:
+A bug may be reported in the UI while its root cause sits in the API, database, event consumer, or business rules. For example, a user not seeing a paid appointment could result from:
 
-- UI không làm mới dữ liệu.
-- API lọc sai trạng thái.
-- Worker không xử lý event xác nhận.
-- Transaction được ghi nhưng event không được phát.
-- Quy tắc chuyển trạng thái từ PAYMENT_PENDING sang CONFIRMED bị sai.
+- The UI failing to refresh data.
+- The API filtering the wrong status.
+- A worker failing to process the confirmation event.
+- The transaction being saved while the event was never emitted.
+- A broken state transition rule from `PAYMENT_PENDING` to `CONFIRMED`.
 
-Nếu chỉ thêm một E2E test kiểm tra trang hiển thị lịch, test có thể phát hiện triệu chứng nhưng chưa giúp xác định chính xác ranh giới bị lỗi. Khi nguyên nhân đã rõ, nên thêm kiểm thử ở tầng có thể cô lập điều kiện gây lỗi.
+Adding only an E2E test checking the appointment display page might catch the symptom without pinpointing the broken boundary. Once the cause is clear, add testing at the layer capable of isolating the triggering condition.
 
-### 2.2. Bốn khái niệm cần ghi riêng
+### 2.2. Four Concepts to Record Separately
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Nơi phát hiện (detection point) | Hoạt động hoặc môi trường nơi lỗi được nhìn thấy | UAT phát hiện lịch đã thanh toán không hiển thị |
-| Triệu chứng (symptom) | Hành vi quan sát được không đúng | Người dùng thấy trạng thái PAYMENT_PENDING quá lâu |
-| Nguyên nhân gốc (root cause) | Điều kiện hoặc lỗi thiết kế/triển khai tạo ra triệu chứng | Consumer bỏ qua event do sai mapping enum |
-| Tầng regression | Tầng test phù hợp để bảo vệ nguyên nhân hoặc hợp đồng bị vi phạm | Integration test cho event mapping và trạng thái cuối |
+| Detection point | Activity or environment where the bug was seen | UAT discovered paid appointments were not displayed |
+| Symptom | Incorrect observable behavior | Users saw `PAYMENT_PENDING` status for too long |
+| Root cause | Design or implementation flaw/condition creating the symptom | Consumer dropped events due to wrong enum mapping |
+| Regression layer | Suitable test layer to protect the root cause or violated contract | Integration test for event mapping and final state |
 
-Không nên chọn tầng regression chỉ dựa trên nơi lỗi được báo. Hãy truy vết từ triệu chứng về điều kiện, ranh giới và quy tắc bị vi phạm.
+Do not pick the regression layer solely from where the defect was reported. Trace from the symptom back to the conditions, boundaries, and violated rules.
 
-### 2.3. Mục tiêu của một regression test tốt
+### 2.3. Goals of a Good Regression Test
 
-Một regression test nên:
+A regression test should:
 
-- Thất bại khi lỗi cũ còn tồn tại.
-- Thành công khi lỗi đã được sửa đúng.
-- Kiểm tra hợp đồng hoặc bất biến có ý nghĩa.
-- Có dữ liệu và điều kiện tái lập được.
-- Không phụ thuộc vào thứ tự chạy hoặc dữ liệu của test khác.
-- Có thông báo đủ rõ để chẩn đoán nếu lỗi tái xuất hiện.
-- Chạy ở suite phù hợp với tốc độ phản hồi cần thiết.
+- Fail when the old bug still exists.
+- Pass when the bug has been fixed properly.
+- Verify a meaningful contract or invariant.
+- Use reproducible data and conditions.
+- Not depend on execution order or other tests' data.
+- Emit clear messages for diagnosing recurrence.
+- Run in a suite suited to required feedback speed.
 
-Một test chỉ xác nhận mã HTTP 200 trong khi lỗi nằm ở dữ liệu cuối cùng có thể không đủ nhạy. Ngược lại, kiểm tra quá nhiều chi tiết nội bộ không liên quan có thể làm test giòn khi code được refactor.
+A test checking only HTTP status 200 when the bug lies in final persisted data may lack sensitivity. Conversely, asserting excessive unrelated internal details can make tests brittle under refactoring.
 
-## 3. Quy trình biến defect thực tế thành regression test
+## 3. Workflow to Turn a Real Defect into a Regression Test
 
-### 3.1. Bước 1 — Thu thập bằng chứng và mô tả lỗi
+### 3.1. Step 1 — Gather Evidence and Describe the Defect
 
-Trước khi sửa, ghi nhận:
+Before fixing, record:
 
-- Phiên bản ứng dụng, commit hoặc release bị ảnh hưởng.
-- Môi trường và cấu hình.
-- Vai trò người dùng hoặc service identity.
-- Dữ liệu đầu vào và trạng thái ban đầu.
-- Các bước hoặc chuỗi sự kiện dẫn tới lỗi.
-- Kết quả mong đợi và kết quả thực tế.
-- Log, trace, request ID, transaction ID hoặc ảnh chụp phù hợp.
-- Tần suất và phạm vi ảnh hưởng nếu đã biết.
+- Affected application version, commit, or release.
+- Environment and configuration.
+- User role or service identity.
+- Input data and initial state.
+- Steps or event sequence leading to the failure.
+- Expected result and actual result.
+- Relevant logs, traces, request IDs, transaction IDs, or screenshots.
+- Known frequency and impact scope.
 
-Mô tả cần đủ cụ thể để một người khác có thể hiểu điều kiện gây lỗi. Tránh ghi đơn giản “đôi lúc không đặt được lịch” nếu có thể bổ sung khung giờ, trạng thái thanh toán, thời điểm callback và mã tham chiếu.
+The description must be specific enough for someone else to understand the triggering conditions. Avoid simply writing "sometimes cannot book appointment" when you can include time slots, payment states, callback timings, and reference IDs.
 
-### 3.2. Bước 2 — Tái hiện lỗi có kiểm soát
+### 3.2. Step 2 — Reproduce the Defect Under Control
 
-Tái hiện giúp xác nhận triệu chứng và loại trừ các nguyên nhân do môi trường hoặc dữ liệu. Hãy:
+Reproduction confirms the symptom and rules out environmental or data artifacts. You should:
 
-1. Dùng phiên bản bị lỗi hoặc một nhánh có thể tái tạo trạng thái đó.
-2. Chuẩn bị dữ liệu và quyền giống điều kiện gây lỗi.
-3. Thực hiện các bước theo đúng thứ tự.
-4. Quan sát cùng một oracle đã dùng để nhận diện lỗi.
-5. Lặp lại khi lỗi phụ thuộc thời gian, concurrency hoặc event bất đồng bộ.
-6. Lưu lại bằng chứng và seed/dữ liệu để tái tạo.
+1. Use the defective version or a branch able to recreate that state.
+2. Prepare data and permissions matching the failure condition.
+3. Execute steps in the exact order.
+4. Observe the same oracle used to recognize the bug.
+5. Repeat when bugs depend on timing, concurrency, or async events.
+6. Save evidence and reproduction seeds/data.
 
-Không phải defect nào cũng tái hiện được ngay. Với lỗi hiếm hoặc chỉ xuất hiện ở production, có thể cần tạo test harness, mô phỏng event, khôi phục snapshot đã được phê duyệt hoặc bổ sung telemetry. Nếu chưa tái hiện được, ghi rõ mức độ chắc chắn và điều kiện còn thiếu.
+Not every defect reproduces immediately. Rare or production-only bugs may require a test harness, event simulation, restoring approved snapshots, or adding telemetry. If not yet reproducible, record confidence level and missing conditions.
 
-### 3.3. Bước 3 — Xác định nguyên nhân và hợp đồng bị vi phạm
+### 3.3. Step 3 — Identify the Root Cause and Violated Contract
 
-Phân tích:
+Analyze:
 
-- Quy tắc nghiệp vụ nào không được thực hiện đúng?
-- Thành phần nào tạo ra kết quả sai?
-- Lỗi nằm trong logic, dữ liệu, trạng thái, cấu hình hay tương tác?
-- Có ranh giới nào giữa các thành phần bị vi phạm không?
-- Điều kiện nào là cần thiết để lỗi xuất hiện?
-- Có trường hợp tương tự ở đường đi khác không?
+- Which business rule was not implemented properly?
+- Which component produced the wrong result?
+- Does the bug lie in logic, data, state, config, or interaction?
+- Was a boundary between components violated?
+- Which conditions are necessary for the bug to appear?
+- Do similar cases exist on other paths?
 
-Root cause nên được mô tả bằng điều kiện kỹ thuật hoặc quy tắc cụ thể. Ví dụ: “consumer chuyển đổi trường payment_status không nhận enum SETTLED” rõ hơn “lỗi đồng bộ thanh toán”.
+Root causes should be stated via concrete technical conditions or rules. For example: "consumer converting `payment_status` does not recognize enum `SETTLED`" is clearer than "payment sync bug".
 
-### 3.4. Bước 4 — Chọn tầng kiểm thử
+### 3.4. Step 4 — Select the Test Layer
 
-Chọn tầng thấp nhất có thể tái hiện và xác nhận đáng tin cậy nguyên nhân. Nếu lỗi xuất phát từ tương tác giữa các thành phần, cần kiểm tra ranh giới đó; không cố ép nó vào unit test bằng cách mock chính hành vi đang bị lỗi.
+Choose the lowest layer able to reliably reproduce and verify the cause. If the bug stems from component interaction, test that boundary; do not force it into a unit test by mocking away the very behavior that failed.
 
-### 3.5. Bước 5 — Viết test trước hoặc cùng lúc với bản sửa
+### 3.5. Step 5 — Write the Test Before or Alongside the Fix
 
-Khi có thể, tạo regression test trên phiên bản còn lỗi và xác nhận test thất bại vì đúng nguyên nhân. Sau đó áp dụng bản sửa và xác nhận test thành công.
+When possible, write the regression test against the buggy version and confirm it fails for the right reason. Then apply the fix and confirm the test passes.
 
-Chu trình này chứng minh test có khả năng phát hiện defect. Nếu test chỉ được viết sau khi sửa mà chưa từng chạy trên trạng thái lỗi, cần kiểm tra lại dữ liệu, oracle và độ nhạy của nó.
+This cycle proves the test can catch the defect. If written only after fixing without running against the buggy state, double-check its data, oracle, and sensitivity.
 
-### 3.6. Bước 6 — Chạy kiểm tra liên quan và tích hợp vào suite
+### 3.6. Step 6 — Run Related Checks and Integrate into the Suite
 
-Sau khi regression test pass:
+After the new regression test passes:
 
-- Chạy test mới độc lập.
-- Chạy test liên quan ở cùng module hoặc ranh giới.
-- Chạy suite phù hợp để phát hiện tác động phụ.
-- Xác nhận test chạy lại ổn định.
-- Gắn test với defect, yêu cầu hoặc risk record nếu có cơ chế truy vết.
-- Đặt test vào pipeline đúng tầng để phản hồi đủ nhanh.
+- Run the new test independently.
+- Run related tests in the same module or boundary.
+- Run an appropriate suite to catch side effects.
+- Verify the test runs stably on repetition.
+- Link the test to the defect, requirement, or risk record if traceability exists.
+- Place the test in the pipeline at the right layer for sufficiently fast feedback.
 
 ~~~mermaid
 flowchart TD
-    A["Defect thực tế được ghi nhận"] --> B["Thu thập điều kiện và bằng chứng"]
-    B --> C["Tái hiện triệu chứng"]
-    C --> D["Phân tích root cause và hợp đồng bị vi phạm"]
-    D --> E["Chọn tầng regression phù hợp"]
-    E --> F["Viết test trên trạng thái còn lỗi"]
-    F --> G{"Test bắt đúng lỗi?"}
-    G -->|"Không"| H["Rà soát dữ liệu, oracle và tầng test"]
+    A["Real defect recorded"] --> B["Gather conditions and evidence"]
+    B --> C["Reproduce symptom"]
+    C --> D["Analyze root cause and violated contract"]
+    D --> E["Select appropriate regression layer"]
+    E --> F["Write test on buggy state"]
+    F --> G{"Test catches the exact bug?"}
+    G -->|"No"| H["Review data, oracle, and test layer"]
     H --> F
-    G -->|"Có"| I["Áp dụng bản sửa"]
-    I --> J["Chạy test và suite liên quan"]
-    J --> K["Gắn truy vết và đưa vào CI"]
+    G -->|"Yes"| I["Apply fix"]
+    I --> J["Run test and related suite"]
+    J --> K["Attach traceability and add to CI"]
 ~~~
 
-## 4. Chọn tầng regression theo bản chất lỗi
+## 4. Choosing the Regression Layer by Defect Nature
 
-### 4.1. Unit test — lỗi trong logic cô lập
+### 4.1. Unit Test — Bugs in Isolated Logic
 
-Dùng unit test khi nguyên nhân nằm trong một hàm, lớp hoặc quy tắc có thể kiểm tra độc lập.
+Use unit tests when the cause sits inside a function, class, or rule testable independently.
 
-Phù hợp với:
+Suitable for:
 
-- Điều kiện so sánh sai.
-- Công thức tính phí hoặc thuế sai.
-- Xử lý null, giá trị biên hoặc timezone sai trong một hàm.
-- Nhánh xử lý ngoại lệ bị bỏ sót.
-- Chuyển đổi dữ liệu hoặc enum sai trong một module.
+- Incorrect comparison conditions.
+- Wrong fee or tax calculation formulas.
+- Incorrect null, boundary value, or timezone handling in a function.
+- Missed exception-handling branches.
+- Incorrect data or enum conversion inside a module.
 
-Ví dụ: phí hủy bằng 0 khi thời gian còn lại đúng 24 giờ do toán tử lớn hơn được dùng thay cho lớn hơn hoặc bằng. Regression test cần kiểm tra ngay dưới, đúng tại và ngay trên ngưỡng theo độ chính xác thời gian được hỗ trợ.
+Example: cancellation fee is 0 when remaining time is exactly 24 hours because greater-than was used instead of greater-than-or-equal. The regression test must check just below, right at, and just above the threshold at supported time precision.
 
-Unit test nên kiểm tra quy tắc với dữ liệu đầu vào và kết quả cụ thể. Không cần dựng UI hoặc database nếu các thành phần đó không tham gia nguyên nhân.
+Unit tests should check the rule with specific inputs and outputs. No need to spin up UI or databases if those components are not involved in the cause.
 
-### 4.2. Component test — lỗi trong hành vi của một thành phần
+### 4.2. Component Test — Bugs in a Component's Behavior
 
-Dùng component test khi lỗi nằm trong cách một thành phần quản lý trạng thái, persistence hoặc phối hợp các lớp nội bộ.
+Use component tests when the bug lies in how a component manages state, persistence, or coordinates internal classes.
 
-Phù hợp với:
+Suitable for:
 
-- Một service ghi sai trạng thái vào database.
-- Một worker xử lý sai message trong ranh giới component.
-- Một repository bỏ sót điều kiện lọc.
-- Một thành phần không thực hiện rollback khi thao tác thất bại.
+- A service persisting the wrong state to the database.
+- A worker mishandling messages within component boundaries.
+- A repository missing a filter condition.
+- A component failing to roll back when an operation fails.
 
-Ví dụ: booking service cho phép xác nhận hai lịch cùng một slot do kiểm tra availability và ghi booking không nằm trong transaction phù hợp. Component test có thể chạy service cùng database thật trong container và gửi hai yêu cầu cạnh tranh.
+Example: a booking service confirms two appointments for the same slot because availability checks and booking writes are not in a proper transaction. A component test can run the service against a real database in a container and send two concurrent requests.
 
-### 4.3. Integration hoặc contract test — lỗi ở ranh giới thành phần
+### 4.3. Integration or Contract Test — Bugs at Component Boundaries
 
-Dùng integration test khi nguyên nhân liên quan đến giao tiếp giữa các thành phần hoặc cách hai bên hiểu hợp đồng.
+Use integration tests when the cause involves inter-component communication or how two parties interpret a contract.
 
-Phù hợp với:
+Suitable for:
 
-- JSON field hoặc enum mapping sai.
-- Schema event thay đổi nhưng consumer chưa cập nhật.
-- Sai header, authentication scope hoặc serialization.
-- Transaction và event không nhất quán.
-- Retry hoặc idempotency giữa producer và consumer không đúng.
+- Incorrect JSON field or enum mapping.
+- Event schema changes not yet adopted by consumers.
+- Wrong headers, auth scopes, or serialization.
+- Inconsistent transactions and emitted events.
+- Improper retries or idempotency between producer and consumer.
 
-Ví dụ: producer phát event PaymentSettled, nhưng consumer chỉ nhận PaymentSucceeded. Regression test nên xác nhận event thực tế qua broker hoặc contract phù hợp và trạng thái cuối được cập nhật.
+Example: producer emits `PaymentSettled`, while consumer only handles `PaymentSucceeded`. The regression test should verify the real event through the appropriate broker or contract and verify final state updates.
 
-### 4.4. API hoặc system test — lỗi ở hợp đồng dịch vụ
+### 4.4. API or System Test — Bugs in Service Contracts
 
-Dùng API/system test khi defect biểu hiện qua hợp đồng dịch vụ hoặc cần nhiều thành phần trong một hệ thống để tái hiện.
+Use API/system tests when defects surface through service contracts or require multiple components inside a system to reproduce.
 
-Phù hợp với:
+Suitable for:
 
-- Endpoint trả sai status hoặc response schema.
-- Phân quyền API không đúng.
-- Trạng thái cuối hoặc tác dụng phụ sai qua nhiều module.
-- Filter, pagination hoặc transaction behavior sai trong hệ thống đã triển khai.
+- Endpoints returning wrong status codes or response schemas.
+- Incorrect API authorization.
+- Wrong final state or side effects across multiple modules.
+- Faulty filtering, pagination, or transaction behavior in a deployed system.
 
-Ví dụ: API cho phép người dùng tenant A đọc lịch của tenant B. Regression test gọi endpoint bằng hai danh tính riêng và xác nhận dữ liệu bị từ chối theo hợp đồng, đồng thời không để lộ nội dung bản ghi.
+Example: an API lets a tenant A user read tenant B appointments. The regression test calls the endpoint with two separate identities, verifying access is rejected per contract and record contents are not leaked.
 
-### 4.5. E2E test — lỗi chỉ xuất hiện trong hành trình xuyên nhiều ranh giới
+### 4.5. E2E Test — Bugs Only Appearing in Multi-Boundary Journeys
 
-Dùng E2E khi nguyên nhân phụ thuộc vào phối hợp của nhiều thành phần hoặc một luồng người dùng mà các tầng thấp hơn không thể đại diện đầy đủ.
+Use E2E when the cause depends on coordination across multiple components or a user flow that lower layers cannot adequately represent.
 
-Phù hợp với:
+Suitable for:
 
-- Điều hướng UI, API và worker phối hợp sai.
-- Session hoặc cookie mất trong hành trình.
-- Một thay đổi cấu hình khiến luồng người dùng không hoàn tất.
-- Chuỗi thao tác nhiều bước tạo trạng thái cuối sai mà không thể cô lập ở tầng thấp hơn.
+- Misaligned UI navigation, APIs, and workers.
+- Lost sessions or cookies mid-journey.
+- A configuration change preventing user journey completion.
+- Multi-step sequences yielding wrong final state that cannot be isolated at lower layers.
 
-Ví dụ: người dùng hoàn tất thanh toán nhưng UI vẫn hiển thị bước thanh toán chưa hoàn tất vì redirect và callback không phối hợp đúng. Có thể cần một E2E test đại diện, đồng thời thêm test thấp hơn cho logic callback nếu root cause đã được xác định.
+Example: a user completes payment yet the UI still shows payment incomplete because redirect and callback coordinate poorly. One representative E2E test may be needed, alongside lower-layer tests for callback logic once the root cause is identified.
 
-### 4.6. Bảng chọn tầng nhanh
+### 4.6. Quick Layer Selection Table
 
-| Dạng defect | Tầng thường phù hợp | Oracle cần kiểm tra |
+| Defect type | Typically suited layer | Oracle to check |
 | --- | --- | --- |
-| Sai điều kiện hoặc công thức | Unit | Kết quả và giá trị biên |
-| Sai trạng thái trong một service | Component | Trạng thái lưu và bất biến |
-| Sai schema hoặc mapping giữa service | Contract/integration | Payload, schema và trạng thái consumer |
-| Race condition ở persistence | Component/integration | Chỉ một kết quả hợp lệ, transaction và dữ liệu cuối |
-| Sai quyền qua API | API/system | Response, dữ liệu không bị lộ và audit |
-| Lỗi hành trình nhiều bước | E2E/system | Kết quả người dùng và tác dụng phụ cuối |
-| Lỗi hiển thị riêng ở browser/device | UI/component hoặc E2E theo phạm vi | Nội dung, trạng thái và hành vi trên nền tảng |
-| Lỗi hiệu năng tái diễn | Performance regression ở môi trường đo phù hợp | Latency, throughput, error rate và tài nguyên |
+| Wrong condition or formula | Unit | Output and boundary values |
+| Wrong state inside a service | Component | Persisted state and invariants |
+| Wrong schema or mapping across services | Contract/integration | Payload, schema, and consumer state |
+| Persistence race condition | Component/integration | Only one valid outcome, transaction, and final data |
+| Wrong authorization via API | API/system | Response, non-disclosure of data, and audit |
+| Multi-step journey failure | E2E/system | User outcome and final side effects |
+| Browser/device-specific rendering bug | UI/component or E2E by scope | Content, state, and behavior on platform |
+| Recurring performance bug | Performance regression in suitable measurement environment | Latency, throughput, error rate, and resources |
 
-## 5. Tầng phát hiện không đồng nghĩa với tầng duy nhất cần kiểm thử
+## 5. Detection Layer Does Not Equal the Only Layer to Test
 
-Một defect có thể cần nhiều bằng chứng nếu có các rủi ro khác nhau:
+A defect may need multiple pieces of evidence if distinct risks exist:
 
-- Một unit test bảo vệ logic gốc.
-- Một integration test bảo vệ hợp đồng giữa producer và consumer.
-- Một E2E test đại diện bảo vệ hành trình người dùng quan trọng.
+- A unit test protecting core logic.
+- An integration test protecting the contract between producer and consumer.
+- A representative E2E test protecting a critical user journey.
 
-Tuy nhiên, không nên nhân bản cùng một kịch bản ở mọi tầng nếu chúng không thêm giá trị. Nhiều test giống nhau làm tăng thời gian chạy, chi phí bảo trì và nguy cơ flaky.
+However, do not duplicate the exact same scenario at every layer if it adds no value. Redundant similar tests increase runtime, maintenance cost, and flakiness risk.
 
-Hãy tách mục tiêu:
+Separate objectives:
 
-| Tầng | Câu hỏi cần trả lời |
+| Layer | Question to answer |
 | --- | --- |
-| Unit | Quy tắc có tính đúng trong các điều kiện đã xác định không? |
-| Component | Thành phần có duy trì trạng thái và bất biến đúng không? |
-| Integration | Các thành phần có hiểu và thực hiện đúng hợp đồng không? |
-| E2E | Người dùng có hoàn tất hành trình quan trọng và nhận kết quả đúng không? |
+| Unit | Does the rule compute correctly under defined conditions? |
+| Component | Does the component maintain state and invariants properly? |
+| Integration | Do components understand and fulfill the contract properly? |
+| E2E | Can users complete the critical journey and receive the right outcome? |
 
-Nếu một lỗi phát hiện ở production do hai dịch vụ không tương thích, unit test cho parser có thể bảo vệ một phần logic, nhưng integration/contract test mới xác nhận được hợp đồng giữa hai dịch vụ. Chọn test theo rủi ro được bảo vệ, không theo số lượng tầng.
+If a production bug stemmed from two services being incompatible, a parser unit test protects part of the logic, yet only an integration/contract test verifies the contract between both services. Select tests by protected risk, not by layer count.
 
-## 6. Thiết kế regression test có khả năng bắt lỗi
+## 6. Designing Regression Tests That Catch Bugs
 
-### 6.1. Tái hiện điều kiện tối thiểu nhưng đủ
+### 6.1. Reproducing Minimal Yet Sufficient Conditions
 
-Tạo dữ liệu nhỏ nhất có thể làm lỗi xuất hiện, đồng thời giữ lại các điều kiện cần thiết:
+Create the smallest dataset able to trigger the bug while preserving necessary conditions:
 
-- Trạng thái ban đầu.
-- Vai trò và quyền.
-- Dữ liệu đầu vào hoặc quan hệ.
-- Thứ tự hành động/sự kiện.
-- Thời gian, timezone hoặc concurrency nếu có.
-- Cấu hình và phiên bản dependency liên quan.
+- Initial state.
+- Roles and permissions.
+- Input data or relationships.
+- Action/event sequence.
+- Timing, time zone, or concurrency if applicable.
+- Relevant configuration and dependency versions.
 
-Giảm bớt các yếu tố không liên quan giúp test nhanh và dễ chẩn đoán. Nhưng nếu loại bỏ điều kiện quan trọng, test có thể không còn tái hiện đúng nguyên nhân.
+Trimming irrelevant factors keeps tests fast and easy to diagnose. Yet removing critical conditions causes the test to no longer reproduce the actual cause.
 
-### 6.2. Xác định oracle theo hợp đồng bị vi phạm
+### 6.2. Defining Oracles Around the Violated Contract
 
-Oracle cần kiểm tra điều mà defect đã phá vỡ. Tùy lỗi, có thể là:
+The oracle must verify what the defect broke. Depending on the bug, this may be:
 
-- Giá trị trả về hoặc mã lỗi.
-- Trạng thái cuối trong database.
-- Bất biến giữa nhiều bản ghi.
-- Event được phát hoặc được tiêu thụ đúng.
-- Số lần tác dụng phụ được thực hiện.
-- Dữ liệu không bị lộ hoặc thay đổi ngoài quyền.
-- Hành trình người dùng hoàn tất đúng.
+- Return value or error code.
+- Final database state.
+- Invariants across multiple records.
+- Properly emitted or consumed events.
+- Count of side effects executed.
+- Data not leaked or modified without permission.
+- User journey completed accurately.
 
-Không chỉ xác nhận test không còn crash. Một defect có thể được “sửa” theo cách che lỗi nhưng vẫn tạo ra dữ liệu sai hoặc tác dụng phụ trùng lặp.
+Do not verify merely that the test no longer crashes. A defect can be "fixed" in a way that hides errors while still producing corrupt data or duplicate side effects.
 
-### 6.3. Kiểm tra cả điều kiện gây lỗi và trường hợp lân cận
+### 6.3. Testing Both the Triggering Condition and Nearby Cases
 
-Một regression test tập trung vào một điều kiện có thể bỏ sót lỗi ở biên. Khi phù hợp, thêm các trường hợp lân cận:
+A regression test focused on one exact input can miss boundary bugs. Where appropriate, add nearby cases:
 
-- Ngay dưới, đúng tại và ngay trên ngưỡng.
-- Trạng thái trước và sau chuyển tiếp.
-- Vai trò được phép và không được phép.
-- Event hợp lệ, lặp, trễ và sai thứ tự.
-- Giá trị bình thường và giá trị cực trị.
+- Just below, right at, and just above thresholds.
+- States before and after transitions.
+- Permitted and denied roles.
+- Valid, duplicate, delayed, and out-of-order events.
+- Normal values and extreme values.
 
-Không mở rộng test vô hạn. Chọn các trường hợp lân cận theo cùng quy tắc và rủi ro liên quan.
+Do not expand tests infinitely. Pick nearby cases aligned with the same rule and risk.
 
-### 6.4. Dùng assertion cụ thể
+### 6.4. Using Specific Assertions
 
-Ví dụ kém nhạy:
+Insensitive example:
 
 ~~~ts
 expect(response.ok).toBe(true);
 ~~~
 
-Nếu lỗi nằm ở việc ghi trùng thanh toán, assertion trên có thể vẫn pass. Một oracle cụ thể hơn:
+If the defect involves duplicate payment recording, that assertion may still pass. A more specific oracle:
 
 ~~~ts
 expect(response.status).toBe(202);
@@ -296,28 +296,28 @@ await waitForPaymentState(paymentId, "SETTLED");
 expect(await countLedgerEntries(paymentId)).toBe(1);
 ~~~
 
-Đoạn mã minh họa. Cần điều chỉnh status, trạng thái cuối và số lượng bản ghi theo hợp đồng thực tế của hệ thống.
+Illustrative code snippet. Adjust status codes, final states, and record counts to your system's actual contracts.
 
-### 6.5. Tránh phụ thuộc vào chi tiết triển khai
+### 6.5. Avoiding Dependence on Implementation Details
 
-Regression test nên thất bại khi lỗi cũ quay lại, không nhất thiết thất bại khi code được tái cấu trúc mà hợp đồng vẫn giữ nguyên.
+Regression tests should fail when the old bug returns, not necessarily when code is refactored while keeping contracts intact.
 
-Ưu tiên:
+Prefer:
 
-- Kiểm tra API contract thay vì private method không công khai.
-- Kiểm tra trạng thái và tác dụng phụ thay vì thứ tự gọi hàm nội bộ.
-- Kiểm tra quyền truy cập và kết quả thay vì tên biến hoặc cấu trúc lớp.
-- Dùng selector UI ổn định theo vai trò/nhãn thay vì vị trí DOM.
+- Checking API contracts instead of unexposed private methods.
+- Checking state and side effects instead of internal function call order.
+- Checking access permissions and results instead of variable names or class structure.
+- Using stable UI selectors by role/label instead of DOM position.
 
-## 7. Ví dụ thực tế theo từng tầng
+## 7. Practical Examples by Layer
 
-### 7.1. Defect: sai ngưỡng phí hủy
+### 7.1. Defect: Wrong Cancellation Fee Threshold
 
-**Triệu chứng:** lịch được hủy đúng tại mốc 24 giờ nhưng hệ thống tính phí sai.
+**Symptom:** an appointment canceled right at the 24-hour mark was charged the wrong fee.
 
-**Nguyên nhân:** code dùng điều kiện lớn hơn thay vì lớn hơn hoặc bằng.
+**Root cause:** code used greater-than instead of greater-than-or-equal.
 
-**Regression phù hợp:** unit test cho quy tắc tính phí.
+**Appropriate regression:** unit test for the fee calculation rule.
 
 ~~~ts
 describe("cancellation fee boundary", () => {
@@ -330,15 +330,15 @@ describe("cancellation fee boundary", () => {
 });
 ~~~
 
-Nên bổ sung trường hợp ngay dưới và ngay trên ngưỡng theo độ chính xác hệ thống. Không cần E2E nếu lỗi chỉ nằm trong hàm quyết định và không phụ thuộc UI hoặc tích hợp.
+Add cases just below and just above the threshold per system precision. No E2E is needed if the bug resides solely in the decision function without UI or integration dependencies.
 
-### 7.2. Defect: event thanh toán không được consumer nhận
+### 7.2. Defect: Payment Event Not Received by Consumer
 
-**Triệu chứng:** giao dịch đã thanh toán nhưng đơn vẫn ở trạng thái chờ.
+**Symptom:** transaction was paid yet the order remained pending.
 
-**Nguyên nhân:** producer và consumer dùng tên event hoặc enum không tương thích.
+**Root cause:** producer and consumer used incompatible event names or enums.
 
-**Regression phù hợp:** contract/integration test.
+**Appropriate regression:** contract/integration test.
 
 ~~~ts
 test("consumer confirms an order for a settled payment event", async () => {
@@ -355,15 +355,15 @@ test("consumer confirms an order for a settled payment event", async () => {
 });
 ~~~
 
-Test cần dùng schema và broker phù hợp với ranh giới đang bảo vệ. Nếu chỉ gọi trực tiếp hàm consumer với object dựng sẵn, nó có thể không bắt được lỗi serialization hoặc routing.
+The test must use schemas and brokers matching the protected boundary. Calling the consumer function directly with a hand-built object may fail to catch serialization or routing errors.
 
-### 7.3. Defect: người dùng đọc được lịch của tenant khác
+### 7.3. Defect: User Reads Another Tenant's Appointment
 
-**Triệu chứng:** tài khoản tenant A có thể truy cập lịch thuộc tenant B.
+**Symptom:** a tenant A account could access appointments belonging to tenant B.
 
-**Nguyên nhân:** API truy vấn theo appointment ID nhưng thiếu điều kiện tenant/ownership.
+**Root cause:** API queried by appointment ID without a tenant/ownership condition.
 
-**Regression phù hợp:** API/system test với hai danh tính và dữ liệu thuộc hai tenant.
+**Appropriate regression:** API/system test with two identities and data belonging to two tenants.
 
 ~~~ts
 test("user cannot read an appointment owned by another tenant", async () => {
@@ -380,165 +380,165 @@ test("user cannot read an appointment owned by another tenant", async () => {
 });
 ~~~
 
-Mã trạng thái cụ thể phụ thuộc chính sách che giấu tài nguyên và API contract. Test phải xác nhận cả quyền truy cập và việc không tiết lộ dữ liệu.
+Specific status codes depend on resource-hiding policy and API contracts. The test must verify both access denial and non-disclosure of data.
 
-### 7.4. Defect: UI không hoàn tất hành trình sau redirect
+### 7.4. Defect: UI Fails to Complete Journey After Redirect
 
-**Triệu chứng:** người dùng thanh toán thành công nhưng trang vẫn ở bước thanh toán.
+**Symptom:** user completed payment successfully yet the page stayed on the payment step.
 
-**Nguyên nhân:** callback và redirect cập nhật trạng thái theo thứ tự khác nhau; UI không làm mới khi trạng thái cuối đến muộn.
+**Root cause:** callback and redirect updated state in varying orders; UI did not refresh when final state arrived late.
 
-**Regression phù hợp:** một E2E test đại diện cho hành trình, cộng test thấp hơn nếu có root cause cụ thể ở callback hoặc state update.
+**Appropriate regression:** one representative E2E test for the journey, plus lower-layer tests if a specific root cause exists in callback or state updates.
 
-Test E2E nên xác nhận:
+The E2E test should verify:
 
-- Người dùng bắt đầu đặt lịch.
-- Sandbox trả kết quả thanh toán thành công.
-- Hành trình quay lại ứng dụng.
-- UI cuối cùng hiển thị xác nhận.
-- API hoặc trạng thái nguồn xác nhận lịch đã được tạo đúng.
+- User initiates booking.
+- Sandbox returns a successful payment result.
+- Journey redirects back to the application.
+- UI eventually displays confirmation.
+- API or source-of-truth state confirms the appointment was properly created.
 
-Không chỉ kiểm tra thông báo “Thành công” nếu trạng thái lưu và lịch thực tế có thể chưa được xác nhận.
+Do not check only a "Success" banner if persisted state and the actual appointment might remain unconfirmed.
 
-## 8. Đưa regression test vào pipeline
+## 8. Integrating Regression Tests into Pipelines
 
-### 8.1. Chạy ở suite có tốc độ phù hợp
+### 8.1. Running in Suites with Appropriate Speed
 
-| Suite | Nội dung regression | Thời điểm gợi ý |
+| Suite | Regression content | Suggested timing |
 | --- | --- | --- |
-| Unit/fast | Quy tắc logic, giá trị biên, lỗi đã cô lập | Mỗi commit hoặc pull request |
-| Component | Trạng thái và hành vi trong một thành phần | Mỗi pull request hoặc pipeline liên quan |
-| Contract/integration | Schema, API, database, event và dependency | Khi thay đổi ranh giới hoặc theo lịch CI |
-| System/API | Hợp đồng dịch vụ và hành vi hệ thống | Pull request quan trọng, build candidate |
-| E2E/smoke | Hành trình nghiệp vụ rủi ro cao | Build candidate, staging hoặc lịch chạy phù hợp |
-| Performance/security | Hồi quy thuộc tính phi chức năng | Pipeline chuyên biệt, theo thay đổi và lịch |
+| Unit/fast | Logic rules, boundary values, isolated defects | Every commit or pull request |
+| Component | State and behavior within one component | Every pull request or relevant pipeline |
+| Contract/integration | Schemas, APIs, databases, events, and dependencies | On boundary changes or CI schedule |
+| System/API | Service contracts and system behavior | Major pull requests, candidate builds |
+| E2E/smoke | High-risk business journeys | Candidate builds, staging, or suitable schedules |
+| Performance/security | Non-functional regressions | Specialized pipelines, per change and schedule |
 
-Đây là gợi ý tổ chức. Tần suất cần dựa trên thời gian chạy, độ ổn định, chi phí môi trường và mức rủi ro.
+This is an organizational suggestion. Frequency must rely on duration, stability, environment cost, and risk level.
 
-### 8.2. Tránh đưa mọi test vào đường phản hồi nhanh
+### 8.2. Avoiding Putting Every Test in the Fast Feedback Path
 
-Nếu một regression test cần nhiều dịch vụ và thời gian dài, có thể đặt nó ở suite integration hoặc E2E. Tuy nhiên, nếu có thể tạo một test nhỏ hơn bắt đúng nguyên nhân, nên dùng test đó làm lớp phản hồi nhanh và giữ thêm kiểm tra hành trình nếu nó bảo vệ một rủi ro riêng.
+If a regression test requires many services and long duration, place it in the integration or E2E suite. However, if a smaller test can catch the exact cause, use that as the fast feedback layer while keeping the journey check if it protects a distinct risk.
 
-Không bỏ regression test chỉ vì nó chậm. Hãy xem xét:
+Do not drop a regression test just because it is slow. Consider:
 
-- Tối ưu setup và dữ liệu.
-- Dùng environment riêng hoặc ephemeral.
-- Chạy theo change impact hoặc tag.
-- Tách phần kiểm tra nhanh và phần kiểm tra sâu.
-- Chạy song song khi test độc lập và tài nguyên được cô lập.
+- Optimizing setup and data.
+- Using dedicated or ephemeral environments.
+- Running by change impact or tags.
+- Splitting quick checks from deep checks.
+- Running in parallel when tests are independent and resources isolated.
 
-### 8.3. Gắn nhãn và truy vết
+### 8.3. Tagging and Traceability
 
-Mỗi regression test nên liên kết với một hoặc nhiều thông tin:
+Each regression test should link to one or more details:
 
-- Defect ID hoặc incident ID.
-- Yêu cầu, acceptance criteria hoặc risk.
-- Thành phần và tầng kiểm thử.
-- Suite hoặc tag CI.
-- Người sở hữu khi test cần bảo trì.
+- Defect ID or incident ID.
+- Requirement, acceptance criteria, or risk.
+- Component and test layer.
+- CI suite or tag.
+- Owner when test maintenance is needed.
 
-Liên kết này giúp nhóm hiểu tại sao test tồn tại. Tránh chỉ đặt tên chung như regression_123 mà không có mô tả hành vi.
+These links help teams understand why the test exists. Avoid generic names like `regression_123` lacking behavior descriptions.
 
-## 9. Xử lý regression test không ổn định
+## 9. Handling Unstable Regression Tests
 
-### 9.1. Không coi retry là cách sửa
+### 9.1. Do Not Treat Retries as a Fix
 
-Nếu test pass lúc có lúc không, cần phân loại:
+If a test passes intermittently, classify the cause:
 
-- Điều kiện race hoặc event bất đồng bộ.
-- Dữ liệu dùng chung giữa test.
-- Clock hoặc timezone không được kiểm soát.
-- Dependency hoặc sandbox không ổn định.
-- Timeout không phù hợp.
-- Oracle dựa vào thời điểm hoặc thứ tự không bảo đảm.
+- Race conditions or async events.
+- Shared data across tests.
+- Uncontrolled clocks or time zones.
+- Unstable dependencies or sandboxes.
+- Improper timeouts.
+- Oracles relying on unguaranteed timing or ordering.
 
-Ghi lại lần thất bại đầu, môi trường và bằng chứng. Retry có thể giúp phân biệt lỗi tạm thời, nhưng không được làm mất dấu lỗi ban đầu.
+Preserve the first failure, environment, and evidence. Retries help distinguish transient issues, yet must not erase the initial failure trace.
 
-### 9.2. Sửa test hay sửa sản phẩm?
+### 9.2. Fix the Test or Fix the Product?
 
-Khi regression test mới thất bại sau một thay đổi, xác định:
+When a new regression test fails after a change, determine:
 
-1. Hợp đồng hoặc yêu cầu có thay đổi được phê duyệt không?
-2. Sản phẩm có tái tạo defect cũ không?
-3. Dữ liệu test có còn hợp lệ với schema mới không?
-4. Oracle có phản ánh đúng quy tắc hiện tại không?
-5. Môi trường và dependency có tương thích không?
+1. Was there an approved change to the contract or requirement?
+2. Did the product reintroduce the old defect?
+3. Is test data still valid under the new schema?
+4. Does the oracle reflect the current rule?
+5. Are environments and dependencies compatible?
 
-Không thay expected result chỉ để pipeline xanh. Nếu yêu cầu thay đổi, cập nhật tiêu chí và truy vết; nếu hành vi sai, sửa sản phẩm.
+Do not alter expected results merely to make the pipeline green. If requirements changed, update criteria and traceability; if behavior is wrong, fix the product.
 
-### 9.3. Khi nào được loại bỏ một regression test?
+### 9.3. When May a Regression Test Be Removed?
 
-Chỉ cân nhắc bỏ khi:
+Consider removal only when:
 
-- Hành vi đã được bảo vệ ở một tầng khác có độ tin cậy tương đương hoặc tốt hơn.
-- Test trùng lặp mà không tăng coverage hoặc tín hiệu.
-- Tính năng đã bị loại bỏ và không còn hợp đồng cần bảo vệ.
-- Test dựa trên chi tiết triển khai không còn phù hợp và đã được thay thế.
+- The behavior is already protected at another layer with equal or better reliability.
+- The test duplicates another without increasing coverage or signal.
+- The feature was removed and no contract remains to protect.
+- The test relied on obsolete implementation details and has been replaced.
 
-Trước khi bỏ, xác định defect/risk mà test đang bảo vệ và ghi nhận test thay thế nếu có. Không xóa test chỉ vì nó thường xuyên làm pipeline đỏ mà chưa tìm nguyên nhân.
+Before removing, identify the defect/risk protected by the test and record the replacement test if any. Do not delete tests simply because they frequently turn pipelines red without investigating root causes.
 
-## 10. Đo lường chất lượng regression suite
+## 10. Measuring Regression Suite Quality
 
-Số lượng regression test không phản ánh trực tiếp khả năng ngăn lỗi tái xuất hiện. Có thể theo dõi:
+Regression test count does not directly reflect ability to prevent recurrence. Track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Defect có regression test | Cho biết lỗi thực tế đã được chuyển thành kiểm tra tự động ở phạm vi nào |
-| Regression test fail-before-fix | Bằng chứng test có thể bắt đúng lỗi khi tái hiện được |
-| Tỷ lệ flaky | Độ ổn định của suite |
-| Thời gian phản hồi theo suite | Chi phí nhận tín hiệu lỗi |
-| Defect tái xuất hiện | Tín hiệu về khoảng trống trong test hoặc quy trình |
-| Regression theo rủi ro/thành phần | Khu vực quan trọng đã có lớp bảo vệ hay chưa |
-| Test không còn giá trị | Test trùng lặp, không có oracle hoặc không còn liên quan |
+| Defects with regression tests | Shows to what extent real bugs became automated checks |
+| Regression tests failing before fix | Evidence tests actually catch bugs when reproducible |
+| Flaky rate | Suite stability |
+| Feedback time by suite | Cost of obtaining failure signals |
+| Recurring defects | Signal of gaps in tests or workflows |
+| Regressions by risk/component | Whether critical areas have protective layers |
+| Zero-value tests | Duplicate tests, tests lacking oracles, or obsolete tests |
 
-Không dùng một chỉ số đơn lẻ làm mục tiêu. Ví dụ, tăng số test có thể làm suite chậm và trùng lặp. Tỷ lệ defect có test cũng cần diễn giải theo khả năng tái hiện và mức rủi ro, không chỉ đếm số lượng.
+Do not make a single metric the goal. For example, increasing test count can bloat and duplicate the suite. Defect-with-test ratios must also be interpreted by reproducibility and risk level, not raw counts.
 
-## 11. Mẫu ghi nhận regression test cho defect
+## 11. Regression Test Record Template for Defects
 
 ~~~text
 Defect / incident ID:
-Tên hành vi cần bảo vệ:
-Phiên bản phát hiện:
-Môi trường:
+Protected behavior name:
+Detected version:
+Environment:
 
-Triệu chứng:
-Kết quả mong đợi:
-Kết quả thực tế:
-Điều kiện tái hiện:
-- Dữ liệu:
-- Vai trò:
-- Trạng thái ban đầu:
-- Thứ tự hành động/sự kiện:
-- Cấu hình/phụ thuộc:
+Symptom:
+Expected result:
+Actual result:
+Reproduction conditions:
+- Data:
+- Role:
+- Initial state:
+- Action/event sequence:
+- Config/dependencies:
 
 Root cause:
-Hợp đồng hoặc bất biến bị vi phạm:
-Tầng regression được chọn:
-Lý do chọn tầng:
+Violated contract or invariant:
+Selected regression layer:
+Rationale for layer choice:
 Oracle / assertion:
 
-Test thất bại trên phiên bản còn lỗi:
-Kết quả sau bản sửa:
+Test failed on buggy version:
+Result after fix:
 Suite / pipeline:
-Liên kết yêu cầu hoặc risk:
-Giới hạn và phần chưa được bảo vệ:
+Requirement or risk link:
+Limitations and unprotected areas:
 ~~~
 
-## 12. Checklist thêm regression cho lỗi thực tế
+## 12. Checklist for Adding Regressions for Real Defects
 
-- [ ] Defect có mô tả triệu chứng, môi trường và phiên bản.
-- [ ] Dữ liệu, vai trò, trạng thái và thứ tự sự kiện gây lỗi được ghi lại.
-- [ ] Lỗi đã được tái hiện hoặc giới hạn chưa tái hiện được đã được nêu rõ.
-- [ ] Root cause và hợp đồng bị vi phạm đã được xác định ở mức đủ cụ thể.
-- [ ] Tầng regression được chọn theo nguyên nhân và ranh giới cần bảo vệ.
-- [ ] Test có dữ liệu tối thiểu nhưng vẫn tái hiện đúng điều kiện.
-- [ ] Oracle kiểm tra kết quả nghiệp vụ, trạng thái hoặc tác dụng phụ liên quan.
-- [ ] Test thất bại trên trạng thái còn lỗi khi có thể tái hiện.
-- [ ] Test pass sau bản sửa và chạy ổn định khi lặp lại.
-- [ ] Các trường hợp biên hoặc lân cận quan trọng đã được xem xét.
-- [ ] Test không phụ thuộc vào thứ tự, dữ liệu dùng chung hoặc chi tiết nội bộ không cần thiết.
-- [ ] Regression test được đặt vào suite/pipeline có tốc độ phù hợp.
-- [ ] Test được liên kết với defect, yêu cầu hoặc risk.
-- [ ] Những rủi ro chưa được bảo vệ ở tầng khác được ghi nhận.
+- [ ] Defect includes symptom description, environment, and version.
+- [ ] Data, roles, states, and event sequences triggering the bug are recorded.
+- [ ] Bug was reproduced or inability-to-reproduce limits are clearly stated.
+- [ ] Root cause and violated contract are defined specifically enough.
+- [ ] Regression layer is selected by root cause and boundary to protect.
+- [ ] Test uses minimal data while accurately reproducing conditions.
+- [ ] Oracle checks relevant business outcomes, states, or side effects.
+- [ ] Test failed on the buggy state when reproducible.
+- [ ] Test passes post-fix and runs stably on repetition.
+- [ ] Important boundary or nearby cases have been considered.
+- [ ] Test does not depend on order, shared data, or unnecessary internal details.
+- [ ] Regression test is placed in a suite/pipeline with appropriate speed.
+- [ ] Test is linked to the defect, requirement, or risk.
+- [ ] Risks left unprotected at other layers are documented.
 
-Thêm regression cho lỗi thực tế là cách chuyển kinh nghiệm từ một lần thất bại thành bằng chứng có thể kiểm tra lại trong tương lai. Khi phân biệt triệu chứng với nguyên nhân, chọn đúng tầng, xác nhận test bắt được lỗi và đặt nó vào pipeline phù hợp, nhóm giảm khả năng tái diễn mà không làm bộ kiểm thử phình to bởi các E2E trùng lặp.
+Adding regressions for real defects turns experience from a failure into re-verifiable future evidence. By distinguishing symptoms from causes, choosing the right layer, confirming the test catches the bug, and placing it in the right pipeline, teams reduce recurrence without bloating test suites with redundant E2E tests.

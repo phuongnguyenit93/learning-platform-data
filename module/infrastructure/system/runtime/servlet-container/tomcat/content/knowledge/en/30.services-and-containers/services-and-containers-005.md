@@ -1,22 +1,22 @@
-# Image bất biến, tài khoản không đặc quyền và quyền tệp
+# Immutable Images, Non-Root Accounts, and File Permissions
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Khi đưa Apache Tomcat vào Docker hoặc Kubernetes, việc ứng dụng trả HTTP 200 mới chỉ chứng minh servlet container có thể xử lý một request. Một image dùng cho production còn phải có nguồn gốc kiểm chứng được, không cần quyền root, giới hạn rõ nơi được ghi dữ liệu, bảo vệ cấu hình và bí mật, đồng thời có quy trình phát hành và rollback tái lập được.
+When running Apache Tomcat in Docker or Kubernetes, an application returning HTTP 200 only proves the servlet container can serve a request. A production-grade image must also have verifiable provenance, avoid root privileges, clearly restrict where data may be written, protect configurations and secrets, and support reproducible releases and rollbacks.
 
-Bài thuộc chương **Dịch vụ và container** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Nội dung gắn với thực tế vận hành Tomcat cho Java web application: WAR, Connector, Servlet/JSP, session, JNDI, TLS, logging, JVM memory, health checks và troubleshooting.
+This lesson belongs to the **Services and Containers** chapter of module **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Content connects directly to real Tomcat operations for Java web applications: WARs, Connectors, Servlets/JSP, sessions, JNDI, TLS, logging, JVM memory, health checks, and troubleshooting.
 
-Ba câu hỏi xuyên suốt:
+Three core questions run throughout:
 
-1. **Image bất biến:** làm thế nào bảo đảm cùng một artifact, cùng phiên bản Tomcat/JDK và có thể truy vết từ source đến production?
-2. **Tài khoản không đặc quyền:** tiến trình Tomcat có thực sự chạy bằng UID/GID hạn chế thay vì root, kể cả lúc startup và khi volume được mount?
-3. **Quyền tệp:** vùng nào Tomcat chỉ cần đọc, vùng nào phải ghi; certificate, credentials, logs, temp, work và session data được phân quyền ra sao?
+1. **Immutable images:** how do we guarantee the same artifact, the same Tomcat/JDK versions, and full traceability from source to production?
+2. **Non-root accounts:** does the Tomcat process genuinely run under a restricted UID/GID instead of root, both at startup and when volumes are mounted?
+3. **File permissions:** which areas should Tomcat only read, which must it write, and how should certificates, credentials, logs, temp, work, and session data be permissioned?
 
-Sau bài học, người học có thể thiết kế Dockerfile và Kubernetes manifest theo nguyên tắc giảm đặc quyền, kiểm chứng runtime bằng bằng chứng thực, xử lý lỗi Permission denied mà không cần `chmod 777`, và thực hiện rollout với rollback đáng tin cậy.
+After completing this lesson, learners can design Dockerfiles and Kubernetes manifests under least-privilege principles, verify runtime state with real evidence, resolve Permission denied errors without `chmod 777`, and execute reliable rollouts and rollbacks.
 
-## 2. “Image bất biến” có nghĩa chính xác là gì?
+## 2. What Does "Immutable Image" Mean Exactly?
 
-Container image là tập các layers được tạo khi build. Layers của một image đã được định danh bằng content digest là nội dung cố định; việc ứng dụng tạo file lúc runtime diễn ra trên lớp writable hoặc trên volume được gắn vào, **không ghi ngược vào image layers gốc**.
+A container image is a set of layers created at build time. Layers of an image identified by content digest have fixed contents; runtime file creation occurs in the writable container layer or mounted volumes, **never mutating the original image layers**.
 
 ~~~text
 Source + locked dependencies
@@ -31,47 +31,47 @@ Source + locked dependencies
              v
   Container created from image
              |
-             +-- writable container layer (nếu được phép)
+             +-- writable container layer (if permitted)
              +-- mounted volumes / tmpfs
              |
            Tomcat process
 ~~~
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Image immutable:** artifact đã build và được tham chiếu bằng digest không thay đổi nội dung.
-- **Tag:** tên như `app:1.2.0` hoặc `latest` có thể bị registry trỏ lại một digest khác; tag không phải bằng chứng bất biến.
-- **Container writable layer:** nhiều runtime cho phép ghi lên filesystem container mặc dù image layers bất biến.
-- **`readOnlyRootFilesystem`:** kiểm soát runtime để ngăn ghi lên root filesystem của container; đây là điều khác với chỉ dùng image immutable.
-- **Volume mount:** có thể vẫn ghi được tại đường mount cho phép, kể cả khi root filesystem read-only.
-- **Immutable deployment:** mỗi bản phát hành dùng artifact mới, không SSH vào Pod sửa class/JAR rồi để thay đổi tồn tại ngoài pipeline.
+- **Immutable image:** a built artifact referenced by digest whose contents never change.
+- **Tag:** names like `app:1.2.0` or `latest` can be repointed by a registry to another digest; a tag is not proof of immutability.
+- **Container writable layer:** many runtimes allow writes onto the container filesystem even though image layers are immutable.
+- **`readOnlyRootFilesystem`:** a runtime control blocking writes to the container root filesystem; distinct from merely using an immutable image.
+- **Volume mount:** can still accept writes at permitted mount paths even when the root filesystem is read-only.
+- **Immutable deployment:** every release uses a new artifact—never SSHing into a Pod to patch classes/JARs outside the pipeline.
 
-Vì vậy, một image có digest cố định **chưa đủ** để kết luận Tomcat không ghi file tại runtime hoặc không thể bị thay đổi trạng thái trong container.
+Therefore, an image with a fixed digest **is not sufficient** to conclude Tomcat does not write files at runtime or cannot mutate state inside the container.
 
-## 3. Tại sao ba chủ đề liên quan trực tiếp đến bảo mật?
+## 3. Why Are These Three Topics Directly Tied to Security?
 
-Một tiến trình Tomcat có thể chịu rủi ro từ lỗ hổng Servlet/framework, cấu hình quản trị không an toàn, upload file, thư viện native, remote code execution hoặc lỗi triển khai. Nếu process có quyền quá rộng, sự cố có thể lan từ ứng dụng ra filesystem, host hoặc các workload khác.
+A Tomcat process faces risks from Servlet/framework vulnerabilities, insecure admin configs, file uploads, native libraries, remote code execution, or deployment bugs. If the process holds broad privileges, an incident can spread from the app to the filesystem, host, or neighboring workloads.
 
-| Biện pháp | Giảm loại rủi ro nào? | Không tự giải quyết điều gì? |
+| Control | Risk reduced | What it does not solve automatically |
 |---|---|---|
-| Image theo digest, build tái lập | Tránh phát hành artifact không rõ nguồn gốc, hỗ trợ rollback | Không vá lỗ hổng nếu digest cũ còn lỗi |
-| Non-root user | Giảm quyền trong container, hạn chế một số thao tác ghi/quản trị | Không thay thế sandbox và kernel hardening |
-| Read-only root filesystem | Hạn chế sửa nội dung ứng dụng và ghi file tùy ý vào rootfs | Không ngăn ghi vào volume writable |
-| File/dir permissions tối thiểu | Giới hạn đọc/ghi JAR, keys, logs, data | Không thay thế authentication/authorization |
-| Dropped Linux capabilities | Giảm những đặc quyền bổ sung | Không ngăn mọi container escape |
-| Secret mounts và network policy | Hạn chế lộ secret, cô lập đường truy cập | Không giải quyết secret đã bị application log |
-| Security updates | Giảm known vulnerabilities | Không loại bỏ lỗi logic hoặc zero-day |
+| Digest-pinned image, reproducible build | Prevents unverified artifacts, aids rollbacks | Does not patch vulnerabilities inside old digests |
+| Non-root user | Lowers privileges inside container, limits certain writes/admin actions | Does not replace sandboxing and kernel hardening |
+| Read-only root filesystem | Restricts tampering with app contents and arbitrary rootfs writes | Does not block writes into writable volumes |
+| Least-privilege file/dir permissions | Restricts read/write on JARs, keys, logs, data | Does not replace authentication/authorization |
+| Dropped Linux capabilities | Removes extra kernel privileges | Does not prevent every container escape |
+| Secret mounts and network policies | Limits secret exposure, isolates access paths | Does not scrub secrets logged by the application |
+| Security updates | Reduces known vulnerabilities | Does not eliminate logic bugs or zero-days |
 
-Mục tiêu là **defense in depth**: không giao toàn bộ quyền host cho một service web và không kỳ vọng một cấu hình duy nhất loại bỏ mọi rủi ro.
+The objective is **defense in depth**: never hand full host control to a web service, and never expect one setting to eliminate every risk.
 
-## 4. Bố cục tệp Tomcat trong container
+## 4. Tomcat File Layout in Containers
 
-Tomcat phân biệt `CATALINA_HOME` và `CATALINA_BASE`:
+Tomcat separates `CATALINA_HOME` and `CATALINA_BASE`:
 
-- `CATALINA_HOME`: bản phân phối Tomcat, JAR thư viện chung và scripts.
-- `CATALINA_BASE`: cấu hình và dữ liệu runtime cho một instance, thường gồm `conf`, `logs`, `temp`, `webapps`, `work`.
+- `CATALINA_HOME`: Tomcat distribution, shared library JARs, and scripts.
+- `CATALINA_BASE`: configuration and runtime data for one instance, typically `conf`, `logs`, `temp`, `webapps`, `work`.
 
-Trong image Tomcat phổ biến, cả hai có thể trỏ đến `/usr/local/tomcat`. Trong một bố cục chủ động tách instance, chúng có thể khác nhau.
+In common Tomcat images, both may point to `/usr/local/tomcat`. In layouts intentionally separating instances, they can differ.
 
 ~~~text
 /usr/local/tomcat/                 CATALINA_HOME (program files)
@@ -86,39 +86,39 @@ Trong image Tomcat phổ biến, cả hai có thể trỏ đến `/usr/local/tom
   logs/                           logs if configured to files
 ~~~
 
-Không được giả định **mọi** thư mục trên luôn cần ghi. Nhu cầu cụ thể phụ thuộc Host `unpackWARs`/`autoDeploy`, JSP, Tomcat logging, ứng dụng, Java temp dir và các cấu hình khác. Nguyên tắc là **chỉ cấp ghi cho những đường dẫn được kiểm chứng là cần thiết**, còn binary/config/webapp code nên read-only trong runtime.
+Do not assume **every** directory above always requires writes. Exact needs depend on Host `unpackWARs`/`autoDeploy`, JSPs, Tomcat logging, the application, Java temp dir, and other configs. The rule is **grant writes only to verified necessary paths**, keeping binaries/configs/webapp code read-only at runtime.
 
-## 5. Vì sao không chạy Tomcat bằng root?
+## 5. Why Not Run Tomcat as Root?
 
-Trên Linux container, UID 0 là root trong namespace của container; mức quyền thực chịu ảnh hưởng user namespaces, Linux capabilities và chính sách runtime. Nhưng chạy ứng dụng web bằng UID 0 vẫn làm tăng rủi ro, nhất là khi volume host/secret có quyền không phù hợp hoặc một capability bị cấp dư.
+In Linux containers, UID 0 is root within the container namespace; effective privileges depend on user namespaces, Linux capabilities, and runtime policies. Still, running a web application as UID 0 increases risk—especially when host/secret volumes carry broad permissions or a capability is over-granted.
 
-Ưu tiên dùng một UID/GID dành riêng cho process, ví dụ:
+Prefer a dedicated UID/GID for the process, for example:
 
 ~~~text
 Tomcat process user: UID 10001
 Tomcat process group: GID 10001
 
-Port: 8080 (không phải cổng đặc quyền)
+Port: 8080 (non-privileged port)
 Application code: read-only
 Runtime temp/work: writable
-Config and secrets: read-only, access được bằng UID/GID cần thiết
+Config and secrets: read-only, accessible to required UID/GID
 ~~~
 
-UID `10001` là ví dụ, không phải mã người dùng chuẩn. Trong tổ chức có chính sách cấp UID, hãy dùng mã phù hợp để tránh xung đột trên shared volume hoặc host.
+UID `10001` is an example, not a standard user ID. If your organization assigns UIDs via policy, use matching IDs to prevent collisions on shared volumes or hosts.
 
-**Không** dùng `USER root` trong Dockerfile cuối chỉ vì Tomcat cần ghi logs hoặc work. Hãy chỉnh quyền sở hữu/đường ghi trong giai đoạn build và mount volume thích hợp khi chạy.
+**Never** keep `USER root` in the final Dockerfile just because Tomcat needs to write logs or `work`. Set ownership/write paths at build time and mount appropriate volumes at runtime.
 
-Non-root không đảm bảo container an toàn nếu vẫn mount Docker socket, hostPath nhạy cảm, chạy privileged, cấp host network/PID namespace hoặc thiếu network segmentation.
+Non-root does not make a container safe if it mounts the Docker socket, sensitive `hostPath`s, runs `privileged`, shares host network/PID namespaces, or lacks network segmentation.
 
-## 6. Dockerfile minh họa: Tomcat chạy bằng non-root
+## 6. Illustrative Dockerfile: Non-Root Tomcat
 
-Giả sử Maven build đã tạo `target/orders.war`. Một image dựa trên bản Tomcat có distro Debian/Ubuntu có thể được dựng như sau:
+Assume Maven built `target/orders.war`. An image based on a Debian/Ubuntu Tomcat variant can be constructed as:
 
 ~~~dockerfile
-# Chỉ là tag minh họa; production phải ghim digest/bản vá đã phê duyệt.
+# Illustrative tag only; production must pin an approved digest/patch.
 FROM tomcat:10.1-jdk17-temurin
 
-# Các lệnh tạo user ở đây giả định base image có groupadd/useradd.
+# User creation commands here assume the base image provides groupadd/useradd.
 RUN set -eux; \
     groupadd --gid 10001 tomcatapp; \
     useradd --uid 10001 --gid 10001 --no-create-home \
@@ -133,7 +133,7 @@ RUN set -eux; \
       /usr/local/tomcat/work \
       /usr/local/tomcat/webapps
 
-# Thao tác sao chép được thực hiện ở build-time.
+# Copy ownership is set at build time.
 COPY --chown=10001:10001 target/orders.war \
      /usr/local/tomcat/webapps/orders.war
 
@@ -143,72 +143,72 @@ EXPOSE 8080
 CMD ["catalina.sh", "run"]
 ~~~
 
-Đây là **ví dụ học thuật có giả định cụ thể**, không phải công thức áp nguyên cho mọi image. Kiểm tra base image là biến thể hỗ trợ `groupadd`/`useradd`, location của Tomcat, `CATALINA_BASE` và command mặc định. Với Alpine/distroless hoặc image tự xây, cách tạo tài khoản và startup khác.
+This is an **academic example with explicit assumptions**, not a universal recipe for every image. Check whether your base image supports `groupadd`/`useradd`, Tomcat location, `CATALINA_BASE`, and default command. On Alpine/distroless or custom images, account creation and startup differ.
 
-Chỉ nên áp dụng sau khi xác minh bản Tomcat/JDK còn được hỗ trợ, ghim image digest, xử lý CVE và kiểm tra user permissions. `EXPOSE` là metadata, **không tự public** cổng; network exposure do `docker run -p`/orchestrator quyết định.
+Apply only after confirming the Tomcat/JDK version is supported, pinning the image digest, scanning CVEs, and verifying user permissions. `EXPOSE` is metadata—it **does not publish** ports; `docker run -p`/orchestrators control network exposure.
 
-Trong mô hình trên, Tomcat có thể cần ghi `webapps` để giải nén WAR lúc khởi động. Vì vậy Dockerfile này phục vụ **giai đoạn học non-root** chứ chưa đạt mục tiêu read-only rootfs chặt chẽ nhất. Phương án không ghi webapps ở runtime được trình bày sau.
+In this model, Tomcat may need to write to `webapps` to unpack the WAR at startup. Thus this Dockerfile supports **learning non-root execution** rather than achieving the strictest read-only rootfs. Approaches that avoid writing to `webapps` at runtime follow below.
 
-## 7. Chown tại build-time khác chown khi container khởi động
+## 7. Build-Time Chown vs. Container-Startup Chown
 
-Hai chiến lược dễ bị nhầm:
+Two easily confused strategies:
 
 ~~~dockerfile
-# Build-time: chạy một lần khi tạo image.
+# Build-time: runs once when building the image.
 RUN chown -R 10001:10001 /usr/local/tomcat/work
 
-# Runtime: script entrypoint thực hiện mỗi lần container start.
+# Runtime: entrypoint script runs on every container start.
 # chown -R ...
 ~~~
 
-**Build-time chown** có thể biến ownership thành metadata của image layers, sau đó runtime dùng non-root. Trong khi đó **runtime chown** thường buộc entrypoint chạy root hoặc được cấp quyền đặc biệt, làm giảm lợi ích hardening và có thể chậm khi volume lớn.
+**Build-time chown** bakes ownership into image layer metadata so runtime runs cleanly as non-root. Conversely, **runtime chown** typically forces the entrypoint to run as root or hold elevated capabilities, weakening hardening and slowing startup on large volumes.
 
-Với `COPY --chown`:
+With `COPY --chown`:
 
 ~~~dockerfile
 COPY --chown=10001:10001 target/orders.war \
     /usr/local/tomcat/webapps/orders.war
 ~~~
 
-Tệp được đặt ownership ngay trong bước copy, không cần chạy `chown` sau đó. Tuy nhiên, nếu Kubernetes mount một volume lên chính `/usr/local/tomcat/webapps`, mount này **che nội dung/permission từ image tại path đó**. Quyền của volume phải được xử lý riêng, build-time `COPY --chown` không còn tác dụng trên mount.
+Ownership is assigned right during the copy step without an extra `chown` layer. However, if Kubernetes mounts a volume onto `/usr/local/tomcat/webapps`, that mount **shadows the image contents/permissions at that path**. Volume permissions must be handled separately; build-time `COPY --chown` has no effect over mounts.
 
-Đừng tự động `chown -R` mọi thư mục dưới `CATALINA_HOME`. Các thư mục thư viện, scripts và configuration nên được sở hữu bởi bên build/administrator, thường không cần writable bởi Tomcat runtime user.
+Never blindly `chown -R` every directory under `CATALINA_HOME`. Libraries, scripts, and configs should belong to the builder/administrator and generally do not need to be writable by the Tomcat runtime user.
 
-## 8. Image digest, tag và rollback
+## 8. Image Digests, Tags, and Rollbacks
 
-Một tag:
+A tag:
 
 ~~~text
 registry.example.com/orders-tomcat:1.4.2
 ~~~
 
-có thể bị build lại và push trùng tên; hai node lấy cùng tag ở hai thời điểm có thể nhận digest khác nhau nếu registry policy không cấm overwrite.
+can be rebuilt and pushed under the same name; two nodes pulling the same tag at different times can receive different digests if registry policy permits overwrites.
 
-Một deployment có thể tham chiếu content digest:
+A deployment can reference a content digest:
 
 ~~~text
 registry.example.com/orders-tomcat@sha256:<approved-digest>
 ~~~
 
-`<approved-digest>` là placeholder được pipeline thay bằng digest thực, không phải chuỗi có thể dùng nguyên. Khi tag được ghim bằng digest hợp lệ, runtime kéo đúng manifest/image content tương ứng, hỗ trợ truy vết và rollback.
+`<approved-digest>` is a placeholder replaced by the pipeline with a real digest, not a literal string. Pinning by valid digest ensures the runtime pulls exact manifest/image contents, enabling traceability and rollbacks.
 
-Để việc rollback đáng tin:
+For reliable rollbacks:
 
-1. Ghi commit, build ID, SBOM, base image digest, Tomcat/JDK version.
-2. Chạy vulnerability scan, license policy và artifact verification.
-3. Ký hoặc xác thực nguồn image theo cơ chế supply-chain của tổ chức.
-4. Deploy theo digest, giữ lại các digest cần cho rollback.
-5. Tách cấu hình/secret runtime và ghi version của chúng.
-6. Kiểm tra tương thích database schema khi rollback ứng dụng.
-7. Không `docker exec` vào Pod sửa JAR rồi gọi đó là hotfix bền vững.
+1. Record commit, build ID, SBOM, base image digest, and Tomcat/JDK versions.
+2. Run vulnerability scans, license policies, and artifact verification.
+3. Sign or attest image provenance per organizational supply-chain standards.
+4. Deploy by digest and retain prior digests needed for rollback.
+5. Separate runtime configs/secrets and version them.
+6. Verify database schema compatibility when rolling back apps.
+7. Never `docker exec` into a Pod to patch JARs and call it a permanent hotfix.
 
-**Image bất biến không có nghĩa dữ liệu ứng dụng bất biến**: database, uploaded files và external session store vẫn thay đổi; rollback code phải xét tính tương thích với dữ liệu đã được phiên bản mới ghi.
+**Immutable images do not make application data immutable**: databases, uploaded files, and external session stores still mutate; code rollbacks must account for compatibility with data written by the newer version.
 
-## 9. Reproducible build không chỉ là cùng Dockerfile
+## 9. Reproducible Builds Require More Than the Same Dockerfile
 
-Cùng Dockerfile chưa chắc cho byte-for-byte image giống nhau nếu dùng base tag mutable, dependencies không khóa, file build chứa timestamp, remote resources thay đổi hoặc build tool tạo metadata khác nhau.
+Running the same Dockerfile does not guarantee byte-for-byte identical images if using mutable base tags, unlocked dependencies, timestamps embedded in builds, changing remote resources, or varying build tool metadata.
 
-Chuỗi nguồn cung ứng nên như sau:
+A supply chain should flow like:
 
 ~~~text
 Reviewed source commit
@@ -228,22 +228,22 @@ Publish immutable image digest
 Deployment references digest
 ~~~
 
-Một pipeline nên lưu cả **app artifact checksum** và **container digest**. Khi điều tra production, xác định đúng artifact đang chạy, không chỉ hỏi “đội nào deploy hôm qua?”.
+Pipelines should store both **app artifact checksums** and **container digests**. During production investigations, verify the exact running artifact instead of asking "which team deployed yesterday?"
 
-Nếu cần cập nhật Tomcat do CVE, rebuild image từ base đã vá, kiểm tra ứng dụng và phát hành một digest mới. Đừng cố `apt update` hoặc sửa thư viện Tomcat bên trong Pod đang sống vì thay đổi không tái lập và sẽ mất ở lần tạo Pod tiếp theo.
+To patch Tomcat for a CVE, rebuild the image from a patched base, test the app, and release a new digest. Never `apt update` or hand-edit Tomcat libraries inside a live Pod, as those changes are unreproducible and vanish on Pod replacement.
 
-## 10. Không sao chép mọi file vào image
+## 10. Do Not Copy Every File Into the Image
 
-Một Docker context có thể vô tình chứa:
+A Docker build context can accidentally include:
 
-- `.env`, `application-production.properties` hoặc credential tạm.
-- Private keys, client certificate, keystore/truststore có secret.
-- Source kiểm thử chứa test tokens.
-- `target/` hoặc `build/` artifact thừa.
-- Git history hoặc file cấu hình developer.
-- Heap dump, stack dump, logs chứa session IDs.
+- `.env`, `application-production.properties`, or temporary credentials.
+- Private keys, client certificates, keystores/truststores with secrets.
+- Test sources holding test tokens.
+- Excess `target/` or `build/` artifacts.
+- Git history or developer config files.
+- Heap dumps, stack dumps, or logs containing session IDs.
 
-Dùng `.dockerignore` để hạn chế build context và chỉ `COPY` những artifact cần thiết. Ví dụ minh họa:
+Use `.dockerignore` to restrict the build context and `COPY` only required artifacts. Illustrative example:
 
 ~~~dockerignore
 .git
@@ -258,40 +258,40 @@ tmp/
 *.log
 ~~~
 
-Nếu muốn copy đúng WAR đã build, không dùng `COPY . /app` một cách tùy tiện. Một `.dockerignore` giúp giảm rủi ro, nhưng **không thay thế review build context và secret scanning**; secret từng được đưa vào một image layer trước khi xóa vẫn có thể tồn tại trong image history/layers.
+When copying a built WAR, never carelessly run `COPY . /app`. A `.dockerignore` lowers risk, yet **does not replace build-context reviews and secret scanning**; a secret added in one image layer and deleted in a later layer still persists in image history/layers.
 
-Build secret nên sử dụng cơ chế build-time secret được hỗ trợ và không ghi token vào `RUN echo ...` hoặc `ARG`/`ENV` tồn tại trong image metadata.
+Build secrets should use supported build-time secret mechanisms rather than `RUN echo ...` or `ARG`/`ENV` baked into image metadata.
 
-## 11. Linux permission: file và directory không giống nhau
+## 11. Linux Permissions: Files and Directories Differ
 
-Trong Linux, quyền truy cập chịu ảnh hưởng owner UID, group GID, permission bits, ACL, mount flags và đôi khi SELinux/AppArmor. Ba chữ số của mode tương ứng owner/group/other.
+On Linux, access depends on owner UID, group GID, permission bits, ACLs, mount flags, and sometimes SELinux/AppArmor. The three octal digits correspond to owner/group/other.
 
 | Mode | File | Directory |
 |---|---|---|
-| `0644` | Owner đọc/ghi, group/other đọc | Không phù hợp cho directory vì thiếu execute |
-| `0640` | Owner đọc/ghi, group đọc | Thiếu execute nếu áp cho directory |
-| `0600` | Owner đọc/ghi | Không traverse được nếu áp cho directory |
-| `0755` | File executable/readable theo quyền | Owner ghi; mọi user đọc/traverse directory |
-| `0750` | File có owner execute, group read/execute | Directory: owner quản lý, group traverse, other không |
-| `0700` | Chỉ owner dùng | Chỉ owner đọc/traverse/ghi directory |
+| `0644` | Owner read/write, group/other read | Unsuitable for directories (lacks execute) |
+| `0640` | Owner read/write, group read | Lacks execute if applied to directories |
+| `0600` | Owner read/write | Cannot traverse if applied to directories |
+| `0755` | File executable/readable per bits | Directory: owner writes; all read/traverse |
+| `0750` | Owner execute, group read/execute | Directory: owner manages, group traverses, other blocked |
+| `0700` | Owner only | Owner-only read/traverse/write directory |
 
-Directory cần bit `x` để process đi qua nó và mở file ở phía dưới; chỉ có quyền `r` trên file không đủ nếu parent directory không cho traverse.
+Directories need the `x` bit for processes to traverse into them and open files underneath; having `r` on a file is insufficient if a parent directory blocks traversal.
 
-Ví dụ đọc-only config và secret với ownership phù hợp:
+Example read-only configs and secrets with matching ownership:
 
 ~~~bash
-# Chỉ dùng trong lab có quyền; UID/GID phải được xác minh trước.
+# Lab use only with permission; UID/GID must be verified beforehand.
 chmod 0750 /opt/tomcat-instance/conf
 chmod 0640 /opt/tomcat-instance/conf/server.xml
 chmod 0700 /opt/tomcat-instance/secrets
 chmod 0400 /opt/tomcat-instance/secrets/db-password
 ~~~
 
-Nếu Tomcat không phải owner của file `0400`, chính nó cũng không thể đọc. Không dùng `chmod -R 777` để chữa lỗi Permission denied: quyền ghi cho mọi user làm tăng nguy cơ sửa code, config và secret. Phải sửa ownership, group, mount hoặc đường ghi đúng nguyên nhân.
+If Tomcat does not own a `0400` file, even Tomcat cannot read it. Never use `chmod -R 777` to cure Permission denied: world-writable permissions let anyone modify code, configs, and secrets. Fix ownership, groups, mounts, or write paths at the root cause.
 
-## 12. Tách vùng chỉ đọc và vùng writable
+## 12. Separating Read-Only and Writable Areas
 
-Một chính sách file permission có thể là:
+A file permission policy can look like:
 
 ~~~text
 /usr/local/tomcat/bin/              code/script: read+execute
@@ -304,35 +304,35 @@ Một chính sách file permission có thể là:
 /etc/tomcat/secrets/                read-only secret mounts
 ~~~
 
-Các đường dẫn và policy là **thiết kế minh họa**, không phải default chính xác của mọi image. Process không cần sở hữu toàn bộ `CATALINA_HOME`; thư viện, scripts và config lý tưởng do bên build/platform kiểm soát, không ghi được từ runtime user.
+Paths and policies are **illustrative designs**, not exact defaults for all images. The process does not need to own all of `CATALINA_HOME`; libraries, scripts, and configs belong ideally to build/platform management and remain unwritable to the runtime user.
 
-Một directory writable có thể cho phép thay/rename file bên trong ngay cả khi file đó có mode read-only. Vì vậy phải bảo vệ quyền **parent directory**, không chỉ file code.
+A writable directory allows replacing/renaming files inside it even if individual files are marked read-only. Therefore protect **parent directory** permissions, not just code files.
 
-Một số JVM libraries có thể ghi vào `java.io.tmpdir` hoặc `user.home`. Khi bật rootfs read-only, cần kiểm tra những path đó thay vì chỉ cấp writable `work` và `temp` của Tomcat.
+Some JVM libraries also write to `java.io.tmpdir` or `user.home`. When enabling read-only rootfs, check those paths as well rather than only making Tomcat's `work` and `temp` writable.
 
-## 13. Numeric UID/GID và supplemental groups
+## 13. Numeric UID/GID and Supplemental Groups
 
-Tên user trong image chỉ là cách biểu diễn: kernel kiểm tra numeric UID/GID. Khi container chạy `UID 10001`, một bind mount do UID 20001 sở hữu và mode `0700` sẽ không được đọc/ghi bởi process, bất kể hai tài khoản cùng tên `tomcatapp` ở các máy.
+Usernames inside an image are only labels: the kernel checks numeric UIDs/GIDs. When a container runs as `UID 10001`, a bind mount owned by UID 20001 with mode `0700` cannot be read/written by the process, even if both hosts name their account `tomcatapp`.
 
-Ví dụ:
+Example:
 
 ~~~text
 Process: UID 10001 / primary GID 10001
 Volume: owner UID 10001, group GID 10001, mode 0750
-=> Process owner có thể traverse/write
+=> Process owner can traverse/write
 
 Process: UID 20001 / primary GID 20001
 Same volume and mode 0750
-=> Không có quyền mặc định
+=> No default access
 ~~~
 
-Khi có shared storage, có thể sử dụng group được quản lý và ACL/setgid directories theo policy. Không cấp quyền all-users để sửa nhanh.
+For shared storage, use managed groups plus ACLs/setgid directories per policy. Never grant all-user permissions as a shortcut.
 
-Kubernetes `runAsUser`/`runAsGroup` có thể override user đã khai báo trong image. Kiểm tra process identity, home directory, Java user.home, file permissions thực và policies của runtime. Một process non-root với UID lạ vẫn có thể gặp lỗi vì thiếu home/writable temp.
+Kubernetes `runAsUser`/`runAsGroup` can override the user declared in the image. Verify process identity, home directory, Java `user.home`, real file permissions, and runtime policies. A non-root process with an unexpected UID can still fail due to missing home or unwritable temp paths.
 
-## 14. Không cần root để phục vụ HTTP port 8080
+## 14. Root Is Not Needed to Serve HTTP Port 8080
 
-Một thiết kế thường gặp:
+A common design:
 
 ~~~text
 Client -- HTTPS:443 --> Ingress / reverse proxy
@@ -342,30 +342,30 @@ Client -- HTTPS:443 --> Ingress / reverse proxy
                           Tomcat non-root
 ~~~
 
-Các cổng thấp truyền thống có thể cần Linux `CAP_NET_BIND_SERVICE` hoặc một cấu hình kernel namespace thích hợp. Thay vì thêm quyền cho Tomcat để bind 80/443, hãy để proxy/LB giữ cổng public và Tomcat listen trên 8080/8443 trong mạng được bảo vệ.
+Traditional low ports may require Linux `CAP_NET_BIND_SERVICE` or specific kernel namespace settings. Instead of granting Tomcat privileges to bind 80/443, let the proxy/LB handle public ports while Tomcat listens on 8080/8443 inside a protected network.
 
-`EXPOSE 8080` trong Dockerfile chỉ là metadata, **không** tự mở port trên host. Cần xác minh Connector port/bind address, Service `targetPort`, ingress routes và network policy. Không dùng host networking hoặc cấp capabilities bổ sung nếu chưa có nhu cầu được đánh giá.
+`EXPOSE 8080` in a Dockerfile is metadata only—it **does not** open host ports. Verify Connector port/bind address, Service `targetPort`, ingress routes, and network policies. Avoid host networking or extra capabilities without evaluated justification.
 
-## 15. Kiểm kê tất cả nơi Tomcat có thể ghi
+## 15. Inventorying Every Place Tomcat Can Write
 
-| Path/phạm vi | Ghi lúc runtime thường do đâu? | Định hướng |
+| Path/scope | Typical runtime writes from | Direction |
 |---|---|---|
-| `work/` | JSP compilation và work files của Context | Writable volume có quota khi cần |
-| `temp/` | Servlet upload buffers, temporary files | Writable volume; hạn chế size |
-| `logs/` | JULI/file access logs | stdout/collector hoặc writable log volume |
-| `webapps/` | WAR extraction/auto-deploy | Pre-explode khi build hoặc thiết kế vùng ghi riêng |
-| `conf/` | Thông thường chỉ đọc | Không cấp write cho Tomcat |
-| `bin/`, `lib/` | Code và Tomcat JARs | Chỉ đọc |
-| `java.io.tmpdir` | JVM/third-party temporary files | Trỏ đến writable mount |
-| Upload file storage | Dữ liệu người dùng | Object store/PV, không để trong webapp code |
+| `work/` | JSP compilation and Context work files | Writable volume with quota when needed |
+| `temp/` | Servlet upload buffers, temporary files | Writable volume; limit size |
+| `logs/` | JULI/file access logs | stdout/collector or writable log volume |
+| `webapps/` | WAR extraction/auto-deploy | Pre-explode at build or design dedicated write area |
+| `conf/` | Normally read-only | Do not grant write to Tomcat |
+| `bin/`, `lib/` | Code and Tomcat JARs | Read-only |
+| `java.io.tmpdir` | JVM/third-party temporary files | Point to writable mount |
+| Upload file storage | User data | Object store/PV, never inside webapp code |
 
-Nếu application sinh PDF, upload multipart hoặc JSP runtime compiler, nó có thể ghi vào path không nằm trong danh sách trên. Dùng test trên **artifact thật** và ghi nhận writes thực tế. Read-only rootfs là cơ chế phát hiện assumptions ẩn, không phải lý do để vô hiệu hóa logging hoặc bỏ chức năng ứng dụng.
+If the app generates PDFs, handles multipart uploads, or invokes the JSP runtime compiler, it may write outside the list above. Test on the **real artifact** and log actual writes. Read-only rootfs surfaces hidden write assumptions—it is not a reason to disable logging or drop features.
 
-Temp/work/log thường có vòng đời ephemeral; file uploads hoặc session persistence bền vững không nên đưa vào `emptyDir` rồi kỳ vọng còn sau khi Pod bị thay.
+Temp/work/logs normally have ephemeral lifecycles; durable uploads or persistent sessions must not sit in `emptyDir` expecting survival across Pod replacement.
 
-## 16. readOnlyRootFilesystem là kiểm soát runtime riêng
+## 16. readOnlyRootFilesystem Is a Separate Runtime Control
 
-Một container security context ví dụ:
+Example container security context:
 
 ~~~yaml
 securityContext:
@@ -379,20 +379,20 @@ securityContext:
       - ALL
 ~~~
 
-`runAsNonRoot`/`runAsUser` giúp hạn chế process identity, `readOnlyRootFilesystem` ngăn ghi trực tiếp vào root filesystem, `allowPrivilegeEscalation: false` và capability drop giảm quyền kernel bổ sung trong môi trường Linux phù hợp.
+`runAsNonRoot`/`runAsUser` constrain process identity, `readOnlyRootFilesystem` blocks direct writes to the root filesystem, and `allowPrivilegeEscalation: false` plus capability drops strip extra Linux privileges in compatible environments.
 
-Các writable mounts vẫn có thể ghi, và security context **không thay thế** NetworkPolicy, TLS, application authorization, image scanning hay kernel patching. Nếu Tomcat startup cố ghi vào `webapps`/`logs`/`work` mà chưa có writable volume, nó có thể fail hoặc không chạy đúng chức năng.
+Writable mounts remain writable, and security contexts **do not replace** NetworkPolicies, TLS, app authorization, image scanning, or kernel patching. If Tomcat tries writing to `webapps`/`logs`/`work` on startup without writable volumes, it may fail or lose functionality.
 
-Vì vậy cần phối hợp **image code immutable + rootfs read-only + mount writable cụ thể + non-root UID/GID + kiểm thử runtime**.
+Combine **immutable image code + read-only rootfs + specific writable mounts + non-root UID/GID + runtime testing**.
 
-## 17. Tránh giải nén WAR vào webapps ở thời điểm khởi động
+## 17. Avoid Unpacking WARs into webapps at Startup
 
-Tomcat Host có cơ chế deploy/extract WAR khi được cấu hình tương ứng. Nếu image chỉ chứa `orders.war` trong `webapps` và Tomcat cần giải nén vào cùng directory khi khởi động, rootfs read-only có thể gây Permission denied.
+Tomcat Hosts can deploy/extract WARs when configured to do so. If an image contains only `orders.war` in `webapps` and Tomcat must unpack it into the same directory at startup, a read-only rootfs triggers Permission denied.
 
-Một lựa chọn là **giải nén WAR ngay trong build pipeline** được kiểm soát:
+One option is **unpacking the WAR inside a controlled build pipeline**:
 
 ~~~text
-orders.war (đã build/kiểm tra)
+orders.war (built/verified)
          |
    Build-stage extract
          |
@@ -406,22 +406,22 @@ Image contains an exploded webapp:
     static assets
 ~~~
 
-Khi chạy, Tomcat đọc nội dung webapp từ image, còn JSP compiler hoặc thư viện runtime ghi vào `work`/`temp` volume. Đây là mô hình **đưa code vào image, đưa dữ liệu runtime ra writable mount**.
+At runtime, Tomcat reads webapp contents from the image, while the JSP compiler or runtime libraries write to `work`/`temp` volumes. This implements **code in the image, runtime data in writable mounts**.
 
-Lưu ý:
+Notes:
 
-- Không để đồng thời `orders.war` và `orders/` không nhất quán cùng context path.
-- Kiểm tra Host `autoDeploy`, `deployOnStartup`, `unpackWARs` và Context descriptor theo phiên bản.
-- Nếu có JSP/TLD scanning, thử trên đúng image sau packaging.
-- Build extraction phải từ artifact đáng tin và xử lý archive traversal/symlink đúng policy.
-- Application không được tự sửa classes, JSP source hoặc static assets trong docBase.
-- Nếu sử dụng WAR deploy động, cần thiết kế một deployment mechanism khác; không thể vừa cấm ghi code vừa dựa vào runtime deploy ghi đè.
+- Never leave inconsistent `orders.war` and `orders/` sharing a context path.
+- Verify Host `autoDeploy`, `deployOnStartup`, `unpackWARs`, and Context descriptors per version.
+- If JSP/TLD scanning is used, test on the final packaged image.
+- Build-time extraction must consume trusted artifacts and guard against archive traversal/symlinks per policy.
+- The application must never modify classes, JSP sources, or static assets inside `docBase`.
+- If dynamic WAR deployment is used, design an appropriate deployment mechanism; you cannot simultaneously forbid code writes and rely on runtime overwrites.
 
-Pre-explode không phải giải pháp duy nhất, nhưng cần có một chiến lược rõ để Tomcat không cần sửa code deployment trong process đang phục vụ traffic.
+Pre-exploding is not the only solution, yet you must adopt a clear strategy so Tomcat never mutates deployed code while serving traffic.
 
-## 18. Deployment Kubernetes minh họa
+## 18. Illustrative Kubernetes Deployment
 
-Giả định image đã chứa exploded webapp, non-root UID được hỗ trợ và chỉ cần writable `work`, `temp`, `logs`. Manifest dưới đây **chưa phải production-ready** và yêu cầu thay digest thật.
+Assuming the image contains an exploded webapp, non-root UID is supported, and only `work`, `temp`, and `logs` need writes. This manifest **is not yet production-ready** and requires replacing the digest.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -477,22 +477,22 @@ spec:
             sizeLimit: 128Mi
 ~~~
 
-Cần thêm resource requests/limits, health probes, Service/Ingress, rollout policy, secret config và kiểm tra dung lượng/tính năng thực. Một số ứng dụng còn ghi ngoài ba path trên: chỉ bổ sung writable path sau khi hiểu nhu cầu của ứng dụng.
+Add resource requests/limits, health probes, Service/Ingress, rollout policy, secret configs, and verify real capacities/features. Some apps write outside these three paths: add writable mounts only after confirming app behavior.
 
-`fsGroup` có thể thay đổi quyền group của một số volume được hỗ trợ, nhưng không áp dụng như `chown` phổ quát trên mọi CSI driver. Image được ghim bằng digest hợp lệ mới đảm bảo nội dung đã phê duyệt; chuỗi `REPLACE_WITH_REAL_DIGEST` là placeholder, không dùng nguyên.
+`fsGroup` can adjust group ownership on supported volume types, but does not act as a universal `chown` across all CSI drivers. Only pinning a valid digest guarantees approved contents; `REPLACE_WITH_REAL_DIGEST` is a placeholder, not for literal use.
 
-## 19. emptyDir và tmpfs không lưu được dữ liệu bền vững
+## 19. emptyDir and tmpfs Do Not Persist Durable Data
 
-Kubernetes `emptyDir` gắn với vòng đời Pod. Dữ liệu của nó thường được giữ qua việc container restart trong cùng Pod, nhưng **mất khi Pod bị xóa/thay**. Nó thích hợp với temp/work, không thích hợp để giữ uploads/session bền vững.
+Kubernetes `emptyDir` is bound to Pod lifecycle. Its data typically survives container restarts within the same Pod, yet **is lost when the Pod is deleted/replaced**. It fits temp/work, not durable uploads/sessions.
 
-Các lựa chọn:
+Options:
 
-- Disk-backed `emptyDir`: temp/work dữ liệu tạm, chịu node ephemeral storage pressure.
-- Memory-backed `emptyDir` bằng `medium: Memory`: tmpfs tính vào memory usage/limits theo runtime accounting.
-- PersistentVolumeClaim: dùng khi nghiệp vụ cần lưu qua Pod replacement, với storage class và access mode phù hợp.
-- Object storage/database: nhiều loại dữ liệu bền vững nên lưu ngoài local filesystem container.
+- Disk-backed `emptyDir`: ephemeral temp/work data subject to node ephemeral storage pressure.
+- Memory-backed `emptyDir` via `medium: Memory`: tmpfs counts toward memory usage/limits under runtime accounting.
+- PersistentVolumeClaim: use when business requires surviving Pod replacement, with matching storage class and access mode.
+- Object storage/database: most durable business data belongs outside local container filesystems.
 
-Ví dụ tmpfs:
+Example tmpfs:
 
 ~~~yaml
 volumes:
@@ -502,47 +502,47 @@ volumes:
       sizeLimit: 64Mi
 ~~~
 
-Một request upload lớn có thể làm temp tmpfs đầy hoặc gây OOM/memory pressure. Chọn `sizeLimit` theo upload size và concurrency; đừng tưởng memory-backed volume là “bộ nhớ miễn phí” ngoài container memory budget.
+A large upload request can fill a temp tmpfs or cause OOM/memory pressure. Size `sizeLimit` from upload sizes and concurrency; never imagine memory-backed volumes give "free memory" outside container memory budgets.
 
-## 20. Mount che khuất nội dung của image
+## 20. Mounts Can Shadow Image Contents
 
-Giả sử image chứa:
+Suppose an image contains:
 
 ~~~text
 /usr/local/tomcat/webapps/orders/WEB-INF/web.xml
 /usr/local/tomcat/webapps/orders/WEB-INF/classes/...
 ~~~
 
-Nếu mount `emptyDir` tại `/usr/local/tomcat/webapps`, nội dung image tại path đó **bị volume che khuất**. Tomcat có thể trả 404 dù WAR đã được build.
+Mounting an `emptyDir` at `/usr/local/tomcat/webapps` **shadows the image contents at that path**. Tomcat may return 404 even though the WAR was built into the image.
 
-Để phòng tránh:
+To avoid this:
 
-1. Không mount vào code/docBase chỉ vì cần sửa permission.
-2. Mount vào đường runtime cụ thể như `work` hoặc `temp`.
-3. Nếu volume cần populate từ image, phải có bước sao chép được thiết kế rõ, không dựa vào giả định mount tự copy file.
-4. Xem mounts thực tế và test HTTP route trên Pod đang chạy.
-5. Với ConfigMap/Secret, mount cả directory có thể che các file sibling trong image; đánh giá `subPath` hoặc layout config tách biệt, đồng thời hiểu giới hạn cập nhật của `subPath`.
+1. Never mount over code/`docBase` merely to tweak permissions.
+2. Mount specifically onto runtime directories like `work` or `temp`.
+3. If a volume must be populated from the image, implement an explicit copy step rather than expecting mounts to auto-copy files.
+4. Inspect live mounts and test HTTP routes on a running Pod.
+5. For ConfigMaps/Secrets, mounting an entire directory shadows sibling image files; evaluate `subPath` or separated config layouts while understanding `subPath` update limits.
 
-Đây là lý do một image “chạy được trên Docker laptop” nhưng Pod Kubernetes lại báo thiếu webapp: lỗi có thể nằm ở `volumeMounts` chứ không phải Connector hay Servlet mapping.
+This explains why an image that "runs on Docker locally" fails with missing webapps on Kubernetes: the bug often lies in `volumeMounts`, not Connectors or Servlet mappings.
 
-## 21. fsGroup và CSI storage: các giới hạn thực tế
+## 21. fsGroup and CSI Storage: Practical Limitations
 
-`fsGroup` được cấu hình ở Pod securityContext để hỗ trợ access dựa trên group đối với một số volume. Tuy nhiên:
+`fsGroup` in Pod `securityContext` helps configure group-based access on supported volumes. However:
 
-- Kubelet hoặc CSI driver có thể thực hiện ownership handling khác nhau.
-- `fsGroupChangePolicy` có hiệu lực phụ thuộc loại volume và driver.
-- Với NFS, UID/GID mapping và root-squash có thể khiến ownership operations bị từ chối.
-- Với `hostPath`, permissions của host có thể không cho non-root process truy cập; bản thân hostPath còn có rủi ro bảo mật.
-- Supplemental groups và filesystem ACL có thể ảnh hưởng access thực.
-- Mounted Secrets/ConfigMaps có semantics riêng về mode, ownership và tính read-only.
+- Kubelet or CSI drivers handle ownership differently.
+- `fsGroupChangePolicy` effectiveness varies by volume type and driver.
+- On NFS, UID/GID mapping and root-squash can reject ownership operations.
+- On `hostPath`, host permissions may block non-root processes; `hostPath` itself carries security risks.
+- Supplemental groups and filesystem ACLs affect real access.
+- Mounted Secrets/ConfigMaps have their own mode, ownership, and read-only semantics.
 
-Không coi `fsGroup: 10001` là bảo đảm mọi directory ghi được. Khi có lỗi, xác minh numeric identity, mode, mount options, driver, namespace và security policy **trên đúng Pod**.
+Do not treat `fsGroup: 10001` as a guarantee that every directory is writable. On errors, check numeric identity, mode, mount options, driver, namespace, and security policies **on the actual Pod**.
 
-Nếu volume cần shared access giữa nhiều containers, thiết kế group permissions và storage access mode có kiểm soát. Tránh init container chạy privileged chỉ để `chmod -R 777`.
+If multiple containers share a volume, design controlled group permissions and storage access modes. Avoid privileged init containers running `chmod -R 777`.
 
-## 22. Đọc secret/certificate từ read-only mount
+## 22. Reading Secrets/Certificates from Read-Only Mounts
 
-Một Pod fragment minh họa mount secret:
+Illustrative Pod fragment mounting a secret:
 
 ~~~yaml
 volumeMounts:
@@ -556,24 +556,24 @@ volumes:
       defaultMode: 0440
 ~~~
 
-`defaultMode: 0440` trong YAML là ví dụ dùng octal; với JSON hoặc một số generator, biểu diễn số có thể khác. Cần xác minh UID/GID/mode thực sau khi mount, nhất là khi container đang chạy non-root.
+`defaultMode: 0440` in YAML illustrates octal notation; JSON or some generators represent numbers differently. Verify real UID/GID/mode after mounting, especially when running non-root.
 
-Quy tắc:
+Rules:
 
-- Keystore/private key chỉ được đọc bởi identity cần thiết.
-- Không đưa secret vào `webapps`, logs, image layers hoặc Dockerfile `ENV`.
-- Nếu TLS termination nằm ở ingress, Tomcat có thể không cần private key TLS public.
-- Nếu dùng TLS/mTLS ở backend, cấu hình SSLHostConfig và trust material phù hợp, có rotation plan.
-- Không giải quyết “không đọc được secret” bằng cách cấp `0777` hoặc copy sang directory tĩnh public.
-- Một mounted secret read-only vẫn có thể bị process hợp lệ đọc và gửi ra mạng: giới hạn egress, permissions và diagnostics.
+- Keystores/private keys should be readable only by the identity that needs them.
+- Never bake secrets into `webapps`, logs, image layers, or Dockerfile `ENV`.
+- If TLS terminates at the ingress, Tomcat may not need the public TLS private key.
+- If using backend TLS/mTLS, configure `SSLHostConfig` and trust material properly with a rotation plan.
+- Never solve "unreadable secret" by switching to `0777` or copying into a public static folder.
+- Even a read-only mounted secret can still be read and exfiltrated by a running process: restrict egress, permissions, and diagnostics.
 
-Đối với Java truststore/keystore, đường file, password và certificate policy phải được kiểm chứng trên JVM thực; không log system properties chứa password chỉ để xác nhận đã mount thành công.
+For Java truststores/keystores, verify paths, passwords, and certificate policies on the live JVM; never log password-bearing system properties just to prove a mount succeeded.
 
-## 23. Tách cấu hình và secret khỏi image
+## 23. Separating Configurations and Secrets from the Image
 
-Image có mục tiêu tái sử dụng qua staging, production và có thể nhiều region. Những thứ như cổng dịch vụ, endpoints phụ thuộc, connection pool size, mức log và trust policies nên được cung cấp theo môi trường qua cơ chế **externalized configuration** được quản trị.
+An image aims to be reused across staging, production, and potentially multiple regions. Items like service ports, dependency endpoints, connection pool sizes, log levels, and trust policies belong in governed **externalized configuration** per environment.
 
-Một sơ đồ:
+Diagram:
 
 ~~~text
 Immutable image (WAR + Tomcat + JDK)
@@ -587,36 +587,36 @@ Mounted files or controlled environment
 Tomcat reads config at startup
 ~~~
 
-Quy tắc quan trọng:
+Key rules:
 
-- Không đưa password, access token hoặc private key vào Dockerfile `ARG`/`ENV`, source code hay image layer.
-- Environment variables có thể bị lộ qua debug dumps hoặc process diagnostics; không coi chúng là kho bí mật tuyệt đối.
-- Mount secret file với quyền tối thiểu và sử dụng secret provider được phê duyệt.
-- Không tự động expose Spring/Tomcat config dump qua HTTP.
-- Nếu cần rotate certificate/secret, kiểm tra ứng dụng có nạp lại được hay phải rolling restart.
-- Ghi version của ConfigMap/Secret references cùng image digest để tái hiện một deployment.
+- Never put passwords, access tokens, or private keys in Dockerfile `ARG`/`ENV`, source code, or image layers.
+- Environment variables can leak via debug dumps or process diagnostics; never treat them as absolute secret vaults.
+- Mount secret files with least privilege using an approved secret provider.
+- Never expose Spring/Tomcat config dumps over HTTP.
+- When rotating certificates/secrets, verify whether the app reloads dynamically or needs a rolling restart.
+- Record ConfigMap/Secret versions alongside image digests to reconstruct deployments.
 
-**Image digest giống nhau không đảm bảo runtime giống nhau** nếu hai môi trường khác nhau về config, secrets, cgroup limits hoặc proxy routing. Do đó cần phát hành artifact và cấu hình theo một release record có truy vết.
+**Identical image digests do not guarantee identical runtimes** if two environments differ in configs, secrets, cgroup limits, or proxy routing. Therefore release artifacts and configurations together under a traceable release record.
 
-## 24. Logging: stdout khác file logs của Tomcat
+## 24. Logging: stdout vs. Tomcat File Logs
 
-Tomcat có nhiều nguồn log: JULI/Catalina logs, access logs qua Valve, application SLF4J/Logback, JVM GC log và output của launcher. Một container không nên viết mọi thứ vào writable rootfs vô hạn.
+Tomcat generates multiple log streams: JULI/Catalina logs, Valve access logs, application SLF4J/Logback logs, JVM GC logs, and launcher output. A container should not write unbounded logs into a writable rootfs.
 
-Hướng phổ biến:
+Common approach:
 
-- Application logs và console logs đưa tới `stdout`/`stderr` để container runtime/collector thu thập.
-- Access logs được định dạng có kiểm soát; có thể ghi ra kênh collector hoặc file volume ngắn hạn theo chính sách.
-- JULI file handlers, nếu còn bật, cần directory writable hoặc cấu hình chuyển kênh phù hợp.
-- GC logs nếu ghi file phải có path được mount/cho phép và rotation.
-- Logs chứa request URI có query/token hoặc cookie là rủi ro bảo mật; tránh log dữ liệu nhạy cảm.
+- Send application and console logs to `stdout`/`stderr` for container runtime/collector ingestion.
+- Format access logs carefully; ship via collector or short-lived log volume per policy.
+- JULI file handlers, if kept enabled, need a writable directory or reconfiguration to console.
+- GC logs written to files need a mounted/permitted path and rotation.
+- Logs containing request URIs with tokens/queries or cookies are security risks; avoid logging sensitive data.
 
-Đặc biệt, chạy `catalina.sh run` thường đưa output console theo cơ chế phù hợp container, trong khi một số logger Tomcat vẫn có thể ghi `logs/`. Không mặc định chuyển ứng dụng sang stdout đã làm **mọi** component ngừng ghi file.
+Specifically, running `catalina.sh run` directs console output appropriately for containers, while some Tomcat loggers may still write to `logs/`. Never assume switching app logs to stdout stopped **every** component from writing files.
 
-Nếu muốn chạy hoàn toàn không có mount logs, phải sửa logging configuration và test tất cả sources. Nếu không, một mount writable nhỏ cho logs có quota và file rotation là giải pháp rõ ràng hơn `chmod 777 /usr/local/tomcat`.
+To run without any log mounts, modify logging configuration and test every source. Otherwise, a small writable logs mount with quotas and rotation is far cleaner than `chmod 777 /usr/local/tomcat`.
 
-## 25. JSP, TLD và thư mục work
+## 25. JSP, TLD, and the work Directory
 
-Tomcat có thể biên dịch JSP thành Java source/class ở một vùng work tương ứng Context. Vì vậy, rootfs read-only vẫn có thể chạy JSP nếu **thư mục work thực sự writable** và classloader/Jasper có quyền đọc nguồn JSP.
+Tomcat can compile JSPs into Java sources/classes in a Context-specific work area. Thus a read-only rootfs can still serve JSPs if **the `work` directory is genuinely writable** and classloaders/Jasper can read the JSP sources.
 
 ~~~text
 Read-only image:
@@ -630,20 +630,20 @@ Writable work volume:
   work/Catalina/.../org/apache/jsp/...
 ~~~
 
-Những điều cần kiểm tra:
+Checks:
 
-1. Đúng JSP engine và EL/taglib dependencies.
-2. `work/` có quyền traverse/write cho UID/GID thực.
-3. Dung lượng work volume đủ với số JSP/compilation artifacts.
-4. Không dùng webapps directory làm nơi ghi generated classes tùy tiện.
-5. Khi deployment đổi JSP, work data cũ không gây sai lệch (test trên Pod mới).
-6. Những thư viện caching/template khác có thể dùng path ngoài `work`; cần kiểm chứng riêng.
+1. Matching JSP engine and EL/taglib dependencies.
+2. `work/` has traverse/write permissions for the actual UID/GID.
+3. Work volume capacity handles JSP counts/compilation artifacts.
+4. Never use `webapps` as an arbitrary location for generated classes.
+5. When deployments change JSPs, stale work data must not cause mismatches (verify on fresh Pods).
+6. Other caching/templating libraries may write outside `work`; verify them separately.
 
-Nếu ứng dụng không dùng JSP, có thể giảm dependencies và file writes liên quan Jasper. Nhưng không loại bỏ work/temp một cách mù quáng nếu các phần khác của Tomcat hoặc ứng dụng vẫn cần chúng.
+If the app does not use JSP, Jasper dependencies and writes can be trimmed. Still, do not strip `work`/`temp` blindly if other Tomcat or app features rely on them.
 
-## 26. Multipart uploads, temp và size limits
+## 26. Multipart Uploads, temp, and Size Limits
 
-Một API upload file có thể buffer request body trên disk/temp trước khi xử lý. Các limits như `maxPostSize`, multipart config, framework upload limits và proxy limits có semantics khác nhau; phải xác định giới hạn thực của từng tầng.
+File upload APIs can buffer request bodies on disk/temp before processing. Limits such as `maxPostSize`, multipart configs, framework upload limits, and proxy limits each have distinct semantics; verify effective limits at every layer.
 
 ~~~text
 Client POST multipart
@@ -659,114 +659,114 @@ Client POST multipart
     object storage / persistent data
 ~~~
 
-Một Pod với `temp emptyDir sizeLimit: 64Mi` có thể fail khi đồng thời nhiều request upload lớn, dù Tomcat đã khởi động bình thường. Không nâng temp vô hạn; chọn streaming/size limits/backpressure và có kiểm tra disk/memory pressure.
+A Pod with `temp emptyDir sizeLimit: 64Mi` can fail under concurrent large uploads even though Tomcat booted cleanly. Do not raise temp limits endlessly; apply streaming, size caps, backpressure, and disk/memory pressure checks.
 
-**Tuyệt đối không** để untrusted user uploads trong `webapps`/static docBase với quyền execute hoặc khả năng bị phục vụ dưới dạng JSP/class. Tách đường lưu dữ liệu, làm sạch filename, kiểm soát path traversal và dùng object storage/PV với validation, malware scanning nếu chính sách yêu cầu.
+**Never** store untrusted user uploads inside `webapps`/static `docBase` with execute rights or risk of being served as JSPs/classes. Separate storage paths, sanitize filenames, guard against path traversal, and use object storage/PVs with validation and malware scanning per policy.
 
-Read-only rootfs góp phần ngăn upload ghi đè mã ứng dụng, nhưng không thay thế kiểm tra upload logic.
+Read-only rootfs helps block uploads from overwriting app code, but does not replace upload validation logic.
 
-## 27. Cấu hình TLS certificate và file permissions
+## 27. TLS Certificate Configuration and File Permissions
 
-Nếu Tomcat trực tiếp terminate TLS:
+If Tomcat terminates TLS directly:
 
-- Private key/keystore phải nằm tại đường đọc được bởi Tomcat runtime identity.
-- Chỉ những process/nhóm được phép mới có thể đọc private key.
-- SSLHostConfig/Connector phải trỏ tới đường file đúng sau mount.
-- Chứng thư phải còn hiệu lực, có SAN/chain hợp lệ; hostname verification ở client vẫn cần.
-- Có cơ chế rotation và rolling replacement, không sửa secret file trong image đang chạy.
-- Debug TLS hoặc Java system properties có thể vô tình lộ keystore password; giới hạn log/command-line diagnostics.
+- Private keys/keystores must sit on paths readable by Tomcat's runtime identity.
+- Only authorized processes/groups may read the private key.
+- `SSLHostConfig`/Connector must point to the exact mounted paths.
+- Certificates must be valid with proper SANs/chains; clients must still verify hostnames.
+- Implement rotation and rolling replacement without editing secret files inside live containers.
+- TLS debugging or Java system properties can leak keystore passwords; restrict logs/command-line diagnostics.
 
-Khi TLS terminate ở ingress, Tomcat có thể chỉ nhận HTTP ở backend riêng; dù vậy cần network isolation và policy xem có TLS/mTLS ở chặng nội bộ hay không.
+When TLS terminates at the ingress, Tomcat may receive plain HTTP on an internal network; still enforce network isolation and verify whether internal TLS/mTLS is required.
 
-Một secret mount bị mode `0440` có thể đọc được nhờ group của process hoặc `fsGroup` trên volume hỗ trợ, nhưng không nên **đoán**. Kiểm tra bằng ứng dụng startup handshake trên staging và quan sát lỗi permission/certificate. Không thay TLS private key thành world-readable để vượt lỗi non-root.
+A secret mounted with mode `0440` may be readable via process group or supported volume `fsGroup`, but never **guess**. Test startup handshakes on staging and inspect permission/certificate errors. Never make TLS private keys world-readable to bypass non-root errors.
 
-## 28. Session, cache và dữ liệu không thể nằm trong image
+## 28. Sessions, Caches, and Data That Cannot Live in Images
 
-HTTP session trong JVM có thể mất khi Pod restart; nếu cấu hình persistence/replication, dữ liệu đó vẫn phải được quản lý tách khỏi code image.
+In-JVM HTTP sessions are lost on Pod restart; if persistence/replication is configured, that state must still be managed outside the code image.
 
-Các ví dụ dữ liệu có lifecycle khác nhau:
+Examples of data with distinct lifecycles:
 
-| Dữ liệu | Lưu ở đâu phù hợp hơn? |
+| Data | Better storage location |
 |---|---|
 | Java code, WAR, Tomcat libraries | Immutable image |
-| Cấu hình chung theo môi trường | External config/ConfigMap |
+| Environment-wide general configs | External config/ConfigMap |
 | Secrets/keys | Secret provider/mounted Secret |
 | JSP compiled classes, temp | Ephemeral work/temp volume |
-| Access logs dài hạn | Log pipeline/collector |
-| User uploaded files bền vững | Object storage/PVC có policy |
-| Database state | Database external managed |
-| Session state multi-node | External session store/replication nếu cần |
-| Heap/thread diagnostics | Secure diagnostic volume/collector, không public |
+| Long-term access logs | Log pipeline/collector |
+| Durable user-uploaded files | Object storage/PVC with policy |
+| Database state | Externally managed database |
+| Multi-node session state | External session store/replication if needed |
+| Heap/thread diagnostics | Secure diagnostic volume/collector, never public |
 
-Nếu bật session persistence vào một local file dưới `work` rồi dùng `emptyDir`, dữ liệu có thể còn qua container restart **trong cùng Pod**, nhưng không còn khi Pod bị thay. Đừng mặc định đó là session HA.
+If session persistence writes to a local file under `work` backed by `emptyDir`, state may survive container restarts **in the same Pod**, but disappears when the Pod is replaced. Never mistake that for session HA.
 
-Một image immutable chỉ đảm bảo package được tái lập; sự nhất quán của session/database khi rollback là một bài toán riêng.
+An immutable image guarantees reproducible packaging; session/database consistency across rollbacks remains a separate problem.
 
-## 29. Patch management và software supply chain
+## 29. Patch Management and Software Supply Chain
 
-Các lớp cần quản lý phiên bản: JDK runtime, Tomcat embedded/standalone, OS base image, Java libraries trong WAR, JDBC drivers và các công cụ hỗ trợ.
+Layers requiring version management: JDK runtime, embedded/standalone Tomcat, OS base image, Java libraries inside WARs, JDBC drivers, and helper tools.
 
-Một quy trình đề xuất:
+Recommended workflow:
 
-1. Ghim versions bằng dependency management/BOM và image digest.
-2. Chạy SCA/vulnerability scan và đánh giá CVE theo mức phơi bày thực.
-3. Tạo SBOM cho artifact/image và provenance theo quy trình build đáng tin.
-4. Không cho production tự pull một base tag khác mà không qua release gate.
-5. Khi có bản vá, rebuild artifact mới, chạy integration/security tests và phát hành digest mới.
-6. Canary rồi rolling rollout; giữ digest cũ cho rollback nếu còn tương thích.
-7. Theo dõi CVE mới cho những image đang chạy, không chỉ scan vào ngày build.
+1. Pin versions via dependency management/BOM and image digests.
+2. Run SCA/vulnerability scans and triage CVEs by actual exposure.
+3. Generate SBOMs and provenance for artifacts/images via trusted build pipelines.
+4. Prevent production from pulling a changed base tag without passing release gates.
+5. When patches arrive, rebuild a new artifact, run integration/security tests, and publish a new digest.
+6. Canary then roll out gradually; retain previous digests for rollback if compatible.
+7. Monitor newly disclosed CVEs against running images, not only on build day.
 
-Một digest bất biến có thể trở nên **không an toàn theo thời gian** do advisory mới. “Bất biến” không phải lý do giữ bản JDK/Tomcat lỗi thời.
+An immutable digest becomes **insecure over time** as advisories emerge. "Immutable" is never an excuse to leave outdated JDK/Tomcat releases unpatched.
 
-Không thay `tomcat.jar` thủ công trong container đang chạy: việc sửa này không có nguồn gốc rõ, mất khi rollout và có thể tạo library version mismatch.
+Never manually replace `tomcat.jar` inside a running container: such edits lack provenance, vanish on rollout, and cause library version mismatches.
 
-## 30. Kiểm chứng non-root trên process thực
+## 30. Verifying Non-Root Execution on the Live Process
 
-Không chỉ đọc Dockerfile; kiểm tra container process thật. Trong Pod staging được phép:
+Do not just read the Dockerfile; inspect the real container process. In an authorized staging Pod:
 
 ~~~bash
 kubectl exec -n staging deploy/orders-tomcat -c tomcat -- id
 kubectl exec -n staging deploy/orders-tomcat -c tomcat -- sh -c 'id -u; id -g; umask'
 ~~~
 
-Kết quả kỳ vọng là UID/GID khác 0, đúng policy đã đặt. Các lệnh minh họa đòi image có shell và `id`; với distroless image, cần dùng debug tooling/metrics được phép, không nhất thiết thêm shell vào image production.
+Expected results show non-zero UID/GID matching policy. These commands require a shell and `id` in the image; for distroless images, use authorized debug tooling/metrics instead of adding shells to production images.
 
-Tiếp tục xác minh các path dự kiến:
+Next verify expected paths:
 
 ~~~bash
 kubectl exec -n staging deploy/orders-tomcat -c tomcat -- \
   sh -c 'ls -ld /usr/local/tomcat/conf /usr/local/tomcat/webapps /usr/local/tomcat/work /usr/local/tomcat/temp /usr/local/tomcat/logs'
 ~~~
 
-Chú ý `kubectl exec deploy/...` có thể chọn một Pod phù hợp, **không chứng minh mọi replica** có cùng cấu hình. Khi rollout, cần kiểm tra Pod per-revision/per-node và xem UID/permissions thực trên từng node cần xác nhận.
+Note `kubectl exec deploy/...` picks one eligible Pod and **does not prove every replica** shares the same config. During rollouts, check Pods per revision/node and verify actual UIDs/permissions on target nodes.
 
-Không dùng một lệnh write probe với đường config/secret production chỉ để kiểm tra read-only; có thể vô tình thay đổi dữ liệu. Sử dụng test container trên staging hoặc công cụ/metadata read-only khi phù hợp.
+Never run a write probe against production config/secret paths just to test read-only enforcement; you might accidentally alter data. Use staging test containers or read-only inspection tools/metadata.
 
-## 31. Kiểm chứng rootfs và mounts thực
+## 31. Verifying Real Rootfs and Mounts
 
-Với Pod đã cấu hình:
+On a Pod configured with:
 
 ~~~yaml
 securityContext:
   readOnlyRootFilesystem: true
 ~~~
 
-Kiểm tra trên staging:
+Check on staging:
 
-- Có mount `work/temp/logs` đúng vị trí và writable như thiết kế?
-- `webapps` chứa đúng code/image artifact, không bị volume che?
-- Tomcat có thể khởi động và phục vụ Servlet, JSP, upload theo hợp đồng?
-- Các filesystem writes nằm trong các paths được phê duyệt?
-- Nếu vô tình ghi vào `/usr/local/tomcat/conf`, startup hoặc test có thất bại rõ ràng không?
-- Khi Pod bị thay, code version có còn đúng digest và không phụ thuộc file sinh ở container cũ?
+- Are `work`/`temp`/`logs` mounted at the right paths and writable as designed?
+- Does `webapps` hold the expected image code/artifact without being shadowed by a volume?
+- Can Tomcat boot and serve Servlets, JSPs, and uploads per contract?
+- Do filesystem writes stay strictly inside approved paths?
+- Does accidental writing to `/usr/local/tomcat/conf` fail clearly in startup or tests?
+- When the Pod is replaced, does code stay on the exact digest without relying on old container files?
 
-Lệnh `mount` hoặc `findmnt` tùy image có thể cho thấy mount flags; ngoài ra xem Pod spec và container runtime metadata. Không dùng `kubectl exec -- chmod` để “chữa nhanh” lỗi volume trên live Pod mà bỏ qua release workflow.
+`mount` or `findmnt` (if available in the image) reveals mount flags; also inspect the Pod spec and container runtime metadata. Never use `kubectl exec -- chmod` to "quick-fix" a volume on a live Pod bypassing the release workflow.
 
-**Một test end-to-end qua HTTP** là cần thiết: filesystem đúng trên giấy nhưng Tomcat vẫn có thể 404 vì WAR không deploy hoặc JSP không compile được.
+**End-to-end HTTP testing** is essential: a filesystem can look right on paper while Tomcat returns 404 because the WAR failed to deploy or JSPs failed to compile.
 
-## 32. Readiness và startup failures do quyền file
+## 32. Readiness and Startup Failures Due to File Permissions
 
-Khi read-only rootfs hoặc non-root làm lộ một write dependency, triệu chứng thường là:
+When read-only rootfs or non-root exposes a write dependency, the typical pattern is:
 
 ~~~text
 Container starts
@@ -782,17 +782,17 @@ Context initialization fails or functions unavailable
 Readiness should remain false
 ~~~
 
-Một số lỗi có thể xuất hiện sớm; một số chỉ xảy ra khi JSP được gọi hoặc người dùng upload file. Vì vậy không coi Pod Running hay health endpoint trả 200 là bằng chứng mọi tính năng đều hoạt động.
+Some errors surface immediately; others appear only when a JSP is requested or a user uploads a file. Thus Pod `Running` or a `200` health check does not prove every feature works.
 
-Trong startup logs, tìm **đường file bị từ chối**, identity process và quyền mount. Nếu thiếu work writable, sửa manifest volume; nếu code cố ghi vào webapp root, sửa code/build layout; nếu Secret chưa đọc được, sửa group/mode/secret provider. Đừng bật root hay `chmod 777` như lựa chọn mặc định.
+In startup logs, find the **denied file path**, process identity, and mount permissions. If `work` lacks write access, fix the manifest volume; if code writes to webapp root, fix the code/build layout; if a Secret is unreadable, fix group/mode/secret provider. Never fall back to root or `chmod 777` by default.
 
-Khi một Pod mới fail readiness, rolling deployment nên giữ Pod cũ phục vụ traffic và rollback bản image/config mới nếu cần.
+When a new Pod fails readiness, rolling deployments should keep old Pods serving traffic and roll back the new image/config if needed.
 
-## 33. Resource requests/limits và ngân sách JVM
+## 33. Resource Requests/Limits and JVM Budgeting
 
-Một Tomcat không chạy bằng root vẫn có thể gây OutOfMemory hoặc làm cạn ephemeral storage. Cần kết hợp hardening filesystem với **resource budgets** và metrics.
+Non-root Tomcat can still hit OutOfMemory or exhaust ephemeral storage. Pair filesystem hardening with **resource budgets** and metrics.
 
-Ví dụ Kubernetes container fragment:
+Example Kubernetes container fragment:
 
 ~~~yaml
 resources:
@@ -806,35 +806,35 @@ resources:
     ephemeral-storage: "1Gi"
 ~~~
 
-Các giá trị là ví dụ, không phải baseline. `requests` ảnh hưởng scheduling/capacity reservation theo cluster; `limits` ràng buộc tài nguyên theo cơ chế runtime. Một giới hạn memory 1536 MiB không có nghĩa nên đặt `-Xmx1536m`.
+Values are illustrative, not baselines. `requests` drive cluster scheduling/capacity reservation; `limits` cap resources per runtime mechanism. A 1536 MiB memory limit does not mean setting `-Xmx1536m`.
 
-Process Tomcat cần ngân sách cho:
+The Tomcat process needs budget for:
 
 - Java heap used/committed.
 - Metaspace, code cache, GC structures.
-- NIO/direct buffers, TLS buffers và JNI libraries.
+- NIO/direct buffers, TLS buffers, and JNI libraries.
 - Native thread stacks/Executor workers.
-- Log/temp/tmpfs memory accounting và các process phụ trong container nếu có.
+- Log/temp/tmpfs memory accounting and any helper processes in the container.
 
-Nếu heap gần bằng memory limit, kernel có thể OOM kill container dù JVM heap chưa báo `OutOfMemoryError: Java heap space`. Dùng JMX/GC/RSS/cgroup metrics để đo peak dưới workload thật; không suy từ `-Xmx` rằng đó là toàn bộ process footprint.
+If heap approaches the memory limit, the kernel may OOM-kill the container before the JVM throws `OutOfMemoryError: Java heap space`. Use JMX/GC/RSS/cgroup metrics to measure peak usage under real load; never assume `-Xmx` equals total process footprint.
 
-Ephemeral storage limit và `emptyDir.sizeLimit` có thể khác về phạm vi/accounting. Một Pod có log file tăng không giới hạn có thể bị evict vì disk pressure, dù còn nhiều RAM.
+Ephemeral storage limits and `emptyDir.sizeLimit` differ in scope/accounting. A Pod with unbounded log growth can be evicted for disk pressure even with plenty of free RAM.
 
-## 34. Rootless runtime khác với process non-root
+## 34. Rootless Runtime vs. Non-Root Process
 
-Ba khái niệm không đồng nhất:
+Three distinct concepts:
 
-1. `USER 10001` trong image: chỉ định mặc định identity của **process trong container**.
-2. `runAsNonRoot` của Kubernetes: áp yêu cầu không chạy dưới UID 0 cho container.
-3. **Rootless container runtime/user namespace:** engine chạy với quyền hạn chế trên host hoặc ánh xạ user IDs theo namespace; behavior của storage/network khác runtime truyền thống.
+1. `USER 10001` in an image: sets the default identity of the **process inside the container**.
+2. Kubernetes `runAsNonRoot`: enforces that the container does not run under UID 0.
+3. **Rootless container runtime/user namespaces:** the engine itself runs unprivileged on the host or maps user IDs across namespaces; storage/network behavior differs from traditional runtimes.
 
-Một container rootless chưa chắc ứng dụng bên trong đã được cấu hình UID/GID và file permissions tối thiểu như mong muốn. Ngược lại, chạy app dưới UID 10001 trong một runtime do root quản lý vẫn hữu ích nhưng không đồng nghĩa host engine rootless.
+A rootless container runtime does not ensure the app inside uses minimal UID/GID and file permissions as intended. Conversely, running the app as UID 10001 under a root-managed runtime is still valuable, though it does not make the host engine rootless.
 
-Để đánh giá môi trường thực, kiểm tra cả process identity, container privileges, capabilities, namespace policies và host mounts. Không quảng cáo “rootless” chỉ vì Dockerfile có `USER tomcatapp`.
+To evaluate a real environment, inspect process identity, container privileges, capabilities, namespace policies, and host mounts. Never claim "rootless" solely because a Dockerfile contains `USER tomcatapp`.
 
-## 35. Seccomp, capabilities và privilege escalation
+## 35. Seccomp, Capabilities, and Privilege Escalation
 
-Một security context phổ biến trên Linux:
+A common Linux security context:
 
 ~~~yaml
 securityContext:
@@ -847,49 +847,49 @@ securityContext:
     type: RuntimeDefault
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- `allowPrivilegeEscalation: false` hạn chế việc process tăng quyền qua các cơ chế như setuid trong ngữ cảnh được hỗ trợ.
-- `capabilities.drop: [ALL]` bỏ các Linux capabilities bổ sung khỏi process theo policy.
-- `seccompProfile.type: RuntimeDefault` dùng syscall filtering profile mặc định của runtime nếu được hỗ trợ.
-- Rootfs read-only hạn chế thay đổi code/config trên writable container layer.
+- `allowPrivilegeEscalation: false` prevents processes from gaining extra privileges via mechanisms like setuid in supported contexts.
+- `capabilities.drop: [ALL]` strips extra Linux capabilities from the process per policy.
+- `seccompProfile.type: RuntimeDefault` applies the runtime's default syscall filter where supported.
+- Read-only rootfs prevents mutating code/configs in the container's writable layer.
 
-Không bật `privileged: true`, `hostPID`, `hostNetwork` hoặc mount Docker socket để sửa lỗi Tomcat startup. Các lựa chọn đó có thể làm biên giới bảo mật suy yếu nghiêm trọng.
+Never enable `privileged: true`, `hostPID`, `hostNetwork`, or Docker socket mounts to fix Tomcat startup errors. Those weaken security boundaries severely.
 
-Một số native libraries/JVM diagnostics có thể cần syscalls hoặc permissions đặc biệt; khi seccomp chặn, phải điều tra event/log và chỉ thay policy ở mức được phê duyệt. Không disable tất cả sandbox controls để làm một lệnh `jcmd` hoạt động.
+Some native libraries/JVM diagnostics require specific syscalls or permissions; if seccomp blocks one, examine events/logs and adjust policy strictly through approved channels. Never disable all sandbox controls just to run `jcmd`.
 
-## 36. Network isolation vẫn bắt buộc
+## 36. Network Isolation Remains Mandatory
 
-Một Pod non-root có rootfs read-only vẫn có thể truy cập một database hoặc endpoint nội bộ nếu mạng cho phép. Các rủi ro còn lại:
+A non-root Pod with read-only rootfs can still reach databases or internal endpoints if networking allows it. Remaining risks:
 
-- Ingress cho phép bypass authentication gateway.
-- Admin/Manager/JMX endpoint bị public.
-- Backend HTTP không dùng TLS khi network threat model yêu cầu encryption.
-- Service có egress không giới hạn và token bị lộ.
-- Các Connector nội bộ (AJP, debugging) không được hạn chế mạng.
+- Ingress permitting bypass of authentication gateways.
+- Publicly exposed Admin/Manager/JMX endpoints.
+- Unencrypted backend HTTP when the threat model demands TLS.
+- Unrestricted service egress allowing token exfiltration.
+- Unprotected internal Connectors (AJP, debugging).
 
-Các biện pháp tương ứng:
+Corresponding mitigations:
 
-1. Chỉ public ingress/ports cần thiết.
-2. Dùng Kubernetes NetworkPolicy hoặc firewall/mesh policy có chức năng enforce thật.
-3. Không triển khai Tomcat Manager/Host Manager nếu không cần.
-4. Nếu phải quản trị, tách endpoint và yêu cầu authentication/TLS/authorization.
-5. Kiểm tra forwarded headers từ proxy tin cậy, không tin mọi `X-Forwarded-For`.
-6. Bảo vệ metrics/JMX/Actuator/heap dump, tránh tiết lộ secrets và cấu hình.
+1. Expose only required ingress ports.
+2. Enforce Kubernetes NetworkPolicies or firewall/mesh policies that genuinely block unwanted traffic.
+3. Omit Tomcat Manager/Host Manager unless strictly needed.
+4. When management is required, isolate endpoints and enforce auth/TLS/authorization.
+5. Validate forwarded headers only from trusted proxies, never arbitrary `X-Forwarded-For`.
+6. Protect metrics/JMX/Actuator/heap dumps to avoid exposing secrets and configs.
 
-**Non-root và immutable image giảm blast radius, không thay thế application-layer security.**
+**Non-root and immutable images shrink blast radius; they do not replace application-layer security.**
 
-## 37. Một quy trình xác minh artifact đang chạy
+## 37. Process to Verify the Running Artifact
 
-Một release nên có ba lớp bằng chứng:
+A release should carry three layers of evidence:
 
-| Lớp | Câu hỏi | Bằng chứng |
+| Layer | Question | Evidence |
 |---|---|---|
-| Source/build | Binary có được build từ commit đã duyệt? | Commit ID, CI run, artifact checksum, provenance |
-| Registry/deploy | Image có đúng digest đã duyệt? | Registry digest, manifest/image reference, deployment revision |
-| Runtime | Pod thực đang chạy image/UID/permissions đúng? | Pod imageID, securityContext, process identity, file mounts |
+| Source/build | Was the binary built from an approved commit? | Commit ID, CI run, artifact checksum, provenance |
+| Registry/deploy | Does the image match the approved digest? | Registry digest, manifest/image reference, deployment revision |
+| Runtime | Is the live Pod running the right image/UID/permissions? | Pod `imageID`, `securityContext`, process identity, file mounts |
 
-Một số lệnh đọc-only tham khảo trên staging:
+Read-only reference commands on staging:
 
 ~~~bash
 kubectl get deployment orders-tomcat -n staging -o yaml
@@ -897,125 +897,125 @@ kubectl get pods -n staging -l app=orders-tomcat -o wide
 kubectl get pod -n staging <POD_NAME> -o jsonpath='{.status.containerStatuses[*].imageID}'
 ~~~
 
-`<POD_NAME>` là placeholder; không chạy nguyên. Output `imageID` có thể sử dụng format theo runtime/registry, cần đối chiếu đúng dạng digest với release record. `kubectl get ... -o yaml` có thể lộ env hoặc secret references, nên chỉ chia sẻ phần cần thiết sau khi lọc.
+`<POD_NAME>` is a placeholder; do not run verbatim. `imageID` formatting varies by runtime/registry, so match the digest properly against the release record. `kubectl get ... -o yaml` may display env vars or secret references; share only filtered excerpts.
 
-Nếu deployment spec trỏ đúng digest nhưng Pod cũ vẫn còn đang nhận traffic, chưa thể tuyên bố rollout hoàn tất. Kiểm tra replica revisions, startup time, readiness và imageID của **toàn bộ Pod mục tiêu**.
+If the Deployment spec points to the right digest while old Pods still receive traffic, rollout is incomplete. Verify replica revisions, startup times, readiness, and `imageID` across **all target Pods**.
 
-## 38. Runbook khi gặp Permission denied hoặc Read-only file system
+## 38. Runbook for Permission Denied or Read-Only File System
 
-Quy trình ưu tiên khi thấy lỗi:
+Prioritized workflow when encountering errors:
 
-1. **Xác định exact path** bị từ chối trong log/stack trace.
-2. **Xác định PID/UID/GID** của Tomcat thực trong Pod.
-3. **Xác định volume mount** và rootfs policy đang áp dụng vào path đó.
-4. **Xem owner/group/mode/ACL** và quyền traverse của parent directories.
-5. **Phân loại path**: code/config/secret đáng lẽ read-only hay temp/work/data đáng lẽ writable?
-6. **Sửa nguồn cấu hình đúng**: image build ownership, mount, UID/GID/fsGroup, hoặc ứng dụng đang ghi sai chỗ.
-7. **Triển khai canary và test** chức năng liên quan, xác nhận không mở rộng quyền không cần thiết.
-8. **Rollback** nếu rủi ro production lớn, giữ bằng chứng phục vụ root-cause analysis.
+1. **Identify the exact denied path** from logs/stack traces.
+2. **Identify the live Tomcat PID/UID/GID** inside the Pod.
+3. **Identify the volume mount** and rootfs policy covering that path.
+4. **Inspect owner/group/mode/ACL** and parent directory traverse rights.
+5. **Classify the path:** should code/config/secrets stay read-only, or should temp/work/data be writable?
+6. **Fix the right configuration source:** build ownership, mounts, UID/GID/`fsGroup`, or misdirected app writes.
+7. **Canary deploy and test** related features, confirming no excessive permissions were opened.
+8. **Roll back** if production risk is high, preserving evidence for root-cause analysis.
 
-Ví dụ nếu lỗi là JSP compiler không tạo được class dưới `work`, giải pháp thường là writable work mount đúng quyền, **không** đổi cả `CATALINA_HOME` thành mode 0777.
+For example, if the JSP compiler cannot create classes under `work`, the fix is normally a properly permissioned writable `work` mount—**never** setting `CATALINA_HOME` to `0777`.
 
-Nếu lỗi là Tomcat muốn ghi vào `webapps/orders/WEB-INF/classes`, phải điều tra code library đang sinh file tại nơi chứa mã; nên chuyển output sang runtime temp/data path thay vì cho phép sửa webapp code.
+If Tomcat attempts to write into `webapps/orders/WEB-INF/classes`, investigate why a library writes into the code folder and redirect output to a runtime temp/data path instead of making webapp code writable.
 
-## 39. Bảng tình huống lỗi thường gặp
+## 39. Common Failure Scenarios Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh/xử lý |
+| Symptom | Possible cause | Verification / fix |
 |---|---|---|
-| Tomcat khởi động thất bại sau bật non-root | Owner/mode của `work`, `temp`, `logs` không phù hợp | UID/GID, mounts, startup log |
-| Docker chạy được, Kubernetes bị 404 | Volume mount che `webapps` hoặc app chưa deploy | Pod mounts, docBase, Context logs |
-| WAR không giải nén được | `webapps` read-only, `unpackWARs` cần ghi | Pre-explode build hoặc đổi deployment approach |
-| JSP trả 500 lần đầu | Compiler không ghi được `work` hoặc thiếu Jasper | work mount, JSP stack trace |
-| File upload lỗi với request lớn | Temp hết quota, multipart buffering | emptyDir usage/limits, request sizes |
-| Log file không sinh ra | JULI/access log path read-only | Logging config, writable mount/collector |
-| Keystore lỗi Permission denied | Secret mode/group/traverse không đúng | Secret mount, UID/GID, TLS init |
-| App chạy bằng UID 0 dù Dockerfile có USER | Runtime securityContext/entrypoint override | Process identity, Pod spec |
-| Image tag giống nhau nhưng Pod khác mã | Mutable tag, cache/pull policy hoặc revision | imageID/digest, release record |
-| `OOMKilled` dù heap còn trống | Native buffers, thread stacks, tmpfs hoặc memory limits | RSS/cgroup/NMT/GC |
-| Pod evicted vì disk | Logs/tmp/work lớn, ephemeral storage pressure | Node/Pod storage metrics |
-| ConfigMap mount làm mất server.xml | Mount directory che config gốc | volumeMounts, mount path/layout |
-| Khi restart mất upload/session | Dùng `emptyDir` cho dữ liệu bền vững | Dữ liệu lifecycle, external storage |
-| Root init container sửa permission mỗi startup | Chưa provision volume ownership đúng | CSI driver/fsGroup/build permissions |
-| JMX/diagnostics không dùng được với hardened Pod | Quyền attach/security policy | Approved exporter/diagnostic workflow |
+| Tomcat fails startup after enabling non-root | Wrong owner/mode on `work`, `temp`, `logs` | UID/GID, mounts, startup logs |
+| Works in Docker, 404 in Kubernetes | Volume mount shadows `webapps` or app undeployed | Pod mounts, `docBase`, Context logs |
+| WAR fails to unpack | `webapps` read-only while `unpackWARs` writes | Pre-explode in build or adjust deployment method |
+| JSP returns 500 on first hit | Compiler cannot write `work` or Jasper missing | `work` mount, JSP stack trace |
+| Large file uploads fail | Temp quota exhausted, multipart buffering | `emptyDir` usage/limits, request sizes |
+| Log files not created | JULI/access log path read-only | Logging config, writable mount/collector |
+| Keystore fails Permission denied | Wrong secret mode/group/traverse rights | Secret mount, UID/GID, TLS init |
+| App runs as UID 0 despite Dockerfile USER | Runtime `securityContext`/entrypoint override | Process identity, Pod spec |
+| Same image tag yet Pods run different code | Mutable tag, cache/pull policy, or revision lag | `imageID`/digest, release record |
+| `OOMKilled` with free heap | Native buffers, thread stacks, tmpfs, or tight limits | RSS/cgroup/NMT/GC |
+| Pod evicted for disk | Large logs/tmp/work, ephemeral storage pressure | Node/Pod storage metrics |
+| ConfigMap mount hides `server.xml` | Directory mount shadowed base configs | `volumeMounts`, mount paths/layout |
+| Uploads/sessions lost on restart | Using `emptyDir` for durable data | Data lifecycle, external storage |
+| Root init container fixes perms every boot | Volume ownership not provisioned cleanly | CSI driver/`fsGroup`/build permissions |
+| JMX/diagnostics fail on hardened Pod | Attach/security policy restrictions | Approved exporter/diagnostic workflow |
 
-Không tự tăng quyền hoặc cho Pod chạy privileged vì thấy một lỗi permission. Mỗi hàng cần được gắn với **path, volume type và process thực**.
+Never escalate privileges or switch a Pod to privileged just because of a permission error. Tie every row to a **real path, volume type, and process**.
 
-## 40. Bài lab A: từ Tomcat chạy root sang non-root
+## 40. Lab A: From Root Tomcat to Non-Root
 
-**Mục tiêu:** đo sự khác biệt giữa việc Dockerfile có `USER` và Tomcat thực sự hoạt động với ownership đúng.
+**Objective:** observe the difference between merely putting `USER` in a Dockerfile and Tomcat running cleanly with proper ownership.
 
-### Chuẩn bị
+### Preparation
 
-- Một WAR staging không chứa secret và có `/health` hoặc endpoint đơn giản.
-- Base Tomcat/JDK đã được duyệt, đúng Java/Servlet compatibility.
-- Image được build trong CI/lab, không dùng cluster production.
-- Một tài khoản numeric UID/GID do lab chọn, ví dụ 10001.
+- A staging WAR without secrets, exposing `/health` or a simple endpoint.
+- Approved Tomcat/JDK base matching Java/Servlet compatibility.
+- Image built in CI/lab, never using production clusters.
+- A lab-chosen numeric UID/GID, e.g. 10001.
 
-### Các bước
+### Steps
 
-1. Build một image theo Dockerfile ở mục 6, thay version/base digest đúng.
-2. Khởi chạy container bằng non-root user và port 8080.
-3. Kiểm tra process identity và HTTP endpoint.
-4. Quan sát ownership của `conf`, `webapps`, `work`, `temp` và `logs`.
-5. Thử một endpoint tạo temporary file vào đường được phép.
-6. Thử một tình huống JSP nếu WAR có JSP.
-7. Dừng rồi tạo lại container từ cùng image digest; xác nhận code version không thay đổi.
+1. Build an image from the section 6 Dockerfile, substituting proper version/base digest.
+2. Run the container as non-root on port 8080.
+3. Verify process identity and HTTP endpoint.
+4. Inspect ownership of `conf`, `webapps`, `work`, `temp`, and `logs`.
+5. Exercise an endpoint creating a temporary file in a permitted path.
+6. Test a JSP route if the WAR contains JSPs.
+7. Stop and recreate the container from the same image digest; confirm code version stayed identical.
 
-### Kết quả mong đợi
+### Expected Results
 
-- Process không có UID 0.
-- HTTP request thành công và logs/temporary files được ghi ở đường dự định.
-- Không có yêu cầu cấp `chmod 777` hoặc chạy privileged.
-- Recreating container từ cùng image không phụ thuộc thay đổi thủ công ở container cũ.
+- Process does not run as UID 0.
+- HTTP requests succeed and logs/temp files land in intended directories.
+- No need for `chmod 777` or privileged mode.
+- Recreating the container from the same image does not rely on manual edits inside the old container.
 
-## 41. Bài lab B: read-only root filesystem
+## 41. Lab B: Read-Only Root Filesystem
 
-**Mục tiêu:** phát hiện mọi đường write còn ẩn và chuẩn hóa volume mounts.
+**Objective:** uncover hidden write paths and standardize volume mounts.
 
-1. Chuẩn bị image đã có webapp exploded hoặc cách deploy không ghi vào `webapps` lúc start.
-2. Triển khai Pod staging với `readOnlyRootFilesystem: true`.
-3. Mount writable `work`, `temp`, `logs` với quota như đã thiết kế.
-4. Chạy smoke tests: HTTP GET, Servlet/JSP, multipart upload giới hạn, session, error handling.
-5. Thu log Permission denied/Read-only file system và xác định exact path.
-6. Sửa code/runtime config/mount theo từng lỗi.
-7. Thử giới hạn temp/log và quan sát hệ thống xử lý lỗi khi quota cạn.
-8. Xóa/tạo lại Pod để kiểm tra dữ liệu tạm biến mất nhưng code vẫn nguyên.
+1. Prepare an image with an exploded webapp or deployment method that does not write into `webapps` at startup.
+2. Deploy a staging Pod with `readOnlyRootFilesystem: true`.
+3. Mount writable `work`, `temp`, and `logs` with planned quotas.
+4. Run smoke tests: HTTP GET, Servlet/JSP, bounded multipart upload, sessions, error handling.
+5. Capture Permission denied/Read-only file system logs and identify exact paths.
+6. Fix code/runtime config/mounts per error.
+7. Test filling temp/log quotas and observe error handling.
+8. Delete/recreate the Pod to confirm temporary data vanishes while code stays intact.
 
-Không ghi thử vào directory chứa secret hoặc code production chỉ để chứng minh rootfs là read-only. Sử dụng staging image và test resources riêng.
+Never test writes against directories holding production secrets or code just to prove rootfs is read-only. Use staging images and isolated test resources.
 
-Bảng đánh giá:
+Evaluation table:
 
-| Hạng mục | Dự kiến | Thực đo |
+| Item | Expected | Observed |
 |---|---|---|
-| Image ID | Digest đã duyệt | Ghi lại |
-| Process UID/GID | 10001/10001 | Ghi lại |
-| Rootfs | Read-only | Ghi lại |
-| `webapps` | Code chỉ đọc, deploy được | Ghi lại |
-| `work`/`temp` | Writable, quota đủ | Ghi lại |
-| Secret file | Read-only, hạn chế quyền | Ghi lại |
-| HTTP + JSP + upload | Hoạt động | Ghi lại |
-| Resource usage | Trong ngân sách | Ghi lại |
-| Pod recreation | Khởi động lại ổn | Ghi lại |
+| Image ID | Approved digest | Record |
+| Process UID/GID | 10001/10001 | Record |
+| Rootfs | Read-only | Record |
+| `webapps` | Read-only code, deploys cleanly | Record |
+| `work`/`temp` | Writable, adequate quota | Record |
+| Secret files | Read-only, restricted permissions | Record |
+| HTTP + JSP + upload | Functional | Record |
+| Resource usage | Within budget | Record |
+| Pod recreation | Restarts cleanly | Record |
 
-## 42. Bài lab C: mount và quyền group
+## 42. Lab C: Mounts and Group Permissions
 
-**Mục tiêu:** hiểu vì sao `fsGroup` không thể thay thế việc thiết kế storage ownership.
+**Objective:** understand why `fsGroup` does not replace proper storage ownership design.
 
-Trong môi trường test đã được phép:
+In an authorized test environment:
 
-1. Tạo volume chỉ cho phép owner UID 10001 ghi, directory mode 0700.
-2. Chạy Pod với `runAsUser: 10001` và xác minh ghi thành công.
-3. Chạy cấu hình dùng UID 20001, kiểm tra hành vi nếu policy cho phép.
-4. Thử group-based access bằng group được cấp phép và mode directory phù hợp.
-5. Ghi lại khác biệt giữa `emptyDir` và volume driver mà cluster đang dùng.
-6. Kiểm tra parent directory traverse permissions và mounted readOnly flag.
-7. Hoàn nguyên cấu hình về bản non-root đã được duyệt.
+1. Create a volume writable only by owner UID 10001, directory mode `0700`.
+2. Run a Pod with `runAsUser: 10001` and confirm writes succeed.
+3. Run a configuration using UID 20001 and inspect behavior if policy permits.
+4. Test group-based access with an authorized group and matching directory mode.
+5. Record differences between `emptyDir` and your cluster's volume driver.
+6. Check parent directory traverse permissions and mounted `readOnly` flags.
+7. Revert to the approved non-root configuration.
 
-Bài lab phải dùng volume riêng không chứa dữ liệu thật. **Không chạy `chown -R` hay `chmod -R` trên shared production PVC** vì có thể làm gián đoạn ứng dụng khác hoặc thay đổi quyền dữ liệu.
+This lab must use a dedicated volume without real data. **Never run `chown -R` or `chmod -R` on shared production PVCs**, as that can disrupt other apps or alter data permissions.
 
-## 43. Canary và rollback của một image hardened
+## 43. Canary and Rollback of a Hardened Image
 
-Khi chuyển từ image runtime writable/root sang non-root + rootfs read-only, nên thực hiện theo từng nấc:
+When migrating from a writable/root image to non-root + read-only rootfs, progress step-by-step:
 
 ~~~text
 Review Dockerfile + UID/GID + writable paths
@@ -1035,62 +1035,62 @@ Increase replica/traffic gradually
 Complete or rollback image+config versions
 ~~~
 
-Cần đánh giá:
+Evaluate:
 
-- App có khai báo resources/Connector đúng topology?
-- WAR/JSP có chạy khi webapps chỉ đọc?
-- Temp/logs có đủ quota với peak workload?
-- Có PVC/Secret mounts cần được provision ownership trước?
-- Pod có recover sau node restart hoặc re-scheduling?
-- Có endpoint nào tạo file vào path không cho phép không?
-- Có rủi ro session loss/duplicate processing trong rollout không?
-- Rollback image có tương thích DB schema và config mới không?
+- Does the app declare resources/Connectors matching topology?
+- Do WARs/JSPs run when `webapps` is read-only?
+- Do `temp`/`logs` have sufficient quota at peak load?
+- Do any PVC/Secret mounts need pre-provisioned ownership?
+- Does the Pod recover after node restarts or rescheduling?
+- Do any endpoints write into disallowed paths?
+- Are there session loss/duplicate processing risks during rollout?
+- Is the rollback image compatible with the new DB schema and configs?
 
-Rollback phải xác định được **image digest, manifest revision và phiên bản cấu hình**. Nếu chỉ rollback tag nhưng registry đã bị overwrite, không bảo đảm quay về artifact cũ.
+Rollback must pinpoint **image digest, manifest revision, and configuration version**. Rolling back a tag whose registry entry was overwritten does not guarantee returning to the previous artifact.
 
-## 44. Checklist production
+## 44. Production Checklist
 
-**Image và supply chain**
+**Images and supply chain**
 
-- Bản JDK, Tomcat, WAR libraries được quản lý phiên bản và đã vá.
-- Build từ source commit rõ, dependencies khóa và build log được giữ.
-- Image được deploy theo digest, có SBOM/provenance/scan theo policy.
-- Không có secret hoặc private key trong Docker image layers.
-- Không chỉnh JAR/config bằng tay trong Pod đang phục vụ traffic.
-- Có canary, rollback và kiểm tra artifact checksum.
+- JDK, Tomcat, and WAR libraries are version-managed and patched.
+- Builds trace to clear source commits with locked dependencies and retained build logs.
+- Images deploy by digest with SBOM/provenance/scans per policy.
+- No secrets or private keys inside Docker image layers.
+- No hand-editing JARs/configs inside live traffic-serving Pods.
+- Canary, rollback, and artifact checksum checks are in place.
 
-**User, permission, runtime**
+**Users, permissions, runtime**
 
-- Process Tomcat chạy UID/GID non-root được xác minh trên live Pod.
-- Không cần privileged, hostPath nhạy cảm, hostPID hoặc Docker socket.
-- Drop capabilities không cần thiết, `allowPrivilegeEscalation: false` và seccomp phù hợp.
-- Rootfs read-only khi thiết kế cho phép.
-- Code, JAR, scripts và config chỉ đọc; temp/work writable có quota.
-- Không có directory/file `0777` để xử lý lỗi permission.
-- Secret/keystore read-only với group/mode nhỏ nhất khả thi.
-- Volume ownership và `fsGroup`/CSI behavior đã được kiểm chứng thực.
+- Tomcat process runs under non-root UID/GID verified on live Pods.
+- No `privileged`, sensitive `hostPath`, `hostPID`, or Docker socket mounts.
+- Unnecessary capabilities dropped; `allowPrivilegeEscalation: false` and seccomp enabled.
+- Rootfs is read-only where design allows.
+- Code, JARs, scripts, and configs are read-only; temp/work are writable with quotas.
+- No `0777` files/directories used to bypass permission errors.
+- Secrets/keystores are read-only with minimal group/mode permissions.
+- Volume ownership and `fsGroup`/CSI behavior verified in practice.
 
-**Tomcat và ứng dụng**
+**Tomcat and application**
 
-- `CATALINA_HOME`/`CATALINA_BASE`, Host/Context/docBase xác định rõ.
-- WAR deploy không cần ghi đè mã lúc runtime hoặc có cơ chế được phép.
-- JSP, upload, session, JNDI, TLS, logging được smoke test.
-- Tomcat Connector bind address/port phù hợp với Ingress/Service.
-- Không public Manager, JMX, debug hoặc đường chứa secrets.
-- JVM heap/native memory, FD, logs và ephemeral storage trong ngân sách.
-- Readiness/liveness, graceful shutdown và network policies phù hợp.
-- Có dashboard 5xx, latency, GC, disk/temp usage và restart/OOM events.
+- `CATALINA_HOME`/`CATALINA_BASE`, Host/Context/`docBase` clearly defined.
+- WAR deployment needs no runtime code overwrites or uses an approved mechanism.
+- JSP, uploads, sessions, JNDI, TLS, and logging smoke-tested.
+- Tomcat Connector bind address/port matches Ingress/Service.
+- No public exposure of Manager, JMX, debug ports, or secret paths.
+- JVM heap/native memory, FDs, logs, and ephemeral storage stay within budget.
+- Readiness/liveness, graceful shutdown, and network policies properly configured.
+- Dashboards cover 5xx, latency, GC, disk/temp usage, and restart/OOM events.
 
-**Bằng chứng cuối rollout**
+**Final rollout evidence**
 
-- Toàn bộ replicas mục tiêu dùng đúng imageID/digest.
-- Process UID/GID và mount permissions đúng.
-- API nghiệp vụ hoạt động, không chỉ Pod Running.
-- Không có Permission denied, Read-only filesystem hoặc lỗi WAR/JSP.
-- Có release record và quy trình rollback đã kiểm chứng.
+- All target replicas run the exact `imageID`/digest.
+- Process UID/GID and mount permissions verified.
+- Business APIs function properly, not just Pod `Running`.
+- Zero Permission denied, Read-only filesystem, or WAR/JSP errors.
+- Release record and tested rollback procedure archived.
 
-## 45. Kết luận
+## 45. Conclusion
 
-Ba nguyên tắc bổ trợ nhau: **image bất biến giúp phát hành một artifact có thể truy vết**, **tài khoản không đặc quyền giảm quyền của Tomcat process**, và **quyền tệp/mounts tối thiểu giữ mã, cấu hình và bí mật ở trạng thái chỉ đọc trong khi vẫn cho phép runtime ghi dữ liệu cần thiết**.
+The three principles reinforce one another: **immutable images deliver traceable artifacts**, **non-root accounts limit the Tomcat process's privileges**, and **least-privilege file/mount permissions keep code, configs, and secrets read-only while granting runtime writes only where needed**.
 
-Đối với Tomcat, điểm khó không phải chỉ thêm `USER 10001` hoặc `readOnlyRootFilesystem: true` mà là hiểu đúng `CATALINA_BASE`, WAR extraction, JSP compilation, logs, upload temp, session, secrets và storage driver. Một cấu hình production đáng tin phải được kiểm chứng trên **live Pod** với image digest, UID/GID, mode/mounts và HTTP smoke tests, rồi triển khai canary có rollback. Khi thực hiện đúng, hardening cải thiện bảo mật mà không biến vận hành Java servlet container thành chuỗi lỗi permission khó dự đoán.
+For Tomcat, the challenge is not merely adding `USER 10001` or `readOnlyRootFilesystem: true`, but properly handling `CATALINA_BASE`, WAR extraction, JSP compilation, logs, upload temp, sessions, secrets, and storage drivers. A trustworthy production setup must be verified on **live Pods** across image digests, UID/GIDs, modes/mounts, and HTTP smoke tests, then rolled out via canary with rollback ready. Done right, hardening strengthens security without turning Java servlet container operations into unpredictable permission errors.

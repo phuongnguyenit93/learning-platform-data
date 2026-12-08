@@ -1,123 +1,123 @@
-# Hành vi phân trang khi item bị xóa (Deleted item behavior)
+# Pagination behavior when items are deleted (Deleted item behavior)
 
-Một danh sách có thể thay đổi giữa hai lần tải trang. Item đã đọc bị xóa, item tiếp theo biến mất hoặc quyền truy cập bị thu hồi. Nếu API coi tập dữ liệu luôn cố định, nó có thể bỏ sót bản ghi, trả trùng, làm hỏng cursor hoặc dùng một nhánh dự phòng bỏ điều kiện phân quyền.
+A list can change between two page loads. An already-read item is deleted, the next item disappears, or access permissions are revoked. If an API assumes the dataset is always fixed, it can skip records, return duplicates, break cursors, or fall back to a branch that drops authorization conditions.
 
-Đây không chỉ là vấn đề trải nghiệm. Các tham số xem dữ liệu đã xóa, tombstone, tổng số, cache và snapshot lịch sử đều có thể làm lộ thông tin hoặc giữ quyền đọc lâu hơn chính sách cho phép.
+This is not merely a UX issue. Parameters for viewing deleted data, tombstones, totals, caches, and historical snapshots can all leak information or retain read permissions longer than policy permits.
 
-Bài học thuộc chương **Pagination Security** trong bảo mật logic nghiệp vụ. Trọng tâm là định nghĩa việc xóa có ý nghĩa gì đối với từng trang, thiết kế cursor tiếp tục được khi phù hợp và giữ nguyên ranh giới tenant, scope cùng hiệu lực truy cập.
+This lesson belongs to the **Pagination Security** chapter in business logic security. The focus is defining what deletion means for each page, designing resilient cursors where appropriate, and preserving tenant boundaries, scopes, and access validity.
 
-Ví dụ xuyên suốt là danh sách đề nghị mua hàng mà người dùng được phép xem.
+The running example is a purchase request list that the user is permitted to view.
 
-## 1. Phân biệt xóa, ẩn và không còn quyền
+## 1. Distinguish deleted, hidden, and no longer permitted
 
-Một item không xuất hiện trong trang có thể do nhiều nguyên nhân:
+An item may not appear on a page for several reasons:
 
-| Trường hợp | Ý nghĩa |
-|---|---|
-| Hard delete | Bản ghi nguồn không còn theo cơ chế lưu trữ tương ứng |
-| Soft delete | Bản ghi còn nhưng có dấu hiệu bị loại khỏi view hoạt động |
-| Lưu trữ hoặc archive | Có thể vẫn xem qua một view hoặc quyền riêng |
-| Chuyển owner hoặc thu hồi chia sẻ | Caller không còn thuộc scope được đọc |
-| Đổi trạng thái hoặc bộ lọc | Item không còn khớp tập truy vấn |
-| Projection hoặc cache chưa cập nhật | Các nguồn đọc chưa phản ánh cùng mốc |
+| Case | Meaning |
+| --- | --- |
+| Hard delete | The source record no longer exists per the corresponding storage mechanism |
+| Soft delete | The record exists but is marked excluded from the active view |
+| Archived | May still be viewable through a separate view or permission |
+| Owner transfer or share revocation | The caller is no longer within the readable scope |
+| Status or filter change | The item no longer matches the query set |
+| Stale projection or cache | Read sources do not yet reflect the same point in time |
 
-Không nên trả chi tiết những nguyên nhân này cho người không có quyền biết item tồn tại.
+Do not return the details of these causes to someone who is not permitted to know the item exists.
 
-Trong view hoạt động của ví dụ, dữ liệu trả về phải thỏa:
+In the example's active view, returned data must satisfy:
 
 ```text
-đúng tenant
-AND được phép đọc theo scope
-AND chưa bị xóa khỏi view này
-AND khớp bộ lọc
-AND nằm sau ranh giới cursor nếu có
+correct tenant
+AND permitted to read per scope
+AND not deleted from this view
+AND matches filters
+AND after cursor boundary if present
 ```
 
-Thiếu một điều kiện không được bù bằng việc item từng xuất hiện ở trang trước.
+A missing condition cannot be compensated by the fact that the item appeared on a previous page.
 
-### 1.1. Quyền đọc tại mốc nào?
+### 1.1. Read permission at which point in time?
 
-Cần xác định một trang phản ánh dữ liệu tại mốc đọc nào và quyền được kiểm tra theo chính sách nào.
+Determine which point in time a page reflects and under which policy permissions are evaluated.
 
-Một query đã đọc item trước khi thao tác xóa có hiệu lực có thể giữ một ảnh dữ liệu khác với query chạy sau đó. Nếu yêu cầu phải chặn tại một mốc mạnh hơn, cần cơ chế phối hợp tương ứng.
+A query that already read an item before a delete took effect may hold a different data image than a query running afterward. If blocking at a stronger boundary is required, a corresponding coordination mechanism is needed.
 
-Không hứa rằng mọi byte đang gửi sẽ tự biến mất ngay khi một transaction xóa commit. Hệ thống phải nêu bảo đảm thực tế về nguồn đọc, cache, replica và điểm cấp dữ liệu.
+Do not promise that bytes already in flight will vanish immediately once a delete transaction commits. The system must state realistic guarantees regarding read sources, caches, replicas, and data emission points.
 
-### 1.2. View hoạt động khác view lịch sử
+### 1.2. Active view differs from historical view
 
-Một bản ghi bị soft delete có thể cần giữ cho audit. Điều đó không có nghĩa endpoint danh sách thông thường được phép trả nó.
+A soft-deleted record may need retention for auditing. That does not mean regular list endpoints are permitted to return it.
 
-View lịch sử cần action và phạm vi riêng. Tham số includeDeleted chỉ thể hiện một đề nghị, không tự tạo quyền đọc dữ liệu đã xóa.
+Historical views need separate actions and scopes. An `includeDeleted` parameter only expresses a request, not self-granted permission to read deleted data.
 
-Nếu không hỗ trợ chế độ đó cho caller, không được bỏ điều kiện deleted rồi tiếp tục.
+If that mode is unsupported for the caller, do not drop the deleted condition and proceed.
 
-## 2. Vì sao offset có thể đổi ý nghĩa sau khi xóa?
+## 2. Why can offset change meaning after deletion?
 
-Giả sử thứ tự đang là:
+Suppose the current ordering is:
 
 ```text
 A, B, C, D, E, F
 pageSize = 2
 
-Trang đầu:
+First page:
     A, B
 ```
 
-Sau đó A bị xóa. Danh sách hiện tại:
+Then A is deleted. The current list is:
 
 ```text
 B, C, D, E, F
 ```
 
-Nếu trang sau lấy offset 2, kết quả có thể là D, E. C bị bỏ qua vì vị trí đã dịch.
+If the next page fetches offset 2, the result can be D, E. C is skipped because positions shifted.
 
-### 2.1. Đây không tự là bằng chứng vượt quyền
+### 2.1. This is not by itself proof of privilege escalation
 
-Skip hoặc duplicate có thể là hệ quả nhất quán dữ liệu của cách phân trang live. Nó không tự chứng minh một hàng ngoài tenant đã bị đọc.
+Skips or duplicates can be a data-consistency consequence of live pagination. They do not automatically prove an out-of-tenant row was read.
 
-Tuy nhiên, nếu API dùng danh sách để kiểm kê, lập batch hoặc giải thích “đã xem hết”, sự bỏ sót có thể làm sai quy trình nghiệp vụ.
+However, if the API uses lists for inventory, building batches, or asserting "all seen", omissions can corrupt business workflows.
 
-Cần công bố hợp đồng live hoặc snapshot, không diễn giải tổng số ở trang đầu như một cam kết rằng các offset sau sẽ duyệt đúng tập ban đầu.
+Publish either a live or snapshot contract, rather than interpreting the first page's total as a guarantee that subsequent offsets will traverse the exact initial set.
 
-### 2.2. Chèn và khôi phục cũng có thể làm dịch vị trí
+### 2.2. Inserts and restores can also shift positions
 
-Nếu một item mới được thêm trước vị trí đã đọc, offset tiếp theo có thể trả lại một item cũ.
+If a new item is inserted ahead of the read position, the next offset may return an old item again.
 
-Một item được khôi phục với khóa sắp xếp cũ cũng có thể nằm phía trước phần đã duyệt. API live cần nêu cách người dùng thấy dữ liệu đó, chẳng hạn bắt đầu một lượt đọc mới.
+An item restored with its old sort key can also land ahead of the already-traversed portion. Live APIs must state how users see such data, such as starting a new read traversal.
 
-Không suy ra rằng chuyển sang cursor sẽ tự tạo một ảnh chụp cố định của mọi item từ đầu đến cuối.
+Do not infer that switching to cursors automatically creates a fixed snapshot of every item from start to finish.
 
-### 2.3. Không dùng bỏ lọc làm cách lấp chỗ trống
+### 2.3. Do not drop filters as a way to fill gaps
 
-Khi một trang ít phần tử vì xóa hoặc thay đổi quyền, không được mở rộng scope, bỏ tenant, thêm dữ liệu đã xóa hoặc lấy item của owner khác để đủ pageSize.
+When a page has fewer elements due to deletions or permission changes, do not widen scope, drop tenant, include deleted data, or pull another owner's items to reach `pageSize`.
 
-PageSize là giới hạn của trang theo hợp đồng, không phải quyền nhận đúng từng ấy item từ bất kỳ nguồn nào.
+`PageSize` is a page ceiling per contract, not a right to receive that exact count of items from arbitrary sources.
 
-Nếu còn ít item hợp lệ, trang ngắn hoặc rỗng có thể là kết quả đúng.
+If few valid items remain, a short or empty page can be the correct result.
 
-## 3. Cursor theo ranh giới sắp xếp
+## 3. Cursors based on sort boundaries
 
-Một cách tiếp tục là giữ khóa sắp xếp cuối đã trả thay vì vị trí số thứ tự.
+One continuation approach is holding the last returned sort key instead of a numerical ordinal position.
 
-Giả sử view sắp:
+Suppose the view sorts by:
 
 ```text
-createdAt giảm dần, rồi id giảm dần
+createdAt descending, then id descending
 ```
 
-Trong ví dụ, createdAt không null và không đổi, id duy nhất trong phạm vi tenant. Hai trường tạo ranh giới xác định khi nhiều item có cùng thời điểm.
+In the example, `createdAt` is non-null and immutable, and `id` is unique within the tenant. Both fields establish a deterministic boundary when multiple items share the same timestamp.
 
-### 3.1. Anchor bị xóa không nhất thiết làm mất ranh giới
+### 3.1. A deleted anchor does not necessarily break the boundary
 
-Trang đầu trả A, B. Cursor giữ khóa của B.
+The first page returns A, B. The cursor stores B's key.
 
-Ngay cả khi B bị xóa, server vẫn có thể truy vấn các item nằm sau khóa đó nếu cursor đã được phát hành và xác minh theo hợp đồng.
+Even if B is deleted, the server can still query items after that key if the cursor was issued and verified per contract.
 
-Không nhất thiết tải lại bản ghi B để tiếp tục. Khóa của B là ranh giới đã được cấp, không phải bằng chứng B còn tồn tại hoặc caller vẫn được đọc B.
+It is not strictly necessary to reload record B to continue. B's key is an issued boundary, not proof B still exists or the caller can still read B.
 
-### 3.2. Truy vấn minh họa
+### 3.2. Illustrative query
 
-Với view cá nhân chỉ gồm các đề nghị người gọi sở hữu:
+For a personal view containing only requests owned by the caller:
 
 ```sql
 SELECT id,
@@ -138,67 +138,67 @@ WHERE tenant_id = :authorized_tenant_id
 ORDER BY created_at DESC, id DESC;
 ```
 
-Đây là phần điều kiện của trang tiếp theo. Repository áp dụng giới hạn số hàng có kiểm soát theo cơ sở dữ liệu thực tế.
+This is the next-page condition. The repository applies a controlled row limit appropriate to the actual database.
 
-Các placeholder là tham số bind. Trang đầu dùng cùng scope và thứ tự nhưng không có ranh giới tiếp tục.
+Placeholders are bound parameters. The first page uses the exact same scope and ordering without the continuation boundary.
 
-Nếu view cho phép quan hệ khác, thay predicate owner bằng policy phù hợp; không bỏ scope chỉ vì không tìm thấy anchor.
+If the view allows other relationships, replace the owner predicate with the appropriate policy; never drop scope just because the anchor wasn't found.
 
-### 3.3. Tiebreaker, độ chính xác và kiểu so sánh
+### 3.3. Tiebreaker, precision, and comparison types
 
-Chỉ dùng createdAt có thể bỏ hoặc lặp các item cùng timestamp. Cần khóa phụ làm thứ tự đủ xác định.
+Using `createdAt` alone can skip or duplicate items with identical timestamps. A secondary key is needed to make the ordering deterministic enough.
 
-Cursor phải giữ đúng độ chính xác và kiểu mà query sử dụng. Không làm tròn timestamp hoặc đổi ID sang một kiểu so sánh khác rồi dùng ranh giới không còn tương đương.
+Cursors must preserve the exact precision and types used by the query. Do not round timestamps or convert IDs to an incompatible comparison type and then use a non-equivalent boundary.
 
-Nếu hỗ trợ null hoặc trường sort có thể sửa, cần quy tắc riêng. Không mặc định mẫu truy vấn trên vẫn đúng cho mọi kiểu sort.
+If nulls or mutable sort fields are supported, dedicated rules are needed. Do not assume the sample query pattern above remains valid for every sort type.
 
-### 3.4. Cursor chỉ giữ anchorId cần kế hoạch khác
+### 3.4. Cursors storing only anchorId need a different plan
 
-Nếu cursor chỉ chứa ID và phải tải anchor để biết khóa sort, hard delete có thể làm thiếu dữ kiện.
+If a cursor holds only an ID and must load the anchor to discover sort keys, a hard delete can leave missing data.
 
-Có thể dùng state cursor phía server, dữ kiện tối thiểu còn được phép giữ hoặc chọn token có ranh giới đầy đủ theo thiết kế.
+You can use server-side cursor state, minimal data still permitted to retain, or choose a token carrying full boundaries per design.
 
-Nếu không thể tiếp tục hợp lệ, trả lỗi cursor không dùng được hoặc yêu cầu bắt đầu lại theo contract. Không reset ngầm về trang đầu, dùng offset 0 hay truy vấn anchor toàn cục ngoài tenant.
+If valid continuation is impossible, return an unusable-cursor error or require restarting per contract. Never silently reset to the first page, use offset 0, or query the anchor globally across tenants.
 
-Tombstone không luôn bắt buộc cho mọi kiểu cursor. Nó cũng không tự tạo quyền đọc dữ liệu đã xóa.
+Tombstones are not always mandatory for every cursor style. Nor do they automatically grant permission to read deleted data.
 
-## 4. Cursor là dữ liệu điều hướng có ràng buộc
+## 4. Cursors are bound navigation data
 
-Một cursor cần được gắn với ngữ cảnh đủ để không bị tái dùng sai:
+A cursor must bind to sufficient context to prevent misuse:
 
 ```text
-phiên bản cursor
-dataset hoặc view
-tenant đã xác minh
-subject hoặc phạm vi chia sẻ theo hợp đồng
-bộ lọc chuẩn hóa
-thứ tự sort
-chế độ dữ liệu hoạt động hoặc lịch sử
-ranh giới khóa hoặc tham chiếu state phía server
-thời hạn và phiên bản quyền cần thiết nếu áp dụng
+cursor version
+dataset or view
+verified tenant
+subject or sharing scope per contract
+normalized filters
+sort order
+active or historical data mode
+key boundary or server-side state reference
+expiration and necessary permission version if applicable
 ```
 
-Không cho caller thay tenant hoặc includeDeleted mà vẫn dùng cursor cũ như một grant rộng hơn.
+Do not let the caller change tenant or `includeDeleted` while reusing an old cursor as a broader grant.
 
-### 4.1. Bảo vệ tính toàn vẹn không thay thế quyền hiện tại
+### 4.1. Integrity protection does not replace current permissions
 
-Một token có thể được bảo vệ để phát hiện chỉnh sửa. Tuy nhiên, cursor được phát trước khi quyền bị thu hồi không tự giữ quyền đó mãi.
+A token can be protected to detect tampering. However, a cursor issued before permission revocation does not retain that permission forever.
 
-Cần kiểm tra quyền và scope hiện tại hoặc một mô hình quyền snapshot đã được cấp rõ ràng. Khóa sort không phải danh sách quyền.
+Check current permissions and scope, or an explicitly granted snapshot permission model. Sort keys are not an access control list.
 
-Một biểu diễn chỉ encode không tự che giấu nội dung. Nếu cursor có dữ kiện nhạy cảm, thiết kế phải bảo vệ hoặc tối thiểu hóa chúng phù hợp.
+An encoding-only representation does not automatically conceal content. If a cursor holds sensitive details, the design must protect or minimize them appropriately.
 
-### 4.2. Không gắn mọi lượt đọc live với sự tồn tại của anchor
+### 4.2. Do not tie every live read to anchor existence
 
-Một cursor live có thể hợp lệ dù anchor đã xóa hoặc caller không còn được đọc riêng anchor đó. Điều kiện tiếp tục vẫn dựa trên scope mới được phép và ranh giới đã xác minh.
+A live cursor can remain valid even if the anchor was deleted or the caller can no longer read that specific anchor. Continuation conditions still rely on the newly permitted scope and verified boundary.
 
-Nếu policy yêu cầu vô hiệu toàn lượt đọc khi phạm vi đổi, hãy làm theo contract đó. Không nhầm việc kiểm tra epoch quyền với yêu cầu mỗi anchor phải còn visibility như trước.
+If policy requires invalidating the entire read traversal when scope changes, follow that contract. Do not confuse checking a permission epoch with requiring every anchor to retain prior visibility.
 
-Một epoch của policy hoặc scope khác với epoch của từng item. Tăng hoặc kiểm tra sai loại epoch có thể làm mọi lần xóa bình thường khiến phân trang không thể tiếp tục.
+A policy or scope epoch differs from a per-item epoch. Incrementing or checking the wrong type of epoch can make every normal deletion break pagination continuation.
 
-## 5. Ví dụ Java: tiếp tục mà không tải lại anchor
+## 5. Java illustration: continuing without reloading the anchor
 
-Mã giả sau minh họa view live. Nó trả dữ liệu theo mốc đọc và chính sách nhất quán của nguồn, không khẳng định một thao tác xóa xảy ra sau query sẽ tự thay đổi response đang gửi.
+The pseudocode below illustrates a live view. It returns data per the source's read point and consistency policy, without claiming a delete occurring after the query will retroactively alter the response being sent.
 
 ```java
 Page<PurchaseRequestSummary> list(
@@ -249,414 +249,414 @@ Page<PurchaseRequestSummary> list(
 }
 ```
 
-Các lớp là cổng trừu tượng, không phải API của một framework cụ thể. Hợp đồng cần giữ:
+These classes are abstract ports, not a specific framework's APIs. Contracts to preserve:
 
-- VerifiedRequest chỉ được dựng từ nguồn xác thực đã kiểm chứng.
-- PageSize phải dương và có giới hạn đủ an toàn trước phép cộng 1.
-- VisibilityPolicy kiểm tra tenant, action, scope và quyền dùng view dữ liệu đã xóa nếu có.
-- CursorVerifier xử lý trang đầu hoặc cursor hợp lệ theo contract; không mặc định một token lỗi là trang đầu.
-- ReadVisibleAfter áp dụng đầy đủ scope, visibility, bộ lọc và ranh giới trước giới hạn hàng.
-- Các dữ kiện sort đến từ nguồn và được mã hóa đúng kiểu, độ chính xác.
-- SummaryMapper không thêm dữ liệu ngoài quyền qua label, field phụ hoặc join không được kiểm soát.
-- Không có bước tìm anchor toàn cục chỉ vì cursor chứa một ID.
-- Kết quả quyền hoặc dữ liệu cũ không được dùng vượt bảo đảm nhất quán mà hệ thống đã chọn.
+- `VerifiedRequest` must only be constructed from verified authentication sources.
+- `PageSize` must be positive and safely bounded before adding 1.
+- `VisibilityPolicy` verifies tenant, action, scope, and permission to use deleted-data views if any.
+- `CursorVerifier` handles first page or valid cursors per contract; never defaults a malformed token to the first page.
+- `ReadVisibleAfter` applies full scope, visibility, filters, and boundaries before row limits.
+- Sort keys originate from the source and are encoded with exact types and precision.
+- `SummaryMapper` does not add out-of-permission data via labels, extra fields, or unchecked joins.
+- No global anchor lookup occurs merely because the cursor carries an ID.
+- Stale permission or data results are never used beyond the system's chosen consistency guarantee.
 
-### 5.1. Cursor mới phải ở item cuối đã trả
+### 5.1. New cursor must point to the last returned item
 
-Giả sử lấy dư được A, B, C với pageSize bằng 2. Response trả A, B.
+Suppose lookahead fetches A, B, C with `pageSize` 2. The response returns A, B.
 
-Cursor tiếp theo phải dùng khóa B trong mô hình này. Nếu dùng C, trang sau có thể bỏ C dù nó chưa được trả.
+The next cursor must use B's key in this model. Using C's key can make the next page skip C even though it was never returned.
 
-Nếu C bị xóa trước trang sau, query sau B chỉ bỏ C theo visibility rồi tiếp tục. Không cần đổi scope để bù item đã mất.
+If C is deleted before the next page, the query after B simply skips C per visibility and continues. Do not change scope to compensate for the lost item.
 
-### 5.2. hasNext chỉ phản ánh mốc đọc
+### 5.2. `hasNext` only reflects the read point
 
-Có một item dư hợp lệ tại query không bảo đảm nó còn tồn tại hoặc được đọc ở request kế tiếp.
+Having a valid extra item at query time does not guarantee it still exists or remains readable on the next request.
 
-Nếu tất cả item sau cursor bị xóa hoặc mất quyền trước trang sau, một trang rỗng có thể là kết quả đúng của view live.
+If all items after the cursor are deleted or lose permissions before the next page, an empty page can be the correct live-view result.
 
-Không biến tình huống đó thành lỗi dữ liệu rồi reset cursor, trả lại trang cũ hoặc hiển thị tombstone ngoài chính sách.
+Do not treat that situation as a data error and reset the cursor, re-return the old page, or display out-of-policy tombstones.
 
-### 5.3. Nếu phải lọc bổ sung ngoài nguồn
+### 5.3. When supplemental filtering is needed outside the source
 
-Đôi khi một nguồn tìm kiếm chỉ trả candidate và hệ thống phải kiểm tra visibility ở nguồn có thẩm quyền.
+Sometimes a search source only returns candidates and the system must verify visibility at an authoritative source.
 
-Khi đó một lần đọc pageSize + 1 candidate chưa đủ để kết luận hasNext của tập được phép. Cần cơ chế tiến độ, đọc thêm có giới hạn và contract kết quả phù hợp.
+Then reading `pageSize + 1` candidates once is not enough to conclude `hasNext` of the permitted set. Bounded progress mechanisms, bounded over-fetching, and matching result contracts are needed.
 
-Không dùng số candidate ẩn để tiết lộ có bao nhiêu item đã xóa hoặc ngoài quyền. Nếu cần checkpoint nội bộ vượt qua các candidate, nó phải được bảo vệ, không lộ key nhạy cảm hoặc trở thành quyền đọc chúng.
+Do not use hidden candidate counts to disclose how many deleted or unauthorized items exist. If an internal checkpoint is needed to skip past candidates, it must be protected without leaking sensitive keys or becoming permission to read them.
 
-Giải pháp này phức tạp hơn mẫu query đầy đủ predicate. Không tự cho phép truy vấn rộng hơn khi chưa lấp đủ trang.
+This approach is more complex than queries holding full predicates. Never permit broader queries just to fill out a page.
 
-## 6. View live, snapshot và hiệu lực xóa
+## 6. Live views, snapshots, and deletion effect
 
-### 6.1. Chọn contract trước
+### 6.1. Choose the contract first
 
-| Mô hình | Điều được giữ |
-|---|---|
-| Live pagination | Mỗi trang xét tập dữ liệu và quyền theo mốc đọc đã công bố |
-| Snapshot dữ liệu | Nội dung được đọc theo một ảnh hoặc phiên bản xác định |
-| Snapshot tập ID | Chốt những đối tượng cần xét, nhưng giá trị có thể được đọc hoặc kiểm tra lại theo hợp đồng |
+| Model | What is preserved |
+| --- | --- |
+| Live pagination | Each page evaluates dataset and permissions at the published read point |
+| Data snapshot | Content is read at a fixed image or version |
+| ID-set snapshot | Fixes the objects to consider, while values may be re-read or re-checked per contract |
 
-Ba mô hình không có cùng hành vi khi item bị xóa.
+The three models do not share the same behavior when an item is deleted.
 
-Một timestamp trong cursor không tự tạo snapshot. Cần nguồn dữ liệu, phiên bản hoặc cơ chế có thể tái dựng đúng tập và giá trị cần thiết.
+A timestamp inside a cursor does not create a snapshot on its own. Sources, versions, or mechanisms capable of reconstructing the exact set and values are required.
 
-### 6.2. Snapshot có thể giữ dữ liệu đã bị xóa về sau
+### 6.2. Snapshots may contain subsequently deleted data
 
-Một ảnh dữ liệu trước thao tác xóa có thể vẫn chứa item. Điều đó có thể phù hợp với một view lịch sử được cấp quyền, nhưng không tự phù hợp với view yêu cầu chặn đọc sau xóa.
+A data image taken before a delete may still hold the item. That can fit an authorized historical view, yet does not automatically fit a view requiring post-delete blocking.
 
-Nếu quyền phải hiện tại, cần lớp kiểm tra hoặc cơ chế vô hiệu phù hợp. Khi overlay loại item khỏi snapshot, kết quả không còn là toàn bộ ảnh ban đầu theo nghĩa nguyên vẹn.
+If permissions must be current, an appropriate check layer or invalidation mechanism is needed. When an overlay strips items from a snapshot, the result is no longer the full original image in the intact sense.
 
-Cần nói rõ sự lựa chọn này. Không đồng thời hứa một snapshot hoàn chỉnh và luôn loại mọi dữ liệu bị xóa về sau mà không mô hình hóa sự khác biệt.
+State this choice explicitly. Never simultaneously promise a complete snapshot and always remove all subsequently deleted data without modeling the distinction.
 
-### 6.3. Không đổi mô hình giữa chừng
+### 6.3. Do not switch models mid-traversal
 
-Nếu snapshot hết hiệu lực hoặc nguồn phiên bản không còn khả dụng, trả kết quả cursor không tiếp tục được theo contract.
+If a snapshot expires or version sources become unavailable, return a cannot-continue cursor result per contract.
 
-Không lấy trang đầu từ snapshot rồi âm thầm lấy trang sau từ dữ liệu live. Item có thể lặp, mất hoặc thay giá trị trong khi client vẫn tưởng đang duyệt một ảnh cố định.
+Do not serve the first page from a snapshot and silently fetch the next page from live data. Items can duplicate, vanish, or change values while the client still believes it is traversing a fixed image.
 
-Tương tự, không tự chuyển sang view lịch sử để tìm lại anchor đã xóa khi caller chỉ được dùng view hoạt động.
+Similarly, never automatically switch to a historical view to recover a deleted anchor when the caller is only allowed the active view.
 
-### 6.4. Snapshot tập ID cần kết quả cho item không còn dùng được
+### 6.4. ID-set snapshots need outcomes for items no longer usable
 
-Một batch hoặc lượt xuất có thể đã chốt ID. Khi xử lý từng ID, item có thể đã bị xóa hoặc mất quyền.
+A batch or export may have locked IDs. When processing each ID, an item may have been deleted or lost permissions.
 
-Cần áp dụng contract của hành động tiếp theo: từ chối, bỏ qua có ghi nhận an toàn hoặc yêu cầu lập lại phạm vi. Không dùng việc ID nằm trong manifest như quyền bỏ qua lifecycle hiện tại.
+Apply the downstream action's contract: reject, skip with safe recording, or require re-scoping. Do not treat an ID's presence in a manifest as permission to bypass current lifecycle rules.
 
-Thông báo cụ thể rằng một ID đã xóa chỉ được trả nếu caller được biết thông tin đó. Không tạo một dịch vụ dò lịch sử tồn tại qua kết quả pagination.
+Specific messages saying an ID was deleted must only be returned if the caller is allowed to know that fact. Do not create an existence-probing oracle for historical records via pagination results.
 
-## 7. Soft delete, tombstone, quan hệ con và khôi phục
+## 7. Soft deletes, tombstones, child relationships, and restores
 
-### 7.1. Soft delete phải được áp dụng ở mọi view tương ứng
+### 7.1. Soft delete must be applied across all corresponding views
 
-Một cột deletedAt không có tác dụng nếu một số query quên predicate, raw query bỏ scope hoặc cache vẫn trả dữ liệu theo hợp đồng lỗi thời.
+A `deletedAt` column fails if some queries forget the predicate, raw queries drop scope, or caches still return data under stale contracts.
 
-Các đường danh sách, tìm kiếm, tổng hợp và tải tài liệu cần dùng đúng policy. Không chỉ bảo vệ một repository method rồi coi mọi đường đọc an toàn.
+List paths, searches, aggregations, and document downloads must all use the right policy. Do not protect only one repository method and assume all read paths are safe.
 
-DeletedAt cũng không thay thế state machine nghiệp vụ. Xóa khỏi danh sách không tự hủy thanh toán, thu hồi quyền hoặc xóa căn cứ phê duyệt. Nếu nghiệp vụ yêu cầu các tác dụng đó, lệnh xóa cần workflow riêng phù hợp.
+`deletedAt` also does not replace business state machines. Removing from a list does not automatically cancel payments, revoke grants, or erase approval grounds. If the business requires those effects, the delete command needs an appropriate workflow of its own.
 
-### 7.2. Tombstone là dữ liệu được bảo vệ
+### 7.2. Tombstones are protected data
 
-Tombstone có thể giữ tenant, ID, thế hệ, mốc xóa hoặc khóa cần thiết theo nhu cầu. Nó không nhất thiết cần toàn bộ payload cũ.
+Tombstones may hold tenant, ID, generation, delete timestamp, or keys needed per requirements. They do not necessarily need the full old payload.
 
-Việc có tombstone không cho phép API công khai trả “item từng tồn tại” cho người ngoài scope. Quyền xem lịch sử và cách che giấu sự tồn tại vẫn phải được giữ.
+Having a tombstone does not permit public APIs to return "item used to exist" to someone out of scope. Historical view permissions and existence hiding must still be preserved.
 
-Vòng đời tombstone và cursor cần tương thích. Nếu dữ kiện cần để tiếp tục đã bị dọn theo chính sách, không bịa ranh giới hoặc dùng mặc định.
+Tombstone and cursor lifecycles must align. If data needed for continuation has been purged per policy, do not invent boundaries or fall back to defaults.
 
-Không giữ mọi dữ liệu nhạy cảm vô hạn chỉ để một kiểu cursor tiện hoạt động. Có thể chọn thiết kế điều hướng cần ít dữ kiện hơn hoặc một contract hết hạn rõ.
+Do not retain all sensitive data indefinitely just to keep one convenient cursor style working. Choose navigation designs needing less retained data or an explicit expiration contract.
 
-### 7.3. Parent đã xóa không mở quyền đọc child
+### 7.3. Deleted parent does not open read permission to children
 
-Nếu attachment kế thừa quyền và visibility từ đề nghị, endpoint child phải xét parent tương ứng.
+If attachments inherit permissions and visibility from a request, child endpoints must evaluate the corresponding parent.
 
-Biết attachmentId hoặc có một cursor cũ không tạo quyền đọc child khi chính sách đã loại parent khỏi view.
+Knowing `attachmentId` or holding an old cursor does not grant permission to read children when policy has excluded the parent from view.
 
-Nếu child có lifecycle riêng, cần policy riêng rõ ràng. Không dùng owner hoặc tenant của một parent khác do caller chọn để cấp quyền cho child thực tế.
+If children have independent lifecycles, explicit separate policies are required. Do not use the owner or tenant of a different caller-selected parent to authorize access to the actual child.
 
-### 7.4. Join và đếm child phải cùng ngữ nghĩa
+### 7.4. Joins and child counts must share semantics
 
-Một danh sách có thể hiển thị số attachment đang hoạt động. Khi đó count cần cùng scope và điều kiện visibility, không đếm cả child đã xóa nếu view không được phép biết.
+A list may display the number of active attachments. Then the count needs the same scope and visibility conditions, never counting deleted children if the view must not know about them.
 
-Với quan hệ tùy chọn, đặt điều kiện child sai vị trí có thể làm mất parent không có child. Cần giữ đúng ý nghĩa query khi thiết kế join và aggregation.
+With optional relationships, placing child conditions in the wrong clause can drop parents that have no children. Preserve exact query semantics when designing joins and aggregations.
 
-Một join một-nhiều còn có thể nhân số dòng. Nếu limit theo dòng join rồi mới loại trùng parent, pageSize và hasNext có thể không còn nói về item mà API công bố.
+A one-to-many join can also multiply rows. If limiting by joined rows before deduplicating parents, `pageSize` and `hasNext` may no longer reflect the items advertised by the API.
 
-Có thể phân trang parent hợp lệ trước rồi tải dữ liệu con theo scope, hoặc dùng biểu diễn mỗi parent một dòng phù hợp. Bất kỳ bước đọc phụ nào vẫn cần contract nhất quán tương ứng.
+Paginate valid parents first and then load scoped child data, or use an appropriate one-row-per-parent representation. Any secondary read steps still need corresponding consistency contracts.
 
-### 7.5. Khôi phục không tự phục hồi mọi quyền cũ
+### 7.5. Restore does not automatically restore all old permissions
 
-Restore có thể làm cùng ID xuất hiện lại với khóa sort ban đầu. Nó không tự biến cursor cũ thành một grant đọc hoặc lệnh ghi mới.
+Restoring can make the same ID reappear with its original sort key. It does not automatically turn an old cursor into a new read grant or write command.
 
-Nếu dữ liệu được khôi phục nằm trước ranh giới đã duyệt, một lượt live có thể không nhìn thấy nó cho tới khi bắt đầu lại. Điều này cần được mô tả đúng, không hứa cursor live là một luồng thay đổi đầy đủ.
+If restored data sits ahead of an already-traversed boundary, a live traversal may not see it until restarting. Document this accurately instead of promising live cursors are a complete change stream.
 
-Restore cần thẩm quyền và các quyết định về owner, chia sẻ, state và bằng chứng. Không tự kích hoạt lại mọi quyền từng bị thu hồi hoặc mọi quyết định của vòng nghiệp vụ cũ.
+Restores require authority and decisions on owner, sharing, state, and evidence. Do not automatically reactivate every previously revoked permission or every decision from an old business cycle.
 
-Thế hệ visibility hoặc đối tượng có thể hữu ích cho các quyền và lệnh gắn với một vòng cụ thể. Tuy nhiên, không bắt mọi cursor live phải khớp visibility của anchor hiện tại nếu mục tiêu là tiếp tục sau khi anchor bị xóa.
+Visibility or object generations can help permissions and commands tied to a specific cycle. However, do not force every live cursor to match current anchor visibility if the goal is continuing after anchor deletion.
 
-## 8. Tổng số, cache và nguồn đọc chậm
+## 8. Totals, caches, and lagging read sources
 
-### 8.1. Count phải cùng scope và visibility
+### 8.1. Count must share scope and visibility
 
-Nếu response trả total, phép đếm cần dùng cùng tenant, quyền, chế độ và bộ lọc có ý nghĩa với danh sách.
+If the response returns `total`, counting must use the same tenant, permissions, mode, and meaningful filters as the list.
 
-Không đếm toàn bộ bảng rồi chỉ lọc items. Người dùng có thể không thấy hàng của tenant khác nhưng vẫn biết số lượng, số item đã xóa hoặc hoạt động của một nhóm không được xem.
+Never count the whole table and filter only `items`. Users might not see rows of another tenant yet still learn quantities, deleted item counts, or activity levels of an unpermitted group.
 
-Tương tự, totalIncludingDeleted hoặc deletedCount là dữ liệu có quyền riêng. Chúng không tự được phép chỉ vì endpoint có phân trang.
+Similarly, `totalIncludingDeleted` or `deletedCount` is separately permissioned data. It is not automatically permitted merely because an endpoint paginates.
 
-### 8.2. Count và page có thể phản ánh hai mốc
+### 8.2. Count and page can reflect two points in time
 
-Nếu count chạy trước một lần xóa còn query page chạy sau, total và số dòng hiện tại có thể khác nhau.
+If count runs before a delete and the page query runs afterward, `total` and actual row count may differ.
 
-API cần chọn mức nhất quán và cách trình bày. Có thể không trả total, trả một giá trị với ngữ nghĩa phù hợp hoặc dùng một ảnh đọc nhất quán nếu có yêu cầu.
+The API must choose consistency level and presentation. It may omit `total`, return a value with appropriate semantics, or use a consistent read image if required.
 
-Không hứa một tổng cố định chính xác xuyên suốt lượt live rồi tự lấp các hàng đã mất bằng dữ liệu ngoài scope.
+Never promise a strictly fixed total across a live traversal and then fill missing rows with out-of-scope data.
 
-Một ID bị thiếu trong chuỗi cũng không tự chứng minh có item đã xóa. Không dùng suy đoán từ ID làm thống kê lịch sử công khai.
+A missing ID in a sequence also does not prove an item was deleted. Do not use ID-gap inference as public historical statistics.
 
-### 8.3. Cache cũ có thể giữ payload đã bị ẩn
+### 8.3. Stale caches can retain hidden payloads
 
-Một query có deletedAt đúng không giúp nếu response được trả thẳng từ cache có dữ liệu trước khi xóa.
+A query with proper `deletedAt` fails to help if responses come straight from a cache holding pre-delete data.
 
-Cache cần scope đúng, gồm tenant, subject hoặc chính sách chia sẻ, dataset, bộ lọc, view, sort và các dữ kiện hiệu lực liên quan. Một trang active không được dùng lại entry của view lịch sử.
+Caches need proper scoping, including tenant, subject or sharing policy, dataset, filters, view, sort, and relevant validity data. An active page must never reuse a historical view's entry.
 
-Nếu việc xóa hoặc thu hồi phải có hiệu lực tại mốc chặt, cần cơ chế làm mới, vô hiệu hoặc kiểm chứng đáp ứng được mốc đó. Chỉ đặt một TTL không tự chứng minh dữ liệu biến mất ngay sau commit.
+If deletion or revocation must take effect at a tight boundary, refresh, invalidation, or verification mechanisms meeting that boundary are needed. Setting a TTL alone does not prove data disappears immediately after commit.
 
-Cache version của dữ liệu có thể đổi khi item bị xóa mà cursor live vẫn tiếp tục được. Cache giữ kết quả đọc; cursor giữ ranh giới điều hướng. Không bắt buộc chúng dùng cùng một version hoặc cùng cách hết hiệu lực.
+Data cache versions can change when items are deleted while live cursors still continue. Caches hold read results; cursors hold navigation boundaries. They do not have to use the same version or invalidation rules.
 
-### 8.4. Replica, search index và projection
+### 8.4. Replicas, search indexes, and projections
 
-Nguồn đọc có thể chưa nhận thao tác xóa hoặc thay đổi quyền. Cần biết độ mới mà contract yêu cầu.
+Read sources may not yet have received a delete or permission change. Know the freshness required by the contract.
 
-Nếu dùng candidate từ một nguồn chậm, có thể cần kiểm tra visibility ở nguồn đủ thẩm quyền trước khi trả. Việc đọc thêm để lấp trang phải có giới hạn và giữ nguyên scope.
+If sourcing candidates from a lagging source, visibility checks at an authoritative source may be needed before returning results. Over-fetching to fill pages must be bounded and preserve scope.
 
-Nếu không xác minh được, không chuyển sang trả dữ liệu rộng hơn. Cũng không nên giả vờ tập đã được kiểm tra là rỗng khi thực tế nguồn quyền hoặc nguồn visibility đang lỗi.
+If verification fails, never fall back to returning broader data. Also never pretend the checked set is empty when the permission or visibility source itself errored.
 
-Một hàng biến mất bình thường khác với việc hệ thống không đủ dữ kiện để quyết định được trả hàng nào.
+A row vanishing normally differs from the system lacking sufficient evidence to decide which rows may be returned.
 
-## 9. Danh sách phân trang và hành động tiếp theo
+## 9. Paginated lists and subsequent actions
 
-### 9.1. Được thấy ở trang trước không phải quyền ghi hiện tại
+### 9.1. Being seen on a prior page is not current write permission
 
-Client có thể lưu ID và version rồi gửi lệnh duyệt sau đó. Item có thể đã bị xóa, chuyển owner hoặc đổi state.
+A client can save an ID and version and send an approve command later. The item may have been deleted, transferred to another owner, or changed state.
 
-Handler của hành động ghi phải tải và kiểm tra lại theo tenant, quyền, lifecycle cùng precondition. Cursor hoặc kết quả trang cũ không tự là một grant để bỏ qua các điều kiện.
+The write action handler must reload and re-check tenant, permissions, lifecycle, and preconditions. Old cursors or page results are never a grant to skip those conditions.
 
-Trong mô hình không cho thao tác thông thường trên item đã xóa, chỉ loại khỏi danh sách là chưa đủ. Endpoint theo ID cũng phải giữ guard tương ứng.
+In models disallowing regular operations on deleted items, omitting them from the list is insufficient. Single-ID endpoints must also maintain corresponding guards.
 
-Nếu nghiệp vụ cho phép một hành động lịch sử riêng, cần định nghĩa action và phạm vi riêng thay vì vô tình dùng lại handler đang hoạt động.
+If the business permits a separate historical action, define a separate action and scope rather than accidentally reusing the active handler.
 
-### 9.2. Duyệt hết một lượt live không chứng minh đã xử lý đủ tập ban đầu
+### 9.2. Completing a live traversal does not prove the entire initial set was processed
 
-Một quy trình có thể làm:
+A workflow might do:
 
 ```text
-đọc trang
-    → lấy ID
-    → thực hiện batch
-    → đọc trang sau
+read page
+    → take IDs
+    → execute batch
+    → read next page
 ```
 
-Trong thời gian đó, item có thể bị xóa, thêm, khôi phục hoặc đổi scope.
+Meanwhile, items can be deleted, added, restored, or change scope.
 
-Nếu yêu cầu là xử lý tất cả đối tượng của một tập tại mốc T, cần snapshot hoặc manifest có thẩm quyền phù hợp, cùng kiểm tra khi thực hiện. Không suy ra từ việc hasNext cuối cùng là false rằng mọi item của một tập quá khứ đều đã được xét.
+If the requirement is processing all objects of a set at time T, an authoritative snapshot or manifest is needed alongside execution checks. Do not infer from the final `hasNext` being false that every item from a past set was inspected.
 
-Nếu mục tiêu chỉ là lượt live có thể thay đổi, kết quả phải mô tả đúng mức bảo đảm đó.
+If the goal is merely a mutable live pass, results must accurately describe that level of guarantee.
 
-### 9.3. Không tự restore để tiếp tục thao tác
+### 9.3. Do not auto-restore to keep an operation running
 
-Một item không còn khả dụng không nên được tự tạo lại, xóa cờ deleted hoặc chuyển state về DRAFT để một lệnh cũ chạy được.
+An unavailable item must not be recreated, have its deleted flag cleared, or be reset to DRAFT so an old command succeeds.
 
-Restore và mở lại workflow là các hành động cần quyền, version và audit theo chính sách.
+Restoring and reopening workflows are actions requiring permissions, versions, and auditing per policy.
 
-Nếu batch hoặc job đã chốt item, kết quả có thể cần trạng thái không còn khả dụng theo contract. Chi tiết rằng item bị xóa, thuộc ai hoặc chuyển đi đâu chỉ được trả khi caller có quyền biết.
+If a batch or job locked items, results may need an unavailable status per contract. Details that an item was deleted, who owns it, or where it moved must only be returned if the caller is permitted to know.
 
-### 9.4. Cùng ID sau restore cần đúng ngữ nghĩa
+### 9.4. Same ID after restore needs proper semantics
 
-Một hệ thống có thể giữ ID khi restore, nhưng lệnh hoặc link gắn với một vòng đối tượng trước chưa chắc còn hiệu lực.
+A system may keep IDs upon restore, yet commands or links bound to an earlier object cycle may no longer be valid.
 
-Nếu policy dùng generation hoặc epoch cho các quyền đó, endpoint cần kiểm tra đúng. Không lấy việc ID trùng làm bằng chứng nội dung và quyền không đổi.
+If policy uses generations or epochs for those permissions, endpoints must validate them properly. Do not treat matching IDs as proof content and permissions haven't changed.
 
-Ngược lại, ranh giới sort của một cursor live không nhất thiết là một quyền gắn với vòng owner. Cần phân biệt hai mục đích để không vô hiệu điều hướng ngoài ý muốn.
+Conversely, a live cursor's sort boundary is not necessarily a permission tied to an owner cycle. Distinguish both purposes so navigation is not broken unintentionally.
 
-## 10. Phản hồi lỗi không tạo dịch vụ dò item đã xóa
+## 10. Error responses must not create an existence-probing service for deleted items
 
-Có thể phân loại nội bộ:
+Internal classification can separate:
 
-| Tình huống | Hành vi theo contract |
-|---|---|
-| Cursor hợp lệ, chứa đủ ranh giới, anchor đã xóa | Có thể tiếp tục query đúng scope |
-| Cursor cần state hoặc snapshot đã hết vòng đời | Báo không tiếp tục được, yêu cầu bắt đầu lại |
-| Cursor bị sửa hoặc không khớp tenant, view, sort | Từ chối theo cơ chế xác minh |
-| Cursor hợp lệ nhưng không còn hàng được phép | Trang rỗng và trạng thái tiếp tục phù hợp |
-| Nguồn quyền hoặc visibility lỗi | Lỗi hệ thống theo contract, không giả làm một tập rỗng đã xác minh |
-| Caller xin view deleted không có quyền | Không mở predicate hoặc dùng dữ liệu lịch sử làm dự phòng |
+| Situation | Behavior per contract |
+| --- | --- |
+| Valid cursor with full boundary, anchor deleted | Can continue querying with exact scope |
+| Cursor requires server state or snapshot past lifecycle | Report unable to continue, require restart |
+| Tampered cursor or mismatched tenant, view, sort | Reject per verification mechanism |
+| Valid cursor with no remaining permitted rows | Empty page and appropriate continuation status |
+| Permission or visibility source error | System error per contract, never pretend verified empty set |
+| Caller requests deleted view without permission | Never widen predicate or fall back to historical data |
 
-Mã lỗi công khai cần đủ để client xử lý nhưng không phân biệt các đối tượng ngoài quyền theo cách làm lộ sự tồn tại.
+Public error codes must suffice for client handling without distinguishing out-of-scope objects in ways that leak existence.
 
-### 10.1. Không tra cứu toàn cục để giải thích
+### 10.1. Do not perform global lookups to explain failures
 
-Khi không tìm được anchor, không nên tự tìm ở mọi tenant rồi trả “item này đã xóa ở tenant B”.
+When an anchor isn't found, do not search across all tenants and reply "this item was deleted in tenant B".
 
-Một token đã được phát hành hợp lệ có thể cho phép biết một số dữ kiện điều hướng theo contract. Token giả hoặc không đúng ngữ cảnh không có quyền đó.
+A validly issued token may allow knowing certain navigation details per contract. Forged or out-of-context tokens have no such privilege.
 
-Thông báo chung như cursor không hợp lệ hoặc không còn dùng được có thể phù hợp hơn việc tiết lộ trạng thái của ID mà caller gửi.
+Generic messages like invalid or unusable cursor can be safer than disclosing the status of a caller-supplied ID.
 
-### 10.2. Client cần phân biệt trang rỗng và cần bắt đầu lại
+### 10.2. Clients need to distinguish empty pages from restart-required errors
 
-Trang rỗng hợp lệ không có nghĩa cursor bị hỏng. Cursor hết hiệu lực cũng không nên bị giấu bằng một response rỗng khiến client tưởng không còn dữ liệu.
+A valid empty page does not mean the cursor is broken. An expired cursor should also not be masked with an empty response making the client think no data remains.
 
-Nếu phải bắt đầu lại, client có thể làm theo flow rõ ràng. Không tự tải trang đầu rồi ghép vào trang cũ như thể đó là phần tiếp theo.
+If restarting is required, clients can follow an explicit flow. Never automatically load the first page and append it to old pages as if continuing.
 
-Với thay đổi bộ lọc, sort hoặc view, cần cursor mới theo contract, tránh trộn kết quả của hai tập khác nhau.
+On filter, sort, or view changes, a new cursor per contract is required, avoiding mixing results from two different sets.
 
-### 10.3. Không phản chiếu dữ liệu anchor tùy ý
+### 10.3. Do not reflect arbitrary anchor data
 
-Thông báo lỗi không cần trả payload cũ, owner hoặc tên item đã bị xóa để giải thích vì sao không tiếp tục.
+Error messages should not return old payloads, owners, or deleted item names to explain why continuation failed.
 
-Các đường dẫn lỗi, token và tên field do caller điều khiển cần giới hạn, định dạng an toàn. Không serialize nguyên cấu trúc cursor hoặc exception ra ngoài.
+Caller-controlled error paths, tokens, and field names must be bounded and safely formatted. Never serialize raw cursor structures or exceptions externally.
 
-## 11. Vòng đời cursor, giới hạn và quan sát
+## 11. Cursor lifecycles, bounds, and observability
 
-Cursor có thể phụ thuộc tài nguyên phía server như snapshot, checkpoint hoặc state điều hướng. Cần giới hạn thời gian và khối lượng giữ theo chính sách.
+Cursors may depend on server-side resources like snapshots, checkpoints, or navigation state. Bound retention duration and volume per policy.
 
-Một cursor cũ không được ép hệ thống giữ dữ liệu nhạy cảm hoặc tài nguyên không giới hạn. Nếu nguồn cần thiết đã hết vòng đời, dùng kết quả kết thúc rõ ràng thay vì fallback sang một mô hình khác.
+An old cursor must not force the system to retain sensitive data or unbounded resources. When required sources expire, emit a clear termination result instead of falling back to another model.
 
-### 11.1. Giới hạn pageSize và việc đọc thêm
+### 11.1. Bound `pageSize` and over-fetching
 
-PageSize, số lần overfetch, độ sâu điều hướng hoặc lượng candidate cần có giới hạn phù hợp.
+`PageSize`, over-fetch iterations, navigation depth, or candidate volumes must have appropriate caps.
 
-Khi gặp nhiều candidate đã xóa hoặc mất quyền, không lặp vô hạn, không nhảy scope và không bỏ kiểm tra chỉ để đủ trang.
+When encountering many deleted or unauthorized candidates, never loop infinitely, jump scopes, or drop checks just to fill a page.
 
-Nếu một nguồn chưa cho phép kết luận hasNext chính xác trong ngân sách đọc, cần contract diễn đạt được giới hạn thay vì bịa một kết quả chắc chắn.
+If a source cannot determine `hasNext` accurately within the read budget, a contract expressing that limitation is needed instead of fabricating a definitive boolean.
 
-### 11.2. Không làm bước đọc có tác dụng nghiệp vụ bất ngờ
+### 11.2. Do not let read steps trigger surprising business side effects
 
-Lấy trang không nên tự restore item, xác nhận phê duyệt hoặc tạo thao tác mới chỉ vì gặp một bản ghi lịch sử.
+Fetching a page must not automatically restore items, confirm approvals, or create new operations simply because a historical record was encountered.
 
-Các chỉ số truy cập nếu có cần được phân biệt với state nghiệp vụ. Một lần retry đọc trang không tự trở thành một lần xử lý thêm item.
+Access metrics if present must be kept distinct from business state. Retrying a page read must not automatically count as processing another item.
 
-Nếu có cơ chế cursor một lần dùng hoặc checkpoint tiêu thụ được, phải định nghĩa riêng. Không mặc định mọi lượt đọc thông thường có ý nghĩa thực hiện command.
+If single-use cursors or consumable checkpoints exist, define them explicitly. Never assume normal read traversals carry command-execution semantics.
 
-### 11.3. Dấu vết cần giữ ở mức an toàn
+### 11.3. Keep trails at a safe level
 
-Có thể quan sát tenant có thẩm quyền, actor, dataset, view, loại lỗi cursor, phiên bản policy, nguồn đọc và correlationId.
+Log authoritative tenant, actor, dataset, view, cursor error type, policy version, read source, and correlationId.
 
-Không ghi nguyên token hoặc toàn bộ payload item đã xóa chỉ để debug. Cursor có thể chứa thông tin nhạy cảm hoặc tham chiếu cần được bảo vệ.
+Do not log raw tokens or full deleted-item payloads merely for debugging. Cursors can contain sensitive data or protected references.
 
-Tỷ lệ trang rỗng tăng sau một đợt xóa chưa chắc là tấn công. Nhiều lần đổi tenant, view hoặc token không hợp lệ cần được xem cùng ngữ cảnh.
+An increased empty-page rate after a delete wave is not necessarily an attack. Repeated tenant, view, or invalid-token probes should be evaluated in context.
 
-Audit đọc lịch sử hoặc includeDeleted, nếu chính sách yêu cầu, phải lấy actor và quyền thực tế từ nguồn có thẩm quyền, không từ các claim tự khai trong query.
+Audits for historical reads or `includeDeleted`, if policy requires, must pull actual actor and permissions from authoritative sources, never from self-declared query claims.
 
-## 12. Kiểm thử hành vi khi item biến mất
+## 12. Testing behavior when items vanish
 
-### 12.1. Fixture phân trang dễ kiểm chứng
+### 12.1. Verifiable pagination fixture
 
-Chuẩn bị các item đã có thứ tự:
+Prepare ordered items:
 
 ```text
 A, B, C, D, E, F
 pageSize = 2
-trang đầu trả A, B
+first page returns A, B
 ```
 
-Với cursor theo khóa cuối B và sort bất biến như ví dụ:
+With a cursor on last key B and immutable sort as in the example:
 
-| Thay đổi trước query trang sau | Kỳ vọng theo view live minh họa |
-|---|---|
-| Xóa A | Tiếp tục sau B, không bỏ C chỉ vì vị trí số học đổi |
-| Xóa B | Tiếp tục được nếu cursor chứa đủ ranh giới |
-| Xóa C | Không trả C; lấy những item hợp lệ sau đó |
-| Xóa toàn bộ phần sau B | Trang rỗng, không lấy ngoài scope để lấp |
-| Khôi phục item ở trước B | Không tự hứa lượt hiện tại sẽ quay lại lấy item đó |
-| Item sau B mất quyền đọc | Không trả dù cursor vẫn đúng về thứ tự |
+| Mutation before next-page query | Expectation per illustrative live view |
+| --- | --- |
+| Delete A | Continues after B, does not skip C due to arithmetic shift |
+| Delete B | Continues cleanly if cursor holds full boundary |
+| Delete C | Does not return C; fetches valid items afterward |
+| Delete everything after B | Empty page, never pulls out-of-scope data to pad |
+| Restore item ahead of B | Does not promise current traversal goes back to fetch it |
+| Item after B loses read permission | Not returned even though cursor ordering remains valid |
 
-Nếu dùng offset, kiểm thử phải phản ánh khả năng dịch vị trí và contract tương ứng. Không đánh đồng hành vi khác nhau của hai thiết kế với một bảo đảm hoàn chỉnh mà API chưa có.
+If using offsets, tests must reflect shifting possibilities and the corresponding contract. Do not equate differing behaviors of two designs with a complete guarantee the API never made.
 
-### 12.2. Ma trận an toàn
+### 12.2. Safety matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
-|---|---|
-| Anchor soft delete | Không cần trả dữ liệu anchor để tiếp tục hợp lệ |
-| Anchor hard delete và cursor có đủ khóa | Không reset hoặc bỏ predicate |
-| Cursor chỉ có ID nhưng nguồn ranh giới đã mất | Kết thúc bằng hành vi không tiếp tục được theo contract |
-| Cursor tenant A dùng ở tenant B | Không nhận dữ liệu ngoài binding |
-| Cursor cá nhân của U dùng cho V | Không mở scope ngoài chính sách chia sẻ đã định nghĩa |
-| Đổi includeDeleted hoặc view giữa lượt | Kiểm tra quyền và context cursor, không nâng quyền |
-| Token bị sửa key hoặc sort | Không tin ranh giới chưa được xác minh |
-| Cùng createdAt cho nhiều item | Tiebreaker giữ thứ tự đúng theo contract |
-| Timestamp cursor bị giảm độ chính xác | Không bỏ sót hoặc lặp ngoài bảo đảm đã chọn |
-| Nguồn có nhiều candidate đã xóa | Không dùng count candidate làm hasNext của tập được phép |
-| Page không đủ size | Không lấy item owner khác hoặc tenant khác |
-| Parent đã xóa nhưng child còn | Policy kế thừa visibility vẫn được giữ |
-| Count hoặc tổng hợp có item deleted | Không tiết lộ dữ liệu ngoài view |
-| Cache có payload cũ | Đáp ứng mốc hiệu lực xóa đã công bố |
-| Search hoặc replica chưa cập nhật | Không coi predicate ở nguồn chậm là đủ cho bảo đảm mạnh hơn |
-| Snapshot trước xóa vẫn chứa item | Chỉ trả theo view và quyền lịch sử phù hợp |
-| Snapshot hết vòng đời | Không âm thầm chuyển sang live |
-| Restore cùng ID | Không tự phục hồi grant hoặc command cũ |
-| Người dùng gọi action bằng ID đã thấy trước | Kiểm tra lại quyền, state và visibility phù hợp |
-| Nguồn quyền lỗi | Không giả làm trang rỗng đã xác minh hoặc mở rộng quyền |
+| Scenario | Outcome to verify |
+| --- | --- |
+| Soft-deleted anchor | Does not need anchor returned to continue validly |
+| Hard-deleted anchor and cursor has full keys | Does not reset or drop predicates |
+| ID-only cursor with lost boundary source | Terminates with cannot-continue behavior per contract |
+| Tenant A cursor used in tenant B | Does not receive data outside binding |
+| Personal cursor of U used by V | Does not widen scope outside defined sharing policy |
+| Change `includeDeleted` or view mid-traversal | Checks permissions and cursor context, never elevates privileges |
+| Tampered key or sort in token | Never trusts unverified boundaries |
+| Shared `createdAt` across multiple items | Tiebreaker maintains exact order per contract |
+| Truncated cursor timestamp precision | Does not skip or duplicate outside chosen guarantees |
+| Source has many deleted candidates | Never uses candidate count as `hasNext` of permitted set |
+| Short page below size | Never pulls another owner's or tenant's items |
+| Deleted parent with remaining children | Inherited visibility policy stays enforced |
+| Count or aggregates with deleted items | Never leaks out-of-view data |
+| Cache holds stale payload | Meets published deletion effective boundary |
+| Lagging search or replica | Never treats slow-source predicate as sufficient for stronger guarantees |
+| Pre-delete snapshot still contains item | Only returns per appropriate historical view and permissions |
+| Expired snapshot | Never silently switches to live |
+| Restore with same ID | Never reactivates old grants or commands |
+| User invokes action with previously seen ID | Re-checks permissions, state, and visibility appropriately |
+| Permission source failure | Never pretends verified empty page or widens permissions |
 
-### 12.3. Xóa ở những mốc khác nhau
+### 12.3. Deletions at different points in time
 
-Cần phân biệt ít nhất:
+Distinguish at least:
 
-1. Item đã xóa trước khi bắt đầu query.
-2. Anchor bị xóa sau trang đầu nhưng trước trang sau.
-3. Item được query đọc rồi mới có thao tác xóa.
-4. Cache được tạo trước xóa và dùng sau xóa.
-5. Candidate trong nguồn tìm kiếm chưa nhận cập nhật.
-6. Quyền bị thu hồi giữa các trang.
-7. Restore xảy ra trong khi lượt live vẫn đang duyệt.
+1. Item deleted before query begins.
+2. Anchor deleted after first page but before next page.
+3. Item read by query and then deleted.
+4. Cache populated before delete and used after delete.
+5. Candidate in search source not yet updated.
+6. Permission revoked between pages.
+7. Restore occurring while a live pass is still traversing.
 
-Mỗi ca cần kỳ vọng theo mốc nhất quán đã chọn. Một query trước xóa và response sau xóa không thể tự được đánh giá như thể nguồn đã đọc sau xóa.
+Each case requires expectations matching the chosen consistency boundary. A pre-delete query and post-delete response cannot be evaluated as if the source read post-delete.
 
-Nếu policy yêu cầu chặn ở một mốc mạnh hơn, test phải chứng minh cơ chế phối hợp đó, thay vì chỉ kiểm tra có deletedAt trong query.
+If policy requires blocking at a stronger boundary, tests must prove that coordination mechanism rather than only checking `deletedAt` exists in the query.
 
-### 12.4. Kiểm tra toàn bộ response, không chỉ items
+### 12.4. Inspect the entire response, not just `items`
 
-Cần xem cả:
+Inspect all of:
 
 ```text
-items và các trường được trả
-hasNext cùng nextCursor
-total và các thống kê nếu có
-nhãn, số child và dữ liệu join
-thông báo lỗi
-tệp hoặc bản xuất nếu dùng cùng lượt đọc
-cache key và dữ liệu được dùng lại
-dấu vết truy cập theo phạm vi phù hợp
+items and returned fields
+hasNext along with nextCursor
+total and statistics if present
+labels, child counts, and joined data
+error messages
+files or exports if using the same read traversal
+cache keys and reused data
+access trails within appropriate scope
 ```
 
-Một response không có item trái quyền vẫn có thể lộ số lượng hoặc tên thông qua metadata.
+A response without unauthorized items can still leak quantities or names via metadata.
 
-Với cursor, kiểm tra nội dung được mã hóa hoặc tham chiếu không mang quá nhiều dữ kiện và không thể đổi context ngoài contract. Encode không thay cho bảo vệ dữ liệu.
+For cursors, verify encoded content or references do not carry excessive details and cannot switch contexts outside the contract. Encoding does not substitute for data protection.
 
-### 12.5. Các điều không được xảy ra
+### 12.5. Invariants that must never occur
 
-Sau khi item bị loại khỏi view theo mốc có hiệu lực:
+After an item is excluded from view per effective boundary:
 
 ```text
-không trả nó qua một query hoặc cache trái contract
-không bỏ tenant hoặc scope để tìm anchor
-không dùng view lịch sử làm phương án dự phòng chưa được cấp
-không tạo tombstone công khai ngoài quyền
-không reset cursor ngầm rồi ghép trang cũ với trang mới
-không dùng item đã thấy trước làm quyền thực hiện lệnh mới
-không tự restore hoặc đặt lại state để job tiếp tục
-không ghi hoặc trả payload deleted qua lỗi chẩn đoán
+never return it via an out-of-contract query or cache
+never drop tenant or scope to locate an anchor
+never use historical views as an ungranted fallback
+never create public tombstones outside permissions
+never silently reset cursor and stitch old pages with new pages
+never use a previously seen item as permission to execute new commands
+never auto-restore or reset state so a job continues
+never log or return deleted payloads via diagnostic errors
 ```
 
-Những dữ liệu đã được nhận ở mốc hợp lệ trước đó là một vấn đề vòng đời riêng. Không mô tả việc xóa như cơ chế thu hồi ngược mọi dữ liệu phía client.
+Data already received at an earlier valid point is a separate lifecycle concern. Do not describe deletion as a mechanism retroactively recalling all client-side data.
 
-### 12.6. Kiểm thử lượt duyệt phục vụ nghiệp vụ
+### 12.6. Testing business-driven traversals
 
-Nếu danh sách dùng để lập batch, hãy thử:
+If the list feeds a batch, test:
 
 ```text
-đọc trang đầu
-    → xóa hoặc chuyển scope một item
-    → đọc trang sau
-    → gửi batch dựa trên dữ liệu đã thu thập
+read first page
+    → delete or change scope of an item
+    → read next page
+    → submit batch based on collected data
 ```
 
-Kiểm tra rằng kết luận “đã đọc hết” không bị biến thành bằng chứng đã có đủ tập tại một thời điểm quá khứ. Batch vẫn phải dùng manifest và precondition phù hợp với yêu cầu của nó.
+Verify that concluding "finished reading" is not turned into proof that a complete set at a past point in time was captured. Batches must still use manifests and preconditions matching their requirements.
 
-Cũng cần kiểm tra cursor cũ sau khi đổi filter, sort hoặc view, và trường hợp một item được khôi phục về trước ranh giới đã đọc.
+Also test old cursors after filter, sort, or view changes, and the case where an item is restored ahead of the already-read boundary.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Thiết kế API danh sách đề nghị mua hàng có soft delete, sort theo createdAt và id, quyền đọc theo owner cùng một view lịch sử riêng.
+Design a purchase request list API with soft delete, sorted by `createdAt` and `id`, owner-based read permissions, and a separate historical view.
 
-1. Chọn hợp đồng live, snapshot dữ liệu hoặc snapshot tập ID cho từng nhu cầu.
-2. Mô tả điều gì xảy ra khi item trước trang, anchor hoặc item tiếp theo bị xóa.
-3. Viết predicate tenant, scope, visibility và ranh giới khóa.
-4. Thiết kế binding của cursor với actor, view, bộ lọc và sort.
-5. Xác định hasNext, total và cách xử lý trang ngắn hoặc rỗng.
-6. Mô tả cache, replica hoặc nguồn tìm kiếm đáp ứng mốc hiệu lực xóa ra sao.
-7. Chọn dữ kiện tombstone cần giữ và hành vi khi cursor hết vòng đời.
-8. Xử lý child, restore và command dựa trên ID đã đọc từ trang cũ.
-9. Viết test xóa anchor, nhiều item cùng timestamp và includeDeleted trái quyền.
-10. Chỉ ra cách tránh dùng lượt live làm bằng chứng hoàn chỉnh cho một batch tại mốc T.
+1. Choose a live, data-snapshot, or ID-set-snapshot contract for each need.
+2. Describe what happens when a pre-page item, anchor, or next item is deleted.
+3. Write the tenant, scope, visibility, and key-boundary predicates.
+4. Design cursor bindings to actor, view, filters, and sort.
+5. Define `hasNext`, `total`, and handling for short or empty pages.
+6. Describe how caches, replicas, or search sources meet the deletion effective boundary.
+7. Select tombstone data to retain and behavior when cursors expire.
+8. Handle children, restores, and commands based on IDs read from old pages.
+9. Write tests for deleted anchors, multiple items with identical timestamps, and unauthorized `includeDeleted`.
+10. Show how to avoid using a live traversal as completeness proof for a batch at time T.
 
-Một thiết kế đúng phải tiếp tục hoặc kết thúc lượt đọc theo hợp đồng mà không mở rộng quyền để bù cho item biến mất. Ranh giới điều hướng, visibility và quyền truy cập cần được giữ riêng nhưng phối hợp nhất quán để xóa, restore hoặc thay đổi scope không tạo ra dữ liệu ngoài quyền hay kết luận nghiệp vụ sai.
+A proper design continues or terminates traversals per contract without widening permissions to compensate for missing items. Navigation boundaries, visibility, and access permissions must stay distinct yet work together consistently so deletes, restores, or scope changes neither produce unauthorized data nor cause erroneous business conclusions.

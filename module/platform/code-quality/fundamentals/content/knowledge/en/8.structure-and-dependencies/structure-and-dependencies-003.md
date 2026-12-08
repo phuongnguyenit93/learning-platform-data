@@ -1,50 +1,50 @@
-# Mức độ kết nối và hướng phụ thuộc giữa các đơn vị
+# Coupling Level and Dependency Direction Between Units
 
-Một thay đổi nhỏ trong cách truy cập cơ sở dữ liệu đôi khi buộc nhiều lớp nghiệp vụ phải sửa theo. Một hàm kiểm thử báo giá có thể cần khởi động cả dịch vụ web chỉ vì nó tự tạo kết nối đến hệ thống ngoài. Những vấn đề này thường bắt nguồn từ **mức độ kết nối giữa các đơn vị mã** (*coupling*) và **hướng mà chúng phụ thuộc vào nhau**.
+A minor change in how a database is accessed sometimes forces multiple business logic classes to be modified alongside it. A test for quoting prices might need to boot an entire web service just because it creates its own connection to an external system. These issues often stem from the **degree of connection between code units** (*coupling*) and the **direction in which they depend on one another**.
 
-Trong chương **Cấu trúc và phụ thuộc** của `CODE_QUALITY_FUNDAMENTALS`, bài học này giải thích cách quan sát và tổ chức quan hệ giữa hàm, lớp, package và module. Mục tiêu của học phần là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Khi các đơn vị có ranh giới và hướng phụ thuộc rõ ràng, người bảo trì có thể khoanh vùng tác động của một thay đổi, kiểm thử từng phần và thay thế chi tiết kỹ thuật với ít rủi ro hơn.
+In the **Structure and Dependencies** chapter of `CODE_QUALITY_FUNDAMENTALS`, this lesson explains how to observe and organize relationships among functions, classes, packages, and modules. The module's goal is to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. When units have clear boundaries and dependency directions, maintainers can localize the impact of a change, test parts individually, and swap technical details with lower risk.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **phụ thuộc** (*dependency*), **mức độ kết nối** (*coupling*) và **tính gắn kết nội bộ** (*cohesion*).
-2. Đọc sơ đồ phụ thuộc và chỉ ra đơn vị nào cần biết chi tiết của đơn vị nào.
-3. Nhận diện các dấu hiệu kết nối chặt: gọi trực tiếp thư viện cụ thể, chia sẻ trạng thái, truyền cấu trúc dữ liệu quá rộng hoặc tạo vòng phụ thuộc.
-4. Áp dụng **Dependency Inversion** và **Dependency Injection** trong ví dụ Java mà không nhầm hai khái niệm này.
-5. Đánh giá khi nào nên tạo abstraction, khi nào phụ thuộc trực tiếp đơn giản và hiệu quả hơn.
-6. Dùng kiểm thử và xem xét tác động thay đổi để đánh giá chất lượng cấu trúc.
+1. Distinguish **dependency**, **coupling**, and **internal cohesion**.
+2. Read dependency diagrams and identify which unit needs to know the details of which unit.
+3. Recognize signs of tight coupling: calling concrete libraries directly, sharing mutable state, passing overly broad data structures, or creating dependency cycles.
+4. Apply **Dependency Inversion** and **Dependency Injection** in Java examples without confusing the two concepts.
+5. Evaluate when to introduce an abstraction and when a direct dependency is simpler and more effective.
+6. Use tests and change-impact analysis to evaluate structural quality.
 
-## 1. Đơn vị, phụ thuộc và kết nối
+## 1. Units, Dependencies, and Coupling
 
-Trong bài này, **đơn vị** có thể là phương thức, lớp, package, module hoặc một dịch vụ. Chọn cấp nào thì phân tích quan hệ ở cấp đó. Ví dụ: lớp `QuoteService` sử dụng interface `ProductCatalog` là một phụ thuộc ở cấp lớp; module `application` khai báo import từ module `infrastructure` là một phụ thuộc ở cấp module.
+In this lesson, a **unit** can be a method, class, package, module, or service. Analyze relationships at whichever level you choose. For example: class `QuoteService` using interface `ProductCatalog` is a class-level dependency; module `application` declaring an import from module `infrastructure` is a module-level dependency.
 
-Một đơn vị **A phụ thuộc vào B** khi A cần một điều gì đó ở B để biên dịch, chạy hoặc thực hiện hợp đồng của mình. Các phụ thuộc phổ biến:
+Unit **A depends on B** when A requires something from B in order to compile, run, or fulfill its contract. Common types of dependencies:
 
-| Loại | A phụ thuộc B qua đâu? | Ví dụ |
+| Type | How Does A Depend on B? | Example |
 | --- | --- | --- |
-| **Phụ thuộc tại thời điểm biên dịch** | Kiểu dữ liệu, import, kế thừa, lời gọi method hoặc thư viện. | `QuoteService` dùng kiểu `JdbcProductCatalog`. |
-| **Phụ thuộc khi chạy** | Đối tượng, kết nối, cấu hình, endpoint được sử dụng thực tế. | Lúc chạy, `QuoteService` gọi một adapter JDBC. |
-| **Phụ thuộc dữ liệu** | Lược đồ, định dạng, cấu trúc bảng hoặc thông điệp. | Nhiều module tự đọc cùng một bảng và biết tên từng cột. |
-| **Phụ thuộc thứ tự/thời điểm** | Một thao tác đòi thao tác khác đã chạy trước. | `publish()` phải chạy sau `initialize()`. |
-| **Phụ thuộc vận hành** | Triển khai, nguồn tài nguyên hoặc điều kiện sống của dịch vụ khác. | API cần một database hoặc broker sẵn sàng. |
+| **Compile-time dependency** | Data types, imports, inheritance, method calls, or libraries. | `QuoteService` uses type `JdbcProductCatalog`. |
+| **Runtime dependency** | Actual objects, connections, configuration, or endpoints used during execution. | At runtime, `QuoteService` calls a JDBC adapter. |
+| **Data dependency** | Schema, format, table layout, or message structure. | Multiple modules query the same table directly and know individual column names. |
+| **Ordering/temporal dependency** | One operation requires another operation to have run beforehand. | `publish()` must run after `initialize()`. |
+| **Operational dependency** | Deployment, resources, or liveness requirements of another service. | An API requires a live database or broker. |
 
-**Coupling** mô tả mức độ các đơn vị ràng buộc vào nhau. Kết nối càng chặt khi đơn vị A phải hiểu nhiều chi tiết nội bộ của B, khi giao diện thay đổi liên tục hoặc khi sửa B buộc A phải sửa theo. Kết nối thường thấp hơn nếu A chỉ biết một hợp đồng nhỏ, ổn định và không phải hiểu cách B thực hiện.
+**Coupling** describes how tightly units are bound to one another. Coupling is tighter when unit A must understand many internal details of B, when interfaces churn constantly, or when changing B forces A to change too. Coupling is typically looser when A knows only a small, stable contract and does not need to know how B implements it.
 
-**Cohesion** mô tả mức độ các trách nhiệm **bên trong cùng một đơn vị** phục vụ một mục đích liên quan. Một lớp chỉ giải quyết quy tắc báo giá thường có cohesion cao hơn lớp vừa tính giá, vừa gửi email, ghi log nghiệp vụ, tải ảnh và quản lý phiên đăng nhập.
+**Cohesion** describes how well responsibilities **inside the same unit** serve a related purpose. A class handling only quoting rules usually has higher cohesion than a class that calculates prices, sends emails, writes audit logs, uploads images, and manages login sessions.
 
-Hai khái niệm bổ sung nhau:
+The two concepts complement each other:
 
-- **Cohesion cao:** những việc thuộc cùng một trách nhiệm được gom hợp lý.
-- **Coupling được kiểm soát:** ranh giới giữa các trách nhiệm có giao diện vừa đủ, ít giả định ngầm.
+- **High cohesion:** tasks belonging to the same responsibility are grouped sensibly.
+- **Controlled coupling:** boundaries between responsibilities have right-sized interfaces with few implicit assumptions.
 
-Không nên coi “càng ít phụ thuộc càng tốt” là quy tắc tuyệt đối. Phần mềm phải kết hợp các đơn vị để thực hiện công việc. Mục tiêu là **có những phụ thuộc cần thiết, rõ nghĩa và dễ quản lý**.
+Do not treat "fewer dependencies is always better" as an absolute rule. Software must combine units to accomplish work. The goal is **necessary, meaningful, and manageable dependencies**.
 
-## 2. Hướng phụ thuộc biểu thị điều gì?
+## 2. What Does Dependency Direction Indicate?
 
-Trong các sơ đồ dưới đây, mũi tên **A → B** có nghĩa **mã của A phụ thuộc vào hợp đồng hoặc kiểu do B cung cấp**. Đây là chiều phụ thuộc của mã nguồn, trừ khi sơ đồ ghi rõ đó là luồng gọi khi chạy.
+In the diagrams below, an arrow **A → B** means **A's code depends on the contract or types provided by B**. This is source-code dependency direction unless a diagram explicitly states it shows runtime call flow.
 
-Một cấu trúc bị gắn với chi tiết kỹ thuật có thể trông như sau:
+A structure tied to technical details might look like this:
 
 ```mermaid
 flowchart LR
@@ -53,9 +53,9 @@ flowchart LR
     JDBC --> DB[("SQL database")]
 ```
 
-Ở đây `QuoteService` biết trực tiếp tên lớp JDBC. Nếu chuyển sang đọc giá từ API khác, hoặc muốn chạy unit test không kết nối DB, người viết có thể phải sửa mã nghiệp vụ.
+Here `QuoteService` knows the JDBC class name directly. If you switch to reading prices from another API or want to run unit tests without a DB connection, the author may have to edit business code.
 
-Một cách tổ chức khác là làm cho phần nghiệp vụ phụ thuộc vào **hợp đồng**, còn adapter kỹ thuật phụ thuộc vào hợp đồng đó:
+Another way to organize it is to make business logic depend on a **contract**, while technical adapters depend on that contract:
 
 ```mermaid
 flowchart LR
@@ -69,23 +69,23 @@ flowchart LR
     BOOT --> JDBC
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `QuoteService` biết **cần truy xuất sản phẩm bằng SKU** nhưng không cần biết JDBC, SQL hay HTTP.
-- `JdbcProductCatalog` hiện thực `ProductCatalog`, nên chính adapter kỹ thuật phụ thuộc vào hợp đồng ứng dụng.
-- Điểm khởi tạo ứng dụng (*composition root*) được phép biết cả service và adapter cụ thể để ghép chúng lại.
-- Lúc chạy, lời gọi vẫn đi từ `QuoteService` sang đối tượng `JdbcProductCatalog` thông qua interface. **Chiều gọi khi chạy không đồng nghĩa chiều phụ thuộc mã nguồn.**
+- `QuoteService` knows **it needs to look up products by SKU**, without knowing JDBC, SQL, or HTTP.
+- `JdbcProductCatalog` implements `ProductCatalog`, so the technical adapter itself depends on the application contract.
+- The application startup point (*composition root*) is permitted to know both the service and concrete adapters to wire them together.
+- At runtime, calls still flow from `QuoteService` to the `JdbcProductCatalog` object through the interface. **Runtime call direction does not equal source-code dependency direction.**
 
-Thay interface bằng một lớp trừu tượng cũng có thể diễn đạt hợp đồng; điều quan trọng là **chi tiết bên ngoài không buộc chính sách nghiệp vụ đổi theo mỗi lần thay kỹ thuật lưu trữ**.
+Using an abstract class instead of an interface can also express a contract; what matters is that **external details do not force business policy to change every time storage technology changes**.
 
-## 3. Ví dụ Java: từ phụ thuộc vào lớp cụ thể đến phụ thuộc vào hợp đồng
+## 3. Java Example: From Depending on a Concrete Class to Depending on a Contract
 
-Giả sử một hệ thống cần tạo báo giá theo SKU, số lượng và đơn giá tính bằng đơn vị tiền nhỏ nhất. Quy tắc minh họa: số lượng phải dương, đơn giá không âm; kết quả bằng số lượng nhân đơn giá. Để tập trung vào cấu trúc phụ thuộc, ví dụ bỏ qua thuế, giảm giá và các quy tắc tiền tệ khác.
+Suppose a system needs to generate price quotes by SKU, quantity, and unit price expressed in the smallest currency unit. Illustrative rules: quantity must be positive, unit price non-negative; result equals quantity times unit price. To focus on dependency structure, the example omits taxes, discounts, and other currency rules.
 
-### 3.1. Cách cài đặt gắn với JDBC
+### 3.1. Implementation Coupled to JDBC
 
 ```java
-// Ở đây JdbcProductCatalog là lớp adapter cụ thể.
+// Here JdbcProductCatalog is a concrete adapter class.
 final class QuoteService {
     private final JdbcProductCatalog catalog;
 
@@ -103,17 +103,17 @@ final class QuoteService {
 }
 ```
 
-Đây là đoạn minh họa cấu trúc: `Product` và `JdbcProductCatalog` được giả định là các kiểu có sẵn. Vấn đề không nằm ở bản thân JDBC. Vấn đề là `QuoteService` trực tiếp tạo đối tượng JDBC và biết `DataSource`, khiến phần tính giá phụ thuộc vào chi tiết lưu trữ.
+This is a structural illustration: `Product` and `JdbcProductCatalog` are assumed to exist. The problem is not JDBC itself. The problem is that `QuoteService` directly instantiates the JDBC object and knows `DataSource`, coupling pricing logic to storage details.
 
-Các hệ quả dễ gặp:
+Common consequences:
 
-- Unit test phải chuẩn bị `DataSource` hoặc thay đổi cấu trúc để đưa một nguồn sản phẩm giả vào.
-- Khi đổi JDBC sang một nguồn dữ liệu khác, phần ứng dụng bị chạm vào.
-- Constructor của lớp nghiệp vụ thể hiện nhu cầu cấu hình kỹ thuật thay vì nhu cầu nghiệp vụ là “một nơi cung cấp sản phẩm”.
+- Unit tests must prepare a `DataSource` or alter the structure to pass in a fake product source.
+- Switching from JDBC to another data source touches application code.
+- The business class constructor expresses a technical configuration need instead of the business need "a product provider."
 
-### 3.2. Định nghĩa dữ liệu và hợp đồng nhỏ, rõ
+### 3.2. Defining Data and a Small, Clear Contract
 
-**`Product.java` — mô hình dữ liệu miền:**
+**`Product.java` — domain data model:**
 
 ```java
 package example.domain;
@@ -131,7 +131,7 @@ public record Product(String sku, long unitPriceCents) {
 }
 ```
 
-**`ProductCatalog.java` — hợp đồng mà ứng dụng cần:**
+**`ProductCatalog.java` — contract needed by the application:**
 
 ```java
 package example.application;
@@ -144,9 +144,9 @@ public interface ProductCatalog {
 }
 ```
 
-Hợp đồng này mô tả **khả năng cần có** của ứng dụng, không đưa tên JDBC, bảng SQL hay địa chỉ HTTP vào chữ ký. Nó cũng làm rõ một trường hợp bình thường: SKU có thể không tồn tại (trả `Optional.empty()`).
+This contract describes **the capability the application needs**, without putting JDBC, SQL table names, or HTTP addresses into the signature. It also clarifies a normal case: a SKU may not exist (returning `Optional.empty()`).
 
-**`Quote.java` và `QuoteService.java` — chính sách ứng dụng:**
+**`Quote.java` and `QuoteService.java` — application policy:**
 
 ```java
 package example.application;
@@ -184,11 +184,11 @@ public final class QuoteService {
 }
 ```
 
-Lớp `QuoteService` giờ phụ thuộc vào `ProductCatalog` và dữ liệu miền. Chữ ký constructor thể hiện đúng nhu cầu: “muốn tính báo giá, cần một nguồn đọc sản phẩm”. Khi chọn cách lưu trữ, ứng dụng chỉ cần truyền một implementation đáp ứng hợp đồng.
+`QuoteService` now depends on `ProductCatalog` and domain data. The constructor signature expresses the exact need: "to compute a quote, I need a product lookup source." When choosing storage, the application simply passes an implementation fulfilling the contract.
 
-### 3.3. Adapter thay thế trong môi trường phát triển hoặc kiểm thử
+### 3.3. Alternative Adapter in Development or Testing
 
-**`InMemoryProductCatalog.java` — adapter dùng dữ liệu trong bộ nhớ:**
+**`InMemoryProductCatalog.java` — in-memory adapter:**
 
 ```java
 package example.infrastructure;
@@ -213,7 +213,7 @@ public final class InMemoryProductCatalog implements ProductCatalog {
 }
 ```
 
-**Điểm ghép đối tượng (`Application` hoặc cấu hình khởi động):**
+**Object wiring point (`Application` or startup configuration):**
 
 ```java
 import example.application.ProductCatalog;
@@ -229,62 +229,62 @@ QuoteService service = new QuoteService(catalog);
 System.out.println(service.quote("SKU-42", 3).totalCents()); // 7500
 ```
 
-Đoạn ghép trên là các câu lệnh đặt trong phương thức khởi tạo hoặc `main`; bản thân nó không phải một file Java đầy đủ. Thay `InMemoryProductCatalog` bằng `JdbcProductCatalog` chỉ đòi điểm ghép biết implementation mới, miễn là adapter mới tuân thủ hợp đồng `ProductCatalog`.
+The wiring snippet above shows statements placed inside an initialization method or `main`; by itself it is not a complete Java file. Replacing `InMemoryProductCatalog` with `JdbcProductCatalog` only requires the wiring point to know the new implementation, provided the new adapter honors the `ProductCatalog` contract.
 
-**Giới hạn cần nhớ:** việc đưa interface vào không bảo đảm mọi thứ đều dễ thay đổi. Nếu interface liên tục bị sửa để phục vụ chi tiết riêng của JDBC, hoặc trả về trực tiếp kiểu `ResultSet`, phần ứng dụng vẫn bị ràng buộc chặt vào DB dù có interface.
+**Limitation to remember:** introducing an interface does not guarantee everything becomes easy to change. If the interface keeps getting edited to serve JDBC-specific quirks, or returns `ResultSet` directly, application code remains tightly bound to the DB despite the interface.
 
-## 4. Dependency Inversion khác Dependency Injection
+## 4. Dependency Inversion vs. Dependency Injection
 
-Hai thuật ngữ dễ nhầm lẫn:
+Two terms that are easily confused:
 
-| Khái niệm | Câu hỏi nó giải quyết | Trong ví dụ |
+| Concept | Question It Addresses | In the Example |
 | --- | --- | --- |
-| **Dependency Inversion Principle (DIP)** | Chính sách có thể phụ thuộc vào abstraction thay vì chi tiết kỹ thuật như thế nào? | `QuoteService` phụ thuộc `ProductCatalog`; adapter JDBC triển khai interface này. |
-| **Dependency Injection (DI)** | Đối tượng cần thiết được cung cấp cho một lớp bằng cách nào? | Constructor `QuoteService(ProductCatalog catalog)` nhận implementation từ bên ngoài. |
-| **Composition root** | Ai quyết định ghép các implementation cụ thể? | `Application` hoặc cấu hình khởi động tạo adapter rồi truyền vào service. |
+| **Dependency Inversion Principle (DIP)** | How can policy depend on abstractions rather than technical details? | `QuoteService` depends on `ProductCatalog`; the JDBC adapter implements this interface. |
+| **Dependency Injection (DI)** | How are required objects supplied to a class? | Constructor `QuoteService(ProductCatalog catalog)` receives an implementation from outside. |
+| **Composition root** | Who decides how concrete implementations are wired together? | `Application` or startup config creates the adapter and passes it into the service. |
 
-Bạn có thể dùng constructor injection mà **không đảo chiều phụ thuộc**: truyền `JdbcProductCatalog` trực tiếp vào constructor vẫn khiến ứng dụng biết kiểu JDBC. Ngược lại, có thể tổ chức đảo chiều phụ thuộc với factory hay cơ chế khởi tạo khác mà không cần container DI. Spring là một công cụ hỗ trợ ghép đối tượng; **nguyên tắc thiết kế không phụ thuộc việc phải dùng Spring**.
+You can use constructor injection **without inverting dependencies**: passing `JdbcProductCatalog` directly into the constructor still makes the application know the concrete JDBC type. Conversely, you can organize dependency inversion with factories or other initialization mechanisms without needing a DI container. Spring is a tool for wiring objects; **the design principle does not depend on using Spring**.
 
-### Không phải abstraction nào cũng có ích
+### Not Every Abstraction Is Useful
 
-Một interface chỉ có một implementation vẫn có thể có giá trị khi nó mô tả **ranh giới thay đổi rõ ràng** hoặc tạo điều kiện kiểm thử hành vi. Nhưng tạo `IOrder`, `IOrderImpl`, `OrderFactory` cho một lớp dữ liệu đơn giản có thể chỉ tăng số nơi phải đọc mà không giảm coupling đáng kể.
+An interface with only one implementation can still be valuable when it describes a **clear change boundary** or facilitates behavioral testing. Yet creating `IOrder`, `IOrderImpl`, and `OrderFactory` for a simple data class can merely add more places to read without significantly reducing coupling.
 
-Hãy hỏi trước khi tạo abstraction:
+Ask before introducing an abstraction:
 
-- Có một **hợp đồng ổn định** mà nhiều chi tiết khác nhau có thể đáp ứng không?
-- Ranh giới này có cách thất bại, giao thức, trạng thái hoặc tốc độ thay đổi khác phần nghiệp vụ không?
-- Interface có thể được viết bằng **ngôn ngữ của bên sử dụng**, thay vì phản chiếu toàn bộ API của bên cung cấp không?
-- Việc thêm một lớp chuyển tiếp có giúp hiểu mã và kiểm thử hơn chi phí phải theo dõi thêm một bước gọi không?
+- Is there a **stable contract** that different implementations can satisfy?
+- Does this boundary have failure modes, protocols, state, or a rate of change distinct from the business logic?
+- Can the interface be written in **the consumer's language**, rather than mirroring the provider's entire API?
+- Does adding an indirection layer help comprehension and testing more than the cost of tracing one extra call step?
 
-Nếu tất cả câu trả lời đều không, phụ thuộc trực tiếp vào một lớp nhỏ, ổn định và có mục đích rõ ràng đôi khi tốt hơn.
+If all answers are no, depending directly on a small, stable class with a clear purpose is sometimes better.
 
-## 5. Nhận diện mức độ kết nối chặt
+## 5. Recognizing Tight Coupling
 
-Không thể đánh giá coupling chỉ bằng số lượng dòng import. Điều cần nhìn là **một thay đổi nhỏ ở B buộc A phải biết hoặc sửa bao nhiêu chi tiết**.
+Coupling cannot be evaluated solely by counting `import` lines. What to look at is **how many details a small change in B forces A to know or edit**.
 
-### 5.1. Phụ thuộc trực tiếp vào chi tiết thực thi
+### 5.1. Direct Dependency on Execution Details
 
-Ví dụ `ReportService` gọi trực tiếp thư viện PDF, tự thiết lập đường dẫn file và tạo HTTP client. Khi thư viện hoặc giao thức thay đổi, nghiệp vụ báo cáo cũng bị kéo theo. Nếu đây là điểm mở rộng có ý nghĩa, hãy đặt interface như `ReportExporter` hoặc một adapter ở lớp ngoài.
+For instance, `ReportService` calls a PDF library directly, constructs file paths itself, and instantiates an HTTP client. When the library or protocol changes, reporting business logic gets dragged along. If this is a meaningful extension point, place an interface such as `ReportExporter` or an adapter at the outer layer.
 
-### 5.2. Chia sẻ cấu trúc dữ liệu quá rộng
+### 5.2. Sharing Overly Broad Data Structures
 
 ```java
 void calculateShipping(CustomerEntity customer, OrderEntity order) {
-    // Chỉ dùng customer.getRegion() và order.getTotalWeight().
+    // Only uses customer.getRegion() and order.getTotalWeight().
 }
 ```
 
-Hàm cần biết toàn bộ hai entity, trong khi chỉ dùng khu vực và tổng khối lượng. Khi entity bị thay đổi, hàm có thể chịu ảnh hưởng gián tiếp qua ORM, lazy loading, schema hoặc vòng đời đối tượng. Với một ranh giới rõ ràng, truyền dữ liệu vừa đủ có thể giảm kết nối:
+The function must know both entire entities even though it only uses region and total weight. When entities change, the function can suffer indirect effects from ORM, lazy loading, schema, or object lifecycle. With a clear boundary, passing just the needed data can reduce coupling:
 
 ```java
 Money calculateShipping(Region region, Weight totalWeight) {
-    // Tính phí từ đúng dữ liệu cần thiết.
+    // Calculates fee from exactly the required data.
 }
 ```
 
-`Money`, `Region` và `Weight` là những kiểu giá trị miền được giả định đã khai báo trong ví dụ. Không nhất thiết mọi hàm đều phải nhận trường nguyên thủy: dùng một value object có ý nghĩa và bất biến rõ ràng thường dễ đọc hơn danh sách tham số dài.
+`Money`, `Region`, and `Weight` are domain value types assumed to be declared in the example. Not every function has to take primitives: using meaningful value objects with clear invariants is often more readable than a long parameter list.
 
-### 5.3. Phụ thuộc vào thứ tự gọi
+### 5.3. Call-Order Dependency
 
 ```java
 client.initialize(config);
@@ -292,32 +292,32 @@ client.authenticate();
 client.send(message);
 ```
 
-Nếu `send()` chỉ đúng sau hai lời gọi đầu, người dùng phải nhớ một giao thức ngầm. Có thể dùng constructor/factory tạo đối tượng đã sẵn sàng hoặc một API công khai rõ trạng thái. Điều này giảm **temporal coupling**, nhưng cần thận trọng với tài nguyên có vòng đời phức tạp: đóng kết nối, làm mới token, retry.
+If `send()` is only valid after the first two calls, users must remember an implicit protocol. You can use a constructor/factory returning a ready-to-use object or an API that makes state explicit. This reduces **temporal coupling**, though care is needed for resources with complex lifecycles: closing connections, refreshing tokens, retries.
 
-### 5.4. Trạng thái toàn cục và dữ liệu dùng chung
+### 5.4. Global State and Shared Data
 
 ```java
 GlobalSettings.currentCurrency = "VND";
 invoiceService.calculate(invoice);
 ```
 
-Kết quả tính toán phụ thuộc một biến toàn cục được sửa ở nơi khác. Hai kiểm thử chạy song song hoặc hai yêu cầu với tiền tệ khác nhau có thể ảnh hưởng lẫn nhau. Truyền cấu hình cần thiết qua tham số/constructor hoặc dùng ngữ cảnh bất biến giúp thể hiện phụ thuộc rõ hơn.
+Calculation results depend on a global variable mutated elsewhere. Two tests running in parallel or two requests with different currencies can interfere with each other. Passing required configuration via parameters/constructors or using immutable context makes dependencies explicit.
 
-### 5.5. Phụ thuộc ngầm qua dữ liệu và sự kiện
+### 5.5. Implicit Dependencies via Data and Events
 
-Hai module không import nhau nhưng cùng cập nhật bảng `orders` vẫn có thể kết nối chặt qua schema, quy tắc khóa và tính nguyên tử. Hai dịch vụ giao tiếp bằng event cũng có thể phụ thuộc vào tên field, ý nghĩa sự kiện, thứ tự xử lý và khả năng phát lặp.
+Two modules that do not import each other yet both update the `orders` table can still be tightly coupled via schema, locking rules, and atomicity. Two services communicating via events can also depend on field names, event semantics, processing order, and duplicate delivery handling.
 
-**Không có import trực tiếp không đồng nghĩa độc lập.** Khi đánh giá kiến trúc, cần xét cả giao diện dữ liệu, contract của message và phụ thuộc vận hành.
+**Having no direct imports does not mean being independent.** When evaluating architecture, examine data interfaces, message contracts, and operational dependencies as well.
 
-## 6. Vòng phụ thuộc và ranh giới module
+## 6. Dependency Cycles and Module Boundaries
 
-Giả sử:
+Suppose:
 
 ```text
 orders → billing → notifications → orders
 ```
 
-Nếu đây là các phụ thuộc mã nguồn giữa ba module, chúng tạo một **chu trình**. Khi muốn biên dịch hoặc phát hành riêng một module, có thể phải kéo theo các module còn lại. Một thay đổi ở một phía dễ lan vòng và làm ranh giới trách nhiệm khó hiểu.
+If these are source-code dependencies among three modules, they form a **cycle**. When you want to compile or release one module independently, you may have to pull in the others. A change on one side easily ripples around and blurs responsibility boundaries.
 
 ```mermaid
 flowchart LR
@@ -326,67 +326,67 @@ flowchart LR
     N --> O
 ```
 
-Không nên “sửa” chu trình bằng cách chỉ đổi tên package. Phải xác định **vì sao** mỗi module gọi module còn lại.
+Do not "fix" a cycle just by renaming packages. Identify **why** each module calls the next.
 
-Ví dụ, nếu `notifications` phụ thuộc `orders` chỉ để tra cứu mẫu dữ liệu thông báo, có thể:
+For example, if `notifications` depends on `orders` solely to look up notification template data, you can:
 
-1. Định nghĩa một hợp đồng sự kiện nhỏ `OrderPaid` do bên phát công bố và bên nhận sử dụng.
-2. Để `orders` hoặc `billing` phát sự kiện theo một hợp đồng phù hợp.
-3. Cho `notifications` nhận sự kiện và tự định dạng nội dung, thay vì gọi ngược vào toàn bộ API nội bộ của `orders`.
+1. Define a small event contract `OrderPaid` published by the emitter and consumed by the receiver.
+2. Have `orders` or `billing` emit the event under an appropriate contract.
+3. Let `notifications` consume the event and format content itself, instead of calling back into `orders`'s entire internal API.
 
-Một hướng khác là chuyển một quy tắc chung, ổn định sang module `shared-domain` nếu đó thật sự là **khái niệm chung**. Đừng biến `shared` thành nơi chứa mọi thứ chỉ để đồ thị trông không có vòng.
+Another option is moving a shared, stable rule into a `shared-domain` module if it truly is a **shared concept**. Do not turn `shared` into a dumping ground just to make the graph look acyclic.
 
-**Quan trọng:** chuyển sang sự kiện có thể loại bớt phụ thuộc tại thời điểm biên dịch, nhưng tạo **phụ thuộc vào hợp đồng thông điệp và độ trễ xử lý**. Nếu cần một kết quả đồng bộ hoặc giao dịch nguyên tử, kiến trúc sự kiện có thể không phù hợp. Luôn đánh giá cả coupling mã nguồn lẫn coupling khi vận hành.
+**Important:** switching to events can remove compile-time dependencies, yet introduces **dependencies on message contracts and processing latency**. If a synchronous result or atomic transaction is needed, an event architecture may not fit. Always evaluate both source-code coupling and operational coupling.
 
-### Hướng phụ thuộc qua các lớp
+### Dependency Direction Across Layers
 
-Một cấu trúc thường dễ quản lý:
+A structure that is often manageable:
 
 ```text
 api/controller ───────────> application/use-case ───────> domain
                                      │
                                      └──> ports/contracts
 infrastructure/adapter ───────────────────> ports/contracts
-bootstrap/composition-root ─────> application và infrastructure
+bootstrap/composition-root ─────> application and infrastructure
 ```
 
-Đây là **một cách** tổ chức phụ thuộc, không phải luật bắt buộc với mọi ứng dụng. Một ứng dụng nhỏ có thể không cần đủ lớp như sơ đồ. Nhưng khi dự án phát triển, hướng phụ thuộc nhất quán giúp giữ **chính sách lâu dài** tách khỏi **chi tiết dễ thay đổi**.
+This is **one way** to organize dependencies, not a mandatory law for every application. A small application may not need all the layers in the diagram. Yet as a project grows, consistent dependency direction keeps **long-lived policies** separate from **fast-changing details**.
 
-## 7. Đo coupling thế nào cho có ý nghĩa?
+## 7. How to Measure Coupling Meaningfully
 
-Đo lường giúp phát hiện điểm cần xem xét, nhưng không có một ngưỡng “số import tối đa” bảo đảm thiết kế tốt.
+Measurements help spot areas to inspect, yet there is no "maximum imports" threshold that guarantees good design.
 
-| Dấu hiệu / chỉ báo | Gợi ý điều gì? | Cần kiểm tra thêm |
+| Signal / Indicator | What Does It Suggest? | What to Check Further |
 | --- | --- | --- |
-| Một lớp phụ thuộc nhiều loại dịch vụ và DTO khác nhau. | Lớp có thể đang ôm nhiều trách nhiệm. | Các phụ thuộc có cùng phục vụ một use case rõ ràng không? |
-| Một package thay đổi là hàng chục package phải biên dịch/sửa. | Lan truyền thay đổi cao. | Các thay đổi có thật sự đi qua API công khai không? |
-| Vòng giữa package/module. | Ranh giới trách nhiệm hoặc chiều phụ thuộc có vấn đề. | Cần tách hợp đồng hay chuyển trách nhiệm? |
-| Unit test cần DB, HTTP, broker cho logic thuần. | Nghiệp vụ có thể gắn chặt với hạ tầng. | Có một ranh giới hợp đồng đủ nhỏ để thay thế không? |
-| Một interface có rất nhiều phương thức không liên quan. | Bên sử dụng bị phụ thuộc vào giao diện quá rộng. | Có thể tách interface theo nhu cầu thực tế không? |
-| Mọi thay đổi phải sửa file cấu hình DI khổng lồ. | Thành phần ghép nối đang phức tạp. | Có thể giới hạn module và điểm cấu hình không? |
+| A class depends on many different services and DTOs. | The class may shoulder too many responsibilities. | Do the dependencies together serve one clear use case? |
+| Changing one package forces dozens of packages to recompile/edit. | High change propagation. | Do changes actually go through public APIs? |
+| Cycle between packages/modules. | Responsibility boundaries or dependency direction has issues. | Should a contract be extracted or a responsibility moved? |
+| Unit tests for pure logic require DB, HTTP, or broker. | Business logic may be tightly coupled to infrastructure. | Is there a small enough contract boundary to substitute? |
+| An interface has many unrelated methods. | Consumers are forced to depend on an overly wide interface. | Can the interface be split by actual consumer needs? |
+| Every change requires editing a giant DI config file. | Wiring component is becoming complex. | Can modules and configuration points be scoped? |
 
-Hai phép đếm đôi khi gặp trong phân tích package:
+Two counts sometimes encountered in package analysis:
 
-- **Ca** (*afferent coupling*): số đơn vị bên ngoài phụ thuộc vào đơn vị đang xét.
-- **Ce** (*efferent coupling*): số đơn vị bên ngoài mà đơn vị đang xét phụ thuộc vào.
+- **Ca** (*afferent coupling*): number of external units depending on the unit under analysis.
+- **Ce** (*efferent coupling*): number of external units that the unit under analysis depends on.
 
-Một chỉ số cấu trúc hay được dùng là:
+A commonly referenced structural metric is:
 
 ```text
-I = Ce / (Ca + Ce)     nếu Ca + Ce > 0
+I = Ce / (Ca + Ce)     if Ca + Ce > 0
 ```
 
-Chỉ số này thường được gọi là *instability* trong các thước đo package: giá trị gần 1 biểu thị nhiều phụ thuộc đi ra so với phụ thuộc đi vào; gần 0 biểu thị nhiều đơn vị khác phụ thuộc vào package đó. **“Ổn định” ở đây nói về lực ràng buộc trong đồ thị phụ thuộc, không chứng minh package ít lỗi, ít thay đổi hay có chất lượng cao.** Khi `Ca + Ce = 0`, biểu thức không xác định; không nên tự coi kết quả là 0.
+This metric is often called *instability* in package metrics: values near 1 indicate many outgoing dependencies relative to incoming ones; values near 0 indicate many other units depend on that package. **"Stability" here refers to resistance to change within the dependency graph; it does not prove a package has fewer bugs, changes less often, or has higher quality.** When `Ca + Ce = 0`, the expression is undefined; do not automatically treat the result as 0.
 
-Phép đếm còn phụ thuộc cách định nghĩa “đơn vị” (class, package hay module) và cách công cụ đếm cạnh. Không nên tối ưu số liệu bằng cách tạo interface rỗng hoặc chia package tùy tiện. Hãy dùng chỉ báo để đặt câu hỏi, rồi đọc mã và xem lịch sử thay đổi thực tế.
+Counts also depend on how "unit" is defined (class, package, or module) and how tools count edges. Do not game metrics by creating empty interfaces or arbitrarily splitting packages. Use indicators to ask questions, then read the code and inspect real change history.
 
-### Cách dùng lịch sử thay đổi
+### Using Change History
 
-Nếu sửa chính sách tính giá thường phải sửa lớp JDBC, controller và cấu hình web, đó là dấu hiệu các trách nhiệm đang liên quan quá chặt. Nếu thay database chỉ sửa adapter và wiring mà kiểm thử báo giá vẫn giữ nguyên, ranh giới đang phát huy tác dụng. Theo dõi *change coupling* (các file thường phải thay cùng nhau) có thể bổ sung cho đồ thị import tĩnh.
+If editing pricing policy frequently requires editing JDBC classes, controllers, and web config, that signals responsibilities are too tightly linked. If changing the database only modifies the adapter and wiring while quoting tests remain unchanged, the boundary is working. Tracking *change coupling* (files that frequently change together) can supplement static import graphs.
 
-## 8. Kiểm thử như bằng chứng của hướng phụ thuộc
+## 8. Tests as Evidence of Dependency Direction
 
-Một kiến trúc dễ kiểm thử thường cho phép kiểm tra quy tắc nghiệp vụ bằng **đối tượng thay thế nhỏ** thay vì chạy toàn bộ hạ tầng. Ví dụ JUnit 5 cho `QuoteService` ở mục 3:
+An easily testable architecture usually lets you verify business rules using **small substitutes** rather than running full infrastructure. JUnit 5 example for `QuoteService` from section 3:
 
 ```java
 package example.application;
@@ -437,76 +437,76 @@ class QuoteServiceTest {
 }
 ```
 
-Các kiểm thử trên không cần DB vì hợp đồng đọc sản phẩm được cung cấp qua `ProductCatalog`. Tuy nhiên, chúng **không kiểm tra adapter JDBC truy vấn đúng** hoặc dữ liệu trong DB có khớp với schema hay không. Adapter cần được kiểm chứng bằng kiểm thử tích hợp phù hợp; việc tách ranh giới giúp hai loại kiểm thử có mục đích rõ ràng.
+These tests do not need a DB because the product-reading contract is supplied via `ProductCatalog`. However, they **do not test whether the JDBC adapter queries accurately** or whether DB data matches the schema. Adapters need appropriate integration tests; separating boundaries gives both test types clear purposes.
 
-Ngoài unit test, có thể kiểm tra hướng phụ thuộc bằng:
+Beyond unit tests, dependency direction can be checked via:
 
-- **Quy tắc build/module:** module ứng dụng không khai báo phụ thuộc vào module hạ tầng.
-- **Kiểm thử kiến trúc:** ví dụ quy tắc “các lớp trong `domain` không import `infrastructure`”.
-- **Review thay đổi:** sửa adapter có làm thay hợp đồng ứng dụng không?
-- **Kiểm tra chu trình:** sử dụng công cụ phân tích đồ thị dependency cho cấp package/module.
+- **Build/module rules:** the application module declares no dependency on the infrastructure module.
+- **Architecture tests:** for example, a rule that "classes in `domain` do not import `infrastructure`."
+- **Change review:** does editing an adapter alter the application contract?
+- **Cycle checks:** using dependency graph analysis tools at the package/module level.
 
-Các quy tắc này cần được viết theo kiến trúc thực tế của dự án; không nên cấm tất cả phụ thuộc ngoài chỉ vì muốn sơ đồ đẹp.
+These rules should reflect the project's real architecture; do not ban every external dependency just to make diagrams look tidy.
 
-## 9. Những đánh đổi cần cân nhắc
+## 9. Trade-offs to Weigh
 
-**Đặt interface ở đâu?** Nếu interface là nhu cầu của use case, đặt gần bên sử dụng thường làm chiều phụ thuộc rõ hơn. Nếu nhiều module cần cùng một hợp đồng có ý nghĩa ổn định, có thể tách nó thành module hợp đồng chung. Tránh để domain buộc import một SDK chỉ để thỏa một interface nằm ở hạ tầng.
+**Where should interfaces live?** If an interface represents a use case's need, placing it near the consumer often makes dependency direction clearer. If multiple modules share a stable, meaningful contract, it can be extracted into a shared-contracts module. Avoid forcing the domain to import an SDK just to satisfy an interface residing in infrastructure.
 
-**Chia nhiều module có luôn tốt hơn không?** Không. Quá nhiều module có thể tăng độ phức tạp build, cấu hình dependency, versioning và điều phối thay đổi. Bắt đầu với các ranh giới có lý do nghiệp vụ hoặc kỹ thuật rõ; chỉ tách thành module độc lập khi nó mang lại lợi ích quan sát được.
+**Are more modules always better?** No. Too many modules can increase build complexity, dependency configuration, versioning, and change coordination. Start with boundaries backed by clear business or technical reasons; only split into independent build modules when there is observable benefit.
 
-**Interface cho mọi lớp?** Không. Interface giúp khi cần hợp đồng ổn định, thay thế implementation hoặc kiểm thử ranh giới. Với các kiểu giá trị bất biến, phép tính thuần và lớp nhỏ không cần thay thế, phụ thuộc trực tiếp thường rõ ràng hơn.
+**An interface for every class?** No. Interfaces help when you need stable contracts, swappable implementations, or boundary testing. For immutable value types, pure calculations, and small classes that do not need substitution, direct dependencies are usually clearer.
 
-**Event luôn giảm coupling?** Event có thể giảm việc gọi trực tiếp và cho phép xử lý bất đồng bộ, nhưng bổ sung hợp đồng schema, thứ tự, retry, trùng lặp và nhất quán cuối cùng. Cần đánh giá yêu cầu nghiệp vụ trước khi chọn.
+**Do events always reduce coupling?** Events can reduce direct calls and enable asynchronous processing, yet add schema contracts, ordering, retries, duplicates, and eventual consistency. Evaluate business requirements before choosing them.
 
-**Dependency Injection luôn cần framework?** Không. Constructor injection và một điểm khởi tạo đơn giản thường đủ cho ứng dụng nhỏ. Framework có thể giúp quản lý nhiều đối tượng nhưng không sửa được một hướng phụ thuộc sai ở mã nguồn.
+**Does Dependency Injection always require a framework?** No. Constructor injection and a simple initialization point suffice for small applications. A framework can help manage many objects, yet it cannot fix a wrong source-code dependency direction.
 
-**Giảm coupling có khiến code khó đọc hơn không?** Có thể, nếu lớp chỉ gọi chuyển tiếp qua nhiều abstraction không mang thêm ý nghĩa. Sự cân bằng tốt là người đọc nhìn vào interface hiểu được nhu cầu nghiệp vụ, và việc đi từ use case sang implementation không đòi qua quá nhiều lớp không cần thiết.
+**Can reducing coupling make code harder to read?** Yes, if classes simply forward calls through layers of meaningless abstractions. A good balance is when readers look at an interface and grasp the business need, and tracing from use case to implementation does not pass through unnecessary hops.
 
-## 10. Quy trình cải thiện cấu trúc một cách an toàn
+## 10. Safe Process for Improving Structure
 
-1. **Vẽ các phụ thuộc hiện tại.** Với một chức năng cụ thể, ghi lại lớp nào import, tạo và gọi lớp nào; bổ sung phụ thuộc qua DB/message nếu có liên quan.
-2. **Chỉ ra điểm đau có bằng chứng.** Ví dụ phải sửa logic tính giá mỗi khi đổi nguồn dữ liệu, hoặc unit test không thể chạy nếu thiếu DB.
-3. **Xác định hợp đồng tối thiểu mà bên sử dụng cần.** Với báo giá, chỉ cần `findBySku`; không cần lộ toàn bộ API truy vấn của JDBC.
-4. **Đưa hợp đồng đến ranh giới hợp lý.** Cho use case phụ thuộc vào kiểu hợp đồng và cho adapter hiện thực hợp đồng.
-5. **Ghép đối tượng tại điểm khởi tạo.** Giữ các `new Jdbc...` hoặc cấu hình SDK ra khỏi lớp nghiệp vụ.
-6. **Bảo vệ hành vi bằng kiểm thử.** Unit test hợp đồng nghiệp vụ với fake; integration test adapter; kiểm thử luồng cho hành vi xuyên thành phần.
-7. **Chuyển từng người gọi và bỏ đường cũ.** Kiểm tra không còn import trực tiếp chi tiết hạ tầng hoặc vòng phụ thuộc bị sót.
-8. **Đánh giá kết quả bằng khả năng thay đổi thực tế.** Thử đổi implementation hoặc bổ sung một tính năng nhỏ: số điểm phải sửa có giảm, mã có còn dễ đọc không?
+1. **Map current dependencies.** For a specific feature, note which class imports, instantiates, and calls which; include DB/message dependencies if relevant.
+2. **Pinpoint evidence-backed pain points.** For example, pricing logic must be edited whenever switching data sources, or unit tests cannot run without a DB.
+3. **Define the minimal contract the consumer needs.** For quoting, only `findBySku` is needed; no need to expose the entire JDBC query API.
+4. **Place the contract at a sensible boundary.** Have the use case depend on the contract type and let the adapter implement it.
+5. **Wire objects at the startup point.** Keep `new Jdbc...` and SDK configurations out of business classes.
+6. **Protect behavior with tests.** Unit test business contracts with fakes; integration test adapters; test end-to-end flows across components.
+7. **Migrate callers incrementally and remove the old path.** Verify no direct imports of infrastructure details or leftover cycles remain.
+8. **Evaluate results by practical modifiability.** Try swapping an implementation or adding a small feature: did edit points decrease, and is the code still readable?
 
-Không cần tái cấu trúc cả hệ thống khi chỉ có một vấn đề nhỏ. Bắt đầu tại ranh giới mà thay đổi lặp lại nhiều lần hoặc gây lỗi, rồi mở rộng theo bằng chứng.
+Do not refactor the entire system when there is only one localized problem. Start at a boundary where changes repeat often or cause bugs, then expand based on evidence.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** `QuoteService` chỉ đọc giá sản phẩm, nhưng constructor bắt buộc nhận `DataSource` và tự tạo `JdbcProductCatalog`. Điều này nói gì về coupling?
+**Question 1.** `QuoteService` only reads product prices, yet its constructor requires `DataSource` and creates `JdbcProductCatalog` itself. What does this say about coupling?
 
-*Gợi ý:* Lớp chứa logic báo giá phụ thuộc trực tiếp vào công nghệ lưu trữ. Có thể cho nó nhận một hợp đồng nhỏ như `ProductCatalog`, còn adapter JDBC được ghép từ ngoài vào.
+*Hint:* The class containing quoting logic depends directly on storage technology. It can instead accept a small contract like `ProductCatalog`, with the JDBC adapter wired from outside.
 
-**Câu 2.** `QuoteService` nhận `JdbcProductCatalog` qua constructor thay vì tự `new`. Đó đã là Dependency Inversion chưa?
+**Question 2.** `QuoteService` accepts `JdbcProductCatalog` via constructor instead of calling `new` itself. Is that already Dependency Inversion?
 
-*Gợi ý:* Đó là một hình thức Dependency Injection, nhưng phần ứng dụng vẫn tham chiếu kiểu JDBC cụ thể. Muốn đảo chiều phụ thuộc, phần ứng dụng cần phụ thuộc vào abstraction do ranh giới nghiệp vụ sở hữu hoặc sử dụng.
+*Hint:* That is a form of Dependency Injection, yet the application still references the concrete JDBC type. To invert dependencies, the application needs to depend on an abstraction owned or used by the business boundary.
 
-**Câu 3.** `orders` phụ thuộc `billing`, `billing` phụ thuộc `notifications`, còn `notifications` phụ thuộc `orders`. Tại sao đây là dấu hiệu cần xem xét?
+**Question 3.** `orders` depends on `billing`, `billing` depends on `notifications`, and `notifications` depends on `orders`. Why is this a sign to investigate?
 
-*Gợi ý:* Đồ thị tạo chu trình, khiến trách nhiệm và biên thay đổi khó tách. Cần kiểm tra quan hệ nghiệp vụ và cân nhắc trích hợp đồng chung, đảo chiều phụ thuộc hoặc thay cơ chế giao tiếp khi phù hợp.
+*Hint:* The graph forms a cycle, making responsibilities and change boundaries hard to separate. Examine the business relationships and consider extracting a shared contract, inverting a dependency, or changing the communication mechanism where appropriate.
 
-**Câu 4.** Hai module không import nhau, nhưng cả hai tự cập nhật bảng `orders`. Chúng đã độc lập chưa?
+**Question 4.** Two modules do not import each other, yet both update the `orders` table directly. Are they independent?
 
-*Gợi ý:* Chưa chắc. Chúng vẫn có phụ thuộc vào schema, quy tắc cập nhật và trạng thái chia sẻ. Cần xem ranh giới quyền sở hữu dữ liệu và tính nhất quán.
+*Hint:* Not necessarily. They remain coupled to the schema, update rules, and shared state. Examine data ownership boundaries and consistency.
 
-**Câu 5.** Một lớp phụ thuộc vào ba lớp giá trị bất biến, nhỏ và ổn định. Có nên tạo ba interface chỉ để giảm số dependency không?
+**Question 5.** A class depends on three small, stable, immutable value classes. Should three interfaces be created just to reduce dependency count?
 
-*Gợi ý:* Thường không cần. Một số phụ thuộc rõ nghĩa là bình thường; interface chỉ hữu ích khi làm rõ hợp đồng hoặc bảo vệ ranh giới thay đổi thực sự.
+*Hint:* Usually unnecessary. A few meaningful dependencies are normal; interfaces are only useful when clarifying contracts or guarding real change boundaries.
 
-**Câu 6.** Vì sao unit test `QuoteService` với fake `ProductCatalog` chưa đủ để kết luận hệ thống đọc đúng dữ liệu từ SQL?
+**Question 6.** Why is unit testing `QuoteService` with a fake `ProductCatalog` insufficient to conclude the system reads SQL data accurately?
 
-*Gợi ý:* Fake kiểm tra logic use case và việc tiêu thụ hợp đồng. Lỗi mapping, câu SQL, transaction hoặc schema thuộc adapter và cần kiểm thử tích hợp riêng.
+*Hint:* The fake verifies use-case logic and contract consumption. Mapping errors, SQL queries, transactions, or schema mismatches belong to the adapter and require separate integration tests.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Coupling** nói về mức độ ràng buộc **giữa** các đơn vị; **cohesion** nói về sự thống nhất trách nhiệm **trong** một đơn vị.
-- **Chiều phụ thuộc mã nguồn** cần được phân biệt với **chiều gọi khi chạy**. Có thể gọi adapter kỹ thuật lúc chạy mà vẫn phụ thuộc vào interface ổn định khi biên dịch.
-- **Dependency Inversion** là nguyên tắc về hướng phụ thuộc; **Dependency Injection** là cách cung cấp đối tượng. Hai khái niệm liên quan nhưng không đồng nghĩa.
-- **Vòng phụ thuộc, trạng thái chia sẻ và hợp đồng dữ liệu** có thể khiến các module kết nối chặt ngay cả khi số import không lớn.
-- **Phụ thuộc trực tiếp có chủ đích** đôi khi tốt hơn abstraction dư thừa. Đánh giá bằng số thay đổi lan truyền, tính rõ ràng của hợp đồng và khả năng kiểm thử, thay vì chỉ đếm lớp.
+- **Coupling** is about the degree of binding **between** units; **cohesion** is about unity of responsibility **within** a unit.
+- **Source-code dependency direction** must be distinguished from **runtime call direction**. Code can call a technical adapter at runtime while still depending on a stable interface at compile time.
+- **Dependency Inversion** is a principle about dependency direction; **Dependency Injection** is a way of supplying objects. The two concepts are related, not synonymous.
+- **Dependency cycles, shared state, and data contracts** can tightly couple modules even when import counts are small.
+- **Intentional direct dependencies** are sometimes better than redundant abstractions. Evaluate by change propagation, contract clarity, and testability rather than just counting classes.
 
-**Câu hỏi áp dụng khi review:** “Nếu thay một chi tiết kỹ thuật hoặc một quy tắc ở đơn vị này, những đơn vị nào khác buộc phải biết hoặc sửa theo? Mũi tên phụ thuộc hiện tại có phản ánh đúng trách nhiệm của chúng không?”
+**Review question to apply:** "If I change a technical detail or a rule in this unit, which other units are forced to know or change with it? Do the current dependency arrows accurately reflect their responsibilities?"

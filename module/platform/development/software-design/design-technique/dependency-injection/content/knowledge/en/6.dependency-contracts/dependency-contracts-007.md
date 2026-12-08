@@ -1,22 +1,22 @@
-# Tính thay thế giữa các triển khai và giới hạn của kiểm tra kiểu
+# Substitutability Across Implementations and Limits of Type Checking
 
-> **Chương:** Hợp đồng phụ thuộc  
-> **Bối cảnh:** Dependency Injection (DI) và Inversion of Control (IoC) trong Java: tách việc sử dụng dependency khỏi việc tạo, lắp ghép đối tượng, kiểm thử được bằng Java thuần trước khi dùng DI container.
+> **Chapter:** Dependency Contracts  
+> **Context:** Dependency Injection (DI) and Inversion of Control (IoC) in Java: separating dependency usage from object creation and wiring, testable in pure Java before adopting a DI container.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tương thích kiểu** với **tính thay thế về hành vi** giữa các triển khai cùng một interface.
-2. Diễn giải nguyên tắc thay thế Liskov (Liskov Substitution Principle – LSP) qua tiền điều kiện, hậu điều kiện và bất biến.
-3. Nhận biết những điều trình biên dịch Java kiểm tra được và những cam kết phải mô tả, kiểm thử ở mức nghiệp vụ.
-4. Thiết kế một **hợp đồng phụ thuộc** đủ rõ để thay adapter mà không sửa service dùng nó.
-5. Viết và chạy **contract test** cho nhiều implementation bằng Java thuần, rồi xác định các giới hạn của bộ kiểm thử đó.
-6. Đánh giá tác động của scope, vòng đời, side effect và concurrency khi thay implementation tại composition root.
+1. Distinguish **type compatibility** from **behavioral substitutability** across implementations of the same interface.
+2. Explain the Liskov Substitution Principle (LSP) through preconditions, postconditions, and invariants.
+3. Identify what the Java compiler can verify versus commitments that must be documented and tested at the business level.
+4. Design a **dependency contract** clear enough to swap adapters without editing the consuming service.
+5. Write and run **contract tests** across multiple implementations in pure Java, and identify the limits of that test suite.
+6. Assess the impact of scope, lifecycle, side effects, and concurrency when swapping implementations at the composition root.
 
-## 2. Cùng một kiểu dữ liệu chưa chắc thay thế được cho nhau
+## 2. Same Type Does Not Guarantee Interchangeability
 
-Giả sử một service chỉ biết interface `CapacityLimiter` để giữ chỗ theo số lượng:
+Suppose a service only knows the `CapacityLimiter` interface to reserve capacity by unit count:
 
 ```java
 interface CapacityLimiter {
@@ -25,7 +25,7 @@ interface CapacityLimiter {
 }
 ```
 
-Bất kỳ lớp nào triển khai đúng chữ ký phương thức đều có thể được truyền vào constructor có tham số kiểu `CapacityLimiter`:
+Any class implementing matching method signatures can be passed into a constructor taking a `CapacityLimiter` parameter:
 
 ```java
 final class BookingService {
@@ -37,62 +37,62 @@ final class BookingService {
 }
 ```
 
-Đây là **tương thích kiểu ở thời điểm biên dịch**. Tuy nhiên, chỉ nhìn chữ ký `boolean tryReserve(int units)`, không thể biết:
+This is **compile-time type compatibility**. However, looking solely at the signature `boolean tryReserve(int units)`, you cannot tell:
 
-- `true` có đồng nghĩa đã giữ **đúng số đơn vị yêu cầu** hay không;
-- `false` có giữ nguyên số lượng còn lại hay không;
-- tham số `0` hoặc số âm được xử lý ra sao;
-- `remaining()` có chỉ đọc trạng thái, hay vô tình thay đổi trạng thái;
-- hai lời gọi đồng thời có thể đặt vượt quá sức chứa hay không;
-- phương thức có tác dụng phụ như ghi log, gọi mạng hoặc bắt đầu transaction không.
+- whether `true` means **the exact requested number of units** was reserved;
+- whether `false` leaves the remaining capacity unchanged;
+- how `0` or negative arguments are handled;
+- whether `remaining()` merely reads state or accidentally mutates it;
+- whether two concurrent calls can overbook beyond total capacity;
+- whether the method has side effects such as logging, network calls, or starting transactions.
 
-Java compiler có thể xác nhận lời gọi **hợp lệ về kiểu**. Nó không tự suy ra các **quy tắc nghiệp vụ** phía sau chữ ký. Vì vậy, muốn dùng Dependency Injection để hoán đổi triển khai một cách an toàn, ta cần một **hợp đồng về hành vi** rõ ràng.
+The Java compiler can confirm calls are **type-safe**. It does not automatically infer the **business rules** behind a signature. Therefore, using Dependency Injection to swap implementations safely requires an explicit **behavioral contract**.
 
-## 3. Hợp đồng phụ thuộc cần mô tả những gì?
+## 3. What Must a Dependency Contract Describe?
 
-Hợp đồng (contract) không chỉ là danh sách phương thức. Nó còn gồm những giả định và cam kết mà **mọi implementation** phải tôn trọng.
+A contract is not just a list of methods. It also encompasses assumptions and commitments that **every implementation** must honor.
 
-| Thành phần hợp đồng | Câu hỏi thiết kế | Ví dụ với `CapacityLimiter` |
+| Contract component | Design question | Example with `CapacityLimiter` |
 | --- | --- | --- |
-| **Tiền điều kiện (precondition)** | Caller phải đưa đầu vào hợp lệ như thế nào? | `units > 0`. |
-| **Hậu điều kiện (postcondition)** | Sau khi gọi, kết quả và trạng thái phải thế nào? | Trả `true` thì giữ đúng `units`; trả `false` thì không thay đổi số chỗ còn lại. |
-| **Bất biến (invariant)** | Điều gì luôn đúng ở trạng thái quan sát được? | Số chỗ còn lại không âm. |
-| **Lỗi và ngoại lệ** | Đầu vào sai và lỗi vận hành được báo ra sao? | `units <= 0` ném `IllegalArgumentException`, không đổi trạng thái. |
-| **Tác dụng phụ** | Những gì được phép thay đổi ở ngoài đối tượng? | Giữ chỗ có thể làm thay đổi trạng thái; truy vấn `remaining()` chỉ đọc. |
-| **Thứ tự và tính nhất quán** | Các thao tác liên tiếp phải liên hệ thế nào? | Giữ chỗ thành công rồi đọc `remaining()` phải thấy kết quả đã trừ trong cùng luồng thực thi tuần tự. |
-| **Scope và concurrency** | Đối tượng có được dùng chung nhiều luồng hoặc nhiều request không? | Ở hợp đồng nhập môn này, chỉ cam kết hành vi **tuần tự**; chưa cam kết thread safety. |
+| **Preconditions** | What valid input must the caller supply? | `units > 0`. |
+| **Postconditions** | After the call, what must the result and state be? | Returning `true` reserves exactly `units`; returning `false` leaves remaining capacity unchanged. |
+| **Invariants** | What always holds true of observable state? | Remaining capacity is non-negative. |
+| **Errors and exceptions** | How are invalid inputs and operational errors reported? | `units <= 0` throws `IllegalArgumentException`, without mutating state. |
+| **Side effects** | What is permitted to change outside or inside state? | Reserving may mutate state; `remaining()` is read-only. |
+| **Ordering and consistency** | How must consecutive operations relate? | After a successful reservation, calling `remaining()` reflects the deducted count in sequential execution. |
+| **Scope and concurrency** | Can the object be shared across threads or requests? | In this introductory contract, only **sequential** behavior is promised; thread safety is not promised. |
 
-Một hợp đồng chỉ có giá trị nếu **consumer dựa vào đúng các cam kết được công bố**. Nếu implementation tình cờ hỗ trợ thêm một đặc tính nhưng interface không hứa hẹn, service không nên mặc nhiên yêu cầu mọi implementation khác cũng có đặc tính ấy.
+A contract is valuable only if the **consumer relies strictly on published commitments**. If an implementation happens to support an extra property that the interface never promised, the service should not silently require every other implementation to have that property.
 
-### 3.1. Nguyên tắc thay thế Liskov (LSP)
+### 3.1. Liskov Substitution Principle (LSP)
 
-Ở mức thực hành, **LSP** yêu cầu một đối tượng của kiểu con/implementation có thể dùng tại những nơi chương trình chờ kiểu cha/interface **mà không phá vỡ những hành vi đã được hợp đồng cam kết**.
+Practically speaking, **LSP** requires that an object of a subtype/implementation can be used wherever a program expects a supertype/interface **without breaking behaviors promised by the contract**.
 
-Khi hiện thực một contract, cần chú ý:
+When implementing a contract, watch out for these rules:
 
-- **Không siết tiền điều kiện:** nếu contract chấp nhận mọi số nguyên dương, một implementation không được tự ý yêu cầu `units >= 5` mà caller không biết.
-- **Không làm yếu hậu điều kiện:** nếu `false` nghĩa là **không giữ được chỗ nào**, implementation không được trừ một phần rồi trả `false`.
-- **Giữ bất biến:** không để `remaining()` trả số âm hoặc báo trạng thái bất khả thi sau một chuỗi lời gọi hợp lệ.
-- **Giữ cam kết về lỗi và tác dụng phụ:** không âm thầm trả `null` khi contract hứa có kết quả, hoặc phát sinh hành vi phá vỡ giả định của consumer.
+- **Do not strengthen preconditions:** if the contract accepts any positive integer, an implementation must not secretly require `units >= 5` without the caller knowing.
+- **Do not weaken postconditions:** if `false` means **no units were reserved**, an implementation must not reserve a partial amount and return `false`.
+- **Preserve invariants:** never allow `remaining()` to return a negative number or report an impossible state after valid calls.
+- **Honor error and side-effect commitments:** never silently return `null` when the contract promises a value, or trigger behavior violating consumer assumptions.
 
-LSP thường được thảo luận cùng thừa kế lớp, nhưng tư duy **khả năng thay thế về hành vi** cũng áp dụng trực tiếp cho nhiều implementation của cùng một interface được cung cấp bằng DI.
+LSP is often discussed alongside class inheritance, yet the mindset of **behavioral substitutability** applies directly to multiple implementations of an interface supplied via DI.
 
-### 3.2. Một ghi chú hợp đồng rõ ràng hơn chữ ký
+### 3.2. A Clearer Contract Note Beyond Signatures
 
-Đây là dạng mô tả có thể đặt ngay cạnh interface trong Java:
+This style of specification can sit right next to the Java interface:
 
 ```java
 /**
- * Giữ chỗ theo sức chứa, với ngữ nghĩa sử dụng tuần tự.
+ * Reserves capacity with sequential usage semantics.
  *
- * - units phải dương. Nếu không, ném IllegalArgumentException
- *   và không thay đổi trạng thái.
- * - tryReserve(units) trả true nếu giữ được đúng units;
- *   sau đó remaining() giảm đúng units.
- * - Trả false khi không đủ chỗ; trạng thái giữ nguyên.
- * - remaining() là truy vấn không làm thay đổi trạng thái
- *   và luôn trả giá trị >= 0.
- * - Interface này chưa cam kết an toàn khi gọi đồng thời.
+ * - units must be positive. Otherwise, throws IllegalArgumentException
+ *   without modifying state.
+ * - tryReserve(units) returns true if exactly units were reserved;
+ *   remaining() then decreases by units.
+ * - Returns false when capacity is insufficient; state stays unchanged.
+ * - remaining() is a query with no state mutation
+ *   and always returns a value >= 0.
+ * - This interface does not yet promise safety under concurrent calls.
  */
 interface CapacityLimiter {
     boolean tryReserve(int units);
@@ -100,28 +100,28 @@ interface CapacityLimiter {
 }
 ```
 
-Hợp đồng này giúp người viết adapter và người viết test có một nguồn quy chiếu chung. Nếu yêu cầu thay đổi theo thời gian, hãy cập nhật contract và các bài test cùng lúc.
+This contract gives both adapter authors and test authors a shared reference. If requirements evolve over time, update both the contract and the tests together.
 
-## 4. Ví dụ Java thuần: hai triển khai thay thế được
+## 4. Pure Java Example: Two Substitutable Implementations
 
-Ví dụ dưới đây có một implementation lưu **số chỗ còn lại** và một implementation lưu **số chỗ đã giữ**. Cách biểu diễn trạng thái khác nhau, nhưng hai lớp tuân theo cùng hợp đồng tuần tự.
+The example below has one implementation storing **remaining capacity** and another storing **reserved capacity**. Their internal state representations differ, yet both obey the same sequential contract.
 
-Tạo file `Main.java`:
+Create `Main.java`:
 
 ```java
 import java.util.Objects;
 
 /**
- * Hợp đồng sử dụng tuần tự:
- * units > 0; thành công trừ đúng units; thất bại không thay đổi
- * trạng thái; remaining() không âm và không có tác dụng phụ.
+ * Sequential usage contract:
+ * units > 0; success deducts exact units; failure leaves state
+ * unchanged; remaining() is non-negative and side-effect free.
  */
 interface CapacityLimiter {
     boolean tryReserve(int units);
     int remaining();
 }
 
-// Cách 1: lưu trực tiếp số chỗ còn lại.
+// Approach 1: directly stores remaining capacity.
 final class DirectCapacityLimiter implements CapacityLimiter {
     private int available;
 
@@ -150,7 +150,7 @@ final class DirectCapacityLimiter implements CapacityLimiter {
     }
 }
 
-// Cách 2: lưu tổng sức chứa và số chỗ đã giữ.
+// Approach 2: stores total capacity and reserved count.
 final class AccountingCapacityLimiter implements CapacityLimiter {
     private final int capacity;
     private int reserved;
@@ -180,7 +180,7 @@ final class AccountingCapacityLimiter implements CapacityLimiter {
     }
 }
 
-// Consumer phụ thuộc vào contract, không tạo adapter bên trong.
+// Consumer depends on the contract, does not instantiate adapters internally.
 final class BookingService {
     private final CapacityLimiter limiter;
 
@@ -199,7 +199,7 @@ final class BookingService {
 
 public class Main {
     public static void main(String[] args) {
-        // Composition root: thay constructor này để đổi adapter.
+        // Composition root: swap this constructor to switch adapters.
         CapacityLimiter limiter = new DirectCapacityLimiter(5);
         // CapacityLimiter limiter = new AccountingCapacityLimiter(5);
 
@@ -211,14 +211,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK:
+Compile and run with the JDK:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả với **cả hai** implementation:
+Output for **both** implementations:
 
 ```text
 CONFIRMED
@@ -226,31 +226,31 @@ REJECTED
 2
 ```
 
-`BookingService` không chứa `new DirectCapacityLimiter(...)` hay `new AccountingCapacityLimiter(...)`. Nó chỉ nhận `CapacityLimiter` qua **constructor injection**. Việc chọn triển khai nằm ở **composition root** (`Main.main`). Đây là cách DI và IoC giúp tách nơi sử dụng khỏi nơi tạo, lắp ghép đối tượng. Không cần DI container để đạt được lợi ích này.
+`BookingService` contains neither `new DirectCapacityLimiter(...)` nor `new AccountingCapacityLimiter(...)`. It simply receives `CapacityLimiter` via **constructor injection**. Implementation selection lives in the **composition root** (`Main.main`). That is how DI and IoC separate usage from object creation and wiring. No DI container is needed to gain this benefit.
 
 ```mermaid
 flowchart TB
     Root["Main.main (composition root)"]
-    Contract["CapacityLimiter (hợp đồng hành vi)"]
+    Contract["CapacityLimiter (behavioral contract)"]
     Service["BookingService (consumer)"]
     Impl1["DirectCapacityLimiter"]
     Impl2["AccountingCapacityLimiter"]
-    Root -->|"chọn và tạo một implementation"| Impl1
-    Root -.->|"có thể chọn thay"| Impl2
+    Root -->|"chooses and creates one implementation"| Impl1
+    Root -.->|"can swap instead"| Impl2
     Root -->|"constructor injection"| Service
-    Service -->|"gọi qua interface"| Contract
+    Service -->|"calls through interface"| Contract
     Impl1 -.->|"implements"| Contract
     Impl2 -.->|"implements"| Contract
 ```
 
-Điểm quan trọng: compiler đảm bảo cả hai lớp đều có các phương thức như `CapacityLimiter` yêu cầu, nhưng **chính code triển khai và kiểm thử hợp đồng** mới cho cơ sở tin rằng kết quả, trạng thái và ngoại lệ tuân thủ quy tắc.
+Key point: the compiler ensures both classes have the methods required by `CapacityLimiter`, yet **the implementation code and contract tests** provide the actual basis for trusting that results, state, and exceptions obey the rules.
 
-## 5. Một triển khai biên dịch được nhưng không thay thế được
+## 5. An Implementation That Compiles Yet Cannot Be Substituted
 
-Xét adapter sau. Nó có đủ chữ ký phương thức nên **tương thích kiểu**:
+Consider the following adapter. It has matching method signatures and is therefore **type-compatible**:
 
 ```java
-// PHẢN VÍ DỤ: không thêm vào Main.java ở mục 4.
+// COUNTEREXAMPLE: do not add to Main.java in section 4.
 final class DrainingCapacityLimiter implements CapacityLimiter {
     private int available;
 
@@ -267,7 +267,7 @@ final class DrainingCapacityLimiter implements CapacityLimiter {
             throw new IllegalArgumentException("units must be positive");
         }
         if (units > available) {
-            available = 0; // Sai hợp đồng: làm mất chỗ dù trả false.
+            available = 0; // Contract violation: destroys capacity despite returning false.
             return false;
         }
         available -= units;
@@ -281,21 +281,21 @@ final class DrainingCapacityLimiter implements CapacityLimiter {
 }
 ```
 
-Với sức chứa ban đầu bằng 5:
+With an initial capacity of 5:
 
-1. `tryReserve(3)` trả `true`; `remaining() == 2`.
-2. `tryReserve(4)` trả `false`, nhưng implementation lỗi gán `available = 0`.
-3. Caller trông chờ vẫn còn **2 chỗ** vì đặt thất bại không được thay đổi trạng thái; thực tế đã mất 2 chỗ.
+1. `tryReserve(3)` returns `true`; `remaining() == 2`.
+2. `tryReserve(4)` returns `false`, yet the buggy implementation sets `available = 0`.
+3. The caller expects **2 units** to remain because a failed reservation must not mutate state; in reality, 2 units were lost.
 
-Không có lỗi biên dịch: kiểu `boolean` và `int` vẫn đúng. Sai ở **hậu điều kiện** và **tính nhất quán của trạng thái**. Nếu lắp lớp này vào `BookingService`, chương trình có thể chạy nhưng hành vi nghiệp vụ khác đi một cách âm thầm.
+There is no compilation error: `boolean` and `int` types are still correct. The flaw lies in the **postcondition** and **state consistency**. If you wire this class into `BookingService`, the program runs, yet business behavior silently diverges.
 
-Một lỗi khác là **siết tiền điều kiện**: interface chấp nhận `units = 1`, nhưng một implementation mới tự từ chối mọi yêu cầu nhỏ hơn 5. Nó cũng vẫn có thể biên dịch, nhưng không giữ hợp đồng đã công bố.
+Another bug is **strengthening preconditions**: the interface accepts `units = 1`, yet a new implementation rejects any request below 5. It also compiles cleanly, yet fails to uphold the published contract.
 
-## 6. Contract test: kiểm cùng bộ quy tắc cho nhiều implementation
+## 6. Contract Tests: Running the Same Rules Against Multiple Implementations
 
-Mỗi adapter không nên có một định nghĩa khác nhau về thế nào là “đúng”. Ta có thể viết **một bộ kiểm thử hợp đồng** và chạy nó qua nhiều factory. Trong Java thuần, `java.util.function.IntFunction` đủ để tạo implementation với sức chứa ban đầu.
+Each adapter should not invent its own definition of "correct." We can write **one contract test suite** and run it across multiple factories. In pure Java, `java.util.function.IntFunction` suffices to instantiate implementations with an initial capacity.
 
-Giữ `Main.java` ở mục 4 và tạo file `CapacityContractTest.java` trong cùng thư mục:
+Keep `Main.java` from section 4 and create `CapacityContractTest.java` in the same directory:
 
 ```java
 import java.util.function.IntFunction;
@@ -305,8 +305,8 @@ public class CapacityContractTest {
         verifyContract("Direct", DirectCapacityLimiter::new);
         verifyContract("Accounting", AccountingCapacityLimiter::new);
 
-        // Thử bỏ chú thích và thêm DrainingCapacityLimiter vào
-        // Main.java để thấy contract test phát hiện vi phạm:
+        // Uncomment and add DrainingCapacityLimiter to Main.java
+        // to see the contract test catch the violation:
         // verifyContract("Draining", DrainingCapacityLimiter::new);
 
         System.out.println("ALL CONTRACT TESTS PASSED");
@@ -358,14 +358,14 @@ public class CapacityContractTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java CapacityContractTest.java
 java CapacityContractTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS Direct
@@ -373,115 +373,115 @@ PASS Accounting
 ALL CONTRACT TESTS PASSED
 ```
 
-Nếu đưa `DrainingCapacityLimiter` vào cùng bộ test rồi bỏ chú thích lời gọi `verifyContract("Draining", ...)`, lần kiểm `rejection must not change state` sẽ thất bại. Đây là bằng chứng cụ thể rằng “implements interface” và “tuân thủ hợp đồng” là hai mức bảo đảm khác nhau.
+If you add `DrainingCapacityLimiter` into the test suite and uncomment `verifyContract("Draining", ...)`, the `rejection must not change state` check fails. That provides concrete proof that "implements the interface" and "obeys the contract" are two distinct levels of assurance.
 
-### 6.1. Phạm vi mà contract test vừa kiểm chứng
+### 6.1. What the Contract Test Just Verified
 
-Bộ test trên kiểm các chuỗi thao tác **tuần tự** và một số trường hợp biên: chỗ bằng 0, giữ vừa đủ, giữ vượt sức chứa, đầu vào không hợp lệ, và tính không làm thay đổi trạng thái của truy vấn.
+The test suite above checks **sequential** operation sequences and several edge cases: zero capacity, exact-fit reservation, exceeding capacity, invalid inputs, and side-effect-free queries.
 
-Contract test **không phải chứng minh toán học** rằng implementation đúng với mọi đầu vào và mọi lịch thực thi. Nó chưa thử:
+A contract test **is not a mathematical proof** that an implementation works for every input and execution schedule. It has not tested:
 
-- hàng nghìn chuỗi thao tác ngẫu nhiên, các giá trị số nguyên cực lớn hoặc các lỗi chỉ phát sinh sau thời gian dài;
-- nhiều luồng đặt chỗ cùng lúc;
-- lỗi mạng, timeout, retry, transaction rollback hoặc tính bền vững dữ liệu nếu adapter dùng cơ sở dữ liệu thật;
-- các yêu cầu phi chức năng như giới hạn độ trễ hoặc mức tiêu thụ tài nguyên.
+- thousands of random operation sequences, extreme integer values, or bugs appearing only over long runs;
+- multiple threads reserving concurrently;
+- network failures, timeouts, retries, transaction rollbacks, or data durability when an adapter uses a real database;
+- non-functional requirements such as latency bounds or resource consumption.
 
-Khi có yêu cầu tương ứng, cần bổ sung **property-based test**, **concurrency test**, **integration test** hoặc kiểm thử tải. Trong một số hệ thống, code review, phân tích tĩnh và đặc tả chính thức cũng góp phần tăng độ tin cậy.
+When corresponding requirements exist, add **property-based tests**, **concurrency tests**, **integration tests**, or load tests. In some systems, code reviews, static analysis, and formal specifications also help increase confidence.
 
-### 6.2. Fake và mock cũng phải tôn trọng hợp đồng
+### 6.2. Fakes and Mocks Must Respect the Contract Too
 
-Trong kiểm thử `BookingService`, ta có thể truyền một fake qua constructor mà không cần database hoặc DI container. Nhưng fake **không được tự đặt ra quy tắc khác** chỉ để bài test qua. Ví dụ fake trả `false` rồi vẫn trừ sức chứa có thể khiến consumer test không phát hiện lỗi thiết kế. Chạy cùng contract test cho fake (khi có thể) là một cách giữ test double trung thực với interface.
+When testing `BookingService`, we can inject a fake via constructor without a database or DI container. However, a fake **must not invent different rules** merely to make a test pass. For example, a fake returning `false` while still deducting capacity can cause consumer tests to miss design bugs. Running the same contract tests against fakes (where applicable) is one way to keep test doubles faithful to the interface.
 
-Contract test đặc biệt hữu ích khi module có nhiều adapter: in-memory để test, JDBC để vận hành, adapter từ API bên ngoài, hoặc phiên bản cache. Chúng phải thỏa các cam kết chung, dù chi tiết lưu trữ và tối ưu hóa khác nhau.
+Contract tests are especially helpful when a module has multiple adapters: in-memory for tests, JDBC for production, an external API adapter, or a cached version. They must satisfy shared commitments despite differences in storage and optimization details.
 
-## 7. Giới hạn cụ thể của kiểm tra kiểu trong Java
+## 7. Specific Limits of Java Type Checking
 
-Java kiểm tra được một phần **cấu trúc chương trình**:
+Java checks part of the **program structure**:
 
-| Java compiler có thể kiểm tra | Java compiler thông thường không tự kiểm tra |
+| What the Java compiler checks | What the standard Java compiler does not verify |
 | --- | --- |
-| Lớp hiện thực đủ các phương thức trừu tượng của interface. | Phương thức thật sự làm đúng nghiệp vụ đã mô tả. |
-| Tham số và kiểu trả về tương thích, theo quy tắc override. | `false` có để nguyên trạng thái hay không. |
-| Các ràng buộc generic ở thời điểm biên dịch theo type system của Java. | Dữ liệu trả về có đúng ý nghĩa, thứ tự, đơn vị đo hay nguồn gốc không. |
-| Một phương thức override không thêm checked exception rộng hơn khai báo cho phép. | Runtime exception nào sẽ xảy ra trong mọi ngữ cảnh. |
-| `final` ngăn gán lại tham chiếu của trường đã khởi tạo. | Đối tượng được tham chiếu có bất biến nội tại, thread-safe hoặc không đổi theo thời gian hay không. |
-| Quy tắc truy cập kiểu, phương thức, trường và cú pháp. | Không có rò rỉ tài nguyên, race condition, mất dữ liệu hoặc vi phạm transaction. |
+| The class implements all abstract methods of the interface. | Whether methods actually execute the described business logic. |
+| Parameters and return types are compatible per override rules. | Whether `false` leaves state untouched. |
+| Compile-time generic constraints under Java's type system. | Whether returned data has the right meaning, order, units, or origin. |
+| Overriding methods do not add broader checked exceptions than declared. | Which runtime exceptions can arise in any context. |
+| `final` prevents reassigning an initialized field reference. | Whether the referenced object is internally immutable, thread-safe, or constant over time. |
+| Access rules for types, methods, fields, and syntax. | Absence of resource leaks, race conditions, data loss, or transaction violations. |
 
-Ví dụ với `Optional`:
+Example with `Optional`:
 
 ```java
 interface DisplayNameLookup {
     java.util.Optional<String> find(String accountId);
 }
 
-// Sai hợp đồng nếu contract yêu cầu không bao giờ trả null:
+// Violates contract if contract requires never returning null:
 final class BrokenNameLookup implements DisplayNameLookup {
     @Override
     public java.util.Optional<String> find(String accountId) {
-        return null; // Vẫn có thể biên dịch trong Java thông thường.
+        return null; // Still compiles in standard Java.
     }
 }
 ```
 
-Consumer gọi `find(id).orElse("Unknown")` có thể gặp `NullPointerException`. Kiểu trả về `Optional<String>` tự nó không khiến trình biên dịch từ chối dòng `return null`. Những công cụ kiểm tra nullness có thể hỗ trợ nếu được cấu hình, nhưng không thay thế việc định nghĩa và kiểm thử hành vi.
+A consumer calling `find(id).orElse("Unknown")` can hit a `NullPointerException`. The `Optional<String>` return type by itself does not make the compiler reject `return null`. Nullness analysis tools can help when configured, but they do not replace defining and testing behavior.
 
-Một trường `final DeliveryChannel channel` chỉ ngăn gán lại **tham chiếu `channel`**; nó không làm implementation thread-safe, không ngăn trạng thái bên trong thay đổi và không quyết định ai đóng kết nối bên trong.
+A `final DeliveryChannel channel` field only prevents reassigning the **`channel` reference**; it does not make the implementation thread-safe, prevent internal state from mutating, or decide who closes inner connections.
 
-### 7.1. Giới hạn còn xuất hiện dù method “chạy đúng”
+### 7.1. Limits That Still Appear Even When Methods "Work Properly"
 
-Hai implementation có thể đều trả dữ liệu hợp lệ nhưng khác nhau ở những chiều quan trọng đối với ứng dụng:
+Two implementations can both return valid data yet differ along dimensions critical to the application:
 
-- **Thứ tự:** một repository trả danh sách được sắp theo thời gian, adapter khác trả theo thứ tự bất kỳ.
-- **Tính nhất quán:** một adapter đọc dữ liệu tức thời, adapter cache có thể trả dữ liệu cũ.
-- **Tính nguyên tử:** một adapter ghi giao dịch trọn vẹn, adapter khác có thể ghi một phần.
-- **Idempotency:** một lời gọi lặp lại do retry có gây tác dụng phụ lặp không?
-- **Lỗi và retry:** lỗi kết nối được ném ra, đóng gói hay nuốt mất?
-- **Tài nguyên:** adapter nào cần `close()`, dùng connection pool hoặc sở hữu thread?
+- **Ordering:** one repository returns a chronologically sorted list, while another returns items in arbitrary order.
+- **Consistency:** one adapter reads live data, while a cached adapter may return stale data.
+- **Atomicity:** one adapter writes a transaction atomically, while another may write partially.
+- **Idempotency:** does repeating a call during a retry produce duplicate side effects?
+- **Errors and retries:** are connection errors thrown, wrapped, or swallowed?
+- **Resources:** which adapter needs `close()`, uses a connection pool, or owns threads?
 
-Những khác biệt này chỉ là **vi phạm khả năng thay thế** nếu chúng làm hỏng một cam kết đã được hợp đồng nêu hoặc một giả định hợp lệ của consumer. Nếu contract không hứa thứ tự, consumer không nên dựa vào thứ tự. Nếu nhu cầu nghiệp vụ đòi đọc nhất quán, cần ghi rõ mức nhất quán vào contract.
+These differences are **substitutability violations** only if they break a commitment stated in the contract or a valid consumer assumption. If the contract does not promise ordering, the consumer should not rely on ordering. If business requirements demand consistent reads, state that consistency level in the contract.
 
-## 8. Scope, vòng đời và concurrency là một phần của khả năng thay thế
+## 8. Scope, Lifecycle, and Concurrency Are Part of Substitutability
 
-Trong ví dụ ở mục 4, cả hai implementation đều hợp lệ cho **các lời gọi tuần tự**. Tuy vậy, chúng dùng trường số nguyên có thể thay đổi mà không đồng bộ; nếu chia sẻ một instance cho nhiều luồng, hai lần `tryReserve` có thể chạy xen kẽ và dẫn tới giữ quá sức chứa.
+In section 4's example, both implementations are valid for **sequential calls**. However, they use mutable integer fields without synchronization; if a single instance is shared across multiple threads, two `tryReserve` calls can interleave and overbook beyond capacity.
 
-Khi triển khai Dependency Injection:
+When applying Dependency Injection:
 
-1. **Định nghĩa ngữ cảnh sử dụng:** consumer gọi tuần tự, theo request riêng hay gọi đồng thời trên một instance dùng chung?
-2. **Chọn scope phù hợp:** transient, per-request hoặc đối tượng dùng chung ở mức ứng dụng tùy trách nhiệm; không giả định cứ inject được là có thể chia sẻ.
-3. **Nêu yêu cầu thread safety nếu cần:** hợp đồng tuần tự ở ví dụ này chưa cho phép giả định `tryReserve` nguyên tử trước các lời gọi đồng thời.
-4. **Quản lý lifecycle:** nơi tạo adapter sở hữu tài nguyên cần biết khi nào và bằng cách nào đóng stream, HTTP client, connection pool hoặc executor.
+1. **Define the usage context:** does the consumer call sequentially, per isolated request, or concurrently on a shared instance?
+2. **Choose the appropriate scope:** transient, per-request, or application-wide shared object depending on responsibility; never assume injectable implies shareable.
+3. **State thread-safety requirements if needed:** the sequential contract in this example does not permit assuming `tryReserve` is atomic under concurrent calls.
+4. **Manage lifecycles:** whichever component creates an adapter owning resources must know when and how to close streams, HTTP clients, connection pools, or executors.
 
-Nếu ứng dụng bắt buộc hỗ trợ nhiều request cùng lúc trên **một** limiter, cần mở rộng cam kết hợp đồng để nói rõ các thao tác đặt chỗ phải nguyên tử khi đồng thời. Sau đó tất cả implementation dùng trong ngữ cảnh ấy phải đáp ứng yêu cầu mới, ví dụ bằng đồng bộ hóa đúng, CAS hoặc transaction phù hợp với backend. Chỉ đổi một implementation thành bản thread-safe **không tự làm** các implementation còn lại đáp ứng hợp đồng mở rộng.
+If the application must support simultaneous requests on **one** limiter, expand the contract to state that reservation operations must be atomic under concurrency. Then every implementation used in that context must meet the new requirement, such as via proper synchronization, CAS, or an appropriate backend transaction. Making just one implementation thread-safe **does not automatically make** the remaining implementations satisfy the expanded contract.
 
-Một adapter có thể tuân hợp đồng nghiệp vụ nhưng không phù hợp scope: ví dụ object chứa dữ liệu request được inject vào một service singleton. Tính đúng đắn khi thay thế phụ thuộc vì thế cần xem cả **ngữ cảnh sử dụng thực tế**, không chỉ interface.
+An adapter can obey the business contract yet be mismatched in scope: for example, an object holding per-request data injected into a singleton service. Correctness when swapping dependencies therefore depends on the **actual runtime usage context**, not just the interface.
 
-## 9. Quy trình đánh giá khi thêm implementation mới
+## 9. Process for Evaluating a New Implementation
 
-Khi có thêm một `CapacityLimiter` chạy trên database hoặc cache, có thể làm lần lượt:
+When adding a new `CapacityLimiter` backed by a database or cache, proceed step by step:
 
-1. **Đọc và làm rõ contract:** đầu vào hợp lệ, trạng thái, ngoại lệ, tác dụng phụ, độ nhất quán, concurrency, vòng đời.
-2. **Đối chiếu hành vi với contract:** xác định adapter có siết tiền điều kiện, trả kết quả sai nghĩa hoặc thay đổi trạng thái trái phép không.
-3. **Chạy cùng contract test:** dùng factory của adapter mới; kiểm các tình huống biên và chuỗi thao tác có trạng thái.
-4. **Bổ sung kiểm thử tích hợp:** xác minh transaction, timeout, retry, độ bền và tài nguyên trong môi trường gần với adapter thật.
-5. **Lắp ở composition root:** thay implementation được inject vào consumer, giữ nguyên code nghiệp vụ khi hợp đồng không đổi.
-6. **Kiểm tra scope:** đảm bảo instance được chia sẻ và đóng đúng cách, phù hợp chính sách concurrency của hệ thống.
+1. **Read and clarify the contract:** valid inputs, state, exceptions, side effects, consistency, concurrency, lifecycle.
+2. **Compare behavior against the contract:** verify the adapter does not tighten preconditions, return wrong-meaning results, or mutate state improperly.
+3. **Run the same contract tests:** use the new adapter's factory; test edge cases and stateful sequences.
+4. **Add integration tests:** verify transactions, timeouts, retries, durability, and resources in an environment close to the real adapter.
+5. **Wire in the composition root:** swap the implementation injected into the consumer while keeping business code unchanged when the contract has not changed.
+6. **Check scope:** confirm instances are shared and closed properly, aligned with the system's concurrency policy.
 
-Nếu adapter không thể giữ contract cũ vì bản chất hệ thống bên ngoài khác đi, hãy **thiết kế adapter thích nghi hoặc cập nhật hợp đồng một cách có chủ đích**. Đừng che giấu khác biệt bằng một class mới chỉ nhằm biên dịch được.
+If an adapter cannot uphold the old contract because the external system's nature differs, **design a proper adapting layer or intentionally evolve the contract**. Never hide incompatibilities behind a new class created solely to satisfy the compiler.
 
-## 10. Bài tập tự luyện
+## 10. Practice Exercises
 
-**Bài 1 — Hậu điều kiện:** `tryReserve(4)` trên limiter đang còn 2 chỗ trả `false` nhưng trừ đi 1 chỗ. Chỉ ra cam kết bị vi phạm và mô tả một assertion sẽ phát hiện lỗi này.
+**Exercise 1 — Postconditions:** `tryReserve(4)` on a limiter with 2 remaining units returns `false` yet deducts 1 unit. Identify the violated commitment and describe an assertion that detects this bug.
 
-**Bài 2 — Tiền điều kiện:** Contract chấp nhận mọi `units > 0`. Một adapter chỉ chấp nhận `units >= 3`. Vì sao lớp này vẫn có thể biên dịch nhưng không thay thế được?
+**Exercise 2 — Preconditions:** A contract accepts any `units > 0`. An adapter only accepts `units >= 3`. Why does this class still compile yet fail to be substitutable?
 
-**Bài 3 — Nullability:** Một interface hứa trả `Optional<String>`, implementation trả `null` khi không tìm thấy. Java compiler có ngăn được không? Hãy nêu cách sửa hành vi và một case kiểm thử.
+**Exercise 3 — Nullability:** An interface promises `Optional<String>`, and an implementation returns `null` when not found. Can the Java compiler prevent this? Describe how to fix the behavior and write one test case.
 
-**Bài 4 — Scope:** Cùng một `CapacityLimiter` được giữ trong singleton phục vụ 200 request đồng thời. Contract hiện tại chỉ nói về thực thi tuần tự. Trước khi đưa vào sản xuất, cần bổ sung những cam kết và phép kiểm tra nào?
+**Exercise 4 — Scope:** A single `CapacityLimiter` instance is held inside a singleton serving 200 concurrent requests. The current contract specifies sequential execution only. Before deploying to production, what commitments and tests must be added?
 
-**Bài 5 — Mở rộng bằng Java thuần:** Thêm implementation thứ ba dùng biểu diễn trạng thái khác, truyền nó vào `BookingService` bằng constructor injection và chạy lại `CapacityContractTest`. Hãy giải thích vì sao chỉ thay dòng wiring chưa đủ để chứng minh tính thay thế về hành vi.
+**Exercise 5 — Extending in Pure Java:** Add a third implementation using a different state representation, pass it into `BookingService` via constructor injection, and re-run `CapacityContractTest`. Explain why simply changing the wiring line is not enough to prove behavioral substitutability.
 
-**Gợi ý đối chiếu:** (1) Vi phạm hậu điều kiện “thất bại không đổi trạng thái”; kiểm `remaining()` trước và sau lời gọi thất bại phải bằng nhau. (2) Implementation siết tiền điều kiện hợp lệ của caller. (3) Java thông thường vẫn biên dịch; trả `Optional.empty()` và test không bao giờ trả `null`. (4) Cần quy định tính nguyên tử/linearizability hay mô hình nhất quán mong muốn, kiểm thử đồng thời và quản lý đúng instance/lifecycle. (5) Compiler chỉ xác minh chữ ký; contract test xác minh một tập hữu hạn hành vi, còn các đặc tính ngoài tập test cần kiểm chứng bổ sung.
+**Answer Hints:** (1) Violates the postcondition "failure leaves state unchanged"; assert `remaining()` before and after a failed call are equal. (2) The implementation tightens valid caller preconditions. (3) Standard Java still compiles; return `Optional.empty()` and test that it never returns `null`. (4) Specify atomicity/linearizability or desired consistency model, run concurrency tests, and manage instance scope/lifecycle properly. (5) The compiler only checks signatures; contract tests verify a finite set of behaviors, while properties outside that test set require additional verification.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-**Tương thích kiểu là điều kiện cần, nhưng chưa đủ cho tính thay thế.** Hợp đồng phụ thuộc bao gồm quy tắc đầu vào, kết quả, trạng thái, lỗi và điều kiện sử dụng mà caller được phép dựa vào. DI giúp đổi implementation ở composition root mà không sửa consumer; **LSP và contract test** giúp đánh giá liệu sự thay thế ấy có giữ nguyên hành vi đã hứa hay không. Trong Java, compiler bảo vệ nhiều quy tắc về kiểu và chữ ký, nhưng các cam kết nghiệp vụ, side effect, concurrency, scope và lifecycle vẫn cần đặc tả, thiết kế và kiểm chứng riêng.
+**Type compatibility is necessary, yet insufficient for substitutability.** A dependency contract covers rules for inputs, outputs, state, errors, and usage conditions that callers are permitted to rely on. DI enables swapping implementations at the composition root without modifying consumers; **LSP and contract tests** verify whether that swap preserves promised behavior. In Java, the compiler protects many type and signature rules, while business commitments, side effects, concurrency, scope, and lifecycle still require explicit specification, design, and verification.

@@ -1,29 +1,29 @@
-# Lập lịch tác vụ và quản lý thời điểm hủy
+# Scheduling Tasks and Managing Cancellation Timing
 
-## 1. Bài toán: đặt một việc xảy ra sau, nhưng có thể phải hủy trước khi nó chạy
+## 1. The Problem: Scheduling Something for Later, While Possibly Needing to Cancel Before It Runs
 
-Một gateway TCP viết bằng Netty nhận kết nối từ hàng nghìn thiết bị. Mỗi thiết bị phải gửi dữ liệu ít nhất một lần mỗi 30 giây; nếu không, server sẽ đóng kết nối. Server còn gửi lệnh đến thiết bị và chỉ chờ tối đa 5 giây cho mỗi phản hồi. Khi thiết bị trả lời sớm, tác vụ timeout tương ứng **không còn cần chạy**.
+A TCP gateway written in Netty accepts connections from thousands of devices. Each device must send data at least once every 30 seconds; otherwise, the server closes the connection. The server also sends commands to devices and waits at most 5 seconds for each response. When a device replies early, the corresponding timeout task **no longer needs to run**.
 
-Ta cần giải quyết đồng thời ba việc:
+We must solve three things simultaneously:
 
-1. **Lập lịch:** thực hiện một hành động sau một khoảng thời gian hoặc lặp lại theo chu kỳ.
-2. **Hủy:** ngừng một hành động chưa cần thiết nữa khi điều kiện thay đổi, ví dụ đã nhận phản hồi hoặc channel đóng.
-3. **Giữ tính đúng đắn:** nếu phản hồi đến rất gần hạn timeout, kết quả xử lý phải nhất quán; không được vừa hoàn tất thành công vừa báo timeout cho cùng một request.
+1. **Scheduling:** execute an action after a delay or repeat it periodically.
+2. **Cancellation:** stop an action that is no longer needed when conditions change, such as receiving a reply or closing the channel.
+3. **Preserving correctness:** if a reply arrives right near the timeout deadline, processing must remain consistent; the same request must never both succeed and time out.
 
-Trong học phần `RUNTIME_NETWORK_ENGINE_NETTY`, đây là kiến thức cốt lõi khi xây dựng client/server bất đồng bộ dựa trên `EventLoop`, `Channel` và `ChannelPipeline`. Lập lịch và hủy timer liên quan tới codec, TCP/UDP, theo dõi `ByteBuf`, backpressure, TLS và kiểm thử với `EmbeddedChannel`. Một timer chạy trên event loop cũng phải tuân thủ nguyên tắc **không chặn event loop**.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, this is core knowledge when building asynchronous clients and servers based on `EventLoop`, `Channel`, and `ChannelPipeline`. Scheduling and cancelling timers interact with codecs, TCP/UDP, `ByteBuf` tracking, backpressure, TLS, and testing with `EmbeddedChannel`. A timer running on an event loop must also obey the rule of **not blocking the event loop**.
 
-## 2. EventLoop vừa xử lý I/O vừa thực thi tác vụ được lập lịch
+## 2. An EventLoop Both Processes I/O and Executes Scheduled Tasks
 
-`EventLoop` trong Netty là một `EventExecutor` có khả năng thực hiện tác vụ theo mô hình sự kiện. Ngoài đọc/ghi socket, nó có thể chạy tác vụ được gửi bằng `execute(...)` và tác vụ có thời điểm chạy được đăng ký bằng `schedule(...)`.
+In Netty, an `EventLoop` is an `EventExecutor` capable of executing tasks in an event-driven model. Besides reading/writing sockets, it can run tasks submitted via `execute(...)` and timed tasks registered via `schedule(...)`.
 
 ```mermaid
 flowchart TD
     C["TCP Channel / EventLoop"]
-    R["Sự kiện I/O<br/>channelRead, channelActive, write ..."]
-    E["Tác vụ thông thường<br/>execute(...)"]
-    T["Tác vụ hẹn giờ<br/>schedule(...), scheduleWithFixedDelay(...)"]
-    L["Luồng EventLoop"]
-    A["Handler nghiệp vụ / timeout / heartbeat"]
+    R["I/O events<br/>channelRead, channelActive, write ..."]
+    E["Regular tasks<br/>execute(...)"]
+    T["Scheduled tasks<br/>schedule(...), scheduleWithFixedDelay(...)"]
+    L["EventLoop thread"]
+    A["Business handler / timeout / heartbeat"]
     R --> L
     E --> L
     T --> L
@@ -32,46 +32,46 @@ flowchart TD
     C -.-> T
 ```
 
-Với cấu hình Netty thông thường, một channel được gán cho một event loop trong vòng đời đăng ký, và các callback I/O trên cùng event loop được điều phối tuần tự. Vì vậy, nếu toàn bộ trạng thái của một request chỉ được truy cập trên **cùng event loop**, ta có thể xử lý sự kiện phản hồi và timeout như hai công việc được tuần tự hóa, giảm nhu cầu khóa bộ nhớ dùng chung.
+In a standard Netty configuration, a channel is assigned to one event loop for its registration lifetime, and I/O callbacks on the same event loop are dispatched sequentially. Therefore, if all state for a request is accessed only on **the same event loop**, response and timeout events can be handled as serialized work, reducing the need for shared-memory locks.
 
-Tuy nhiên, các điểm sau vẫn đúng:
+However, the following remain true:
 
-- **Timer không phải một luồng riêng.** Đặt `schedule(runnable, 5, SECONDS)` không tạo thread riêng chỉ dành cho runnable đó.
-- **Timer không có thời gian chạy chính xác tuyệt đối.** Event loop phải có cơ hội xử lý task; nếu một handler chiếm luồng 2 giây, timer đến hạn trong khoảng ấy có thể chạy trễ.
-- **Đến hạn không đồng nghĩa tác vụ đã chạy.** Một tác vụ có thể đã đủ điều kiện chạy nhưng còn chờ trong hàng đợi.
-- **Kết thúc channel không tự động bảo đảm mọi timer ứng dụng đã bị hủy.** Ứng dụng cần gắn quyền sở hữu timer vào vòng đời của request, handler hoặc channel.
-- Nếu handler sử dụng một `EventExecutorGroup` riêng, `ctx.executor()` có thể khác `channel.eventLoop()`. Khi có trạng thái dùng chung, phải biết tác vụ đang chạy trên executor nào.
+- **A timer is not a separate thread.** Calling `schedule(runnable, 5, SECONDS)` does not spawn a dedicated thread for that runnable.
+- **Timers do not have exact hard execution timing.** The event loop must have an opportunity to process the task; if a handler holds the thread for 2 seconds, a timer due during that window will run late.
+- **Being due does not mean the task has already run.** A task may be eligible to run while still waiting in the queue.
+- **Channel termination does not automatically guarantee all application timers are cancelled.** Applications must tie timer ownership to the lifecycle of the request, handler, or channel.
+- If a handler uses a separate `EventExecutorGroup`, `ctx.executor()` may differ from `channel.eventLoop()`. When shared state exists, you must know which executor a task runs on.
 
-### Ngữ nghĩa thời gian
+### Time Semantics
 
-Khi tính *khoảng thời gian* và deadline, ưu tiên đồng hồ đơn điệu như `System.nanoTime()` thay vì thời gian lịch `System.currentTimeMillis()`. Đồng hồ thời gian lịch có thể thay đổi do đồng bộ giờ/NTP; một duration không nên nhảy theo các thay đổi đó.
+When computing *elapsed durations* and deadlines, prefer a monotonic clock such as `System.nanoTime()` over wall-clock time `System.currentTimeMillis()`. Wall-clock time can jump due to clock adjustments/NTP; an elapsed duration must not jump with those changes.
 
-Ví dụ:
+Example:
 
 ```java
 long startedNanos = System.nanoTime();
 long elapsedNanos = System.nanoTime() - startedNanos;
 if (elapsedNanos >= TimeUnit.SECONDS.toNanos(5)) {
-    // Đã quá 5 giây tính theo khoảng thời gian trôi qua.
+    // More than 5 seconds have passed in elapsed time.
 }
 ```
 
-Các API lập lịch của Netty nhận một **khoảng trễ** cùng `TimeUnit`; không cần tự tính theo giờ hệ thống để tạo một timeout đơn giản.
+Netty's scheduling APIs take a **relative delay** with a `TimeUnit`; there is no need to compute against system wall-clock time to create a simple timeout.
 
-## 3. Các API lập lịch quan trọng
+## 3. Essential Scheduling APIs
 
-| API | Khi nào chạy? | Kết quả / cách sử dụng |
+| API | When does it run? | Result / usage |
 | --- | --- | --- |
-| `eventLoop.execute(task)` | Sớm nhất khi executor có thể xử lý | Giao công việc chạy trên executor, không tự có delay |
-| `eventLoop.submit(task)` | Tương tự execute, nhưng có future cho công việc | Quan sát hoàn tất/thất bại |
-| `eventLoop.schedule(task, delay, unit)` | Một lần sau khoảng trễ tối thiểu được yêu cầu | Trả `ScheduledFuture<?>` để quan sát/hủy |
-| `eventLoop.scheduleAtFixedRate(task, initialDelay, period, unit)` | Lặp theo các mốc thời gian bắt đầu dự kiến | Trả future của tác vụ định kỳ, cần hủy khi không dùng |
-| `eventLoop.scheduleWithFixedDelay(task, initialDelay, delay, unit)` | Đợi một khoảng sau khi lần chạy trước kết thúc rồi chạy tiếp | Trả future của tác vụ định kỳ |
-| `future.cancel(false)` | Yêu cầu hủy tác vụ, đặc biệt khi nó chưa bắt đầu chạy | Trả boolean về kết quả hủy theo trạng thái future |
+| `eventLoop.execute(task)` | As soon as the executor can process it | Submits work to the executor with no built-in delay |
+| `eventLoop.submit(task)` | Like execute, but returns a future for the work | Observe completion/failure |
+| `eventLoop.schedule(task, delay, unit)` | Once after at least the requested delay | Returns `ScheduledFuture<?>` for observation/cancellation |
+| `eventLoop.scheduleAtFixedRate(task, initialDelay, period, unit)` | Repeats targeting expected start cadence marks | Returns future for periodic task; must cancel when unused |
+| `eventLoop.scheduleWithFixedDelay(task, initialDelay, delay, unit)` | Waits a delay after the previous run finishes before running again | Returns future for periodic task |
+| `future.cancel(false)` | Requests cancellation, especially if not yet started | Returns boolean indicating cancellation outcome per future state |
 
-Trong Netty 4.x, kiểu future được dùng phổ biến là `io.netty.util.concurrent.ScheduledFuture<?>`, tương thích với hợp đồng `java.util.concurrent.ScheduledFuture`. Nếu sử dụng overload `Callable<T>`, future có thể biểu diễn kết quả trả về của lần chạy.
+In Netty 4.x, the commonly used future type is `io.netty.util.concurrent.ScheduledFuture<?>`, compatible with the `java.util.concurrent.ScheduledFuture` contract. With the `Callable<T>` overload, the future can represent a run's return value.
 
-Ví dụ lập lịch một lần:
+One-shot scheduling example:
 
 ```java
 import io.netty.util.concurrent.ScheduledFuture;
@@ -88,101 +88,101 @@ ScheduledFuture<?> timeout = channel.eventLoop().schedule(
 );
 ```
 
-Tác vụ này sẽ **được thử chạy sau khoảng 30 giây hoặc trễ hơn** tùy độ bận của event loop. Nó không đóng channel ngay khi lời gọi `schedule()` trả về.
+This task will **attempt to run after roughly 30 seconds or later**, depending on how busy the event loop is. It does not close the channel immediately when `schedule()` returns.
 
-### Lịch chạy và kết quả lỗi
+### Schedules and Error Outcomes
 
-Với tác vụ một lần, exception có thể khiến future hoàn tất thất bại; không nên bỏ qua mã lỗi hay thông tin chẩn đoán. Với tác vụ định kỳ, exception không được xử lý có thể ngăn các lượt chạy tiếp theo theo hợp đồng của scheduler. Những task vận hành như heartbeat, metrics hay cleanup nên bắt exception thích hợp, ghi log và quyết định rõ có tiếp tục lên lịch hay không.
+For one-shot tasks, an uncaught exception causes the future to fail; do not ignore error codes or diagnostics. For periodic tasks, an unhandled exception can prevent subsequent executions under scheduler contracts. Operational tasks like heartbeats, metrics, or cleanup should catch appropriate exceptions, log them, and decide explicitly whether scheduling should continue.
 
-Khi shutdown executor hoặc event loop group, thao tác lập lịch mới có thể bị từ chối. Ứng dụng cần quản lý vòng đời, không tiếp tục tạo timer sau khi thành phần sở hữu chúng đã dừng.
+When shutting down an executor or event loop group, new scheduling attempts may be rejected. Applications must manage lifecycles and stop creating timers once their owning components have stopped.
 
-## 4. ScheduledFuture: quyền hủy và trạng thái
+## 4. `ScheduledFuture`: Cancellation Authority and State
 
-`ScheduledFuture` là **handle của một tác vụ được lập lịch**, không phải đối tượng đại diện cho kết nối TCP, frame dữ liệu hay lời gọi I/O.
+`ScheduledFuture` is a **handle to a scheduled task**, not an object representing a TCP connection, data frame, or I/O call.
 
-Một chu trình cơ bản:
+A basic lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Scheduled: schedule()
-    Scheduled --> Running: Đến hạn và executor bắt đầu chạy
-    Scheduled --> Cancelled: cancel() thành công
-    Running --> Completed: Runnable kết thúc
-    Running --> Failed: Runnable ném lỗi
-    Running --> Running: Lượt định kỳ tiếp theo, nếu còn hiệu lực
-    Running --> Cancelled: Hủy lịch các lượt sau (tùy trạng thái)
+    Scheduled --> Running: Due and executor begins execution
+    Scheduled --> Cancelled: cancel() succeeds
+    Running --> Completed: Runnable finishes
+    Running --> Failed: Runnable throws error
+    Running --> Running: Next periodic turn, if still valid
+    Running --> Cancelled: Future runs cancelled (state-dependent)
     Completed --> [*]
     Failed --> [*]
     Cancelled --> [*]
 ```
 
-Sơ đồ chỉ diễn tả **trạng thái khái niệm**. Từng API future có thể báo `isDone()`/`isCancelled()` theo hợp đồng thực thi; không dùng sơ đồ này để giả định một tác vụ đang chạy chắc chắn bị dừng ngay khi gọi `cancel()`.
+The diagram depicts **conceptual states**. Individual future APIs report `isDone()`/`isCancelled()` per execution contract; do not use this diagram to assume a running task stops immediately upon `cancel()`.
 
-### 4.1. `cancel(false)` có ý nghĩa gì?
+### 4.1. What Does `cancel(false)` Mean?
 
 ```java
 ScheduledFuture<?> task =
     channel.eventLoop().schedule(this::expireRequest, 5, TimeUnit.SECONDS);
 
-// Khi nhận được kết quả sớm:
+// When a result arrives early:
 boolean cancelled = task.cancel(false);
 ```
 
-- Nếu hủy thành công khi tác vụ chưa chạy, callback được lập lịch sẽ không còn được thực thi như kế hoạch.
-- Nếu tác vụ đã chạy xong, không thể lấy lại tác động mà nó đã tạo ra.
-- Nếu tác vụ **đang chạy**, không nên giả định `cancel()` sẽ dừng nó hoặc khôi phục trạng thái.
-- Tham số `mayInterruptIfRunning` trong `cancel(true)` **không phải cơ chế nghiệp vụ đáng tin cậy** để buộc một handler/event loop đang chạy phải dừng. Không thiết kế hệ thống dựa trên việc ngắt event loop.
-- Với tác vụ định kỳ, hủy future là bước cần thiết để tránh tiếp tục chạy các lượt sau.
+- If cancellation succeeds before the task starts, the scheduled callback will no longer run as planned.
+- If the task has already finished, its side effects cannot be undone.
+- If the task is **currently running**, do not assume `cancel()` stops it or rolls back state.
+- The `mayInterruptIfRunning` parameter in `cancel(true)` **is not a reliable business mechanism** to force a running handler/event loop to stop. Never design systems around interrupting the event loop.
+- For periodic tasks, cancelling the future is essential to prevent further turns from running.
 
-Kết quả `cancel(false)` trả về có thể giúp chẩn đoán nhưng **không được dùng làm nguồn sự thật duy nhất** cho trạng thái request. Trạng thái nghiệp vụ phải được xác định độc lập: đang chờ, hoàn tất thành công, đã timeout, bị hủy bởi người dùng hoặc channel đã đóng.
+The boolean returned by `cancel(false)` helps with diagnostics, yet **must not be used as the sole source of truth** for request state. Business state must be tracked independently: pending, completed successfully, timed out, user-cancelled, or channel closed.
 
-### 4.2. Hủy timeout không hủy thao tác mạng đang diễn ra
+### 4.2. Cancelling a Timeout Does Not Cancel In-Flight Network Operations
 
-Một request timeout sau 5 giây có thể vẫn đã được gửi qua TCP; lời gọi `timeoutFuture.cancel(false)` chỉ tác động đến **timer**, không thu hồi byte đã gửi hoặc tự ngăn peer xử lý request.
+A request that times out after 5 seconds may still have been transmitted over TCP; calling `timeoutFuture.cancel(false)` affects only **the timer**, not retracting sent bytes or stopping the peer from processing the request.
 
-Tương tự:
+Similarly:
 
-- `ChannelFuture.cancel(...)` và `ScheduledFuture.cancel(...)` không nên bị đánh đồng. Một cái đại diện cho một thao tác channel, một cái đại diện cho task hẹn giờ; khả năng hủy và tác động thực tế khác nhau.
-- Đóng `Channel` có thể làm các thao tác ghi pending thất bại, nhưng không chứng minh ứng dụng peer chưa nhận dữ liệu.
-- Nếu một RPC timeout, client có thể cần request ID, cơ chế hủy ở **tầng giao thức ứng dụng**, retry có kiểm soát và idempotency để tránh tác động nghiệp vụ trùng lặp.
+- `ChannelFuture.cancel(...)` and `ScheduledFuture.cancel(...)` must not be conflated. One represents a channel operation, the other a scheduled task; cancellability and real effects differ.
+- Closing a `Channel` can fail pending writes, but does not prove the peer application never received the data.
+- If an RPC times out, the client may need request IDs, **application-layer protocol cancellation**, controlled retries, and idempotency to avoid duplicate side effects.
 
-## 5. Race condition: phản hồi tới sát hạn timeout
+## 5. Race Condition: Reply Arriving Right Near the Timeout Deadline
 
-Giả sử client gửi request ID 42 lúc 10:00:00 và lập lịch timeout sau 5 giây.
+Suppose a client sends request ID 42 at 10:00:00 and schedules a 5-second timeout.
 
 ```text
 10:00:00.000  register request 42 + schedule timeout
-10:00:04.999  Response 42 đến gần hạn
-10:00:05.000  Timeout task đủ thời gian chạy
+10:00:04.999  Response 42 arrives near the deadline
+10:00:05.000  Timeout task becomes eligible to run
                     |
-       Sự kiện nào được EventLoop xử lý trước?
+       Which event does the EventLoop process first?
 ```
 
-Không thể dựa vào thời gian quan sát ở socket để đoán event nào được xử lý trước. Timeout đã đến hạn có thể đang chờ; response có thể đang ở kernel buffer hoặc đã được decoder chuyển vào pipeline. Kết quả phải dựa vào **state transition có thứ tự rõ ràng**.
+You cannot rely on socket arrival times to guess which event runs first. The due timeout may be waiting; the response may sit in the kernel buffer or have already been decoded into the pipeline. Outcomes must rest on **explicitly ordered state transitions**.
 
-### Quy tắc: chỉ một nhánh được hoàn tất request
+### Rule: Only One Branch May Complete the Request
 
 ```mermaid
 flowchart TD
     P["PENDING request 42"]
-    R{"Sự kiện đầu tiên được xử lý<br/>trên owner EventLoop"}
-    OK["Nhận response hợp lệ<br/>xóa pending, cancel timer"]
-    TO["Timeout callback<br/>xóa pending, báo TimeoutException"]
-    CL["Channel đóng<br/>xóa pending, cancel timer, báo lỗi"]
-    D["TERMINAL: hoàn tất đúng một lần"]
+    R{"First event processed<br/>on owning EventLoop"}
+    OK["Valid response received<br/>remove pending, cancel timer"]
+    TO["Timeout callback<br/>remove pending, report TimeoutException"]
+    CL["Channel closed<br/>remove pending, cancel timer, report error"]
+    D["TERMINAL: completes exactly once"]
     P --> R
     R -->|response| OK --> D
     R -->|timeout| TO --> D
     R -->|close| CL --> D
 ```
 
-Nếu cả ba hành động cập nhật cùng bảng pending trên **một event loop**, chúng sẽ được tuần tự hóa. Mỗi nhánh phải thử *claim* quyền hoàn tất bằng cách lấy/xóa entry khỏi bảng. Nhánh đến sau thấy entry không còn thì bỏ qua.
+If all three actions update the same pending table on **one event loop**, they are serialized. Each branch must attempt to *claim* completion rights by removing the entry from the table. Any later branch that finds the entry gone does nothing.
 
-Nếu trạng thái được truy cập từ nhiều thread độc lập, cần chuyển mọi thao tác về executor sở hữu hoặc dùng cơ chế đồng bộ/atomic phù hợp. Một lệnh `cancel(false)` riêng lẻ không thay thế nguyên tắc này.
+If state is accessed from multiple independent threads, route all mutations back to the owning executor or use proper synchronization/atomic state. A standalone `cancel(false)` call does not replace this principle.
 
-## 6. Ví dụ 1: timeout khi không có dữ liệu và hủy khi channel đóng
+## 6. Example 1: Idle-Data Timeout and Cancellation on Channel Close
 
-Đây là một handler mô phỏng chính sách **đóng channel nếu không có inbound event trong 30 giây**. Mỗi `channelRead` sẽ lên lịch lại timer. Khi nhận dữ liệu, timer cũ được hủy; khi channel đóng hoặc handler bị gỡ, timer đang giữ sẽ bị hủy.
+This handler implements a policy to **close the channel if no inbound event occurs for 30 seconds**. Every `channelRead` reschedules the timer. When data arrives, the old timer is cancelled; when the channel closes or the handler is removed, the held timer is cancelled.
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -194,7 +194,7 @@ import java.util.concurrent.TimeUnit;
 public final class ReadIdleCloseHandler extends ChannelInboundHandlerAdapter {
     private final long idleNanos;
 
-    // State này thuộc về một handler instance của một channel.
+    // This state belongs to one handler instance of one channel.
     private ScheduledFuture<?> scheduled;
     private long generation;
     private boolean active;
@@ -219,9 +219,9 @@ public final class ReadIdleCloseHandler extends ChannelInboundHandlerAdapter {
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
-        // Chính sách minh họa: mỗi inbound event đều là hoạt động.
+        // Illustrative policy: every inbound event counts as activity.
         reschedule(ctx);
-        ctx.fireChannelRead(msg); // Truyền tiếp, không nuốt message.
+        ctx.fireChannelRead(msg); // Forward without swallowing the message.
     }
 
     @Override
@@ -266,7 +266,7 @@ public final class ReadIdleCloseHandler extends ChannelInboundHandlerAdapter {
 }
 ```
 
-Áp dụng cho mỗi child channel:
+Applying it to each child channel:
 
 ```java
 serverBootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
@@ -276,36 +276,36 @@ serverBootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
             new ReadIdleCloseHandler(30, TimeUnit.SECONDS),
             new LineBasedFrameDecoder(8192),
             new StringDecoder(StandardCharsets.UTF_8),
-            new BusinessHandler() // Handler ứng dụng tự định nghĩa.
+            new BusinessHandler() // Application-defined handler.
         );
     }
 });
 ```
 
-**Bốn điểm quan trọng trong ví dụ:**
+**Four key points in the example:**
 
-1. `ReadIdleCloseHandler` được tạo **mới cho mỗi channel** vì nó có các field `scheduled`, `generation` và `active`. Không đánh dấu `@Sharable` cho instance này.
-2. `ctx.executor().schedule(...)` dùng executor gắn với handler context; khi không offload handler sang executor riêng, nó là event loop xử lý channel. Các thay đổi state của handler chạy tuần tự theo context executor.
-3. Biến `generation` giúp một callback hẹn giờ cũ, nếu đã đến lượt xử lý trước lúc yêu cầu hủy được quan sát, biết nó đã **hết hiệu lực**. Việc tăng generation và kiểm tra `active`/`isActive()` bổ sung cho `cancel(false)`; không dựa vào cancellation như cơ chế xác định trạng thái duy nhất.
-4. `channelInactive` và `handlerRemoved` đều dọn timer. Callback đóng kết nối an toàn hơn khi kiểm tra channel còn active.
+1. `ReadIdleCloseHandler` is instantiated **fresh for each channel** because it holds `scheduled`, `generation`, and `active`. Do not annotate this instance with `@Sharable`.
+2. `ctx.executor().schedule(...)` uses the executor bound to the handler context; when not offloaded to a custom executor, that is the event loop handling the channel. Handler state transitions run sequentially on the context executor.
+3. The `generation` field lets an old scheduled callback—if it already entered execution before cancellation was observed—know it is **stale**. Incrementing `generation` and checking `active`/`isActive()` complements `cancel(false)`; do not rely on cancellation as the sole state guard.
+4. Both `channelInactive` and `handlerRemoved` clean up the timer. The close callback safely verifies the channel is still active.
 
-### Handler này đo loại idle nào?
+### What Kind of Idle Does This Handler Measure?
 
-Nếu đặt trước frame decoder, mỗi lần nhận một đoạn byte TCP sẽ reset timer, kể cả frame chưa hoàn chỉnh. Nếu yêu cầu là **“không có message hợp lệ trong 30 giây”**, nên đặt handler quan sát *sau* bước framing/validation thích hợp hoặc cập nhật đồng hồ từ sự kiện nghiệp vụ đã xác nhận.
+If placed before the frame decoder, every received TCP byte chunk resets the timer, even incomplete frames. If the requirement is **"no valid message for 30 seconds,"** place the observer *after* appropriate framing/validation or refresh the clock from confirmed business events.
 
-Với chính sách idle phổ biến, Netty đã có `IdleStateHandler`, `ReadTimeoutHandler` và các handler timeout chuyên dụng. Hãy ưu tiên chúng khi ngữ nghĩa phù hợp; đoạn code tự viết trên nhằm minh họa **vòng đời timer và hủy**, không phải yêu cầu tự thay thế thư viện chuẩn.
+For standard idle policies, Netty already provides `IdleStateHandler`, `ReadTimeoutHandler`, and specialized timeout handlers. Prefer them when their semantics match; the custom snippet above illustrates **timer lifecycles and cancellation**, not a mandate to replace the standard library.
 
-Trong pipeline có `ByteBuf`, đoạn handler dùng `ctx.fireChannelRead(msg)` sẽ chuyển quyền xử lý message tiếp theo và **không tự release**. Handler cuối/decoder phải quản lý ownership đúng quy ước Netty.
+In pipelines carrying `ByteBuf`, calling `ctx.fireChannelRead(msg)` passes handling downstream **without releasing it itself**. Downstream handlers/decoders must manage ownership according to Netty conventions.
 
-### Nếu handler được thêm động sau khi channel đã active?
+### What If the Handler Is Added Dynamically After the Channel Is Active?
 
-Ví dụ khởi tạo handler trong `ChannelInitializer` trước khi channel hoạt động. Khi thêm handler vào một channel **đã active**, không nên mặc định `channelActive()` sẽ được gọi lại như lần kết nối ban đầu. Nếu cần hỗ trợ trường hợp đó, phải thiết kế bước khởi tạo timer thích hợp trong `handlerAdded()` hoặc logic quản lý vòng đời bổ sung. Tránh tự bắn giả sự kiện `channelActive` một cách tùy tiện khiến handler khác nhận sự kiện hai lần.
+The example initializes the handler in `ChannelInitializer` before the channel becomes active. When adding a handler to an **already active** channel, do not assume `channelActive()` will fire again as on initial connect. If that case must be supported, initialize the timer in `handlerAdded()` or add dedicated lifecycle logic. Avoid arbitrarily firing fake `channelActive` events that cause sibling handlers to receive the event twice.
 
-## 7. Ví dụ 2: quản lý timeout cho nhiều request cùng một channel
+## 7. Example 2: Managing Timeouts for Multiple Requests on One Channel
 
-Một kết nối TCP có thể mang hàng trăm request chờ phản hồi cùng lúc. Nếu mỗi request có deadline khác nhau, trạng thái nên được lưu theo request ID và mỗi timer gắn đúng entry.
+A single TCP connection can carry hundreds of concurrent pending requests. When each request has its own deadline, store state keyed by request ID and bind each timer to its entry.
 
-Dưới đây là class quản lý đơn giản cho một channel. **Mọi phương thức quản lý trạng thái phải được gọi trên cùng `EventExecutor` sở hữu chúng**. Điều này được kiểm tra bằng `inEventLoop()`.
+Below is a simple per-channel manager. **All state-managing methods must be called on the same `EventExecutor` owning them**, enforced by `inEventLoop()`.
 
 ```java
 import io.netty.util.concurrent.EventExecutor;
@@ -342,7 +342,7 @@ public final class PendingRequests {
 
         try {
             entry.timer = owner.schedule(() -> {
-                // Chỉ entry còn thực sự pending mới được timeout.
+                // Only entries still genuinely pending may time out.
                 if (pending.remove(requestId, entry)) {
                     entry.onTimeout.run();
                 }
@@ -353,26 +353,26 @@ public final class PendingRequests {
         }
     }
 
-    // Gọi khi decoder nhận response với requestId hợp lệ.
+    // Called when decoder receives a response with a valid requestId.
     public boolean complete(long requestId) {
         requireOwner();
         Entry entry = pending.remove(requestId);
         if (entry == null) {
-            return false; // Đã timeout, đã hủy hoặc ID không tồn tại.
+            return false; // Already timed out, cancelled, or unknown ID.
         }
 
         entry.timer.cancel(false);
-        return true; // Caller có quyền hoàn tất business promise.
+        return true; // Caller owns completing the business promise.
     }
 
-    // Gọi trong channelInactive / teardown.
+    // Called in channelInactive / teardown.
     public void cancelAll() {
         requireOwner();
         for (Entry entry : pending.values()) {
             entry.timer.cancel(false);
         }
         pending.clear();
-        // Bên sử dụng còn phải hoàn tất/fail các promise đang chờ.
+        // Caller must also complete/fail all waiting promises.
     }
 
     private void requireOwner() {
@@ -392,12 +392,12 @@ public final class PendingRequests {
 }
 ```
 
-### Kết hợp với Promise
+### Combining with `Promise`
 
-Netty cung cấp `Promise`/`Future` để biểu diễn kết quả bất đồng bộ. Khi đăng ký request, có thể dùng callback timeout để đánh dấu thất bại:
+Netty provides `Promise`/`Future` to represent asynchronous outcomes. When registering a request, the timeout callback can fail the promise:
 
 ```java
-// Các dòng sau chạy trên event loop sở hữu PendingRequests.
+// These lines run on the event loop owning PendingRequests.
 Promise<String> result = channel.eventLoop().newPromise();
 
 pendingRequests.register(
@@ -408,41 +408,41 @@ pendingRequests.register(
         new TimeoutException("Request " + requestId + " timed out"))
 );
 
-// Khi giải mã response:
+// When decoding a response:
 if (pendingRequests.complete(requestId)) {
     result.trySuccess(responsePayload);
 }
 
-// Khi channelInactive:
+// On channelInactive:
 // pendingRequests.cancelAll();
-// đồng thời fail các result còn pending theo chính sách đóng.
+// also fail any still-pending result promises per close policy.
 ```
 
-Đoạn này giả định ứng dụng có map từ request ID tới Promise, hoặc object chứa Promise cùng entry; `responsePayload` và `requestId` là dữ liệu do giao thức cung cấp. Code minh họa cách **gắn kết kết quả và timeout**, chưa phải một RPC client đầy đủ.
+This snippet assumes the application maps request IDs to Promises or holds the Promise in the entry; `responsePayload` and `requestId` come from the protocol. The code illustrates **connecting outcomes and timeouts**, not a full RPC client.
 
-Cần chú ý:
+Notes:
 
-- Nhánh hoàn tất và nhánh timeout đều thao tác trên **cùng bảng pending**. Ai xóa entry trước thì giành quyền hoàn tất. Dùng `trySuccess/tryFailure` giúp tránh ném lỗi khi promise đã ở trạng thái terminal.
-- `cancelAll()` chỉ hủy timer/xóa bảng; trong ứng dụng thực, mỗi request còn chờ phải được fail với nguyên nhân thích hợp, ví dụ `ClosedChannelException`. Không để future nghiệp vụ chờ vĩnh viễn.
-- Nếu một worker thread khác muốn xử lý response hoặc hủy request, nó phải giao việc về owner executor, ví dụ `channel.eventLoop().execute(() -> ...)`. Không đọc/ghi trực tiếp `HashMap` ở nhiều thread.
-- Nếu một request ID được tái sử dụng quá sớm, phản hồi muộn của request cũ có thể bị hiểu nhầm là phản hồi mới. Dùng request ID đủ phân biệt, quản lý vòng đời và chính sách xử lý response đến trễ.
+- Both completion and timeout paths operate on **the same pending table**. Whichever removes the entry first wins completion rights. Using `trySuccess`/`tryFailure` avoids throwing when the promise is already terminal.
+- `cancelAll()` only cancels timers and clears the table; in a real app, each pending request must be failed with a suitable cause such as `ClosedChannelException`. Never leave business futures hanging forever.
+- If another worker thread wants to handle a response or cancel a request, it must dispatch the work to the owning executor, e.g., `channel.eventLoop().execute(() -> ...)`. Never read or write the `HashMap` directly from multiple threads.
+- If request IDs are reused too soon, a late reply from an old request can be mistaken for a new one. Use sufficiently distinct request IDs, lifecycle tracking, and late-response policies.
 
-### Thời điểm bắt đầu đếm timeout
+### When to Start Counting a Timeout
 
-Một quyết định thiết kế quan trọng là timeout bắt đầu khi nào:
+An important design decision is when a timeout clock starts:
 
-| Điểm bắt đầu | Ý nghĩa | Tác động |
+| Start point | Meaning | Impact |
 | --- | --- | --- |
-| Ngay khi thêm request vào queue | Giới hạn độ trễ tổng, kể cả thời gian chờ ghi | Bao gồm cả backpressure và queue |
-| Khi gọi `writeAndFlush()` | Giới hạn từ lúc đã yêu cầu ghi | Chưa chắc socket đã ghi xong |
-| Khi write future thành công | Giới hạn thời gian chờ response sau khi local write hoàn tất | Không tính thời gian chờ write ở phía trước |
-| Khi nhận ACK nghiệp vụ | Deadline cho bước xử lý tiếp theo | Phụ thuộc hợp đồng giao thức |
+| Immediately upon queuing request | Bounds total latency including write wait time | Covers backpressure and queuing |
+| When calling `writeAndFlush()` | Bounds from when write was requested | Socket may not have finished writing yet |
+| When write future succeeds | Bounds response wait after local write finishes | Excludes upstream write wait time |
+| Upon receiving business ACK | Deadline for next processing stage | Depends on protocol contract |
 
-Không có một lựa chọn đúng cho mọi hệ thống. Trong RPC, thường cần **deadline end-to-end** để bao gồm cả queueing, network và xử lý downstream. Với gateway, có thể tách timeout ghi, timeout nhận ACK và timeout toàn bộ giao dịch.
+There is no single answer for every system. In RPCs, an **end-to-end deadline** is usually needed to cover queuing, network, and downstream work. Gateways may separate write timeouts, ACK timeouts, and total transaction timeouts.
 
-## 8. Tác vụ định kỳ: fixed rate và fixed delay
+## 8. Periodic Tasks: Fixed Rate and Fixed Delay
 
-Ngoài timeout một lần, ứng dụng có thể cần heartbeat, kiểm tra kết nối hoặc cập nhật metric định kỳ.
+Besides one-shot timeouts, applications may need heartbeats, connection checks, or periodic metric updates.
 
 ```java
 ScheduledFuture<?> fixedRate =
@@ -462,20 +462,20 @@ ScheduledFuture<?> fixedDelay =
     );
 ```
 
-Hai lịch này khác nhau:
+These two schedules differ:
 
-| Thuộc tính | `scheduleAtFixedRate` | `scheduleWithFixedDelay` |
+| Property | `scheduleAtFixedRate` | `scheduleWithFixedDelay` |
 | --- | --- | --- |
-| Mốc tính lượt sau | Theo lịch bắt đầu: ban đầu + `n × period` | Sau khi lượt trước kết thúc + `delay` |
-| Khi tác vụ chạy lâu | Có thể bị trễ lịch; các lượt sau có thể trở nên đến hạn sát nhau | Giữ khoảng nghỉ sau lần chạy trước |
-| Khi phù hợp | Việc cần nhịp lịch ổn định và thực thi rất nhanh | Heartbeat/cleanup muốn có khoảng nghỉ giữa các lượt |
-| Nguy cơ | Tăng áp lực nếu event loop bận hoặc task tốn thời gian | Nhịp thực tế chậm hơn khi task xử lý lâu |
+| Next turn calculation | From initial start schedule: initial + `n × period` | After previous execution ends + `delay` |
+| When task runs long | Can fall behind; subsequent turns may become due back-to-back | Preserves gap after previous run completes |
+| When suitable | Work needing a steady cadence and running very fast | Heartbeats/cleanup wanting breathing room between runs |
+| Risk | Adds pressure if event loop is busy or task is slow | Actual cadence slows down when task runs long |
 
-Các lượt của cùng một periodic task trên một event loop **không chạy song song trên chính event loop đó**. Tuy nhiên, một task chiếm luồng lâu vẫn ảnh hưởng các channel khác và các timer khác.
+Turns of the same periodic task on one event loop **do not run concurrently on that event loop**. Still, a task that holds the thread too long affects sibling channels and other timers.
 
-**Không dùng lịch định kỳ để tạo vô hạn I/O.** Dù một heartbeat chạy đúng mỗi 5 giây, nếu peer không đọc và outbound queue lớn, tiếp tục `writeAndFlush()` vẫn tạo áp lực. Hãy kiểm tra `channel.isActive()`, `channel.isWritable()` và cân nhắc giới hạn pending writes.
+**Do not use periodic schedules to generate unbounded I/O.** Even if a heartbeat runs every 5 seconds, if the peer stops reading and the outbound queue grows, continuing `writeAndFlush()` still builds pressure. Check `channel.isActive()`, `channel.isWritable()`, and consider capping pending writes.
 
-Ví dụ mẫu quản lý heartbeat có hủy rõ ràng:
+Sample heartbeat handler with explicit cancellation:
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -498,7 +498,7 @@ public final class HeartbeatHandler extends ChannelInboundHandlerAdapter {
                 return;
             }
 
-            // Backpressure tối thiểu: chưa writable thì bỏ qua lượt này.
+            // Minimal backpressure: skip this turn if not writable yet.
             if (!ctx.channel().isWritable()) {
                 return;
             }
@@ -531,53 +531,53 @@ public final class HeartbeatHandler extends ChannelInboundHandlerAdapter {
 }
 ```
 
-Trong ví dụ, `PING\n` là **quy ước ứng dụng minh họa**; server/client phía kia phải hiểu nó. Nếu dùng giao thức nhị phân, thay payload này bằng encoder tương ứng. `Unpooled.copiedBuffer(...)` tạo `ByteBuf` mới; khi ghi qua Netty, ownership chuyển cho đường outbound. Nếu ứng dụng giữ buffer cho tác vụ khác, cần quy tắc `retain()/release()` riêng.
+In this example, `PING\n` is an **illustrative application convention**; the peer must understand it. For binary protocols, replace the payload with the appropriate encoder. `Unpooled.copiedBuffer(...)` creates a fresh `ByteBuf`; when written through Netty, ownership transfers to the outbound path. If the app keeps the buffer for other tasks, apply separate `retain()/release()` rules.
 
-Đây cũng chỉ là **giới hạn backpressure tối thiểu**. `isWritable() == true` không cam kết đủ chỗ cho một chuỗi response bất kỳ; hệ thống còn cần byte quota, chính sách pending message, timeout và giới hạn memory.
+This is also only a **minimal backpressure bound**. `isWritable() == true` does not promise space for an arbitrary burst of responses; systems also need byte quotas, pending message policies, timeouts, and memory bounds.
 
-## 9. Hủy đúng thời điểm theo vòng đời channel
+## 9. Cancelling at the Right Time in the Channel Lifecycle
 
-Một timer thường bị quên vì người viết code chỉ nghĩ tới “khi nào nó chạy” mà không định nghĩa “ai sở hữu và khi nào nó hết hiệu lực”.
+Timers are often forgotten because authors think only about "when it runs" without defining "who owns it and when it expires."
 
-| Timer | Ai thường sở hữu? | Phải hủy khi nào? |
+| Timer | Typical owner | When must it be cancelled? |
 | --- | --- | --- |
-| Connect timeout riêng của ứng dụng | Một attempt kết nối | Kết nối thành công/thất bại, attempt bị hủy, dịch vụ dừng |
-| Read idle timeout | Handler hoặc channel | Có hoạt động mới theo chính sách; channel đóng; handler bị gỡ |
-| Request/response timeout | Entry theo request ID | Có phản hồi hợp lệ, request thất bại/hủy, channel đóng |
-| Heartbeat định kỳ | Channel/handler | Channel inactive, handler bị gỡ, shutdown |
-| Timeout xác thực/TLS handshake | Một handshake/session | Handshake thành công/thất bại hoặc channel đóng |
-| Hẹn giờ retry | Một workflow/operation | Thành công, hết số lần retry, user hủy, shutdown |
+| Application-level connect timeout | A single connect attempt | Connect succeeds/fails, attempt cancelled, service stops |
+| Read idle timeout | Handler or channel | New activity per policy; channel closes; handler removed |
+| Request/response timeout | Entry keyed by request ID | Valid reply received, request fails/cancelled, channel closes |
+| Periodic heartbeat | Channel/handler | Channel inactive, handler removed, shutdown |
+| Auth / TLS handshake timeout | A handshake/session | Handshake succeeds/fails or channel closes |
+| Retry timer | A workflow/operation | Success, max retries exhausted, user cancels, shutdown |
 
-### Lỗi giữ reference sau khi channel đóng
+### Bug: Retaining References After Channel Close
 
-Một `Runnable` có thể capture `ChannelHandlerContext`, `Channel`, object request, payload hoặc `ByteBuf`. Nếu periodic task còn trong scheduler, các reference ấy có thể tiếp tục giữ tài nguyên sống dù socket đã đóng.
+A `Runnable` can capture `ChannelHandlerContext`, `Channel`, request objects, payloads, or `ByteBuf`s. While a periodic task stays in the scheduler, those references can keep resources alive after the socket closed.
 
-Do đó, teardown phải thực hiện có thứ tự: đánh dấu operation/channel không còn active, hủy các future đang giữ, xóa pending entry, hoàn tất/fail promise nghiệp vụ, giải phóng resource thuộc sở hữu ứng dụng. Từ góc độ quản lý tài nguyên, **hủy timer là một phần của cleanup**, không chỉ là tối ưu CPU.
+Therefore, teardown must happen in order: mark the operation/channel inactive, cancel held futures, clear pending entries, complete/fail business promises, and release application-owned resources. From a resource-management perspective, **cancelling timers is part of cleanup**, not merely a CPU optimization.
 
-### Tránh dùng timer để sửa ngược trạng thái đã hoàn tất
+### Avoiding Timers Rolling Back Already-Completed State
 
-Ví dụ một request đã trả kết quả thành công lúc 4,9 giây, nhưng callback timeout cũ đã vào hàng đợi. Nếu callback không kiểm tra trạng thái hiện tại, nó có thể đóng một channel đang phục vụ các request khác. Luôn kiểm tra **generation token** hoặc trạng thái request còn pending ngay trước hành động có tác động.
+For instance, a request succeeds at 4.9 seconds, yet an old timeout callback already entered the queue. If the callback fails to verify current state, it could close a channel now serving other requests. Always check a **generation token** or confirm the request is still pending right before acting.
 
 ```text
 schedule timeout A (generation=7)
    |
-response đến -> cancel(A), generation=8
+response arrives -> cancel(A), generation=8
    |
-A vẫn có thể đã bắt đầu ở một thời điểm cạnh tranh
+A may still have started in a racing window
    |
-kiểm tra generation==7? KHÔNG
+check generation==7? NO
    |
-không đóng channel, không báo timeout
+do not close channel, do not report timeout
 ```
 
-Nếu toàn bộ trạng thái nằm trên một executor, thứ tự sự kiện sẽ có thể dự đoán hơn. Nếu nhiều executor cùng tham gia, token thường phải được kết hợp với điều phối/atomic state thay vì một biến `long` thường dùng chung không đồng bộ.
+If all state resides on one executor, event ordering is far more predictable. If multiple executors participate, tokens must typically be paired with coordination or atomic state rather than a plain unsynchronized shared `long`.
 
-## 10. Hẹn giờ không phải cách chờ kết quả bất đồng bộ
+## 10. Timers Are Not a Way to Wait for Async Results
 
-Một sai lầm phổ biến:
+A common mistake:
 
 ```java
-// SAI: chặn event loop và hy vọng response sớm xuất hiện.
+// WRONG: blocks the event loop hoping a response arrives soon.
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     try {
@@ -589,37 +589,37 @@ public void channelRead(ChannelHandlerContext ctx, Object msg) {
 }
 ```
 
-Trong khoảng đó, event loop có thể phục vụ rất nhiều channel khác nhưng bị chặn, đồng thời làm trễ chính các timer khác trên loop.
+During that interval, the event loop could have serviced many other channels while instead stalling and delaying other timers on the loop.
 
-Cách đúng là **đăng ký callback/future và trả quyền điều khiển**:
+The right way is **registering callbacks/futures and yielding control**:
 
 ```java
-// Trong handler, không chờ chặn:
+// Inside handler, non-blocking wait:
 ctx.executor().schedule(() -> {
     if (ctx.channel().isActive()) {
-        // Kiểm tra trạng thái request trước khi timeout.
+        // Check request state before timing out.
     }
 }, 5, TimeUnit.SECONDS);
 ```
 
-Tương tự, không gọi `future.sync()` hoặc `future.await()` trong handler event loop để chờ network I/O. Dùng `addListener(...)` hoặc phối hợp future không chặn.
+Likewise, never call `future.sync()` or `future.await()` inside an event loop handler to wait on network I/O. Use `addListener(...)` or non-blocking future composition.
 
-### Scheduled callback cũng không được làm việc blocking
+### Scheduled Callbacks Must Not Block Either
 
-Một `Runnable` được scheduler gọi trên event loop vẫn phải ngắn: kiểm tra state, hoàn tất promise, đóng channel hoặc phát một thông điệp nhỏ. Không truy vấn JDBC đồng bộ, ngủ, tính toán nặng CPU hoặc chạy vòng quét hàng triệu request trong callback.
+A `Runnable` invoked by the scheduler on the event loop must stay short: check state, complete a promise, close a channel, or emit a small message. Never run synchronous JDBC, sleeps, heavy CPU math, or loops scanning millions of requests inside the callback.
 
-Nếu cần công việc nặng, offload sang nhóm thực thi phù hợp; khi xong, đưa thay đổi trạng thái channel về executor sở hữu. Đồng thời đặt giới hạn số tác vụ đang đợi để tránh chuyển tắc nghẽn từ event loop sang một queue khác.
+If heavy work is needed, offload to an appropriate execution group; when finished, route channel state mutations back to the owning executor. Also cap pending tasks to avoid shifting congestion from the event loop onto another queue.
 
-## 11. Kiểm thử thời gian và việc hủy với EmbeddedChannel
+## 11. Testing Timing and Cancellation with `EmbeddedChannel`
 
-Kiểm thử timer bằng cách ngủ thật 30 giây sẽ làm test chậm và dễ không ổn định. Với các phiên bản Netty 4.x có hỗ trợ đồng hồ mô phỏng của `EmbeddedChannel`, có thể dùng:
+Testing timers by actually sleeping for 30 seconds makes tests slow and flaky. On Netty 4.x versions supporting `EmbeddedChannel`'s simulated clock, you can use:
 
-- `advanceTimeBy(duration, unit)` để dịch chuyển thời gian mô phỏng.
-- `runScheduledPendingTasks()` để xử lý những scheduled tasks đã đến hạn.
-- `runPendingTasks()` để chạy các task thông thường khi cần.
-- `finishAndReleaseAll()` để đóng channel thử nghiệm và giải phóng thông điệp tồn đọng.
+- `advanceTimeBy(duration, unit)` to advance simulated time.
+- `runScheduledPendingTasks()` to execute due scheduled tasks.
+- `runPendingTasks()` to execute regular queued tasks when needed.
+- `finishAndReleaseAll()` to close the test channel and release leftover messages.
 
-Ví dụ JUnit 5 kiểm thử `ReadIdleCloseHandler`:
+JUnit 5 example testing `ReadIdleCloseHandler`:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -647,18 +647,18 @@ class ReadIdleCloseHandlerTest {
             channel.writeInbound(Unpooled.copiedBuffer(
                 "some bytes", StandardCharsets.UTF_8));
 
-            // Handler chuyển tiếp inbound ByteBuf, test phải release.
+            // Handler forwards inbound ByteBuf; test must release it.
             ByteBuf inbound = channel.readInbound();
             if (inbound != null) {
                 inbound.release();
             }
 
-            // Đã trôi 9 giây kể từ lần đọc mới nhất.
+            // 9 seconds elapsed since the latest read.
             channel.advanceTimeBy(9, TimeUnit.SECONDS);
             channel.runScheduledPendingTasks();
             assertTrue(channel.isActive());
 
-            // Đủ 10 giây kể từ lần đọc mới nhất.
+            // Full 10 seconds elapsed since the latest read.
             channel.advanceTimeBy(1, TimeUnit.SECONDS);
             channel.runScheduledPendingTasks();
             assertFalse(channel.isActive());
@@ -669,79 +669,79 @@ class ReadIdleCloseHandlerTest {
 }
 ```
 
-Mã test giả định phiên bản Netty đang dùng cung cấp `advanceTimeBy` và timer được đăng ký qua executor của `EmbeddedChannel`. Nếu phiên bản có API khác, cần điều chỉnh cách điều khiển thời gian trong test cho phù hợp; không thay bằng `Thread.sleep()` trong event loop. Test này xác minh **callback và vòng đời**, không mô phỏng đầy đủ mạng TCP/TLS hay độ trễ kernel thật.
+The test code assumes the Netty version in use provides `advanceTimeBy` and timers are registered on `EmbeddedChannel`'s executor. If a different version exposes another API, adjust time control in tests accordingly; never replace it with `Thread.sleep()` on an event loop. This test verifies **callbacks and lifecycles**, not full TCP/TLS networking or real kernel delays.
 
-### Bộ tình huống nên có trong test suite
+### Suite of Scenarios to Include
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Chưa đủ delay | Timer chưa được chạy, channel vẫn active |
-| Đủ delay và không có hoạt động mới | Timeout thực thi đúng hành động đã định |
-| Có inbound ngay trước timeout | Timer cũ hết hiệu lực, hạn mới được tính lại |
-| Có response sát deadline | Chỉ một nhánh success/timeout hoàn tất request |
-| Timer đã hủy rồi tới hạn cũ | Không còn tác động nghiệp vụ của timer cũ |
-| Channel inactive trước khi timer tới hạn | Timer bị hủy; callback không tác động lên channel đã đóng |
-| Handler bị remove khi channel còn active | Timer của handler được dọn và không chạy về sau |
-| Hai request cùng channel có deadline khác nhau | Timer của request này không hủy nhầm request kia |
-| Periodic heartbeat đang chạy rồi đóng channel | Không lên lịch thêm heartbeat sau teardown |
-| Event loop bị chiếm bởi callback tốn thời gian | Đo được độ trễ thực thi timer; không cam kết hard real-time |
+| Delay not yet reached | Timer has not fired; channel stays active |
+| Delay reached with no new activity | Timeout executes the configured action |
+| Inbound activity right before timeout | Old timer becomes obsolete; new deadline calculated |
+| Reply right at deadline | Only one success/timeout branch completes the request |
+| Cancelled timer reaches its old deadline | No business side effect from the old timer |
+| Channel goes inactive before deadline | Timer cancelled; callback never acts on closed channel |
+| Handler removed while channel is active | Handler timer cleaned up and never fires later |
+| Two requests on same channel have different deadlines | Cancelling one request's timer never cancels the other's |
+| Periodic heartbeat running then channel closes | No more heartbeats scheduled after teardown |
+| Event loop occupied by slow callback | Timer drift observable; no hard real-time promise |
 
-Để test race condition có tính quyết định, thiết kế theo trạng thái có thể điều khiển thứ tự callback thay vì hy vọng hệ điều hành tạo đúng timing. Ví dụ lần lượt chạy nhánh response trước timeout, rồi timeout trước response và xác minh Promise chỉ hoàn tất một lần trong cả hai kịch bản.
+To test race conditions deterministically, design state transitions where callback ordering can be driven explicitly rather than hoping the OS reproduces exact timing. For instance, run response-before-timeout and timeout-before-response sequentially and assert the Promise completes once in both scenarios.
 
-## 12. Quan sát khi chạy production
+## 12. Observing in Production
 
-Khi sự cố xảy ra, phân biệt **timer hết hạn muộn**, **timer đã hủy nhưng tác động cũ còn hiệu lực**, và **tác vụ chưa bao giờ được hủy**.
+When incidents occur, distinguish **late-firing timers**, **cancelled timers whose old effect still ran**, and **timers that were never cancelled**.
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to inspect |
 | --- | --- | --- |
-| Timeout 5 giây thực tế mất 7 giây | Event loop bận hoặc có handler blocking | Theo dõi thời gian chiếm event loop và drift `actual - deadline` |
-| Một request vừa thành công vừa bị báo timeout | Race khi hoàn tất trạng thái request | Xem request ID, transition và điều kiện xóa pending |
-| Sau khi client đóng vẫn thấy heartbeat | Quên `cancel()` hoặc thiếu `channelInactive`/`handlerRemoved` cleanup | Theo dõi số periodic tasks theo channel |
-| Heap/direct memory tăng sau khi đóng kết nối | Timer capture context/request/`ByteBuf` và giữ reference | Kiểm tra owner/lifetime và retain/release |
-| Nhiều timer tạo nhưng không chạy | Executor đã shutdown, task bị từ chối hoặc không có cơ hội thực thi | Ghi nhận scheduling failure và event loop starvation |
-| CPU cao dù traffic thấp | Periodic task quá dày hoặc callback tốn CPU | Đo task count, tần suất và thời gian chạy |
-| Pending writes tăng dù heartbeat thành công | Client nhận chậm, thiếu backpressure | Theo dõi `isWritable()`, pending bytes, tốc độ ghi |
-| Sau khi reconnect có timeout đóng kết nối mới | Callback của session cũ tác động sai channel/session | Gắn generation/session ID và xác minh ownership |
+| 5-second timeout actually takes 7 seconds | Busy event loop or blocking handler | Track event loop occupancy and drift `actual - deadline` |
+| One request both succeeds and times out | Race completing request state | Inspect request IDs, state transitions, and pending removal |
+| Heartbeats keep appearing after client closes | Forgot `cancel()` or missing `channelInactive`/`handlerRemoved` cleanup | Track periodic task counts per channel |
+| Heap/direct memory climbs after connections close | Timer captures context/request/`ByteBuf` and holds references | Audit ownership/lifetimes and retain/release |
+| Many timers created yet never fire | Executor shut down, tasks rejected, or starved of turns | Log scheduling failures and event loop starvation |
+| High CPU despite low traffic | Periodic tasks too frequent or CPU-heavy callbacks | Measure task counts, frequency, and execution duration |
+| Pending writes grow despite successful heartbeats | Slow-reading client, missing backpressure | Monitor `isWritable()`, pending bytes, write rates |
+| After reconnect, timeout closes the new connection | Old session's callback hits wrong channel/session | Attach generation/session IDs and verify ownership |
 
-Những chỉ số hữu ích: số request pending, số timer được tạo/hủy, số timeout thật, độ trễ timer, số task định kỳ còn sống theo channel, thời gian callback, event loop latency và lỗi khi schedule/cancel. Khi log, dùng request ID/channel ID; tránh giữ hoặc ghi payload nhạy cảm chỉ để gỡ lỗi timer.
+Useful metrics: pending request count, timers created/cancelled, actual timeouts fired, timer drift, active periodic tasks per channel, callback duration, event loop latency, and schedule/cancel failures. In logs, record request IDs/channel IDs; avoid retaining or logging sensitive payloads just to debug timers.
 
-### Số lượng timer lớn
+### High Timer Volumes
 
-Lập một timer riêng cho mỗi request có thể phù hợp ở mức tải vừa phải, nhưng hàng triệu deadline ngắn có thể tạo áp lực lên hàng đợi scheduler, bộ nhớ và công tác cleanup. Trước khi tối ưu, hãy đo số timer pending và phân phối timeout. Có thể cân nhắc chia theo deadline buckets, quản lý deadline tập trung hoặc một timer wheel trong bài toán rất lớn, nhưng phương án thay thế cũng cần chính sách accuracy, ownership và hủy rõ ràng. Đừng thay đổi kiến trúc chỉ vì giả định timer nào cũng gây tốn tài nguyên lớn.
+Creating an individual timer per request can work well at moderate scale, yet millions of short deadlines can pressure scheduler queues, memory, and cleanup. Before optimizing, measure pending timer counts and timeout distributions. You can consider deadline buckets, centralized deadline management, or a timer wheel at very large scale, though alternatives still need clear accuracy, ownership, and cancellation semantics. Do not complicate the architecture based merely on assuming every timer is expensive.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Misconceptions to Avoid
 
-**Nhầm lẫn 1 — `schedule()` chạy trên thread riêng.** Tác vụ lập lịch trên event loop vẫn chia sẻ thời gian với I/O. Callback phải ngắn và không blocking.
+**Misconception 1 — `schedule()` runs on its own thread.** Scheduled tasks on an event loop still share time with I/O. Callbacks must remain short and non-blocking.
 
-**Nhầm lẫn 2 — `cancel(false)` chắc chắn xóa mọi hậu quả.** Hủy là yêu cầu đối với future. Một tác vụ đã thực thi không thể được “hoàn tác” bằng cancel; cần guard trạng thái nghiệp vụ.
+**Misconception 2 — `cancel(false)` guarantees erasing all consequences.** Cancellation is a request on the future. An already-executed task cannot be "undone" by cancel; guard business state explicitly.
 
-**Nhầm lẫn 3 — Channel đóng thì mọi task tự biến mất.** Không phải mọi timer ứng dụng đều tự gắn với việc đóng channel. Hủy trong `channelInactive`/`handlerRemoved`/teardown.
+**Misconception 3 — Closing a channel makes all tasks vanish automatically.** Not all application timers are automatically tied to channel close. Cancel in `channelInactive`/`handlerRemoved`/teardown.
 
-**Nhầm lẫn 4 — Đặt một timer 5 giây là timeout chắc chắn đúng 5 giây.** Scheduler không cung cấp hard real-time; event loop bận có thể làm callback chạy trễ.
+**Misconception 4 — Setting a 5-second timer guarantees timing out at exactly 5 seconds.** Schedulers do not provide hard real-time guarantees; a busy event loop delays callbacks.
 
-**Nhầm lẫn 5 — Timer của request giống timeout kết nối.** Connect timeout, read idle, write timeout và request deadline đo **các giai đoạn khác nhau**. Chọn đúng khởi điểm và điều kiện hủy.
+**Misconception 5 — A request timer is the same as a connection timeout.** Connect timeout, read idle, write timeout, and request deadline measure **different phases**. Pick the right start point and cancellation condition.
 
-**Nhầm lẫn 6 — Heartbeat mỗi 1 giây luôn là an toàn.** Nếu mạng/client chậm, heartbeat có thể tích lũy trong hàng đợi outbound. Phải kết hợp trạng thái writable và quota.
+**Misconception 6 — A 1-second heartbeat is always safe.** If the network or client is slow, heartbeats can pile up in outbound queues. Combine with writability checks and quotas.
 
-**Nhầm lẫn 7 — Dùng `System.currentTimeMillis()` để tính duration.** Nếu đồng hồ hệ thống điều chỉnh, một deadline logic có thể bị lệch. Dùng đồng hồ đơn điệu cho thời gian trôi qua.
+**Misconception 7 — Using `System.currentTimeMillis()` for durations.** If the system clock adjusts, logical deadlines shift. Use a monotonic clock for elapsed time.
 
-**Nhầm lẫn 8 — Một `ScheduledFuture` được dùng cho mọi kết nối.** Tác vụ theo channel phải có ownership riêng; chia sẻ future/field giữa các channel dễ hủy nhầm và giữ trạng thái lẫn lộn.
+**Misconception 8 — One `ScheduledFuture` shared across all connections.** Per-channel tasks need dedicated ownership; sharing a future/field across channels risks cancelling the wrong task and mixing state.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Khi gọi `channel.eventLoop().schedule(task, 5, SECONDS)`, task có chạy trên một thread mới không? Nếu handler khác chặn event loop 2 giây thì deadline bị ảnh hưởng thế nào?
-2. Tác vụ timeout đến hạn đúng lúc response được decode. Vì sao `cancel(false)` chưa đủ để bảo đảm request chỉ hoàn tất một lần?
-3. Giữa `scheduleAtFixedRate` và `scheduleWithFixedDelay`, cách nào giữ khoảng nghỉ sau khi một tác vụ chạy xong? Lựa chọn nào phù hợp hơn cho heartbeat có logic cần giới hạn tải?
-4. Nếu channel đóng, những timer nào cần cleanup? Nếu một timer capture `ByteBuf` thì có thể phát sinh vấn đề gì về bộ nhớ?
-5. `ctx.executor()` và `ctx.channel().eventLoop()` có luôn là cùng executor không? Điều gì xảy ra nếu handler được gắn với executor riêng?
-6. Vì sao `ChannelFuture` ghi thành công chưa phải bằng chứng một RPC đã nhận phản hồi? Request timeout nên bắt đầu đếm từ thời điểm nào?
-7. Để kiểm thử việc reset idle timeout ở giây thứ 9, bạn sẽ điều khiển `EmbeddedChannel` như thế nào?
-8. Nếu deadline 5 giây nhưng callback thực tế chạy ở giây thứ 8, cần đo chỉ số gì để biết nguyên nhân?
-9. Tại sao phải xóa entry khỏi bảng pending trước khi gọi logic hoàn tất success/timeout?
-10. Khi một request bị timeout nhưng server phía kia vẫn có thể đang xử lý, retry có thể gây hậu quả gì nếu nghiệp vụ không idempotent?
+1. When calling `channel.eventLoop().schedule(task, 5, SECONDS)`, does the task run on a new thread? If another handler blocks the event loop for 2 seconds, how is the deadline affected?
+2. A timeout task becomes due right when the response is decoded. Why is `cancel(false)` alone insufficient to ensure the request completes only once?
+3. Between `scheduleAtFixedRate` and `scheduleWithFixedDelay`, which preserves a gap after a task finishes? Which fits heartbeats whose logic needs load bounding better?
+4. When a channel closes, which timers need cleanup? If a timer captures a `ByteBuf`, what memory issue can arise?
+5. Are `ctx.executor()` and `ctx.channel().eventLoop()` always the same executor? What happens if a handler is bound to a separate executor?
+6. Why is a successful write `ChannelFuture` not proof that an RPC received a reply? From what point should a request timeout start counting?
+7. To test resetting an idle timeout at second 9, how would you drive `EmbeddedChannel`?
+8. If a deadline is 5 seconds yet the callback actually runs at second 8, what metrics must you check to find the cause?
+9. Why must you remove the entry from the pending table before invoking success/timeout completion logic?
+10. When a request times out while the remote server might still be processing it, what consequence can retrying cause if the operation is not idempotent?
 
-**Bài thực hành:** tạo `ReadIdleCloseHandler`, viết test `EmbeddedChannel` cho ba trường hợp không có hoạt động, reset timer do inbound và đóng channel trước hạn. Sau đó xây dựng một RPC client giả lập với hai request ID khác nhau và các `Promise` độc lập. Cho response của một request đến trước hạn và request còn lại timeout, rồi đảo thứ tự sự kiện ở sát deadline để chứng minh mỗi request chỉ có một kết quả cuối cùng. Cuối cùng, thêm heartbeat định kỳ và kiểm tra timer được hủy khi channel inactive.
+**Hands-on lab:** build `ReadIdleCloseHandler`, and write `EmbeddedChannel` tests for three cases: no activity, timer reset on inbound data, and channel close before the deadline. Next, build a simulated RPC client with two distinct request IDs and independent `Promise`s. Have one request's reply arrive before the deadline and the other time out, then invert event order right at the deadline to prove each request has a single final outcome. Finally, add a periodic heartbeat and verify the timer cancels when the channel goes inactive.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Netty cho phép lập lịch công việc ngay trên `EventLoop` bằng `schedule()`, `scheduleAtFixedRate()` và `scheduleWithFixedDelay()`. Các task này cùng chia sẻ thời gian với I/O, nên phải **ngắn và không chặn event loop**. `ScheduledFuture.cancel(false)` giúp hủy công việc chưa cần chạy, nhưng tính đúng đắn cần dựa vào **trạng thái request/channel**, quyền sở hữu task và kiểm tra chống callback cũ. Mỗi timer phải có thời điểm tạo, điều kiện hủy và hành động teardown rõ ràng. Dùng `EmbeddedChannel` để kiểm thử timeout và thứ tự callback có kiểm soát; khi triển khai thật vẫn phải đo latency, backlog, backpressure và bảo vệ vòng đời tài nguyên.
+Netty lets you schedule work directly on an `EventLoop` via `schedule()`, `scheduleAtFixedRate()`, and `scheduleWithFixedDelay()`. These tasks share execution time with I/O, so they must remain **short and non-blocking**. `ScheduledFuture.cancel(false)` cancels work that no longer needs to run, yet correctness must rest on **request/channel state**, task ownership, and stale-callback guards. Every timer must have clear creation points, cancellation conditions, and teardown actions. Use `EmbeddedChannel` to test timeouts and callback order deterministically; in real deployments, continue measuring latency, backlog, backpressure, and resource lifecycles.

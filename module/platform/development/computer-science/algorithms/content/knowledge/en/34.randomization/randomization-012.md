@@ -1,14 +1,14 @@
-# Kiểm thử phân bố thay vì chỉ kiểm tra một lần chạy
+# Testing Distributions Instead of Checking Only a Single Run
 
-**Kiểm thử thuật toán ngẫu nhiên hóa** không thể chỉ kiểm tra một lần chạy cho ra kết quả hợp lệ. Một thuật toán có thể luôn trả một giá trị đúng kiểu, một hoán vị hợp lệ hoặc một mẫu đúng kích thước nhưng lại **thiên lệch xác suất**, **phụ thuộc mạnh giữa các lần gọi** hoặc **không đạt xác suất thành công đã cam kết**. Vì vậy cần kết hợp **kiểm tra tính đúng của từng đầu ra** với **kiểm tra tính chất của nhiều lần chạy theo phân bố kỳ vọng**.
+**Testing randomized algorithms** cannot stop at checking whether a single run produces a valid output. An algorithm may always return a value of the right type, a valid permutation, or a sample of the right size, yet still suffer from **probability bias**, **strong dependence across calls**, or **failing its promised success probability**. Therefore, one must combine **per-output correctness checks** with **checking properties across many runs against the expected distribution**.
 
-Bài học thuộc nhóm **Ngẫu nhiên hóa** của Computer Science Algorithms, tập trung đúng chủ đề **“Kiểm thử phân bố thay vì chỉ kiểm tra một lần chạy”**. Ta sẽ dùng bốn thí nghiệm: xúc xắc cân bằng và có thiên lệch, Fisher–Yates shuffle so với xáo trộn sai, dãy tuần hoàn có tần suất đều nhưng thiếu tính độc lập, và biến ngẫu nhiên liên tục với kiểm định Kolmogorov–Smirnov. Bài gồm giả thuyết thống kê, mức ý nghĩa, kích thước mẫu, cách tránh kiểm định sai giả thiết, kiểm thử thực nghiệm Java 17+ với seed cố định, kiểm tra giải tích độc lập, cách diễn giải kết quả và bài tập.
+This lesson belongs to the **Randomization** group of Computer Science Algorithms, focusing specifically on **“Testing Distributions Instead of Checking Only a Single Run”**. We use four experiments: a fair vs. biased die, Fisher–Yates shuffle vs. a broken shuffle, a periodic sequence with uniform frequencies yet lacking independence, and continuous random variables with the Kolmogorov–Smirnov test. The lesson covers statistical hypotheses, significance levels, sample sizes, avoiding misapplied test assumptions, Java 17+ empirical tests with fixed seeds, independent analytical checks, result interpretation, and exercises.
 
-## 1. Vì sao một lần chạy chưa đủ?
+## 1. Why is a single run not enough?
 
-Giả sử hàm `rollDie()` trả một số nguyên từ 0 đến 5.
+Suppose `rollDie()` returns an integer from 0 to 5.
 
-Một phép thử đơn:
+A single check:
 
 ~~~java
 int face = random.nextInt(6);
@@ -17,108 +17,108 @@ if (face < 0 || face >= 6) {
 }
 ~~~
 
-chỉ xác nhận **đầu ra hợp lệ**, không chứng minh các mặt có cùng xác suất. Hai bộ sinh sau đều vượt kiểm tra phạm vi:
+only verifies **output validity**, not that faces share equal probability. Both generators below pass range checks:
 
-- Bộ sinh A: mỗi mặt 0,1,2,3,4,5 có xác suất 1/6.
-- Bộ sinh B: mặt 0 có xác suất cao hơn, các mặt khác thấp hơn, nhưng kết quả luôn trong 0..5.
+- Generator A: each face 0,1,2,3,4,5 has probability 1/6.
+- Generator B: face 0 has higher probability and others lower, yet outputs always lie in 0..5.
 
-Nếu bộ sinh B trả 3 trong một lượt, không có dấu hiệu nào trong **riêng lượt đó** để phát hiện thiên lệch. Ngay cả 100 lượt đều hợp lệ cũng không chứng minh xác suất chính xác.
+If Generator B returns 3 in one trial, there is no clue inside that **single trial** to reveal bias. Even 100 valid outcomes do not prove exact probabilities.
 
-Tương tự, một hàm xáo trộn mảng có thể luôn bảo toàn mọi phần tử và vẫn **ưu tiên một số hoán vị**. Một thuật toán lấy mẫu có thể luôn trả đúng k phần tử phân biệt mà một số phần tử xuất hiện nhiều hơn xác suất được yêu cầu.
+Likewise, an array shuffle function can always preserve all elements yet **favor certain permutations**. A sampling algorithm can always return k distinct elements while picking some elements more frequently than specified.
 
-**Kết luận:** đầu ra đúng về cấu trúc là **điều kiện cần**, không phải bảo đảm về phân bố.
+**Conclusion:** structurally valid output is a **necessary condition**, not a distribution guarantee.
 
-## 2. Ba lớp kiểm thử nên tách riêng
+## 2. Three testing layers to keep separate
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Bất biến chức năng** | Mỗi đầu ra có hợp lệ không? | Shuffle giữ nguyên tập phần tử; xúc xắc trong 0..5 |
-| **Phân bố biên (marginal distribution)** | Khi chạy nhiều lần, mỗi loại kết quả có tần suất phù hợp không? | Sáu mặt gần 1/6; sáu hoán vị n=3 gần 1/6 |
-| **Phụ thuộc giữa các kết quả** | Chuỗi kết quả có tương quan/pattern bất thường không? | Dãy 0,1,2,3,4,5 lặp lại có tần suất đều nhưng hoàn toàn dự đoán được |
+| **Functional invariants** | Is every single output valid? | Shuffle preserves element multiset; die in 0..5 |
+| **Marginal distribution** | Over many runs, does each outcome type match expected frequency? | Six faces near 1/6; six n=3 permutations near 1/6 |
+| **Dependence across outputs** | Does the output sequence show abnormal correlation/patterns? | Repeating 0,1,2,3,4,5 has uniform counts yet is completely predictable |
 
-Ba lớp bổ sung nhau. Một phân bố biên cân bằng không có nghĩa các mẫu độc lập; một chuỗi khó đoán không đảm bảo mọi biến cố có xác suất đúng; và một phép kiểm xác suất không thay thế chứng minh tính đúng của thuật toán.
+The three layers complement each other. A balanced marginal distribution does not imply independent samples; an unpredictable sequence does not guarantee every event has the right probability; and a probabilistic test does not replace an algorithm correctness proof.
 
-Khi thuật toán có tính chất khác, như **xác suất thành công ít nhất 99%**, **ước lượng Monte Carlo không chệch** hoặc **độ dài lời giải ngẫu nhiên**, ta phải chọn phép kiểm dựa trên **đại lượng mà đặc tả yêu cầu**, không ép tất cả bài vào kiểm định đều.
+When an algorithm has other properties, such as **at least 99% success probability**, **unbiased Monte Carlo estimation**, or **random solution length**, pick tests matched to the **quantity specified by the contract**, rather than forcing every task into a uniformity test.
 
-## 3. Quy trình kiểm thử phân bố
+## 3. Distribution testing procedure
 
-Để tạo một phép kiểm có ý nghĩa:
+To design a meaningful test:
 
-1. **Nêu rõ phân bố kỳ vọng:** các giá trị nào có thể xuất hiện, với xác suất bao nhiêu? Với shuffle n phần tử phân biệt, mọi hoán vị có được yêu cầu đồng xác suất 1/n! không?
-2. **Nêu giả thuyết gốc H₀:** ví dụ `P(X=i)=1/6` cho i=0..5. Giả thuyết đối H₁ là phân bố thực tế **không** đáp ứng H₀.
-3. **Chọn thống kê kiểm định:** đếm tần suất, chi-square cho nhóm rời rạc, KS cho phân bố liên tục đã biết, hay thống kê đặc thù của thuật toán.
-4. **Chọn số mẫu N và mức ý nghĩa α trước khi quan sát dữ liệu:** chẳng hạn α=0.01 (1%).
-5. **Dùng các mẫu đúng giả thiết:** kiểm định chi-square multinomial chuẩn cần các lượt lấy mẫu độc lập và cùng phân bố dưới H₀; nếu các quan sát phụ thuộc, phải thiết kế/cân chỉnh thống kê khác.
-6. **Tính thống kê và so với ngưỡng:** không kết luận chỉ vì một tần suất trông “khá đều”.
-7. **Phân tích sai số và sức mạnh kiểm định:** một phép kiểm không bác bỏ H₀ vẫn có thể bỏ sót độ lệch nhỏ.
-8. **Lưu seed, số mẫu, phiên bản mã và thống kê:** để tái tạo thất bại và phân biệt lỗi triển khai với nhiễu ngẫu nhiên.
-9. **Không dò nhiều seed rồi chọn seed vượt kiểm định:** hành động ấy biến bài test thành bộ lọc kết quả thuận lợi, làm sai mức ý nghĩa.
-10. **Kết hợp với chứng minh và oracle độc lập:** khi có thể liệt kê chính xác không gian xác suất nhỏ, chứng minh đó mạnh hơn một thí nghiệm hữu hạn.
+1. **State the expected distribution clearly:** which values can occur, with what probabilities? For shuffling n distinct elements, are all permutations required to be equiprobable at 1/n!?
+2. **State the null hypothesis H₀:** e.g., `P(X=i)=1/6` for i=0..5. The alternative hypothesis H₁ is that the actual distribution **does not** match H₀.
+3. **Choose the test statistic:** frequency counts, chi-square for discrete categories, KS for a known continuous distribution, or an algorithm-specific statistic.
+4. **Choose sample size N and significance level α before looking at data:** e.g., α=0.01 (1%).
+5. **Use samples meeting assumptions:** standard multinomial chi-square requires independent identically distributed draws under H₀; if observations are dependent, design/calibrate a different statistic.
+6. **Compute the statistic and compare to the cutoff:** do not conclude merely because frequencies look “fairly even”.
+7. **Analyze error rates and test power:** failing to reject H₀ can still miss small biases.
+8. **Record seed, sample count, code version, and statistic:** to reproduce failures and distinguish implementation bugs from random noise.
+9. **Never try many seeds and keep a passing seed:** doing so turns the test into a cherry-picking filter and invalidates the significance level.
+10. **Combine with proofs and independent oracles:** when small probability spaces can be enumerated exactly, that proof is stronger than any finite experiment.
 
-## 4. Kiểm định chi-square cho phân bố rời rạc
+## 4. Chi-square test for discrete distributions
 
-Giả sử có k kết quả rời rạc với xác suất kỳ vọng `p₀,…,p_(k−1)`, trong đó `Σpᵢ=1`.
+Suppose there are k discrete outcomes with expected probabilities `p₀,…,p_(k−1)`, where `Σpᵢ=1`.
 
-Sau N phép lấy mẫu, gọi `Oᵢ` là số lần thấy kết quả i. Số lần kỳ vọng dưới H₀ là:
+After N sampling trials, let `Oᵢ` be the observed count of outcome i. Expected count under H₀ is:
 
 `Eᵢ=Npᵢ`.
 
-**Thống kê Pearson chi-square:**
+**Pearson chi-square statistic:**
 
 `χ²=Σ_(i=0)^(k−1) (Oᵢ−Eᵢ)²/Eᵢ`.
 
-Giá trị χ² **càng lớn**, tần suất thực nghiệm càng xa phân bố được giả định. Nếu tham số xác suất đã biết trước và các quan sát độc lập, khi số mẫu đủ lớn, χ² thường được so với phân bố chi-square có **k−1 bậc tự do**.
+The **larger** χ² is, the farther empirical frequencies deviate from the hypothesized distribution. When probabilities are known beforehand and observations are independent, for large enough N, χ² is typically compared against a chi-square distribution with **k−1 degrees of freedom**.
 
-Trường hợp phân bố đều k loại:
+Uniform case over k categories:
 
 `pᵢ=1/k`, `Eᵢ=N/k`.
 
-Với sáu mặt xúc xắc (k=6), bậc tự do là 5. Ở mức ý nghĩa **α=0.01**, ngưỡng phía trên của phân bố χ² với 5 bậc tự do xấp xỉ **15.086**.
+For a six-sided die (k=6), degrees of freedom is 5. At significance level **α=0.01**, the upper cutoff of the χ² distribution with 5 degrees of freedom is approximately **15.086**.
 
-- Nếu `χ²>15.086`: **bác bỏ H₀** ở mức kiểm định đã đặt, có bằng chứng thống kê của sự không phù hợp.
-- Nếu `χ²≤15.086`: **chưa đủ bằng chứng bác bỏ H₀**; **không** được nói đã chứng minh phân bố thực sự hoàn toàn đồng đều.
+- If `χ²>15.086`: **reject H₀** at the chosen test level; statistical evidence of mismatch exists.
+- If `χ²≤15.086`: **insufficient evidence to reject H₀**; you **must not** claim to have proved the distribution is truly perfectly uniform.
 
-### Điều kiện áp dụng
+### Conditions of applicability
 
-Cần đặc biệt chú ý:
+Pay close attention to:
 
-- Các lần quan sát thực sự độc lập hoặc dùng một mô hình đủ gần giả thiết kiểm định; với một PRNG cố định, tính độc lập chỉ là mô hình gần đúng, không phải tính ngẫu nhiên toán học tuyệt đối.
-- Nhóm phân loại phải không giao nhau và bao phủ các khả năng cần kiểm tra.
-- Số lần kỳ vọng Eᵢ đủ lớn để dùng xấp xỉ chi-square, quy tắc thực hành phổ biến là **Eᵢ≥5**. Khi một số nhóm rất hiếm, nên gộp nhóm có căn cứ hoặc chọn kiểm định exact/Monte Carlo phù hợp.
-- Nếu `pᵢ` được **ước lượng từ chính dữ liệu kiểm định**, bậc tự do hoặc phân bố chuẩn của thống kê có thể thay đổi; không áp dụng máy móc k−1.
-- Nếu ta chạy **nhiều phép kiểm**, mức α=1% của từng phép kiểm không còn là mức sai dương của toàn bộ chiến dịch.
+- Observations are genuinely independent or modeled closely enough to test assumptions; with a fixed PRNG, independence is only an approximate model, not absolute mathematical randomness.
+- Categories must be mutually exclusive and cover all tested outcomes.
+- Expected counts Eᵢ must be large enough for the chi-square approximation; a common rule of thumb is **Eᵢ≥5**. When some categories are very rare, merge categories sensibly or use exact/Monte Carlo tests.
+- If `pᵢ` are **estimated from the test data itself**, degrees of freedom or the reference distribution of the statistic can change; do not blindly use k−1.
+- If running **multiple tests**, a per-test α=1% is no longer the false-positive rate of the entire campaign.
 
-### Ví dụ tự tính
+### Hand-worked example
 
-Giả sử N=120 lần gieo xúc xắc đều, E=20 mỗi mặt. Nếu thấy:
+Suppose N=120 rolls of a fair die, E=20 per face. If we observe:
 
 `O=[20,20,20,20,20,20]`,
 
-thì χ²=0.
+then χ²=0.
 
-Nếu thấy:
+If we observe:
 
 `O=[60,12,12,12,12,12]`,
 
-thì:
+then:
 
 `χ²=(60−20)²/20+5·(12−20)²/20`
 
 `=80+16=96`.
 
-Vì 96 lớn hơn 15.086, ta bác bỏ giả thuyết sáu mặt đồng xác suất. Tuy nhiên thống kê lớn **không tự nói nguyên nhân**: có thể do phép ánh xạ sai, mẫu không độc lập hoặc chính giả thuyết kiểm định không đúng theo yêu cầu thực tế.
+Since 96 exceeds 15.086, we reject the hypothesis of six equiprobable faces. However, a large statistic **does not pinpoint the cause**: it could be a wrong mapping, non-independent samples, or a hypothesis not matching real requirements.
 
-## 5. Xúc xắc chuẩn so với xúc xắc bị thiên lệch
+## 5. Fair die vs. biased die
 
-Bộ sinh chuẩn trong Java:
+Standard generator in Java:
 
 ~~~java
 int face = random.nextInt(6);
 ~~~
 
-Với mô hình `Random.nextInt(bound)`, mỗi giá trị nguyên trong [0,bound) được chọn đồng đều theo thiết kế bộ sinh. Trong thực nghiệm, ta đánh giá **đầu ra thực hiện của mã** dưới mô hình phù hợp, không biến một phép kiểm thống kê thành chứng minh hoàn hảo của nguồn PRNG.
+Under the `Random.nextInt(bound)` model, each integer in [0,bound) is drawn uniformly per the generator’s design. Empirically, we evaluate **actual code output** under a suitable model, without turning a statistical test into a perfection proof of the PRNG source.
 
-Bộ sinh sai cố ý:
+Deliberately flawed generator:
 
 ~~~java
 int face = random.nextInt(6) == 0
@@ -126,46 +126,46 @@ int face = random.nextInt(6) == 0
         : random.nextInt(6);
 ~~~
 
-Phân tích xác suất:
+Probability analysis:
 
-- Nhánh đầu có xác suất 1/6 và trả thẳng mặt 0.
-- Nếu nhánh đầu khác 0 (xác suất 5/6), chương trình gieo thêm lần nữa, lúc ấy mỗi mặt có xác suất 1/6.
-- Vì vậy:
+- The first branch occurs with probability 1/6 and returns face 0 directly.
+- If the first branch is nonzero (probability 5/6), the program rolls again, where each face has probability 1/6.
+- Therefore:
 
 `P(face=0)=1/6+(5/6)(1/6)=11/36≈0.30556`.
 
-Với các mặt i=1..5:
+For faces i=1..5:
 
 `P(face=i)=(5/6)(1/6)=5/36≈0.13889`.
 
-Tổng `11/36+5·5/36=1`. Kết quả **luôn trong 0..5** nhưng không đồng đều.
+Sum `11/36+5·5/36=1`. Outputs are **always in 0..5** yet not uniform.
 
-### Thí nghiệm với 120.000 lượt
+### Experiment with 120,000 rolls
 
-N=120000, mỗi mặt của H₀ có kỳ vọng E=20000. Dưới seed minh họa của chương trình Java:
+N=120000, each face under H₀ has expected count E=20000. Under the Java program’s illustrative seed:
 
 ~~~text
 dieFair counts=[20032, 20148, 19958, 19829, 19962, 20071] chi2=3.021 decision=PASS
 dieBiased counts=[36547, 16623, 16734, 16539, 16896, 16661] chi2=16431.818 decision=REJECT
 ~~~
 
-Dòng PASS nghĩa là **không bác bỏ H₀ trong phép kiểm này**, không phải chứng nhận thuật toán hoàn hảo. Dòng REJECT cho thấy mẫu có độ lệch rất lớn so với H₀. Nhìn từng mẫu một, cả hai thuật toán đều trông hợp lệ.
+PASS means **fail to reject H₀ in this test**, not a perfection certificate for the algorithm. REJECT shows a huge deviation from H₀. Looking at individual outputs one by one, both algorithms look valid.
 
-### Độ lệch theo đơn vị xác suất
+### Deviation in probability units
 
-Với p=1/6 và N=120000, độ lệch chuẩn của tỉ lệ một mặt trong mô hình binomial độc lập là:
+For p=1/6 and N=120000, the standard error of one face’s proportion under an independent binomial model is:
 
 `SE=√[p(1−p)/N]≈0.001076`.
 
-Độ lệch thực tế của mặt 0 trong bộ sinh sai, khoảng 0.30556−0.16667≈0.13889, lớn hơn SE rất nhiều. Mặt khác, một bộ sinh chỉ lệch vài phần mười phần trăm có thể khó bị phát hiện nếu N nhỏ; không được đặt N chỉ dựa trên “chạy vài lần thấy đều”.
+The actual bias of face 0 in the flawed generator, around 0.30556−0.16667≈0.13889, dwarfs SE. On the other hand, a generator biased by only a few tenths of a percent can be hard to spot if N is small; never pick N just by “a few runs looked even”.
 
-## 6. Kiểm tra phân bố hoán vị sau Fisher–Yates shuffle
+## 6. Testing permutation distributions after Fisher–Yates shuffle
 
-Với m phần tử **phân biệt**, một thuật toán xáo trộn đều phải cho mỗi hoán vị xác suất:
+For m **distinct** elements, a uniform shuffle algorithm must assign each permutation probability:
 
 `1/m!`.
 
-**Fisher–Yates chuẩn**:
+**Standard Fisher–Yates:**
 
 ~~~text
 SHUFFLE(a):
@@ -174,15 +174,15 @@ SHUFFLE(a):
         swap(a[i],a[j])
 ~~~
 
-Ở mỗi bước, vị trí i nhận một trong i+1 phần tử còn lại đồng xác suất; sau đó vị trí ấy không bị thay đổi nữa. Xác suất của **mỗi hoán vị cụ thể** là:
+At each step, position i receives one of the i+1 remaining elements equiprobably; afterward that position is never changed again. Probability of **each specific permutation** is:
 
 `(1/m)·(1/(m−1))·…·(1/2)·1=1/m!`.
 
-Điều kiện quan trọng là `j` được chọn **trong [0,i]**, không phải [0,m−1] cho mọi i.
+The key condition is that `j` is drawn **in [0,i]**, not [0,m−1] for every i.
 
-### Phản ví dụ xáo trộn sai
+### Counterexample of a broken shuffle
 
-Thuật toán sai phổ biến:
+Common wrong algorithm:
 
 ~~~text
 BAD_SHUFFLE(a):
@@ -191,11 +191,11 @@ BAD_SHUFFLE(a):
         swap(a[i],a[j])
 ~~~
 
-Thuật toán này **vẫn giữ nguyên các phần tử**, nhưng không đảm bảo mọi hoán vị có xác suất ngang nhau.
+This algorithm **still preserves all elements**, yet does not ensure equal probabilities across permutations.
 
-Với m=3, có **3³=27 chuỗi lựa chọn j** đồng xác suất. Mỗi chuỗi dẫn tới một hoán vị. Ta có thể **liệt kê chính xác toàn bộ 27 chuỗi**, không cần giả lập, để nhận số lần mỗi hoán vị xảy ra:
+For m=3, there are **3³=27 equiprobable j choice sequences**. Each sequence leads to a permutation. We can **enumerate all 27 sequences exactly**, with zero simulation, to count how often each permutation occurs:
 
-| Hoán vị | Số chuỗi j tạo hoán vị | Xác suất thực |
+| Permutation | Count of j sequences | True probability |
 | --- | ---: | ---: |
 | [0,1,2] | 4 | 4/27 |
 | [0,2,1] | 5 | 5/27 |
@@ -204,11 +204,11 @@ Với m=3, có **3³=27 chuỗi lựa chọn j** đồng xác suất. Mỗi chu�
 | [2,0,1] | 4 | 4/27 |
 | [2,1,0] | 4 | 4/27 |
 
-Phân bố đều yêu cầu mỗi hoán vị có xác suất 1/6=4.5/27. Vì số chuỗi tạo ra từng hoán vị không đồng đều, thuật toán sai bị **bác bỏ bằng suy luận tổ hợp chính xác**, không chỉ bởi một kiểm định thống kê.
+Uniformity requires each permutation to have probability 1/6=4.5/27. Because path counts per permutation are unequal, the flawed algorithm is **refuted by exact combinatorial reasoning**, not merely by a statistical test.
 
-### Thống kê khi mô phỏng 120.000 lần
+### Statistics over 120,000 simulations
 
-Với m=3, chỉ có 6 hoán vị nên có thể đếm đủ cả sáu nhóm. Ngưỡng chi-square df=5, α=1% vẫn là 15.086.
+For m=3, there are only 6 permutations, so all six groups are easy to count. Chi-square threshold df=5, α=1% remains 15.086.
 
 ~~~text
 shuffleFair counts=[19948, 19873, 20196, 20268, 19763, 19952] chi2=9.377 decision=PASS
@@ -216,211 +216,211 @@ shuffleBiased counts=[17870, 22284, 21943, 22266, 17872, 17765] chi2=1409.359 de
 badShuffleExactPaths=[4, 5, 5, 5, 4, 4]
 ~~~
 
-Trong ví dụ nhỏ, có thể gán mỗi hoán vị một **chỉ số 0..5** bằng mã thứ tự (Lehmer rank/factoradic). Nếu m lớn, không nên tự tạo m! bộ đếm: bộ nhớ bùng nổ và nhiều nhóm có kỳ vọng nhỏ hơn 5. Khi ấy cần chọn thống kê có cấu trúc, như tần suất phần tử ở mỗi vị trí, phân bố một thuộc tính hoán vị hoặc phương pháp tổ hợp khác, kết hợp với chứng minh thuật toán.
+In this small example, each permutation can be mapped to an **index 0..5** using Lehmer rank (factoradic). For large m, never allocate m! counters: memory explodes and many bins have expected counts below 5. Instead, test structured statistics such as element-at-position frequencies, first/last position distributions, permutation property distributions, or other combinatorial statistics, paired with an algorithm proof.
 
-**Lưu ý:** chỉ kiểm tra một phần tử có xuất hiện ở mỗi vị trí gần 1/m là **chưa đủ chứng minh hoán vị đều**. Có thể có phân bố không đều trên m! hoán vị mà tất cả phân bố vị trí riêng lẻ vẫn cân bằng.
+**Note:** checking only whether an element appears at each position near 1/m is **insufficient to prove uniform permutations**. A non-uniform distribution over m! permutations can still have completely balanced individual position marginals.
 
-## 7. Phân bố từng lượt đều nhưng chuỗi vẫn sai
+## 7. Per-draw distribution is uniform yet the sequence is still wrong
 
-Xét một bộ sinh cực kỳ đơn giản:
+Consider a trivially simple generator:
 
 ~~~text
 0,1,2,3,4,5,0,1,2,3,4,5,0,1,2,3,4,5,...
 ~~~
 
-Sau 120.000 phần tử, mỗi mặt xuất hiện đúng 20.000 lần:
+After 120,000 items, every face appears exactly 20,000 times:
 
 `counts=[20000,20000,20000,20000,20000,20000]`.
 
-Thống kê chi-square của tần suất **bằng 0**, phù hợp tuyệt đối với kỳ vọng sáu nhóm. Tuy nhiên toàn bộ chuỗi **hoàn toàn xác định và dự đoán được**. Vì vậy không thể đánh đồng “tần suất đều” với “các kết quả độc lập”.
+The frequency chi-square statistic **equals 0**, matching six-group expectations perfectly. Yet the entire sequence is **completely deterministic and predictable**. Hence “uniform frequencies” cannot be equated with “independent outcomes”.
 
-### Kiểm tra cặp liên tiếp **không chồng lấn**
+### Testing **non-overlapping** consecutive pairs
 
-Một phép kiểm phụ thuộc đơn giản là gom các lượt theo cặp:
+A simple dependence check groups draws into pairs:
 
 `(X₀,X₁),(X₂,X₃),(X₄,X₅),…`.
 
-Chọn thuộc tính **chẵn/lẻ** của mỗi thành phần, tạo bốn loại cặp:
+Classify each component by **even/odd** parity, creating four pair categories:
 
-- `EE`: chẵn–chẵn.
-- `EO`: chẵn–lẻ.
-- `OE`: lẻ–chẵn.
-- `OO`: lẻ–lẻ.
+- `EE`: even–even.
+- `EO`: even–odd.
+- `OE`: odd–even.
+- `OO`: odd–odd.
 
-Nếu mỗi X là một mặt xúc xắc đều **và độc lập**, mỗi loại có xác suất 1/4. Với 120.000 kết quả, ta có **60.000 cặp không chồng lấn**, E=15.000 mỗi nhóm, thống kê chi-square có xấp xỉ df=3, ngưỡng α=1% khoảng **11.345**.
+If each X is a fair **and independent** die roll, each category has probability 1/4. With 120,000 draws, we get **60,000 non-overlapping pairs**, E=15,000 per category, chi-square approximately df=3, α=1% cutoff around **11.345**.
 
-**Vì sao bắt buộc không chồng lấn trong ví dụ này?** Các cặp trượt `(X₀,X₁),(X₁,X₂),…` chia sẻ quan sát và không độc lập. Nếu vẫn dùng công thức critical value của multinomial độc lập một cách máy móc, p-value có thể bị hiệu chỉnh sai. Cặp không chồng lấn giúp giả thiết iid của các nhóm kiểm thử được rõ ràng hơn khi nguồn thực sự iid.
+**Why must pairs be non-overlapping here?** Sliding pairs `(X₀,X₁),(X₁,X₂),…` share observations and are not independent. Mechanically applying an independent multinomial critical value would miscalibrate the p-value. Non-overlapping pairs keep the i.i.d. category assumption clean when the source is truly i.i.d.
 
-Với bộ sinh ngẫu nhiên phù hợp:
+With a suitable random generator:
 
 ~~~text
 serialRandom counts=[14912, 14883, 15117, 15088] chi2=2.858 decision=PASS
 ~~~
 
-Với bộ sinh tuần hoàn:
+With the periodic generator:
 
 ~~~text
 periodicMarginal counts=[20000, 20000, 20000, 20000, 20000, 20000] chi2=0.000 decision=PASS
 serialPeriodic counts=[0, 60000, 0, 0] chi2=180000.000 decision=REJECT
 ~~~
 
-Bởi mỗi cặp trong chu kỳ trên là **chẵn→lẻ**, nên cả 60.000 cặp đều rơi vào một nhóm. Đây là ví dụ cho thấy **một phân bố biên hoàn hảo vẫn có thể đi cùng phụ thuộc nghiêm trọng**.
+Because every pair in that cycle is **even→odd**, all 60,000 pairs fall into one bin. This shows **a perfect marginal distribution can coexist with severe dependence**.
 
-### Phép kiểm cặp có giới hạn
+### Limits of pair testing
 
-Một chuỗi có thể qua phép kiểm tần suất và các cặp chẵn/lẻ nhưng vẫn có cấu trúc bất thường ở các vị trí khác (chu kỳ dài hơn, phụ thuộc bậc cao). Kiểm thử nghiêm túc có thể cần thêm autocorrelation theo nhiều lag, runs test, kiểm thử mẫu bit, tính chất liên quan đến thuật toán tiêu thụ các số ngẫu nhiên và bộ kiểm thử PRNG chuyên dụng.
+A sequence can pass frequency and even/odd pair tests while hiding anomalies elsewhere (longer cycles, higher-order dependence). Thorough testing may require multi-lag autocorrelation, runs tests, bit-pattern tests, properties tailored to the algorithm consuming the numbers, and dedicated PRNG test suites.
 
-Một vài phép kiểm phân bố **không phải chứng nhận an toàn mật mã**. `java.util.Random` là PRNG phục vụ mô phỏng thông thường, không phải nguồn bí mật khó dự đoán; các ứng dụng bảo mật cần lớp sinh số như `SecureRandom` và thiết kế an toàn phù hợp.
+A handful of distribution tests **are not cryptographic certifications**. `java.util.Random` is a PRNG for routine simulation, not an unpredictable secret source; security applications need generators like `SecureRandom` and proper security design.
 
-## 8. Kiểm định Kolmogorov–Smirnov cho phân bố liên tục
+## 8. Kolmogorov–Smirnov test for continuous distributions
 
-Không phải thuật toán ngẫu nhiên nào cũng trả số nguyên hữu hạn. Với biến thực `U` kỳ vọng đồng đều trên [0,1), ta có hàm phân phối tích lũy lý thuyết:
+Not every randomized algorithm returns finite integers. For a real variable `U` expected to be uniform on [0,1), the theoretical cumulative distribution function is:
 
-`F(x)=0` nếu x<0,
+`F(x)=0` if x<0,
 
-`F(x)=x` nếu 0≤x≤1,
+`F(x)=x` if 0≤x≤1,
 
-`F(x)=1` nếu x>1.
+`F(x)=1` if x>1.
 
-Lấy N quan sát liên tục độc lập, sắp tăng:
+Draw N independent continuous observations and sort ascending:
 
 `u_(1)≤u_(2)≤…≤u_(N)`.
 
-**Thống kê Kolmogorov–Smirnov một mẫu hai phía:**
+**Two-sided one-sample Kolmogorov–Smirnov statistic:**
 
 `D_N = max_i { i/N−u_(i), u_(i)−(i−1)/N }`.
 
-D_N đo độ lệch tối đa giữa **hàm phân phối thực nghiệm** và F(x). Với H₀ là phân phối liên tục đã xác định hoàn toàn, một ngưỡng tiệm cận thông dụng tại **α≈0.01** là:
+D_N measures the maximum gap between the **empirical distribution function** and F(x). When H₀ is a completely specified continuous distribution, a standard asymptotic cutoff at **α≈0.01** is:
 
 `D_critical≈1.63/√N`.
 
-Với N=20.000:
+For N=20,000:
 
 `1.63/√20000≈0.01153`.
 
-### Hai bộ sinh biến thực
+### Two real-valued generators
 
-- Bộ sinh chuẩn: `U=random.nextDouble()`.
-- Bộ sinh bị biến đổi: `V=U²`.
+- Fair generator: `U=random.nextDouble()`.
+- Transformed generator: `V=U²`.
 
-V luôn nằm trong [0,1), nên kiểm tra phạm vi **không phát hiện lỗi**. Nhưng:
+V always lies in [0,1), so range checks **miss the bug**. However:
 
-`P(V≤v)=P(U≤√v)=√v`, với v∈[0,1].
+`P(V≤v)=P(U≤√v)=√v`, for v∈[0,1].
 
-Đây **không** phải hàm phân phối đều `F(v)=v`; V thiên về các số gần 0.
+This is **not** the uniform CDF `F(v)=v`; V clusters toward 0.
 
-Thí nghiệm Java với N=20.000:
+Java experiment with N=20,000:
 
 ~~~text
 ksUniform D=0.00520 cutoff=0.01153 decision=PASS
 ksSquare D=0.24934 cutoff=0.01153 decision=REJECT
 ~~~
 
-Tại sao D của V lớn? Hiệu `√v−v` đạt giá trị lớn nhất 1/4 tại v=1/4, nên khi N lớn, D thực nghiệm có xu hướng gần 0.25. Thí nghiệm cho xấp xỉ 0.24934, phù hợp giải thích giải tích.
+Why is D for V large? The difference `√v−v` peaks at 1/4 when v=1/4, so for large N, empirical D approaches 0.25. The experiment yields ~0.24934, matching analytical prediction.
 
-### Không áp KS sai ngữ cảnh
+### Do not misapply KS out of context
 
-- KS một mẫu với ngưỡng tiêu chuẩn yêu cầu phân bố tham chiếu **liên tục và đã biết**; dữ liệu rời rạc có nhiều ties làm thay đổi cách hiệu chỉnh p-value.
-- Nếu ước lượng tham số F từ **chính dữ liệu**, critical value chuẩn KS có thể không còn đúng.
-- Với một nguồn có phụ thuộc thời gian, phân bố của D_N cũng thay đổi.
-- N=20.000 và hệ số 1.63 là **xấp xỉ tiệm cận**. Nếu cần kiểm định chính xác với mẫu nhỏ hoặc cấu trúc khác, dùng phân bố exact hay phương pháp hiệu chỉnh/Monte Carlo thích hợp.
-- KS kiểm tra phân bố biên, **không** kiểm tra tính độc lập; cần lớp kiểm thử chuỗi riêng.
+- Standard one-sample KS cutoffs require a **continuous, completely known** reference distribution; discrete data with many ties alters p-value calibration.
+- If parameters of F are estimated from the **same data**, standard KS critical values may no longer apply.
+- For time-dependent sources, the distribution of D_N also shifts.
+- N=20,000 and factor 1.63 are **asymptotic approximations**. When exact testing is needed for small samples or different structure, use exact distributions or appropriate Monte Carlo calibration.
+- KS tests the marginal distribution, **not** independence; a separate sequence test layer is required.
 
-## 9. Kích thước mẫu, sai dương và công suất kiểm định
+## 9. Sample size, false positives, and test power
 
-### 9.1. Sai dương (Type I error)
+### 9.1. False positives (Type I error)
 
-Đặt mức ý nghĩa α=0.01 có nghĩa: **nếu H₀ thật và giả thiết kiểm định được thỏa mãn**, xác suất bác bỏ H₀ khoảng 1% cho một phép kiểm được định trước. Do đó **một thuật toán đúng vẫn có thể bị báo REJECT bởi nhiễu mẫu**.
+Setting significance level α=0.01 means: **if H₀ is true and test assumptions hold**, the probability of rejecting H₀ is roughly 1% for a pre-specified test. Thus **a completely correct algorithm can still report REJECT due to sampling noise**.
 
-Không nên gắn một phép kiểm xác suất với ngưỡng nghiêm ngặt làm điều kiện CI bắt buộc trên mỗi build với seed thay đổi liên tục rồi gọi mọi REJECT là lỗi chắc chắn. Có thể giữ bộ seed xác định làm **regression fixture**, thu thập thống kê thêm khi test báo bất thường, và xây chính sách kiểm định tổng thể có tính đến sai dương.
+Do not wire a strict probabilistic threshold as a mandatory CI gate on every build with ever-changing seeds and treat every REJECT as a definite bug. You can keep fixed seeds as **regression fixtures**, gather additional statistics when a test flags an anomaly, and design an overall test policy accounting for false positives.
 
-### 9.2. Sai âm (Type II error)
+### 9.2. False negatives (Type II error)
 
-Khi H₀ sai nhưng phép kiểm không bác bỏ, ta có **sai âm**. Khả năng phát hiện phụ thuộc:
+When H₀ is false yet the test fails to reject, we get a **false negative**. Detection capability depends on:
 
-- Mức độ thiên lệch thật sự (effect size).
-- Kích thước mẫu N.
-- Thống kê kiểm định có nhạy với kiểu lỗi hay không.
-- Mức ý nghĩa α.
-- Giả thiết độc lập, phân phối và quy tắc dừng.
+- True bias magnitude (effect size).
+- Sample size N.
+- Whether the test statistic is sensitive to that error type.
+- Significance level α.
+- Independence, distributional, and stopping assumptions.
 
-**Power (công suất)** là xác suất bác bỏ H₀ khi một phân bố thay thế cụ thể đúng: `power=1−β`. Tăng N thường tăng khả năng phát hiện một độ lệch cố định, nhưng cũng tăng chi phí chạy.
+**Power** is the probability of rejecting H₀ when a specific alternative distribution holds: `power=1−β`. Increasing N improves detection of a fixed bias, at higher runtime cost.
 
-### 9.3. Chọn N theo độ chính xác mong muốn
+### 9.3. Choosing N for desired precision
 
-Với một biến cố có xác suất p, tỉ lệ thực nghiệm `p̂` trên N lượt độc lập có:
+For an event of probability p, the empirical proportion `p̂` across N independent trials has:
 
 `SE(p̂)=√[p(1−p)/N]`.
 
-Một khoảng xấp xỉ 95% theo chuẩn thông thường là:
+A standard normal-approximation 95% interval is:
 
 `p̂ ± 1.96·√[p̂(1−p̂)/N]`,
 
-khi N đủ lớn và các điều kiện xấp xỉ phù hợp. Với xác suất nhỏ hoặc N ít, khoảng **Wilson** hoặc kiểm định exact binomial thường thích hợp hơn khoảng đối xứng đơn giản này.
+when N is large enough and approximation conditions hold. For tiny probabilities or small N, **Wilson** intervals or exact binomial tests are usually better than this simple symmetric interval.
 
-Để có một sai số tỉ lệ cỡ δ với mức tin cậy cho trước, chi phí mẫu thường tăng như:
+To achieve proportion precision on the order of δ at a given confidence level, sample cost typically scales as:
 
 `N=Θ(1/δ²)`,
 
-nên muốn sai số nhỏ đi 10 lần có thể cần khoảng 100 lần số mẫu. Đây là thước đo để thiết kế test chứ không phải lời hứa một cỡ mẫu bất kỳ sẽ phát hiện mọi lỗi.
+so cutting margin of error by 10× can require roughly 100× more samples. This guides test sizing rather than guaranteeing any single sample size catches every bug.
 
-### 9.4. Nhiều phép kiểm: tránh p-hacking
+### 9.4. Multiple testing: avoiding p-hacking
 
-Nếu chạy m kiểm định độc lập, mỗi phép dùng α=0.01, xác suất có **ít nhất một** bác bỏ nhầm khi tất cả H₀ đúng là:
+If you run m independent tests, each at α=0.01, the probability of **at least one** false rejection when all H₀ hold is:
 
 `1−(1−0.01)^m`.
 
-Với m=10, giá trị xấp xỉ **9.56%**. Các phép kiểm không độc lập có xác suất tổng hợp khác, nhưng nguy cơ sai dương tích lũy vẫn cần xử lý.
+For m=10, this is roughly **9.56%**. Dependent tests have different joint probabilities, yet cumulative false-positive risk still requires control.
 
-Một phương án kiểm soát xác suất có ít nhất một sai dương (family-wise error rate) là **Bonferroni**: dùng ngưỡng α/m cho mỗi phép kiểm nếu muốn giới hạn tổng mức sai dương bởi α, ngay cả khi các phép kiểm có phụ thuộc.
+One method to control family-wise error rate is **Bonferroni**: use cutoff α/m per test to cap total false-positive risk by α, even when tests are dependent.
 
-**Đặc biệt không nên thử nhiều seed cho đến khi gặp một kết quả PASS**, vì đó là chọn kết quả sau khi quan sát dữ liệu. Seed phục vụ khả năng tái hiện phải được xác định trước và ghi lại.
+**Especially never try multiple seeds until you find one that PASSes**, as that selects results after inspecting data. Seeds used for reproducibility must be fixed and recorded in advance.
 
-## 10. Seed, tính tái lập và nguồn ngẫu nhiên
+## 10. Seeds, reproducibility, and randomness sources
 
-### Seed cố định cho regression test
+### Fixed seeds for regression tests
 
-`new Random(2026L)` tạo một chuỗi xác định theo cài đặt PRNG của Java. Khi chạy cùng chương trình với cùng seed và cùng thứ tự gọi, kết quả được tái hiện, giúp điều tra lỗi.
+`new Random(2026L)` yields a deterministic sequence per Java’s PRNG implementation. Running the same program with the same seed and call order reproduces results, aiding bug investigation.
 
-Đối với một phép thử phân bố nhiều lần, **khởi tạo Random một lần trước vòng lấy mẫu**:
+For a multi-draw distribution test, **initialize Random once before the sampling loop**:
 
 ~~~java
 Random random = new Random(2026L);
 for (int t = 0; t < 120_000; t++) {
     int face = random.nextInt(6);
-    // Ghi nhận face.
+    // Record face.
 }
 ~~~
 
-**Không tạo `new Random(2026L)` bên trong từng lượt**, vì khi ấy mỗi lần ta lấy phần tử đầu của **cùng một chuỗi**, dẫn đến kết quả giống nhau, không phải một loạt phép lấy mẫu.
+**Never instantiate `new Random(2026L)` inside each iteration**, because you repeatedly pull the first element of the **exact same sequence**, yielding identical values rather than a sampling run.
 
-### Seed tái lập không phải độc lập toán học tuyệt đối
+### Reproducible seed is not absolute mathematical independence
 
-Một PRNG có trạng thái hữu hạn sinh chuỗi xác định. Khi nói kết quả “iid” trong kiểm định, đó thường là **mô hình thống kê mong muốn** của chuỗi được sinh. Nếu thuật toán yêu cầu bảo đảm xác suất lý thuyết, chứng minh phải bắt đầu từ **mô hình random bits/PRNG** đã chọn, không chỉ từ PASS của một bộ test.
+A finite-state PRNG generates a deterministic sequence. Calling outputs “iid” in testing usually refers to the **intended statistical model** of the generated stream. When an algorithm requires theoretical probability guarantees, proofs must begin from the chosen **random bits/PRNG model**, not merely from a test suite passing.
 
-### Kiểm thử hồi quy và kiểm thử khám phá
+### Regression testing vs. exploratory testing
 
-- **Regression:** seed cố định, đầu ra cụ thể hoặc checksum cụ thể, kiểm tra bất biến và các tình huống lỗi đã biết.
-- **Distribution test:** seed được đặt trước, N đủ lớn, thống kê và ngưỡng được báo; cần chấp nhận khả năng sai dương.
-- **Exploratory testing:** chạy nhiều seed để tìm lỗi thực thi, ghi seed gây lỗi, nhưng không dùng việc chỉ giữ những seed PASS để khẳng định phân bố tốt.
+- **Regression:** fixed seed, specific output or checksum, verifying invariants and known bug scenarios.
+- **Distribution test:** pre-specified seed, large enough N, reported statistic and cutoff; must tolerate Type I error possibilities.
+- **Exploratory testing:** run multiple seeds to uncover execution bugs, log failing seeds, without cherry-picking only passing seeds to certify distribution quality.
 
-Một số hệ thống cần nhiều luồng chạy song song. Khi đó phải tránh vô tình cho nhiều luồng **cùng một seed và cùng thứ tự thao tác**, vì dữ liệu bị nhân bản và tính độc lập giả định của phép thống kê bị phá vỡ.
+Some systems run many threads concurrently. Avoid accidentally giving multiple threads the **same seed and identical operation order**, which duplicates data and breaks statistical independence assumptions.
 
-## 11. Mã Java 17+: kiểm thử rời rạc, hoán vị, độc lập và liên tục
+## 11. Java 17+ code: testing discrete, permutation, independence, and continuous distributions
 
-Bản demo sử dụng các phép kiểm có thể tái hiện được, chia rõ **thống kê**, **oracle tổ hợp** và **quyết định theo ngưỡng**.
+The demo uses reproducible checks, cleanly separating **statistics**, **combinatorial oracles**, and **threshold decisions**.
 
-- Xúc xắc: đếm 120.000 giá trị 0..5; chi-square df=5 với ngưỡng 15.086.
-- Fisher–Yates và shuffle sai: mã hóa đủ sáu hoán vị m=3; chi-square df=5.
-- Liệt kê độc lập **27 đường đi** của shuffle sai; đây là **chứng minh phân bố chính xác**, không phải kiểm định ngẫu nhiên.
-- Dãy tuần hoàn: kiểm tra phân bố từng mặt và **cặp không chồng lấn** chẵn/lẻ, chi-square df=3 với ngưỡng 11.345.
-- KS: 20.000 số thực trên [0,1), thống kê D và ngưỡng tiệm cận.
-- Kiểm thử chức năng: mọi lần gieo đều trong 0..5, seed cố định lặp lại chuỗi, shuffle luôn là hoán vị.
-- Kiểm thử công thức chi-square bằng bộ đếm có kết quả biết trước.
+- Die: counts 120,000 draws 0..5; chi-square df=5 with cutoff 15.086.
+- Fisher–Yates and wrong shuffle: encodes all six m=3 permutations; chi-square df=5.
+- Independent enumeration of all **27 paths** of the wrong shuffle; this is an **exact distribution proof**, not a random test.
+- Periodic sequence: tests face counts and **non-overlapping** even/odd pairs, chi-square df=3 with cutoff 11.345.
+- KS: 20,000 real values on [0,1), statistic D and asymptotic cutoff.
+- Functional tests: every roll in 0..5, fixed seed replays sequence, shuffle always yields a permutation.
+- Verifies the chi-square formula using counts with a known exact answer.
 
-Cú pháp và giao diện tương thích **JDK 17+**. Lưu thành **`DistributionTestingDemo.java`**.
+Syntax and APIs target **JDK 17+**. Save as **`DistributionTestingDemo.java`**.
 
-### Toàn bộ mã nguồn
+### Complete source code
 
 ~~~java
 import java.util.Arrays;
@@ -736,14 +736,14 @@ public class DistributionTestingDemo {
 }
 ~~~
 
-### Biên dịch, chạy và kết quả dự kiến
+### Compile, run, and expected output
 
 ~~~bash
 javac -encoding UTF-8 DistributionTestingDemo.java
 java DistributionTestingDemo
 ~~~
 
-Chương trình dùng `Random` với các seed cố định, nên các tần suất sau là kết quả **cụ thể có thể tái lập** từ cùng mã và trình tự gọi tương ứng. Dòng PASS/REJECT là **quyết định của từng kiểm định**, không phải “trạng thái hoàn toàn đúng/sai của toàn bộ phần mềm”.
+The program uses `Random` with fixed seeds, so these frequencies are **concrete reproducible results** from the same code and call sequence. PASS/REJECT lines are **per-test decisions**, not “absolute truth/bug status of the entire software”.
 
 ~~~text
 rangeInvariant fair=true biased=true
@@ -761,255 +761,255 @@ ksUniform D=0.00520 cutoff=0.01153 decision=PASS
 ksSquare D=0.24934 cutoff=0.01153 decision=REJECT
 ~~~
 
-### Đọc output theo đúng nghĩa thống kê
+### Reading the output statistically
 
-**rangeInvariant:** ngay cả bộ sinh thiên lệch cũng trả giá trị trong 0..5; kiểm tra tính hợp lệ trên mỗi lần chạy không phát hiện lỗi phân bố.
+**rangeInvariant:** even the biased generator returns values in 0..5; per-run validity checks miss distributional bugs.
 
-**fixedSeedRepeat:** hai đối tượng Java Random cùng seed với cùng số thứ tự gọi tạo chuỗi như nhau. Đây là cơ chế **tái hiện**, không phải chứng minh tính độc lập ngẫu nhiên.
+**fixedSeedRepeat:** two Java Random objects with identical seeds and call counts produce identical sequences. This is a **reproducibility** mechanism, not a proof of random independence.
 
-**analyticChi2:** sử dụng bộ đếm `[60,12,12,12,12,12]` để xác minh công thức thống kê cho đúng 96, độc lập với RNG.
+**analyticChi2:** uses `[60,12,12,12,12,12]` to verify the statistic formula gives exact 96, independent of any RNG.
 
-**dieFair / dieBiased:** đối chiếu phân bố sáu mặt. Bộ sinh sai bị phát hiện dù mọi phần tử đều hợp lệ.
+**dieFair / dieBiased:** compares six-face distributions. The wrong generator is caught even though every element is valid.
 
-**shuffleFair / shuffleBiased:** đối chiếu phân bố của sáu hoán vị ba phần tử. Cả hai luôn tạo hoán vị hợp lệ, nhưng chỉ Fisher–Yates chuẩn có chứng minh đồng xác suất.
+**shuffleFair / shuffleBiased:** compares the six three-element permutations. Both always produce valid permutations, yet only standard Fisher–Yates has the equiprobable proof.
 
-**badShuffleExactPaths:** liệt kê hết 27 chuỗi lựa chọn ngẫu nhiên của cách shuffle sai, cho thấy thiên lệch một cách **xác định**, không phụ thuộc seed hay thống kê.
+**badShuffleExactPaths:** enumerates all 27 random-choice sequences of the broken shuffle, showing bias **deterministically**, independent of seeds or statistics.
 
-**periodicMarginal:** một dãy hoàn toàn dự đoán được có tần suất cân bằng hoàn hảo, chi-square bằng 0; do vậy kiểm định tần suất riêng lẻ chưa đủ.
+**periodicMarginal:** a completely deterministic sequence has perfectly balanced counts with chi-square 0; hence single-frequency tests alone are insufficient.
 
-**serialRandom / serialPeriodic:** phân loại các **cặp không chồng lấn** theo chẵn/lẻ. Bộ sinh tuần hoàn có 60.000 cặp chẵn→lẻ, thống kê 180.000, trong khi mẫu PRNG tại seed minh họa không bị bác bỏ.
+**serialRandom / serialPeriodic:** classifies **non-overlapping pairs** by parity. The periodic generator produces 60,000 even→odd pairs with statistic 180,000, while the PRNG sample at the demo seed is not rejected.
 
-**ksUniform / ksSquare:** thống kê KS đo sai lệch CDF. Bình phương một số uniform tạo phân bố có CDF `√x`, thiên lệch rõ rệt dù vẫn nằm trong khoảng [0,1).
+**ksUniform / ksSquare:** KS measures CDF deviation. Squaring uniform numbers yields CDF `√x`, visibly biased even though values remain in [0,1).
 
-### Vì sao code không kiểm thử mọi hoán vị của m lớn?
+### Why does the code not test all permutations for large m?
 
-Với m=3, `m!=6` nhóm dễ đếm. Với m=10 có `10!=3.628.800` hoán vị, với m=20 số nhóm cực lớn. Đếm mỗi hoán vị sẽ không khả thi hoặc mỗi nhóm có kỳ vọng rất nhỏ. Thay vào đó, hãy kiểm các tính chất có thể thống kê hiệu quả, ví dụ:
+For m=3, `m!=6` bins are easy to count. For m=10 there are `10!=3,628,800` permutations, and for m=20 the bin count is astronomical. Counting every permutation becomes infeasible or leaves tiny expected counts per bin. Instead, check efficiently testable properties such as:
 
-- Tần suất phần tử i nằm ở vị trí j.
-- Phân bố vị trí đầu hoặc cuối.
-- Phân bố một số mẫu hoán vị tiêu biểu.
-- Tính độc lập/phụ thuộc của các lần gọi.
-- Chứng minh tổ hợp thuật toán Fisher–Yates ở mức từng bước.
+- Frequency of element i landing at position j.
+- First or last position distributions.
+- Distributions of representative permutation features.
+- Independence/dependence across calls.
+- Combinatorial proof of Fisher–Yates step by step.
 
-Cần nhớ: các thống kê rút gọn có thể **bỏ sót một số kiểu thiên lệch**, nên chúng là bộ cảm biến bổ sung, không thay thế chứng minh phân bố đều.
+Remember: summary statistics can **miss certain biases**, so they are supplementary sensors, not replacements for a uniformity proof.
 
-## 12. Chi phí tính toán và giới hạn
+## 12. Computational cost and limitations
 
-### Histogram rời rạc
+### Discrete histograms
 
-Với N mẫu và k loại:
+For N samples and k categories:
 
-- **Thời gian:** O(N+k), chưa kể chi phí tạo mỗi mẫu.
-- **Bộ nhớ:** O(k).
-- **Thống kê chi-square:** O(k) sau khi đếm.
+- **Time:** O(N+k), excluding per-sample generation cost.
+- **Space:** O(k).
+- **Chi-square statistic:** O(k) after counting.
 
-### Phân bố hoán vị
+### Permutation distributions
 
-Nếu shuffle m phần tử mất O(m), N lần thử tốn O(Nm). Đếm trực tiếp mọi hoán vị cần O(m!) bộ nhớ và chỉ phù hợp với **m rất nhỏ**. Mã minh họa dùng m=3, nên thời gian tổng thể O(N) theo N.
+If shuffling m elements takes O(m), N trials cost O(Nm). Counting all permutations directly needs O(m!) space and fits only **very small m**. The demo uses m=3, so overall time is O(N) in N.
 
-### Kiểm tra cặp chẵn/lẻ
+### Even/odd pair testing
 
-N lượt được tổ hợp thành N/2 cặp không chồng lấn; dùng bốn bộ đếm và O(N) thời gian, O(1) bộ nhớ phụ. Việc cố ý không chồng lấn là để không đưa thêm phụ thuộc do **cách nhóm dữ liệu**, khi muốn sử dụng ngưỡng chi-square multinomial đơn giản.
+N rolls are grouped into N/2 non-overlapping pairs; uses four counters, O(N) time, O(1) auxiliary space. Being deliberately non-overlapping avoids introducing **grouping-induced dependence** when using the simple multinomial chi-square cutoff.
 
-### KS cho N mẫu liên tục
+### KS for N continuous samples
 
-Phải sắp xếp N giá trị:
+Requires sorting N values:
 
-- **Thời gian:** O(N log N) vì sort (sau O(N) lần sinh mẫu).
-- **Bộ nhớ:** O(N) để giữ dãy trước khi sort, chưa kể chi phí bộ nhớ nội bộ của thuật toán sort.
+- **Time:** O(N log N) due to sorting (after O(N) draws).
+- **Space:** O(N) to hold values before sorting, plus internal sort space.
 
-Đối với dữ liệu streaming cực lớn, có thể dùng histogram/quantile sketch hoặc thuật toán xấp xỉ CDF khác; nhưng phải định nghĩa rõ sai số và cách hiệu chỉnh ngưỡng, không gọi mọi xấp xỉ là kiểm định KS exact.
+For massive streaming data, histograms/quantile sketches or other CDF approximations can be used; however, error and cutoff calibration must be clearly defined rather than calling every approximation an exact KS test.
 
-### Các vấn đề kỹ thuật
+### Technical issues
 
-- Nếu N quá lớn, bộ đếm `int` có thể tràn; dùng `long` cho số đếm khi cần trên 2³¹−1.
-- Khi tính χ², chuyển sang `double` trước phép chia để tránh mất phần thập phân do chia nguyên.
-- Không dùng `random.nextInt() % 6` một cách tùy tiện: phép dư với số âm trong Java có thể âm, và ánh xạ modulo không được xử lý cẩn thận có thể tạo thiên lệch. Dùng `nextInt(6)`.
-- Không dùng `Math.abs(random.nextInt())` để tạo số không âm vì `Math.abs(Integer.MIN_VALUE)` vẫn âm.
-- Nếu thay bộ sinh bằng `SecureRandom` trong yêu cầu bảo mật, cần thêm đánh giá chất lượng/nguồn entropy theo tiêu chuẩn chuyên biệt; PASS các phép chi-square/KS không là bằng chứng mật mã.
+- If N is huge, `int` counters can overflow; use `long` counts when exceeding 2³¹−1.
+- When computing χ², convert to `double` before dividing to avoid truncating decimals via integer division.
+- Avoid arbitrary `random.nextInt() % 6`: remainders on negative numbers in Java can be negative, and careless modulo mapping creates bias. Use `nextInt(6)`.
+- Avoid `Math.abs(random.nextInt())` to get nonnegative numbers because `Math.abs(Integer.MIN_VALUE)` stays negative.
+- If swapping in `SecureRandom` for security requirements, also evaluate entropy source/quality under specialized standards; passing chi-square/KS is not cryptographic proof.
 
-## 13. Khi phân bố mục tiêu không đồng đều
+## 13. When the target distribution is non-uniform
 
-Không phải thuật toán ngẫu nhiên nào cũng cần tạo **uniform distribution**. Ví dụ chọn hạng mục theo trọng số:
+Not every randomized algorithm aims for a **uniform distribution**. For example, weighted item selection:
 
 `p=[0.1,0.2,0.7]`.
 
-Khi đó dùng kỳ vọng:
+Then use expected counts:
 
 `E_i=N p_i`,
 
-và thống kê:
+and statistic:
 
 `χ²=Σ_i (O_i−Np_i)²/(Np_i)`.
 
-**Không** đem thuật toán phân bố [0.1,0.2,0.7] đi so với xác suất đồng đều 1/3, rồi kết luận nó sai vì bị bác bỏ. Phân bố tham chiếu phải xuất phát từ **đặc tả**.
+**Do not** test a `[0.1,0.2,0.7]` generator against uniform 1/3 probabilities and conclude it is buggy upon rejection. The reference distribution must come from the **specification**.
 
-Các tình huống mở rộng:
+Extended scenarios:
 
-- **Reservoir sampling k phần tử từ n phần tử:** mỗi phần tử có xác suất xuất hiện `k/n` khi yêu cầu chọn đều tập con không hoàn lại. Vì các sự kiện “phần tử i được chọn” phụ thuộc nhau (một lần chọn có đúng k phần tử), không dùng mô hình multinomial đơn giản cho các tần suất inclusion như thể chỉ có một loại kết quả mỗi trial. Có thể liệt kê mọi tập con `C(n,k)` khi n nhỏ hoặc dùng công thức kiểm định phù hợp.
-- **Randomized quicksort:** kiểm tra đầu ra sắp xếp phải đúng **trên từng lượt**; kiểm tra phân bố số phép so sánh/thời gian có thể hỗ trợ phát hiện pivot bias nhưng không chứng minh độ phức tạp kỳ vọng cho mọi đầu vào.
-- **Thuật toán Monte Carlo có xác suất sai:** thiết kế test cho **tỉ lệ thất bại** trên một lớp đầu vào xác định; một lần thành công không xác nhận mức bảo đảm như 99%.
-- **Thuật toán Las Vegas:** đầu ra phải đúng trên mọi lần kết thúc; biến ngẫu nhiên thường là **thời gian chạy**, nên cần kiểm tra phân bố runtime/tail và chi phí kỳ vọng, bên cạnh bất biến tính đúng.
-- **Mô phỏng phân bố chuẩn hoặc Poisson:** dùng phân bố tham chiếu đúng với các tham số của bài, phép kiểm và hiệu chỉnh phù hợp; không dùng KS continuous standard trên dữ liệu Poisson rời rạc mà không thay đổi cách hiệu chỉnh.
+- **Reservoir sampling k of n elements:** each element has inclusion probability `k/n` when sampling subsets uniformly without replacement. Because “element i is picked” events are dependent (each sample contains exactly k elements), do not apply a simple multinomial model to inclusion counts as if only one outcome happened per trial. For small n, all `C(n,k)` subsets can be enumerated, or use appropriate test formulas.
+- **Randomized quicksort:** sorted output must be right **on every single run**; checking comparison-count/runtime distributions helps spot pivot bias yet does not prove expected complexity across all inputs.
+- **Monte Carlo algorithms with error probability:** design tests for **failure rate** over a defined class of inputs; one successful run does not confirm guarantees like 99%.
+- **Las Vegas algorithms:** output must be right on every termination; the random variable is typically **running time**, so check runtime/tail distributions and expected cost alongside correctness invariants.
+- **Simulating normal or Poisson distributions:** use the matching reference distribution with problem parameters, test, and calibration; never apply standard continuous KS to discrete Poisson data without adjusting calibration.
 
-## 14. Phân tích một lần REJECT đúng cách
+## 14. Analyzing a REJECT result properly
 
-Khi test phân bố báo REJECT, nên:
+When a distribution test reports REJECT:
 
-1. **Lưu seed, N, mã nguồn, thống kê, cutoff, phiên bản JDK, hệ điều kiện chạy.**
-2. Xem kỹ H₀ và cách gán mẫu vào nhóm: có đúng đặc tả không?
-3. Kiểm tra từng mẫu có hợp lệ và bộ đếm có bị tràn/nhầm chỉ số không.
-4. Xác định mẫu có độc lập theo thiết kế không, hoặc thuật toán có state giữa các lượt hay không.
-5. Tách hàm ánh xạ từ RNG sang kết quả và kiểm tra logic: biên của `nextInt`, modulo bias, giới hạn vòng lặp shuffle, chia trọng số.
-6. Kiểm tra các phép kiểm khác có bổ sung bằng chứng không: marginal, serial, chi-square, KS, phân tích tổ hợp.
-7. Kiểm tra **mức ý nghĩa và số lượng phép kiểm**; một REJECT từ một test hợp lệ vẫn có thể là sai dương, nhất là khi thử nhiều test.
-8. Tìm **phản ví dụ nhỏ có thể chứng minh**, như 27 đường lựa chọn của shuffle sai.
-9. Khi sửa, giữ regression test phát hiện lỗi đó và kiểm tra lại phân bố bằng thiết kế trước, tránh xoay vòng seed cho tới khi PASS.
-10. Báo cáo trung thực: “bác bỏ ở α=1% dưới giả thiết iid”, “không bác bỏ”, hay “chưa thể hiệu chỉnh kiểm định”, không dùng kết luận cực đoan “chắc chắn ngẫu nhiên hoàn hảo”.
+1. **Save seed, N, source code, statistic, cutoff, JDK version, and execution environment.**
+2. Review H₀ and bin assignment: do they match the specification?
+3. Check sample validity and whether counters overflowed or misindexed.
+4. Determine whether samples are independent by design, or if the algorithm shares state across trials.
+5. Isolate the RNG-to-outcome mapping and inspect logic: `nextInt` bounds, modulo bias, shuffle loop bounds, weight division.
+6. Run complementary checks for corroborating evidence: marginal, serial, chi-square, KS, combinatorial analysis.
+7. Check **significance level and number of tests**; one REJECT from a valid test can still be a false positive, especially across many tests.
+8. Search for a **small provable counterexample**, like the 27 paths of the broken shuffle.
+9. After fixing, keep the regression test that caught the bug and re-test distribution using pre-registered parameters rather than cycling seeds until PASS.
+10. Report honestly: “rejected at α=1% under i.i.d. assumption”, “not rejected”, or “test uncalibrated”, avoiding extreme claims like “proven perfectly random”.
 
-### Một cách tổ chức kiểm thử tự động tốt
+### Organizing automated tests well
 
-- **Unit tests không xác suất:** giá trị nằm trong miền; hoán vị không thiếu/thừa phần tử; đáp ứng ràng buộc; seed được truyền đúng; oracle tổ hợp nhỏ.
-- **Statistical regression tests:** test với seed/cỡ mẫu/cutoff đăng ký cố định, ghi thống kê và hạn chế false alarms.
-- **Kiểm thử chất lượng sâu hơn:** chạy thêm nhiều bộ seed với kế hoạch thống kê và điều chỉnh mức α, kiểm tra các mô hình phụ thuộc, phân bố tail và chất lượng entropy nếu thật sự cần.
-- **Chứng minh:** với những thuật toán có cấu trúc rõ như Fisher–Yates, dùng chứng minh xác suất 1/m! làm căn cứ chính.
+- **Non-probabilistic unit tests:** values in range; permutations lose/add zero elements; constraints met; seeds passed properly; small combinatorial oracles.
+- **Statistical regression tests:** test with fixed pre-registered seed/sample-size/cutoff, logging statistics and minimizing false alarms.
+- **Deeper quality testing:** run multiple seeds under a statistical plan adjusting α, testing dependence models, tail distributions, and entropy quality if truly required.
+- **Proofs:** for well-structured algorithms like Fisher–Yates, use the 1/m! probability proof as the primary foundation.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-1. Chỉ chạy một lần rồi tuyên bố bộ sinh ngẫu nhiên đúng.
-2. Chỉ kiểm tra range 0..k−1, không kiểm tra phân bố.
-3. Chỉ kiểm tra kết quả shuffle là hoán vị, không kiểm tra tính đồng xác suất.
-4. Dùng thuật toán xáo trộn chọn j trong [0,m−1] ở mọi vòng và nghĩ giống Fisher–Yates.
-5. Không xác định H₀ trước khi thu thập mẫu.
-6. Dùng thống kê uniform cho bộ sinh có xác suất mục tiêu **không đều**.
-7. So chênh lệch tần suất bằng ngưỡng tùy ý không xét N.
-8. Quên χ² phải chia bình phương sai lệch cho số kỳ vọng Eᵢ.
-9. Tính chia bằng số nguyên và làm mất phần thập phân.
-10. Áp xấp xỉ χ² khi Eᵢ rất nhỏ mà không hiệu chỉnh.
-11. Dùng df=k−1 khi tham số đã được ước lượng từ cùng mẫu mà chưa điều chỉnh.
-12. Không kiểm tra giả thiết mẫu độc lập.
-13. Đem các cặp **chồng lấn** vào kiểm định multinomial iid mà không hiệu chỉnh.
-14. Thấy các tần suất từng mặt đều rồi kết luận chuỗi độc lập.
-15. Chỉ test parity hoặc một đại lượng rút gọn, bỏ sót thiên lệch khác.
-16. Đếm mọi hoán vị của m lớn, khiến m! bùng nổ.
-17. Không biết KS một mẫu chuẩn áp dụng cho phân bố tham chiếu liên tục.
-18. Áp cùng KS cutoff cho dữ liệu rời rạc nhiều ties mà không hiệu chỉnh.
-19. Dùng tham số ước lượng từ mẫu rồi so với ngưỡng KS chuẩn.
-20. Nhầm p-value với xác suất H₀ đúng.
-21. Nhầm không bác bỏ H₀ với chứng minh H₀ đúng.
-22. Nhầm một lần bác bỏ H₀ với chứng minh chắc chắn có bug.
-23. Không tính đến false-positive rate khi có nhiều phép kiểm.
-24. Chạy nhiều seed rồi **chỉ giữ seed PASS**.
-25. Khởi tạo lại RNG cùng seed **bên trong mỗi lượt**, tạo chuỗi lặp kết quả đầu.
-26. Không ghi seed khi một test ngẫu nhiên thất bại.
-27. Dùng `Random` như một nguồn bảo mật mật mã.
-28. Dùng modulo với số ngẫu nhiên âm rồi gây kết quả sai phạm vi.
-29. Dùng `Math.abs(Integer.MIN_VALUE)` mà không biết nó vẫn âm.
-30. Bỏ giả thiết về số lượng mẫu và hiệu ứng cần phát hiện khi chọn N.
-31. Gọi kiểm định tần suất là kiểm định độc lập toàn bộ.
-32. Dùng seed cố định trong regression rồi coi một lần PASS là bằng chứng tổng quát.
-33. Không kết hợp kiểm thử thống kê với test chức năng từng mẫu.
-34. Dùng kiểm thử ngẫu nhiên thay cho chứng minh thuật toán khi có thể chứng minh chính xác.
-35. Không phân biệt “phân bố đúng” với “kết quả tốt cho mỗi đầu vào” của thuật toán random.
-36. Không báo điều kiện thống kê và giới hạn khi công bố PASS/REJECT.
+1. Running once and claiming the generator is right.
+2. Checking only range 0..k−1 without checking distribution.
+3. Checking only that shuffle output is a permutation without checking equiprobability.
+4. Shuffling with j in [0,m−1] at every step and thinking it equals Fisher–Yates.
+5. Failing to state H₀ before collecting samples.
+6. Using uniform statistics for a generator with a **non-uniform** target distribution.
+7. Comparing frequency differences against arbitrary thresholds ignoring N.
+8. Forgetting χ² divides squared deviations by expected counts Eᵢ.
+9. Using integer division and truncating decimals.
+10. Applying χ² approximation when Eᵢ is very small without adjustment.
+11. Using df=k−1 when parameters were estimated from the same sample without adjustment.
+12. Failing to check the sample independence assumption.
+13. Feeding **overlapping** pairs into an i.i.d. multinomial test without calibration.
+14. Seeing uniform face counts and concluding the sequence is independent.
+15. Testing only parity or one summary metric, missing other biases.
+16. Counting all permutations for large m, causing m! blowup.
+17. Not knowing standard one-sample KS applies to continuous reference distributions.
+18. Applying the same KS cutoff to discrete data with many ties without adjustment.
+19. Estimating parameters from the sample and comparing against standard KS cutoffs.
+20. Confusing p-value with the probability H₀ is true.
+21. Confusing failing to reject H₀ with proving H₀ true.
+22. Confusing one rejection of H₀ with absolute proof of a bug.
+23. Ignoring false-positive rate across multiple tests.
+24. Running many seeds and **keeping only passing seeds**.
+25. Reinitializing the RNG with the same seed **inside each iteration**, repeating the initial draw.
+26. Failing to log the seed when a random test fails.
+27. Using `Random` as a cryptographic security source.
+28. Using modulo with negative random numbers and causing out-of-range outputs.
+29. Using `Math.abs(Integer.MIN_VALUE)` unaware it stays negative.
+30. Skipping sample size and effect-size assumptions when choosing N.
+31. Calling a frequency test a full independence test.
+32. Using a fixed seed in regression and treating one PASS as general proof.
+33. Failing to combine statistical tests with per-sample functional tests.
+34. Using random testing instead of proving an algorithm when exact proof is possible.
+35. Confusing “right distribution” with “good result on every input” for randomized algorithms.
+36. Failing to report statistical conditions and limits when announcing PASS/REJECT.
 
-## 16. Bài tập có lời giải
+## 16. Exercises with solutions
 
-**Bài 1.** Một xúc xắc luôn trả số trong 0..5 có chắc đều không? **Đáp án:** không; kiểm tra range không kiểm tra xác suất.
+**Exercise 1.** Is a die always returning numbers in 0..5 guaranteed uniform? **Answer:** no; range checks do not check probabilities.
 
-**Bài 2.** Đầu ra `[0,1,2]` sau shuffle hợp lệ có chứng minh shuffle đều không? **Đáp án:** không; một hoán vị hợp lệ có thể bị ưu tiên.
+**Exercise 2.** Does a valid shuffle output `[0,1,2]` prove the shuffle is uniform? **Answer:** no; a valid permutation could be favored.
 
-**Bài 3.** H₀ khi kiểm tra xúc xắc đều là gì? **Đáp án:** `P(X=i)=1/6` với mọi i=0..5.
+**Exercise 3.** What is H₀ when testing a fair die? **Answer:** `P(X=i)=1/6` for all i=0..5.
 
-**Bài 4.** N=120000 và k=6, số đếm kỳ vọng mỗi mặt? **Đáp án:** 20000.
+**Exercise 4.** N=120000 and k=6, what is the expected count per face? **Answer:** 20000.
 
-**Bài 5.** Công thức Pearson chi-square? **Đáp án:** `Σ(Oᵢ−Eᵢ)²/Eᵢ`.
+**Exercise 5.** Formula for Pearson chi-square? **Answer:** `Σ(Oᵢ−Eᵢ)²/Eᵢ`.
 
-**Bài 6.** Với sáu nhóm, bậc tự do thông thường khi xác suất đã biết? **Đáp án:** k−1=5.
+**Exercise 6.** With six bins, normal degrees of freedom when probabilities are known? **Answer:** k−1=5.
 
-**Bài 7.** Với `counts=[20,20,20,20,20,20]`, chi-square? **Đáp án:** 0.
+**Exercise 7.** With `counts=[20,20,20,20,20,20]`, what is chi-square? **Answer:** 0.
 
-**Bài 8.** Với `counts=[60,12,12,12,12,12]`, chi-square? **Đáp án:** 96.
+**Exercise 8.** With `counts=[60,12,12,12,12,12]`, what is chi-square? **Answer:** 96.
 
-**Bài 9.** Chi-square=96 có vượt ngưỡng 15.086? **Đáp án:** có, bác bỏ H₀ ở α=1% theo giả thiết kiểm định.
+**Exercise 9.** Does chi-square=96 exceed cutoff 15.086? **Answer:** yes, reject H₀ at α=1% under test assumptions.
 
-**Bài 10.** PASS tại mức α=1% có chứng minh bộ sinh hoàn toàn đều? **Đáp án:** không, chỉ là chưa bác bỏ H₀.
+**Exercise 10.** Does PASS at α=1% prove the generator is perfectly uniform? **Answer:** no, only that H₀ was not rejected.
 
-**Bài 11.** Nguy cơ false positive là gì? **Đáp án:** bác bỏ H₀ dù H₀ thật, với xác suất xấp xỉ mức ý nghĩa khi giả thiết đúng.
+**Exercise 11.** What is false-positive risk? **Answer:** rejecting H₀ even when H₀ is true, with probability near the significance level when assumptions hold.
 
-**Bài 12.** Vì sao tăng N giúp phát hiện bias nhỏ? **Đáp án:** SE của tỉ lệ giảm theo `1/√N`, nên cùng độ lệch thật dễ phân biệt khỏi nhiễu hơn.
+**Exercise 12.** Why does increasing N help detect small biases? **Answer:** SE of proportions shrinks as `1/√N`, making the same true bias stand out more clearly from noise.
 
-**Bài 13.** Công thức Fisher–Yates chọn j trong khoảng nào tại i? **Đáp án:** số nguyên đều trong [0,i].
+**Exercise 13.** In Fisher–Yates, what range is j drawn from at step i? **Answer:** uniform integer in [0,i].
 
-**Bài 14.** Với m phần tử phân biệt, xác suất mỗi hoán vị dưới Fisher–Yates chuẩn? **Đáp án:** `1/m!`.
+**Exercise 14.** With m distinct elements, what is the probability of each permutation under standard Fisher–Yates? **Answer:** `1/m!`.
 
-**Bài 15.** Với m=3, có bao nhiêu hoán vị? **Đáp án:** 3!=6.
+**Exercise 15.** For m=3, how many permutations exist? **Answer:** 3!=6.
 
-**Bài 16.** Với m=3, thuật toán shuffle sai chọn j trong [0,2] ở cả ba lượt có bao nhiêu đường lựa chọn? **Đáp án:** 3³=27.
+**Exercise 16.** For m=3, how many choice paths does the broken shuffle picking j in [0,2] in all three steps have? **Answer:** 3³=27.
 
-**Bài 17.** Vì sao 27 đường đồng xác suất không thể phân đều vào sáu hoán vị bằng cùng số đường nguyên? **Đáp án:** 27/6=4.5 không nguyên; đây là dấu hiệu của thiên lệch nếu mỗi đường dẫn tới đúng một hoán vị.
+**Exercise 17.** Why cannot 27 equiprobable paths be split equally across six permutations in integer counts? **Answer:** 27/6=4.5 is non-integer; this signals bias if each path leads to one permutation.
 
-**Bài 18.** Phân bố chính xác của shuffle sai n=3 theo rank 0..5? **Đáp án:** số đường `[4,5,5,5,4,4]` trên 27.
+**Exercise 18.** Exact distribution of the broken n=3 shuffle by rank 0..5? **Answer:** path counts `[4,5,5,5,4,4]` out of 27.
 
-**Bài 19.** Một dãy 0..5 lặp tuần hoàn có tần suất biên như thế nào khi N chia hết cho 6? **Đáp án:** hoàn toàn đều.
+**Exercise 19.** What are the marginal frequencies of a periodic 0..5 sequence when N is divisible by 6? **Answer:** perfectly uniform.
 
-**Bài 20.** Dãy tuần hoàn ấy có độc lập theo thời gian không? **Đáp án:** không; lượt kế tiếp xác định từ lượt trước.
+**Exercise 20.** Is that periodic sequence independent over time? **Answer:** no; each next value is determined by the previous one.
 
-**Bài 21.** Với 120000 lượt, tạo cặp không chồng lấn được bao nhiêu cặp? **Đáp án:** 60000.
+**Exercise 21.** With 120000 rolls, how many non-overlapping pairs are formed? **Answer:** 60000.
 
-**Bài 22.** Với parity độc lập đều, bốn loại EE,EO,OE,OO có xác suất gì? **Đáp án:** mỗi loại 1/4.
+**Exercise 22.** With independent uniform parity, what are the probabilities of EE,EO,OE,OO? **Answer:** 1/4 each.
 
-**Bài 23.** Vì sao không dùng trực tiếp cặp chồng lấn với cutoff multinomial iid? **Đáp án:** các cặp chia sẻ quan sát, không độc lập như giả thiết để hiệu chỉnh ngưỡng đơn giản.
+**Exercise 23.** Why avoid directly feeding overlapping pairs into an i.i.d. multinomial cutoff? **Answer:** pairs share observations, violating independence assumed for simple cutoff calibration.
 
-**Bài 24.** KS so sánh đối tượng nào? **Đáp án:** hàm phân phối thực nghiệm với CDF lý thuyết.
+**Exercise 24.** What does KS compare? **Answer:** the empirical distribution function against the theoretical CDF.
 
-**Bài 25.** Với U đều [0,1), V=U² có CDF nào trên [0,1]? **Đáp án:** `F_V(v)=√v`.
+**Exercise 25.** For uniform U on [0,1), what is the CDF of V=U² on [0,1]? **Answer:** `F_V(v)=√v`.
 
-**Bài 26.** V có còn nằm trong [0,1) không? **Đáp án:** có, nhưng không còn phân bố đều.
+**Exercise 26.** Does V still lie in [0,1)? **Answer:** yes, yet it is no longer uniformly distributed.
 
-**Bài 27.** Hiệu lớn nhất của `√v−v` trên [0,1]? **Đáp án:** 1/4 tại v=1/4.
+**Exercise 27.** Maximum difference of `√v−v` on [0,1]? **Answer:** 1/4 at v=1/4.
 
-**Bài 28.** Ngưỡng KS xấp xỉ 1% với N=20000? **Đáp án:** `1.63/√20000≈0.01153`.
+**Exercise 28.** Approximate 1% KS cutoff for N=20000? **Answer:** `1.63/√20000≈0.01153`.
 
-**Bài 29.** Vì sao seed cố định hữu ích? **Đáp án:** tái hiện chuỗi gọi PRNG và lỗi trong kiểm thử hồi quy.
+**Exercise 29.** Why are fixed seeds helpful? **Answer:** to replay PRNG call sequences and bugs in regression tests.
 
-**Bài 30.** Vì sao không nên khởi tạo RNG cùng seed ở mỗi lần lấy mẫu? **Đáp án:** lặp lại phần tử đầu của cùng chuỗi, phá mô hình phân bố độc lập mong muốn.
+**Exercise 30.** Why should you avoid initializing the RNG with the same seed on every draw? **Answer:** repeats the first element of the same sequence, breaking the intended independent distribution model.
 
-**Bài 31.** Mười kiểm định độc lập, mỗi phép có α=1%, xác suất có ít nhất một sai dương? **Đáp án:** `1−0.99¹⁰≈9.56%`.
+**Exercise 31.** Ten independent tests, each at α=1%, probability of at least one false positive? **Answer:** `1−0.99¹⁰≈9.56%`.
 
-**Bài 32.** Bonferroni dùng ngưỡng gì khi có m test để kiểm soát family-wise error ≤α? **Đáp án:** α/m cho mỗi test.
+**Exercise 32.** What threshold does Bonferroni use for m tests to cap family-wise error ≤α? **Answer:** α/m for each test.
 
-**Bài 33.** Với lựa chọn có trọng số p=[0.1,0.2,0.7], phải so với kỳ vọng nào? **Đáp án:** `[0.1N,0.2N,0.7N]`, không phải N/3 mỗi nhóm.
+**Exercise 33.** With weighted selection p=[0.1,0.2,0.7], against what expected counts must you test? **Answer:** `[0.1N,0.2N,0.7N]`, not N/3 per bin.
 
-**Bài 34.** Với reservoir sampling k trong n phần tử, xác suất một phần tử được chọn dưới lấy mẫu đều là bao nhiêu? **Đáp án:** k/n.
+**Exercise 34.** In reservoir sampling k out of n elements, what is the probability an element is selected under uniform sampling? **Answer:** k/n.
 
-**Bài 35.** Kiểm tra chi-square pass có xác minh RNG bảo mật không? **Đáp án:** không; các tính chất mật mã cần tiêu chuẩn/giả thiết khác, và `Random` không phải PRNG mật mã.
+**Exercise 35.** Does passing chi-square verify an RNG is secure? **Answer:** no; cryptographic properties require other standards/assumptions, and `Random` is not a cryptographic PRNG.
 
-**Bài 36.** Trong một dự án thật, khi thống kê REJECT nên làm gì đầu tiên? **Đáp án:** lưu seed, dữ liệu, ngưỡng, N và kiểm tra lại giả thiết H₀/độc lập trước khi sửa code hoặc thay seed.
+**Exercise 36.** In a real project, when a statistical test REJECTs, what should you do first? **Answer:** save seed, data, cutoff, N, and verify H₀/independence assumptions before editing code or changing seeds.
 
-## 17. Checklist cuối bài
+## 17. End-of-lesson checklist
 
-1. Đã ghi rõ đại lượng nào được yêu cầu ngẫu nhiên, theo **phân bố nào** chưa?
-2. Đã kiểm tra bất biến từng đầu ra **riêng với phân bố** chưa?
-3. H₀ và H₁ có được nêu trước khi chạy thống kê không?
-4. Đã chọn α, N, seed và cách nhóm trước khi thấy kết quả chưa?
-5. Số lần kỳ vọng mỗi nhóm có đủ để dùng chi-square xấp xỉ không?
-6. Đã chọn đúng bậc tự do cho mô hình tham chiếu chưa?
-7. Các lần thử có đáp ứng giả thiết độc lập/đồng phân bố của kiểm định không?
-8. Nếu kiểm serial, có tránh dùng cặp chồng lấn dưới mô hình iid multinomial đơn giản không?
-9. Nếu kiểm shuffle m nhỏ, có đếm đủ m! hoán vị và đối chiếu tổ hợp chính xác khi có thể không?
-10. Nếu m lớn, có chọn thống kê cấu trúc không làm bùng nổ m! bộ đếm không?
-11. Có kết hợp test phân bố biên với kiểm phụ thuộc theo thời gian khi cần không?
-12. Nếu dữ liệu liên tục, đã chọn một kiểm định phù hợp như KS và biết các điều kiện hiệu chỉnh không?
-13. Nếu phân bố không đều, đã dùng kỳ vọng `Npᵢ` đúng đặc tả không?
-14. Đã phân biệt “không bác bỏ H₀” và “chứng minh H₀ đúng” chưa?
-15. Đã tính đến sai dương do nhiều phép kiểm và nguy cơ p-hacking chưa?
-16. Có chọn N dựa trên effect size muốn phát hiện, không chỉ dựa trên tiện chạy không?
-17. Có lưu seed, số mẫu, thống kê, cutoff, phiên bản chương trình để tái hiện không?
-18. Có tránh tạo lại RNG cùng seed trong mỗi trial không?
-19. Đã tránh `nextInt()%bound`/`Math.abs(Integer.MIN_VALUE)` khi sinh số bị chặn không?
-20. Có phân biệt PRNG mô phỏng với RNG bảo mật và tiêu chuẩn chứng nhận tương ứng không?
-21. Khi test REJECT, có dùng oracle độc lập/giải thích tổ hợp để điều tra không?
-22. Với bài Monte Carlo/Las Vegas, đã kiểm đúng đại lượng xác suất thất bại/thời gian chạy, thay vì chỉ kiểm phân bố uniform không liên quan không?
+1. Have you clearly stated which quantity must be random, and under **which distribution**?
+2. Have per-output invariants been checked **separately from distribution**?
+3. Were H₀ and H₁ stated before running statistics?
+4. Were α, N, seed, and binning chosen before seeing results?
+5. Are expected counts per bin large enough for the chi-square approximation?
+6. Were the right degrees of freedom chosen for the reference model?
+7. Do trials satisfy the test’s independence/identically-distributed assumptions?
+8. For serial tests, did you avoid overlapping pairs under a simple i.i.d. multinomial model?
+9. For small-m shuffles, did you count all m! permutations and verify combinatorics when feasible?
+10. For large m, did you choose structural statistics avoiding an m! counter explosion?
+11. Did you combine marginal distribution tests with time-dependence checks when needed?
+12. For continuous data, did you choose an appropriate test like KS and know its calibration conditions?
+13. For non-uniform distributions, did you use expected counts `Npᵢ` matching the specification?
+14. Have you distinguished “failing to reject H₀” from “proving H₀ true”?
+15. Have you accounted for false positives from multiple tests and p-hacking risks?
+16. Was N chosen based on the effect size to detect, not just runtime convenience?
+17. Are seed, sample count, statistic, cutoff, and program version logged for replay?
+18. Did you avoid recreating an RNG with the same seed inside each trial?
+19. Did you avoid `nextInt()%bound` / `Math.abs(Integer.MIN_VALUE)` when generating bounded integers?
+20. Have simulation PRNGs been distinguished from security RNGs and their certification standards?
+21. When a test REJECTs, do you investigate with independent oracles / combinatorial analysis?
+22. For Monte Carlo/Las Vegas tasks, did you test the right failure-probability/runtime quantity rather than an unrelated uniform test?
 
-**Ghi nhớ:** một lần chạy đúng không đủ cho thuật toán ngẫu nhiên hóa. Hãy kiểm **tính hợp lệ**, **phân bố mong muốn** và **mức phụ thuộc** bằng các phép thử phù hợp với giả thiết, số mẫu và độ nhạy. Dùng **seed cố định** để tái hiện, nhưng không chọn seed sau khi xem PASS/REJECT. Một kiểm định PASS chỉ có nghĩa **chưa có bằng chứng thống kê đủ mạnh để bác bỏ giả thuyết**; khi có thể chứng minh thuật toán như Fisher–Yates bằng lập luận xác suất chính xác, hãy dùng chứng minh làm nền tảng và kiểm thử phân bố làm công cụ phát hiện lỗi triển khai.
+**Key takeaway:** a single right run is not enough for randomized algorithms. Check **validity**, **target distribution**, and **dependence** using tests suited to assumptions, sample size, and sensitivity. Use **fixed seeds** for replay, never choosing seeds after inspecting PASS/REJECT. A passing test only means **statistical evidence is not yet strong enough to reject the hypothesis**; whenever an algorithm like Fisher–Yates can be proved via exact probability reasoning, use the proof as your foundation and distribution testing as a tool to catch implementation bugs.

@@ -1,16 +1,16 @@
-# Kiểm thử kiến trúc để phát hiện phụ thuộc sai ranh giới
+# Architecture Testing to Detect Boundary-Violating Dependencies
 
-Trong Domain-Driven Design (DDD), một mô hình có thể được chia thành nhiều Aggregate, module và Bounded Context để mỗi phần bảo vệ quy tắc nghiệp vụ của mình. Nhưng sơ đồ kiến trúc chỉ mô tả ý định tại một thời điểm. Khi nhiều người cùng phát triển, một import tiện tay, một lời gọi repository xuyên module hoặc một dependency ngược chiều có thể âm thầm làm ranh giới bị phá vỡ.
+In Domain-Driven Design (DDD), a model can be divided into multiple Aggregates, modules, and Bounded Contexts so each part protects its own business rules. Yet architecture diagrams capture intent only at a single point in time. As multiple developers contribute, a convenient import, a cross-module repository call, or an inverted dependency can silently erode boundaries.
 
-**Kiểm thử kiến trúc (Architecture Testing)** biến các quy tắc cấu trúc thành những kiểm tra tự động chạy cùng bộ test của dự án. Nó giúp phát hiện sớm các phụ thuộc sai hướng, vòng phụ thuộc, truy cập vào phần nội bộ của Bounded Context khác và sự rò rỉ của framework vào domain model.
+**Architecture Testing** turns structural rules into automated checks running alongside the project's test suite. It helps catch wrong-way dependencies, dependency cycles, accesses into another Bounded Context's internals, and framework leakage into the domain model early.
 
-Trong DDD, loại kiểm thử này bảo vệ các quyết định như: Domain không phụ thuộc Infrastructure; Application điều phối use case qua các abstraction; mỗi Bounded Context sở hữu mô hình nội bộ; các context giao tiếp qua contract đã công bố. Nó không thay thế kiểm thử hành vi nghiệp vụ, nhưng giúp kiến trúc đã thống nhất tiếp tục được giữ đúng khi code thay đổi.
+In DDD, this kind of testing safeguards decisions such as: Domain does not depend on Infrastructure; Application orchestrates use cases via abstractions; each Bounded Context owns its internal model; contexts communicate through published contracts. It does not replace business behavior testing, yet keeps agreed architectural boundaries intact as code evolves.
 
-## 1. Vì sao cần kiểm thử kiến trúc?
+## 1. Why Is Architecture Testing Needed?
 
-### 1.1. Code vẫn chạy dù kiến trúc đã sai
+### 1.1. Code Still Runs Even When Architecture Is Broken
 
-Giả sử dự án có cấu trúc:
+Suppose a project has this structure:
 
 ~~~text
 ordering/
@@ -25,95 +25,95 @@ billing/
   adapter/
 ~~~
 
-Ý định thiết kế là:
+The design intent is:
 
-- Domain chứa mô hình và quy tắc nghiệp vụ.
-- Application điều phối use case.
-- Adapter kết nối REST, database, message broker và hệ thống bên ngoài.
-- Ordering và Billing là hai Bounded Context có mô hình riêng.
+- Domain holds the business model and rules.
+- Application orchestrates use cases.
+- Adapters connect REST, databases, message brokers, and external systems.
+- Ordering and Billing are two Bounded Contexts with separate models.
 
-Một thay đổi có thể làm xuất hiện phụ thuộc như:
+A code change might introduce a dependency such as:
 
 ~~~java
-// Trong ordering/domain
+// Inside ordering/domain
 import billing.adapter.persistence.BillingJpaRepository;
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
-// Trong ordering/application
+// Inside ordering/application
 import billing.domain.InternalInvoice;
 ~~~
 
-Ứng dụng vẫn có thể biên dịch và chạy. Tuy nhiên, Ordering đang biết chi tiết lưu trữ hoặc mô hình nội bộ của Billing. Khi Billing đổi schema hoặc thay đổi cách tính hóa đơn, Ordering có thể phải sửa theo.
+The application can still compile and run. Yet Ordering now knows Billing's storage details or internal model. When Billing changes its schema or invoice calculation, Ordering may have to change too.
 
-Nếu không có kiểm tra tự động, vi phạm kiểu này thường chỉ được phát hiện khi một thay đổi lớn đã lan qua nhiều module.
+Without automated checks, violations like this often go unnoticed until widespread changes span multiple modules.
 
-### 1.2. Tài liệu kiến trúc không tự thực thi quy tắc
+### 1.2. Architecture Documentation Does Not Enforce Rules Automatically
 
-Một tài liệu có thể nói “Domain không phụ thuộc Infrastructure”. Nhưng compiler không biết đó là quy tắc bắt buộc nếu code không dùng cơ chế module hoặc kiểm tra tương ứng.
+A document might state "Domain does not depend on Infrastructure". Yet the compiler does not treat that as an enforceable rule unless the code uses module boundaries or corresponding checks.
 
-Architecture test đưa quy tắc vào CI. Khi một commit tạo dependency trái chiều, test thất bại và chỉ ra lớp nào phụ thuộc vào lớp nào.
+Architecture tests bring rules into CI. When a commit introduces an inverted dependency, the test fails and points out exactly which class depends on which class.
 
-### 1.3. Kiến trúc cần được bảo vệ liên tục
+### 1.3. Architecture Must Be Continuously Protected
 
-Trong quá trình phát triển, quyết định kiến trúc thường bị xói mòn bởi:
+During development, architectural decisions frequently erode due to:
 
-- Import một class nội bộ vì tiện tái sử dụng.
-- Gọi thẳng implementation thay vì dùng port.
-- Đưa annotation ORM vào domain model.
-- Tạo dependency vòng giữa các package.
-- Dùng Entity của context khác làm kiểu dữ liệu API.
-- Để controller truy cập trực tiếp repository.
+- Importing an internal class for quick reuse.
+- Calling a concrete implementation directly instead of using a port.
+- Placing ORM annotations directly onto domain models.
+- Introducing cyclic dependencies across packages.
+- Using another context's Entity as an API data type.
+- Letting controllers access repositories directly.
 
-Kiểm thử kiến trúc biến những quy tắc này thành một phần của Definition of Done.
+Architecture testing makes these rules part of the Definition of Done.
 
-## 2. Architecture Test là gì?
+## 2. What Is an Architecture Test?
 
-Architecture test là kiểm thử tự động xác minh cấu trúc và quan hệ phụ thuộc của code so với các quy tắc kiến trúc đã chọn.
+An architecture test is an automated test verifying code structure and dependency relationships against chosen architectural rules.
 
-Nó thường phân tích:
+It typically analyzes:
 
-- Package và module chứa class.
-- Class nào phụ thuộc vào class nào.
-- Hướng phụ thuộc giữa các layer.
-- Vòng phụ thuộc giữa package hoặc slice.
-- Quyền truy cập vào package nội bộ.
-- Annotation, interface hoặc kiểu được dùng ở một vùng nhất định.
-- Ranh giới giữa các Bounded Context.
+- Packages and modules containing classes.
+- Which classes depend on which classes.
+- Dependency direction across layers.
+- Dependency cycles across packages or slices.
+- Access restrictions on internal packages.
+- Annotations, interfaces, or types permitted in specific regions.
+- Boundaries between Bounded Contexts.
 
-### 2.1. Architecture Fitness Function
+### 2.1. Architecture Fitness Functions
 
-Một Architecture Fitness Function là phép kiểm tra có thể chạy lặp lại để đánh giá một thuộc tính kiến trúc. Ví dụ:
+An Architecture Fitness Function is a repeatable check evaluating an architectural characteristic. Examples:
 
-- Các Bounded Context không phụ thuộc vòng.
-- Domain không import Spring hoặc JPA.
-- Web adapter không gọi trực tiếp persistence adapter.
-- Ordering không tham chiếu Billing internal model.
-- Các module chỉ phụ thuộc vào API được công bố.
+- Bounded Contexts have no cyclic dependencies.
+- Domain imports neither Spring nor JPA.
+- Web adapters do not invoke persistence adapters directly.
+- Ordering does not reference Billing's internal model.
+- Modules depend only on published APIs.
 
-Một fitness function hữu ích phải có kết quả rõ ràng, có thể chạy trong pipeline và gắn với một quyết định kiến trúc có ý nghĩa.
+A useful fitness function produces clear pass/fail outcomes, runs in pipelines, and ties back to a meaningful architectural decision.
 
-### 2.2. Phân biệt với các loại test khác
+### 2.2. Distinguishing from Other Test Types
 
-| Loại kiểm thử | Câu hỏi chính | Ví dụ |
+| Test Type | Primary Question | Example |
 |---|---|---|
-| Unit test | Quy tắc nhỏ có đúng không? | Order không cho submit khi chưa có dòng hàng |
-| Integration test | Các thành phần thật phối hợp đúng không? | Repository lưu và tải Order đúng |
-| Contract test | Hai bên hiểu cùng một hợp đồng không? | Consumer xử lý đúng schema OrderSubmitted |
-| Architecture test | Cấu trúc và phụ thuộc có đúng thiết kế không? | Domain không phụ thuộc JPA |
-| End-to-end test | Quy trình người dùng hoàn chỉnh có hoạt động không? | Tạo đơn, thanh toán và giao hàng |
+| Unit test | Is a small rule right? | Order rejects submit when no lines exist |
+| Integration test | Do real components work together? | Repository saves and loads Order properly |
+| Contract test | Do both sides understand the same contract? | Consumer handles `OrderSubmitted` schema properly |
+| Architecture test | Do structure and dependencies match design? | Domain does not depend on JPA |
+| End-to-end test | Does a complete user workflow succeed? | Place order, pay, and ship |
 
-Các loại test này bổ sung cho nhau. Một integration test thành công không chứng minh Bounded Context được tách đúng. Một architecture test thành công cũng không chứng minh nghiệp vụ tính tiền chính xác.
+These test types complement one another. A passing integration test does not prove Bounded Contexts are properly decoupled. Likewise, a passing architecture test does not prove billing math is accurate.
 
-## 3. Chuyển quyết định DDD thành quy tắc có thể kiểm tra
+## 3. Translating DDD Decisions into Testable Rules
 
-Trước khi viết test, cần xác định ranh giới mà kiến trúc muốn bảo vệ. Không nên bắt đầu bằng một danh sách rule chung chung.
+Before writing tests, identify the boundaries the architecture intends to protect. Avoid starting from a generic list of boilerplate rules.
 
-### 3.1. Quy tắc về layer
+### 3.1. Layer Rules
 
-Một cấu trúc thường gặp:
+A common structure:
 
 ~~~mermaid
 flowchart TD
@@ -123,34 +123,34 @@ flowchart TD
     E["Outbound Adapter<br/>JPA / Broker / HTTP"] --> D
 ~~~
 
-Hướng phụ thuộc mong muốn:
+Desired dependency direction:
 
-- Domain chỉ phụ thuộc vào domain và các thư viện nền tảng thực sự cần thiết.
-- Application có thể phụ thuộc Domain và các port mà use case sử dụng.
-- Adapter có thể phụ thuộc Application contract và Domain type cần thiết.
-- Domain không gọi trực tiếp database, broker hoặc HTTP client.
-- Adapter không được trở thành nơi chứa quy tắc nghiệp vụ cốt lõi.
+- Domain depends only on domain code and strictly necessary core libraries.
+- Application can depend on Domain and ports used by use cases.
+- Adapters can depend on Application contracts and required Domain types.
+- Domain never directly invokes databases, brokers, or HTTP clients.
+- Adapters must not become the home of core business rules.
 
-Ví dụ, interface `OrderRepository` có thể được đặt ở application hoặc domain tùy cách tổ chức dự án. Implementation JPA nằm trong persistence adapter và phụ thuộc vào interface đó. Vị trí cụ thể cần nhất quán với kiến trúc đã chọn.
+For instance, the `OrderRepository` interface can reside in application or domain depending on project layout. Its JPA implementation resides in the persistence adapter and depends on that interface. Exact placement should stay consistent with the chosen architecture.
 
-### 3.2. Quy tắc về Bounded Context
+### 3.2. Bounded Context Rules
 
-Mỗi Bounded Context sở hữu mô hình và ngôn ngữ riêng. Ordering không nên import `billing.domain.Invoice` chỉ để đọc trạng thái hóa đơn.
+Each Bounded Context owns its own model and ubiquitous language. Ordering should not import `billing.domain.Invoice` just to read an invoice's status.
 
-Thay vào đó, hai context có thể phối hợp qua:
+Instead, two contexts coordinate through:
 
-- Integration Event đã công bố.
-- API/contract ổn định.
+- Published Integration Events.
+- Stable APIs/contracts.
 - Published Language.
-- Anti-Corruption Layer để chuyển đổi mô hình ngoài.
+- Anti-Corruption Layers to translate external models.
 
-Architecture test có thể cấm phụ thuộc vào package nội bộ của context khác, đồng thời cho phép phụ thuộc vào package contract đã công bố.
+Architecture tests can forbid depending on another context's internal packages while permitting dependencies on published contract packages.
 
-### 3.3. Quy tắc về Aggregate
+### 3.3. Aggregate Rules
 
-Aggregate Root là điểm truy cập để thay đổi trạng thái bên trong aggregate. Nếu dự án tổ chức package theo aggregate, có thể bảo vệ package nội bộ để code bên ngoài không sửa trực tiếp Entity con.
+The Aggregate Root is the entry point for changing state inside an aggregate. If a project organizes packages per aggregate, internal packages can be guarded so external code does not directly modify child Entities.
 
-Ví dụ:
+Example:
 
 ~~~text
 ordering/
@@ -164,28 +164,28 @@ ordering/
       OrderRepository.java
 ~~~
 
-Quy ước này chỉ có ý nghĩa nếu code thực sự giữ các thành phần nội bộ trong package và chỉ mở API cần thiết. Architecture test có thể phát hiện dependency vào `internal`, nhưng khả năng truy cập ở compile time nên được tăng cường bằng package visibility hoặc Java Module System khi phù hợp.
+This convention is meaningful only if code keeps internal types inside the package and exposes only necessary APIs. Architecture tests detect dependencies into `internal`, while compile-time accessibility should be reinforced via package visibility or the Java Module System when appropriate.
 
-Không thể chỉ dựa vào tên package để kết luận aggregate boundary đúng. Ranh giới aggregate vẫn phải được xác định bằng invariant và quy tắc nghiệp vụ.
+Package names alone do not guarantee proper aggregate boundaries. Aggregate boundaries must still be determined by invariants and business rules.
 
-### 3.4. Quy tắc về domain model
+### 3.4. Domain Model Rules
 
-Nếu dự án chọn domain model độc lập với framework, có thể đặt quy tắc:
+If a project chooses a framework-independent domain model, rules can state:
 
-- Domain không phụ thuộc Spring.
-- Domain không phụ thuộc JPA/Hibernate.
-- Domain không phụ thuộc servlet, REST hoặc message broker.
-- Domain không gọi repository implementation.
+- Domain does not depend on Spring.
+- Domain does not depend on JPA/Hibernate.
+- Domain does not depend on servlet, REST, or message brokers.
+- Domain does not call repository implementations.
 
-Một dự án có thể cố ý dùng annotation persistence trong domain Entity. Khi đó, không nên áp dụng rule “cấm mọi JPA annotation” một cách máy móc; hãy kiểm tra đúng ranh giới đã cam kết.
+A project might intentionally place persistence annotations on domain Entities. In that case, do not blindly enforce a "ban all JPA annotations" rule; test the actual committed boundary.
 
-## 4. Dùng ArchUnit để kiểm thử cấu trúc Java
+## 4. Using ArchUnit to Test Java Structure
 
-ArchUnit là thư viện cho phép viết test kiểm tra dependency và cấu trúc của code Java. Quy tắc được viết bằng Java và có thể chạy cùng JUnit.
+ArchUnit is a library for writing tests verifying dependencies and structure in Java code. Rules are written in Java and execute with JUnit.
 
-### 4.1. Thêm dependency
+### 4.1. Adding the Dependency
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ~~~kotlin
 dependencies {
@@ -193,9 +193,9 @@ dependencies {
 }
 ~~~
 
-Thay `<version>` bằng phiên bản ArchUnit đã được dự án lựa chọn và quản lý tập trung. Dự án cũng cần cấu hình JUnit 5 như các test khác.
+Replace `<version>` with the ArchUnit version chosen and centrally managed by the project. Ensure JUnit 5 is configured like other tests.
 
-### 4.2. Tổ chức package ví dụ
+### 4.2. Example Package Layout
 
 ~~~text
 com.acme.shop/
@@ -216,9 +216,9 @@ com.acme.shop/
     ordering/
 ~~~
 
-Package pattern trong ví dụ tiếp theo cần được điều chỉnh theo package thực tế của dự án.
+Package patterns in subsequent examples must be adapted to your project's actual package structure.
 
-### 4.3. Kiểm tra Domain không phụ thuộc Infrastructure
+### 4.3. Checking That Domain Does Not Depend on Infrastructure
 
 ~~~java
 package com.acme.shop.architecture;
@@ -251,15 +251,15 @@ class DomainDependencyTest {
 }
 ~~~
 
-Rule trên kiểm tra dependency tĩnh từ class trong package domain. Nếu một domain class import repository implementation hoặc annotation thuộc các package bị cấm, test sẽ thất bại.
+This rule inspects static dependencies originating from classes inside domain packages. If a domain class imports a repository implementation or annotation from forbidden packages, the test fails.
 
-`ImportOption.DoNotIncludeTests` giúp loại các class test khỏi tập được phân tích. Nếu dự án có package test fixture hoặc generated code riêng, hãy cấu hình import option phù hợp.
+`ImportOption.DoNotIncludeTests` excludes test classes from analysis. If the project has test fixture packages or generated code, configure appropriate import options.
 
-Các đoạn `@ArchTest` tiếp theo là những field có thể bổ sung vào một class test đã được cấu hình `@AnalyzeClasses`. Đặt các static import ở đầu file test và điều chỉnh package pattern theo dự án.
+The following `@ArchTest` snippets are fields you can add to a test class configured with `@AnalyzeClasses`. Place static imports at the top of the test file and adapt package patterns to your project.
 
-### 4.4. Kiểm tra hướng phụ thuộc giữa các layer
+### 4.4. Checking Dependency Direction Across Layers
 
-ArchUnit cung cấp `layeredArchitecture()` để diễn đạt quan hệ layer:
+ArchUnit provides `layeredArchitecture()` to express layer relationships:
 
 ~~~java
 import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
@@ -279,13 +279,13 @@ static final ArchRule layers_must_follow_dependency_direction =
             .mayNotBeAccessedByAnyLayer();
 ~~~
 
-Quy tắc này mô tả dependency đi từ adapter đến application rồi đến domain. Nó kiểm tra layer nào được phép truy cập layer nào.
+This rule enforces dependencies flowing from adapters to application to domain. It controls which layers may access which layers.
 
-Để ngăn Domain tự phụ thuộc ngược ra Application/Adapter, kết hợp với rule `domain_must_not_depend_on_outer_layers` ở phần trước. Một số dự án có thêm layer hoặc package dùng chung; cần khai báo rõ thay vì bỏ qua tất cả dependency không khớp.
+To prevent Domain from depending outward on Application/Adapters, pair it with `domain_must_not_depend_on_outer_layers` above. Some projects include extra layers or shared packages; declare them explicitly instead of ignoring unmatched dependencies.
 
-### 4.5. Kiểm tra package không có dependency cycle
+### 4.5. Checking Packages for Dependency Cycles
 
-Một dependency cycle khiến thay đổi ở module này có thể kéo theo module kia và làm ranh giới khó tách:
+Dependency cycles cause changes in one module to cascade into another and blur boundaries:
 
 ~~~java
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
@@ -298,13 +298,13 @@ static final ArchRule bounded_context_packages_must_be_acyclic =
         .beFreeOfCycles();
 ~~~
 
-Với package pattern này, phần được đặt trong `(*)` đại diện cho slice cấp cao ngay dưới `com.acme.shop`, ví dụ `ordering`, `billing` hoặc `contracts`.
+With this package pattern, `(*)` captures top-level slices directly under `com.acme.shop`, such as `ordering`, `billing`, or `contracts`.
 
-Nếu Ordering phụ thuộc Billing và Billing lại phụ thuộc Ordering, test sẽ chỉ ra chu trình. Cần xem xét lại contract hoặc hướng điều phối. Có thể một workflow application-level điều phối hai context qua event/port mà không để hai domain phụ thuộc trực tiếp vào nhau.
+If Ordering depends on Billing and Billing also depends on Ordering, the test flags the cycle. Revisit contracts or orchestration direction. An application-level workflow can coordinate both contexts via events/ports without letting the two domains depend directly on each other.
 
-### 4.6. Cấm một Bounded Context truy cập phần nội bộ của context khác
+### 4.6. Forbidding One Bounded Context from Accessing Another's Internals
 
-Giả sử Billing công bố contract trong `billing.api` và giữ mô hình nội bộ trong `billing.domain` cùng `billing.adapter.persistence`.
+Suppose Billing publishes contracts in `billing.api` and keeps its internal model in `billing.domain` and `billing.adapter.persistence`.
 
 ~~~java
 @ArchTest
@@ -318,17 +318,17 @@ static final ArchRule ordering_must_not_depend_on_billing_internals =
         );
 ~~~
 
-Ordering vẫn có thể phụ thuộc vào contract đã công bố, ví dụ `com.acme.shop.billing.api..` hoặc `com.acme.shop.contracts.billing..`, tùy thiết kế. Điều quan trọng là rule chỉ cấm các package nội bộ và để lộ rõ nơi giao tiếp hợp lệ.
+Ordering may still depend on published contracts, such as `com.acme.shop.billing.api..` or `com.acme.shop.contracts.billing..`, depending on design. Crucially, the rule bans internal packages while leaving legal communication channels explicit.
 
-Không nên cho phép toàn bộ package `billing..` chỉ vì cần dùng một DTO. Làm vậy sẽ vô hiệu hóa ranh giới mà test đang muốn bảo vệ.
+Do not open up the entire `billing..` package merely to reuse one DTO. Doing so defeats the boundary the test aims to protect.
 
-## 5. Kiểm thử quyền truy cập vào Aggregate và module nội bộ
+## 5. Testing Access Control for Aggregates and Internal Modules
 
-### 5.1. Đóng gói package nội bộ
+### 5.1. Encapsulating Internal Packages
 
-Nếu các thành phần nội bộ của Order được đặt trong package `ordering.order.internal`, những package khác không nên phụ thuộc trực tiếp vào chúng.
+If Order's internal components live in `ordering.order.internal`, other packages should not depend directly on them.
 
-Một rule có thể giới hạn dependency:
+A rule can restrict dependencies:
 
 ~~~java
 @ArchTest
@@ -343,28 +343,28 @@ static final ArchRule other_modules_must_not_use_order_internals =
         .resideInAPackage("com.acme.shop.ordering.order.internal..");
 ~~~
 
-Các consumer cần dữ liệu Order nên dùng API/read model đã công bố. Lệnh thay đổi trạng thái phải đi qua hành vi của Aggregate Root hoặc use case tương ứng.
+Consumers needing Order data should use published APIs/read models. State-changing commands must pass through the Aggregate Root's behavior or corresponding use cases.
 
-### 5.2. Dùng ngôn ngữ Java để tăng mức bảo vệ
+### 5.2. Leveraging Java Language Features for Stronger Protection
 
-Architecture test là lớp bảo vệ tự động, nhưng Java visibility và module system có thể ngăn vi phạm ngay khi biên dịch:
+Architecture tests provide automated guardrails, while Java visibility and the module system prevent violations at compile time:
 
-- Để class/constructor ở package-private khi chỉ package đó được phép sử dụng.
-- Chỉ public những API thực sự cần thiết.
-- Dùng JPMS `exports` để công bố package và `requires` để khai báo module dependency khi dự án dùng Java Module System.
-- Tách module build riêng khi Bounded Context cần ranh giới compile-time mạnh hơn.
+- Keep classes/constructors package-private when only that package should use them.
+- Make public only the APIs strictly needed.
+- Use JPMS `exports` to publish packages and `requires` to declare module dependencies when using the Java Module System.
+- Split into separate build modules when Bounded Contexts need stronger compile-time boundaries.
 
-Nếu một class nội bộ vẫn public và package được export rộng, test có thể phát hiện dependency sai nhưng compiler vẫn cho phép nó. Kết hợp nhiều lớp bảo vệ sẽ hiệu quả hơn.
+If internal classes remain `public` and packages are exported broadly, tests can catch bad dependencies yet the compiler still permits them. Combining multiple layers of protection works best.
 
-### 5.3. Không ép mọi Aggregate thành một package nếu không phù hợp
+### 5.3. Do Not Force Every Aggregate into Its Own Package If Unfitting
 
-Package-per-aggregate là một lựa chọn tổ chức, không phải yêu cầu bắt buộc của DDD. Có thể dùng module hoặc package theo năng lực nghiệp vụ. Chỉ viết rule khi quy ước đó phản ánh ranh giới thật của hệ thống.
+Package-per-aggregate is an organizational option, not a mandatory DDD requirement. Modules or packages can be structured by business capability. Write rules only when conventions reflect real system boundaries.
 
-## 6. Kiểm tra adapter và persistence boundary
+## 6. Checking Adapter and Persistence Boundaries
 
-### 6.1. Web adapter không gọi thẳng persistence adapter
+### 6.1. Web Adapters Must Not Call Persistence Adapters Directly
 
-Một controller nên nhận request, gọi application use case và chuyển kết quả thành response. Nó không nên tự gọi JPA repository implementation.
+A controller should accept requests, call an application use case, and map results to responses. It should not directly invoke JPA repository implementations.
 
 ~~~java
 @ArchTest
@@ -375,11 +375,11 @@ static final ArchRule web_adapters_must_not_access_persistence_adapters =
         .resideInAPackage("..adapter.persistence..");
 ~~~
 
-Rule này giúp ngăn controller bỏ qua application layer và gọi thẳng database adapter. Nếu package dự án dùng tên khác, điều chỉnh pattern tương ứng.
+This rule prevents controllers from bypassing the application layer and calling database adapters directly. Adjust patterns if your project uses different package names.
 
-### 6.2. Persistence implementation phụ thuộc vào port
+### 6.2. Persistence Implementations Depend on Ports
 
-Application hoặc domain có thể khai báo repository port:
+Application or domain layers can declare repository ports:
 
 ~~~java
 public interface OrderRepository {
@@ -388,19 +388,19 @@ public interface OrderRepository {
 }
 ~~~
 
-Persistence adapter implement port:
+The persistence adapter implements the port:
 
 ~~~java
 public final class JpaOrderRepository implements OrderRepository {
-    // Chuyển đổi giữa domain model và persistence model.
+    // Converts between domain model and persistence model.
 }
 ~~~
 
-Kiểm thử kiến trúc có thể bảo đảm domain/application không phụ thuộc vào `JpaOrderRepository`. Nếu cần kiểm tra implementation, có thể viết rule yêu cầu các class adapter implement port hoặc nằm đúng package hạ tầng.
+Architecture tests can ensure domain/application never depends directly on `JpaOrderRepository`. To validate implementations, write rules requiring adapter classes to implement ports or reside in the right infrastructure package.
 
-### 6.3. Kiểm tra ORM annotation theo lựa chọn thiết kế
+### 6.3. Check ORM Annotations According to Design Choices
 
-Với domain model thuần Java, có thể cấm JPA annotation trong domain:
+For a pure Java domain model, forbid JPA annotations inside domain:
 
 ~~~java
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
@@ -414,13 +414,13 @@ static final ArchRule jpa_entities_must_stay_in_persistence =
         .should().resideInAPackage("..adapter.persistence..");
 ~~~
 
-Đây là rule dành cho dự án tách persistence model khỏi domain model. Nếu domain Entity cũng là JPA Entity theo chủ đích, rule này không phù hợp và cần được thay bằng các kiểm tra khác.
+This rule fits projects separating persistence models from domain models. If domain Entities are intentionally JPA Entities, this rule is inappropriate and should be replaced with other checks.
 
-## 7. Kiểm thử contract và sự cô lập giữa Bounded Context
+## 7. Testing Contracts and Isolation Between Bounded Contexts
 
-### 7.1. Chỉ công bố kiểu dữ liệu cần thiết
+### 7.1. Publish Only Necessary Data Types
 
-Một integration contract có thể là:
+An integration contract can look like:
 
 ~~~java
 public record OrderSubmittedIntegrationEvent(
@@ -438,11 +438,11 @@ public record SubmittedOrderLine(
 }
 ~~~
 
-Billing hoặc Inventory chỉ cần những dữ liệu có ý nghĩa với use case của chúng. Không gửi toàn bộ `Order` Entity hoặc `OrderLine` nội bộ qua message broker.
+Billing or Inventory needs only data relevant to its use cases. Never send internal `Order` Entities or `OrderLine`s across a message broker.
 
-### 7.2. Architecture test kiểm tra nơi đặt contract
+### 7.2. Architecture Tests Checking Contract Placement
 
-Có thể kiểm tra contract được đặt trong package/module công khai:
+Verify contracts reside in public packages/modules:
 
 ~~~java
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
@@ -454,9 +454,9 @@ static final ArchRule integration_events_must_live_in_contract_packages =
         .should().resideInAPackage("..contracts..");
 ~~~
 
-Rule minh họa một quy ước của dự án: Integration Event được đặt trong contract package. Nếu contract dùng schema Avro/Protobuf hoặc generated type, hãy chọn quy tắc phù hợp hơn.
+This rule illustrates a project convention: Integration Events live in contract packages. If contracts use Avro/Protobuf schemas or generated types, pick rules better suited to that setup.
 
-Một rule khác có thể cấm consumer phụ thuộc vào domain event nội bộ:
+Another rule can prevent consumers from depending on internal domain events:
 
 ~~~java
 @ArchTest
@@ -467,25 +467,25 @@ static final ArchRule external_contexts_must_not_use_ordering_domain_events =
         .resideInAPackage("..ordering.domain.event..");
 ~~~
 
-Domain Event thường phục vụ nội bộ một domain model. Integration Event là contract được công bố để context khác tiêu thụ. Phân biệt hai loại giúp tránh vô tình biến cấu trúc nội bộ thành API công khai.
+Domain Events usually serve a domain model internally. Integration Events are published contracts for other contexts to consume. Separating the two prevents accidentally turning internal structures into public APIs.
 
-### 7.3. Architecture test không thay thế contract test
+### 7.3. Architecture Tests Do Not Replace Contract Tests
 
-Architecture test có thể kiểm tra code consumer không import kiểu nội bộ. Nó không xác minh message JSON thực tế tương thích với schema mà producer gửi.
+Architecture tests check that consumer code does not import internal types. They do not verify that actual JSON payloads match the schema emitted by producers.
 
-Để kiểm tra payload và compatibility, cần contract test hoặc schema compatibility test riêng.
+Verifying payloads and compatibility requires dedicated contract tests or schema compatibility tests.
 
-## 8. Kiểm tra naming convention và vị trí thành phần
+## 8. Checking Naming Conventions and Component Placement
 
-Một số quy ước đặt tên có thể được kiểm tra tự động:
+Certain naming conventions can be checked automatically:
 
-- Class kết thúc bằng `Controller` nằm trong web adapter.
-- Class kết thúc bằng `JpaRepository` nằm trong persistence adapter.
-- Application use case có suffix hoặc package rõ ràng.
-- Domain Event nằm trong domain package.
-- Integration Event nằm trong contract package.
+- Classes ending with `Controller` reside in web adapters.
+- Classes ending with `JpaRepository` reside in persistence adapters.
+- Application use cases have clear suffixes or packages.
+- Domain Events reside in domain packages.
+- Integration Events reside in contract packages.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
@@ -497,228 +497,228 @@ static final ArchRule controllers_must_live_in_web_adapter =
         .should().resideInAPackage("..adapter.web..");
 ~~~
 
-Naming rule hữu ích khi tên phản ánh một quy ước thật. Nếu dự án dùng functional endpoint, handler hoặc tên khác, không nên ép mọi thành phần vào một suffix.
+Naming rules are useful when names reflect real conventions. If a project uses functional endpoints, handlers, or different names, do not force every component into a single suffix.
 
-## 9. Viết test sao cho có ích và dễ bảo trì
+## 9. Writing Useful and Maintainable Tests
 
-### 9.1. Bắt đầu từ một quyết định kiến trúc quan trọng
+### 9.1. Start from Key Architectural Decisions
 
-Không cần viết hàng trăm rule ngay từ đầu. Chọn một vài ranh giới có giá trị:
+Do not write hundreds of rules up front. Pick a few high-value boundaries:
 
-1. Domain không phụ thuộc framework và infrastructure.
-2. Các Bounded Context không phụ thuộc package nội bộ của nhau.
-3. Package/module không có dependency cycle.
-4. Adapter không bỏ qua application layer.
+1. Domain does not depend on frameworks or infrastructure.
+2. Bounded Contexts do not depend on each other's internal packages.
+3. Packages/modules have no dependency cycles.
+4. Adapters do not bypass the application layer.
 
-Khi hệ thống lớn hơn, có thể bổ sung rule cho module, aggregate package, event contract và persistence mapping.
+As the system grows, add rules for modules, aggregate packages, event contracts, and persistence mappings.
 
-### 9.2. Mỗi rule nên có tên mô tả ý định
+### 9.2. Name Every Rule After Its Intent
 
-Tên `rule1` hoặc `architectureTest` không giúp người đọc hiểu vi phạm. Tên như `ordering_must_not_depend_on_billing_internals` thể hiện ngay ranh giới được bảo vệ.
+Names like `rule1` or `architectureTest` fail to explain violations. Names like `ordering_must_not_depend_on_billing_internals` immediately convey the protected boundary.
 
-Thông báo test nên giúp trả lời:
+Test failure messages should help answer:
 
-- Class nào vi phạm?
-- Nó phụ thuộc vào class/package nào?
-- Quy tắc nào bị phá vỡ?
-- Hướng sửa dự kiến là gì?
+- Which class violated the rule?
+- Which class/package did it depend on?
+- Which rule broke?
+- What is the intended fix direction?
 
-ArchUnit thường in ra dependency path cụ thể. Có thể thêm mô tả bằng `as("...")` để thông báo dễ hiểu hơn.
+ArchUnit prints specific dependency paths. You can add descriptions using `as("...")` to make messages even clearer.
 
-### 9.3. Không bỏ qua mọi dependency khó chịu
+### 9.3. Do Not Ignore Uncomfortable Dependencies
 
-Khi một rule thất bại, đừng lập tức thêm ignore hoặc whitelist rộng. Hãy xác định:
+When a rule fails, do not immediately add broad ignores or whitelists. Determine:
 
-- Dependency có thật sự cần không?
-- Có thể chuyển sang port hoặc contract không?
-- Package pattern có quá rộng hoặc sai không?
-- Đây là vi phạm mới hay technical debt cũ?
+- Is the dependency genuinely needed?
+- Can it be inverted via a port or contract?
+- Is the package pattern overly broad or wrong?
+- Is this a new violation or legacy technical debt?
 
-Nếu cần ngoại lệ, giới hạn theo class và lý do rõ ràng, kèm người chịu trách nhiệm và kế hoạch loại bỏ khi phù hợp.
+When exceptions are truly needed, scope them by class and clear rationale, noting an owner and a removal plan when appropriate.
 
-### 9.4. Kiểm soát phạm vi class được phân tích
+### 9.4. Control the Scope of Analyzed Classes
 
-`@AnalyzeClasses` chỉ phân tích class nằm trong phạm vi import và có trên test classpath. Trong dự án nhiều module, một test đặt ở module Ordering có thể không nhìn thấy bytecode của Billing nếu dependency/classpath không bao gồm nó.
+`@AnalyzeClasses` analyzes only classes within its import scope present on the test classpath. In multi-module projects, a test inside the Ordering module might not see Billing's bytecode unless dependencies/classpath include it.
 
-Hãy xác minh:
+Verify:
 
-- Package root bao phủ đủ module cần kiểm tra.
-- Build test classpath có các module liên quan.
-- Generated code và test fixture được loại trừ hoặc đưa vào có chủ đích.
-- Rule không vô tình chỉ kiểm tra một phần code.
+- Root packages cover all modules needing inspection.
+- The test build classpath includes relevant modules.
+- Generated code and test fixtures are excluded or included intentionally.
+- Rules do not inadvertently inspect only a subset of the codebase.
 
-Một test xanh trên tập class không đầy đủ không chứng minh toàn hệ thống giữ đúng ranh giới.
+A passing test over an incomplete class set does not prove the whole system respects its boundaries.
 
-## 10. Tích hợp architecture test vào CI
+## 10. Integrating Architecture Tests into CI
 
-Architecture test nên chạy thường xuyên như unit test:
+Architecture tests should run regularly just like unit tests:
 
 ~~~mermaid
 flowchart TD
-    A["Developer tạo commit / Pull Request"] --> B["Compile"]
+    A["Developer creates commit / Pull Request"] --> B["Compile"]
     B --> C["Unit Tests"]
     C --> D["Architecture Tests"]
     D --> E["Integration / Contract Tests"]
-    E --> F["Build và báo cáo"]
-    D -->|Vi phạm ranh giới| G["Fail pipeline + dependency path"]
+    E --> F["Build and report"]
+    D -->|Boundary violation| G["Fail pipeline + dependency path"]
 ~~~
 
-Gợi ý triển khai:
+Implementation tips:
 
-- Đặt architecture test trong test source set của module phù hợp.
-- Chạy cùng task test trong local và CI.
-- Bảo đảm pull request nhận được thông báo vi phạm dễ đọc.
-- Không phụ thuộc vào việc developer nhớ chạy một lệnh thủ công.
-- Khi rule thay đổi, yêu cầu review quyết định kiến trúc và lý do thay đổi.
+- Place architecture tests in the appropriate module's test source set.
+- Run them with the standard test task locally and in CI.
+- Ensure pull requests receive readable violation messages.
+- Do not rely on developers remembering to run a manual command.
+- When rules change, require review of the architectural decision and rationale.
 
-Với dự án có nhiều module, có thể có một nhóm architecture test ở cấp module và một nhóm ở cấp toàn ứng dụng. Test cấp module kiểm tra ranh giới nội bộ; test toàn ứng dụng kiểm tra dependency giữa các module.
+In multi-module projects, maintain module-level architecture tests and an application-wide suite. Module-level tests guard internal boundaries; application-wide tests guard cross-module dependencies.
 
-## 11. Đưa architecture test vào hệ thống legacy
+## 11. Introducing Architecture Tests into Legacy Systems
 
-Một hệ thống cũ có thể đã có nhiều dependency cycle và package vi phạm. Nếu bật một rule quá rộng, hàng trăm lỗi xuất hiện cùng lúc khiến đội phát triển khó áp dụng.
+Legacy systems often already have dependency cycles and package violations. Enabling broad rules immediately can produce hundreds of errors at once, making adoption difficult for the team.
 
-### 11.1. Bắt đầu bằng baseline
+### 11.1. Start with a Baseline
 
-Ghi nhận trạng thái hiện tại và xác định phạm vi vi phạm. Mục tiêu ban đầu có thể là không tạo thêm vi phạm mới.
+Record the current state and bound existing violations. The initial goal can be preventing any new violations from entering.
 
-### 11.2. Dùng ratchet
+### 11.2. Use a Ratchet
 
-Ratchet là cách làm cho tiêu chuẩn chỉ tiến theo hướng tốt hơn:
+A ratchet ensures standards only move in one direction—for the better:
 
-- Giữ lại các ngoại lệ hiện có có kiểm soát.
-- Không cho phép PR tạo thêm dependency cycle.
-- Khi sửa một package, loại bỏ các ngoại lệ liên quan.
-- Thu hẹp whitelist theo từng đợt.
+- Retain controlled records of existing exceptions.
+- Disallow PRs from introducing new dependency cycles.
+- As a package is refactored, remove its associated exceptions.
+- Narrow whitelists in batches.
 
-Không biến baseline thành danh sách bỏ qua vĩnh viễn. Mỗi ngoại lệ cần có lý do và phạm vi cụ thể.
+Do not turn baselines into permanent ignore lists. Each exception needs a reason and concrete scope.
 
-### 11.3. Tách theo lát cắt
+### 11.3. Refactor by Slices
 
-Có thể ưu tiên:
+Priorities can include:
 
-1. Ngăn dependency mới từ domain vào infrastructure.
-2. Chặn các context mới truy cập package nội bộ.
-3. Loại bỏ dependency cycle giữa module có thay đổi thường xuyên.
-4. Tách adapter khỏi application/domain.
-5. Giảm dần các package dùng chung quá rộng.
+1. Prevent new dependencies from domain into infrastructure.
+2. Block new contexts from accessing internal packages.
+3. Break dependency cycles between frequently changing modules.
+4. Separate adapters from application/domain.
+5. Shrink overly broad shared packages.
 
-Lộ trình phải dựa trên rủi ro và khả năng thay đổi của hệ thống.
+Base the roadmap on system risk and rate of change.
 
-## 12. Những gì architecture test không thể chứng minh
+## 12. What Architecture Tests Cannot Prove
 
-Architecture test rất hữu ích nhưng có giới hạn rõ ràng.
+Architecture tests are powerful, yet have clear limits.
 
-### 12.1. Không xác định được Bounded Context đúng về mặt nghiệp vụ
+### 12.1. Cannot Determine Whether Bounded Contexts Make Business Sense
 
-Test có thể kiểm tra package Ordering không import Billing. Nó không thể tự kết luận “Ordering” và “Billing” là hai Bounded Context đúng. Việc đó cần khám phá domain, ngôn ngữ chung, subdomain và quyền sở hữu nghiệp vụ.
+Tests can verify package `ordering` does not import `billing`. They cannot judge whether "Ordering" and "Billing" are the right Bounded Contexts. That requires domain exploration, ubiquitous language, subdomains, and business ownership.
 
-### 12.2. Không chứng minh invariant của Aggregate
+### 12.2. Cannot Prove Aggregate Invariants
 
-Một rule có thể bảo đảm mọi thay đổi Order đi qua package `order.internal`. Nó không chứng minh `Order.submit()` kiểm tra đúng điều kiện nghiệp vụ.
+A rule can ensure every Order modification goes through `order.internal`. It does not prove `Order.submit()` validates business conditions accurately.
 
-Invariant cần unit test/domain test và review mô hình.
+Invariants require unit/domain tests and model reviews.
 
-### 12.3. Không chứng minh runtime behavior
+### 12.3. Cannot Prove Runtime Behavior
 
-Architecture test phân tích dependency tĩnh. Nó không chứng minh:
+Architecture tests analyze static dependencies. They do not prove:
 
-- Message broker gửi đúng event.
-- Retry không tạo duplicate.
-- Transaction được commit đúng thời điểm.
-- Saga xử lý compensation đúng.
-- HTTP call có timeout hoặc circuit breaker phù hợp.
+- Message brokers deliver the right events.
+- Retries avoid duplicates.
+- Transactions commit at the right boundary.
+- Sagas execute compensation properly.
+- HTTP calls configure appropriate timeouts or circuit breakers.
 
-Những hành vi này cần integration, contract, component hoặc end-to-end test.
+Those behaviors need integration, contract, component, or end-to-end tests.
 
-### 12.4. Không phát hiện mọi dependency động
+### 12.4. Cannot Catch Every Dynamic Dependency
 
-Reflection, service locator, cấu hình runtime, dependency injection bằng tên và truy cập tài nguyên qua string có thể không hiện ra như dependency tĩnh thông thường. Cần kiểm tra cấu hình, runtime behavior và test tích hợp khi những cơ chế này được dùng.
+Reflection, service locators, runtime configuration, name-based dependency injection, and string-based resource lookups may not appear as ordinary static dependencies. Inspect configurations, runtime behavior, and integration tests when these mechanisms are used.
 
-### 12.5. Không nên biến mọi quy ước thành luật cứng
+### 12.5. Do Not Turn Every Convention into a Rigid Law
 
-Một số dependency là ngoại lệ có chủ đích. Ví dụ, một context có thể dùng Shared Kernel rất nhỏ hoặc một module có thể cần thư viện nền tảng. Rule quá chặt có thể làm kiến trúc khó tiến hóa.
+Some dependencies are intentional exceptions. For example, a context may share a tiny Shared Kernel or a module may need a foundational library. Overly strict rules can make architecture harder to evolve.
 
-Hãy bảo vệ những quyết định quan trọng và để lại không gian cho thay đổi có lý do.
+Protect core decisions while leaving room for justified change.
 
-## 13. Các sai lầm thường gặp
+## 13. Common Mistakes
 
-**Chỉ kiểm tra package name.** Tên package đúng không bảo đảm dependency đúng. Cần kiểm tra class-level dependency và hướng truy cập.
+**Checking package names only.** Correct package names do not guarantee clean dependencies. Verify class-level dependencies and access directions.
 
-**Cấm mọi dependency giữa các module.** Một số module cần phụ thuộc vào public API hoặc contract. Hãy phân biệt API được công bố với implementation nội bộ.
+**Banning all dependencies between modules.** Some modules must depend on public APIs or contracts. Distinguish published APIs from internal implementations.
 
-**Cho phép cả package context khác để tránh test fail.** Điều này làm mất tác dụng của ranh giới. Chỉ cho phép package contract cần thiết.
+**Opening an entire context's package to fix a failing test.** This invalidates the boundary. Allow only the needed contract package.
 
-**Dùng architecture test thay cho unit test.** Test cấu trúc không xác minh hành vi nghiệp vụ. Giữ test cho Entity, Value Object, Aggregate và policy.
+**Using architecture tests instead of unit tests.** Structural checks do not verify business behavior. Maintain tests for Entities, Value Objects, Aggregates, and policies.
 
-**Bật toàn bộ rule trên legacy code mà không có lộ trình.** Nhiều lỗi cũ khiến đội phát triển mất khả năng phân biệt vi phạm mới. Dùng baseline và ratchet.
+**Enabling all rules on legacy code without a roadmap.** Hundreds of pre-existing failures blind teams to new violations. Use baselines and ratchets.
 
-**Bỏ qua lỗi bằng whitelist rộng.** Ngoại lệ rộng trở thành cửa sau cho dependency mới. Giới hạn class, package và lý do.
+**Suppressing errors with broad whitelists.** Wide exceptions become backdoors for new dependencies. Scope by class, package, and reason.
 
-**Chỉ chạy architecture test trên một module.** Dependency xuyên module có thể bị bỏ sót nếu classpath không đầy đủ. Xác minh phạm vi import.
+**Running architecture tests on a single module only.** Cross-module dependencies slip past if the classpath is incomplete. Verify import coverage.
 
-**Coi architecture test xanh là kiến trúc hoàn hảo.** Test chỉ kiểm tra các thuộc tính đã được mô tả. Chất lượng domain model vẫn cần chuyên gia và đội phát triển đánh giá.
+**Treating green architecture tests as proof of perfect architecture.** Tests verify only the properties codified. Domain model quality still requires domain expert and team review.
 
-## 14. Quy trình xây dựng bộ architecture test
+## 14. Process for Building an Architecture Test Suite
 
-1. Vẽ các module, layer và Bounded Context hiện có.
-2. Ghi rõ hướng dependency được phép và bị cấm.
-3. Xác định public API/contract của từng module.
-4. Chọn một số thuộc tính kiến trúc có rủi ro cao để bảo vệ trước.
-5. Chọn công cụ phù hợp, ví dụ ArchUnit cho Java.
-6. Viết rule có tên và thông báo lỗi diễn đạt đúng quyết định.
-7. Chạy test và xác minh classpath bao phủ đủ code.
-8. Tích hợp vào CI để mọi thay đổi đều được kiểm tra.
-9. Với legacy, lập baseline và ratchet thay vì bỏ qua toàn bộ lỗi.
-10. Review ngoại lệ và cập nhật rule khi kiến trúc thay đổi có chủ đích.
+1. Map existing modules, layers, and Bounded Contexts.
+2. Document allowed and forbidden dependency directions.
+3. Identify each module's public API/contracts.
+4. Pick a few high-risk architectural properties to protect first.
+5. Choose an appropriate tool, such as ArchUnit for Java.
+6. Write rules with names and error messages expressing the decision.
+7. Run tests and confirm the classpath covers all target code.
+8. Add to CI so every change is checked.
+9. For legacy systems, establish a baseline and ratchet instead of suppressing everything.
+10. Review exceptions and update rules when architecture evolves intentionally.
 
 ~~~mermaid
 flowchart TD
-    A["Quyết định kiến trúc DDD"] --> B["Diễn đạt thành dependency rule"]
-    B --> C["Viết Architecture Test"]
-    C --> D["Chạy trên classpath đầy đủ"]
-    D --> E{"Rule pass?"}
-    E -->|Không| F["Xem dependency path và sửa code hoặc rule"]
+    A["DDD Architectural Decision"] --> B["Express as Dependency Rules"]
+    B --> C["Write Architecture Tests"]
+    C --> D["Run on Full Classpath"]
+    D --> E{"Rules pass?"}
+    E -->|No| F["Inspect dependency path and fix code or rule"]
     F --> C
-    E -->|Có| G["Đưa vào CI"]
-    G --> H["Theo dõi vi phạm mới qua mỗi thay đổi"]
+    E -->|Yes| G["Integrate into CI"]
+    G --> H["Track new violations across changes"]
 ~~~
 
-## 15. Checklist kiểm thử kiến trúc cho DDD
+## 15. DDD Architecture Testing Checklist
 
-**Layer và dependency**
+**Layers and dependencies**
 
-- Domain có tránh phụ thuộc vào adapter và infrastructure không?
-- Application có điều phối use case qua port/hợp đồng phù hợp không?
-- Web adapter có tránh gọi trực tiếp persistence adapter không?
-- Có dependency cycle giữa các layer/package không?
+- Does Domain avoid depending on adapters and infrastructure?
+- Does Application orchestrate use cases through appropriate ports/contracts?
+- Do web adapters avoid calling persistence adapters directly?
+- Are layers/packages free of dependency cycles?
 
-**Bounded Context**
+**Bounded Contexts**
 
-- Context có tránh import domain model nội bộ của context khác không?
-- Integration contract có nằm ở vị trí được công bố rõ không?
-- Domain Event nội bộ có bị dùng như Integration Event không?
-- Các context có phụ thuộc vòng hoặc truy cập database của nhau không?
+- Do contexts avoid importing another context's internal domain model?
+- Do integration contracts reside in explicitly published locations?
+- Are internal Domain Events prevented from being used as Integration Events?
+- Do contexts avoid cyclic dependencies or accessing each other's databases?
 
-**Aggregate và module**
+**Aggregates and modules**
 
-- Package nội bộ có được bảo vệ khỏi consumer bên ngoài không?
-- Thay đổi aggregate có đi qua Aggregate Root/use case tương ứng không?
-- Repository implementation có bị domain/application phụ thuộc trực tiếp không?
-- Public API có được giới hạn ở những kiểu cần thiết không?
+- Are internal packages protected from external consumers?
+- Do aggregate mutations route through the Aggregate Root/corresponding use cases?
+- Do domain/application layers avoid directly depending on repository implementations?
+- Are public APIs restricted to necessary types?
 
 **Domain independence**
 
-- Domain có bị rò rỉ framework annotation ngoài chủ đích không?
-- ORM mapping có làm lộ persistence detail vào module khác không?
-- Quy tắc nghiệp vụ có bị đặt trong adapter/controller không?
+- Is Domain free of unintended framework annotations?
+- Do ORM mappings avoid leaking persistence details to other modules?
+- Are business rules kept out of adapters/controllers?
 
-**Chất lượng bộ test**
+**Test suite quality**
 
-- Rule có tên và thông báo lỗi dễ hiểu không?
-- Test có chạy trong CI không?
-- Classpath có bao phủ đầy đủ các module cần kiểm tra không?
-- Ngoại lệ có phạm vi và lý do rõ không?
-- Legacy baseline có ngăn vi phạm mới không?
-- Các invariant và runtime behavior vẫn được kiểm thử bằng loại test phù hợp không?
+- Are rule names and failure messages easy to understand?
+- Do tests run in CI?
+- Does the classpath cover all modules under check?
+- Do exceptions have clear scopes and reasons?
+- Do legacy baselines block new violations?
+- Are invariants and runtime behaviors still verified by appropriate test types?
 
-Kiểm thử kiến trúc giúp DDD giữ được các ranh giới đã thống nhất trong suốt quá trình phát triển. Khi dependency được kiểm tra tự động, đội ngũ có thể phát hiện sớm sự xâm nhập giữa các layer, Aggregate và Bounded Context, từ đó giữ mô hình dễ hiểu và giảm chi phí thay đổi. Giá trị lớn nhất của bộ test không nằm ở số lượng rule, mà ở việc nó bảo vệ đúng những quyết định kiến trúc có ý nghĩa với nghiệp vụ.
+Architecture testing helps DDD preserve agreed boundaries throughout development. When dependencies are checked automatically, teams catch creeping violations across layers, Aggregates, and Bounded Contexts early—keeping models understandable and lowering the cost of change. The greatest value of the suite lies not in the sheer count of rules, but in protecting the architectural decisions that matter to the business.

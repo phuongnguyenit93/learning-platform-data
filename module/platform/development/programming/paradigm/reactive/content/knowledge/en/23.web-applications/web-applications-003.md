@@ -1,102 +1,102 @@
-# Ứng dụng Web
+# Web Applications
 
-## Vòng lặp sự kiện và vòng đời một yêu cầu HTTP
+## The Event Loop and Lifecycle of an HTTP Request
 
-Trong một ứng dụng web reactive, server có thể tiếp nhận nhiều kết nối HTTP mà không cần giữ một thread riêng cho mỗi yêu cầu trong suốt thời gian chờ I/O. Thay vào đó, các event-loop thread xử lý những sự kiện sẵn sàng như dữ liệu socket có thể đọc, socket có thể ghi hoặc một tác vụ đã hoàn tất. Khi một yêu cầu cần chờ cơ sở dữ liệu, dịch vụ khác hoặc timer, pipeline reactive có thể tạm ngừng phát tín hiệu và tiếp tục khi kết quả sẵn sàng.
+In a reactive web application, the server can accept many HTTP connections without dedicating a separate thread to each request for the entire duration of I/O waiting. Instead, event-loop threads process readiness events such as a socket becoming readable, a socket becoming writable, or a task completing. When a request needs to wait for a database, another service, or a timer, the reactive pipeline can pause emitting signals and resume once the result is ready.
 
-Với Spring WebFlux chạy trên Reactor Netty, vòng lặp sự kiện là nền tảng của mô hình I/O non-blocking. Một yêu cầu HTTP đi qua server adapter, chuỗi filter, bộ điều phối handler, controller và các thành phần ghi response. Các bước này phối hợp bằng những kiểu như **Mono** và **Flux**. Hiểu luồng đi của yêu cầu và vai trò của event loop giúp tránh chặn thread quan trọng, quản lý cancellation và tận dụng backpressure khi đọc hoặc ghi dữ liệu.
+With Spring WebFlux running on Reactor Netty, the event loop is the foundation of the non-blocking I/O model. An HTTP request travels through the server adapter, filter chain, handler dispatcher, controller, and response-writing components. These steps coordinate through types like **Mono** and **Flux**. Understanding the request flow and the role of the event loop helps avoid blocking critical threads, manage cancellation, and leverage backpressure when reading or writing data.
 
-### 1. Event loop xử lý nhiều kết nối bằng các sự kiện sẵn sàng
+### 1. The Event Loop Handles Many Connections via Readiness Events
 
-Event loop là vòng lặp liên tục chờ và xử lý các sự kiện I/O. Thay vì chặn một thread cho từng socket đang chờ dữ liệu, event loop theo dõi nhiều kết nối và chỉ xử lý kết nối có sự kiện cần phục vụ.
+An event loop is a continuous loop waiting for and processing I/O events. Instead of blocking one thread per socket waiting for data, the event loop monitors multiple connections and processes only the connections that have events ready to be served.
 
-Mô hình khái quát:
+Conceptual model:
 
 ~~~text
-Nhiều kết nối HTTP
+Multiple HTTP connections
        |
        v
- Bộ theo dõi sự kiện I/O
+ I/O event monitor
        |
        v
   Event-loop thread
        |
-       +---- đọc request A
+       +---- read request A
        |
-       +---- ghi response B
+       +---- write response B
        |
-       +---- tiếp tục request C
+       +---- continue request C
        |
-       +---- xử lý sự kiện socket D
+       +---- handle socket D events
 ~~~
 
-Một event-loop thread có thể luân phiên xử lý nhiều kết nối. Khi một request chờ I/O non-blocking, thread có thể quay lại xử lý sự kiện của request khác. Điều này giúp sử dụng thread hiệu quả khi ứng dụng có nhiều kết nối đồng thời và phần lớn thời gian dành cho chờ I/O.
+A single event-loop thread can interleave work across many connections. While one request waits on non-blocking I/O, the thread can return to handling events for other requests. This allows efficient thread utilization when the application has many concurrent connections and spends most of its time waiting on I/O.
 
-Event loop không làm cho mọi công việc trở nên bất đồng bộ. Một phép tính CPU-bound kéo dài hoặc lời gọi JDBC blocking vẫn chiếm thread trong lúc thực thi. Nếu công việc đó chạy trên event-loop thread, các kết nối khác được gán cho cùng event loop có thể bị chậm theo.
+The event loop does not make all work asynchronous. A long-running CPU-bound calculation or a blocking JDBC call still occupies the thread while executing. If that work runs on an event-loop thread, other connections assigned to the same event loop may be delayed as well.
 
-### 2. Mô hình thread-per-request và mô hình event loop
+### 2. Thread-per-Request Model vs. Event-Loop Model
 
-Trong mô hình thread-per-request truyền thống, server thường gắn một thread xử lý với mỗi yêu cầu đang hoạt động. Khi thread gọi API blocking, nó chờ kết quả và không thể làm công việc khác trong khoảng thời gian đó.
+In the traditional thread-per-request model, the server typically binds a worker thread to each active request. When the thread calls a blocking API, it waits for the result and cannot perform other work during that interval.
 
-Trong mô hình event loop, một số thread xử lý nhiều kết nối. Khi gặp thao tác I/O non-blocking, pipeline đăng ký tiếp tục khi kết quả sẵn sàng thay vì giữ event-loop thread chờ phản hồi.
+In the event-loop model, a small number of threads handle many connections. When encountering a non-blocking I/O operation, the pipeline registers a continuation for when the result is ready instead of holding the event-loop thread waiting for the response.
 
-| Đặc điểm | Thread-per-request với I/O blocking | Event loop với I/O non-blocking |
+| Characteristic | Thread-per-Request with Blocking I/O | Event Loop with Non-Blocking I/O |
 | --- | --- | --- |
-| Phân bổ thread | Thường có thread xử lý cho mỗi request đang hoạt động | Một nhóm event-loop thread phục vụ nhiều kết nối |
-| Khi chờ I/O | Thread request bị giữ trong trạng thái chờ | Event loop có thể xử lý sự kiện của kết nối khác |
-| Tác vụ blocking | Có thể chặn thread của request | Nếu chạy trên event loop, có thể làm chậm nhiều request |
-| Điều phối kết quả | Tiếp tục sau khi lời gọi blocking trả về | Callback/tín hiệu tiếp tục pipeline khi I/O sẵn sàng |
-| Phù hợp | Ứng dụng đồng bộ và thư viện blocking | Ứng dụng có API non-blocking và pipeline reactive |
+| Thread allocation | Typically one processing thread per active request | A pool of event-loop threads serving many connections |
+| While waiting on I/O | Request thread is held in a waiting state | Event loop can process events for other connections |
+| Blocking tasks | Can block the request's thread | If run on the event loop, can slow down many requests |
+| Result coordination | Resumes after the blocking call returns | Callbacks/signals resume the pipeline when I/O is ready |
+| Best suited for | Synchronous applications and blocking libraries | Applications with non-blocking APIs and reactive pipelines |
 
-Hai mô hình đều có thể phục vụ HTTP. Reactive không tự động nhanh hơn trong mọi trường hợp; lợi ích phụ thuộc tỷ lệ chờ I/O, cách dùng thread, chi phí xử lý và khả năng mở rộng của các dịch vụ phụ thuộc.
+Both models can serve HTTP. Reactive is not automatically faster in every scenario; its benefit depends on the I/O wait ratio, thread usage, processing overhead, and scalability of downstream dependencies.
 
-### 3. Vòng đời một yêu cầu HTTP trong Spring WebFlux
+### 3. Lifecycle of an HTTP Request in Spring WebFlux
 
-Khi dùng Reactor Netty làm server, một yêu cầu thường đi qua các chặng sau:
+When using Reactor Netty as the server, a request typically moves through the following stages:
 
 ~~~text
-Client gửi HTTP request
+Client sends HTTP request
           |
           v
-Reactor Netty nhận bytes từ socket
+Reactor Netty reads bytes from socket
           |
           v
-Chuyển thành ServerHttpRequest / ServerHttpResponse
+Converted into ServerHttpRequest / ServerHttpResponse
           |
           v
-HttpHandler và chuỗi WebFilter
+HttpHandler and WebFilter chain
           |
           v
 DispatcherHandler
           |
-          +--> HandlerMapping tìm handler
+          +--> HandlerMapping locates handler
           |
-          +--> HandlerAdapter gọi handler/controller
+          +--> HandlerAdapter invokes handler/controller
           |
-          +--> HandlerResultHandler xử lý kết quả
-          |
-          v
-Encode body và ghi response non-blocking
+          +--> HandlerResultHandler handles the result
           |
           v
-HTTP response hoàn tất hoặc kết thúc bằng lỗi
+Encode body and write response non-blockingly
+          |
+          v
+HTTP response completes or terminates with error
 ~~~
 
-Các thành phần quan trọng:
+Key components:
 
-- **Reactor Netty server:** nhận và gửi dữ liệu qua socket bằng mô hình I/O non-blocking.
-- **HttpHandler:** điểm vào của Spring WebFlux để xử lý request/response.
-- **WebFilter:** thành phần bao quanh quá trình xử lý, thường dùng cho xác thực, CORS, logging hoặc correlation ID.
-- **DispatcherHandler:** điều phối request đến handler phù hợp.
-- **HandlerMapping:** tìm controller hoặc handler dựa trên route và điều kiện request.
-- **HandlerAdapter:** gọi handler đã tìm thấy, ví dụ phương thức controller.
-- **HandlerResultHandler:** xử lý giá trị trả về và ghi response, bao gồm các kiểu reactive.
+- **Reactor Netty server:** receives and sends data over sockets using a non-blocking I/O model.
+- **HttpHandler:** the entry point of Spring WebFlux for handling requests/responses.
+- **WebFilter:** a component wrapping request processing, commonly used for authentication, CORS, logging, or correlation IDs.
+- **DispatcherHandler:** dispatches the request to the appropriate handler.
+- **HandlerMapping:** locates the controller or handler based on route and request conditions.
+- **HandlerAdapter:** invokes the resolved handler, such as a controller method.
+- **HandlerResultHandler:** processes the return value and writes the response, including reactive types.
 
-Chi tiết triển khai có thể khác khi WebFlux chạy trên server adapter khác. Tuy nhiên, vòng đời xử lý ở tầng Spring vẫn xoay quanh việc tìm handler, gọi handler, xử lý kết quả và ghi response.
+Implementation details may vary when WebFlux runs on a different server adapter. However, the processing lifecycle at the Spring layer still revolves around locating the handler, invoking the handler, handling the result, and writing the response.
 
-### 4. Từ controller đến Publisher
+### 4. From Controller to Publisher
 
-Trong WebFlux, controller thường trả về một Publisher thay vì tự chờ kết quả rồi trả về đối tượng đồng bộ. **Mono** phù hợp với response có không hoặc một phần tử; **Flux** phù hợp với response có nhiều phần tử hoặc stream dữ liệu.
+In WebFlux, a controller typically returns a Publisher instead of waiting for a result and returning a synchronous object. **Mono** fits responses with zero or one element; **Flux** fits responses with many elements or data streams.
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -125,39 +125,39 @@ class OrderController {
 }
 ~~~
 
-Khi framework xử lý kết quả trả về, nó đăng ký vào Publisher và kết nối tín hiệu với quá trình tạo HTTP response. Controller không cần tự gọi **subscribe()**. Framework sở hữu subscription ở ranh giới HTTP và có thể điều phối vòng đời của response.
+When the framework processes the return value, it subscribes to the Publisher and connects signals to the HTTP response creation process. The controller does not need to call **subscribe()** itself. The framework owns the subscription at the HTTP boundary and can coordinate the response lifecycle.
 
-Nếu controller gọi **subscribe()** bên trong rồi trả về một response khác, công việc đó trở thành một subscription tách rời. Framework không còn điều khiển đầy đủ lỗi, cancellation và thời điểm hoàn tất của công việc phụ. Hãy trả Publisher từ controller và kết hợp các bước bằng toán tử reactive.
+If a controller calls **subscribe()** internally and then returns a different response, that work becomes a detached subscription. The framework no longer has full control over errors, cancellation, and completion timing of that side work. Return the Publisher from the controller and compose steps using reactive operators.
 
-### 5. Khi nào request được xem là hoàn tất?
+### 5. When Is a Request Considered Complete?
 
-Một yêu cầu HTTP reactive chưa hoàn tất chỉ vì phương thức controller đã trả về một **Mono** hoặc **Flux**. Publisher có thể chưa phát dữ liệu, đang chờ I/O hoặc đang stream nhiều phần tử. Response chỉ có thể kết thúc sau khi quá trình ghi body hoàn tất, hoặc bị kết thúc bởi lỗi hay cancellation.
+A reactive HTTP request is not complete merely because the controller method has returned a **Mono** or **Flux**. The Publisher may not have emitted data yet, may be waiting on I/O, or may be streaming many elements. The response can only end after body writing completes, or when terminated by an error or cancellation.
 
-Với một **Mono**, vòng đời thường có dạng:
+For a **Mono**, the lifecycle typically looks like this:
 
 ~~~text
 HTTP request
     |
     v
-Controller trả Mono<Response>
+Controller returns Mono<Response>
     |
     v
-Framework subscribe
+Framework subscribes
     |
-    +---- onNext(response) ---> encode và ghi body
+    +---- onNext(response) ---> encode and write body
     |
-    +---- onComplete ---------> hoàn tất response
+    +---- onComplete ---------> complete response
     |
-    +---- onError ------------> xử lý lỗi HTTP
+    +---- onError ------------> handle HTTP error
 ~~~
 
-Với **Mono.empty()**, không có phần tử response để ghi. Ứng dụng cần xác định ngữ nghĩa phù hợp, chẳng hạn trả 404 bằng cách chuyển thành lỗi domain hoặc dùng một response rỗng có status được chỉ định. Không nên giả định Mono rỗng tự động mang nghĩa HTTP 404.
+With **Mono.empty()**, there is no response element to write. The application needs to define appropriate semantics, such as returning 404 by mapping to a domain error or using an empty response with an explicit status. Do not assume an empty Mono automatically means HTTP 404.
 
-Với **Flux**, framework có thể ghi nhiều phần tử. Nếu response là JSON thông thường, codec có thể tuần tự hóa các phần tử theo định dạng tương ứng. Nếu response là stream dài hạn như Server-Sent Events, kết nối có thể tiếp tục mở cho đến khi nguồn hoàn tất, lỗi hoặc client ngắt kết nối.
+With **Flux**, the framework can write multiple elements. If the response is standard JSON, the codec may serialize the elements according to the corresponding format. If the response is a long-lived stream like Server-Sent Events, the connection may stay open until the source completes, errors, or the client disconnects.
 
-### 6. Đọc request body theo kiểu reactive
+### 6. Reading the Request Body Reactively
 
-WebFlux có thể biểu diễn request body thành **Mono** hoặc **Flux**. Với một body JSON đơn lẻ, controller thường nhận một đối tượng đã được codec giải mã:
+WebFlux can represent the request body as a **Mono** or **Flux**. For a single JSON body, controllers typically receive an object decoded by a codec:
 
 ~~~java
 import org.springframework.web.bind.annotation.PostMapping;
@@ -171,9 +171,9 @@ Mono<OrderView> create(@RequestBody Mono<CreateOrder> request) {
 }
 ~~~
 
-Body được giải mã và chuyển thành Mono. **flatMap** nối kết quả giải mã với thao tác tạo đơn hàng, giữ nguyên pipeline bất đồng bộ. Controller không cần block để lấy đối tượng request.
+The body is decoded and delivered as a Mono. **flatMap** chains the decoded result into the order creation operation, preserving the asynchronous pipeline. The controller does not need to block to obtain the request object.
 
-Với dữ liệu lớn hoặc luồng nhiều phần tử, có thể nhận body dạng Flux:
+For large data or multi-element streams, the body can be accepted as a Flux:
 
 ~~~java
 @PostMapping("/events/import")
@@ -184,13 +184,13 @@ Mono<ImportSummary> importEvents(
 }
 ~~~
 
-Khi service tiêu thụ Flux theo demand, việc đọc body có thể được điều tiết theo khả năng downstream. Tránh chuyển toàn bộ luồng thành một danh sách trong bộ nhớ nếu dữ liệu lớn và có thể xử lý từng phần tử.
+When the service consumes the Flux by demand, reading the body can be regulated according to downstream capacity. Avoid collecting the entire stream into an in-memory list if the data is large and can be processed element by element.
 
-### 7. Ghi response và backpressure
+### 7. Writing the Response and Backpressure
 
-Khi response body là một Flux, tốc độ tạo dữ liệu có thể khác tốc độ client nhận dữ liệu. Backpressure giúp các Publisher tuân theo Reactive Streams phối hợp demand từ downstream. Khi tầng ghi response chưa sẵn sàng, nhu cầu được truyền ngược qua pipeline để điều tiết việc phát phần tử tiếp theo.
+When the response body is a Flux, the rate of data production may differ from the rate at which the client receives data. Backpressure allows Reactive Streams-compliant Publishers to coordinate demand from downstream. When the response-writing layer is not yet ready, demand propagates backward through the pipeline to regulate emission of the next element.
 
-Ví dụ một endpoint stream sự kiện:
+Example of an event-streaming endpoint:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -218,13 +218,13 @@ class EventController {
 }
 ~~~
 
-Trong endpoint SSE, mỗi phần tử Flux có thể trở thành một event được gửi đến client. Kết nối thường tồn tại lâu hơn một response JSON thông thường. Nguồn cần có chính sách giới hạn hàng đợi và xử lý client chậm; nếu adapter nguồn không hỗ trợ demand, cần chọn chiến lược buffer, drop hoặc latest phù hợp.
+In an SSE endpoint, each Flux element can become an event sent to the client. Connections generally stay open longer than for a typical JSON response. The source needs queue-bounding policies and handling for slow clients; if a source adapter does not support demand, choose an appropriate buffer, drop, or latest strategy.
 
-Backpressure không bảo đảm client luôn đọc dữ liệu nhanh. Nó giúp các thành phần reactive phối hợp demand, nhưng các nguồn không tuân theo giao thức hoặc các hàng đợi do ứng dụng tự tạo vẫn cần giới hạn. Với stream lâu dài, cần xem xét heartbeat, timeout, reconnect và chính sách replay theo yêu cầu sản phẩm.
+Backpressure does not guarantee that the client always reads data quickly. It helps reactive components coordinate demand, but non-compliant sources or application-created queues still require bounds. For long-lived streams, consider heartbeats, timeouts, reconnection, and replay policies according to product requirements.
 
-### 8. WebFilter nằm ở đâu trong vòng đời request?
+### 8. Where Does WebFilter Sit in the Request Lifecycle?
 
-**WebFilter** bao quanh việc xử lý request. Filter có thể đọc metadata, xác thực, ghi log hoặc bổ sung thông tin vào Reactor Context. Một filter reactive trả về **Mono<Void>** biểu diễn quá trình xử lý tiếp theo và hoàn tất khi response chain kết thúc.
+**WebFilter** wraps request processing. Filters can inspect metadata, authenticate, log, or add information to the Reactor Context. A reactive filter returns **Mono<Void>** representing downstream processing and completes when the response chain finishes.
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -251,15 +251,15 @@ class RequestTraceFilter implements WebFilter {
 }
 ~~~
 
-Filter không nên block để xác thực hoặc truy vấn metadata. Nếu cần gọi một dịch vụ xác thực reactive, hãy kết hợp Publisher đó với **flatMap** trước khi gọi chain. Nếu dùng thư viện blocking, cần trì hoãn lời gọi và điều phối trên scheduler phù hợp.
+Filters should not block to authenticate or query metadata. If a reactive authentication service must be called, compose that Publisher with **flatMap** before invoking the chain. If a blocking library is used, defer the call and schedule it on an appropriate scheduler.
 
-Thứ tự các filter ảnh hưởng thứ tự bao quanh request. Một filter có thể thực hiện công việc trước khi gọi chain, sau đó quan sát completion hoặc lỗi của chain bằng các toán tử như **doOnSuccess**, **doOnError** hoặc **doFinally**. Không nên xem callback hoàn tất là thời điểm dữ liệu đã được client xử lý hoàn toàn; nó phản ánh vòng đời xử lý ở phía server.
+Filter ordering determines the wrapping order around the request. A filter can perform work before calling the chain, then observe chain completion or error using operators such as **doOnSuccess**, **doOnError**, or **doFinally**. Do not treat the completion callback as the moment the client has fully processed the data; it reflects the server-side processing lifecycle.
 
-### 9. Xử lý lỗi và ánh xạ thành HTTP response
+### 9. Error Handling and Mapping to HTTP Responses
 
-Lỗi trong pipeline có thể xuất hiện khi gọi dịch vụ, truy cập dữ liệu, giải mã request hoặc xử lý nghiệp vụ. WebFlux cho phép xử lý lỗi trong pipeline bằng **onErrorResume**, hoặc ánh xạ lỗi tập trung bằng **WebExceptionHandler** và **@ExceptionHandler** trong **@ControllerAdvice**.
+Errors in the pipeline can arise when calling services, accessing data, decoding requests, or executing business logic. WebFlux allows handling errors inline using **onErrorResume**, or centralized error mapping via **WebExceptionHandler** and **@ExceptionHandler** inside **@ControllerAdvice**.
 
-Ví dụ chuyển lỗi domain thành status HTTP:
+Example of translating a domain error to an HTTP status:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -277,23 +277,23 @@ class ApiExceptionHandler {
 }
 ~~~
 
-Với cách xử lý tập trung, controller có thể giữ pipeline nghiệp vụ rõ ràng và để exception handler ánh xạ loại lỗi đã biết thành response phù hợp. Lỗi không được xử lý vẫn đi đến cơ chế xử lý lỗi mặc định của framework/server.
+With centralized handling, controllers keep business pipelines clean while exception handlers map known error types to appropriate responses. Unhandled errors still flow to the framework/server default error-handling mechanism.
 
-Không nên bắt mọi lỗi rồi trả HTTP 200 với body rỗng. Cần giữ phân biệt giữa lỗi xác thực, lỗi không tìm thấy, lỗi xung đột, lỗi giới hạn tốc độ và lỗi hệ thống. Cũng cần tránh đưa stack trace hoặc thông tin nhạy cảm vào response công khai.
+Do not catch all errors and return HTTP 200 with an empty body. Preserve distinctions among authentication failures, not-found errors, conflicts, rate-limit errors, and system errors. Also avoid exposing stack traces or sensitive information in public responses.
 
-### 10. Blocking trên event loop làm ảnh hưởng nhiều request
+### 10. Blocking on the Event Loop Affects Many Requests
 
-Một ứng dụng WebFlux có thể dùng event-loop thread để xử lý request. Nếu controller hoặc service gọi API blocking trực tiếp, thread đang xử lý có thể bị giữ lại:
+A WebFlux application may use event-loop threads to handle requests. If a controller or service calls a blocking API directly, the processing thread can be held:
 
 ~~~java
-// Không phù hợp trên event-loop thread:
+// Unsuitable on an event-loop thread:
 Order order = jdbcRepository.findById(orderId);
 return Mono.just(toView(order));
 ~~~
 
-Đoạn mã trên thực hiện truy vấn JDBC trước khi tạo Mono. Dù sau đó bọc kết quả bằng **Mono.just**, lời gọi blocking vẫn đã xảy ra. Khi chạy trên event loop, nó có thể làm chậm các request khác được xử lý trên cùng nhóm thread.
+The snippet above executes the JDBC query before creating the Mono. Even though the result is subsequently wrapped in **Mono.just**, the blocking call has already happened. When run on an event loop, it can slow down other requests processed on the same thread group.
 
-Nếu chưa thể thay JDBC bằng R2DBC hoặc một client non-blocking, hãy trì hoãn lời gọi và chuyển nó sang scheduler phù hợp:
+If JDBC cannot yet be replaced with R2DBC or a non-blocking client, defer the call and shift it to an appropriate scheduler:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -308,23 +308,23 @@ Mono<OrderView> findOrder(String orderId) {
 }
 ~~~
 
-**fromCallable** trì hoãn lời gọi cho đến khi có subscription và chuyển exception thành **onError**. **subscribeOn(boundedElastic())** điều phối subscription đến nguồn blocking trên scheduler phù hợp. Đây là giải pháp tích hợp chuyển tiếp; khi có thể, dùng driver reactive thật để tránh giữ thread cho thao tác chờ I/O.
+**fromCallable** defers the call until subscription and turns exceptions into **onError**. **subscribeOn(boundedElastic())** schedules subscription to the blocking source on an appropriate scheduler. This is a transitional integration measure; whenever possible, use a true reactive driver to avoid holding threads while waiting on I/O.
 
-Không dùng **publishOn** sau khi lời gọi blocking đã xảy ra để kỳ vọng chuyển lời gọi đó sang scheduler khác. Scheduler phải được đặt quanh nguồn lazy để thao tác blocking được thực hiện ở đúng nơi.
+Do not place **publishOn** after a blocking call has already occurred expecting to move that call to another scheduler. The scheduler must be placed around the lazy source so the blocking operation runs in the right place.
 
-### 11. Cancellation khi client ngắt kết nối
+### 11. Cancellation When the Client Disconnects
 
-Client có thể hủy request bằng cách đóng kết nối, hủy subscription ở client hoặc ngừng nhận stream. Khi server nhận biết response không còn được tiêu thụ, cancellation có thể được truyền ngược qua pipeline reactive.
+A client can cancel a request by closing the connection, cancelling a client-side subscription, or stopping consumption of a stream. When the server detects the response is no longer being consumed, cancellation can propagate backward through the reactive pipeline.
 
-Điều này giúp dừng các Publisher còn hoạt động, giải phóng tài nguyên và tránh tiếp tục tính toán cho một response không còn người nhận. Tuy nhiên, cancellation không phải rollback: một lệnh ghi dữ liệu đã được database commit hoặc một thông báo đã gửi ra ngoài có thể không thể thu hồi.
+This allows active Publishers to stop, release resources, and avoid continuing computation for a response that no longer has a recipient. However, cancellation is not a rollback: a database write already committed or a notification already sent externally may not be retractable.
 
-Các thao tác có tài nguyên cần gắn cleanup với vòng đời Publisher, ví dụ dùng **usingWhen** cho tài nguyên reactive. Với lời gọi blocking không hỗ trợ interrupt hoặc cancellation, yêu cầu hủy không nhất thiết dừng công việc đang chạy ngay lập tức. Vì vậy, cần timeout ở tầng client/driver và giới hạn thời gian thực thi phù hợp.
+Resource-holding operations should tie cleanup to the Publisher's lifecycle, for example using **usingWhen** for reactive resources. For blocking calls that do not support interruption or cancellation, a cancel request does not necessarily stop in-progress work immediately. Therefore, configure timeouts at the client/driver layer and set appropriate execution bounds.
 
-Với SSE hoặc WebSocket, client có thể kết nối lâu dài. Cần xác định chính sách khi client mất kết nối, có cho phép reconnect hay không, và consumer mới có thể replay dữ liệu từ đâu. Đối với sự kiện quan trọng, nguồn bền vững hoặc broker thường phù hợp hơn việc giữ toàn bộ lịch sử trong bộ nhớ của server.
+With SSE or WebSocket, clients may maintain long-lived connections. Define policies for when a client loses connection, whether reconnection is allowed, and where a new consumer can replay data from. For critical events, a durable source or broker is usually more appropriate than keeping full history in server memory.
 
-### 12. Reactor Context trong vòng đời HTTP
+### 12. Reactor Context in the HTTP Lifecycle
 
-Reactor Context gắn với subscription và có thể mang metadata xuyên suốt pipeline mà không phụ thuộc thread hiện tại. Trong ứng dụng web, context thường chứa correlation ID, tenant ID hoặc thông tin quan sát request. WebFilter là một vị trí phù hợp để bổ sung metadata lấy từ request.
+Reactor Context is attached to a subscription and can carry metadata across the pipeline regardless of the current thread. In web applications, the context typically holds a correlation ID, tenant ID, or request observability metadata. A WebFilter is an appropriate place to populate metadata extracted from the request.
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -335,11 +335,11 @@ Mono<String> currentRequestId =
     );
 ~~~
 
-Vì Context đi cùng subscription, nó vẫn có thể được đọc sau khi pipeline chuyển scheduler. Điều này khác với việc dựa vào **ThreadLocal**, vốn gắn với thread và không tự động theo tín hiệu khi pipeline chuyển thread. Không nên lưu đối tượng request mutable hoặc dữ liệu nhạy cảm tùy tiện trong Context; chỉ đưa vào metadata cần thiết và quản lý vòng đời phù hợp.
+Because the Context travels with the subscription, it remains readable after the pipeline switches schedulers. This differs from relying on **ThreadLocal**, which is bound to a thread and does not automatically follow signals across thread boundaries. Do not store mutable request objects or sensitive data arbitrarily in Context; include only necessary metadata and manage its lifecycle properly.
 
-### 13. Kiểm thử vòng đời HTTP
+### 13. Testing the HTTP Lifecycle
 
-**WebTestClient** cho phép kiểm thử endpoint WebFlux mà không cần khởi động server thật trong nhiều trường hợp. Có thể xác minh status, header và body của response:
+**WebTestClient** allows testing WebFlux endpoints without starting a real server in many cases. It can verify response status, headers, and body:
 
 ~~~java
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -356,7 +356,7 @@ client.get()
     .jsonPath("$.id").isEqualTo("42");
 ~~~
 
-Với pipeline service, **StepVerifier** kiểm tra các tín hiệu độc lập với tầng HTTP:
+For service pipelines, **StepVerifier** tests signals independently of the HTTP layer:
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -366,40 +366,40 @@ StepVerifier.create(orderService.findById("42"))
     .verifyComplete();
 ~~~
 
-Nên kiểm thử riêng các trường hợp quan trọng:
+Important scenarios should be tested individually:
 
-- Request hợp lệ trả đúng status, header và body.
-- Request không hợp lệ được ánh xạ thành lỗi HTTP phù hợp.
-- Publisher rỗng có hành vi HTTP được xác định rõ.
-- Lỗi từ dịch vụ phụ thuộc không làm lộ thông tin nội bộ.
-- Client hủy stream thì nguồn được cancellation và cleanup phù hợp.
-- Endpoint stream không giữ hàng đợi vô hạn khi client tiêu thụ chậm.
+- Valid requests return the expected status, headers, and body.
+- Invalid requests are mapped to appropriate HTTP errors.
+- Empty Publishers have well-defined HTTP behavior.
+- Errors from downstream dependencies do not leak internal information.
+- When a client cancels a stream, the source receives cancellation and cleans up properly.
+- Stream endpoints do not maintain unbounded queues when clients consume slowly.
 
-Kiểm thử controller bằng WebTestClient xác minh hợp đồng HTTP; kiểm thử service bằng StepVerifier xác minh hợp đồng Publisher. Kết hợp hai mức giúp phân biệt lỗi ở tầng ánh xạ HTTP với lỗi trong pipeline reactive.
+Testing controllers with WebTestClient verifies the HTTP contract; testing services with StepVerifier verifies the Publisher contract. Combining both levels helps separate HTTP mapping bugs from bugs in the reactive pipeline.
 
-### 14. Những hiểu lầm thường gặp
+### 14. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| Dùng WebFlux là mọi code tự động non-blocking | Chỉ các API non-blocking mới không giữ thread trong lúc chờ; JDBC hoặc **Thread.sleep** vẫn blocking |
-| Trả về Mono là request đã hoàn tất | Framework còn phải subscribe, nhận tín hiệu và ghi response |
-| Một event-loop thread chỉ xử lý một request | Event loop có thể luân phiên xử lý nhiều kết nối |
-| **Mono.just(blockingCall())** làm lời gọi trở nên lazy | Lời gọi đã chạy trước khi Mono được tạo |
-| Cancellation rollback công việc đã thực hiện | Cancellation dừng công việc còn hoạt động nếu nguồn hỗ trợ; side effect đã commit vẫn tồn tại |
-| Backpressure bảo vệ mọi hàng đợi | Nguồn ngoài hoặc buffer không giới hạn vẫn có thể làm tăng bộ nhớ |
-| **ThreadLocal** luôn theo request qua các thread | Context gắn với subscription phù hợp hơn cho metadata reactive |
+| Using WebFlux automatically makes all code non-blocking | Only non-blocking APIs avoid holding threads while waiting; JDBC or **Thread.sleep** still blocks |
+| Returning a Mono means the request is already done | The framework still has to subscribe, receive signals, and write the response |
+| One event-loop thread handles only one request | Event loops can interleave processing across many connections |
+| **Mono.just(blockingCall())** makes the call lazy | The call already ran before the Mono was created |
+| Cancellation rolls back work already done | Cancellation stops active work if the source supports it; committed side effects still remain |
+| Backpressure protects every queue | External sources or unbounded buffers can still grow memory usage |
+| **ThreadLocal** always follows the request across threads | Context bound to the subscription is more suitable for reactive metadata |
 
-### 15. Cách đọc và thiết kế vòng đời một request
+### 15. How to Read and Design a Request Lifecycle
 
-Khi phân tích một endpoint WebFlux, hãy lần theo các câu hỏi:
+When analyzing a WebFlux endpoint, trace the following questions:
 
-1. Server adapter nào nhận request và thread nào xử lý I/O?
-2. Filter nào chạy trước handler, và metadata nào được bổ sung vào Context?
-3. Handler/controller trả về Mono hay Flux; Publisher bắt đầu công việc ở thời điểm nào?
-4. Nguồn dữ liệu có non-blocking hay đang gọi thư viện blocking?
-5. Scheduler nào được dùng cho nguồn blocking và các bước CPU-bound?
-6. Framework/codec ghi response như thế nào và demand được truyền đến nguồn ra sao?
-7. Lỗi được ánh xạ thành HTTP status nào?
-8. Khi client ngắt kết nối, cancellation và cleanup đi qua những thành phần nào?
+1. Which server adapter receives the request, and which thread handles I/O?
+2. Which filters run before the handler, and what metadata is added to Context?
+3. Does the handler/controller return Mono or Flux, and when does the Publisher start its work?
+4. Is the data source non-blocking, or is it calling a blocking library?
+5. Which scheduler is used for blocking sources and CPU-bound steps?
+6. How does the framework/codec write the response, and how is demand propagated to the source?
+7. Which HTTP status codes are errors mapped to?
+8. When the client disconnects, which components do cancellation and cleanup flow through?
 
-Trong module REACTIVE_PROGRAMMING, event loop và vòng đời HTTP cho thấy cách các khái niệm Publisher–Subscriber hoạt động trong một ứng dụng web thực tế. Event loop xử lý sự kiện I/O cho nhiều kết nối; WebFlux kết nối request với pipeline Mono/Flux; framework quản lý subscription và ghi response; backpressure, cancellation và scheduler phối hợp để sử dụng tài nguyên có kiểm soát. Thiết kế tốt đòi hỏi giữ event loop không bị blocking và gắn vòng đời của nguồn dữ liệu với vòng đời thật của HTTP request.
+In the REACTIVE_PROGRAMMING module, the event loop and HTTP lifecycle demonstrate how Publisher–Subscriber concepts operate in a real web application. The event loop processes I/O events across many connections; WebFlux connects requests to `Mono`/`Flux` pipelines; the framework manages subscriptions and response writing; and backpressure, cancellation, and schedulers coordinate to keep resource usage under control. Good design requires keeping the event loop unblocked and tying the lifecycle of data sources to the true lifecycle of the HTTP request.

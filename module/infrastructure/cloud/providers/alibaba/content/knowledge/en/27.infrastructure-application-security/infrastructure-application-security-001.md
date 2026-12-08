@@ -1,155 +1,155 @@
-# Threat modeling cho ứng dụng trên Alibaba Cloud
+# Threat Modeling for Applications on Alibaba Cloud
 
-## 1. Vì sao cần threat modeling?
+## 1. Why Is Threat Modeling Needed?
 
-Khi triển khai một ứng dụng lên Alibaba Cloud, việc bật HTTPS, cấu hình Security Group hoặc sử dụng Web Application Firewall (WAF) chỉ giải quyết những nhóm rủi ro nhất định. Một API vẫn có thể để lộ đơn hàng của khách hàng khác dù được bảo vệ bởi WAF; một Pod trên Kubernetes vẫn có thể đọc dữ liệu OSS ngoài phạm vi công việc nếu được cấp quyền quá rộng; một bản sao lưu có thể bị xóa bởi tài khoản quản trị bị chiếm đoạt.
+When deploying an application onto Alibaba Cloud, enabling HTTPS, configuring Security Groups, or using a Web Application Firewall (WAF) only addresses specific groups of risks. An API can still expose another customer's orders even when protected by WAF; a Kubernetes Pod can still read OSS data outside its scope if granted overly broad permissions; a backup can still be deleted by a compromised administrator account.
 
-**Threat modeling (mô hình hóa mối đe dọa)** là hoạt động có hệ thống nhằm xác định tài sản cần bảo vệ, cách dữ liệu và quyền truy cập đi qua hệ thống, những kịch bản tấn công có thể xảy ra, mức độ rủi ro và biện pháp kiểm soát có thể kiểm chứng. Đây là công việc thiết kế và đánh giá bảo mật, không phải một công cụ quét lỗ hổng hay một sản phẩm Alibaba Cloud riêng lẻ.
+**Threat modeling** is a systematic activity aimed at identifying assets that need protection, how data and access permissions flow through the system, attack scenarios that may occur, risk levels, and verifiable controls. This is a security design and assessment task, not a vulnerability scanning tool or a standalone Alibaba Cloud product.
 
-Trong module **`CLOUD_PROVIDERS_ALIBABA`**, người học đi từ tài khoản, phân quyền, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless, sự kiện, giám sát và chi phí. Threat modeling kết nối các thành phần đó thành một bức tranh an toàn tổng thể: ai có thể truy cập tài nguyên nào, đi qua ranh giới tin cậy nào, dữ liệu nhạy cảm tồn tại ở đâu và khi một lớp phòng vệ thất bại thì điều gì xảy ra.
+In the **`CLOUD_PROVIDERS_ALIBABA`** module, learners progress from accounts, access control, VPC, ECS, OSS, and databases to containers, serverless, events, monitoring, and cost. Threat modeling connects those components into a holistic security picture: who can access which resources, across which trust boundaries, where sensitive data resides, and what happens when one layer of defense fails.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Vẽ sơ đồ luồng dữ liệu (Data Flow Diagram, **DFD**) và xác định các **trust boundary** của một ứng dụng trên Alibaba Cloud.
-- Áp dụng **STRIDE** để tìm mối đe dọa đối với người dùng, API, workload, dữ liệu và control plane của đám mây.
-- Đánh giá và ưu tiên rủi ro theo tiêu chí nhất quán, ghi rõ giả định và rủi ro còn lại.
-- Chọn biện pháp phòng vệ phù hợp với RAM, VPC, ACK/ECS, OSS, RDS, WAF, Cloud Firewall, KMS, ActionTrail và các dịch vụ quan sát.
-- Chuyển mô hình thành yêu cầu kỹ thuật, kịch bản kiểm thử, cảnh báo và danh sách công việc có người chịu trách nhiệm.
+- Draw a Data Flow Diagram (**DFD**) and identify the **trust boundaries** of an application on Alibaba Cloud.
+- Apply **STRIDE** to identify threats against users, APIs, workloads, data, and the cloud control plane.
+- Assess and prioritize risks using consistent criteria, clearly documenting assumptions and residual risks.
+- Select appropriate defenses across RAM, VPC, ACK/ECS, OSS, RDS, WAF, Cloud Firewall, KMS, ActionTrail, and observability services.
+- Translate the model into technical requirements, test scenarios, alerts, and an actionable backlog with assigned owners.
 
-## 2. Phạm vi, tài sản và trách nhiệm bảo mật
+## 2. Scope, Assets, and Security Responsibilities
 
-### 2.1. Bắt đầu từ mục tiêu kinh doanh
+### 2.1. Starting from Business Objectives
 
-Giả sử một nền tảng thương mại điện tử chạy Java/Spring Boot trên Alibaba Cloud cho phép người dùng đăng nhập, xem đơn hàng và tải hóa đơn. Đặt ra một số giả định để mô hình có thể kiểm tra:
+Suppose an e-commerce platform running Java/Spring Boot on Alibaba Cloud allows users to sign in, view orders, and download invoices. Let us establish a set of assumptions so the model can be tested:
 
-| Thành phần | Giả định trong bài |
+| Component | Lesson Assumption |
 | --- | --- |
-| Người dùng | Truy cập ứng dụng qua trình duyệt hoặc ứng dụng di động; mỗi đơn hàng thuộc về một tenant và một người dùng |
-| Điểm vào | HTTPS qua WAF và Application Load Balancer (ALB) đến API |
-| Xử lý | Spring Boot triển khai trong Container Service for Kubernetes (ACK), workload ở mạng riêng trong VPC |
-| Dữ liệu | ApsaraDB RDS for MySQL lưu đơn hàng; Object Storage Service (OSS) lưu hóa đơn riêng tư |
-| Định danh workload | RAM role và thông tin xác thực ngắn hạn qua Resource RAM Role Service Account (RRSA) cho Pod ACK khi thích hợp |
-| Bí mật | KMS Secrets Manager quản lý mật khẩu và thông tin nhạy cảm của ứng dụng |
-| Vận hành | CI/CD phát hành image; ActionTrail ghi thao tác control plane; Simple Log Service (SLS) nhận log ứng dụng |
+| Users | Access the application via a browser or mobile app; each order belongs to one tenant and one user |
+| Entry point | HTTPS through WAF and Application Load Balancer (ALB) to the API |
+| Compute | Spring Boot deployed in Container Service for Kubernetes (ACK), with workloads in private networks inside a VPC |
+| Data | ApsaraDB RDS for MySQL stores orders; Object Storage Service (OSS) stores private invoices |
+| Workload identity | RAM role and short-lived credentials via RAM Role for Service Account (RRSA) for ACK Pods when appropriate |
+| Secrets | KMS Secrets Manager manages passwords and sensitive application information |
+| Operations | CI/CD releases images; ActionTrail records control plane operations; Simple Log Service (SLS) receives application logs |
 
-Đây là **kiến trúc tham chiếu giả định**, không có nghĩa mọi ứng dụng Alibaba Cloud đều sử dụng đủ các dịch vụ trên. Với ECS, Function Compute hoặc Serverless App Engine, tên workload và cách cấp quyền thay đổi nhưng cách phân tích tài sản, luồng dữ liệu và ranh giới tin cậy vẫn áp dụng được.
+This is a **hypothetical reference architecture** and does not mean every Alibaba Cloud application uses all of the services above. With ECS, Function Compute, or Serverless App Engine, the workload name and permission-granting mechanism change, but the approach to analyzing assets, data flows, and trust boundaries still applies.
 
-### 2.2. Liệt kê tài sản và tác động khi bị xâm phạm
+### 2.2. Listing Assets and Impact of Compromise
 
-| Tài sản | Yêu cầu bảo vệ chính | Hậu quả nếu thất bại |
+| Asset | Key Protection Requirements | Consequences of Failure |
 | --- | --- | --- |
-| Token phiên và danh tính khách hàng | Xác thực, toàn vẹn, giới hạn thời gian sử dụng | Mạo danh, chiếm quyền tài khoản |
-| Đơn hàng và dữ liệu cá nhân trong RDS | Bí mật, toàn vẹn, phân tách tenant | Lộ dữ liệu, sửa đơn, vi phạm nghĩa vụ bảo vệ dữ liệu |
-| Hóa đơn trong OSS | Chỉ chủ sở hữu được đọc; đối tượng không bị sửa trái phép | Lộ hóa đơn hoặc phát tán tài liệu giả |
-| RAM role, STS token, mật khẩu cơ sở dữ liệu | Đặc quyền tối thiểu và bảo vệ bí mật | Truy cập hàng loạt dịch vụ, leo thang đặc quyền |
-| Image, manifest và pipeline CI/CD | Nguồn gốc, toàn vẹn, quyền phát hành | Đưa mã độc vào môi trường production |
-| API, kết nối RDS và khả năng hoạt động | Sẵn sàng, khả năng phục hồi | Gián đoạn giao dịch, mất doanh thu |
-| Audit log, backup, cấu hình bảo mật | Khả năng truy vết, chống sửa/xóa trái phép | Không điều tra được sự cố, không phục hồi được dữ liệu |
+| Session tokens and customer identities | Authentication, integrity, lifetime limits | Impersonation, account takeover |
+| Orders and personal data in RDS | Confidentiality, integrity, tenant isolation | Data leakage, order tampering, violation of data protection obligations |
+| Invoices in OSS | Only the owner can read; objects cannot be modified without authorization | Invoice exposure or distribution of forged documents |
+| RAM roles, STS tokens, database passwords | Least privilege and secret protection | Broad service access, privilege escalation |
+| Images, manifests, and CI/CD pipelines | Provenance, integrity, release permissions | Introducing malicious code into production |
+| APIs, RDS connectivity, and availability | Availability, resilience | Transaction disruption, revenue loss |
+| Audit logs, backups, security configurations | Traceability, protection against unauthorized modification/deletion | Inability to investigate incidents, inability to recover data |
 
-Ba thuộc tính **CIA** thường dùng để xác định tác động: *Confidentiality* (bí mật), *Integrity* (toàn vẹn), *Availability* (sẵn sàng). Tùy ứng dụng, cần bổ sung khả năng truy vết, quyền riêng tư và giới hạn chi phí phát sinh do truy cập sai hoặc lưu lượng tấn công.
+The three **CIA** attributes are commonly used to define impact: *Confidentiality*, *Integrity*, and *Availability*. Depending on the application, traceability, privacy, and limits on unexpected costs caused by unauthorized access or attack traffic should also be included.
 
-### 2.3. Mô hình trách nhiệm chia sẻ
+### 2.3. Shared Responsibility Model
 
-Alibaba Cloud chịu trách nhiệm bảo vệ phần hạ tầng nền tảng trong phạm vi dịch vụ cung cấp. Khách hàng vẫn phải thiết kế và cấu hình bảo mật cho dữ liệu, danh tính, mạng, code và workload của mình. Phân chia cụ thể phụ thuộc mô hình dịch vụ:
+Alibaba Cloud is responsible for protecting the underlying infrastructure within the scope of the services provided. Customers remain responsible for designing and configuring security for their data, identities, networks, code, and workloads. The exact division depends on the service model:
 
-| Lớp | Ví dụ trách nhiệm phía ứng dụng/đơn vị vận hành |
+| Layer | Examples of Application / Operations Team Responsibilities |
 | --- | --- |
-| Danh tính và quyền | MFA cho quản trị, không sử dụng tài khoản gốc hằng ngày, quyền RAM tối thiểu, quản lý danh tính workload |
-| Mạng | Thiết kế VPC/vSwitch, Security Group, đường vào ALB, tuyến outbound, phân đoạn mạng |
-| Workload | Vá lỗ hổng code và dependency, bảo vệ image, cấu hình runtime, RBAC và NetworkPolicy cho ACK khi được hỗ trợ |
-| Dữ liệu | Phân loại, mã hóa, chính sách OSS/RDS, kiểm soát truy cập theo tenant, backup và phục hồi |
-| Giám sát | Bật log cần thiết, lưu giữ đủ lâu, cảnh báo, phân quyền đọc log và thực hành ứng phó |
+| Identity and permissions | MFA for administrators, avoiding daily use of the root account, least-privilege RAM permissions, workload identity management |
+| Network | VPC/vSwitch design, Security Groups, ALB ingress paths, outbound routes, network segmentation |
+| Workload | Patching code and dependency vulnerabilities, image protection, runtime configuration, RBAC and NetworkPolicy for ACK when supported |
+| Data | Classification, encryption, OSS/RDS policies, per-tenant access control, backup and recovery |
+| Monitoring | Enabling required logs, sufficient retention, alerting, log read access control, and incident response drills |
 
-**Lưu ý:** Dịch vụ được quản lý không tự động bảo đảm rằng API đã phân quyền đúng, bucket không công khai, role không quá rộng hoặc bí mật không bị ghi vào log.
+**Note:** Managed services do not automatically guarantee that APIs enforce authorization properly, buckets are non-public, roles are not overly broad, or secrets are not written to logs.
 
-## 3. Vẽ Data Flow Diagram và đánh dấu trust boundary
+## 3. Drawing a Data Flow Diagram and Marking Trust Boundaries
 
-### 3.1. DFD mô tả luồng dữ liệu, không chỉ kết nối mạng
+### 3.1. A DFD Describes Data Flows, Not Just Network Connectivity
 
-DFD nên có bốn nhóm thành phần: thực thể bên ngoài (khách hàng, hệ thống CI/CD), tiến trình xử lý (WAF, API, worker), kho dữ liệu (RDS, OSS, log) và các luồng dữ liệu kèm giao thức, danh tính và hướng truyền. Một luồng `API → OSS` cần nêu **API dùng danh tính nào để đọc object nào**, không chỉ ghi rằng có kết nối HTTPS.
+A DFD should include four groups of elements: external entities (customers, CI/CD systems), processes (WAF, API, workers), data stores (RDS, OSS, logs), and data flows annotated with protocol, identity, and direction. A flow `API → OSS` must specify **which identity the API uses to read which object**, not merely state that an HTTPS connection exists.
 
 ```mermaid
 flowchart LR
-    USER["Khách hàng / trình duyệt"]
-    CICD["Hệ thống CI/CD"]
+    USER["Customer / browser"]
+    CICD["CI/CD system"]
 
-    subgraph EDGE["Ranh giới 1: điểm vào Internet"]
+    subgraph EDGE["Boundary 1: Internet entry point"]
       WAF["WAF"]
       ALB["ALB - HTTPS ingress"]
     end
 
-    subgraph VPC["Ranh giới 2: VPC và workload riêng tư"]
+    subgraph VPC["Boundary 2: VPC and private workloads"]
       API["ACK Pod - Spring Boot API"]
-      DB[("RDS MySQL - đơn hàng")]
+      DB[("RDS MySQL - orders")]
     end
 
-    subgraph CLOUD["Ranh giới 3: dịch vụ dữ liệu và định danh"]
-      OSS[("OSS private - hóa đơn")]
+    subgraph CLOUD["Boundary 3: Data and identity services"]
+      OSS[("Private OSS - invoices")]
       RAM["RAM / STS / RRSA"]
       KMS["KMS Secrets Manager"]
     end
 
-    subgraph OPS["Ranh giới 4: vận hành và quan sát"]
+    subgraph OPS["Boundary 4: Operations and observability"]
       SLS[("SLS - application logs")]
       AUDIT["ActionTrail - API audit"]
     end
 
     USER -->|"F1: HTTPS + access token"| WAF
-    WAF -->|"F2: HTTP(S) đã kiểm tra"| ALB
-    ALB -->|"F3: request tới API"| API
-    API -->|"F4: SQL có xác thực"| DB
-    API -->|"F5: đọc/ghi object"| OSS
-    API -->|"F6: nhận quyền ngắn hạn"| RAM
-    API -->|"F7: lấy bí mật"| KMS
-    API -->|"F8: log ứng dụng"| SLS
-    CICD -.->|"F9: phát hành phiên bản"| API
-    RAM -.->|"Sự kiện quản trị/API được hỗ trợ"| AUDIT
+    WAF -->|"F2: Inspected HTTP(S)"| ALB
+    ALB -->|"F3: Request to API"| API
+    API -->|"F4: Authenticated SQL"| DB
+    API -->|"F5: Read/write object"| OSS
+    API -->|"F6: Obtain short-lived credentials"| RAM
+    API -->|"F7: Retrieve secrets"| KMS
+    API -->|"F8: Application logs"| SLS
+    CICD -.->|"F9: Release version"| API
+    RAM -.->|"Supported management/API events"| AUDIT
 ```
 
-Sơ đồ minh họa các **ranh giới phân tích**, không khẳng định WAF, ALB, RAM, KMS, OSS và ActionTrail cùng thuộc một subnet, hay luồng mạng đi trực tiếp theo mọi mũi tên. Trong triển khai thực tế, cần bổ sung sơ đồ mạng, cấu hình endpoint, nơi kết thúc TLS, đường NAT/egress, tuyến kết nối thực tế và quyền cần thiết. ActionTrail ghi các loại sự kiện cloud API được hỗ trợ; **log nghiệp vụ từ Spring Boot phải được thu thập riêng**.
+The diagram illustrates **analytical boundaries**; it does not assert that WAF, ALB, RAM, KMS, OSS, and ActionTrail reside in the same subnet, nor that network traffic flows directly along every arrow. In real deployments, you must supplement this with network diagrams, endpoint configurations, TLS termination points, NAT/egress paths, actual routing, and required permissions. ActionTrail records supported cloud API event types; **business logs from Spring Boot must be collected separately**.
 
-### 3.2. Chỗ nào phải đặt trust boundary?
+### 3.2. Where Should Trust Boundaries Be Placed?
 
-Một **trust boundary** xuất hiện khi dữ liệu, danh tính hoặc quyền đi từ miền kiểm soát này sang miền khác. Với ví dụ trên, cần kiểm tra tối thiểu:
+A **trust boundary** appears whenever data, identity, or privileges cross from one control domain to another. For the example above, check at least:
 
-1. **Internet → WAF/ALB:** request và token từ người dùng chưa được tin cậy; có thể bị giả mạo, gửi quá mức hoặc chứa payload độc hại.
-2. **ALB → ACK API:** WAF lọc một phần lưu lượng nhưng API vẫn phải xác thực, phân quyền và kiểm tra dữ liệu đầu vào. Cần xác định có đường nào truy cập trực tiếp origin để né WAF không.
-3. **API → RDS/OSS:** danh tính workload phải chỉ được thực hiện thao tác cần thiết; dữ liệu cần tách theo người dùng/tenant và được truyền trên kênh phù hợp.
-4. **Pod → dịch vụ metadata, RAM/STS, KMS:** code trong Pod có thể bị khai thác; không được mặc định rằng mọi Pod có quyền tương đương node hoặc được đọc tất cả secret.
-5. **CI/CD → cluster và tài khoản cloud:** quy trình build và phát hành là một miền tin cậy riêng; khóa triển khai hoặc quyền thay đổi hạ tầng bị lộ có thể dẫn đến toàn bộ môi trường bị chiếm.
-6. **Production → hệ thống log và backup:** người có quyền sửa workload không nên mặc nhiên có quyền xóa bằng chứng hoặc bản sao lưu.
+1. **Internet → WAF/ALB:** requests and tokens from users are untrusted; they can be forged, sent at excessive rates, or contain malicious payloads.
+2. **ALB → ACK API:** WAF filters part of the traffic, but the API must still authenticate, authorize, and validate input data. Verify whether any direct path to the origin can bypass WAF.
+3. **API → RDS/OSS:** the workload identity must only perform necessary operations; data must be isolated per user/tenant and transmitted over an appropriate channel.
+4. **Pod → metadata service, RAM/STS, KMS:** code inside a Pod can be exploited; never assume every Pod has node-equivalent permissions or can read all secrets.
+5. **CI/CD → cluster and cloud account:** the build and release process is a separate trust domain; leaked deployment keys or infrastructure-change permissions can lead to full environment compromise.
+6. **Production → logging and backup systems:** someone with permission to modify workloads should not implicitly have permission to delete evidence or backups.
 
-Đối với từng luồng, ghi thêm: **nguồn → đích**, giao thức, dữ liệu, danh tính/role, kiểm soát hiện có, người sở hữu và bằng chứng cấu hình. Những thông tin này giúp tránh bỏ sót đường truy cập phụ như API nội bộ, tác vụ cron, webhook, console quản trị hoặc hệ thống bên thứ ba.
+For each flow, additionally record: **source → destination**, protocol, data, identity/role, existing controls, owner, and configuration evidence. This information helps prevent missing secondary access paths such as internal APIs, cron jobs, webhooks, management consoles, or third-party systems.
 
-## 4. Phân tích các mối đe dọa với STRIDE
+## 4. Analyzing Threats with STRIDE
 
-**STRIDE** cung cấp sáu góc nhìn để đặt câu hỏi đối với từng tiến trình và luồng dữ liệu. Một kịch bản có thể thuộc nhiều loại cùng lúc; STRIDE là danh sách gợi ý phân tích chứ không bảo đảm tìm thấy mọi lỗ hổng.
+**STRIDE** provides six perspectives for questioning each process and data flow. A single scenario can belong to multiple categories simultaneously; STRIDE is an analytical prompt checklist rather than a guarantee of finding every vulnerability.
 
-| Nhóm | Câu hỏi cần đặt | Ví dụ trên Alibaba Cloud | Hướng kiểm soát |
+| Category | Questions to Ask | Alibaba Cloud Examples | Control Direction |
 | --- | --- | --- | --- |
-| **S — Spoofing** (mạo danh) | Ai có thể giả làm người dùng, Pod, dịch vụ hoặc quản trị viên? | JWT bị đánh cắp; AccessKey của RAM user bị lộ; workload dùng chung danh tính | Xác thực và xác minh token, MFA cho tài khoản con người, RAM role và STS ngắn hạn, RRSA theo service account |
-| **T — Tampering** (sửa đổi trái phép) | Ai có thể thay đổi request, object, image, cấu hình hay log? | CI/CD đẩy image bị thay thế; hóa đơn OSS bị ghi đè; tham số sửa giá bị tin tưởng | Kiểm tra quyền ghi và tính toàn vẹn, quy trình duyệt release, kiểm tra image, chính sách OSS, xác nhận giá tại máy chủ |
-| **R — Repudiation** (chối bỏ hành động) | Có chứng minh được ai làm gì và lúc nào không? | RAM role sửa Security Group hoặc xóa bucket nhưng không có bản ghi đủ thời gian lưu | ActionTrail, log ứng dụng có correlation ID, thời gian đồng bộ, quản lý truy cập và lưu giữ log |
-| **I — Information Disclosure** (lộ thông tin) | Dữ liệu nhạy cảm có thể thoát qua đâu? | OSS cho phép đọc công khai; IDOR `/orders/{id}`; secret bị in ra log | OSS Block Public Access, phân quyền theo tenant, mã hóa, che dữ liệu trong log, quyền tối thiểu |
-| **D — Denial of Service** (từ chối dịch vụ) | Tài nguyên nào bị cạn bởi lưu lượng hoặc hoạt động đắt đỏ? | HTTP flood; truy vấn tiêu tốn CPU/connection RDS; hàng đợi công việc quá tải | Anti-DDoS/WAF theo lớp, rate limiting, timeout, quota, giới hạn pool, autoscaling và kiểm thử tải |
-| **E — Elevation of Privilege** (leo thang quyền) | Danh tính ít quyền có thể đạt quyền cao hơn không? | Pod đọc credentials của node; role CI có quyền thay đổi RAM; người dùng thường gọi API admin | RRSA, scope RAM chặt, Kubernetes RBAC, admission policy, phân tách quyền CI/CD, kiểm tra phân quyền trong API |
+| **S — Spoofing** | Who can impersonate a user, Pod, service, or administrator? | Stolen JWT; leaked RAM user AccessKey; workloads sharing a single identity | Token authentication and verification, MFA for human accounts, RAM roles and short-lived STS, per-service-account RRSA |
+| **T — Tampering** | Who can alter requests, objects, images, configurations, or logs? | CI/CD pushing a replaced image; overwritten OSS invoice; trusted client-side price parameter | Write permission and integrity checks, release approval workflows, image inspection, OSS policies, server-side price validation |
+| **R — Repudiation** | Can we prove who did what and when? | A RAM role modifies a Security Group or deletes a bucket without logs retained long enough | ActionTrail, application logs with correlation IDs, synchronized time, log access management and retention |
+| **I — Information Disclosure** | Where can sensitive data leak out? | OSS allowing public read; IDOR on `/orders/{id}`; secrets printed to logs | OSS Block Public Access, per-tenant authorization, encryption, log redaction, least privilege |
+| **D — Denial of Service** | Which resources can be exhausted by traffic or expensive operations? | HTTP flood; queries exhausting RDS CPU/connections; overloaded job queues | Layered Anti-DDoS/WAF, rate limiting, timeouts, quotas, pool limits, autoscaling, and load testing |
+| **E — Elevation of Privilege** | Can a lower-privileged identity gain higher privileges? | Pod reading node credentials; CI role allowed to modify RAM; regular user calling admin APIs | RRSA, tight RAM scoping, Kubernetes RBAC, admission policies, CI/CD privilege separation, API authorization checks |
 
-Không có quan hệ một-một giữa mối đe dọa và sản phẩm bảo mật: **WAF không giải quyết lỗi phân quyền theo đối tượng**, mã hóa không thay thế kiểm soát truy cập, và ActionTrail không thay thế audit log chứa các quyết định nghiệp vụ của ứng dụng.
+There is no one-to-one mapping between threats and security products: **WAF does not fix object-level authorization flaws**, encryption does not replace access control, and ActionTrail does not replace application audit logs capturing business decisions.
 
-### 4.1. Ví dụ phân rã một chuỗi tấn công
+### 4.1. Example: Decomposing an Attack Chain
 
-Xét endpoint `GET /api/orders/{orderId}`. Kẻ tấn công đăng nhập bằng tài khoản hợp lệ của tenant A, đoán một `orderId` của tenant B rồi gửi request. Nếu ứng dụng chỉ kiểm tra rằng người gọi đã đăng nhập và truy vấn đơn hàng theo `id`, nó có thể trả dữ liệu của tenant B (**Broken Object Level Authorization/IDOR**). HTTPS và WAF không giúp xác định quan hệ sở hữu đơn hàng này.
+Consider the endpoint `GET /api/orders/{orderId}`. An attacker signs in with a valid account for tenant A, guesses an `orderId` belonging to tenant B, and sends a request. If the application only checks that the caller is authenticated and queries the order by `id`, it may return tenant B's data (**Broken Object Level Authorization / IDOR**). HTTPS and WAF cannot determine order ownership.
 
-Chuỗi phân tích:
+Analysis chain:
 
-1. **Điểm vào:** F1/F3, request đã có token hợp lệ.
-2. **Ranh giới:** người dùng bên ngoài → API → dữ liệu tenant khác trong RDS.
-3. **Tài sản:** thông tin giao dịch và cá nhân của tenant B.
-4. **Khả năng kẻ tấn công:** sở hữu tài khoản bình thường, thay `orderId`, gửi nhiều request.
-5. **Kết quả xấu:** lộ đơn hàng; nếu endpoint hỗ trợ sửa thì có thể ảnh hưởng toàn vẹn.
-6. **Biện pháp:** lấy `tenantId` từ định danh đã xác thực; lọc dữ liệu bằng cả `orderId` và `tenantId`; kiểm tra quyền trên **mọi** thao tác đọc/ghi; kiểm thử chéo tenant.
+1. **Entry point:** F1/F3, request carrying a valid token.
+2. **Boundary:** external user → API → another tenant's data in RDS.
+3. **Asset:** transaction and personal information of tenant B.
+4. **Attacker capability:** holds a normal account, modifies `orderId`, sends multiple requests.
+5. **Adverse outcome:** order disclosure; if the endpoint supports modification, integrity can also be compromised.
+6. **Mitigation:** derive `tenantId` from the authenticated identity; filter data by both `orderId` and `tenantId`; enforce authorization on **every** read/write operation; test cross-tenant access.
 
-Ví dụ Java/Spring Boot dưới đây minh họa yêu cầu phân quyền ở tầng truy vấn. `AppPrincipal`, `OrderRepository` và `OrderDto` là các kiểu do ứng dụng định nghĩa:
+The Java/Spring Boot example below illustrates enforcing authorization at the query layer. `AppPrincipal`, `OrderRepository`, and `OrderDto` are application-defined types:
 
 ```java
 @GetMapping("/api/orders/{orderId}")
@@ -157,7 +157,7 @@ public OrderDto getOrder(
         @PathVariable UUID orderId,
         @AuthenticationPrincipal AppPrincipal principal) {
 
-    // tenantId lấy từ danh tính đã xác thực, không lấy từ query/body của client.
+    // tenantId comes from the authenticated identity, not from client query/body.
     Order order = orderRepository
             .findByIdAndTenantId(orderId, principal.tenantId())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
@@ -166,152 +166,152 @@ public OrderDto getOrder(
 }
 ```
 
-Để đoạn mã an toàn trong thực tế, cần cấu hình Spring Security kiểm tra JWT/session, đảm bảo `principal` đáng tin cậy và xử lý quyền sở hữu chi tiết hơn nếu vai trò nghiệp vụ yêu cầu. Kiểm thử phải bao gồm: cùng tenant được xem đúng quyền; khác tenant nhận lỗi; phiên hết hạn bị từ chối; không có đường truy cập thay thế bỏ qua điều kiện `tenantId`.
+To make this snippet secure in practice, Spring Security must be configured to validate JWT/session tokens, ensure `principal` is trustworthy, and handle finer-grained ownership rules if business roles require it. Testing must verify: same-tenant access succeeds with proper permissions; cross-tenant access fails; expired sessions are rejected; and no alternative access path bypasses the `tenantId` condition.
 
-### 4.2. Tấn công từ Pod sang tài nguyên cloud
+### 4.2. Attacks from a Pod to Cloud Resources
 
-Giả sử kẻ tấn công khai thác một lỗ hổng thực thi mã trong Pod API. Nếu các Pod có thể sử dụng credentials của ECS node với quyền rộng, kẻ tấn công có thể gọi OSS, RDS hoặc các API quản trị ngoài nhiệm vụ của ứng dụng. Khi mô hình hóa, phải kiểm tra **quyền mà một Pod bị chiếm có thể nhận được**, không chỉ quyền của người dùng HTTP.
+Suppose an attacker exploits a remote code execution vulnerability in an API Pod. If Pods can use the ECS node's credentials with broad permissions, the attacker can call OSS, RDS, or management APIs outside the application's intended scope. During modeling, always evaluate **what permissions a compromised Pod can obtain**, not just the HTTP user's permissions.
 
-Với ACK, **RRSA** cho phép liên kết Kubernetes service account với một RAM role để lấy STS token ngắn hạn, nhờ đó phân quyền theo Pod/service account. Phải kiểm tra đúng cấu hình RRSA, trust policy, quyền của role và đường tiếp cận metadata; riêng RRSA không chữa lỗi chạy container quá đặc quyền hay lỗ hổng trong mã ứng dụng.
+On ACK, **RRSA** binds a Kubernetes service account to a RAM role to obtain short-lived STS tokens, enabling per-Pod/service-account permissions. You must verify proper RRSA configuration, trust policies, role permissions, and metadata access paths; RRSA alone does not fix overly privileged containers or vulnerabilities in application code.
 
-### 4.3. Lộ dữ liệu OSS do cấu hình sai
+### 4.3. OSS Data Leakage Due to Misconfiguration
 
-Một bucket hóa đơn được đặt `public-read` hoặc bucket policy quá rộng có thể cho phép người không xác thực tải dữ liệu. Mô hình cần bao gồm cả việc cấu hình bị thay đổi về sau, không chỉ trạng thái lúc khởi tạo.
+An invoice bucket set to `public-read` or given an overly permissive bucket policy can allow unauthenticated downloads. The model must account for configuration changes over time, not just the initial creation state.
 
-Giảm rủi ro bằng cách giữ bucket ở chế độ riêng tư, bật **Block Public Access** ở phạm vi thích hợp, cấp quyền đọc/ghi giới hạn cho role ứng dụng, dùng liên kết có thời hạn khi cần chia sẻ, mã hóa dữ liệu và kiểm tra drift cấu hình. Với URL ký tạm thời, phải cân nhắc thời hạn, quyền thao tác, khả năng lộ URL qua log hoặc lịch sử trình duyệt; URL ký không tự kiểm tra quyền người dùng sau khi phát hành.
+Reduce this risk by keeping buckets private, enabling **Block Public Access** at the appropriate scope, granting scoped read/write permissions to the application role, using time-limited signed URLs when sharing is required, encrypting data, and checking for configuration drift. For temporary signed URLs, consider expiration time, allowed operations, and potential URL leakage via logs or browser history; signed URLs do not re-check user permissions after issuance.
 
-## 5. Chấm điểm và ưu tiên xử lý rủi ro
+## 5. Scoring and Prioritizing Risks
 
-Một mô hình hữu dụng phải đưa ra quyết định. Có thể dùng thang **Khả năng xảy ra (L)** và **Mức tác động (I)** từ 1 đến 5, cùng công thức đơn giản `Risk = L × I`. Đây là thang **định tính quy đổi số để so sánh**, không phải xác suất hay ước lượng tổn thất chính xác. Cả nhóm cần thống nhất tiêu chí và ghi rõ giả định.
+A useful model must drive decisions. You can use a 1-to-5 scale for **Likelihood (L)** and **Impact (I)** with the simple formula `Risk = L × I`. This is a **qualitative numeric scale for comparison**, not an exact probability or loss estimate. The team should agree on criteria and explicitly document assumptions.
 
-| Điểm | Khả năng (L) | Tác động (I) |
+| Score | Likelihood (L) | Impact (I) |
 | --- | --- | --- |
-| 1 | Cần điều kiện rất khó xảy ra hoặc nhiều lớp phải bị phá | Ảnh hưởng nhỏ, khôi phục nhanh |
-| 2 | Ít khả năng với cấu hình hiện tại | Ảnh hưởng hạn chế đến một thành phần |
-| 3 | Có kịch bản khả thi và điều kiện phù hợp | Gián đoạn đáng kể hoặc lộ một phần dữ liệu |
-| 4 | Dễ khai thác khi có quyền truy cập phổ biến/điểm yếu rõ | Nhiều khách hàng hoặc dịch vụ quan trọng bị ảnh hưởng |
-| 5 | Đường tấn công gần như trực tiếp, kiểm soát rất yếu | Toàn bộ dữ liệu nhạy cảm, môi trường production hoặc hoạt động cốt lõi có nguy cơ |
+| 1 | Requires highly improbable conditions or breaking multiple layers | Minor impact, fast recovery |
+| 2 | Unlikely under current configuration | Limited impact on a single component |
+| 3 | Feasible scenario under realistic conditions | Significant disruption or partial data exposure |
+| 4 | Easy to exploit with common access / clear weakness | Multiple customers or critical services affected |
+| 5 | Nearly direct attack path, very weak controls | All sensitive data, production environment, or core operations at risk |
 
-Quy ước ví dụ: **1–4 thấp**, **5–8 trung bình**, **9–14 cao**, **15–25 rất cao**. Rủi ro rất cao cần xử lý trước khi phát hành hoặc có quyết định chấp nhận được phê duyệt; quy trình của tổ chức có thể quy định ngưỡng khác. **Tác động không tự biến mất chỉ vì thêm một lớp phòng vệ**: sau khi kiểm soát, thường phải đánh giá lại khả năng khai thác và phạm vi ảnh hưởng thực tế.
+Example convention: **1–4 low**, **5–8 medium**, **9–14 high**, **15–25 very high**. Very high risks should be remediated before release or have an approved risk acceptance decision; organizational processes may define different thresholds. **Impact does not automatically disappear just because one defensive layer is added**: after implementing controls, re-evaluate exploitability and actual blast radius.
 
-### 5.1. Risk register minh họa
+### 5.1. Illustrative Risk Register
 
-Các điểm dưới đây chỉ là **giả định phục vụ học tập**, không phải kết quả quét một tài khoản Alibaba Cloud thực tế:
+The items below are **hypothetical examples for learning**, not scan results from a real Alibaba Cloud account:
 
-| ID | Luồng / STRIDE | Kịch bản và hậu quả | L × I | Ưu tiên | Biện pháp và bằng chứng chấp nhận |
+| ID | Flow / STRIDE | Scenario and Consequence | L × I | Priority | Controls and Acceptance Evidence |
 | --- | --- | --- | --- | --- | --- |
-| T01 | F1/F3 · S/I | Người dùng tenant A đọc đơn hàng tenant B qua IDOR | 4 × 5 = **20** | Rất cao | API lọc theo danh tính tenant; integration test chéo tenant đều bị từ chối |
-| T02 | F6 · E/I | Pod bị chiếm sử dụng credentials của node để đọc nhiều bucket | 4 × 5 = **20** | Rất cao | RRSA và RAM policy chỉ cho phép bucket/prefix cần thiết; thử lệnh ngoài phạm vi phải bị từ chối |
-| T03 | F5 · I | Bucket hóa đơn bị cấu hình public | 3 × 5 = **15** | Rất cao | Block Public Access, ACL private, quét cấu hình và thử đọc ẩn danh thất bại |
-| T04 | F1/F4 · T/I | Input không được xử lý đúng dẫn đến SQL injection | 3 × 5 = **15** | Rất cao | Parameterized query/JPA, validation, bài kiểm thử injection và rà soát code |
-| T05 | F9 · T/E | Token CI/CD bị lộ, kẻ tấn công phát hành image độc hại | 3 × 5 = **15** | Rất cao | Quyền deploy tối thiểu, bảo vệ branch và runner, ký/kiểm tra image; thử cấp quyền vượt phạm vi bị chặn |
-| T06 | F1 · D | HTTP flood hoặc request nặng làm cạn thread và kết nối RDS | 4 × 4 = **16** | Rất cao | Rate limiting, WAF/Anti-DDoS theo nhu cầu, timeout, quota và kiểm thử tải/giới hạn |
-| T07 | F2/F3 · I/E | Origin hoặc cổng nội bộ mở trực tiếp ra Internet, né lớp bảo vệ | 3 × 4 = **12** | Cao | Kiểm tra ALB, Security Group, route và endpoint; kiểm thử từ mạng ngoài |
-| T08 | F8/audit · R | Không đủ log để truy vết ai đổi quyền hoặc đọc dữ liệu | 4 × 3 = **12** | Cao | ActionTrail cho sự kiện cloud cần thiết; bổ sung log nghiệp vụ; kiểm tra retention và truy vấn điều tra |
-| T09 | F7/F8 · I | Mật khẩu DB hoặc token bị ghi vào log ứng dụng | 3 × 4 = **12** | Cao | KMS Secrets Manager, lọc trường nhạy cảm, test log và quyền truy cập Logstore |
+| T01 | F1/F3 · S/I | Tenant A user reads tenant B's order via IDOR | 4 × 5 = **20** | Very high | API filters by tenant identity; cross-tenant integration tests all fail |
+| T02 | F6 · E/I | Compromised Pod uses node credentials to read multiple buckets | 4 × 5 = **20** | Very high | RRSA and RAM policy restrict to required bucket/prefix; out-of-scope calls are denied |
+| T03 | F5 · I | Invoice bucket configured as public | 3 × 5 = **15** | Very high | Block Public Access, private ACL, configuration scan, and anonymous read fails |
+| T04 | F1/F4 · T/I | Unsanitized input leads to SQL injection | 3 × 5 = **15** | Very high | Parameterized queries/JPA, validation, injection tests, and code review |
+| T05 | F9 · T/E | CI/CD token leaked; attacker releases malicious image | 3 × 5 = **15** | Very high | Least-privilege deploy permissions, branch and runner protection, image signing/verification; privilege escalation attempts blocked |
+| T06 | F1 · D | HTTP flood or heavy requests exhaust threads and RDS connections | 4 × 4 = **16** | Very high | Rate limiting, WAF/Anti-DDoS as needed, timeouts, quotas, and load/limit testing |
+| T07 | F2/F3 · I/E | Origin or internal port directly exposed to Internet, bypassing edge controls | 3 × 4 = **12** | High | Review ALB, Security Groups, routes, and endpoints; external network testing |
+| T08 | F8/audit · R | Insufficient logs to trace who changed permissions or read data | 4 × 3 = **12** | High | ActionTrail for required cloud events; supplemental business logs; retention and investigation query checks |
+| T09 | F7/F8 · I | DB password or token written to application logs | 3 × 4 = **12** | High | KMS Secrets Manager, sensitive field filtering, log tests, and Logstore access control |
 
-Rủi ro cần thêm **người sở hữu, ngày đến hạn, trạng thái, bằng chứng, rủi ro còn lại và người chấp nhận** khi đưa vào backlog thực tế. Nếu không thể xử lý ngay, ghi biện pháp tạm thời, thời gian hiệu lực và điều kiện phải đánh giá lại; không xóa mục rủi ro chỉ vì đã tạo ticket.
+Risks need **owner, due date, status, evidence, residual risk, and approver** when entered into a real backlog. If immediate remediation is not possible, record compensating controls, expiration period, and re-evaluation conditions; do not delete a risk entry simply because a ticket was created.
 
-### 5.2. Một ví dụ giảm rủi ro có thể kiểm chứng
+### 5.2. Example of Verifiable Risk Reduction
 
-Đối với **T02**, giả sử ban đầu `L=4`, `I=5` vì một Pod có thể lấy quyền rộng và truy cập nhiều tài nguyên. Sau khi tách service account bằng RRSA, giới hạn RAM policy về đúng OSS bucket/prefix, khóa đường credential thừa và kiểm thử quyền từ Pod, nhóm có thể đánh giá `L=2`, `I=3`, còn `6/25` (trung bình) **nếu bằng chứng cho thấy phạm vi dữ liệu bị ảnh hưởng thực sự giảm**. Nếu tác động tối đa vẫn là 5 thì điểm còn lại là `2 × 5 = 10` (cao). Cần ghi rõ lý do thay đổi từng giá trị để tránh đánh giá rủi ro theo cảm tính.
+For **T02**, assume initially `L=4`, `I=5` because a Pod can obtain broad permissions and access many resources. After isolating the service account with RRSA, scoping the RAM policy to the exact OSS bucket/prefix, blocking unnecessary credential paths, and testing permissions from inside the Pod, the team might assess `L=2`, `I=3`, leaving `6/25` (medium) **if evidence demonstrates that the blast radius of affected data is genuinely reduced**. If maximum impact remains 5, the residual score is `2 × 5 = 10` (high). Document the rationale for changing each value to avoid arbitrary risk scoring.
 
-## 6. Ánh xạ mối đe dọa sang biện pháp Alibaba Cloud
+## 6. Mapping Threats to Alibaba Cloud Controls
 
-Phòng thủ theo chiều sâu kết hợp kiểm soát **ngăn chặn, phát hiện, phản ứng và phục hồi**. Lựa chọn dịch vụ phụ thuộc vùng triển khai, edition, kiến trúc thực tế và chi phí; cần xác minh tính khả dụng và cấu hình hiện hành trước khi áp dụng.
+Defense in depth combines **preventive, detective, responsive, and recovery** controls. Service selection depends on deployment region, edition, actual architecture, and cost; verify current availability and configuration before implementation.
 
-| Bề mặt tấn công | Biện pháp tiêu biểu | Cần kiểm chứng cụ thể |
+| Attack Surface | Typical Controls | Specific Verification Needed |
 | --- | --- | --- |
-| HTTP/API công khai | WAF, cấu hình HTTPS/TLS, rate limit ở gateway hoặc ứng dụng, Anti-DDoS tùy mức đe dọa | Origin không thể bị truy cập trái phép qua đường khác; rule WAF có hiệu lực; API vẫn tự xác thực/phân quyền |
-| Kết nối mạng | VPC/vSwitch riêng, Security Group giới hạn port/source, Cloud Firewall khi cần kiểm soát luồng Internet/NAT/VPC | Cổng DB không mở Internet; egress theo nhu cầu; đường đi thực sự tuân theo chính sách |
-| Người dùng/quản trị | RAM/CloudSSO khi phù hợp, MFA, role tách nhiệm vụ, custom policy tối thiểu | Không dùng tài khoản gốc cho vận hành hằng ngày; không có AccessKey tĩnh thừa; quyền `Action/Resource/Condition` đã rà soát |
-| Pod ACK / ECS | Kubernetes RBAC, service account riêng, RRSA cho ACK, ECS instance role phù hợp, hardening và quét image | Pod chỉ lấy được quyền của chính nó; workload không chạy đặc quyền bất thường; image có quy trình kiểm soát |
-| Dữ liệu OSS | ACL private, Block Public Access, bucket/RAM policy, mã hóa và URL ký giới hạn thời gian | Đọc ẩn danh thất bại; quyền chỉ tới bucket/prefix yêu cầu; cấu hình public không tái xuất hiện |
-| Dữ liệu RDS | Kết nối qua VPC, whitelist/SG hạn chế, tài khoản DB ít quyền, TLS và mã hóa khi cần, backup/restore | API không được dùng tài khoản DB quản trị; không mở database ra Internet; có bài kiểm thử phục hồi |
-| Bí mật và khóa | KMS/Secrets Manager, STS token ngắn hạn, quy trình rotation | Không hardcode AccessKey; không in secret trong log; role chỉ được đọc secret của ứng dụng |
-| Host/container runtime | Security Center và quy trình quản lý lỗ hổng, cảnh báo runtime | Agent/cơ chế bảo vệ hoạt động trên tài nguyên cần thiết; cảnh báo có người xử lý; kiểm tra giới hạn edition |
-| Audit và thay đổi cấu hình | ActionTrail, SLS, Cloud Config, cơ chế bảo vệ log/backup | Ghi được sự kiện quan trọng, giữ đủ thời gian, cảnh báo khi policy/bucket/SG thay đổi bất thường |
+| Public HTTP/API | WAF, HTTPS/TLS configuration, gateway or application rate limits, Anti-DDoS by threat level | Origin cannot be accessed via alternate paths; WAF rules take effect; API still performs its own authentication/authorization |
+| Network connectivity | Private VPC/vSwitch, Security Groups restricting ports/sources, Cloud Firewall when Internet/NAT/VPC flow control is needed | DB ports not open to Internet; egress scoped as needed; actual traffic paths follow policy |
+| Users / administrators | RAM / CloudSSO where appropriate, MFA, role separation of duties, least-privilege custom policies | Root account not used for daily operations; no unnecessary static AccessKeys; `Action/Resource/Condition` reviewed |
+| ACK Pods / ECS | Kubernetes RBAC, dedicated service accounts, RRSA for ACK, appropriate ECS instance roles, hardening, and image scanning | Pods only obtain their own permissions; workloads do not run with abnormal privileges; images follow a controlled pipeline |
+| OSS data | Private ACL, Block Public Access, bucket/RAM policies, encryption, and time-limited signed URLs | Anonymous reads fail; permissions restricted to required bucket/prefix; public configuration does not recur |
+| RDS data | VPC connectivity, restrictive whitelists/SGs, low-privilege DB accounts, TLS and encryption as required, backup/restore | API does not use admin DB accounts; database not exposed to Internet; restore tests executed |
+| Secrets and keys | KMS / Secrets Manager, short-lived STS tokens, rotation processes | No hardcoded AccessKeys; no secrets in logs; roles only read application-specific secrets |
+| Host / container runtime | Security Center and vulnerability management workflows, runtime alerts | Protection agents/mechanisms active on required assets; alerts triaged by owners; edition limits verified |
+| Audit and configuration changes | ActionTrail, SLS, Cloud Config, log/backup protection mechanisms | Critical events captured, retained sufficiently, alerts fired on unexpected policy/bucket/SG changes |
 
-Một số giới hạn cần nhận thức rõ:
+Important limitations to keep in mind:
 
-- **WAF** kiểm tra lưu lượng HTTP/HTTPS và hỗ trợ chặn các loại request độc hại; WAF không có đủ ngữ cảnh nghiệp vụ để quyết định khách hàng A có được xem đơn hàng B hay không.
-- **Cloud Firewall** tập trung vào kiểm soát lưu lượng và phát hiện xâm nhập tại các ranh giới mạng; nó không thay thế phân quyền của ứng dụng hoặc Security Group.
-- **RAM policy** áp dụng cho thao tác với tài nguyên cloud; quyền xem, sửa đơn hàng giữa các tenant phải được thực thi trong ứng dụng và/hoặc tầng dữ liệu.
-- **ActionTrail** ghi hoạt động quản trị và các data event được hỗ trợ. Theo tài liệu Alibaba Cloud, management event có thể tra cứu mặc định trong 90 ngày; **data event không được thu thập mặc định** và cần cấu hình trail thích hợp. Nếu cần lưu lâu hoặc phân tích tập trung, phải thiết lập phân phối đến SLS/OSS và kiểm tra phạm vi/chi phí.
-- **SLS application log** nên có request ID/trace ID, actor hoặc tenant ID đã được xử lý an toàn, kết quả authorization và sự kiện nhạy cảm; tuyệt đối tránh log mật khẩu, token nguyên văn hay dữ liệu cá nhân không cần thiết.
-- **Cloud Config** giúp phát hiện cấu hình lệch chuẩn trên các tài nguyên được hỗ trợ, nhưng việc phát hiện và quy trình khắc phục phải được triển khai, phân công và kiểm tra.
+- **WAF** inspects HTTP/HTTPS traffic and helps block malicious requests; WAF lacks the business context to decide whether customer A is allowed to view order B.
+- **Cloud Firewall** focuses on traffic control and intrusion detection at network boundaries; it does not replace application authorization or Security Groups.
+- **RAM policies** govern operations on cloud resources; cross-tenant permissions to view or edit orders must be enforced in the application and/or data tier.
+- **ActionTrail** records management activities and supported data events. According to Alibaba Cloud documentation, management events can be queried by default for 90 days; **data events are not collected by default** and require configuring an appropriate trail. For longer retention or centralized analysis, configure delivery to SLS/OSS and check scope/cost.
+- **SLS application logs** should include request ID/trace ID, safely handled actor or tenant ID, authorization outcomes, and sensitive events; strictly avoid logging plaintext passwords, tokens, or unnecessary personal data.
+- **Cloud Config** helps detect configuration drift on supported resources, but detection and remediation workflows must still be deployed, assigned, and tested.
 
-## 7. Biến mô hình thành kiểm thử và vận hành
+## 7. Turning the Model into Testing and Operations
 
-Một threat model chỉ có giá trị khi từng biện pháp quan trọng có **tiêu chí chấp nhận** và **bằng chứng**. Có thể nối trực tiếp ID rủi ro với test case, cấu hình IaC, quy tắc cảnh báo và người chịu trách nhiệm:
+A threat model is only valuable when each key control has **acceptance criteria** and **evidence**. You can directly link risk IDs to test cases, IaC configurations, alert rules, and accountable owners:
 
-| Rủi ro | Kiểm thử/kiểm chứng | Bằng chứng nên lưu |
+| Risk | Test / Verification | Evidence to Retain |
 | --- | --- | --- |
-| T01 — đọc chéo tenant | Dùng token tenant A truy cập `orderId` của tenant B; kỳ vọng bị từ chối, kể cả endpoint tải hóa đơn và cập nhật | Kết quả integration/API test, mã commit và endpoint đã kiểm tra |
-| T02 — Pod quá quyền | Từ Pod test đúng service account, thử đọc prefix OSS được phép và một prefix không được phép | Kết quả `AccessDenied`, RAM policy, cấu hình RRSA/Kubernetes service account |
-| T03 — OSS public | Kiểm tra ACL, bucket policy và Block Public Access; gọi URL object không có quyền | Kết quả không thể đọc ẩn danh, bằng chứng cấu hình và rule kiểm tra drift |
-| T05 — pipeline | Tài khoản CI thử thay policy hoặc triển khai vào môi trường khác ngoài phạm vi được duyệt | Bằng chứng bị từ chối và rule bảo vệ release |
-| T06 — quá tải | Chạy kiểm thử tải được phép với quota, timeout và lượng kết nối DB giới hạn | p95/p99 latency, lỗi, connection pool, điểm bão hòa, quy trình rollback |
-| T08 — thiếu audit | Dùng tài khoản thử nghiệm thay đổi Security Group có kiểm soát, tra cứu event tương ứng | Event ActionTrail, cảnh báo tới người trực, thời gian phát hiện |
+| T01 — cross-tenant read | Use tenant A's token to access tenant B's `orderId`; expect denial, including invoice download and update endpoints | Integration/API test results, commit hash, and tested endpoints |
+| T02 — over-privileged Pod | From a test Pod with the target service account, attempt to read an allowed OSS prefix and a disallowed prefix | `AccessDenied` output, RAM policy, RRSA/Kubernetes service account config |
+| T03 — public OSS | Check ACL, bucket policy, and Block Public Access; request an object URL without credentials | Failed anonymous read output, configuration evidence, and drift check rules |
+| T05 — pipeline | CI account attempts to modify policies or deploy into an unapproved environment | Denial evidence and release protection rules |
+| T06 — overload | Run authorized load tests with quotas, timeouts, and bounded DB connections | p95/p99 latency, error rate, connection pool metrics, saturation point, rollback procedure |
+| T08 — missing audit | Use a test account to perform a controlled Security Group change and look up the corresponding event | ActionTrail event, alert delivered to on-call, detection latency |
 
-Với kiểm thử tấn công hoặc kiểm thử tải, sử dụng **môi trường và phạm vi đã được cho phép**, tránh tạo lưu lượng gây ảnh hưởng hệ thống production. Mục tiêu của bài học là chứng minh kiểm soát vận hành đúng, không phải thực hiện khai thác trên tài nguyên không thuộc quyền quản lý.
+For attack or load testing, use **authorized environments and scopes**, avoiding traffic that could impact production systems. The goal of this lesson is to prove controls operate correctly, not to perform exploitation against unmanaged resources.
 
-### 7.1. Gợi ý tiêu chí phát hành
+### 7.1. Suggested Release Criteria
 
-Một bản phát hành có thay đổi API, IAM hoặc luồng dữ liệu nhạy cảm nên đáp ứng tối thiểu:
+A release modifying APIs, IAM, or sensitive data flows should meet at least:
 
-1. DFD và các ranh giới liên quan đã cập nhật; các luồng mới có chủ sở hữu.
-2. Mối đe dọa mức rất cao đã được xử lý hoặc có quyết định chấp nhận rủi ro hợp lệ, có thời hạn.
-3. Có kiểm thử xác thực, phân quyền tài nguyên/tenant, quyền cloud của workload và cấu hình dữ liệu.
-4. Có log, cảnh báo, runbook và cách kiểm tra khôi phục cho những kịch bản tác động lớn.
-5. Thay đổi IAM, Security Group, bucket policy hoặc endpoint được rà soát như thay đổi bảo mật, có bằng chứng review.
+1. The DFD and affected boundaries are updated; new flows have assigned owners.
+2. Very high threats are remediated or covered by a valid, time-bound risk acceptance decision.
+3. Tests cover authentication, resource/tenant authorization, workload cloud permissions, and data configurations.
+4. Logs, alerts, runbooks, and recovery verification exist for high-impact scenarios.
+5. Changes to IAM, Security Groups, bucket policies, or endpoints are reviewed as security changes with recorded review evidence.
 
-### 7.2. Khi nào phải cập nhật threat model?
+### 7.2. When Must the Threat Model Be Updated?
 
-Không cần vẽ lại toàn bộ vào mọi commit. Cần đánh giá lại phần chịu ảnh hưởng khi thêm public API, tích hợp webhook hoặc nhà cung cấp mới, thay đổi IAM role/RRSA, chuyển ECS sang ACK, đưa dữ liệu mới vào OSS/RDS, mở kết nối liên VPC, sửa pipeline CI/CD hoặc sau một sự cố đáng kể. Một phiên rà soát nhỏ theo thay đổi kiến trúc thường hiệu quả hơn tài liệu lớn ít được cập nhật.
+There is no need to redraw everything on every commit. Re-evaluate the affected parts when adding public APIs, integrating new webhooks or third-party providers, changing IAM roles/RRSA, migrating ECS to ACK, storing new data types in OSS/RDS, opening cross-VPC connectivity, modifying CI/CD pipelines, or after a significant incident. Small architecture-driven reviews are typically far more effective than a massive document that is rarely updated.
 
-## 8. Thực hành: Threat modeling một API tải hóa đơn
+## 8. Hands-On Exercise: Threat Modeling an Invoice Download API
 
-**Bối cảnh:** `GET /api/invoices/{invoiceId}/download` xác thực khách hàng, tìm hóa đơn trong RDS, rồi cho tải file PDF lưu ở OSS. API đang chạy trong ACK; nhóm dự kiến trả về URL ký tạm thời.
+**Context:** `GET /api/invoices/{invoiceId}/download` authenticates the customer, looks up the invoice in RDS, and provides a download of the PDF stored in OSS. The API runs in ACK; the team plans to return a temporary signed URL.
 
-Thực hiện theo thứ tự:
+Follow these steps in order:
 
-1. **Xác định phạm vi và tài sản:** tên người dùng, tenant, ID hóa đơn, object key, token, URL ký, PDF, audit log và quyền gọi OSS.
-2. **Vẽ DFD tối thiểu:** `Browser → WAF/ALB → API → RDS`, `API → OSS`, `API → RAM/STS`; đánh dấu ranh giới Internet, workload, dữ liệu và identity.
-3. **Lập ít nhất sáu threat scenario theo STRIDE:** giả mạo phiên, thay `invoiceId`, đoán object key, rò URL qua log, lạm dụng STS credential, tạo request tải hàng loạt; bổ sung nguy cơ sửa file hoặc mất audit nếu liên quan.
-4. **Chấm điểm:** nêu giả định về khả năng đoán ID, cơ chế xác thực, quyền role và tác động lộ hóa đơn; xếp hạng ba vấn đề cần xử lý trước.
-5. **Thiết kế kiểm soát:** kiểm tra quyền sở hữu hóa đơn trong RDS bằng danh tính đã xác thực; ký URL sau khi phân quyền; TTL ngắn; bucket private/Block Public Access; role chỉ đọc đúng prefix; hạn chế ghi URL có token vào log.
-6. **Kiểm chứng:** với tài khoản A yêu cầu hóa đơn của B phải thất bại; truy cập object trực tiếp không ký phải thất bại; Pod không được đọc prefix ngoài phạm vi; URL hết hạn không dùng lại được; log không chứa URL ký hay secret nguyên văn.
+1. **Define scope and assets:** username, tenant, invoice ID, object key, token, signed URL, PDF, audit logs, and OSS access permissions.
+2. **Draw a minimal DFD:** `Browser → WAF/ALB → API → RDS`, `API → OSS`, `API → RAM/STS`; mark the Internet, workload, data, and identity boundaries.
+3. **Create at least six STRIDE threat scenarios:** session spoofing, swapping `invoiceId`, guessing object keys, URL leakage via logs, STS credential abuse, bulk download requests; add file tampering or audit loss if relevant.
+4. **Score risks:** state assumptions regarding ID predictability, authentication mechanism, role permissions, and invoice disclosure impact; rank the top three items to fix first.
+5. **Design controls:** verify invoice ownership in RDS using the authenticated identity; sign URL only after authorization; short TTL; private bucket / Block Public Access; read-only role scoped to the exact prefix; avoid logging URLs containing tokens.
+6. **Verify:** account A requesting B's invoice must fail; direct unsigned object access must fail; Pod cannot read out-of-scope prefixes; expired URLs cannot be reused; logs contain no signed URLs or plaintext secrets.
 
-**Sản phẩm bàn giao** là một DFD có tên luồng, một risk register có ID/điểm/owner, một bảng ánh xạ kiểm soát sang kiểm thử, và danh sách rủi ro còn lại. Có thể bổ sung các dòng mẫu như sau:
+**Deliverables** include a DFD with named flows, a risk register with ID/score/owner, a control-to-test mapping table, and a residual risk list. Sample entries can follow this format:
 
 ```text
 ID: INV-01
-Tài sản: PDF hóa đơn của tenant B trên OSS
-Ranh giới: Người dùng A -> API -> RDS/OSS
+Asset: Tenant B's invoice PDF in OSS
+Boundary: User A -> API -> RDS/OSS
 STRIDE: Information Disclosure / Elevation of Privilege
-Kịch bản: API kiểm tra đăng nhập nhưng bỏ qua quyền sở hữu invoiceId
-L=4, I=5, Điểm=20 (rất cao, giả định)
-Kiểm soát: DB query ràng buộc tenant, OSS private, STS role tối thiểu
-Bằng chứng: integration test A không tải được hóa đơn B; OSS ẩn danh bị từ chối
+Scenario: API checks login but skips invoiceId ownership check
+L=4, I=5, Score=20 (very high, assumed)
+Controls: Tenant-scoped DB query, private OSS, least-privilege STS role
+Evidence: Integration test shows A cannot download B's invoice; anonymous OSS access denied
 Owner: Backend + Cloud Security
-Rủi ro còn lại: Đánh giá lại sau kiểm thử và kiểm tra cấu hình thực tế
+Residual risk: Re-evaluate after testing and verifying actual configuration
 ```
 
-**Câu hỏi tự kiểm tra:** Nếu API đã kiểm tra `tenantId` trước khi ký URL nhưng URL ký có thời hạn 24 giờ và bị ghi trong access log, còn đường lộ dữ liệu nào? Điều gì xảy ra khi một Pod bị chiếm dù IAM của người dùng cuối rất chặt? Vì sao `ActionTrail` và log ứng dụng phải được thiết kế song song? Câu trả lời cần chỉ ra **tài sản, đường tấn công, ranh giới, biện pháp và bằng chứng**, thay vì chỉ liệt kê tên sản phẩm.
+**Self-check questions:** If the API already checks `tenantId` before signing the URL, but the signed URL has a 24-hour TTL and is written into access logs, what data exposure paths remain? What happens if a Pod is compromised even though end-user IAM is strict? Why must `ActionTrail` and application logs be designed together? Answers must specify **assets, attack paths, boundaries, controls, and evidence**, rather than just listing product names.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Pitfalls
 
-- **Chỉ vẽ topology mạng:** thiếu luồng quyền, token, secret, tenant, CI/CD và data plane; nên bổ sung danh tính và dữ liệu cho từng mũi tên.
-- **Xem dịch vụ bảo mật là câu trả lời mặc định:** WAF, Cloud Firewall hoặc Security Center không thay thế kiểm soát nghiệp vụ, cấu hình IAM và kiểm thử ứng dụng.
-- **Chỉ xét attacker từ Internet:** bỏ qua insider, credential bị lộ, pipeline bị xâm nhập, Pod bị chiếm và tích hợp bên thứ ba.
-- **Ghi “dùng encryption” mà không nói ai có quyền giải mã:** cần mô tả quyền KMS, quyền đọc dữ liệu, rotation và luồng phục hồi.
-- **Chấm rủi ro nhưng không có owner hoặc bằng chứng:** không thể xác nhận rủi ro giảm hay theo dõi lại khi cấu hình thay đổi.
-- **Cho rằng audit mặc định là đủ:** phải kiểm tra loại event, phạm vi dịch vụ, thời hạn lưu và khả năng truy vết hành động nghiệp vụ.
+- **Drawing only network topology:** missing permission flows, tokens, secrets, tenants, CI/CD, and the data plane; add identity and data annotations to every arrow.
+- **Treating security products as the default answer:** WAF, Cloud Firewall, or Security Center do not replace business-logic controls, IAM configuration, and application testing.
+- **Considering only Internet attackers:** overlooking insiders, leaked credentials, compromised pipelines, compromised Pods, and third-party integrations.
+- **Writing "use encryption" without stating who can decrypt:** describe KMS permissions, data read permissions, rotation, and recovery flows.
+- **Scoring risks without owners or evidence:** makes it impossible to confirm risk reduction or re-verify when configurations change.
+- **Assuming default auditing is sufficient:** check event types, service scope, retention duration, and traceability of business actions.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-Các tài liệu sau giúp tra cứu hành vi thực tế của dịch vụ trước khi triển khai; tính năng, edition và phạm vi hỗ trợ có thể thay đổi theo thời gian:
+The following resources help verify actual service behavior prior to deployment; features, editions, and support scope may change over time:
 
 1. [Alibaba Cloud RAM — Best practices for identity and access control](https://www.alibabacloud.com/help/en/ram/product-overview/best-practices-for-identity-and-access-control).
 2. [ACK — Use RRSA for pod-level access control](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services).
@@ -323,4 +323,4 @@ Các tài liệu sau giúp tra cứu hành vi thực tế của dịch vụ trư
 8. [Alibaba Cloud Security Center — What is Security Center?](https://www.alibabacloud.com/help/en/security-center/what-is-security-center).
 9. [Alibaba Cloud Cloud Config — Compliance packages overview](https://www.alibabacloud.com/help/en/cloud-config/latest/compliance-packages-overview).
 
-Kết quả mong đợi của threat modeling là một **chuỗi có thể truy nguyên: tài sản → luồng/ràng buộc tin cậy → mối đe dọa → mức rủi ro → biện pháp → bằng chứng kiểm chứng → người sở hữu**. Khi chuỗi đó được duy trì cùng thay đổi kiến trúc, nhóm có thể ra quyết định bảo mật có căn cứ trong toàn bộ vòng đời ứng dụng Alibaba Cloud.
+The expected outcome of threat modeling is a **traceable chain: asset → flow/trust boundary → threat → risk level → control → verification evidence → owner**. When that chain is maintained alongside architectural changes, the team can make grounded security decisions throughout the entire Alibaba Cloud application lifecycle.

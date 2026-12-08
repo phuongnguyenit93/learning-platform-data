@@ -1,57 +1,57 @@
-# Gọi block trên vòng lặp sự kiện hoặc trong chuỗi đang chạy
+# Calling block() on the Event Loop or Inside a Running Chain
 
-Trong ứng dụng Java reactive, `Mono` và `Flux` mô tả một quy trình xử lý bất đồng bộ. Các toán tử kết hợp công việc mà không cần giữ một thread để chờ kết quả. Gọi `block()` giữa quy trình đó làm mất lợi ích này: thread hiện tại phải dừng cho đến khi Publisher phát kết quả hoặc kết thúc.
+In reactive Java applications, `Mono` and `Flux` describe an asynchronous processing workflow. Operators combine work without needing to hold onto a thread while waiting for results. Calling `block()` in the middle of that workflow forfeits this benefit: the current thread must stop until the Publisher emits a result or terminates.
 
-Lỗi thường gặp là gọi `block()` trong controller WebFlux, trong `map` hoặc `flatMap`, trong callback của `subscribe`, hoặc trên scheduler dành cho công việc không chặn. Hậu quả có thể là event loop bị chiếm, throughput giảm, queue tăng, timeout dây chuyền và thậm chí deadlock khi công việc đang chờ cần chính thread hoặc scheduler bị chặn.
+A common mistake is calling `block()` inside a WebFlux controller, inside `map` or `flatMap`, inside a `subscribe` callback, or on a scheduler meant for non-blocking work. The consequences can be blocked event loops, reduced throughput, growing queues, cascading timeouts, and even deadlocks when the awaited work requires the very thread or scheduler being blocked.
 
-Bài học này chỉ ra các vị trí nguy hiểm, cách nối Publisher bằng `map`, `flatMap`, `zip` và `then`, cách cô lập API blocking cũ bằng `fromCallable` cùng `boundedElastic`, và trường hợp hiếm hoi có thể chấp nhận chờ đồng bộ ở ranh giới imperative.
+This lesson highlights the dangerous places, shows how to chain Publishers using `map`, `flatMap`, `zip`, and `then`, explains how to isolate legacy blocking APIs with `fromCallable` and `boundedElastic`, and covers the rare cases where synchronous waiting at an imperative boundary is acceptable.
 
-## 1. block() thực sự làm gì?
+## 1. What Does block() Actually Do?
 
-Các phương thức như `Mono.block()`, `Mono.block(Duration)`, `Mono.blockOptional()`, `Flux.blockFirst()` và `Flux.blockLast()` đăng ký vào Publisher rồi chờ thread gọi nhận được kết quả hoặc tín hiệu kết thúc.
+Methods such as `Mono.block()`, `Mono.block(Duration)`, `Mono.blockOptional()`, `Flux.blockFirst()`, and `Flux.blockLast()` subscribe to a Publisher and then block the calling thread until it receives a result or a terminal signal.
 
 ~~~java
 Mono<User> userPublisher = userRepository.findById(userId);
 
-// Thread gọi dừng tại đây cho đến khi Mono phát kết quả hoặc hoàn tất.
+// The calling thread stops here until the Mono emits a result or completes.
 User user = userPublisher.block();
 ~~~
 
-`block()` không biến nguồn thành API đồng bộ an toàn. Nó chỉ tạo một subscription và chờ kết quả trên thread hiện tại. Nếu Publisher cần một thread đang bị giữ để tiếp tục phát tín hiệu, việc chờ có thể làm hệ thống không tiến triển.
+`block()` does not turn a source into a safe synchronous API. It simply creates a subscription and waits for the result on the current thread. If the Publisher needs the currently held thread to continue emitting signals, waiting can prevent the system from making progress.
 
-Cũng cần nhớ:
+Also keep in mind:
 
-- Mỗi lần gọi `block()` tạo một subscription mới. Với Publisher cold, I/O hoặc side effect có thể chạy lại.
-- Nếu `Mono` hoàn tất rỗng, `block()` trả về `null`; `blockOptional()` biểu diễn trường hợp này bằng `Optional.empty()`.
-- Nếu Publisher phát lỗi, lỗi được ném về thread gọi.
-- `block(Duration)` đặt giới hạn thời gian chờ, nhưng không biến thao tác thành non-blocking. Khi timeout, Reactor yêu cầu hủy subscription; việc dừng I/O thực tế còn phụ thuộc nguồn và driver.
-- Với `Flux`, `blockFirst()` và `blockLast()` chờ phần tử tương ứng; chúng không phải cách tiêu thụ stream phù hợp trong một pipeline reactive.
+- Each call to `block()` creates a new subscription. With a cold Publisher, I/O or side effects may run again.
+- If `Mono` completes empty, `block()` returns `null`; `blockOptional()` represents this case as `Optional.empty()`.
+- If the Publisher emits an error, that error is thrown on the calling thread.
+- `block(Duration)` sets a wait timeout, but it does not make the operation non-blocking. On timeout, Reactor requests cancellation of the subscription; whether the underlying I/O actually stops depends on the source and driver.
+- For `Flux`, `blockFirst()` and `blockLast()` wait for the respective element; they are not an appropriate way to consume a stream inside a reactive pipeline.
 
-Một lời gọi blocking ở ranh giới imperative có thể hữu ích trong một chương trình command-line hoặc adapter đồng bộ có kiểm soát. Trong request path reactive, nó thường là dấu hiệu thiết kế sai.
+A blocking call at an imperative boundary can be useful in a command-line program or a controlled synchronous adapter. In a reactive request path, it is usually a sign of a design flaw.
 
-## 2. Vì sao event loop không được phép chờ?
+## 2. Why Must the Event Loop Never Wait?
 
-WebFlux thường dùng một số lượng nhỏ event loop thread để xử lý nhiều kết nối. Event loop nhận sự kiện socket, điều phối đọc/ghi và tiếp tục các callback khi dữ liệu sẵn sàng. Mỗi thread phải quay lại xử lý các kết nối khác thay vì ngồi chờ một database query hoặc HTTP response.
+WebFlux typically uses a small number of event loop threads to handle many connections. The event loop receives socket events, dispatches reads/writes, and resumes callbacks when data is ready. Each thread must return to serving other connections rather than sitting idle waiting on a database query or HTTP response.
 
 ~~~mermaid
 flowchart TD
-    A["Event loop nhận request"] --> B["Chạy handler reactive"]
-    B --> C{"Có gọi block()?"}
-    C -->|Không| D["Đăng ký I/O rồi trả thread về event loop"]
-    D --> E["Event loop xử lý kết nối khác"]
-    E --> F["I/O hoàn tất, callback tiếp tục pipeline"]
-    C -->|Có| G["Thread bị giữ để chờ kết quả"]
-    G --> H["Các kết nối khác phải chờ"]
-    H --> I["Queue và latency tăng"]
+    A["Event loop receives request"] --> B["Run reactive handler"]
+    B --> C{"Does it call block()?"}
+    C -->|No| D["Register I/O and return thread to event loop"]
+    D --> E["Event loop handles other connections"]
+    E --> F["I/O completes, callback resumes pipeline"]
+    C -->|Yes| G["Thread is held waiting for result"]
+    G --> H["Other connections must wait"]
+    H --> I["Queue and latency increase"]
 ~~~
 
-Nếu một event loop bị chặn, những kết nối được gán cho loop đó cũng bị ảnh hưởng. Khi nhiều request cùng gọi `block()`, số thread sẵn có không tăng theo số request; hệ thống có thể giảm throughput dù CPU vẫn chưa đạt mức cao.
+If an event loop thread is blocked, the other connections assigned to that loop are affected as well. When many requests call `block()` concurrently, the number of available threads does not scale with request count; system throughput can drop even while CPU usage remains low.
 
-Một số thread Reactor được đánh dấu là non-blocking. Nếu gọi các blocking API của Reactor trên những thread này, Reactor có thể ném `IllegalStateException` để phát hiện lỗi. Việc không nhận exception không chứng minh lời gọi an toàn: thread vẫn có thể bị chặn trong một môi trường không có cơ chế phát hiện tương ứng.
+Some Reactor threads are marked as non-blocking. If Reactor blocking APIs are called on those threads, Reactor may throw `IllegalStateException` to flag the mistake. Not receiving an exception does not prove the call is safe: a thread can still be blocked in an environment without such detection enabled.
 
-## 3. Không gọi block() trong controller WebFlux
+## 3. Do Not Call block() in a WebFlux Controller
 
-Ví dụ dưới đây chặn thread đang thực thi handler:
+The following example blocks the thread executing the handler:
 
 ~~~java
 @GetMapping("/users/{id}")
@@ -61,9 +61,9 @@ Mono<UserView> getUser(@PathVariable String id) {
 }
 ~~~
 
-Handler khai báo trả về `Mono`, nhưng nó đã chờ kết quả trước khi trả Publisher. Nếu handler chạy trên event loop, thread đó bị giữ trong suốt thời gian truy vấn.
+The handler declares a `Mono` return type, yet it has already waited for the result before returning the Publisher. If the handler runs on an event loop, that thread is held for the entire duration of the query.
 
-Hãy trả về Publisher và để WebFlux subscribe:
+Return the Publisher and let WebFlux subscribe:
 
 ~~~java
 @GetMapping("/users/{id}")
@@ -73,7 +73,7 @@ Mono<UserView> getUser(@PathVariable String id) {
 }
 ~~~
 
-Nếu dữ liệu có thể không tồn tại, hãy định nghĩa rõ hợp đồng empty:
+If data may not exist, define the empty contract explicitly:
 
 ~~~java
 @GetMapping("/users/{id}")
@@ -85,13 +85,13 @@ Mono<ResponseEntity<UserView>> getUser(@PathVariable String id) {
 }
 ~~~
 
-Cách này cho phép server điều phối I/O và phản hồi theo tín hiệu của Publisher. Không cần tự gọi `subscribe()` hoặc `block()` trong controller.
+This approach lets the server schedule I/O and respond according to the Publisher's signals. There is no need to call `subscribe()` or `block()` manually in the controller.
 
-## 4. Không gọi block() trong map hoặc flatMap
+## 4. Do Not Call block() Inside map or flatMap
 
-`map` dành cho phép biến đổi đồng bộ, nhanh trên giá trị hiện có. Nếu hàm bên trong cần gọi một Publisher khác, dùng `flatMap` để nối hai quy trình.
+`map` is meant for fast, synchronous transformations on an already-available value. If the inner function needs to invoke another Publisher, use `flatMap` to connect the two workflows.
 
-Ví dụ sai:
+Wrong example:
 
 ~~~java
 Mono<OrderView> view = orderRepository.findById(orderId)
@@ -101,9 +101,9 @@ Mono<OrderView> view = orderRepository.findById(orderId)
     });
 ~~~
 
-Mapper đang giữ thread phát tín hiệu của `orderRepository` để đợi `inventoryClient`. Nếu mapper chạy trên event loop hoặc scheduler non-blocking, nó chặn nơi Reactor cần tiếp tục xử lý.
+The mapper holds the thread emitting `orderRepository`'s signal to wait for `inventoryClient`. If the mapper runs on an event loop or a non-blocking scheduler, it blocks the very place where Reactor needs to continue processing.
 
-Cách đúng:
+Right approach:
 
 ~~~java
 Mono<OrderView> view = orderRepository.findById(orderId)
@@ -113,15 +113,15 @@ Mono<OrderView> view = orderRepository.findById(orderId)
     );
 ~~~
 
-`flatMap` nhận Publisher con và ghép tín hiệu của Publisher đó vào pipeline cha. Thread không cần chờ đồng bộ; Reactor điều phối subscription và kết quả theo giao thức reactive.
+`flatMap` accepts the inner Publisher and merges its signals into the parent pipeline. The thread does not need to wait synchronously; Reactor coordinates the subscription and result according to the reactive protocol.
 
-Nếu bước tiếp theo chỉ biến đổi một giá trị đã có, giữ `map`. Nếu bước tiếp theo trả về `Mono` hoặc `Flux`, thường dùng `flatMap`, `concatMap` hoặc toán tử kết hợp phù hợp với thứ tự nghiệp vụ.
+If the next step simply transforms a value that is already in hand, keep `map`. If the next step returns a `Mono` or `Flux`, typically use `flatMap`, `concatMap`, or a combination operator matching the business ordering requirement.
 
-## 5. Kết hợp các nguồn độc lập bằng zip
+## 5. Combining Independent Sources with zip
 
-Không cần gọi `block()` lần lượt để lấy hai kết quả độc lập rồi tạo object tổng hợp.
+There is no need to call `block()` sequentially to fetch two independent results and build a composite object.
 
-Ví dụ sai:
+Wrong example:
 
 ~~~java
 User user = userRepository.findById(userId).block();
@@ -130,9 +130,9 @@ List<Order> orders = orderRepository.findByUserId(userId).collectList().block();
 return Mono.just(new Dashboard(user, orders));
 ~~~
 
-Cách viết này tạo hai subscription đồng bộ và giữ thread trong khi chờ từng nguồn.
+This style creates two synchronous subscriptions and holds a thread while waiting for each source.
 
-Hãy kết hợp hai nguồn thành một Publisher:
+Combine both sources into a single Publisher:
 
 ~~~java
 Mono<Dashboard> dashboard = Mono.zip(
@@ -142,13 +142,13 @@ Mono<Dashboard> dashboard = Mono.zip(
 );
 ~~~
 
-`Mono.zip` đợi các nguồn phát giá trị rồi gọi hàm kết hợp. Các nguồn có thể tiến hành bất đồng bộ; pipeline không cần giữ thread gọi để chờ từng nguồn.
+`Mono.zip` waits for the sources to emit values and then invokes the combinator function. The sources can proceed asynchronously; the pipeline does not need to hold the calling thread to wait for each source.
 
-Nếu một nguồn có thể hoàn tất rỗng, hãy xác định ý nghĩa nghiệp vụ trước khi kết hợp. Có thể dùng `defaultIfEmpty` khi giá trị mặc định thực sự hợp lệ hoặc `switchIfEmpty` để phát lỗi miền. Đừng dùng `null` làm giá trị thay thế vì Reactive Streams không cho phép `onNext(null)`.
+If a source can complete empty, define its business meaning before combining. You can use `defaultIfEmpty` when a default value is genuinely valid, or `switchIfEmpty` to emit a domain error. Do not use `null` as a fallback value because Reactive Streams forbids `onNext(null)`.
 
-## 6. Khi chỉ cần chờ nhiều thao tác hoàn tất
+## 6. When You Only Need to Wait for Multiple Operations to Complete
 
-Nếu các thao tác không cần trả về giá trị để ghép, hãy dùng `Mono.when` hoặc `Mono.whenDelayError` thay cho việc block từng thao tác:
+If the operations do not need to return values to combine, use `Mono.when` or `Mono.whenDelayError` instead of blocking each operation:
 
 ~~~java
 Mono<Void> saveAll(Order order, AuditRecord audit) {
@@ -159,15 +159,15 @@ Mono<Void> saveAll(Order order, AuditRecord audit) {
 }
 ~~~
 
-`Mono.when` hoàn tất khi các nguồn hoàn tất và phát lỗi nếu một nguồn lỗi theo semantics của operator. Nếu cần giữ lại lỗi cho đến khi các nguồn khác kết thúc, xem xét `whenDelayError`.
+`Mono.when` completes when all sources complete and emits an error if a source errors according to the operator's semantics. If you need to hold off emitting errors until the other sources finish, consider `whenDelayError`.
 
-Không dùng `Mono.zip` để ghép nhiều `Mono<Void>` rồi mong nhận được tuple: `Mono<Void>` thường hoàn tất rỗng, không phát giá trị để tạo tuple. Chọn operator theo hợp đồng dữ liệu cần nhận.
+Do not use `Mono.zip` to combine multiple `Mono<Void>` instances expecting a tuple: `Mono<Void>` normally completes empty without emitting a value to build a tuple. Choose the operator based on the data contract you need to receive.
 
-## 7. Cô lập API blocking cũ bằng fromCallable
+## 7. Isolating Legacy Blocking APIs with fromCallable
 
-Đôi khi ứng dụng phải gọi thư viện cũ chỉ có phương thức đồng bộ, chẳng hạn JDBC, SDK legacy hoặc file API blocking. Không thể biến phương thức đó thành non-blocking chỉ bằng cách đặt nó trong `Mono.just`.
+Sometimes an application must call an older library that only provides synchronous methods, such as JDBC, a legacy SDK, or a blocking file API. You cannot make that method non-blocking merely by wrapping it in `Mono.just`.
 
-Ví dụ sai:
+Wrong example:
 
 ~~~java
 Mono<Customer> customer = Mono.just(
@@ -175,9 +175,9 @@ Mono<Customer> customer = Mono.just(
 );
 ~~~
 
-Đối số của `Mono.just` được tính ngay khi xây dựng pipeline. Lời gọi blocking xảy ra trước khi subscription bắt đầu, trên thread gọi phương thức.
+The argument to `Mono.just` is evaluated immediately when building the pipeline. The blocking call happens before the subscription begins, on the thread calling the method.
 
-Dùng `Mono.fromCallable` và chuyển lời gọi sang `Schedulers.boundedElastic()`:
+Use `Mono.fromCallable` and offload the call to `Schedulers.boundedElastic()`:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -189,46 +189,46 @@ Mono<Customer> customer = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-`fromCallable` trì hoãn việc gọi phương thức cho đến subscription. `subscribeOn(boundedElastic())` đưa công việc blocking sang scheduler dành cho tác vụ có thể chờ lâu. Event loop được trả về để xử lý request khác.
+`fromCallable` defers invoking the method until subscription time. `subscribeOn(boundedElastic())` moves the blocking work to a scheduler designed for tasks that may wait for a long time. The event loop is returned to handle other requests.
 
-Nếu API legacy trả về một giá trị có thể `null`, `fromCallable` biểu diễn `null` bằng completion rỗng. Hãy xử lý bằng `switchIfEmpty` hoặc `defaultIfEmpty` theo hợp đồng miền.
+If the legacy API returns a nullable value, `fromCallable` represents `null` as an empty completion. Handle it with `switchIfEmpty` or `defaultIfEmpty` per the domain contract.
 
-Đối với một lời gọi blocking duy nhất, đây là mẫu chuyển đổi thông dụng. Không bọc một chuỗi reactive rồi gọi `block()` trong `fromCallable` nếu có thể gọi trực tiếp API blocking gốc; hãy cô lập đúng thao tác blocking cần tích hợp.
+For a single blocking call, this is the standard wrapping pattern. Do not wrap a reactive chain and call `block()` inside `fromCallable` if you can call the underlying blocking API directly; isolate the exact blocking operation that needs integration.
 
-## 8. Chọn scheduler đúng và hiểu giới hạn của nó
+## 8. Choosing the Right Scheduler and Understanding Its Limits
 
-`subscribeOn` ảnh hưởng nơi subscription và nguồn bắt đầu thực thi. `publishOn` chuyển việc xử lý các operator phía sau sang scheduler được chỉ định. Cả hai đều không làm cho một API blocking trở thành non-blocking; chúng chỉ quyết định nơi công việc chạy.
+`subscribeOn` affects where the subscription and source begin executing. `publishOn` switches processing of subsequent operators to the specified scheduler. Neither turns a blocking API into a non-blocking one; they only determine where work runs.
 
-| Loại công việc | Cách tổ chức thường dùng |
+| Work Type | Common Pattern |
 |---|---|
-| I/O reactive không chặn, như R2DBC hoặc WebClient | Giữ pipeline reactive; thường không cần scheduler bổ sung chỉ để “chạy nền”. |
-| API blocking không thể thay thế | `fromCallable(...).subscribeOn(Schedulers.boundedElastic())`. |
-| Tính toán CPU-bound | `publishOn(Schedulers.parallel())` hoặc scheduler CPU chuyên biệt. |
-| Điều phối event loop của server | Không gọi blocking API trên thread đó. |
+| Non-blocking reactive I/O, such as R2DBC or WebClient | Keep the pipeline reactive; usually no extra scheduler is needed just to "run in the background." |
+| Unavoidable blocking API | `fromCallable(...).subscribeOn(Schedulers.boundedElastic())`. |
+| CPU-bound computation | `publishOn(Schedulers.parallel())` or a dedicated CPU scheduler. |
+| Server event loop dispatching | Do not call blocking APIs on that thread. |
 
-Không chuyển một Publisher sang `Schedulers.parallel()` rồi gọi `block()` trong `map`. `parallel` dành cho công việc CPU-bound và các thread của nó được đánh dấu non-blocking; blocking API của Reactor có thể ném exception tại đó.
+Do not switch a Publisher to `Schedulers.parallel()` and then call `block()` inside `map`. `parallel` is meant for CPU-bound work and its threads are marked non-blocking; Reactor's blocking APIs may throw an exception there.
 
-Cũng không nên xem `boundedElastic` là nơi đặt mọi thứ. Scheduler có giới hạn worker và queue. Nếu đẩy nhiều tác vụ blocking hơn capacity, các task sẽ chờ trong queue và latency tăng. Hãy đo và cấu hình giới hạn phù hợp với hệ thống legacy.
+Nor should `boundedElastic` be treated as a dumping ground for everything. The scheduler has worker and queue limits. If you push more blocking tasks than its capacity, tasks will wait in the queue and latency will increase. Measure and configure limits matching the legacy system's capacity.
 
-## 9. Deadlock khi chờ công việc cần cùng scheduler
+## 9. Deadlock When Waiting for Work That Needs the Same Scheduler
 
-Một trường hợp nguy hiểm là thread đang chạy một tác vụ lại block để đợi Publisher cần chính scheduler đó thực thi.
+A dangerous scenario occurs when a thread running a task blocks while waiting for a Publisher that needs that very same scheduler to execute.
 
 ~~~mermaid
 sequenceDiagram
-    participant W as Worker duy nhất
-    participant P as Pipeline ngoài
-    participant I as Publisher bên trong
+    participant W as Single Worker
+    participant P as Outer Pipeline
+    participant I as Inner Publisher
 
-    W->>P: Chạy callback
-    P->>I: Subscribe Publisher con
-    P->>W: block() chờ kết quả
-    Note over W: Worker bị giữ, không thể chạy tác vụ khác
-    I--xW: Cần cùng worker để phát kết quả
-    Note over P,I: Không có tiến triển cho đến khi timeout hoặc bị hủy
+    W->>P: Run callback
+    P->>I: Subscribe inner Publisher
+    P->>W: block() waits for result
+    Note over W: Worker is held, cannot run other tasks
+    I--xW: Needs the same worker to emit result
+    Note over P,I: No progress until timeout or cancellation
 ~~~
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 Mono<String> result =
@@ -241,9 +241,9 @@ Mono<String> result =
         );
 ~~~
 
-Callback `map` chạy trên scheduler single rồi chờ một Publisher có timer cần chính scheduler đó để phát tín hiệu. Thread single bị giữ bởi `block()`, nên timer không thể được xử lý cho đến khi thread được giải phóng. Trên các cấu hình có phát hiện blocking, Reactor có thể ném `IllegalStateException` trước khi tình huống treo kéo dài.
+The `map` callback runs on the single scheduler and then blocks waiting for a Publisher whose timer needs that exact same scheduler to emit a signal. The single thread is held by `block()`, so the timer cannot be processed until the thread is released. In configurations with blocking detection, Reactor may throw `IllegalStateException` before the hang persists.
 
-Nối Publisher con bằng `flatMap` để thread không phải đợi:
+Connect the inner Publisher with `flatMap` so the thread does not have to wait:
 
 ~~~java
 Mono<String> result =
@@ -254,13 +254,13 @@ Mono<String> result =
         );
 ~~~
 
-Ví dụ này cho thấy lý do cần giữ pipeline ở dạng composition: scheduler có thể xử lý tín hiệu khi tác vụ trước đó đã trả quyền điều khiển.
+This example illustrates why the pipeline must remain composed: the scheduler can process signals once the preceding task yields control.
 
-## 10. Không block trong callback subscribe hoặc doOnNext
+## 10. Do Not Block Inside subscribe or doOnNext Callbacks
 
-Các callback của `subscribe`, `doOnNext`, `doOnSuccess` và `doOnEach` thường chạy trên thread đang phát tín hiệu. Gọi API blocking ở đó có thể chặn thread phát dữ liệu.
+Callbacks of `subscribe`, `doOnNext`, `doOnSuccess`, and `doOnEach` typically run on the thread emitting the signal. Calling a blocking API there can block the thread emitting data.
 
-Ví dụ không nên làm:
+Example to avoid:
 
 ~~~java
 source.subscribe(value -> {
@@ -269,7 +269,7 @@ source.subscribe(value -> {
 });
 ~~~
 
-Nếu audit là một bước bắt buộc trong workflow, hãy đưa nó vào pipeline:
+If the audit is a required step in the workflow, bring it into the pipeline:
 
 ~~~java
 Mono<Result> result = source
@@ -279,24 +279,24 @@ Mono<Result> result = source
     );
 ~~~
 
-Nếu chỉ ghi log hoặc metrics, callback nên ngắn và không chờ I/O. Với side effect bất đồng bộ, hãy dùng operator composition để lỗi và cancellation vẫn thuộc cùng pipeline.
+If you are only logging or recording metrics, callbacks should be short and never wait on I/O. For asynchronous side effects, use operator composition so errors and cancellation remain part of the same pipeline.
 
-Cũng tránh gọi `subscribe()` lồng nhau trong phương thức nghiệp vụ để khởi chạy Publisher con rồi bỏ qua kết quả. Subscription tách rời khiến caller không thể điều phối lỗi, cancellation hoặc thời điểm hoàn tất của công việc con.
+Also avoid calling nested `subscribe()` inside business methods just to kick off an inner Publisher and discard the result. A detached subscription prevents the caller from coordinating errors, cancellation, or completion timing of the inner work.
 
-## 11. Dùng block chỉ tại ranh giới imperative có kiểm soát
+## 11. Use block() Only at Controlled Imperative Boundaries
 
-Có những chương trình không có runtime reactive bên ngoài, chẳng hạn CLI, migration utility hoặc adapter phải trả về kiểu đồng bộ. Ở ranh giới đó, việc chờ kết quả có thể là một lựa chọn có chủ đích.
+There are programs without an external reactive runtime, such as CLIs, migration utilities, or adapters that must return a synchronous type. At that boundary, waiting for the result can be a deliberate choice.
 
-Nếu buộc phải chờ:
+If waiting is unavoidable:
 
-- Chỉ thực hiện trên thread dành cho caller imperative, không phải event loop hoặc scheduler non-blocking.
-- Đặt timeout hữu hạn bằng `block(Duration)` để không chờ vô hạn.
-- Xác định cách xử lý `Mono.empty()` và lỗi.
-- Hiểu rằng mỗi lần gọi `block` tạo subscription mới.
-- Không giữ lock hoặc transaction không cần thiết trong lúc chờ.
-- Xác minh cancellation của nguồn khi timeout có thể dừng công việc thực tế hay không.
+- Perform it only on a thread belonging to an imperative caller, never on an event loop or non-blocking scheduler.
+- Set a finite timeout using `block(Duration)` so it never waits indefinitely.
+- Define how `Mono.empty()` and errors are handled.
+- Understand that each call to `block` creates a new subscription.
+- Do not hold locks or transactions unnecessarily while waiting.
+- Verify whether cancelling the source on timeout actually stops the underlying work.
 
-Ví dụ ở một adapter đồng bộ được gọi từ worker thread chuyên dụng:
+Example in a synchronous adapter called from a dedicated worker thread:
 
 ~~~java
 User loadUserForLegacyCaller(String userId) {
@@ -305,20 +305,20 @@ User loadUserForLegacyCaller(String userId) {
 }
 ~~~
 
-Đoạn này là ranh giới chuyển từ reactive sang imperative; caller phải bảo đảm phương thức không được gọi từ event loop hoặc thread non-blocking. Nếu API imperative có thể chấp nhận `CompletableFuture`, `Mono.toFuture()` thường giúp giữ bất đồng bộ xuyên qua ranh giới mà không cần chờ.
+This is a boundary converting from reactive to imperative; the caller must ensure the method is never invoked from an event loop or non-blocking thread. If the imperative API can accept a `CompletableFuture`, `Mono.toFuture()` often preserves asynchrony across the boundary without blocking.
 
-Không đặt `block()` vào controller WebFlux, repository reactive, service reactive hoặc callback của pipeline chỉ vì một tầng gọi muốn nhận giá trị trực tiếp. Hãy để tầng ngoài cùng chịu trách nhiệm chọn cách tiêu thụ.
+Do not put `block()` into a WebFlux controller, reactive repository, reactive service, or pipeline callback merely because a calling layer wants a direct value. Let the outermost layer bear responsibility for choosing how to consume the result.
 
-## 12. Chuyển sang CompletableFuture mà không chờ đồng bộ
+## 12. Converting to CompletableFuture Without Synchronous Waiting
 
-Nếu một API tích hợp yêu cầu `CompletableFuture`, có thể chuyển `Mono` bằng `toFuture()`:
+If an integration API requires a `CompletableFuture`, you can convert a `Mono` using `toFuture()`:
 
 ~~~java
 CompletableFuture<User> future =
     userService.findById(userId).toFuture();
 ~~~
 
-`toFuture()` đăng ký vào Mono và trả về một future. Caller có thể nối tiếp bằng `thenApply`, `thenCompose` hoặc `thenCombine` mà không gọi `get()`:
+`toFuture()` subscribes to the Mono and returns a future. The caller can chain subsequent steps with `thenApply`, `thenCompose`, or `thenCombine` without calling `get()`:
 
 ~~~java
 CompletableFuture<UserView> view =
@@ -327,18 +327,18 @@ CompletableFuture<UserView> view =
         .thenApply(UserView::from);
 ~~~
 
-Nếu cần chuyển từ `CompletableFuture` vào Reactor, dùng `Mono.fromFuture`. Không gọi `join()` để lấy kết quả trước khi tạo Mono:
+If you need to convert from a `CompletableFuture` into Reactor, use `Mono.fromFuture`. Do not call `join()` to get the result before creating the Mono:
 
 ~~~java
 Mono<User> user =
     Mono.fromFuture(() -> legacyClient.findUserAsync(userId));
 ~~~
 
-Supplier trì hoãn việc tạo future đến lúc subscription. Cách này giữ pipeline lazy nếu client bắt đầu công việc ngay khi tạo future.
+The supplier defers creating the future until subscription time. This keeps the pipeline lazy if the client starts work as soon as the future is created.
 
-## 13. Kiểm thử mà không cần block trong pipeline
+## 13. Testing Without Blocking Inside the Pipeline
 
-Dùng `StepVerifier` để xác minh giá trị, empty, lỗi và completion. `verifyComplete()` chờ terminal signal ở test harness; không cần gọi `block()` trong logic ứng dụng.
+Use `StepVerifier` to verify values, empty completions, errors, and completion. `verifyComplete()` awaits the terminal signal in the test harness; there is no need to call `block()` inside application logic.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -346,7 +346,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 @Test
-void serviceKetHopPublisherCon() {
+void serviceComposesInnerPublisher() {
     Mono<String> result = Mono.just("order-1")
         .flatMap(orderId ->
             Mono.just(orderId + "-checked")
@@ -358,7 +358,7 @@ void serviceKetHopPublisherCon() {
 }
 ~~~
 
-Có thể kiểm tra rằng API blocking chỉ chạy khi có subscription và chạy trên scheduler dự kiến:
+You can verify that a blocking API only runs on subscription and executes on the intended scheduler:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -369,7 +369,7 @@ import reactor.test.StepVerifier;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Test
-void blockingApiChayTrenSchedulerDuocCachLy() {
+void blockingApiRunsOnIsolatedScheduler() {
     AtomicReference<String> executingThread = new AtomicReference<>();
     Scheduler io = Schedulers.newBoundedElastic(2, 10, "blocking-test");
 
@@ -391,36 +391,35 @@ void blockingApiChayTrenSchedulerDuocCachLy() {
 }
 ~~~
 
-Ví dụ tạo scheduler có tên riêng để kiểm tra điểm thực thi và dispose scheduler sau test. Trong ứng dụng, scheduler nên được quản lý ở vòng đời bean hoặc thành phần sở hữu thay vì tạo mới cho từng request.
+This example creates a named scheduler to verify the execution thread and disposes it after the test. In an application, schedulers should be managed as part of a bean or owning component's lifecycle rather than created per request.
 
-## 14. Những lời gọi cần rà soát trong code review
+## 14. Calls to Inspect During Code Review
 
-| Dấu hiệu | Rủi ro | Hướng sửa |
+| Smell | Risk | Fix |
 |---|---|---|
-| `block()` trong WebFlux controller | Chặn event loop | Trả về `Mono` hoặc `Flux`. |
-| `block()` trong `map` | Chờ Publisher con trên thread phát tín hiệu | Dùng `flatMap`. |
-| `block()` trong `doOnNext` hoặc `subscribe` | Chặn callback và tách side effect khỏi pipeline | Nối side effect bằng operator. |
-| `Mono.just(blockingCall())` | Blocking xảy ra ngay khi dựng pipeline | Dùng `fromCallable` và `boundedElastic`. |
-| `future.join()` hoặc `future.get()` trong handler | Chờ đồng bộ trên request thread | Dùng `Mono.fromFuture` hoặc giữ `CompletableFuture`. |
-| `block()` trên `single` hoặc `parallel` | Có thể bị Reactor từ chối hoặc gây starvation | Tránh blocking; cô lập API blocking trên `boundedElastic`. |
-| Gọi `block()` nhiều lần trên cùng cold Publisher | Tạo nhiều subscription và có thể lặp I/O | Kết hợp một lần bằng `zip` hoặc chia sẻ kết quả có chủ đích. |
-| Dùng `block(Duration)` như cách chữa mọi vấn đề | Timeout không làm API trở thành non-blocking | Sửa composition và quản lý cancellation. |
+| `block()` in a WebFlux controller | Blocks the event loop | Return `Mono` or `Flux`. |
+| `block()` inside `map` | Waits on inner Publisher on the signal-emitting thread | Use `flatMap`. |
+| `block()` in `doOnNext` or `subscribe` | Blocks callback and detaches side effect from pipeline | Compose side effect with operators. |
+| `Mono.just(blockingCall())` | Blocking happens immediately when building pipeline | Use `fromCallable` and `boundedElastic`. |
+| `future.join()` or `future.get()` in handler | Synchronous wait on request thread | Use `Mono.fromFuture` or stay with `CompletableFuture`. |
+| `block()` on `single` or `parallel` | May be rejected by Reactor or cause starvation | Avoid blocking; isolate blocking APIs on `boundedElastic`. |
+| Multiple `block()` calls on the same cold Publisher | Creates multiple subscriptions and may repeat I/O | Combine once with `zip` or share results intentionally. |
+| Using `block(Duration)` as a universal fix | Timeout does not make the API non-blocking | Fix composition and manage cancellation. |
 
-Trong code review, tìm cả các biến thể blocking: `block`, `blockOptional`, `blockFirst`, `blockLast`, `toIterable`, `toStream`, `Future.get`, `CompletableFuture.join`, `CountDownLatch.await` và các API đồng bộ tương tự. Xem xét thread nơi chúng được gọi, không chỉ tên phương thức chứa chúng.
+During code review, look for all blocking variants: `block`, `blockOptional`, `blockFirst`, `blockLast`, `toIterable`, `toStream`, `Future.get`, `CompletableFuture.join`, `CountDownLatch.await`, and similar synchronous APIs. Inspect the thread on which they are called, not just the name of the method containing them.
 
-## 15. Checklist giữ pipeline không chặn
+## 15. Checklist for Keeping Pipelines Non-Blocking
 
-Trước khi chấp nhận một thay đổi reactive, hãy kiểm tra:
+Before approving a reactive change, check:
 
-1. Controller và service reactive có trả về Publisher thay vì chờ kết quả không?
-2. Mọi lời gọi trả về `Mono` hoặc `Flux` được kết hợp bằng operator phù hợp không?
-3. `map` chỉ làm phép biến đổi đồng bộ, còn Publisher con được nối bằng `flatMap` hoặc operator tương ứng không?
-4. API blocking cũ có được đặt trong `fromCallable` và chạy trên scheduler phù hợp không?
-5. Không có `block`, `get`, `join` hoặc `await` trên event loop và scheduler non-blocking không?
-6. Có tránh subscription lồng nhau và side effect detached không?
-7. Empty, lỗi, timeout và cancellation có chính sách rõ ràng không?
-8. Nếu bắt buộc có ranh giới imperative, nó có thread riêng và timeout hữu hạn không?
-9. Test dùng `StepVerifier` để kiểm tra tín hiệu thay vì block trong code nghiệp vụ không?
+1. Do reactive controllers and services return Publishers instead of waiting for results?
+2. Is every call returning `Mono` or `Flux` combined with the appropriate operator?
+3. Does `map` perform only synchronous transformations, while inner Publishers are chained with `flatMap` or an equivalent operator?
+4. Are legacy blocking APIs wrapped in `fromCallable` and executed on an appropriate scheduler?
+5. Are event loops and non-blocking schedulers free of `block`, `get`, `join`, or `await`?
+6. Have nested subscriptions and detached side effects been avoided?
+7. Are empty, error, timeout, and cancellation policies clearly defined?
+8. If an imperative boundary is unavoidable, does it have a dedicated thread and a finite timeout?
+9. Do tests use `StepVerifier` to assert signals instead of calling `block` in business code?
 
-Reactive Programming chỉ giữ được khả năng mở rộng khi thread không bị giữ để chờ những công việc vốn đã bất đồng bộ. Hãy kết hợp Publisher bằng `map`, `flatMap`, `zip` và `then`; cô lập API blocking bằng `fromCallable` cùng `boundedElastic`; và chỉ dùng `block` tại ranh giới imperative có kiểm soát. Việc rà soát đúng thread thực thi, vòng đời subscription và cancellation giúp tránh event loop starvation, scheduler starvation và deadlock trong ứng dụng Java reactive.
-
+Reactive Programming preserves scalability only when threads are not held waiting on work that is already asynchronous. Compose Publishers with `map`, `flatMap`, `zip`, and `then`; isolate blocking APIs with `fromCallable` and `boundedElastic`; and use `block` only at controlled imperative boundaries. Reviewing execution threads, subscription lifecycles, and cancellation properly prevents event loop starvation, scheduler starvation, and deadlocks in reactive Java applications.

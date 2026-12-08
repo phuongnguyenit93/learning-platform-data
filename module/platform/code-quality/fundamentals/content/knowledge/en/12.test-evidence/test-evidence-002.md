@@ -1,165 +1,165 @@
-# Chọn cấp kiểm thử theo rủi ro và chi phí phản hồi
+# Choosing Test Levels Based on Risk and Feedback Cost
 
-> **Chương:** Bằng chứng kiểm thử  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Test Evidence  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **bằng chứng kiểm thử** giúp đánh giá tính đúng đắn và độ tin cậy của mã, nhưng không đồng nghĩa với lời bảo đảm “không có lỗi”.
-2. Phân biệt kiểm thử **đơn vị (unit)**, **thành phần (component)**, **tích hợp (integration)**, **hợp đồng (contract)** và **đầu cuối (end-to-end, E2E)** theo **ranh giới được kiểm tra**, không chỉ theo tên thư mục test.
-3. Ước lượng mức ưu tiên của một rủi ro bằng xác suất, tác động và mức độ phơi nhiễm, đồng thời đánh giá chi phí và tốc độ phản hồi của từng cấp kiểm thử.
-4. Chọn **cấp kiểm thử thấp nhất có đủ khả năng phát hiện loại lỗi đang quan tâm**, rồi bổ sung kiểm thử ở ranh giới thật nếu các giả định giữa hệ thống là nguồn rủi ro.
-5. Đề xuất chiến lược kiểm thử cân đối cho một luồng Java có tính giá, lưu cơ sở dữ liệu và gọi dịch vụ thanh toán.
-6. Đọc kết quả CI, độ bao phủ, tính ổn định của test và dữ liệu thử để nhận định **bằng chứng hỗ trợ khẳng định nào, chưa hỗ trợ khẳng định nào**.
+1. Explain why **test evidence** helps assess the correctness and reliability of code, yet does not equate to a “zero-defect” guarantee.
+2. Distinguish **unit**, **component**, **integration**, **contract**, and **end-to-end (E2E)** testing by the **boundary under test**, not merely by test directory names.
+3. Estimate the priority of a risk using likelihood, impact, and exposure, while evaluating the cost and feedback speed of each test level.
+4. Choose the **lowest test level capable of reliably detecting the target defect**, then add tests at real boundaries when assumptions between systems are a source of risk.
+5. Propose a balanced test strategy for a Java flow involving price calculation, database persistence, and payment service calls.
+6. Read CI results, coverage, test stability, and test data to judge **which claims the evidence supports and which it does not yet support**.
 
-## 1. Kiểm thử cung cấp bằng chứng, không cung cấp sự chắc chắn tuyệt đối
+## 1. Testing provides evidence, not absolute certainty
 
-Một bộ test xanh có thể cho biết: **trong những kịch bản được thực thi, trên môi trường và cấu hình đã dùng, chương trình tạo ra kết quả phù hợp với kỳ vọng trong test**. Nó không tự chứng minh mọi đầu vào, mọi tình trạng hạ tầng hoặc mọi cách sử dụng trong tương lai đều đúng.
+A passing test suite tells us: **in the executed scenarios, on the environment and configuration used, the program produced results matching the expectations in the tests**. It does not automatically prove that all inputs, all infrastructure conditions, or all future usage patterns are correct.
 
-Hãy xem một API tạo đơn hàng:
+Consider an order creation API:
 
-- Unit test xác minh giảm giá VIP 10% trên tổng từ 1.000.000 VND trở lên.
-- Integration test xác minh đơn hàng được lưu đúng trong cơ sở dữ liệu thật.
-- Contract test xác minh HTTP request và JSON response giữ đúng hợp đồng.
-- E2E test xác minh người dùng có thể đặt hàng từ giao diện tới trạng thái xác nhận.
+- Unit tests verify a 10% VIP discount on subtotals of 1,000,000 VND or more.
+- Integration tests verify that orders are persisted properly in a real database.
+- Contract tests verify that HTTP requests and JSON responses adhere to the contract.
+- E2E tests verify that a user can place an order from the UI through to the confirmed state.
 
-Các phép thử này **hỗ trợ những khẳng định khác nhau**. Unit test của công thức không kiểm tra được schema database; E2E thành công một lượt không chứng minh mọi giá trị biên của phép tính.
+These checks **support different claims**. Unit tests on the formula do not check the database schema; one passing E2E run does not prove every boundary value of the calculation.
 
-### Chất lượng của bằng chứng phụ thuộc vào câu hỏi
+### The quality of evidence depends on the question
 
-Một bài test có giá trị khi có thể trả lời bốn câu hỏi:
+A test is valuable when it can answer four questions:
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 | --- | --- |
-| **Rủi ro nào đang được kiểm soát?** | Đơn áp dụng khuyến mãi có thể bị tính thiếu 1 đồng khi làm tròn |
-| **Hành vi nào là đúng?** | Số tiền cuối phải theo quy tắc làm tròn đã xác nhận |
-| **Test quan sát ở đâu?** | Kết quả của hàm tính giá, bản ghi DB hoặc phản hồi thanh toán |
-| **Test có thể bỏ sót điều gì?** | Test đơn vị không xác nhận JSON, transaction hay cổng thanh toán thật |
+| **What risk is being controlled?** | An order with a promotion could be off by 1 VND due to rounding |
+| **What behavior is correct?** | The final amount must follow the confirmed rounding rule |
+| **Where does the test observe?** | Return value of the pricing function, DB record, or payment response |
+| **What might the test miss?** | A unit test does not verify JSON, transactions, or the real payment gateway |
 
-Đặt mục tiêu theo **rủi ro cần phát hiện** tốt hơn đặt mục tiêu “mỗi phương thức phải có ít nhất một test”. Cùng một logic có thể cần vài bài test đơn vị cho trường hợp biên và một bài test tích hợp tại điểm kết nối quan trọng.
+Setting goals by **risks to detect** is better than setting a goal like “every method must have at least one test”. The same logic might need several unit tests for boundary cases and one integration test at a critical connection point.
 
-## 2. Phân biệt cấp kiểm thử bằng ranh giới quan sát
+## 2. Distinguishing test levels by observed boundary
 
-Tên gọi khác nhau giữa các nhóm và framework. Để tránh tranh luận về nhãn, hãy hỏi: **Những thành phần thật nào đang tham gia? Phụ thuộc nào đã được thay bằng test double? Kết quả được quan sát ở ranh giới nào?**
+Names vary across teams and frameworks. To avoid debating labels, ask: **Which real components are participating? Which dependencies were replaced with test doubles? At which boundary is the outcome observed?**
 
-| Cấp/kiểu kiểm thử | Phạm vi thường gặp | Lỗi phát hiện hiệu quả | Chi phí hoặc giới hạn thường gặp |
+| Test level/type | Typical scope | Defects detected effectively | Typical cost or limitation |
 | --- | --- | --- | --- |
-| **Unit test** | Một đơn vị logic, dùng dữ liệu hoặc dependency được kiểm soát | Công thức, điều kiện, biến đổi, trạng thái biên | Không chứng minh tích hợp với DB, mạng hay cấu hình thật |
-| **Component/service test** | Một thành phần ở ranh giới công khai, có thể giả lập phụ thuộc bên ngoài | Điều phối, validation, ánh xạ lỗi, tương tác giữa các lớp của thành phần | Kết quả có thể phụ thuộc giả định trong fake/mock |
-| **Integration test** | Hai hoặc nhiều phần thật: Java–database, HTTP client–server thử nghiệm, message broker | Mapping, transaction, constraint, serialize, wiring, timeout | Thiết lập môi trường và cô lập dữ liệu tốn hơn |
-| **Contract test** | Hợp đồng giữa bên cung cấp và bên tiêu thụ | Trường JSON, kiểu, mã lỗi, khả năng đọc/ghi giữa phiên bản | Chỉ hiệu quả nếu hợp đồng phản ánh cách dùng thực tế |
-| **E2E/system test** | Một hành trình chạy qua nhiều thành phần và điểm vào thực | Sai cấu hình, routing, quyền, thiếu liên kết trong hành trình | Chậm, khó chẩn đoán và dễ chịu tác động môi trường |
-| **Kiểm thử phi chức năng có mục tiêu** | Tải, bảo mật, tính chịu lỗi, accessibility... | Lỗi xuất hiện ở điều kiện phi chức năng | Có thể cần môi trường/tiêu chí chuyên biệt, không thể thay thế bằng số lượng unit test |
+| **Unit test** | A single unit of logic using controlled data or dependencies | Formulas, conditions, transformations, boundary states | Does not prove integration with real DB, network, or config |
+| **Component/service test** | A component at its public boundary, potentially mocking external dependencies | Orchestration, validation, error mapping, interaction across classes in the component | Results can depend on assumptions baked into fakes/mocks |
+| **Integration test** | Two or more real parts: Java–database, test HTTP client–server, message broker | Mapping, transactions, constraints, serialization, wiring, timeouts | Environment setup and data isolation cost more |
+| **Contract test** | The agreement between provider and consumer | JSON fields, types, error codes, cross-version serialization compatibility | Effective only if the contract reflects actual usage |
+| **E2E/system test** | A journey running across multiple components and a real entry point | Misconfiguration, routing, permissions, missing links in the journey | Slow, harder to diagnose, and sensitive to environment fluctuations |
+| **Targeted non-functional testing** | Load, security, fault tolerance, accessibility, etc. | Defects surfacing under non-functional conditions | May require specialized environments/criteria; cannot be replaced by unit test volume |
 
-Đây không phải thang bậc duy nhất: **contract test có thể được thực hiện như một dạng integration test**, và **component test có thể dùng database thật**. Ranh giới thực thi và hành vi quan sát được quan trọng hơn nhãn “unit” hay “integration”.
+This is not a single rigid ladder: **contract tests can be implemented as a form of integration test**, and **component tests can use a real database**. The execution boundary and observable behavior matter more than the label “unit” or “integration”.
 
-### Chiều ngang khác với cấp kiểm thử
+### Cross-cutting techniques differ from test levels
 
-Một số kỹ thuật có thể áp dụng ở nhiều cấp:
+Several techniques can be applied across multiple levels:
 
-- **Example-based test:** đưa đầu vào cụ thể, khẳng định kết quả cụ thể.
-- **Property-based test:** sinh nhiều đầu vào hợp lệ để kiểm tra thuộc tính tổng quát.
-- **Mutation testing:** cố ý thay đổi nhỏ mã sản phẩm để xem test có phát hiện được không.
-- **Fuzz testing:** thử đầu vào bất thường để tìm lỗi xử lý, crash hoặc vi phạm bất biến.
-- **Exploratory testing:** người kiểm thử chủ động học hệ thống và điều chỉnh kịch bản dựa trên quan sát.
+- **Example-based testing:** supplying specific inputs and asserting specific outputs.
+- **Property-based testing:** generating many valid inputs to check general properties.
+- **Mutation testing:** deliberately introducing small changes into production code to see if tests detect them.
+- **Fuzz testing:** feeding unusual inputs to find handling bugs, crashes, or invariant violations.
+- **Exploratory testing:** testers actively learning the system and adapting scenarios based on observations.
 
-Đừng nhầm **cấp test** (ranh giới chạy) với **kỹ thuật test** (cách tạo trường hợp/kỳ vọng) hoặc **loại rủi ro** (bảo mật, hiệu năng, tính đúng đắn, khả năng phục hồi).
+Do not confuse **test level** (execution boundary) with **test technique** (how cases/expectations are constructed) or **risk type** (security, performance, correctness, resilience).
 
-## 3. Bài toán chọn cấp: giảm rủi ro với thời gian phản hồi chấp nhận được
+## 3. The level-selection problem: reducing risk with acceptable feedback time
 
-Trong một dự án thực tế, thời gian và tài nguyên kiểm thử luôn hữu hạn. Kiểm thử quá ít khiến lỗi quan trọng đến môi trường thật; kiểm thử mọi thứ qua E2E có thể làm vòng phản hồi chậm và khó tìm nguyên nhân.
+In a real project, testing time and resources are always finite. Testing too little lets critical bugs reach production; testing everything via E2E makes feedback loops slow and root-cause diagnosis difficult.
 
-Một cách nghĩ thực dụng:
+A pragmatic mindset:
 
-> **Chọn cấp thấp nhất có khả năng phát hiện lỗi đang quan tâm với bằng chứng đủ tin cậy; thêm kiểm thử ở ranh giới thật khi rủi ro nằm ở sự kết nối giữa các phần.**
+> **Choose the lowest level capable of detecting the target defect with sufficiently reliable evidence; add tests at real boundaries when risk lies in the connection between parts.**
 
-Ví dụ:
+Examples:
 
-- Sai dấu `>=` ở ngưỡng khuyến mãi: một **unit test** ngắn có thể phát hiện trực tiếp.
-- DB không lưu được trạng thái vì ràng buộc unique hoặc transaction: cần **integration test với database**.
-- Client cũ không đọc được trường JSON mới: cần **contract test** và có thể test serialization thực.
-- Người dùng không thể hoàn tất đơn vì auth cookie, routing hoặc màn hình thanh toán: cần **E2E trên hành trình đại diện**.
+- Wrong `>=` operator at a promotion threshold: a short **unit test** detects it directly.
+- DB fails to save state due to a unique constraint or transaction issue: requires an **integration test with the database**.
+- Older client fails to parse a new JSON field: requires a **contract test** and possibly real serialization tests.
+- Users cannot complete checkout due to auth cookies, routing, or the payment screen: requires an **E2E test on a representative journey**.
 
-Không nên nâng cấp độ test chỉ vì cho rằng test “càng gần production càng tốt”. Một lỗi công thức rõ ràng thường được báo nhanh và chẩn đoán tốt hơn ở unit test. Nhưng cũng không được dùng unit test để thay bằng chứng mà nó không thể cung cấp.
+Do not escalate test levels merely on the assumption that “closer to production is always better”. A clear formula bug is typically reported faster and diagnosed more cleanly in a unit test. Yet do not use unit tests as a substitute for evidence they cannot provide.
 
-### Hai đại lượng quan trọng
+### Two key quantities
 
-**Rủi ro** liên quan tới khả năng xuất hiện lỗi và thiệt hại nếu lỗi xảy ra. **Chi phí phản hồi** bao gồm thời gian chạy, thiết lập môi trường, chẩn đoán, sửa test và chờ tín hiệu đáng tin cậy.
+**Risk** relates to the likelihood of a defect occurring and the damage if it does. **Feedback cost** includes execution time, environment setup, diagnosis, fixing tests, and waiting for a trustworthy signal.
 
-Hai đại lượng có thể thay đổi theo kiến trúc, hạ tầng CI, loại dependency và kinh nghiệm nhóm. Đánh giá dựa vào dữ liệu của nhóm tốt hơn sao chép một ngưỡng thời gian từ dự án khác.
+Both quantities vary by architecture, CI infrastructure, dependency types, and team experience. Evaluating based on your own team's data is better than copying a time threshold from another project.
 
-## 4. Ưu tiên theo rủi ro thay vì phân bổ đều test
+## 4. Prioritizing by risk instead of spreading tests evenly
 
-Có thể bắt đầu bằng cách liệt kê các tình huống hỏng rồi đánh giá ba yếu tố:
+You can start by listing failure scenarios and evaluating three factors:
 
-1. **Khả năng xảy ra:** mã thường thay đổi, thuật toán phức tạp, có lỗi lịch sử, dữ liệu đầu vào đa dạng hay phụ thuộc không ổn định?
-2. **Tác động:** sai số tiền, sai quyền truy cập, mất dữ liệu, downtime, ảnh hưởng khách hàng hay chỉ lỗi hiển thị ít quan trọng?
-3. **Mức độ phơi nhiễm:** chức năng có được dùng thường xuyên, ở nhiều tenant/khách hàng, hay là một quy trình hiếm?
+1. **Likelihood:** Does the code change often, involve complex algorithms, have a history of bugs, face diverse inputs, or rely on unstable dependencies?
+2. **Impact:** Incorrect monetary amounts, broken access control, data loss, downtime, customer harm, or only a minor display flaw?
+3. **Exposure:** Is the feature used frequently, across many tenants/customers, or is it a rare workflow?
 
-Một bảng chấm điểm định tính có thể dùng mức `1–3` cho mỗi tiêu chí, rồi xếp thứ tự các rủi ro. Ví dụ minh họa, **không phải chuẩn công nghiệp hoặc xác suất đo lường**:
+A qualitative scoring table can use a `1–3` scale for each criterion to rank risks. Illustrative example, **not an industry standard or measured probability**:
 
-| Tình huống hỏng | Khả năng (1–3) | Tác động (1–3) | Phơi nhiễm (1–3) | Điểm gợi ý |
+| Failure scenario | Likelihood (1–3) | Impact (1–3) | Exposure (1–3) | Suggested score |
 | --- | ---: | ---: | ---: | ---: |
-| Khách thấy sai nhãn màu của nút phụ | 2 | 1 | 1 | 2 |
-| VIP đúng ngưỡng không nhận giảm giá | 2 | 2 | 3 | 12 |
-| Một lệnh thanh toán bị gửi hai lần sau timeout | 2 | 3 | 3 | 18 |
-| Người dùng xem đơn của người khác qua ID | 2 | 3 | 3 | 18 |
-| Báo cáo ngày loại sự kiện cuối ngày | 2 | 2 | 2 | 8 |
+| Customer sees wrong color label on secondary button | 2 | 1 | 1 | 2 |
+| VIP at exact threshold misses discount | 2 | 2 | 3 | 12 |
+| Payment request is sent twice after timeout | 2 | 3 | 3 | 18 |
+| User views another user's order via ID | 2 | 3 | 3 | 18 |
+| Daily report drops end-of-day events | 2 | 2 | 2 | 8 |
 
-Điểm được tính bằng phép nhân ba mức chỉ để **sắp thứ tự thảo luận**. Những mức 1, 2, 3 không phải xác suất thực; điểm 18 không có nghĩa “rủi ro lớn gấp chín lần điểm 2”. Khi có dữ liệu đáng tin, nhóm có thể dùng ước lượng xác suất và tổn thất cụ thể, nhưng không nên tạo độ chính xác giả từ bảng chấm định tính.
+Multiplying the three levels is only meant to **order the discussion**. Ratings of 1, 2, and 3 are not actual probabilities; a score of 18 does not mean “nine times the risk of a score of 2”. When reliable data is available, teams can use concrete probability and loss estimates, without inventing false precision from a qualitative scoring table.
 
-### Ưu tiên kiểm thử dựa trên rủi ro như thế nào?
+### How to prioritize testing based on risk
 
-- **Tác động cao, dễ xảy ra:** cần bằng chứng ở đúng ranh giới, thường nhiều hơn một cấp nếu có side effect quan trọng.
-- **Tác động cao, khó tái hiện:** cần test fault injection, điều kiện cạnh tranh, rollback hoặc diễn tập khôi phục phù hợp.
-- **Tác động thấp, đường đi đơn giản:** một kiểm thử nhẹ, type check hoặc review có thể đủ theo chính sách nhóm.
-- **Thay đổi nhiều:** nên đặt một vòng kiểm thử nhanh gần người sửa, vì lỗi hồi quy dễ xảy ra trong những phần này.
-- **Thay đổi hiếm nhưng rất nguy hiểm:** vẫn có thể cần test chuyên biệt, dù số lần chạy ít hơn hoặc phải thực thi theo lịch.
+- **High impact, likely:** requires evidence at the exact boundary, often at more than one level if important side effects exist.
+- **High impact, hard to reproduce:** requires fault injection, race-condition testing, rollback checks, or appropriate recovery drills.
+- **Low impact, simple path:** lightweight tests, type checks, or code review may suffice depending on team policy.
+- **Frequently changing:** place a fast test loop close to the developer, since regressions easily occur in these areas.
+- **Rarely changing but very dangerous:** still likely needs dedicated tests, even if run less frequently or on a schedule.
 
-Không nên chỉ hỏi “test nào chạy nhanh nhất” mà bỏ qua **khả năng phát hiện**. Một bài test cực nhanh nhưng hoàn toàn mock phần dễ sai nhất có giá trị hạn chế với rủi ro tích hợp.
+Do not ask only “which test runs fastest?” while ignoring **detection capability**. An ultra-fast test that completely mocks the most failure-prone part has limited value for integration risks.
 
-## 5. Chi phí phản hồi gồm những gì?
+## 5. What makes up feedback cost?
 
-“Chạy 2 giây” không phải toàn bộ chi phí của một test. Tín hiệu hữu ích phải đến đủ sớm, đủ ổn định và chỉ rõ nơi cần sửa.
+“Runs in 2 seconds” is not the full cost of a test. A useful signal must arrive early enough, stay stable, and pinpoint what needs fixing.
 
-| Thành phần chi phí | Ví dụ | Ảnh hưởng |
+| Cost component | Example | Impact |
 | --- | --- | --- |
-| **Thời gian thực thi** | 30 ms cho hàm tính giá, vài phút cho E2E nhiều trình duyệt | Developer chờ kết quả trước khi tiếp tục |
-| **Thiết lập môi trường** | Khởi động DB/container, tạo dữ liệu, cấu hình quyền | CI phức tạp hơn, nguy cơ khác môi trường thật |
-| **Độ ổn định** | Test thỉnh thoảng fail vì thời gian, network hoặc dùng chung dữ liệu | Nhóm mất niềm tin hoặc phải chạy lại |
-| **Khả năng chẩn đoán** | Fail ở `assertEquals` cụ thể so với “checkout failed” | Thời gian tìm và sửa lỗi khác nhau |
-| **Bảo trì** | UI selector thay đổi, mock gắn cứng vào implementation | Test hỏng dù hành vi công khai vẫn đúng |
-| **Chi phí tài nguyên** | Browser, database, pipeline song song, môi trường staging | Ảnh hưởng tốc độ và ngân sách CI |
-| **Độ trễ phát hiện** | Lỗi bị phát hiện sau khi merge hoặc trước phát hành | Phạm vi thay đổi cần tìm kiếm lớn hơn |
+| **Execution time** | 30 ms for a pricing function, several minutes for multi-browser E2E | Developers wait for results before continuing |
+| **Environment setup** | Starting DB/containers, seeding data, configuring permissions | More complex CI, risk of diverging from real environment |
+| **Stability** | Tests occasionally fail due to timing, network, or shared data | Team loses trust or must re-run |
+| **Diagnosability** | Failing at a specific `assertEquals` vs. “checkout failed” | Time to locate and fix the bug differs drastically |
+| **Maintenance** | UI selectors change, mocks tightly coupled to implementation | Tests break even when public behavior remains correct |
+| **Resource cost** | Browsers, databases, parallel pipelines, staging environments | Affects CI speed and budget |
+| **Detection delay** | Defect caught only after merge or before release | Larger scope of changes to search through |
 
-Có thể mô tả đơn giản:
+This can be expressed simply:
 
 ~~~text
-Chi phí phản hồi thực tế
-  ≈ thời gian thiết lập và chạy
-    + thời gian chờ trong hàng đợi CI
-    + thời gian đọc/chẩn đoán khi thất bại
-    + chi phí chạy lại và bảo trì
+Actual feedback cost
+  ≈ setup and execution time
+    + CI queue wait time
+    + reading/diagnosis time on failure
+    + rerun and maintenance cost
 ~~~
 
-Đây là sơ đồ khái niệm, không phải công thức thống kê chính xác. Một bài test lâu hơn đôi khi **tiết kiệm công sức hơn** nếu nó giảm đáng kể lỗi lọt ra sản phẩm hoặc xác nhận một rủi ro rất khó phát hiện ở cấp thấp hơn.
+This is a conceptual sketch, not an exact statistical formula. A slower test sometimes **saves more effort** if it significantly reduces escaped defects or verifies a risk that is very hard to catch at a lower level.
 
-### Tốc độ và độ tin cậy phải được xem cùng nhau
+### Speed and reliability must be considered together
 
-Một test xanh sau 1 phút nhưng có nhiều false negative không có giá trị bằng test mất 3 phút mà quan sát đúng ranh giới. Tương tự, test hay fail ngẫu nhiên có thể khiến nhóm bỏ qua cảnh báo, làm giảm giá trị bằng chứng của cả pipeline.
+A test that passes in 1 minute with many false negatives is less valuable than a 3-minute test observing the real boundary. Similarly, tests that fail randomly can condition a team to ignore alerts, degrading the evidence value of the entire pipeline.
 
-## 6. Ví dụ Java: kiểm thử quy tắc giá ở cấp đơn vị
+## 6. Java example: testing pricing rules at the unit level
 
-Giả sử đơn hàng dùng VND nguyên. Chính sách được xác nhận cho ví dụ này:
+Suppose orders use integer VND. Confirmed policy for this example:
 
-- Đơn giá không âm, số lượng mỗi dòng phải dương.
-- Tổng được tính từ `đơn giá × số lượng`; nếu tràn kiểu `long` phải báo lỗi thay vì quấn số.
-- Khách VIP được giảm **10% tổng** khi tổng **từ 1.000.000 VND trở lên**.
-- Tiền giảm là thương nguyên của `tổng / 10`, tương đương làm tròn xuống số đồng giảm; không âm thầm dùng quy tắc làm tròn khác.
+- Unit price is non-negative; quantity per line must be positive.
+- Subtotal is computed as `unit price × quantity`; `long` overflow must throw an error rather than wrap around.
+- VIP customers receive **10% off the subtotal** when subtotal is **1,000,000 VND or more**.
+- Discount is the integer quotient `subtotal / 10`, equivalent to rounding down to whole VND; do not silently apply another rounding mode.
 
-Đây là quy tắc **giả định của bài học**, không phải quy tắc mặc định của mọi cửa hàng.
+This is an **assumed rule for the lesson**, not the default rule for every store.
 
 ~~~java
 import java.util.List;
@@ -196,7 +196,7 @@ final class PriceCalculator {
 }
 ~~~
 
-Đơn vị này thuần tính toán: không kết nối database, không gọi HTTP, không lấy thời gian thực. Vì vậy **unit test là nơi thích hợp** để thử nhiều giá trị biên, tính chất số học và lỗi dữ liệu.
+This unit is pure computation: no database connections, no HTTP calls, no real-time clock access. Therefore, **unit testing is the right place** to probe many boundary values, arithmetic properties, and data errors.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -250,72 +250,72 @@ class PriceCalculatorTest {
 }
 ~~~
 
-Bài test cuối kiểm tra một kết quả có chủ đích: `1.000.005 / 10 = 100.000` theo chia nguyên, nên số còn phải trả là `900.005`. Nếu chính sách thực tế là giảm 10% rồi làm tròn tổng theo chế độ khác, **phải thay đặc tả và test**, không coi cách tính hiện tại luôn đúng.
+The last test checks an intentional outcome: `1,000,005 / 10 = 100,000` under integer division, leaving `900,005` due. If actual policy is 10% off followed by rounding the total under another rule, **both the specification and the test must change**, rather than assuming the current calculation is always right.
 
-### Bằng chứng unit test này cung cấp
+### Evidence this unit test suite provides
 
-**Có thể khẳng định:** với các input đã thử, hàm tính số tiền đúng theo chính sách giả định, từ chối số lượng bằng 0 và phát hiện tràn trong phép nhân đã kiểm tra.
+**Can claim:** for the tested inputs, the function computes the amount due according to the assumed policy, rejects zero quantity, and detects overflow in the tested multiplication.
 
-**Chưa thể khẳng định:** endpoint HTTP gửi đúng JSON, DB lưu chính xác, client dùng đúng đơn vị tiền, gateway không thu hai lần, quyền truy cập đúng hoặc ứng dụng chạy được sau triển khai.
+**Cannot yet claim:** the HTTP endpoint sends the right JSON, the DB saves accurately, clients use the right currency unit, the gateway does not charge twice, permissions are enforced, or the application runs properly after deployment.
 
-Chính vì giới hạn rõ ràng, unit test giúp giảm chi phí phản hồi mà không tạo **cảm giác an toàn giả**.
+Precisely because its limits are clear, unit testing lowers feedback cost without creating a **false sense of security**.
 
-## 7. Khi cần integration test: ranh giới dữ liệu thật mới là nguồn rủi ro
+## 7. When integration tests are needed: real data boundaries are the source of risk
 
-Một ứng dụng có thể tính giá đúng nhưng vẫn sai khi lưu:
+An application can calculate prices accurately yet still fail when persisting:
 
-- Schema DB dùng cột nhỏ hơn miền của `long`, dẫn đến lỗi hoặc mất dữ liệu.
-- Transaction commit một phần: đơn được tạo nhưng trạng thái thanh toán chưa được cập nhật.
-- Hai request dùng cùng idempotency key tạo hai bản ghi do thiếu ràng buộc unique.
-- ORM ánh xạ `null`, enum hoặc timestamp không đúng hợp đồng.
-- Truy vấn lọc theo chủ sở hữu không đúng, khiến người dùng đọc đơn của người khác.
+- The DB schema uses a column smaller than the `long` range, causing errors or data loss.
+- A transaction partially commits: the order is created while payment status remains un-updated.
+- Two requests sharing an idempotency key create two records due to a missing unique constraint.
+- The ORM maps `null`, enums, or timestamps contrary to the contract.
+- A query filters by owner incorrectly, letting a user read someone else's order.
 
-Các vấn đề này cần test với **adapter, schema và các ràng buộc dữ liệu thật hoặc tương đương đáng tin cậy**, không chỉ mock repository.
+These issues require testing against **real adapters, schemas, and data constraints or trustworthy equivalents**, not just a mock repository.
 
-### Kịch bản integration test cho kho đơn hàng
+### Integration test scenarios for the order repository
 
-Giả sử repository có phương thức `createIfAbsent(idempotencyKey, payload)`. Hợp đồng cần xác minh:
+Suppose the repository has `createIfAbsent(idempotencyKey, payload)`. The contract to verify:
 
-1. Tạo mới với key chưa có: ghi **một** đơn hợp lệ.
-2. Gọi lại cùng key và cùng payload: trả cùng kết quả logic, không tạo bản ghi đơn thứ hai.
-3. Gọi lại cùng key nhưng payload khác: từ chối theo chính sách, không âm thầm thay đơn cũ.
-4. Hai lời gọi gần như đồng thời: ràng buộc database đảm bảo kết quả nhất quán.
-5. Lỗi ở giữa transaction: những bước chưa commit được rollback theo hợp đồng.
+1. Creating with a new key: writes **one** valid order.
+2. Retrying with the same key and same payload: returns the same logical outcome, does not create a second order record.
+3. Calling with the same key but a different payload: rejects per policy, does not silently overwrite the old order.
+4. Two near-concurrent calls: database constraints ensure a consistent result.
+5. Failure mid-transaction: uncommitted steps roll back according to contract.
 
-**Lưu ý quan trọng:** ràng buộc unique trong database **chỉ hỗ trợ tính duy nhất của dữ liệu thuộc database**. Nó không tự chứng minh yêu cầu tới cổng thanh toán đã được gửi đúng một lần. Nếu thanh toán nằm ngoài transaction DB, cần hợp đồng idempotency của provider, trạng thái bền vững và cơ chế đối soát.
+**Important note:** a database unique constraint **only helps guarantee uniqueness of database records**. It does not by itself prove that a payment gateway request was sent exactly once. If payment occurs outside the DB transaction, provider idempotency contracts, durable state, and reconciliation mechanisms are needed.
 
-Vì sao không chỉ dùng mock? Một mock có thể được cấu hình “nếu gọi lần hai thì trả bản ghi cũ”, nhưng nó không phát hiện index bị thiếu, isolation level không phù hợp hoặc lỗi ánh xạ column trong database thật.
+Why not use only mocks? A mock can be configured with “if called a second time, return the old record”, but it will not catch a missing index, an unsuitable isolation level, or column mapping errors in the real database.
 
-### Test hạ tầng phải cô lập và có thể lặp lại
+### Infrastructure tests must be isolated and repeatable
 
-Một integration test tốt nên có:
+A good integration test should have:
 
-- Cơ sở dữ liệu thử với **cùng loại engine và migration/schema** liên quan, hoặc giải thích rõ giới hạn của một engine thay thế.
-- Dữ liệu test độc lập; không phụ thuộc dữ liệu còn sót từ test trước.
-- Quy tắc rollback/dọn dẹp, tránh test song song ghi đè lẫn nhau.
-- Timeout cho dependency và kết quả lỗi rõ.
-- Cách tái hiện ở máy phát triển và CI trong phạm vi môi trường phù hợp.
+- A test database with **the same engine type and relevant migrations/schema**, or clearly documented limits of an alternative engine.
+- Independent test data; no reliance on leftover data from prior tests.
+- Rollback/cleanup rules preventing parallel tests from overwriting each other.
+- Dependency timeouts and clear failure outcomes.
+- Reproducibility on developer machines and CI within an appropriate environment scope.
 
-Nếu dùng Testcontainers hoặc containerized database, đó là phương tiện **tăng tính gần thực tế**, không phải bằng chứng tự động rằng mọi cấu hình production đều tương đương. Cần kiểm tra khác biệt phiên bản, đặc quyền, collation, timezone và mạng.
+Using Testcontainers or a containerized database is a means to **increase realism**, not automatic proof that every production configuration matches. Check differences in versions, privileges, collation, time zones, and networking.
 
-## 8. Contract test: kiểm tra hai phía hiểu cùng một lời hứa
+## 8. Contract tests: checking both sides share the same promise
 
-Một hệ thống có thể có unit test và integration test đều xanh nhưng **consumer** vẫn hỏng vì provider đổi `totalVnd` thành `amountDueVnd`, thêm giá trị enum mới hoặc thay mã lỗi.
+A system can have green unit and integration tests yet still break a **consumer** because the provider renamed `totalVnd` to `amountDueVnd`, added a new enum value, or changed error codes.
 
-**Contract test** tập trung vào những tương tác mà các bên đã thỏa thuận:
+**Contract tests** focus on the interactions agreed upon by the parties:
 
-| Điều cần kiểm tra | Ví dụ |
+| Aspect to verify | Example |
 | --- | --- |
-| Request hợp lệ | `POST /orders` nhận `items` và idempotency key đúng format |
-| Response thành công | Có `orderId`, `amountDueVnd` theo đơn vị đã định, `status` hợp lệ |
-| Kiểu và nullability | `amountDueVnd` là số nguyên VND, không tự biến thành chuỗi |
-| Lỗi được công bố | Không tìm thấy khác lỗi hạ tầng; mã lỗi ổn định |
-| Tương thích phiên bản | Consumer cũ vẫn đọc được response khi provider được nâng cấp |
-| Ranh giới quyền | Không trả dữ liệu của đơn không được phép truy cập |
+| Valid request | `POST /orders` accepts `items` and idempotency key in the expected format |
+| Success response | Contains `orderId`, `amountDueVnd` in the agreed unit, and valid `status` |
+| Types and nullability | `amountDueVnd` is an integer in VND, does not unexpectedly turn into a string |
+| Published errors | Not-found differs from infrastructure error; error codes remain stable |
+| Version compatibility | Older consumers can still parse responses when the provider upgrades |
+| Authorization boundary | Does not return data for orders the caller is not authorized to access |
 
-Contract test có thể chạy phía provider, consumer hoặc cả hai; consumer-driven contract là một cách thể hiện các tương tác **được sử dụng thực tế**. Nếu contract file được sinh chỉ từ code provider mà không kiểm tra cách consumer dùng, vẫn có thể bỏ sót giả định về ý nghĩa dữ liệu.
+Contract tests can run on the provider side, consumer side, or both; consumer-driven contracts express interactions that are **actually used**. If a contract file is generated solely from provider code without checking how consumers use it, assumptions about data meaning can still be missed.
 
-### Ví dụ phạm vi hợp đồng
+### Contract scope example
 
 ~~~json
 {
@@ -325,172 +325,172 @@ Contract test có thể chạy phía provider, consumer hoặc cả hai; consume
 }
 ~~~
 
-Kiểm tra JSON có đủ ba trường mới là một phần. Cần xác minh **`amountDueVnd` nghĩa là số tiền sau giảm giá**, mã `PAID` chỉ xuất hiện khi có bằng chứng thanh toán theo hợp đồng, và những trạng thái mới được consumer xử lý an toàn.
+Checking that the JSON contains all three fields is only part of the contract. It is also necessary to verify that **`amountDueVnd` means the post-discount amount**, that `PAID` only appears when payment evidence exists per contract, and that new statuses are handled safely by consumers.
 
-Contract test không thay thế E2E nếu rủi ro nằm ở cookie, routing, CORS, cấu hình bảo mật hoặc hành trình giao diện nhiều bước. Ngược lại, một E2E xanh cũng không kiểm tra hết tất cả biến thể schema.
+Contract tests do not replace E2E when risks involve cookies, routing, CORS, security configuration, or multi-step UI journeys. Conversely, a passing E2E test does not exercise every schema variant.
 
-## 9. E2E: dùng tiết kiệm cho hành trình và điểm nối có rủi ro cao
+## 9. E2E: use sparingly for high-risk journeys and junctions
 
-Một **E2E test** thường khởi tạo một hành trình thật từ điểm vào của người dùng hay API tới kết quả quan sát được, qua nhiều thành phần đã cấu hình.
+An **E2E test** typically initiates a real journey from a user or API entry point through to an observable outcome across multiple configured components.
 
-Ví dụ hành trình “đặt hàng thành công”:
+Example “successful order placement” journey:
 
 ~~~mermaid
 flowchart LR
-    A["Client gửi đơn"] --> B["API xác thực & validation"]
-    B --> C["Tính giá"]
-    C --> D["Lưu trạng thái đơn"]
-    D --> E["Thanh toán thử nghiệm"]
-    E --> F["Ghi nhận kết quả"]
-    F --> G["Client xem xác nhận"]
+    A["Client submits order"] --> B["API authentication & validation"]
+    B --> C["Price calculation"]
+    C --> D["Persist order state"]
+    D --> E["Test payment gateway"]
+    E --> F["Record outcome"]
+    F --> G["Client views confirmation"]
 ~~~
 
-Một kịch bản E2E quan trọng có thể xác minh: người dùng đã xác thực gửi một giỏ hàng hợp lệ, số tiền cuối được hiển thị đúng, hệ thống dùng cổng thanh toán thử nghiệm, và trạng thái đơn quan sát ở giao diện phù hợp với kết quả thực.
+A key E2E scenario can verify that an authenticated user submits a valid cart, the final amount is displayed accurately, the system calls the test payment gateway, and the order status observed in the UI matches the persisted outcome.
 
-Tại sao không làm **hàng trăm E2E cho mọi ngưỡng giá**?
+Why not write **hundreds of E2E tests for every price threshold**?
 
-- Mỗi test phải khởi động nhiều phần, chiếm tài nguyên và thường chậm hơn.
-- Khi thất bại, nguyên nhân có thể là logic giá, auth, routing, DB, gateway, trình duyệt hoặc môi trường.
-- Test giao diện dễ hỏng vì selector hoặc timing dù quy tắc tính tiền không đổi.
-- Các trường hợp biên có thể kiểm tra nhanh và giải thích rõ hơn ở unit/component test.
+- Each test must spin up multiple parts, consumes resources, and usually runs slower.
+- On failure, the cause could be pricing logic, auth, routing, DB, gateway, browser, or environment.
+- UI tests break easily on selectors or timing even when pricing rules have not changed.
+- Boundary cases can be tested faster and explained more clearly in unit/component tests.
 
-Hãy giữ **một số hành trình có giá trị cao** ở E2E, rồi phân bổ biến thể công thức, lỗi validation và trường hợp biên ở cấp thấp hơn. Số lượng E2E cụ thể phụ thuộc rủi ro và năng lực vận hành, không có tỷ lệ phần trăm cố định.
+Keep **a few high-value journeys** at the E2E level, and push formula variations, validation errors, and boundary cases down to lower levels. The exact number of E2E tests depends on risk and operational capacity, with no fixed percentage.
 
-### Điều kiện để E2E đáng tin
+### Conditions for reliable E2E tests
 
-- Dữ liệu đầu vào và kết quả mong đợi được kiểm soát.
-- Dùng điểm đồng bộ sự kiện/kết quả thực thay vì `sleep` thời gian cố định khi có thể.
-- Dùng môi trường và tài khoản thử nghiệm được cấp quyền; không vô tình tạo thanh toán thật.
-- Có log, request ID hoặc ảnh/chứng cứ phù hợp để xác định điểm hỏng.
-- Cô lập trạng thái giữa test song song, giới hạn retry và phân biệt flaky với lỗi sản phẩm.
+- Input data and expected outcomes are controlled.
+- Synchronize on real events/outcomes rather than fixed `sleep` durations whenever possible.
+- Use authorized test environments and accounts; never accidentally trigger real payments.
+- Include logs, request IDs, or appropriate screenshots/artifacts to pinpoint failure locations.
+- Isolate state across parallel tests, limit retries, and distinguish flakiness from product defects.
 
-Test thất bại ngẫu nhiên không nên được “chữa” bằng cách retry vô hạn rồi coi xanh là bằng chứng đầy đủ. Cần điều tra điều kiện tranh chấp và môi trường.
+Tests that fail randomly should not be “fixed” by infinite retries and then treated as sufficient green evidence. Investigate race conditions and environment issues.
 
-## 10. Rủi ro bảo mật, hiệu năng và phục hồi cần phép đo chuyên biệt
+## 10. Security, performance, and resilience risks need specialized measurement
 
-Các loại lỗi không chức năng có thể quan trọng hơn lỗi UI nhỏ nhưng khó phát hiện bằng các test thông thường.
+Non-functional defects can matter more than minor UI bugs yet are hard to detect with ordinary functional tests.
 
-### Bảo mật và phân quyền
+### Security and authorization
 
-Một unit test có thể xác nhận hàm chính sách `canReadOrder(userId, order)` từ chối người không phải chủ đơn. Nhưng để chứng minh API **thực sự gọi kiểm tra quyền**, nên có test HTTP/integration với hai tài khoản và một đơn không thuộc quyền người gọi.
+A unit test can verify that a policy function `canReadOrder(userId, order)` rejects non-owners. But to prove the API **actually enforces the permission check**, an HTTP/integration test with two accounts and an order not belonging to the caller should be run.
 
-Các rủi ro như SQL injection, xử lý file, secrets trong log, lộ dữ liệu khi exception hoặc phân tách tenant cần kiểm thử và review ở ranh giới thực, bổ sung công cụ phù hợp theo quy trình tổ chức. Unit test về tên trường không đủ để kết luận hệ thống an toàn.
+Risks like SQL injection, file handling, secrets in logs, data leaks on exceptions, or tenant isolation require testing and review at real boundaries, backed by suitable organizational tooling. Unit tests on field names are not enough to conclude the system is secure.
 
-### Hiệu năng
+### Performance
 
-Một unit test hàm tính giá chạy trong 1 ms không chứng minh API đáp ứng được tải đồng thời. Cần định nghĩa mục tiêu (ví dụ độ trễ percentile, throughput, tỷ lệ lỗi), mô hình lưu lượng và môi trường đủ gần điều kiện cần đánh giá.
+A unit test of a pricing function running in 1 ms does not prove the API handles concurrent load. You must define targets (such as latency percentiles, throughput, error rates), traffic models, and an environment sufficiently close to the conditions being evaluated.
 
-Kết quả benchmark đơn lẻ không tự cho biết hệ thống thực sẽ ra sao nếu dataset, cache, network và cấu hình khác biệt. Một bài performance regression test chỉ có ý nghĩa khi điều kiện so sánh đủ ổn định và mục tiêu được công bố.
+A single benchmark result does not automatically predict production behavior if datasets, caches, networks, and configurations differ. A performance regression test is only meaningful when comparison conditions are stable and targets are stated.
 
-### Phục hồi và tính nhất quán
+### Resilience and consistency
 
-Muốn kiểm tra “timeout sau khi gateway đã xử lý không làm thu tiền hai lần”, cần mô phỏng **lỗi ở đúng thời điểm** và xác minh kết quả trên trạng thái bền vững/cổng thử nghiệm theo hợp đồng. Đây có thể là integration test hoặc fault-injection test, không nhất thiết phải điều khiển toàn bộ trình duyệt.
+To test “a timeout after the gateway has processed the charge does not cause double charging”, you must simulate **failure at the exact point** and verify the outcome against durable state and the test gateway per contract. This can be an integration or fault-injection test without driving a full browser.
 
-Điều cần quan sát là **invariant nghiệp vụ**: mỗi thao tác logic có kết quả thanh toán nhất quán, retry không tạo side effect không được phép và có cách đối soát nếu trạng thái chưa rõ.
+What must be observed is the **business invariant**: each logical operation yields a consistent payment outcome, retries do not cause unauthorized side effects, and reconciliation exists if the state is uncertain.
 
-## 11. Case study: phân bổ kiểm thử cho luồng checkout
+## 11. Case study: allocating tests for a checkout flow
 
-Giả sử hệ thống Java có:
+Suppose a Java system consists of:
 
-- `PriceCalculator` tính số tiền từ giỏ hàng.
-- `CheckoutService` điều phối xác thực, giá, đặt trạng thái đơn và thanh toán.
-- `OrderRepository` lưu DB có ràng buộc giao dịch.
-- `PaymentGateway` gọi đối tác thanh toán với idempotency key.
-- HTTP API và giao diện cho khách hàng.
+- `PriceCalculator` computing amounts from the cart.
+- `CheckoutService` orchestrating authentication, pricing, order status updates, and payment.
+- `OrderRepository` persisting to a DB with transactional constraints.
+- `PaymentGateway` calling the payment partner with an idempotency key.
+- An HTTP API and customer UI.
 
-Rủi ro nổi bật: tính tiền sai, ghi đơn trùng, thu tiền trùng, lộ đơn của người khác và đường đi thanh toán bị đứt.
+Prominent risks: wrong pricing, duplicate order records, duplicate charges, leaking other users' orders, and broken payment paths.
 
-### Bảng phân bổ có lý do
+### Allocation table with rationale
 
-| Rủi ro/kỳ vọng | Cấp kiểm thử chủ lực | Bằng chứng cần có | Có cần thêm cấp khác? |
+| Risk/expectation | Primary test level | Required evidence | Need another level? |
 | --- | --- | --- | --- |
-| VIP đúng ngưỡng, giá âm, tràn số | **Unit** | Kết quả và exception ở giá trị biên | Một test tích hợp xác nhận giá đi qua API không đổi đơn vị |
-| Mapping request thiếu trường, dữ liệu sai kiểu | **Component/API** | Status, mã lỗi, validation trước side effect | Contract test nếu có client độc lập |
-| Truy vấn theo `ownerId` đúng, không lộ đơn | **Integration/API** | Kết quả thật với hai tài khoản, DB lọc đúng | Có thể thêm security review/thử nghiệm phù hợp |
-| Idempotency key tạo một đơn logic | **DB integration** | Unique constraint và trạng thái bền vững khi gọi đồng thời | Test gateway và xử lý retry toàn luồng |
-| Timeout sau khi gateway đã nhận lệnh | **Integration/fault injection** | Xác minh không gửi side effect trùng không kiểm soát | Một E2E hành trình thất bại quan trọng nếu cần |
-| Provider đổi tên trường JSON | **Contract** | Cả client cũ/mới đọc được trong thời gian hỗ trợ | API serialization test với cấu hình thật |
-| Người dùng đặt một đơn từ giao diện | **E2E** | Hành trình chạy tới trạng thái cuối | Unit test riêng cho biến thể giá và validation |
-| Nhiều request đồng thời làm quá tải | **Load/performance** | Phân bố độ trễ, tỷ lệ lỗi trong mô hình tải | Unit test không thay thế được |
+| VIP at exact threshold, negative price, overflow | **Unit** | Return values and exceptions at boundary values | One integration test confirming prices pass through API without unit mismatch |
+| Missing request fields, wrong data types | **Component/API** | Status, error codes, validation before side effects | Contract test if independent clients exist |
+| Querying by `ownerId` accurately, no order leaks | **Integration/API** | Real outcome with two accounts; DB filters properly | May add security review/appropriate security tests |
+| Idempotency key creates one logical order | **DB integration** | Unique constraint and durable state under concurrent calls | Gateway and full-flow retry tests |
+| Timeout after gateway receives charge command | **Integration/fault injection** | Verify no uncontrolled duplicate side effects | One E2E critical failure journey if needed |
+| Provider renames JSON field | **Contract** | Both old/new clients parse during support window | API serialization test with real configuration |
+| User places an order from the UI | **E2E** | Journey runs through to final state | Separate unit tests for pricing variants and validation |
+| Many concurrent requests cause overload | **Load/performance** | Latency distribution and error rate under load model | Unit tests cannot substitute |
 
-Bảng cho thấy **mỗi rủi ro được đặt ở nơi phát hiện hiệu quả nhất**, không phải tất cả đều đẩy lên E2E. Một số rủi ro cần bằng chứng ở **hai cấp bổ sung nhau**, vì một cấp chứng minh quy tắc còn cấp khác chứng minh các thành phần thực thi đúng hợp đồng ở ranh giới.
+The table shows **each risk placed where detection is most effective**, rather than pushing everything to E2E. Some risks require evidence at **two complementary levels**, because one level proves the rule while the other proves components uphold the contract at boundaries.
 
-### Ví dụ: một lỗi, ba góc nhìn
+### Example: one defect, three perspectives
 
-**Lỗi:** người dùng nhận hóa đơn 900.000 VND, nhưng hệ thống gửi gateway 1.000.000 VND.
+**Defect:** the user receives an invoice for 900,000 VND, but the system sends 1,000,000 VND to the gateway.
 
-- Unit test của `PriceCalculator` có thể xanh: hàm trả `900000` đúng.
-- Component test của `CheckoutService` với fake `PaymentGateway` có thể phát hiện service truyền nhầm subtotal cho gateway.
-- Integration hoặc contract test có thể cần nếu lỗi nằm trong mapping dữ liệu/đơn vị tiền của adapter.
+- `PriceCalculator` unit tests may pass: the function correctly returns `900000`.
+- A `CheckoutService` component test with a fake `PaymentGateway` can catch that the service passed the subtotal instead of the discounted amount to the gateway.
+- Integration or contract tests may be needed if the bug lies in the adapter's data or currency-unit mapping.
 
-Bởi vậy, khi test xanh nhưng lỗi vẫn xuất hiện, đừng ngay lập tức kết luận “cần nhiều E2E”. Hãy xác định **ranh giới nơi kỳ vọng sai bị truyền qua** và thêm bằng chứng tại đúng nơi.
+Therefore, when tests pass yet defects still occur, do not immediately conclude “we need more E2E tests”. Identify the **boundary across which the wrong expectation is passed** and add evidence right there.
 
-## 12. Đọc ma trận rủi ro và quyết định cấp test
+## 12. Reading a risk matrix and deciding test levels
 
-Một quy trình có thể thực hiện ngay trong code review:
+A process that can be applied right in code review:
 
-1. **Viết hành vi cần giữ đúng:** “Khi đơn được thanh toán, số tiền gửi gateway bằng số tiền cuối do chính sách tính.”
-2. **Liệt kê cách hành vi có thể sai:** công thức, mapping, DB schema, retry, thiếu phân quyền, cấu hình.
-3. **Đánh giá rủi ro:** tác động, khả năng, phạm vi người bị ảnh hưởng; đánh dấu các sai sót đã từng xảy ra.
-4. **Tìm ranh giới phát hiện sớm nhất:** unit cho công thức, component cho điều phối, integration cho DB/gateway, contract cho client, E2E cho hành trình.
-5. **Kiểm tra lỗ hổng bằng chứng:** fake/mock đang giả định điều gì? Có phần nào chỉ production mới chạy thật?
-6. **Chọn cách chạy:** test nhanh mỗi lần sửa/PR; test nặng ở cổng phù hợp trước khi phát hành hoặc theo lịch theo mức rủi ro.
-7. **Ghi giới hạn của test:** test xanh chứng minh điều gì và còn cần kiểm chứng nào khác.
+1. **State the behavior that must hold:** “When an order is paid, the amount sent to the gateway equals the final policy-calculated amount.”
+2. **List how it can go wrong:** formula, mapping, DB schema, retry, missing authorization, configuration.
+3. **Assess the risk:** impact, likelihood, user blast radius; flag past failures.
+4. **Find the earliest detection boundary:** unit for formulas, component for orchestration, integration for DB/gateway, contract for clients, E2E for journeys.
+5. **Check evidence gaps:** what are fakes/mocks assuming? Which parts only run for real in production?
+6. **Choose execution cadence:** fast tests on every edit/PR; heavy tests at suitable gates before release or on a risk-based schedule.
+7. **Note test limits:** what green tests prove and what other verification is still needed.
 
-Để tránh chọn test theo trực giác, có thể làm bảng quyết định ngắn:
+To avoid picking tests by intuition, use a short decision table:
 
-| Câu hỏi | Nếu trả lời “Có” | Gợi ý |
+| Question | If “Yes” | Suggestion |
 | --- | --- | --- |
-| Quy tắc thuần có thể tách khỏi I/O không? | Có thể truyền đầu vào và quan sát kết quả trực tiếp | Bắt đầu bằng unit test |
-| Lỗi phụ thuộc serializer, schema, transaction hay broker không? | Có một ranh giới thực cần kiểm tra | Integration hoặc contract test |
-| Lỗi chỉ lộ khi nhiều bước/định tuyến/phiên đăng nhập kết hợp? | Cần một hành trình hoàn chỉnh | E2E test đại diện |
-| Rủi ro nằm ở tải, quyền, lỗi hạ tầng hoặc đồng thời? | Điều kiện khác luồng thành công đơn giản | Test chuyên biệt/fault injection ở cấp thích hợp |
-| Test thất bại có chỉ rõ nguyên nhân không? | Không | Cần cải thiện quan sát, cách chia và dữ liệu test |
+| Can pure rules be separated from I/O? | Inputs can be passed and results observed directly | Start with unit tests |
+| Does the defect depend on serializer, schema, transaction, or broker? | A real boundary needs checking | Integration or contract test |
+| Does the defect only surface when multiple steps/routing/auth sessions combine? | A complete journey is needed | Representative E2E test |
+| Does risk lie in load, permissions, infra failure, or concurrency? | Conditions differ from a simple happy path | Specialized/fault-injection testing at the appropriate level |
+| Do failing tests clearly pinpoint the cause? | No | Improve observability, test slicing, and test data |
 
-Đây là bảng **gợi ý để ra quyết định**, không phải thuật toán tuyệt đối. Mỗi nhóm cần xét thời gian phản hồi, công cụ, kiến trúc và mức rủi ro chấp nhận được.
+This is a **decision-support table**, not an absolute algorithm. Each team must weigh feedback time, tooling, architecture, and acceptable risk.
 
-## 13. Tổ chức vòng phản hồi: nhanh trước, đầy đủ ở đúng cổng
+## 13. Structuring feedback loops: fast first, thorough at the right gates
 
-Một cách tổ chức thường hữu ích là **xếp lớp phản hồi**:
+A commonly useful organization is **layered feedback**:
 
 ~~~text
-Trên máy phát triển:
-  Kiểm tra tĩnh + unit test liên quan
-          ↓ phản hồi nhanh
-Khi mở pull request:
-  Unit + component + contract + integration liên quan
-          ↓ xác nhận ranh giới thay đổi
-Trước phát hành / theo lịch hoặc điều kiện:
-  E2E hành trình trọng yếu + bảo mật/hiệu năng/khả năng phục hồi phù hợp
-          ↓ tăng bằng chứng ở môi trường gần thật
-Sau triển khai:
-  Giám sát, canary/smoke test, cảnh báo và phương án rollback
+On the developer machine:
+  Static checks + relevant unit tests
+          ↓ fast feedback
+On pull request:
+  Unit + relevant component + contract + integration tests
+          ↓ confirm changed boundaries
+Before release / scheduled or conditional:
+  Critical-journey E2E + appropriate security/performance/resilience tests
+          ↓ strengthen evidence in near-production environment
+After deployment:
+  Monitoring, canary/smoke tests, alerts, and rollback plan
 ~~~
 
-Bố trí trên là **mẫu tham khảo**, không phải quy định mọi E2E đều chỉ nên chạy trước phát hành. Một E2E cực kỳ quan trọng và ổn định có thể chạy trên mọi PR; test tải nặng có thể chạy theo lịch hoặc trước thay đổi hạ tầng lớn.
+This layout is a **reference pattern**, not a rule that E2E tests may only run before release. A critical and stable E2E test can run on every PR; heavy load tests can run on a schedule or ahead of major infrastructure changes.
 
-### Ví dụ ngân sách phản hồi minh họa
+### Illustrative feedback budget example
 
-Giả sử nhóm mong muốn nhận tín hiệu cơ bản trong vài phút:
+Suppose a team wants basic signals within a few minutes:
 
-| Vòng | Mục tiêu gợi ý của nhóm giả định | Ưu tiên |
+| Loop | Hypothetical team target | Priority |
 | --- | --- | --- |
-| Developer chạy tại chỗ | Vài giây đến khoảng một phút | Test liên quan, lỗi biên và thông tin chẩn đoán trực tiếp |
-| Pull request | Vài phút | Phát hiện hồi quy chính và lỗi ranh giới thay đổi |
-| Pipeline mở rộng | Thời gian lâu hơn theo SLA nội bộ | Hành trình trọng yếu, cross-version, tải hoặc fault injection |
-| Sau triển khai | Liên tục hoặc theo chu kỳ thích hợp | Lỗi thực tế, chỉ số sức khỏe và tính đúng đắn nghiệp vụ |
+| Developer local run | Seconds to ~1 minute | Relevant tests, boundary errors, and direct diagnostic info |
+| Pull request | A few minutes | Catch major regressions and changed-boundary bugs |
+| Extended pipeline | Longer window per internal SLA | Critical journeys, cross-version, load, or fault injection |
+| Post-deployment | Continuous or at appropriate cadence | Real-world errors, health metrics, and business correctness |
 
-Đây là **ví dụ hoạch định**, không phải số liệu đo hay ngưỡng bắt buộc. Nếu hiện tại integration test kéo dài quá lâu, có thể phân tách test độc lập, chạy song song có kiểm soát hoặc cải thiện dữ liệu/môi trường, thay vì bỏ kiểm thử rủi ro cao chỉ để đạt thời gian CI.
+This is a **planning example**, not measured data or mandatory thresholds. If integration tests currently take too long, split independent tests, parallelize safely, or improve data/environment setup rather than dropping high-risk tests just to meet CI time targets.
 
-### Chạy theo thay đổi có một giới hạn
+### Change-based test selection has a limit
 
-Chỉ chạy “test bị ảnh hưởng” dựa trên dependency graph có thể tiết kiệm thời gian, nhưng cần đủ độ tin cậy rằng graph phản ánh cả **hợp đồng runtime, cấu hình, migration và các phụ thuộc gián tiếp**. Khi thay đổi schema hoặc logic dùng chung, một bộ test rộng hơn là cần thiết.
+Running only “affected tests” via a dependency graph saves time, but you must be confident the graph captures **runtime contracts, configuration, migrations, and indirect dependencies**. When changing schemas or shared logic, a broader test run is necessary.
 
-## 14. Test double, mock và fake: tăng tốc nhưng dễ che lỗi
+## 14. Test doubles, mocks, and fakes: speeding up yet easily masking bugs
 
-Mock và fake giúp kiểm soát đầu vào, mô phỏng lỗi, tăng tốc phản hồi. Chúng hữu ích khi kiểm tra **điều phối hoặc logic riêng**. Tuy nhiên, nếu test double tự thực hiện điều mà hệ thống thật **không bảo đảm**, test xanh có thể đánh lừa.
+Mocks and fakes help control inputs, simulate errors, and speed up feedback. They are useful for testing **orchestration or isolated logic**. However, if a test double guarantees something the real system **does not guarantee**, passing tests can be misleading.
 
-Ví dụ:
+Example:
 
 ~~~java
 interface PaymentGateway {
@@ -500,135 +500,135 @@ interface PaymentGateway {
 record PaymentResult(String reference, boolean accepted) {}
 ~~~
 
-Trong component test, fake gateway có thể ghi lại số tiền đã nhận để kiểm tra `CheckoutService` gọi đúng. Nhưng fake không tự chứng minh:
+In a component test, a fake gateway can record the amount received to verify `CheckoutService` passes the right value. Yet the fake does not prove:
 
-- Cổng thật chấp nhận đơn vị VND hay số đơn vị nhỏ hơn.
-- Timeout xảy ra trước hay sau khi cổng thật tạo giao dịch.
-- Cổng thật bảo đảm idempotency trong bao lâu và theo phạm vi nào.
-- SDK có ánh xạ trạng thái lỗi và thông tin thanh toán đúng không.
+- Whether the real gateway expects VND or minor currency units.
+- Whether timeouts happen before or after the real gateway creates a transaction.
+- How long and at what scope the real gateway guarantees idempotency.
+- Whether the SDK maps error statuses and payment details properly.
 
-**Quy tắc sử dụng:** mock ở nơi nó giúp test rõ và nhanh; với giả định nguy hiểm ở ranh giới thật, bổ sung contract/integration test bằng môi trường thử nghiệm thích hợp.
+**Usage rule:** mock where it keeps tests clear and fast; for dangerous assumptions at real boundaries, add contract/integration tests using an appropriate test environment.
 
-Ngoài ra, việc verify mọi lời gọi nội bộ theo thứ tự thực thi có thể làm test quá gắn với implementation. Khi refactor mà hành vi công khai không đổi, test dạng đó dễ hỏng không cần thiết. Ưu tiên assert **đầu ra, trạng thái và tương tác thực sự là một phần hợp đồng**.
+Furthermore, verifying every internal call in exact execution order can couple tests too tightly to implementation. When refactoring preserves public behavior, such tests break unnecessarily. Prefer asserting **outputs, state, and interactions that are genuinely part of the contract**.
 
-## 15. Độ bao phủ và các chỉ số không nói thay chất lượng bằng chứng
+## 15. Coverage and metrics do not substitute for evidence quality
 
-**Code coverage** cho biết phần mã nào được thực thi khi chạy test, thường ở mức dòng hoặc nhánh. Nó hữu ích để phát hiện vùng chưa được chạm tới, nhưng **không chứng minh test có assertion đúng hay bao phủ rủi ro quan trọng**.
+**Code coverage** shows which parts of the code executed during tests, typically at line or branch level. It is helpful for spotting untouched areas, yet **does not prove tests have accurate assertions or cover critical risks**.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
 void testPriceWithoutMeaningfulAssertion() {
     PriceCalculator.amountDueVnd(
             List.of(new OrderLine(1_000_000L, 1)), true);
-    // Chạy qua nhiều dòng nhưng không xác minh số tiền mong đợi.
+    // Executes many lines without verifying the expected amount.
 }
 ~~~
 
-Test này có thể tăng line coverage dù không kiểm tra phép giảm giá đúng. Ngược lại, một số ít test có giá trị biên tốt có thể bảo vệ quy tắc nghiệp vụ quan trọng hơn nhiều test chỉ gọi phương thức.
+This test increases line coverage even though it never checks that the discount is right. Conversely, a handful of well-chosen boundary tests can protect a critical business rule far better than many tests that merely invoke methods.
 
-| Chỉ số | Được dùng để hỏi | Không được suy ra |
+| Metric | Useful for asking | Must NOT be inferred |
 | --- | --- | --- |
-| Line/branch coverage | Những vùng mã/nhánh nào chưa được thực thi? | “Đạt 100% là không còn lỗi” |
-| Mutation score | Test có phát hiện một số thay đổi sai có chủ đích không? | “Không thể có lỗi ngoài tập mutation đã dùng” |
-| Thời gian pipeline | Tín hiệu đến đủ nhanh không? | “Nhanh nghĩa là tốt hơn” |
-| Tỷ lệ flaky | Kết quả có lặp lại ổn định không? | “Mọi failure đều do môi trường” |
-| Tỷ lệ lỗi lọt ra production | Rủi ro nào đang thiếu bằng chứng trước phát hành? | “Không có bug report nghĩa là test hoàn hảo” |
-| Số lượng test | Phạm vi tự động hóa đang tăng hay giảm? | “Nhiều test nghĩa là nhiều chất lượng” |
+| Line/branch coverage | Which code areas/branches have not been executed? | “100% means zero bugs” |
+| Mutation score | Do tests catch certain deliberate wrong changes? | “No bugs can exist outside the applied mutants” |
+| Pipeline duration | Do signals arrive fast enough? | “Faster means better” |
+| Flaky rate | Are results consistently repeatable? | “Every failure is an environment glitch” |
+| Escaped production defect rate | Which risks lack pre-release evidence? | “Zero bug reports mean perfect tests” |
+| Test count | Is automation scope growing or shrinking? | “More tests mean higher quality” |
 
-Một chỉ số hữu ích khi được đặt cạnh **rủi ro, loại code, phạm vi môi trường và xu hướng theo thời gian**. Không nên đánh giá người phát triển chỉ bằng số lượng test hoặc một con số coverage.
+A metric is useful when viewed alongside **risk, code type, environment scope, and trends over time**. Developers should not be evaluated solely by test count or a coverage number.
 
-### Vấn đề flaky test
+### The flaky test problem
 
-Flaky test là test có thể cho kết quả khác nhau với cùng mã sản phẩm vì điều kiện không được kiểm soát, ví dụ thời gian, dữ liệu dùng chung, concurrency, network, thứ tự thực thi. Nó làm nhóm tốn công và dần bỏ qua các tín hiệu thất bại.
+A flaky test can produce different results on the same code due to uncontrolled conditions such as timing, shared data, concurrency, network, or execution order. It wastes team effort and gradually desensitizes people to failures.
 
-Cách xử lý nên là **tái hiện, cô lập, tìm nguyên nhân, sửa điểm đồng bộ hoặc dữ liệu test**, không chỉ tự động retry cho tới khi xanh. Nếu phải tạm cách ly test, cần ghi nhận rủi ro và lộ trình sửa, tránh quên mất vùng bằng chứng bị mất.
+The remedy should be **reproduce, isolate, find the root cause, and fix synchronization or test data**, rather than auto-retrying until green. If a test must be quarantined temporarily, record the risk and fix plan so the lost evidence area is not forgotten.
 
-## 16. Test cần phát hiện lỗi nhưng cũng phải giúp sửa nhanh
+## 16. Tests must catch bugs and also enable fast fixes
 
-Chi phí phản hồi không kết thúc khi pipeline báo đỏ. Một failure có thể dẫn tới:
+Feedback cost does not end when a pipeline turns red. A failure can produce:
 
-- **Tín hiệu rõ:** `expected 900000 but was 1000000` tại test tính giá ở ngưỡng.
-- **Tín hiệu khó:** E2E báo “payment confirmation missing” sau mười phút, trong khi nguyên nhân thật là một điều kiện VIP sai.
+- **Clear signal:** `expected 900000 but was 1000000` in a threshold pricing test.
+- **Opaque signal:** E2E reports “payment confirmation missing” after ten minutes, when the real cause is a wrong VIP condition.
 
-Với một lỗi công thức, unit test giúp định vị tốt. Với lỗi kết nối thực, integration test cung cấp chứng cứ tốt hơn mock. Vì vậy phân bổ cấp test hợp lý còn là cách cải thiện **khả năng chẩn đoán**.
+For a formula defect, unit tests pinpoint well. For real connection defects, integration tests provide better evidence than mocks. Properly allocating test levels is therefore also a way to improve **diagnosability**.
 
-Bài test tốt cần:
+A good test needs:
 
-1. Tên diễn tả hành vi và điều kiện đầu vào.
-2. Kỳ vọng độc lập với cách cài đặt đang bị kiểm tra.
-3. Dữ liệu thử có nghĩa, đủ đại diện cho giá trị biên.
-4. Kiểm soát thời gian và trạng thái dùng chung.
-5. Thông báo thất bại đủ để tái hiện mà không lộ dữ liệu nhạy cảm.
-6. Số lần thử lại có chủ đích, không che kết quả không ổn định.
+1. A name expressing behavior and input conditions.
+2. Expectations independent of the implementation under test.
+3. Meaningful test data representative of boundary values.
+4. Controlled time and shared state.
+5. Failure messages sufficient to reproduce without leaking sensitive data.
+6. Intentional retry limits that do not mask unstable outcomes.
 
-Một kiểm thử có thể chậm hơn nhưng dễ tìm ra lỗi quan trọng sẽ có giá trị cao hơn test nhanh song chỉ báo “có gì đó không ổn”.
+A slightly slower test that clearly exposes a critical bug is more valuable than a fast test that only says “something went wrong”.
 
-## 17. Những ngộ nhận thường gặp
+## 17. Common misconceptions
 
-**“Cấp kiểm thử càng cao thì bằng chứng càng mạnh cho mọi rủi ro.”** E2E quan sát nhiều thành phần, nhưng test đơn vị thường chính xác và hiệu quả hơn với công thức hoặc giá trị biên.
+**“Higher test levels always provide stronger evidence for every risk.”** E2E observes many components, but unit tests are usually sharper and more effective for formulas and boundary values.
 
-**“Chỉ cần nhiều unit test là đủ.”** Unit test không chứng minh được database schema, serialization, quyền thực ở endpoint hay tác dụng phụ bên ngoài.
+**“Lots of unit tests are enough.”** Unit tests do not prove database schemas, serialization, real endpoint permissions, or external side effects.
 
-**“Có một E2E xanh thì cả luồng không thể sai.”** Một hành trình thành công không bao phủ hết lỗi, đồng thời, timeout, dữ liệu khác thường và thao tác người dùng khác.
+**“One green E2E means the whole flow cannot fail.”** A single happy-path journey does not cover errors, concurrency, timeouts, unusual data, or alternate user actions.
 
-**“Mock đúng thì cổng tích hợp thật chắc chắn đúng.”** Test double phản ánh giả định của người viết; phải kiểm chứng các giả định quan trọng tại ranh giới thật.
+**“If the mock passes, the real integration gateway will definitely work.”** Test doubles reflect the author's assumptions; critical assumptions must be verified at real boundaries.
 
-**“Coverage càng cao thì chất lượng càng tốt.”** Coverage chỉ mô tả mã được chạy; một assertion sai hoặc thiếu không trở nên đúng vì coverage cao.
+**“Higher coverage always means higher quality.”** Coverage only describes executed code; missing or wrong assertions do not become right because coverage is high.
 
-**“Mọi test đều phải chạy ở mọi commit.”** Một pipeline có thể phân tầng theo rủi ro và thời gian phản hồi, với các cổng bổ sung trước phát hành hoặc theo lịch.
+**“Every test must run on every commit.”** A pipeline can be tiered by risk and feedback latency, with additional gates before release or on a schedule.
 
-**“Test chậm cứ bỏ đi là pipeline tốt hơn.”** Phải đánh giá mức rủi ro đang được phát hiện và cân nhắc cách làm test đáng tin cậy, cô lập, nhanh hơn.
+**“Simply deleting slow tests makes a better pipeline.”** You must evaluate the risk being detected and look for ways to make tests reliable, isolated, and faster.
 
-**“Flaky thì cứ retry cho xanh.”** Retry có thể che lỗi đồng thời, dữ liệu dùng chung hoặc hạ tầng; cần điều tra nguyên nhân.
+**“Just retry flaky tests until green.”** Retries can mask concurrency bugs, shared data issues, or infra flaws; investigate the root cause.
 
-**“Tất cả lỗi đều nên tái hiện bằng E2E.”** Nên tái hiện ở cấp thấp nhất mô tả được nguyên nhân, rồi thêm test ranh giới khi cần.
+**“Every bug should be reproduced with E2E.”** Reproduce at the lowest level that expresses the cause, adding boundary tests where needed.
 
-**“Test xanh đồng nghĩa có thể triển khai an toàn.”** Còn cần đánh giá môi trường, dữ liệu migration, khả năng rollback, quan sát production và rủi ro ngoài phạm vi test.
+**“Green tests mean it is safe to deploy.”** You must still evaluate environment, data migrations, rollback capability, production observability, and out-of-scope risks.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài tập A — chọn cấp kiểm thử
+### Exercise A — Choosing test levels
 
-Với mỗi tình huống sau, hãy chọn cấp **chủ lực**, nêu **điều sẽ assert** và **giới hạn bằng chứng**:
+For each scenario below, choose the **primary** level, state **what to assert**, and note **evidence limits**:
 
-1. Khách VIP được giảm khi tổng **bằng đúng** 1.000.000 VND.
-2. Hai request đồng thời có cùng idempotency key chỉ tạo một bản ghi đơn logic.
-3. API đổi kiểu `amountDueVnd` từ số nguyên sang chuỗi, khiến ứng dụng cũ không giải mã được.
-4. Người dùng đăng nhập không thể xem đơn thuộc tài khoản khác.
-5. Một lời gọi thanh toán timeout sau khi cổng đã tạo giao dịch; retry không được tạo tác dụng phụ trùng.
-6. Trang checkout không hiện nút xác nhận sau khi thay routing.
-7. Dưới tải cao, 99% request cần hoàn tất trong giới hạn độ trễ do sản phẩm đặt ra.
+1. VIP customers get a discount when the subtotal is **exactly** 1,000,000 VND.
+2. Two concurrent requests with the same idempotency key create only one logical order record.
+3. The API changes the type of `amountDueVnd` from integer to string, breaking decoding on older apps.
+4. A logged-in user cannot view an order belonging to another account.
+5. A payment call times out after the gateway creates the transaction; retrying must not cause duplicate side effects.
+6. The checkout page fails to show the confirm button after a routing change.
+7. Under high load, 99% of requests must finish within the latency limit set by the product.
 
-### Bài tập B — đọc bằng chứng
+### Exercise B — Interpreting evidence
 
-Đội phát triển có 2.000 unit test xanh, line coverage 95%, không có integration test cho database và vừa đổi schema cột `amount_due`. Bạn sẽ:
+A team has 2,000 passing unit tests, 95% line coverage, no database integration tests, and just changed the schema of the `amount_due` column. What will you:
 
-- Kết luận được những điều gì?
-- Chưa thể kết luận được những điều gì?
-- Ưu tiên thêm ba bài kiểm thử hoặc nhóm tình huống nào trước khi phát hành?
-- Làm sao giảm thời gian feedback mà vẫn kiểm tra được schema thật?
+- Conclude?
+- Not yet be able to conclude?
+- Prioritize adding as three test cases or scenario groups before release?
+- Do to keep feedback fast while still verifying the real schema?
 
-### Bài tập C — thiết kế ma trận cho một thay đổi
+### Exercise C — Designing a matrix for a change
 
-Một pull request thay đổi chính sách giảm giá VIP và cập nhật JSON response từ `totalVnd` sang `amountDueVnd`. Hãy lập ma trận gồm **rủi ro → cấp kiểm thử → đầu vào → kỳ vọng → giới hạn**. Bắt buộc có test ngưỡng, test consumer cũ và một trường hợp lỗi thanh toán.
+A pull request changes the VIP discount policy and updates the JSON response from `totalVnd` to `amountDueVnd`. Build a matrix of **risk → test level → input → expectation → limits**. It must include threshold tests, legacy consumer tests, and a payment failure case.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Vì sao cùng một yêu cầu nghiệp vụ có thể cần unit test và integration test, dù cả hai đều kiểm tra một “tính năng”?
-2. Làm thế nào để chọn cấp kiểm thử mà không bắt đầu bằng “test nào dễ viết nhất” hoặc “mọi thứ phải E2E”?
-3. Điểm rủi ro định tính 1–3 có hạn chế gì? Vì sao không nên coi phép nhân các điểm ấy là xác suất thật?
-4. Một mock repository trả dữ liệu đúng nhưng database thật vi phạm unique constraint. Test nào nên phát hiện điều này?
-5. Thế nào là thay đổi hợp đồng có thể không làm test backend lỗi nhưng làm client cũ hỏng?
-6. Vì sao test `Future.get(timeout)` hoặc HTTP timeout không tự chứng minh công việc phía bên kia đã dừng?
-7. Khi nào một E2E test có giá trị hơn nhiều unit test, và khi nào điều ngược lại đúng?
-8. Độ bao phủ 100% và một bài test không có assertion có thể cùng tồn tại không? Điều đó nói gì về bằng chứng?
-9. Nếu pipeline hay fail ngẫu nhiên, bạn sẽ làm gì trước khi tăng số lần retry?
-10. Hãy nêu một cách kiểm thử rủi ro bảo mật và một cách kiểm thử rủi ro hiệu năng phù hợp với ranh giới thực.
-11. Vì sao cần test consumer mới với provider cũ trong giai đoạn phát hành nhiều phiên bản?
-12. Làm thế nào để trình bày giới hạn của bộ test cho người ra quyết định phát hành?
+1. Why might the same business requirement need both unit tests and integration tests, even though both check the same “feature”?
+2. How can you select test levels without defaulting to “whichever is easiest to write” or “everything must be E2E”?
+3. What are the limits of a 1–3 qualitative risk score? Why shouldn't the product of those scores be treated as true probability?
+4. A mock repository returns valid data, yet the real database violates a unique constraint. Which test should catch this?
+5. What is a contract change that leaves backend tests passing yet breaks an old client?
+6. Why does testing `Future.get(timeout)` or an HTTP timeout not prove that work on the remote side has stopped?
+7. When is an E2E test more valuable than many unit tests, and when is the reverse true?
+8. Can 100% coverage and an assertionless test coexist? What does that say about test evidence?
+9. If a pipeline fails intermittently, what should you do before increasing retry counts?
+10. Give one way to test a security risk and one way to test a performance risk suited to real boundaries.
+11. Why is it necessary to test new consumers against old providers during multi-version rollouts?
+12. How should you present the limitations of a test suite to release decision-makers?
 
-## Ghi nhớ
+## Key takeaways
 
-**Chọn cấp kiểm thử là quyết định về bằng chứng cần có cho một rủi ro cụ thể, cân bằng với chi phí và độ trễ phản hồi.** Hãy dùng unit test cho quy tắc thuần và nhiều trường hợp biên; dùng integration/contract test cho những ranh giới có thể hiểu khác nhau; giữ E2E cho các hành trình quan trọng; bổ sung kiểm thử chuyên biệt cho bảo mật, tải và khả năng phục hồi. Một chiến lược tốt không chỉ khiến pipeline xanh mà còn giúp người phát triển biết **điều gì đã được kiểm chứng, điều gì chưa và sẽ biết sớm đến đâu khi có lỗi**.
+**Choosing test levels is a decision about what evidence is needed for a specific risk, balanced against cost and feedback latency.** Use unit tests for pure rules and boundary cases; use integration/contract tests for boundaries open to different interpretations; reserve E2E for critical journeys; add specialized testing for security, load, and resilience. A good strategy does not merely keep the pipeline green—it tells developers **what has been verified, what has not, and how early failures will surface**.

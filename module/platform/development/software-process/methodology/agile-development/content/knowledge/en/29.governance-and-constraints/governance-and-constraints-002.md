@@ -1,1179 +1,1177 @@
-# Lập ngân sách theo khả năng học hỏi và giá trị cần kiểm chứng
+# Budgeting for Learning Capacity and Validated Value
 
-## 1. Vì sao lập ngân sách cố định theo danh sách tính năng có thể tạo rủi ro?
+## 1. Why Fixed Budgeting Around a Feature List Creates Risk
 
-Một tổ chức phát triển nền tảng học lập trình dự định đầu tư vào tính năng **“Tiếp tục học”**. Kế hoạch ban đầu gồm trang tổng quan cá nhân, nút mở lại bài gần nhất, email nhắc học, gợi ý bài tiếp theo và báo cáo tiến độ. Ban điều hành yêu cầu nhóm lập chi phí, ngày giao và cam kết hoàn tất toàn bộ danh sách trước khi cấp ngân sách.
+An organization building a coding learning platform plans to invest in a **"Resume Learning"** feature. The initial plan includes a personal dashboard, a button to reopen the latest lesson, study reminder emails, next-lesson recommendations, and progress reports. Executives ask the team to estimate costs, set a delivery date, and commit to completing the entire list before funding is approved.
 
-Trong khi đó, nhóm sản phẩm mới chỉ có một số phản hồi rằng học viên thường bỏ dở khóa học. Họ chưa biết nguyên nhân chính là **khó tìm lại bài cũ, nội dung không phù hợp, lịch học bận rộn, lỗi lưu tiến độ hay yếu tố khác**.
+Meanwhile, the product team only has preliminary feedback that learners often drop out of courses. They do not yet know whether the main cause is **trouble finding old lessons, mismatched content, busy schedules, progress-saving bugs, or other factors**.
 
-Nếu cấp toàn bộ kinh phí cho một giải pháp chưa được kiểm chứng, tổ chức có thể:
+Funding an entire unvalidated solution upfront can cause the organization to:
 
-- Chi nhiều tiền để phát triển các tính năng ít người cần.
-- Tạo áp lực giữ nguyên phạm vi dù phản hồi sớm cho thấy giả thuyết sai.
-- Đo mức hoàn thành bằng số hạng mục giao đúng kế hoạch thay vì thay đổi có ích với người học.
-- Xem việc dừng một ý tưởng không hiệu quả là thất bại, trong khi **dừng sớm** có thể tránh lãng phí lớn.
-- Cắt chi phí kiểm thử, bảo mật hoặc vận hành để “đủ ngân sách” vào cuối dự án.
+- Spend heavily building features few learners need.
+- Feel pressured to preserve original scope even when early feedback disproves the hypothesis.
+- Measure completion by items delivered on schedule rather than meaningful change for learners.
+- Treat stopping an ineffective idea as failure, when **stopping early** prevents major waste.
+- Cut testing, security, or operational work to "stay within budget" near the end.
 
-Một cách tiếp cận phù hợp với **Agile** là cấp và điều chỉnh nguồn lực theo **những quyết định cần học hỏi, giá trị cần xác minh và rủi ro cần giảm**. Tổ chức vẫn lập ngân sách, vẫn kiểm soát chi phí và chịu trách nhiệm giải trình; điều thay đổi là **không mặc định một bản danh sách tính năng cố định chính là giá trị đã được chứng minh**.
+An **Agile**-aligned approach allocates and adjusts resources around **decisions to learn, value to verify, and risks to reduce**. The organization still budgets, controls spending, and maintains accountability; what changes is **not assuming a fixed feature list represents already-proven value**.
 
-Trong chương **Quản trị và ràng buộc**, thuộc module **AGILE_DEVELOPMENT**, bài học này liên kết các nguyên tắc phản hồi sớm, giao Increment nhỏ và cải tiến liên tục với cách quản trị đầu tư. Những thực hành như user story, Product Backlog, Scrum, Kanban, XP và đo lường dòng công việc giúp nhóm tạo bằng chứng để **tiếp tục, điều chỉnh hoặc dừng** khoản đầu tư một cách có trách nhiệm.
+Within the **Governance and Constraints** chapter of **AGILE_DEVELOPMENT**, this lesson connects early feedback, small Increments, and continuous improvement to investment governance. Practices such as user stories, the Product Backlog, Scrum, Kanban, XP, and flow measurement help teams generate evidence to **continue, adjust, or stop** investments responsibly.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **ngân sách, dự báo, chi phí thực tế, nguồn lực cam kết và giá trị kỳ vọng**.
-2. Giải thích cách chuyển từ tư duy **“trả tiền để hoàn tất phạm vi”** sang **“đầu tư có giới hạn để kiểm chứng giả thuyết và tạo outcome”**.
-3. Thiết kế các **đợt cấp kinh phí có điều kiện** gắn với cột mốc học hỏi, Increment dùng được và bằng chứng giá trị.
-4. Phân tích **bất định, mức rủi ro, chi phí chờ quyết định, khả năng đảo ngược và chi phí cơ hội** khi ưu tiên đầu tư.
-5. Xây dựng một bản đề xuất thử nghiệm có **trần chi, thời hạn, owner, phép đo, guardrails và quyền quyết định**.
-6. Dùng phản hồi từ Scrum, Kanban, XP và môi trường vận hành để cập nhật kế hoạch tài chính mà không bỏ kiểm soát bắt buộc.
-7. Tránh các phản mẫu như **đồng nhất số story point với tiền, đo học hỏi bằng số cuộc phỏng vấn, hoặc tiếp tục chi vì đã chi nhiều**.
+1. Distinguish **budget, forecast, actual cost, committed resources, and expected value**.
+2. Explain the shift from **"paying to finish scope"** to **"bounded investment to test hypotheses and create outcomes"**.
+3. Design **conditional funding tranches** tied to learning milestones, usable Increments, and value evidence.
+4. Analyze **uncertainty, risk exposure, cost of delay, reversibility, and opportunity cost** when prioritizing investments.
+5. Draft an experiment proposal with a **spend cap, timebox, owner, metrics, guardrails, and decision rights**.
+6. Use feedback from Scrum, Kanban, XP, and operations to update financial plans without dropping mandatory controls.
+7. Avoid anti-patterns such as **equating story points with money, measuring learning by interview counts, or continuing spend due to sunk costs**.
 
-## 2. Các khái niệm tài chính cần phân biệt trước khi thảo luận Agile
+## 2. Financial Concepts to Distinguish Before Discussing Agile
 
-| Khái niệm | Ý nghĩa trong bài | Ví dụ minh họa |
-|---|---|---|
-| **Budget — Ngân sách** | Giới hạn nguồn lực/chi phí được phép sử dụng trong phạm vi và thời kỳ được duyệt. | Tối đa 1,2 tỷ đồng cho một chương trình theo điều kiện quản trị. |
-| **Funding — Cấp kinh phí** | Quyết định phân bổ hoặc cho phép sử dụng một phần nguồn lực. | Cho phép dùng tối đa 120 triệu đồng để khám phá vấn đề. |
-| **Forecast — Dự báo** | Ước lượng chi phí, thời gian hoặc outcome có thể xảy ra dựa trên hiểu biết hiện tại. | Chi phí xây và thử một lát sản phẩm khoảng 180–240 triệu đồng. |
-| **Actual cost — Chi phí thực tế** | Chi phí đã phát sinh và được ghi nhận theo quy tắc kế toán áp dụng. | Đã phát sinh 95 triệu đồng trong giai đoạn thử. |
-| **Commitment — Cam kết chi** | Khoản nghĩa vụ/chi phí đã cam kết nhưng có thể chưa được ghi nhận là actual. | Hợp đồng dịch vụ thử nghiệm còn nghĩa vụ thanh toán 25 triệu đồng. |
-| **Contingency — Dự phòng** | Phần ngân sách giữ lại cho tình huống chưa chắc, theo quyền và chính sách dùng dự phòng. | Quỹ dự phòng rủi ro tích hợp hoặc thay đổi chi phí đối tác. |
-| **Runway** | Khoảng thời gian nhóm có thể duy trì với nguồn lực còn sẵn theo một mức chi tiêu xác định. | Nguồn lực khả dụng đủ duy trì nhóm khoảng vài tháng ở burn rate hiện tại. |
-| **Outcome** | Hành vi, trải nghiệm hoặc trạng thái có giá trị được cải thiện. | Tỷ lệ học viên quay lại một hoạt động học có ý nghĩa tăng. |
-| **Impact** | Lợi ích lớn hơn, dài hạn hơn mà outcome góp phần tạo nên. | Học viên nâng năng lực và hoàn thành lộ trình có chất lượng. |
-| **Value at risk** | Giá trị hoặc thiệt hại có thể bị ảnh hưởng khi giả định sai hoặc xảy ra sự cố. | Tổn hại dữ liệu học viên, uy tín hoặc chất lượng dịch vụ. |
+| Concept | Meaning in This Lesson | Illustrative Example |
+| --- | --- | --- |
+| **Budget** | Limit of resources/cost authorized for an approved scope and period. | Up to 1.2 billion VND for a program under governance conditions. |
+| **Funding** | Decision to allocate or authorize use of a portion of resources. | Authorizing up to 120 million VND for problem discovery. |
+| **Forecast** | Estimate of likely cost, timeline, or outcome based on current knowledge. | Building and testing one product slice estimated at 180–240 million VND. |
+| **Actual cost** | Cost already incurred and recorded per applicable accounting rules. | 95 million VND incurred during the trial phase. |
+| **Commitment** | Obligated cost already committed that may not yet appear in actuals. | Trial service contract carries 25 million VND remaining payment obligation. |
+| **Contingency** | Reserve held for uncertain events, governed by specific release rules. | Reserve for integration risk or partner cost changes. |
+| **Runway** | Duration a team can sustain with remaining available funds at a given burn rate. | Available funds sustain the team for several months at current burn rate. |
+| **Outcome** | Valuable change in user behavior, experience, or state. | Rate of learners returning to a meaningful study activity rises. |
+| **Impact** | Broader, longer-term benefit outcomes contribute toward. | Learners build skills and complete quality learning paths. |
+| **Value at risk** | Value or harm exposed if assumptions fail or incidents occur. | Harm to learner data, reputation, or service quality. |
 
-**Ngân sách được duyệt không đồng nghĩa tiền đã chi; dự báo không đồng nghĩa cam kết; Increment đã giao không đồng nghĩa outcome đã đạt.** Không phân biệt những trạng thái đó khiến nhóm ra quyết định sai.
+**An approved budget does not mean money already spent; a forecast does not mean a commitment; a shipped Increment does not mean an outcome achieved.** Confusing these states leads to poor decisions.
 
-### 2.1. Một khoản chi có thể hợp lý dù chưa tạo doanh thu ngay
+### 2.1. Spend Can Be Justified Without Immediate Revenue
 
-Đầu tư cải thiện CI, sửa lỗi phân quyền, kiểm chứng accessibility hoặc giảm rủi ro mất dữ liệu có thể không làm doanh thu tăng ngay trong kỳ đo. Tuy nhiên, những khoản đó có thể bảo vệ giá trị người dùng, duy trì khả năng thay đổi và đáp ứng nghĩa vụ bắt buộc.
+Investing in CI reliability, fixing authorization bugs, verifying accessibility, or reducing data-loss risk may not boost revenue within the current measurement period. Yet such spend protects user value, preserves adaptability, and fulfills mandatory obligations.
 
-Vì vậy, **không dùng doanh thu ngắn hạn làm thước đo duy nhất cho mọi hạng mục**. Hãy xác định mục đích khoản đầu tư: khám phá, tạo giá trị, cải thiện chất lượng, giảm rủi ro hay duy trì năng lực dịch vụ.
+Therefore, **do not use short-term revenue as the sole metric for every item**. Clarify the investment's purpose: discovery, value creation, quality improvement, risk reduction, or service continuity.
 
-### 2.2. Chi phí kế toán và chi phí quản trị không luôn trùng nhau
+### 2.2. Accounting Costs and Governance Costs Do Not Always Align
 
-Một nhóm sản phẩm có lương nhân sự, hạ tầng, giấy phép, chi phí đối tác và chi phí vận hành. Cách phân loại thành **chi phí hoạt động, tài sản vốn hóa, hợp đồng hay chi phí nội bộ** phụ thuộc chế độ kế toán, chính sách và nghĩa vụ áp dụng.
+A product team incurs personnel, infrastructure, licensing, vendor, and operational costs. Classifying them as **operating expense, capitalized assets, contracts, or internal chargebacks** depends on accounting standards, policies, and regulations.
 
-Bài học này hướng tới **quyết định sản phẩm và quản trị Agile**, không đặt ra một chuẩn kế toán hoặc khuyến nghị pháp lý. Khi lập ngân sách thật, cần phối hợp tài chính, mua sắm, bảo mật và các bộ phận có thẩm quyền.
+This lesson focuses on **product decisions and Agile governance**, not accounting rules or legal advice. Real budgeting requires partnering with finance, procurement, security, and authorized functions.
 
-## 3. Đầu tư vào giả thuyết giá trị thay vì cam kết mù vào giải pháp
+## 3. Investing in Value Hypotheses Instead of Blind Solution Commitments
 
-Trước khi xin cấp toàn bộ ngân sách cho một tập chức năng, nhóm nên biểu diễn **chuỗi giả thuyết tạo giá trị**:
+Before requesting full funding for a feature bundle, map the **value-creation hypothesis chain**:
 
 ~~~mermaid
 flowchart TD
-    A["Vấn đề người dùng và cơ hội"] --> B["Giả thuyết nguyên nhân"]
-    B --> C["Giả thuyết giải pháp"]
-    C --> D["Thử nghiệm có trần chi và thời hạn"]
-    D --> E["Bằng chứng: hành vi, chất lượng, rủi ro"]
-    E --> F{"Quyết định đầu tư"}
-    F -->|Tiếp tục có điều kiện| G["Increment/lát giá trị tiếp theo"]
-    F -->|Điều chỉnh| H["Đổi giả thuyết hoặc phạm vi"]
-    F -->|Dừng| I["Bảo toàn nguồn lực, ghi bài học"]
-    G --> J["Quan sát outcome khi sử dụng thật"]
+    A["User problem and opportunity"] --> B["Cause hypothesis"]
+    B --> C["Solution hypothesis"]
+    C --> D["Capped, timeboxed experiment"]
+    D --> E["Evidence: behavior, quality, risk"]
+    E --> F{"Investment decision"}
+    F -->|Continue conditionally| G["Next Increment / value slice"]
+    F -->|Adjust| H["Change hypothesis or scope"]
+    F -->|Stop| I["Preserve resources, capture learnings"]
+    G --> J["Observe outcome in real use"]
     J --> E
     H --> B
 ~~~
 
-Ví dụ:
+Example:
 
-> **Vấn đề:** nhiều học viên không quay lại sau khi ngắt quãng.
+> **Problem:** Many learners do not return after an interruption.
 >
-> **Giả thuyết:** một phần đáng kể bỏ dở vì khó tìm lại bài đang học.
+> **Hypothesis:** A significant share drop off because finding their current lesson is difficult.
 >
-> **Giải pháp thử:** hiển thị chính xác bài gần nhất và một hành động “Tiếp tục học” dễ truy cập.
+> **Trial solution:** Display the exact latest lesson and an accessible "Resume Learning" action.
 >
-> **Bằng chứng mong muốn:** học viên tìm lại đúng bài nhanh hơn và tỷ lệ quay lại hoạt động học có ý nghĩa trong bảy ngày tăng, trong khi lỗi mất tiến độ, quyền riêng tư và khả năng truy cập không suy giảm.
+> **Desired evidence:** Learners locate the right lesson faster and seven-day meaningful study return rate increases, while progress-loss defects, privacy, and accessibility do not degrade.
 
-Nếu giả thuyết được bác bỏ, nhóm có thể thử hướng khác như cải thiện chất lượng nội dung hoặc sửa lỗi lưu tiến độ. **Ngân sách nên cho phép thay đổi đường đi tới Product Goal trong phạm vi thẩm quyền**, chứ không bắt mọi đồng đã duyệt phải biến thành tính năng ban đầu.
+If the hypothesis is disproven, the team can test another angle such as improving content quality or fixing progress persistence. **Budgeting should permit changing paths toward the Product Goal within authority**, rather than forcing every approved dollar into the initial feature list.
 
-### 3.1. Một hoạt động học hỏi phải hỗ trợ quyết định
+### 3.1. Learning Activities Must Inform Decisions
 
-“Đã phỏng vấn 20 người” là **activity**. “Đã viết báo cáo 30 trang” là **output**. Những tín hiệu này hữu ích để theo dõi công việc nhưng **chưa đủ** để biện minh cho khoản đầu tư kế tiếp.
+"Interviewed 20 people" is an **activity**. "Wrote a 30-page report" is an **output**. Both help track work, but **neither suffices** to justify the next funding tranche.
 
-Một cột mốc học hỏi tốt cần trả lời:
+A strong learning milestone answers:
 
-- Giả thuyết nào đã được kiểm tra?
-- Dữ liệu nào ủng hộ hoặc không ủng hộ?
-- Độ tin cậy, giới hạn và mẫu quan sát ra sao?
-- Quyết định nào đổi đi từ bằng chứng đó?
-- Còn rủi ro nào phải kiểm chứng trước khi tăng ngân sách?
+- Which hypothesis was tested?
+- What data supports or contradicts it?
+- What are the confidence level, limits, and observation sample?
+- What decision changes based on this evidence?
+- What risks still need testing before increasing budget?
 
-**Học hỏi có giá trị không phải số lượng thử nghiệm; đó là khả năng giảm bất định để ra quyết định tốt hơn.**
+**Valuable learning is not the number of experiments run; it is uncertainty reduction enabling better decisions.**
 
-## 4. Những loại bất định làm thay đổi cách cấp ngân sách
+## 4. Types of Uncertainty That Shape How Budgets Are Allocated
 
-Không phải mọi khoản đầu tư cần cùng một cơ chế kiểm chứng. Một bản sửa lỗi nghiêm trọng đã được xác nhận khác với giả thuyết thị trường hoàn toàn mới.
+Different investments need different validation mechanisms. Fixing a confirmed severe bug differs from testing an unproven market hypothesis.
 
-| Loại bất định | Câu hỏi | Thực hành phù hợp |
-|---|---|---|
-| **Desirability — Nhu cầu/giá trị** | Người dùng có thực sự cần giải pháp? | Phỏng vấn, quan sát, nguyên mẫu, thí điểm hợp lệ và đo outcome. |
-| **Usability/accessibility — Khả năng sử dụng và tiếp cận** | Người dùng có hoàn tất tác vụ đúng và công bằng? | Thử hành trình, bàn phím, công nghệ hỗ trợ, đo lỗi/ma sát. |
-| **Feasibility — Khả thi kỹ thuật** | Hệ thống có thực hiện đúng với giới hạn hiệu năng/dữ liệu không? | Spike, kiểm thử tích hợp, tải, kiến trúc thử có kiểm chứng. |
-| **Viability — Tính khả thi kinh tế** | Lợi ích có đủ phù hợp chi phí và mục tiêu tổ chức? | Ước lượng chi phí vòng đời, giá trị biên, kịch bản kinh tế. |
-| **Compliance/security — Nghĩa vụ và an toàn** | Điều gì bắt buộc phải đáp ứng? | Đánh giá yêu cầu, kiểm soát, thử xâm nhập/phân quyền khi thích hợp. |
-| **Delivery/operability — Khả năng đưa vào sử dụng** | Có thể bàn giao và vận hành đáng tin cậy không? | CI/CD, quan sát, runbook, thử phục hồi và phụ thuộc. |
-| **Adoption/causality — Mức tiếp cận và nguyên nhân** | Sử dụng có tạo outcome do giải pháp không? | Instrumentation, cohort, so sánh phù hợp, thí nghiệm khi an toàn. |
+| Uncertainty Type | Question | Appropriate Practice |
+| --- | --- | --- |
+| **Desirability** | Do users truly need the solution? | Interviews, observation, prototypes, valid pilots, outcome measurement. |
+| **Usability / accessibility** | Can users complete tasks accurately and equitably? | Task testing, keyboard/assistive-tech checks, friction and error measurement. |
+| **Feasibility** | Can the system perform within data and latency limits? | Spikes, integration tests, load tests, validated architectural trials. |
+| **Viability** | Do benefits justify lifecycle costs and organizational goals? | Lifecycle cost estimates, marginal economics, economic scenarios. |
+| **Compliance / security** | What obligations must be satisfied? | Requirement reviews, controls, penetration/authorization testing as appropriate. |
+| **Delivery / operability** | Can it be delivered and operated reliably? | CI/CD, observability, runbooks, recovery drills, dependency checks. |
+| **Adoption / causality** | Does usage drive the outcome because of the solution? | Instrumentation, cohorts, valid comparisons, controlled experiments where safe. |
 
-### 4.1. Câu hỏi quyết định nên đến trước công cụ
+### 4.1. Decision Questions Come Before Tools
 
-Nếu chưa biết học viên có gặp khó vì tìm lại bài không, **chi tiền dựng một hệ thống gợi ý AI lớn** có thể là thử nghiệm quá đắt. Một số cuộc quan sát có phương pháp và nguyên mẫu có thể giúp loại bớt giả thuyết với chi phí thấp hơn.
+If you do not yet know whether learners struggle to find past lessons, **spending heavily to build a large AI recommendation engine** may be an overly expensive test. Structured observations and prototypes can eliminate weak hypotheses far more cheaply.
 
-Nếu đã biết lỗi mất dữ liệu đang xảy ra, **không nên kéo dài khám phá chỉ để đạt chỉ tiêu phỏng vấn**. Lúc này, cần ưu tiên sửa và kiểm chứng an toàn theo rủi ro.
+If a data-loss bug is already known, **do not prolong discovery just to hit an interview quota**. Prioritize fixing and verifying safety based on risk.
 
-### 4.2. Không phải mọi rủi ro đều được phép “thử với người dùng thật”
+### 4.2. Not Every Risk Can Be "Tested on Real Users"
 
-Một tổ chức có thể kiểm tra thông điệp giao diện qua A/B test hợp lệ, nhưng không nên cố ý giữ lỗ hổng lộ dữ liệu cho nhóm đối chứng chỉ để tính hiệu quả. **Bảo vệ an toàn, quyền riêng tư và nghĩa vụ pháp lý có thể là ràng buộc không được đánh đổi**, bất kể giả thuyết kinh tế hấp dẫn đến đâu.
+An organization may A/B test UI copy validly, but must never intentionally leave a data-exposure bug in a control group just to measure effect size. **Safety, privacy, and legal obligations can be non-negotiable constraints**, regardless of how attractive an economic hypothesis looks.
 
-## 5. Phân biệt tài trợ dự án đầu ra và tài trợ năng lực tạo giá trị
+## 5. Output-Based Project Funding vs. Value-Capacity Funding
 
-### 5.1. Tài trợ theo danh sách đầu ra
+### 5.1. Funding by Deliverable List
 
-Một cách truyền thống:
+A traditional model:
 
-> “Cấp 800 triệu đồng để bàn giao 12 tính năng theo tài liệu vào ngày đã định.”
+> "Approve 800 million VND to deliver 12 documented features by a fixed date."
 
-Ưu điểm có thể là dễ lập lịch, ký hợp đồng hoặc tổ chức hoạt động có phạm vi tương đối ổn định. Hạn chế là **quyết định có thể bị khóa vào danh sách giải pháp**, ngay cả khi người dùng phản hồi khác dự kiến.
+Advantages can include simpler scheduling, contracting, or managing relatively stable scopes. The drawback is **decisions get locked into a preset solution list**, even when user feedback diverges from expectations.
 
-### 5.2. Tài trợ theo mục tiêu và năng lực
+### 5.2. Funding by Goal and Capacity
 
-Một cách tiếp cận khác:
+An alternative approach:
 
-> “Dành một trần ngân sách và năng lực nhóm trong giai đoạn xác định để cải thiện việc học viên quay lại học, với các checkpoint dựa trên outcome, chất lượng và mức bất định đã giảm.”
+> "Allocate a budget cap and team capacity over a defined period to improve learner return rates, with checkpoints based on outcomes, quality, and reduced uncertainty."
 
-Tổ chức có thể cấp kinh phí cho một **đội sản phẩm ổn định** thay vì luôn lập dự án mới cho từng tính năng; Product Owner và stakeholders sắp backlog để tối đa hóa giá trị theo Product Goal. Cách này có thể giảm thời gian thay đội hình và tăng trách nhiệm xuyên suốt sản phẩm.
+An organization can fund a **stable product team** instead of spinning up a new project for every feature; the Product Owner and stakeholders order the backlog to maximize value toward the Product Goal. This reduces team-forming overhead and strengthens end-to-end ownership.
 
-Tuy nhiên:
+However:
 
-- Tài trợ đội lâu dài **không có nghĩa cấp tiền vô thời hạn**.
-- Sự ổn định đội không thay thế checkpoint tài chính và trách nhiệm giải trình.
-- Một phạm vi hợp đồng cố định vẫn có thể cần phương án nghiệm thu rõ.
-- Những khoản đầu tư an toàn hoặc hạ tầng bắt buộc không nhất thiết có outcome thương mại trực tiếp trong ngắn hạn.
+- Long-term team funding **does not mean unlimited money**.
+- Team stability does not replace financial checkpoints and accountability.
+- Fixed-contract scopes may still require formal acceptance criteria.
+- Mandatory safety or infrastructure investments may not yield direct short-term commercial outcomes.
 
-### 5.3. So sánh để chọn cơ chế phù hợp
+### 5.3. Comparing Contexts to Pick the Right Mechanism
 
-| Bối cảnh | Cơ chế tài trợ có thể phù hợp | Điều cần lưu ý |
-|---|---|---|
-| Thay đổi tính năng còn nhiều bất định | Trần khám phá nhỏ, rồi cấp theo bằng chứng. | Không ép chốt mọi chức năng trước khi có học hỏi. |
-| Sản phẩm duy trì liên tục | Năng lực đội ổn định trong ngân sách theo kỳ, checkpoint outcome. | Quản trị burn rate, giá trị và chất lượng lâu dài. |
-| Công việc có đầu ra kiểm chứng rõ, phụ thuộc ổn định | Phạm vi/mốc tài chính theo hợp đồng hoặc gói việc. | Có điều khoản xử lý thay đổi và tiêu chuẩn nghiệm thu. |
-| Yêu cầu pháp lý/bảo mật bắt buộc | Kinh phí tuân thủ với mốc kiểm chứng, quyền và thời hạn rõ. | Không đặt nghĩa vụ bắt buộc vào hàng chờ thí nghiệm giá trị tùy chọn. |
-| Nâng cấp nền tảng nhiều đội dùng | Funding theo năng lực chung, adoption và giảm nút thắt/rủi ro. | Phân biệt đầu ra kỹ thuật với lợi ích thực của đội tiêu thụ. |
-| Khai phá cơ hội kinh doanh chưa có bằng chứng | Khoản đầu tư nhỏ cho nghiên cứu/smoke test/giả thuyết. | Đặt tiêu chí dừng trước khi chi lớn. |
+| Context | Potentially Suitable Funding Mechanism | Key Considerations |
+| --- | --- | --- |
+| Feature changes with high uncertainty | Small discovery cap, followed by evidence-based tranches. | Avoid locking all features before learning occurs. |
+| Continuously maintained product | Stable team capacity within periodic budget, outcome checkpoints. | Manage burn rate, value, and long-term quality. |
+| Clear verifiable deliverables, stable dependencies | Scope/milestone funding under contract or work package. | Include change-control clauses and clear acceptance standards. |
+| Mandatory legal/security requirements | Compliance funding with clear verification milestones, rights, and dates. | Never queue mandatory obligations behind optional value experiments. |
+| Multi-team platform upgrades | Shared capacity funding tied to adoption and bottleneck/risk reduction. | Distinguish technical outputs from real consumer-team benefits. |
+| Unproven new business opportunity | Small seed investment for research/smoke tests/hypotheses. | Define stop criteria before large commitments. |
 
-**Agile không yêu cầu bỏ kế hoạch ngân sách năm hoặc hủy mọi hợp đồng cố định.** Tư duy Agile giúp phần **phạm vi và giả thuyết còn bất định** được kiểm soát bằng phản hồi và quyết định tăng dần.
+**Agile does not require abandoning annual budgets or canceling all fixed contracts.** Agile thinking helps keep **uncertain scope and hypotheses** governed by feedback and incremental decisions.
 
-## 6. Nguyên tắc cấp kinh phí theo từng đợt có điều kiện
+## 6. Principles of Conditional Incremental Funding
 
-Một cách tổ chức hữu ích là **incremental funding**: phân bổ kinh phí cho các giai đoạn có quyết định rõ, thay vì mặc nhiên sử dụng hết tổng ngân sách.
+A practical structure is **incremental funding**: releasing funds for stages with explicit decision gates rather than spending the full envelope by default.
 
-### 6.1. Một khung ba giai đoạn
+### 6.1. A Three-Stage Framework
 
-| Giai đoạn | Mục tiêu chính | Bằng chứng để ra quyết định tiếp |
-|---|---|---|
-| **Khám phá** | Xác định vấn đề và những giả thuyết có rủi ro cao nhất. | Dữ liệu người dùng, mức ảnh hưởng, nguyên nhân khả dĩ, ràng buộc. |
-| **Thí điểm có kiểm soát** | Kiểm chứng một lát giải pháp có thể sử dụng, với chất lượng phù hợp. | Adoption, hành vi, hiệu năng, bảo mật, accessibility, chi phí vận hành. |
-| **Mở rộng hoặc đổi hướng** | Gia tăng giá trị nếu bằng chứng đủ mạnh; điều chỉnh/dừng nếu không. | Outcome qua đủ cửa sổ, chi phí biên, rủi ro, năng lực hỗ trợ và khả năng duy trì. |
+| Stage | Primary Goal | Evidence Needed to Decide Next Step |
+| --- | --- | --- |
+| **Discovery** | Identify the problem and highest-risk hypotheses. | User data, impact scale, likely causes, constraints. |
+| **Controlled pilot** | Validate one usable solution slice at appropriate quality. | Adoption, behavior, performance, security, accessibility, operating cost. |
+| **Scale or pivot** | Expand value if evidence is strong; adjust or stop if not. | Outcomes across full windows, marginal cost, risk, support capacity, sustainability. |
 
-Mỗi giai đoạn cần:
+Each stage needs:
 
-1. **Người có quyền quyết định** có thẩm quyền tài chính thực.
-2. **Giới hạn chi và thời hạn** được phê duyệt.
-3. **Những câu hỏi học hỏi chính**, không chỉ danh sách công việc.
-4. **Điều kiện chất lượng và pháp lý bắt buộc**.
-5. **Bằng chứng và ngưỡng xem xét** có định nghĩa đủ rõ.
-6. **Các phương án**: tiếp tục, sửa phạm vi, thử thêm, dừng hoặc tái phân bổ.
+1. **An authorized decision-maker** with real financial authority.
+2. **An approved spend cap and timebox**.
+3. **Key learning questions**, not merely a task list.
+4. **Mandatory quality and regulatory conditions**.
+5. **Sufficiently clear evidence and review thresholds**.
+6. **Decision options**: continue, refine scope, gather more evidence, stop, or reallocate.
 
-### 6.2. Cấp tiếp không phải thưởng cho người báo số đẹp
+### 6.2. Next-Tranche Funding Is Not a Reward for Pretty Numbers
 
-Nếu nhóm chỉ được cấp tiền khi báo một giả thuyết “đúng”, họ có động cơ bỏ qua tín hiệu phản bác. Một cơ chế trưởng thành đánh giá **chất lượng bằng chứng và quyết định**, kể cả khi quyết định tốt nhất là không tiếp tục.
+If teams only get funded when reporting a "confirmed" hypothesis, they are incentivized to hide disconfirming signals. Mature governance evaluates **the quality of evidence and decisions**, even when the best decision is to stop.
 
-Ví dụ, giai đoạn khám phá có thể hoàn tất thành công khi chứng minh rằng **nguyên nhân bỏ học chủ yếu không liên quan nút tiếp tục**, nhờ vậy tổ chức tránh chi ngân sách lớn cho giải pháp sai.
+For instance, a discovery stage succeeds if it proves **drop-off is unrelated to a resume button**, saving the organization from overspending on the wrong solution.
 
-### 6.3. Không biến checkpoint thành hàng chờ phê duyệt mới
+### 6.3. Do Not Turn Checkpoints into New Approval Bottlenecks
 
-Nếu nhóm cần xin phê duyệt chi tiết cho từng user story, mỗi vòng học hỏi lại chậm vài tuần. Có thể **ủy quyền trong trần ngân sách, phạm vi rủi ro và chính sách đã duyệt**, chỉ yêu cầu cấp quyết định cao hơn khi vượt ngưỡng.
+If a team needs detailed sign-off for every user story, each learning loop slows by weeks. **Delegate within approved budget caps, risk bounds, and policies**, escalating only when thresholds are crossed.
 
-Thời điểm checkpoint nên căn cứ **mức tiêu tiền, độ bất định và rủi ro**, không tổ chức một buổi họp nghi thức sau mọi commit hoặc mọi Sprint.
+Checkpoint cadence should reflect **spend rate, uncertainty, and risk**, not a ceremonial meeting after every commit or Sprint.
 
-## 7. Learning milestone: cột mốc phải giúp quyết định, không chỉ chứng minh bận rộn
+## 7. Learning Milestones: Milestones Must Drive Decisions, Not Prove Busyness
 
-Một **learning milestone** mô tả bằng chứng nào cần có trước khi tổ chức tăng mức đầu tư.
+A **learning milestone** specifies what evidence is required before increasing investment.
 
-### 7.1. Cột mốc yếu và cột mốc mạnh
+### 7.1. Weak vs. Stronger Milestones
 
-| Cột mốc yếu | Cột mốc mạnh hơn |
-|---|---|
-| “Phỏng vấn 20 học viên.” | “Có đủ bằng chứng để xác định nguyên nhân trọng yếu của việc không quay lại, kèm các giả thuyết đã bị bác bỏ và mức tin cậy.” |
-| “Làm prototype trong hai tuần.” | “Người dùng mục tiêu thử hoàn tất luồng tìm bài cũ; nhóm quan sát ma sát và xác định có đáng xây Increment không.” |
-| “Đóng 15 story.” | “Increment tích hợp, đạt DoD và đủ điều kiện mở thử để học về một hành vi cụ thể.” |
-| “Triển khai 5 lần.” | “Nhóm có thể đưa thay đổi nhỏ an toàn và thu phản hồi mà không làm tăng sự cố không chấp nhận.” |
-| “Dashboard đã hoàn tất.” | “Định nghĩa chỉ số, nguồn dữ liệu và guardrails đủ tin để hỗ trợ quyết định mở rộng hoặc sửa giải pháp.” |
-| “Chi hết kinh phí nghiên cứu.” | “Các giả định quan trọng được đánh giá, kết quả bất định được nêu rõ và có khuyến nghị tiếp theo.” |
+| Weak Milestone | Stronger Milestone |
+| --- | --- |
+| "Interview 20 learners." | "Gather sufficient evidence identifying primary non-return causes, disproven hypotheses, and confidence levels." |
+| "Build a prototype in two weeks." | "Target users attempt the find-old-lesson flow; team observes friction and decides whether building an Increment is warranted." |
+| "Close 15 stories." | "Increment is integrated, meets DoD, and is eligible for controlled trial to learn about a specific behavior." |
+| "Deploy 5 times." | "Team ships small changes safely and collects feedback without unacceptable incident increases." |
+| "Dashboard completed." | "Metric definitions, data sources, and guardrails are reliable enough to inform scale or fix decisions." |
+| "Spend full research budget." | "Critical assumptions evaluated, uncertain findings stated openly, and next-step recommendation ready." |
 
-### 7.2. Một milestone tốt có tiêu chí hủy
+### 7.2. A Good Milestone Has Kill Criteria
 
-Trước khi thử, nhóm cần hỏi:
+Before testing, ask:
 
-- Nếu kết quả **không cải thiện**, điều gì sẽ khiến ta dừng?
-- Nếu hiệu quả nhỏ hơn chi phí, có thay đổi phạm vi để giảm chi không?
-- Nếu dữ liệu yếu, có đáng chi thêm để đo hay nên chuyển sang giả thuyết khác?
-- Nếu guardrail xấu đi, có phải dừng ngay và bảo vệ người dùng không?
-- Ai có quyền thực hiện quyết định và báo lại cho tài chính/stakeholder?
+- If outcomes **do not improve**, what will make us stop?
+- If effect size is smaller than cost, can we narrow scope to cut cost?
+- If data is weak, is further measurement worth funding or should we switch hypotheses?
+- If guardrails degrade, must we halt immediately to protect users?
+- Who holds authority to execute the decision and report back to finance/stakeholders?
 
-**Một milestone không có khả năng dẫn tới quyết định “dừng” dễ trở thành nghi thức hợp thức hóa khoản chi đã định sẵn.**
+**A milestone incapable of triggering a "stop" decision quickly becomes a rubber stamp for pre-committed spending.**
 
-## 8. Lập ngân sách theo độ lớn của điều chưa biết
+## 8. Sizing Budgets to the Size of the Unknown
 
-Một nguyên tắc thực dụng là **chi khoản nhỏ nhất đủ để đạt bằng chứng cần thiết cho quyết định kế tiếp**, với các ràng buộc an toàn đầy đủ. Điều này khác với việc luôn chọn giải pháp rẻ nhất bất kể chất lượng.
+A pragmatic rule is **spending the smallest amount needed to obtain evidence for the next decision**, with full safety guardrails intact. That differs from always picking the cheapest option regardless of quality.
 
-### 8.1. Những cấp độ kiểm chứng minh họa
+### 8.1. Illustrative Verification Tiers
 
-| Câu hỏi | Cách kiểm chứng có thể thử | Lý do chưa nên đầu tư lớn |
-|---|---|---|
-| Học viên có khó tìm bài cũ không? | Quan sát hành trình, phỏng vấn có cấu trúc, phân tích dữ liệu hiện có. | Có thể nguyên nhân nằm nơi khác. |
-| Nút tiếp tục có giúp? | Nguyên mẫu tương tác, kiểm thử khả năng dùng và accessibility. | Không cần ngay hệ thống gợi ý phức tạp. |
-| Có thể khôi phục tiến độ đúng? | Spike, integration test và tình huống lỗi mạng. | Nên giảm rủi ro dữ liệu trước mở rộng. |
-| Người dùng có thật sự học tiếp? | Increment đủ chất lượng mở thử cho phạm vi được phép, đo cohort. | Click nút không đủ chứng minh outcome. |
-| Có nên mở rộng toàn hệ thống? | Đánh giá outcome, guardrails, chi phí biên và vận hành. | Mở rộng có thể làm tải và chi phí thay đổi phi tuyến. |
+| Question | Possible Verification Method | Why Not Invest Heavily Yet |
+| --- | --- | --- |
+| Do learners struggle to find old lessons? | Journey observation, structured interviews, existing analytics. | The root cause may lie elsewhere. |
+| Does a resume button help? | Interactive prototype, usability and accessibility testing. | No need for a complex recommendation engine yet. |
+| Can progress restore accurately? | Technical spike, integration tests, network-failure scenarios. | Reduce data risk before expanding scope. |
+| Do learners actually continue studying? | Quality Increment trialed in permitted scope, cohort tracking. | Button clicks alone do not prove outcomes. |
+| Should we roll out platform-wide? | Evaluate outcomes, guardrails, marginal cost, operations. | Scaling can shift load and cost non-linearly. |
 
-### 8.2. Spike không được tự động xem là sản phẩm sẵn sàng
+### 8.2. A Spike Is Not Automatically Production-Ready Software
 
-Một **spike** là hoạt động khám phá kỹ thuật có giới hạn để giảm bất định. Prototype có thể không đáp ứng toàn bộ tiêu chuẩn production; không được lén đưa nó tới người dùng thật khi thiếu những kiểm soát bắt buộc.
+A **spike** is a timeboxed technical investigation to reduce uncertainty. Prototypes may lack production standards; never slip them to real users without mandatory controls.
 
-Đầu ra đáng mong đợi từ spike là **bằng chứng, các lựa chọn, mức rủi ro còn lại và quyết định kế tiếp**, không phải số dòng mã hoặc số ngày đã dùng.
+The expected output of a spike is **evidence, options, remaining risk, and a next decision**, not lines of code or days spent.
 
-### 8.3. Khi nào thử nghiệm nhỏ không còn rẻ?
+### 8.3. When a "Small Experiment" Is No Longer Cheap
 
-Một thử nghiệm có vẻ nhỏ về mã nhưng đòi hỏi tích hợp với dữ liệu nhạy cảm, xin phép pháp lý, huấn luyện hỗ trợ khách hàng hoặc thay đổi migration có thể mang chi phí lớn. Đánh giá **tổng chi phí thực tế và hậu quả có thể xảy ra**, không chỉ chi phí lập trình.
+An experiment small in code that requires integrating sensitive data, legal approvals, support training, or schema migrations can carry high total cost. Evaluate **total real cost and potential consequences**, not just engineering hours.
 
-## 9. Một ngân sách có giới hạn nhưng có quyền đổi thứ tự backlog
+## 9. Bounded Envelope with Authority to Reorder the Backlog
 
-Giả sử hội đồng duyệt một **trần đầu tư giả định 1.200 triệu đồng (1,2 tỷ)** trong thời kỳ xác định cho sáng kiến giúp học viên duy trì tiến độ. Trần này **không phải** cam kết sẽ chi đủ.
+Suppose leadership approves an **illustrative 1,200 million VND (1.2B) ceiling** over a defined period to help learners sustain progress. This ceiling is **not** a commitment to spend it all.
 
-| Nhóm phân bổ quản trị minh họa | Trần dự kiến (triệu đồng) | Mục đích |
-|---|---:|---|
-| Khám phá vấn đề và xây baseline | 120 | Nghiên cứu, đo hiện trạng, xác định rủi ro. |
-| Thí điểm một lát sản phẩm | 240 | Increment đủ chất lượng, kiểm chứng hành vi có kiểm soát. |
-| Mở rộng có điều kiện khi có bằng chứng | 420 | Mở phạm vi, tối ưu và hỗ trợ sản phẩm khi được duyệt. |
-| Chất lượng, bảo mật và vận hành xuyên suốt | 240 | CI, kiểm thử, quan sát, quyền riêng tư, khả năng phục hồi. |
-| Dự phòng được kiểm soát | 180 | Rủi ro và biến động được phép xử lý theo thẩm quyền. |
-| **Tổng trần** | **1.200** | **Không đồng nghĩa đã được phép sử dụng mọi khoản ngay**. |
+| Illustrative Governance Allocation | Planned Cap (M VND) | Purpose |
+| --- | ---: | --- |
+| Problem discovery and baseline | 120 | Research, baseline metrics, risk identification. |
+| Controlled pilot of one slice | 240 | Quality Increment, controlled behavioral validation. |
+| Conditional scale on evidence | 420 | Scope expansion, optimization, product support if approved. |
+| Cross-cutting quality, security, ops | 240 | CI, testing, observability, privacy, resilience. |
+| Controlled contingency | 180 | Authorized risk and variance handling. |
+| **Total ceiling** | **1,200** | **Does not imply immediate authorization to spend all buckets.** |
 
-**Tất cả các khoản trên là ví dụ học tập**, không phản ánh ngân sách, đơn giá hay chính sách của doanh nghiệp thật.
+**All figures above are educational examples**, not real enterprise budgets, rates, or policies.
 
-### 9.1. Đừng hiểu “chất lượng xuyên suốt” là giai đoạn cuối
+### 9.1. Do Not Treat "Cross-Cutting Quality" as a Final Phase
 
-Khoản 240 triệu cho chất lượng/vận hành được **lập kế hoạch xuyên suốt** các giai đoạn, không phải chờ thí điểm xong mới được kiểm thử bảo mật hoặc triển khai an toàn. Những kiểm soát thiết yếu vẫn phải có từ Increment đầu.
+The 240M allocation for quality and operations is **planned across all stages**, not deferred until after the pilot for security testing or safe deployment. Essential controls must exist from the very first Increment.
 
-Nếu các chi phí chất lượng cần thiết lớn hơn dự tính, tổ chức cần **điều chỉnh phạm vi, nguồn lực hoặc quyết định đầu tư một cách minh bạch**; không tự bỏ tiêu chuẩn để giữ bảng chi đúng đẹp.
+If necessary quality costs exceed estimates, the organization must **transparently adjust scope, capacity, or investment decisions**, rather than dropping standards to keep spreadsheets neat.
 
-### 9.2. Tiền trong tổng trần khác tiền đã được giải phóng
+### 9.2. Ceiling Funds Differ from Released Funds
 
-Một chính sách có thể quy định:
+A policy might specify:
 
-- Đợt khám phá được phép dùng đến **120 triệu** theo hạn và mục tiêu rõ.
-- Đợt thí điểm **chưa tự động được cấp**; phải xem bằng chứng và khả năng vận hành.
-- Phần mở rộng chỉ được giải phóng theo quyết định mới.
-- Chi phí an toàn bắt buộc có đường phê duyệt phù hợp, không chờ đến khi sản phẩm có doanh thu.
-- Dự phòng 180 triệu có owner và điều kiện sử dụng riêng.
+- Discovery is authorized up to **120M** with clear bounds and goals.
+- Pilot funds are **not released automatically**; they depend on evidence and operational readiness.
+- Scale funds release only upon a fresh decision.
+- Mandatory safety spend has an appropriate approval path, never waiting on product revenue.
+- The 180M contingency has a dedicated owner and release rules.
 
-Đây là **một cách tổ chức thẩm quyền**, không phải bắt buộc của Scrum hay Agile.
+This is **one way to structure authority**, not a requirement of Scrum or Agile.
 
-## 10. Theo dõi số đã chi, số đã cam kết và số còn có thể quyết định
+## 10. Tracking Actuals, Commitments, and Remaining Authority
 
-Giả sử trong trần 1.200 triệu đồng:
+Suppose within the 1,200M VND ceiling:
 
-- Đã phát sinh và ghi nhận **410 triệu**.
-- Có nghĩa vụ chi **65 triệu** chưa ghi nhận là actual.
-- Chưa có khoản nào khác được tính trùng vào hai mục trên.
+- **410M** has been incurred and recorded as actuals.
+- **65M** is committed via obligations not yet booked as actuals.
+- No items are double-counted across those two figures.
 
 ~~~text
-Tổng trần được duyệt                        = 1.200 triệu
-Actual đã ghi nhận                          =   410 triệu
-Commitment chưa ghi nhận                    =    65 triệu
-Phần còn lại theo trần sau hai khoản trên   =   725 triệu
+Approved total ceiling                     = 1,200M
+Recorded actuals                           =   410M
+Unbooked commitments                       =    65M
+Remaining ceiling after both               =   725M
 
-1.200 - 410 - 65 = 725 (triệu đồng)
+1,200 - 410 - 65 = 725 (million VND)
 ~~~
 
-**725 triệu đồng không tự động là “tiền rảnh được chi ngay”.** Trong đó có thể có khoản dự phòng, ngân sách chưa được giải phóng, nghĩa vụ khác chưa cập nhật hoặc mức chi cần duyệt lại. Bảng quản trị cần thêm thông tin:
+**725M VND is not automatically "free cash to spend immediately."** It may include contingency reserves, unreleased tranche funds, unrecorded obligations, or amounts needing re-approval. Governance tracking needs more fields:
 
-| Trường theo dõi | Ý nghĩa |
-|---|---|
-| Trần toàn kỳ | Giới hạn đầu tư đã duyệt. |
-| Đã cấp cho giai đoạn hiện tại | Phần có thể sử dụng theo thẩm quyền. |
-| Actual | Chi phí đã phát sinh và được ghi nhận đúng quy tắc. |
-| Committed | Khoản nghĩa vụ dự kiến theo hợp đồng/đơn đặt hàng, không tính trùng actual. |
-| Forecast to complete | Dự báo nguồn lực còn cần để đạt outcome hoặc mốc tiếp theo. |
-| Contingency còn lại | Phần dự phòng và điều kiện mở dự phòng. |
-| Unreleased envelope | Phần trần chưa được quyền sử dụng. |
-| Variance và nguyên nhân | Khác biệt giữa dự tính và thực tế cùng bối cảnh. |
+| Tracking Field | Meaning |
+| --- | --- |
+| Full-period ceiling | Approved total investment cap. |
+| Released for current stage | Portion currently authorized for use. |
+| Actuals | Costs incurred and booked per accounting rules. |
+| Committed | Obligated amounts under POs/contracts, excluding actuals. |
+| Forecast to complete | Estimated remaining resources needed for next milestone/outcome. |
+| Remaining contingency | Reserve balance and release conditions. |
+| Unreleased envelope | Ceiling portion not yet authorized to spend. |
+| Variance and drivers | Difference between plan and actuals with context. |
 
-### 10.1. Burn rate và runway
+### 10.1. Burn Rate and Runway
 
-Nếu một đội có **nguồn lực khả dụng thực sự 360 triệu đồng** và đang chi bình quân **90 triệu đồng/tháng**, phép chia đơn giản cho:
+If a team has **360M VND in truly available funds** and burns an average of **90M VND/month**, simple division gives:
 
 ~~~text
-Runway minh họa = 360 / 90 = 4 tháng
+Illustrative runway = 360 / 90 = 4 months
 ~~~
 
-Đây chỉ là phép tính theo mức tiêu hao không đổi. Runway thật thay đổi theo hợp đồng, ngày thanh toán, cơ cấu nhân sự, chi phí hạ tầng, cam kết đã có và khả năng tiếp cận tiền. **Không được dùng tổng ngân sách chưa giải phóng làm nguồn lực khả dụng** khi tính runway.
+This assumes a constant burn rate. Real runway shifts with contracts, payment schedules, staffing mix, infrastructure costs, existing commitments, and fund access. **Never use unreleased total budget as available funds** when computing runway.
 
-### 10.2. Budget variance không tự nói khoản đầu tư tốt hay xấu
+### 10.2. Budget Variance Alone Does Not Show Good or Bad Investment
 
-Chi ít hơn kế hoạch có thể là tiết kiệm do học được rằng không cần chức năng, nhưng cũng có thể vì không có người làm hoặc chậm đạt giá trị. Chi nhiều hơn dự báo có thể là sai quản trị, hoặc do một yêu cầu bảo mật bắt buộc mới lộ ra.
+Spending under plan could reflect savings from proving a feature unnecessary, or understaffing and delayed value. Spending over forecast could reflect poor governance, or an essential newly uncovered security requirement.
 
-Vì vậy, cần xem **chi phí cùng bằng chứng tiến bộ về giá trị, rủi ro và năng lực bàn giao**, không chỉ số phần trăm dùng ngân sách.
+Always pair **spend with evidence of value progress, risk, and delivery capability**, never just percent of budget consumed.
 
-## 11. Quyền quyết định và governance: linh hoạt phải đi cùng trách nhiệm giải trình
+## 11. Decision Rights and Governance: Flexibility Requires Accountability
 
-**Governance** không đồng nghĩa với nhiều cửa phê duyệt; nó là cách thiết lập mục tiêu, quyền quyết định, ràng buộc, kiểm soát rủi ro và trách nhiệm giải trình. Trong mô hình cấp ngân sách theo học hỏi, cần làm rõ:
+**Governance** does not mean piling on approval gates; it means establishing goals, decision rights, constraints, risk controls, and accountability. In learning-based funding, clarify:
 
-| Quyết định | Người/nhóm có thể tham gia | Điều không nên để mơ hồ |
-|---|---|---|
-| **Chiến lược và trần đầu tư** | Ban lãnh đạo, bộ phận tài chính và chủ sở hữu danh mục theo tổ chức. | Ai có quyền duyệt/tăng trần hoặc thay đổi mục tiêu? |
-| **Giá trị và thứ tự Product Backlog** | Product Owner theo accountability Scrum, phối hợp stakeholders. | Ai quyết định ưu tiên để tối đa hóa giá trị sản phẩm? |
-| **Cách triển khai kỹ thuật** | Developers/đội kỹ thuật theo trách nhiệm và chính sách. | Ai chịu trách nhiệm chất lượng, kiến trúc và giải pháp? |
-| **Bảo mật, pháp lý, dữ liệu** | Chuyên gia và người có thẩm quyền theo quy định. | Kiểm soát nào không thể tự ý bỏ, ai duyệt ngoại lệ hợp lệ? |
-| **Dùng dự phòng hoặc vượt ngưỡng** | Cấp được ủy quyền theo chính sách tài chính. | Ngưỡng nào cần trình lại? |
-| **Tiếp tục/đổi hướng/dừng giai đoạn** | Người có quyền quyết định đầu tư, dựa trên đề xuất và bằng chứng từ nhóm. | Cần thông tin nào, khi nào quyết định và ai thông báo? |
-| **Ghi nhận chi phí và hợp đồng** | Tài chính/mua sắm và bên có thẩm quyền. | Cách phân loại, nghiệm thu và nghĩa vụ ghi nhận? |
+| Decision | Potential Participants | What Must Not Stay Ambiguous |
+| --- | --- | --- |
+| **Strategy and investment cap** | Leadership, finance, portfolio owners per org structure. | Who can approve/raise caps or shift goals? |
+| **Value and Product Backlog order** | Product Owner per Scrum accountability, collaborating with stakeholders. | Who owns prioritization to maximize product value? |
+| **Technical implementation** | Developers/engineering team per accountability and policy. | Who owns quality, architecture, and solution design? |
+| **Security, legal, data** | Specialists and authorized roles per policy. | Which controls cannot be skipped, and who approves valid exceptions? |
+| **Using contingency or exceeding thresholds** | Delegated authority per financial policy. | What threshold triggers escalation? |
+| **Stage continue / pivot / stop** | Investment decision-maker based on team proposals and evidence. | What data is needed, when is it decided, and who communicates it? |
+| **Cost booking and contracts** | Finance/procurement and authorized signers. | Classification, acceptance, and booking obligations? |
 
-### 11.1. Không nhầm vai trò Product Owner với người duyệt mọi khoản tiền
+### 11.1. Do Not Confuse Product Owner with Unlimited Budget Signer
 
-Trong Scrum, **Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog**, nhưng điều đó không tự trao quyền phê duyệt mọi khoản chi vượt chính sách tổ chức. Cần có **delegation of authority (ủy quyền quyết định)** rõ ràng và không áp đặt một cấu trúc công ty duy nhất lên Scrum.
+In Scrum, **the Product Owner is accountable for maximizing product value and effective Product Backlog management**, which does not automatically confer authority to approve spend outside organizational policy. Clear **delegation of authority** is needed without imposing one rigid corporate hierarchy onto Scrum.
 
-### 11.2. Một RACI hay ma trận quyết định chỉ hữu ích nếu đi kèm quyền thực
+### 11.2. A RACI or Decision Matrix Only Works with Real Authority
 
-Nếu bản đồ trách nhiệm ghi Product Owner chịu trách nhiệm outcome nhưng người này không thể tiếp cận dữ liệu hoặc thay đổi thứ tự backlog trong phạm vi cho phép, mô hình dễ trở thành hình thức.
+If a matrix labels the Product Owner accountable for outcomes while blocking them from accessing data or adjusting backlog order within bounds, the model becomes theater.
 
-Hãy bảo đảm:
+Ensure that:
 
-- Người quyết định có thông tin và quyền phù hợp.
-- Đội có không gian thử nghiệm trong trần đã duyệt.
-- Các rủi ro bắt buộc có chủ thể chịu trách nhiệm.
-- Đường tăng cấp khi vượt trần hoặc mâu thuẫn ưu tiên rõ ràng.
-- Quyết định và bằng chứng được ghi tại nguồn dễ truy vết.
+- Decision-makers have appropriate data and authority.
+- Teams have room to experiment within approved caps.
+- Mandatory risks have clear accountable owners.
+- Escalation paths for cap breaches or priority conflicts are explicit.
+- Decisions and evidence are logged in an auditable source.
 
-## 12. Xác định “đủ bằng chứng” cho một quyết định cấp tiếp
+## 12. Defining "Sufficient Evidence" for a Next-Tranche Decision
 
-Một checkpoint tốt nên **được định nghĩa trước khi nhóm biết kết quả** để giảm nguy cơ thay tiêu chuẩn theo số liệu vừa xuất hiện.
+A sound checkpoint should **be defined before results arrive** to reduce moving the goalposts to fit emerging numbers.
 
-### 12.1. Bốn câu hỏi nền tảng
+### 12.1. Four Foundational Questions
 
-1. **Giá trị:** người dùng có thực sự được lợi ở hành vi quan trọng không?
-2. **Khả thi:** hệ thống có thực hiện ổn định, an toàn và có khả năng truy cập trong phạm vi định mở rộng không?
-3. **Kinh tế:** lợi ích tiềm năng, chi phí biên và rủi ro có còn phù hợp trần đầu tư?
-4. **Bằng chứng:** số liệu có đủ mẫu, đủ cửa sổ, định nghĩa ổn định và giới hạn được nêu rõ không?
+1. **Value:** Do users meaningfully benefit in the target behavior?
+2. **Feasibility:** Does the system run reliably, securely, and accessibly within the planned expansion scope?
+3. **Economics:** Do potential benefits, marginal costs, and risks fit the investment ceiling?
+4. **Evidence:** Are sample size, observation window, definitions, and stated limits solid enough?
 
-### 12.2. Ví dụ decision gate cho tính năng “Tiếp tục học”
+### 12.2. Example Decision Gate for "Resume Learning"
 
-| Trường | Quy ước minh họa |
-|---|---|
-| **Primary outcome** | Tỷ lệ học viên đủ điều kiện hoàn thành ít nhất một hoạt động học có ý nghĩa trong bảy ngày. |
-| **Baseline** | Đo trên cohort đã trưởng thành, cùng định nghĩa. |
-| **Chỉ số hỗ trợ** | Tỷ lệ nhìn thấy nút, tỷ lệ mở đúng bài, thời gian tìm lại bài. |
-| **Guardrails** | Không tăng lỗi mất tiến độ, truy cập trái quyền, rào cản bàn phím hoặc độ trễ không chấp nhận được. |
-| **Chi phí** | Actual, commitment và forecast tới mốc tiếp theo còn trong quyền được duyệt. |
-| **Độ tin cậy** | Đủ cửa sổ và bằng chứng để không hiểu sai một biến động ngẫu nhiên; có phân tích nhóm người dùng liên quan. |
-| **Quyết định** | Tiếp tục, điều chỉnh, thu thêm bằng chứng hoặc dừng; ghi lý do và người có thẩm quyền. |
+| Field | Illustrative Convention |
+| --- | --- |
+| **Primary outcome** | Share of eligible learners completing at least one verified study activity within seven days. |
+| **Baseline** | Measured on a matured cohort using the exact same definition. |
+| **Supporting metrics** | Button visibility rate, correct lesson-open rate, time to locate lesson. |
+| **Guardrails** | No rise in progress-loss errors, unauthorized access, keyboard barriers, or unacceptable latency. |
+| **Cost** | Actuals, commitments, and forecast to next milestone within authorized limits. |
+| **Confidence** | Sufficient window and evidence to avoid mistaking random noise; segmented across relevant user groups. |
+| **Decision** | Continue, adjust, gather more evidence, or stop; log rationale and authority. |
 
-Đừng đặt một tỷ lệ cải thiện cố định cho mọi sản phẩm. Ngưỡng mục tiêu phải phản ánh **baseline, hiệu ứng tối thiểu có ý nghĩa, chi phí, rủi ro và thiết kế kiểm chứng**.
+Never impose one fixed improvement percentage across all products. Target thresholds must reflect **baseline, minimum meaningful effect, cost, risk, and verification design**.
 
-### 12.3. Dữ liệu chưa chắc cần được nói thật
+### 12.3. Uncertain Data Must Be Reported Honestly
 
-Nếu chỉ có 18 học viên thử chức năng và 3 người báo thấy hữu ích, không thể suy ra tỷ lệ người dùng toàn hệ thống hưởng lợi tương ứng. Trong báo cáo hãy ghi **phạm vi, giới hạn và câu hỏi còn mở**.
+If only 18 learners tried a feature and 3 found it helpful, you cannot extrapolate platform-wide impact. State **scope, limits, and open questions** in the report.
 
-Tài trợ theo học hỏi khuyến khích công khai **negative evidence** (bằng chứng phản bác) thay vì biến mọi kiểm tra thành câu chuyện thành công.
+Learning-based funding encourages surfacing **negative evidence** openly rather than spinning every test into a success story.
 
-## 13. Phép đo outcome: tránh biến hoạt động thành giá trị giả
+## 13. Measuring Outcomes: Avoiding Fake Value from Activity
 
-Với sản phẩm học trực tuyến, có thể phân biệt:
+For an online learning product, distinguish:
 
-| Tầng | Ví dụ chỉ số | Câu hỏi thực sự trả lời |
-|---|---|---|
-| **Hoạt động** | Số người được phỏng vấn, số lần refinement, giờ phát triển. | Đã thực hiện những việc gì? |
-| **Đầu ra** | User story Done, số Increment, tính năng đã release. | Đã tạo được khả năng gì? |
-| **Tiếp cận/adoption** | Tỷ lệ học viên đủ điều kiện nhìn thấy và dùng tính năng. | Giải pháp có được tiếp cận không? |
-| **Outcome gần** | Thời gian tìm bài cũ giảm, tỷ lệ mở đúng bài tăng. | Trải nghiệm trực tiếp có tốt lên? |
-| **Outcome sản phẩm** | Tỷ lệ quay lại hoạt động học có ý nghĩa trong bảy ngày. | Hành vi liên quan Product Goal có đổi? |
-| **Impact dài hạn** | Duy trì kiến thức hoặc hoàn thành lộ trình có chất lượng. | Sản phẩm góp phần tạo lợi ích dài hạn nào? |
-| **Guardrail** | Lỗi mất tiến độ, truy cập sai quyền, độ trễ, phàn nàn của nhóm dùng công nghệ hỗ trợ. | Việc cải thiện chỉ số chính có gây hại không? |
+| Layer | Example Metrics | Question Actually Answered |
+| --- | --- | --- |
+| **Activity** | Learners interviewed, refinement sessions, engineering hours. | What work was performed? |
+| **Output** | Done user stories, Increments, released features. | What capabilities were built? |
+| **Access / adoption** | Share of eligible learners seeing and using the feature. | Is the solution being reached? |
+| **Proximal outcome** | Reduced time to find old lessons, higher correct-open rate. | Did the immediate experience improve? |
+| **Product outcome** | Seven-day meaningful study return rate. | Did behavior tied to the Product Goal change? |
+| **Long-term impact** | Knowledge retention or quality path completion. | What lasting benefit did the product contribute to? |
+| **Guardrail** | Progress-loss bugs, wrong access, latency, assistive-tech complaints. | Did lifting the primary metric cause harm? |
 
-### 13.1. Ví dụ định nghĩa tỷ lệ quay lại
+### 13.1. Example Definition of Return Rate
 
 ~~~text
-Tỷ lệ quay lại học có ý nghĩa trong 7 ngày =
-  Số học viên đủ điều kiện thực sự hoàn thành >= 1 hoạt động
-  học được xác minh trong cửa sổ 7 ngày
-  / Tổng số học viên đủ điều kiện đã có đủ 7 ngày quan sát
+7-day meaningful study return rate =
+  Eligible learners completing >= 1 verified learning activity
+  within the 7-day window
+  / Total eligible learners with full 7-day observation
   × 100%
 ~~~
 
-Phải quy định **“đủ điều kiện”**, mốc bắt đầu cửa sổ, đơn vị đếm người duy nhất, loại trừ tài khoản thử và cách xử lý thiếu/trùng sự kiện. Không thể so sánh hai cohort nếu một bên tính lượt click còn bên kia tính người thực sự hoàn thành.
+Define **"eligible"**, window start trigger, unique-user counting, exclusion of test accounts, and handling of missing or duplicate events. You cannot compare two cohorts if one counts clicks and the other counts verified completions.
 
-### 13.2. Guardrail có thể làm thay đổi quyết định đầu tư
+### 13.2. Guardrails Can Reverse an Investment Decision
 
-Giả sử tỷ lệ quay lại học tăng nhưng 3% giao dịch khôi phục tiến độ trả bài sai. Tổ chức không nên mở rộng chỉ vì **primary outcome** đẹp hơn; lỗi dữ liệu có thể gây mất niềm tin hoặc thiệt hại học tập.
+Suppose study return rate climbs, yet 3% of progress-restoration requests load the wrong lesson. Do not scale just because the **primary outcome** looks good; data errors destroy trust and learning integrity.
 
-**Giá trị được kiểm chứng phải là giá trị có thể cung cấp trong giới hạn an toàn và chất lượng đã thỏa thuận.**
+**Validated value must be value deliverable within agreed safety and quality bounds.**
 
-## 14. Outcome tăng không chứng minh khoản đầu tư gây ra toàn bộ mức tăng
+## 14. Outcome Gains Do Not Prove the Investment Caused All of It
 
-Giả sử tỷ lệ quay lại học của một cohort tăng từ **24% lên 32%** sau khi mở thử:
+Suppose a cohort's return rate rises from **24% to 32%** after a trial launch:
 
 ~~~text
-Thay đổi tuyệt đối = 32% - 24% = 8 điểm phần trăm
-Thay đổi tương đối = (32 - 24) / 24 × 100% ≈ 33,3%
+Absolute change = 32% - 24% = 8 percentage points
+Relative change = (32 - 24) / 24 × 100% ≈ 33.3%
 ~~~
 
-Con số trên **chỉ là ví dụ giả định**. Nó chưa chứng minh tính năng “Tiếp tục học” tạo ra toàn bộ mức tăng. Hai giai đoạn có thể khác về mùa thi, nội dung khóa, chiến dịch nhắc học, nhóm người dùng hoặc công cụ tracking.
+These numbers are **purely illustrative**. They do not prove "Resume Learning" caused the entire lift. Two periods may differ by exam season, course content, reminder campaigns, user mix, or tracking behavior.
 
-### 14.1. Khi đánh giá, cần xem ít nhất
+### 14.1. Minimum Evaluation Checks
 
-- **Cohort:** những người có cơ hội tương đương để đạt outcome không?
-- **Cửa sổ:** tất cả người được đo đã có đủ bảy ngày quan sát chưa?
-- **Định nghĩa dữ liệu:** event “học có ý nghĩa” có được ghi thống nhất không?
-- **Phân khúc:** kết quả có xấu đi với thiết bị cũ hoặc người dùng có nhu cầu truy cập đặc biệt không?
-- **Tác động ngoài:** nội dung, thông báo, giá cả hoặc lịch học thay đổi cùng lúc không?
-- **Độ không chắc chắn:** cỡ mẫu và biến thiên có cho phép kết luận tương xứng không?
+- **Cohort:** Did both groups have comparable opportunity to reach the outcome?
+- **Window:** Did all measured users complete the full seven-day observation?
+- **Data definition:** Were "meaningful learning" events logged consistently?
+- **Segments:** Did results worsen on older devices or for users with accessibility needs?
+- **External factors:** Did content, notifications, pricing, or schedules shift concurrently?
+- **Uncertainty:** Do sample size and variance support proportional conclusions?
 
-### 14.2. Thử nghiệm có kiểm soát khi phù hợp
+### 14.2. Controlled Experiments Where Appropriate
 
-A/B test ngẫu nhiên hợp lệ có thể hỗ trợ ước lượng tác động của một thay đổi UI rủi ro thấp, nếu tổ chức có cơ sở pháp lý/đạo đức và năng lực thiết kế thử nghiệm. Nhưng không phải mọi khoản đầu tư cần hoặc được phép A/B test.
+Valid randomized A/B tests can help estimate causal impact for low-risk UI changes when legal/ethical grounds and experimental capacity exist. Yet not every investment warrants or permits A/B testing.
 
-**Không giữ lại bản sửa lỗi an toàn bắt buộc cho nhóm đối chứng chỉ để chứng minh ROI**. Với hoạt động giảm rủi ro, bằng chứng có thể đến từ kiểm chứng kỹ thuật, đánh giá kiểm soát và quan sát chất lượng thích hợp.
+**Never withhold mandatory safety fixes from a control group just to prove ROI.** For risk-reduction work, evidence comes from technical verification, control reviews, and appropriate quality monitoring.
 
-## 15. Cost of delay: giá của việc chờ, nhưng đừng bịa độ chính xác
+## 15. Cost of Delay: Pricing Wait Time Without Fabricating Precision
 
-**Cost of Delay (CoD)** là cách tư duy về **giá trị bị mất hoặc thiệt hại tăng khi trì hoãn một cơ hội hoặc biện pháp khắc phục**. Nó giúp nhóm so sánh những việc có độ nhạy thời gian khác nhau.
+**Cost of Delay (CoD)** frames **lost value or rising harm from delaying an opportunity or fix**. It helps teams compare items with different time sensitivities.
 
-Ví dụ:
+Examples:
 
-- Mỗi tuần chậm sửa một lỗi nghiêm trọng có thể kéo dài tác động tới người dùng.
-- Chậm ra tính năng phục vụ một kỳ thi có thể làm lỡ cửa sổ giá trị.
-- Chậm thử giả thuyết có thể khiến đội tiếp tục đầu tư vào hướng sai.
-- Trì hoãn một công cụ nội bộ gây lặp thao tác có thể tiếp tục tiêu tốn năng lực.
+- Each week delaying a severe bug prolongs user impact.
+- Missing an exam-season window forfeits time-bound value.
+- Delaying a hypothesis test lets a team keep investing in the wrong direction.
+- Postponing an internal tool causing manual rework keeps draining capacity.
 
-### 15.1. Cost of delay không phải lúc nào cũng quy được ra tiền
+### 15.1. Cost of Delay Is Not Always Convertible to Cash
 
-Một trường hợp ảnh hưởng quyền riêng tư hoặc an toàn không nên chỉ được xếp thứ tự bằng **doanh thu dự kiến mỗi ngày**. Một số hậu quả có ngưỡng không thể đánh đổi hoặc khó định giá đáng tin.
+A privacy or safety issue should not be ranked solely by **projected daily revenue**. Some consequences carry non-negotiable thresholds or resist credible monetization.
 
-Nếu số liệu yếu, có thể thảo luận **mức độ khẩn, cửa sổ cơ hội, độ rủi ro và thứ tự tương đối**, ghi rõ cơ sở giả định thay vì trình bày một con số tiền chính xác giả tạo.
+When data is weak, discuss **urgency, opportunity windows, risk exposure, and relative ordering**, stating assumptions explicitly instead of presenting fabricated dollar precision.
 
-### 15.2. Ví dụ tính đơn giản, chỉ để luyện tư duy
+### 15.2. Simple Thinking Exercise (Not Real Cash Savings)
 
-Giả sử một lỗi buộc bộ phận hỗ trợ xử lý thủ công thêm **100 yêu cầu mỗi tháng**, mỗi yêu cầu tiêu tốn thêm **12 phút làm việc**. Năng lực bổ sung là:
+Suppose a defect forces support to manually handle **100 extra tickets per month**, taking **12 minutes** each. Extra capacity consumed:
 
 ~~~text
-100 yêu cầu × 12 phút = 1.200 phút/tháng
-                         = 20 giờ làm việc/tháng
+100 tickets × 12 minutes = 1,200 minutes/month
+                         = 20 work hours/month
 ~~~
 
-Nếu chi phí nhân công phân bổ giả định là **200.000 đồng/giờ**:
+At an illustrative allocated labor rate of **200,000 VND/hour**:
 
 ~~~text
-Giá trị năng lực giải phóng tối đa theo giả định =
-  20 giờ × 200.000 đồng/giờ
-  = 4.000.000 đồng/tháng
+Theoretical max freed capacity value =
+  20 hours × 200,000 VND/hour
+  = 4,000,000 VND/month
 ~~~
 
-**Đây không tự động là 4 triệu đồng tiết kiệm tiền mặt.** Năng lực được giải phóng có thể dùng vào hỗ trợ tốt hơn mà không làm giảm chi phí tiền lương; số yêu cầu cũng có thể biến động, và các chi phí sửa/duy trì giải pháp chưa được tính.
+**This does not automatically mean 4 million VND in cash saved.** Freed capacity may go toward better support without reducing payroll; ticket volume may fluctuate; and fix/maintenance costs are excluded.
 
-### 15.3. Ưu tiên theo chi phí chờ và khả năng tạo bằng chứng sớm
+### 15.3. Prioritize by Delay Cost and Early Evidence
 
-Một thử nghiệm 20 triệu đồng trong một tuần có thể đáng làm trước một hạng mục 300 triệu đồng nếu nó **giải quyết bất định trọng yếu** để quyết định có nên đầu tư 300 triệu hay không. Nhưng nếu thử nghiệm nhỏ không kiểm tra được rủi ro thực, nó chỉ tạo ảo giác tiết kiệm.
+A 20M VND one-week test can belong ahead of a 300M VND build if it **resolves critical uncertainty** governing whether to spend the 300M. However, if a cheap test fails to test the real risk, it creates only an illusion of savings.
 
-**Tối ưu quyết định và dòng tạo giá trị**, không mặc định “rẻ và nhanh” luôn tốt.
+**Optimize decisions and value flow**, rather than assuming "cheap and fast" is always better.
 
-## 16. Ước lượng ROI, điểm hòa vốn và chi phí cơ hội có trách nhiệm
+## 16. Estimating ROI, Payback, and Opportunity Cost Responsibly
 
-Khi có dữ liệu đủ tin, tổ chức có thể dùng những phép tính kinh tế đơn giản để thảo luận, với giả định rõ.
+When credible data exists, simple economic math can guide discussion—provided assumptions stay transparent.
 
-### 16.1. Ví dụ hoàn vốn từ năng lực được giải phóng
+### 16.1. Payback Example from Freed Capacity
 
-Giả sử một tự động hóa đối soát có:
+Suppose reconciliation automation has:
 
-- Chi phí triển khai ban đầu: **80 triệu đồng**.
-- Khả năng giải phóng: **160 giờ/tháng**.
-- Chi phí phân bổ giả định: **200.000 đồng/giờ**.
-- Chi phí duy trì bổ sung và thay đổi quy trình: **chưa đưa vào** phép tính.
+- Initial implementation cost: **80M VND**.
+- Freed capacity: **160 hours/month**.
+- Illustrative allocated cost: **200,000 VND/hour**.
+- Ongoing maintenance and process-change costs: **excluded** from this calculation.
 
 ~~~text
-Giá trị năng lực giả định mỗi tháng =
-  160 giờ × 200.000 đồng = 32.000.000 đồng
+Illustrative monthly freed capacity value =
+  160 hours × 200,000 VND = 32,000,000 VND
 
-Thời gian hoàn vốn lý thuyết nếu toàn bộ giá trị quy đổi được =
-  80.000.000 / 32.000.000 = 2,5 tháng
+Theoretical payback if fully convertible =
+  80,000,000 / 32,000,000 = 2.5 months
 ~~~
 
-**Không nên báo “đã tiết kiệm 32 triệu tiền mặt mỗi tháng”** trừ khi có bằng chứng tài chính phù hợp. Nếu việc tự động hóa chỉ chuyển con người sang nhiệm vụ khác, lợi ích có thể là năng lực, tốc độ hoặc chất lượng, không phải chi phí thực giảm. Còn cần tính bảo trì, công cụ, độ ổn định và các khoản cơ hội.
+**Do not report "32M VND cash saved monthly"** without valid financial backing. If automation reallocates staff to other tasks, the gain is capacity, speed, or quality—not reduced cash outlay. Maintenance, tooling, stability, and opportunity costs still apply.
 
-### 16.2. Giá trị kỳ vọng chỉ tốt bằng các xác suất giả định
+### 16.2. Expected Value Is Only as Good as Its Probabilities
 
-Một mô hình có thể ước lượng **expected value** của nhiều hướng đầu tư bằng xác suất và mức giá trị khả dĩ. Tuy nhiên, với sản phẩm mới ít dữ liệu, việc ghi “xác suất thành công 73,4%” thường không có cơ sở.
+Models can estimate **expected value** across options using probabilities and payoffs. Yet for new products with scarce data, claiming a "73.4% probability of success" is rarely defensible.
 
-Hãy:
+Instead:
 
-1. Nêu rõ các **kịch bản** tốt, cơ sở và xấu.
-2. Dùng phạm vi ước lượng thay vì một điểm số chắc chắn khi dữ liệu yếu.
-3. Chỉ dùng xác suất nếu có cơ sở hoặc nhận định chuyên gia được gắn mức tin cậy.
-4. Cập nhật giả định khi xuất hiện bằng chứng mới.
-5. Không che nghĩa vụ bắt buộc trong giá trị trung bình kỳ vọng.
+1. Lay out best, base, and downside **scenarios**.
+2. Use estimate ranges instead of single-point precision when data is thin.
+3. Use probabilities only with empirical basis or calibrated expert judgment.
+4. Update assumptions as new evidence arrives.
+5. Never hide mandatory obligations inside expected-value averages.
 
-### 16.3. Chi phí cơ hội: mỗi quyết định “có” cũng là một quyết định “không”
+### 16.3. Opportunity Cost: Every "Yes" Is Also a "No"
 
-Khi một đội ổn định dành ba Sprint xây báo cáo nâng cao chưa được kiểm chứng, họ không còn cùng năng lực đó để sửa lỗi mất tiến độ hoặc cải thiện trải nghiệm đăng ký. **Opportunity cost** là giá trị của phương án tốt nhất bị bỏ qua trong phạm vi nguồn lực hạn chế.
+When a stable team spends three Sprints building unvalidated advanced reports, it lacks that same capacity to fix progress-loss bugs or improve registration. **Opportunity cost** is the value of the best forgone alternative within constrained capacity.
 
-Đánh giá đầu tư cần hỏi **“Nếu không làm việc này, chúng ta có thể làm gì có giá trị/rủi ro quan trọng hơn?”**, không chỉ “việc này có vẻ hữu ích không?”.
+Investment reviews should ask **"If we don't do this, what higher-value or higher-risk work could we tackle?"**, not just "does this sound useful?"
 
-## 17. Real options: giữ quyền chọn khi thông tin còn thiếu
+## 17. Real Options: Preserving Choice While Information Is Incomplete
 
-Một cách tư duy gần với tài trợ tăng dần là **real options**: trong điều kiện bất định, việc giữ khả năng **trì hoãn một cam kết khó đảo ngược** có thể có giá trị, miễn không bỏ lỡ cơ hội hoặc nghĩa vụ quan trọng.
+Closely related to incremental funding is **real options**: under uncertainty, keeping the ability to **defer an irreversible commitment** has value, provided critical opportunities or obligations are not missed.
 
-Ví dụ:
+Examples:
 
-- Chưa mua hợp đồng hạ tầng dài hạn nếu số người dùng thí điểm còn quá nhỏ.
-- Chưa chuyển toàn bộ cơ sở dữ liệu sang kiến trúc mới nếu chưa kiểm tra được nút thắt.
-- Chưa xây mười tính năng khi mới có bằng chứng một hành vi cốt lõi.
-- Đầu tư vào kiến trúc tương thích giúp mở rộng dần sau khi outcome đạt.
+- Hold off on multi-year infrastructure contracts while pilot usage is tiny.
+- Avoid migrating the entire database before bottlenecks are tested.
+- Avoid building ten features when evidence covers only one core behavior.
+- Invest in compatible architecture that scales smoothly once outcomes hold.
 
-### 17.1. Một khoản tiền nhỏ có thể mua quyền quyết định tốt hơn
+### 17.1. Small Spend Can Buy Better Decision Rights
 
-Giả sử tổ chức có thể:
+Compare:
 
-1. **Cam kết 500 triệu đồng ngay** để xây bộ giải pháp lớn với nhiều giả định chưa được kiểm chứng.
-2. **Chi 40 triệu đồng trước** cho nghiên cứu và nguyên mẫu, rồi quyết định có tiếp tục khoản lớn hay không.
+1. **Committing 500M VND immediately** to build a large suite full of unvalidated assumptions.
+2. **Spending 40M VND first** on research and prototyping before deciding on the larger spend.
 
-Phương án thứ hai có thể tốt nếu thử nghiệm thực sự giúp **phân biệt các lựa chọn đầu tư**. Nếu kết quả nghiên cứu không đủ tin hoặc khoản chờ thêm gây mất cơ hội đáng kể, nó có thể không đáng giá.
+Option two works well if the test genuinely **differentiates investment choices**. If research cannot produce reliable signals or waiting loses a critical window, deferring may not pay off.
 
-**Không nên xem “luôn trì hoãn quyết định lớn” là chân lý.** Một cơ hội có tính mùa vụ hoặc một yêu cầu bảo mật bắt buộc có thể yêu cầu hành động đúng hạn dù một số bất định còn tồn tại.
+**Do not treat "always delay big decisions" as dogma.** Seasonal windows or mandatory security rules can demand timely action despite lingering uncertainty.
 
-### 17.2. Các quyết định khó đảo ngược cần bằng chứng mạnh hơn
+### 17.2. Irreversible Decisions Require Stronger Evidence
 
-| Loại quyết định | Mức đảo ngược tương đối | Hàm ý ngân sách |
-|---|---|---|
-| Đổi thứ tự hai PBI chưa bắt đầu | Dễ, trong phạm vi thẩm quyền. | Có thể thích ứng thường xuyên. |
-| Thử nguyên mẫu trên dữ liệu giả | Thường dễ nếu kiểm soát phạm vi. | Dùng trần nhỏ để học. |
-| Mở một lát tính năng qua feature flag | Có thể đảo về hành vi trước, nhưng phải xét dữ liệu. | Cần kiểm thử, quan sát và tiêu chí tắt. |
-| Ký hợp đồng dài hạn không thể hủy | Khó, phụ thuộc điều khoản. | Cần đánh giá nghĩa vụ và tính linh hoạt. |
-| Migration dữ liệu làm mất khả năng tương thích | Có thể rất khó đảo ngược. | Cần chứng cứ kỹ thuật, sao lưu và kế hoạch phục hồi. |
-| Mở dịch vụ ở phạm vi lớn có dữ liệu nhạy cảm | Có thể gây hậu quả khó khắc phục. | Cần kiểm soát bắt buộc trước khi mở rộng. |
+| Decision Type | Relative Reversibility | Budget Implication |
+| --- | --- | --- |
+| Reorder two unstarted PBIs | Easy, within authority. | Adapt frequently. |
+| Prototype with synthetic data | Usually easy with scope control. | Use small caps to learn. |
+| Enable a slice via feature flag | Toggleable behavior, but watch data effects. | Needs tests, telemetry, kill criteria. |
+| Sign non-cancelable multi-year contract | Hard, depends on terms. | Evaluate obligations and flexibility first. |
+| Destructive schema/data migration | Very hard to reverse. | Requires technical proof, backups, recovery plan. |
+| Wide launch handling sensitive data | Can cause hard-to-undo harm. | Mandatory controls before scaling. |
 
-**Đảo ngược một deploy không có nghĩa dữ liệu và tác động tới người dùng cũng tự đảo ngược.** Chi phí rủi ro cần tính cả các hậu quả khó thu hồi.
+**Reverting a deployment does not automatically undo data changes or user harm.** Risk pricing must include hard-to-reverse consequences.
 
-## 18. Rolling-wave planning: dự báo nhiều kỳ nhưng chỉ chi tiết phần gần
+## 18. Rolling-Wave Planning: Multi-Horizon Forecasts with Near-Term Detail
 
-**Rolling-wave planning** là cách lập kế hoạch theo nhiều tầng thời gian: phần sắp làm được mô tả chi tiết hơn, phần xa giữ ở mức giả thuyết và dự báo có thể thay đổi.
+**Rolling-wave planning** structures horizons at different resolutions: near-term work is detailed, while distant work remains framed as adaptable hypotheses and forecasts.
 
-Một mô hình:
+| Horizon | What Should Be Clear | Flexibility Level |
+| --- | --- | --- |
+| **12 months** | Strategic goals, budget ceiling, capacity, mandatory obligations. | Adjusted via governance when context shifts. |
+| **Next quarter** | Desired outcomes, major risks, key investment decisions, resource bounds. | Reprioritized as evidence emerges. |
+| **Next few Sprints/weeks** | PBIs refined enough to start, needed checks, dependencies, learning milestones. | Content and approach adapted via feedback. |
+| **Daily / flow** | Work in progress, blockers, tests, quality state. | Developers/team self-manage within goals and authority. |
 
-| Tầm nhìn | Nội dung nên rõ | Mức linh hoạt |
-|---|---|---|
-| **12 tháng** | Mục tiêu chiến lược, trần ngân sách, năng lực và nghĩa vụ bắt buộc. | Điều chỉnh theo thay đổi bối cảnh trong quy trình duyệt. |
-| **Quý tới** | Kết quả mong muốn, rủi ro lớn, các quyết định đầu tư và phạm vi nguồn lực. | Sắp lại ưu tiên khi có bằng chứng. |
-| **Vài Sprint/tuần tới** | PBI đủ hiểu để bắt đầu, kiểm chứng cần thiết, phụ thuộc và mốc học hỏi. | Điều chỉnh nội dung và cách thực hiện theo phản hồi. |
-| **Hàng ngày/qua flow** | Công việc đang làm, blocker, kiểm thử, tình trạng chất lượng. | Developers/đội tự quản trong mục tiêu và thẩm quyền. |
+Do not turn a 12-month roadmap into a promise that **every story and delivery date is frozen**. Conversely, "we're Agile so we don't forecast" fails to help the organization manage resources, contracts, or obligations.
 
-Không nên biến roadmap 12 tháng thành một lời hứa rằng **từng story và ngày hoàn thành sẽ không đổi**. Ngược lại, “Agile nên không dự báo gì” cũng không giúp tổ chức quản lý nguồn lực, hợp đồng hay nghĩa vụ.
+### 18.1. Forecast in Ranges When Uncertainty Is High
 
-### 18.1. Dự báo theo khoảng khi độ bất định lớn
+When scoping an unfamiliar partner integration:
 
-Giả sử cần làm một lát tích hợp mới mà chưa hiểu hết đối tác:
+> Preliminary forecast: 6–10 weeks and 140–220M VND depending on API compatibility and data testing; after a timeboxed spike, the team will narrow this range.
 
-> Dự báo sơ bộ 6–10 tuần và 140–220 triệu đồng, tùy mức tương thích API và kiểm thử dữ liệu; sau một spike có giới hạn, nhóm sẽ cập nhật khoảng này.
+This is far more transparent than claiming **"8 weeks, 180M VND guaranteed"** when data cannot back it.
 
-Cách nói này minh bạch hơn so với một con số **8 tuần, 180 triệu đồng chắc chắn**, nếu thông tin hiện chưa đủ để bảo đảm.
+### 18.2. Updating Forecasts Does Not Authorize Unapproved Budget Changes
 
-### 18.2. Điều chỉnh forecast không đồng nghĩa thay budget tự ý
+When a forecast exceeds thresholds, the team should:
 
-Khi phát hiện forecast tăng vượt ngưỡng, team nên:
+1. Present **newly discovered causes** and evidence.
+2. Show **impact on cost, timeline, scope, and quality**.
+3. Propose options: cut scope, change approach, fund more, or stop.
+4. Escalate to authorized roles if caps or approved terms are exceeded.
+5. Update forecast baselines with transparent history rather than silently overwriting old numbers.
 
-1. Nêu **nguyên nhân mới được biết** và bằng chứng.
-2. Cho thấy **ảnh hưởng tới chi phí, thời gian, phạm vi và chất lượng**.
-3. Đề xuất các lựa chọn: giảm phạm vi, đổi phương án, đầu tư thêm hoặc dừng.
-4. Trình người có thẩm quyền nếu vượt trần/điều kiện đã duyệt.
-5. Cập nhật baseline dự báo với lịch sử thay đổi minh bạch; không sửa âm thầm dự báo cũ để xóa dấu vết.
+## 19. Stable Team Capacity and Full Lifecycle Costs
 
-## 19. Năng lực đội ổn định và chi phí vòng đời
+A product sustained over many Sprints requires funding for **discovery, delivery, testing, operations, support, security, and ongoing improvement**—not merely initial feature construction.
 
-Một sản phẩm được duy trì qua nhiều Sprint cần chi phí cho **khám phá, phát triển, kiểm thử, vận hành, hỗ trợ, bảo mật và cải tiến**, chứ không chỉ chi phí làm tính năng đầu tiên.
+### 19.1. Lifecycle Cost Categories
 
-### 19.1. Xem tổng chi phí vòng đời
+| Cost Category | Examples | Risk If Ignored |
+| --- | --- | --- |
+| **Discovery** | User research, prototyping, baseline analysis. | Building the wrong solution. |
+| **Delivery** | Engineering, design, integration, testing. | Underestimating real capacity needs. |
+| **Quality / security** | Authorization testing, accessibility, performance, data protection. | User harm and obligation breaches. |
+| **Operations** | Infrastructure, telemetry, storage, backups, on-call, support. | Operating costs exceed forecasts. |
+| **Maintenance** | Refactoring, dependency updates, tech-debt reduction. | Adaptability erodes over time. |
+| **Migration / decommission** | Data migration, legacy support, retiring old services. | Locked into paying for parallel systems. |
+| **Governance / procurement** | Reviews, access, audits, contracts, reporting. | Unaccounted lead times and obligations. |
 
-| Nhóm chi phí | Ví dụ | Rủi ro khi bị bỏ qua |
-|---|---|---|
-| **Discovery** | Nghiên cứu người dùng, thử nguyên mẫu, phân tích hiện trạng. | Xây sai giải pháp. |
-| **Delivery** | Phát triển, thiết kế, tích hợp, test. | Dự báo thiếu năng lực thực. |
-| **Quality/security** | Kiểm thử phân quyền, accessibility, hiệu năng, bảo vệ dữ liệu. | Rủi ro cho người dùng và nghĩa vụ. |
-| **Operations** | Hạ tầng, telemetry, lưu trữ, backup, trực sự cố, hỗ trợ. | Chi phí sử dụng thực tăng ngoài dự báo. |
-| **Maintenance** | Refactoring, cập nhật phụ thuộc, giảm nợ kỹ thuật. | Khả năng thay đổi suy giảm. |
-| **Migration/decommission** | Chuyển dữ liệu, hỗ trợ phiên bản cũ, ngừng dịch vụ cũ. | Bị khóa vào chi phí duy trì nhiều hệ thống. |
-| **Governance/procurement** | Thẩm định, quyền, kiểm toán, hợp đồng, báo cáo. | Thiếu dự toán thời gian và nghĩa vụ. |
+If a pilot costs little to build yet demands heavy monthly infrastructure and support, update economic conclusions **before scaling**.
 
-Nếu một thí điểm có chi phí triển khai thấp nhưng mỗi tháng tiêu tốn hạ tầng và công hỗ trợ lớn, kết luận kinh tế cần được cập nhật **trước khi mở rộng**.
+### 19.2. Story Points Are Not Currency
 
-### 19.2. Không coi story points là đơn vị tiền
+Teams use story points for relative planning estimates. However:
 
-Một đội ước lượng story points để hỗ trợ dự báo tương đối. Tuy nhiên:
+- Points carry no fixed monetary value.
+- Teams estimate and slice PBIs differently.
+- Higher velocity does not prove higher ROI.
+- You cannot declare "one point costs 2M VND" as a reliable cross-team exchange rate.
 
-- Point không có giá trị tiền cố định.
-- Các đội có cách ước lượng và chia PBI khác nhau.
-- Tăng velocity không chứng minh ROI tăng.
-- Không thể kết luận “một point có giá 2 triệu đồng” như một tỷ giá đáng tin giữa các team.
+Capacity forecasting can rely on **throughput, cycle time, item sizing, and a team's own history**, paired with periodic team cost to form bounded forecasts. **Never turn local estimation units into business value currency.**
 
-Có thể dự báo năng lực qua **throughput, cycle time, quy mô hạng mục và lịch sử của chính đội**; kết hợp chi phí năng lực theo kỳ để tạo forecast, kèm giới hạn. Nhưng **không biến ước lượng cục bộ thành thước đo giá trị kinh doanh**.
+### 19.3. Protect Capacity for Unplanned Essential Work
 
-### 19.3. Bảo vệ năng lực xử lý việc không nằm trong roadmap
+Teams running live services always face:
 
-Một đội vận hành dịch vụ thật luôn có:
+- Defect remediation.
+- Emerging security or compliance requirements.
+- Production incidents and recovery.
+- User support.
+- Component upgrades to keep systems changeable.
 
-- Lỗi cần khắc phục.
-- Yêu cầu bảo mật hoặc tuân thủ phát sinh.
-- Sự cố production và phục hồi.
-- Hỗ trợ người dùng.
-- Nâng cấp thành phần để duy trì khả năng thay đổi.
+If 100% of budget and schedule goes to features, essential upkeep becomes hidden "exceptions." Reserve **capacity for emergent work** with clear triage policies rather than imposing one fixed ratio everywhere.
 
-Nếu toàn bộ ngân sách và lịch chỉ dành cho tính năng, những việc trên trở thành “ngoại lệ” bị che giấu. Khi lập kế hoạch, cần **dự trù năng lực cho công việc bất định** và có chính sách ưu tiên, không nhất thiết một tỷ lệ chung cho mọi sản phẩm.
+## 20. Scrum: Connecting Product Goal, Increment, and Investment Decisions
 
-## 20. Scrum: kết nối Product Goal, Increment và quyết định đầu tư
+Scrum is an adaptive framework built on **empiricism and lean thinking**, not a financial budgeting procedure. Scrum artifacts and events can supply evidence for investment governance.
 
-Scrum là một framework cho phát triển thích ứng dựa trên **empiricism và lean thinking**, chứ không phải quy trình lập ngân sách tài chính. Có thể dùng các artifact và sự kiện Scrum để tạo bằng chứng cho quản trị đầu tư.
+| Scrum Element | Investment-Relevant Signal | Caution |
+| --- | --- | --- |
+| **Product Goal** | Longer-term product outcome target. | Do not replace it with a funded feature checklist. |
+| **Product Backlog** | Ordered improvements, risks, and needed work. | Do not lock the whole year when evidence changes. |
+| **Sprint Goal** | Coherent value objective for the Sprint. | Need not equal direct commercial revenue in 1 Sprint. |
+| **Increment & DoD** | Integrated, usable product meeting quality standards. | "Done" does not mean released or outcome achieved. |
+| **Sprint Review** | Evidence from Increment, users, and context to adapt. | Do not turn it into a financial sign-off gate per ticket. |
+| **Sprint Retrospective** | Improving work system, quality, and value capability. | Do not count action items without checking effect. |
 
-| Thành phần Scrum | Tín hiệu liên quan đầu tư | Cảnh giác |
-|---|---|---|
-| **Product Goal** | Kết quả dài hơn mà sản phẩm hướng tới. | Đừng thay bằng danh sách tính năng đã cấp tiền. |
-| **Product Backlog** | Những thay đổi cần làm để cải thiện sản phẩm, được sắp thứ tự theo giá trị/rủi ro. | Không khóa mọi mục từ đầu năm khi bằng chứng thay đổi. |
-| **Sprint Goal** | Mục tiêu có giá trị cho Sprint. | Không nhất thiết phải mô tả kết quả thương mại ngay trong 1 Sprint. |
-| **Increment và DoD** | Phần sản phẩm tích hợp, dùng được theo tiêu chuẩn chất lượng. | “Done” không đồng nghĩa đã release hoặc outcome đã xảy ra. |
-| **Sprint Review** | Bằng chứng từ Increment, người dùng và bối cảnh mới để thích ứng. | Không biến thành lễ nghiệm thu tài chính cho mọi ticket. |
-| **Sprint Retrospective** | Cải tiến hệ thống làm việc, chất lượng và năng lực tạo giá trị. | Đừng chỉ đếm số action mà không đo hiệu quả. |
+### 20.1. Accountabilities Stay Clear
 
-### 20.1. Trách nhiệm vẫn rõ
+- **Product Owner:** Accountable for maximizing product value and effective Product Backlog management.
+- **Developers:** Accountable for creating a usable Increment, Sprint execution plans, and meeting DoD.
+- **Scrum Master:** Accountable for Scrum Team effectiveness and Scrum adoption.
+- **Financial authorities:** Approve or adjust capital per organizational policy.
 
-- **Product Owner:** chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog.
-- **Developers:** chịu trách nhiệm tạo Increment dùng được, lập kế hoạch thực hiện và đáp ứng Definition of Done.
-- **Scrum Master:** hỗ trợ hiệu quả Scrum Team và cách vận dụng Scrum.
-- **Người có thẩm quyền tài chính:** phê duyệt/điều chỉnh vốn theo chính sách của tổ chức.
+Outcome-based funding **does not automatically alter** Scrum accountabilities or organizational legal authority.
 
-Việc tài trợ theo outcome **không thay đổi tự động** những accountability của Scrum hoặc cơ cấu pháp lý của tổ chức.
+### 20.2. Sprint Review Can Inform Investment Reviews
 
-### 20.2. Sprint Review có thể hỗ trợ investment review
+For instance, at Sprint Review the team shows:
 
-Ví dụ, tại Sprint Review team cho thấy:
+- A usable "Resume Learning" Increment meeting DoD.
+- Trial learners locating lessons faster in observed sessions.
+- Fewer than seven days elapsed to measure full cohort return rate.
+- A rendering bug on one device class needing remediation.
 
-- Một Increment “Tiếp tục học” dùng được theo DoD.
-- Người dùng thử tìm lại bài nhanh hơn trong phạm vi quan sát.
-- Chưa đủ bảy ngày để đo kết quả quay lại của toàn cohort.
-- Còn lỗi hiển thị trên một loại thiết bị cần khắc phục.
+Investment decision-makers can join the discussion and **hold scale funding** until evidence matures while supporting quality completion. **Sprint Review must never become a demand to prove ROI every Sprint.**
 
-Người quyết định đầu tư có thể tham gia thảo luận và **chưa giải phóng khoản mở rộng** cho tới khi bằng chứng đủ, đồng thời cho phép các công việc cần thiết để hoàn tất chất lượng. **Sprint Review không bị biến thành một hợp đồng yêu cầu phải đạt ROI mỗi Sprint.**
+## 21. Kanban: Visualizing Flow, Bottlenecks, and Cost Predictability
 
-## 21. Kanban: làm rõ flow, nút thắt và khả năng dự báo chi phí
+Kanban exposes work in progress, completion times, and blocked queues—signals that inform how well **funded capacity is flowing**.
 
-Kanban giúp đội thấy số hạng mục đang dở, thời gian hoàn thành và điểm công việc bị chặn. Những tín hiệu đó có thể hỗ trợ dự báo **khả năng sử dụng năng lực đã được tài trợ**.
+### 21.1. Useful Flow Signals
 
-### 21.1. Những phép đo hữu ích
+| Signal | Capacity-Governance Question |
+| --- | --- |
+| **WIP** | Is the team starting too much relative to finishing capacity? |
+| **Cycle time** | How long from start to Done, and how stable is the distribution? |
+| **Throughput** | How many items actually finish per period? |
+| **Work item age** | Which open items are aging and need unblocking? |
+| **Blocked time** | Which dependencies or decisions hold up capacity? |
+| **Flow efficiency (when measured)** | How is active time vs. wait time distributed? |
+| **SLE** | Can completion ranges be forecast by historical item type? |
 
-| Tín hiệu | Câu hỏi cho quản trị năng lực |
-|---|---|
-| **WIP** | Đội có mở quá nhiều việc so với khả năng hoàn thành không? |
-| **Cycle time** | Từ lúc bắt đầu tới Done mất bao lâu, phân phối có ổn định không? |
-| **Throughput** | Có bao nhiêu hạng mục hoàn thành trong khoảng đo? |
-| **Work item age** | Việc đang dở nào đã chờ quá lâu và cần gỡ? |
-| **Blocked time** | Năng lực bị giữ ở phụ thuộc hoặc quyết định nào? |
-| **Flow efficiency (khi đo được)** | Thời gian chủ động và chờ được phân loại ra sao? |
-| **SLE** | Có thể dự báo khoảng thời gian hoàn thành theo lịch sử/loại việc không? |
+If cycle time grows while waiting on access approvals, **adding more developers** may not relieve the bottleneck. Budget governance should inspect the **flow system**, rather than assuming headcount scales output linearly.
 
-Nếu cycle time tăng do chờ kiểm duyệt quyền truy cập, **thêm nhà phát triển** có thể không giải quyết được nút thắt. Quản trị ngân sách cần dựa trên **hệ thống dòng công việc** thay vì giả định số người tăng tuyến tính với số tính năng giao.
+### 21.2. Use Distributions, Not Just Averages
 
-### 21.2. Dùng phân phối, không chỉ trung bình
+Suppose a team finished 30 comparable PBIs over 12 weeks; median cycle time is 8 business days, while some took 25 days. Forecasting from the median alone **hides the tail**.
 
-Giả sử nhóm đã hoàn thành 30 PBI loại tương đương trong 12 tuần; trung vị cycle time là 8 ngày làm việc nhưng một số mất 25 ngày. Một forecast chỉ dựa trên trung vị **có thể che phần đuôi phân phối**.
+Teams can use historical data and appropriate simulations for **forecast ranges**, checking item homogeneity, WIP, dependencies, holidays, and risks. Small samples cannot justify false statistical precision.
 
-Nhóm có thể dùng dữ liệu lịch sử và mô phỏng phù hợp để đưa ra **khoảng dự báo**, nhưng cần xem độ đồng nhất của loại việc, WIP, tình trạng phụ thuộc, ngày nghỉ và rủi ro. Dữ liệu mẫu nhỏ không đủ để tạo cảm giác xác suất chính xác quá mức.
+### 21.3. Small Value Slices Enable Budget Steering
 
-### 21.3. Chia nhỏ lát giá trị giúp điều chỉnh ngân sách
+When PBIs are small, integrated, and usable early, teams gather feedback before burning most of a ceiling. Yet **splitting tickets artificially** without delivering usable Increments or learning only inflates fake throughput.
 
-Khi PBI nhỏ, tích hợp và dùng được sớm, nhóm có thể thu phản hồi trước khi tiêu phần lớn trần. Tuy nhiên, **chia nhỏ về mặt ticket** mà không tạo Increment dùng được hoặc không học thêm điều gì chỉ làm throughput đẹp giả.
+## 22. XP and DevOps: Investing in the Ability to Change Safely
 
-## 22. XP và DevOps: đầu tư vào năng lực thay đổi an toàn
+XP and DevOps engineering practices often generate **indirect economic value**: fewer defects, faster feedback, and lower-risk future changes.
 
-Những thực hành kỹ thuật của XP và DevOps thường tạo **giá trị gián tiếp**: giảm lỗi, giảm thời gian phản hồi, giúp thay đổi trong tương lai ít rủi ro hơn.
+### 22.1. When to Fund Technical Improvements
 
-### 22.1. Khi nào nên cấp kinh phí cho cải tiến kỹ thuật?
+Suppose the integration pipeline takes hours and fails intermittently. Developers wait, integrations bunch up at Sprint end, and releases carry high risk.
 
-Ví dụ, pipeline tích hợp mất nhiều giờ và thường thất bại ngẫu nhiên. Developers mất thời gian chờ, việc tích hợp dồn cuối Sprint và release mang rủi ro lớn.
+A CI improvement investment proposal can state:
 
-Một khoản đầu tư cải tiến CI có thể được đề xuất với:
+- **Baseline:** CI wait time, flaky test rate, mainline red duration.
+- **Action:** Optimize the slowest step and stabilize unreliable tests.
+- **Output:** Stable pipeline with verified results.
+- **Process outcome:** Reduced wait times and late integration defects.
+- **Product guardrail:** No skipping mandatory security, data, or quality checks.
+- **Broader value:** Team delivers smaller slices and fixes defects faster.
 
-- **Hiện trạng:** thời gian chờ CI, tỷ lệ flaky tests, thời gian nhánh chung đỏ.
-- **Hành động:** thử tối ưu bước chậm nhất và sửa test không đáng tin.
-- **Output:** pipeline mới chạy ổn, có kết quả kiểm chứng.
-- **Process outcome:** thời gian chờ và lỗi tích hợp muộn giảm.
-- **Product guardrail:** không bỏ kiểm tra bảo mật, dữ liệu hoặc chất lượng bắt buộc.
-- **Giá trị xa hơn:** đội có thể giao phần giá trị nhỏ và sửa lỗi nhanh hơn.
+### 22.2. Do Not Treat Test Counts as ROI
 
-### 22.2. Đừng lấy số lượng bài test làm ROI
+Adding 500 tests that miss critical failure modes adds maintenance drag without cutting risk. **Measure goal-aligned signals**: defects caught before release, diagnosis time, recovery capability, and pipeline reliability.
 
-Một bộ 500 test mới nhưng không kiểm tra lỗi trọng yếu có thể tạo gánh nặng lớn mà không giảm rủi ro. **Chọn phép đo liên quan mục tiêu**, như lỗi cùng loại được phát hiện trước release, thời gian chẩn đoán, khả năng phục hồi và độ tin cậy của pipeline.
+### 22.3. DevOps Does Not Eliminate Operations Budgets
 
-### 22.3. DevOps không phải lý do bỏ dự toán vận hành
+Frequent deployment speeds learning, yet production still requires monitoring, infrastructure, backups, support, and incident response. Funding feature build hours alone soon bottlenecks service scalability.
 
-Việc triển khai thường xuyên có thể giúp học sớm hơn, nhưng production vẫn cần giám sát, hạ tầng, backup, hỗ trợ và ứng phó. Nếu ngân sách chỉ mua công xây tính năng, khả năng mở rộng dịch vụ có thể sớm bị giới hạn.
+## 23. Legal, Contractual, and Safety Constraints: What Cannot Bend
 
-## 23. Ràng buộc pháp lý, hợp đồng và an toàn: phần nào không thể linh hoạt?
+Agile enables adaptation **within valid boundaries**. "Responding to change" never overrides legal, safety, contractual, or audit responsibilities.
 
-Agile tạo khả năng thích ứng **trong những giới hạn hợp lệ**. Không nên diễn giải “phản hồi trước thay đổi” thành quyền bỏ qua trách nhiệm pháp lý, an toàn, hợp đồng hay kiểm toán.
+### 23.1. Mandatory Constraints vs. Governance Choices
 
-### 23.1. Phân biệt ràng buộc bắt buộc và lựa chọn quản trị
+| Constraint Type | Examples | How to Combine with Agile |
+| --- | --- | --- |
+| **Legal / regulatory** | Data protection, notification or retention duties under applicable law. | Clarify early with experts; design and verify in every Increment. |
+| **Safety & security** | Authorization, secret protection, vulnerability handling, resilience. | Embed into DoD and proportionate risk gates; never "fix post-release" if disallowed. |
+| **Contractual** | Spend caps, acceptance methods, scope-change rules. | Structure evidence and explicit change-control flows. |
+| **Finance / accounting** | Spend approval rights, cost classification, reporting cycles. | Update forecasts continuously while booking per policy. |
+| **Procurement** | Vendor selection, contract terms, termination rules. | Treat procurement lead times as planning dependencies. |
+| **Audit / traceability** | Required proof of decisions and controls. | Capture artifacts, decision logs, tests, and approvals in standard systems. |
+| **Mutable internal policies** | Extra sign-off layers, forms, standing meetings. | Streamline if they add wait without value and authority allows. |
 
-| Loại ràng buộc | Ví dụ | Cách kết hợp với Agile |
-|---|---|---|
-| **Pháp lý/quy định** | Bảo vệ dữ liệu, nghĩa vụ thông báo hoặc lưu giữ theo luật áp dụng. | Làm rõ từ sớm với chuyên gia, thiết kế/kiểm chứng trong từng Increment. |
-| **An toàn và bảo mật** | Phân quyền, bảo vệ secrets, quản lý lỗ hổng, khả năng phục hồi bắt buộc. | Đưa vào Definition of Done và gate rủi ro tương xứng; không “bù sau release” nếu không được phép. |
-| **Hợp đồng** | Trần chi, phương thức nghiệm thu, điều kiện thay đổi phạm vi. | Cấu trúc bằng chứng và cơ chế change control rõ. |
-| **Tài chính/kế toán** | Quyền duyệt chi, phân loại chi phí, kỳ báo cáo. | Dự báo cập nhật thường xuyên nhưng ghi nhận đúng chính sách. |
-| **Mua sắm** | Quy trình lựa chọn nhà cung cấp, thời hạn hợp đồng, điều kiện hủy. | Xem lead time mua sắm như phụ thuộc trong kế hoạch. |
-| **Kiểm toán/truy vết** | Phải có bằng chứng quyết định và kiểm soát. | Lưu artifact, log quyết định, kiểm thử và phê duyệt ở nơi chuẩn. |
-| **Chính sách nội bộ có thể thay đổi** | Tầng phê duyệt nhỏ, biểu mẫu, cuộc họp thường lệ. | Cải tiến nếu gây chậm và có quyền điều chỉnh. |
+### 23.2. Regulated Work Does Not Mean Freezing All Scope
 
-### 23.2. Thay đổi được quy định không có nghĩa tất cả scope phải cố định
+A project subject to a security standard must uphold **mandatory compliance outcomes**, yet can still test different technical implementations to get there. Teams can slice verifiable work and update forecasts as they learn.
 
-Một dự án phải đáp ứng một tiêu chuẩn bảo mật có thể giữ nguyên **kết quả tuân thủ bắt buộc**, nhưng vẫn thử nhiều cách kỹ thuật khác nhau để đạt kết quả đó. Nhóm có thể chia công việc thành các lát được kiểm chứng và cập nhật forecast dựa trên phát hiện.
+There is no "Agile exemption" from mandatory duties. When conflicts arise, **escalate to authorized owners and specialists**, never silently drop tough requirements.
 
-Không có “miễn trừ Agile” đối với nghĩa vụ bắt buộc. Khi thực tế phát sinh xung đột, cần **đưa ra người có thẩm quyền và tham vấn chuyên môn**, không tự chọn bỏ qua điều kiện khó.
+### 23.3. Audits Need Traceable Evidence, Not Massive Reports
 
-### 23.3. Kiểm toán không nhất thiết cần báo cáo dày
+An evidence chain can include:
 
-Một chuỗi evidence có thể gồm:
+- Product Goal and prioritization rationale.
+- PBIs, acceptance criteria, and Definition of Done.
+- Budget decisions and authorized approvals.
+- CI/test results and quality evidence.
+- Release records, configuration, and product telemetry.
+- Checkpoint outcomes, cost variances, and next decisions.
 
-- Product Goal và lý do chọn ưu tiên.
-- PBI/acceptance criteria và Definition of Done.
-- Các quyết định ngân sách và quyền phê duyệt.
-- Kết quả CI/test và bằng chứng chất lượng.
-- Mốc release, cấu hình và quan sát sản phẩm.
-- Kết quả checkpoint, biến động chi phí và quyết định tiếp theo.
+Managed consistently, these artifacts prevent **rewriting reports from scratch** at audit time. Exact documentation rules must still be verified against actual applicable regimes.
 
-Khi quản lý nhất quán, những artifact đó có thể giảm việc phải **viết lại báo cáo từ đầu** để chứng minh điều đã làm. Tuy nhiên, yêu cầu hồ sơ cụ thể phải được kiểm tra theo chế độ thực tế.
+## 24. Fixed Contracts and Vendors: Flexing Within Permitted Bounds
 
-## 24. Hợp đồng cố định và nhà cung cấp: linh hoạt phần được phép
+Not every organization employs its development team directly. Many products rely on vendors under fixed price, timeline, and scope contracts.
 
-Không phải mọi tổ chức trực tiếp sở hữu đội phát triển. Nhiều sản phẩm dùng đối tác theo hợp đồng có giá, thời hạn và phạm vi ràng buộc.
+### 24.1. Three Common Contract Structures
 
-### 24.1. Ba lựa chọn cấu trúc hợp đồng thường gặp
+| Structure | Potential Advantages | Risks / Governance Needs |
+| --- | --- | --- |
+| **Fixed scope, fixed price** | Clear deliverables and price when scope is stable. | Hard to pivot hypotheses; needs clear change requests and acceptance. |
+| **Time & materials with caps / checkpoints** | Allows backlog adjustments and discovery within capacity. | Needs transparency on hours/cost, quality standards, and value decisions. |
+| **Outcome / milestone-based where appropriate** | Links payment to verifiable results. | Outcomes must sit within vendor's reasonable control to avoid gaming. |
 
-| Cách cấu trúc | Ưu điểm có thể có | Rủi ro/điều kiện cần quản trị |
-|---|---|---|
-| **Fixed scope, fixed price** | Dễ xác định đầu ra và giá trong phạm vi ổn định. | Khó thay đổi giả thuyết; cần cơ chế change request và nghiệm thu đúng. |
-| **Time & materials với trần/điểm kiểm tra** | Có thể điều chỉnh backlog và khám phá theo năng lực. | Cần minh bạch giờ/chi phí, tiêu chuẩn chất lượng và quyết định giá trị. |
-| **Outcome/milestone-based trong phạm vi phù hợp** | Gắn thanh toán với kết quả có thể xác minh. | Phải chọn outcome trong mức kiểm soát hợp lý của các bên, tránh incentive sai. |
+No contract model is universally "more Agile." Backlog change rights, IP ownership, data, acceptance, safety duties, and dispute terms depend on actual contract text.
 
-Không có hình thức nào tự động “Agile hơn” trong mọi hoàn cảnh. Quyền thay đổi backlog, sở hữu IP, dữ liệu, nghiệm thu, nghĩa vụ an toàn và cách xử lý tranh chấp phụ thuộc văn bản hợp đồng cụ thể.
+### 24.2. Do Not Hold Vendors Accountable for Uncontrolled Outcomes
 
-### 24.2. Không ép nhà cung cấp chịu trách nhiệm cho tác động ngoài quyền kiểm soát
+A software vendor can be accountable for **API quality, contractual availability, or agreed acceptance criteria**, whereas course completion rates also depend on curriculum, marketing, and instructional policy outside their control.
 
-Ví dụ, một nhà cung cấp giao phần mềm có thể chịu trách nhiệm **chất lượng API, độ sẵn sàng theo hợp đồng hoặc tiêu chí nghiệm thu đã thống nhất**, nhưng tỷ lệ hoàn thành khóa học có thể chịu ảnh hưởng bởi nội dung, chiến dịch marketing và chính sách giáo dục mà họ không kiểm soát.
+Tying penalties solely to broad outcomes invites data gaming or avoiding hard user segments. Agree on **scope of control, measurement definitions, guardrails, and collaboration**, backed by legal/financial review.
 
-Nếu thưởng/phạt chỉ dựa trên outcome rộng, nhà cung cấp có thể tìm cách thao túng dữ liệu hoặc tránh nhóm người dùng khó. Nên thỏa thuận **phạm vi kiểm soát, cách đo, guardrails và cơ chế cộng tác**, có tư vấn pháp lý/tài chính khi áp dụng thật.
+### 24.3. Fixed Contracts Can Still Use Early Feedback
 
-### 24.3. Hợp đồng cố định vẫn có thể có phản hồi sớm
+Within permitted authority:
 
-Trong phạm vi quyền được phép, có thể:
+- Structure acceptance around integrated, valuable Increments.
+- Hold early feedback reviews on behavioral examples and test data.
+- Clarify quality criteria upfront.
+- Include contract-change mechanisms when hypotheses fail or needs evolve.
+- Separate optional scope from mandatory deliverables upfront.
 
-- Chia nghiệm thu thành Increment tích hợp có giá trị.
-- Tổ chức phản hồi sớm về ví dụ hành vi và dữ liệu thử.
-- Làm rõ tiêu chí chất lượng từ đầu.
-- Có cơ chế thay đổi hợp đồng khi giả thuyết sai hoặc yêu cầu mới xuất hiện.
-- Tách phần tùy chọn khỏi phần bắt buộc khi thiết kế scope.
+**Adjusting how work is done inside approved scope** differs from unilaterally altering contractual obligations.
 
-**Điều chỉnh cách làm bên trong phạm vi được duyệt** khác với tự ý thay đổi nghĩa vụ hợp đồng.
+## 25. Portfolio Governance: Allocating Capital Across Uneven Evidence
 
-## 25. Portfolio governance: phân bổ vốn giữa nhiều cơ hội có mức bằng chứng khác nhau
+Across multiple products or initiatives, the question is not just "should this continue?" but **"where in the portfolio does limited capacity create the best return and risk posture?"**
 
-Khi tổ chức có nhiều sản phẩm hoặc sáng kiến, câu hỏi không chỉ là “sáng kiến này có nên tiếp tục?” mà còn là **“nên dành nguồn lực giới hạn cho cơ hội nào trong danh mục?”**
+A portfolio often balances:
 
-Một danh mục có thể cần cân bằng:
+- **Sustain:** Run live services and meet mandatory obligations.
+- **Improve:** Raise value or reliability of existing products.
+- **Explore:** Reduce uncertainty on new opportunities.
+- **Transform:** Invest in long-term platform capabilities enabling future options.
 
-- **Duy trì:** vận hành dịch vụ hiện tại và xử lý nghĩa vụ bắt buộc.
-- **Cải thiện:** tăng giá trị hoặc độ tin cậy của sản phẩm đang có.
-- **Khám phá:** giảm bất định cho cơ hội mới.
-- **Chuyển đổi:** đầu tư hạ tầng/nền tảng dài hạn để mở khả năng tương lai.
+### 25.1. Illustrating Diverse Portfolio Decisions
 
-### 25.1. Minh họa các quyết định khác nhau
+| Initiative | Evidence Status | Plausible Appropriate Decision |
+| --- | --- | --- |
+| Fix bug exposing other learners' progress | Confirmed security risk. | Prioritize remediation per obligation; do not wait for pilot ROI. |
+| "Resume Learning" button | Friction signals exist, outcome unproven. | Fund small trial and measure under controls. |
+| Complex lesson recommendation engine | Weak value and feasibility evidence. | Gather evidence, spike, or defer major commitment. |
+| Shared CI pipeline upgrade | Measurable blocked time and integration failures. | Trial platform improvement; track consumer adoption and flow. |
+| Low-usage advanced reports | Released, yet adoption/outcome remains low. | Investigate causes; pivot or stop investment. |
 
-| Sáng kiến | Trạng thái bằng chứng | Quyết định phù hợp có thể có |
-|---|---|---|
-| Sửa lỗi học viên truy cập sai tiến độ người khác | Rủi ro bảo mật đã xác nhận. | Ưu tiên kiểm soát/khắc phục theo nghĩa vụ, không chờ ROI thí điểm. |
-| Nút “Tiếp tục học” | Đã có tín hiệu ma sát, chưa chứng minh outcome. | Cấp thử nhỏ và đo có kiểm soát. |
-| Hệ thống gợi ý bài học phức tạp | Giả thuyết giá trị và khả thi còn yếu. | Thu bằng chứng, spike hoặc trì hoãn cam kết lớn. |
-| Cải thiện pipeline CI nhiều nhóm dùng | Có blocked time và lỗi tích hợp đo được. | Thử cải tiến nền tảng, theo dõi adoption và flow của đội tiêu thụ. |
-| Báo cáo nâng cao ít người sử dụng | Đã release nhưng adoption/outcome thấp. | Nghiên cứu nguyên nhân, thay đổi/dừng đầu tư. |
+### 25.2. Do Not Force One ROI Scorecard onto Every Work Type
 
-### 25.2. Không dùng một bảng điểm ROI duy nhất cho mọi loại việc
+Fixing a critical vulnerability, testing a market bet, and improving accessibility carry **different value logics and duties**. Forcing everything into next-quarter revenue starves long-term resilience and equitable access.
 
-Một khoản sửa lỗ hổng nghiêm trọng, một thử nghiệm thị trường và một cải tiến accessibility **có giá trị và nghĩa vụ khác nhau**. Nếu buộc mọi thứ quy ra doanh thu quý tới, tổ chức có thể đầu tư thiếu vào rủi ro dài hạn và công bằng tiếp cận.
+Investment categories may use **different decision gates and evidence bars**, provided they remain transparent and accountable.
 
-Các nhóm đầu tư có thể cần **cửa quyết định và mức bằng chứng khác nhau**, nhưng phải được giải thích rõ ràng và có trách nhiệm giải trình.
+### 25.3. Keep Opportunity Cost Visible
 
-### 25.3. Giữ chi phí cơ hội nhìn thấy
+If one team cannot run three initiatives concurrently, keeping all three in prolonged WIP stalls learning. Portfolio leaders should **stop or pause** weakly evidenced bets to free capacity, rather than greenlighting everything to run simultaneously.
 
-Nếu một đội không thể thực hiện đồng thời ba sáng kiến, việc duy trì cả ba ở trạng thái WIP kéo dài sẽ làm chậm học hỏi. Portfolio cần cân nhắc **dừng hoặc tạm hoãn** cơ hội có bằng chứng yếu để giải phóng năng lực, thay vì chỉ mở thêm dự án và “để tất cả cùng tiến”.
+## 26. Case Study: Budgeting to Improve Learner Retention
 
-## 26. Case study: lập ngân sách cho giải pháp giúp học viên quay lại học
+**All organizations, metrics, amounts, and results in this case study are fictionalized for learning.** This is not financial advice, a real project plan, or scientific evidence of product efficacy.
 
-**Toàn bộ tổ chức, số liệu, khoản tiền và kết quả trong case study dưới đây đều là giả định phục vụ học tập.** Đây không phải tư vấn tài chính, kế hoạch cho dự án thật hay bằng chứng khoa học về hiệu quả sản phẩm.
+### 26.1. Framing the Problem Before Pitching Solutions
 
-### 26.1. Đặt vấn đề trước đề xuất giải pháp
+A platform has a seven-day meaningful study return rate of **24%** under its current definition. Leadership wants improvement due to high path drop-off.
 
-Một nền tảng có tỷ lệ học viên quay lại hoạt động học có ý nghĩa trong bảy ngày là **24%** theo định nghĩa đang sử dụng. Ban lãnh đạo muốn cải thiện vì số người bỏ dở lộ trình cao.
+The product team proposes a five-feature package:
 
-Đội sản phẩm đề xuất một gói chức năng:
+1. "Resume Learning" button.
+2. Cross-device progress sync.
+3. Study reminder emails.
+4. Next-lesson recommendations.
+5. Personal journey reports.
 
-1. Nút “Tiếp tục học”.
-2. Đồng bộ tiến độ giữa thiết bị.
-3. Email nhắc học.
-4. Gợi ý bài tiếp theo.
-5. Báo cáo hành trình cá nhân.
+Yet data does not show how much each feature contributes. Funding all five upfront leaves little room to pivot if the core issue turns out to be broken progress saving.
 
-Nhưng dữ liệu chưa cho thấy mỗi tính năng sẽ đóng góp bao nhiêu. Nếu lập ngân sách ngay cho toàn bộ, tổ chức khó thay đổi đường đi khi học được rằng vấn đề chính là lỗi lưu tiến độ.
+### 26.2. Initial Investment Proposal
 
-### 26.2. Đề xuất đầu tư ban đầu
+The team presents a **1.2B VND total ceiling**, structured by the governance buckets in Section 9. The immediate decision only **authorizes up to 120M VND for discovery**, rather than releasing the full 1.2B.
 
-Đội trình **trần tổng 1,2 tỷ đồng**, chia theo phạm vi quản trị ở mục 9. Quyết định trước mắt chỉ là **cho phép bắt đầu giai đoạn khám phá tối đa 120 triệu đồng**, không phải giải ngân toàn bộ 1,2 tỷ.
+| Discovery Condition | Verification Method |
+| --- | --- |
+| Credible understanding of why learners fail to return. | Journey observation and segmented user research. |
+| Consistent outcome baseline. | Audit definitions of eligible learners, meaningful events, and 7-day window. |
+| Known data, accessibility, and system risks. | Test progress save/restore, permissions, and target-device behavior. |
+| Next trial options with forecasted costs. | Compare value slices and remaining assumptions. |
+| Decision-ready evidence package. | Authorized owners receive **continue, pivot, or stop** report. |
 
-| Điều kiện khám phá | Cách xác minh |
-|---|---|
-| Có hiểu biết đáng tin về những điểm làm học viên không quay lại. | Quan sát hành trình và nghiên cứu người dùng có phân khúc phù hợp. |
-| Có baseline outcome nhất quán. | Kiểm tra định nghĩa người đủ điều kiện, sự kiện học có ý nghĩa và cửa sổ bảy ngày. |
-| Biết các rủi ro dữ liệu/tiếp cận và hệ thống cần giải quyết. | Kiểm chứng tiến độ lưu/khôi phục, quyền truy cập và hành vi trên thiết bị mục tiêu. |
-| Có các lựa chọn thử kế tiếp và chi phí dự báo. | So sánh lát giá trị và giả định còn thiếu. |
-| Có bằng chứng để quyết định. | Hội đồng/owner có thẩm quyền nhận báo cáo **tiếp tục, sửa hướng hoặc dừng**. |
+### 26.3. Fictionalized Discovery Findings
 
-### 26.3. Kết quả khám phá giả định
+After a controlled discovery phase:
 
-Sau một giai đoạn nghiên cứu có kiểm soát:
+- Many learners want to resume their latest lesson but lose time finding it.
+- Some encounter progress-saving failures across devices.
+- Reminder emails are unwanted by several segments and risk annoyance.
+- Demand for advanced lesson recommendations remains unproven.
 
-- Nhiều học viên muốn tiếp tục bài gần nhất nhưng mất thời gian tìm lại.
-- Một nhóm gặp lỗi lưu tiến độ ở thiết bị khác.
-- Email nhắc học không phải mong muốn của một số phân khúc và có rủi ro làm phiền.
-- Nhu cầu về gợi ý bài học nâng cao chưa được chứng minh.
+**Decision:** Do not build all five features now. Prioritize **accurate progress restoration + resume button** with cross-device and accessibility verification; keep emails and recommendations in the Product Backlog for future review.
 
-**Quyết định:** không xây toàn bộ năm chức năng ngay. Ưu tiên lát **khôi phục đúng tiến độ + nút tiếp tục** với kiểm chứng đa thiết bị và accessibility; giữ email và gợi ý trong Product Backlog để xem lại sau.
+This captures the financial value of **pivoting before capital is locked in**.
 
-Đây là lợi ích tài chính của **quyền đổi hướng trước khi tiền được cam kết**.
+### 26.4. Conditional Pilot Plan
 
-### 26.4. Kế hoạch thí điểm có điều kiện
+Within the planned **240M VND** pilot cap, the team tests:
 
-Trong trần dự kiến **240 triệu đồng** cho thí điểm, nhóm muốn kiểm chứng:
+- Do eligible learners find their lesson faster?
+- How does the seven-day meaningful return rate change?
+- Is progress restored **accurately, consistently, and with proper authorization**?
+- Can keyboard and assistive-tech users complete the flow?
+- Do post-deploy latency and errors stay within operational targets?
+- Does support/maintenance cost per active user rise unexpectedly?
 
-- Học viên đủ điều kiện có tìm lại bài nhanh hơn không?
-- Tỷ lệ quay lại hoạt động học có ý nghĩa sau bảy ngày thay đổi thế nào?
-- Tiến độ có được khôi phục **đúng, nhất quán và có quyền truy cập phù hợp** không?
-- Người dùng bàn phím hoặc công nghệ hỗ trợ có hoàn tất luồng không?
-- Độ trễ và lỗi sau triển khai có nằm trong mục tiêu vận hành không?
-- Chi phí duy trì mỗi người dùng hoạt động có tăng ngoài dự báo không?
+The pilot must meet Definition of Done and mandatory standards **before expanding to permitted scope**. Without safety or reliable data, never mark a pilot "successful" simply because coding finished on schedule.
 
-Thí điểm phải đạt Definition of Done và các tiêu chuẩn bắt buộc **trước khi mở phạm vi được phép**. Nếu hạng mục chưa đủ an toàn hoặc chưa có dữ liệu đo tin cậy, nhóm không nên đánh dấu “thí điểm thành công” chỉ vì tiến độ kỹ thuật đúng lịch.
+### 26.5. Fictionalized Post-Pilot Data
 
-### 26.5. Dữ liệu giả định sau thí điểm
+Assume two cohorts each have **1,000 eligible learners observed for a full seven days**:
 
-Giả sử hai cohort đều có **1.000 học viên đủ điều kiện đã trưởng thành đủ bảy ngày**:
+| Metric | Baseline Cohort | Pilot Cohort |
+| --- | ---: | ---: |
+| Eligible learners | 1,000 | 1,000 |
+| Completed >= 1 meaningful activity in 7 days | 240 | 320 |
+| Outcome rate | 24% | 32% |
+| Wrong-progress restoration errors detected | Cases detected | Lower within observed scope |
+| Accessibility barriers in target journey | Several confirmed issues | Known blockers fixed and re-tested |
 
-| Chỉ số | Cohort baseline | Cohort thí điểm |
-|---|---:|---:|
-| Người đủ điều kiện | 1.000 | 1.000 |
-| Hoàn thành ít nhất một hoạt động học có ý nghĩa trong bảy ngày | 240 | 320 |
-| Tỷ lệ outcome | 24% | 32% |
-| Lỗi mở sai tiến độ được ghi nhận theo cơ chế kiểm tra | Có trường hợp được phát hiện | Giảm trong phạm vi quan sát |
-| Rào cản truy cập trong hành trình mục tiêu | Một số vấn đề đã xác nhận | Các vấn đề cản trở đã biết được sửa và kiểm tra lại |
+Moving from 24% to 32% is **8 percentage points**. Still, the report must note cohort differences, seasonality or campaign shifts, data sources, and comparison limits.
 
-Từ 24% lên 32% là **8 điểm phần trăm**. Dù vậy, báo cáo phải cho biết các cohort khác nhau ở đâu, có thay đổi mùa vụ hoặc truyền thông không, nguồn dữ liệu và giới hạn của phép so sánh.
+The team treats this as a **signal justifying further validation**, not proof that one button caused the entire lift.
 
-Đội có thể xem kết quả là **tín hiệu đáng đầu tư thẩm định tiếp**, không vội gắn toàn bộ chênh lệch cho một nút giao diện.
+### 26.6. Illustrative Checkpoint Financial Report
 
-### 26.6. Một báo cáo tài chính tại checkpoint giả định
+After approved stages, finance and governance confirm:
 
-Sau một số phần việc đã được duyệt, kế toán và quản trị xác nhận:
+| Tracking Line | M VND |
+| --- | ---: |
+| Full-period investment ceiling | 1,200 |
+| Incurred actuals | 410 |
+| Unbooked commitments | 65 |
+| Remaining ceiling after both | 725 |
+| Planned scale-stage cap | 420 |
+| Contingency within original envelope | 180 |
 
-| Hạng mục theo dõi | Triệu đồng |
-|---|---:|
-| Trần đầu tư toàn kỳ | 1.200 |
-| Actual đã phát sinh | 410 |
-| Commitment chưa nằm trong actual | 65 |
-| Phần còn lại theo trần sau hai khoản | 725 |
-| Trần riêng của giai đoạn mở rộng dự kiến | 420 |
-| Dự phòng trong envelope ban đầu | 180 |
+**Never add 420 and 180 onto 725 as new money:** those allocations sit **inside the 1,200M ceiling**, not outside it. Before releasing the next tranche, verify ceiling, released funds, commitments, forecast, and approval authority.
 
-**Không được cộng khoản 420 và 180 vào 725 như tiền mới:** các khoản là **phân bổ nằm bên trong trần 1.200 triệu**, không phải các nguồn ngân sách bổ sung. Trước khi cấp giai đoạn mới cần kiểm tra trần, mức đã giải phóng, chi phí đã cam kết, forecast và quyền phê duyệt.
+### 26.7. Three Next-Decision Options
 
-### 26.7. Ba phương án quyết định tiếp theo
+**Option A — Controlled scale:** If results are reasonably credible, guardrails hold, and marginal costs fit, release a portion of the scale cap to test broader reach.
 
-**Phương án A — Mở rộng có kiểm soát:** nếu kết quả tương đối đáng tin, guardrails ổn và chi phí biên chấp nhận được, giải phóng thêm một phần trần mở rộng để kiểm tra quy mô lớn hơn.
+**Option B — Adjust and re-measure:** If outcome signals look promising yet measurement is weak or older devices still fail, fix quality, re-measure cohorts, or refine the solution before heavy spend.
 
-**Phương án B — Điều chỉnh và đo tiếp:** nếu outcome có tín hiệu nhưng đo lường yếu hoặc nhóm thiết bị cũ còn lỗi, ưu tiên sửa chất lượng, đo lại cohort hoặc đổi giải pháp trước khi chi lớn.
+**Option C — Stop / reallocate:** If learners gain insufficient benefit or costs/risks exceed tolerance, stop this path, log learnings, and redirect capacity toward other Product Goal options.
 
-**Phương án C — Dừng/tái phân bổ:** nếu người dùng không có lợi ích đủ ý nghĩa hoặc chi phí/thiệt hại vượt mức chấp nhận, dừng hướng này, ghi bài học và xem phương án khác phục vụ Product Goal.
+**Teams are never forced into Option A just because much was already spent.** Prior spend is a fact for accountability, not valid economic justification to keep pouring money into a weak hypothesis.
 
-**Không có nghĩa nhóm bắt buộc chọn A vì đã tiêu một khoản lớn.** Tiền đã chi là dữ kiện để giải trình, không phải lý do kinh tế hợp lệ để tiếp tục đổ tiền vào giả thuyết yếu.
+### 26.8. Post-Investment Review Must Include What Was Not Built
 
-### 26.8. Hậu kiểm khoản đầu tư phải xem cả những gì đã không xây
+Discovery may create value by avoiding intrusive reminder emails or an unneeded recommendation engine, while surfacing progress-restoration bugs earlier.
 
-Giá trị của giai đoạn khám phá có thể là tránh làm email nhắc học gây phiền hoặc một hệ thống gợi ý chưa có nhu cầu, đồng thời nhận ra vấn đề khôi phục tiến độ cần sửa trước.
+However, **do not arbitrarily book the estimated cost of unbuilt features as "cash saved"** unless committed plans, reliable pricing, and real alternatives exist. Reporting **uncommitted resources preserved for reallocation** is more accurate than claiming realized profit.
 
-Tuy nhiên, **không được ghi tùy tiện toàn bộ chi phí các tính năng chưa xây thành “tiền đã tiết kiệm”** nếu chưa có kế hoạch cam kết, giá dự toán đáng tin và phương án thay thế. Có thể báo cáo **nguồn lực chưa cam kết được giữ lại để tái quyết định**, chính xác hơn một tuyên bố lợi nhuận đã hiện thực hóa.
+## 27. When a Hypothesis Fails: Stop, Pivot, or Study Further?
 
-## 27. Khi giả thuyết không đúng: dừng, pivot hay tiếp tục nghiên cứu?
+One of the hardest choices is **not continuing**. Organizations often equate stopping with admitting failure after spending time and budget—the classic **sunk cost fallacy**.
 
-Một trong những quyết định khó nhất là **không tiếp tục**. Tổ chức thường cảm thấy dừng đồng nghĩa thừa nhận sai lầm vì đã dùng nhiều thời gian và ngân sách. Đây là rủi ro **sunk cost fallacy — ngụy biện chi phí chìm**.
+### 27.1. Look Forward When Deciding
 
-### 27.1. Nhìn về quyết định tương lai
+Ask:
 
-Hãy hỏi:
+- **Starting today**, how much additional spend is required for a plausible outcome?
+- Are there higher-value or higher-impact alternatives for those funds?
+- What unresolved risks grow if we continue?
+- What new evidence could genuinely change the decision?
+- If we stop, what shutdown, operational, and contractual wind-down costs apply?
 
-- **Từ hôm nay**, chi thêm bao nhiêu để đạt outcome có khả năng xảy ra?
-- Có phương án thay thế nào dùng nguồn lực tốt hơn?
-- Rủi ro chưa giải quyết nào sẽ tăng nếu tiếp tục?
-- Có bằng chứng nào mới có thể đổi quyết định?
-- Nếu dừng, chi phí đóng dự án, vận hành và nghĩa vụ hợp đồng còn lại là gì?
+**Past spend cannot be recovered**—it must be accounted for and learned from, yet continuation choices must weigh **forward benefits, risks, and costs from today onward**.
 
-**Chi phí đã phát sinh không thể lấy lại** vẫn cần ghi nhận và giải trình, nhưng lựa chọn tiếp tục nên dựa trên lợi ích, rủi ro và chi phí **từ thời điểm quyết định trở đi**.
+### 27.2. Distinguishing Options
 
-### 27.2. Phân biệt các lựa chọn
+| Option | When to Consider | Required Steps |
+| --- | --- | --- |
+| **Persevere** | Value evidence is strong, cost/risk acceptable, room to improve. | Release next tranche; set next milestones and guardrails. |
+| **Pivot** | User problem still matters, but initial solution fails. | Update Product Goal/backlog within authority; define new test. |
+| **Pause** | Missing data or waiting on an external dependency with reasonable wait. | Document resume criteria, owner, and holding cost. |
+| **Stop** | Weak value, high risk, costs exceed benefits, or better options exist. | Reclaim capacity, wind down contracts/infra/data, archive learnings. |
+| **Mandatory remediation** | Safety/compliance obligation must be resolved. | Execute per authority and risk level; do not delay for short-term ROI. |
 
-| Lựa chọn | Khi nào cân nhắc? | Bước cần thực hiện |
-|---|---|---|
-| **Persevere — Tiếp tục** | Bằng chứng giá trị đủ mạnh, chi phí/rủi ro chấp nhận và còn cơ hội cải thiện. | Cấp phần vốn thích hợp, đặt milestone và guardrails tiếp theo. |
-| **Pivot — Đổi giả thuyết/cách tiếp cận** | Vấn đề người dùng còn quan trọng nhưng giải pháp ban đầu không hiệu quả. | Cập nhật Product Goal/backlog nếu cần theo thẩm quyền, định nghĩa thử nghiệm mới. |
-| **Pause — Tạm dừng** | Thiếu dữ liệu hoặc phải đợi một điều kiện ngoài; thời gian chờ hợp lý. | Ghi điều kiện mở lại, người phụ trách và chi phí giữ trạng thái. |
-| **Stop — Dừng** | Giá trị yếu, rủi ro cao, chi phí vượt lợi ích hoặc cơ hội khác tốt hơn. | Thu hồi nguồn lực, xử lý cam kết/hạ tầng/dữ liệu và lưu bài học. |
-| **Mandatory remediation — Khắc phục bắt buộc** | Nghĩa vụ an toàn/tuân thủ cần được xử lý. | Thực hiện theo thẩm quyền và mức rủi ro, không trì hoãn vì ROI ngắn hạn. |
+### 27.3. Stopping Also Costs Money and Requires Governance
 
-### 27.3. Dừng cũng tốn chi phí và cần quản trị
+Retiring a pilot that touched real data requires planning **compliant data deletion/retention, handling active pilot users, closing contracts, revoking permissions, and monitoring residual effects**. "Stop coding" does not mean zero exit cost.
 
-Khi dừng một thí điểm đã dùng dữ liệu thật, cần có kế hoạch **xóa/giữ dữ liệu đúng quy định, xử lý người dùng đã tham gia, kết thúc hợp đồng, hoàn nguyên quyền và giám sát những ảnh hưởng còn lại**. Không nên nghĩ “không viết mã nữa” đồng nghĩa không có chi phí thoát.
+## 28. Concise, Decision-Ready Investment Review Brief
 
-## 28. Báo cáo investment review gọn nhưng đủ quyết định
-
-Một bản review đầu tư theo học hỏi nên trả lời **điều đã thử, điều đã học, chi phí còn lại, rủi ro và quyết định đề xuất**.
+A learning-based investment review should answer **what was tried, what was learned, remaining cost, risks, and recommended decision**.
 
 ~~~text
-INVESTMENT REVIEW — VÍ DỤ MINH HỌA
+INVESTMENT REVIEW — ILLUSTRATIVE EXAMPLE
 
 Product Goal:
-  Giúp học viên quay lại học có ý nghĩa dễ dàng và đáng tin.
+  Help learners return to meaningful study easily and reliably.
 
-Giả thuyết:
-  Khôi phục đúng bài gần nhất và giảm ma sát sẽ cải thiện
-  hành vi quay lại trong vòng 7 ngày.
+Hypothesis:
+  Restoring the exact latest lesson and reducing friction will improve
+  meaningful return behavior within 7 days.
 
 Funding:
-  Tổng trần toàn kỳ: 1.200 triệu đồng.
-  Actual: 410 triệu; committed chưa tính actual: 65 triệu.
-  Không tự động được dùng phần trần chưa giải phóng.
+  Total full-period ceiling: 1,200M VND.
+  Actuals: 410M; unbooked commitments: 65M.
+  Unreleased ceiling funds are not automatically spendable.
 
 Output:
-  Increment Tiếp tục học đạt DoD trong phạm vi thí điểm.
+  Resume Learning Increment meeting DoD within pilot scope.
 
 Learning / outcome:
-  Cohort giả định: 24% -> 32% học viên đủ điều kiện có
-  hoạt động học có ý nghĩa trong 7 ngày.
-  Đã sửa những lỗi truy cập và khôi phục tiến độ được biết.
+  Illustrative cohort: 24% -> 32% of eligible learners completed
+  meaningful study within 7 days.
+  Known access and progress-restoration defects resolved.
 
-Giới hạn bằng chứng:
-  Cohort có thể khác về nội dung và mùa vụ.
-  Chưa đủ dữ liệu impact dài hạn và mức tải khi mở rộng.
+Evidence limits:
+  Cohorts may differ in course mix and seasonality.
+  Insufficient data on long-term impact and scale load.
 
 Guardrails:
-  Không được lộ dữ liệu; không bỏ qua tiêu chuẩn
-  accessibility, tính đúng tiến độ và khả năng vận hành.
+  Zero data exposure; uphold accessibility, progress accuracy,
+  and operational standards.
 
-Quyết định cần:
-  Cho phép mở rộng nhỏ có kiểm soát, sửa lỗi trước khi tăng
-  phạm vi, hoặc dừng/đổi hướng nếu bằng chứng không đủ.
+Decision needed:
+  Authorize small controlled expansion, fix defects before scaling scope,
+  or stop/pivot if evidence is insufficient.
 
 Recommendation:
-  Chỉ giải phóng khoản vốn kế tiếp khi có owner phê duyệt,
-  forecast cập nhật, phạm vi và mốc kiểm chứng rõ.
+  Release next tranche only with authorized approval,
+  updated forecast, clear scope, and verification milestones.
 ~~~
 
-### 28.1. Những thông tin nên có trong cuộc họp
+### 28.1. What the Review Meeting Should Cover
 
-1. **Điểm quyết định:** cần duyệt việc gì và theo thẩm quyền nào?
-2. **Bằng chứng chính:** dữ liệu, người dùng, chất lượng, rủi ro, giới hạn.
-3. **Tình trạng tài chính:** actual, committed, forecast, trần và dự phòng.
-4. **Các lựa chọn:** tiếp tục, giảm scope, thử thêm, dừng, và hệ quả của mỗi lựa chọn.
-5. **Quyết định và điều kiện:** người phê duyệt, giới hạn mới, milestone kế tiếp.
+1. **Decision point:** What needs approval, and under whose authority?
+2. **Core evidence:** Quantitative data, user insights, quality, risks, limits.
+3. **Financial status:** Actuals, commitments, forecast, ceiling, and contingency.
+4. **Options:** Continue, narrow scope, test further, stop, and each option's impact.
+5. **Decision and conditions:** Approver, new caps, next milestone.
 
-Không nên biến investment review thành yêu cầu đội “trình diễn thật nhiều màn hình đẹp”, vì nó làm lệch động lực khỏi câu hỏi **khoản chi tiếp theo có đáng thực hiện hay không**.
+Never turn investment reviews into a beauty contest of polished screens, which shifts focus away from whether **the next tranche of spend is worthwhile**.
 
-## 29. Các phản mẫu khi lập ngân sách Agile
+## 29. Anti-Patterns in Agile Budgeting
 
-| Phản mẫu | Tác hại | Cách thực hành tốt hơn |
-|---|---|---|
-| **Cấp hết tiền ngay khi giả thuyết còn yếu.** | Khóa nguồn lực vào giải pháp chưa biết giá trị. | Trần khám phá nhỏ, checkpoint theo bằng chứng. |
-| **Yêu cầu khóa mọi user story trước khi phê duyệt mục tiêu.** | Khó thích ứng với phản hồi mới. | Khóa ràng buộc thiết yếu, giữ backlog giải pháp đủ linh hoạt. |
-| **Không có trần ngân sách vì “Agile luôn thay đổi”.** | Mất kiểm soát và trách nhiệm tài chính. | Có trần, phạm vi ủy quyền, forecast cập nhật và escalation. |
-| **Đồng nhất “đã release” với “đạt outcome”.** | Tiếp tục đầu tư dù người dùng không được lợi. | Đo adoption, hành vi và guardrails. |
-| **Đếm số phỏng vấn là bằng chứng học hỏi.** | Tối ưu hoạt động thay vì giảm bất định. | Ghi giả thuyết, kết quả và quyết định được thay đổi. |
-| **Chỉ cấp tiền cho kết luận tích cực.** | Khuyến khích giấu dữ liệu phản bác. | Đánh giá chất lượng thử nghiệm và quyền dừng đúng lúc. |
-| **Chia ngân sách thành các cổng duyệt quá nhỏ.** | Tốn thời gian chờ hơn lợi ích kiểm soát. | Ủy quyền trong trần và rủi ro đã được phê duyệt. |
-| **Cho rằng số tiền chưa chi là tiền tự do dùng.** | Vượt giới hạn hoặc dùng mất dự phòng. | Tách envelope, released, actual, commitment và restricted reserve. |
-| **Lấy story points đổi trực tiếp ra đồng.** | Dùng thước đo tương đối như tỷ giá. | Dự báo qua năng lực, dữ liệu flow và chi phí thực. |
-| **Hạ DoD để không vượt ngân sách.** | Gây rủi ro chất lượng, nợ kỹ thuật và thiệt hại. | Giảm phạm vi hoặc xin quyết định đầu tư lại. |
-| **Bỏ chi phí vận hành sau launch.** | Thí điểm rẻ nhưng mở rộng không bền vững. | Tính tổng chi phí vòng đời và chi phí biên. |
-| **Báo forecast như cam kết chắc chắn khi dữ liệu yếu.** | Tạo kỳ vọng sai, che bất định. | Dùng khoảng, giả định, mốc cập nhật và mức tin cậy. |
-| **Báo “tiết kiệm tiền mặt” từ giờ làm được giải phóng.** | Phóng đại lợi ích tài chính. | Phân biệt năng lực tiết kiệm, chi phí thực giảm và outcome. |
-| **Tiếp tục vì đã tiêu nhiều (sunk cost).** | Lãng phí thêm nguồn lực. | Đánh giá lợi ích/rủi ro tương lai, chi phí thoát và cơ hội khác. |
-| **Dùng ROI quý tới cho mọi đầu tư an toàn.** | Thiếu đầu tư vào nghĩa vụ và độ tin cậy. | Phân loại công việc theo mục tiêu/ràng buộc phù hợp. |
-| **Xem cost of delay như con số chính xác dù không có dữ liệu.** | Ưu tiên bằng độ chính xác giả. | Công khai giả định, kịch bản và mức tin cậy. |
-| **Biến Sprint Review thành nơi phê duyệt từng task.** | Mất giá trị kiểm tra sản phẩm và phản hồi. | Dùng bằng chứng Scrum hỗ trợ investment governance, không thay thế framework. |
-| **Thí nghiệm gây hại để chứng minh lợi ích.** | Vi phạm an toàn/quyền riêng tư. | Giữ guardrails và kiểm soát không thể đánh đổi. |
-| **Tăng WIP vì nhiều dự án đã được duyệt.** | Mọi thứ chậm, chi phí chuyển ngữ cảnh tăng. | Cân đối năng lực, giới hạn WIP và sẵn sàng dừng/hoãn. |
-| **Đổi target sau khi biết số để báo thành công.** | Bằng chứng bị chọn lọc. | Ghi tiêu chí trước, minh bạch khi phải điều chỉnh. |
+| Anti-Pattern | Harm | Better Practice |
+| --- | --- | --- |
+| **Release full budget while hypotheses are weak.** | Locks funds into unproven solutions. | Small discovery cap, evidence-based checkpoints. |
+| **Require every user story locked before approving a goal.** | Prevents adapting to new feedback. | Lock essential constraints; keep solution backlog adaptable. |
+| **No budget cap because "Agile always changes."** | Loss of financial control and accountability. | Maintain caps, delegated limits, updated forecasts, and escalation. |
+| **Equate "released" with "outcome achieved."** | Keeps funding features users get no benefit from. | Measure adoption, behavior, and guardrails. |
+| **Count interviews as proof of learning.** | Optimizes busyness over uncertainty reduction. | Log hypotheses, findings, and changed decisions. |
+| **Fund only positive findings.** | Encourages hiding negative data. | Reward test quality and timely stops. |
+| **Slice funding into tiny approval gates.** | Delay costs outweigh control gains. | Delegate within approved caps and risk bounds. |
+| **Treat unspent ceiling as free cash.** | Exceeds limits or drains contingency. | Separate ceiling, released, actuals, commitments, and reserves. |
+| **Convert story points directly into currency.** | Misuses relative sizing as an exchange rate. | Forecast via capacity, flow data, and real costs. |
+| **Lower DoD to stay on budget.** | Creates quality risk, tech debt, and harm. | Narrow scope or revisit investment decision. |
+| **Omit post-launch operating costs.** | Pilots look cheap while scaling becomes unsustainable. | Account for full lifecycle and marginal costs. |
+| **Present weak-data forecasts as hard commitments.** | Sets false expectations, hides uncertainty. | Give ranges, assumptions, update points, and confidence. |
+| **Claim freed hours as "cash savings."** | Overstates financial gains. | Separate capacity savings, real cost reductions, and outcomes. |
+| **Continue due to sunk costs.** | Wastes further resources. | Weigh forward value/risk, exit cost, and alternatives. |
+| **Apply next-quarter ROI to all safety work.** | Underfunds obligations and reliability. | Categorize investments by appropriate purpose and constraint. |
+| **Treat rough cost of delay as exact precision.** | Prioritizes on fabricated precision. | Expose assumptions, scenarios, and confidence levels. |
+| **Turn Sprint Review into task-level financial sign-off.** | Destroys product inspection and feedback value. | Let Scrum evidence inform governance without replacing the framework. |
+| **Run harmful experiments to prove upside.** | Breaches safety and privacy. | Uphold non-negotiable guardrails and controls. |
+| **Raise WIP because many initiatives were approved.** | Slows everything down, increases context switching. | Balance capacity, limit WIP, and pause/stop weak bets. |
+| **Move targets after seeing results to declare success.** | Cherry-picked evidence. | Pre-register criteria; stay transparent if updates are needed. |
 
-## 30. Lộ trình áp dụng vào tổ chức
+## 30. Roadmap for Organizational Adoption
 
-### Bước 1 — Làm rõ mục tiêu và giới hạn không thể đánh đổi
+### Step 1 — Clarify Goals and Non-Negotiable Bounds
 
-Xác định Product Goal hoặc mục tiêu danh mục, trần theo kỳ, những yêu cầu bắt buộc về dữ liệu, hợp đồng và an toàn. Không cần có toàn bộ user story, nhưng phải biết **mức vốn và quyền đang có**.
+Define the Product Goal or portfolio objective, periodic ceilings, and mandatory data, contractual, and safety rules. You do not need every user story upfront, but you must know **available capital and decision authority**.
 
-### Bước 2 — Vẽ các giả thuyết tạo giá trị
+### Step 2 — Map Value-Creation Hypotheses
 
-Phân biệt vấn đề người dùng, giả thuyết nguyên nhân, giải pháp có thể thử, outcome và impact. Liệt kê những điều sẽ khiến một lựa chọn trở nên **không đáng đầu tư**.
+Distinguish user problems, causal hypotheses, candidate solutions, outcomes, and impact. List what signals would render an option **not worth further investment**.
 
-### Bước 3 — Chọn rủi ro lớn nhất cần học trước
+### Step 3 — Target the Biggest Risk to Learn First
 
-Hỏi loại bất định nào đang quyết định việc có nên chi thêm. Ưu tiên cách thử **đủ tin cậy và chi phí tương xứng**; không biến mọi câu hỏi thành một dự án kỹ thuật lớn.
+Identify which uncertainty governs the next spend decision. Pick **credible, cost-proportionate tests** instead of turning every question into a heavy engineering project.
 
-### Bước 4 — Tạo đề xuất đợt kinh phí đầu
+### Step 4 — Draft the First Funding Tranche Proposal
 
-Mô tả trần, thời hạn, người có quyền, nguồn lực, mục tiêu học hỏi, output tối thiểu, tiêu chuẩn chất lượng và quyết định ở checkpoint.
+Specify the spend cap, timebox, decision owner, capacity, learning goals, minimum outputs, quality standards, and checkpoint decision options.
 
-### Bước 5 — Tạo bằng chứng qua Increment và đo lường
+### Step 5 — Generate Evidence via Increments and Measurement
 
-Sử dụng user story, backlog, Scrum/Kanban/XP và DevOps để giao phần giá trị nhỏ đủ chất lượng. Quan sát outcome người dùng và năng lực vận hành; phân biệt output với hiệu quả.
+Use user stories, backlog refinement, Scrum/Kanban/XP, and DevOps to ship small, quality value slices. Observe user outcomes and operational readiness; separate outputs from effects.
 
-### Bước 6 — Xem actual, commitment và forecast
+### Step 6 — Track Actuals, Commitments, and Forecasts
 
-Kiểm tra số phát sinh, nghĩa vụ còn lại, burn rate, chi phí vận hành, phần trần chưa giải phóng và dự phòng. Không lấy chỉ số velocity làm số tiền đã tạo giá trị.
+Review incurred costs, remaining obligations, burn rate, operating costs, unreleased funds, and contingency. Never equate velocity with financial value created.
 
-### Bước 7 — Ra quyết định có căn cứ
+### Step 7 — Make Evidence-Based Decisions
 
-So sánh các phương án tiếp tục, đổi hướng, giảm phạm vi hoặc dừng; kiểm tra guardrails và ràng buộc. Ghi quyết định, giả định, người phê duyệt và milestone tiếp theo.
+Compare options to continue, pivot, trim scope, or stop; verify guardrails and constraints. Record decisions, assumptions, approvers, and the next milestone.
 
-### Bước 8 — Cải tiến cơ chế quản trị
+### Step 8 — Improve the Governance Mechanism
 
-Theo dõi thời gian chờ phê duyệt, chất lượng dự báo, số quyết định được thay đổi nhờ bằng chứng, rủi ro chất lượng và tác động tới đội. Loại bỏ tầng thủ tục không tăng khả năng kiểm soát hoặc học hỏi.
+Track approval wait times, forecast accuracy, how often evidence changes decisions, quality escapes, and team load. Remove procedures that add neither control nor learning.
 
-## 31. Bài tập thực hành: quyết định một khoản cấp kinh phí tiếp theo
+## 31. Practice Exercises: Deciding the Next Funding Tranche
 
-**Tình huống giả định:** ban điều hành có trần 600 triệu đồng cho một cơ hội cải thiện tỷ lệ học viên quay lại. Đội đã được duyệt 80 triệu đồng để khám phá; đã chi 65 triệu và có cam kết 10 triệu chưa ghi nhận. Các kết quả:
+**Fictionalized scenario:** Executives set a 600M VND ceiling to improve learner return rates. The team received 80M VND for discovery; 65M has been spent and 10M is committed but unbooked. Findings:
 
-- Phần lớn học viên được hỏi muốn tìm lại đúng bài cũ dễ hơn.
-- Nguyên mẫu có tín hiệu tốt, nhưng mẫu mới có 12 người.
-- Hệ thống hiện có lỗi ghi tiến độ khi đổi thiết bị.
-- Đề xuất xây tính năng toàn diện là 400 triệu, chưa tính đầy đủ vận hành và kiểm thử tải.
-- Một lựa chọn khác là sửa lỗi tiến độ và thử một lát nhỏ với forecast 120–180 triệu.
+- Most learners asked want an easier way to find their exact previous lesson.
+- A prototype shows positive signals, but only 12 people tested it.
+- The system currently has a bug losing progress across device switches.
+- Building the full feature suite is proposed at 400M, excluding full ops and load testing.
+- An alternative is fixing the progress bug and testing one small slice with a 120–180M forecast.
 
-### Bài tập 1 — Phân loại nguồn lực
+### Exercise 1 — Classify Resources
 
-**Câu hỏi:** còn bao nhiêu theo trần sau actual và commitment chưa trùng?
+**Question:** How much remains under the ceiling after non-overlapping actuals and commitments?
 
 ~~~text
-600 - 65 - 10 = 525 triệu đồng
+600 - 65 - 10 = 525 million VND
 ~~~
 
-**Diễn giải:** 525 triệu là **phần trần còn lại sau hai khoản** trong ví dụ, không chứng minh toàn bộ số đó đã được giải phóng để chi; còn cần xét dự phòng, quyền và khoản nghĩa vụ khác.
+**Interpretation:** 525M is the **remaining ceiling after those two items** in this example; it does not mean all 525M is released to spend—reserves, approvals, and other obligations still apply.
 
-### Bài tập 2 — Chọn rủi ro cần kiểm chứng tiếp
+### Exercise 2 — Pick the Next Risk to Verify
 
-**Gợi ý:** lỗi khôi phục tiến độ là rủi ro về tính đúng dữ liệu và trải nghiệm. Trước khi mở rộng, cần kiểm tra/cải thiện khả năng lưu và đọc đúng trạng thái. Chưa đủ căn cứ cho đầu tư hệ thống gợi ý lớn chỉ từ 12 người thử nguyên mẫu.
+**Guidance:** The progress-restoration bug threatens data integrity and user experience. Before scaling, fix and verify saving/reading state accurately. A 12-person prototype test does not justify funding a large recommendation system.
 
-### Bài tập 3 — Viết một learning milestone
+### Exercise 3 — Write a Learning Milestone
 
-Ví dụ:
+Example:
 
-> Với một lát “Tiếp tục học” và khôi phục tiến độ đã đạt các tiêu chuẩn chất lượng, đo xem học viên thuộc cohort thí điểm có mở đúng bài và hoàn thành hoạt động học có ý nghĩa dễ hơn không; ghi rõ mẫu, thời gian, các trường hợp bị loại trừ và guardrails trước khi quyết định mở rộng.
+> Using a quality-compliant "Resume Learning" and progress-restoration slice, measure whether pilot-cohort learners locate the right lesson and complete meaningful learning activities more easily; document sample, window, exclusions, and guardrails before deciding to scale.
 
-**Vì sao tốt hơn “làm xong 8 story”?** Nó nối đầu ra với câu hỏi giá trị và điều kiện ra quyết định.
+**Why is this better than "complete 8 stories"?** It ties output directly to a value question and decision rule.
 
-### Bài tập 4 — Viết một guardrail ngân sách và chất lượng
+### Exercise 4 — Write a Budget and Quality Guardrail
 
-**Gợi ý:** không giải phóng phần vốn chưa được duyệt; không mở cho người dùng nếu còn lỗi tiến độ không chấp nhận, phân quyền sai hoặc luồng chính không đáp ứng tiêu chuẩn khả năng truy cập áp dụng.
+**Guidance:** Do not release unauthorized funds; do not open to users while unacceptable progress bugs, broken permissions, or inaccessible primary flows remain.
 
-### Bài tập 5 — Ra quyết định khi outcome không thay đổi
+### Exercise 5 — Decide When Outcome Does Not Move
 
-Giả sử sau thí điểm đủ cửa sổ, tỷ lệ quay lại hầu như không đổi nhưng thời gian tìm bài giảm rõ.
+Suppose after a full-window pilot, return rates barely change while time-to-lesson drops clearly.
 
-**Gợi ý:** giá trị giảm ma sát có thể có thật, nhưng giả thuyết nó làm tăng quay lại chưa được xác nhận. Nên nghiên cứu nguyên nhân bỏ học khác, cân đối chi phí duy trì và cân nhắc có cần đổi hướng. **Không gắn nhãn thành công toàn diện bằng một proxy đơn lẻ**.
+**Guidance:** Friction reduction may be real, yet the hypothesis that it drives return rate is unconfirmed. Research other drop-off causes, weigh ongoing maintenance costs, and consider pivoting. **Never claim broad success from a single proxy.**
 
-### Bài tập 6 — Phản biện câu nói “chúng ta đã chi 300 triệu nên phải làm đến cùng”
+### Exercise 6 — Challenge "We Already Spent 300M So We Must Finish"
 
-**Gợi ý:** khoản đã chi cần được ghi nhận và học từ nó, nhưng quyết định hiện tại phải so sánh **chi phí còn phải bỏ ra, lợi ích/rủi ro có thể đạt và phương án thay thế**. Nếu tiếp tục gây tổn thất kỳ vọng lớn hơn, dừng có thể là quyết định quản trị tốt.
+**Guidance:** Past spend must be logged and learned from, yet today's decision must weigh **remaining spend, future value/risk, and alternatives**. If continuing increases expected loss, stopping can be sound governance.
 
-### Bài tập 7 — Xác định ai có quyền quyết định
+### Exercise 7 — Identify Decision Rights
 
-**Gợi ý:** Product Owner chịu trách nhiệm giá trị và thứ tự Product Backlog theo Scrum; người được tổ chức ủy quyền tài chính quyết định cấp vốn vượt ngưỡng; kỹ sư chịu trách nhiệm chất lượng kỹ thuật; bảo mật/pháp lý có thẩm quyền với những kiểm soát bắt buộc theo chính sách. Không mặc định một người có toàn bộ các quyền này.
+**Guidance:** In Scrum, the Product Owner owns Product Backlog value and ordering; financial authorities approve funding above thresholds; engineers own technical quality; security/legal hold authority on mandatory policy controls. Never assume one person holds all these rights.
 
-## 32. Checklist cho đề xuất ngân sách theo học hỏi
+## 32. Checklist for Learning-Based Budget Proposals
 
-### Về vấn đề và bằng chứng
+### Problem and Evidence
 
-- [ ] Đã nói rõ **vấn đề người dùng hoặc rủi ro cần giải quyết**, không chỉ giải pháp muốn xây?
-- [ ] Có giả thuyết từ output tới outcome và impact phù hợp?
-- [ ] Đã ghi những giả định trọng yếu chưa được kiểm chứng?
-- [ ] Có cách kiểm tra giả thuyết ít tốn kém hơn trước cam kết lớn?
-- [ ] Các phát hiện trái kỳ vọng có được ghi nhận và có thể dẫn tới đổi hướng/dừng?
+- [ ] Clearly states the **user problem or risk to solve**, not just the solution to build?
+- [ ] Maps hypotheses from outputs to outcomes and impact?
+- [ ] Documents critical unverified assumptions?
+- [ ] Tests hypotheses cheaply before large commitments where feasible?
+- [ ] Captures disconfirming evidence and allows pivots or stops?
 
-### Về trần và chi phí
+### Caps and Costs
 
-- [ ] Trần ngân sách, kỳ áp dụng, nguồn và quyền phê duyệt đã rõ?
-- [ ] Phân biệt **budget, funding released, forecast, actual, commitment và contingency**?
-- [ ] Chi phí chất lượng, bảo mật, accessibility, vận hành, hỗ trợ và kết thúc có được xét?
-- [ ] Có forecast dạng khoảng/giả định khi độ bất định lớn?
-- [ ] Nếu actual hoặc forecast vượt ngưỡng, có đường quyết định đúng thẩm quyền?
-- [ ] Có tính đến chi phí cơ hội và nguồn lực đang bị giữ ở nhiều công việc dở?
-- [ ] Không tự xem ngân sách chưa giải phóng là tiền khả dụng?
+- [ ] Budget cap, period, funding source, and approval rights are explicit?
+- [ ] Distinguishes **budget, released funds, forecast, actuals, commitments, and contingency**?
+- [ ] Accounts for quality, security, accessibility, ops, support, and wind-down costs?
+- [ ] Uses forecast ranges and explicit assumptions under high uncertainty?
+- [ ] Has clear escalation paths when actuals or forecasts breach thresholds?
+- [ ] Considers opportunity cost and capacity tied up in concurrent WIP?
+- [ ] Does not treat unreleased ceiling funds as spendable cash?
 
-### Về learning milestone
+### Learning Milestones
 
-- [ ] Mỗi đợt vốn có **câu hỏi học hỏi cụ thể**?
-- [ ] Có đầu ra đủ chất lượng để thu bằng chứng, không chỉ “đóng ticket”?
-- [ ] Phép đo có đối tượng, tử số/mẫu số, cửa sổ, baseline và nguồn dữ liệu?
-- [ ] Có điều kiện để **tiếp tục, sửa, đo tiếp, tạm dừng hoặc dừng**?
-- [ ] Có guardrails cho an toàn, bảo mật, quyền riêng tư, khả năng truy cập và vận hành?
-- [ ] Đã phân biệt tín hiệu adoption với outcome và impact?
-- [ ] Có ghi giới hạn về cỡ mẫu, nguyên nhân và độ không chắc chắn?
+- [ ] Every funding tranche has **specific learning questions**?
+- [ ] Delivers quality outputs capable of generating real evidence, not just "closed tickets"?
+- [ ] Metrics specify target group, numerator/denominator, window, baseline, and data source?
+- [ ] Defines criteria to **continue, adjust, measure further, pause, or stop**?
+- [ ] Includes guardrails for safety, security, privacy, accessibility, and operations?
+- [ ] Distinguishes adoption signals from outcomes and long-term impact?
+- [ ] States limits on sample size, causality, and uncertainty?
 
-### Về quyền và governance
+### Authority and Governance
 
-- [ ] Product Owner, Developers, người duyệt kinh phí và chuyên gia kiểm soát biết ranh giới quyền?
-- [ ] Đội có quyền thích ứng backlog trong giới hạn được giao?
-- [ ] Những quyết định khó đảo ngược có bằng chứng và kiểm soát phù hợp?
-- [ ] Hợp đồng, luật, quy định và chính sách kế toán có được tôn trọng?
-- [ ] Số bước phê duyệt có tương xứng giá trị kiểm soát, không gây chờ bất hợp lý?
-- [ ] Lịch checkpoint phù hợp mức tiêu tiền, rủi ro và thời gian trưởng thành outcome?
-- [ ] Quyết định và nguyên nhân được ghi lại để kiểm toán/học hỏi?
+- [ ] Product Owner, Developers, budget approvers, and control specialists know decision boundaries?
+- [ ] Team can adapt the backlog within delegated limits?
+- [ ] Hard-to-reverse decisions carry matching evidence and controls?
+- [ ] Contracts, laws, regulations, and accounting rules are respected?
+- [ ] Approval steps match control value without causing needless delay?
+- [ ] Checkpoint timing matches burn rate, risk, and outcome maturation?
+- [ ] Decisions and rationale are recorded for audit and learning?
 
-### Về tính bền vững
+### Sustainability
 
-- [ ] Năng lực nhóm có cân đối giữa khám phá, delivery, chất lượng và vận hành?
-- [ ] Không dùng target tài chính để buộc bỏ Definition of Done?
-- [ ] Có chiến lược dừng an toàn, xử lý dữ liệu, hợp đồng và nghĩa vụ còn lại?
-- [ ] Có định kỳ xem lại mục tiêu và chi phí khi giả định thay đổi?
-- [ ] Đánh giá thành công bằng **giá trị đã kiểm chứng và quyết định đầu tư tốt hơn**, không bằng tỷ lệ tiêu hết tiền?
+- [ ] Team capacity balances discovery, delivery, quality, and operations?
+- [ ] Financial targets never force dropping Definition of Done?
+- [ ] Safe exit plans cover data handling, contracts, and remaining obligations?
+- [ ] Goals and costs are reviewed periodically as assumptions shift?
+- [ ] Success is judged by **validated value and better investment decisions**, not percent of budget spent?
 
-Checklist là công cụ thảo luận, **không phải quy trình phê duyệt tài chính, pháp lý hay kiểm toán áp dụng tự động cho mọi doanh nghiệp**.
+This checklist is a discussion aid, **not an automatic financial, legal, or audit procedure for every enterprise**.
 
-## 33. Kết luận
+## 33. Conclusion
 
-**Lập ngân sách theo khả năng học hỏi và giá trị cần kiểm chứng** không có nghĩa bỏ ngân sách hay thay thế quản trị bằng cảm giác. Đó là cách **đặt giới hạn chi tiêu và quyền quyết định rõ ràng**, nhưng dành không gian để điều chỉnh giải pháp theo bằng chứng từ người dùng, chất lượng kỹ thuật, rủi ro và chi phí thực.
+**Budgeting for learning capacity and validated value** does not mean abandoning budgets or replacing governance with intuition. It means **setting clear spending limits and decision rights**, while leaving room to adapt solutions based on user evidence, technical quality, risk, and real cost.
 
-Một khoản đầu tư tốt có thể tạo ra Increment hữu ích, mở đường cho outcome bền vững, **hoặc giúp tổ chức phát hiện sớm rằng giả thuyết không đúng và dừng trước khi cam kết nguồn lực lớn hơn**. Cột mốc học hỏi chỉ có ý nghĩa khi chúng thay đổi quyết định. Việc release nhiều tính năng, dùng hết ngân sách hoặc tăng story points không tự chứng minh giá trị.
+A sound investment either produces a useful Increment paving the way for sustainable outcomes, **or reveals early that a hypothesis fails so the organization stops before larger commitments**. Learning milestones only matter when they change decisions. Shipping many features, exhausting budgets, or inflating story points never proves value on its own.
 
-Trong **AGILE_DEVELOPMENT**, Product Goal và Product Backlog giúp ưu tiên giá trị; Scrum tạo nhịp kiểm tra–thích ứng; Kanban làm minh bạch flow và nút thắt; XP và DevOps giúp thay đổi an toàn và phản hồi sớm. Khi kết hợp với trần ngân sách, forecast cập nhật, nguồn lực được cấp theo giai đoạn, guardrails và trách nhiệm quyết định rõ, tổ chức có thể **đầu tư đủ để học, tăng cam kết khi có bằng chứng và giữ quyền đổi hướng trước khi chi phí sai lầm trở nên quá lớn**.
+In **AGILE_DEVELOPMENT**, the Product Goal and Product Backlog guide value ordering; Scrum provides inspect-and-adapt cadence; Kanban makes flow and bottlenecks transparent; XP and DevOps enable safe change and fast feedback. Combined with budget caps, updated forecasts, staged funding, guardrails, and clear decision accountability, organizations can **invest just enough to learn, scale commitment when evidence holds, and retain the right to pivot before mistakes grow too costly**.

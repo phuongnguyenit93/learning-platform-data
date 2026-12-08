@@ -1,128 +1,128 @@
-# Nhật ký có mục đích, giả thuyết nguyên nhân và kiểm chứng cách sửa
+# Purposeful Logging, Root-Cause Hypotheses, and Verifying Fixes
 
-> **Chương:** Kiểm thử và gỡ lỗi  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối các khái niệm với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Testing and Debugging  
+> **Course:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to how programs run across operating systems, networks, databases, and real-world problems.
 
-Một lỗi phần mềm hiếm khi tự giải thích nguyên nhân. Người dùng báo “đơn hàng bị tính tiền hai lần”; màn hình giám sát cho thấy một số request chậm; log có dòng `Payment completed`; một lập trình viên nghi database, người khác nghi retry, người thứ ba muốn tăng timeout. Nếu nhóm lập tức sửa theo phỏng đoán, chương trình có thể **tạm hết triệu chứng nhưng lỗi gốc vẫn tồn tại**, thậm chí phát sinh lỗi mới.
+A software bug rarely explains itself. A user reports "the order was charged twice"; a monitoring screen shows slow requests; logs contain `Payment completed`; one developer suspects the database, another suspects retries, and a third wants to increase the timeout. If the team immediately applies a guessed patch, the program may **temporarily hide the symptom while the underlying bug persists**, or even develop new failures.
 
-Cách làm có hệ thống là xem debugging như một **quá trình kiểm chứng giả thuyết dựa trên bằng chứng**. Đầu tiên, mô tả hành vi sai một cách kiểm tra được. Tiếp đó thu thập dữ liệu tối thiểu nhưng đủ liên quan: đầu vào, trạng thái, đường đi điều khiển, mốc thời gian, quyết định của chương trình và kết quả thực tế. Từ dữ liệu này hình thành những giả thuyết có khả năng bị bác bỏ; thiết kế phép thử phân biệt chúng; thay đổi đúng phần gây sai; cuối cùng chứng minh lỗi đã được sửa trong điều kiện từng gây lỗi và **các hành vi đúng khác chưa bị phá**.
+The systematic approach treats debugging as an **evidence-based hypothesis-testing process**. First, describe the wrong behavior in a testable way. Next, collect minimal yet relevant data: inputs, state, control paths, timestamps, program decisions, and actual outputs. From that data, form falsifiable hypotheses; design experiments to distinguish them; edit only what causes the flaw; and finally prove the bug is fixed under failure-triggering conditions without **breaking any other valid behaviors**.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận báo cáo lỗi"] --> B["Mô tả kỳ vọng và thực tế"]
-    B --> C["Tái hiện hoặc thu bằng chứng"]
-    C --> D["Đặt giả thuyết có thể bác bỏ"]
-    D --> E["Chọn phép thử phân biệt"]
-    E --> F{"Kết quả có ủng hộ giả thuyết?"}
-    F -->|"Không"| D
-    F -->|"Có, có bằng chứng"| G["Khoanh vùng nguyên nhân"]
-    G --> H["Thay đổi nhỏ, có chủ đích"]
-    H --> I["Test lỗi cũ + hồi quy"]
-    I --> J{"Đạt mọi điều kiện?"}
-    J -->|"Chưa"| C
-    J -->|"Đạt"| K["Theo dõi và đóng lỗi với bằng chứng"]
+    A["Receive bug report"] --> B["Describe expected vs. actual"]
+    B --> C["Reproduce or gather evidence"]
+    C --> D["Form falsifiable hypotheses"]
+    D --> E["Pick a discriminating experiment"]
+    E --> F{"Does result support hypothesis?"}
+    F -->|"No"| D
+    F -->|"Yes, with evidence"| G["Isolate root cause"]
+    G --> H["Make small, targeted change"]
+    H --> I["Old failure test + regression tests"]
+    I --> J{"All criteria met?"}
+    J -->|"Not yet"| C
+    J -->|"Met"| K["Monitor and close issue with evidence"]
 ~~~
 
-Điểm quan trọng: mũi tên `F → G` **không có nghĩa một phép thử PASS đã chứng minh duy nhất một nguyên nhân**. Trong khoa học thực nghiệm, một kết quả có thể phù hợp với nhiều giả thuyết. Ta cần thử nghiệm giúp loại các giải thích cạnh tranh, xác minh quan hệ nhân quả và đánh giá các điều kiện có thể làm lỗi tái xuất hiện.
+Important note: arrow `F → G` **does not mean a single passing experiment proves a unique cause**. In empirical science, one observation can fit multiple hypotheses. Design experiments that rule out competing explanations, verify causal mechanisms, and check conditions under which the bug could return.
 
-## 1. Mục tiêu học tập và phạm vi
+## 1. Learning objectives and scope
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **triệu chứng, dấu hiệu quan sát, lỗi lập trình (fault/defect), trạng thái lỗi (error) và thất bại quan sát được (failure)**.
-2. Viết một **báo cáo lỗi có thể tái hiện** với input, version, môi trường, bước thực hiện, expected/actual và mức ảnh hưởng.
-3. Phân biệt **log có mục đích** với việc rải `print()` ngẫu nhiên; chọn được sự kiện, trường dữ liệu, level và thời điểm ghi phù hợp.
-4. Thiết kế **structured logging**, request/correlation ID và context propagation để ghép các sự kiện liên quan mà không log dữ liệu nhạy cảm.
-5. Hiểu **log levels, sampling, cardinality, rotation, retention và chi phí vận hành**, gồm việc log có thể thay đổi timing/performance.
-6. Kết hợp **logs, metrics, traces, exceptions và debugger** theo câu hỏi đang cần giải đáp thay vì dùng một công cụ cho tất cả.
-7. Đặt giả thuyết nguyên nhân theo dạng **có thể bác bỏ**, kèm dự đoán đo được và thử nghiệm phân biệt.
-8. Thu nhỏ input và xây **minimal reproducible example** mà không làm mất điều kiện kích hoạt lỗi.
-9. Sử dụng **delta debugging, binary search, invariant, assertions, boundary-value analysis và state-transition reasoning** để khoanh vùng lỗi.
-10. Xác định **nguyên nhân trực tiếp, điều kiện kích hoạt, nguyên nhân hệ thống và yếu tố góp phần**, không nhầm tương quan với nhân quả.
-11. Viết **regression test** thất bại trước khi sửa và PASS sau sửa; kết hợp unit, integration, property-based và end-to-end tests phù hợp.
-12. Phân biệt **kiểm chứng sửa đúng triệu chứng** với **xác minh hợp đồng nghiệp vụ, tính đúng và không tái diễn ở biến thể lân cận**.
-13. Debug lỗi phụ thuộc **thời gian, đồng thời, cache, mạng, database và môi trường** mà không dựa hoàn toàn vào một log thiếu bối cảnh.
-14. Thiết kế **feature flag/canary/rollback/monitoring** cho bản sửa ở môi trường thực, với điều kiện phê duyệt và bảo vệ dữ liệu.
-15. Biết khi nào phải **ngừng thao tác và bảo toàn bằng chứng** trong sự cố an toàn, dữ liệu hoặc production.
-16. Áp dụng quy trình **báo cáo → bằng chứng → giả thuyết → thử nghiệm → sửa → kiểm chứng → theo dõi** cho một bài toán hoàn chỉnh.
+1. Distinguish **symptom, observable signal, fault/defect, error state, and observable failure**.
+2. Write a **reproducible bug report** with inputs, version, environment, steps, expected/actual outcomes, and impact.
+3. Distinguish **purposeful logging** from scattering random `print()` statements; choose appropriate events, fields, levels, and timing.
+4. Design **structured logging**, request/correlation IDs, and context propagation to stitch related events without logging sensitive data.
+5. Understand **log levels, sampling, cardinality, rotation, retention, and operational cost**, including how logging can alter timing and performance.
+6. Combine **logs, metrics, traces, exceptions, and debuggers** based on the question being asked instead of forcing one tool everywhere.
+7. Form **falsifiable** root-cause hypotheses with measurable predictions and discriminating experiments.
+8. Shrink inputs and build **minimal reproducible examples** without stripping away trigger conditions.
+9. Apply **delta debugging, binary search, invariants, assertions, boundary-value analysis, and state-transition reasoning** to isolate bugs.
+10. Separate **immediate cause, trigger condition, systemic cause, and contributing factors** without confusing correlation with causation.
+11. Write **regression tests** that fail before the fix and pass after; combine unit, integration, property-based, and end-to-end tests appropriately.
+12. Distinguish **verifying symptom relief** from **verifying business contracts, correctness, and safety across neighboring variants**.
+13. Debug failures driven by **timing, concurrency, caches, networks, databases, and environments** without relying solely on context-free logs.
+14. Design **feature flags, canaries, rollbacks, and monitoring** for production fixes with proper approvals and data safeguards.
+15. Know when to **halt changes and preserve evidence** during security, data, or production incidents.
+16. Apply the **report → evidence → hypothesis → experiment → fix → verify → monitor** cycle end to end.
 
-Trong bài, ví dụ Python, SQL, cấu hình JSON và pseudocode dùng để giải thích. Chúng là **ví dụ giáo dục**, không có lệnh nào được thực thi trên hệ thống của người học hoặc môi trường production khi viết tài liệu. Nếu tự chạy ví dụ có ghi file/tạo dữ liệu, chỉ dùng môi trường thử nghiệm và dữ liệu giả. Không thu thập thông tin cá nhân, secrets hoặc request bodies thực tế chỉ để debug.
+In this lesson, Python, SQL, JSON configs, and pseudocode serve as illustrations. They are **educational examples**; no commands were executed against learner machines or production systems while authoring this material. When running examples that write files or create records locally, use isolated test environments and synthetic data only. Never collect personal information, secrets, or live request bodies purely for debugging.
 
-## 2. Tư duy khoa học trong gỡ lỗi: từ quan sát đến giải thích
+## 2. Scientific thinking in debugging: from observation to explanation
 
-### 2.1. Một triệu chứng có thể có nhiều nguyên nhân
+### 2.1. One symptom can have many causes
 
-Giả sử endpoint `GET /orders/42` đôi khi trả trạng thái `pending` dù người dùng đã nhận thông báo `completed`. Các khả năng:
+Suppose `GET /orders/42` occasionally returns status `pending` even though the user already received a `completed` notification. Possibilities include:
 
-- **Replica lag:** read được định tuyến tới bản sao chưa nhận cập nhật.
-- **Cache stale:** cache còn entry `pending` theo TTL.
-- **Event chưa được xử lý:** service nhận thông báo chưa cập nhật database.
-- **Race condition:** bước ghi `pending` hoàn tất sau bước ghi `completed`.
-- **Mapping lỗi:** database đúng nhưng serializer chọn trường cũ.
-- **Hiểu sai hợp đồng:** thông báo `completed` thực chất chỉ nghĩa là “đã nhận yêu cầu”.
+- **Replica lag:** reads are routed to a replica that has not caught up yet.
+- **Stale cache:** the cache still holds a `pending` entry within its TTL.
+- **Unprocessed event:** the notification service has not updated the database yet.
+- **Race condition:** a `pending` write finished after a `completed` write.
+- **Mapping bug:** the database is right, yet the serializer reads an old field.
+- **Misunderstood contract:** the `completed` notification actually meant "request accepted."
 
-Nếu chỉ thấy một `pending` response, ta **chưa thể quyết định** nguyên nhân. Một phép kiểm tra có giá trị là phép kiểm tra **dự đoán khác nhau** dưới các giả thuyết.
+Seeing a single `pending` response **cannot decide the cause**. A valuable experiment is one that **predicts different outcomes** under competing hypotheses.
 
-### 2.2. Fault, error và failure
+### 2.2. Fault, error, and failure
 
-Các thuật ngữ thường được phân biệt trong kỹ thuật độ tin cậy:
+Reliability engineering commonly distinguishes:
 
-| Thuật ngữ | Trực giác | Ví dụ |
+| Term | Intuition | Example |
 | --- | --- | --- |
-| Fault/defect | Sai sót trong code, dữ liệu, cấu hình hoặc thiết kế | Dùng `<=` thay cho `<` trong điều kiện |
-| Error state | Trạng thái nội bộ lệch khỏi trạng thái đúng dự kiến | Index âm/giá trị tổng sai đã được tạo |
-| Failure | Hành vi quan sát được không đáp ứng đặc tả | API trả sai kết quả cho người dùng |
-| Symptom | Dấu hiệu để người quan sát nhận thấy vấn đề | Exception, log warning, màn hình trống |
-| Trigger | Điều kiện làm fault đi vào đường thực thi có lỗi | Input rỗng, ngày chuyển mùa, tải đồng thời |
+| Fault / defect | Flaw in code, data, configuration, or design | Using `<=` instead of `<` in a condition |
+| Error state | Internal state deviating from expected right state | Negative index or wrong total already computed |
+| Failure | Observable behavior failing to meet specifications | API returns wrong result to caller |
+| Symptom | Signal alerting observers to an issue | Exception, warning log, blank screen |
+| Trigger | Condition driving execution onto the faulty path | Empty input, DST transition day, concurrent load |
 
-Một fault có thể **tồn tại lâu mà không gây failure** cho đến khi có trigger. Một failure có thể là kết quả của nhiều faults liên tiếp. “Có exception” chỉ là một symptom nếu ta chưa biết **exception nào là lỗi gốc** và exception nào chỉ là hậu quả.
+A fault can **lie dormant without causing a failure** until triggered. A failure can result from several chained faults. "An exception occurred" is only a symptom until you know **which exception is the root flaw** and which are downstream effects.
 
-### 2.3. Expected behavior phải có nguồn
+### 2.3. Expected behavior requires an authoritative source
 
-Không thể debug đúng nếu không biết **điều nào được coi là đúng**. Nguồn kỳ vọng có thể là:
+You cannot debug accurately without knowing **what counts as right**. Expectation sources include:
 
-- Đặc tả nghiệp vụ hoặc API contract.
-- Bất biến toán học, ví dụ \(\sum\) số lượng không được âm.
-- Một test đã được review.
-- Quy tắc giao thức/định dạng dữ liệu.
-- Quy định xử lý thời gian, tiền tệ hoặc dữ liệu nhất quán.
+- Business specifications or API contracts.
+- Mathematical invariants, e.g., \(\sum\) quantities cannot be negative.
+- A reviewed test.
+- Protocol or data-format standards.
+- Agreed rules for time, currency, or consistency.
 
-Không nên coi “phiên bản cũ từng trả thế này” là chân lý tuyệt đối: phiên bản cũ có thể có bug hoặc hợp đồng đã thay. Khi kỳ vọng chưa rõ, bước đầu tiên là **làm rõ đặc tả**, không sửa code cho hợp ảnh chụp màn hình.
+Never treat "the old version used to return this" as absolute truth: the old version may have had a bug, or the contract may have evolved. When expectations are unclear, **clarify the specification first** instead of editing code to match a screenshot.
 
-### 2.4. Mẫu báo cáo lỗi tốt
+### 2.4. Example of a strong bug report
 
 ~~~text
-Mã vấn đề: ORDER-RETRY-001
-Môi trường: staging, build 2026.11.29-r7 (ví dụ)
-Chức năng: tạo đơn hàng với idempotency key
+Issue ID: ORDER-RETRY-001
+Environment: staging, build 2026.11.29-r7 (example)
+Feature: create order with idempotency key
 Input: request_id="REQ-42", product="P-1", quantity=1
-Điều kiện: giả lập mất response sau database commit
-Bước tái hiện:
-  1. Gửi create-order với request_id=REQ-42.
-  2. Cho server commit, nhưng làm client nhận timeout trong test harness.
-  3. Retry với cùng request_id.
-Expected: đúng một order, trả lại kết quả đã lưu.
-Actual: xuất hiện hai orders khác IDs.
-Tần suất trong lab: 8/8 lần với điều kiện fault injection đã nêu.
-Evidence: trace ID T-01, DB order count trước/sau.
-Ảnh hưởng: có thể tạo order trùng nếu client retry.
+Condition: simulate dropped response after database commit
+Steps to reproduce:
+  1. Send create-order with request_id=REQ-42.
+  2. Let server commit, but force client timeout in test harness.
+  3. Retry with the same request_id.
+Expected: exactly one order; return stored result.
+Actual: two orders appear with different IDs.
+Lab frequency: 8/8 trials under stated fault injection.
+Evidence: trace ID T-01, DB order count before/after.
+Impact: can create duplicate orders when clients retry.
 ~~~
 
-Đây là **kịch bản giả lập**, không phải sự cố của hệ thống có thật. Các trường giúp người khác tái hiện mà **không cần hỏi người báo lỗi thêm nhiều lần**. Không chép token, địa chỉ khách hàng hoặc request body chứa dữ liệu cá nhân vào ticket.
+This is a **simulated scenario**, not a real production incident. The fields let others reproduce the bug **without repeatedly asking the reporter for details**. Never paste tokens, customer addresses, or personal request bodies into tickets.
 
-### 2.5. Quan sát, suy luận và giả thuyết khác nhau
+### 2.5. Observations, inferences, and hypotheses are distinct
 
-| Phát biểu | Loại | Độ chắc chắn |
+| Statement | Category | Certainty |
 | --- | --- | --- |
-| “Request A trả HTTP 500 lúc 10:03:04” | Quan sát | Có thể kiểm chứng từ response/log |
-| “Database connection pool đã dùng 100/100 slots” | Quan sát từ metric | Phụ thuộc metric chính xác |
-| “Vì hết connection nên request A lỗi” | Giả thuyết nhân quả | Cần trace/thử nghiệm |
-| “Tăng pool size sẽ sửa lỗi” | Dự đoán của phương án sửa | Chưa được kiểm chứng |
-| “Sau tăng pool, lỗi không xuất hiện trong 100 lần chạy” | Quan sát thử nghiệm | Chưa chứng minh lỗi không bao giờ tái phát |
+| "Request A returned HTTP 500 at 10:03:04" | Observation | Verifiable from response/logs |
+| "Database connection pool used 100/100 slots" | Metric observation | Depends on metric accuracy |
+| "Connection exhaustion caused Request A to fail" | Causal hypothesis | Needs trace/experiment |
+| "Increasing pool size will fix the bug" | Fix prediction | Unverified |
+| "After raising pool size, zero errors in 100 runs" | Experimental observation | Does not prove bug never recurs |
 
-Một log như `database is slow` có thể chứa **diễn giải của người viết log**, không nhất thiết là bằng chứng rằng database là nguyên nhân. Nên ưu tiên trường đo được như **query duration, queue wait, timeout type, connection ID** trước khi suy nhân quả.
+A log message like `database is slow` may reflect **the log author's interpretation**, not proof that the database caused the slowdown. Prefer measurable fields like **query duration, queue wait, timeout type, and connection ID** before inferring causation.
 
-### 2.6. Ví dụ nhân quả sai: log xuất hiện cuối cùng
+### 2.6. Misleading causation example: the last log line
 
 ~~~text
 10:00:00.000 request started
@@ -132,54 +132,54 @@ Một log như `database is slow` có thể chứa **diễn giải của ngườ
 10:00:00.115 request returned 500
 ~~~
 
-Có thể email là nguyên nhân; cũng có thể email failure chỉ được log trên đường xử lý lỗi do một bước trước đã fail nhưng bị bắt exception/ẩn đi. **Dòng log cuối trước failure không tự là root cause**. Cần xem control flow, exception chaining, trạng thái và trace giữa các bước.
+Email might be the cause; or email failure might only have been logged inside an error-handling path triggered by an earlier failure whose exception was swallowed. **The last log line before failure is not automatically the root cause.** Inspect control flow, exception chaining, state, and traces across steps.
 
-### 2.7. Debugging là một vòng học có điều kiện dừng
+### 2.7. Debugging as a bounded learning loop
 
-Một vòng tốt:
+A productive cycle:
 
-1. **Dự đoán trước** nếu giả thuyết H đúng sẽ quan sát gì.
-2. Chọn thay đổi hoặc phép đo có thể **phân biệt H và giả thuyết khác**.
-3. Ghi lại kết quả, kể cả khi **không ủng hộ H**.
-4. Cập nhật mô hình nguyên nhân.
-5. Chỉ sửa khi đã có lý do đủ mạnh; sau sửa, thử cả điều kiện gây lỗi và biến thể lân cận.
+1. **Predict in advance** what will be observed if hypothesis H holds.
+2. Pick a change or measurement that **separates H from alternative hypotheses**.
+3. Record results, even when they **refute H**.
+4. Update the causal model.
+5. Edit code only with strong backing; afterward test both the failing case and neighboring variants.
 
-Nếu liên tục “thêm timeout 1 giây, rồi 2 giây” mà không đo điều kiện timeout, đó là **tối ưu theo cảm giác**, không phải một phép kiểm chứng nguyên nhân có kiểm soát.
+Repeatedly bumping "timeout from 1s to 2s, then 3s" without measuring what timed out is **trial-and-error tweaking**, not controlled root-cause verification.
 
-### 2.8. Không thể tái hiện ngay vẫn có thể điều tra
+### 2.8. Unreproducible bugs can still be investigated
 
-Lỗi production hiếm có thể phụ thuộc traffic, dữ liệu, concurrency hoặc hạ tầng không có ở lab. Khi không tái hiện:
+Rare production bugs may depend on live traffic, data, concurrency, or infrastructure absent in labs. When immediate reproduction fails:
 
-- Thu **phiên bản artifact, config an toàn, request/correlation ID, timestamps, metrics và stack trace** trong giới hạn chính sách.
-- So sánh các request thành công và thất bại.
-- Tìm các điều kiện chung: platform, region, endpoint, feature flag, dependency version.
-- Bổ sung instrumentation có mục tiêu và **giới hạn thời gian/phạm vi**.
-- Tránh thay dữ liệu production để “thử trực tiếp” nếu không có quy trình an toàn.
+- Gather **artifact versions, safe config, request/correlation IDs, timestamps, metrics, and stack traces** within policy limits.
+- Compare successful vs. failing requests.
+- Look for shared attributes: platform, region, endpoint, feature flag, dependency version.
+- Add targeted instrumentation with **bounded time and scope**.
+- Avoid mutating live production data to "test directly" without safety procedures.
 
-Không tái hiện được **không có nghĩa người dùng báo sai**; nhưng cũng không là lý do để đưa một fix chưa có kiểm chứng vào production.
+Not reproducing locally **does not mean the user misreported**; equally, it is no excuse to ship an unverified fix to production.
 
-## 3. Nhật ký có mục đích là gì?
+## 3. What is purposeful logging?
 
-### 3.1. Log phải trả lời một câu hỏi
+### 3.1. Logs must answer a question
 
-**Nhật ký (log)** là bản ghi sự kiện về hành vi của chương trình. Một log có mục đích được thiết kế để giúp trả lời một hoặc nhiều câu hỏi cụ thể:
+A **log** is an event record of program behavior. Purposeful logging is designed to answer one or more concrete questions:
 
-- Request nào bị lỗi và **ở bước nào**?
-- Input đã qua **kiểm tra ràng buộc nào**?
-- Tại thời điểm quyết định, **giá trị biến điều khiển** là gì?
-- Chương trình chọn **nhánh điều kiện nào** và dựa trên version/state nào?
-- Dependency trả mã lỗi gì, sau bao lâu, attempt thứ mấy?
-- Transaction đã **commit/rollback** hay kết quả còn không chắc chắn?
-- Có dấu hiệu retry, duplicate message hoặc cache stale không?
+- Which request failed and **at which step**?
+- Which **validation checks** did the input pass?
+- At a decision point, what were **the control variable values**?
+- Which **branch** did the program pick, and based on which version/state?
+- What error code did a dependency return, after how long, on which attempt?
+- Did the transaction **commit/roll back**, or is the outcome uncertain?
+- Are there signs of retries, duplicate messages, or stale caches?
 
-So sánh:
+Compare:
 
 ~~~text
-LOG TỐI:
+BAD LOGGING:
 print("here")
 print("something wrong")
 
-LOG HỮU ÍCH:
+USEFUL LOGGING:
 event="order.validate"
 request_id="REQ-42"
 quantity=0
@@ -187,36 +187,36 @@ decision="rejected"
 reason="quantity_must_be_positive"
 ~~~
 
-Log thứ hai đưa ra **trạng thái liên quan và quyết định có thể kiểm chứng**. Tuy nhiên vẫn cần tránh lộ sensitive fields và chỉ ghi những dữ liệu cần thiết theo chính sách.
+The second log provides **relevant state and verifiable decisions**. Still avoid exposing sensitive fields and log only necessary data per policy.
 
-### 3.2. Log khác debugger và trace
+### 3.2. How logs differ from debuggers and traces
 
-Một debugger có thể cho phép dừng tại breakpoint, xem stack/variables, bước từng lệnh trong môi trường kiểm soát. Logs lưu lại các **mốc sự kiện**, phù hợp quan sát hệ không thể dừng tùy ý. Traces gắn nhiều spans thành **hành trình của một request** xuyên các services. Metrics tóm lược xu hướng của rất nhiều requests.
+Debuggers let you pause at breakpoints, inspect stacks/variables, and step line by line in controlled environments. Logs capture **event milestones**, ideal for observing systems you cannot pause freely. Traces link multiple spans into **one request's journey** across services. Metrics summarize trends across vast numbers of requests.
 
-Không công cụ nào tự đủ:
+No single tool suffices:
 
-- Log mọi biến có thể tạo khối lượng dữ liệu khổng lồ.
-- Breakpoint có thể làm thay đổi timing của race condition.
-- Tracing sampling có thể bỏ qua request lỗi hiếm.
-- Metric trung bình có thể che tail latency.
+- Logging every variable creates massive data volume.
+- Breakpoints alter timing in race conditions.
+- Trace sampling may miss rare failing requests.
+- Average metrics hide tail latency.
 
-Chọn công cụ theo **câu hỏi và chi phí quan sát**, không chọn vì quen tay.
+Choose tools based on **the question and observation cost**, not habit.
 
-### 3.3. Sự kiện, trạng thái và quyết định
+### 3.3. Events, state, and decisions
 
-Trong debug, ba kiểu log thường có giá trị:
+In debugging, three log elements carry high diagnostic value:
 
-**Sự kiện:** request accepted, retry scheduled, transaction committed, cache invalidated.
+**Events:** request accepted, retry scheduled, transaction committed, cache invalidated.
 
-**Trạng thái đủ liên quan:** item count, queue size, version number, attempt count, elapsed_ms — những giá trị giúp giải thích sự kiện, không phải dump toàn bộ object.
+**Relevant state:** item count, queue size, version number, attempt count, `elapsed_ms`—values explaining the event, not full object dumps.
 
-**Quyết định:** `cache_hit=false`, `policy_result=deny`, `selected_replica=R2`, `reason=deadline_exceeded`.
+**Decisions:** `cache_hit=false`, `policy_result=deny`, `selected_replica=R2`, `reason=deadline_exceeded`.
 
-Không cần log mọi dòng code. Cần log **mốc thay đổi trạng thái hoặc ranh giới ra quyết định** đủ để dựng lại diễn biến.
+Do not log every line of code. Log **state-transition milestones and decision boundaries** sufficient to reconstruct the timeline.
 
-### 3.4. Trước/sau ranh giới I/O
+### 3.4. Before/after I/O boundaries
 
-Một mẫu hữu ích:
+A useful pattern:
 
 ~~~text
 Before DB call: operation="reserve", request_id="R7", expected_version=4
@@ -225,75 +225,75 @@ After DB call:  operation="reserve", request_id="R7",
                 elapsed_ms=18
 ~~~
 
-Ghi `before` giúp nhận biết nơi xử lý đang dừng. Ghi `after` giúp biết kết quả. Nhưng:
+Logging `before` shows where execution hung if it stops; logging `after` captures the outcome. Yet remember:
 
-- Nếu process chết giữa hai log, không thể kết luận DB **chắc không commit**.
-- Nếu log được buffer/asynchronous, thứ tự xuất hiện có thể không trùng hoàn toàn với thời điểm thực.
-- Nếu có nhiều workers, cần `request_id/span_id` để phân biệt cặp before/after.
+- If the process dies between the two logs, you cannot conclude the DB **definitely did not commit**.
+- With buffered or async logging, output order may diverge slightly from real wall-clock order.
+- With multiple workers, `request_id`/`span_id` is essential to pair before and after lines.
 
-### 3.5. Một log nên có mục đích và tuổi thọ
+### 3.5. Logs should have a clear purpose and lifespan
 
-Với instrumentation tạm thời để điều tra bug, trước khi thêm hãy ghi:
+For temporary debugging instrumentation, document upfront:
 
 ~~~text
-Câu hỏi: cache có trả bản cũ sau khi update không?
-Trường ghi: cache_key_hash, entry_version, source_version, cache_hit
-Phạm vi: 1% requests của endpoint X ở staging, không chứa PII
-Thời gian: chỉ trong khoảng điều tra đã phê duyệt
-Điều kiện tắt: giả thuyết được xác minh hoặc dữ liệu đủ
+Question: does cache serve stale data after an update?
+Logged fields: cache_key_hash, entry_version, source_version, cache_hit
+Scope: 1% of endpoint X requests in staging, zero PII
+Duration: only during approved investigation window
+Shutoff criteria: hypothesis verified or enough data collected
 ~~~
 
-Log tạm không nên biến thành **thu thập dữ liệu mãi mãi** do không ai nhớ xóa. Log production ổn định cần schema, retention, access controls và owner rõ.
+Temporary logs should not turn into **permanent noise** because nobody remembered to remove them. Long-lived production logs need schemas, retention policies, access controls, and clear owners.
 
-### 3.6. Không đồng nhất “nhiều log” với “quan sát tốt”
+### 3.6. Never equate "more logs" with "better observability"
 
-Một service ghi 50.000 dòng/giây nhưng không có request ID, event type hoặc outcome thường khó debug hơn service ghi ít sự kiện cấu trúc có ý nghĩa. Quá nhiều log có thể:
+A service emitting 50,000 lines/sec without request IDs, event types, or outcomes is harder to debug than one emitting concise structured events. Excessive logging can:
 
-- Tăng CPU/I/O và chi phí lưu trữ.
-- Làm chìm các sự kiện quan trọng.
-- Gây backpressure hoặc thất thoát log.
-- Tạo rủi ro lộ dữ liệu.
-- Thay đổi timing của lỗi đồng thời.
+- Spike CPU/I/O and storage bills.
+- Bury critical signals in noise.
+- Cause backpressure or dropped log events.
+- Increase data-exposure risks.
+- Shift timing of concurrency bugs.
 
-Nguyên tắc: **giá trị thông tin trên mỗi log event**, không phải số dòng log, là điều cần tối ưu.
+Guiding rule: optimize **diagnostic signal per log event**, not raw log line count.
 
-### 3.7. Logging phải bảo toàn đường lỗi
+### 3.7. Logging must preserve error paths
 
-Mẫu xấu:
+Bad pattern:
 
 ~~~python
 try:
     process_payment()
 except Exception as exc:
     print("failed:", exc)
-    return {"success": True}  # Cố tình minh họa hành vi sai.
+    return {"success": True}  # Intentionally illustrating wrong behavior.
 ~~~
 
-Code bắt mọi exception, log một dòng rồi **nói dối caller rằng thành công**. Logging không tự chữa lỗi. Nếu exception ảnh hưởng contract, cần propagate/translate đúng, cập nhật trạng thái phù hợp và có cơ chế tránh side effects trùng.
+Catching every exception, printing a line, and **lying to the caller that it succeeded** breaks correctness. Logging never fixes bugs. When an exception affects the contract, propagate or translate it accurately, update state appropriately, and prevent duplicate side effects.
 
-### 3.8. Phân biệt log mô tả và log chứng minh
+### 3.8. Distinguish descriptive logs from proof logs
 
-Một dòng `"write succeeded"` có thể được ghi **trước khi DB commit thực sự**, hoặc sau khi gửi request tới DB nhưng chưa nhận response. Khi debug, phải đối chiếu log placement với **điểm cam kết thực**. Ví dụ:
+A line reading `"write succeeded"` might be logged **before the DB actually commits**, or after sending a request without waiting for acknowledgment. When debugging, verify log placement against **actual commit points**. Example:
 
 ~~~text
-event="payment.request_sent"    chưa chứng minh payment đã xử lý
-event="payment.provider_acked"  cần hiểu provider ACK có nghĩa gì
-event="payment.local_committed" local DB đã commit theo contract DB
+event="payment.request_sent"    does not prove payment processed
+event="payment.provider_acked"  requires knowing what provider ACK guarantees
+event="payment.local_committed" local DB committed per DB contract
 ~~~
 
-Tên sự kiện nên phản ánh **điều có bằng chứng**, không phản ánh kết quả mong muốn.
+Event names must reflect **what is actually evidenced**, not wished outcomes.
 
-## 4. Structured logging: sự kiện có schema và bối cảnh
+## 4. Structured logging: events with schemas and context
 
-### 4.1. Tại sao nên dùng trường có tên?
+### 4.1. Why use named fields?
 
-Một log text:
+A raw text log:
 
 ~~~text
 R7 0 18 fail
 ~~~
 
-khó xác định `0` là số lượng, mã trả về hay số lần retry. Một sự kiện có trường:
+leaves ambiguity whether `0` is quantity, return code, or retry count. A structured event:
 
 ~~~json
 {
@@ -309,32 +309,32 @@ khó xác định `0` là số lượng, mã trả về hay số lần retry. M�
 }
 ~~~
 
-cho phép lọc theo `event`, `reason_code`, `service` và tổng hợp phân phối `duration_ms`. Các ID và thời gian đều là **giá trị giả định minh họa**, không đến từ hệ thật.
+allows filtering by `event`, `reason_code`, `service`, and aggregating `duration_ms` distributions. All IDs and timestamps here are **illustrative synthetic values**, not from a live system.
 
-### 4.2. Các trường có giá trị cao
+### 4.2. High-value fields
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Note |
 | --- | --- | --- |
-| `timestamp` | Mốc sự kiện theo đồng hồ được chỉ định | Ghi timezone/UTC, không suy causal order từ clock chưa đồng bộ |
-| `severity` hoặc `level` | Mức chú ý của sự kiện | Quy tắc thống nhất cho toàn service |
-| `event` | Tên loại sự kiện có nghĩa nghiệp vụ/kỹ thuật | Stable, machine-readable |
-| `service`, `version` | Component/artifact đã tạo log | Giúp so thay đổi trước/sau deploy |
-| `environment`, `region` | Nơi thực thi | Không chứa secret/network topology nhạy cảm quá mức |
-| `request_id` | Ghép các bước của một request | Không phải authentication token |
-| `trace_id`, `span_id` | Liên kết qua nhiều spans/services | Cần propagate đúng, tránh collision trong phạm vi |
-| `operation` | Tác vụ đang thực hiện | Không log raw URL chứa PII |
-| `outcome` | Success/reject/retry/unknown theo contract | Không ghi success quá sớm |
-| `reason_code` | Nhóm lý do có cấu trúc | Ổn định để lọc/tổng hợp |
-| `duration_ms` | Khoảng thời gian đã đo | Dùng đồng hồ monotonic |
-| `attempt` | Lần thử thứ mấy | Tránh nhầm retry với request độc lập |
-| `component_version` | Phiên bản dependency có liên quan | Có thể lấy từ build metadata |
-| `error_type` | Loại lỗi/exception | Tránh đưa secret qua exception string |
+| `timestamp` | Event time on specified clock | Include timezone/UTC; do not infer causal order from unsynced clocks |
+| `severity` or `level` | Attention tier of the event | Consistent policy across the service |
+| `event` | Business/technical event type name | Stable, machine-readable |
+| `service`, `version` | Component/artifact emitting the log | Compares pre/post-deploy behavior |
+| `environment`, `region` | Execution context | Avoid over-exposing secrets or sensitive topology |
+| `request_id` | Links steps within one request | Must not be an authentication token |
+| `trace_id`, `span_id` | Links spans across services | Propagate properly; avoid collisions within scope |
+| `operation` | Action being performed | Never log raw URLs containing PII |
+| `outcome` | Success/reject/retry/unknown per contract | Never log success prematurely |
+| `reason_code` | Structured reason category | Stable for filtering/aggregation |
+| `duration_ms` | Measured elapsed time | Measure with monotonic clock |
+| `attempt` | Attempt sequence number | Avoid confusing retries with independent requests |
+| `component_version` | Relevant dependency version | Pull from build metadata |
+| `error_type` | Error/exception class | Avoid leaking secrets in exception strings |
 
-Không phải mọi event cần đủ toàn bộ trường. Schema quá cồng kềnh làm logs khó bảo trì và chi phí cao; chọn **minimum context để trả lời câu hỏi**.
+Not every event needs all fields. Bloated schemas inflate maintenance and cost; capture the **minimum context needed to answer diagnostic questions**.
 
-### 4.3. Tên sự kiện và reason code nên ổn định
+### 4.3. Event names and reason codes should remain stable
 
-Nếu lúc đầu ghi `"db error"`, sau lại ghi `"database broke"`, rồi `"sql failure"`, các dashboard lọc chuỗi có thể bị đứt. Tốt hơn:
+Logging `"db error"`, later `"database broke"`, then `"sql failure"` breaks string-filtering dashboards. Prefer:
 
 ~~~text
 event="db.query_failed"
@@ -342,23 +342,23 @@ reason_code="CONNECTION_TIMEOUT"
 dependency="orders-db"
 ~~~
 
-Thông điệp con người đọc có thể diễn giải thêm, nhưng **machine-readable fields** nên có convention và versioning. Khi đổi schema, cần lưu ý alert, parser và dashboards đang dùng.
+Human-readable messages can add context, while **machine-readable fields** need naming conventions and versioning. When evolving schemas, check dependent alerts, parsers, and dashboards.
 
-### 4.4. Log levels là công cụ vận hành, không thay taxonomy
+### 4.4. Log levels are operational tools, not taxonomies
 
-| Level thường gặp | Ý nghĩa trong chính sách minh họa | Ví dụ |
+| Common level | Meaning in illustrative policy | Example |
 | --- | --- | --- |
-| DEBUG | Thông tin chi tiết phục vụ điều tra | Chọn nhánh rule, cache hit |
-| INFO | Sự kiện vận hành bình thường quan trọng | Batch completed, service ready |
-| WARNING | Trạng thái bất thường có thể hồi phục | Retry do dependency timeout |
-| ERROR | Một operation thất bại hoặc không đáp ứng contract | Request rejected vì lỗi server |
-| CRITICAL | Vấn đề rộng làm nguy hại mục tiêu chính | Mất khả năng phục vụ theo threshold đã xác định |
+| DEBUG | Detailed diagnostic trace | Rule branch chosen, cache hit |
+| INFO | Significant normal operational milestone | Batch completed, service ready |
+| WARNING | Abnormal recoverable condition | Retry on dependency timeout |
+| ERROR | Operation failed or missed contract | Request rejected due to server error |
+| CRITICAL | Broad outage threatening primary goals | Loss of service availability past threshold |
 
-Các framework có tên/level khác nhau; đây là một **quy ước khả thi**, không phải định nghĩa quốc tế duy nhất. Một input không hợp lệ từ client có thể là **kết quả dự kiến** và không nhất thiết cần `ERROR`, nếu không sẽ tạo noise.
+Frameworks vary in level names and conventions; this table is one **viable convention**, not a universal standard. Invalid client input is often an **expected validation outcome** and rarely warrants `ERROR`, which creates alert noise.
 
-### 4.5. Exception cần stack trace nhưng không dump secrets
+### 4.5. Exceptions need stack traces without dumping secrets
 
-Khi một exception bất ngờ xảy ra, cần biết **loại, vị trí, stack/cause và context tối thiểu**. Python `logging.exception` giúp ghi traceback khi đang trong `except`:
+When an unexpected exception occurs, capture **type, location, stack/cause, and minimal context**. Python's `logging.exception` includes tracebacks inside `except` blocks:
 
 ~~~python
 import logging
@@ -377,29 +377,29 @@ def process_order(order):
         raise
 ~~~
 
-Ví dụ là đoạn ghép vào ứng dụng có `validate_and_store` và `DatabaseUnavailable` được định nghĩa ở nơi khác; **không chạy độc lập**. Không ghi toàn bộ `order`, connection string, password hoặc token. Nếu exception có thể chứa dữ liệu nhạy cảm, cần **sanitize/redact ở lớp logging** và kiểm thử việc đó.
+This snippet assumes `validate_and_store` and `DatabaseUnavailable` exist elsewhere in the app; **it does not run standalone**. Never log full `order` payloads, connection strings, passwords, or tokens. If exceptions may carry sensitive data, **sanitize/redact in the logging layer** and test that redaction.
 
-### 4.6. Không lạm dụng exception cho điều kiện nghiệp vụ bình thường
+### 4.6. Do not abuse exceptions for normal business validation
 
-Đối với kiểm tra `quantity > 0`, một yêu cầu có số lượng 0 nên được phản hồi theo validation contract. Log một full stack trace cho mọi user input sai có thể làm:
+For `quantity > 0`, quantity 0 should receive a normal validation response. Logging full stack traces for every invalid user input:
 
-- Tăng noise và chi phí.
-- Che các exception thực sự bất thường.
-- Kích hoạt false alarms.
-- Gây rò input dữ liệu nhạy cảm.
+- Increases noise and log volume costs.
+- Obscures genuine unexpected server exceptions.
+- Triggers false alarms.
+- Risks leaking sensitive input payloads.
 
-Thường có thể dùng **structured rejection event/metric counter** cho validation failures, dành traceback cho lỗi cần điều tra.
+Use **structured rejection events or metric counters** for validation failures, saving stack traces for unexpected faults.
 
-### 4.7. Sampling và chi phí dữ liệu
+### 4.7. Sampling and data cost
 
-Giả sử service nhận \(r=2000\) requests/s, mỗi request ghi 5 events, trung bình 400 bytes/event. Lượng dữ liệu trước compression/indexing:
+Suppose a service handles \(r=2000\) requests/s, emitting 5 events per request averaging 400 bytes/event. Raw volume before compression/indexing:
 
 \[
 B=r\times 5\times 400
 =4\,000\,000\ \mathrm{bytes/s}.
 \]
 
-Một giờ theo mô hình:
+Over one hour in this model:
 
 \[
 B_{\mathrm{hour}}=4\,000\,000\times 3600
@@ -407,37 +407,37 @@ B_{\mathrm{hour}}=4\,000\,000\times 3600
 =14{,}4\ \mathrm{GB}.
 \]
 
-Chi phí lưu/index/network thực tế có thể khác. Nếu sample 1% bình thường thì giảm volume tương ứng, **nhưng request lỗi hiếm có thể bị bỏ sót**. Cần chiến lược phù hợp: lưu chắc chắn những error events quan trọng trong quota, metrics tổng hợp và sampling traces/logs có kiểm soát.
+Actual storage/indexing/network costs vary. Uniform 1% sampling cuts volume by 99%, **yet risks dropping rare failing requests**. Use smart strategies: retain error events reliably within quotas, maintain aggregate metrics, and apply controlled trace/log sampling.
 
-### 4.8. Cardinality nguy hiểm ở labels
+### 4.8. Dangerous label cardinality
 
-Một `request_id` riêng cho từng request hữu ích trong **logs/traces**, nhưng không nên biến thành **label của metric time series** như `http_errors{request_id="..."}`, vì số chuỗi tăng theo số request.
+Unique `request_id` values are invaluable in **logs and traces**, yet must never become **time-series metric labels** like `http_errors{request_id="..."}`, because distinct series grow unboundedly with request count.
 
-Tốt hơn: metric gắn các chiều **ít giá trị** như `route`, `status_class`, `region`, `service`; request IDs để **drill-down qua log/trace**. Số lượng nhãn lớn có thể làm hệ metrics quá tải.
+Prefer **low-cardinality** metric labels such as `route`, `status_class`, `region`, and `service`; use request IDs for **drilling down into logs/traces**. Label explosions can overload metrics backends.
 
-### 4.9. Logs có thể bị mất hoặc đến trễ
+### 4.9. Logs can be lost or delayed
 
-Khi process crash, buffer log chưa flush có thể mất. Khi log shipper quá tải, một số events có thể bị delay/drop theo policy. Do đó:
+When a process crashes, unflushed log buffers can vanish. When log shippers saturate, events may be delayed or dropped by policy. Therefore:
 
-- Không xem “không thấy log COMMIT” là bằng chứng **COMMIT chưa xảy ra**.
-- Không lấy log thường làm **nguồn duy nhất xác nhận giao dịch tiền tệ**.
-- Gắn sự kiện với durable business state khi cần chính xác.
-- Theo dõi **log ingestion lag/drop rate**, không chỉ số log đã nhận.
+- Never treat "missing COMMIT log" as proof **COMMIT never happened**.
+- Never treat ordinary logs as the **sole source of truth for financial transactions**.
+- Anchor critical correctness on durable business state.
+- Monitor **log ingestion lag and drop rates**, not only received log counts.
 
-### 4.10. Rotation và retention
+### 4.10. Rotation and retention
 
-Logs có thể chiếm đầy disk nếu không giới hạn. Một hệ vận hành cần:
+Unbounded logs fill disks. Operational systems need:
 
-- File rotation hoặc log shipping.
-- Retention phù hợp nhu cầu debug và policy.
-- Quyền truy cập theo vai trò.
-- Mã hóa ở những nơi có yêu cầu.
-- Quy tắc xóa dữ liệu nhạy cảm khi quá thời hạn.
-- Không để logging gây **mất khả dụng dịch vụ chính**.
+- File rotation or external log shipping.
+- Retention aligned with debugging needs and policy.
+- Role-based access controls.
+- Encryption where required.
+- Purge rules for sensitive records upon expiration.
+- Safeguards so logging never **takes down the primary service**.
 
-### 4.11. Thiết kế sự kiện từ hypothesis
+### 4.11. Designing events around hypotheses
 
-Giả thuyết: **“cache trả sai vì invalidation xảy ra trước khi transaction commit”**. Log quan trọng không phải 200 dòng cache internals, mà là:
+Hypothesis: **"cache returns stale data because invalidation runs before transaction commit."** Useful logs are not 200 lines of cache internals, but:
 
 ~~~text
 event=inventory.transaction_started
@@ -453,13 +453,13 @@ item_key_hash=K
 db_version_after=8
 ~~~
 
-Từ thứ tự logic và phiên bản, người điều tra có thể xem invalidation đã xảy ra ở mốc nào. Nhưng cần **tracing/sequence IDs và hiểu clock/commit semantics** trước khi kết luận chỉ dựa trên timestamps.
+Logical ordering and version numbers let investigators see exactly when invalidation fired. Still verify **tracing/sequence IDs and commit semantics** before drawing conclusions solely from timestamps.
 
-## 5. Correlation ID, tracing và dữ liệu nhạy cảm
+## 5. Correlation IDs, tracing, and sensitive data
 
-### 5.1. Khi log nằm ở nhiều process
+### 5.1. When logs span multiple processes
 
-Một request:
+One request:
 
 ~~~mermaid
 flowchart LR
@@ -471,11 +471,11 @@ flowchart LR
     P --> Q["External provider"]
 ~~~
 
-Nếu Gateway log `500`, Order log `retry`, Payment log `timeout`, cần biết **những sự kiện nào thuộc cùng logical request**. Một `request_id` hoặc trace context được propagate đúng giúp ghép hành trình mà không dựa vào timestamp gần nhau.
+If Gateway logs `500`, Order logs `retry`, and Payment logs `timeout`, you need to know **which events belong to the same logical request**. Propagating a `request_id` or trace context links the journey without guessing from nearby timestamps.
 
-### 5.2. Request ID và business ID không giống nhau
+### 5.2. Request IDs and business IDs are not the same
 
-`request_id` thường đại diện một lần gửi/yêu cầu đi qua API; `order_id`, `payment_id` hay `idempotency_key` có thể đại diện một thực thể hoặc **logical operation lâu hơn một attempt**.
+`request_id` typically identifies a single API call attempt; `order_id`, `payment_id`, or `idempotency_key` identifies an entity or **logical operation spanning multiple attempts**.
 
 ~~~text
 Logical payment ID: PAY-9
@@ -483,11 +483,11 @@ Logical payment ID: PAY-9
   Attempt 2 request_id=REQ-B → status fetched successfully
 ~~~
 
-Nếu chỉ dùng request ID, không thấy mối quan hệ giữa retry và logical payment. Nếu chỉ dùng business ID, khó xác định mỗi attempt/trace. Kết hợp **ID có phạm vi rõ** và tránh biến ID chứa dữ liệu cá nhân thành khóa có thể lộ trong logs.
+Using only `request_id` hides the link between retries and the logical payment. Using only business IDs blurs individual attempts and traces. Combine **clearly scoped IDs**, avoiding personal data inside loggable identifiers.
 
-### 5.3. Trace/span và parent–child
+### 5.3. Traces, spans, and parent–child hierarchy
 
-Ví dụ timeline:
+Example timeline:
 
 ~~~text
 Trace T1
@@ -498,106 +498,106 @@ Trace T1
         Span Q1 provider 60–480 ms
 ~~~
 
-Số liệu là giả định. Một trace có cấu trúc giúp khoanh vùng thời gian chờ, **nhưng không tự chứng minh dependency là root cause**: provider chậm có thể do caller gửi nhiều retries, payload quá lớn, pool nghẽn hoặc network.
+Numbers are hypothetical. Structured traces isolate where time was spent, **yet do not automatically prove the dependency is the root cause**: a slow provider might stem from caller retry storms, oversized payloads, pool contention, or network drops.
 
-### 5.4. Context propagation qua async tasks
+### 5.4. Context propagation across async tasks
 
-Một request có thể tạo background job:
-
-~~~text
-HTTP request T1 → enqueue job J-27 → worker xử lý sau 10 phút.
-~~~
-
-Worker có thể có **trace mới** nhưng nên lưu `job_id` và liên kết nguồn hợp lệ với request ban đầu, không sao chép những trace credentials hoặc toàn bộ HTTP headers vào message. Những thao tác bất đồng bộ cần **correlation link** thay vì giả định vẫn cùng stack/connection.
-
-### 5.5. Thứ tự đồng hồ không phải thứ tự nhân quả
-
-Nếu hai services có clock lệch:
+A request can enqueue a background job:
 
 ~~~text
-Service A log 10:00:00.120 "event published"
-Service B log 10:00:00.100 "event consumed"
+HTTP request T1 → enqueue job J-27 → worker processes 10 minutes later.
 ~~~
 
-Không được kết luận B tiêu thụ trước A publish chỉ từ wall-clock timestamps. Message IDs, broker offsets, vector/causal context hoặc parent-span links có thể cho bằng chứng **thứ tự logic** theo giao thức. Dùng **monotonic clock** để đo duration trong một process; monotonic values từ hai máy khác nhau không nên so trực tiếp trừ khi có contract đặc biệt.
+The worker may start a **new trace**, yet should preserve `job_id` and a valid correlation link back to the originating request—without copying auth credentials or full HTTP headers into queue messages. Async tasks require explicit **correlation links** rather than assuming shared stacks or connections.
 
-### 5.6. Tránh lộ dữ liệu trong log
+### 5.5. Clock order is not causal order
 
-**Không log trực tiếp**:
-
-- Password, access/refresh tokens, API keys, cookies, authorization headers.
-- Số thẻ, mã bảo mật, dữ liệu thanh toán nhạy cảm.
-- Dữ liệu cá nhân không cần thiết: email đầy đủ, số điện thoại, địa chỉ, giấy tờ.
-- Nội dung request/response chứa bí mật hoặc dữ liệu của khách hàng.
-- Credentials DB, private keys, session material.
-
-Thay vào đó, dùng **mã lỗi, loại event, độ dài, số lượng, hash/keyed fingerprint có threat model**, hoặc các ID giả/đã được phép. Hash thuần của email/số điện thoại vẫn có thể bị **đoán bằng từ điển**, nên không tự biến PII thành “vô danh” chỉ bằng SHA-256.
-
-### 5.7. Redaction phải được kiểm thử
-
-Không đủ để phát biểu “chúng ta sẽ không log token” nếu:
-
-- Exception message tự chứa full URL có query token.
-- SDK debug logger tự log headers.
-- Error middleware dump toàn bộ request.
-- Stack trace chứa arguments nhạy cảm.
-
-Cần kiểm tra test logs cho các patterns nhạy cảm và cấu hình log sink/retention. Một công cụ redaction có thể bỏ sót định dạng khác; **giảm thu thập ngay từ nguồn** thường an toàn hơn ghi toàn bộ rồi hy vọng filter bỏ hết.
-
-### 5.8. ID untrusted cần được xử lý như dữ liệu
-
-Một client có thể cung cấp `X-Request-ID` tùy ý. Nếu server tin giá trị ấy hoàn toàn hoặc nối thẳng vào log text, attacker có thể gây **log injection/confusion** (ví dụ thêm ký tự xuống dòng hoặc giả entry).
-
-Biện pháp:
-
-- Validate/normalize ID theo schema và giới hạn độ dài.
-- Tự sinh ID nội bộ nếu không có trusted context.
-- Encode JSON/structured fields thay vì concatenate raw strings.
-- Không coi correlation ID là **bằng chứng authentication/authorization**.
-
-### 5.9. Một trace ID không chứng minh giao dịch đã commit
-
-Trace cho thấy payment call trả success? Cần hiểu **success ở tầng nào**. Nếu response rơi sau DB commit, trace của client có thể ghi timeout, trong khi durable state cho biết đã commit. Kết luận outcome phải dựa **business ID + nguồn trạng thái có thẩm quyền**, không dựa vào một log line hoặc một span state.
-
-### 5.10. Bảo vệ log pipeline
-
-Logs là tài sản vận hành và có thể chứa business identifiers. Cần:
-
-- Authorization theo role, audit truy cập, bảo vệ transport/storage.
-- Retention/delete policy và mục đích thu thập rõ.
-- Giới hạn dữ liệu nhạy cảm được nhập vào hệ logs.
-- Tách môi trường staging/production và người dùng phù hợp.
-- Quan sát log exporter failure/drop backlog.
-
-Không yêu cầu người học gửi production logs chưa redacted vào hệ thống ngoài tổ chức chỉ để nhờ debug; có thể dùng **mẫu dữ liệu giả hoặc tóm tắt đã khử nhạy cảm**.
-
-### 5.11. Liên kết logs–metrics–traces
-
-Một mô hình vận hành:
+If two services have skewed clocks:
 
 ~~~text
-Metric: P99 latency tăng ở endpoint /orders.
-    ↓
-Trace: span payment-provider chiếm phần lớn thời gian.
-    ↓
-Log với trace_id: retry_count=4, reason=connection_timeout.
-    ↓
-Giả thuyết: per-attempt timeout + retry budget cấu hình sai.
-    ↓
-Test: fault injection có cùng deadline với client, so attempts.
+Service A logs 10:00:00.120 "event published"
+Service B logs 10:00:00.100 "event consumed"
 ~~~
 
-Metric **phát hiện phạm vi**, trace **khoanh vùng hành trình**, log **giải thích sự kiện/decision**, và test **phân biệt nguyên nhân**. Đây là một cách phối hợp hiệu quả hơn việc grep ngẫu nhiên mọi log của cluster.
+Never conclude B consumed the event before A published it from wall-clock timestamps. Message IDs, broker offsets, causal/vector context, or parent-span links provide **logical ordering** per protocol. Use **monotonic clocks** for intra-process durations; never compare raw monotonic values across separate machines without special protocols.
 
-## 6. Ví dụ Python: biến log thành công cụ kiểm chứng
+### 5.6. Preventing sensitive data leaks in logs
 
-### 6.1. Bắt đầu bằng một yêu cầu có thể kiểm tra
+**Never log raw**:
 
-Một cửa hàng tính tổng giá:
+- Passwords, access/refresh tokens, API keys, cookies, authorization headers.
+- Card numbers, security codes, sensitive payment details.
+- Unnecessary PII: full emails, phone numbers, addresses, government IDs.
+- Request/response bodies holding secrets or customer data.
+- DB credentials, private keys, session material.
+
+Instead, log **error codes, event types, lengths, counts, keyed hashes/fingerprints under a threat model**, or authorized synthetic IDs. Plain unsalted hashes of emails or phone numbers remain vulnerable to **dictionary attacks**, so SHA-256 alone does not anonymize PII.
+
+### 5.7. Redaction must be tested
+
+Stating "we won't log tokens" fails if:
+
+- Exception messages include full URLs containing query tokens.
+- SDK debug loggers print HTTP headers automatically.
+- Error middleware dumps raw requests.
+- Stack traces expose sensitive arguments.
+
+Write tests scanning emitted logs for sensitive patterns, and verify sink/retention configs. Redactors can miss unexpected formats; **avoiding collection at the source** is safer than logging everything and hoping filters catch it.
+
+### 5.8. Treat untrusted IDs as untrusted data
+
+Clients can send arbitrary `X-Request-ID` headers. Blindly trusting or concatenating them into plain-text logs enables **log injection/confusion** (e.g., injecting newlines to forge log entries).
+
+Defenses:
+
+- Validate/normalize IDs against strict schemas and length caps.
+- Generate internal IDs when untrusted context is missing or invalid.
+- Encode JSON/structured fields instead of concatenating raw strings.
+- Never treat correlation IDs as **proof of authentication or authorization**.
+
+### 5.9. A trace ID does not prove a transaction committed
+
+Seeing a payment span succeed? Know **at which layer** it succeeded. If the response drops after DB commit, the client trace records a timeout while durable storage holds the commit. Confirm outcomes via **business IDs and authoritative state sources**, not a single log line or span status.
+
+### 5.10. Securing the log pipeline
+
+Logs are operational assets that may carry business identifiers. Enforce:
+
+- Role-based access, audit trails, and encrypted transport/storage.
+- Clear retention/deletion policies and collection purposes.
+- Minimization of sensitive fields entering logs.
+- Isolation between staging and production access.
+- Monitoring for exporter failures or dropped log backlogs.
+
+Never ask learners or teammates to paste unredacted production logs into external services just for debugging; use **synthetic samples or sanitized summaries**.
+
+### 5.11. Connecting logs, metrics, and traces
+
+An operational pattern:
+
+~~~text
+Metric: P99 latency spikes on /orders.
+    ↓
+Trace: payment-provider span dominates duration.
+    ↓
+Log with trace_id: retry_count=4, reason=connection_timeout.
+    ↓
+Hypothesis: per-attempt timeout + retry budget misconfigured.
+    ↓
+Experiment: fault injection matching client deadline, compare attempts.
+~~~
+
+Metrics **detect scope**, traces **narrow the path**, logs **explain events/decisions**, and tests **discriminate causes**—far more effective than grepping cluster logs at random.
+
+## 6. Python example: turning logs into verification tools
+
+### 6.1. Start with a testable requirement
+
+A store computes total price:
 
 ~~~python
 def total_price(prices: list[int], discount_percent: int) -> int:
-    """Giá được đo bằng đơn vị nguyên; discount_percent từ 0 tới 100."""
+    """Prices measured in integer units; discount_percent from 0 to 100."""
     if not 0 <= discount_percent <= 100:
         raise ValueError("Invalid discount_percent")
     if any(price < 0 for price in prices):
@@ -607,33 +607,33 @@ def total_price(prices: list[int], discount_percent: int) -> int:
     return subtotal - discount
 ~~~
 
-Hàm trên dùng chia nguyên `//`. Nếu đặc tả yêu cầu **làm tròn khác** (ví dụ làm tròn về số nguyên gần nhất theo một quy tắc), công thức có thể sai dù code chạy không exception. Bài học: trước khi debug “kết quả tiền không đúng”, hãy xác định **đơn vị tiền, quy tắc làm tròn, thứ tự áp chiết khấu và cách xử lý giá trị âm**. Không đổ lỗi cho Python float khi bài toán thực sự do **đặc tả chưa rõ**.
+This function uses integer division `//`. If the spec demands **different rounding** (e.g., nearest integer under a specific tie-breaker), the formula is wrong even though zero exceptions occur. Lesson: before debugging "wrong money total," verify **currency units, rounding policy, discount order, and negative handling**. Never blame Python floats when the real issue is **unclear specifications**.
 
-### 6.2. Một lỗi nhỏ nhưng có thể quan sát
+### 6.2. A small, observable bug
 
-Giả sử lập trình viên viết:
+Suppose a programmer writes:
 
 ~~~python
 def buggy_total(prices: list[int], discount_percent: int) -> int:
     subtotal = sum(prices)
-    # BUG: dùng 100 - discount rồi lại trừ từ subtotal.
+    # BUG: computes 100 - discount, then subtracts from subtotal.
     discount = subtotal * (100 - discount_percent) // 100
     return subtotal - discount
 ~~~
 
-Với `prices=[100, 200]`, `discount_percent=10`:
+For `prices=[100, 200]`, `discount_percent=10`:
 
 - `subtotal=300`.
-- Discount đúng theo đặc tả: `300*10//100=30`.
+- Spec-correct discount: `300*10//100=30`.
 - Expected total: `270`.
-- Bug tính discount `300*90//100=270`.
+- Bug computes discount `300*90//100=270`.
 - Actual total: `30`.
 
-Đây là lỗi **nhầm phần trăm cần giảm với phần trăm cần giữ**, không phải lỗi mạng, SQL hay bất thường runtime.
+This bug confuses **percent off with percent retained**, not a network, SQL, or runtime anomaly.
 
-### 6.3. Ghi log theo quyết định
+### 6.3. Logging decisions purposefully
 
-Mẫu dùng thư viện `logging`:
+Using `logging`:
 
 ~~~python
 import logging
@@ -662,14 +662,14 @@ def calculate_with_logs(
     return total
 ~~~
 
-Log này đủ dữ liệu để hỏi **phần nào của công thức sai** nhưng vẫn không ghi danh sách sản phẩm/khách hàng đầy đủ. Nếu `prices` chứa thông tin tài chính nhạy cảm theo chính sách, cũng phải cân nhắc **chỉ bật trong lab hoặc sample/aggregate**; không mặc định subtotal là dữ liệu vô hại.
+This log supplies enough fields to ask **which part of the formula broke** without dumping item lists or customer details. Where `prices` constitutes sensitive financial data under policy, **enable only in labs or sampled/aggregated forms** rather than assuming subtotals are harmless.
 
-### 6.4. Log theo hypothesis, không theo sự ngẫu hứng
+### 6.4. Logging driven by hypotheses, not guesswork
 
-Giả thuyết \(H_1\): subtotal sai vì danh sách thiếu một item.  
-Giả thuyết \(H_2\): discount tính bằng **tỷ lệ giữ lại** thay cho tỷ lệ giảm.
+Hypothesis \(H_1\): subtotal is wrong because an item was dropped.  
+Hypothesis \(H_2\): discount used the **retention rate** instead of discount rate.
 
-Thử `prices=[100,200]`, `discount_percent=10`:
+Test `prices=[100,200]`, `discount_percent=10`:
 
 ~~~text
 item_count=2
@@ -679,9 +679,9 @@ discount_amount=270
 total=30
 ~~~
 
-Log có `item_count=2` và `subtotal=300` phù hợp với expected input/subtotal, làm \(H_1\) ít phù hợp hơn trong trường hợp này. `discount_amount=270` đối lập với expected `30`, ủng hộ \(H_2\). Để khẳng định và sửa, còn cần **đọc biểu thức, xác định contract và thêm test**.
+`item_count=2` and `subtotal=300` match expected inputs, weakening \(H_1\) here. `discount_amount=270` vs. expected `30` supports \(H_2\). To confirm and fix, **inspect the expression, verify the contract, and add tests**.
 
-### 6.5. Fix tối thiểu và regression test
+### 6.5. Minimal fix and regression tests
 
 ~~~python
 def fixed_total(prices: list[int], discount_percent: int) -> int:
@@ -701,11 +701,11 @@ assert fixed_total([100, 200], 100) == 0
 assert fixed_total([], 10) == 0
 ~~~
 
-Các assertions kiểm tra **case gây lỗi, hai biên 0/100 và danh sách rỗng**. Chúng chưa đầy đủ cho tất cả miền đầu vào, nhưng tốt hơn việc chỉ thấy một log “đã chạy qua”.
+These assertions test **the failing case, both 0/100 boundaries, and empty lists**. They do not exhaust the domain, yet verify far more than a log line saying "ran cleanly."
 
-### 6.6. Dùng Python logging thay `print` bừa bãi
+### 6.6. Using Python logging instead of ad-hoc `print`
 
-Trong một ứng dụng Python điển hình:
+In a typical Python application:
 
 ~~~python
 import logging
@@ -720,11 +720,11 @@ logger.info("event=service.started version=%s", "lab-1")
 logger.debug("event=internal.state step=%d", 1)
 ~~~
 
-Ví dụ này ghi ra **text logging** và dùng placeholder formatting. `DEBUG` sẽ không xuất khi root level `INFO` theo cấu hình ví dụ; điều đó giúp điều chỉnh độ chi tiết. Với production structured JSON logs, cần **formatter/library tương ứng** và cấu hình handlers phù hợp; `format=` ở đây chưa tạo JSON thật.
+This outputs **plain-text logs** using placeholder formatting. `DEBUG` is suppressed when root level is `INFO`; that enables tuning verbosity. For production structured JSON logs, configure an appropriate **JSON formatter/library and handlers**; `format=` here does not produce true JSON.
 
-### 6.7. Không cấu hình root logger tùy tiện trong thư viện
+### 6.7. Do not configure the root logger inside libraries
 
-Một thư viện tái sử dụng nên thường:
+A reusable library should normally do:
 
 ~~~python
 import logging
@@ -736,20 +736,20 @@ def parse_count(text: str) -> int:
     return int(text)
 ~~~
 
-Nó **không gọi `logging.basicConfig()`** mỗi lần import; application/entrypoint chịu trách nhiệm chọn handlers, levels và sink. Làm vậy tránh một dependency ép log settings của toàn chương trình.
+It **must not call `logging.basicConfig()`** at import time; the application entrypoint configures handlers, levels, and sinks so one dependency does not hijack global log formatting.
 
-### 6.8. Đừng sử dụng logging để thay invariant validation
+### 6.8. Do not substitute logging for invariant validation
 
-Sai:
+Wrong:
 
 ~~~python
 def withdraw(balance: int, amount: int) -> int:
     if amount > balance:
         logger.warning("insufficient balance")
-    return balance - amount  # BUG: vẫn trừ dù không đủ tiền.
+    return balance - amount  # BUG: deducts anyway despite insufficient funds.
 ~~~
 
-Đúng theo contract đơn giản “không cho số dư âm”:
+Right per a simple "no negative balance" contract:
 
 ~~~python
 def withdraw_checked(balance: int, amount: int) -> int:
@@ -763,11 +763,11 @@ def withdraw_checked(balance: int, amount: int) -> int:
 assert withdraw_checked(100, 60) == 40
 ~~~
 
-Log không làm điều kiện sai trở nên an toàn; **guard/invariant** mới giữ correctness. Trong hệ đa request đồng thời, kiểm tra và update cần nằm trong **transaction/atomic operation** phù hợp: hàm local trên chưa tự bảo đảm tránh hai lần rút cùng số dư.
+Logging a warning never makes an invalid state safe; **guards and invariants** enforce correctness. Under concurrent requests, check and update must run inside an appropriate **atomic operation/transaction**: this local function alone does not block two concurrent withdrawals of the same balance.
 
-### 6.9. Một structured logger tối giản cho lab
+### 6.9. A minimal structured logger for labs
 
-Để hình dung JSON event mà không cần bên thứ ba, có thể viết:
+To illustrate JSON events without external packages:
 
 ~~~python
 import json
@@ -799,9 +799,9 @@ emit_event(
 )
 ~~~
 
-Đây là ví dụ **allowlist fields tĩnh**, không phải bộ redaction production hoàn chỉnh. `request_id` vẫn cần được validate/sinh an toàn; `result` có thể chứa PII nếu caller cung cấp tùy ý, nên trong production cần schema/typing/validation. Timestamps dạng ISO-8601 có timezone; duration phải đo bằng **monotonic clock** chứ không lấy hiệu hai wall-clock timestamps.
+This is a **static field allowlist example**, not a complete production redactor. `request_id` still requires safe validation/generation; `result` could hold PII if callers pass arbitrary strings, so production needs strict schemas/typing/validation. ISO-8601 timestamps carry timezone info; durations must use a **monotonic clock**, never subtracting two wall-clock timestamps.
 
-### 6.10. Đo duration bằng monotonic clock
+### 6.10. Measuring duration with a monotonic clock
 
 ~~~python
 import time
@@ -814,44 +814,44 @@ finally:
     logger.debug("event=price.duration elapsed_ms=%.3f", elapsed_ms)
 ~~~
 
-`time.perf_counter` phù hợp đo khoảng thời gian theo đồng hồ monotonic/performance của Python. Thời gian chạy mẫu rất ngắn dễ bị nhiễu bởi interpreter, scheduler hoặc logging; **không dùng một mẫu đơn** để kết luận performance. Khi benchmark cần warm-up, nhiều lần đo, phân phối và môi trường kiểm soát.
+`time.perf_counter` fits monotonic/high-resolution elapsed intervals in Python. Very short timings are noisy due to interpreter, scheduler, and logging overhead; **never judge performance from one sample**. Benchmarking requires warm-ups, repeated runs, distributions, and controlled environments.
 
-### 6.11. Đặt log trong vòng lặp có thể biến đổi timing
+### 6.11. Logging inside tight loops distorts timing
 
-Nếu hàm chạy 1 triệu vòng, thêm `logger.info` ở **mỗi vòng** có thể khiến thời gian thực thi tăng mạnh hoặc thay scheduling. Một race condition có thể “biến mất” sau khi log thêm, vì log thêm mutex/I/O và làm thứ tự thread khác trước.
+Inside a million-iteration loop, logging `logger.info` on **every iteration** can multiply runtime and alter scheduling. A race condition may "vanish" after adding logs because log locks and I/O serialize threads differently.
 
-Giải pháp có thể là log **mẫu hiếm, counter tổng hợp, buffer riêng, trace snapshot hoặc deterministic test harness**, thay vì kết luận “thêm log đã chữa race”.
+Prefer **sampled logs, aggregate counters, ring buffers, trace snapshots, or deterministic test harnesses** rather than concluding "adding logs fixed the race."
 
-### 6.12. Quy tắc chọn mức chi tiết
+### 6.12. Guidelines for choosing log detail
 
-Trước khi ghi một biến vào log, hãy hỏi:
+Before logging a variable, ask:
 
-1. Biến có giúp **phân biệt giả thuyết** nào không?
-2. Có thể log **một giá trị tổng hợp** thay vì raw object không?
-3. Sự kiện cần ghi **mỗi lần hay chỉ khi lỗi/đổi trạng thái**?
-4. Có thể liên kết bằng request/span ID không?
-5. Có nguy cơ PII/secrets hoặc cardinality quá cao không?
-6. Có ảnh hưởng timing/availability không?
+1. Does this variable help **discriminate between hypotheses**?
+2. Can I log an **aggregate value** instead of a raw object?
+3. Should it log **on every call or only on errors/state transitions**?
+4. Can events link via request/span IDs?
+5. Is there any PII/secret or high-cardinality risk?
+6. Could it distort timing or availability?
 
-Nhật ký có mục đích thường có **ít trường, tên rõ, kiểm soát scope và giá trị chẩn đoán cao**.
+Purposeful logs have **few fields, clear names, tight scope, and high diagnostic value**.
 
-## 7. Tái hiện lỗi và thu nhỏ bài toán
+## 7. Reproducing bugs and shrinking the problem
 
-### 7.1. Vì sao reproduction quan trọng?
+### 7.1. Why reproduction matters
 
-Khi một bug xảy ra một lần, ta chưa biết:
+When a bug happens once, we still do not know:
 
-- Đầu vào nào thực sự cần thiết.
-- Phiên bản nào đang chạy.
-- Trạng thái ban đầu nào kích hoạt bug.
-- Có yếu tố ngẫu nhiên, thời gian hay concurrency không.
-- Test nào sẽ chứng minh fix đúng.
+- Which input was actually required.
+- Which version was running.
+- Which initial state triggered it.
+- Whether randomness, timing, or concurrency played a role.
+- Which test will prove the fix works.
 
-**Reproduction** biến mô tả mơ hồ thành **quy trình tạo lại một failure có thể quan sát**. Càng tái hiện ổn định, việc phân biệt nguyên nhân và kiểm chứng sửa càng dễ.
+**Reproduction** turns a vague description into a **repeatable procedure producing an observable failure**. The more consistently it reproduces, the easier root-cause isolation and verification become.
 
-### 7.2. Một minimal reproducible example (MRE)
+### 7.2. A minimal reproducible example (MRE)
 
-Giả sử ứng dụng 20.000 dòng báo lỗi khi nhập danh sách:
+Suppose a 20,000-line app crashes when given an empty list:
 
 ~~~python
 def average(values: list[float]) -> float:
@@ -861,51 +861,51 @@ def average(values: list[float]) -> float:
 # average([]) -> ZeroDivisionError.
 ~~~
 
-Một MRE chỉ cần `values=[]` và hàm `average`, không cần server, database hay UI. Nó làm rõ **điều kiện biên danh sách rỗng**, từ đó xem đặc tả yêu cầu raise `ValueError`, trả `None` hay bỏ qua dữ liệu rỗng.
+An MRE needs only `values=[]` and `average`, with no web server, database, or UI. It highlights the **empty-list boundary condition**, prompting us to check whether the specification requires raising `ValueError`, returning `None`, or skipping empty inputs.
 
-### 7.3. Đừng thu nhỏ quá mức làm mất nguyên nhân
+### 7.3. Do not over-shrink and lose the cause
 
-Nếu bug chỉ xảy ra khi hai requests đồng thời sửa một row, một MRE chỉ còn một lời gọi tuần tự có thể **không tái hiện được race**. Một MRE đúng cần giữ **tất cả điều kiện cần**:
+If a bug triggers only when two concurrent requests update the same row, a sequential single-call MRE **will not reproduce the race**. A faithful MRE preserves **all necessary trigger conditions**:
 
-- Số workers/threads.
-- Mốc synchronization.
-- Database isolation level.
-- Delay/timeout đặc biệt.
-- Cache hoặc network state.
+- Worker/thread counts.
+- Synchronization points.
+- Database isolation levels.
+- Specific delays or timeouts.
+- Cache or network states.
 
-Nguyên tắc: **loại bỏ thành phần không cần**, không loại bỏ điều kiện kích hoạt.
+Rule: **strip irrelevant components**, never strip trigger conditions.
 
-### 7.4. Ghi chính xác đầu vào và môi trường
+### 7.4. Record exact inputs and environment
 
-Một test tái hiện nên cố định:
+A reproducible test should pin:
 
 ~~~text
 Source revision: S
-Runtime: Python 3.x theo version cụ thể dùng trong test
-OS/platform: lab machine/container image digest H
+Runtime: Python 3.x matching exact test version
+OS/platform: lab machine / container image digest H
 Config: feature_x=on, timezone=UTC
-Input: chính xác các byte của payload thử nghiệm
+Input: exact bytes of test payload
 Initial DB state: seed dataset v3
-Random seed: 4242 (nếu dùng randomness)
-Expected/actual: rõ ràng
+Random seed: 4242 (if randomness used)
+Expected/actual: explicit
 ~~~
 
-Không phải mọi lỗi cần tất cả trường. Với lỗi format ngày giờ, **timezone/locale** quan trọng hơn số CPU. Với lỗi race, **concurrency/scheduler state** quan trọng hơn giao diện trình duyệt.
+Not every bug needs every field. For date/formatting bugs, **timezone and locale** matter more than CPU count. For race bugs, **concurrency and scheduler state** matter more than browser UI.
 
 ### 7.5. Delta debugging
 
-**Delta debugging** là ý tưởng **rút gọn input hoặc điều kiện** vẫn giữ hiện tượng lỗi. Ví dụ một file cấu hình 200 dòng làm parser crash:
+**Delta debugging** systematically **shrinks inputs or conditions** while preserving the failure. For a 200-line config file crashing a parser:
 
-1. Chia input thành hai nửa.
-2. Thử từng nửa hoặc các tập bổ sung theo chiến lược.
-3. Giữ phần vẫn tái hiện lỗi.
-4. Lặp lại tới khi không thể rút gọn theo phép biến đổi đang xét.
+1. Split input in half.
+2. Test each half or complement subsets systematically.
+3. Keep whichever subset still triggers the failure.
+4. Repeat until no further reduction preserves the failure under tested edits.
 
-Không phải lúc nào chỉ thử “nửa trái/nửa phải” cũng đủ: bug có thể cần **tương tác giữa hai dòng ở hai nửa**, nên thuật toán delta debugging đầy đủ còn xét các subsets/complements và mức chia khác nhau.
+Testing only "left half / right half" is not always enough: a bug might require **interaction between two lines in opposite halves**, so full delta debugging explores smaller subsets and complements.
 
-### 7.6. Ví dụ rút gọn lỗi nhập liệu
+### 7.6. Example shrinking an invalid payload
 
-Payload ban đầu:
+Original payload:
 
 ~~~json
 {
@@ -920,27 +920,27 @@ Payload ban đầu:
 }
 ~~~
 
-Nếu lỗi do **quantity=0** và logic chia cho quantity, có thể rút còn:
+If the failure stems from **quantity=0** causing division by zero, it may shrink to:
 
 ~~~json
 {"items": [{"sku": "B", "quantity": 0}]}
 ~~~
 
-Nhưng phải xác minh **đầu vào rút gọn vẫn tạo cùng failure type/stack/root cause**, không chỉ tạo một exception khác do thiếu các trường bắt buộc.
+Still verify the **shrunk input triggers the exact same failure type, stack, and root cause**, rather than triggering a different error from missing required fields.
 
-### 7.7. Golden input và dữ liệu tái hiện
+### 7.7. Golden inputs and reproduction fixtures
 
-Một test fixture có thể lưu input tối thiểu dưới dạng dữ liệu giả, với expected output và version. Nó hỗ trợ:
+A fixture can store the minimal synthetic input alongside expected output and version. This supports:
 
-- Chạy lại sau khi sửa.
-- Kiểm tra phiên bản sau không tái phát.
-- Chia sẻ với reviewer mà không lộ production records.
+- Rerunning immediately after fixing.
+- Guarding future releases against regressions.
+- Sharing safely with reviewers without exposing production records.
 
-Nếu bug được kích hoạt bằng dữ liệu người dùng thật, hãy **khử nhạy cảm hoặc tạo dữ liệu tổng hợp tương đương** trước khi đưa vào repository. Anonymization phải được đánh giá; xóa tên/email chưa chắc loại bỏ mọi thông tin nhận dạng.
+If real user data triggered the bug, **sanitize or synthesize equivalent dummy data** before committing to the repository. Evaluate anonymization carefully; stripping names/emails alone rarely guarantees de-identification.
 
-### 7.8. Flaky reproduction và xác suất
+### 7.8. Flaky reproduction and probability
 
-Một race chỉ xuất hiện 1/20 lần chạy không có nghĩa “không thể tái hiện”. Hãy ghi:
+A race occurring 1 in 20 runs does not mean "unreproducible." Record:
 
 ~~~text
 Test condition: 8 workers, seeded synthetic input
@@ -949,156 +949,156 @@ Test condition: 8 workers, seeded synthetic input
 After synchronization fix: 0 failures in 2000 trials
 ~~~
 
-Các số trên là ví dụ. Với một xác suất lỗi \(p\) độc lập giữa các lần thử, xác suất **không thấy lỗi trong n lần** là:
+Numbers are illustrative. Under an independent per-trial failure probability \(p\), the probability of **observing zero failures in \(n\) trials** is:
 
 \[
 P(\mathrm{zero\ failures})=(1-p)^n.
 \]
 
-Nếu \(p=0{,}01\), \(n=100\), thì \((0{,}99)^{100}\approx0{,}366\). Nghĩa khoảng **36,6%** khả năng không thấy lỗi dù tỷ lệ lỗi thực là 1% theo mô hình độc lập. Vì vậy **100 lần PASS không chứng minh lỗi đã hết**.
+If \(p=0{,}01\) and \(n=100\), then \((0{,}99)^{100}\approx0{,}366\)—roughly a **36.6%** chance of seeing zero failures despite a 1% defect rate. Hence **100 passing runs do not prove a bug is gone**.
 
-### 7.9. Giữ một test thất bại trước khi sửa
+### 7.9. Keep a failing test before applying the fix
 
-Quy trình:
+Workflow:
 
 ~~~text
-1. Viết test mô tả expected behavior.
-2. Chạy với code cũ → FAIL theo lý do dự kiến.
-3. Áp fix tối thiểu.
-4. Chạy test cũ → PASS.
-5. Chạy tests lân cận/toàn hệ → PASS theo scope.
-6. Kiểm tra logs và behavior ngoài test nếu cần.
+1. Write test expressing expected behavior.
+2. Run against old code → FAIL for the expected reason.
+3. Apply minimal fix.
+4. Rerun that test → PASS.
+5. Run neighboring/full tests → PASS within scope.
+6. Verify logs and behavior outside tests if needed.
 ~~~
 
-Nếu test **PASS ngay trước fix**, có thể test chưa chạm bug, expected sai, hoặc bug chỉ xuất hiện dưới điều kiện chưa mô phỏng. Đừng dùng một test như vậy để tuyên bố fix được xác minh.
+If the test **passes even before the fix**, it may miss the bug, assert wrong expectations, or omit real trigger conditions. Never rely on such a test as proof of a fix.
 
-### 7.10. Tái hiện không chỉ bằng unit test
+### 7.10. Reproduction is not limited to unit tests
 
-Một vấn đề có thể cần:
+Depending on the bug, reproduction may require:
 
-- **Unit test:** thuật toán thuần.
-- **Integration test:** transaction, cache invalidation, parser/serializer.
-- **Contract test:** tương thích giữa client/server.
-- **End-to-end test:** trải nghiệm nghiệp vụ qua nhiều thành phần.
-- **Fault-injection test:** timeout, crash, message duplicate.
-- **Concurrency test:** interleaving/atomicity.
+- **Unit tests:** pure algorithms.
+- **Integration tests:** transactions, cache invalidation, parsers/serializers.
+- **Contract tests:** client/server compatibility.
+- **End-to-end tests:** multi-component user journeys.
+- **Fault-injection tests:** timeouts, crashes, duplicate messages.
+- **Concurrency tests:** interleavings and atomicity.
 
-Chọn **lớp thấp nhất vẫn giữ nguyên cơ chế gây lỗi** để test nhanh và ổn định, rồi thêm một test ở lớp cao khi cần bảo đảm các thành phần tích hợp đúng.
+Pick the **lowest layer that preserves the failure mechanism** for speed and stability, adding higher-layer tests when cross-component wiring must be verified.
 
-### 7.11. Tái hiện từ thời điểm production
+### 7.11. Reproducing from production incidents
 
-Nếu có request/trace ID, artifact version và dữ liệu đã được khử nhạy cảm, có thể dựng lab tương đương. Không nên:
+With request/trace IDs, artifact versions, and sanitized data, build an equivalent lab scenario. Never:
 
-- Replay raw payment request vào production.
-- Dùng dữ liệu thật trong test môi trường không được phép.
-- Tắt security controls để “cho tái hiện nhanh”.
-- Cố tái hiện bằng cách phá dữ liệu production.
+- Replay raw payment requests against production.
+- Copy live customer data into unauthorized test environments.
+- Disable security controls "to reproduce faster."
+- Try reproducing by mutating production records.
 
-Nếu cần test production có tác động, phải có **ủy quyền, giới hạn phạm vi, rollback plan và giám sát**; thường ưu tiên staging/lab với dữ liệu tổng hợp.
+If live production testing is ever unavoidable, require **authorization, tight scope, rollback plans, and live monitoring**; strongly prefer staging/labs with synthetic data.
 
-## 8. Đặt giả thuyết nguyên nhân có thể bác bỏ
+## 8. Forming falsifiable root-cause hypotheses
 
-### 8.1. “Có lẽ database” chưa phải một giả thuyết tốt
+### 8.1. "Maybe it's the database" is not a good hypothesis
 
-Một giả thuyết cần **đủ cụ thể để dự đoán dữ liệu**. So sánh:
+A hypothesis must be **specific enough to predict data**. Compare:
 
-| Phỏng đoán mơ hồ | Giả thuyết có thể thử |
+| Vague guess | Testable hypothesis |
 | --- | --- |
-| “Database lỗi.” | “Connection pool hết slot khi concurrency vượt 32; request chờ pool lâu hơn deadline 500 ms.” |
-| “Cache sai.” | “Invalidate event phát trước commit nên cache được nạp lại từ row version cũ.” |
-| “Code có race.” | “Hai workers cùng đọc counter=5 rồi cùng ghi counter=6 vì update không atomic.” |
-| “Timezone gây lỗi.” | “Hàm so ngày dùng local midnight trong khi database lưu UTC, gây lệch ở boundary.” |
-| “User nhập sai.” | “API chấp nhận quantity=0 dù contract yêu cầu quantity≥1.” |
+| "Database is broken." | "Connection pool exhausts slots above 32 concurrent requests; requests wait past the 500 ms deadline." |
+| "Cache is wrong." | "Invalidation fires before commit, causing cache reload from the old row version." |
+| "Code has a race." | "Two workers both read counter=5 and write counter=6 due to non-atomic updates." |
+| "Timezone bug." | "Date comparison uses local midnight while DB stores UTC, shifting boundary dates." |
+| "User typed bad input." | "API accepts quantity=0 even though contract requires quantity >= 1." |
 
-Giả thuyết tốt nêu **cơ chế, điều kiện kích hoạt và quan sát dự đoán**. Nó phải có thể **bị bác bỏ** bởi một phép thử có ý nghĩa.
+A strong hypothesis states **mechanism, trigger condition, and predicted observations**. It must be **falsifiable** by a meaningful test.
 
-### 8.2. Viết theo mẫu H–P–E
+### 8.2. Writing in the H–P–E format
 
-Một mẫu:
+Template:
 
 ~~~text
 H (hypothesis):
-  Request lỗi vì cache vẫn chứa version 7 sau khi DB commit version 8.
+  Requests return stale data because cache holds version 7 after DB commits version 8.
 
 P (prediction):
-  Với key K sau commit, DB version=8, cache entry version=7
-  và response trả version=7.
+  For key K after commit, DB version=8, cache entry version=7,
+  and response returns version=7.
 
 E (experiment):
-  Trong lab, cố định key K, commit version 8,
-  đọc cache/DB version và lặp request theo cùng đường routing.
+  In lab, fix key K, commit version 8,
+  read cache/DB versions and repeat request along the same routing path.
 
 Falsifier:
-  Nếu cache đã version=8 trước response nhưng response vẫn sai,
-  H không giải thích được failure này.
+  If cache already holds version=8 before the response yet response stays wrong,
+  H does not explain this failure.
 ~~~
 
-Mẫu giúp buộc người điều tra nêu **dữ liệu nào sẽ làm mình đổi ý**. Không nên sửa một biến rồi gọi đó là kiểm chứng nếu không biết **trước đó dự đoán gì**.
+This forces investigators to name **what evidence would change their mind**. Never tweak a variable and call it verification without knowing **what you predicted beforehand**.
 
-### 8.3. Một giả thuyết có thể giải thích triệu chứng nhưng không là gốc
+### 8.3. A hypothesis can explain symptoms without being the root cause
 
-H: “API chậm vì database query mất 2 giây.” Bằng chứng trace có query 2 giây. Điều đó chưa chứng minh query execution là nguyên nhân gốc. Có thể:
+H: "API is slow because the DB query takes 2 seconds." Traces confirm a 2-second query. That does not prove query execution is the root cause. Possibilities:
 
-- Query chờ lock vì transaction khác giữ lock lâu.
-- N+1 queries làm pool nghẽn.
-- Retry storm tạo tải bất thường.
-- Network tới DB mất gói.
-- Disk I/O đã bão hòa do backup chạy cùng lúc.
+- Query waits on locks held by another long transaction.
+- N+1 queries saturate the connection pool.
+- Retry storms amplify load.
+- Packet loss hits the DB network link.
+- Disk I/O saturates from a concurrent backup.
 
-Ta có thể xác định **điểm chờ trực tiếp** rồi tiếp tục hỏi cơ chế nào tạo ra nó. Dừng ở “database chậm” có thể dẫn tới tăng resources nhưng không giải quyết lock contention.
+Pinpoint the **immediate wait point**, then keep asking what caused it. Stopping at "slow database" risks scaling hardware without solving lock contention.
 
-### 8.4. Phân loại giả thuyết
+### 8.4. Categorizing hypotheses
 
-Một bug có thể nằm ở:
+Bugs can live in:
 
-1. **Input/validation:** assumptions đầu vào không đúng.
-2. **Control flow:** điều kiện/nhánh/exception sai.
-3. **State transition:** cập nhật thiếu/bị ghi đè.
-4. **Algorithm:** công thức hoặc invariant sai.
-5. **Data representation:** integer/float/encoding/timezone.
-6. **Resource:** memory, CPU, disk, pool/queue.
-7. **Concurrency:** race, lost update, ordering.
-8. **Environment:** config, permissions, dependency version.
-9. **Network/distributed behavior:** timeout, retry, duplicate, stale replica.
-10. **Specification mismatch:** code đúng với một yêu cầu cũ nhưng hợp đồng mới khác.
+1. **Input/validation:** wrong input assumptions.
+2. **Control flow:** wrong conditions, branches, or exception handling.
+3. **State transitions:** missing or overwritten updates.
+4. **Algorithms:** wrong formulas or violated invariants.
+5. **Data representation:** integer/float/encoding/timezone bugs.
+6. **Resources:** memory, CPU, disk, pools, or queues.
+7. **Concurrency:** races, lost updates, ordering errors.
+8. **Environments:** configs, permissions, dependency versions.
+9. **Network/distributed behavior:** timeouts, retries, duplicates, stale replicas.
+10. **Specification mismatch:** code matches an old rule while the current contract differs.
 
-Phân nhóm giúp tạo danh sách kiểm tra, nhưng không nên biến thành “checklist dài vô hạn”: ưu tiên từ bằng chứng gần nhất.
+Categories build a checklist, yet avoid turning it into an endless ritual: prioritize from the closest observed evidence.
 
-### 8.5. Evidence update: tăng/giảm độ tin tưởng
+### 8.5. Evidence updates: raising or lowering confidence
 
-Giả sử hai giả thuyết:
+Suppose two hypotheses:
 
-- \(H_A\): cache stale.
-- \(H_B\): serializer đọc nhầm trường.
+- \(H_A\): stale cache.
+- \(H_B\): serializer reads the wrong field.
 
-Thử đọc trực tiếp database và cache:
+Read database and cache directly:
 
-| Quan sát | Tác động tới giả thuyết |
+| Observation | Impact on hypotheses |
 | --- | --- |
-| DB version 8, cache version 7, API trả 7 | Ủng hộ \(H_A\), nhưng chưa loại hết lỗi serializer |
-| DB version 8, cache version 8, API trả 7 | Chống lại \(H_A\) thuần túy, tăng nhu cầu kiểm tra serializer |
-| Bỏ qua cache mà API vẫn trả 7 | Chống lại giả thuyết cache là điều kiện cần |
-| Trả response từ DTO mới thì ra 8 | Ủng hộ giả thuyết mapping/serializer |
+| DB version 8, cache version 7, API returns 7 | Supports \(H_A\), though does not fully rule out serializer flaws |
+| DB version 8, cache version 8, API returns 7 | Argues against pure \(H_A\); shifts focus to serializer |
+| Bypassing cache still makes API return 7 | Argues against cache being a necessary condition |
+| Returning response from new DTO yields 8 | Supports mapping/serializer hypothesis |
 
-Không có phép thử nào **phải** chốt ngay root cause nếu các giả thuyết chưa độc lập. Tiến bộ là **thu hẹp tập giải thích phù hợp**.
+No single experiment **must** settle the root cause if hypotheses are not independent. Progress means **narrowing the set of viable explanations**.
 
-### 8.6. Tránh bias xác nhận
+### 8.6. Avoiding confirmation bias
 
-**Confirmation bias** khiến lập trình viên chỉ tìm logs ủng hộ nghi ngờ ban đầu. Cách giảm:
+**Confirmation bias** makes engineers seek only logs backing their first hunch. Countermeasures:
 
-- Liệt kê ít nhất **một giải thích cạnh tranh** có khả năng.
-- Ghi rõ điều kiện **bác bỏ** giả thuyết.
-- Chủ động tìm negative evidence.
-- Nhờ người khác review khi bug ảnh hưởng dữ liệu quan trọng.
-- Giữ nguyên dữ liệu/quan sát trước khi thử nhiều fixes.
+- List at least **one plausible competing explanation**.
+- State explicit **falsification criteria**.
+- Actively hunt for negative evidence.
+- Invite peer review on bugs affecting critical data.
+- Preserve baseline data and observations before trying multiple fixes.
 
-Ví dụ nếu nghi database, hãy xác minh **có cùng lỗi khi thay DB bằng test double** không, hoặc **query nào** tạo chờ, thay vì chỉ grep từ `ERROR DB`.
+If suspecting the database, verify whether **the error persists with a DB test double** or **which exact query** blocks, rather than grepping only for `ERROR DB`.
 
-### 8.7. So sánh trường hợp thành công và thất bại
+### 8.7. Comparing successful and failing cases
 
-Một bảng khác biệt có thể giúp:
+A contrastive table helps:
 
-| Thuộc tính | Case thành công | Case thất bại |
+| Attribute | Passing case | Failing case |
 | --- | --- | --- |
 | App revision | A7 | A7 |
 | Region | X | Y |
@@ -1107,94 +1107,94 @@ Một bảng khác biệt có thể giúp:
 | DB replica lag | 0 ms | 1800 ms |
 | Request class | Read | Read |
 
-Replica lag là **biến khác biệt đáng thử**, nhưng region Y còn có thể có network/config khác. So sánh nhiều cases hoặc tạo thử nghiệm có kiểm soát để tách yếu tố.
+Replica lag is a **promising candidate variable**, though Region Y may also differ in network or config. Compare multiple cases or run controlled experiments to separate factors.
 
-### 8.8. Cần xem dữ liệu trái ngược
+### 8.8. Watch out for contradicting data
 
-Nếu một hypothesis dự đoán **mọi request lỗi đều có cache miss**, nhưng 30% request lỗi ghi `cache_hit=true`, hypothesis đang thiếu hoặc sai. Có thể có hai loại lỗi chung một symptom. Đừng bỏ 30% dữ liệu để giữ một lời giải đơn giản.
+If a hypothesis predicts **every failing request had a cache miss**, yet 30% of failures logged `cache_hit=true`, the hypothesis is incomplete or wrong. Two distinct bugs might share one symptom. Never discard 30% of data to force a neat story.
 
-### 8.9. Quyết định ưu tiên thử nghiệm
+### 8.9. Prioritizing experiments
 
-Thử nghiệm nên có:
+Good experiments offer:
 
-- **Giá trị phân biệt:** kết quả A/B dẫn tới hai hướng xử lý khác nhau.
-- **Rủi ro thấp:** không phá production data.
-- **Chi phí thấp:** dễ dựng trong lab/test harness.
-- **Tái lập:** có input/seed/initial state rõ.
-- **Quan sát được:** có phép đo chuẩn, expected vs actual.
+- **Discriminating power:** outcome A vs. B leads to different fixes.
+- **Low risk:** never corrupts production data.
+- **Low cost:** easy to build in a lab or test harness.
+- **Repeatability:** clear input, seed, and initial state.
+- **Observability:** clear measurements and expected vs. actual checks.
 
-Một cách ra quyết định hữu ích là thử **điều kiện đơn giản, an toàn và có sức loại trừ cao** trước: xác nhận version/config, đọc stack trace, xem contract, tái hiện input biên.
+Start with **simple, safe, high-elimination checks**: confirm versions/configs, read stack traces, verify contracts, and reproduce boundary inputs.
 
-### 8.10. Một phép thử âm tính có giới hạn
+### 8.10. Limitations of a single negative test
 
-Thử 100 requests đều PASS sau khi tắt cache chưa đủ chứng minh “cache chắc là root” nếu cùng lúc tắt cache cũng:
+Seeing 100 requests pass after disabling cache does not prove "cache is definitely the root cause" if disabling cache simultaneously:
 
-- Đổi timing.
-- Đổi route.
-- Đổi concurrency.
-- Tránh một code path khác.
+- Altered timing.
+- Changed routing.
+- Changed concurrency.
+- Bypassed another code path.
 
-Cần kiểm soát các biến thay đổi hoặc bổ sung instrumentation để xác định **cơ chế cache cụ thể**. Một intervention thường tác động nhiều yếu tố, đặc biệt trong hệ phân tán.
+Control changed variables or add instrumentation to isolate the **specific caching mechanism**. Any intervention often shifts multiple variables at once, especially in distributed systems.
 
-### 8.11. Khi nào một giả thuyết đủ mạnh để sửa?
+### 8.11. When is a hypothesis strong enough to fix?
 
-Không cần chứng minh toán học hoàn toàn trong mọi bug, nhưng cần lý do đủ thuyết phục:
+Not every bug needs a mathematical proof, yet you need persuasive grounds:
 
-1. Tái hiện failure bằng điều kiện/đầu vào cụ thể.
-2. Chỉ ra **câu lệnh/state transition** trái contract.
-3. Giải thích vì sao nó sinh observed failure.
-4. Một test hoặc phép thử phân biệt cho thấy **nếu cơ chế sai được thay đổi thì failure biến mất**.
-5. Cân nhắc những nguyên nhân khác còn phù hợp.
+1. Reproduced failure with concrete conditions and inputs.
+2. Identified **exact statement or state transition** violating the contract.
+3. Explained how it produces the observed failure.
+4. Demonstrated via test/experiment that **altering that faulty mechanism eliminates the failure**.
+5. Considered remaining plausible alternative causes.
 
-Mục tiêu là **bằng chứng có thể phản biện/review**, không phải cảm giác “chắc mình đã tìm ra”.
+Aim for **reviewable, falsifiable evidence**, not "I'm pretty sure I found it."
 
-## 9. Thử nghiệm phân biệt: thay một biến và quan sát
+## 9. Discriminating experiments: vary one variable and observe
 
-### 9.1. Thiết kế phép thử trước khi sửa code
+### 9.1. Designing experiments before editing code
 
-Giả sử bug chỉ xuất hiện khi đọc từ cache, có hai giả thuyết:
+Suppose stale reads occur only through cache, with two hypotheses:
 
-- \(H_1\): entry được invalidated quá sớm.
-- \(H_2\): serializer bỏ qua field `version`.
+- \(H_1\): entry invalidated too early.
+- \(H_2\): serializer drops the `version` field.
 
-Một phép thử:
+An experiment:
 
 ~~~text
-Giữ cùng DB version=8 và cùng request payload.
-Case A: response đi qua cache.
-Case B: response bỏ qua cache, dùng DB trực tiếp.
+Hold DB version=8 and request payload fixed.
+Case A: response goes through cache.
+Case B: response bypasses cache, reading DB directly.
 
-Nếu A=7, B=8 → hỗ trợ cache-related explanation.
-Nếu A=7, B=7 → cần xét serializer hoặc nguồn dữ liệu chung.
+If A=7, B=8 → supports cache-related explanation.
+If A=7, B=7 → inspect serializer or shared data source.
 ~~~
 
-Điều kiện cần: case A/B chỉ khác cache path theo mức kiểm soát đạt được. Nếu bypass cache còn thay version ứng dụng hoặc môi trường, kết luận bị confound.
+Requirement: Cases A and B must differ only in the cache path within controllable bounds. If bypassing cache also hits a different app version or host, conclusions are confounded.
 
-### 9.2. Control group và baseline
+### 9.2. Control groups and baselines
 
-Khi đo độ trễ sau fix, phải có baseline:
+When measuring post-fix latency, use a baseline:
 
 ~~~text
 Baseline: build S1, config C, workload W.
 Candidate: build S2, config C, workload W.
 ~~~
 
-Nếu candidate chạy lúc traffic nhẹ hơn hoặc DB cache nóng hơn, **latency giảm** có thể không do fix. So sánh tốt hơn dùng **môi trường, workload, warm-up và cấu hình tương đương**, hoặc canary/control chạy song song với các giới hạn thống kê.
+If the candidate runs under lighter traffic or warmer DB caches, **lower latency** might not come from the fix. Compare under **equivalent environments, workloads, warm-ups, and configs**, or parallel canaries/controls within statistical bounds.
 
-### 9.3. Thay một biến không luôn khả thi
+### 9.3. Changing one variable is not always possible
 
-Một build thay cả dependency version và runtime version, nên nếu test PASS không biết thay đổi nào giúp. Hãy:
+If a build updates both a DB driver and a runtime version and tests start passing, we cannot tell which upgrade helped. Try to:
 
-- Thu nhỏ patch.
-- Tách update thành hai PR.
-- Dùng feature flag một yếu tố khi an toàn.
-- Chạy matrix các tổ hợp version/config.
+- Shrink patches.
+- Split upgrades into separate PRs.
+- Toggle single-factor feature flags when safe.
+- Run a version/config test matrix.
 
-Khi không thể cô lập, ghi **những biến cùng đổi** và giới hạn mức kết luận; đừng tuyên bố quan hệ nhân quả mạnh hơn bằng chứng.
+When isolation is impossible, document **all co-varying changes** and temper causal claims accordingly.
 
-### 9.4. Kiểm tra giới hạn biên
+### 9.4. Boundary checks
 
-Đối với hàm xử lý `n` phần tử:
+For functions processing `n` items:
 
 ~~~text
 n = 0
@@ -1204,29 +1204,29 @@ n = max supported
 n = max supported + 1
 ~~~
 
-Các case này thường phát hiện **off-by-one, chia cho 0, vòng lặp không chạy, overflow và việc kiểm soát input size**. Với dữ liệu số, thêm giá trị âm, cực lớn, `None`/null, NaN nếu miền dữ liệu cho phép; không tự gửi tải cực lớn vào production.
+These catch **off-by-one errors, division by zero, skipped loops, overflows, and size-validation flaws**. For numeric inputs, add negative values, extremes, `None`/null, and `NaN` if permitted by the domain; never blast production with huge loads unapproved.
 
-### 9.5. Binary search trên phạm vi lỗi
+### 9.5. Binary search over revision history
 
-Nếu bug xuất hiện sau một commit nào đó trong 64 commits liên tiếp, có thể dùng **binary search/bisection** qua các revision để tìm commit đầu tiên làm test thất bại, nếu:
+If a bug appeared somewhere across 64 consecutive commits, **binary search / bisection** finds the first failing commit provided:
 
-- Build/test của từng revision có thể chạy.
-- Test đủ ổn định.
-- Tồn tại một ranh giới tương đối đơn điệu giữa pass và fail.
+- Each revision builds and runs tests cleanly.
+- Tests are reliable.
+- Pass-to-fail behavior is roughly monotonic across history.
 
-Mô hình nửa khoảng có thể cần khoảng \(\lceil\log_2 64\rceil=6\) lần thử để phân đôi; thực tế còn cost build, flaky tests và trường hợp bug xuất hiện rồi biến mất ở revision sau. Bisection tìm **điểm thay đổi tương quan**, vẫn cần kiểm tra nguyên nhân.
+Halving intervals takes roughly \(\lceil\log_2 64\rceil=6\) steps in the ideal model; real runs face build costs, flaky tests, and non-monotonic fixes/reverts. Bisection isolates the **correlated commit**, after which you must still read the code to explain the cause.
 
-### 9.6. Delta debugging và binary search khác nhau
+### 9.6. How delta debugging differs from binary search
 
-**Binary search** thường tìm ngưỡng/ràng buộc trong chuỗi có tính chất đơn điệu, ví dụ commit đầu tiên làm regression.
+**Binary search** finds a transition threshold in a monotonic sequence, such as the first regression commit.
 
-**Delta debugging** tìm tập con input/config tối thiểu vẫn tái hiện bug, có thể cần các phép thử nhiều subsets nếu lỗi phụ thuộc tương tác.
+**Delta debugging** finds a minimal failing subset of inputs/configs, handling subset interactions via complement testing.
 
-Không gọi mọi việc “chia đôi file” là binary search đúng, nếu điều kiện cần không đơn điệu hoặc một phần input thiếu làm test vô nghĩa.
+Do not call every "halving a file" true binary search when monotonicity fails or partial files break syntax.
 
-### 9.7. Sử dụng assertions tại bất biến
+### 9.7. Using assertions at invariants
 
-Trong lab:
+In a lab:
 
 ~~~python
 def insert_sorted(values: list[int], item: int) -> list[int]:
@@ -1239,28 +1239,28 @@ def insert_sorted(values: list[int], item: int) -> list[int]:
     return result
 ~~~
 
-Assertion nêu **hậu điều kiện** của thuật toán trong môi trường test. Nhưng Python `assert` có thể bị loại khi chạy với optimization flags; không dùng `assert` thay cho **validation an toàn hoặc chính sách authorization** trong code production. Invariant nghiệp vụ bắt buộc phải được enforce bằng logic không thể bỏ qua.
+Assertions state algorithmic **postconditions** in tests. Remember Python `assert` can be stripped by optimization flags; never replace **runtime validation or security checks** in production with `assert`. Mandatory business invariants must run unskippable enforcement logic.
 
-### 9.8. Dùng một test để phân biệt hai công thức
+### 9.8. Designing a test that distinguishes two formulas
 
-Hai công thức:
+Two candidate formulas:
 
 \[
 f_1(x)=x(x-1)/2,\qquad
 f_2(x)=x(x+1)/2.
 \]
 
-Nếu một hàm supposed to tính \(\sum_{i=0}^{x-1}i\), công thức đúng là \(f_1\). Với \(x=0\), cả hai đều bằng 0, test **không phân biệt được**. Với \(x=3\):
+If a function must compute \(\sum_{i=0}^{x-1}i\), the right formula is \(f_1\). At \(x=0\), both return 0—**no discriminating power**. At \(x=3\):
 
 \[
 f_1(3)=3,\qquad f_2(3)=6.
 \]
 
-Một test có input chọn đúng có **sức phân biệt** cao hơn nhiều test chỉ ở \(x=0\).
+A single well-chosen input has far higher **discriminating power** than repeated checks at \(x=0\).
 
-### 9.9. Thử lỗi thời gian bằng clock giả
+### 9.9. Testing time bugs with a fake clock
 
-Code phụ thuộc `datetime.now()` có thể khó tái hiện bug lúc chuyển ngày. Một thiết kế dễ test nhận **clock/now** qua dependency injection:
+Code reading `datetime.now()` struggles to reproduce midnight rollover bugs. Design functions to accept **clock/now** via dependency injection:
 
 ~~~python
 from datetime import datetime, timezone
@@ -1279,11 +1279,11 @@ assert not is_expired(
 assert is_expired(deadline, deadline)
 ~~~
 
-Thay vì chờ đúng nửa đêm hoặc chỉnh clock máy production, test điều kiện biên **bằng đầu vào thời gian được kiểm soát**.
+Instead of waiting until midnight or shifting production clocks, test boundaries using **controlled time inputs**.
 
-### 9.10. Thử lỗi concurrent bằng lịch có điều khiển
+### 9.10. Testing concurrency with controlled schedules
 
-Một lost update:
+A lost update:
 
 ~~~text
 Initial counter = 0
@@ -1294,17 +1294,17 @@ Worker B writes 1
 Actual final = 1; expected after two increments = 2
 ~~~
 
-Đây là lịch **giả lập interleaving**, không chứng minh một database cụ thể luôn xảy ra lỗi. Một phép thử có barrier/scheduler có thể ép lịch để tái hiện. Một fix cần **atomic increment/transaction/lock phù hợp**, không phải thêm log giữa read/write vì log làm chậm và có thể thay thứ tự.
+This is an **illustrative interleaving**, not proof a specific DB always fails. A barrier/scheduler test forces this interleaving to reproduce deterministically. The fix requires **atomic increments, transactions, or proper locks**, never inserting logs between read and write just because slowdowns shift scheduling.
 
-### 9.11. Fault injection có phạm vi
+### 9.11. Scoped fault injection
 
-Để kiểm tra retry logic, có thể dùng **test double** phản hồi timeout ở attempt 1 rồi success ở attempt 2. Để kiểm tra message duplication, gửi cùng event ID hai lần trong môi trường thử. Để kiểm tra DB conflict, có thể thiết lập two-worker interleaving có kiểm soát.
+To test retry logic, use a **test double** returning timeout on attempt 1 and success on attempt 2. To test message duplicates, send the same event ID twice in a test harness. To test DB conflicts, use a controlled two-worker interleaving.
 
-Không thực hiện network partition, xóa dữ liệu, kill service hay làm chậm production mà không có **quy trình chaos testing được cho phép**, phạm vi, metrics và rollback.
+Never cause network partitions, drop data, kill services, or throttle production without **approved chaos testing procedures**, scope caps, metrics, and rollbacks.
 
-### 9.12. Kết quả phải được lưu dưới dạng có thể review
+### 9.12. Recording results in reviewable form
 
-Một experiment record ngắn:
+A short experiment record:
 
 ~~~text
 Hypothesis: retry creates duplicate order because no idempotency key.
@@ -1316,11 +1316,11 @@ Version: source revision and DB schema revision recorded.
 Limitations: single DB, no region failover test.
 ~~~
 
-Khẳng định mạnh nhất là điều test **thực sự đo**. Nếu chưa test failover, đừng ghi “exactly-once guaranteed in all distributed cases”.
+Only claim what experiments **actually measured**. Without failover tests, never write "exactly-once guaranteed across all distributed failures."
 
-## 10. Khoanh vùng nguyên nhân: control flow, data flow và trạng thái
+## 10. Isolating root causes: control flow, data flow, and state
 
-### 10.1. Một lỗi có thể nằm ở đâu trên đường dữ liệu?
+### 10.1. Where along the data path can a bug sit?
 
 ~~~text
 Raw input
@@ -1338,19 +1338,19 @@ Response model
 Client output
 ~~~
 
-Khi client thấy giá sai, có thể dùng **checkpoints theo ranh giới** để tìm mốc đầu tiên giá lệch:
+When the client sees a wrong price, use **boundary checkpoints** to pinpoint where it first goes wrong:
 
-1. Raw/validated input đúng chưa?
-2. Domain model tính đúng chưa?
-3. DB đã lưu đúng chưa?
-4. Cache/query trả đúng chưa?
-5. Serializer/UI format đúng chưa?
+1. Are raw/validated inputs right?
+2. Did the domain model compute right?
+3. Did the DB store right?
+4. Did cache/query return right?
+5. Did serializer/UI format right?
 
-Thay vì log toàn bộ stack ở mọi tầng, ghi **giá trị/version tối thiểu tại các ranh giới** với cùng correlation ID.
+Instead of logging full stacks everywhere, log **minimal values/versions at layer boundaries** sharing one correlation ID.
 
 ### 10.2. First bad state
 
-Một chiến lược mạnh là tìm **thời điểm trạng thái đầu tiên vi phạm invariant**. Ví dụ:
+A strong strategy is locating **the earliest moment an invariant breaks**. Example:
 
 ~~~text
 T0: balance=500
@@ -1359,11 +1359,11 @@ T2: withdrawal request amount=300 accepted
 T3: balance=-100  <- failure observed
 ~~~
 
-Vấn đề không nhất thiết nằm ở T3, nơi ta thấy số âm. Nó có thể nằm ở **bước xác nhận withdrawal thứ hai** thiếu atomicity. Cần tìm transition trước tiên khiến hệ **không còn bảo toàn invariant**.
+The flaw is not necessarily at T3 where negative balance appears. It likely occurred at **the second withdrawal approval** lacking atomicity. Find the earliest transition breaking the invariant.
 
 ### 10.3. Control-flow debugging
 
-Với cấu trúc:
+Consider:
 
 ~~~python
 def shipping_cost(weight: int, premium: bool) -> int:
@@ -1376,11 +1376,11 @@ def shipping_cost(weight: int, premium: bool) -> int:
     return 10
 ~~~
 
-Nếu người dùng báo `weight=10` đáng ra phí 5 nhưng thực trả 10, cần hỏi **đặc tả ranh giới**. Code dùng `weight < 10`; nếu yêu cầu là `weight <= 10`, đây là **off-by-one tại branch boundary**. Một log `selected_rule="heavy"` ở đầu ra có thể xác nhận branch chọn, nhưng không tự quyết định branch nào đúng nếu thiếu specification.
+If a user reports `weight=10` should cost 5 yet returned 10, check the **boundary specification**. Code uses `weight < 10`; if requirements specify `weight <= 10`, this is an **off-by-one branch boundary bug**. A log `selected_rule="heavy"` confirms which branch ran, yet cannot decide which branch is right without the specification.
 
 ### 10.4. Data-flow debugging
 
-Một biến có thể bị đổi ở nhiều nơi:
+A value may transform across multiple stages:
 
 ~~~text
 input quantity=2
@@ -1390,18 +1390,18 @@ mapped order.quantity=0
 DB saved quantity=0
 ~~~
 
-Nếu giá trị sai xuất hiện đầu tiên ở mapping, tập trung vào mapper/DTO/default values. Sửa database để “tự thay 0 thành 2” sẽ che một bug upstream và làm mất khả năng giải thích.
+Since corruption appears first at mapping, inspect mappers, DTOs, and default values. Patching the database layer to "turn 0 back into 2" hides an upstream bug and breaks explainability.
 
-### 10.5. Stack trace: đọc từ điểm phát sinh và chuỗi nguyên nhân
+### 10.5. Stack traces: reading from throw site and causal chain
 
-Exception thường có:
+Exceptions typically provide:
 
-- Loại exception.
-- Đường gọi (call stack).
-- File/line.
-- Chained cause nếu được bảo toàn.
+- Exception type.
+- Call stack.
+- File and line number.
+- Chained cause (`__cause__`) when preserved.
 
-Với wrapper exception, log chỉ outer error có thể che original cause. Trong Python có thể dùng:
+With wrapper exceptions, logging only the outer error hides the original cause. In Python:
 
 ~~~python
 def parse_quantity(raw: str) -> int:
@@ -1414,137 +1414,137 @@ def parse_quantity(raw: str) -> int:
     return value
 ~~~
 
-Chaining giữ thông tin nguyên nhân kỹ thuật cho debugging. Nhưng log/caller không nên trả **full internal stack trace** cho end user nếu nó lộ cấu trúc nội bộ, đường dẫn file hoặc dữ liệu nhạy cảm.
+Chaining preserves technical root details for debugging. Still, never return **full internal stack traces** to end users if they expose internal paths, structures, or sensitive data.
 
-### 10.6. Cause khác correlation
+### 10.6. Causation differs from correlation
 
-Một lỗi tăng sau khi triển khai revision S2. Có thể S2 gây bug, nhưng cũng có thể:
+Errors spike after deploying revision S2. S2 might be at fault, or:
 
-- Traffic đột ngột tăng cùng thời gian.
-- Database migration riêng được chạy.
-- Feature flag được bật.
-- Nhà cung cấp bên ngoài gặp outage.
-- Monitoring thay đổi cách đếm.
+- Traffic surged simultaneously.
+- A separate database migration ran.
+- A feature flag flipped.
+- An external provider suffered an outage.
+- Monitoring changed how metrics count.
 
-Cần **release timeline, diff, canary/control, traceback và thử lại dưới điều kiện tương đương**. “Sau khi deploy” là một đầu mối quan trọng, không phải bằng chứng nguyên nhân duy nhất.
+Inspect **release timelines, diffs, canary/control comparisons, tracebacks, and matched-condition reruns**. "Happened after deploy" is a strong clue, not standalone proof of causation.
 
-### 10.7. Root cause và contributing factors
+### 10.7. Root cause vs. contributing factors
 
-Một hệ hết memory:
+An out-of-memory crash:
 
 ~~~text
-Immediate trigger: lượng request tăng 3 lần.
-Mechanism: queue không có giới hạn, consumer chậm.
-Latent design defect: không có backpressure/admission control.
-Contributing factor: monitoring không cảnh báo queue depth.
-Observed failure: process OOM/restart.
+Immediate trigger: request rate triples.
+Mechanism: unbounded queue with slow consumer.
+Latent design defect: missing backpressure / admission control.
+Contributing factor: no monitoring alert on queue depth.
+Observed failure: process OOM / restart.
 ~~~
 
-Nếu chỉ tăng memory limit, có thể trì hoãn failure nhưng **queue vẫn tăng không giới hạn**. Để sửa bền vững, cần xử lý cơ chế và phát hiện sớm, không chỉ thay điều kiện kích hoạt.
+Raising RAM limits merely delays crashes while **the queue still grows unboundedly**. Durable remediation fixes the missing control mechanism and early alerting, not just the trigger threshold.
 
-### 10.8. Không lạm dụng “5 whys”
+### 10.8. Do not overuse "5 whys"
 
-Hỏi “tại sao?” nhiều lần giúp tìm lớp nguyên nhân, nhưng kết quả có thể bị bias nếu mọi câu trả lời chỉ theo một nhánh. Hệ phức tạp thường có **nhiều contributing factors**. Nên kết hợp timeline, event graph, change history, fault tree và bằng chứng định lượng, tránh quy về một cá nhân “đã mắc lỗi” mà bỏ qua hệ thống kiểm soát.
+Asking "why?" repeatedly reveals deeper causes, yet risks single-branch bias. Complex systems usually involve **multiple contributing factors**. Pair timelines, event graphs, change histories, fault trees, and quantitative evidence, avoiding blaming an individual for "carelessness" while ignoring missing systemic safeguards.
 
-### 10.9. Khi một fix là workaround
+### 10.9. Knowing when a fix is only a workaround
 
-Ví dụ tăng timeout từ 1 giây lên 10 giây làm một vài requests thành công. Đây có thể là:
+Raising a timeout from 1s to 10s lets some requests pass. That might be:
 
-- **Giải pháp đúng** nếu contract mới cho phép 10 giây và workload thực cần thời gian đó.
-- **Workaround** nếu nguyên nhân là query thiếu index hoặc retry amplification.
-- **Làm vấn đề xấu hơn** nếu nó khiến requests giữ connections/threads 10 lần lâu hơn.
+- A **proper fix** if the updated contract allows 10s and real workloads genuinely need it.
+- A **workaround** if the true cause is a missing DB index or retry amplification.
+- **Harmful** if slow requests now hold connections/threads 10x longer.
 
-Cần ghi rõ “đã giảm symptom” hay “đã sửa cơ chế nguyên nhân”, và kế hoạch theo dõi rủi ro còn lại.
+Record explicitly whether a change "relieved symptoms" or "fixed the underlying mechanism," along with monitoring plans for remaining risk.
 
-### 10.10. Dùng invariant để kiểm tra causal story
+### 10.10. Using invariants to audit causal stories
 
-Nếu bug là double charge, invariant có thể là:
+For double-charging bugs, the invariant is:
 
 \[
 \forall r,\ \mathrm{chargeCount}(r)\le1
 \]
 
-trong phạm vi một logical request ID. Một giả thuyết giải thích được response timeout nhưng không giải thích vì sao \(\mathrm{chargeCount}=2\) là **chưa đủ**. Root-cause story phải nối được từ trigger qua state transition đến violation của invariant.
+within one logical request ID. A hypothesis explaining a response timeout without explaining why \(\mathrm{chargeCount}=2\) occurred is **incomplete**. A root-cause story must connect trigger through state transitions to the invariant violation.
 
-## 11. Kiểm chứng cách sửa: regression test và test oracle
+## 11. Verifying fixes: regression tests and test oracles
 
-### 11.1. Một patch “hết lỗi trong máy mình” chưa đủ
+### 11.1. "Works on my machine" is insufficient
 
-Người viết bug có thể chạy thử một input không còn lỗi, chỉ thấy exception không xuất hiện, không kiểm tra output có đúng nghiệp vụ, chưa chạy các trường hợp biên, không kiểm tra tác dụng phụ hoặc không xác nhận production đang dùng artifact vừa sửa.
+An author might test one input, verify no exception fired, and stop—without checking business outputs, boundary inputs, side effects, or whether production actually runs the updated artifact.
 
-Một **fix được kiểm chứng** cần bằng chứng rằng **hành vi sai cụ thể đã chuyển thành đúng**, đồng thời không gây lỗi mới trong phạm vi kiểm thử hợp lý.
+A **verified fix** requires evidence that **the broken behavior became right**, without breaking neighboring behaviors within a reasonable test scope.
 
-### 11.2. Test oracle là gì?
+### 11.2. What is a test oracle?
 
-**Test oracle** là nguồn quyết định kết quả nào đúng. Nó có thể là giá trị kỳ vọng tính từ đặc tả, implementation độc lập đủ đơn giản, property/bất biến toán học, API contract, golden fixture đã review hoặc một mô hình trạng thái nghiệp vụ.
+A **test oracle** is the source deciding right from wrong: expected outputs from specs, simple independent reference implementations, mathematical properties/invariants, API contracts, reviewed golden fixtures, or business state models.
 
-Nếu expected được tính bằng **chính hàm bị lỗi**, test có thể luôn PASS:
+Computing expected results using the **buggy function itself** always passes:
 
 ~~~python
 actual = buggy_total([100, 200], 10)
 expected = buggy_total([100, 200], 10)
-assert actual == expected  # Không kiểm chứng correctness.
+assert actual == expected  # Verifies zero correctness.
 ~~~
 
-Ví dụ đúng theo đặc tả giảm 10%:
+Correct check against the 10% discount spec:
 
 ~~~python
 assert buggy_total([100, 200], 10) == 270
-# FAIL: buggy_total trả 30.
+# FAILS: buggy_total returns 30.
 ~~~
 
 ### 11.3. Red → Green → Refactor
 
-Một quy trình:
+A classic loop:
 
-1. **Red:** viết test mô tả failure đã tái hiện; thấy FAIL với code cũ vì đúng bug cần sửa.
-2. **Green:** sửa tối thiểu, chạy test cũ thấy PASS.
-3. **Refactor:** nếu cần, dọn code giữ behavior, chạy lại tests.
+1. **Red:** write a test reproducing the failure; confirm it fails on old code for the right bug.
+2. **Green:** apply minimal fix; confirm the test passes.
+3. **Refactor:** clean up code if needed while keeping behavior intact; rerun tests.
 
-Đây không phải luật mọi bug buộc phải viết test trước fix, nhất là incident khẩn cấp, nhưng là **phương pháp tăng giá trị chứng minh** và ngăn lỗi tái xuất hiện trong future updates.
+This is not a rigid mandate for every emergency incident—where containment comes first—but a **powerful verification discipline** preventing recurrence in future edits.
 
-### 11.4. Test phải kiểm tra outcome, không chỉ return code
+### 11.4. Tests must verify outcomes, not just return codes
 
-Với API tạo order:
+For an order-creation API:
 
 ~~~text
 Request create order with stable idempotency key K.
 API returns HTTP 200.
 ~~~
 
-Chỉ assert `HTTP 200` không chứng minh:
+Asserting only `HTTP 200` does not prove:
 
-- Có đúng **một** order được commit không?
-- Có hai payment side effects không?
-- Response có đúng order ID sau retry không?
-- Trạng thái DB/cache có nhất quán theo contract không?
-- Event outbox có được ghi bền không?
+- Exactly **one** order committed?
+- Zero duplicate payment side effects?
+- Retries return the exact same order ID?
+- DB and cache states stay consistent per contract?
+- Outbox events persisted durably?
 
-Regression test tốt kiểm tra **outcome và invariants**, không chỉ “không exception”.
+Strong regression tests assert **outcomes and invariants**, not merely "no exception thrown."
 
-### 11.5. Test các boundary lân cận
+### 11.5. Test adjacent boundaries
 
-Khi sửa lỗi ở `quantity=0`, không chỉ test `quantity=0`:
+When fixing a bug at `quantity=0`, test more than `quantity=0`:
 
-| Input | Mục đích |
+| Input | Purpose |
 | --- | --- |
-| `-1` | Đầu vào dưới biên |
-| `0` | Điều kiện từng gây lỗi |
-| `1` | Giá trị hợp lệ nhỏ nhất |
-| `2` | Giá trị bình thường |
-| Giá trị rất lớn theo contract | Overflow/memory/resource limits |
-| Không phải số | Type/schema validation |
-| Null/missing | Required-field semantics |
+| `-1` | Below lower bound |
+| `0` | Exact condition that failed |
+| `1` | Minimum valid value |
+| `2` | Typical valid value |
+| Max contract value | Overflow/memory/resource limits |
+| Non-numeric | Type/schema validation |
+| Null / missing | Required-field semantics |
 
-Không gửi input cực lớn tới production để “test tải” nếu chưa có quyền và giới hạn. Trong lab, chọn values được kiểm soát để bảo vệ tài nguyên.
+Never send extreme inputs at production for "stress checking" without approval and limits. Keep lab tests bounded to protect resources.
 
-### 11.6. Metamorphic testing khi khó biết expected exact value
+### 11.6. Metamorphic testing when exact answers are hard to compute
 
-Một số bài toán không dễ tính kết quả chính xác nhưng có **quan hệ giữa nhiều đầu vào và đầu ra**. Ví dụ hàm sắp xếp:
+Some problems lack easy exact answers yet obey **relations across multiple inputs and outputs**. For sorting:
 
-- Output không giảm.
-- Output chứa cùng multiset phần tử như input.
-- Sắp xếp lần hai không đổi kết quả.
+- Output is non-decreasing.
+- Output holds the exact same multiset of items as input.
+- Sorting twice leaves output unchanged.
 
 ~~~python
 from collections import Counter
@@ -1563,17 +1563,17 @@ def check_sort_properties(values: list[int]) -> None:
 check_sort_properties([3, 1, 3, -2, 0])
 ~~~
 
-Những properties có giá trị nhưng có giới hạn: đoạn code trên dùng `sorted` làm implementation, chưa thử một implementation tự viết. Trong dự án thực, gọi hàm cần test rồi kiểm các properties để tránh oracle chỉ lặp lại cùng thuật toán.
+These properties are valuable yet note: this snippet calls built-in `sorted`, not a custom implementation under test. In real projects, invoke your own implementation and check properties so the oracle never duplicates the tested algorithm.
 
 ### 11.7. Property-based testing
 
-Thay vì vài input định sẵn, property-based testing phát sinh nhiều inputs theo miền và kiểm bất biến:
+Instead of a handful of fixed inputs, property-based testing generates many domain inputs and checks invariants:
 
 \[
 \forall x\in D,\quad P(f(x)).
 \]
 
-Ví dụ trong miền giá không âm và discount 0–100:
+For non-negative prices and 0–100% discount:
 
 \[
 0\le\mathrm{fixedTotal}(\mathrm{prices},d)\le\sum\mathrm{prices}.
@@ -1593,57 +1593,57 @@ check_total_properties([100, 200], 10)
 check_total_properties([], 100)
 ~~~
 
-Đây là **hai input minh họa**, chưa phải generator tự động. Công cụ property-based (nếu dùng trong dự án) còn có thể sinh dữ liệu và **shrink input** khi phát hiện failure; phải mô tả đúng domain.
+These are **two illustrative inputs**, not an automated generator. Real PBT tools generate diverse inputs and **shrink** failing cases; ensure generators respect domain preconditions.
 
 ### 11.8. Mutation testing
 
-Sau khi sửa một phép so sánh `<`, có thể cố ý tạo mutation thành `<=`. Nếu bộ test vẫn PASS, có thể **chưa bao phủ ranh giới** khiến mutation thay đổi kết quả.
+After fixing `<`, mutate it deliberately to `<=`. If all tests still pass, **boundary coverage is missing** where that mutation alters outputs.
 
-Mutation testing giúp đánh giá **độ nhạy phát hiện lỗi** của test suite, không chứng minh tất cả bug đều được bắt. Một mutation tương đương về ngữ nghĩa có thể không bị “kill” dù test tốt.
+Mutation testing measures **fault-detection sensitivity**, though it does not prove all bugs are caught. Semantically equivalent mutants naturally survive even strong test suites.
 
-### 11.9. Không sửa bằng cách xóa test
+### 11.9. Never fix tests by weakening or rewriting expectations blindly
 
 ~~~text
 Bug report: expected 270, actual 30.
-Developer sửa expected test từ 270 thành 30.
-Test chuyển FAIL → PASS.
+Developer edits expected value in test from 270 to 30.
+Test flips FAIL → PASS.
 ~~~
 
-Đây không phải fix nếu specification vẫn yêu cầu 270. Có thể **đặc tả thật đã đổi**, nhưng cần review/biện minh bằng contract, không chỉ sửa expected để CI xanh.
+That is not a fix if specs still require 270. Specs can genuinely change, yet require explicit contract review—never edit expected answers merely to turn CI green.
 
-### 11.10. Kiểm lỗi ở đúng lớp
+### 11.10. Verify bugs at the right layer
 
-Với parse input sai, unit test có thể đủ. Với transaction/locking, cần integration test với DB thật trong lab hoặc môi trường mô phỏng fidelity phù hợp. Với serialization giữa services, cần contract/end-to-end test.
+Wrong input parsing belongs in unit tests. Transaction/locking bugs need integration tests on real DBs or high-fidelity test environments. Cross-service serialization needs contract or E2E tests.
 
-Đặt quá nhiều tests ở end-to-end có thể gây chậm/flaky; đặt **mọi test ở unit** có thể bỏ qua config/network/database semantics. Lựa chọn **test nhỏ nhất vẫn chứa failure mechanism**.
+Putting too much into E2E creates slow, flaky suites; putting **everything into unit tests** misses config, network, and DB semantics. Choose **the smallest test layer preserving the failure mechanism**.
 
-### 11.11. Tránh “test passing because feature disabled”
+### 11.11. Avoid "passing because the feature is disabled"
 
-Giả sử bug ở `feature_x=true`, nhưng sau fix test suite dùng config mặc định `feature_x=false`. Test PASS không liên quan bug. Regression test cần:
+If a bug occurs under `feature_x=true`, yet post-fix tests run with default `feature_x=false`, passing tests prove nothing about the bug. Regression tests must set:
 
 ~~~text
 feature_x=true
-input gây lỗi
-environment/version liên quan
-assert kết quả đúng
+failing input
+relevant environment/version
+assert expected outcome
 ~~~
 
-Có thể thêm test `feature_x=false` để kiểm tương thích nhưng không thay test ở nhánh gây lỗi.
+Add a separate `feature_x=false` compatibility test rather than replacing the failing branch's test.
 
-### 11.12. Kiểm chứng negative path
+### 11.12. Verify negative paths
 
-Đối với order API:
+For an order API:
 
-- Input hợp lệ tạo một order.
-- Input không hợp lệ không tạo order.
-- Retry cùng ID không tạo thêm order.
-- Retry cùng ID nhưng payload khác trả conflict.
-- DB timeout sau commit trả unknown/recoverable result theo contract.
-- Hết quota thì request bị từ chối không giữ resource vô hạn.
+- Valid input creates one order.
+- Invalid input creates zero orders.
+- Retrying with the same ID creates no extra orders.
+- Retrying with the same ID but different payload returns conflict.
+- DB timeout after commit yields unknown/recoverable status per contract.
+- Exhausted quota rejects requests cleanly without leaking resources.
 
-Một fix cần kiểm cả **điều được phép và điều tuyệt đối không được xảy ra**.
+Fixes must check both **what is allowed and what must never happen**.
 
-### 11.13. So sánh trước/sau
+### 11.13. Before/after comparison
 
 ~~~text
 Bug: duplicate orders after response timeout.
@@ -1654,110 +1654,110 @@ Performance: latency P99 measured against baseline under test load.
 Limitations: multi-region failover not exercised.
 ~~~
 
-Các số là minh họa. Bằng chứng mạnh nhất là **invariant được enforce** kèm tests cho interleavings liên quan; số lần PASS bổ trợ chứ không tự chứng minh mọi lịch chạy.
+Numbers are illustrative. The strongest evidence is an **enforced invariant** backed by targeted interleaving tests; pass counts support confidence rather than proving all schedules.
 
-### 11.14. Side effects cũng phải test
+### 11.14. Verify side effects too
 
-Nếu fix sửa response JSON nhưng vẫn âm thầm gửi hai emails, người dùng tiếp tục gặp lỗi. Kiểm writes DB, events trong broker/outbox, external provider calls qua IDs ổn định, final state và metrics. Trong test, dùng **test doubles/sandbox** thay vì payment/email thật.
+Fixing response JSON while still silently sending two emails leaves users broken. Check DB writes, outbox/broker events, idempotent external calls, final states, and metrics. Use **test doubles or sandboxes** instead of real charges or emails.
 
-### 11.15. Test coverage không bằng correctness
+### 11.15. Coverage does not equal correctness
 
-Line coverage 100% vẫn có thể thiếu giá trị biên, tổ hợp điều kiện, timeout/retry, concurrency, input độc hại và exception ở ranh giới commit.
+100% line coverage can still miss boundaries, condition combinations, timeouts/retries, concurrency, malicious inputs, and commit-boundary exceptions.
 
-Coverage chỉ cho biết **đường nào đã chạy**, không nói assertions đã đúng hoặc protocol giữ invariant.
+Coverage shows **which lines ran**, not whether assertions verified contracts or protocols preserved invariants.
 
-## 12. Kiểm chứng nhiều lớp và điều kiện đóng bug
+## 12. Layered verification and bug closure criteria
 
-### 12.1. Thang kiểm chứng
+### 12.1. Verification ladder
 
-Một fix quan trọng có thể đi qua:
+An important fix may climb through:
 
 ~~~mermaid
 flowchart TD
-    A["Unit regression: bug cũ"] --> B["Boundary / property tests"]
+    A["Unit regression: old bug"] --> B["Boundary / property tests"]
     B --> C["Integration / contract tests"]
     C --> D["CI full suite + static/security checks"]
     D --> E["Staging reproduction + fault cases"]
-    E --> F["Canary/feature flag"]
+    E --> F["Canary / feature flag"]
     F --> G["Production SLO & invariant monitoring"]
 ~~~
 
-Không phải mọi typo cần toàn bộ chuỗi, nhưng bug ảnh hưởng tiền tệ/dữ liệu hoặc concurrency nên có **bằng chứng phù hợp hậu quả**.
+Not every typo needs the entire ladder, yet money, data-integrity, and concurrency fixes deserve **evidence proportional to failure impact**.
 
-### 12.2. Mỗi lớp trả lời câu hỏi khác
+### 12.2. Each layer answers a different question
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Unit | Hàm thuật toán có đúng với input đã chọn? | Chiết khấu 10% cho 300 |
-| Boundary/property | Có giữ invariant trên miền rộng? | Không âm, monotonicity |
-| Integration | Components phối hợp đúng? | Transaction + cache invalidation |
-| Contract | Client/server hiểu cùng schema? | Error code và field types |
-| End-to-end | User journey đạt expected outcome? | Đặt một đơn hàng |
-| Fault injection | Có giữ invariant khi timeout/crash/duplicate? | Không tạo order thứ hai |
-| Performance | Fix có vi phạm latency/throughput budget? | P99 dưới threshold |
-| Canary | Có regression trong traffic thực ở phạm vi nhỏ? | Error rate/invariant alerts |
+| Unit | Does the algorithm match selected inputs? | 10% discount on 300 |
+| Boundary/property | Do invariants hold across broad domains? | Non-negative, monotonicity |
+| Integration | Do components coordinate properly? | Transaction + cache invalidation |
+| Contract | Do client/server agree on schemas? | Error codes and field types |
+| End-to-end | Does the user journey reach expected outcomes? | Placing an order |
+| Fault injection | Do invariants survive timeouts/crashes/duplicates? | No second order created |
+| Performance | Does the fix stay within latency/throughput budgets? | P99 under threshold |
+| Canary | Any regressions under limited real traffic? | Error rate and invariant alerts |
 
-### 12.3. Những điều cần chốt trước khi merge
+### 12.3. Checklist before merging
 
-- Có **mô tả bug**, cơ chế và expected behavior.
-- Có test tái hiện lỗi cũ hoặc lý do cụ thể vì sao chưa tái hiện được.
-- Có patch **đủ nhỏ và review được**.
-- Có kiểm tra những case biên và side effects.
-- Có thể trả lời “vì sao fix này đúng?” bằng **logic, test và bằng chứng**.
-- Không còn debug logs nhạy cảm hoặc feature flags tạm thời không kiểm soát.
-- Có kế hoạch rollout/rollback nếu production ảnh hưởng.
+- Clear **bug description**, mechanism, and expected behavior.
+- Test reproducing the old failure, or explicit justification if unreproducible.
+- Patch **small and reviewable**.
+- Boundary cases and side effects checked.
+- Can explain "why this fix is right" via **logic, tests, and evidence**.
+- No leftover sensitive debug logs or uncontrolled temporary feature flags.
+- Rollout and rollback plans ready if production is affected.
 
-### 12.4. Change review cần chú ý bề rộng patch
+### 12.4. Code reviews must check patch scope
 
-Một developer nhân tiện refactor 15 module trong PR sửa một bug nhỏ làm khó xác định đường thay đổi nào thực sự xử lý nguyên nhân, test PASS vì fix hay refactor và rollback phần nào nếu canary lỗi.
+Refactoring 15 modules inside a tiny bugfix PR makes it hard to tell which change fixed the bug, whether tests pass from the fix or refactor, and what to roll back if a canary fails.
 
-Nên ưu tiên **small focused change**, giữ refactor lớn cho PR khác trừ khi refactor là điều kiện cần. Có thể cần thay nhiều module cho một invariant phân tán, nhưng phải **giải thích quan hệ giữa thay đổi**.
+Prefer **small, focused changes**, leaving large refactors for separate PRs unless essential. Multi-module fixes for distributed invariants are valid, provided **each change's relationship is clearly explained**.
 
-### 12.5. Rollback không tự là bằng chứng đúng
+### 12.5. Rollback capability is not proof of safety
 
-Một fix mới có thể lỗi, nên cần rollback. Nhưng rollback về bản cũ mang lại **bug cũ** và có thể không tương thích database schema mới. Một số thay đổi dữ liệu hoặc external side effects không đảo bằng đổi binary.
+If a new fix fails, rollback may be needed. Yet rolling back brings back **the old bug** and may break against newer database schemas. Data mutations or external side effects often cannot be undone merely by swapping binaries.
 
-Kế hoạch có thể gồm rollback artifact nếu data tương thích, disable feature flag có điều kiện, roll-forward bằng hotfix, hoặc recover/reconcile state. Đừng tự hứa “rollback luôn an toàn” nếu chưa test chiều ngược dữ liệu.
+Plan for binary rollback when data-compatible, conditional feature-flag disablement, roll-forward hotfixes, or state reconciliation. Never promise "rollback is always safe" without testing backward data compatibility.
 
-### 12.6. Production verification sau deploy
+### 12.6. Production verification after deployment
 
-Sau khi deploy fix, cần xác minh:
+After deploying a fix, verify:
 
-1. **Đúng artifact/version** đã qua test thực sự đang chạy.
-2. Traffic đến những instances mới theo kế hoạch.
-3. Log/trace cho những code paths liên quan thể hiện behavior mới.
-4. Metric lỗi và business invariants cải thiện/đạt SLO.
-5. Không tăng bất thường P95/P99, CPU, memory, queue depth, retries.
-6. Không có regression từ related user journeys.
-7. Có owner theo dõi cửa sổ quan sát phù hợp **tần suất bug cũ**.
+1. **Exact tested artifact/version** is actually running.
+2. Traffic routes to updated instances as planned.
+3. Logs/traces on relevant paths show the new behavior.
+4. Error metrics and business invariants improve/meet SLOs.
+5. No unexpected spikes in P95/P99, CPU, memory, queue depth, or retries.
+6. No regressions in adjacent user journeys.
+7. An owner monitors across an observation window matching **the old bug's frequency**.
 
-Nếu bug trước đây chỉ xảy ra một lần mỗi tháng, quan sát 10 phút sau deploy không đủ tuyên bố “không thể tái diễn”. Có thể cần tests chủ động và đánh giá invariant mạnh hơn.
+For a bug that previously hit once a month, watching 10 minutes post-deploy cannot declare "never recurs." Pair monitoring with proactive tests and strong invariants.
 
-### 12.7. Kiểm chứng theo thống kê với lỗi hiếm
+### 12.7. Statistical bounds for rare bugs
 
-Nếu mỗi lần thử độc lập có xác suất failure \(p\), quan sát 0 failures trong \(n\) lần không loại bỏ \(p>0\). Một ước lượng giới hạn trên thô ở mức tin cậy xấp xỉ 95% khi 0 failures là **quy tắc 3/n** trong điều kiện Bernoulli độc lập, \(n\) đủ lớn:
+If independent trials each have failure probability \(p\), observing 0 failures in \(n\) trials does not prove \(p=0\). A rough 95%-confidence upper bound under independent Bernoulli trials for large \(n\) is the **rule of three**:
 
 \[
 p_{\mathrm{upper}}\approx\frac{3}{n}.
 \]
 
-Nếu 0 failures trong 1000 trials, cận trên xấp xỉ **0,3%**, không phải 0%. Quy tắc này có giả định độc lập/đồng nhất xác suất; với concurrency tests, các lần chạy có thể **tương quan và không đại diện production**, nên không được dùng con số như chứng minh độ tin cậy thực.
+Zero failures in 1000 trials gives an upper bound around **0.3%**, not 0%. This rule assumes independent, identically distributed trials; concurrency tests are often **correlated and unrepresentative of production**, so never cite that number as proof of real-world reliability.
 
-### 12.8. Phân biệt fixed, mitigated và unresolved
+### 12.8. Distinguishing fixed, mitigated, and unresolved
 
-Một ticket có thể được phân loại:
+Classify issues accurately:
 
-- **Fixed:** nguyên nhân được xác định và thay đổi có kiểm chứng hợp đồng.
-- **Mitigated:** symptom/risk giảm nhờ biện pháp tạm, root cause chưa loại bỏ.
-- **Cannot reproduce:** chưa tái hiện trong phạm vi thử và thiếu bằng chứng kết luận.
-- **Monitoring:** đã triển khai candidate fix, đang chờ tín hiệu của một lỗi hiếm.
-- **Not a bug/spec change:** hành vi phù hợp hoặc hợp đồng đã được làm rõ.
+- **Fixed:** root cause identified and verified against the contract.
+- **Mitigated:** symptoms/risk reduced via temporary measures while root cause persists.
+- **Cannot reproduce:** not yet reproduced within tested scope, lacking decisive evidence.
+- **Monitoring:** candidate fix deployed, awaiting signals on a rare bug.
+- **Not a bug / spec change:** behavior matches contract or contract was clarified.
 
-Không đóng lỗi rủi ro cao bằng nhãn `fixed` chỉ vì **không còn thấy log lỗi**, đặc biệt nếu logging bị tắt hoặc đổi sampling sau patch.
+Never close high-risk bugs as `fixed` merely because **error logs stopped appearing**, especially if logging was turned off or sampling changed.
 
-### 12.9. Definition of Done cho một bản sửa
+### 12.9. Definition of Done for a bug fix
 
-Mẫu có thể đưa vào PR:
+PR template:
 
 ~~~text
 Issue: <id>
@@ -1774,36 +1774,36 @@ Rollback: <known-good artifact and data-compatibility notes>
 Remaining uncertainties: <stated>
 ~~~
 
-Mục đích không phải tạo thủ tục dài cho mọi typo, mà là **biến quyết định “đã sửa” thành kết luận có thể kiểm tra bởi người khác**.
+The goal is not bureaucracy for every typo, but **turning "fixed" into a claim others can inspect and verify**.
 
-### 12.10. Fix đúng cục bộ nhưng sai tổng thể
+### 12.10. Locally right yet globally broken
 
-Ví dụ một hàm mới xử lý timeouts bằng retry 10 lần và unit test thấy thành công. Nhưng khi production có 1000 requests/s, mỗi request retry 10 lần có thể gây **tải gấp mười**, làm dependency quá tải sâu hơn.
+Suppose a function handles timeouts by retrying 10 times, passing unit tests cleanly. At 1,000 production requests/s, 10x retries amplify load **tenfold**, pushing an overloaded dependency into collapse.
 
-Do đó cần kiểm tra **properties của toàn workflow**: deadline budget, maximum attempts, idempotency, backpressure và tải, không chỉ một function trả value mong muốn.
+Always verify **whole-workflow properties**: deadline budgets, max attempts, idempotency, backpressure, and system load—not just one function's return value.
 
-### 12.11. Regression test sống lâu hơn debug log tạm
+### 12.11. Regression tests outlive temporary debug logs
 
-Một debug log để tìm bug có thể cần xóa/tắt sau điều tra vì privacy/performance. Ngược lại, **regression test đáng tin** nên ở lại codebase để bảo vệ behavior. Đừng giữ log verbose vô hạn chỉ vì sợ bug quay lại; dùng tests, metrics và event logs có chủ đích.
+Temporary debug logs may need removal for privacy or performance after investigation. By contrast, **reliable regression tests** stay in the codebase permanently. Never keep verbose logs forever out of fear a bug might return; rely on tests, metrics, and purposeful event logs.
 
-### 12.12. Công bố hạn chế chưa kiểm thử
+### 12.12. Disclosing untested boundaries
 
 ~~~text
 PASS: 1000 repeated requests, one DB instance, no duplicates.
 NOT TESTED: regional failover, duplicate payment provider webhooks.
 ~~~
 
-Đây là mô tả **trung thực hơn** “đã sửa mọi duplicate bug”. Nếu vùng chưa kiểm chứng có rủi ro lớn, cần kế hoạch bổ sung tests hoặc mitigation trước khi rollout rộng.
+That is far **more honest** than "all retry bugs fixed." If untested paths carry high risk, plan follow-up tests or mitigations before broad rollout.
 
-## 13. Gỡ lỗi đồng thời, mạng và hệ phân tán
+## 13. Debugging concurrency, networks, and distributed systems
 
-### 13.1. Tại sao log thời gian chưa đủ
+### 13.1. Why timestamps alone are insufficient
 
-Hai threads/services có thể thực hiện thao tác đan xen. Timestamps của hai process có thể lệch, log buffers có thể flush trễ, và việc thêm logging có thể **thay scheduler**. Một trace thời gian không phải bằng chứng tuyệt đối về thứ tự read/write nếu không có **version, lock/transaction IDs, sequence hoặc causal links**.
+Threads and services interleave execution. Clocks across processes drift, log buffers flush asynchronously, and adding logs **alters scheduling**. A wall-clock timeline never proves read/write ordering without **versions, lock/transaction IDs, sequence numbers, or causal links**.
 
-### 13.2. Lost update
+### 13.2. Lost updates
 
-Mô hình:
+Model:
 
 ~~~text
 Initial DB counter=10.
@@ -1814,9 +1814,9 @@ B UPDATE counter=11.
 Expected after 2 increments=12; actual=11.
 ~~~
 
-Giả thuyết: hai workers **read–modify–write** mà không có cơ chế atomicity/serialization phù hợp. Log có mục đích nên ghi **logical operation ID, read version, expected version, commit result**. Test cần ép interleaving bằng barrier/test DB transactions.
+Hypothesis: two workers **read–modify–write** without atomicity/serialization. Purposeful logs record **logical operation ID, read version, expected version, commit outcome**. Tests force this interleaving using barriers or competing DB transactions.
 
-Một hướng sửa trong DB hỗ trợ câu lệnh update nguyên tử:
+One DB fix using atomic updates:
 
 ~~~sql
 UPDATE counters
@@ -1824,11 +1824,11 @@ SET value = value + 1
 WHERE id = :counter_id;
 ~~~
 
-Câu lệnh này thay read–modify–write rời nhau bằng update được DB xử lý theo transaction/isolation contract của hệ cụ thể. Nếu invariant phức tạp qua nhiều rows, còn cần transaction/constraint/locking thích hợp; câu SQL **không chứng minh mọi giao dịch đa khóa an toàn**.
+This replaces separate read–modify–write steps with a DB-managed atomic update under its transaction/isolation contract. Multi-row invariants still need explicit transactions, constraints, or locks; one SQL snippet **does not make multi-key transactions safe**.
 
 ### 13.3. Optimistic concurrency control
 
-Một cách tránh stale overwrite là dùng version:
+Prevent stale overwrites with versions:
 
 ~~~sql
 UPDATE items
@@ -1838,9 +1838,9 @@ WHERE id = :item_id
   AND version = :expected_version;
 ~~~
 
-Sau update, kiểm tra **số rows affected**. Nếu 0 có thể là **không tồn tại hoặc version conflict**, cần phân biệt theo contract. Với phiên bản cũ, update nên thất bại thay vì ghi đè im lặng.
+After updating, check **affected row count**. Zero rows means either **missing row or version conflict**—distinguish them per contract so stale updates fail explicitly instead of overwriting silently.
 
-Log có ích:
+Useful log:
 
 ~~~text
 event=item.update_conflict
@@ -1850,32 +1850,32 @@ observed_version=8
 request_id=R2
 ~~~
 
-Không chỉ log `"update failed"`; version giúp thử giả thuyết stale write. Hãy tránh in key gốc nếu nó nhạy cảm.
+Never log just `"update failed"`; version numbers directly test stale-write hypotheses. Avoid logging raw keys if sensitive.
 
-### 13.4. Deadlock khác slow query
+### 13.4. Deadlocks differ from slow queries
 
-Một deadlock có thể xảy ra khi:
+A deadlock occurs when:
 
 ~~~text
-Transaction A giữ lock row 1, đợi row 2.
-Transaction B giữ lock row 2, đợi row 1.
+Transaction A holds lock on row 1, waits for row 2.
+Transaction B holds lock on row 2, waits for row 1.
 ~~~
 
-Hệ DB có thể phát hiện và abort một transaction. Đừng giải thích mọi transaction timeout là “DB bị chậm”. Thu bằng chứng như **deadlock error code, transaction IDs, lock waits, thứ tự truy cập rows**. Sửa có thể cần đổi **lock acquisition order**, giảm transaction scope hoặc retry với backoff nếu contract cho phép.
+The DB detects and aborts one transaction. Never dismiss every transaction timeout as "slow DB." Capture **deadlock error codes, transaction IDs, lock waits, and row-access ordering**. Fixes may standardize **lock acquisition order**, shrink transaction scope, or retry with backoff if permitted.
 
-### 13.5. Heisenbug do logging
+### 13.5. Heisenbugs caused by logging
 
-Một race có thể xảy ra khi hai threads cùng increment một counter thiếu đồng bộ. Sau khi thêm `print()` giữa read/write, lỗi “biến mất” vì I/O lock và scheduling thay đổi.
+A race may strike when two threads increment a shared counter unsafely. Adding `print()` between read and write makes the bug "vanish" due to I/O locks and changed scheduling.
 
-Không kết luận “print sửa race”. Hãy:
+Never conclude "print fixed the race." Instead:
 
-- Xem trạng thái shared mutable.
-- Dùng scheduler/test harness có ràng buộc để ép interleaving.
-- Tạo invariant như **count cuối phải bằng số increments hợp lệ**.
-- Sửa bằng atomicity/locking hoặc message passing phù hợp.
-- Giữ tests có thể phát hiện race dù không thêm logs chậm.
+- Inspect shared mutable state.
+- Use constrained schedulers/test harnesses to force interleavings.
+- Assert invariants like **final count equals valid increment count**.
+- Fix with atomicity, locks, or message passing.
+- Keep tests capable of exposing races without slow debug logs.
 
-### 13.6. Timeout không chứng minh remote operation failed
+### 13.6. Timeouts do not prove remote operations failed
 
 ~~~mermaid
 sequenceDiagram
@@ -1889,25 +1889,25 @@ sequenceDiagram
     C--xS: Timeout
 ~~~
 
-Client thấy timeout nhưng operation **có thể đã commit**. Nếu retry với ID mới, có nguy cơ duplicate. Debug cần **business request ID và durable state query**, không chỉ log “request failed” ở client.
+The client sees a timeout even though the operation **committed**. Retrying with a new ID risks duplicates. Debugging requires **business request IDs and durable state queries**, not just client `"request failed"` logs.
 
-### 13.7. Hypothesis cho duplicate side effects
+### 13.7. Hypothesis for duplicate side effects
 
-H: “Một logical operation không dùng stable idempotency key khi retry.”
+H: "A logical operation failed to reuse a stable idempotency key on retry."
 
 Prediction:
 
-- Hai attempts có cùng business intent nhưng **hai IDs khác nhau**.
-- DB/provider ghi hai side effects.
-- Nếu dùng cùng stable ID có durable deduplication, side effect chỉ xảy ra một lần theo contract.
+- Two attempts share business intent yet carry **two distinct IDs**.
+- DB/provider records two side effects.
+- Using the same stable ID with durable deduplication yields a single side effect per contract.
 
-Experiment nên dùng **mock/sandbox provider hoặc DB test**, không charge tiền thật. Tái hiện response-loss sau commit và thử hai trường hợp ID giống/khác.
+Experiments must use **mock/sandbox providers or test DBs**, never real charges. Reproduce response-loss-after-commit and test both same-ID and new-ID retries.
 
-### 13.8. Retry storm và lỗi lan rộng
+### 13.8. Retry storms and cascading failures
 
-Khi dependency chậm, clients retry đồng loạt. Mỗi request có 3 attempts ở Gateway và 3 attempts ở Service A có thể tạo tối đa **9 attempts** ở dependency dưới theo mô hình nhân attempts.
+When a dependency slows down, clients retry in unison. 3 attempts at Gateway × 3 attempts at Service A produce up to **9 attempts** hitting the downstream dependency under multiplicative retries.
 
-Một log có ích nên chứa:
+Useful log fields:
 
 ~~~text
 event=dependency.retry
@@ -1918,11 +1918,11 @@ deadline_remaining_ms=80
 reason=UPSTREAM_TIMEOUT
 ~~~
 
-Nếu chỉ log mỗi attempt là một `ERROR`, dashboard có thể **đếm 9 lỗi cho một logical request** mà không thấy cơ chế khuếch đại. Cần metric cho both **logical failures** và **attempt failures** với nhãn đúng.
+Logging each attempt as `ERROR` makes dashboards **count 9 errors for one logical request** while hiding retry amplification. Track separate metrics for **logical failures** and **attempt failures**.
 
-### 13.9. Replication lag và stale reads
+### 13.9. Replication lag and stale reads
 
-Trong một hệ primary–replica:
+In a primary–replica setup:
 
 ~~~text
 T1: Primary accepts write status=completed at log position 88.
@@ -1930,82 +1930,82 @@ T2: Client reads Replica B still at log position 86.
 T3: B returns status=pending.
 ~~~
 
-Nếu API hứa read-your-writes, đây là một violation theo contract. Hypothesis: read được route tới replica chưa đạt log position đã xác nhận. Có thể kiểm bằng **commit position, replica applied position, route, read token** thay vì chỉ ghi `"read stale"`.
+If the API promises read-your-writes, this violates the contract. Hypothesis: reads routed to a lagging replica. Verify via **commit position, replica applied position, route, and read tokens** instead of logging `"read stale"`.
 
-Sửa có thể là route read tới leader hoặc replica đủ mốc, chờ catch-up trong deadline, hoặc điều chỉnh **consistency contract và response state** nếu nghiệp vụ cho phép. Không chọn replica nhanh nhất nhưng stale khi API yêu cầu mới nhất.
+Fixes include routing reads to primary or caught-up replicas, waiting within deadlines for catch-up, or adjusting **consistency contracts and UI state** if business allows. Never pick the fastest stale replica when freshness is mandated.
 
-### 13.10. Message duplicate và consumer idempotency
+### 13.10. Message duplicates and consumer idempotency
 
-Một broker at-least-once có thể giao lại event khi ACK mất. Nếu consumer ghi DB xong rồi crash trước ACK, event được xử lý lại là **hành vi hợp lệ của delivery model**.
+At-least-once brokers redeliver events when ACKs are lost. If a consumer commits to DB then crashes before ACKing, redelivery is **normal protocol behavior**.
 
-Test cần gửi **cùng event ID nhiều lần**, kiểm side effect chỉ xảy ra một lần nhờ durable deduplication/transaction. Log phải phân biệt:
+Tests should send **the same event ID multiple times**, checking that side effects run once via durable deduplication/transactions. Logs should distinguish:
 
 ~~~text
 event=consumer.delivery_received event_id=E attempt=2
 event=consumer.duplicate_skipped event_id=E
 ~~~
 
-Không coi mọi duplicate delivery là lỗi broker; lỗi có thể là consumer **không thiết kế idempotency** theo giao nhận đã cam kết.
+Never blame the broker for every duplicate; the fault may be a consumer **missing idempotency** under the promised delivery model.
 
-### 13.11. Không nhầm correlation với consistency
+### 13.11. Do not confuse correlation with consistency
 
-Một trace ID nối được client, API và DB, nhưng không chứng minh **linearizable reads, transactional atomicity hay exactly-once side effects**. Những thuộc tính ấy cần protocol và kiểm chứng riêng. Logs/traces chỉ đưa ra **dấu vết quan sát** trong scope ghi nhận.
+A trace ID links client, API, and DB, yet proves neither **linearizable reads, transactional atomicity, nor exactly-once side effects**. Those require dedicated protocols and verification. Logs and traces provide **observable footprints** only within what was instrumented.
 
-### 13.12. Giới hạn kiểm thử phân tán
+### 13.12. Limits of distributed testing
 
-Một test với hai containers chạy trên một máy có thể tái hiện một số message orders, nhưng không bao phủ **region failure, network partition phức tạp, disk/fsync behavior, clock drift, multi-version rollout**. Báo cáo phải ghi fault model được test.
+Two containers on one laptop reproduce certain message orderings, yet miss **regional failures, complex partitions, disk/fsync durability, clock drift, and mixed-version rollouts**. Reports must state the tested fault model.
 
-Hãy kết hợp **deterministic simulations, integration tests, model checking khi phù hợp và fault injection được cấp phép**. Không dùng kết quả của một happy path test làm bằng chứng safety toàn cluster.
+Combine **deterministic simulations, integration tests, model checking where appropriate, and authorized fault injection**. Never treat a single happy-path test as proof of cluster-wide safety.
 
-### 13.13. Lỗi cạnh tranh tài nguyên có thể nhìn giống bug logic
+### 13.13. Resource contention can masquerade as logic bugs
 
-Một parser trả sai khi memory pressure cao có thể là:
+A parser returning wrong outputs under memory pressure may reflect:
 
-- Code không xử lý allocation failure.
-- Shared state bị sửa bởi worker khác.
-- Timeout khiến trả fallback stale.
-- Input bị truncate trong upstream proxy.
+- Unhandled allocation failures.
+- Shared state corrupted by another worker.
+- Timeouts falling back to stale responses.
+- Truncated payloads from an upstream proxy.
 
-Đo **memory, GC pause, network status, payload length/checksum, exact code path** để phân biệt. Tăng RAM có thể thay symptom nhưng không đảm bảo đúng dữ liệu.
+Measure **memory, GC pauses, network status, payload length/checksums, and exact code paths** to differentiate causes. Adding RAM might shift symptoms without guaranteeing correct outputs.
 
-### 13.14. Tổng kết debug concurrency
+### 13.14. Concurrency debugging summary
 
-Với lỗi đồng thời, hãy chỉ rõ:
+For concurrency bugs, state clearly:
 
-1. **Trạng thái chia sẻ** nào bị truy cập.
-2. Những thao tác nào **cần atomic**.
-3. Interleaving nào gây invariant violation.
-4. Log/trace/DB version nào hỗ trợ lịch đó.
-5. Test nào ép lại lịch đó.
-6. Fix nào làm interleaving xấu **không thể gây vi phạm** theo assumptions.
+1. Which **shared state** is accessed.
+2. Which operations **must be atomic**.
+3. Which interleaving breaks the invariant.
+4. Which logs, traces, or DB versions reveal that schedule.
+5. Which test forces that exact interleaving.
+6. How the fix makes the bad interleaving **impossible to break invariants** under stated assumptions.
 
-Sự biến mất của race sau một lần chạy chậm hơn không tương đương một **lập luận an toàn về mọi lịch thực thi**.
+A race disappearing on one slower run never equals a **safety argument across all schedules**.
 
-## 14. Debug dữ liệu, thời gian, môi trường và biểu diễn
+## 14. Debugging data, time, environments, and representations
 
-### 14.1. Sai khác môi trường
+### 14.1. Environment differences
 
-Một bug chỉ xảy ra ở production có thể do:
+Production-only bugs often trace to:
 
-- Config/feature flag khác.
-- Runtime/OS/library version khác.
-- Locale/timezone khác.
-- File permissions/working directory khác.
-- Data volume hoặc schema migration khác.
-- Traffic pattern, thread count hoặc pool size khác.
+- Different configs or feature flags.
+- Different runtime, OS, or library versions.
+- Different locales or timezones.
+- Different file permissions or working directories.
+- Different data volumes or schema migrations.
+- Different traffic patterns, thread counts, or pool sizes.
 
-Một **environment diff** có kiểm soát thường mang lại giá trị hơn việc thêm `print` vào mọi hàm. Nên ghi **version và các cấu hình không nhạy cảm** theo whitelist, không dump toàn bộ environment variables vì có thể chứa secrets.
+A controlled **environment diff** often beats sprinkling `print` into every function. Compare **versions and allowlisted non-sensitive configs**, never dumping full `os.environ` which may hold secrets.
 
-### 14.2. Encoding và bytes
+### 14.2. Encoding and bytes
 
-Một biểu thức hiển thị giống nhau có thể có **chuỗi Unicode code points khác nhau**, hoặc dữ liệu bị decode sai encoding. Khi cần debug:
+Strings that look identical onscreen can contain **different Unicode code-point sequences**, or bytes decoded with the wrong encoding. To debug:
 
-- Xác định encoding ở boundary.
-- Kiểm tra số bytes, số code points, normalization nếu nghiệp vụ cần.
-- Test với ký tự có dấu/emoji/multibyte.
-- Tránh log raw user text chứa PII.
+- Confirm encoding at boundaries.
+- Inspect byte counts, code-point counts, and normalization where required.
+- Test with accented characters, emojis, and multibyte text.
+- Avoid logging raw PII user text.
 
-Ví dụ:
+Example:
 
 ~~~python
 text = "Tiếng Việt"
@@ -2014,41 +2014,41 @@ assert raw.decode("utf-8") == text
 assert len(raw) >= len(text)
 ~~~
 
-Không dùng `len(text)` thay số bytes để áp giới hạn network payload. Python strings là chuỗi Unicode code points theo representation, còn UTF-8 có byte length khác.
+Never use `len(text)` instead of byte length for network payload limits. Python strings measure code points, whereas UTF-8 byte lengths can be larger.
 
-### 14.3. Số thực và tiền tệ
+### 14.3. Floating-point numbers and currency
 
 ~~~python
 assert 0.1 + 0.2 != 0.3
 ~~~
 
-Điều này minh họa biểu diễn floating-point nhị phân không biểu diễn chính xác mọi số thập phân. Nếu ứng dụng so tiền tệ bằng phép `==` của float hoặc cộng hàng triệu giá trị, cần xét **Decimal/đơn vị nguyên và quy tắc rounding** theo yêu cầu. Không sửa bằng việc tùy ý làm tròn mọi intermediate result nếu đặc tả yêu cầu khác.
+Binary floating-point cannot represent all decimal fractions exactly. Comparing money via float `==` or summing millions of entries calls for **`Decimal`/integer minor units and explicit rounding rules** per specification. Never sprinkle arbitrary intermediate rounding if specs forbid it.
 
-### 14.4. Off-by-one
+### 14.4. Off-by-one errors
 
-Ví dụ:
+Example:
 
 ~~~python
 def has_at_least_n_items(items: list[object], n: int) -> bool:
-    return len(items) > n  # BUG nếu ý nghĩa là "ít nhất n".
+    return len(items) > n  # BUG if meaning is "at least n".
 ~~~
 
-Với `n=3`, danh sách ba phần tử phải trả `True`; code dùng `> 3` lại `False`. Bản sửa `>=` cần test `n-1, n, n+1`, cùng chính sách `n=0` và `n<0`.
+For `n=3`, a 3-item list must return `True`; `> 3` returns `False`. Fixing to `>=` needs tests at `n-1, n, n+1`, plus policies for `n=0` and `n<0`.
 
-### 14.5. Timezone, DST và đồng hồ
+### 14.5. Timezones, DST, and clocks
 
-Một ngày lịch trong múi giờ người dùng không tương đương một khoảng UTC 24 giờ trong mọi trường hợp có **Daylight Saving Time**. Trong hệ thống:
+A calendar day in a user's local timezone is not always 24 UTC hours when **Daylight Saving Time** applies:
 
-- Dùng timestamp có timezone/UTC khi lưu các thời điểm tuyệt đối.
-- Dùng `zoneinfo` hoặc thư viện phù hợp để chuyển **civil time**.
-- Phân biệt **elapsed duration** với **calendar interval**.
-- Kiểm tra ngày/giờ ambiguous/nonexistent trong vùng có DST.
+- Store absolute instants as timezone-aware/UTC timestamps.
+- Use `zoneinfo` or standard libraries for **civil time** conversions.
+- Distinguish **elapsed durations** from **calendar intervals**.
+- Test ambiguous or nonexistent local hours during DST shifts.
 
-Không sửa bug timezone chỉ bằng cộng thêm một giờ cố định, vì quy tắc DST có thể thay theo thời điểm/vùng.
+Never fix timezone bugs by adding a hardcoded 1-hour offset, as DST rules change across regions and years.
 
-### 14.6. Database NULL khác chuỗi rỗng hoặc số 0
+### 14.6. Database NULL differs from empty strings or zero
 
-Một query:
+Query:
 
 ~~~sql
 SELECT *
@@ -2056,7 +2056,7 @@ FROM orders
 WHERE paid_at = NULL;
 ~~~
 
-Trong SQL thông thường, so sánh `= NULL` không tạo `TRUE` theo three-valued logic; dùng `IS NULL` khi tìm các dòng chưa có giá trị:
+In standard SQL three-valued logic, `= NULL` never evaluates to `TRUE`; use `IS NULL` to match missing values:
 
 ~~~sql
 SELECT *
@@ -2064,36 +2064,36 @@ FROM orders
 WHERE paid_at IS NULL;
 ~~~
 
-Nếu lỗi là “không thấy đơn chưa thanh toán”, log cần ghi **query shape, parameters đã redact và row counts**, không log toàn bộ dữ liệu bảng. Kiểm thử phải giữ SQL dialect/DB semantics thực tế.
+When debugging "missing unpaid orders," log **query shapes, redacted parameters, and row counts**, never raw table dumps. Keep tests aligned with real SQL dialect/DB semantics.
 
-### 14.7. Cache và invalidation
+### 14.7. Caching and invalidation
 
-Khi cache sai, cần xác định:
+When caches serve wrong values, inspect:
 
-- Source-of-truth là gì?
-- Cache key được tạo thế nào?
-- Entry version/TTL/last update?
-- Ai invalidate, khi nào so với transaction commit?
-- Có stale-while-revalidate/fallback policy không?
-- Cache là shared hay per process?
+- What is the source of truth?
+- How is the cache key constructed?
+- What are entry version, TTL, and last update time?
+- Who invalidates, and when relative to transaction commit?
+- Is there a stale-while-revalidate or fallback policy?
+- Is the cache shared or per-process?
 
-Chỉ thấy cache hit cao hoặc miss thấp không cho biết **giá trị trả có đủ mới**. Thêm logging của `key_version`, `source_version` theo scope phù hợp giúp phân biệt cache invalidation lỗi với DB chưa commit.
+High cache hit rates do not prove **freshness**. Logging `key_version` and `source_version` within scoped tests separates broken invalidation from uncommitted DB writes.
 
-### 14.8. Input bị sửa giữa các lớp
+### 14.8. Inputs mutated between layers
 
-Một proxy có thể nén/giải nén, giới hạn body size hoặc thay headers; serializer có thể đổi `null` thành missing field; DB driver có thể chuyển integer thành decimal/string tùy mapping.
+Proxies may compress/decompress, cap body sizes, or rewrite headers; serializers may turn `null` into omitted fields; DB drivers may coerce ints to strings or decimals.
 
-Nếu lỗi “input đã bị thay”, hãy đo **input length/type/schema/checksum ở boundary** với dữ liệu giả an toàn, không dump raw PII. Xác định **first bad representation** giống cách tìm first bad state.
+To debug "input changed in transit," check **length, type, schema, and checksums at boundaries** using safe synthetic data rather than dumping raw PII. Locate the **first bad representation**, just like locating the first bad state.
 
-### 14.9. Những biến môi trường có thể bí mật
+### 14.9. Environment variables can contain secrets
 
-Không ghi:
+Never log:
 
 ~~~text
 logger.debug("env=%s", os.environ)
 ~~~
 
-trong production vì `os.environ` có thể chứa API keys, DB passwords, tokens hoặc identifiers. Thay bằng:
+in production, since `os.environ` often holds API keys, DB passwords, tokens, or private identifiers. Instead:
 
 ~~~python
 config_summary = {
@@ -2104,48 +2104,48 @@ config_summary = {
 logger.info("config.summary %s", config_summary)
 ~~~
 
-Đây là ví dụ whitelist các trường không nhạy cảm; trong hệ thật, ngay cả metadata môi trường cũng cần được đánh giá theo chính sách threat model.
+This allowlists non-sensitive fields; in real systems, evaluate even environment metadata against your threat model.
 
-### 14.10. Thay đổi dependency có thể tạo regression
+### 14.10. Dependency updates can cause regressions
 
-Khi bug xuất hiện sau nâng package:
+When bugs appear after upgrading a package:
 
-1. Xác minh **resolved version** và lockfile.
-2. Xem changelog/breaking changes có liên quan.
-3. Lập test chạy với hai versions trong lab.
-4. Xác định behavior diff.
-5. Không downgrade bất chấp security advisory nếu bản cũ có vấn đề nghiêm trọng.
-6. Đề xuất compatibility fix hoặc bản đã được xác minh phù hợp.
+1. Confirm **resolved versions** and lockfiles.
+2. Read relevant changelogs and breaking changes.
+3. Run tests against both versions in a lab.
+4. Pinpoint the behavioral diff.
+5. Never downgrade past critical security advisories blindly.
+6. Apply a compatibility fix or verified package version.
 
-Một build PASS chỉ chứng minh compile/test đã qua trong scope, chưa chắc mọi runtime paths với package mới tương thích.
+A passing build only proves compilation/tests passed in scope, not compatibility across every runtime path.
 
-### 14.11. Dùng diff có trọng điểm
+### 14.11. Use targeted diffs
 
-Nếu hai environments khác hàng trăm biến, đừng đưa toàn bộ secrets ra một diff công khai. Có thể so **allowlisted config keys, version hashes, feature flags, runtime versions, schema versions** và các phép kiểm tra thiếu an toàn. Khi cần so secret rotation, ghi **trạng thái/phiên bản secret** trong hệ quản lý bảo mật thay vì giá trị secret.
+When two environments differ in hundreds of variables, never expose secrets in public diffs. Compare **allowlisted config keys, version hashes, feature flags, runtime versions, schema versions**, and safety checks. For secret rotation checks, inspect **secret version/status metadata** in your secret manager rather than secret values.
 
-### 14.12. Bản sửa biểu diễn cần giữ contract
+### 14.12. Representation fixes must preserve data contracts
 
-Sửa encode từ Latin-1 sang UTF-8 có thể đúng cho text hiện đại, nhưng nếu dữ liệu legacy đã lưu bytes theo encoding cũ, chỉ thay decoder sẽ tạo ký tự sai. Cần **data migration, backward compatibility và tests với historical fixtures**; không “sửa” bằng cách bỏ dữ liệu không parse được.
+Switching decoders from Latin-1 to UTF-8 suits modern text, yet corrupts legacy bytes still stored in the old encoding. Plan **data migrations, backward compatibility, and historical fixtures**; never "fix" decoding errors by silently dropping unparseable records.
 
-## 15. Điều tra sự cố thực tế: ưu tiên an toàn và giữ bằng chứng
+## 15. Live incident investigation: prioritizing safety and preserving evidence
 
-### 15.1. Không phải mọi bug đều có thể xử lý theo tốc độ bình thường
+### 15.1. Not every bug moves at normal sprint speed
 
-Một lỗi UI hiển thị khoảng trắng có thể sửa theo sprint. Nhưng lỗi mất dữ liệu, xử lý thanh toán trùng, rò secrets hoặc dịch vụ không phục vụ được nhiều người cần **incident response** và ưu tiên containment.
+A whitespace glitch in UI can wait for a sprint. Data loss, duplicate payments, leaked secrets, or broad outages require **incident response** and immediate containment.
 
-Một cách xếp phạm vi:
+A scoping guide:
 
-| Loại sự cố | Câu hỏi trước tiên |
+| Incident category | First question |
 | --- | --- |
-| UI cosmetic | Ảnh hưởng người dùng nào, có workaround không? |
-| Business correctness | Có vi phạm invariant hoặc tính tiền sai không? |
-| Data integrity | Có dữ liệu bị mất/hỏng và phải giữ bằng chứng không? |
-| Security/privacy | Có lộ secret/PII, phải cô lập/revoke access không? |
-| Availability/performance | Có user-facing SLO đang bị ảnh hưởng không? |
+| UI cosmetic | Which users are affected, and is there a workaround? |
+| Business correctness | Are invariants violated or money miscalculated? |
+| Data integrity | Is data being lost/corrupted, and must evidence be preserved? |
+| Security/privacy | Are secrets/PII exposed; must access be isolated/revoked? |
+| Availability/performance | Are user-facing SLOs actively breached? |
 
-Sự phân loại không phải chính sách severity tuyệt đối; phải xem **phạm vi ảnh hưởng và rủi ro thực tế**.
+Categories are not rigid severity rules; evaluate **actual blast radius and real risk**.
 
-### 15.2. Một vòng điều tra production có kiểm soát
+### 15.2. A controlled production investigation loop
 
 ~~~mermaid
 flowchart TD
@@ -2159,142 +2159,142 @@ flowchart TD
     H --> I["Post-incident review"]
 ~~~
 
-Không phải cứ “ưu tiên log đầy đủ trước” trong mọi incident: nếu có **lỗ hổng đang bị khai thác hoặc rò dữ liệu**, cần containment theo quy trình an toàn để giảm thiệt hại, đồng thời bảo tồn bằng chứng hợp lý.
+"Turn on full logging first" is not right for every incident: if **an active exploit or data leak** is underway, contain damage safely first while preserving forensic evidence reasonably.
 
-### 15.3. Đặt ownership và đường ra quyết định
+### 15.3. Establish ownership and decision paths
 
-Một incident hữu ích có:
+Effective incident response assigns:
 
-- **Incident owner** điều phối ưu tiên/quyết định.
-- **Investigator** kiểm tra evidence và hypotheses.
-- **Fix owner** chuẩn bị thay đổi có test.
-- **Communicator** cập nhật ảnh hưởng/trạng thái theo quy tắc.
-- **Reviewer/approver** xem những thay đổi production nguy hiểm.
+- **Incident owner:** coordinates priorities and decisions.
+- **Investigator:** examines evidence and tests hypotheses.
+- **Fix owner:** prepares tested remediations.
+- **Communicator:** shares impact and status updates per policy.
+- **Reviewer/approver:** gates risky production changes.
 
-Trong nhóm nhỏ một người có thể đảm nhiệm nhiều vai, nhưng cần tránh mọi người cùng sửa config trên production **không có ghi nhận thay đổi**.
+In small teams one person may wear multiple hats, yet never let people edit production configs simultaneously **without recording changes**.
 
-### 15.4. Incident timeline có ba loại thông tin
+### 15.4. Incident timelines separate three types of entries
 
 ~~~text
-09:00:00  OBSERVED  P99 /orders tăng 300ms→1500ms.
-09:01:10  OBSERVED  Connection pool wait tăng.
-09:02:00  CHANGE    Bật circuit breaker mitigation.
-09:02:30  OBSERVED  HTTP 5xx giảm, nhưng payment pending tăng.
-09:03:00  HYPOTHESIS Retry amplification từ tầng Gateway.
-09:04:00  TEST      Lab fault injection tái hiện 9 attempts/call.
-09:10:00  CHANGE    Giới hạn retry owner theo bản hotfix đã review.
-09:13:00  OBSERVED  Attempts/logical request về ngưỡng expected.
+09:00:00  OBSERVED  P99 /orders rises 300ms→1500ms.
+09:01:10  OBSERVED  Connection pool wait increases.
+09:02:00  CHANGE    Enabled circuit breaker mitigation.
+09:02:30  OBSERVED  HTTP 5xx drops, yet payment pending rises.
+09:03:00  HYPOTHESIS Retry amplification from Gateway layer.
+09:04:00  TEST      Lab fault injection reproduces 9 attempts/call.
+09:10:00  CHANGE    Scoped retry owner via reviewed hotfix.
+09:13:00  OBSERVED  Attempts/logical request returns to expected threshold.
 ~~~
 
-Đây là timeline **minh họa**, không phải sự kiện thực. Phân biệt **OBSERVED, CHANGE, HYPOTHESIS, TEST** ngăn sự lẫn lộn giữa bằng chứng và lời kể.
+This timeline is **illustrative**, not a real incident. Tagging **OBSERVED, CHANGE, HYPOTHESIS, TEST** stops speculation from masquerading as fact.
 
-### 15.5. Điều tra không nên tự làm lỗi nặng hơn
+### 15.5. Investigations must not worsen the outage
 
-Rủi ro từ debugging production:
+Hazards of live production debugging:
 
-- Bật DEBUG logs trên toàn cluster gây I/O saturation.
-- Dump memory chứa secrets/PII.
-- Chạy query full-table scan trên database đang bão hòa.
-- Dùng `SELECT ... FOR UPDATE` để “xem thử” rồi giữ lock lâu.
-- Restart voters đồng loạt làm mất quorum.
-- Thử lại payment với ID mới gây double charge.
+- Enabling `DEBUG` logs cluster-wide, saturating I/O.
+- Taking memory dumps exposing secrets or PII.
+- Running full-table scan queries on an overloaded database.
+- Running `SELECT ... FOR UPDATE` "just to peek" and holding locks.
+- Restarting consensus nodes simultaneously and breaking quorum.
+- Retrying payments with fresh IDs, causing double charges.
 
-Trước phép thử có tác động, cần đánh giá **load, authorization, dữ liệu, khả năng rollback và phương án thu bằng chứng ít xâm lấn**.
+Before any impactful action, evaluate **load, authorization, data impact, rollback safety, and low-intrusion evidence collection**.
 
-### 15.6. Canary với điều kiện dừng
+### 15.6. Canary rollouts with stop conditions
 
-Một bản sửa có thể được bật cho 1% traffic theo kế hoạch đã duyệt. Phải quyết định trước:
+A fix can roll out to 1% of traffic under an approved plan. Define upfront:
 
-- Metric/trace/log nào quan sát?
-- So với baseline/control ở cùng điều kiện ra sao?
-- Mức tăng error rate/latency nào phải dừng?
-- Business invariant nào **không được vi phạm dù tỷ lệ nhỏ**?
-- Ai có quyền rollback/disable?
-- Artifact nào là **known-good** và có tương thích dữ liệu không?
+- Which metrics, traces, and logs are monitored?
+- How are they compared against baseline/control under matched conditions?
+- Which error-rate or latency spike triggers an immediate halt?
+- Which business invariants **must never break even at tiny volume**?
+- Who holds authority to roll back or disable?
+- Which artifact is **known-good**, and is it data-compatible?
 
-Không để 1% traffic đồng nghĩa **có thể thử lỗi tiền tệ trên người dùng thật**. Với rủi ro cao, cần test trước bằng sandbox/staging và kiểm soát riêng.
+Never treat 1% traffic as permission **to experiment with financial bugs on live users**. For high-risk fixes, test in sandboxes/staging first with dedicated guardrails.
 
-### 15.7. Monitor “root mechanism” không chỉ triệu chứng
+### 15.7. Monitor the "root mechanism," not only symptoms
 
-Nếu bug do retry storm, sau fix không chỉ theo dõi `5xx rate` mà còn:
+If an outage stemmed from a retry storm, post-fix monitoring must watch more than `5xx rate`:
 
 - Attempts per logical request.
 - Retry budget exhaustion.
-- Dependency queue wait.
-- Request timeout rate.
-- Circuit breaker state.
-- Business completion latency.
+- Dependency queue waits.
+- Request timeout rates.
+- Circuit-breaker states.
+- End-to-end business completion latency.
 
-5xx có thể giảm vì lỗi được biến thành `pending`, trong khi backlog tăng nguy hiểm. Một phép sửa tốt phải làm **cơ chế khuếch đại biến mất/được giới hạn**, không chỉ thay một status code.
+5xx rates may fall simply because failures turned into `pending` backlogs. A solid fix **eliminates or bounds the amplification mechanism**, not merely one HTTP status code.
 
-### 15.8. Khi dữ liệu đã sai cần reconciliation
+### 15.8. Corrupted data requires reconciliation
 
-Nếu đã phát sinh duplicate orders hoặc bị ghi sai trạng thái, sửa code **không tự sửa historical rows**. Cần:
+If duplicate orders or corrupted states already occurred, fixing code **does not repair historical rows**. Steps:
 
-1. Xác định phạm vi/time window và IDs bị ảnh hưởng.
-2. Đối chiếu với nguồn trạng thái có thẩm quyền.
-3. Quyết định xử lý theo business rules.
-4. Chạy migration/reconciliation có tính idempotent trong môi trường được kiểm soát.
-5. Audit mỗi thay đổi và xác minh không làm hỏng trạng thái khác.
+1. Identify the exact affected time window and IDs.
+2. Reconcile against authoritative sources of truth.
+3. Decide remediation per business rules.
+4. Run idempotent migration/reconciliation scripts in a controlled environment.
+5. Audit every mutation and verify intact surrounding state.
 
-Không tự xóa duplicates trong production dựa vào một câu query chưa được review; có thể có đơn hợp lệ có vẻ giống nhau nhưng là giao dịch khác.
+Never delete apparent duplicates in production using an unreviewed ad-hoc query; two similar-looking orders made seconds apart can be genuine transactions.
 
-### 15.9. Postmortem không phải tìm người để trách
+### 15.9. Postmortems focus on systems, not blame
 
-Một post-incident review nên giải thích:
+A post-incident review should document:
 
-- Customer impact và timeline.
-- Technical mechanism/root cause.
-- Trigger và contributing factors.
-- Detection/recovery time và blind spots.
-- Điều gì đã làm tốt/chưa tốt trong response.
-- Code/test/observability/architecture actions cụ thể.
-- Owner, due date và cách xác minh action hoàn tất.
+- Customer impact and timeline.
+- Technical mechanism / root cause.
+- Triggers and contributing factors.
+- Detection/recovery duration and blind spots.
+- What went well and what went poorly during response.
+- Concrete code, test, observability, and architectural action items.
+- Owners, due dates, and completion verification criteria.
 
-Tập trung vào **cơ chế và controls** giúp tránh lặp lại lỗi; chỉ nói “developer bất cẩn” ít tạo ra một biện pháp phòng ngừa có thể kiểm chứng.
+Focus on **mechanisms and controls** preventing recurrence; blaming a "careless developer" produces zero verifiable safeguards.
 
-### 15.10. Giao tiếp trạng thái cần độ chắc chắn
+### 15.10. Status communication must reflect certainty
 
-Không nên thông báo “đã khắc phục hoàn toàn” khi mới bật mitigation. Có thể tách:
+Avoid declaring "fully resolved" right after toggling a mitigation. Separate states:
 
 ~~~text
-Detected: triệu chứng được xác nhận.
-Investigating: có hypotheses, chưa kết luận.
-Mitigated: ảnh hưởng đã giảm, root cause chưa chắc đã loại.
-Fix deployed: bản sửa được triển khai trên phạm vi xác định.
-Monitoring: đang quan sát SLO/invariants.
-Resolved: điều kiện đóng theo quy trình được đáp ứng.
+Detected: symptom confirmed.
+Investigating: hypotheses active, inconclusive.
+Mitigated: impact reduced, root cause may persist.
+Fix deployed: patch rolled out to defined scope.
+Monitoring: watching SLOs/invariants.
+Resolved: closure criteria satisfied per process.
 ~~~
 
-Không phải mọi tổ chức dùng cùng status names; điều cốt lõi là **mỗi trạng thái gắn với bằng chứng và phạm vi**.
+Organizations use varying labels; the core principle is **tying every status claim to verified evidence and scope**.
 
-### 15.11. Log an toàn trong điều tra security
+### 15.11. Safe log handling in security investigations
 
-Khi nghi compromise, không tự đưa evidence logs vào một dịch vụ bên ngoài chưa được phê duyệt. Cần:
+When suspecting compromise, never upload evidence logs to unapproved third-party tools. Instead:
 
-- Bảo toàn bằng chứng, metadata, access logs theo incident process.
-- Hạn chế truy cập logs chứa credentials/PII.
-- Không chạy payload độc hại để “xem nó làm gì” trên máy production/developer có secrets.
-- Dùng isolated sandbox/investigation environment khi cần.
-- Hợp tác với người phụ trách security/forensics nếu phạm vi vượt năng lực nhóm.
+- Preserve evidence, metadata, and access logs per security incident procedures.
+- Restrict access to logs holding credentials or PII.
+- Never run malicious payloads "to see what happens" on production or secret-holding developer machines.
+- Use isolated sandboxes or forensic environments when needed.
+- Partner with security/forensics specialists when scope exceeds team expertise.
 
-### 15.12. Chi phí sửa một lần và chi phí bảo trì
+### 15.12. One-time fix cost vs. ongoing maintenance cost
 
-Một fix cần:
+Every fix needs:
 
-- Regression test để bảo vệ behavior.
-- Monitoring phù hợp để phát hiện sớm.
-- Documentation về contract/threat model khi cần.
-- Cleanup debug logs và feature flags tạm.
-- Kiểm soát việc rollback/deploy.
+- Regression tests protecting behavior.
+- Appropriate monitoring for early detection.
+- Documentation updates for contracts or threat models where needed.
+- Cleanup of temporary debug logs and feature flags.
+- Safe deployment and rollback readiness.
 
-Nếu code đã sửa nhưng **test không giữ, logs quá ồn và alert không được cập nhật**, chi phí sự cố tương tự có thể lặp lại ở lần triển khai sau.
+If code was patched yet **tests are missing, logs stay noisy, and alerts remain unconfigured**, similar incidents will recur at future releases.
 
-## 16. Ví dụ đầy đủ: truy tìm lỗi tạo đơn hàng trùng khi retry
+## 16. Complete example: tracking down duplicate orders on retry
 
-### 16.1. Bài toán và bất biến
+### 16.1. Problem and invariant
 
-Một API:
+An API:
 
 ~~~text
 POST /orders
@@ -2302,44 +2302,44 @@ Input: request_id, product_id, quantity
 Output: order_id, processing_status
 ~~~
 
-Hợp đồng giả định:
+Assumed contract:
 
-- `request_id` định danh **một logical operation** trong phạm vi customer/tenant.
-- Gửi lại **cùng ID + cùng payload** không tạo order thứ hai.
-- Gửi cùng ID nhưng payload khác phải báo **conflict**, không âm thầm xử lý yêu cầu mới.
-- Một request có thể nhận **unknown/pending** khi timeout; có API tra kết quả bằng ID.
+- `request_id` identifies **one logical operation** within a customer/tenant scope.
+- Resending **the same ID + same payload** must not create a second order.
+- Resending the same ID with a different payload must return **conflict**, never silently overwriting or creating a new order.
+- A request may observe **unknown/pending** on timeout; a lookup API fetches status by ID.
 
-Bất biến:
+Invariant:
 
 \[
 \forall k,\ \mathrm{countCommittedOrders}(k)\le1.
 \]
 
-Đây là **mô hình lab**, không phải lời hứa rằng một endpoint thực nào có behavior tương tự.
+This is a **lab model**, not a promise about any specific live endpoint.
 
-### 16.2. Symptom đầu tiên
+### 16.2. Initial symptom
 
-Khách hàng báo có hai orders sau khi app hiển thị “kết nối gián đoạn”. Log client:
+A customer reports two orders after the app displayed "connection interrupted." Client logs:
 
 ~~~text
 attempt=1 request_id=REQ-A result=timeout
 attempt=2 request_id=REQ-B result=success
 ~~~
 
-DB inventory sau đó có hai orders cùng product/quantity, nhưng khác `request_id`. Có thể là **hai lần người dùng chủ động bấm**; cũng có thể là retry không giữ stable ID. Chưa có đủ bằng chứng chỉ từ hai rows tương tự.
+The DB shows two orders with matching product/quantity yet different `request_id`s. It could be **two intentional user clicks**, or a retry failing to preserve a stable ID. Two similar rows alone are not conclusive.
 
-### 16.3. Liệt kê giả thuyết cạnh tranh
+### 16.3. Listing competing hypotheses
 
-- \(H_1\): client retry tạo request ID mới mỗi lần.
-- \(H_2\): client giữ ID nhưng server không dùng unique constraint.
-- \(H_3\): broker giao duplicate event và consumer không deduplicate.
-- \(H_4\): user thật sự chủ động tạo hai logical orders riêng.
+- \(H_1\): client retries generate a new request ID per attempt.
+- \(H_2\): client preserves IDs, yet the server lacks a uniqueness constraint.
+- \(H_3\): broker delivers duplicate events and consumer lacks deduplication.
+- \(H_4\): user genuinely submitted two separate logical orders.
 
-**Cần phân biệt** một duplicate về nghiệp vụ với hai giao dịch hợp lệ, không được xóa rows chỉ vì cùng product và thời điểm gần nhau.
+**Distinguish** business duplicates from two valid transactions—never delete rows purely for matching products and close timestamps.
 
-### 16.4. Thu log có mục đích
+### 16.4. Collecting purposeful logs
 
-Đề xuất sự kiện:
+Proposed events:
 
 ~~~text
 event=order.request_received
@@ -2358,35 +2358,35 @@ attempt_id=A1
 result=connection_closed
 ~~~
 
-**Payload fingerprint** là một mã đại diện có chính sách phù hợp; nếu input thấp entropy chứa PII, hash không key có thể bị suy ngược bằng từ điển. Không cần log raw customer data để phân biệt payload giống/khác.
+**Payload fingerprint** follows privacy policy; if low-entropy inputs carry PII, unkeyed hashes can be reversed via dictionary lookup. Never log raw customer payloads merely to compare payload equality.
 
-### 16.5. Dự đoán của từng hypothesis
+### 16.5. Predictions per hypothesis
 
-| Hypothesis | Dấu hiệu dự đoán |
+| Hypothesis | Predicted evidence |
 | --- | --- |
-| H1 | Hai attempts được liên kết với một user action nhưng dùng hai logical IDs |
-| H2 | Hai rows cùng logical ID hoặc concurrent insert conflict bị xử lý sai |
-| H3 | Broker event ID xuất hiện nhiều lần, side effect được commit nhiều lần |
-| H4 | Có hai user actions độc lập, IDs và intents hợp lệ |
+| H1 | Two attempts tied to one UI action carry two distinct logical IDs |
+| H2 | Two DB rows share one logical ID, or concurrent insert conflict is mishandled |
+| H3 | Same broker event ID appears multiple times and commits side effects repeatedly |
+| H4 | Two distinct user actions with valid separate IDs and intents |
 
-Nếu log shows hai ID phát sinh từ **cùng UI action ID** và client retry helper luôn gọi `new_request_id()`, \(H_1\) có bằng chứng mạnh. Tuy vậy server vẫn nên có **idempotency protection** vì client có thể khác hoặc mạng gửi trùng.
+If logs show two IDs emitted from **the same UI action ID** and the retry helper calls `new_request_id()`, \(H_1\) gains strong backing. Still, the server needs **idempotency enforcement** against varied clients or network retries.
 
-### 16.6. Test tái hiện response loss
+### 16.6. Test reproducing response loss
 
-Một harness trong lab:
+A lab harness:
 
 ~~~text
-1. Seed DB empty.
-2. Client gửi create order với logical ID K.
-3. Server COMMIT order K thành công.
-4. Test harness cắt response cho client.
-5. Client retry cùng intended operation K.
-6. Query DB bằng K và kiểm count + payload.
+1. Seed empty DB.
+2. Client sends create-order with logical ID K.
+3. Server COMMITs order K successfully.
+4. Test harness drops response before client receives it.
+5. Client retries the same intended operation K.
+6. Query DB by K and verify row count and payload.
 ~~~
 
-Expected \(\mathrm{countCommittedOrders}(K)=1\). Nếu test harness tạo ID mới cho step 5, nó đang kiểm **bug của client identity strategy**, không còn kiểm server deduplication theo cùng key. Nên có **hai tests riêng** cho client giữ ID và server xử lý duplicate ID.
+Expected \(\mathrm{countCommittedOrders}(K)=1\). If step 5 generates a new ID, the test exercises **the client identity bug**, not server deduplication for the same key. Maintain **two separate tests** for client ID preservation and server key deduplication.
 
-### 16.7. Một implementation lỗi trong môi trường tuần tự
+### 16.7. A buggy sequential model
 
 ~~~python
 class BuggyOrderStore:
@@ -2407,12 +2407,12 @@ class BuggyOrderStore:
 store = BuggyOrderStore()
 store.create("K", "P", 1)
 store.create("K", "P", 1)
-assert len(store.orders) == 2  # Vi phạm invariant của lab.
+assert len(store.orders) == 2  # Violates lab invariant.
 ~~~
 
-Bug là **không kiểm tra logical ID trước side effect**, chưa liên quan network hay DB; demonstration cho thấy vấn đề ngay ở mô hình tuần tự.
+The bug is **skipping logical ID checks before side effects**, independent of networks or DBs; the sequential model exposes the flaw immediately.
 
-### 16.8. Sửa mô hình local với dữ liệu đã lưu
+### 16.8. Fixing the local model with persisted lookup
 
 ~~~python
 class ToyIdempotentOrderStore:
@@ -2447,42 +2447,42 @@ assert first == second
 assert len(store.orders_by_request) == 1
 ~~~
 
-Hạn chế quan trọng: đây là **object lưu trong bộ nhớ một process và xử lý tuần tự**. Hai processes với hai dict riêng hoặc crash/restart sẽ làm deduplication không bền; không dùng toy code để khẳng định exactly-once payment/order trên production.
+Critical limitation: this runs **in-memory within a single sequential process**. Two processes with separate dicts or process restarts break deduplication; never cite toy code as proof of production exactly-once orders/payments.
 
-### 16.9. Một hướng thiết kế production
+### 16.9. A production design direction
 
-Trong DB transactional được cấu hình phù hợp:
+In a properly configured transactional DB:
 
-1. Dùng `(tenant_id, request_id)` làm unique key cho logical request.
-2. Gắn **payload identity/hash theo chính sách** và status/result được lưu bền.
-3. Thực hiện **claim request ID và create order trong cùng transaction** hoặc workflow có invariant tương đương.
-4. Concurrent retries phải nhận cùng result/pending hoặc conflict theo contract.
-5. Gửi side effects ngoài DB qua outbox/worker idempotent, không gọi payment provider tùy tiện hai lần.
-6. Khi client timeout, tra lại bằng ID; không kết luận rollback.
+1. Enforce `(tenant_id, request_id)` as a unique key for logical requests.
+2. Store **policy-compliant payload identity/hash** alongside durable status/result.
+3. Perform **request-ID claim and order creation inside the same transaction** or an invariant-equivalent workflow.
+4. Concurrent retries must receive the stored result, pending state, or conflict error per contract.
+5. Dispatch external side effects via transactional outbox + idempotent workers, never calling payment providers twice blindly.
+6. On client timeout, query status by ID rather than assuming rollback.
 
-**Unique constraint trên order ID thôi chưa đủ** nếu mỗi retry tạo order ID mới. Cần unique key nằm ở **logical operation boundary**.
+**A unique constraint on order ID alone is insufficient** if every retry invents a fresh order ID. Uniqueness must anchor on the **logical operation boundary**.
 
-### 16.10. Regression test phân tầng
+### 16.10. Layered regression tests
 
 | Test | Setup | Assertion |
 | --- | --- | --- |
-| Unit toy store | Cùng ID hai lần | Một record/result |
-| Payload conflict | Cùng ID, khác quantity | Reject conflict |
-| DB integration | Hai transactions đồng thời cùng ID | Một committed order |
-| Response loss | Commit rồi drop response | Retry không tạo record mới |
-| Broker duplicate | Event ID delivered twice | Side effect không lặp |
-| Process restart | Retry sau restart | Durable result vẫn được nhận diện |
-| Canary monitoring | Traffic thật theo policy | Duplicate business ID violations = 0 |
+| Unit toy store | Same ID twice | One record/result |
+| Payload conflict | Same ID, different quantity | Reject conflict |
+| DB integration | Two concurrent transactions, same ID | One committed order |
+| Response loss | Commit then drop response | Retry creates no new row |
+| Broker duplicate | Event ID delivered twice | Side effects do not repeat |
+| Process restart | Retry after restart | Durable result still recognized |
+| Canary monitoring | Real traffic per policy | Duplicate business ID violations = 0 |
 
-Không tự chạy payment requests thật khi test; dùng sandbox/test doubles được phép.
+Never send live payment requests in tests; use authorized sandboxes and test doubles.
 
-### 16.11. Kiểm chứng không lạm dụng logs
+### 16.11. Verify state without over-relying on logs
 
-Ngay cả khi `order.db_commit` log biến mất, cần kiểm **database rows và source-of-truth state**. Nếu log bị sampling hoặc exporter drop, một số commits không xuất hiện trong log nhưng vẫn có thật. Với invariant nghiêm trọng, cần transaction constraints và reconciliation/audit, không dựa toàn bộ vào log aggregator.
+Even if an `order.db_commit` log disappears, verify **database rows and authoritative state**. When logs are sampled or dropped by shippers, real commits vanish from log views. For critical invariants, rely on transaction constraints and state reconciliation—not log aggregators alone.
 
-### 16.12. Viết kết luận có phạm vi
+### 16.12. Writing scoped conclusions
 
-Một báo cáo kỹ thuật tốt:
+A strong technical summary:
 
 ~~~text
 Root mechanism:
@@ -2506,45 +2506,45 @@ Limitations:
   Multi-region failover and external provider webhooks require separate tests.
 ~~~
 
-Đừng ghi “đã chữa mọi lỗi retry” nếu chưa kiểm mọi delivery/commit path. **Một bản sửa được tin cậy là bản sửa có cơ chế, bằng chứng và giới hạn được công bố.**
+Never write "all retry bugs fixed" without testing every delivery and commit path. **A trustworthy fix states mechanism, evidence, and tested boundaries.**
 
-## 17. Quy trình thực hành hằng ngày và bàn giao bằng chứng
+## 17. Daily engineering workflow and handing off evidence
 
-### 17.1. Một vòng debug 10 bước
+### 17.1. A 10-step debugging loop
 
-Một nhóm có thể dùng khung sau khi nhận bug:
+Teams can follow this framework when triaging bugs:
 
-1. **Định nghĩa failure:** expected vs actual, độ nghiêm trọng, điều kiện kích hoạt.
-2. **Xác định phạm vi:** version, môi trường, affected users, đường nghiệp vụ.
-3. **Thu bằng chứng ban đầu:** error/trace/request IDs, logs, metrics và code path.
-4. **Tái hiện:** tạo input/state/test harness nhỏ nhưng giữ điều kiện cần.
-5. **Đặt tối thiểu hai giả thuyết khi phù hợp:** cơ chế, prediction, falsifier.
-6. **Chọn phép thử:** giá trị phân biệt cao, rủi ro thấp, ghi kết quả.
-7. **Tìm first bad state/branch:** liên kết input tới invariant violation.
-8. **Sửa nhỏ và rõ:** thay cơ chế sai, không chỉ che symptom.
-9. **Kiểm chứng:** red-before/green-after, boundary/regression, integration/fault path.
-10. **Triển khai và theo dõi:** đúng artifact, canary, outcome/SLO, cleanup và record.
+1. **Define the failure:** expected vs. actual, severity, trigger conditions.
+2. **Determine scope:** version, environment, impacted users, business paths.
+3. **Gather initial evidence:** error/trace/request IDs, logs, metrics, code paths.
+4. **Reproduce:** minimal input/state/harness preserving required conditions.
+5. **Form at least two hypotheses when sensible:** mechanism, prediction, falsifier.
+6. **Pick experiments:** high discriminating value, low risk; log outcomes.
+7. **Locate first bad state/branch:** link input to invariant violation.
+8. **Make a small, clear fix:** repair the faulty mechanism instead of masking symptoms.
+9. **Verify:** red-before/green-after, boundary/regression, integration/fault paths.
+10. **Deploy and monitor:** exact artifact, canary, outcome/SLO checks, cleanup, documentation.
 
-Khung này **không có nghĩa mọi bug đơn giản phải làm đủ 10 buổi họp**. Nó là chuỗi suy luận có thể thu gọn, nhưng không nên bỏ **bằng chứng và kiểm chứng** ở lỗi quan trọng.
+This framework **does not mean every typo needs ten meetings**. It is a reasoning sequence that compresses cleanly for simple bugs while preserving **evidence and verification** for critical ones.
 
-### 17.2. Chọn công cụ theo câu hỏi
+### 17.2. Matching tools to questions
 
-| Câu hỏi | Công cụ/biện pháp thường hữu ích | Cạm bẫy |
+| Question | Helpful tool / method | Pitfall |
 | --- | --- | --- |
-| Dòng nào raise exception? | Stack trace, debugger | Exception có thể là hậu quả |
-| Input nào kích hoạt? | Deterministic fixture, property-based test | Fixture mất điều kiện lỗi |
-| Biến lệch ở đâu? | Boundary logs, assertions, watch expressions | Log quá nhiều/thay timing |
-| Request chậm ở dịch vụ nào? | Distributed tracing, latency metrics | Span chậm không chắc root cause |
-| Vì sao workflow retry? | Attempt/logical IDs + retry reason | Đếm attempts như logical errors |
-| State bị ghi đè lúc nào? | DB versions, transaction/audit logs | Wall-clock ordering không đủ |
-| Bug bắt đầu từ commit nào? | Version bisection/test harness | Flaky/non-monotonic test |
-| Lỗi ngẫu nhiên? | Repeated trials, deterministic scheduler | Một lần PASS không chứng minh |
-| Fix có đúng không? | Regression test + invariant proof | Test oracle từ chính code lỗi |
-| Production đã chạy fix? | Artifact/deployment inventory | Chỉ nhìn merge status |
+| Which line threw the exception? | Stack trace, debugger | Exception site may be downstream effect |
+| Which input triggers it? | Deterministic fixture, property-based test | Fixture may omit real trigger |
+| Where did the variable diverge? | Boundary logs, assertions, watch expressions | Excessive logs shift timing |
+| Which service delayed the request? | Distributed tracing, latency metrics | Slow span may not be root cause |
+| Why did the workflow retry? | Attempt/logical IDs + retry reason | Counting attempts as logical errors |
+| When was state overwritten? | DB versions, transaction/audit logs | Wall-clock order is unreliable |
+| Which commit introduced the bug? | Revision bisection / test harness | Flaky or non-monotonic tests |
+| Is the bug intermittent? | Repeated trials, deterministic scheduler | One PASS proves nothing |
+| Is the fix right? | Regression test + invariant verification | Oracle copied from buggy code |
+| Is production running the fix? | Artifact/deployment inventory | Checking merge status alone |
 
-### 17.3. Biên bản giả thuyết
+### 17.3. Hypothesis log template
 
-Một bản ghi đơn giản:
+A concise record:
 
 ~~~text
 Issue: CACHE-008
@@ -2568,23 +2568,23 @@ After: test PASS under the reproduced schedule.
 Limitations: message delays and multi-region paths not tested.
 ~~~
 
-Biên bản giúp reviewer thấy **kết luận đến từ quan sát nào**, không chỉ “mình thấy đúng”. Cần mô tả **idempotency/delivery** nếu invalidation được phát bất đồng bộ, vì after-commit event có thể delay hoặc duplicate; không tự tuyên bố cache luôn tức thì mới.
+Such records let reviewers verify **which observation supports each conclusion** rather than trusting "looks right to me." If invalidation is asynchronous, also specify **idempotency and delivery semantics**, since post-commit events can be delayed or duplicated; never claim caches are instantaneously consistent.
 
-### 17.4. Nhật ký điều tra khác nhật ký ứng dụng
+### 17.4. Investigation notes vs. application logs
 
-**Application log** là sự kiện hệ thống phát ra trong vận hành. **Investigation note** ghi:
+**Application logs** are runtime events emitted by the system. **Investigation notes** record:
 
-- Giả thuyết đã thử.
-- Phép thử và điều kiện.
-- Kết quả.
-- Vì sao bác bỏ/giữ giả thuyết.
-- Quyết định sửa và giới hạn.
+- Hypotheses tested.
+- Experiments and conditions.
+- Observed results.
+- Why hypotheses were refuted or retained.
+- Fix decisions and limits.
 
-Không nên biến mọi suy đoán điều tra thành `logger.error("ROOT CAUSE DATABASE")` trong source. Hệ thống phải log **sự kiện đo được**; suy luận và kết luận nằm trong ticket/incident record có reviewer.
+Never turn investigation guesses into `logger.error("ROOT CAUSE DATABASE")` in source code. Code emits **measurable events**; reasoning and conclusions belong in reviewed tickets and incident records.
 
-### 17.5. Bản sửa nhỏ cần ghi lý do
+### 17.5. Small fixes still need clear rationale
 
-Một commit message hoặc PR description:
+A commit message or PR description:
 
 ~~~text
 Fix: avoid duplicate order creation after retry timeout
@@ -2596,181 +2596,181 @@ Regression: forced response loss after commit + concurrent retry.
 Risks: migration of existing duplicate records handled separately.
 ~~~
 
-Không cần viết chuyện dài; cần **giữ đường dây giải thích từ symptom đến fix và test**.
+No essay is needed—just preserve the **explanatory thread from symptom to fix and tests**.
 
-### 17.6. Một lỗi có nhiều “fixes” ở các tầng
+### 17.6. One bug often has candidate "fixes" at multiple layers
 
-Khi thấy duplicate messages, có thể chọn:
+For duplicate messages, choices include:
 
-- Tắt retry hoàn toàn → giảm duplicates nhưng tăng mất requests.
-- Thêm delay → thay timing, chưa loại cơ chế trùng.
-- Thêm idempotency key → xử lý duplicate delivery có chủ đích.
-- Dùng transaction/unique constraint → bảo đảm uniqueness bền.
-- Thêm outbox → giữ event publication với consumer deduplication.
+- Disable retries completely → cuts duplicates yet drops legitimate requests.
+- Add delay → shifts timing without removing the duplicate mechanism.
+- Add idempotency keys → handles duplicate deliveries purposefully.
+- Use transactions/unique constraints → enforces durable uniqueness.
+- Add outbox pattern → pairs event publishing with consumer deduplication.
 
-Không có lựa chọn nào nên áp dụng ngoài bối cảnh. Cần **xem tầng nào giữ invariant cuối cùng**; nếu dữ liệu cần chính xác, không dựa vào client luôn xử lý tốt.
+Never apply a choice out of context. Check **which layer enforces the final invariant**; when data integrity matters, never rely solely on clients behaving nicely.
 
-### 17.7. Khi các giả thuyết đều chưa phân biệt được
+### 17.7. When hypotheses remain indistinguishable
 
-Một quá trình điều tra tốt có thể kết luận “chưa đủ bằng chứng”. Bước tiếp theo:
+A solid investigation can honestly conclude "insufficient evidence yet." Next steps:
 
-1. Chọn **một phép đo mới** giúp chia tập giả thuyết.
-2. Giới hạn sự kiện và sampling trong phạm vi an toàn.
-3. Tăng fidelity của test harness với điều kiện thực.
-4. Chỉ triển khai mitigation nếu cần và mô tả rõ là mitigation.
-5. Định lịch/owner theo dõi với điều kiện quay lại điều tra.
+1. Design **one new measurement** separating remaining hypotheses.
+2. Bound event scope and sampling safely.
+3. Increase test-harness fidelity toward live conditions.
+4. Apply mitigations only if necessary, explicitly labeled as mitigations.
+5. Assign an owner and schedule to revisit investigation.
 
-Việc **không tự tin đoán một root cause** tốt hơn đưa một patch ngẫu nhiên vào production khi dữ liệu quan trọng đang chịu rủi ro.
+Admitting **uncertainty over a guessed root cause** beats pushing a random patch to production when critical data is at stake.
 
-### 17.8. Thông tin đáng giữ dài hạn
+### 17.8. Knowledge worth keeping long-term
 
-Sau khi issue đóng, lưu:
+After closing an issue, retain:
 
-- Regression test và fixture đã khử nhạy cảm.
-- Contract/invariant được làm rõ.
-- Root-cause explanation đủ để người mới hiểu.
-- Quyết định thiết kế giúp ngăn tái phát.
-- Links tới change/test/rollout evidence phù hợp policy.
-- Metric/alert cần giữ nếu rủi ro còn tồn tại.
+- Regression tests and sanitized fixtures.
+- Clarified contracts and invariants.
+- Root-cause explanation clear enough for newcomers.
+- Architectural decisions preventing recurrence.
+- Links to changes, tests, and rollout evidence per policy.
+- Metrics/alerts where residual risk remains.
 
-Không cần giữ mọi debug log chứa raw inputs mãi mãi; retention cần dựa **mục đích và quyền riêng tư**.
+There is no need to retain raw verbose debug payloads indefinitely; tie retention to **purpose and privacy**.
 
-### 17.9. Khi nên dừng thêm instrumentation
+### 17.9. Knowing when to stop adding instrumentation
 
-Sau khi hypothesis được xác minh, hãy đánh giá:
+Once a hypothesis is confirmed, review:
 
-- Có event mới cần giữ làm **operational visibility lâu dài** không?
-- Event có chứa PII/secret hay gây cardinality cao không?
-- Có làm I/O/performance chậm đáng kể không?
-- Có thể thay bằng metric/aggregate không?
-- Cần xóa/tắt **verbose logging tạm** bằng một issue cleanup không?
+- Does the new event provide **lasting operational visibility**?
+- Does it risk PII/secrets or high cardinality?
+- Does it noticeably degrade I/O or performance?
+- Can an aggregate metric replace it?
+- Should **temporary verbose logging** be cleaned up via a follow-up task?
 
-Một instrumentation ban đầu có ích có thể trở thành **technical debt và privacy risk** nếu không quản lý vòng đời.
+Helpful diagnostic logging becomes **technical debt and privacy risk** if left unmanaged.
 
-### 17.10. Một checklist bàn giao cho đồng nghiệp
+### 17.10. Handoff checklist for teammates
 
-Người tiếp nhận một bug nên nhận được:
+Anyone picking up an ongoing bug should receive:
 
 ~~~text
-WHAT: behavior wrong, expected behavior, severity.
-WHERE: source revision, environment, components involved.
-WHEN: timestamps/time window with timezone, not assumed causality.
+WHAT: wrong behavior, expected behavior, severity.
+WHERE: source revision, environment, involved components.
+WHEN: timestamps/windows with timezones, without assumed causality.
 HOW TO REPRODUCE: exact sanitized input and setup.
 EVIDENCE: trace/log IDs, metrics, DB versions, tests.
 HYPOTHESES: predictions and tested/falsified alternatives.
-CHANGE: patch and why it addresses mechanism.
+CHANGE: patch and why it fixes the mechanism.
 VALIDATION: before/after tests and their limitations.
-OPERATIONS: rollout state, monitoring, rollback plan.
-OWNER: next action and condition for closure.
+OPERATIONS: rollout status, monitoring, rollback plan.
+OWNER: next action and closure criteria.
 ~~~
 
-Một báo cáo có cấu trúc giúp giảm **thời gian người kế nhiệm phải khám phá lại những điều đã biết**.
+Structured handoffs prevent successors from **re-discovering facts already established**.
 
-## 18. Ngộ nhận và anti-pattern khi ghi log, tìm nguyên nhân, sửa lỗi
+## 18. Misconceptions and anti-patterns in logging, root-cause analysis, and fixes
 
-### 18.1. Bảng ngộ nhận
+### 18.1. Misconceptions table
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | More accurate understanding |
 | --- | --- |
-| “Càng nhiều log càng dễ debug.” | Cần logs có context, schema, tính riêng tư và giá trị phân biệt cao. |
-| “Dòng log cuối là root cause.” | Có thể là symptom/hậu quả; phải kiểm causal chain. |
-| “Không có log lỗi nghĩa không có lỗi.” | Logs có thể bị sampling, drop, buffer; code có thể sai không exception. |
-| “Một HTTP 200 chứng minh workflow đúng.” | Cần kiểm dữ liệu, side effects và invariant. |
-| “Exception nói database timeout nghĩa database bug.” | Có thể pool, network, lock hoặc retries gây timeout. |
-| “Tăng timeout là sửa mọi timeout.” | Có thể chỉ che vấn đề và tăng resource contention. |
-| “Restart làm lỗi hết tức root cause là RAM.” | Restart đổi nhiều trạng thái: memory, cache, connections, leader. |
-| “Tắt cache giúp thì chắc cache code sai.” | Cache bypass có thể đổi timing/route, cần kiểm cơ chế. |
-| “Một correlation ID là bằng chứng transaction commit.” | ID chỉ liên kết sự kiện, không là durable state. |
-| “Timestamps trên nhiều máy chứng minh thứ tự nhân quả.” | Clock skew và buffers có thể làm sai thứ tự hiển thị. |
-| “Bật DEBUG trên toàn cluster là cách nhanh nhất.” | Có thể tạo overload và lộ dữ liệu. |
-| “Log raw request body giúp debug chính xác nhất.” | Có thể lộ PII/secrets; dùng fields an toàn, minimization. |
-| “Hash email là ẩn danh hoàn toàn.” | Hash không key dễ bị dictionary attack; còn rủi ro liên kết dữ liệu. |
-| “Bắt exception và log là xử lý xong.” | Có thể che failure, trả success giả hoặc làm mất context. |
-| “Flaky test PASS một lần nghĩa bug biến mất.” | Các lịch chạy ngẫu nhiên; cần điều kiện tái hiện và invariant. |
-| “Thêm sleep giải quyết race.” | Sleep thay scheduling, không tạo atomicity. |
-| “Một test PASS đã chứng minh mọi trường hợp.” | Test chỉ bảo đảm phạm vi input/setup và oracle đã chọn. |
-| “Coverage 100% nghĩa không còn bug.” | Coverage không đo correctness của expected/invariants. |
-| “Regression test phải dùng thật toàn bộ production.” | Chọn tầng nhỏ nhất giữ mechanism, dùng fixtures/sandbox. |
-| “Bisection tìm được commit thì root cause đã rõ.” | Commit chỉ là điểm thay đổi; cần hiểu behavior gây lỗi. |
-| “Lỗi chỉ ở production nên phải sửa trực tiếp trên production.” | Ưu tiên tái hiện lab, thu evidence không xâm lấn, phê duyệt khi thử production. |
-| “Rollback image sửa mọi dữ liệu đã bị ghi sai.” | Data migrations/side effects có thể không thể đảo. |
-| “Patch không còn exception thì bug fixed.” | Output/business invariant có thể vẫn sai. |
-| “Không tái hiện được nghĩa user báo nhầm.” | Có thể thiếu dữ liệu, timing, scope hoặc environment. |
-| “Sau deploy không còn alert nghĩa đã sửa.” | Alert có thể tắt/sampling khác; cần business outcome/SLO. |
-| “Một instance đúng là cả hệ đúng.” | Race, network, replicas và phối hợp có thể khác. |
-| “Một bản sửa nhanh nhất luôn tốt nhất.” | Có thể tăng load/risk hoặc phá contract. |
-| “Tất cả vấn đề có một root cause duy nhất.” | Có thể có nhiều faults, triggers và contributing factors. |
-| “Một đồng nghiệp có lý thì không cần phép thử.” | Giả thuyết cần bằng chứng và điều kiện bác bỏ, bất kể thâm niên. |
+| "More logs make debugging easier." | Logs need context, schemas, privacy controls, and discriminating signal. |
+| "The last log line is the root cause." | It may be a downstream symptom; trace the causal chain. |
+| "No error log means no bug." | Logs may be sampled, dropped, or buffered; silent wrong logic throws no error. |
+| "HTTP 200 proves the workflow succeeded." | Verify persisted data, side effects, and invariants. |
+| "Database timeout exception means a DB bug." | Pools, networks, locks, or retries can cause DB timeouts. |
+| "Raising timeouts fixes every timeout." | Often masks bottlenecks and worsens resource contention. |
+| "Restarting fixed it, so RAM was the root cause." | Restarts reset memory, caches, connections, and leaders simultaneously. |
+| "Disabling cache fixed it, so cache code is buggy." | Bypassing cache changes timing and routing; verify the exact mechanism. |
+| "A correlation ID proves transaction commit." | IDs link events; they are not durable state. |
+| "Multi-machine timestamps prove causal order." | Clock skew and log buffers scramble display order. |
+| "Enabling DEBUG cluster-wide is fastest." | Risks I/O overload and leaking sensitive data. |
+| "Logging raw request bodies gives best debug info." | Risks exposing PII/secrets; prefer safe minimized fields. |
+| "Hashing emails anonymizes them completely." | Unkeyed hashes fall to dictionary attacks and linkage risks. |
+| "Catching and logging an exception handles it." | Can swallow failures, return fake success, or strip context. |
+| "A flaky test passing once means the bug is gone." | Schedules vary randomly; enforce reproducers and invariants. |
+| "Adding sleep fixes race conditions." | Sleeps alter scheduling without adding atomicity. |
+| "One passing test proves all cases." | Tests prove only their chosen input/setup and oracle scope. |
+| "100% coverage means zero bugs." | Coverage measures execution, not oracle or invariant correctness. |
+| "Regression tests require full production setups." | Use the smallest layer preserving the failure mechanism with fixtures/sandboxes. |
+| "Bisection found the commit, so root cause is clear." | The commit is a change marker; explain the faulty behavior inside it. |
+| "Production-only bugs must be debugged directly on live data." | Prefer lab repros, non-intrusive evidence, and approved change controls. |
+| "Rolling back an image undoes corrupted writes." | Data migrations and external side effects may be irreversible. |
+| "No more exceptions means the bug is fixed." | Output values or business invariants may still be wrong. |
+| "Cannot reproduce means the user lied." | Missing data, timing, scope, or environment differences may block repro. |
+| "Alerts stopped after deploy means fixed." | Alerts may be silenced or sampled differently; check business SLOs. |
+| "One instance working means the whole system works." | Races, networks, replicas, and coordination behave differently at scale. |
+| "The fastest patch is always best." | Quick hacks can raise load, risk, or break contracts. |
+| "Every outage has a single root cause." | Incidents often involve multiple faults, triggers, and contributing factors. |
+| "A senior colleague's hunch needs no testing." | Hypotheses need evidence and falsifiers regardless of seniority. |
 
-### 18.2. Anti-pattern: log và trả success giả
+### 18.2. Anti-pattern: logging an error and returning fake success
 
 ~~~python
 try:
     charge_payment()
 except Exception as exc:
     logger.error("Payment failed: %s", type(exc).__name__)
-    return {"status": "paid"}  # Sai: nói paid khi chưa có bằng chứng.
+    return {"status": "paid"}  # Wrong: claims paid without evidence.
 ~~~
 
-Phải có API contract cho **success/rejected/pending/unknown** và idempotency; logging error mà trả status thành công là một failure nghiệp vụ nghiêm trọng.
+Define explicit API contracts for **success/rejected/pending/unknown** and idempotency; logging a failure while returning success is a severe business defect.
 
-### 18.3. Anti-pattern: sửa symptoms bằng retry vô hạn
+### 18.3. Anti-pattern: masking symptoms with infinite retries
 
 ~~~text
 while not success:
     retry()
 ~~~
 
-Nếu lỗi là permission denied/input sai, vòng lặp vô hạn không giúp. Nếu dependency overload, retries làm tình hình nặng hơn. Nên có **error classification, maximum attempts, deadline, exponential backoff/jitter, rate limits và stable logical ID** khi có side effect.
+For permission denied or invalid input, infinite retries never help. For overloaded dependencies, retries worsen collapse. Enforce **error classification, max attempts, deadlines, exponential backoff/jitter, rate limits, and stable logical IDs** for side-effecting calls.
 
-### 18.4. Anti-pattern: thay đồng thời nhiều biến để “thử hết”
+### 18.4. Anti-pattern: changing multiple variables at once to "try everything"
 
-Thay runtime version, database driver, cache TTL và timeout trong một lần; hệ hết lỗi. Không biết điều gì tạo cải thiện và không có cách duy trì fix khi một thay đổi bị rollback. Hãy **thử từng yếu tố hoặc test matrix** khi chi phí cho phép, ghi rõ nếu có confounders.
+Upgrading runtime, DB driver, cache TTL, and timeouts together stops errors—leaving you ignorant of what worked and unable to maintain it if one piece reverts. Test **one factor at a time or a controlled matrix** when feasible, noting any confounders.
 
-### 18.5. Anti-pattern: đếm dòng log thay số giao dịch
+### 18.5. Anti-pattern: counting log lines instead of business transactions
 
-Một logical request có 5 retries có thể tạo 5 log errors, trong khi user-facing failure chỉ xảy ra một lần. Khi phân tích SLO, cần **định nghĩa đơn vị đo** (requests, attempts, users, payments), tránh alert “500 errors” không giải thích 500 attempts hay 500 distinct users.
+One logical request retrying 5 times emits 5 error logs while representing one user failure. When evaluating SLOs, define **exact counting units** (requests, attempts, users, payments)—never alert on "500 errors" without clarifying attempts vs. distinct users.
 
-### 18.6. Anti-pattern: sửa expected để test xanh
+### 18.6. Anti-pattern: altering expected values to turn tests green
 
-Nếu specification yêu cầu \(f(3)=6\) nhưng code trả 3, đổi expected từ 6 sang 3 mà không làm rõ contract là **ẩn lỗi dưới test**. Một expected hợp lệ phải có nguồn: đặc tả, invariant hoặc quyết định sản phẩm được review.
+If the spec requires \(f(3)=6\) and code returns 3, changing expected from 6 to 3 without reviewing the contract **buries the bug under the test**. Expected answers require authoritative backing: specifications, invariants, or reviewed product decisions.
 
-### 18.7. Anti-pattern: kết luận từ tương quan
+### 18.7. Anti-pattern: concluding causation from correlation
 
-“Lỗi xảy ra khi CPU > 80% nên CPU là root cause.” Có thể CPU tăng do vòng retry vô hạn **sau khi** dependency lỗi. Cần timestamp/causal events, scope CPU theo process/host, trace và controlled interventions để biết CPU là **nguyên nhân hay hậu quả**.
+"Errors occurred when CPU > 80%, so CPU caused the outage." CPU may have spiked from an infinite retry loop **after** a dependency failed. Inspect timestamps/causal events, per-process CPU scope, traces, and controlled tests to separate **cause from effect**.
 
-### 18.8. Anti-pattern: bỏ regression test sau fix
+### 18.8. Anti-pattern: skipping regression tests after fixing
 
-Một bug ngày hôm nay được sửa nhưng không có test; sáu tháng sau refactor làm nó quay lại. Những logs tạm thời có thể đã bị xóa, nên team mất cả **reproduction và oracle**. Giữ regression test đủ nhỏ, ổn định là một trong những lợi ích lớn nhất của debugging có hệ thống.
+A bug fixed today without a test returns six months later during refactoring. Temporary logs are long gone, leaving the team with **neither reproducer nor oracle**. Retaining concise, stable regression tests is one of the highest returns of systematic debugging.
 
-### 18.9. Câu hỏi phản biện trước khi tuyên bố “đã sửa”
+### 18.9. Ten tough questions before declaring "fixed"
 
-1. Test nào **thất bại trước fix và PASS sau fix**?
-2. Có cùng input/state/scheduling gây lỗi không?
-3. Có test **biên và negative path** không?
-4. Fix có bảo toàn **invariant dữ liệu** không?
-5. Có race/network/timeout/duplicate paths liên quan chưa xét?
-6. Logs hiện tại có đủ context, không lộ secrets và không gây quá tải?
-7. Production đã deploy đúng artifact/version?
-8. Monitoring nào sẽ phát hiện lỗi quay lại?
-9. Rollback có an toàn với dữ liệu sau deploy không?
-10. Còn điểm nào **chưa được kiểm chứng** và ai sở hữu?
+1. Which test **failed before the fix and passed after**?
+2. Does it reproduce the exact failing input, state, and schedule?
+3. Are **boundaries and negative paths** tested?
+4. Does the fix preserve **data invariants**?
+5. Are related race, network, timeout, or duplicate paths covered?
+6. Do logs carry enough context without leaking secrets or overloading I/O?
+7. Is production running the exact verified artifact/version?
+8. Which monitoring alerts will catch a recurrence?
+9. Is rollback safe for post-deploy persisted data?
+10. What remains **unverified**, and who owns following up?
 
-### 18.10. Mục tiêu không phải chứng minh mình đoán đúng
+### 18.10. The goal is not proving your first guess right
 
-Debugging tốt là khả năng **thay đổi giả thuyết theo bằng chứng**. Một experiment bác bỏ giả thuyết ban đầu vẫn có giá trị vì loại bỏ một đường sai. Một patch được review có thể dựa trên một **lập luận nhân quả rõ ràng** thay vì “mình đã thấy ba lần như vậy”. Đây là tinh thần của tư duy tính toán và phương pháp khoa học trong phát triển phần mềm.
+Strong debugging means **updating hypotheses from evidence**. An experiment that refutes your initial hypothesis is still valuable because it eliminates a wrong path. Reviewed patches rest on **clear causal reasoning** rather than "I've seen this three times before." That is the heart of computational thinking and the scientific method in software engineering.
 
-## 19. Bài tập thực hành, câu hỏi tình huống và lời giải
+## 19. Practice exercises, case scenarios, and solutions
 
-### Bài 1 — Phân biệt triệu chứng và nguyên nhân
+### Exercise 1 — Distinguishing symptoms from causes
 
-**Đề:** Endpoint `/orders` trả HTTP 500. Log cuối có dòng `payment service unavailable`. Một lập trình viên kết luận “payment service là root cause”. Kết luận đã đủ bằng chứng chưa?
+**Prompt:** Endpoint `/orders` returns HTTP 500. The final log line reads `payment service unavailable`. A developer concludes "payment service is the root cause." Is there enough evidence?
 
-**Giải:** **chưa**. HTTP 500 và log là quan sát; payment unavailable có thể là nguyên nhân trực tiếp hoặc hệ quả của retry storm/network/pool. Cần trace, loại timeout, attempt count, health và các bước trước; định nghĩa hypothesis và test để phân biệt.
+**Solution:** **Not yet.** HTTP 500 and the log line are observations; payment unavailability might be the immediate failure or a consequence of retry storms, network drops, or connection exhaustion. Inspect traces, timeout types, attempt counts, health metrics, and prior steps; form hypotheses and discriminating tests.
 
-### Bài 2 — Log nào có mục đích?
+### Exercise 2 — Which log is purposeful?
 
-**Đề:** Chọn log hữu ích hơn cho lỗi reject đơn hàng.
+**Prompt:** Pick the more useful log for order validation rejection.
 
 ~~~text
 A: "bad order"
@@ -2778,53 +2778,53 @@ B: event=order.validation_rejected request_id=R1
    reason_code=QUANTITY_NOT_POSITIVE quantity=0
 ~~~
 
-**Đáp án:** B, vì nêu **sự kiện, ID, điều kiện và lý do có cấu trúc**. Tuy nhiên cần kiểm `quantity` có phù hợp privacy policy, validate `request_id`, và không log payload khách hàng không cần thiết.
+**Answer:** B, because it records **event, ID, condition, and structured reason**. Also confirm `quantity` complies with privacy policies, validate `request_id`, and avoid logging unnecessary customer payloads.
 
-### Bài 3 — Authentication và logging
+### Exercise 3 — Authentication and logging
 
-**Đề:** API developer định ghi nguyên giá trị `Authorization` header để debug request 401. Điều gì sai?
+**Prompt:** An API developer plans to log the raw `Authorization` header to debug 401 responses. What is wrong?
 
-**Đáp án:** header có thể chứa **access token**, giúp người đọc log chiếm session/quyền. Nên ghi **auth failure reason code, token type hợp lệ, issuer category hoặc request ID** theo policy, không log raw token. Kiểm tra log formatter/SDK có tự ghi headers không.
+**Answer:** The header can hold **bearer/access tokens**, letting anyone with log access hijack sessions/permissions. Log **auth failure reason codes, token type, issuer category, or request IDs** per policy—never raw tokens. Verify log formatters and SDKs do not dump headers implicitly.
 
-### Bài 4 — Một HTTP 200 đã đủ?
+### Exercise 4 — Is HTTP 200 enough?
 
-**Đề:** API trả `200 OK` sau khi tạo order. Test chỉ assert status code. Bug được báo là tạo hai orders. Test có giá trị chứng minh fix không?
+**Prompt:** An API returns `200 OK` after creating an order. The test asserts only the status code. The reported bug was duplicate orders. Does this test prove the fix?
 
-**Đáp án:** không đủ. Phải kiểm **count records theo logical request ID**, payload consistency và các side effects; nếu có retry, thử response loss/concurrent same-ID submissions.
+**Answer:** Insufficient. Verify **record counts per logical request ID**, payload consistency, and side effects; when retries exist, simulate response loss and concurrent identical-ID requests.
 
-### Bài 5 — Đọc stack trace
+### Exercise 5 — Reading stack traces
 
-**Đề:** Một exception `ValueError("invalid integer")` phát sinh từ `int(raw_quantity)`, nhưng logger chỉ ghi `"request failed"`. Nên bổ sung gì?
+**Prompt:** `ValueError("invalid integer")` fires inside `int(raw_quantity)`, yet the logger only writes `"request failed"`. What should be logged?
 
-**Đáp án:** tại exception boundary được phép, ghi **exception type/stack (sanitize), operation, sanitized input metadata (type/length), request ID**. Không dump raw data/secret; phân biệt validation error do user input với lỗi server bất ngờ.
+**Answer:** At an authorized exception boundary, log **sanitized exception type/stack, operation, and sanitized input metadata (type/length), plus request ID**. Never dump raw payloads or secrets; separate client validation errors from unexpected server bugs.
 
-### Bài 6 — Giả thuyết có thể bác bỏ
+### Exercise 6 — Falsifiable hypotheses
 
-**Đề:** Chuyển câu “Cache bị lỗi” thành một giả thuyết H, prediction và falsifier.
+**Prompt:** Turn "Cache is broken" into a hypothesis H, prediction, and falsifier.
 
-**Một lời giải:**
+**Sample solution:**
 
 ~~~text
-H: Cache invalidation phát trước DB commit làm cache reload version cũ.
-Prediction: trong lịch tái hiện, cache reload thấy DB version=V,
-            rồi DB commit version=V+1, response trả V.
-Falsifier: reload sau commit nhận V+1 nhưng response vẫn trả V.
-Experiment: controlled integration test với commit/cache events.
+H: Cache invalidation fires before DB commit, reloading the old version into cache.
+Prediction: in the reproduced schedule, cache reload sees DB version=V,
+            DB then commits version=V+1, and response returns V.
+Falsifier: reload after commit sees V+1 yet response still returns V.
+Experiment: controlled integration test instrumenting commit and cache events.
 ~~~
 
-Falsifier chỉ bác bỏ **phiên bản giải thích cụ thể** của H, không chứng minh mọi dạng cache bug đều bị loại.
+The falsifier refutes **this specific explanation** of H, without disproving every possible cache bug.
 
-### Bài 7 — Phép thử nào phân biệt hai công thức?
+### Exercise 7 — Experiment distinguishing two formulas
 
-**Đề:** Hàm cần tính tổng \(0+1+\ldots+(n-1)\). Hai công thức ứng viên: \(n(n-1)/2\) và \(n(n+1)/2\). Chọn n=0 hay n=3 để phân biệt?
+**Prompt:** A function must sum \(0+1+\ldots+(n-1)\). Candidate formulas: \(n(n-1)/2\) and \(n(n+1)/2\). Pick `n=0` or `n=3` to distinguish them.
 
-**Giải:** n=0 hai công thức đều 0; n=3 cho **3 và 6**, phân biệt. Test nên chọn input làm **các giả thuyết dự đoán khác nhau**, không chỉ happy path.
+**Solution:** At `n=0`, both equal 0; at `n=3`, they yield **3 and 6**, discriminating them. Choose inputs where **competing hypotheses predict different outputs**, not only trivial happy paths.
 
-### Bài 8 — Tái hiện bug danh sách rỗng
+### Exercise 8 — Reproducing an empty-list bug
 
-**Đề:** Hàm `sum(xs)/len(xs)` có lỗi với `xs=[]`. Viết expected behavior có thể kiểm tra.
+**Prompt:** `sum(xs)/len(xs)` fails on `xs=[]`. Write a testable expected behavior.
 
-**Gợi ý:** xác định contract, ví dụ yêu cầu **raise `ValueError` rõ ràng**:
+**Hint:** Define the contract first—e.g., requiring an explicit **`ValueError`**:
 
 ~~~python
 def safe_average(xs: list[float]) -> float:
@@ -2833,93 +2833,93 @@ def safe_average(xs: list[float]) -> float:
     return sum(xs) / len(xs)
 ~~~
 
-Test cần assert nonempty case, empty case và dữ liệu hợp lệ. Một contract khác (trả `None`) có thể phù hợp cho bài toán khác; không tự quyết định expected nếu chưa có đặc tả.
+Test non-empty, empty, and valid numeric cases. Returning `None` could suit a different contract; never guess expectations without a specification.
 
-### Bài 9 — Delta debugging
+### Exercise 9 — Delta debugging
 
-**Đề:** Một payload 100 trường làm parser crash. Sau khi bỏ 99 trường, parser vẫn crash với một trường `quantity=0`. Có thể kết luận nguyên nhân chắc là chia cho 0 không?
+**Prompt:** A 100-field payload crashes a parser. After stripping 99 fields, it still crashes with just `quantity=0`. Can we conclude division by zero is definitely the root cause?
 
-**Đáp án:** chưa. MRE cho thấy **điều kiện nhỏ gây failure**; cần xem stack/code path và xác minh failure sau rút gọn cùng cơ chế với lỗi gốc. Có thể parser crash vì missing required fields hoặc lỗi khác.
+**Answer:** Not yet. The MRE identifies a **minimal failure trigger**; inspect the stack trace and code path to confirm the shrunk failure shares the exact same mechanism as the original bug—rather than crashing from missing required fields.
 
-### Bài 10 — Red/Green
+### Exercise 10 — Red/Green
 
-**Đề:** Developer sửa bug rồi viết test; test PASS. Có đủ làm bằng chứng bug đã được sửa không?
+**Prompt:** A developer fixes a bug, then writes a test; the test passes. Is that sufficient proof the bug is fixed?
 
-**Đáp án:** yếu hơn test thất bại trước sửa. Cần xem test có đúng điều kiện failure, và nếu có thể chạy trên commit cũ để chứng minh **Red**, rồi trên patch mới **Green**. Nếu không thể, ghi lý do và bổ sung evidence từ reproduction.
+**Answer:** Weaker than a test proven to fail beforehand. Verify the test hits the real failure condition, and when feasible run it on the old commit (**Red**) and patched code (**Green**). If impractical, document why and attach reproduction evidence.
 
-### Bài 11 — Regression test cho off-by-one
+### Exercise 11 — Regression test for off-by-one
 
-**Đề:** Hàm báo `True` khi danh sách có ít nhất n phần tử nhưng dùng `len(xs)>n`. Chọn bộ test tối thiểu cho n=3.
+**Prompt:** A function should return `True` if a list has at least `n` items, yet uses `len(xs)>n`. Choose a minimal suite for `n=3`.
 
-**Giải:** `len=2 → False`, `len=3 → True`, `len=4 → True`. Case n=3 ở đúng biên sẽ FAIL trước fix, PASS sau khi đổi thành `>=`.
+**Solution:** `len=2 → False`, `len=3 → True`, `len=4 → True`. `n=3` at the exact boundary fails before the fix and passes after switching to `>=`.
 
-### Bài 12 — Test oracle bị phụ thuộc implementation
+### Exercise 12 — Implementation-coupled test oracle
 
-**Đề:** Tại sao `assert f(x)==f(x)` là test kém?
+**Prompt:** Why is `assert f(x)==f(x)` a poor test?
 
-**Đáp án:** nó kiểm **tính nhất quán tự thân** mà có thể đúng khi f sai. Expected cần nguồn **độc lập** từ contract/property/reference implementation; cũng cần kiểm side effects nếu hàm không thuần.
+**Answer:** It tests only **self-consistency**, passing even when `f` is wrong. Expected values need an **independent** source: contracts, properties, or reference implementations—plus side-effect checks for impure functions.
 
-### Bài 13 — Log timestamp trên hai máy
+### Exercise 13 — Timestamps across two machines
 
-**Đề:** A ghi `10:00:00.120 publish E`; B ghi `10:00:00.100 consumed E`. Có chứng minh B xử lý event trước khi A publish không?
+**Prompt:** Machine A logs `10:00:00.120 publish E`; Machine B logs `10:00:00.100 consumed E`. Does that prove B processed the event before A published it?
 
-**Đáp án:** không. Wall clocks có thể lệch. Dùng **message/event ID, broker offset/causal links** và giao thức để biết thứ tự send/receive. Không so raw monotonic clocks ở hai máy.
+**Answer:** No. Wall clocks drift. Use **message/event IDs, broker offsets/causal links**, and protocol semantics to establish send/receive ordering. Never compare raw monotonic clocks across machines.
 
-### Bài 14 — Concurrency lost update
+### Exercise 14 — Concurrency lost updates
 
-**Đề:** Counter ban đầu 7. Hai threads đều đọc 7 rồi ghi 8. Expected nếu hai increments hợp lệ là bao nhiêu? Điều gì thiếu?
+**Prompt:** Initial counter is 7. Two threads read 7 and write 8. What is expected for two valid increments, and what is missing?
 
-**Giải:** expected **9**; actual **8**. Thiếu atomicity giữa read–modify–write. Sửa có thể dùng **atomic increment/DB transaction/locking**; thêm sleep/log chỉ làm thay timing.
+**Solution:** Expected **9**; actual **8**. Atomicity across read–modify–write is missing. Fix with **atomic increments, DB transactions, or proper locks**; sleeps or logs merely shift timing.
 
-### Bài 15 — HTTP timeout sau commit
+### Exercise 15 — HTTP timeout after commit
 
-**Đề:** Server đã commit order, nhưng response tới client mất. Client kết luận “chưa tạo order” và gửi lại với ID mới. Rủi ro là gì?
+**Prompt:** Server committed the order, yet the response was lost. Client concludes "order not created" and retries with a new ID. What is the risk?
 
-**Đáp án:** **duplicate side effect**. Timeout là outcome unknown ở client. Dùng **stable logical ID**, durable deduplication/result lookup và test loss-after-commit, không retry bằng ID mới vô điều kiện.
+**Answer:** **Duplicate side effects.** A timeout means unknown outcome on the client. Use **stable logical IDs**, durable deduplication/status lookups, and loss-after-commit tests—never blindly retry with fresh IDs.
 
-### Bài 16 — Debug dependency timeout
+### Exercise 16 — Debugging dependency timeouts
 
-**Đề:** Khi service B chậm, Gateway retry 3 lần và service A cũng retry 3 lần tới B. Một logical request có thể tạo tối đa bao nhiêu attempts tới B theo mô hình nhân attempts?
+**Prompt:** When service B slows down, Gateway retries 3 times and Service A retries 3 times to B. How many attempts can hit B per logical request under multiplicative retries?
 
-**Giải:**
+**Solution:**
 
 \[
 3\times3=9.
 \]
 
-Phải ghi cả **logical request ID, per-attempt ID, retry reason, deadline remaining**; retry budget có thể cần được đặt ở một tầng để tránh amplification.
+Log **logical request ID, per-attempt ID, retry reason, and deadline remaining**; place retry budgets at a single layer to curb amplification.
 
-### Bài 17 — Flaky test và xác suất không thấy lỗi
+### Exercise 17 — Flaky tests and zero-failure probability
 
-**Đề:** Một bug xảy ra độc lập mỗi lần thử với xác suất \(p=0{,}01\). Chạy 100 lần không thấy failure. Xác suất xảy ra kết quả ấy theo mô hình là bao nhiêu?
+**Prompt:** A bug occurs independently per trial with \(p=0{,}01\). Running 100 trials shows 0 failures. What is the probability of that outcome under the model?
 
-**Giải:**
+**Solution:**
 
 \[
 P(\mathrm{zero})=(1-0{,}01)^{100}
 =0{,}99^{100}\approx0{,}366.
 \]
 
-Khoảng **36,6%**. Không thấy failure trong 100 lần vẫn khá có thể xảy ra; không được tuyên bố bug đã hết dựa trên kết quả này. Giả định độc lập giữa trials thường **không hoàn toàn đúng** với race/concurrency thực.
+About **36.6%**. Zero failures in 100 trials remains quite plausible; never declare the bug fixed on this evidence. Moreover, independence rarely holds strictly in real concurrency races.
 
-### Bài 18 — Quy tắc 3/n
+### Exercise 18 — Rule of three
 
-**Đề:** Sau fix, 0 failures trong 2000 lần thử độc lập theo một mô hình Bernoulli. Cận trên xấp xỉ 95% theo quy tắc 3/n là bao nhiêu?
+**Prompt:** After fixing, 0 failures occur across 2000 independent trials under a Bernoulli model. What is the approximate 95% upper bound via the rule of three?
 
-**Giải:**
+**Solution:**
 
 \[
 p_{\mathrm{upper}}\approx\frac{3}{2000}
 =0{,}0015=0{,}15\%.
 \]
 
-Nó không chứng minh \(p=0\), và cận chỉ phù hợp với **giả định mô hình** của trials; không tự áp dụng cho production workload khác.
+This neither proves \(p=0\) nor generalizes beyond the **trial model's assumptions** to differing production workloads.
 
-### Bài 19 — Lượng log mỗi giờ
+### Exercise 19 — Hourly log volume
 
-**Đề:** Service có 1000 requests/s, mỗi request ghi 4 events, trung bình 500 bytes/event. Tính volume mỗi giờ trước overhead.
+**Prompt:** A service serves 1000 requests/s, logging 4 events/request averaging 500 bytes/event. Compute raw hourly volume before overhead.
 
-**Giải:**
+**Solution:**
 
 \[
 B=1000\times4\times500
@@ -2932,89 +2932,89 @@ B_{\mathrm{hour}}=2\,000\,000\times3600
 =7{,}2\ \mathrm{GB}.
 \]
 
-Chưa tính index/compression/redundancy. Bật DEBUG trên toàn cluster có thể tốn dung lượng và ảnh hưởng performance; cần sampling/retention/metrics hợp lý.
+Before indexing, compression, or replication. Cluster-wide `DEBUG` logging burns disk and hurts performance; apply sampling, retention, and metrics wisely.
 
-### Bài 20 — Cardinality trong metrics
+### Exercise 20 — Metric label cardinality
 
-**Đề:** Một metric dùng `request_id` làm label, trong một giờ có 500.000 request IDs khác nhau. Nguy cơ gì?
+**Prompt:** A metric uses `request_id` as a label, seeing 500,000 distinct IDs per hour. What is the risk?
 
-**Đáp án:** **high-cardinality time series**, tiêu tốn memory/storage/query capacity của metrics platform. Dùng labels ổn định như route/status/region, giữ request ID trong logs/traces để drill-down.
+**Answer:** **High-cardinality time series**, exhausting memory, storage, and query capacity in the metrics backend. Use bounded labels like route/status/region, keeping request IDs in logs/traces for drill-down.
 
-### Bài 21 — Log trước và sau transaction
+### Exercise 21 — Logging before and after transactions
 
-**Đề:** Log `"write requested"` xuất hiện, không thấy `"write completed"`, client timeout. Có thể kết luận DB chắc chưa commit không?
+**Prompt:** `"write requested"` appears, `"write completed"` is missing, and the client timed out. Can we conclude the DB definitely did not commit?
 
-**Đáp án:** không. Process có thể commit nhưng response/log bị mất; async logs có thể delay/drop. Cần **tra trạng thái bền** bằng business ID/transaction ID theo contract, không dựa vào việc thiếu một dòng log.
+**Answer:** No. The process may have committed before losing the response/log, or async logs dropped/lagged. Query **authoritative durable state** by business/transaction ID rather than trusting an absent log line.
 
-### Bài 22 — Race biến mất khi thêm logging
+### Exercise 22 — Race vanishes when adding logs
 
-**Đề:** Một counter bị lost update 1/50 lần. Sau khi thêm `print()` trong critical section, 1000 lần không thấy lỗi. Tại sao chưa được coi là fix?
+**Prompt:** A counter lost updates 1 in 50 runs. After adding `print()` in the critical section, 1000 runs show zero errors. Why is this not a fix?
 
-**Đáp án:** logging thay scheduling/lock/I/O và có thể che race. Cần **atomicity/lock/transaction** để loại cơ chế mất update, và test interleavings có điều khiển. Sự vắng mặt failure trong test sau logging không chứng minh mọi lịch an toàn.
+**Answer:** Logging alters scheduling, locks, and I/O, masking the race. Apply **atomicity/locks/transactions** to remove the lost-update mechanism, and verify with controlled interleaving tests. Absent failures after logging prove nothing about arbitrary schedules.
 
-### Bài 23 — Database NULL
+### Exercise 23 — Database NULL
 
-**Đề:** Truy vấn `WHERE paid_at = NULL` không tìm được đơn chưa thanh toán trong SQL thông thường. Vì sao?
+**Prompt:** `WHERE paid_at = NULL` fails to return unpaid orders in standard SQL. Why?
 
-**Đáp án:** SQL dùng **three-valued logic**; so sánh với NULL qua `=` thường cho unknown, không TRUE. Dùng `IS NULL` theo yêu cầu, rồi kiểm test trên đúng SQL dialect/data schema.
+**Answer:** SQL uses **three-valued logic**; `= NULL` evaluates to unknown rather than TRUE. Use `IS NULL` per requirements, and test against the real SQL dialect and schema.
 
-### Bài 24 — Timezone boundary
+### Exercise 24 — Timezone boundaries
 
-**Đề:** Hệ thống lưu thời điểm hết hạn UTC nhưng backend dùng local midnight cố định để tính ngày. Bug chỉ xảy ra quanh ngày chuyển giờ DST. Sửa bằng cộng 1 giờ cho mọi ngày được không?
+**Prompt:** The system stores UTC expirations while the backend uses local midnight to compute dates. Bugs appear around DST switches. Can we fix it by adding 1 hour to every day?
 
-**Đáp án:** không. DST/offset thay đổi theo vùng/thời điểm, đôi khi thời gian local ambiguous hoặc nonexistent. Dùng timezone-aware timestamps, zone rules, clock injection và tests ở đúng các boundary.
+**Answer:** No. DST rules and offsets vary by region and date, creating ambiguous or nonexistent local hours. Use timezone-aware timestamps, zone databases, clock injection, and boundary tests.
 
-### Bài 25 — Fix làm giảm symptom nhưng tăng tải
+### Exercise 25 — Fix relieves symptoms yet increases load
 
-**Đề:** Tăng số retry mỗi request từ 2 lên 10 khiến một số API calls thành công hơn trong lab, nhưng production bị overload. Phân loại fix?
+**Prompt:** Raising retries per request from 2 to 10 increases lab pass rates yet overloads production. Classify this change.
 
-**Đáp án:** có thể là **mitigation sai hướng hoặc regression về toàn hệ**, chưa chứng minh root cause. Kiểm `attempts per logical request`, queue/load/deadline/side effects. Cần retry budget, backoff, idempotency và xử lý nguyên nhân dependency chậm.
+**Answer:** A **misguided mitigation or system-level regression**, unverified as a root-cause fix. Measure `attempts per logical request`, queues, load, deadlines, and side effects. Implement retry budgets, backoff, idempotency, and fix why the dependency slowed down.
 
-### Bài 26 — Test không chạm nhánh lỗi
+### Exercise 26 — Test never touches the buggy branch
 
-**Đề:** Bug ở `feature_x=true`. Test sau fix PASS khi `feature_x=false`. Nó chứng minh được gì?
+**Prompt:** A bug occurs under `feature_x=true`. Post-fix tests pass under `feature_x=false`. What does that prove?
 
-**Đáp án:** chỉ rằng branch `feature_x=false` đạt những assertions đó. Nó **không kiểm** nhánh lỗi. Cần test cấu hình `true`, input/initial state liên quan và expected outcome; thêm test cho false để giữ compatibility nếu cần.
+**Answer:** Only that `feature_x=false` satisfies those assertions. It **never exercised** the failing branch. Test with config `true`, the failing input/state, and expected outcomes; keep `false` tests separately for compatibility.
 
-### Bài 27 — Binary search commits
+### Exercise 27 — Binary search over commits
 
-**Đề:** Bug xuất hiện sau một trong 128 commits với một test pass/fail đơn điệu, build/test mỗi revision đáng tin. Số bước phân đôi lý tưởng là bao nhiêu?
+**Prompt:** A bug appeared across 128 commits with a monotonic, deterministic build/test check. How many bisection steps are needed ideally?
 
-**Giải:**
+**Solution:**
 
 \[
 \lceil\log_2 128\rceil=7.
 \]
 
-Đây là tính cho mô hình phân nửa; thực tế cost build, flaky tests và nonmonotonic behavior có thể thay đổi. Commit tìm được cần **đọc diff và giải thích cơ chế**, không tự là root cause.
+That assumes ideal halving; build costs, flaky tests, and non-monotonic changes alter real counts. Once the commit is found, **read its diff and explain the mechanism**—the commit hash alone is not a root-cause explanation.
 
-### Bài 28 — Tracing không chứng minh causality
+### Exercise 28 — Tracing does not prove causality
 
-**Đề:** Trace cho thấy một HTTP request chờ payment provider 900 ms. Có đủ kết luận “provider bug” không?
+**Prompt:** A trace shows an HTTP call waiting 900 ms on a payment provider. Enough to conclude "provider bug"?
 
-**Đáp án:** chưa. Latency có thể từ network, client retry, connection pool, DNS, TLS handshake hoặc provider. Cần **phân pha spans/metrics, attempt count và controlled test**, xác định mốc đầu tiên bị trễ.
+**Answer:** Not yet. Latency could stem from networking, client retries, pool waits, DNS, TLS handshakes, or the provider. Inspect **sub-spans/metrics, attempt counts, and controlled tests** to find where delay first starts.
 
-### Bài 29 — Fix một cache bug
+### Exercise 29 — Fixing a cache bug
 
-**Đề:** API đôi khi trả value version=7 sau khi write version=8 thành công. Nêu hai giả thuyết và một phép thử phân biệt.
+**Prompt:** An API occasionally returns `version=7` after `version=8` wrote successfully. State two hypotheses and one discriminating experiment.
 
-**Gợi ý:**
+**Hint:**
 
-- \(H_1\): cache chưa invalidated/catch-up sau commit.
-- \(H_2\): serializer lấy field cũ dù cache/DB đã version=8.
-- Experiment: trong lab cố định DB version=8, so response khi đi **qua cache** với response **đọc authoritative source**, đồng thời đo cache version và serialized DTO. Nếu bypass cache trả 8 nhưng cache trả 7, nghi cache path; nếu cả hai trả 7 dù source version 8, điều tra mapping.
+- \(H_1\): cache failed to invalidate or catch up after commit.
+- \(H_2\): serializer reads an old field even when cache/DB hold `version=8`.
+- Experiment: in lab with DB pinned at `version=8`, compare responses **via cache** against **authoritative source reads**, while inspecting cache version and serialized DTO. Bypassing cache returning 8 while cache returns 7 points to cache; both returning 7 despite source version 8 points to mapping/serialization.
 
-Cần kiểm soát route/config và không suy kết luận chỉ từ một timestamp.
+Control routing/config and never rely on a single timestamp.
 
-### Bài 30 — Thiết kế log cho bug rate limiting
+### Exercise 30 — Designing logs for a rate-limiting bug
 
-**Đề:** API trả 429 sai cho một số requests. Đề xuất trường log đủ giúp phân biệt policy nhầm, đồng hồ sai và state stale, nhưng không lộ token/user PII.
+**Prompt:** An API erroneously returns HTTP 429 on some requests. Propose log fields distinguishing wrong policies, skewed clocks, and stale state without leaking tokens or PII.
 
-**Gợi ý:** `event=rate_limit.decision`, hashed/keyed bucket ID theo policy, rule version, window start, remaining quota, evaluated count, decision, reason code, monotonic elapsed duration, request/trace ID đã sanitize, service/region/version. Không log Authorization header, raw IP/user identifier nếu không có cơ sở/quyền; tránh high-cardinality metrics labels.
+**Hint:** `event=rate_limit.decision`, policy-compliant hashed/keyed bucket ID, rule version, window start, remaining quota, evaluated count, decision, reason code, monotonic elapsed duration, sanitized request/trace ID, service/region/version. Never log `Authorization` headers or raw IP/user identifiers without basis; avoid high-cardinality metric labels.
 
-### Bài 31 — Bài tập tổng hợp: debugging một lần thanh toán lặp
+### Exercise 31 — Synthesis: debugging a duplicate payment
 
-**Đề:** Một ứng dụng báo hai khoản thanh toán sau client timeout. Team có log:
+**Prompt:** An app reports two charges after a client timeout. Team logs show:
 
 ~~~text
 Client attempt 1: request_id=A, timeout
@@ -3023,222 +3023,222 @@ Payment provider: two successful charges, different keys
 Database: one order row
 ~~~
 
-Hãy lập giả thuyết, phép thử và tiêu chí fix.
+Form hypotheses, experiments, and fix verification criteria.
 
-**Gợi ý lời giải:**
+**Solution hint:**
 
-1. Symptom: **hai charge**, không chỉ HTTP status; invariant “một logical payment chỉ charge một lần”.
-2. H1: retry tạo **idempotency key mới**, provider coi hai charges là giao dịch khác.
-3. H2: backend gửi hai requests độc lập do queue delivery duplicate.
-4. H3: UI nhận hai user actions thật; cần phân biệt.
-5. Thu **logical payment ID, provider request IDs, attempts, event IDs, commit status** đã redacted.
-6. Test sandbox provider với response-loss sau successful charge.
-7. Verify client/back-end giữ stable operation ID qua retries; kiểm durable mapping và provider idempotency contract.
-8. Sau fix, test một charge trong các trường hợp retry, concurrent duplicate, process restart; xác minh outcomes bằng provider sandbox, không tiền thật.
-9. Thêm metric duplicate business payment IDs và reconciliation cho sự cố lịch sử.
-10. Báo rõ phạm vi test và đường webhook/region chưa kiểm.
+1. Symptom: **two charges**, not HTTP status; invariant "one logical payment charges at most once."
+2. H1: retry created a **new idempotency key**, so the provider treated them as two separate transactions.
+3. H2: backend emitted two independent requests from duplicate queue delivery.
+4. H3: UI actually received two genuine user clicks; must distinguish.
+5. Gather redacted **logical payment ID, provider request IDs, attempts, event IDs, and commit status**.
+6. Test against provider sandbox injecting response loss after successful charge.
+7. Verify client/backend preserve a stable operation ID across retries; check durable mappings and provider idempotency contracts.
+8. Post-fix, verify a single charge across retries, concurrent duplicates, and process restarts using provider sandbox—never live money.
+9. Add duplicate-business-payment metrics and reconcile historical records.
+10. Document tested scope and untested webhook/region paths.
 
-### Bài 32 — Bài tập tổng hợp: lỗi chỉ xuất hiện sau deploy
+### Exercise 32 — Synthesis: post-deploy regression
 
-**Đề:** API mới có P99 tăng từ 150 ms lên 1000 ms, request errors tăng. Cùng thời điểm có nâng DB driver và bật feature flag mới. Hãy thiết kế điều tra không kết luận vội.
+**Prompt:** A newly deployed API sees P99 jump from 150 ms to 1000 ms and rising error rates. Simultaneously, a DB driver upgraded and a new feature flag turned on. Design an unbiased investigation.
 
-**Gợi ý lời giải:**
+**Solution hint:**
 
-1. Ghi version/time window của deploy, metrics/error scope và baseline.
-2. Có hai variables thay: DB driver và feature flag; không thể quy ngay cho một yếu tố.
-3. Thu traces cho đường chậm, pool wait, query duration, retry counts và error types.
-4. Trong staging/canary có kiểm soát, test matrix **old/new driver × feature off/on** với cùng workload.
-5. Dùng release diff/lockfile và config review, xác định first bad state.
-6. Nếu một tổ hợp gây failure, tạo integration regression test.
-7. Sửa cơ chế, kiểm kết quả có biên, load và side effects.
-8. Rollout digest đã test với threshold, rollback compatibility và monitoring.
-9. Không ghi “driver là root cause” nếu kết quả chỉ chứng minh feature cùng driver tạo tương tác.
+1. Record deploy version/time window, error/metric scope, and baseline.
+2. Two variables changed together: DB driver and feature flag; neither can be blamed immediately.
+3. Capture traces for slow paths, pool waits, query durations, retry counts, and error types.
+4. In controlled staging/canary, test the 2×2 matrix **old/new driver × flag off/on** under matched workload.
+5. Inspect release diffs, lockfiles, and configs to locate the first bad state.
+6. Once a combination triggers failure, write an integration regression test.
+7. Fix the mechanism; test boundaries, load, and side effects.
+8. Roll out the verified artifact with stop thresholds, rollback compatibility checks, and monitoring.
+9. Never claim "driver was root cause" if evidence shows an interaction between feature and driver.
 
-### 19.1. Câu hỏi tự kiểm tra nhanh
+### 19.1. Quick self-check questions
 
-**1. Logging có thể làm lỗi race biến mất không?**  
-Có; logging đổi timing nhưng không thay atomicity.
+**1. Can logging make a race bug disappear?**  
+Yes; logging changes timing without adding atomicity.
 
-**2. Dòng log cuối trước exception luôn là root cause?**  
-Không; có thể là hậu quả hoặc event không liên quan.
+**2. Is the last log line before an exception always the root cause?**  
+No; it may be a downstream effect or unrelated event.
 
-**3. Không thấy log COMMIT có nghĩa DB chưa commit?**  
-Không; response/log có thể mất sau commit.
+**3. Does a missing COMMIT log prove the DB did not commit?**  
+No; responses or logs can drop after commit.
 
-**4. Correlation ID thay thế business idempotency key?**  
-Không; scope và chức năng khác nhau.
+**4. Do correlation IDs replace business idempotency keys?**  
+No; scopes and roles differ.
 
-**5. Red-before/green-after giúp gì?**  
-Chứng minh test thực sự phát hiện failure cũ và candidate fix xử lý case ấy.
+**5. What does red-before/green-after prove?**  
+That the test genuinely catches the old failure and the candidate fix resolves it.
 
-**6. 100% line coverage chứng minh code đúng?**  
-Không; còn oracle, data, interleavings và side effects.
+**6. Does 100% line coverage prove code correctness?**  
+No; oracles, boundary data, interleavings, and side effects still matter.
 
-**7. Một lần test PASS chứng minh lỗi hiếm đã hết?**  
-Không; cần reasoning và thử nghiệm phù hợp fault model.
+**7. Does one passing test prove a rare bug is gone?**  
+No; apply reasoning and trials suited to the fault model.
 
-**8. Unit test có luôn bắt được DB lost update không?**  
-Không; thường cần transaction/concurrency integration test.
+**8. Do unit tests always catch DB lost updates?**  
+No; transaction/concurrency integration tests are usually required.
 
-**9. Lỗi chỉ xuất hiện production có thể do môi trường?**  
-Có; config, versions, traffic, timezone, data, concurrency.
+**9. Can production-only bugs stem from environments?**  
+Yes; configs, versions, traffic, timezones, data, and concurrency.
 
-**10. Log request body đầy đủ có an toàn mặc định?**  
-Không; có thể chứa PII/secrets.
+**10. Is logging full request bodies safe by default?**  
+No; they may hold PII or secrets.
 
-**11. Có thể dùng wall-clock timestamps ở hai máy để chứng minh thứ tự nhân quả?**  
-Không; cần causal context/protocol evidence.
+**11. Can wall-clock timestamps across two hosts prove causal order?**  
+No; rely on causal context or protocol ordering.
 
-**12. Thêm sleep là sửa race?**  
-Không; có thể che scheduler interleaving.
+**12. Does adding sleep fix races?**  
+No; it only masks scheduler interleavings.
 
-**13. HTTP 200 chứng minh một payment không bị charge hai lần?**  
-Không; cần source-of-truth và idempotency/invariant.
+**13. Does HTTP 200 prove a payment was not charged twice?**  
+No; verify authoritative state and idempotency invariants.
 
-**14. Rollback image có luôn rollback dữ liệu?**  
-Không; migrations/external side effects có thể không thể đảo.
+**14. Does rolling back an image always roll back data?**  
+No; migrations and external side effects can be irreversible.
 
-**15. Không tái hiện được có nghĩa bug report sai?**  
-Không; có thể thiếu điều kiện kích hoạt.
+**15. Does inability to reproduce mean the bug report is wrong?**  
+No; trigger conditions may simply be missing.
 
-**16. “Fixed” và “mitigated” là một trạng thái?**  
-Không; mitigation có thể chỉ giảm ảnh hưởng mà root mechanism còn.
+**16. Are "fixed" and "mitigated" identical states?**  
+No; mitigation reduces impact while the underlying mechanism may persist.
 
-## 20. Tổng kết: điều tra như một phép kiểm chứng, không như một trò đoán lỗi
+## 20. Summary: investigate as verification, not guesswork
 
-### 20.1. Mười hai nguyên tắc quan trọng
+### 20.1. Twelve core principles
 
-**Một — Bắt đầu từ hành vi có thể kiểm tra.** “Ứng dụng có vẻ sai” chưa đủ; cần expected/actual, input, version, environment và phạm vi ảnh hưởng. Khi specification chưa rõ, hãy làm rõ trước khi sửa.
+**One — Start from testable behavior.** "The app seems wrong" is insufficient; specify expected/actual, inputs, version, environment, and impact. Clarify specs before editing code.
 
-**Hai — Phân biệt triệu chứng và nguyên nhân.** Exception, HTTP 500, P99 tăng hay log warning là **quan sát**, không tự chỉ ra fault gốc. Cần tìm first bad state hoặc state transition vi phạm invariant.
+**Two — Separate symptoms from causes.** Exceptions, HTTP 500s, P99 spikes, and warning logs are **observations**, not root faults. Locate the first bad state or invariant-breaking transition.
 
-**Ba — Nhật ký có mục đích trả lời câu hỏi.** Chọn sự kiện, thông tin trạng thái và quyết định đủ để phân biệt giả thuyết; tránh rải `print()` tùy tiện hoặc dump toàn bộ objects.
+**Three — Purposeful logs answer questions.** Record events, relevant state, and decisions to discriminate hypotheses; avoid ad-hoc `print()` calls or full-object dumps.
 
-**Bốn — Sử dụng structured context.** Event name, request/trace ID, attempt, version, reason code và elapsed time có thể giúp nối hành trình. Một ID chỉ có ích nếu **phạm vi/propagation** đúng; ID không chứng minh commit.
+**Four — Use structured context.** Event names, request/trace IDs, attempts, versions, reason codes, and elapsed durations stitch journeys together. IDs help only when **scoped and propagated properly**; IDs never prove commits.
 
-**Năm — Bảo vệ dữ liệu và khả dụng khi log.** Không ghi tokens/PII/secret, kiểm tra redaction, sampling, retention, log drop, I/O và high-cardinality metrics. Logging có thể thay timing của bug.
+**Five — Protect data and availability when logging.** Never log tokens/PII/secrets; check redaction, sampling, retention, log drops, I/O cost, and metric cardinality. Logging can shift bug timing.
 
-**Sáu — Reproduction là tài sản.** Một minimal example giữ đúng điều kiện kích hoạt và expected outcome giúp điều tra nhanh. Nếu bug phụ thuộc concurrency/network, phải giữ điều kiện ấy trong test harness.
+**Six — Reproductions are assets.** Minimal examples preserving trigger conditions and expected outcomes speed up investigation. Keep concurrency/network triggers inside test harnesses when needed.
 
-**Bảy — Giả thuyết phải có điều kiện bác bỏ.** Nêu **cơ chế, prediction và phép thử phân biệt**, chủ động tìm giải thích cạnh tranh. Một phép thử ủng hộ chưa nhất thiết chứng minh nhân quả duy nhất.
+**Seven — Hypotheses must be falsifiable.** Specify **mechanism, prediction, and discriminating experiment**, actively seeking competing explanations. Supporting evidence rarely proves unique causation on its own.
 
-**Tám — Tìm state đầu tiên sai.** Theo dõi dữ liệu qua parse, validation, business rules, persistence, cache/query và serialization; tập trung vào mốc đầu tiên khác expected, không tự sửa tầng hiển thị để che dữ liệu sai.
+**Eight — Locate the first bad state.** Trace data through parsing, validation, business rules, persistence, cache/queries, and serialization; fix where values first diverge rather than patching display layers.
 
-**Chín — Fix phải sửa cơ chế.** Tăng timeout, thêm sleep, restart hoặc tắt logs có thể làm symptom biến mất mà invariant vẫn bị phá. Cần giải thích vì sao thay đổi ngăn bug xảy ra trong phạm vi xác định.
+**Nine — Fixes must repair mechanisms.** Raising timeouts, adding sleeps, restarting, or silencing logs can hide symptoms while invariants still break. Explain why your edit prevents the bug within defined bounds.
 
-**Mười — Test cần một oracle độc lập.** Regression test tốt FAIL trước fix, PASS sau fix; kiểm boundary, negative path, side effects và contracts, không chỉ “không có exception”.
+**Ten — Tests need independent oracles.** Good regression tests fail before the fix and pass after; check boundaries, negative paths, side effects, and contracts—not just "no exception."
 
-**Mười một — Kiểm chứng đúng lớp và đúng fault model.** Unit tests cho thuật toán, integration/fault tests cho DB/mạng/concurrency; production canary với SLO/invariant monitoring theo rủi ro. Không suy từ 100 lần PASS ra “không bao giờ lỗi”.
+**Eleven — Verify at the right layer and fault model.** Unit tests for algorithms, integration/fault tests for DB/network/concurrency, and risk-matched production canaries with SLO/invariant alerts. Never extrapolate "never fails" from 100 passes.
 
-**Mười hai — Kết luận cần giới hạn minh bạch.** Nêu những gì đã kiểm, chưa kiểm, điều kiện rollout, dữ liệu phải reconcile và owner theo dõi. **“Fixed” chỉ nên dùng khi có bằng chứng đủ theo contract**, không phải khi log tạm ngừng xuất hiện.
+**Twelve — Conclusions need transparent bounds.** Document what was tested, what was not, rollout criteria, data reconciliation, and monitoring owners. **Use "fixed" only when backed by contract-verified evidence**, not when logs go quiet.
 
-### 20.2. Ba mẫu suy nghĩ cần thuộc
+### 20.2. Three mental templates to master
 
-**Mẫu quan sát:**
+**Observation template:**
 
 ~~~text
-What happened?       (dữ liệu quan sát)
-What should happen?  (đặc tả/oracle)
+What happened?       (observed data)
+What should happen?  (spec / oracle)
 Under what context?  (input, version, config, state)
 How often?           (reproduction frequency/method)
-What evidence?       (trace, logs, DB state, tests)
+What evidence?       (traces, logs, DB state, tests)
 ~~~
 
-**Mẫu giả thuyết:**
+**Hypothesis template:**
 
 ~~~text
-Hypothesis H: <cơ chế cụ thể>
-If H is true, then <dự đoán có thể đo>.
-If <kết quả bác bỏ>, revise/reject H.
-Alternative: <một cơ chế khác cũng giải thích symptom>.
-Experiment: <thử nghiệm an toàn phân biệt hai cơ chế>.
+Hypothesis H: <concrete mechanism>
+If H is true, then <measurable prediction>.
+If <falsifying outcome>, revise/reject H.
+Alternative: <competing mechanism also explaining symptom>.
+Experiment: <safe test separating both mechanisms>.
 ~~~
 
-**Mẫu xác minh fix:**
+**Fix verification template:**
 
 ~~~text
-Before: reproduced test FAIL (same mechanism).
-Change: focused patch addresses incorrect transition.
-After: regression test PASS, boundary/integration tests PASS.
+Before: reproduced test FAILS (same mechanism).
+Change: focused patch addresses faulty transition.
+After: regression test PASSES, boundary/integration tests PASS.
 Business: invariant preserved, side effects checked.
-Operations: correct artifact deployed, SLO monitored.
+Operations: exact artifact deployed, SLO monitored.
 Limits: untested scenarios identified, owner assigned.
 ~~~
 
-### 20.3. Một bảng “câu hỏi → bằng chứng”
+### 20.3. A "question → evidence" table
 
-| Câu hỏi muốn trả lời | Bằng chứng có ích | Điều không tự chứng minh |
+| Question to answer | Useful evidence | Does not automatically prove |
 | --- | --- | --- |
-| Chương trình đi nhánh nào? | Event/branch code và input đã validate | Nhánh được chọn là nhánh đúng |
-| Dữ liệu đổi từ đúng sang sai ở đâu? | Các checkpoint/version theo data flow | Đã xác định mọi nguyên nhân sâu xa |
-| Vì sao request chậm? | Trace spans, queue/pool wait, dependency metrics | Dependency chậm là root cause duy nhất |
-| Có race? | Controlled interleaving, state/version, invariant violation | Thêm sleep/log đã sửa race |
-| Request timeout có commit không? | Durable DB/business state theo ID | Client timeout là rollback |
-| Cache stale? | Entry version, source version, cache route | Cache là nguyên nhân gốc duy nhất |
-| Fix đúng? | Red/green test, property/integration assertions | Mọi lịch/input tương lai đều đúng |
-| Production hết lỗi? | Artifact versions, SLO/invariant monitoring | Không thấy alert = không còn bug |
-| Có cần lưu log này không? | Diagnostic value, privacy, cost, retention policy | Càng nhiều log càng tốt |
+| Which branch did code take? | Event/branch code and validated inputs | That the chosen branch is the right one |
+| Where did data flip from right to wrong? | Checkpoints/versions along data flow | Every deeper upstream cause |
+| Why is the request slow? | Trace spans, queue/pool waits, dependency metrics | That the slow dependency is the sole root cause |
+| Is there a race? | Controlled interleavings, state/versions, invariant breaches | That adding sleep/logs fixed the race |
+| Did a timed-out request commit? | Durable DB/business state by ID | That client timeout equals rollback |
+| Is the cache stale? | Entry version, source version, cache route | That cache is the sole root cause |
+| Is the fix right? | Red/green tests, property/integration assertions | That every future input/schedule works |
+| Is production clean? | Artifact versions, SLO/invariant monitoring | That zero alerts mean zero bugs |
+| Should this log stay? | Diagnostic value, privacy, cost, retention policy | That more logs are always better |
 
-### 20.4. Checklist trước khi bật một log mới
+### 20.4. Checklist before adding a new log
 
-1. Tôi đang kiểm tra **giả thuyết nào**?
-2. Sự kiện nên xuất hiện **trước/sau điều kiện hoặc thao tác** nào?
-3. Cần trường nào để phân biệt **thành công, thất bại, retry và unknown**?
-4. Có request/trace/business IDs với scope rõ không?
-5. Có thể log **reason code/version/count** thay cho raw payload không?
-6. Có dữ liệu nhạy cảm hoặc nguy cơ log injection không?
-7. Event có tần suất cao làm tăng I/O/cardinality/storage không?
-8. Tôi sẽ kiểm chứng log có thật sự ghi đúng điều kiện nào?
-9. Logger có thể buffer/drop/reorder không?
-10. Sau điều tra, event này nên **giữ, sample, giảm level hay xóa**?
+1. Which **hypothesis** am I testing?
+2. Should the event fire **before or after** the condition or operation?
+3. Which fields distinguish **success, failure, retry, and unknown**?
+4. Are request, trace, and business IDs scoped clearly?
+5. Can I log **reason codes, versions, or counts** instead of raw payloads?
+6. Is there any sensitive data or log-injection risk?
+7. Will high event frequency strain I/O, metric cardinality, or storage?
+8. How will I verify the log actually fires under target conditions?
+9. Could loggers buffer, drop, or reorder events?
+10. After investigation, should this event be **kept, sampled, lowered in level, or removed**?
 
-### 20.5. Checklist trước khi chốt một giả thuyết
+### 20.5. Checklist before locking a hypothesis
 
-1. Expected behavior có đặc tả rõ không?
-2. Tình huống lỗi có tái hiện hoặc có bằng chứng đáng tin không?
-3. Giả thuyết mô tả **một cơ chế thực thi cụ thể** không?
-4. Tôi đã dự đoán được **điều sẽ thấy nếu nó đúng** chưa?
-5. Có kết quả nào có thể bác bỏ giả thuyết không?
-6. Có ít nhất một giải thích cạnh tranh hợp lý không?
-7. Phép thử đã kiểm soát các biến khác tới mức nào?
-8. Có điểm sai đầu tiên trên data/control flow không?
-9. Tôi có nhầm correlation/last log với causation không?
-10. Kết luận có giới hạn nào chưa được kiểm chứng không?
+1. Is expected behavior grounded in a clear specification?
+2. Is the failure reproduced or backed by reliable evidence?
+3. Does the hypothesis describe **a concrete execution mechanism**?
+4. Did I predict **what observations confirm it**?
+5. What outcome would refute the hypothesis?
+6. Have I considered at least one plausible competing explanation?
+7. How tightly did the experiment control other variables?
+8. Did I locate the first bad state along data/control flow?
+9. Am I confusing correlation or the last log line with causation?
+10. Are unverified limitations on the conclusion documented?
 
-### 20.6. Checklist trước khi đóng lỗi
+### 20.6. Checklist before closing a bug
 
-1. Có **regression test** cho điều kiện gây lỗi không?
-2. Test ấy FAIL trước sửa và PASS sau sửa, hoặc có evidence tương đương không?
-3. Fix bảo vệ invariant, không chỉ che symptom?
-4. Có test biên, negative paths và side effects liên quan?
-5. Với concurrency/distributed bug, test có đúng interleaving/fault model không?
-6. Logs/metrics/traces có được cấu hình an toàn và còn hữu ích không?
-7. Có kiểm performance/retry/load regressions không?
-8. Production đã nhận **đúng artifact/version đã duyệt** chưa?
-9. Rollback/data migration/compensation có kế hoạch phù hợp không?
-10. Những giới hạn chưa kiểm được ghi rõ và có owner không?
+1. Is there a **regression test** for the trigger condition?
+2. Did it fail before the fix and pass after, or carry equivalent evidence?
+3. Does the fix protect invariants rather than masking symptoms?
+4. Are boundaries, negative paths, and side effects covered?
+5. For concurrency/distributed bugs, do tests match the interleaving/fault model?
+6. Are logs, metrics, and traces configured safely and usefully?
+7. Were performance, retry, and load regressions checked?
+8. Is production running the **exact approved artifact/version**?
+9. Are rollback, data migration, or compensation plans ready?
+10. Are untested limits explicitly recorded with assigned owners?
 
-### 20.7. Liên hệ với kiến thức nền tảng khoa học máy tính
+### 20.7. Connecting back to computer science fundamentals
 
-Chủ đề này nối nhiều khái niệm:
+This topic integrates core areas:
 
-- **Logic và suy luận:** giả thuyết, phản ví dụ, điều kiện bác bỏ, invariant.
-- **Thuật toán và cấu trúc dữ liệu:** binary search, delta debugging, graph/data-flow, complexity.
-- **Lập trình:** functions, contracts, exceptions, stack traces, scoping.
-- **Biểu diễn thông tin:** encoding, integer/float, JSON, timestamps, byte length.
-- **Hệ điều hành:** processes/threads, scheduling, files, memory, I/O và logging buffers.
-- **Mạng:** timeouts, retries, correlation IDs, loss/delay.
-- **Cơ sở dữ liệu:** transactions, locks, versions, NULL, stale data.
-- **Hệ phân tán:** replica lag, idempotency, unknown commit và causal order.
-- **An toàn thông tin:** least privilege, secrets/PII protection, secure incident response.
-- **Kiểm thử:** test oracle, regression, properties, deterministic reproduction và fault injection.
+- **Logic and reasoning:** hypotheses, counterexamples, falsifiers, invariants.
+- **Algorithms and data structures:** binary search, delta debugging, control/data-flow graphs, complexity.
+- **Programming:** functions, contracts, exceptions, stack traces, scoping.
+- **Information representation:** encodings, integers/floats, JSON, timestamps, byte lengths.
+- **Operating systems:** processes/threads, scheduling, files, memory, I/O, logging buffers.
+- **Networking:** timeouts, retries, correlation IDs, packet loss/delays.
+- **Databases:** transactions, locks, versions, NULLs, stale reads.
+- **Distributed systems:** replica lag, idempotency, unknown commits, causal order.
+- **Security:** least privilege, secret/PII protection, secure incident response.
+- **Testing:** test oracles, regressions, properties, deterministic reproduction, fault injection.
 
-Không phải những mảng này tách rời. Một bug hiển thị sai tiền có thể bắt đầu từ **đơn vị số**, một bug trùng order đến từ **retry qua mạng**, và một bug không tái hiện đến từ **scheduler**; cách điều tra đều dựa trên **mô tả trạng thái, quan sát, giả thuyết, phép thử và invariant**.
+These domains do not operate in silos. A currency-display bug may start in **numeric units**, duplicate orders may arise from **network retries**, and irreproducible bugs may stem from **schedulers**; every investigation relies on **state modeling, observation, hypotheses, experiments, and invariants**.
 
-### 20.8. Kết luận cuối cùng
+### 20.8. Final conclusion
 
-**Gỡ lỗi giỏi không phải đoán nhanh một dòng code cần sửa.** Đó là khả năng đặt câu hỏi có thể kiểm chứng: điều gì thực sự đã xảy ra, trạng thái đầu tiên sai ở đâu, bằng chứng nào phân biệt những nguyên nhân cạnh tranh, và phải thay cơ chế nào để hành vi đáp ứng đặc tả. Nhật ký có mục đích giúp giữ lại các **sự kiện và quyết định quan trọng**; giả thuyết có thể bác bỏ giúp tránh sửa theo cảm giác; regression tests và invariant checks giúp biến một fix thành **bằng chứng có thể lặp lại và review**.
+**Great debugging is not guessing the right line to edit quickly.** It is asking testable questions: what actually happened, where state first diverged, which evidence separates competing causes, and which mechanism change aligns behavior with specifications. Purposeful logs capture **key events and decisions**; falsifiable hypotheses prevent guesswork; and regression tests plus invariant checks turn fixes into **repeatable, reviewable evidence**.
 
-Trong hệ thống thực, việc xác minh còn cần chú ý **side effects, dữ liệu bền, thời gian, concurrency, versions, môi trường và quyền riêng tư**. Một request timeout có thể đã commit; một race có thể biến mất khi thêm log; một build đã merge có thể chưa chạy ở mọi production instances; và một test PASS có thể chưa bao phủ cơ chế gây lỗi. Vì thế người kỹ sư nên giữ được **chuỗi giải thích minh bạch từ báo cáo lỗi đến kết quả triển khai**, không vượt quá phạm vi bằng chứng.
+In real systems, verification must also respect **side effects, durable data, timing, concurrency, versions, environments, and privacy**. A timed-out request may have committed; a race may vanish under added logging; a merged build may not yet be running everywhere in production; and passing tests may miss the true failure trigger. Maintain a **transparent chain of explanation from bug report to deployment verification**, never claiming more than the evidence supports.
 
-Khi áp dụng nhất quán, quy trình **quan sát → tái hiện → giả thuyết → thử nghiệm → sửa → hồi quy → theo dõi** không chỉ giúp giải quyết một bug hiện tại, mà còn tạo ra hệ thống **dễ hiểu, dễ vận hành, ít lỗi lặp lại và đáng tin hơn**.
+Applied consistently, the **observe → reproduce → hypothesize → experiment → fix → regression-test → monitor** cycle solves today's bugs while building systems that are **clearer, easier to operate, less prone to regressions, and genuinely trustworthy**.

@@ -1,50 +1,50 @@
-# Thiết kế dữ liệu trình bày theo nhu cầu của View
+# Designing Presentation Data Around View Needs
 
-Trong kiến trúc Model–View–Controller (MVC), View cần dữ liệu để hiển thị một màn hình hoặc tạo phản hồi cho người dùng. Dữ liệu trong Model thường phản ánh trạng thái và khái niệm nghiệp vụ, trong khi View cần một cấu trúc được chọn lọc, đặt tên rõ ràng và phù hợp với cách trình bày. Vì vậy, ứng dụng thường chuyển dữ liệu nghiệp vụ thành một hợp đồng trình bày như ViewModel hoặc presentation DTO trước khi đưa sang View.
+In the Model–View–Controller (MVC) architecture, the View needs data to display a screen or produce a response for the user. Data in the Model usually reflects business state and concepts, whereas the View needs a curated structure with clear naming tailored for presentation. Therefore, applications typically transform business data into a presentation contract such as a ViewModel or presentation DTO before passing it to the View.
 
-Ví dụ, đối tượng Order có thể chứa mã định danh nội bộ, khách hàng, dòng hàng, trạng thái, lịch sử, thông tin thanh toán và các quan hệ ORM. Trang chi tiết đơn hàng chỉ cần mã đơn dễ đọc, tên khách hàng, tổng tiền đã định dạng, nhãn trạng thái, ngày đặt hàng và các hành động đang khả dụng. Đưa nguyên entity vào template làm View phụ thuộc vào cấu trúc nội bộ và có thể vô tình làm lộ dữ liệu không nên hiển thị.
+For example, an Order object might contain internal identifiers, customer, line items, status, history, payment details, and ORM relationships. An order detail page only needs a human-readable order number, customer name, formatted total, status label, order date, and available actions. Passing the raw entity directly into a template couples the View to internal structures and may accidentally expose data that should not be displayed.
 
-Thiết kế dữ liệu trình bày tốt tạo ra ranh giới rõ ràng: Model bảo vệ nghiệp vụ, lớp truy vấn hoặc application service cung cấp dữ liệu cần thiết, presenter/mapper chuyển dữ liệu thành cấu trúc trình bày và View chỉ hiển thị hợp đồng đó.
+Good presentation data design establishes clear boundaries: the Model protects business logic, the query layer or application service supplies necessary data, a presenter/mapper converts data into a presentation structure, and the View simply renders that contract.
 
-## 1. Vì sao View cần một hợp đồng dữ liệu riêng?
+## 1. Why Does a View Need Its Own Data Contract?
 
-Model và View phục vụ hai mục đích khác nhau:
+The Model and the View serve two different purposes:
 
-- **Model nghiệp vụ** mô tả trạng thái, hành vi và quy tắc của ứng dụng. Cấu trúc của nó thay đổi khi nghiệp vụ thay đổi.
-- **View** tổ chức thông tin để người dùng hiểu và thao tác. Nhu cầu của View thay đổi theo bố cục, thiết bị, ngôn ngữ và trải nghiệm sử dụng.
-- **ViewModel / presentation DTO** là cấu trúc dữ liệu ở giữa, mô tả chính xác những gì View cần nhận.
+- **Business Model** describes the state, behavior, and rules of the application. Its structure changes when business rules change.
+- **View** organizes information so users can understand and interact with it. View needs change with layout, device, language, and user experience.
+- **ViewModel / presentation DTO** is the data structure in between, describing precisely what the View needs to receive.
 
-Nếu View dùng trực tiếp entity, một thay đổi trong cấu trúc lưu trữ có thể làm hỏng template. Ngược lại, nếu thiết kế ViewModel riêng, có thể đổi tên trường nội bộ hoặc cách lưu dữ liệu mà không buộc View thay đổi, miễn hợp đồng trình bày vẫn được giữ.
+If a View uses an entity directly, a change in the storage structure can break the template. Conversely, designing a dedicated ViewModel allows renaming internal fields or changing how data is stored without forcing View changes, provided the presentation contract is preserved.
 
-Ví dụ, entity có thể lưu tên và họ khách hàng thành hai trường riêng, nhưng View chỉ cần một tên hiển thị. ViewModel gom hai trường thành một giá trị phù hợp với màn hình. Khi cách lưu tên khách hàng thay đổi, template không cần biết.
+For example, an entity might store a customer's first and last name in two separate fields, while the View only needs a single display name. The ViewModel combines the two fields into one value suited to the screen. When customer name storage changes, the template does not need to know.
 
-### Các lợi ích chính
+### Key Benefits
 
-- **Giảm phụ thuộc:** View không cần biết cấu trúc entity, quan hệ ORM hoặc bảng cơ sở dữ liệu.
-- **Giới hạn dữ liệu:** chỉ gửi những trường thực sự cần hiển thị và được phép xem.
-- **Dễ trình bày:** dữ liệu có thể được gom nhóm, đặt tên và định dạng phù hợp với màn hình.
-- **Ổn định hợp đồng:** thay đổi bên trong Model ít ảnh hưởng đến View.
-- **Dễ kiểm thử:** mapper hoặc presenter có thể được kiểm tra độc lập bằng dữ liệu đầu vào mẫu.
-- **Hỗ trợ nhiều giao diện:** trang HTML, ứng dụng di động và API có thể có các cấu trúc phản hồi riêng nhưng cùng sử dụng nghiệp vụ chung.
+- **Reduced coupling:** The View does not need to know entity structure, ORM relationships, or database tables.
+- **Data minimization:** Only fields genuinely needed for display and authorized for viewing are sent.
+- **Easier presentation:** Data can be grouped, named, and formatted to match the screen.
+- **Contract stability:** Internal Model changes have minimal impact on the View.
+- **Testability:** Mappers or presenters can be tested independently with sample input data.
+- **Multi-interface support:** HTML pages, mobile apps, and APIs can have dedicated response structures while sharing common business logic.
 
-## 2. Phân biệt Entity, DTO và ViewModel
+## 2. Distinguishing Entities, DTOs, and ViewModels
 
-Các đối tượng dữ liệu có thể trông giống nhau nhưng có mục đích khác nhau. Đặt tên và vị trí phù hợp giúp tránh việc một kiểu dữ liệu bị dùng cho quá nhiều ranh giới.
+Data objects may look similar yet serve different purposes. Appropriate naming and placement prevent one data type from being used across too many boundaries.
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| Entity / Domain object | Biểu diễn trạng thái và hành vi nghiệp vụ | Order, Customer |
-| Persistence model | Ánh xạ cấu trúc lưu trữ khi cần tách khỏi domain | OrderEntity |
-| Request DTO / Form | Nhận dữ liệu đầu vào từ người dùng hoặc API | CreateOrderRequest |
-| Application result / Query DTO | Trả dữ liệu từ ca sử dụng hoặc truy vấn | OrderDetailsData |
-| ViewModel / Presentation DTO | Cung cấp dữ liệu đã chuẩn bị cho một View cụ thể | OrderDetailsView |
-| API response DTO | Mô tả hợp đồng phản hồi công khai của API | OrderDetailsResponse |
+| Entity / Domain object | Represent business state and behavior | Order, Customer |
+| Persistence model | Map storage structure when separated from domain | OrderEntity |
+| Request DTO / Form | Receive input data from user or API | CreateOrderRequest |
+| Application result / Query DTO | Return data from a use case or query | OrderDetailsData |
+| ViewModel / Presentation DTO | Provide prepared data for a specific View | OrderDetailsView |
+| API response DTO | Describe the public API response contract | OrderDetailsResponse |
 
-Không phải ứng dụng nào cũng cần tất cả các loại trên. Ứng dụng nhỏ có thể dùng một DTO làm dữ liệu truy vấn và ViewModel nếu hai hợp đồng thực sự giống nhau. Khi View có nhu cầu khác với API hoặc dữ liệu truy vấn, tách riêng sẽ làm ranh giới rõ ràng hơn.
+Not every application needs all of the above types. Small applications can use a single DTO as query data and ViewModel if both contracts are genuinely identical. When the View's needs diverge from the API or query data, separating them makes boundaries clearer.
 
-### Entity không phải là ViewModel
+### An Entity Is Not a ViewModel
 
-Ví dụ entity:
+Example entity:
 
 ```java
 public class Order {
@@ -58,14 +58,14 @@ public class Order {
     private Instant createdAt;
 
     public void confirm() {
-        // Quy tắc chuyển trạng thái của đơn hàng.
+        // Order state transition rules.
     }
 }
 ```
 
-Entity có thể chứa quan hệ, trường phục vụ nghiệp vụ và hành vi miền. View không cần truy cập tất cả những thành phần đó. Đưa entity trực tiếp vào template còn có thể khiến template truy cập lazy relationship, gây truy vấn ngoài dự kiến hoặc lỗi khi persistence context đã đóng.
+An entity may hold relationships, business-oriented fields, and domain behavior. The View does not need access to all of those parts. Passing an entity directly into a template can also cause the template to access lazy relationships, triggering unexpected queries or errors when the persistence context is closed.
 
-ViewModel cho trang chi tiết có thể đơn giản hơn:
+A ViewModel for the detail page can be simpler:
 
 ```java
 public record OrderDetailsView(
@@ -80,25 +80,25 @@ public record OrderDetailsView(
 ) {}
 ```
 
-View nhận đúng các trường cần thiết để hiển thị. Nó không cần biết Order có bao nhiêu quan hệ hoặc internalNote được lưu ở đâu.
+The View receives the exact fields needed for display. It does not need to know how many relationships Order has or where internalNote is stored.
 
-## 3. Thiết kế hợp đồng từ nhu cầu của màn hình
+## 3. Designing the Contract from Screen Needs
 
-Điểm bắt đầu nên là câu hỏi: người dùng cần biết gì và cần thực hiện hành động nào trên màn hình này? Từ đó mới xác định dữ liệu cần truy vấn và cấu trúc ViewModel.
+The starting point should be the question: what does the user need to know and what actions do they need to take on this screen? From there, determine the data to query and the ViewModel structure.
 
-Với trang chi tiết đơn hàng, có thể phân tích thành các nhóm:
+For an order detail page, it can be broken down into sections:
 
-| Khu vực màn hình | Dữ liệu cần có | Ghi chú thiết kế |
+| Screen Section | Required Data | Design Note |
 |---|---|---|
-| Tiêu đề | Mã đơn hàng | Dùng mã dễ đọc thay vì chỉ dùng UUID |
-| Thông tin khách hàng | Tên hiển thị | Không cần toàn bộ entity khách hàng |
-| Tóm tắt | Tổng tiền, số dòng hàng | Đã tính theo quy tắc nghiệp vụ |
-| Trạng thái | Nhãn trạng thái | Nhãn phù hợp ngôn ngữ giao diện |
-| Thời gian | Ngày tạo, ngày xác nhận | Định dạng theo locale và múi giờ |
-| Danh sách sản phẩm | Tên, số lượng, đơn giá, thành tiền | Chỉ đưa trường được phép hiển thị |
-| Khu vực thao tác | Có thể xác nhận/hủy hay không | Chỉ hỗ trợ hiển thị; máy chủ vẫn kiểm tra lại khi nhận lệnh |
+| Header | Order number | Use human-readable code instead of only UUID |
+| Customer info | Display name | No need for entire customer entity |
+| Summary | Total amount, line count | Already calculated per business rules |
+| Status | Status label | Label matching UI language |
+| Timestamps | Created date, confirmed date | Formatted by locale and time zone |
+| Product list | Name, quantity, unit price, subtotal | Include only authorized display fields |
+| Action area | Whether confirm/cancel is available | Display hint only; server re-verifies on command |
 
-Từ phân tích đó, thiết kế một hợp đồng có cấu trúc rõ ràng:
+From that analysis, design a clearly structured contract:
 
 ```java
 public record OrderLineView(
@@ -121,31 +121,31 @@ public record OrderDetailsView(
 ) {}
 ```
 
-Một ViewModel có thể chứa ViewModel con cho các khu vực lặp lại như dòng hàng, địa chỉ hoặc thông tin thanh toán. Cách tổ chức này giúp template đơn giản và tránh để View tự truy cập những quan hệ sâu trong entity.
+A ViewModel can contain nested sub-ViewModels for repeating areas such as line items, addresses, or payment info. This organization keeps templates simple and avoids having the View traverse deep entity relationships.
 
-Hợp đồng cũng cần quy định cách biểu diễn dữ liệu thiếu:
+The contract also needs to specify how missing data is represented:
 
-- Danh sách không có phần tử nên là danh sách rỗng nếu View có thể hiển thị trạng thái chưa có dữ liệu.
-- Trường tùy chọn như thời điểm xác nhận có thể là null hoặc được biểu diễn bằng một kiểu tùy chọn nhất quán với dự án.
-- Không dùng chuỗi giả như `N/A`, dấu gạch ngang hoặc số 0 để thay cho dữ liệu thiếu nếu những giá trị đó có thể mang ý nghĩa thật.
-- Với trường bắt buộc, hãy bảo đảm query/presenter luôn tạo giá trị hợp lệ hoặc trả lỗi rõ ràng nếu dữ liệu nguồn vi phạm hợp đồng.
+- A list with no items should be an empty list if the View can render an empty state.
+- Optional fields like confirmation timestamp can be null or represented by an optional type consistent with the project.
+- Do not use placeholder strings like `N/A`, dashes, or `0` to stand in for missing data if those values could carry real meaning.
+- For required fields, ensure the query/presenter always produces a valid value or raises a clear error if source data violates the contract.
 
-Quy ước null và empty nhất quán giúp View biết khi nào nên hiển thị giá trị, khi nào hiển thị trạng thái rỗng và khi nào cần xử lý lỗi.
+Consistent null and empty conventions let the View know when to display a value, when to display an empty state, and when to handle errors.
 
-### Đặt tên theo ý nghĩa trình bày
+### Naming by Presentation Meaning
 
-Tên trường nên thể hiện điều View cần hiểu, không buộc View phải biết chi tiết nội bộ:
+Field names should express what the View needs to understand, without forcing the View to know internal details:
 
-- **customerName** rõ hơn **customer**.
-- **statusLabel** rõ hơn **status** nếu giá trị đã là nhãn dành cho người dùng.
-- **totalText** rõ hơn **total** nếu giá trị đã được định dạng thành chuỗi.
-- **canConfirm** mô tả khả năng hiển thị thao tác; nó không có nghĩa endpoint sẽ bỏ qua kiểm tra nghiệp vụ.
+- **customerName** is clearer than **customer**.
+- **statusLabel** is clearer than **status** if the value is already a user-facing label.
+- **totalText** is clearer than **total** if the value has already been formatted as a string.
+- **canConfirm** describes action visibility; it does not mean the endpoint will skip business checks.
 
-Tránh tên chung chung như data1, value, flag hoặc tái sử dụng tên cột cơ sở dữ liệu nếu tên đó không có ý nghĩa với View.
+Avoid generic names like data1, value, flag, or reusing database column names if they carry no meaning to the View.
 
-## 4. Tách truy vấn dữ liệu khỏi việc định dạng trình bày
+## 4. Separating Data Querying from Presentation Formatting
 
-Một luồng thường gặp là application/query service lấy dữ liệu cần thiết, sau đó presenter hoặc mapper chuyển dữ liệu thành ViewModel. Controller điều phối hai bước và đưa kết quả sang View.
+A common flow is for an application/query service to retrieve the necessary data, after which a presenter or mapper transforms it into a ViewModel. The Controller coordinates both steps and passes the result to the View.
 
 ```mermaid
 flowchart LR
@@ -157,7 +157,7 @@ flowchart LR
     V --> T[Template]
 ```
 
-Ví dụ kiểu dữ liệu truy vấn:
+Example query data type:
 
 ```java
 public record OrderDetailsData(
@@ -174,9 +174,9 @@ public record OrderDetailsData(
 ) {}
 ```
 
-OrderDetailsData mang dữ liệu có kiểu rõ ràng, chưa nhất thiết phải được định dạng thành chuỗi hiển thị. Presenter chuyển dữ liệu đó thành cấu trúc phù hợp với locale và màn hình.
+OrderDetailsData carries explicitly typed data, not necessarily formatted into display strings yet. The Presenter converts that data into a structure suited to the locale and screen.
 
-Ví dụ presenter:
+Example presenter:
 
 ```java
 @Component
@@ -227,9 +227,9 @@ public class OrderDetailsPresenter {
 }
 ```
 
-Ví dụ rút gọn minh họa vai trò của presenter. MessageSource lấy nhãn từ message bundle theo locale. NumberFormat sử dụng mã tiền tệ đi kèm dữ liệu truy vấn, còn DateTimeFormatter định dạng thời gian theo múi giờ người dùng. Các lớp hỗ trợ như OrderLineData được lược bỏ để tập trung vào hợp đồng.
+This abridged example illustrates the presenter's role. MessageSource retrieves labels from the message bundle by locale. NumberFormat uses the currency code accompanying the query data, while DateTimeFormatter formats timestamps using the user's time zone. Supporting classes like OrderLineData are omitted to focus on the contract.
 
-Controller cung cấp ViewModel cho template:
+The Controller supplies the ViewModel to the template:
 
 ```java
 @Controller
@@ -255,65 +255,65 @@ public class OrderPageController {
 }
 ```
 
-Trong Spring MVC, Model ở đây là vùng chứa thuộc tính cho template. Nó không phải entity nghiệp vụ. Controller không cần chuyển toàn bộ Order vào template; nó cung cấp một đối tượng OrderDetailsView đã được chuẩn bị.
-Ví dụ giả định ứng dụng có UserPreferencesService để lấy múi giờ theo hồ sơ người dùng; ZoneId không phải tham số Spring MVC mặc định tự động phân giải trong mọi cấu hình.
+In Spring MVC, Model here is the attribute container for the template. It is not a business entity. The Controller does not need to pass the entire Order into the template; it supplies a prepared OrderDetailsView object.
+The example assumes the application has a UserPreferencesService to fetch the time zone from the user profile; ZoneId is not a default Spring MVC parameter automatically resolved in every configuration.
 
-## 5. View chỉ trình bày dữ liệu đã được chuẩn bị
+## 5. The View Only Renders Prepared Data
 
-Template có thể hiển thị ViewModel bằng các biểu thức đơn giản. Ví dụ, template đọc các trường orderNumber, customerName, totalText, statusLabel và createdAtText để tạo tiêu đề, phần tóm tắt và danh sách dòng hàng. Một điều kiện như canConfirm có thể quyết định có hiển thị nút xác nhận hay không.
+Templates can display the ViewModel using simple expressions. For example, the template reads orderNumber, customerName, totalText, statusLabel, and createdAtText to render the heading, summary, and line item list. A condition like canConfirm can decide whether to show the confirm button.
 
-Ví dụ rút gọn với Thymeleaf:
+Abridged Thymeleaf example:
 
 ```html
 <h1 th:text="${order.orderNumber}">ORD-1001</h1>
-<p th:text="${order.customerName}">Nguyễn An</p>
+<p th:text="${order.customerName}">Nguyen An</p>
 <p th:text="${order.totalText}">1.250.000 ₫</p>
-<p th:text="${order.statusLabel}">Đã xác nhận</p>
+<p th:text="${order.statusLabel}">Confirmed</p>
 <ul>
   <li th:each="line : ${order.lines}"
-      th:text="${line.productName}">Bàn phím</li>
+      th:text="${line.productName}">Keyboard</li>
 </ul>
-<button th:if="${order.canConfirm}">Xác nhận</button>
+<button th:if="${order.canConfirm}">Confirm</button>
 ```
 
-Template đọc và trình bày dữ liệu. Nó không tự tính tổng tiền, truy vấn sản phẩm, quyết định người dùng có quyền xác nhận hay cập nhật trạng thái. Điều kiện canConfirm chỉ giúp giao diện biết có nên hiển thị nút; endpoint vẫn phải xác thực, phân quyền và kiểm tra trạng thái hiện tại khi nhận POST.
+The template reads and presents data. It does not calculate totals itself, query products, decide whether the user has permission to confirm, or update state. The canConfirm condition merely tells the UI whether to render the button; the endpoint must still authenticate, authorize, and verify current state upon receiving the POST.
 
-## 6. Dữ liệu trình bày và dữ liệu nghiệp vụ phải giữ đúng kiểu
+## 6. Presentation Data and Business Data Must Keep Proper Types
 
-Một ViewModel có thể chứa cả giá trị có kiểu và giá trị đã định dạng. Chọn loại nào tùy nơi chịu trách nhiệm trình bày:
+A ViewModel can contain both typed values and formatted values. Which type to choose depends on where presentation responsibility lives:
 
-| Dữ liệu | Kiểu nên dùng trong dữ liệu truy vấn | Kiểu có thể dùng trong ViewModel |
+| Data | Recommended Type in Query Data | Possible Type in ViewModel |
 |---|---|---|
-| Tiền | BigDecimal cùng mã tiền tệ | String đã định dạng hoặc số tiền và currency riêng |
-| Thời điểm | Instant, OffsetDateTime | String theo locale/múi giờ hoặc thời điểm có kiểu |
-| Trạng thái | Enum / kiểu miền | Nhãn String và mã trạng thái nếu cần |
-| Khả năng thao tác | Kết quả policy dạng boolean hoặc capability | boolean canConfirm để điều khiển hiển thị |
-| Định danh | UUID hoặc kiểu định danh | UUID/String tùy hợp đồng route |
-| Số lượng | int / long / BigDecimal theo nghiệp vụ | Kiểu số hoặc chuỗi theo định dạng giao diện |
+| Money | BigDecimal with currency code | Formatted String or separate amount and currency |
+| Timestamp | Instant, OffsetDateTime | String by locale/time zone or typed timestamp |
+| Status | Enum / domain type | String label and status code if needed |
+| Action capability | Policy result as boolean or capability | boolean canConfirm to control display |
+| Identifier | UUID or identifier type | UUID/String depending on route contract |
+| Quantity | int / long / BigDecimal per business logic | Numeric type or string per UI format |
 
-Không nên chuyển tiền sang double chỉ để định dạng, vì kiểu dấu phẩy động nhị phân có thể gây sai số. Hãy giữ BigDecimal hoặc kiểu tiền tệ phù hợp cho tính toán, chỉ định dạng thành chuỗi ở lớp trình bày.
+Do not convert money to double just for formatting, because binary floating-point types can introduce rounding errors. Keep BigDecimal or an appropriate monetary type for calculations, formatting into a string only at the presentation layer.
 
-Với ngày giờ, không nên lưu chuỗi đã định dạng làm trạng thái nghiệp vụ. Hãy giữ một kiểu thời gian có ý nghĩa như Instant rồi chuyển sang múi giờ và locale khi trình bày. Nếu nhiều View cần định dạng khác nhau, mỗi presenter có thể tạo chuỗi theo ngữ cảnh riêng.
+For dates and times, do not store formatted strings as business state. Keep a meaningful time type such as Instant and convert it to a time zone and locale when presenting. If multiple Views need different formats, each presenter can generate strings for its own context.
 
-## 7. Thiết kế dữ liệu theo quyền và nguyên tắc tối thiểu
+## 7. Designing Data by Permission and Least Privilege
 
-ViewModel là một ranh giới dữ liệu gửi tới giao diện, do đó cần chỉ đưa các trường người dùng hiện tại được phép xem. Không nên trả toàn bộ entity rồi dựa vào template để ẩn trường nhạy cảm.
+A ViewModel is a data boundary sent to the UI, so it should include only the fields the current user is permitted to view. Do not return the entire entity and rely on the template to hide sensitive fields.
 
-Ví dụ, đơn hàng có thể chứa:
+For example, an order may contain:
 
-- Ghi chú nội bộ dành cho nhân viên.
-- Thông tin thanh toán hoặc định danh giao dịch.
-- Địa chỉ giao hàng.
-- Thông tin liên hệ của khách hàng.
-- Lịch sử thao tác nội bộ.
+- Internal notes for staff.
+- Payment details or transaction IDs.
+- Shipping address.
+- Customer contact information.
+- Internal audit history.
 
-Trang khách hàng có thể chỉ cần tên và mã đơn; trang nhân viên có thể cần thêm ghi chú nội bộ nếu người đó có quyền. Có thể tạo hai ViewModel riêng hoặc tạo một cấu trúc được xây dựng theo policy quyền truy cập.
+A customer page may only need the name and order number; a staff page may additionally need internal notes if that person is authorized. You can create two separate ViewModels or build one structure shaped by an access policy.
 
-Không nên chỉ dùng một trường boolean isAdmin trong template để quyết định có hiển thị dữ liệu nhạy cảm nếu dữ liệu đó đã được gửi xuống trình duyệt. Việc giới hạn dữ liệu phải xảy ra ở phía máy chủ trước khi tạo response.
+Do not rely solely on a boolean isAdmin field in the template to decide whether to display sensitive data if that data has already been sent down to the browser. Data filtering must happen on the server side before generating the response.
 
-### Tránh mass assignment ở chiều đầu vào
+### Avoiding Mass Assignment on Input
 
-Hợp đồng trình bày là dữ liệu đi ra, còn Request DTO/Form là dữ liệu đi vào. Không nên dùng cùng một entity cho cả hai chiều. Ví dụ, người dùng được phép gửi note nhưng không được tự gửi status, ownerId hoặc total.
+The presentation contract covers outbound data, whereas the Request DTO/Form covers inbound data. Do not use the same entity for both directions. For instance, a user may send a note, but must not send status, ownerId, or total.
 
 ```java
 public record ConfirmOrderRequest(
@@ -321,13 +321,13 @@ public record ConfirmOrderRequest(
 ) {}
 ```
 
-Controller chuyển các trường được cho phép thành command. Model tự quyết định trạng thái mới dựa trên quy tắc nghiệp vụ. Cách này ngăn client tự gán trường nhạy cảm bằng cách thêm thuộc tính vào request.
+The Controller converts permitted fields into a command. The Model determines the new state based on business rules. This prevents clients from setting sensitive fields by adding attributes to the request.
 
-## 8. Dữ liệu cho danh sách, bộ lọc và phân trang
+## 8. Data for Lists, Filters, and Pagination
 
-View danh sách thường cần nhiều hơn một mảng entity. Nó có thể cần nội dung từng dòng, bộ lọc hiện tại, tổng số kết quả, số trang và các thao tác hàng loạt.
+List Views usually need more than an array of entities. They may need row contents, active filters, total result counts, page numbers, and bulk actions.
 
-Ví dụ:
+Example:
 
 ```java
 public record OrderListItemView(
@@ -355,62 +355,62 @@ public record OrderListView(
 ) {}
 ```
 
-Hợp đồng này giúp View biết:
+This contract tells the View:
 
-- Những dòng dữ liệu cần hiển thị.
-- Bộ lọc nào đang được chọn để giữ trạng thái biểu mẫu.
-- Đang ở trang nào và còn trang trước/trang sau hay không.
-- Tổng số kết quả để hiển thị thông tin phân trang.
+- Which data rows to display.
+- Which filters are currently selected to preserve form state.
+- What the current page is and whether previous/next pages exist.
+- Total results to display pagination info.
 
-Không nên tải toàn bộ dữ liệu rồi phân trang ở template nếu tập dữ liệu có thể lớn. Query service nên áp dụng lọc và phân trang tại nguồn dữ liệu. ViewModel chỉ chứa trang kết quả và metadata cần hiển thị.
+Do not load all data and paginate inside the template if the dataset can be large. The query service should apply filtering and pagination at the data source. The ViewModel holds only the current page of results and metadata needed for display.
 
-Khi dữ liệu danh sách có thể thay đổi trong lúc người dùng chuyển trang, tổng số kết quả hoặc số trang có thể thay đổi theo thời gian. Hợp đồng cần xác định rõ page bắt đầu từ 0 hay 1, cách xử lý trang vượt phạm vi và thứ tự sắp xếp mặc định.
+When list data can change while the user navigates pages, total counts or total pages can shift over time. The contract should explicitly state whether pages are 0-based or 1-based, how out-of-range pages are handled, and the default sort order.
 
-## 9. Hợp đồng dữ liệu có thể thay đổi như thế nào?
+## 9. How Can Data Contracts Change?
 
-ViewModel cũng là một hợp đồng giữa lớp chuẩn bị dữ liệu và View. Khi thay đổi trường, cần xem xét tác động đến template, component, kiểm thử và các client đang sử dụng.
+A ViewModel is also a contract between the data-preparation layer and the View. When changing fields, consider the impact on templates, components, tests, and active consumers.
 
-| Thay đổi | Tác động có thể có | Cách xử lý |
+| Change | Possible Impact | Handling |
 |---|---|---|
-| Thêm trường tùy chọn | View cũ có thể bỏ qua | Có thể bổ sung tương thích nếu không làm thay đổi ý nghĩa trường cũ |
-| Xóa hoặc đổi tên trường | Template đang tham chiếu có thể lỗi | Cập nhật đồng bộ hoặc duy trì giai đoạn chuyển tiếp |
-| Đổi kiểu dữ liệu | Client có thể không chuyển đổi được | Xem như thay đổi hợp đồng, cập nhật consumer và kiểm thử |
-| Đổi ý nghĩa trường | Giao diện có thể hiển thị sai dù tên không đổi | Dùng tên mới hoặc phiên bản hợp đồng rõ ràng |
-| Thay cấu trúc lồng nhau | Template và mapper cần cập nhật | Chỉ thay khi có nhu cầu trình bày thực sự |
-| Thêm trường nhạy cảm | Có thể làm lộ dữ liệu | Đánh giá quyền và mục đích trước khi thêm |
+| Add optional field | Old Views can ignore it | Can be added compatibly if old field meaning does not change |
+| Remove or rename field | Referencing templates may fail | Update synchronously or maintain a transition period |
+| Change data type | Clients may fail to convert | Treat as breaking contract change, update consumers and tests |
+| Change field meaning | UI may display wrong info despite unchanged name | Use a new name or explicit contract version |
+| Change nested structure | Templates and mappers need updates | Change only when genuine presentation needs require it |
+| Add sensitive field | May expose data | Evaluate permissions and purpose before adding |
 
-Với ViewModel nội bộ chỉ dùng cho một template trong cùng ứng dụng, có thể cập nhật đồng thời producer và consumer. Với API công khai hoặc nhiều client độc lập, cần cân nhắc versioning, khả năng tương thích ngược và thời gian chuyển đổi.
+For an internal ViewModel used only by one template within the same application, producer and consumer can be updated simultaneously. For public APIs or multiple independent clients, consider versioning, backward compatibility, and transition windows.
 
-Không nên thêm version cho mọi ViewModel ngay từ đầu. Versioning hữu ích khi có consumer độc lập và không thể cập nhật cùng lúc; với hợp đồng nội bộ được triển khai cùng một bản phát hành, quy trình refactor và kiểm thử thường đủ.
+Do not add versions to every ViewModel from the start. Versioning is useful when independent consumers cannot be updated simultaneously; for internal contracts deployed in the same release, refactoring and testing are usually sufficient.
 
-## 10. Tránh các lỗi thường gặp
+## 10. Avoiding Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Đưa entity trực tiếp vào template | View phụ thuộc ORM, quan hệ sâu và trường nội bộ | Tạo ViewModel theo nhu cầu màn hình |
-| Dùng một DTO cho mọi màn hình | DTO có nhiều trường thừa hoặc thiếu, khó hiểu | Tạo hợp đồng theo từng nhu cầu trình bày khi khác biệt có ý nghĩa |
-| Đưa quy tắc nghiệp vụ vào presenter | Quy tắc bị gắn với một giao diện và có thể bị bỏ qua ở kênh khác | Giữ quy tắc trong Model/policy/application service |
-| Định dạng tiền bằng double | Có thể xuất hiện sai số | Giữ BigDecimal, định dạng ở presentation layer |
-| Trả dữ liệu nhạy cảm rồi ẩn bằng CSS/template | Dữ liệu vẫn có trong response | Loại dữ liệu ở phía máy chủ theo quyền |
-| View tự truy cập lazy relationship | Truy vấn ngoài dự kiến hoặc lỗi persistence context | Query dữ liệu cần thiết và map trước khi render |
-| Tính toán toàn bộ danh sách ở View | Template phức tạp và có thể tải quá nhiều dữ liệu | Query service xử lý lọc, phân trang và tổng hợp cần thiết |
-| Dùng ViewModel làm request model | Client có thể gửi lại trường chỉ dành cho hiển thị | Tách Request DTO/Form và ViewModel/Response DTO |
-| Không kiểm thử mapper/presenter | Dữ liệu sai định dạng hoặc thiếu trường khó phát hiện | Unit test chuyển đổi và kiểm thử template/response |
+| Passing entities directly to templates | View couples to ORM, deep relations, and internal fields | Create ViewModels tailored to screen needs |
+| Using one DTO for every screen | DTO has excessive unused or missing fields, hard to understand | Create contracts per presentation need when differences matter |
+| Putting business rules in presenter | Rules tied to one UI and bypassed on other channels | Keep rules in Model/policy/application service |
+| Formatting money with double | Precision errors may occur | Keep BigDecimal, format in presentation layer |
+| Returning sensitive data and hiding via CSS/template | Data remains present in the response | Filter data server-side by permissions |
+| View accessing lazy relationships | Unexpected queries or persistence context errors | Query required data and map before rendering |
+| Computing full lists in View | Complex templates and excessive data loading | Query service handles filtering, pagination, and needed aggregation |
+| Using ViewModel as request model | Client can resubmit display-only fields | Separate Request DTO/Form and ViewModel/Response DTO |
+| Skipping mapper/presenter tests | Formatting bugs or missing fields hard to catch | Unit test transformations and test template/response |
 
-## 11. Kiểm thử hợp đồng trình bày
+## 11. Testing Presentation Contracts
 
-Có thể kiểm thử ở nhiều mức:
+Testing can occur at multiple levels:
 
-| Loại kiểm thử | Điều cần xác minh | Ví dụ |
+| Test Type | What to Verify | Example |
 |---|---|---|
-| Unit test query service | Lấy đủ dữ liệu cần thiết, áp dụng bộ lọc đúng | Danh sách chỉ chứa đơn hàng của khách hàng hiện tại |
-| Unit test presenter/mapper | Chuyển dữ liệu thành ViewModel chính xác | Tiền, thời gian và nhãn trạng thái theo locale |
-| Kiểm thử quyền dữ liệu | Trường nhạy cảm không xuất hiện với người không có quyền | internalNote không có trong ViewModel của khách hàng |
-| Kiểm thử Controller | Đúng ViewModel được đưa sang View hoặc response | Attribute order có kiểu OrderDetailsView |
-| Kiểm thử template/API | Consumer sử dụng đúng hợp đồng | Nhãn trạng thái và danh sách dòng hàng được render |
-| Kiểm thử tương thích | Thay đổi hợp đồng không làm hỏng client hiện có | Response API giữ trường bắt buộc và kiểu dữ liệu ổn định |
+| Query service unit test | Fetches necessary data, applies filters accurately | List contains only current customer's orders |
+| Presenter/mapper unit test | Converts data into ViewModel accurately | Money, time, and status labels match locale |
+| Data permission test | Sensitive fields absent for unauthorized users | internalNote missing from customer ViewModel |
+| Controller test | Correct ViewModel passed to View or response | Attribute order has type OrderDetailsView |
+| Template/API test | Consumer uses contract properly | Status label and line items rendered properly |
+| Compatibility test | Contract changes do not break existing clients | API response keeps required fields and stable types |
 
-Ví dụ unit test presenter:
+Example presenter unit test:
 
 ```java
 @Test
@@ -440,22 +440,22 @@ void mapsOrderDataToPresentationFields() {
 }
 ```
 
-Ví dụ giả định presenter đã được cấu hình nhãn tiếng Việt và định dạng tiền tệ phù hợp. Trong kiểm thử thực tế, nên cố định locale, múi giờ và đồng hồ nếu có dữ liệu phụ thuộc thời gian để kết quả ổn định giữa các môi trường.
+The example assumes the presenter has been configured with Vietnamese labels and appropriate currency formatting. In real tests, fix the locale, time zone, and clock if data depends on time so results stay deterministic across environments.
 
-## 12. Checklist thiết kế dữ liệu cho View
+## 12. Checklist for Designing View Data
 
-- Đã xác định rõ người dùng cần biết và cần làm gì trên màn hình chưa?
-- ViewModel có chứa đúng những trường cần thiết, tránh mang toàn bộ entity không?
-- Tên trường có mô tả ý nghĩa trình bày rõ ràng không?
-- Dữ liệu nghiệp vụ có giữ kiểu phù hợp trước khi định dạng không?
-- Tiền, thời gian và nhãn có được định dạng theo locale/múi giờ thích hợp không?
-- Trường nhạy cảm đã được loại bỏ ở phía máy chủ theo quyền truy cập chưa?
-- Dữ liệu danh sách có được lọc và phân trang ở query service không?
-- Request DTO/Form có tách khỏi ViewModel/Response DTO không?
-- Presenter/mapper có trách nhiệm chuyển đổi rõ ràng và không chứa quy tắc miền không?
-- Hợp đồng có được kiểm thử ở mapper, Controller và View/consumer không?
-- Nếu hợp đồng thay đổi, các consumer có thể được cập nhật hoặc version hóa an toàn không?
+- Have we clearly identified what the user needs to know and do on the screen?
+- Does the ViewModel contain only the necessary fields, avoiding passing the entire entity?
+- Do field names express presentation meaning clearly?
+- Does business data retain appropriate types prior to formatting?
+- Are money, timestamps, and labels formatted for the appropriate locale/time zone?
+- Have sensitive fields been stripped on the server side according to access permissions?
+- Is list data filtered and paginated in the query service?
+- Are Request DTO/Form separated from ViewModel/Response DTO?
+- Does the presenter/mapper have clear conversion responsibility without containing domain rules?
+- Is the contract tested at the mapper, Controller, and View/consumer levels?
+- If the contract changes, can consumers be updated or versioned safely?
 
-## Kết luận
+## Conclusion
 
-Thiết kế dữ liệu trình bày theo nhu cầu của View bắt đầu từ nội dung và hành động người dùng cần trên màn hình. Ứng dụng truy vấn dữ liệu nghiệp vụ, chuyển nó thành ViewModel hoặc presentation DTO có trường rõ ràng, giới hạn theo quyền và định dạng phù hợp. View chỉ đọc hợp đồng này để trình bày. Tách hợp đồng trình bày khỏi entity và request model giúp giao diện ít phụ thuộc vào nội bộ nghiệp vụ, dữ liệu được kiểm soát tốt hơn và thay đổi màn hình dễ kiểm thử hơn.
+Designing presentation data around View needs starts from the content and actions users require on screen. The application queries business data, converts it into a ViewModel or presentation DTO with clear fields, restricts it by permissions, and formats it appropriately. The View simply reads this contract to render. Separating presentation contracts from entities and request models reduces UI coupling to business internals, provides better data control, and makes screen changes easier to test.

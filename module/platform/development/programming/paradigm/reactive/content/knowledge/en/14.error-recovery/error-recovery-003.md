@@ -1,49 +1,49 @@
-# Chuyển đổi lỗi nhưng giữ nguyên nguyên nhân ban đầu
+# Transforming Errors While Preserving the Original Cause
 
-Trong một pipeline reactive, lỗi thường đi qua nhiều tầng: thư viện I/O phát sinh lỗi kỹ thuật, adapter chuyển lỗi thành tín hiệu reactive, service diễn giải lỗi theo nghiệp vụ và tầng API quyết định cách phản hồi cho người gọi. Mỗi tầng có thể cần một kiểu exception dễ hiểu hơn đối với trách nhiệm của mình. Khi chuyển đổi lỗi, cần giữ lại nguyên nhân ban đầu để không làm mất thông tin chẩn đoán.
+In a reactive pipeline, errors often traverse multiple layers: an I/O library raises a technical failure, an adapter converts it into a reactive signal, a service interprets it in business terms, and the API layer decides how to respond to the caller. Each layer may need an exception type clearer for its own responsibilities. When transforming errors, keep the original cause so diagnostic information is not lost.
 
-Bài học thuộc chương **Lỗi và phục hồi** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy theo các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành **Mono**, **Flux**, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Với Project Reactor, toán tử **onErrorMap** cho phép chuyển một tín hiệu lỗi thành exception phù hợp hơn với tầng hiện tại, đồng thời giữ nguyên exception gốc làm **cause**.
+This lesson belongs to the **Errors and Recovery** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches thinking in asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice **Mono**, **Flux**, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. In Project Reactor, the **onErrorMap** operator transforms an error signal into an exception better suited to the current layer while keeping the original exception as the **cause**.
 
-## Vì sao cần chuyển đổi lỗi?
+## Why Transform Errors?
 
-Một thư viện đọc tệp có thể phát sinh **IOException**. Tầng nghiệp vụ không nhất thiết muốn để kiểu lỗi I/O xuất hiện trực tiếp trong hợp đồng của service. Service có thể diễn giải nó thành **DocumentReadException**, còn tầng ứng dụng có thể phân loại lỗi đó để ghi log, trả mã lỗi hoặc quyết định có thể thử lại hay không.
+A file-reading library may raise an **IOException**. The business layer does not necessarily want I/O exception types appearing directly in a service contract. The service can interpret it as a **DocumentReadException**, and the application layer can classify that error to log it, return an error code, or decide whether to retry.
 
-Chuyển đổi lỗi giúp mỗi tầng sử dụng ngôn ngữ phù hợp với trách nhiệm của mình:
+Transforming errors lets each layer speak the language of its own responsibility:
 
-- Tầng tích hợp mô tả lỗi kỹ thuật như lỗi kết nối, lỗi I/O hoặc lỗi giao thức.
-- Tầng nghiệp vụ mô tả thao tác thất bại như không thể tải hồ sơ hoặc không thể đọc tài liệu.
-- Tầng giao tiếp bên ngoài ánh xạ lỗi nghiệp vụ thành mã trạng thái hoặc cấu trúc phản hồi.
+- The integration layer describes technical failures such as connection, I/O, or protocol errors.
+- The business layer describes failed operations such as being unable to load a profile or read a document.
+- The external boundary maps business errors into status codes or response structures.
 
-Nếu chỉ tạo exception mới bằng thông điệp của lỗi cũ, thông tin về kiểu lỗi, stack trace và dữ liệu chẩn đoán có thể bị mất. Ví dụ sau không giữ nguyên nguyên nhân:
+If you create a new exception using only the old error's message, information about the error type, stack trace, and diagnostic data can be lost. The following example does not preserve the original cause:
 
 ~~~java
 .onErrorMap(error -> new RuntimeException(error.getMessage()))
 ~~~
 
-Exception mới chỉ chứa thông điệp được sao chép. Nó không biết exception nào đã gây ra lỗi, nên **getCause()** trả về **null** và stack trace của lỗi gốc không còn nằm trong chuỗi nguyên nhân.
+The new exception only contains the copied message. It does not know which exception caused the failure, so **getCause()** returns **null** and the original error's stack trace is missing from the cause chain.
 
-Hãy truyền exception gốc vào constructor của exception mới:
+Pass the original exception into the new exception's constructor:
 
 ~~~java
 .onErrorMap(error ->
-    new DocumentReadException("Không thể đọc tài liệu", error)
+    new DocumentReadException("Unable to read document", error)
 )
 ~~~
 
-Constructor này cần gọi **super(message, cause)**. Khi đó, exception mới có thể cung cấp ngữ cảnh nghiệp vụ, còn **getCause()** giữ tham chiếu tới exception ban đầu.
+This constructor should call **super(message, cause)**. That way, the new exception provides business context while **getCause()** keeps a reference to the initial exception.
 
-## Chuyển lỗi bằng onErrorMap
+## Transforming Errors with `onErrorMap`
 
-**onErrorMap** nhận một hàm chuyển đổi **Throwable** thành **Throwable**. Khi upstream phát **onError**, hàm được gọi và exception trả về trở thành lỗi mà downstream nhận được.
+**onErrorMap** accepts a mapping function from **Throwable** to **Throwable**. When upstream emits **onError**, the function is invoked and the returned exception becomes the error received downstream.
 
-Ví dụ, tạo exception miền cho thao tác đọc tài liệu:
+For example, creating a domain exception for reading a document:
 
 ~~~java
 public final class DocumentReadException extends RuntimeException {
     private final String documentId;
 
     public DocumentReadException(String documentId, Throwable cause) {
-        super("Không thể đọc tài liệu: " + documentId, cause);
+        super("Unable to read document: " + documentId, cause);
         this.documentId = documentId;
     }
 
@@ -53,7 +53,7 @@ public final class DocumentReadException extends RuntimeException {
 }
 ~~~
 
-Adapter có thể chuyển **IOException** thành lỗi miền:
+An adapter can translate **IOException** into a domain error:
 
 ~~~java
 Mono<String> readDocument(Path path, String documentId) {
@@ -64,26 +64,26 @@ Mono<String> readDocument(Path path, String documentId) {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. **Mono.fromCallable** trì hoãn thao tác đọc tệp đến khi subscribe và chuyển exception được ném thành tín hiệu **onError**.
-2. **subscribeOn(Schedulers.boundedElastic())** cô lập lời gọi I/O đồng bộ khỏi thread xử lý sự kiện.
-3. **onErrorMap(IOException.class, ...)** chỉ chuyển các lỗi thuộc kiểu **IOException** thành **DocumentReadException**.
-4. Exception mới giữ **IOException** làm nguyên nhân bằng cách truyền **cause** vào constructor.
+1. **Mono.fromCallable** defers the file read until subscription and converts thrown exceptions into an **onError** signal.
+2. **subscribeOn(Schedulers.boundedElastic())** isolates the synchronous blocking I/O call from event-processing threads.
+3. **onErrorMap(IOException.class, ...)** translates only **IOException** instances into **DocumentReadException**.
+4. The new exception preserves **IOException** as its cause by passing **cause** to the constructor.
 
-Các lỗi khác không khớp với **IOException.class** tiếp tục đi xuống dưới với kiểu ban đầu. Ví dụ, một **IllegalArgumentException** do tham số không hợp lệ không bị đổi thành lỗi đọc tệp chỉ vì nó xuất hiện trong cùng pipeline.
+Other errors that do not match **IOException.class** continue downstream with their original type. For instance, an **IllegalArgumentException** from an invalid parameter is not turned into a document read error just because it occurred in the same pipeline.
 
-## Chọn phạm vi lỗi cần chuyển đổi
+## Choosing the Scope of Errors to Transform
 
-Reactor cung cấp các dạng **onErrorMap** thường dùng:
+Reactor provides commonly used forms of **onErrorMap**:
 
-| Dạng gọi | Ý nghĩa | Khi sử dụng |
+| Overload | Meaning | When to Use |
 |---|---|---|
-| **onErrorMap(mapper)** | Chuyển mọi lỗi được truyền đến toán tử | Mọi lỗi tại ranh giới này đều cần một kiểu lỗi chung |
-| **onErrorMap(ExceptionType.class, mapper)** | Chỉ chuyển lỗi thuộc kiểu đã chỉ định | Chuyển lỗi kỹ thuật cụ thể như **IOException** |
-| **onErrorMap(predicate, mapper)** | Chuyển lỗi thỏa điều kiện | Cần phân loại theo thuộc tính hoặc nhóm lỗi |
+| **onErrorMap(mapper)** | Transforms every error reaching the operator | Every error at this boundary needs a common error type |
+| **onErrorMap(ExceptionType.class, mapper)** | Transforms only errors of the specified type | Translating specific technical errors like **IOException** |
+| **onErrorMap(predicate, mapper)** | Transforms errors matching a predicate | Classifying by error attributes or error groups |
 
-Ví dụ chỉ chuyển lỗi kết nối:
+Example transforming only connection errors:
 
 ~~~java
 Mono<Account> account = accountClient.fetch(accountId)
@@ -93,29 +93,29 @@ Mono<Account> account = accountClient.fetch(accountId)
     );
 ~~~
 
-Phạm vi càng cụ thể thì hợp đồng lỗi càng dễ dự đoán. Tránh chuyển mọi **Throwable** thành một exception nghiệp vụ duy nhất nếu các lỗi như lỗi lập trình, lỗi xác thực đầu vào và lỗi hạ tầng cần được xử lý khác nhau.
+The more specific the scope, the more predictable the error contract. Avoid mapping every **Throwable** into a single business exception if programming errors, input validation errors, and infrastructure failures need different handling.
 
-Không nên xem việc chuyển đổi lỗi là cách sửa một lỗi không mong muốn. **onErrorMap** chỉ thay đổi kiểu và ngữ cảnh của tín hiệu lỗi; nó không làm thao tác thất bại trở thành thành công và cũng không tự khởi động lại Publisher.
+Error mapping should not be treated as fixing an unwanted failure. **onErrorMap** only changes the type and context of the error signal; it does not make a failed operation succeed and does not restart the Publisher.
 
-## Chuỗi nguyên nhân và stack trace
+## Cause Chains and Stack Traces
 
-Trong Java, **Throwable** hỗ trợ quan hệ nguyên nhân thông qua **getCause()**. Khi một exception mới bọc exception cũ, ta có thể đi theo chuỗi nguyên nhân để tìm lỗi ban đầu.
+In Java, **Throwable** supports causal relationships through **getCause()**. When a new exception wraps an older one, you can walk the cause chain to find the original failure.
 
 ~~~java
 public final class AccountLoadException extends RuntimeException {
     public AccountLoadException(String accountId, Throwable cause) {
-        super("Không thể tải tài khoản " + accountId, cause);
+        super("Unable to load account " + accountId, cause);
     }
 }
 
 public final class AccountServiceException extends RuntimeException {
     public AccountServiceException(Throwable cause) {
-        super("Dịch vụ tài khoản không hoàn thành thao tác", cause);
+        super("Account service could not complete the operation", cause);
     }
 }
 ~~~
 
-Các tầng có thể bổ sung ngữ cảnh theo từng trách nhiệm:
+Layers can add context according to each responsibility:
 
 ~~~java
 Mono<Account> account = repository.findById(accountId)
@@ -129,32 +129,32 @@ Mono<Account> account = repository.findById(accountId)
     );
 ~~~
 
-Khi lỗi đi xuống downstream, cấu trúc có thể là:
+As the error travels downstream, the structure can look like:
 
 ~~~text
 AccountServiceException
   caused by AccountLoadException
     caused by RepositoryException
-      caused by IOException hoặc lỗi driver
+      caused by IOException or driver error
 ~~~
 
-Stack trace của exception bọc mới cho biết nơi nó được tạo ra. Stack trace của exception gốc vẫn nằm trong **cause**, vì vậy log đầy đủ exception sẽ giúp người vận hành lần theo nơi lỗi thực sự phát sinh.
+The wrapper exception's stack trace shows where it was created. The original exception's stack trace remains inside **cause**, so logging the full exception allows operators to trace where the error actually originated.
 
-Một số nguyên tắc khi xây dựng chuỗi nguyên nhân:
+Principles when building cause chains:
 
-- Luôn truyền **cause** vào constructor của exception bọc nếu có nguyên nhân cụ thể.
-- Không chỉ sao chép **cause.getMessage()** rồi bỏ mất chính đối tượng exception.
-- Không thay thế một exception đã có ngữ cảnh bằng một exception chung chung ở mọi tầng.
-- Giữ các thuộc tính nghiệp vụ cần thiết, chẳng hạn mã tài liệu hoặc mã tài khoản, trong exception miền nếu tầng xử lý cần chúng.
-- Tránh đưa thông tin nhạy cảm như token, mật khẩu hoặc nội dung tài liệu vào thông điệp lỗi.
+- Always pass **cause** to the wrapper exception's constructor when there is a specific underlying cause.
+- Never copy only **cause.getMessage()** and discard the exception object itself.
+- Do not replace an exception that already has context with a generic exception at every layer.
+- Keep needed business attributes, such as document ID or account ID, inside the domain exception if handlers need them.
+- Avoid putting sensitive data such as tokens, passwords, or document contents into error messages.
 
-**cause** và **suppressed exception** có mục đích khác nhau. **cause** diễn tả lỗi này được tạo ra do lỗi nào. **suppressed** thường ghi nhận lỗi phụ xảy ra trong quá trình đóng tài nguyên hoặc khi xử lý một lỗi khác. Không nên dùng **addSuppressed** thay cho constructor nhận **cause** khi đang bọc một lỗi chính.
+**cause** and **suppressed exceptions** serve different purposes. **cause** describes which error triggered this error. **suppressed** typically records secondary errors that occurred while closing resources or handling another failure. Do not use **addSuppressed** instead of a **cause**-accepting constructor when wrapping a primary error.
 
-## Chuyển lỗi ở đúng ranh giới
+## Transforming Errors at the Right Boundary
 
-Không nhất thiết phải bọc lại exception tại mọi toán tử. Nếu mỗi tầng đều tạo một lớp wrapper mà không bổ sung ngữ cảnh hữu ích, chuỗi lỗi sẽ dài và khó đọc. Hãy chuyển lỗi tại ranh giới nơi kiểu exception kỹ thuật cần được diễn giải thành một hợp đồng có ý nghĩa hơn.
+You do not need to re-wrap exceptions at every operator. If every layer adds a wrapper without useful context, the error chain becomes long and hard to read. Transform errors at boundaries where a technical exception type needs to be interpreted as a more meaningful contract.
 
-Ví dụ, adapter có thể chuyển lỗi thư viện:
+For example, an adapter can translate library errors:
 
 ~~~java
 Mono<Profile> fetchProfile(String userId) {
@@ -166,9 +166,9 @@ Mono<Profile> fetchProfile(String userId) {
 }
 ~~~
 
-Service có thể giữ nguyên **ProfileGatewayException** nếu đó đã là kiểu lỗi phù hợp với hợp đồng của service. Tầng API sau đó quyết định cách biểu diễn lỗi cho client mà không cần thay đổi chuỗi nguyên nhân.
+The service can keep **ProfileGatewayException** as-is if it already fits the service contract. The API layer then decides how to represent the error to the client without altering the cause chain.
 
-Có thể dùng **doOnError** để quan sát lỗi mà không thay đổi tín hiệu:
+Use **doOnError** to observe an error without altering the signal:
 
 ~~~java
 Mono<Profile> profile = fetchProfile(userId)
@@ -179,28 +179,28 @@ Mono<Profile> profile = fetchProfile(userId)
     );
 ~~~
 
-**doOnError** thực hiện tác vụ phụ như ghi metric hoặc log; exception truyền xuống vẫn là exception upstream. **onErrorMap** mới là toán tử thay đổi exception được downstream nhận. Nên tránh ghi cùng một lỗi ở mọi tầng, vì log lặp lại có thể gây nhiễu và làm tăng chi phí vận hành.
+**doOnError** performs side effects like recording metrics or logging; the exception propagated downstream remains the upstream exception. **onErrorMap** is the operator that changes the exception received downstream. Avoid logging the same error at every layer, as duplicate logs create noise and increase operational cost.
 
-Đối với chẩn đoán assembly của Reactor, **checkpoint()** có thể bổ sung thông tin về vị trí lắp ráp pipeline vào stack trace khi có lỗi:
+For Reactor assembly diagnostics, **checkpoint()** can append pipeline assembly location info to the stack trace on error:
 
 ~~~java
 Mono<Profile> profile = fetchProfile(userId)
     .checkpoint("profile-service.fetch");
 ~~~
 
-**checkpoint** hỗ trợ tìm vị trí pipeline liên quan đến lỗi; nó không thay thế việc giữ **cause** và cũng không chuyển kiểu exception. Có thể cân nhắc checkpoint có stack trace đầy đủ ở những ranh giới cần chẩn đoán sâu, vì việc thu thập stack trace có chi phí.
+**checkpoint** helps locate the pipeline assembly site related to an error; it does not replace preserving **cause** and does not transform exception types. Consider full-stack-trace checkpoints only at boundaries needing deep diagnostics, since capturing stack traces carries overhead.
 
-## Phân biệt chuyển đổi lỗi với phục hồi lỗi
+## Distinguishing Error Transformation from Error Recovery
 
-**onErrorMap** và **onErrorResume** đều phản ứng với **onError**, nhưng mục tiêu khác nhau:
+**onErrorMap** and **onErrorResume** both react to **onError**, but their goals differ:
 
-| Toán tử | Hành vi | Tín hiệu downstream |
+| Operator | Behavior | Downstream Signal |
 |---|---|---|
-| **onErrorMap** | Tạo exception khác, thường bọc lỗi gốc | Vẫn là **onError**, với exception đã chuyển đổi |
-| **onErrorResume** | Đăng ký Publisher thay thế | Có thể phát dữ liệu hoặc hoàn tất bình thường |
-| **doOnError** | Thực hiện tác vụ quan sát | Giữ nguyên exception và tín hiệu lỗi |
+| **onErrorMap** | Creates another exception, usually wrapping the original | Still **onError**, with the mapped exception |
+| **onErrorResume** | Subscribes to a replacement Publisher | May emit data or complete normally |
+| **doOnError** | Performs an observation side effect | Preserves the original exception and error signal |
 
-Ví dụ chuyển lỗi để bổ sung ngữ cảnh:
+Example mapping an error to add context:
 
 ~~~java
 Mono<Profile> profile = fetchProfile(userId)
@@ -209,7 +209,7 @@ Mono<Profile> profile = fetchProfile(userId)
     );
 ~~~
 
-Publisher vẫn kết thúc bằng lỗi. Nếu tầng gọi cần fallback, nó có thể tiếp tục dùng **onErrorResume**:
+The Publisher still terminates with an error. If the calling layer needs a fallback, it can follow up with **onErrorResume**:
 
 ~~~java
 Mono<Profile> profile = fetchProfile(userId)
@@ -221,15 +221,15 @@ Mono<Profile> profile = fetchProfile(userId)
         error -> profileCache.find(userId));
 ~~~
 
-Ở ví dụ này, lỗi được diễn giải trước, sau đó một lỗi miền cụ thể được dùng để chọn fallback. Nếu fallback cũng lỗi, lỗi mới của fallback được truyền xuống; lỗi ban đầu không tự động trở thành nguyên nhân của lỗi fallback. Nếu cần lưu lịch sử thất bại của nguồn chính, hãy ghi nhận nó trong log, metric hoặc kiểu kết quả miền trước khi chuyển sang fallback.
+In this example, the error is interpreted first, and then a specific domain error is used to select a fallback. If the fallback also errors, the fallback's new error propagates downstream; the initial error does not automatically become the cause of the fallback error. If you need to retain the primary source's failure history, record it in logs, metrics, or a domain result type before switching to the fallback.
 
-Không nên dùng **onErrorResume** chỉ để đổi kiểu exception. Ngược lại, cũng không nên dùng **onErrorMap** khi mục tiêu thật sự là thử nguồn khác hoặc trả kết quả mặc định.
+Do not use **onErrorResume** merely to change an exception type. Conversely, do not use **onErrorMap** when the real goal is trying another source or returning a default result.
 
-## Cancellation không phải là một exception để chuyển đổi
+## Cancellation Is Not an Exception to Transform
 
-**onErrorMap** chỉ xử lý tín hiệu **onError**. Khi downstream hủy subscription, đó là tín hiệu cancellation trong giao thức reactive, không phải một exception được gửi qua **onError**. Vì vậy, không thể dùng **onErrorMap** để bắt cancellation hoặc chuyển nó thành lỗi nghiệp vụ.
+**onErrorMap** only handles **onError** signals. When downstream cancels a subscription, that is a cancellation signal in the reactive protocol, not an exception sent via **onError**. Thus, **onErrorMap** cannot catch cancellation or convert it into a business error.
 
-Nếu cần giải phóng tài nguyên khi hoàn tất, lỗi hoặc bị hủy, hãy dùng cơ chế cleanup phù hợp như **doFinally** hoặc **using/usingWhen** tùy loại tài nguyên. **doFinally** nhận **SignalType** để phân biệt **ON_COMPLETE**, **ON_ERROR** và **CANCEL**:
+To release resources on completion, error, or cancellation, use appropriate cleanup mechanisms such as **doFinally** or **using/usingWhen** depending on the resource type. **doFinally** receives **SignalType** to distinguish **ON_COMPLETE**, **ON_ERROR**, and **CANCEL**:
 
 ~~~java
 Mono<Data> data = loadData()
@@ -240,11 +240,11 @@ Mono<Data> data = loadData()
     });
 ~~~
 
-Đừng chuyển cancellation thành **onError** để tiện xử lý chung. Làm như vậy có thể khiến tầng gọi ghi nhận một thao tác bị hủy như một lần thất bại, kích hoạt retry không cần thiết hoặc tạo side effect sau khi người gọi đã ngừng quan tâm.
+Do not convert cancellation into **onError** for uniform handling convenience. Doing so can cause callers to record a cancelled operation as a failure, trigger unnecessary retries, or produce side effects after the caller is no longer interested.
 
-## Kiểm thử việc giữ nguyên nguyên nhân bằng StepVerifier
+## Testing Cause Preservation with `StepVerifier`
 
-Một kiểm thử cần xác nhận cả kiểu exception mới và tham chiếu đến nguyên nhân ban đầu. Chỉ kiểm tra thông điệp lỗi là chưa đủ.
+A test should verify both the new exception type and the reference to the original cause. Checking only the error message is insufficient.
 
 ~~~java
 IOException original = new IOException("disk unavailable");
@@ -265,9 +265,9 @@ StepVerifier.create(source)
     .verify();
 ~~~
 
-**assertSame** kiểm tra **cause** chính là đối tượng exception ban đầu, không phải một exception khác chỉ có cùng thông điệp. Điều này xác nhận chuỗi nguyên nhân giữ được danh tính và stack trace của lỗi gốc.
+**assertSame** verifies that **cause** is the exact original exception instance, not a different exception that merely has the same message. This confirms the cause chain preserves the identity and stack trace of the original failure.
 
-Có thể kiểm tra rằng lỗi ngoài phạm vi chuyển đổi được giữ nguyên:
+You can also verify that errors outside the mapping scope remain untouched:
 
 ~~~java
 IllegalStateException original =
@@ -284,9 +284,9 @@ StepVerifier.create(source)
     .verify();
 ~~~
 
-Kiểm thử này bảo đảm bộ lọc kiểu của **onErrorMap** không làm thay đổi các lỗi không thuộc nhóm cần chuyển đổi.
+This test ensures **onErrorMap**'s type filter does not alter errors outside the target group.
 
-Với chuỗi nhiều tầng, hãy kiểm tra từng mắt xích:
+For multi-layer chains, verify each link:
 
 ~~~java
 StepVerifier.create(service.loadAccount("A-17"))
@@ -300,28 +300,28 @@ StepVerifier.create(service.loadAccount("A-17"))
     .verify();
 ~~~
 
-Kiểu cụ thể trong kiểm thử phụ thuộc hợp đồng exception của ứng dụng. Mục tiêu là bảo đảm mỗi tầng bổ sung đúng ngữ cảnh và không làm đứt chuỗi nguyên nhân.
+The exact types in tests depend on the application's exception contract. The goal is to ensure every layer adds proper context without breaking the cause chain.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Cách làm | Hậu quả | Cách xử lý |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Tạo exception mới chỉ từ **getMessage()** | Mất tham chiếu và stack trace của lỗi gốc | Truyền lỗi cũ vào constructor dưới dạng **cause** |
-| Dùng **onErrorMap** cho mọi **Throwable** | Có thể che lấp lỗi lập trình hoặc lỗi không thuộc trách nhiệm của tầng | Lọc theo kiểu hoặc predicate cụ thể |
-| Bọc lại lỗi ở mọi toán tử | Chuỗi exception dài nhưng không có thêm thông tin | Chuyển lỗi tại ranh giới có ý nghĩa |
-| Dùng **onErrorMap** với mục đích phục hồi | Pipeline vẫn kết thúc bằng **onError** | Dùng **onErrorResume** nếu cần Publisher thay thế |
-| Dùng **doOnError** nhưng mong exception đổi kiểu | Downstream vẫn nhận lỗi ban đầu | Dùng **onErrorMap** để chuyển exception |
-| Xem cancellation là lỗi | Có thể kích hoạt retry hoặc log thất bại sai | Xử lý cancellation bằng **doFinally** và cleanup |
+| Creating a new exception from **getMessage()** only | Loses reference and stack trace of the original error | Pass the old error into the constructor as **cause** |
+| Using **onErrorMap** for every **Throwable** | May mask programming errors or failures outside the layer's responsibility | Filter by specific class or predicate |
+| Wrapping errors at every operator | Long exception chain with no extra useful information | Transform errors at meaningful boundaries |
+| Using **onErrorMap** intending recovery | Pipeline still terminates with **onError** | Use **onErrorResume** if a replacement Publisher is needed |
+| Using **doOnError** expecting the exception type to change | Downstream still receives the original error | Use **onErrorMap** to transform exceptions |
+| Treating cancellation as an error | May trigger retries or false failure logs | Handle cancellation with **doFinally** and cleanup hooks |
 
-## Nguyên tắc áp dụng
+## Guidelines for Applying Error Mapping
 
-Trước khi chuyển đổi một lỗi trong pipeline, hãy xác định:
+Before transforming an error in a pipeline, determine:
 
-1. Lỗi gốc thuộc tầng kỹ thuật nào và tầng hiện tại cần diễn giải nó ra sao?
-2. Chỉ nhóm exception nào được phép chuyển đổi?
-3. Exception mới có constructor giữ **cause** hay không?
-4. Tầng hiện tại có bổ sung ngữ cảnh hữu ích như mã tài nguyên hoặc thao tác thất bại không?
-5. Mục tiêu là đổi kiểu lỗi, quan sát lỗi hay phục hồi bằng Publisher khác?
-6. Kiểm thử có xác nhận được cả exception mới lẫn chuỗi nguyên nhân không?
+1. Which technical layer does the original error belong to, and how should the current layer interpret it?
+2. Which specific exception group is permitted to be transformed?
+3. Does the new exception provide a constructor that preserves **cause**?
+4. Does the current layer add useful context such as a resource ID or failed operation?
+5. Is the goal to change the error type, observe the error, or recover with another Publisher?
+6. Do tests verify both the new exception and the cause chain?
 
-**onErrorMap** giúp giữ hợp đồng lỗi nhất quán khi pipeline đi qua nhiều tầng. Bằng cách truyền exception gốc làm **cause**, chọn đúng phạm vi lỗi và kiểm thử chuỗi nguyên nhân, ứng dụng vẫn có thể cung cấp thông tin nghiệp vụ dễ hiểu mà không đánh mất dữ liệu cần thiết để chẩn đoán sự cố.
+**onErrorMap** helps maintain a consistent error contract as a pipeline crosses multiple layers. By passing the original exception as **cause**, scoping mapped errors properly, and testing the cause chain, an application can surface clear business information without losing the diagnostic details needed to troubleshoot incidents.

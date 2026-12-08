@@ -1,69 +1,69 @@
 # Business transaction boundary
 
-## 1. Ranh giới giao dịch nghiệp vụ là gì?
+## 1. What is a business transaction boundary?
 
-**Ranh giới giao dịch nghiệp vụ** xác định phần công việc nào phải được chấp nhận hoặc hủy bỏ như một đơn vị để các quy tắc nghiệp vụ vẫn đúng.
+A **business transaction boundary** defines which portion of work must be accepted or aborted as a single unit so that business rules remain true.
 
-Trong module bảo mật logic nghiệp vụ, câu hỏi quan trọng không chỉ là “đã thêm transaction chưa?” mà là:
+In the business logic security module, the critical question is not just "has a transaction been added?" but rather:
 
-> Khi một bước thất bại hoặc có yêu cầu đồng thời, hệ thống có thể để lại trạng thái đã commit nào vi phạm quyền, phê duyệt, số lượng, số dư hoặc quy tắc chỉ thực hiện một lần?
+> When a step fails or concurrent requests occur, what committed state could the system leave behind that violates permissions, approvals, quantities, balances, or execute-once rules?
 
-Ví dụ chuyển điểm giữa hai ví: nếu đã trừ điểm ví nguồn nhưng chưa cộng ví đích, việc chỉ báo lỗi cho client không khôi phục được tính đúng của dữ liệu. Nếu chỉ cộng điểm mà không trừ, người gọi có thể nhận thêm lợi ích.
+For example, when transferring points between two wallets: if points are debited from the source wallet without crediting the target wallet, merely returning an error to the client does not restore data correctness. If points are only credited without debiting, the caller can gain extra benefit.
 
-Một ranh giới đúng phải bao phủ những thay đổi cần đi cùng nhau, đồng thời xác định cách bảo vệ dữ liệu quyết định trước thay đổi đồng thời.
+A proper boundary must encompass the changes that need to go together, while also defining how to protect decision data against concurrent changes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách quy trình nghiệp vụ dài khỏi transaction cơ sở dữ liệu ngắn.
-- Suy ra ranh giới transaction từ bất biến và các trạng thái thất bại.
-- Đặt transaction tại tầng điều phối use case thay vì chia nhỏ theo từng lệnh ghi.
-- Phối hợp transaction với quyền theo đối tượng, state machine và idempotency.
-- Nhận diện giới hạn của rollback với message, cache và dịch vụ bên ngoài.
-- Thiết kế kiểm thử để chứng minh không có trạng thái trung gian sai bị commit.
+- Separate long-running business workflows from short database transactions.
+- Derive transaction boundaries from invariants and failure states.
+- Place transactions at the use case orchestration layer instead of splitting them per write statement.
+- Coordinate transactions with object-level authorization, state machines, and idempotency.
+- Identify the limits of rollback with messages, caches, and external services.
+- Design tests to prove no invalid intermediate state is committed.
 
-## 2. Phân biệt ba phạm vi thường bị gọi chung là “transaction”
+## 2. Distinguishing three scopes commonly called "transaction"
 
-| Phạm vi | Ví dụ | Đặc điểm |
+| Scope | Example | Characteristics |
 |---|---|---|
-| Quy trình nghiệp vụ | Tạo yêu cầu, chờ phê duyệt, thực thi, đối soát | Có thể kéo dài qua nhiều request và nhiều ngày |
-| Bước nghiệp vụ nguyên tử | Thực thi một yêu cầu chuyển điểm đã được duyệt | Những thay đổi cục bộ bắt buộc phải thành công hoặc thất bại cùng nhau |
-| Transaction cơ sở dữ liệu | BEGIN đến COMMIT hoặc ROLLBACK trên tài nguyên tham gia | Cơ chế kỹ thuật để bảo vệ một phần hoặc toàn bộ bước nguyên tử |
+| Business workflow | Creating a request, waiting for approval, executing, reconciling | Can span across multiple requests and multiple days |
+| Atomic business step | Executing an approved point transfer request | Local changes that must succeed or fail together |
+| Database transaction | BEGIN to COMMIT or ROLLBACK on participating resources | Technical mechanism to protect part or all of an atomic step |
 
-Một quy trình có thể gồm nhiều transaction:
+A workflow can consist of multiple transactions:
 
 ~~~text
-Transaction A: tạo yêu cầu chuyển điểm ở trạng thái DRAFT.
-Transaction B: phê duyệt đúng nội dung và phiên bản.
-Transaction C: thực thi chuyển điểm.
-Transaction D: consumer ghi nhận thông báo đã xử lý.
+Transaction A: create a point transfer request in DRAFT state.
+Transaction B: approve the exact content and version.
+Transaction C: execute the point transfer.
+Transaction D: consumer records that the notification has been processed.
 ~~~
 
-Không giữ transaction A mở trong lúc chờ người quản lý phê duyệt. Thời gian giữa các bước phải được biểu diễn bằng trạng thái bền vững, phiên bản và dữ liệu phê duyệt.
+Do not keep transaction A open while waiting for a manager's approval. Time between steps must be represented by persistent state, versions, and approval data.
 
-Cũng không mặc định một HTTP request là một transaction. Một request có thể chỉ đọc dữ liệu, tiếp nhận một công việc bất đồng bộ hoặc điều phối nhiều bước có ranh giới khác nhau. Ngược lại, nhiều repository call có thể phải nằm trong cùng một transaction.
+Also do not assume an HTTP request is a single transaction. A request may only read data, accept an asynchronous job, or orchestrate multiple steps with different boundaries. Conversely, multiple repository calls may need to belong to the same transaction.
 
-Theo [tài liệu Transactions của PostgreSQL](https://www.postgresql.org/docs/current/tutorial-transactions.html), transaction gom các bước thành một thao tác toàn bộ hoặc không bước nào; BEGIN, COMMIT và ROLLBACK điều khiển khối đó. Đặc tính này chỉ có ích khi những bước cần đi cùng nhau thực sự tham gia đúng transaction.
+According to [PostgreSQL's Transactions documentation](https://www.postgresql.org/docs/current/tutorial-transactions.html), a transaction bundles steps into an all-or-nothing operation; BEGIN, COMMIT, and ROLLBACK control that block. This property is only useful when the steps that need to go together actually participate in the right transaction.
 
-## 3. Bắt đầu từ bất biến: chuyển 30 điểm giữa hai ví
+## 3. Starting from invariants: transferring 30 points between two wallets
 
-### 3.1. Dữ liệu và hợp đồng
+### 3.1. Data and contract
 
-Giả sử tất cả dữ liệu cốt lõi nằm trong cùng một database có hỗ trợ transaction:
+Suppose all core data resides in the same database that supports transactions:
 
-| Dữ liệu | Trước khi thực thi |
+| Data | Before execution |
 |---|---|
 | Tenant | T-1 |
-| Yêu cầu chuyển | TI-42 |
-| Trạng thái yêu cầu | APPROVED |
-| Phiên bản được duyệt | 7 |
-| Ví nguồn A | 100 điểm |
-| Ví đích B | 20 điểm |
-| Lượng điểm được duyệt | 30 điểm |
-| Người thực thi | Có quyền trên ví nguồn và yêu cầu TI-42 |
+| Transfer request | TI-42 |
+| Request state | APPROVED |
+| Approved version | 7 |
+| Source wallet A | 100 points |
+| Target wallet B | 20 points |
+| Approved point amount | 30 points |
+| Executor | Authorized on source wallet and request TI-42 |
 
-Để ví dụ đơn giản, hệ thống không thu phí, không có chuyển đổi đơn vị và không có giao dịch khác làm thay đổi hai ví trong phần minh họa kết quả.
+To keep the example simple, the system charges no fees, performs no unit conversions, and has no other transactions modifying the two wallets in the result illustration.
 
-Sau khi thực thi:
+After execution:
 
 ~~~text
 A = 70
@@ -71,185 +71,185 @@ B = 50
 A + B = 120
 ~~~
 
-Các bất biến cần giữ:
+Invariants to maintain:
 
-1. Lượng chuyển là số nguyên dương, lấy từ nội dung được duyệt.
-2. Hai ví thuộc phạm vi tenant và loại điểm hợp lệ.
-3. Ví nguồn không âm.
-4. Một yêu cầu được duyệt chỉ tạo một operation chuyển điểm thành công.
-5. Hai phía của một operation được ghi nhận nhất quán.
-6. Trạng thái COMPLETED chỉ xuất hiện cùng dữ liệu chuyển điểm đã hoàn tất.
-7. Một lần gửi lại không trừ hoặc cộng điểm thêm lần nữa.
-8. Người gọi không thể dùng ID của ví hoặc yêu cầu khác để vượt quyền.
+1. The transfer amount is a positive integer, taken from the approved content.
+2. Both wallets belong to the valid tenant scope and point unit.
+3. The source wallet is non-negative.
+4. One approved request creates at most one successful point transfer operation.
+5. Both sides of an operation are recorded consistently.
+6. The COMPLETED state only appears together with completed point transfer data.
+7. A retry does not debit or credit points again.
+8. The caller cannot use the ID of another wallet or request to bypass authorization.
 
-Đối với một operation, có thể kiểm tra:
+For a single operation, you can verify:
 
 ~~~text
-delta_nguon = -30
-delta_dich  = +30
-delta_nguon + delta_dich = 0
+delta_source = -30
+delta_target = +30
+delta_source + delta_target = 0
 ~~~
 
-Công thức bảo toàn chỉ áp dụng trong phạm vi đã nêu. Với hệ thống có phí hoặc có thao tác phát hành điểm, cần đưa tài khoản phí hoặc nguồn phát hành vào mô hình; không dùng công thức giản lược để kết luận dữ liệu sai.
+The conservation formula only applies within the stated scope. For systems with fees or point issuance operations, fee accounts or issuance sources must be included in the model; do not use a simplified formula to conclude the data is wrong.
 
-### 3.2. Những thay đổi nào phải commit cùng nhau?
+### 3.2. Which changes must commit together?
 
-Trong thiết kế minh họa, một lần thực thi thành công bao gồm:
+In the illustrative design, a successful execution includes:
 
-- Gắn command với một operation ổn định để nhận diện retry.
-- Trừ điểm nguồn.
-- Cộng điểm đích.
-- Ghi hai vế lịch sử chuyển điểm.
-- Chuyển TI-42 từ APPROVED sang COMPLETED.
-- Lưu kết quả command.
-- Ghi outbox event nếu việc phát thông báo là nghĩa vụ bền vững của operation.
+- Binding the command to a stable operation to recognize retries.
+- Debiting the source points.
+- Crediting the target points.
+- Recording both sides of the point transfer history.
+- Transitioning TI-42 from APPROVED to COMPLETED.
+- Saving the command result.
+- Writing an outbox event if sending a notification is a durable obligation of the operation.
 
-Nếu ghi lịch sử chuyển điểm hoặc hoàn thiện trạng thái thất bại, không được giữ lại phần trừ/cộng đã làm.
+If recording the transfer history or finalizing the state fails, the partial debit/credit already performed must not be kept.
 
-Một email có thể được gửi sau. Nhưng nếu hệ thống yêu cầu chắc chắn có công việc gửi email cho mọi operation thành công, ý định gửi email phải được lưu bền vững cùng transaction; việc giao email có thể diễn ra ở transaction khác.
+An email can be sent later. However, if the system requires guaranteeing an email job for every successful operation, the intent to send the email must be durably persisted in the same transaction; delivering the email can happen in another transaction.
 
-## 4. Ranh giới quá nhỏ tạo lỗ hổng như thế nào?
+## 4. How overly small boundaries create vulnerabilities
 
-### 4.1. Mỗi repository call tự commit
+### 4.1. Each repository call commits on its own
 
 ~~~java
-// Minh họa cách chia ranh giới sai.
+// Illustrates an incorrect boundary split.
 walletRepository.debitAndCommit(sourceId, amount);
 walletRepository.creditAndCommit(targetId, amount);
 transferRepository.markCompletedAndCommit(intentId);
 ~~~
 
-Nếu bước thứ hai thất bại, điểm ví nguồn đã bị trừ và không còn nằm trong transaction có thể rollback.
+If the second step fails, the source wallet points have already been debited and are no longer within a transaction that can be rolled back.
 
-Nếu cố “sửa” bằng một lệnh cộng lại ngoài transaction, lệnh bù cũng có thể thất bại hoặc bị chạy nhiều lần. Đó đã trở thành một quy trình phục hồi cần thiết kế riêng, không còn là rollback của transaction ban đầu.
+If you try to "fix" it by issuing a credit back outside the transaction, the compensating command can also fail or be run multiple times. That has become a recovery workflow requiring its own design, no longer a rollback of the original transaction.
 
-### 4.2. Trạng thái hoàn tất được ghi độc lập
-
-~~~text
-Transaction A: đánh dấu COMPLETED.
-Transaction B: trừ và cộng điểm.
-~~~
-
-Nếu transaction B thất bại, lịch sử nói đã hoàn tất trong khi điểm chưa chuyển.
-
-Đảo thứ tự cũng không đủ:
+### 4.2. Completion state recorded independently
 
 ~~~text
-Transaction A: chuyển điểm.
-Transaction B: đánh dấu COMPLETED.
+Transaction A: mark COMPLETED.
+Transaction B: debit and credit points.
 ~~~
 
-Nếu B thất bại, yêu cầu vẫn trông như chưa thực thi. Một retry có thể chuyển điểm lần nữa nếu chỉ kiểm tra trạng thái đó.
+If transaction B fails, the history says completed while the points have not been transferred.
 
-### 4.3. Dấu chống trùng nằm ngoài transaction nghiệp vụ
-
-Hai kiểu lỗi đối xứng:
+Reversing the order is also insufficient:
 
 ~~~text
-Ghi "đã xử lý" trước -> chết trước khi chuyển điểm -> mất thao tác hợp lệ.
-
-Chuyển điểm trước -> chết trước khi ghi "đã xử lý" -> retry có thể chuyển thêm.
+Transaction A: transfer points.
+Transaction B: mark COMPLETED.
 ~~~
 
-Dữ liệu chống trùng và kết quả nghiệp vụ phải được phối hợp bằng một ranh giới nguyên tử phù hợp. Một dấu trong cache không thay thế được mối liên hệ bền vững giữa command và operation.
+If B fails, the request still looks unexecuted. A retry could transfer points again if it only checks that state.
 
-## 5. Ranh giới quá lớn cũng gây vấn đề
+### 4.3. Deduplication marker outside the business transaction
 
-Một transaction ôm toàn bộ request có thể giữ connection và khóa trong lúc:
+Two symmetric failure modes:
 
-- Chờ phản hồi HTTP từ một hệ thống khác.
-- Upload tệp hoặc chạy xử lý CPU dài.
-- Chờ người dùng xác nhận.
-- Gửi email.
-- Ngủ để đợi một công việc bất đồng bộ.
+~~~text
+Record "processed" first -> crash before transferring points -> valid operation lost.
 
-Hệ quả có thể là giữ khóa lâu, cạn pool, timeout và làm các thao tác trên cùng tài nguyên khó tiến triển. Người gọi có thể làm tình trạng này xấu hơn bằng nhiều yêu cầu hợp lệ nhưng xử lý chậm.
+Transfer points first -> crash before recording "processed" -> retry may transfer again.
+~~~
 
-Nguyên tắc thực hành là giữ transaction **đủ rộng để bảo vệ bất biến, đủ ngắn để không chờ công việc không cần nguyên tử**.
+Deduplication data and business outcomes must be coordinated by an appropriate atomic boundary. A marker in cache does not replace a durable link between the command and the operation.
 
-Không đạt điều đó bằng cách đưa các bước bắt buộc ra ngoài. Hãy chuyển việc có thể trì hoãn thành công việc bền vững hoặc tách quy trình thành các bước có trạng thái rõ ràng.
+## 5. Overly large boundaries also cause problems
 
-Một cách phân chia:
+A transaction wrapping an entire request can hold connections and locks while:
 
-| Trước transaction | Trong transaction | Sau khi commit |
+- Waiting for an HTTP response from another system.
+- Uploading files or running long CPU processing.
+- Waiting for user confirmation.
+- Sending email.
+- Sleeping to wait for an asynchronous job.
+
+Consequences can include long lock retention, pool exhaustion, timeouts, and starving progress for operations on the same resources. Callers can worsen this situation with multiple valid but slow-processing requests.
+
+The practical principle is to keep the transaction **wide enough to protect invariants, short enough not to wait on work that does not need to be atomic**.
+
+Do not achieve that by moving mandatory steps outside. Instead, turn deferrable work into durable jobs or split workflows into steps with explicit states.
+
+One way to partition:
+
+| Before transaction | Inside transaction | After commit |
 |---|---|---|
-| Xác thực thông tin đầu vào | Đọc dữ liệu nghiệp vụ có thẩm quyền | Trả kết quả đã được commit |
-| Kiểm tra cấu trúc request | Kiểm tra điều kiện động và quyền theo chính sách | Worker xử lý công việc từ outbox |
-| Giới hạn kích thước, định dạng | Bảo vệ tranh chấp, cập nhật dữ liệu liên quan | Truy vấn tiến độ hoặc đối soát |
-| Chuẩn hóa command | Lưu kết quả, dấu chống trùng và ý định phát event | Thực hiện phần tích hợp theo giao thức riêng |
+| Authenticate input identity | Read authoritative business data | Return committed result |
+| Validate request structure | Check dynamic conditions and policy-based permissions | Worker processes jobs from outbox |
+| Enforce size and format limits | Protect against contention, update related data | Query progress or reconcile |
+| Normalize command | Persist result, deduplication marker, and event emission intent | Perform integrations per their own protocol |
 
-Một kiểm tra cấu trúc có thể làm sớm. Một kiểm tra “ví còn đủ điểm”, “yêu cầu vẫn được duyệt” hoặc “người gọi còn sở hữu ví” cần gắn với dữ liệu và cơ chế điều phối tại điểm quyết định.
+Structural checks can happen early. Checks like "does the wallet still have enough points", "is the request still approved", or "does the caller still own the wallet" need to be bound to the data and coordination mechanism at the decision point.
 
-## 6. Vẽ ranh giới trước khi viết annotation
+## 6. Draw the boundary before writing annotations
 
-Một bước thực thi TI-42 có thể được mô hình hóa như sau:
+An execution step for TI-42 can be modeled as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận command đã xác thực] --> B[Chuẩn hóa và kiểm tra cấu trúc]
+    A[Receive authenticated command] --> B[Normalize and validate structure]
     B --> C
-    subgraph TX[Transaction thực thi chuyển điểm]
-        C[Chiếm hoặc tìm command key] --> D{Đã có kết quả?}
-        D -->|Có| E[Kiểm tra nội dung và quyền đọc]
-        D -->|Chưa| F[Đọc và khóa yêu cầu được duyệt]
-        F --> G[Khóa ví và kiểm tra quyền, số điểm, đơn vị]
-        G --> H[Trừ nguồn và cộng đích]
-        H --> I[Ghi operation và hai vế lịch sử]
-        I --> J[Hoàn tất yêu cầu, receipt và outbox]
+    subgraph TX[Point transfer execution transaction]
+        C[Claim or look up command key] --> D{Result already exists?}
+        D -->|Yes| E[Verify content and read permission]
+        D -->|No| F[Read and lock approved request]
+        F --> G[Lock wallets and check permissions, points, unit]
+        G --> H[Debit source and credit target]
+        H --> I[Record operation and both history entries]
+        I --> J[Complete request, receipt, and outbox]
     end
-    E --> K[Commit hoặc kết thúc nhánh đọc]
+    E --> K[Commit or end read branch]
     J --> K
-    K --> L[Trả kết quả]
-    K --> M[Worker xử lý outbox sau commit]
+    K --> L[Return result]
+    K --> M[Worker processes outbox after commit]
 ~~~
 
-Các thao tác ghi trong khối phải cùng tham gia một transaction trên tài nguyên dự kiến. Nếu lỗi xảy ra trước commit, không có phần chuyển điểm nào được giữ lại.
+Write operations inside the block must participate together in a single transaction on the intended resource. If an error occurs before commit, no part of the point transfer is retained.
 
-Điểm cần ghi rõ trong thiết kế:
+Points to specify clearly in the design:
 
 ~~~text
-Người sở hữu boundary: use case ExecuteApprovedPointTransfer.
+Boundary owner: ExecuteApprovedPointTransfer use case.
 
-Điều kiện đầu vào:
-- Caller đã được xác thực.
-- Command có cấu trúc hợp lệ.
+Input preconditions:
+- Caller is authenticated.
+- Command has valid structure.
 
-Dữ liệu cần bảo vệ:
+Data to protect:
 - Command receipt.
-- Yêu cầu và snapshot được phê duyệt.
-- Hai ví.
-- Operation, lịch sử và outbox.
+- Request and approved snapshot.
+- Both wallets.
+- Operation, history, and outbox.
 
-Điểm có hiệu lực:
-- Commit thành công của transaction sở hữu boundary.
+Effective point:
+- Successful commit of the transaction owning the boundary.
 
-Kết quả thất bại:
-- Không thay đổi số điểm, trạng thái thực thi hay dữ liệu thành công.
+Failure outcome:
+- No changes to points, execution state, or success data.
 
-Công việc ngoài boundary:
-- Giao thông báo và các phần tích hợp độc lập.
+Work outside the boundary:
+- Notification delivery and independent integrations.
 ~~~
 
-Nếu use case tham gia một transaction bên ngoài đang tồn tại, điểm commit nằm ở boundary bên ngoài đó. Việc một method bên trong đã return chưa có nghĩa toàn bộ công việc đã commit.
+If the use case joins an existing outer transaction, the commit point lies at that outer boundary. An inner method returning does not mean all work has committed.
 
-## 7. Atomicity không tự ngăn mọi thao tác đồng thời
+## 7. Atomicity alone does not prevent all concurrent operations
 
-### 7.1. Có transaction nhưng vẫn quyết định theo dữ liệu cũ
+### 7.1. Having a transaction while still deciding on stale data
 
-Giả sử ví A có 50 điểm. Hai transaction mỗi transaction muốn chuyển 40 điểm:
+Suppose wallet A has 50 points. Two transactions each want to transfer 40 points:
 
 ~~~text
-T1 đọc A = 50.
-T2 đọc A = 50.
-T1 kết luận đủ điểm.
-T2 kết luận đủ điểm.
-T1 trừ 40.
-T2 cũng trừ 40 dựa trên quyết định cũ.
+T1 reads A = 50.
+T2 reads A = 50.
+T1 concludes sufficient points.
+T2 concludes sufficient points.
+T1 debits 40.
+T2 also debits 40 based on the stale decision.
 ~~~
 
-Gom debit, credit và lịch sử của từng yêu cầu vào transaction mới chỉ giải quyết việc các bước của một yêu cầu đi cùng nhau. Còn phải bảo vệ quy tắc A không âm trước hai yêu cầu.
+Grouping each request's debit, credit, and history into a transaction only solves keeping the steps of one request together. You must also protect the rule that A is non-negative against two requests.
 
-Một phép cập nhật có điều kiện có thể bảo vệ việc tiêu thụ trên dòng ví nguồn:
+A conditional update can protect consumption on the source wallet row:
 
 ~~~sql
 UPDATE point_wallet
@@ -262,47 +262,47 @@ WHERE tenant_id = :tenant_id
   AND :amount > 0;
 ~~~
 
-Chỉ khi số dòng cập nhật bằng 1 mới tiếp tục. Nếu bằng 0, không được cộng điểm đích rồi coi như đã chuyển thành công.
+Only proceed when the updated row count equals 1. If it equals 0, do not credit the target wallet and treat the transfer as successful.
 
-Ở PostgreSQL với Read Committed, UPDATE tranh chấp trên một dòng có thể chờ transaction trước, rồi đánh giá lại điều kiện WHERE trên phiên bản đã được cập nhật. Tài liệu cũng nêu rằng hai SELECT trong cùng transaction có thể thấy các snapshot khác nhau. Xem [Transaction Isolation của PostgreSQL](https://www.postgresql.org/docs/current/transaction-iso.html).
+In PostgreSQL under Read Committed, a contending UPDATE on a single row may wait for the earlier transaction, then re-evaluate the WHERE condition against the updated row version. The documentation also notes that two SELECTs in the same transaction can see different snapshots. See [PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
 
-Không suy rộng một điều kiện trên dòng ví thành bảo đảm cho mọi dữ liệu liên quan. Ví dụ nó không tự bảo vệ tổng hạn mức nằm ở nhiều dòng khác.
+Do not generalize a condition on a wallet row into a guarantee for all related data. For example, it does not automatically protect an aggregate limit spanning multiple other rows.
 
-### 7.2. Chọn cơ chế theo bất biến
+### 7.2. Choosing mechanisms by invariant
 
-| Cơ chế | Cách dùng điển hình | Phần cần chú ý |
+| Mechanism | Typical use | What to watch out for |
 |---|---|---|
-| Conditional UPDATE | Trừ điểm nếu còn đủ; chuyển trạng thái nếu phiên bản khớp | Phải kiểm tra số dòng cập nhật |
-| Khóa bi quan | Đọc và quyết định dựa trên các dòng đã khóa | Đủ phạm vi khóa, thứ tự khóa và thời gian giữ khóa |
-| Optimistic version | Phát hiện một đối tượng đã thay đổi từ lần đọc trước | Mọi đường sửa liên quan phải tham gia quy tắc version |
-| Unique hoặc check constraint | Một operation cho một intent; balance không âm | Cần đúng phạm vi tenant và đúng quy tắc nghiệp vụ |
-| Serializable | Bảo vệ lịch thực thi trước một số bất biến phức tạp | Có thể cần retry toàn transaction theo hợp đồng của database |
-| Dòng hạn mức/reservation chung | Nhiều thao tác cùng tiêu thụ một ngân sách | Tất cả đường tiêu thụ và giải phóng phải phối hợp |
+| Conditional UPDATE | Debit points if sufficient; transition state if version matches | Must check the updated row count |
+| Pessimistic locking | Read and decide based on locked rows | Adequate lock scope, lock order, and lock duration |
+| Optimistic version | Detect that an object changed since last read | All related write paths must participate in the version rule |
+| Unique or check constraint | One operation per intent; non-negative balance | Needs exact tenant scope and accurate business rules |
+| Serializable | Protect execution schedules against certain complex invariants | May require retrying the entire transaction per database contract |
+| Shared quota/reservation row | Multiple operations consuming the same budget | All consumption and release paths must coordinate |
 
-Một ví dụ về bất biến tổng hợp: hạn mức của một nhóm là 50 điểm; hai transaction cùng đọc tổng đã giữ bằng 0 rồi mỗi transaction chèn một reservation 40 điểm vào hai dòng khác nhau. Hai dòng riêng đều hợp lệ nhưng tổng là 80.
+An example of an aggregate invariant: a group's quota is 50 points; two transactions both read total reserved as 0 and each inserts a 40-point reservation into two separate rows. Both individual rows are valid, yet the total is 80.
 
-Khóa một dòng reservation bất kỳ hoặc dùng version chỉ trên từng reservation không giải quyết được tổng hạn mức. Cần một cơ chế chung cho phạm vi nhóm hoặc isolation thích hợp, cùng logic xử lý xung đột.
+Locking an arbitrary reservation row or using a version solely on each individual reservation does not enforce the aggregate quota. A shared mechanism for the group scope or appropriate isolation, along with conflict-handling logic, is required.
 
-### 7.3. Khóa hai ví theo thứ tự thống nhất
+### 7.3. Locking two wallets in a consistent order
 
-Nếu T1 khóa A rồi chờ B, còn T2 khóa B rồi chờ A, có thể xảy ra deadlock.
+If T1 locks A and waits for B, while T2 locks B and waits for A, a deadlock can occur.
 
-Với các luồng dùng khóa ví, quy ước có thể là lấy danh sách ID ví theo thứ tự tăng dần rồi khóa lần lượt từng ví theo thứ tự đó. Áp dụng nhất quán cho mọi luồng chạm các tài nguyên liên quan, không chỉ một method.
+For flows that lock wallets, a convention can be to sort the wallet IDs in ascending order and lock each wallet sequentially in that order. Apply this consistently across all flows touching the related resources, not just one method.
 
-Thứ tự khóa tốt làm giảm các vòng chờ có thể tránh được, nhưng vẫn cần timeout và xử lý deadlock. Không hứa rằng sắp xếp hai ID sẽ loại bỏ mọi deadlock trong một hệ thống còn nhiều loại khóa khác.
+Good lock ordering reduces avoidable wait cycles, but timeouts and deadlock handling are still needed. Do not promise that sorting two IDs eliminates every deadlock in a system with many other lock types.
 
-## 8. Ví dụ Java/Spring đặt boundary tại use case
+## 8. Java/Spring example placing the boundary at the use case
 
-Đoạn mã dưới đây là **mã khung** để thể hiện trách nhiệm và ranh giới. Các repository, kiểu dữ liệu và authorization service là hợp đồng minh họa, không phải một dự án có thể chạy độc lập.
+The code snippet below is **skeleton code** to illustrate responsibilities and boundaries. The repositories, data types, and authorization service are illustrative contracts, not a standalone runnable project.
 
-Giả định:
+Assumptions:
 
-- Tất cả repository cốt lõi dùng cùng database và pointsTransactionManager.
-- Lời gọi từ controller đi qua Spring bean proxy.
-- caller được tạo từ ngữ cảnh xác thực đáng tin cậy.
-- Yêu cầu được duyệt lưu nguồn, đích, lượng điểm, đơn vị và phiên bản.
-- Quyền ví nguồn trong ví dụ dựa vào owner_id trên chính dòng ví được khóa.
-- Các exception từ chối nghiệp vụ trong ví dụ làm rollback phần thực thi.
+- All core repositories share the same database and pointsTransactionManager.
+- Calls from the controller go through the Spring bean proxy.
+- `caller` is constructed from a trusted authentication context.
+- The approved request stores source, target, point amount, unit, and version.
+- Source wallet authorization in this example relies on `owner_id` on the locked wallet row itself.
+- Business rejection exceptions in this example roll back the execution.
 
 ~~~java
 @Service
@@ -315,7 +315,7 @@ public class PointTransferService {
     private final OutboxRepository outbox;
     private final AuthorizationService authorization;
 
-    // Constructor injection được lược bỏ để tập trung vào boundary.
+    // Constructor injection omitted to focus on the boundary.
 
     @Transactional(
         transactionManager = "pointsTransactionManager",
@@ -336,8 +336,8 @@ public class PointTransferService {
         CommandFingerprint fingerprint =
             CommandFingerprint.from(scope, command);
 
-        // Phải là claim nguyên tử có ràng buộc duy nhất,
-        // không phải exists() rồi insert() không được bảo vệ.
+        // Must be an atomic claim backed by a unique constraint,
+        // not an unprotected exists() followed by insert().
         ReceiptClaim claim = receipts.claimOrLoad(
             scope, command.idempotencyKey(), fingerprint
         );
@@ -383,7 +383,7 @@ public class PointTransferService {
 
         if (debited != 1) {
             throw new TransferRejectedException(
-                "Ví nguồn không đáp ứng điều kiện chuyển"
+                "Source wallet does not meet transfer conditions"
             );
         }
 
@@ -396,7 +396,7 @@ public class PointTransferService {
 
         if (credited != 1) {
             throw new TransferRejectedException(
-                "Ví đích không đáp ứng điều kiện nhận"
+                "Target wallet does not meet credit conditions"
             );
         }
 
@@ -411,7 +411,7 @@ public class PointTransferService {
 
         if (completed != 1) {
             throw new TransferConflictException(
-                "Yêu cầu không còn ở phiên bản được phép thực thi"
+                "Request is no longer at an executable approved version"
             );
         }
 
@@ -424,18 +424,18 @@ public class PointTransferService {
 }
 ~~~
 
-Các hợp đồng repository cần được triển khai thật:
+Repository contracts that must be genuinely implemented:
 
-- claimOrLoad phân xử key bằng thao tác nguyên tử và unique constraint. Nếu có transaction khác đang claim, phải chờ có giới hạn hoặc trả xung đột phù hợp, không trả một receipt chưa hoàn thiện như thành công.
-- findForUpdate đọc đúng tenant và giữ khóa đến cuối transaction.
-- lockPairInIdOrder khóa hai ví theo thứ tự thống nhất, xác minh cả hai tồn tại trong tenant và ánh xạ đúng vai trò nguồn/đích.
-- Các phép debit, credit và complete trả số dòng thực sự thay đổi.
-- insertOperation có unique constraint theo tenant và intent.
-- appendPair ghi cả hai vế trong transaction hiện tại.
-- complete lưu fingerprint, liên kết operation và kết quả để lần retry nhận lại cùng operation.
-- Không repository nào tự mở connection ngoài cơ chế tham gia transaction hoặc tự commit riêng.
+- `claimOrLoad` arbitrates the key using an atomic operation and a unique constraint. If another transaction is claiming it, it must wait with a bound or return an appropriate conflict, never returning an incomplete receipt as success.
+- `findForUpdate` reads within the exact tenant and holds the lock until the end of the transaction.
+- `lockPairInIdOrder` locks both wallets in a consistent order, verifies both exist within the tenant, and maps source/target roles accurately.
+- `debit`, `credit`, and `complete` return the actual number of modified rows.
+- `insertOperation` has a unique constraint scoped by tenant and intent.
+- `appendPair` writes both sides within the current transaction.
+- `complete` stores the fingerprint, operation link, and result so retries receive the same operation.
+- No repository opens a connection outside the transaction participation mechanism or commits independently.
 
-Chuyển trạng thái có thể dùng:
+The state transition can use:
 
 ~~~sql
 UPDATE transfer_intent
@@ -449,57 +449,57 @@ WHERE tenant_id = :tenant_id
   AND approved_version = :expected_version;
 ~~~
 
-Trong mô hình này, việc sửa nội dung liên quan phải tăng version và làm mất hiệu lực phê duyệt hoặc yêu cầu duyệt lại. Câu UPDATE không thể tự bảo vệ nếu các đường sửa khác âm thầm thay số điểm mà không tham gia quy tắc phiên bản.
+In this model, modifying related content must increment the version and invalidate approval or require re-approval. The UPDATE statement cannot protect itself if other write paths silently change the point amount without participating in the version rule.
 
-Giá trị được trả từ thân method chỉ tới controller sau khi transaction interceptor hoàn tất công việc của nó, nếu đây là transaction ngoài cùng. Commit vẫn có thể thất bại sau câu return trong thân method. Không chuyển một lỗi commit thành phản hồi thành công.
+The value returned from the method body only reaches the controller after the transaction interceptor finishes its work, assuming this is the outermost transaction. Commit can still fail after the `return` statement inside the method body. Never turn a commit failure into a success response.
 
-## 9. Quyền và phê duyệt nằm ở đâu trong boundary?
+## 9. Where do authorization and approval fit within the boundary?
 
-### 9.1. Kiểm tra sớm để từ chối nhanh, kiểm tra có thẩm quyền để quyết định
+### 9.1. Early checks for fast rejection, authoritative checks for decisions
 
-Xác thực token, kiểm tra định dạng và một số giới hạn request có thể diễn ra trước khi mở transaction.
+Token authentication, format validation, and certain request limits can happen before opening a transaction.
 
-Nhưng những điều kiện thay đổi theo dữ liệu cần được xét tại điểm quyết định:
+However, conditions that vary with data need to be evaluated at the decision point:
 
-- Người gọi có quyền trên đúng ví và đúng yêu cầu không?
-- TI-42 còn APPROVED không?
-- Nội dung hiện tại có đúng snapshot được duyệt không?
-- Ví còn đủ điểm không?
-- Intent đã có operation thành công chưa?
+- Does the caller have permission on the exact wallet and exact request?
+- Is TI-42 still APPROVED?
+- Does the current content match the approved snapshot?
+- Does the wallet still have enough points?
+- Does the intent already have a successful operation?
 
-Việc các kiểm tra này nằm “bên trong transaction” chưa đủ nếu chúng đọc dữ liệu có thể bị đổi mà không có cơ chế phối hợp.
+Having these checks "inside a transaction" is not enough if they read data that can be changed without a coordination mechanism.
 
-### 9.2. Dữ liệu quyền ở dòng khác hoặc hệ thống khác
+### 9.2. Permission data in another row or another system
 
-Ví dụ owner_id nằm trên dòng ví đã khóa, nên một thao tác đổi owner có tuân thủ cùng cơ chế dữ liệu phải tranh chấp với khóa đó.
+For instance, `owner_id` sits on the locked wallet row, so an ownership change operation following the same data mechanism must contend with that lock.
 
-Nếu quyền nằm ở bảng ACL, cache hoặc một dịch vụ chính sách bên ngoài, khóa ví không tự khóa quyền. Cần xác định chính sách có hiệu lực tại thời điểm nào và cơ chế bảo vệ phù hợp: khóa dòng quyền liên quan, kiểm tra revision có phối hợp, hoặc dùng một ủy quyền bất biến có phạm vi và thời hạn rõ ràng.
+If permissions live in an ACL table, cache, or an external policy service, locking the wallet does not automatically lock the permissions. You must define at what point the policy takes effect and the appropriate protection mechanism: locking the relevant permission row, checking a coordinated revision, or using an immutable delegation with clear scope and expiration.
 
-Hợp đồng phải nói rõ điều gì xảy ra nếu thu hồi quyền đồng thời với thực thi. Test phải tạo đúng thứ tự có hiệu lực đã chọn, thay vì cho rằng một lần đọc quyền cũ luôn còn đúng đến commit.
+The contract must state clearly what happens if permission is revoked concurrently with execution. Tests must construct the chosen effective ordering, rather than assuming a stale permission read remains valid until commit.
 
-### 9.3. Không để client tự dựng dữ liệu được phê duyệt
+### 9.3. Never let the client supply approved data
 
-Client có thể gửi intent ID và expectedVersion, nhưng nguồn, đích, lượng điểm và đơn vị có thẩm quyền phải gắn với nội dung được duyệt do server quản lý.
+The client can send `intentId` and `expectedVersion`, but the authoritative source, target, point amount, and unit must come from server-managed approved content.
 
-Một transaction bao trùm nhiều câu SQL vẫn có thể thực hiện toàn bộ một lệnh trái quyền hoặc sai số điểm nếu dữ liệu đầu vào được tin sai.
+A transaction spanning multiple SQL statements can still execute an unauthorized or wrongly priced command in full if input data is improperly trusted.
 
-## 10. Những chi tiết Spring có thể làm boundary thực tế khác thiết kế
+## 10. Spring details that can make the actual boundary differ from design
 
-### 10.1. Annotation phải được hạ tầng transaction áp dụng
+### 10.1. Annotations must actually be applied by the transaction infrastructure
 
-Trong proxy mode, lời gọi phải đi qua proxy. Một method trong cùng đối tượng gọi trực tiếp method khác của chính nó không kích hoạt transaction interceptor cho lời gọi bên trong chỉ vì method đó có annotation. Xem [Using @Transactional của Spring](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+In proxy mode, calls must pass through the proxy. One method on the same object directly calling another method on itself does not trigger the transaction interceptor for the inner call just because that method has an annotation. See [Spring's Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-Vì vậy, việc nhìn thấy @Transactional trong source chưa chứng minh boundary hoạt động. Kiểm thử rollback qua đường gọi thực tế mới phát hiện được trường hợp annotation bị bỏ qua.
+Therefore, seeing `@Transactional` in source code does not prove the boundary works. Testing rollback through the real call path is what reveals cases where the annotation is bypassed.
 
-Cũng cần chọn đúng transaction manager. Hai repository trỏ tới hai datasource độc lập không tự tham gia cùng một local transaction vì cùng được gọi từ một service.
+You also need to select the right transaction manager. Two repositories pointing to two independent datasources do not automatically join the same local transaction just because they are called from one service.
 
-### 10.2. Rollback phụ thuộc cách lỗi đi qua boundary
+### 10.2. Rollback depends on how errors cross the boundary
 
-Với cấu hình mặc định thông thường, Spring rollback khi RuntimeException hoặc Error thoát ra, còn checked exception cần quy tắc rollback tương ứng. Ứng dụng có thể cấu hình khác; cần kiểm tra cấu hình thực tế. Xem [Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
+Under typical default configuration, Spring rolls back when a `RuntimeException` or `Error` escapes, while checked exceptions require corresponding rollback rules. An application may be configured differently; inspect the actual configuration. See [Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
 
-Mã khung dùng rollbackFor = Exception.class để thể hiện rằng checked exception cũng làm hủy bước thực thi theo hợp đồng đã chọn.
+The skeleton code uses `rollbackFor = Exception.class` to state that checked exceptions also abort the execution step per the chosen contract.
 
-Một lỗi thường gặp là tự nuốt exception:
+A common mistake is swallowing exceptions:
 
 ~~~java
 @Transactional
@@ -517,80 +517,80 @@ public Result transfer(Command command) {
 }
 ~~~
 
-Nếu exception bị bắt trước khi interceptor thấy nó, và chưa có cơ chế nào đánh dấu rollback-only, transaction có thể commit phần debit. Trả một đối tượng rejected không tự yêu cầu rollback.
+If the exception is caught before the interceptor sees it, and nothing has marked rollback-only, the transaction can commit the debit portion. Returning a rejected object does not automatically request a rollback.
 
-Nếu một lời gọi bên trong đã đánh dấu rollback-only hoặc tài nguyên đã rơi vào trạng thái lỗi, việc bắt exception cũng không biến transaction thành có thể commit an toàn. Cần bảo toàn nguyên nhân và xử lý đúng boundary.
+If an inner call has marked rollback-only or the resource entered an error state, catching the exception also does not make the transaction safe to commit. Preserve the root cause and handle the boundary properly.
 
-### 10.3. Propagation có thể giữ nguyên hoặc tách ranh giới
+### 10.3. Propagation can preserve or split the boundary
 
-| Chế độ | Ý nghĩa cơ bản |
+| Mode | Basic meaning |
 |---|---|
-| REQUIRED | Tham gia transaction hiện có hoặc mở transaction nếu chưa có |
-| REQUIRES_NEW | Dùng transaction vật lý độc lập |
-| NESTED | Dùng savepoint khi transaction manager và tài nguyên hỗ trợ |
+| REQUIRED | Joins an existing transaction or opens one if none exists |
+| REQUIRES_NEW | Uses an independent physical transaction |
+| NESTED | Uses a savepoint when supported by the transaction manager and resource |
 
-Đây là các khác biệt được giải thích trong [Transaction Propagation của Spring](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html).
+These differences are explained in [Spring's Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html).
 
-Nếu debit chạy trong REQUIRES_NEW rồi transaction ngoài thất bại, phần debit đã commit riêng không bị transaction ngoài rollback. Không dùng cách tách đó cho hai nửa bắt buộc nguyên tử.
+If `debit` runs in `REQUIRES_NEW` and the outer transaction fails, the separately committed debit is not rolled back by the outer transaction. Never use that split for two halves that must be atomic.
 
-Một bản ghi audit về lần thử bị từ chối có thể được thiết kế để tồn tại độc lập. Tuy nhiên, nó phải mô tả đúng “đã thử” hoặc “bị từ chối”, không phải “chuyển điểm thành công”.
+An audit record of a rejected attempt may be designed to persist independently. However, it must accurately describe "attempted" or "rejected", not "point transfer succeeded".
 
-Savepoint không phải giấy phép bỏ qua bước bắt buộc. Không được rollback riêng credit rồi commit debit nếu hợp đồng yêu cầu hai phía đi cùng nhau.
+Savepoints are not a license to skip mandatory steps. You must not roll back just the credit and commit the debit if the contract requires both sides to go together.
 
-### 10.4. Flush chưa phải commit
+### 10.4. Flush is not commit
 
-Trong ORM, flush có thể gửi SQL xuống database trước khi transaction kết thúc. Dữ liệu vẫn có thể bị rollback sau đó.
+In an ORM, flushing may send SQL to the database before the transaction ends. The data can still be rolled back afterward.
 
-Một lệnh save trả về hoặc entity có ID chưa chứng minh rằng commit đã thành công. Constraint hoặc lỗi kết nối cũng có thể chỉ xuất hiện ở mốc muộn hơn.
+A `save` call returning or an entity having an ID does not prove that commit succeeded. Constraint or connection errors can also surface at a later point.
 
-Không phát thông báo “đã hoàn tất” ra ngoài chỉ dựa vào việc một repository call chưa ném lỗi.
+Do not emit a "completed" notification externally based solely on a repository call not throwing an exception yet.
 
-### 10.5. Tác vụ ở thread khác cần boundary riêng
+### 10.5. Tasks on another thread need their own boundary
 
-Với mô hình transaction imperative gắn với thread, tạo tác vụ trong executor không tự làm tác vụ đó tham gia transaction của thread gọi.
+In a thread-bound imperative transaction model, spawning a task in an executor does not automatically enroll that task in the calling thread's transaction.
 
-Nếu tách debit và credit sang hai worker rồi trả kết quả sớm, không còn cơ sở để coi chúng là cùng một local transaction.
+If you offload debit and credit to two workers and return early, there is no longer any basis to treat them as the same local transaction.
 
-Nếu cần xử lý bất đồng bộ, hãy tiếp nhận một operation bền vững trước, rồi để worker thực hiện bước nghiệp vụ trong boundary rõ ràng của worker. Tác vụ bất đồng bộ cần mang theo danh tính operation và ngữ cảnh được phép, không dựa vào ngữ cảnh ngầm của request cũ.
+If asynchronous processing is needed, first accept a durable operation, then let the worker execute the business step within the worker's explicit boundary. The async task must carry the operation identity and authorized context, rather than relying on an implicit context from the old request.
 
-## 11. Transaction và idempotency giải quyết hai câu hỏi khác nhau
+## 11. Transactions and idempotency answer two different questions
 
-Transaction trả lời:
+A transaction answers:
 
-> Các bước của lần thực thi này có cùng được giữ lại hay cùng bị hủy không?
+> Are the steps of this execution retained together or aborted together?
 
-Idempotency trả lời:
+Idempotency answers:
 
-> Khi cùng ý định được gửi hoặc xử lý lại, có bị áp dụng thêm tác dụng không?
+> When the same intent is resent or reprocessed, is an additional effect applied?
 
-Một transaction có thể chuyển điểm hoàn toàn nhất quán nhưng chạy lại lần thứ hai vì mất phản hồi. Ngược lại, một idempotency key được nhớ trong cache không làm hai phép cập nhật đã commit riêng trở nên nguyên tử.
+A transaction can transfer points completely consistently yet execute a second time because the response was lost. Conversely, an idempotency key cached in memory does not make two separately committed updates atomic.
 
-Trong ví dụ:
+In the example:
 
 ~~~text
-Unique theo (tenant, caller scope, command type, key)
-    -> một danh tính command trong phạm vi API.
+Unique on (tenant, caller scope, command type, key)
+    -> one command identity within the API scope.
 
-Unique theo (tenant, intent)
-    -> một operation cho yêu cầu được duyệt.
+Unique on (tenant, intent)
+    -> one operation for the approved request.
 
-Transaction thực thi
-    -> receipt, operation, hai ví, lịch sử, trạng thái và outbox đi cùng nhau.
+Execution transaction
+    -> receipt, operation, both wallets, history, state, and outbox go together.
 ~~~
 
-Cùng key nhưng fingerprint khác phải được xử lý là xung đột theo hợp đồng, không thay nội dung command cũ.
+The same key with a different fingerprint must be handled as a conflict per contract, without replacing the old command's content.
 
-Key mới cho TI-42 đã hoàn tất không được tạo operation thứ hai. Ràng buộc theo intent bảo vệ trường hợp người gọi cố tránh lớp chống trùng API bằng cách đổi key.
+A new key for an already completed TI-42 must not create a second operation. The intent-level constraint protects against callers trying to evade the API deduplication layer by changing keys.
 
-Khi có deadlock hoặc lỗi đồng thời được phép retry, retry cả đơn vị công việc trong transaction mới và giữ danh tính command ổn định. Không chỉ chạy lại câu credit hoặc một đoạn tùy ý của thuật toán.
+When a retryable deadlock or concurrency error occurs, retry the entire unit of work in a new transaction while keeping the command identity stable. Do not re-run just the credit statement or an arbitrary fragment of the algorithm.
 
-Nếu mất kết nối lúc commit, client có thể chưa biết commit đã xảy ra hay chưa. Đó là tình trạng kết quả chưa rõ, không tự chứng minh rollback. Cần tra cứu hoặc gửi lại cùng command qua cơ chế chống trùng và phân xử tranh chấp, thay vì tạo một ý định mới.
+If the connection drops during commit, the client may not know whether the commit happened. That is an unknown outcome, not proof of rollback. Query or resend the same command through deduplication and contention arbitration, rather than creating a new intent.
 
-## 12. Khi bước nghiệp vụ vượt ra ngoài một database
+## 12. When a business step goes beyond one database
 
-### 12.1. Local transaction không bao trùm tùy ý mọi tài nguyên
+### 12.1. A local transaction does not arbitrarily cover all resources
 
-Ví dụ sau không nguyên tử chỉ nhờ annotation:
+The following example is not atomic merely because of the annotation:
 
 ~~~java
 @Transactional
@@ -601,39 +601,39 @@ public void completeOrder(Order order) {
 }
 ~~~
 
-Nếu dịch vụ thanh toán đã thu tiền nhưng transaction database rollback, database không tự thu hồi lời gọi bên ngoài.
+If the payment service captures funds but the database transaction rolls back, the database does not automatically recall the external call.
 
-Nếu database commit rồi việc gửi email thất bại, không thể rollback commit đã hoàn tất bằng một exception ở bước gửi email sau đó.
+If the database commits and then sending the email fails, an already completed commit cannot be rolled back by an exception in the subsequent email step.
 
-Tương tự, một local transaction không tự rollback được thay đổi đã gửi tới cache hoặc message broker độc lập. Muốn nhiều tài nguyên tham gia một giao thức transaction chung phải có hỗ trợ và cấu hình thực tế; không suy ra điều đó từ annotation.
+Similarly, a local transaction does not automatically roll back changes sent to an independent cache or message broker. Having multiple resources participate in a shared transaction protocol requires actual support and configuration; do not infer it from an annotation.
 
-### 12.2. Outbox tạo ranh giới giữa quyết định và giao việc
+### 12.2. Outbox creates a boundary between decision and delivery
 
-Một thiết kế thường dùng:
+A common design:
 
 ~~~text
-Transaction nghiệp vụ:
-  - Cập nhật dữ liệu có thẩm quyền.
-  - Lưu operation và trạng thái.
-  - Ghi outbox event.
+Business transaction:
+  - Update authoritative data.
+  - Persist operation and state.
+  - Write outbox event.
   - Commit.
 
 Worker:
-  - Đọc công việc đã commit.
-  - Gửi tới nơi nhận.
-  - Retry hoặc đối soát theo operation ID.
-  - Ghi nhận tiến độ theo boundary riêng.
+  - Read committed work.
+  - Deliver to recipient.
+  - Retry or reconcile by operation ID.
+  - Record progress in its own boundary.
 ~~~
 
-Nếu transaction nghiệp vụ rollback, không có event thành công tương ứng để worker gửi.
+If the business transaction rolls back, there is no corresponding success event for the worker to send.
 
-Nếu worker chết sau khi gửi nhưng trước khi ghi nhận đã gửi, message có thể được giao lại. Consumer cần chống áp dụng trùng tác dụng theo operation hoặc danh tính nghiệp vụ thích hợp.
+If the worker crashes after sending but before recording delivery, the message may be redelivered. The consumer needs to guard against duplicate effects using the operation or appropriate business identity.
 
-Callback sau commit có thể giúp kích hoạt công việc nhanh, nhưng không tự bảo đảm giao việc bền vững: tiến trình vẫn có thể chết giữa commit và callback/gửi. Khi nghĩa vụ không được phép mất, phải có nguồn công việc bền vững để phục hồi.
+A post-commit callback can help trigger work quickly, but it does not guarantee durable delivery on its own: the process can still crash between commit and the callback/send. When an obligation must not be lost, there must be a durable work source for recovery.
 
-### 12.3. Quy trình nhiều bước cần trạng thái và bù trừ rõ ràng
+### 12.3. Multi-step workflows need explicit states and compensation
 
-Nếu việc hoàn tất đơn hàng cần thu tiền và giữ tài nguyên ở các hệ thống độc lập, quy trình có thể có:
+If completing an order requires capturing payment and reserving resources across independent systems, the workflow may look like:
 
 ~~~text
 PENDING -> RESOURCE_RESERVED -> PAYMENT_PENDING -> COMPLETED
@@ -642,109 +642,109 @@ PENDING -> RESOURCE_RESERVED -> PAYMENT_PENDING -> COMPLETED
                          RECONCILIATION_REQUIRED
 ~~~
 
-Mỗi bước có boundary riêng. Khi thất bại, một bước bù trừ như giải phóng reservation hoặc hoàn tiền là thao tác nghiệp vụ mới, có thể cần retry và có thể chưa hoàn tất ngay.
+Each step has its own boundary. On failure, a compensating step such as releasing a reservation or issuing a refund is a new business operation, which may need retries and may not complete immediately.
 
-Bù trừ không đồng nghĩa thời gian quay ngược về trước transaction. Lịch sử “đã thu rồi hoàn” khác “chưa thu”, và hệ thống phải biểu đạt trung thực điều đó.
+Compensation does not mean turning time back to before the transaction. A history of "captured then refunded" differs from "never captured", and the system must represent that truthfully.
 
-Không đánh dấu COMPLETED sớm khi mới chỉ ghi ý định gọi nhà cung cấp. Cần phân biệt trạng thái đã tiếp nhận, đang xử lý và đã có kết quả cuối.
+Do not mark COMPLETED early when only recording the intent to call a provider. Distinguish between accepted, in-progress, and final outcome states.
 
-## 13. Quy trình xác định boundary cho một use case
+## 13. Process for determining the boundary for a use case
 
-Có thể áp dụng sáu bước:
+Six steps can be applied:
 
-1. **Viết bất biến.** Ví dụ không âm, đúng nội dung được duyệt, một operation cho một intent, hai vế lịch sử khớp nhau.
-2. **Liệt kê dữ liệu quyết định và dữ liệu thay đổi.** Bao gồm quyền, phiên bản, hạn mức và dấu chống trùng.
-3. **Đặt lỗi giữa mọi cặp bước.** Hỏi điều gì còn lại nếu tiến trình chết hoặc một câu ghi thất bại.
-4. **Chọn nhóm bắt buộc nguyên tử.** Đưa chúng vào cùng transaction nếu tài nguyên cho phép.
-5. **Bổ sung cơ chế điều phối đồng thời.** Khóa, điều kiện cập nhật, version và constraint phải tương ứng với từng bất biến.
-6. **Tách phần ngoài phạm vi thành workflow.** Có operation ID, trạng thái, nguồn công việc bền vững và cách phục hồi.
+1. **Write the invariants.** For example: non-negative balance, exact approved content, one operation per intent, matching history sides.
+2. **List decision data and mutated data.** Include permissions, versions, quotas, and deduplication markers.
+3. **Inject failures between every pair of steps.** Ask what remains if the process crashes or a write fails.
+4. **Select the mandatory atomic group.** Put them in the same transaction if resources allow.
+5. **Add concurrency coordination mechanisms.** Locks, conditional updates, versions, and constraints must correspond to each invariant.
+6. **Extract out-of-scope parts into a workflow.** With an operation ID, states, durable work source, and recovery path.
 
-Sau đó xác minh boundary thực tế ở runtime: đường gọi qua proxy, transaction manager, datasource, propagation và chính sách rollback.
+Then verify the actual boundary at runtime: proxy call path, transaction manager, datasource, propagation, and rollback policy.
 
-Không dùng kích thước class, số repository hoặc ranh giới HTTP làm tiêu chí duy nhất. Một use case nhỏ có thể cần nhiều bảng trong cùng transaction; một quy trình lớn có thể cần nhiều transaction ngắn.
+Do not use class size, repository count, or HTTP boundaries as the sole criterion. A small use case may need multiple tables in one transaction; a large workflow may need multiple short transactions.
 
-## 14. Kiểm thử ranh giới giao dịch
+## 14. Testing transaction boundaries
 
-### 14.1. Fault injection tại từng mốc
+### 14.1. Fault injection at each checkpoint
 
-Với dữ liệu ban đầu A = 100, B = 20, TI-42 = APPROVED, hãy chủ động gây lỗi ở các mốc sau:
+With initial data A = 100, B = 20, TI-42 = APPROVED, actively inject errors at the following points:
 
-| Mốc gây lỗi trước commit | Kết quả sau rollback cần kiểm tra |
+| Fault injection point before commit | Post-rollback result to verify |
 |---|---|
-| Sau khi claim command key | Không có receipt thành công hoặc operation bị bỏ dở đã commit |
-| Sau khi trừ A | A = 100, B = 20 |
-| Sau khi cộng B | Cả hai ví trở về giá trị ban đầu |
-| Khi ghi vế lịch sử thứ hai | Không giữ vế thứ nhất hoặc thay đổi ví |
-| Sau khi cập nhật trạng thái | TI-42 vẫn APPROVED ở phiên bản ban đầu |
-| Khi ghi outbox hoặc hoàn thiện receipt | Không có chuyển điểm thành công bị tách khỏi dữ liệu bắt buộc |
+| After claiming command key | No committed success receipt or abandoned operation |
+| After debiting A | A = 100, B = 20 |
+| After crediting B | Both wallets return to initial values |
+| When writing second history side | First side is not retained and wallets are unchanged |
+| After updating state | TI-42 remains APPROVED at original version |
+| When writing outbox or finalizing receipt | No successful point transfer detached from required data |
 
-Trong ví dụ, các dữ liệu thành công đều nằm trong cùng transaction nên không được tồn tại nửa chừng. Log về một attempt thất bại có thể vẫn tồn tại nếu đó là thiết kế audit riêng.
+In the example, all success data lives in the same transaction, so none of it may exist halfway. A log of a failed attempt may still exist if that is a separate audit design.
 
-Sau mỗi lỗi, gửi một yêu cầu hợp lệ tiếp theo để kiểm tra tài nguyên không bị tiêu thụ vĩnh viễn hoặc bị kẹt ở trạng thái “đang xử lý” sai.
+After each failure, submit a subsequent valid request to verify resources were not permanently consumed or stuck in an invalid "processing" state.
 
-### 14.2. Kiểm thử đồng thời và vượt quyền
+### 14.2. Concurrency and authorization testing
 
-Bổ sung:
+Add tests for:
 
-- Hai request cùng key: cùng một operation, không chuyển hai lần.
-- Hai key khác nhau cho cùng TI-42: nhiều nhất một lần thực thi.
-- Hai intent cùng tiêu thụ ví không đủ cho cả hai: không âm, không tạo lịch sử giả.
-- Thay đổi nội dung sau phê duyệt: không thực thi bằng phê duyệt cũ sai phạm vi.
-- Thu hồi quyền hoặc đổi chủ sở hữu: xử lý theo thứ tự có hiệu lực mà hợp đồng quy định.
-- Ví đích thuộc tenant khác: không chuyển điểm dù người gọi biết ID.
-- Hai ví khác nhau, hai thao tác hợp lệ: không bị tuần tự hóa toàn hệ thống bởi một khóa có phạm vi quá rộng.
+- Two requests with the same key: same operation, not transferred twice.
+- Two different keys for the same TI-42: at most one execution.
+- Two intents consuming from a wallet insufficient for both: non-negative, no phantom history.
+- Content modified after approval: cannot execute using a stale, out-of-scope approval.
+- Permission revocation or ownership change: handled according to the effective ordering defined by the contract.
+- Target wallet belongs to another tenant: no points transferred even if the caller knows the ID.
+- Two different wallets, two valid operations: not globally serialized by an overly broad lock.
 
-Với tranh chấp, dùng điểm đồng bộ hoặc lịch thực thi có bằng chứng. Không xem hai task được submit gần nhau là bằng chứng đã tạo đúng race.
+For contention, use synchronization points or execution schedules with evidence. Do not treat two tasks submitted close together as proof that a race was properly constructed.
 
-### 14.3. Đọc trạng thái từ ngoài transaction đã kết thúc
+### 14.3. Reading state from outside the finished transaction
 
-Kiểm tra dữ liệu qua connection hoặc persistence context mới sau khi transaction thực sự commit hay rollback. Đừng chỉ nhìn entity đang được cache trong session của test.
+Verify data through a new connection or persistence context after the transaction has truly committed or rolled back. Do not inspect only entities cached in the test's session.
 
-Nếu framework test tự mở một transaction bao quanh ca kiểm thử, nó có thể làm method được gọi chỉ tham gia transaction ngoài và chưa bao giờ commit ở mốc bạn nghĩ. Tách fixture đã commit, lời gọi use case và bước xác minh để quan sát đúng boundary.
+If a test framework wraps the test case in a transaction itself, it can cause the invoked method to simply join the outer transaction and never commit at the point you expect. Separate committed fixtures, the use case invocation, and the verification step to observe the real boundary.
 
-Mock repository hữu ích cho nhánh điều khiển, nhưng không chứng minh được rollback thật, unique conflict, row lock hoặc isolation của database.
+Mock repositories are useful for control flow branches, but they do not prove real rollbacks, unique conflicts, row locks, or database isolation.
 
-### 14.4. Kiểm thử phần sau commit riêng
+### 14.4. Testing post-commit work separately
 
-Sau commit, cố tình dừng worker, giao lại event và làm nơi nhận phản hồi chậm. Xác minh:
+After commit, intentionally stop the worker, redeliver events, and make recipients respond slowly. Verify:
 
-- Công việc cần giao không bị mất.
-- Retry giữ nguyên danh tính operation.
-- Không áp dụng trùng tác dụng nghiệp vụ.
-- Trạng thái chưa rõ không bị ghi thành thành công hoặc thất bại cuối cùng thiếu căn cứ.
+- Work requiring delivery is not lost.
+- Retries preserve the operation identity.
+- Duplicate business effects are not applied.
+- Unknown outcomes are not recorded as unsubstantiated final success or failure.
 
-Không gộp “transaction database đúng” với “toàn bộ workflow đã hoàn tất”. Đây là hai tầng bằng chứng khác nhau.
+Do not conflate "the database transaction is right" with "the entire workflow is complete". Those are two different layers of evidence.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-### Bài tập 1: Chọn nhóm nguyên tử
+### Exercise 1: Selecting the atomic group
 
-Một lệnh chốt đơn gồm kiểm tra phê duyệt, giữ hàng, lưu đơn đã chốt, ghi outbox, gửi email và cập nhật chỉ mục tìm kiếm.
+An order confirmation command includes checking approval, reserving inventory, saving the confirmed order, writing an outbox record, sending an email, and updating a search index.
 
-Giả sử đơn, tồn kho và outbox dùng chung database. Hãy chỉ ra phần nào cần chung transaction, phần nào xử lý sau commit, và dữ liệu nào bảo đảm việc xử lý sau commit không bị quên.
+Suppose orders, inventory, and outbox share a database. Identify which parts belong in the same transaction, which are processed post-commit, and which data ensures post-commit work is not forgotten.
 
-### Bài tập 2: Tìm lỗi propagation
+### Exercise 2: Finding propagation bugs
 
-Service ngoài gọi debit với REQUIRES_NEW, rồi gọi credit trong transaction ngoài. credit ném lỗi.
+An outer service calls `debit` with `REQUIRES_NEW`, then calls `credit` inside the outer transaction. `credit` throws an error.
 
-Mô tả trạng thái đã commit và giải thích vì sao rollback transaction ngoài không đủ. Thiết kế lại boundary theo bất biến của chuyển điểm.
+Describe the committed state and explain why rolling back the outer transaction is insufficient. Redesign the boundary based on the point transfer invariants.
 
-### Bài tập 3: Kiểm tra quyền đang thay đổi
+### Exercise 3: Checking changing permissions
 
-Quyền thực thi nằm ở bảng ACL riêng, còn service chỉ khóa dòng ví.
+Execution permission lives in a separate ACL table, while the service only locks the wallet row.
 
-Thiết kế một lịch có A đọc quyền, B thu hồi quyền rồi commit, A tiếp tục. Chọn hợp đồng về thời điểm quyền có hiệu lực và nêu cơ chế bảo vệ cần bổ sung.
+Design a schedule where A reads the permission, B revokes the permission and commits, and A proceeds. Choose a contract for when permissions take effect and state the protection mechanisms to add.
 
-### Bài tập 4: Phục hồi khi chưa biết commit
+### Exercise 4: Recovering when commit is unknown
 
-Client mất kết nối đúng lúc commit. Nó không biết TI-42 đã được thực thi hay chưa.
+The client loses connection right at commit. It does not know whether TI-42 was executed.
 
-Thiết kế cách tra cứu hoặc retry mà không tạo thêm operation, đồng thời vẫn cho phép một transaction thực sự rollback được thực thi lại hợp lệ.
+Design a lookup or retry approach that does not create another operation, while still allowing a genuinely rolled-back transaction to be validly re-executed.
 
-## 16. Điểm cần nhớ
+## 16. Key takeaways
 
-Ranh giới giao dịch nghiệp vụ được suy ra từ những điều phải luôn đúng và những trạng thái thất bại không được phép tồn tại.
+Business transaction boundaries are derived from what must always remain true and which failure states must never exist.
 
-Trong ví dụ chuyển điểm, debit, credit, lịch sử, trạng thái, kết quả command và nghĩa vụ phát event phải được phối hợp trong cùng bước nguyên tử. Khóa, phiên bản, quyền và constraint bảo vệ quyết định trước tranh chấp; idempotency bảo vệ việc gửi lại; workflow có trạng thái bảo vệ phần vượt ra ngoài database.
+In the point transfer example, debit, credit, history, state, command outcome, and event emission obligation must be coordinated within the same atomic step. Locks, versions, permissions, and constraints protect decisions against contention; idempotency protects against resending; stateful workflows protect parts extending outside the database.
 
-Một annotation chỉ là cách khai báo. Bằng chứng của boundary đúng là sau lỗi, retry và thao tác đồng thời, dữ liệu đã commit vẫn giữ được hợp đồng nghiệp vụ.
+An annotation is merely a declaration. Proof of a proper boundary is that after errors, retries, and concurrent operations, committed data still upholds the business contract.

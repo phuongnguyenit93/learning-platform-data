@@ -1,47 +1,47 @@
-# Phát lại sự kiện để dựng lại dữ liệu dẫn xuất
+# Replaying Events to Rebuild Derived Data
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong hệ thống microservices, ngoài database chứa dữ liệu nghiệp vụ chuẩn, nhiều thành phần còn giữ **dữ liệu dẫn xuất (derived data)** như search index, materialized view, bảng reporting, cache, read model của CQRS và projection trạng thái workflow. Các bản sao này phục vụ truy vấn nhanh hoặc một nhu cầu đọc cụ thể, nhưng không nhất thiết là nguồn sự thật.
+In microservices systems, beyond databases holding canonical business data, many components maintain **derived data** such as search indexes, materialized views, reporting tables, caches, CQRS read models, and workflow state projections. These copies serve fast queries or specific read needs, yet are not necessarily sources of truth.
 
-Ví dụ: Order Service sở hữu đơn hàng; nó phát `OrderPlaced`, `OrderPaid`, `OrderCancelled`. Search Service cập nhật index, Reporting Service tính tổng doanh thu, Customer Portal dựng màn hình lịch sử đơn và Analytics Pipeline duy trì dữ liệu phân tích. Khi index bị mất hoặc code reporting có bug, có thể **phát lại sự kiện (event replay)** để dựng một projection mới mà không cần tạo lại đơn hàng hay gọi nhà cung cấp thanh toán.
+For example: Order Service owns orders; it emits `OrderPlaced`, `OrderPaid`, and `OrderCancelled`. Search Service updates its index, Reporting Service computes total revenue, Customer Portal builds the order-history screen, and the Analytics Pipeline maintains analytical data. When an index is lost or reporting code has a bug, **event replay** can rebuild a fresh projection without recreating orders or calling payment providers again.
 
-Bài học này thuộc chủ đề **Khôi phục thảm họa**. Mục tiêu là hiểu không chỉ “đọc Kafka từ đầu” mà toàn bộ thiết kế an toàn:
+This lesson belongs to **Disaster Recovery**. Its goal is to understand not merely "reading Kafka from the beginning", but the complete safe design:
 
-1. Xác định nguồn sự thật, lịch sử sự kiện và dữ liệu có thể rebuild.
-2. Đánh giá retention, snapshots, event schemas và tính đầy đủ của nguồn.
-3. Xây projector có tính xác định, idempotent và chịu được event trùng/sai thứ tự.
-4. Cô lập replay khỏi side effects như charge tiền, gửi email hoặc xuất kho.
-5. Chạy replay theo batch, checkpoint, throttle và catch-up với luồng live.
-6. Dựng shadow projection, xác minh rồi cutover/rollback.
-7. Đo RPO, RTO, lag, throughput, mismatches và tính đúng dữ liệu.
-8. Tạo runbook và diễn tập khôi phục trước khi xảy ra sự cố.
+1. Identify sources of truth, event histories, and rebuildable data.
+2. Assess retention, snapshots, event schemas, and source completeness.
+3. Build projectors that are deterministic, idempotent, and tolerant of duplicate/out-of-order events.
+4. Isolate replay from side effects such as charging money, sending emails, or dispatching inventory.
+5. Run replay in batches with checkpoints, throttling, and live-stream catch-up.
+6. Build shadow projections, verify, and then cut over or roll back.
+7. Measure RPO, RTO, lag, throughput, mismatches, and data accuracy.
+8. Create runbooks and rehearse recovery before an incident occurs.
 
-Ví dụ dùng Java, SQL và Kafka; ý tưởng tương tự áp dụng với CDC, event store hoặc broker khác. Các địa chỉ, số liệu và version bên dưới chỉ minh họa.
+Examples use Java, SQL, and Kafka; similar ideas apply to CDC, event stores, or other brokers. Addresses, numbers, and versions below are illustrative.
 
-## 2. Phân biệt dữ liệu gốc và dữ liệu dẫn xuất
+## 2. Distinguishing Source Data and Derived Data
 
-| Loại | Ví dụ | Nguồn thẩm quyền | Cách khôi phục hợp lý |
+| Type | Examples | Authoritative source | Reasonable recovery method |
 |---|---|---|---|
-| Domain state | Đơn, thanh toán, số dư, tồn kho | DB/event store thuộc domain owner | Backup/restore, ledger, reconciliation |
-| Event history | `OrderPlaced`, `PaymentCaptured` | Durable event log/archive nếu đủ lịch sử | Restore event history/verify integrity |
-| Search index | Truy vấn sản phẩm/đơn | Projection từ domain data | Snapshot, full replay, snapshot + delta |
-| CQRS read model | Màn hình trạng thái checkout | Domain events/state machine | Rebuild bằng projector |
-| Analytics mart | Doanh thu theo giờ/vùng | Events + corrections/ledger | Recompute có version và đối soát |
-| Cache | Summary, hot object | DB/read model có thẩm quyền | Warm lại; không phải lúc nào cần replay |
-| Workflow projection | Trạng thái saga hiện tại | Orchestrator hoặc event history hợp lệ | Rebuild có quy tắc pending/compensation |
-| External side effect | PSP charge, email đã gửi, đơn đã giao | Nhà cung cấp/ledger và domain DB | **Không tạo lại bằng replay command** |
-| Manual corrections | Điều chỉnh thủ công, refund ngoại lệ | Nguồn đã audit | Chỉ rebuild nếu correction được lưu |
+| Domain state | Orders, payments, balances, stock | Domain owner's DB/event store | Backup/restore, ledger, reconciliation |
+| Event history | `OrderPlaced`, `PaymentCaptured` | Durable event log/archive if history complete | Restore event history/verify integrity |
+| Search index | Product/order queries | Projection from domain data | Snapshot, full replay, snapshot + delta |
+| CQRS read model | Checkout status view | Domain events/state machine | Rebuild via projector |
+| Analytics mart | Revenue by hour/region | Events + corrections/ledger | Versioned recompute and reconciliation |
+| Cache | Summaries, hot objects | Authoritative DB/read model | Rewarm; not always needing replay |
+| Workflow projection | Current saga status | Orchestrator or valid event history | Rebuild with pending/compensation rules |
+| External side effect | PSP charges, sent emails, shipped parcels | Provider/ledger and domain DB | **Never recreate via replayed commands** |
+| Manual corrections | Manual adjustments, exceptional refunds | Audited source | Rebuild only if corrections were recorded |
 
-Một bảng có vẻ là “derived” nhưng chứa sửa đổi thủ công chưa được ghi vào nguồn có thể **không thể dựng lại hoàn toàn**. Để bảo đảm rebuildable, mọi correction có ý nghĩa phải có lineage: ai sửa, sửa gì, tại sao và dữ liệu nguồn tương ứng.
+A table that looks "derived" yet holds manual edits unrecorded in the source may be **impossible to rebuild completely**. To ensure rebuildability, every meaningful correction must carry lineage: who edited, what changed, why, and the corresponding source data.
 
-**Nguyên tắc cốt lõi:** event replay nhằm tái tạo *cách nhìn về một sự thật đã xảy ra*, không nhằm *kích hoạt lại hành động kinh doanh*.
+**Core principle:** event replay aims to reconstruct *views of facts that already happened*, never to *re-trigger business actions*.
 
-## 3. Event sourcing, domain events và CDC không giống nhau
+## 3. Event Sourcing, Domain Events, and CDC Are Not the Same
 
-### 3.1. Event sourcing
+### 3.1. Event Sourcing
 
-Trong event sourcing, trạng thái của một aggregate được tính bằng cách áp sự kiện lịch sử:
+In event sourcing, an aggregate's state is computed by folding historical events:
 
 ~~~text
 OrderCreated
@@ -51,48 +51,48 @@ OrderCreated
   -> OrderCompleted
 ~~~
 
-Nếu lịch sử đầy đủ và reducer tương thích, có thể rebuild aggregate state hoặc một projection mới. Snapshot thường giảm thời gian tính toán.
+If history is complete and reducers remain compatible, aggregate state or new projections can be rebuilt. Snapshots typically cut compute time.
 
-### 3.2. Domain events + transactional outbox
+### 3.2. Domain Events + Transactional Outbox
 
-Nhiều service dùng DB làm nguồn sự thật rồi ghi outbox event trong cùng transaction. Publisher gửi sự kiện qua broker; consumer tạo search index, báo cáo hoặc read model.
+Many services use a DB as source of truth and write outbox events in the same transaction. Publishers emit events to a broker; consumers build search indexes, reports, or read models.
 
-Trong mô hình này, **outbox và broker không mặc định là event store vĩnh viễn**. Outbox có thể bị xóa sau khi publish, Kafka topic có thể chỉ giữ bảy ngày. Muốn rebuild index hai năm, cần full archive hoặc snapshot + delta từ mốc đủ gần.
+In this model, **outboxes and brokers are not permanent event stores by default**. Outboxes may be purged after publishing, and Kafka topics might retain only seven days. Rebuilding a two-year index requires full archives or sufficiently recent snapshots + deltas.
 
 ### 3.3. Change Data Capture (CDC)
 
-CDC đọc transaction log của DB và xuất các thay đổi bản ghi. CDC giúp đồng bộ latest state và dựng index, nhưng một record `UPDATE order SET status=PAID` không nhất thiết có ngữ nghĩa đầy đủ bằng `PaymentCaptured` hoặc `OrderPaymentSettled`.
+CDC reads DB transaction logs and emits row changes. CDC helps synchronize latest state and populate indexes, yet a row change `UPDATE order SET status=PAID` does not necessarily carry the full business semantics of `PaymentCaptured` or `OrderPaymentSettled`.
 
-| Khía cạnh | Event sourcing | Domain event + outbox | CDC |
+| Aspect | Event sourcing | Domain event + outbox | CDC |
 |---|---|---|---|
-| Nguồn sự thật chính | Event history | Domain DB | Domain DB |
-| Event mang ngữ nghĩa nghiệp vụ | Thường có | Thường có | Không nhất thiết |
-| Full replay từ ngày đầu | Nếu lịch sử giữ đầy đủ | Phụ thuộc archive/retention | Thường cần snapshot + transaction log |
-| Schema evolution | Event version/upcaster | Event contract/upcaster | DB schema mapping |
-| Dùng dựng projection | Có | Có | Có |
-| Rủi ro chính | History/schema/snapshot | Gap do retention | LSN/snapshot/schema changes |
+| Primary source of truth | Event history | Domain DB | Domain DB |
+| Events carry business semantics | Usually yes | Usually yes | Not necessarily |
+| Full replay from day one | If full history retained | Depends on archive/retention | Usually requires snapshot + transaction logs |
+| Schema evolution | Event versions/upcasters | Event contracts/upcasters | DB schema mapping |
+| Builds projections | Yes | Yes | Yes |
+| Main risks | History/schemas/snapshots | Retention gaps | LSN/snapshot/schema changes |
 
-Không được kết luận “Kafka còn hoạt động nên có thể replay từ đầu”. Phải kiểm những đoạn lịch sử cụ thể còn hay không.
+Never conclude "Kafka is running so we can replay from the start". Verify whether the specific historical ranges still exist.
 
-## 4. Khi nào nên phát lại sự kiện?
+## 4. When Should Events Be Replayed?
 
-Các trường hợp có giá trị:
+Valuable use cases:
 
-- Search index bị xóa, hỏng mapping hoặc mất một region.
-- Reporting Service đã cộng trùng doanh thu do event redelivery.
-- Read model cần thêm trường mới có trong event history.
-- Migration từ search/index engine cũ sang engine mới.
-- Consumer lỗi làm projection thiếu sự kiện trong một khoảng thời gian.
-- Phục hồi một bảng tổng hợp từ snapshot sau thảm họa.
-- Dựng lại CQRS projection theo reducer version mới.
-- Kiểm tra một bản projection có thể tái tạo đúng bằng cách replay.
-- Chuyển sang region dự phòng và catch up dữ liệu dẫn xuất.
-- Backfill một khoảng lịch sử bị ảnh hưởng bởi bug.
-- Khôi phục cache/materialized view sau data corruption.
+- Search index deleted, corrupted mapping, or lost region.
+- Reporting Service double-counted revenue due to event redelivery.
+- Read model needs a new field already present in event history.
+- Migrating from an old search/index engine to a new one.
+- Consumer bug caused a projection to miss events over a time window.
+- Recovering a summary table from snapshot post-disaster.
+- Rebuilding a CQRS projection under a new reducer version.
+- Verifying a projection is accurately reproducible via replay.
+- Switching to a standby region and catching up derived data.
+- Backfilling a historical window affected by a defect.
+- Restoring caches/materialized views after data corruption.
 
-Không phải mọi tình huống cần full replay. Nếu thiếu vài trăm events mà source log vẫn còn, có thể catch up từ checkpoint. Nếu lỗi chỉ ảnh hưởng một region hoặc tenant, targeted rebuild có thể phù hợp. Nếu lịch sử không đủ, khôi phục từ domain DB snapshot hoặc data warehouse có thể là lựa chọn duy nhất.
+Not every scenario calls for full replay. If a few hundred events were missed while source logs remain, catching up from a checkpoint suffices. If a defect affected only one region or tenant, a targeted rebuild may fit. If history is insufficient, restoring from a domain DB snapshot or data warehouse may be the only choice.
 
-## 5. Kiến trúc tham chiếu
+## 5. Reference Architecture
 
 ~~~mermaid
 flowchart LR
@@ -109,40 +109,40 @@ flowchart LR
     P --> A
 ~~~
 
-Kiến trúc có hai đường:
+The architecture has two paths:
 
-- **Live path** tiếp tục phục vụ production nếu bản dữ liệu hiện tại còn an toàn.
-- **Replay path** dùng một consumer group và target riêng, xử lý lịch sử, kiểm tra kết quả rồi mới chuyển người đọc.
+- **Live path** continues serving production if current data remains safe.
+- **Replay path** uses a separate consumer group and target, processes history, validates results, and only then switches readers.
 
-Nếu current projection đã corrupt, có thể phải degrade capability tạm thời hoặc restore backup trước khi replay. Không được cho người dùng đọc dữ liệu sai chỉ để giữ màu xanh của dashboard.
+If the current projection is corrupted, temporarily degrade capability or restore a backup prior to replay. Never serve wrong data to users just to keep dashboards green.
 
-### 5.1. Ranh giới phục hồi
+### 5.1. Recovery Boundaries
 
-Đường replay cần quyền **đọc** event history và **ghi** shadow read model. Nó không cần quyền thu tiền, xuất kho, gửi email hay publish business commands. Đó là một bảo vệ quan trọng hơn việc chỉ đặt biến `replayMode=true`.
+The replay path needs permission to **read** event history and **write** the shadow read model. It needs zero permission to charge money, ship inventory, send emails, or publish business commands. That structural isolation protects far better than merely setting `replayMode=true`.
 
-## 6. Các điều kiện tiên quyết để rebuild đáng tin
+## 6. Prerequisites for Reliable Rebuilding
 
-Trước khi lên kế hoạch RTO bằng replay, kiểm:
+Before planning RTO around replay, verify:
 
-1. **History completeness:** có đủ dữ liệu từ sự kiện đầu hoặc một snapshot tương thích.
-2. **Durability:** event log, archive và snapshot được bảo vệ khỏi lỗi cùng failure domain.
-3. **Identity:** event ID, aggregate ID và version có thể nhận diện duplicates.
-4. **Ordering:** có sequence, partitioning hoặc quy tắc nhân quả đủ cho reducer.
-5. **Schema:** đọc được mọi event version trong phạm vi replay.
-6. **Determinism:** cùng input cho cùng projection result theo định nghĩa.
-7. **Idempotency:** retry/redelivery không làm cộng trùng.
-8. **Side-effect isolation:** projector không phát command hay gọi external APIs.
-9. **Checkpoints:** có thể restart batch từ mốc durable.
-10. **Consistency:** snapshot và offsets có ranh giới rõ.
-11. **Capacity:** đọc/ghi đủ nhanh mà không làm ảnh hưởng hệ thống live.
-12. **Validation:** có nguồn đối soát và tiêu chí cutover.
-13. **Security/privacy:** không hồi sinh thông tin đã xóa hợp lệ.
+1. **History completeness:** sufficient data from the first event or a compatible snapshot.
+2. **Durability:** event logs, archives, and snapshots protected from shared failure domains.
+3. **Identity:** event IDs, aggregate IDs, and versions identify duplicates.
+4. **Ordering:** sequences, partitioning, or causal rules suffice for the reducer.
+5. **Schemas:** all event versions within replay scope are readable.
+6. **Determinism:** identical inputs yield identical projection outputs as defined.
+7. **Idempotency:** retries/redeliveries do not double-count.
+8. **Side-effect isolation:** projectors emit no commands and call no external APIs.
+9. **Checkpoints:** batches can restart from durable positions.
+10. **Consistency:** snapshots and offsets have clear boundaries.
+11. **Capacity:** reads/writes run fast enough without degrading live systems.
+12. **Validation:** reconciliation sources and cutover gates exist.
+13. **Security/privacy:** legitimately deleted data is not resurrected.
 
-Thiếu một điều kiện có thể khiến full replay không còn là phương án khôi phục khả thi. Cần ghi rõ limitation thay vì mặc định “event-driven thì rebuild được”.
+Missing any single prerequisite can render full replay unviable. Document limitations explicitly instead of assuming "event-driven means rebuildable".
 
-## 7. Thiết kế event envelope
+## 7. Designing the Event Envelope
 
-Một event minh họa:
+Illustrative event:
 
 ~~~json
 {
@@ -166,48 +166,48 @@ Một event minh họa:
 }
 ~~~
 
-Các ID và timestamp chỉ để minh họa; payload production cần chính sách bảo vệ PII.
+IDs and timestamps are illustrative; production payloads require PII protection policies.
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `event_id` | De-dup cùng event khi redelivery |
-| `event_type` | Xác định loại state transition |
-| `event_version` | Upcast payload cũ |
-| `aggregate_id` | Gom các event thuộc cùng thực thể |
-| `aggregate_sequence` | Phát hiện gap hoặc event cũ |
-| `workflow_id` | Nối các service cùng một hành trình |
-| `occurred_at` | Mốc thời gian nghiệp vụ |
-| `recorded_at` | Mốc event được lưu |
-| `producer` / `source_region` | Provenance và DR scope |
-| `correlation_id` / `causation_id` | Liên kết chuỗi nhân quả |
+| `event_id` | Deduplicate the same event on redelivery |
+| `event_type` | Identify state transition type |
+| `event_version` | Upcast older payloads |
+| `aggregate_id` | Group events belonging to the same entity |
+| `aggregate_sequence` | Detect gaps or stale events |
+| `workflow_id` | Link services across one journey |
+| `occurred_at` | Business occurrence timestamp |
+| `recorded_at` | Persistence timestamp |
+| `producer` / `source_region` | Provenance and DR scope |
+| `correlation_id` / `causation_id` | Link causal chains |
 
-Không có yêu cầu tất cả event phải có sequence toàn cục. Sequence **theo aggregate** thường đủ cho projection của một entity. Projections kết hợp nhiều domain cần consistency rule riêng.
+There is no requirement for all events to share a global sequence. **Per-aggregate** sequences usually suffice for single-entity projections. Projections combining multiple domains need dedicated consistency rules.
 
-## 8. Retention và archive: lịch sử còn đến đâu?
+## 8. Retention and Archives: How Far Back Does History Go?
 
-Một topic có `retention.ms` hoặc giới hạn dung lượng có thể xóa messages cũ. Log compaction giữ latest value theo key nhưng thường không giữ mọi lần chuyển trạng thái. Không thể tái tạo số lần payment retry chỉ từ bản trạng thái cuối cùng.
+A topic's `retention.ms` or size cap can purge older messages. Log compaction keeps the latest value per key, yet typically drops intermediate state transitions. You cannot reconstruct payment retry counts from the final state record alone.
 
-| Nguồn | Dựng được gì? | Hạn chế |
+| Source | What it can rebuild | Limitations |
 |---|---|---|
-| Full immutable event log | Replay transitions từ đầu | Dung lượng, privacy retention, integrity |
-| Snapshot + event delta | Current state sau mốc snapshot | Snapshot cần cutoff và schema đúng |
-| Compacted topic | Latest state của key | Mất transition history |
-| Domain DB snapshot | Latest domain view | Không nhất thiết có lịch sử giao dịch |
-| CDC snapshot + log | Backfill latest state rồi cập nhật | Phải map LSN/schema đúng |
-| Data warehouse/archive | Analytics lịch sử, một số backfills | Trễ, thiếu kỹ thuật hoặc correction |
-| Projection backup | Restore nhanh | Có thể chứa bug, corruption hoặc sai version |
+| Full immutable event log | Replay transitions from start | Storage size, privacy retention, integrity |
+| Snapshot + event delta | Current state post-snapshot | Snapshots need exact cutoffs and schemas |
+| Compacted topic | Latest state per key | Loses transition history |
+| Domain DB snapshot | Latest domain view | Lacks full transaction history |
+| CDC snapshot + log | Backfill latest state then update | Must align LSNs/schemas properly |
+| Data warehouse/archive | Historical analytics, some backfills | Delayed, lacks operational details or corrections |
+| Projection backup | Fast restore | May carry bugs, corruption, or stale versions |
 
-### 8.1. Retention không chỉ là kỹ thuật
+### 8.1. Retention Is Not Purely Technical
 
-Nếu event chứa PII, yêu cầu xóa/retention theo chính sách có thể cấm giữ nguyên raw events mãi mãi. Cần mô hình lưu thông tin nghiệp vụ cần thiết nhưng không làm tái xuất thông tin cá nhân đã được xóa hợp lệ. Replay phải áp tombstones, deletion/correction events hoặc dùng dữ liệu đã được biến đổi đúng.
+When events contain PII, deletion/retention policies may forbid keeping raw events indefinitely. Design models preserving needed business facts without resurrecting validly deleted personal data. Replays must apply tombstones, deletion/correction events, or sanitized data properly.
 
-### 8.2. Archive phải có thể restore
+### 8.2. Archives Must Be Restorable
 
-Một object storage chứa các file archive nhưng chưa từng thử giải nén, kiểm checksum, map offsets và schema versions không phải bằng chứng đủ cho DR. Cần diễn tập restore, kiểm coverage theo date/topic/partition và khả năng đọc thực tế trong time budget.
+Object storage holding archive files without ever testing decompression, checksums, offset mapping, and schema versions is insufficient DR evidence. Rehearse restoring, verify date/topic/partition coverage, and confirm actual readability within time budgets.
 
-## 9. Chọn full replay, snapshot + delta hay backfill
+## 9. Choosing Full Replay, Snapshot + Delta, or Backfill
 
-### 9.1. Full replay
+### 9.1. Full Replay
 
 ~~~text
 Empty target
@@ -218,9 +218,9 @@ Empty target
   = rebuilt projection
 ~~~
 
-Ưu: tái chạy toàn bộ reducer và đổi logic tính toán. Nhược: chi phí/time lớn, phụ thuộc lịch sử và upcasters, khó đáp ứng RTO khi data volume lớn.
+Pros: re-runs the entire reducer and supports changed calculation logic. Cons: high cost/duration, relies on full history and upcasters, struggles to meet RTO at large volumes.
 
-### 9.2. Snapshot + delta
+### 9.2. Snapshot + Delta
 
 ~~~text
 Verified snapshot at position S
@@ -228,48 +228,48 @@ Verified snapshot at position S
   = current projection
 ~~~
 
-Ưu: giảm thời gian. Nhược: snapshot phải nhất quán, có metadata cutoff, không chứa bug và tương thích với projector version.
+Pros: cuts duration. Cons: snapshot must be consistent, carry cutoff metadata, contain no bugs, and match the projector version.
 
-### 9.3. Domain snapshot + CDC
+### 9.3. Domain Snapshot + CDC
 
-Nếu không có full event history, dùng snapshot domain DB tại logical point/LSN rồi áp change log sau đó. Thích hợp cho latest-state index; không đủ để tái tính mọi KPI lịch sử nếu chỉ có trạng thái hiện tại.
+Without full event history, restore a domain DB snapshot at a logical point/LSN and apply subsequent change logs. Fits latest-state indexes; insufficient to recompute all historical KPIs if only current state exists.
 
-### 9.4. Selective rebuild
+### 9.4. Selective Rebuild
 
-Lọc theo aggregate IDs, khoảng thời gian hoặc loại projection. Phải biết các dependency ngoài phạm vi: Customer Lifetime Value có thể cần tất cả giao dịch của khách, không chỉ phần tháng vừa rồi. Không tự ý lọc event mà không chứng minh state sau cùng đúng.
+Filter by aggregate IDs, time ranges, or projection types. Account for out-of-scope dependencies: Customer Lifetime Value may require all customer transactions, not just last month. Never filter events arbitrarily without proving final state accuracy.
 
-### 9.5. Restore projection backup
+### 9.5. Restoring a Projection Backup
 
-Phục hồi bản backup gần nhất, áp event delta, rồi validate. Nhanh nhưng backup của projection lỗi có thể tái tạo chính lỗi cũ. Cần đánh giá version và thời điểm bug bắt đầu.
+Restore the latest backup, apply event deltas, and validate. Fast, yet a buggy projection's backup reproduces the same bug. Assess code version and when defects began.
 
-## 10. Deterministic reducer: cùng input, cùng kết quả
+## 10. Deterministic Reducers: Same Input, Same Output
 
-Mục tiêu projector:
+Projector goal:
 
 \[
 S_{n+1}=f(S_n,E_{n+1})
 \]
 
-Trong đó `S_n` là trạng thái trước event, `E_{n+1}` là event canonical. Một reducer tốt không phụ thuộc vào:
+Where `S_n` is prior state and `E_{n+1}` is the canonical event. A sound reducer never depends on:
 
-- `Instant.now()` để tính ngày nghiệp vụ quá khứ.
-- Random values hoặc generated IDs không được cố định.
-- Giá/tỷ giá hiện hành thay cho giá/tỷ giá tại thời điểm sự kiện.
-- External API response hôm nay để suy ra quyết định lịch sử.
-- Default timezone/locale của host đang chạy.
-- Thứ tự nhận sự kiện ngẫu nhiên từ nhiều partitions.
-- Event schema “được đoán” khi thiếu trường.
-- Logic rounding thay đổi không có version.
+- `Instant.now()` to derive past business dates.
+- Non-deterministic random values or generated IDs.
+- Today's prices/exchange rates instead of those at event time.
+- Today's external API responses to infer historical decisions.
+- Host default timezone/locale.
+- Arbitrary arrival order across partitions.
+- "Guessed" schemas when fields are missing.
+- Unversioned rounding changes.
 
-Ví dụ khi dựng lại tổng tiền năm trước, tỷ giá hoặc chính sách thuế phải đến từ event hoặc historical reference có effective date, không thể tra số hiện tại rồi coi là đúng.
+For instance, when recomputing last year's revenue totals, exchange rates or tax rules must come from events or effective-dated historical references—never current lookup values.
 
-### 10.1. Event là sự thật hay command?
+### 10.1. Event Fact vs. Command
 
-`PaymentCaptured` nói một sự kiện đã xảy ra; có thể dùng để cập nhật bảng thống kê. `CapturePayment` là yêu cầu thực hiện một hành động; nếu “replay” lệnh đó, hệ thống có thể thu tiền lần thứ hai. Phân biệt command với event ngay ở contract và topic layout.
+`PaymentCaptured` states a fact that happened; it can update statistics tables. `CapturePayment` requests an action; "replaying" that command risks charging twice. Separate commands from events in contracts and topic layout.
 
-## 11. Cấm replay tạo business side effects
+## 11. Prohibiting Replay from Producing Business Side Effects
 
-Một thiết kế an toàn:
+Safe design:
 
 ~~~text
 Live path:
@@ -288,41 +288,41 @@ Replay path:
    -> NO external command
 ~~~
 
-Các biện pháp nên kết hợp:
+Combine safeguards:
 
-- Replay worker dùng identity riêng, quyền đọc source và ghi target hạn chế.
-- Không cấp PSP/Email/Shipping credentials cho replay job.
-- Chặn egress không cần thiết.
-- Không subscribe replay worker vào command topics.
-- Không tái dùng một consumer handler vừa cập nhật projection vừa gửi email.
-- Test kiểm không gọi outbound HTTP SDK hoặc message producer.
-- Phê duyệt run ID, target và source positions trước khi chạy.
-- Log replay operations nhưng không log raw sensitive payload.
-- Theo dõi các outbound calls trái phép như tín hiệu vi phạm.
+- Replay workers run under dedicated identities with read-only source and restricted target write permissions.
+- Never grant PSP/Email/Shipping credentials to replay jobs.
+- Block unnecessary egress.
+- Never subscribe replay workers to command topics.
+- Never reuse a single consumer handler that both updates projections and sends emails.
+- Test that no outbound HTTP SDKs or command producers are invoked.
+- Approve run IDs, targets, and source positions before execution.
+- Log replay operations without logging raw sensitive payloads.
+- Monitor unauthorized outbound calls as policy violations.
 
-Chỉ đặt một flag `isReplay` trong handler rồi tin mọi nhánh đều kiểm flag là chưa đủ khi rủi ro tài chính lớn.
+Putting an `isReplay` flag inside a handler and trusting every branch to honor it is unsafe under high financial risk.
 
-## 12. Duplicate events, idempotency và business identity
+## 12. Duplicate Events, Idempotency, and Business Identity
 
-At-least-once delivery có thể làm event xuất hiện nhiều lần. Một job replay bản chất đọc lại cả những event đã từng được xử lý bởi live consumer. Với counter/tổng tiền, duplicate event khiến sai số rất lớn nếu chỉ tăng biến đếm.
+At-least-once delivery can deliver events multiple times. A replay job inherently rereads events already handled by live consumers. For counters/revenue sums, duplicate events distort totals badly if handlers simply increment.
 
-Các lớp bảo vệ:
+Protection layers:
 
-1. Unique `event_id` trong bảng processed-events/inbox.
-2. `aggregate_id + aggregate_sequence` để không áp version cũ.
-3. Unique business key cho logical payment hoặc reservation.
-4. Upsert dựa vào entity ID ổn định.
-5. Transaction kết hợp projection write và processed-event record.
-6. Checkpoint advance sau khi dữ liệu đã commit.
-7. Reconciliation độc lập để bắt bug mà de-dup bỏ sót.
+1. Unique `event_id` in processed-events/inbox tables.
+2. `aggregate_id + aggregate_sequence` to reject stale versions.
+3. Unique business keys for logical payments or reservations.
+4. Upserts keyed by stable entity IDs.
+5. Transactions pairing projection writes with processed-event records.
+6. Advancing checkpoints only after data commits.
+7. Independent reconciliation to catch bugs missed by dedup.
 
-### 12.1. Event ID không bảo vệ mọi duplicate
+### 12.1. Event ID Does Not Catch All Duplicates
 
-Hai events `E1` và `E2` có ID khác nhau nhưng đều báo cùng PSP transaction. De-dup theo event ID vẫn đếm hai lần nếu producer lỗi. Với tiền, cần đối soát theo payment intent/PSP transaction ID và ledger. Không suy từ “exactly-once broker” rằng external side effects cũng đúng một lần.
+Two events `E1` and `E2` with distinct IDs might report the same PSP transaction. Deduplicating solely by event ID still counts twice if a producer misfired. For money, reconcile by payment intent/PSP transaction ID and ledger. Never infer from "exactly-once broker" that external side effects happen once.
 
-## 13. Thứ tự, sequence và event gaps
+## 13. Ordering, Sequences, and Event Gaps
 
-Ví dụ:
+Example:
 
 ~~~text
 Order seq=1 Created
@@ -331,32 +331,32 @@ Order seq=3 InventoryReserved
 Order seq=4 Cancelled
 ~~~
 
-Nếu seq=4 xử lý trước seq=3, một projector ngây thơ có thể cập nhật `CANCELLED` rồi bị seq=3 ghi đè `INVENTORY_RESERVED`. Cần:
+If `seq=4` processes before `seq=3`, a naive projector could set `CANCELLED` and then let `seq=3` overwrite it with `INVENTORY_RESERVED`. Required controls:
 
-- Partition theo aggregate key nếu broker hỗ trợ.
+- Partition by aggregate key when the broker supports it.
 - Version/sequence checks.
-- Phát hiện gap (đợi seq=3 trước khi áp seq=4 hoặc xử lý theo chính sách).
-- State-machine guard: không cho transition trái phép.
-- Quarantine những record không thể xử lý an toàn.
-- Reconciliation khi source thật và projection sai lệch.
+- Gap detection (wait for `seq=3` before applying `seq=4`, or handle per policy).
+- State-machine guards rejecting illegal transitions.
+- Quarantining records that cannot be applied safely.
+- Reconciliation when canonical sources and projections diverge.
 
-### 13.1. Kafka ordering
+### 13.1. Kafka Ordering
 
-Kafka có ordering trong phạm vi partition, **không có ordering toàn cục giữa nhiều partitions**. Nếu các event cùng Order đi nhiều topic hoặc dùng partition keys khác nhau, projector phải hiểu dependency/causation thay vì sort toàn bộ bằng timestamp.
+Kafka orders within a partition, **with no global ordering across partitions**. If events for one Order span topics or use different partition keys, projectors must understand causal dependencies rather than sorting everything by timestamp.
 
-### 13.2. Báo cáo kết hợp nhiều services
+### 13.2. Reports Combining Multiple Services
 
-Order, Payment, Refund có thể không có sequence chung. Báo cáo doanh thu cần event-time window, business transaction identity, late-event policy, watermark hoặc ledger reconciliation. Không coi `occurred_at` là đồng hồ tuyến tính toàn cầu vì clock skew và network delay.
+Order, Payment, and Refund may lack a shared sequence. Revenue reporting requires event-time windows, business transaction identities, late-event policies, watermarks, or ledger reconciliation. Never treat `occurred_at` as a global linear clock because of clock skew and network delays.
 
-## 14. Schema evolution và upcasting
+## 14. Schema Evolution and Upcasting
 
-Các phiên bản sự kiện có thể khác nhau:
+Event versions evolve:
 
-- v1: `amount` tính bằng cents nhưng không ghi currency.
-- v2: thêm `currency`.
-- v3: đổi thành `amountMinorUnits`, thêm tax breakdown.
+- v1: `amount` in cents with no currency field.
+- v2: adds `currency`.
+- v3: renames to `amountMinorUnits`, adds tax breakdown.
 
-Để replay lịch sử, xử lý mỗi version rõ ràng:
+To replay history, handle every version explicitly:
 
 ~~~text
 Event v1 / v2 / v3
@@ -387,25 +387,25 @@ CanonicalPaymentCaptured normalize(EventEnvelope event) {
 }
 ~~~
 
-Nếu v1 không có currency và không có nguồn lịch sử đáng tin, đừng gán “VND” chỉ vì hệ thống hiện chỉ dùng VND. Có thể cần phục hồi historical reference hoặc đánh dấu thống kê không thể rebuild chính xác.
+If v1 lacks currency and no trustworthy historical reference exists, never hardcode "VND" just because today's system uses VND. Recover historical references or flag affected statistics as non-rebuildable accurately.
 
-### 14.1. Không sửa event gốc tùy tiện
+### 14.1. Do Not Arbitrarily Mutate Original Events
 
-Sửa trực tiếp historical event có thể phá signature, audit và snapshot checksum. Ưu tiên immutable events + upcaster + correction event. Nếu bắt buộc migrate event store, phải có backup, kế hoạch consistency, version, provenance và test.
+Editing historical events directly breaks signatures, audits, and snapshot checksums. Prefer immutable events + upcasters + correction events. If migrating an event store is unavoidable, require backups, consistency plans, versions, provenance, and tests.
 
-### 14.2. Version projector
+### 14.2. Versioning the Projector
 
-Ghi commit/image digest của transformer, schema version của target, supported event versions, reference data version, rounding/timezone semantics và source positions. Một projector mới có thể đổi phép tính theo chủ đích; validation phải phân biệt expected semantic change với corruption.
+Record the transformer's commit/image digest, target schema version, supported event versions, reference data version, rounding/timezone semantics, and source positions. A new projector may intentionally alter calculations; validation must distinguish expected semantic changes from corruption.
 
-## 15. Snapshot và cutoff nhất quán
+## 15. Snapshots and Consistent Cutoffs
 
-Một snapshot chỉ hữu ích nếu biết **nó đã áp dụng đến sự kiện nào**.
+A snapshot is useful only if you know **which events it has already applied**.
 
-Ví dụ snapshot aggregate Order A tại seq=125. Khi resume phải áp các event seq>125. Nếu áp seq=125 lần nữa với phép cộng không idempotent sẽ tăng sai. Nếu bắt đầu seq=127 sẽ thiếu seq=126.
+For example, Order A snapshot at `seq=125`. On resume, apply `seq > 125`. Reapplying `seq=125` with non-idempotent addition inflates numbers; starting at `seq=127` skips `seq=126`.
 
-### 15.1. Multi-partition snapshot
+### 15.1. Multi-Partition Snapshots
 
-Với Kafka, cutoff thường là **vector offsets**:
+With Kafka, cutoffs are typically **offset vectors**:
 
 ~~~json
 {
@@ -422,24 +422,24 @@ Với Kafka, cutoff thường là **vector offsets**:
 }
 ~~~
 
-Các offsets chỉ minh họa. Cần ghi chúng là **last applied** hay **next to consume**. Sự mơ hồ off-by-one có thể gây mất hoặc trùng event. Snapshot nhiều partitions không tự đại diện cho một điểm nhất quán toàn cục; với aggregate liên kết chéo cần thiết kế consistency model phù hợp.
+Offsets are illustrative. Explicitly state whether they denote **last applied** or **next to consume**. Off-by-one ambiguity causes lost or duplicated events. Multi-partition snapshots do not automatically represent a globally consistent point; cross-linked aggregates need matching consistency models.
 
-### 15.2. Snapshot validation
+### 15.2. Snapshot Validation
 
-Kiểm:
+Check:
 
-- Snapshot file/tables có đọc được và checksum đúng không.
-- Có đầy đủ data/schemas mà projector mới cần không.
-- Source log sau cutoff còn liên tục không.
-- Snapshot có thuộc phiên bản code từng gây bug không.
-- Privacy tombstones/corrections đã áp chưa.
-- Có thể restore trong thời gian dự kiến không.
+- Are snapshot files/tables readable with valid checksums?
+- Do they contain all data/schemas needed by the new projector?
+- Is the source log continuous after the cutoff?
+- Was the snapshot produced by a buggy code version?
+- Were privacy tombstones/corrections already applied?
+- Can it restore within the planned time budget?
 
-## 16. Replay khi luồng live vẫn chạy
+## 16. Replaying While the Live Stream Continues
 
-Trong lúc replay, nguồn tiếp tục có event mới. “Đọc từ đầu tới hiện tại” không có mốc kết thúc cố định nếu người dùng vẫn đặt hàng.
+During replay, the source continues receiving new events. "Read from start to present" has no fixed end while users keep placing orders.
 
-Quy trình:
+Workflow:
 
 ~~~text
 T0 Create isolated shadow target
@@ -453,45 +453,45 @@ T7 Continue updates from correct positions
 T8 Observe, retain rollback option
 ~~~
 
-Có thể chuyển sang delta/catch-up ngay sau lịch sử, không cần dừng nguồn live. Tuy nhiên, phải bảo đảm không có gap giữa mốc snapshot, event history và delta feed.
+Catching up on live deltas immediately after history avoids pausing live traffic, provided zero gaps exist between snapshots, event history, and the delta feed.
 
-### 16.1. Tính thời gian bắt kịp
+### 16.1. Calculating Catch-Up Time
 
-Với backlog `B` events, projector xử lý `μ` events/giây, nguồn tạo `λ` events/giây, nếu `μ>λ`:
+With backlog `B` events, projector throughput `μ` events/sec, and live ingress rate `λ` events/sec, when `μ > λ`:
 
 \[
 T_{\mathrm{drain}}\approx\frac{B}{\mu-\lambda}
 \]
 
-Ví dụ B=6 triệu, replay throughput 5.000/s và live rate 2.000/s:
+For example, B=6 million, replay throughput 5,000/s, and live rate 2,000/s:
 
 \[
-T_{\mathrm{drain}}=6{,}000{,}000/3{,}000=2{,}000\text{ giây}
+T_{\mathrm{drain}}=6{,}000{,}000/3{,}000=2{,}000\text{ seconds}
 \]
 
-Xấp xỉ 33 phút 20 giây, chưa tính restore, validation, throttling, retries hoặc cutover. Nếu `μ≤λ`, backlog không giảm bền vững. Cần tăng capacity, giảm live work có kiểm soát hoặc dùng snapshot gần hơn.
+Approximately 33 minutes 20 seconds, excluding restore, validation, throttling, retries, or cutover. If `μ ≤ λ`, the backlog never drains sustainably. Scale capacity, shed live non-critical load carefully, or start from a fresher snapshot.
 
-### 16.2. Throttle và bảo vệ production
+### 16.2. Throttling and Protecting Production
 
-Replay 100 triệu events có thể làm broker, DB/search cluster hoặc network quá tải. Giới hạn batch size, records/giây, concurrent writes, connection pool và I/O. Theo dõi live SLI, throttling, CPU, memory, queue lag và storage. Rebuild nhanh hơn không có giá trị nếu nó làm Order/Payment hiện tại ngừng phục vụ.
+Replaying 100 million events can overload brokers, DB/search clusters, or networks. Cap batch sizes, records/sec, concurrent writes, connection pools, and I/O. Watch live SLIs, throttling, CPU, memory, queue lag, and storage. Faster rebuilds are worthless if they take down live Order/Payment traffic.
 
-## 17. Consumer group riêng không đồng nghĩa an toàn tuyệt đối
+## 17. A Separate Consumer Group Alone Does Not Guarantee Safety
 
-Không reset live consumer group sang earliest nếu consumer đó xử lý commands hoặc side effects. Tạo replay group riêng nhưng còn phải:
+Never reset a live consumer group to earliest if that consumer executes commands or side effects. Creating a separate replay group still requires:
 
-- Dùng handler chỉ ghi projection.
-- Không cấp quyền gọi PSP/Shipping/Notification.
-- Target là shadow DB/index, không phải production domain DB.
-- Ghi checkpoint, audit và policy riêng.
-- Giới hạn read traffic trên broker và write traffic tới search.
-- Không reuse data sửa thủ công trong target cũ.
-- Không xóa offsets hoặc metadata của các live consumers.
+- Handlers that only write projections.
+- Zero credentials for PSP/Shipping/Notification.
+- Shadow DB/index targets, never production domain DBs.
+- Separate checkpoints, audits, and policies.
+- Rate-limited broker reads and search writes.
+- Never reusing manually patched data in the old target.
+- Never deleting offsets or metadata belonging to live consumers.
 
-Một replay group có thể vẫn tiêu thụ tài nguyên từ shared cluster; isolation logic và isolation capacity là hai yêu cầu khác nhau.
+A replay group still shares physical cluster resources; logical isolation and capacity isolation are distinct requirements.
 
-## 18. Checkpoint có thể restart
+## 18. Restartable Checkpoints
 
-Một job có thể chạy nhiều giờ và gặp crash/rebalance. Metadata ví dụ:
+A job can run for hours and hit crashes/rebalances. Example metadata:
 
 ~~~yaml
 rebuild:
@@ -507,27 +507,27 @@ rebuild:
   status: "CATCHING_UP"
 ~~~
 
-Cần định nghĩa:
+Define clearly:
 
-- Offset là **next unread** hay **last applied**, nhất quán mọi thành phần.
-- Checkpoint lưu bền vững, không chỉ local file của container.
-- Checkpoint chỉ advance sau projection commit.
-- Nếu broker offset và DB write không transactional cùng nhau, consumer phải idempotent khi xử lý lại.
-- Chạy lại phải kiểm run ID, source, target, schema/version tránh trộn hai rebuild.
-- Với multi-partition phải lưu checkpoint theo partition, không dùng một số chung.
+- Whether offsets mean **next unread** or **last applied**, consistently across components.
+- Checkpoints persisted durably, never just local container files.
+- Checkpoints advance only after projection commits.
+- If broker offsets and DB writes are not in one transaction, consumers must be idempotent on reprocessing.
+- Restarts verify run ID, source, target, and schema/version to avoid mixing two rebuilds.
+- Multi-partition jobs store checkpoints per partition, never a single global scalar.
 
-### 18.1. Cửa sổ crash
+### 18.1. Crash Windows
 
-| Thời điểm crash | Nguy cơ | Cách thiết kế |
+| Crash point | Risk | Design mitigation |
 |---|---|---|
-| Trước projection write | Event chưa áp | Replay lại |
-| Sau projection write, trước checkpoint | Event đọc lại | De-dup/idempotent upsert |
-| Sau checkpoint, trước DB commit | Bỏ event | Không advance checkpoint trước commit |
-| Giữa batch writes | Target dở dang | Transaction hoặc idempotent batch resume |
-| Khi cutover | Reader nhìn trạng thái chưa xong | Atomic alias/pointer strategy |
-| Sau cutover, writer còn trỏ cũ | Read model stale | Định tuyến writer và cutover gate |
+| Before projection write | Event unapplied | Replay again |
+| After projection write, before checkpoint | Event reread | Dedup/idempotent upsert |
+| After checkpoint, before DB commit | Event skipped | Never advance checkpoint before commit |
+| Mid-batch writes | Partial target state | Transactions or idempotent batch resume |
+| During cutover | Readers see incomplete state | Atomic alias/pointer strategy |
+| Post-cutover, writer hits old target | Read model turns stale | Writer routing and cutover gates |
 
-## 19. SQL minh họa cho read model
+## 19. Illustrative SQL for Read Models
 
 ~~~sql
 CREATE TABLE order_view_v5 (
@@ -556,7 +556,7 @@ CREATE TABLE order_view_v5_checkpoint (
 );
 ~~~
 
-Mẫu chưa bao gồm index tuning, tenant policy, partitioning và retention. Khi event chứa trạng thái snapshot đầy đủ, có thể dùng upsert có version guard:
+This example omits index tuning, tenant policies, partitioning, and retention. When events hold full snapshot state, use version-guarded upserts:
 
 ~~~sql
 INSERT INTO order_view_v5 (
@@ -578,9 +578,9 @@ DO UPDATE SET
 WHERE order_view_v5.aggregate_version < EXCLUDED.aggregate_version;
 ~~~
 
-**Chỉ dùng kiểu update này nếu event chứa đủ full state.** Với event delta `ItemAdded`, phải áp reducer và sequence checks; không thể thay state bằng một payload thiếu trường.
+**Use this update pattern only when events carry complete state.** For delta events like `ItemAdded`, run the reducer and sequence checks; never overwrite state with partial payloads.
 
-Một batch transaction lý tưởng:
+An ideal batch transaction:
 
 ~~~text
 BEGIN
@@ -593,11 +593,11 @@ BEGIN
 COMMIT
 ~~~
 
-Khi projection target là search engine không hỗ trợ multi-document DB transactions, cần stable document IDs, external version/optimistic write, idempotent retries, per-batch progress và reconciliation.
+When targeting a search engine lacking multi-document DB transactions, use stable document IDs, external optimistic versioning, idempotent retries, per-batch progress tracking, and reconciliation.
 
-## 20. Java: tách reducer và replay coordinator
+## 20. Java: Separating the Reducer and Replay Coordinator
 
-### 20.1. Pure reducer
+### 20.1. Pure Reducer
 
 ~~~java
 public record OrderView(
@@ -640,9 +640,9 @@ public final class OrderProjectionReducer {
 }
 ~~~
 
-Đây là mẫu tối giản, chưa phải state machine hoàn chỉnh. Trong dự án thật, reducer phải kiểm transition hợp lệ, các nhánh compensation, tenant boundaries, event payload và correction history.
+This is a minimal template, not a full state machine. Real reducers must validate legal transitions, compensation branches, tenant boundaries, event payloads, and correction histories.
 
-### 20.2. Áp event với database transaction
+### 20.2. Applying Events in a Database Transaction
 
 ~~~java
 public void applyOne(EventEnvelope raw) {
@@ -662,11 +662,11 @@ public void applyOne(EventEnvelope raw) {
 }
 ~~~
 
-Các repository, record và service ở đây là interface giả định. Cần **unique constraint** trong DB, vì chỉ kiểm `isProcessed` trước insert có thể bị race khi nhiều worker chạy cùng lúc. Tính atomicity giữa projection write, processed record và checkpoint cần được kiểm trên engine DB thật.
+Repositories, records, and services here are hypothetical interfaces. Enforce a **unique constraint** in the DB, as checking `isProcessed` before inserting can race across concurrent workers. Verify atomicity across projection writes, processed records, and checkpoints on your actual DB engine.
 
-### 20.3. Không tái sử dụng consumer gửi email
+### 20.3. Never Reuse Email-Sending Consumers
 
-Sai:
+Wrong:
 
 ~~~text
 on OrderCompleted:
@@ -674,11 +674,11 @@ on OrderCompleted:
     send completion email
 ~~~
 
-Khi replay hàng triệu `OrderCompleted`, email có thể bị gửi lại. Hãy tách `ReportingProjector` khỏi `NotificationCommandHandler`, và replay không được cấp quyền publish notification command.
+Replaying millions of `OrderCompleted` events would resend emails. Separate `ReportingProjector` from `NotificationCommandHandler`, and deny replay permission to publish notification commands.
 
-## 21. Kafka: offset và commit
+## 21. Kafka: Offsets and Commits
 
-Một consumer replay group có thể dùng:
+A replay consumer group might configure:
 
 ~~~properties
 bootstrap.servers=broker.example.invalid:9092
@@ -689,26 +689,26 @@ max.poll.records=500
 isolation.level=read_committed
 ~~~
 
-Đây là ví dụ, không phải cấu hình đủ để chạy production. `auto.offset.reset=earliest` chỉ đưa group mới tới **event cũ nhất đang còn trong topic**, không khôi phục event đã bị retention xóa. `isolation.level=read_committed` có ý nghĩa với transactional Kafka producers nhưng không tạo exactly-once khi ghi sang DB/search.
+This is illustrative, not a complete production config. `auto.offset.reset=earliest` only starts a new group at the **oldest event still retained in the topic**, without recovering purged events. `isolation.level=read_committed` applies to transactional Kafka producers, yet does not establish exactly-once writes to DB/search.
 
-Trình tự:
+Sequence:
 
-1. Poll records của partitions được assign.
-2. Normalize/upcast, validate sequence.
-3. Áp vào projection và processed IDs.
-4. Commit transaction bền vững.
-5. Lưu checkpoint `next_offset`.
-6. Commit Kafka offsets phù hợp.
+1. Poll records from assigned partitions.
+2. Normalize/upcast and validate sequences.
+3. Apply to projections and processed IDs.
+4. Commit durable transaction.
+5. Persist `next_offset` checkpoint.
+6. Commit Kafka offsets appropriately.
 
-Nếu DB checkpoint và broker offset nằm ở hai hệ thống khác nhau, có thể phải đọc lại sau crash; idempotency phải xử lý an toàn.
+When DB checkpoints and broker offsets live in separate systems, crashes may cause re-reads; idempotency must handle them safely.
 
 ### 21.1. Parallelism
 
-Có thể xử lý nhiều partitions song song, nhưng vẫn giữ ordering theo key. Không tăng consumer threads vô hạn khi search/DB write throughput đã đạt giới hạn. Queue, rate limit, broker quotas và hot partitions cần được quan sát.
+Multiple partitions can run in parallel while preserving per-key ordering. Never scale consumer threads unboundedly once search/DB write throughput saturates. Watch queues, rate limits, broker quotas, and hot partitions.
 
-## 22. Rebuild search index không gián đoạn
+## 22. Zero-Downtime Search Index Rebuild
 
-Một cách thực hiện:
+One pattern:
 
 ~~~text
 Current reads --> alias orders-search --> orders-v4
@@ -720,94 +720,94 @@ Validation compares v4 / domain source ----+
 Atomic alias cutover --> orders-v5
 ~~~
 
-Các bước:
+Steps:
 
-1. Tạo `orders-v5` với mapping/analyzer và index settings mới.
-2. Chọn source snapshot/history và cutoff.
-3. Replay bằng stable document ID (ví dụ `order_id`), không auto-generate IDs.
-4. Áp version guard để sự kiện cũ không ghi đè trạng thái mới.
-5. Xử lý deletes/tombstones và corrections.
-6. Theo dõi bulk indexing throughput, memory, disk và search latency.
-7. Catch up live delta đến watermark.
-8. So document counts, status/amount, query results và access control.
-9. Chuyển alias/read pointer nguyên tử theo khả năng engine.
-10. Xác nhận live writer chỉ ghi target đúng sau cutover.
-11. Giữ index cũ đủ thời gian rollback rồi dọn có phê duyệt.
+1. Create `orders-v5` with new mappings/analyzers and index settings.
+2. Choose source snapshot/history and cutoff.
+3. Replay with stable document IDs (e.g., `order_id`), never auto-generated IDs.
+4. Enforce version guards so older events never overwrite newer state.
+5. Process deletes/tombstones and corrections.
+6. Monitor bulk indexing throughput, memory, disk, and search latency.
+7. Catch up live deltas to the watermark.
+8. Compare document counts, statuses/amounts, query outputs, and access controls.
+9. Atomically swap the alias/read pointer per engine capability.
+10. Confirm live writers target only the new index post-cutover.
+11. Retain the old index for rollback duration before approved cleanup.
 
-Alias swap không bảo đảm writer transition tự đúng. Một consumer vẫn ghi v4 sau khi alias đọc đã sang v5 có thể làm v5 stale. Vì vậy cutover phải quản lý cả **đường đọc và đường ghi delta**.
+An alias swap alone does not guarantee writers switched properly. A consumer still writing to `v4` after the read alias moved to `v5` makes `v5` stale. Cutover must coordinate both **read paths and delta write paths**.
 
-## 23. Rebuild cache, analytics và workflow state
+## 23. Rebuilding Caches, Analytics, and Workflow State
 
 ### 23.1. Cache
 
-Cache thường có thể warm từ database/read model. Không cần full replay nếu nguồn đã có latest state. Nhưng cache cold-start có thể gây DB overload; cần pre-warm hot keys, throttle, TTL và fallback theo contract.
+Caches can usually warm from databases/read models. Full replay is unnecessary when sources hold latest state. However, cold-start caches can overload DBs; pre-warm hot keys, throttle, stagger TTLs, and apply contract fallbacks.
 
 ### 23.2. Analytics
 
-Báo cáo doanh thu theo vùng phụ thuộc định nghĩa: gross/net, refund, tax, timezone, currency, exchange rate, late events và corrections. Khi đổi projector, báo cáo lịch sử có thể đổi theo chủ đích. Cần versioned metric definition và đối soát với ledger.
+Regional revenue reports depend on definitions: gross/net, refunds, taxes, timezones, currencies, exchange rates, late events, and corrections. Updating a projector can intentionally alter historical reports. Use versioned metric definitions and reconcile against ledgers.
 
-### 23.3. Saga/workflow projection
+### 23.3. Saga/Workflow Projections
 
-Một checkout có thể ở trạng thái `PaymentAuthorized`, `InventoryReserved`, `Compensating` hoặc `Completed`. Để dựng lại, cần các transitions và outcome từ external providers. Timer và deadline phải được tính từ timestamp đã ghi; không được replay timer command để tự động refund lại.
+A checkout may sit in `PaymentAuthorized`, `InventoryReserved`, `Compensating`, or `Completed`. Rebuilding requires transitions and external provider outcomes. Timers and deadlines must derive from recorded timestamps; never replay timer commands to re-trigger automatic refunds.
 
-### 23.4. Materialized views
+### 23.4. Materialized Views
 
-Shadow SQL tables/views có thể rebuild rồi chuyển read pointer. Nếu code cũ và mới dùng schema khác nhau, phải giữ compatibility trong rollout. Số dòng bằng nhau không chứng minh các quan hệ/giá trị đúng.
+Shadow SQL tables/views can rebuild before swapping read pointers. If old and new code expect differing schemas, preserve compatibility during rollout. Matching row counts alone do not prove relations or values are accurate.
 
-## 24. Kiểm tra dữ liệu trước cutover
+## 24. Pre-Cutover Data Validation
 
-| Lớp kiểm | Câu hỏi | Cách kiểm |
+| Check layer | Question | How to verify |
 |---|---|---|
-| Completeness | Đã có đủ records/events? | Counts theo date/region/status |
-| Schema | Fields/type/enum hợp lệ? | Schema validation |
-| Sequence | Có missing aggregate version? | Gap detector |
-| Idempotency | Có duplicate record/side effect? | Unique constraints/reconciliation |
-| Business invariant | No oversell/no double charge? | Domain/ledger checks |
-| State machine | Có terminal→invalid transition? | Invariant queries |
-| Privacy | Deleted data có sống lại? | Tombstone/deletion checks |
-| Freshness | Source-to-target lag còn bao nhiêu? | Checkpoints, event age |
-| Read API | Query/filter/sort/authorization đúng? | Contract/smoke tests |
-| Provenance | Biết transformer/snapshot/offset? | Release record |
-| Financial | Tổng theo tiền/thuế/refund khớp nguồn? | Ledger reconciliation |
+| Completeness | Are all records/events present? | Counts by date/region/status |
+| Schema | Are fields/types/enums valid? | Schema validation |
+| Sequence | Are any aggregate versions missing? | Gap detector |
+| Idempotency | Any duplicate records/side effects? | Unique constraints/reconciliation |
+| Business invariants | No oversell/no double charge? | Domain/ledger checks |
+| State machine | Any invalid terminal→non-terminal transitions? | Invariant queries |
+| Privacy | Did deleted data resurrect? | Tombstone/deletion checks |
+| Freshness | How much source-to-target lag remains? | Checkpoints, event age |
+| Read API | Do queries/filters/sorts/auth behave right? | Contract/smoke tests |
+| Provenance | Are transformer/snapshot/offsets recorded? | Release record |
+| Financial | Do money/tax/refund sums match sources? | Ledger reconciliation |
 
-Không chỉ so total row count. Có thể thiếu 100 records ở vùng A và thừa 100 ở vùng B, tổng vẫn bằng nhau. So theo các nhóm thích hợp, dùng checksums/aggregates, sample queries và invariants toàn tập.
+Do not compare only total row counts. Region A could miss 100 records while Region B duplicates 100, keeping totals equal. Compare across meaningful groupings using checksums/aggregates, sample queries, and full invariants.
 
-### 24.1. Checksum đúng cách
+### 24.1. Proper Checksumming
 
-Muốn hash bảng để so, phải chuẩn hóa thứ tự records, field ordering, nulls, decimals, timezone, encoding và schema version. Không so byte-for-byte một bảng v2 đã đổi semantics với v1 rồi kết luận sai. Khi định nghĩa mới, liệt kê expected differences.
+To hash tables for comparison, canonicalize record ordering, field ordering, nulls, decimals, timezones, encoding, and schema versions. Never compare a semantically updated v2 table byte-for-byte against v1 and flag false failures. Document expected differences under new definitions.
 
-### 24.2. Quarantine và dữ liệu thiếu
+### 24.2. Quarantine and Missing Data
 
-Khi gặp event không decode được hoặc sequence gap, không skip âm thầm rồi vẫn báo replay complete. Đưa vào quarantine có reason code, dừng hoặc đánh dấu target chưa sẵn sàng theo policy và điều tra source/archive/schema. Một event bị bỏ có thể khiến mọi trạng thái sau của aggregate sai.
+When encountering undecodable events or sequence gaps, never skip silently and still report replay complete. Route them to quarantine with reason codes, pause or mark the target unready per policy, and investigate sources/archives/schemas. Dropping one event can corrupt every subsequent state of that aggregate.
 
-## 25. Cutover và rollback
+## 25. Cutover and Rollback
 
-Một readiness gate tối thiểu:
+Minimum readiness gate:
 
-- Target đã dựng đầy đủ theo source positions và schema/version rõ.
-- Event lag dưới ngưỡng đã phê duyệt.
-- Không có unresolved critical gaps, corruption hoặc privacy violations.
-- Business invariants và reconciliation đạt tiêu chí.
-- Read query API và authorization tương thích.
-- Live writer đã có kế hoạch chuyển sang target mới.
-- Đã xác định rollback action, old target retention và người phê duyệt.
-- Có dashboard SLI và đội on-call khi chuyển đổi.
+- Target fully built per documented source positions and schemas/versions.
+- Event lag below approved threshold.
+- Zero unresolved critical gaps, corruption, or privacy violations.
+- Business invariants and reconciliation pass criteria.
+- Read query APIs and authorization are compatible.
+- Live writer switch plan to the new target is ready.
+- Rollback actions, old-target retention, and approvers are defined.
+- SLI dashboards and on-call staff active during transition.
 
-Có thể dùng alias/pointer atomically, hoặc feature flag chuyển nhóm nhỏ traffic sang projection mới để canary nếu kiến trúc hỗ trợ.
+Use atomic alias/pointer swaps, or feature flags canarying a small slice of traffic to the new projection if supported.
 
-### 25.1. Rollback không chỉ đổi alias
+### 25.1. Rollback Is More Than Flipping an Alias
 
-Nếu live producer đã phát schema event mới mà projector cũ không hiểu, trả traffic sang index cũ có thể làm nó không cập nhật được. Cần giữ compatibility, dual projector trong migration hoặc một đường roll-forward đã diễn tập.
+If live producers already emit new event schemas unreadable by the old projector, reverting traffic to the old index leaves it unable to stay updated. Maintain compatibility, dual projectors during migration, or a rehearsed roll-forward path.
 
-### 25.2. Sau cutover
+### 25.2. Post-Cutover
 
-Theo dõi read latency, errors, event lag, data mismatches và business outcomes. Giữ old target theo thời gian rollback đã thống nhất. Không xóa ngay chỉ vì health checks xanh.
+Watch read latency, errors, event lag, data mismatches, and business outcomes. Keep the old target for the agreed rollback window. Never delete it immediately just because health checks turned green.
 
-## 26. RPO và RTO cho derived data
+## 26. RPO and RTO for Derived Data
 
-**RPO** là mức dữ liệu được phép mất theo mục tiêu. **RTO** là thời gian cần phục hồi capability. Với derived data, nếu source event history vẫn đầy đủ, có thể đạt RPO≈0 đối với **nguồn**, nhưng projection có thể bị trễ trong thời gian replay/catch-up.
+**RPO** is target acceptable data loss. **RTO** is time needed to restore capability. For derived data, if source event history remains complete, **source** RPO can approach 0, while projections lag during replay/catch-up.
 
-Một mô hình ngân sách:
+A budget model:
 
 \[
 T_{\mathrm{recovery}} =
@@ -819,272 +819,272 @@ T_{\mathrm{validate}} +
 T_{\mathrm{cutover}}
 \]
 
-Các bước có thể chồng nhau tùy thiết kế. Nếu cần khôi phục search trong 20 phút nhưng full replay mất 6 giờ, phải dùng snapshot gần hơn, restore index backup hoặc cung cấp degrade mode có thời hạn phù hợp.
+Steps may overlap depending on design. If search must recover in 20 minutes while full replay takes 6 hours, use fresher snapshots, restore index backups, or offer a time-boxed degraded mode.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Source history coverage | Có đủ dữ liệu để rebuild không? |
-| Replay events/sec | Tốc độ xử lý bền vững |
-| Target writes/sec | Bottleneck DB/search |
-| Backlog remaining | Số records chưa áp |
-| Oldest unapplied event age | Mức stale của projection |
-| Invalid/upcast failures | Sự kiện không thể xử lý |
-| Quarantine count | Dữ liệu cần can thiệp |
-| Reconciliation mismatches | Sự khác biệt với nguồn |
-| Catch-up ETA | Dự kiến khi nào đạt điều kiện cutover |
-| Cutover readiness | Tất cả gates đã đạt chưa? |
-| Live SLI degradation | Replay có ảnh hưởng traffic hiện tại? |
+| Source history coverage | Is there enough data to rebuild? |
+| Replay events/sec | Sustainable processing rate |
+| Target writes/sec | DB/search bottleneck |
+| Backlog remaining | Unapplied record count |
+| Oldest unapplied event age | Projection staleness |
+| Invalid/upcast failures | Unprocessable events |
+| Quarantine count | Records needing intervention |
+| Reconciliation mismatches | Differences vs. source |
+| Catch-up ETA | Projected time to meet cutover criteria |
+| Cutover readiness | Have all gates passed? |
+| Live SLI degradation | Is replay hurting live traffic? |
 
-`Consumer lag=0` không đồng nghĩa khôi phục xong nếu consumer đã bỏ qua events lỗi hoặc target ghi sai. Thành công gồm đầy đủ source, transformation, checkpoint, validation và read cutover.
+`Consumer lag=0` does not mean recovery finished if the consumer skipped faulty events or wrote wrongly to the target. Success requires source integrity, transformations, checkpoints, validation, and read cutover.
 
-## 27. Security, privacy và audit
+## 27. Security, Privacy, and Auditing
 
-Replay production data có thể cho phép đọc **toàn bộ lịch sử khách hàng** trong khi live API chỉ cần xem vài records. Cần:
+Replaying production data can grant read access to **all historical customer records**, whereas live APIs view only select records. Require:
 
-1. Workload identity riêng, least privilege, quyền có expiry nếu phù hợp.
-2. Source read-only và target shadow write hạn chế.
-3. Không cấp payment, shipping hay notification credentials.
-4. Encryption in transit/at rest cho event, archive, snapshot và projection.
-5. Audit run ID, người phê duyệt, source range, schema/projector version và cutover.
-6. Không log PII, tokens, secrets hoặc payload nhạy cảm không cần thiết.
-7. Kiểm tenant boundaries/data residency khi khôi phục cross-region.
-8. Áp deletion/correction/tombstones để không hồi sinh dữ liệu đã xóa.
-9. Cleanup shadow index/temp data theo retention sau incident.
-10. Phân quyền truy cập raw event payload, checkpoint metadata và backup.
-11. Test trên dữ liệu giả hoặc sanitized nếu không được phép mang production data sang môi trường thử.
+1. Dedicated workload identities, least privilege, expiring grants if suitable.
+2. Read-only source access and restricted shadow target writes.
+3. Zero payment, shipping, or notification credentials.
+4. Encryption in transit/at rest for events, archives, snapshots, and projections.
+5. Audit run ID, approver, source range, schema/projector version, and cutover.
+6. Never log unnecessary PII, tokens, secrets, or sensitive payloads.
+7. Verify tenant boundaries/data residency during cross-region recovery.
+8. Apply deletions/corrections/tombstones so erased data stays erased.
+9. Clean up shadow indexes/temp data per retention post-incident.
+10. Restrict access to raw event payloads, checkpoint metadata, and backups.
+11. Test with synthetic or sanitized data when production data cannot enter test environments.
 
-Shadow projection chưa nhận traffic vẫn có thể chứa dữ liệu production nhạy cảm; không vì “temporary” mà bỏ security policy.
+A shadow projection receiving zero live traffic still holds sensitive production data; never skip security policies just because it is "temporary".
 
-## 28. Runbook mẫu: mất Order Search index
+## 28. Sample Runbook: Lost Order Search Index
 
-### Bối cảnh giả định
+### Hypothetical Context
 
-Order DB vẫn còn, event archive và snapshot đã được xác minh; index `orders-v4` bị hỏng tại region APAC. Search API trả kết quả sai hoặc 503; Order/Payment flows chính vẫn hoạt động.
+Order DB is intact, and event archives and snapshots are verified; index `orders-v4` is corrupted in APAC. Search API returns wrong results or 503; core Order/Payment flows stay operational.
 
-### Bước 1 — Khai báo incident
+### Step 1 — Declare Incident
 
-Ghi thời gian, region, capability, impact, incident owner. Kiểm domain source còn nguyên vẹn. Không xóa backup hoặc sửa index cũ khi chưa bảo toàn bằng chứng.
+Record timestamp, region, capability, impact, and incident owner. Verify domain sources are intact. Never delete backups or mutate the old index before preserving evidence.
 
-### Bước 2 — Chọn nguồn
+### Step 2 — Select Sources
 
-Kiểm snapshot checksum, schema version, partition offsets, archive coverage và deletion events. Nếu snapshot chứa bug, không dùng làm nguồn chỉ vì restore nhanh.
+Check snapshot checksums, schema versions, partition offsets, archive coverage, and deletion events. If the snapshot carries a defect, never use it just for faster restore.
 
-### Bước 3 — Tạo shadow target
+### Step 3 — Create Shadow Target
 
-Tạo `orders-v5-shadow` với mapping mới, quyền và quota phù hợp. Không ghi đè current read model đang phục vụ.
+Provision `orders-v5-shadow` with new mappings, permissions, and quotas. Never overwrite the currently serving read model.
 
-### Bước 4 — Bảo vệ side effects
+### Step 4 — Guard Against Side Effects
 
-Replay worker không có credentials Payment/Notification. Chỉ đọc source và ghi shadow. Đặt max throughput và abort conditions.
+Replay workers lack Payment/Notification credentials, holding only source read and shadow write access. Enforce max throughput and abort conditions.
 
-### Bước 5 — Restore snapshot và replay delta
+### Step 5 — Restore Snapshot and Replay Deltas
 
-Khôi phục snapshot đã xác minh, đọc events sau cutoff, upcast version cũ, de-dup, checkpoint và theo dõi gaps/errors.
+Restore the verified snapshot, consume post-cutoff events, upcast older versions, deduplicate, checkpoint, and watch for gaps/errors.
 
-### Bước 6 — Catch up với nguồn live
+### Step 6 — Catch Up to Live Stream
 
-Ghi high watermark, xử lý delta đến mức lag mục tiêu. Bảo đảm không có gap giữa snapshot, archive và live feed.
+Record high watermark and process deltas down to target lag. Confirm zero gaps between snapshot, archive, and live feed.
 
-### Bước 7 — Reconcile
+### Step 7 — Reconcile
 
-So số đơn theo status/date/region, deleted records, ACL/tenant boundaries, sample search queries và source versions. Không cutover khi mismatch quan trọng chưa giải quyết.
+Compare order counts by status/date/region, deleted records, ACL/tenant boundaries, sample search queries, and source versions. Never cut over with unresolved major mismatches.
 
-### Bước 8 — Cutover
+### Step 8 — Cut Over
 
-Chuyển alias/read pointer đúng khả năng engine, xác định live writer target, chạy smoke tests và đo latency/error.
+Atomically swap the alias/read pointer per engine capability, ensure live writers target the new index, run smoke tests, and measure latency/errors.
 
-### Bước 9 — Xác nhận phục hồi
+### Step 9 — Confirm Recovery
 
-Theo dõi event lag, read SLI, user-facing errors và business workflow metrics. Giữ rollback path trong một khoảng hợp lý; lưu run metadata.
+Watch event lag, read SLIs, user-facing errors, and business workflow metrics. Keep rollback path for a reasonable period; archive run metadata.
 
-### Bước 10 — Hậu kiểm
+### Step 10 — Postmortem
 
-Ghi RTO/RPO thực tế, sự cố gặp khi restore, số gap/quarantine, actions và cải tiến retention/snapshot/runbook.
+Record actual RTO/RPO, issues encountered during restore, gap/quarantine counts, follow-up actions, and improvements to retention/snapshots/runbooks.
 
-**Không báo kết thúc chỉ vì Pod Ready hoặc Kafka lag về 0.** Phải chứng minh người dùng truy vấn lại được dữ liệu đúng trong giới hạn đã cam kết.
+**Never close the incident just because Pods are Ready or Kafka lag hit 0.** Prove users can query accurate data within committed bounds.
 
-## 29. Tình huống: bug double count trong Reporting
+## 29. Scenario: Double-Counting Bug in Reporting
 
-Reporting v3 có bug: khi Kafka redelivery `PaymentCaptured`, nó cộng doanh thu hai lần. Bảng báo cáo bị phóng đại trong 48 giờ; Payment ledger vẫn đúng.
+Reporting v3 had a bug: upon Kafka redelivering `PaymentCaptured`, it added revenue twice. Reporting tables were inflated for 48 hours; the Payment ledger stayed accurate.
 
-Một chiến lược:
+A strategy:
 
-1. Xác định khoảng thời gian, release version và data scope bị nhiễm.
-2. Dừng writer lỗi hoặc tách target, không reset live consumer mù.
-3. Sửa logic de-dup/unique business identity.
-4. Chọn snapshot trước bug hoặc replay full history vào shadow table.
-5. Apply projector mới, không gọi PSP, không gửi receipt.
-6. Đối soát tổng thanh toán, refunds, currency và correction records với ledger.
-7. Ghi expected differences và source lineage.
-8. Chuyển read/report pointer sau approval của domain/Finance.
-9. Giữ audit chứng minh báo cáo cũ sai và bản mới đã sửa.
-10. Thêm integration test duplicate/redelivery vào quy trình release.
+1. Identify affected time range, release version, and data scope.
+2. Stop the buggy writer or isolate targets without blindly resetting live consumers.
+3. Fix dedup/unique business identity logic.
+4. Pick a pre-bug snapshot or replay full history into a shadow table.
+5. Apply the fixed projector with zero PSP calls and zero receipts sent.
+6. Reconcile total payments, refunds, currencies, and correction records against the ledger.
+7. Document expected differences and source lineage.
+8. Switch read/report pointers after domain/Finance approval.
+9. Preserve audit trails proving why the old report was wrong and what the new one fixed.
+10. Add duplicate/redelivery integration tests to the release pipeline.
 
-Không tự “trừ một số ước lượng” cho nhanh nếu chưa biết các logical operations và correction liên quan.
+Never manually "subtract an estimated number" for speed without knowing exact logical operations and corrections.
 
-## 30. Tình huống: thiếu event lịch sử
+## 30. Scenario: Missing Historical Events
 
-Kafka giữ 14 ngày, snapshot gần nhất 30 ngày trước, domain DB chỉ giữ latest state. Muốn dựng báo cáo chuyển trạng thái trong 30 ngày, cần events của 16 ngày đã mất.
+Kafka keeps 14 days, the newest snapshot is 30 days old, and the domain DB stores only latest state. Rebuilding a 30-day state-transition report requires the missing 16 days of events.
 
-Phương án:
+Options:
 
-- Kiểm archive/backup event log khác và checksum.
-- Tìm snapshot gần hơn có metadata positions.
-- Dùng domain DB latest-state để rebuild các read models không cần toàn bộ lịch sử.
-- Dùng ledger/warehouse để tái tạo reporting lịch sử nếu có nguồn đáng tin.
-- Công khai khoảng dữ liệu không thể tái tính, đánh dấu degraded quality.
-- Mở action cải thiện archive/snapshot cadence.
+- Check alternate event log archives/backups and checksums.
+- Search for a fresher snapshot with position metadata.
+- Use domain DB latest state to rebuild read models not needing full history.
+- Use ledgers/warehouses to reconstruct historical reporting where trustworthy sources exist.
+- Disclose the unrecomputable window and mark degraded quality explicitly.
+- Open action items to improve archive/snapshot cadence.
 
-Không sinh event lịch sử giả với timestamp đoán để che gap. Nếu cần manual correction, phải ghi provenance, audit và độ tin cậy.
+Never fabricate historical events with guessed timestamps to hide gaps. Manual corrections require provenance, audit trails, and confidence tags.
 
-## 31. Tình huống: multi-region failover
+## 31. Scenario: Multi-Region Failover
 
-Khi region chính mất mạng, region dự phòng có thể nhận events bị trễ hoặc thiếu. Nếu hệ thống có dual writers, hai region có thể tạo conflicting aggregate versions.
+When the primary region loses connectivity, the standby region may receive delayed or missing events. Under dual writers, two regions can create conflicting aggregate versions.
 
-Cần kiểm:
+Verify:
 
-- Region nào là source authority tại từng thời điểm?
-- Replication lag và RPO đo ra sao?
-- Có event IDs và aggregate versions để de-dup không?
-- Có checkpoint/offset tương đương ở region dự phòng không?
-- Có split-brain hoặc dual-writer divergence không?
-- PSP/ledger xác nhận side effects ở đâu?
-- Dữ liệu phải được reconcile trước khi rebuild projections không?
-- Có deletion/privacy records được nhân bản đủ không?
+- Which region held source authority at each timestamp?
+- How are replication lag and RPO measured?
+- Are event IDs and aggregate versions present for deduplication?
+- Do equivalent checkpoints/offsets exist in the standby region?
+- Did split-brain or dual-writer divergence occur?
+- Where do PSPs/ledgers confirm real side effects?
+- Must data reconcile before rebuilding projections?
+- Were deletion/privacy records replicated sufficiently?
 
-Không chọn payment event “mới nhất theo timestamp” khi hai region xung đột; cần domain conflict resolution và ledger authority trước. Replay chỉ tái dựng một projection từ nguồn **đã được phân xử**.
+Never pick whichever payment event has the "newest timestamp" when regions conflict; resolve domain conflicts and ledger authority first. Replay only rebuilds projections from **adjudicated** sources.
 
-## 32. Kiểm thử trước disaster
+## 32. Pre-Disaster Testing
 
-### 32.1. Unit tests
+### 32.1. Unit Tests
 
-- Cùng input và event order cho cùng output.
-- Event duplicate không đổi projection.
-- Sequence gap được phát hiện.
-- Unsupported event version được quarantine/stop theo policy.
-- Correction và deletion events có kết quả đúng.
-- Projector không gọi clock/random/external API tùy ý.
-- Financial rounding/timezone ổn định.
-- Invalid state transition bị từ chối.
+- Identical inputs and event orders yield identical outputs.
+- Duplicate events leave projections unchanged.
+- Sequence gaps are detected.
+- Unsupported event versions quarantine/halt per policy.
+- Correction and deletion events yield accurate outcomes.
+- Projectors make no arbitrary clock/random/external API calls.
+- Financial rounding/timezones are deterministic.
+- Invalid state transitions are rejected.
 
-### 32.2. Integration tests
+### 32.2. Integration Tests
 
-- Consumer crash sau DB commit trước offset commit.
-- Event out-of-order, duplicate và multi-partition.
-- Snapshot offset bị lệch hoặc checksum sai.
-- Search target trả 429/503 và job retry có giới hạn.
-- Worker restart/rebalance vẫn tiếp tục từ checkpoint.
-- Backlog tăng khi live rate cao hơn replay throughput.
-- Upcaster xử lý events của các phiên bản cũ.
-- Replay không có outbound side-effect permissions.
-- Index alias cutover và rollback khi query validation fail.
+- Consumer crashes after DB commit before offset commit.
+- Out-of-order, duplicate, and multi-partition events.
+- Skewed snapshot offsets or invalid checksums.
+- Search target returning 429/503 with bounded retries.
+- Worker restarts/rebalances resuming cleanly from checkpoints.
+- Growing backlog when live rate exceeds replay throughput.
+- Upcasters handling legacy event versions.
+- Replay lacking outbound side-effect permissions.
+- Index alias cutover and rollback when query validation fails.
 
-### 32.3. DR game day
+### 32.3. DR Game Days
 
-Dựng dữ liệu đại diện, cố ý xóa projection **trong môi trường thử được phép**, chạy snapshot+delta, đo thời gian và đối soát. Để người khác thực hiện runbook, không chỉ tác giả. Kiểm RTO thực tế, quota của broker/DB, ability to catch up và tác động lên live traffic thử nghiệm.
+Seed representative data, deliberately drop a projection **in an authorized test environment**, run snapshot+delta, time execution, and reconcile. Have someone other than the author execute the runbook. Check actual RTO, broker/DB quotas, catch-up ability, and impact on simulated live traffic.
 
-Một bài test trên 1.000 events không chứng minh có thể rebuild hàng tỷ events trong RTO. Test capacity phải phù hợp data volume và schema history.
+A 1,000-event test does not prove billions of events rebuild within RTO. Capacity tests must reflect realistic data volumes and schema history.
 
-## 33. Các lỗi thường gặp
+## 33. Common Pitfalls
 
-1. Reset consumer group production về earliest, kích hoạt lại business side effects.
-2. Replay dùng cùng handler có gửi email hoặc gọi PSP.
-3. Tưởng Kafka topic giữ lịch sử vĩnh viễn.
-4. Không có snapshot cutoff và offset conventions rõ.
-5. Checkpoint advance trước khi target writes bền vững.
-6. Dựa vào event ID mà bỏ qua duplicate logical payment operation.
-7. Sort toàn bộ events theo timestamp, bỏ qua causality/partitioning.
-8. Không có upcaster cho schema cũ.
-9. Rebuild trực tiếp vào production table đang phục vụ.
-10. Dùng auto-generated search document IDs gây duplicates.
-11. Không replay tombstones, làm hồi sinh dữ liệu đã xóa.
-12. Chạy replay không throttle làm ảnh hưởng live SLO.
-13. Cutover khi lag=0 mà chưa reconcile dữ liệu.
-14. Không giữ rollback target sau cutover.
-15. Snapshot có corruption/bug nhưng được tin vì checksum file đúng.
-16. Dùng `Instant.now()` cho business timestamp của event lịch sử.
-17. Không lưu projector version và source positions.
-18. Không phân quyền run replay hoặc audit.
-19. Xem record count bằng nhau là bằng chứng dữ liệu đúng.
-20. Không test restore hoặc chỉ test dữ liệu rất nhỏ.
-21. Trộn live writer v4 và replay writer v5 trên cùng target không có version guard.
-22. Không xử lý event missing và quarantine, vẫn báo “complete”.
-23. Đánh đồng projection rebuild với phục hồi domain source of truth.
-24. Cho hai region conflict rồi tự chọn event theo đồng hồ không đáng tin.
-25. Quên business workflow state sau khi index trở lại healthy.
+1. Resetting production consumer groups to earliest and re-triggering business side effects.
+2. Replaying through handlers that also send emails or call PSPs.
+3. Assuming Kafka topics retain history forever.
+4. Lacking clear snapshot cutoffs and offset conventions.
+5. Advancing checkpoints before target writes are durable.
+6. Relying on event ID alone while missing duplicate logical payment operations.
+7. Sorting all events globally by timestamp, ignoring causality/partitioning.
+8. Lacking upcasters for older schemas.
+9. Rebuilding directly into live serving production tables.
+10. Using auto-generated search document IDs, causing duplicates.
+11. Failing to replay tombstones, resurrecting deleted data.
+12. Running unthrottled replay that degrades live SLOs.
+13. Cutting over on lag=0 without reconciling data.
+14. Failing to retain rollback targets post-cutover.
+15. Trusting a corrupted/buggy snapshot because its file checksum matched.
+16. Using `Instant.now()` for historical event business timestamps.
+17. Failing to record projector versions and source positions.
+18. Lacking replay authorization controls or audits.
+19. Treating equal record counts as proof of accurate data.
+20. Never testing restores or testing only tiny datasets.
+21. Mixing live v4 writers and replay v5 writers on one target without version guards.
+22. Silently dropping missing/quarantined events and reporting "complete".
+23. Equating projection rebuilds with restoring the domain source of truth.
+24. Resolving cross-region conflicts using unreliable clocks.
+25. Forgetting business workflow state once indexes turn healthy.
 
-## 34. Bài tập thực hành
+## 34. Practice Exercises
 
-### Bài A — Đánh giá khả năng rebuild
+### Exercise A — Assessing Rebuildability
 
-Order DB có 2 năm dữ liệu; outbox xóa sau ba ngày, Kafka giữ 14 ngày, search index bị mất. Có thể full replay 2 năm không? Nếu không, đề xuất snapshot/CDC/archive và nêu những báo cáo lịch sử vẫn không thể dựng từ latest-state DB.
+Order DB holds 2 years of data; outbox purges after 3 days, Kafka retains 14 days, and the search index is lost. Can you perform a 2-year full replay? If not, propose snapshots/CDC/archives and identify historical reports still impossible to build from a latest-state DB.
 
-### Bài B — Tính thời gian catch-up
+### Exercise B — Computing Catch-Up Time
 
-Backlog 8 triệu events, replay throughput 6.000/s, live rate 2.000/s. Tính `T_drain`. Nếu replay chỉ 1.800/s, có khả năng catch-up không? Đề xuất chiến lược tăng throughput hoặc snapshot gần hơn.
+Backlog 8 million events, replay throughput 6,000/s, live rate 2,000/s. Compute `T_drain`. If replay drops to 1,800/s, can it ever catch up? Propose ways to raise throughput or use fresher snapshots.
 
-### Bài C — Crash sau write trước offset
+### Exercise C — Crash After Write Before Offset
 
-`OrderCompleted(E9)` đã ghi doanh thu thành công nhưng consumer crash trước commit offset. E9 phát lại. Thiết kế de-dup/transaction/checkpoint để không cộng hai lần.
+`OrderCompleted(E9)` wrote revenue successfully, then the consumer crashed before committing offsets. `E9` redelivers. Design dedup/transactions/checkpoints to prevent double-counting.
 
-### Bài D — Schema cũ thiếu currency
+### Exercise D — Old Schema Missing Currency
 
-`PaymentCaptured v1` chỉ có amount, v2 có currency. Reporting v3 cần tổng theo currency. Khi nào dùng historical reference để upcast, khi nào phải đánh dấu không thể rebuild chính xác? Vì sao default currency hôm nay nguy hiểm?
+`PaymentCaptured v1` holds only `amount`, while v2 adds `currency`. Reporting v3 requires per-currency totals. When can historical references upcast it, and when must it be flagged non-rebuildable accurately? Why is defaulting to today's currency dangerous?
 
-### Bài E — Shadow index
+### Exercise E — Shadow Index
 
-Thiết kế các bước dựng `orders-v5`, replay, catch-up, validate, alias swap và rollback. Nêu cách bảo đảm writer/consumer không còn trỏ vào index cũ và delete/tombstone được áp đầy đủ.
+Outline steps to build `orders-v5`, replay, catch up, validate, swap aliases, and roll back. Explain how to guarantee writers/consumers stop hitting the old index and deletes/tombstones apply completely.
 
-### Bài F — Side-effect isolation
+### Exercise F — Side-Effect Isolation
 
-Một consumer của `OrderCompleted` vừa ghi reporting vừa gửi email. Cần replay 10 triệu events. Hãy tách pure projector và notification command handler, thiết kế IAM/network policy và test không có outbound calls.
+An `OrderCompleted` consumer currently updates reporting and sends emails. You need to replay 10 million events. Separate the pure projector from the notification command handler, design IAM/network policies, and test zero outbound calls.
 
-### Bài G — DR drill
+### Exercise G — DR Drill
 
-Lên một game day giả lập mất projection. Ghi nguồn snapshot, retention, owners, recovery budget, failure injection, validation gates, metric, runbook và postmortem. Đo RPO/RTO và số lượng mismatches.
+Design a game day simulating projection loss. Specify snapshot sources, retention, owners, recovery budgets, fault injection, validation gates, metrics, runbook, and postmortem. Measure RPO/RTO and mismatch counts.
 
-### Bài H — Multi-region
+### Exercise H — Multi-Region
 
-Khi network partition, hai region cùng cập nhật Order với aggregate version giống nhau nhưng payload khác. Có thể chỉ sort theo timestamp không? Nêu authority/conflict resolution và bước reconciliation trước khi replay.
+During a network partition, two regions update an Order with identical aggregate versions but differing payloads. Can you simply sort by timestamp? Specify authority/conflict resolution and reconciliation steps before replay.
 
-## 35. Checklist vận hành
+## 35. Operational Checklist
 
-### Chuẩn bị
+### Preparation
 
-- [ ] Biết nguồn sự thật và projections được phép rebuild.
-- [ ] Có full event history hoặc snapshot+delta đủ coverage.
-- [ ] Retention, compaction và archive được kiểm định thực tế.
-- [ ] Event envelope có identity, version, aggregate key/sequence và timestamps.
-- [ ] Projector deterministic/idempotent, có upcasters.
-- [ ] Đã định nghĩa late events, gaps, corrections, deletion/tombstones.
-- [ ] Có workload identity replay không có side-effect credentials.
-- [ ] RTO/RPO, capacity và runbook đã được diễn tập.
+- [ ] Sources of truth and rebuildable projections mapped.
+- [ ] Full event history or snapshot+delta covers requirements.
+- [ ] Retention, compaction, and archives empirically verified.
+- [ ] Event envelopes include identity, version, aggregate key/sequence, and timestamps.
+- [ ] Projectors are deterministic/idempotent with upcasters.
+- [ ] Late events, gaps, corrections, and deletions/tombstones defined.
+- [ ] Replay workload identity lacks side-effect credentials.
+- [ ] RTO/RPO, capacity, and runbooks rehearsed.
 
-### Chạy replay
+### Running Replay
 
-- [ ] Ghi run ID, source/checkpoints, snapshot và projector version.
-- [ ] Consumer group và shadow target tách khỏi live.
-- [ ] Batch writes và checkpoints không tạo gap khi crash.
-- [ ] Quarantine events có nguyên nhân và xử lý rõ.
-- [ ] Replay có throttling, theo dõi live SLO.
-- [ ] Không phát commands/notifications hoặc thực hiện external side effects.
-- [ ] So counts, statuses, money, privacy deletes và state invariants.
-- [ ] Catch up tới watermark và điều kiện consistency đã định.
+- [ ] Run ID, sources/checkpoints, snapshot, and projector version logged.
+- [ ] Consumer group and shadow target isolated from live.
+- [ ] Batch writes and checkpoints leave no gaps on crashes.
+- [ ] Quarantined events have clear reasons and handling.
+- [ ] Replay throttled while monitoring live SLOs.
+- [ ] Zero commands/notifications or external side effects triggered.
+- [ ] Counts, statuses, money, privacy deletes, and state invariants verified.
+- [ ] Caught up to defined watermarks and consistency criteria.
 
-### Cutover và hậu kiểm
+### Cutover and Postmortem
 
-- [ ] Owner phê duyệt sau validation.
-- [ ] Read alias/pointer và live writer routing đồng bộ.
-- [ ] Có rollback path và retention old target.
-- [ ] Theo dõi search/read SLI, event lag và business outcomes.
-- [ ] Không còn mismatch quan trọng chưa giải quyết.
-- [ ] Ghi RTO/RPO thực đo, incident evidence và actions.
-- [ ] Thu hồi quyền replay tạm, cleanup shadow/temp theo policy.
+- [ ] Owner sign-off after validation.
+- [ ] Read alias/pointer and live writer routing synchronized.
+- [ ] Rollback path and old-target retention ready.
+- [ ] Search/read SLIs, event lag, and business outcomes monitored.
+- [ ] Zero unresolved critical mismatches remain.
+- [ ] Measured RTO/RPO, incident evidence, and actions documented.
+- [ ] Temporary replay permissions revoked and shadow/temp data cleaned per policy.
 
-## 36. Kết luận
+## 36. Conclusion
 
-**Replay là công cụ tái tạo dữ liệu dẫn xuất từ một lịch sử đáng tin, không phải thực hiện lại các lệnh nghiệp vụ.** Để khôi phục an toàn, cần biết event history còn đầy đủ không, schema cũ có đọc được không, reducer có deterministic/idempotent không, sự kiện có được xử lý đúng thứ tự không và job có thực sự bị cô lập khỏi Payment/Notification/Shipping hay không.
+**Replay is a tool for reconstructing derived data from trustworthy history, not for re-executing business commands.** To recover safely, confirm whether event history is complete, older schemas are decodable, reducers are deterministic/idempotent, ordering holds, and jobs are genuinely isolated from Payment/Notification/Shipping.
 
-Một quy trình tốt thường theo chuỗi: **xác minh source/snapshot → tạo shadow projection → replay có checkpoint/throttle → catch-up live → reconciliation → cutover có rollback → quan sát user outcomes**.
+A sound workflow follows: **verify source/snapshot → create shadow projection → checkpointed/throttled replay → live catch-up → reconciliation → rollback-ready cutover → observe user outcomes**.
 
-Thành công không phải là consumer đã đọc đến cuối topic hoặc Pod đã xanh, mà là **người dùng truy vấn được dữ liệu đúng trong RTO, nguồn dữ liệu không mất quá RPO, mọi correction/deletion còn hiệu lực và không có side effect mới ngoài ý muốn**.
+Success is not a consumer reaching the end of a topic or Pods turning green—it is **users querying accurate data within RTO, source data losing no more than RPO, all corrections/deletions remaining honored, and zero unintended side effects occurring**.

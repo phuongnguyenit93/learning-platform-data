@@ -1,75 +1,75 @@
-# Thời điểm và thời hạn hoàn tiền (Refund timing)
+# Refund timing
 
-Trong chương **Refund Rules**, thời gian là một phần của quyền thực hiện nghiệp vụ: khách hàng có thể được gửi yêu cầu hoàn trong một khoảng xác định, nhân viên phải hoàn tất phê duyệt trước một mốc khác và worker chỉ được gửi một lệnh hoàn khi lệnh đó còn hợp lệ. Nếu các mốc bị trộn lẫn, người dùng có thể lùi ngày để vượt thời hạn, retry có thể tạo khoản hoàn mới hoặc một tác vụ chậm có thể hoàn tiền sau khi chỉ thị đã bị thu hồi.
+In the **Refund Rules** chapter, time is part of business execution authority: customers may submit refund requests within one defined window, staff must complete approval before another milestone, and workers may only dispatch a refund command while it remains valid. If milestones are conflated, users can backdate requests past deadlines, retries can spawn new refunds, or slow jobs can refund money after an instruction was revoked.
 
-Bài học sử dụng hệ thống bán hàng giả định để bảo vệ các quy tắc thời gian bằng business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử lịch chạy. Các khoảng thời gian trong ví dụ là chính sách minh họa, không phải quy định pháp luật hoặc thời hạn của một nhà cung cấp thanh toán cụ thể.
+This lesson uses a hypothetical commerce system to protect timing rules with business invariants, state machines, object-level permissions, transactions, idempotency, and schedule testing. Time intervals in the examples are illustrative policies, not legal regulations or specific payment provider deadlines.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thời hạn được gửi yêu cầu, thời điểm đủ điều kiện hoàn, hạn phê duyệt, hạn gửi provider và thời gian người nhận thực sự thấy tiền.
-- Xác định nguồn thời gian, mốc bắt đầu, quy tắc tại đúng deadline và phiên bản chính sách cần lưu.
-- Giữ đúng quyền lợi của yêu cầu đã được tiếp nhận hợp lệ mà không bỏ qua các điều kiện thực thi về sau.
-- Chặn race giữa hoàn tiền, hủy chỉ thị, hết hạn phê duyệt và các luồng cùng sử dụng ngân sách hoàn.
-- Xử lý timeout, retry và callback đến muộn mà không giải phóng ngân sách hoặc tạo khoản hoàn trùng.
-- Thiết kế kiểm thử thời gian có điều khiển, thay vì phụ thuộc vào đồng hồ thực hoặc `sleep`.
+- Distinguish request-submission windows, refund-eligibility moments, approval deadlines, provider dispatch windows, and when recipients actually see funds.
+- Identify authoritative time sources, start anchors, exact-deadline boundary rules, and policy versions to persist.
+- Preserve rights of validly accepted requests without bypassing subsequent execution conditions.
+- Block races among refunding, instruction cancellation, approval expiration, and concurrent flows sharing refund budgets.
+- Handle timeouts, retries, and late callbacks without releasing budget or creating duplicate refunds.
+- Design controlled time tests instead of relying on wall-clock time or `sleep`.
 
-## 2. Refund timing không phải một cột refundAt
+## 2. Refund timing is not a single refundAt column
 
-Một chuỗi hoàn tiền có nhiều sự kiện khác nhau:
+A refund chain involves multiple distinct events:
 
 ```text
-Thanh toán được capture
-  -> hàng được giao
-  -> khách mở yêu cầu hoàn
-  -> hàng trả hoặc bằng chứng được xác nhận
-  -> nhân viên duyệt nghĩa vụ hoàn
-  -> hệ thống giữ ngân sách và lập chỉ thị
-  -> worker gửi chỉ thị tới provider
-  -> provider xác nhận kết quả
-  -> người nhận có thể sử dụng khoản tiền theo luồng thanh toán
+Payment is captured
+  -> goods are delivered
+  -> customer opens refund request
+  -> returned goods or evidence is confirmed
+  -> staff approves refund obligation
+  -> system reserves budget and creates instruction
+  -> worker sends instruction to provider
+  -> provider confirms outcome
+  -> recipient can use funds per payment rail
 ```
 
-Những sự kiện này không nhất thiết xảy ra liền nhau. Một request có thể được chấp nhận đúng hạn nhưng xử lý sau hạn; một provider có thể đã thực hiện dù ứng dụng timeout; một phản hồi “đã tiếp nhận hoàn tiền” chưa chứng minh tiền đã xuất hiện trong tài khoản của người nhận.
+These events do not necessarily occur together. A request may be accepted on time yet processed past the window; a provider may have executed even if the application timed out; a "refund accepted" response does not prove money has appeared in the recipient's account.
 
-| Mốc | Câu hỏi nghiệp vụ |
+| Milestone | Business question |
 |---|---|
-| `capturedAt` | Đã có khoản tiền thực thu phù hợp để xét hoàn chưa? |
-| `eligibilityAnchorAt` | Sự kiện nào bắt đầu cửa sổ tiếp nhận yêu cầu? |
-| `caseAcceptedAt` | Khi nào yêu cầu được hệ thống chấp nhận theo quy tắc thời gian? |
-| `caseDeadlineAt` | Khi nào hết quyền khởi tạo yêu cầu theo chính sách này? |
-| `evidenceDeadlineAt` | Nếu có, khi nào phải cung cấp đủ bằng chứng? |
-| `approvedAt` | Khi nào nghĩa vụ hoặc chỉ thị hoàn được phê duyệt? |
-| `approvalExpiresAt` | Phê duyệt thực thi có còn hiệu lực để bắt đầu tác động không? |
-| `scheduledAt` | Khi nào hệ thống dự kiến bắt đầu thực hiện? |
-| `providerLatestSubmitAt` | Tích hợp có mốc cuối nào cho phép gửi loại thao tác này không? |
-| `submittedAt` | Khi nào ứng dụng đã gửi hoặc ghi nhận việc gửi theo ngữ nghĩa tích hợp? |
-| `providerCompletedAt` | Provider xác nhận hoàn tất sự kiện nào và tại thời điểm nào? |
-| `customerPromiseDueAt` | Cam kết vận hành nào cần theo dõi với khách hàng? |
+| `capturedAt` | Are there collected funds eligible for refund consideration? |
+| `eligibilityAnchorAt` | Which event starts the request-intake window? |
+| `caseAcceptedAt` | When was the request accepted by the system under timing rules? |
+| `caseDeadlineAt` | When does the right to initiate a request expire under this policy? |
+| `evidenceDeadlineAt` | If applicable, by when must sufficient evidence be provided? |
+| `approvedAt` | When was the refund obligation or instruction approved? |
+| `approvalExpiresAt` | Is the execution approval still valid to begin the effect? |
+| `scheduledAt` | When does the system plan to start execution? |
+| `providerLatestSubmitAt` | Does the integration impose a final cutoff for sending this operation type? |
+| `submittedAt` | When did the application send or record sending per integration semantics? |
+| `providerCompletedAt` | Which event did the provider confirm complete, and at what time? |
+| `customerPromiseDueAt` | Which operational commitment must be tracked for the customer? |
 
-Không phải hệ thống nào cũng có tất cả các mốc. Mỗi mốc có trong mô hình phải có nguồn và ý nghĩa rõ ràng; không dùng một timestamp để trả lời mọi câu hỏi.
+Not every system has all milestones. Every milestone present in the model must have a clear source and meaning; never use one timestamp to answer all questions.
 
-## 3. Thiết kế một chính sách thời gian cụ thể
+## 3. Designing a concrete timing policy
 
-### 3.1. Chính sách minh họa
+### 3.1. Illustrative policy
 
-Chọn các quy tắc sau cho bài học:
+Choose the following rules for this lesson:
 
-- Yêu cầu hoàn theo quy trình trả hàng chỉ được mở sau khi có sự kiện giao hàng đã được xác minh.
-- Cửa sổ mở yêu cầu kéo dài **14 khoảng 24 giờ** từ mốc giao hàng được chấp nhận, với đầu cuối loại trừ.
-- Backend xét thời hạn tại `decisionTime` lấy từ nguồn thời gian server đã chọn sau khi khóa đối tượng cần quyết định.
-- Yêu cầu đúng hạn có thể ở trạng thái chờ bằng chứng hoặc kiểm tra hàng trả; chưa được xem là một khoản hoàn đã được duyệt.
-- Việc kiểm tra bằng chứng có thể hoàn tất sau `caseDeadlineAt` mà không làm yêu cầu ban đầu tự trở thành nộp muộn. Nếu có hạn bổ sung bằng chứng, đó là mốc riêng được chốt cho case.
-- Chỉ lập chỉ thị hoàn khi điều kiện bằng chứng, quyền, phê duyệt và ngân sách đều được đáp ứng.
-- Phê duyệt thực thi có thể có thời hạn riêng. Hết hạn chỉ thị chưa gửi không tự xóa nghĩa vụ đã được công nhận; cần duyệt lại hoặc xử lý theo quy trình.
-- Sau khi thao tác có thể đã tới provider, chưa được giải phóng ngân sách chỉ vì hết hạn, mất lease hoặc timeout.
+- Return-based refund requests may only be opened after a verified delivery event.
+- The request-opening window lasts **14 periods of 24 hours** from the accepted delivery anchor, with an exclusive upper bound.
+- The backend evaluates deadlines at `decisionTime` obtained from the chosen server time source after locking the target object.
+- Timely requests may sit awaiting evidence or return inspection; they are not yet treated as approved refunds.
+- Evidence verification may complete after `caseDeadlineAt` without turning the original request into a late submission. If an evidence deadline exists, that is a separate milestone fixed for the case.
+- Create a refund instruction only when evidence, permissions, approval, and budget are all satisfied.
+- Execution approvals may have their own expiration. An unsent instruction expiring does not automatically erase a recognized obligation; re-approval or workflow handling is required.
+- Once an operation may have reached the provider, never release budget solely due to expiration, lost lease, or timeout.
 
-Đây là một lựa chọn sản phẩm cụ thể. Sản phẩm khác có thể xét thời điểm tiếp nhận bền vững thay vì thời điểm quyết định, hoặc có mốc bắt đầu khác; không được trộn các lựa chọn trong cùng luồng mà không giải thích.
+This is one concrete product choice. Another product might evaluate durable intake time rather than decision time, or use a different start anchor; do not mix options within the same flow without explicit explanation.
 
-### 3.2. Biểu thức đủ rõ để kiểm thử
+### 3.2. Expressions clear enough to test
 
-Với chính sách minh họa:
+Under the illustrative policy:
 
 ```text
 caseDeadlineAt = eligibilityAnchorAt + Duration.ofDays(14)
@@ -78,9 +78,9 @@ timelyNewCase = eligibilityAnchorAt <= decisionTime
             AND decisionTime < caseDeadlineAt
 ```
 
-Trong biểu thức này, 14 ngày là 14 lần 24 giờ. Nó không tự mang nghĩa 14 ngày theo lịch địa phương hoặc 14 ngày làm việc.
+In this expression, 14 days means 14 times 24 hours. It does not automatically mean 14 local calendar days or 14 business days.
 
-Một case đúng hạn chỉ đáp ứng điều kiện thời gian để mở quy trình. Để thực hiện hoàn còn cần các điều kiện khác:
+A timely case only satisfies the timing condition to open the workflow. Executing a refund requires additional conditions:
 
 ```text
 mayCreateRefundInstruction = actorMayActOnCase
@@ -91,181 +91,181 @@ mayCreateRefundInstruction = actorMayActOnCase
                          AND paymentAndProviderRulesAllowExecution
 ```
 
-Không gộp tất cả thành `now < deadline && isAdmin`. Quyền nhân viên không tự làm ngân sách hợp lệ hoặc biến một giao dịch chưa rõ kết quả thành chưa thực hiện.
+Do not collapse everything into `now < deadline && isAdmin`. Staff authority does not make budget valid or turn an unknown-outcome transaction into unexecuted.
 
-### 3.3. Ví dụ yêu cầu đúng hạn nhưng kiểm tra sau hạn
+### 3.3. Example of a timely request inspected after the deadline
 
 ```text
-Mốc giao hàng đã xác minh:  2026-04-03T03:00:00Z
-Hạn mở case:               2026-04-17T03:00:00Z
-Case được chấp nhận:       2026-04-16T10:00:00Z
-Bằng chứng được xác nhận:  2026-04-18T04:00:00Z
+Verified delivery anchor:   2026-04-03T03:00:00Z
+Case opening deadline:      2026-04-17T03:00:00Z
+Case accepted:              2026-04-16T10:00:00Z
+Evidence verified:          2026-04-18T04:00:00Z
 ```
 
-Case đã được mở đúng cửa sổ. Khi xác nhận bằng chứng ngày 18, không chạy lại điều kiện “mở case mới trước ngày 17” rồi từ chối case cũ. Thay vào đó, kiểm tra trạng thái, hạn bằng chứng nếu có, policy đã chốt và các điều kiện thực thi tương ứng.
+The case was opened inside the window. When verifying evidence on the 18th, do not re-run the "open new case before the 17th" condition and reject the existing case. Instead, check state, any evidence deadline, the finalized policy, and the corresponding execution conditions.
 
-Ngược lại, chỉ gửi một body tự khai `requestedAt = 2026-04-16` vào ngày 18 không chứng minh case đã được tiếp nhận đúng hạn.
+Conversely, simply sending a self-declared `requestedAt = 2026-04-16` body on the 18th does not prove the case was accepted on time.
 
-## 4. Nguồn thời gian và dữ liệu mốc bắt đầu
+## 4. Time sources and start-anchor data
 
-### 4.1. Không để client tự quyết quá khứ
+### 4.1. Do not let clients dictate the past
 
-Client không được tự xác lập các trường có tính quyết định:
+Clients must not establish decisive fields themselves:
 
 ```json
 {
-  "requestedAt": "<thời điểm do người gọi tự khai>",
-  "deliveredAt": "<mốc giao hàng tự khai>",
-  "deadlineAt": "<hạn tự chọn>",
-  "approvedAt": "<mốc phê duyệt tự khai>",
+  "requestedAt": "<caller self-declared timestamp>",
+  "deliveredAt": "<self-declared delivery anchor>",
+  "deadlineAt": "<self-chosen deadline>",
+  "approvedAt": "<self-declared approval time>",
   "forceEligible": true
 }
 ```
 
-Một số trường do client gửi có thể hữu ích cho diễn giải, nhưng phải được đánh dấu là nội dung khai báo và không thay nguồn thời gian có thẩm quyền.
+Some client-sent fields may help explanation, yet must be marked as declared content and never replace authoritative time sources.
 
-Lấy mốc giao hàng hoặc nhận hàng trả từ sự kiện đã được xác minh và ánh xạ đúng order, shipment hoặc dòng hàng. Không dùng một callback chưa xác thực hoặc metadata tùy ý để kéo dài cửa sổ hoàn.
+Derive delivery or return-receiving anchors from verified events mapped to the exact order, shipment, or line item. Do not use an unauthenticated callback or arbitrary metadata to extend the refund window.
 
-### 4.2. Phân biệt thời điểm sự kiện xảy ra và thời điểm nhận sự kiện
+### 4.2. Distinguishing event occurrence time from event receipt time
 
-Một thông điệp giao hàng có thể tới muộn. Cần quyết định policy dùng:
+A delivery message may arrive late. Policy must decide whether to use:
 
-- Thời điểm giao thực tế theo bằng chứng được chấp nhận.
-- Thời điểm hệ thống xác nhận giao.
-- Hoặc mốc khác được định nghĩa rõ.
+- Actual delivery time per accepted evidence.
+- Time the system confirmed delivery.
+- Or another clearly defined milestone.
 
-Không tự chọn mốc có lợi nhất trong từng request. Lưu provenance: nguồn sự kiện, định danh, phiên bản và thời điểm tiếp nhận, để giải thích cách tính deadline.
+Do not pick whichever milestone is most favorable per request. Store provenance—event source, identifier, version, and receipt timestamp—to explain how the deadline was calculated.
 
-Nếu mốc gốc được đính chính, không âm thầm tính lại rồi xóa dấu một case đã được chấp nhận. Ghi thay đổi và đánh giá tác động theo policy, đặc biệt khi quyết định trước dựa trên dữ liệu sai.
+If the original anchor is corrected, do not silently recompute and erase an already-accepted case. Record the change and assess impact per policy, especially when the prior decision relied on wrong data.
 
-### 4.3. Thời điểm quyết định phải đúng với lời hứa của hệ thống
+### 4.3. Decision time must match the system's promise
 
-Trong ví dụ, request phải chờ khóa tới sau deadline có thể bị từ chối dù đến server trước hạn. Điều đó là hệ quả của việc chọn `decisionTime` sau khóa.
+In the example, a request forced to wait for a lock past the deadline may be rejected even if it reached the server before the deadline. That is a consequence of choosing `decisionTime` after locking.
 
-Nếu sản phẩm muốn đảm bảo “gửi tới hệ thống trước hạn là đủ”, cần một điểm tiếp nhận bền vững có xác thực, định danh chống trùng và thời gian server đáng tin cậy. Một timestamp ở load balancer hoặc header client không tự đáp ứng yêu cầu đó.
+If the product wants to guarantee "reaching the system before the deadline is enough," it needs a durable, authenticated intake point with deduplication identifiers and trusted server time. A load balancer timestamp or client header does not satisfy that requirement on its own.
 
-Với API database hoặc framework dùng để lấy thời gian, cần xác định nó trả thời gian tại thời điểm gọi hay thời điểm bắt đầu transaction. Không đặt tên hàm `now()` rồi giả định nó luôn thể hiện thời điểm sau khi đã đợi khóa.
+For database or framework APIs used to read time, verify whether they return time at call time or transaction start time. Do not name a function `now()` and assume it always reflects time after waiting for locks.
 
-### 4.4. Độ chính xác và đồng hồ
+### 4.4. Precision and clocks
 
-Chọn độ chính xác lưu và so sánh nhất quán, chẳng hạn mili giây. Nếu application so sánh nano giây nhưng database làm tròn sang đơn vị khác, hành vi tại biên có thể không đúng với bài kiểm thử.
+Choose consistent storage and comparison precision, such as milliseconds. If the application compares nanoseconds while the database rounds to another unit, boundary behavior may disagree with tests.
 
-Các service cần quy ước nguồn thời gian và giám sát sai lệch đồng hồ phù hợp. Không dùng thời gian còn lại trên giao diện như một bằng chứng authorization. Countdown chỉ là thông tin ước lượng; backend quyết định trên dữ liệu có thẩm quyền.
+Services must standardize time sources and monitor clock skew appropriately. Never use UI remaining-time displays as authorization evidence. Countdowns are merely estimates; the backend decides on authoritative data.
 
-## 5. Khoảng thời gian, ngày theo lịch và ngày làm việc
+## 5. Durations, calendar days, and business days
 
-Ba cách diễn đạt sau khác nhau:
+These three expressions differ:
 
-| Quy tắc | Cách hiểu |
+| Rule | Interpretation |
 |---|---|
-| 14 lần 24 giờ | Cộng một duration cố định vào một instant |
-| Đến cuối ngày thứ 14 ở múi giờ chính sách | Tính theo ngày địa phương, giờ cắt và timezone đã định nghĩa |
-| 14 ngày làm việc | Dùng lịch làm việc, ngày nghỉ và quy tắc đếm được quản lý |
+| 14 times 24 hours | Add a fixed duration to an instant |
+| End of the 14th day in policy timezone | Compute using local date, cutoff time, and defined timezone |
+| 14 business days | Use managed working calendars, holidays, and counting rules |
 
-Nếu chọn lịch địa phương, cần xử lý chuyển ngày, độ dài ngày và thay đổi offset theo quy tắc của múi giờ được hỗ trợ. Không giả định mọi ngày lịch ở mọi nơi đều bằng 24 giờ.
+If choosing local calendar days, handle date rollovers, day lengths, and offset changes per supported timezone rules. Do not assume every calendar day everywhere equals 24 hours.
 
-Nếu chọn ngày làm việc, cần định nghĩa ngày bắt đầu có được tính không, giờ cắt trong ngày và lịch nghỉ nào áp dụng. Cụm “trong ba ngày làm việc” chưa đủ để viết một phép cộng chính xác nếu những dữ liệu này chưa có.
+If choosing business days, define whether the start day counts, daily cutoff time, and which holiday calendar applies. The phrase "within three business days" is insufficient to write an exact addition without those definitions.
 
-Nên lưu:
+Store:
 
 ```text
 timingPolicyVersion
 eligibilityAnchorAt
 anchorSourceRef
-policyTimeZone, nếu chính sách phụ thuộc múi giờ
-businessCalendarVersion, nếu áp dụng lịch làm việc
+policyTimeZone, if policy depends on timezone
+businessCalendarVersion, if business calendar applies
 computedDeadlineAt
 deadlineBoundaryRule
 ```
 
-Lưu deadline đã chốt giúp tránh diễn giải lại đơn cũ bằng cấu hình mới. Nếu thay đổi được phép áp dụng hồi tố, đó phải là quyết định có version và audit riêng.
+Persisting the finalized deadline prevents re-interpreting old orders with new configuration. If changes are allowed to apply retroactively, that must be a separate versioned and audited decision.
 
-## 6. Business invariants về thời gian hoàn tiền
+## 6. Business invariants on refund timing
 
-| Invariant | Cách bảo vệ điển hình |
+| Invariant | Typical protection |
 |---|---|
-| Case mới được xét theo đúng mốc và policy | Deadline server tính, nguồn anchor được xác minh |
-| Replay không làm mới `caseAcceptedAt` hoặc deadline | Idempotency và định danh phạm vi case |
-| Case đã tiếp nhận đúng hạn không bị coi thành case mới vì worker chạy chậm | Lưu quyết định ban đầu và tách các deadline |
-| Phê duyệt hết hạn không được dùng để bắt đầu tác động mới | Kiểm tra thời gian và claim thực thi nguyên tử |
-| Case pending không tự trở thành nghĩa vụ hoàn chắc chắn | State machine cho bằng chứng và phê duyệt |
-| Chỉ thị có thể đã gửi không được mất dấu hoặc giải phóng ngân sách tùy tiện | Operation ID, trạng thái unknown và đối soát |
-| Tổng hoàn đã thành công cộng khoản đang giữ không vượt giới hạn được phép | Ledger và transaction dùng chung giữa các luồng hoàn |
-| Callback đến muộn không bị bỏ qua chỉ vì deadline local đã qua | Áp dụng sự thật tài chính vào đúng operation |
-| Hết hạn công việc không tự xóa nghĩa vụ đã công nhận | Tách nghĩa vụ với chỉ thị thực thi |
+| New cases evaluated against exact anchor and policy | Server-computed deadline, verified anchor source |
+| Replays do not refresh `caseAcceptedAt` or deadline | Idempotency and case scope identifiers |
+| Timely accepted cases are not treated as new due to slow workers | Persist initial decision and separate deadlines |
+| Expired approvals cannot start new effects | Time checks and atomic execution claiming |
+| Pending cases do not automatically become certain refund obligations | State machine for evidence and approval |
+| Possibly dispatched instructions are never lost or arbitrarily released | Operation ID, unknown state, and reconciliation |
+| Succeeded refunds plus reserved amounts never exceed permitted limit | Shared ledger and transactions across refund flows |
+| Late callbacks are not ignored merely because local deadline passed | Apply financial truth to the exact operation |
+| Work expiration does not erase recognized obligations | Separate obligations from execution instructions |
 
-Không có một `if (now < refundDeadline)` nào đủ bảo vệ toàn bộ chuỗi. Từng invariant cần gắn với một điểm quyết định và một cơ chế đồng bộ cụ thể.
+No single `if (now < refundDeadline)` protects the entire chain. Each invariant must bind to a specific decision point and synchronization mechanism.
 
-## 7. Tách refund case, nghĩa vụ và chỉ thị thực thi
+## 7. Separating refund cases, obligations, and execution instructions
 
-### 7.1. Ba đối tượng có tuổi thọ khác nhau
+### 7.1. Three objects with different lifetimes
 
 ```text
 RefundCase
-  Yêu cầu, phạm vi hàng, policy thời gian và bằng chứng.
+  Request, item scope, timing policy, and evidence.
 
 RefundObligation
-  Số tiền được công nhận phải hoàn theo quyết định nghiệp vụ.
+  Amount recognized as owed per business decision.
 
 RefundInstruction
-  Một chỉ thị thực thi khoản hoàn qua phương thức/provider cụ thể.
+  An instruction to execute a refund via a specific method/provider.
 ```
 
-Một case mở đúng hạn có thể bị từ chối sau kiểm tra bằng chứng. Một nghĩa vụ đã được công nhận có thể cần chỉ thị mới nếu chỉ thị chưa gửi hết hạn phê duyệt. Một chỉ thị đã tới provider có thể còn chờ xác minh sau khi lease worker hết hạn.
+A timely case may be rejected after evidence inspection. A recognized obligation may need a new instruction if an unsent instruction's approval expires. An instruction that reached the provider may still await verification after a worker lease expires.
 
-Không dùng chung một cột `expiresAt` cho cả ba đối tượng. Hệ quả của hết hạn cũng khác nhau: ngừng nhận case mới, yêu cầu bổ sung bằng chứng, duyệt lại chỉ thị hoặc chuyển vận hành.
+Do not share one `expiresAt` column across all three objects. Expiration consequences differ too: stop accepting new cases, request additional evidence, re-approve instructions, or escalate to operations.
 
-### 7.2. State machine minh họa cho case
+### 7.2. Illustrative state machine for cases
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING_EVIDENCE: Mở case đúng cửa sổ
-    PENDING_EVIDENCE --> UNDER_REVIEW: Đủ bằng chứng để xét
-    PENDING_EVIDENCE --> REJECTED: Không đáp ứng điều kiện theo policy
-    UNDER_REVIEW --> APPROVED: Công nhận nghĩa vụ hoàn
-    UNDER_REVIEW --> REJECTED: Có quyết định từ chối
-    APPROVED --> CLOSED: Nghĩa vụ được xử lý xong theo policy
+    [*] --> PENDING_EVIDENCE: Open case within window
+    PENDING_EVIDENCE --> UNDER_REVIEW: Sufficient evidence to evaluate
+    PENDING_EVIDENCE --> REJECTED: Conditions unmet per policy
+    UNDER_REVIEW --> APPROVED: Recognize refund obligation
+    UNDER_REVIEW --> REJECTED: Rejection decision
+    APPROVED --> CLOSED: Obligation handled per policy
 ```
 
-`APPROVED` không đồng nghĩa tiền đã vào tài khoản người nhận. `CLOSED` phải có định nghĩa rõ, không được dùng để che một nghĩa vụ hoàn còn tồn.
+`APPROVED` does not mean funds have reached the recipient's account. `CLOSED` must have a clear definition, never used to mask a still-outstanding refund obligation.
 
-### 7.3. State machine minh họa cho chỉ thị
+### 7.3. Illustrative state machine for instructions
 
 ```mermaid
 stateDiagram-v2
-    [*] --> RESERVED: Có nghĩa vụ và phê duyệt thực thi hợp lệ
-    RESERVED --> SUBMISSION_CLAIMED: Claim nguyên tử trước khi gọi provider
-    RESERVED --> CANCELED_BEFORE_SUBMISSION: Hủy trước claim theo policy
-    RESERVED --> REVIEW_REQUIRED: Chỉ thị chưa gửi hết hạn hoặc mất điều kiện
-    SUBMISSION_CLAIMED --> SUBMITTED: Có bằng chứng provider tiếp nhận theo tích hợp
-    SUBMISSION_CLAIMED --> UNKNOWN: Chưa biết tác động bên ngoài
-    SUBMITTED --> SUCCEEDED: Có bằng chứng hoàn thành phù hợp
-    SUBMITTED --> UNKNOWN: Cần đối soát thêm
-    UNKNOWN --> SUCCEEDED: Đối soát xác nhận đã hoàn
-    UNKNOWN --> FAILED_FINAL: Xác nhận kết quả cuối không thực hiện khoản hoàn
+    [*] --> RESERVED: Obligation and valid execution approval exist
+    RESERVED --> SUBMISSION_CLAIMED: Atomic claim before calling provider
+    RESERVED --> CANCELED_BEFORE_SUBMISSION: Cancelled before claim per policy
+    RESERVED --> REVIEW_REQUIRED: Unsent instruction expired or lost conditions
+    SUBMISSION_CLAIMED --> SUBMITTED: Evidence provider accepted per integration
+    SUBMISSION_CLAIMED --> UNKNOWN: External effect unknown
+    SUBMITTED --> SUCCEEDED: Appropriate completion evidence
+    SUBMITTED --> UNKNOWN: Needs further reconciliation
+    UNKNOWN --> SUCCEEDED: Reconciliation confirms refunded
+    UNKNOWN --> FAILED_FINAL: Confirmed final outcome did not execute refund
 ```
 
-Sơ đồ không liệt kê mọi trường hợp của mọi provider. Chỉ dùng `FAILED_FINAL` khi bằng chứng và hợp đồng tích hợp đủ để kết luận; lỗi HTTP hoặc timeout riêng lẻ không tự mang ý nghĩa đó.
+The diagram does not list every provider scenario. Use `FAILED_FINAL` only when evidence and the integration contract suffice to conclude it; isolated HTTP errors or timeouts do not carry that meaning.
 
-## 8. Transaction khi tiếp nhận yêu cầu đúng hạn
+## 8. Transaction when accepting a request on time
 
-### 8.1. Chọn điểm quyết định có thể chứng minh
+### 8.1. Choosing a provable decision point
 
-Trong ví dụ, mở case thực hiện trong một transaction:
+In the example, opening a case executes inside one transaction:
 
-1. Khóa đối tượng hoặc phạm vi hoàn cần xét.
-2. Kiểm tra quyền theo tenant, order và phạm vi hàng.
-3. Giải quyết replay hoặc case đã có trước khi xét case mới.
-4. Lấy `decisionTime` theo nguồn và ngữ nghĩa đã chọn.
-5. Tải policy và anchor có version phù hợp.
-6. Kiểm tra cửa sổ và trạng thái.
-7. Ghi case, quyết định thời gian, idempotency, audit và outbox nếu có.
+1. Lock the target object or refund scope under review.
+2. Check permissions by tenant, order, and item scope.
+3. Resolve replays or existing cases before evaluating a new case.
+4. Obtain `decisionTime` per chosen source and semantics.
+5. Load suitably versioned policy and anchor.
+6. Check window and state.
+7. Write case, timing decision, idempotency, audit, and outbox if applicable.
 
-Nếu transaction rollback, chưa có case được chấp nhận. Không ghi một log độc lập “đã mở đúng hạn” rồi dùng nó như bằng chứng thay cho dữ liệu đã commit.
+If the transaction rolls back, no case was accepted. Do not write a separate log saying "opened on time" and use it as evidence in place of committed data.
 
-### 8.2. Mã giả mở refund case
+### 8.2. Pseudocode for opening a refund case
 
-Đây là mã giả mô tả thứ tự kiểm tra, không phải Java có thể biên dịch trực tiếp:
+This is pseudocode illustrating check ordering, not directly compilable Java:
 
 ```java
 RefundCaseReply openRefundCase(
@@ -320,55 +320,55 @@ RefundCaseReply openRefundCase(
 }
 ```
 
-Những điều cần làm rõ khi hiện thực:
+Details to clarify when implementing:
 
-- `resolveAndValidate` không cho line item của đơn khác, số lượng âm, dòng lặp hoặc phần hàng đã được xử lý sử dụng lại ngoài policy.
-- Phạm vi case phải phản ánh mô hình hủy/hoàn từng phần; không mặc định chỉ một case cho mọi nhu cầu của một order.
-- Request với reason hoặc phạm vi khác không được âm thầm ghi đè case cũ. Hợp đồng có thể trả case hiện có hoặc báo xung đột phù hợp.
-- Ràng buộc duy nhất hoặc khóa nghiệp vụ ngăn hai request cùng chấp nhận một phạm vi không được phép trùng.
-- Khóa order chỉ đủ nếu các bên thay đổi dữ liệu liên quan cùng tôn trọng giao thức. Cần bảo vệ cả anchor, scope hoặc version phụ thuộc theo mô hình thực tế.
-- Nếu unique conflict làm transaction lỗi, rollback và đọc lại theo giao thức của database; không tiếp tục transaction đã hỏng.
+- `resolveAndValidate` disallows line items from other orders, negative quantities, duplicate lines, or already-processed item portions reused outside policy.
+- Case scope must reflect partial cancellation/refund models; do not assume only one case per order for all needs.
+- Requests with different reasons or scopes must not silently overwrite an old case. Contracts may return the existing case or report an appropriate conflict.
+- Unique constraints or business locks prevent two requests from both accepting a scope where duplicates are disallowed.
+- Locking only the order suffices only if all parties modifying related data respect the same protocol. Protect anchors, scopes, or dependent versions per actual model.
+- If a unique conflict aborts the transaction, roll back and re-read per database protocol; never continue a broken transaction.
 
-## 9. Retry không được tạo lại thời gian
+## 9. Retries must not regenerate time
 
-### 9.1. Cùng ý định giữ nguyên quyết định ban đầu
+### 9.1. Same intent preserves the original decision
 
-Giả sử case được chấp nhận lúc `02:59:59Z`, deadline là `03:00:00Z`, nhưng phản hồi bị mất. Client retry cùng key lúc `03:01:00Z`.
+Suppose a case was accepted at `02:59:59Z`, deadline is `03:00:00Z`, yet the response was lost. The client retries with the same key at `03:01:00Z`.
 
-Sau khi kiểm tra quyền hiện tại và fingerprint, server trả kết quả đã lưu. Không xét đây là yêu cầu mới quá hạn và không tạo case mới có `caseAcceptedAt = 03:01:00Z`.
+After verifying current permissions and fingerprint, the server returns the saved result. Do not evaluate this as a new late request, and do not create a new case with `caseAcceptedAt = 03:01:00Z`.
 
-Phản hồi idempotency có thể là bản phản hồi ban đầu. Client đọc endpoint trạng thái để biết case hiện tại đã tới bước nào. Cần mô tả rõ hợp đồng đó.
+The idempotency response can be the initial response. Clients read the status endpoint to see which step the current case has reached. Document that contract clearly.
 
-### 9.2. Key mới không khởi động lại cửa sổ
+### 9.2. New keys do not restart the window
 
-Người dùng có thể cố tình gửi key mới mỗi lần, đổi reason hoặc đóng/mở lại yêu cầu. Thời hạn vẫn dựa trên anchor và policy của phạm vi gốc, trừ khi có nghiệp vụ mới thật sự được định nghĩa.
+Users may intentionally send a new key each time, change the reason, or close/reopen requests. Deadlines still rely on the anchor and policy of the original scope, unless a genuinely new business flow is defined.
 
-Không tính `caseDeadlineAt = now + 14 ngày` mỗi lần người dùng mở màn hình hoặc retry. Cũng không cho một sự kiện giao lặp tự tạo anchor mới để kéo dài deadline.
+Do not calculate `caseDeadlineAt = now + 14 days` every time a user opens the screen or retries. Also do not let repeated delivery events generate a new anchor to extend the deadline.
 
-### 9.3. Chờ bằng chứng không phải chờ vô hạn theo mặc định
+### 9.3. Awaiting evidence does not mean waiting forever by default
 
-Nếu policy có `evidenceDeadlineAt`, lưu mốc đó lúc cần chốt và định nghĩa quyền gia hạn. Retry hoặc upload lại cùng bằng chứng không tự làm mới hạn.
+If policy has `evidenceDeadlineAt`, persist that milestone when finalizing and define extension authority. Retrying or re-uploading the same evidence does not automatically refresh the deadline.
 
-Khi hết hạn, chuyển case theo quy tắc đã định nghĩa và ghi quyết định. Không suy ra mọi case đã mở đúng hạn đều phải được hoàn dù điều kiện bằng chứng chưa từng đáp ứng.
+Upon expiration, transition the case per defined rules and record the decision. Do not assume every case opened on time must be refunded even if evidence conditions were never met.
 
-## 10. Từ nghĩa vụ được duyệt đến thời điểm gửi provider
+## 10. From approved obligation to provider dispatch time
 
-### 10.1. Kiểm tra điều kiện hiện tại mà không xóa quyết định quá khứ
+### 10.1. Check current conditions without erasing past decisions
 
-Khi phê duyệt thực thi, backend cần kiểm tra:
+When approving execution, the backend must check:
 
-- Case đã được tiếp nhận theo policy phù hợp và chưa có quyết định kết thúc không cho thực hiện.
-- Bằng chứng bắt buộc đã được xác nhận và không bị thay đổi ngoài quy trình.
-- Người duyệt có quyền với payment/case và không vi phạm điều kiện phân tách nhiệm vụ nếu policy yêu cầu.
-- Số tiền, currency, phương thức hoàn và tài khoản thanh toán gốc được xác định từ server.
-- Các khoản hoàn trước hoặc đang thực hiện đã được tính vào ngân sách.
-- Phê duyệt và điều kiện provider còn phù hợp cho việc lập chỉ thị.
+- The case was accepted under the appropriate policy and has no terminal decision disallowing execution.
+- Mandatory evidence is confirmed and not altered out of process.
+- The approver has permission for the payment/case and does not violate separation-of-duties conditions if policy requires them.
+- Amount, currency, refund method, and original payment account are determined server-side.
+- Prior or in-flight refunds are accounted for in the budget.
+- Approval and provider conditions remain suitable for creating an instruction.
 
-Đây là kiểm tra điều kiện thực thi mới, không phải cố ý chạy lại cửa sổ mở case cũ bằng `now` mới.
+This checks new execution conditions, rather than intentionally re-running the old case-opening window against a new `now`.
 
-### 10.2. Claim thực thi và hết hạn phê duyệt phải cạnh tranh nguyên tử
+### 10.2. Execution claiming and approval expiration must contend atomically
 
-Một thao tác claim có thể dùng khóa hàng hoặc cập nhật có điều kiện. SQL sau chỉ minh họa:
+A claim operation may use row locking or a conditional update. The SQL below is illustrative only:
 
 ```sql
 UPDATE refund_instruction
@@ -382,116 +382,116 @@ WHERE tenant_id = :trusted_tenant_id
   AND version = :expected_version;
 ```
 
-Phải kiểm tra có đúng một hàng cập nhật. Các điều kiện khác như lịch gửi, ràng buộc provider và ngân sách cũng cần được bảo vệ trong giao thức thực tế; câu SQL này riêng lẻ không phải một bộ máy hoàn tiền đầy đủ.
+Verify exactly one row was updated. Other conditions such as dispatch schedules, provider constraints, and budgets must also be protected in the actual protocol; this SQL alone is not a complete refund engine.
 
-Luồng hủy hoặc đưa chỉ thị hết hạn sang review phải cạnh tranh trên cùng state/version. Nếu worker đã claim trước, không được xử lý như chỉ thị chắc chắn chưa có khả năng gửi.
+Cancellation or moving expired instructions to review must contend on the same state/version. If a worker claimed first, it must not be treated as an instruction guaranteed not to have dispatched.
 
-### 10.3. Nêu rõ phê duyệt có hiệu lực tới bước nào
+### 10.3. Specify up to which step an approval remains valid
 
-Cần chọn ngữ nghĩa: phê duyệt cho phép claim trước hạn, hay yêu cầu một điểm thực thi khác cũng phải trước hạn. Trong ví dụ, nó cho phép chấp nhận ý định gửi trước hạn. Chỉ thị sau claim vẫn chịu giới hạn gửi và kiểm soát độ trễ riêng.
+Choose the semantics: does approval permit claiming before the deadline, or require another execution point to also occur before the deadline. In the example, it permits accepting dispatch intent before the deadline. Post-claim instructions remain subject to dispatch limits and separate staleness controls.
 
-Nếu worker bị dừng lâu sau claim, không coi phê duyệt cũ là quyền gửi vô hạn. Có thể có `latestStartAt` hoặc điều kiện kiểm tra trước phát lệnh. Khi không còn an toàn để gửi, chuyển xử lý phù hợp mà không tự giải phóng một tác động chưa rõ.
+If a worker stalls long after claiming, do not treat an old approval as an unlimited right to send. You can enforce `latestStartAt` or pre-dispatch checks. When sending is no longer safe, transition appropriately without automatically releasing an unclear effect.
 
-Không thể bảo đảm provider nhận request trước một mốc tuyệt đối chỉ bằng việc đọc đồng hồ local trước khi gọi HTTP. Độ trễ mạng và xử lý ngoài hệ thống cần được tính trong thiết kế, cùng bằng chứng tiếp nhận và hành vi khi sát hạn.
+You cannot guarantee the provider receives a request before an absolute timestamp solely by reading a local clock before making an HTTP call. Network latency and external processing must be factored into the design, alongside receipt evidence and near-deadline behavior.
 
-## 11. Ngân sách hoàn tiền trong lúc chờ
+## 11. Refund budget while pending
 
-Với một payment và currency, đặt:
+For a payment and currency, let:
 
 ```text
-C = tổng capture đã xác nhận có thể dùng để hoàn
-S = tổng refund đã thành công
-R = tổng tiền đang giữ cho các chỉ thị hoàn chưa kết thúc,
-    bao gồm các thao tác chưa rõ kết quả
+C = total verified captures available for refunding
+S = total succeeded refunds
+R = total amount reserved for unfinalized refund instructions,
+    including unknown-outcome operations
 
 available = C - S - R
 S + R <= C
 ```
 
-Lập chỉ thị mới cần đồng thời đáp ứng số tiền được công nhận theo case và ngân sách còn lại. Mọi luồng hoàn như trả hàng, hủy đơn và hỗ trợ thủ công phải dùng chung cơ chế giới hạn phù hợp.
+Creating a new instruction must simultaneously satisfy the case's recognized amount and remaining budget. All refund flows such as returns, order cancellations, and manual support must share an appropriate limiting mechanism.
 
-Ví dụ:
+Example:
 
 ```text
-Đã capture:                        480.000 VND
-Đã hoàn thành công:                  80.000 VND
-Chỉ thị đang UNKNOWN:               100.000 VND
-Ngân sách chưa bị sử dụng/giữ:       300.000 VND
+Captured:                           480,000 VND
+Succeeded refunds:                   80,000 VND
+Instruction in UNKNOWN:             100,000 VND
+Unclaimed/unreserved budget:        300,000 VND
 ```
 
-Không cho hoàn mới `400.000 VND` bằng cách coi chỉ thị unknown là hết hạn và cộng `100.000 VND` trở lại. Provider có thể đã hoàn khoản đó.
+Do not grant a new `400,000 VND` refund by treating the unknown instruction as expired and adding `100,000 VND` back. The provider may already have refunded that amount.
 
-Khi một refund thành công, chuyển phần tương ứng từ `R` sang `S` trong cùng transaction; không vừa giữ trong `R` vừa cộng `S` mà không kết thúc reservation. Khi có bằng chứng kết thúc chắc chắn không hoàn, mới xử lý giải phóng theo policy.
+When a refund succeeds, move the corresponding portion from `R` to `S` in the same transaction; do not both keep it in `R` and add to `S` without closing the reservation. Release per policy only when conclusive evidence confirms no refund occurred.
 
-Ngân sách local không được dùng để che giao dịch thực tế. Nếu phát hiện provider đã hoàn ngoài dự kiến hoặc vượt giới hạn vì một đường thực thi khác, vẫn ghi nhận sự thật và đưa vào đối soát; không bỏ callback để công thức trông đúng.
+Local budgets must not be used to hide actual transactions. If a provider is discovered to have refunded unexpectedly or exceeded limits due to another execution path, still record reality and escalate to reconciliation; do not drop callbacks just to make the formula look right.
 
-## 12. Timeout, lease và callback đến muộn
+## 12. Timeouts, leases, and late callbacks
 
-### 12.1. Lease hết hạn không có nghĩa provider chưa làm
+### 12.1. Lease expiration does not mean the provider has not acted
 
-Worker A có thể gửi refund rồi mất kết nối. Lease của A hết hạn, worker B nhận công việc. Nếu B tạo operation mới và gửi lại, khách có thể nhận hai khoản hoàn.
+Worker A might send a refund and lose connectivity. A's lease expires, and worker B picks up the job. If B creates a new operation and resends, the customer could receive two refunds.
 
-Lease điều phối quyền xử lý local. Nó không tự thu hồi request đã tới provider và không chứng minh tác động chưa xảy ra.
+Leases coordinate local processing rights. They do not revoke requests that already reached the provider and do not prove the effect did not occur.
 
-Retry cùng nghĩa vụ phải giữ định danh như `refundOperationId`, amount, currency và phương thức đích đã được chấp nhận. Nếu provider hỗ trợ idempotency, dùng lại key theo hợp đồng tích hợp. Nếu không có chống trùng hoặc tra cứu đủ tin cậy, chuyển đối soát thay vì tự gửi lại thao tác chưa biết kết quả.
+Retries of the same obligation must preserve identifiers such as `refundOperationId`, amount, currency, and accepted destination method. If the provider supports idempotency, reuse the key per integration contract. If reliable deduplication or lookup is unavailable, escalate to reconciliation instead of blindly resending an unknown-outcome operation.
 
-### 12.2. Không giải phóng ngân sách vì job quá tuổi
+### 12.2. Do not release budget because a job aged out
 
-Tác vụ có thể bị hệ thống scheduler đánh dấu hết hạn hoặc chuyển hàng đợi lỗi. Đó là trạng thái xử lý công việc, không phải bằng chứng refund đã thất bại cuối cùng.
+A task may be marked expired by a scheduler or moved to a dead-letter queue. That is a job-processing status, not proof the refund failed finally.
 
-Nếu tác động có thể đã gửi, giữ nghĩa vụ và ngân sách phù hợp, ghi trạng thái chưa rõ và đối soát. Muốn giải phóng sau lỗi cần bằng chứng rằng thao tác không còn có thể tạo khoản hoàn theo hợp đồng provider.
+If the effect may have been sent, preserve the obligation and appropriate budget, record unknown status, and reconcile. Releasing after failure requires evidence that the operation can no longer produce a refund under the provider contract.
 
-### 12.3. Hủy an toàn trước gửi cần hàng rào thực sự
+### 12.3. Safe cancellation before dispatch requires a real barrier
 
-Nếu chỉ thị vẫn ở `RESERVED` và luồng hủy thắng cập nhật nguyên tử trước worker claim, có thể hủy chỉ thị chưa gửi theo policy và xử lý reservation tương ứng.
+If the instruction is still in `RESERVED` and cancellation wins the atomic update before worker claim, the unsent instruction can be cancelled per policy and the reservation handled accordingly.
 
-Nếu một worker cũ đã có quyền thực thi, chỉ đổi cờ trong bảng hoặc hết lease không đủ. Cần chứng minh worker đó không còn được phát lệnh theo giao thức đang áp dụng. Fencing token chỉ bảo vệ nơi thực thi nếu bên đó thực sự kiểm tra token; nó không tự vô hiệu hóa một HTTP request đã phát ra.
+If an old worker already held execution authority, merely flipping a table flag or letting the lease expire is insufficient. Prove that worker can no longer issue commands under the active protocol. A fencing token protects only the target resource if that side actually validates the token; it does not invalidate an already-sent HTTP request.
 
-### 12.4. Callback sau deadline vẫn có thể là sự thật
+### 12.4. Callbacks after deadlines can still be reality
 
-Nếu callback xác thực báo refund đã thành công sau `approvalExpiresAt` hoặc `customerPromiseDueAt`, không bỏ qua chỉ vì local đã quá hạn.
+If an authenticated callback reports refund success after `approvalExpiresAt` or `customerPromiseDueAt`, do not ignore it merely because local deadlines passed.
 
-Ánh xạ tới đúng operation, đối chiếu số tiền/currency/phạm vi provider, dedup theo giao dịch hoàn thực tế và cập nhật ledger. Việc có dấu hiệu thực thi muộn cần audit và điều tra, nhưng không thay đổi sự thật tiền đã được chuyển theo bằng chứng.
+Map to the right operation, cross-check amount/currency/provider scope, deduplicate by actual refund transaction, and update the ledger. Signs of late execution require audit and investigation, yet do not alter the fact that funds moved per evidence.
 
-Một callback thất bại cũ không được ghi đè thành công đã xác nhận. Nếu thông tin mâu thuẫn, tra cứu và đối soát thay vì chọn thông điệp đến sau.
+A stale failure callback must not overwrite confirmed success. If information conflicts, query and reconcile rather than picking whichever message arrived last.
 
-## 13. Ràng buộc của payment, provider và phương thức hoàn
+## 13. Payment, provider, and refund-method constraints
 
-### 13.1. Chưa capture có thể cần nghiệp vụ khác
+### 13.1. Uncaptured funds may require a different business operation
 
-Nếu tiền chỉ mới được authorization, thao tác phù hợp có thể là hủy authorization theo khả năng tích hợp, không phải tạo một refund như với khoản đã capture.
+If funds are only authorized, the right operation may be voiding the authorization per integration capabilities, not creating a refund as for captured funds.
 
-Không giả định mọi provider bắt buộc chờ settlement mới được hoàn, cũng không giả định mọi payment vừa capture đều hoàn được ngay. Điều kiện và cửa sổ kỹ thuật phải lấy từ hợp đồng của tích hợp cụ thể, được mô hình hóa thành policy hoặc capability đáng tin cậy.
+Do not assume every provider requires waiting for settlement before refunding, nor assume every freshly captured payment is immediately refundable. Technical conditions and windows must come from the specific integration's contract, modeled as trusted policies or capabilities.
 
-Capture có thể tới muộn sau khi đơn hủy. Khi đó ghi nhận khoản thu thực tế và lập nghĩa vụ xử lý phù hợp; không coi “chưa có tiền ở thời điểm hủy” là bằng chứng không bao giờ cần hoàn.
+Captures may arrive late after order cancellation. Record the actual collection and create an appropriate handling obligation; do not treat "no money at cancellation time" as proof no refund will ever be needed.
 
-### 13.2. Hạn gửi provider khác quyền yêu cầu hoàn của khách
+### 13.2. Provider dispatch deadlines differ from customer request rights
 
-Khách có thể có một case được chấp nhận hợp lệ, trong khi phương thức gốc không còn cho phép gửi refund theo đường kỹ thuật thông thường. Không tự kết luận nghĩa vụ biến mất.
+A customer may have a validly accepted case while the original method no longer allows dispatching a refund via normal technical rails. Do not automatically conclude the obligation disappeared.
 
-Cần chuyển sang quy trình xử lý được phê duyệt, có xác minh người nhận và chống trùng. Không cho khách tự đổi tài khoản đích bằng một trường request rồi giải ngân thiếu kiểm soát.
+Route to an approved handling workflow with beneficiary verification and duplicate prevention. Do not let customers swap the destination account via a request field and disburse funds unchecked.
 
-Nếu có `providerLatestSubmitAt`, hệ thống phải tính lịch xử lý, cảnh báo và giới hạn retry phù hợp. Một khoảng đệm vận hành có thể giảm rủi ro sát hạn, nhưng không phải bảo đảm tuyệt đối về thời điểm nhận bên ngoài.
+If `providerLatestSubmitAt` exists, calculate processing schedules, alerts, and retry caps appropriately. An operational buffer reduces near-cutoff risk, yet is not an absolute guarantee of external receipt time.
 
-### 13.3. Tách thời gian provider xử lý và tiền khả dụng cho khách
+### 13.3. Separating provider processing time from customer fund availability
 
-Một provider có thể phân biệt tiếp nhận lệnh, hoàn tất xử lý và các mốc khác. Chỉ hiển thị điều mà bằng chứng thực sự hỗ trợ.
+A provider may distinguish command acceptance, processing completion, and other milestones. Display only what evidence actually supports.
 
-Ví dụ, `SUBMITTED` có thể được diễn đạt là “đã gửi yêu cầu hoàn”; `SUCCEEDED` cần định nghĩa theo tích hợp. Không dùng trạng thái này để tuyên bố “tiền đã vào tài khoản của bạn” nếu hệ thống không có dữ liệu chứng minh mốc đó.
+For example, `SUBMITTED` can be phrased as "refund request submitted"; `SUCCEEDED` must be defined per integration. Never use this status to claim "money is in your account" if the system lacks data proving that milestone.
 
-Cam kết vận hành hoặc ước lượng phải nêu rõ mốc bắt đầu và cách tính. Nếu đã quá hẹn, mở xử lý hỗ trợ và đối soát; không gửi refund thứ hai chỉ vì khách chưa thấy tiền.
+Operational commitments or estimates must clearly state their starting anchor and calculation method. If overdue, open support handling and reconciliation; never issue a second refund merely because the customer has not yet seen the money.
 
-## 14. Quyền ngoại lệ và audit thời gian
+## 14. Exception permissions and timing audits
 
-### 14.1. Ngoại lệ không phải sửa đồng hồ
+### 14.1. Exceptions do not mean editing the clock
 
-Nếu chính sách cho phép nhân viên nhận case muộn, dùng quyền và lệnh riêng, chẳng hạn `refund.case.accept_late`. Ghi quyết định ngoại lệ, actor, lý do, approval và phạm vi cụ thể.
+If policy allows staff to accept late cases, use a dedicated permission and command, such as `refund.case.accept_late`. Record the exception decision, actor, reason, approval, and specific scope.
 
-Không sửa `caseAcceptedAt` về quá khứ để giả vờ yêu cầu đúng hạn. Không sửa mốc giao hàng hoặc version policy chỉ để qua một điều kiện.
+Do not edit `caseAcceptedAt` into the past to pretend the request was on time. Do not edit delivery anchors or policy versions just to pass a check.
 
-Quyền chấp nhận case muộn không tự cho phép hoàn vượt tiền đã thu, đổi người nhận tiền hoặc bỏ qua trạng thái provider chưa rõ. Những invariant đó cần bảo vệ riêng.
+Permission to accept a late case does not authorize refunding past collected funds, changing recipients, or bypassing unknown provider states. Those invariants require separate protection.
 
-### 14.2. Dữ liệu cần truy vết
+### 14.2. Data to trace
 
 ```text
 tenantId, orderId, refundScopeId, refundCaseId
@@ -505,31 +505,31 @@ amount, currency, reservationId, providerRefundId
 decision, reasonCode, stateBefore, stateAfter, version
 ```
 
-Không phải mọi event đều có tất cả trường. Ghi rõ nguồn từng mốc và phân biệt thời điểm provider nói sự kiện xảy ra với thời điểm ứng dụng nhận được thông điệp.
+Not every event carries all fields. Explicitly note each milestone's source and distinguish when the provider says an event occurred from when the application received the message.
 
-Audit phải cùng transaction với quyết định quan trọng khi cùng phạm vi dữ liệu, hoặc có cơ chế bền vững tương đương được xác định. Không ghi secret, token hoặc toàn bộ dữ liệu phương tiện thanh toán vào audit.
+Audits must share transactions with critical decisions when within the same data scope, or have an equivalent defined durability mechanism. Do not log secrets, tokens, or full payment instrument data into audits.
 
-## 15. Hợp đồng API và trải nghiệm người dùng
+## 15. API contracts and user experience
 
-Một luồng API có thể tách:
+An API flow may separate:
 
 ```text
 POST /orders/{orderId}/refund-cases
-  -> mở case và trả quyết định tiếp nhận
+  -> open case and return intake decision
 
 POST /refund-cases/{caseId}/evidence
-  -> bổ sung bằng chứng theo hạn và quyền tương ứng
+  -> supplement evidence per deadline and permissions
 
 POST /refund-cases/{caseId}/approvals
-  -> lệnh có quyền để công nhận nghĩa vụ/duyệt thực thi
+  -> authorized command to recognize obligation/approve execution
 
 GET /refund-cases/{caseId}
-  -> đọc case, nghĩa vụ và tiến độ xử lý được phép xem
+  -> read case, obligation, and viewable processing progress
 ```
 
-Mọi endpoint cần kiểm tra tenant và quyền đối với đối tượng. Biết `caseId` hoặc `refundOperationId` không phải quyền đọc hoặc thực thi.
+Every endpoint must check tenant and object-level permissions. Knowing `caseId` or `refundOperationId` does not grant read or execute access.
 
-Một phản hồi mở case có thể là:
+An open-case response might be:
 
 ```json
 {
@@ -541,181 +541,181 @@ Một phản hồi mở case có thể là:
 }
 ```
 
-Không diễn đạt là “đã hoàn tiền” chỉ vì case được mở. Nếu cần trả deadline bằng chứng hoặc tiến độ provider, dùng trường riêng với ngữ nghĩa rõ.
+Do not phrase this as "refunded" merely because the case opened. If returning evidence deadlines or provider progress, use separate fields with clear semantics.
 
-Mã lỗi nghiệp vụ minh họa:
+Illustrative business error codes:
 
-- `REFUND_CASE_TOO_EARLY`: chưa có mốc bắt đầu hoặc chưa tới cửa sổ được phép.
-- `REFUND_CASE_DEADLINE_PASSED`: yêu cầu mới không đáp ứng hạn tiếp nhận.
-- `REFUND_EVIDENCE_REQUIRED`: còn thiếu điều kiện để xét nghĩa vụ.
-- `REFUND_APPROVAL_EXPIRED`: cần xử lý phê duyệt thực thi lại.
-- `REFUND_OPERATION_UNRESOLVED`: còn thao tác có thể đã tác động bên ngoài.
-- `REFUND_PROVIDER_WINDOW_UNAVAILABLE`: chưa thể dùng đường thực thi được yêu cầu.
-- `REFUND_BUDGET_CONFLICT`: ngân sách hiện tại không đáp ứng.
+- `REFUND_CASE_TOO_EARLY`: start anchor not yet present or window not yet open.
+- `REFUND_CASE_DEADLINE_PASSED`: new request missed intake deadline.
+- `REFUND_EVIDENCE_REQUIRED`: conditions still missing to evaluate obligation.
+- `REFUND_APPROVAL_EXPIRED`: execution re-approval handling required.
+- `REFUND_OPERATION_UNRESOLVED`: an operation with possible external effect still exists.
+- `REFUND_PROVIDER_WINDOW_UNAVAILABLE`: requested execution rail unavailable.
+- `REFUND_BUDGET_CONFLICT`: current budget insufficient.
 
-Lỗi phải giúp người có quyền biết bước tiếp theo mà không lộ thông tin payment của khách khác. Nút bấm và countdown hỗ trợ trải nghiệm; backend vẫn kiểm tra toàn bộ quy tắc khi nhận request trực tiếp.
+Errors should help authorized users know the next step without leaking other customers' payment info. Buttons and countdowns aid UX; the backend still checks all rules on direct requests.
 
-## 16. Kiểm thử các tình huống tấn công thời gian
+## 16. Testing timing attack scenarios
 
-### 16.1. Ma trận tình huống
+### 16.1. Scenario matrix
 
-| Tình huống | Cách thử | Kết quả cần chứng minh |
+| Scenario | Test approach | Outcome to prove |
 |---|---|---|
-| Chưa tới cửa sổ | Mở case trước anchor hợp lệ | Không được chấp nhận như đã đủ điều kiện thời gian |
-| Trước deadline | Đặt clock ngay trước mốc theo độ chính xác đã chọn | Case mới được xét đúng quy tắc đầu cuối |
-| Đúng deadline | `decisionTime == caseDeadlineAt` | Bị từ chối trong ví dụ dùng đầu cuối loại trừ |
-| Sau deadline | Mở case mới khi đã quá hạn | Không cho lùi ngày bằng request |
-| Giờ client sai | Đổi timezone hoặc đồng hồ thiết bị | Không ảnh hưởng nguồn quyết định backend |
-| Giả mốc giao | Gửi `deliveredAt` hoặc callback chưa xác thực | Không tạo anchor có thẩm quyền |
-| Sự kiện giao lặp | Replay cùng sự kiện | Không làm mới anchor hoặc deadline |
-| Chờ khóa qua hạn | Request đến sớm, được xét muộn | Hành vi khớp chính sách điểm quyết định đã công bố |
-| API clock có ngữ nghĩa khác | Transaction bắt đầu trước hạn, đợi khóa tới sau | Không vô tình dùng thời gian cũ nếu policy yêu cầu thời điểm sau khóa |
-| Retry sau deadline | Replay key đã commit trước hạn | Trả case cũ sau kiểm tra quyền, không tạo lại thời gian |
-| Key mới cùng phạm vi | Gửi lại sau hạn bằng key khác | Không kéo dài cửa sổ hoặc chấp nhận trùng |
-| Bằng chứng tới sau hạn mở case | Case đúng hạn, kiểm tra sau đó | Không xét như case mới; vẫn kiểm tra hạn bằng chứng riêng nếu có |
-| Hạn bằng chứng hết | Upload lại để làm mới thời gian | Không tự gia hạn ngoài policy |
-| Policy cấu hình đổi | Đổi thời lượng sau khi case được mở | Không âm thầm diễn giải lại quyết định đã chốt |
-| Lịch địa phương | Đổi ngày, offset hoặc lịch nghỉ trong fixture | Tính theo đúng loại chính sách, không lẫn duration với ngày làm việc |
-| Phê duyệt hết hạn | Worker claim tại hoặc sau mốc loại trừ | Không bắt đầu tác động mới bằng approval hết hiệu lực |
-| Hủy đua claim | Chạy đồng thời cancel và claim | Một transition thắng; không vừa giải phóng ngân sách vừa cho gửi |
-| Lease hết sau gửi | Dừng worker sau khi provider nhận | Không tạo operation mới hoặc giải phóng ngân sách chỉ vì lease |
-| Callback muộn | Provider success sau deadline local | Ghi nhận sự thật đúng operation, không bỏ callback |
-| Callback trùng/sai thứ tự | Giao nhiều lần và đảo lịch | Không hoàn trùng, không ghi đè success bằng trạng thái cũ |
-| Hai luồng cùng hoàn | Hỗ trợ và case cùng giữ ngân sách | Tổng đã hoàn và đang giữ không vượt giới hạn chấp nhận |
-| Provider sắp hết cửa sổ | Hàng đợi chậm, retry sát hạn | Có kiểm soát gửi/review, không tuyên bố chắc chắn đã hoàn |
-| Khách chưa thấy tiền | Báo chậm sau provider success | Đối soát và hỗ trợ, không tự hoàn lần hai |
-| Chéo quyền | Dùng case/payment người khác | Không đọc hoặc sửa timeline, không gửi refund |
-| Ngoại lệ thủ công | Nhân viên chấp nhận case muộn | Có quyền và audit, không backdate hoặc vượt invariant tiền |
+| Before window opens | Open case before valid anchor | Not accepted as timing-eligible |
+| Before deadline | Set clock just before cutoff at chosen precision | New case evaluated per boundary rule |
+| Exactly at deadline | `decisionTime == caseDeadlineAt` | Rejected in example using exclusive upper bound |
+| After deadline | Open new case past deadline | Cannot backdate via request |
+| Wrong client clock | Change timezone or device clock | Does not affect backend decision source |
+| Spoofed delivery anchor | Send `deliveredAt` or unauthenticated callback | Does not create authoritative anchor |
+| Duplicate delivery event | Replay same event | Does not refresh anchor or deadline |
+| Waiting for lock past deadline | Request arrives early, evaluated late | Behavior matches published decision-point policy |
+| Clock API with different semantics | Transaction starts before deadline, waits for lock past it | Does not accidentally use stale time if policy requires post-lock time |
+| Retry after deadline | Replay key committed before deadline | Returns old case after permission check, does not regenerate time |
+| New key for same scope | Resubmit after deadline with different key | Does not extend window or accept duplicate |
+| Evidence arrives after case deadline | Timely case, verified afterward | Not evaluated as a new case; separate evidence deadline checked if present |
+| Evidence deadline expires | Re-upload to refresh timestamp | Does not auto-extend outside policy |
+| Policy config changes | Change duration after case opened | Does not silently re-interpret finalized decision |
+| Local calendar | Change dates, offsets, or holidays in fixtures | Computed per exact policy type, not mixing durations with business days |
+| Expired approval | Worker claims at or after exclusive boundary | Does not start new effect with expired approval |
+| Cancel vs claim race | Run cancel and claim concurrently | One transition wins; never both releases budget and allows send |
+| Lease expires after send | Stop worker after provider receives | Does not create new operation or release budget due to lease |
+| Late callback | Provider success after local deadline | Fact recorded on exact operation, callback not dropped |
+| Duplicate/out-of-order callbacks | Deliver repeatedly and out of order | No duplicate refund, no overwriting success with stale state |
+| Two refund flows concurrently | Support and case both reserve budget | Refunded plus reserved never exceeds accepted limit |
+| Provider window nearly closed | Slow queue, retries near cutoff | Controlled send/review, no false claim of confirmed refund |
+| Customer hasn't seen money | Reports delay after provider success | Reconcile and support, never auto-refund a second time |
+| Cross-permission | Use another person's case/payment | Cannot read or alter timeline, cannot send refund |
+| Manual exception | Staff accepts late case | Authorized and audited, no backdating or breaching money invariants |
 
-### 16.2. Dùng clock và lịch giả lập
+### 16.2. Using simulated clocks and calendars
 
-Inject một clock có thể điều khiển trong kiểm thử. Không sửa đồng hồ hệ thống production và không chờ 14 ngày thực để kiểm tra một deadline.
+Inject a controllable clock in tests. Never alter production system clocks and never wait 14 real days to test a deadline.
 
-Một kịch bản tối thiểu:
+A minimal scenario:
 
 ```text
 anchor = T0
-deadline = T0 + 14 lần 24 giờ
+deadline = T0 + 14 times 24 hours
 
-clock = deadline - một đơn vị chính xác được lưu
-  -> mở case A, commit thành công
+clock = deadline - one stored precision unit
+  -> open case A, commits successfully
 
 clock = deadline
-  -> replay key của A: nhận kết quả cũ
-  -> mở case mới ở phạm vi chưa có case: bị từ chối theo policy
+  -> replay A's key: receives old result
+  -> open new case on unused scope: rejected per policy
 
-clock = deadline + một ngày
-  -> xác minh bằng chứng A: xét trạng thái và hạn bằng chứng của A,
-     không chạy điều kiện mở case mới thay cho điều kiện đó
+clock = deadline + one day
+  -> verify A's evidence: evaluates A's state and evidence deadline,
+     does not run new-case-opening check in its place
 ```
 
-Với lịch ngày làm việc, tạo fixture cho ngày nghỉ, giờ cắt và múi giờ được hỗ trợ. Kiểm tra deadline đã lưu không bị diễn giải lại ngoài chủ đích khi thay version lịch.
+For business-day calendars, create fixtures for holidays, daily cutoffs, and supported timezones. Verify stored deadlines are not unintentionally re-interpreted when calendar versions change.
 
-### 16.3. Điều khiển lịch chạy đồng thời
+### 16.3. Controlling concurrent schedules
 
-Dùng barrier/latch để worker và lệnh hủy cùng tới bước claim:
+Use barriers/latches so the worker and cancel command hit the claim step together:
 
 ```text
-Lịch A - Hủy trước claim:
-  1. Cancel thắng transition RESERVED -> CANCELED_BEFORE_SUBMISSION.
-  2. Worker cập nhật có điều kiện thất bại.
-  3. Không phát request provider cho chỉ thị đó.
+Schedule A - Cancel before claim:
+  1. Cancel wins transition RESERVED -> CANCELED_BEFORE_SUBMISSION.
+  2. Worker conditional update fails.
+  3. No provider request dispatched for that instruction.
 
-Lịch B - Claim trước hủy:
-  1. Worker thắng RESERVED -> SUBMISSION_CLAIMED.
-  2. Cancel không còn được xử lý như chắc chắn chưa gửi.
-  3. Không giải phóng ngân sách tùy tiện; điều phối kết quả theo giao thức.
+Schedule B - Claim before cancel:
+  1. Worker wins RESERVED -> SUBMISSION_CLAIMED.
+  2. Cancel can no longer be treated as guaranteed unsent.
+  3. Budget not arbitrarily released; outcome coordinated per protocol.
 ```
 
-Thêm provider giả lập có điểm dừng trước nhận request, sau thực hiện và trước trả phản hồi. Restart worker và cho callback tới sau khi job đã bị scheduler đánh dấu quá tuổi để kiểm tra đường khôi phục.
+Add a simulated provider with pause points before receiving requests, after executing, and before returning responses. Restart workers and deliver callbacks after the scheduler marked the job aged-out to test recovery paths.
 
-### 16.4. Assertion phải kiểm tra tiền và quyết định thời gian
+### 16.4. Assertions must check money and timing decisions
 
-Ngoài HTTP status, kiểm tra:
+Beyond HTTP status, verify:
 
-- Anchor, deadline, policy version và `caseAcceptedAt` đã được chốt đúng.
-- Retry không tăng số case hoặc làm mới timeline ngoài quy tắc.
-- Một phạm vi hàng và nghĩa vụ không bị sử dụng trùng.
-- Chỉ thị được claim trong điều kiện approval hợp lệ đã định nghĩa.
-- Không có provider operation mới chỉ vì timeout hoặc lease hết hạn.
-- Ledger và ngân sách đúng trước/sau callback lặp, muộn hoặc mâu thuẫn.
-- Case pending, nghĩa vụ được công nhận, chỉ thị submitted và tiền đã hoàn được phân biệt.
-- Audit giải thích được ngoại lệ, hết hạn và quyết định khôi phục.
+- Anchor, deadline, policy version, and `caseAcceptedAt` were finalized accurately.
+- Retries do not increase case count or refresh timelines outside rules.
+- An item scope and obligation are not reused twice.
+- Instructions are claimed under defined valid-approval conditions.
+- No new provider operation is created solely due to timeout or lease expiration.
+- Ledger and budget remain accurate before/after duplicate, late, or conflicting callbacks.
+- Pending case, recognized obligation, submitted instruction, and refunded money remain distinct.
+- Audits explain exceptions, expirations, and recovery decisions.
 
-Số lần gọi HTTP có thể lớn hơn một trong một retry an toàn. Điều cần chứng minh là định danh được giữ ổn định và số hiệu ứng hoàn thực tế không bị nhân đôi.
+HTTP call counts may exceed one during a safe retry. What must be proven is that identifiers remain stable and actual refund effects are not doubled.
 
-## 17. Theo dõi thời gian xử lý và tồn đọng
+## 17. Monitoring processing times and backlogs
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Case gần hết hạn bằng chứng hoặc chờ review quá lâu.
-- Nghĩa vụ đã công nhận nhưng chưa có chỉ thị hợp lệ.
-- Approval sắp hết hạn trước lịch gửi dự kiến.
-- Chỉ thị gần giới hạn provider nhưng chưa được xử lý.
-- Operation `UNKNOWN`, inbox callback hoặc outbox tồn đọng.
-- Chênh lệch giữa thời điểm gửi, provider xác nhận và mốc phản hồi cho khách.
-- Số case muộn được chấp nhận bằng ngoại lệ và số lần sửa anchor.
+- Cases nearing evidence deadlines or sitting in review too long.
+- Recognized obligations lacking a valid instruction.
+- Approvals about to expire before scheduled dispatch.
+- Instructions nearing provider cutoffs without processing.
+- `UNKNOWN` operations, callback inboxes, or outbox backlogs.
+- Gaps between dispatch time, provider confirmation, and customer response milestones.
+- Count of late cases accepted via exception and anchor edits.
 
-Mỗi cảnh báo cần trỏ tới nghĩa vụ và operation cụ thể. Không dùng cảnh báo “quá thời gian” như lệnh tự tạo khoản hoàn thay thế.
+Every alert should point to a specific obligation and operation. Never treat an "overdue" alert as a command to auto-create a replacement refund.
 
-Khi có sự cố kéo dài, quy trình vận hành phải phân biệt chưa gửi chắc chắn, đã gửi, chưa rõ kết quả và đã thành công. Nhân viên dùng lệnh có quyền, phê duyệt và audit tương ứng; không sửa trực tiếp timestamp để đưa bản ghi trở lại trạng thái có thể gửi.
+During prolonged incidents, operational runbooks must distinguish guaranteed unsent, sent, outcome unknown, and succeeded. Staff use authorized commands, approvals, and corresponding audits; never edit timestamps directly to push records back into a sendable state.
 
-## 18. Những ngộ nhận cần tránh
+## 18. Misconceptions to avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Chỉ có một deadline cho refund | Hạn mở case, bằng chứng, phê duyệt, gửi provider và cam kết xử lý khác nhau |
-| Gửi request trước hạn là chắc chắn được chấp nhận | Phụ thuộc điểm tiếp nhận/quyết định đã được định nghĩa và chứng minh |
-| Retry sau hạn luôn phải bị từ chối | Replay của ý định đã commit trả kết quả cũ sau kiểm tra quyền |
-| Đã mở case đúng hạn là chắc chắn được hoàn | Vẫn phải đáp ứng bằng chứng, quyền, nghĩa vụ và ngân sách |
-| Phê duyệt hết hạn thì khoản nợ hoàn biến mất | Có thể chỉ thị cần duyệt lại; nghĩa vụ có vòng đời riêng |
-| Lease hoặc job hết hạn chứng minh chưa gửi | Provider có thể đã nhận hoặc thực hiện |
-| Timeout là refund thất bại | Có thể chưa biết kết quả, cần giữ định danh và đối soát |
-| Provider success nghĩa là khách chắc chắn đã thấy tiền | Chỉ kết luận theo mốc mà tích hợp có bằng chứng |
-| Admin có thể lùi ngày để tạo ngoại lệ | Ngoại lệ cần lệnh riêng và audit, không giả lịch sử |
+| There is only one deadline for refunds | Case-opening, evidence, approval, provider dispatch, and SLA commitments differ |
+| Sending a request before the deadline guarantees acceptance | Depends on the defined and proven intake/decision point |
+| Retries after the deadline must always be rejected | Replays of committed intents return old results after permission checks |
+| Opening a case on time guarantees getting refunded | Must still satisfy evidence, permissions, obligation, and budget |
+| Approval expiring makes the refund owed disappear | The instruction may need re-approval; obligations have their own lifecycle |
+| Lease or job expiration proves nothing was sent | Provider may already have received or executed it |
+| Timeout means the refund failed | Outcome may be unknown; keep identifiers and reconcile |
+| Provider success means customer definitely sees the money | Conclude only per milestones supported by integration evidence |
+| Admins can backdate to grant an exception | Exceptions require separate commands and audits, never falsifying history |
 
-## 19. Bài tập vận dụng
+## 19. Practice exercises
 
-### Bài tập 1: Định nghĩa các mốc thời gian
+### Exercise 1: Defining timing milestones
 
-Một sản phẩm cho mở case trong 14 ngày theo lịch địa phương kể từ xác nhận giao, với giờ cắt cuối ngày. Case đúng hạn có bảy ngày để bổ sung bằng chứng. Sau duyệt, chỉ thị thực thi có hiệu lực 30 phút trước claim.
+A product allows opening cases within 14 local calendar days from delivery confirmation, with an end-of-day cutoff. Timely cases have seven days to supplement evidence. After approval, the execution instruction is valid for 30 minutes before claim.
 
-Hãy xác định nguồn anchor, timezone, cách đếm ngày, quy tắc tại biên và dữ liệu cần lưu. Nêu vì sao chính sách này không thể hiện thực bằng một phép cộng `14 * 24 giờ` duy nhất.
+Identify anchor source, timezone, day-counting method, boundary rules, and data to store. Explain why this policy cannot be implemented with a single `14 * 24 hours` addition.
 
-Gợi ý: các con số là giả định của bài tập, không phải thời hạn chung cho mọi hệ thống.
+Hint: the numbers are exercise assumptions, not universal deadlines for all systems.
 
-### Bài tập 2: Retry sau deadline
+### Exercise 2: Retry after deadline
 
-Case A commit một đơn vị thời gian trước deadline nhưng client mất phản hồi. Hai phút sau, client retry cùng key; một request khác dùng key mới cho cùng phạm vi.
+Case A commits one precision unit before the deadline, yet the client loses the response. Two minutes later, the client retries with the same key; another request uses a new key for the same scope.
 
-Hãy mô tả authorization, idempotency, ràng buộc nghiệp vụ và timeline phải trả về. Nêu trường hợp payload khác và trường hợp actor đã bị thu hồi quyền.
+Describe authorization, idempotency, business constraints, and the timeline to return. Address the case of a differing payload and the case where the actor had permissions revoked.
 
-Gợi ý: quyết định đúng hạn được giữ lại, nhưng quyền đọc hiện tại vẫn phải kiểm tra.
+Hint: the timely decision is preserved, yet current read permissions must still be checked.
 
-### Bài tập 3: Provider đã hoàn nhưng worker chết
+### Exercise 3: Provider refunded but worker crashed
 
-Chỉ thị `refund_op_1` được provider thực hiện. Worker chết trước khi lưu kết quả; lease hết hạn, approval cũng hết hạn và khách báo chưa thấy tiền.
+Instruction `refund_op_1` is executed by the provider. The worker crashes before saving the outcome; its lease expires, approval also expires, and the customer reports not seeing the money.
 
-Hãy xác định trạng thái cần giữ, ngân sách nào không được giải phóng, cách đối soát và hành vi khi callback thành công tới muộn. Nêu vì sao tạo `refund_op_2` để “thử lại cho nhanh” là không an toàn.
+Identify the states to keep, which budget must not be released, how to reconcile, and behavior when a late success callback arrives. Explain why creating `refund_op_2` to "retry faster" is unsafe.
 
-Gợi ý: hết hạn local không đảo được tác động đã xảy ra bên ngoài.
+Hint: local expiration cannot undo an effect that already occurred externally.
 
-## 20. Checklist triển khai
+## 20. Implementation checklist
 
-- [ ] Có phân biệt quyền mở case, nghĩa vụ hoàn và chỉ thị thực thi.
-- [ ] Anchor, nguồn thời gian, điểm quyết định và quy tắc tại đúng deadline được định nghĩa rõ.
-- [ ] Duration, ngày lịch và ngày làm việc không bị dùng lẫn.
-- [ ] Policy version, nguồn anchor và deadline đã chốt được lưu đủ để truy vết.
-- [ ] Client không tự quyết timestamp, deadline, trạng thái duyệt hoặc ngân sách.
-- [ ] Quyền theo tenant, order, payment và phạm vi hàng được kiểm tra ở mọi lệnh.
-- [ ] Replay giữ quyết định ban đầu; key mới hoặc sự kiện lặp không làm mới cửa sổ.
-- [ ] Bằng chứng và phê duyệt có điều kiện thời gian riêng, không xóa lịch sử case đúng hạn.
-- [ ] Claim, hủy và hết hạn chỉ thị cạnh tranh bằng cùng giao thức khóa/version.
-- [ ] Timeout, lease hết hạn và job quá tuổi không tự giải phóng ngân sách hoặc tạo operation mới.
-- [ ] Callback muộn được đối chiếu, dedup và ghi ledger theo sự thật tài chính.
-- [ ] Điều kiện provider và mốc hiển thị cho khách có ngữ nghĩa chính xác.
-- [ ] Ngoại lệ được cấp quyền và audit; không backdate để qua kiểm tra.
-- [ ] Có kiểm thử biên thời gian, race, retry, clock, lịch và tiến trình chết.
-- [ ] Cảnh báo tồn đọng dẫn tới đối soát hoặc lệnh nghiệp vụ được kiểm soát.
+- [ ] Case-opening authority, refund obligation, and execution instruction are distinct.
+- [ ] Anchor, time source, decision point, and exact-deadline boundary rules are clearly defined.
+- [ ] Fixed durations, calendar days, and business days are not conflated.
+- [ ] Policy version, anchor source, and finalized deadlines are persisted for traceability.
+- [ ] Clients never dictate timestamps, deadlines, approval states, or budgets.
+- [ ] Permissions by tenant, order, payment, and item scope are enforced on every command.
+- [ ] Replays preserve the initial decision; new keys or duplicate events do not refresh windows.
+- [ ] Evidence and approvals have separate timing conditions without erasing timely case history.
+- [ ] Instruction claiming, cancellation, and expiration contend via the same lock/version protocol.
+- [ ] Timeouts, expired leases, and aged-out jobs never auto-release budget or spawn new operations.
+- [ ] Late callbacks are reconciled, deduplicated, and ledgered according to financial reality.
+- [ ] Provider conditions and customer-facing milestones have accurate semantics.
+- [ ] Exceptions are authorized and audited; never backdated to pass checks.
+- [ ] Tests cover deadline boundaries, races, retries, clocks, calendars, and crashed processes.
+- [ ] Backlog alerts lead to reconciliation or controlled business commands.
 
-Refund timing được bảo vệ khi hệ thống giữ đúng ý nghĩa của từng mốc: khi nào một yêu cầu được tiếp nhận, khi nào nghĩa vụ được công nhận, khi nào được phép tạo tác động và khi nào kết quả đã được xác minh. Thời gian trôi qua có thể thay đổi quyền bắt đầu thao tác mới, nhưng không được làm mất lịch sử, tạo tiền hoàn trùng hoặc xóa nghĩa vụ chưa được giải quyết.
+Refund timing is protected when the system preserves the exact meaning of each milestone: when a request is accepted, when an obligation is recognized, when an effect may be initiated, and when an outcome is verified. The passage of time can change authority to initiate new operations, yet must never erase history, create duplicate payouts, or drop unresolved obligations.

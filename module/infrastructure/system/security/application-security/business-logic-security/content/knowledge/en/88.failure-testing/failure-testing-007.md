@@ -1,79 +1,79 @@
-# Kiểm thử phục hồi và đối soát (Recovery reconciliation test)
+# Testing recovery and reconciliation (Recovery reconciliation test)
 
-Trong chương **Failure Testing** của module bảo vệ logic nghiệp vụ, một tình huống nguy hiểm là hệ thống chỉ hoàn thành một phần công việc: nhà cung cấp đã hoàn tiền nhưng ứng dụng mất phản hồi, transaction đã commit nhưng client nhận timeout, hoặc worker đã gửi lệnh rồi bị dừng trước khi ghi kết quả.
+In the **Failure Testing** chapter of business logic security, a dangerous situation occurs when a system completes only part of its work: a provider completed a refund yet the application lost the response, a transaction committed yet the client timed out, or a worker sent a command and stopped before recording the result.
 
-**Recovery reconciliation test** kiểm tra khả năng thu thập lại bằng chứng, xác định công việc thực sự đã xảy ra và đưa dữ liệu về trạng thái phù hợp với sự thật nghiệp vụ. Quá trình phục hồi phải giữ business invariants, quyền theo đối tượng, state machine, transaction và idempotency; không được biến sự thiếu thông tin thành lý do tạo thêm hiệu ứng tài chính.
+A **Recovery reconciliation test** verifies the ability to gather evidence back, determine what work actually happened, and bring data into alignment with business truth. Recovery must preserve business invariants, object-level authorization, state machines, transactions, and idempotency; missing information must never become a reason to create extra financial effects.
 
-Bài học dùng luồng hoàn tiền làm ví dụ vì nó thể hiện rõ lỗi một phần và hậu quả của retry sai. Các trạng thái, số tiền, định danh và adapter đều là mô hình tổng hợp cho môi trường kiểm thử, không phải quy định bắt buộc của mọi hệ thống thanh toán.
+This lesson uses a refund flow as an example because it highlights partial failures and the consequences of bad retries. States, amounts, identifiers, and adapters are synthetic models for test environments, not mandatory specifications for every payment system.
 
-## 1. Phân biệt phục hồi, đối soát, retry và bù trừ
+## 1. Distinguishing recovery, reconciliation, retry, and compensation
 
-### 1.1. Mỗi hoạt động trả lời một câu hỏi khác nhau
+### 1.1. Each activity answers a different question
 
-| Hoạt động | Câu hỏi chính | Ví dụ |
+| Activity | Core question | Example |
 |---|---|---|
-| Recovery | Làm thế nào tiếp tục hoặc kết thúc an toàn công việc bị gián đoạn? | Worker chạy lại công việc đã commit sau restart |
-| Reconciliation | Các nguồn dữ liệu có khớp nhau về cùng một nghiệp vụ không? | So sánh refund intent, provider transaction và posting nội bộ |
-| Retry | Có thử lại một bước theo hợp đồng đã chốt không? | Gửi lại cùng ý định bằng cùng idempotency key còn hiệu lực |
-| Compensation | Có thực hiện một nghiệp vụ mới để xử lý hậu quả của nghiệp vụ trước không? | Tạo điều chỉnh được phê duyệt sau một sai lệch đã xác nhận |
+| Recovery | How to safely resume or finish interrupted work? | Worker resumes committed work after restart |
+| Reconciliation | Do data sources agree on the same business operation? | Comparing refund intent, provider transaction, and internal postings |
+| Retry | Should a step be retried under a locked-in contract? | Resending the same intent with the same still-valid idempotency key |
+| Compensation | Should a new business operation address the consequences of an earlier one? | Creating an approved adjustment after a confirmed discrepancy |
 
-Đối soát có thể kết luận chỉ cần ghi nhận kết quả đã xảy ra, không cần gửi thêm lệnh ra ngoài. Bù trừ là một hành động mới có quyền, điều kiện và dấu vết riêng; nó không tự xóa tác động hay lịch sử của giao dịch cũ.
+Reconciliation may conclude simply by recording an outcome that already happened, without sending more external commands. Compensation is a new action with its own permissions, conditions, and audit trail; it does not erase the impact or history of the prior transaction.
 
-### 1.2. Timeout là thiếu thông tin về kết quả
+### 1.2. A timeout is missing information about the outcome
 
-Xét chuỗi:
+Consider the sequence:
 
 ```text
-Ứng dụng giữ chỗ 40.000 VND
+Application reserves 40,000 VND
     ↓
-Gửi refund intent tới provider
+Sends refund intent to provider
     ↓
-Provider hoàn thành công
+Provider completes successfully
     ↓
-Phản hồi bị mất; ứng dụng còn trạng thái chưa xác định
+Response lost; application stays in uncertain state
 ```
 
-Nếu ứng dụng coi timeout là thất bại cuối cùng, giải phóng giữ chỗ rồi tạo một refund mới, khách có thể được hoàn hai lần. Nếu ứng dụng mãi giữ trạng thái chưa rõ mà không có cơ chế đối soát, tiền hoặc hạn mức có thể bị treo.
+If the application treats the timeout as a definitive failure, releases the reservation, and creates a new refund, the customer can be refunded twice. If the application keeps the uncertain state forever with no reconciliation mechanism, funds or limits can remain stranded.
 
-Test cần chứng minh cả **an toàn** trong giai đoạn chưa biết và **khả năng kết thúc** khi đã có đủ bằng chứng theo các giả định vận hành được đặc tả. Một thao tác retry nhận `200` chưa đủ chứng minh cả hai điều đó.
+Tests must demonstrate both **safety** during the uncertain period and **termination capability** once sufficient evidence arrives under specified operational assumptions. A retry returning `200` is not enough to prove both.
 
-## 2. Đặc tả hợp đồng phục hồi trước khi tiêm lỗi
+## 2. Specifying the recovery contract before injecting faults
 
-### 2.1. Danh tính nghiệp vụ phải sống qua restart
+### 2.1. Business identity must survive restarts
 
-Một ý định hoàn tiền cần có định danh bền vững, nội dung đã chấp nhận và liên kết với giao dịch gốc:
+A refund intent needs a durable identifier, accepted content, and a link to the original transaction:
 
 ```text
 tenant + order + refundIntent
-    ├─ actor và quyết định được phép ban đầu
-    ├─ amount + currency + policy/snapshot liên quan
-    ├─ idempotency scope/key hoặc business reference
-    ├─ các lần thử xử lý
-    └─ provider transaction khi đã xác định
+    ├─ initial actor and authorized decision
+    ├─ amount + currency + related policy/snapshot
+    ├─ idempotency scope/key or business reference
+    ├─ processing attempts
+    └─ provider transaction once determined
 ```
 
-Một attempt mới không được tự biến thành một ý định tiền mới. Provider reference phải có đủ phạm vi, chẳng hạn provider và merchant account, nếu transaction ID chỉ duy nhất trong phạm vi đó.
+A new attempt must not silently turn into a new monetary intent. Provider references must carry sufficient scope, such as provider and merchant account, if transaction IDs are unique only within that scope.
 
-Đừng dùng `traceId` làm danh tính duy nhất của nghiệp vụ: retry hoặc callback thường có trace khác. Cũng không nên tìm giao dịch chỉ bằng amount và thời gian gần nhau; nhiều giao dịch hợp lệ có thể giống các thuộc tính ấy.
+Do not use `traceId` as the unique business identity: retries or callbacks typically carry different traces. Also avoid matching transactions solely by amount and nearby timestamps; multiple legitimate transactions may share those attributes.
 
-### 2.2. Trạng thái cần biểu diễn sự chưa xác định
+### 2.2. States must represent uncertainty
 
-Mô hình tối giản có thể dùng:
+A minimal model can use:
 
-| Trạng thái | Ý nghĩa và điều kiện |
+| State | Meaning and conditions |
 |---|---|
-| `PENDING` | Ý định được chấp nhận, tiền đang giữ chỗ; kết quả cuối chưa được ghi nhận |
-| `SUCCEEDED` | Có bằng chứng thành công phù hợp và ghi nhận nội bộ tương ứng |
-| `FAILED_FINAL` | Đã xác nhận thất bại cuối cùng theo hợp đồng; không còn hiệu ứng tiền phải ghi nhận và giữ chỗ đã được xử lý |
-| Cờ/công việc `REVIEW` | Có mâu thuẫn hoặc thiếu điều kiện để tự sửa; cần quy trình ngoại lệ |
+| `PENDING` | Intent accepted, funds reserved; final outcome not yet recorded |
+| `SUCCEEDED` | Matching success evidence exists with corresponding internal entries |
+| `FAILED_FINAL` | Final failure confirmed per contract; no monetary effect to record and reservation handled |
+| `REVIEW` flag/task | Conflict or insufficient conditions for auto-fix; requires exception workflow |
 
-`REVIEW` có thể là một hàng đợi hoặc cờ riêng, không nhất thiết là một trạng thái thay thế toàn bộ state machine. Nó phải giữ được thông tin đang có và phạm vi rủi ro, thay vì xóa trạng thái tài chính gốc.
+`REVIEW` can be a separate queue or flag rather than a state replacing the entire state machine. It must preserve existing information and risk scope instead of deleting original financial state.
 
-Các hệ thống thực có thể tách `RESERVED`, `SENT`, `UNKNOWN`, `SETTLED` hoặc nhiều trạng thái khác. Oracle phải dựa vào mô hình thật, bao gồm những bước nào commit nguyên tử và những bước nào cho phép trạng thái trung gian.
+Real systems may distinguish `RESERVED`, `SENT`, `UNKNOWN`, `SETTLED`, or additional states. Oracles must align with the real model, including which steps commit atomically and which permit intermediate states.
 
-### 2.3. Các bất biến cần giữ trong và sau phục hồi
+### 2.3. Invariants to preserve during and after recovery
 
-Gọi `R` là tổng tiền được phép hoàn, `F` là khoản đã hoàn thành công và `P` là tiền đang giữ chỗ:
+Let `R` be total refundable amount, `F` be successfully refunded amount, and `P` be currently reserved amount:
 
 ```text
 F >= 0
@@ -81,164 +81,164 @@ P >= 0
 F + P <= R
 ```
 
-Các quy tắc bổ sung thường cần có:
+Additional rules typically required:
 
-- Một ý định chỉ tạo số hiệu ứng tiền được hợp đồng cho phép; ví dụ một khoản hoàn cho một refund intent trong mô hình này.
-- Amount, currency, tenant, order và nguồn thu phải khớp dữ liệu có thẩm quyền đã được chấp nhận.
-- Một giao dịch provider không được ghi nhận thành hai khoản hoàn nội bộ độc lập ngoài thiết kế.
-- Chuyển giữ chỗ sang đã hoàn không đếm cùng số tiền hai lần hoặc làm biến mất khoản đã sử dụng.
-- Retry, callback và job phục hồi không kéo trạng thái thành công lùi lại theo một sự kiện cũ.
-- Mọi sửa dữ liệu phải có nguồn bằng chứng và dấu vết; không xóa posting để làm số tổng trông cân bằng.
-- Công cụ phục hồi không được vượt tenant hoặc tự cấp quyền thực hiện nghiệp vụ mới.
+- One intent produces only the number of monetary effects permitted by contract; e.g., one refund per refund intent in this model.
+- Amount, currency, tenant, order, and funding source must match authoritative accepted data.
+- One provider transaction must not be recorded as two independent internal refunds outside design.
+- Converting a reservation to refunded must neither double-count the amount nor lose track of consumed capacity.
+- Retries, callbacks, and recovery jobs must not regress a succeeded state based on a stale event.
+- Every data repair requires an evidence source and audit trail; never delete postings to make totals look balanced.
+- Recovery tools must not cross tenants or self-grant authority to execute new business actions.
 
-Với `R = 100.000`, `F = 30.000`, `P = 40.000`, phần còn lại là 30.000 VND. Khi provider xác nhận khoản 40.000 đã hoàn, kết quả mong đợi là `F = 70.000`, `P = 0`; phần còn lại vẫn 30.000. Không được giải phóng giữ chỗ thành 70.000 khả dụng trước khi ghi nhận khoản đã hoàn.
+With `R = 100,000`, `F = 30,000`, `P = 40,000`, the remaining amount is 30,000 VND. When the provider confirms 40,000 was refunded, expected values are `F = 70,000`, `P = 0`; remaining stays 30,000. Do not release the reservation back to 70,000 available before recording the refunded amount.
 
-## 3. Tiêm lỗi vào đúng ranh giới cần chứng minh
+## 3. Injecting faults at the exact boundary to prove
 
-### 3.1. Ma trận điểm gián đoạn
+### 3.1. Interruption-point matrix
 
-| Điểm lỗi | Điều cần quan sát khi phục hồi |
+| Fault point | What to observe during recovery |
 |---|---|
-| Trước commit ý định/giữ chỗ | Không có công việc bên ngoài được coi là đã chấp nhận nếu transaction rollback |
-| Commit đã xảy ra nhưng phản hồi database/client bị mất | Tra cứu lại bằng business identity, không tạo ý định thay thế chỉ vì timeout |
-| Sau commit giữ chỗ và outbox, trước dispatch | Worker sau restart tìm lại được công việc bền vững |
-| Sau gửi lệnh, trước khi biết provider có nhận hay chưa | Kết quả chưa rõ được giữ đúng, không giải phóng tiền hoặc tạo key mới tùy tiện |
-| Provider thành công, phản hồi bị mất | Đối soát tìm đúng giao dịch cũ, không hoàn thêm |
-| Provider thành công, commit ghi nhận local thất bại | Lần phục hồi ghi nhận kết quả có tính idempotent |
-| Đã commit thành công local nhưng chưa ACK message | Delivery lại không tạo posting hoặc hiệu ứng tiền trùng |
-| Job đối soát bị dừng giữa một batch | Chạy tiếp không bỏ sót record và không áp dụng lại trái phép |
-| Snapshot/backup local cũ được phục hồi theo kịch bản test | Đối soát không dùng outbox cũ để gửi lại hiệu ứng đã tồn tại bên ngoài |
+| Before committing intent/reservation | No external work treated as accepted if transaction rolls back |
+| Commit occurred, database/client response lost | Look up by business identity; do not create a replacement intent solely on timeout |
+| After committing reservation and outbox, before dispatch | Worker after restart finds the durable work item |
+| After sending command, before knowing if provider accepted | Uncertain outcome preserved properly; do not release funds or generate new keys arbitrarily |
+| Provider succeeds, response lost | Reconciliation finds the existing transaction; does not refund extra |
+| Provider succeeds, local recording commit fails | Recovery records outcome idempotently |
+| Local success committed, message ACK not sent | Redelivery creates no duplicate postings or monetary effects |
+| Reconciliation job stopped mid-batch | Resuming neither skips records nor reapplies illegally |
+| Old local snapshot/backup restored in test scenario | Reconciliation does not use stale outbox to re-send effects already existing externally |
 
-Mỗi điểm lỗi cần tín hiệu cho biết test thực sự đã đi qua mốc đó. Một exception được ném trước khi gọi provider không kiểm tra được trường hợp provider thành công nhưng ứng dụng mất phản hồi.
+Each fault point needs a signal showing the test actually passed that checkpoint. An exception thrown before calling the provider does not test the case where the provider succeeds while the application loses the response.
 
-### 3.2. Mô phỏng cả thành công ngoài ứng dụng và sự mất phản hồi
+### 3.2. Simulating both external success and lost responses
 
-Fake provider nên giữ trạng thái bền vững trong phạm vi kịch bản test, có thể:
+The fake provider should persist state within the test scenario's scope, able to:
 
-- Nhận cùng business reference nhiều lần theo semantics idempotency của hợp đồng.
-- Ghi giao dịch thành công rồi trả timeout cho caller.
-- Cho truy vấn trả kết quả chưa có hiệu lực quan sát ngay, nếu hợp đồng có độ trễ đó.
-- Giao callback trùng hoặc đảo thứ tự.
-- Phân biệt từ chối cuối cùng với kết quả chưa rõ.
+- Accept the same business reference multiple times per the contract's idempotency semantics.
+- Record a successful transaction and then return a timeout to the caller.
+- Have lookups return no visible effect immediately, if the contract includes that latency.
+- Deliver duplicate or out-of-order callbacks.
+- Distinguish final declines from uncertain outcomes.
 
-Một mock chỉ ném timeout rồi không lưu gì không đủ mô phỏng hiệu ứng đã xảy ra. Với kịch bản khôi phục database local, fake provider phải giữ phần lịch sử bên ngoài cần kiểm tra; reset cả hai nguồn về trạng thái trống sẽ làm mất điều kiện sai lệch.
+A mock that merely throws a timeout without storing anything cannot simulate occurred effects. For local database restore scenarios, the fake provider must keep the external history under test; resetting both sources to empty destroys the discrepancy condition.
 
-## 4. Thu thập bằng chứng và chọn nguồn có thẩm quyền
+## 4. Gathering evidence and choosing authoritative sources
 
-### 4.1. Nguồn nào quyết định điều gì?
+### 4.1. Which source decides what?
 
-| Nguồn | Thông tin có thẩm quyền trong phạm vi hợp đồng | Điều không nên tự suy ra |
+| Source | Authoritative info within contract scope | What NOT to infer automatically |
 |---|---|---|
-| Refund intent/snapshot đã chấp nhận | Amount được duyệt, currency, order, tenant và ngữ cảnh nghiệp vụ | Chưa chứng minh tiền đã thực sự đi ra |
-| Provider và báo cáo/tra cứu phù hợp | Giao dịch bên ngoài, trạng thái, amount/currency của giao dịch ấy | Thành công không chứng minh lệnh ban đầu được cấp quyền đúng |
-| Posting/sổ nội bộ | Cách ứng dụng đã ghi nhận hiệu ứng | Không chứng minh provider không có khoản ngoài sổ |
-| Outbox/inbox/attempt history | Công việc đã commit, sự kiện tiếp nhận và các lần thử | `SENT` hoặc ACK không tự là bằng chứng hoàn tiền thành công |
-| Workload journal/audit test | Điều đã gửi và điểm lỗi được kích hoạt | Timeout phía client không chứng minh rollback |
+| Accepted refund intent/snapshot | Approved amount, currency, order, tenant, and business context | Does not prove money actually left |
+| Provider and appropriate reports/lookups | External transaction, status, and that transaction's amount/currency | Success does not prove the original command was properly authorized |
+| Internal postings/ledger | How the application recorded effects | Does not prove provider lacks off-ledger transactions |
+| Outbox/inbox/attempt history | Committed work, received events, and attempts | `SENT` or ACK alone is not proof of successful refund |
+| Workload journal/test audit | What was sent and which fault point fired | Client-side timeout does not prove rollback |
 
-Provider là nguồn bằng chứng về hiệu ứng mà nó đã thực hiện; nó không thay thế chính sách về khoản nào được phép hoàn. Nếu provider cho thấy amount khác khoản được duyệt, cần xử lý sai lệch chứ không sửa snapshot được duyệt cho khớp một cách âm thầm.
+The provider is the source of evidence for effects it executed; it does not replace policy on what is eligible for refund. If the provider shows an amount differing from the approved amount, handle the mismatch rather than silently editing the approved snapshot to match.
 
-### 4.2. `NOT_FOUND` cần được diễn giải theo hợp đồng tra cứu
+### 4.2. `NOT_FOUND` must be interpreted by lookup contract
 
-Không tìm thấy giao dịch có thể do truy vấn sai merchant account, sai reference, nguồn đọc bị trễ, cửa sổ lưu lịch sử hoặc hệ thống ngoài chưa cập nhật. Một lần nhận `404` hoặc kết quả rỗng không tự chứng minh chưa có hiệu ứng và có thể an toàn gửi lệnh mới.
+Not finding a transaction can stem from querying the wrong merchant account, wrong reference, lagging read source, history retention windows, or an external system not yet updated. A single `404` or empty result does not prove zero effect and safety to send a new command.
 
-Muốn retry tự động phải xác định semantics tra cứu, khả năng lệnh cũ còn được xử lý, phạm vi/thời hạn idempotency và cách liên kết lại cùng ý định. Nếu chưa đủ điều kiện, giữ kết quả chưa rõ, lập lịch tra cứu tiếp hoặc chuyển ngoại lệ theo chính sách.
+Automatic retries require defining lookup semantics, whether old commands might still process, idempotency scope/duration, and how to rebind to the same intent. If conditions are not met, retain the uncertain outcome, schedule further lookups, or escalate per policy.
 
-Nếu idempotency key bên ngoài đã hết thời gian bảo vệ, gửi lại cùng chuỗi key có thể không còn mang ý nghĩa cũ. Test phục hồi sau gián đoạn dài cần có ca này; không coi “key không đổi” là bằng chứng đủ về an toàn.
+If an external idempotency key has outlived its protection window, resending the same key string may no longer carry the same meaning. Recovery tests after long outages must cover this case; do not treat "unchanged key" as sufficient proof of safety.
 
-### 4.3. Chọn mốc chốt và snapshot đủ nhất quán
+### 4.3. Choosing cutoffs and sufficiently consistent snapshots
 
-Đọc trạng thái intent, giữ chỗ và posting từ các thời điểm khác nhau có thể tạo một tổ hợp chưa từng tồn tại. Dùng semantics snapshot phù hợp cho kiểm tra nội bộ; nêu rõ độ trễ replica nếu đọc từ nguồn đó.
+Reading intent state, reservations, and postings from different points in time can assemble a combination that never existed. Use appropriate snapshot semantics for internal checks; state replica lag explicitly if reading from replicas.
 
-Giữa database và provider thường không có một transaction đọc chung. Đối soát cần theo dõi các intent tới mốc đủ tin cậy, hoặc dùng watermark/cửa sổ theo hợp đồng. Ghi thời điểm truy vấn, nguồn bằng chứng và phiên bản dữ liệu để biết một quyết định có còn áp dụng được khi thực thi hay không.
+Database and provider rarely share a single read transaction. Reconciliation must track intents up to a sufficiently trustworthy cutoff, or use contract-defined watermarks/windows. Record query time, evidence source, and data version to know whether a decision still applies at execution time.
 
-## 5. Xây bảng quyết định phục hồi
+## 5. Building the recovery decision table
 
-| Local và bằng chứng bên ngoài | Hành động thích hợp theo mô hình minh họa |
+| Local state and external evidence | Appropriate action per illustrative model |
 |---|---|
-| `PENDING`, provider thành công cuối cùng, đúng identity/amount/currency | Ghi nhận thành công local và chuyển giữ chỗ trong transaction; không gửi lại lệnh hoàn |
-| `PENDING`, provider xác nhận thất bại cuối cùng cho đúng ý định | Kết thúc thất bại và giải phóng giữ chỗ đúng một lần |
-| `PENDING`, provider vẫn xử lý hoặc chưa có bằng chứng đủ | Giữ trạng thái chưa kết thúc và phần giữ chỗ theo chính sách, tiếp tục đối soát |
-| `SUCCEEDED`, giao dịch provider khớp, posting và giữ chỗ đúng | Không tạo hiệu ứng mới; xác minh và ghi dấu kiểm tra nếu cần |
-| `FAILED_FINAL`, provider xác nhận thất bại cuối cùng, không còn hiệu ứng/giữ chỗ | Không tạo nghiệp vụ tiền mới |
-| Local terminal mâu thuẫn với kết quả provider đã xác nhận | Đưa vào luồng ngoại lệ; giữ dấu vết và ngăn retry mù |
-| Giao dịch provider sai tenant/merchant/reference hoặc amount/currency | Không tự gắn hay ghi nhận cho intent đang xét; điều tra sai lệch |
-| Nhiều giao dịch thành công cho một intent chỉ được phép một khoản hoàn | Ghi nhận sự cố trùng hiệu ứng; không che bằng cách chỉ lấy giao dịch mới nhất |
-| Provider transaction không liên kết được với ý định hợp lệ | Đối soát danh tính và nguồn gốc; không tự tạo ý định giả để làm đủ cặp |
+| `PENDING`, provider terminal success, matching identity/amount/currency | Record local success and convert reservation in transaction; do not resend refund command |
+| `PENDING`, provider confirms final failure for exact intent | End as failed and release reservation exactly once |
+| `PENDING`, provider still processing or insufficient evidence | Keep non-terminal state and reservation per policy; continue reconciling |
+| `SUCCEEDED`, matching provider transaction, postings and reservation valid | Create no new effect; verify and log audit check if needed |
+| `FAILED_FINAL`, provider confirms final failure, no remaining effect/reservation | Create no new monetary operation |
+| Local terminal state conflicts with confirmed provider outcome | Route to exception flow; keep trail and prevent blind retries |
+| Provider transaction has wrong tenant/merchant/reference or amount/currency | Do not auto-attach or record to this intent; investigate mismatch |
+| Multiple successful transactions for an intent allowing only one refund | Record duplicate-effect incident; do not hide by taking only the latest transaction |
+| Provider transaction cannot link to any valid intent | Reconcile identity and origin; do not fabricate dummy intents to force pairing |
 
-Bảng này phân biệt **ghi lại sự thật đã xác nhận** với **tạo một tác động mới**. Nếu cần bù trừ hoặc điều chỉnh sổ, đó là quy trình có thẩm quyền và audit riêng, với test về giới hạn, người phê duyệt và idempotency tương ứng.
+This table separates **recording confirmed facts** from **creating a new effect**. If ledger adjustments or compensation are needed, that is a separate process with its own authority and audit, tested for limits, approvers, and idempotency.
 
-## 6. Thiết kế oracle: bằng chứng nào làm test đạt hoặc trượt?
+## 6. Designing the oracle: what evidence passes or fails a test?
 
-Oracle là tập quy tắc dùng để xác định kết quả đúng của test. Với phục hồi, oracle cần xét cả dữ liệu nội bộ và hiệu ứng bên ngoài, cùng điều kiện mà hệ thống phải hội tụ. Chỉ kiểm tra trạng thái cuối `SUCCEEDED` sẽ bỏ qua khả năng hoàn tiền hai lần hoặc ghi sổ thiếu.
+An oracle is the rule set determining whether a test outcome is right or wrong. For recovery, the oracle must inspect both internal data and external effects, plus convergence conditions. Checking only terminal `SUCCEEDED` misses double refunds or missing ledger postings.
 
-### 6.1. Chuẩn bị dữ liệu có thể đối chiếu độc lập
+### 6.1. Preparing independently reconcilable data
 
-Dùng một bộ dữ liệu xác định trước:
+Use a predetermined dataset:
 
 ```text
 tenant:              tenant-A
 merchant account:    merchant-A
 order:               order-42
 refund intent:       refund-17
-amount được duyệt:   40.000 VND
-giới hạn hoàn R:     100.000 VND
-đã hoàn trước đó F:  30.000 VND
-giữ chỗ ban đầu P:   0 VND
+approved amount:     40,000 VND
+refund limit R:      100,000 VND
+previously refunded F: 30,000 VND
+initial reserved P:  0 VND
 business reference:  tenant-A/order-42/refund-17
 ```
 
-Lưu amount bằng biểu diễn chính xác theo đơn vị tiền đã thống nhất; không dùng số thực dấu phẩy động để so tiền. Fixture phải tạo khoản đã hoàn 30.000 với dữ liệu tương ứng mà oracle cần kiểm tra, không chỉ gán một biến tổng.
+Store amounts in exact representations per agreed currency unit; never use floating-point numbers to compare money. The fixture must create the 30,000 already-refunded record with the underlying data the oracle checks, not merely set a total variable.
 
-Khi chấp nhận `refund-17`, giữ chỗ tăng lên 40.000; sau khi xác nhận thành công, giữ chỗ trở về 0 và tổng đã hoàn tăng thành 70.000. Khoản khả dụng để hoàn thêm là 30.000 ở cả hai thời điểm đó. Các con số này được xác định từ kịch bản đã duyệt, không lấy trạng thái cuối của ứng dụng làm kỳ vọng cho chính ứng dụng.
+Upon accepting `refund-17`, reserved increases to 40,000; after confirming success, reserved drops to 0 and total refunded rises to 70,000. Remaining refundable is 30,000 at both checkpoints. These numbers are derived from the approved scenario, never taking the application's final state as its own expectation.
 
-### 6.2. Kiểm tra theo từng lớp
+### 6.2. Layer-by-layer verification
 
-| Lớp kiểm tra | Bằng chứng cần đọc | Điều kiện đạt của kịch bản thành công này |
+| Verification layer | Evidence to read | Pass condition for this success scenario |
 |---|---|---|
-| Quyết định nghiệp vụ | Intent và snapshot đã được duyệt | Vẫn đúng tenant, order, amount, currency và danh tính ý định |
-| Hiệu ứng bên ngoài | Lịch sử giao dịch thực tế của fake provider hoặc sandbox phù hợp | Chỉ một khoản hoàn thành công 40.000 cho đúng ý định |
-| Ghi nhận nội bộ | Nhóm posting/ledger entry theo thiết kế | Chỉ một lần ghi nhận hiệu ứng hoàn của `refund-17`, amount đúng |
-| Hạn mức | Giữ chỗ và tổng đã hoàn | `F = 70.000`, `P = 0`, còn được hoàn 30.000 |
-| State machine | Intent, phiên bản và lịch sử chuyển trạng thái | Kết thúc `SUCCEEDED`, sự kiện cũ không kéo lùi trạng thái |
-| Công việc bền vững | Outbox, inbox, retry/reconciliation work item | Công việc đã được xác nhận xử lý hoặc còn lịch xử lý hợp lệ; không thất lạc |
-| Truy vết | Quyết định đối soát và nguồn bằng chứng | Giải thích được ai/cơ chế nào đã sửa, dựa vào giao dịch nào |
+| Business decision | Intent and approved snapshot | Preserves tenant, order, amount, currency, and intent identity |
+| External effect | Actual transaction history of fake provider or suitable sandbox | Exactly one successful 40,000 refund for the exact intent |
+| Internal recording | Posting/ledger entry group per design | Exactly one refund-effect entry for `refund-17`, accurate amount |
+| Limits | Reservations and refunded total | `F = 70,000`, `P = 0`, remaining refundable 30,000 |
+| State machine | Intent, version, and transition history | Ends `SUCCEEDED`; stale events do not regress state |
+| Durable work | Outbox, inbox, retry/reconciliation work items | Work confirmed processed or validly scheduled; nothing dropped |
+| Traceability | Reconciliation decision and evidence source | Explains which actor/mechanism resolved it based on which transaction |
 
-Một lần ghi nhận hiệu ứng có thể gồm nhiều dòng debit/credit. Vì vậy, hãy đếm **nhóm posting nghiệp vụ** theo mô hình sổ thay vì khẳng định mọi hệ thống chỉ có đúng một dòng ledger.
+One effect entry may comprise multiple debit/credit lines. Therefore, count **business posting groups** per the ledger model rather than asserting every system has exactly one ledger row.
 
-Số request gửi tới provider cũng khác số hiệu ứng tiền. Nhiều request cùng danh tính có thể là hợp lệ trong hợp đồng idempotency. Oracle cần đếm giao dịch thực sự thành công và kiểm tra danh tính/nội dung của từng request; riêng bước đối soát chỉ ghi nhận một kết quả đã biết thì không được phát sinh thêm lệnh hoàn.
+Request count to the provider also differs from monetary effect count. Multiple requests with the same identity can be valid under an idempotency contract. Oracles must count actually succeeded transactions and verify identity/content per request; reconciliation steps that merely record a known outcome must not emit extra refund commands.
 
-### 6.3. Phân biệt an toàn trong lúc chạy và hội tụ sau lỗi
+### 6.3. Distinguishing runtime safety from post-fault convergence
 
-**An toàn** phải được giữ ở các mốc quan sát được: chưa rõ kết quả thì không giải phóng giữ chỗ sai; không vượt hạn mức; không ghi nhận trùng; không sửa đối tượng khác tenant. Với một bước được thiết kế nguyên tử, kiểm tra trạng thái đã commit trước/sau transaction thay vì coi các phép gán tạm bên trong transaction là dữ liệu đã công bố.
+**Safety** must hold at observable checkpoints: while outcome is uncertain, never release reservations wrongly; never exceed limits; never double-record; never touch other-tenant objects. For an atomic step, check committed state before/after the transaction rather than treating temporary in-transaction assignments as published data.
 
-**Hội tụ** cần điều kiện rõ ràng, ví dụ: provider đã cho tra cứu kết quả cuối, database hoạt động, worker được cấp lượt chạy, retry chưa hết ngân sách và không có tranh chấp mới làm thay đổi kịch bản. Trong môi trường kiểm thử xác định, có thể yêu cầu kết thúc trong tối đa năm lượt xử lý sau khi các điều kiện ấy đúng. Con số năm là ngân sách của test minh họa, không phải cam kết chung cho production.
+**Convergence** requires explicit preconditions, e.g., provider makes terminal results queryable, database is healthy, workers receive run turns, retries remain within budget, and no new contention alters the scenario. In a deterministic test environment, you might require completion within at most five runs once those conditions hold. Five is an illustrative test budget, not a general production SLA.
 
-Nếu provider tiếp tục không thể xác định kết quả, kết thúc test có thể là `PENDING` kèm giữ chỗ, lịch xử lý tiếp và dấu cảnh báo đúng chính sách. Chỉ chuyển sang `REVIEW` không làm biến mất nghĩa vụ tài chính còn chưa biết. Test cần xác minh record ngoại lệ tồn tại và có thông tin xử lý, không chỉ thấy job đã thoát mà coi là đạt.
+If the provider remains unable to determine the outcome, the test may legitimately end in `PENDING` with the reservation, ongoing schedule, and policy-compliant alerts. Merely transitioning to `REVIEW` does not erase an unknown financial obligation. Tests must confirm exception records exist with handling metadata, not pass simply because a job exited.
 
-## 7. Kịch bản chủ đạo: provider thành công rồi worker mất phản hồi
+## 7. Core scenario: provider succeeds then worker loses response
 
-### 7.1. Tiến trình có điểm dừng kiểm soát
+### 7.1. Controlled breakpoint progression
 
 ```text
-1. Chấp nhận refund-17 và commit giữ chỗ + công việc gửi lệnh.
-2. Worker gửi lệnh với business identity và idempotency key đã lưu.
-3. Fake provider ghi thành công một giao dịch 40.000 VND.
-4. Chặn/mất phản hồi trước khi ứng dụng ghi nhận thành công.
-5. Dừng worker; giữ nguyên database và lịch sử fake provider.
-6. Khởi động worker mới chỉ với dữ liệu bền vững.
-7. Cho tra cứu provider nhìn thấy kết quả đã thành công.
-8. Chạy đối soát: kiểm tra bằng chứng rồi commit ghi nhận local.
-9. Giao lại message/callback và chạy đối soát thêm nhiều lần.
-10. Kiểm tra toàn bộ oracle, gồm cả hiệu ứng tiền bên ngoài.
+1. Accept refund-17 and commit reservation + dispatch work item.
+2. Worker sends command with stored business identity and idempotency key.
+3. Fake provider commits one 40,000 VND transaction successfully.
+4. Block/drop response before application records success.
+5. Stop worker; keep database and fake provider history intact.
+6. Start fresh worker using only durable stores.
+7. Make provider lookup expose the committed success result.
+8. Run reconciliation: verify evidence then commit local recording.
+9. Redeliver message/callback and run reconciliation multiple additional times.
+10. Verify full oracle, including external monetary effects.
 ```
 
-Ở bước 4, phải chứng minh provider đã ghi giao dịch trước khi tạo timeout hoặc dừng tiến trình. Có thể dùng barrier/latch do test harness điều khiển: provider báo đã commit, test xác nhận mốc ấy, sau đó mới làm mất phản hồi. Chờ một khoảng thời gian tùy ý rồi kill worker dễ tạo một test lúc đi qua điểm lỗi, lúc chưa đi qua.
+At step 4, prove the provider recorded the transaction before triggering timeout or stopping the process. Use test-harness barriers/latches: provider signals commit, test confirms the checkpoint, then drops the response. Waiting an arbitrary duration before killing the worker easily yields flaky tests that sometimes miss and sometimes hit the fault point.
 
-Khởi động lại phải làm mất cache, lock trong bộ nhớ và các biến tiến trình của worker cũ. Một test chỉ tạo lại service object nhưng vô tình dùng chung bộ nhớ chứa kết quả thành công chưa chứng minh được phục hồi từ dữ liệu bền vững.
+Restarting must wipe caches, in-memory locks, and process variables of the old worker. A test that merely reinstantiates a service object while sharing in-memory success state does not prove recovery from durable storage.
 
-### 7.2. Mã giả phong cách Java cho test harness
+### 7.2. Java-style pseudocode for the test harness
 
-Đoạn sau mô tả giao thức test, không phải mã chạy độc lập. Các hàm `harness`, `provider`, `assertThat` và fixture cần được hiện thực bằng hạ tầng kiểm thử của dự án. Đồng hồ test được điều khiển để không phải chờ backoff thực.
+The snippet below specifies a test protocol, not standalone runnable code. `harness`, `provider`, `assertThat`, and fixtures must be backed by the project's test infrastructure. The test clock is controlled to avoid real backoff waits.
 
 ```java
 void recoversProviderSuccessWithoutAnotherRefund() {
@@ -247,8 +247,8 @@ void recoversProviderSuccessWithoutAnotherRefund() {
         100_000L, 30_000L, 40_000L, "VND"
     );
 
-    // Chính sách này chỉ áp dụng cho lệnh hoàn của refund-17.
-    // Provider lưu giao dịch trước, rồi adapter làm mất phản hồi.
+    // This policy applies only to refund-17's refund command.
+    // Provider stores transaction first, then adapter drops reply.
     provider.forReference(fixture.businessReference())
             .commitSuccessThenLoseReply();
 
@@ -257,7 +257,7 @@ void recoversProviderSuccessWithoutAnotherRefund() {
 
     harness.dispatchUntilProviderCommittedThenStopWorker();
 
-    // Kiểm tra điều kiện tạo lỗi, trước khi bắt đầu phục hồi.
+    // Verify fault preconditions before starting recovery.
     assertThat(provider.successfulRefundCount(fixture.businessReference()))
             .isEqualTo(1);
     assertThat(harness.intentState(fixture.intent())).isEqualTo(PENDING);
@@ -269,7 +269,7 @@ void recoversProviderSuccessWithoutAnotherRefund() {
     provider.makeCommittedResultVisibleToLookup(fixture.businessReference());
     long commandsBeforeReconciliation = provider.refundCommandCount();
 
-    // Mỗi lượt tiến đồng hồ tới lúc công việc đến hạn rồi chạy worker.
+    // Each turn advances clock to due work then runs worker.
     harness.runDueReconciliationUntilTerminal(fixture.intent(), 5);
 
     assertThat(harness.intentState(fixture.intent())).isEqualTo(SUCCEEDED);
@@ -296,176 +296,176 @@ void recoversProviderSuccessWithoutAnotherRefund() {
 }
 ```
 
-Các assertion trước restart giúp tránh test đạt giả do chưa gửi được lệnh hoặc do local đã hoàn tất trước khi lỗi được kích hoạt. Assertion sau khi giao lại sự kiện chứng minh tính ổn định của kết quả khi xử lý lặp.
+Assertions before restart prevent false passes where no command was ever sent or local recording finished before fault activation. Assertions after event redeliveries prove outcome stability under repeated processing.
 
-Sau lượt reconciliation đầu tiên, nên đọc đồng thời bộ dữ liệu nội bộ bằng snapshot phù hợp để kiểm tra trạng thái và số tổng. Nếu pipeline ghi sổ có bước bất đồng bộ được đặc tả riêng, thay các assertion tức thời bằng điều kiện chờ có hạn cho từng mốc; vẫn kiểm tra bất biến an toàn trong giai đoạn chuyển tiếp ấy.
+After the first reconciliation pass, read internal datasets together via an appropriate snapshot to verify states and totals. If ledger posting has a separately specified asynchronous step, replace instant assertions with bounded condition waits per milestone while continuing to check safety invariants during the transition.
 
-### 7.3. Biến thể cần tách thành test riêng
+### 7.3. Variants to isolate into separate tests
 
-- Provider xác nhận thất bại cuối cùng: không có giao dịch hoàn thành công, không có posting hoàn thành công, giữ chỗ được giải phóng đúng một lần.
-- Provider đang xử lý: giữ trạng thái chưa kết thúc và không gửi một ý định thay thế; sau khi có kết quả cuối, hệ thống tiếp tục đúng nhánh.
-- Provider thành công nhưng transaction ghi nhận local rollback: chạy lại dùng cùng bằng chứng, không ghi nhận một nửa và không tạo khoản hoàn mới.
-- Commit local thành công nhưng worker mất xác nhận commit: đọc lại trạng thái bền vững trước khi quyết định hành động; không dựa duy nhất vào exception.
-- Lookup chưa thấy kết quả rồi mới thấy thành công: không giải phóng tiền hoặc tạo key mới trong khoảng trống quan sát.
-- Lệnh cũ còn đang xử lý khi lookup trả rỗng: test phải mô phỏng lệnh ấy có thể thành công sau đó, tránh giả định rỗng đồng nghĩa an toàn gửi mới.
+- Provider confirms final failure: zero successful refund transactions, zero successful refund postings, reservation released exactly once.
+- Provider still processing: keep non-terminal state and send no replacement intent; once terminal outcome arrives, system follows the right branch.
+- Provider succeeds while local recording transaction rolls back: rerun using same evidence, no partial recording and no new refund created.
+- Local commit succeeds while worker loses commit confirmation: read durable state before deciding action; do not rely solely on exceptions.
+- Lookup initially sees no result then sees success: neither release funds nor create new keys during the observation gap.
+- Old command still processing when lookup returns empty: test must simulate that command succeeding afterward, avoiding assumptions that empty means safe to send new.
 
-## 8. Chạy đồng thời: callback, retry và đối soát cùng sửa một ý định
+## 8. Concurrency: callbacks, retries, and reconciliation racing on one intent
 
-### 8.1. Tạo cuộc đua tại bước áp dụng quyết định
+### 8.1. Inducing a race at the decision-application step
 
-Cho worker đối soát A, worker đối soát B và callback handler cùng nhìn thấy `PENDING` và cùng có bằng chứng thành công. Dừng tất cả trước bước ghi, rồi cho chúng tiếp tục theo các thứ tự khác nhau.
+Let reconciliation worker A, reconciliation worker B, and a callback handler all see `PENDING` and hold success evidence. Pause all before the write step, then resume them in varied orders.
 
-Kết quả cần đạt:
+Required outcomes:
 
-- Chỉ một lần chuyển giữ chỗ sang khoản đã hoàn cho intent.
-- Một nhóm posting nghiệp vụ hợp lệ; các đường chạy còn lại nhận ra kết quả đã áp dụng.
-- Không âm giữ chỗ, không tăng tổng tiền hai hoặc ba lần.
-- Không có đường xử lý bỏ qua kiểm tra tenant, merchant account, identity, amount và currency chỉ vì một đường khác đã kiểm tra trước đó.
-- Sự kiện cũ về trạng thái đang xử lý không ghi đè thành công đã xác nhận.
+- Only one conversion of reservation to refunded for the intent.
+- One valid business posting group; remaining paths recognize the already-applied outcome.
+- No negative reservations; totals never incremented two or three times.
+- No path skips checking tenant, merchant account, identity, amount, and currency just because another path checked earlier.
+- Stale events about in-progress state do not overwrite confirmed success.
 
-Khóa hàng hoặc cập nhật có điều kiện theo version có thể bảo vệ thay đổi nội bộ. Ràng buộc duy nhất theo định danh nghiệp vụ và phạm vi provider transaction giúp ngăn ghi nhận trùng ở cấp database. Mỗi cơ chế phải được kiểm tra trên phạm vi dữ liệu mà nó thật sự bảo vệ; một unique key trên posting không tự ngăn hai lệnh ngoài ứng dụng tạo hai giao dịch tiền.
+Row locks or version-based conditional updates can protect internal mutations. Unique constraints on business identity and scoped provider transaction prevent duplicate recording at the database level. Every mechanism must be tested over the data scope it actually protects; a unique key on postings does not stop two out-of-process commands from creating two monetary transactions.
 
-### 8.2. Quyết định đọc trước đó có thể đã hết hiệu lực
+### 8.2. Previously read decisions may already be stale
 
-Ví dụ A đọc intent ở version 7 rồi đi tra cứu provider. Trong lúc đó, callback B đã ghi nhận thành công và chuyển intent lên version 8. Khi A quay lại, nó phải kiểm tra lại điều kiện áp dụng trong transaction hoặc dùng version để phát hiện dữ liệu đã đổi.
+Suppose A reads the intent at version 7 and queries the provider. Meanwhile, callback B records success and advances the intent to version 8. When A returns, it must re-check applicability inside the transaction or use versioning to detect that data changed.
 
-Mã giả cho bước ghi nhận có thể có dạng:
+Pseudocode for the recording step can take the form:
 
 ```text
-bằng_chứng = tra_cứu_provider(identity_đã_lưu)
-xác_minh_nguồn_và_các_thuộc_tính(bằng_chứng)
+evidence = query_provider(stored_identity)
+verify_source_and_attributes(evidence)
 
 BEGIN TRANSACTION
-    đọc_và_khóa_intent_cùng_dữ_liệu_hạn_mức_cần_thiết()
-    kiểm_tra_lại_tenant_identity_amount_currency_và_điều_kiện_áp_dụng()
+    read_and_lock_intent_and_required_limit_data()
+    recheck_tenant_identity_amount_currency_and_applicability()
 
-    nếu kết_quả_này_đã_được_áp_dụng_hợp_lệ:
-        không_tạo_posting_hoặc_hiệu_ứng_mới()
-    ngược_lại_nếu trạng_thái_hiện_tại_cho_phép_ghi_nhận:
-        ghi_nhóm_posting_với_ràng_buộc_danh_tính()
-        chuyển_giữ_chỗ_sang_đã_hoàn()
-        cập_nhật_trạng_thái_và_dấu_vết_quyết_định()
-    ngược_lại:
-        ghi_nhận_ngoại_lệ_theo_chính_sách()
+    if this_outcome_was_already_validly_applied:
+        create_no_new_postings_or_effects()
+    else if current_state_permits_recording:
+        write_posting_group_with_identity_constraint()
+        convert_reservation_to_refunded()
+        update_state_and_decision_audit_trail()
+    else:
+        record_exception_per_policy()
 COMMIT
 ```
 
-Đây là mô hình khi các thay đổi nội bộ trên nằm trong cùng database transaction. Nếu sổ tiền là một dịch vụ riêng, cần đặc tả riêng giao thức chuyển tiếp, công việc bền vững và oracle cho từng phía; không thể gọi transaction local là nguyên tử trên cả hai dịch vụ.
+This models internal changes sitting inside the same database transaction. If the ledger is a separate service, specify forwarding protocols, durable work items, and oracles for each side separately; a local transaction cannot be called atomic across both services.
 
-Không giữ database transaction mở trong suốt cuộc gọi mạng chỉ để làm sơ đồ trông tuần tự. Đặt lời gọi ngoài transaction tạo ra khoảng thời gian có thể tranh chấp; test phải chứng minh cách kiểm tra lại và hợp đồng idempotency xử lý khoảng đó.
+Do not hold a database transaction open across network calls just to make diagrams look sequential. Placing network calls outside transactions creates a contention window; tests must prove how re-checks and idempotency contracts handle that window.
 
-### 8.3. Worker cũ tiếp tục chạy sau khi mất quyền giữ công việc
+### 8.3. Stale worker continues running after losing job ownership
 
-Cho A lấy lease rồi bị treo; lease hết hạn, B tiếp quản; sau đó A chạy tiếp. Test kiểm tra worker cũ không ghi đè kết quả mới hoặc đánh dấu hoàn tất một công việc mà nó không còn quyền cập nhật.
+Let A acquire a lease and hang; the lease expires, B takes over; then A resumes. Verify the stale worker neither overwrites newer outcomes nor marks completed a job it no longer owns.
 
-Token phiên bản/fencing chỉ bảo vệ được tài nguyên thực sự kiểm tra token ấy. Provider không hiểu token nội bộ sẽ không tự từ chối lệnh của worker cũ. Bởi vậy, chống trùng hiệu ứng bên ngoài vẫn cần danh tính nghiệp vụ và hợp đồng provider phù hợp; lease một mình không chứng minh an toàn tài chính.
+Fencing/version tokens protect only resources that actually enforce the token. A provider unaware of internal tokens will not reject stale-worker commands on its own. Thus preventing external duplicate effects still requires business identity and proper provider contracts; leases alone do not prove financial safety.
 
-## 9. Đối soát theo batch và phục hồi từ backup
+## 9. Batch reconciliation and backup recovery
 
-### 9.1. Không để checkpoint che mất record chưa xử lý
+### 9.1. Do not let checkpoints hide unprocessed records
 
-Tạo batch gồm nhiều intent: có intent đã khớp, intent cần ghi nhận, intent cần tra cứu lại và một record lỗi dữ liệu. Dừng job tại các điểm trước/sau commit sửa từng intent, trước/sau cập nhật checkpoint và trước ACK công việc.
+Create a batch containing multiple intents: already-matched intents, intents needing recording, intents needing re-lookup, and one malformed record. Stop the job before/after committing individual intent fixes, before/after updating checkpoints, and before job ACK.
 
-Sau restart, kiểm tra **mọi identity trong tập dữ liệu kỳ vọng**, thay vì chỉ so số lượng bản ghi đã xử lý. Hai lần đếm cùng một intent có thể bù cho một intent bị bỏ sót nếu oracle chỉ nhìn tổng.
+After restart, inspect **every identity in the expected dataset**, rather than comparing only processed record counts. Double-counting one intent can offset a skipped intent if an oracle looks only at totals.
 
-Checkpoint không được làm record chưa xử lý biến mất khỏi phạm vi chạy tiếp. Nếu tiến checkpoint qua một record đang chờ, phải còn work item bền vững để quay lại record đó. Khi xử lý lặp do crash trước checkpoint, thao tác áp dụng phải idempotent. Dữ liệu sửa và checkpoint ở các hệ lưu trữ khác nhau cần cơ chế bảo đảm không mất công việc đã đặc tả; không giả định chúng cùng commit.
+Checkpoints must not drop pending records from subsequent runs. If advancing a checkpoint past a waiting record, a durable work item must still exist to revisit that record. When re-processing after a pre-checkpoint crash, application logic must be idempotent. Repairs and checkpoints stored in separate systems need specified durability guarantees so work is not lost; never assume they commit atomically together.
 
-Cũng cần kiểm tra các tình huống:
+Also verify scenarios:
 
-- Một record lỗi không ngăn tất cả record còn lại tiến triển; record lỗi được lưu vào luồng ngoại lệ có đủ identity và nguyên nhân.
-- Cursor có thứ tự ổn định và cách xử lý record mới hoặc record cập nhật được mô tả rõ. Quét theo timestamp thay đổi mà không có tie-breaker/cơ chế quét bù có thể bỏ sót hoặc lặp ngoài ý muốn.
-- Hết rate limit hoặc mất mạng không biến thành đánh dấu đã đối soát thành công.
-- Chạy chồng hai batch không áp dụng cùng sai lệch hai lần.
-- Hết số lần retry không làm công việc biến mất; có trạng thái xử lý tiếp hoặc ngoại lệ bền vững theo chính sách.
+- One bad record does not block all remaining records from progressing; bad records route to an exception stream with identity and cause.
+- Cursors have stable ordering and clear handling for new or updated records. Scanning by mutable timestamps without tie-breakers or backfill scans can unintentionally skip or repeat items.
+- Hitting rate limits or network drops does not mark reconciliation succeeded.
+- Overlapping two batch runs do not apply the same discrepancy twice.
+- Exhausting retries does not make work vanish; durable follow-up states or exceptions exist per policy.
 
-### 9.2. Khôi phục database local không khôi phục được thời gian bên ngoài
+### 9.2. Restoring a local database does not restore external time
 
-Kịch bản phục hồi backup cần ba mốc rõ ràng:
+A backup-recovery scenario needs three clear points:
 
 ```text
-t0: Tạo backup local; refund-17 chưa tồn tại trong backup.
-t1: Hệ thống thật chấp nhận refund-17; provider hoàn thành 40.000.
-t2: Khôi phục local về t0; provider vẫn giữ giao dịch của t1.
+t0: Take local backup; refund-17 does not exist in backup yet.
+t1: Live system accepts refund-17; provider completes 40,000.
+t2: Restore local DB to t0; provider still retains t1's transaction.
 ```
 
-Nếu chỉ quét các intent `PENDING` trong database đã phục hồi, job sẽ không tìm được `refund-17`. Test phải kiểm tra khả năng phát hiện giao dịch ngoài sổ từ phía provider, báo cáo giao dịch hoặc một nhật ký bền vững độc lập theo thiết kế.
+Scanning only `PENDING` intents inside the restored database will not find `refund-17`. Tests must verify detection of off-ledger transactions via the provider, transaction reports, or an independent durable log by design.
 
-Đối soát vì vậy cần xét hai chiều: **local → provider** để xác nhận các ý định đã biết, và **provider → local** để tìm hiệu ứng không còn cặp tương ứng. Cửa sổ quét bù phải bao phủ khoảng dữ liệu có thể mất và độ trễ công bố mà hợp đồng yêu cầu. Không tái sử dụng một watermark mới hơn dữ liệu đã khôi phục mà không có cơ chế quét lại phù hợp.
+Reconciliation must therefore run two-way: **local -> provider** to confirm known intents, and **provider -> local** to discover unpaired effects. Backfill windows must cover potential data loss intervals plus publication delays required by contract. Never reuse a watermark newer than restored data without an appropriate rescan mechanism.
 
-Một biến thể khác là backup có intent và outbox chưa gửi, nhưng provider đã xử lý nó sau thời điểm backup. Khi khôi phục, outbox có thể được phát lại. Test cần chứng minh replay không tạo thêm khoản hoàn, kể cả khi thời gian gián đoạn dài hơn thời hạn bảo vệ idempotency bên ngoài. Nếu thiết kế không đủ bằng chứng để tự động bảo đảm, kết quả đúng là chặn gửi lại và chuyển đối soát/ngoại lệ theo chính sách.
+Another variant is a backup containing an intent and unsent outbox while the provider already processed it after the backup timestamp. Upon restore, the outbox may be replayed. Tests must prove replay creates no extra refunds, even when downtime exceeds external idempotency retention. If the design lacks evidence to guarantee safety automatically, the right outcome is blocking resends and routing to reconciliation/exceptions per policy.
 
-Chạy phục hồi backup trong môi trường cô lập, gắn với fake provider hoặc tài khoản sandbox được phép. Dùng dữ liệu tổng hợp; không kết nối một bản backup cũ vào endpoint tiền thật trong kịch bản kiểm thử.
+Run backup restores in an isolated environment paired with a fake provider or authorized sandbox account. Use synthetic data; never connect an old backup to live money endpoints in test scenarios.
 
-## 10. Kiểm thử lạm dụng đường phục hồi
+## 10. Testing abuse of recovery paths
 
-Đường phục hồi thường chạy bằng service account có quyền rộng. Nó cần khôi phục **ý định đã được chấp nhận hợp lệ**, đồng thời kiểm tra các hạn chế hiện hành mà nghiệp vụ quy định phải áp dụng lúc thực thi. Không dùng thay đổi quyền của actor để phủ nhận một khoản tiền đã thực sự đi ra; cũng không dùng quyết định cũ để hợp thức hóa một lệnh tiền mới.
+Recovery paths often execute under broad-privilege service accounts. They must restore **validly accepted intents** while enforcing current business restrictions applicable at execution time. Never use actor permission changes to deny money that already went out; likewise never use an old decision to legitimize a new monetary command.
 
-| Tình huống tấn công logic | Điều phải chứng minh |
+| Logic abuse scenario | What must be proven |
 |---|---|
-| Người dùng tenant B yêu cầu đối soát `refund-17` của tenant A | Kiểm tra quyền theo đối tượng chặn truy cập/thay đổi trái phép, không rò thông tin từ kết quả tra cứu |
-| Cùng reference xuất hiện ở hai merchant account | Chỉ dữ liệu đúng phạm vi được gắn vào intent; ID giống nhau không đủ làm bằng chứng |
-| Request phục hồi gửi amount/currency khác snapshot đã duyệt | Dữ liệu đầu vào không sửa khoản đã duyệt hoặc tự phát sinh lệnh mới |
-| Callback giả, sai chữ ký hoặc sai nguồn theo hợp đồng adapter | Không dùng callback ấy làm căn cứ ghi nhận tiền; áp dụng cơ chế xác thực phù hợp với kênh |
-| Callback có chữ ký hợp lệ nhưng sai intent/amount/currency | Vẫn bị chặn hoặc chuyển ngoại lệ; tính xác thực của nguồn không thay thế kiểm tra nội dung |
-| Người vận hành bấm phục hồi nhiều lần hoặc gọi hai request đồng thời | Một quyết định được áp dụng theo semantics idempotent; không nhân số hiệu ứng |
-| API phục hồi cho nhập tùy ý `SUCCEEDED` hoặc giải phóng giữ chỗ | Không cho bỏ qua bằng chứng, state machine hoặc quyền dành riêng cho xử lý ngoại lệ |
-| Retry đổi key để vượt xung đột nội dung | Không biến cùng ý định thành khoản hoàn mới; xung đột được báo và điều tra |
-| Báo cáo đối soát chứa nhiều giao dịch thành công cho một ý định | Hiển thị đầy đủ sự cố; không dùng phép gộp/xóa trùng làm mất bằng chứng tiền đã đi ra hai lần |
-| Actor ban đầu bị thu hồi quyền sau lúc chấp nhận intent | Hành vi tuân theo hợp đồng đã chốt cho ghi nhận kết quả cũ và cho bước thực thi mới; có test riêng cho hai việc |
+| Tenant B user requests reconciling tenant A's `refund-17` | Object-level authorization blocks unauthorized access/mutation; no info leaked from lookup results |
+| Same reference appears across two merchant accounts | Only properly scoped data binds to the intent; matching ID alone is insufficient proof |
+| Recovery request sends amount/currency differing from approved snapshot | Input does not alter approved amount or spawn a new command |
+| Forged callback, wrong signature, or wrong source per adapter contract | Never used as grounds for recording funds; enforce channel-appropriate verification |
+| Validly signed callback with wrong intent/amount/currency | Blocked or routed to exceptions; source authenticity does not replace content validation |
+| Operator clicks recover repeatedly or sends two concurrent requests | Single decision applied with idempotent semantics; effects not multiplied |
+| Recovery API accepts arbitrary `SUCCEEDED` or reservation releases | Cannot bypass evidence, state machine, or exception-handling permissions |
+| Retry swaps keys to bypass content conflicts | Does not turn the same intent into a new refund; conflict reported and investigated |
+| Reconciliation report shows multiple succeeded transactions for one intent | Exposes full incident; never merges/deduplicates away proof that funds left twice |
+| Original actor's permissions revoked after intent acceptance | Behavior follows locked-in contract for recording old outcomes vs new execution steps; separate tests for each |
 
-Nếu có chức năng sửa thủ công, test phải phân biệt quyền **xem sai lệch**, **áp dụng sửa chữa** và **phê duyệt điều chỉnh** theo mô hình quyền thực tế. Dry run phải tạo được đề xuất có thể kiểm tra mà không phát lệnh tiền hay sửa dữ liệu nghiệp vụ. Audit của lần áp dụng cần giữ identity, lý do, bằng chứng và người/cơ chế thực hiện; không ghi credential hay dữ liệu nhạy cảm không cần thiết.
+If manual repair features exist, tests must distinguish permissions for **viewing discrepancies**, **applying repairs**, and **approving adjustments** under the real authorization model. Dry runs must produce inspectable proposals without issuing monetary commands or mutating business data. Audits of applied fixes must retain identity, reason, evidence, and executing principal/mechanism; never log credentials or unnecessary sensitive data.
 
-## 11. Tổ chức bộ test và bằng chứng khi thất bại
+## 11. Organizing the test suite and failure evidence
 
-### 11.1. Tách phạm vi để biết test chứng minh điều gì
+### 11.1. Separate scopes to know what tests prove
 
-| Phạm vi | Mục tiêu chính | Giới hạn cần nhớ |
+| Scope | Primary goal | Caveat to remember |
 |---|---|---|
-| Test bảng quyết định | Bao phủ tổ hợp state, bằng chứng, quyền và hành động được phép | Không chứng minh commit, khóa hay crash thực |
-| Test tích hợp database và fake provider | Kiểm tra rollback, uniqueness, giữ chỗ, replay và các điểm gián đoạn xác định | Fake chỉ chính xác trong phần hợp đồng được mô hình hóa |
-| Test dừng/restart tiến trình | Kiểm tra dữ liệu bền vững và mất trạng thái trong bộ nhớ | Cần chứng minh đã dừng ở đúng mốc lỗi |
-| Test adapter với sandbox được phép | Kiểm tra ánh xạ identity, idempotency, lookup và callback theo hợp đồng thật | Không mặc định sandbox tái hiện toàn bộ hành vi hoặc độ trễ production |
-| Diễn tập khôi phục backup cô lập | Kiểm tra dữ liệu mất, phát lại outbox, quét bù và giao dịch ngoài sổ | Phải giữ lịch sử bên ngoài độc lập với bản local được phục hồi |
+| Decision-table tests | Cover combinations of state, evidence, permissions, and allowed actions | Prove neither commits, locks, nor real crashes |
+| Database and fake-provider integration tests | Verify rollbacks, uniqueness, reservations, replays, and deterministic fault points | Fakes are accurate only for modeled contract aspects |
+| Process stop/restart tests | Verify durable data and loss of in-memory state | Must prove the stop occurred at the intended fault milestone |
+| Authorized-sandbox adapter tests | Verify identity mapping, idempotency, lookups, and callbacks against real contracts | Do not assume sandbox mirrors all production behaviors or latency |
+| Isolated backup-restore drills | Verify lost records, outbox replay, backfill scans, and off-ledger transactions | Must keep external history independent of restored local state |
 
-Một bộ test ngắn nên có ít nhất các nhánh: thành công bị mất phản hồi; thất bại cuối cùng; chưa xác định; ghi nhận local rollback; xử lý đồng thời; dữ liệu sai phạm vi; replay sau restart; batch crash; khôi phục mất intent; và gián đoạn vượt thời hạn idempotency đã mô hình hóa.
+A compact suite should cover at least: succeeded with lost response; final failure; uncertain; local recording rollback; concurrency; out-of-scope data; post-restart replay; batch crashes; lost-intent recovery; and outages exceeding modeled idempotency retention.
 
-### 11.2. Lưu đủ dữ liệu để tái hiện
+### 11.2. Retaining enough data to reproduce
 
-Khi test thất bại, báo cáo nên chứa:
+When a test fails, reports should include:
 
-- Identity có phạm vi tenant/merchant và mã kịch bản; dùng định danh tổng hợp hoặc đã che dữ liệu nhạy cảm.
-- Điểm tiêm lỗi dự kiến và xác nhận mốc thực sự đã đạt.
-- Trạng thái trước lỗi, sau restart và sau từng lượt đối soát liên quan.
-- Giao dịch provider, nhóm posting, giữ chỗ, outbox/inbox và checkpoint tương ứng.
-- Chuỗi sự kiện/attempt cùng thứ tự do harness điều khiển; seed nếu có phát sinh lịch chạy ngẫu nhiên.
-- Oracle bị vi phạm: ví dụ “hai giao dịch thành công cho một intent” thay vì chỉ “expected true”.
+- Tenant/merchant-scoped identity and scenario code; use synthetic identifiers or masked sensitive data.
+- Intended fault point and confirmation that the milestone was actually reached.
+- States before fault, after restart, and after each relevant reconciliation pass.
+- Provider transactions, posting groups, reservations, outbox/inbox, and checkpoints.
+- Event/attempt sequence and harness-controlled order; random seed if schedules were generated.
+- Violated oracle: e.g., "two succeeded transactions for one intent" rather than merely "expected true."
 
-Theo dõi tuổi của intent chưa xác định, lượng giữ chỗ còn treo, số sai lệch, số giao dịch ngoài sổ và số ngoại lệ quá hạn giúp kiểm tra khả năng quan sát. Các chỉ số tổng hợp hỗ trợ phát hiện vấn đề; chúng không thay thế kiểm tra theo identity vì nhiều sai lệch có thể bù nhau trên số tổng.
+Tracking age of uncertain intents, stranded reservations, discrepancies, off-ledger transactions, and overdue exceptions tests observability. Aggregate metrics help spot problems; they do not replace per-identity checks because multiple discrepancies can cancel out in totals.
 
-### 11.3. Những nguyên nhân khiến test đạt giả
+### 11.3. Reasons tests pass falsely
 
-- Reset provider cùng lúc reset database, làm mất hiệu ứng cần đối soát.
-- Chỉ assert HTTP status hoặc trạng thái intent, bỏ qua giao dịch ngoài và sổ nội bộ.
-- Timeout được tạo trước khi provider nhận lệnh nhưng test lại tuyên bố kiểm tra thành công bị mất phản hồi.
-- Cho retry sinh key mới trong fixture, khác hợp đồng khôi phục cùng ý định.
-- Mock trả lại chính dữ liệu local nên hai nguồn luôn khớp dù dữ liệu đã sai.
-- Dùng thời gian chờ tùy ý mà không xác nhận điểm lỗi, khiến cuộc đua không thực sự xảy ra.
-- Kiểm tra tổng tiền cả batch mà không đối chiếu từng identity.
-- Chờ đến khi có kết quả mà không đặt hạn test hoặc không chạy công việc đến hạn, khiến lỗi hội tụ biến thành treo bộ test.
-- Coi việc đẩy vào hàng đợi ngoại lệ là đã phục hồi tài chính xong, dù giữ chỗ và bằng chứng còn chưa được xử lý.
+- Resetting provider at the same time as database, erasing discrepancies needing reconciliation.
+- Asserting only HTTP status or intent state while ignoring external transactions and internal ledgers.
+- Injecting timeout before provider receives the command while claiming to test success with lost response.
+- Letting retries generate new keys in fixtures, violating the same-intent recovery contract.
+- Mocks returning local data so both sources always agree even when data is wrong.
+- Using arbitrary sleep durations without confirming fault checkpoints, so races never actually happen.
+- Checking batch monetary totals without reconciling every identity.
+- Waiting for completion without test timeouts or advancing due jobs, turning convergence bugs into hung suites.
+- Treating queuing into an exception list as financial recovery complete while reservations and evidence remain unresolved.
 
-## 12. Bài thực hành: chứng minh phục hồi mà không tạo thêm tiền
+## 12. Lab: proving recovery without creating extra funds
 
-Với fixture `order-42`, thực hiện tuần tự:
+Using fixture `order-42`, execute sequentially:
 
-1. Chấp nhận intent 40.000 VND khi đã hoàn 30.000 trên giới hạn 100.000.
-2. Làm provider hoàn thành rồi mất phản hồi; xác minh local vẫn giữ chỗ 40.000 và chưa có posting thành công cho intent mới.
-3. Restart worker; cho lookup trả chưa thấy một lần trước khi thấy giao dịch thành công. Ghi lại trạng thái giữa hai lần lookup.
-4. Cho callback và hai worker đối soát cùng xử lý kết quả; kiểm tra oracle theo identity và theo hạn mức.
-5. Phát lại công việc nhiều lần; xác nhận vẫn chỉ có một hiệu ứng tiền của intent và một nhóm ghi nhận nghiệp vụ.
-6. Lặp lại với bằng chứng đúng reference nhưng sai merchant account hoặc amount; xác nhận không tự gắn vào intent và có ngoại lệ đủ thông tin.
-7. Khôi phục bản local có trước lúc tạo intent, giữ nguyên provider; chứng minh quét từ phía provider tìm được khoản ngoài sổ và đưa vào đúng quy trình.
+1. Accept a 40,000 VND intent when 30,000 has already been refunded out of a 100,000 limit.
+2. Have the provider complete then lose the response; verify local still holds the 40,000 reservation and has zero success postings for the new intent.
+3. Restart the worker; have lookup return not-found once before returning the succeeded transaction. Record state between the two lookups.
+4. Let a callback and two reconciliation workers race to process the outcome; verify oracles by identity and by limit.
+5. Replay the work multiple times; verify still only one monetary effect for the intent and one business posting group.
+6. Repeat with evidence having the right reference but wrong merchant account or amount; confirm it does not auto-attach to the intent and produces an informative exception.
+7. Restore a local snapshot predating intent creation while keeping the provider intact; prove provider-side scans find the off-ledger transaction and route it properly.
 
-Sản phẩm của bài thực hành gồm timeline điểm lỗi, bảng trạng thái kỳ vọng/thực tế, bằng chứng bên ngoài và nội bộ, cùng assertion cụ thể cho từng bất biến. Với bước cần xử lý ngoại lệ, nêu rõ dữ liệu được giữ lại và hành động nào vẫn bị chặn cho tới khi có thẩm quyền/bằng chứng phù hợp.
+Deliverables include a fault timeline, expected/actual state tables, external and internal evidence, and explicit assertions for every invariant. For steps requiring exception handling, specify which data is retained and which actions remain blocked until proper authority/evidence arrives.
 
-Một recovery reconciliation test có giá trị phải trả lời được ba câu: **hiệu ứng nào đã thật sự xảy ra, hệ thống dựa vào đâu để ghi nhận hoặc tiếp tục, và điều gì ngăn cùng sự cố tạo thêm hiệu ứng hoặc bỏ sót nghĩa vụ**. Đó là tiêu chí để đánh giá phục hồi logic nghiệp vụ sau gián đoạn.
+A valuable recovery reconciliation test must answer three questions: **which effects actually occurred, what evidence the system relies on to record or proceed, and what prevents the same incident from creating extra effects or dropping obligations**. That is the criterion for evaluating business logic recovery after interruptions.

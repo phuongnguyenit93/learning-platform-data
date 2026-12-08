@@ -1,32 +1,32 @@
-# Lựa chọn toán tử theo thứ tự, số lượng, thời gian và nhu cầu
+# Choosing Operators by Order, Cardinality, Time, and Demand
 
-Một pipeline Reactor thường có nhiều cách biểu diễn cùng một luồng dữ liệu. Chọn toán tử chỉ vì tên gọi quen thuộc có thể làm thay đổi thứ tự kết quả, số phần tử được phát, thời gian chờ hoặc lượng công việc mà upstream phải thực hiện. Khi thiết kế ứng dụng reactive, hãy bắt đầu từ hợp đồng mà consumer cần: cần bao nhiêu kết quả, có yêu cầu giữ thứ tự không, thời gian nào được phép chờ và downstream có thể tiêu thụ với tốc độ nào.
+A Reactor pipeline often has multiple ways to express the same data flow. Picking an operator simply because its name sounds familiar can change the order of results, the number of elements emitted, wait times, or how much work upstream has to perform. When designing a reactive application, start from the contract the consumer needs: how many results are needed, whether order must be preserved, how long it is allowed to wait, and at what rate downstream can consume.
 
-Trong hệ sinh thái Java, `Mono` biểu diễn tối đa một kết quả còn `Flux` biểu diễn từ không đến nhiều kết quả. Các toán tử của Reactor cho phép kết hợp hai kiểu này thành pipeline bất đồng bộ. Việc lựa chọn đúng toán tử giúp hệ thống tận dụng backpressure, giới hạn tài nguyên, xử lý thời gian và giữ semantics rõ ràng từ service đến API.
+In the Java ecosystem, `Mono` represents at most one result while `Flux` represents zero to many results. Reactor operators allow composing these two types into asynchronous pipelines. Choosing the right operator helps the system leverage backpressure, bound resources, handle time, and maintain clear semantics from service to API.
 
-## 1. Bốn câu hỏi trước khi chọn toán tử
+## 1. Four questions before choosing an operator
 
-Trước khi viết pipeline, hãy trả lời bốn câu hỏi:
+Before writing a pipeline, answer four questions:
 
-1. **Thứ tự:** kết quả có phải giữ thứ tự đầu vào, hay có thể phát theo thứ tự hoàn tất?
-2. **Số lượng:** cần một kết quả, tối đa N kết quả, toàn bộ kết quả hay một nhóm kết quả?
-3. **Thời gian:** cần timeout, trì hoãn, lấy mẫu, gom theo cửa sổ hay phát định kỳ?
-4. **Nhu cầu:** downstream yêu cầu dữ liệu theo từng đợt hay nguồn có thể phát nhanh hơn consumer?
+1. **Order:** must results preserve input order, or can they be emitted in completion order?
+2. **Cardinality:** do you need one result, at most N results, all results, or a batch of results?
+3. **Time:** do you need timeouts, delays, sampling, windowing, or periodic emission?
+4. **Demand:** does downstream request data in batches, or can the source emit faster than the consumer?
 
-Các câu hỏi này liên quan với nhau. Ví dụ, `flatMap` tăng concurrency và có thể làm kết quả đến không theo thứ tự; `take(n)` giới hạn số phần tử và hủy upstream khi đã đủ; `bufferTimeout` gom phần tử theo cả kích thước lẫn thời gian; `limitRate` điều tiết cách request được truyền upstream.
+These questions are interrelated. For example, `flatMap` increases concurrency and can cause results to arrive out of order; `take(n)` limits the element count and cancels upstream once satisfied; `bufferTimeout` groups elements by both size and duration; `limitRate` shapes how requests are sent upstream.
 
-## 2. Chọn Mono hay Flux theo cardinality
+## 2. Choose Mono or Flux by cardinality
 
-Cardinality là số lượng kết quả mà publisher có thể phát. Hãy chọn kiểu trả về theo hợp đồng của thao tác:
+Cardinality is the number of results a publisher can emit. Choose the return type according to the operation's contract:
 
-| Nhu cầu | Kiểu phù hợp | Ví dụ |
+| Need | Suitable Type | Example |
 | --- | --- | --- |
-| Tối đa một kết quả | `Mono<T>` | Tìm một order theo ID |
-| Không hoặc một kết quả | `Mono<T>` | Tìm profile có thể không tồn tại |
-| Nhiều kết quả | `Flux<T>` | Đọc danh sách order hoặc event stream |
-| Chỉ quan tâm hoàn tất/lỗi | `Mono<Void>` | Lưu audit record hoặc gửi một command |
+| At most one result | `Mono<T>` | Find an order by ID |
+| Zero or one result | `Mono<T>` | Find a profile that might not exist |
+| Multiple results | `Flux<T>` | Read a list of orders or an event stream |
+| Care only about completion/error | `Mono<Void>` | Save an audit record or send a command |
 
-Ví dụ tìm một đơn hàng:
+Example finding one order:
 
 ~~~java
 Mono<Order> findOrder(String id) {
@@ -34,9 +34,9 @@ Mono<Order> findOrder(String id) {
 }
 ~~~
 
-Repository có thể phát một order rồi complete, complete rỗng nếu không tìm thấy hoặc phát lỗi. `Mono<Order>` diễn tả đúng ba khả năng đó.
+The repository may emit one order then complete, complete empty if not found, or emit an error. `Mono<Order>` expresses those exact three possibilities.
 
-Ví dụ đọc nhiều đơn hàng:
+Example reading multiple orders:
 
 ~~~java
 Flux<Order> findOrdersByCustomer(String customerId) {
@@ -44,21 +44,21 @@ Flux<Order> findOrdersByCustomer(String customerId) {
 }
 ~~~
 
-Không chuyển `Flux` thành `Mono` chỉ để tiện gọi `block()`. Việc chuyển đổi phải thể hiện rõ chính sách với các phần tử còn lại.
+Do not convert a `Flux` into a `Mono` just for the convenience of calling `block()`. Any conversion must explicitly express the policy for the remaining elements.
 
-### Các toán tử chuyển cardinality
+### Cardinality-changing operators
 
-| Toán tử | Kết quả | Hành vi |
+| Operator | Result | Behavior |
 | --- | --- | --- |
-| `next()` | `Mono<T>` | Lấy phần tử đầu tiên; complete rỗng nếu nguồn không có phần tử và hủy phần còn lại |
-| `single()` | `Mono<T>` | Yêu cầu chính xác một phần tử; lỗi nếu nguồn rỗng hoặc có hơn một phần tử |
-| `singleOrEmpty()` | `Mono<T>` | Cho phép không hoặc một phần tử; lỗi nếu có hơn một phần tử |
-| `collectList()` | `Mono<List<T>>` | Gom tất cả phần tử vào một List rồi phát một lần |
-| `count()` | `Mono<Long>` | Đếm số phần tử rồi phát tổng |
-| `then()` | `Mono<Void>` | Bỏ các giá trị, chỉ giữ completion hoặc error |
-| `thenReturn(value)` | `Mono<R>` | Bỏ giá trị nguồn và phát một giá trị sau khi nguồn complete |
+| `next()` | `Mono<T>` | Takes the first element; completes empty if source has none and cancels the rest |
+| `single()` | `Mono<T>` | Requires exactly one element; errors if source is empty or has more than one element |
+| `singleOrEmpty()` | `Mono<T>` | Allows zero or one element; errors if more than one element |
+| `collectList()` | `Mono<List<T>>` | Collects all elements into a `List` and emits once |
+| `count()` | `Mono<Long>` | Counts elements and emits the total |
+| `then()` | `Mono<Void>` | Ignores values, keeping only completion or error |
+| `thenReturn(value)` | `Mono<R>` | Ignores source values and emits one value after source completes |
 
-Ví dụ:
+Examples:
 
 ~~~java
 Mono<Order> firstOrder = orderRepository.findAll()
@@ -72,21 +72,21 @@ Mono<List<Order>> allOrders = orderRepository.findByCustomerId(customerId)
     .collectList();
 ~~~
 
-`next()` phù hợp khi chỉ cần phần tử đầu tiên. `single()` phù hợp khi nhiều hơn một kết quả là vi phạm hợp đồng và cần được phát hiện. `collectList()` phù hợp với tập dữ liệu hữu hạn, có giới hạn. Nếu nguồn có thể phát vô hạn hoặc rất lớn, gom toàn bộ vào List có thể làm cạn bộ nhớ; hãy dùng pagination, `buffer` có giới hạn hoặc xử lý từng phần tử.
+`next()` is suitable when only the first element is needed. `single()` is suitable when having more than one result violates the contract and must be detected. `collectList()` is suitable for finite, bounded datasets. If the source can emit indefinitely or is very large, collecting everything into a `List` can exhaust memory; use pagination, bounded `buffer`, or per-element processing instead.
 
-`Mono.from(publisher)` cũng lấy tối đa một phần tử và hủy phần còn lại. Nó không xác minh nguồn chỉ có đúng một phần tử. Khi cần xác minh cardinality, dùng `single()` hoặc `singleOrEmpty()` theo hợp đồng mong muốn.
+`Mono.from(publisher)` also takes at most one element and cancels the rest. It does not verify that the source has exactly one element. When you need to enforce cardinality, use `single()` or `singleOrEmpty()` according to the desired contract.
 
-## 3. Giữ thứ tự hay ưu tiên concurrency?
+## 3. Preserve order or prioritize concurrency?
 
-Các toán tử biến đổi đơn giản như `map` và `filter` giữ thứ tự tín hiệu đầu vào. Khi mỗi phần tử cần gọi một publisher bất đồng bộ, lựa chọn giữa `concatMap`, `flatMap` và `flatMapSequential` quyết định quan hệ giữa thứ tự và concurrency.
+Simple transformation operators like `map` and `filter` preserve input signal order. When each element must invoke an asynchronous publisher, choosing among `concatMap`, `flatMap`, and `flatMapSequential` determines the trade-off between order and concurrency.
 
-| Toán tử | Chạy publisher con | Thứ tự phát kết quả | Đánh đổi |
+| Operator | Inner Publisher Execution | Output Emission Order | Trade-off |
 | --- | --- | --- | --- |
-| `concatMap` | Tuần tự, chờ publisher con trước hoàn tất | Theo thứ tự đầu vào | Dễ kiểm soát thứ tự nhưng giảm concurrency |
-| `flatMap` | Có thể chạy đồng thời | Theo thứ tự publisher con phát kết quả | Throughput cao hơn nhưng kết quả có thể xen kẽ |
-| `flatMapSequential` | Subscribe publisher con đồng thời | Theo thứ tự đầu vào | Giữ thứ tự nhưng có thể phải đệm kết quả đã hoàn tất sớm |
+| `concatMap` | Sequential, waits for previous inner publisher to finish | Input order | Easy to control order but reduces concurrency |
+| `flatMap` | Can run concurrently | Order in which inner publishers emit | Higher throughput but results may interleave |
+| `flatMapSequential` | Subscribes to inner publishers concurrently | Input order | Preserves order but may buffer early-completed results |
 
-### Dùng concatMap khi thứ tự là yêu cầu nghiệp vụ
+### Use concatMap when order is a business requirement
 
 ~~~java
 Flux<Receipt> receipts = orderEvents.concatMap(event ->
@@ -94,9 +94,9 @@ Flux<Receipt> receipts = orderEvents.concatMap(event ->
 );
 ~~~
 
-Publisher con cho event sau chỉ được xử lý tiếp sau khi publisher con trước hoàn tất. Cách này hữu ích khi các thao tác phụ thuộc thứ tự, ví dụ cập nhật cùng một aggregate hoặc ghi tuần tự các bước của một quy trình.
+The inner publisher for the next event is processed only after the previous inner publisher finishes. This is useful when operations depend on order, such as updating the same aggregate or writing sequential steps of a workflow.
 
-### Dùng flatMap khi các phần tử độc lập
+### Use flatMap when elements are independent
 
 ~~~java
 Flux<Profile> profiles = userIds.flatMap(
@@ -105,9 +105,9 @@ Flux<Profile> profiles = userIds.flatMap(
 );
 ~~~
 
-Tham số concurrency giới hạn số publisher con được subscribe đồng thời. Kết quả có thể đến theo thứ tự hoàn tất request, không nhất thiết theo thứ tự `userIds`. Đây là lựa chọn phù hợp khi các request độc lập và consumer không cần giữ thứ tự.
+The concurrency parameter limits how many inner publishers are subscribed to concurrently. Results can arrive in request completion order rather than the order of `userIds`. This is the right choice when requests are independent and the consumer does not require ordering.
 
-### Dùng flatMapSequential khi cần cả concurrency và thứ tự
+### Use flatMapSequential when both concurrency and order are needed
 
 ~~~java
 Flux<EnrichedOrder> enriched = orderIds.flatMapSequential(
@@ -116,18 +116,18 @@ Flux<EnrichedOrder> enriched = orderIds.flatMapSequential(
 );
 ~~~
 
-Các publisher con có thể được thực thi đồng thời, nhưng kết quả được phát theo thứ tự nguồn. Nếu publisher con đầu tiên chậm trong khi các publisher sau đã hoàn tất, kết quả sau phải chờ trong hàng đợi. Do đó, giữ thứ tự có thể làm tăng bộ nhớ và độ trễ quan sát được.
+Inner publishers can execute concurrently, but results are emitted in source order. If the first inner publisher is slow while later ones finish first, later results must wait in a queue. Thus, preserving order can increase memory usage and observed latency.
 
-### Ghép nhiều nguồn: concat, merge, zip và combineLatest
+### Combining multiple sources: concat, merge, zip, and combineLatest
 
-| Toán tử | Cách kết hợp | Dùng khi |
+| Operator | Combination Behavior | When to use |
 | --- | --- | --- |
-| `concat` | Đăng ký nguồn lần lượt, phát hết nguồn trước rồi mới đến nguồn sau | Cần thứ tự theo từng nguồn |
-| `merge` | Đăng ký các nguồn và phát tín hiệu khi chúng đến | Các nguồn độc lập, thứ tự xen kẽ chấp nhận được |
-| `zip` | Ghép phần tử thứ N của mỗi nguồn thành một tuple | Cần một tập giá trị tương ứng theo vị trí |
-| `combineLatest` | Sau khi mỗi nguồn có ít nhất một giá trị, phát tổ hợp mới mỗi khi một nguồn cập nhật | Cần trạng thái mới nhất của nhiều nguồn |
+| `concat` | Subscribes to sources one by one, emits all from the first before moving to the next | Need ordering per source |
+| `merge` | Subscribes to sources and emits signals as they arrive | Independent sources, interleaved order is acceptable |
+| `zip` | Pairs the Nth element of each source into a tuple | Need a corresponding set of values by position |
+| `combineLatest` | Once every source has at least one value, emits a new combination whenever any source updates | Need the latest state across multiple sources |
 
-Ví dụ `zip` ghép thông tin hồ sơ và cấu hình:
+Example using `zip` to combine profile and preference info:
 
 ~~~java
 Mono<AccountView> accountView = Mono.zip(
@@ -137,23 +137,23 @@ Mono<AccountView> accountView = Mono.zip(
     .map(tuple -> new AccountView(tuple.getT1(), tuple.getT2()));
 ~~~
 
-`zip` cần các nguồn cung cấp giá trị để tạo tuple. Nếu một nguồn complete rỗng, không thể tạo tuple tương ứng và kết quả có thể complete rỗng. Không dùng `zip` khi ý nghĩa nghiệp vụ là “lấy giá trị mới nhất” hoặc “chờ mọi nguồn phát hết”; hãy chọn `combineLatest` hay `concat` nếu semantics phù hợp hơn.
+`zip` requires sources to supply values to form a tuple. If one source completes empty, no matching tuple can be formed and the result may complete empty. Do not use `zip` when the business meaning is "get the latest values" or "wait for all sources to finish"; choose `combineLatest` or `concat` when those semantics fit better.
 
-## 4. Giới hạn số lượng phần tử
+## 4. Limiting the number of elements
 
-Các toán tử giới hạn số lượng giúp kiểm soát payload, thời gian xử lý và lượng dữ liệu downstream phải tiêu thụ.
+Quantity-limiting operators help control payload sizes, processing time, and the amount of data downstream must consume.
 
-| Toán tử | Ý nghĩa |
+| Operator | Meaning |
 | --- | --- |
-| `take(n)` | Chỉ phát tối đa n phần tử đầu tiên rồi complete downstream và hủy upstream |
-| `skip(n)` | Bỏ n phần tử đầu tiên |
-| `takeWhile(predicate)` | Phát phần tử khi điều kiện còn đúng; dừng khi gặp phần tử đầu tiên không thỏa |
-| `takeUntil(predicate)` | Phát cả phần tử đầu tiên thỏa điều kiện dừng rồi hoàn tất |
-| `distinct()` | Chỉ phát giá trị chưa từng xuất hiện theo equality |
-| `distinctUntilChanged()` | Loại bỏ giá trị liên tiếp trùng nhau |
-| `limitRate(n)` | Điều tiết các request upstream theo từng đợt; không giới hạn tổng số phần tử |
+| `take(n)` | Emits at most the first `n` elements then completes downstream and cancels upstream |
+| `skip(n)` | Discards the first `n` elements |
+| `takeWhile(predicate)` | Emits elements while the condition holds; stops at the first element failing it |
+| `takeUntil(predicate)` | Emits up to and including the first element matching the stop condition, then completes |
+| `distinct()` | Emits only values not seen before according to equality |
+| `distinctUntilChanged()` | Drops consecutive duplicate values |
+| `limitRate(n)` | Shapes upstream requests into batches; does not limit total element count |
 
-Ví dụ API chỉ trả tối đa 20 kết quả:
+Example API returning at most 20 results:
 
 ~~~java
 Flux<SearchResult> search(String query) {
@@ -162,27 +162,27 @@ Flux<SearchResult> search(String query) {
 }
 ~~~
 
-`take(20)` giới hạn số kết quả được phát cho consumer. Khi đủ 20 phần tử, upstream nhận cancellation. Nếu nguồn đã thực hiện side effect hoặc gọi I/O không hỗ trợ cancel, công việc bên dưới có thể vẫn tiếp tục; cần hiểu khả năng cancellation của adapter.
+`take(20)` caps the number of results emitted to the consumer. Once 20 elements arrive, upstream receives cancellation. If the source has already performed side effects or invoked I/O that does not support cancellation, the underlying work may still continue; you must understand the adapter's cancellation behavior.
 
-`distinct()` có thể phải giữ tập giá trị đã thấy để phát hiện trùng. Với stream dài hạn có cardinality lớn, bộ nhớ của tập này có thể tăng liên tục. `distinctUntilChanged()` chỉ cần so sánh với giá trị liền trước, phù hợp hơn khi chỉ muốn loại bỏ các cập nhật liên tiếp giống nhau.
+`distinct()` may retain the set of seen values to detect duplicates. On long-lived streams with high cardinality, memory for this set can grow continuously. `distinctUntilChanged()` only needs to compare with the immediately preceding value, making it better when you only want to suppress consecutive identical updates.
 
-## 5. Gom phần tử theo kích thước hoặc thời gian
+## 5. Grouping elements by size or time
 
-`buffer` và `window` đều nhóm phần tử, nhưng cách phát nhóm khác nhau:
+`buffer` and `window` both group elements, but emit groups differently:
 
-- `buffer` gom phần tử vào collection, sau đó phát collection.
-- `window` phát một publisher con đại diện cho nhóm phần tử.
+- `buffer` collects elements into a collection, then emits the collection.
+- `window` emits a child publisher representing the group of elements.
 
-Ví dụ gom tối đa 100 event hoặc hết một giây:
+Example batching up to 100 events or after one second:
 
 ~~~java
 Flux<List<Event>> batches = eventSource.events()
     .bufferTimeout(100, Duration.ofSeconds(1));
 ~~~
 
-Mỗi batch được phát khi đủ 100 phần tử hoặc khi cửa sổ thời gian kết thúc. `bufferTimeout` hữu ích khi gửi batch đến một hệ thống đích có chi phí mỗi lần gọi cao. Tuy nhiên, kích thước batch, số batch đang chờ và tốc độ xử lý downstream vẫn cần được giới hạn.
+Each batch is emitted when 100 elements accumulate or when the time window expires. `bufferTimeout` is useful when sending batches to a destination system with high per-call overhead. However, batch size, pending batches, and downstream processing speed still need to be bounded.
 
-Nếu cần xử lý từng phần tử trong nhóm mà không tạo một List lớn:
+If you need to process each element in a group without allocating a large `List`:
 
 ~~~java
 Flux<Flux<Event>> windows = eventSource.events()
@@ -193,30 +193,30 @@ Flux<ProcessedEvent> processed = windows.concatMap(window ->
 );
 ~~~
 
-`windowTimeout` phát các Flux con. Consumer phải subscribe và tiêu thụ các window đó; trong ví dụ, `concatMap` xử lý tuần tự từng window và từng event trong window. Nếu xử lý đồng thời, hãy giới hạn concurrency và đánh giá áp lực lên connection pool hoặc dịch vụ đích.
+`windowTimeout` emits child `Flux`es. The consumer must subscribe to and consume those windows; in the example, `concatMap` sequentially processes each window and each event within a window. If processing concurrently, bound concurrency and evaluate pressure on connection pools or target services.
 
-## 6. Chọn toán tử theo thời gian
+## 6. Choosing time-based operators
 
-Toán tử thời gian phục vụ các nhu cầu khác nhau. Không nên thay thế chúng cho nhau chỉ vì đều nhận `Duration`.
+Time operators serve different needs. Do not swap them casually just because they all accept a `Duration`.
 
-| Toán tử | Hành vi | Trường hợp phù hợp |
+| Operator | Behavior | Appropriate Use Case |
 | --- | --- | --- |
-| `delayElements(duration)` | Trì hoãn từng phần tử trước khi phát | Làm chậm nhịp phát hoặc mô phỏng độ trễ |
-| `timeout(duration)` | Phát lỗi nếu không nhận được tín hiệu trong khoảng thời gian cho phép; có thể dùng fallback | Giới hạn thời gian chờ |
-| `interval(duration)` | Phát số tăng dần theo chu kỳ | Polling hoặc phát tick định kỳ |
-| `elapsed()` | Phát cặp thời gian đã trôi qua và phần tử | Đo khoảng cách giữa các tín hiệu |
-| `timestamp()` | Gắn timestamp với phần tử | Ghi nhận thời điểm phát |
-| `sample(duration)` | Định kỳ phát giá trị mới nhất đã nhận | Snapshot trạng thái có tần suất cao |
-| `sampleTimeout(factory)` | Chỉ phát phần tử nếu publisher thời gian của nó hoàn tất trước khi phần tử mới thay thế | Debounce, ví dụ chờ người dùng ngừng nhập |
+| `delayElements(duration)` | Delays each element before emitting | Slowing down emission cadence or simulating latency |
+| `timeout(duration)` | Emits an error if no signal arrives within the allowed duration; supports fallback | Bounding wait time |
+| `interval(duration)` | Emits incrementing numbers periodically | Polling or periodic ticks |
+| `elapsed()` | Emits pairs of elapsed duration and element | Measuring intervals between signals |
+| `timestamp()` | Attaches a timestamp to each element | Recording emission times |
+| `sample(duration)` | Periodically emits the latest received value | High-frequency state snapshots |
+| `sampleTimeout(factory)` | Emits an element only if its timer publisher completes before a newer element replaces it | Debouncing, e.g., waiting for a user to stop typing |
 
-### Timeout là giới hạn chờ, không phải trì hoãn
+### Timeout is a wait limit, not a delay
 
 ~~~java
 Mono<Product> product = productClient.find(productId)
     .timeout(Duration.ofSeconds(2));
 ~~~
 
-Nếu nguồn không phát tín hiệu trong khoảng thời gian được cấu hình, `timeout` phát `TimeoutException` và yêu cầu hủy upstream. Có thể cung cấp fallback:
+If the source emits no signal within the configured duration, `timeout` emits `TimeoutException` and requests upstream cancellation. A fallback can be provided:
 
 ~~~java
 Mono<Product> product = productClient.find(productId)
@@ -226,11 +226,11 @@ Mono<Product> product = productClient.find(productId)
     );
 ~~~
 
-Với `Flux`, timeout được áp dụng cho khoảng chờ tín hiệu tiếp theo, không đơn giản là tổng thời lượng của toàn bộ stream. Nếu cần giới hạn tổng thời gian, hãy thiết kế một deadline ở ranh giới request hoặc dùng cơ chế timeout phù hợp với toàn bộ thao tác.
+With `Flux`, `timeout` applies to the wait between consecutive signals, not simply the total duration of the entire stream. If you need to cap total duration, design a deadline at the request boundary or use a timeout mechanism suited to the overall operation.
 
-### Debounce cho luồng thay đổi liên tục
+### Debounce for continuously changing streams
 
-Trong Reactor, `sampleTimeout` có thể dùng để giữ giá trị cuối cùng sau một khoảng yên lặng:
+In Reactor, `sampleTimeout` can be used to keep the last value after a quiet period:
 
 ~~~java
 Flux<String> searchQueries = queryChanges
@@ -241,73 +241,73 @@ Flux<String> searchQueries = queryChanges
     );
 ~~~
 
-Nếu một query mới đến trước khi timer của query trước phát tín hiệu, query trước bị bỏ. Khi người dùng dừng nhập đủ lâu, query cuối cùng được phát. Đây là cách giảm số lần gọi tìm kiếm trong UI. Không dùng debounce cho event cần xử lý đầy đủ, như giao dịch, audit event hoặc message cần bảo đảm không mất.
+If a new query arrives before the previous query's timer fires, the previous query is dropped. Once the user pauses typing long enough, the latest query is emitted. This reduces search calls in UIs. Do not use debounce for events that must all be processed, such as transactions, audit events, or messages requiring zero loss.
 
-### Sample để lấy snapshot định kỳ
+### Sample to take periodic snapshots
 
 ~~~java
 Flux<MetricSnapshot> snapshots = liveMetrics
     .sample(Duration.ofSeconds(5));
 ~~~
 
-`sample` phát giá trị mới nhất ở mỗi chu kỳ. Các giá trị trung gian có thể không được phát; nó phù hợp với dashboard trạng thái hiện tại nhưng không phù hợp với luồng cần giữ toàn bộ biến động.
+`sample` emits the latest value at each interval. Intermediate values may be skipped; it fits current-state dashboards but not streams where every change must be preserved.
 
-## 7. Phân biệt demand với giới hạn số lượng
+## 7. Distinguish demand from quantity limits
 
-Trong Reactive Streams, subscriber gửi `request(n)` để báo số phần tử có thể nhận. Demand là tín hiệu điều khiển luồng, không phải yêu cầu lấy tổng cộng n phần tử rồi kết thúc.
+In Reactive Streams, a subscriber sends `request(n)` to indicate how many elements it can receive. Demand is a flow-control signal, not a request to fetch a total of `n` elements and terminate.
 
-Ví dụ, một subscriber có thể request 10 phần tử, nhận đủ 10, rồi request thêm 10. Publisher có thể tiếp tục phát trong toàn bộ vòng đời subscription.
+For example, a subscriber can request 10 elements, receive all 10, and then request 10 more. The publisher can keep emitting throughout the lifetime of the subscription.
 
-`limitRate(n)` định hình các request được truyền upstream thành các đợt nhỏ hơn. Nó giúp tránh một downstream request quá lớn ngay lập tức khiến nguồn phải chuẩn bị lượng dữ liệu lớn. `limitRate` không đặt giới hạn tổng số phần tử và cũng không thay thế `take(n)`.
+`limitRate(n)` shapes upstream requests into smaller batches. It prevents a large immediate downstream request from forcing the source to prepare excessive data at once. `limitRate` does not cap the total number of elements and does not replace `take(n)`.
 
 ~~~java
 Flux<Event> controlled = eventSource.events()
     .limitRate(64);
 ~~~
 
-Nếu downstream yêu cầu nhiều phần tử, Reactor chia demand upstream thành các đợt theo cấu hình `limitRate`. Chọn kích thước dựa trên throughput, độ trễ và khả năng của nguồn; giá trị nhỏ có thể làm tăng số lần request và giảm throughput.
+If downstream requests many elements, Reactor splits upstream demand into batches according to the `limitRate` configuration. Choose the batch size based on throughput, latency, and source capabilities; too small a value can increase request overhead and lower throughput.
 
-### Backpressure strategy khi nguồn không thể chờ demand
+### Backpressure strategies when a source cannot wait for demand
 
-Một số nguồn nóng hoặc callback API có thể phát dữ liệu theo tốc độ riêng. Khi nguồn không thể điều chỉnh theo demand, cần xác định cách xử lý phần tử đến lúc downstream chưa sẵn sàng:
+Some hot sources or callback APIs emit data at their own pace. When a source cannot throttle to match demand, specify how to handle elements arriving while downstream is not ready:
 
-| Toán tử | Hành vi khi downstream thiếu demand | Rủi ro/đánh đổi |
+| Operator | Behavior When Downstream Lacks Demand | Risk / Trade-off |
 | --- | --- | --- |
-| `onBackpressureBuffer()` | Đệm phần tử chờ consumer | Buffer có thể tăng bộ nhớ nếu producer luôn nhanh hơn consumer |
-| `onBackpressureDrop()` | Bỏ phần tử đến trong lúc không có demand | Mất dữ liệu; chỉ phù hợp khi nghiệp vụ cho phép |
-| `onBackpressureLatest()` | Giữ phần tử mới nhất và thay giá trị đang chờ | Bỏ qua các giá trị trung gian |
-| `onBackpressureError()` | Phát lỗi khi không thể đáp ứng demand | Quá tải trở thành lỗi rõ ràng cần xử lý |
+| `onBackpressureBuffer()` | Buffers elements waiting for consumer | Buffer can grow memory if producer is consistently faster than consumer |
+| `onBackpressureDrop()` | Drops elements arriving without demand | Data loss; suitable only when business rules allow |
+| `onBackpressureLatest()` | Keeps only the latest element, replacing pending ones | Drops intermediate values |
+| `onBackpressureError()` | Emits an error when demand cannot be met | Overload becomes an explicit error to handle |
 
-Ví dụ giới hạn buffer:
+Example bounded buffer:
 
 ~~~java
 Flux<SensorEvent> events = sensorSource.events()
     .onBackpressureBuffer(1_000);
 ~~~
 
-Overload giới hạn kích thước buffer có thể phát lỗi overflow khi vượt giới hạn. Hãy xác minh chính sách overflow và bổ sung metric/cảnh báo nếu dữ liệu có giá trị cao. Một buffer hữu hạn giúp giới hạn bộ nhớ nhưng không làm producer chậm lại.
+Buffer-size-bounded overloads can emit an overflow error when the limit is exceeded. Verify the overflow policy and add metrics/alerts if the data is high-value. A bounded buffer caps memory but does not slow down the producer.
 
-Ví dụ bỏ dữ liệu cũ và giữ trạng thái mới nhất:
+Example dropping old data and keeping the latest state:
 
 ~~~java
 Flux<DeviceStatus> latestStatus = deviceStatusSource
     .onBackpressureLatest();
 ~~~
 
-Cách này phù hợp khi consumer chỉ cần trạng thái hiện tại của thiết bị. Nếu cần lịch sử mọi lần đổi trạng thái, phải dùng buffer có giới hạn, durable queue hoặc một cơ chế lưu trữ khác.
+This works when the consumer only needs the current device status. If a full history of every status change is needed, use a bounded buffer, durable queue, or another storage mechanism.
 
-`onBackpressureBuffer`, `onBackpressureDrop` và `onBackpressureLatest` thường yêu cầu upstream phát nhanh theo khả năng của nguồn và xử lý phần tử ở phía operator. Chúng là chính sách khi downstream chưa có demand; chúng không tự tạo ra một nguồn có thể backpressure.
+`onBackpressureBuffer`, `onBackpressureDrop`, and `onBackpressureLatest` typically request unboundedly from upstream according to the source's pace and handle elements at the operator level. They are policies for when downstream lacks demand; they do not turn a non-backpressure-capable source into a backpressure-capable one.
 
-## 8. Kết hợp thứ tự, số lượng, thời gian và demand trong một pipeline
+## 8. Combining order, cardinality, time, and demand in one pipeline
 
-Giả sử một màn hình tìm kiếm nhận chuỗi query do người dùng nhập. Ứng dụng muốn:
+Suppose a search screen receives query strings typed by a user. The application wants to:
 
-- Bỏ query rỗng.
-- Chờ người dùng ngừng nhập 300 ms.
-- Chỉ giữ kết quả của query mới nhất.
-- Giới hạn thời gian chờ dịch vụ tìm kiếm.
-- Không phát quá 50 kết quả cho mỗi luồng hiển thị.
-- Điều tiết demand downstream theo từng đợt.
+- Ignore blank queries.
+- Wait for the user to stop typing for 300 ms.
+- Keep only results for the latest query.
+- Limit wait time on the search service.
+- Emit no more than 50 results per display stream.
+- Pace downstream demand in batches.
 
 ~~~java
 Flux<SearchResult> results = queryChanges
@@ -329,46 +329,46 @@ Flux<SearchResult> results = queryChanges
     .limitRate(32);
 ~~~
 
-Ở đây, `sampleTimeout` giảm số lần gọi khi người dùng đang nhập; `switchMap` hủy publisher tìm kiếm cũ khi query mới được phát; `timeout` giới hạn khoảng chờ kết quả; `take(50)` giới hạn số phần tử đầu ra; `limitRate(32)` điều tiết request upstream. Mỗi toán tử giải quyết một yêu cầu khác nhau.
+Here, `sampleTimeout` reduces calls while the user is typing; `switchMap` cancels the old search publisher when a new query arrives; `timeout` caps wait time for results; `take(50)` limits output element count; `limitRate(32)` shapes upstream requests. Each operator addresses a specific requirement.
 
-Nếu dịch vụ tìm kiếm cần trả kết quả theo thứ tự query đầu vào hoặc phải xử lý mọi query, `switchMap` không phù hợp vì nó hủy publisher con cũ. Khi đó cần `concatMap` hoặc `flatMap` với concurrency được chọn theo yêu cầu.
+If the search service had to return results in input query order or process every query, `switchMap` would be inappropriate because it cancels previous inner publishers. In that case, `concatMap` or `flatMap` with concurrency chosen per requirements would be needed.
 
-## 9. Bảng quyết định nhanh
+## 9. Quick decision table
 
-| Câu hỏi thiết kế | Toán tử thường phù hợp | Cần kiểm tra |
+| Design Question | Typically Suitable Operator | What to Verify |
 | --- | --- | --- |
-| Chỉ cần phần tử đầu tiên? | `next()` hoặc `take(1)` | Nguồn có được hủy sau phần tử đầu không |
-| Phải có đúng một phần tử? | `single()` | Empty và nhiều hơn một phần tử đều là lỗi |
-| Xử lý tuần tự, giữ thứ tự? | `concatMap` | Throughput và thời gian chờ publisher con |
-| Xử lý đồng thời, không cần thứ tự? | `flatMap` | Giới hạn concurrency và interleaving |
-| Xử lý đồng thời nhưng giữ thứ tự? | `flatMapSequential` | Buffer và độ trễ khi publisher đầu chậm |
-| Ghép giá trị tương ứng từ nhiều nguồn? | `zip` | Nguồn empty hoặc tốc độ phát khác nhau |
-| Chỉ giữ trạng thái mới nhất? | `combineLatest` hoặc `sample` tùy nhu cầu | Cần chờ mỗi nguồn phát giá trị đầu tiên không |
-| Giới hạn tổng số phần tử? | `take(n)` | Cancellation upstream |
-| Gom theo số lượng hoặc thời gian? | `bufferTimeout` / `windowTimeout` | Kích thước batch và concurrency xử lý |
-| Giới hạn thời gian chờ tín hiệu? | `timeout` | Timeout giữa tín hiệu hay deadline toàn request |
-| Chờ người dùng ngừng thay đổi? | `sampleTimeout` | Không dùng nếu phải giữ mọi event |
-| Điều tiết demand upstream? | `limitRate` | Không phải giới hạn tổng số phần tử |
-| Nguồn không backpressure được? | `onBackpressureBuffer/Drop/Latest/Error` | Chính sách mất dữ liệu và giới hạn bộ nhớ |
+| Need only the first element? | `next()` or `take(1)` | Whether the source cancels after the first element |
+| Must there be exactly one element? | `single()` | Both empty and more than one element are errors |
+| Process sequentially, preserve order? | `concatMap` | Throughput and inner publisher wait time |
+| Process concurrently, order not needed? | `flatMap` | Concurrency bound and interleaving |
+| Process concurrently, preserve order? | `flatMapSequential` | Buffering and latency when early publishers are slow |
+| Pair corresponding values from multiple sources? | `zip` | Empty sources or mismatched emission rates |
+| Keep only the latest state? | `combineLatest` or `sample` depending on need | Whether each source must emit an initial value first |
+| Limit total number of elements? | `take(n)` | Upstream cancellation |
+| Group by count or duration? | `bufferTimeout` / `windowTimeout` | Batch size and processing concurrency |
+| Limit wait time for a signal? | `timeout` | Per-signal timeout vs. whole-request deadline |
+| Wait for user to stop changing input? | `sampleTimeout` | Do not use if every event must be retained |
+| Pace upstream demand? | `limitRate` | Does not limit total element count |
+| Source cannot handle backpressure? | `onBackpressureBuffer/Drop/Latest/Error` | Data loss policy and memory limits |
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-- **Dùng `flatMap` rồi giả định thứ tự đầu vào:** publisher con có thể hoàn tất theo thứ tự khác; dùng `concatMap` hoặc `flatMapSequential` nếu thứ tự quan trọng.
-- **Dùng `concatMap` cho tác vụ độc lập có thể chạy đồng thời:** pipeline có thể giảm throughput không cần thiết.
-- **Dùng `collectList()` cho stream lớn hoặc vô hạn:** toàn bộ phần tử được giữ trong bộ nhớ cho đến khi nguồn complete.
-- **Dùng `next()` khi cần xác minh đúng một phần tử:** `next()` chỉ lấy phần tử đầu; dùng `single()` nếu nhiều kết quả là lỗi.
-- **Nhầm `limitRate` với `take`:** `limitRate` điều tiết request, `take` giới hạn tổng số phần tử.
-- **Dùng `onBackpressureBuffer()` không giới hạn:** producer nhanh hơn consumer có thể làm heap tăng liên tục.
-- **Dùng `onBackpressureLatest()` cho event cần kiểm toán:** các giá trị trung gian có thể bị thay thế.
-- **Dùng `sampleTimeout` cho command cần xử lý đầy đủ:** các phần tử trước có thể bị bỏ khi phần tử mới đến.
-- **Dùng `timeout` như giới hạn tổng thời gian của Flux:** timeout thường đo khoảng chờ tín hiệu; deadline tổng cần được thiết kế riêng.
-- **Gom transaction hoặc connection quanh Flux sống lâu:** tài nguyên có thể bị giữ trong thời gian dài.
-- **Không giới hạn concurrency của `flatMap`:** nhiều request I/O đồng thời có thể làm cạn pool hoặc gây quá tải dịch vụ đích.
-- **Dựa vào operator để sửa nguồn không tuân thủ hợp đồng:** cần kiểm tra adapter và publisher ở ranh giới nguồn.
+- **Using `flatMap` and assuming input order:** inner publishers may complete in a different order; use `concatMap` or `flatMapSequential` if order matters.
+- **Using `concatMap` for independent tasks that could run concurrently:** the pipeline may sacrifice throughput unnecessarily.
+- **Using `collectList()` on large or infinite streams:** all elements are held in memory until the source completes.
+- **Using `next()` when exactly one element must be verified:** `next()` just takes the first element; use `single()` if multiple results are an error.
+- **Confusing `limitRate` with `take`:** `limitRate` shapes requests, `take` limits total element count.
+- **Using unbounded `onBackpressureBuffer()`:** a producer faster than the consumer can grow the heap continuously.
+- **Using `onBackpressureLatest()` for auditable events:** intermediate values may be overwritten.
+- **Using `sampleTimeout` for commands that must all be processed:** earlier elements may be dropped when new ones arrive.
+- **Using `timeout` as a total duration cap on a `Flux`:** `timeout` usually measures inter-signal intervals; overall deadlines must be designed separately.
+- **Holding transactions or connections across a long-lived `Flux`:** resources may remain held for extended periods.
+- **Leaving `flatMap` concurrency unbounded:** many concurrent I/O requests can exhaust pools or overload target services.
+- **Relying on operators to fix non-compliant sources:** verify adapters and publishers at the source boundary.
 
-## 11. Kiểm thử quyết định chọn toán tử
+## 11. Testing operator choices
 
-`StepVerifier` giúp xác minh dữ liệu và terminal signal. Với thứ tự, hãy viết expectation theo đúng thứ tự cần bảo đảm:
+`StepVerifier` helps verify data and terminal signals. For ordering, write expectations in the exact order that must be guaranteed:
 
 ~~~java
 StepVerifier.create(
@@ -379,7 +379,7 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Với giới hạn số lượng và cancellation:
+For element limits and cancellation:
 
 ~~~java
 StepVerifier.create(Flux.range(1, 100), 0)
@@ -389,7 +389,7 @@ StepVerifier.create(Flux.range(1, 100), 0)
     .verify();
 ~~~
 
-Với thời gian, dùng virtual time để không phải chờ đồng hồ thật:
+For time, use virtual time so tests do not wait on wall clocks:
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -400,21 +400,21 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Khi test publisher có timer, tạo publisher bên trong supplier của `withVirtualTime` để scheduler ảo được cài trước khi publisher lắp ráp. Nếu cần xác minh demand, dùng `StepVerifier.create(publisher, 0)` và `thenRequest(n)`. Nếu cần xác minh I/O thật sự bị hủy, phải kiểm tra adapter hoặc driver; `thenCancel()` chỉ xác nhận subscriber đã gửi yêu cầu hủy.
+When testing timer-based publishers, create the publisher inside the `withVirtualTime` supplier so the virtual scheduler is installed before assembly. To verify demand, use `StepVerifier.create(publisher, 0)` and `thenRequest(n)`. To verify that I/O is actually cancelled, test the adapter or driver directly; `thenCancel()` only confirms that the subscriber sent a cancel signal.
 
-## 12. Quy trình lựa chọn toán tử trong code review
+## 12. Operator selection checklist in code reviews
 
-Khi review một pipeline, đọc từ nguồn đến consumer và đánh dấu:
+When reviewing a pipeline, trace from source to consumer and check:
 
-1. Cardinality đầu vào và đầu ra: `Mono`, `Flux`, empty hay nhiều phần tử?
-2. Operator nào có thể thay đổi số lượng hoặc hủy upstream?
-3. Các publisher con có độc lập không; concurrency có giới hạn không?
-4. Thứ tự kết quả có được đảm bảo hay chỉ tình cờ đúng trong test?
-5. Có gom toàn bộ dữ liệu vào bộ nhớ không?
-6. Timeout đo khoảng chờ giữa tín hiệu hay deadline tổng?
-7. Có operator nào bỏ dữ liệu như `sample`, `sampleTimeout`, `drop` hoặc `latest` không?
-8. Demand được truyền thế nào; nguồn có hỗ trợ backpressure không?
-9. Cancellation có được truyền đến client/driver và giải phóng resource không?
-10. Test có xác minh đúng hợp đồng dữ liệu, thứ tự, số lượng, thời gian và terminal signal không?
+1. Input and output cardinality: `Mono`, `Flux`, empty, or multiple elements?
+2. Which operators can alter counts or cancel upstream?
+3. Are inner publishers independent; is concurrency bounded?
+4. Is result ordering guaranteed, or did it just happen to pass in tests?
+5. Is all data being buffered into memory?
+6. Does timeout measure inter-signal gaps or an overall request deadline?
+7. Do any operators drop data, such as `sample`, `sampleTimeout`, `drop`, or `latest`?
+8. How is demand propagated; does the source support backpressure?
+9. Does cancellation reach clients/drivers and release resources?
+10. Do tests verify the exact contract for data, order, cardinality, timing, and terminal signals?
 
-Chọn toán tử theo hợp đồng của consumer giúp pipeline dễ dự đoán và dễ vận hành. Dùng `Mono`/`Flux` để biểu đạt cardinality; `concatMap`, `flatMap` hoặc `flatMapSequential` để chọn thứ tự và concurrency; `take`, `single`, `collectList` hoặc `bufferTimeout` để kiểm soát số lượng; các toán tử thời gian để giới hạn chờ hoặc gom tín hiệu; `limitRate` và backpressure strategy để quản lý chênh lệch tốc độ. Không có toán tử nào phù hợp cho mọi trường hợp. Hãy nêu rõ dữ liệu có được phép bỏ, thứ tự nào được bảo đảm, bộ nhớ tối đa là bao nhiêu và điều gì xảy ra khi downstream hủy; sau đó kiểm thử chính các cam kết đó bằng `StepVerifier`.
+Choosing operators according to the consumer's contract makes pipelines predictable and operable. Use `Mono`/`Flux` to express cardinality; `concatMap`, `flatMap`, or `flatMapSequential` to select ordering and concurrency; `take`, `single`, `collectList`, or `bufferTimeout` to control element counts; time operators to cap waits or group signals; `limitRate` and backpressure strategies to manage rate mismatches. No single operator fits every situation. State explicitly whether data may be dropped, what ordering is guaranteed, maximum memory bounds, and what happens when downstream cancels; then test those exact commitments with `StepVerifier`.

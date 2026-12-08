@@ -1,1133 +1,1133 @@
-# Lựa chọn nhóm thí điểm cùng phạm vi thử nghiệm có thể học hỏi
+# Selecting Pilot Teams and Learning-Oriented Experiment Scopes
 
-Một tổ chức muốn “chuyển đổi sang Agile” nên chọn nhóm nào để thử trước? Nhóm xuất sắc nhất để dễ có báo cáo đẹp, nhóm đang khó khăn nhất để nhanh thấy thay đổi, hay nhóm đông nhất để chứng minh có thể mở rộng? Nếu chọn sai, sau ba tháng tổ chức có thể đã tổ chức rất nhiều Daily Scrum, mua công cụ quản lý backlog và đào tạo các vai trò mới, nhưng vẫn **không biết cách làm mới có giúp khách hàng nhận giá trị sớm hơn và đáng tin cậy hơn hay không**.
+Which team should an organization choose first when wanting to “transform to Agile”? The strongest team so reports look good, the most struggling team so improvements show up quickly, or the largest team to prove scalability? If chosen poorly, three months later the organization may have held plenty of Daily Scrums, purchased backlog software, and trained new roles—yet still **not know whether the new way of working helps customers receive value earlier and more reliably**.
 
-**Một thí điểm (pilot) chuyển đổi Agile tốt không phải buổi diễn tập một framework.** Đó là **thử nghiệm có chủ đích trong công việc thực**, được thiết kế để trả lời những câu hỏi đủ quan trọng về giá trị sản phẩm, khả năng phối hợp, chất lượng kỹ thuật, dòng công việc và những rào cản tổ chức. Thí điểm cần đủ nhỏ để quan sát và điều chỉnh, nhưng đủ thực để những điều học được có giá trị.
+**A good Agile transformation pilot is not a rehearsal of a framework.** It is a **deliberate experiment in real work**, designed to answer important questions about product value, collaboration capability, technical quality, workflow, and organizational barriers. A pilot must be small enough to observe and adjust, yet real enough for the lessons to hold value.
 
-Bài thuộc chương **Chuyển đổi Agile** trong mô-đun **AGILE_DEVELOPMENT**. Nội dung áp dụng mục tiêu Agile: phát triển phần mềm thích ứng qua phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục; thực hành user story, Product Backlog, Scrum, Kanban, XP và đo lường dòng công việc để chọn cách phối hợp phù hợp.
+This lesson belongs to the **Agile Transformation** chapter in the **AGILE_DEVELOPMENT** module. Its content applies Agile objectives: developing software adaptively through early feedback, incremental product delivery, and continuous improvement; practicing user stories, Product Backlogs, Scrum, Kanban, XP, and workflow metrics to choose suitable collaboration approaches.
 
-**Mục tiêu học tập:** Sau bài này, bạn có thể:
+**Learning objectives:** After this lesson, you will be able to:
 
-- Phân biệt **mục đích học hỏi của pilot** với mục đích “chứng minh Agile luôn thành công”.
-- Chọn nhóm thí điểm dựa trên **công việc thực, quyền chủ động, sự hỗ trợ, khả năng tích hợp/phát hành, mức phụ thuộc và tính đại diện**.
-- Giải thích vì sao **nhóm thuận lợi nhất hoặc khó khăn nhất** đều có thể tạo kết luận sai nếu thiếu bối cảnh.
-- Xác định phạm vi thử nghiệm theo **một vấn đề người dùng và lát cắt có giá trị**, không triển khai đồng loạt quá nhiều nghi thức.
-- Viết **giả thuyết có thể bị bác bỏ**, baseline, chỉ số outcome, flow, quality và guardrail.
-- Lựa chọn **Scrum, Kanban, XP hoặc kết hợp thực hành phù hợp** với loại công việc thay vì sao chép hình thức.
-- Thiết kế **quyền quyết định, coaching, sự tham gia stakeholder và vòng phản hồi** để pilot có cơ hội học hỏi.
-- Đánh giá khi nào nên **giữ, thay đổi, tạm dừng, kết thúc hoặc mở rộng** thí điểm và điều gì không nên suy rộng.
+- Distinguish **a pilot's learning purpose** from “proving Agile always succeeds.”
+- Select pilot teams based on **real work, autonomy, leadership support, integration/release capability, dependency level, and representativeness**.
+- Explain why picking **the easiest or the hardest team** can yield misleading conclusions without context.
+- Scope experiments around **a user problem and a valuable slice**, avoiding rolling out too many ceremonies at once.
+- Write **falsifiable hypotheses**, baselines, and outcome, flow, quality, and guardrail metrics.
+- Select **Scrum, Kanban, XP, or a suitable combination of practices** for the work type instead of copying forms.
+- Design **decision rights, coaching, stakeholder engagement, and feedback loops** so the pilot has a real chance to learn.
+- Judge when to **keep, adjust, pause, stop, or expand** a pilot and what should not be generalized.
 
-## 1. Thí điểm chuyển đổi Agile là gì?
+## 1. What Is an Agile Transformation Pilot?
 
-**Chuyển đổi Agile** là quá trình cải thiện cách tổ chức nhận biết nhu cầu, chọn việc có giá trị, tạo và kiểm chứng phần mềm, phối hợp, học hỏi rồi thích ứng. Nó có thể liên quan tới **cấu trúc nhóm, quyền quyết định, Product Management, thực hành kỹ thuật, cách ưu tiên và chính sách vận hành**.
+**Agile transformation** is the process of improving how an organization recognizes needs, selects valuable work, builds and verifies software, collaborates, learns, and adapts. It can touch **team structure, decision rights, Product Management, engineering practices, prioritization, and operational policies**.
 
-Một pilot là **phạm vi triển khai giới hạn**, trong đó tổ chức chủ động thay đổi một số cách làm và thu bằng chứng về kết quả. Nó không tự động là toàn bộ quá trình chuyển đổi.
+A pilot is a **bounded rollout scope** where the organization intentionally changes certain ways of working and gathers evidence on the results. It is not automatically the entire transformation.
 
-| Cách nhìn | Câu hỏi | Dấu hiệu |
+| Perspective | Question | Signs |
 | --- | --- | --- |
-| **Cài đặt nghi thức** | Có đủ Daily, Sprint Planning và bảng Scrum chưa? | Chỉ kiểm tra attendance, tên vai trò và tool |
-| **Đào tạo nhận thức** | Mọi người hiểu các khái niệm Agile không? | Có ích nhưng chưa chứng minh thay đổi công việc thật |
-| **Thí điểm để học** | Việc thay đổi cách phối hợp có giúp giao giá trị tốt hơn, giảm rủi ro và điều chỉnh nhanh hơn không? | Có giả thuyết, công việc thật, đo lường, phản hồi và quyết định |
-| **Mở rộng có căn cứ** | Điều kiện nào phải có trước khi áp dụng cho các nhóm khác? | Nêu được cơ chế thành công, giới hạn và các rào cản tổ chức |
+| **Installing ceremonies** | Do we have Daily, Sprint Planning, and a Scrum board yet? | Checks only attendance, role titles, and tooling |
+| **Awareness training** | Do people understand Agile concepts? | Helpful, yet does not prove real work changed |
+| **Piloting to learn** | Does changing how we coordinate help deliver better value, lower risk, and adjust faster? | Has hypotheses, real work, measurement, feedback, and decisions |
+| **Evidence-based scaling** | Which prerequisites must exist before applying to other teams? | Identifies success mechanisms, limits, and organizational barriers |
 
-**Đích đến không phải “100% nhóm dùng Scrum”.** Một tổ chức có thể cần Scrum cho phát triển sản phẩm có Product Goal rõ, Kanban cho dòng yêu cầu liên tục, và thực hành XP để tăng khả năng tích hợp, kiểm thử và phát hành nhỏ. Giá trị đến từ **cách chọn và áp dụng có bằng chứng**, không từ số lượng thuật ngữ Agile trên sơ đồ tổ chức.
+**The destination is not “100% of teams use Scrum.”** An organization may need Scrum for product development with clear Product Goals, Kanban for continuous request streams, and XP practices to improve integration, testing, and small releases. Value comes from **evidence-based selection and application**, not the density of Agile terms on an org chart.
 
-## 2. Bắt đầu từ vấn đề đáng giải quyết, không từ danh sách nghi thức
+## 2. Start from a Problem Worth Solving, Not a List of Ceremonies
 
-Một tuyên bố “Chúng ta cần Agile vì công ty khác đang làm” chưa đủ để chọn pilot. Hãy mô tả **đau điểm hiện tại và kết quả tổ chức cần thay đổi**.
+A statement like “We need Agile because other companies are doing it” is not enough to pick a pilot. Describe **current pain points and the outcomes the organization needs to change**.
 
-### Bốn ví dụ về vấn đề có thật
+### Four Examples of Real Problems
 
-| Hiện trạng | Vấn đề cần học | Kết quả muốn thấy |
+| Current state | Question to investigate | Desired observable outcome |
 | --- | --- | --- |
-| Yêu cầu mất nhiều tuần mới có bản cho người dùng thử | Có quá nhiều chuyển giao hoặc lô công việc lớn? | Time to feedback ngắn hơn, chất lượng không giảm |
-| Nhóm hoàn thành task nhưng giá trị sản phẩm thấp | Có hiểu sai nhu cầu hoặc backlog thiếu hướng ưu tiên? | Người dùng hoàn tất tác vụ quan trọng tốt hơn |
-| Tích hợp thường xuyên thất bại | Thiếu CI, test hợp đồng, lát cắt dọc? | Increment dùng được và lỗi hồi quy giảm |
-| Thay đổi ưu tiên làm mọi người chuyển ngữ cảnh liên tục | Quản lý WIP và quyền quyết định chưa rõ? | Ít hạng mục dở, công việc hoàn tất đều và nhịp bền vững hơn |
+| Requests take weeks to reach a user-testable build | Are there too many handoffs or overly large work batches? | Shorter time to feedback without lowering quality |
+| Teams finish tasks yet product value stays low | Are needs misunderstood or does the backlog lack priority focus? | Users complete key tasks better |
+| Integration frequently breaks | Missing CI, contract tests, vertical slices? | Usable Increments increase and regressions drop |
+| Priority churn forces constant context switching | Unclear WIP management and decision rights? | Fewer unfinished items; steadier completion and sustainable pace |
 
-Một số vấn đề có thể do **quy tắc ngoài nhóm**: ngân sách khóa theo dự án, quy trình phê duyệt kéo dài, không có quyền phát hành, hoặc nhiều cấp phân công chồng chéo. **Đổi tên Project Manager thành Scrum Master không tự giải quyết chúng**.
+Some issues stem from **rules outside the team**: project-locked budgets, lengthy approval gates, no release authority, or overlapping management directives. **Renaming Project Manager to Scrum Master will not fix those automatically**.
 
-### Viết bài toán theo ngôn ngữ quan sát
+### Phrase the Problem in Observable Language
 
-Thay vì:
+Instead of:
 
-> “Đội chưa đủ trưởng thành Agile.”
+> “The team isn't Agile-mature enough.”
 
-Nên làm rõ:
+Clarify:
 
-> “Từ khi một nhu cầu người học được ưu tiên đến khi có Increment có thể dùng để lấy phản hồi thường mất lâu; phần lớn thời gian nằm ở chờ tích hợp và quyết định. Nhóm muốn thử giảm quy mô lô, làm rõ Product Backlog và tích hợp sớm để rút ngắn vòng phản hồi mà vẫn bảo vệ dữ liệu học viên.”
+> “From when a learner need is prioritized until a usable Increment is ready for feedback usually takes too long; most time sits in integration and decision waits. The team wants to test smaller batch sizes, a clearer Product Backlog, and early integration to shorten feedback loops while protecting learner data.”
 
-Phát biểu thứ hai chỉ ra **đơn vị quan sát, cơ chế có thể thử và ràng buộc chất lượng**. Đây là nền tảng để chọn nhóm.
+The second statement identifies **the unit of observation, testable mechanisms, and quality constraints**. That forms the foundation for team selection.
 
-## 3. Phân biệt giả thuyết kết quả và giả thuyết cơ chế
+## 3. Distinguish Outcome Hypotheses from Process Hypotheses
 
-Thí điểm tốt không chỉ nói “sau ba Sprint sẽ nhanh hơn”. Cần có ít nhất hai lớp giả thuyết.
+A strong pilot does not just say “after three Sprints we'll be faster.” You need at least two layers of hypotheses.
 
-**Giả thuyết kết quả (outcome hypothesis):**
+**Outcome hypothesis:**
 
-> “Nếu người học nhận được những cải tiến nhỏ đáng tin cậy và được kiểm chứng sớm hơn, tỷ lệ tiếp tục học từ tiến độ đã lưu sẽ cải thiện, không làm tăng lỗi dữ liệu.”
+> “If learners receive reliable small improvements and get validated earlier, the rate of resuming from saved progress will improve without increasing data defects.”
 
-**Giả thuyết cơ chế làm việc (process hypothesis):**
+**Process hypothesis:**
 
-> “Nếu nhóm dùng một Product Backlog ưu tiên rõ, chia lát cắt dọc và kiểm thử tích hợp liên tục, thời gian chờ làm rõ/tích hợp sẽ giảm, khiến một Increment đạt Definition of Done đến được người học sớm hơn.”
+> “If the team uses one clearly ordered Product Backlog, vertical slicing, and continuous integration testing, clarification and integration wait times will drop, allowing Increments meeting the Definition of Done to reach learners sooner.”
 
-Hai giả thuyết này có thể cho kết quả khác nhau:
+These two hypotheses can diverge:
 
-- **Flow tốt hơn nhưng outcome chưa tăng:** Có thể giải pháp sản phẩm không phù hợp, người dùng chưa được tiếp xúc hoặc cửa sổ đo quá ngắn.
-- **Outcome tăng nhưng sự cố tăng:** Không được xem là thành công bền vững nếu vi phạm guardrail.
-- **Outcome chưa đổi và flow chưa cải thiện:** Có thể giả thuyết sai, thí điểm triển khai chưa đủ hoặc đang gặp rào cản tổ chức.
-- **Flow cải thiện và chất lượng ổn định nhưng dữ liệu ít:** Có dấu hiệu tích cực, **chưa đủ bằng chứng để suy rộng**.
+- **Flow improves yet outcome stays flat:** maybe the product solution misses the need, exposure is too low, or the observation window is too short.
+- **Outcome rises while incidents spike:** cannot count as sustainable success if guardrails are breached.
+- **Neither outcome nor flow improves:** hypothesis may be wrong, trial adoption incomplete, or organizational barriers are blocking change.
+- **Flow improves and quality holds on sparse data:** positive signal, **not enough evidence to generalize**.
 
-### Mẫu giả thuyết kiểm chứng được
+### Testable Hypothesis Template
 
 ~~~text
-ĐỐI TƯỢNG:
-  Nhóm phát triển chức năng lưu/khôi phục tiến độ
-  cho người học có bài đang dở.
+SUBJECT:
+  Team building save/resume progress capability
+  for learners with unfinished lessons.
 
-VẤN ĐỀ:
-  Hạng mục chờ làm rõ, review và tích hợp lâu.
+PROBLEM:
+  Items wait long for clarification, review, and integration.
 
-THAY ĐỔI THỬ:
-  Một Product Backlog có thứ tự rõ, lát cắt dọc,
-  kiểm thử hợp đồng và CI khi có thay đổi.
+PROPOSED CHANGE:
+  One clearly ordered Product Backlog, vertical slices,
+  contract tests, and CI on every change.
 
-CƠ CHẾ DỰ ĐOÁN:
-  Ít chuyển giao, ít làm lại và phát hiện lỗi sớm.
+EXPECTED MECHANISM:
+  Fewer handoffs, less rework, earlier defect detection.
 
-KẾT QUẢ MONG ĐỢI:
-  Rút ngắn end-to-end lead time/time to feedback;
-  người dùng có cơ hội kiểm chứng tính năng sớm hơn.
+EXPECTED OUTCOMES:
+  Shorter end-to-end lead time / time to feedback;
+  learners get to validate features earlier.
 
 GUARDRAILS:
-  Không tăng lỗi mất tiến độ, truy cập trái phép,
-  gánh nặng làm ngoài giờ và sự cố nghiêm trọng.
+  No increase in progress-loss bugs, unauthorized access,
+  overtime load, or severe incidents.
 
-ĐÁNH GIÁ:
-  So với baseline theo cùng định nghĩa;
-  ghi bối cảnh và những thay đổi khác cùng lúc.
+EVALUATION:
+  Compare against baseline using identical definitions;
+  log context and concurrent changes.
 ~~~
 
-**Đặt giả thuyết trước khi thấy số liệu** giúp tránh việc lựa con số thuận lợi rồi tuyên bố thí điểm thành công.
+**Stating hypotheses before seeing metrics** prevents picking whichever metric looks best afterward and calling the pilot a win.
 
-## 4. Thế nào là một nhóm thí điểm phù hợp?
+## 4. What Makes a Suitable Pilot Team?
 
-Một nhóm thí điểm không cần hoàn hảo nhưng phải có **điều kiện để thực hiện thí nghiệm thật**. Chọn nhóm chỉ vì quản lý thích Agile hoặc vì nhân viên đã quen họp theo Scrum là chưa đủ.
+A pilot team need not be perfect, yet must have **conditions to run a real experiment**. Picking a team just because a manager likes Agile or staff already know Scrum meetings is insufficient.
 
-### Những tiêu chí chọn nhóm
+### Team Selection Criteria
 
-| Tiêu chí | Vì sao quan trọng? | Câu hỏi kiểm tra |
+| Criterion | Why it matters | Check question |
 | --- | --- | --- |
-| **Vấn đề và giá trị thực** | Pilot cần trả lời vấn đề đáng đầu tư | Nhóm có hành trình người dùng hoặc dịch vụ cần cải thiện? |
-| **Năng lực giao Increment** | Chỉ hoàn thành task cục bộ khó đo giá trị | Có thể tích hợp và kiểm chứng một lát cắt end-to-end? |
-| **Quyền quyết định phù hợp** | Không thể thử nếu mọi thay đổi phải qua nhiều cấp | Ai quyết định thứ tự công việc, cách làm và phát hành? |
-| **Sự hỗ trợ của lãnh đạo** | Rào cản cấp tổ chức cần người có quyền xử lý | Ai có thể tháo blocker ngoài quyền nhóm? |
-| **Tính tự nguyện và cam kết học hỏi** | Cải tiến cần sự tham gia trung thực | Nhóm có cơ hội thảo luận, phản biện và nêu rủi ro? |
-| **Tính đại diện có chủ đích** | Kết quả phải giúp học về bối cảnh sẽ mở rộng | Nhóm giống/khác những nhóm tiếp theo ở điểm nào? |
-| **Phụ thuộc có thể quản lý** | Quá nhiều phụ thuộc làm tín hiệu nhiễu | Có vài rủi ro thật để học, nhưng không bất khả thi? |
-| **Đủ năng lực kỹ thuật và hỗ trợ** | Không bỏ chất lượng chỉ để “chạy Scrum” | Có test, CI, môi trường, hỗ trợ khi cần? |
-| **Dữ liệu có thể quan sát** | Không thể kết luận nếu baseline hoặc outcome mơ hồ | Có cách đo flow, quality và phản hồi người dùng? |
-| **An toàn và mức rủi ro phù hợp** | Pilot không được biến khách hàng thành đối tượng chịu lỗi không kiểm soát | Có guardrail, rollout an toàn, quyền dừng? |
+| **Real problem and value** | Pilot must answer an investment-worthy question | Does the team own a user journey or service needing improvement? |
+| **Increment delivery capability** | Finishing local tasks alone cannot measure value | Can they integrate and verify an end-to-end slice? |
+| **Appropriate decision rights** | Cannot experiment if every edit crosses multiple tiers | Who decides work order, execution approach, and release? |
+| **Leadership support** | Org-level barriers need authorized solvers | Who can clear blockers outside team authority? |
+| **Voluntary buy-in and learning commitment** | Improvement requires candid participation | Can the team debate, challenge assumptions, and surface risks? |
+| **Intentional representativeness** | Results must inform future scaling contexts | How does this team resemble or differ from follow-on teams? |
+| **Manageable dependencies** | Too many dependencies drown out signals | Are there a few real risks to learn from without being impossible? |
+| **Sufficient technical skills and support** | Never drop quality just to “run Scrum” | Do tests, CI, environments, and help exist as needed? |
+| **Observable data** | Cannot conclude anything if baselines or outcomes stay fuzzy | Can flow, quality, and user feedback be measured? |
+| **Safety and appropriate risk** | Pilots must not subject customers to uncontrolled failures | Are guardrails, safe rollouts, and halt rights in place? |
 
-**Không có nhóm “điểm tối đa” ở mọi tiêu chí.** Điều quan trọng là biết **điểm mạnh, điều thiếu và cách hỗ trợ**; một nhóm có điều kiện chưa tốt vẫn có thể phù hợp nếu rào cản chính là thứ tổ chức chủ động muốn học cách tháo.
+**No team scores maximum on every criterion.** What matters is knowing **strengths, gaps, and needed support**; a struggling team can still fit if the main barrier is precisely what the organization wants to learn how to remove.
 
-## 5. Chọn nhóm đại diện, không “chọn đẹp”
+## 5. Pick a Representative Team, Not a “Showcase Team”
 
-Có ba kiểu lựa chọn thiếu cân bằng phổ biến:
+Three common unbalanced choices:
 
-1. **Nhóm xuất sắc nhất, ít phụ thuộc nhất:** Dễ có báo cáo thành công nhưng kết quả có thể không áp dụng cho nhóm thông thường đang bị chặn.
-2. **Nhóm khó khăn nhất, thiếu quyền và đang xử lý khủng hoảng:** Nếu thí điểm thất bại, tổ chức khó phân biệt vấn đề của thực hành Agile với điều kiện ban đầu quá bất lợi.
-3. **Nhóm đông nhất hoặc nổi tiếng nhất:** Có thể tạo nhiều chú ý nhưng độ phức tạp tổ chức khiến vòng học quá chậm.
+1. **Best team with fewest dependencies:** Easy to report wins, yet results may not apply to average teams facing systemic blocks.
+2. **Most troubled team lacking authority in active crisis:** If the pilot fails, the organization cannot tell Agile-practice flaws apart from harsh initial conditions.
+3. **Largest or highest-profile team:** Draws attention, yet organizational complexity slows learning loops to a crawl.
 
-### Cách tránh thiên lệch chọn mẫu
+### Avoiding Selection Bias
 
-Hãy mô tả trước **“điều kiện mà phần lớn nhóm đích sẽ đối mặt”**: loại sản phẩm, mức phụ thuộc, kỹ năng, quyền triển khai, rủi ro chất lượng, khoảng cách địa lý và mức hỗ trợ lãnh đạo.
+First describe **“the conditions most target teams face”**: product type, dependency load, skills, deployment rights, quality risk, geographic spread, and leadership backing.
 
-Sau đó chọn nhóm có thể:
+Then choose a team that can:
 
-- Giao một lát cắt thực trong phạm vi đo được.
-- Có **vài rào cản điển hình**, đủ để học cách tháo.
-- Có đủ quyền hoặc **lộ trình trao quyền** để không chờ vô hạn.
-- Có năng lực và an toàn để thử điều chỉnh.
-- Được xác nhận **điểm khác biệt** so với các nhóm tiếp theo.
+- Deliver a real slice within measurable bounds.
+- Face **a few typical barriers**, enough to practice removing them.
+- Hold enough authority or **a clear delegation path** to avoid endless waiting.
+- Have capability and safety to test adjustments.
+- Document **known differences** from subsequent teams.
 
-### Không dùng một nhóm để “đại diện cho tất cả”
+### Do Not Let One Team “Represent Everyone”
 
-Một đội phát triển sản phẩm web có Product Owner và pipeline tốt **không tự đại diện** cho đội chịu yêu cầu pháp lý phức tạp hoặc đội xử lý incident 24/7. Khi suy rộng, nên nói:
+A web product team with a dedicated Product Owner and clean pipeline **does not automatically represent** a compliance-heavy team or a 24/7 incident team. When generalizing, state:
 
-> “Cơ chế chia lát cắt và tích hợp sớm có dấu hiệu phù hợp với nhóm có tính năng người dùng, quyền release và pipeline tương tự. Chưa có bằng chứng nó hoạt động cùng cách trong nhóm phải chờ đối tác hoặc xử lý yêu cầu đến liên tục.”
+> “Vertical slicing and early integration appear well-suited for teams with user-facing features, release rights, and similar pipelines. We lack evidence it works the same way for teams waiting on external vendors or handling continuous arrival demand.”
 
-Pilot tốt tạo **điều kiện áp dụng và giới hạn**, không tạo tuyên bố “công thức Agile chuẩn cho toàn công ty”.
+Good pilots establish **applicability conditions and limits**, not “the universal company Agile playbook.”
 
-## 6. Ma trận đánh giá nhóm ứng viên
+## 6. Candidate Team Evaluation Matrix
 
-Một ma trận ngắn giúp các bên giải thích lựa chọn bằng bằng chứng thay vì danh tiếng của trưởng nhóm. Không biến nó thành bài kiểm tra năng lực nhân sự.
+A brief matrix helps stakeholders explain choices using evidence rather than a lead's reputation. Never turn it into a staff-competence test.
 
-### Thang mô tả 1–3 (minh họa)
+### Illustrative 1–3 Descriptive Scale
 
-- **1 — Chưa có điều kiện thiết yếu:** Ví dụ không có quyền kiểm chứng hoặc không thể tiếp cận phản hồi người dùng.
-- **2 — Có thể thí điểm nếu bổ sung hỗ trợ:** Ví dụ còn một phụ thuộc tích hợp nhưng có người chịu trách nhiệm xử lý.
-- **3 — Điều kiện tương đối rõ:** Có khả năng thử trong phạm vi đã nêu với rủi ro quản lý được.
+- **1 — Missing essential prerequisites:** e.g., no verification rights or no access to user feedback.
+- **2 — Pilotable with added support:** e.g., one integration dependency exists, yet an accountable owner is assigned.
+- **3 — Conditions fairly clear:** Capable of testing within stated scope at manageable risk.
 
-Ví dụ giả định cho ba nhóm:
+Hypothetical example across three teams:
 
-| Tiêu chí | Nhóm A: tính năng học | Nhóm B: vận hành nền tảng | Nhóm C: migration dữ liệu |
+| Criterion | Team A: learning features | Team B: platform operations | Team C: data migration |
 | --- | ---: | ---: | ---: |
-| Vấn đề/kết quả có thể quan sát | 3 | 3 | 2 |
-| Có lát cắt thực để thử | 3 | 2 | 1 |
-| Quyền quyết định và hỗ trợ | 2 | 2 | 1 |
-| Phụ thuộc có thể quản lý | 2 | 2 | 1 |
-| Năng lực chất lượng/an toàn | 3 | 3 | 2 |
-| Có thể nhận phản hồi tương đối sớm | 3 | 2 | 1 |
-| **Tổng minh họa** | **16** | **14** | **8** |
+| Observable problem / outcome | 3 | 3 | 2 |
+| Real slice available to test | 3 | 2 | 1 |
+| Decision rights and support | 2 | 2 | 1 |
+| Manageable dependencies | 2 | 2 | 1 |
+| Quality / safety capability | 3 | 3 | 2 |
+| Reasonably early feedback possible | 3 | 2 | 1 |
+| **Illustrative total** | **16** | **14** | **8** |
 
-**Các điểm này không phải phép đo khách quan hay bảng xếp hạng đội.** Nhóm A có thể là pilot ban đầu phù hợp để học về phát triển lát cắt có giá trị; nhóm B có thể phù hợp cho pilot **Kanban/dòng sự cố** với câu hỏi khác; nhóm C không nên bị ép thử ngay nếu thay đổi dữ liệu khó đảo ngược chưa có cơ chế an toàn.
+**These scores are neither objective measurements nor a team leaderboard.** Team A may fit an initial pilot on valuable product slicing; Team B may fit a separate **Kanban / incident-flow** pilot with different questions; Team C should not be forced into a process pilot while hard-to-reverse data changes lack safety controls.
 
-### Hỏi sâu hơn tổng điểm
+### Dig Deeper Than Total Scores
 
-- Nếu nhóm A được chọn, **rào cản nào cần lãnh đạo hỗ trợ** để pilot không thất bại vì thiếu quyền?
-- Nhóm B có **mục tiêu học khác** nên cần một pilot riêng, thay vì so cùng outcome với A?
-- Nhóm C cần làm gì để trở thành **ứng viên an toàn** trong tương lai?
-- Nhóm A có quá thuận lợi so với những nhóm định mở rộng không?
+- If Team A is picked, **which barriers need leadership support** so lack of authority does not sink the pilot?
+- Does Team B have **different learning goals** needing its own pilot rather than matching Team A's outcomes?
+- What does Team C need to become a **safe future candidate**?
+- Is Team A too privileged compared to the teams slated for expansion?
 
-**Không tự động chọn điểm cao nhất**. Một điều kiện bắt buộc như bảo mật, khả năng dùng Increment hay quyền tham gia phản hồi **không thể được bù chỉ bằng điểm cao ở tiêu chí khác**.
+**Do not automatically pick the highest score.** A mandatory condition like security, usable Increments, or feedback access **cannot be offset by high marks elsewhere**.
 
-## 7. Cam kết hỗ trợ tổ chức trước khi bắt đầu
+## 7. Secure Organizational Support Commitments Before Starting
 
-Một lỗi chuyển đổi Agile là **giao trách nhiệm cải tiến cho team nhưng giữ nguyên mọi rào cản ngoài quyền team**. Ví dụ tổ chức yêu cầu phát hành liên tục nhưng vẫn bắt chờ hội đồng phê duyệt mỗi tháng, hoặc yêu cầu Sprint Goal ổn định nhưng mỗi cấp quản lý tự ý chen việc bất kỳ lúc nào.
+A classic transformation mistake is **making the team accountable for improvement while keeping every external barrier intact**. For example, demanding continuous releases while enforcing a monthly release board, or demanding stable Sprint Goals while managers inject ad-hoc work anytime.
 
-### Những cam kết nên làm rõ
+### Commitments to Make Explicit
 
-| Cam kết | Vì sao cần | Dấu hiệu kiểm chứng |
+| Commitment | Why needed | Verification signal |
 | --- | --- | --- |
-| **Quyền ưu tiên sản phẩm** | Tránh nhiều người giao danh sách xung đột | Có người chịu trách nhiệm sắp thứ tự backlog và giải thích trade-off |
-| **Bảo vệ năng lực pilot** | Không dùng mọi người vừa làm pilot vừa nhận toàn bộ việc cũ | Có thỏa thuận năng lực, on-call và sự cố |
-| **Quyền điều chỉnh workflow** | Không thể thử WIP limit hoặc cải thiện review nếu phải chờ mọi cấp | Nhóm có phạm vi tự quyết đã thống nhất |
-| **Tháo blocker ngoài nhóm** | Phụ thuộc hạ tầng, quyền release, chính sách ngân sách | Có người có thẩm quyền phản hồi trong cửa sổ hợp lý |
-| **Hỗ trợ kỹ thuật** | Chất lượng cần CI, test, môi trường và chuyên môn | Có nguồn lực thực, không chỉ khóa học |
-| **An toàn thử nghiệm** | Báo lỗi phải được khuyến khích thay vì giấu | Có cơ chế dừng và post-incident review không đổ lỗi |
-| **Thời gian để học** | Không thể kết luận từ một tuần hoặc một cuộc họp | Có các mốc kiểm tra và thời gian quan sát phù hợp |
+| **Product prioritization rights** | Prevents competing managers from pushing clashing lists | One accountable backlog orderer explaining trade-offs |
+| **Protect pilot capacity** | Avoids piling pilot duties on top of unchanged workloads | Explicit capacity, on-call, and incident agreements |
+| **Workflow adjustment authority** | Cannot test WIP caps or review flow if every tweak needs approvals | Team holds agreed self-management bounds |
+| **Clearing external blockers** | Infrastructure dependencies, release rights, budget rules | Authorized leaders respond within reasonable windows |
+| **Engineering support** | Quality needs CI, tests, environments, and skills | Real resources allocated, not just classes |
+| **Experiment safety** | Reporting bugs must be encouraged rather than hidden | Halt mechanisms and blameless post-incident reviews |
+| **Time to learn** | Cannot judge from one week or one meeting | Scheduled review gates and adequate observation windows |
 
-### Lãnh đạo không chỉ “mở màn pilot”
+### Leaders Do More Than “Kick Off the Pilot”
 
-Những hành động có ích gồm:
+Helpful actions include:
 
-- Không dùng **velocity, số commit hay số giờ online** làm KPI thưởng phạt của cá nhân trong pilot.
-- Công khai **điều kiện và quyền hạn** đã trao cho nhóm.
-- Nhìn backlog cấp tổ chức để **loại bỏ yêu cầu ưu tiên mâu thuẫn**.
-- Tham gia giải quyết trở ngại thuộc quyền mình thay vì yêu cầu Scrum Master “tự lo”.
-- Chấp nhận kết quả thí điểm có thể **phản bác giả thuyết ban đầu**.
+- Never using **velocity, commit counts, or hours online** as individual reward/punishment KPIs during the pilot.
+- Publishing **conditions and decision rights** delegated to the team.
+- Reviewing organization-wide backlogs to **eliminate conflicting priority mandates**.
+- Stepping up to resolve barriers within executive authority instead of telling the Scrum Master to “figure it out.”
+- Accepting that pilot findings may **disprove the initial hypothesis**.
 
-**Một pilot mà chỉ được phép “báo thành công” không phải thí nghiệm học hỏi đáng tin.**
+**A pilot only allowed to “report success” is not a credible learning experiment.**
 
-## 8. Chọn ranh giới nhóm và sản phẩm phù hợp
+## 8. Choosing Appropriate Team and Product Boundaries
 
-Để học về phát triển phần mềm tăng dần, cần một phạm vi mà **người dùng có thể nhận lợi ích của một Increment** hoặc ít nhất có thể kiểm chứng một kết quả nghiệp vụ xác định.
+To learn about incremental software development, choose a scope where **users can benefit from an Increment** or at least verify a concrete business outcome.
 
-### Những phạm vi quá hẹp
+### Scopes That Are Too Narrow
 
-- Chỉ thử Daily Scrum cho một nhóm viết tài liệu kỹ thuật, không có quyền đổi cách nhận công việc.
-- Chỉ “đưa ticket lên board” nhưng không được thay đổi WIP hoặc thứ tự.
-- Chỉ làm API nội bộ, không biết client nào sử dụng hoặc khi nào tích hợp.
-- Chỉ đào tạo user story mà không có Product Owner/người nghiệp vụ để trả lời.
+- Trying only Daily Scrum for a technical writing group with zero authority to alter work intake.
+- Putting tickets on a board without permission to limit WIP or change priority order.
+- Building an internal API without knowing which client consumes it or when it integrates.
+- Training on user stories without a Product Owner or business expert available to answer questions.
 
-Những hoạt động này có thể là **bước chuẩn bị**, nhưng khó đủ để đánh giá kết quả chuyển đổi Agile end-to-end.
+These may serve as **prep steps**, yet are insufficient to evaluate end-to-end Agile transformation outcomes.
 
-### Những phạm vi quá rộng
+### Scopes That Are Too Broad
 
-- Cùng lúc thay toàn bộ sơ đồ tổ chức, quy trình ngân sách, kiến trúc và công cụ của hàng chục nhóm.
-- Đổi framework, chính sách release và đo lường trong một ngày nhưng không có baseline.
-- Thử nhiều “thực hành mới” đến mức khi kết quả thay đổi **không biết cơ chế nào có tác dụng**.
+- Simultaneously changing org charts, budgeting, architecture, and tooling across dozens of teams.
+- Swapping frameworks, release policies, and metrics in a single day with no baseline.
+- Trying so many “new practices” at once that when outcomes shift **nobody knows what worked**.
 
-### Ranh giới vừa đủ
+### Just-Right Boundaries
 
-Một lựa chọn tốt thường là:
+A solid choice usually looks like:
 
-> “Một nhóm hoặc tập người phối hợp có khả năng tạo ra **một lát cắt sản phẩm tích hợp**, nhận phản hồi từ người dùng/stakeholder có thực và điều chỉnh cách làm qua vài vòng ngắn, trong những chính sách chất lượng có thể kiểm chứng.”
+> “A team or coordinated group capable of producing **an integrated product slice**, receiving feedback from real users/stakeholders, and tuning practices across a few short cycles under verifiable quality policies.”
 
-Nếu team phụ thuộc một đơn vị khác để giao, cần đưa **ranh giới phụ thuộc ấy vào kế hoạch thí điểm**: hợp đồng, môi trường, thời gian chờ và người tháo. Không giả vờ team có toàn quyền end-to-end khi họ không có.
+If the team depends on another unit to ship, bring **that dependency boundary into the pilot plan**: contracts, environments, wait times, and unblocking owners. Never pretend a team has end-to-end autonomy when it does not.
 
-### Scrum cụ thể có yêu cầu riêng
+### Scrum Has Specific Structural Rules
 
-Theo **Scrum Guide 2020**, Scrum Team là một đơn vị **tự quản, đa kỹ năng**, bao gồm **Product Owner, Scrum Master và Developers**, thường gồm **10 người hoặc ít hơn** và tập trung một Product Goal. Nếu nhiều Scrum Team cùng làm **một sản phẩm**, họ chia sẻ **một Product Goal, Product Backlog, Product Owner và Definition of Done**.
+Per the **Scrum Guide 2020**, a Scrum Team is a **self-managing, cross-functional unit** comprising **Product Owner, Scrum Master, and Developers**, typically **10 or fewer people**, focused on one Product Goal. When multiple Scrum Teams work on **one product**, they share **one Product Goal, Product Backlog, Product Owner, and Definition of Done**.
 
-Điều này không bắt buộc mọi pilot phải chọn Scrum. Nhưng nếu gọi thí điểm là **Scrum pilot**, nên giữ nguyên các accountabilities, events, artifacts và commitments chính, không tự thay thế bằng hệ thống báo cáo task theo tên Scrum.
+Not every pilot must use Scrum. Yet if you call a pilot a **Scrum pilot**, preserve its core accountabilities, events, artifacts, and commitments rather than renaming a task-reporting setup as Scrum.
 
-## 9. Chọn phạm vi theo một lát cắt có giá trị, không theo phòng ban
+## 9. Scope Around a Valuable Slice, Not a Department
 
-**Ví dụ:** Người học có bài đang dở thường phải tìm lại vị trí khi đăng nhập. Một số đội đề xuất pilot “xây lại toàn bộ nền tảng học”, trong khi nhóm khác đề xuất chỉ “dùng bảng Scrum cho nhóm backend”.
+**Example:** Learners with unfinished lessons often have to hunt for their spot upon logging in. Some propose piloting “rebuild the entire learning platform,” while others suggest “use a Scrum board just for backend.”
 
-Một lựa chọn có thể học hỏi hơn:
+A more learnable option:
 
-> **Pilot:** Cải thiện hành trình “đã học dở → lưu tiến độ đáng tin cậy → quay lại đúng vị trí” trên một nhóm bài học có kết nối, với dữ liệu an toàn, phản hồi người dùng và khả năng phát hành theo phạm vi đã thống nhất.
+> **Pilot:** Improve the “unfinished lesson → reliable progress save → return to exact spot” journey on one connected course group, with safe data, user feedback, and agreed release capability.
 
-### Một lát cắt dọc gồm gì?
+### What Does a Vertical Slice Include?
 
 ~~~text
-Người học hoàn tất một bước
-  -> Giao diện gửi yêu cầu lưu
-  -> Dịch vụ xác nhận trạng thái đúng hợp đồng
-  -> Dữ liệu được ghi bền vững theo yêu cầu
-  -> Người học mở lại với cùng tài khoản
-  -> Khôi phục đúng tiến độ đã xác nhận
-  -> Quan sát thành công/lỗi và phản hồi
+Learner completes a step
+  -> UI sends save request
+  -> Service validates state per contract
+  -> Data persisted durably per requirement
+  -> Learner reopens on same account
+  -> Restores exact confirmed progress
+  -> Observe success/errors and feedback
 ~~~
 
-Lát cắt không cần hỗ trợ mọi loại khóa học, offline đa thiết bị hay mọi chiến lược xung đột ngay từ đầu. Nhưng nó **phải đủ đúng và an toàn** theo các ràng buộc hiện tại: phân quyền, lưu dữ liệu, xử lý lỗi và kiểm thử.
+The slice need not support all course formats, multi-device offline sync, or every conflict policy upfront. Yet it **must be correct and safe** under current constraints: authorization, persistence, error handling, and tests.
 
-### Bảng phạm vi có chủ đích
+### Intentional Scope Table
 
-| Trong phạm vi pilot | Ngoài phạm vi ở vòng đầu | Lý do |
+| In pilot scope | Out of initial cycle scope | Rationale |
 | --- | --- | --- |
-| Một hành trình lưu/khôi phục có kết nối | Đồng bộ offline ở nhiều thiết bị | Chưa phải nhu cầu đã được xác nhận cho lát cắt |
-| Hợp đồng trạng thái lưu có ý nghĩa rõ | Framework plugin cho mọi chính sách tiến độ | Tránh xây khả năng suy đoán |
-| Tích hợp với xác thực và lưu trữ hiện có | Thay thế toàn bộ hệ thống dữ liệu | Giảm rủi ro migration không cần thiết |
-| Unit/integration tests và DoD | Tự động hóa mọi kiểm thử giả định tương lai | Chọn kiểm chứng phù hợp rủi ro |
-| Một nhóm người học được tiếp xúc có kiểm soát | Bật cho toàn bộ người dùng từ ngày đầu | Có thời gian quan sát và cơ chế dừng |
-| Outcome/quality/flow metrics | Dashboard xếp hạng từng Developer | Đo cải tiến hệ thống, không giám sát cá nhân |
+| One connected save/restore journey | Multi-device offline sync | Unvalidated need for the initial slice |
+| Clear, meaningful save-state contract | Plugin framework for every progress rule | Avoid speculative over-engineering |
+| Integration with current auth and storage | Replacing the entire database layer | Avoid unnecessary migration risk |
+| Unit/integration tests and DoD | Automating every hypothetical future test | Risk-appropriate verification |
+| Controlled exposure to a learner cohort | Enabling for 100% of users on day one | Time to observe and safe stop capability |
+| Outcome/quality/flow metrics | Individual Developer ranking dashboard | Measure system improvement, not staff surveillance |
 
-**Ngoài phạm vi hiện tại không phải lời hứa “không bao giờ làm”.** Product Backlog có thể được điều chỉnh khi có bằng chứng và nhu cầu mới. Nếu rủi ro đã biết khiến một phần “ngoài phạm vi” phải giải quyết sớm để an toàn, hãy cập nhật ranh giới thay vì viện cớ YAGNI.
+**Currently out of scope does not mean “never do.”** The Product Backlog adapts as new evidence and needs emerge. If known risks require pulling an “out-of-scope” item forward for safety, update boundaries instead of hiding behind YAGNI.
 
-## 10. Phạm vi pilot gồm cả thay đổi cách làm và phần sản phẩm cần kiểm chứng
+## 10. Pilot Scope Covers Both Working Practices and Verifiable Product Slices
 
-Một số dự án thí điểm chỉ nêu “phát triển tính năng X” nhưng không nói **đang thử điều gì trong cách làm**. Một số khác chỉ nêu “bắt đầu dùng Scrum” nhưng không có kết quả sản phẩm. Cần kết nối hai lớp.
+Some pilots state only “build feature X” without saying **what working change is being tested**. Others state only “start using Scrum” without product outcomes. Connect both layers.
 
-### Hai backlog hoặc hai lớp công việc?
+### Two Backlogs or Two Layers of Work?
 
-Trong Scrum, **Product Backlog** có thứ tự phục vụ cải thiện sản phẩm. Các hoạt động cải tiến quy trình như **thử WIP limit, điều chỉnh cách refinement hoặc cải thiện CI** có thể được quản lý theo cách phù hợp và cần được thấy rõ về năng lực, nhưng không nên tự tạo một “backlog thứ hai” tranh quyền ưu tiên sản phẩm. Những cải tiến kỹ thuật ảnh hưởng sản phẩm có thể là Product Backlog Item nếu phù hợp quyết định Product Owner và bối cảnh.
+In Scrum, the ordered **Product Backlog** serves product improvement. Process improvements like **testing WIP limits, tuning refinement, or fixing CI** can be managed appropriately with visible capacity, without creating a rival “second backlog” fighting product priority. Technical improvements impacting the product can be Product Backlog Items if aligned with the Product Owner and context.
 
-| Lớp | Nội dung pilot | Kết quả cần kiểm chứng |
+| Layer | Pilot content | Result to verify |
 | --- | --- | --- |
-| **Sản phẩm** | Lát cắt tiếp tục học đáng tin cậy | Học viên tiếp tục được, lỗi không tăng |
-| **Dòng công việc** | Chia PBI nhỏ, giới hạn WIP, giảm chờ review/tích hợp | Cycle time, Work Item Age và time to feedback |
-| **Kỹ thuật** | TDD/BDD ở ranh giới quan trọng, CI, contract tests | Lỗi hồi quy, tính đúng tích hợp, khả năng phát hành |
-| **Cộng tác** | PO và Developers làm rõ ví dụ sớm; quyết định được ghi chung | Ít hỏi lại và làm lại do hiểu sai |
-| **Tổ chức** | Có đường tháo blocker môi trường, phân quyền release | Giảm chờ ngoài quyền nhóm |
-| **Học hỏi** | Quan sát người học, Sprint Review hoặc vòng phản hồi phù hợp | Product Backlog được điều chỉnh bằng bằng chứng |
+| **Product** | Reliable Continue Learning slice | Learners resume smoothly; errors do not rise |
+| **Workflow** | Small PBIs, WIP limits, lower review/integration waits | Cycle time, Work Item Age, time to feedback |
+| **Engineering** | TDD/BDD at key boundaries, CI, contract tests | Regressions, integration correctness, releasability |
+| **Collaboration** | PO and Developers align on examples early; shared decision records | Fewer late questions and misunderstanding rework |
+| **Organization** | Path to clear environment blockers and release rights | Lower waits outside team authority |
+| **Learning** | Learner observation, Sprint Review, or suitable feedback loops | Product Backlog adapted via evidence |
 
-### Giới hạn số thay đổi cùng lúc
+### Limit Simultaneous Changes
 
-Thay đồng thời tất cả công cụ, cấu trúc team, công nghệ và chính sách dễ làm **khó diễn giải kết quả**. Tuy nhiên, cũng đừng thay đổi một nghi thức quá nhỏ đến mức **không thể tác động tới vấn đề thực**.
+Swapping all tools, team topology, tech stack, and policies at once makes **interpreting results nearly impossible**. Conversely, changing one tiny ceremony too small to **touch the real bottleneck** proves nothing.
 
-Một lựa chọn cân bằng là **một gói thực hành có cơ chế liên quan rõ**, ví dụ: làm rõ backlog + chia lát cắt + CI sớm để giảm thời gian từ yêu cầu tới Increment. Ghi những thay đổi đi cùng nhau và không tuyên bố một thực hành đơn lẻ gây ra toàn bộ kết quả nếu không có thiết kế kiểm chứng phù hợp.
+A balanced choice is **a coherent bundle of related mechanisms**, e.g., backlog clarification + vertical slicing + early CI to cut time from request to Increment. Record bundled changes and never credit one lone practice for the entire outcome without a design that supports it.
 
-## 11. Chọn kiểu thử nghiệm: không mọi thay đổi đều “safe to fail”
+## 11. Picking Experiment Types: Not Every Change Is “Safe to Fail”
 
-**Safe-to-fail experiment** là một thử nghiệm có giới hạn để nếu giả thuyết sai, tổ chức vẫn kiểm soát được hậu quả và thu được hiểu biết. “Safe to fail” **không đồng nghĩa** được phép làm hỏng dữ liệu người dùng, bỏ bảo mật hoặc bỏ qua nghĩa vụ pháp lý.
+A **safe-to-fail experiment** is a bounded trial where, if the hypothesis is wrong, consequences stay contained and the organization gains knowledge. “Safe to fail” **never means** risking user data corruption, dropping security, or ignoring legal duties.
 
-### Phân loại mức rủi ro
+### Classifying Risk Levels
 
-| Mức | Ví dụ thay đổi | Cách kiểm soát |
+| Level | Example change | Control mechanism |
 | --- | --- | --- |
-| **Dễ đảo ngược, tác động nhỏ** | Thử board theo dòng việc, đổi format refinement | Có baseline, trao đổi và xem lại |
-| **Tác động workflow liên nhóm** | Đổi chính sách kéo việc/WIP, đổi cách nhận yêu cầu khẩn | Thống nhất quyền quyết định, xem tải và phụ thuộc |
-| **Tác động hành vi người dùng** | Thay đổi thông báo trạng thái lưu | Đáp ứng DoD, test và rollout phù hợp |
-| **Tác động dữ liệu/kiến trúc khó đảo ngược** | Migration schema tiến độ, đổi định danh tài khoản | Nghiên cứu, test chuyển đổi, sao lưu/phục hồi và quyền phê duyệt phù hợp |
-| **Rủi ro bảo mật hoặc an toàn nghiêm trọng** | Bỏ kiểm soát quyền để tăng tốc | Không triển khai như một pilot; phải bảo vệ yêu cầu bắt buộc |
+| **Easily reversible, low impact** | Testing a workflow board or refinement format | Baseline, discussion, and review |
+| **Cross-team workflow impact** | Changing pull/WIP policy or urgent intake rules | Agree on decision rights; monitor load and dependencies |
+| **User behavior impact** | Changing save-status messaging | Meet DoD, test, controlled rollout |
+| **Hard-to-reverse data / architecture** | Progress schema migration or account ID changes | Research, migration tests, backup/recovery, proper sign-offs |
+| **Severe security or safety risk** | Dropping permission checks for speed | Never run as a pilot; protect mandatory requirements |
 
-### Cần kế hoạch ứng phó
+### Require a Response Plan
 
 ~~~text
-THỬ NGHIỆM:
-  Cho một nhóm người học đủ điều kiện dùng hành trình tiếp tục mới.
+EXPERIMENT:
+  Grant an eligible learner cohort access to the new resume journey.
 
-ĐIỀU KIỆN BẬT:
-  Increment đạt DoD, test quan trọng và telemetry hợp lệ.
+ENABLEMENT GATE:
+  Increment meets DoD, key tests, and valid telemetry.
 
 GUARDRAILS:
-  Không để lộ dữ liệu, không báo lưu thành công sai,
-  độ tin cậy và hiệu năng theo tiêu chuẩn đã thống nhất.
+  No data leaks, no false save-success messages,
+  reliability and latency within agreed standards.
 
-KÊNH PHÁT HIỆN:
-  Monitoring, lỗi ứng dụng, phản hồi hỗ trợ, kiểm chứng dữ liệu.
+DETECTION CHANNELS:
+  Monitoring, app errors, support feedback, data audits.
 
-QUYỀN DỪNG:
-  Vai trò xử lý sự cố/rollout theo chính sách hiện có.
+HALT AUTHORITY:
+  Incident/rollout role per existing policy.
 
-KHI CÓ SỰ CỐ:
-  Giảm phạm vi/tắt khả năng khi phù hợp;
-  bảo vệ, khôi phục dữ liệu theo quy trình,
-  thông báo và điều tra nguyên nhân.
+ON INCIDENT:
+  Narrow scope / disable capability as appropriate;
+  protect and recover data per procedure;
+  notify and investigate root causes.
 
-ĐIỀU KIỆN MỞ RỘNG:
-  Guardrails đạt và có đủ bằng chứng cho quyết định tiếp.
+EXPANSION CRITERIA:
+  Guardrails hold and sufficient evidence exists for next decision.
 ~~~
 
-**Tắt feature flag không tự khôi phục dữ liệu đã ghi sai.** Chọn cách phát hành an toàn phải tính tới những thay đổi khó đảo ngược và khả năng phục hồi, không chỉ nút on/off.
+**Toggling a feature flag off does not automatically fix corrupted data already written.** Safe release design must account for hard-to-reverse effects and recovery, not just on/off switches.
 
-## 12. Baseline: biết “trước khi thử” trông thế nào
+## 12. Baseline: Knowing What “Before the Trial” Looked Like
 
-Nếu không có baseline, một báo cáo “cycle time sau pilot là 6 ngày” không cho biết đây là cải thiện hay suy giảm. Baseline cần **đủ nhất quán** về đơn vị đo, workflow và khoảng quan sát.
+Without a baseline, reporting “post-pilot cycle time is 6 days” reveals neither improvement nor decline. Baselines must be **reasonably consistent** across units, workflow, and observation windows.
 
-### Những tín hiệu nên ghi trước pilot
+### Signals Worth Recording Pre-Pilot
 
-| Góc nhìn | Ví dụ baseline | Điều kiện đọc số |
+| Lens | Example baseline | Reading conditions |
 | --- | --- | --- |
-| **Product outcome** | Tỷ lệ người đủ điều kiện quay lại đúng tiến độ | Cohort, cửa sổ 7 ngày, exposure và cách xác minh |
-| **Flow** | Phân phối cycle time, throughput, WIP, Work Item Age | Started/Done, loại công việc, ngày lịch/ngày làm việc |
-| **Chờ và phụ thuộc** | Thời gian chờ làm rõ, review, môi trường, release | Nguyên nhân blocked và điểm chuyển giao |
-| **Chất lượng** | Lỗi sau phát hành, lỗi hồi quy, severity | Mức sử dụng và khả năng phát hiện lỗi |
-| **Độ tin cậy** | Tỷ lệ lưu/đọc thành công, sự cố và thời gian phục hồi | Hợp đồng kỹ thuật, SLI/SLO phù hợp |
-| **Bền vững** | Gánh nặng on-call, interrupt, làm ngoài giờ lặp lại | Dữ liệu tổng hợp, tự nguyện và tôn trọng riêng tư |
-| **Tốc độ học** | Từ nhu cầu đến lúc có phản hồi sử dụng đáng tin | Phân biệt release và outcome đủ cửa sổ |
+| **Product outcome** | Share of eligible learners resuming accurately | Cohort, 7-day window, exposure, verification rule |
+| **Flow** | Cycle time distribution, throughput, WIP, Work Item Age | Started/Done, work types, calendar vs. working days |
+| **Waits & dependencies** | Wait times for clarification, review, environments, release | Blocked reasons and handoff points |
+| **Quality** | Post-release defects, regressions, severity | Traffic volume and defect-detection capability |
+| **Reliability** | Save/read success rate, incidents, recovery time | Technical contracts, relevant SLIs/SLOs |
+| **Sustainability** | On-call load, interruptions, recurring overtime | Aggregated, voluntary, privacy-respecting data |
+| **Learning speed** | Need recognition to trustworthy usage feedback | Separate release timing from mature outcome windows |
 
-### Không cần dữ liệu “hoàn hảo” để bắt đầu
+### You Do Not Need “Perfect” Data to Begin
 
-Nếu công cụ hiện tại không ghi Work Item Age, nhóm có thể **định nghĩa từ hôm nay** và quan sát trong những Sprint đầu, ghi rõ không có baseline lịch sử. Không được tự dựng con số để lấp khoảng trống.
+If existing tooling omits Work Item Age, **define it starting today** and observe across early Sprints while noting the lack of historical baseline. Never invent retrospective numbers to fill gaps.
 
-Khi dữ liệu ít, dùng thêm **bản đồ hành trình, phỏng vấn, phân tích incident và ví dụ nghiệp vụ**. Nêu mức bất định thay vì chờ một hệ analytics khổng lồ mới bắt đầu học.
+When numbers are sparse, supplement with **journey maps, interviews, incident analysis, and business examples**. State uncertainty instead of waiting for a massive analytics warehouse before learning.
 
-### Đừng đo nhầm điểm kết thúc
+### Never Measure the Wrong Endpoints
 
-| Đại lượng | Ranh giới ví dụ |
+| Quantity | Example boundaries |
 | --- | --- |
-| **Cycle time của PBI** | Từ khi vào “Đang thực hiện” tới khi đáp ứng DoD |
-| **Delivery lead time** | Từ khi nhu cầu được chọn/ưu tiên tới lúc có Increment sử dụng được |
-| **Time to release** | Từ lúc chọn thay đổi tới lúc bật cho người dùng thực |
-| **Time to feedback** | Từ lúc giả thuyết hình thành tới khi có dữ liệu/nhận xét đủ dùng |
-| **Outcome window** | Ví dụ bảy ngày sau khi người đủ điều kiện được tiếp xúc |
+| **PBI cycle time** | From entering “In Progress” to meeting DoD |
+| **Delivery lead time** | From need selected/prioritized to usable Increment |
+| **Time to release** | From change selection to live user enablement |
+| **Time to feedback** | From forming hypothesis to usable data/feedback |
+| **Outcome window** | E.g., seven days after eligible user exposure |
 
-Không dùng một từ “lead time” cho cả năm phép đo rồi so sánh tùy ý. **Thống nhất mốc bắt đầu, kết thúc và đối tượng** trước.
+Do not use one label “lead time” for all five measures and compare them loosely. **Align start, finish, and unit** first.
 
-## 13. Bộ chỉ số pilot nhỏ nhưng cân bằng
+## 13. A Small, Balanced Pilot Metric Set
 
-Không cần bắt nhóm theo dõi hàng chục KPI. Một bộ vài tín hiệu có thể trả lời ba câu hỏi: **người dùng có hưởng lợi không, nhóm có giao giá trị sớm hơn không, chất lượng và nhịp làm việc có bền vững không?**
+Do not burden teams with dozens of KPIs. A concise set answers three questions: **do users benefit, do teams deliver value earlier, and are quality and pace sustainable?**
 
-### Mẫu scorecard
+### Sample Scorecard
 
-| Loại | Chỉ số/câu hỏi | Vai trò |
+| Category | Metric / question | Role |
 | --- | --- | --- |
-| **Outcome chính** | Tỷ lệ học viên đủ điều kiện tiếp tục thành công trong 7 ngày | Kiểm tra giá trị |
-| **Flow chính** | End-to-end lead time hoặc cycle time của lát cắt cùng loại | Kiểm tra tốc độ dòng việc |
-| **Phụ thuộc** | Thời gian blocked và Work Item Age | Tìm cơ chế gây chậm |
-| **Chất lượng** | Lỗi mất tiến độ, lỗi hồi quy, test hợp đồng | Guardrail và chẩn đoán |
-| **Độ tin cậy** | SLI lưu/đọc, incident severity, recovery time | Guardrail vận hành |
-| **Nhịp bền vững** | Interrupt/on-call, feedback tự nguyện về tải công việc | Tránh tăng tốc bằng làm thêm giờ |
-| **Học hỏi** | Thời gian tới phản hồi, số quyết định backlog có bằng chứng | Kiểm tra năng lực thích ứng |
+| **Primary outcome** | Share of eligible learners resuming successfully within 7 days | Verify value |
+| **Primary flow** | End-to-end lead time or cycle time of comparable slices | Check flow speed |
+| **Dependencies** | Blocked time and Work Item Age | Spot delay mechanisms |
+| **Quality** | Progress-loss bugs, regressions, contract tests | Guardrail and diagnosis |
+| **Reliability** | Save/read SLI, incident severity, recovery time | Operational guardrail |
+| **Sustainable pace** | Interruptions/on-call, voluntary workload feedback | Prevent buying speed with overtime |
+| **Learning** | Time to feedback, evidence-based backlog shifts | Check adaptability |
 
-### Phân biệt metric kết quả và metric hoạt động
+### Separate Outcome Metrics from Activity Metrics
 
-- **“Đã tổ chức 10 Sprint Planning”** là dấu hiệu hoạt động, không chứng minh có Sprint Goal hữu ích.
-- **“Đã hoàn thành 150 story points”** là dữ liệu ước lượng/hoàn tất nội bộ, không phải giá trị người dùng.
-- **“Tỷ lệ tiếp tục học tăng và lỗi không tăng”** là dấu hiệu kết quả có ích nếu đo đúng và hiểu giới hạn.
-- **“Câu hỏi API được làm rõ sớm, thời gian blocked giảm”** có thể giải thích một cơ chế cải tiến.
+- **“Held 10 Sprint Plannings”** is an activity signal, not proof of useful Sprint Goals.
+- **“Completed 150 story points”** is an internal estimate/completion count, not user value.
+- **“Resume rate rose without increasing bugs”** is a useful outcome signal when properly measured with stated limits.
+- **“API questions clarified early; blocked time dropped”** explains a mechanism behind flow gains.
 
-**Không biến outcome thành KPI thưởng phạt cá nhân.** Tối ưu hành vi qua chỉ số cứng có thể dẫn tới thay cách đếm hoặc giấu lỗi, làm thí điểm mất khả năng học.
+**Never turn outcomes into individual reward/punishment KPIs.** Rigid metric incentives drive re-counting or hiding bugs, destroying the pilot's ability to learn.
 
-## 14. Định nghĩa một chỉ số để các bên hiểu giống nhau
+## 14. Defining Metrics So Everyone Means the Same Thing
 
-Một **metric contract** giúp Product Owner, Developers, vận hành và stakeholder tránh tranh luận chỉ vì mỗi người dùng mẫu số khác.
+A **metric contract** keeps Product Owners, Developers, operations, and stakeholders from arguing over mismatched denominators.
 
-### Ví dụ hợp đồng đo “tiếp tục học thành công”
+### Example Contract for “Successful Resume”
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| **Tên** | Successful Resume Within 7 Days |
-| **Đơn vị** | Người học đủ điều kiện, không phải lượt bấm |
-| **Điều kiện vào cohort** | Có bài chưa hoàn tất trước thời điểm được đưa vào phạm vi quan sát |
-| **Tử số** | Số người đủ điều kiện có ít nhất một lần tiếp tục đúng tiến độ được xác nhận trong bảy ngày |
-| **Mẫu số** | Tổng số người đủ điều kiện thuộc cohort đã đủ bảy ngày |
-| **Bắt đầu quan sát** | Thời điểm vào cohort hoặc phân trải nghiệm đã định trước |
-| **Dữ liệu nguồn** | Sự kiện exposure, kết quả đọc/ghi và sự kiện bắt đầu học tiếp |
-| **Ngoại lệ** | Chỉ theo các quy tắc loại trừ đã định trước và có lý do |
-| **Guardrails** | Lỗi dữ liệu, phân quyền, độ trễ và sự cố ảnh hưởng người dùng |
-| **Giới hạn** | Người dùng không được tiếp xúc/telemetry thiếu có thể làm sai lệch phân tích |
+| **Name** | Successful Resume Within 7 Days |
+| **Unit** | Eligible unique learners, not button clicks |
+| **Cohort entry** | Has an unfinished lesson prior to entering observation scope |
+| **Numerator** | Eligible learners with at least one verified accurate resume within seven days |
+| **Denominator** | Total eligible learners in cohort who completed full seven-day window |
+| **Observation start** | Cohort entry or pre-defined experience assignment |
+| **Data sources** | Exposure events, read/write results, lesson-resume events |
+| **Exclusions** | Only pre-defined, justified exclusion rules |
+| **Guardrails** | Data corruption, permissions, latency, user-impacting incidents |
+| **Limitations** | Unexposed users or missing telemetry can skew analysis |
 
-Tính:
+Formula:
 
 \[
-\text{Tỷ lệ tiếp tục thành công}
-=\frac{\text{Số người đủ điều kiện tiếp tục thành công trong 7 ngày}}
-{\text{Tổng số người đủ điều kiện trong cohort đầy đủ}}
+\text{Successful resume rate}
+=\frac{\text{Eligible learners resuming successfully within 7 days}}
+{\text{Total eligible learners in mature cohort}}
 \times100\%.
 \]
 
-**Không tự chọn chỉ những người đã nhấn nút mới làm mẫu số** nếu mục tiêu là đánh giá tác động lên toàn bộ nhóm đủ điều kiện. Khi đó bạn đã bỏ qua người không tìm thấy, không hiểu hoặc không sử dụng tính năng.
+**Do not restrict the denominator to users who clicked the button** when measuring impact across the whole eligible cohort. Doing so omits users who never saw, understood, or used the feature.
 
-### Chất lượng dữ liệu
+### Data Quality Checks
 
-Các nhóm cần kiểm tra:
+Teams must verify:
 
-1. Event “đã lưu” có đúng chỉ ghi sau xác nhận?
-2. Retry, double click hoặc đồng bộ thiết bị có tạo sự kiện trùng?
-3. Log từ client có bị thiếu vì mạng hoặc cơ chế chặn tracking?
-4. Thời điểm theo múi giờ nào? Sự kiện đến muộn xử lý ra sao?
-5. Ai có quyền xem dữ liệu? Có thu thập trường cá nhân không cần thiết?
+1. Does the “saved” event fire only after confirmed persistence?
+2. Do retries, double clicks, or multi-device sync create duplicate events?
+3. Are client logs dropped by networks or ad/tracker blockers?
+4. Which timezone governs cutoffs, and how are late events handled?
+5. Who can view the data; are unnecessary personal fields collected?
 
-**Mã định danh giả danh vẫn có thể là dữ liệu cá nhân nếu liên kết ngược được**; phải tuân thủ chính sách quyền riêng tư, mục đích đo, giới hạn truy cập và lưu giữ.
+**Pseudonymous IDs can still count as personal data if linkable**; obey privacy policies, purpose limits, access controls, and retention rules.
 
-## 15. Từ flow metrics đến bài học về tổ chức công việc
+## 15. From Flow Metrics to Lessons on Work Organization
 
-Kanban cung cấp những phép đo hữu ích để hiểu điều gì thực sự thay đổi:
+Kanban offers practical measures for understanding what actually changed:
 
-- **WIP (Work in Progress):** Số hạng mục đã bắt đầu nhưng chưa Done.
-- **Throughput:** Số hạng mục hoàn thành trong một khoảng, theo đơn vị thống nhất.
-- **Cycle time:** Thời gian từ Started tới Done trong workflow.
-- **Work Item Age:** Tuổi của một hạng mục đang mở tính từ Started.
+- **WIP (Work in Progress):** Started items not yet Done.
+- **Throughput:** Items finished per interval in consistent units.
+- **Cycle time:** Elapsed time from Started to Done in the workflow.
+- **Work Item Age:** Elapsed time since Started for open items.
 
-### Ví dụ số liệu minh họa
+### Illustrative Metric Example
 
-Trước pilot, năm story cùng loại hoàn thành với cycle time **3, 5, 7, 9, 16 ngày**:
+Pre-pilot, five comparable stories finished with cycle times of **3, 5, 7, 9, 16 days**:
 
-- Trung bình = (3 + 5 + 7 + 9 + 16)/5 = **8 ngày**.
-- Trung vị = **7 ngày**.
-- Story 16 ngày có thể là trường hợp bị chặn cần hiểu sâu hơn.
+- Mean = (3 + 5 + 7 + 9 + 16)/5 = **8 days**.
+- Median = **7 days**.
+- The 16-day story likely hit a blocker worth examining.
 
-Sau pilot, năm story hoàn thành trong **3, 4, 5, 6, 7 ngày**:
+Post-pilot, five stories finished in **3, 4, 5, 6, 7 days**:
 
-- Trung bình = **5 ngày**.
-- Trung vị = **5 ngày**.
+- Mean = **5 days**.
+- Median = **5 days**.
 
-**Có dấu hiệu thời gian hoàn tất trong ví dụ ngắn hơn**, nhưng chỉ **năm mẫu mỗi kỳ** không đủ để kết luận chắc chắn. Cần kiểm tra loại story, cách chia ticket, thay đổi ranh giới Started/Done, năng lực nhóm, sự cố và các hạng mục **chưa hoàn thành đang bị kẹt**.
+**Completion times look shorter in the example**, yet **five samples per period** cannot support firm conclusions. Inspect story types, ticket splitting, Started/Done boundary shifts, team capacity, incidents, and **stalled open items**.
 
-### Work Item Age giúp thấy việc chưa Done
+### Work Item Age Reveals Unfinished Work
 
-Nếu có một PBI đã mở **20 ngày** và chưa Done, nó không xuất hiện trong cycle time của những PBI đã hoàn thành. Không được loại nó khỏi thảo luận rồi kết luận “nhóm nhanh hơn”. Cần xem **Work Item Age, blocked time và WIP** trong cùng kỳ.
+If a PBI has been open **20 days** and remains undone, it disappears from completed-item cycle time charts. Never exclude it while declaring “the team got faster.” Check **Work Item Age, blocked time, and WIP** over the same window.
 
-### Định luật Little như quan hệ trung bình
+### Little's Law as an Average Relationship
 
-Với một hệ thống dòng công việc có ranh giới đo đồng nhất và trạng thái đủ ổn định:
+In a workflow system with consistent boundaries and reasonable stability:
 
 \[
-\text{WIP trung bình}
-=\text{Throughput trung bình}\times\text{Cycle time trung bình}.
+\text{Average WIP}
+=\text{Average Throughput}\times\text{Average Cycle Time}.
 \]
 
-Nếu WIP trung bình là **12 hạng mục** và throughput trung bình **3 hạng mục/tuần**, quan hệ tương ứng cycle time trung bình **4 tuần**. Nhưng **giảm WIP limit không bảo đảm throughput giữ nguyên hoặc mọi PBI xong trong bốn tuần**. Đây là quan hệ thống kê có điều kiện, không phải công thức ra cam kết cứng.
+With average WIP of **12 items** and average throughput of **3 items/week**, average cycle time corresponds to **4 weeks**. Yet **capping WIP does not guarantee throughput holds steady or that every PBI finishes in four weeks**. It is a conditional statistical relationship, not a formula for rigid per-item deadlines.
 
-## 16. Đo kết quả người dùng mà không nhầm tương quan với nhân quả
+## 16. Measuring User Outcomes Without Mistaking Correlation for Causation
 
-Giả sử tỷ lệ học viên đủ điều kiện tiếp tục học tăng từ **42% trước pilot lên 49% sau pilot**. Số liệu này cho thấy **chênh lệch quan sát được 7 điểm phần trăm** theo cùng cách đo, nhưng chưa chứng minh mọi cải thiện do pilot.
+Suppose eligible learner resume rate climbs from **42% pre-pilot to 49% post-pilot**. That shows an **observed 7 percentage-point difference** under consistent measurement, yet does not prove the pilot caused all gains.
 
-Những yếu tố có thể thay đổi cùng lúc:
+Concurrent shifts could include:
 
-- Chiến dịch nhắc học, thay đổi học phí hoặc nội dung.
-- Mùa thi, kỳ nghỉ hoặc thành phần người học mới.
-- Phiên bản ứng dụng và mức tiếp xúc tính năng.
-- Sửa công cụ đo hoặc thay cách xác định thành công.
-- Một nhóm người dùng tích cực được ưu tiên thí điểm.
+- Study-reminder campaigns, pricing changes, or course content updates.
+- Exam seasons, holidays, or different incoming learner mixes.
+- App versions and feature exposure coverage.
+- Telemetry bug fixes or changed success criteria.
+- Prioritizing an unusually active user segment for the pilot.
 
-### Những mức bằng chứng khác nhau
+### Levels of Evidence
 
-| Phương pháp | Hữu ích để | Không đủ để |
+| Method | Useful for | Insufficient for |
 | --- | --- | --- |
-| **Trước/sau** | Thấy thay đổi và đặt giả thuyết | Quy kết nguyên nhân chắc chắn |
-| **Phân tích cohort/segment** | Hiểu nhóm nào có khác biệt | Loại hết thiên lệch không quan sát |
-| **Phỏng vấn/usability test** | Hiểu cách sử dụng, hiểu lầm, động lực | Suy rộng tỷ lệ toàn thị trường từ ít người |
-| **A/B ngẫu nhiên có kiểm soát** | Ước lượng tác động trong điều kiện thiết kế hợp lệ | Tự đảm bảo mọi guardrail hoặc ngoại suy mọi phân khúc |
-| **Canary/gradual rollout** | Kiểm soát phạm vi rủi ro khi phát hành | Tự chứng minh nhân quả |
-| **Incident/quality analysis** | Kiểm chứng độ tin cậy và nguyên nhân lỗi | Tự đo giá trị sản phẩm dài hạn |
+| **Before / after** | Spotting shifts and forming hypotheses | Certain causal attribution |
+| **Cohort / segment analysis** | Seeing which subgroups differ | Eliminating all unobserved bias |
+| **Interviews / usability tests** | Understanding usage, confusion, motivation | Projecting population-wide rates from few users |
+| **Randomized controlled A/B** | Estimating impact under valid design | Automatically guaranteeing guardrails or extrapolating across segments |
+| **Canary / gradual rollout** | Containing release blast radius | Proving causation by itself |
+| **Incident / quality analysis** | Verifying reliability and defect mechanisms | Measuring long-term product value alone |
 
-Một pilot chuyển đổi quy trình rất khó **ngẫu nhiên hóa toàn bộ cách làm của một tổ chức**; nhiều thay đổi thường xảy ra cùng lúc. Vì vậy, kết quả nên được diễn giải theo **cơ chế, tính hợp lý, dữ liệu đa nguồn và giới hạn suy rộng**, không tuyên bố tác động nhân quả tuyệt đối từ một biểu đồ.
+Process pilots can rarely **randomize an entire organization's way of working**; multiple factors shift at once. Interpret findings through **mechanisms, plausibility, multi-source evidence, and generalization limits**, rather than claiming absolute causation from one chart.
 
-### Khi kết quả không phù hợp kỳ vọng
+### When Results Disappoint Expectations
 
-Nếu flow cải thiện nhưng người học vẫn không quay lại, đây là **thông tin cần học**, không nhất thiết lý do chấm dứt mọi thực hành. Có thể đội đang giao đúng sản phẩm nhanh hơn nhưng **giải pháp vẫn không chạm nhu cầu**, hoặc cần thời gian/điều kiện tiếp xúc khác. Product Owner cần điều chỉnh giả thuyết giá trị, nhóm kỹ thuật giữ điều đã giúp tăng chất lượng nếu có bằng chứng.
+If flow speeds up while learners still fail to return, that is **valuable learning**, not necessarily proof to scrap every practice. Maybe the team ships faster yet **the solution still misses the need**, or exposure/timing needs adjustment. The Product Owner adapts value hypotheses while engineers keep practices proven to help quality.
 
-## 17. Thiết kế thời lượng và các vòng học của pilot
+## 17. Designing Pilot Duration and Learning Loops
 
-Một pilot cần **các vòng đủ ngắn để sửa cách làm trước khi chi phí tích lũy quá lớn**, đồng thời đủ thời gian cho quan sát có ý nghĩa. Không có quy tắc chung “pilot phải đúng 90 ngày” hoặc “chỉ cần hai Sprint”.
+A pilot needs **loops short enough to course-correct before costs pile up**, yet long enough for meaningful observation. There is no universal rule that “pilots must last 90 days” or “two Sprints is enough.”
 
-### Hai loại thời gian cần tách
+### Separate Two Time Horizons
 
-1. **Thời gian triển khai cách làm:** Cần để nhóm hiểu quy ước mới, thay đổi workflow, có kiểm thử/CI phù hợp và giao một số lát cắt thực.
-2. **Thời gian đo kết quả:** Một outcome như người học quay lại trong 28 ngày **không thể kết luận sau ba ngày**; cần cửa sổ quan sát tương xứng.
+1. **Practice enactment time:** Time for the team to align on norms, adjust workflow, establish tests/CI, and ship real slices.
+2. **Outcome measurement time:** An outcome like 28-day learner retention **cannot be judged after three days**; wait for an appropriate window.
 
-Với bài học, ta dùng **ví dụ kế hoạch bốn Sprint, mỗi Sprint hai tuần**, hoàn toàn chỉ là một lịch minh họa. Với Scrum, một Sprint có độ dài **một tháng hoặc ngắn hơn**; pilot có thể dùng nhịp phù hợp thực tế.
+For illustration, we use an **example four-Sprint plan with two-week Sprints**, purely as a sample timeline. In Scrum, a Sprint is **one month or less**; pilots pick cadences suited to reality.
 
-### Một lịch pilot minh họa
+### Illustrative Pilot Schedule
 
-| Giai đoạn | Trọng tâm | Bằng chứng/đầu ra cần có |
+| Phase | Focus | Evidence / outputs needed |
 | --- | --- | --- |
-| **Trước Sprint 1** | Chốt vấn đề, nhóm, quyền, phạm vi và baseline | Pilot charter ngắn, Product Goal, metric contract, guardrails |
-| **Sprint 1** | Tạo lát cắt nhỏ, kiểm tra backlog và môi trường tích hợp | Increment đạt DoD hoặc blocker có nguyên nhân và người tháo |
-| **Sprint 2** | Phản hồi sớm, làm rõ ví dụ, cải thiện CI/WIP nếu cần | Thời gian chờ, lỗi và những điều đã học |
-| **Sprint 3** | Tích hợp và phát hành có kiểm soát theo điều kiện an toàn | Phản hồi người dùng, mức tiếp xúc, quality signals |
-| **Sprint 4** | Kiểm tra kết quả/các hạn chế, quyết định điều chỉnh | Baseline so sánh có bối cảnh, quyết định vòng tiếp |
-| **Sau pilot khi cần** | Hoàn tất cửa sổ outcome dài hơn | Kết luận bổ sung, không tự đóng câu hỏi chưa đủ dữ liệu |
+| **Pre-Sprint 1** | Align problem, team, rights, scope, baseline | Short pilot charter, Product Goal, metric contracts, guardrails |
+| **Sprint 1** | Deliver small slice; check backlog and integration env | DoD Increment or blockers with causes and owners |
+| **Sprint 2** | Early feedback, example alignment, CI/WIP tweaks as needed | Wait times, defects, lessons learned |
+| **Sprint 3** | Controlled integration and release per safety rules | User feedback, exposure, quality signals |
+| **Sprint 4** | Review outcomes/limits, decide next adjustment | Contextual baseline comparison, next-cycle decision |
+| **Post-pilot if needed** | Close longer outcome windows | Follow-up findings; never force premature conclusions |
 
-**Không ép mọi mục tiêu phải nằm gọn trong bốn Sprint.** Nếu Sprint 1 gặp sự cố bảo mật, cần ưu tiên xử lý ngay; nếu outcome cần 28 ngày, báo cáo cuối pilot có thể nêu trạng thái **chưa đủ bằng chứng** và thời điểm xem tiếp, không bịa kết luận.
+**Do not cram every goal inside four Sprints.** If Sprint 1 hits a security flaw, fix it immediately; if an outcome needs 28 days, report **insufficient evidence yet** with a review date instead of inventing conclusions.
 
-### Ba mốc kiểm tra
+### Three Checkpoints
 
-- **Điều kiện an toàn:** Có phải dừng ngay để bảo vệ người dùng hoặc nhân viên?
-- **Điều kiện học hỏi:** Có đang thu được dữ liệu đúng để kiểm tra giả thuyết?
-- **Điều kiện thay đổi phạm vi:** Có nên điều chỉnh backlog/lát cắt khi hiểu biết mới xuất hiện?
+- **Safety check:** Must we pause now to protect users or staff?
+- **Learning check:** Are we capturing the right data to test our hypotheses?
+- **Scope check:** Should we adjust the backlog/slices as new insights arrive?
 
-Một pilot có tính thích ứng nên **cho phép thay đổi cách làm và thứ tự công việc khi có bằng chứng**, nhưng vẫn ghi những thay đổi ấy để phân tích sau.
+An adaptive pilot **allows updating practices and work order on evidence**, while logging changes for later analysis.
 
-## 18. Vòng phản hồi ở ba cấp
+## 18. Feedback Loops at Three Levels
 
-Agile không thể hiện thực chỉ bằng một cuộc họp tổng kết cuối chương trình. Pilot cần **nhịp kiểm tra ở đúng nơi có thông tin và trách nhiệm**, không tạo thêm ba tầng báo cáo.
+Agile cannot live solely in a program-end wrap-up meeting. Pilots need **inspection cadences close to information and accountability**, without adding three layers of status reporting.
 
 ~~~mermaid
 flowchart TD
-    A["Nhóm: công việc, test, CI, blocked items"] --> B["Increment và phản hồi người dùng"]
-    B --> C["Product Goal, ưu tiên, giả thuyết giá trị"]
-    C --> D["Tổ chức: quyền, phụ thuộc, chính sách, năng lực"]
-    D --> E["Tháo rào cản / thay đổi điều kiện làm việc"]
+    A["Team: work, tests, CI, blocked items"] --> B["Increment and user feedback"]
+    B --> C["Product Goal, priorities, value hypotheses"]
+    C --> D["Organization: authority, dependencies, policy, capacity"]
+    D --> E["Remove barriers / adjust working conditions"]
     E --> A
     B --> A
     C --> B
 ~~~
 
-| Cấp học hỏi | Câu hỏi chính | Hành động hợp lý |
+| Learning level | Key question | Reasonable action |
 | --- | --- | --- |
-| **Nhóm/engineering** | Thay đổi nhỏ có đáp ứng DoD, tích hợp và giảm chờ? | TDD/BDD, CI, refactoring, WIP, phối hợp |
-| **Sản phẩm/người dùng** | Lát cắt có giá trị, được dùng và tạo outcome? | Điều chỉnh Product Backlog, ví dụ, rollout |
-| **Tổ chức** | Chính sách hay cơ cấu nào đang cản khả năng giao/học? | Trao quyền, thay phê duyệt, đầu tư năng lực, giảm phụ thuộc |
+| **Team / engineering** | Do small changes meet DoD, integrate, and cut waits? | TDD/BDD, CI, refactoring, WIP, collaboration |
+| **Product / user** | Are slices valuable, used, and producing outcomes? | Adapt Product Backlog, examples, rollout |
+| **Organization** | Which policies or structures block delivery/learning? | Delegate authority, adjust approvals, fund capability, cut dependencies |
 
-### Phân biệt thông tin và quyết định
+### Separate Information from Decision Rights
 
-Một dashboard cho thấy Work Item Age tăng chỉ là **tín hiệu cần điều tra**, không tự động chứng minh nhóm thiếu nỗ lực. Product Owner có thể thay thứ tự Product Backlog dựa trên giá trị; Developers có thể thay cách thực hiện; lãnh đạo có thể phải giải quyết rào cản mà team không có quyền.
+A dashboard showing rising Work Item Age is a **signal to investigate**, not automatic proof of lazy effort. The Product Owner can reorder the Product Backlog on value; Developers can adjust implementation; leadership may need to clear barriers outside team authority.
 
-**Không biến mọi câu hỏi thành quyết định của một “ban chuyển đổi Agile”**. Nếu nhóm phải xin phép hội đồng để thay cách refinement hoặc review code ít rủi ro, pilot có thể tạo thêm hàng đợi thay vì tăng khả năng thích ứng.
+**Never route every question through an “Agile Transformation Board.”** If teams need committee sign-off to tweak refinement or low-risk code reviews, the pilot adds queues instead of adaptability.
 
-## 19. Nếu chọn Scrum: thí điểm để thực hành minh bạch, kiểm tra và thích ứng
+## 19. If Choosing Scrum: Piloting Transparency, Inspection, and Adaptation
 
-Scrum có cấu trúc accountabilities, events, artifacts và commitments. Áp dụng Scrum có ý nghĩa khi nhóm có **một sản phẩm hoặc phạm vi sản phẩm rõ, Product Goal có giá trị và cần phát triển Increment theo vòng lặp**.
+Scrum defines accountabilities, events, artifacts, and commitments. Choosing Scrum makes sense when a team has **a clear product or product scope, a valuable Product Goal, and iterative Increment delivery**.
 
-### Accountabilities không phải chức danh hình thức
+### Accountabilities Are Not Cosmetic Titles
 
-| Accountability | Trong pilot cần kiểm chứng điều gì? | Phản mẫu |
+| Accountability | What to verify in the pilot | Anti-pattern |
 | --- | --- | --- |
-| **Product Owner** | Có thể tối đa hóa giá trị, quản lý Product Backlog và kết nối phản hồi stakeholder? | Chỉ viết ticket do nhiều cấp quản lý giao |
-| **Developers** | Tự quản kế hoạch triển khai, tạo Increment đạt DoD và điều chỉnh theo Sprint Goal? | Nhận phân công task chi tiết từ quản lý hằng ngày |
-| **Scrum Master** | Hỗ trợ hiểu Scrum, tăng hiệu quả Scrum Team, tháo trở ngại phù hợp? | Chỉ kiểm đếm attendance hoặc làm thư ký họp |
+| **Product Owner** | Can maximize value, manage the Product Backlog, and connect stakeholder feedback? | Merely writing tickets handed down by managers |
+| **Developers** | Self-manage execution plans, create DoD Increments, adapt toward Sprint Goal? | Receiving daily granular task assignments from managers |
+| **Scrum Master** | Builds Scrum understanding, team effectiveness, removes impediments appropriately? | Tracking attendance or acting as meeting secretary |
 
-### Events có mục đích
+### Purposeful Events
 
-| Event | Câu hỏi học hỏi ở pilot |
+| Event | Pilot learning question |
 | --- | --- |
-| **Sprint Planning** | Sprint Goal có liên kết với Product Goal và năng lực thực không? |
-| **Daily Scrum** | Developers có kiểm tra tiến độ hướng Sprint Goal và điều chỉnh kế hoạch không? |
-| **Sprint Review** | Scrum Team và stakeholder có kiểm tra Increment và điều chỉnh hướng sản phẩm bằng phản hồi không? |
-| **Sprint Retrospective** | Nhóm có cải thiện chất lượng và hiệu quả, có thử nghiệm cụ thể không? |
+| **Sprint Planning** | Does the Sprint Goal connect to the Product Goal and realistic capacity? |
+| **Daily Scrum** | Do Developers inspect progress toward the Sprint Goal and adapt plans? |
+| **Sprint Review** | Do Scrum Team and stakeholders inspect the Increment and adapt product direction via feedback? |
+| **Sprint Retrospective** | Does the team improve quality/effectiveness with concrete tested changes? |
 
-**Definition of Done** bảo vệ việc gọi Increment là hoàn thành. Một PBI code xong nhưng chưa kiểm thử/tích hợp theo DoD **không nên được tính là Increment hoàn tất** chỉ để Sprint chart đẹp.
+The **Definition of Done** protects calling an Increment complete. Code-complete PBIs lacking DoD tests or integration **must never count as finished Increments** just to polish Sprint charts.
 
-### Không biến pilot Scrum thành học thuộc checklist
+### Do Not Turn a Scrum Pilot into Rote Checklist Compliance
 
-Đội có thể tuân thủ thời điểm và cấu trúc event nhưng không đưa bất kỳ câu hỏi khó nào vào Sprint Review, hoặc không có quyền thay đổi backlog. Trong trường hợp đó, **việc học hỏi chưa xảy ra** dù lịch họp rất đều.
+A team can follow exact meeting times and structures while avoiding tough questions in Sprint Review or lacking authority to edit the backlog. In that case, **learning has not occurred** despite punctual meetings.
 
-Scrum Guide 2020 nêu timebox tối đa cho Sprint một tháng: Sprint Planning **8 giờ**, Sprint Review **4 giờ**, Sprint Retrospective **3 giờ**, Daily Scrum **15 phút**. Chúng **không phải thời lượng bắt buộc dùng hết**, cũng không thay mục đích của từng event.
+Scrum Guide 2020 sets maximum timeboxes for a one-month Sprint: Sprint Planning **8 hours**, Sprint Review **4 hours**, Sprint Retrospective **3 hours**, Daily Scrum **15 minutes**. These are **caps, not required durations**, and never replace each event's purpose.
 
-## 20. Nếu chọn Kanban: pilot cho luồng yêu cầu liên tục và nút thắt
+## 20. If Choosing Kanban: Piloting Continuous Demand and Bottlenecks
 
-Với nhóm vận hành hoặc hỗ trợ nhiều dòng yêu cầu đến liên tục, **Kanban** có thể là hướng phù hợp hơn việc ép mọi yêu cầu vào cam kết Sprint cố định. Kanban cũng có thể bổ trợ Scrum.
+For operations or support groups facing continuous arrival streams, **Kanban** may fit far better than forcing every request into fixed Sprint commitments. Kanban can also complement Scrum.
 
-### Một pilot Kanban thực dụng
+### A Pragmatic Kanban Pilot
 
-1. **Định nghĩa workflow hiện tại**, từ lúc nhận yêu cầu đủ điều kiện tới Done.
-2. **Trực quan hóa toàn bộ công việc** bao gồm sự cố, lỗi, hỗ trợ và cải tiến.
-3. Nêu **chính sách kéo công việc, mức ưu tiên, điều kiện expedite và tiêu chí Done**.
-4. Đo **WIP, throughput, cycle time, Work Item Age** và thời gian blocked.
-5. Thử giới hạn WIP phù hợp; hỗ trợ công việc gần Done trước khi mở thêm việc.
-6. Kiểm tra chất lượng và nhịp bền vững, không tối ưu flow bằng việc giấu ticket lỗi.
-7. Xem **SLE (Service Level Expectation)** theo dữ liệu lịch sử, ghi phạm vi và độ tin cậy.
+1. **Define the current workflow**, from eligible request intake to Done.
+2. **Visualize all work**, including incidents, bugs, support, and improvements.
+3. State **explicit pull policies, priority tiers, expedite rules, and Done criteria**.
+4. Measure **WIP, throughput, cycle time, Work Item Age**, and blocked time.
+5. Test appropriate WIP caps; help near-Done work finish before pulling new items.
+6. Verify quality and sustainable pace rather than hiding bug tickets to inflate flow.
+7. Set **SLE (Service Level Expectation)** from historical data, stating range and confidence.
 
-### Ví dụ
+### Example
 
-Một nhóm xử lý yêu cầu vận hành đang có 18 hạng mục mở và throughput 3/tuần. Trong điều kiện **tương đối ổn định, cùng loại đơn vị**, quan hệ theo Little's Law tương ứng cycle time trung bình **6 tuần**.
+An operations team has 18 open items and throughput of 3/week. Under **relative stability and consistent units**, Little's Law corresponds to an average cycle time of **6 weeks**.
 
-Nếu pilot giảm WIP còn 12 và throughput **vẫn giữ 3/tuần**, cycle time trung bình tương ứng **4 tuần**. Đây là **một phép minh họa có điều kiện**, không chứng minh giới hạn WIP sẽ tự động giữ throughput hoặc mọi yêu cầu hoàn tất sau bốn tuần.
+If the pilot cuts WIP to 12 while throughput **holds at 3/week**, average cycle time corresponds to **4 weeks**. This is **a conditional illustration**, not proof that capping WIP automatically preserves throughput or finishes every request in four weeks.
 
-### Giữ kiểm tra chất lượng
+### Preserve Quality Verification
 
-Một dòng vận hành có thể giảm thời gian đóng ticket bằng cách chuyển lỗi sang trạng thái “chờ người khác” hoặc đóng trước khi kiểm chứng. Điều này **không phải flow thực sự tốt hơn**. Hãy giữ ranh giới Done và cách đếm lỗi minh bạch.
+An ops queue can shrink ticket close times by shifting bugs to “waiting on someone else” or closing before verification. That **is not real flow improvement**. Keep Done boundaries and defect counting honest.
 
-## 21. XP và năng lực kỹ thuật không thể bị bỏ quên
+## 21. XP and Technical Capability Cannot Be Ignored
 
-Chuyển đổi Agile thường thất bại khi chỉ đổi các event mà **năng lực tạo Increment đáng tin cậy** vẫn yếu. Những thực hành XP có thể hỗ trợ:
+Agile transformations often stall when events change while **capability to build reliable Increments** stays weak. Helpful XP practices:
 
-| Thực hành | Cơ chế tác động | Tín hiệu có thể quan sát |
+| Practice | Impact mechanism | Observable signal |
 | --- | --- | --- |
-| **TDD** | Kiểm thử hành vi nhỏ trước/sát lúc hiện thực, tạo phản hồi nhanh | Lỗi hồi quy, khả năng refactor an toàn |
-| **BDD/Example Mapping** | Nghiệp vụ, phát triển và kiểm thử làm rõ ví dụ | Ít làm lại vì hiểu sai, acceptance rõ |
-| **Continuous Integration** | Tích hợp thay đổi nhỏ thường xuyên | Lỗi tích hợp được phát hiện sớm |
-| **Refactoring** | Giữ cấu trúc dễ hiểu và dễ thay đổi | Chi phí sửa/rủi ro hồi quy giảm theo bối cảnh |
-| **Pair programming** | Phản biện thiết kế, chia sẻ hiểu biết | Bớt phụ thuộc chuyên gia, phát hiện sai sớm |
-| **Small releases** | Giảm lô thay đổi, nhận phản hồi người dùng nhanh hơn | Time to feedback, sự cố và khả năng phục hồi |
+| **TDD** | Tests small behavior before/alongside coding for fast feedback | Fewer regressions, safer refactoring |
+| **BDD / Example Mapping** | Business, dev, and test align on concrete examples | Less misunderstanding rework, clear acceptance |
+| **Continuous Integration** | Integrates small changes frequently | Integration breaks spotted early |
+| **Refactoring** | Keeps structure understandable and changeable | Lower fix costs/regression risk in context |
+| **Pair programming** | Challenges designs, spreads knowledge | Less expert bottlenecking, earlier bug catches |
+| **Small releases** | Cuts batch sizes for faster user feedback | Shorter time to feedback, fewer outages, better recovery |
 
-**TDD không tự động làm mọi thứ đúng**; test phải có assertion tốt, ranh giới tích hợp và các yêu cầu chất lượng khác phải được bảo vệ. **CI xanh cũng không tự chứng minh** dữ liệu đã lưu bền vững, phân quyền đúng hoặc người dùng đã đạt outcome.
+**TDD does not guarantee correctness by itself**; tests need solid assertions, and integration boundaries and non-functional quality still need protection. **Green CI alone does not prove** durable persistence, proper authorization, or user outcomes.
 
-### Có nên đổi toàn bộ công nghệ trong pilot?
+### Should You Swap Tech Stacks During a Pilot?
 
-Không nhất thiết. Nếu tổ chức đang dùng Java và một hệ thống CI phù hợp, thường có thể **bắt đầu bằng cải thiện kiểm thử, chia lát cắt và hợp đồng tích hợp** thay vì thay stack công nghệ chỉ để “trở nên Agile”. Nếu công cụ hiện tại thật sự là nút thắt, hãy ghi giả thuyết kỹ thuật và thử nghiệm có giới hạn.
+Not necessarily. If using Java and a working CI server, usually **start by improving tests, slicing, and integration contracts** rather than swapping stacks just to “be Agile.” If current tooling truly blocks progress, log a technical hypothesis and run a bounded spike.
 
-## 22. Coaching, vai trò thay đổi và an toàn tâm lý
+## 22. Coaching, Shifting Roles, and Psychological Safety
 
-Một nhóm có thể biết Scrum Guide nhưng vẫn chưa quen **đưa câu hỏi chưa rõ lên bàn, tự quản quyết định kỹ thuật và cùng chịu trách nhiệm Increment**. Coaching có ích khi giúp mọi người **nhìn thấy vấn đề và thực hành năng lực mới**, không phải đi kiểm tra ai “đúng Agile” nhất.
+A team may know the Scrum Guide yet still feel awkward **raising unclear questions, self-managing technical choices, and sharing Increment accountability**. Coaching works when it helps people **see problems and practice new capabilities**, not when policing who is “most Agile.”
 
-### Những hình thức hỗ trợ
+### Forms of Enablement
 
-- **Teaching:** Giải thích vai trò, Scrum events, Kanban metrics hoặc quy tắc kiểm thử khi cần.
-- **Mentoring:** Chia sẻ kinh nghiệm và ví dụ lựa chọn thực hành từ bối cảnh tương tự.
-- **Coaching:** Đặt câu hỏi giúp nhóm tự phân tích hệ thống, quyết định và học từ phản hồi.
-- **Facilitation:** Giúp thảo luận có mục đích, đủ góc nhìn và ra quyết định đúng trách nhiệm.
-- **Technical enablement:** Ghép cặp về CI, BDD, test và release engineering, không chỉ dạy kỹ năng họp.
+- **Teaching:** Explaining roles, Scrum events, Kanban metrics, or test techniques as needed.
+- **Mentoring:** Sharing experience and practice options from similar contexts.
+- **Coaching:** Asking questions that help the team analyze the system, decide, and learn from feedback.
+- **Facilitation:** Keeping discussions purposeful, inclusive, and decision-oriented.
+- **Technical enablement:** Hands-on pairing in CI, BDD, testing, and release engineering—not just meeting skills.
 
-### Tránh biến thí điểm thành cuộc thi thành tích
+### Avoid Turning the Pilot into a Performance Contest
 
-- Không dùng **mức độ “Agile maturity” mơ hồ** để đánh giá đạo đức hoặc phẩm chất cá nhân.
-- Không chấm điểm người ít phát biểu trong Retrospective là thiếu hợp tác.
-- Không che sự cố để giữ chỉ số pilot đẹp.
-- Không yêu cầu mọi người cung cấp thông tin sức khỏe hoặc đời sống riêng để giải thích quá tải.
-- Không tự động quay lại mọi cuộc họp, đặc biệt Retrospective, khi chưa làm rõ mục đích, quyền và chính sách.
+- Never use vague **“Agile maturity” levels** to judge personal character or worth.
+- Never score quieter members in Retrospectives as “uncooperative.”
+- Never hide incidents to keep pilot charts green.
+- Never demand personal health or private life disclosures to explain overload.
+- Never record every meeting—especially Retrospectives—without explicit purpose, consent, and clear policies.
 
-**An toàn tâm lý không đồng nghĩa né trách nhiệm.** Nhóm vẫn cần đáp ứng Definition of Done, kiểm tra dữ liệu, nói thật về chất lượng và xử lý rủi ro. Nhưng có thể báo “thử nghiệm chưa hiệu quả” mà không bị trừng phạt thì tổ chức mới học được.
+**Psychological safety does not mean dodging accountability.** Teams still meet the Definition of Done, verify data, speak honestly on quality, and manage risks. Yet teams must be safe reporting “this trial did not work” without punishment so the organization can learn.
 
-## 23. Lãnh đạo, stakeholder và các nhóm ngoài pilot
+## 23. Leadership, Stakeholders, and Non-Pilot Teams
 
-Một pilot không tồn tại trong chân không. Product Owner có thể cần stakeholder xác nhận giá trị, Developers cần môi trường tích hợp, bộ phận an toàn cần bảo vệ rủi ro, còn lãnh đạo cần hiểu pilot **đang kiểm chứng điều gì**.
+Pilots do not run in a vacuum. The Product Owner needs stakeholders to validate value, Developers need integration environments, security protects risk, and leadership needs to see **what the pilot is testing**.
 
-### Bản đồ ảnh hưởng
+### Influence Map
 
-| Bên liên quan | Họ có thể đóng góp gì? | Điều không nên làm |
+| Stakeholder | What they contribute | What to avoid |
 | --- | --- | --- |
-| **Người dùng/đại diện nghiệp vụ** | Vấn đề thật, phản hồi, kiểm chứng giải pháp | Chỉ xuất hiện trong buổi khởi động |
-| **Product Owner** | Product Goal, thứ tự Product Backlog, quyết định trade-off giá trị | Nhận danh sách ưu tiên đối kháng từ mọi sếp mà không có quyền lựa chọn |
-| **Developers và test/engineering** | Cách làm, DoD, CI, an toàn, rủi ro kỹ thuật | Bị giao task theo giờ từ một ban chuyển đổi |
-| **Scrum Master/coach nếu áp dụng** | Hỗ trợ minh bạch, tự quản, cải tiến và tháo blocker | Làm người kiểm soát tuân thủ nghi thức |
-| **Vận hành/bảo mật/dữ liệu** | Quan sát, khả năng phục hồi, tiêu chuẩn bắt buộc | Phê duyệt thủ công mọi thay đổi nhỏ không có rủi ro |
-| **Lãnh đạo** | Trao quyền, bảo vệ năng lực, giải quyết ràng buộc tổ chức | Chỉ yêu cầu “tăng velocity” |
-| **Nhóm phụ thuộc** | Hợp đồng API, dịch vụ dùng chung và cam kết hỗ trợ | Trở thành hàng đợi vô hạn không có người chịu trách nhiệm |
+| **Users / business reps** | Real problems, feedback, solution checks | Showing up only at kickoff |
+| **Product Owner** | Product Goal, Product Backlog order, value trade-offs | Receiving clashing priority lists from managers with no authority |
+| **Developers & test/engineering** | Execution, DoD, CI, safety, technical risks | Receiving hourly task assignments from a transformation committee |
+| **Scrum Master / coach (if applicable)** | Transparency, self-management, improvement, impediment removal | Acting as ceremony compliance police |
+| **Operations / security / data** | Observability, recoverability, mandatory standards | Manually approving every zero-risk small change |
+| **Leadership** | Delegation, capacity protection, clearing org constraints | Only demanding “higher velocity” |
+| **Dependent teams** | API contracts, shared services, support SLAs | Becoming an unowned infinite queue |
 
-### Một thỏa thuận hỗ trợ tối thiểu
+### Minimal Support Agreement
 
 ~~~text
 PILOT:
-  Thử cải thiện dòng phát triển lát cắt tiếp tục học.
+  Improve delivery flow of the Continue Learning slice.
 
-NGƯỜI ĐIỀU PHỐI VỀ GIÁ TRỊ:
-  Product Owner chịu trách nhiệm Product Backlog.
+VALUE OWNER:
+  Product Owner accountable for the Product Backlog.
 
-QUYỀN CỦA DEVELOPERS:
-  Tổ chức thực hiện, kiểm thử, tích hợp và cải tiến kỹ thuật
-  trong các tiêu chuẩn an toàn đã thống nhất.
+DEVELOPER AUTHORITY:
+  Organize implementation, testing, integration, and technical improvement
+  within agreed safety standards.
 
-NGƯỜI THÁO RÀO CẢN TỔ CHỨC:
-  Vai trò lãnh đạo được giao xử lý quyền release,
-  môi trường và xung đột ưu tiên ngoài team.
+ORG IMPEDIMENT REMOVER:
+  Designated leadership role resolving release rights,
+  environments, and cross-team priority clashes.
 
-STAKHOLDER:
-  Cung cấp phản hồi đủ sớm và tham gia kiểm tra Increment.
+STAKEHOLDERS:
+  Provide timely feedback and inspect Increments.
 
-ĐIỀU KIỆN DỪNG:
-  Theo chính sách sự cố và guardrail về dữ liệu/an toàn.
+STOP CONDITIONS:
+  Per incident policy and data/safety guardrails.
 
-MỐC XEM LẠI:
-  Cuối mỗi vòng ngắn và tổng kết khi đủ bằng chứng.
+REVIEW CADENCE:
+  End of each short cycle and wrap-up upon sufficient evidence.
 ~~~
 
-Đừng tạo thêm một vai trò **có quyền phủ quyết mọi quyết định kỹ thuật** chỉ để “quản trị Agile”. Mục tiêu là **quyền quyết định rõ và thời gian phản hồi ngắn**, không mở rộng cơ chế phê duyệt.
+Never invent a new role holding **blanket veto over every technical decision** just for “Agile governance.” Aim for **clear decision rights and fast responses**, not extra approval tiers.
 
-## 24. Ghi quyết định và thay đổi phạm vi trong suốt pilot
+## 24. Logging Decisions and Scope Shifts During the Pilot
 
-Một pilot thích ứng **không phải kế hoạch đóng băng**, nhưng cũng không có nghĩa đổi mục tiêu hoặc chỉ số mỗi tuần mà không ghi lý do.
+An adaptive pilot **is not a frozen plan**, yet neither should goals or metrics shift weekly without explanation.
 
-### Một bản ghi thay đổi ngắn
+### Short Change Log
 
 ~~~text
-NGÀY / VÒNG:
+DATE / CYCLE:
   Sprint 2.
 
-BẰNG CHỨNG:
-  Nhiều người dùng không hiểu thông báo "Đang đồng bộ";
-  ghi nhận lỗi khi mạng chập chờn.
+EVIDENCE:
+  Many users confused "Syncing" message;
+  errors logged during flaky networks.
 
-GIẢ THUYẾT BỊ THÁCH THỨC:
-  Chỉ có thể tăng giá trị bằng việc thêm offline đa thiết bị.
+CHALLENGED HYPOTHESIS:
+  Value can only rise by adding multi-device offline sync.
 
-QUYẾT ĐỊNH:
-  Ưu tiên làm rõ trạng thái lưu và kiểm chứng độ tin cậy;
-  chưa mở rộng phạm vi offline.
+DECISION:
+  Prioritize clarifying save status and reliability checks;
+  defer expanding offline scope.
 
-ĐIỀU GIỮ NGUYÊN:
-  Product Goal, tiêu chuẩn DoD và guardrail dữ liệu.
+HELD CONSTANT:
+  Product Goal, DoD standards, and data guardrails.
 
-ĐIỀU CẦN ĐO TIẾP:
-  Tỷ lệ khôi phục đúng, sự cố lưu và phản hồi người học.
+NEXT TO MEASURE:
+  Accurate resume rate, save errors, and learner feedback.
 
-NGƯỜI CHỊU TRÁCH NHIỆM:
-  Product Owner điều chỉnh backlog;
-  Developers chọn cách kiểm chứng và hiện thực.
+OWNERS:
+  Product Owner updates backlog;
+  Developers choose verification and implementation.
 ~~~
 
-Khi tổng kết, có thể phân biệt kết quả đến từ **lát cắt sản phẩm thay đổi**, **workflow thay đổi**, **điều kiện tổ chức thay đổi** hay yếu tố bên ngoài. Thí điểm không cần chứng minh tác động của từng thực hành riêng lẻ bằng một con số chính xác nếu thiết kế không cho phép.
+At wrap-up, distinguish effects caused by **product slice changes**, **workflow changes**, **organizational changes**, or external factors. Pilots need not isolate every single practice into a precise number if design does not permit it.
 
-### Tránh hai cực đoan
+### Avoid Two Extremes
 
-- **Không bao giờ đổi phạm vi:** Tiếp tục xây đúng kế hoạch dù người dùng phản hồi nhu cầu khác.
-- **Đổi không có kỷ luật:** Mỗi yêu cầu stakeholder mới lập tức thay giả thuyết, metric và năng lực, khiến nhóm không còn học được gì.
+- **Never changing scope:** Building the original plan despite user feedback showing different needs.
+- **Undisciplined churn:** Every new stakeholder request alters hypotheses, metrics, and capacity, leaving nothing learnable.
 
-Giữ **Product Goal và tiêu chuẩn chất lượng** làm điểm tựa; điều chỉnh cách đi theo phản hồi, ghi trade-off và cập nhật dự báo.
+Anchor on the **Product Goal and quality standards**; adapt the path on feedback, log trade-offs, and update forecasts.
 
-## 25. Case study xuyên suốt: chọn pilot cho nền tảng học trực tuyến
+## 25. Running Case Study: Selecting a Pilot for an Online Learning Platform
 
-**Bối cảnh giả định:** Một tổ chức có ba nhóm ứng viên:
+**Hypothetical context:** An organization has three candidate teams:
 
-- **Nhóm A — phát triển tính năng học:** Phát triển hành trình lưu/khôi phục tiến độ. Có Product Owner hiểu người học, hệ thống đang được sử dụng, CI cơ bản, nhưng phải chờ API và môi trường tích hợp.
-- **Nhóm B — vận hành nền tảng:** Tiếp nhận incident, yêu cầu hỗ trợ và thay đổi hạ tầng liên tục. Có đo sự cố và khả năng phục hồi, nhưng công việc khó chia thành Sprint Goal ổn định.
-- **Nhóm C — migration dữ liệu:** Thực hiện chuyển đổi dữ liệu quy mô lớn với một số quyết định khó đảo ngược. Quyền phê duyệt, bảo mật và phương án phục hồi chưa được làm rõ.
+- **Team A — learning features:** Builds save/resume progress journeys. Has a learner-savvy Product Owner, live users, and basic CI, yet waits on APIs and integration environments.
+- **Team B — platform operations:** Handles daily incidents, support requests, and continuous infrastructure edits. Tracks incidents and recovery times, yet work resists fixed Sprint Goals.
+- **Team C — data migration:** Executes large-scale migrations involving hard-to-reverse choices. Approvals, security, and recovery plans remain unclear.
 
-Ban lãnh đạo muốn sau hai tháng biết **nên thay đổi cách tổ chức công việc như thế nào để người học nhận giá trị nhanh hơn mà vẫn an toàn**.
+Leadership wants to know after two months **how to reorganize work so learners receive value faster while staying safe**.
 
-### 25.1. Sai lầm trong đề xuất ban đầu
+### 25.1. Flaws in the Initial Proposal
 
-Một kế hoạch đề xuất:
+A proposed plan:
 
-> “Chọn nhóm A vì họ giỏi nhất, tổ chức đủ bốn Scrum event, mua phần mềm quản lý mới, yêu cầu velocity tăng 30% sau bốn Sprint. Nếu đạt, triển khai Scrum toàn công ty.”
+> “Pick Team A because they are strongest, run all four Scrum events, buy new tracking software, and require velocity to jump 30% in four Sprints. If met, roll out Scrum company-wide.”
 
-Đề xuất này thiếu:
+This proposal lacks:
 
-- **Vấn đề người học** và outcome cần cải thiện.
-- Đơn vị đo giá trị thay cho story points.
-- Sự khác biệt giữa nhóm A với B/C.
-- Cơ chế giải quyết chờ API và môi trường.
-- Guardrail chất lượng và quyền dừng.
-- Điều kiện xác định nên giữ, sửa hoặc dừng cách làm.
+- **Learner problems** and target outcomes.
+- Value measures instead of story points.
+- Differences between Team A and Teams B/C.
+- Mechanisms to fix API and environment waits.
+- Quality guardrails and stop rights.
+- Criteria for keeping, adjusting, or stopping practices.
 
-**Velocity tăng 30% cũng không chứng minh hiệu quả Agile tăng 30%**; points là ước lượng tương đối theo quy ước đội, không phải năng suất hoặc giá trị chuẩn hóa.
+**A 30% velocity jump does not prove 30% higher Agile effectiveness**; points are relative team-specific estimates, not standardized productivity or value.
 
-### 25.2. Chọn nhóm A có điều kiện
+### 25.2. Conditionally Selecting Team A
 
-Nhóm A được chọn làm **pilot ban đầu về phát triển sản phẩm tăng dần**, không phải vì “dễ thắng nhất” mà vì có:
+Team A is picked for an **initial incremental product-development pilot**, not as an “easy win” but because it has:
 
-1. **Hành trình người dùng thật** có vấn đề cần giải quyết.
-2. **Khả năng tạo lát cắt end-to-end** nếu ranh giới API được hỗ trợ.
-3. **Product Owner** có thể xác nhận ưu tiên và phản hồi.
-4. **Dữ liệu và cách thử** trong phạm vi người dùng phù hợp.
-5. **Điều kiện chất lượng** có thể kiểm chứng với CI/test hiện có được cải tiến.
-6. **Phụ thuộc điển hình** đủ để học về rào cản tổ chức, không phải môi trường được dàn dựng hoàn hảo.
+1. **A real user journey** with an active problem to fix.
+2. **Ability to deliver end-to-end slices** once API boundaries receive support.
+3. **A Product Owner** able to confirm priorities and feedback.
+4. **Data and testing avenues** within an appropriate user scope.
+5. **Verifiable quality conditions** with existing CI/tests ready to strengthen.
+6. **Typical dependencies** enough to learn about org barriers rather than a staged lab setup.
 
-Điều kiện bắt đầu: lãnh đạo thống nhất **đường tháo blocker môi trường tích hợp**, giảm yêu cầu chen ngang không có ưu tiên rõ, và không dùng velocity để đánh giá cá nhân.
+Entry conditions: leadership agrees on **unblocking integration environments**, curbing unprioritized mid-Sprint injections, and never using velocity for personal evaluation.
 
-Nhóm B chưa bị đánh giá là “ít Agile hơn”: họ có thể được xem xét cho **một pilot Kanban riêng** về WIP, tuổi yêu cầu, incident và độ tin cậy. Nhóm C cần làm rõ **phương án migration an toàn** trước khi dùng làm nơi thử thay đổi quy trình có tác động dữ liệu lớn.
+Team B is not labeled “less Agile”: it becomes a candidate for **a separate Kanban pilot** focused on WIP, request age, incidents, and reliability. Team C must establish **safe migration standards** before piloting process changes with major data impact.
 
-### 25.3. Pilot charter một trang
+### 25.3. One-Page Pilot Charter
 
 ~~~text
-TÊN:
-  Học nhanh về cách giao cải tiến lưu tiến độ đáng tin cậy.
+NAME:
+  Fast learning on delivering reliable progress-save improvements.
 
-ĐỘI THÍ ĐIỂM:
-  Nhóm phát triển tính năng học và những người phụ thuộc
-  cần thiết ở ranh giới xác thực, dữ liệu, môi trường.
+PILOT TEAM:
+  Learning-features team plus essential collaborators across
+  authentication, data, and environment boundaries.
 
 PRODUCT GOAL:
-  Học viên quay lại bài đang học mà không mất tiến độ.
+  Learners resume unfinished lessons without losing progress.
 
-VẤN ĐỀ HIỆN TẠI:
-  Nhu cầu chờ làm rõ và tích hợp; Increment tới người học muộn.
+CURRENT PROBLEM:
+  Requests wait for clarification and integration; Increments reach learners late.
 
-GIẢ THUYẾT:
-  Backlog ưu tiên theo giá trị + lát cắt dọc + CI/test tích hợp
-  giúp giảm chờ và nhận phản hồi sớm hơn.
+HYPOTHESIS:
+  Value-ordered backlog + vertical slices + CI/integration tests
+  cut wait times and yield earlier feedback.
 
-PHẠM VI:
-  Lưu/khôi phục trên cùng tài khoản, có kết nối,
-  trạng thái lưu đúng, quyền truy cập được bảo vệ.
+SCOPE:
+  Connected save/restore on the same account, accurate save status,
+  protected access permissions.
 
-CHƯA GỒM:
-  Đồng bộ offline đa thiết bị và thay toàn bộ nền tảng dữ liệu.
+OUT OF SCOPE FOR NOW:
+  Multi-device offline sync and replacing the entire data platform.
 
-CHỈ SỐ CHÍNH:
-  End-to-end time to feedback của lát cắt tương tự,
-  tỷ lệ tiếp tục học thành công ở cohort đủ điều kiện.
+PRIMARY METRICS:
+  End-to-end time to feedback for comparable slices,
+  successful resume rate among eligible cohorts.
 
 GUARDRAILS:
-  Lỗi mất dữ liệu, truy cập trái phép, độ tin cậy,
-  gánh nặng trực sự cố/làm ngoài giờ.
+  Data-loss bugs, unauthorized access, reliability,
+  on-call/overtime burden.
 
-NGƯỜI HỖ TRỢ:
-  Product Owner về giá trị; Developers về cách thực hiện;
-  người có thẩm quyền tháo rào cản tổ chức;
-  coaching/engineering support theo nhu cầu.
+SPONSORS & SUPPORT:
+  Product Owner on value; Developers on execution;
+  authorized leader clearing org barriers;
+  coaching/engineering support as needed.
 
-NHỊP HỌC:
-  Kiểm tra mỗi Sprint; tổng kết sau bốn Sprint minh họa;
-  đánh giá outcome dài hơn khi đủ cửa sổ.
+LEARNING CADENCE:
+  Inspect each Sprint; summarize after four illustrative Sprints;
+  evaluate longer outcomes once windows mature.
 
-QUYẾT ĐỊNH CÓ THỂ CÓ:
-  Giữ, điều chỉnh, mở rộng có điều kiện, dừng hoặc thử khác.
+POSSIBLE DECISIONS:
+  Keep, adjust, conditionally expand, stop, or try another approach.
 ~~~
 
-### 25.4. Một baseline giả định
+### 25.4. Hypothetical Baseline
 
-Giả sử đội có dữ liệu cho những lát cắt **tương đối cùng loại**, với ranh giới đo nhất quán:
+Suppose the team collects data for **broadly comparable slices** under consistent boundaries:
 
-| Tín hiệu | Baseline | Ý nghĩa |
+| Signal | Baseline | Meaning |
 | --- | ---: | --- |
-| End-to-end delivery lead time điển hình theo mẫu quan sát | 24 ngày lịch | Cần xem phân phối và biến thiên, không chỉ một số |
-| Thời gian chờ tích hợp trong một lát cắt mẫu | 8 ngày | Có dấu hiệu nút thắt |
-| Số PBI đang làm (WIP) trung bình | 11 | Có thể quá nhiều so với năng lực hoàn tất |
-| Tỷ lệ học viên đủ điều kiện tiếp tục thành công | 42% | Chỉ số outcome, cần cohort/cửa sổ rõ |
-| Số lỗi sau phát hành mức trung bình trở lên trong kỳ | 7 | Cần xem độ nghiêm trọng và mức sử dụng |
-| Sự cố phải xử lý ngoài giờ trong kỳ | 5 | Tín hiệu tải vận hành, không dùng để phạt người ứng cứu |
+| Typical end-to-end delivery lead time in sample | 24 calendar days | Must inspect distribution and variance, not one average |
+| Integration wait time in sample slices | 8 days | Signals a bottleneck |
+| Average active PBIs (WIP) | 11 | Potentially too high for finishing capacity |
+| Eligible learners resuming successfully | 42% | Outcome metric; needs clear cohort/window |
+| Post-release defects medium severity or higher | 7 | Check severity and usage volume |
+| After-hours incidents in period | 5 | Operational load signal; never punish responders |
 
-Số liệu trên không tự giải thích nguyên nhân. Nhóm bổ sung value stream map và phỏng vấn người liên quan để hiểu **những khoảng chờ thật**.
+Numbers alone do not explain causes. Add value stream mapping and interviews to understand **real wait intervals**.
 
-### 25.5. Sprint 1: học cách tạo một lát cắt đúng
+### 25.5. Sprint 1: Learning to Build One Sound Slice
 
-Nhóm:
+The team:
 
-- Làm rõ user story cùng Product Owner qua **ví dụ nghiệp vụ**.
-- Viết test cho **không báo lưu thành công khi chưa xác nhận**.
-- Tích hợp đọc/ghi với kiểm soát quyền và dữ liệu mẫu an toàn.
-- Nhận diện API contract đang thiếu định nghĩa trạng thái pending.
-- Không mở thêm nhiều PBI khi một lát cắt gần Done đang chờ tích hợp.
+- Clarifies user stories with the Product Owner using **business examples**.
+- Writes tests ensuring **save success is never shown before confirmation**.
+- Integrates read/write paths with permission checks and safe test fixtures.
+- Spots a missing pending-state definition in the API contract.
+- Refuses to open extra PBIs while a near-Done slice waits for integration.
 
-Một kết quả có thể là **chưa đạt DoD** vì hợp đồng API chưa rõ. Đó không phải dấu hiệu nên “đánh dấu Done để báo cáo đẹp”; cần ghi blocker, quyền quyết định và tác động để tổ chức tháo.
+One possible result is **missing DoD** due to unclear API contracts. That is not a cue to “mark Done for prettier charts”; log the blocker, decision authority, and impact for organizational resolution.
 
-### 25.6. Sprint 2: học về phụ thuộc và phản hồi kỹ thuật
+### 25.6. Sprint 2: Learning About Dependencies and Technical Feedback
 
-Nhóm thử:
+The team tests:
 
-- Một nguồn Product Backlog có thứ tự và yêu cầu rõ.
-- Contract tests giữa UI và API.
-- Ghép cặp giữa người nắm hai ranh giới kỹ thuật.
-- CI chạy thường xuyên khi có thay đổi nhỏ.
-- Chia lát cắt để kiểm thử end-to-end sớm hơn.
+- One ordered Product Backlog with clear requirements.
+- Contract tests between UI and API.
+- Pairing across both technical boundaries.
+- Frequent CI runs on small changes.
+- Slicing for earlier end-to-end testing.
 
-Nhóm đo **thời gian blocked, Work Item Age và lỗi tích hợp** chứ không chỉ số build đã chạy. Nếu môi trường chung vẫn chờ nhiều ngày, người được giao hỗ trợ tổ chức phải cùng giải quyết; pilot không thể tự “tăng động lực” để vượt một quyền truy cập bị khóa.
+Measure **blocked time, Work Item Age, and integration defects**, not just build counts. If shared environments still stall for days, the designated org supporter steps in; a pilot cannot “motivate” its way past locked access permissions.
 
-### 25.7. Sprint 3: có Increment đáng tin và phản hồi người học
+### 25.7. Sprint 3: Reliable Increment and Learner Feedback
 
-Khi đủ DoD, nhóm phát hành thí điểm theo chính sách an toàn và xác minh:
+Once DoD holds, release safely per policy and verify:
 
-- Người học có thật sự tiếp xúc với tính năng không.
-- Trạng thái lưu thể hiện đúng, kể cả timeout hoặc phản hồi muộn.
-- Tỷ lệ khôi phục đúng, sự cố và dữ liệu đo lường có đáng tin không.
-- Học viên thấy thông điệp có dễ hiểu hay không.
+- Whether learners actually encounter the feature.
+- Whether save status displays accurately, including timeouts or late responses.
+- Whether resume success rates, incidents, and telemetry look trustworthy.
+- Whether learners understand status messages.
 
-Nếu lỗi dữ liệu vượt ngưỡng an toàn, nhóm **dừng/thu hẹp và điều tra theo quy trình**, không chạy tiếp chỉ để có “pilot bốn Sprint đẹp”.
+If data defects exceed safety limits, **stop/narrow scope and investigate per policy**, rather than pushing on for a “neat four-Sprint pilot.”
 
-### 25.8. Sprint 4: xem lại và chọn bước kế tiếp
+### 25.8. Sprint 4: Review and Pick Next Step
 
-Giả sử sau nhiều lát cắt, dữ liệu minh họa được ghi:
+Suppose across multiple slices, illustrative data shows:
 
-| Tín hiệu | Trước | Sau | Cách đọc thận trọng |
+| Signal | Before | After | Cautious reading |
 | --- | ---: | ---: | --- |
-| Delivery lead time điển hình cùng định nghĩa | 24 ngày | 16 ngày | Dấu hiệu tốc độ giao tốt hơn, cần xem phân phối |
-| Chờ tích hợp trong lát cắt mẫu | 8 ngày | 3 ngày | Có thể là cơ chế cải thiện quan trọng |
-| WIP trung bình | 11 | 7 | Có dấu hiệu ít việc dở hơn |
-| Tỷ lệ học viên tiếp tục thành công | 42% | 47% | Chênh 5 điểm phần trăm; chưa quy kết nhân quả |
-| Lỗi sau phát hành mức trung bình trở lên | 7 | 5 | Cần so mức tiếp xúc, severity và ghi nhận |
-| Sự cố xử lý ngoài giờ | 5 | 3 | Cần xem ảnh hưởng và cách ghi số liệu |
+| Typical delivery lead time (same definition) | 24 days | 16 days | Signals faster delivery; check full distribution |
+| Integration wait in sample slices | 8 days | 3 days | Likely a major improvement mechanism |
+| Average WIP | 11 | 7 | Suggests less unfinished work |
+| Eligible learner resume success | 42% | 47% | 5 percentage-point difference; causality unproven |
+| Post-release defects medium or higher | 7 | 5 | Compare exposure, severity, and logging |
+| After-hours incidents | 5 | 3 | Inspect severity and counting rules |
 
-**Không thể kết luận tất cả chuyển biến là do Scrum hoặc CI**. Có thể cùng lúc nhóm làm loại story dễ hơn, môi trường ổn định hơn hoặc kỳ học thay đổi. Nhưng nhóm có bằng chứng để hỏi tiếp **điều kiện nào đã làm giảm chờ và điều gì vẫn bất định**.
+**You cannot claim Scrum or CI caused every shift.** Concurrently, stories may have been simpler, environments calmer, or academic terms different. Yet evidence supports asking **which conditions cut waits and what remains uncertain**.
 
-### 25.9. Kết luận hợp lý cho case study
+### 25.9. Reasonable Case Study Conclusion
 
-Một báo cáo tốt có thể nói:
+A solid report states:
 
-> “Trong phạm vi giả định, nhóm đã thử phát triển lát cắt dọc và tích hợp sớm trong công việc thật. Các chỉ số flow có dấu hiệu tốt hơn, chất lượng không có tín hiệu suy giảm theo cách đo hiện tại, outcome người học có hướng tích cực nhưng cần xác minh thêm. Rào cản cần giải quyết tiếp là quyền release và dữ liệu phản hồi sau sử dụng. Chúng tôi đề xuất duy trì các thực hành giúp giảm chờ, quan sát thêm và thử trong một bối cảnh tương tự trước khi mở rộng.”
+> “Within hypothetical bounds, the team tested vertical slicing and early integration in real work. Flow signals improved, quality showed no decline under current measures, and learner outcomes trended positively while needing further verification. Remaining barriers to tackle are release authority and post-use feedback data. We propose keeping wait-cutting practices, continuing observation, and testing in one similar context before expanding.”
 
-**Bài học:** Thí điểm thành công không nhất thiết chứng minh mọi chỉ số đều tăng. Nó cần **giúp tổ chức đưa ra quyết định tiếp theo tốt hơn từ bằng chứng**, bao gồm điều chưa biết và điều kiện áp dụng.
+**Lesson:** A successful pilot need not show every metric rising. It must **help the organization make better next decisions on evidence**, including unknowns and applicability conditions.
 
-## 26. Đánh giá pilot sau khi đã có kết quả: không chỉ “đạt hay trượt”
+## 26. Evaluating Pilots After Results Arrive: Beyond “Pass or Fail”
 
-Một thí điểm cần trả lời **mình đã học gì** trước khi quyết định nhân rộng. Có thể dùng một ma trận:
+A pilot must answer **what we learned** before scaling. Use a decision matrix:
 
-| Tình trạng | Diễn giải | Hướng quyết định |
+| Condition | Interpretation | Decision direction |
 | --- | --- | --- |
-| Outcome cải thiện, flow tốt hơn, guardrails đạt và đo lường đủ tin | Dấu hiệu phù hợp để tiếp tục | Giữ, mở rộng từng bước tới bối cảnh tương tự |
-| Flow tốt hơn nhưng outcome chưa đổi | Có thể giải pháp sản phẩm chưa đúng, exposure thấp hoặc cửa sổ ngắn | Giữ cải tiến flow có ích, sửa giả thuyết giá trị |
-| Outcome tăng nhưng lỗi hoặc gánh nặng on-call vượt guardrail | Giá trị tổng thể có thể bị tổn hại | Dừng/thu hẹp thay đổi gây hại, khắc phục và kiểm chứng |
-| Kết quả chưa rõ, dữ liệu thiếu | Chưa đủ cơ sở kết luận | Sửa instrumentation, quan sát thêm với giới hạn rõ |
-| Bị chặn chủ yếu do chính sách ngoài nhóm | Pilot đang kiểm chứng rào cản tổ chức | Lãnh đạo sửa điều kiện, đừng đổ lỗi nhóm |
-| Thực hành không phù hợp loại việc | Ví dụ Sprint Goal cố định cho dòng incident liên tục | Cân nhắc Kanban/thực hành khác phù hợp hơn |
-| Đã học đủ rằng một giả thuyết sai | Tạo được kiến thức để tránh đầu tư sai | Kết thúc hoặc chuyển hướng có lý do |
+| Outcomes improve, flow improves, guardrails hold, data credible | Supportive signal to continue | Keep; expand step-by-step to similar contexts |
+| Flow improves while outcome stays flat | Solution may miss need, low exposure, or short window | Keep helpful flow fixes; revise value hypothesis |
+| Outcome rises while bugs or on-call load breach guardrails | Net value may be harmed | Stop/narrow harmful change; fix and verify |
+| Unclear results, missing data | Insufficient basis for conclusion | Fix instrumentation; observe longer with clear limits |
+| Blocked mainly by external policies | Pilot exposed organizational constraints | Leadership fixes conditions; never blame team |
+| Practices mismatch work type | E.g., fixed Sprint Goals for continuous incidents | Consider Kanban or better-suited practices |
+| Learned clearly that a hypothesis is wrong | Produced knowledge preventing wasted investment | Stop or pivot with rationale |
 
-### Bảy câu hỏi tổng kết
+### Seven Wrap-Up Questions
 
-1. **Giả thuyết nào được củng cố hoặc bị thách thức?** Phân biệt điều đã quan sát và cách giải thích.
-2. **Người dùng có hưởng lợi thật không?** Nếu chưa có exposure đủ, chưa kết luận.
-3. **Chất lượng và an toàn có được giữ không?** Guardrail không phải đồ trang trí.
-4. **Điểm chờ nào đã giảm?** Có thể giải thích cơ chế bằng dữ liệu và lời người làm việc?
-5. **Nhịp làm việc có bền vững không?** Có dùng làm thêm giờ để tạo kết quả đẹp?
-6. **Điều kiện tổ chức nào bắt buộc có?** Product Owner, quyền ưu tiên, môi trường, phê duyệt, coaching?
-7. **Những nhóm khác giống/khác nhóm thí điểm ở đâu?** Mức suy rộng có giới hạn nào?
+1. **Which hypotheses were supported or challenged?** Separate observations from interpretations.
+2. **Did users genuinely benefit?** Without sufficient exposure, do not conclude yet.
+3. **Were quality and safety preserved?** Guardrails are not decoration.
+4. **Which waits dropped?** Can data and practitioners explain the mechanism?
+5. **Is the pace sustainable?** Were pretty numbers bought with overtime?
+6. **Which org conditions proved essential?** Product Owner, priority rights, environments, approvals, coaching?
+7. **How do other teams resemble or differ from the pilot?** What limits apply to generalization?
 
-### Không đánh đồng “kết thúc pilot” với “hết trách nhiệm”
+### Never Equate “Pilot Ended” with “Accountability Ended”
 
-Khi Product Backlog Item đã Done, **outcome dài hạn** vẫn có thể cần tiếp tục quan sát. Khi pilot kết thúc, cần xác định ai theo dõi **những cửa sổ đo còn mở và những cải tiến đã cam kết**, để kiến thức không biến mất khi đóng báo cáo.
+Once a Product Backlog Item hits Done, **longer-term outcomes** may still need tracking. As a pilot closes, assign who tracks **open outcome windows and committed improvements** so insights do not evaporate when the report closes.
 
-## 27. Khi nào mở rộng, và mở rộng điều gì?
+## 27. When to Scale, and What to Scale?
 
-**Nhân rộng thành công** không nhất thiết là áp đặt toàn bộ bộ nghi thức lên mọi nhóm. Nên mở rộng **những cơ chế đã có lý do và điều kiện phù hợp**.
+**Successful scaling** does not mean forcing identical ceremonies onto every team. Expand **mechanisms backed by rationale and fitting prerequisites**.
 
-### Mô hình mở rộng có căn cứ
+### Evidence-Based Scaling Loop
 
 ~~~mermaid
 flowchart TD
-    A["Pilot: nhóm và kết quả thực"] --> B["Điều đã học + guardrail + giới hạn"]
-    B --> C{"Có đủ điều kiện để áp dụng ở bối cảnh tiếp?"}
-    C -->|Chưa| D["Giải quyết điều kiện thiếu / thử lại nhỏ"]
-    C -->|Có| E["Chọn nhóm kế tiếp có khác biệt đã biết"]
-    E --> F["Điều chỉnh thực hành theo loại công việc"]
-    F --> G["Đo baseline và kết quả mới"]
-    G --> H["Xem lại cơ chế và giới hạn suy rộng"]
+    A["Pilot: team and real outcomes"] --> B["Lessons + guardrails + limits"]
+    B --> C{"Are conditions sufficient in next context?"}
+    C -->|Not yet| D["Fix missing conditions / smaller trial"]
+    C -->|Yes| E["Pick next team with known differences"]
+    E --> F["Adapt practices to work type"]
+    F --> G["Measure new baseline and outcomes"]
+    G --> H["Re-check mechanisms and generalization limits"]
     H --> B
     D --> A
 ~~~
 
-### Một bảng điều kiện nhân rộng
+### Scaling Readiness Table
 
-| Điều kiện cần xem | Ví dụ câu hỏi |
+| Prerequisite to inspect | Example questions |
 | --- | --- |
-| **Loại công việc tương tự** | Nhóm kế tiếp làm tính năng theo Product Goal hay xử lý incident liên tục? |
-| **Khả năng giao Increment** | Có tự tích hợp/phát hành lát cắt hay vẫn phải chờ nhiều nhóm? |
-| **Quyền ưu tiên** | Có Product Owner/người có quyền quyết định giá trị phù hợp? |
-| **Chất lượng kỹ thuật** | CI, test, môi trường và DoD có đủ để bảo vệ thay đổi? |
-| **Năng lực coaching** | Có người hỗ trợ thực hành và giải quyết hiểu lầm khi mới bắt đầu? |
-| **Ràng buộc tổ chức** | Quy trình phê duyệt hoặc ngân sách có khác nhóm pilot? |
-| **Đo lường** | Có baseline, nguồn dữ liệu và quyền sử dụng phù hợp? |
-| **An toàn/bền vững** | Guardrails, tải vận hành và quyền dừng có rõ? |
+| **Similar work type** | Does the next team build Product-Goal features or handle continuous incidents? |
+| **Increment capability** | Can they integrate/release slices themselves or still wait on many teams? |
+| **Prioritization rights** | Is there a Product Owner/value decider with proper authority? |
+| **Technical quality** | Are CI, tests, environments, and DoD strong enough to protect changes? |
+| **Coaching capacity** | Are supporters available to guide practice and clear early misconceptions? |
+| **Org constraints** | Do approval or budgeting rules differ from the pilot team? |
+| **Measurement** | Do baselines, data sources, and lawful access exist? |
+| **Safety / sustainability** | Are guardrails, ops load, and halt authority clear? |
 
-### Mở rộng từng phần, không nhân bản “bộ công cụ”
+### Scale Modularly, Never Clone the “Tooling Bundle”
 
-Giả sử nhóm A học được rằng **contract tests và refinement với ví dụ nghiệp vụ** giúp giảm chờ tích hợp. Nhóm kế tiếp cũng có nhiều phụ thuộc API có thể thử hai cơ chế này mà **không cần sao chép chính xác cấu trúc Daily Scrum, phần mềm bảng hay tên cột** của A.
+Suppose Team A learns **contract tests and example-based refinement** cut integration waits. The next API-heavy team can test those two mechanisms **without copying A's exact Daily Scrum structure, board software, or column names**.
 
-Ngược lại, nhóm B vận hành có thể học từ A về **minh bạch công việc và chất lượng**, nhưng chọn Kanban để quản lý WIP và các yêu cầu khẩn. **Không gọi B thiếu Agile vì không dùng cùng nhịp Sprint**, nếu cách phối hợp của B tạo giá trị và thích ứng phù hợp.
+Conversely, operations Team B can adopt A's lessons on **work visibility and quality**, while choosing Kanban to manage WIP and urgent demands. **Never call B less Agile for skipping Sprints** if B's workflow delivers value and adapts effectively.
 
-### Dấu hiệu cần thí điểm lần hai thay vì mở toàn bộ
+### Signs You Need a Second Pilot Before Broad Rollout
 
-- Nhóm đầu có **quyền tự chủ đặc biệt** mà phần lớn tổ chức không có.
-- Phần lớn kết quả đến từ một **chuyên gia giỏi hiếm**, chưa có cơ chế chia sẻ kiến thức.
-- Thành công chỉ dựa vào **một kỳ ít mẫu**.
-- Có rủi ro an toàn hoặc dữ liệu chưa giải quyết.
-- Các nhóm kế tiếp có **loại công việc khác căn bản**.
-- Quy trình ngân sách/hợp đồng bên ngoài khiến phản hồi chậm mà pilot chưa gặp.
+- The first team enjoyed **unusual autonomy** most teams lack.
+- Most gains came from one **rare star specialist** without knowledge-transfer mechanisms.
+- Success rested on **a single small-sample window**.
+- Safety or data risks remain unresolved.
+- Follow-on teams have **fundamentally different work types**.
+- External budgeting or vendor contracts slow feedback in ways the pilot never encountered.
 
-Trong các trường hợp đó, pilot thứ hai giúp tìm **điều kiện chuyển giao kiến thức**, không phải “thử lại vì pilot đầu thất bại”.
+In such cases, a second pilot tests **knowledge-transfer conditions**, rather than “retrying because the first pilot failed.”
 
-## 28. Những phản mẫu khi chọn nhóm và phạm vi pilot
+## 28. Anti-Patterns When Selecting Pilot Teams and Scopes
 
-| Phản mẫu | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| **Chọn nhóm dễ nhất để chắc thắng** | Kết quả khó suy rộng | Ghi khác biệt với nhóm đích, chọn có điều kiện đại diện |
-| **Chọn nhóm đang khủng hoảng nghiêm trọng** | Không phân biệt nguyên nhân thất bại | Bảo đảm quyền, an toàn và hỗ trợ trước |
-| **Chọn nhóm đông nhất để gây chú ý** | Chi phí phối hợp lớn, học chậm | Bắt đầu với dòng giá trị có ranh giới rõ |
-| **Pilot chỉ thay tên cuộc họp** | Không giải quyết vấn đề sản phẩm | Có outcome và cơ chế làm việc cần thử |
-| **Pilot chỉ là khóa đào tạo** | Kiến thức chưa được kiểm chứng trong việc thật | Bổ sung lát cắt thực và vòng phản hồi |
-| **Chỉ làm API không có đường tích hợp** | Không đo được kết quả người dùng | Lát cắt dọc hoặc ranh giới tích hợp rõ |
-| **Thay toàn bộ tổ chức trong một đợt** | Không biết điều gì gây thay đổi, rủi ro cao | Chia phạm vi và giới hạn thử |
-| **Không có Product Owner/quyền ưu tiên thực** | Nhiều danh sách công việc xung đột | Làm rõ accountability và trade-off |
-| **Lãnh đạo chỉ tài trợ cuộc họp mở màn** | Blocker tổ chức không ai xử lý | Cam kết tháo rào cản theo quyền |
-| **Giữ nguyên hàng chờ release không xét tới** | Nhóm giao code nhanh nhưng time to value không đổi | Đo end-to-end và xử lý điểm nghẽn |
-| **Không có baseline, bịa số liệu hồi tố** | Kết luận không đáng tin | Định nghĩa từ hiện tại, nêu khoảng thiếu |
-| **Đặt velocity tăng X% là thành công** | Khuyến khích nâng points hoặc bỏ chất lượng | Outcome, flow, quality và guardrail |
-| **So velocity giữa các nhóm** | Thang ước lượng khác nhau | Dùng để planning nội bộ khi hữu ích |
-| **Story code xong là Done** | Lỗi/tích hợp dồn về sau | Tôn trọng Definition of Done |
-| **Bỏ test để phát hành sớm** | Đổi tốc độ lấy rủi ro dữ liệu | CI, test, rollout và phục hồi phù hợp |
-| **Mở rộng khi chỉ số chính tăng nhưng lỗi tăng** | Gây hại người dùng | Guardrail là điều kiện quyết định thật |
-| **Đổi giả thuyết sau khi nhìn số đẹp** | Không thể kiểm chứng khách quan | Ghi trước và ghi mọi thay đổi có lý do |
-| **Đóng pilot khi outcome chưa đủ cửa sổ** | Tuyên bố thành công/thất bại sớm | Theo dõi kết quả còn mở |
-| **Không được phép báo “pilot chưa hiệu quả”** | Mọi báo cáo thiên lệch | Khen thưởng học hỏi trung thực, không che lỗi |
-| **Làm ngoài giờ liên tục để có biểu đồ tốt** | Nhịp không bền, lỗi dễ tăng | Xem on-call, interruptions và năng lực |
-| **Dùng survey “sức khỏe” để chấm cá nhân** | Mất tin cậy và riêng tư | Phản hồi tự nguyện, tổng hợp an toàn |
-| **Coi Scrum là một loại vé chứng nhận** | Thực hành mang tính nghi thức | Kiểm tra mục đích event và Increment |
-| **Ép mọi dòng công việc thành Sprint** | Incident/urgent work phá kế hoạch liên tục | Chọn Scrum, Kanban hoặc kết hợp phù hợp |
-| **Dùng coach làm người kiểm tra kỷ luật** | Giảm tự quản, ngại phản biện | Coaching/facilitation để học, không áp đặt |
-| **Mọi quyết định phải qua ban Agile** | Thêm cấp phê duyệt, time to feedback tăng | Trao quyền theo rủi ro và trách nhiệm |
-| **Pilot thành công nên nhân nguyên nghi thức** | Không phù hợp bối cảnh đội khác | Mở rộng cơ chế và điều kiện, không chỉ tên họp |
-| **Không ghi những gì chưa biết** | Người sau tin giả thuyết thành sự thật | Ghi evidence, limits, next experiments |
-| **Dùng công cụ mới như bằng chứng thành công** | Chi phí tăng nhưng giá trị chưa tăng | Đo kết quả công việc, không số tính năng tool |
-| **Bỏ những tiếng nói phê bình** | Mất thông tin rủi ro và ý tưởng mới | Tạo kênh phản biện và kiểm chứng |
-| **Không xác định người tiếp nối** | Kết quả pilot chết sau báo cáo | Trách nhiệm follow-up và Product Backlog rõ |
+| **Picking easiest team for guaranteed win** | Results fail to generalize | Note differences from target teams; pick representative conditions |
+| **Picking team in severe crisis** | Cannot isolate why pilot failed | Secure authority, safety, and support first |
+| **Picking largest team for visibility** | Huge coordination cost; slow learning | Start with a clearly bounded value stream |
+| **Pilot only renames meetings** | Fails to fix product problems | Define target outcomes and testable mechanisms |
+| **Pilot is only training classes** | Knowledge untested in real work | Add real slices and feedback loops |
+| **Building APIs with no integration path** | Cannot measure user value | Vertical slice or clear integration boundary |
+| **Changing whole org at once** | Impossible to tell what worked; high risk | Scope and bound experiments |
+| **No real Product Owner / ordering rights** | Conflicting work lists collide | Clarify accountability and trade-offs |
+| **Sponsor attends kickoff only** | Org blockers stay stuck | Commit authority-backed impediment removal |
+| **Ignoring release queues** | Fast coding, unchanged time to value | Measure end-to-end and clear real bottlenecks |
+| **No baseline; fabricating retroactive numbers** | Unreliable conclusions | Start measuring now; state gaps honestly |
+| **Setting “velocity +X%” as success** | Inflates points or sacrifices quality | Outcome, flow, quality, and guardrails |
+| **Comparing velocity across teams** | Mismatched estimation scales | Use internally for planning when helpful |
+| **Calling code-complete Done** | Bugs/integration pile up late | Uphold Definition of Done |
+| **Skipping tests to ship early** | Trades speed for data risk | Proper CI, tests, rollouts, recovery |
+| **Scaling when main metric rises alongside bugs** | Harms users | Guardrails must act as real gates |
+| **Changing hypotheses after seeing good numbers** | Prevents objective validation | Pre-register hypotheses and log edits with rationale |
+| **Closing pilot before outcome windows mature** | Premature success/failure claims | Track open outcomes past pilot close |
+| **Forbidding reporting “pilot failed”** | Biased reporting | Reward candid learning; never hide errors |
+| **Chronic overtime for prettier charts** | Unsustainable pace; rising bugs | Monitor on-call, interruptions, capacity |
+| **Using “health” surveys to score individuals** | Destroys trust and privacy | Voluntary, safely aggregated feedback |
+| **Treating Scrum as a compliance badge** | Hollow ritualism | Inspect event purpose and Increments |
+| **Forcing every stream into Sprints** | Incidents constantly shatter Sprint plans | Match Scrum, Kanban, or hybrid to work |
+| **Using coaches as discipline enforcers** | Erodes self-management and dissent | Coach/facilitate to learn, never dictate |
+| **Routing every choice through an Agile board** | Adds approvals; lengthens time to feedback | Delegate by risk and accountability |
+| **Pilot wins, so clone exact ceremonies everywhere** | Misfits other teams' contexts | Scale mechanisms and conditions, not meeting names |
+| **Omitting unknowns** | Successors mistake hypotheses for facts | Log evidence, limits, next experiments |
+| **New tools as proof of success** | Higher cost, unchanged value | Measure work outcomes, not tool adoption |
+| **Silencing critical voices** | Loses risk warnings and better ideas | Maintain channels for critique and testing |
+| **No follow-up owner** | Pilot insights die after the report | Clear backlog and follow-up accountability |
 
-## 29. Bài thực hành: chọn pilot có thể học hỏi
+## 29. Practice Exercises: Designing Learnable Pilots
 
-Các ví dụ đều **giả định**. Không yêu cầu người học chọn đáp án “Agile luôn đúng”; cần trình bày **bằng chứng, tiêu chí lựa chọn, giả thuyết có thể sai và điều kiện bảo vệ chất lượng**.
+All examples are **hypothetical**. Do not choose an answer just because “Agile is always right”; present **evidence, selection criteria, falsifiable hypotheses, and quality safeguards**.
 
-### Bài 1 — Phân biệt thí điểm thật với cài đặt nghi thức
+### Exercise 1 — Real Pilots vs. Ceremony Rollouts
 
-Tổ chức có ba đề xuất:
+An organization receives three proposals:
 
-1. “Trong 30 ngày, mọi Developer phải tham dự Daily và cập nhật ticket đúng giờ.”
-2. “Trong bốn Sprint, nhóm thử chia lát cắt dọc, tích hợp sớm và nhận phản hồi người học; đo time to feedback, lỗi dữ liệu và WIP.”
-3. “Đào tạo 200 nhân viên về Agile Manifesto và tổ chức bài kiểm tra cuối khóa.”
+1. “For 30 days, every Developer must attend Daily and update tickets on time.”
+2. “Over four Sprints, the team tests vertical slicing, early integration, and learner feedback; measuring time to feedback, data bugs, and WIP.”
+3. “Train 200 staff on the Agile Manifesto and run an end-of-course exam.”
 
-**Yêu cầu:** Xếp từng đề xuất vào **thay đổi nghi thức**, **thí điểm tạo bằng chứng** hoặc **đào tạo**, rồi nói điều cần bổ sung để chúng hỗ trợ một chương trình chuyển đổi hữu ích.
+**Task:** Classify each into **ceremony change**, **evidence-generating pilot**, or **training**, then state what is missing to support a useful transformation.
 
-**Gợi ý:** Đề xuất (2) có đủ cơ sở để trở thành pilot khi làm rõ ranh giới, baseline, người hỗ trợ và guardrails. (1) và (3) có thể là hoạt động hỗ trợ nhưng **không đủ một mình** để kết luận về kết quả Agile.
+**Hint:** Proposal (2) has the basis for a real pilot once boundaries, baselines, supporters, and guardrails are clear. (1) and (3) may support learning yet **cannot alone** prove Agile outcomes.
 
-### Bài 2 — Chọn nhóm dựa trên tiêu chí, không dựa danh tiếng
+### Exercise 2 — Pick Teams by Criteria, Not Reputation
 
-Ba nhóm:
+Three teams:
 
-- **A:** Tính năng học, một Product Owner rõ, phản hồi người dùng tiếp cận được, có một phụ thuộc API.
-- **B:** Vận hành, nhiều incident mỗi ngày, công việc thay đổi liên tục, có dữ liệu thời gian phục hồi.
-- **C:** Migration dữ liệu, nhiều bước phê duyệt và rủi ro chuyển đổi khó đảo ngược.
+- **A:** Learning features, clear Product Owner, accessible user feedback, one API dependency.
+- **B:** Operations, multiple daily incidents, constantly shifting demand, recovery-time metrics available.
+- **C:** Data migration, multi-tier sign-offs, hard-to-reverse conversion risks.
 
-Hãy:
+Tasks:
 
-1. Chọn nhóm thích hợp cho **pilot phát triển Increment theo Scrum** và nêu điều kiện cần hỗ trợ.
-2. Chọn nhóm có thể phù hợp cho **pilot Kanban/flow**, giải thích vì sao.
-3. Nêu lý do **chưa nên ép** một nhóm thực hiện thay đổi rủi ro cao khi chưa có phương án bảo vệ dữ liệu.
-4. Ghi **giới hạn suy rộng** từ nhóm A sang B/C.
+1. Pick the right team for a **Scrum incremental delivery pilot** and list required support.
+2. Pick the team suited for a **Kanban / flow pilot**, explaining why.
+3. Explain why you **should not force** high-risk change experiments onto a team lacking data safeguards.
+4. State **generalization limits** from Team A to Teams B/C.
 
-**Định hướng:** A có thể phù hợp Scrum, B phù hợp xem Kanban cho dòng yêu cầu liên tục, C cần tiêu chuẩn migration an toàn. Đây không phải phán xét năng lực con người.
+**Guidance:** A suits Scrum, B suits Kanban for continuous arrival work, C needs safe migration standards first. None of this judges staff capability.
 
-### Bài 3 — Viết giả thuyết kết quả và cơ chế
+### Exercise 3 — Write Outcome and Process Hypotheses
 
-**Vấn đề:** Học viên phải tìm lại vị trí, các PBI liên quan tiến độ thường chờ tích hợp và làm rõ API.
+**Problem:** Learners hunt for their lesson spot; progress PBIs wait on integration and API clarification.
 
-Viết:
+Write:
 
-- Một **outcome hypothesis** về hành vi người học.
-- Một **process hypothesis** về cách cải thiện workflow.
-- Chỉ số chính, một tín hiệu chẩn đoán và ít nhất hai guardrails.
-- Một tình huống có thể **bác bỏ** hoặc làm yếu mỗi giả thuyết.
+- One **outcome hypothesis** on learner behavior.
+- One **process hypothesis** on workflow improvement.
+- Primary metric, one diagnostic signal, and at least two guardrails.
+- One condition that could **falsify** or weaken each hypothesis.
 
-**Gợi ý:** Nếu code và Increment đến người dùng nhanh hơn nhưng người học vẫn không thấy tính năng, kết quả đó thách thức **cơ chế tạo giá trị**, không tự động thách thức mọi thực hành kỹ thuật.
+**Hint:** If code and Increments reach users faster yet learners still miss the feature, that challenges the **value mechanism**, not necessarily engineering practices.
 
-### Bài 4 — Giới hạn phạm vi vertical slice
+### Exercise 4 — Scoping a Vertical Slice
 
-Danh sách đề xuất:
+Proposed items:
 
-1. Lưu tiến độ bài tuyến tính với xác nhận đúng.
-2. Kiểm soát quyền truy cập giữa hai học viên.
-3. Khôi phục tiến độ hợp lệ khi quay lại.
-4. Plugin framework cho mọi loại khóa học tương lai.
-5. Offline đa thiết bị chưa có nhu cầu được xác nhận.
-6. Kiểm thử tích hợp đọc/ghi.
-7. Thay toàn bộ database của sản phẩm.
-8. Quan sát lỗi sau phát hành.
+1. Save linear lesson progress with accurate confirmation.
+2. Enforce access isolation between two learners.
+3. Restore valid progress upon return.
+4. Plugin framework for all future course types.
+5. Multi-device offline sync with unverified demand.
+6. Read/write integration tests.
+7. Replace the entire product database.
+8. Post-release defect monitoring.
 
-**Nhiệm vụ:** Phân loại **cần trong lát cắt hiện tại**, **cần thêm bằng chứng**, **cần điều tra rủi ro/điều kiện hiện tại**. Giải thích vì sao bảo mật và dữ liệu không phải “tính năng có thể hoãn cho sau pilot”.
+**Task:** Classify into **needed in current slice**, **needs stronger evidence**, or **needs risk/prerequisite investigation**. Explain why security and data integrity are not “features to defer until post-pilot.”
 
-**Định hướng:** (1), (2), (3), (6), (8) có lý do hiện tại; (4) và (5) có dấu hiệu suy đoán; (7) cần chứng minh việc đổi cơ sở dữ liệu là bắt buộc chứ không tự động triển khai.
+**Guidance:** (1), (2), (3), (6), (8) belong now; (4) and (5) look speculative; (7) requires proof that database replacement is mandatory rather than automatic inclusion.
 
-### Bài 5 — Xây pilot charter một trang
+### Exercise 5 — Draft a One-Page Pilot Charter
 
-Điền mẫu:
+Fill the template:
 
 ~~~text
 PILOT NAME:
   ...
 
-VẤN ĐỀ & NGƯỜI DÙNG:
+PROBLEM & USERS:
   ...
 
 PRODUCT GOAL:
   ...
 
-NHÓM ĐƯỢC CHỌN:
+SELECTED TEAM:
   ...
 
-VÌ SAO NHÓM NÀY:
+WHY THIS TEAM:
   ...
 
-GIẢ THUYẾT:
+HYPOTHESIS:
   ...
 
-LÁT CẮT SẢN PHẨM:
+PRODUCT SLICE:
   ...
 
-THAY ĐỔI CÁCH LÀM:
+PRACTICE CHANGES:
   ...
 
 BASELINE:
@@ -1139,265 +1139,265 @@ OUTCOME & FLOW:
 GUARDRAILS:
   ...
 
-QUYỀN QUYẾT ĐỊNH VÀ HỖ TRỢ:
+DECISION RIGHTS & SUPPORT:
   ...
 
-ĐIỀU KIỆN DỪNG / XEM LẠI:
+STOP / REVIEW CONDITIONS:
   ...
 
-GIỚI HẠN SUY RỘNG:
+GENERALIZATION LIMITS:
   ...
 ~~~
 
-**Tiêu chí:** Charter không được chỉ ghi “đào tạo Scrum và tăng velocity”. Phải có vấn đề có thể quan sát, ranh giới thời gian, điều kiện chất lượng và trách nhiệm rõ.
+**Criterion:** Charters cannot say just “Scrum training and higher velocity.” Must include observable problems, time bounds, quality criteria, and clear accountabilities.
 
-### Bài 6 — Đọc số liệu flow với mẫu nhỏ
+### Exercise 6 — Reading Flow Data on Small Samples
 
-Trước pilot, cycle time năm story tương tự là **3, 5, 7, 9, 16 ngày**. Sau pilot là **3, 4, 5, 6, 7 ngày**.
+Pre-pilot cycle times for five similar stories: **3, 5, 7, 9, 16 days**. Post-pilot: **3, 4, 5, 6, 7 days**.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính mean và median của từng kỳ.
-2. Nếu có một story đang mở 20 ngày, báo cáo chỉ dựa trên story đã Done có gì sai?
-3. Có thể nói “Scrum làm giảm cycle time 37,5%” chắc chắn không? Vì sao?
-4. Nêu hai thay đổi dữ liệu có thể khiến hai kỳ không còn so sánh công bằng.
+1. Compute mean and median for each period.
+2. If one story has stayed open 20 days, what is wrong with reporting only Done stories?
+3. Can we claim “Scrum definitely cut cycle time 37.5%”? Why or why not?
+4. Name two data shifts that would make the two periods non-comparable.
 
-**Đáp án tham khảo:** Trước: mean **8 ngày**, median **7 ngày**; sau: mean **5 ngày**, median **5 ngày**. Mean giảm **37,5% theo phép tính minh họa**, nhưng không đủ cơ sở quy kết nhân quả cho Scrum. Cần xem Work Item Age, ranh giới đo, loại story, cỡ mẫu và yếu tố đồng thời.
+**Reference answer:** Before: mean **8 days**, median **7 days**; after: mean **5 days**, median **5 days**. Mean fell **37.5% arithmetically**, yet lacks basis to attribute causation to Scrum. Inspect Work Item Age, boundaries, story mix, sample size, and confounders.
 
-### Bài 7 — Tính WIP với Little's Law nhưng không hứa quá mức
+### Exercise 7 — Little's Law Without Overpromising
 
-Giả sử workflow tương đối ổn định: WIP trung bình **12**, throughput **3 hạng mục/tuần**.
+Assume a fairly stable workflow: average WIP **12**, throughput **3 items/week**.
 
-1. Cycle time trung bình tương ứng?
-2. Nếu WIP giảm còn 9 và throughput **thực sự vẫn 3/tuần**, cycle time trung bình tương ứng?
-3. Vì sao chỉ “giới hạn WIP = 9” không bảo đảm toàn bộ PBI xong trong 3 tuần?
-4. Nếu WIP đo task nhưng throughput đo user story, phép tính có còn hợp lệ?
+1. Corresponding average cycle time?
+2. If WIP drops to 9 and throughput **truly stays 3/week**, corresponding average cycle time?
+3. Why does “capping WIP = 9” not guarantee every PBI finishes within 3 weeks?
+4. If WIP counts tasks while throughput counts user stories, is the calculation valid?
 
-**Đáp án tham khảo:** **4 tuần** và **3 tuần** trong giả định có điều kiện. Không dùng khi đơn vị/ranh giới không tương thích hoặc hệ thống thay đổi mạnh.
+**Reference answer:** **4 weeks** and **3 weeks** under conditional assumptions. Invalid if units/boundaries mismatch or the system shifts sharply.
 
-### Bài 8 — Outcome tăng nhưng quality guardrail bị vượt
+### Exercise 8 — Outcome Rises While Quality Guardrail Breaches
 
-Tỷ lệ tiếp tục học thành công tăng từ **42% lên 49%**, nhưng một thay đổi mới làm tăng lỗi mất tiến độ nghiêm trọng.
+Successful resume rate rises from **42% to 49%**, yet a new change spikes severe progress-loss defects.
 
-Hãy:
+Tasks:
 
-- Tính thay đổi **điểm phần trăm** và tương đối.
-- Giải thích tại sao không thể gọi mọi cải thiện là do pilot chỉ từ trước/sau.
-- Đề xuất **hành động ngay** về an toàn theo chính sách và những bước học hỏi tiếp theo.
-- Nêu điều kiện để tiếp tục/mở rộng rollout.
+- Calculate change in **percentage points** and relative %.
+- Explain why pre/post alone cannot credit the pilot for gains.
+- Propose **immediate safety actions** per policy and follow-up learning steps.
+- State conditions required before continuing/expanding rollout.
 
-**Đáp án tham khảo:** Tăng **7 điểm phần trăm**, tương đối **khoảng 16,7%** so với 42%. Guardrail dữ liệu nghiêm trọng phải được xử lý trước khi mở rộng; cần kiểm chứng nguyên nhân và chất lượng đo.
+**Reference answer:** Up **7 percentage points**, **~16.7% relative** over 42%. Severe data guardrails must be fixed before scaling; verify root causes and measurement integrity.
 
-### Bài 9 — Làm rõ các phụ thuộc ngoài quyền nhóm
+### Exercise 9 — Clearing External Dependencies
 
-Nhóm pilot có CI tốt nhưng phải chờ:
+The pilot team has strong CI yet waits on:
 
-- Quyết định ưu tiên từ ba cấp khác nhau.
-- Môi trường test chung trong hai tuần.
-- Phê duyệt bảo mật mà tiêu chí chưa được công bố.
+- Priority sign-offs from three management levels.
+- Shared test environments for two weeks.
+- Security approvals lacking published criteria.
 
-**Nhiệm vụ:** Lập bảng **blocker – người có quyền giải quyết – thay đổi cần thử – chỉ số kiểm chứng**. Phân biệt **kiểm soát bắt buộc không được bỏ** với **chờ do tổ chức công việc chưa hiệu quả**.
+**Task:** Build a table of **blocker – authorized solver – change to test – verification metric**. Separate **mandatory controls never to skip** from **inefficient work-organization waits**.
 
-**Tiêu chí:** Không chỉ trả lời “Scrum Master tháo mọi blocker”. Một số quyết định phải do Product Owner, Developers, người phụ trách môi trường hoặc lãnh đạo có thẩm quyền thực hiện.
+**Criterion:** Do not just answer “Scrum Master clears all blockers.” Decisions belong to Product Owner, Developers, environment owners, or authorized leaders.
 
-### Bài 10 — Chọn thực hành phù hợp loại việc
+### Exercise 10 — Matching Practices to Work Types
 
-Ba dòng công việc:
+Three streams:
 
-| Dòng công việc | Đặc điểm | Hướng thí điểm bạn chọn |
+| Work stream | Characteristics | Pilot approach chosen |
 | --- | --- | --- |
-| Phát triển tính năng người học | Product Goal, có cơ hội giao Increment lặp | ... |
-| Vận hành/incident liên tục | Đến ngẫu nhiên, mức khẩn khác nhau | ... |
-| Tích hợp API thường lỗi | Nhiều thay đổi nhỏ cần kiểm chứng kỹ thuật | ... |
+| Learner feature development | Product Goal, iterative Increment opportunities | ... |
+| Continuous operations / incidents | Random arrivals, varying urgency | ... |
+| Error-prone API integration | Many small edits needing technical verification | ... |
 
-**Yêu cầu:** Đề xuất **Scrum, Kanban, XP hoặc thực hành bổ trợ** và mô tả điều muốn học. Có thể chọn kết hợp, nhưng phải giải thích cơ chế, không chỉ tên framework.
+**Task:** Propose **Scrum, Kanban, XP, or complementary practices** and state what to learn. Combinations are fine, provided mechanisms—not just framework names—are explained.
 
-### Bài 11 — Đánh giá kết quả rồi quyết định mở rộng
+### Exercise 11 — Evaluating Results Before Scaling
 
-Pilot có dữ liệu minh họa:
+Illustrative pilot data:
 
-- Lead time điển hình giảm **24 → 16 ngày**.
-- Thời gian chờ tích hợp giảm **8 → 3 ngày**.
-- Outcome người học **42% → 47%**.
-- Lỗi mức trung bình trở lên **7 → 5**.
-- Sự cố ngoài giờ **5 → 3**.
-- Một phần người học vẫn chưa được tiếp xúc với tính năng.
+- Typical lead time dropped **24 → 16 days**.
+- Integration wait dropped **8 → 3 days**.
+- Learner outcome **42% → 47%**.
+- Medium+ defects **7 → 5**.
+- After-hours incidents **5 → 3**.
+- Some learners remain unexposed to the feature.
 
-**Hãy viết một kết luận 150–250 từ**:
+**Write a 150–250 word conclusion**:
 
-1. Điều gì có dấu hiệu tốt hơn?
-2. Điều gì còn thiếu để quy kết tác động?
-3. Guardrails có đủ dữ liệu và rủi ro nào cần xem?
-4. Điều kiện cần cho nhóm thứ hai?
-5. Có nên triển khai cùng bộ Scrum events cho cả nhóm vận hành không?
+1. What shows positive signs?
+2. What is missing to attribute impact?
+3. Do guardrails have enough data; what risks remain?
+4. Prerequisites for a second team?
+5. Should operations adopt the exact same Scrum events?
 
-**Định hướng:** Số liệu là tín hiệu để ra quyết định **có điều kiện**. Không tuyên bố tất cả thay đổi do Scrum và không nhân bản toàn bộ nghi thức.
+**Guidance:** Metrics support **conditional** decisions. Never credit Scrum for everything or clone every ceremony.
 
-### Bài 12 — Thiết kế pilot thất bại một cách có ích
+### Exercise 12 — Failing Informatively
 
-Giả sử nhóm được chọn không thể phát hành vì quyền release nằm ở một hội đồng chỉ họp hằng tháng. Những cải tiến trong team chưa ảnh hưởng time to feedback.
+Suppose the selected team cannot release because a monthly release board controls deployments. Team-level fixes never improved time to feedback.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Pilot đã **thất bại ở giả thuyết nào**, và điều gì vẫn có thể học?
-- Những điều kiện tổ chức nào cần thay đổi?
-- Có nên thay thành viên, bỏ Scrum hay **đổi cơ chế phê duyệt phù hợp rủi ro** trước?
-- Thiết kế lại lần thử tiếp theo sao cho **không bỏ kiểm soát an toàn**.
+- Which **hypothesis failed**, and what useful lesson remains?
+- Which organizational conditions must change?
+- Should we swap team members, drop Scrum, or **adopt risk-tiered release approvals** first?
+- Redesign the next trial **without dropping safety controls**.
 
-**Điểm đánh giá:** Nhìn **rào cản hệ thống**, không dùng thất bại để đổ lỗi cho nhóm hoặc buộc báo cáo thành công.
+**Evaluation point:** Examine **systemic barriers**, never blame the team or pressure for fabricated wins.
 
-### Bài 13 — Bảo vệ nhịp bền vững và quyền riêng tư
+### Exercise 13 — Protecting Sustainable Pace and Privacy
 
-Lãnh đạo muốn đo “sự nhiệt huyết Agile” bằng số phút mỗi người online, số tin nhắn hằng ngày và giờ bật camera.
+Leadership wants to measure “Agile enthusiasm” via minutes online, daily messages, and camera-on hours.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Giải thích vì sao các proxy này **không chứng minh giá trị hoặc chất lượng**.
-2. Đề xuất chỉ số **hệ thống công việc** như WIP, blocked time, on-call và quality.
-3. Đề xuất một cách nhận phản hồi đội **tự nguyện, không quy lỗi và không nhận diện cá nhân**.
-4. Phân biệt tình huống thật cần ứng phó sự cố ngoài giờ với yêu cầu “luôn online” vô hạn.
+1. Explain why these proxies **prove neither value nor quality**.
+2. Propose **work-system metrics** like WIP, blocked time, on-call, and quality.
+3. Design a **voluntary, blameless, non-identifying** way to gather team feedback.
+4. Distinguish real after-hours incident response from unlimited “always online” demands.
 
-### Bài 14 — Chọn thử nghiệm kế tiếp sau phản hồi người dùng
+### Exercise 14 — Picking the Next Experiment After User Feedback
 
-Người học đã dùng tính năng tiếp tục học nhưng phàn nàn “Đang đồng bộ” khó hiểu. Một stakeholder yêu cầu lập tức triển khai offline đa thiết bị; một người khác muốn ưu tiên sửa thông báo.
+Learners use Continue Learning yet complain “Syncing” is confusing. One stakeholder demands immediate multi-device offline sync; another wants to prioritize fixing messaging.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Đặt hai giả thuyết giá trị tương ứng.
-- Nêu tín hiệu người dùng và rủi ro cần kiểm chứng cho mỗi lựa chọn.
-- Giải thích **ai có trách nhiệm thứ tự Product Backlog**, ai chọn cách kỹ thuật.
-- Đề xuất một lát cắt tiếp theo không phá Product Goal.
-- Ghi thời điểm/điều kiện xem lại.
+- Formulate two corresponding value hypotheses.
+- State user signals and risks to verify for each option.
+- Explain **who owns Product Backlog ordering** and who picks technical implementation.
+- Propose a next slice that preserves the Product Goal.
+- Set review timing and criteria.
 
-**Gợi ý:** Phản hồi mới có thể làm thay đổi thứ tự, không chứng minh rằng mọi tính năng roadmap cũ đều vô ích. Hãy so giá trị, rủi ro và chi phí cơ hội.
+**Hint:** New feedback can reorder priorities without proving all prior roadmap ideas useless. Weigh value, risk, and opportunity cost.
 
-### Bài 15 — Thiết kế quyết định nhân rộng theo điều kiện
+### Exercise 15 — Conditional Scaling Selection
 
-Bạn được giao đề xuất nhóm pilot thứ hai với bốn ứng viên khác nhau về **loại việc, quyền release, công cụ CI và nguồn phản hồi**.
+You must pick a second pilot team from four candidates differing in **work type, release rights, CI tooling, and feedback access**.
 
-Hãy xây ma trận đánh giá:
+Build an evaluation matrix:
 
-| Tiêu chí | Nhóm tiếp theo A | Nhóm tiếp theo B | Nhóm tiếp theo C |
+| Criterion | Candidate team A | Candidate team B | Candidate team C |
 | --- | --- | --- | --- |
-| Vấn đề người dùng/khách hàng | ... | ... | ... |
-| Có đơn vị giá trị và cơ hội kiểm chứng | ... | ... | ... |
-| Quyền quyết định và hỗ trợ tổ chức | ... | ... | ... |
-| Rủi ro dữ liệu/chất lượng | ... | ... | ... |
-| Phụ thuộc và tính đại diện | ... | ... | ... |
-| Baseline và telemetry | ... | ... | ... |
-| Thực hành có thể chuyển giao | ... | ... | ... |
+| User / customer problem | ... | ... | ... |
+| Unit of value and verification opportunity | ... | ... | ... |
+| Decision rights and org support | ... | ... | ... |
+| Data / quality risk | ... | ... | ... |
+| Dependencies and representativeness | ... | ... | ... |
+| Baseline and telemetry | ... | ... | ... |
+| Transferable practices | ... | ... | ... |
 
-**Kết luận cần nêu:** Chọn một nhóm, **điều kiện bắt đầu**, điều không nên sao chép từ pilot đầu và điều gì có thể làm bạn **đổi quyết định**.
+**Conclusion must cover:** Selected team, **entry prerequisites**, what not to copy from pilot one, and what would make you **reverse the decision**.
 
-## 30. Checklist lựa chọn nhóm thí điểm và phạm vi thử nghiệm
+## 30. Checklist for Selecting Pilot Teams and Experiment Scopes
 
-### A. Mục đích và vấn đề
+### A. Purpose and Problem
 
-- [ ] Có **vấn đề thật** về giá trị, chất lượng, thời gian giao hoặc khả năng thích ứng.
-- [ ] Đã phân biệt **thí điểm học hỏi** với đào tạo hay cài đặt nghi thức.
-- [ ] Có **Product Goal hoặc kết quả khách hàng cụ thể**, không chỉ mục tiêu tăng điểm Agile.
-- [ ] Giả thuyết nêu **thay đổi cách làm → cơ chế → kết quả**, có thể bị bác bỏ.
-- [ ] Chỉ số outcome và phạm vi người dùng được định nghĩa trước khi thấy số liệu.
+- [ ] Is there a **real problem** in value, quality, delivery time, or adaptability?
+- [ ] Is a **learning pilot** clearly separated from training or ceremony installation?
+- [ ] Is there a concrete **Product Goal or customer outcome**, not just higher Agile scores?
+- [ ] Does the hypothesis state **practice change → mechanism → outcome**, and is it falsifiable?
+- [ ] Are outcome metrics and user scope defined before viewing results?
 
-### B. Lựa chọn nhóm
+### B. Team Selection
 
-- [ ] Nhóm có **công việc và vấn đề thật** trong phạm vi có thể quan sát.
-- [ ] Có khả năng tạo hoặc phối hợp tạo **một lát cắt có giá trị và đủ chất lượng**.
-- [ ] Có **Product Owner/người chịu trách nhiệm giá trị** và đường phản hồi nghiệp vụ phù hợp.
-- [ ] Có điều kiện **tự quản cách làm** trong ràng buộc hiện tại, hoặc lộ trình trao quyền rõ.
-- [ ] Có người có **quyền tháo blocker ngoài nhóm** và cam kết hỗ trợ.
-- [ ] Rủi ro bảo mật, dữ liệu và vận hành **được quản lý**, không bị bỏ qua vì muốn thử nhanh.
-- [ ] Nhóm được chọn **không chỉ vì dễ tạo báo cáo đẹp hoặc nổi tiếng**.
-- [ ] Những khác biệt so với **các nhóm có thể mở rộng** đã được ghi.
-- [ ] Thành viên có cơ hội góp ý, nêu bất đồng và báo lỗi **mà không bị trừng phạt**.
+- [ ] Does the team have **real work and real problems** inside an observable scope?
+- [ ] Can they build or coordinate **a valuable, quality-compliant slice**?
+- [ ] Is there an empowered **Product Owner / value owner** and business feedback path?
+- [ ] Can the team **self-manage execution** within current constraints, or follow a clear delegation path?
+- [ ] Is someone with **authority to clear external blockers** committed to helping?
+- [ ] Are security, data, and operational risks **managed**, not skipped for speed?
+- [ ] Was the team picked **for learning value rather than easy wins or fame**?
+- [ ] Are differences from **target scaling teams** documented?
+- [ ] Can members raise input, dissent, and bugs **without punishment**?
 
-### C. Phạm vi và thỏa thuận pilot
+### C. Pilot Scope and Agreements
 
-- [ ] Lát cắt có **ranh giới, tiêu chí Done và người dùng mục tiêu** rõ.
-- [ ] Đã phân biệt **trong phạm vi, ngoài phạm vi và những rủi ro cần điều tra**.
-- [ ] Không xây trọn framework hoặc kiến trúc tương lai chỉ vì muốn “future-proof”.
-- [ ] Không hoãn kiểm thử, phân quyền và chất lượng bắt buộc theo lý do YAGNI.
-- [ ] Thay đổi cách làm được chọn **vừa đủ** để kiểm tra cơ chế chính.
-- [ ] Mỗi thực hành Scrum/Kanban/XP được chọn **vì phù hợp loại công việc**, không chỉ theo danh sách.
-- [ ] Đường phụ thuộc API, môi trường, phát hành và quyết định **được đưa vào phạm vi quan sát**.
-- [ ] Quyền quyết định về **Product Backlog, kỹ thuật và sự cố** có phân định rõ.
-- [ ] Có **điều kiện dừng/thu hẹp**, người có quyền và cách xử lý dữ liệu khi có sự cố.
+- [ ] Does the slice have clear **boundaries, Done criteria, and target users**?
+- [ ] Are **in-scope, out-of-scope, and risks needing investigation** separated?
+- [ ] Are full frameworks or speculative future architectures avoided?
+- [ ] Are testing, authorization, and mandatory quality protected from being deferred under YAGNI?
+- [ ] Are practice changes scoped **just enough** to test core mechanisms?
+- [ ] Is each Scrum/Kanban/XP practice chosen **to fit the work type**, not from a checklist?
+- [ ] Are API, environment, release, and decision dependencies **inside observation scope**?
+- [ ] Are **Product Backlog, technical, and incident** decision rights clear?
+- [ ] Are **stop/narrow conditions**, halt authority, and incident data procedures defined?
 
-### D. Dữ liệu và đánh giá
+### D. Data and Evaluation
 
-- [ ] Có baseline hoặc ghi rõ **baseline chưa có** và bắt đầu đo từ đâu.
-- [ ] Flow metrics có **đơn vị, ranh giới Started/Done và thời gian** nhất quán.
-- [ ] Work Item Age và blocked work vẫn **hiển thị khi chưa Done**.
-- [ ] Outcome metric có **tử số, mẫu số, cohort và cửa sổ quan sát**.
-- [ ] Test/CI, lỗi tích hợp và guardrails chất lượng được kiểm chứng.
-- [ ] Dữ liệu telemetry có xử lý **trùng, thiếu, đến muộn và quyền riêng tư**.
-- [ ] Nhịp pilot đủ để giao lát cắt, nhưng outcome dài hơn có **kế hoạch quan sát tiếp**.
-- [ ] Không dùng story points, commit, thời gian online làm KPI xếp hạng cá nhân.
-- [ ] Có chỗ ghi **điều đã quan sát, giả thuyết, giới hạn và quyết định**.
-- [ ] Kết luận không tự quy kết nhân quả từ trước/sau đơn thuần.
+- [ ] Is there a baseline, or an explicit note that **no baseline exists** and tracking starts now?
+- [ ] Do flow metrics use consistent **units, Started/Done boundaries, and timeframes**?
+- [ ] Do Work Item Age and blocked work stay **visible while unfinished**?
+- [ ] Do outcome metrics specify **numerator, denominator, cohort, and observation window**?
+- [ ] Are tests/CI, integration bugs, and quality guardrails verified?
+- [ ] Does telemetry address **duplicates, drops, late arrivals, and privacy**?
+- [ ] Does pilot cadence fit slice delivery while leaving **follow-up plans** for slower outcomes?
+- [ ] Are story points, commits, and online time excluded from individual ranking KPIs?
+- [ ] Is there a log for **observations, hypotheses, limits, and decisions**?
+- [ ] Do conclusions avoid claiming pure before/after causation?
 
-### E. Học hỏi và mở rộng
+### E. Learning and Scaling
 
-- [ ] Có nhịp kiểm tra và thích ứng ở **nhóm, sản phẩm và tổ chức** khi cần.
-- [ ] Lãnh đạo sẵn sàng sửa **rào cản chính sách hoặc cấu trúc**, không chỉ yêu cầu nhóm nỗ lực hơn.
-- [ ] Điều chỉnh phạm vi/giả thuyết được ghi **minh bạch và có lý do**.
-- [ ] Bằng chứng sai kỳ vọng vẫn được sử dụng, không bị giấu.
-- [ ] Đã phân biệt **cơ chế nào có thể chuyển giao** và điều kiện đặc thù của nhóm đầu.
-- [ ] Nhóm tiếp theo được chọn theo **câu hỏi học mới và rủi ro**, không tự nhân bản nghi thức.
-- [ ] Có người phụ trách **theo dõi outcome còn mở và cải tiến chưa hoàn tất**.
-- [ ] Tiêu chí thành công bao gồm **giá trị, chất lượng, khả năng thích ứng và tính bền vững**, không chỉ tiến độ triển khai framework.
+- [ ] Are inspection/adaptation loops active across **team, product, and organization**?
+- [ ] Is leadership ready to fix **policy or structural barriers**, not just tell teams to try harder?
+- [ ] Are scope/hypothesis adjustments logged **transparently with rationale**?
+- [ ] Is disconfirming evidence used rather than hidden?
+- [ ] Are **transferable mechanisms** separated from pilot-specific privileges?
+- [ ] Are subsequent teams picked around **new learning questions and risks**, not ceremony cloning?
+- [ ] Are owners assigned to **track open outcomes and unfinished improvements**?
+- [ ] Do success criteria cover **value, quality, adaptability, and sustainability**, not framework rollout speed?
 
-## 31. Câu hỏi ôn tập
+## 31. Review Questions
 
-1. Thí điểm chuyển đổi Agile khác việc cài đặt nghi thức Scrum như thế nào?
-2. Vì sao không nên đánh giá pilot bằng số người đã được đào tạo hoặc số Daily đã họp?
-3. Những loại vấn đề nào đáng dùng một pilot để tìm hiểu?
-4. Giả thuyết outcome và giả thuyết cơ chế làm việc khác nhau thế nào?
-5. Vì sao giả thuyết phải có khả năng sai và được xác định trước khi quan sát?
-6. Những tiêu chí nào quan trọng nhất khi chọn nhóm thí điểm đầu tiên?
-7. Vì sao chọn chỉ nhóm mạnh nhất có thể khiến kết quả khó suy rộng?
-8. Vì sao chọn nhóm đang khủng hoảng và thiếu quyền có thể khiến pilot khó học?
-9. Ma trận chọn nhóm nên được dùng như công cụ đối thoại hay như bảng xếp hạng nhân viên?
-10. Những tiêu chí nào không thể bù bằng tổng điểm cao nếu chưa đáp ứng?
-11. Lãnh đạo cần cam kết những gì ngoài việc phát biểu khởi động?
-12. Vì sao nhóm không có quyền thay thứ tự công việc hoặc phát hành dễ gặp vấn đề khi thí điểm Agile?
-13. Thế nào là phạm vi pilot quá hẹp hoặc quá rộng?
-14. Lát cắt dọc có giá trị khác task backend/frontend riêng lẻ ra sao?
-15. Vì sao pilot cần cả phạm vi sản phẩm lẫn thay đổi cách làm?
-16. Có nên thay mọi công cụ, cơ cấu và công nghệ cùng lúc không? Giải thích giới hạn học hỏi.
-17. Safe-to-fail khác việc chấp nhận gây hại dữ liệu hoặc bỏ bảo mật ra sao?
-18. Vì sao tắt feature flag chưa chắc sửa được dữ liệu đã lưu sai?
-19. Baseline giúp đội đánh giá điều gì, và phải làm gì khi chưa có baseline?
-20. Vì sao phải phân biệt cycle time, delivery lead time và time to feedback?
-21. Outcome chính khác metric chẩn đoán và guardrail thế nào?
-22. Metric contract cần những trường nào để tránh mỗi nhóm tính một kiểu?
-23. Vì sao chỉ phân tích người bấm nút mới có thể gây sai lệch?
-24. WIP, throughput, cycle time và Work Item Age đo những khía cạnh gì?
-25. Làm sao một story chưa Done 20 ngày có thể bị ẩn khỏi cycle time trung bình?
-26. Định luật Little áp dụng trong những điều kiện nào và vì sao không dùng để hứa ngày hoàn thành từng PBI?
-27. Vì sao outcome trước/sau tăng chưa chứng minh pilot là nguyên nhân duy nhất?
-28. Khi flow cải thiện nhưng outcome chưa đổi, đội nên học gì tiếp?
-29. Khi outcome tăng nhưng lỗi dữ liệu vượt guardrail, cần làm gì?
-30. Vì sao một cửa sổ outcome 28 ngày không nên bị ép kết luận sau ba ngày?
-31. Scrum pilot cần giữ những accountabilities, events và commitments cốt lõi nào?
-32. Scrum Team có bao nhiêu accountabilities và ý nghĩa của Product Goal/DoD?
-33. Những dòng công việc nào có thể phù hợp với Kanban hơn việc ép vào Sprint Goal cố định?
-34. Những thực hành XP nào làm tăng khả năng giao Increment đáng tin?
-35. Coaching khác kiểm soát tuân thủ và đánh giá cá nhân như thế nào?
-36. Vì sao an toàn tâm lý quan trọng để pilot có thể ghi nhận kết quả bất lợi?
-37. Các rào cản nào cần người ngoài team có quyền giải quyết?
-38. Làm sao ghi một quyết định thay đổi backlog mà không làm mất khả năng diễn giải pilot?
-39. Trong case study, vì sao nhóm A được chọn có điều kiện mà không đồng nghĩa nhóm B/C kém hơn?
-40. Vì sao chờ hợp đồng và môi trường là dữ liệu học hỏi về tổ chức, không đơn thuần về kỹ năng cá nhân?
-41. Những giới hạn nào cần nêu khi baseline 24 ngày và sau pilot 16 ngày?
-42. Phần nào của kết quả pilot có thể chuyển sang nhóm khác mà không sao chép toàn bộ nghi thức?
-43. Vì sao không nên dùng pilot thành công để áp đặt Scrum lên nhóm vận hành nhiều incident?
-44. Khi nào nên làm pilot thứ hai thay vì mở rộng ngay trên diện rộng?
-45. Vì sao kết thúc pilot vẫn cần người theo dõi outcome hoặc cam kết còn mở?
-46. Làm sao biết một thử nghiệm đang giải quyết rào cản hệ thống thay vì chỉ làm dashboard đẹp?
-47. Nếu số lượng lỗi báo cáo giảm, những nguyên nhân nào ngoài chất lượng tốt hơn cần kiểm tra?
-48. Vì sao story points/velocity không phải đơn vị so năng suất giữa các đội?
-49. Những thước đo nào giúp bảo vệ nhịp làm việc bền vững của nhóm thí điểm?
-50. Điều kiện nào giúp tổ chức kết luận **pilot đã tạo ra học hỏi có thể hành động** dù giả thuyết ban đầu không được xác nhận?
+1. How does an Agile transformation pilot differ from installing Scrum ceremonies?
+2. Why shouldn't pilots be evaluated by people trained or Daily Scrums held?
+3. What kinds of problems justify running a pilot?
+4. How do outcome hypotheses differ from process hypotheses?
+5. Why must hypotheses be falsifiable and stated before observing results?
+6. Which criteria matter most when picking the first pilot team?
+7. Why can picking only the strongest team make results hard to generalize?
+8. Why can picking a crisis-ridden, disempowered team make a pilot hard to learn from?
+9. Should a team-selection matrix serve as a dialogue tool or a staff leaderboard?
+10. Which criteria cannot be offset by high scores elsewhere?
+11. What must leaders commit to beyond a kickoff speech?
+12. Why do teams lacking priority or release authority struggle in Agile pilots?
+13. What makes a pilot scope too narrow or too broad?
+14. How does a valuable vertical slice differ from isolated backend/frontend tasks?
+15. Why does a pilot need both product scope and working-practice changes?
+16. Should you change all tools, structures, and technologies at once? Explain learning limits.
+17. How does safe-to-fail differ from risking user data or dropping security?
+18. Why might toggling a feature flag off fail to fix corrupted saved data?
+19. What does a baseline help assess, and what should you do when none exists?
+20. Why distinguish cycle time, delivery lead time, and time to feedback?
+21. How do primary outcomes differ from diagnostic metrics and guardrails?
+22. Which fields does a metric contract need so teams calculate consistently?
+23. Why can analyzing only button clickers introduce bias?
+24. What aspects do WIP, throughput, cycle time, and Work Item Age measure?
+25. How can an unfinished 20-day story disappear from average cycle time?
+26. Under what conditions does Little's Law apply, and why can't it promise per-PBI completion dates?
+27. Why doesn't a before/after outcome increase prove the pilot was the sole cause?
+28. When flow improves yet outcomes stall, what should the team investigate next?
+29. When outcomes rise yet data bugs breach guardrails, what must happen?
+30. Why shouldn't a 28-day outcome window be judged after three days?
+31. Which core accountabilities, events, and commitments must a Scrum pilot preserve?
+32. How many accountabilities exist in a Scrum Team, and what do Product Goal and DoD mean?
+33. Which work streams suit Kanban better than forcing fixed Sprint Goals?
+34. Which XP practices strengthen capability to deliver reliable Increments?
+35. How does coaching differ from compliance policing and individual evaluation?
+36. Why is psychological safety vital for pilots to surface unfavorable results?
+37. Which impediments require authorized people outside the team?
+38. How do you log backlog scope changes without destroying pilot interpretability?
+39. In the case study, why did conditionally picking Team A not mean Teams B/C were inferior?
+40. Why are contract and environment waits organizational learning data rather than individual skill flaws?
+41. Which caveats apply when baseline is 24 days and post-pilot is 16 days?
+42. What parts of a pilot transfer to other teams without copying all ceremonies?
+43. Why shouldn't a successful pilot impose Scrum on an incident-heavy ops team?
+44. When should you run a second pilot instead of scaling broadly right away?
+45. Why does closing a pilot still need an owner for open outcomes and commitments?
+46. How can you tell an experiment tackles systemic barriers instead of polishing dashboards?
+47. If reported bug counts drop, what causes besides better quality must be checked?
+48. Why are story points/velocity invalid for comparing productivity across teams?
+49. Which measures protect sustainable pace for pilot teams?
+50. Under what conditions can an organization conclude **a pilot produced actionable learning** even if its initial hypothesis was disproven?
 
-**Ghi nhớ:** **Lựa chọn nhóm thí điểm Agile không phải tìm nơi dễ làm báo cáo thành công nhất.** Hãy bắt đầu bằng vấn đề người dùng và rào cản dòng giá trị, chọn nhóm có công việc thật, đủ quyền, năng lực chất lượng, sự hỗ trợ và tính đại diện có chủ đích. Giới hạn pilot vào **lát cắt có giá trị và một gói thay đổi cách làm có cơ chế rõ**, đặt giả thuyết có thể sai, baseline, outcome, flow metrics và **guardrails an toàn/bền vững**. Áp dụng Scrum, Kanban, XP theo loại công việc; giữ quyền tự quản, kiểm tra Increment và phản hồi người dùng qua các vòng ngắn; cho phép thay đổi khi có bằng chứng mà vẫn ghi lý do. Sau thí điểm, **mở rộng những cơ chế hữu ích trong điều kiện phù hợp**, không ép mọi nhóm nhận một bộ nghi thức giống nhau. Một pilot đáng giá khi nó giúp tổ chức **học nhanh hơn, giao giá trị đáng tin cậy hơn và đưa ra quyết định tốt hơn về bước chuyển đổi tiếp theo**, kể cả khi kết quả ban đầu không như kỳ vọng.
+**Takeaway:** **Selecting Agile pilot teams is not about finding the easiest win to report.** Start with user problems and value-stream barriers, choose teams with real work, sufficient authority, quality capability, sponsorship, and intentional representativeness. Bound the pilot to **a valuable slice and a coherent bundle of mechanism-backed practice changes**, state falsifiable hypotheses, baselines, outcomes, flow metrics, and **safety/sustainability guardrails**. Match Scrum, Kanban, and XP to the work type; preserve self-management while inspecting Increments and user feedback in short loops; adapt on evidence and log reasons. Afterward, **scale helpful mechanisms where prerequisites fit**, never forcing uniform ceremonies onto every team. A pilot succeeds when it helps the organization **learn faster, deliver value more reliably, and make sounder decisions about the next step**, even when early results challenge expectations.

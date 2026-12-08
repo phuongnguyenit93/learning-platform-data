@@ -1,127 +1,127 @@
-# Chạy nhiều Tomcat sau bộ cân bằng tải
+# Running Multiple Tomcats Behind a Load Balancer
 
-Một instance Apache Tomcat có thể phục vụ nhiều ứng dụng web Java, nhưng khi cần tăng throughput, giảm tác động bảo trì hoặc chịu được lỗi một node, chúng ta thường triển khai **nhiều Tomcat instances phía sau một bộ cân bằng tải** (load balancer — LB). Mô hình này không chỉ là thêm hai địa chỉ IP vào cấu hình proxy. Hệ thống còn phải quyết định: request nào đến node nào, session của người dùng nằm ở đâu, khi node lỗi thì dữ liệu nào còn lại, khi rolling deploy làm sao không ngắt request đang chạy, ai kiểm tra sức khỏe node và địa chỉ/HTTPS ban đầu được truyền đến Servlet như thế nào.
+A single Apache Tomcat instance can serve multiple Java web applications, but when you need higher throughput, reduced maintenance impact, or resilience against a single-node failure, you typically deploy **multiple Tomcat instances behind a load balancer (LB)**. This pattern is more than adding two IP addresses to a proxy config. The system must also decide: which request goes to which node, where user sessions live, what data survives when a node fails, how rolling deployments avoid interrupting in-flight requests, who checks node health, and how the original client address/HTTPS scheme reaches the Servlet.
 
-Bài học thuộc chương **Cụm và tính sẵn sàng** của module Apache Tomcat: kiến trúc servlet container, connector, triển khai WAR, session, TLS, logging, giám sát và vận hành production. Nội dung hướng tới Tomcat 11 chạy trên Java 17+ cùng các reverse proxy/LB như HAProxy, NGINX, Apache httpd hoặc thiết bị/cloud LB có chức năng tương đương. Một số ví dụ dùng IP riêng và domain `app.example.test` để minh họa; **không sử dụng chúng như cấu hình production đã được harden hoàn chỉnh**.
+This lesson belongs to the **Clustering and Availability** chapter of the Apache Tomcat module: servlet container architecture, connectors, WAR deployment, sessions, TLS, logging, monitoring, and production operations. The content targets Tomcat 11 running on Java 17+ alongside reverse proxies/LBs such as HAProxy, NGINX, Apache httpd, or equivalent hardware/cloud LBs. Several examples use private IPs and the domain `app.example.test` for illustration; **do not use them as fully hardened production configurations**.
 
-Điều quan trọng nhất: **cân bằng tải (load balancing), độ sẵn sàng cao (high availability), session affinity và session replication là bốn vấn đề khác nhau**. Thêm hai Tomcat có thể tăng năng lực xử lý; chỉ khi health checks, failure routing, session strategy, dependency availability, rollout và giám sát được thiết kế đúng thì mô hình mới đạt mức availability mong muốn.
+Most importantly: **load balancing, high availability, session affinity, and session replication are four distinct concerns**. Adding two Tomcats can increase processing capacity; only when health checks, failure routing, session strategy, dependency availability, rollouts, and monitoring are properly designed does the architecture achieve the desired availability.
 
-## 1. Kiến trúc hai Tomcat sau một load balancer
+## 1. Architecture of Two Tomcats Behind a Load Balancer
 
 ~~~mermaid
 flowchart TD
-    U["Trình duyệt / API clients"] --> DNS["DNS: app.example.test"]
+    U["Browsers / API clients"] --> DNS["DNS: app.example.test"]
     DNS --> LB["Load balancer / reverse proxy<br/>TLS + routing + health checks"]
-    LB -->|"HTTP hoặc HTTPS nội bộ"| A["Tomcat A: 10.20.0.11:8080"]
-    LB -->|"HTTP hoặc HTTPS nội bộ"| B["Tomcat B: 10.20.0.12:8080"]
+    LB -->|"Internal HTTP or HTTPS"| A["Tomcat A: 10.20.0.11:8080"]
+    LB -->|"Internal HTTP or HTTPS"| B["Tomcat B: 10.20.0.12:8080"]
     A --> DB[("Database")]
     B --> DB
-    A --> S[("Shared sessions / cache / broker nếu cần")]
+    A --> S[("Shared sessions / cache / broker if needed")]
     B --> S
     A -.-> OBS["Metrics + logs + tracing"]
     B -.-> OBS
     LB -.-> OBS
 ~~~
 
-Luồng chuẩn:
+Standard flow:
 
-1. Client kết nối tới một địa chỉ công khai duy nhất, ví dụ `https://app.example.test`.
-2. LB chấm dứt TLS hoặc chuyển tiếp TCP/TLS đến backend theo kiến trúc.
-3. LB chọn một backend **healthy/ready** dựa trên thuật toán phân phối và chính sách affinity.
-4. Tomcat xử lý Servlet/Filter, session, JDBC/JNDI và trả response qua LB.
-5. LB ghi nhận lỗi, request latency, trạng thái pool; Tomcat cung cấp logs/JMX/app metrics.
-6. Khi node A không nhận request mới được nữa, LB có thể định tuyến request kế tiếp sang B; **không có nghĩa session của A chắc chắn tồn tại trên B**.
+1. Clients connect to a single public address, such as `https://app.example.test`.
+2. The LB terminates TLS or forwards TCP/TLS to backends according to the architecture.
+3. The LB selects a **healthy/ready** backend based on its distribution algorithm and affinity policy.
+4. Tomcat processes the Servlet/Filter, session, and JDBC/JNDI work and returns the response through the LB.
+5. The LB records errors, request latency, and pool status; Tomcat emits logs/JMX/app metrics.
+6. When node A can no longer accept new requests, the LB can route subsequent requests to B; **this does not guarantee that A's session exists on B**.
 
-### Các thành phần không tự động được Tomcat quản lý
+### Components Not Automatically Managed by Tomcat
 
-| Thành phần | Vai trò | Ai thường chịu trách nhiệm? |
+| Component | Role | Who Is Typically Responsible? |
 |---|---|---|
-| Public DNS, public VIP, TLS certificate | Một điểm vào ổn định | Network/platform/LB |
-| Routing request, health checks, sticky cookie | Phân phối và loại backend lỗi | LB |
-| Servlet container, WAR, HTTP Connector | Xử lý request | Mỗi Tomcat instance |
-| HttpSession storage | Giữ trạng thái người dùng | Tomcat Manager hoặc framework session |
-| Session replication | Di chuyển/bản sao trạng thái | Tomcat cluster hoặc external session system |
-| Database, files/uploads, cache, message broker | State nghiệp vụ dùng chung | Hệ thống bên ngoài Tomcat |
-| Deploy/rollback và node drain | Thay node có kiểm soát | CI/CD, orchestrator, vận hành |
-| Metrics, traces, incident alerts | Biết backend nào lỗi và vì sao | Observability stack |
+| Public DNS, public VIP, TLS certificate | Stable single entry point | Network/platform/LB |
+| Request routing, health checks, sticky cookies | Distributes traffic and removes failed backends | LB |
+| Servlet container, WAR, HTTP Connector | Processes requests | Each Tomcat instance |
+| `HttpSession` storage | Holds user state | Tomcat Manager or session framework |
+| Session replication | Propagates/replicates state | Tomcat cluster or external session system |
+| Database, files/uploads, cache, message broker | Shared business state | Systems external to Tomcat |
+| Deploy/rollback and node draining | Controlled node replacement | CI/CD, orchestrator, operations |
+| Metrics, traces, incident alerts | Identifies which backend failed and why | Observability stack |
 
-Nếu hai WAR giống nhau nhưng node A ghi file upload vào ổ đĩa cục bộ, node B **không tự thấy file đó**. Nếu job scheduler chạy trong cả hai JVM mà không có coordination, job có thể thực thi hai lần. Nếu một WebSocket đang nối node A, LB không thể tự chuyển kết nối đó đang mở sang B mà vẫn bảo toàn socket. Những vấn đề này phải được giải quyết theo từng tầng.
+If both WARs are identical yet node A writes uploaded files to local disk, node B **does not automatically see those files**. If a job scheduler runs inside both JVMs without coordination, jobs may execute twice. If a WebSocket is connected to node A, the LB cannot automatically migrate that open connection to B while keeping the socket alive. These issues must be solved at each respective layer.
 
-## 2. L4 và L7 load balancing: chọn theo nhu cầu
+## 2. L4 vs. L7 Load Balancing: Choosing Based on Needs
 
-Một LB tầng 4 (L4) thường đưa quyết định dựa trên TCP/UDP metadata và kết nối; LB tầng 7 (L7) hiểu HTTP request, host, path, cookie và status.
+A Layer 4 (L4) LB typically makes decisions based on TCP/UDP metadata and connections; a Layer 7 (L7) LB understands HTTP requests, hosts, paths, cookies, and status codes.
 
-| Tiêu chí | L4 TCP | L7 HTTP/HTTPS |
+| Criterion | L4 TCP | L7 HTTP/HTTPS |
 |---|---|---|
-| Cơ sở routing | IP/port, kết nối, flow hash | Host/path/header/cookie/method và backend health |
-| TLS | Có thể pass-through hoặc terminate nếu LB hỗ trợ | Thường terminate TLS để xem HTTP |
-| Cookie-based affinity | Không có ở kiểu TCP thuần | Có thể đặt/đọc affinity cookie |
-| HTTP path health check | Tùy thiết bị; không mặc định từ TCP-only | Hỗ trợ trực tiếp |
-| HTTP/2/WebSocket | Chuyển luồng TCP hoặc proxy-aware tùy sản phẩm | Phải xử lý protocol/Upgrade/tunnel đúng |
-| Client IP tại Tomcat | Có thể thấy trực tiếp hoặc chỉ LB IP | Thường cần forwarded header/PROXY protocol phù hợp |
-| Lợi thế | Đơn giản, ít phụ thuộc HTTP semantics | Policy, observability, routing tinh |
+| Routing basis | IP/port, connections, flow hash | Host/path/header/cookie/method and backend health |
+| TLS | Can pass through or terminate if LB supports it | Usually terminates TLS to inspect HTTP |
+| Cookie-based affinity | Not available in pure TCP mode | Can insert/read affinity cookies |
+| HTTP path health checks | Appliance-dependent; not default in TCP-only | Directly supported |
+| HTTP/2/WebSocket | Forwards TCP streams or proxy-aware depending on product | Must handle protocol/Upgrade/tunneling properly |
+| Client IP at Tomcat | May see directly or only LB IP | Usually needs forwarded headers / PROXY protocol |
+| Advantage | Simple, minimal HTTP semantics dependency | Fine-grained policy, observability, routing |
 
-**Kết nối TCP thành công không đồng nghĩa application sẵn sàng.** Một Tomcat có thể nhận SYN và trả HTTP 500 cho mọi endpoint do DB pool chưa initialized. LB L7 nên kiểm tra một endpoint readiness đã xác minh đúng tình trạng cần phục vụ.
+**A successful TCP connection does not mean the application is ready.** Tomcat might accept a SYN and return HTTP 500 on every endpoint because its DB pool is uninitialized. An L7 LB should probe a readiness endpoint that verifies the actual required serving state.
 
-### Các thuật toán phân phối
+### Distribution Algorithms
 
-- **Round robin:** luân phiên request/connection; phù hợp node gần tương đương, nhưng không biết session size hay thời gian request.
-- **Least connections / least outstanding requests:** ưu tiên node có ít kết nối/request đang xử lý, hữu ích khi request duration thay đổi; phải hiểu HTTP/2 và WebSocket làm số kết nối không tương đương số request.
-- **Weighted distribution:** node mạnh nhận nhiều hơn; cần đo thật throughput/CPU/memory và capacity.
-- **Consistent hash:** ổn định mapping theo key khi topology thay đổi phần nào, nhưng không thay shared state hay bảo đảm session tồn tại trên node mới.
-- **Sticky session:** route cùng client/session về cùng backend trong thời gian thích hợp; là chính sách affinity, có thể phối hợp một thuật toán phân phối ban đầu.
+- **Round robin:** alternates requests/connections; works well for roughly equal nodes, but ignores session size or request duration.
+- **Least connections / least outstanding requests:** favors nodes with fewer active connections/requests, useful when request durations vary; be aware that HTTP/2 and WebSocket make connection counts unequal to request counts.
+- **Weighted distribution:** stronger nodes take more traffic; requires measuring actual throughput/CPU/memory and capacity.
+- **Consistent hash:** stabilizes key-to-node mapping across partial topology changes, but does not replace shared state or guarantee a session exists on a new node.
+- **Sticky session:** routes the same client/session to the same backend for an appropriate duration; it is an affinity policy that can pair with an initial distribution algorithm.
 
-Không có thuật toán đúng cho mọi workload. Nên đo RPS, request duration, kết nối lâu, session distribution và CPU/GC theo từng node trước khi quyết định.
+No single algorithm fits every workload. Measure per-node RPS, request duration, long-lived connections, session distribution, and CPU/GC before deciding.
 
-## 3. Định nghĩa availability và failure domain trước khi cấu hình
+## 3. Defining Availability and Failure Domains Before Configuring
 
-Hai backend trong cùng một VM hoặc cùng một host vật lý vẫn có điểm lỗi chung. Hai Tomcat ở hai availability zones nhưng cùng một database đơn có thể cùng chết khi database mất. Một LB duy nhất không có HA có thể trở thành single point of failure.
+Two backends inside the same VM or on the same physical host still share a common point of failure. Two Tomcats in two availability zones sharing one single database can both fail when the database goes down. A single non-HA LB can become a single point of failure.
 
-| Tình huống | Hai Tomcat giúp gì? | Cần thêm gì? |
+| Scenario | How Two Tomcats Help | What Else Is Needed |
 |---|---|---|
-| Một JVM crash | LB bỏ node lỗi, node khác phục vụ request mới | Health detection, session policy, capacity |
-| Một host hỏng | Chỉ hữu ích khi hai Tomcat ở hai hosts/failure domains | Hạ tầng mạng/host độc lập |
-| LB process/host hỏng | Backend vẫn khỏe nhưng không thể nhận traffic | LB có HA, managed LB hoặc failover VIP |
-| DB hỏng | Cả hai app có thể lỗi | DB HA và dependency resilience |
-| WAR mới có bug trên mọi node | Nhiều node cùng lỗi | Canary, staged rollout, rollback |
-| Nhà mạng/AZ lỗi | Tùy topology | Multi-AZ, network routing, quorum/consistency |
-| Session chỉ ở node A | B phục vụ request nhưng user có thể mất phiên | Sticky + session replication/shared store hoặc chấp nhận re-login |
+| One JVM crashes | LB removes failed node; other serves new requests | Health detection, session policy, capacity |
+| One host fails | Only helps if the two Tomcats are on separate hosts/failure domains | Independent host/network infrastructure |
+| LB process/host fails | Backends are healthy but unreachable | HA LB, managed LB, or failover VIP |
+| DB fails | Both apps may fail | DB HA and dependency resilience |
+| New WAR has a bug on all nodes | Multiple nodes fail together | Canary, staged rollout, rollback |
+| ISP/AZ outage | Depends on topology | Multi-AZ, network routing, quorum/consistency |
+| Session only on node A | B serves requests but users may lose sessions | Sticky + session replication/shared store, or accept re-login |
 
-Mô hình availability thực tế cần đặt mục tiêu, ví dụ SLO 99,9%/99,95%, **RTO** (thời gian khôi phục) và **RPO** (mức mất dữ liệu chấp nhận được). RPO cho giỏ hàng, draft form và thao tác thanh toán có thể khác nhau. Không thể khẳng định “zero downtime” chỉ bằng cách bật round-robin.
+A realistic availability model requires explicit targets, such as a 99.9%/99.95% SLO, **RTO** (recovery time), and **RPO** (acceptable data loss). RPO for a shopping cart, draft form, and payment operation may differ. You cannot claim "zero downtime" simply by enabling round-robin.
 
-### Một nguyên tắc capacity đơn giản: N-1
+### A Simple Capacity Rule: N-1
 
-Khi cần chịu lỗi một node, hãy tính công suất tại trạng thái còn **N-1 node**:
+When designing to survive a single-node failure, calculate capacity with **N-1 nodes** remaining:
 
 \[
 \text{Peak request load}
 \leq (N-1)\times \text{safe sustainable load per node}
 \]
 
-Đây là giới hạn lý tưởng cho các node đồng đều, không tính affinity skew, long-lived connections, GC và downstream bottleneck.
+This is an ideal bound for uniform nodes, excluding affinity skew, long-lived connections, GC pauses, and downstream bottlenecks.
 
-Ví dụ ba node, mỗi node đã load-test chịu **400 RPS ổn định** dưới SLO, peak là **600 RPS**. Sau khi một node mất, hai node còn lại chia khoảng 300 RPS/node (75% safe capacity), có headroom giả định. Nếu peak lại là 900 RPS thì hai node chỉ đủ 800 RPS và không đạt yêu cầu. Đừng dùng throughput đo trong điều kiện lý tưởng làm safe capacity nếu chưa kiểm tra p99/errors.
+For example, with three nodes, each load-tested to **400 stable RPS** under SLO and a peak of **600 RPS**: after losing one node, the remaining two nodes split roughly 300 RPS/node (75% of safe capacity), leaving hypothetical headroom. If the peak were 900 RPS instead, two nodes only provide 800 RPS and fall short. Never treat throughput measured under ideal conditions as safe capacity without checking p99 and errors.
 
-## 4. Health check: liveness khác readiness
+## 4. Health Checks: Liveness vs. Readiness
 
-LB phải biết **khi nào gửi traffic đến từng instance**. Có hai loại health thường bị nhầm:
+The LB must know **when to send traffic to each instance**. Two health concepts are frequently confused:
 
-- **Liveness:** process/JVM còn hoạt động đủ để supervisor cân nhắc giữ hay restart?
-- **Readiness:** instance **hiện có thể nhận request mới** theo hợp đồng của ứng dụng hay chưa?
+- **Liveness:** Is the process/JVM alive enough for the supervisor to keep it running rather than restarting it?
+- **Readiness:** Can the instance **currently accept new requests** according to the application's contract?
 
-Một TCP health check chỉ xác nhận Connector lắng nghe. Một HTTP `GET /internal/ready` có thể phản ánh Context đã khởi động, cấu hình đã nạp, trạng thái drain, và những dependencies thiết yếu. Nhưng nếu endpoint gọi database đắt tiền mỗi 2 giây, chính health checker sẽ tạo áp lực.
+A TCP health check only confirms the Connector is listening. An HTTP `GET /internal/ready` can reflect that the Context has started, config is loaded, drain state is clear, and critical dependencies are reachable. However, if that endpoint runs an expensive database query every 2 seconds, the health checker itself creates load pressure.
 
-### Những yêu cầu cho endpoint readiness
+### Requirements for a Readiness Endpoint
 
-1. Trả **200** khi node sẵn sàng theo policy, trả **503** khi không nhận request mới.
-2. Không tạo `HttpSession`; không login, không ghi DB hoặc tạo dữ liệu.
-3. Rẻ, idempotent, timeout ngắn và chỉ truy cập được từ LB/monitoring network.
-4. Không làm lộ secret, cấu hình nhạy cảm hoặc danh sách endpoints nội bộ.
-5. Không tự báo healthy chỉ vì Java process còn sống nếu WAR chưa deploy hoặc dependency thiết yếu hỏng.
-6. Có cách chuyển `ready=false` trước rolling restart để ngừng nhận lưu lượng mới.
-7. Không coi một lần fail ngẫu nhiên là node chết ngay: cấu hình rise/fall/timeout hợp lý.
+1. Return **200** when the node is ready per policy, and **503** when it should not accept new requests.
+2. Do not create an `HttpSession`; do not perform logins, DB writes, or data creation.
+3. Keep it cheap, idempotent, short-timeout, and accessible only from the LB/monitoring network.
+4. Do not leak secrets, sensitive configuration, or internal endpoint lists.
+5. Do not report healthy simply because the Java process is alive if the WAR failed to deploy or a critical dependency is broken.
+6. Provide a way to flip `ready=false` before a rolling restart to stop new traffic.
+7. Do not treat a single random failure as a dead node immediately: configure sensible rise/fall/timeout thresholds.
 
-### Servlet readiness tối giản
+### Minimal Readiness Servlet
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -143,90 +143,90 @@ public class ReadinessServlet extends HttpServlet {
 }
 ~~~
 
-**Đây chỉ là minh họa contract.** Ứng dụng phải cung cấp lifecycle quản lý thuộc tính `ready`, đặt `true` sau khi khởi tạo xong, đưa về `false` trước khi drain; nếu không đặt thì ví dụ trả 503 liên tục. Trong một nền tảng có readiness endpoint/framework sẵn, ưu tiên dùng endpoint đã được quản lý, có bảo mật và độ tin cậy phù hợp.
+**This illustrates only the contract.** The application must supply lifecycle management for the `ready` attribute, setting it to `true` after initialization completes and resetting it to `false` before draining; otherwise this example continuously returns 503. Where a platform or framework already provides a managed readiness endpoint with proper security and reliability, prefer using that.
 
-### Đừng để một dependency không thiết yếu làm mọi node bị loại
+### Do Not Let a Non-Critical Dependency Drop Every Node
 
-Nếu tính năng gửi email bị lỗi, app có thể vẫn phục vụ trang tra cứu. Readiness nên chỉ thất bại khi node **không thể đáp ứng traffic đang được LB gửi đến**, còn các dependency không thiết yếu nên có degraded metric/alert riêng. Ngược lại, nếu mọi request cần DB và DB không khả dụng, readiness từ chối traffic có thể đúng nhưng sẽ dẫn tới **toàn bộ backend bị unhealthy**; phải có policy response ở LB và runbook dependency outage.
+If an email-sending feature breaks, the app may still serve catalog lookups. Readiness should only fail when the node **cannot serve the traffic the LB sends to it**, while non-critical dependencies should emit separate degraded metrics/alerts. Conversely, if every request requires the DB and the DB is unavailable, readiness rejecting traffic may be accurate, yet it will cause **all backends to go unhealthy**; you need an LB fallback policy and a dependency outage runbook.
 
-## 5. Sticky sessions là affinity, không phải sao chép session
+## 5. Sticky Sessions Are Affinity, Not Session Replication
 
-Với `StandardManager` giữ `HttpSession` trong heap của Tomcat A, những request cùng user nên quay lại A để đọc đúng attributes. LB có thể sử dụng affinity cookie hoặc route suffix. Nếu routing ngẫu nhiên:
+With `StandardManager` keeping `HttpSession` in Tomcat A's heap, requests from the same user should return to A to read the right attributes. The LB can use an affinity cookie or route suffix. With random routing:
 
 ~~~text
 Request 1: Browser -> LB -> Tomcat A
-           A tạo HttpSession S123 với cart=2 items
+           A creates HttpSession S123 with cart=2 items
 
 Request 2: Browser -> LB -> Tomcat B
-           B không biết S123; app có thể xem như session mới
+           B does not know S123; app may treat it as a new session
 ~~~
 
-**Sticky session** làm giảm vấn đề ở **bình thường**, nhưng khi Tomcat A chết, LB phải chuyển request sang B và session S123 có thể không tồn tại. Kết quả: người dùng bị logout, mất giỏ hàng/draft hoặc app tạo session mới, tùy cách xây dựng.
+**Sticky sessions** mitigate this during **normal operation**, but when Tomcat A crashes, the LB must fail requests over to B where session S123 may not exist. As a result, users get logged out, lose their cart/draft, or get a fresh session, depending on application logic.
 
-### Hai loại affinity cookie dễ nhầm
+### Two Easily Confused Affinity Cookies
 
-1. **Cookie do LB tạo:** ví dụ `TOMCAT_ROUTE=a`, giúp proxy nhớ backend. Không phải `HttpSession` và không chứa session attributes.
-2. **`JSESSIONID` do Tomcat tạo:** định danh session của webapp. Nếu cấu hình `Engine.jvmRoute`, Tomcat có thể tạo session ID có suffix route như `<random>.nodeA`, để các LB hỗ trợ route-aware routing (như mod_jk) nhận ra backend.
+1. **LB-issued cookie:** e.g., `TOMCAT_ROUTE=a`, helping the proxy remember the backend. It is not an `HttpSession` and carries no session attributes.
+2. **Tomcat-issued `JSESSIONID`:** identifies the webapp session. If `Engine.jvmRoute` is configured, Tomcat can generate session IDs with a route suffix like `<random>.nodeA` so route-aware LBs (such as `mod_jk`) recognize the backend.
 
-Nếu HAProxy ví dụ trong bài dùng một cookie `TOMCAT_ROUTE` riêng, **không bắt buộc** đặt `jvmRoute` để HAProxy hiểu cookie đó. Ngược lại, đặt `jvmRoute` một mình **không khiến mọi LB tự phân tích JSESSIONID suffix**. Phải chọn một chiến lược rõ ràng và kiểm chứng với LB thực tế.
+If the HAProxy example in this lesson uses a dedicated `TOMCAT_ROUTE` cookie, setting `jvmRoute` is **not required** for HAProxy to understand that cookie. Conversely, setting `jvmRoute` alone **does not make every LB automatically parse the `JSESSIONID` suffix**. Choose one clear strategy and verify it against your actual LB.
 
-### Khi nào không cần sticky?
+### When Is Sticky Routing Unnecessary?
 
-Khi API thực sự stateless hoặc session/auth state nằm ở shared store với consistency phù hợp, LB có thể phân phối request linh hoạt. Tuy nhiên, phải kiểm tra:
+When an API is truly stateless or session/auth state resides in a shared store with suitable consistency, the LB can distribute requests freely. Still, check:
 
-- Security state, CSRF, OAuth authorization flow, session fixation protection.
-- Cache local và background jobs có khác nhau giữa nodes không.
-- File upload/draft và WebSocket subscriptions có state local không.
-- Mỗi node đã deploy cùng WAR/schema/config và cùng logic signing/keys chưa.
+- Security state, CSRF, OAuth authorization flows, and session fixation protection.
+- Whether local caches and background jobs differ across nodes.
+- Whether file uploads/drafts and WebSocket subscriptions hold local state.
+- Whether every node has the same WAR/schema/config and identical signing logic/keys deployed.
 
-Stateless HTTP không tự giải quyết WebSocket connection affinity trong **thời gian socket đang mở**, và không tự bảo đảm background jobs không chạy hai lần.
+Stateless HTTP does not automatically solve WebSocket connection affinity **while the socket is open**, nor does it guarantee background jobs will not run twice.
 
-## 6. Engine.jvmRoute và session route suffix
+## 6. `Engine.jvmRoute` and Session Route Suffixes
 
-Tomcat cho phép đặt `jvmRoute` ở `Engine` để tạo session ID có route suffix khi dùng cơ chế LB dựa trên `JSESSIONID`:
+Tomcat allows setting `jvmRoute` on `Engine` to append a route suffix to session IDs when using a `JSESSIONID`-based LB mechanism:
 
 ~~~xml
-<!-- Fragment trong server.xml của Tomcat A, không phải cả file. -->
+<!-- Fragment in Tomcat A's server.xml, not the entire file. -->
 <Engine name="Catalina"
         defaultHost="localhost"
         jvmRoute="nodeA">
-    <!-- Host, Realm, Valve... của A -->
+    <!-- A's Host, Realm, Valves... -->
 </Engine>
 ~~~
 
-Trên Tomcat B, dùng `jvmRoute="nodeB"`. **Mỗi node phải có route ID riêng** trong cùng pool; ID của Tomcat phải khớp cấu hình worker của một LB hiểu route (ví dụ mod_jk). Không dùng cùng `jvmRoute` trên cả hai node.
+On Tomcat B, use `jvmRoute="nodeB"`. **Each node must have a unique route ID** within the pool; Tomcat's ID must match the worker config of a route-aware LB (e.g., `mod_jk`). Never reuse the same `jvmRoute` on both nodes.
 
 ~~~text
 JSESSIONID=5D8F...nodeA
-                \______/ route suffix (minh họa)
+                \______/ route suffix (illustrative)
 ~~~
 
-Trong thực tế session ID chứa thành phần ngẫu nhiên bí mật, không nên ghi toàn bộ ID vào access log hoặc sử dụng session ID làm username. Route suffix chỉ giúp LB xác định backend, không phải token xác thực cho hệ thống phía sau.
+In practice, the session ID contains a secret random component; never log the full ID in access logs or treat the session ID as a username. The route suffix only helps the LB pick a backend—it is not an authentication token for backend systems.
 
-### Failover và JvmRouteBinderValve
+### Failover and `JvmRouteBinderValve`
 
-Trong mô hình Tomcat cluster + mod_jk có session replication, `JvmRouteBinderValve` có thể giúp rewrite route suffix khi session của một node lỗi chuyển sang node còn sống. Kịch bản này **chỉ có ý nghĩa khi B đã có/khôi phục được session state**, và cách cấu hình valve phải phù hợp với cluster. Nó không tự tạo replica hay làm cookie của mọi loại LB chuyển route.
+In a Tomcat cluster + `mod_jk` setup with session replication, `JvmRouteBinderValve` can help rewrite the route suffix when a failed node's session is served by a surviving node. This scenario **only makes sense if B already has or can recover the session state**, and the valve configuration matches the cluster. It does not create replicas on its own or switch every kind of LB's own cookie.
 
-Tomcat 11 có tài liệu riêng về cách dùng `JvmRouteBinderValve` với mod_jk. Với HAProxy cookie riêng, cần làm theo cơ chế health/affinity failover của HAProxy chứ không tự mặc định valve mod_jk sẽ giải quyết tất cả.
+Tomcat 11 documents specific usage of `JvmRouteBinderValve` with `mod_jk`. With a separate HAProxy cookie, follow HAProxy's health/affinity failover mechanics rather than assuming the `mod_jk` valve handles everything.
 
-## 7. Các chiến lược HttpSession khi có nhiều node
+## 7. `HttpSession` Strategies Across Multiple Nodes
 
-| Chiến lược | Khi node A chết, B có state? | Chi phí chính | Trường hợp dùng |
+| Strategy | When Node A Dies, Does B Have State? | Primary Cost | Use Case |
 |---|---|---|---|
-| **Stateless** (không server-side HttpSession cần duy trì) | State nghiệp vụ nằm ngoài node hoặc client xác thực lại | External store/token design | API, service có state ngoài JVM |
-| **Sticky + local StandardManager** | **Không**, trừ state từ nguồn khác | Re-login và mất session khi failover | Ứng dụng chấp nhận session loss |
-| **Tomcat DeltaManager** | Có thể, nếu replication đã hoàn tất và app `<distributable/>` đúng | All-to-all network + heap + serialization | Cụm nhỏ |
-| **Tomcat BackupManager** | Có thể, nếu primary/backup và failover đúng | Một backup per session, membership/consistency | Cụm cần giảm bản sao |
-| **PersistentManager + Store** | Phụ thuộc store, policy restore và failover design | Disk/DB latency, serialization, shared path/store | Có persistence yêu cầu rõ |
-| **External session system** (ví dụ framework tích hợp Redis) | Có thể, nếu store reachable và semantics đúng | Network, serialization, dependency HA | Scale ngang theo framework |
+| **Stateless** (no server-side `HttpSession` to maintain) | Business state lives outside the node or client re-authenticates | External store/token design | APIs, services with out-of-JVM state |
+| **Sticky + local `StandardManager`** | **No**, unless sourced elsewhere | Re-login and session loss on failover | Apps that tolerate session loss |
+| **Tomcat `DeltaManager`** | Possibly, if replication completed and app `<distributable/>` is valid | All-to-all network + heap + serialization | Small clusters |
+| **Tomcat `BackupManager`** | Possibly, if primary/backup and failover work properly | One backup per session, membership/consistency | Clusters needing fewer copies |
+| **`PersistentManager` + Store** | Depends on store, restore policy, and failover design | Disk/DB latency, serialization, shared path/store | Explicit persistence requirements |
+| **External session system** (e.g., framework Redis integration) | Possibly, if store is reachable and semantics hold | Network, serialization, dependency HA | Framework-driven horizontal scaling |
 
-Tomcat clustering **không tự động bật** chỉ vì có nhiều backend và sticky cookie. Muốn dùng session replication cần cấu hình cluster, Manager, application `<distributable/>`, các attributes có khả năng serializable và network membership/replication tin cậy.
+Tomcat clustering **is not automatically enabled** merely by having multiple backends and a sticky cookie. Using session replication requires configuring the cluster, Manager, `<distributable/>` on the application, serializable attributes, and reliable network membership/replication.
 
-**Một giao dịch nghiệp vụ quan trọng không nên chỉ tồn tại trong HttpSession.** Đơn hàng, số dư, payment state hoặc inventory phải có authoritative store và giao thức idempotency/concurrency phù hợp. Replication session không thay database transaction hoặc distributed consistency.
+**Critical business transactions should never live solely in `HttpSession`.** Orders, balances, payment states, or inventory must have an authoritative store and proper idempotency/concurrency protocols. Session replication does not replace database transactions or distributed consistency.
 
-## 8. Ví dụ HAProxy: hai backend, HTTPS, readiness và affinity
+## 8. HAProxy Example: Two Backends, HTTPS, Readiness, and Affinity
 
-HAProxy là một phương án L7 phổ biến. Ví dụ sau minh họa **TLS termination tại HAProxy**, hai Tomcat chạy HTTP trên mạng riêng, kiểm tra `GET /shop/internal/ready` và LB phát hành cookie affinity riêng. Các địa chỉ, đường dẫn certificate, tên backend và tên Context là **giả định**.
+HAProxy is a popular L7 option. The following example illustrates **TLS termination at HAProxy**, two Tomcats running HTTP on a private network, probing `GET /shop/internal/ready`, and the LB issuing its own affinity cookie. Addresses, certificate paths, backend names, and Context names are **hypothetical**.
 
 ~~~haproxy
 global
@@ -243,11 +243,11 @@ defaults
 frontend https_app
     bind :443 ssl crt /etc/haproxy/certs/app.example.test.pem
 
-    # Giới hạn Host header thay vì phản chiếu giá trị tùy ý.
+    # Restrict the Host header instead of reflecting arbitrary values.
     acl expected_host hdr(host) -i app.example.test
     http-request deny unless expected_host
 
-    # Không tin các forwarded headers do client tự gửi.
+    # Do not trust client-supplied forwarded headers.
     http-request del-header Forwarded
     http-request del-header X-Forwarded-For
     http-request del-header X-Forwarded-Proto
@@ -265,53 +265,53 @@ backend tomcat_pool
     http-check expect status 200
     default-server inter 2s fall 3 rise 2
 
-    # LB cookie khác với JSESSIONID của Tomcat.
+    # LB cookie distinct from Tomcat's JSESSIONID.
     cookie TOMCAT_ROUTE insert indirect nocache secure httponly
 
-    # Với kết nối WebSocket/tunnel, timeout riêng phải được kiểm thử.
+    # For WebSocket/tunnel connections, dedicated timeouts must be tested.
     timeout tunnel 1h
 
     server nodeA 10.20.0.11:8080 check cookie a
     server nodeB 10.20.0.12:8080 check cookie b
 ~~~
 
-### Mẫu trên thực sự làm gì?
+### What Does the Sample Above Actually Do?
 
-1. Client dùng TLS tới LB trên cổng 443; LB đọc HTTP request.
-2. LB chỉ cho một giá trị Host được phép (cần điều chỉnh nếu hợp lệ có hostname khác hoặc `:443`).
-3. LB loại các forwarded headers chưa tin rồi tự tạo từ nguồn đã xác định.
-4. Mỗi backend phải trả **200** tại readiness path; `fall 3` và `rise 2` điều tiết việc đánh dấu node down/up sau một số kết quả check.
-5. LB phân phối kết nối/request mới bằng round-robin, sau đó phát cookie `TOMCAT_ROUTE` giúp các request sau ưu tiên backend đã chọn.
-6. Nếu backend không sẵn sàng, LB chọn backend khác theo policy. **Cookie LB không sao chép HttpSession**.
+1. Clients connect over TLS to the LB on port 443; the LB parses HTTP requests.
+2. The LB allows only the permitted `Host` value (adjust if multiple valid hostnames or `:443` appear).
+3. The LB strips untrusted forwarded headers and generates them from verified sources.
+4. Each backend must return **200** on the readiness path; `fall 3` and `rise 2` govern marking a node down/up after consecutive check results.
+5. The LB distributes new connections/requests via round-robin, then issues the `TOMCAT_ROUTE` cookie so subsequent requests prefer the chosen backend.
+6. If a backend is not ready, the LB selects another backend per policy. **The LB cookie does not replicate `HttpSession`**.
 
-### Những phần phải bổ sung trước production
+### Additions Required Before Production
 
-- Có HA cho chính HAProxy (managed LB, active/passive hoặc phương án tương đương).
-- Giới hạn quản trị cổng 8080 bằng firewall/security group, chỉ cho traffic từ LB.
-- Nếu mạng LB → Tomcat không được tin cậy hoặc chính sách bắt buộc encryption in transit, dùng HTTPS backend/mTLS và xác minh certificate thay cho HTTP nội bộ.
-- Có TLS versions/cipher policy, certificate rotation, key protection, OCSP nếu theo tiêu chuẩn tổ chức.
-- Có `timeout http-keep-alive`, queue limits, maxconn/backend limits, retries/circuit breakers được kiểm thử với thực tế.
-- Xác nhận cookie affinity attributes/path/domain/SameSite theo browser và ứng dụng; `TOMCAT_ROUTE` không thay cookie session `JSESSIONID`.
-- Giới hạn quyền truy cập readiness URL tại network/LB. Trong một deployment có `/shop` là Context, health path phải tồn tại đúng đường.
-- Cần thiết kế access logging, metrics, status admin socket riêng và chính sách rate limiting/WAF.
-- Áp cấu hình qua pipeline với `haproxy -c -f <config>`, có rollback và kiểm thử failover. **Không chạy lệnh reload trên production chỉ từ ví dụ này.**
+- HA for HAProxy itself (managed LB, active/passive, or equivalent).
+- Restrict port 8080 with firewalls/security groups, allowing traffic only from the LB.
+- If the LB → Tomcat network is untrusted or policy mandates encryption in transit, use backend HTTPS/mTLS with certificate verification instead of plain internal HTTP.
+- TLS version/cipher policies, certificate rotation, key protection, and OCSP if required by organizational standards.
+- Tuned `timeout http-keep-alive`, queue limits, maxconn/backend limits, and tested retries/circuit breakers.
+- Verify affinity cookie attributes/path/domain/SameSite against browsers and the app; `TOMCAT_ROUTE` does not replace the `JSESSIONID` session cookie.
+- Restrict access to the readiness URL at the network/LB layer. In a deployment with `/shop` as the Context, the health path must exist at that exact path.
+- Design access logging, metrics, a restricted admin status socket, and rate limiting/WAF policies.
+- Apply changes through a pipeline with `haproxy -c -f <config>`, rollback support, and failover testing. **Never reload production directly from this example.**
 
-**Lưu ý:** ví dụ dùng HAProxy L7 với affinity cookie **riêng**. Nó không phụ thuộc Tomcat `Engine.jvmRoute`. Nếu triển khai với mod_jk/mod_proxy_balancer hoặc một cloud LB có cookie stickiness khác, cấu hình routing và failover phải bám đúng sản phẩm đó.
+**Note:** this example uses L7 HAProxy with a **dedicated** affinity cookie. It does not depend on Tomcat `Engine.jvmRoute`. If deploying with `mod_jk`/`mod_proxy_balancer` or a cloud LB with different cookie stickiness, routing and failover configuration must match that product.
 
-## 9. Tomcat nằm sau reverse proxy: nhận đúng HTTPS và client IP
+## 9. Tomcat Behind a Reverse Proxy: Seeing True HTTPS and Client IP
 
-Khi LB terminate TLS và kết nối HTTP tới Tomcat, Servlet có thể thấy:
+When the LB terminates TLS and connects to Tomcat over HTTP, Servlets may see:
 
 ~~~text
-request.getRemoteAddr()     = 10.20.0.10    (IP của LB)
+request.getRemoteAddr()     = 10.20.0.10    (LB's IP)
 request.getScheme()         = "http"
 request.isSecure()          = false
 request.getServerPort()     = 8080
 ~~~
 
-Trong khi URL public thật là `https://app.example.test/shop`. Nếu ứng dụng generate redirect, absolute URL hoặc kiểm tra `isSecure` dựa trên giá trị sai, sẽ gặp redirect loop, HTTP links trong trang HTTPS, cookie Secure policy sai, lỗi OAuth callback hoặc CSRF origin/scheme mismatches.
+Meanwhile, the true public URL is `https://app.example.test/shop`. If the application builds redirects, absolute URLs, or checks `isSecure` based on wrong values, you will hit redirect loops, HTTP links inside HTTPS pages, broken `Secure` cookie policies, OAuth callback errors, or CSRF origin/scheme mismatches.
 
-Tomcat hỗ trợ `RemoteIpValve` để suy ra thông tin request ban đầu từ **forwarded headers do proxy tin cậy thiết lập**. Ví dụ fragment `Engine` trên Tomcat A:
+Tomcat supports `RemoteIpValve` to derive original request metadata from **forwarded headers set by a trusted proxy**. Example `Engine` fragment on Tomcat A:
 
 ~~~xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -335,33 +335,33 @@ Tomcat hỗ trợ `RemoteIpValve` để suy ra thông tin request ban đầu t�
 </Engine>
 ~~~
 
-Đây **chỉ là fragment giải thích** chứ không thay thế `server.xml` đầy đủ; ở instance thật phải giữ cấu trúc Service/Engine/Host/Realm/Valve cần thiết và cấu hình port, Context đúng. Mạng `10.20.0.10/32` là IP LB giả định, **không** dùng nếu LB của bạn có nhiều egress IP hoặc proxy chain khác.
+This is **an explanatory fragment only** and does not replace a full `server.xml`; on a real instance, preserve the required Service/Engine/Host/Realm/Valve hierarchy and configure ports and Contexts properly. The `10.20.0.10/32` range is a hypothetical LB IP—**do not** use it if your LB has multiple egress IPs or a different proxy chain.
 
-### Vì sao không tin X-Forwarded-For trực tiếp?
+### Why Never Trust `X-Forwarded-For` Directly?
 
-Client HTTP có thể tự gửi `X-Forwarded-For: 127.0.0.1` hoặc `X-Forwarded-Proto: https`. Nếu Tomcat tin header bất kể TCP peer là ai, attacker có thể giả IP, làm sai access policy, rate limiting, audit hoặc redirect scheme.
+An HTTP client can forge `X-Forwarded-For: 127.0.0.1` or `X-Forwarded-Proto: https`. If Tomcat trusts headers regardless of who the TCP peer is, an attacker can spoof IPs, bypassing access policies, rate limits, audit logs, or scheme redirects.
 
-Điều kiện bắt buộc:
+Mandatory conditions:
 
-1. LB/edge **xóa hoặc ghi đè** forwarded headers do client cung cấp theo chính sách.
-2. Tomcat chỉ áp `RemoteIpValve` cho các proxy có peer IP nằm trong `internalProxies`/`trustedProxies` hợp lệ.
-3. Connector backend không mở trực tiếp cho Internet để client bypass LB.
-4. Không tin `X-Forwarded-Host`/`Forwarded` từ untrusted hops khi generate URL.
-5. Có test cho IPv4, IPv6, nhiều proxy hops và Host header có port.
-6. Khi dùng `RemoteIpValve` cùng `AccessLogValve`, `requestAttributesEnabled="true"` cần được kiểm tra ở access log để ghi đúng client IP đã xử lý.
+1. The LB/edge **strips or overwrites** client-supplied forwarded headers per policy.
+2. Tomcat applies `RemoteIpValve` only for proxies whose peer IP matches valid `internalProxies`/`trustedProxies`.
+3. Backend Connectors are not exposed directly to the Internet where clients could bypass the LB.
+4. Do not trust `X-Forwarded-Host`/`Forwarded` from untrusted hops when generating URLs.
+5. Test IPv4, IPv6, multi-hop proxies, and `Host` headers containing ports.
+6. When pairing `RemoteIpValve` with `AccessLogValve`, verify `requestAttributesEnabled="true"` in access logs to confirm the resolved client IP is recorded.
 
-Tomcat 11 có default `internalProxies` rộng cho nhiều private ranges; với môi trường có threat model cụ thể, nên cấu hình dải proxy chính xác chứ không mặc định mọi host ở mạng private đều là proxy đáng tin.
+Tomcat 11's default `internalProxies` broadly trusts many private ranges; in environments with specific threat models, configure exact proxy ranges rather than assuming every host on a private network is a trusted proxy.
 
-### proxyName/proxyPort khác RemoteIpValve
+### `proxyName`/`proxyPort` vs. `RemoteIpValve`
 
-`<Connector>` hỗ trợ `proxyName`, `proxyPort` và một số thiết lập về scheme/secure. Chúng có thể phù hợp với cấu hình proxy tĩnh, một public host/port, nhưng **không tự xử lý chain client IP** và có thể xung đột khi cùng Connector nhận nhiều public hosts hoặc có nhiều lớp TLS termination. Đừng đồng thời cấu hình nhiều nguồn “truth” về HTTPS/Host mà không có test về URL, redirect và cookie.
+`<Connector>` supports `proxyName`, `proxyPort`, and scheme/secure attributes. They can fit static single-host/port proxy setups, but **do not automatically process client IP chains** and can conflict when a single Connector serves multiple public hosts or multiple TLS termination layers. Never configure competing sources of "truth" for HTTPS/Host without testing URLs, redirects, and cookies.
 
-## 10. Cấu hình Connector và giới hạn mạng của mỗi Tomcat
+## 10. Connector Configuration and Network Limits on Each Tomcat
 
-Trên Tomcat A, Connector backend có thể dùng:
+On Tomcat A, the backend Connector can use:
 
 ~~~xml
-<!-- Fragment trong Service đang dùng. IP phải tồn tại trên node A. -->
+<!-- Fragment within the active Service. IP must exist on node A. -->
 <Connector address="10.20.0.11"
            port="8080"
            protocol="org.apache.coyote.http11.Http11NioProtocol"
@@ -370,16 +370,16 @@ Trên Tomcat A, Connector backend có thể dùng:
            maxConnections="8192" />
 ~~~
 
-Trên B thay `address` cho đúng interface `10.20.0.12`. Nếu process trong container không có IP này làm interface local, bind theo cơ chế container (thường `0.0.0.0` bên trong namespace) rồi hạn chế bằng NetworkPolicy/firewall/security group. **Không ràng buộc trực tiếp một IP mẫu không tồn tại trên host.**
+On B, change `address` to match interface `10.20.0.12`. If a containerized process lacks that IP as a local interface, bind as appropriate for the container (often `0.0.0.0` inside the namespace) and restrict access via NetworkPolicy/firewall/security groups. **Do not bind directly to a sample IP that does not exist on the host.**
 
-Đặt `maxThreads`/`maxConnections` theo tải, Servlet async, HTTP/2, DB pool và memory headroom. Nếu Connector dùng shared Executor, giá trị `maxThreads` trên Connector có thể không điều khiển pool thực tế như trường hợp default. Khi scale từ một lên nhiều node, DB pool tổng cũng tăng — phải kiểm tra số kết nối tối đa của database, tránh khiến hệ thống chung nghẽn.
+Set `maxThreads`/`maxConnections` based on load, Servlet async, HTTP/2, DB pool size, and memory headroom. If the Connector uses a shared Executor, `maxThreads` on the Connector may not control the actual pool as it does by default. Scaling from one to many nodes increases total DB pool connections—verify database `max_connections` to avoid saturating the shared backend.
 
-### Kiểm tra health qua đúng backend
+### Checking Health Against the Exact Backend
 
-Trong lab nội bộ, sau khi URL readiness đã tồn tại:
+In an internal lab, once the readiness URL exists:
 
 ~~~bash
-# Chỉ kiểm tra node test được phép; không bỏ qua TLS verification với public HTTPS.
+# Only probe authorized test nodes; never skip TLS verification on public HTTPS.
 curl -i --connect-timeout 2 --max-time 5 \
   -H 'Host: app.example.test' \
   http://10.20.0.11:8080/shop/internal/ready
@@ -389,139 +389,139 @@ curl -i --connect-timeout 2 --max-time 5 \
   http://10.20.0.12:8080/shop/internal/ready
 ~~~
 
-Hai node cần cùng route/Host/Context path, trừ khi routing được thiết kế khác có chủ đích. Khi backend URL trực tiếp trả 200 nhưng LB vẫn đánh dấu down, kiểm tra health request Host/method/path, firewall, timeout, TLS mode, proxy route, status 301/302 và response code expectation.
+Both nodes should share the same route/Host/Context path unless routing is intentionally asymmetric. When direct backend checks return 200 yet the LB still marks nodes down, inspect the health request Host/method/path, firewalls, timeouts, TLS mode, proxy route, 301/302 redirects, and expected status codes.
 
-## 11. Tomcat cluster replication: khi nào và cách bắt đầu
+## 11. Tomcat Cluster Replication: When and How to Start
 
-Tomcat có clustering module dựa trên Apache Tribes. Trong lab **cách ly, tin cậy** để quan sát behavior, tài liệu Tomcat mô tả cấu hình đơn giản:
+Tomcat includes a clustering module built on Apache Tribes. In an **isolated, trusted** lab to observe behavior, the Tomcat documentation shows a simple configuration:
 
 ~~~xml
-<!-- Cấu hình demo đơn giản, KHÔNG phải baseline production an toàn. -->
+<!-- Simple demo config, NOT a secure production baseline. -->
 <Cluster className="org.apache.catalina.ha.tcp.SimpleTcpCluster"/>
 ~~~
 
-Đặt trong `Engine` hoặc `Host` theo topology. Với cấu hình tối giản này, Tomcat thường dùng `DeltaManager` mặc định và **multicast discovery** — không hoạt động ở mọi cloud/Kubernetes network, và không an toàn nếu chạy trên mạng không tin cậy mà không có chính sách bảo vệ cluster traffic.
+Place this inside `Engine` or `Host` depending on topology. With this minimal setup, Tomcat typically defaults to `DeltaManager` and **multicast discovery** — which does not work on every cloud/Kubernetes network and is unsafe on untrusted networks lacking cluster traffic protection.
 
-Ứng dụng cần chỉ rõ rằng session có thể phân phối:
+The application must explicitly mark its sessions as distributable:
 
 ~~~xml
-<!-- Fragment trong WEB-INF/web.xml theo Jakarta Servlet 6.1 -->
+<!-- Fragment in WEB-INF/web.xml for Jakarta Servlet 6.1 -->
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
          version="6.1">
     <distributable/>
 </web-app>
 ~~~
 
-Đây chỉ là skeleton; trong ứng dụng thực tế, giữ nguyên những Servlet/Filter/Listener/security mappings của `web.xml` và bổ sung `<distributable/>` tại vị trí hợp lệ.
+This is only a skeleton; in real apps, keep existing Servlet/Filter/Listener/security mappings in `web.xml` and add `<distributable/>` in a valid location.
 
-### Điều kiện hoạt động
+### Operating Conditions
 
-- Các Tomcat nodes tương thích về version/module và deploy WAR/context tương thích.
-- Session attributes được lưu dưới dạng có thể serialize theo yêu cầu cluster manager.
-- Các node tìm thấy nhau bằng membership phù hợp (multicast hoặc static membership).
-- Replication ports, receiver bind address và advertised addresses phải hoạt động qua firewall.
-- Đồng bộ thời gian, tránh bất thường khi expiry/timeline/audit.
-- Có sticky routing để giảm request hopping, dù session replicated.
-- Security cho membership và replication traffic, không expose cluster service port ra Internet.
-- Kiểm thử mutable session attributes: cập nhật object bên trong mà không gọi `setAttribute` lại có thể không được phát hiện và replicate như kỳ vọng.
+- Tomcat nodes run compatible versions/modules and deploy compatible WARs/Contexts.
+- Session attributes are stored in serializable form per cluster manager requirements.
+- Nodes discover one another via appropriate membership (multicast or static membership).
+- Replication ports, receiver bind addresses, and advertised addresses must pass through firewalls.
+- Clocks are synchronized to prevent anomalies in expiry/timelines/audits.
+- Sticky routing is enabled to reduce request hopping, even when sessions are replicated.
+- Security protects membership and replication traffic; cluster service ports are never exposed to the Internet.
+- Test mutable session attributes: mutating an object internally without calling `setAttribute` again may not be detected and replicated as expected.
 
-### DeltaManager, BackupManager và external store
+### `DeltaManager`, `BackupManager`, and External Stores
 
-**DeltaManager** sao chép session deltas tới **mọi thành viên**. Thường phù hợp cụm nhỏ, đồng nhất; tài liệu Tomcat lưu ý không nên dùng all-to-all cho cụm lớn (khoảng trên bốn nodes). Với nhiều node, replication bandwidth và heap replicas tăng rất nhanh.
+**`DeltaManager`** replicates session deltas to **every member**. It usually suits small, homogeneous clusters; Tomcat documentation advises against all-to-all replication for large clusters (roughly above four nodes). With many nodes, replication bandwidth and replica heap grow rapidly.
 
-**BackupManager** lưu bản backup vào **một node** thay vì mọi node, biết node nào đã deploy Context tương ứng và thích hợp hơn khi cần giảm số replica. Nhưng nó vẫn phụ thuộc đúng membership, failover routing và bảo đảm consistency đã chọn.
+**`BackupManager`** stores a backup copy on **one node** rather than all nodes, knows which nodes have the corresponding Context deployed, and fits better when reducing replica counts. Still, it depends on accurate membership, failover routing, and the chosen consistency guarantees.
 
-**External session store** do framework quản lý có thể cho phép scale độc lập với Tomcat cluster, nhưng thêm điểm phụ thuộc network và store HA. Không vừa bật Tomcat replication vừa bật framework session replication độc lập trên cùng một logical session nếu chưa xác định rõ ownership.
+**An external session store** managed by a framework allows scaling independently of Tomcat clustering, but adds a network dependency and store HA requirements. Never enable both Tomcat replication and independent framework session replication on the same logical session without clear ownership.
 
-### Đồng bộ so với bất đồng bộ
+### Synchronous vs. Asynchronous
 
-| Replication mode | Chi phí | Rủi ro/giới hạn |
+| Replication Mode | Cost | Risk / Limitation |
 |---|---|---|
-| Sync/ack | Request có thể phải chờ replication acknowledgment | p99 latency tăng theo network/backup |
-| Async | Thường giảm request-path latency | RPO có thể lớn hơn 0 nếu node chết trước khi replica cập nhật |
+| Sync/ack | Request may wait for replication acknowledgment | p99 latency increases with network/backup latency |
+| Async | Typically lowers request-path latency | RPO may exceed 0 if node dies before replica updates |
 
-Ngay cả đồng bộ không tự biến HTTP session thành database transaction phân tán. Hai request đồng thời chỉnh cùng mutable attribute trên các node có thể race, và lưu trạng thái nghiệp vụ không có idempotency vẫn có lỗi. Hãy test login, cart, logout, failover và duplicate POST trước khi lựa chọn mode.
+Even synchronous mode does not turn HTTP sessions into distributed database transactions. Concurrent requests mutating the same attribute across nodes can race, and storing business state without idempotency remains error-prone. Test login, cart, logout, failover, and duplicate POSTs before selecting a mode.
 
-### Bảo vệ cluster channel
+### Protecting the Cluster Channel
 
-Tomcat cluster giả định mạng **đáng tin**. Sử dụng private LAN, VPN, IPsec hoặc TLS của channel theo tính năng/version hỗ trợ; cấu hình discovery/tin cậy phù hợp. **Không copy các ví dụ JMX hoặc cluster với `authenticate=false`/`ssl=false` vào mạng không tin cậy**. Tài liệu Tomcat cũng cảnh báo `EncryptInterceptor` là giải pháp cũ không còn được khuyến nghị; không xem nó thay thế một trusted network.
+Tomcat clustering assumes a **trusted network**. Use a private LAN, VPN, IPsec, or channel TLS per supported version/features; configure appropriate discovery/trust rules. **Never copy JMX or cluster examples with `authenticate=false`/`ssl=false` onto untrusted networks.** Tomcat documentation also warns that `EncryptInterceptor` is legacy and no longer recommended; do not treat it as a substitute for a trusted network.
 
-## 12. State ngoài HttpSession: những thứ dễ bỏ sót
+## 12. State Outside `HttpSession`: Things Easily Missed
 
-Một cluster có session replication vẫn có thể lỗi vì các loại state khác:
+A cluster with session replication can still fail due to other types of state:
 
-| State | Nếu lưu local trên A | Phương án thiết kế |
+| State | If Stored Locally on A | Design Solution |
 |---|---|---|
-| File upload, ảnh, report | B không thấy file hoặc thấy khác version | Object storage/shared store với ACL/quyền, atomic publish |
-| Local in-memory cache | Data có thể khác giữa A/B | Cache TTL + invalidation, distributed cache khi cần |
-| Scheduled jobs | Job có thể chạy **hai lần** | Leader election, distributed lock, singleton scheduler hoặc idempotent jobs |
-| Database schema migrations | Hai nodes cùng thay schema hoặc version lệch | Migration trước/cùng rollout theo backward compatibility |
-| WebSocket room membership | Chỉ nằm trong process A | Broker/pub-sub; reconnect và resubscribe trên B |
-| Per-node rate limit | Client có thể đổi backend để né limit | Shared counter/bucket hoặc bảo vệ tại LB/gateway |
-| Authentication/signing secrets | Node B không verify cookie/token do A phát | Secret distribution có kiểm soát/rotation đồng bộ |
-| JNDI DataSource config | Khác URL/pool/credential giữa A/B | Config management, secret store và validation |
-| Background message consumer | Duplicate processing khi scale replicas | Consumer-group/offset/idempotency và hợp đồng broker |
+| Uploaded files, images, reports | B cannot see the file or sees a different version | Object storage/shared store with ACLs/permissions, atomic publish |
+| Local in-memory cache | Data may diverge between A and B | Cache TTL + invalidation, distributed cache when needed |
+| Scheduled jobs | Job may run **twice** | Leader election, distributed lock, singleton scheduler, or idempotent jobs |
+| Database schema migrations | Two nodes alter schema together or version mismatch | Backward-compatible migrations ahead of/alongside rollout |
+| WebSocket room membership | Exists only in process A | Broker/pub-sub; reconnect and resubscribe on B |
+| Per-node rate limits | Clients switch backends to bypass limits | Shared counter/bucket or edge protection at LB/gateway |
+| Authentication/signing secrets | Node B cannot verify cookies/tokens issued by A | Controlled secret distribution/synchronized rotation |
+| JNDI DataSource config | Mismatched URL/pool/credentials between A/B | Config management, secret store, and validation |
+| Background message consumers | Duplicate processing when scaling replicas | Consumer groups/offsets/idempotency and broker contracts |
 
-**Nguyên tắc:** xác định owner của mỗi state (request, session, JVM, database, broker, object store); đừng gọi hệ thống “stateless” chỉ vì Controller không dùng `HttpSession` trong khi các thư viện vẫn giữ cache/lock/secret local quan trọng.
+**Principle:** identify the owner of every piece of state (request, session, JVM, database, broker, object store); never call a system "stateless" simply because Controllers skip `HttpSession` while libraries maintain critical local caches, locks, or secrets.
 
-## 13. TLS termination, cookie và bảo mật trong mô hình proxy
+## 13. TLS Termination, Cookies, and Security in a Proxy Architecture
 
-Một kết nối ngoài thường là `https://app.example.test`, nhưng backend có thể dùng HTTP nội bộ hoặc HTTPS re-encryption. Chọn theo threat model:
+External connections typically use `https://app.example.test`, while backends may use internal HTTP or HTTPS re-encryption. Choose according to your threat model:
 
-| Mô hình | Ưu điểm | Rủi ro/điểm kiểm tra |
+| Model | Advantage | Risk / Verification Point |
 |---|---|---|
-| TLS terminate tại LB, HTTP nội bộ | Đơn giản, giảm TLS cost trên node | Chỉ phù hợp nếu network path tin cậy và policy cho phép |
-| TLS terminate + TLS tới Tomcat | Bảo vệ traffic mỗi hop | Cần xác minh certificate, trust chain, SNI/mTLS và rotation |
-| TLS pass-through (L4) | Tomcat quản lý TLS trực tiếp | LB không thể dùng cookie/path-based HTTP routing nếu không giải mã |
+| Terminate TLS at LB, internal HTTP | Simple, offloads TLS cost from nodes | Only appropriate if network path is trusted and policy allows |
+| Terminate TLS + TLS to Tomcat | Protects traffic on every hop | Requires cert verification, trust chain, SNI/mTLS, and rotation |
+| TLS pass-through (L4) | Tomcat manages TLS directly | LB cannot perform cookie/path-based HTTP routing without decryption |
 
-Cookie `JSESSIONID` (nếu ứng dụng dùng HttpSession) và LB affinity cookie phải được cấu hình bảo vệ đúng mức: `Secure` khi public HTTPS, `HttpOnly` nếu không cần JavaScript đọc, `SameSite`/domain/path theo login/SSO flow, session ID rotation sau authentication, logout/invalidation và CSRF protection.
+`JSESSIONID` (if the app uses `HttpSession`) and LB affinity cookies must be properly secured: `Secure` over public HTTPS, `HttpOnly` when JavaScript access is unnecessary, `SameSite`/domain/path aligned with login/SSO flows, session ID rotation after authentication, logout/invalidation, and CSRF protection.
 
-### Chính sách mạng tối thiểu
+### Minimum Network Policy
 
-- Chỉ mở public 443 của LB; không public backend 8080, JMX, Manager, Host Manager hoặc AJP.
-- LB chỉ nói tới đúng backend IP/port; Tomcat chỉ chấp nhận từ mạng/hệ thống proxy được cấp phép.
-- Mọi forwarded headers do edge xác nhận, không dùng header từ client như bằng chứng IP/HTTPS.
-- Mã hóa traffic cluster replication và shared session store khi network không được tin cậy.
-- Không log toàn bộ `JSESSIONID`, Authorization hoặc secret trong proxy/Tomcat access logs.
-- Quản lý certificate, signing keys, CI credentials, backend service accounts riêng cho từng môi trường.
-- Bật rate limiting/bot controls phù hợp ở edge để một backend outage không thành traffic storm trên node còn lại.
+- Expose only public port 443 on the LB; never expose backend 8080, JMX, Manager, Host Manager, or AJP publicly.
+- LB talks only to designated backend IPs/ports; Tomcat accepts connections only from authorized proxy networks/systems.
+- All forwarded headers are validated at the edge; never accept client-sent headers as proof of IP/HTTPS.
+- Encrypt cluster replication and shared session store traffic whenever the network is untrusted.
+- Never log raw `JSESSIONID`, `Authorization`, or secrets in proxy/Tomcat access logs.
+- Isolate certificates, signing keys, CI credentials, and backend service accounts per environment.
+- Enable appropriate rate limiting/bot controls at the edge so one backend outage does not cascade into a traffic storm on surviving nodes.
 
-Tomcat Manager và Host Manager có quyền deploy/host management mạnh: chỉ mở chúng qua kênh quản trị riêng, không route `/manager/*` từ public virtual host chỉ vì backend chạy chung Connector.
+Tomcat Manager and Host Manager carry powerful deploy/host-management privileges: expose them only over a dedicated administrative channel, and never route `/manager/*` through a public virtual host just because the backend shares a Connector.
 
-## 14. HTTP keep-alive, HTTP/2, Servlet async và WebSocket
+## 14. HTTP Keep-Alive, HTTP/2, Servlet Async, and WebSocket
 
-Không phải mọi request đi qua LB có cùng tuổi thọ hoặc cùng cơ chế gắn backend.
+Not every request traversing the LB shares the same lifespan or backend binding semantics.
 
-### HTTP/1.1 keep-alive
+### HTTP/1.1 Keep-Alive
 
-LB có thể giữ kết nối giữa client ↔ LB và LB ↔ Tomcat để tái sử dụng TCP/TLS. **Không đồng nhất connection affinity với session affinity**: một client có thể mở nhiều TCP connections; một HTTP request mới có thể dùng backend connection khác; HTTP keep-alive giữa LB và Tomcat có thể phục vụ requests của nhiều client tùy implementation.
+The LB can maintain pooled connections for client ↔ LB and LB ↔ Tomcat to reuse TCP/TLS. **Do not equate connection affinity with session affinity**: one client can open multiple TCP connections; a new HTTP request can land on a different backend connection; HTTP keep-alive between LB and Tomcat can serve requests from multiple clients depending on implementation.
 
-Một server có nhiều connection idle chưa chắc có nhiều request threads đang bận. Với Tomcat NIO Connector, request worker thread không bắt buộc bị chiếm toàn bộ thời gian TCP keep-alive còn mở.
+A server with many idle connections does not necessarily have many busy request threads. With Tomcat's NIO Connector, request worker threads are not held for the entire lifetime of an open keep-alive TCP socket.
 
 ### HTTP/2
 
-HTTP/2 cho phép multiplex nhiều streams trên một kết nối client ↔ LB. Nếu LB terminate HTTP/2 rồi gửi HTTP/1.1 đến Tomcat, cần đo connection pooling và concurrency ở cả hai hop. Nếu LB chuyển HTTP/2 tới backend, phải cấu hình ALPN/h2 hoặc h2c phù hợp và kiểm tra connector/protocol thực tế.
+HTTP/2 multiplexes multiple streams over a single client ↔ LB connection. If the LB terminates HTTP/2 and forwards HTTP/1.1 to Tomcat, measure connection pooling and concurrency across both hops. If the LB speaks HTTP/2 to the backend, configure ALPN/`h2` or `h2c` properly and verify the actual connector/protocol behavior.
 
-Không chọn “least connections” rồi giả định một connection tương đương một request: HTTP/2 có thể phục vụ nhiều requests đồng thời, WebSocket giữ connection lâu, requests streaming có thời gian sống khác nhau.
+Never select "least connections" and assume one connection equals one request: HTTP/2 carries multiple concurrent requests, WebSocket holds long-lived connections, and streaming requests have varying lifetimes.
 
-### Servlet asynchronous requests
+### Servlet Asynchronous Requests
 
-`AsyncContext` cho phép Servlet request tạm giải phóng container thread trong lúc chờ công việc async. Nhưng request vẫn đang tồn tại và cần một backend để hoàn tất response. Khi drain/stop node, asynchronous requests, server-sent events (SSE) và streaming phải được xử lý trong **grace period** hoặc có cơ chế reconnect.
+`AsyncContext` lets a Servlet request temporarily release its container thread while waiting on async work. However, the request remains active and needs that backend to finish its response. When draining/stopping a node, async requests, server-sent events (SSE), and streams must fit inside the **grace period** or support reconnection.
 
 ### WebSocket
 
-WebSocket bắt đầu bằng HTTP Upgrade (thường HTTP/1.1), sau đó là kết nối hai chiều lâu dài. LB chọn node cho **handshake**, còn WebSocket đã mở vẫn gắn node đó cho tới khi đóng. Node A chết → socket mất; LB không “di chuyển live socket” sang B.
+WebSocket begins with an HTTP Upgrade (typically HTTP/1.1), transitioning into a long-lived bidirectional connection. The LB picks a node for the **handshake**, and the established WebSocket remains pinned to that node until closed. Node A dies → the socket drops; the LB cannot "move a live socket" to B.
 
-Ứng dụng cần:
+The application needs:
 
-- Client tự reconnect có exponential backoff và jitter.
-- Re-authenticate và subscribe lại vào room/topic sau reconnect.
-- Pub/sub hoặc broker để B nhận các events cần gửi cho client vốn ở A.
-- Sequence/ACK/replay nếu dữ liệu không được phép mất; `HttpSession` replication không thay replay WebSocket messages.
-- Idle/ping-pong, read/write timeout và maximum connections phù hợp ở LB lẫn Tomcat.
-- Drain có deadline và close frame khi có thể; khi node crash thì client phải chấp nhận reconnect.
+- Client auto-reconnect with exponential backoff and jitter.
+- Re-authentication and re-subscription to rooms/topics upon reconnect.
+- Pub/sub or a broker so B receives events intended for clients previously on A.
+- Sequence/ACK/replay if messages cannot be lost; `HttpSession` replication does not replay WebSocket messages.
+- Appropriate idle/ping-pong, read/write timeouts, and connection caps at both LB and Tomcat.
+- Bounded draining and close frames when possible; when a node crashes, clients must handle reconnecting.
 
-Ví dụ NGINX cho **đường WebSocket đơn**, giả định upstream đã được cấu hình và backend path hợp lệ:
+NGINX example for a **single WebSocket path**, assuming the upstream is defined and the backend path exists:
 
 ~~~nginx
 http {
@@ -538,7 +538,7 @@ http {
     server {
         listen 443 ssl;
         server_name app.example.test;
-        # ssl_certificate và ssl_certificate_key phải được cấu hình.
+        # ssl_certificate and ssl_certificate_key must be configured.
 
         location /shop/ws/ {
             proxy_pass http://tomcats;
@@ -552,11 +552,11 @@ http {
 }
 ~~~
 
-**Đây là fragment minh họa Upgrade/tunnel, không phải cấu hình NGINX production hoàn chỉnh**: thiếu certificate paths, trusted forwarded headers, HTTP routes còn lại, health checking theo khả năng bản NGINX đang dùng, authentication/authorization và session affinity. `proxy_read_timeout` cần kết hợp traffic/heartbeat, không đặt một số rất lớn rồi bỏ kiểm soát zombie connections.
+**This fragment illustrates Upgrade/tunneling only, not a complete production NGINX config**: it omits certificate paths, trusted forwarded headers, remaining HTTP routes, health checks (per your NGINX edition), authentication/authorization, and session affinity. `proxy_read_timeout` must pair with traffic/heartbeats rather than setting a huge value and abandoning zombie connection control.
 
-## 15. Retry, timeout và tránh duplicate khi backend lỗi
+## 15. Retries, Timeouts, and Avoiding Duplicates on Backend Failure
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ~~~http
 POST /shop/orders HTTP/1.1
@@ -566,39 +566,39 @@ Content-Type: application/json
 {"sku":"item-123","quantity":1}
 ~~~
 
-LB chuyển tới Tomcat A. A tạo đơn hàng và commit DB, nhưng **đường truyền giữa A và LB đứt trước khi response tới client**. Nếu LB tự động retry POST sang B, B có thể tạo thêm một đơn hàng. Người dùng cuối nhận một success/error không đồng nghĩa business transaction đã xảy ra đúng một lần.
+The LB forwards this to Tomcat A. A creates the order and commits to the DB, but **the link between A and the LB breaks before the response reaches the client**. If the LB automatically retries the POST to B, B may create a duplicate order. Whether the end user sees success or error does not determine whether the business transaction executed exactly once.
 
-### Phân loại retry
+### Retry Classification
 
-| Request | Khi nào có thể cân nhắc retry? | Rủi ro |
+| Request | When Retries Can Be Considered | Risk |
 |---|---|---|
-| GET/HEAD idempotent đúng chuẩn ứng dụng | Backend chưa xử lý hoặc failure được định nghĩa rõ; retry có giới hạn | Backend GET có side effect trái chuẩn thì vẫn nguy hiểm |
-| PUT/DELETE được thiết kế idempotent | Theo hợp đồng nghiệp vụ và auth | Concurrent updates, version checks |
-| POST thanh toán/tạo đơn | Chỉ khi có idempotency key và deduplication bền vững | Duplicate charges/orders nếu retry mù |
-| File upload / streaming | Cần cơ chế resume/part IDs | Upload một phần, file hỏng hoặc hai bản sao |
-| WebSocket/SSE | Reconnect rồi resume theo protocol | Mất/nhận trùng events |
+| Strictly idempotent GET/HEAD | Backend did not process or failure is clearly defined; bounded retries | Dangerous if backend GETs violate standards and have side effects |
+| Idempotent-by-design PUT/DELETE | Per business contract and auth | Concurrent updates, version checks |
+| Order/payment POST | Only with an idempotency key and durable deduplication | Duplicate charges/orders on blind retries |
+| File upload / streaming | Requires resume/part IDs | Partial uploads, corrupted files, or duplicates |
+| WebSocket/SSE | Reconnect then resume per protocol | Missed or duplicated events |
 
-**Không bật retry tất cả 5xx hoặc broken connections mà chưa phân loại method và trạng thái commit.** Timeout trên một hop cũng không chứng minh ứng dụng chưa xử lý. Đối với POST quan trọng, đưa client-generated `Idempotency-Key` hoặc request ID có cơ chế unique/durable storage ở tầng nghiệp vụ, kèm transaction logic và TTL phù hợp.
+**Do not enable retries for all 5xx or broken connections without classifying methods and commit states.** A timeout on one hop does not prove the app never processed the request. For critical POSTs, pass a client-generated `Idempotency-Key` or request ID backed by unique/durable business storage, transaction logic, and an appropriate TTL.
 
-### Timeout là một chuỗi
+### Timeouts Form a Chain
 
 ~~~text
 Client deadline
     |
     +-- LB timeout (connect / queue / backend response / tunnel)
           |
-          +-- Tomcat Connector timeout và async timeout
+          +-- Tomcat Connector timeout and async timeout
                 |
-                +-- JDBC/HTTP client timeout tới dependency
+                +-- JDBC/HTTP client timeout to dependencies
 ~~~
 
-Nếu timeout outer layer ngắn hơn thời gian thực thi downstream, LB có thể trả 504 trong khi backend còn tiếp tục chạy. Vì vậy, thiết kế **deadline propagation/cancellation** và idempotent completion phù hợp, không chỉ tăng timeout từ 30 giây lên 5 phút. Với WebSocket/SSE, dùng timeout tunnel/read khác request HTTP ngắn.
+If an outer layer's timeout is shorter than downstream execution time, the LB may return 504 while the backend keeps running. Design proper **deadline propagation/cancellation** and idempotent completion rather than blindly raising timeouts from 30 seconds to 5 minutes. For WebSocket/SSE, configure tunnel/read timeouts separately from short HTTP requests.
 
-## 16. Rolling deploy và graceful drain
+## 16. Rolling Deployment and Graceful Drain
 
-“Zero-downtime deployment” cần nhiều hơn việc restart lần lượt hai JVM. Khi tắt node A, LB phải ngừng gửi **request mới** tới A trước khi A kết thúc những request đang xử lý. Cũng phải quyết định điều gì xảy ra với **sticky sessions**, WebSocket và jobs chạy nền.
+"Zero-downtime deployment" takes more than restarting two JVMs sequentially. Before shutting down node A, the LB must stop sending **new requests** to A before A finishes its in-flight requests. You must also decide what happens to **sticky sessions**, WebSockets, and background jobs.
 
-Một trình tự triển khai thường dùng:
+A typical deployment sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -608,62 +608,62 @@ sequenceDiagram
     participant B as Tomcat B
     participant C as Clients
 
-    Ops->>A: Chuyển trạng thái readiness/draining
-    A-->>LB: Readiness 503 hoặc LB API đổi state
-    LB->>LB: Không chọn A cho traffic mới theo policy
-    LB->>B: Định tuyến new requests
-    Ops->>A: Chờ in-flight requests / sessions theo deadline
-    Ops->>A: Dừng A có kiểm soát
-    Ops->>A: Deploy artifact/config mới và start
-    A-->>LB: Readiness 200 sau validation
-    LB->>A: Tăng traffic vào A dần
-    Ops->>Ops: Quan sát p99, errors, session loss
+    Ops->>A: Switch to readiness/draining state
+    A-->>LB: Readiness 503 or LB API state change
+    LB->>LB: Stop picking A for new traffic per policy
+    LB->>B: Route new requests
+    Ops->>A: Wait for in-flight requests / sessions up to deadline
+    Ops->>A: Stop A cleanly
+    Ops->>A: Deploy new artifact/config and start
+    A-->>LB: Readiness 200 after validation
+    LB->>A: Gradually shift traffic to A
+    Ops->>Ops: Observe p99, errors, session loss
 ~~~
 
-**Không có một lệnh duy nhất của Tomcat bảo đảm mọi thành phần graceful.** Cách drain tùy LB, framework và orchestration; `catalina.sh stop`/SIGTERM có lifecycle riêng, còn user requests đang dài/WebSocket có thể bị ngắt khi hết grace period.
+**No single Tomcat command guarantees every component stops gracefully.** Draining mechanics depend on the LB, framework, and orchestrator; `catalina.sh stop`/`SIGTERM` have specific lifecycles, and long-running requests/WebSockets may be cut off once the grace period expires.
 
-### Mười bước triển khai được kiểm soát
+### Ten Controlled Deployment Steps
 
-1. Kiểm tra N-1 capacity: B và những node còn lại phải chịu được tải khi A ra khỏi pool.
-2. Xác nhận B hiện healthy, cùng schema/data model tương thích với release mới.
-3. Tắt việc **chọn A cho new sessions/requests** bằng LB drain/weight/health policy đã được thử. Với sticky clients, phải quyết định cho tiếp tục về A trong giai đoạn drain hay chuyển sang node khác; behavior khác nhau theo LB.
-4. Đặt readiness của A là false trước stop, nhưng không giả định LB thấy thay đổi ngay — health check có interval và fall threshold.
-5. Chờ request in-flight, async, streaming, cluster session sync và background jobs theo deadline.
-6. Nếu WebSocket: phát tín hiệu reconnect/close có kiểm soát; yêu cầu client support retry và resubscribe.
-7. Dừng A; deploy WAR/config/image từ artifact đã được phê duyệt.
-8. Start A, kiểm tra bootstrap, Context/readiness, DB compatibility, JMX/GC và sample chức năng.
-9. Đưa A trở lại pool rồi tăng weight/traffic từ từ; theo dõi 4xx/5xx, p99 và session loss.
-10. Lặp với B, có rollback nếu canary A lỗi; không thay mọi node đồng thời.
+1. Verify N-1 capacity: B and remaining nodes must handle full load while A is out of the pool.
+2. Confirm B is currently healthy and schema/data models are compatible with the new release.
+3. Disable **selecting A for new sessions/requests** using tested LB drain/weight/health policies. Decide whether sticky clients stay on A during the drain window or shift elsewhere; behavior varies by LB.
+4. Flip A's readiness to false before stopping, without assuming the LB notices instantly — health checks have intervals and fall thresholds.
+5. Wait for in-flight, async, streaming, cluster session sync, and background jobs up to a deadline.
+6. For WebSockets: emit controlled reconnect/close signals; clients must support retry and resubscribe.
+7. Stop A; deploy the approved WAR/config/image artifact.
+8. Start A and verify bootstrap, Context/readiness, DB compatibility, JMX/GC, and functional smoke checks.
+9. Return A to the pool and ramp weights/traffic gradually; monitor 4xx/5xx, p99, and session loss.
+10. Repeat for B, with rollback ready if canary A fails; never replace all nodes simultaneously.
 
-### Bài toán sticky session lúc drain
+### The Sticky Session Problem During Draining
 
-Nếu session **chỉ trong heap A**, để tránh mất phiên bạn có thể phải:
+If sessions live **only in A's heap**, avoiding session loss requires one of:
 
-- Chờ client logout/session expire trong maintenance window đủ dài, hoặc
-- Chấp nhận re-login khi routing chuyển, hoặc
-- Thực hiện chiến lược shared session/replication đã kiểm thử.
+- Waiting for clients to log out or sessions to expire within a long maintenance window, or
+- Accepting re-logins when routing shifts, or
+- Implementing a tested shared session/replication strategy.
 
-Không có phép màu để “drain xong trong 30 giây mà không mất phiên” với một ứng dụng lưu session local có TTL 30 phút và không hỗ trợ migrate. Nếu LB hỗ trợ trạng thái “không nhận session mới nhưng vẫn nhận sticky clients cũ”, cần hiểu thời gian session sống và timeout. Với mobile clients, user có thể quay lại sau hàng chục phút, không thể giữ node A mãi chỉ để tránh re-login.
+There is no magic to "finish draining in 30 seconds with zero session loss" for an app holding local sessions with a 30-minute TTL and no migration mechanism. If the LB supports "no new sessions, keep serving existing sticky clients," consider session lifespans and timeouts: mobile clients might return tens of minutes later, and you cannot keep old node A around indefinitely just to avoid a re-login.
 
-## 17. Kubernetes và container orchestration
+## 17. Kubernetes and Container Orchestration
 
-Trong Kubernetes, Deployment replicas tạo nhiều Pods chạy Tomcat; Service/Ingress/Gateway cung cấp routing. Tuy nhiên, **Kubernetes Service thông thường không đồng nghĩa một HTTP cookie-aware load balancer**.
+In Kubernetes, Deployment replicas run multiple Tomcat Pods, while Service/Ingress/Gateway provide routing. However, **a standard Kubernetes Service is not an HTTP cookie-aware load balancer**.
 
-| Thành phần | Hành vi cần hiểu |
+| Component | Behavior to Understand |
 |---|---|
-| Deployment replicas | Số Tomcat Pods, rolling update strategy, resource requests/limits |
-| Service (ClusterIP) | Phân phối ở mức connection/flow theo implementation |
-| Service `sessionAffinity: ClientIP` | Affinity theo địa chỉ nguồn, **không đồng nghĩa browser HttpSession**; NAT/proxy có thể gom nhiều user |
-| Ingress/Gateway | HTTP Host/path/TLS routing, có thể hỗ trợ cookie affinity tùy controller |
-| ReadinessProbe | Loại pod chưa sẵn sàng khỏi Service endpoints sau khi phản ánh trạng thái |
-| LivenessProbe | Có thể gây restart pod nếu báo fail; không nên dùng check DB dễ lỗi tạm |
-| StartupProbe | Cho phép startup dài mà không bị liveness giết sớm |
-| preStop / SIGTERM / terminationGracePeriodSeconds | Cửa sổ ứng dụng drain/stop |
-| PodDisruptionBudget | Giảm nguy cơ voluntary disruptions làm mất quá nhiều replicas |
+| Deployment replicas | Tomcat Pod count, rolling update strategy, resource requests/limits |
+| Service (ClusterIP) | Distributes at the connection/flow level depending on implementation |
+| Service `sessionAffinity: ClientIP` | Source-IP affinity; **not browser `HttpSession` affinity**; NAT/proxies can collapse many users |
+| Ingress/Gateway | HTTP Host/path/TLS routing; may support cookie affinity depending on controller |
+| `ReadinessProbe` | Removes unready pods from Service endpoints once propagated |
+| `LivenessProbe` | Restarts pods on failure; avoid checking flaky DBs directly |
+| `StartupProbe` | Allows slow startup without premature liveness kills |
+| `preStop` / `SIGTERM` / `terminationGracePeriodSeconds` | Application drain/shutdown window |
+| `PodDisruptionBudget` | Reduces risk of voluntary disruptions dropping too many replicas |
 
-### Mẫu probe trong Deployment
+### Probe Snippet in a Deployment
 
-Đoạn YAML **không phải một Deployment manifest hoàn chỉnh**:
+This YAML **is not a complete Deployment manifest**:
 
 ~~~yaml
 spec:
@@ -696,128 +696,128 @@ spec:
             failureThreshold: 30
 ~~~
 
-Phải tạo route `/shop/internal/live` và `/shop/internal/ready`; demo readiness Servlet trước đó **không** tự tạo liveness route. `registry.example.test` là image registry ví dụ; cần image thật từ pipeline tin cậy. Các ngưỡng 60 s/5 s/30 là ví dụ, không là best practice cố định.
+You must implement both `/shop/internal/live` and `/shop/internal/ready`; the earlier readiness Servlet demo **does not** automatically create a liveness route. `registry.example.test` is an example registry; use verified images from a trusted pipeline. Thresholds like 60s/5s/30 are illustrative, not fixed best practices.
 
-### Lưu ý khi rolling pods
+### Pod Rolling Notes
 
-- Endpoint removal không nhất thiết tức thì ở mọi kube-proxy/Ingress. Có thời gian propagate; cần preStop/lifecycle và graceful shutdown đúng.
-- Khi tất cả Pods dùng cùng DB/shared store, test sức chịu tải N-1 và giới hạn DB connections tổng.
-- Pod-local disk và JVM HttpSession **không tồn tại vĩnh viễn** qua pod restart; nếu cần HA state phải thiết kế ngoài.
-- Tomcat Tribes multicast discovery mặc định có thể không dùng được trên cloud CNI; static discovery và network policy phải được cấu hình chủ đích, hoặc dùng external state system.
-- `Service.sessionAffinity: ClientIP` không bảo đảm session không mất sau node/pod replacement.
-- HPA scale-out có độ trễ; một pod bị OOMKilled có thể khiến traffic dồn sang các pod còn lại trước khi replacement sẵn sàng.
+- Endpoint removal is not instantaneous across all kube-proxy/Ingress implementations. Allow propagation time with `preStop`/lifecycle hooks and proper graceful shutdown.
+- When all Pods share a DB/shared store, test N-1 capacity and total DB connection limits.
+- Pod-local disk and JVM `HttpSession` **do not persist** across pod restarts; design HA state externally if needed.
+- Default Tomcat Tribes multicast discovery often fails on cloud CNIs; intentionally configure static discovery and network policies, or use an external state system.
+- `Service.sessionAffinity: ClientIP` does not prevent session loss across node/pod replacements.
+- HPA scale-out takes time; an OOMKilled pod can dump traffic onto remaining pods before replacements become ready.
 
-## 18. Giám sát pool backend và Tomcat cluster
+## 18. Monitoring Backend Pools and Tomcat Clusters
 
-Một hệ thống nhiều node cần hai góc nhìn: **LB thấy backend thế nào** và **JVM/ứng dụng từng node thực sự đang ra sao**.
+A multi-node system needs two perspectives: **how the LB sees each backend** and **how each node's JVM/application is actually behaving**.
 
-| Tầng | Những tín hiệu nên có | Câu hỏi |
+| Layer | Signals to Collect | Question Answered |
 |---|---|---|
-| LB frontend | Requests/s, 4xx/5xx/502/503/504, p95/p99, connections | Người dùng có lỗi chung không? |
-| LB backend | Health state, rise/fall, active/queued requests, retries, timeouts | Node nào bị loại/chậm, pool còn capacity? |
-| Affinity | Cookie distribution, backend hit ratio, failover count | Có sticky skew hoặc session đảo node không? |
-| Tomcat Connector | `currentThreadsBusy`, `maxThreads`, connections, request/error count | JVM quá tải ở request worker? |
-| JVM | CPU, GC pauses, heap/Metaspace, threads, file descriptors | Có OOM/GC spike sau failover? |
-| Application | Login/logout, sessions active/expired/rejected, HTTP route errors | User state và chức năng có đúng? |
-| Session replication | Cluster members, replication bytes/latency/failures | Backup thực sự nhận session không? |
-| Dependencies | DB pool, SQL latency, Redis/cache availability, broker backlog | Hai Tomcat có cùng lỗi từ upstream? |
-| Rollout | WAR/image version, deploy ID, readiness transitions | Node mới/cũ có tương thích và healthy? |
-| WebSocket | Open connections/node, disconnect/reconnect, replay backlog | Drain làm ảnh hưởng realtime clients? |
+| LB frontend | Requests/s, 4xx/5xx/502/503/504, p95/p99, connections | Are users experiencing general errors? |
+| LB backend | Health state, rise/fall, active/queued requests, retries, timeouts | Which node is dropped/slow; does the pool have headroom? |
+| Affinity | Cookie distribution, backend hit ratio, failover count | Is there sticky skew or session flapping? |
+| Tomcat Connector | `currentThreadsBusy`, `maxThreads`, connections, request/error counts | Is the JVM worker pool saturated? |
+| JVM | CPU, GC pauses, heap/Metaspace, threads, file descriptors | Are there OOM/GC spikes after failover? |
+| Application | Login/logout, active/expired/rejected sessions, HTTP route errors | Are user state and functions healthy? |
+| Session replication | Cluster members, replication bytes/latency/failures | Are backups actually receiving sessions? |
+| Dependencies | DB pool, SQL latency, Redis/cache availability, broker backlog | Are both Tomcats failing from the same upstream issue? |
+| Rollout | WAR/image version, deploy ID, readiness transitions | Are old/new nodes compatible and healthy? |
+| WebSocket | Open connections/node, disconnect/reconnect, replay backlog | Did draining disrupt realtime clients? |
 
-### Tại sao metric tổng cluster không đủ?
+### Why Cluster-Wide Aggregates Are Not Enough
 
-Giả sử 2 nodes cùng nhận tổng 800 RPS, bình quân 400 RPS/node. Nếu sticky cookie khiến 80% sessions dồn vào A, node A có thể quá tải trong khi B nhàn rỗi. Một dashboard tổng RPS/CPU che mất mất cân bằng này.
+Suppose 2 nodes handle 800 RPS total, averaging 400 RPS/node. If sticky cookies concentrate 80% of active sessions onto A, node A can overload while B sits idle. A cluster-wide RPS/CPU dashboard hides this imbalance.
 
-Luôn có drill-down theo `instance`/`backend`/`availability_zone` và annotation deploy. Đừng tạo labels theo `JSESSIONID`/user ID vì cardinality và rủi ro riêng tư; dùng phân phối buckets hoặc số lượng aggregated.
+Always provide drill-down by `instance`/`backend`/`availability_zone` along with deploy annotations. Avoid labeling metrics with `JSESSIONID` or user IDs due to cardinality and privacy risks; use bucketed distributions or aggregated counts.
 
-### JMX cho cluster là kênh nhạy cảm
+### JMX Is a Sensitive Cluster Channel
 
-Tomcat cluster/Manager có MBeans phục vụ quan sát. Nhưng remote JMX có khả năng điều khiển rộng; không bật JMX server với `authenticate=false`/`ssl=false` trên mạng production. Dùng exporter/monitoring agent được bảo vệ, chỉ đọc khi phù hợp, network isolation và policy tách quyền quản trị.
+Tomcat cluster/Manager components expose MBeans for observation. However, remote JMX grants broad control; never enable JMX servers with `authenticate=false`/`ssl=false` on production networks. Use secured exporters/monitoring agents, read-only access where appropriate, network isolation, and administrative privilege separation.
 
-## 19. Các tình huống sự cố thường gặp
+## 19. Common Incident Scenarios
 
-### A. User bị logout khi một node hỏng
+### A. Users Are Logged Out When a Node Fails
 
 ~~~text
-Trước sự cố:
-  Browser --TOMCAT_ROUTE=a--> Tomcat A, HttpSession có login
+Before failure:
+  Browser --TOMCAT_ROUTE=a--> Tomcat A, HttpSession holds login
 
-Tomcat A chết:
-  LB chuyển request --TOMCAT_ROUTE=a--> Tomcat B
-  B không có session tương ứng → app xem như user chưa đăng nhập
+Tomcat A dies:
+  LB shifts request --TOMCAT_ROUTE=a--> Tomcat B
+  B lacks the matching session → app treats user as unauthenticated
 ~~~
 
-Đây thường là **hành vi đúng với sticky + local StandardManager**, không phải lỗi phân phối load. Cần chọn rõ: chấp nhận re-login (RPO cho session > 0), dùng Tomcat replication hoặc shared session store. Nếu đã bật replication, kiểm tra `<distributable/>`, Serializable attributes, Manager, membership, network, session ID và thời điểm replica update. Đừng ép LB giữ request tới node đã down.
+This is typically **expected behavior for sticky + local `StandardManager`**, not a load-balancing bug. Make a deliberate choice: accept re-login (session RPO > 0), use Tomcat replication, or use a shared session store. If replication is already enabled, inspect `<distributable/>`, `Serializable` attributes, Manager, membership, networking, session IDs, and replication timing. Never force the LB to keep sending requests to a dead node.
 
-### B. Một node trả 200 ở health check nhưng mọi API trả 500
+### B. A Node Returns 200 on Health Checks While Every API Returns 500
 
-Health check chỉ gọi `GET /` hoặc một trang tĩnh, nên không thử được WAR/DB cần phục vụ. Cần:
+The health check only hits `GET /` or a static page, failing to exercise the WAR/DB needed for real traffic. Steps:
 
-1. Xác nhận status và response source từ LB và từ từng node.
-2. So readiness route với business dependencies thiết yếu.
-3. Kiểm tra Context deployment, DB pool, secret/config và logs.
-4. Tùy policy, cho node unhealthy hoặc trả degraded response có giám sát.
-5. Test probe bằng failure injection có kiểm soát trên staging.
+1. Verify status codes and response sources from both the LB and individual nodes.
+2. Align the readiness route with critical business dependencies.
+3. Inspect Context deployment, DB pools, secrets/config, and logs.
+4. Per policy, mark the node unhealthy or return a monitored degraded response.
+5. Validate probes using controlled failure injection on staging.
 
-Health check quá nặng cũng có thể khiến mọi node unhealthy khi một dependency tạm lỗi; phân biệt **dependency global outage** với **node-specific failure** để LB không tạo loop restart/health-flapping.
+Overly heavy health checks can also mark every node unhealthy during a brief dependency blip; distinguish a **global dependency outage** from a **node-specific failure** so the LB does not trigger restart/health-flapping loops.
 
-### C. Redirect loop HTTPS → HTTP → HTTPS
+### C. HTTPS → HTTP → HTTPS Redirect Loop
 
-TLS terminate ở LB, backend nhìn `request.isSecure=false` và generate redirect không đúng scheme. Proxy lại redirect HTTP sang HTTPS → loop.
+TLS terminates at the LB, the backend sees `request.isSecure=false`, and generates redirects with the wrong scheme. The proxy redirects HTTP back to HTTPS → loop.
 
-Xác minh:
+Verify:
 
-- Các forwarded headers có được LB ghi đè chính xác không?
-- `RemoteIpValve` trust đúng TCP peer IP của LB chưa?
-- Servlet `getScheme()`, `isSecure()` và `getServerPort()` nhận đúng giá trị?
-- `Host`/`X-Forwarded-Host` có đúng public hostname/port?
-- Cookie `Secure`, authentication callbacks và application base URL có nhất quán?
+- Does the LB overwrite forwarded headers properly?
+- Does `RemoteIpValve` trust the LB's exact TCP peer IP?
+- Do Servlet `getScheme()`, `isSecure()`, and `getServerPort()` return the expected values?
+- Do `Host`/`X-Forwarded-Host` match the public hostname/port?
+- Are `Secure` cookies, authentication callbacks, and application base URLs consistent?
 
-Không “chữa” bằng việc tắt HTTPS redirect hoặc nới security cookies. Sửa trust chain và scheme/Host configuration trước.
+Never "fix" this by disabling HTTPS redirects or loosening cookie security. Fix the trust chain and scheme/Host configuration first.
 
-### D. Một backend quá tải, backend kia nhàn
+### D. One Backend Is Overloaded While the Other Is Idle
 
-Nguyên nhân có thể gồm sticky session skew, một tenant nóng, connection pinning, long WebSockets, node mới chưa warm, LB weight sai hoặc node yếu.
+Causes include sticky session skew, a hot tenant, connection pinning, long-lived WebSockets, an un-warmed new node, wrong LB weights, or weaker node hardware.
 
-Xem RPS/node, active sessions/node, request durations, GC, backend connections, queue depth và affinity cookie distribution. Nếu sticky sessions giữ phần lớn clients tại A, round-robin mới chỉ cân bằng **new sessions**, không tái cân bằng những sessions hiện có. Có thể cần chuyển sang shared state + route linh hoạt, điều chỉnh weights cho new sessions, tăng capacity hoặc phân vùng theo workload.
+Inspect RPS/node, active sessions/node, request durations, GC, backend connections, queue depth, and affinity cookie distribution. If sticky sessions keep most clients on A, round-robin only balances **new sessions**, not existing ones. Consider moving to shared state + flexible routing, adjusting weights for new sessions, increasing capacity, or partitioning workloads.
 
-### E. Backend bình thường, LB vẫn trả 502/503/504
+### E. Backends Look Healthy, Yet LB Returns 502/503/504
 
-- **502**: LB không nhận valid response hoặc lỗi kết nối/protocol từ upstream.
-- **503**: LB không có backend sẵn sàng/queue policy, hoặc chính application trả 503.
-- **504**: Timeout chờ upstream theo LB; backend có thể vẫn xử lý.
+- **502:** LB received an invalid response or hit an upstream connection/protocol error.
+- **503:** LB has no ready backends / queue policy triggered, or the application itself returned 503.
+- **504:** LB upstream response timeout; the backend may still be processing.
 
-Cần xác định status do LB tạo hay do Tomcat trả; xem proxy logs, backend state, request ID, connection resets, TLS handshake, Connector saturation, GC pauses và dependency latency.
+Determine whether the status came from the LB or Tomcat; check proxy logs, backend state, request IDs, connection resets, TLS handshakes, Connector saturation, GC pauses, and dependency latency.
 
-Không quy mọi 503 thành “Tomcat down”; một app readiness endpoint chủ động 503 trong lúc drain là behavior mong đợi. Nhưng nếu LB đang loại mọi backend, users vẫn nhận lỗi — phải kiểm tra rollout/availability budget.
+Do not classify every 503 as "Tomcat down"; a readiness endpoint intentionally returning 503 during draining is expected behavior. If the LB drops all backends, however, users experience errors — review your rollout/availability budget.
 
-### F. Rollout thành công nhưng WebSocket/SSE clients mất kết nối
+### F. Rollout Succeeds, Yet WebSocket/SSE Clients Lose Connections
 
-Khi node được drain/kill, WebSockets gắn vào node đó bị đóng; SSE cũng phụ thuộc response stream còn sống. Nếu client không reconnect hoặc không có broker/resume, người dùng thấy realtime updates ngừng dù HTTP APIs khỏe.
+When a node is drained/killed, WebSockets pinned to it close; SSE also relies on an open response stream. Without client reconnect or a broker/resume protocol, users lose real-time updates even while HTTP APIs remain healthy.
 
-Kiểm tra `101 Switching Protocols` ở handshake, LB Upgrade forwarding, `timeout tunnel`/`proxy_read_timeout`, ping/pong, reconnect jitter và subscriptions. Đừng giả định session replication có thể lưu byte stream/socket đang mở.
+Check `101 Switching Protocols` handshakes, LB Upgrade forwarding, `timeout tunnel`/`proxy_read_timeout`, ping/pong heartbeats, reconnect jitter, and subscriptions. Never assume session replication preserves live byte streams or open sockets.
 
-### G. Sau khi scale node, job hoặc đơn hàng bị tạo đôi
+### G. After Scaling Nodes, Jobs or Orders Are Created Twice
 
-Một scheduler chạy trong mỗi WAR có thể tạo job hai lần; LB retry POST sau timeout có thể gây duplicate order. Xác định xem duplicate phát sinh ở scheduler, broker consumer hay retry path. Cần idempotent business operations, shared coordination/locks/leases, transactional outbox hoặc consumer offset protocol phù hợp, thay vì dựa vào một Tomcat instance duy nhất xử lý mãi.
+A scheduler running inside every WAR can execute a job twice; an LB retrying a POST after timeout can create a duplicate order. Determine whether duplication originates from a scheduler, broker consumer, or retry path. Use idempotent business operations, shared coordination/locks/leases, transactional outboxes, or proper consumer offset protocols rather than relying on a single Tomcat instance to always handle everything.
 
-## 20. Bài thực hành: dựng hai Tomcat trên môi trường lab
+## 20. Lab Exercise: Setting Up Two Tomcats in a Lab Environment
 
-Mục tiêu là chứng minh **routing và state behavior** bằng phép thử, không chỉ thấy hai JVM khởi động. Dùng các máy/VM/container trong mạng lab được phép.
+The goal is to prove **routing and state behavior** through experiments, not just watching two JVMs start. Use authorized lab hosts/VMs/containers.
 
-### Chuẩn bị
+### Preparation
 
-| Thành phần | Mô tả ví dụ |
+| Component | Example Description |
 |---|---|
 | Tomcat A | `10.20.0.11:8080`, env `NODE_ID=A` |
 | Tomcat B | `10.20.0.12:8080`, env `NODE_ID=B` |
 | Load balancer | `10.20.0.10:443`, domain `app.example.test` |
-| WAR | `/shop` trên cả hai nodes, cùng version/hash |
-| Readiness route | `/shop/internal/ready`, không tạo session |
-| Node diagnostics route | `/shop/internal/whoami`, **chỉ bật trong lab/private network** |
-| State test route | `/shop/test-session` để tăng counter trong HttpSession |
+| WAR | `/shop` on both nodes, identical version/hash |
+| Readiness route | `/shop/internal/ready`, creates no session |
+| Node diagnostics route | `/shop/internal/whoami`, **enabled only in lab/private network** |
+| State test route | `/shop/test-session` to increment a counter in `HttpSession` |
 
-Ứng dụng lab có thể trả:
+The lab app can return:
 
 ~~~json
 {
@@ -827,12 +827,12 @@ Mục tiêu là chứng minh **routing và state behavior** bằng phép thử, 
 }
 ~~~
 
-**Đây là format minh họa, không phải endpoint Tomcat cung cấp mặc định.** Tránh để node diagnostics, session details và bản build lộ trên Internet. Không trả nguyên `JSESSIONID` hoặc chi tiết secret vào JSON.
+**This format is illustrative, not a built-in Tomcat endpoint.** Keep node diagnostics, session details, and build info off the public Internet. Never expose raw `JSESSIONID` or secrets in JSON.
 
-### Bước 1 — Xác minh từng backend trước
+### Step 1 — Verify Each Backend Directly First
 
 ~~~bash
-# Chạy từ lab network, kiểm tra đúng Host và Context.
+# Run from the lab network, verifying the right Host and Context.
 curl -i -H 'Host: app.example.test' \
   http://10.20.0.11:8080/shop/internal/ready
 
@@ -840,14 +840,14 @@ curl -i -H 'Host: app.example.test' \
   http://10.20.0.12:8080/shop/internal/ready
 ~~~
 
-Phải xác minh cả hai trả 200 và WAR version/hash đúng. Nếu một backend chưa ready, đừng đưa vào pool chỉ vì cổng TCP mở.
+Verify both return 200 with matching WAR versions/hashes. If a backend is not ready, do not add it to the pool just because its TCP port is open.
 
-### Bước 2 — Xác minh HTTPS và cookie affinity
+### Step 2 — Verify HTTPS and Cookie Affinity
 
-Trong lab đã có DNS/cert hợp lệ:
+In a lab with valid DNS/certificates:
 
 ~~~bash
-# Dùng tài khoản/URL staging; file cookie jar có thể chứa secret.
+# Use staging URLs/accounts; the cookie jar file can contain secrets.
 curl -i --cookie-jar /tmp/tomcat-lab-cookies.txt \
   https://app.example.test/shop/internal/whoami
 
@@ -855,126 +855,126 @@ curl -i --cookie /tmp/tomcat-lab-cookies.txt \
   https://app.example.test/shop/internal/whoami
 ~~~
 
-Với HAProxy cookie affinity, các request lặp cùng cookie nên ưu tiên cùng backend **khi node healthy**. Dùng cookie jar riêng cho lab và xóa an toàn theo policy; không paste cookie/session token vào ticket hoặc log công khai. Khi không giữ cookie, nhiều requests có thể luân phiên A/B, nhưng thuật toán và connection reuse ảnh hưởng phân phối thực tế.
+With HAProxy cookie affinity, repeated requests carrying the same cookie should prefer the same backend **while that node is healthy**. Keep a dedicated cookie jar for lab use and delete it securely afterward; never paste cookies/session tokens into tickets or public logs. Without cookies, requests may alternate between A and B, though algorithms and connection reuse influence exact distribution.
 
-### Bước 3 — Kiểm tra local HttpSession
+### Step 3 — Verify Local `HttpSession`
 
-1. Đặt `StandardManager` local, không bật replication.
-2. Gọi `/shop/test-session` nhiều lần với cookie jar, xác nhận counter 1 → 2 → 3.
-3. Đưa node mang session ra khỏi LB trên môi trường lab.
-4. Gọi tiếp bằng cookie cũ; LB chuyển sang node còn lại.
-5. Quan sát session counter bắt đầu lại hoặc người dùng bị re-login theo app behavior.
+1. Configure local `StandardManager` with replication disabled.
+2. Call `/shop/test-session` multiple times with the cookie jar, confirming the counter advances 1 → 2 → 3.
+3. Remove the session-holding node from the LB in the lab environment.
+4. Send another request with the same cookie; the LB routes it to the remaining node.
+5. Observe the session counter resetting or the user being prompted to re-login per app behavior.
 
-Đây là bằng chứng **sticky không bảo đảm session availability**. Không chạy thao tác tắt backend trên production nếu chưa có change/incident window.
+This demonstrates that **sticky routing does not guarantee session availability**. Never take down production backends outside an approved change/incident window.
 
-### Bước 4 — Kiểm tra replication hoặc shared store
+### Step 4 — Verify Replication or Shared Store
 
-Chỉ trong lab, bật cơ chế state sharing đã chọn và có test xác thực/serialization:
+In the lab only, enable your chosen state-sharing mechanism with verified auth/serialization:
 
-1. Tạo session mới, lưu vài attributes nhỏ có thể serialize.
-2. Chờ/quan sát replication ack hoặc store write theo policy.
-3. Tắt node sở hữu primary session có kiểm soát.
-4. Gọi lại từ client cũ và xác minh counter/cart/login state còn đúng trong phạm vi RPO cam kết.
-5. Thử hai requests concurrent sửa cùng attribute để phát hiện lost updates.
-6. Lặp test trong giai đoạn mixed WAR versions của rolling deploy.
+1. Create a new session and store a few small serializable attributes.
+2. Wait for/observe replication ack or store write per policy.
+3. Gracefully stop or kill the node holding the primary session.
+4. Re-query from the existing client and confirm counter/cart/login state persists within the committed RPO.
+5. Send two concurrent requests modifying the same attribute to uncover lost updates.
+6. Repeat during a mixed WAR-version rolling deployment window.
 
-Không nhận “PASS” chỉ vì một lần login tồn tại sau failover. Thử session expiry, invalidation, large objects, concurrent changes, network packet loss và node restart.
+Do not declare "PASS" just because a single login survives failover. Test session expiry, invalidation, large objects, concurrent updates, network packet loss, and node restarts.
 
-### Bước 5 — Kiểm thử security/trust
+### Step 5 — Security/Trust Verification
 
-- Gửi request có `X-Forwarded-For` giả rồi xác minh LB ghi đè, Tomcat chỉ tin proxy.
-- Kiểm tra `https://` redirects, `Secure` cookies, Host validation và external URL generation.
-- Thử kết nối trực tiếp cổng 8080 từ mạng client không tin cậy; phải bị firewall policy chặn.
-- Kiểm tra /manager, /host-manager, JMX/AJP không xuất hiện qua public routes.
-- Với TLS backend/mTLS, thử certificate invalid và xác minh connection bị từ chối.
+- Send a forged `X-Forwarded-For` header and confirm the LB overwrites it and Tomcat trusts only the proxy.
+- Verify `https://` redirects, `Secure` cookies, Host validation, and external URL generation.
+- Attempt direct connection to port 8080 from an untrusted client network; firewall policy must block it.
+- Verify `/manager`, `/host-manager`, and JMX/AJP are unreachable via public routes.
+- With backend TLS/mTLS, test invalid certificates and confirm connections are rejected.
 
-## 21. Ma trận kiểm thử availability và failure injection
+## 21. Availability and Failure-Injection Test Matrix
 
-| Tình huống | Thao tác trên staging | Kỳ vọng và bằng chứng |
+| Scenario | Staging Action | Expectation and Evidence |
 |---|---|---|
-| Mọi node khỏe | Load test qua LB | RPS/latency đáp SLO, error rate thấp |
-| A chết đột ngột | Kill một **pod/node lab** | LB loại A sau detection budget, B còn capacity |
-| A draining | Chuyển readiness=false và drain | New traffic tránh A theo policy, in-flight có grace period |
-| B mới startup | Giữ readiness=false tới khi init hoàn tất | LB không gửi traffic quá sớm |
-| LB chết | Stop LB active lab hoặc failover test | Public VIP/DNS vẫn hoạt động theo HA design |
-| DB down | Inject dependency failure | Có degraded/503 policy, không loop restart mọi node vô hạn |
-| Session local + A chết | Sticky client cũ | Session loss được dự báo và UX xử lý |
-| Session replicated + A chết | Đợi replica rồi failover | State còn đúng theo consistency/RPO test |
-| Replication lag | Delay/drop cluster messages | Alert lag, xác định state loss window |
-| 50% sticky skew | Load lệch session | Node không vượt capacity; có cảnh báo lệch |
-| HTTP/2 nhiều streams | Multiplex concurrency | Pool/request metrics đúng, không chỉ count TCP |
-| WebSocket đang mở | Drain/crash backend | Reconnect, re-auth, resume hoạt động |
-| POST commit rồi connection drop | Inject failure đúng thời điểm | Không tạo duplicate nhờ idempotency |
-| Mixed-version rollout | Một node old, một node new | DB/schema/session compatibility, khả năng rollback |
-| Header spoofing | Gửi fake X-Forwarded-* từ Internet | IP/HTTPS trust không thể bị giả |
-| TLS cert rotation | Thay cert staging | Không cắt traffic bất ngờ, backend validation vẫn đúng |
-| High GC on A | Gây pause bằng workload lab | Health/latency phát hiện, không gây retry storm |
-| HPA scale out/in | Tăng/giảm replicas | Readiness, drain, session policy và DB limit đáp ứng |
+| All nodes healthy | Load test via LB | RPS/latency meet SLO, low error rate |
+| A dies suddenly | Kill a **lab pod/node** | LB removes A within detection budget, B has capacity |
+| A draining | Set `readiness=false` and drain | New traffic avoids A per policy; in-flight gets grace period |
+| B starting up | Keep `readiness=false` until init completes | LB withholds traffic until ready |
+| LB dies | Stop active lab LB or test failover | Public VIP/DNS keeps working per HA design |
+| DB down | Inject dependency failure | Degraded/503 policy applies; no infinite restart loop on all nodes |
+| Local session + A dies | Existing sticky client | Expected session loss handled cleanly by UX |
+| Replicated session + A dies | Wait for replica then fail over | State intact per consistency/RPO tests |
+| Replication lag | Delay/drop cluster messages | Lag alert fires; state loss window bounded |
+| 50% sticky skew | Skewed session load | Node stays within capacity; skew alert triggers |
+| HTTP/2 multi-stream | Multiplexed concurrency | Pool/request metrics accurate, not just TCP counts |
+| Open WebSocket | Drain/crash backend | Reconnect, re-auth, resume work |
+| POST commits then connection drops | Inject failure at exact boundary | No duplicate created thanks to idempotency |
+| Mixed-version rollout | One node old, one node new | DB/schema/session compatibility, rollback capability |
+| Header spoofing | Send fake `X-Forwarded-*` from Internet | IP/HTTPS trust cannot be forged |
+| TLS cert rotation | Rotate staging cert | No unexpected traffic drop; backend validation intact |
+| High GC on A | Trigger pause via lab workload | Health/latency detects it without retry storms |
+| HPA scale out/in | Increase/decrease replicas | Readiness, draining, session policy, and DB limits hold |
 
-Các phép thử phải ghi: **thời gian phát hiện lỗi**, thời gian LB loại node, RTO theo request, tỷ lệ errors, p95/p99, dữ liệu session/transaction còn đúng, và thời gian phục hồi. Một kết quả “có HTTP 200 sau 30 giây” chưa đủ nếu có đơn hàng bị trùng hoặc người dùng bị logout hàng loạt.
+Every test must record: **failure detection time**, LB node-removal time, request RTO, error rate, p95/p99, session/transaction integrity, and recovery time. A result of "HTTP 200 after 30 seconds" is insufficient if orders were duplicated or users were logged out en masse.
 
-## 22. Runbook vận hành khi một node hoặc pool bị lỗi
+## 22. Operations Runbook When a Node or Pool Fails
 
-1. **Triage phạm vi:** chỉ node A, cả pool, LB hay dependency dùng chung? Kiểm tra LB backend state, RPS, 502/503/504 và app error rates.
-2. **Xác nhận nguồn lỗi:** health path, TCP connectivity, Catalina/JULI, JVM/GC, Connector threads, DB pool, network/TLS.
-3. **Bảo vệ người dùng:** LB drain node lỗi hoặc giảm traffic theo runbook, bảo đảm node còn lại có N-1 capacity; không ép retry POST không idempotent.
-4. **Kiểm tra session impact:** sticky local có thể mất phiên; shared state/replication có còn hoạt động không? Không tuyên bố zero state loss nếu chưa test.
-5. **Giới hạn blast radius:** nếu rollout gần đây, tạm dừng deploy trên các node còn lại, giữ ít nhất một node đã biết tốt.
-6. **Thu thập bằng chứng:** request ID, LB routing logs, node IDs, release hash, JMX/heap/GC, proxy headers và replication/channel events.
-7. **Khôi phục node sạch:** restart/redeploy từ artifact chuẩn, cấu hình đúng Realm/JNDI/Connector, health/readiness và TLS/network.
-8. **Kiểm thử canary:** health, login/session, route status, REST, JSP, WebSocket và transaction idempotency tùy app.
-9. **Đưa vào pool dần:** theo dõi p99, GC, threads, sessions, backend queue và error rate; tránh flood node mới chưa warm.
-10. **Postmortem:** xác định detection/MTTR/RPO thật, vì sao alert phát hoặc không phát, cập nhật runbook và fault-injection tests.
+1. **Triage scope:** is it just node A, the whole pool, the LB, or a shared dependency? Check LB backend state, RPS, 502/503/504, and app error rates.
+2. **Confirm error source:** health paths, TCP connectivity, Catalina/JULI logs, JVM/GC, Connector threads, DB pool, network/TLS.
+3. **Protect users:** drain the failing node at the LB or shed traffic per runbook, verifying remaining nodes have N-1 capacity; do not blindly retry non-idempotent POSTs.
+4. **Assess session impact:** local sticky setups may lose sessions; verify whether shared state/replication still works. Never claim zero state loss without verification.
+5. **Contain blast radius:** if a rollout occurred recently, pause remaining nodes and preserve at least one known-good node.
+6. **Collect evidence:** request IDs, LB routing logs, node IDs, release hashes, JMX/heap/GC, proxy headers, and replication/channel events.
+7. **Restore node cleanly:** restart/redeploy from an approved artifact with verified Realm/JNDI/Connector config, health/readiness, and TLS/networking.
+8. **Canary checks:** verify health, login/session, route status, REST, JSP, WebSocket, and transaction idempotency as applicable.
+9. **Reintroduce to pool gradually:** watch p99, GC, threads, sessions, backend queues, and error rates; avoid flooding a cold node.
+10. **Postmortem:** document real detection/MTTR/RPO, why alerts fired or missed, and update runbooks and fault-injection tests.
 
-### Khi mọi backend đều unhealthy
+### When All Backends Are Unhealthy
 
-Đừng cố “sửa” bằng việc vô hiệu hóa health checks rồi gửi traffic tới mọi node nếu chưa biết nguyên nhân. Có thể health probe bị sai Host/path, tất cả node đang DB outage, một certificate vừa hết hạn hoặc cấu hình rollout đồng loạt lỗi. Cần xác minh trạng thái ứng dụng và dependency, có thể bật degraded response/maintenance page tại LB, bảo đảm hành động không che lấp một sự cố bảo mật hoặc làm lỗi dữ liệu.
+Never "fix" this by disabling health checks and blasting traffic to all nodes before finding the root cause. The probe might have the wrong Host/path, all nodes may be hitting a DB outage, a certificate may have expired, or a bad config rolled out everywhere. Verify app and dependency state first, optionally serve a degraded response/maintenance page at the LB, and ensure actions do not mask a security incident or corrupt data.
 
-## 23. Checklist production cho mô hình nhiều Tomcat
+## 23. Production Checklist for Multi-Tomcat Deployments
 
-- [ ] Có ít nhất hai Tomcat instances trên failure domains phù hợp, không chỉ hai process cùng một host nếu yêu cầu chịu lỗi host.
-- [ ] LB/public endpoint cũng có HA và certificate management.
-- [ ] Xác định L4/L7 routing, thuật toán, weights, connection reuse và sticky policy.
-- [ ] Tất cả node deploy cùng WAR version/hash theo giai đoạn rollout, có schema compatibility.
-- [ ] Đã xác định owner cho HttpSession, cache, file upload, broker messages, schedulers và business transactions.
-- [ ] Hiểu rõ sticky session **không tự replicate** state.
-- [ ] Nếu dùng `jvmRoute`, route IDs duy nhất và LB hỗ trợ parse route suffix.
-- [ ] Nếu dùng LB affinity cookie riêng, không nhầm nó với `JSESSIONID`.
-- [ ] Có readiness độc lập với liveness, trả status đúng và không tạo session.
-- [ ] Health path/Host/method/status được test từ chính LB, có rise/fall thích hợp.
-- [ ] Có N-1 capacity budget dưới peak load và DB/Redis/backend headroom tương ứng.
-- [ ] TLS/HTTPS scheme, forwarded headers, real client IP và Host validation đúng.
-- [ ] Untrusted forwarded headers bị xóa/ghi đè tại edge; RemoteIpValve chỉ trust proxy được phép.
-- [ ] Backend/JMX/Manager/AJP/Tribes ports không public.
-- [ ] Cookies Secure/HttpOnly/SameSite theo auth flow và không log session ID.
-- [ ] Session attributes serializable nếu dùng Tomcat replication, có test mutation/invalidation.
-- [ ] Chọn DeltaManager, BackupManager hoặc shared store bằng đo RPO/latency/network, không theo thói quen.
-- [ ] Cluster membership/network được bảo vệ và giám sát; không dùng multicast mặc định trên mạng không tin cậy.
-- [ ] Session store/DB/cache/messaging có HA, timeout, retries/idempotency và credentials riêng.
-- [ ] Không để background jobs chạy trùng ngoài ý muốn khi tăng replicas.
-- [ ] WebSocket/SSE có reconnect/resubscribe; event quan trọng có replay/ACK nếu cần.
-- [ ] LB retry rules được review theo HTTP method và trạng thái commit; POST quan trọng có idempotency.
-- [ ] Rolling deploy có canary, readiness drain, in-flight grace period, session policy và rollback.
-- [ ] Container/Kubernetes có startup/readiness/liveness probes và shutdown lifecycle phù hợp.
-- [ ] Metrics có cả LB frontend/backend, mỗi Tomcat instance, cluster replication và dependencies.
-- [ ] Alert khi backend healthy count xuống dưới ngưỡng, skew, timeout, queue, 5xx, session loss hoặc replication fail.
-- [ ] Đã thử kill node, LB failover, DB outage, mixed versions, POST duplicate và WebSocket reconnect trên staging.
-- [ ] Có runbook khôi phục, RTO/RPO đo được và người trực ca biết phải mở logs/metrics nào.
+- [ ] At least two Tomcat instances across appropriate failure domains, not just two processes on one host if host fault tolerance is required.
+- [ ] LB/public entry point is also HA with managed certificates.
+- [ ] L4/L7 routing, algorithm, weights, connection reuse, and sticky policy defined.
+- [ ] All nodes deploy compatible WAR versions/hashes across rollout stages with schema compatibility.
+- [ ] Ownership defined for `HttpSession`, caches, file uploads, broker messages, schedulers, and business transactions.
+- [ ] Clear understanding that sticky sessions **do not replicate** state.
+- [ ] If using `jvmRoute`, route IDs are unique and the LB parses the route suffix.
+- [ ] If using a dedicated LB affinity cookie, it is not confused with `JSESSIONID`.
+- [ ] Readiness is independent of liveness, returns accurate statuses, and creates no sessions.
+- [ ] Health path/Host/method/status tested directly from the LB with tuned rise/fall thresholds.
+- [ ] N-1 capacity budgeted for peak load alongside matching DB/Redis/backend headroom.
+- [ ] TLS/HTTPS scheme, forwarded headers, real client IP, and Host validation verified.
+- [ ] Untrusted forwarded headers stripped/overwritten at the edge; `RemoteIpValve` trusts only authorized proxies.
+- [ ] Backend/JMX/Manager/AJP/Tribes ports are not publicly exposed.
+- [ ] Cookies carry `Secure`/`HttpOnly`/`SameSite` per auth flow and session IDs are never logged.
+- [ ] Session attributes are serializable when using Tomcat replication, with mutation/invalidation tested.
+- [ ] `DeltaManager`, `BackupManager`, or shared store chosen based on measured RPO/latency/network, not habit.
+- [ ] Cluster membership/networking secured and monitored; default multicast avoided on untrusted networks.
+- [ ] Session store/DB/cache/messaging configured with HA, timeouts, retries/idempotency, and dedicated credentials.
+- [ ] Background jobs prevented from unintended duplicate execution when scaling replicas.
+- [ ] WebSocket/SSE clients implement reconnect/resubscribe; critical events have replay/ACK if needed.
+- [ ] LB retry rules reviewed per HTTP method and commit state; critical POSTs use idempotency.
+- [ ] Rolling deployments include canarying, readiness draining, in-flight grace periods, session policies, and rollback.
+- [ ] Containers/Kubernetes define appropriate startup/readiness/liveness probes and shutdown lifecycles.
+- [ ] Metrics cover LB frontend/backend, every Tomcat instance, cluster replication, and dependencies.
+- [ ] Alerts configured for healthy backend count dropping below threshold, skew, timeouts, queues, 5xx, session loss, or replication failures.
+- [ ] Node kills, LB failovers, DB outages, mixed versions, duplicate POSTs, and WebSocket reconnects tested in staging.
+- [ ] Recovery runbooks exist with measured RTO/RPO, and on-call engineers know which logs/metrics to check.
 
-## Kết luận
+## Conclusion
 
-Đặt nhiều Tomcat sau bộ cân bằng tải giúp tăng throughput và giảm rủi ro từ một instance hỏng, **nhưng không tự đem lại high availability cho toàn ứng dụng**. LB phải chọn backend theo health/readiness và capacity, proxy phải truyền thông tin HTTPS/client IP an toàn, các node phải chạy artifact/config tương thích và state phải được đặt ở tầng có thể sống qua failover.
+Placing multiple Tomcats behind a load balancer increases throughput and mitigates single-instance failures, **but does not automatically provide full-application high availability**. The LB must select backends based on health/readiness and capacity, the proxy must securely forward HTTPS/client IP context, nodes must run compatible artifacts/configs, and state must reside in layers capable of surviving failover.
 
-Với ứng dụng stateful, hãy phân biệt **sticky sessions (định tuyến lại cùng node)**, **Tomcat replication (sao chép session)** và **external state store (trạng thái nằm ngoài node)**. Với HTTP requests phải chú ý retry/idempotency, với WebSocket cần reconnect/replay, còn rolling deploy cần readiness drain và chấp nhận một khoảng grace period thật. Cuối cùng, chỉ những phép thử failure injection đo được lỗi người dùng, RTO, RPO, p99 và correctness mới chứng minh mô hình thực sự đáng tin cậy.
+For stateful applications, distinguish **sticky sessions (routing back to the same node)**, **Tomcat replication (copying sessions)**, and **external state stores (off-node state)**. Handle HTTP retries/idempotency carefully, implement reconnect/replay for WebSockets, and use readiness draining with realistic grace periods during rolling deploys. Ultimately, only failure-injection tests measuring user impact, RTO, RPO, p99, and correctness prove that the setup is truly reliable.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 — Clustering/Session Replication How-To](https://tomcat.apache.org/tomcat-11.0-doc/cluster-howto.html)
 - [Apache Tomcat 11 — The Cluster object](https://tomcat.apache.org/tomcat-11.0-doc/config/cluster.html)
 - [Apache Tomcat 11 — ClusterManager Component](https://tomcat.apache.org/tomcat-11.0-doc/config/cluster-manager.html)
 - [Apache Tomcat 11 — The Engine Container: jvmRoute](https://tomcat.apache.org/tomcat-11.0-doc/config/engine.html)
 - [Apache Tomcat 11 — Proxy Support How-To](https://tomcat.apache.org/tomcat-11.0-doc/proxy-howto.html)
-- [Apache Tomcat 11 — Valve Configuration: RemoteIpValve và AccessLogValve](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html)
+- [Apache Tomcat 11 — Valve Configuration: RemoteIpValve and AccessLogValve](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html)
 - [Apache Tomcat 11 — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html)
 - [Apache Tomcat 11 — Manager Component](https://tomcat.apache.org/tomcat-11.0-doc/config/manager.html)
 - [Apache Tomcat 11 — Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html)

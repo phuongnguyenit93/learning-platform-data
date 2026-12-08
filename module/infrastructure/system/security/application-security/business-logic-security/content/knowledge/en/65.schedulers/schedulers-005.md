@@ -1,162 +1,162 @@
-# Schedule overlap — Kiểm soát các lần chạy lịch chồng lấn
+# Schedule overlap — Controlling overlapping schedule runs
 
-> Bài học thuộc chương **Schedulers** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Trọng tâm là giữ đúng quy tắc nghiệp vụ khi nhiều lần kích hoạt, nhiều worker hoặc nhiều lịch cùng tác động lên một đối tượng: không vượt quyền, không bỏ qua phê duyệt, không tạo hóa đơn hay thu tiền trùng.
+> Lesson in the **Schedulers** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module. The focus is on preserving business rules when multiple triggers, workers, or schedules act on the same target object: no authorization bypass, no skipped approvals, and no duplicate invoicing or double charging.
 
-## 1. Schedule overlap là gì?
+## 1. What is schedule overlap?
 
-**Schedule overlap** xảy ra khi các lần thực thi có khoảng thời gian xử lý giao nhau. Ví dụ, lịch chạy mỗi phút nhưng một lần xử lý mất ba phút; lần tiếp theo được kích hoạt khi lần trước vẫn chưa hoàn tất.
+**Schedule overlap** occurs when execution runs have overlapping processing windows. For example, a schedule runs every minute, but one execution takes three minutes; the next run is triggered before the previous one has finished.
 
-Trong bảo mật logic nghiệp vụ, vấn đề quan trọng hơn là các lần chạy có cạnh tranh trên cùng một nghĩa vụ hay tài nguyên không. Hai job chạy đồng thời nhưng xử lý hai tenant độc lập có thể hoàn toàn hợp lệ. Hai job được tạo bởi hai lịch khác nhau lại có thể cùng thu tiền cho một hóa đơn.
+In business logic security, the more critical question is whether runs compete over the same obligation or resource. Two jobs running concurrently while processing two independent tenants may be completely valid. Two jobs created by two different schedules, however, might both attempt to collect payment for the same invoice.
 
-Cần phân biệt ba dạng:
+Three forms should be distinguished:
 
-| Dạng chồng lấn | Ví dụ | Nguy cơ |
+| Overlap form | Example | Risk |
 |---|---|---|
-| Cùng một lần lịch bị thực thi nhiều lần | Hai replica cùng nhận một occurrence | Cùng công việc được xử lý lặp |
-| Hai occurrence khác nhau cùng đang chạy | Lần 09:00 chưa xong thì lần 09:01 bắt đầu | Cạnh tranh trên dữ liệu hoặc cùng xử lý một đối tượng |
-| Các nguồn kích hoạt khác nhau cùng ý định nghiệp vụ | Lịch định kỳ, retry và nút “chạy ngay” cùng thu một hóa đơn | Khóa theo riêng lịch không bao phủ hết đường gây tác động |
+| The same schedule occurrence is executed multiple times | Two replicas both claim one occurrence | The same work is processed repeatedly |
+| Two different occurrences run simultaneously | The 09:00 run is not finished when the 09:01 run starts | Contention on data or concurrent processing of one object |
+| Different trigger sources share the same business intent | A recurring schedule, a retry, and a "run now" button all collect one invoice | Locking per individual schedule fails to cover all effect-producing paths |
 
-Một scheduler chỉ chạy một callback mỗi lần trong một tiến trình vẫn chưa đủ để bảo vệ nghiệp vụ toàn hệ thống. Khi có nhiều replica, worker, lịch hoặc công cụ quản trị, ranh giới cần bảo vệ phải nằm ở nơi quyết định và ghi nhận tác động nghiệp vụ.
+A scheduler that runs only one callback at a time inside a single process is still insufficient to protect system-wide business logic. When there are multiple replicas, workers, schedules, or admin tools, the protective boundary must sit where business effects are decided and recorded.
 
-## 2. Vì sao đây là một vấn đề bảo mật nghiệp vụ?
+## 2. Why is this a business logic security problem?
 
-Giả sử hệ thống có lịch thu phí thuê bao. Mỗi lần chạy tìm các hóa đơn đến hạn rồi gửi lệnh thanh toán.
+Suppose a system has a subscription billing schedule. Each run finds due invoices and submits payment commands.
 
-Một người có thể tạo hoặc sửa lịch với tần suất rất cao, gọi “chạy ngay” nhiều lần, kích hoạt retry trong lúc lần trước chưa rõ kết quả, hoặc tạo hai lịch cùng chọn một nhóm thuê bao. Nếu mỗi lần chạy đều tin rằng mình là lần duy nhất, họ có thể tạo ra:
+Someone could create or edit a schedule with a very high frequency, invoke "run now" repeatedly, trigger retries while the previous attempt's outcome is unknown, or create two schedules targeting the same subscriber group. If every run assumes it is the sole run, they can produce:
 
-- Hai hóa đơn cho cùng thuê bao và cùng kỳ.
-- Hai lệnh thu cho một nghĩa vụ thanh toán.
-- Hai quyết định đều nhìn thấy hạn mức còn đủ rồi cùng sử dụng nó.
-- Việc thực thi theo phê duyệt cũ sau khi giá trị tiền hoặc đối tượng đã đổi.
-- Kết quả bị worker cũ ghi đè sau khi quyền thực thi đã được bàn giao.
+- Two invoices for the same subscriber and same period.
+- Two collection commands for a single payment obligation.
+- Two decisions both observing sufficient limit and then both consuming it.
+- Execution under a stale approval after the monetary amount or target object has changed.
+- Results overwritten by a stale worker after execution ownership was handed off.
 
-Ngay cả khi người dùng không trực tiếp điều khiển lịch, message trùng, tiến trình khởi động lại, mạng chậm và thao tác hỗ trợ thủ công vẫn có thể tạo cùng tình huống.
+Even without direct user manipulation of schedules, duplicate messages, process restarts, slow networks, and manual support actions can produce the exact same scenarios.
 
-Bảo vệ overlap cần dựa trên bất biến mà hệ thống phải giữ, thay vì dựa vào giả định rằng các lần kích hoạt “thường cách nhau đủ lâu”.
+Overlap protection must rely on invariants the system must uphold, rather than assuming triggers are "usually spaced far enough apart."
 
-### Mô hình tấn công tối thiểu
+### Minimal threat model
 
-Khi thiết kế, nên xét actor có thể:
+When designing, consider that an actor can:
 
-1. Yêu cầu thực thi thủ công trong phạm vi quyền của họ.
-2. Gửi lại request hoặc làm phát sinh nhiều message tương đương.
-3. Đề nghị đổi tần suất, vùng thời gian hoặc khoảng backfill nếu hệ thống cho phép.
-4. Tạo nhiều lịch có cùng bộ chọn đối tượng.
-5. Tận dụng thời gian xử lý dài, timeout hoặc worker mất lease để tạo cạnh tranh.
+1. Request manual execution within their granted permissions.
+2. Resend requests or cause multiple equivalent messages to be emitted.
+3. Propose changing frequency, time zone, or backfill window if the system allows it.
+4. Create multiple schedules with overlapping object selectors.
+5. Exploit long processing times, timeouts, or worker lease expiry to induce contention.
 
-Không cần actor có quyền quản trị toàn hệ thống thì lỗ hổng overlap mới bị khai thác. Một quyền hợp lệ nhưng được dùng theo cách hệ thống không dự tính có thể đủ để phá quy tắc nghiệp vụ.
+An actor does not need system-wide administrative privileges to exploit overlap vulnerabilities. Legitimate permissions used in ways the system did not anticipate can be enough to break business rules.
 
-## 3. Bắt đầu bằng business invariants
+## 3. Start with business invariants
 
-Với ví dụ thu phí thuê bao, có thể xác định:
+For the subscription billing example, one can define:
 
-- Một thuê bao có một nghĩa vụ lập hóa đơn chính cho một kỳ theo chính sách đã chọn. Hóa đơn điều chỉnh, nếu có, là nghiệp vụ riêng có quy tắc rõ ràng.
-- Cùng một ý định thu tiền không tạo nhiều hiệu ứng chỉ vì được kích hoạt từ nhiều nguồn.
-- Tổng phần đã thu và phần đang giữ chỗ cho các lần thu chưa ngã ngũ không vượt giới hạn được phép.
-- Actor hoặc ủy quyền thực thi có hiệu lực đối với đúng tenant và đúng đối tượng.
-- Nội dung đã được phê duyệt vẫn khớp với nội dung chuẩn bị thực thi.
-- Một worker hết quyền sở hữu không được tiếp tục cấp phép mới hoặc ghi đè trạng thái điều phối.
+- A subscriber has one primary billing obligation per period under the chosen policy. Adjustment invoices, if any, are a separate business flow with explicit rules.
+- The same collection intent does not produce multiple effects merely because it was triggered from multiple sources.
+- The sum of captured amounts and amounts reserved for unresolved attempts does not exceed the authorized limit.
+- The actor or execution delegation is valid for the exact tenant and target object.
+- Approved content still matches the content about to be executed.
+- A worker whose ownership expired must not continue issuing new authorizations or overwriting coordination state.
 
-Một bất biến tiền tệ minh họa:
+An illustrative monetary invariant:
 
 ```text
 confirmedCaptures + reservedCaptures <= authorizedChargeLimit
 ```
 
-Trong đó, `reservedCaptures` bao gồm phần nghĩa vụ dành cho các lệnh đã cấp phép hoặc đã gửi nhưng chưa xác định kết quả. Hạn mức và số tiền lấy từ dữ liệu nghiệp vụ có thẩm quyền.
+Here, `reservedCaptures` includes obligations allocated for authorized or submitted commands whose outcome is not yet determined. Limits and amounts come from authoritative business data.
 
-Không tự trừ tiền đã hoàn khỏi `confirmedCaptures` để tạo quyền thu lại. Việc một khoản hoàn tiền có mở ra nghĩa vụ thu mới hay không phải được quy định riêng.
+Do not automatically subtract refunded amounts from `confirmedCaptures` to create permission to charge again. Whether a refund opens a new collection obligation must be specified separately.
 
-### Ba lớp bảo vệ có mục đích khác nhau
+### Three protection layers with distinct purposes
 
 ```text
-Kiểm soát lịch:
-  Giới hạn số lần chạy và cách xử lý occurrence chồng lấn.
+Schedule control:
+  Limits run counts and how overlapping occurrences are handled.
 
-Kiểm soát tài nguyên:
-  Tuần tự hóa hoặc phối hợp các thao tác cạnh tranh trên cùng đối tượng.
+Resource coordination:
+  Serializes or coordinates competing operations on the same object.
 
-Idempotency nghiệp vụ:
-  Cùng một ý định được nhận lại vẫn không tạo thêm hiệu ứng trái phép.
+Business idempotency:
+  Receiving the same intent again does not create unauthorized additional effects.
 ```
 
-Khóa lịch giúp giảm cạnh tranh, nhưng không tự bảo đảm một hóa đơn chỉ được thu đúng số lần. Idempotency cũng không thay thế kiểm tra hạn mức cho hai ý định nghiệp vụ khác nhau cùng dùng một số dư.
+Schedule locks help reduce contention, but they do not guarantee an invoice is charged only the right number of times. Idempotency likewise does not replace limit checks for two distinct business intents sharing a single balance.
 
-## 4. Chọn chính sách overlap theo ý nghĩa nghiệp vụ
+## 4. Choosing an overlap policy by business meaning
 
-Các chính sách dưới đây là khái niệm thiết kế. Tên và hành vi thực tế phải được mô tả rõ trong hệ thống cụ thể.
+The policies below are design concepts. Actual names and behaviors must be defined explicitly in the specific system.
 
-| Chính sách | Cách xử lý lần kích hoạt mới | Phù hợp khi | Điều cần kiểm soát |
+| Policy | How new triggers are handled | Suitable when | What must be controlled |
 |---|---|---|---|
-| Cho phép chạy đồng thời | Nhận thêm lần chạy | Dữ liệu độc lập hoặc thao tác có kiểm soát cạnh tranh phù hợp | Quyền, phạm vi tài nguyên và idempotency vẫn bắt buộc |
-| Bỏ qua khi đang bận | Ghi nhận không chạy occurrence mới | Một lần quét sau có thể bao phủ công việc còn lại | Không báo occurrence bị bỏ là đã xử lý thành công |
-| Xếp hàng | Giữ từng occurrence để chạy lần lượt | Mỗi occurrence mang nghĩa vụ riêng | Backlog, giới hạn thời gian và hiệu lực phê duyệt |
-| Gộp lần chờ | Hợp nhất nhiều kích hoạt thành một lần xử lý | Chỉ cần cập nhật trạng thái mới nhất hoặc quét một khoảng đã xác định | Không làm mất nghĩa vụ độc lập của từng kỳ |
-| Yêu cầu thay thế lần đang chạy | Đề nghị dừng cũ rồi chuyển sang mới | Kết quả cũ có thể bị thay thế theo hợp đồng rõ ràng | Hủy là một giao thức; không coi tiến trình cũ đã ngừng ngay |
+| Allow concurrent runs | Accept additional runs | Data is independent or operations have suitable concurrency controls | Permissions, resource scope, and idempotency remain mandatory |
+| Skip while busy | Record that the new occurrence did not run | A subsequent scan can cover remaining work | Do not report a skipped occurrence as succeeded |
+| Queue | Retain each occurrence to run sequentially | Each occurrence carries a distinct obligation | Backlog, time bounds, and approval validity |
+| Coalesce pending runs | Merge multiple triggers into one processing run | Only the latest state update or a bounded scan is needed | Must not lose independent obligations per period |
+| Request replacing active run | Signal the old run to stop, then switch to the new one | Old results can be superseded under an explicit contract | Cancellation is a protocol; do not assume the old process stopped instantly |
 
-### 4.1. Bỏ qua occurrence không đồng nghĩa bỏ qua nghĩa vụ
+### 4.1. Skipping an occurrence does not mean skipping an obligation
 
-Một lịch quét hóa đơn mỗi phút có thể bỏ một lần quét khi lần trước còn chạy, miễn lần tiếp theo vẫn tìm được những hóa đơn chưa được xử lý. Điều này khác với bỏ vĩnh viễn một kỳ tính phí mà hệ thống có nghĩa vụ phải xử lý.
+A per-minute invoice-scanning schedule can skip a scan while the previous one is still running, provided the next scan still finds unprocessed invoices. This differs from permanently dropping a billing period that the system is obligated to process.
 
-Nên ghi trạng thái như `SKIPPED_DUE_TO_OVERLAP`, kèm tham chiếu lần chạy đang giữ quyền. Không ghi `SUCCEEDED` cho một occurrence chưa thực hiện công việc.
+Record a status such as `SKIPPED_DUE_TO_OVERLAP`, along with a reference to the run currently holding ownership. Never record `SUCCEEDED` for an occurrence that performed no work.
 
-### 4.2. Gộp không được làm sai tập công việc
+### 4.2. Coalescing must not corrupt the work set
 
-Có thể gộp mười tín hiệu “hãy quét các hóa đơn đến hạn” thành một lần quét. Không thể mặc nhiên gộp mười kỳ hợp đồng khác nhau thành một khoản tiền nếu nghiệp vụ không cho phép.
+Ten "scan due invoices" signals can be coalesced into one scan. Ten different contract periods cannot implicitly be coalesced into a single charge if business rules prohibit it.
 
-Một lần gộp cần xác định khoảng dữ liệu, watermark hoặc tập kỳ đã được bao phủ. Việc đẩy watermark vượt quá phần đã commit có thể làm các nghĩa vụ bị bỏ sót vĩnh viễn.
+A coalesced run must define the covered data range, watermark, or set of periods. Advancing a watermark past committed work can permanently drop obligations.
 
-### 4.3. Thay thế không phải rollback
+### 4.3. Replacement is not rollback
 
-Nếu lần chạy cũ đã gửi tiền hoặc thông báo, khởi động lần mới không xóa các tác động đó. Cần ngăn cấp phép thêm, theo dõi công việc đang chạy và đối soát kết quả trước khi quyết định tiếp tục.
+If an old run already sent money or notifications, starting a new run does not erase those effects. Prevent further authorizations, track in-flight work, and reconcile outcomes before deciding how to proceed.
 
-Với công việc có hiệu ứng không thể thu hồi, chính sách xếp hàng hoặc phối hợp theo đối tượng thường dễ xác định hơn một lời hứa “lần mới luôn thay thế lần cũ”.
+For work with irreversible effects, queuing or per-object coordination is typically easier to reason about than promising "the new run always replaces the old one."
 
-## 5. Phân biệt thời điểm kích hoạt với kỳ nghiệp vụ
+## 5. Distinguishing trigger time from business period
 
-Một occurrence là một lần lịch dự kiến được kích hoạt. Nó có thời điểm được lập kế hoạch, còn lúc worker thật sự bắt đầu có thể muộn hơn nhiều.
+An occurrence is a scheduled trigger instance. It has a planned time, while when the worker actually starts may be much later.
 
 ```text
-scheduledFor: Thời điểm dự kiến của occurrence
-startedAt:   Thời điểm bắt đầu xử lý thực tế
-businessPeriod: Kỳ nghiệp vụ mà lần xử lý đang giải quyết
+scheduledFor:   Planned timestamp of the occurrence
+startedAt:      Actual processing start time
+businessPeriod: Business period the run is resolving
 ```
 
-Không dùng `startedAt` hoặc “ngày hiện tại” làm căn cứ duy nhất xác định kỳ. Một lần chạy bị trễ qua nửa đêm có thể vẫn phải xử lý kỳ trước.
+Do not use `startedAt` or "today's date" as the sole basis for determining the period. A run delayed past midnight may still need to process the previous period.
 
-### 5.1. Vùng thời gian và giờ mùa hè
+### 5.1. Time zones and daylight saving time
 
-Lịch theo giờ địa phương có thể gặp thời điểm không tồn tại hoặc xuất hiện hai lần ở nơi áp dụng đổi giờ mùa hè. Cần quy định cách giải quyết và lưu occurrence đã được xác định, thay vì để mỗi replica tự diễn giải khác nhau.
+Local-time schedules can encounter non-existent or repeated timestamps in regions observing daylight saving time. Define resolution rules and store the resolved occurrence rather than letting each replica interpret it differently.
 
-Thời điểm UTC giúp định danh một instant rõ ràng, nhưng kỳ tính phí vẫn có thể dựa trên vùng thời gian của hợp đồng. Đổi sang UTC không tự giải quyết ý nghĩa của một kỳ nghiệp vụ hoặc làm đồng hồ các máy đồng bộ tuyệt đối.
+UTC timestamps identify an instant unambiguously, yet billing periods may still be based on the contract's time zone. Converting to UTC does not by itself resolve the meaning of a business period or make machine clocks perfectly synchronized.
 
-### 5.2. Misfire và chạy bù
+### 5.2. Misfires and catch-up
 
-Khi scheduler dừng lâu, có thể xuất hiện nhiều occurrence bị lỡ. Chính sách chạy bù cần trả lời:
+After long scheduler downtime, many missed occurrences may accumulate. Catch-up policy must answer:
 
-- Chạy từng occurrence hay chỉ một lần tổng hợp?
-- Những kỳ nghiệp vụ nào thật sự còn nghĩa vụ?
-- Giới hạn số lượng, giá trị và tốc độ xử lý là bao nhiêu?
-- Các quyền, phê duyệt và dữ liệu đầu vào còn hợp lệ không?
+- Run each occurrence individually or only one consolidated pass?
+- Which business periods genuinely still have an obligation?
+- What are the limits on count, monetary value, and processing rate?
+- Are permissions, approvals, and input data still valid?
 
-Không biến “đã lỡ 60 lần quét” thành “được phép thu cùng hóa đơn 60 lần”. Nguồn kích hoạt chỉ yêu cầu kiểm tra công việc; quyền tạo hiệu ứng phải dựa trên trạng thái nghiệp vụ.
+Do not turn "missed 60 scans" into "permitted to charge the same invoice 60 times." Trigger sources only request checking work; authority to create effects must rely on business state.
 
-Đổi tần suất hoặc vùng thời gian cũng không được ngầm tạo lại một nghĩa vụ đã hoàn tất. Mọi thay đổi lịch cần giữ được liên kết với những kỳ và thao tác đã được ghi nhận.
+Changing frequency or time zone must also never implicitly recreate an already-completed obligation. All schedule edits must preserve links to recorded periods and operations.
 
-## 6. Chọn đúng khóa: occurrence, tài nguyên và ý định nghiệp vụ
+## 6. Choosing the right keys: occurrence, resource, and business intent
 
-Các khóa này phục vụ các câu hỏi khác nhau:
+These keys answer different questions:
 
-| Loại khóa | Ví dụ khái niệm | Câu hỏi được trả lời |
+| Key type | Conceptual example | Question answered |
 |---|---|---|
-| Khóa occurrence | Tenant, schedule, revision, thời điểm dự kiến đã được xác định | Đây có phải cùng một lần kích hoạt bị nhận lại không? |
-| Khóa phối hợp tài nguyên | Tenant, đối tượng hoặc miền nghiệp vụ có xung đột | Những thao tác nào không được cùng quyết định trên tài nguyên này? |
-| Khóa idempotency nghiệp vụ | Tenant, thuê bao, loại nghĩa vụ, kỳ nghiệp vụ | Đây có phải cùng một ý định đã hoặc đang được thực hiện không? |
-| Attempt ID | Một lần thử cụ thể của thao tác | Lần thử nào đã gửi và nhận kết quả gì? |
+| Occurrence key | Tenant, schedule, revision, resolved scheduled timestamp | Is this the same trigger being redelivered? |
+| Resource coordination key | Tenant, target object, or conflicting business domain | Which operations must not make concurrent decisions on this resource? |
+| Business idempotency key | Tenant, subscriber, obligation type, business period | Is this the same intent already completed or in progress? |
+| Attempt ID | One specific try of the operation | Which attempt was sent and what result did it receive? |
 
-### 6.1. Không đưa yếu tố thay đổi tùy lần chạy vào khóa nghiệp vụ
+### 6.1. Do not put per-run variable factors into the business key
 
-Ví dụ cho nghĩa vụ lập hóa đơn chính:
+Example for a primary billing obligation:
 
 ```text
 businessKey = (
@@ -167,61 +167,61 @@ businessKey = (
 )
 ```
 
-Các thành phần được chuẩn hóa và lấy từ dữ liệu có thẩm quyền. Kỳ nghiệp vụ phải có định nghĩa thống nhất, không chỉ là một chuỗi ngày do client tự chọn.
+Components are normalized and sourced from authoritative data. The business period must have a consistent definition, not merely a client-supplied date string.
 
-Không thêm `attemptId`, thời điểm bắt đầu, tên worker, nguồn kích hoạt hoặc schedule revision vào khóa này chỉ để tránh xung đột. Nếu cùng nghĩa vụ được kích hoạt bằng lịch mới hoặc nút “chạy ngay”, nó vẫn cần liên kết với thao tác gốc.
+Do not add `attemptId`, start time, worker name, trigger source, or schedule revision to this key just to avoid conflicts. If the same obligation is triggered by a new schedule or a "run now" button, it must still link to the original operation.
 
-Schedule revision hữu ích cho lịch sử điều khiển. Nó không tự tạo quyền lập hóa đơn hoặc thu tiền lại.
+Schedule revision is useful for control history. It does not by itself create authority to invoice or charge again.
 
-### 6.2. Khóa theo lịch có thể quá hẹp
-
-```text
-Schedule A -> thu hóa đơn I-81
-Schedule B -> thu hóa đơn I-81
-Manual run -> thu hóa đơn I-81
-```
-
-Ba nguồn có thể giữ ba khóa lịch khác nhau mà vẫn cùng gây tác động lên `I-81`. Điểm cấp phép thu phải phối hợp theo hóa đơn hoặc miền số dư phù hợp.
-
-Ngược lại, khóa toàn hệ thống cho mọi tenant có thể quá rộng: làm giảm khả năng phục vụ và tạo điều kiện gây nghẽn bằng một job chậm. Nên chọn phạm vi nhỏ nhất vẫn bao phủ toàn bộ thao tác có khả năng phá cùng bất biến.
-
-Nếu bất biến nằm trên số dư chung của một tài khoản, khóa từng hóa đơn riêng lẻ có thể chưa đủ. Hai hóa đơn khác nhau vẫn cạnh tranh trên cùng hạn mức; khi đó phải phối hợp thêm tại tài khoản hoặc dùng cập nhật số dư nguyên tử tương ứng.
-
-### 6.3. Bộ chọn tài nguyên không được do request tùy ý quyết định
-
-Nếu client được chọn `lockKey`, họ có thể đổi khóa để chạy song song trên cùng đối tượng. Khóa phải được suy ra ở phía máy chủ từ tenant, tài nguyên và loại thao tác đã được kiểm tra quyền.
-
-Khi một lần chạy cần nhiều khóa, xác định thứ tự lấy khóa thống nhất để giảm deadlock. Nếu cần thu hẹp hoặc chia miền khóa để tăng thông lượng, phải kiểm tra rằng các bất biến liên quan vẫn được bảo vệ.
-
-## 7. Lease và fencing: tránh worker cũ tiếp tục có quyền
-
-### 7.1. Lease không chứng minh tiến trình cũ đã chết
-
-Một worker nhận lease trong thời hạn nhất định. Nếu xử lý chậm, bị ngừng tạm hoặc mất kết nối, lease có thể hết hạn trong khi worker vẫn còn hoạt động.
+### 6.2. Schedule-scoped locks can be too narrow
 
 ```text
-T0: Worker A nhận lease.
-T1: A bị treo tạm thời hoặc mất kết nối.
-T2: Lease hết hạn; worker B được quyền tiếp quản.
-T3: A hoạt động lại và tiếp tục từ dữ liệu cũ.
+Schedule A -> charge invoice I-81
+Schedule B -> charge invoice I-81
+Manual run -> charge invoice I-81
 ```
 
-Chỉ tăng TTL lớn hơn thời gian chạy thông thường không bảo đảm đúng: thời gian xử lý có thể vượt dự kiến, heartbeat có thể lỗi và process có thể ngừng lâu bất thường.
+Three sources can hold three different schedule locks and still act on `I-81` concurrently. The charge authorization point must coordinate by invoice or the appropriate balance domain.
 
-### 7.2. Fencing token xác định thế hệ quyền thực thi
+Conversely, a system-wide lock across all tenants may be too broad: reducing availability and enabling a slow job to cause contention everywhere. Choose the smallest scope that still covers all operations capable of violating the same invariant.
 
-Một thiết kế có thể cấp số thế hệ tăng dần mỗi lần bàn giao:
+If the invariant sits on an account's shared balance, locking individual invoices may be insufficient. Two different invoices still compete on the same limit; in that case, coordinate at the account level or use corresponding atomic balance updates.
+
+### 6.3. Resource selectors must not be arbitrarily chosen by requests
+
+If a client can pick `lockKey`, they can swap keys to run in parallel against the same target object. Keys must be derived server-side from the tenant, resource, and operation type that passed authorization.
+
+When a run needs multiple locks, define a consistent lock acquisition order to reduce deadlocks. If locks must be narrowed or partitioned for throughput, verify that relevant invariants remain protected.
+
+## 7. Leases and fencing: preventing stale workers from retaining authority
+
+### 7.1. A lease does not prove the old process is dead
+
+A worker acquires a lease for a finite duration. If processing slows down, pauses temporarily, or loses connectivity, the lease can expire while the worker is still alive.
+
+```text
+T0: Worker A acquires lease.
+T1: A stalls temporarily or loses connectivity.
+T2: Lease expires; worker B is authorized to take over.
+T3: A resumes and continues from stale data.
+```
+
+Simply increasing TTL beyond normal run duration does not guarantee correctness: execution can exceed estimates, heartbeats can fail, and processes can pause unusually long.
+
+### 7.2. Fencing tokens identify the execution authority generation
+
+A design can issue a monotonically increasing generation number on each handoff:
 
 ```text
 A: owner = worker-A, epoch = 104
 B: owner = worker-B, epoch = 105
 ```
 
-Các thay đổi được bảo vệ phải xác minh thế hệ hiện hành. Worker A không được cấp phép mới hoặc ghi đè trạng thái bằng epoch 104 sau khi quyền đã chuyển sang 105.
+Protected mutations must verify the current generation. Worker A must not issue new authorizations or overwrite state with epoch 104 after ownership moved to 105.
 
-Việc kiểm tra epoch và ghi thay đổi nghiệp vụ phải được phối hợp nguyên tử tại kho dữ liệu hoặc ranh giới thực thi. Đọc epoch rồi ghi ở một bước không có điều kiện vẫn tạo khoảng hở.
+Checking the epoch and writing the business change must be coordinated atomically at the data store or execution boundary. Reading the epoch and then writing in a separate unconditional step still leaves a race window.
 
-Một giao thức khái niệm:
+A conceptual protocol:
 
 ```text
 Acquire:
@@ -238,23 +238,23 @@ Release:
   Do not let a delayed release remove a successor's ownership.
 ```
 
-Kho phối hợp phải cung cấp các thao tác điều kiện và tính nhất quán phù hợp với bảo đảm đã hứa. Không giả định một bản sao đọc cũ hoặc một phép ghi không nguyên tử là đủ để quyết định chủ sở hữu.
+The coordination store must provide conditional operations and consistency matching the promised guarantees. Do not assume a stale read replica or a non-atomic write suffices to decide ownership.
 
-Không xóa rồi tạo lại bộ đếm thế hệ về giá trị ban đầu nếu token cũ còn có thể tồn tại. Cần duy trì tính đơn điệu trong miền mà ranh giới bảo vệ sử dụng.
+Do not delete and recreate the generation counter starting from its initial value while stale tokens may still exist. Maintain monotonicity within the domain used by the protective boundary.
 
-### 7.3. Lease không thay thế idempotency bên ngoài
+### 7.3. Leases do not replace external idempotency
 
-Nhà cung cấp thanh toán có thể không hiểu fencing token nội bộ. Một worker cũ vẫn có thể gửi HTTP request nếu đường gửi hoặc nhà cung cấp không thực thi điều kiện tương ứng.
+A payment provider may not understand internal fencing tokens. A stale worker can still send an HTTP request if the outbound path or provider does not enforce corresponding conditions.
 
-Vì vậy, cần giữ business operation ID ổn định, dùng cơ chế chống trùng của nhà cung cấp nếu được hỗ trợ và đối soát kết quả chưa rõ. Không mô tả fencing ở DB như một lời bảo đảm rằng không request cũ nào có thể ra mạng.
+Therefore, maintain a stable business operation ID, use provider-side deduplication mechanisms if supported, and reconcile unknown outcomes. Never describe database fencing as a guarantee that no stale request can ever hit the network.
 
-Tương tự, kết quả thành công của một attempt cũ không được bỏ qua chỉ vì worker đã mất lease. Luồng tiếp nhận kết quả được xác thực cần ghi nhận sự thật nghiệp vụ; điều đó khác với cho worker cũ tiếp tục điều phối hoặc tạo hiệu ứng mới.
+Similarly, a successful result from an old attempt must not be discarded merely because the worker lost its lease. Verified result-ingestion flows must record business truth; that is distinct from letting the old worker continue coordinating or creating new effects.
 
-## 8. Giao dịch nghiệp vụ vẫn là điểm bảo vệ quyết định
+## 8. The business transaction remains the decisive safeguard
 
-Ví dụ dưới đây dùng giả mã, không áp đặt cú pháp SQL hay thư viện khóa cụ thể.
+The examples below use pseudocode rather than prescribing specific SQL syntax or locking libraries.
 
-### 8.1. Ghi nhận hoặc tìm lại nghĩa vụ kỳ
+### 8.1. Recording or retrieving the period obligation
 
 ```text
 resolveBillingOperation(trigger):
@@ -275,13 +275,13 @@ resolveBillingOperation(trigger):
   COMMIT
 ```
 
-Ràng buộc duy nhất ở kho có thẩm quyền giúp hai lần chạy không cùng tạo hai bản ghi nghĩa vụ chính. Cần xử lý xung đột bằng cách nạp thao tác đã tồn tại và kiểm tra nội dung, không tự tạo khóa khác để “cho chạy tiếp”.
+A unique constraint in the authoritative store prevents two runs from creating two primary obligation records concurrently. Handle conflicts by loading the existing operation and checking its content, rather than inventing another key to "let it keep running."
 
-Hai lần kích hoạt cùng khóa nhưng khác giá hoặc loại tiền là xung đột ý định cần xem xét, không phải một retry giống hệt. Giá, giảm giá, loại tiền và phiên bản hợp đồng phải lấy từ nguồn có thẩm quyền theo chính sách kỳ đó.
+Two triggers sharing the same key with different amounts or currencies represent an intent conflict requiring inspection, not an identical retry. Price, discount, currency, and contract version must come from authoritative data per that period's policy.
 
-Một quyết định điều chỉnh hóa đơn cần đi qua nghiệp vụ điều chỉnh đã được thiết kế. Không sửa nội dung thao tác cũ sau khi đã phát sinh hiệu ứng rồi coi các attempt trước như thuộc nội dung mới.
+An invoice adjustment decision must go through the designed adjustment workflow. Do not mutate an old operation's content after effects occurred and treat prior attempts as belonging to the new content.
 
-### 8.2. Cấp phép hiệu ứng theo đối tượng
+### 8.2. Authorizing an effect per object
 
 ```text
 authorizeCapture(operationId, executionToken):
@@ -307,119 +307,119 @@ authorizeCapture(operationId, executionToken):
   COMMIT
 ```
 
-Mọi đường tạo cùng hiệu ứng phải dùng các kiểm soát tương đương: lịch định kỳ, retry, API quản trị và lệnh thủ công. Một đường cập nhật trực tiếp có thể phá toàn bộ bảo đảm dù phần scheduler được khóa đúng.
+Every path producing the same effect must use equivalent controls: recurring schedules, retries, admin APIs, and manual commands. One direct update path can break every guarantee even if the scheduler itself is locked properly.
 
-Nếu dùng fencing, bước kiểm tra thế hệ và commit thay đổi phải nằm trong cơ chế phối hợp phù hợp. Đoạn giả mã không tự bảo đảm điều đó nếu được triển khai bằng hai hệ thống độc lập không có giao thức liên kết.
+If fencing is used, the generation check and mutation commit must sit within an appropriate coordination mechanism. The pseudocode does not guarantee that automatically if implemented across two independent systems lacking a linked protocol.
 
-Thứ tự khóa cần thống nhất giữa các đường gọi. Nếu retry một giao dịch do xung đột, phải đánh giá lại trạng thái, quyền và định danh cũ thay vì tái tạo một ý định mới.
+Locking order must be consistent across calling paths. If a transaction retries due to conflict, re-evaluate current state, permissions, and the old identity rather than regenerating a fresh intent.
 
-### 8.3. Outbox không làm API ngoài trở thành giao dịch DB
+### 8.3. Outbox does not make an external API part of a DB transaction
 
-Outbox giúp ghi nhận công việc cần gửi cùng giao dịch với thay đổi nghiệp vụ. Dispatcher vẫn có thể gửi rồi lỗi trước khi lưu phản hồi, hoặc nhận timeout trong khi nhà cung cấp đã xử lý.
+An outbox records outbound work in the same transaction as business changes. The dispatcher can still send and fail before saving the response, or receive a timeout while the provider actually processed it.
 
-Các lần gửi lại cho cùng ý định phải giữ định danh chống trùng phù hợp. Nếu tuyến thanh toán đã được chọn cho một attempt chưa ngã ngũ, không đổi sang nhà cung cấp khác chỉ vì timeout: nhà cung cấp mới có thể không biết khóa ở nhà cung cấp cũ, dẫn tới hai lần thu.
+Resends for the same intent must keep appropriate deduplication identifiers. If a payment route was already chosen for an unresolved attempt, do not switch to a different provider merely because of a timeout: the new provider may not know the old provider's key, resulting in double charges.
 
-Khi chưa xác định kết quả, thực hiện tra cứu hoặc đối soát theo hợp đồng của nhà cung cấp. Nếu họ không hỗ trợ cơ chế đủ tin cậy, giữ trạng thái chưa rõ và quy trình xử lý thích hợp; không hứa đúng một hiệu ứng ngoài hệ thống chỉ từ unique constraint nội bộ.
+When the outcome is unknown, query or reconcile per the provider's contract. If they do not support sufficiently reliable mechanisms, preserve an unknown state and appropriate handling workflows; never promise exactly-once external effects from an internal unique constraint alone.
 
-## 9. Quyền thực thi, phê duyệt và thay đổi lịch
+## 9. Execution permissions, approvals, and schedule edits
 
-Một lịch được tạo hôm qua có thể chạy khi vai trò người tạo, trạng thái hợp đồng hoặc nội dung phê duyệt đã thay đổi. Cần định nghĩa lịch chạy dựa trên quyền hiện tại của actor hay một ủy quyền nghiệp vụ riêng có phạm vi và thời hạn.
+A schedule created yesterday may run after the creator's role, contract state, or approval content has changed. Define whether the schedule executes under the actor's current permissions or a separate bounded, time-limited business delegation.
 
-Trong cả hai trường hợp, service có quyền rộng không được mặc nhiên dùng quyền của chính nó để hợp thức hóa mọi đối tượng mà payload chỉ ra.
+In either case, a broadly privileged service must not implicitly use its own privileges to legitimize arbitrary targets named in a payload.
 
-Trước khi tạo hiệu ứng cần kiểm tra:
+Before creating an effect, verify:
 
-- Tenant và tập đối tượng có thuộc phạm vi thực thi đã được cho phép không?
-- Lịch hoặc lệnh thủ công có còn hiệu lực theo hợp đồng không?
-- Giá trị, người nhận, loại tiền và hạn mức có lấy từ dữ liệu có thẩm quyền không?
-- Phê duyệt có gắn với đúng phiên bản nội dung không?
-- Thay đổi lịch có được phép làm tăng tần suất, mở rộng tenant hoặc tạo thêm nghĩa vụ không?
+- The tenant and target object set belong to the permitted execution scope.
+- The schedule or manual command is still valid under contract.
+- Amounts, recipients, currency, and limits come from authoritative data.
+- Approval binds to the exact content version.
+- Schedule edits were permitted to increase frequency, expand tenant scope, or create additional obligations.
 
-### Cạnh tranh giữa sửa lịch và lần đang chạy
+### Races between schedule edits and active runs
 
-Nếu một người tắt lịch, đổi vùng thời gian hoặc sửa bộ chọn trong lúc worker đang hoạt động, phải xác định thay đổi tác động lên các occurrence tương lai hay cả công việc đã được cấp phép.
+If someone disables a schedule, changes its time zone, or edits its selector while a worker is active, define whether the change affects future occurrences or also already-authorized work.
 
-Không dùng revision mới để làm biến mất lịch sử của revision cũ. Các quyết định cần ghi nhận phiên bản đã sử dụng, thời điểm cấp phép và đối tượng bị tác động.
+Do not use a new revision to erase the history of old revisions. Decisions must record the version used, authorization timestamp, and affected objects.
 
-Tắt lịch không tự hủy lệnh đã gửi. Nếu cần dừng phần còn lại, dùng một giao thức hủy có kiểm soát; nếu đã có hiệu ứng thì xử lý theo nghiệp vụ đối soát hoặc bù đắp tương ứng.
+Disabling a schedule does not automatically cancel already-sent commands. To stop remaining work, use a controlled cancellation protocol; if an effect already occurred, handle it through corresponding reconciliation or compensation workflows.
 
-## 10. Recovery, backlog và tiến độ không làm lặp nghĩa vụ
+## 10. Recovery, backlogs, and progress without duplicating obligations
 
-### 10.1. Khôi phục sau khi worker dừng
+### 10.1. Recovering after a worker stops
 
-Recovery nên phân loại thao tác:
+Recovery should classify operations:
 
-| Trạng thái nghiệp vụ | Hành vi khôi phục |
+| Business state | Recovery behavior |
 |---|---|
-| Chưa được cấp phép | Có thể đánh giá lại quyền, trạng thái và hạn mức để tiếp tục |
-| Đã cấp phép nhưng chưa chứng minh đã gửi hay chưa | Kiểm tra attempt và khả năng có hiệu ứng; không mặc định tạo mới |
-| Đã gửi, chưa rõ kết quả | Đối soát bằng định danh gốc |
-| Thành công đã xác nhận | Trả hoặc dùng kết quả đã ghi, không gửi lại |
-| Thất bại chắc chắn, không còn hiệu ứng có thể xuất hiện | Retry theo chính sách, vẫn giữ quan hệ với ý định gốc |
+| Not yet authorized | Can re-evaluate permissions, state, and limits to proceed |
+| Authorized, not proven whether sent | Check attempts and possible effects; do not blindly create a new one |
+| Sent, outcome unknown | Reconcile using original identifier |
+| Confirmed success | Return or use recorded result; do not resend |
+| Confirmed failure, no effect can appear | Retry per policy, keeping linkage to original intent |
 
-Hết lease hoặc process dừng không tự chuyển mọi mục `IN_FLIGHT` về `NEW`. Cách làm đó có thể tạo nhiều lần thu khi attempt trước vẫn đang được nhà cung cấp xử lý.
+Lease expiry or process termination must not reset all `IN_FLIGHT` items back to `NEW`. That approach can create multiple charges while an earlier attempt is still being processed by the provider.
 
-### 10.2. Watermark và checkpoint
+### 10.2. Watermarks and checkpoints
 
-Với lịch quét theo khoảng thời gian, checkpoint phải phản ánh phần dữ liệu đã được xử lý bền vững hoặc đã được ghi nhận đủ để tiếp tục an toàn.
+For interval-scanning schedules, checkpoints must reflect data that has been durably processed or durably recorded enough to resume safely.
 
-Nếu đánh dấu “đã xử lý đến 10:00” trước khi công việc tương ứng được commit, sự cố có thể làm mất dữ liệu. Nếu checkpoint không được cập nhật sau khi có hiệu ứng, lần quét sau có thể gặp lại đối tượng; idempotency và trạng thái nghiệp vụ phải làm việc đó an toàn.
+If "processed up to 10:00" is marked before the corresponding work commits, a crash can lose data. If the checkpoint is not updated after an effect occurs, the next scan may encounter the object again; idempotency and business state must make that safe.
 
-Không dùng một watermark duy nhất để suy ra mọi tenant hoặc partition đã hoàn tất nếu tiến độ của chúng độc lập. Cần mô hình tiến độ phù hợp với cách chia công việc.
+Do not use a single watermark to infer all tenants or partitions finished if their progress is independent. Model progress according to how work is partitioned.
 
-### 10.3. Backlog cần giới hạn theo nghĩa vụ
+### 10.3. Backlogs must be bounded by obligations
 
-Sau một thời gian ngừng, xếp hàng mọi tick có thể tạo lượng công việc rất lớn. Cần giới hạn tốc độ và đồng thời xác định các kỳ còn nghĩa vụ thật sự.
+After downtime, queuing every missed tick can create a massive surge of work. Rate-limit processing while identifying which periods genuinely still hold obligations.
 
-Đừng tăng thông lượng bằng cách bỏ kiểm tra số dư, phê duyệt hoặc idempotency. Nếu chia batch hoặc chạy song song, chia theo tài nguyên độc lập; các đối tượng dùng chung hạn mức vẫn cần kiểm soát chung.
+Do not boost throughput by skipping balance checks, approvals, or idempotency. If batching or parallelizing, partition by independent resources; objects sharing a limit still require shared control.
 
-## 11. Tình huống xuyên suốt: lịch thu phí chạy chồng lấn
+## 11. Running scenario: overlapping billing schedules
 
-### 11.1. Bối cảnh
+### 11.1. Context
 
-Tenant `shop-a` có thuê bao `S-7`, kỳ nghiệp vụ `2026-11`, nghĩa vụ thu hợp lệ 900.000 VND. Hệ thống có lịch quét mỗi phút, nhưng một lần xử lý có thể mất ba phút. Ngoài ra còn có một lịch hỗ trợ và nút chạy thủ công.
+Tenant `shop-a` has subscriber `S-7`, business period `2026-11`, and a valid collection obligation of 900,000 VND. The system has a per-minute scanning schedule, though one run can take three minutes. There is also a backup schedule and a manual run button.
 
-Chính sách của lịch chính là bỏ occurrence mới khi lần cũ còn giữ quyền. Điều đó giúp giảm tải; kiểm soát nghiệp vụ vẫn phải bao phủ hai nguồn còn lại.
+The primary schedule's policy is to skip a new occurrence while the previous one still holds ownership. That reduces load; business controls must still cover the other two sources.
 
-### 11.2. Diễn biến đúng
+### 11.2. Correct sequence of events
 
-1. Occurrence `O-1` bắt đầu ở worker A. A nhận epoch 104 cho miền phối hợp tương ứng và tìm hoặc tạo nghĩa vụ chính bằng khóa `(shop-a, S-7, PRIMARY_BILLING, 2026-11)`.
-2. Hệ thống ghi hóa đơn `I-81` và thao tác thu `C-81`, giữ chỗ 900.000 VND rồi gửi attempt đầu tiên. Nhà cung cấp chưa trả kết quả rõ ràng.
-3. Occurrence `O-2` đến khi lần trước còn chạy. Theo chính sách lịch, nó được ghi là bỏ qua do overlap, không được báo đã thu tiền thành công.
-4. Một lịch hỗ trợ và một lệnh thủ công cũng chọn `I-81`. Chúng có thể đi qua các khóa lịch khác nhau, nhưng ranh giới nghiệp vụ nhận ra `C-81` đang có attempt chưa ngã ngũ. Không tạo thêm khoản thu và không giữ thêm 900.000 VND.
-5. Worker A mất kết nối, lease hết hạn. Worker B tiếp quản với epoch 105. Việc đổi worker không tạo nghĩa vụ thu mới.
-6. B tra cứu hoặc đối soát `C-81` bằng định danh gốc. Nó không coi timeout của A là bằng chứng thất bại chắc chắn.
-7. A hoạt động lại và cố cấp phép công việc mới bằng epoch 104. Ranh giới có thẩm quyền từ chối quyền đã lỗi thời.
-8. Một kết quả hợp lệ xác nhận nhà cung cấp đã thu thành công `C-81`. Luồng tiếp nhận ghi nhận hiệu ứng, chuyển 900.000 VND từ phần giữ chỗ sang đã thu một cách nhất quán.
-9. Response hoặc callback trùng chỉ gắn lại với kết quả đó, không tạo lần thu thứ hai. Các nguồn kích hoạt tiếp theo nhìn thấy nghĩa vụ kỳ đã được xử lý.
+1. Occurrence `O-1` starts on worker A. A acquires epoch 104 for the corresponding coordination domain and finds or creates the primary obligation with key `(shop-a, S-7, PRIMARY_BILLING, 2026-11)`.
+2. The system records invoice `I-81` and collection operation `C-81`, reserves 900,000 VND, and sends the first attempt. The provider has not yet returned a clear outcome.
+3. Occurrence `O-2` arrives while the previous run is still executing. Under schedule policy, it is recorded as skipped due to overlap, not reported as successful payment collection.
+4. A backup schedule and a manual command also select `I-81`. They may pass through different schedule locks, but the business boundary recognizes `C-81` has an unresolved attempt. No additional charge is created and no additional 900,000 VND is reserved.
+5. Worker A loses connectivity and its lease expires. Worker B takes over with epoch 105. Changing workers does not create a new collection obligation.
+6. B queries or reconciles `C-81` using the original identifier. It does not treat A's timeout as proof of definite failure.
+7. A recovers and attempts to authorize new work using epoch 104. The authoritative boundary rejects the stale authority.
+8. A valid result confirms the provider successfully captured `C-81`. Ingestion records the effect and consistently moves 900,000 VND from reserved to confirmed.
+9. Duplicate responses or callbacks simply attach to that result without creating a second charge. Subsequent triggers see the period obligation is already resolved.
 
-### 11.3. Những điều tạo ra bảo đảm
+### 11.3. What creates the guarantees
 
-| Kiểm soát | Vai trò trong tình huống |
+| Control | Role in the scenario |
 |---|---|
-| Chính sách overlap của lịch | Tránh tích lũy các lần quét không cần thiết |
-| Khóa nghiệp vụ duy nhất | Không tạo hai nghĩa vụ chính cho cùng thuê bao và kỳ |
-| Phối hợp theo hóa đơn và hạn mức | Không cấp phép hai thao tác cạnh tranh trên cùng tiền phải thu |
-| Fencing token | Chặn quyền điều phối đã lỗi thời của A |
-| Idempotency của hiệu ứng | Liên kết retry với cùng thao tác thu |
-| Đối soát kết quả chưa rõ | Không tạo khoản thu mới khi lần trước có thể đã thành công |
-| Audit và lịch sử phiên bản | Giải thích vì sao mỗi lần chạy được xử lý, bỏ qua hoặc bàn giao |
+| Schedule overlap policy | Avoids accumulating redundant scans |
+| Unique business key | Prevents creating two primary obligations for the same subscriber and period |
+| Coordination by invoice and limit | Prevents authorizing two competing operations on the same receivable |
+| Fencing token | Blocks A's stale coordination authority |
+| Effect idempotency | Links retries to the same collection operation |
+| Reconciling unknown outcomes | Avoids creating a new charge when the previous one may have succeeded |
+| Audit and version history | Explains why each run was processed, skipped, or handed off |
 
-Không có một khóa duy nhất nào thay thế toàn bộ các kiểm soát này.
+No single lock replaces this entire set of controls.
 
-### 11.4. Biến thể lạm dụng
+### 11.4. Abuse variants
 
-Nếu người dùng sửa lịch rồi hệ thống đưa schedule revision mới vào khóa thu, nghĩa vụ cũ có thể bị nhận thành nghĩa vụ mới. Nếu retry tạo operation ID mới hoặc đổi nhà cung cấp khi kết quả cũ chưa rõ, hai bên có thể cùng thu thành công.
+If a user edits the schedule and the system puts the new schedule revision into the charge key, the old obligation can be mistaken for a new one. If retries create new operation IDs or switch providers while the prior outcome is unknown, both providers might capture funds.
 
-Nếu chỉ có khóa theo schedule ID, người dùng tạo lịch thứ hai hoặc bấm chạy thủ công có thể vượt kiểm soát. Nếu chỉ có idempotency theo hóa đơn nhưng hệ thống lại cho tạo hai hóa đơn chính cho cùng kỳ, mỗi hóa đơn có thể được thu một lần và tổng vẫn bị trùng.
+If locks exist only per schedule ID, a user creating a second schedule or clicking manual run can bypass controls. If idempotency exists only per invoice while the system allows creating two primary invoices for the same period, each invoice can be charged once and the total is still duplicated.
 
-Các biến thể này cho thấy cần giữ đúng định danh ở cả tầng nghĩa vụ và tầng hiệu ứng.
+These variants show why proper identity must be maintained at both the obligation layer and the effect layer.
 
-## 12. Dấu vết, kết quả occurrence và chỉ số vận hành
+## 12. Audit trails, occurrence outcomes, and operational metrics
 
-### 12.1. Phân biệt kết quả điều phối với kết quả nghiệp vụ
+### 12.1. Distinguishing coordination outcomes from business outcomes
 
-Một occurrence có thể có kết quả:
+An occurrence may have outcomes such as:
 
 ```text
 EXECUTED
@@ -429,108 +429,108 @@ WAITING
 FAILED_TO_ACQUIRE_OWNERSHIP
 ```
 
-Đây là nhãn minh họa cho điều phối. `EXECUTED` chỉ cho biết đã thực hiện luồng xử lý; nó không mặc nhiên có nghĩa mọi hóa đơn đã thu thành công.
+These are illustrative labels for coordination. `EXECUTED` only indicates the processing flow ran; it does not implicitly mean every invoice was captured successfully.
 
-Hệ thống cần liên kết occurrence với các thao tác nghiệp vụ có trạng thái riêng, chẳng hạn chờ cấp phép, đang xử lý, thành công, thất bại đã xác định hoặc chưa rõ kết quả.
+The system must link occurrences to business operations that have their own states, such as pending authorization, in flight, succeeded, confirmed failed, or outcome unknown.
 
-Một lần quét hợp lệ có thể không tìm thấy nghĩa vụ mới. Một occurrence bị bỏ qua cũng không chứng minh có dữ liệu bị mất nếu lần khác đã bao phủ phần đó. Báo cáo phải thể hiện quan hệ bao phủ thay vì suy từ một nhãn chung.
+A valid scan might find no new obligations. A skipped occurrence also does not prove data was lost if another run covered that portion. Reporting must express coverage relationships rather than inferring from a single generic label.
 
-### 12.2. Audit nên liên kết được những gì?
+### 12.2. What should audit logs link?
 
-- Tenant, schedule ID, revision và actor hoặc ủy quyền điều khiển.
-- Occurrence ID, thời điểm dự kiến, thời điểm thực thi và kỳ nghiệp vụ.
-- Chính sách overlap và quyết định áp dụng cho lần kích hoạt.
-- Miền phối hợp, chủ sở hữu, epoch và các lần bàn giao liên quan.
-- Đối tượng nghiệp vụ, business key, operation ID và phiên bản nội dung.
-- Attempt, định danh chống trùng, mã nhà cung cấp và kết quả đối soát.
-- Checkpoint, watermark hoặc tập đối tượng đã xử lý nếu có.
+- Tenant, schedule ID, revision, and controlling actor or delegation.
+- Occurrence ID, scheduled time, execution time, and business period.
+- Overlap policy and decision applied to the trigger.
+- Coordination domain, owner, epoch, and related handoffs.
+- Business object, business key, operation ID, and content version.
+- Attempts, deduplication identifiers, provider codes, and reconciliation outcomes.
+- Checkpoints, watermarks, or processed object sets if applicable.
 
-Không ghi bí mật thanh toán hay token truy cập vào audit. Quyền sửa lịch không nên kéo theo quyền xóa bằng chứng về các lần chạy đã tạo ra tác động.
+Do not record payment secrets or access tokens in audit logs. Schedule-edit permission should not imply permission to delete evidence of runs that produced effects.
 
-Ghi thay đổi quan trọng cùng audit hoặc outbox bền vững trong giao dịch phù hợp. Nếu xuất bằng chứng sang hệ khác, cần chống trùng và đối chiếu để biết sự kiện nào chưa được chuyển.
+Write critical changes together with durable audit or outbox records inside appropriate transactions. If exporting evidence to another system, deduplicate and reconcile so you know which events have not yet been delivered.
 
-### 12.3. Đo những chỉ số phản ánh rủi ro
+### 12.3. Measuring risk-reflecting metrics
 
-Một số chỉ số hữu ích:
+Useful metrics include:
 
-- Thời gian xử lý và số lần chạy đang hoạt động theo miền nghiệp vụ.
-- Số occurrence bị bỏ, xếp hàng hoặc gộp, kèm tuổi backlog.
-- Số lần xung đột business key và cách chúng được giải quyết.
-- Số cập nhật bằng fencing token cũ bị từ chối.
-- Số nghĩa vụ hoặc giá trị tiền đang ở trạng thái chưa rõ kết quả, tách theo loại tiền.
-- Số tác động vượt hạn mức hoặc hiệu ứng trùng được đối soát xác nhận.
-- Số checkpoint tiến vượt phần công việc đã ghi nhận bền vững.
+- Execution duration and active run count per business domain.
+- Count of skipped, queued, or coalesced occurrences, plus backlog age.
+- Count of business key conflicts and how they were resolved.
+- Count of updates rejected due to stale fencing tokens.
+- Count or monetary value of obligations in unknown-outcome states, split by currency.
+- Count of over-limit effects or actual duplicate effects confirmed by reconciliation.
+- Count of checkpoints advancing past durably persisted work.
 
-Nhiều xung đột được chặn có thể cho thấy kiểm soát đang phát huy tác dụng, đồng thời phản ánh tần suất hoặc cách phân chia lịch chưa phù hợp. Không nên xóa ràng buộc chỉ để chỉ số xung đột giảm.
+Many blocked conflicts can indicate controls are working while also signaling suboptimal schedule frequency or partitioning. Do not remove constraints merely to make conflict counters drop.
 
-## 13. Ma trận kiểm thử overlap và tình huống tấn công
+## 13. Overlap and attack-scenario testing matrix
 
-Các tình huống dưới đây là đề xuất kiểm thử cho hệ thống áp dụng thiết kế, không phải báo cáo các kiểm thử đã chạy trong tài liệu này.
+The scenarios below are test recommendations for systems applying this design, not a report of tests executed in this document.
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | What to verify |
 |---|---|
-| Cùng occurrence được hai replica nhận | Quyết định điều phối nhất quán; không tạo hiệu ứng trùng |
-| Lần chạy dài hơn chu kỳ | Thực hiện đúng chính sách cho phép, bỏ qua, xếp hàng hoặc gộp |
-| Hai lịch chọn cùng thuê bao và kỳ | Cùng liên kết với nghĩa vụ chính đã có |
-| Lệnh thủ công đua với lịch định kỳ | Không có đường bỏ qua quyền, hạn mức hoặc idempotency |
-| Retry cùng ý định nhưng operation ID hoặc nội dung bị thay | Phát hiện quan hệ nghĩa vụ cũ hoặc xung đột nội dung, không tự tạo hiệu ứng mới |
-| Hai nghĩa vụ khác nhau dùng chung số dư | Giữ đúng tổng hạn mức dù mỗi nghĩa vụ có khóa riêng |
-| Worker A mất lease, B tiếp quản, A hoạt động lại | A không cấp phép mới hoặc ghi đè điều phối bằng token cũ |
-| Release trễ của A đến sau khi B tiếp quản | Không xóa quyền của B |
-| Nhà cung cấp thành công nhưng worker nhận timeout | Giữ nghĩa vụ và đối soát, không thu lại một cách mù quáng |
-| Retry định đổi nhà cung cấp | Không tạo lần thu ở nơi mới khi hiệu ứng cũ còn chưa rõ |
-| Sự kiện kết quả của attempt cũ đến muộn | Ghi nhận sự thật qua luồng xác thực, chống trùng; không phục hồi quyền worker cũ |
-| Đổi schedule revision hoặc tạo lịch mới | Không tạo lại nghĩa vụ kỳ đã tồn tại |
-| Backfill nhiều occurrence bị lỡ | Xử lý đúng tập kỳ, không nhân số lần thu theo số tick |
-| Lần chạy bị trễ qua ngày hoặc qua kỳ | Kỳ nghiệp vụ không bị suy lại tùy tiện từ giờ bắt đầu |
-| Thời điểm địa phương bị lặp hoặc không tồn tại | Áp dụng quy tắc đã chọn và định danh occurrence nhất quán |
-| Tắt lịch trong lúc worker đang chạy | Thực hiện đúng hợp đồng với công việc đã cấp phép và phần còn lại |
-| Process dừng giữa hiệu ứng và cập nhật checkpoint | Lần quét sau gặp lại đối tượng nhưng không gây thêm hiệu ứng trái phép |
-| Client chọn tenant, bộ lọc hoặc khóa phối hợp khác | Máy chủ kiểm tra quyền và suy ra khóa từ dữ liệu có thẩm quyền |
-| Quyền hoặc nội dung phê duyệt thay đổi khi đang xếp hàng | Điểm cấp phép áp dụng đúng hợp đồng quyền và phiên bản nội dung |
+| Same occurrence claimed by two replicas | Consistent coordination decision; no duplicate effect |
+| Run takes longer than schedule interval | Chosen allow, skip, queue, or coalesce policy executes accurately |
+| Two schedules pick the same subscriber and period | Both link to the existing primary obligation |
+| Manual command races with recurring schedule | No path bypasses permissions, limits, or idempotency |
+| Retry with same intent but altered operation ID or content | Detects prior obligation relation or content conflict; no blind new effect |
+| Two different obligations share one balance | Total limit is upheld even though each obligation has its own key |
+| Worker A loses lease, B takes over, A resumes | A cannot issue new authorizations or overwrite coordination with stale token |
+| Delayed release from A arrives after B takes over | Does not remove B's ownership |
+| Provider succeeds while worker sees timeout | Preserves obligation and reconciles; does not blindly recharge |
+| Retry attempts switching provider | Does not create a charge elsewhere while old effect remains unknown |
+| Result event for old attempt arrives late | Records truth via verified, deduplicated ingestion; does not restore stale worker authority |
+| Edit schedule revision or create new schedule | Does not recreate an already-existing period obligation |
+| Backfill many missed occurrences | Processes the right set of periods; does not multiply charges by tick count |
+| Run delayed past midnight or period boundary | Business period is not arbitrarily re-derived from start time |
+| Repeated or non-existent local time | Applies chosen rules and consistent occurrence identity |
+| Disable schedule while worker is running | Follows contract for already-authorized work and remaining work |
+| Process crashes between effect and checkpoint update | Next scan encounters object again without causing unauthorized extra effects |
+| Client picks different tenant, filter, or coordination key | Server checks permissions and derives keys from authoritative data |
+| Permissions or approval content change while queued | Authorization point enforces the proper permission contract and content version |
 
-### Kiểm thử phải điều khiển thứ tự cạnh tranh
+### Tests must control concurrency ordering
 
-Chỉ chạy hai request liên tiếp không chứng minh được hành vi đua. Cần tạo các mốc kiểm soát, ví dụ:
+Simply running two requests sequentially does not prove race behavior. Create synchronization checkpoints, for example:
 
 ```text
-1. Cho A đọc hoặc chuẩn bị xử lý cùng nghĩa vụ.
-2. Giữ A trước điểm cấp phép có hậu quả.
-3. Cho B hoặc lệnh thủ công xử lý và commit.
-4. Cho A tiếp tục.
-5. Kiểm tra bản ghi nghĩa vụ, số tiền giữ chỗ, attempt và hiệu ứng ngoài.
+1. Let A read or prepare to process the same obligation.
+2. Hold A before the consequential authorization point.
+3. Let B or a manual command process and commit.
+4. Let A proceed.
+5. Inspect the obligation record, reserved amount, attempts, and external effects.
 ```
 
-Với lease, giữ A đủ để quyền được bàn giao rồi cho A hoạt động lại. Với nhà cung cấp, dùng môi trường giả lập hoặc sandbox phù hợp để mô phỏng timeout, kết quả trùng và callback muộn.
+For leases, hold A long enough for ownership to hand off and then let A resume. For providers, use an emulator or appropriate sandbox to simulate timeouts, duplicate responses, and late callbacks.
 
-Kết quả cần kiểm tra là bất biến nghiệp vụ và hiệu ứng, không chỉ số thread đang chạy hoặc việc một hàm khóa trả về thành công.
+Assertions must verify business invariants and effects, not merely active thread counts or a lock function returning true.
 
-## 14. Các thiết kế thường làm mất bảo đảm
+## 14. Designs that commonly lose guarantees
 
-| Thiết kế | Vì sao không đủ | Hướng sửa |
+| Design | Why it is insufficient | Remediation |
 |---|---|---|
-| Khóa trong bộ nhớ của một process | Replica khác và lệnh thủ công vẫn chạy | Đưa phối hợp và kiểm tra nghiệp vụ vào ranh giới chung |
-| Chỉ khóa theo schedule ID | Lịch khác có thể tác động cùng đối tượng | Bảo vệ thêm theo tài nguyên và ý định nghiệp vụ |
-| Tăng TTL thật lớn | Vẫn có pause dài và bàn giao sai | Có fencing, kiểm tra quyền hiện hành và recovery |
-| Xóa lease không kiểm tra owner/epoch | Worker cũ có thể giải phóng quyền của worker mới | Release có điều kiện |
-| Đọc số dư rồi ghi riêng lẻ | Hai lần chạy cùng sử dụng một phần hạn mức | Kiểm tra và giữ chỗ nguyên tử theo miền xung đột |
-| Tạo operation ID mới mỗi lần retry | Nhà cung cấp có thể coi là ý định mới | Giữ định danh nghiệp vụ ổn định |
-| Gắn revision lịch vào khóa thu tiền | Sửa lịch có thể làm thu lại cùng kỳ | Tách phiên bản điều khiển khỏi định danh nghĩa vụ |
-| Coi timeout là thất bại chắc chắn | Lần trước có thể đã thành công | Giữ trạng thái chưa rõ và đối soát |
-| Đánh dấu mọi occurrence bị bỏ là thành công | Che mất nghĩa vụ chưa được bao phủ | Ghi đúng kết quả điều phối và liên kết phần công việc |
-| Đẩy watermark trước khi ghi công việc bền vững | Sự cố có thể làm mất nghĩa vụ | Checkpoint theo bằng chứng commit và cơ chế tiếp tục an toàn |
-| Bỏ kiểm soát khi chạy bù hoặc hỗ trợ thủ công | Tạo đường vòng vượt nghiệp vụ bình thường | Dùng cùng bất biến, quyền và idempotency |
+| In-memory lock inside one process | Other replicas and manual commands still run | Move coordination and business checks to a shared boundary |
+| Locking only by schedule ID | Another schedule can act on the same object | Protect additionally by resource and business intent |
+| Setting a huge TTL | Long pauses and incorrect handoffs still happen | Add fencing, current-permission checks, and recovery |
+| Deleting lease without checking owner/epoch | Stale worker can release the new worker's ownership | Conditional release |
+| Reading balance then writing separately | Two runs both consume the same slice of limit | Atomic check and reservation per conflict domain |
+| Generating a new operation ID on every retry | Provider may treat it as a new intent | Keep business identity stable |
+| Putting schedule revision in the billing key | Editing the schedule can double-charge the same period | Separate control version from obligation identity |
+| Treating timeout as definite failure | The previous attempt may have succeeded | Keep unknown state and reconcile |
+| Marking all skipped occurrences as succeeded | Masks uncovered obligations | Record accurate coordination outcomes and link work coverage |
+| Advancing watermark before persisting work durably | Crashes can lose obligations | Checkpoint by commit evidence with safe resume mechanisms |
+| Skipping controls during catch-up or manual support | Creates a bypass around normal business logic | Apply the same invariants, permissions, and idempotency |
 
-Các lớp bảo vệ cần được chọn theo tác động thực tế. Không nhất thiết phải dùng một loại khóa phân tán cho mọi job; thao tác độc lập hoặc cập nhật có điều kiện tại DB có thể đã đáp ứng yêu cầu. Tuy nhiên, quyết định bỏ khóa phải dựa trên cơ chế khác bảo vệ được bất biến, không dựa vào tần suất overlap thấp.
+Protection layers should be chosen based on actual impact. Not every job needs a distributed lock; independent operations or conditional DB updates may suffice. However, any decision to omit a lock must rely on another mechanism protecting the invariant, never on assuming overlap is rare.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-assessment questions
 
-1. Hai lịch, retry và lệnh thủ công có thể cùng chọn đối tượng nào? Ranh giới chung ngăn chúng tạo tác động trái phép nằm ở đâu?
-2. Khóa đang bảo vệ schedule, occurrence, hóa đơn hay số dư? Nó có đúng miền chứa bất biến không?
-3. Khóa nghiệp vụ có giữ nguyên khi đổi lịch, đổi worker hoặc chạy lại cùng nghĩa vụ không?
-4. Worker cũ có thể làm gì sau khi hết lease? Ranh giới nào thực sự kiểm tra fencing token?
-5. Timeout hoặc đổi nhà cung cấp có thể làm cùng nghĩa vụ được thực hiện hai lần không?
-6. Lần chạy bị trễ, chạy bù và đổi vùng thời gian xác định kỳ nghiệp vụ như thế nào?
-7. Báo cáo có phân biệt occurrence bị bỏ qua, công việc đã được bao phủ và hiệu ứng thành công thật sự không?
+1. Which target objects can two schedules, retries, and manual commands select concurrently? Where is the shared boundary preventing unauthorized effects?
+2. Is the lock protecting the schedule, occurrence, invoice, or balance? Does it match the domain containing the invariant?
+3. Does the business key stay constant across schedule changes, worker handoffs, and retries of the same obligation?
+4. What can a stale worker still do after its lease expires? Which boundaries actually verify the fencing token?
+5. Could a timeout or provider switch cause the same obligation to be executed twice?
+6. How do delayed runs, catch-up, and time zone changes determine the business period?
+7. Does reporting distinguish skipped occurrences, covered work, and truly succeeded effects?
 
-Kiểm soát schedule overlap đạt mục tiêu khi nhiều lần kích hoạt vẫn hội tụ về đúng nghĩa vụ, đúng quyền và đúng trạng thái. Bằng chứng quan trọng là các bất biến được giữ tại điểm gây tác động, kể cả khi lịch, worker và mạng hoạt động không theo thứ tự dự kiến.
+Schedule overlap control achieves its goal when multiple triggers still converge on the exact obligation, proper permissions, and consistent state. The crucial proof is that invariants hold at the effect-creation point, even when schedules, workers, and networks act out of expected order.

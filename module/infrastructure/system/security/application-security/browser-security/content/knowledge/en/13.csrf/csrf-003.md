@@ -1,13 +1,13 @@
-# SameSite defense — giảm CSRF bằng chính sách gửi cookie
+# SameSite Defense — Reducing CSRF via Cookie Transmission Policies
 
-> **Chương:** CSRF  
-> **Mục tiêu:** Hiểu cách thuộc tính cookie `SameSite` kiểm soát việc browser gửi cookie trong ngữ cảnh same-site/cross-site; phân biệt `Strict`, `Lax` và `None`; nhận diện giới hạn khi các subdomain cùng site nhưng khác origin; kết hợp SameSite với CSRF token, kiểm tra Origin và Fetch Metadata.
+> **Chapter:** CSRF  
+> **Objective:** Understand how the `SameSite` cookie attribute controls when the browser sends cookies in same-site/cross-site contexts; distinguish `Strict`, `Lax`, and `None`; recognize limitations when subdomains share a site yet have different origins; combine `SameSite` with CSRF tokens, `Origin` checks, and Fetch Metadata.
 
-## 1. SameSite giải quyết vấn đề gì?
+## 1. What Problem Does SameSite Solve?
 
-Cookie phiên thường được browser tự động đính kèm vào request phù hợp. Đây là tính năng cần thiết để người dùng đăng nhập một lần rồi tiếp tục sử dụng ứng dụng. Nhưng chính hành vi tự động gửi cookie cũng tạo điều kiện cho **Cross-Site Request Forgery (CSRF)**.
+Session cookies are normally attached automatically by the browser to matching requests. This feature is essential so users can log in once and continue using an application. However, that very automatic cookie-sending behavior enables **Cross-Site Request Forgery (CSRF)**.
 
-Giả sử người dùng đang đăng nhập tại `https://bank.example`. Họ mở một trang độc hại khác, trang này cố khiến browser gửi request tới ngân hàng:
+Suppose a user is logged into `https://bank.example`. They open another malicious page, which attempts to make the browser send a request to the bank:
 
 ```html
 <form action="https://bank.example/transfer" method="POST">
@@ -19,45 +19,45 @@ Giả sử người dùng đang đăng nhập tại `https://bank.example`. Họ
 </script>
 ```
 
-Nếu cookie phiên được gửi cùng request và server không kiểm tra ý định hợp lệ, ngân hàng có thể xử lý thao tác mà người dùng không chủ động yêu cầu.
+If the session cookie is sent with the request and the server does not verify legitimate intent, the bank may process an operation the user did not deliberately request.
 
-Thuộc tính cookie `SameSite` cho phép server yêu cầu browser **hạn chế gửi cookie trong một số ngữ cảnh cross-site**. Nhờ đó, cookie phiên có thể không được gửi khi một website khác tạo request tới ứng dụng.
+The `SameSite` cookie attribute allows the server to instruct the browser to **restrict sending cookies in certain cross-site contexts**. As a result, the session cookie may not be sent when another website initiates a request to the application.
 
-SameSite là một lớp giảm thiểu CSRF ở phía browser. Nó không xác thực người dùng, không kiểm tra nội dung request và không thay thế CSRF token hoặc authorization ở server.
+`SameSite` is a browser-side CSRF mitigation layer. It does not authenticate the user, validate request contents, or replace CSRF tokens or server-side authorization.
 
-## 2. Same-site khác same-origin
+## 2. Same-Site Differs from Same-Origin
 
-Để hiểu SameSite, trước hết cần phân biệt **site** và **origin**.
+To understand `SameSite`, you must first distinguish **site** from **origin**.
 
-- **Origin** của URL HTTP(S) thông thường gồm scheme, hostname và port.
-- **Site** trong mô hình *schemeful same-site* thường gồm scheme và registrable domain (eTLD+1), có xét Public Suffix List.
+- An HTTP(S) URL's **origin** typically consists of scheme, hostname, and port.
+- A **site** under the *schemeful same-site* model typically consists of scheme and registrable domain (eTLD+1), accounting for the Public Suffix List.
 
-Ví dụ lấy `https://app.example.com` làm trang đang mở:
+Taking `https://app.example.com` as the currently open page:
 
-| URL đích | Cùng origin? | Cùng site? | Lý do |
+| Target URL | Same Origin? | Same Site? | Reason |
 | --- | --- | --- | --- |
-| `https://app.example.com/profile` | Có | Có | Cùng scheme, host và port |
-| `https://api.example.com/data` | Không | Có | Khác host nhưng cùng scheme và registrable domain |
-| `https://uploads.example.com/file` | Không | Có | Subdomain khác nhưng cùng site |
-| `http://app.example.com/profile` | Không | Không | Scheme khác trong schemeful same-site |
-| `https://other.example.net` | Không | Không | Registrable domain khác |
-| `https://app.example.com:8443` | Không | Có | Port phân biệt origin, nhưng không phân biệt site |
+| `https://app.example.com/profile` | Yes | Yes | Same scheme, host, and port |
+| `https://api.example.com/data` | No | Yes | Different host, same scheme and registrable domain |
+| `https://uploads.example.com/file` | No | Yes | Different subdomain, same site |
+| `http://app.example.com/profile` | No | No | Different scheme under schemeful same-site |
+| `https://other.example.net` | No | No | Different registrable domain |
+| `https://app.example.com:8443` | No | Yes | Port distinguishes origin, not site |
 
-`SameSite` cookie dựa trên **site**, không dựa trên origin. Vì vậy, request từ `uploads.example.com` tới `app.example.com` có thể được xem là same-site dù hai host khác origin.
+`SameSite` cookies operate on **site**, not origin. Therefore, requests from `uploads.example.com` to `app.example.com` can be considered same-site even though the two hosts are cross-origin.
 
-Điều này tạo ra một giới hạn bảo mật quan trọng: nếu một subdomain cho phép người dùng đăng nội dung, bị chiếm quyền hoặc có XSS, nó có thể trở thành nguồn request cùng site tới ứng dụng chính. SameSite không tự cô lập các subdomain thuộc cùng site.
+This introduces an important security limitation: if a subdomain allows user-uploaded content, is compromised, or has XSS, it can become a source of same-site requests to the primary application. `SameSite` does not isolate subdomains belonging to the same site.
 
-## 3. Ba giá trị Strict, Lax và None
+## 3. The Three Values: Strict, Lax, and None
 
-Cookie `SameSite` có ba giá trị chính:
+The `SameSite` attribute has three primary values:
 
-| Giá trị | Hành vi khái quát | Trường hợp thường dùng |
+| Value | General Behavior | Typical Use Cases |
 | --- | --- | --- |
-| `Strict` | Cookie chỉ được gửi trong ngữ cảnh same-site | Phiên hoặc chức năng nhạy cảm không cần cookie ngay khi người dùng đi từ liên kết ngoài vào |
-| `Lax` | Cookie được gửi trong same-site và một số điều hướng top-level cross-site bằng phương thức an toàn | Lựa chọn cân bằng cho cookie phiên đăng nhập thông thường |
-| `None` | Cho phép cookie trong ngữ cảnh cross-site nếu các điều kiện khác thỏa | Tích hợp cross-site thật sự cần cookie, ví dụ một số luồng iframe hoặc dịch vụ bên thứ ba |
+| `Strict` | Cookie is only sent in matching same-site contexts | Sensitive sessions or features that do not require cookies immediately when arriving via external links |
+| `Lax` | Cookie is sent in same-site contexts and certain safe top-level cross-site navigations | Balanced choice for standard login session cookies |
+| `None` | Allows cookies in cross-site contexts if other conditions are satisfied | Cross-site integrations that genuinely require cookies, such as certain iframe or third-party flows |
 
-Ví dụ:
+Examples:
 
 ```http
 Set-Cookie: session_strict=opaque; Path=/; Secure; HttpOnly; SameSite=Strict
@@ -65,134 +65,134 @@ Set-Cookie: session_lax=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 Set-Cookie: widget_session=opaque; Path=/; Secure; HttpOnly; SameSite=None
 ```
 
-Với `SameSite=None`, cookie cần `Secure` trong các browser hiện đại. Browser còn có thể chặn hoặc phân vùng cookie bên thứ ba theo chính sách riêng tư, nên `None` không bảo đảm cookie luôn được gửi.
+With `SameSite=None`, cookies require `Secure` in modern browsers. Browsers may also block or partition third-party cookies under privacy policies, so `None` does not guarantee the cookie will always be sent.
 
-Nếu không khai báo `SameSite`, nhiều browser hiện đại áp dụng mặc định tương đương Lax. Một số browser từng có cơ chế tương thích tạm thời cho cookie mới không khai báo SameSite trong một số POST top-level; không dựa vào hành vi tương thích này. Hãy khai báo rõ giá trị mong muốn và kiểm tra browser mục tiêu.
+When `SameSite` is omitted, many modern browsers default to behavior equivalent to `Lax`. Some browsers previously applied a temporary compatibility exception for newly set cookies lacking `SameSite` during certain top-level POSTs; do not rely on this compatibility behavior. Explicitly declare the desired value and test target browsers.
 
-## 4. Strict: giới hạn cookie trong điều hướng cùng site
+## 4. Strict: Restricting Cookies to Same-Site Navigation
 
-`SameSite=Strict` là lựa chọn nghiêm ngặt nhất trong ba giá trị. Khi người dùng đang ở một site khác và nhấn liên kết tới ứng dụng, browser thường không gửi cookie Strict trong request điều hướng cross-site đầu tiên.
+`SameSite=Strict` is the strictest of the three values. When a user is on another site and clicks a link to the application, the browser normally omits `Strict` cookies on that initial cross-site navigation request.
 
-Ví dụ:
-
-```text
-Người dùng đang ở https://mail.example.net
-    |
-    | Click liên kết tới https://bank.example
-    v
-Browser điều hướng cross-site
-    |
-    | Cookie SameSite=Strict không được gửi trong request này
-    v
-Trang ngân hàng được tải
-```
-
-Sau khi người dùng đã ở site ngân hàng, những request same-site tiếp theo có thể mang cookie Strict theo phạm vi cookie.
-
-**Ưu điểm:** giảm các request cross-site mang cookie phiên.
-
-**Đánh đổi:** một số luồng đi từ email, trang tìm kiếm, liên kết bên ngoài hoặc nhà cung cấp đăng nhập có thể không có phiên ngay trong lần điều hướng đầu. Ứng dụng cần thiết kế lại trải nghiệm hoặc dùng một luồng callback/nonce an toàn thay vì nới cookie một cách tùy tiện.
-
-Strict không bảo vệ khỏi request cùng site do subdomain kém tin cậy tạo ra. Nó cũng không ngăn mã XSS chạy trong chính origin ứng dụng.
-
-## 5. Lax: cho phép điều hướng top-level an toàn
-
-`SameSite=Lax` thường được chọn cho cookie phiên đăng nhập vì nó hạn chế cookie trong phần lớn ngữ cảnh cross-site, đồng thời cho phép cookie trong một số điều hướng top-level bằng phương thức an toàn, thường là GET.
-
-Ví dụ:
+Example:
 
 ```text
-Trang ngoài → click liên kết GET → https://app.example.com
-                         |
-                         └─ Cookie Lax có thể được gửi
-
-Trang ngoài → form POST  → https://app.example.com/transfer
-                         |
-                         └─ Cookie Lax thường không được gửi
-
-Trang ngoài → iframe/fetch/image → https://app.example.com
-                         |
-                         └─ Cookie Lax thường không được gửi
+User is on https://mail.example.net
+    |
+    | Clicks link to https://bank.example
+    v
+Browser performs cross-site navigation
+    |
+    | SameSite=Strict cookie is not sent in this request
+    v
+Bank page loads
 ```
 
-“Top-level navigation” nghĩa là request điều hướng trang chính, không phải request tải tài nguyên phụ như iframe, ảnh hoặc fetch. “Safe method” là phương thức không được thiết kế để thay đổi trạng thái, điển hình là GET.
+Once the user is on the bank's site, subsequent same-site requests can carry the `Strict` cookie according to its scope.
 
-**Không dùng GET cho thao tác thay đổi trạng thái.** Nếu GET chuyển tiền, xóa tài khoản hoặc đổi email, một điều hướng cross-site có thể kích hoạt hành động dù cookie Lax vẫn được gửi.
+**Pros:** reduces cross-site requests carrying session cookies.
 
-Lax là lớp giảm thiểu, không phải bảo đảm mọi request CSRF đều bị chặn. Request cùng site vẫn có thể gửi cookie; server vẫn cần kiểm tra ý định đối với thao tác nhạy cảm.
+**Trade-offs:** flows originating from emails, search engines, external links, or identity providers may lack the session on the first navigation. Applications should redesign the UX or use a secure callback/nonce flow rather than loosening cookies arbitrarily.
 
-## 6. None: cho phép cookie trong ngữ cảnh cross-site
+`Strict` does not protect against same-site requests from less-trusted subdomains. Nor does it stop XSS executing inside the application's own origin.
 
-`SameSite=None` cho phép browser gửi cookie trong ngữ cảnh cross-site nếu cookie và môi trường đáp ứng các điều kiện khác:
+## 5. Lax: Allowing Safe Top-Level Navigations
+
+`SameSite=Lax` is commonly chosen for login session cookies because it restricts cookies in most cross-site contexts while permitting them on certain safe top-level navigations, typically `GET`.
+
+Example:
+
+```text
+External site → click GET link → https://app.example.com
+                         |
+                         └─ Lax cookie can be sent
+
+External site → form POST  → https://app.example.com/transfer
+                         |
+                         └─ Lax cookie is usually not sent
+
+External site → iframe/fetch/image → https://app.example.com
+                         |
+                         └─ Lax cookie is usually not sent
+```
+
+"Top-level navigation" refers to navigating the main page, not loading subresources such as iframes, images, or `fetch`. A "safe method" is a method not designed to modify state, typically `GET`.
+
+**Never use GET for state-changing operations.** If `GET` transfers funds, deletes an account, or changes an email, a cross-site navigation can trigger the action even with `SameSite=Lax`.
+
+`Lax` is a mitigation layer, not a guarantee that every CSRF request is blocked. Same-site requests can still send the cookie; the server must still verify intent for sensitive operations.
+
+## 6. None: Permitting Cookies in Cross-Site Contexts
+
+`SameSite=None` allows the browser to send a cookie in cross-site contexts when the cookie and environment meet other requirements:
 
 ```http
 Set-Cookie: embedded_session=opaque; Path=/; Secure; HttpOnly; SameSite=None
 ```
 
-Một trường hợp sử dụng có thể là widget đăng nhập hoặc dịch vụ được nhúng trong iframe trên nhiều site. Tuy nhiên, cookie bên thứ ba có thể bị browser chặn, phân vùng hoặc yêu cầu cơ chế cấp quyền riêng. Cần kiểm tra chính sách của browser và kiến trúc lưu trữ/đăng nhập hiện tại.
+A valid use case may be a login widget or service embedded inside iframes across multiple sites. However, third-party cookies may be blocked, partitioned, or require explicit permission mechanisms by the browser. Evaluate browser policies and current storage/authentication architectures.
 
-`SameSite=None` làm giảm lớp bảo vệ CSRF do SameSite mang lại. Nếu cookie được gửi cross-site, ứng dụng cần CSRF token, kiểm tra Origin/Referer, Fetch Metadata và authorization ở server phù hợp với mức rủi ro.
+`SameSite=None` reduces the CSRF protection provided by `SameSite`. If cookies are sent cross-site, the application requires CSRF tokens, `Origin`/`Referer` checks, Fetch Metadata, and server-side authorization commensurate with the risk.
 
-Không chọn None chỉ để sửa lỗi “cookie không gửi được” trước khi xác định request là same-site hay cross-site và cookie đang bị chặn vì lý do nào.
+Do not choose `None` merely to fix a "cookie not sent" issue before determining whether the request is same-site or cross-site and why the cookie is being blocked.
 
-## 7. Ma trận hành vi thường gặp
+## 7. Common Behavior Matrix
 
-Bảng sau giả định cookie khớp Domain/Path, chưa hết hạn, HTTPS khi cần, browser hỗ trợ SameSite hiện đại và không có chính sách third-party cookie bổ sung chặn cookie:
+The following table assumes the cookie matches Domain/Path, is unexpired, uses HTTPS where required, runs in a browser supporting modern `SameSite`, and has no additional third-party cookie policy blocking it:
 
-| Ngữ cảnh request tới site đích | Strict | Lax | None; Secure |
+| Request Context to Target Site | Strict | Lax | None; Secure |
 | --- | --- | --- | --- |
-| Request cùng site | Gửi | Gửi | Gửi |
-| Điều hướng top-level cross-site bằng GET | Không gửi | Gửi | Có thể gửi |
-| Điều hướng top-level cross-site bằng POST | Không gửi | Không gửi theo quy tắc Lax thông thường | Có thể gửi |
-| Fetch cross-site | Không gửi | Không gửi | Có thể gửi |
-| Iframe cross-site | Không gửi | Không gửi | Có thể gửi |
-| Ảnh/subresource cross-site | Không gửi | Không gửi | Có thể gửi |
+| Same-site request | Sent | Sent | Sent |
+| Cross-site top-level GET navigation | Not sent | Sent | May be sent |
+| Cross-site top-level POST navigation | Not sent | Not sent under standard Lax rules | May be sent |
+| Cross-site Fetch | Not sent | Not sent | May be sent |
+| Cross-site Iframe | Not sent | Not sent | May be sent |
+| Cross-site Image/subresource | Not sent | Not sent | May be sent |
 
-“Có thể gửi” vẫn phụ thuộc cookie policy, credentials mode của Fetch, third-party cookie restrictions, partitioning, quyền và điều kiện browser. Đặc biệt, Fetch mặc định dùng `credentials: "same-origin"`; request cross-origin cần `credentials: "include"` nếu muốn browser-managed credentials được gửi.
+"May be sent" still depends on cookie policies, Fetch's `credentials` mode, third-party cookie restrictions, partitioning, permissions, and browser conditions. Notably, Fetch defaults to `credentials: "same-origin"`; cross-origin requests need `credentials: "include"` if browser-managed credentials are to be sent.
 
-## 8. SameSite không thay thế CSRF token
+## 8. SameSite Does Not Replace CSRF Tokens
 
-SameSite có thể chặn nhiều request cross-site mang cookie, nhưng có các giới hạn:
+`SameSite` can block many cross-site requests carrying cookies, but it has limitations:
 
-1. **Same-site sibling:** subdomain không đáng tin có thể tạo request same-site tới ứng dụng.
-2. **Lax top-level navigation:** một số request GET cross-site vẫn mang cookie.
-3. **Cookie None:** cho phép cookie cross-site khi các chính sách khác thỏa.
-4. **Browser và compatibility behavior:** chính sách có thể khác theo phiên bản hoặc thiết lập.
-5. **XSS:** script độc hại chạy cùng origin có thể gửi request với cookie hiện có.
-6. **Ứng dụng sai thiết kế:** endpoint GET thay đổi trạng thái vẫn có thể bị kích hoạt bởi điều hướng.
+1. **Same-site siblings:** untrusted subdomains can issue same-site requests to the application.
+2. **Lax top-level navigation:** certain cross-site `GET` requests still carry the cookie.
+3. **None cookies:** permit cross-site cookies when other policies allow.
+4. **Browser and compatibility behavior:** policies may differ by browser version or user settings.
+5. **XSS:** malicious scripts running in the same origin can send requests with existing cookies.
+6. **Flawed application design:** state-changing `GET` endpoints can still be triggered by navigation.
 
-Với thao tác thay đổi trạng thái, server nên yêu cầu **CSRF token** được gắn với session hoặc request hợp lệ. Ví dụ:
+For state-changing operations, the server should require a **CSRF token** bound to a valid session or request. Example:
 
 ```html
 <form method="POST" action="/profile/email">
   <input type="hidden" name="csrf_token" value="SERVER_ISSUED_TOKEN">
   <input type="email" name="email" required>
-  <button type="submit">Cập nhật email</button>
+  <button type="submit">Update email</button>
 </form>
 ```
 
-Server phải xác minh token với session hiện tại trước khi thực hiện thay đổi. Token không được chỉ kiểm tra theo việc trường có tồn tại; cần so sánh giá trị đúng cách và gắn token với đúng phiên hoặc cơ chế đã thiết kế.
+The server must verify the token against the current session before making changes. Do not merely check for field presence; compare the value properly and bind it to the correct session or designed mechanism.
 
-Nếu dùng AJAX, token có thể được gửi qua custom request header. CORS preflight có thể khiến request cross-origin bị chặn nếu server không cho phép header đó, nhưng **CORS không phải lớp CSRF duy nhất** vì form HTML và các request đơn giản vẫn có thể gửi.
+When using AJAX, tokens can be sent via custom request headers. CORS preflight may block cross-origin requests if the server does not allow that header, yet **CORS is not the sole CSRF layer** because HTML forms and simple requests can still be transmitted.
 
-## 9. SameSite và kiểm tra Origin/Referer
+## 9. SameSite and Origin/Referer Validation
 
-Đối với endpoint thay đổi trạng thái, server có thể kiểm tra header `Origin` và/hoặc `Referer`:
+For state-changing endpoints, the server can inspect `Origin` and/or `Referer` headers:
 
 ```http
 Origin: https://app.example.com
 Referer: https://app.example.com/settings
 ```
 
-Server so sánh origin với allowlist đã cấu hình. Không dùng kiểm tra chuỗi hậu tố lỏng như `endsWith("example.com")` vì có thể chấp nhận `attackerexample.com`.
+The server compares the origin against a configured allowlist. Do not use loose suffix checks like `endsWith("example.com")`, as that could accept `attackerexample.com`.
 
-Một số request không có `Origin` hoặc `Referer` do phương thức, chính sách riêng tư hoặc ngữ cảnh đặc biệt. Cần quy định rõ cách xử lý thiếu header theo loại endpoint; với hành động nhạy cảm, không nên âm thầm bỏ qua mọi kiểm tra khi thiếu.
+Some requests omit `Origin` or `Referer` due to method, privacy policies, or special contexts. Define clearly how missing headers are handled per endpoint type; for sensitive actions, do not silently skip all checks when headers are missing.
 
-Kiểm tra Origin là lớp bổ sung. Nó không thay xác thực, phân quyền hoặc CSRF token, và không giúp nếu ứng dụng có XSS cho phép script chạy ngay trong origin hợp lệ.
+`Origin` checking is a supplementary layer. It does not replace authentication, authorization, or CSRF tokens, and does not help if XSS lets scripts run inside a legitimate origin.
 
-## 10. Fetch Metadata: nhận diện ngữ cảnh request
+## 10. Fetch Metadata: Identifying Request Context
 
-Browser hiện đại có thể gửi các header Fetch Metadata như:
+Modern browsers can send Fetch Metadata headers such as:
 
 ```http
 Sec-Fetch-Site: cross-site
@@ -200,87 +200,87 @@ Sec-Fetch-Mode: navigate
 Sec-Fetch-Dest: document
 ```
 
-`Sec-Fetch-Site` có thể mang các giá trị như:
+`Sec-Fetch-Site` can carry values such as:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `same-origin` | Cùng origin |
-| `same-site` | Cùng site nhưng có thể khác origin |
-| `cross-site` | Khác site |
-| `none` | Request không có site khởi tạo thông thường, ví dụ một số thao tác người dùng trực tiếp |
+| `same-origin` | Same origin |
+| `same-site` | Same site, possibly different origin |
+| `cross-site` | Different site |
+| `none` | Request without a conventional initiating site, such as certain direct user actions |
 
-Server có thể dùng Fetch Metadata để từ chối những request cross-site không cần thiết tới endpoint nhạy cảm. Ví dụ, một endpoint JSON chỉ dành cho same-origin có thể từ chối `Sec-Fetch-Site: cross-site`, sau khi đánh giá các luồng hợp lệ.
+The server can use Fetch Metadata to reject unnecessary cross-site requests to sensitive endpoints. For example, a same-origin-only JSON endpoint may reject `Sec-Fetch-Site: cross-site` after evaluating legitimate flows.
 
-Không chặn mọi request cross-site một cách máy móc. Website có thể cần nhận callback từ nhà cung cấp thanh toán, webhook hoặc điều hướng từ luồng đăng nhập liên kết. Phải phân biệt endpoint browser-facing với endpoint server-to-server; webhook server-to-server thường không mang các header Fetch Metadata.
+Do not mechanically block every cross-site request. A website may need to receive callbacks from payment providers, webhooks, or federated login redirects. Distinguish browser-facing endpoints from server-to-server endpoints; server-to-server webhooks typically do not carry Fetch Metadata headers.
 
-Fetch Metadata là lớp bổ sung, không thay thế CSRF token. Với browser cũ hoặc client không gửi header, ứng dụng cần fallback được thiết kế rõ ràng.
+Fetch Metadata is an additional layer, not a replacement for CSRF tokens. For older browsers or clients not sending the headers, applications require explicitly designed fallbacks.
 
-## 11. Subdomain cùng site nhưng không cùng mức tin cậy
+## 11. Subdomains Sharing a Site Without Sharing Trust
 
-Giả sử doanh nghiệp có:
+Suppose an organization operates:
 
 ```text
-https://app.example.com       — ứng dụng tài khoản
-https://uploads.example.com   — nội dung do người dùng tải lên
-https://legacy.example.com    — ứng dụng cũ
+https://app.example.com       — account application
+https://uploads.example.com   — user-uploaded content
+https://legacy.example.com    — legacy application
 ```
 
-Ba host có thể cùng site theo schemeful same-site. Nếu `uploads` cho phép người dùng xuất bản HTML hoặc `legacy` có lỗ hổng, request từ các host đó tới `app` vẫn có thể được phân loại same-site và cookie Lax/Strict có thể được gửi theo các điều kiện tương ứng.
+All three hosts may belong to the same site under schemeful same-site. If `uploads` allows users to publish HTML or `legacy` has vulnerabilities, requests from those hosts to `app` can still be classified as same-site, and `Lax`/`Strict` cookies may be sent under applicable conditions.
 
-Do đó:
+Therefore:
 
-- Không dùng SameSite làm ranh giới tin cậy giữa các subdomain.
-- Ưu tiên cookie host-only; tránh `Domain=example.com` nếu không cần chia sẻ phiên.
-- Tách nội dung người dùng tải lên sang site/registrable domain riêng khi kiến trúc và rủi ro yêu cầu.
-- Dùng CSRF token và kiểm tra Origin/Fetch Metadata trên endpoint thay đổi trạng thái.
-- Cấu hình CORS theo origin cụ thể, không tin mọi subdomain cùng site.
-- Phòng vệ XSS ở từng ứng dụng; XSS trong sibling origin vẫn có thể tạo request cùng site.
+- Do not use `SameSite` as a trust boundary between subdomains.
+- Prefer host-only cookies; avoid `Domain=example.com` unless session sharing is required.
+- Separate user-uploaded content onto a distinct site/registrable domain when architecture and risk require it.
+- Enforce CSRF tokens and `Origin`/Fetch Metadata checks on state-changing endpoints.
+- Configure CORS for specific origins rather than trusting all subdomains on the site.
+- Prevent XSS in each application; XSS on a sibling origin can still generate same-site requests.
 
-Đây là một trong những lý do SameSite nên được xem là **phòng vệ theo ngữ cảnh gửi cookie**, không phải mô hình phân quyền giữa các ứng dụng.
+This is one reason `SameSite` should be treated as a **cookie-sending context defense**, not an authorization boundary between applications.
 
-## 12. Luồng đăng nhập liên kết, OAuth và điều hướng ngoài
+## 12. Federated Login Flows, OAuth, and External Redirects
 
-Cookie Strict có thể không được gửi trong request đầu tiên khi người dùng quay lại từ một site khác. Điều này ảnh hưởng một số luồng:
+`Strict` cookies may be omitted on the initial request when a user returns from an external site. This affects several flows:
 
-1. Người dùng rời ứng dụng để đăng nhập tại Identity Provider.
-2. Identity Provider chuyển hướng browser trở lại ứng dụng bằng top-level navigation.
-3. Ứng dụng cần nhận biết giao dịch đăng nhập đang chờ và hoàn tất callback.
+1. The user leaves the application to sign in at an Identity Provider.
+2. The Identity Provider redirects the browser back to the application via a top-level navigation.
+3. The application needs to recognize the pending login transaction and complete the callback.
 
-Với OAuth/OIDC, không nên dựa vào việc nới cookie phiên chính sang None để bảo vệ callback. Dùng các biện pháp của giao thức như `state` được ràng buộc với giao dịch, PKCE cho authorization code flow và kiểm tra issuer/redirect URI. Nếu kiến trúc cần cookie tạm cho callback, thiết kế riêng cookie đó với phạm vi và thời hạn tối thiểu, rồi kiểm tra hành vi trên browser mục tiêu.
+With OAuth/OIDC, do not loosen the primary session cookie to `None` to protect callbacks. Use protocol-level protections such as a transaction-bound `state`, PKCE for authorization code flows, and issuer/redirect URI validation. If the architecture needs a temporary cookie for the callback, scope that cookie narrowly with minimal lifetime and test behavior across target browsers.
 
-`SameSite=Lax` thường tương thích hơn với top-level GET callback; callback dùng POST hoặc response mode khác có thể cần thiết kế khác. Đừng thay đổi SameSite trên toàn bộ cookie phiên chỉ để xử lý một endpoint callback mà chưa đánh giá CSRF.
+`SameSite=Lax` is typically more compatible with top-level GET callbacks; callbacks using POST or other response modes may need different designs. Do not change `SameSite` across all session cookies solely to fix one callback endpoint without assessing CSRF.
 
-## 13. Cấu hình cookie và ví dụ triển khai
+## 13. Cookie Configuration and Implementation Examples
 
-### Cookie phiên thông thường
+### Standard Session Cookie
 
-Một cấu hình khởi đầu thường gặp:
+A common baseline configuration:
 
 ```http
 Set-Cookie: __Host-session=opaque-session-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-`__Host-` yêu cầu `Secure`, `Path=/` và không có `Domain` ở browser hỗ trợ. Đây là cách giới hạn cookie vào đúng host, hữu ích khi ứng dụng không cần chia sẻ session giữa subdomain.
+`__Host-` enforces `Secure`, `Path=/`, and no `Domain` attribute in supporting browsers. This pins the cookie to the exact host, useful when the application does not need to share sessions across subdomains.
 
-### Cookie cross-site thật sự cần thiết
+### Cross-Site Cookies When Genuinely Needed
 
 ```http
 Set-Cookie: embedded-session=opaque-id; Path=/; Secure; HttpOnly; SameSite=None
 ```
 
-Chỉ sử dụng khi tích hợp cần cookie trong ngữ cảnh cross-site. Browser có thể vẫn chặn third-party cookie hoặc phân vùng dữ liệu; cần kiểm thử trong môi trường người dùng mục tiêu.
+Use only when an integration requires cookies in cross-site contexts. Browsers may still block third-party cookies or partition storage; test within target user environments.
 
-### Không đặt cookie SameSite dựa trên input request
+### Never Set SameSite Based on Request Input
 
-Không cho client tự gửi một giá trị tùy ý rồi server dùng trực tiếp làm thuộc tính SameSite. Chọn chính sách từ cấu hình ứng dụng và mục đích cookie. Nếu có nhiều loại cookie, phân tách tên và policy rõ ràng thay vì dùng một cookie domain rộng cho tất cả chức năng.
+Do not allow clients to pass arbitrary values that the server uses directly as the `SameSite` attribute. Derive the policy from server configuration and cookie purpose. If multiple cookie types exist, separate names and policies clearly instead of using a single broad-domain cookie for everything.
 
-## 14. Thực hành: kiểm tra SameSite trong DevTools
+## 14. Hands-On Lab: Inspecting SameSite in DevTools
 
-Thực hành trên hai site thử nghiệm do bạn kiểm soát, ví dụ `https://app.example.test` và `https://attacker.example.net`. Dùng tài khoản và dữ liệu giả lập.
+Practice across two test sites you control, such as `https://app.example.test` and `https://attacker.example.net`. Use test accounts and dummy data.
 
-### Bước 1 — Tạo ba cookie
+### Step 1 — Create Three Cookies
 
-Server thử nghiệm trả:
+The test server returns:
 
 ```http
 Set-Cookie: strict_demo=1; Path=/; Secure; HttpOnly; SameSite=Strict
@@ -288,75 +288,75 @@ Set-Cookie: lax_demo=1; Path=/; Secure; HttpOnly; SameSite=Lax
 Set-Cookie: none_demo=1; Path=/; Secure; HttpOnly; SameSite=None
 ```
 
-Kiểm tra trong DevTools → Application/Storage → Cookies. Xác nhận browser đã lưu từng cookie; cookie None cần Secure.
+Inspect in DevTools → Application/Storage → Cookies. Confirm the browser stored each cookie; `None` cookies require `Secure`.
 
-### Bước 2 — Gửi request từ site khác
+### Step 2 — Send Requests from Another Site
 
-Từ trang thử nghiệm cross-site, tạo:
+From the cross-site test page, trigger:
 
-- Một form POST tới endpoint test.
-- Một liên kết top-level GET tới endpoint test.
-- Một fetch cross-site có credentials include.
-- Một iframe trỏ tới endpoint test.
+- A form POST to the test endpoint.
+- A top-level GET link to the test endpoint.
+- A cross-site `fetch` with `credentials: "include"`.
+- An iframe pointing to the test endpoint.
 
-Trong Network, xem Request Cookies hoặc blocked reason của từng cookie. Kết quả dự kiến theo bảng hành vi ở phần 7; cookie None vẫn có thể bị third-party cookie policy chặn.
+In Network, inspect Request Cookies or the blocked reason for each cookie. Expected outcomes match the behavior matrix in Section 7; `None` cookies may still be blocked by third-party cookie policies.
 
-### Bước 3 — So sánh same-site sibling
+### Step 3 — Compare Same-Site Siblings
 
-Nếu có thể, tạo hai subdomain thử nghiệm cùng registrable domain, ví dụ `app.example.test` và `uploads.example.test`. Gửi request từ uploads tới app. Quan sát `Sec-Fetch-Site` và cookie:
+If possible, set up two test subdomains under the same registrable domain, such as `app.example.test` and `uploads.example.test`. Send requests from `uploads` to `app`. Observe `Sec-Fetch-Site` and cookies:
 
-- Hai origin khác nhau.
-- Hai host có thể được browser phân loại same-site.
-- Cookie SameSite có thể được gửi nếu Domain/Path phù hợp.
+- Two distinct origins.
+- Both hosts may be classified by the browser as same-site.
+- `SameSite` cookies may be sent if Domain/Path match.
 
-### Bước 4 — Thêm CSRF token
+### Step 4 — Add a CSRF Token
 
-Thêm token hợp lệ vào form/request POST và xác minh server từ chối request thiếu hoặc token sai. Kiểm tra rằng request GET không thay đổi trạng thái.
+Add a valid token to POST forms/requests and verify the server rejects missing or invalid tokens. Confirm that `GET` requests do not alter state.
 
-### Bước 5 — Kiểm tra Origin và Fetch Metadata
+### Step 5 — Inspect Origin and Fetch Metadata
 
-Ghi nhận `Origin`, `Referer` và `Sec-Fetch-Site` trên request. Thử policy server chỉ cho phép các ngữ cảnh cần thiết; kiểm tra các luồng đăng nhập/callback hợp lệ để tránh chặn nhầm.
+Log `Origin`, `Referer`, and `Sec-Fetch-Site` on requests. Test a server policy permitting only necessary contexts; check legitimate login/callback flows to avoid false blocks.
 
-Kết quả và cách browser hiển thị blocked reason có thể khác theo phiên bản và cài đặt riêng tư. Không dùng tài khoản production hoặc cookie thật trong bài thực hành.
+Results and how browsers display blocked reasons may vary across versions and privacy settings. Do not use production accounts or real cookies in exercises.
 
-## 15. Chẩn đoán lỗi cookie không được gửi
+## 15. Diagnostics for Unsent Cookies
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Cookie không có trong request cross-site POST | SameSite Strict/Lax | Xem cookie attributes và request context trong Network |
-| Cookie Lax có trong top-level GET nhưng không có trong iframe | Khác biệt top-level navigation và subresource | Kiểm tra Sec-Fetch-Dest/Mode và loại điều hướng |
-| Cookie None không được gửi | Thiếu Secure, third-party cookie bị chặn hoặc partitioning | Xem blocked reason, browser settings và HTTPS |
-| Cookie không gửi dù cùng site | Fetch credentials mặc định same-origin khi khác origin; Domain/Path không khớp | Kiểm tra credentials mode và cookie scope |
-| Cookie gửi từ subdomain ngoài dự kiến | Cookie Domain quá rộng hoặc host cùng site | Ưu tiên host-only, rà soát subdomain và session boundary |
-| Login callback không thấy session | Strict cookie bị bỏ trong điều hướng cross-site đầu tiên hoặc callback method khác | Kiểm tra luồng OAuth/OIDC, SameSite và state/PKCE |
-| CSRF vẫn xảy ra dù cookie Lax | Request cùng site, GET đổi trạng thái hoặc lỗi logic server | Kiểm tra CSRF token, method, Origin và Fetch Metadata |
+| Cookie missing in cross-site POST | `SameSite` is `Strict` or `Lax` | Inspect cookie attributes and request context in Network |
+| `Lax` cookie present in top-level GET but missing in iframe | Difference between top-level navigation and subresource | Check `Sec-Fetch-Dest`/`Mode` and navigation type |
+| `None` cookie not sent | Missing `Secure`, third-party cookie blocking, or partitioning | Check blocked reason, browser settings, and HTTPS |
+| Cookie not sent despite same-site | Fetch defaults to `same-origin` credentials across origins; Domain/Path mismatch | Check `credentials` mode and cookie scope |
+| Cookie sent from unexpected subdomain | Overly broad `Domain` or same-site host | Prefer host-only; review subdomains and session boundaries |
+| Login callback misses session | `Strict` cookie omitted on initial cross-site navigation or callback method differs | Review OAuth/OIDC flow, `SameSite`, and `state`/PKCE |
+| CSRF still occurs despite `Lax` cookie | Same-site request, state-changing GET, or server logic flaw | Audit CSRF tokens, methods, `Origin`, and Fetch Metadata |
 
-Không giải quyết mọi lỗi bằng cách đặt cookie thành `SameSite=None`. Trước hết hãy xác định request context, mục đích cookie, cookie scope và chính sách browser.
+Do not fix every cookie issue by setting `SameSite=None`. First determine the request context, cookie purpose, cookie scope, and browser policy.
 
-## 16. Những ngộ nhận thường gặp
+## 16. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “SameSite nghĩa là cùng origin.” | SameSite dựa trên site; subdomain có thể khác origin nhưng cùng site. |
-| “Lax chặn mọi request cross-site.” | Một số top-level navigation bằng phương thức an toàn vẫn gửi cookie. |
-| “Strict bảo vệ cả request từ subdomain.” | Subdomain cùng site có thể vẫn được phân loại same-site. |
-| “None luôn gửi cookie bên thứ ba.” | Third-party cookie policy và partitioning có thể chặn hoặc thay đổi hành vi. |
-| “SameSite thay thế CSRF token.” | Nó chỉ giảm một số ngữ cảnh gửi cookie; server vẫn cần CSRF protection. |
-| “CORS chặn CSRF.” | CORS chủ yếu giới hạn đọc response; form và request đơn giản vẫn có thể gửi. |
-| “HttpOnly ngăn XSS.” | HttpOnly ngăn đọc cookie bằng JS; XSS vẫn có thể gọi API trong phiên hiện tại. |
-| “GET có thể thay đổi trạng thái vì Lax không gửi cookie trong POST.” | Lax vẫn có thể gửi cookie trong top-level GET; GET phải an toàn và không đổi trạng thái. |
+| "`SameSite` means same-origin." | `SameSite` is based on site; subdomains can be cross-origin yet same-site. |
+| "`Lax` blocks all cross-site requests." | Some safe top-level navigations still send the cookie. |
+| "`Strict` protects against subdomain requests." | Subdomains on the same site can still be classified as same-site. |
+| "`None` always sends third-party cookies." | Third-party cookie policies and partitioning may block or alter behavior. |
+| "`SameSite` replaces CSRF tokens." | It only restricts cookie sending in certain contexts; servers still need CSRF protection. |
+| "CORS blocks CSRF." | CORS mainly limits reading responses; forms and simple requests can still be sent. |
+| "`HttpOnly` stops XSS." | `HttpOnly` prevents JS from reading cookies; XSS can still call APIs in the active session. |
+| "`GET` can modify state because `Lax` omits cookies on POST." | `Lax` can still send cookies on top-level GET; `GET` must be safe and non-mutating. |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Site khác origin ở điểm nào? Vì sao hai subdomain có thể cùng site?
-2. Cookie Strict khác Lax trong điều hướng top-level từ site ngoài như thế nào?
-3. Vì sao Lax thường cho phép một số GET top-level nhưng không cho POST cross-site?
-4. Khi nào cookie None có thể cần thiết và điều kiện Secure là gì?
-5. Vì sao SameSite không ngăn request từ sibling subdomain cùng site?
-6. Vì sao không dùng GET cho thao tác thay đổi trạng thái?
-7. CSRF token bổ sung lớp bảo vệ nào mà SameSite không cung cấp?
-8. Fetch Metadata `Sec-Fetch-Site` giúp server nhận diện điều gì?
-9. Vì sao OAuth callback cần được thiết kế theo giao thức thay vì nới toàn bộ cookie phiên?
-10. Nếu cookie không xuất hiện trong request, cần kiểm tra những thuộc tính và ngữ cảnh nào trước khi đổi sang None?
+1. How does a site differ from an origin? Why can two subdomains be same-site?
+2. How does a `Strict` cookie differ from a `Lax` cookie during top-level navigation from an external site?
+3. Why does `Lax` typically allow certain top-level GETs but disallow cross-site POSTs?
+4. When might a `None` cookie be needed, and what is the `Secure` requirement?
+5. Why does `SameSite` not stop requests from a same-site sibling subdomain?
+6. Why should `GET` not be used for state-changing operations?
+7. What defense layer does a CSRF token add that `SameSite` does not provide?
+8. What does Fetch Metadata `Sec-Fetch-Site` help the server identify?
+9. Why should OAuth callbacks be secured at the protocol level rather than loosening all session cookies?
+10. If a cookie is absent from a request, which attributes and contexts should be inspected before changing it to `None`?
 
-**Ghi nhớ:** SameSite điều khiển việc browser gửi cookie theo quan hệ site: `Strict` hạn chế nhất, `Lax` cho phép thêm một số top-level navigation an toàn, còn `None` cho phép cross-site khi điều kiện cookie và browser thỏa. Vì site rộng hơn origin, SameSite không cô lập các sibling subdomain và không thay CSRF token. Bảo vệ thao tác nhạy cảm cần kết hợp cookie flags, token gắn với session, kiểm tra Origin/Referer, Fetch Metadata, phương thức HTTP đúng và authorization phía server.
+**Key Takeaway:** `SameSite` governs cookie transmission based on site relationships: `Strict` is most restrictive, `Lax` adds allowance for certain safe top-level navigations, and `None` permits cross-site use when cookie and browser conditions hold. Because site is broader than origin, `SameSite` does not isolate sibling subdomains and does not replace CSRF tokens. Protecting sensitive actions requires combining cookie flags, session-bound tokens, exact `Origin`/`Referer` checks, Fetch Metadata, proper HTTP methods, and server-side authorization.

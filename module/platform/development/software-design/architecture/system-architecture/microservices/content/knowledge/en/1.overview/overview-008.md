@@ -1,200 +1,200 @@
-# Lộ trình học và mối liên hệ giữa các chủ đề Microservices
+# Learning Roadmap and Relationships Between Microservices Topics
 
-## Mục tiêu của bài học
+## Lesson Objectives
 
-Microservices là cách tổ chức một hệ thống thành các dịch vụ có ranh giới nghiệp vụ rõ ràng, triển khai và tiến hóa tương đối độc lập. Muốn hiểu kiến trúc này, người học cần kết nối nhiều chủ đề: phân rã miền nghiệp vụ, giao tiếp giữa dịch vụ, sở hữu dữ liệu, nhất quán phân tán, khả năng chịu lỗi, quan sát hệ thống, bảo mật, triển khai và vận hành.
+Microservices is a way of organizing a system into services with clear business boundaries that deploy and evolve relatively independently. To understand this architecture, learners must connect multiple topics: domain decomposition, inter-service communication, data ownership, distributed consistency, fault tolerance, observability, security, deployment, and operations.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-1. Sắp xếp các chủ đề Microservices theo quan hệ **tiền đề → kiến thức kế tiếp → năng lực áp dụng**, thay vì học rời rạc theo tên công nghệ.
-2. Giải thích vì sao một quyết định về ranh giới dịch vụ ảnh hưởng đến API, dữ liệu, giao dịch, độ trễ và tổ chức nhóm phát triển.
-3. Nhận diện các mối liên hệ xuyên suốt như **giao tiếp đồng bộ ↔ chịu lỗi**, **sở hữu dữ liệu ↔ nhất quán cuối cùng**, **triển khai độc lập ↔ tự động hóa và khả năng quan sát**.
-4. Tự xây dựng một lộ trình thực hành theo mức độ phức tạp tăng dần, có sản phẩm kiểm chứng ở từng giai đoạn.
-5. Biết khi nào nên cân nhắc một modular monolith thay vì tách Microservices quá sớm.
+1. Order Microservices topics by **prerequisite → next topic → applied capability**, rather than learning disconnected tool names.
+2. Explain how a service-boundary decision affects APIs, data, transactions, latency, and team organization.
+3. Recognize cross-cutting relationships such as **synchronous communication ↔ fault tolerance**, **data ownership ↔ eventual consistency**, and **independent deployment ↔ automation and observability**.
+4. Build a practical learning roadmap of increasing complexity with verifiable deliverables at each stage.
+5. Recognize when to consider a modular monolith instead of splitting into Microservices prematurely.
 
-**Phạm vi:** Đây là bản đồ học tập và kết nối kiến thức, không phải hướng dẫn triển khai một framework cụ thể. REST, gRPC, message broker, Docker hay Kubernetes là những lựa chọn công nghệ có thể dùng để thực hành; chúng không tự động tạo ra một kiến trúc Microservices tốt.
+**Scope:** This is a learning map connecting concepts, not an implementation guide for a specific framework. REST, gRPC, message brokers, Docker, or Kubernetes are technology choices for practicing; they do not automatically produce a good Microservices architecture.
 
-## 1. Nguyên tắc chọn thứ tự học
+## 1. Principle for Choosing a Learning Order
 
-Hãy đi từ **vấn đề cần giải quyết** đến **ranh giới nghiệp vụ**, sau đó mới đến **tương tác, dữ liệu và cách vận hành**. Một dịch vụ không trở nên đúng ranh giới chỉ vì có repository riêng, container riêng hay endpoint HTTP riêng.
+Move from **the problem to solve** to **business boundaries**, and only then to **interactions, data, and operations**. A service does not acquire proper boundaries merely by having its own repository, container, or HTTP endpoint.
 
-Bốn câu hỏi định hướng:
+Four guiding questions:
 
-- **Vì sao cần tách?** Hệ thống đang gặp khó khăn gì về quy mô nhóm, tốc độ phát hành, giới hạn mở rộng, độ tin cậy hoặc tính độc lập của miền nghiệp vụ?
-- **Tách theo đâu?** Năng lực nghiệp vụ nào có dữ liệu, quy tắc và nhịp thay đổi đủ rõ để sở hữu một ranh giới?
-- **Các phần phối hợp thế nào?** Hoạt động nào cần phản hồi ngay, hoạt động nào chấp nhận xử lý bất đồng bộ, trạng thái được đồng bộ ra sao?
-- **Làm sao biết hệ thống còn hoạt động đúng?** Khi mạng chậm, một dịch vụ lỗi, sự kiện bị gửi lặp hoặc triển khai phiên bản mới, ta quan sát, kiểm thử và phục hồi bằng cách nào?
+- **Why split?** What pain points does the system face regarding team size, release velocity, scaling limits, reliability, or domain independence?
+- **Where to split?** Which business capabilities have sufficiently distinct data, rules, and change rates to own a boundary?
+- **How do parts collaborate?** Which operations need immediate responses, which accept asynchronous handling, and how does state stay synchronized?
+- **How do we know the system works properly?** When the network slows down, a service fails, events arrive twice, or a new version deploys, how do we observe, test, and recover?
 
-Một lộ trình tốt phải quay lại các câu hỏi này ở mỗi giai đoạn. Học công cụ trước khi hiểu quyết định kiến trúc thường tạo ra hệ thống phân tán nhưng vẫn phụ thuộc chặt chẽ như một khối.
+A good roadmap revisits these questions at every stage. Learning tools before architectural decisions often produces a distributed system that remains as tightly coupled as a monolith.
 
-## 2. Bản đồ phụ thuộc kiến thức
+## 2. Knowledge Dependency Map
 
 ~~~mermaid
 flowchart TD
-    A["Bối cảnh, mục tiêu chất lượng và modular monolith"] --> B["Mô hình miền nghiệp vụ, bounded context, ranh giới dịch vụ"]
-    B --> C["Hợp đồng API, đồng bộ / bất đồng bộ"]
-    B --> D["Sở hữu dữ liệu và bất biến nghiệp vụ"]
-    C --> E["Quy trình nhiều dịch vụ, saga, event và nhất quán"]
+    A["Context, quality goals, and modular monolith"] --> B["Domain modeling, bounded context, service boundaries"]
+    B --> C["API contracts, synchronous / asynchronous"]
+    B --> D["Data ownership and business invariants"]
+    C --> E["Multi-service workflows, saga, events, and consistency"]
     D --> E
-    C --> F["Timeout, retry, idempotency và chịu lỗi"]
+    C --> F["Timeouts, retries, idempotency, and fault tolerance"]
     E --> F
-    C --> G["Log, metric, trace và kiểm thử hợp đồng"]
+    C --> G["Logs, metrics, traces, and contract testing"]
     E --> G
     F --> G
-    B --> H["Đóng gói, cấu hình, triển khai và phân phối"]
+    B --> H["Packaging, configuration, deployment, and delivery"]
     F --> H
     G --> H
-    H --> I["Bảo mật, vận hành, SLO, tiến hóa kiến trúc"]
+    H --> I["Security, operations, SLOs, architectural evolution"]
     G --> I
-    I -. "Phản hồi từ sản xuất" .-> B
+    I -. "Production feedback" .-> B
 ~~~
 
-Đọc sơ đồ theo hai chiều:
+Read the diagram in two directions:
 
-- **Chiều phụ thuộc:** Không thể thiết kế saga có ý nghĩa nếu chưa xác định dịch vụ nào sở hữu dữ liệu và quy tắc nghiệp vụ; không thể chọn chiến lược retry an toàn nếu chưa hiểu lệnh có thể chạy lặp hay không.
-- **Chiều phản hồi:** Sau khi vận hành, trace, chỉ số độ trễ, lỗi giao tiếp và tần suất triển khai có thể cho thấy ranh giới dịch vụ ban đầu chưa phù hợp. Kiến trúc cần được điều chỉnh theo bằng chứng.
+- **Dependency direction:** You cannot design a meaningful saga without knowing which service owns which data and business rules; you cannot pick a safe retry strategy without knowing whether an operation can run repeatedly.
+- **Feedback direction:** Once operating, traces, latency metrics, communication errors, and deployment frequency may reveal that initial service boundaries were suboptimal. Architecture must evolve based on evidence.
 
-**Các trục xuyên suốt** bắt đầu từ sớm và tăng dần độ sâu: kiểm thử, bảo mật, quan sát, quản lý thay đổi hợp đồng, tự động hóa triển khai, quản lý chi phí và vận hành. Chúng không phải “môn học cuối cùng” chỉ được thêm sau khi hệ thống hoàn thiện.
+**Cross-cutting threads** start early and deepen over time: testing, security, observability, contract change management, deployment automation, cost management, and operations. They are not "the final chapter" bolted on after the system is finished.
 
-## 3. Lộ trình học theo bảy chặng
+## 3. Seven-Stage Learning Roadmap
 
-### Chặng 1 — Hiểu bài toán kiến trúc và phương án thay thế
+### Stage 1 — Understanding Architectural Problems and Alternatives
 
-**Học gì**
+**What to learn**
 
-- Kiến trúc hệ thống, yêu cầu chức năng và yêu cầu chất lượng: khả năng sẵn sàng, độ trễ, thông lượng, mức độc lập triển khai, khả năng bảo trì, chi phí.
-- Sự khác nhau giữa monolith, **modular monolith** và microservices: ranh giới trong mã nguồn, ranh giới tiến trình, ranh giới dữ liệu và chi phí vận hành.
-- Coupling/cohesion: hai thành phần càng cần thay đổi cùng nhau, việc tách thành hai dịch vụ càng có nguy cơ tạo ra giao tiếp và phối hợp phức tạp.
-- Trade-off: tách dịch vụ mang lại quyền tự chủ nhưng tạo thêm mạng, quan sát, triển khai, dữ liệu phân tán và xử lý lỗi.
+- System architecture, functional requirements, and quality attributes: availability, latency, throughput, deployment independence, maintainability, and cost.
+- Differences among monolith, **modular monolith**, and microservices: code boundaries, process boundaries, data boundaries, and operational costs.
+- Coupling/cohesion: the more two components must change together, the higher the risk that splitting them into two services creates complex communication and coordination.
+- Trade-offs: extracting services brings autonomy at the expense of networking, observability, deployment, distributed data, and failure handling.
 
-**Bài thực hành:** Chọn hệ thống bán hàng gồm Catalog, Order, Inventory, Payment. Viết một trang mô tả bối cảnh, số nhóm phát triển, tần suất phát hành, tình huống cần mở rộng độc lập và các yêu cầu chất lượng. Đề xuất giữ modular monolith hay tách dịch vụ, kèm lý do có thể kiểm chứng.
+**Practice task:** Pick an e-commerce system with Catalog, Order, Inventory, and Payment. Write one page describing the context, number of teams, release cadence, independent scaling scenarios, and quality goals. Propose keeping a modular monolith or extracting services with verifiable reasoning.
 
-**Điều kiện chuyển chặng:** Bạn giải thích được *tại sao* cần hoặc chưa cần Microservices mà không viện dẫn việc “muốn dùng Kubernetes”.
+**Stage gate:** You can explain *why* Microservices are or are not needed without citing "wanting to use Kubernetes."
 
-**Liên hệ:** Quyết định kiến trúc ở chặng này là tiêu chí để đánh giá mọi ranh giới và công cụ ở các chặng sau.
+**Connection:** Architectural decisions in this stage serve as the yardstick for evaluating every boundary and tool in later stages.
 
-### Chặng 2 — Xác định ranh giới dịch vụ từ miền nghiệp vụ
+### Stage 2 — Defining Service Boundaries from the Business Domain
 
-**Học gì**
+**What to learn**
 
-- Domain-driven design (DDD) ở mức thiết kế chiến lược: domain, subdomain, **bounded context**, ubiquitous language và context map.
-- Business capability: nhóm công việc nghiệp vụ có mục tiêu và quy tắc tương đối ổn định, khác với việc chia đơn thuần theo bảng cơ sở dữ liệu hoặc tầng controller/service/repository.
-- Aggregate và bất biến nghiệp vụ: quy tắc nào phải đúng trong một giao dịch cục bộ, ai chịu trách nhiệm thực thi quy tắc đó.
-- Service ownership: một nhóm sở hữu hợp đồng, dữ liệu, triển khai và chất lượng hoạt động của dịch vụ; tránh nhiều nhóm cùng thay đổi một miền mà không có ranh giới rõ.
+- Strategic Domain-Driven Design (DDD): domain, subdomain, **bounded context**, ubiquitous language, and context maps.
+- Business capability: cohesive business work with relatively stable goals and rules, contrasted with splitting purely by database tables or controller/service/repository layers.
+- Aggregates and business invariants: which rules must hold within one local transaction, and who is accountable for enforcing them.
+- Service ownership: one team owns a service's contracts, data, deployment, and operational quality; avoid multiple teams editing one domain without clear boundaries.
 
-**Bài thực hành:** Vẽ context map cho Catalog, Order, Inventory, Payment. Với mỗi context, ghi rõ trách nhiệm, dữ liệu chủ, quy tắc nghiệp vụ, các sự kiện hoặc API cần cung cấp và các phụ thuộc bắt buộc. Kiểm tra xem việc thay đổi chính sách thanh toán có buộc sửa mã tồn kho hay không.
+**Practice task:** Draw a context map for Catalog, Order, Inventory, and Payment. For each context, note responsibilities, authoritative data, business rules, exposed events or APIs, and required dependencies. Check whether a payment policy change forces edits in inventory code.
 
-**Điều kiện chuyển chặng:** Mỗi dịch vụ có nhiệm vụ rõ, có dữ liệu thuộc quyền quản lý và có thể mô tả các tình huống nghiệp vụ mà không cần viện đến cấu trúc bảng kỹ thuật.
+**Stage gate:** Each service has a clear mission, owns specific data, and can explain business scenarios without referencing raw technical table layouts.
 
-**Liên hệ:** **Ranh giới nghiệp vụ quyết định hợp đồng giao tiếp và sở hữu dữ liệu.** Nếu ranh giới cắt ngang một bất biến cần giao dịch tức thời, các chặng sau sẽ phải “vá” bằng các cơ chế phân tán rất đắt.
+**Connection:** **Business boundaries dictate communication contracts and data ownership.** If a boundary cuts across an invariant requiring immediate atomicity, later stages will be forced to "patch" over it with expensive distributed mechanisms.
 
-### Chặng 3 — Giao tiếp giữa các dịch vụ và thiết kế hợp đồng
+### Stage 3 — Inter-Service Communication and Contract Design
 
-**Học gì**
+**What to learn**
 
-- Giao tiếp **đồng bộ** (HTTP/REST, gRPC): phù hợp khi bên gọi cần kết quả tức thời; phải tính timeout, lỗi mạng, chain độ trễ và phụ thuộc thời gian chạy.
-- Giao tiếp **bất đồng bộ** (message/command/event): phù hợp với tác vụ có thể xử lý sau, tích hợp qua sự kiện, giảm nhu cầu các dịch vụ cùng sẵn sàng tại một thời điểm; phát sinh trễ, lặp, sai thứ tự và vận hành broker.
-- Phân biệt **command** (yêu cầu thực hiện một hành động) và **event** (sự kiện đã xảy ra). Event không được xem như lời hứa rằng mọi bên nhận đã xử lý xong.
-- API contract, schema, tương thích tiến/lùi, versioning, xử lý lỗi, pagination và định danh tài nguyên.
-- API Gateway/BFF và service discovery: điểm vào, định tuyến, cấu hình vị trí dịch vụ; không gom toàn bộ nghiệp vụ vào gateway.
+- **Synchronous** communication (HTTP/REST, gRPC): suitable when the caller needs an immediate result; must account for timeouts, network errors, latency chains, and runtime coupling.
+- **Asynchronous** communication (messages/commands/events): suitable for deferred tasks, event integration, reducing simultaneous uptime requirements; introduces lag, duplicates, out-of-order delivery, and broker operations.
+- Distinguish **commands** (requests to perform an action) from **events** (facts that occurred). An event is not a promise that all receivers have finished processing.
+- API contracts, schemas, forward/backward compatibility, versioning, error handling, pagination, and resource identifiers.
+- API Gateway/BFF and service discovery: entry points, routing, endpoint resolution; avoid stuffing core business logic into the gateway.
 
-**Bài thực hành:** Thiết kế một REST API tạo đơn hàng và một event khi đơn đã được tạo. Ghi rõ payload, ý nghĩa trạng thái, mã lỗi, cách tránh tạo trùng yêu cầu, timeout và consumer nhận event. Lập sơ đồ xem mỗi request đi qua bao nhiêu dịch vụ đồng bộ.
+**Practice task:** Design a REST API to create an order and an event published when the order is created. Document payloads, status semantics, error codes, duplicate-submission prevention, timeouts, and event consumers. Diagram how many services each request calls synchronously.
 
-**Điều kiện chuyển chặng:** Bạn giải thích được vì sao một thao tác cần đồng bộ hoặc bất đồng bộ, bên nào chịu trách nhiệm khi giao tiếp thất bại và hợp đồng thay đổi thế nào để consumer cũ còn chạy.
+**Stage gate:** You can explain why an operation should be synchronous or asynchronous, who handles communication failures, and how contracts evolve while older consumers keep running.
 
-**Liên hệ:** Cách giao tiếp tác động trực tiếp đến nhất quán dữ liệu ở chặng 4 và cơ chế chịu lỗi ở chặng 5. Việc chuyển từ REST sang broker **không tự giải quyết** vấn đề nhất quán hay trùng lặp.
+**Connection:** Communication style directly affects data consistency in Stage 4 and fault tolerance in Stage 5. Switching from REST to a broker **does not automatically solve** consistency or duplicate problems.
 
-### Chặng 4 — Sở hữu dữ liệu và tính nhất quán xuyên dịch vụ
+### Stage 4 — Data Ownership and Cross-Service Consistency
 
-**Học gì**
+**What to learn**
 
-- Nguyên tắc **database per service** theo nghĩa sở hữu: một dịch vụ là chủ thể duy nhất thực hiện thay đổi theo quy tắc của dữ liệu đó; công nghệ lưu trữ có thể khác nhau. Không cho dịch vụ khác ghi thẳng bảng nội bộ của nó.
-- Transaction cục bộ, bất biến trong một aggregate và giới hạn của giao dịch ACID khi yêu cầu trải qua nhiều dịch vụ.
-- **Eventual consistency**: các bản sao hoặc view có thể lệch tạm thời; cần xác định độ trễ chấp nhận được, trạng thái trung gian và cách giải thích cho người dùng.
-- **Saga**: một quy trình nhiều giao dịch cục bộ với các bước điều phối và hành động bù trừ khi thất bại; phân biệt choreography và orchestration.
-- **Transactional outbox**: ghi thay đổi nghiệp vụ và thông điệp chờ phát trong cùng transaction cục bộ để giảm nguy cơ “đã commit nhưng mất event”; relay có thể phát lặp nên consumer phải xử lý idempotent.
-- CQRS, event sourcing, read model, CDC: những kỹ thuật bổ sung có điều kiện; **không bắt buộc** cho mọi hệ thống Microservices.
+- The **database per service** principle in terms of ownership: one service is the sole authority executing rule-bound mutations on its data; storage technologies may vary. Never allow other services to write directly to internal tables.
+- Local transactions, aggregate invariants, and the limits of ACID transactions when requests span multiple services.
+- **Eventual consistency**: replicas or views can diverge temporarily; define acceptable lag, intermediate states, and how users are informed.
+- **Saga**: a workflow of multiple local transactions with coordination steps and compensating actions on failure; distinguish choreography vs. orchestration.
+- **Transactional outbox**: persist business changes and pending messages in the same local transaction to reduce "committed without publishing event" risks; relays can redeliver, so consumers must be idempotent.
+- CQRS, event sourcing, read models, CDC: conditional supplementary techniques; **not mandatory** for every Microservices system.
 
-**Bài thực hành:** Mô hình hóa quy trình đặt hàng: tạo Order ở trạng thái PENDING, giữ hàng ở Inventory, xác nhận thanh toán ở Payment rồi chuyển Order sang CONFIRMED. Vẽ cả nhánh thanh toán thất bại và thao tác hoàn trả giữ hàng. Xác định nơi phải chống xử lý lặp và cách xác minh trạng thái cuối.
+**Practice task:** Model the checkout workflow: create Order in `PENDING`, reserve stock in Inventory, confirm payment in Payment, then move Order to `CONFIRMED`. Sketch the payment-failure branch and stock-release compensation. Pinpoint where deduplication is needed and how final state is verified.
 
-**Điều kiện chuyển chặng:** Bạn nêu được hệ quả khi một bước saga thành công và bước tiếp theo thất bại, cách bù trừ phù hợp, và lý do không thể dùng transaction cơ sở dữ liệu cục bộ để bao trùm ba dịch vụ độc lập.
+**Stage gate:** You can explain what happens when one saga step succeeds and the next fails, design appropriate compensation, and explain why a local database transaction cannot span three independent services.
 
-**Liên hệ:** **Tách dữ liệu → nhất quán phân tán → saga/outbox/idempotency.** Nếu nhiều dịch vụ liên tục cần join bảng của nhau hay transaction chéo, cần xem lại ranh giới ở chặng 2.
+**Connection:** **Separated data → distributed consistency → saga/outbox/idempotency.** If multiple services constantly need cross-table joins or cross-service transactions, revisit Stage 2 boundaries.
 
-### Chặng 5 — Chịu lỗi và quan sát hệ thống phân tán
+### Stage 5 — Fault Tolerance and Distributed Observability
 
-**Học gì**
+**What to learn**
 
-- Lỗi phân tán: một dịch vụ có thể vẫn chạy nhưng phản hồi chậm, gói tin thất lạc hoặc client không biết request đã được xử lý chưa.
-- Timeout, deadline và **retry có giới hạn**; exponential backoff + jitter để tránh tạo bão tải khi hệ thống đang lỗi. Chỉ retry khi hiểu tính an toàn của thao tác và idempotency.
-- Circuit breaker, bulkhead, rate limiting, backpressure, queue buffering, load shedding, graceful degradation.
-- Kiểm soát consumer: acknowledgment, retry queue, dead-letter queue, phát lại có kiểm soát và xử lý poison message.
-- Observability với **logs có cấu trúc, metrics và distributed tracing**; sử dụng request ID, correlation ID, trace context; xác định SLI/SLO và alert có hành động.
-- Phân biệt health check với độ tin cậy thực tế: tiến trình trả 200 OK chưa đủ chứng minh quy trình đặt hàng hoàn tất.
+- Distributed failures: a service can remain running while responding slowly, packets can drop, or the client cannot tell whether a request completed.
+- Timeouts, deadlines, and **bounded retries**; exponential backoff + jitter to avoid traffic storms during outages. Retry only when operation safety and idempotency are clear.
+- Circuit breakers, bulkheads, rate limiting, backpressure, queue buffering, load shedding, and graceful degradation.
+- Consumer controls: acknowledgments, retry queues, dead-letter queues, controlled replay, and poison-message handling.
+- Observability with **structured logs, metrics, and distributed tracing**; propagate request IDs, correlation IDs, and trace context; define SLIs/SLOs and actionable alerts.
+- Distinguish health checks from true reliability: a process returning `200 OK` does not prove order checkout completes cleanly.
 
-**Bài thực hành:** Giả lập Payment phản hồi chậm, Inventory mất kết nối và broker phát lại cùng một event. Đo độ trễ theo từng đoạn, vẽ trace cho một đơn hàng và chứng minh rằng retry không tạo hai lần thanh toán hoặc trừ hai lần tồn kho.
+**Practice task:** Simulate Payment responding slowly, Inventory disconnecting, and the broker redelivering the same event. Measure per-hop latency, trace an order end-to-end, and prove retries do not double-charge or double-deduct inventory.
 
-**Điều kiện chuyển chặng:** Bạn có thể trả lời “đơn hàng này mắc ở đâu, vì sao, trong bao lâu và khôi phục thế nào?” dựa trên tín hiệu quan sát thay vì chỉ xem một log riêng lẻ.
+**Stage gate:** You can answer "where is this order stuck, why, for how long, and how do we recover it?" from telemetry rather than reading a single isolated log file.
 
-**Liên hệ:** **Giao tiếp đồng bộ → timeout/circuit breaker**; **giao tiếp bất đồng bộ → retry/idempotency/DLQ**; **nhiều dịch vụ → trace xuyên biên giới**. Cơ chế chịu lỗi phải phù hợp hợp đồng và ngữ nghĩa dữ liệu từ các chặng trước.
+**Connection:** **Synchronous calls → timeouts/circuit breakers**; **asynchronous calls → retries/idempotency/DLQ**; **multiple services → cross-boundary traces**. Resilience mechanisms must match the contracts and data semantics from earlier stages.
 
-### Chặng 6 — Đóng gói, triển khai, cấu hình và bảo mật
+### Stage 6 — Packaging, Deployment, Configuration, and Security
 
-**Học gì**
+**What to learn**
 
-- Tính độc lập của artifact và vòng đời phát hành: build, test, container image, cấu hình theo môi trường, migration, rollback và tương thích phiên bản.
-- CI/CD, triển khai từng dịch vụ, rolling/canary/blue-green tùy nhu cầu; khác biệt giữa triển khai độc lập thật sự và triển khai phải đồng bộ toàn hệ thống.
-- Container, scheduling/orchestration, autoscaling, service discovery, ingress và quản lý secrets. Kubernetes có thể là một nền tảng triển khai, không phải tiền đề bắt buộc để hiểu Microservices.
-- Authentication và authorization giữa client–gateway–service; service identity, nguyên tắc quyền tối thiểu, truyền danh tính đáng tin cậy, quản lý token/chứng thư và mã hóa kết nối phù hợp.
-- Sở hữu vận hành: ai nhận cảnh báo, ai quyết định rollback, ai phục hồi event và ai chịu trách nhiệm với SLO của một luồng nghiệp vụ.
+- Artifact independence and release lifecycles: builds, tests, container images, per-environment configs, migrations, rollbacks, and version compatibility.
+- CI/CD, per-service deployment, rolling/canary/blue-green strategies as needed; contrast true independent deployment against lockstep system-wide releases.
+- Containers, scheduling/orchestration, autoscaling, service discovery, ingress, and secret management. Kubernetes can serve as a deployment platform, not a prerequisite for understanding Microservices.
+- Authentication and authorization across client–gateway–service; service identity, least privilege, trusted identity propagation, token/certificate management, and transport encryption.
+- Operational ownership: who gets paged, who decides rollbacks, who replays events, and who owns the SLO of a business flow.
 
-**Bài thực hành:** Đóng gói hai hoặc ba dịch vụ và chạy bằng một cấu hình nhiều tiến trình/container. Thử phát hành phiên bản mới của Order trong khi Inventory vẫn chạy phiên bản cũ; xác minh hợp đồng còn tương thích, secrets không nằm trong mã nguồn và log/trace vẫn nối được.
+**Practice task:** Package two or three services and run them in a multi-process/container setup. Deploy a new version of Order while Inventory runs an older version; verify contract compatibility, confirm secrets are absent from source code, and ensure logs/traces remain connected.
 
-**Điều kiện chuyển chặng:** Có quy trình build–test–deploy lặp lại được, biết tìm cấu hình đang áp dụng, và có thể cập nhật một dịch vụ mà không phải đồng thời sửa tất cả các dịch vụ phụ thuộc.
+**Stage gate:** You have a repeatable build–test–deploy pipeline, know how active configurations are resolved, and can update one service without simultaneously modifying all dependent services.
 
-**Liên hệ:** **Triển khai độc lập cần hợp đồng ổn định, quan sát tốt và rollback**; việc chỉ có nhiều container không chứng minh dịch vụ độc lập về nghiệp vụ.
+**Connection:** **Independent deployment depends on stable contracts, strong observability, and rollback plans**; merely having multiple containers does not prove business independence.
 
-### Chặng 7 — Kiểm thử, quản trị và tiến hóa kiến trúc
+### Stage 7 — Testing, Governance, and Architectural Evolution
 
-**Học gì**
+**What to learn**
 
-- Test pyramid trong hệ thống phân tán: unit/component test, integration test, contract test giữa producer–consumer; số lượng vừa đủ các end-to-end test theo kịch bản quan trọng.
-- Kiểm thử thất bại: timeout, duplicate event, xử lý sai thứ tự, consumer chậm, thay đổi schema, triển khai khác phiên bản và khôi phục sau sự cố.
-- Architecture Decision Record (ADR), sơ đồ dependency, vòng đời API, ownership, tiêu chuẩn logging/tracing, và chính sách loại bỏ hợp đồng cũ.
-- Quan sát thực tế về chu kỳ phát hành, thay đổi chéo nhóm, chi phí giao tiếp, độ trễ ở đường đi quan trọng và rủi ro vận hành; dùng dữ liệu đó để gộp, tách hoặc điều chỉnh ranh giới.
-- Đánh giá kinh tế kỹ thuật: Microservices có thể giúp nhóm mở rộng độc lập nhưng làm tăng chi phí hạ tầng, phát triển, bảo mật và vận hành.
+- Test pyramid in distributed systems: unit/component tests, integration tests, producer–consumer contract tests, and a targeted set of end-to-end tests for critical journeys.
+- Failure testing: timeouts, duplicate events, out-of-order delivery, slow consumers, schema changes, mixed-version deployments, and incident recovery.
+- Architecture Decision Records (ADRs), dependency maps, API lifecycles, ownership, logging/tracing standards, and contract deprecation policies.
+- Observing real release cycles, cross-team changes, communication overhead, critical-path latency, and operational risks; using that evidence to merge, split, or refine boundaries.
+- Techno-economic evaluation: Microservices help teams scale independently while increasing infrastructure, development, security, and operational costs.
 
-**Bài thực hành:** Viết ADR cho một quyết định “giữ modular monolith”, “tách Inventory” hoặc “chuyển cập nhật trạng thái sang event”. Đính kèm tiêu chí thành công, rủi ro, kết quả thử nghiệm và điều kiện đảo quyết định.
+**Practice task:** Write an ADR for a decision to "keep a modular monolith," "extract Inventory," or "move status updates to events." Include success criteria, risks, experiment results, and reversal triggers.
 
-**Điều kiện hoàn thành:** Bạn có thể bảo vệ một quyết định kiến trúc bằng nhu cầu nghiệp vụ, mức phụ thuộc, số đo vận hành và phương án thay thế; không chỉ vẽ được sơ đồ nhiều hộp dịch vụ.
+**Completion criteria:** You can defend an architectural decision using business needs, coupling metrics, operational measurements, and alternatives—not merely by drawing many service boxes.
 
-## 4. Mối liên hệ giữa các chủ đề trọng tâm
+## 4. Connections Between Core Topics
 
-| Chủ đề đang học | Kiến thức cần có trước | Chủ đề kết nối trực tiếp | Câu hỏi kiểm tra mối liên hệ |
+| Current Topic | Prerequisite Knowledge | Directly Connected Topics | Diagnostic Connection Question |
 |---|---|---|---|
-| Ranh giới dịch vụ | Miền nghiệp vụ, cohesion/coupling | API, dữ liệu, quyền sở hữu, đội nhóm | Nếu một quy tắc nghiệp vụ đổi, bao nhiêu dịch vụ phải sửa? |
-| Bounded context | Ngôn ngữ nghiệp vụ, quy tắc cục bộ | Aggregate, hợp đồng tích hợp | Hai context có đang dùng cùng một từ với hai nghĩa khác nhau? |
-| REST/gRPC đồng bộ | Consumer và hợp đồng | Timeout, chain độ trễ, circuit breaker | Nếu một dependency chậm, request của người dùng bị ảnh hưởng thế nào? |
-| Event/message | Command/event, schema | Outbox, xử lý lặp, eventual consistency, trace | Sự kiện có thể đến hai lần hoặc đến muộn không, và consumer xử lý thế nào? |
-| Data ownership | Ranh giới và bất biến | Saga, read model, CQRS | Bên nào là nguồn sự thật cho trạng thái và ai được quyền sửa? |
-| Saga | Transaction cục bộ, nghiệp vụ bù trừ | Orchestration, outbox, idempotency | Nếu bước thứ ba thất bại, những bước nào có thể đảo ngược hợp lệ? |
-| Resilience | Mô hình lỗi, kiểu giao tiếp | Retry budget, backpressure, SLO | Retry có làm trạng thái sai hoặc tăng tải lúc sự cố không? |
-| Observability | Luồng nghiệp vụ qua nhiều service | Metrics, tracing, alerts, incident response | Làm sao truy vết một đơn hàng qua toàn bộ luồng xử lý? |
-| Triển khai độc lập | Hợp đồng tương thích, tự động kiểm thử | CI/CD, rollout, rollback, security | Có thể phát hành một service mà consumer cũ vẫn hoạt động không? |
-| Security | Ranh giới tin cậy, danh tính | Gateway, service identity, least privilege | Ai xác thực lời gọi và ai quyết định quyền trên tài nguyên? |
-| Kiểm thử hợp đồng | API/event contract, versioning | CI/CD, tương thích schema | Một phiên bản producer mới có phá consumer cũ không? |
+| Service boundaries | Business domain, cohesion/coupling | APIs, data, ownership, teams | If one business rule changes, how many services must be edited? |
+| Bounded context | Domain language, local rules | Aggregates, integration contracts | Are two contexts using the same word with two different meanings? |
+| Synchronous REST/gRPC | Consumers and contracts | Timeouts, latency chains, circuit breakers | If one dependency slows down, how are user requests affected? |
+| Events/messages | Commands/events, schemas | Outbox, deduplication, eventual consistency, tracing | Can events arrive twice or late, and how do consumers handle it? |
+| Data ownership | Boundaries and invariants | Saga, read models, CQRS | Who is the source of truth for state and who is allowed to update it? |
+| Saga | Local transactions, compensating logic | Orchestration, outbox, idempotency | If step three fails, which prior steps can validly be compensated? |
+| Resilience | Failure modes, communication styles | Retry budgets, backpressure, SLOs | Could retries corrupt state or amplify load during an outage? |
+| Observability | Cross-service business flows | Metrics, tracing, alerts, incident response | How do you trace one order across the entire processing path? |
+| Independent deployment | Compatible contracts, automated tests | CI/CD, rollouts, rollbacks, security | Can one service release while older consumers keep working? |
+| Security | Trust boundaries, identity | Gateways, service identity, least privilege | Who authenticates calls and who enforces resource permissions? |
+| Contract testing | API/event contracts, versioning | CI/CD, schema compatibility | Could a new producer version break existing consumers? |
 
-**Cách sử dụng bảng:** Khi đọc một chủ đề mới, trước tiên chọn một câu hỏi ở cột cuối. Nếu chưa trả lời được, quay lại kiến thức tiền đề tương ứng. Sau đó dựng một minh chứng nhỏ thay vì cố học hết danh sách công cụ.
+**How to use this table:** When studying a new topic, first pick one question from the last column. If you cannot answer it yet, revisit the prerequisite column. Then build a small working proof rather than memorizing a long list of tools.
 
-## 5. Ví dụ xuyên suốt: đặt hàng, giữ hàng và thanh toán
+## 5. End-to-End Example: Ordering, Stock Reservation, and Payment
 
-Giả sử hệ thống có ba bounded context:
+Suppose a system has three bounded contexts:
 
-- **Order** sở hữu đơn hàng và các trạng thái PENDING, CONFIRMED, CANCELLED.
-- **Inventory** sở hữu số lượng có thể bán và bản ghi giữ hàng.
-- **Payment** sở hữu yêu cầu thanh toán, kết quả ủy quyền và bản ghi giao dịch.
+- **Order** owns orders and statuses `PENDING`, `CONFIRMED`, `CANCELLED`.
+- **Inventory** owns sellable stock quantities and reservation records.
+- **Payment** owns payment requests, authorization outcomes, and transaction records.
 
-Không dịch vụ nào ghi trực tiếp bảng nội bộ của dịch vụ khác. Một lựa chọn thiết kế là **saga có điều phối** bởi Order: tạo đơn, yêu cầu giữ hàng, yêu cầu thanh toán, xác nhận hoặc bù trừ. Ví dụ dưới đây biểu diễn ý tưởng bằng thông điệp; trong triển khai thật cần outbox, định danh thông điệp và cơ chế xử lý lặp.
+No service directly writes to another service's internal tables. One design choice is an **orchestrated saga** driven by Order: create order, request reservation, request payment, confirm or compensate. The example below illustrates the flow via messages; production implementations require outbox, message IDs, and deduplication.
 
 ~~~mermaid
 sequenceDiagram
@@ -203,123 +203,123 @@ sequenceDiagram
     participant B as Message Broker
     participant I as Inventory
     participant P as Payment
-    U->>O: Tạo đơn + idempotency key
-    O->>O: Lưu PENDING và outbox
-    O-->>U: Mã đơn và trạng thái PENDING
+    U->>O: Create order + idempotency key
+    O->>O: Save PENDING and outbox
+    O-->>U: Order ID and PENDING status
     O->>B: ReserveInventory(orderId)
     B->>I: ReserveInventory
-    I->>I: Ghi reservation một lần
+    I->>I: Write reservation once
     I->>B: InventoryReserved(orderId)
     B->>O: InventoryReserved
     O->>B: AuthorizePayment(orderId)
     B->>P: AuthorizePayment
-    P->>P: Ghi kết quả theo khóa duy nhất
+    P->>P: Persist outcome by unique key
     P->>B: PaymentAuthorized(orderId)
     B->>O: PaymentAuthorized
-    O->>O: Chuyển CONFIRMED
+    O->>O: Transition to CONFIRMED
 ~~~
 
-Điều gì xảy ra khi hệ thống không đi theo đường thành công?
+What happens when the system deviates from the happy path?
 
-1. **Inventory hết hàng:** Phát kết quả giữ hàng thất bại; Order chuyển CANCELLED, không yêu cầu thanh toán.
-2. **Payment từ chối:** Order phát lệnh giải phóng phần hàng đã giữ; Inventory thực hiện bù trừ idempotent; Order chuyển CANCELLED khi quy tắc hủy được đáp ứng.
-3. **Broker gửi trùng:** Inventory và Payment dùng orderId hoặc mã thao tác duy nhất để không giữ hàng/thu tiền hai lần; handler phải an toàn khi thực thi lại.
-4. **Không nhận được phản hồi:** Order chưa thể biết bước bên kia đã xử lý hay chưa; theo dõi trạng thái và đối soát trước khi retry hoặc can thiệp, tránh giả định rằng timeout đồng nghĩa thất bại nghiệp vụ.
-5. **Consumer tạm ngừng:** Thông điệp có thể nằm trong hàng đợi; cần chỉ số tuổi thông điệp, chính sách retry, DLQ và thao tác phát lại có kiểm soát.
-6. **Người dùng truy vấn quá sớm:** API trả trạng thái PENDING, thay vì tuyên bố đơn đã xác nhận khi saga chưa hoàn thành.
+1. **Inventory out of stock:** Emits reservation-failed result; Order transitions to `CANCELLED` without requesting payment.
+2. **Payment declined:** Order issues a command to release reserved stock; Inventory performs an idempotent compensation; Order moves to `CANCELLED` once cancellation rules are met.
+3. **Broker delivers duplicates:** Inventory and Payment use `orderId` or unique operation keys so they never double-reserve or double-charge; handlers are safe on re-execution.
+4. **No response received:** Order cannot assume whether the remote step succeeded; inspect status and reconcile before retrying or intervening, avoiding equating timeouts with business failure.
+5. **Consumer temporarily down:** Messages queue up; track message age, retry policies, DLQs, and controlled replay mechanisms.
+6. **User queries too early:** The API returns `PENDING` instead of claiming the order is confirmed before the saga completes.
 
-Ví dụ này liên kết đồng thời **bounded context → data ownership → event contract → outbox → saga → idempotency → resilience → observability**. Nếu bỏ một mắt xích, hệ thống có thể chạy tốt trong demo nhưng khó giải thích trạng thái khi có sự cố.
+This example links **bounded context → data ownership → event contract → outbox → saga → idempotency → resilience → observability** together. Omitting one link can yield a system that works fine in demos yet cannot explain state during incidents.
 
-**Nhiệm vụ nối các chặng:** Ghi lại một orderId, traceId, eventId và business state trong bảng theo dõi. Chạy kịch bản thành công, thanh toán thất bại và sự kiện lặp; đối chiếu trạng thái cuối của ba dịch vụ. Đây là bằng chứng học tập có giá trị hơn việc chỉ chứng minh các API trả về HTTP 200.
+**Cross-stage exercise:** Record an `orderId`, `traceId`, `eventId`, and business state in a tracking table. Run the happy path, payment failure, and duplicate-event scenarios; verify final states across all three services. This is stronger learning evidence than merely showing APIs returning HTTP 200.
 
-## 6. Các vòng học song song cần duy trì
+## 6. Parallel Learning Loops to Maintain
 
-Lộ trình theo chặng hữu ích để xác định kiến thức tiền đề, nhưng trong dự án thực tế phải lặp các hoạt động sau ngay từ lúc có tương tác giữa hai dịch vụ.
+A staged roadmap helps identify prerequisites, yet real projects require repeating these loops as soon as two services interact:
 
-**Vòng kiểm thử:** Mỗi khi thêm hợp đồng, bổ sung test cho đầu vào, đầu ra, lỗi, tính tương thích và xử lý lặp. Khi thêm saga, kiểm thử cả bù trừ; khi thêm triển khai độc lập, kiểm thử chéo phiên bản.
+**Testing loop:** Whenever adding a contract, add tests for inputs, outputs, errors, compatibility, and duplicate handling. When adding sagas, test compensations; when adding independent deployment, test mixed versions.
 
-**Vòng quan sát:** Từ lần gọi đầu tiên giữa hai dịch vụ, ghi correlation ID, thời lượng, mã lỗi và trạng thái nghiệp vụ. Khi số service tăng, bổ sung distributed trace, SLI và cảnh báo theo tác động người dùng.
+**Observability loop:** From the very first call between two services, log correlation IDs, durations, error codes, and business states. As services grow, add distributed traces, SLIs, and user-impact alerts.
 
-**Vòng bảo mật:** Mỗi ranh giới dịch vụ là một ranh giới tin cậy phải xem xét: danh tính người gọi, quyền trên dữ liệu, dữ liệu nhạy cảm trong log/event, secrets, mã hóa giao tiếp và audit cần thiết.
+**Security loop:** Every service boundary is a trust boundary to examine: caller identity, data authorization, sensitive fields in logs/events, secrets, transport encryption, and required audits.
 
-**Vòng kiến trúc:** Sau mỗi tính năng, hỏi: “Tính năng này đòi hỏi bao nhiêu nhóm và service thay đổi cùng lúc?” Nếu thường xuyên phải sửa nhiều dịch vụ cho một thay đổi nhỏ, xem lại bounded context hoặc thiết kế hợp đồng.
+**Architecture loop:** After every feature, ask: "How many teams and services had to change together for this feature?" If small changes routinely touch multiple services, revisit bounded contexts or contract design.
 
-**Vòng vận hành:** Từ lúc cần triển khai, xác định ownership và thao tác phục hồi: nơi xem log/trace, cách rollback, cách chạy lại message, giới hạn retry và người quyết định khi trạng thái lệch.
+**Operations loop:** From the moment deployment starts, define ownership and recovery actions: where to inspect logs/traces, how to roll back, how to replay messages, retry limits, and who resolves state divergence.
 
-## 7. Kế hoạch thực hành mẫu trong sáu tuần
+## 7. Sample Six-Week Practice Plan
 
-Thời lượng dưới đây chỉ để tham khảo cho người đã biết lập trình backend và cơ sở dữ liệu; có thể tăng hoặc giảm theo kiến thức sẵn có. Mỗi tuần nên tạo một bằng chứng chạy được hoặc một tài liệu quyết định rõ ràng.
+The durations below are reference guidelines for learners already familiar with backend programming and databases; adjust pace based on prior background. Each week should produce runnable proof or a clear decision document.
 
-| Tuần | Trọng tâm | Sản phẩm có thể kiểm chứng |
+| Week | Focus | Verifiable Deliverable |
 |---|---|---|
-| 1 | Bối cảnh kiến trúc, modular monolith, yêu cầu chất lượng | Bản mô tả bài toán + ADR chọn phương án ban đầu |
-| 2 | DDD, bounded context, service ownership | Context map + trách nhiệm và dữ liệu thuộc quyền từng context |
-| 3 | API, event, contract và thay đổi phiên bản | Hai service giao tiếp; hợp đồng có test, mô tả đồng bộ/bất đồng bộ |
-| 4 | Data ownership, saga, outbox, idempotency | Luồng đặt hàng có trạng thái trung gian, bù trừ và xử lý event trùng |
-| 5 | Timeout, retry, circuit breaker, trace, metrics | Báo cáo chạy thử lỗi Payment/broker với trace và trạng thái cuối |
-| 6 | CI/CD, bảo mật, rollout, kiểm thử hợp đồng, quyết định kiến trúc | Pipeline lặp lại được + thử nâng một service + ADR đánh giá lại ranh giới |
+| 1 | Architectural context, modular monolith, quality attributes | Problem statement + initial ADR choosing the approach |
+| 2 | DDD, bounded contexts, service ownership | Context map + responsibilities and authoritative data per context |
+| 3 | APIs, events, contracts, and versioning | Two communicating services; tested contracts documenting sync/async choices |
+| 4 | Data ownership, saga, outbox, idempotency | Order flow with intermediate states, compensation, and duplicate-event handling |
+| 5 | Timeouts, retries, circuit breakers, traces, metrics | Failure-injection report (Payment/broker) showing traces and final states |
+| 6 | CI/CD, security, rollouts, contract tests, architectural review | Repeatable pipeline + single-service upgrade test + boundary-review ADR |
 
-**Tiêu chí đánh giá mỗi tuần:** (1) Tôi giải thích được vì sao có quyết định này; (2) tôi chứng minh được hành vi bình thường và ít nhất một lỗi quan trọng; (3) tôi biết dữ liệu và hợp đồng nào thuộc quyền ai; (4) tôi biết đo điều gì để phát hiện quyết định sai.
+**Weekly evaluation criteria:** (1) I can explain why this decision was made; (2) I proved both normal behavior and at least one significant failure case; (3) I know who owns which data and contracts; (4) I know what metrics reveal a flawed decision.
 
-### Ba hướng mở rộng sau lộ trình nền tảng
+### Three Specialization Paths Beyond the Core Roadmap
 
-- **Backend developer:** Đi sâu transaction cục bộ, outbox, consumer idempotency, API evolution, contract test, saga và thiết kế read model.
-- **Platform/DevOps engineer:** Đi sâu release strategy, scheduler/orchestrator, discovery, secrets, autoscaling, SLO, observability, incident response và chi phí.
-- **Software architect/tech lead:** Đi sâu domain decomposition, tổ chức ownership, trade-off modular monolith ↔ microservices, giới hạn kết nối, ranh giới tin cậy và ADR dựa trên dữ liệu vận hành.
+- **Backend developer:** go deep into local transactions, outbox, consumer idempotency, API evolution, contract testing, sagas, and read-model design.
+- **Platform/DevOps engineer:** go deep into release strategies, schedulers/orchestrators, discovery, secrets, autoscaling, SLOs, observability, incident response, and cost.
+- **Software architect/tech lead:** go deep into domain decomposition, ownership models, modular monolith ↔ microservices trade-offs, coupling limits, trust boundaries, and data-driven ADRs.
 
-Các hướng này **bổ sung** cho nhau; mọi vai trò vẫn cần hiểu các tiền đề chung ở chặng 1–4.
+These paths **complement** one another; every role still needs the core foundations from Stages 1–4.
 
-## 8. Các dấu hiệu học lệch thứ tự hoặc áp dụng quá sớm
+## 8. Warning Signs of Out-of-Order Learning or Premature Adoption
 
-1. **Học Kubernetes trước khi xác định dịch vụ:** Có hạ tầng phức tạp nhưng các service vẫn chia theo bảng hoặc tầng kỹ thuật. Quay lại phân tích miền nghiệp vụ.
-2. **Tách mọi CRUD thành service:** Tạo nhiều request mạng cho một luồng đơn giản, khó bảo đảm bất biến. Đánh giá lại cohesion và quyền sở hữu dữ liệu.
-3. **Dùng chung database để “tiện join”:** Làm giảm độc lập schema và triển khai. Xác định nguồn sự thật, chuyển truy vấn liên miền sang API hoặc read model có chủ đích.
-4. **Gọi đồng bộ dây chuyền quá dài:** Một request phụ thuộc nhiều dịch vụ cùng sẵn sàng, làm tăng tail latency. Đo call graph, giới hạn độ sâu và cân nhắc xử lý bất đồng bộ.
-5. **Cho rằng broker bảo đảm chính xác một lần end-to-end:** Consumer vẫn có thể nhận lại message hoặc thực thi lại thao tác. Thiết kế idempotency và quy trình đối soát.
-6. **Nhầm eventual consistency với “dữ liệu sẽ tự đúng”:** Phải có trạng thái trung gian, ngưỡng trễ, phát hiện lệch và cách sửa.
-7. **Retry mọi lỗi vô hạn:** Gây nhân tải và có thể thực thi lại side effect. Phân loại lỗi, dùng deadline/retry budget và thao tác có idempotency.
-8. **Chỉ xem từng log service:** Không dựng được hành trình của request/đơn hàng. Chuẩn hóa correlation, trace và trạng thái nghiệp vụ.
-9. **Mỗi service triển khai riêng nhưng release phải đồng thời:** Hợp đồng không tương thích hoặc coupling quá cao. Thiết kế thay đổi tiến/lùi tương thích và test consumer–producer.
-10. **Đo thành công bằng số service:** Cần đo tốc độ thay đổi, tỷ lệ sự cố, độ trễ, chi phí, mức phối hợp nhóm và độ ổn định nghiệp vụ.
+1. **Learning Kubernetes before defining services:** complex infrastructure hosting services still split by database table or technical layer. Step back and analyze the business domain.
+2. **Turning every CRUD operation into a service:** creates excessive network hops for simple flows and makes invariants hard to uphold. Re-evaluate cohesion and data ownership.
+3. **Sharing a database to "make joins convenient":** undermines schema and deployment independence. Clarify sources of truth and move cross-domain queries to APIs or deliberate read models.
+4. **Overly long synchronous call chains:** one request depends on many services being healthy simultaneously, inflating tail latency. Map the call graph, cap depth, and consider asynchronous flows.
+5. **Assuming brokers guarantee end-to-end exactly-once execution:** consumers can still receive redelivered messages or re-execute operations. Design idempotency and reconciliation.
+6. **Confusing eventual consistency with "data will magically fix itself":** you need intermediate states, lag thresholds, drift detection, and repair workflows.
+7. **Retrying every error infinitely:** amplifies load and can repeat side effects. Classify errors, use deadlines/retry budgets, and enforce idempotent operations.
+8. **Inspecting only individual service logs:** fails to reconstruct a request/order journey. Standardize correlation, tracing, and business-state tracking.
+9. **Services deploy separately yet must release simultaneously:** incompatible contracts or excessive coupling. Design backward/forward-compatible changes and consumer–producer tests.
+10. **Measuring success by service count:** measure change velocity, incident rate, latency, cost, cross-team coordination, and business reliability instead.
 
-## 9. Cách tự kiểm tra đã hiểu mối liên hệ
+## 9. Checking Your Understanding of Topic Connections
 
-Dùng các câu hỏi này như một bài ôn tập. Mỗi câu nên trả lời bằng sơ đồ, lựa chọn có lý do và tình huống lỗi; không cần thuộc một bộ công nghệ cố định.
+Use these questions as a review exercise. Answer each with diagrams, reasoned choices, and failure scenarios rather than memorizing a fixed tool stack.
 
-**Câu 1.** Vì sao đặt Order và Payment ở hai service nhưng dùng chung bảng có thể làm mất lợi ích triển khai độc lập?  
-*Gợi ý:* schema coupling, quyền thay đổi dữ liệu và rủi ro release chéo nhóm.
+**Question 1.** Why can placing Order and Payment in two separate services while sharing one table destroy independent deployment benefits?  
+*Hint:* schema coupling, data mutation authority, and cross-team release risk.
 
-**Câu 2.** Nếu từ Order đến Payment là lời gọi đồng bộ, những lỗi nào cần phân biệt trước khi retry?  
-*Gợi ý:* timeout sau khi xử lý thành công, lỗi kết nối trước khi xử lý, idempotency key và deadline của người dùng.
+**Question 2.** If Order calls Payment synchronously, which failure modes must be distinguished before retrying?  
+*Hint:* timeout after server success, connection error before execution, idempotency keys, and caller deadlines.
 
-**Câu 3.** Vì sao saga không tương đương một giao dịch ACID lớn?  
-*Gợi ý:* các giao dịch cục bộ đã commit, trạng thái trung gian và bù trừ có ngữ nghĩa nghiệp vụ.
+**Question 3.** Why is a saga not equivalent to a single giant ACID transaction?  
+*Hint:* committed local transactions, visible intermediate states, and business-level compensations.
 
-**Câu 4.** Outbox giải quyết vấn đề gì và vì sao vẫn cần consumer idempotent?  
-*Gợi ý:* commit thay đổi với bản ghi chờ gửi, relay có thể gửi lặp và thông điệp có thể được xử lý lại.
+**Question 4.** What problem does outbox solve, and why are idempotent consumers still necessary?  
+*Hint:* committing state changes atomically with outbound event records, potential duplicate relays, and message redelivery.
 
-**Câu 5.** Nếu một nhóm không thể cập nhật Inventory mà không sửa Order, bạn sẽ điều tra gì trước?  
-*Gợi ý:* bounded context, hợp đồng API/event, việc dùng bảng chung, semantic coupling và test tương thích.
+**Question 5.** If a team cannot update Inventory without modifying Order, what should you investigate first?  
+*Hint:* bounded contexts, API/event contracts, shared tables, semantic coupling, and compatibility tests.
 
-**Câu 6.** Làm sao biết nên tách thêm service hay quay lại modular monolith?  
-*Gợi ý:* quyền tự chủ thực tế, mức phối hợp thay đổi, rủi ro giao tiếp phân tán và tổng chi phí vận hành.
+**Question 6.** How do you tell whether to extract another service or consolidate back into a modular monolith?  
+*Hint:* real autonomy, change coordination frequency, distributed communication risks, and total operational cost.
 
-**Câu 7.** Bạn cần xem những tín hiệu nào để điều tra một đơn hàng mắc ở PENDING?  
-*Gợi ý:* trạng thái saga, event age, DLQ, trace, retry count, lần xử lý cuối và trạng thái Inventory/Payment.
+**Question 7.** Which signals should you inspect to investigate an order stuck in `PENDING`?  
+*Hint:* saga state, event age, DLQs, traces, retry counts, last processed step, and Inventory/Payment states.
 
-## 10. Danh sách kiểm chứng cuối lộ trình
+## 10. End-of-Roadmap Verification Checklist
 
-Bạn đã xây dựng được nền tảng Microservices khi có thể đưa ra **bằng chứng** cho các khả năng sau:
+You have built a solid Microservices foundation when you can provide **concrete evidence** for the following capabilities:
 
-- [ ] Giải thích lợi ích, chi phí và điều kiện phù hợp của microservices so với modular monolith.
-- [ ] Vẽ context map, phân biệt service boundary với project/container boundary.
-- [ ] Nêu rõ chủ dữ liệu, bất biến và trách nhiệm của mỗi dịch vụ.
-- [ ] Chọn giao tiếp đồng bộ/bất đồng bộ theo nhu cầu, mô tả contract và cách thay đổi tương thích.
-- [ ] Thiết kế trạng thái trung gian, saga/bù trừ, outbox và xử lý trùng khi quy trình đi qua nhiều dịch vụ.
-- [ ] Phân tích failure path, timeout, retry, circuit breaker/backpressure cho một luồng cụ thể.
-- [ ] Truy dấu một giao dịch nghiệp vụ qua logs, metrics và traces, kèm tiêu chí phát hiện lỗi.
-- [ ] Kiểm thử và triển khai một dịch vụ trong khi phiên bản phụ thuộc cũ vẫn hoạt động.
-- [ ] Áp dụng ranh giới bảo mật, secrets, quyền tối thiểu và ownership vận hành.
-- [ ] Viết ADR nêu quyết định, các phương án, trade-off và dữ liệu để đánh giá lại.
+- [ ] Explain the benefits, costs, and suitability conditions of microservices versus a modular monolith.
+- [ ] Draw a context map distinguishing service boundaries from project/container boundaries.
+- [ ] Explicitly state the data owner, invariants, and responsibilities of each service.
+- [ ] Choose synchronous vs. asynchronous communication based on requirements, documenting contracts and compatible evolution.
+- [ ] Design intermediate states, sagas/compensation, outbox, and deduplication for multi-service workflows.
+- [ ] Analyze failure paths, timeouts, retries, and circuit breakers/backpressure for a concrete flow.
+- [ ] Trace a business transaction across logs, metrics, and traces with clear failure-detection criteria.
+- [ ] Test and deploy one service while dependent consumers remain on older versions.
+- [ ] Enforce security boundaries, secrets management, least privilege, and operational ownership.
+- [ ] Write an ADR capturing the decision, alternatives, trade-offs, and metrics to revisit it.
 
-**Thông điệp cốt lõi:** Hãy học Microservices theo đường nối từ **nghiệp vụ → ranh giới → giao tiếp → dữ liệu → xử lý lỗi → quan sát → triển khai → vận hành**. Mỗi chủ đề chỉ thực sự được hiểu khi bạn giải thích được quyết định ở chủ đề đó tác động đến các chủ đề còn lại như thế nào.
+**Core message:** Learn Microservices along the path **business domain → boundaries → communication → data → failure handling → observability → deployment → operations**. A topic is truly understood only when you can explain how decisions in that topic impact every other topic.

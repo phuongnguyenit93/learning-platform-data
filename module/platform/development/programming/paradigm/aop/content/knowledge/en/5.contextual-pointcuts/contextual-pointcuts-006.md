@@ -1,260 +1,260 @@
-# Ràng buộc biến ngữ cảnh cho advice sử dụng trong AOP
+# Binding Context Variables for Advice in AOP
 
-Khi một pointcut chọn được các điểm can thiệp (*join points*), advice thường cần biết **điểm nào đang chạy, ai là đối tượng liên quan, đối số nào được truyền và kết quả hoặc lỗi là gì**. Ví dụ, advice kiểm toán một thao tác gửi hàng cần lấy mã đơn và số lượng từ lời gọi hiện tại; advice đo đạc cần phân biệt lần chạy thành công với lần ném ngoại lệ. **Ràng buộc biến ngữ cảnh (context binding)** là cách nối những dữ kiện hiện diện ở điểm can thiệp với các **tham số có tên và kiểu xác định** mà advice có thể sử dụng.
+When a pointcut selects join points, advice typically needs to know **which point is running, who the involved objects are, which arguments were passed, and what the result or error is**. For example, advice auditing a shipping operation needs the order ID and quantity from the current call; measurement advice must distinguish successful runs from thrown exceptions. **Context binding** is how facts present at a join point are connected to **named, typed parameters** that advice can use.
 
-Ý chính: **pointcut quyết định tập điểm được chọn; binding đưa dữ liệu từ một điểm đã chọn vào advice**. Chúng liên quan chặt chẽ nhưng không đồng nhất. Một biểu thức pointcut chỉ nêu tên phương thức có thể chọn đúng vị trí nhưng chưa cung cấp đối số cần dùng; ngược lại, ràng buộc kiểu/đối số có thể đồng thời thu hẹp điều kiện khớp. Mô hình và cú pháp ràng buộc phụ thuộc công nghệ AOP, loại join point và cơ chế weaving. Không phải hệ AOP nào cũng hỗ trợ mọi dạng ngữ cảnh.
+Main idea: **pointcuts decide the set of selected points; binding passes data from a selected point into advice**. They are closely related yet not identical. A pointcut naming only a method can select the right location without supplying needed arguments; conversely, binding types/arguments can simultaneously narrow the matching condition. Binding models and syntax depend on the AOP technology, join point kind, and weaving mechanism. Not every AOP system supports every kind of context.
 
-Bài tập trung vào tư duy AOP nói chung, với ví dụ Java 17 mô phỏng việc chuyển dữ liệu vào advice qua một bộ chặn lời gọi giao diện và các ví dụ ký hiệu riêng cho một ngôn ngữ pointcut cụ thể.
+This lesson focuses on general AOP thinking, with a Java 17 example simulating passing data into advice through an interface call interceptor alongside illustrative notation specific to one pointcut language.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **dữ liệu ngữ cảnh**, **biến được ràng buộc**, **tham số advice** và **điều kiện lọc pointcut**.
-2. Liệt kê những dữ kiện thường có thể ràng buộc: đối số, đối tượng đang chạy, đối tượng đích, join point, metadata, giá trị trả về, ngoại lệ, annotation hoặc trạng thái điều khiển nếu mô hình hỗ trợ.
-3. Giải thích cách ánh xạ tên biến và kiểu dữ liệu từ pointcut sang advice, tránh nhầm theo thứ tự, overload và kiểu runtime.
-4. Nêu được **thời điểm** dữ liệu khả dụng: trước lời gọi, sau khi thành công, khi thất bại hoặc bao quanh thao tác.
-5. Thiết kế advice chỉ quan sát mà giữ nguyên kết quả/ngoại lệ; hiểu các nguy cơ khi sửa đối số hoặc gọi tiếp nhiều lần.
-6. Phân biệt ràng buộc ngữ cảnh với lưu ngữ cảnh dùng chung qua trường tĩnh, `ThreadLocal` hay trạng thái toàn cục.
-7. Kiểm thử binding trên nhiều trường hợp, gồm `null`, primitive/boxing, overload, lỗi, đa luồng và đường bỏ qua cơ chế AOP.
+1. Distinguish **context data**, **bound variables**, **advice parameters**, and **pointcut filter conditions**.
+2. List commonly bindable facts: arguments, currently executing object, target object, join point, metadata, return value, exceptions, annotations, or control-flow state when supported by the model.
+3. Explain how variable names and types map from pointcut to advice, avoiding mistakes with ordering, overloads, and runtime types.
+4. State **when** data is available: before the call, after success, upon failure, or around the operation.
+5. Design read-only observational advice that preserves results/exceptions; understand risks of mutating arguments or proceeding multiple times.
+6. Distinguish context binding from sharing context via static fields, `ThreadLocal`, or global state.
+7. Test binding across cases including `null`, primitives/boxing, overloads, errors, multithreading, and paths bypassing the AOP mechanism.
 
-## 2. Nhìn vấn đề qua một ví dụ
+## 2. Viewing the problem through an example
 
-Giả sử ứng dụng có phương thức:
+Suppose an application has a method:
 
 ```java
 Receipt submit(String orderId, int quantity)
 ```
 
-Đây là **chữ ký minh họa**, chưa phải mã biên dịch độc lập. Một chính sách ghi nhận hoạt động cần các dữ kiện:
+This is an **illustrative signature**, not standalone compilable code. An activity-recording policy needs several facts:
 
-- **Mã đơn** để liên hệ bản ghi với nghiệp vụ.
-- **Số lượng** để áp quy tắc lấy mẫu hoặc ghi thông số thống kê, khi phù hợp.
-- **Phương thức đang thực thi** để phân biệt `submit` với `cancel`.
-- **Đích thực hiện** để biết thành phần nào xử lý.
-- **Kết quả hoặc lỗi** để phân loại trạng thái thao tác.
+- **Order ID** to link the record to the business operation.
+- **Quantity** to apply sampling rules or record statistical metrics, when appropriate.
+- **Executing method** to distinguish `submit` from `cancel`.
+- **Execution target** to know which component handles it.
+- **Result or error** to classify operation status.
 
-Nếu advice dùng một biến `orderId` có giá trị của đối số đầu tiên và `quantity` có giá trị của đối số thứ hai, ta đã **ràng buộc** hai dữ kiện tại join point vào hai tham số cục bộ của advice. Khi lần gọi tiếp theo là `submit("O-2", 3)`, giá trị truyền vào advice phải thuộc lần gọi mới, không lấy nhầm dữ liệu lần gọi trước.
+If advice uses a variable `orderId` holding the first argument and `quantity` holding the second, we have **bound** two join-point facts to two local advice parameters. When the next call is `submit("O-2", 3)`, values passed to advice must belong to the new call without picking up stale data from the prior call.
 
-### 2.1. Dòng chảy khái niệm
+### 2.1. Conceptual flow
 
 ```text
-Lời gọi submit("O-2", 3)
+Call submit("O-2", 3)
              |
              v
-[Điểm can thiệp được pointcut lựa chọn]
+[Join point selected by pointcut]
              |
-             +-- Phương thức: submit(String, int)
-             +-- Đối số 0: "O-2"
-             +-- Đối số 1: 3
-             +-- Đối tượng đích: OrderService instance
+             +-- Method: submit(String, int)
+             +-- Argument 0: "O-2"
+             +-- Argument 1: 3
+             +-- Target object: OrderService instance
              |
              v
-[Liên kết context -> tham số advice]
+[Bind context -> advice parameters]
              |
              +-- orderId  = "O-2"  (String)
              +-- quantity = 3      (int)
-             +-- method   = metadata về join point
+             +-- method   = metadata about the join point
              |
              v
-[Advice sử dụng các giá trị đã ràng buộc]
+[Advice uses bound values]
              |
              v
-[Tiếp tục thao tác chính / xử lý kết quả hoặc lỗi]
+[Proceed with main operation / handle result or error]
 ```
 
-Mô hình trên giả định cơ chế đang dùng **có thể cung cấp** dữ liệu tương ứng. Một bộ chặn chỉ có tên phương thức nhưng không có giá trị đối số sẽ không tự nhiên cấp đủ dữ kiện cho phép ràng buộc.
+The model above assumes the active mechanism **can supply** the corresponding data. An interceptor having only the method name without argument values will not naturally expose enough facts for binding.
 
-### 2.2. Bốn thành phần cần tách bạch
+### 2.2. Four components to keep separate
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Join point** | Điểm trong luồng thực thi có thể được can thiệp | Một lần thực thi `submit(String,int)` |
-| **Pointcut** | Quy tắc chọn những join point phù hợp | Các thao tác `submit` của thành phần đặt hàng |
-| **Binding** | Ánh xạ dữ kiện ở điểm đã chọn vào biến có tên và kiểu | `orderId` nhận đối số thứ nhất |
-| **Advice** | Hành vi sử dụng dữ kiện đã ràng buộc | In thông tin đo đạc, ghi kết quả |
+| **Join point** | Point in execution flow where interception can occur | An execution of `submit(String,int)` |
+| **Pointcut** | Rule selecting eligible join points | `submit` operations on the order component |
+| **Binding** | Mapping facts at the selected point into named, typed variables | `orderId` receives the first argument |
+| **Advice** | Behavior using the bound facts | Print metrics, record outcome |
 
-Một pointcut có thể dùng điều kiện “đối số thứ nhất phải là đối tượng thuộc kiểu X” vừa để **lọc** vừa để **ràng buộc giá trị**; nhưng điều kiện ấy cần được hiểu theo ngữ nghĩa thực tế của công nghệ (khớp chữ ký tĩnh hay kiểm tra kiểu đối tượng tại thời gian chạy).
+A pointcut can use a condition “first argument must be an object of type X” both to **filter** and to **bind the value**; yet that condition must be understood according to the technology's actual semantics (static signature match vs. runtime object type check).
 
-## 3. Những loại dữ liệu ngữ cảnh thường gặp
+## 3. Common kinds of context data
 
-Các công nghệ AOP khác nhau ở phạm vi hỗ trợ. Bảng là tập **khả năng thường gặp**, không phải cam kết một bộ weaving duy nhất luôn cung cấp hết.
+AOP technologies differ in what they support. This table lists **common capabilities**, not a promise that any single weaver provides all of them.
 
-| Dữ kiện | Ý nghĩa | Điểm cần lưu ý |
+| Fact | Meaning | Points to note |
 | --- | --- | --- |
-| **Arguments (đối số)** | Giá trị truyền vào lời gọi/điểm thực thi | Có thể `null`, boxed primitive hoặc đối tượng có thể thay đổi |
-| **Join point signature** | Tên, kiểu khai báo, danh sách tham số, loại join point | Metadata tĩnh khác giá trị đối số ở lần chạy cụ thể |
-| **Current context / this** | Đối tượng liên quan tới điểm thực thi ở phía ngữ cảnh hiện tại | Không nhất thiết là cùng đối tượng đích |
-| **Target** | Đối tượng nhận/thực hiện thao tác chính, nếu điểm nối có target | Không phải mọi join point đều có target |
-| **Return value** | Giá trị hoàn tất khi thành công | Không có ở nhánh lỗi; `void` không có giá trị trả về hữu ích |
-| **Thrown exception** | Ngoại lệ từ đường thực thi thất bại | Không có ở nhánh thành công |
-| **Annotation/metadata** | Dấu đánh dấu trên lớp/phương thức/tham số tùy mô hình | Phải biết metadata nằm ở interface, implementation hay nơi khác |
-| **Control-flow context** | Quan hệ đang nằm trong luồng gọi của một điểm khác, nếu được hỗ trợ | Có thể tăng chi phí; không tự truyền qua ranh giới bất đồng bộ |
-| **Execution data** | Thời điểm, mã tương quan, thông tin tracing truyền từ ngoài | Không nhất thiết là dữ kiện built-in của pointcut |
+| **Arguments** | Values passed into the call/execution point | May be `null`, boxed primitives, or mutable objects |
+| **Join point signature** | Name, declaring type, parameter list, join point kind | Static metadata differs from per-run argument values |
+| **Current context / this** | Object associated with the join point on the current execution context side | Not necessarily the same as the target object |
+| **Target** | Object receiving/performing the main operation, if the join point has a target | Not every join point has a target |
+| **Return value** | Completion value on success | Absent on error paths; `void` has no useful return value |
+| **Thrown exception** | Exception from a failing execution path | Absent on success paths |
+| **Annotation/metadata** | Markers on classes/methods/parameters depending on model | Must know whether metadata lives on interface, implementation, or elsewhere |
+| **Control-flow context** | Whether execution lies inside another point's call flow, if supported | May add cost; does not cross async boundaries automatically |
+| **Execution data** | Timestamps, correlation IDs, tracing info passed externally | Not necessarily built-in pointcut facts |
 
-Cần phân biệt hai nguồn dữ liệu:
+Distinguish two data sources:
 
-- **Ngữ cảnh join point do cơ chế AOP cung cấp:** ví dụ đối số, phương thức, target và kết quả.
-- **Ngữ cảnh ứng dụng do người lập trình tự truyền vào hoặc tra cứu:** ví dụ danh tính người dùng đã xác minh, transaction ID, trace ID. Đây không phải thông tin tự nhiên xuất hiện trong mọi join point.
+- **Join point context supplied by the AOP mechanism:** e.g., arguments, method, target, and results.
+- **Application context supplied or looked up by the programmer:** e.g., authenticated user identity, transaction ID, trace ID. These do not naturally appear at every join point.
 
-## 4. Ràng buộc đối số (argument binding)
+## 4. Argument binding
 
-Đối số là trường hợp phổ biến và trực quan nhất. Với thao tác:
+Arguments are the most common and intuitive case. For an operation:
 
 ```java
 void transfer(String from, String to, long amount)
 ```
 
-Advice có thể cần `from`, `to` và `amount`. Một cơ chế hỗ trợ binding cho phép ánh xạ từng dữ kiện vào biến tham số advice.
+Advice may need `from`, `to`, and `amount`. A binding-capable mechanism maps each fact into an advice parameter variable.
 
-### 4.1. Ánh xạ theo số lượng, vị trí và kiểu
+### 4.1. Mapping by count, position, and type
 
-Nếu advice kỳ vọng:
+If advice expects:
 
 ```text
 audit(String source, String destination, long amount)
 ```
 
-thì ràng buộc cần xác định rõ `source` ứng với tham số đầu, `destination` ứng với tham số thứ hai, `amount` ứng với tham số thứ ba. Không thể suy từ **tên** `source` hay `destination` mà tự biết vị trí chính xác của đối số trong phương thức đích.
+binding must clearly associate `source` with the first parameter, `destination` with the second, and `amount` with the third. You cannot rely on the **names** `source` or `destination` to infer parameter positions in the target method automatically.
 
-Một cách nhìn:
+One way to view it:
 
 ```text
-Đích:    transfer( String from, String to, long amount )
-Vị trí:            [0]          [1]         [2]
+Target:  transfer( String from, String to, long amount )
+Index:             [0]          [1]         [2]
 Binding:           |            |           |
-Advice:    audit( String source, String dest, long amount )
+Advice:  audit( String source, String dest, long amount )
 ```
 
-Mỗi hệ pointcut có cú pháp khác nhau để mô tả phép ánh xạ ấy. Một số buộc khai báo tham số của named pointcut rồi chuyển tiếp vào advice; một số cung cấp mảng đối số để advice đọc và ép kiểu. Dù hình thức nào, **nhầm thứ tự có thể tạo lỗi nghiệp vụ mà compiler không phát hiện** nếu hai vị trí cùng kiểu.
+Each pointcut system has different syntax for expressing that mapping. Some require declaring parameters on a named pointcut and forwarding them to advice; others supply an argument array for advice to read and cast. Either way, **swapping positions can introduce business bugs the compiler will not catch** when two positions share the same type.
 
-### 4.2. Kiểu khai báo và kiểu giá trị runtime
+### 4.2. Declared type vs. runtime value type
 
-Xét hai overload:
+Consider two overloads:
 
 ```java
 void accept(String value);
 void accept(Object value);
 ```
 
-Lời gọi `accept((Object) "ABC")` chọn overload `accept(Object)` dù giá trị runtime là `String`. Một pointcut chọn **chữ ký khai báo `accept(String)`** không khớp lời gọi này. Ngược lại, một điều kiện theo **kiểu đối số runtime `String`** có thể khớp, tùy ngôn ngữ pointcut.
+The call `accept((Object) "ABC")` selects the `accept(Object)` overload even though the runtime value is `String`. A pointcut selecting **declared signature `accept(String)`** does not match this call. Conversely, a condition on **runtime argument type `String`** can match, depending on the pointcut language.
 
-Nếu mục tiêu là chọn đúng overload, hãy dùng điều kiện chữ ký thích hợp. Nếu mục tiêu là “mọi lời gọi có đối số đầu tiên là một đối tượng String”, điều kiện runtime có thể là điều cần thiết. Hai yêu cầu không tương đương.
+If the goal is selecting the exact overload, use an appropriate signature condition. If the goal is “any call whose first argument is a String object”, a runtime condition may be needed. These two requirements are not equivalent.
 
-### 4.3. `null` và kiểm tra kiểu
+### 4.3. `null` and type checks
 
-Một phép kiểm tra kiểu runtime như `arg instanceof String` trả `false` khi `arg == null`. Vì thế không thể coi ràng buộc dữ liệu `null` là một đối tượng `String` runtime hợp lệ theo `instanceof`.
+A runtime type check like `arg instanceof String` returns `false` when `arg == null`. Thus, binding `null` data cannot be treated as a valid runtime `String` object under `instanceof`.
 
-Ở phía Java, lời gọi `accept(null)` trên cặp overload `String` và `Object` chọn `String` vì cụ thể hơn; nhưng với hai overload `accept(String)` và `accept(Integer)`, `accept(null)` là mơ hồ trừ khi ép kiểu. Phân biệt **lựa chọn overload ở compiler** với **điều kiện binding lúc thực thi** giúp tránh suy luận sai.
+On the Java side, `accept(null)` on the `String`/`Object` overload pair selects `String` as more specific; however, with two overloads `accept(String)` and `accept(Integer)`, `accept(null)` is ambiguous without a cast. Distinguishing **compiler overload selection** from **runtime binding conditions** avoids false inferences.
 
-### 4.4. Primitive, boxing và varargs
+### 4.4. Primitives, boxing, and varargs
 
-Một phương thức nhận `int count`, nhưng API reflection động như `Method.invoke` hoặc mảng `Object[]` có thể biểu diễn giá trị `int` bằng đối tượng `Integer`. Việc **boxing** này không thay đổi chữ ký đã khai báo: `run(int)` và `run(Integer)` vẫn là hai overload khác nhau.
+A method takes `int count`, yet dynamic reflection APIs like `Method.invoke` or `Object[]` arrays represent the `int` value as an `Integer` object. This **boxing** does not alter the declared signature: `run(int)` and `run(Integer)` remain two distinct overloads.
 
-Varargs như `log(String... messages)` được khai báo ở mức bytecode như một tham số `String[]`. Một lời gọi nguồn `log("a", "b")` không có nghĩa advice nhận hai tham số riêng ở chữ ký runtime. Khi binding cần biết cơ chế trình bày đối số theo **phương thức khai báo** hay **biểu thức lời gọi phía người gọi**.
+Varargs like `log(String... messages)` are declared at bytecode level as a `String[]` parameter. A source call `log("a", "b")` does not mean advice receives two separate parameters at the runtime signature level. When binding, check whether the mechanism presents arguments per the **declared method** or the **caller's call expression**.
 
-### 4.5. Mảng, đối tượng mutable và snapshot
+### 4.5. Arrays, mutable objects, and snapshots
 
-Nếu advice nhận `List<Item>` hoặc một đối tượng mutable, nó thường nhận **tham chiếu đến đối tượng**, không tự nhận một bản sao bất biến. Người gọi hoặc luồng khác có thể thay đổi đối tượng trong khi advice đang sử dụng.
+If advice receives `List<Item>` or a mutable object, it typically receives a **reference to the object**, not automatically an immutable copy. The caller or another thread may mutate the object while advice uses it.
 
-Nếu phải ghi lại trạng thái phục vụ kiểm toán, hãy quyết định dữ liệu nào cần sao chụp, cách loại bỏ thông tin nhạy cảm và thời điểm snapshot phù hợp. Binding một biến vào đối tượng **không tự bảo đảm dữ liệu vẫn giữ nguyên** tới lúc bản ghi được xử lý.
+If state must be recorded for auditing, decide which data to snapshot, how to strip sensitive info, and when to take the snapshot. Binding a variable to an object **does not guarantee the data stays unchanged** until the audit record is processed.
 
-## 5. Ràng buộc `this`, `target` và metadata của join point
+## 5. Binding `this`, `target`, and join point metadata
 
-Đôi khi đối số chưa đủ để phân biệt ngữ cảnh. Một aspect muốn lấy thành phần xử lý hoặc tên điểm can thiệp.
+Sometimes arguments alone do not distinguish context. An aspect wants the handling component or join point name.
 
-### 5.1. `this` và `target` không nhất thiết giống nhau
+### 5.1. `this` and `target` are not necessarily identical
 
-Trong những mô hình AOP phân biệt hai khái niệm:
+In AOP models distinguishing the two concepts:
 
-- **`this`** gắn với đối tượng ở ngữ cảnh đang thực thi join point, tùy loại điểm nối.
-- **`target`** gắn với đối tượng nhận thao tác chính mà điểm nối đang nói đến, nếu tồn tại.
+- **`this`** attaches to the object on the currently executing context side of the join point, depending on join point kind.
+- **`target`** attaches to the object receiving the main operation the join point represents, if one exists.
 
-Tại một điểm thực thi phương thức instance thông thường trong đối tượng đích, hai đối tượng có thể trùng nhau. Tại điểm **lời gọi phương thức**, đối tượng của phía người gọi và đối tượng nhận lời gọi có thể khác. Một mô hình AOP dựa trên proxy có thể quy định khác biệt riêng giữa proxy và đích.
+At a normal instance method execution inside the target object, both objects may coincide. At a **method call** point, the caller-side object and receiving object can differ. Proxy-based AOP models may define distinct semantics between proxy and target.
 
-Ví dụ mã trong `Checkout` gọi `gateway.charge(...)`:
+For example, code inside `Checkout` calling `gateway.charge(...)`:
 
 ```text
 checkout.perform()
     |
-    +-- gọi ---> paymentGateway.charge(...)
+    +-- calls ---> paymentGateway.charge(...)
          ^
          |
-       điểm call có ngữ cảnh mã phía người gọi,
-       còn target là đối tượng nhận lời gọi
+       call point has caller-side code context,
+       while target is the object receiving the call
 ```
 
-Không nên mặc định `this` luôn là proxy hoặc luôn là target trên mọi công nghệ, loại join point và kiểu phương thức. Static join point cũng có thể không có đối tượng nhận phù hợp để ràng buộc.
+Do not assume `this` is always the proxy or always the target across all technologies, join point kinds, and method types. Static join points may also lack a receiver object suitable for binding.
 
-### 5.2. Metadata tĩnh khác dữ liệu từng lần gọi
+### 5.2. Static metadata differs from per-call data
 
-Thông tin **tĩnh** như tên phương thức, kiểu khai báo, số tham số hoặc vị trí mã thường được mô tả bằng metadata của join point. Thông tin **động** như mã đơn, giá trị số lượng hoặc target instance xuất hiện theo từng lần thực thi.
+**Static** info such as method name, declaring type, parameter count, or code location is typically described by join point metadata. **Dynamic** info such as order ID, quantity value, or target instance arises per execution.
 
-Ràng buộc một `Method`, một mô tả chữ ký hoặc một đối tượng `JoinPoint` (trong công nghệ hỗ trợ) giúp advice truy cập metadata. Tuy nhiên, *metadata hiện diện* không chứng minh **đường can thiệp thật sự chạy** hoặc cách ánh xạ kiểu từ pointcut sang tham số đúng.
+Binding a `Method`, a signature descriptor, or a `JoinPoint` object (where supported) gives advice access to metadata. However, *metadata presence* does not prove **the interception path actually ran** or that type mappings from pointcut to parameters are valid.
 
-### 5.3. Phân biệt trạng thái đối tượng và ngữ cảnh lời gọi
+### 5.3. Distinguishing object state from call context
 
-Nếu advice cần tên loại hàng, nên cân nhắc ràng buộc **tham số của lời gọi**, thay vì ép advice tự gọi thêm getter trên target. Một getter có thể gây tác dụng phụ, phát sinh join point khác hoặc đọc trạng thái vừa bị luồng khác thay đổi.
+If advice needs an item category name, consider binding the **call's parameter** rather than forcing advice to invoke extra getters on the target. A getter can trigger side effects, produce new join points, or read state just modified by another thread.
 
-Tận dụng dữ liệu pointcut cung cấp khi đủ; chỉ truy vấn thêm khi hợp đồng ngữ cảnh yêu cầu và đã tính đến khả năng recursion, đồng thời và bảo mật.
+Use the data supplied by the pointcut when sufficient; query extra data only when the context contract requires it and recursion, concurrency, and security have been accounted for.
 
-## 6. Ràng buộc dữ liệu kết quả và lỗi
+## 6. Binding result and error data
 
-Dữ liệu có thể ràng buộc **phụ thuộc giai đoạn lời gọi**. Không nên giả định trước khi gọi đích đã có kết quả, hoặc khi thao tác lỗi vẫn có một giá trị trả về thành công.
+Bindable data **depends on the invocation phase**. Do not assume a result exists before calling the target, or that a failing operation has a successful return value.
 
-| Giai đoạn advice | Dữ liệu thường có thể dùng | Dữ liệu chưa/không có |
+| Advice phase | Data typically available | Data absent/unavailable |
 | --- | --- | --- |
-| **Before** | Đối số, target, chữ ký, metadata phù hợp | Giá trị trả về của lần thực thi chưa diễn ra |
-| **After returning** | Đối số và **giá trị hoàn tất thành công** | Ngoại lệ của đường thất bại đó |
-| **After throwing** | Đối số và **ngoại lệ đã ném** | Giá trị trả về thành công |
-| **After/finally** | Một số metadata và dữ liệu ngữ cảnh, tùy khả năng công cụ | Không mặc định có cả return và error cùng lúc |
-| **Around** | Dữ liệu trước khi tiếp tục, và kết quả/lỗi sau `proceed` nếu thực thi tiếp | Kết quả không tồn tại nếu bỏ qua đích hoặc chưa chạy |
+| **Before** | Arguments, target, signature, relevant metadata | Return value of an execution that has not happened yet |
+| **After returning** | Arguments and **successful completion value** | Exception from a failure path |
+| **After throwing** | Arguments and **thrown exception** | Successful return value |
+| **After/finally** | Certain metadata and context data, depending on tool capability | Does not by default provide both return and error at once |
+| **Around** | Data before proceeding, and result/error after `proceed` if execution continues | Result does not exist if target is skipped or not yet run |
 
-### 6.1. Ràng buộc giá trị trả về
+### 6.1. Binding return values
 
-Một advice thực thi sau khi `lookup(id)` trả kết quả có thể cần kiểu của kết quả để ghi trạng thái hoặc đo kích thước. Điểm cần xác định:
+Advice running after `lookup(id)` returns may need the result's type to log status or measure size. Points to determine:
 
-- Advice có nhận **kết quả trả về dưới kiểu tĩnh cụ thể** hay một kiểu tổng quát không?
-- Nếu kết quả là `null`, điều kiện ràng buộc theo kiểu runtime có còn khớp không?
-- Với phương thức `void`, cơ chế biểu diễn sự kiện hoàn tất thành công ra sao?
-- Với generics, kiểu ở runtime có bị erasure ảnh hưởng không?
+- Does advice receive the **return value under a specific static type** or a general type?
+- If the result is `null`, does a runtime-type binding condition still match?
+- For `void` methods, how does the mechanism represent successful completion?
+- With generics, are runtime types affected by erasure?
 
-Trong nhiều công nghệ, cơ chế binding kết quả thành công được khai báo riêng với cơ chế lấy đối số. Không nên coi mọi dữ kiện trong `args` cũng có mặt trong `result`.
+In many technologies, successful-result binding is declared separately from argument binding. Do not treat everything in `args` as also present in `result`.
 
-### 6.2. Ràng buộc ngoại lệ
+### 6.2. Binding exceptions
 
-Một advice theo nhánh lỗi cần biết đối tượng lỗi gốc. Khi reflection dùng `Method.invoke`, ngoại lệ của phương thức đích thường được bọc trong `InvocationTargetException`; muốn hiển thị/tiếp tục lỗi đích phải bóc `getCause()` đúng cách.
+Advice on an error branch needs the original error object. When reflection uses `Method.invoke`, exceptions thrown by the target method are typically wrapped in `InvocationTargetException`; to inspect/rethrow the target error, unwrap `getCause()` properly.
 
-Advice thuần quan sát nên **không nuốt ngoại lệ**, không đổi thành kết quả thành công và không tự tạo một loại lỗi khác chỉ do việc ghi log. Nếu chính sách thực sự cần chuyển đổi lỗi, đó là thay đổi ngữ nghĩa có chủ đích và phải được kiểm thử.
+Purely observational advice should **not swallow exceptions**, convert them into successful outcomes, or synthesize a different error purely from logging. If a policy truly requires translating errors, that is an intentional semantic change and must be tested.
 
-### 6.3. `finally` và kết quả
+### 6.3. `finally` and results
 
-Khối `finally` trong Java chạy dù lời gọi thành công hay thất bại (bỏ qua những trường hợp bất thường như kết thúc tiến trình). Nó thích hợp để ghi kết thúc hoặc thu dọn trạng thái. Nhưng `finally` không có nghĩa **luôn có kết quả trả về**; kết quả đã tính được ở đường thành công khác dữ kiện lỗi ở đường thất bại.
+A `finally` block in Java runs whether the call succeeds or fails (barring abnormal cases like process termination). It is suitable for logging completion or cleaning up state. Yet `finally` does not mean **a return value is always present**; values computed on the success path differ from error facts on the failure path.
 
-Cũng phải tránh ném lỗi mới trong `finally` khiến ngoại lệ nghiệp vụ ban đầu bị thay thế. Khía cạnh chỉ dùng theo dõi nên giảm tối đa khả năng phát sinh lỗi ở đường dọn dẹp.
+Also avoid throwing new errors inside `finally` that overwrite the original business exception. Aspects meant purely for observation should minimize the chance of errors during cleanup.
 
-## 7. Binding trong pointcut có tên và lời gọi advice
+## 7. Binding in named pointcuts and advice calls
 
-Nhiều ngôn ngữ AOP cho phép khai báo **pointcut có tham số**. Người viết pointcut mô tả dữ kiện lấy từ join point và khai báo tham số để chuyển tiếp cho advice dùng lại.
+Many AOP languages allow declaring **parameterized pointcuts**. The pointcut author describes facts extracted from a join point and declares parameters to forward to advice for reuse.
 
-Có thể nhìn mô hình chung như sau:
+The general model looks like this:
 
 ```text
 pointcut submitOrder(orderCode, quantity):
-    chọn execution của submit(String, int)
-    AND ràng buộc đối số 0 -> orderCode
-    AND ràng buộc đối số 1 -> quantity
+    select execution of submit(String, int)
+    AND bind argument 0 -> orderCode
+    AND bind argument 1 -> quantity
 
 before(orderCode, quantity):
-    áp dụng ở submitOrder(orderCode, quantity)
-    dùng orderCode, quantity trong thân advice
+    applies at submitOrder(orderCode, quantity)
+    use orderCode, quantity in advice body
 ```
 
-Đây là **giả mã mô tả ý tưởng**, không phải cú pháp của Java hoặc của mọi ngôn ngữ AOP.
+This is **conceptual pseudocode**, not Java syntax or syntax of every AOP language.
 
-### 7.1. Ví dụ ký hiệu AspectJ để nhận diện cú pháp thật
+### 7.1. AspectJ notation example to recognize real syntax
 
-AspectJ là một ngôn ngữ/công cụ AOP cho Java có biểu thức pointcut như `execution`, `args`, `this` và `target`. Ví dụ sau là **đoạn aspect minh họa riêng cho công nghệ này** và không được biên dịch trực tiếp bằng `javac`:
+AspectJ is an AOP language/tool for Java with pointcut expressions like `execution`, `args`, `this`, and `target`. The following example is an **illustrative aspect specific to that technology** and cannot be compiled directly with `javac`:
 
 ```java
 public aspect SubmitAuditAspect {
@@ -268,47 +268,47 @@ public aspect SubmitAuditAspect {
 }
 ```
 
-**Đọc từng thành phần:**
+**Reading each part:**
 
-1. `execution(* example.order.OrderService.submit(String, int))` chọn **loại điểm thực thi** với chữ ký mong muốn trong mẫu đã định.
-2. `args(code, count)` cho cơ chế ràng buộc **các đối số** tại điểm được chọn vào hai biến tương ứng, theo kiểu và vị trí.
-3. `selectedSubmit(String code, int count)` công bố hai tham số của **named pointcut** để advice có thể dùng lại.
-4. `before(String code, int count): selectedSubmit(code, count)` khai báo biến trong **phạm vi advice** và dùng được trong phần thân.
+1. `execution(* example.order.OrderService.submit(String, int))` selects the **execution join point kind** with the desired signature matching the pattern.
+2. `args(code, count)` instructs the mechanism to bind **arguments** at the selected point into the two corresponding variables, by type and position.
+3. `selectedSubmit(String code, int count)` exposes two parameters on the **named pointcut** so advice can reuse it.
+4. `before(String code, int count): selectedSubmit(code, count)` declares variables in **advice scope** usable within its body.
 
-Trong Java source thông thường, việc có biến tên `code` ở phương thức đích **không tự chuyển tên biến ấy sang advice**. Tên binding là khai báo trong cấu trúc pointcut/advice; dữ liệu đến từ ngữ cảnh thực thi, không phải từ phép tìm tên biến cục bộ trong bytecode.
+In regular Java source, having a variable named `code` in the target method **does not automatically carry that variable name into advice**. Binding names are declarations in the pointcut/advice structure; data comes from execution context, not from looking up local variable names in bytecode.
 
-Để chạy một ví dụ AspectJ thật cần bộ biên dịch/weaver tương ứng, đường lớp và artifact phù hợp; **mã trên được dùng để phân tích cú pháp**, không phải một chương trình Java độc lập hay đầu ra chạy bằng JDK thuần.
+Running a real AspectJ example requires the corresponding compiler/weaver, classpath, and artifacts; **the code above is for syntax analysis**, not a standalone Java program or output run under plain JDK.
 
-### 7.2. Nguồn ràng buộc ảnh hưởng tập điểm được chọn
+### 7.2. Binding sources affect which points are selected
 
-Một biểu thức binding có thể đồng thời **ràng buộc giá trị** và **đặt điều kiện khớp**. Ví dụ điều kiện theo kiểu của đối số có thể loại trừ những điểm có giá trị không thỏa mãn, tùy cách công cụ đối chiếu kiểu tĩnh/động và giá trị `null`.
+A binding expression can simultaneously **bind values** and **impose a matching condition**. For instance, a condition on an argument's type can exclude points whose runtime values fail to match, depending on how the tool checks static/dynamic types and `null`.
 
-Vì vậy, nếu thêm `args(...)` vào pointcut mà số điểm khớp thay đổi, đó không nhất thiết là lỗi. Phải đọc chính xác ngữ nghĩa biểu thức. Không nên trộn một wildcard “mọi tham số” với ràng buộc “hai tham số” rồi mặc định hai điều kiện giống nhau.
+Therefore, if adding `args(...)` to a pointcut changes which points match, that is not necessarily a bug. Read the expression semantics carefully. Do not mix an “any arguments” wildcard with a “two arguments” binding and assume both conditions are identical.
 
-### 7.3. Tham số advice phải tương thích kiểu
+### 7.3. Advice parameters must be type-compatible
 
-Nếu pointcut ràng buộc `quantity` kiểu `int`, advice không được tự giả định giá trị là `String`. Công cụ có thể kiểm tra kiểu ở thời điểm weaving/biên dịch, hoặc lỗi có thể biểu hiện khi chạy nếu cơ chế hoàn toàn động.
+If a pointcut binds `quantity` as `int`, advice cannot assume the value is `String`. Tools may check types at weaving/compile time, or errors may surface at runtime if the mechanism is entirely dynamic.
 
-Nếu ràng buộc đối tượng tham chiếu kiểu cha, việc ép xuống kiểu con phải có điều kiện đúng; đừng dùng cast vô điều kiện để tránh lỗi bằng cách nuốt ngoại lệ. Với một mảng `Object[]` trong cơ chế tự viết, **bạn chịu trách nhiệm kiểm tra** số phần tử và kiểu trước khi ép.
+When binding objects via a supertype reference, downcasting requires proper guards; avoid unconditional casts hidden by swallowing exceptions. With an `Object[]` array in a custom mechanism, **you are responsible for verifying** element count and types before casting.
 
-### 7.4. Một binding có thể dùng cho nhiều advice không?
+### 7.4. Can one binding serve multiple advices?
 
-Một named pointcut định nghĩa tập điểm và hợp đồng tham số có thể được nhiều advice tái sử dụng. Tuy nhiên, mỗi advice có **biến cục bộ và lần thực thi riêng**. Khi hai lời gọi chạy đồng thời, chúng không nên chia sẻ một biến `orderCode` có thể thay đổi nằm trong field instance của aspect chỉ vì pointcut cùng tên.
+A named pointcut defining selected points and a parameter contract can be reused by multiple advices. However, each advice has its own **local variables and executions**. When two calls run concurrently, they must not share a mutable `orderCode` stored in an aspect instance field merely because the pointcut has the same name.
 
-Tái sử dụng **định nghĩa ràng buộc** khác với dùng chung **trạng thái runtime**.
+Reusing a **binding definition** differs from sharing **runtime state**.
 
-## 8. Ví dụ Java 17 độc lập: chuyển context vào bộ chặn lời gọi
+## 8. Standalone Java 17 example: passing context into a call interceptor
 
-Ví dụ này dùng **JDK dynamic proxy** để mô phỏng:
+This example uses a **JDK dynamic proxy** to simulate:
 
-- Pointcut chọn chính xác phương thức `ship(String, int)` theo chữ ký khai báo;
-- Binding nhận `orderId`, `quantity`, `Method` và target cho lần gọi đó;
-- Advice ghi nhận đường thành công, đường lỗi và kết thúc;
-- Lời gọi ngoài pointcut hoặc bypass proxy không chạy advice.
+- A pointcut selecting exactly `ship(String, int)` by declared signature;
+- Binding receiving `orderId`, `quantity`, `Method`, and target for that call;
+- Advice recording the success path, error path, and completion;
+- Calls outside the pointcut or bypassing the proxy not running advice.
 
-Đây là **minh họa cơ chế ở thời gian chạy với proxy**, không phải bộ weaving can thiệp mọi loại join point. Ví dụ không sử dụng thư viện AOP ngoài JDK.
+This is a **runtime proxy demonstration**, not a weaver intercepting every join point kind. The example uses no AOP library outside the JDK.
 
-Tạo tệp `ContextBindingDemo.java`:
+Create file `ContextBindingDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -326,7 +326,7 @@ public class ContextBindingDemo {
         @Override
         public String ship(String orderId, int quantity) {
             if (quantity <= 0) {
-                throw new IllegalArgumentException("Số lượng phải dương");
+                throw new IllegalArgumentException("Quantity must be positive");
             }
             return "SHIPPED:" + orderId + ":" + quantity;
         }
@@ -361,7 +361,7 @@ public class ContextBindingDemo {
                         return invokeTarget(method, target, args);
                     }
 
-                    // Binding minh họa: chuyển đối số và metadata vào tên biến.
+                    // Illustrative binding: assign arguments and metadata to named variables.
                     String orderId = (String) args[0];
                     int quantity = (Integer) args[1];
                     String operation = method.getName();
@@ -403,14 +403,14 @@ public class ContextBindingDemo {
 }
 ```
 
-Chạy từ thư mục chứa tệp, với JDK 17 hoặc mới hơn:
+Run from the folder containing the file, with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 ContextBindingDemo.java
 java ContextBindingDemo
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 [BEFORE] method=ship order=SO-7 qty=2 target=ShippingService
@@ -420,52 +420,52 @@ CALLER SHIPPED:SO-7:2
 [BEFORE] method=ship order=SO-8 qty=0 target=ShippingService
 [THROW] type=IllegalArgumentException
 [FINALLY]
-CALLER_ERROR Số lượng phải dương
+CALLER_ERROR Quantity must be positive
 OTHER INSPECT:SO-7
 DIRECT SHIPPED:SO-9:1
 ```
 
-### 8.1. Những biến nào được ràng buộc?
+### 8.1. Which variables are bound?
 
-| Biến trong handler | Nguồn của dữ liệu | Ý nghĩa |
+| Variable in handler | Data source | Meaning |
 | --- | --- | --- |
-| `method` | Thông tin lời gọi giao diện do proxy cung cấp | Tên, danh sách kiểu tham số của phương thức được gọi |
-| `args[0]` → `orderId` | Đối số vị trí 0 của lần gọi hiện tại | Mã đơn `String` |
-| `args[1]` → `quantity` | Đối số vị trí 1, boxed thành `Integer` trong `Object[]` | Số lượng dạng `int` |
-| `target` → `component` | Đối tượng được proxy chuyển tiếp tới | Tên thành phần thực hiện |
-| `result` | Giá trị trả về của lần gọi đích sau khi thành công | Dữ liệu phục vụ after-returning |
-| `ex` | Ngoại lệ được chuyển tiếp từ đích ở nhánh lỗi | Dữ liệu phục vụ after-throwing |
+| `method` | Interface call info supplied by proxy | Name and parameter type list of the called method |
+| `args[0]` → `orderId` | Argument at position 0 of the current call | Order ID `String` |
+| `args[1]` → `quantity` | Argument at position 1, boxed as `Integer` in `Object[]` | Quantity as `int` |
+| `target` → `component` | Object the proxy forwards to | Name of the executing component |
+| `result` | Return value of the target call after success | Data for after-returning |
+| `ex` | Exception forwarded from the target on the error path | Data for after-throwing |
 
-Ví dụ cố ý dùng `Arrays.equals` với **chữ ký khai báo**, không lọc theo `args[0] instanceof String`; nếu nhiều overload hoặc một phương thức nhận `Object`, kiểm tra kiểu giá trị runtime có thể chọn nhầm.
+The example intentionally uses `Arrays.equals` with the **declared signature**, not filtering by `args[0] instanceof String`; when multiple overloads exist or a method takes `Object`, runtime value-type checks can match unexpectedly.
 
-### 8.2. Vì sao `quantity` phải chuyển từ `Integer`?
+### 8.2. Why must `quantity` be converted from `Integer`?
 
-`Method.getParameterTypes()` trả về `int.class` cho chữ ký đã khai báo. Nhưng handler nhận đối số trong `Object[]`, không lưu primitive trực tiếp; giá trị `int` được boxing thành `Integer`. Do đó `(Integer) args[1]` rồi unboxing sang `int` là hợp lệ trong ví dụ.
+`Method.getParameterTypes()` returns `int.class` for the declared signature. Yet the handler receives arguments in `Object[]`, which cannot hold primitives directly; the `int` value is boxed into `Integer`. Hence `(Integer) args[1]` followed by unboxing to `int` is valid in the example.
 
-Đây là cách Java reflection/proxy mang dữ liệu. Một cơ chế AOP có hỗ trợ ràng buộc trực tiếp có thể cho advice khai báo tham số `int` mà không cần tự ép phần tử mảng như trên.
+This is how Java reflection/proxies carry data. An AOP mechanism with direct binding support can let advice declare an `int` parameter without manually casting array elements as above.
 
-### 8.3. Nhánh lỗi vẫn giữ ngoại lệ gốc
+### 8.3. The error path preserves the original exception
 
-`method.invoke` bọc ngoại lệ do phương thức đích ném trong `InvocationTargetException`. Hàm `invokeTarget` bóc `getCause()` rồi ném lại. Handler in loại lỗi và chuyển tiếp, nên người gọi vẫn bắt đúng `IllegalArgumentException`.
+`method.invoke` wraps exceptions thrown by the target method in `InvocationTargetException`. `invokeTarget` unwraps `getCause()` and rethrows. The handler logs the error type and forwards it, so the caller still catches the exact `IllegalArgumentException`.
 
-Đây là điều quan trọng khi advice chỉ dùng theo dõi: **binding ngoại lệ nhằm đọc/ghi thông tin**, không phải tự cho phép biến một thao tác thất bại thành thành công.
+This is critical when advice is purely observational: **binding exceptions is for reading/recording info**, not silently turning a failed operation into a success.
 
-### 8.4. Hai đường không có advice
+### 8.4. Two paths without advice
 
-`port.inspect("SO-7")` vẫn qua proxy nhưng không khớp bộ lọc `selected`; handler chỉ chuyển tiếp. `new ShippingService().ship("SO-9", 1)` gọi thẳng đối tượng gốc, nên không qua proxy. Dù tên/chữ ký `ship(String,int)` khớp, đường gọi trực tiếp không được can thiệp.
+`port.inspect("SO-7")` still passes through the proxy yet fails the `selected` filter; the handler simply forwards it. `new ShippingService().ship("SO-9", 1)` calls the target object directly, bypassing the proxy. Even though the `ship(String,int)` name and signature match, the direct path is not intercepted.
 
-Vì thế **“binding đúng”** và **“lời gọi thực sự đi qua cơ chế áp dụng pointcut”** là hai kiểm tra độc lập.
+Thus **“correct binding”** and **“calls actually pass through the pointcut-enforcing mechanism”** are two independent checks.
 
-### 8.5. Giới hạn của ví dụ
+### 8.5. Limitations of the example
 
-- JDK dynamic proxy chặn lời gọi **qua giao diện được đại diện**; không tự chặn constructor, đọc/ghi field, phương thức `private` hoặc mọi lời gọi nội bộ.
-- `selected` chỉ là bộ lọc Java viết tay, không phải một ngôn ngữ pointcut tổng quát.
-- Ví dụ ghi mã đơn và số lượng để dễ quan sát; trong hệ thống thực cần xem quy tắc lưu trữ, che chắn thông tin nhạy cảm và độ tin cậy của kiểm toán.
-- Nếu advice được yêu cầu sửa đối số hoặc bỏ qua thao tác đích, phải thiết kế riêng và không thể tự suy rằng ngữ nghĩa nghiệp vụ giữ nguyên.
+- JDK dynamic proxy intercepts calls **through the proxied interface**; it does not automatically intercept constructors, field reads/writes, `private` methods, or all internal calls.
+- `selected` is merely a hand-written Java filter, not a general pointcut language.
+- The example logs order IDs and quantities for observability; in real systems, evaluate retention rules, masking of sensitive info, and audit reliability.
+- If advice is expected to modify arguments or skip the target operation, design that explicitly and never assume business semantics remain unchanged.
 
-## 9. Around advice và hành động tiếp tục
+## 9. Around advice and proceeding
 
-**Around advice** có thể dùng dữ liệu ngữ cảnh trước và sau việc chuyển tiếp tới hành vi chính. Nhiều mô hình AOP gọi bước tiếp tục đó là **`proceed`**.
+**Around advice** can use context data before and after forwarding to the main behavior. Many AOP models call that continuation step **`proceed`**.
 
 ```text
 around(context):
@@ -481,37 +481,37 @@ around(context):
         cleanup()
 ```
 
-Đây là **giả mã**, không phải cú pháp Java/AspectJ độc lập.
+This is **pseudocode**, not standalone Java/AspectJ syntax.
 
-### 9.1. Ràng buộc không đồng nghĩa quyền sửa dữ liệu
+### 9.1. Binding does not imply permission to mutate data
 
-Một advice được cấp `orderId` và `quantity` có thể sử dụng chúng để ghi log hoặc đưa ra điều kiện lọc. Nhưng chuyện **thay giá trị tham số truyền tới đích** là năng lực riêng của cơ chế around/proceed và cần kiểm tra hợp đồng.
+Advice given `orderId` and `quantity` can use them to log or evaluate filter conditions. Yet **replacing parameter values passed to the target** is a separate capability of around/proceed mechanisms whose contract must be checked.
 
-Một số công nghệ cho phép `proceed` với danh sách đối số thay thế; một số giới hạn kiểu, số lượng và vị trí. Với một lời gọi đã chọn overload cụ thể, việc thay dữ liệu **không tự chuyển sang overload khác** chỉ vì kiểu runtime mới giống kiểu tham số của overload kia.
+Some technologies permit `proceed` with a replacement argument list; others restrict types, counts, and positions. For a call that already chose a specific overload, changing values **does not automatically switch to another overload** merely because the new runtime type matches the other overload's parameter type.
 
-### 9.2. Số lần `proceed` thay đổi nghiệp vụ
+### 9.2. The number of `proceed` calls alters business behavior
 
-- Không gọi `proceed`: đích có thể không chạy.
-- Gọi một lần: hành vi thường được chuyển tiếp một lần, nếu không có lớp can thiệp khác thay đổi điều đó.
-- Gọi nhiều lần: đích có thể được thực thi nhiều lần, kéo theo tác dụng phụ lặp.
+- Not calling `proceed`: the target may not run.
+- Calling once: behavior generally forwards once, unless another interception layer alters it.
+- Calling multiple times: the target may execute repeatedly, duplicating side effects.
 
-Nếu advice chỉ đo thời gian, gọi đúng một lần và bảo toàn kết quả/lỗi là nguyên tắc tốt. Nếu advice chủ ý thử lại, cần đánh giá idempotency, trạng thái không chắc chắn và ranh giới giao dịch.
+If advice only measures duration, calling once and preserving results/errors is a sound principle. If advice intentionally retries, evaluate idempotency, uncertain state, and transaction boundaries.
 
-### 9.3. Binding kết quả phụ thuộc nơi đặt lời gọi
+### 9.3. Result binding depends on where the call sits
 
-Kết quả trả về có thể khác nhau khi advice bên trong đã chuyển đổi kết quả, cache trả lời mà không thực thi đích, hoặc các aspect khác thay đổi hành vi. Một `result` ở advice ngoài cùng là kết quả từ **chuỗi bên trong** sau khi tiếp tục, không nhất thiết chỉ là giá trị do phương thức nghiệp vụ trực tiếp trả về.
+Returned results can differ when inner advice transforms results, caches responses without invoking the target, or other aspects alter behavior. A `result` in the outermost advice comes from the **inner chain** after proceeding, not necessarily solely the value returned directly by the business method.
 
-Tương tự, lỗi được around advice bắt có thể phát sinh từ đích hoặc một advice khác nằm bên trong. Nếu cần phân loại nguồn lỗi, chỉ nhìn tên ngoại lệ có thể chưa đủ.
+Similarly, an error caught by around advice may originate from the target or from another inner advice. When classifying error sources, looking only at the exception name may be insufficient.
 
-## 10. Scope của biến ràng buộc và an toàn đồng thời
+## 10. Scope of bound variables and concurrency safety
 
-Điều kiện quan trọng: ngữ cảnh của một lời gọi phải thuộc **chính lời gọi ấy**, nhất là khi nhiều luồng chạy đồng thời.
+An essential condition: context for one invocation must belong **strictly to that invocation**, especially when multiple threads run concurrently.
 
-### 10.1. Tham số advice là dữ liệu cục bộ
+### 10.1. Advice parameters are local data
 
-Một advice có tham số `orderId` nhận dữ liệu theo từng lần thực thi. Hai lời gọi song song có hai lần kích hoạt advice riêng. Đừng chuyển `orderId` vào một field dùng chung rồi giả định field đó luôn chứa mã đơn của “lời gọi hiện tại”.
+Advice with an `orderId` parameter receives data per execution. Two parallel calls have two independent advice activations. Do not copy `orderId` into a shared field and assume that field always holds the “current call's” order ID.
 
-Ví dụ thiết kế nguy hiểm:
+Dangerous design example:
 
 ```java
 class BadRecorder {
@@ -527,146 +527,146 @@ class BadRecorder {
 }
 ```
 
-Đây là **minh họa vấn đề**, không phải một chương trình chạy độc lập. Nếu cùng một `BadRecorder` được nhiều luồng dùng, lời gọi A và B có thể ghi đè `currentOrderId` của nhau. Binding đúng ở `before` không khiến field dùng chung trở nên an toàn.
+This is a **problem illustration**, not a standalone runnable program. If multiple threads share one `BadRecorder`, calls A and B can overwrite each other's `currentOrderId`. Valid binding in `before` does not make a shared field thread-safe.
 
-### 10.2. `ThreadLocal` cũng không phải binding tự động
+### 10.2. `ThreadLocal` is also not automatic binding
 
-`ThreadLocal` có thể lưu một ít trạng thái theo luồng nhưng cần quản lý vòng đời, truyền bối cảnh và xóa dữ liệu đúng lúc, nhất là với pool thread. Khi công việc chuyển sang luồng/tác vụ bất đồng bộ, dữ liệu không nhất thiết tự truyền theo.
+`ThreadLocal` can store thread-scoped state yet requires lifecycle management, context passing, and timely cleanup—especially with thread pools. When work moves to another thread or async task, data does not necessarily follow along automatically.
 
-Một advice muốn ghi trace ID cần biết trace ID được tạo và truyền bằng cơ chế nào. **Pointcut ràng buộc đối số không tự giải quyết propagation của ngữ cảnh xuyên luồng, tiến trình hoặc hàng đợi.**
+Advice wanting to log a trace ID must know how the trace ID is created and propagated. **Argument-binding pointcuts do not solve context propagation across threads, processes, or queues.**
 
-### 10.3. Dữ liệu mutable không đồng nghĩa snapshot
+### 10.3. Mutable data is not a snapshot
 
-Nếu advice nhận một đối tượng `Order`, hai advice ở hai thời điểm có thể nhìn trạng thái khác nhau của cùng tham chiếu. Cần biết có giao dịch/khóa hoặc snapshot không, trước khi tuyên bố dữ liệu ghi là “giá trị tại thời điểm bắt đầu”.
+If advice receives an `Order` object, two advices at two moments may observe different states of the same reference. Know whether transactions, locks, or snapshots exist before claiming recorded data is “the value at start time”.
 
-Trong kiểm toán nghiêm ngặt, có thể phải lấy dữ liệu đã xác nhận ở ranh giới nghiệp vụ hơn là đọc đối tượng ở một join point kỹ thuật tùy ý.
+For strict auditing, you may need to capture validated data at business boundaries rather than reading objects at an arbitrary technical join point.
 
-## 11. Điều kiện động, độ chính xác và chi phí
+## 11. Dynamic conditions, accuracy, and overhead
 
-Binding có thể đi kèm bộ lọc động: ví dụ chỉ theo dõi khi số lượng vượt ngưỡng, chỉ với đối tượng thuộc loại nhất định, hoặc chỉ khi mã tương quan đã tồn tại.
+Binding can accompany dynamic filters: for example, observing only when quantity exceeds a threshold, only for objects of a given type, or only when a correlation ID exists.
 
-Tuy nhiên, quyết định theo đối số runtime cần lưu ý:
+However, deciding based on runtime arguments requires noting:
 
-- Điều kiện có thể khác nhau cho mỗi lần chạy cùng một chữ ký.
-- `null` hoặc dữ liệu sai kiểu phải có hành vi rõ ràng.
-- Kiểm tra lặp ở nhiều join point nóng có thể tăng thời gian thực thi.
-- Lọc dữ liệu trước khi áp advice có thể tạo **vùng quan sát trống** khi chính sách kiểm toán cần đầy đủ.
-- Việc dùng dữ liệu nhạy cảm để quyết định pointcut không biện minh cho ghi dữ liệu đó vào log.
+- Conditions may vary on each run of the exact same signature.
+- `null` or mistyped data must have explicit behavior.
+- Repeated checks at hot join points can increase execution time.
+- Filtering data before applying advice can create **observation blind spots** when audit policies require completeness.
+- Using sensitive data to decide pointcut matching does not justify logging that data.
 
-Nếu chỉ cần xác định “tất cả lần gọi của `submit(String,int)`”, một điều kiện chữ ký tĩnh có thể đủ. Chỉ thêm điều kiện động khi yêu cầu thật sự cần.
+If you only need “every call to `submit(String,int)`”, a static signature condition may suffice. Add dynamic conditions only when genuinely required.
 
-### 11.1. Binding và overload
+### 11.1. Binding and overloads
 
-Cùng một tên phương thức có thể có nhiều danh sách tham số. Nếu advice viết `String code = (String) args[0]` nhưng pointcut lại chọn một overload `submit(int, String)`, cast sẽ lỗi. Vì vậy:
+The same method name can have multiple parameter lists. If advice writes `String code = (String) args[0]` while the pointcut selects an overload `submit(int, String)`, casting fails. Therefore:
 
-1. Trước tiên chọn **tập chữ ký chính xác** hoặc kiểm tra cấu trúc đối số đúng như yêu cầu.
-2. Sau đó ràng buộc dữ liệu theo vị trí/kiểu thích hợp.
-3. Thêm kiểm thử âm cho những overload không được chọn.
+1. First select the **exact signature set** or validate argument structure as required.
+2. Then bind data by appropriate positions and types.
+3. Add negative tests for unselected overloads.
 
-Đừng chỉ dùng `method.getName().equals("submit")` rồi ép kiểu mù quáng.
+Never check just `method.getName().equals("submit")` and cast blindly.
 
-### 11.2. Binding và kiểm soát quyền
+### 11.2. Binding and access control
 
-Một advice nhận `accountId` không chứng minh giá trị ấy thuộc người dùng đang đăng nhập. Nếu `accountId` đến từ yêu cầu bên ngoài, nó có thể bị giả mạo. Một chính sách bảo mật cần dùng danh tính đáng tin cậy, kiểm tra sở hữu tại ranh giới phù hợp và bao phủ các đường truy cập cần thiết.
+Advice receiving `accountId` does not prove that value belongs to the logged-in user. If `accountId` comes from an external request, it could be forged. A security policy must use trusted identities, verify ownership at appropriate boundaries, and cover all required access paths.
 
-Binding là **cơ chế chuyển dữ liệu**, không phải chứng thực độ tin cậy của dữ liệu.
+Binding is a **data-transfer mechanism**, not verification of data trustworthiness.
 
-## 12. Kiểm thử binding có hiệu lực
+## 12. Testing effective binding
 
-| Tình huống | Kỳ vọng kiểm tra |
+| Scenario | Test expectation |
 | --- | --- |
-| Phương thức thuộc pointcut, dữ liệu hợp lệ | Advice nhận đúng vị trí và kiểu dữ liệu |
-| Thay dữ liệu mỗi lần gọi | Không lấy nhầm dữ liệu của lần trước |
-| Phương thức ngoài pointcut | Advice không chạy |
-| Overload cùng tên nhưng khác chữ ký | Không ép kiểu sai hoặc khớp ngoài ý muốn |
-| Đối số `null` | Hành vi rõ theo điều kiện khớp và hợp đồng |
-| Primitive được boxing qua API động | Dữ liệu đúng dù biểu diễn dưới `Object[]` |
-| Đích ném ngoại lệ | Advice nhận đúng nhánh lỗi và giữ ngoại lệ gốc |
-| Đích trả `null` hoặc phương thức `void` | Không giả định luôn có kết quả đối tượng |
-| Hai lời gọi đồng thời | Context của mỗi lời gọi không bị lẫn |
-| `this` và `target` khác nhau | Binding đúng đối tượng theo loại join point |
-| Bỏ qua proxy hoặc lớp chưa được weaving | Phát hiện được đường không áp advice |
-| Có nhiều aspect lồng nhau | Thứ tự và nguồn kết quả/lỗi rõ ràng |
+| Method in pointcut, valid data | Advice receives correct positions and data types |
+| Varying data on each call | Never reads stale data from the previous call |
+| Method outside pointcut | Advice does not run |
+| Overload with same name, different signature | No bad casts or unintended matches |
+| `null` argument | Clear behavior matching conditions and contract |
+| Primitive boxed through dynamic APIs | Accurate data even when represented inside `Object[]` |
+| Target throws exception | Advice enters error branch and preserves original exception |
+| Target returns `null` or `void` method | Does not assume an object result always exists |
+| Two concurrent calls | Context of each call never mixes |
+| `this` and `target` differ | Correct object bound per join point kind |
+| Proxy bypassed or unwoven class | Unadvised paths are detected |
+| Nested multiple aspects | Clear ordering and origin of results/errors |
 
-### 12.1. Cách chẩn đoán khi advice nhận sai giá trị
+### 12.1. Diagnosing when advice receives wrong values
 
-1. **Xác nhận join point:** phương thức/điểm thực thi nào thực sự được chọn?
-2. **Xác nhận chữ ký:** tên, số lượng và thứ tự kiểu tham số; có overload hoặc bridge method không?
-3. **Xác nhận dữ liệu được cấp:** `Method`, `args`, target hoặc metadata thuộc phía nào?
-4. **Xác nhận kiểu runtime:** `null`, boxed primitive, subclass, proxy hoặc generic erasure có liên quan không?
-5. **Xác nhận binding:** ánh xạ từng vị trí nguồn vào tham số advice, có nhầm hai biến cùng kiểu không?
-6. **Xác nhận nhánh thực thi:** lời gọi đã hoàn tất hay ném lỗi, có around advice khác chặn hoặc biến đổi không?
-7. **Xác nhận đồng thời:** dữ liệu nằm trong tham số cục bộ hay bị lưu vào trạng thái dùng chung?
-8. **Xác nhận đường kết hợp:** artifact/lớp đã weaving hoặc người gọi có thật sự đi qua proxy?
-9. **Kiểm thử cả ca không khớp:** advice không được áp nhầm nơi ngoài phạm vi.
-10. **Kiểm tra dữ liệu nhạy cảm:** log có vô tình ghi thông tin riêng tư hay token không?
+1. **Verify the join point:** which method/execution point was actually selected?
+2. **Verify the signature:** name, parameter count, and type order; are overloads or bridge methods involved?
+3. **Verify supplied data:** do `Method`, `args`, target, or metadata come from the expected side?
+4. **Verify runtime types:** are `null`, boxed primitives, subclasses, proxies, or generic erasure involved?
+5. **Verify binding:** mapping from each source index to advice parameter—were two same-typed variables swapped?
+6. **Verify execution branch:** did the call complete or throw, and did another around advice intercept or transform it?
+7. **Verify concurrency:** does data stay in local parameters or leak into shared state?
+8. **Verify integration path:** are artifacts/classes woven, or did callers actually go through the proxy?
+9. **Test non-matching cases too:** advice must not run unintentionally out of scope.
+10. **Check sensitive data:** are logs accidentally printing private info or tokens?
 
-## 13. Sai lầm phổ biến
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi `args` là chữ ký phương thức | Lẫn kiểu runtime với kiểu khai báo | Chọn đúng chữ ký trước, ràng buộc đối số sau |
-| Nhầm tên biến advice với tên tham số ở mã nguồn đích | Tưởng binding tự động theo tên | Khai báo ánh xạ thật theo cú pháp công nghệ |
-| Hoán đổi hai đối số cùng kiểu | Dữ liệu ghi sai nhưng vẫn chạy | Test dữ liệu khác nhau ở từng vị trí |
-| Đọc kết quả trong advice trước lời gọi | Dùng dữ liệu chưa tồn tại | Dùng after-returning hoặc after `proceed` |
-| Đọc ngoại lệ như một kết quả thành công | Sai trạng thái | Phân biệt đường throw và return |
-| Gọi `proceed` nhiều lần để đo thời gian | Nhân đôi tác dụng phụ | Giữ một lần chuyển tiếp nếu chỉ quan sát |
-| Lưu mã yêu cầu trong field aspect dùng chung | Lẫn dữ liệu giữa luồng | Dùng biến theo lần gọi hoặc cơ chế propagation đúng |
-| Tự đọc target để lấy thêm dữ liệu | Có thể tạo join point mới hoặc cạnh tranh đồng thời | Ưu tiên dữ kiện đã cấp; giới hạn lời gọi phụ |
-| Dùng dữ liệu request chưa kiểm chứng để phân quyền | Có thể cho phép truy cập sai | Dùng định danh đã xác minh và ranh giới an toàn |
-| Tin rằng binding đúng thì advice chắc chắn chạy | Quên phạm vi weaving/proxy | Kiểm chứng đường thực thi thực |
-| Log toàn bộ đối số khi debugging | Rò rỉ dữ liệu riêng tư | Chọn trường tối thiểu và che thông tin nhạy cảm |
+| Treating `args` as method signature | Confuses runtime types with declared types | Select exact signature first, bind arguments second |
+| Confusing advice variable names with target source parameter names | Assumes automatic binding by name | Declare real mappings per the technology's syntax |
+| Swapping two arguments of the same type | Logs wrong data silently while still running | Test distinct values at each position |
+| Reading return value in before advice | Accesses nonexistent data | Use after-returning or after `proceed` |
+| Reading an exception as a success result | Corrupts state | Separate throw and return paths |
+| Calling `proceed` multiple times to re-measure timing | Duplicates side effects | Forward once when merely observing |
+| Storing request IDs in shared aspect fields | Mixes data across threads | Use per-call variables or proper propagation |
+| Calling target getters yourself for extra data | May trigger new join points or data races | Prefer provided facts; restrict extra calls |
+| Using unverified request data for authorization | May allow unauthorized access | Use verified identities and secure boundaries |
+| Assuming valid binding means advice always runs | Forgets weaving/proxy scope | Verify real execution paths |
+| Logging all arguments during debugging | Leaks private data | Select minimal fields and mask sensitive info |
 
-## 14. Bài tập vận dụng
+## 14. Practice exercises
 
-### Bài 1 — Ràng buộc hai giá trị cùng kiểu
+### Exercise 1 — Binding two values of the same type
 
-Cho phương thức `transfer(String from, String to, long amount)`. Advice muốn ghi `source` và `destination`. Nếu vô tình ánh xạ vị trí 0 vào `destination` và vị trí 1 vào `source`, compiler Java có bắt được không?
+Given `transfer(String from, String to, long amount)`. Advice wants to log `source` and `destination`. If index 0 is accidentally mapped to `destination` and index 1 to `source`, will the Java compiler catch it?
 
-**Đáp án:** Không nhất thiết, vì cả hai đều là `String`. Mã có thể hợp lệ nhưng ghi thông tin đảo chiều. Cần kiểm thử với hai giá trị khác nhau, kiểm tra mapping theo vị trí và giữ hợp đồng tên biến rõ.
+**Answer:** Not necessarily, because both are `String`. The code can compile and run yet log reversed info. Test with distinct values at both positions, verify positional mappings, and keep variable-name contracts clear.
 
-### Bài 2 — Kết quả và ngoại lệ
+### Exercise 2 — Results and exceptions
 
-Một advice muốn ghi “SUCCESS” với mã trả về hoặc “FAILURE” với loại lỗi. Có thể lấy cùng một biến kết quả trước khi đích chạy cho cả hai nhánh không?
+Advice wants to log “SUCCESS” with the return code or “FAILURE” with the error type. Can the same result variable be read before the target runs for both paths?
 
-**Đáp án:** Không. Giá trị trả về thành công chỉ có sau khi thao tác hoàn tất bình thường; ngoại lệ chỉ có khi đường thực thi ném lỗi. Cần dùng ngữ nghĩa after-returning/after-throwing hoặc around xử lý hai nhánh sau khi chuyển tiếp.
+**Answer:** No. A successful return value exists only after normal completion; an exception exists only when execution throws. Use after-returning/after-throwing semantics or around advice handling both paths after forwarding.
 
-### Bài 3 — Proxy và kiểu
+### Exercise 3 — Proxies and types
 
-Một interface có `ship(String,int)` và `ship(Object,int)`. Người gọi thực thi `ship((Object) "SO-1", 2)`. Nếu pointcut chọn chữ ký `ship(String,int)`, có khớp không?
+An interface has `ship(String,int)` and `ship(Object,int)`. A caller executes `ship((Object) "SO-1", 2)`. If a pointcut selects signature `ship(String,int)`, does it match?
 
-**Đáp án:** Không: overload đã chọn có tham số đầu khai báo là `Object`, dù đối tượng runtime là `String`. Chọn theo giá trị runtime và theo chữ ký là hai yêu cầu khác nhau.
+**Answer:** No: the chosen overload declares its first parameter as `Object`, even though the runtime object is `String`. Selecting by runtime value vs. signature are two distinct requirements.
 
-### Bài 4 — An toàn đồng thời
+### Exercise 4 — Concurrency safety
 
-Một aspect dùng field `currentOrderId` để advice before ghi mã đơn, advice after đọc field đó. Khi hai luồng gọi đồng thời, kết quả có chắc đúng không?
+An aspect uses a field `currentOrderId` so before advice writes the order ID and after advice reads it. When two threads call concurrently, is the result guaranteed accurate?
 
-**Đáp án:** Không. Trạng thái chung có thể bị ghi đè. Cần giữ dữ kiện theo từng lần gọi, truyền qua tham số advice hoặc dùng cơ chế bối cảnh có vòng đời và an toàn đồng thời phù hợp.
+**Answer:** No. Shared state can be overwritten. Keep per-call facts in advice parameters or use a context mechanism with appropriate lifecycle and concurrency safety.
 
-### Bài 5 — `this` và `target`
+### Exercise 5 — `this` and `target`
 
-Trong một mô hình có method-call join point, mã của `Checkout` gọi `PaymentGateway.charge()`. Vì sao đối tượng `this` và target có thể khác nhau?
+In a model with method-call join points, code in `Checkout` calls `PaymentGateway.charge()`. Why can `this` and `target` differ?
 
-**Đáp án:** Ngữ cảnh phía mã phát sinh lời gọi thuộc `Checkout`, còn đối tượng nhận thao tác là `PaymentGateway`. Ngữ nghĩa chính xác phụ thuộc mô hình join point và cơ chế AOP, nên phải xác minh bằng công cụ đang dùng.
+**Answer:** The context on the call-issuing side belongs to `Checkout`, whereas the object receiving the operation is `PaymentGateway`. Exact semantics depend on the join point model and AOP mechanism, so verify with the active tool.
 
-### Bài 6 — Around advice
+### Exercise 6 — Around advice
 
-Advice chỉ có nhiệm vụ đo thời lượng nhưng gọi `proceed` hai lần để “đo lại”. Rủi ro là gì?
+Advice meant solely to measure duration calls `proceed` twice to “re-measure”. What is the risk?
 
-**Đáp án:** Đích có thể chạy hai lần, tạo đơn hàng, chuyển tiền hoặc cập nhật trạng thái trùng lặp. Với advice chỉ quan sát, nên chuyển tiếp một lần và giữ nguyên kết quả/ngoại lệ.
+**Answer:** The target may run twice, creating duplicate orders, transfers, or state updates. For purely observational advice, forward once and preserve results/exceptions.
 
-### Bài 7 — Dữ liệu tin cậy
+### Exercise 7 — Trusted data
 
-Một advice được ràng buộc với `accountId` từ lời gọi `withdraw(accountId, amount)`. Có thể mặc định rằng người dùng hiện tại sở hữu tài khoản đó không?
+Advice binds `accountId` from `withdraw(accountId, amount)`. Can it assume the current user owns that account?
 
-**Đáp án:** Không. Binding chỉ đưa giá trị được truyền vào advice; tính xác thực và quyền sở hữu cần được kiểm tra bằng danh tính và trạng thái đáng tin cậy tại ranh giới nghiệp vụ/bảo mật thích hợp.
+**Answer:** No. Binding merely passes the supplied argument into advice; authenticity and ownership must be verified using trusted identity and state at an appropriate business/security boundary.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-- **Binding** đưa dữ kiện tại join point vào các biến có tên/kiểu mà advice sử dụng; **pointcut** quyết định điểm nào được chọn.
-- Những ngữ cảnh thường gặp gồm **đối số, `this`, `target`, metadata, giá trị trả về và ngoại lệ**; không phải công nghệ AOP nào cũng hỗ trợ hết.
-- **Kiểu khai báo, kiểu runtime và vị trí đối số** khác nhau; phải kiểm tra overload, `null`, primitive boxing và các đối tượng có thể thay đổi.
-- **Kết quả/lỗi chỉ khả dụng ở nhánh tương ứng**. Around advice phải chuyển tiếp đúng theo hợp đồng để tránh biến đổi hành vi nghiệp vụ ngoài ý định.
-- Biến ràng buộc nên gắn với **mỗi lần advice chạy**, không dựa vào field dùng chung để lưu ngữ cảnh từng yêu cầu.
-- Binding không tự chứng thực dữ liệu, truyền dữ liệu qua luồng bất đồng bộ hay bảo đảm mọi đường gọi đều được weaving.
-- Khi thiết kế pointcut theo ngữ cảnh, hãy kiểm thử **đúng giá trị, đúng kiểu, đúng thời điểm, đúng số lần và đúng phạm vi**.
+- **Binding** exposes facts at a join point into named/typed variables used by advice; **pointcuts** decide which points are selected.
+- Common context facts include **arguments, `this`, `target`, metadata, return values, and exceptions**; not every AOP technology supports all of them.
+- **Declared types, runtime types, and argument positions** differ; verify overloads, `null`, primitive boxing, and mutable objects.
+- **Results/errors are available only on their respective branches**. Around advice must forward per contract to avoid altering business behavior unintentionally.
+- Bound variables should tie to **each individual advice execution**, avoiding shared fields for per-request context.
+- Binding does not automatically authenticate data, propagate data across async threads, or guarantee every call path is woven.
+- When designing contextual pointcuts, test **correct values, correct types, correct timing, correct counts, and correct scope**.

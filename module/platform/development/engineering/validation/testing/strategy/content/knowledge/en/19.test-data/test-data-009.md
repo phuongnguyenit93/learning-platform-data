@@ -1,275 +1,275 @@
-# Xác định quyền truy cập, trách nhiệm quản lý và giới hạn chia sẻ
+# Defining Access Permissions, Management Responsibilities, and Sharing Boundaries
 
-Dữ liệu kiểm thử thường đi qua nhiều vai trò và công cụ: người phân tích yêu cầu, lập trình viên, kỹ sư kiểm thử, nhóm vận hành, nhà cung cấp dịch vụ và hệ thống CI. Nếu không xác định rõ ai được xem, tạo, sửa, sao chép hoặc chia sẻ dữ liệu, nhóm có thể vô tình để lộ thông tin nhạy cảm, dùng dữ liệu sai mục đích hoặc làm mất khả năng truy nguyên.
+Test data frequently passes through many roles and tools: business analysts, developers, test engineers, operations teams, service providers, and CI systems. Without clearly defining who may view, create, edit, copy, or share data, teams can accidentally expose sensitive information, misuse data, or lose traceability.
 
-Quản lý dữ liệu kiểm thử vì vậy cần ba quyết định gắn với nhau: **ai được truy cập**, **ai chịu trách nhiệm quản lý**, và **dữ liệu được phép đi đâu, trong điều kiện nào**. Quyền truy cập phải phù hợp với công việc; trách nhiệm phải có chủ sở hữu rõ; giới hạn chia sẻ phải được xác định theo mức độ nhạy cảm, mục đích sử dụng, môi trường và yêu cầu của tổ chức.
+Test data management therefore requires three tightly linked decisions: **who gets access**, **who holds management responsibility**, and **where data is allowed to go under what conditions**. Access permissions must match job duties; responsibilities must have clear owners; sharing boundaries must be defined by sensitivity level, intended purpose, environment, and organizational requirements.
 
-## 1. Vì sao cần quản lý quyền và giới hạn chia sẻ?
+## 1. Why Manage Permissions and Sharing Boundaries?
 
-Dữ liệu kiểm thử có thể chứa hoặc suy ra thông tin về khách hàng, nhân viên, giao dịch, tài khoản, sức khỏe, vị trí, tài chính, cấu hình hệ thống hoặc hoạt động nội bộ. Ngay cả khi dữ liệu được sao chép sang môi trường thử nghiệm, nó vẫn có thể giữ nguyên giá trị nhạy cảm như dữ liệu ban đầu.
+Test data can contain or allow inference of information about customers, employees, transactions, accounts, health, location, finances, system configurations, or internal operations. Even when data is copied to a test environment, it can retain the same sensitivity as the original data.
 
-Rủi ro không chỉ đến từ việc một người không có quyền đọc dữ liệu. Một tài khoản hợp lệ nhưng có quyền quá rộng, một bản export được gửi qua kênh không được phép, hoặc một bộ dữ liệu tồn tại lâu sau khi dự án kết thúc đều có thể tạo ra sự cố.
+Risk does not come only from an unauthorized person reading data. A legitimate account with overly broad permissions, an export sent over an unapproved channel, or a dataset left lying around long after a project ends can all cause incidents.
 
-Quản lý quyền và chia sẻ tốt giúp:
+Good permission and sharing management helps:
 
-- Chỉ người cần dữ liệu để thực hiện nhiệm vụ mới được truy cập.
-- Giảm khả năng lộ dữ liệu qua bản sao, log, ảnh chụp màn hình, artifact hoặc công cụ bên ngoài.
-- Biết ai chịu trách nhiệm phê duyệt, cấp quyền, rà soát và thu hồi.
-- Duy trì tính toàn vẹn và khả năng truy nguyên của dữ liệu kiểm thử.
-- Đáp ứng yêu cầu bảo mật, quyền riêng tư, hợp đồng và chính sách lưu trữ.
-- Giảm thời gian điều tra khi có truy cập bất thường hoặc chia sẻ nhầm.
+- Ensure only people needing data for their duties can access it.
+- Reduce exposure risks via copies, logs, screenshots, artifacts, or external tools.
+- Clarify who is responsible for approving, provisioning, reviewing, and revoking access.
+- Maintain integrity and traceability of test data.
+- Meet security, privacy, contractual, and retention policy requirements.
+- Shorten investigation time when anomalous access or accidental sharing occurs.
 
-Nguyên tắc áp dụng cho cả dữ liệu tổng hợp, dữ liệu giả lập và dữ liệu được lấy từ production. Dữ liệu tổng hợp có thể ít nhạy cảm hơn, nhưng vẫn cần kiểm soát nếu chứa bí mật, thông tin nội bộ hoặc cấu trúc có thể tiết lộ thiết kế hệ thống.
+These principles apply to synthetic data, mock data, and production-derived data alike. Synthetic data may be less sensitive, yet still requires controls if it contains secrets, internal information, or structures revealing system design.
 
-## 2. Phân loại dữ liệu trước khi cấp quyền
+## 2. Classifying Data Before Granting Access
 
-Không thể xác định quyền truy cập hợp lý nếu chưa biết dữ liệu cần bảo vệ ở mức nào. Nhóm nên phân loại dữ liệu theo chính sách của tổ chức và xem xét nội dung, khả năng nhận diện, tác động nếu bị lộ, nghĩa vụ hợp đồng và mục đích sử dụng.
+Reasonable access permissions cannot be defined without knowing what level of protection data requires. Teams should classify data per organizational policy, considering content, identifiability, exposure impact, contractual obligations, and intended use.
 
-Một cách phân loại minh họa:
+An illustrative classification:
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý thường cần cân nhắc |
+| Data category | Example | Controls typically worth considering |
 | --- | --- | --- |
-| Công khai | Nội dung đã được phép công bố, dữ liệu demo công khai | Có thể chia sẻ rộng theo giấy phép và điều kiện sử dụng |
-| Nội bộ | Mã sản phẩm thử nghiệm, cấu hình không nhạy cảm, dữ liệu tổng hợp nội bộ | Chỉ chia sẻ trong tổ chức hoặc nhóm được phép |
-| Mật | Dữ liệu kinh doanh, báo cáo nội bộ, thông tin vận hành chưa công bố | Hạn chế theo vai trò và mục đích; kiểm soát export và lưu trữ |
-| Nhạy cảm cao | Thông tin cá nhân, dữ liệu tài chính, thông tin xác thực, dữ liệu sức khỏe hoặc bí mật thương mại quan trọng | Truy cập tối thiểu, phê duyệt rõ, bảo vệ tăng cường và theo dõi chặt |
+| Public | Content cleared for public release, public demo data | Can be shared broadly under license and usage terms |
+| Internal | Test product codes, non-sensitive configs, internal synthetic data | Share only within the organization or authorized groups |
+| Confidential | Business data, internal reports, unpublished operational info | Restrict by role and purpose; control exports and storage |
+| Highly sensitive | Personal info, financial data, credentials, health data, or critical trade secrets | Least-privilege access, explicit approval, enhanced protection, strict monitoring |
 
-Đây là ví dụ phân loại, không thay thế hệ thống phân loại chính thức của tổ chức. Nếu tổ chức có nhãn như Restricted, Confidential hoặc Internal, phải dùng đúng định nghĩa và quy trình tương ứng.
+This is an example classification and does not replace the organization's formal taxonomy. If the organization uses labels like Restricted, Confidential, or Internal, apply those exact definitions and processes.
 
-### Phân loại theo khả năng nhận diện
+### Classifying by Identifiability
 
-Với dữ liệu liên quan đến cá nhân, cần xem xét liệu một người có thể được nhận diện trực tiếp hoặc gián tiếp hay không:
+For data involving individuals, evaluate whether a person can be identified directly or indirectly:
 
-- **Dữ liệu nhận diện trực tiếp:** tên, số điện thoại, email, số định danh hoặc địa chỉ cụ thể.
-- **Dữ liệu có thể nhận diện gián tiếp:** tổ hợp ngày sinh, địa điểm, nghề nghiệp, thời điểm giao dịch hoặc thuộc tính hiếm.
-- **Dữ liệu giả danh (pseudonymized):** thông tin nhận diện được thay bằng mã hoặc giá trị thay thế, nhưng vẫn có thể liên kết lại nếu còn khóa hoặc bảng ánh xạ.
-- **Dữ liệu ẩn danh (anonymized):** đã xử lý để không thể nhận diện cá nhân bằng các phương tiện hợp lý trong bối cảnh sử dụng; cần đánh giá nguy cơ tái nhận diện chứ không chỉ xóa tên.
+- **Directly identifying data:** name, phone number, email, ID number, or specific street address.
+- **Indirectly identifying data:** combinations of date of birth, location, occupation, transaction timestamp, or rare attributes.
+- **Pseudonymized data:** identifying fields replaced with codes or surrogate values, yet still linkable if keys or mapping tables exist.
+- **Anonymized data:** processed so individuals cannot be identified by reasonable means in the usage context; requires re-identification risk assessment rather than merely deleting names.
 
-Giả danh hóa không đồng nghĩa với ẩn danh hóa. Nếu còn bảng ánh xạ hoặc có thể liên kết với dữ liệu khác, dữ liệu vẫn cần được bảo vệ theo mức phù hợp. Việc loại bỏ tên nhưng giữ ngày sinh, địa chỉ và lịch sử giao dịch chi tiết có thể vẫn cho phép nhận diện.
+Pseudonymization does not equal anonymization. If a mapping table remains or data can be linked with other datasets, it must still be protected at the appropriate level. Removing names while retaining full birthdates, addresses, and detailed transaction histories can still enable identification.
 
-### Phân loại toàn bộ bản sao và đầu ra
+### Classifying All Copies and Outputs
 
-Phân loại không chỉ áp dụng cho database nguồn. Cần xem cả:
+Classification does not apply only to source databases. Also review:
 
-- File CSV, JSON, dump database và bản backup.
-- Ảnh chụp màn hình, video kiểm thử và báo cáo lỗi.
-- Log, trace, request/response và dữ liệu telemetry.
-- Artifact do CI tạo ra, báo cáo coverage và file đính kèm.
-- Bản sao trên máy cá nhân, thư mục chia sẻ, chat hoặc công cụ cộng tác.
-- Dữ liệu trong môi trường sandbox, staging, demo và đào tạo.
+- CSV files, JSON files, database dumps, and backups.
+- Screenshots, test videos, and bug reports.
+- Logs, traces, requests/responses, and telemetry data.
+- CI-generated artifacts, coverage reports, and attachments.
+- Copies on personal machines, shared folders, chats, or collaboration tools.
+- Data in sandbox, staging, demo, and training environments.
 
-Nếu một artifact chứa dữ liệu nhạy cảm, nó phải được kiểm soát theo mức nhạy cảm đó dù được tạo tự động hoặc chỉ dùng tạm thời.
+If an artifact contains sensitive data, it must be controlled according to that sensitivity level even if automatically generated or used temporarily.
 
-## 3. Xác định mục đích và mức dữ liệu cần dùng
+## 3. Defining Purpose and Minimum Required Data Level
 
-Trước khi yêu cầu truy cập hoặc chia sẻ dữ liệu, hãy xác định mục đích cụ thể. Ví dụ: kiểm thử quy tắc tính phí, tái hiện lỗi, xác minh migration, kiểm tra phân quyền hoặc đánh giá hiệu năng.
+Before requesting access or sharing data, specify the exact purpose. For example: testing fee calculation rules, reproducing a bug, verifying a migration, testing authorization, or evaluating performance.
 
-Chỉ dùng các trường và số lượng bản ghi cần thiết cho mục đích đó. Đây là nguyên tắc tối thiểu hóa dữ liệu (data minimization). Nếu kiểm thử chỉ cần xác minh định dạng số tiền và trạng thái giao dịch, có thể dùng dữ liệu tổng hợp thay vì sao chép tên, địa chỉ và thông tin liên hệ của khách hàng.
+Use only the fields and record volumes needed for that purpose. This is the principle of data minimization. If a test only needs to verify amount formatting and transaction status, use synthetic data rather than copying customer names, addresses, and contact details.
 
-Các câu hỏi nên trả lời trước khi cấp quyền:
+Questions to answer before granting access:
 
-1. Mục đích kiểm thử cụ thể là gì?
-2. Dữ liệu nào hoặc trường nào là bắt buộc?
-3. Có thể dùng dữ liệu tổng hợp, giả lập, giả danh hoặc dữ liệu đã che thông tin không?
-4. Số lượng bản ghi và khoảng thời gian cần thiết là bao nhiêu?
-5. Ai cần truy cập và trong bao lâu?
-6. Dữ liệu sẽ được lưu ở đâu, qua công cụ nào và có được export không?
-7. Khi nào dữ liệu phải được xóa hoặc quyền phải được thu hồi?
+1. What is the specific test objective?
+2. Which datasets or fields are strictly required?
+3. Can synthetic, mock, pseudonymized, or masked data be used instead?
+4. What record count and timeframe are necessary?
+5. Who needs access and for how long?
+6. Where will data be stored, through which tools, and is export permitted?
+7. When must data be deleted or permissions revoked?
 
-Không nên yêu cầu quyền truy cập toàn bộ production chỉ vì việc lấy một tập dữ liệu nhỏ thuận tiện hơn. Mục đích càng cụ thể thì quyền và phạm vi dữ liệu càng dễ giới hạn.
+Do not request access to all of production merely because extracting a small subset is convenient. The more specific the purpose, the easier it is to bound permissions and data scope.
 
-## 4. Phân định vai trò và trách nhiệm quản lý
+## 4. Defining Management Roles and Responsibilities
 
-Quản lý dữ liệu cần phân biệt người quyết định mục đích, người quản lý nghiệp vụ, người vận hành kỹ thuật và người sử dụng dữ liệu. Tên vai trò có thể khác nhau giữa tổ chức, nhưng trách nhiệm không nên bị bỏ trống.
+Data governance must distinguish who decides the purpose, who manages business stewardship, who operates technical infrastructure, and who consumes data. Role titles may vary across organizations, but responsibilities must not be left unassigned.
 
-| Vai trò | Trách nhiệm chính | Ví dụ quyết định hoặc công việc |
+| Role | Key responsibilities | Example decisions or tasks |
 | --- | --- | --- |
-| Data owner / Chủ sở hữu dữ liệu | Chịu trách nhiệm về mục đích, mức phân loại, quyền sử dụng và quyết định chia sẻ | Phê duyệt mục đích dùng dữ liệu khách hàng cho một hoạt động kiểm thử |
-| Data steward / Người quản lý dữ liệu | Duy trì định nghĩa, chất lượng, nhãn, quy tắc sử dụng và vòng đời dữ liệu | Xác nhận trường nào cần che, bộ dữ liệu nào còn hiệu lực |
-| Data custodian / Đơn vị lưu giữ kỹ thuật | Bảo vệ hạ tầng, lưu trữ, sao lưu, quyền kỹ thuật và nhật ký | Cấp quyền database theo phê duyệt, cấu hình mã hóa và backup |
-| Người yêu cầu dữ liệu | Nêu mục đích, phạm vi, người dùng, thời hạn và biện pháp cần thiết | Tạo yêu cầu cấp dữ liệu kiểm thử cho một dự án |
-| Người phê duyệt | Xác nhận quyền và chia sẻ theo thẩm quyền | Phê duyệt truy cập dữ liệu nhạy cảm hoặc chia sẻ cho nhà cung cấp |
-| Người sử dụng dữ liệu | Dùng đúng mục đích, bảo vệ bản sao và báo cáo sự cố | Chỉ truy vấn các trường cần thiết, không tự gửi file ra ngoài |
-| Security / Privacy / Compliance | Tư vấn hoặc kiểm tra yêu cầu bảo mật, quyền riêng tư, hợp đồng và quy định | Đánh giá rủi ro chia sẻ dữ liệu với bên thứ ba |
+| Data owner | Accountable for purpose, classification level, usage rights, and sharing decisions | Approves using customer data for a specific testing activity |
+| Data steward | Maintains definitions, quality, labels, usage rules, and data lifecycle | Confirms which fields need masking and which datasets remain valid |
+| Data custodian | Protects infrastructure, storage, backups, technical permissions, and audit logs | Provisions database permissions per approval, configures encryption and backups |
+| Data requester | States purpose, scope, users, duration, and required safeguards | Submits a test data provisioning request for a project |
+| Approver | Confirms access and sharing per delegated authority | Approves sensitive data access or sharing with a vendor |
+| Data consumer | Uses data solely for approved purpose, protects copies, reports incidents | Queries only needed fields, never sends files outside authorized channels |
+| Security / Privacy / Compliance | Advises on or audits security, privacy, contractual, and regulatory requirements | Assesses third-party data-sharing risks |
 
-Một người có thể giữ nhiều vai trò ở nhóm nhỏ, nhưng phải xác định rõ ai có quyền quyết định và ai thực hiện. Người vận hành database không mặc nhiên là người có quyền phê duyệt mục đích sử dụng dữ liệu. Người kiểm thử có quyền đọc một bộ dữ liệu cũng không mặc nhiên có quyền chia sẻ bộ dữ liệu đó cho người khác.
+One person may wear multiple hats in smaller teams, yet decision authority versus execution duties must stay clear. Database administrators are not automatically authorized to approve data usage purposes. A tester permitted to read a dataset is not automatically permitted to share it with others.
 
-### Chủ sở hữu dữ liệu và chủ sở hữu hệ thống
+### Data Owner and System Owner
 
-Chủ sở hữu hệ thống chịu trách nhiệm về ứng dụng hoặc nền tảng; chủ sở hữu dữ liệu chịu trách nhiệm về việc sử dụng dữ liệu theo mục đích và quy tắc đã xác định. Hai vai trò có thể thuộc cùng một nhóm nhưng không nên giả định chúng luôn trùng nhau.
+The system owner is responsible for the application or platform; the data owner is responsible for using data according to defined purposes and rules. Both roles may sit in the same group, yet should not be assumed identical.
 
-Ví dụ, nhóm thanh toán sở hữu dịch vụ xử lý giao dịch nhưng dữ liệu khách hàng có thể do bộ phận dữ liệu hoặc nghiệp vụ khác quản lý. Muốn đưa một tập dữ liệu vào môi trường kiểm thử, nhóm cần đáp ứng cả yêu cầu kỹ thuật của hệ thống và thẩm quyền sử dụng dữ liệu.
+For example, the payments team owns the transaction service, while customer data may be governed by a separate data or business unit. Introducing a dataset into a test environment must satisfy both technical system requirements and data usage authority.
 
-## 5. Áp dụng nguyên tắc quyền tối thiểu
+## 5. Applying the Least-Privilege Principle
 
-Nguyên tắc quyền tối thiểu (least privilege) yêu cầu mỗi người, tài khoản dịch vụ hoặc công cụ chỉ có những quyền cần thiết để hoàn thành nhiệm vụ được giao, trong phạm vi và thời gian phù hợp.
+Least privilege requires that every user, service account, or tool holds only the permissions needed to complete assigned tasks, within an appropriate scope and timeframe.
 
-Quyền nên được giới hạn theo nhiều chiều:
+Permissions should be bounded across multiple dimensions:
 
-- **Đối tượng:** database, schema, bảng, bucket, file, topic hoặc tập dữ liệu cụ thể.
-- **Hành động:** đọc, tạo, sửa, xóa, export, chia sẻ hoặc quản trị.
-- **Phạm vi bản ghi/trường:** chỉ các bản ghi hoặc cột cần thiết.
-- **Môi trường:** development, test, staging hoặc production.
-- **Thời gian:** quyền thường trực theo vai trò hoặc quyền tạm thời có ngày hết hạn.
-- **Ngữ cảnh:** thiết bị, mạng, vị trí truy cập hoặc điều kiện xác thực theo chính sách.
+- **Object:** specific database, schema, table, bucket, file, topic, or dataset.
+- **Action:** read, create, edit, delete, export, share, or administer.
+- **Record/field scope:** only required rows or columns.
+- **Environment:** development, test, staging, or production.
+- **Duration:** standing role-based access or temporary access with expiration.
+- **Context:** managed device, network, access location, or authentication conditions per policy.
 
-Không nên cấp quyền quản trị nếu người dùng chỉ cần đọc dữ liệu kiểm thử. Tương tự, quyền đọc database không nhất thiết bao gồm quyền export toàn bộ dữ liệu hoặc tạo bản sao trên thiết bị cá nhân.
+Never grant admin rights if a user only needs to read test data. Likewise, database read access should not automatically include permission to export entire datasets or create copies on personal devices.
 
-### Role-based access control (RBAC)
+### Role-Based Access Control (RBAC)
 
-RBAC gán quyền cho vai trò, sau đó gán người dùng vào vai trò phù hợp. Ví dụ:
+RBAC assigns permissions to roles, then assigns users to appropriate roles. Examples:
 
-| Vai trò | Quyền minh họa |
+| Role | Illustrative permissions |
 | --- | --- |
-| Test data viewer | Đọc bộ dữ liệu tổng hợp đã được phê duyệt trong môi trường test |
-| Test data contributor | Tạo và cập nhật dữ liệu kiểm thử trong namespace được phân công |
-| Test data steward | Quản lý metadata, nhãn, chất lượng và vòng đời bộ dữ liệu |
-| Test environment operator | Quản lý cấu hình lưu trữ và cấp quyền kỹ thuật theo phê duyệt |
-| Data approver | Phê duyệt mục đích, phạm vi hoặc yêu cầu chia sẻ theo thẩm quyền |
+| Test data viewer | Read approved synthetic datasets in test environments |
+| Test data contributor | Create and update test data in assigned namespaces |
+| Test data steward | Manage dataset metadata, labels, quality, and lifecycle |
+| Test environment operator | Manage storage configs and provision technical permissions per approval |
+| Data approver | Approve purpose, scope, or sharing requests per authority |
 
-RBAC dễ quản lý khi trách nhiệm tương đối ổn định. Tuy nhiên, một vai trò quá rộng có thể cấp quyền vượt nhu cầu cho một dự án cụ thể.
+RBAC is straightforward to manage when responsibilities are relatively stable. However, overly broad roles can grant excessive permissions for a specific project.
 
-### Attribute-based access control (ABAC)
+### Attribute-Based Access Control (ABAC)
 
-ABAC quyết định quyền dựa trên thuộc tính của người dùng, dữ liệu, hành động và ngữ cảnh. Ví dụ, một kỹ sư kiểm thử có thể đọc bộ dữ liệu giả danh khi:
+ABAC determines permissions based on attributes of the user, data, action, and context. For example, a test engineer may read a pseudonymized dataset when:
 
-- Thuộc nhóm dự án được phê duyệt.
-- Truy cập từ thiết bị được quản lý.
-- Dùng môi trường test đã đăng ký.
-- Mục đích truy cập nằm trong thời hạn cho phép.
-- Bộ dữ liệu có nhãn phù hợp với vai trò.
+- Belonging to an approved project group.
+- Accessing from a managed device.
+- Using a registered test environment.
+- Access purpose falls within an active validity window.
+- Dataset label matches the role.
 
-RBAC và ABAC có thể được kết hợp. Dù dùng mô hình nào, quy tắc cần được kiểm tra ở nơi dữ liệu được truy cập; ẩn nút trên giao diện không thay thế kiểm soát ở API, database hoặc kho lưu trữ.
+RBAC and ABAC can be combined. Regardless of model, rules must be enforced where data is accessed; hiding UI buttons does not replace enforcement at APIs, databases, or storage repositories.
 
-## 6. Quản lý danh tính và tài khoản dịch vụ
+## 6. Managing Identities and Service Accounts
 
-Truy cập dữ liệu kiểm thử không chỉ do con người thực hiện. CI runner, test automation, migration job, script tạo dữ liệu và service account cũng có thể đọc hoặc ghi dữ liệu.
+Test data access is not performed by humans alone. CI runners, test automation, migration jobs, data generation scripts, and service accounts also read and write data.
 
-Các nguyên tắc cần áp dụng:
+Apply these principles:
 
-- Dùng danh tính riêng cho từng ứng dụng hoặc pipeline khi phù hợp, tránh dùng chung tài khoản cá nhân.
-- Không nhúng mật khẩu, token hoặc khóa truy cập trực tiếp vào mã nguồn, file test hoặc artifact.
-- Lưu bí mật trong secret manager hoặc cơ chế quản lý được tổ chức phê duyệt.
-- Cấp quyền theo đúng môi trường và tác vụ; tài khoản chạy test không nên có quyền production nếu không có nhu cầu và phê duyệt riêng.
-- Xoay vòng, thu hồi hoặc vô hiệu hóa thông tin xác thực khi hết hạn, thay đổi nhân sự hoặc nghi ngờ bị lộ.
-- Ghi nhận chủ sở hữu kỹ thuật và mục đích của từng service account.
+- Use dedicated identities per application or pipeline when appropriate, avoiding shared personal accounts.
+- Never embed passwords, tokens, or access keys directly into source code, test files, or artifacts.
+- Store secrets in a secret manager or organization-approved management mechanism.
+- Scope permissions strictly to environment and task; test-runner accounts must not hold production rights without separate justification and approval.
+- Rotate, revoke, or disable credentials on expiration, role changes, or suspected exposure.
+- Record technical owners and purposes for every service account.
 
-Tài khoản dùng chung làm giảm khả năng truy nguyên vì log khó xác định ai hoặc pipeline nào đã thực hiện hành động. Nếu không thể tránh tài khoản kỹ thuật dùng chung trong một thành phần cũ, cần có biện pháp bổ sung để liên kết mỗi hoạt động với job, người khởi chạy và thời điểm.
+Shared accounts erode traceability because logs cannot tell which person or pipeline performed an action. If legacy components make a shared technical account unavoidable, add compensating controls linking each activity to job, initiator, and timestamp.
 
-### Quyền tạm thời và quyền khẩn cấp
+### Temporary and Emergency Access
 
-Quyền tạm thời (just-in-time access) chỉ được cấp khi có nhu cầu cụ thể và tự hết hiệu lực hoặc được rà soát sau thời hạn. Quyền khẩn cấp cần có quy trình riêng: lý do, người phê duyệt, thời gian, phạm vi, giám sát và rà soát sau khi sử dụng.
+Just-in-time temporary access is granted only for specific needs and automatically expires or undergoes review afterward. Emergency access requires a dedicated workflow: justification, approver, duration, scope, monitoring, and post-use review.
 
-Không nên giữ quyền khẩn cấp thành quyền thường trực. Sau khi xử lý sự cố hoặc hoàn tất điều tra, cần thu hồi quyền tăng cường và xác nhận các bản sao dữ liệu được tạo trong quá trình đó đã được quản lý đúng.
+Never leave emergency privileges standing permanently. Once an incident or investigation concludes, revoke elevated access and verify any data copies created during the session are properly handled.
 
-## 7. Xác định giới hạn chia sẻ theo người nhận và kênh
+## 7. Defining Sharing Boundaries by Recipient and Channel
 
-Chia sẻ dữ liệu là việc làm cho người hoặc hệ thống khác có thể truy cập dữ liệu, dù bằng cách gửi file, cấp quyền thư mục, cung cấp API, tạo bản sao hay hiển thị trong công cụ. Mỗi hình thức đều cần được xem xét.
+Data sharing means making data accessible to another person or system—whether by sending files, granting folder access, exposing APIs, creating copies, or displaying data in tools. Every form requires review.
 
-### Chia sẻ nội bộ
+### Internal Sharing
 
-Chia sẻ trong cùng tổ chức vẫn phải theo mục đích và mức phân loại. Một nhóm phát triển không mặc nhiên được xem dữ liệu của mọi nhóm nghiệp vụ. Cần xác định:
+Sharing within the same organization still requires purpose and classification checks. One development team is not automatically permitted to view every business team's data. Verify:
 
-- Nhóm nhận có nhiệm vụ cần dữ liệu không?
-- Có thể chia sẻ một tập dữ liệu nhỏ hơn hoặc chỉ các trường cần thiết không?
-- Người nhận có môi trường lưu trữ và quyền truy cập phù hợp không?
-- Có thời hạn chia sẻ và người chịu trách nhiệm thu hồi không?
+- Does the receiving team have a task requiring the data?
+- Can a smaller subset or only required fields be shared?
+- Does the recipient have suitable storage and access controls?
+- Is there a sharing expiration date and someone responsible for revoking access?
 
-### Chia sẻ với nhà cung cấp hoặc bên thứ ba
+### Sharing with Vendors or Third Parties
 
-Trước khi chia sẻ ra ngoài tổ chức, cần xác minh thẩm quyền và điều kiện hợp đồng. Có thể phải đánh giá:
+Before sharing outside the organization, verify authority and contractual terms. Assessment may cover:
 
-- Mục đích xử lý và loại dữ liệu được phép chuyển.
-- Vai trò và trách nhiệm của bên nhận, bên xử lý và bên kiểm soát dữ liệu theo thỏa thuận áp dụng.
-- Địa điểm lưu trữ, khu vực xử lý và luồng chuyển dữ liệu.
-- Biện pháp bảo vệ, mã hóa, kiểm soát nhân sự và nhật ký truy cập.
-- Thời hạn lưu, cách xóa và xác nhận xóa khi kết thúc.
-- Quyền sử dụng tiếp, tạo bản sao hoặc chuyển tiếp cho nhà thầu phụ.
-- Cơ chế thông báo và phối hợp khi có sự cố.
+- Processing purpose and permitted data categories.
+- Roles and responsibilities of recipient, processor, and controller under applicable agreements.
+- Storage locations, processing regions, and data transfer flows.
+- Safeguards, encryption, personnel controls, and access logs.
+- Retention period, deletion methods, and deletion confirmation upon completion.
+- Rights to onward use, copy, or subcontract.
+- Incident notification and coordination mechanisms.
 
-Không gửi dữ liệu thật cho nhà cung cấp chỉ vì họ có thể hỗ trợ kiểm thử. Ưu tiên dữ liệu tổng hợp hoặc dữ liệu đã được xử lý phù hợp. Nếu vẫn cần dữ liệu nhạy cảm, phải có căn cứ, phê duyệt và biện pháp bảo vệ theo chính sách và yêu cầu pháp lý/hợp đồng liên quan.
+Never send real data to a vendor merely because they are helping with testing. Prefer synthetic or appropriately processed data. If sensitive data remains necessary, obtain formal justification, approvals, and safeguards matching policies and legal/contractual obligations.
 
-### Chia sẻ qua công cụ và kênh
+### Sharing via Tools and Channels
 
-Trước khi đưa dữ liệu vào chat, email, hệ thống ticket, kho mã, dịch vụ lưu trữ, công cụ phân tích hoặc nền tảng AI, hãy xác định công cụ đó được phép xử lý loại dữ liệu nào.
+Before placing data into chat, email, ticketing systems, code repositories, cloud storage, analytics tools, or AI platforms, confirm what data classifications that tool is approved to handle.
 
-Không mặc định rằng:
+Never assume that:
 
-- Kênh chat nội bộ có thể nhận mọi loại dữ liệu.
-- Ticket lỗi có thể đính kèm dump database hoặc token.
-- Kho mã riêng tư là nơi phù hợp để lưu file dữ liệu khách hàng.
-- Dịch vụ chia sẻ file có liên kết riêng tư sẽ tự động đáp ứng chính sách.
-- Ảnh chụp màn hình không chứa dữ liệu nhạy cảm chỉ vì đã che tên.
+- Internal chat channels can safely accept any data type.
+- Bug tickets can carry database dumps or tokens attached.
+- Private code repositories are suitable places to commit customer data files.
+- File-sharing links labeled "private" automatically satisfy policy.
+- Screenshots contain no sensitive data merely because names were blurred.
 
-Nếu cần chia sẻ để tái hiện lỗi, hãy tạo bản ghi tối thiểu, che thông tin nhận diện, loại bỏ bí mật và dùng kênh được phê duyệt. Chỉ cấp quyền cho người nhận cần thiết và đặt thời hạn liên kết hoặc quyền truy cập khi công cụ hỗ trợ.
+When sharing to reproduce bugs, construct minimal records, mask identifying details, strip secrets, and use approved channels. Grant access only to required recipients and set link or access expirations whenever supported.
 
-## 8. Giới hạn chia sẻ giữa các môi trường
+## 8. Sharing Boundaries Across Environments
 
-Môi trường development, test, staging và production có mục đích, quyền và mức độ bảo vệ khác nhau. Không nên sao chép dữ liệu giữa các môi trường mà không xem xét mục đích và biện pháp bảo vệ.
+Development, test, staging, and production environments have distinct purposes, permissions, and protection levels. Do not copy data across environments without evaluating purpose and safeguards.
 
-| Môi trường | Mục đích thường gặp | Quy tắc dữ liệu cần chú ý |
+| Environment | Common purpose | Data rules to watch |
 | --- | --- | --- |
-| Development | Phát triển và gỡ lỗi | Ưu tiên dữ liệu tổng hợp/giả lập; tránh dữ liệu nhạy cảm production trên máy cá nhân |
-| Test/QA | Kiểm thử chức năng, tích hợp và hồi quy | Dùng bộ dữ liệu được phê duyệt, có thể reset và giới hạn quyền theo dự án |
-| Staging | Xác minh gần điều kiện phát hành | Bảo vệ tương đương mức rủi ro của dữ liệu và cấu hình; không xem staging là môi trường công khai |
-| Production | Phục vụ người dùng thật | Quyền chặt chẽ, truy cập có lý do, giám sát và quy trình riêng; không dùng làm nơi thử nghiệm tùy tiện |
+| Development | Development and debugging | Prefer synthetic/mock data; avoid sensitive production data on personal machines |
+| Test / QA | Functional, integration, and regression testing | Use approved datasets, resettable and project-scoped permissions |
+| Staging | Pre-release verification under near-release conditions | Protect commensurate with data and config risk; do not treat staging as public |
+| Production | Serving real users | Strict permissions, justified access, monitoring, dedicated processes; never use arbitrarily for testing |
 
-Staging gần production về cấu hình không có nghĩa cần sao chép toàn bộ dữ liệu production. Có thể dùng dữ liệu tổng hợp với phân bố và kích thước tương đương. Nếu cần một bản sao đã xử lý, phải xác định phương pháp, người phê duyệt, vùng lưu trữ, thời hạn và cách xác minh việc xử lý.
+Staging being close to production in configuration does not mean copying all production data is required. Use synthetic data with matching distributions and sizes. If a processed copy is required, define the method, approver, storage zone, retention period, and processing verification steps.
 
-### Ngăn dữ liệu kiểm thử quay lại production
+### Preventing Test Data from Entering Production
 
-Dữ liệu tổng hợp hoặc tài khoản thử không nên được nhập nhầm vào hệ thống thật. Có thể dùng:
+Synthetic data or test accounts must never accidentally enter real systems. Use:
 
-- Tách biệt tài khoản, khóa, endpoint và network giữa môi trường.
-- Nhãn hoặc namespace rõ ràng cho dữ liệu thử.
-- Kiểm tra cấu hình trước khi chạy migration hoặc job ghi dữ liệu.
-- Chặn các giao dịch thử tới nhà cung cấp thật.
-- Quy tắc dọn dẹp dữ liệu test và kiểm tra trước khi import.
+- Separate accounts, keys, endpoints, and networks across environments.
+- Clear labels or namespaces for test data.
+- Configuration checks prior to running migrations or data-writing jobs.
+- Blocking test transactions from reaching real external providers.
+- Test data cleanup rules and pre-import validation checks.
 
-Đặc biệt, các tài khoản thử nghiệm không nên có quyền thực hiện giao dịch thật hoặc gửi thông báo tới người dùng thật nếu không có kiểm soát riêng.
+In particular, test accounts must not have rights to execute real transactions or send notifications to real users unless separately controlled.
 
-## 9. Chọn phương pháp tạo dữ liệu an toàn
+## 9. Choosing Safe Data Generation Methods
 
-Giới hạn chia sẻ có thể được giảm bằng cách chọn phương pháp dữ liệu phù hợp:
+Sharing boundaries can be eased by choosing the right data method:
 
-- **Dữ liệu tổng hợp (synthetic data):** tạo mới theo quy tắc và phân bố cần thiết. Có thể mô phỏng trường hợp biên, dữ liệu hiếm và tải lớn mà không sao chép bản ghi cá nhân.
-- **Che dữ liệu (masking):** thay đổi hoặc ẩn các trường nhạy cảm. Cần kiểm tra các trường liên kết và tổ hợp thuộc tính để tránh tái nhận diện.
-- **Giả danh hóa (pseudonymization):** thay định danh trực tiếp bằng mã hoặc token. Nếu có bảng ánh xạ, bảng đó phải được bảo vệ riêng.
-- **Tokenization:** thay dữ liệu nhạy cảm bằng token không mang ý nghĩa trực tiếp; hệ thống giữ token-vault hoặc cơ chế ánh xạ cần kiểm soát chặt.
-- **Lấy mẫu có kiểm soát:** chọn một phần dữ liệu với mục đích rõ và loại bỏ trường không cần thiết; lấy mẫu không tự làm dữ liệu trở nên an toàn.
+- **Synthetic data:** newly generated per needed rules and distributions. Can simulate boundary values, rare cases, and high load without copying personal records.
+- **Data masking:** altering or hiding sensitive fields. Check linked fields and attribute combinations to prevent re-identification.
+- **Pseudonymization:** replacing direct identifiers with codes or tokens. If a mapping table exists, protect that table separately.
+- **Tokenization:** replacing sensitive values with meaningless tokens; systems holding token vaults or mapping mechanisms need strict controls.
+- **Controlled sampling:** selecting a subset with a clear purpose and stripping unnecessary fields; sampling alone does not make data safe.
 
-Không có phương pháp nào tự động phù hợp cho mọi trường hợp. Dữ liệu giả lập có thể không đại diện phân bố thực; dữ liệu đã mask có thể vẫn tái nhận diện; token có thể bị lộ nếu mapping không được bảo vệ. Cần đánh giá phương pháp theo rủi ro và kiểm thử chất lượng dữ liệu sau xử lý.
+No method is automatically suitable for every situation. Mock data may miss real distributions; masked data may still allow re-identification; tokens may be compromised if mappings are unprotected. Assess methods by risk and validate data quality post-processing.
 
-### Kiểm tra dữ liệu sau xử lý
+### Checking Data After Processing
 
-Trước khi chia sẻ bộ dữ liệu đã xử lý, hãy xác minh:
+Before sharing a processed dataset, verify:
 
-- Trường nhận diện trực tiếp đã được loại bỏ hoặc thay thế theo yêu cầu.
-- Tổ hợp trường có thể nhận diện gián tiếp đã được đánh giá.
-- Giá trị bí mật như token, mật khẩu, khóa API và thông tin xác thực đã bị loại bỏ.
-- Quan hệ tham chiếu và tính nhất quán cần thiết cho kiểm thử vẫn được duy trì.
-- Phân bố, biên, giá trị null và trạng thái cần thiết vẫn đại diện cho mục tiêu.
-- Không còn dữ liệu nhạy cảm trong metadata, comment, log hoặc tên file.
-- Có thể truy nguyên phiên bản dữ liệu, phương pháp xử lý và người phê duyệt.
+- Direct identifiers have been removed or replaced per requirements.
+- Potentially indirectly identifying field combinations have been evaluated.
+- Secrets such as tokens, passwords, API keys, and credentials have been removed.
+- Referential integrity and consistency needed for testing are preserved.
+- Distributions, boundaries, null values, and states remain representative of the objective.
+- No sensitive data remains in metadata, comments, logs, or filenames.
+- Dataset version, processing method, and approver are traceable.
 
-Không nên chỉ dựa vào tên file “masked” hoặc “anonymized” để kết luận dữ liệu an toàn. Cần có bước kiểm tra và ghi nhận kết quả.
+Do not rely merely on filenames like "masked" or "anonymized" to conclude data is safe. Run verification checks and record outcomes.
 
-## 10. Quy trình yêu cầu và phê duyệt truy cập
+## 10. Access Request and Approval Workflow
 
-Một quy trình rõ ràng giúp cấp quyền đúng và tránh xử lý yêu cầu qua tin nhắn không lưu vết.
+A clear workflow ensures proper provisioning and avoids ad-hoc requests via untraceable chat messages.
 
-1. **Gửi yêu cầu:** người yêu cầu nêu mục đích, dự án, bộ dữ liệu, trường cần dùng, hành động, người truy cập, môi trường và thời hạn.
-2. **Xác định phân loại:** data steward hoặc người được giao xác nhận nhãn, mức nhạy cảm và hạn chế áp dụng.
-3. **Đánh giá phương án:** xem có thể dùng dữ liệu tổng hợp, giả lập, mask hoặc tập dữ liệu nhỏ hơn không.
-4. **Xin phê duyệt:** chủ sở hữu dữ liệu và các vai trò liên quan phê duyệt theo mức rủi ro và quy định.
-5. **Cấp quyền:** custodian hoặc quản trị viên áp dụng đúng quyền, phạm vi và thời hạn đã duyệt.
-6. **Thông báo điều kiện sử dụng:** người nhận biết nơi lưu, kênh chia sẻ, hạn, hành động bị cấm và cách báo sự cố.
-7. **Theo dõi và rà soát:** kiểm tra quyền còn cần thiết, hoạt động bất thường và thay đổi mục đích.
-8. **Thu hồi và kết thúc:** gỡ quyền, xóa hoặc lưu trữ theo chính sách, xác nhận các bản sao đã được xử lý.
+1. **Submit request:** requester states purpose, project, dataset, needed fields, actions, accessors, environment, and duration.
+2. **Confirm classification:** data steward or delegate confirms label, sensitivity level, and applicable restrictions.
+3. **Evaluate alternatives:** check if synthetic, mock, masked, or smaller datasets suffice.
+4. **Obtain approval:** data owner and relevant stakeholders approve per risk level and policy.
+5. **Provision access:** custodian or admin applies exact approved permissions, scope, and expiry.
+6. **Communicate usage terms:** recipients learn storage rules, sharing channels, expiration, prohibited actions, and incident reporting.
+7. **Monitor and review:** check ongoing need, unusual activity, and purpose changes.
+8. **Revoke and close:** remove permissions, delete or archive per policy, confirm all copies were handled.
 
-Không nên cấp quyền trước rồi mới xin phê duyệt sau, trừ quy trình khẩn cấp đã được tổ chức quy định. Nếu yêu cầu thay đổi mục đích, người nhận, dữ liệu hoặc thời hạn, cần đánh giá lại thay vì coi phê duyệt cũ tự động bao phủ.
+Never provision access first and ask for approval later, except under formally defined emergency procedures. If purpose, recipients, data scope, or duration changes, re-evaluate rather than assuming old approval carries over.
 
-### Mẫu yêu cầu truy cập
+### Access Request Template
 
 ```text
 REQUEST-ID: TDATA-REQ-024
@@ -289,197 +289,197 @@ IMPLEMENTER: Test environment custodian
 REVIEW DATE: 2027-08-12
 ```
 
-Mẫu trên chỉ minh họa cách mô tả yêu cầu. Thông tin và vai trò thực tế cần tuân theo quy trình của tổ chức.
+This template illustrates how to specify a request. Actual fields and roles should align with organizational workflows.
 
-## 11. Bảo vệ dữ liệu khi lưu trữ và truyền
+## 11. Protecting Data at Rest and in Transit
 
-Quyền truy cập là một lớp kiểm soát; dữ liệu cũng cần được bảo vệ khi lưu và truyền.
+Access control is one layer; data must also be protected at rest and in transit.
 
-### Khi lưu trữ
+### At Rest
 
-- Lưu dữ liệu ở kho, database hoặc bucket được tổ chức phê duyệt.
-- Áp dụng mã hóa khi lưu theo phân loại và chính sách.
-- Giới hạn quyền đọc, ghi, xóa và quản trị riêng biệt khi phù hợp.
-- Không lưu bản sao dữ liệu nhạy cảm trên máy cá nhân hoặc thiết bị không được quản lý.
-- Quản lý backup, snapshot và bản sao tạm theo cùng quy tắc phân loại.
-- Tách bí mật và khóa mã hóa khỏi dữ liệu được bảo vệ.
+- Store data in organization-approved repositories, databases, or buckets.
+- Apply encryption at rest per classification and policy.
+- Separate read, write, delete, and admin permissions where appropriate.
+- Never store copies of sensitive data on personal machines or unmanaged devices.
+- Govern backups, snapshots, and temporary copies under the same classification rules.
+- Separate secrets and encryption keys from protected data.
 
-### Khi truyền
+### In Transit
 
-- Dùng giao thức và kênh truyền được phê duyệt, có bảo vệ phù hợp.
-- Xác minh người nhận và quyền của họ trước khi gửi.
-- Không đưa dữ liệu nhạy cảm vào URL, query string, log hoặc tên file.
-- Hạn chế tải xuống; nếu bắt buộc, bảo vệ file và đặt thời hạn xóa.
-- Tránh gửi mật khẩu hoặc khóa giải mã qua cùng kênh với file dữ liệu.
-- Ghi nhận việc chia sẻ theo quy trình, nhất là với dữ liệu mật hoặc bên thứ ba.
+- Use approved, properly secured protocols and transmission channels.
+- Verify recipients and their permissions before sending.
+- Never place sensitive data in URLs, query strings, logs, or filenames.
+- Restrict downloads; if unavoidable, protect files and set deletion deadlines.
+- Avoid sending passwords or decryption keys over the same channel as data files.
+- Log sharing activities per workflow, especially for confidential data or third parties.
 
-### Artifact và log của kiểm thử
+### Test Artifacts and Logs
 
-Pipeline có thể tạo log, screenshot, video, báo cáo và file dump khi thất bại. Cần cấu hình để:
+Pipelines can produce logs, screenshots, videos, reports, and crash dumps on failure. Configure them to:
 
-- Che hoặc loại bỏ token, cookie, header xác thực và trường dữ liệu nhạy cảm.
-- Hạn chế quyền truy cập artifact theo nhóm dự án.
-- Đặt thời gian lưu phù hợp với nhu cầu điều tra và chính sách.
-- Không đính kèm toàn bộ request/response nếu chỉ cần một phần để tái hiện.
-- Kiểm tra artifact trước khi chia sẻ cho nhà cung cấp hoặc đính kèm vào ticket.
+- Mask or strip tokens, cookies, auth headers, and sensitive fields.
+- Restrict artifact access to the project group.
+- Set retention periods matching investigation needs and policy.
+- Avoid attaching full requests/responses when only a subset is needed to reproduce.
+- Inspect artifacts before sharing with vendors or attaching to tickets.
 
-Ví dụ, khi báo lỗi thanh toán, nhóm thường chỉ cần mã giao dịch giả lập, số tiền, tiền tệ, trạng thái và dấu thời gian. Không cần đính kèm thông tin thẻ, token truy cập hoặc thông tin liên hệ thật.
+For example, when reporting a payment defect, teams usually only need a mock transaction ID, amount, currency, status, and timestamp. There is no need to attach card numbers, access tokens, or real contact info.
 
-## 12. Nhật ký truy cập và rà soát quyền
+## 12. Access Logging and Permission Reviews
 
-Nhật ký giúp biết ai hoặc hệ thống nào đã truy cập dữ liệu, thực hiện hành động gì và vào thời điểm nào. Với dữ liệu nhạy cảm, cần ghi nhận phù hợp:
+Logs show who or which system accessed data, what action they took, and when. For sensitive data, record appropriately:
 
-- Danh tính người dùng hoặc service account.
-- Bộ dữ liệu, kho, bảng hoặc tài nguyên được truy cập.
-- Hành động như đọc, sửa, xóa, export hoặc thay đổi quyền.
-- Thời điểm, nguồn truy cập và môi trường.
-- Mã yêu cầu hoặc mục đích khi chính sách yêu cầu.
-- Kết quả thành công/thất bại và dấu hiệu bất thường.
+- User or service account identity.
+- Dataset, store, table, or resource accessed.
+- Action taken, such as read, edit, delete, export, or permission change.
+- Timestamp, access source, and environment.
+- Request ID or purpose when policy requires.
+- Success/failure outcome and anomalous indicators.
 
-Log phải được bảo vệ để người không có thẩm quyền không thể sửa hoặc xóa dấu vết. Không ghi nội dung nhạy cảm vào log chỉ để có thể theo dõi truy cập; nên ghi metadata đủ để điều tra.
+Logs must be protected so unauthorized users cannot alter or delete audit trails. Never log sensitive data content merely to track access; log metadata sufficient for investigation.
 
-### Rà soát định kỳ
+### Periodic Reviews
 
-Quyền đã cấp có thể trở nên không cần thiết khi dự án kết thúc, nhân sự chuyển nhóm hoặc mục đích thay đổi. Cần rà soát:
+Granted permissions can become unnecessary when projects wrap up, staff transfer teams, or purposes change. Review:
 
-- Thành viên còn thuộc dự án hoặc vai trò không?
-- Quyền có rộng hơn nhiệm vụ hiện tại không?
-- Quyền tạm thời đã hết hạn chưa?
-- Service account nào không còn được dùng?
-- Có hoạt động export hoặc truy cập bất thường không?
-- Bộ dữ liệu nào đã hết mục đích sử dụng?
+- Do members still belong to the project or role?
+- Are permissions broader than current duties require?
+- Have temporary permissions expired?
+- Are any service accounts unused?
+- Is there unusual export or access activity?
+- Have any datasets reached the end of their useful purpose?
 
-Tần suất rà soát cần dựa trên mức nhạy cảm và rủi ro. Quyền với dữ liệu nhạy cảm cao cần được xem xét thường xuyên hơn quyền đọc dữ liệu tổng hợp công khai trong nội bộ.
+Review frequency should match sensitivity and risk. Permissions on highly sensitive data require more frequent review than read access to internal general synthetic data.
 
-## 13. Quản lý vòng đời, thời hạn và xóa dữ liệu
+## 13. Managing Lifecycle, Retention, and Data Deletion
 
-Dữ liệu kiểm thử không nên được lưu vô thời hạn chỉ vì có thể hữu ích trong tương lai. Cần xác định vòng đời:
+Test data should not be retained indefinitely just in case it proves useful later. Define a lifecycle:
 
-1. **Tạo hoặc tiếp nhận:** ghi nguồn, mục đích, phân loại, phiên bản và chủ sở hữu.
-2. **Sử dụng:** áp dụng quyền, môi trường, giới hạn chia sẻ và thời hạn.
-3. **Rà soát:** xác nhận dữ liệu còn cần thiết, đúng chất lượng và đúng mục đích.
-4. **Lưu trữ:** nếu cần giữ bằng chứng, áp dụng quyền và thời hạn lưu phù hợp.
-5. **Xóa hoặc hủy:** xóa dữ liệu hoạt động và xử lý bản sao, backup hoặc cache theo chính sách.
-6. **Xác nhận kết thúc:** ghi nhận ai thực hiện, thời điểm, phạm vi và ngoại lệ nếu có.
+1. **Create or ingest:** record origin, purpose, classification, version, and owner.
+2. **Use:** enforce permissions, environments, sharing limits, and deadlines.
+3. **Review:** confirm data remains needed, accurate, and aligned with purpose.
+4. **Archive:** if evidence retention is required, apply appropriate permissions and retention limits.
+5. **Delete or destroy:** delete active data and handle copies, backups, or caches per policy.
+6. **Confirm closure:** record executor, timestamp, scope, and any exceptions.
 
-Thời hạn lưu có thể phụ thuộc vào mục đích kiểm thử, yêu cầu audit, hợp đồng, quy định và chính sách nội bộ. Không nên tự đặt một thời hạn chung cho mọi bộ dữ liệu.
+Retention periods depend on test objectives, audit requirements, contracts, regulations, and internal policies. Do not set one uniform retention window for every dataset.
 
-### Xóa dữ liệu và bản sao
+### Deleting Data and Copies
 
-Khi hết mục đích, cần xem xét mọi nơi dữ liệu có thể tồn tại:
+When purpose ends, check everywhere data may reside:
 
-- Database và schema test.
-- File export, thư mục dùng chung và máy trạm.
-- Artifact CI, báo cáo lỗi, screenshot và video.
-- Cache, queue, dead-letter queue và object storage.
-- Snapshot, backup và bản sao phục hồi.
-- Bản sao do nhà cung cấp hoặc nhóm khác tạo.
+- Test databases and schemas.
+- Export files, shared folders, and workstations.
+- CI artifacts, bug reports, screenshots, and videos.
+- Caches, queues, dead-letter queues, and object storage.
+- Snapshots, backups, and recovery copies.
+- Copies held by vendors or other teams.
 
-Backup có thể có chu kỳ lưu và cơ chế xóa khác dữ liệu hoạt động. Nếu không thể xóa ngay khỏi backup, cần bảo đảm backup được bảo vệ, không được dùng lại ngoài mục đích phục hồi và sẽ hết hạn theo lịch đã xác định. Phải ghi rõ ngoại lệ và biện pháp kiểm soát.
+Backups may have retention cycles and deletion mechanisms differing from active data. If backups cannot be purged immediately, ensure backups are protected, never reused outside disaster recovery, and expire on a defined schedule. Document exceptions and controls clearly.
 
-## 14. Thu hồi quyền và xử lý sự cố chia sẻ
+## 14. Revoking Access and Handling Sharing Incidents
 
-Quyền cần được thu hồi khi:
+Permissions must be revoked when:
 
-- Người dùng rời dự án, chuyển vai trò hoặc không còn nhiệm vụ.
-- Hết thời hạn phê duyệt.
-- Mục đích sử dụng kết thúc hoặc thay đổi.
-- Có nghi ngờ tài khoản, thiết bị hoặc thông tin xác thực bị xâm phạm.
-- Phát hiện dữ liệu được chia sẻ sai người hoặc sai kênh.
+- Users leave the project, change roles, or no longer require access.
+- Approval period expires.
+- Intended purpose concludes or changes.
+- Account, device, or credential compromise is suspected.
+- Data is discovered shared with the wrong person or channel.
 
-Khi nghi ngờ chia sẻ nhầm hoặc truy cập trái phép, cần:
+When accidental sharing or unauthorized access is suspected:
 
-1. Báo ngay theo quy trình sự cố của tổ chức.
-2. Hạn chế tiếp tục truy cập hoặc chia sẻ; thu hồi liên kết, token hoặc quyền khi được phép.
-3. Giữ lại bằng chứng cần thiết như thời điểm, người nhận, loại dữ liệu và kênh chia sẻ; không tự ý xóa log điều tra.
-4. Xác định dữ liệu nào bị ảnh hưởng, ai có thể đã truy cập và bản sao có thể tồn tại ở đâu.
-5. Phối hợp với Security, Privacy, Legal hoặc nhóm chịu trách nhiệm để đánh giá nghĩa vụ thông báo và xử lý.
-6. Xác nhận biện pháp khắc phục, xóa bản sao theo hướng dẫn và ghi nhận bài học.
+1. Report immediately per organizational incident procedures.
+2. Restrict further access or sharing; revoke links, tokens, or permissions where authorized.
+3. Preserve necessary evidence such as timestamp, recipients, data types, and sharing channel; never delete investigation logs on your own.
+4. Determine which data was affected, who may have accessed it, and where copies may exist.
+5. Coordinate with Security, Privacy, Legal, or accountable teams to assess notification and remediation obligations.
+6. Verify corrective actions, delete copies per guidance, and document lessons learned.
 
-Không tự gửi thêm dữ liệu để giải thích sự cố. Việc thông báo cho người nhận, cơ quan hoặc bên liên quan phải theo quy trình và thẩm quyền của tổ chức.
+Do not send additional data to explain an incident. Notifying recipients, regulators, or external stakeholders must follow organizational procedures and authority.
 
-## 15. Ví dụ: chia sẻ dữ liệu kiểm thử cho nhóm tích hợp thanh toán
+## 15. Example: Sharing Test Data for a Payment Integration Team
 
-Giả sử nhóm QA cần tái hiện lỗi ánh xạ trạng thái thanh toán giữa Checkout Service và một nhà cung cấp. Báo cáo lỗi ban đầu có một số request/response từ môi trường thật, chứa mã giao dịch, thời gian, số tiền và thông tin nhận diện khách hàng.
+Suppose QA needs to reproduce a payment status mapping bug between Checkout Service and a provider. The initial bug report contains several real-environment requests/responses carrying transaction IDs, timestamps, amounts, and customer identifiers.
 
-Nhóm không nên gửi nguyên file log cho tất cả thành viên hoặc nhà cung cấp. Có thể xử lý theo trình tự:
+The team must not forward raw log files to every team member or the provider. Proceed in order:
 
-1. Xác định mục tiêu: tái hiện ánh xạ trạng thái và xử lý timeout.
-2. Liệt kê trường cần thiết: mã giao dịch giả, số tiền, tiền tệ, trạng thái, mã phản hồi và dấu thời gian.
-3. Loại bỏ tên, email, số điện thoại, địa chỉ, token, cookie, thông tin thẻ và header xác thực.
-4. Tạo bộ dữ liệu tổng hợp giữ lại các trạng thái quan trọng như `PENDING`, `APPROVED`, `DECLINED` và `UNKNOWN`.
-5. Data steward kiểm tra dữ liệu sau xử lý và xác nhận không còn trường nhận diện hoặc bí mật.
-6. Chủ sở hữu dữ liệu phê duyệt mục đích, nhóm nhận và thời hạn nếu cần chia sẻ ngoài nhóm.
-7. Custodian lưu dữ liệu trong kho test được phê duyệt và cấp quyền đọc cho nhóm QA, quyền ghi cho pipeline riêng.
-8. Kết quả kiểm thử được lưu dưới dạng artifact đã lọc, có quyền truy cập giới hạn và thời hạn lưu.
-9. Khi điều tra hoàn tất, thu hồi quyền chia sẻ và xóa bản sao theo chính sách; giữ lại báo cáo đã loại bỏ dữ liệu nhạy cảm nếu cần.
+1. Define objective: reproduce status mapping and timeout handling.
+2. List required fields: fake transaction ID, amount, currency, status, response code, and timestamp.
+3. Strip names, emails, phone numbers, addresses, tokens, cookies, card details, and auth headers.
+4. Create a synthetic dataset retaining critical states like `PENDING`, `APPROVED`, `DECLINED`, and `UNKNOWN`.
+5. Data steward inspects processed data and confirms zero identifiers or secrets remain.
+6. Data owner approves purpose, recipients, and duration if external sharing is needed.
+7. Custodian stores data in an approved test store and grants read access to QA and write access to a dedicated pipeline.
+8. Test results are saved as sanitized artifacts with restricted access and a retention period.
+9. Once investigation ends, revoke sharing permissions and delete copies per policy; retain a sanitized report if needed.
 
-Trong ví dụ này, nhóm vẫn có đủ thông tin để kiểm tra quy tắc trạng thái và lỗi timeout. Nếu cần xác minh một hành vi chỉ tái hiện với dữ liệu thật, phải có đánh giá riêng về căn cứ, phạm vi, quyền và biện pháp bảo vệ; không mở rộng chia sẻ chỉ vì một bộ dữ liệu tổng hợp chưa tái hiện được lỗi.
+In this example, the team still has enough information to verify status rules and timeouts. If verifying a behavior that only reproduces with real data becomes strictly necessary, conduct a separate review of justification, scope, permissions, and safeguards rather than expanding sharing merely because one synthetic set failed to trigger the bug.
 
-## 16. Mẫu ma trận quyền truy cập và chia sẻ
+## 16. Access and Sharing Permission Matrix Template
 
-Có thể dùng ma trận để rà soát quyền trước khi cấp hoặc chia sẻ dữ liệu:
+A matrix helps review permissions prior to provisioning or sharing data:
 
-| Vai trò/nhóm | Dữ liệu tổng hợp test | Dữ liệu giả danh nhạy cảm | Dữ liệu production | Export/chia sẻ ngoài |
+| Role / group | Synthetic test data | Sensitive pseudonymized data | Production data | External export / sharing |
 | --- | --- | --- | --- | --- |
-| Kỹ sư kiểm thử thuộc dự án | Đọc/ghi trong namespace được giao | Đọc khi có phê duyệt và thời hạn | Không mặc định; cần quy trình riêng | Không mặc định; cần phê duyệt riêng |
-| Lập trình viên thuộc dự án | Đọc/ghi theo nhiệm vụ | Chỉ trường/phạm vi cần thiết khi được duyệt | Không mặc định | Không mặc định |
-| Data steward | Quản lý metadata và chất lượng | Quản lý theo nhiệm vụ và chính sách | Theo thẩm quyền dữ liệu | Đánh giá và phối hợp phê duyệt |
-| Custodian | Cấp quyền và vận hành kho | Cấp quyền kỹ thuật theo phê duyệt | Theo quy trình production | Không tự quyết định mục đích chia sẻ |
-| Nhà cung cấp | Chỉ khi hợp đồng và phê duyệt cho phép | Chỉ khi có căn cứ, phê duyệt và biện pháp phù hợp | Không mặc định | Theo hợp đồng và phê duyệt cụ thể |
+| Project test engineers | Read/write in assigned namespace | Read with approval and expiry | Not by default; requires separate process | Not by default; requires separate approval |
+| Project developers | Read/write per task | Only required fields/scope when approved | Not by default | Not by default |
+| Data steward | Manages metadata and quality | Manages per duties and policy | Per data authority | Evaluates and coordinates approval |
+| Custodian | Provisions permissions and operates store | Technical provisioning per approval | Per production workflow | Does not independently decide sharing purpose |
+| Vendor | Only when contract and approval permit | Only with justification, approval, and safeguards | Not by default | Per contract and specific approval |
 
-Đây là ma trận minh họa. Quyền thực tế phải dựa trên phân loại dữ liệu, vai trò và chính sách của tổ chức. Không nên dùng bảng mẫu để cấp quyền trực tiếp nếu chưa được chủ sở hữu dữ liệu phê duyệt.
+This is an illustrative matrix. Actual permissions must derive from data classification, roles, and organizational policies. Do not use sample tables to grant permissions directly without data owner approval.
 
-## 17. Những lỗi quản lý thường gặp
+## 17. Common Governance Mistakes
 
-- **Cấp quyền theo sự tiện lợi:** thêm người dùng vào nhóm quản trị để tránh xử lý yêu cầu chi tiết.
-- **Không có chủ sở hữu:** không ai chịu trách nhiệm xác nhận mục đích, thời hạn hoặc việc xóa dữ liệu.
-- **Dùng chung tài khoản:** không truy nguyên được hành động của từng người hoặc pipeline.
-- **Coi dữ liệu đã mask là dữ liệu công khai:** bỏ qua nguy cơ nhận diện gián tiếp hoặc bảng ánh xạ.
-- **Chia sẻ qua kênh không được duyệt:** gửi file qua chat, email cá nhân hoặc kho mã mà không đánh giá.
-- **Không kiểm soát artifact:** screenshot, log và report giữ lại token hoặc thông tin cá nhân.
-- **Trộn dữ liệu giữa môi trường:** sao chép production vào development hoặc dùng tài khoản test trên production.
-- **Không đặt ngày hết hạn:** quyền và bản sao tồn tại lâu hơn mục đích.
-- **Chỉ xóa bản chính:** quên file export, backup, cache, artifact hoặc bản sao của nhà cung cấp.
-- **Không rà soát quyền sau thay đổi nhân sự:** người không còn nhiệm vụ vẫn truy cập được.
-- **Không có quy trình sự cố:** khi chia sẻ nhầm, nhóm không biết ai cần được thông báo và cách thu hồi.
+- **Granting permissions for convenience:** adding users to admin groups to avoid handling granular requests.
+- **No clear owner:** nobody accountable for confirming purpose, duration, or data deletion.
+- **Sharing accounts:** inability to attribute actions to individuals or pipelines.
+- **Treating masked data as public data:** ignoring indirect identification risks or mapping tables.
+- **Sharing via unapproved channels:** sending files over chat, personal email, or code repos without review.
+- **Uncontrolled artifacts:** screenshots, logs, and reports retaining tokens or personal info.
+- **Mixing data across environments:** copying production into development or using test accounts on production.
+- **No expiration dates:** permissions and copies outlive their purpose.
+- **Deleting only primary copies:** forgetting export files, backups, caches, artifacts, or vendor copies.
+- **Not reviewing permissions after staffing changes:** people without current duties retain access.
+- **No incident workflow:** when mis-shared, teams do not know whom to notify or how to revoke.
 
-## 18. Checklist trước khi cấp hoặc chia sẻ dữ liệu
+## 18. Checklist Before Provisioning or Sharing Data
 
-- [ ] Mục đích sử dụng được mô tả cụ thể và phù hợp với nhiệm vụ.
-- [ ] Bộ dữ liệu và trường cần thiết đã được tối thiểu hóa.
-- [ ] Phân loại dữ liệu và khả năng nhận diện trực tiếp/gián tiếp đã được xác định.
-- [ ] Đã xem xét dữ liệu tổng hợp, giả lập, mask hoặc giả danh như phương án thay thế.
-- [ ] Chủ sở hữu dữ liệu và người phê duyệt đúng thẩm quyền đã được xác định.
-- [ ] Người nhận, service account và công cụ có quyền phù hợp với nhiệm vụ.
-- [ ] Quyền được giới hạn theo hành động, tài nguyên, môi trường và thời gian.
-- [ ] Kênh truyền, kho lưu trữ và vị trí xử lý được phép cho loại dữ liệu đó.
-- [ ] Việc export, tạo bản sao và chia sẻ tiếp được cho phép rõ ràng.
-- [ ] Log, screenshot, artifact và report đã được kiểm tra để loại bỏ bí mật/dữ liệu không cần thiết.
-- [ ] Thời hạn lưu, lịch rà soát, cách thu hồi quyền và cách xóa bản sao đã được xác định.
-- [ ] Có nhật ký truy cập và quy trình báo cáo sự cố phù hợp.
+- [ ] Usage purpose is specifically described and aligned with duties.
+- [ ] Dataset and required fields have been minimized.
+- [ ] Data classification and direct/indirect identifiability have been determined.
+- [ ] Synthetic, mock, masked, or pseudonymized alternatives were evaluated.
+- [ ] Properly authorized data owner and approvers have been identified.
+- [ ] Recipients, service accounts, and tools have permissions matching duties.
+- [ ] Permissions are bounded by action, resource, environment, and duration.
+- [ ] Transmission channels, storage repositories, and processing locations are approved for that data type.
+- [ ] Exporting, copying, and onward sharing are explicitly authorized or disallowed.
+- [ ] Logs, screenshots, artifacts, and reports are checked to strip secrets/unnecessary data.
+- [ ] Retention period, review schedule, revocation method, and copy deletion steps are defined.
+- [ ] Appropriate access logging and incident reporting workflows are in place.
 
-## 19. Những điểm cần ghi nhớ
+## 19. Key Takeaways
 
-- Xác định quyền truy cập, trách nhiệm quản lý và giới hạn chia sẻ trước khi đưa dữ liệu vào hoạt động kiểm thử.
-- Phân loại dữ liệu theo mức nhạy cảm và khả năng nhận diện; áp dụng quy tắc cho cả bản sao, log và artifact.
-- Chỉ dùng dữ liệu và trường cần thiết cho mục đích kiểm thử cụ thể.
-- Phân biệt chủ sở hữu dữ liệu, người quản lý dữ liệu, đơn vị lưu giữ kỹ thuật, người phê duyệt và người sử dụng.
-- Áp dụng quyền tối thiểu theo người, hành động, tài nguyên, môi trường và thời hạn.
-- Quản lý riêng danh tính con người và tài khoản dịch vụ; không nhúng bí mật vào mã hoặc artifact.
-- Chia sẻ nội bộ, với nhà cung cấp và qua công cụ đều cần căn cứ, người nhận và kênh phù hợp.
-- Giả danh hóa không đồng nghĩa ẩn danh hóa; phải đánh giá nguy cơ tái nhận diện.
-- Kiểm soát dữ liệu khi lưu, truyền, export, lưu log, tạo backup và xóa.
-- Rà soát, thu hồi quyền và xử lý bản sao khi mục đích kết thúc hoặc có sự cố.
+- Define access permissions, management responsibilities, and sharing boundaries before introducing data into testing activities.
+- Classify data by sensitivity and identifiability; apply rules to copies, logs, and artifacts as well.
+- Use only the data and fields required for the specific test objective.
+- Distinguish data owners, data stewards, technical custodians, approvers, and consumers.
+- Apply least privilege by person, action, resource, environment, and time window.
+- Manage human identities and service accounts separately; never embed secrets into code or artifacts.
+- Internal sharing, vendor sharing, and tool usage all require justification, proper recipients, and approved channels.
+- Pseudonymization is not anonymization; re-identification risk must be assessed.
+- Control data at rest, in transit, during export, in logs, in backups, and during deletion.
+- Review, revoke permissions, and handle copies when purpose ends or incidents occur.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao dữ liệu kiểm thử vẫn cần được phân loại và bảo vệ dù đã được sao chép khỏi production?
-2. Phân biệt chủ sở hữu dữ liệu, data steward và data custodian. Ai nên phê duyệt mục đích sử dụng?
-3. Nguyên tắc quyền tối thiểu áp dụng như thế nào với kỹ sư kiểm thử và service account của CI?
-4. Vì sao xóa tên và email chưa đủ để kết luận một bộ dữ liệu đã ẩn danh?
-5. Trước khi chia sẻ dữ liệu cho nhà cung cấp, nhóm cần xác minh những điều kiện nào?
-6. Hãy đề xuất quyền truy cập cho một nhóm QA cần đọc dữ liệu giao dịch giả danh trong hai tuần. Nêu phạm vi, hành động và cách thu hồi.
-7. Những bản sao nào cần được xem xét khi kết thúc một dự án kiểm thử?
-8. Nếu một file log chứa token và thông tin khách hàng bị gửi nhầm qua kênh không được phép, nhóm cần thực hiện những bước đầu tiên nào?
-9. Hãy lập một ma trận quyền truy cập cho dữ liệu tổng hợp, dữ liệu giả danh và dữ liệu production trong dự án bạn biết.
+1. Why must test data still be classified and protected even after being copied out of production?
+2. Distinguish data owner, data steward, and data custodian. Who should approve usage purpose?
+3. How does the least-privilege principle apply to test engineers versus CI service accounts?
+4. Why is removing names and emails insufficient to conclude a dataset is anonymized?
+5. Before sharing data with a vendor, which conditions must the team verify?
+6. Propose access permissions for a QA team needing to read pseudonymized transaction data for two weeks. State scope, actions, and revocation method.
+7. Which copies need review when a testing project concludes?
+8. If a log file containing tokens and customer details is accidentally sent over an unapproved channel, what initial steps must the team take?
+9. Draft an access permission matrix for synthetic data, pseudonymized data, and production data in a project you know.

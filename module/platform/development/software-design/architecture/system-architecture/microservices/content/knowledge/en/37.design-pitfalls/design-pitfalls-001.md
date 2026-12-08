@@ -1,18 +1,18 @@
-# Khối đơn thể phân tán và phát hành đồng bộ nhiều dịch vụ
+# Distributed Monolith and Synchronized Multi-Service Releases
 
-Một hệ thống có nhiều deployment, nhiều repository và nhiều database chưa chắc đã đạt được kiến trúc microservices độc lập. Nếu chỉ cần thay một API nhỏ mà phải sửa và phát hành đồng thời năm dịch vụ; nếu các service gọi nhau theo chuỗi dài, cùng ghi một database hoặc phụ thuộc chặt vào schema nội bộ; nếu một service không thể triển khai hay rollback khi service khác chưa nâng cấp, hệ thống có thể đã trở thành **khối đơn thể phân tán (Distributed Monolith)**.
+A system with multiple deployments, multiple repositories, and multiple databases has not necessarily achieved an independent microservices architecture. If changing a small API requires modifying and releasing five services simultaneously; if services call one another in long chains, write to the same database, or depend tightly on internal schemas; if one service cannot be deployed or rolled back until another service is upgraded, the system may have become a **Distributed Monolith**.
 
-Distributed Monolith có hình thức triển khai phân tán nhưng vẫn giữ coupling mạnh của một ứng dụng nguyên khối. Các thành phần chạy ở nhiều process hoặc container, song thay đổi nghiệp vụ, lỗi runtime và quy trình release vẫn lan qua nhiều dịch vụ. Tổ chức phải trả chi phí mạng, vận hành và debug của hệ phân tán nhưng chưa nhận được quyền tự chủ triển khai tương ứng.
+A Distributed Monolith has a distributed deployment topology but retains the strong coupling of a monolithic application. Components run in separate processes or containers, yet business changes, runtime failures, and release workflows still propagate across multiple services. The organization pays the network, operational, and debugging costs of a distributed system without receiving the corresponding deployment autonomy.
 
-**Phát hành đồng bộ nhiều dịch vụ** thường là một dấu hiệu của vấn đề này. Khi một thay đổi chỉ an toàn nếu nhiều service cùng nâng cấp trong một cửa sổ, contract giữa chúng chưa đủ tương thích hoặc ranh giới nghiệp vụ chưa được phân chia đúng.
+**Synchronized multi-service releases** are often a symptom of this problem. When a change is only safe if multiple services upgrade together within a single window, either the contract between them is not compatible enough or the business boundaries have not been partitioned properly.
 
-Bài học này giải thích cách nhận diện distributed monolith, phân biệt nó với modular monolith và một hệ thống microservices có phối hợp release hợp lý, tìm nguyên nhân coupling, đánh giá tác động, rồi tháo gỡ từng bước bằng domain boundaries, ownership dữ liệu, contract compatibility, expand-contract, event-driven integration và rollout độc lập.
+This lesson explains how to identify a distributed monolith, distinguish it from a modular monolith and a microservices system with reasonable release coordination, find the root causes of coupling, assess the impact, and then untangle it step by step using domain boundaries, data ownership, contract compatibility, expand-contract, event-driven integration, and independent rollouts.
 
-## 1. Distributed Monolith là gì?
+## 1. What is a Distributed Monolith?
 
-**Distributed Monolith** là kiến trúc có nhiều thành phần triển khai riêng nhưng các thành phần phụ thuộc chặt đến mức phải thay đổi, kiểm thử, vận hành hoặc phát hành như một đơn vị lớn.
+A **Distributed Monolith** is an architecture with multiple separately deployable components that are so tightly coupled they must be changed, tested, operated, or released as one large unit.
 
-Ví dụ:
+Example:
 
     Checkout Service
         |
@@ -31,57 +31,57 @@ Ví dụ:
         v
     Payment Service
 
-Mọi request phải đi qua nhiều service đồng bộ. Một service đổi tên field hoặc thay đổi response có thể buộc các service khác đổi theo cùng đợt. Nếu một mắt xích chậm, toàn bộ checkout chậm. Nếu một dependency deploy lỗi, nhiều chức năng cùng thất bại.
+Every request must traverse multiple services synchronously. One service renaming a field or changing a response can force other services to change in the same release. If one link is slow, the entire checkout slows down. If one dependency fails a deployment, multiple capabilities fail together.
 
-Một ví dụ khác là nhiều service có database riêng về mặt tên gọi nhưng thực tế cùng đọc và ghi các bảng trong một database chung. Mỗi team deploy service riêng nhưng một schema migration phải phối hợp nhiều team. Quyền sở hữu dữ liệu vẫn tập trung và mơ hồ.
+Another example is multiple services that have separate databases in name only, while in practice reading from and writing to tables in a shared database. Each team deploys its service independently, yet a schema migration requires coordinating multiple teams. Data ownership remains centralized and ambiguous.
 
-Distributed Monolith không được xác định bởi số lượng service, số repository hay việc dùng Kubernetes. Nó được nhận diện qua **mức độ phụ thuộc khi thay đổi và vận hành**.
+A Distributed Monolith is not defined by the number of services, the number of repositories, or the use of Kubernetes. It is identified by **the degree of coupling during change and operations**.
 
-## 2. Modular Monolith và Microservices khác gì?
+## 2. How Do a Modular Monolith and Microservices Differ?
 
-Cần phân biệt ba kiểu kiến trúc:
+It is necessary to distinguish three architectural styles:
 
-| Đặc điểm | Modular Monolith | Microservices tự chủ | Distributed Monolith |
+| Characteristic | Modular Monolith | Autonomous Microservices | Distributed Monolith |
 | --- | --- | --- | --- |
-| Runtime | Một ứng dụng/process hoặc một số runtime có chủ đích | Nhiều service độc lập | Nhiều service/process |
-| Ranh giới code | Module rõ, dependency có kiểm soát | Service có domain boundary | Module/service phụ thuộc xuyên biên giới |
-| Dữ liệu | Có thể dùng chung DB, nhưng module ownership rõ | Service sở hữu dữ liệu của mình | Nhiều service cùng sửa schema/bảng |
-| Giao tiếp | Lời gọi module trong process | API/event theo contract | Chuỗi RPC dày đặc hoặc shared implementation |
-| Phát hành | Một artifact/đợt release | Có thể release độc lập theo compatibility | Thường cần release train đồng bộ |
-| Lỗi runtime | Phần lớn lỗi trong process | Có thể cô lập theo service | Lỗi một service dễ lan toàn hệ thống |
-| Vận hành | Ít thành phần phân tán | Nhiều thành phần nhưng có tự chủ | Nhiều thành phần và chi phí phối hợp cao |
-| Scaling | Theo ứng dụng/module được tách hợp lý | Theo workload/service | Thường phải scale cả chuỗi hoặc vẫn nghẽn ở shared dependency |
+| Runtime | One application/process or a deliberate few runtimes | Multiple independent services | Multiple services/processes |
+| Code boundaries | Clear modules, controlled dependencies | Services with domain boundaries | Modules/services with cross-boundary dependencies |
+| Data | May share a DB, but with clear module ownership | Each service owns its own data | Multiple services modify shared schemas/tables |
+| Communication | In-process module calls | Contract-based APIs/events | Dense RPC chains or shared implementation |
+| Release | Single artifact/release batch | Can release independently based on compatibility | Typically requires a synchronized release train |
+| Runtime failures | Mostly in-process errors | Isolatable per service | Failure in one service easily spreads system-wide |
+| Operations | Few distributed components | Many components, but with autonomy | Many components and high coordination cost |
+| Scaling | By application or deliberately split modules | By workload/service | Often must scale the whole chain or still bottleneck on a shared dependency |
 
-**Modular Monolith không phải một kiến trúc thất bại.** Nếu domain chưa ổn định, đội ngũ nhỏ hoặc transaction cần consistency mạnh, một ứng dụng đơn khối có module boundaries tốt có thể đơn giản và hiệu quả hơn việc phân tán quá sớm.
+**A Modular Monolith is not a failed architecture.** If the domain is not yet stable, the team is small, or transactions require strong consistency, a monolithic application with well-enforced module boundaries can be simpler and more effective than distributing prematurely.
 
-**Microservices không có nghĩa mọi service phải không bao giờ deploy cùng nhau.** Một số thay đổi xuyên service có thể cần rollout phối hợp, nhưng contract và quy trình nên cho phép các phiên bản tương thích cùng tồn tại trong một khoảng thời gian. Release đồng bộ thường xuyên cho thay đổi nhỏ là tín hiệu cần điều tra.
+**Microservices do not mean services can never be deployed together.** Some cross-service changes may require a coordinated rollout, but contracts and processes should allow compatible versions to coexist for a period of time. Frequent synchronized releases for minor changes are a signal worth investigating.
 
-## 3. Các dấu hiệu nhận diện
+## 3. Warning Signs
 
-Những biểu hiện phổ biến:
+Common symptoms include:
 
-1. Một thay đổi field trong service A khiến B, C, D phải sửa code cùng lúc.
-2. Pipeline release của một service luôn chờ các service khác deploy xong.
-3. Không thể rollback riêng một service vì phiên bản cũ không tương thích với service còn lại.
-4. Một request nghiệp vụ phải gọi đồng bộ qua nhiều service trước khi trả response.
-5. Các service truy vấn trực tiếp database hoặc schema của nhau.
-6. Nhiều service dùng chung entity/library nội bộ có thay đổi breaking.
-7. Một service không thể chạy integration test nếu phải khởi động gần như toàn bộ hệ thống.
-8. Khi một dependency lỗi, hàng loạt service timeout hoặc cạn thread/connection.
-9. Team không biết ai sở hữu một bảng, event hoặc quy tắc nghiệp vụ.
-10. Một thay đổi schema buộc mọi service phải nâng cấp cùng thời điểm.
-11. Các service có cùng chu kỳ release chỉ vì dependency nội bộ, không phải vì nhu cầu nghiệp vụ.
-12. Một lỗi nhỏ cần phối hợp nhiều nhóm và nhiều cửa sổ triển khai.
-13. Không thể chạy hai phiên bản API/provider cùng lúc trong giai đoạn rollout.
-14. Một service chỉ có ý nghĩa khi chạy cùng một tập service khác đã được khóa phiên bản.
+1. A field change in service A forces B, C, and D to modify code at the same time.
+2. One service's release pipeline always waits for other services to finish deploying.
+3. A single service cannot be rolled back independently because the old version is incompatible with the remaining services.
+4. A single business request must synchronously call through many services before returning a response.
+5. Services directly query one another's databases or schemas.
+6. Multiple services share an internal entity/library that introduces breaking changes.
+7. A service cannot run integration tests without starting nearly the entire system.
+8. When one dependency fails, a cascade of services time out or exhaust threads/connections.
+9. Teams do not know who owns a given table, event, or business rule.
+10. A schema change forces all services to upgrade at the exact same time.
+11. Services share the same release cycle solely due to internal dependencies rather than business needs.
+12. A minor bug fix requires coordinating multiple teams and multiple deployment windows.
+13. Two versions of an API/provider cannot run concurrently during a rollout.
+14. A service only makes sense when run alongside a locked-version set of other services.
 
-Không phải mỗi dấu hiệu riêng lẻ đều chứng minh distributed monolith. Ví dụ một đợt nâng cấp protocol lớn có thể cần phối hợp có kế hoạch. Cần nhìn tần suất, mức độ, lý do và khả năng triển khai độc lập trong các thay đổi bình thường.
+No single symptom by itself proves a distributed monolith. For example, a major protocol upgrade may require planned coordination. You need to look at frequency, severity, rationale, and the ability to deploy independently for routine changes.
 
-## 4. Vì sao distributed monolith hình thành?
+## 4. Why Does a Distributed Monolith Form?
 
-### 4.1. Chia service theo tầng kỹ thuật thay vì năng lực nghiệp vụ
+### 4.1. Splitting services by technical layer instead of business capability
 
-Ví dụ tách thành:
+For example, splitting into:
 
 - User CRUD Service.
 - Database Access Service.
@@ -89,87 +89,87 @@ Ví dụ tách thành:
 - Notification Utility Service.
 - Common Business Service.
 
-Một use case đơn giản phải gọi nhiều service nhỏ. Những service này không sở hữu capability hoàn chỉnh; chúng chỉ phân tán các bước của cùng một nghiệp vụ.
+A simple use case must call multiple small services. These services do not own a complete capability; they merely scatter the steps of a single business operation.
 
-Một ranh giới tốt thường xoay quanh capability/bounded context như Order, Billing, Inventory hoặc Customer Profile. Nó có dữ liệu, quy tắc và hợp đồng riêng đủ rõ để tiến hóa.
+A good boundary usually revolves around a capability/bounded context such as Order, Billing, Inventory, or Customer Profile. It has its own data, rules, and contracts clear enough to evolve.
 
-### 4.2. Shared database và shared schema
+### 4.2. Shared database and shared schema
 
-Nếu Order Service và Billing Service cùng sửa bảng orders, cả hai phụ thuộc vào cột, index, constraint và transaction của nhau. Database có thể trở thành integration interface ngầm.
+If Order Service and Billing Service both modify the `orders` table, both depend on each other's columns, indexes, constraints, and transactions. The database can become an implicit integration interface.
 
-Một team đổi cột hoặc constraint sẽ ảnh hưởng service còn lại. Dù process tách riêng, quyền sở hữu dữ liệu vẫn chưa tách.
+One team altering a column or constraint will affect the other service. Even though the processes are separate, data ownership has not been separated.
 
-### 4.3. Synchronous call chain quá dài
+### 4.3. Overly long synchronous call chains
 
-Một API có thể gọi 5-8 service tuần tự. Mỗi hop thêm latency, timeout và failure mode. Các service không thể phục vụ chức năng khi một dependency không thiết yếu bị lỗi.
+An API may call 5–8 services sequentially. Each hop adds latency, timeouts, and failure modes. Services become unable to serve functionality when a non-essential dependency fails.
 
-Nếu mỗi service lại retry, tổng số request và thời gian chờ có thể tăng mạnh.
+If each service also retries, total request volume and wait time can surge dramatically.
 
-### 4.4. Contract không có compatibility
+### 4.4. Contracts without compatibility
 
-Provider đổi field, enum hoặc semantics ngay khi deploy. Consumer cũ không đọc được response mới. Đội ngũ buộc phải phát hành provider và tất cả consumer cùng lúc.
+A provider changes a field, enum, or semantics immediately upon deployment. Old consumers cannot read the new response. Teams are forced to release the provider and all consumers at the same time.
 
-### 4.5. Shared library chứa domain logic
+### 4.5. Shared libraries containing domain logic
 
-Một thư viện common chứa JPA entities, business rules, DTO và repository được nhiều service import. Chỉ cần đổi class hoặc field là phải rebuild/redeploy tất cả consumers.
+A common library containing JPA entities, business rules, DTOs, and repositories is imported by many services. Changing a single class or field forces a rebuild/redeploy of all consumers.
 
-Shared library cho logging, tracing, authentication client hoặc utility ổn định có thể hữu ích. Vấn đề nằm ở việc dùng library để chia sẻ **mô hình dữ liệu và quy tắc nghiệp vụ thay đổi thường xuyên** giữa các service.
+A shared library for logging, tracing, authentication clients, or stable utilities can be useful. The problem lies in using a library to share **frequently changing data models and business rules** across services.
 
-### 4.6. Distributed transaction và lockstep workflow
+### 4.6. Distributed transactions and lockstep workflows
 
-Các service cùng cần một transaction nguyên tử nhưng không có ranh giới aggregate rõ. Đội ngũ sử dụng transaction coordinator hoặc gọi tuần tự rồi cố rollback thủ công. Kết quả là các service vẫn phụ thuộc chặt vào cùng một workflow.
+Services need an atomic transaction together but lack clear aggregate boundaries. Teams use a transaction coordinator or sequential calls and then attempt manual rollbacks. As a result, services remain tightly coupled to the same workflow.
 
-### 4.7. Một repository không có boundary rõ
+### 4.7. A single repository without clear boundaries
 
-Monorepo tự nó không tạo distributed monolith. Tuy nhiên nếu mọi service cùng build từ một shared source model, release version bị khóa và thay đổi module nào cũng phải build toàn bộ, monorepo có thể làm lộ coupling sẵn có.
+A monorepo by itself does not create a distributed monolith. However, if every service builds from a shared source model, release versions are locked, and changing any module requires building everything, the monorepo can expose existing coupling.
 
-Ngược lại, nhiều repository cũng không bảo đảm tự chủ nếu API và database phụ thuộc chặt.
+Conversely, multiple repositories do not guarantee autonomy either if APIs and databases are tightly coupled.
 
-## 5. Coupling có nhiều lớp
+## 5. Coupling Has Multiple Layers
 
-Để sửa đúng nguyên nhân, cần phân loại coupling:
+To fix the right root cause, coupling must be categorized:
 
-| Lớp | Ví dụ | Dấu hiệu |
+| Layer | Example | Symptom |
 | --- | --- | --- |
-| Domain coupling | Service B phụ thuộc quy tắc nội bộ của A | Thay business rule A buộc đổi B |
-| Data coupling | Cùng sửa bảng hoặc đọc schema nội bộ | Migration DB cần release nhiều service |
-| Contract coupling | Payload/API breaking | Consumer phải nâng cấp đồng thời |
-| Temporal coupling | A chỉ hoạt động khi B đang online | Dependency outage làm A ngừng |
-| Deployment coupling | Artifact phải phát hành cùng đợt | Không thể rollout/rollback độc lập |
-| Operational coupling | Dùng chung pool, queue hoặc quota | Một service làm cạn tài nguyên service khác |
-| Organizational coupling | Nhiều team cùng sở hữu một capability | Thay đổi cần phối hợp liên tục |
-| Security coupling | Dùng chung credential hoặc quyền DB rộng | Khó giới hạn blast radius |
+| Domain coupling | Service B depends on A's internal rules | Changing A's business rule forces B to change |
+| Data coupling | Modifying shared tables or reading internal schemas | DB migrations require releasing multiple services |
+| Contract coupling | Breaking payload/API changes | Consumers must upgrade simultaneously |
+| Temporal coupling | A only works while B is online | Dependency outage brings down A |
+| Deployment coupling | Artifacts must be released together | Cannot roll out or roll back independently |
+| Operational coupling | Sharing pools, queues, or quotas | One service exhausts another service's resources |
+| Organizational coupling | Multiple teams jointly own one capability | Changes require continuous coordination |
+| Security coupling | Sharing credentials or broad DB privileges | Difficult to limit blast radius |
 
-Một kiến trúc có thể đã tách database nhưng vẫn coupling về domain và deployment. Cần xử lý các lớp ảnh hưởng trực tiếp tới mục tiêu tự chủ, không chỉ đổi topology.
+An architecture may have separated its databases yet remain coupled at the domain and deployment layers. You must address the layers that directly impact autonomy goals, not just change topology.
 
-## 6. Ví dụ: release đồng bộ vì thay đổi response
+## 6. Example: Synchronized Release Due to a Response Change
 
-Giả sử Customer Service v1 trả:
+Suppose Customer Service v1 returns:
 
     {
       "id": "c-123",
       "name": "An"
     }
 
-Order Service đang đọc field name. Sau đó Customer Service muốn đổi thành displayName và bỏ name:
+Order Service reads the `name` field. Later, Customer Service wants to rename it to `displayName` and remove `name`:
 
     {
       "id": "c-123",
       "displayName": "An"
     }
 
-Nếu provider deploy ngay phiên bản mới, Order Service cũ có thể nhận null hoặc lỗi deserialize. Đội ngũ buộc phải:
+If the provider deploys the new version immediately, the old Order Service may receive `null` or fail deserialization. The team is forced to:
 
-1. Sửa Order Service.
-2. Build lại.
-3. Deploy Customer Service và Order Service cùng cửa sổ.
-4. Phối hợp rollback nếu một trong hai lỗi.
+1. Modify Order Service.
+2. Rebuild.
+3. Deploy Customer Service and Order Service in the same window.
+4. Coordinate a rollback if either one fails.
 
-Đây là contract coupling.
+This is contract coupling.
 
-Cách chuyển tương thích hơn:
+A more compatible transition:
 
-**Bước 1:** Customer Service thêm displayName nhưng vẫn giữ name.
+**Step 1:** Customer Service adds `displayName` while keeping `name`.
 
     {
       "id": "c-123",
@@ -177,19 +177,19 @@ Cách chuyển tương thích hơn:
       "displayName": "An"
     }
 
-**Bước 2:** Deploy provider tương thích trước.
+**Step 2:** Deploy the backward-compatible provider first.
 
-**Bước 3:** Order Service chuyển sang displayName và được phát hành riêng.
+**Step 3:** Order Service switches to `displayName` and is released independently.
 
-**Bước 4:** Theo dõi usage, xác nhận không còn consumer đọc name.
+**Step 4:** Monitor usage and confirm no consumers are still reading `name`.
 
-**Bước 5:** Đánh dấu name deprecated, sau cửa sổ tương thích mới xóa.
+**Step 5:** Mark `name` as deprecated, and remove it only after the compatibility window ends.
 
-Nhờ expand-contract, provider v2 và consumer v1 có thể cùng chạy tạm thời.
+Thanks to expand-contract, provider v2 and consumer v1 can temporarily run side by side.
 
-## 7. Shared database là nguồn coupling thường gặp
+## 7. Shared Databases Are a Common Source of Coupling
 
-Ví dụ:
+Example:
 
     Order Service --------+
                          |
@@ -198,23 +198,23 @@ Ví dụ:
     Support Service -----+        customers
                                   payments
 
-Nếu mọi service đều có quyền SELECT/UPDATE trực tiếp các bảng, không có owner rõ. Một team có thể thay đổi dữ liệu mà không đi qua validation của service sở hữu nghiệp vụ.
+If every service has direct SELECT/UPDATE privileges on the tables, there is no clear owner. One team can mutate data without going through the validation of the service that owns the business capability.
 
-Các bước tháo coupling:
+Steps to remove coupling:
 
-1. Xác định owner cho từng bảng/aggregate.
-2. Thu thập mọi reader/writer, bao gồm job, BI và script vận hành.
-3. Chuyển lệnh ghi qua API/command của owner.
-4. Với query đọc lớn, xây projection hoặc read model có contract.
-5. Dùng outbox/CDC để đồng bộ dữ liệu cần thiết.
-6. Thu hồi quyền truy cập trực tiếp của consumer sau khi xác minh.
-7. Chỉ tách physical database khi lợi ích về ownership, scaling, bảo mật hoặc vận hành đủ lớn.
+1. Identify the owner for each table/aggregate.
+2. Inventory all readers and writers, including batch jobs, BI, and operational scripts.
+3. Route writes through the owner's API/commands.
+4. For heavy read queries, build projections or read models with explicit contracts.
+5. Use outbox/CDC to synchronize necessary data.
+6. Revoke consumers' direct access after verification.
+7. Separate physical databases only when the benefits in ownership, scaling, security, or operations are large enough.
 
-**Database-per-service là quyền sở hữu logic trước khi là số lượng máy database.** Có thể bắt đầu bằng schema/role riêng trong cùng cluster, miễn là consumer không tự sửa dữ liệu của owner.
+**Database-per-service is about logical ownership before it is about the number of database servers.** You can start with separate schemas/roles within the same cluster, provided consumers cannot directly modify the owner's data.
 
-## 8. Synchronous call chain và temporal coupling
+## 8. Synchronous Call Chains and Temporal Coupling
 
-Ví dụ checkout:
+Checkout example:
 
     Gateway
       -> Order
@@ -224,26 +224,26 @@ Ví dụ checkout:
                       -> Payment
                           -> Notification
 
-Nếu Notification lỗi, có cần checkout thất bại không? Nếu Pricing chậm, Order giữ worker bao lâu? Nếu Inventory timeout sau khi reservation thành công, Order có biết kết quả không?
+If Notification fails, should checkout fail? If Pricing is slow, how long does Order hold a worker? If Inventory times out after a reservation succeeds, does Order know the outcome?
 
-Phân loại dependency theo tính cần thiết:
+Classify dependencies by necessity:
 
-- **Critical synchronous:** phải có câu trả lời trước khi xác nhận giao dịch, ví dụ kiểm tra reservation theo contract.
-- **Non-critical synchronous:** có thể bỏ qua hoặc dùng projection/cache nếu policy cho phép.
-- **Asynchronous side effect:** email, analytics hoặc report thường có thể xử lý sau khi business event đã commit.
-- **Read model:** có thể được cập nhật eventual từ events.
+- **Critical synchronous:** must have an answer before confirming the transaction, e.g., checking a reservation per contract.
+- **Non-critical synchronous:** can be skipped or served via projection/cache if policy allows.
+- **Asynchronous side effect:** emails, analytics, or reports can usually be processed after the business event commits.
+- **Read model:** can be updated eventually from events.
 
-Giảm số hop trong critical path. Chuyển những công việc có thể xử lý sau sang event/job bền vững. Tuy nhiên không biến một command cần xác nhận thành event fire-and-forget nếu caller phải biết kết quả trước khi commit nghiệp vụ.
+Reduce the number of hops on the critical path. Move work that can happen later to durable events or jobs. However, do not turn a command that requires confirmation into a fire-and-forget event if the caller must know the result before committing the business operation.
 
-### 8.1. Timeout không loại bỏ temporal coupling
+### 8.1. Timeouts do not eliminate temporal coupling
 
-Nếu Order gọi Customer với timeout 2 giây, Order vẫn phụ thuộc Customer trong hai giây đó. Khi Customer lỗi, hàng nghìn request có thể giữ thread/connection.
+If Order calls Customer with a 2-second timeout, Order still depends on Customer during those two seconds. When Customer fails, thousands of requests can hold threads and connections.
 
-Cần deadline tổng, bulkhead, circuit breaker và fallback theo nghiệp vụ. Nhưng những cơ chế này giảm blast radius, không tự sửa ranh giới domain.
+You need an overall deadline, bulkheads, circuit breakers, and business-appropriate fallbacks. But these mechanisms reduce blast radius—they do not fix domain boundaries on their own.
 
-## 9. Shared library và mô hình dữ liệu dùng chung
+## 9. Shared Libraries and Shared Data Models
 
-Một thư viện common như sau có thể gây lockstep:
+A common library like the following can cause lockstep coupling:
 
     common-domain
       CustomerEntity
@@ -253,89 +253,89 @@ Một thư viện common như sau có thể gây lockstep:
       BusinessValidationRules
       SharedStatusEnum
 
-Mọi service import chung model. Một thay đổi field hoặc annotation có thể buộc phát hành lại tất cả.
+Every service imports the same models. Changing a single field or annotation can force re-releasing everything.
 
-Nên chia sẻ có chọn lọc:
+Share selectively:
 
-**Thường có thể chia sẻ:** logging/tracing conventions, stable protocol utilities, security primitives đã version hóa, generated API client từ contract.
+**Usually safe to share:** logging/tracing conventions, stable protocol utilities, versioned security primitives, API clients generated from contracts.
 
-**Cần cân nhắc kỹ:** DTO nghiệp vụ, entity ORM, repository, enum thay đổi thường xuyên, business rule và database migration.
+**Requires careful consideration:** business DTOs, ORM entities, repositories, frequently changing enums, business rules, and database migrations.
 
-Một service consumer nên có model riêng phù hợp use case. Ví dụ Order cần customer display snapshot có thể định nghĩa DTO OrderCustomerSnapshot thay vì import CustomerEntity từ Profile.
+A consumer service should have its own model tailored to its use case. For example, Order needing a customer display snapshot can define an `OrderCustomerSnapshot` DTO rather than importing `CustomerEntity` from Profile.
 
-**Code reuse không đồng nghĩa ownership chung.** Có thể dùng schema/IDL để sinh client mà không chia sẻ implementation hoặc database entity.
+**Code reuse does not mean shared ownership.** You can use schemas/IDLs to generate clients without sharing implementations or database entities.
 
-## 10. Deployment coupling: không thể phát hành độc lập
+## 10. Deployment Coupling: Inability to Release Independently
 
-Các nguyên nhân thường thấy:
+Common causes include:
 
-- API provider thay đổi breaking.
-- Consumer yêu cầu field mới ngay lập tức.
-- Database migration xóa field trước khi consumer chuyển.
-- Nhiều service dùng chung artifact/version.
-- Config hoặc secret đổi cùng lúc nhưng không có compatibility window.
-- Event schema mới không đọc được bởi consumer cũ.
-- Release pipeline buộc chờ một tập service không có lý do kỹ thuật.
-- Smoke test chỉ chạy khi toàn bộ stack được triển khai cùng nhau.
+- Breaking changes in provider APIs.
+- Consumers requiring new fields immediately.
+- Database migrations dropping fields before consumers migrate.
+- Multiple services sharing the same artifact/version.
+- Configs or secrets changing simultaneously without a compatibility window.
+- New event schemas unreadable by old consumers.
+- Release pipelines forced to wait on a group of services for no technical reason.
+- Smoke tests that only run when the entire stack is deployed together.
 
-Một pipeline độc lập cần:
+An independent pipeline needs:
 
-- Build/test artifact riêng.
-- Contract tests với provider/consumer.
+- Separate artifact build and test.
+- Contract tests with providers/consumers.
 - Compatibility checks.
-- Deploy canary hoặc rolling.
-- Health/business checks.
-- Rollback theo service.
-- Observability để phát hiện consumer lỗi khi provider đổi.
+- Canary or rolling deployments.
+- Health and business checks.
+- Per-service rollback.
+- Observability to detect consumer errors when a provider changes.
 
-Nhưng tách pipeline chỉ giải quyết một phần. Nếu API và dữ liệu vẫn breaking, pipeline riêng chỉ làm sự cố khó phối hợp hơn.
+But splitting pipelines solves only part of the problem. If APIs and data remain breaking, separate pipelines only make incidents harder to coordinate.
 
-## 11. Phân biệt release đồng bộ hợp lý và anti-pattern
+## 11. Distinguishing Legitimate Coordinated Releases from Anti-Patterns
 
-Có những thay đổi thực sự cần phối hợp, ví dụ:
+Some changes genuinely require coordination, for example:
 
-- Một protocol mới không thể chạy cùng protocol cũ.
-- Một thuật toán phân tán cần đổi epoch/consensus theo một thủ tục migration.
-- Một invariant cross-service được thiết kế lại và cần cutover theo workflow.
-- Một lỗ hổng bảo mật buộc thu hồi contract cũ theo thời hạn khẩn cấp.
+- A new protocol that cannot run alongside the old protocol.
+- A distributed algorithm requiring an epoch/consensus change via a migration procedure.
+- A redesigned cross-service invariant requiring a workflow cutover.
+- A security vulnerability forcing urgent revocation of an old contract on a strict deadline.
 
-Tuy nhiên, các trường hợp này nên là ngoại lệ có kế hoạch.
+However, these cases should be planned exceptions.
 
-| Tình huống | Release đồng bộ có hợp lý? | Hướng xử lý |
+| Scenario | Is a synchronized release justified? | Recommended approach |
 | --- | --- | --- |
-| Thêm field optional vào response | Thường không | Provider thêm trước, consumer nâng cấp sau |
-| Đổi tên field và xóa field cũ | Có thể cần một cửa sổ, nhưng nên tránh big bang | Expand-contract |
-| Thay business rule nội bộ provider | Thường không | Giữ contract và semantics ổn định |
-| Thay event schema breaking | Có thể cần migration | Version event, consumer tương thích, replay |
-| Chuyển ownership dữ liệu | Có cutover phối hợp | Backfill, delta, fencing và reconciliation |
-| Thay protocol bảo mật khẩn cấp | Có thể phải phối hợp | Rollout theo policy và deadline rõ |
-| Chia một aggregate có invariant atomic | Có thể cần thay đổi thiết kế lớn | Đánh giá lại domain boundary |
+| Adding an optional field to a response | Usually no | Provider adds first; consumer upgrades later |
+| Renaming a field and removing the old one | May need a window, but avoid big bang | Expand-contract |
+| Changing a provider's internal business rule | Usually no | Keep contract and semantics stable |
+| Making a breaking event schema change | May require migration | Version events, compatible consumers, replay |
+| Transferring data ownership | Has a coordinated cutover | Backfill, delta, fencing, and reconciliation |
+| Urgent security protocol change | May require coordination | Roll out with clear policy and deadline |
+| Splitting an aggregate with atomic invariants | May require major redesign | Re-evaluate domain boundaries |
 
-Mục tiêu không phải cấm mọi release phối hợp. Mục tiêu là giảm những đợt phát hành đồng bộ không cần thiết và làm rõ các lần thực sự cần phối hợp.
+The goal is not to ban all coordinated releases. The goal is to eliminate unnecessary synchronized releases and make truly necessary coordination explicit.
 
-## 12. Tác động đến độ tin cậy và hiệu năng
+## 12. Impact on Reliability and Performance
 
-Distributed monolith có thể chịu cả hai loại chi phí:
+A distributed monolith can suffer both kinds of costs:
 
-**Chi phí phân tán:** network latency, serialization, connection pools, DNS, retries, broker, deployment, monitoring và incident coordination.
+**Distributed costs:** network latency, serialization, connection pools, DNS, retries, brokers, deployments, monitoring, and incident coordination.
 
-**Chi phí nguyên khối:** thay đổi lan rộng, shared state, release lockstep, blast radius và quyền sở hữu mơ hồ.
+**Monolithic costs:** cascading changes, shared state, release lockstep, blast radius, and ambiguous ownership.
 
-Một request qua N service tuần tự có latency gần bằng tổng thời gian từng hop cộng network/queue overhead. Tail latency có thể tệ hơn vì một hop chậm kéo toàn request vượt deadline.
+A request passing through $N$ services sequentially has latency roughly equal to the sum of each hop plus network/queue overhead. Tail latency can be worse because one slow hop pushes the entire request past its deadline.
 
-Nếu mỗi hop có xác suất lỗi độc lập p, xác suất tất cả N hop thành công theo mô hình đơn giản là (1-p)^N. Ví dụ mỗi hop thành công 99,9%, chuỗi 8 hop có xác suất thành công khoảng 99,2% trong cùng khoảng đo. Đây chỉ là mô hình minh họa; lỗi thực tế có thể tương quan và phụ thuộc retry, nhưng nó cho thấy việc thêm hop làm tăng bề mặt lỗi.
+If each hop has an independent failure probability $p$, the probability of all $N$ hops succeeding in a simple model is $(1-p)^N$. For example, if each hop succeeds 99.9% of the time, an 8-hop chain has roughly a 99.2% success probability over the same measurement window. This is only an illustrative model; real failures can be correlated and depend on retries, yet it shows how adding hops increases the failure surface.
 
-Khi một service lỗi, các service gọi nó có thể retry, giữ thread và tạo cascading failure. Distributed monolith thường có nhiều failure domains trên sơ đồ nhưng blast radius lại gần như toàn hệ thống.
+When one service fails, calling services may retry, hold threads, and trigger cascading failures. A distributed monolith often shows many failure domains on a diagram while having a near-system-wide blast radius.
 
-## 13. Tìm coupling bằng dependency map
+## 13. Finding Coupling with Dependency Maps
 
-Hãy vẽ hai loại sơ đồ:
+Draw two types of diagrams:
 
-**Runtime dependency graph:** service nào gọi service nào, theo giao thức gì, có đồng bộ không, critical path nào.
+**Runtime dependency graph:** which service calls which service, over what protocol, synchronously or not, and what the critical path is.
 
-**Change/deployment graph:** thay đổi ở service/schema/event nào buộc service khác thay đổi hoặc deploy.
+**Change/deployment graph:** changes to which service/schema/event force another service to change or deploy.
 
-Ví dụ:
+Example:
 
     Customer DB schema
        |             |
@@ -345,156 +345,156 @@ Ví dụ:
        v             v
     Checkout API   Admin API
 
-Nếu Customer đổi một cột khiến cả Order và Support phải deploy, đó là data/contract coupling. Nếu Order gọi Support API trong critical path, có thể còn sai dependency direction.
+If Customer changing a column forces both Order and Support to deploy, that is data/contract coupling. If Order calls Support API on the critical path, the dependency direction may also be wrong.
 
-Một bảng inventory:
+An inventory table:
 
-| Quan hệ | Kiểu coupling | Mức độ | Bằng chứng |
+| Relationship | Coupling type | Severity | Evidence |
 | --- | --- | --- | --- |
-| Order → Customer API | Synchronous | Cao nếu nằm trong checkout path | Trace, timeout, p99 |
-| Billing → Order DB | Data/shared schema | Cao | DB audit/query logs |
-| Service A/B → common-domain | Code/version | Trung bình/cao | Build graph, release history |
-| Order → Notification | Temporal | Không cần thiết nếu chờ email | Call graph |
-| Consumer → Event v1 | Contract | Tùy compatibility | Schema registry/contracts |
+| Order → Customer API | Synchronous | High if on checkout path | Traces, timeouts, p99 |
+| Billing → Order DB | Data/shared schema | High | DB audit/query logs |
+| Service A/B → common-domain | Code/version | Medium/high | Build graph, release history |
+| Order → Notification | Temporal | Unnecessary if waiting on email | Call graph |
+| Consumer → Event v1 | Contract | Depends on compatibility | Schema registry/contracts |
 
-Không cần lập bản đồ hoàn hảo toàn hệ thống ngay từ đầu. Chọn một capability có nhiều coupling và đo trước/sau.
+You do not need to map the entire system perfectly upfront. Pick one high-coupling capability and measure before and after.
 
-## 14. Chọn đúng bounded context trước khi tách
+## 14. Choose the Right Bounded Context Before Splitting
 
-Một service boundary nên dựa trên:
+A service boundary should be based on:
 
-- Business capability và ngôn ngữ domain.
-- Quyền sở hữu aggregate và invariant.
-- Tần suất thay đổi của business rules.
-- Mô hình dữ liệu và vòng đời.
-- Nhu cầu scaling/availability/security.
-- Team ownership và khả năng vận hành.
-- Các giao tiếp thực sự cần đồng bộ.
+- Business capability and domain language.
+- Aggregate and invariant ownership.
+- Rate of change of business rules.
+- Data model and lifecycle.
+- Scaling/availability/security requirements.
+- Team ownership and operational capacity.
+- Interactions that genuinely must be synchronous.
 
-Nếu hai nhóm dữ liệu luôn cần cùng một transaction và thay đổi cùng nhau, chúng có thể thuộc cùng bounded context. Nếu một capability có thể phát triển độc lập với contract rõ, tách có thể hữu ích.
+If two groups of data always require the same transaction and change together, they may belong to the same bounded context. If a capability can evolve independently behind a clear contract, splitting may be worthwhile.
 
-Không tạo service cho mỗi bảng hoặc mỗi CRUD endpoint. Service quá nhỏ làm tăng network hops và chi phí điều phối, dễ tạo distributed monolith ở mức chi tiết hơn.
+Do not create a service per table or per CRUD endpoint. Overly granular services increase network hops and coordination overhead, easily creating a distributed monolith at a finer granularity.
 
-## 15. Cách tháo coupling theo thứ tự
+## 15. How to Untangle Coupling in Order
 
-Một lộ trình an toàn:
+A safe roadmap:
 
-1. **Đo hiện trạng:** release frequency, coordinated release count, dependency hops, shared DB access, change failure rate, p95/p99 và incident blast radius.
-2. **Chọn một capability:** ưu tiên nơi có ranh giới nghiệp vụ rõ và pain point thực.
-3. **Xác định owner:** dữ liệu, invariants, API/event và team chịu trách nhiệm.
-4. **Ổn định contract:** thêm compatibility và error semantics.
-5. **Tách shared data access:** chuyển writes về owner, dựng projection cho readers.
-6. **Giảm synchronous chain:** chuyển side effects không thiết yếu sang async.
-7. **Bảo vệ runtime:** timeout, retry budget, circuit breaker, bulkhead.
-8. **Tách build/release pipeline:** artifact độc lập, contract tests và canary.
-9. **Rollout dần:** chuyển một consumer/tenant/cohort, quan sát rồi mở rộng.
-10. **Xóa legacy coupling:** thu hồi quyền DB, bỏ shared DTO và endpoint cũ khi hết phụ thuộc.
+1. **Measure the baseline:** release frequency, coordinated release count, dependency hops, shared DB access, change failure rate, p95/p99, and incident blast radius.
+2. **Pick one capability:** prioritize a clear business boundary with a real pain point.
+3. **Assign an owner:** data, invariants, APIs/events, and the accountable team.
+4. **Stabilize contracts:** add compatibility and error semantics.
+5. **Separate shared data access:** move writes to the owner and build projections for readers.
+6. **Shrink synchronous chains:** move non-essential side effects to async.
+7. **Protect runtime:** timeouts, retry budgets, circuit breakers, and bulkheads.
+8. **Split build/release pipelines:** independent artifacts, contract tests, and canaries.
+9. **Roll out gradually:** migrate one consumer/tenant/cohort, observe, then expand.
+10. **Remove legacy coupling:** revoke DB permissions, remove shared DTOs and old endpoints once no dependencies remain.
 
-Không nên bắt đầu bằng việc chia toàn bộ hệ thống thành hàng chục service mới. Một modular monolith được làm rõ boundary đôi khi là bước trung gian hợp lý.
+Do not start by splitting the entire system into dozens of new services. A modular monolith with clarified boundaries is sometimes a sensible intermediate step.
 
-## 16. Expand-contract để phá lockstep release
+## 16. Expand-Contract to Break Lockstep Releases
 
-Một thay đổi schema/API có thể được chia thành các bước tương thích.
+A schema/API change can be broken down into compatible steps.
 
-Ví dụ database cũ có cột full_name, schema mới muốn given_name và family_name.
+For example, the old database has a `full_name` column, while the new schema wants `given_name` and `family_name`.
 
 **Expand:**
 
-- Thêm given_name và family_name, giữ full_name.
-- Deploy code đọc được cả hai dạng.
-- Ghi hai dạng hoặc có một nguồn canonical với đồng bộ được kiểm soát.
+- Add `given_name` and `family_name`, keeping `full_name`.
+- Deploy code that can read both formats.
+- Write both formats or maintain a canonical source with controlled synchronization.
 
 **Migrate:**
 
-- Backfill dữ liệu cũ.
-- Theo dõi mismatch và records không thể tách tự động.
-- Deploy consumers chuyển sang field mới.
+- Backfill historical data.
+- Monitor mismatches and records that cannot be split automatically.
+- Deploy consumers switching to the new fields.
 
 **Contract:**
 
-- Xác nhận không còn reader/writer dùng full_name.
-- Ngừng ghi field cũ.
-- Sau cửa sổ tương thích, xóa full_name.
+- Confirm no readers or writers still use `full_name`.
+- Stop writing the old field.
+- After the compatibility window, drop `full_name`.
 
-Không làm tất cả trong một migration phá hủy. Với dữ liệu không thể chuyển đổi chắc chắn, cần quarantine hoặc quy tắc nghiệp vụ được phê duyệt.
+Do not do everything in a single destructive migration. For data that cannot be converted reliably, use quarantine or an approved business rule.
 
-### 16.1. Nhiều phiên bản cùng tồn tại
+### 16.1. Multiple versions coexisting
 
-Trong rollout, có thể đồng thời có:
+During a rollout, the following may run concurrently:
 
     Provider v1 / Provider v2
     Consumer v1 / Consumer v2
 
-Một contract tốt định nghĩa ma trận phiên bản nào tương thích. Consumer cũ vẫn chạy được khi provider mới đã deploy; provider cũ vẫn chạy được trong thời gian consumer nâng cấp nếu cần.
+A good contract defines a compatibility matrix showing which versions work together. Old consumers still work once the new provider deploys; the old provider can still run while consumers upgrade if needed.
 
-Compatibility không chỉ là field optional. Còn có enum, default, nullability, semantics, ordering, status codes và authorization.
+Compatibility is not just optional fields. It also covers enums, defaults, nullability, semantics, ordering, status codes, and authorization.
 
-## 17. Contract-first và consumer-driven tests
+## 17. Contract-First and Consumer-Driven Tests
 
-Contract-first định nghĩa API/event trước implementation:
+Contract-first defines the API/event before implementation:
 
-- OpenAPI cho REST.
-- Protobuf cho gRPC.
-- AsyncAPI/Avro/JSON Schema cho event.
-- Schema registry và compatibility policy.
-- Error catalog và semantics.
+- OpenAPI for REST.
+- Protobuf for gRPC.
+- AsyncAPI/Avro/JSON Schema for events.
+- Schema registry and compatibility policy.
+- Error catalog and semantics.
 
-Consumer-driven contract tests ghi lại kỳ vọng thực tế của consumers; provider chạy tests trước release để phát hiện breaking changes.
+Consumer-driven contract tests capture the actual expectations of consumers; the provider runs these tests before release to catch breaking changes.
 
-Ví dụ consumer kỳ vọng:
+Example consumer expectations:
 
-- Response luôn có customerId.
-- displayName có thể null theo policy.
-- Unknown optional field được bỏ qua.
-- 409 biểu thị version conflict.
-- 429 có Retry-After nếu provider có thể cung cấp.
+- Response always includes `customerId`.
+- `displayName` may be null per policy.
+- Unknown optional fields are ignored.
+- `409` indicates a version conflict.
+- `429` includes `Retry-After` if the provider can supply it.
 
-Contract tests không chứng minh performance, security hoặc resilience. Vẫn cần integration/load tests và authorization tests.
+Contract tests do not prove performance, security, or resilience. Integration/load tests and authorization tests are still required.
 
-## 18. Tách database ownership
+## 18. Separating Database Ownership
 
-Một mục tiêu là mỗi service chỉ ghi dữ liệu do mình sở hữu.
+One goal is for each service to write only the data it owns.
 
-Ví dụ:
+Example:
 
     Order Service -> order_db
     Billing Service -> billing_db
     Inventory Service -> inventory_db
     Customer Service -> customer_db
 
-Không nhất thiết phải là bốn database server riêng; có thể là schema/role/database riêng trên cùng cluster trong giai đoạn đầu. Điều cần bảo đảm:
+These do not have to be four separate database servers; they can be separate schemas/roles/databases on the same cluster initially. What must be guaranteed:
 
-- Consumer không ghi bảng của service khác.
-- Read access cũng có contract và owner.
-- Schema migration của owner không phá consumer.
-- Data projection có freshness và rebuild policy.
-- Cross-service references dùng ID/contract thay FK vật lý.
-- Backup, restore, retention và quyền truy cập được xác định theo owner.
+- Consumers do not write to another service's tables.
+- Read access also has a contract and an owner.
+- Owner schema migrations do not break consumers.
+- Data projections have explicit freshness and rebuild policies.
+- Cross-service references use IDs/contracts rather than physical foreign keys.
+- Backups, restores, retention, and access rights are defined per owner.
 
-Nếu dùng shared cluster, tài nguyên vẫn có thể cạnh tranh. Logical ownership giảm coupling; performance isolation có thể cần pool/quota/shard riêng.
+If a shared cluster is used, resources can still contend. Logical ownership reduces coupling; performance isolation may require dedicated pools, quotas, or shards.
 
-## 19. Thay direct DB reads bằng API hoặc projection
+## 19. Replacing Direct DB Reads with APIs or Projections
 
-Không phải mọi read đều cần gọi API đồng bộ.
+Not every read requires a synchronous API call.
 
-**Owner API:** khi caller cần dữ liệu mới và provider có thể phục vụ trong deadline.
+**Owner API:** when the caller needs fresh data and the provider can serve within the deadline.
 
-**Projection/event:** khi query nhiều, có thể chấp nhận eventual consistency.
+**Projection/event:** when query volume is high and eventual consistency is acceptable.
 
-**Snapshot:** khi cần giữ sự thật tại thời điểm giao dịch.
+**Snapshot:** when the truth at the time of the transaction must be preserved.
 
-Ví dụ:
+Examples:
 
-- Checkout gọi Customer API để xác nhận địa chỉ đang hợp lệ.
-- Order lưu snapshot địa chỉ khi đơn confirmed.
-- Search nhận CustomerUpdated để làm mới index.
-- Analytics tiêu thụ event stream hoặc ETL.
+- Checkout calls Customer API to validate that an address is currently valid.
+- Order stores an address snapshot when the order is confirmed.
+- Search consumes `CustomerUpdated` to refresh its index.
+- Analytics consumes an event stream or ETL.
 
-Tránh thay một query SQL local bằng 10 API call đồng bộ. Contract mới phải phù hợp use case và latency budget.
+Avoid replacing a local SQL query with 10 synchronous API calls. The new contract must fit the use case and latency budget.
 
-## 20. Tháo synchronous chain và chuyển side effects sang async
+## 20. Breaking Synchronous Chains and Moving Side Effects to Async
 
-Một luồng trước:
+Before flow:
 
     Order
       -> Payment
@@ -502,35 +502,35 @@ Một luồng trước:
       -> Analytics
       -> Search Index
 
-Nếu email hoặc analytics không cần xác nhận trước khi Order commit, có thể phát OrderConfirmed event sau transaction và để consumer xử lý độc lập.
+If email or analytics does not need confirmation before Order commits, an `OrderConfirmed` event can be emitted after the transaction so consumers process independently.
 
-Transactional Outbox bảo đảm business record và event intent cùng commit. Consumer cần Inbox/idempotency vì delivery có thể lặp.
+Transactional Outbox ensures the business record and event intent commit together. Consumers need Inbox/idempotency because delivery can repeat.
 
-Đối với Inventory/Payment, cần xem semantics. Một command cần kết quả trước khi xác nhận đơn có thể vẫn là request/response hoặc workflow có trạng thái pending; không chuyển sang fire-and-forget chỉ để giảm coupling.
+For Inventory/Payment, inspect semantics carefully. A command that needs a result before confirming an order may still need request/response or a workflow with a pending state; do not turn it into fire-and-forget just to reduce coupling.
 
-## 21. Giảm shared library coupling
+## 21. Reducing Shared Library Coupling
 
-Một common library nên ưu tiên:
+A common library should prioritize:
 
 - Logging/tracing helpers.
 - Stable HTTP client configuration.
-- Security primitives và protocol utilities.
-- Generated client từ OpenAPI/Protobuf.
-- Những abstraction kỹ thuật ít thay đổi.
+- Security primitives and protocol utilities.
+- Clients generated from OpenAPI/Protobuf.
+- Infrequently changing technical abstractions.
 
-Hạn chế chia sẻ:
+Limit sharing of:
 
-- JPA entity và repository.
-- Database migration.
-- Business rule.
-- Mutable DTO của một domain.
-- Enum được nhiều service dùng nhưng không có compatibility policy.
+- JPA entities and repositories.
+- Database migrations.
+- Business rules.
+- Mutable domain DTOs.
+- Enums shared across services without a compatibility policy.
 
-Consumer nên sở hữu model riêng cho use case. Generated API client có thể giúp đồng nhất contract nhưng phải version hóa và không chứa business model nội bộ của provider.
+Consumers should own their own models tailored to their use cases. Generated API clients can help keep contracts consistent, but they must be versioned and free of the provider's internal business models.
 
-## 22. Release pipeline độc lập
+## 22. Independent Release Pipelines
 
-Một service có thể có pipeline:
+A service can have a pipeline such as:
 
     Source change
        |
@@ -558,179 +558,179 @@ Một service có thể có pipeline:
        v
     Complete / rollback service
 
-Để release độc lập thực sự:
+To achieve genuine release independence:
 
-- Artifact có version rõ và immutable.
-- Config tương thích với phiên bản đang chạy.
-- Database migration theo expand-contract.
-- Provider/consumer contract tests.
-- Rollback không yêu cầu tất cả service quay lại cùng lúc.
-- Observability xác định lỗi do version nào.
-- Feature flag có owner, audit và sunset date.
-- Có canary và stop conditions.
+- Artifacts are clearly versioned and immutable.
+- Configs are compatible with running versions.
+- Database migrations follow expand-contract.
+- Provider/consumer contract tests are in place.
+- Rollbacks do not require all services to revert together.
+- Observability attributes errors to specific versions.
+- Feature flags have owners, audits, and sunset dates.
+- Canaries and stop conditions are defined.
 
-Không nên đánh giá autonomy chỉ bằng việc mỗi service có pipeline riêng. Nếu pipeline nào cũng phải chờ một release train chung thì coupling vẫn còn.
+Do not judge autonomy merely by each service having its own pipeline. If every pipeline still waits on a shared release train, coupling remains.
 
-## 23. Canary và progressive delivery
+## 23. Canary and Progressive Delivery
 
-Khi contract mới được triển khai:
+When deploying a new contract:
 
-1. Chọn một tỷ lệ traffic/tenant nhỏ.
-2. Chạy provider version mới song song với phiên bản cũ nếu kiến trúc hỗ trợ.
-3. Kiểm tra error rate, latency, consumer compatibility và business outcome.
-4. Mở rộng theo từng bước.
-5. Dừng rollout nếu có regression.
-6. Rollback đúng service hoặc chuyển traffic theo policy.
+1. Select a small percentage of traffic or a small tenant cohort.
+2. Run the new provider version alongside the old version if the architecture supports it.
+3. Verify error rate, latency, consumer compatibility, and business outcomes.
+4. Expand incrementally.
+5. Halt rollout if regressions occur.
+6. Roll back the specific service or shift traffic according to policy.
 
-Canary không giải quyết incompatibility cơ bản. Phải có version compatibility trước khi cho nhiều phiên bản chạy cùng lúc.
+Canaries do not solve fundamental incompatibility. Version compatibility must exist before running multiple versions concurrently.
 
-Đối với command có side effect, không gửi duplicate request đến hai phiên bản để so sánh kết quả. Shadow traffic chỉ nên dùng với read không side effect hoặc môi trường test.
+For commands with side effects, do not send duplicate requests to two versions to compare results. Shadow traffic should only be used for side-effect-free reads or test environments.
 
-## 24. Resilience để giảm coupling runtime
+## 24. Resilience to Reduce Runtime Coupling
 
-Một hệ thống độc lập vẫn cần gọi dependency. Mục tiêu là dependency failure không tự động biến thành outage toàn hệ thống.
+An independent system still needs to call dependencies. The goal is to prevent a dependency failure from automatically becoming a system-wide outage.
 
-Các cơ chế:
+Mechanisms:
 
-- **Deadline/timeout:** giới hạn thời gian chờ và giữ tài nguyên.
-- **Retry có giới hạn:** chỉ retry transient failure và command idempotent.
-- **Circuit breaker:** ngừng gọi dependency đang lỗi để tránh tích lũy request.
-- **Bulkhead:** tách concurrency/pool theo dependency hoặc workload.
-- **Bounded queue/backpressure:** giới hạn backlog.
-- **Fallback:** chỉ dùng khi đúng business semantics và freshness policy.
-- **Load shedding:** từ chối công việc không thiết yếu khi quá tải.
-- **Idempotency:** chống side effect lặp.
-- **Observability:** biết dependency nào gây lỗi và blast radius ra sao.
+- **Deadline/timeout:** bound wait time and resource retention.
+- **Bounded retries:** retry only transient failures and idempotent commands.
+- **Circuit breaker:** stop calling a failing dependency to avoid request accumulation.
+- **Bulkhead:** isolate concurrency/pools per dependency or workload.
+- **Bounded queue/backpressure:** cap backlogs.
+- **Fallback:** use only when consistent with business semantics and freshness policy.
+- **Load shedding:** reject non-essential work under overload.
+- **Idempotency:** prevent duplicate side effects.
+- **Observability:** identify which dependency is failing and its blast radius.
 
-Resilience giảm hậu quả của coupling runtime; nó không thay thế việc sửa domain/data/deployment boundaries.
+Resilience mitigates the consequences of runtime coupling; it does not replace fixing domain, data, and deployment boundaries.
 
-## 25. Phân biệt lỗi dependency với lỗi nghiệp vụ
+## 25. Distinguishing Dependency Failures from Business Errors
 
-Ví dụ API Customer:
+Example Customer API:
 
-- 400: request không hợp lệ.
-- 401/403: authentication/authorization.
-- 404: tài nguyên không tồn tại hoặc không được phép tiết lộ.
-- 409: conflict/version.
-- 422: business validation.
-- 429: quota.
-- 503/504: dependency/service unavailable hoặc timeout theo contract.
+- `400`: invalid request.
+- `401`/`403`: authentication/authorization.
+- `404`: resource does not exist or cannot be disclosed.
+- `409`: conflict/version mismatch.
+- `422`: business validation error.
+- `429`: quota exceeded.
+- `503`/`504`: dependency/service unavailable or timeout per contract.
 
-Không retry business rejection như thể dependency đang lỗi. Không fallback authorization thành allow. Không biến payment timeout thành FAILED khi kết quả bên ngoài chưa rõ.
+Do not retry business rejections as if a dependency were failing. Do not fall back authorization to allow. Do not turn a payment timeout into `FAILED` when the external outcome is unknown.
 
-Contract ổn định cần có error code và semantics, không phụ thuộc exception class của provider.
+A stable contract needs explicit error codes and semantics rather than leaking provider exception classes.
 
-## 26. Organizational coupling cũng là vấn đề kiến trúc
+## 26. Organizational Coupling Is Also an Architectural Problem
 
-Nếu nhiều team cùng chịu trách nhiệm cho một service hoặc một schema, thay đổi cần họp và phối hợp thường xuyên.
+If multiple teams jointly own a service or schema, changes require frequent meetings and coordination.
 
-Một capability nên có owner chịu trách nhiệm:
+A capability should have an accountable owner for:
 
-- Domain model và invariants.
+- Domain model and invariants.
 - API/event contracts.
-- Data lifecycle và migration.
-- SLO, incident và on-call.
-- Backward compatibility và deprecation.
-- Release/rollback.
+- Data lifecycle and migrations.
+- SLOs, incidents, and on-call.
+- Backward compatibility and deprecation.
+- Releases and rollbacks.
 
-Team topology có ảnh hưởng tới service boundaries. Nếu tổ chức không có khả năng vận hành độc lập một số service, việc chia quá nhỏ có thể tăng handoff và giảm tốc độ. Ranh giới kỹ thuật cần phù hợp với ownership thực tế.
+Team topology directly shapes service boundaries. If the organization lacks the capacity to operate many services independently, over-splitting increases handoffs and slows delivery. Technical boundaries must align with real ownership.
 
-Không nên ép mỗi team có một database vật lý riêng nếu không có năng lực vận hành; bắt đầu bằng quyền ghi, schema ownership và hợp đồng có thể là bước thực tế hơn.
+Do not force every team to run a separate physical database if operational capacity is lacking; starting with write permissions, schema ownership, and explicit contracts can be a more practical step.
 
-## 27. Đo mức độ tự chủ sau khi thay đổi
+## 27. Measuring Autonomy After Changes
 
-Không chỉ đo số lượng deployment. Có thể theo dõi:
+Do not measure deployment count alone. Track:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| Independent deployment rate | Bao nhiêu release hoàn thành mà không cần deploy service khác? |
-| Coordinated release frequency | Bao nhiêu lần phải phát hành đồng bộ và lý do? |
-| Change lead time | Từ thay đổi đến production mất bao lâu? |
-| Change failure rate | Bao nhiêu release gây lỗi/rollback? |
-| Recovery time | Khôi phục service sau deploy lỗi mất bao lâu? |
-| Cross-service change count | Một thay đổi business cần sửa bao nhiêu service? |
-| Shared DB access count | Bao nhiêu consumer còn truy cập trực tiếp dữ liệu owner? |
-| Synchronous hop count | Critical path đi qua bao nhiêu service? |
-| Contract breaking changes | Có bao nhiêu breaking change không có compatibility window? |
-| Dependency failure blast radius | Một dependency lỗi ảnh hưởng bao nhiêu capability? |
-| Ownership clarity | Có owner rõ cho API, schema, event và on-call không? |
+| Independent deployment rate | How many releases complete without deploying another service? |
+| Coordinated release frequency | How often are synchronized releases required, and why? |
+| Change lead time | How long from change to production? |
+| Change failure rate | What share of releases cause failures or rollbacks? |
+| Recovery time | How long to recover a service after a bad deploy? |
+| Cross-service change count | How many services must be modified for a single business change? |
+| Shared DB access count | How many consumers still directly access the owner's data? |
+| Synchronous hop count | How many services does the critical path traverse? |
+| Contract breaking changes | How many breaking changes occurred without a compatibility window? |
+| Dependency failure blast radius | How many capabilities are impacted by one dependency failure? |
+| Ownership clarity | Is there a clear owner for APIs, schemas, events, and on-call? |
 
-Các số liệu nên được đo theo capability và release type. Một thay đổi lớn cần phối hợp một lần không chứng minh kiến trúc thất bại; xu hướng lặp lại mới quan trọng.
+Metrics should be tracked by capability and release type. A single large coordinated change does not prove architectural failure; recurring trends are what matter.
 
-## 28. Kế hoạch chuyển đổi cho một distributed monolith đang tồn tại
+## 28. Migration Plan for an Existing Distributed Monolith
 
-Một kế hoạch thực tế có thể chia thành các giai đoạn:
+A practical plan can be broken into phases:
 
-### Giai đoạn 1: lập bản đồ và chọn điểm bắt đầu
+### Phase 1: map and choose a starting point
 
-- Vẽ service call graph và data access graph.
-- Đọc lịch sử release để biết service nào thường phải phát hành cùng nhau.
-- Tìm critical path, shared tables và shared libraries.
-- Chọn một capability có domain boundary rõ và pain point đo được.
-- Đặt baseline SLO và release metrics.
+- Draw the service call graph and data access graph.
+- Review release history to see which services frequently ship together.
+- Identify critical paths, shared tables, and shared libraries.
+- Choose one capability with a clear domain boundary and measurable pain point.
+- Establish baseline SLOs and release metrics.
 
-### Giai đoạn 2: ổn định contract
+### Phase 2: stabilize contracts
 
-- Định nghĩa owner/provider/consumer.
-- Viết OpenAPI/AsyncAPI/Protobuf hoặc schema phù hợp.
-- Thêm error model, version, auth và timeout.
-- Tạo contract tests.
-- Thêm field mới theo expand-contract.
+- Define owner, provider, and consumers.
+- Write OpenAPI/AsyncAPI/Protobuf or appropriate schemas.
+- Add error models, versioning, authentication, and timeouts.
+- Add contract tests.
+- Introduce new fields using expand-contract.
 
-### Giai đoạn 3: chuyển quyền sở hữu dữ liệu
+### Phase 3: transfer data ownership
 
-- Chuyển write path về owner.
-- Backfill và delta capture nếu cần.
-- Reconcile dữ liệu.
-- Chuyển reads sang API/projection.
-- Thu hồi direct DB write/read khi an toàn.
-- Giữ rollback boundary rõ.
+- Route the write path through the owner.
+- Run backfill and delta capture if needed.
+- Reconcile data.
+- Switch reads to APIs/projections.
+- Revoke direct DB reads/writes when safe.
+- Keep rollback boundaries clear.
 
-### Giai đoạn 4: giảm runtime coupling
+### Phase 4: reduce runtime coupling
 
-- Loại bỏ call không cần thiết trong critical path.
-- Chuyển notification/analytics side effects sang async.
-- Đặt timeout, retry budget, circuit breaker và bulkhead.
-- Dùng outbox/inbox/idempotency cho workflow event-driven.
-- Thiết kế degraded mode đúng nghiệp vụ.
+- Remove unnecessary calls from the critical path.
+- Move notification/analytics side effects to async.
+- Configure timeouts, retry budgets, circuit breakers, and bulkheads.
+- Use outbox/inbox/idempotency for event-driven workflows.
+- Design business-appropriate degraded modes.
 
-### Giai đoạn 5: tự chủ deployment
+### Phase 5: achieve deployment autonomy
 
-- Build/deploy artifact riêng.
-- Kiểm thử provider/consumer version matrix.
-- Canary và progressive rollout.
-- Tách migration schema theo expand-contract.
-- Đo số release độc lập và giảm release train.
+- Build and deploy separate artifacts.
+- Test the provider/consumer version matrix.
+- Use canary and progressive rollouts.
+- Decouple schema migrations with expand-contract.
+- Measure independent releases and shrink release trains.
 
-### Giai đoạn 6: đánh giá và tiếp tục
+### Phase 6: evaluate and continue
 
-- So sánh metrics với baseline.
-- Kiểm tra incident blast radius và rollback.
-- Ghi nhận coupling còn tồn tại và lý do.
-- Chọn capability tiếp theo theo giá trị thực.
+- Compare metrics against the baseline.
+- Inspect incident blast radius and rollback behavior.
+- Document remaining coupling and its rationale.
+- Select the next capability based on actual value.
 
-Không cần đạt trạng thái hoàn hảo trong một lần tái cấu trúc. Thay đổi từng boundary giúp học từ dữ liệu production và giới hạn rủi ro.
+You do not need to reach perfection in a single refactoring effort. Evolving one boundary at a time lets you learn from production data and limit risk.
 
-## 29. Khi nào nên quay lại Modular Monolith?
+## 29. When Should You Return to a Modular Monolith?
 
-Đôi khi cách tốt nhất để xử lý distributed monolith là gom những service không có lý do tồn tại độc lập trở lại một deployable unit có module boundaries rõ.
+Sometimes the best way to resolve a distributed monolith is to consolidate services that lack a reason to exist independently back into a single deployable unit with clear module boundaries.
 
-Dấu hiệu nên cân nhắc:
+Signs to consider consolidation:
 
-- Các service luôn được thay đổi cùng nhau.
-- Chúng cùng một domain/aggregate và cần transaction nguyên tử.
-- Mỗi service không có ownership hoặc scaling khác biệt.
-- Network hops gây latency mà không đem lại lợi ích vận hành.
-- Team không đủ năng lực vận hành nhiều deployment.
-- Tách service khiến logic phân tán khó debug hơn.
+- Services always change together.
+- They belong to the same domain/aggregate and require atomic transactions.
+- Each service lacks distinct ownership or scaling needs.
+- Network hops add latency without delivering operational benefits.
+- The team lacks capacity to operate many deployments.
+- Splitting services scatters logic and makes debugging harder.
 
-Có thể hợp nhất code/runtime nhưng giữ module API, dependency rules và schema ownership rõ. Một modular monolith có thể là nền tảng tốt để tách lại sau khi domain boundaries trưởng thành.
+You can merge code/runtime while keeping module APIs, dependency rules, and schema ownership explicit. A modular monolith can be a solid foundation for splitting again later once domain boundaries mature.
 
-Không coi việc giảm số service là thất bại. Chất lượng kiến trúc nằm ở khả năng thay đổi và vận hành với chi phí hợp lý.
+Do not treat reducing service count as a failure. Architectural quality lies in the ability to evolve and operate at reasonable cost.
 
-## 30. Ví dụ Java/Spring: module boundaries trước khi tách service
+## 30. Java/Spring Example: Module Boundaries Before Service Extraction
 
-Một monolith có thể chia package/module:
+A monolith can organize packages/modules like this:
 
     commerce
       order
@@ -749,9 +749,9 @@ Một monolith có thể chia package/module:
         domain
         infrastructure
 
-Các module chỉ gọi public application interfaces, không truy cập repository hoặc entity nội bộ của nhau.
+Modules only invoke public application interfaces and do not access each other's internal repositories or entities.
 
-Ví dụ interface:
+Example interface:
 
     public interface InventoryReservationUseCase {
         ReservationResult reserve(
@@ -759,15 +759,15 @@ Ví dụ interface:
         );
     }
 
-Order module gọi use case này qua interface. Nó không import InventoryEntity hoặc InventoryRepository.
+The Order module invokes this use case through its interface. It does not import `InventoryEntity` or `InventoryRepository`.
 
-Khi cần tách Inventory thành service riêng, interface có thể được hiện thực bằng HTTP/gRPC adapter mà business use case phía Order ít thay đổi hơn. Đây là lợi ích của boundary trước khi phân tán runtime.
+When Inventory needs to be extracted into its own service, the interface can be backed by an HTTP/gRPC adapter with fewer changes to Order's business use cases. This is the benefit of establishing boundaries before distributing the runtime.
 
-Có thể dùng ArchUnit hoặc module build boundaries để kiểm tra dependency direction. Unit/integration tests phải bảo đảm module không truy cập package nội bộ trái phép.
+ArchUnit or module build boundaries can enforce dependency direction. Unit/integration tests should verify modules do not illegally access internal packages.
 
-## 31. Ví dụ contract adapter khi tách service
+## 31. Example Contract Adapter When Extracting a Service
 
-Một interface consumer-owned:
+A consumer-owned interface:
 
     public interface CustomerProfilePort {
         CheckoutProfile getForCheckout(
@@ -776,7 +776,7 @@ Một interface consumer-owned:
         );
     }
 
-Ban đầu adapter có thể gọi module nội bộ; sau này thay implementation bằng HTTP client:
+Initially the adapter can call an internal module; later, swap the implementation for an HTTP client:
 
     @Component
     public class HttpCustomerProfileAdapter
@@ -801,96 +801,96 @@ Ban đầu adapter có thể gọi module nội bộ; sau này thay implementati
         }
     }
 
-Đây là ví dụ khái niệm; production cần authentication đáng tin cậy, authorization phía provider, deadline propagation, error mapping, tracing, retry policy và không tin header tenant chưa xác thực. Nếu có thể, truyền identity/claims qua cơ chế service-to-service đã được tổ chức chuẩn hóa.
+This is a conceptual example; production requires reliable authentication, provider-side authorization, deadline propagation, error mapping, tracing, retry policies, and never trusting unverified tenant headers. Where possible, pass identity/claims using the organization's standardized service-to-service mechanism.
 
-Port/interface giúp tách implementation, nhưng không tự giải quyết contract semantics hoặc network failure.
+Ports/interfaces decouple implementations, but they do not automatically solve contract semantics or network failures.
 
-## 32. Một số quyết định kiến trúc cần tránh
+## 32. Architectural Decisions to Avoid
 
-- Tách service chỉ theo bảng hoặc CRUD endpoint.
-- Chia sẻ ORM entities xuyên service.
-- Cho phép mọi service ghi chung database.
-- Tạo call chain đồng bộ dài mà không có deadline.
-- Retry vô hạn khi dependency lỗi.
-- Dùng fallback làm sai invariant.
-- Chuyển mọi giao tiếp sang event mà không có workflow state.
-- Dùng distributed transaction để giữ nguyên mọi transaction cũ mà không đánh giá.
-- Cắt contract breaking trong một đợt release big bang.
-- Tạo pipeline riêng nhưng vẫn khóa vào release train chung.
-- Dùng shared library thay cho API/event contract.
-- Dùng monorepo hay polyrepo làm tiêu chí duy nhất đánh giá autonomy.
-- Giữ adapter legacy không có owner/sunset.
-- Đo thành công bằng số service hoặc số container.
-- Xóa shared DB access trước khi kiểm kê batch, BI và operational scripts.
+- Splitting services solely by table or CRUD endpoint.
+- Sharing ORM entities across services.
+- Allowing every service to write to a shared database.
+- Building long synchronous call chains without deadlines.
+- Retrying infinitely when dependencies fail.
+- Using fallbacks that violate invariants.
+- Moving all communication to events without workflow state.
+- Using distributed transactions to preserve every legacy transaction without evaluation.
+- Shipping breaking contract changes in a big-bang release.
+- Creating separate pipelines while still locking them to a shared release train.
+- Using shared libraries instead of API/event contracts.
+- Using monorepo vs. polyrepo as the sole criterion for autonomy.
+- Keeping legacy adapters without an owner or sunset date.
+- Measuring success by service count or container count.
+- Revoking shared DB access before inventorying batch jobs, BI, and operational scripts.
 
-## 33. Bài tập thực hành
+## 33. Practical Exercise
 
-Một nền tảng bán hàng có các service:
+An e-commerce platform has the following services:
 
-- Checkout Service gọi Order, Customer, Pricing, Inventory, Payment và Notification theo chuỗi đồng bộ.
-- Các service có deployment riêng nhưng cùng sử dụng một PostgreSQL cluster và nhiều bảng chung.
-- DTO/Entity nằm trong common-domain library.
-- Mọi thay đổi schema đều cần phát hành lại 5 service.
-- Release thường được lên lịch cùng một buổi; rollback một service đôi khi làm service khác không deserialize được response.
-- Notification có thể gửi sau khi order được xác nhận, nhưng hiện đang nằm trong critical path.
+- Checkout Service calls Order, Customer, Pricing, Inventory, Payment, and Notification in a synchronous chain.
+- Services have separate deployments but share a single PostgreSQL cluster and many shared tables.
+- DTOs/Entities reside in a `common-domain` library.
+- Every schema change requires re-releasing 5 services.
+- Releases are typically scheduled in the same session; rolling back one service sometimes breaks response deserialization in another.
+- Notification can be sent after the order is confirmed, yet it is currently on the critical path.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định các lớp coupling: domain, data, contract, temporal, deployment, operational và organizational.
-2. Vẽ runtime dependency graph và change/deployment graph.
-3. Chọn bounded contexts phù hợp cho Order, Customer, Pricing, Inventory, Payment.
-4. Xác định dữ liệu nào canonical, dữ liệu nào snapshot/projection.
-5. Thiết kế contract tương thích để thay field mà không cần release đồng bộ.
-6. Lập kế hoạch thu hồi shared DB write và chuyển direct reads.
-7. Chuyển Notification sang event/outbox sau commit.
-8. Xác định call nào phải đồng bộ và call nào có thể async.
-9. Thiết kế timeout, retry, circuit breaker, bulkhead và fallback.
-10. Đề xuất rollout/canary và rollback cho từng service.
-11. Chọn một module có thể hợp nhất về modular monolith nếu không có autonomy thật.
-12. Định nghĩa metrics để chứng minh số coordinated releases giảm và blast radius được thu hẹp.
+1. Identify the layers of coupling: domain, data, contract, temporal, deployment, operational, and organizational.
+2. Draw the runtime dependency graph and the change/deployment graph.
+3. Choose appropriate bounded contexts for Order, Customer, Pricing, Inventory, and Payment.
+4. Determine which data is canonical and which is a snapshot/projection.
+5. Design a compatible contract to change a field without synchronized releases.
+6. Plan how to revoke shared DB writes and migrate direct reads.
+7. Move Notification to an event/outbox after commit.
+8. Identify which calls must be synchronous and which can be async.
+9. Design timeouts, retries, circuit breakers, bulkheads, and fallbacks.
+10. Propose rollout/canary and rollback strategies for each service.
+11. Pick a module that could be consolidated into a modular monolith if true autonomy is lacking.
+12. Define metrics to demonstrate fewer coordinated releases and a smaller blast radius.
 
-**Hướng giải:** Bắt đầu bằng inventory và baseline. Chuyển ownership dữ liệu theo bounded context, áp expand-contract cho API/schema, loại bỏ shared entity, giữ snapshot cần thiết ở Order, đưa Notification qua transactional outbox, bảo vệ synchronous calls trong critical path, rồi tách pipeline độc lập và rollout theo compatibility. Không cần tách mọi capability thành deployment riêng nếu chi phí vận hành lớn hơn lợi ích.
+**Solution approach:** Start with an inventory and baseline. Assign data ownership by bounded context, apply expand-contract for APIs/schemas, remove shared entities, keep necessary snapshots in Order, route Notification through a transactional outbox, protect synchronous calls on the critical path, then split into independent pipelines and roll out based on compatibility. You do not need to split every capability into a separate deployment if operational cost outweighs the benefit.
 
-## 34. Checklist đánh giá kiến trúc
+## 34. Architecture Evaluation Checklist
 
-### Domain và ownership
+### Domain and ownership
 
-- Service boundaries theo business capability/bounded context?
-- Có một owner rõ cho từng aggregate/table/event?
-- Invariants có được đặt trong đúng owner?
-- Có shared ORM entity hoặc business rule không?
-- Có consumer query/ghi database nội bộ của service khác?
+- Are service boundaries aligned with business capabilities/bounded contexts?
+- Is there a clear owner for each aggregate/table/event?
+- Are invariants enforced within the proper owner?
+- Are there any shared ORM entities or business rules?
+- Do consumers directly query or write to another service's internal database?
 
-### Runtime và resilience
+### Runtime and resilience
 
-- Critical path có bao nhiêu synchronous hops?
-- Dependency có deadline/timeout?
-- Retry có budget, backoff và idempotency?
-- Circuit breaker/bulkhead có giới hạn blast radius?
-- Fallback có đúng business semantics?
-- Async work có outbox/inbox, bounded queue và DLQ?
-- Có quan sát queue lag, connection pool và business outcome?
+- How many synchronous hops are on the critical path?
+- Do dependencies have deadlines/timeouts?
+- Do retries have budgets, backoff, and idempotency?
+- Do circuit breakers/bulkheads limit blast radius?
+- Do fallbacks preserve correct business semantics?
+- Does async work have outbox/inbox, bounded queues, and DLQs?
+- Are queue lag, connection pools, and business outcomes observed?
 
-### Contract và release
+### Contracts and releases
 
-- API/event contract có version và compatibility policy?
-- Có contract tests provider/consumer?
-- Có thể chạy phiên bản cũ/mới cùng lúc?
-- Database migration theo expand-contract?
-- Artifact và pipeline riêng cho service?
-- Có canary, health/business check và rollback độc lập?
-- Có deprecation/sunset cho contract cũ?
-- Coordinated release có lý do và được ghi nhận?
+- Do API/event contracts have versioning and compatibility policies?
+- Are there provider/consumer contract tests?
+- Can old and new versions run simultaneously?
+- Do database migrations follow expand-contract?
+- Does each service have its own artifact and pipeline?
+- Are canaries, health/business checks, and independent rollbacks in place?
+- Is there a deprecation/sunset policy for old contracts?
+- Are coordinated releases justified and documented?
 
-### Organization và operations
+### Organization and operations
 
-- Team sở hữu service, data, SLO và on-call?
-- Runbook và incident boundary rõ?
-- Shared dependencies có capacity budget?
-- Change failure rate và recovery time được theo dõi?
-- Có thể thử một service mà không phải khởi động toàn hệ thống?
-- Mức độ tự chủ mang lại lợi ích thực tế so với chi phí phân tán?
+- Does a team own the service, data, SLOs, and on-call?
+- Are runbooks and incident boundaries clear?
+- Do shared dependencies have capacity budgets?
+- Are change failure rate and recovery time tracked?
+- Can a single service be tested without booting the entire system?
+- Does the level of autonomy deliver real benefits relative to distributed costs?
 
 ---
 
-**Điểm cốt lõi:** Distributed Monolith xuất hiện khi nhiều dịch vụ đã được tách về triển khai nhưng vẫn phải thay đổi và vận hành như một khối. Nguyên nhân thường nằm ở ranh giới nghiệp vụ, shared database, shared model, contract breaking và call chain đồng bộ. Cách tháo gỡ là xác định owner đúng, làm contract tương thích, chuyển dữ liệu có kiểm soát, giảm dependency không cần thiết, bảo vệ runtime và phát hành theo từng service. Khi một số capability không có lý do để chạy độc lập, modular monolith với module boundaries rõ cũng là lựa chọn kiến trúc hợp lý.
+**Key takeaway:** A Distributed Monolith occurs when services are separated in deployment yet still must change and operate as one monolith. Root causes typically lie in business boundaries, shared databases, shared models, breaking contracts, and synchronous call chains. Untangling it requires assigning the right owners, making contracts compatible, migrating data in a controlled manner, removing unnecessary dependencies, protecting runtime behavior, and releasing per service. When certain capabilities have no reason to run independently, a modular monolith with clear module boundaries is also a sound architectural choice.

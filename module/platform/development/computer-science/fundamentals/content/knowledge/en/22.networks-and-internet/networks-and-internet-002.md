@@ -1,77 +1,77 @@
-# Phân lớp giao thức, đóng gói và mô hình TCP/IP
+# Protocol Layering, Encapsulation, and the TCP/IP Model
 
-Khi người học mở trang `https://learn.example.org/courses/cs`, trình duyệt có thể cần tìm địa chỉ máy chủ, thiết lập kết nối, bảo vệ dữ liệu trao đổi, gửi yêu cầu HTTP và nhận phản hồi. Trong lúc ấy, máy tính có thể truyền các bit qua Wi-Fi, qua router tại nhà, qua nhiều mạng của nhà cung cấp dịch vụ rồi tới một hệ thống máy chủ. **Làm sao một ứng dụng viết bằng ngôn ngữ bậc cao có thể giao tiếp qua những công nghệ vật lý khác nhau mà không tự điều khiển từng tín hiệu điện hoặc sóng vô tuyến?**
+When a learner opens `https://learn.example.org/courses/cs`, the browser may need to look up the server's address, establish a connection, protect exchanged data, send an HTTP request, and receive a response. Meanwhile, the computer may transmit bits over Wi-Fi, through a home router, across multiple service-provider networks, and finally to a server system. **How can an application written in a high-level language communicate across different physical technologies without directly controlling individual electrical signals or radio waves?**
 
-Câu trả lời quan trọng là **phân lớp giao thức** (*protocol layering*). Mỗi lớp giải quyết một nhóm vấn đề, cung cấp dịch vụ cho lớp bên trên, và dùng cơ chế của lớp bên dưới để trao đổi dữ liệu. Trong quá trình gửi, các lớp thường **đóng gói** (*encapsulation*) dữ liệu bằng thông tin điều khiển riêng; phía nhận thực hiện các bước kiểm tra và **giải đóng gói** (*decapsulation*).
+The key answer is **protocol layering**. Each layer solves a specific group of problems, provides a service to the layer above it, and uses the mechanisms of the layer below it to exchange data. When sending, layers typically **encapsulate** data with their own control information; the receiving side performs checks and **decapsulation**.
 
-Mô hình **TCP/IP** diễn giải những vai trò cốt lõi ấy và là cách tiếp cận phù hợp để hiểu Internet. Nhưng mô hình không phải bức ảnh chính xác của mọi thiết bị: HTTPS có thể dùng HTTP/1.1 hoặc HTTP/2 trên TCP với TLS, trong khi HTTP/3 chạy trên QUIC qua UDP. VPN có thể tạo gói lồng trong gói; Wi-Fi và Ethernet có cấu trúc frame khác nhau. Vì vậy cần phân biệt **mô hình học tập, chuẩn giao thức và triển khai thực tế**.
+The **TCP/IP** model explains these core roles and is an appropriate way to understand the Internet. Yet the model is not an exact blueprint of every device: HTTPS may use HTTP/1.1 or HTTP/2 over TCP with TLS, whereas HTTP/3 runs over QUIC on top of UDP. VPNs can nest packets inside packets; Wi-Fi and Ethernet have different frame structures. It is therefore important to distinguish **pedagogical models, protocol standards, and actual implementations**.
 
-Trong chương **Mạng và Internet** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, nội dung này liên hệ **biểu diễn thông tin bằng bit, thuật toán, cấu trúc dữ liệu, độ phức tạp**, cùng cách chương trình vận hành trên **hệ điều hành, mạng và cơ sở dữ liệu**. Ví dụ xuyên suốt là một ứng dụng học tập gửi yêu cầu tới máy chủ. Những tên miền `example.org` và địa chỉ IP trong phạm vi tài liệu được dùng **làm dữ liệu minh họa**, không chỉ một dịch vụ học tập có thật.
+In the **Networks and Internet** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module, this material connects **bit-level data representation, algorithms, data structures, and complexity** with how programs run across **operating systems, networks, and databases**. The running example is a learning application sending requests to a server. Domain names like `example.org` and IP addresses in documentation ranges are used **for illustration**, not to point to a real learning service.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Trình bày mô hình TCP/IP **bốn lớp** và biến thể **năm lớp**; so sánh cẩn thận với OSI bảy lớp.
-2. Phân biệt **dữ liệu ứng dụng, transport segment/datagram, IP packet và link-layer frame**.
-3. Lập vết **đóng gói ở phía gửi** và **giải đóng gói ở phía nhận**, kể cả lúc đi qua router.
-4. Giải thích vai trò của **MAC, IP, port, DNS, ARP/Neighbor Discovery, TCP, UDP, TLS và HTTP**.
-5. Phân tích **MTU, MSS, định tuyến, retransmission, timeout, RTT, băng thông và giới hạn độ tin cậy**.
-6. Nhận ra nơi cần cơ chế **xác thực, mã hóa, transaction và idempotency** dù mạng đã vận chuyển dữ liệu thành công.
-7. Xác định **lớp nào cần kiểm tra trước** khi một yêu cầu mạng bị lỗi.
+1. Present the **four-layer** TCP/IP model and the **five-layer** variant; carefully compare them with the seven-layer OSI model.
+2. Distinguish **application data, transport segment/datagram, IP packet, and link-layer frame**.
+3. Trace **encapsulation at the sender** and **decapsulation at the receiver**, including traversal through routers.
+4. Explain the roles of **MAC, IP, port, DNS, ARP/Neighbor Discovery, TCP, UDP, TLS, and HTTP**.
+5. Analyze **MTU, MSS, routing, retransmission, timeout, RTT, bandwidth, and reliability limits**.
+6. Recognize where **authentication, encryption, transactions, and idempotency** are required even after the network has delivered data successfully.
+7. Identify **which layer to inspect first** when a network request fails.
 
-## 1. Tại sao mạng máy tính cần nhiều lớp?
+## 1. Why Do Computer Networks Need Multiple Layers?
 
-Nếu không phân lớp, một lập trình viên viết chức năng tải bài học có thể phải quan tâm đồng thời:
+Without layering, a programmer writing a feature to load lessons might simultaneously have to worry about:
 
-- Một bit được truyền bằng tín hiệu gì?
-- Làm sao một thiết bị biết khung dữ liệu có dành cho nó?
-- Làm sao tìm đường qua những mạng khác nhau?
-- Làm sao chuyển dữ liệu đến đúng ứng dụng trên cùng một máy?
-- Làm sao biết dữ liệu đã tới, có đúng thứ tự và còn nguyên vẹn?
-- Làm sao xác thực máy chủ và bảo vệ thông tin đăng nhập?
-- Làm sao diễn đạt “lấy danh sách bài học”?
+- Which signal transmits a single bit?
+- How does a device know whether a data frame is meant for it?
+- How do we find a route across different networks?
+- How do we deliver data to the right application on the same machine?
+- How do we know data arrived, in order, and intact?
+- How do we authenticate the server and protect login credentials?
+- How do we express "fetch the list of lessons"?
 
-Các câu hỏi khác nhau về **phạm vi trách nhiệm**. Phân lớp tổ chức chúng thành những dịch vụ có giao diện tương đối ổn định.
+These questions differ in **scope of responsibility**. Layering organizes them into services with relatively stable interfaces.
 
-### 1.1. Một phép so sánh với gửi kiện hàng
+### 1.1. An Analogy with Shipping a Parcel
 
-Hãy hình dung gửi tài liệu:
+Imagine sending a document:
 
-1. Người viết tạo **nội dung**.
-2. Đơn vị vận chuyển đóng thành **kiện hàng** với thông tin gửi/nhận.
-3. Mạng trung chuyển chọn **đường đi** tới khu vực đích.
-4. Nhân viên giao hàng xử lý **chặng cuối**.
+1. The writer creates the **content**.
+2. A shipping clerk packs it into a **parcel** with sender/recipient details.
+3. The transit network selects a **route** to the destination region.
+4. A local courier handles the **final hop**.
 
-Người viết không cần quyết định mỗi chiếc xe đi tuyến phố nào; nhân viên chặng cuối không cần đọc nội dung tài liệu. Đây chỉ là **ẩn dụ**: Internet có địa chỉ nhiều tầng, lỗi, phân mảnh và nhiều giao thức khác, không phải một hệ bưu chính duy nhất.
+The writer does not need to decide which street each truck takes; the final-hop courier does not need to read the document content. This is only an **analogy**: the Internet involves multi-layer addressing, packet drops, fragmentation, and diverse protocols, not a single postal system.
 
-### 1.2. Phân lớp tạo hợp đồng dịch vụ
+### 1.2. Layering Creates Service Contracts
 
-Một lớp cung cấp **dịch vụ** cho lớp trên, ví dụ:
+A layer provides a **service** to the layer above, for example:
 
-- Lớp liên kết giúp chuyển một frame qua một liên kết hoặc phạm vi liên kết tương ứng.
-- Lớp Internet cung cấp khả năng chuyển IP packet qua nhiều mạng.
-- Lớp giao vận cho phép những đầu cuối ứng dụng trao đổi bằng TCP/UDP, với ngữ nghĩa khác nhau.
-- Lớp ứng dụng quy định nội dung và ý nghĩa trao đổi.
+- The link layer helps move a frame across a single link or corresponding link scope.
+- The Internet layer provides the ability to forward IP packets across multiple networks.
+- The transport layer enables application endpoints to exchange data via TCP/UDP with distinct semantics.
+- The application layer defines the content and meaning of the exchange.
 
-Một dịch vụ **không tự bao gồm mọi bảo đảm**. IP vận chuyển kiểu *best effort* không đồng nghĩa gói chắc chắn tới. TCP cung cấp byte stream đáng tin cậy trong điều kiện kết nối hoạt động, nhưng không tự xác nhận một bản ghi CSDL đã commit.
+One service **does not automatically include all guarantees**. IP's *best effort* transport does not mean a packet is guaranteed to arrive. TCP provides a reliable byte stream while a connection remains healthy, yet does not confirm a database record committed.
 
-### 1.3. Ưu điểm và đánh đổi
+### 1.3. Advantages and Trade-Offs
 
-| Ưu điểm của phân lớp | Đánh đổi cần nhận biết |
+| Advantages of layering | Trade-offs to recognize |
 | --- | --- |
-| Giảm phụ thuộc trực tiếp vào công nghệ vật lý | Thêm header, xử lý và trạng thái |
-| Dễ thay Ethernet bằng Wi-Fi ở một chặng | Một số tối ưu cần hiểu nhiều lớp |
-| Dễ chuẩn hóa giao diện và kiểm thử | Ranh giới lý thuyết không luôn trùng triển khai |
-| Cho phép nhiều ứng dụng dùng chung mạng | Có thể lặp chức năng kiểm tra/retransmission |
-| Hỗ trợ tách lỗi theo phạm vi | Cần quan sát nhiều lớp để chẩn đoán đầy đủ |
+| Reduces direct coupling to physical technology | Adds headers, processing, and state |
+| Easy to swap Ethernet for Wi-Fi on one hop | Some optimizations require cross-layer awareness |
+| Easy to standardize interfaces and testing | Theoretical boundaries do not always match implementations |
+| Enables multiple applications to share the network | Checking/retransmission functions may be duplicated |
+| Supports scoping faults by layer | Must inspect multiple layers for complete diagnosis |
 
-**Nguyên tắc:** phân lớp là công cụ thiết kế và suy luận, không phải quy tắc cấm tuyệt đối một thành phần thực tế nhìn thông tin từ lớp khác.
+**Principle:** layering is a design and reasoning tool, not an absolute prohibition against a real component inspecting information from another layer.
 
-## 2. Mô hình TCP/IP bốn lớp và biến thể năm lớp
+## 2. The Four-Layer TCP/IP Model and Five-Layer Variant
 
-Một cách trình bày phổ biến của bộ giao thức Internet chia thành **bốn lớp**:
+A common way to present the Internet protocol suite divides it into **four layers**:
 
 ~~~text
-      Mô hình TCP/IP bốn lớp
+      Four-layer TCP/IP model
   +----------------------------------+
   | Application                      |
   | HTTP, DNS, SMTP, SSH, ...        |
@@ -80,14 +80,14 @@ Một cách trình bày phổ biến của bộ giao thức Internet chia thành
   | TCP, UDP, ...                    |
   +----------------------------------+
   | Internet                         |
-  | IPv4, IPv6, ICMP và cơ chế IP    |
+  | IPv4, IPv6, ICMP, and IP mechanisms |
   +----------------------------------+
   | Link / Network access            |
   | Ethernet, Wi-Fi, ...             |
   +----------------------------------+
 ~~~
 
-Trong tài liệu nhập môn, lớp **Link/Network access** đôi khi được tách thành hai lớp **Data link** và **Physical** để có **mô hình năm lớp**:
+In introductory texts, the **Link/Network access** layer is sometimes split into **Data link** and **Physical** to form a **five-layer model**:
 
 ~~~text
 Application
@@ -97,84 +97,84 @@ Data link
 Physical
 ~~~
 
-Cả hai là **cách phân chia để học**, không có nghĩa Internet phải có một cơ quan toàn cầu gán mọi giao thức mới vào đúng một ô duy nhất.
+Both are **divisions for learning**; there is no global authority forcing every new protocol into exactly one rigid box.
 
-### 2.1. Lớp ứng dụng (*Application*)
+### 2.1. Application Layer
 
-Ứng dụng giao tiếp bằng các quy tắc như:
+Applications communicate using rules such as:
 
-- `HTTP`: request/response và ý nghĩa tài nguyên web.
-- `DNS`: truy vấn tên và dữ liệu liên quan tới tên miền.
-- `SMTP`: chuyển thư điện tử theo mô hình giao thức tương ứng.
-- `SSH`: đăng nhập/quản trị và kênh bảo vệ theo giao thức SSH.
+- `HTTP`: request/response and web resource semantics.
+- `DNS`: querying names and domain-related records.
+- `SMTP`: transferring email under its protocol model.
+- `SSH`: remote login/administration and secured channel under the SSH protocol.
 
-Tầng này quan tâm **ý nghĩa thông điệp**: “lấy bài học”, “cập nhật trạng thái”, “trả lỗi xác thực”. Nó không tự quyết định tín hiệu nào được phát trên Wi-Fi.
+This layer cares about **message meaning**: "fetch lessons," "update status," "return authentication error." It does not decide which radio waveform Wi-Fi emits.
 
-### 2.2. Lớp giao vận (*Transport*)
+### 2.2. Transport Layer
 
-Điển hình:
+Typical protocols:
 
-- **TCP:** cung cấp luồng byte có thứ tự, cơ chế retransmission, flow control và congestion control.
-- **UDP:** cung cấp datagram, ít trạng thái hơn; không hứa giao hàng, đúng thứ tự hoặc retransmission.
+- **TCP:** provides an ordered byte stream, retransmission, flow control, and congestion control.
+- **UDP:** provides datagrams with less state; does not promise delivery, ordering, or retransmission.
 
-QUIC là giao thức giao vận hiện đại **chạy trên UDP**, tự cung cấp nhiều chức năng về kết nối, độ tin cậy và bảo mật; vì vậy việc phân tầng QUIC trong một bảng TCP/IP đơn giản cần giải thích ngữ cảnh.
+QUIC is a modern transport protocol **running over UDP** that provides connection management, reliability, and security itself; placing QUIC in a simple TCP/IP table therefore requires explaining context.
 
-### 2.3. Lớp Internet (*Internet/Network*)
+### 2.3. Internet Layer
 
-IPv4/IPv6 dùng địa chỉ IP và cơ chế định tuyến để chuyển **IP packet** qua nhiều mạng. Router quyết định **bước chuyển tiếp tiếp theo** dựa trên bảng định tuyến và chính sách.
+IPv4/IPv6 use IP addresses and routing mechanisms to move **IP packets** across multiple networks. Routers determine the **next forwarding hop** based on routing tables and policies.
 
-IP **không đảm bảo** packet tới đích, không đảm bảo không trùng, không đảm bảo đúng thứ tự và không biến yêu cầu HTTP thành transaction.
+IP **does not guarantee** packets reach the destination, does not prevent duplicates, does not preserve order, and does not turn HTTP requests into transactions.
 
-### 2.4. Lớp liên kết (*Link*)
+### 2.4. Link Layer
 
-Lớp liên kết tổ chức việc chuyển dữ liệu trong phạm vi một liên kết/đoạn mạng cụ thể, ví dụ **Ethernet** hoặc **Wi-Fi**. Nó có thể dùng **frame**, địa chỉ lớp liên kết, phát hiện lỗi frame và quy tắc truy cập phương tiện.
+The link layer organizes data transfer within a specific link or local network segment, such as **Ethernet** or **Wi-Fi**. It may use **frames**, link-layer addresses, frame error detection, and medium access rules.
 
-Một IP packet qua nhiều chặng có thể được đặt vào **những frame khác nhau** ở các chặng khác nhau.
+An IP packet crossing multiple hops can be placed inside **different frames** on different hops.
 
-### 2.5. Lớp vật lý (*Physical*) trong mô hình năm lớp
+### 2.5. Physical Layer in the Five-Layer Model
 
-Lớp vật lý biến các ký hiệu/bit thành tín hiệu điện, quang hoặc vô tuyến và ngược lại. Nó quan tâm mã hóa tín hiệu, thời gian, tốc độ truyền, cáp/ăng-ten và môi trường truyền.
+The physical layer converts symbols/bits into electrical, optical, or radio signals and back. It handles signal encoding, timing, transmission rates, cables/antennas, and transmission media.
 
-**Không có khẳng định** rằng mỗi bit ở bộ nhớ ứng dụng tương ứng đúng một xung điện đơn lẻ: cơ chế mã hóa đường truyền và điều chế phức tạp hơn nhiều.
+**There is no claim** that each bit in application memory corresponds to one isolated electrical pulse: line coding and modulation schemes are far more complex.
 
-## 3. Mô hình OSI bảy lớp so với TCP/IP
+## 3. The Seven-Layer OSI Model vs. TCP/IP
 
-Mô hình **OSI** thường chia bảy lớp: Physical, Data link, Network, Transport, Session, Presentation, Application.
+The **OSI** model traditionally divides networking into seven layers: Physical, Data link, Network, Transport, Session, Presentation, Application.
 
-| OSI | Chức năng khái niệm | Liên hệ gần đúng trong TCP/IP |
+| OSI | Conceptual function | Approximate relation in TCP/IP |
 | --- | --- | --- |
-| 7. Application | Giao thức ứng dụng | Application |
-| 6. Presentation | Biểu diễn, mã hóa/chuyển đổi dữ liệu | Thường xử lý tại ứng dụng/thư viện |
-| 5. Session | Phiên hội thoại, trạng thái trao đổi | Thường xử lý tại ứng dụng, giao thức bảo mật hoặc lớp khác |
-| 4. Transport | Vận chuyển giữa các đầu cuối | Transport |
-| 3. Network | Địa chỉ/định tuyến qua mạng | Internet |
-| 2. Data link | Frame và liên kết cục bộ | Link |
-| 1. Physical | Tín hiệu/phương tiện | Link hoặc Physical khi dùng mô hình năm lớp |
+| 7. Application | Application protocols | Application |
+| 6. Presentation | Data representation, encryption/conversion | Typically handled in application/libraries |
+| 5. Session | Dialog sessions, exchange state | Typically handled in application, security protocols, or other layers |
+| 4. Transport | End-to-end transport | Transport |
+| 3. Network | Addressing/routing across networks | Internet |
+| 2. Data link | Frames and local link | Link |
+| 1. Physical | Signals/media | Link or Physical in five-layer model |
 
-### 3.1. Không ép ánh xạ một–một
+### 3.1. Do Not Force a One-to-One Mapping
 
-Ví dụ:
+For example:
 
-- **TLS** thực hiện bảo mật kênh cho nhiều ứng dụng. Nó thường được đặt **giữa ứng dụng và TCP** trong ngăn xếp HTTPS với HTTP/1.1 hoặc HTTP/2, nhưng không phải “một lớp 6 OSI độc lập được mọi hệ thống buộc phải dùng”.
-- **DNS** là giao thức ứng dụng dù có thể dùng **UDP, TCP hoặc HTTPS** tùy phương thức.
-- **HTTP/3** dùng **QUIC trên UDP**, nên không thể minh họa mọi HTTPS bằng duy nhất `HTTP → TLS → TCP → IP`.
+- **TLS** provides channel security for many applications. It is commonly placed **between application and TCP** in HTTPS stacks with HTTP/1.1 or HTTP/2, yet it is not "an independent OSI Layer 6 required by every system."
+- **DNS** is an application protocol even though it can run over **UDP, TCP, or HTTPS** depending on method.
+- **HTTP/3** uses **QUIC over UDP**, so not all HTTPS can be drawn solely as `HTTP → TLS → TCP → IP`.
 
-OSI giúp phân loại vấn đề, còn TCP/IP phản ánh các bộ giao thức dùng rộng rãi trên Internet. **Mục đích là hiểu trách nhiệm, không học thuộc một bảng đối chiếu cứng**.
+OSI helps classify problems, whereas TCP/IP reflects the protocol suites widely deployed on the Internet. **The goal is to understand responsibilities, not memorize a rigid mapping table.**
 
-### 3.2. Mô hình phân lớp không phải sơ đồ triển khai
+### 3.2. A Layered Model Is Not an Implementation Diagram
 
-Một sản phẩm có thể tích hợp nhiều lớp trong kernel, phần cứng offload hoặc thư viện. Một firewall hoặc proxy có thể quan sát cả địa chỉ IP, port và thông tin HTTP theo quyền và khả năng giải mã của nó.
+A product may integrate multiple layers inside the kernel, hardware offloads, or libraries. A firewall or proxy may inspect IP addresses, ports, and HTTP information depending on its privileges and decryption capability.
 
-Việc một chức năng “thuộc lớp ứng dụng” theo giáo trình không bắt buộc toàn bộ mã xử lý của nó nằm trong một tiến trình ứng dụng riêng.
+Classifying a function as "application-layer" in a textbook does not require all of its code to live inside a single standalone application process.
 
-## 4. Protocol, service, interface và peer
+## 4. Protocol, Service, Interface, and Peer
 
-Bốn khái niệm hữu ích khi đọc tài liệu mạng:
+Four useful concepts when reading networking documentation:
 
-- **Protocol (giao thức):** quy tắc về định dạng và trình tự trao đổi giữa các thực thể.
-- **Service (dịch vụ):** khả năng một lớp cung cấp cho lớp trên, ví dụ truyền byte stream.
-- **Interface (giao diện):** cách bên dùng gọi dịch vụ, ví dụ socket API.
-- **Peer (thực thể ngang hàng):** các thành phần tương ứng ở hai đầu trao đổi bằng cùng quy tắc giao thức.
+- **Protocol:** rules governing format and sequence of exchanges between entities.
+- **Service:** capability a layer provides to the layer above, such as byte-stream delivery.
+- **Interface:** how a consumer invokes the service, such as the socket API.
+- **Peer:** corresponding components at both ends communicating via the same protocol rules.
 
 ~~~text
 Host A                                 Host B
@@ -187,114 +187,114 @@ Internet A   <==== IP forwarding ====> Internet B
 Link A ---- physical hops/frames ---- Link B
 ~~~
 
-Mũi tên ngang ở đây mô tả **quan hệ logic giữa peer**, không có nghĩa một byte “nhảy ngang” trực tiếp từ Application A sang Application B mà bỏ qua các tầng dưới.
+Horizontal arrows here represent **logical peer relationships**, not bytes "jumping horizontally" directly from Application A to Application B while bypassing lower layers.
 
-### 4.1. Protocol có thể quy định nhiều hơn format
+### 4.1. A Protocol Specifies More Than Format
 
-Một giao thức có thể quy định:
+A protocol may specify:
 
-- Thông điệp có những trường nào.
-- Khi nào được gửi thông điệp.
-- Cách phản hồi, timeout, retry hoặc đóng kết nối.
-- Thứ tự handshake.
-- Ý nghĩa lỗi.
-- Cách phát hiện phiên bản không tương thích.
+- Which fields a message contains.
+- When messages may be sent.
+- How to respond, time out, retry, or close connections.
+- Handshake ordering.
+- Meaning of errors.
+- How to detect incompatible versions.
 
-Nếu chỉ biết “có header 20 byte” thì chưa hiểu đủ một giao thức.
+Knowing only "there is a 20-byte header" is not enough to understand a protocol.
 
-### 4.2. Socket là interface, không phải packet
+### 4.2. A Socket Is an Interface, Not a Packet
 
-Một ứng dụng Python có thể dùng socket để gửi/nhận dữ liệu. **Socket API** là giao diện cho chương trình sử dụng chức năng mạng của OS/runtime. Socket object **không đồng nghĩa một Ethernet frame** và cũng không mặc định bảo đảm một lần `send` tương ứng một lần `recv`.
+A Python application can use sockets to send/receive data. The **Socket API** is the interface allowing a program to use the OS/runtime's networking capabilities. A socket object **is not an Ethernet frame**, nor does it guarantee one `send` corresponds to one `recv`.
 
-### 4.3. Điểm dịch vụ của hai lớp không có cùng định danh
+### 4.3. Service Points at Different Layers Have Different Identifiers
 
-Khi truyền một yêu cầu, ta có thể cần:
+When sending a request, we may need:
 
-- Tên miền/tài nguyên HTTP để định danh mục tiêu ứng dụng.
-- IP đích để định tuyến trên Internet.
-- Port đích để chọn dịch vụ giao vận/endpoint.
-- Địa chỉ MAC của **next hop** để chuyển frame qua liên kết Ethernet hiện tại.
+- Domain name/HTTP resource to identify the application target.
+- Destination IP to route across the Internet.
+- Destination port to select the transport service/endpoint.
+- MAC address of the **next hop** to transmit the frame across the current Ethernet link.
 
-Những loại định danh này **giải quyết những câu hỏi khác nhau**.
+These identifiers **answer different questions**.
 
-## 5. Đơn vị dữ liệu: payload, header, trailer và PDU
+## 5. Data Units: Payload, Header, Trailer, and PDU
 
-Khi một lớp nhận dữ liệu từ lớp trên, nó thường xem phần ấy là **payload** và thêm thông tin điều khiển.
+When a layer receives data from the layer above, it typically treats that data as **payload** and prepends/appends control information.
 
 ~~~text
               +--------------------------+
-Application:  |  Dữ liệu HTTP            |
+Application:  |  HTTP Data               |
               +--------------------------+
 
 Transport:    +---------+--------------------------+
-              | TCP Hdr |  Dữ liệu lớp trên        |
+              | TCP Hdr |  Upper-layer data        |
               +---------+--------------------------+
 
 Internet:     +--------+---------+--------------------------+
-              | IP Hdr | TCP Hdr |  Dữ liệu lớp trên        |
+              | IP Hdr | TCP Hdr |  Upper-layer data        |
               +--------+---------+--------------------------+
 
 Link:         +----------+--------+---------+----------+-------+
               | Link Hdr | IP Hdr | TCP Hdr | Payload  | FCS*  |
               +----------+--------+---------+----------+-------+
 
-*Ví dụ frame Ethernet có FCS; không phải link format nào
- cũng có trailer hoặc những trường y hệt.
+*Example Ethernet frame has FCS; not every link format
+ has a trailer or identical fields.
 ~~~
 
-### 5.1. PDU nghĩa là gì?
+### 5.1. What Does PDU Mean?
 
-**Protocol Data Unit (PDU)** là đơn vị dữ liệu được một giao thức ở một lớp trao đổi. Những tên thường gặp:
+A **Protocol Data Unit (PDU)** is the unit of data exchanged by a protocol at a given layer. Common names:
 
-| Phạm vi | Tên thường dùng | Ví dụ |
+| Scope | Common name | Example |
 | --- | --- | --- |
 | Application | Message/request/response | HTTP request |
-| TCP | Segment | TCP segment chứa một phần byte stream |
+| TCP | Segment | TCP segment containing part of a byte stream |
 | UDP | Datagram | UDP datagram |
-| IP | Packet/datagram | IPv4 packet hoặc IPv6 packet |
+| IP | Packet/datagram | IPv4 packet or IPv6 packet |
 | Data link | Frame | Ethernet frame |
-| Physical | Bit/ký hiệu/tín hiệu | Các tín hiệu được truyền |
+| Physical | Bit/symbol/signal | Transmitted signals |
 
-Tên gọi **không hoàn toàn đồng nhất** trong mọi tài liệu; “packet” đôi khi được dùng chung cho nhiều tầng. Khi phân tích, nên ghi rõ **IP packet, UDP datagram hay Ethernet frame**.
+Naming is **not completely uniform** across all literature; "packet" is sometimes used loosely for multiple layers. In analysis, specify **IP packet, UDP datagram, or Ethernet frame**.
 
-### 5.2. Header chứa thông tin gì?
+### 5.2. What Information Do Headers Contain?
 
-Tùy tầng, header có thể chứa:
+Depending on the layer, a header may contain:
 
-- Địa chỉ nguồn/đích.
-- Port nguồn/đích.
-- Độ dài hoặc loại payload.
-- Số thứ tự/acknowledgment.
-- Cờ điều khiển.
-- Trường phát hiện lỗi.
+- Source/destination addresses.
+- Source/destination ports.
+- Payload length or type.
+- Sequence/acknowledgment numbers.
+- Control flags.
+- Error-detection fields.
 
-Không phải header nào cũng chứa mọi trường trên; ví dụ **TCP header có sequence number**, còn **IPv4 header có TTL**.
+Not every header contains all of these; for instance, a **TCP header has a sequence number**, whereas an **IPv4 header has TTL**.
 
-### 5.3. Trailer không có trong mọi lớp
+### 5.3. Not Every Layer Has a Trailer
 
-Ethernet frame thường có **Frame Check Sequence (FCS)** ở cuối để phát hiện lỗi frame. Một TCP segment không có FCS Ethernet riêng; TCP có trường checksum theo thiết kế của nó. Đừng học thuộc công thức “mọi lớp đều thêm cả header và trailer”.
+Ethernet frames typically end with a **Frame Check Sequence (FCS)** to detect frame errors. A TCP segment has no separate Ethernet-style FCS; TCP has a checksum field by design. Do not memorize a false rule that "every layer adds both a header and a trailer."
 
-### 5.4. Overhead do đóng gói
+### 5.4. Encapsulation Overhead
 
-Nếu dữ liệu ứng dụng dài \(P\) byte, và các header/trailer có kích thước tổng \(H\), phần byte cần truyền trong phạm vi ta đang xét là:
+If application data is \(P\) bytes long and headers/trailers total \(H\) bytes, the bytes transmitted in the scope under consideration are:
 
 \[
 L=P+H.
 \]
 
-Tỷ lệ payload:
+Payload ratio:
 
 \[
 \eta=\frac{P}{P+H}.
 \]
 
-Với \(P=100\) byte và \(H=54\) byte, phần payload chỉ chiếm khoảng \(100/154\approx64{,}9\%\). Con số 54 ở đây là **giả định minh họa**, không tính đầy đủ mọi overhead vật lý của một liên kết cụ thể.
+With \(P=100\) bytes and \(H=54\) bytes, payload accounts for only about \(100/154\approx64.9\%\). The number 54 here is an **illustrative assumption**, not counting all physical overhead on a specific link.
 
-## 6. Đóng gói ở phía gửi: từ HTTP tới frame
+## 6. Sender-Side Encapsulation: From HTTP to Frame
 
-Ta mô phỏng một yêu cầu HTTP/1.1 qua TLS và TCP trên IPv4/Ethernet. Đây là **một đường đi điển hình**, không phải mô tả của HTTP/3.
+Let us trace an HTTP/1.1 request over TLS and TCP on IPv4/Ethernet. This is **one typical path**, not a description of HTTP/3.
 
-### 6.1. Ứng dụng xây HTTP request
+### 6.1. Application Builds the HTTP Request
 
 ~~~http
 GET /courses/cs HTTP/1.1
@@ -302,11 +302,11 @@ Host: learn.example.org
 Accept: application/json
 ~~~
 
-Trong thông điệp HTTP thực, các dòng kết thúc bằng CRLF theo giao thức; khối trên chỉ cho người đọc thấy các trường. Nếu dùng HTTPS, thông điệp ứng dụng được truyền trong **kênh bảo vệ của TLS**.
+In real HTTP messages, lines end with CRLF per protocol; the block above simply shows the fields. With HTTPS, the application message travels inside a **TLS-protected channel**.
 
-### 6.2. TLS bảo vệ dữ liệu ứng dụng
+### 6.2. TLS Protects Application Data
 
-TLS được thiết lập theo handshake trước khi truyền dữ liệu HTTP được bảo vệ. Sau khi thiết lập, nội dung HTTP thường được đóng vào **TLS records** với các cơ chế mã hóa và xác thực của phiên.
+TLS is set up via a handshake before transmitting protected HTTP data. Once established, HTTP content is typically packaged into **TLS records** using the session's encryption and authentication mechanisms.
 
 ~~~text
 HTTP data
@@ -315,17 +315,17 @@ HTTP data
 TLS record / protected bytes
 ~~~
 
-TLS có header và overhead riêng, nhưng không nên mặc định một HTTP request trùng đúng **một record TLS**.
+TLS has its own headers and overhead, and one should not assume one HTTP request maps to exactly **one TLS record**.
 
-### 6.3. TCP mang byte stream
+### 6.3. TCP Carries a Byte Stream
 
-TCP nhận các byte được ứng dụng/TLS đưa xuống, gắn thông tin giao vận như **port nguồn/đích, sequence number, acknowledgment, flags, window** rồi gửi các segment phù hợp.
+TCP takes bytes passed down by the application/TLS, attaches transport fields such as **source/destination ports, sequence number, acknowledgment, flags, and window**, and sends appropriate segments.
 
-Một yêu cầu HTTP có thể đi trong **nhiều TCP segment**, hoặc nhiều đoạn dữ liệu ứng dụng nhỏ có thể cùng được mang trong một segment. TCP **không bảo toàn ranh giới `send`/`recv` của ứng dụng**.
+One HTTP request can span **multiple TCP segments**, or multiple small application writes can be combined into one segment. TCP **does not preserve application `send`/`recv` boundaries**.
 
-### 6.4. IPv4 mang TCP segment
+### 6.4. IPv4 Carries the TCP Segment
 
-Lớp IP thêm header có địa chỉ IP nguồn/đích và trường giao thức phía trên:
+The IP layer adds a header containing source/destination IP addresses and an upper-layer protocol field:
 
 ~~~text
 [IPv4 header: src=IP_A, dst=IP_B, protocol=TCP]
@@ -333,275 +333,275 @@ Lớp IP thêm header có địa chỉ IP nguồn/đích và trường giao th�
 [TLS-protected data]
 ~~~
 
-IP đích cho router biết **packet cần tiến tới host nào** ở cấp địa chỉ IP. IP không cần hiểu URL `/courses/cs`.
+The destination IP tells routers **which host the packet should advance toward** at the IP layer. IP does not need to understand the URL `/courses/cs`.
 
-### 6.5. Link đặt IP packet vào frame
+### 6.5. Link Places the IP Packet into a Frame
 
-Trên một chặng Ethernet:
+On an Ethernet hop:
 
 ~~~text
 Ethernet:
-  destination MAC = MAC của next hop trên chặng này
-  source MAC      = MAC của giao diện gửi ở chặng này
+  destination MAC = MAC of the next hop on this link
+  source MAC      = MAC of the sending interface on this hop
   EtherType       = IPv4
 Payload:
-  IPv4 packet chứa TCP segment và dữ liệu được bảo vệ
+  IPv4 packet containing TCP segment and protected data
 FCS:
-  kiểm tra lỗi frame theo Ethernet
+  Ethernet frame error check
 ~~~
 
-**MAC đích không nhất thiết là MAC của web server**. Nếu server ở mạng khác, host thường đóng frame tới **địa chỉ MAC của router/default gateway trên liên kết cục bộ**.
+**The destination MAC is not necessarily the web server's MAC.** If the server is on another network, the host typically addresses the frame to the **MAC address of the local link's router/default gateway**.
 
-### 6.6. Bộ phận nào nhìn thấy thông tin nào?
+### 6.6. Which Component Sees Which Information?
 
-| Thành phần | Thường cần nhìn | Không bắt buộc biết |
+| Component | Typically needs to see | Does not need to know |
 | --- | --- | --- |
-| Ethernet switch | MAC và thông tin frame/VLAN | Nội dung JSON/HTTP |
-| IP router | IP header, route, TTL/hop limit | URL ứng dụng |
-| TCP endpoint | Port, sequence, ACK và byte stream | Ý nghĩa nghiệp vụ của `/courses/cs` |
-| TLS endpoint | Phiên bảo mật, chứng thực, dữ liệu được bảo vệ | Route của từng router |
-| HTTP server | Method, path, headers, body | Tín hiệu RF của Wi-Fi |
+| Ethernet switch | MAC and frame/VLAN info | JSON/HTTP contents |
+| IP router | IP header, route, TTL/hop limit | Application URL |
+| TCP endpoint | Ports, sequence, ACK, byte stream | Business meaning of `/courses/cs` |
+| TLS endpoint | Security session, authentication, protected data | Each router's path |
+| HTTP server | Method, path, headers, body | Wi-Fi RF signals |
 
-Trong thực tế firewall, proxy và các thiết bị mạng có thể kiểm tra nhiều tầng hơn; bảng chỉ thể hiện **trách nhiệm cơ bản của từng chức năng**.
+In practice, firewalls, proxies, and network appliances may inspect more layers; the table shows the **basic responsibility of each function**.
 
-## 7. Giải đóng gói ở phía nhận
+## 7. Receiver-Side Decapsulation
 
-Phía server nhận các tín hiệu qua thiết bị mạng; những tầng tương ứng kiểm tra và xử lý:
+The server receives signals via its network interface; corresponding layers inspect and process them:
 
 ~~~text
-Tín hiệu / frame đến giao diện mạng
+Signal / frame arrives at network interface
                  |
                  v
-Link: nhận frame, kiểm tra định dạng/FCS phù hợp
+Link: receive frame, verify format/FCS
                  |
                  v
-IP: kiểm tra IP packet, đích, trường giao thức
+IP: check IP packet, destination, protocol field
                  |
                  v
-TCP: kiểm tra segment, đưa byte vào luồng đúng kết nối
+TCP: check segment, place bytes into the right connection stream
                  |
                  v
-TLS: xác thực, giải mã dữ liệu được bảo vệ
+TLS: authenticate and decrypt protected data
                  |
                  v
-HTTP: parse request, định tuyến tới handler
+HTTP: parse request, route to handler
                  |
                  v
-Logic ứng dụng: lấy dữ liệu / gọi CSDL
+Application logic: fetch data / query DB
 ~~~
 
-### 7.1. “Giải đóng gói” không chỉ là xóa header
+### 7.1. "Decapsulation" Is Not Just Stripping Headers
 
-Mỗi tầng có thể:
+Each layer may:
 
-- Kiểm tra độ dài và checksum.
-- Từ chối packet không hợp lệ.
-- Ghép dữ liệu đã đến từ nhiều segment.
-- Phát hiện packet trùng hoặc không theo thứ tự trong phạm vi giao thức.
-- Quản lý trạng thái kết nối.
-- Áp dụng chính sách quyền.
+- Check lengths and checksums.
+- Reject invalid packets.
+- Reassemble data arriving across multiple segments.
+- Detect duplicate or out-of-order packets within protocol scope.
+- Manage connection state.
+- Enforce permission policies.
 
-Vì thế một frame “đã tới card mạng” **không đồng nghĩa** một HTTP request hợp lệ chắc chắn tới handler.
+Thus a frame "reaching the NIC" **does not mean** a valid HTTP request will reach the handler.
 
-### 7.2. Một số packet bị xử lý ngay ở giữa đường
+### 7.2. Some Packets Are Processed Mid-Path
 
-Router thường đọc IP header để chuyển tiếp packet, **không giải mã toàn bộ tới HTTP** rồi tạo lại HTTP request. Một số thiết bị trung gian có thể làm NAT, tunnel, firewall hoặc proxy theo chức năng; mô hình đơn giản không bao quát hết.
+Routers normally read the IP header to forward a packet, **without decrypting all the way to HTTP** and rebuilding an HTTP request. Some intermediaries perform NAT, tunneling, firewalling, or proxying by role; a simple model does not cover everything.
 
-### 7.3. Tầng nào chịu trách nhiệm khi packet lỗi?
+### 7.3. Which Layer Handles Corrupted or Lost Packets?
 
-Nếu Ethernet frame bị phát hiện lỗi, thiết bị có thể **bỏ frame**; một số liên kết vô tuyến còn có cơ chế **phát lại ở lớp liên kết**. Nếu IP packet bị mất qua chặng khác, TCP (khi được dùng) có thể nhận diện thiếu byte và retransmit. Ứng dụng còn có thể timeout/retry khi toàn bộ thao tác thất bại.
+If an Ethernet frame fails error detection, the device may **drop the frame**; some wireless links also have **link-layer retransmissions**. If an IP packet is lost on another hop, TCP (when used) detects missing bytes and retransmits. The application can also time out/retry if the overall operation fails.
 
-**Nhiều lớp cùng xử lý mất mát** nhưng ở những phạm vi khác nhau. Đừng suy ra “đã có retransmission Ethernet thì TCP không cần”, hoặc “TCP thành công thì API nghiệp vụ chắc chắn đã commit”.
+**Multiple layers handle loss** at different scopes. Never conclude "because Ethernet has retransmission, TCP is unnecessary," or "because TCP succeeded, the business API definitely committed."
 
-## 8. Lớp liên kết: Ethernet, Wi-Fi và MAC
+## 8. Link Layer: Ethernet, Wi-Fi, and MAC
 
-Một frame lớp liên kết dùng để đưa dữ liệu qua một **phạm vi kết nối cục bộ** theo giao thức link cụ thể.
+A link-layer frame carries data across a **local link scope** according to a specific link protocol.
 
-### 8.1. Ethernet frame ở mức khái niệm
+### 8.1. Conceptual Ethernet Frame
 
 ~~~text
   +----------+----------+-----------+---------+--------+
   | Dest MAC | Src MAC  | Type/Len  | Payload | FCS    |
   +----------+----------+-----------+---------+--------+
-      6 B        6 B        2 B       biến đổi   4 B
+      6 B        6 B        2 B       variable   4 B
 ~~~
 
-Đây là ví dụ Ethernet thông dụng **không có VLAN tag** và bỏ qua những thành phần truyền trên dây như preamble và inter-frame gap. VLAN tagging hoặc các mở rộng có thể làm cấu trúc thực khác đi.
+This is a common Ethernet example **without a VLAN tag**, omitting wire-level parts such as the preamble and inter-frame gap. VLAN tagging or extensions alter the real structure.
 
-### 8.2. MAC address có phạm vi gì?
+### 8.2. What Is the Scope of a MAC Address?
 
-Một địa chỉ MAC Ethernet điển hình có **48 bit** và định danh một giao diện/địa chỉ lớp liên kết trong ngữ cảnh sử dụng. Có những địa chỉ unicast, multicast, broadcast; thiết bị cũng có thể dùng **MAC ngẫu nhiên hoặc cấu hình lại**.
+A typical Ethernet MAC address is **48 bits** and identifies an interface/link-layer address in its usage context. There are unicast, multicast, and broadcast addresses; devices can also use **randomized or reconfigured MACs**.
 
-Vì vậy, MAC **không phải** định danh toàn cầu vĩnh viễn của người dùng, máy tính hoặc thiết bị trong mọi trường hợp.
+Therefore, a MAC is **not** a permanent global identifier of a user, computer, or device in every case.
 
-### 8.3. Switch chuyển frame
+### 8.3. Switches Forward Frames
 
-Ethernet switch thường học sự liên quan giữa **địa chỉ MAC nguồn** và cổng/VLAN rồi dùng thông tin ấy để quyết định chuyển tiếp frame. Với đích chưa biết hoặc broadcast, nó có thể flood trong **phạm vi broadcast domain/VLAN** theo quy tắc.
+An Ethernet switch typically learns the association between a **source MAC address** and a port/VLAN, then uses that info to forward frames. For unknown unicast or broadcast destinations, it may flood within the **broadcast domain/VLAN scope** according to rules.
 
-Switch Ethernet hoạt động chủ yếu theo thông tin link-layer; router thực hiện quyết định chuyển tiếp theo **địa chỉ IP**. Có thiết bị tích hợp nhiều chức năng, nên nhãn phần cứng “switch” hay “router” không đủ để suy ra nó chỉ làm đúng một việc.
+Ethernet switches operate primarily on link-layer information; routers make forwarding decisions based on **IP addresses**. Devices can combine multiple functions, so a hardware label like "switch" or "router" does not suffice to prove it does only one job.
 
-### 8.4. Wi-Fi không có frame y hệt Ethernet
+### 8.4. Wi-Fi Frames Are Not Identical to Ethernet Frames
 
-Wi-Fi (IEEE 802.11) có cơ chế frame, điều khiển phương tiện, xác nhận/retransmission và các trường địa chỉ riêng. Giao diện Wi-Fi của máy tính có thể trình bày dữ liệu theo cách gần giống Ethernet cho các lớp trên, nhưng **frame trên sóng** không giống hệt frame Ethernet 802.3.
+Wi-Fi (IEEE 802.11) has its own framing, medium control, acknowledgments/retransmissions, and address fields. A computer's Wi-Fi interface may present data to upper layers similarly to Ethernet, yet the **frames over the air** are not identical to 802.3 Ethernet frames.
 
-Trong mô hình TCP/IP, ứng dụng HTTP vẫn hoạt động trên Wi-Fi hay Ethernet vì lớp IP/transport giúp trừu tượng hóa phần khác biệt cục bộ.
+In the TCP/IP model, HTTP applications still work over Wi-Fi or Ethernet because IP/transport abstract away local link differences.
 
-### 8.5. FCS không thay TLS
+### 8.5. FCS Does Not Replace TLS
 
-CRC/FCS của Ethernet giúp **phát hiện những lỗi truyền dẫn ngẫu nhiên** trong frame theo thiết kế. Nó **không phải chữ ký mật mã**, không xác thực danh tính người gửi và không bảo vệ nội dung HTTP trên toàn đường truyền. TLS giải quyết một nhóm yêu cầu bảo mật khác.
+Ethernet CRC/FCS helps **detect accidental transmission errors** in a frame by design. It is **not a cryptographic signature**, does not authenticate the sender's identity, and does not protect HTTP content along the entire path. TLS addresses a different set of security requirements.
 
-## 9. IP: địa chỉ logic và định tuyến liên mạng
+## 9. IP: Logical Addressing and Internetwork Routing
 
-**Internet Protocol (IP)** tạo một kiểu địa chỉ và định dạng packet chung để chuyển dữ liệu giữa những mạng có công nghệ liên kết khác nhau.
+**Internet Protocol (IP)** defines a common addressing scheme and packet format to move data across networks with different link technologies.
 
-### 9.1. IPv4 và IPv6
+### 9.1. IPv4 and IPv6
 
-- **IPv4** sử dụng địa chỉ **32 bit**, thường ghi ở dạng bốn số thập phân phân cách bằng dấu chấm, ví dụ `192.0.2.10`.
-- **IPv6** sử dụng địa chỉ **128 bit**, thường biểu diễn theo nhóm số hexadecimal, ví dụ `2001:db8::10`.
+- **IPv4** uses **32-bit** addresses, usually written as four dot-separated decimal numbers, e.g., `192.0.2.10`.
+- **IPv6** uses **128-bit** addresses, usually written in hexadecimal groups, e.g., `2001:db8::10`.
 
-Các địa chỉ ví dụ trên thuộc **dải dành cho tài liệu**. Chúng dùng để giải thích, không phải địa chỉ cần thử kết nối trong môi trường thật.
+The example addresses above belong to **documentation ranges**. They are for explanation, not real endpoints to connect to.
 
-### 9.2. Địa chỉ IP gắn với giao diện và phạm vi định tuyến
+### 9.2. IP Addresses Bind to Interfaces and Routing Scopes
 
-Không nên hiểu “một máy luôn có đúng một IP”. Một host có thể có:
+Do not think "every machine always has one IP." One host can have:
 
-- Nhiều giao diện mạng.
-- Cả IPv4 và IPv6.
-- Nhiều địa chỉ trên một giao diện.
-- Địa chỉ private/nội bộ và địa chỉ public nhìn từ ngoài qua NAT.
+- Multiple network interfaces.
+- Both IPv4 and IPv6.
+- Multiple addresses on one interface.
+- Private/internal addresses and a public address seen externally via NAT.
 
-IP xác định một đích ở **mức định tuyến**, không tự định danh một tiến trình ứng dụng hay người dùng.
+IP identifies a destination at the **routing level**, not an application process or user.
 
-### 9.3. IP packet mang gì?
+### 9.3. What Does an IP Packet Carry?
 
-IPv4 header có những trường như **source address, destination address, TTL, protocol** và độ dài. IPv6 base header có **source/destination, hop limit, next header** và các trường riêng.
+An IPv4 header includes fields like **source address, destination address, TTL, protocol**, and length. An IPv6 base header has **source/destination, hop limit, next header**, and its own fields.
 
-Trường **Protocol** của IPv4 hoặc chuỗi **Next Header** của IPv6 giúp bên nhận xác định thành phần tiếp theo, như TCP, UDP hoặc extension header thích hợp.
+IPv4's **Protocol** field or IPv6's **Next Header** chain helps the receiver identify what follows, such as TCP, UDP, or appropriate extension headers.
 
-### 9.4. Best effort
+### 9.4. Best Effort
 
-IP chuyển packet theo **best effort**. Packet có thể:
+IP delivers packets on a **best-effort** basis. A packet may:
 
-- Bị mất.
-- Bị trùng.
-- Tới khác thứ tự.
-- Bị từ chối do chính sách, tuyến đường hoặc giới hạn tài nguyên.
+- Be lost.
+- Be duplicated.
+- Arrive out of order.
+- Be rejected due to policy, routing, or resource limits.
 
-Địa chỉ hợp lệ và route tồn tại **không phải bảo đảm giao hàng**. Nếu ứng dụng cần độ tin cậy, phải dựa vào tầng giao vận/giao thức ứng dụng cung cấp bảo đảm cần thiết.
+A valid address and existing route are **not a delivery guarantee**. If an application needs reliability, it must rely on transport/application protocols providing the needed guarantees.
 
-### 9.5. TTL và Hop Limit
+### 9.5. TTL and Hop Limit
 
-IPv4 có **Time To Live (TTL)**; IPv6 có **Hop Limit**. Trong định tuyến thông thường, router giảm giá trị theo quy tắc để ngăn packet đi vòng mãi. Khi hop limit/TTL bị tiêu thụ tới mức phải loại packet, router có thể gửi thông báo ICMP thích hợp, tùy tình huống và chính sách.
+IPv4 has **Time To Live (TTL)**; IPv6 has **Hop Limit**. In normal routing, routers decrement this value per rules to prevent packets from looping forever. When TTL/Hop Limit is exhausted, the router drops the packet and may send an appropriate ICMP notification depending on conditions and policy.
 
-TTL của IP không phải **thời gian sống của bản ghi DNS cache**; cùng viết tắt TTL nhưng **ý nghĩa khác nhau**.
+IP's TTL is not **DNS cache record time-to-live**; they share the acronym TTL yet have **different meanings**.
 
-## 10. CIDR, subnet và chọn next hop
+## 10. CIDR, Subnets, and Next-Hop Selection
 
-Host cần biết đích có nằm trên phạm vi liên kết trực tiếp thích hợp hay phải gửi qua **router/gateway**.
+A host needs to know whether a destination lies on an appropriate directly connected link or must be sent through a **router/gateway**.
 
-### 10.1. Prefix CIDR
+### 10.1. CIDR Prefixes
 
-Ví dụ:
+Example:
 
 ~~~text
-Máy A:       192.0.2.10/24
-Đích B:      192.0.2.20
-Gateway G:   192.0.2.1
-Đích C:      198.51.100.7
+Host A:       192.0.2.10/24
+Target B:     192.0.2.20
+Gateway G:    192.0.2.1
+Target C:     198.51.100.7
 ~~~
 
-Với ví dụ prefix `192.0.2.0/24`, A và B nằm trong cùng prefix IPv4. C nằm ngoài prefix đó. Tuy nhiên, quyết định thực tế còn phụ thuộc **bảng định tuyến và cấu hình giao diện**, không chỉ so sánh một prefix duy nhất.
+With example prefix `192.0.2.0/24`, A and B fall within the same IPv4 prefix. C lies outside that prefix. However, actual forwarding decisions depend on the **routing table and interface configuration**, not just comparing a single prefix.
 
-Các địa chỉ này dùng để minh họa phép tính, không phải cấu hình router thật.
+These addresses illustrate the calculation, not a real router configuration.
 
-### 10.2. Lựa chọn tuyến theo bảng định tuyến
+### 10.2. Route Selection via Routing Table
 
-Một bảng định tuyến trừu tượng:
+An abstract routing table:
 
 ~~~text
-Destination prefix     Next hop         Interface
+Destination prefix     Next hop             Interface
 192.0.2.0/24           directly connected   eth0
-198.51.100.0/24        192.0.2.254       eth0
-0.0.0.0/0              192.0.2.1         eth0
+198.51.100.0/24        192.0.2.254          eth0
+0.0.0.0/0              192.0.2.1            eth0
 ~~~
 
-Nếu packet tới `198.51.100.7`, tuyến thứ hai phù hợp cụ thể hơn mặc định. Nhiều hệ dùng **longest-prefix match** để chọn tuyến phù hợp với prefix dài nhất, cùng những chính sách/quy tắc bổ sung.
+If a packet targets `198.51.100.7`, the second route matches more specifically than the default. Many systems use **longest-prefix match** to select the route with the longest matching prefix, alongside additional policies/rules.
 
-### 10.3. Default route
+### 10.3. Default Route
 
-`0.0.0.0/0` trong ví dụ IPv4 là **default route** khi không có tuyến cụ thể hơn theo cách chọn phù hợp. Với IPv6, default route thường ghi `::/0`.
+`0.0.0.0/0` in IPv4 is the **default route** used when no more specific route matches under the selection rules. In IPv6, the default route is typically written `::/0`.
 
-Không có default route thích hợp hoặc chính sách định tuyến cần thiết, host có thể **không biết gửi packet tới đâu** dù bản thân DNS đã phân giải được tên.
+Without an appropriate default route or needed routing policy, a host may **not know where to send packets** even if DNS resolved the name.
 
-### 10.4. Routing không phải chỉ giải bài toán đường đi ngắn nhất
+### 10.4. Routing Is Not Just Solving Shortest Path
 
-Trong thực tế, định tuyến phụ thuộc prefix, metric, chính sách, giao thức quảng bá tuyến, khả năng truy cập và nhiều ràng buộc. Thuật toán đồ thị như **đường đi ngắn nhất** là một nền tảng hữu ích, nhưng một router Internet không đơn giản luôn chọn đường có ít hop nhất cho mọi packet.
+In practice, routing depends on prefixes, metrics, policies, route-advertisement protocols, reachability, and many constraints. Graph algorithms like **shortest path** are a useful foundation, yet an Internet router does not simply always choose the fewest-hop path for every packet.
 
-### 10.5. Địa chỉ đích IP thường không đổi tại mỗi hop
+### 10.5. Destination IP Usually Does Not Change at Each Hop
 
-Trên một đường đi bình thường **không NAT/tunnel**, địa chỉ IP nguồn/đích của packet thường được giữ qua các router, trong khi **link-layer frame bị thay** ở từng chặng. Một số trường IP như TTL/hop limit thay đổi.
+Along a normal path **without NAT/tunneling**, a packet's source/destination IP addresses are usually preserved across routers, while the **link-layer frame is replaced** at each hop. Some IP fields like TTL/Hop Limit change.
 
-Nếu có **NAT** hoặc tunnel, địa chỉ/định dạng có thể được biến đổi theo chức năng trung gian. Vì vậy hãy nêu rõ giả thiết trước khi nói “IP không bao giờ đổi”.
+If **NAT** or a tunnel is present, addresses/formats can be transformed by the intermediary. Always state your assumptions before claiming "IP addresses never change."
 
-## 11. ARP và Neighbor Discovery: tìm địa chỉ next hop
+## 11. ARP and Neighbor Discovery: Finding the Next Hop's Address
 
-Host có IP đích và biết nên gửi ra giao diện nào, nhưng khi dùng Ethernet nó vẫn cần **địa chỉ lớp liên kết** phù hợp cho frame trên chặng hiện tại.
+Once a host knows the destination IP and outgoing interface, when using Ethernet it still needs the appropriate **link-layer address** for the frame on the current hop.
 
-### 11.1. ARP đối với IPv4 trên Ethernet
+### 11.1. ARP for IPv4 over Ethernet
 
-**Address Resolution Protocol (ARP)** giúp ánh xạ một **địa chỉ IPv4 của một neighbor trên liên kết** sang địa chỉ MAC tương ứng trong môi trường hỗ trợ ARP.
+**Address Resolution Protocol (ARP)** maps an **on-link neighbor's IPv4 address** to its corresponding MAC address in ARP-enabled environments:
 
 ~~~text
-Máy A: "Ai đang có IPv4 192.0.2.1?"
+Host A: "Who has IPv4 192.0.2.1?"
                  |
                  v
-         ARP request trên LAN
+         ARP request on LAN
                  |
                  v
-Gateway: "192.0.2.1 ở MAC-G"
+Gateway: "192.0.2.1 is at MAC-G"
                  |
                  v
-Máy A lưu mapping trong ARP/neighbor cache
+Host A stores mapping in ARP/neighbor cache
                  |
                  v
-Gửi Ethernet frame có đích MAC-G
+Sends Ethernet frame addressed to MAC-G
 ~~~
 
-Đây là sơ đồ giản lược của ARP request/reply. Những chính sách bảo mật và hành vi cache có thể khác nhau.
+This is a simplified diagram of ARP request/reply. Security policies and cache behaviors can vary.
 
-### 11.2. Khi server ở ngoài subnet
+### 11.2. When the Server Is Outside the Subnet
 
-Nếu A cần tới IP của web server ở xa, A thường **không ARP tìm MAC của web server**. Nó tìm MAC của **next-hop router** trên liên kết hiện tại, rồi đưa IP packet chứa **đích cuối** vào frame gửi tới router ấy.
+If A needs to reach a remote web server's IP, A typically **does not ARP for the web server's MAC**. It resolves the MAC of the **next-hop router** on the current link and places the IP packet carrying the **final destination** inside a frame addressed to that router.
 
 ~~~text
-IP destination:      IP_SERVER
+IP destination:       IP_SERVER
 Ethernet destination: MAC_GATEWAY
 ~~~
 
-Hai đích khác nhau vì **IP xử lý đích liên mạng**, còn MAC trong frame phục vụ **chặng cục bộ**.
+The two destinations differ because **IP handles internetwork delivery**, while MAC in the frame serves the **local hop**.
 
-### 11.3. IPv6 dùng Neighbor Discovery
+### 11.3. IPv6 Uses Neighbor Discovery
 
-IPv6 thường dùng **Neighbor Discovery (ND/NDP)** dựa trên ICMPv6 với các message như Neighbor Solicitation và Neighbor Advertisement. Nó làm nhiều việc liên quan đến neighbor, phát hiện router và các chức năng khác theo chuẩn.
+IPv6 typically uses **Neighbor Discovery (ND/NDP)** over ICMPv6 with messages such as Neighbor Solicitation and Neighbor Advertisement. It performs neighbor resolution, router discovery, and other functions per standard.
 
-Không nên nói **“IPv6 cũng dùng ARP y hệt IPv4”**. IPv6 có cơ chế riêng, và các thông điệp Neighbor Discovery có quy tắc bảo vệ/giới hạn phạm vi của chúng.
+Never say **"IPv6 uses ARP identically to IPv4."** IPv6 has its own mechanism, and Neighbor Discovery messages have their own protection and scoping rules.
 
-### 11.4. Address resolution là vấn đề khác DNS
+### 11.4. Address Resolution Is a Different Problem from DNS
 
-- **DNS:** hỏi dữ liệu liên quan đến tên như `learn.example.org`, thường để tìm IP đích.
-- **ARP/NDP:** giải quyết việc giao tiếp với **neighbor** ở phạm vi mạng cục bộ bằng thông tin lớp liên kết.
+- **DNS:** queries data associated with a name like `learn.example.org`, typically to obtain destination IPs.
+- **ARP/NDP:** handles communicating with a **neighbor** on the local link using link-layer information.
 
-DNS không trực tiếp trả “MAC của server ở châu lục khác” để host dùng xuyên nhiều router.
+DNS does not directly return "the MAC of a server on another continent" for a host to use across multiple routers.
 
-### 11.5. Cache vừa tăng tốc vừa có thời gian sống
+### 11.5. Caches Both Accelerate Lookups and Have Lifetimes
 
-Một host có thể cache mapping neighbor để tránh lặp lại các bước tìm địa chỉ. Cache có **cơ chế hết hạn/xác minh** theo hệ thống. Một entry cũ hoặc thông tin giả mạo có thể gây sự cố kết nối hay tấn công trong môi trường thiếu bảo vệ.
+A host can cache neighbor mappings to avoid repeating discovery steps. Caches have **expiration and verification mechanisms** per OS. A stale entry or spoofed response can cause connectivity failures or attacks on unprotected networks.
 
-Đừng nhầm **ARP cache** với **DNS cache** hay **CPU cache**: chúng lưu những loại thông tin khác nhau.
+Do not confuse **ARP cache** with **DNS cache** or **CPU cache**: they store entirely different kinds of information.
 
-## 12. Qua hai router: packet và frame thay đổi ra sao?
+## 12. Crossing Two Routers: How Do Packets and Frames Change?
 
-Hãy xét ba liên kết giả định:
+Consider three hypothetical links:
 
 ~~~text
 Host A ---- Ethernet LAN 1 ---- Router R1
@@ -615,9 +615,9 @@ Host A ---- Ethernet LAN 1 ---- Router R1
                                Server B
 ~~~
 
-Ta giả định **không có NAT, tunnel, fragment hoặc proxy**. A gửi một IPv4 packet tới B.
+Assume **no NAT, tunneling, fragmentation, or proxying**. A sends an IPv4 packet to B.
 
-### 12.1. Chặng A → R1
+### 12.1. Hop A → R1
 
 ~~~text
 Ethernet frame (LAN 1)
@@ -628,19 +628,19 @@ Ethernet frame (LAN 1)
 IPv4 packet
   src IP = IP_A
   dst IP = IP_B
-  TTL = 64 (giá trị minh họa)
+  TTL = 64 (illustrative value)
 ~~~
 
-Router R1 nhận frame gửi tới giao diện của mình, xử lý IP packet, chọn chặng tiếp.
+Router R1 receives the frame addressed to its interface, processes the IP packet, and selects the next hop.
 
-### 12.2. Chặng R1 → R2
+### 12.2. Hop R1 → R2
 
-R1 **không mang nguyên Ethernet header của LAN 1** sang WAN 2. Nó tạo cách đóng gói theo **giao thức liên kết của WAN 2**, sau khi xử lý IP theo quy tắc định tuyến:
+R1 **does not carry LAN 1's Ethernet header** onto WAN 2. It creates encapsulation according to **WAN 2's link protocol** after IP routing lookup:
 
 ~~~text
 Link-2 frame/encapsulation
-  src/dst link address hoặc trường tương ứng của WAN 2
-  payload = IPv4 packet đã được forward
+  src/dst link address or WAN 2 equivalent fields
+  payload = forwarded IPv4 packet
 
 IPv4:
   src IP = IP_A
@@ -648,11 +648,11 @@ IPv4:
   TTL = 63
 ~~~
 
-Trong IPv4, router phải xử lý những trường header bị ảnh hưởng, ví dụ **header checksum** khi TTL thay đổi. Với IPv6, không có header checksum trong base header tương đương.
+In IPv4, the router must update affected header fields, such as the **header checksum** when TTL changes. In IPv6, there is no equivalent header checksum in the base header.
 
-### 12.3. Chặng R2 → B
+### 12.3. Hop R2 → B
 
-Tới LAN 3, R2 đóng gói IP packet vào một **Ethernet frame mới**:
+Upon reaching LAN 3, R2 encapsulates the IP packet inside a **new Ethernet frame**:
 
 ~~~text
 Ethernet frame (LAN 3)
@@ -666,39 +666,39 @@ IPv4:
   TTL = 62
 ~~~
 
-### 12.4. Bảng so sánh
+### 12.4. Comparison Table
 
-| Thuộc tính | A→R1 | R1→R2 | R2→B |
+| Attribute | A→R1 | R1→R2 | R2→B |
 | --- | --- | --- | --- |
-| IP nguồn | IP_A | IP_A | IP_A |
-| IP đích | IP_B | IP_B | IP_B |
-| TTL IPv4 minh họa | 64 | 63 | 62 |
-| Frame header | Ethernet LAN 1 | Theo WAN 2 | Ethernet LAN 3 |
-| Link destination | MAC_R1 | Next hop của link 2 | MAC_B |
+| Source IP | IP_A | IP_A | IP_A |
+| Destination IP | IP_B | IP_B | IP_B |
+| Illustrative IPv4 TTL | 64 | 63 | 62 |
+| Frame header | Ethernet LAN 1 | Per WAN 2 | Ethernet LAN 3 |
+| Link destination | MAC_R1 | Next hop on link 2 | MAC_B |
 
-Nếu có **NAT**, địa chỉ/port IP có thể bị biến đổi. Nếu có **VPN/tunnel**, một packet có thể được bọc trong packet khác, làm khái niệm “IP nguồn/đích” cần nêu rõ là **header trong hay header ngoài**.
+If **NAT** is present, IP addresses/ports may change. If **VPN/tunneling** is present, one packet may be wrapped inside another, requiring clarification of whether "source/destination IP" refers to the **inner or outer header**.
 
-### 12.5. Router thường không cần biết HTTP path
+### 12.5. Routers Typically Do Not Need to Know the HTTP Path
 
-R1 và R2 trong sơ đồ chuyển packet dựa trên routing/policy. Chúng không cần đọc `GET /courses/cs` để tìm đường. Một **HTTP reverse proxy** thì khác: nó có thể kết thúc TLS, hiểu URL và chuyển request tới backend. Router và proxy đều là thiết bị/phần mềm trung gian, nhưng **vai trò không giống nhau**.
+R1 and R2 in the diagram forward packets based on routing/policies. They do not need to read `GET /courses/cs` to find a route. An **HTTP reverse proxy** is different: it may terminate TLS, understand URLs, and forward requests to backends. Routers and proxies are both intermediaries, yet **their roles are not the same**.
 
-### 12.6. Liên hệ thuật toán đồ thị
+### 12.6. Connection to Graph Algorithms
 
-Định tuyến có thể được mô hình hóa bằng:
+Routing can be modeled using:
 
-- Đồ thị đỉnh là router/mạng.
-- Cạnh là liên kết.
-- Trọng số là metric/policy tương ứng.
+- Vertices as routers/networks.
+- Edges as links.
+- Weights as corresponding metrics/policies.
 
-Các thuật toán như Dijkstra hoặc Bellman–Ford có vai trò trong những giao thức/khái niệm định tuyến nhất định. Tuy nhiên, không được khẳng định toàn Internet dùng **một thuật toán tìm đường ngắn nhất toàn cục**, vì định tuyến liên miền còn chịu chính sách và giao thức khác.
+Algorithms such as Dijkstra or Bellman–Ford play roles in specific routing protocols/concepts. However, one must not claim the entire Internet runs **a single global shortest-path algorithm**, because inter-domain routing also involves policies and other protocols.
 
-## 13. TCP: luồng byte đáng tin cậy có thứ tự
+## 13. TCP: Reliable, Ordered Byte Stream
 
-**Transmission Control Protocol (TCP)** cung cấp cho ứng dụng một **byte stream hai chiều**, với cơ chế thiết lập kết nối, số thứ tự, xác nhận, phát lại, điều khiển luồng và điều khiển tắc nghẽn.
+**Transmission Control Protocol (TCP)** provides applications with a **bidirectional byte stream**, featuring connection setup, sequence numbers, acknowledgments, retransmission, flow control, and congestion control.
 
-### 13.1. TCP kết nối hai endpoint
+### 13.1. TCP Connects Two Endpoints
 
-Một endpoint TCP thường được nhận diện bằng **địa chỉ IP và port** trong ngữ cảnh mạng tương ứng:
+A TCP endpoint is typically identified by an **IP address and port** within its network context:
 
 ~~~text
 Client
@@ -710,11 +710,11 @@ Server
   IP_B:443
 ~~~
 
-Port `443` thường dùng cho HTTPS, nhưng dịch vụ có thể được cấu hình port khác. Việc port 443 mở **không tự chứng minh TLS đúng hoặc máy chủ đáng tin**.
+Port `443` is commonly used for HTTPS, though a service may be configured on another port. Port 443 being open **does not prove TLS is valid or the server is trustworthy**.
 
-### 13.2. Bắt tay ba bước
+### 13.2. Three-Way Handshake
 
-Một kết nối TCP thông thường được thiết lập bằng **three-way handshake**:
+A typical TCP connection is established with a **three-way handshake**:
 
 ~~~text
 Client                         Server
@@ -723,54 +723,54 @@ Client                         Server
    | <------ SYN + ACK ---------- |
    | --------- ACK -------------> |
    |                              |
-   |       Trao đổi byte stream   |
+   |       Byte stream exchange   |
 ~~~
 
-Sơ đồ chỉ biểu diễn trình tự chính; TCP thực có sequence number, option và trạng thái phức tạp hơn. Không có bảo đảm rằng mạng luôn thành công sau ba packet: packet handshake có thể mất và phải xử lý retransmission/timeout.
+The diagram shows only the main sequence; real TCP uses sequence numbers, options, and more complex states. There is no guarantee the network always succeeds in three packets: handshake packets can be lost and require retransmission/timeouts.
 
-### 13.3. Sequence number và ACK
+### 13.3. Sequence Numbers and ACK
 
-TCP đánh số **vị trí byte trong stream**, cho phép phát hiện những byte chưa được xác nhận hoặc đến không đúng thứ tự. ACK thông thường **xác nhận đã nhận liên tục đến một vị trí theo ngữ nghĩa sequence number**, không phải một xác nhận nghiệp vụ rằng HTTP handler đã ghi CSDL.
+TCP numbers **byte positions in the stream**, enabling detection of unacknowledged or out-of-order bytes. A standard ACK **acknowledges contiguous receipt up to a position in sequence-number space**, not a business confirmation that an HTTP handler wrote to a database.
 
 ~~~text
 Sender:   bytes [0..999] ---->
-Receiver: nhận đủ các byte
-Receiver: ACK vị trí tiếp theo 1000
+Receiver: receives all bytes
+Receiver: ACKs next expected position 1000
 ~~~
 
-Đây là mô hình minh họa; sequence number thực sử dụng không gian số hữu hạn với quy tắc wraparound và nhiều tùy chọn.
+This is an illustrative model; real sequence numbers use a finite number space with wraparound rules and various options.
 
 ### 13.4. Retransmission
 
-Nếu segment mất, TCP có thể **phát lại dữ liệu chưa được xác nhận** dựa trên timer/ACK và các cơ chế khôi phục mất gói. Điều này giúp ứng dụng thấy **byte stream không bị thiếu và đúng thứ tự**, khi kết nối tiếp tục hoạt động đúng.
+If a segment is lost, TCP can **retransmit unacknowledged data** using timers/ACKs and loss-recovery mechanisms. This lets the application observe a **complete, ordered byte stream** while the connection remains healthy.
 
-Nhưng TCP **không bảo đảm kết nối tồn tại mãi**. Sau những lỗi mạng hoặc timeout kéo dài, kết nối có thể bị báo hỏng; ứng dụng phải quyết định cách phục hồi và có gửi lại request nghiệp vụ hay không.
+Yet TCP **does not guarantee a connection lives forever**. After extended network failures or timeouts, a connection can fail; the application must decide how to recover and whether to resend the business request.
 
-### 13.5. Flow control và congestion control
+### 13.5. Flow Control and Congestion Control
 
-Hai mục tiêu khác nhau:
+Two distinct goals:
 
-- **Flow control:** tránh gửi nhanh hơn khả năng nhận/buffer của bên nhận, thường dùng advertised receive window.
-- **Congestion control:** tránh đẩy quá nhiều dữ liệu vào mạng gây tắc nghẽn, dựa vào phản hồi và thuật toán cụ thể.
+- **Flow control:** avoid sending faster than the receiver's buffer/capacity, typically via an advertised receive window.
+- **Congestion control:** avoid pushing too much data into the network and causing congestion, using feedback and specific algorithms.
 
-Một ứng dụng có thể đang chờ không phải do CPU yếu mà vì **receive window, congestion window, RTT hoặc mất gói**.
+An application may stall not because CPU is weak, but because of **receive window, congestion window, RTT, or packet loss**.
 
-### 13.6. TCP không có ranh giới message
+### 13.6. TCP Has No Message Boundaries
 
-Nếu chương trình gửi:
+If a program sends:
 
 ~~~text
 send("HELLO")
 send("WORLD")
 ~~~
 
-receiver có thể nhận:
+the receiver might read:
 
 ~~~text
 "HELLOWORLD"
 ~~~
 
-hoặc chia thành nhiều lần `recv`:
+or across multiple `recv` calls:
 
 ~~~text
 "HE"
@@ -778,95 +778,95 @@ hoặc chia thành nhiều lần `recv`:
 "ORLD"
 ~~~
 
-Trong cả hai trường hợp, **thứ tự byte vẫn được bảo toàn**. Ứng dụng phải tự xây **message framing**, ví dụ trường độ dài hoặc delimiter được escape đúng.
+In both cases, **byte order is preserved**. Applications must implement **message framing** themselves, such as a length field or properly escaped delimiter.
 
-### 13.7. `send` thành công nghĩa là gì?
+### 13.7. What Does a Successful `send` Mean?
 
-Một lời gọi `send` có thể báo đã chấp nhận một số byte vào buffer của hệ thống theo API, **không chứng minh peer đã xử lý chúng**, cũng không bảo đảm toàn bộ buffer đã được gửi trong một lần. API TCP có thể gửi **ít hơn số byte yêu cầu**; `sendall` trong Python cố gửi hết hoặc báo lỗi, nhưng ngay cả thành công cũng **không đồng nghĩa transaction phía server đã commit**.
+A `send` call may report that the OS buffer accepted some bytes per API, **without proving the peer processed them**, nor guaranteeing the entire buffer was sent in one call. A TCP API may send **fewer bytes than requested**; Python's `sendall` attempts to send all or raise an error, yet even success **does not mean the server transaction committed**.
 
-### 13.8. Kết thúc kết nối
+### 13.8. Connection Termination
 
-TCP có các cơ chế đóng kết nối như FIN và RST; một bên có thể **đóng chiều gửi** trong khi chiều nhận vẫn có ý nghĩa theo quy tắc TCP. Đóng socket không tự hoàn tác những request đã đi qua kết nối.
+TCP has connection-closing mechanisms such as FIN and RST; one side can **close its send direction** while the receive direction remains active per TCP rules. Closing a socket does not undo requests already sent over the connection.
 
-**Điểm mấu chốt:** TCP giải quyết tính đúng của **byte stream giữa endpoint TCP**, không thay thế các bất biến nghiệp vụ của ứng dụng.
+**Key takeaway:** TCP ensures correctness of the **byte stream between TCP endpoints**, not application business invariants.
 
-## 14. UDP và QUIC: khi datagram khác stream
+## 14. UDP and QUIC: When Datagrams Differ from Streams
 
-**User Datagram Protocol (UDP)** cung cấp những datagram có port nguồn/đích và checksum theo quy tắc giao thức. UDP đơn giản hơn TCP ở chỗ **không tự thiết lập kết nối đáng tin cậy với thứ tự byte stream, không tự retransmit và không tự congestion control như TCP**.
+**User Datagram Protocol (UDP)** provides datagrams with source/destination ports and a checksum per protocol rules. UDP is simpler than TCP in that it **does not set up a reliable ordered byte-stream connection, does not automatically retransmit, and does not perform TCP-style congestion control**.
 
-### 14.1. Một lần gửi UDP tạo datagram logic
+### 14.1. One UDP Send Creates a Logical Datagram
 
 ~~~text
-Ứng dụng: gửi datagram D1
+Application: send datagram D1
              |
              v
-UDP header + payload của D1
+UDP header + D1 payload
              |
              v
-IP packet(s) theo quy tắc kích thước/mạng
+IP packet(s) per size/network rules
 ~~~
 
-UDP giữ **ranh giới datagram** ở giao diện nhận khi datagram được giao; nếu buffer nhận quá nhỏ, API có thể cắt/truncate và báo theo quy tắc nền tảng. Một datagram **có thể bị mất hoặc không đến đúng thứ tự** so với datagram khác.
+UDP preserves **datagram boundaries** at the receiving interface when delivered; if the receive buffer is too small, the API may truncate and report according to platform rules. A datagram **may be lost or arrive out of order** relative to other datagrams.
 
-### 14.2. Vì sao dùng UDP?
+### 14.2. Why Use UDP?
 
-UDP phù hợp khi giao thức phía trên muốn **tự quyết định độ tin cậy, timeout hoặc thứ tự**, hoặc khi dữ liệu có tính thời gian thực, chẳng hạn một số ứng dụng âm thanh/video và truy vấn nhỏ.
+UDP fits when an upper-layer protocol wants to **control reliability, timeouts, or ordering itself**, or when data is real-time, such as certain audio/video apps and short queries.
 
-Không nên kết luận “UDP luôn nhanh hơn TCP”: hiệu năng phụ thuộc workload, giao thức phía trên, mất gói, congestion control, MTU và hệ thống.
+Do not conclude "UDP is always faster than TCP": performance depends on workload, upper-layer protocol, packet loss, congestion control, MTU, and system design.
 
-### 14.3. QUIC chạy trên UDP
+### 14.3. QUIC Runs Over UDP
 
-QUIC sử dụng UDP làm lớp mang, rồi cung cấp các chức năng như:
+QUIC uses UDP as its carrier and provides capabilities such as:
 
-- Thiết lập kết nối và bảo vệ bằng cơ chế gắn với TLS 1.3.
-- Quản lý stream.
-- Độ tin cậy cho các stream phù hợp.
-- Congestion control và khôi phục mất gói.
-- Hỗ trợ thay đổi đường mạng/kết nối theo cơ chế giao thức.
+- Connection setup and security integrated with TLS 1.3.
+- Stream management.
+- Reliability for applicable streams.
+- Congestion control and loss recovery.
+- Connection/path migration per protocol rules.
 
-Do đó **“UDP không đáng tin cậy” không suy ra “HTTP/3 không đáng tin cậy”**. HTTP/3 dùng QUIC để cung cấp những ngữ nghĩa cần thiết.
+Hence **"UDP is unreliable" does not imply "HTTP/3 is unreliable."** HTTP/3 uses QUIC to supply the needed semantics.
 
-### 14.4. TCP và QUIC không hoán đổi đơn giản ở mọi API
+### 14.4. TCP and QUIC Are Not Drop-In Swaps in Every API
 
-QUIC không phải “TCP header đặt trong UDP”. Nó có wire format, connection identifier và cách quản lý stream/handshake riêng. Ứng dụng dùng HTTP/3 có thể vẫn nhận các HTTP request/response quen thuộc, nhưng tầng truyền bên dưới khác đáng kể.
+QUIC is not "a TCP header placed inside UDP." It has its own wire format, connection identifiers, and stream/handshake handling. Applications using HTTP/3 may still receive familiar HTTP requests/responses, yet the underlying transport layer differs substantially.
 
-### 14.5. DNS và UDP
+### 14.5. DNS and UDP
 
-Nhiều truy vấn DNS truyền thống dùng **UDP port 53**, nhưng DNS cũng hỗ trợ **TCP**, và những cơ chế như DNS over TLS/HTTPS có đường vận chuyển khác. Không nên nói “DNS luôn dùng UDP” hay “UDP chỉ dành cho video”.
+Many traditional DNS queries use **UDP port 53**, yet DNS also supports **TCP**, and mechanisms like DNS over TLS/HTTPS use different transports. Never say "DNS always uses UDP" or "UDP is only for video."
 
-## 15. Port, socket và phân phối dữ liệu tới đúng tiến trình
+## 15. Ports, Sockets, and Delivering Data to the Right Process
 
-Địa chỉ IP giúp dữ liệu tới **host/giao diện đích** theo định tuyến. Nhưng cùng một host có thể đang có web server, mail server và nhiều dịch vụ khác. **Port** giúp tầng giao vận phân biệt endpoint.
+An IP address brings data to the **destination host/interface** via routing. Yet the same host may simultaneously run a web server, mail server, and other services. **Ports** help the transport layer distinguish endpoints.
 
-### 15.1. Port có bao nhiêu bit?
+### 15.1. How Many Bits Is a Port?
 
-TCP và UDP dùng trường **port 16 bit**, nên giá trị có thể từ 0 tới 65535, nhưng **ý nghĩa/cách sử dụng** của các port do giao thức và OS quy định; không phải mọi giá trị đều được phép dùng trong mọi ngữ cảnh.
+TCP and UDP use a **16-bit port** field, so values range from 0 to 65535, though **meaning and usability** are governed by protocols and the OS; not every value is permitted in every context.
 
-Ví dụ thường gặp:
+Common examples:
 
-| Giao thức/dịch vụ | Port điển hình | Ghi chú |
+| Protocol/service | Typical port | Notes |
 | --- | ---: | --- |
-| HTTP trên TCP | 80 | Có thể cấu hình khác |
-| HTTPS qua TCP | 443 | HTTP/1.1 hoặc HTTP/2 với TLS, tùy thương lượng |
-| HTTPS HTTP/3 trên QUIC/UDP | 443 | Port UDP, cơ chế và cấu hình tùy triển khai |
-| DNS truyền thống | 53 | UDP và TCP đều được dùng |
-| SSH | 22 | Theo cấu hình triển khai |
+| HTTP over TCP | 80 | Can be configured differently |
+| HTTPS over TCP | 443 | HTTP/1.1 or HTTP/2 with TLS, per negotiation |
+| HTTPS HTTP/3 over QUIC/UDP | 443 | UDP port, mechanisms/config depend on deployment |
+| Traditional DNS | 53 | Both UDP and TCP are used |
+| SSH | 22 | Per deployment configuration |
 
-**Cùng số port trên TCP và UDP không phải cùng một endpoint giao vận.**
+**The same port number on TCP and UDP is not the same transport endpoint.**
 
-### 15.2. Client dùng ephemeral port
+### 15.2. Clients Use Ephemeral Ports
 
-Khi mở một kết nối TCP đi tới server `203.0.113.10:443`, OS thường chọn một **source port tạm thời** theo cấu hình:
+When opening an outbound TCP connection to server `203.0.113.10:443`, the OS usually picks a **temporary source port** per configuration:
 
 ~~~text
 Client: 192.0.2.20:52840   --TCP-->   Server: 203.0.113.10:443
 ~~~
 
-Số 52840 chỉ là ví dụ; khoảng cấp phát port và chính sách tái sử dụng thay đổi theo OS.
+`52840` is merely an example; port allocation ranges and reuse policies vary by OS.
 
-### 15.3. 5-tuple
+### 15.3. The 5-Tuple
 
-Một luồng giao tiếp TCP/IP thường được nhận diện bằng:
+A TCP/IP communication flow is often identified by:
 
 ~~~text
 (source IP,
@@ -876,21 +876,21 @@ Một luồng giao tiếp TCP/IP thường được nhận diện bằng:
  transport protocol)
 ~~~
 
-Nó hữu ích khi mô tả connection tracking và phân biệt nhiều kết nối. Thực tế có thêm **network namespace, interface, IPv6 scope, NAT, socket options** và những yếu tố khác; 5-tuple là mô hình nền tảng, không phải khóa đủ cho mọi cấu trúc OS.
+This is helpful when describing connection tracking and distinguishing connections. In reality, **network namespaces, interfaces, IPv6 scopes, NAT, socket options**, and more also apply; the 5-tuple is a foundational model, not a complete key for every OS structure.
 
-### 15.4. Server lắng nghe một port
+### 15.4. Server Listening on a Port
 
-Server có thể **bind/listen** trên một port rồi chấp nhận nhiều TCP connection từ các client khác nhau. Cùng một port server, các kết nối có thể được phân biệt theo IP/port phía client và ngữ cảnh.
+A server can **bind/listen** on a port and accept multiple TCP connections from different clients. On the same server port, connections are distinguished by client IP/port and context.
 
-Không phải “một port chỉ phục vụ một request tại một thời điểm”.
+It is false that "one port serves only one request at a time."
 
-### 15.5. Port không có nghĩa port đang chạy ứng dụng dự kiến
+### 15.5. A Port Does Not Prove the Expected Application Is Running
 
-Nếu có dữ liệu tới port 443, điều đó chưa chứng minh peer là web server HTTPS hợp lệ. Client cần **thương lượng giao thức, xác minh danh tính TLS khi áp dụng, và kiểm tra response theo ứng dụng**.
+Traffic arriving at port 443 does not prove the peer is a valid HTTPS web server. The client must **negotiate the protocol, verify TLS identity when applicable, and validate responses at the application layer**.
 
 ### 15.6. NAT/PAT
 
-Một thiết bị NAT có thể thay đổi **địa chỉ IP**, và với PAT/NAPT cũng có thể thay đổi **port** trên đường đi để nhiều host nội bộ dùng chung một địa chỉ public:
+A NAT device can rewrite **IP addresses**, and with PAT/NAPT also rewrite **ports** along the path so multiple internal hosts share a public address:
 
 ~~~text
 Inside A 10.0.0.10:50001 --+
@@ -898,82 +898,82 @@ Inside A 10.0.0.10:50001 --+
 Inside B 10.0.0.11:50001 --+           198.51.100.2:61002
 ~~~
 
-Địa chỉ trong sơ đồ chỉ minh họa. NAT thường duy trì **trạng thái ánh xạ** để phản hồi quay về đúng endpoint. Có nhiều kiểu NAT với quy tắc và thời gian sống khác nhau.
+Addresses in the diagram are illustrative. NAT typically maintains **mapping state** so return traffic reaches the right internal endpoint. Different NAT types have different rules and lifetimes.
 
-**NAT không đồng nghĩa firewall bảo mật**. Nó thay đổi địa chỉ/port và có thể ảnh hưởng khả năng kết nối trực tiếp; chính sách lọc truy cập phải được đánh giá riêng.
+**NAT does not equal a security firewall**. It translates addresses/ports and can affect direct reachability; filtering policies must be evaluated separately.
 
-## 16. DNS: từ tên miền tới dữ liệu địa chỉ
+## 16. DNS: From Domain Name to Address Data
 
-Người dùng thường biết **tên miền**, còn bộ định tuyến IP xử lý **địa chỉ IP**. DNS cung cấp hệ thống đặt tên và truy vấn bản ghi phân tán.
+Users usually know **domain names**, while IP routers process **IP addresses**. DNS provides a distributed naming and record-lookup system.
 
-### 16.1. Một truy vấn địa chỉ
+### 16.1. An Address Lookup
 
 ~~~text
-Ứng dụng cần learn.example.org
+Application needs learn.example.org
           |
           v
-Resolver / cache cục bộ
+Local resolver / cache
           |
-     nếu chưa có thông tin đủ mới
+     if no sufficiently fresh record
           v
 DNS recursive resolver
           |
-   tương tác với hệ thống DNS
+   interacts with DNS hierarchy
           |
           v
-Kết quả: A hoặc AAAA ... (nếu tồn tại)
+Result: A or AAAA ... (if any)
           |
           v
-Ứng dụng chọn địa chỉ/đường kết nối
+Application selects address/connection path
 ~~~
 
-Sơ đồ không khẳng định resolver phải gửi query mới qua mạng **mỗi lần**: thông tin có thể được cache, có thể có nhiều địa chỉ, và cách hệ thống chọn IPv4/IPv6 phụ thuộc chính sách.
+The diagram does not imply the resolver sends new network queries **every time**: data may be cached, multiple addresses may exist, and IPv4/IPv6 selection depends on policy.
 
-### 16.2. Một số loại bản ghi
+### 16.2. Some Record Types
 
-| Bản ghi | Dùng để biểu diễn | Lưu ý |
+| Record | Represents | Notes |
 | --- | --- | --- |
-| `A` | Địa chỉ IPv4 | Có thể có nhiều bản ghi |
-| `AAAA` | Địa chỉ IPv6 | Có thể cùng tồn tại với A |
-| `CNAME` | Tên alias tới một tên khác theo quy tắc DNS | Không phải chỉ định MAC |
-| `MX` | Máy chủ nhận mail cho domain | Dùng trong trao đổi mail |
-| `TXT` | Dữ liệu văn bản theo ứng dụng | Nhiều trường hợp sử dụng |
-| `NS` | Name server có thẩm quyền cho vùng/tên theo quy tắc | Liên quan phân cấp DNS |
+| `A` | IPv4 address | Multiple records may exist |
+| `AAAA` | IPv6 address | May coexist with A |
+| `CNAME` | Alias pointing to another name per DNS rules | Does not specify MAC |
+| `MX` | Mail-receiving servers for domain | Used in email delivery |
+| `TXT` | Application-defined text data | Many use cases |
+| `NS` | Authoritative name servers for zone/name per rules | Related to DNS delegation |
 
-### 16.3. TTL của DNS cache
+### 16.3. DNS Cache TTL
 
-DNS record có TTL phục vụ **chính sách cache** của DNS. Nó khác với IPv4 TTL/IPv6 Hop Limit giảm khi đi qua router.
+DNS records have a TTL for DNS **caching policy**. It differs from IPv4 TTL/IPv6 Hop Limit decremented across routers.
 
 ~~~text
-DNS TTL = khoảng cho phép cache record theo cơ chế DNS
-IP TTL  = giới hạn vòng đời packet theo hop/chuyển tiếp
+DNS TTL = allowed cache duration for a record under DNS rules
+IP TTL  = packet forwarding hop limit
 ~~~
 
-Nếu thay địa chỉ server, nhiều resolver/client có thể vẫn sử dụng thông tin **đã cache** trong khoảng phù hợp. Vì vậy cập nhật DNS không tự bảo đảm mọi client chuyển sang địa chỉ mới ngay tại cùng một giây.
+If a server's IP changes, resolvers/clients may still use **cached data** for the remaining lifetime. Updating DNS does not make every client switch to the new IP at the exact same second.
 
-### 16.4. DNS không chứng minh máy chủ đáng tin
+### 16.4. DNS Does Not Prove a Server Is Trustworthy
 
-Nhận được IP từ DNS **không tự chứng minh** endpoint là đúng server có thẩm quyền với dữ liệu nhạy cảm. HTTPS cần **xác minh TLS certificate và tên máy chủ** theo mô hình tin cậy, cùng các cơ chế bảo mật ứng dụng khác.
+Receiving an IP from DNS **does not prove** the endpoint is the authoritative server for sensitive data. HTTPS requires **verifying the TLS certificate and hostname** under a trust model alongside application security controls.
 
-DNSSEC bảo vệ **tính xác thực/toàn vẹn của dữ liệu DNS trong phạm vi và giả thiết triển khai**, nhưng không thay thế TLS để mã hóa nội dung HTTP; DNS over HTTPS/TLS bảo vệ **kênh tới resolver** theo giao thức, không tự làm mọi bản ghi trả về đều đúng với chính sách DNSSEC.
+DNSSEC protects **authenticity/integrity of DNS data within deployment scope and assumptions**, yet does not replace TLS for encrypting HTTP content; DNS over HTTPS/TLS protects the **channel to the resolver** per protocol, without automatically guaranteeing every returned record meets DNSSEC policy.
 
-### 16.5. DNS over UDP, TCP và HTTPS
+### 16.5. DNS over UDP, TCP, and HTTPS
 
-Các biến thể có thể gồm:
+Variants can include:
 
-- DNS truyền thống qua UDP/TCP.
+- Traditional DNS over UDP/TCP.
 - DNS over TLS (DoT).
 - DNS over HTTPS (DoH).
 
-Nếu dùng DoH, bản thân việc tra DNS có thể **trở thành một yêu cầu HTTPS** tới resolver được chọn. Vì vậy không nên cho rằng “DNS luôn chạy trước mọi TLS/HTTP trong toàn hệ thống”: quan hệ thực tế có bootstrap/cache và phụ thuộc cấu hình.
+With DoH, the DNS lookup itself can **become an HTTPS request** to the chosen resolver. Therefore, do not assume "DNS always runs before any TLS/HTTP anywhere in the system": actual relationships involve bootstrapping/caching and configuration.
 
-## 17. TLS: bảo vệ kênh, không thay cho định tuyến
+## 17. TLS: Protecting the Channel, Not Replacing Routing
 
-**Transport Layer Security (TLS)** là tập giao thức bảo mật để bảo vệ trao đổi giữa các endpoint theo những hợp đồng như **confidentiality, integrity và peer authentication**.
+**Transport Layer Security (TLS)** is a family of security protocols protecting communication between endpoints under contracts such as **confidentiality, integrity, and peer authentication**.
 
-### 17.1. TLS thường nằm ở đâu?
+### 17.1. Where Does TLS Typically Sit?
 
-Với HTTPS dùng HTTP/1.1 hoặc HTTP/2 trên TCP:
+For HTTPS using HTTP/1.1 or HTTP/2 over TCP:
 
 ~~~text
 HTTP message
@@ -991,48 +991,48 @@ IP packets
 Link frames
 ~~~
 
-Với HTTP/3, bảo mật được **tích hợp trong QUIC** dựa trên TLS 1.3, thay vì cùng một stack TCP/TLS như trên.
+With HTTP/3, security is **integrated into QUIC** based on TLS 1.3 rather than using the exact same TCP/TLS stack above.
 
-### 17.2. Một TLS handshake làm gì?
+### 17.2. What Does a TLS Handshake Do?
 
-Tùy phiên bản/cấu hình, handshake giúp các bên:
+Depending on version/configuration, a handshake enables parties to:
 
-- Thương lượng các tham số được hỗ trợ.
-- Xác thực máy chủ bằng chứng chỉ theo chuỗi tin cậy và tên đích.
-- Thiết lập bí mật dùng để bảo vệ dữ liệu.
-- Cung cấp bằng chứng mật mã cần thiết để tránh bên ngoài tùy ý sửa dữ liệu được bảo vệ mà không bị phát hiện.
+- Negotiate supported parameters.
+- Authenticate the server using certificates against a trust chain and target name.
+- Establish secrets to protect data.
+- Provide cryptographic integrity checks so outsiders cannot silently alter protected data undetected.
 
-**TLS phiên bản, cơ chế handshake và chế độ tái sử dụng phiên** ảnh hưởng độ trễ và bảo đảm; không nên khẳng định tất cả TLS handshake cần đúng một số RTT cố định.
+**TLS version, handshake mode, and session resumption** affect latency and guarantees; never claim every TLS handshake takes a fixed number of RTTs.
 
-### 17.3. Certificate và hostname verification
+### 17.3. Certificate and Hostname Verification
 
-Khi kết nối tới `learn.example.org`, client phải kiểm tra chứng chỉ và danh tính theo chính sách tin cậy được cấu hình. “Có một certificate” **không đủ** nếu certificate không phù hợp với hostname hoặc không được chấp nhận theo chuỗi tin cậy.
+When connecting to `learn.example.org`, the client must verify the certificate and identity against its configured trust policy. "Having a certificate" is **not enough** if it does not match the hostname or is not accepted by the trust chain.
 
-Bỏ qua bước xác minh chứng chỉ để “sửa lỗi kết nối” có thể làm ứng dụng dễ bị giả mạo máy chủ.
+Disabling certificate verification to "fix a connection error" exposes the application to server impersonation.
 
-### 17.4. TLS bảo vệ những gì?
+### 17.4. What Does TLS Protect?
 
-TLS có thể bảo vệ **nội dung ứng dụng giữa hai TLS endpoint**, nhưng một số metadata ở tầng dưới vẫn cần thiết cho định tuyến, chẳng hạn IP, port, kích thước và timing có thể bị quan sát theo các điều kiện mạng. TLS không tự xóa mọi metadata.
+TLS can protect **application content between two TLS endpoints**, yet lower-layer metadata needed for routing—such as IPs, ports, sizes, and timing—can still be observed depending on network conditions. TLS does not erase all metadata.
 
-Nếu có reverse proxy kết thúc TLS, dữ liệu được giải mã **tại proxy**; từ proxy tới backend là **một chặng tin cậy khác** cần chính sách bảo vệ riêng.
+If a reverse proxy terminates TLS, data is decrypted **at the proxy**; from proxy to backend is **another trust hop** needing its own protection policy.
 
-### 17.5. TLS không giải quyết logic nghiệp vụ
+### 17.5. TLS Does Not Enforce Business Logic
 
-Một request được mã hóa và xác thực đúng vẫn có thể:
+A properly encrypted and authenticated request can still:
 
-- Thiếu quyền truy cập bài học.
-- Gửi dữ liệu không hợp lệ.
-- Đăng ký trùng.
-- Bị xử lý hai lần do retry.
-- Ghi transaction thất bại.
+- Lack permission to access a lesson.
+- Contain invalid input.
+- Submit a duplicate enrollment.
+- Be processed twice due to retries.
+- Fail a database transaction.
 
-**Bảo mật kênh** và **đúng đắn của ứng dụng** là hai lớp trách nhiệm khác nhau.
+**Channel security** and **application correctness** are two distinct layers of responsibility.
 
-## 18. HTTP/1.1, HTTP/2 và HTTP/3 trên các tầng bên dưới
+## 18. HTTP/1.1, HTTP/2, and HTTP/3 Over Underlying Layers
 
-HTTP là họ giao thức ứng dụng để trao đổi **request/response** và metadata tài nguyên. Các phiên bản hiện đại có nhiều cách biểu diễn và vận chuyển khác nhau.
+HTTP is an application-layer protocol family for exchanging **requests/responses** and resource metadata. Modern versions differ in wire representation and transport.
 
-### 18.1. Một request/response ở mức ý nghĩa
+### 18.1. A Conceptual Request/Response
 
 ~~~http
 GET /courses/cs HTTP/1.1
@@ -1040,7 +1040,7 @@ Host: learn.example.org
 Accept: application/json
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1049,27 +1049,27 @@ Content-Type: application/json
 {"course":"cs","lessons":12}
 ~~~
 
-Đoạn trình bày được giản lược để minh họa **ngữ nghĩa**; một thông điệp HTTP/1.1 trên dây còn phải tuân thủ framing, CRLF và các quy tắc header/body. HTTP/2 và HTTP/3 dùng **framing nhị phân** và cơ chế nén header khác; không phát nguyên văn dòng `GET ... HTTP/1.1` như cùng định dạng trên wire.
+This presentation is simplified to show **semantics**; a real HTTP/1.1 message on the wire must follow framing, CRLF, and header/body rules. HTTP/2 and HTTP/3 use **binary framing** and different header compression; they do not transmit literal `GET ... HTTP/1.1` text lines on the wire.
 
-### 18.2. HTTP/1.1 qua TCP
+### 18.2. HTTP/1.1 over TCP
 
-HTTP/1.1 thường dùng TCP. Có thể duy trì kết nối để phục vụ nhiều request theo quy tắc; cách xử lý request đồng thời và pipelining có những giới hạn thực tế.
+HTTP/1.1 typically uses TCP. Connections can be kept open to serve multiple requests per rules; concurrent request handling and pipelining have practical limitations.
 
-Khi dùng HTTPS, TLS bảo vệ dữ liệu được vận chuyển qua TCP.
+With HTTPS, TLS protects the data carried over TCP.
 
 ### 18.3. HTTP/2
 
-HTTP/2 cho phép **multiplex nhiều stream logic** trên một kết nối, thường chạy trên TCP với TLS khi dùng HTTPS trên Internet. HTTP/2 còn có cơ chế frame nhị phân và nén header.
+HTTP/2 enables **multiplexing multiple logical streams** over one connection, typically over TCP with TLS for Internet HTTPS. HTTP/2 also features binary framing and header compression.
 
-Vì các HTTP/2 stream dùng **chung một TCP byte stream** trong mô hình phổ biến, mất một đoạn TCP có thể làm chậm việc cung cấp dữ liệu tới các stream khác trên cùng kết nối ở tầng TCP (*transport head-of-line blocking*).
+Because HTTP/2 streams share **one TCP byte stream** in the common model, losing a TCP segment can stall delivery of data to other streams on that same connection at the TCP layer (*transport head-of-line blocking*).
 
-### 18.4. HTTP/3 và QUIC
+### 18.4. HTTP/3 and QUIC
 
-HTTP/3 sử dụng QUIC trên UDP. QUIC cung cấp nhiều stream với cơ chế khôi phục mất dữ liệu tương ứng, giúp tránh một số dạng head-of-line blocking **giữa các stream** ở tầng transport mà HTTP/2/TCP có thể gặp.
+HTTP/3 uses QUIC over UDP. QUIC provides multiple streams with independent loss recovery, avoiding certain forms of **inter-stream** transport head-of-line blocking that HTTP/2/TCP can encounter.
 
-Không nên diễn giải “HTTP/3 không bao giờ bị chậm vì mất gói”: congestion control, packet loss, handshake và tải server vẫn ảnh hưởng hiệu năng.
+Do not interpret this as "HTTP/3 is never slowed by packet loss": congestion control, packet loss, handshakes, and server load still affect performance.
 
-### 18.5. Vì sao cùng một URL có thể dùng nhiều stack?
+### 18.5. Why Can the Same URL Use Multiple Stacks?
 
 ~~~text
 HTTPS + HTTP/1.1:
@@ -1082,208 +1082,208 @@ HTTPS + HTTP/3:
   HTTP/3   -> QUIC/TLS -> UDP -> IP -> Link
 ~~~
 
-Cách client chọn phụ thuộc **khả năng hỗ trợ, thông tin quảng bá, chính sách, mạng và thương lượng giao thức**. Không thể nhìn URL `https://...` mà kết luận chắc chắn TCP được dùng ở mọi lần truy cập.
+Client selection depends on **support, advertised capabilities, policies, network conditions, and protocol negotiation**. Looking at an `https://...` URL does not guarantee TCP is used on every visit.
 
-### 18.6. HTTP status khác trạng thái của TCP
+### 18.6. HTTP Status Differs from TCP State
 
-- TCP kết nối thành công: tầng vận chuyển hoạt động tới mức thiết lập kết nối.
-- TLS xác thực thành công: phiên bảo mật được thiết lập theo chính sách.
-- HTTP `200 OK`: server trả status ở tầng HTTP.
-- Nghiệp vụ đăng ký thành công bền vững: phụ thuộc **hợp đồng API và CSDL**.
+- TCP connection succeeds: the transport layer established a connection.
+- TLS verification succeeds: a secure session was established per policy.
+- HTTP `200 OK`: the server returned an HTTP-layer status.
+- Durable business enrollment success: depends on the **API and database contract**.
 
-Một HTTP response thành công **không tự chứng minh** các side effect ở dịch vụ downstream đã hoàn tất, trừ khi API quy định và triển khai đúng bảo đảm đó.
+A successful HTTP response **does not automatically prove** downstream side effects completed unless the API specifies and implements that guarantee.
 
-## 19. Lập vết toàn bộ một lượt truy cập HTTPS
+## 19. Tracing a Complete HTTPS Visit
 
-Tưởng tượng học viên truy cập:
+Imagine a learner visits:
 
 ~~~text
 https://learn.example.org/courses/cs
 ~~~
 
-Giả sử trình duyệt chọn **HTTP/2 trên TLS và TCP qua IPv4**, máy chủ ở mạng khác, không có proxy HTTP và không có cache nội dung đủ để trả lời ngay. Một đường đi khái niệm:
+Suppose the browser chooses **HTTP/2 over TLS and TCP over IPv4**, the server is on a different network, there is no HTTP proxy, and no cache holds a fresh copy. A conceptual path:
 
 ~~~text
-1. Browser đọc URL và chính sách kết nối.
+1. Browser parses URL and connection policies.
                 |
                 v
-2. Tìm IP: cache/hosts/resolver/DNS theo cấu hình.
+2. Look up IP: cache/hosts/resolver/DNS per config.
                 |
                 v
-3. Chọn route và next hop trên mạng cục bộ.
+3. Select route and local network next hop.
                 |
                 v
-4. Tìm địa chỉ MAC của next hop nếu cần ARP.
+4. Resolve next hop MAC address via ARP if needed.
                 |
                 v
-5. Thiết lập TCP tới IP_SERVER:443.
+5. Establish TCP to IP_SERVER:443.
                 |
                 v
-6. TLS handshake; xác minh danh tính server.
+6. TLS handshake; verify server identity.
                 |
                 v
-7. HTTP/2 gửi request trên kênh bảo vệ.
+7. HTTP/2 sends request over protected channel.
                 |
                 v
-8. TCP chia byte thành segment; IP đóng packet;
-   mỗi link gửi frame phù hợp qua các hop.
+8. TCP segments bytes; IP builds packets;
+   each link sends an appropriate frame across hops.
                 |
                 v
-9. Server nhận, giải đóng gói, parse HTTP.
+9. Server receives, decapsulates, parses HTTP.
                 |
                 v
-10. Handler xác thực/phân quyền, đọc dữ liệu.
+10. Handler authenticates/authorizes and reads data.
                 |
                 v
-11. Server trả HTTP response; luồng phản hồi
-    được đóng gói và định tuyến trở lại.
+11. Server returns HTTP response; return flow is
+    encapsulated and routed back.
                 |
                 v
-12. Browser xác thực/giải mã, parse, render UI.
+12. Browser verifies/decrypts, parses, renders UI.
 ~~~
 
-### 19.1. Đây không phải mười hai bước cứng trong mọi lần tải
+### 19.1. This Is Not a Rigid Twelve-Step Sequence for Every Load
 
-Những ngoại lệ thường gặp:
+Common exceptions:
 
-- Browser đã cache DNS.
-- Kết nối TCP/TLS cũ được **reuse**, không cần handshake mới.
-- Kết nối dùng IPv6.
-- HTTP/3 dùng QUIC/UDP.
-- CDN hoặc reverse proxy phục vụ response.
-- Cache trình duyệt/Service Worker có thể trả nội dung mà không gửi request mạng cùng kiểu.
-- Máy chủ có thể thực hiện nhiều truy vấn DB hoặc gọi dịch vụ ngoài.
+- Browser already cached DNS.
+- Existing TCP/TLS connection is **reused**, skipping new handshakes.
+- Connection uses IPv6.
+- HTTP/3 uses QUIC/UDP.
+- A CDN or reverse proxy serves the response.
+- Browser cache or Service Worker satisfies the request without a network round trip of the same type.
+- The server runs multiple DB queries or calls external services.
 
-Một mô hình tốt phải cho biết **giả thiết đang xét**, không coi ví dụ là trình tự bắt buộc.
+A good model states **the assumptions under consideration**, rather than treating an example as mandatory order.
 
-### 19.2. Cùng nội dung, nhiều “địa chỉ”
+### 19.2. Same Visit, Multiple "Addresses"
 
-| Tầng/giai đoạn | Thông tin đích | Vai trò |
+| Layer/stage | Target info | Role |
 | --- | --- | --- |
-| Ứng dụng | `https://learn.example.org/courses/cs` | Tài nguyên, scheme, hostname và path |
-| DNS | `learn.example.org` | Lấy các bản ghi cần thiết để tìm endpoint |
-| Internet | `IP_SERVER` | Định tuyến packet tới IP đích |
-| Transport | `IP_SERVER:443/TCP` | Đúng dịch vụ giao vận theo ví dụ |
-| Link đầu tiên | `MAC_GATEWAY` | Đưa frame tới router tại LAN |
-| HTTP server | Path `/courses/cs` | Chọn handler/tài nguyên ứng dụng |
+| Application | `https://learn.example.org/courses/cs` | Resource, scheme, hostname, and path |
+| DNS | `learn.example.org` | Obtain records needed to locate endpoints |
+| Internet | `IP_SERVER` | Route packet toward destination IP |
+| Transport | `IP_SERVER:443/TCP` | Correct transport service in this example |
+| First link | `MAC_GATEWAY` | Deliver frame to LAN router |
+| HTTP server | Path `/courses/cs` | Select application handler/resource |
 
-Mỗi định danh tồn tại vì **một câu hỏi khác**. Không nên hỏi “IP của URL là gì?” mà bỏ qua trường hợp một tên có nhiều IP, một IP phục vụ nhiều hostname hoặc một request được phục vụ bởi proxy/CDN.
+Each identifier exists for **a different question**. Do not ask "what is the IP of a URL?" while ignoring that one name can have multiple IPs, one IP can serve many hostnames, or a proxy/CDN may serve the request.
 
-### 19.3. Hai hướng truyền đều được đóng gói
+### 19.3. Both Directions Are Encapsulated
 
-Không chỉ request: response cũng được tạo ở ứng dụng server rồi **đóng gói xuống các tầng** và **giải đóng gói lên các tầng** tại client.
+Not just requests: responses are also generated at the server application, **encapsulated down the layers**, and **decapsulated up the layers** at the client.
 
 ~~~text
-Client request: Application ↓ Transport ↓ IP ↓ Link
-Server receive: Link ↑ IP ↑ Transport ↑ Application
+Client request:  Application ↓ Transport ↓ IP ↓ Link
+Server receive:  Link ↑ IP ↑ Transport ↑ Application
 
 Server response: Application ↓ Transport ↓ IP ↓ Link
-Client receive: Link ↑ IP ↑ Transport ↑ Application
+Client receive:  Link ↑ IP ↑ Transport ↑ Application
 ~~~
 
-Mũi tên chỉ **luồng xử lý logic của dữ liệu**, không nhất thiết một packet đi đúng một lần qua mọi chức năng ở mỗi thiết bị trung gian.
+Arrows indicate **logical data flow**, not that a packet traverses every function once inside every intermediate box.
 
-### 19.4. Router thường thay link header, không tạo lại HTTP
+### 19.4. Routers Typically Swap Link Headers, Not Rebuild HTTP
 
-Ở đường truyền không có proxy/tunnel, router nhận frame, xử lý thông tin IP và gửi packet trong frame mới của **chặng tiếp theo**. Tên miền và nội dung HTTP không cần được router giải mã.
+On a path without proxies/tunnels, routers receive frames, process IP info, and transmit the packet inside a new frame for the **next hop**. Domain names and HTTP contents do not need to be decrypted by routers.
 
-### 19.5. Kết nối tới IP không đồng nghĩa xác thực tên miền
+### 19.5. Connecting to an IP Does Not Authenticate a Domain Name
 
-Nếu DNS trả một địa chỉ và TCP bắt tay thành công, client vẫn phải kiểm tra **danh tính peer qua TLS** để bảo vệ HTTPS. Một máy có thể nhận kết nối trên IP:port nhưng không có quyền đại diện cho hostname yêu cầu.
+If DNS returns an address and TCP handshakes successfully, the client must still verify **peer identity via TLS** to protect HTTPS. A machine can accept connections on IP:port without being authorized to represent the requested hostname.
 
-## 20. MTU, MSS và tại sao dữ liệu phải được chia nhỏ
+## 20. MTU, MSS, and Why Data Must Be Split
 
-Không thể giả định bất kỳ lượng byte nào từ ứng dụng cũng trở thành **một packet duy nhất**. Mỗi công nghệ liên kết có giới hạn kích thước frame/payload, và một đường đi có thể có giới hạn hiệu dụng của nó.
+You cannot assume any arbitrary amount of application bytes becomes **a single packet**. Each link technology has frame/payload limits, and a path has an effective limit.
 
 ### 20.1. MTU
 
-**Maximum Transmission Unit (MTU)** là giới hạn kích thước của đơn vị dữ liệu tầng trên mà một liên kết/giao diện có thể chuyển theo cách định nghĩa của nó.
+**Maximum Transmission Unit (MTU)** is the size limit of an upper-layer unit a link/interface can carry as defined.
 
-Trên Ethernet phổ biến, **IP MTU 1500 byte** nghĩa là **Ethernet payload mang IP packet** có kích thước tối đa 1500 byte trong cấu hình đó. Không có nghĩa frame Ethernet toàn bộ, kể cả header/FCS/preamble, chỉ dài 1500 byte.
+On common Ethernet, an **IP MTU of 1500 bytes** means the **Ethernet payload carrying an IP packet** is at most 1500 bytes in that configuration. It does not mean the entire Ethernet frame including header/FCS/preamble is 1500 bytes.
 
-### 20.2. Một Ethernet frame thông thường
+### 20.2. A Typical Ethernet Frame
 
-Với Ethernet không VLAN tag:
+For Ethernet without a VLAN tag:
 
 ~~~text
-Ethernet header:  14 byte
-IP packet:      1500 byte (tối đa trong ví dụ)
-Ethernet FCS:      4 byte
+Ethernet header:  14 bytes
+IP packet:      1500 bytes (maximum in example)
+Ethernet FCS:      4 bytes
 -------------------------
-Frame:           1518 byte
+Frame:          1518 bytes
 ~~~
 
-Con số 1518 chưa tính **preamble/SFD, inter-frame gap** và những thành phần vật lý khác. Ethernet frame có quy tắc **kích thước tối thiểu** và có thể có **padding** khi payload ngắn.
+1518 excludes **preamble/SFD, inter-frame gap**, and other physical elements. Ethernet frames also have **minimum size** rules and may include **padding** when payload is short.
 
-### 20.3. MSS của TCP
+### 20.3. TCP MSS
 
-**Maximum Segment Size (MSS)** dùng để biểu thị kích thước tối đa **phần dữ liệu TCP** trong segment theo thỏa thuận và các giới hạn phù hợp. Nó **không tính TCP/IP headers**.
+**Maximum Segment Size (MSS)** denotes the maximum **TCP payload** size in a segment per negotiation and applicable limits. It **excludes TCP/IP headers**.
 
-Ví dụ trong những điều kiện giản lược:
+In simplified conditions:
 
 \[
 MSS=MTU-H_{IP}-H_{TCP}.
 \]
 
-Với:
+With:
 
-- Ethernet IP MTU 1500 byte.
-- IPv4 header cơ sở 20 byte, không có IP options.
-- TCP header cơ sở 20 byte, không có TCP options.
+- Ethernet IP MTU 1500 bytes.
+- Base IPv4 header 20 bytes, no IP options.
+- Base TCP header 20 bytes, no TCP options.
 
-ta có:
-
-\[
-MSS=1500-20-20=1460\ \text{byte}.
-\]
-
-Với IPv6 base header 40 byte và TCP header 20 byte, nếu cũng dùng MTU 1500 và không có extension/options làm thay đổi điều kiện:
+we get:
 
 \[
-MSS=1500-40-20=1440\ \text{byte}.
+MSS=1500-20-20=1460\ \text{bytes}.
 \]
 
-Đây là **ví dụ tính dung lượng payload**, không phải giá trị MSS mọi kết nối bắt buộc sử dụng. Tùy các tùy chọn, tunnel và cấu hình đường đi, giới hạn hiệu dụng có thể thấp hơn.
+With a 40-byte IPv6 base header and 20-byte TCP header, still assuming 1500 MTU and no extensions/options altering limits:
 
-### 20.4. TLS làm payload ứng dụng nhỏ hơn
+\[
+MSS=1500-40-20=1440\ \text{bytes}.
+\]
 
-Nếu dữ liệu HTTP được mã hóa thành TLS record, một phần byte TCP mang **overhead TLS** chứ không phải nội dung HTTP gốc. Không nên lấy “TCP MSS = 1460” để kết luận mọi TCP segment luôn mang **đúng 1460 byte JSON**.
+These are **illustrative payload capacity calculations**, not mandatory MSS values for every connection. Depending on options, tunnels, and path configuration, effective limits can be lower.
 
-### 20.5. Nhìn bằng bảng kích thước
+### 20.4. TLS Shrinks Application Payload Space
 
-| Thành phần minh họa | Byte |
+When HTTP data is encrypted into TLS records, part of the TCP bytes carries **TLS overhead** rather than raw HTTP content. Never conclude from "TCP MSS = 1460" that every TCP segment carries **exactly 1460 bytes of JSON**.
+
+### 20.5. Size Comparison Table
+
+| Illustrative component | Bytes |
 | --- | ---: |
-| IP packet tối đa theo MTU ví dụ | 1500 |
+| Max IP packet for example MTU | 1500 |
 | IPv4 base header | 20 |
 | TCP base header | 20 |
-| TCP payload lớn nhất theo phép tính giản lược | 1460 |
+| Largest TCP payload in simplified calculation | 1460 |
 | Ethernet header | 14 |
 | Ethernet FCS | 4 |
-| Ethernet frame tối đa theo sơ đồ này | 1518 |
+| Max Ethernet frame in this diagram | 1518 |
 
-Giới hạn ở các lớp được đo trên **những phạm vi byte khác nhau**, nên không thể so số mà không nói đang tính **frame, packet, segment hay payload**.
+Layer limits are measured over **different byte scopes**, so never compare figures without specifying whether counting **frame, packet, segment, or payload**.
 
-## 21. Phân mảnh IP và Path MTU Discovery
+## 21. IP Fragmentation and Path MTU Discovery
 
-Nếu một IP packet lớn hơn MTU đường đi, phải có chiến lược phù hợp: **giảm kích thước, chia dữ liệu ở endpoint hoặc xử lý fragment theo quy tắc giao thức**.
+If an IP packet exceeds a path's MTU, an appropriate strategy is needed: **reduce size, split at the endpoint, or handle fragments per protocol rules**.
 
-### 21.1. IPv4 và phân mảnh
+### 21.1. IPv4 and Fragmentation
 
-Trong IPv4, packet có thể được phân mảnh theo các quy tắc liên quan đến MTU, cờ DF và chức năng router/host. Khi được phân mảnh, **đích** thực hiện lắp lại packet theo cơ chế IPv4.
+In IPv4, packets may be fragmented according to MTU, the DF flag, and router/host rules. When fragmented, the **destination** reassembles the packet per IPv4 mechanisms.
 
-Fragmentation có thể gây overhead và khi **một fragment mất**, packet gốc không được phục hồi đầy đủ theo cách thông thường. Nhiều mạng/cấu hình cố tránh phân mảnh ở giữa đường.
+Fragmentation adds overhead, and if **one fragment is lost**, the original packet cannot normally be recovered intact. Many networks/configurations try to avoid mid-path fragmentation.
 
-### 21.2. IPv6 và phân mảnh
+### 21.2. IPv6 and Fragmentation
 
-Router IPv6 **không phân mảnh packet đang chuyển tiếp** như cơ chế IPv4 truyền thống. Nếu packet quá lớn, router có thể bỏ packet và gửi **ICMPv6 Packet Too Big** phù hợp. **Nguồn gửi**, nếu cần, mới dùng cơ chế fragmentation extension header của IPv6.
+IPv6 routers **do not fragment packets in transit** as in traditional IPv4. If a packet is too large, the router drops it and sends an **ICMPv6 Packet Too Big** message as appropriate. Only the **source**, if needed, uses IPv6's fragmentation extension header.
 
-Vì vậy câu “router ở mọi mạng sẽ tự cắt gói cho vừa” là sai, đặc biệt với IPv6.
+Thus the claim "routers in every network automatically slice oversized packets" is false, especially for IPv6.
 
 ### 21.3. Path MTU
 
-**Path MTU (PMTU)** là giới hạn kích thước packet mà đường đi có thể chuyển mà không cần phân mảnh ngoài những cơ chế được phép, theo cách định nghĩa và tình trạng đường đi.
+**Path MTU (PMTU)** is the maximum packet size a path can carry without unauthorized fragmentation, per protocol definition and path state.
 
-Một path từ host đến server đi qua:
+A path from host to server traverses:
 
 ~~~text
 Link 1 MTU 1500
@@ -1291,38 +1291,38 @@ Link 2 MTU 1400
 Link 3 MTU 1500
 ~~~
 
-Trong trường hợp giản lược không có tunnel và các yếu tố khác, PMTU bị giới hạn bởi **chặng nhỏ nhất: 1400 byte**.
+In a simplified case with no tunnels or other factors, PMTU is constrained by the **smallest hop: 1400 bytes**.
 
 ### 21.4. PMTUD
 
-**Path MTU Discovery (PMTUD)** sử dụng các phản hồi/cơ chế giao thức để tìm kích thước phù hợp. Nếu những phản hồi cần thiết như ICMP Packet Too Big bị chặn không đúng, ứng dụng có thể gặp hiện tượng **gói nhỏ hoạt động nhưng gói lớn bị kẹt**, đôi khi gọi là một dạng PMTU black hole.
+**Path MTU Discovery (PMTUD)** uses protocol feedback/mechanisms to find a suitable packet size. If required messages like ICMP Packet Too Big are improperly blocked, applications can exhibit **small packets working while large transfers stall**, sometimes called a PMTU black hole.
 
-Không nên “sửa” sự cố bằng cách tắt toàn bộ ICMP một cách tùy tiện: nhiều chức năng mạng phụ thuộc các thông điệp điều khiển phù hợp.
+Never "fix" issues by blindly disabling all ICMP: many network functions depend on appropriate control messages.
 
-### 21.5. UDP datagram lớn
+### 21.5. Large UDP Datagrams
 
-Một ứng dụng UDP gửi datagram lớn không có bảo đảm datagram sẽ đi qua mọi link. Các giao thức trên UDP như QUIC có cơ chế điều chỉnh kích thước packet/path theo chuẩn. Khi thiết kế giao thức UDP tùy biến, cần kiểm soát **kích thước thông điệp, MTU, mất gói và phân mảnh**, không chỉ kiểm tra `sendto` có trả về thành công hay không.
+A UDP application sending large datagrams has no guarantee they will traverse every link. Protocols over UDP like QUIC adjust packet/path sizes per standard. When designing custom UDP protocols, control **message sizes, MTU, loss, and fragmentation**, rather than checking only whether `sendto` succeeded.
 
-## 22. TCP byte stream và ranh giới message ứng dụng
+## 22. TCP Byte Streams and Application Message Boundaries
 
-TCP cung cấp **byte stream có thứ tự**, không cung cấp “một bản ghi JSON cho mỗi lần `recv`”.
+TCP provides an **ordered byte stream**, not "one JSON record per `recv`."
 
-### 22.1. Phản ví dụ
+### 22.1. Counterexample
 
-Sender thực hiện hai lần gửi:
+Sender executes two sends:
 
 ~~~text
 send(b"HELLO")
 send(b"WORLD")
 ~~~
 
-Receiver có thể đọc:
+Receiver might read:
 
 ~~~text
 recv -> b"HELLOWORLD"
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 recv -> b"HE"
@@ -1330,54 +1330,54 @@ recv -> b"LLOWO"
 recv -> b"RLD"
 ~~~
 
-Một chương trình server sai có thể dùng:
+An incorrect server program might write:
 
 ~~~python
-# Phản mẫu nếu yêu cầu nhận chính xác một message.
+# Anti-pattern if expecting exactly one message.
 data = sock.recv(1024)
 process_one_message(data)
 ~~~
 
-Một lời gọi `recv(1024)` chỉ yêu cầu **tối đa 1024 byte theo hợp đồng socket**, có thể trả ít hơn, hoặc trả `b""` khi peer đóng theo điều kiện thích hợp. Nó không biết message logic dài bao nhiêu.
+A `recv(1024)` call requests **at most 1024 bytes per socket contract**; it can return fewer, or `b""` when the peer closes appropriately. It does not know how long a logical message is.
 
-### 22.2. Cách tạo ranh giới: length prefix
+### 22.2. Creating Boundaries: Length Prefix
 
-Một thiết kế đơn giản:
+A simple design:
 
 ~~~text
-4 byte độ dài big-endian | N byte payload
------------------------+-------------------------
-        length=N       |  nội dung ứng dụng
+4-byte big-endian length | N-byte payload
+-------------------------+-------------------------
+        length=N         |  application content
 ~~~
 
-Lưu ý cần quy định:
+Points to specify:
 
-- Độ dài là **số byte**, không phải số ký tự Unicode.
+- Length is **byte count**, not Unicode character count.
 - Endianness.
-- Giới hạn N để tránh cấp phát vô hạn.
-- Encoding payload.
-- Cách xử lý kết nối đóng nửa chừng.
-- Kiểm tra định dạng và quyền nội dung.
+- Upper bound on N to prevent unbounded allocation.
+- Payload encoding.
+- How half-closed/mid-frame disconnects are handled.
+- Format and authorization validation.
 
-### 22.3. Hàm đọc đúng số byte
+### 22.3. Function to Read an Exact Byte Count
 
 ~~~python
 import struct
 
 
-MAX_MESSAGE_BYTES = 1024 * 1024  # 1 MiB, giới hạn ví dụ
+MAX_MESSAGE_BYTES = 1024 * 1024  # 1 MiB, example limit
 
 
 def read_exact(sock, size: int) -> bytes:
     if size < 0:
-        raise ValueError("Kích thước âm")
+        raise ValueError("Negative size")
     chunks: list[bytes] = []
     remaining = size
 
     while remaining:
         part = sock.recv(remaining)
         if not part:
-            raise EOFError("Kết nối đóng trước khi nhận đủ byte")
+            raise EOFError("Connection closed before enough bytes received")
         chunks.append(part)
         remaining -= len(part)
 
@@ -1389,14 +1389,14 @@ def read_message(sock) -> bytes:
     (length,) = struct.unpack("!I", header)
 
     if length > MAX_MESSAGE_BYTES:
-        raise ValueError("Message vượt giới hạn")
+        raise ValueError("Message exceeds limit")
 
     return read_exact(sock, length)
 ~~~
 
-`!I` nghĩa là số nguyên không dấu 32-bit ở **network byte order** (big-endian) trong API `struct`. Đoạn này minh họa framing cho một **socket TCP kiểu blocking**; mã production cần thêm **deadline/timeout, giới hạn số client, xử lý lỗi và lifecycle**.
+`!I` denotes a 32-bit unsigned integer in **network byte order** (big-endian) in the `struct` API. This illustrates framing for a **blocking TCP socket**; production code also needs **deadlines/timeouts, client limits, error handling, and lifecycle management**.
 
-### 22.4. Hàm tạo message
+### 22.4. Message Encoding Function
 
 ~~~python
 import struct
@@ -1404,7 +1404,7 @@ import struct
 
 def encode_message(payload: bytes) -> bytes:
     if len(payload) > MAX_MESSAGE_BYTES:
-        raise ValueError("Message vượt giới hạn")
+        raise ValueError("Message exceeds limit")
     return struct.pack("!I", len(payload)) + payload
 
 
@@ -1412,121 +1412,121 @@ packet = encode_message("Xin chào".encode("utf-8"))
 assert struct.unpack("!I", packet[:4])[0] == len(packet) - 4
 ~~~
 
-Tên biến `packet` trong ví dụ là **một frame ở tầng ứng dụng**, không nhất thiết trùng **một IP packet**. Khi đặt tên trong code thật, dùng `message_bytes` có thể giúp tránh nhầm lẫn tầng.
+The variable name `packet` in the example is an **application-layer frame**, not necessarily one **IP packet**. In real code, naming it `message_bytes` helps avoid layer confusion.
 
-### 22.5. Không phải HTTP/2, HTTP/3 cần tự viết framing như trên
+### 22.5. HTTP/2 and HTTP/3 Do Not Need Manual Framing Like This
 
-HTTP/2 và HTTP/3 có **framing của chính giao thức**. Lập trình viên dùng HTTP library thường không phải tự gắn 4 byte length vào body HTTP. Ví dụ length-prefix chỉ dành cho **giao thức ứng dụng tùy biến** xây trên TCP byte stream.
+HTTP/2 and HTTP/3 have **protocol-native framing**. Developers using HTTP libraries usually do not prepend 4-byte lengths to HTTP bodies. The length-prefix example applies to **custom application protocols** built directly over a TCP byte stream.
 
-## 23. Độ trễ, băng thông, RTT và throughput
+## 23. Latency, Bandwidth, RTT, and Throughput
 
-Một request chậm không nhất thiết do thuật toán server chậm. Có các thành phần:
+A slow request does not necessarily mean a slow server algorithm. Components include:
 
-- Phân giải tên.
-- Thiết lập kết nối và handshake bảo mật.
-- Thời gian truyền.
-- Thời gian chờ phản hồi theo **round-trip time (RTT)**.
-- Mất gói/retransmission.
-- Tắc nghẽn và flow control.
-- Xếp hàng ở các thiết bị và server.
-- Thời gian xử lý ứng dụng/DB.
+- Name resolution.
+- Connection setup and security handshake.
+- Transmission time.
+- Waiting for replies across **round-trip times (RTT)**.
+- Packet loss/retransmissions.
+- Congestion and flow control.
+- Queueing at devices and servers.
+- Application/DB processing time.
 
-### 23.1. Latency và bandwidth
+### 23.1. Latency and Bandwidth
 
-- **Latency:** độ trễ để một sự kiện/tín hiệu/dữ liệu đi tới trạng thái cần thiết, tùy cách đo.
-- **Bandwidth:** khả năng truyền dữ liệu của liên kết hoặc đường truyền trong một đơn vị thời gian.
-- **Throughput:** tốc độ dữ liệu/công việc thực sự hoàn tất.
-- **Goodput:** tốc độ dữ liệu **hữu ích** ở phạm vi đo, không tính retransmission/overhead tương ứng.
+- **Latency:** delay for an event/signal/data to reach a target state, per measurement definition.
+- **Bandwidth:** data transmission capacity of a link or path per unit time.
+- **Throughput:** actual rate of data/work completed.
+- **Goodput:** rate of **useful** data at the measured scope, excluding corresponding retransmissions/overhead.
 
-Một đường truyền tốc độ cao vẫn có thể có **RTT lớn**; việc truyền một request nhỏ tới server xa có thể vẫn chậm dù payload chỉ vài trăm byte.
+A high-speed link can still have **large RTT**; sending a small request to a distant server can still feel slow even with a payload of only a few hundred bytes.
 
-### 23.2. Transmission delay
+### 23.2. Transmission Delay
 
-Giả sử gửi \(B\) bit trên liên kết có tốc độ \(R\) bit/giây, thời gian lý tưởng chỉ để đưa bit lên liên kết:
+Suppose \(B\) bits are sent over a link with rate \(R\) bits/second; ideal time just to push bits onto the link:
 
 \[
 T_{\text{transmission}}=\frac{B}{R}.
 \]
 
-Ví dụ gửi \(8{,}000{,}000\) bit qua liên kết 10 Mb/s (đơn vị SI):
+For example, sending \(8{,}000{,}000\) bits over a 10 Mb/s link (SI units):
 
 \[
-T=\frac{8{,}000{,}000}{10{,}000{,}000}=0.8\ \text{giây}.
+T=\frac{8{,}000{,}000}{10{,}000{,}000}=0.8\ \text{seconds}.
 \]
 
-Đây **chưa** gồm propagation delay, queueing, handshake, retransmission hoặc overhead.
+This **excludes** propagation delay, queueing, handshakes, retransmissions, and overhead.
 
 ### 23.3. RTT
 
-**Round-trip time** là khoảng thời gian cho một trao đổi khứ hồi theo cách đo. RTT của kết nối không cố định trong mọi thời điểm, và ping ICMP **không nhất thiết** đại diện chính xác cho độ trễ ứng dụng HTTP (đường đi, ưu tiên xử lý và giao thức khác nhau).
+**Round-trip time** is the duration of a round-trip exchange per measurement method. A connection's RTT is not constant at all times, and ICMP ping **does not necessarily** accurately represent HTTP application latency (paths, processing priorities, and protocols differ).
 
-Một thao tác ứng dụng phải chờ nhiều **vòng trao đổi tuần tự** có thể tốn nhiều RTT dù mỗi message rất nhỏ.
+An application operation waiting through multiple **sequential round trips** can incur many RTTs even if every message is tiny.
 
-### 23.4. Bandwidth-delay product
+### 23.4. Bandwidth-Delay Product
 
-Lượng dữ liệu đang ở trạng thái “trên đường” cần thiết để tận dụng tốc độ liên kết trong mô hình đường truyền liên tục được minh họa bằng:
+The amount of "in-flight" data needed to keep a continuous transmission path full is illustrated by:
 
 \[
 BDP=R\cdot RTT,
 \]
 
-với \(R\) tính bằng byte/giây nếu muốn kết quả là byte.
+with \(R\) in bytes/second if the result is desired in bytes.
 
-Ví dụ \(R=10\) Mb/s và \(RTT=0.06\) giây:
+Example \(R=10\) Mb/s and \(RTT=0.06\) seconds:
 
 \[
 BDP=\frac{10{,}000{,}000\cdot0.06}{8}
-=75{,}000\ \text{byte}.
+=75{,}000\ \text{bytes}.
 \]
 
-Nếu cửa sổ truyền hiệu dụng quá nhỏ so với BDP và không có ràng buộc khác, throughput có thể bị giới hạn bởi số byte được phép “đang bay”. Nhưng BDP **không bảo đảm** đạt đúng tốc độ danh nghĩa: còn packet loss, congestion control, server, mạng và overhead.
+If the effective send window is too small relative to BDP and no other constraint binds, throughput can be limited by allowed "in-flight" bytes. Yet BDP **does not guarantee** achieving the nominal rate: packet loss, congestion control, server limits, network conditions, and overhead still apply.
 
-### 23.5. Ảnh hưởng của request tuần tự
+### 23.5. Impact of Sequential Requests
 
-Giả sử ứng dụng gọi 20 API **tuần tự**, mỗi call cần chờ một lượt mạng có độ trễ đáng kể. Dù CPU chỉ xử lý vài mili-giây, tổng độ trễ có thể lớn.
+Suppose an application makes 20 **sequential** API calls, each waiting one network round trip with significant latency. Even if CPU takes only a few milliseconds, total latency can be huge.
 
-Các hướng cân nhắc:
+Options to consider:
 
-- Gộp nhiều yêu cầu hợp lệ vào một API.
-- Dùng kết nối được reuse.
-- Gửi song song những request **độc lập**.
-- Cache có điều kiện đúng.
-- Đặt tài nguyên gần người dùng bằng CDN khi phù hợp.
+- Batch valid operations into one API call.
+- Reuse connections.
+- Issue **independent** requests in parallel.
+- Cache appropriately under correct conditions.
+- Place resources closer to users via CDNs when suitable.
 
-**Không thể song song hóa tùy tiện** những thao tác có quan hệ phụ thuộc hoặc tác dụng phụ phải tuần tự theo nghiệp vụ.
+**Never parallelize arbitrarily** operations that have dependencies or required sequential business side effects.
 
-### 23.6. Giới hạn của so sánh Big-O
+### 23.6. Limits of Big-O Comparison Alone
 
-Trong thuật toán, xử lý \(n\) bài học bằng vòng lặp có thể là \(O(n)\). Nếu mỗi lượt gây một HTTP request tới server xa, chi phí **network RTT/queue** có thể chi phối. Một phiên bản cũng \(O(n)\) nhưng batch dữ liệu có thể chạy nhanh hơn nhiều.
+In algorithms, processing \(n\) lessons in a loop may be \(O(n)\). If each iteration triggers an HTTP request to a remote server, **network RTT/queueing** costs can dominate. Another \(O(n)\) implementation that batches data can run far faster.
 
-Do đó phân tích hiệu năng hệ thống phải kết hợp **độ phức tạp tính toán và mô hình chi phí truyền thông**.
+System performance analysis must therefore combine **computational complexity and communication cost models**.
 
-## 24. Độ tin cậy theo từng lớp và nguyên lý end-to-end
+## 24. Layer-by-Layer Reliability and the End-to-End Principle
 
-Một câu hỏi quan trọng là: **lớp nào có thể xác nhận một kết quả đã hoàn thành?**
+An important question is: **which layer can confirm a result is complete?**
 
-### 24.1. Những phạm vi bảo đảm khác nhau
+### 24.1. Different Scopes of Guarantees
 
-| Tầng/sự kiện | Điều có thể biết | Không thể tự suy ra |
+| Layer/event | What can be known | What cannot be inferred automatically |
 | --- | --- | --- |
-| Giao diện link gửi frame | Đã đưa frame vào chức năng truyền ở chặng | Frame đã tới ứng dụng cuối |
-| Router forward IP packet | Đã chọn/gửi chặng tiếp theo | Server đã nhận/parse HTTP |
-| TCP ACK | Byte đã được endpoint TCP xác nhận theo quy tắc | Handler đã commit CSDL |
-| TLS record được xác thực | Dữ liệu phù hợp phiên bảo mật | Người dùng có quyền thực hiện nghiệp vụ |
-| HTTP response | Server gửi trạng thái ứng dụng | Mọi dịch vụ liên quan đã đồng bộ, trừ khi hợp đồng quy định |
-| DB transaction commit | Thay đổi đạt cam kết theo DBMS và cấu hình | Client đã nhận phản hồi hoặc email đã gửi |
+| Link interface sends frame | Frame handed to hop transmission function | Frame reached the final application |
+| Router forwards IP packet | Next hop chosen/sent | Server received/parsed HTTP |
+| TCP ACK | Bytes acknowledged by TCP endpoint per rules | Handler committed DB |
+| TLS record authenticated | Data matches security session | User is authorized for business action |
+| HTTP response | Server sent application status | All downstream services synced, unless contract guarantees it |
+| DB transaction commit | Changes durable per DBMS and config | Client received response or email was sent |
 
-Đây là nguyên tắc **không gán cho tầng dưới những bảo đảm mà chỉ tầng trên có thể định nghĩa/kiểm chứng**.
+This is the principle of **not attributing to a lower layer guarantees that only an upper layer can define and verify**.
 
-### 24.2. TCP ACK không phải business ACK
+### 24.2. TCP ACK Is Not a Business ACK
 
-Nếu server TCP đã ACK một số byte, điều đó không phải bằng chứng rằng **server đã chấm bài**, bởi dữ liệu có thể vẫn ở buffer của OS hoặc chưa được ứng dụng xử lý.
+If the server's TCP stack ACKed some bytes, that is not proof the **server graded the submission**, because the bytes may still sit in an OS buffer or await application handling.
 
-Ứng dụng cần message phản hồi/tra cứu kết quả theo **hợp đồng của API** để biết trạng thái nghiệp vụ.
+Applications need a response message or status lookup under the **API contract** to know business status.
 
-### 24.3. Timeout là trạng thái chưa biết
+### 24.3. Timeout Means Unknown State
 
-Client gửi:
+Client sends:
 
 ~~~http
 POST /submissions HTTP/1.1
@@ -1536,22 +1536,22 @@ Content-Type: application/json
 {"attempt_id":"A-123","answers":["A","C"]}
 ~~~
 
-Nếu client timeout, những tình huống có thể là:
+If the client times out, possible situations include:
 
-1. Request chưa tới server.
-2. Server đã nhận nhưng chưa xử lý xong.
-3. Server đã commit kết quả nhưng phản hồi bị mất.
-4. Server đã trả lỗi nhưng client không nhận được.
+1. Request never reached the server.
+2. Server received it but has not finished processing.
+3. Server committed the result, yet the response was lost.
+4. Server returned an error, yet the client did not receive it.
 
-Vì vậy **timeout không đồng nghĩa “chưa ghi”**.
+Therefore **timeout does not mean "not written."**
 
-### 24.4. Retry có thể tạo tác dụng phụ trùng
+### 24.4. Retries Can Cause Duplicate Side Effects
 
-Nếu client gửi lại `POST` không có cơ chế chống trùng, server có thể tạo **hai lần nộp bài** hoặc **tính phí hai lần**. TCP retransmission trong một kết nối khác với việc **ứng dụng chủ động gửi lại request**; tầng ứng dụng phải kiểm soát việc lặp tác dụng phụ.
+If a client resends a `POST` without duplicate protection, the server may create **two submissions** or **charge twice**. TCP retransmission within a connection differs from an **application actively resending a request**; the application layer must control duplicate side effects.
 
-### 24.5. Idempotency key
+### 24.5. Idempotency Key
 
-Một API có thể gắn một ID ổn định:
+An API can attach a stable ID:
 
 ~~~http
 POST /submissions HTTP/1.1
@@ -1562,67 +1562,67 @@ Content-Type: application/json
 {"attempt_id":"A-123","answers":["A","C"]}
 ~~~
 
-`Idempotency-Key` ở đây là **ví dụ thiết kế API**, không có nghĩa mọi server HTTP tự hiểu/cung cấp đúng một cơ chế xử lý. Server cần lưu/tìm kết quả theo key và bảo đảm **transaction, phân quyền, giới hạn thời gian, kiểm tra payload** phù hợp.
+`Idempotency-Key` here is an **API design example**, not a feature every HTTP server automatically understands or enforces. The server must store/lookup results by key and enforce **transactions, authorization, retention limits, and payload validation**.
 
-### 24.6. Delivery không tương đương exactly-once execution
+### 24.6. Delivery Is Not Equivalent to Exactly-Once Execution
 
-Ngay cả khi tầng truyền giúp dữ liệu tới, một ứng dụng có thể crash sau commit trước phản hồi. Hệ thống **at-least-once delivery** có thể phải xử lý thông điệp trùng; cách đạt một lần tác dụng phụ nghiệp vụ thường đòi **ID, deduplication và transaction** tại nguồn có thẩm quyền.
+Even when transport delivers data, an application can crash after commit before sending a response. An **at-least-once delivery** system may have to handle duplicate messages; achieving once-only business side effects generally requires **IDs, deduplication, and transactions** at the authoritative source.
 
-## 25. Bảo mật nhiều lớp: phát hiện lỗi khác xác thực mật mã
+## 25. Multi-Layer Security: Error Detection Differs from Cryptographic Authentication
 
-Mạng có nhiều phép “kiểm tra tính đúng” với ý nghĩa khác nhau.
+Networks have multiple "correctness checks" with different meanings.
 
 ### 25.1. Ethernet FCS/CRC
 
-FCS giúp phát hiện nhiều lỗi truyền dẫn ngẫu nhiên trên frame. Nó **không xác thực người gửi về mặt mật mã**, không chứng minh payload do server tin cậy tạo.
+FCS helps detect many accidental transmission errors on a frame. It **does not cryptographically authenticate the sender** or prove the payload came from a trusted server.
 
-### 25.2. TCP/UDP checksum
+### 25.2. TCP/UDP Checksums
 
-Checksum của các giao thức giao vận được thiết kế để **phát hiện lỗi dữ liệu nhất định**. Nó không thay thế các cơ chế integrity có xác thực mật mã.
+Transport checksums are designed to **detect certain accidental data corruption**. They do not replace cryptographically authenticated integrity mechanisms.
 
-Ngay cả khi checksum hợp lệ, payload vẫn có thể là một yêu cầu sai quyền hoặc dữ liệu ác ý.
+Even with a valid checksum, a payload can still be an unauthorized request or malicious input.
 
 ### 25.3. TLS
 
-TLS bảo vệ dữ liệu ứng dụng trong phạm vi **TLS endpoints** và việc xác minh danh tính cấu hình đúng. Tuy nhiên nó không tự xác thực người dùng vào ứng dụng nếu ứng dụng chưa có cơ chế đăng nhập/phân quyền thích hợp.
+TLS protects application data within the scope of **TLS endpoints** and properly configured identity verification. However, it does not authenticate users to the application if the application lacks proper login/authorization mechanisms.
 
 ~~~text
-Link checksum -> phát hiện lỗi frame theo link
-TCP checksum  -> phát hiện lỗi theo giao vận
-TLS           -> bảo vệ dữ liệu/kênh với xác thực mật mã
-Application   -> xác thực người dùng và phân quyền nghiệp vụ
+Link checksum -> detects frame errors per link
+TCP checksum  -> detects transport-level errors
+TLS           -> protects data/channel with cryptographic authentication
+Application   -> authenticates users and enforces business authorization
 ~~~
 
-Các chức năng này có thể bổ trợ nhau, không được coi là một chức năng duy nhất.
+These functions complement one another and must not be treated as a single feature.
 
-### 25.4. HTTPS không bảo vệ toàn bộ metadata
+### 25.4. HTTPS Does Not Hide All Metadata
 
-Trong một kết nối HTTPS, router vẫn cần biết **địa chỉ IP** và có thể nhìn những đặc điểm mạng khác. Mức độ ẩn tên máy chủ, nội dung handshake và metadata tùy TLS/QUIC và những công nghệ như ECH nếu được hỗ trợ.
+In an HTTPS connection, routers still need **IP addresses** and can observe other network characteristics. How much hostname, handshake, and metadata is hidden depends on TLS/QUIC and technologies like ECH where supported.
 
-Không nên nói “HTTPS khiến mọi thứ trên đường truyền đều vô hình” hoặc “HTTPS tự ẩn địa chỉ IP đích”.
+Do not claim "HTTPS makes everything on the wire invisible" or "HTTPS hides the destination IP address."
 
-### 25.5. Proxy và trust boundary
+### 25.5. Proxies and Trust Boundaries
 
-Nếu doanh nghiệp dùng proxy terminate TLS để kiểm tra nội dung, kết nối client→proxy và proxy→server/backend có thể là **hai phạm vi bảo mật khác nhau**.
+If an organization uses a TLS-terminating proxy to inspect content, client→proxy and proxy→server/backend may be **two separate security scopes**.
 
-Ứng dụng phải biết:
+The application must know:
 
-- Endpoint TLS cuối cùng ở đâu?
-- Ai có quyền đọc nội dung sau giải mã?
-- Header proxy nào được tin và header nào do client tự đặt?
-- Có áp dụng mTLS hoặc xác thực service-to-service khi cần không?
+- Where is the final TLS endpoint?
+- Who is permitted to read decrypted content?
+- Which proxy headers are trusted vs. client-spoofable?
+- Is mTLS or service-to-service authentication applied when needed?
 
-### 25.6. Không trộn xác thực máy chủ với xác thực người dùng
+### 25.6. Do Not Mix Server Authentication with User Authentication
 
-TLS server authentication trả lời “đang giao tiếp với endpoint có danh tính được chấp nhận theo chính sách hay không”. Token/session ứng dụng trả lời “ai đang yêu cầu và có quyền gì”.
+TLS server authentication answers "am I talking to an endpoint whose identity is accepted by policy?" Application tokens/sessions answer "who is making the request and what permissions do they have?"
 
-Một client HTTPS kết nối tới server đúng **vẫn có thể gửi yêu cầu không được phép**. Cần kiểm tra phân quyền ở **server trên dữ liệu có thẩm quyền**.
+An HTTPS client connecting to the right server **can still send unauthorized requests**. Authorization must be enforced on the **server using authoritative data**.
 
-## 26. Hệ điều hành và socket API: ứng dụng nhìn thấy gì?
+## 26. Operating System and Socket API: What Does the Application See?
 
-Ứng dụng phần lớn không trực tiếp tạo Ethernet frame. Nó gọi **API mạng của runtime/hệ điều hành**, rồi hệ thống xử lý những tầng bên dưới.
+Applications rarely build Ethernet frames directly. They call **OS/runtime networking APIs**, and the system handles lower layers.
 
-### 26.1. Chu trình TCP client trừu tượng
+### 26.1. Abstract TCP Client Lifecycle
 
 ~~~text
 resolve hostname / obtain addresses
@@ -1637,20 +1637,20 @@ connect to IP:port
 write/read byte stream
              |
              v
-close / shutdown theo hợp đồng
+close / shutdown per contract
 ~~~
 
-Một ứng dụng hiện đại thường dùng **HTTP library** thay vì viết lại toàn bộ DNS, TLS, HTTP framing và connection pooling.
+Modern applications typically use an **HTTP library** instead of reimplementing DNS, TLS, HTTP framing, and connection pooling.
 
-### 26.2. Ví dụ Python TCP client tới loopback
+### 26.2. Python Loopback TCP Client Example
 
 ~~~python
 import socket
 
 
 def request_line_on_loopback(port: int) -> bytes:
-    # Chỉ là ví dụ giao tiếp với một server thử nghiệm
-    # đang lắng nghe trên máy cục bộ; không tự tạo server.
+    # Only an example communicating with a test server
+    # listening on the local machine; does not start a server itself.
     with socket.create_connection(
         ("127.0.0.1", port),
         timeout=3.0,
@@ -1658,110 +1658,110 @@ def request_line_on_loopback(port: int) -> bytes:
         conn.settimeout(3.0)
         conn.sendall(b"PING\n")
 
-        # Không phải giao thức HTTP; chỉ đọc tối đa
-        # 64 byte phản hồi theo thỏa thuận thử nghiệm.
+        # Not HTTP; simply reads up to 64 response bytes
+        # per a test agreement.
         return conn.recv(64)
 ~~~
 
-Ví dụ chỉ hoạt động nếu có **dịch vụ được xây để hiểu `PING\n`** tại port đó. `recv(64)` có thể trả ít byte hơn 64 và không phải hàm đọc đủ một message trừ khi giao thức định nghĩa điều đó.
+This example only works if a **service built to understand `PING\n`** is listening on that port. `recv(64)` can return fewer than 64 bytes and does not read a complete message unless the protocol defines it.
 
-**Không đưa đoạn mã này lên mạng công cộng để gửi tới một port ngẫu nhiên.** Nó minh họa ranh giới socket, không phải client sản phẩm.
+**Do not run this snippet on a public network against arbitrary ports.** It illustrates socket boundaries, not a production client.
 
-### 26.3. Blocking, nonblocking và async
+### 26.3. Blocking, Nonblocking, and Async
 
-Một socket ở chế độ blocking có thể khiến thread chờ tới khi có dữ liệu, kết nối thất bại hoặc đạt timeout theo API. Nonblocking socket và event loop cho phép một thread điều phối nhiều connection dựa trên thông báo readiness.
+A blocking socket can make a thread wait until data arrives, connection fails, or an API timeout expires. Nonblocking sockets and event loops allow one thread to coordinate many connections based on readiness notifications.
 
-Điều đó nối với chương **Hệ điều hành**: tiến trình và thread có thể **Ready, Running hoặc Waiting** khác nhau theo I/O.
+This connects to the **Operating Systems** chapter: processes and threads transition between **Ready, Running, and Waiting** depending on I/O.
 
-### 26.4. Một lần `sendall` không bằng một lần `recv`
+### 26.4. One `sendall` Does Not Equal One `recv`
 
-Vì TCP là byte stream:
+Because TCP is a byte stream:
 
-- `sendall` cố gửi toàn bộ buffer bằng nhiều thao tác nếu cần.
-- `recv(n)` có thể trả một phần byte sẵn có.
-- Ứng dụng cần framing hoặc giao thức chuẩn để biết đã nhận đủ request/response.
+- `sendall` attempts to send the full buffer across multiple operations if needed.
+- `recv(n)` may return a partial chunk of available bytes.
+- Applications need framing or a standard protocol to know when a full request/response has arrived.
 
-Đừng xem `recv(4096)` tương đương “đọc một JSON hoàn chỉnh”.
+Do not treat `recv(4096)` as "read one complete JSON object."
 
-### 26.5. Close, half-close và kết nối lỗi
+### 26.5. Close, Half-Close, and Failed Connections
 
-TCP hỗ trợ quy tắc đóng chiều gửi/nhận và hủy kết nối. Một chương trình phải đóng socket đúng lifetime của nó, xử lý exception/timeout và không tự suy ra rằng đóng kết nối **hủy các tác dụng phụ đã thực hiện tại server**.
+TCP supports rules for closing send/receive directions and resetting connections. A program must close sockets properly over their lifetime, handle exceptions/timeouts, and never assume closing a connection **undoes side effects already executed on the server**.
 
-### 26.6. Thư viện cấp cao có thêm nhiều trạng thái
+### 26.6. High-Level Libraries Maintain Extra State
 
-HTTP client thường quản lý:
+HTTP clients typically manage:
 
 - DNS cache.
-- Connection pool và keep-alive.
-- TLS session.
-- Cookie.
-- Redirect.
-- Proxy.
-- Timeout theo pha.
-- Retry theo chính sách.
+- Connection pool and keep-alive.
+- TLS sessions.
+- Cookies.
+- Redirects.
+- Proxies.
+- Per-phase timeouts.
+- Policy-based retries.
 
-Những chức năng ấy **không tự tồn tại với cùng ngữ nghĩa** nếu tự tạo một raw TCP socket. Hiểu phân lớp giúp biết nên dùng API nào và vì sao một lời gọi cấp cao có thể phát sinh nhiều packet.
+These capabilities **do not automatically exist with the same semantics** when creating a raw TCP socket. Understanding layering helps choose the right API and explains why one high-level call can generate many packets.
 
-## 27. Gỡ lỗi mạng theo lớp: kiểm tra ở đâu trước?
+## 27. Debugging Networks by Layer: Where to Check First?
 
-Khi học viên báo “không tải được bài”, câu trả lời **“Internet lỗi”** quá mơ hồ. Một phương pháp tốt là xác định **lớp xảy ra thất bại đầu tiên có bằng chứng**.
+When a learner reports "cannot load the lesson," saying **"the Internet is broken"** is too vague. A good method is identifying the **first layer with evidence of failure**.
 
-### 27.1. Cây câu hỏi chẩn đoán
+### 27.1. Diagnostic Question Tree
 
 ~~~text
-Không mở được https://learn.example.org
+Cannot open https://learn.example.org
              |
              v
-Thiết bị có liên kết mạng hoạt động?
-  | Không --> kiểm tra Wi-Fi/cáp/adapter/switch/AP
-  | Có
+Does the device have an active network link?
+  | No --> check Wi-Fi/cable/adapter/switch/AP
+  | Yes
   v
-Có IP, prefix, route phù hợp?
-  | Không --> địa chỉ, DHCP, gateway, VPN, routing
-  | Có
+Does it have an IP, prefix, and appropriate route?
+  | No --> addressing, DHCP, gateway, VPN, routing
+  | Yes
   v
-Tên miền phân giải đúng theo kỳ vọng?
-  | Không --> DNS resolver/cache/record
-  | Có
+Does the domain name resolve as expected?
+  | No --> DNS resolver/cache/records
+  | Yes
   v
-Có đường tới endpoint và port?
-  | Không --> route/firewall/NAT/service listening
-  | Có
+Is there a path to the endpoint and port?
+  | No --> route/firewall/NAT/service listening
+  | Yes
   v
-TLS handshake và certificate hợp lệ?
-  | Không --> hostname/trust chain/time/TLS config
-  | Có
+Are TLS handshake and certificate valid?
+  | No --> hostname/trust chain/clock/TLS config
+  | Yes
   v
-HTTP trả status/headers/body gì?
-  | Lỗi --> auth, API, proxy, backend
-  | Thành công nhưng UI sai
+What status/headers/body does HTTP return?
+  | Error --> auth, API, proxy, backend
+  | Succeeded yet UI wrong
   v
-Kiểm tra JavaScript, dữ liệu, cache và nghiệp vụ
+Inspect JavaScript, data, caches, and business logic
 ~~~
 
-Sơ đồ **không bắt buộc** mọi lớp được kiểm tra tuần tự từng lần: nhiều công cụ kiểm tra nhiều lớp, và không phải kết nối nào cũng dùng TCP/TLS. Nhưng nó giúp tránh sửa tầng sai.
+The diagram **does not force** checking every layer strictly one by one every time: many tools test multiple layers, and not every connection uses TCP/TLS. Still, it prevents fixing the wrong layer.
 
-### 27.2. Các quan sát thường gặp
+### 27.2. Common Observations
 
-| Triệu chứng | Nhóm nguyên nhân cần kiểm tra | Không nên kết luận vội |
+| Symptom | Causes to inspect | Do not jump to conclusion |
 | --- | --- | --- |
-| Wi-Fi mất kết nối | Liên kết, AP, cấu hình radio | DNS chắc chắn sai |
-| Host không có route | Cấu hình IP/gateway, VPN | Server HTTP chắc chắn hỏng |
-| DNS trả NXDOMAIN | Tên/bản ghi/zone hoặc resolver theo ngữ cảnh | TCP port 443 chắc chắn đóng |
-| TCP connect timeout | Đường mạng, lọc, server, congestion | Chắc chắn do server từ chối kết nối |
-| TCP connection refused | Endpoint phản hồi từ chối hoặc cơ chế liên quan | DNS chắc chắn không hoạt động |
-| TLS certificate error | Trust chain, hostname, hạn dùng, cấu hình | Bỏ xác minh là cách sửa an toàn |
-| HTTP 401/403 | Authentication/authorization theo API | Packet bị mất |
-| HTTP 404 | Route/tài nguyên không tìm thấy theo ứng dụng | DNS không phân giải được |
-| HTTP 500/503 | Lỗi server/phụ thuộc hoặc không sẵn sàng | CPU client thiếu tốc độ |
-| Response timeout | Có thể nghẽn I/O, DB, mạng, proxy... | Transaction chắc chắn chưa commit |
-| Tải dữ liệu lớn thất bại | MTU/PMTUD, timeout, giới hạn body, backend | Chỉ cần tăng tốc độ CPU |
+| Wi-Fi disconnected | Link, AP, radio configuration | DNS must be broken |
+| Host has no route | IP/gateway config, VPN | HTTP server must be down |
+| DNS returns NXDOMAIN | Name/record/zone or resolver in context | TCP port 443 must be closed |
+| TCP connect timeout | Path, filtering, server, congestion | Server definitely refused connection |
+| TCP connection refused | Endpoint actively refused or related condition | DNS definitely isn't working |
+| TLS certificate error | Trust chain, hostname, expiration, config | Disabling verification is a safe fix |
+| HTTP 401/403 | Authentication/authorization per API | Packets were lost |
+| HTTP 404 | Application route/resource not found | DNS failed to resolve |
+| HTTP 500/503 | Server/dependency error or unavailability | Client CPU is too slow |
+| Response timeout | Possible I/O, DB, network, proxy bottleneck... | Transaction definitely did not commit |
+| Large upload/download fails | MTU/PMTUD, timeout, body limit, backend | Just upgrade CPU speed |
 
-HTTP status chỉ có ý nghĩa khi **đã nhận một HTTP response hợp lệ**; các lỗi DNS/TCP/TLS có thể khiến không có status HTTP nào.
+HTTP status codes only have meaning **once a valid HTTP response is received**; DNS/TCP/TLS failures can result in no HTTP status at all.
 
-### 27.3. Quan sát địa chỉ và route
+### 27.3. Inspecting Addresses and Routes
 
-Trên môi trường thích hợp, các công cụ như:
+In suitable environments, tools like:
 
 ~~~text
 ip addr
@@ -1770,13 +1770,13 @@ ping <IP>
 traceroute <destination>
 ~~~
 
-có thể hỗ trợ kiểm tra địa chỉ, route và đường đi. Đây là các **tên lệnh tham khảo theo môi trường Unix-like**, không phải yêu cầu chạy chúng trong quy trình viết bài.
+can help inspect addresses, routes, and paths. These are **reference command names for Unix-like environments**, not instructions executed during writing.
 
-Trên Windows có các công cụ tương đương hoặc gần tương đương như `ipconfig`, `route print`, `ping` và `tracert`. Cú pháp, quyền và kết quả phụ thuộc hệ điều hành.
+On Windows, equivalent or similar tools include `ipconfig`, `route print`, `ping`, and `tracert`. Exact syntax, permissions, and output depend on the OS.
 
-**Ping không thành công không chứng minh TCP/HTTPS chắc chắn không thể kết nối**, vì ICMP có thể bị lọc hoặc ưu tiên khác.
+**Ping failing does not prove TCP/HTTPS cannot connect**, since ICMP may be filtered or deprioritized.
 
-### 27.4. Quan sát DNS
+### 27.4. Inspecting DNS
 
 ~~~text
 nslookup learn.example.org
@@ -1784,124 +1784,124 @@ dig learn.example.org A
 dig learn.example.org AAAA
 ~~~
 
-Các công cụ này có thể kiểm tra những record/trả lời DNS theo resolver được dùng. Nhưng:
+These tools check DNS records/replies from the resolver used. However:
 
-- DNS response có thể đến từ cache.
-- Ứng dụng có thể dùng resolver/DoH riêng.
-- Máy chủ có nhiều IP tùy vị trí, thời gian hoặc cân bằng tải.
-- Kết quả truy vấn DNS không tự chứng minh HTTPS server hợp lệ.
+- DNS responses may come from cache.
+- Applications may use their own resolver/DoH.
+- Servers may have multiple IPs by location, time, or load balancing.
+- Successful DNS lookup does not prove the HTTPS server is valid.
 
-### 27.5. Quan sát HTTP/TLS
+### 27.5. Inspecting HTTP/TLS
 
 ~~~text
 curl -I https://learn.example.org/
 curl -v https://learn.example.org/
 ~~~
 
-Đây là **ví dụ cú pháp công cụ**, không thực hiện kết nối trong bài. `-I` yêu cầu HTTP HEAD theo hành vi curl, có thể có quy tắc/khác biệt từ server so với GET. `-v` hiển thị thông tin trao đổi và cấu hình TLS ở mức phù hợp, nhưng **không nên đưa log chứa token/cookie nhạy cảm** lên tài liệu công khai.
+These are **tool syntax examples**, not live connections made here. `-I` requests HTTP HEAD per curl behavior, which servers may handle differently than GET. `-v` displays exchange and TLS details, though **logs containing sensitive tokens/cookies should never be published**.
 
-### 27.6. Packet capture
+### 27.6. Packet Capture
 
-Wireshark hoặc công cụ packet capture có thể quan sát:
+Wireshark or packet capture tools can observe:
 
-- Ethernet/Wi-Fi/IP/TCP/UDP headers trong phạm vi bắt được.
-- SYN/SYN-ACK/ACK của TCP.
-- Retransmission hoặc dấu hiệu mất gói.
-- DNS queries/responses chưa mã hóa phù hợp.
-- TLS handshake metadata không bị mã hóa theo phiên/cấu hình.
+- Ethernet/Wi-Fi/IP/TCP/UDP headers within capture scope.
+- TCP SYN/SYN-ACK/ACK.
+- Retransmissions or signs of packet loss.
+- Unencrypted DNS queries/responses where applicable.
+- Unencrypted TLS handshake metadata per version/config.
 
-**Payload HTTPS thường được mã hóa** và không tự hiển thị như JSON rõ ràng. Chỉ thu thập lưu lượng **trên hệ thống hoặc mạng bạn có quyền quản trị/được phép phân tích**, tránh ghi lại thông tin riêng tư không cần thiết.
+**HTTPS payloads are normally encrypted** and do not show readable plaintext JSON. Only capture traffic **on systems or networks you administer/have permission to analyze**, avoiding unnecessary capture of private data.
 
-### 27.7. Các trường nên nhìn trong packet capture
+### 27.7. Fields to Look at in Packet Captures
 
-| Câu hỏi | Trường hoặc bằng chứng |
+| Question | Field or evidence |
 | --- | --- |
-| Có tới đúng host không? | Destination IP, routing path |
-| Có tới đúng dịch vụ không? | TCP/UDP destination port |
-| Packet đi chặng nào? | Link-layer next hop, MAC khi phù hợp |
-| TCP có bắt tay thành công? | SYN, SYN-ACK, ACK |
-| Dữ liệu có mất/chờ? | Sequence/ACK, retransmission, RTT |
-| Có lỗi MTU? | ICMP Packet Too Big/fragmentation theo ngữ cảnh |
-| TLS có lỗi? | Handshake/alert và kết quả kiểm tra certificate |
-| HTTP trả gì? | Status/body ở endpoint hoặc log ứng dụng khi được phép |
+| Reached the right host? | Destination IP, routing path |
+| Reached the right service? | TCP/UDP destination port |
+| Which hop did the packet take? | Link-layer next hop, MAC when applicable |
+| Did TCP handshake succeed? | SYN, SYN-ACK, ACK |
+| Is data lost/stalled? | Sequence/ACK, retransmissions, RTT |
+| Is there an MTU error? | ICMP Packet Too Big/fragmentation in context |
+| Is there a TLS error? | Handshake/alerts and certificate check results |
+| What did HTTP return? | Status/body at endpoint or authorized app logs |
 
-### 27.8. Traceroute không luôn cho bản đồ đầy đủ
+### 27.8. Traceroute Does Not Always Give a Complete Map
 
-Traceroute dựa trên các phản hồi điều khiển và chính sách mạng cụ thể. Một router không trả phản hồi **không đồng nghĩa packet dữ liệu không thể đi qua nó**. Các chặng ẩn, cân bằng tải và đường đi bất đối xứng có thể làm kết quả không trực quan.
+Traceroute relies on control responses and specific network policies. A router not replying **does not mean data packets cannot traverse it**. Hidden hops, load balancing, and asymmetric paths can make output non-obvious.
 
-### 27.9. Đừng sửa bảo mật để che lỗi lớp dưới
+### 27.9. Do Not Disable Security to Hide Lower-Layer Errors
 
-Các “cách sửa nhanh” nguy hiểm:
+Dangerous "quick fixes":
 
-- Tắt kiểm tra chứng chỉ TLS.
-- Mở firewall mọi cổng mà không biết yêu cầu.
-- Tắt toàn bộ ICMP.
-- Bật shell command với dữ liệu người dùng không kiểm soát.
-- Gửi lại request ghi liên tục khi timeout mà không có idempotency.
+- Disabling TLS certificate verification.
+- Opening all firewall ports without knowing requirements.
+- Disabling all ICMP.
+- Enabling shell commands with unsanitized user input.
+- Blindly retrying write requests on timeout without idempotency.
 
-Chẩn đoán tốt phải làm rõ **nguyên nhân và ranh giới trách nhiệm**, không đánh đổi tính đúng/bảo mật lấy một phép thử tạm thời.
+Good diagnosis clarifies **root causes and responsibility boundaries**, without trading correctness or security for a temporary hack.
 
-## 28. Tunnel, VPN, proxy và những ngăn xếp lồng nhau
+## 28. Tunnels, VPNs, Proxies, and Nested Stacks
 
-Mô hình “Application→TCP→IP→Ethernet” là điểm bắt đầu, nhưng một số hệ thống thêm **những lớp đóng gói lồng**.
+The "Application→TCP→IP→Ethernet" model is a starting point, yet some systems add **nested encapsulation layers**.
 
-### 28.1. IP-in-IP và tunnel
+### 28.1. IP-in-IP and Tunnels
 
-Một tunnel có thể đặt **IP packet bên trong** một packet khác:
+A tunnel can place an **inner IP packet inside** another packet:
 
 ~~~text
 Outer IP header
     |
-    +-- Tunnel-specific header (nếu có)
+    +-- Tunnel-specific header (if any)
           |
           +-- Inner IP packet
                 |
                 +-- TCP/UDP + application data
 ~~~
 
-Đầu ngoài dùng để định tuyến tới **tunnel endpoint**; đầu trong dùng cho đường mạng logic bên trong. Khi nói đến `destination IP` cần nêu rõ là **đích của inner hay outer packet**.
+The outer header routes to the **tunnel endpoint**; the inner header serves the logical network inside. When referring to `destination IP`, specify whether you mean the **inner or outer packet destination**.
 
-### 28.2. VPN là tập nhiều thiết kế
+### 28.2. VPN Encompasses Many Designs
 
-Một VPN có thể cung cấp kênh bảo vệ hoặc mạng logic qua Internet, sử dụng những giao thức và cách đóng gói khác nhau.
+A VPN can provide a secured channel or logical network across the Internet using diverse protocols and encapsulations.
 
-**Không phải mọi VPN đều cùng tầng, cùng mức bảo mật hoặc cùng mô hình route**. Một VPN có thể đổi default route, ảnh hưởng DNS resolver và MTU hiệu dụng. Khi gỡ lỗi, cần biết lưu lượng nào đi vào tunnel và lưu lượng nào đi trực tiếp.
+**Not every VPN operates at the same layer, security level, or routing model.** A VPN can alter the default route, affect DNS resolvers, and reduce effective MTU. When debugging, identify which traffic enters the tunnel and which goes directly.
 
-### 28.3. Proxy HTTP/TLS
+### 28.3. HTTP/TLS Proxies
 
-Một **forward proxy** có thể đứng giữa client và Internet theo chính sách. Một **reverse proxy** có thể đứng trước các backend, thực hiện TLS termination, load balancing hoặc kiểm tra request.
+A **forward proxy** can sit between clients and the Internet per policy. A **reverse proxy** can sit in front of backends, performing TLS termination, load balancing, or request inspection.
 
 ~~~text
 Client --HTTPS--> Reverse proxy --HTTP/HTTPS--> Backend
 ~~~
 
-Nếu proxy kết thúc TLS, **hai kết nối là hai phiên bảo vệ/đường truyền khác nhau**. HTTP response từ backend có thể được proxy sửa hoặc tổng hợp theo hợp đồng.
+If the proxy terminates TLS, **the two connections are two separate security/transport sessions**. HTTP responses from backends may be modified or aggregated by the proxy per contract.
 
-### 28.4. NAT làm thay đổi header nhưng không phải proxy ứng dụng
+### 28.4. NAT Modifies Headers, Yet Is Not an Application Proxy
 
-NAT thường biến đổi trường địa chỉ/port IP/transport. Một HTTP proxy có thể hiểu method, path và header HTTP. Hai vai trò khác nhau dù có thể cùng hiện diện trên một thiết bị.
+NAT usually translates IP/transport address and port fields. An HTTP proxy understands HTTP methods, paths, and headers. The two roles differ even when co-located on one appliance.
 
-### 28.5. Load balancer
+### 28.5. Load Balancers
 
-Load balancer có thể hoạt động ở những mức:
+Load balancers can operate at various levels:
 
-- Chọn backend bằng thông tin kết nối/IP/port.
-- Đọc thông tin HTTP và định tuyến theo hostname/path.
-- Kết thúc TLS hoặc chuyển tiếp TLS tùy cấu hình.
+- Selecting backends using connection/IP/port info.
+- Reading HTTP info and routing by hostname/path.
+- Terminating TLS or passing TLS through depending on configuration.
 
-Không được giả định “load balancer luôn nhìn thấy body HTTPS” hoặc “mọi load balancer đều chỉ chuyển packet IP”.
+Do not assume "a load balancer always sees the HTTPS body" or "every load balancer only forwards IP packets."
 
-### 28.6. Hậu quả với MTU
+### 28.6. Impact on MTU
 
-Khi tunnel thêm outer header, phần **không gian dành cho payload bên trong** có thể nhỏ hơn. Một hệ thống trước đây truyền IP packet 1500 byte bình thường có thể cần điều chỉnh **PMTU/MSS** sau khi bật VPN.
+When a tunnel adds an outer header, the **space available for the inner payload** shrinks. A system that previously sent 1500-byte IP packets cleanly may need **PMTU/MSS** adjustments after enabling a VPN.
 
-Đó là ví dụ vì sao phân lớp giúp dự đoán lỗi nhưng cũng cần hiểu **đóng gói nhiều lần**.
+This shows why layering helps predict bugs, while also requiring awareness of **repeated encapsulation**.
 
-## 29. Case study: người học nộp bài qua HTTPS
+## 29. Case Study: A Learner Submits an Assignment Over HTTPS
 
-Ta xây dựng một tình huống xuyên suốt: người học mở trang khóa học, trả lời câu hỏi và nhấn nút **Nộp bài**. Mục tiêu nghiệp vụ là mỗi `attempt_id` được ghi nhận đúng một kết quả theo quy tắc.
+Let us build an end-to-end scenario: a learner opens a course page, answers questions, and clicks **Submit**. The business goal is that each `attempt_id` records exactly one result per the rules.
 
-### 29.1. Thành phần
+### 29.1. Components
 
 ~~~text
 Browser
@@ -1914,37 +1914,37 @@ Wi-Fi / Ethernet
 Default gateway / ISP / routers
    |
    v
-Edge proxy / load balancer (nếu có)
+Edge proxy / load balancer (if any)
    |
    v
 Application server
    |
    +----> Database
    |
-   +----> Grading queue (nếu xử lý bất đồng bộ)
+   +----> Grading queue (if processed asynchronously)
    |
    v
 HTTP response
 ~~~
 
-Sơ đồ chỉ là thiết kế minh họa; một hệ thống thật có thể dùng CDN, WAF, nhiều datacenter, IPv6 và HTTP/3.
+This diagram is an illustrative design; a real system may use CDNs, WAFs, multiple datacenters, IPv6, and HTTP/3.
 
-### 29.2. Phần việc mỗi tầng
+### 29.2. Role of Each Layer
 
-| Thành phần | Việc chính trong tình huống |
+| Component | Main job in this scenario |
 | --- | --- |
-| Browser/HTTP | Tạo request chứa attempt ID và câu trả lời theo API |
-| DNS | Hỗ trợ tìm endpoint theo hostname khi cần |
-| TLS | Bảo vệ trao đổi trong phạm vi TLS endpoint |
-| TCP hoặc QUIC | Vận chuyển dữ liệu với ngữ nghĩa kết nối/stream tương ứng |
-| IP | Định tuyến packet qua nhiều mạng |
-| Link | Đưa frame qua từng chặng Ethernet/Wi-Fi/... |
-| OS socket/runtime | Cung cấp giao diện I/O cho ứng dụng |
-| Application | Xác thực, phân quyền, kiểm tra nội dung |
-| Database | Lưu kết quả dưới transaction/constraint phù hợp |
-| Queue/worker | Điều phối chấm điểm bất đồng bộ nếu được thiết kế |
+| Browser/HTTP | Builds request with attempt ID and answers per API |
+| DNS | Helps find endpoint by hostname when needed |
+| TLS | Protects exchange within TLS endpoint scope |
+| TCP or QUIC | Transports data with corresponding connection/stream semantics |
+| IP | Routes packets across multiple networks |
+| Link | Moves frames across each Ethernet/Wi-Fi/... hop |
+| OS socket/runtime | Provides I/O interface to the application |
+| Application | Authenticates, authorizes, validates content |
+| Database | Stores result under appropriate transactions/constraints |
+| Queue/worker | Coordinates asynchronous grading if designed that way |
 
-### 29.3. Payload ứng dụng
+### 29.3. Application Payload
 
 ~~~json
 {
@@ -1957,17 +1957,17 @@ Sơ đồ chỉ là thiết kế minh họa; một hệ thống thật có thể
 }
 ~~~
 
-JSON biểu diễn **dữ liệu ứng dụng**, không chứa trực tiếp Ethernet MAC header. Bên gửi có thể mã hóa JSON thành UTF-8 bytes; TLS và transport xử lý các byte đó theo giao thức.
+JSON represents **application data** and does not directly contain an Ethernet MAC header. The sender encodes JSON into UTF-8 bytes; TLS and transport process those bytes per protocol.
 
-### 29.4. Không cho client quyết định đáp án chuẩn
+### 29.4. Never Let the Client Decide Official Scores
 
-Client có thể tự gửi mọi payload, kể cả trường `score: 100` hoặc `is_admin: true`. Server phải lấy **đáp án đúng, quyền và luật chấm điểm** từ nguồn có thẩm quyền, thay vì tin các trường do client đưa lên.
+A client can send arbitrary payloads, including `score: 100` or `is_admin: true`. The server must look up **correct answers, permissions, and grading rules** from authoritative sources rather than trusting client-supplied fields.
 
-Mạng mã hóa đúng **không làm dữ liệu đầu vào đáng tin về nghiệp vụ**.
+Proper network encryption **does not make input payloads trustworthy at the business level**.
 
-### 29.5. Đóng gói ở client
+### 29.5. Client Encapsulation
 
-Nếu kết nối dùng HTTP/2/TLS/TCP:
+If the connection uses HTTP/2/TLS/TCP:
 
 ~~~text
 JSON data / HTTP request semantics
@@ -1985,33 +1985,33 @@ TCP stream / segments
 IPv4/IPv6 packets
          |
          v
-Link frames, bits/tín hiệu
+Link frames, bits/signals
 ~~~
 
-Một JSON body có thể thành nhiều HTTP/2 frames, TLS records, TCP segments và IP packets. Không có quy tắc một JSON = một segment = một frame.
+One JSON body may span multiple HTTP/2 frames, TLS records, TCP segments, and IP packets. There is no rule that one JSON = one segment = one frame.
 
-### 29.6. Đường đi qua các router
+### 29.6. Path Across Routers
 
-Mỗi router thông thường chọn next hop theo **IP header và chính sách**, gửi packet trong **frame mới** trên liên kết tiếp theo. Nội dung câu trả lời trong TLS không phải thứ router cần để tìm đường.
+Each router normally selects the next hop using the **IP header and policies**, sending the packet in a **new frame** on the next link. Answer contents inside TLS are not needed by routers to find a path.
 
-Nếu có load balancer hoặc reverse proxy terminate TLS, yêu cầu có thể được chuyển thành **một kết nối HTTP mới** tới backend; những giới hạn tin cậy và log cần được thiết kế rõ.
+If a load balancer or reverse proxy terminates TLS, the request may be forwarded over **a new HTTP connection** to the backend; trust boundaries and logging must be clearly designed.
 
-### 29.7. Điểm kết thúc kết nối và điểm kết thúc nghiệp vụ
+### 29.7. Connection Completion vs. Business Completion
 
-Ở server:
+At the server:
 
-1. TCP/QUIC/TLS nhận dữ liệu theo giao thức.
-2. HTTP framework parse request.
-3. Handler xác thực và kiểm tra schema.
-4. Service chấm điểm hoặc tạo job chấm.
-5. Transaction ghi trạng thái vào CSDL.
-6. API tạo response theo mốc nghiệp vụ đã cam kết.
+1. TCP/QUIC/TLS receives data per protocol.
+2. HTTP framework parses the request.
+3. Handler authenticates and validates schema.
+4. Service grades or enqueues a grading job.
+5. Transaction commits state to the DB.
+6. API builds the response at the committed business milestone.
 
-Việc TCP **ACK byte** ở bước 1 không cho client biết đã hoàn tất bước 5.
+TCP **ACKing bytes** in step 1 does not tell the client step 5 finished.
 
-### 29.8. Xử lý đồng thời hai lần nộp
+### 29.8. Concurrent Duplicate Submissions
 
-Hai request có thể đi qua **hai kết nối, hai backend, hai process**. Nếu cùng `attempt_id`, cần ràng buộc theo ID nghiệp vụ:
+Two requests may arrive over **two connections, two backends, two processes**. With the same `attempt_id`, a business-ID constraint is required:
 
 ~~~sql
 CREATE TABLE submissions (
@@ -2022,49 +2022,49 @@ CREATE TABLE submissions (
 );
 ~~~
 
-Schema chỉ minh họa ràng buộc **không tạo hai row cùng attempt ID**. Cần thêm transaction, quyền, trạng thái hợp lệ, snapshot đáp án và chính sách cập nhật trong hệ thống thật.
+This schema only illustrates preventing **two rows with the same attempt ID**. A real system needs transactions, permissions, valid states, answer snapshots, and update policies.
 
-### 29.9. Timeout sau commit
+### 29.9. Timeout After Commit
 
 ~~~text
-Client gửi submission
+Client sends submission
         |
         v
-Server ghi và commit
+Server writes and commits
         |
-        X phản hồi mạng mất
+        X network response lost
         |
-Client thấy timeout
+Client sees timeout
 ~~~
 
-Nếu client retry, server không được **tự động tạo lần nộp mới** cho cùng attempt. Có thể cung cấp:
+If the client retries, the server must not **automatically create a second submission** for the same attempt. The API can provide:
 
 ~~~text
-POST /submissions  (kèm attempt_id/idempotency key)
+POST /submissions  (with attempt_id/idempotency key)
 GET  /submissions/{attempt_id}
 ~~~
 
-để người học đối soát kết quả. Đường dẫn là ví dụ thiết kế API, không phải một website có thật.
+so the learner can reconcile the result. Paths are API design examples, not a live website.
 
-### 29.10. Nếu chấm điểm bất đồng bộ
+### 29.10. Asynchronous Grading
 
-API có thể ghi nhận attempt rồi đưa job vào queue. Khi worker xử lý:
+The API may record the attempt and enqueue a job. When a worker processes it:
 
-- Có thể nhận job trùng do redelivery.
-- Có thể crash sau commit trước ack.
-- Có thể nhận job theo thứ tự khác thứ tự submit.
+- It may receive duplicate jobs due to redelivery.
+- It may crash after commit before ack.
+- It may receive jobs out of submission order.
 
-Vì vậy cần phân biệt:
+Hence distinguish:
 
 ~~~text
 RECEIVED → QUEUED → GRADING → COMPLETED / FAILED
 ~~~
 
-Đó là **state machine ứng dụng**, không phải các trạng thái TCP. Một API có thể trả trạng thái **đã nhận nhưng chưa chấm xong**, nếu hợp đồng được định nghĩa như vậy.
+That is an **application state machine**, not TCP states. An API may return **received but not yet graded** if designed that way.
 
-### 29.11. Quan sát theo request ID
+### 29.11. Observability by Request ID
 
-Các log có thể chứa:
+Logs might include:
 
 ~~~json
 {
@@ -2076,361 +2076,361 @@ Các log có thể chứa:
 }
 ~~~
 
-Các trường là ví dụ. Không nên log **mật khẩu, token, cookie phiên, toàn bộ bài làm riêng tư** hoặc dữ liệu nhạy cảm chỉ để dễ tìm lỗi.
+Fields are examples. Never log **passwords, tokens, session cookies, full private submissions**, or sensitive data just for debugging convenience.
 
-### 29.12. Vết end-to-end khi thành công
+### 29.12. End-to-End Trace When Successful
 
 ~~~text
-[DNS/route] Có IP và next hop
-[Transport] Kết nối theo giao thức
-[TLS] Xác minh máy chủ, bảo vệ dữ liệu
-[HTTP] Server nhận request đúng định dạng
-[Auth] Người học có quyền nộp bài
-[Validation] Attempt và câu trả lời hợp lệ
-[DB] Transaction commit trạng thái theo hợp đồng
-[HTTP] Response được gửi
-[Client] Hiển thị hoặc tra cứu kết quả
+[DNS/route] Obtained IP and next hop
+[Transport] Connected per protocol
+[TLS] Server verified, data protected
+[HTTP] Server received well-formed request
+[Auth] Learner authorized to submit
+[Validation] Attempt and answers valid
+[DB] Transaction committed state per contract
+[HTTP] Response sent
+[Client] Result displayed or queried
 ~~~
 
-Một dòng **“request failed”** không cho biết pha nào đã hoàn tất. Phân lớp cùng **correlation ID** giúp xác định ranh giới xảy ra lỗi.
+A single line saying **"request failed"** does not tell which phase completed. Layering plus a **correlation ID** helps pinpoint where failure occurred.
 
-### 29.13. Bất biến nghiệp vụ
+### 29.13. Business Invariant
 
-Với tập kết quả \(R\) theo attempt ID, có thể yêu cầu:
+For the set of results \(R\) by attempt ID, we may require:
 
 \[
 \forall a:\ |\{r\in R:r.attempt\_id=a\}|\le1
 \]
 
-theo mô hình **một kết quả cuối cùng cho mỗi attempt**.
+under a model of **at most one final result per attempt**.
 
-Nếu hỗ trợ chấm lại hoặc nhiều phiên bản kết quả, thiết kế phải thay bất biến bằng cơ chế **version và lịch sử** có quy tắc rõ, thay vì âm thầm tạo các row trùng.
+If re-grading or multiple result versions are supported, the design must replace that invariant with explicit **version and history** rules rather than silently inserting duplicate rows.
 
-### 29.14. Chọn đúng tầng để sửa
+### 29.14. Fixing at the Right Layer
 
-| Vấn đề | Tầng/nhóm cần tập trung |
+| Problem | Layer/area to focus on |
 | --- | --- |
-| Không kết nối được Wi-Fi | Link/physical, cấu hình AP |
-| Không tìm được hostname | DNS/configuration |
-| Không tới IP/port | Routing, firewall, transport |
-| Certificate không hợp lệ | TLS/trust policy |
-| HTTP bị từ chối vì thiếu quyền | Application/auth |
-| Điểm bị lưu hai lần | Application/DB transaction/idempotency |
-| Payload quá lớn đi qua VPN bị kẹt | MTU/PMTUD/tunnel |
-| Worker timeout sau commit | Application/queue/DB reconciliation |
+| Cannot connect to Wi-Fi | Link/physical, AP config |
+| Cannot resolve hostname | DNS/configuration |
+| Cannot reach IP/port | Routing, firewall, transport |
+| Invalid certificate | TLS/trust policy |
+| HTTP rejected for lack of permission | Application/auth |
+| Score saved twice | Application/DB transaction/idempotency |
+| Large payload stalls over VPN | MTU/PMTUD/tunnel |
+| Worker timeout after commit | Application/queue/DB reconciliation |
 
-**Kết luận case study:** đóng gói cho phép payload đi qua những lớp mạng, nhưng **đúng một lần nộp bài, phân quyền, lưu điểm và xử lý retry** là những bảo đảm phải được thiết kế ở tầng nghiệp vụ và dữ liệu.
+**Case study conclusion:** encapsulation lets payloads cross network layers, yet **once-only submission, authorization, score persistence, and retry handling** are guarantees that must be designed at the business and data layers.
 
-## 30. Những ngộ nhận phổ biến về TCP/IP và đóng gói
+## 30. Common Misconceptions About TCP/IP and Layering
 
-| Ngộ nhận | Vấn đề | Cách hiểu chính xác |
+| Misconception | Issue | Accurate understanding |
 | --- | --- | --- |
-| “Internet luôn có đúng bảy lớp.” | OSI bảy lớp là mô hình; TCP/IP có cách chia 4 hoặc 5 lớp. | Nêu rõ đang dùng mô hình nào. |
-| “TCP/IP nghĩa là mọi ứng dụng bắt buộc dùng TCP.” | Có UDP, QUIC và nhiều giao thức khác. | TCP/IP là tên chung của một bộ giao thức/kiến trúc mạng. |
-| “Mỗi lớp đều thêm header và trailer.” | Trailer tùy giao thức. | Nêu cấu trúc PDU thực tế. |
-| “Một HTTP request luôn bằng một TCP segment.” | TCP là byte stream; segmentation khác message boundaries. | Dùng framing ở ứng dụng. |
-| “Một TCP `send` tương ứng một `recv`.” | Số byte mỗi lần gọi không giữ ranh giới. | Đọc đủ độ dài/đúng giao thức. |
-| “IP packet và Ethernet frame là cùng một đối tượng.” | IP packet được bọc trong frame theo link. | Phân biệt PDU mỗi tầng. |
-| “MAC đích là MAC web server ở xa.” | Frame thường gửi tới next-hop MAC. | IP đích và link đích khác nhau. |
-| “Router giữ nguyên Ethernet header qua mọi chặng.” | Header link thay đổi theo next hop. | Router forward IP packet trong frame mới. |
-| “Router luôn chọn đường ít hop nhất.” | Có route, metric và chính sách. | Hiểu longest-prefix match và routing policy. |
-| “TTL của IP là thời gian cache DNS.” | Hai TTL có nghĩa khác nhau. | IP hop limit và DNS cache TTL. |
-| “IPv6 dùng ARP y như IPv4.” | IPv6 dùng Neighbor Discovery. | Phân biệt cơ chế và phạm vi. |
-| “Địa chỉ IPv4 định danh ứng dụng.” | IP định danh endpoint định tuyến; port/API thêm tầng. | Phân biệt IP, port, hostname và URL. |
-| “NAT là firewall có kiểm soát truy cập đầy đủ.” | Chức năng địa chỉ khác chính sách lọc. | Đánh giá NAT và firewall riêng. |
-| “TCP bảo đảm server đã ghi DB.” | TCP bảo vệ byte stream, không biết transaction. | Dùng business ack/tra cứu. |
-| “TCP luôn gửi gói đúng một lần.” | Retransmission có thể xảy ra; IP có thể trùng. | TCP che mất/trùng ở cấp byte stream khi kết nối hoạt động. |
-| “UDP luôn không đáng tin nên HTTP/3 cũng thế.” | QUIC cung cấp nhiều bảo đảm trên UDP. | Xem giao thức phía trên UDP. |
-| “DNS chỉ dùng UDP port 53.” | DNS có TCP, DoT, DoH. | Phân biệt DNS semantics và transport. |
-| “DNS trả IP là chứng minh server thật.” | DNS không thay TLS server authentication. | Kiểm tra certificate/hostname. |
-| “HTTPS luôn chạy trên TCP.” | HTTP/3 chạy trên QUIC/UDP. | Nêu phiên bản và stack. |
-| “HTTPS ẩn mọi metadata, kể cả IP.” | Routing vẫn cần IP và metadata. | Hiểu phạm vi mã hóa. |
-| “CRC/FCS xác thực người gửi.” | Nó không có khóa mật mã. | Dùng TLS/cơ chế bảo mật phù hợp. |
-| “MTU Ethernet 1500 nghĩa là frame dài 1500.” | 1500 là payload IP theo cấu hình ví dụ. | Phân biệt kích thước frame và packet. |
-| “IPv6 router tự phân mảnh gói quá lớn.” | Router IPv6 không làm vậy. | PMTUD, source fragmentation theo chuẩn. |
-| “Ping không được thì HTTPS chắc chắn không được.” | ICMP có thể bị lọc khác. | Kiểm tra đúng giao thức/port. |
-| “TCP connect được thì HTTPS phải đúng.” | TLS và HTTP còn có thể lỗi. | Kiểm tra từng lớp tiếp theo. |
-| “HTTP 200 đồng nghĩa mọi tác dụng phụ đã bền vững.” | Bảo đảm phụ thuộc hợp đồng API/DB. | Xác định mốc commit. |
-| “Timeout nghĩa là request chưa đến.” | Có thể đã commit rồi mất response. | Idempotency/đối soát. |
-| “VPN không ảnh hưởng kích thước packet.” | Tunnel thêm overhead, giảm MTU hiệu dụng. | Kiểm tra PMTU/MSS. |
-| “Một socket là một packet.” | Socket là giao diện, TCP có stream/segment. | Phân biệt API và PDU. |
-| “Tăng băng thông giải quyết mọi độ trễ.” | RTT, handshake, queue và xử lý server còn ảnh hưởng. | Đo latency/throughput đúng. |
+| "The Internet always has exactly seven layers." | Seven-layer OSI is a model; TCP/IP uses 4 or 5 layers. | State which model is being used. |
+| "TCP/IP means every app must use TCP." | UDP, QUIC, and other protocols exist. | TCP/IP is the general name of a protocol suite/architecture. |
+| "Every layer adds both header and trailer." | Trailers depend on the protocol. | Specify actual PDU structure. |
+| "One HTTP request always equals one TCP segment." | TCP is a byte stream; segmentation differs from message boundaries. | Use application framing. |
+| "One TCP `send` equals one `recv`." | Byte counts per call do not preserve boundaries. | Read exact length/per protocol. |
+| "IP packet and Ethernet frame are the same object." | An IP packet is wrapped inside a link frame. | Distinguish each layer's PDU. |
+| "Destination MAC is the remote web server's MAC." | Frames usually go to the next-hop MAC. | IP destination and link destination differ. |
+| "Routers keep the Ethernet header unchanged across hops." | Link headers change per next hop. | Routers forward IP packets in new frames. |
+| "Routers always pick the fewest-hop path." | Routes, metrics, and policies apply. | Understand longest-prefix match and routing policy. |
+| "IP TTL is DNS cache duration." | Both TTLs have different meanings. | IP hop limit vs. DNS cache TTL. |
+| "IPv6 uses ARP just like IPv4." | IPv6 uses Neighbor Discovery. | Distinguish mechanisms and scopes. |
+| "An IPv4 address identifies an application." | IP identifies a routing endpoint; ports/APIs add layers. | Distinguish IP, port, hostname, and URL. |
+| "NAT is a complete access-control firewall." | Address translation differs from filtering policy. | Evaluate NAT and firewalling separately. |
+| "TCP guarantees the server wrote to the DB." | TCP protects the byte stream, unaware of transactions. | Use business acks/status queries. |
+| "TCP always delivers packets once." | Retransmissions occur; IP can duplicate. | TCP hides loss/duplication at the byte-stream level while connected. |
+| "UDP is unreliable so HTTP/3 is unreliable." | QUIC provides many guarantees atop UDP. | Look at the protocol above UDP. |
+| "DNS only uses UDP port 53." | DNS has TCP, DoT, DoH. | Separate DNS semantics from transport. |
+| "DNS returning an IP proves the real server." | DNS does not replace TLS server authentication. | Verify certificate/hostname. |
+| "HTTPS always runs over TCP." | HTTP/3 runs over QUIC/UDP. | Specify version and stack. |
+| "HTTPS hides all metadata, including IP." | Routing still requires IPs and metadata. | Understand encryption scope. |
+| "CRC/FCS authenticates the sender." | It has no cryptographic key. | Use TLS/appropriate security mechanisms. |
+| "Ethernet MTU 1500 means frame length is 1500." | 1500 is IP payload size in that example config. | Distinguish frame size from packet size. |
+| "IPv6 routers fragment oversized packets." | IPv6 routers do not do that. | PMTUD, source fragmentation per standard. |
+| "If ping fails, HTTPS definitely fails." | ICMP may be filtered differently. | Test the actual protocol/port. |
+| "If TCP connects, HTTPS must work." | TLS and HTTP can still fail. | Check each subsequent layer. |
+| "HTTP 200 means all side effects are durable." | Guarantees depend on API/DB contracts. | Identify commit milestones. |
+| "Timeout means the request never arrived." | Server may have committed then lost response. | Idempotency/reconciliation. |
+| "VPN does not affect packet size." | Tunnels add overhead, lowering effective MTU. | Check PMTU/MSS. |
+| "A socket is a packet." | Sockets are an API; TCP uses streams/segments. | Distinguish API from PDU. |
+| "Increasing bandwidth solves all latency." | RTT, handshakes, queues, and server work still matter. | Measure latency and throughput properly. |
 
-### 30.1. Một cách tự hỏi khi nhìn bản ghi packet
+### 30.1. How to Question a Packet Capture Record
 
-Nếu thấy “đích 443” hoặc “dữ liệu 1500 byte”, trước hết hỏi:
+If you see "destination 443" or "1500 bytes of data," first ask:
 
-1. **Đây là dữ liệu ở tầng nào?** Frame, IP packet hay TCP segment?
-2. **Địa chỉ nào?** MAC next hop, IP cuối, port hay URL?
-3. **Đang xét kết nối nào?** TCP, UDP/QUIC hay tunnel?
-4. **Ranh giới bảo đảm ở đâu?** ACK byte, TLS hợp lệ, HTTP response hay DB commit?
-5. **Quan sát có đại diện toàn đường đi không?** Packet capture ở client khác ở router hoặc proxy.
+1. **Which layer's data is this?** Frame, IP packet, or TCP segment?
+2. **Which address?** Next-hop MAC, final IP, port, or URL?
+3. **Which connection?** TCP, UDP/QUIC, or tunnel?
+4. **Where is the guarantee boundary?** Byte ACK, valid TLS, HTTP response, or DB commit?
+5. **Does the observation cover the whole path?** A capture at the client differs from one at a router or proxy.
 
-Trả lời đúng năm câu hỏi thường giúp tránh nhầm lớp trước khi đưa ra giải pháp.
+Answering these five questions accurately prevents confusing layers before proposing fixes.
 
-## 31. Bài tập thực hành có hướng dẫn giải
+## 31. Guided Practice Exercises
 
-### Bài 1 — Bốn lớp TCP/IP
+### Exercise 1 — Four TCP/IP Layers
 
-**Đề:** Kể tên bốn lớp TCP/IP từ trên xuống và một giao thức/công nghệ thường gặp ở mỗi lớp.
+**Prompt:** Name the four TCP/IP layers from top to bottom and one common protocol/technology at each layer.
 
-**Hướng dẫn giải:** Application — HTTP/DNS; Transport — TCP/UDP; Internet — IPv4/IPv6; Link — Ethernet/Wi-Fi. Có thể dùng mô hình năm lớp để tách Physical ra khỏi Link.
+**Solution:** Application — HTTP/DNS; Transport — TCP/UDP; Internet — IPv4/IPv6; Link — Ethernet/Wi-Fi. A five-layer model may separate Physical from Link.
 
-### Bài 2 — Vì sao phải phân lớp?
+### Exercise 2 — Why Layer?
 
-**Đề:** Khi chuyển máy từ Ethernet sang Wi-Fi, vì sao ứng dụng HTTP thường không cần viết lại toàn bộ logic HTTP?
+**Prompt:** When switching a laptop from Ethernet to Wi-Fi, why does an HTTP application normally not require rewriting all HTTP logic?
 
-**Hướng dẫn giải:** Các tầng cung cấp giao diện/dịch vụ trừu tượng: ứng dụng xử lý HTTP, tầng dưới xử lý IP và truyền frame theo công nghệ link. Thay link có thể ảnh hưởng hiệu năng/MTU nhưng không đòi thay định dạng HTTP.
+**Solution:** Layers provide abstract interfaces/services: the application handles HTTP, while lower layers handle IP and frame delivery for the link technology. Changing links may affect performance/MTU without altering HTTP message formats.
 
-### Bài 3 — OSI và TCP/IP
+### Exercise 3 — OSI and TCP/IP
 
-**Đề:** Presentation và Session trong OSI ứng với hai lớp TCP/IP độc lập, bắt buộc tồn tại trên mọi host không?
+**Prompt:** Do OSI Presentation and Session correspond to two independent TCP/IP layers mandatory on every host?
 
-**Hướng dẫn giải:** Không. Trong TCP/IP, các chức năng biểu diễn/phiên có thể được ứng dụng, thư viện hoặc các giao thức khác xử lý. Không nên ánh xạ cứng bảy lớp OSI sang bảy bộ phận chương trình.
+**Solution:** No. In TCP/IP, presentation/session functions may be handled by applications, libraries, or other protocols. Do not force-map seven OSI layers onto seven separate program components.
 
-### Bài 4 — PDU đúng tầng
+### Exercise 4 — PDU at the Right Layer
 
-**Đề:** Ghép các tên `Ethernet frame`, `IPv4 packet`, `TCP segment`, `HTTP response` vào Link, Internet, Transport, Application.
+**Prompt:** Match `Ethernet frame`, `IPv4 packet`, `TCP segment`, `HTTP response` to Link, Internet, Transport, Application.
 
-**Hướng dẫn giải:** Link→Ethernet frame; Internet→IPv4 packet; Transport→TCP segment; Application→HTTP response.
+**Solution:** Link→Ethernet frame; Internet→IPv4 packet; Transport→TCP segment; Application→HTTP response.
 
-### Bài 5 — Header ngoài cùng
+### Exercise 5 — Outermost Header
 
-**Đề:** Nếu HTTP/1.1 qua TLS/TCP/IPv4/Ethernet, thông tin địa chỉ MAC ở phần nào của dữ liệu được chuyển qua LAN?
+**Prompt:** For HTTP/1.1 over TLS/TCP/IPv4/Ethernet, where is the MAC address information in data transmitted across the LAN?
 
-**Hướng dẫn giải:** Trong **Ethernet frame header** của chặng hiện tại. Không nằm trong HTTP body hoặc TCP header.
+**Solution:** In the **Ethernet frame header** of the current hop—not inside the HTTP body or TCP header.
 
-### Bài 6 — Thứ tự đóng gói
+### Exercise 6 — Encapsulation Order
 
-**Đề:** Sắp xếp từ dữ liệu ứng dụng tới frame: `IP header`, `HTTP data`, `TCP header`, `Ethernet header`.
+**Prompt:** Order from application data to frame: `IP header`, `HTTP data`, `TCP header`, `Ethernet header`.
 
-**Hướng dẫn giải:** Khái niệm: `Ethernet header | IP header | TCP header | HTTP/TLS-protected payload`. Nếu là HTTPS trên TCP, cần xét **TLS record** giữa HTTP và TCP. Không có khẳng định mỗi HTTP message nằm vừa trong một segment.
+**Solution:** Conceptually: `Ethernet header | IP header | TCP header | HTTP/TLS-protected payload`. For HTTPS over TCP, consider **TLS records** between HTTP and TCP. One HTTP message is not guaranteed to fit inside a single segment.
 
-### Bài 7 — Giải đóng gói
+### Exercise 7 — Decapsulation
 
-**Đề:** Server nhận một Ethernet frame hợp lệ có IP packet/TCP segment. Vì sao chưa chắc ứng dụng nhận được HTTP request hợp lệ?
+**Prompt:** A server receives a valid Ethernet frame containing an IP packet/TCP segment. Why is the application not guaranteed to receive a valid HTTP request?
 
-**Hướng dẫn giải:** IP/TCP có thể từ chối dữ liệu, TCP còn chờ byte thiếu, TLS có thể lỗi xác thực hoặc HTTP parser có thể từ chối request sai cấu trúc. Frame đến link chỉ là một mốc.
+**Solution:** IP/TCP may reject data, TCP may still wait for missing bytes, TLS authentication may fail, or the HTTP parser may reject malformed syntax. A frame arriving at the link is only one milestone.
 
-### Bài 8 — MAC của next hop
+### Exercise 8 — Next-Hop MAC
 
-**Đề:** Client ở LAN muốn tới server ở mạng khác. Trong Ethernet frame đầu tiên, MAC đích thường là của server hay của gateway?
+**Prompt:** A client on a LAN wants to reach a server on another network. In the first Ethernet frame, is the destination MAC normally the server's or the gateway's?
 
-**Hướng dẫn giải:** Thường là **MAC của router/next hop trên LAN**. IP đích của packet vẫn là IP server trong trường hợp không NAT/tunnel.
+**Solution:** Normally the **MAC of the router/next hop on the LAN**. The packet's destination IP remains the server's IP when there is no NAT/tunneling.
 
-### Bài 9 — Trường thay đổi qua router
+### Exercise 9 — Fields Changing Across Routers
 
-**Đề:** IPv4 packet tới router R1 với TTL 64, qua R1 và R2 rồi tới server, không NAT/tunnel. TTL có thể là bao nhiêu khi rời R2?
+**Prompt:** An IPv4 packet reaches router R1 with TTL 64, traverses R1 and R2, and reaches a server without NAT/tunnels. What can TTL be when leaving R2?
 
-**Hướng dẫn giải:** 62 theo mô hình mỗi router giảm 1. MAC header được tạo lại theo chặng, còn IP nguồn/đích thường giữ nguyên trong giả thiết.
+**Solution:** 62 under the model where each router decrements by 1. Link MAC headers are rebuilt per hop, while source/destination IPs are normally preserved under the assumptions.
 
-### Bài 10 — Địa chỉ IP và MAC
+### Exercise 10 — IP and MAC Addresses
 
-**Đề:** Hai địa chỉ `192.0.2.10` và `00:11:22:33:44:55` có cùng chức năng không?
+**Prompt:** Do `192.0.2.10` and `00:11:22:33:44:55` serve the same function?
 
-**Hướng dẫn giải:** Không. Thứ nhất là dạng IPv4 địa chỉ **lớp Internet**; thứ hai là dạng MAC 48-bit **lớp liên kết**. Vai trò/phạm vi định tuyến khác nhau.
+**Solution:** No. The first is an IPv4 **Internet-layer** address; the second is a 48-bit **link-layer** MAC address. Their roles and routing scopes differ.
 
-### Bài 11 — ARP hay DNS?
+### Exercise 11 — ARP or DNS?
 
-**Đề:** Muốn tìm IP của `learn.example.org` thì sử dụng giao thức nào? Muốn tìm MAC của gateway IPv4 trên Ethernet thì dùng cơ chế nào?
+**Prompt:** Which protocol finds the IP of `learn.example.org`? Which mechanism finds the MAC of an IPv4 gateway on Ethernet?
 
-**Hướng dẫn giải:** Thường dùng **DNS** để lấy bản ghi địa chỉ của hostname (nếu cần); dùng **ARP** để tìm MAC neighbor của IPv4 gateway. IPv6 có Neighbor Discovery.
+**Solution:** Normally **DNS** resolves address records for a hostname (if needed); **ARP** finds the neighbor MAC of an IPv4 gateway. IPv6 uses Neighbor Discovery.
 
-### Bài 12 — IPv6 Neighbor Discovery
+### Exercise 12 — IPv6 Neighbor Discovery
 
-**Đề:** Có đúng IPv6 dùng ARP giống hệt IPv4 không?
+**Prompt:** Does IPv6 use ARP identically to IPv4?
 
-**Hướng dẫn giải:** Không. IPv6 dùng **Neighbor Discovery** qua ICMPv6 cho các chức năng neighbor/router phù hợp.
+**Solution:** No. IPv6 uses **Neighbor Discovery** over ICMPv6 for appropriate neighbor/router functions.
 
-### Bài 13 — Longest-prefix match
+### Exercise 13 — Longest-Prefix Match
 
-**Đề:** Bảng định tuyến có `0.0.0.0/0` và `198.51.100.0/24`. Đích `198.51.100.7` theo tuyến nào nếu không có ràng buộc khác?
+**Prompt:** A routing table has `0.0.0.0/0` and `198.51.100.0/24`. Which route does `198.51.100.7` take if no other constraints apply?
 
-**Hướng dẫn giải:** `198.51.100.0/24` vì là prefix cụ thể dài hơn trong các tuyến khớp. Đây là nguyên tắc longest-prefix match trong mô hình IP routing thông dụng.
+**Solution:** `198.51.100.0/24`, because it is the longer, more specific matching prefix. This is the longest-prefix match principle in common IP routing models.
 
-### Bài 14 — TCP handshake
+### Exercise 14 — TCP Handshake
 
-**Đề:** Điền bước thiếu: `SYN → SYN+ACK → ?`.
+**Prompt:** Fill in the missing step: `SYN → SYN+ACK → ?`.
 
-**Hướng dẫn giải:** `ACK` từ client để hoàn thành three-way handshake TCP thông thường. Cần lưu ý mất packet/timeout có thể làm việc thiết lập kết nối thất bại.
+**Solution:** `ACK` from the client to complete a standard TCP three-way handshake. Note that packet loss/timeouts can still cause connection setup to fail.
 
-### Bài 15 — TCP byte stream
+### Exercise 15 — TCP Byte Stream
 
-**Đề:** Sender gọi `sendall(b"AB")` rồi `sendall(b"CD")`. Receiver có chắc mỗi lần `recv(2)` trả đúng `b"AB"` rồi `b"CD"` không?
+**Prompt:** Sender calls `sendall(b"AB")` then `sendall(b"CD")`. Is the receiver guaranteed that `recv(2)` returns `b"AB"` then `b"CD"`?
 
-**Hướng dẫn giải:** Không. TCP **bảo toàn thứ tự byte**, nhưng không bảo đảm ranh giới các lời gọi gửi. Receiver có thể nhận các phần ngắn khác nhau, cần giao thức framing nếu muốn tách message.
+**Solution:** No. TCP **preserves byte order**, not send-call boundaries. The receiver may get different partial chunks and needs a framing protocol to separate messages.
 
-### Bài 16 — TCP và độ tin cậy
+### Exercise 16 — TCP and Reliability
 
-**Đề:** TCP ACK của byte stream có cho biết server đã commit điểm học viên vào CSDL không?
+**Prompt:** Does a TCP ACK of the byte stream indicate the server committed a learner's grade to the database?
 
-**Hướng dẫn giải:** Không. ACK xác nhận **dữ liệu ở phạm vi TCP**, không xác nhận transaction hay nghiệp vụ. Cần phản hồi ứng dụng/tra cứu theo hợp đồng.
+**Solution:** No. An ACK confirms **data at TCP scope**, not transactions or business logic. Application responses or status lookups per contract are required.
 
-### Bài 17 — UDP và QUIC
+### Exercise 17 — UDP and QUIC
 
-**Đề:** Vì sao nói “HTTP/3 không có cơ chế khôi phục mất dữ liệu vì nó dùng UDP” là sai?
+**Prompt:** Why is it wrong to claim "HTTP/3 has no loss recovery because it uses UDP"?
 
-**Hướng dẫn giải:** QUIC **chạy trên UDP** và tự cung cấp cơ chế stream, retransmission/khôi phục mất dữ liệu và congestion control phù hợp. UDP không tự cung cấp các chức năng đó nhưng giao thức phía trên có thể triển khai.
+**Solution:** QUIC **runs on UDP** and provides streams, retransmission/loss recovery, and congestion control itself. Raw UDP does not provide those features, yet upper protocols can implement them.
 
-### Bài 18 — 5-tuple
+### Exercise 18 — 5-Tuple
 
-**Đề:** Một TCP connection đi từ `192.0.2.20:52000` tới `203.0.113.10:443`. Viết 5-tuple khái niệm.
+**Prompt:** A TCP connection runs from `192.0.2.20:52000` to `203.0.113.10:443`. Write the conceptual 5-tuple.
 
-**Hướng dẫn giải:** `(192.0.2.20, 52000, 203.0.113.10, 443, TCP)`. Không được nhầm source port tạm thời với destination port của dịch vụ.
+**Solution:** `(192.0.2.20, 52000, 203.0.113.10, 443, TCP)`. Do not confuse the ephemeral source port with the service's destination port.
 
-### Bài 19 — TCP và UDP dùng cùng port
+### Exercise 19 — TCP and UDP Using the Same Port
 
-**Đề:** TCP port 443 và UDP port 443 có phải là cùng một endpoint không?
+**Prompt:** Are TCP port 443 and UDP port 443 the same endpoint?
 
-**Hướng dẫn giải:** Không. Transport protocol là một phần phân biệt. HTTPS có thể dùng TCP/TLS cho HTTP/1.1/HTTP/2 hoặc QUIC trên UDP cho HTTP/3.
+**Solution:** No. The transport protocol is part of what distinguishes endpoints. HTTPS can use TCP/TLS for HTTP/1.1/HTTP/2 or QUIC over UDP for HTTP/3.
 
-### Bài 20 — DNS TTL
+### Exercise 20 — DNS TTL
 
-**Đề:** DNS TTL 300 và IPv4 TTL 64 cùng chỉ “được lưu tối đa bao nhiêu giây”?
+**Prompt:** Do DNS TTL 300 and IPv4 TTL 64 both indicate "how many seconds it may be stored at most"?
 
-**Hướng dẫn giải:** Không. DNS TTL liên quan **cache record**; IPv4 TTL giảm theo **chuyển tiếp qua router/hop**, dù tên gọi lịch sử là Time To Live.
+**Solution:** No. DNS TTL governs **record caching**; IPv4 TTL decrements per **router forwarding hop**, despite its historical name Time To Live.
 
-### Bài 21 — TLS và DNS
+### Exercise 21 — TLS and DNS
 
-**Đề:** Client nhận IP hợp lệ từ DNS rồi kết nối tới port 443. Vì sao còn phải xác minh certificate và hostname?
+**Prompt:** A client gets a valid IP from DNS and connects to port 443. Why must it still verify the certificate and hostname?
 
-**Hướng dẫn giải:** DNS resolution và TCP connect **không xác nhận danh tính server HTTPS**. TLS server authentication giúp bảo vệ trước kết nối tới endpoint không đại diện hợp lệ cho hostname mong muốn.
+**Solution:** DNS resolution and TCP connect **do not verify HTTPS server identity**. TLS server authentication protects against connecting to an endpoint not authorized to represent the desired hostname.
 
-### Bài 22 — HTTP/2 so với HTTP/3
+### Exercise 22 — HTTP/2 vs. HTTP/3
 
-**Đề:** HTTP/2 HTTPS thường chạy trên tầng nào? HTTP/3 chạy qua giao thức nào?
+**Prompt:** Which layers does HTTP/2 HTTPS typically run over? Which protocols does HTTP/3 run over?
 
-**Hướng dẫn giải:** HTTP/2 HTTPS thường `HTTP/2 → TLS → TCP → IP`. HTTP/3 là `HTTP/3 → QUIC/TLS → UDP → IP`, rồi qua link phù hợp.
+**Solution:** HTTP/2 HTTPS is typically `HTTP/2 → TLS → TCP → IP`. HTTP/3 is `HTTP/3 → QUIC/TLS → UDP → IP`, then over the appropriate link.
 
-### Bài 23 — MSS IPv4
+### Exercise 23 — IPv4 MSS
 
-**Đề:** Với MTU 1500, IPv4 header 20 byte, TCP header 20 byte và không options/tunnel, tính TCP MSS.
+**Prompt:** Given MTU 1500, IPv4 header 20 bytes, TCP header 20 bytes, and no options/tunnels, calculate TCP MSS.
 
-**Hướng dẫn giải:** \(1500-20-20=1460\) byte.
+**Solution:** \(1500-20-20=1460\) bytes.
 
-### Bài 24 — MSS IPv6
+### Exercise 24 — IPv6 MSS
 
-**Đề:** Cùng MTU 1500 nhưng IPv6 base header 40 byte, TCP header 20 byte, không extension/options. TCP payload tối đa theo phép trừ giản lược là bao nhiêu?
+**Prompt:** Same MTU 1500, but IPv6 base header 40 bytes, TCP header 20 bytes, no extensions/options. What is the maximum TCP payload by simple subtraction?
 
-**Hướng dẫn giải:** \(1500-40-20=1440\) byte. MSS thực còn phụ thuộc thương lượng và PMTU.
+**Solution:** \(1500-40-20=1440\) bytes. Actual MSS also depends on negotiation and PMTU.
 
-### Bài 25 — Kích thước Ethernet frame
+### Exercise 25 — Ethernet Frame Size
 
-**Đề:** Ethernet header 14 byte, payload 1500 byte, FCS 4 byte. Frame dài bao nhiêu trước khi tính preamble/IFG?
+**Prompt:** Ethernet header 14 bytes, payload 1500 bytes, FCS 4 bytes. How long is the frame before counting preamble/IFG?
 
-**Hướng dẫn giải:** \(14+1500+4=1518\) byte với frame không VLAN tag trong sơ đồ.
+**Solution:** \(14+1500+4=1518\) bytes for a non-VLAN-tagged frame in the diagram.
 
-### Bài 26 — Path MTU
+### Exercise 26 — Path MTU
 
-**Đề:** Một đường có ba link MTU 1500, 1400 và 1500. PMTU đơn giản nếu không có tunnel hoặc ràng buộc khác?
+**Prompt:** A path has three links with MTUs 1500, 1400, and 1500. What is the simple PMTU assuming no tunnels or other constraints?
 
-**Hướng dẫn giải:** Bị giới hạn bởi link nhỏ nhất, tức 1400 byte. IP packet lớn hơn có thể cần điều chỉnh kích thước/PMTUD.
+**Solution:** Limited by the smallest link, 1400 bytes. Larger IP packets may need resizing/PMTUD.
 
-### Bài 27 — IPv6 fragmentation
+### Exercise 27 — IPv6 Fragmentation
 
-**Đề:** Router IPv6 nhận packet quá lớn cho link đầu ra. Nó có luôn tự phân mảnh packet như một số trường hợp IPv4?
+**Prompt:** An IPv6 router receives a packet too large for its outgoing link. Will it always fragment the packet like some IPv4 cases?
 
-**Hướng dẫn giải:** Không. Router IPv6 không thực hiện fragmentation kiểu đó; có thể bỏ packet và gửi **ICMPv6 Packet Too Big** để nguồn điều chỉnh.
+**Solution:** No. IPv6 routers do not perform transit fragmentation; they may drop the packet and send **ICMPv6 Packet Too Big** so the sender adjusts.
 
-### Bài 28 — Chi phí truyền
+### Exercise 28 — Transmission Cost
 
-**Đề:** Truyền 8 triệu bit qua liên kết lý tưởng 10 Mb/s cần tối thiểu bao lâu chỉ xét serialization?
+**Prompt:** Transmitting 8 million bits over an ideal 10 Mb/s link takes at least how long considering serialization alone?
 
-**Hướng dẫn giải:** \(8{,}000{,}000/10{,}000{,}000=0.8\) giây, chưa tính propagation, queue, protocol overhead và retransmission.
+**Solution:** \(8{,}000{,}000/10{,}000{,}000=0.8\) seconds, excluding propagation, queueing, protocol overhead, and retransmissions.
 
-### Bài 29 — BDP
+### Exercise 29 — BDP
 
-**Đề:** Liên kết 10 Mb/s và RTT 60 ms có BDP xấp xỉ bao nhiêu byte?
+**Prompt:** A 10 Mb/s link with 60 ms RTT has approximately what BDP in bytes?
 
-**Hướng dẫn giải:** \((10{,}000{,}000\cdot0.06)/8=75{,}000\) byte. Đây là mô hình lý tưởng, không phải tốc độ được bảo đảm.
+**Solution:** \((10{,}000{,}000\cdot0.06)/8=75{,}000\) bytes. This is an ideal model, not a guaranteed throughput.
 
-### Bài 30 — Checksum và bảo mật
+### Exercise 30 — Checksum and Security
 
-**Đề:** Một Ethernet frame có FCS hợp lệ. Điều đó chứng minh nội dung do server thật gửi và không ai đọc trộm được không?
+**Prompt:** An Ethernet frame has a valid FCS. Does that prove the content came from the real server and nobody eavesdropped?
 
-**Hướng dẫn giải:** Không. FCS phát hiện lỗi truyền dẫn theo cơ chế link; không cung cấp **xác thực mật mã hoặc mã hóa**. TLS và các chính sách bảo mật khác xử lý yêu cầu tương ứng.
+**Solution:** No. FCS detects link-level transmission errors; it provides no **cryptographic authentication or encryption**. TLS and other security policies address those requirements.
 
-### Bài 31 — Timeout sau commit
+### Exercise 31 — Timeout After Commit
 
-**Đề:** Server đã commit submission, nhưng phản hồi HTTP bị mất. Client thấy timeout. Có thể gửi lại `POST` tạo bài mới theo mặc định không?
+**Prompt:** The server committed a submission, yet the HTTP response was lost. The client times out. Should it blindly resend `POST` creating a new attempt?
 
-**Hướng dẫn giải:** Không nếu có thể tạo tác dụng phụ trùng. Dùng **attempt ID/idempotency key**, tra cứu và logic xử lý lại an toàn.
+**Solution:** No, if it could cause duplicate side effects. Use an **attempt ID/idempotency key**, status lookup, and safe retry logic.
 
-### Bài 32 — Phân loại lỗi theo tầng
+### Exercise 32 — Classifying Errors by Layer
 
-**Đề:** Browser nhận lỗi “certificate hostname mismatch” trong TLS handshake. Nên bắt đầu ở DNS/link hay TLS? Có nên tắt xác minh certificate?
+**Prompt:** A browser shows "certificate hostname mismatch" during the TLS handshake. Should you start at DNS/link or TLS? Should you disable certificate verification?
 
-**Hướng dẫn giải:** Ưu tiên kiểm tra **TLS, hostname, certificate và cấu hình endpoint**; DNS/proxy có thể liên quan tới nguồn gốc sai endpoint nhưng không nên tắt xác minh chứng chỉ.
+**Solution:** Prioritize checking **TLS, hostname, certificate, and endpoint config**; DNS/proxies might relate to reaching the wrong endpoint, yet certificate verification must not be disabled.
 
-### Bài 33 — Proxy và hai kết nối
+### Exercise 33 — Proxy and Two Connections
 
-**Đề:** Reverse proxy kết thúc TLS, sau đó dùng HTTP để gọi backend. Có bao nhiêu phạm vi kết nối/bảo vệ cần xem?
+**Prompt:** A reverse proxy terminates TLS, then uses HTTP to call a backend. How many connection/protection scopes need inspection?
 
-**Hướng dẫn giải:** Ít nhất **client→proxy** và **proxy→backend** là hai chặng có chính sách truyền/bảo vệ riêng. TLS ở chặng đầu không tự bảo vệ chặng sau nếu chặng sau không có cơ chế tương ứng.
+**Solution:** At least **client→proxy** and **proxy→backend** are two hops with distinct transport/protection policies. TLS on the first hop does not protect the second hop unless the second hop has its own protection.
 
-### Bài 34 — VPN và MTU
+### Exercise 34 — VPN and MTU
 
-**Đề:** Sau khi bật VPN, các request nhỏ hoạt động nhưng upload lớn bị kẹt. Nêu hai nhóm giả thiết cần điều tra.
+**Prompt:** After enabling a VPN, small requests succeed while large uploads stall. Give two hypothesis groups to investigate.
 
-**Hướng dẫn giải:** Kiểm tra **MTU/PMTUD/MSS** vì tunnel thêm overhead, và **các giới hạn timeout, chính sách firewall, proxy hoặc backend**. Không kết luận duy nhất nguyên nhân khi chưa có bằng chứng.
+**Solution:** Check **MTU/PMTUD/MSS** since tunneling adds overhead, and check **timeouts, firewall policies, proxies, or backend limits**. Do not conclude a single root cause without evidence.
 
-### Bài 35 — Định danh ở bốn phạm vi
+### Exercise 35 — Identifiers at Four Scopes
 
-**Đề:** Nối các câu hỏi với dữ liệu: “trang nào?”, “host nào?”, “dịch vụ nào?”, “next hop nào trên Ethernet?”.
+**Prompt:** Match each question to the data: "which page?", "which host?", "which service?", "which next hop on Ethernet?".
 
-**Hướng dẫn giải:** Trang nào→URL/HTTP path; host nào→IP đích; dịch vụ nào→transport port + protocol; next hop nào→MAC lớp liên kết trong LAN.
+**Solution:** Which page→URL/HTTP path; which host→destination IP; which service→transport port + protocol; which next hop→link-layer MAC on the LAN.
 
-### Bài 36 — API idempotency và dữ liệu trùng
+### Exercise 36 — API Idempotency and Duplicate Data
 
-**Đề:** Hai request có cùng `attempt_id` tới hai backend khác nhau, đều tin request mới. Một mutex trong backend A có đủ không?
+**Prompt:** Two requests with the same `attempt_id` hit two different backends, both believing it is new. Is a mutex inside backend A sufficient?
 
-**Hướng dẫn giải:** Không. Backend B không dùng cùng mutex; cần **unique constraint/transaction và quy tắc idempotency ở CSDL hoặc nguồn có thẩm quyền**.
+**Solution:** No. Backend B does not share that mutex; **unique constraints/transactions and idempotency rules at the DB or authoritative store** are required.
 
-## 32. Checklist vận dụng mô hình TCP/IP
+## 32. Checklist for Applying the TCP/IP Model
 
 ~~~text
-[ ] Tôi phân biệt mô hình TCP/IP bốn lớp và biến thể năm lớp.
-[ ] Tôi không ánh xạ cứng mọi chức năng vào bảy lớp OSI.
-[ ] Tôi nêu đúng trách nhiệm của Application, Transport, Internet, Link.
-[ ] Tôi biết payload được bọc trong PDU ở mỗi tầng.
-[ ] Tôi phân biệt HTTP message, TCP segment, IP packet, link frame.
-[ ] Tôi không giả định một message bằng một packet.
-[ ] Tôi hiểu đóng gói ở phía gửi và giải đóng gói ở phía nhận.
-[ ] Tôi biết router thường đổi link-layer frame ở mỗi hop.
-[ ] Tôi phân biệt MAC next hop với IP đích cuối.
-[ ] Tôi biết switch thường chuyển frame dựa vào MAC/VLAN.
-[ ] Tôi không coi Wi-Fi frame có cấu trúc giống hệt Ethernet frame.
-[ ] Tôi biết ARP dùng trong ngữ cảnh IPv4 neighbor và NDP cho IPv6.
-[ ] Tôi phân biệt DNS với phân giải địa chỉ lớp liên kết.
-[ ] Tôi hiểu địa chỉ IPv4 32 bit và IPv6 128 bit.
-[ ] Tôi biết route, default gateway và longest-prefix match.
-[ ] Tôi phân biệt IP TTL/hop limit với DNS cache TTL.
-[ ] Tôi nhớ IP chỉ cung cấp best-effort delivery.
-[ ] Tôi biết TCP handshake, sequence number và acknowledgment.
-[ ] Tôi phân biệt TCP byte stream với application framing.
-[ ] Tôi hiểu flow control khác congestion control.
-[ ] Tôi biết UDP datagram không tự retransmit/sắp thứ tự.
-[ ] Tôi hiểu HTTP/3 dùng QUIC trên UDP.
-[ ] Tôi phân biệt IP, port, socket và URL.
-[ ] Tôi biết NAT có thể đổi IP/port nhưng không tự thay firewall.
-[ ] Tôi không tin DNS response tự chứng minh danh tính HTTPS server.
-[ ] Tôi kiểm tra certificate/hostname khi dùng TLS.
-[ ] Tôi không nhầm CRC/checksum với xác thực mật mã.
-[ ] Tôi phân biệt HTTP/1.1, HTTP/2 và HTTP/3 ở tầng truyền.
-[ ] Tôi hiểu MTU là giới hạn theo phạm vi link/IP packet.
-[ ] Tôi tính được MSS theo giả định kích thước header.
-[ ] Tôi biết router IPv6 không fragment packet khi forward.
-[ ] Tôi hiểu tunnel/VPN có thể giảm MTU hiệu dụng.
-[ ] Tôi phân biệt RTT, throughput, bandwidth và goodput.
-[ ] Tôi không coi TCP ACK là xác nhận transaction đã commit.
-[ ] Tôi không coi timeout là chắc chắn request chưa được xử lý.
-[ ] Tôi có ID và cơ chế idempotency khi retry tác dụng phụ.
-[ ] Tôi gỡ lỗi theo từng lớp và dùng bằng chứng phù hợp.
-[ ] Tôi dùng packet capture/log với quyền truy cập hợp lệ.
-[ ] Tôi không bỏ qua xác minh TLS để che lỗi kết nối.
-[ ] Tôi kiểm thử đường thành công và lỗi mạng/DB/worker.
+[ ] I distinguish the four-layer TCP/IP model and five-layer variant.
+[ ] I do not force-map every function into seven OSI layers.
+[ ] I correctly state the responsibilities of Application, Transport, Internet, and Link.
+[ ] I know payloads are wrapped in PDUs at each layer.
+[ ] I distinguish HTTP message, TCP segment, IP packet, and link frame.
+[ ] I do not assume one message equals one packet.
+[ ] I understand sender encapsulation and receiver decapsulation.
+[ ] I know routers normally swap link-layer frames at each hop.
+[ ] I distinguish next-hop MAC from final destination IP.
+[ ] I know switches normally forward frames using MAC/VLAN.
+[ ] I do not assume Wi-Fi frames have the exact structure of Ethernet frames.
+[ ] I know ARP is used in IPv4 neighbor contexts and NDP in IPv6.
+[ ] I distinguish DNS from link-layer address resolution.
+[ ] I understand 32-bit IPv4 and 128-bit IPv6 addresses.
+[ ] I know routes, default gateways, and longest-prefix match.
+[ ] I distinguish IP TTL/hop limit from DNS cache TTL.
+[ ] I remember IP provides only best-effort delivery.
+[ ] I know TCP handshake, sequence numbers, and acknowledgments.
+[ ] I distinguish TCP byte streams from application framing.
+[ ] I understand flow control differs from congestion control.
+[ ] I know UDP datagrams do not automatically retransmit or reorder.
+[ ] I understand HTTP/3 uses QUIC over UDP.
+[ ] I distinguish IP, port, socket, and URL.
+[ ] I know NAT can rewrite IP/port without replacing a firewall.
+[ ] I do not trust a DNS response alone to prove HTTPS server identity.
+[ ] I verify certificates/hostnames when using TLS.
+[ ] I do not confuse CRC/checksums with cryptographic authentication.
+[ ] I distinguish HTTP/1.1, HTTP/2, and HTTP/3 at the transport layer.
+[ ] I understand MTU as a link/IP-packet scope limit.
+[ ] I can calculate MSS given header-size assumptions.
+[ ] I know IPv6 routers do not fragment packets while forwarding.
+[ ] I understand tunnels/VPNs can reduce effective MTU.
+[ ] I distinguish RTT, throughput, bandwidth, and goodput.
+[ ] I do not treat TCP ACK as confirmation a transaction committed.
+[ ] I do not treat timeout as proof a request was never processed.
+[ ] I use IDs and idempotency mechanisms when retrying side effects.
+[ ] I debug layer by layer using appropriate evidence.
+[ ] I use packet captures/logs only with valid access permissions.
+[ ] I do not bypass TLS verification to hide connection errors.
+[ ] I test both success paths and network/DB/worker failure paths.
 ~~~
 
-**Kết luận:** Mô hình **TCP/IP** giúp chia một vấn đề giao tiếp lớn thành những trách nhiệm có ranh giới: **ứng dụng** định nghĩa nội dung và ý nghĩa trao đổi, **giao vận** phục vụ endpoint với ngữ nghĩa TCP/UDP/QUIC thích hợp, **Internet/IP** định tuyến packet qua nhiều mạng, còn **liên kết/vật lý** truyền frame và tín hiệu qua từng chặng. **Đóng gói** cho phép một payload được đặt bên trong nhiều header; **giải đóng gói** cho phép phía nhận kiểm tra và chuyển dữ liệu đến đúng tầng xử lý.
+**Conclusion:** The **TCP/IP** model breaks a large communication problem into bounded responsibilities: **application** defines exchange content and semantics, **transport** serves endpoints with appropriate TCP/UDP/QUIC semantics, **Internet/IP** routes packets across multiple networks, and **link/physical** carries frames and signals hop by hop. **Encapsulation** wraps payloads inside multiple headers; **decapsulation** lets the receiver verify and hand data to the proper layer.
 
-Điều quan trọng hơn bảng tên các lớp là hiểu **bảo đảm nằm ở đâu**. MAC của next hop không phải IP của server; IP packet không phải Ethernet frame; TCP ACK không phải HTTP response; HTTPS đúng chứng chỉ không phải xác thực người học; và một HTTP request tới server không phải giao dịch đã commit. Khi gặp sự cố, hãy xác định **đơn vị dữ liệu, địa chỉ, tầng, trạng thái và mốc hoàn tất** trước khi sửa. Tư duy đó kết nối kiến thức bit, thuật toán, cấu trúc dữ liệu và hệ điều hành với việc xây dựng **các ứng dụng mạng có thể kiểm thử, quan sát và phục hồi đáng tin cậy**.
+More important than memorizing layer names is knowing **where guarantees live**. Next-hop MAC is not server IP; an IP packet is not an Ethernet frame; a TCP ACK is not an HTTP response; a valid HTTPS certificate is not learner authorization; and an HTTP request reaching a server is not a committed transaction. When troubleshooting, identify the **data unit, address, layer, state, and completion milestone** before changing anything. That mindset bridges bits, algorithms, data structures, and operating systems to building **networked applications that are testable, observable, and reliably recoverable**.

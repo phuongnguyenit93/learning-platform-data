@@ -1,33 +1,33 @@
-# Rủi ro của `flatDir`, kho cục bộ và dependency không có metadata trong Gradle
+# Risks of `flatDir`, Local Repositories, and Metadata-Free Dependencies in Gradle
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and Context
 
-Gradle hỗ trợ nhiều cách nhận thư viện: module từ Maven/Ivy repository, project dependency, local file, flat directory repository và Maven local cache. Những cách này **không tương đương** về metadata, dependency bắc cầu, tính tái lập và an toàn chuỗi cung ứng.
+Gradle supports multiple ways to consume libraries: modules from Maven/Ivy repositories, project dependencies, local files, flat directory repositories, and the Maven local cache. These mechanisms are **not equivalent** in terms of metadata, transitive dependencies, reproducibility, and supply-chain security.
 
-Trong một dự án legacy, ai đó có thể chép `legacy-1.0.jar` vào `libs/`, dùng `flatDir` để Gradle tìm JAR, hoặc chạy `mvn install`/`publishToMavenLocal` để thư viện xuất hiện ở `~/.m2/repository`. Điều đó có thể giúp compile trên máy cá nhân nhưng làm CI thiếu JAR, runtime thiếu class, hoặc hai người có cùng `group:name:version` nhưng khác binary.
+In a legacy project, someone might copy `legacy-1.0.jar` into `libs/`, use `flatDir` so Gradle picks up the JAR, or run `mvn install`/`publishToMavenLocal` so the library appears in `~/.m2/repository`. That may let compilation pass on a personal laptop, while leaving CI missing JARs, runtime missing classes, or two developers having the same `group:name:version` with different binaries.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt `flatDir`, `files(...)`/`fileTree(...)`, `mavenLocal()`, local Maven/Ivy repository và repository HTTPS được quản lý.
-- Hiểu **module metadata** và vai trò của POM, Ivy XML, Gradle Module Metadata.
-- Giải thích vì sao `flatDir` không thể thay thế module có metadata thật và không tự biết dependency bắc cầu.
-- Hiểu vì sao `mavenLocal()` **có thể chứa metadata** nhưng vẫn thiếu độ tin cậy và tính tái lập cần cho CI/release.
-- Nhận biết rủi ro `metadataSources { artifact() }` và notation `@jar` khi bỏ metadata.
-- Chạy demo Gradle + Java 17 chứng minh **compile thành công chưa bảo đảm runtime classpath đủ**.
-- Chọn migration hợp lý: project/composite dependency, Maven/Ivy publishing, internal repository, content filtering, dependency locking và verification.
+- Distinguish `flatDir`, `files(...)`/`fileTree(...)`, `mavenLocal()`, local Maven/Ivy repositories, and managed HTTPS repositories.
+- Understand **module metadata** and the roles of POM, Ivy XML, and Gradle Module Metadata.
+- Explain why `flatDir` cannot replace modules with real metadata and cannot discover transitive dependencies automatically.
+- Understand why `mavenLocal()` **can hold metadata** yet still lacks the reliability and reproducibility required for CI/releases.
+- Recognize the risks of `metadataSources { artifact() }` and `@jar` notation when bypassing metadata.
+- Run a Gradle + Java 17 demo proving **compilation succeeding does not guarantee the runtime classpath is complete**.
+- Choose proper migrations: project/composite dependencies, Maven/Ivy publishing, internal repositories, content filtering, dependency locking, and verification.
 
-**Nguyên tắc:** hãy quản lý **module có tọa độ, metadata và nguồn repository được kiểm soát**, thay vì coi một JAR trần là mô hình dependency đầy đủ.
+**Principle:** manage **modules with controlled coordinates, metadata, and repository sources**, rather than treating a bare JAR as a complete dependency model.
 
-## 2. Module khác artifact; metadata khác tên file
+## 2. Modules Differ from Artifacts; Metadata Differs from Filenames
 
-Ví dụ module dependency:
+Example module dependency:
 
 ```text
 group:name:version
 com.example:api:1.0
 ```
 
-Trong Java project:
+In a Java project:
 
 ```kotlin
 repositories { mavenCentral() }
@@ -37,35 +37,35 @@ dependencies {
 }
 ```
 
-Gradle cần thông tin rộng hơn file `commons-lang3-3.14.0.jar`:
+Gradle needs information beyond the `commons-lang3-3.14.0.jar` file:
 
-| Dữ liệu | Ý nghĩa đối với dependency resolution |
+| Data | Meaning for Dependency Resolution |
 | --- | --- |
-| Maven POM (`.pom`) | Group/name/version, các Maven dependency scopes và dependencies được publish |
-| Ivy descriptor (`ivy.xml`) | Configurations, artifacts, dependencies của Ivy |
-| Gradle Module Metadata (`.module`) | Variants, attributes, capabilities, dependencies, constraints và artifacts |
-| Artifact (`.jar`, `.aar`, `.zip`) | Bytecode/tài nguyên được tải; không tự mô tả mọi dependency bên ngoài |
-| Repository | Nguồn lấy artifact, policy tin cậy, cách truy cập, khả năng bất biến và auditing |
+| Maven POM (`.pom`) | Group/name/version, Maven dependency scopes, and published dependencies |
+| Ivy descriptor (`ivy.xml`) | Ivy configurations, artifacts, and dependencies |
+| Gradle Module Metadata (`.module`) | Variants, attributes, capabilities, dependencies, constraints, and artifacts |
+| Artifact (`.jar`, `.aar`, `.zip`) | Downloaded bytecode/resources; does not self-describe external dependencies |
+| Repository | Artifact source, trust policy, access method, immutability, and auditing |
 
-Giả sử `com.example:api:1.0` gọi class từ `com.example:helper:1.0`. Với POM/Gradle metadata khai báo đúng dependency, consumer của `api` có thể tự nhận `helper` ở runtime. Nếu chỉ có file `api-1.0.jar`, Gradle **không thể tự suy ra** helper từ tên file.
+Suppose `com.example:api:1.0` calls a class from `com.example:helper:1.0`. With POM/Gradle metadata properly declaring the dependency, consumers of `api` automatically receive `helper` at runtime. With only `api-1.0.jar`, Gradle **cannot infer** `helper` from the filename.
 
-**Dependency trực tiếp** là thứ app khai báo. **Dependency bắc cầu (transitive)** là thứ metadata của dependency đó khai báo. Một JAR có thể đóng gói `META-INF/MANIFEST.MF` hoặc POM trong archive, nhưng `flatDir` **không dùng các nội dung ấy thay cho metadata repository** theo mô hình Maven/Ivy/Gradle.
+A **direct dependency** is what the app declares. A **transitive dependency** is what that dependency's metadata declares. A JAR might embed `META-INF/MANIFEST.MF` or a POM inside the archive, yet `flatDir` **does not use those internal files in place of repository metadata** under the Maven/Ivy/Gradle model.
 
-## 3. Bảng so sánh các loại dependency/repository
+## 3. Comparison Table of Dependency/Repository Approaches
 
-| Phương án | Cách khai báo | Metadata thật? | Rủi ro chính |
+| Approach | How Declared | Real Metadata? | Primary Risk |
 | --- | --- | --- | --- |
-| Maven/Ivy repository HTTPS | `mavenCentral()` hoặc `maven { url = uri("https://...") }` | Có nếu publisher cung cấp | Cần policy nguồn, credentials, version, verification |
-| Maven local | `mavenLocal()` | **Có thể có** POM/`.module` | Mutable cache cá nhân, missing modules, khác CI |
-| Local Maven/Ivy repository | `maven { url = uri("fixture-repo") }` | Có nếu đúng layout và POM/Ivy metadata | Cùng file path có thể bị sửa, không tái lập trên runner khác |
-| Flat directory repo | `flatDir { dirs("libs") }` | Không đọc POM/Ivy; Gradle sinh metadata tạm | Không có transitive graph/variants đúng nghĩa |
-| File dependency | `files("libs/a.jar")`, `fileTree(...)` | Không | Thiếu GAV, transitives, publication metadata; path dễ biến động |
+| HTTPS Maven/Ivy repository | `mavenCentral()` or `maven { url = uri("https://...") }` | Yes, if provided by publisher | Requires source policy, credentials, versions, verification |
+| Maven local | `mavenLocal()` | **May have** POM/`.module` | Mutable personal cache, missing modules, diverges from CI |
+| Local Maven/Ivy repository | `maven { url = uri("fixture-repo") }` | Yes, if proper layout and POM/Ivy metadata exist | Path contents can be modified; non-reproducible on other runners |
+| Flat directory repo | `flatDir { dirs("libs") }` | Does not read POM/Ivy; Gradle synthesizes ad-hoc metadata | Lacks true transitive graph/variants |
+| File dependency | `files("libs/a.jar")`, `fileTree(...)` | No | Lacks GAV, transitives, publication metadata; brittle paths |
 
-**Cần phân biệt:** `mavenLocal()` không giống `flatDir`. Một artifact Maven local **có thể** có POM và dependencies, nhưng nó vẫn là **kho local dễ ghi đè**, không có hợp đồng release bất biến như repository được quản lý. Gradle dependency cache dưới `GRADLE_USER_HOME` cũng không đồng nghĩa Maven local dưới `~/.m2/repository`.
+**Important distinction:** `mavenLocal()` is not the same as `flatDir`. A Maven local artifact **can** have a POM and dependencies, yet it remains a **mutable local cache** without the immutability contract of a managed release repository. Gradle's dependency cache under `GRADLE_USER_HOME` is also not the same as Maven local under `~/.m2/repository`.
 
-## 4. `flatDir` là gì và tại sao Gradle khuyến nghị tránh?
+## 4. What Is `flatDir` and Why Does Gradle Recommend Avoiding It?
 
-Ví dụ Kotlin DSL trong `build.gradle.kts`:
+Kotlin DSL example in `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -83,16 +83,16 @@ dependencies {
 }
 ```
 
-Nếu `libs/legacy-util-1.2.jar` có mặt, Gradle có thể chọn file đó. Tuy nhiên:
+If `libs/legacy-util-1.2.jar` exists, Gradle may pick that file. However:
 
-1. `group=com.example` là danh tính mà consumer khai báo, **không được xác minh từ cây Maven có POM**.
-2. `flatDir` tìm file theo quy tắc tên artifact, tạo metadata **ad hoc** từ sự tồn tại của file.
-3. Không đọc Maven POM/Ivy XML để tìm dependency bắc cầu.
-4. Không có publication variants/attributes/capabilities đầy đủ như từ Gradle Module Metadata.
-5. Không có nguồn gốc publisher hoặc release checksum đáng tin chỉ từ tên file.
-6. Các SDK lớn có thể cần nhiều JAR nhưng file JAR chính không liệt kê thông tin đó cho Gradle.
+1. `group=com.example` is an identity asserted by the consumer, **unverified against a Maven tree with a POM**.
+2. `flatDir` finds files by artifact filename conventions and synthesizes **ad hoc** metadata from file existence.
+3. It does not read Maven POMs/Ivy XML to discover transitive dependencies.
+4. It lacks full publication variants/attributes/capabilities provided by Gradle Module Metadata.
+5. It has no publisher provenance or trustworthy release checksums from the filename alone.
+6. Large SDKs may need multiple JARs, yet a primary JAR file does not advertise that information to Gradle.
 
-Groovy DSL tương đương, **là lựa chọn file khác**:
+Groovy DSL equivalent (**alternative file choice**):
 
 ```groovy
 plugins {
@@ -106,9 +106,9 @@ dependencies {
 }
 ```
 
-### 4.1. FlatDir không thể override metadata thật
+### 4.1. `flatDir` Cannot Override Real Metadata
 
-Đây là quy tắc đặc biệt quan trọng trong Gradle: **module có metadata thật** trong Maven/Ivy repository được ưu tiên so với metadata tạm từ `flatDir`. Ví dụ:
+This is a particularly important rule in Gradle: **a module with real metadata** in a Maven/Ivy repository takes precedence over synthetic metadata from `flatDir`. Example:
 
 ```text
 flatDir:   libs/legacy-util-1.2.jar
@@ -116,13 +116,13 @@ Maven:     com/example/legacy-util/1.2/legacy-util-1.2.pom
            com/example/legacy-util/1.2/legacy-util-1.2.jar
 ```
 
-Gradle ưu tiên module có metadata thật, kể cả nếu flatDir được khai báo trước. Đừng dùng flatDir để thay thế hoặc vá một module cùng GAV đã có trên Maven repository; hãy publish artifact/metadata có chủ đích hoặc dùng resolution/substitution mechanism đúng mục đích.
+Gradle prefers the module with real metadata, even if `flatDir` is declared first. Do not use `flatDir` to replace or patch a module with the same GAV already present in a Maven repository; intentionally publish updated artifacts/metadata or use a proper resolution/substitution mechanism.
 
-### 4.2. Khi nào vẫn tạm dùng?
+### 4.2. When Is Temporary Use Acceptable?
 
-Có thể chấp nhận rất hạn chế khi vendor chỉ cung cấp một JAR offline hoặc giữ legacy binary trong giai đoạn chuyển đổi. Cần ghi nguồn gốc, checksum, license, owner, artifact bytes, danh sách dependency cần thêm, runtime tests và kế hoạch thay thế. Đây là **ngoại lệ được quản trị**, không phải cách mặc định cho project mới.
+It can be tolerated very sparingly when a vendor supplies only an offline JAR or while retaining legacy binaries during a transition. Document provenance, checksum, license, owner, artifact bytes, required dependencies, runtime tests, and a replacement plan. This is a **governed exception**, never a default pattern for new projects.
 
-## 5. `files(...)` và `fileTree(...)` không có metadata module
+## 5. `files(...)` and `fileTree(...)` Have No Module Metadata
 
 ```kotlin
 plugins { java }
@@ -135,15 +135,15 @@ dependencies {
 }
 ```
 
-Không cần `repositories` để nhận những file trực tiếp này. Đổi lại:
+No `repositories` are needed to pick up these direct files. In return:
 
-- Không có module GAV hoặc POM để tự resolve transitives.
-- Thư mục `vendor-libs` có thể bị thêm/bớt JAR mà không sửa build script.
-- Gradle **không bảo đảm thứ tự duyệt `FileTree` ổn định**, ngay cả trên cùng máy; cache/task nhạy thứ tự có thể gặp sai lệch.
-- File deps **không được đưa vào published dependency descriptor** như các external modules. Consumer ngoài build không tự tải JAR được copy trong `libs` của producer.
-- Nếu file được một task khác sinh ra, phải nối producer/consumer bằng output Provider hoặc `builtBy`; chỉ khai báo file path không nhất thiết chạy task sinh file.
+- No module GAV or POM exists to resolve transitives automatically.
+- Files can be added to or removed from `vendor-libs` without editing the build script.
+- Gradle **does not guarantee stable `FileTree` traversal order**, even on the same machine; order-sensitive tasks/caches can experience inconsistencies.
+- File dependencies **are not emitted in published dependency descriptors** like external modules. Downstream consumers outside the build will not automatically fetch JARs copied into the producer's `libs`.
+- If a file is generated by another task, you must wire producer/consumer via output Providers or `builtBy`; merely pointing to a file path does not ensure the generating task runs.
 
-Ví dụ path không portable:
+Non-portable path example:
 
 ```groovy
 dependencies {
@@ -151,44 +151,44 @@ dependencies {
 }
 ```
 
-Trên Windows/CI path đó không tồn tại. Đưa JAR vào thư mục project và trỏ relative path có thể giải quyết vị trí file, **nhưng không tạo metadata hoặc bảo đảm license, integrity, transitives**.
+On Windows/CI that path does not exist. Placing the JAR inside the project directory with a relative path solves file location, **yet provides no metadata or guarantees around licensing, integrity, or transitives**.
 
-Nếu bắt buộc dùng file dependencies, danh sách cố định `files("libs/a.jar", "libs/b.jar")` minh bạch hơn wildcard. Tuy nhiên giải pháp dài hạn vẫn là module dependency có metadata.
+If file dependencies are unavoidable, an explicit list `files("libs/a.jar", "libs/b.jar")` is more transparent than a wildcard. Still, the long-term solution is module dependencies with metadata.
 
-## 6. `mavenLocal()` có metadata nhưng kém tin cậy cho CI
+## 6. `mavenLocal()` Has Metadata but Lacks CI Reliability
 
-`mavenLocal()` thường trỏ `~/.m2/repository` (vị trí thực tế có thể bị Maven settings thay đổi). Đây **khác** Gradle cache trong `GRADLE_USER_HOME`.
+`mavenLocal()` typically points to `~/.m2/repository` (actual location can be altered by Maven settings). This **differs** from Gradle's cache in `GRADLE_USER_HOME`.
 
 ```groovy
-// Chỉ để nhận diện nguy cơ, không phải mẫu production.
+// Only to recognize the risk, not a production template.
 repositories {
     mavenLocal()
     mavenCentral()
 }
 ```
 
-Ba nhóm rủi ro theo tài liệu Gradle:
+Three risk areas highlighted by Gradle documentation:
 
-1. **Kho Maven local chủ yếu là cache**, không phải release repository có hợp đồng đầy đủ; module có thể thiếu artifacts phụ, POM hoặc metadata hoàn chỉnh.
-2. **An ninh và tính đúng:** file có thể được ghi đè bởi `mvn install`/`publishToMavenLocal` hay process local khác. Hai người dùng cùng GAV có thể nhận JAR khác bytes.
-3. **Hiệu năng:** Gradle không có cơ sở giả định local artifacts bất biến, nên hạn chế/bỏ qua caching dependency bình thường cho local repositories; tra local trước remote còn tốn thêm lookup.
+1. **Maven local is primarily a cache**, not a release repository with a strict contract; modules may lack secondary artifacts, POMs, or complete metadata.
+2. **Security and correctness:** files can be overwritten by `mvn install`/`publishToMavenLocal` or other local processes. Two users with the same GAV can receive different JAR bytes.
+3. **Performance:** Gradle cannot assume local artifacts are immutable, so it limits/bypasses normal dependency caching for local repositories; probing local before remote also adds lookup overhead.
 
-Nếu có POM hợp lệ, Maven local **có thể mang dependency bắc cầu**. Điểm yếu của nó là **độ tin cậy và khả năng tái lập**, không phải mọi file trong Maven local đương nhiên không có metadata.
+If a valid POM is present, Maven local **can carry transitive dependencies**. Its weakness is **reliability and reproducibility**, not that every file in Maven local inherently lacks metadata.
 
-Sử dụng `mavenLocal()` có thể hợp lý khi một developer thử publication mới hoặc cần cầu nối tạm Maven↔Gradle. Nhưng không đưa nó thành nguồn mặc định trong CI/release, không yêu cầu người mới phải chạy một chuỗi `mvn install` bí mật trước khi build.
+Using `mavenLocal()` can make sense when a developer tests a fresh publication or needs a temporary Maven<->Gradle bridge. However, never make it a default source in CI/releases, and never require teammates to run a secret sequence of `mvn install` commands before building.
 
-`publishToMavenLocal` chỉ cài publication vào local Maven repository, **không** publish lên Nexus/Artifactory/Maven Central. `--offline` cũng không tạo ra dependency còn thiếu: nó chỉ dùng dữ liệu mà Gradle đã có thể lấy được ở chế độ offline.
+`publishToMavenLocal` installs publications only into the local Maven repository; it **does not** publish to Nexus/Artifactory/Maven Central. `--offline` also cannot materialize missing dependencies: it only uses data Gradle already can access in offline mode.
 
-## 7. Maven/Ivy repository trên filesystem khác flat directory
+## 7. Filesystem Maven/Ivy Repositories Differ from Flat Directories
 
-Một Maven local directory có cấu trúc:
+A local Maven directory has structure:
 
 ```text
 fixture-repo/
 └── com/example/api/1.0/
     ├── api-1.0.jar
     ├── api-1.0.pom
-    └── api-1.0.module  (nếu producer có Gradle metadata)
+    └── api-1.0.module  (if producer emits Gradle metadata)
 ```
 
 Kotlin DSL:
@@ -201,18 +201,18 @@ repositories {
 }
 ```
 
-Gradle có thể dùng POM/`.module` ở đó để resolve module. Nhưng **`flatDir { dirs("fixture-repo") }` không tương đương**: flatDir không đọc cấu trúc đó thành Maven module. Và nếu `libs` chỉ có JAR trần, đổi sang `maven { url = uri("libs") }` không tự tạo layout hay metadata.
+Gradle can read the POM/`.module` there to resolve modules. However, **`flatDir { dirs("fixture-repo") }` is not equivalent**: `flatDir` does not parse that layout as Maven modules. Conversely, if `libs` holds only bare JARs, changing it to `maven { url = uri("libs") }` does not magically create Maven layout or metadata.
 
-Local Maven/Ivy repositories thích hợp với fixture, prototyping và kiểm tra publisher trong một sandbox. Với production, chúng vẫn mutable, có rủi ro performance/cache và khó bảo đảm nội dung trên mọi CI runner.
+Local Maven/Ivy repositories suit fixtures, prototyping, and testing publishers inside a sandbox. For production, they remain mutable, pose performance/cache issues, and are hard to keep identical across CI runners.
 
-## 8. `metadataSources { artifact() }` và `@jar` có thể bỏ metadata
+## 8. `metadataSources { artifact() }` and `@jar` Can Bypass Metadata
 
-Khi repository kiểu Maven không có POM, một số dự án dùng fallback:
+When a Maven-style repository lacks POMs, some projects use a fallback:
 
 ```kotlin
 repositories {
     maven {
-        // URL minh họa, không phải server hoạt động.
+        // Placeholder URL, not a live server.
         url = uri("https://repo.example.invalid/legacy")
         metadataSources {
             mavenPom()
@@ -222,9 +222,9 @@ repositories {
 }
 ```
 
-`artifact()` cho phép Gradle chấp nhận artifact file và sinh metadata tối thiểu khi không tìm thấy POM. Nó **không thể biết dependency bắc cầu bị thiếu**, nên chỉ là biện pháp tương thích với repository legacy. Nếu kiểm soát publisher, hãy phát hành POM/Gradle metadata thật thay vì bật fallback rộng rãi.
+`artifact()` allows Gradle to accept an artifact file and synthesize minimal metadata when no POM is found. It **cannot infer missing transitive dependencies**, making it strictly a compatibility fallback for legacy repositories. If you control the publisher, publish real POM/Gradle metadata instead of enabling broad fallbacks.
 
-Một cách khác cũng dễ gây hiểu nhầm:
+Another easily misunderstood notation:
 
 ```kotlin
 dependencies {
@@ -232,17 +232,17 @@ dependencies {
 }
 ```
 
-`@jar` là **artifact-only notation**. Nó bỏ qua module metadata và transitive dependency resolution của module đó. Nó **không tương đương** với `implementation("com.example:api:1.0")` dù hai cách có thể tải cùng file JAR. Tránh tự thêm `@jar` với suy nghĩ “ghi đầy đủ đuôi file cho rõ”.
+`@jar` is **artifact-only notation**. It ignores module metadata and transitive dependency resolution for that module. It is **not equivalent** to `implementation("com.example:api:1.0")` even though both may download the same JAR file. Avoid adding `@jar` thinking "writing the extension explicitly is clearer".
 
-## 9. Demo Java 17 chạy được: thiếu metadata, thiếu class runtime
+## 9. Runnable Java 17 Demo: Missing Metadata, Missing Runtime Class
 
-Thực hành tạo hai JAR bằng JDK 17+ mà **không dùng Maven/Gradle publishing**:
+This exercise builds two JARs with JDK 17+ **without Maven/Gradle publishing**:
 
-- `api-1.0.jar` cung cấp method `Api.run()`.
-- Method đó gọi `Helper.message()` trong `helper-1.0.jar`.
-- Application chỉ khai báo API JAR qua flatDir. Gradle có thể compile, nhưng runtime thiếu helper.
+- `api-1.0.jar` exposes `Api.run()`.
+- That method calls `Helper.message()` in `helper-1.0.jar`.
+- The application declares only the API JAR via `flatDir`. Gradle compiles cleanly, yet runtime fails missing `Helper`.
 
-### 9.1. Cây thư mục
+### 9.1. Directory Tree
 
 ```text
 flatdir-demo/
@@ -253,7 +253,7 @@ flatdir-demo/
 │   └── manual/
 │       ├── helper/com/example/Helper.java
 │       └── api/com/example/Api.java
-├── libs/                   (được tạo sau)
+├── libs/                   (created later)
 ├── gradlew
 ├── gradlew.bat
 └── gradle/wrapper/
@@ -261,7 +261,7 @@ flatdir-demo/
     └── gradle-wrapper.properties
 ```
 
-Sử dụng Gradle Wrapper đã có; nếu tạo project mới hoàn toàn, dùng bản Gradle cài tạm để chạy `gradle wrapper` một lần rồi sử dụng Wrapper. `src/manual` **không** nằm trong source set `main` của Java plugin.
+Use an existing Gradle Wrapper; if starting from scratch, use a temporarily installed Gradle once to run `gradle wrapper` and then use the Wrapper. `src/manual` is **not** inside the Java plugin's `main` source set.
 
 `settings.gradle.kts`:
 
@@ -309,7 +309,7 @@ public final class Demo {
 }
 ```
 
-### 9.2. Tạo JAR trên Linux/macOS
+### 9.2. Creating the JARs on Linux/macOS
 
 ```bash
 mkdir -p libs build/manual/helper build/manual/api
@@ -319,7 +319,7 @@ javac -cp libs/helper-1.0.jar -d build/manual/api src/manual/api/com/example/Api
 jar --create --file libs/api-1.0.jar -C build/manual/api .
 ```
 
-Windows PowerShell (không dùng ký tự tiếp dòng):
+Windows PowerShell (without line continuation characters):
 
 ```powershell
 New-Item -ItemType Directory -Force libs, build/manual/helper, build/manual/api | Out-Null
@@ -329,9 +329,9 @@ javac -cp libs/helper-1.0.jar -d build/manual/api src/manual/api/com/example/Api
 jar --create --file libs/api-1.0.jar -C build/manual/api .
 ```
 
-Có thể kiểm tra bằng `jar --list --file libs/api-1.0.jar`. `api` không chứa `Helper.class`. File JAR không phải POM, và không có repository metadata cho Gradle biết API cần Helper.
+You can inspect with `jar --list --file libs/api-1.0.jar`. `api` does not contain `Helper.class`. A JAR file is not a POM, and there is no repository metadata telling Gradle that `api` needs `Helper`.
 
-### 9.3. `build.gradle.kts` chạy với flatDir
+### 9.3. `build.gradle.kts` Running with `flatDir`
 
 ```kotlin
 plugins {
@@ -353,25 +353,25 @@ application {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew -q compileJava
 ./gradlew -q run
 ```
 
-`compileJava` có thể thành công: `Demo.java` chỉ gọi method `Api.run()` có chữ ký trả về `String`. Nhưng ở runtime, JVM thực thi code bên trong `Api.run()` và cần `Helper.class`, nên `run` **dự kiến FAIL**. Dòng lỗi nguyên nhân gốc thường có dạng:
+`compileJava` succeeds: `Demo.java` only calls `Api.run()`, whose return signature is `String`. At runtime, however, the JVM executes the body of `Api.run()` and needs `Helper.class`, so `run` is **expected to FAIL**. The root cause lines usually look like:
 
 ```text
 java.lang.NoClassDefFoundError: com/example/Helper
 Caused by: java.lang.ClassNotFoundException: com.example.Helper
 ```
 
-Đây là **trích đoạn stack trace điển hình**, không phải toàn bộ stdout của Gradle/JDK.
+This is a **typical stack trace excerpt**, not the entire Gradle/JDK stdout.
 
-### 9.4. Sửa tạm bằng khai báo helper trực tiếp
+### 9.4. Temporary Workaround by Declaring `helper` Directly
 
-Thay block `dependencies` bằng:
+Replace the `dependencies` block with:
 
 ```kotlin
 dependencies {
@@ -380,31 +380,31 @@ dependencies {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew -q run
 ```
 
-Stdout của ứng dụng:
+Application stdout:
 
 ```text
 hello from helper
 ```
 
-Lý do `runtimeOnly` đủ là `Demo` không gọi trực tiếp Helper khi compile. Tuy nhiên, đây vẫn là **sửa thủ công**: nếu API JAR có hàng chục dependencies hoặc thay phiên bản, mọi consumer có thể phải cập nhật lại classpath. Publisher nên khai báo dependencies trong POM/Gradle metadata.
+`runtimeOnly` suffices because `Demo` does not reference `Helper` directly at compile time. Still, this is a **manual patch**: if the API JAR had dozens of dependencies or changed versions, every consumer would have to manually update its classpath. The publisher should declare dependencies in POM/Gradle metadata instead.
 
-### 9.5. Kiểm chứng graph
+### 9.5. Inspecting the Graph
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Trước khi thêm helper, graph chỉ có `com.example:api:1.0`. Sau khi thêm `runtimeOnly`, helper xuất hiện như **dependency trực tiếp**, không phải transitive dependency Gradle suy ra từ API metadata. Trên Windows dùng `.\gradlew.bat` thay `./gradlew`.
+Before adding `helper`, the graph lists only `com.example:api:1.0`. After adding `runtimeOnly`, `helper` appears as a **direct dependency**, not a transitive dependency inferred from `api` metadata. On Windows, use `.\gradlew.bat` instead of `./gradlew`.
 
-## 10. Cách chuẩn: Maven/Ivy publication có metadata
+## 10. The Standard Approach: Maven/Ivy Publication with Metadata
 
-Một Maven repository được publish đầy đủ có thể có cấu trúc:
+A properly published Maven repository can have the structure:
 
 ```text
 repo/com/example/api/1.0/api-1.0.jar
@@ -414,7 +414,7 @@ repo/com/example/helper/1.0/helper-1.0.jar
 repo/com/example/helper/1.0/helper-1.0.pom
 ```
 
-POM của API có thể mô tả helper:
+The API's POM describes `helper`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -433,9 +433,9 @@ POM của API có thể mô tả helper:
 </project>
 ```
 
-Đây là **mẫu POM minh họa**. Cần publish cả artifacts và metadata theo layout đúng, không chỉ tạo một XML nằm cạnh JAR trần.
+This is an **illustrative POM template**. Both artifacts and metadata must be published according to the proper layout, not by hand-crafting a lone XML file next to a bare JAR.
 
-Ví dụ producer dùng Groovy DSL, `java-library` và `maven-publish` (cần module helper và repository thật; **không phải project độc lập chạy ngay**):
+Producer example using Groovy DSL, `java-library`, and `maven-publish` (requires the `helper` module and a real repository; **not an immediately runnable standalone project**):
 
 ```groovy
 plugins {
@@ -465,9 +465,9 @@ publishing {
 }
 ```
 
-Publisher nên có chính sách credentials từ secret store, quyền publish và immutable versions. Consumer ở repository khác chỉ khai báo `implementation("com.example:api:1.0")` qua repository tin cậy, Gradle có thể dùng metadata để lấy helper đúng scope.
+The publisher should enforce credential policies from a secret store, publish permissions, and immutable versions. Consumers in other repositories declare only `implementation("com.example:api:1.0")` against a trusted repository, and Gradle uses the metadata to pull `helper` in the right scope.
 
-Nếu cả API và helper là source thuộc **cùng multi-project build**, ưu tiên:
+If both API and helper sources live in **the same multi-project build**, prefer:
 
 ```kotlin
 dependencies {
@@ -475,15 +475,15 @@ dependencies {
 }
 ```
 
-Điều kiện là `settings.gradle.kts` đã `include(":helper")` và producer cung cấp variants phù hợp. Khi hai source repositories cần phối hợp, xem composite build và dependency substitution; tránh bắt mọi developer cài artifact thủ công vào Maven local.
+Provided `settings.gradle.kts` includes `include(":helper")` and the producer exposes appropriate variants. When two source repositories must collaborate, consider composite builds and dependency substitution instead of forcing every developer to install artifacts manually into Maven local.
 
-## 11. Repository order, origin và dependency confusion
+## 11. Repository Order, Origin, and Dependency Confusion
 
-Gradle thường tra các repositories theo thứ tự khai báo; khi tìm metadata của một module trong repository cụ thể, Gradle cố lấy artifacts của module **từ cùng repository**, không tùy tiện ghép POM ở A với JAR ở B. Riêng `flatDir` có metadata tạm và không ưu tiên hơn metadata thật.
+Gradle typically inspects repositories in declared order; once it finds a module's metadata in a given repository, Gradle attempts to fetch the module's artifacts **from that same repository**, rather than arbitrarily pairing a POM from A with a JAR from B. `flatDir`, specifically, synthesizes ad-hoc metadata and does not take precedence over real metadata.
 
-Một local repository trước remote repository có thể **shadow** module cùng GAV. Người A vừa cài `com.example:api:1.0` lên Maven local có bytes mới; CI không có nó và tải bytes khác. Đây là lỗi reproducibility ngay cả khi metadata local đầy đủ.
+A local repository placed before a remote repository can **shadow** a module sharing the same GAV. Developer A installs `com.example:api:1.0` into Maven local with modified bytes; CI lacks it and downloads different bytes. That is a reproducibility failure even when local metadata is complete.
 
-**Dependency confusion** xuất hiện khi tọa độ nội bộ có thể bị tìm ở public repository và một attacker phát hành package trùng tên. Repository content filtering giúp giới hạn nhóm private. Ví dụ:
+**Dependency confusion** occurs when internal coordinates can be queried on a public repository and an attacker publishes a package with matching coordinates. Repository content filtering restricts private namespaces. Example:
 
 ```kotlin
 repositories {
@@ -501,11 +501,11 @@ repositories {
 }
 ```
 
-Đây là **policy minh họa** với địa chỉ placeholder, không chạy được nếu chưa có repository/credentials thật. Khi project tập trung repository declarations trong settings, áp dụng policy tại đúng scope. Đừng đưa token trực tiếp vào build script.
+This is an **illustrative policy** with a placeholder URL and will not run without a real repository and credentials. When a project centralizes repository declarations in settings, apply the policy in the proper scope. Never put tokens directly into build scripts.
 
-## 12. Rủi ro khi publish library có file dependency
+## 12. Risk When Publishing a Library That Has a File Dependency
 
-Giả sử producer khai báo:
+Suppose a producer declares:
 
 ```kotlin
 dependencies {
@@ -513,27 +513,27 @@ dependencies {
 }
 ```
 
-Trong build hiện tại, file JAR có thể là classpath input hợp lệ. Tuy nhiên, khi publish `com.example:my-lib:2.0`, file dependency **không được biểu diễn trong published dependency descriptor** giống một external module GAV. Consumer ngoài repository build không tự lấy được `vendor.jar`; test trong monorepo pass nhưng downstream runtime có thể lỗi.
+Inside the current build, the JAR file may be a valid classpath input. However, when publishing `com.example:my-lib:2.0`, the file dependency **is not represented in the published dependency descriptor** like an external module GAV. Consumers outside the producer build will not automatically receive `vendor.jar`; tests inside the monorepo pass while downstream runtimes fail.
 
-Cách nghiệm thu: publish ra **repository test có metadata**, tạo **consumer project tách biệt**, chỉ khai báo GAV của library, rồi chạy compile/test/runtime mà không copy `libs/`. Nếu consumer thiếu class, sửa publication/dependency modeling, không yêu cầu người dùng tự chép file.
+Verification method: publish to a **test repository with metadata**, create a **separate consumer project**, declare only the library's GAV, and run compile/test/runtime without copying `libs/`. If the consumer misses classes, fix the publication/dependency modeling rather than telling users to copy files manually.
 
-Đưa binary vào fat JAR/shadow JAR cũng không phải lời giải tự động; phải xem xét license, duplicate classes, resource merging, security scanning và cách cập nhật thư viện.
+Bundling binaries into a fat JAR/shadow JAR is not an automatic silver bullet either; you must evaluate licensing, duplicate classes, resource merging, security scanning, and library upgrade paths.
 
-## 13. Lộ trình chuyển khỏi local JAR
+## 13. Migration Paths Away from Local JARs
 
-**Trường hợp A — source cùng build:** thay `flatDir { dirs("../lib/build/libs") }` bằng `implementation(project(":lib"))` khi `:lib` là project đã include và có plugin phù hợp. Gradle tự kết nối task/artifact dependencies.
+**Case A — Source in the same build:** replace `flatDir { dirs("../lib/build/libs") }` with `implementation(project(":lib"))` when `:lib` is an included project with appropriate plugins. Gradle wires task/artifact dependencies automatically.
 
-**Trường hợp B — source ở nhiều repositories:** cân nhắc composite build `includeBuild` và dependency substitution, với path/checkout được CI cung cấp rõ ràng. Không dựa vào thư mục `../my-local-lib` chỉ có trên laptop.
+**Case B — Source across multiple repositories:** consider composite builds (`includeBuild`) and dependency substitution, with paths/checkouts explicitly provisioned by CI. Never rely on a `../my-local-lib` folder that only exists on a laptop.
 
-**Trường hợp C — binary do nhóm nội bộ phát hành:** publish Maven/Ivy artifacts + POM/`.module` từ producer qua repository nội bộ có permission, version policy, checksum và release workflow. Consumer dùng `group:name:version`, không đọc file trực tiếp.
+**Case C — Binaries released by an internal team:** publish Maven/Ivy artifacts + POM/`.module` from the producer to an internal repository with permissions, version policy, checksums, and release workflows. Consumers use `group:name:version` rather than reading raw files.
 
-**Trường hợp D — vendor chỉ cấp JAR:** nếu được phép, tạo publication nội bộ với metadata được xác minh; khai báo transitive dependencies đúng. Trong thời gian chuyển tiếp ghi checksum, license, provenance, owner, ngoại lệ và test runtime. Không mạo danh tọa độ publisher.
+**Case D — Vendor provides only a JAR:** if permitted, create an internal publication with verified metadata and declare transitive dependencies accurately. During transition, record checksums, license, provenance, owner, exception approval, and runtime tests. Never spoof the publisher's coordinates.
 
-**Trường hợp E — đang dùng `mavenLocal()` cho vòng dev:** chỉ bật trong local diagnostics khi cần, không cho CI/release lệ thuộc. Dùng staging repository hoặc source dependency thay thế.
+**Case E — Currently using `mavenLocal()` for dev loops:** enable only during local diagnostics when needed; never let CI/releases depend on it. Use a staging repository or source dependency instead.
 
-## 14. Kiểm chứng bằng Gradle CLI
+## 14. Verification with the Gradle CLI
 
-Giả định project có Java plugin:
+Assuming the project applies the Java plugin:
 
 ```bash
 ./gradlew --version
@@ -544,84 +544,84 @@ Giả định project có Java plugin:
 ./gradlew dependencies --configuration runtimeClasspath --info
 ```
 
-- `dependencies` hiển thị graph; không tự chứng minh artifact bytes/provenance.
-- `dependencyInsight` cho biết selection/version của một module có GAV; `files(...)` thuần không có cùng metadata để truy vấn.
-- `runtimeClasspath` giúp tìm thiếu class chỉ xuất hiện lúc chạy; `compileClasspath` có thể vẫn đủ để build.
-- `--stacktrace` chỉ ra nguyên nhân gốc của task run fail.
-- `--info` có thể cho thêm resolution logs nhưng không bảo đảm đầy đủ mọi artifact origin.
-- `--refresh-dependencies` kiểm tra lại metadata theo chính sách, **không sinh POM bị thiếu**.
-- `--offline` dùng dữ liệu sẵn có, **không chứng minh** runner mới sẽ tải thành công từ repository.
+- `dependencies` displays the graph; it does not prove artifact bytes or provenance.
+- `dependencyInsight` reports selection/version for a module with GAV; bare `files(...)` lacks equivalent metadata to inspect.
+- `runtimeClasspath` helps catch missing classes that surface only at runtime; `compileClasspath` alone may still compile.
+- `--stacktrace` pinpoints the root cause of a failed `run` task.
+- `--info` can surface additional resolution logs, though it does not guarantee every artifact origin is shown.
+- `--refresh-dependencies` re-checks metadata per policy; **it does not generate missing POMs**.
+- `--offline` uses cached data; **it does not prove** a fresh runner can download from repositories.
 
-Trong PowerShell thay `./gradlew` bằng `.\gradlew.bat`. Để kiểm tra reproducibility, clone project trong một runner sạch không cài JAR vào Maven local bằng tay. Chạy compile **và** runtime/integration tests; xác minh transitive graph, artifact checksum, repository origin và publication metadata. Đừng xóa cache của người dùng khác để mô phỏng CI.
+In PowerShell, replace `./gradlew` with `.\gradlew.bat`. To verify reproducibility, clone the project on a clean runner without manually installing JARs into Maven local. Run compile **and** runtime/integration tests; verify the transitive graph, artifact checksums, repository origins, and publication metadata. Never wipe another user's cache to simulate CI.
 
-## 15. Bảo mật và hiệu năng
+## 15. Security and Performance
 
-Các rủi ro khác khi dùng JAR trần hoặc local repositories:
+Additional risks of bare JARs or local repositories:
 
-- **Provenance:** không biết chính xác artifact do ai publish, từ đâu, có license gì; tên file có thể bị giả mạo.
-- **Integrity:** cùng tên `lib-1.0.jar` có thể bị thay bytes tại local/shared folder; cần checksum/signature và audit.
-- **Class shadowing:** `fileTree` và nhiều JAR có duplicate classes có thể tạo kết quả phụ thuộc classpath order.
-- **Transitive vulnerabilities:** thiếu graph khiến scanners/lockfiles không thấy hết modules thực sự được gọi hoặc đóng gói.
-- **Security confusion:** private groups được hỏi ở public repo khi content filter sai.
-- **Cache:** local artifacts mutable làm Gradle hạn chế caching dependency; remote repo có chính sách immutable thuận lợi hơn.
-- **Reproducibility:** một developer có Maven local JAR mà CI không có; build pass/fail theo máy.
-- **Publication:** consumer không nhận được file dependency nếu nó không được mô tả thành module dependency.
+- **Provenance:** unclear who published the artifact, from where, and under what license; filenames can be spoofed.
+- **Integrity:** bytes inside `lib-1.0.jar` in a local/shared folder can be altered silently; checksums/signatures and auditing are needed.
+- **Class shadowing:** `fileTree` and multiple JARs with duplicate classes can yield classpath-order-dependent behavior.
+- **Transitive vulnerabilities:** missing graphs hide actually invoked or bundled modules from scanners and lockfiles.
+- **Security confusion:** private groups queried on public repos when content filters are wrong.
+- **Caching:** mutable local artifacts force Gradle to restrict dependency caching; immutable remote repos cache much better.
+- **Reproducibility:** one developer has a Maven local JAR that CI lacks; builds pass/fail depending on the machine.
+- **Publication:** consumers never receive file dependencies if they are not modeled as module dependencies.
 
-Biện pháp nên kết hợp: trusted repositories, `exclusiveContent`/group filters, immutable releases, dependency locking, dependency verification, SBOM/license scanning, runtime tests và clean CI. **Không công cụ nào tự đoán chính xác dependencies bị thiếu từ một JAR không metadata.**
+Controls to combine: trusted repositories, `exclusiveContent`/group filters, immutable releases, dependency locking, dependency verification, SBOM/license scanning, runtime tests, and clean CI. **No tool can reliably guess missing dependencies from a metadata-free JAR.**
 
-## 16. Lỗi phổ biến và phương án xử lý
+## 16. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách khắc phục |
+| Symptom | Possible Cause | Remedy |
 | --- | --- | --- |
-| `NoClassDefFoundError` khi chạy JAR local | Transitive dependency không được khai báo | Tra tài liệu vendor, khai báo đúng và publish metadata |
-| Compile pass, `run` fail | Runtime cần helper khác mà compile không cần | Xem `runtimeClasspath`, thử runtime/integration tests |
-| FlatDir đứng trước nhưng artifact remote được chọn | Metadata thật được ưu tiên hơn metadata flatDir | Không override bằng flatDir; sửa repository/publisher |
-| `Could not find g:n:v` dù có file trong `libs` | Sai tên file/version hoặc folder | Kiểm tra chính xác tên artifact/`dirs` và GAV |
-| Local pass, CI không thấy dependency | Chỉ có JAR ở Maven local/laptop | Publish repository nội bộ hoặc dùng source dependency |
-| Cùng GAV nhưng binary khác | Maven local bị overwrite | Dùng immutable releases và integrity checks |
-| `fileTree` có thêm JAR không mong muốn | Wildcard lấy toàn folder | Chỉ định files rõ hoặc external GAV |
-| Bật `artifact()` nhưng thiếu helper | Fallback không tạo metadata bắc cầu | Sửa POM/`.module` hoặc metadata rule có căn cứ |
-| Dùng `@jar` rồi runtime thiếu library | Artifact-only bỏ qua module metadata | Dùng GAV thường |
-| `maven { url = uri("libs") }` vẫn không tìm được | Flat folder không theo Maven layout | Publish đúng cấu trúc Maven + POM |
-| Publication thiếu JAR vendor ở downstream | File dependency không được publish như GAV | Publish vendor dependency có metadata, test consumer ngoài build |
-| Internal dependency resolve từ public repo | Thiếu content filter | Dùng `exclusiveContent`/group allowlist |
-| Build quá chậm khi tra Maven local | Local repo mutable và caching bị hạn chế | Không dùng Maven local mặc định trong CI/release |
-| IDE compile được nhưng CLI fail | IDE có classpath riêng | Dùng Wrapper và clean CLI/CI test |
-| `No matching variant` | Metadata/attributes producer không phù hợp | Sửa publication/variant configuration |
-| Máy khác không build offline | Cache chưa có distribution/dependency | Chuẩn hóa repository/network, không dựa vào cache riêng |
+| `NoClassDefFoundError` running a local JAR | Undeclared transitive dependency | Check vendor docs, declare properly, and publish metadata |
+| Compile passes, `run` fails | Runtime needs another helper not needed at compile time | Inspect `runtimeClasspath`, add runtime/integration tests |
+| `flatDir` is first, yet remote artifact is picked | Real metadata takes precedence over `flatDir` metadata | Do not override with `flatDir`; fix repository/publisher |
+| `Could not find g:n:v` despite file in `libs` | Wrong filename/version or folder | Verify exact artifact name/`dirs` and GAV |
+| Local passes, CI missing dependency | JAR exists only in Maven local/laptop | Publish to internal repository or use source dependency |
+| Same GAV, different binary | Maven local was overwritten | Use immutable releases and integrity checks |
+| `fileTree` pulls in unwanted JARs | Wildcard scans whole folder | Specify explicit files or external GAVs |
+| Enabled `artifact()`, yet helper is missing | Fallback does not invent transitive metadata | Fix POM/`.module` or justified metadata rule |
+| Used `@jar` and runtime misses libraries | Artifact-only notation skips module metadata | Use normal GAV coordinates |
+| `maven { url = uri("libs") }` still fails to find | Flat folder lacks Maven layout | Publish with proper Maven layout + POM |
+| Publication missing vendor JAR downstream | File dependencies are not published as GAVs | Publish vendor dependency with metadata; test external consumer |
+| Internal dependency resolved from public repo | Missing content filter | Use `exclusiveContent`/group allowlist |
+| Build too slow probing Maven local | Mutable local repo limits caching | Disable Maven local by default in CI/releases |
+| IDE compiles while CLI fails | IDE has its own classpath | Use the Wrapper and test via clean CLI/CI |
+| `No matching variant` | Producer metadata/attributes mismatch | Fix publication/variant configuration |
+| Another machine fails to build offline | Cache lacks distribution/dependencies | Standardize repos/network; do not rely on private caches |
 
-## 17. Checklist trước khi commit
+## 17. Pre-Commit Checklist
 
-- [ ] Đã xác nhận artifact origin, owner, license, checksum, GAV và version policy.
-- [ ] Không dùng `mavenLocal()` làm nguồn mặc định cho CI/release.
-- [ ] Không dùng `flatDir` để override một module có metadata thật.
-- [ ] Không dùng wildcard `fileTree` không kiểm soát cho classpath production.
-- [ ] Không hardcode path của một user hoặc folder ngoài checkout.
-- [ ] Biết những dependencies bắc cầu của JAR legacy, đã có runtime tests.
-- [ ] Không coi `metadataSources { artifact() }`/`@jar` là giải pháp tạo metadata.
-- [ ] Repositories và content filters đã bảo vệ internal groups.
-- [ ] Có Gradle Wrapper, remote/staging repository phù hợp, immutable releases và verification.
-- [ ] Publication có POM/Gradle Module Metadata đúng và consumer riêng có thể resolve.
-- [ ] Đã thử trên CI runner sạch không cần copy JAR thủ công.
-- [ ] Có kế hoạch migration nếu vẫn giữ local JAR.
+- [ ] Verified artifact origin, owner, license, checksum, GAV, and version policy.
+- [ ] Not using `mavenLocal()` as a default source for CI/releases.
+- [ ] Not using `flatDir` to override any module with real metadata.
+- [ ] Not using uncontrolled `fileTree` wildcards for production classpaths.
+- [ ] Not hardcoding any user-specific paths or folders outside the checkout.
+- [ ] Transitive dependencies of legacy JARs are known and covered by runtime tests.
+- [ ] Not treating `metadataSources { artifact() }` / `@jar` as a metadata-generation fix.
+- [ ] Repositories and content filters protect internal groups.
+- [ ] Gradle Wrapper, proper remote/staging repositories, immutable releases, and verification are in place.
+- [ ] Publications include valid POM/Gradle Module Metadata and can be resolved by a separate consumer.
+- [ ] Tested on a clean CI runner without manual JAR copying.
+- [ ] Migration plan documented if any local JAR remains temporarily.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **`flatDir`** tìm artifact file, sinh metadata tạm, **không đọc POM/Ivy** và không tự biết transitives.
-- **`mavenLocal()`** có thể chứa metadata, nhưng như cache cục bộ có thể thiếu/ghi đè và không tái lập giữa các máy.
-- **Local Maven/Ivy repo** có thể có POM/`.module` thật; vẫn cần đúng layout và policy, khác flat directory.
-- **`files(...)`/`fileTree(...)`** không có module metadata; file dependencies không được publish ra ngoài như GAV bình thường.
-- **`artifact()`/`@jar`** không sửa được metadata/transitives thiếu.
-- **Metadata thật được ưu tiên hơn flatDir** trong Gradle.
-- **Thay thế chuẩn:** project/composite dependency khi có source hoặc publish binary + metadata lên repository tin cậy khi phân phối thư viện.
+- **`flatDir`** finds artifact files, synthesizes ad-hoc metadata, **does not read POM/Ivy**, and cannot discover transitives automatically.
+- **`mavenLocal()`** can contain metadata, yet as a local cache can become incomplete/overwritten and is non-reproducible across machines.
+- **Local Maven/Ivy repos** can hold real POM/`.module` metadata; they still require proper layout and policies, unlike a flat directory.
+- **`files(...)`/`fileTree(...)`** lack module metadata; file dependencies are not published outward like regular GAVs.
+- **`artifact()`/`@jar`** do not fix missing metadata or transitives.
+- **Real metadata takes precedence over `flatDir`** in Gradle.
+- **Standard alternatives:** project/composite dependencies when source is available, or publishing binaries + metadata to a trusted repository when distributing libraries.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Repository Types](https://docs.gradle.org/current/userguide/supported_repository_types.html): flatDir, mavenLocal, local Maven/Ivy.
-- [Gradle — Declaring Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html): file dependencies và những giới hạn khi publish.
+- [Gradle — Repository Types](https://docs.gradle.org/current/userguide/supported_repository_types.html): `flatDir`, `mavenLocal`, local Maven/Ivy.
+- [Gradle — Declaring Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html): file dependencies and publishing limitations.
 - [Gradle — Supported Metadata Formats](https://docs.gradle.org/current/userguide/supported_metadata_formats.html): POM, Ivy, Gradle Module Metadata, artifact fallback.
-- [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): repository order, nguồn dependency.
-- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): content filtering và dependency confusion.
+- [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): repository order, dependency sources.
+- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): content filtering and dependency confusion.
 - [Gradle — Resolving Specific Artifacts](https://docs.gradle.org/current/userguide/resolving_specific_artifacts.html): artifact-only notation.
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html), [Maven Publish](https://docs.gradle.org/current/userguide/publishing_maven.html): cách thay binary local.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html), [Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): kiểm soát versions và integrity.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html), [Maven Publish](https://docs.gradle.org/current/userguide/publishing_maven.html): replacing local binaries.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html), [Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): controlling versions and integrity.

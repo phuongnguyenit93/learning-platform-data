@@ -1,52 +1,52 @@
-# Quản lý trạng thái nghiệp vụ và trạng thái phiên làm việc trong Microservices
+# Managing Business State and Session State in Microservices
 
-## 1. Vì sao cần phân biệt hai loại trạng thái?
+## 1. Why Must These Two Kinds of State Be Distinguished?
 
-Một khách hàng mở website thương mại điện tử, đăng nhập, thêm sản phẩm vào giỏ, đặt đơn, thanh toán và quay lại sau vài ngày để xem đơn đã giao chưa. Hệ thống phải nhớ nhiều thông tin, nhưng **không phải thông tin nào cũng có cùng ý nghĩa, thời hạn sống hoặc nguồn sở hữu**.
+A customer opens an e-commerce website, signs in, adds items to a cart, places an order, pays, and returns a few days later to check whether the order has been delivered. The system must remember a great deal of information, yet **not every piece of information has the same meaning, lifespan, or ownership source**.
 
-Chẳng hạn:
+For instance:
 
-- Đơn **ORD-1001 đã được thanh toán** là sự thật nghiệp vụ quan trọng. Nó phải còn đúng khi khách đóng trình duyệt, hết phiên đăng nhập, ứng dụng restart hoặc một instance bị thay thế.
-- Khách **đang đăng nhập trong trình duyệt này** là trạng thái của phiên làm việc/xác thực. Nó có thể hết hạn, bị thu hồi hoặc thay đổi độc lập với tình trạng đơn hàng.
-- Người dùng **đang nhập địa chỉ vào biểu mẫu nhưng chưa bấm lưu** có thể chỉ là trạng thái giao diện tạm thời.
-- Một instance đang xử lý request có **biến local, thread và cache trong RAM**. Những dữ liệu này có thể mất khi process kết thúc và không tự được chia sẻ cho instance khác.
+- **Order `ORD-1001` has been paid** is an important business fact. It must remain true even when the customer closes the browser, their login session expires, the application restarts, or an instance is replaced.
+- **The customer is currently logged in on this browser** is session/authentication state. It can expire, be revoked, or change independently of the order's status.
+- **The user is typing an address into a form without clicking Save** may only be temporary UI state.
+- **An instance handling a request holds local variables, threads, and an in-RAM cache**. This data can be lost when the process terminates and is not automatically shared with other instances.
 
-Nếu trộn các trạng thái đó, hệ thống dễ gặp những lỗi: đơn hàng biến mất khi logout, request vào replica khác không thấy session, callback thanh toán đến sau khi session hết hạn không được xử lý, hoặc retry tạo hai đơn và thu tiền hai lần.
+Mixing these states leads to bugs: orders disappearing on logout, requests hitting another replica failing to find the session, payment callbacks arriving after session expiry failing to process, or retries creating two orders and charging twice.
 
-Bài học này tập trung vào **thiết kế dịch vụ**: phân loại trạng thái, chọn nơi lưu đúng, bảo vệ tính nhất quán, vận hành nhiều instance và xử lý các tình huống lỗi trong kiến trúc phân tán.
+This lesson focuses on **service design**: classifying state, choosing the right storage, protecting consistency, operating multiple instances, and handling failure scenarios in distributed architectures.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **business state**, **session state**, **request/UI state** và **runtime state**.
-2. Chọn nơi lưu trạng thái theo yêu cầu về tính bền vững, bảo mật, hiệu lực và trách nhiệm sở hữu.
-3. Thiết kế ứng dụng có nhiều instance mà không phụ thuộc session hay dữ liệu nghiệp vụ trong RAM của một process.
-4. Mô hình hóa vòng đời đơn hàng bằng các trạng thái và chuyển trạng thái hợp lệ.
-5. Hiểu idempotency, optimistic locking, transactional outbox và eventual consistency trong cập nhật nghiệp vụ.
-6. So sánh server-side session, token-based authentication và session affinity.
-7. Phân tích tác động của timeout, logout, restart, retry, nhiều thiết bị và nhiều tab trình duyệt.
+1. Distinguish **business state**, **session state**, **request/UI state**, and **runtime state**.
+2. Choose state storage according to durability, security, validity, and ownership requirements.
+3. Design multi-instance applications without relying on sessions or business data stored in a single process's RAM.
+4. Model an order lifecycle using valid states and state transitions.
+5. Understand idempotency, optimistic locking, transactional outbox, and eventual consistency in business state updates.
+6. Compare server-side sessions, token-based authentication, and session affinity.
+7. Analyze the effects of timeouts, logouts, restarts, retries, multiple devices, and multiple browser tabs.
 
-## 2. Bốn lớp trạng thái thường gặp
+## 2. Four Common Classes of State
 
-Không chỉ có hai loại. Khi thiết kế một API, hãy phân biệt ít nhất bốn lớp sau.
+There are more than just two types. When designing an API, distinguish at least these four classes.
 
-| Loại | Câu hỏi đại diện | Ví dụ | Nguồn sở hữu thường gặp | Thời gian tồn tại |
+| Type | Representative Question | Examples | Typical Source of Ownership | Lifespan |
 | --- | --- | --- | --- | --- |
-| **Trạng thái nghiệp vụ** (business/domain state) | Nghiệp vụ đã xảy ra điều gì và còn nghĩa vụ gì? | Order=PAID, reservation đã giữ, refund đang chờ | Bounded Context sở hữu nghiệp vụ | Theo vòng đời nghiệp vụ, quy định lưu trữ/audit |
-| **Trạng thái phiên** (session/authentication state) | Yêu cầu hiện tại thuộc phiên nào, đã xác thực chưa? | sessionId, đăng nhập, thiết bị được tin cậy | Identity/Auth hoặc thành phần quản lý session | Thường ngắn hạn, có TTL hoặc cơ chế thu hồi |
-| **Trạng thái giao diện/yêu cầu** (UI/request state) | Người dùng đang nhập gì, request đang thực hiện đến đâu? | Ô tìm kiếm, form chưa lưu, request context | Browser/client hoặc request handler | Từ vài mili giây đến hết tương tác, trừ khi chủ động lưu |
-| **Trạng thái runtime** (instance/process state) | Bản chạy ứng dụng đang có tài nguyên gì? | Heap, thread pool, connection pool, local cache | Một instance cụ thể | Theo vòng đời process/container |
+| **Business/domain state** | What has happened in the business, and what obligations remain? | `Order=PAID`, stock reservation held, refund pending | Bounded Context owning the business capability | Follows business lifecycle and retention/audit policies |
+| **Session/authentication state** | Which session does this request belong to, and is it authenticated? | `sessionId`, login status, trusted device | Identity/Auth or session management component | Typically short-lived, with TTL or revocation mechanisms |
+| **UI/request state** | What is the user typing, and where is the request in flight? | Search input, unsaved form, request context | Browser/client or request handler | Milliseconds to end of interaction, unless explicitly saved |
+| **Runtime state** | What resources does this running application instance hold? | Heap, thread pool, connection pool, local cache | A specific instance | Follows the process/container lifecycle |
 
-**Nguyên tắc phân biệt:** phân loại dựa vào **ý nghĩa và hợp đồng tồn tại**, không dựa duy nhất vào kiểu dữ liệu hay công nghệ lưu. Một chuỗi JSON trong Redis có thể là session; một chuỗi khác là snapshot nghiệp vụ. Cùng một storage không làm hai đối tượng có cùng trách nhiệm.
+**Classification rule:** classify by **meaning and persistence contract**, not solely by data type or storage technology. One JSON string in Redis might be a session; another might be a business snapshot. Sharing a storage engine does not give two objects the same responsibility.
 
-Đôi khi một thực thể thay đổi loại theo thiết kế. Ví dụ giỏ hàng ban đầu có thể là dữ liệu tạm trong trình duyệt; khi doanh nghiệp cam kết lưu giỏ xuyên thiết bị và gửi nhắc mua hàng, giỏ trở thành một khả năng nghiệp vụ có nguồn sở hữu và chính sách lưu trữ cụ thể.
+Sometimes an entity changes class by design. For example, a shopping cart may start as temporary browser data; once the business commits to preserving carts across devices and sending reminders, the cart becomes a business capability with a defined owner and storage policy.
 
-## 3. Trạng thái nghiệp vụ: dữ liệu thể hiện sự thật và nghĩa vụ
+## 3. Business State: Data Expressing Facts and Obligations
 
-**Trạng thái nghiệp vụ** mô tả tình hình hiện tại của một đối tượng hoặc quy trình theo các quy tắc domain. Nó quyết định hành vi tiếp theo được phép xảy ra.
+**Business state** describes the current condition of an object or process according to domain rules. It dictates which subsequent behaviors are permitted.
 
-Ví dụ với Order:
+Example for `Order`:
 
 ~~~text
 PENDING → STOCK_RESERVED → PAID → FULFILLING → DELIVERED
@@ -55,11 +55,11 @@ PENDING → STOCK_RESERVED → PAID → FULFILLING → DELIVERED
 REJECTED       CANCELLED   COMPENSATING
 ~~~
 
-Sơ đồ là một mô hình minh họa, không có nghĩa mọi hệ thống đều phải dùng những enum này. Một hệ thống có thể hỗ trợ trả hàng, thanh toán nhiều lần, giao một phần hoặc hủy sau khi đã đóng gói. Những trường hợp đó cần trạng thái và bất biến phù hợp.
+This diagram is illustrative and does not mean every system must use these exact enums. A system might support returns, partial payments, split deliveries, or cancellation after packing. Those scenarios require corresponding states and invariants.
 
-### 3.1. Trạng thái đi kèm bất biến nghiệp vụ
+### 3.1. State Comes with Business Invariants
 
-Giả sử Order có các trường:
+Suppose `Order` has these fields:
 
 ~~~json
 {
@@ -73,19 +73,19 @@ Giả sử Order có các trường:
 }
 ~~~
 
-Một số bất biến mẫu:
+Sample invariants:
 
-- Đơn chưa có xác nhận thanh toán hợp lệ không được chuyển tùy tiện sang PAID.
-- Một callback giao hàng không được đưa đơn từ DELIVERED quay ngược về FULFILLING.
-- Hủy đơn có thể phải chịu giới hạn nếu hàng đã được bàn giao cho đơn vị vận chuyển.
-- Hai request thanh toán cho cùng một nghĩa vụ không được tạo hai khoản thu ngoài ý muốn.
-- Giá đã chốt của đơn không tự biến đổi chỉ vì bảng giá sản phẩm thay đổi sau đó.
+- An order without valid payment confirmation must not arbitrarily transition to `PAID`.
+- A delivery callback must not move an order backward from `DELIVERED` to `FULFILLING`.
+- Cancellation may face restrictions once goods have been handed to the carrier.
+- Two payment requests for the same obligation must not produce two unintended charges.
+- A locked-in order price must not change retroactively just because the product catalog price changes later.
 
-Các bất biến phải được thực thi ở nơi **sở hữu mô hình nghiệp vụ**, không phụ thuộc vào trạng thái đăng nhập hoặc giao diện của khách tại thời điểm callback đến.
+Invariants must be enforced by the **owner of the business model**, regardless of the customer's login or UI state when a callback arrives.
 
-### 3.2. Trạng thái và lịch sử không giống nhau
+### 3.2. State and History Are Not the Same
 
-Trường status=PAID cho biết **tình trạng hiện tại**. Để giải thích tại sao và lúc nào trở thành PAID, hệ thống có thể cần lịch sử thay đổi:
+`status=PAID` reports the **current condition**. To explain why and when it became `PAID`, the system may need change history:
 
 ~~~text
 10:00:00 OrderPlaced(orderId=ORD-1001)
@@ -94,66 +94,66 @@ Trường status=PAID cho biết **tình trạng hiện tại**. Để giải th
 10:00:04 OrderStatusChanged(PENDING/RESERVED -> PAID)
 ~~~
 
-Lịch sử có thể được lưu dưới dạng audit records, domain events hoặc event log theo yêu cầu. **Không mặc định** rằng hễ sử dụng sự kiện thì đã áp dụng Event Sourcing. Với kiểu lưu state hiện tại, database lưu entity và một bảng audit riêng cũng có thể đáp ứng nhu cầu truy vết. Event Sourcing là lựa chọn sâu hơn, khi chuỗi event được thiết kế làm nguồn để dựng lại trạng thái.
+History can be stored as audit records, domain events, or an event log as needed. **Do not assume** that using events implies Event Sourcing. With current-state storage, a database storing the entity plus a separate audit table can satisfy traceability needs. Event Sourcing is a deeper architectural choice where the event stream itself serves as the source from which state is reconstructed.
 
-### 3.3. Nguồn sự thật thuộc về Bounded Context
+### 3.3. The Source of Truth Belongs to the Bounded Context
 
-Trong hệ thống tách dịch vụ:
+In a service-oriented system:
 
-- Ordering sở hữu trạng thái đơn và điều kiện chuyển trạng thái của đơn.
-- Inventory sở hữu tồn kho và reservation.
-- Payments sở hữu payment attempt, charge, refund và đối soát.
-- Shipping sở hữu shipment và tình trạng vận chuyển.
-- Identity sở hữu tài khoản, chính sách xác thực và phiên đăng nhập nếu dùng server-side session.
+- Ordering owns order status and order transition conditions.
+- Inventory owns stock levels and reservations.
+- Payments owns payment attempts, charges, refunds, and reconciliation.
+- Shipping owns shipments and transit status.
+- Identity owns accounts, authentication policies, and login sessions if server-side sessions are used.
 
-Ordering có thể lưu **paymentStatus** như một bản tóm tắt nhận từ Payments, nhưng không thay thế được bản ghi tài chính có thẩm quyền ở Payments. Nếu một payment đã thành công nhưng event đến muộn, Ordering có thể đang hiển thị PENDING trong một thời gian ngắn. Đây là bài toán nhất quán giữa ngữ cảnh, cần thiết kế rõ chứ không được giải quyết bằng cách chia sẻ bảng database không kiểm soát.
+Ordering can store **`paymentStatus`** as a summary received from Payments, yet that cannot replace the authoritative financial record in Payments. If a payment succeeded while the event is delayed, Ordering may temporarily show `PENDING`. This is a cross-context consistency problem to be designed explicitly—never solved by uncontrolled sharing of database tables.
 
-## 4. Trạng thái phiên làm việc: thông tin về tương tác và xác thực
+## 4. Session State: Information About Interaction and Authentication
 
-**Session state** ghi nhận bối cảnh của một chuỗi tương tác với người dùng hoặc client. Trên website truyền thống, session thường dùng để biết request nào thuộc cùng trình duyệt và người dùng đã xác thực đến đâu.
+**Session state** records the context of a series of interactions with a user or client. On traditional websites, sessions are commonly used to correlate requests from the same browser and track authentication progress.
 
-Một phiên có thể chứa:
+A session may hold:
 
-- Một định danh session khó đoán và được cấp an toàn.
-- Tham chiếu đến userId/principal đã xác thực.
-- Thời điểm tạo, truy cập cuối, hết hạn và mức xác thực hiện tại.
-- Thông tin cần cho quy trình đa bước ngắn hạn (nếu không phù hợp lưu ở business service).
-- Một số metadata bảo mật như thời điểm xác thực lại hoặc chính sách thiết bị.
+- A hard-to-guess, securely issued session identifier.
+- A reference to the authenticated `userId`/principal.
+- Creation time, last access time, expiration, and current authentication level.
+- Data needed for short-lived multi-step flows (if unsuitable for storing in a business service).
+- Security metadata such as re-authentication timestamps or device policies.
 
-Session **không nên là nơi lưu duy nhất** thông tin kiểu “đơn đã thanh toán”, “khách sở hữu sản phẩm nào” hoặc “số dư được chấp nhận”. Những sự thật này phải tồn tại độc lập với việc phiên đăng nhập còn hiệu lực hay không.
+The session **should not be the sole store** for facts like “order is paid,” “which products the customer owns,” or “approved balance.” These facts must persist independently of whether a login session remains valid.
 
-### 4.1. Session khác tài khoản người dùng
+### 4.1. A Session Differs from a User Account
 
-Một tài khoản có thể tạo **nhiều phiên** trên điện thoại, laptop và trình duyệt khác nhau. Logout ở một thiết bị có thể kết thúc chỉ phiên đó; “đăng xuất tất cả thiết bị” yêu cầu chính sách thu hồi rộng hơn.
+One account can maintain **multiple sessions** across phones, laptops, and browsers. Logging out on one device may end only that session; “log out all devices” requires broader revocation policies.
 
 ~~~text
 Customer CUS-17
-  ├── Session S-01: Chrome laptop, còn hiệu lực
-  ├── Session S-02: điện thoại, còn hiệu lực
-  └── Session S-03: trình duyệt cũ, đã hết hạn
+  ├── Session S-01: Chrome laptop, active
+  ├── Session S-02: mobile phone, active
+  └── Session S-03: old browser, expired
 ~~~
 
-Cả ba phiên có thể truy cập cùng Order ORD-1001 **nếu** người dùng đã xác thực và được cấp quyền. Order không thuộc về Session S-01; Order gắn với danh tính và quan hệ nghiệp vụ Customer CUS-17.
+All three sessions can access the same Order `ORD-1001` **if** the user is authenticated and authorized. The order does not belong to Session `S-01`; it belongs to the identity and business relationship of Customer `CUS-17`.
 
-### 4.2. Session khác cookie
+### 4.2. A Session Differs from a Cookie
 
-**Cookie** là cơ chế lưu/truyền dữ liệu ở trình duyệt. Cookie thường chỉ chứa **session identifier** hoặc một credential/token phù hợp. **Session record** có thể được giữ ở server hoặc ở dạng thông tin đã ký/mã hóa theo thiết kế.
+A **cookie** is a browser storage/transport mechanism. A cookie usually holds only a **session identifier** or an appropriate credential/token. The **session record** itself may be stored server-side or in signed/encrypted form depending on design.
 
-Cookie có thể hết hạn hoặc bị xóa; việc đó không tự xóa dữ liệu nghiệp vụ. Một session cũng có thể được duy trì không dùng cookie, ví dụ client gọi API với bearer token. Nhưng khi dùng token, yêu cầu bảo mật và thu hồi quyền truy cập vẫn phải được thiết kế.
+Cookies can expire or be cleared; doing so does not delete business data. A session can also be maintained without cookies—for instance, a client calling APIs with a bearer token. Even with tokens, security and access-revocation requirements must still be designed.
 
-### 4.3. Đừng biến session thành “database mini”
+### 4.3. Do Not Turn the Session into a “Mini Database”
 
-Một lỗi thường gặp là đặt toàn bộ giỏ hàng, đơn đang xử lý, địa chỉ, giá chốt và payment result vào session. Khi phiên hết hạn, dữ liệu nghiệp vụ bị mất hoặc không thể hoàn tất bằng callback bên ngoài.
+A frequent mistake is stuffing the entire shopping cart, in-progress orders, addresses, locked prices, and payment results into the session. When the session expires, business data is lost or external callbacks cannot finish the flow.
 
-Hãy đặt câu hỏi: **Nếu khách logout ngay bây giờ, dữ liệu này có còn phải tồn tại không?** Nếu có, nhiều khả năng dữ liệu cần được đưa vào nguồn trạng thái nghiệp vụ bền vững hoặc kho draft có chính sách rõ.
+Ask: **If the customer logs out right now, must this data still exist?** If yes, the data likely belongs in durable business state storage or a draft store with an explicit policy.
 
-## 5. Luồng minh họa: khách đăng nhập, đặt hàng và quay lại sau đó
+## 5. Illustrative Flow: Customer Logs In, Places Order, and Returns Later
 
-Giả sử có ba instance Order Service và một hệ thống quản lý phiên được chia sẻ.
+Suppose there are three Order Service instances and a shared session management system.
 
 ~~~mermaid
 flowchart TB
-    B[Browser khách hàng] --> G[Gateway / Load Balancer]
+    B[Customer browser] --> G[Gateway / Load Balancer]
     G --> I[Identity / Auth]
     G --> A[Order instance A]
     G --> C[Order instance B]
@@ -167,37 +167,37 @@ flowchart TB
     D --> P
 ~~~
 
-Sơ đồ trên là mô hình khái niệm; request không bắt buộc đi qua mọi nhánh. Session Store nằm ngoài các instance Order; Order Database là nơi trạng thái nghiệp vụ của Ordering được lưu theo ranh giới dịch vụ.
+The diagram is conceptual; requests need not pass through every branch. The Session Store sits outside the Order instances; the Order Database stores Ordering's business state within its service boundary.
 
-Một hành trình có thể diễn ra như sau:
+A journey might unfold as follows:
 
-1. Khách đăng nhập. Identity xác thực và tạo/ghi nhận phiên S-01 hoặc phát token truy cập theo thiết kế.
-2. Trình duyệt gọi POST /orders. Gateway kiểm tra credential; Order instance A xử lý và tạo ORD-1001 trong Order Database.
-3. Khách gọi GET /orders/ORD-1001. Request lần này được đưa đến Order instance C. C đọc cùng nguồn dữ liệu nghiệp vụ nên vẫn trả đúng đơn.
-4. Khách đóng trình duyệt; session S-01 hết hạn sau một thời gian.
-5. Payment Service nhận webhook thanh toán và xác minh giao dịch, tiếp tục quy trình nghiệp vụ mà **không cần phiên đăng nhập của khách còn sống**.
-6. Hôm sau khách đăng nhập qua phiên S-02, được phân quyền đọc ORD-1001 dựa trên customerId và chính sách authorization.
-7. Nếu Order instance A restart, các dữ liệu nghiệp vụ đã commit vẫn phải sẵn sàng qua những instance khác và kho dữ liệu bền vững.
+1. Customer signs in. Identity authenticates and creates/records session `S-01` or issues an access token per design.
+2. Browser calls `POST /orders`. Gateway verifies credentials; Order instance A processes and creates `ORD-1001` in Order Database.
+3. Customer calls `GET /orders/ORD-1001`. This request routes to Order instance C. C reads the same business data source and returns the exact order.
+4. Customer closes the browser; session `S-01` expires after some time.
+5. Payment Service receives a payment webhook, verifies the transaction, and advances the business workflow **without needing the customer's login session to still be alive**.
+6. Next day, the customer signs in via session `S-02` and is authorized to read `ORD-1001` based on `customerId` and authorization rules.
+7. If Order instance A restarts, committed business data remains available via other instances and durable storage.
 
-Không có bước nào yêu cầu “session S-01 phải chứa Order ORD-1001”. Session và Order dùng **hai cơ chế vòng đời khác nhau**.
+No step requires “session `S-01` must hold Order `ORD-1001`.” Sessions and Orders follow **two distinct lifecycles**.
 
-## 6. Stateless application không có nghĩa “không lưu trạng thái”
+## 6. Stateless Applications Do Not Mean “No State Stored”
 
-Trong Microservices thường có lời khuyên **stateless application instances**. Ý đúng là request cần được xử lý mà không yêu cầu một client phải quay lại **đúng cùng một instance** mới đọc được trạng thái quan trọng.
+Microservices guidance often advises **stateless application instances**. The real meaning is that a request should be handled without requiring a client to return to the **exact same instance** to read important state.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Stateless instance:** không giữ trạng thái lâu dài chỉ trong RAM của một process mà request sau phải dựa vào; dữ liệu cần tồn tại xuyên instance được lưu ở backend phù hợp.
-- **Stateful domain:** vẫn có đơn, thanh toán, shipment, reservation cần lưu bền vững.
-- **Stateful session service:** có thể lưu session ở Redis hoặc database và truy xuất bằng sessionId từ bất kỳ instance được phép nào.
-- **Token-based authentication:** server có thể xác minh token mà không đọc một session record cho mỗi request, nhưng vẫn cần thiết kế lưu và thu hồi quyền truy cập, refresh token, account status và các chính sách liên quan.
+- **Stateless instance:** holds no long-lived state solely in one process's RAM that future requests rely on; data needing to span instances lives in an appropriate backend store.
+- **Stateful domain:** orders, payments, shipments, and reservations still require durable persistence.
+- **Stateful session service:** can store sessions in Redis or a database and look them up by `sessionId` from any authorized instance.
+- **Token-based authentication:** servers can verify tokens without reading a session record on every request, yet still must design storage and revocation for access rights, refresh tokens, account status, and related policies.
 
-Một Order Service có ba instance A/B/C nhưng cùng sử dụng Order Database là ví dụ các **instance xử lý stateless** trong khi **dịch vụ vẫn có business state**.
+An Order Service with three instances A/B/C sharing an Order Database is an example of **stateless processing instances** while **the service still holds business state**.
 
-### Ví dụ không phù hợp khi scale-out
+### Anti-Pattern When Scaling Out
 
 ~~~java
-// Không dùng Map trong JVM làm nguồn dữ liệu nghiệp vụ của nhiều replica.
+// Do not use an in-JVM Map as the business data source across replicas.
 private static final Map<String, Order> orders = new ConcurrentHashMap<>();
 
 public Order create(Order order) {
@@ -206,36 +206,36 @@ public Order create(Order order) {
 }
 ~~~
 
-Nếu request đầu vào A còn request thứ hai vào B, B có Map riêng và có thể trả 404. ConcurrentHashMap chỉ bảo vệ truy cập đồng thời **trong cùng JVM**.
+If the first request hits A and the second hits B, B has its own `Map` and may return `404`. `ConcurrentHashMap` only coordinates concurrent access **within the same JVM**.
 
-Tương tự, đặt session vào một static Map trong Order Service khiến một user có thể “đăng nhập lúc được, lúc mất” khi load balancer chuyển request sang instance khác.
+Likewise, storing sessions in a static `Map` inside Order Service causes users to appear “randomly logged in and out” as the load balancer shifts requests across instances.
 
-### Mô hình đúng cấp trách nhiệm
+### Properly Scoped Responsibility Model
 
 ~~~text
 HTTP request + credential
         |
         v
-  [Instance bất kỳ]
+  [Any instance]
         |
-        +--> kiểm tra danh tính / session / token theo chính sách
+        +--> verify identity / session / token per policy
         |
-        +--> đọc/ghi business state qua domain repository
+        +--> read/write business state via domain repository
         |
-        +--> trả về dữ liệu tương ứng quyền truy cập
+        +--> return data according to access rights
 ~~~
 
-Một cache local vẫn hữu ích nếu **dữ liệu có thể tái tạo** và có chiến lược invalidation/TTL phù hợp. Không nhầm cache với nguồn sự thật.
+A local cache can still help if **the data is reconstructible** and has proper invalidation/TTL strategies. Never confuse a cache with the source of truth.
 
-## 7. Chọn nơi lưu business state
+## 7. Choosing Where to Store Business State
 
-Những câu hỏi quyết định nơi lưu là: dữ liệu phải tồn tại bao lâu, ai sở hữu, có cần transaction/constraint không, có cần query/audit không, và khi ghi đồng thời thì ai phân xử?
+The key questions are: how long must data live, who owns it, are transactions/constraints needed, are queries/audits needed, and who arbitrates concurrent writes?
 
-### 7.1. Database giao dịch của dịch vụ
+### 7.1. Service's Transactional Database
 
-Đối tượng nghiệp vụ cần tính nhất quán cục bộ thường nằm trong database thuộc quyền sở hữu của context đó: Order, Payment, Stock Reservation. Database có thể là quan hệ hoặc NoSQL, tùy mô hình truy vấn và bất biến; quan trọng là **các thao tác bảo vệ đúng tính toàn vẹn**.
+Business objects needing local consistency generally reside in the database owned by that context: Order, Payment, Stock Reservation. The database may be relational or NoSQL depending on query patterns and invariants; what matters is **operations protecting integrity correctly**.
 
-Ví dụ bản ghi Order:
+Example `Order` record:
 
 ~~~sql
 CREATE TABLE orders (
@@ -250,11 +250,11 @@ CREATE TABLE orders (
 );
 ~~~
 
-Đây là schema minh họa. Hệ thống thật có thể bổ sung dòng hàng, bảng trạng thái, unique constraints, quan hệ, audit và chính sách xử lý tiền.
+This schema is illustrative. Real systems may add line items, status tables, unique constraints, relations, audits, and monetary handling policies.
 
-### 7.2. Quy tắc và giao dịch cục bộ
+### 7.2. Rules and Local Transactions
 
-Ví dụ chuyển từ PENDING sang ACCEPTED chỉ khi trạng thái hiện tại hợp lệ:
+Example transitioning from `PENDING` to `ACCEPTED` only when the current state is valid:
 
 ~~~sql
 UPDATE orders
@@ -266,9 +266,9 @@ WHERE order_id = 'ORD-1001'
   AND version = 3;
 ~~~
 
-Nếu ảnh hưởng **0 dòng**, có thể trạng thái/version đã đổi hoặc đơn không tồn tại. Handler cần đọc lại và trả kết quả phù hợp; không mặc định “database lỗi”. Kiểu cập nhật có điều kiện hoặc optimistic locking giúp bảo vệ invariant khi hai instance cùng thao tác.
+If **0 rows** are affected, either state/version changed or the order does not exist. The handler must re-read and return an appropriate result rather than assuming “database error.” Conditional updates or optimistic locking protect invariants when two instances act concurrently.
 
-Một mẫu ở tầng Java/Spring minh họa ý tưởng:
+A Java/Spring-layer pattern illustrating the idea:
 
 ~~~java
 @Entity
@@ -303,56 +303,56 @@ class OrderApplicationService {
         }
 
         order.status = OrderStatus.ACCEPTED;
-        // JPA sẽ kiểm tra @Version tại thời điểm flush/update.
+        // JPA checks @Version at flush/update time.
     }
 }
 ~~~
 
-Các class, enum và repository ngoài đoạn trích phải được định nghĩa trong ứng dụng; đây là ví dụ giải thích chỗ thực thi điều kiện, không phải dự án hoàn chỉnh. Với optimistic lock conflict, tầng ứng dụng cần quyết định trả HTTP 409, đọc lại, hoặc retry có giới hạn nếu thao tác được xác định an toàn.
+Classes, enums, and repositories outside the snippet must be defined in the application; this illustrates where conditions are enforced, not a complete project. On optimistic lock conflicts, the application layer must decide whether to return HTTP `409`, re-read, or perform bounded retries if the operation is safe.
 
-### 7.3. Redis/cache không mặc nhiên là durable database
+### 7.3. Redis/Cache Is Not Automatically a Durable Database
 
-Redis có thể phục vụ cache, rate-limit state, session hoặc dữ liệu nghiệp vụ trong một số thiết kế có persistence và HA được chọn kỹ. Nhưng **TTL, eviction, replication, durability và chính sách backup** phải phù hợp hậu quả mất dữ liệu. Không đưa bản ghi thanh toán có giá trị pháp lý vào một key cache có TTL ngắn chỉ vì truy xuất nhanh.
+Redis can serve caches, rate-limit state, sessions, or business data in carefully chosen designs with persistence and HA. Even so, **TTL, eviction, replication, durability, and backup policies** must match the cost of data loss. Never put legally binding payment records into a cache key with a short TTL purely for fast reads.
 
-### 7.4. Event log / Event Sourcing
+### 7.4. Event Log / Event Sourcing
 
-Một số context có thể lấy **event history** làm nguồn sự thật và dựng trạng thái hiện tại từ các event. Cách này hữu ích khi cần truy vết biến đổi phức tạp, nhưng có thêm chi phí version event, migration, replay, snapshots, kiểm soát side effects và projection. Không nên chọn chỉ vì hệ thống đang dùng Kafka hoặc RabbitMQ.
+Some contexts may treat **event history** as the source of truth and rebuild current state from events. This helps when complex state-mutation traceability is needed, yet incurs costs in event versioning, migration, replay, snapshots, side-effect control, and projections. Never adopt it merely because the system already runs Kafka or RabbitMQ.
 
-## 8. Thiết kế vòng đời business state như state machine
+## 8. Designing the Business State Lifecycle as a State Machine
 
-Một model domain tốt không chỉ giữ enum; nó xác định **điều kiện chuyển trạng thái**, ai được phép kích hoạt và xử lý event lặp/đến trễ ra sao.
+A strong domain model does more than store an enum; it defines **transition preconditions**, who may trigger them, and how duplicate or late events are handled.
 
-Ví dụ bảng chuyển trạng thái của đơn (mang tính minh họa):
+Illustrative order transition table:
 
-| Trạng thái hiện tại | Tín hiệu/command | Điều kiện | Trạng thái kế tiếp |
+| Current State | Signal / Command | Condition | Next State |
 | --- | --- | --- | --- |
-| PENDING | StockReserved | Reservation hợp lệ của đơn | STOCK_RESERVED |
-| PENDING | StockRejected | Không đủ hàng | REJECTED |
-| STOCK_RESERVED | PaymentSucceeded | PaymentId và amount phù hợp | PAID |
-| STOCK_RESERVED | PaymentFailed | Từ chối cuối cùng, cần giải phóng reservation | COMPENSATING |
-| PAID | ShipmentCreated | Shipment hợp lệ | FULFILLING |
-| FULFILLING | ShipmentDelivered | Bằng chứng giao nhận hợp lệ | DELIVERED |
-| PAID | ShippingFailed | Chính sách yêu cầu hoàn tiền/hủy | COMPENSATING |
-| COMPENSATING | RefundSucceeded + StockReleased | Các nghĩa vụ bù hoàn thành | CANCELLED |
+| `PENDING` | `StockReserved` | Valid reservation for the order | `STOCK_RESERVED` |
+| `PENDING` | `StockRejected` | Insufficient stock | `REJECTED` |
+| `STOCK_RESERVED` | `PaymentSucceeded` | Matching `paymentId` and amount | `PAID` |
+| `STOCK_RESERVED` | `PaymentFailed` | Final decline, must release reservation | `COMPENSATING` |
+| `PAID` | `ShipmentCreated` | Valid shipment | `FULFILLING` |
+| `FULFILLING` | `ShipmentDelivered` | Valid delivery proof | `DELIVERED` |
+| `PAID` | `ShippingFailed` | Policy requires refund/cancel | `COMPENSATING` |
+| `COMPENSATING` | `RefundSucceeded` + `StockReleased` | Compensation obligations complete | `CANCELLED` |
 
-**Một event không tự động hợp lệ trong mọi trạng thái.** Nếu ShipmentCreated đến sau ShipmentDelivered vì thứ tự truyền bị đảo, không đưa đơn quay ngược về FULFILLING. Nếu PaymentSucceeded đến sau khi client timeout, phải đối soát với payment attempt tương ứng trước khi quyết định bước tiếp theo.
+**An event is not automatically valid in every state.** If `ShipmentCreated` arrives after `ShipmentDelivered` due to reordered delivery, never move the order backward to `FULFILLING`. If `PaymentSucceeded` arrives after a client timeout, reconcile against the corresponding payment attempt before deciding the next step.
 
-Các tính chất quan trọng:
+Key properties:
 
-- **Safety:** không cho phép chuyển trạng thái làm sai bất biến.
-- **Liveness:** tiến trình không bị kẹt mãi ở trạng thái tạm nếu có cơ chế timeout, retry và xử lý ngoại lệ.
-- **Idempotency:** nhận lại cùng lệnh/event không tạo thêm tác động ngoài ý muốn.
-- **Auditability:** biết ai/tín hiệu nào gây thay đổi và có bằng chứng nào xác nhận.
+- **Safety:** never permit transitions that violate invariants.
+- **Liveness:** processes do not get stuck forever in transient states given timeouts, retries, and exception handling.
+- **Idempotency:** receiving the same command/event again creates no unwanted extra effects.
+- **Auditability:** tracks who or which signal caused a change and what evidence confirmed it.
 
-State machine có thể được hiện thực bằng điều kiện domain method, command handler và transaction; không nhất thiết phải có framework state machine riêng.
+A state machine can be implemented with domain method guards, command handlers, and transactions; a dedicated state-machine framework is not mandatory.
 
-## 9. Giao dịch và nhất quán giữa nhiều Microservices
+## 9. Transactions and Consistency Across Multiple Microservices
 
-Giữa Ordering, Inventory, Payments và Shipping có nhiều database riêng. Một transaction trong Order Database **không tự commit hoặc rollback** các thay đổi tại Payment Service hay nhà cung cấp thanh toán bên ngoài.
+Ordering, Inventory, Payments, and Shipping maintain separate databases. A transaction in the Order Database **does not automatically commit or roll back** changes in Payment Service or external payment providers.
 
-### 9.1. Giao dịch cục bộ
+### 9.1. Local Transactions
 
-Trong một service, thay đổi entity Order và ghi một Outbox event có thể cùng thuộc **một transaction cục bộ**.
+Inside one service, updating the `Order` entity and writing an Outbox event can belong to **one local transaction**.
 
 ~~~text
 Order DB transaction:
@@ -361,16 +361,16 @@ Order DB transaction:
 COMMIT
 
 Outbox publisher:
-    đọc event chưa phát
-    gửi tới broker
-    ghi nhận checkpoint/đánh dấu đã phát
+    read unpublished events
+    send to broker
+    record checkpoint / mark published
 ~~~
 
-Nếu process chết sau commit nhưng trước khi gửi message, publisher có thể phát lại từ outbox. Nếu phát message xong rồi chết trước khi đánh dấu, message có thể được gửi trùng. Vì vậy consumer cần idempotency; không dựa vào “exactly once toàn hệ thống”.
+If the process crashes after commit but before sending the message, the publisher can resend from the outbox. If it publishes and crashes before marking it sent, the message may be sent twice. Consumers therefore need idempotency; do not rely on “system-wide exactly once.”
 
-### 9.2. Saga cho quy trình nhiều bước
+### 9.2. Sagas for Multi-Step Workflows
 
-Một quy trình checkout có thể cần:
+A checkout workflow may require:
 
 ~~~mermaid
 sequenceDiagram
@@ -388,28 +388,28 @@ sequenceDiagram
     S-->>O: ShipmentCreated
 ~~~
 
-Nếu Payments thất bại sau khi Inventory giữ hàng, Saga yêu cầu ReleaseStock. Nếu Payments đã xác nhận thu tiền nhưng Shipping không thể tạo shipment và chính sách yêu cầu hủy, Saga yêu cầu RefundPayment rồi theo dõi xác nhận bù.
+If Payments fails after Inventory reserved stock, the Saga requests `ReleaseStock`. If Payments already confirmed a charge yet Shipping cannot create a shipment and policy demands cancellation, the Saga requests `RefundPayment` and tracks compensation confirmation.
 
-**Quan trọng:** Saga là business workflow có trạng thái riêng; không nên lưu Saga progress chỉ trong session của khách. Khách có thể logout, app có thể restart, webhook có thể tới muộn; Saga vẫn phải tiến hành an toàn.
+**Important:** a Saga is a stateful business workflow; never store Saga progress solely in a customer's session. The customer may log out, the app may restart, or webhooks may arrive late; the Saga must continue safely.
 
-### 9.3. Eventual consistency
+### 9.3. Eventual Consistency
 
-Order có thể hiển thị PENDING trong một khoảng thời gian trong khi Payment Service đã xác nhận thanh toán. Đây là trạng thái tạm khi các ngữ cảnh trao đổi bất đồng bộ. Cần quy định độ trễ chấp nhận và cơ chế đối soát:
+An order might show `PENDING` briefly even after Payment Service has confirmed payment. This is a transient state while contexts exchange asynchronous messages. Specify acceptable lag and reconciliation mechanisms:
 
-- Payment là nguồn sự thật giao dịch tài chính.
-- Ordering lưu projection/trạng thái tổng hợp phục vụ người dùng.
-- Event có eventId, correlationId, orderId và version/sequence phù hợp.
-- Consumer xử lý trùng và tránh lùi trạng thái.
-- Monitoring cảnh báo khi một bước chờ quá lâu.
-- Reconciliation xác minh hệ thống nguồn trước khi kết luận thất bại hay thu tiền lại.
+- Payment is the source of truth for financial transactions.
+- Ordering keeps a projection/summary state for users.
+- Events carry `eventId`, `correlationId`, `orderId`, and appropriate version/sequence numbers.
+- Consumers handle duplicates and avoid backward state regressions.
+- Monitoring alerts when a step remains pending too long.
+- Reconciliation verifies the authoritative source before concluding failure or recharging.
 
-Nên tránh trả “Thất bại” chỉ vì UI đợi quá thời hạn. Với giao dịch bên ngoài, **timeout = chưa biết kết quả** cho đến khi đã xác minh.
+Avoid returning “Failed” merely because the UI timed out waiting. With external transactions, **timeout = unknown outcome** until verified.
 
-## 10. Idempotency là yêu cầu cốt lõi cho business state
+## 10. Idempotency Is a Core Requirement for Business State
 
-Khi một request mất phản hồi, client hoặc gateway có thể retry, và request sau có thể đi vào instance khác. Nếu chỉ kiểm tra biến RAM cục bộ, cả hai request có thể tạo hai đơn hoặc hai lần thu tiền.
+When a request loses its response, clients or gateways may retry, and the retry may reach a different instance. Checking only local RAM variables can let both requests create two orders or two charges.
 
-Ví dụ client tạo đơn:
+Example client order creation:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -424,54 +424,54 @@ Content-Type: application/json
 }
 ~~~
 
-Một thiết kế idempotency hợp lý:
+A sound idempotency design:
 
-1. Xác định **scope** của key (ví dụ userId + operation + idempotencyKey).
-2. Gắn key với **fingerprint của payload** và trạng thái xử lý.
-3. Dùng unique constraint/transaction để hai instance không cùng tạo hai thao tác cho một key.
-4. Khi retry cùng key + cùng payload, trả kết quả đã lưu hoặc trạng thái đang xử lý của **cùng một thao tác**.
-5. Khi cùng key nhưng payload khác, trả xung đột thích hợp, không âm thầm dùng lại kết quả không liên quan.
-6. Định nghĩa thời gian lưu, cách xử lý key hết hạn, và khả năng kiểm tra trạng thái bằng orderId.
-7. Với payment, còn phải bảo đảm idempotency và reconciliation tại cổng thanh toán, vì một HTTP timeout không chứng minh khoản thu chưa xảy ra.
+1. Define the **scope** of the key (e.g., `userId + operation + idempotencyKey`).
+2. Bind the key to a **payload fingerprint** and processing status.
+3. Use a unique constraint/transaction so two instances cannot execute two operations for one key.
+4. On retry with the same key and payload, return the stored result or in-progress status of the **same operation**.
+5. On the same key with a different payload, return an appropriate conflict rather than silently reusing an unrelated result.
+6. Define retention periods, expired-key handling, and status lookup by `orderId`.
+7. For payments, also ensure idempotency and reconciliation at the payment gateway, since an HTTP timeout does not prove no charge occurred.
 
-Idempotency là **trạng thái của thao tác nghiệp vụ**. Không lưu bằng một session attribute cục bộ ở instance A, vì request retry có thể tới instance B hoặc xảy ra sau khi phiên hết hạn.
+Idempotency is **business-operation state**. Never store it in a local session attribute on instance A, because a retry may reach instance B or happen after session expiration.
 
-### Minh họa race condition
+### Race Condition Illustration
 
 ~~~text
-A nhận POST /orders với key K
-B nhận lại POST /orders với key K
+A receives POST /orders with key K
+B receives retry POST /orders with key K
 
-Sai:
-A: SELECT không thấy K
-B: SELECT không thấy K
+Wrong:
+A: SELECT finds no K
+B: SELECT finds no K
 A: INSERT Order-1
 B: INSERT Order-2
 
-Đúng về ý tưởng:
+Conceptually right:
 unique constraint (scope, key)
 + transaction / atomic reservation
-+ quy tắc trả kết quả của thao tác K
++ rule returning the outcome of operation K
 ~~~
 
-Không nhất thiết chỉ có một kỹ thuật SQL; có thể dùng cơ chế atomic tương đương. Điểm quyết định là **bất biến chống trùng được bảo vệ ở tài nguyên dùng chung**, chứ không chỉ ở thread hiện tại.
+There is not only one SQL technique; equivalent atomic mechanisms work as well. The decisive point is that **the anti-duplication invariant is enforced on shared storage**, not merely in the current thread.
 
-## 11. Quản lý session khi có nhiều instance
+## 11. Managing Sessions Across Multiple Instances
 
-Một hệ thống chạy ba instance API A/B/C không thể mặc định request thứ hai vẫn vào A. Session phải được thiết kế phù hợp với routing.
+A system running three API instances A/B/C cannot assume a second request returns to A. Sessions must be designed to work across routing.
 
-### 11.1. Session trong RAM của từng instance
+### 11.1. Sessions in Each Instance's RAM
 
 ~~~text
 Browser --cookie S-01--> Load Balancer
-                         ├── Instance A: biết S-01
-                         ├── Instance B: không biết S-01
-                         └── Instance C: không biết S-01
+                         ├── Instance A: knows S-01
+                         ├── Instance B: does not know S-01
+                         └── Instance C: does not know S-01
 ~~~
 
-Tình huống này gây đăng nhập “chập chờn” khi client bị chuyển backend. Nếu dùng session server-side, cần cơ chế để tất cả instance được phép tra cứu đúng session và thống nhất thời hạn, trạng thái thu hồi.
+This causes “flaky” logins as clients bounce across backends. If using server-side sessions, all authorized instances must be able to look up the same session and agree on expiration and revocation state.
 
-### 11.2. Session store dùng chung
+### 11.2. Shared Session Store
 
 ~~~mermaid
 flowchart TB
@@ -487,92 +487,92 @@ flowchart TB
     C --> D
 ~~~
 
-Client gửi session identifier; instance xác minh và đọc session từ **shared store**. Một request mới tới B vẫn có thể nhận biết cùng user đã được xác thực.
+The client sends a session identifier; the instance verifies and loads the session from the **shared store**. A subsequent request hitting B still recognizes the same authenticated user.
 
-Shared session store có thể dùng Redis hoặc database với cấu hình TTL, độ sẵn sàng và bảo mật phù hợp. Dữ liệu session chỉ nên chứa thông tin cần thiết, không phình to với entity nghiệp vụ.
+The shared session store can use Redis or a database with proper TTL, availability, and security settings. Session data should hold only essential fields, never bloating with business entities.
 
-**Các vấn đề cần định nghĩa trước:**
+**Questions to settle up front:**
 
-- Khi session hết hạn, request nhận 401 hay được chuyển đến login?
-- Sliding expiration có được cập nhật khi client hoạt động?
-- Logout thu hồi đúng session nào và trong bao lâu?
-- Session có bị mất nếu Redis failover/eviction không?
-- Những trường nào cần serialize, và thay đổi schema session giữa rolling deployment được xử lý thế nào?
-- Có chính sách giới hạn số phiên đồng thời hay phát hiện thiết bị bất thường không?
+- When a session expires, does the request get `401` or redirect to login?
+- Does sliding expiration refresh when the client is active?
+- Which sessions does logout revoke, and within what timeframe?
+- Can sessions be lost on Redis failover/eviction?
+- Which fields are serialized, and how are session schema changes handled during rolling deployments?
+- Are there concurrent-session limits or anomalous-device checks?
 
-### 11.3. Sticky session / session affinity
+### 11.3. Sticky Sessions / Session Affinity
 
-Load balancer có thể cố giữ một client vào cùng instance. Điều này đôi khi giảm số lần truy xuất session store hoặc hỗ trợ ứng dụng legacy, nhưng **không thể là cơ chế duy nhất bảo đảm dữ liệu đúng**:
+A load balancer can try to pin a client to the same instance. This can sometimes reduce session-store lookups or support legacy apps, yet **it cannot be the sole mechanism ensuring data correctness**:
 
-- Instance có thể chết hoặc bị scale in.
-- Routing có thể đổi sau deploy, mất cookie affinity hoặc thay mạng.
-- Instance nóng và instance rảnh có thể mất cân bằng.
-- Callback từ payment provider không mang session của browser.
+- An instance can crash or be scaled in.
+- Routing can change after deploys, lost affinity cookies, or network changes.
+- Hot instances and idle instances can become imbalanced.
+- Callbacks from payment providers do not carry browser sessions.
 
-Dùng affinity khi có lý do cụ thể, đồng thời xác định rõ hành vi failover. Không xem sticky session là lý do để lưu order/payment chỉ trong RAM.
+Use affinity only for concrete reasons, while clearly defining failover behavior. Never treat sticky sessions as an excuse to hold orders or payments solely in RAM.
 
-## 12. Server-side session và token-based authentication
+## 12. Server-Side Sessions vs. Token-Based Authentication
 
-Hai mô hình này có ưu và nhược điểm khác nhau. Cả hai có thể kết hợp với kiến trúc nhiều Microservices.
+Both models have trade-offs, and both can fit multi-microservice architectures.
 
-| Tiêu chí | Server-side session | Token-based access (ví dụ JWT được ký) |
+| Criterion | Server-Side Session | Token-Based Access (e.g., Signed JWT) |
 | --- | --- | --- |
-| Client giữ gì? | Thường cookie chứa session ID | Access token, có thể gửi theo Authorization hoặc cookie theo thiết kế |
-| Server tìm trạng thái xác thực | Truy xuất session record hoặc cache | Xác minh chữ ký/claim và các kiểm tra bổ sung |
-| Thu hồi tức thời | Có thể xóa/vô hiệu session trong shared store | Token tự chứa thường cần thời hạn ngắn hoặc cơ chế revocation/introspection |
-| Mở rộng nhiều instance | Cần session store/shared validation nhất quán | Các instance dùng cùng chính sách xác minh key/issuer/audience |
-| Mất session store | Có thể khiến request xác thực lỗi | Access token còn hiệu lực có thể vẫn xác minh được nếu không cần gọi store |
-| Dữ liệu nhạy cảm ở phía client | Chỉ để identifier khó đoán | Token có thể chứa claims người dùng đọc được nếu là JWT thường |
-| Bảo mật đi kèm | Cookie flags, CSRF, fixation, TTL | Signature, audience, issuer, expiry, rotation, storage/XSS/CSRF tùy cách truyền |
+| What does the client hold? | Usually a cookie containing a session ID | Access token, sent via `Authorization` or cookie per design |
+| How does the server resolve auth state? | Looks up session record or cache | Verifies signature/claims and additional checks |
+| Immediate revocation | Can delete/invalidate session in shared store | Self-contained tokens usually need short lifetimes or revocation/introspection |
+| Scaling across instances | Requires consistent shared session store/validation | Instances share key/issuer/audience verification policies |
+| Session store outage | May cause authenticated requests to fail | Still-valid access tokens may verify if no store call is needed |
+| Sensitive data on client | Only an unpredictable identifier | Token may contain readable claims if plain signed JWT |
+| Security concerns | Cookie flags, CSRF, fixation, TTL | Signature, audience, issuer, expiry, rotation, storage/XSS/CSRF per transport |
 
-**Không đánh đồng JWT với “an toàn hơn” hoặc “stateless tuyệt đối”.** Một JWT được ký thường **không được mã hóa**: payload có thể được đọc khi ai đó có token. Không đưa thông tin nhạy cảm không cần thiết vào claim. Phải xác minh thuật toán cho phép, chữ ký, issuer, audience, expiry, not-before và chính sách key rotation. Nếu yêu cầu logout hiệu lực tức thời, hệ thống phải định nghĩa cơ chế thu hồi/phân quyền thời gian thực thích hợp.
+**Do not equate JWT with “more secure” or “100% stateless.”** A signed JWT is usually **not encrypted**: its payload can be read by anyone holding the token. Avoid placing unnecessary sensitive data in claims. Always validate allowed algorithms, signature, issuer, audience, expiry, not-before, and key rotation policies. If immediate logout enforcement is required, define an appropriate real-time revocation or authorization mechanism.
 
-### 12.1. Cookie session: những cấu hình quan trọng
+### 12.1. Session Cookies: Critical Settings
 
-Ví dụ header minh họa:
+Illustrative header:
 
 ~~~http
 Set-Cookie: SESSION=opaque-random-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-- **Secure:** cookie chỉ được gửi qua kết nối an toàn theo quy tắc trình duyệt.
-- **HttpOnly:** script client không thể đọc cookie này trực tiếp, giảm rủi ro lấy token qua một số kiểu XSS (nhưng không thay cho việc chống XSS).
-- **SameSite:** hạn chế một số tình huống gửi cookie xuyên site; chọn Lax/Strict/None phù hợp luồng login và tích hợp. SameSite=None thường phải đi cùng Secure.
-- **Path/Domain/Expires/Max-Age:** giới hạn phạm vi và thời gian sống đúng nhu cầu.
+- **`Secure`:** the cookie is sent only over secure connections per browser rules.
+- **`HttpOnly`:** client scripts cannot read this cookie directly, reducing exposure to certain XSS attacks (though not replacing XSS prevention).
+- **`SameSite`:** restricts certain cross-site cookie transmissions; pick `Lax`/`Strict`/`None` to match login and integration flows. `SameSite=None` generally requires `Secure`.
+- **`Path`/`Domain`/`Expires`/`Max-Age`:** restrict scope and lifetime strictly as needed.
 
-Nếu ứng dụng dùng cookie tự động gửi cho các request thay đổi dữ liệu, cần phân tích **CSRF** và áp dụng biện pháp bảo vệ thích hợp; SameSite một mình không phải giải pháp toàn diện trong mọi tình huống.
+If your application uses cookies automatically sent on state-changing requests, analyze **CSRF** and apply appropriate protections; `SameSite` alone is not a universal solution in every scenario.
 
-### 12.2. Token: phân biệt access token và refresh token
+### 12.2. Tokens: Access Tokens vs. Refresh Tokens
 
-Access token thường có thời gian sống tương đối ngắn và dùng gọi API. Refresh token được dùng để lấy access token mới theo chính sách và thường cần lưu/thu hồi/rotate an toàn. Logout ở client không nhất thiết làm access token tự chứa ngừng hợp lệ ngay lập tức.
+Access tokens typically have relatively short lifetimes and are used to call APIs. Refresh tokens obtain new access tokens under policy and generally must be stored, rotated, and revoked securely. Client-side logout does not automatically invalidate self-contained access tokens immediately.
 
-Với một hệ thống cần “đăng xuất tất cả thiết bị ngay” hoặc “khóa tài khoản có hiệu lực tức thì”, hãy xác định cách enforcement tại API: kiểm tra phiên/token server-side, denylist theo chính sách, version của credential hoặc introspection. Mỗi lựa chọn ảnh hưởng latency, availability và độ tươi của thông tin.
+For systems requiring “log out all devices immediately” or “lock account immediately,” define enforcement at the API: server-side session/token checks, policy-based denylists, credential versions, or introspection. Each choice trades off latency, availability, and freshness.
 
-### 12.3. Session authentication khác authorization nghiệp vụ
+### 12.3. Session Authentication Differs from Business Authorization
 
-**Authentication** trả lời “ai đang gửi request?”. **Authorization** trả lời “người này được làm gì với tài nguyên này?”.
+**Authentication** answers “who is sending this request?” **Authorization** answers “what is this caller allowed to do with this resource?”
 
-Một user đăng nhập hợp lệ không đương nhiên được xem ORD-1001. Order Service phải kiểm tra quyền theo owner/tenant/role/chính sách nghiệp vụ, ví dụ customerId của đơn hoặc quyền nhân viên chăm sóc khách hàng được cấp hợp lệ. Không nhận customerId do client tự nhập như bằng chứng quyền.
+A validly signed-in user is not automatically allowed to view `ORD-1001`. Order Service must enforce access by owner/tenant/role/business policy—such as matching the order's `customerId` or properly granted support-agent permissions. Never accept a client-supplied `customerId` as proof of permission.
 
-## 13. Spring Boot: ví dụ tổ chức trách nhiệm
+## 13. Spring Boot: Example Responsibility Layout
 
-Trong ứng dụng Java/Spring Boot, cách tổ chức thường có các lớp:
+In Java/Spring Boot applications, layering often follows:
 
 ~~~text
 Security filter / authentication adapter
-    -> xác minh credential hoặc session
-    -> tạo authenticated principal
-    -> Controller nhận request
-    -> Application Service kiểm tra authorization nghiệp vụ
-    -> Domain Model kiểm tra invariant
-    -> Repository lưu trạng thái nghiệp vụ
+    -> verifies credential or session
+    -> produces authenticated principal
+    -> Controller receives request
+    -> Application Service checks business authorization
+    -> Domain Model enforces invariants
+    -> Repository persists business state
 ~~~
 
-Với app dùng server-side session, cơ chế như **Spring Session** có thể thay local HttpSession store bằng nguồn dùng chung khi được cấu hình đúng. Với API dùng bearer token, Spring Security Resource Server có thể xác minh token theo chính sách. Đây là hai hướng triển khai; không nên bật đồng thời nhiều cơ chế mà chưa thiết kế rõ route nào sử dụng cái gì.
+For apps using server-side sessions, tools like **Spring Session** can replace the local `HttpSession` store with a shared backend when properly configured. For bearer-token APIs, Spring Security Resource Server can verify tokens per policy. These are two distinct deployment patterns; avoid enabling both simultaneously without explicitly specifying which routes use which.
 
-### 13.1. Không đưa HttpSession vào domain
+### 13.1. Do Not Bring `HttpSession` into the Domain
 
-Ví dụ không tốt:
+Bad example:
 
 ~~~java
 @PostMapping("/orders")
@@ -580,15 +580,15 @@ public Order create(HttpSession session) {
     Cart cart = (Cart) session.getAttribute("cart");
     Order order = new Order(cart);
     session.setAttribute("lastOrder", order);
-    return order; // Chưa có nguồn lưu business state bền vững.
+    return order; // No durable business state storage.
 }
 ~~~
 
-Nếu chỉ giữ Order trong session, callback thanh toán hoặc một phiên khác có thể không truy cập được đối tượng. HTTP session là một cơ chế giao tiếp/xác thực, không phải aggregate repository.
+If the order lives only in the session, payment callbacks or another session cannot access it. An HTTP session is a transport/authentication mechanism, not an aggregate repository.
 
-### 13.2. Lớp API xác định identity, domain xử lý nghiệp vụ
+### 13.2. API Layer Establishes Identity, Domain Handles Business Logic
 
-Mẫu đơn giản:
+Simple pattern:
 
 ~~~java
 @RestController
@@ -620,67 +620,67 @@ class OrderController {
 }
 ~~~
 
-**AuthenticatedUser, OrderApplicationService, OrderResponse, CreateOrderRequest** là type minh họa cần được định nghĩa. Trong hệ thống thật, cần thêm validation, chuẩn lỗi, quyền theo tenant, trạng thái async và response code thích hợp.
+**`AuthenticatedUser`, `OrderApplicationService`, `OrderResponse`, and `CreateOrderRequest`** are illustrative types that must be defined. Production systems must also add validation, standard error handling, tenant permissions, async states, and appropriate status codes.
 
-Điểm tách trách nhiệm:
+Separation points:
 
-1. Security adapter xác định principal từ session/token hợp lệ.
-2. Application Service nhận userId đã xác thực và kiểm tra quyền với Order.
-3. Domain Service/Aggregate quyết định chuyển trạng thái nghiệp vụ.
-4. Repository ghi/đọc dữ liệu bền vững và bảo vệ giao dịch.
-5. Request kế tiếp có thể được xử lý ở instance khác mà không thay đổi kết quả nghiệp vụ.
+1. Security adapter establishes the principal from a valid session or token.
+2. Application Service receives the verified `userId` and verifies access to the `Order`.
+3. Domain Service/Aggregate decides business state transitions.
+4. Repository reads/writes durable data and protects transactions.
+5. Subsequent requests can be processed on any other instance without changing business outcomes.
 
-### 13.3. Ví dụ pseudo-configuration cho shared session
+### 13.3. Pseudo-Configuration Example for Shared Sessions
 
 ~~~text
-Ứng dụng A/B/C:
-  - cùng session cookie name và chính sách bảo mật
-  - cùng namespace/session store được cấp quyền truy cập
-  - cùng cách serialize dữ liệu cần thiết
-  - cùng phiên bản tương thích của security/session format
+Applications A/B/C:
+  - identical session cookie name and security policy
+  - identical authorized session store namespace
+  - identical serialization of required session data
+  - compatible versions of security/session formats
 
 Session store:
-  - TTL theo chính sách
-  - cấu hình authentication và network protection
-  - capacity/eviction/HA phù hợp
-  - monitoring và alert
+  - policy-aligned TTL
+  - authentication and network protection configured
+  - appropriate capacity, eviction, and HA
+  - monitoring and alerting
 
 Business DB:
-  - aggregate Order và transaction riêng
+  - Order aggregate and dedicated transactions
   - version/unique constraints
-  - audit và outbox khi cần
+  - audit and outbox as needed
 ~~~
 
-Không nên copy một file cấu hình demo rồi cho rằng session an toàn/HA đã hoàn tất; điều quan trọng là các **ràng buộc vận hành** ở trên được đáp ứng bởi stack cụ thể.
+Never copy a demo config file and assume your sessions are production-ready for HA/security; what matters is that the **operational constraints** above are satisfied by your stack.
 
-## 14. Quy trình nhiều bước: nên đặt trạng thái ở đâu?
+## 14. Multi-Step Workflows: Where Should State Live?
 
-Một quá trình checkout gồm các bước: chọn địa chỉ, chọn phương thức giao, xác nhận giá, thanh toán. Có nhiều loại dữ liệu:
+A checkout flow spans address selection, delivery method, price confirmation, and payment. Several data types exist:
 
-| Dữ liệu | Nơi lưu phù hợp theo tình huống | Lý do |
+| Data | Appropriate Storage by Scenario | Rationale |
 | --- | --- | --- |
-| Ô nhập form chưa lưu | State của browser/component | Có thể mất khi reload nếu yêu cầu chỉ là tạm |
-| Draft checkout cần khôi phục sau đăng nhập | Draft repository hoặc cart context | Cần tồn tại xuyên session, có version/TTL nghiệp vụ |
-| Địa chỉ đã lưu của khách | Customer Profile | Là thông tin người dùng có vòng đời riêng |
-| Giá báo tạm có thời hạn | Pricing Quote context | Có điều kiện hiệu lực và nguồn xác nhận |
-| Giá được chốt khi đặt | Order aggregate/snapshot | Cần audit và giữ nguyên sau thay đổi giá |
-| Khóa idempotency cho tạo đơn | Storage chung của operation | Phải chống retry xuyên instance |
-| Order đã tạo | Order Database | Nguồn sự thật nghiệp vụ |
-| Payment attempt | Payment Database | Nghĩa vụ tài chính và đối soát |
-| Tình trạng đăng nhập hiện tại | Auth/session mechanism | Có thể hết hạn/thu hồi độc lập với đơn |
-| Loading spinner | UI state | Không phải trạng thái đơn ở server |
+| Unsaved form inputs | Browser/component state | Acceptable to lose on reload if purely temporary |
+| Checkout draft recoverable after login | Draft repository or cart context | Must survive across sessions with business versioning/TTL |
+| Customer's saved addresses | Customer Profile | User information with its own lifecycle |
+| Time-limited price quote | Pricing Quote context | Has validity terms and an authoritative issuer |
+| Price locked at order placement | Order aggregate/snapshot | Needs auditing and must stay fixed if prices change |
+| Idempotency key for order creation | Shared operation storage | Must block duplicate retries across instances |
+| Created Order | Order Database | Business source of truth |
+| Payment attempt | Payment Database | Financial obligation and reconciliation |
+| Current login status | Auth/session mechanism | Can expire or be revoked independently of orders |
+| Loading spinner | UI state | Not server-side order state |
 
-Đừng coi mọi thứ có thể hết hạn là session state. Một **quote** hoặc **reservation** có TTL vẫn là đối tượng nghiệp vụ vì cần quy tắc hết hạn, audit và ảnh hưởng đến quyết định domain. Ngược lại, một feature flag trong runtime có thể tồn tại lâu nhưng không phải business state của một Order.
+Do not treat everything with an expiration as session state. A **quote** or **reservation** with a TTL is still a business object because it requires expiration rules, auditing, and affects domain decisions. Conversely, a runtime feature flag may live for a long time without being part of an Order's business state.
 
-### Ví dụ khách bỏ dở checkout
+### Example: Customer Abandons Checkout
 
-Nếu doanh nghiệp muốn gửi email nhắc giỏ hàng bỏ dở sau 24 giờ, cần một mô hình cart/draft được phép lưu và xử lý theo chính sách dữ liệu. Không thể dựa vào HttpSession sống đủ 24 giờ và cho rằng mọi browser đều quay lại đúng instance.
+If the business wants to send an abandoned-cart email after 24 hours, it needs a cart/draft model explicitly persisted and governed by data policies. You cannot rely on an `HttpSession` surviving 24 hours and assume every browser hits the same instance.
 
-Cũng cần cân nhắc quyền riêng tư, đồng ý nhận thông báo và thời hạn lưu; không biến dữ liệu session thành danh sách marketing không có quy tắc rõ.
+Also consider privacy, notification consent, and retention limits; never turn session data into an unregulated marketing list.
 
-## 15. Khi trạng thái phiên hết hạn giữa quy trình
+## 15. When Session State Expires Mid-Flow
 
-Giả sử khách đã bấm thanh toán, trình duyệt bị đóng ngay, rồi callback thành công đến sau 30 giây.
+Suppose a customer clicks Pay, closes the browser immediately, and a successful callback arrives 30 seconds later.
 
 ~~~mermaid
 sequenceDiagram
@@ -690,156 +690,156 @@ sequenceDiagram
     participant P as Payments
     participant X as Payment Provider
 
-    C->>O: POST /orders với session hợp lệ
-    O->>O: Lưu Order=PAYMENT_PENDING
-    O->>P: Yêu cầu thanh toán với orderId
-    P->>X: Tạo payment attempt
-    C--xO: Browser đóng; session hết hạn
-    X-->>P: Webhook thanh toán thành công
-    P->>P: Verify + lưu PaymentSucceeded
+    C->>O: POST /orders with valid session
+    O->>O: Persist Order=PAYMENT_PENDING
+    O->>P: Request payment with orderId
+    P->>X: Create payment attempt
+    C--xO: Browser closes; session expires
+    X-->>P: Payment success webhook
+    P->>P: Verify + persist PaymentSucceeded
     P-->>O: PaymentSucceeded(orderId, paymentId)
-    O->>O: Chuyển Order sang PAID
-    Note over O,P: Không cần session browser còn hiệu lực
+    O->>O: Transition Order to PAID
+    Note over O,P: No active browser session needed
 ~~~
 
-Khi callback đến:
+When the callback arrives:
 
-- Payment Service xác minh nguồn webhook bằng chữ ký/chứng thực phù hợp.
-- Payment lookup bằng provider reference và paymentId/orderId đã lưu.
-- Ordering xử lý sự kiện dựa vào trạng thái nghiệp vụ và quy tắc domain.
-- Không cần hoặc không được dựa vào cookie session của khách khi xử lý sự kiện server-to-server.
-- Nếu client trở lại, client phải xác thực mới trước khi xem đơn.
+- Payment Service verifies the webhook source via signature or appropriate authentication.
+- Payment looks up records by provider reference and stored `paymentId`/`orderId`.
+- Ordering handles the event based on business state and domain rules.
+- Server-to-server event processing neither needs nor should rely on a customer session cookie.
+- If the customer returns later, they authenticate anew before viewing the order.
 
-Một callback thanh toán không phải một request “được người dùng ủy quyền thông qua cookie”. Nó có **mô hình tin cậy giữa hệ thống** khác, cần identity và authorization riêng cho integration.
+A payment callback is not a “user-authorized request via cookie.” It uses a different **inter-system trust model** requiring dedicated integration identity and authorization.
 
-## 16. Failure modes khi nhầm trạng thái nghiệp vụ và phiên
+## 16. Failure Modes When Confusing Business State and Session State
 
-### 16.1. Logout làm mất đơn
+### 16.1. Logout Loses Orders
 
-**Triệu chứng:** User logout, login lại thì không xem được đơn vừa tạo.
+**Symptom:** User logs out, logs back in, and cannot see a recently created order.
 
-**Nguyên nhân có thể:** Order chỉ lưu trong session; hoặc query lấy đơn theo sessionId thay vì owner/tenant identity.
+**Possible cause:** Order was stored only in the session, or orders are queried by `sessionId` instead of owner/tenant identity.
 
-**Thiết kế phù hợp:** Order được lưu bền vững, gắn customerId; session chỉ dùng xác thực và lấy principal. Khi login lại, API đọc đơn sau khi kiểm tra quyền.
+**Proper design:** Persist orders durably linked to `customerId`; use sessions only for authentication and resolving the principal. After re-login, read orders after authorization checks.
 
-### 16.2. Request đi vào instance khác làm mất trạng thái đăng nhập
+### 16.2. Requests Hitting Another Instance Lose Login State
 
-**Triệu chứng:** User đăng nhập ở A rồi request sau đi B và B trả 401.
+**Symptom:** User logs in on A, next request goes to B, and B returns `401`.
 
-**Nguyên nhân:** B không có session record; cookie chứa một ID được A lưu cục bộ.
+**Cause:** B lacks the session record; the cookie points to an ID stored locally in A.
 
-**Thiết kế phù hợp:** shared session store, hoặc mô hình token xác thực hợp lệ tại mọi instance, với chính sách thu hồi được định nghĩa rõ.
+**Proper design:** shared session store, or a token model verifiable by all instances with an explicit revocation policy.
 
-### 16.3. Process restart làm mất trạng thái thanh toán
+### 16.3. Process Restart Loses Payment State
 
-**Triệu chứng:** Khởi động lại Payment Service khiến các payment attempt đang chờ bị quên.
+**Symptom:** Restarting Payment Service loses track of pending payment attempts.
 
-**Nguyên nhân:** chỉ giữ trạng thái attempt trong RAM hoặc queue không bền vững.
+**Cause:** keeping attempt state only in RAM or a non-durable queue.
 
-**Thiết kế phù hợp:** lưu attempt/correlation/reference vào data store theo yêu cầu durability; xử lý webhook idempotent; có reconciliation.
+**Proper design:** persist attempts, correlations, and references in a durable data store; handle webhooks idempotently; run reconciliation.
 
-### 16.4. Hai browser cùng hủy/sửa một đơn
+### 16.4. Two Browser Tabs Cancel and Edit the Same Order
 
-**Triệu chứng:** Tab A hủy, Tab B bấm xác nhận giao và ghi đè trạng thái, làm đơn “sống lại”.
+**Symptom:** Tab A cancels, Tab B clicks confirm shipping and overwrites state, “resurrecting” the order.
 
-**Nguyên nhân:** update không kiểm tra state/version hợp lệ.
+**Cause:** updates lack state/version checks.
 
-**Thiết kế phù hợp:** domain transition + optimistic locking hoặc điều kiện atomic. Với thao tác xung đột, API trả 409/hiện trạng mới để client quyết định tiếp.
+**Proper design:** domain transitions + optimistic locking or atomic conditional updates. On conflict, return `409`/fresh state so the client decides next steps.
 
-### 16.5. Session store gặp lỗi
+### 16.5. Session Store Outage
 
-**Triệu chứng:** Các API cần xác thực đồng loạt trả 401/503 dù Order Database còn hoạt động.
+**Symptom:** All authenticated APIs return `401`/`503` even though Order Database is healthy.
 
-**Nguyên nhân:** session store là phụ thuộc chung; có nhiều app instance không loại bỏ SPOF nếu store hoặc network liên quan vẫn lỗi.
+**Cause:** the session store is a shared dependency; multiple app instances do not remove SPOFs if the shared store or its network fails.
 
-**Thiết kế phù hợp:** HA, bảo vệ connection, alert, giới hạn retry và hành vi fail-closed với yêu cầu bảo mật. Không tự mở quyền truy cập đơn chỉ vì không đọc được session.
+**Proper design:** HA, connection protection, alerts, bounded retries, and fail-closed security behavior. Never open unauthorized order access just because the session store cannot be read.
 
-### 16.6. JWT đã phát vẫn còn hiệu lực sau logout
+### 16.6. Issued JWT Remains Valid After Logout
 
-**Triệu chứng:** Client đã logout nhưng token cũ chưa hết hạn vẫn gọi được API.
+**Symptom:** Client logged out, yet an un-expired old token still succeeds against APIs.
 
-**Nguyên nhân:** xác minh JWT self-contained mà không có cơ chế thu hồi tương ứng.
+**Cause:** verifying self-contained JWTs without a matching revocation mechanism.
 
-**Thiết kế phù hợp:** access token ngắn hạn, refresh token rotation/revocation và cơ chế enforcement theo mức rủi ro. Xác định rõ logout trên thiết bị, logout toàn bộ và khóa tài khoản cần hiệu lực trong bao lâu.
+**Proper design:** short-lived access tokens, refresh token rotation/revocation, and risk-appropriate enforcement. Clearly define how quickly single-device logout, global logout, and account locks must take effect.
 
-### 16.7. Cache stale tạo ra quyết định sai
+### 16.7. Stale Cache Produces Wrong Decisions
 
-**Triệu chứng:** Order A chấp nhận hủy dựa trên cache cũ còn Order B đã chuyển đơn sang FULFILLING.
+**Symptom:** Order instance A accepts cancellation based on a stale cache while Order instance B already moved the order to `FULFILLING`.
 
-**Nguyên nhân:** dùng cache làm căn cứ cuối cho invariant.
+**Cause:** using a cache as the final authority for an invariant.
 
-**Thiết kế phù hợp:** dùng điều kiện cập nhật tại nguồn dữ liệu hoặc cơ chế nhất quán phù hợp khi quyết định nghiệp vụ; cache chỉ là lớp đọc có quy tắc invalidation và chấp nhận stale rõ.
+**Proper design:** perform conditional updates against the authoritative data source or use appropriate consistency for business decisions; treat caches strictly as read layers with explicit invalidation and staleness tolerances.
 
-## 17. Bảo mật và quyền riêng tư cho session
+## 17. Security and Privacy for Sessions
 
-Session và token thường là **credentials**. Nếu bị lộ, kẻ khác có thể hành động như người dùng trong phạm vi được cấp. Vì vậy cần các kiểm soát bảo mật phù hợp với mối đe dọa thực tế.
+Sessions and tokens are **credentials**. If leaked, an attacker can act as the user within granted scopes. Apply security controls matched to real threats.
 
-### 17.1. Session identifier
+### 17.1. Session Identifiers
 
-- Tạo bằng nguồn ngẫu nhiên mật mã, đủ độ khó đoán.
-- Không dùng userId, email, orderId hoặc chuỗi tuần tự làm session identifier.
-- Rotate/regenerate session ID sau thay đổi mức xác thực quan trọng như login để phòng session fixation.
-- Có TTL và chính sách idle timeout/absolute timeout phù hợp.
-- Vô hiệu session khi logout hoặc khi xác thực lại theo chính sách.
-- Chỉ cho phép truy cập session store qua mạng và credential được phân quyền.
+- Generate with cryptographically strong randomness and sufficient unpredictability.
+- Never use `userId`, email, `orderId`, or sequential strings as session identifiers.
+- Rotate/regenerate session IDs upon major authentication changes such as login to prevent session fixation.
+- Enforce appropriate TTLs and idle/absolute timeout policies.
+- Invalidate sessions on logout or re-authentication per policy.
+- Restrict session store access to authorized networks and credentials.
 
-### 17.2. Cookie và browser
+### 17.2. Cookies and Browsers
 
-- Bật Secure, HttpOnly, SameSite phù hợp và HTTPS.
-- Cân nhắc CSRF với cookie tự động gắn vào request; dùng CSRF token hoặc biện pháp tương đương theo framework/luồng.
-- Chống XSS và tránh đưa token nhạy cảm vào URL, log hoặc client-side telemetry.
-- Với các ứng dụng cross-origin, hiểu rõ CORS và cookie credential; CORS không thay thế authorization.
+- Enable `Secure`, `HttpOnly`, appropriate `SameSite`, and HTTPS.
+- Protect against CSRF when cookies are sent automatically; use CSRF tokens or framework-equivalent protections.
+- Defend against XSS and never place sensitive tokens in URLs, logs, or client-side telemetry.
+- For cross-origin apps, understand CORS and cookie credentials; CORS does not replace authorization.
 
-### 17.3. Token và service-to-service identity
+### 17.3. Tokens and Service-to-Service Identity
 
-- Xác minh chữ ký, thuật toán cho phép, issuer, audience, thời hạn và key rotation.
-- Không tin vào claim chỉ vì client gửi một JWT trông đúng định dạng.
-- Truyền token qua HTTPS, giảm scope và lifetime, dùng secret management.
-- Tách danh tính service-to-service khỏi danh tính phiên browser; webhook và message consumer cần cơ chế xác thực riêng.
-- Không đưa số thẻ, mật khẩu, refresh token hay thông tin nhạy cảm vào event nghiệp vụ.
+- Verify signatures, allowed algorithms, issuer, audience, expiry, and key rotation.
+- Never trust claims merely because a client sends a well-formed JWT.
+- Transmit tokens over HTTPS, minimize scopes and lifetimes, and use secret management.
+- Separate service-to-service identities from browser session identities; webhooks and message consumers require their own authentication mechanisms.
+- Never include card numbers, passwords, refresh tokens, or sensitive personal data in business events.
 
-### 17.4. Authorization phải kiểm tra lại ở domain boundary
+### 17.4. Re-Check Authorization at the Domain Boundary
 
-Ví dụ GET /orders/ORD-1001 cần xác minh user có quyền xem đơn. Một Session S-02 đã xác thực hợp lệ không phải bằng chứng sở hữu ORD-1001 nếu order.customerId khác. Một nhân viên có thể có quyền quản lý theo tenant/role; đó là chính sách riêng cần được áp dụng cụ thể.
+For example, `GET /orders/ORD-1001` must verify the user is allowed to view that order. An active authenticated Session `S-02` is not proof of ownership if `order.customerId` belongs to someone else. Staff may have tenant/role access; that is a separate policy that must be explicitly enforced.
 
-## 18. Tính nhất quán khi nhiều instance cập nhật business state
+## 18. Consistency When Multiple Instances Update Business State
 
-Khi nhiều instance xử lý song song, **một nguồn dữ liệu dùng chung** mới chỉ giải quyết phần nhìn thấy dữ liệu. Tính đúng đắn còn cần concurrency control.
+With concurrent instances, a **shared data source** alone only solves data visibility. Correctness also requires concurrency control.
 
-### 18.1. Lost update
+### 18.1. Lost Updates
 
-Giả sử Order version=3, trạng thái PENDING. A và B cùng đọc:
+Suppose an Order is `version=3`, status `PENDING`. A and B read concurrently:
 
 ~~~text
-A đọc Order v3 PENDING
-B đọc Order v3 PENDING
-A chấp nhận đơn -> v4 ACCEPTED
-B hủy đơn -> ghi đè v4 CANCELLED theo dữ liệu cũ
+A reads Order v3 PENDING
+B reads Order v3 PENDING
+A accepts order -> writes v4 ACCEPTED
+B cancels order -> overwrites v4 CANCELLED based on stale read
 ~~~
 
-Nếu cả hai update không có điều kiện, kết quả có thể bỏ mất quyết định đã commit trước. Dùng @Version/optimistic locking hoặc update có điều kiện để một bên phát hiện conflict rồi quyết định theo trạng thái mới.
+If both updates are unconditional, one committed decision can be silently overwritten. Use `@Version`/optimistic locking or conditional updates so one writer detects the conflict and acts on the fresh state.
 
-### 18.2. Double spending hoặc overselling
+### 18.2. Double Spending or Overselling
 
-Hai request đồng thời muốn giữ chiếc hàng cuối cùng. Đọc available=1 ở hai instance không đủ; Inventory phải thực hiện reservation **nguyên tử**, chẳng hạn cập nhật có điều kiện available >= quantity và kiểm soát bản ghi reservation.
+Two concurrent requests try to reserve the last unit in stock. Both instances reading `available=1` is insufficient; Inventory must perform an **atomic** reservation, such as a conditional update `available >= quantity` paired with reservation record constraints.
 
-Không dùng Java synchronized trên Order A để bảo vệ hàng nằm ở Inventory B. Khóa JVM không liên thông giữa nhiều instance.
+Never use Java `synchronized` in Order instance A to protect stock managed in Inventory instance B. JVM locks do not span instances.
 
-### 18.3. Sự kiện đến trùng và sai thứ tự
+### 18.3. Duplicate and Out-of-Order Events
 
-Một consumer có thể nhận PaymentSucceeded hai lần hoặc nhận trạng thái “ShipmentCreated” sau “ShipmentDelivered”. Cần:
+A consumer may receive `PaymentSucceeded` twice or receive `ShipmentCreated` after `ShipmentDelivered`. You need:
 
-- eventId / idempotency key để chống thực hiện tác động trùng;
-- trạng thái hiện hành và điều kiện chuyển hợp lệ;
-- version/sequence khi thứ tự theo từng aggregate có ý nghĩa;
-- quy tắc xử lý event lạ hoặc không thể áp dụng, có audit;
-- cách retry/đưa vào hàng xử lý ngoại lệ thay vì âm thầm bỏ qua lỗi quan trọng.
+- `eventId` / idempotency keys to prevent duplicate effects;
+- current-state checks and valid transition guards;
+- version/sequence numbers when per-aggregate ordering matters;
+- policies for unknown or inapplicable events, with auditing;
+- retry and exception-queue mechanisms rather than silently dropping important errors.
 
-**Thứ tự đến broker** không luôn là thứ tự sự kiện nghiệp vụ xảy ra trên toàn hệ thống. Không dựa vào một timestamp từ máy bất kỳ để quyết định mọi quan hệ nhân quả.
+**Broker arrival order** is not always the global causal order of business events. Do not rely on arbitrary machine timestamps to establish all causality.
 
-### 18.4. Trạng thái tổng hợp từ nhiều nguồn
+### 18.4. Aggregated State from Multiple Sources
 
-Nếu UI hiển thị:
+Suppose a UI displays:
 
 ~~~json
 {
@@ -851,22 +851,22 @@ Nếu UI hiển thị:
 }
 ~~~
 
-Đây có thể là một read model/projection. Trường paymentStatus có nguồn gốc từ Payments, shipmentStatus từ Shipping. Nếu một event tới trễ, projection có thể chưa cập nhật ngay. Tài liệu API cần nói rõ mức độ tươi dữ liệu và hành vi khi không đồng bộ.
+This may be a read model/projection. `paymentStatus` originates from Payments, `shipmentStatus` from Shipping. If an event arrives late, the projection may lag briefly. API documentation should clarify data freshness and out-of-sync behavior.
 
-## 19. Observability: theo dõi trạng thái ở đúng cấp
+## 19. Observability: Tracking State at the Right Level
 
-Khi điều tra lỗi, hãy tách câu hỏi “đơn đang ở bước nào?” khỏi “phiên browser còn hiệu lực không?” và “instance nào bị lỗi?”.
+When investigating issues, separate “where is the order in its lifecycle?” from “is the browser session still valid?” and “which instance failed?”
 
-| Tầng | Thông tin nên quan sát | Tình huống cần phát hiện |
+| Layer | What to Observe | Situations to Detect |
 | --- | --- | --- |
-| Business | orderId, status, version, Saga step, payment reference | Đơn kẹt PENDING/COMPENSATING |
-| Session/Auth | session creation/revocation, active sessions, auth failures | Đăng nhập thất bại hàng loạt, session store lỗi |
-| Request | requestId, traceId, authenticated principal đã ẩn thông tin nhạy cảm | Request trả 401/409/500 ở đâu |
-| Instance | instanceId, CPU, memory, readiness, restart, connection pools | Lỗi chỉ xảy ra ở một replica |
-| Integration | broker lag, dead-letter queue, webhook age, retry count | Event đến trễ, đối soát chưa xong |
-| Storage | DB latency, locks, conflicts, Redis eviction/TTL | Mất phiên, race condition, nghẽn dữ liệu |
+| Business | `orderId`, `status`, `version`, Saga step, payment reference | Orders stuck in `PENDING`/`COMPENSATING` |
+| Session/Auth | session creations/revocations, active sessions, auth failures | Mass login failures, session store outages |
+| Request | `requestId`, `traceId`, masked authenticated principal | Where requests return `401`/`409`/`500` |
+| Instance | `instanceId`, CPU, memory, readiness, restarts, connection pools | Failures isolated to one replica |
+| Integration | broker lag, dead-letter queue, webhook age, retry counts | Delayed events, unfinished reconciliation |
+| Storage | DB latency, locks, conflicts, Redis eviction/TTL | Lost sessions, race conditions, data contention |
 
-Ví dụ chuỗi log có thể là:
+An example log sequence:
 
 ~~~text
 service=gateway requestId=req-1 userRef=U-17 auth=success instance=g1
@@ -875,127 +875,127 @@ service=payments correlationId=checkout-7f21 paymentId=PAY-9001 result=SUCCEEDED
 service=order correlationId=checkout-7f21 orderId=ORD-1001 state=PAID instance=order-c
 ~~~
 
-Đừng ghi session ID thô, JWT, authorization header, mật khẩu hoặc thông tin thanh toán nhạy cảm vào log. Có thể dùng một **session reference đã hash/ẩn danh phù hợp** cho hoạt động hỗ trợ; việc xử lý thông tin nhận diện vẫn phải theo chính sách dữ liệu.
+Never log raw session IDs, JWTs, authorization headers, passwords, or sensitive payment details. A **suitably hashed/anonymized session reference** may aid support while complying with data privacy policies.
 
-Các cảnh báo hữu ích:
+Useful alerts:
 
-- Số đơn PAYMENT_PENDING vượt thời hạn.
-- Refund đã yêu cầu nhưng quá lâu chưa được xác nhận.
-- Tỷ lệ optimistic lock conflict tăng đột biến.
-- Tỷ lệ 401 tăng đồng thời với lỗi session store.
-- Một instance có latency cao hoặc restart nhiều lần.
-- Broker consumer lag tăng làm projection chậm cập nhật.
+- Count of `PAYMENT_PENDING` orders exceeding time thresholds.
+- Requested refunds remaining unconfirmed for too long.
+- Spikes in optimistic lock conflict rates.
+- Spikes in `401` responses coinciding with session store errors.
+- A single instance showing high latency or repeated restarts.
+- Increasing broker consumer lag delaying projection updates.
 
-## 20. Chọn phương án thiết kế theo yêu cầu
+## 20. Choosing a Design Based on Requirements
 
-Không có một phương án lưu trạng thái tốt nhất cho tất cả. Hãy đưa ra quyết định từ yêu cầu.
+No single state-storage pattern fits every case. Decide from actual requirements.
 
-### Bài toán A — Website thương mại điện tử có login truyền thống
+### Scenario A — Traditional E-Commerce Website with Login
 
-Ứng dụng browser sử dụng cookie và server-side session. Khi scale nhiều replica, dùng shared session store, session ID an toàn, TTL và CSRF protection phù hợp. Order vẫn nằm trong Order Database. Logout chỉ tác động tới phiên, không hủy đơn.
+Browser apps using cookies and server-side sessions. When scaling to multiple replicas, use a shared session store, secure session IDs, TTLs, and CSRF protection. Orders remain in the Order Database. Logout affects only the session, not the order.
 
-### Bài toán B — Mobile app gọi API qua token
+### Scenario B — Mobile App Calling APIs via Tokens
 
-Client gửi access token; mỗi API instance xác minh token theo cùng cấu hình trust. Refresh token có vòng đời riêng; yêu cầu thu hồi/khóa tài khoản được giải quyết bằng cơ chế server-side khi cần. Order/Payment vẫn là dữ liệu bền vững.
+Clients send access tokens; each API instance verifies tokens against shared trust configuration. Refresh tokens have their own lifecycle; revocation/account-lock needs are met with server-side checks when required. Orders and payments stay in durable storage.
 
-### Bài toán C — Dịch vụ thanh toán không có phiên browser
+### Scenario C — Payment Service Without Browser Sessions
 
-Provider gửi webhook sau khi khách đã đóng trình duyệt. Payment Service xác minh chữ ký, tra attempt từ database, cập nhật kết quả idempotent và phát event. Session của người dùng không quyết định kết quả thanh toán.
+Providers send webhooks after the customer closes the browser. Payment Service verifies signatures, looks up attempts in its database, updates results idempotently, and emits events. User sessions never determine payment outcomes.
 
-### Bài toán D — Giỏ hàng có thể dùng xuyên thiết bị
+### Scenario D — Cross-Device Shopping Cart
 
-Giỏ hàng đã được doanh nghiệp cam kết lưu nên thuộc một Cart/Ordering context hoặc nguồn dữ liệu phù hợp theo chính sách. Khi login trên thiết bị khác, API truy xuất giỏ sau khi xác thực. Không lưu toàn bộ giỏ chỉ trong HttpSession của một browser.
+Because the business commits to persisting carts, the cart belongs to a Cart/Ordering context or appropriate persistent store per policy. Logging in on another device retrieves the cart after authentication. Never store the entire cart solely in a single browser's `HttpSession`.
 
-### Bài toán E — Job xử lý đơn chạy nền
+### Scenario E — Background Order Processing Job
 
-Một worker nhận event OrderPlaced và xử lý tồn kho. Job state và idempotency nằm trong kho bền vững/queue theo thiết kế; không có cookie hay phiên người dùng. Nếu worker restart, có thể xử lý lại an toàn.
+A worker consumes `OrderPlaced` events and reserves stock. Job state and idempotency reside in durable storage/queues by design; no cookies or user sessions exist. If the worker restarts, it can reprocess safely.
 
-## 21. Checklist thiết kế trước khi triển khai
+## 21. Pre-Implementation Design Checklist
 
-Đối với mỗi loại trạng thái, tự trả lời:
+For each piece of state, ask:
 
-1. **Ý nghĩa:** trạng thái này mô tả một sự thật nghiệp vụ, một phiên xác thực, một thao tác request hay tài nguyên process?
-2. **Chủ sở hữu:** service/context nào có quyền tạo và thay đổi?
-3. **Durability:** nếu process restart, user logout hoặc cluster chuyển node thì dữ liệu có cần còn không?
-4. **Consistency:** có bất biến nào phải bảo vệ bằng transaction, unique constraint hoặc version không?
-5. **Lifespan:** hết hạn sau bao lâu, và ai chịu trách nhiệm dọn dữ liệu?
-6. **Recovery:** timeout hay phản hồi mất thì xác minh/retry thế nào?
-7. **Security:** dữ liệu có phải credential hoặc thông tin nhạy cảm không? Ai được đọc/sửa?
-8. **Scaling:** request vào bất kỳ instance nào có cho kết quả hợp lệ không?
-9. **Observability:** có tìm được trạng thái hiện tại, lịch sử, lỗi và hành động khôi phục không?
-10. **Change:** khi schema hoặc auth policy đổi, các instance phiên bản cũ/mới có tương thích trong rollout không?
+1. **Meaning:** does this state describe a business fact, an auth session, a request action, or a process resource?
+2. **Owner:** which service/context has authority to create and mutate it?
+3. **Durability:** if a process restarts, the user logs out, or nodes shift in the cluster, must the data survive?
+4. **Consistency:** are there invariants that must be protected via transactions, unique constraints, or versioning?
+5. **Lifespan:** when does it expire, and who cleans it up?
+6. **Recovery:** on timeouts or lost responses, how is it verified or retried?
+7. **Security:** is it a credential or sensitive data? Who may read or modify it?
+8. **Scaling:** will requests hitting any instance yield valid outcomes?
+9. **Observability:** can we inspect current state, history, failures, and recovery actions?
+10. **Change:** when schemas or auth policies change, are old and new instances compatible during rollout?
 
-Một quyết định tốt thường ghi rõ ràng:
+A good decision record states explicitly:
 
 ~~~text
 State name: Order.paymentStatus
 Type: business state projection
-Owner: Ordering (nguồn sự thật giao dịch thuộc Payments)
+Owner: Ordering (authoritative transaction record lives in Payments)
 Storage: Order Database
-Lifetime: theo vòng đời và chính sách lưu đơn
-Update: PaymentSucceeded/PaymentFailed qua consumer idempotent
+Lifetime: per order lifecycle and retention policy
+Update: PaymentSucceeded/PaymentFailed via idempotent consumer
 Consistency: eventual across services; atomic within Ordering
 Concurrency: version + transition rules
-Recovery: reconcile với Payments nếu PENDING quá hạn
-Security: chỉ user/actor được cấp quyền xem
+Recovery: reconcile with Payments if PENDING past threshold
+Security: viewable only by authorized user/actor
 Session dependency: none
 ~~~
 
-## 22. Thực hành với một đơn hàng và hai phiên
+## 22. Practice Scenarios: One Order and Two Sessions
 
-### Bài 1 — Đóng trình duyệt giữa thanh toán
+### Scenario 1 — Closing the Browser Mid-Payment
 
-Khách có session S-A và tạo ORD-1001. Trình duyệt đóng; S-A hết hạn. Provider thông báo PaymentSucceeded. Hãy xác định dữ liệu nào bắt buộc phải còn, component nào cập nhật đơn và làm sao khách xem đơn vào ngày hôm sau.
+A customer with session `S-A` creates `ORD-1001`. The browser closes; `S-A` expires. The provider reports `PaymentSucceeded`. Identify which data must survive, which components update the order, and how the customer views the order the next day.
 
-**Gợi ý:** Payment attempt, orderId và kết quả nghiệp vụ phải tồn tại bền vững; webhook đi theo service identity; Ordering cập nhật qua kết quả của Payments. Khách đăng nhập bằng một session mới và kiểm tra quyền đọc order theo customerId.
+**Hint:** Payment attempt, `orderId`, and business results must persist durably; webhooks use service-to-service identity; Ordering updates from Payment outcomes. The customer signs in with a new session and reads the order after `customerId` authorization checks.
 
-### Bài 2 — Hai instance nhận cùng request tạo đơn
+### Scenario 2 — Two Instances Receive the Same Order Creation Request
 
-A và B gần như đồng thời nhận POST /orders cùng Idempotency-Key. Hãy thiết kế unique constraint/scope và phản hồi nhất quán để chỉ một đơn được tạo.
+A and B nearly simultaneously receive `POST /orders` with the same `Idempotency-Key`. Design the unique constraint/scope and consistent responses so only one order is created.
 
-**Gợi ý:** Các instance dùng một nguồn idempotency dùng chung có tính nguyên tử; cùng key/payload trả kết quả của cùng operation; khác payload trả conflict.
+**Hint:** Instances share an atomic idempotency store; same key + payload returns the same operation outcome; different payload returns a conflict.
 
-### Bài 3 — Lưu giỏ trong HttpSession
+### Scenario 3 — Storing Cart in `HttpSession`
 
-Một người dùng muốn xem giỏ trên điện thoại và laptop. Hiện giỏ lưu trong session trên laptop. Đề xuất ranh giới nghiệp vụ và một API phù hợp để đồng bộ giỏ, kiểm tra quyền và xử lý sửa giỏ đồng thời.
+A user wants to see their cart on both phone and laptop. Currently the cart lives in the laptop's session. Propose business boundaries and an API to sync carts, check permissions, and handle concurrent cart edits.
 
-**Gợi ý:** Xem giỏ như dữ liệu nghiệp vụ có owner/userId, kho lưu bền vững theo yêu cầu, version hoặc quy tắc merge rõ, không buộc hai thiết bị chia sẻ một session.
+**Hint:** Treat the cart as business data owned per `userId` with durable storage, versioning, or explicit merge rules—do not force two devices to share one session.
 
-### Bài 4 — Session store mất kết nối
+### Scenario 4 — Session Store Disconnected
 
-Trong 5 phút Redis session store không thể truy cập. Order Database vẫn hoạt động. Hệ thống có thể cho user chưa được xác thực cập nhật đơn không? Cách hiển thị lỗi và phục hồi nên ra sao?
+For 5 minutes the Redis session store is unreachable while Order Database remains healthy. Can the system allow unauthenticated users to update orders? How should errors and recovery behave?
 
-**Gợi ý:** Fail closed cho thao tác cần auth; trả lỗi phù hợp, quan sát sự cố, tránh retry dồn dập và bảo vệ store. Không đánh đồng lỗi xác thực với mất dữ liệu nghiệp vụ.
+**Hint:** Fail closed for authenticated operations; return appropriate errors, observe the outage, avoid retry storms, and protect the store. Do not equate authentication outages with business data loss.
 
-### Bài 5 — Event đến trễ
+### Scenario 5 — Delayed Event
 
-ShipmentDelivered tới sau khi Order Service đã ghi trạng thái DELIVERED qua một nguồn khác. Hệ thống phải làm gì nếu event trùng? Nếu event chứa shipmentId không thuộc order thì sao?
+`ShipmentDelivered` arrives after Order Service has already recorded `DELIVERED` from another source. What should happen on duplicates? What if the event carries a `shipmentId` that does not belong to the order?
 
-**Gợi ý:** Kiểm tra quan hệ order–shipment và eventId; không lùi state; ghi nhận trùng an toàn và cảnh báo dữ liệu sai nguồn.
+**Hint:** Verify the order–shipment relationship and `eventId`; do not regress state; handle duplicates safely and alert on mismatched sources.
 
-### Bài 6 — Logout toàn bộ thiết bị
+### Scenario 6 — Log Out All Devices
 
-User có ba access token còn hiệu lực. Doanh nghiệp yêu cầu thao tác “logout all devices” phải có hiệu lực nhanh. Hãy mô tả vì sao chỉ xóa cookie trên thiết bị hiện tại không đủ, và chọn cơ chế revocation dựa trên mức độ rủi ro.
+A user holds three active access tokens. Business requires “log out all devices” to take effect rapidly. Explain why clearing cookies on the current device is insufficient, and pick a revocation mechanism based on risk level.
 
-**Gợi ý:** Phải quản lý trạng thái refresh token và kiểm tra hiệu lực access token theo chính sách (short lifetime, denylist, introspection hoặc account/token version) cùng giới hạn độ trễ chấp nhận.
+**Hint:** Manage refresh token state and enforce access-token validity via policy (short lifetimes, denylists, introspection, or account/token versions) within acceptable latency bounds.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao Order=PAID không nên được lưu làm một thuộc tính session rồi xóa khi logout?
-2. Stateless instance có đồng nghĩa với việc cả hệ thống không chứa business state không?
-3. Ba replica của Order Service có tự chia sẻ Map và biến static Java không?
-4. Vì sao một orderId cần được phân quyền dựa vào danh tính/nghiệp vụ thay vì sessionId?
-5. Transactional Outbox giải quyết tình huống mất event ở giai đoạn nào?
-6. Saga state cần sống bao lâu khi callback từ cổng thanh toán đến sau khi browser đóng?
-7. Khi hai request cùng sửa Order version=3, optimistic locking giúp phát hiện điều gì?
-8. Sticky session có bảo đảm session và dữ liệu nghiệp vụ vẫn đúng khi instance bị thay thế không?
-9. JWT đã ký có đồng nghĩa payload được mã hóa và không thể đọc không?
-10. Với cookie-based authentication, vì sao vẫn phải xét CSRF và cookie flags?
-11. Payment API timeout có đủ để kết luận chưa trừ tiền không?
-12. Hai trạng thái StockReserved và PaymentSucceeded thuộc nguồn sở hữu nào và Ordering nên sử dụng chúng như thế nào?
+1. Why should `Order=PAID` not be stored as a session attribute deleted on logout?
+2. Does “stateless instances” mean the entire system holds no business state?
+3. Do three Order Service replicas automatically share Java `Map`s and static variables?
+4. Why must access to an `orderId` be authorized via identity/business ownership rather than `sessionId`?
+5. Which event-loss scenario does Transactional Outbox solve?
+6. How long must Saga state live when payment gateway callbacks arrive after the browser closes?
+7. When two requests edit `Order` `version=3` simultaneously, what does optimistic locking detect?
+8. Do sticky sessions guarantee sessions and business data stay intact when an instance is replaced?
+9. Does a signed JWT mean the payload is encrypted and unreadable?
+10. With cookie-based authentication, why must CSRF and cookie flags still be evaluated?
+11. Is a Payment API timeout sufficient proof that no charge occurred?
+12. Which owners hold the authoritative sources for `StockReserved` and `PaymentSucceeded`, and how should Ordering use them?
 
-## 24. Tổng kết
+## 24. Summary
 
-**Business state** phản ánh sự thật và nghĩa vụ của domain; nó có vòng đời, bất biến, chủ sở hữu và yêu cầu độ bền độc lập với phiên browser. **Session state** phản ánh ngữ cảnh tương tác/xác thực; nó có thể hết hạn, thu hồi và thay đổi theo thiết bị. **Request/UI state** và **runtime state** còn ngắn hạn hơn, thường không phù hợp làm nguồn sự thật nghiệp vụ.
+**Business state** reflects domain facts and obligations; it has lifecycles, invariants, owners, and durability needs independent of browser sessions. **Session state** reflects interaction and authentication context; it can expire, be revoked, and vary by device. **Request/UI state** and **runtime state** are even shorter-lived and rarely suitable as sources of business truth.
 
-Trong Microservices có nhiều instance, hãy thiết kế để request vào bất kỳ instance nào vẫn truy xuất đúng dữ liệu: business state nằm ở kho bền vững thuộc context sở hữu; session có cơ chế chia sẻ hoặc xác minh token được thiết kế rõ; cập nhật đồng thời được bảo vệ bằng transaction/version; thao tác có tác động phụ được idempotent; workflow liên dịch vụ có event, outbox, saga và reconciliation theo nhu cầu. Khi tách đúng các loại trạng thái, hệ thống có thể scale, restart, failover và xử lý callback đến muộn mà không đánh mất tính đúng đắn của nghiệp vụ.
+In multi-instance Microservices, design so requests hitting any instance access consistent data: business state lives in durable stores owned by the right context; sessions use shared stores or well-designed token verification; concurrent updates are guarded by transactions and versioning; side-effecting operations are idempotent; and cross-service workflows use events, outboxes, sagas, and reconciliation as needed. Properly separating state allows systems to scale, restart, fail over, and process late callbacks without sacrificing business correctness.

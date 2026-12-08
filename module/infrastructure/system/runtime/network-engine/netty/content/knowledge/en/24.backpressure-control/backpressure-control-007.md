@@ -1,107 +1,107 @@
-# Giới hạn hàng đợi nghiệp vụ và công việc đang xử lý
+# Bounding Business Queues and In-Flight Work
 
-> **Chương:** Kiểm soát tải  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server bất đồng bộ với Netty, sử dụng `EventLoop`, `Channel`, pipeline handler, codec, TCP/UDP, `ByteBuf`, backpressure và quản lý vòng đời.  
-> **Trọng tâm:** Đặt giới hạn rõ ràng cho **số tác vụ đang thực thi**, **số tác vụ chờ**, và **số request đã nhận nhưng chưa hoàn tất**. Khi tải vượt khả năng xử lý, hệ thống phải làm chậm nguồn gửi hoặc từ chối có kiểm soát, thay vì tích lũy công việc vô hạn trong bộ nhớ.
+> **Chapter:** Load Control  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous clients/servers with Netty using `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP, `ByteBuf`, backpressure, and lifecycle management.  
+> **Focus:** Setting explicit limits on **executing tasks**, **queued tasks**, and **accepted-but-unfinished requests**. When load exceeds processing capacity, the system must slow down the sender or reject cleanly instead of accumulating unbounded work in memory.
 
-## 1. Vì sao phải giới hạn cả hàng đợi lẫn công việc đang xử lý?
+## 1. Why Bound Both Queues and In-Flight Work?
 
-Netty có `EventLoop` làm việc bất đồng bộ, nhưng điều đó không khiến CPU, cơ sở dữ liệu hoặc dịch vụ downstream có năng lực vô hạn. Một `Channel` có thể nhận dữ liệu nhanh hơn tốc độ nghiệp vụ xử lý. Nếu ứng dụng lập tức đưa mọi request vào hàng đợi `ExecutorService` không giới hạn, lượng công việc chờ và thời gian đợi sẽ tăng theo tải.
+Netty's `EventLoop` operates asynchronously, yet that does not give CPUs, databases, or downstream services infinite capacity. A `Channel` can receive data faster than business logic can process it. If the application immediately pushes every request into an unbounded `ExecutorService` queue, waiting work and wait times scale with load.
 
-Ví dụ một server xử lý đơn hàng có 8 worker. Mỗi request cần trung bình 100 ms trong một thao tác nghiệp vụ. Trong điều kiện lý tưởng mỗi worker xử lý khoảng 10 request/s, nên tổng năng lực chỉ khoảng **80 request/s**. Nếu client tạo 200 request/s liên tục, phần tải dư **120 request/s** sẽ bị đẩy vào hàng đợi, bất kể Netty đọc TCP nhanh đến đâu.
+For example, an order-processing server has 8 workers. Each request averages 100 ms in a business operation. Under ideal conditions each worker handles roughly 10 requests/s, so total capacity is around **80 requests/s**. If clients continuously send 200 requests/s, the excess **120 requests/s** piles into the queue regardless of how fast Netty reads TCP.
 
-Một hàng đợi dài gây nhiều vấn đề đồng thời:
+A long queue causes multiple issues simultaneously:
 
-- **Tăng độ trễ đuôi:** request nằm trong queue hàng giây trước khi bắt đầu xử lý; SLA có thể hết hạn ngay trong lúc chờ.
-- **Chiếm heap/native memory:** mỗi task giữ request, `ByteBuf`, object graph, callback, trace context hoặc tài nguyên liên quan.
-- **Tạo quá tải dây chuyền:** retry và timeout từ phía client khiến lượng công việc mới càng tăng.
-- **Che giấu trạng thái quá tải:** CPU có thể chưa chạm 100% nhưng hàng đợi và thời gian chờ đã tăng không ngừng.
-- **Gây bất công giữa client:** một kết nối nhiều request có thể chiếm phần lớn slot chung, làm client khác bị chậm.
-- **Làm sự cố kéo dài:** khi nguồn tải đã giảm, backlog khổng lồ vẫn cần rất lâu để xử lý hết.
+- **Tail latency spikes:** requests sit in the queue for seconds before starting; SLAs may expire while still waiting.
+- **Heap/native memory bloat:** every queued task retains a request, `ByteBuf`, object graph, callback, trace context, or related resources.
+- **Cascading overload:** client retries and timeouts inject even more new work.
+- **Masking overload:** CPU may stay below 100% while queue depth and wait times climb relentlessly.
+- **Unfairness across clients:** one busy connection can monopolize shared slots, starving other clients.
+- **Prolonged incidents:** even after traffic drops, a huge backlog takes a long time to drain.
 
-Mục tiêu là quản lý **work in progress (WIP)**, gồm cả request đang chạy và request đã được chấp nhận nhưng còn chờ. Với một request đã có response nhưng chưa gửi xong do peer đọc chậm, tài nguyên liên quan cũng nên tiếp tục được tính trong ngân sách cho đến khi giải phóng.
+The goal is managing **work in progress (WIP)**, including both running tasks and accepted-but-waiting requests. For a request that already produced a response not yet written because of a slow-reading peer, its resources should remain counted in the budget until released.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt hàng đợi inbound, hàng đợi nghiệp vụ, công việc đang chạy và bộ đệm outbound của Netty.
-2. Thiết kế các hạn mức **global**, **theo Channel** và **theo tài nguyên downstream**.
-3. Hiểu điểm khác nhau giữa `setAutoRead(false)`, `Channel.isWritable()`, `WriteBufferWaterMark` và cơ chế giới hạn số task trong `ThreadPoolExecutor`.
-4. Lắp một pipeline Netty giới hạn task và queue, có chính sách từ chối khi đầy, không chặn `EventLoop`.
-5. Giải phóng permit và `ByteBuf` đúng một lần ở đường thành công, lỗi, đóng kết nối và hủy.
-6. Đo queue wait, WIP, rejection rate và kiểm thử hệ thống dưới tải vượt năng lực.
+1. Distinguish inbound queues, business queues, active work, and Netty outbound buffers.
+2. Design **global**, **per-Channel**, and **per-downstream-resource** limits.
+3. Understand the difference between `setAutoRead(false)`, `Channel.isWritable()`, `WriteBufferWaterMark`, and `ThreadPoolExecutor` task bounds.
+4. Assemble a Netty pipeline bounding tasks and queues with an on-full rejection policy without blocking the `EventLoop`.
+5. Release permits and `ByteBuf` instances exactly once across success, error, close, and cancellation paths.
+6. Measure queue wait, WIP, rejection rate, and test the system under overload.
 
-## 2. Những hàng đợi nào đang tồn tại?
+## 2. Which Queues Exist?
 
-Đừng gọi chung mọi dữ liệu chưa xử lý là “queue”. Từng lớp có giới hạn và dấu hiệu nghẽn riêng.
+Do not lump all pending data together as “the queue.” Each layer has its own bounds and bottleneck signals.
 
-| Nơi tích lũy | Dữ liệu tồn tại | Cách điều khiển chính | Điều cần đo |
+| Accumulation Point | Held Data | Primary Control | What to Measure |
 | --- | --- | --- | --- |
-| TCP receive buffer / đầu vào của `Channel` | Byte đã đến kernel hoặc Netty | Tạm ngừng đọc, TCP receive window, giới hạn frame | Inbound bytes, tốc độ nhận, connections |
-| Bộ giải mã giao thức | Byte/message chưa tạo thành frame hoàn chỉnh | `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder`, giới hạn body | Frame size, decode errors, bộ nhớ |
-| **Business queue** | Task đã được chấp nhận nhưng chưa chạy | `ArrayBlockingQueue` hoặc queue bounded tương đương | Queue depth, thời gian chờ, rejection |
-| **Active business work** | Task đang thực hiện CPU/I/O | Worker count, semaphore, downstream concurrency limit | Active count, execution duration |
-| Pending request theo `Channel` | Request của client chưa có kết quả cuối | Per-channel WIP quota, `autoRead`, timeout | Outstanding/channel, fairness |
-| Outbound write buffer | Response chưa được ghi xuống socket | `Channel.isWritable()`, write buffer watermarks | Pending outbound bytes, writability |
-| Tài nguyên downstream | Query DB, RPC, connection-pool lease | Semaphore riêng, bounded DB pool, timeout | Active/queued downstream requests |
+| TCP receive buffer / `Channel` ingress | Bytes arrived at kernel or Netty | Pause reading, TCP receive window, frame limits | Inbound bytes, receive rate, connections |
+| Protocol decoders | Bytes/messages not yet forming a complete frame | `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder`, body limits | Frame size, decode errors, memory |
+| **Business queue** | Tasks accepted but not yet running | `ArrayBlockingQueue` or equivalent bounded queue | Queue depth, wait time, rejections |
+| **Active business work** | Tasks executing CPU/I/O | Worker count, semaphores, downstream concurrency limits | Active count, execution duration |
+| Per-`Channel` pending requests | Client requests without final outcome | Per-channel WIP quota, `autoRead`, timeouts | Outstanding/channel, fairness |
+| Outbound write buffer | Responses not yet written to socket | `Channel.isWritable()`, write buffer watermarks | Pending outbound bytes, writability |
+| Downstream resources | DB queries, RPCs, connection-pool leases | Dedicated semaphores, bounded DB pools, timeouts | Active/queued downstream requests |
 
-**Không có một công tắc Netty duy nhất giới hạn được tất cả những hàng đợi này.** Ví dụ `WriteBufferWaterMark` quản lý ngưỡng trạng thái writable theo số byte outbound đang chờ trong `ChannelOutboundBuffer`; nó **không** giới hạn business queue hay số request đang chờ database. Ngược lại, giới hạn kích thước `ThreadPoolExecutor` không tự động ngăn Netty tiếp tục giải mã thêm hàng nghìn request trong cùng một lần đọc.
+**No single Netty switch bounds all of these queues.** For example, `WriteBufferWaterMark` governs writable state based on pending outbound bytes in `ChannelOutboundBuffer`; it does **not** cap business queues or requests waiting on a database. Conversely, bounding `ThreadPoolExecutor` size does not stop Netty from decoding thousands more requests in a single read cycle.
 
-### 2.1. Các trạng thái của một request
+### 2.1. Lifecycle States of a Request
 
 ```mermaid
 flowchart LR
     A["TCP bytes"] --> B["Framing / decode"]
     B --> C{"Admission control"}
-    C -->|"Còn ngân sách"| D["Business queue (bounded)"]
-    D --> E["Worker đang xử lý"]
+    C -->|"Budget available"| D["Business queue (bounded)"]
+    D --> E["Worker processing"]
     E --> F["Response pending write"]
-    F --> G["Hoàn tất / giải phóng slot"]
-    C -->|"Hết ngân sách"| H["Từ chối / đóng hoặc tạm dừng"]
+    F --> G["Complete / release slot"]
+    C -->|"Out of budget"| H["Reject / close or pause"]
 ```
 
-Có thể định nghĩa các đại lượng:
+You can define these metrics:
 
-- `active_work`: số công việc thực sự đang thực thi nghiệp vụ.
-- `queued_work`: số công việc đã chấp nhận nhưng chưa bắt đầu thực thi.
-- `outstanding_work`: số request đã nhận mà chưa hoàn tất toàn bộ vòng đời, có thể gồm cả response đang chờ ghi.
-- `rejected_work`: số request bị từ chối vì vượt capacity.
-- `queue_wait`: thời gian từ lúc nhận vào queue đến lúc worker bắt đầu.
-- `work_duration`: thời gian thực thi thực tế, không tính queue wait.
+- `active_work`: tasks actively executing business logic.
+- `queued_work`: tasks accepted but not yet started.
+- `outstanding_work`: accepted requests whose full lifecycle has not finished, potentially including responses pending write.
+- `rejected_work`: requests rejected due to exceeding capacity.
+- `queue_wait`: time from queue admission until a worker starts.
+- `work_duration`: actual execution time excluding queue wait.
 
-Nếu đếm `outstanding` tới lúc ghi response xong, thông thường **`outstanding >= active + queued`**; hai giá trị còn khác nhau bởi giai đoạn response/cleanup. Cần ghi rõ ngữ nghĩa metric để không hiểu sai số liệu.
+If `outstanding` is held until response write completion, typically **`outstanding >= active + queued`**; the difference reflects the response/cleanup phase. Document metric semantics clearly so numbers are not misinterpreted.
 
-## 3. Xác định ngân sách tải bằng con số
+## 3. Sizing Load Budgets with Numbers
 
-### 3.1. Chọn giới hạn theo năng lực thực
+### 3.1. Choosing Limits Based on Real Capacity
 
-Sơ bộ có thể dùng định luật Little cho một hệ ở trạng thái ổn định:
+Roughly, Little's Law for a steady-state system gives:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số công việc trung bình đang có trong hệ thống, `λ` là tốc độ hoàn tất trung bình (request/s) và `W` là thời gian trung bình request ở trong hệ thống (giây). Công thức giúp nhận diện xu hướng: khi tốc độ tới cao hơn năng lực hoàn tất trong thời gian dài, hàng đợi không có giới hạn sẽ tăng mãi.
+Where `L` is average work in the system, `λ` is average completion rate (requests/s), and `W` is average time a request spends in the system (seconds). This highlights the trend: whenever arrival rate exceeds completion rate over sustained periods, an unbounded queue grows indefinitely.
 
-Chọn giới hạn phải dựa trên tải đo được, p95/p99 latency, yêu cầu SLA và năng lực DB/CPU của môi trường thật. Tăng queue length không thể tạo thêm năng lực xử lý; nó chủ yếu đổi tỷ lệ từ chối thành thời gian chờ.
+Choose limits using measured load, p95/p99 latency, SLA targets, and real DB/CPU capacity. Increasing queue length creates no extra processing throughput; it mainly trades rejection rate for wait time.
 
-Ví dụ minh họa có thể đặt:
+An illustrative configuration might set:
 
-| Hạn mức | Giá trị giả định | Ý nghĩa |
+| Limit | Assumed Value | Meaning |
 | --- | ---: | --- |
-| Worker xử lý nghiệp vụ | 4 | Tối đa 4 task chạy trong pool demo |
-| Hàng đợi trong pool | 64 | Tối đa 64 task đã được nhận và đang chờ worker |
-| Tổng slot tiếp nhận toàn server | 68 | Giới hạn toàn cục, gồm chạy, chờ và có thể đang gửi response |
-| Ngưỡng ngừng đọc của một `Channel` | 16 | Tạm dừng tiếp tục nhận khi pending đạt ngưỡng |
-| Ngưỡng đọc lại của một `Channel` | 8 | Chỉ resume khi pending giảm đủ để tránh bật/tắt liên tục |
-| Giới hạn cứng theo `Channel` | 24 | Chặn burst decoder vượt ngưỡng mềm |
+| Business workers | 4 | Max 4 concurrent tasks in the demo pool |
+| Pool queue | 64 | Max 64 accepted tasks waiting for a worker |
+| Server-wide admission slots | 68 | Global cap covering running, queued, and possibly writing responses |
+| Per-`Channel` pause-read threshold | 16 | Pause reading more when pending reaches threshold |
+| Per-`Channel` resume-read threshold | 8 | Resume only once pending drops enough to prevent flapping |
+| Per-`Channel` hard cap | 24 | Guard against decoder bursts exceeding soft threshold |
 
-Đây là **giá trị dạy học, không phải mặc định cho production**. Dùng hai ngưỡng `HIGH=16`, `LOW=8` tạo hysteresis: một Channel đang bị tạm dừng chỉ được đọc lại sau khi backlog giảm đáng kể, tránh dao động do mỗi task hoàn thành.
+These are **teaching values, not production defaults**. Using two thresholds `HIGH=16`, `LOW=8` creates hysteresis: a paused Channel resumes reading only after backlog falls significantly, avoiding oscillation on every completed task.
 
-### 3.2. Hạn mức đa tầng
+### 3.2. Multi-Tier Quotas
 
-Một hệ thống thực tế nên nghĩ đến ngân sách ở các tầng riêng:
+A practical system designs budgets across distinct layers:
 
 ```text
 Global accepted requests <= GLOBAL_MAX
@@ -111,31 +111,31 @@ Global accepted requests <= GLOBAL_MAX
   └── Downstream concurrency <= DB/RPC_LIMIT
 ```
 
-Các giới hạn cần phối hợp với nhau. Một Global semaphore không đủ bảo đảm công bằng giữa clients; per-channel quota giảm nguy cơ một kết nối độc chiếm; giới hạn downstream riêng ngăn nhiều worker cùng làm nghẽn DB.
+Limits work together. A global semaphore alone cannot ensure fairness across clients; per-channel quotas curb single-connection monopolization; dedicated downstream limits stop workers from jointly overwhelming the DB.
 
-**Theo số lượng và theo byte:** một request 10 KB và request 10 MB không có chi phí bộ nhớ tương đương. Khi payload có kích thước thay đổi mạnh, thêm ngân sách `queued_bytes`, giới hạn kích thước frame/body, hoặc tách queue theo loại tác vụ.
+**By count and by bytes:** a 10 KB request and a 10 MB request do not have equal memory cost. When payload sizes vary widely, add a `queued_bytes` budget, cap frame/body sizes, or segregate queues by task type.
 
-### 3.3. Chọn phản ứng khi đầy
+### 3.3. Choosing What Happens When Full
 
-Có ba lựa chọn thông dụng, phụ thuộc giao thức:
+Three common options, depending on the protocol:
 
-1. **Tạm dừng đọc** bằng `channel.config().setAutoRead(false)` để giảm tốc độ nạp vào ứng dụng. Khi áp lực giảm, bật lại theo điều kiện rõ ràng.
-2. **Từ chối có kiểm soát** ở điểm admission: HTTP có thể trả 429 hoặc 503 và `Retry-After` theo chính sách; giao thức TCP riêng có thể trả một frame lỗi giới hạn ngắn hoặc đóng kênh.
-3. **Giảm tốc độ phát từ nguồn**: trong một giao thức hai chiều có credit/window hoặc ACK, phía nhận quảng bá số request còn chấp nhận; phía gửi tự giới hạn inflight.
+1. **Pause reading** via `channel.config().setAutoRead(false)` to slow intake into the application. When pressure eases, re-enable under explicit conditions.
+2. **Controlled rejection** at admission: HTTP can return 429 or 503 with `Retry-After` per policy; custom TCP protocols can send a short bounded error frame or close the channel.
+3. **Throttle emission at the source**: in bidirectional protocols with credits/windows or ACKs, the receiver advertises remaining capacity and the sender caps in-flight work.
 
-Không nên tạo hàng đợi vô hạn để thay thế quyết định từ chối. Khi outbound đang quá tải, việc gửi thêm quá nhiều response “busy” còn có thể tăng nghẽn; có thể phải đóng channel thay vì xếp thêm thông báo lỗi.
+Never use an unbounded queue to avoid making a rejection decision. When outbound is already congested, writing too many “busy” responses can worsen congestion; you may need to close the channel instead of queuing error replies.
 
-## 4. Phối hợp `autoRead`, `isWritable` và giới hạn business queue
+## 4. Coordinating `autoRead`, `isWritable`, and Business Queue Limits
 
-### 4.1. `setAutoRead(false)` làm gì?
+### 4.1. What Does `setAutoRead(false)` Do?
 
-Khi `AUTO_READ` đang bật, Netty tự tạo các lượt đọc inbound. Gọi `channel.config().setAutoRead(false)` dừng việc **tiếp tục tự động lên lịch đọc từ transport**, không xóa byte đã đọc, không hủy frame đã decode và không bảo đảm request đang nằm trong pipeline sẽ biến mất. Vì vậy vẫn cần **giới hạn cứng ở admission**.
+When `AUTO_READ` is enabled, Netty automatically schedules inbound reads. Calling `channel.config().setAutoRead(false)` stops **continuing to automatically schedule transport reads**; it does not erase already-read bytes, cancel decoded frames, or drop requests already in the pipeline. Therefore, a **hard admission limit** is still required.
 
-Khi điều kiện tốt trở lại, `setAutoRead(true)` có thể khôi phục tự động đọc; cần thống nhất ai sở hữu quyền bật/tắt cờ này. Nếu nhiều handler cùng điều khiển `AUTO_READ` mà không có cơ chế phối hợp, một handler có thể bật lại đọc trong khi handler khác vẫn đang quá tải.
+When conditions improve, `setAutoRead(true)` restores automatic reading; agree on a single owner for toggling this flag. If multiple handlers toggle `AUTO_READ` without coordination, one handler can re-enable reads while another remains overloaded.
 
-### 4.2. `Channel.isWritable()` làm gì?
+### 4.2. What Does `Channel.isWritable()` Do?
 
-`Channel.isWritable()` phản ánh trạng thái Netty write buffer theo ngưỡng cấu hình và các user-defined writability flag nếu có. Có thể thiết lập:
+`Channel.isWritable()` reflects Netty write-buffer state against configured thresholds plus any user-defined writability flags. Configure it via:
 
 ```java
 bootstrap.childOption(
@@ -143,37 +143,37 @@ bootstrap.childOption(
     new WriteBufferWaterMark(32 * 1024, 64 * 1024));
 ```
 
-Khi lượng byte outbound pending tăng vượt ngưỡng cao, channel thường chuyển sang `!isWritable()`; khi giảm xuống dưới ngưỡng thấp, channel lại writable. Theo dõi `channelWritabilityChanged()` và giảm nguồn tạo response khi outbound tắc nghẽn.
+When pending outbound bytes rise past the high watermark, the channel usually becomes `!isWritable()`; once below the low watermark, it becomes writable again. Listen to `channelWritabilityChanged()` and throttle response generation when outbound backs up.
 
-**Không coi `isWritable() == true` là bằng chứng rằng có thể tạo vô hạn response.** Nó là tín hiệu hỗ trợ flow control cho bộ đệm outbound, không thay thế queue/permit limit. Các số byte trong write buffer không nhất thiết bằng lượng dữ liệu kernel chưa gửi hoặc lượng application payload đang giữ ở nơi khác.
+**Never treat `isWritable() == true` as proof you can generate infinite responses.** It is a flow-control signal for the outbound buffer, not a substitute for queue/permit limits. Write-buffer bytes do not necessarily equal kernel unsent bytes or application payloads held elsewhere.
 
-### 4.3. Một chiến lược hợp lý
+### 4.3. A Coherent Strategy
 
-Khi request tới, handler kiểm tra quota per-channel và global, rồi mới gửi task vào worker pool bounded. Nếu pending tới ngưỡng mềm, tắt autoRead; khi công việc hoàn tất và writable trở lại, bật đọc. Nếu đã vượt giới hạn cứng hoặc không có global slot, từ chối/đóng kết nối. Response chỉ được ghi từ ngữ cảnh Netty thích hợp; không chặn EventLoop để đợi worker.
+When a request arrives, the handler checks per-channel and global quotas before submitting a task to the bounded worker pool. If pending hits the soft threshold, disable `autoRead`; once work completes and the channel is writable again, re-enable reading. If the hard cap is breached or no global slot remains, reject/close the connection. Write responses from the proper Netty context; never block the EventLoop waiting on workers.
 
 ```mermaid
 flowchart TD
-    R["Nhận request đã được frame"] --> Q{"Per-channel hard limit còn?"}
-    Q -->|"Không"| X["BUSY / đóng Channel"]
-    Q -->|"Có"| P{"Global permit còn?"}
-    P -->|"Không"| X
-    P -->|"Có"| S["Tăng pending; submit vào bounded pool"]
-    S --> T{"Executor chấp nhận task?"}
-    T -->|"Không"| U["Trả permit + pending; từ chối"]
-    T -->|"Có"| W["Worker xử lý"]
-    W --> C["Đưa callback về EventLoop"]
+    R["Receive framed request"] --> Q{"Per-channel hard limit ok?"}
+    Q -->|"No"| X["BUSY / close Channel"]
+    Q -->|"Yes"| P{"Global permit available?"}
+    P -->|"No"| X
+    P -->|"Yes"| S["Increment pending; submit to bounded pool"]
+    S --> T{"Executor accepts task?"}
+    T -->|"No"| U["Return permit + pending; reject"]
+    T -->|"Yes"| W["Worker processes"]
+    W --> C["Dispatch callback to EventLoop"]
     C --> O["writeAndFlush response"]
-    O --> F["WriteFuture hoàn tất; trả permit"]
-    F --> V{"pending <= LOW và Channel writable?"}
-    V -->|"Có"| Y["Resume autoRead nếu chính mình pause"]
-    V -->|"Không"| Z["Tiếp tục backpressure"]
+    O --> F["WriteFuture done; release permit"]
+    F --> V{"pending <= LOW and Channel writable?"}
+    V -->|"Yes"| Y["Resume autoRead if paused by self"]
+    V -->|"No"| Z["Keep backpressure active"]
 ```
 
-## 5. Ví dụ Java Netty: queue bounded và quota theo Channel
+## 5. Java Netty Example: Bounded Queue and Per-Channel Quota
 
-Ví dụ dùng **Netty 4.1.x** và **JDK 17**. Server TCP nhận từng dòng UTF-8 và trả `OK:<dữ liệu>`. Để minh họa nghiệp vụ chậm, worker gọi `Thread.sleep(75)`, nhưng đây chỉ là mô phỏng trong **business pool bounded**, tuyệt đối không làm trong `EventLoop`. Trong production, nếu downstream hỗ trợ API bất đồng bộ thực sự, nên dùng nó để giảm số thread bị chặn; vẫn phải giữ giới hạn WIP đến khi request kết thúc.
+The example uses **Netty 4.1.x** and **JDK 17**. The TCP server reads UTF-8 lines and replies `OK:<data>`. To simulate slow business logic, workers call `Thread.sleep(75)`—strictly inside the **bounded business pool**, never on the `EventLoop`. In production, if downstream supports true asynchronous APIs, prefer those to avoid tying up threads, while still keeping WIP caps until completion.
 
-Tạo một file `BoundedWorkServer.java` với nội dung:
+Create `BoundedWorkServer.java`:
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -204,15 +204,15 @@ public final class BoundedWorkServer {
     private static final int QUEUE_LIMIT = 64;
     private static final int GLOBAL_LIMIT = WORKERS + QUEUE_LIMIT;
 
-    // Một pool và queue dùng chung, được tạo cho toàn server.
-    // AbortPolicy không chạy tác vụ nghiệp vụ trên EventLoop khi queue đầy.
+    // Shared pool and queue created once for the server.
+    // AbortPolicy avoids running business work on EventLoop when queue is full.
     private static final ThreadPoolExecutor BUSINESS =
             new ThreadPoolExecutor(
                     WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS,
                     new ArrayBlockingQueue<>(QUEUE_LIMIT),
                     new ThreadPoolExecutor.AbortPolicy());
 
-    // Đếm request đã nhận nhưng chưa hoàn tất (kể cả đang trả response).
+    // Tracks accepted but unfinished requests (including writing response).
     private static final Semaphore GLOBAL_SLOTS =
             new Semaphore(GLOBAL_LIMIT);
 
@@ -250,7 +250,7 @@ public final class BoundedWorkServer {
             System.out.println("Bounded Netty server on :9000");
             listener.closeFuture().sync();
         } finally {
-            // Chỉ thread main đợi shutdown; không chặn EventLoop.
+            // Only main waits for shutdown; never block EventLoop.
             BUSINESS.shutdown();
             BUSINESS.awaitTermination(15, TimeUnit.SECONDS);
             boss.shutdownGracefully().syncUninterruptibly();
@@ -258,7 +258,7 @@ public final class BoundedWorkServer {
         }
     }
 
-    // Mỗi Channel tạo một instance riêng, không gắn @Sharable.
+    // Separate instance per Channel, never @Sharable.
     private static final class BoundedBusinessHandler
             extends SimpleChannelInboundHandler<String> {
 
@@ -266,7 +266,7 @@ public final class BoundedWorkServer {
         private static final int LOW = 8;
         private static final int HARD_LIMIT = 24;
 
-        // Các field này chỉ thay đổi trong EventLoop của Channel.
+        // Mutated only on the Channel's EventLoop.
         private int outstanding;
         private boolean pausedByThisHandler;
 
@@ -274,8 +274,8 @@ public final class BoundedWorkServer {
         protected void channelRead0(
                 ChannelHandlerContext ctx, String line) {
 
-            // Hard limit xử lý cả các frame đã lọt vào pipeline
-            // sau khi autoRead chuyển sang false.
+            // Hard limit handles extra frames already delivered
+            // after autoRead switched to false.
             if (outstanding >= HARD_LIMIT
                     || !GLOBAL_SLOTS.tryAcquire()) {
                 overload(ctx);
@@ -285,7 +285,7 @@ public final class BoundedWorkServer {
             outstanding++;
             pauseReadIfNeeded(ctx);
 
-            // String là immutable; không giữ một ByteBuf auto-release.
+            // String is immutable; does not hold an auto-released ByteBuf.
             final String request = line;
             try {
                 BUSINESS.execute(() -> {
@@ -301,18 +301,18 @@ public final class BoundedWorkServer {
 
                     final String wireResponse = response;
                     try {
-                        // Chuyển lại về EventLoop trước khi sửa
-                        // outstanding, autoRead và pipeline state.
+                        // Return to EventLoop before mutating
+                        // outstanding, autoRead, and pipeline state.
                         ctx.executor().execute(
                                 () -> deliverResponse(ctx, wireResponse));
                     } catch (RejectedExecutionException shuttingDown) {
-                        // EventLoop đã dừng: Channel không thể phục vụ
-                        // callback nữa, nhưng global slot vẫn phải trả.
+                        // EventLoop stopped: Channel cannot serve callback,
+                        // but global slot must still be returned.
                         GLOBAL_SLOTS.release();
                     }
                 });
             } catch (RejectedExecutionException poolIsFull) {
-                // Nếu executor từ chối, task chưa được nhận.
+                // Executor rejected, so task was not accepted.
                 outstanding--;
                 GLOBAL_SLOTS.release();
                 overload(ctx);
@@ -321,7 +321,7 @@ public final class BoundedWorkServer {
 
         private static String doBusinessWork(String request)
                 throws InterruptedException {
-            // Mô phỏng I/O blocking chỉ trên business worker.
+            // Simulates blocking I/O strictly on a business worker.
             Thread.sleep(75);
             return "OK:" + request.toUpperCase(Locale.ROOT) + "\n";
         }
@@ -335,8 +335,8 @@ public final class BoundedWorkServer {
 
             ctx.writeAndFlush(response)
                     .addListener((ChannelFutureListener) future -> {
-                        // Chỉ trả slot sau khi write future hoàn tất.
-                        // Với queue/window nghẽn, slot được giữ lâu hơn.
+                        // Release slot only after write future completes.
+                        // Under queue/window congestion, slot is held longer.
                         if (!future.isSuccess()) {
                             ctx.close();
                         }
@@ -384,8 +384,8 @@ public final class BoundedWorkServer {
         }
 
         private void overload(ChannelHandlerContext ctx) {
-            // Đây là protocol demo: một thông báo ngắn rồi đóng.
-            // Nếu outbound đã nghẽn, không thêm vào write buffer.
+            // Demo protocol: short notice then close.
+            // If outbound is already congested, do not enqueue more writes.
             if (ctx.channel().isWritable()) {
                 ctx.writeAndFlush("BUSY\n")
                         .addListener(ChannelFutureListener.CLOSE);
@@ -404,50 +404,50 @@ public final class BoundedWorkServer {
 }
 ```
 
-### 5.1. Luồng xử lý ví dụ
+### 5.1. Execution Flow of the Example
 
-1. `LineBasedFrameDecoder(4096)` giới hạn kích thước một frame trước khi tạo `String`; không chấp nhận dòng dài vô hạn. `StringDecoder` trả chuỗi ứng dụng, nên handler không giữ `ByteBuf` chưa release.
-2. `outstanding` theo từng `Channel` được kiểm soát trên `EventLoop`. Hạn mức cứng 24 ngăn một client vượt quá một số request chưa hoàn tất, kể cả khi một lượt đọc đã giải mã thêm nhiều frame.
-3. `GLOBAL_SLOTS.tryAcquire()` là admission control không chặn. Nếu thất bại, handler từ chối ngay thay vì `acquire()` rồi kẹt `EventLoop`.
-4. `BUSINESS.execute()` gửi task tới tối đa 4 worker và queue tối đa 64. `AbortPolicy` tạo `RejectedExecutionException` khi executor không thể tiếp nhận; nhánh lỗi trả permit.
-5. Khi `outstanding` đạt `HIGH` hoặc outbound unwritable, handler tắt tự động đọc. Với lượng request chưa hoàn tất giảm đến `LOW` và channel writable, handler bật đọc lại.
-6. Worker hoàn thành sẽ đưa kết quả về `ctx.executor()` trước khi gọi `writeAndFlush` và sửa state của handler. Permit chỉ trả khi write future hoàn tất hoặc connection đã đóng và kết quả không gửi.
-7. Khi Channel đóng trong lúc worker còn xử lý, task có thể tiếp tục chạy đến callback; callback nhận ra `!isActive()` và trả slot. Tránh trả slot một lần ở `channelInactive` và một lần nữa ở callback.
+1. `LineBasedFrameDecoder(4096)` caps frame size before building a `String`; unbounded lines are rejected. `StringDecoder` yields a standard string so the handler retains no unreleased `ByteBuf`.
+2. Per-`Channel` `outstanding` is tracked on the `EventLoop`. Hard limit 24 stops any single client from exceeding the unfinished request cap even if one read cycle decoded extra frames.
+3. `GLOBAL_SLOTS.tryAcquire()` is non-blocking admission control. On failure, the handler rejects immediately instead of calling `acquire()` and stalling the `EventLoop`.
+4. `BUSINESS.execute()` submits tasks to up to 4 workers and a queue of 64. `AbortPolicy` raises `RejectedExecutionException` when full; the catch branch returns the permits.
+5. When `outstanding` reaches `HIGH` or outbound becomes unwritable, the handler disables auto-read. Once unfinished requests drop to `LOW` and the channel is writable, it re-enables reading.
+6. Upon completion, the worker posts the result back to `ctx.executor()` before calling `writeAndFlush` and updating handler state. Permits are released only once the write future completes or the closed connection discards the response.
+7. If the Channel closes while workers are busy, tasks may still finish and fire callbacks; callbacks detect `!isActive()` and return slots. Never release the same slot once in `channelInactive` and again in the callback.
 
-**Cần phân biệt hai ngưỡng:** `HARD_LIMIT=24` là hàng rào an toàn trong tình huống decoder đã tạo sẵn nhiều frame; `HIGH=16` là ngưỡng mềm để **tạm dừng nguồn dữ liệu mới** trước khi chạm hard limit. Nếu nguồn gửi tiếp tục đẩy dữ liệu quá nhanh, ứng dụng có thể từ chối vì tổng ngân sách đã cạn.
+**Distinguish the two thresholds:** `HARD_LIMIT=24` is the safety fence when the decoder already emitted extra frames; `HIGH=16` is the soft threshold to **pause new data** before hitting the hard limit. If the sender keeps pushing too fast, the application rejects once total budget runs out.
 
-### 5.2. Bảo đảm gì và chưa bảo đảm gì?
+### 5.2. What Is Guaranteed vs. Not Yet Guaranteed
 
-Ví dụ cố ý giới hạn đơn giản để làm rõ backpressure, nhưng có các điều kiện cần thiết khi triển khai:
+The example is deliberately kept simple to highlight backpressure, yet real deployments require further considerations:
 
-- **Thứ tự phản hồi:** 4 worker có thể hoàn tất request trên cùng Channel **khác thứ tự nhận**. Giao thức thật cần request ID/correlation ID, hoặc serial executor/giới hạn outstanding bằng 1 nếu yêu cầu thứ tự.
-- **Outbound memory:** nhờ giữ slot tới khi write future hoàn tất, mỗi request chưa phát response xong vẫn chiếm ngân sách. Tuy vậy còn cần giới hạn kích thước response, queued bytes, số kết nối và tổng native memory.
-- **Đóng kết nối/huỷ công việc:** ví dụ không hủy task đang chạy khi client đóng. Production cần cơ chế cancellation, timeout, idempotent release và bảo đảm mỗi permit chỉ trả một lần, kể cả khi request bị cancel trong queue.
-- **Global fairness:** semaphore chung chỉ hạn chế tổng số request, không tự cung cấp công bằng theo tenant hoặc IP. Có thể thêm hạn mức per-tenant và scheduler/queue phân lớp.
-- **Pool lifecycle:** server thật nên ngừng nhận traffic, drain các kết nối và nghiệp vụ đang xử lý trong ngân sách thời gian, rồi mới đóng executor/EventLoop. Nếu ép dừng executor và làm rơi các task queued, phải trả slot còn giữ và dọn tài nguyên tương ứng.
-- **Sản phẩm async:** nếu nghiệp vụ là RPC/DB non-blocking, thường không cần tạo một thread chờ cho từng request; nhưng vẫn cần quota cho số `CompletionStage`/downstream operations chưa hoàn thành.
-- **Backpressure từ socket:** `setAutoRead(false)` không lập tức ép peer dừng gửi; dữ liệu có thể còn trong kernel và trong pipeline. TCP receive window sẽ phản hồi dần cho peer; bên gửi cũng nên có cơ chế credit/ACK phù hợp.
-- **Control của `AUTO_READ`:** ví dụ giả định handler này là chủ sở hữu duy nhất việc thay đổi `AUTO_READ`. Với nhiều lý do tạm dừng, nên quản lý các cờ pause độc lập, và chỉ resume khi **mọi** lý do đã được giải quyết.
+- **Response ordering:** 4 workers may finish requests on the same Channel **out of arrival order**. Real protocols need request/correlation IDs, or a serial executor / outstanding cap of 1 if strict ordering is required.
+- **Outbound memory:** by holding slots until write future completion, unfinished responses continue occupying budget. You still need limits on response size, queued bytes, connection count, and total native memory.
+- **Connection close / task cancellation:** the example does not cancel running tasks when a client disconnects. Production needs cancellation, timeouts, idempotent release, and ensuring each permit is released once—even when cancelled in the queue.
+- **Global fairness:** a shared semaphore caps total requests without guaranteeing fairness per tenant or IP. Add per-tenant quotas and class-based queues/schedulers.
+- **Pool lifecycle:** a real server stops accepting traffic, drains active connections and tasks within a deadline, and then shuts down executors/EventLoops. If forcing executor shutdown drops queued tasks, reclaim held permits and resources accordingly.
+- **Async workloads:** if business work is non-blocking RPC/DB, you do not need one waiting thread per request, but you still need a quota on unfinished `CompletionStage`/downstream operations.
+- **Socket-level backpressure:** `setAutoRead(false)` does not instantaneously force the peer to stop sending; data may remain in kernel buffers and the pipeline. The TCP receive window reacts gradually; senders should also use credits/ACKs where appropriate.
+- **`AUTO_READ` ownership:** the example assumes this handler exclusively owns toggling `AUTO_READ`. With multiple pause reasons, track independent pause flags and resume only when **all** reasons clear.
 
-### 5.3. Khi có `ByteBuf` thay vì `String`
+### 5.3. When Handling `ByteBuf` Instead of `String`
 
-Nếu `SimpleChannelInboundHandler<ByteBuf>` xử lý một buffer và đưa việc dùng buffer sang worker khác, chú ý Netty **tự release inbound `ByteBuf`** khi `channelRead0` trả về. Không giữ reference như sau:
+If `SimpleChannelInboundHandler<ByteBuf>` passes a buffer to another worker, remember Netty **auto-releases the inbound `ByteBuf`** once `channelRead0` returns. Never capture it directly like this:
 
 ```java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, ByteBuf in) {
-    workerPool.execute(() -> use(in)); // SAI: in có thể đã release.
+    workerPool.execute(() -> use(in)); // WRONG: in may already be released.
 }
 ```
 
-Có hai phương án hợp lệ tùy kích thước và chính sách:
+Two valid options depending on size and policy:
 
 ```java
-// Phương án A: copy dữ liệu cần thiết thành object độc lập
+// Option A: copy needed data into an independent object
 byte[] payload = ByteBufUtil.getBytes(in);
 workerPool.execute(() -> process(payload));
 
-// Phương án B: retain nếu cần giữ ByteBuf, release đúng một lần
+// Option B: retain if keeping ByteBuf, release exactly once
 ByteBuf retained = in.retainedDuplicate();
 try {
     workerPool.execute(() -> {
@@ -458,121 +458,120 @@ try {
         }
     });
 } catch (RejectedExecutionException rejected) {
-    retained.release(); // Chưa có worker nhận ownership.
+    retained.release(); // No worker took ownership.
     throw rejected;
 }
 ```
 
-Đoạn này minh họa riêng **ownership của buffer**; quota, timeout và luồng response cần kết hợp thêm như ví dụ chính. Không gọi `retain()` để “sửa” leak mà không thiết kế rõ ai release khi task bị cancel, timeout hoặc hàng đợi đầy.
+This snippet illustrates **buffer ownership** alone; quotas, timeouts, and response flow must still be layered on as in the main example. Never call `retain()` to “fix” a leak without specifying who releases on task cancellation, timeout, or full queue.
 
-## 6. Chọn chính sách overload theo giao thức và SLA
+## 6. Choosing Overload Policies by Protocol and SLA
 
-Bộ xử lý cần quyết định **điều gì xảy ra với request không thể tiếp nhận**.
+The processor must decide **what happens to unaccepted requests**.
 
-| Chính sách | Khi nào nên dùng | Lưu ý |
+| Policy | When to Use | Notes |
 | --- | --- | --- |
-| Fail fast, trả lỗi có cấu trúc | HTTP/API có mã lỗi và client biết retry | HTTP thường dùng 429 (giới hạn người gửi) hoặc 503 (server quá tải); cân nhắc `Retry-After` |
-| Trả `BUSY` rồi đóng TCP | Giao thức dòng đơn giản, kết nối quá nhiều công việc | Giới hạn kích thước response; không cố ghi khi outbound đã nghẽn |
-| Pause inbound | Backlog tạm thời; client có thể tự chờ TCP/credit | Cần high/low watermark và hard limit; không giả định pause tuyệt đối |
-| Giảm số request đang gửi từ client | Giao thức do hai phía thiết kế/kiểm soát | Credit/window/token có thể phản hồi khả năng nhận thực |
-| Drop message theo chính sách | Telemetry best-effort có thể mất dữ liệu | Không áp dụng tùy tiện cho nghiệp vụ giao dịch, audit hoặc thanh toán |
-| Ưu tiên/queue riêng theo nhóm | Nhiều tenant hoặc lớp dịch vụ | Tránh starvation, định nghĩa ưu tiên và phần ngân sách dự trữ |
+| Fail fast with structured error | HTTP/APIs with error codes and retry-aware clients | HTTP often uses 429 (sender limit) or 503 (server overload); consider `Retry-After` |
+| Reply `BUSY` then close TCP | Simple line protocols, connections holding too much work | Cap response size; avoid writing when outbound is already congested |
+| Pause inbound | Temporary backlog; clients can wait on TCP/credits | Requires high/low watermarks and hard limits; pause is not instantaneous |
+| Reduce client send concurrency | Protocols controlled/designed by both sides | Credits/windows/tokens feed back real intake capacity |
+| Drop messages per policy | Loss-tolerant best-effort telemetry | Never apply carelessly to transactions, audits, or payments |
+| Dedicated priority/queues by group | Multiple tenants or service tiers | Prevent starvation; define priorities and reserved budgets |
 
-**Không dùng `CallerRunsPolicy` một cách vô thức trong pipeline Netty.** Khi pool đầy, chính sách này có thể chạy business task ngay trên luồng gọi `execute()` — chính là `EventLoop` — khiến toàn bộ Channels dùng EventLoop đó bị chặn. Cũng không dùng `newFixedThreadPool(n)` mặc định nếu không nhận ra queue mặc định của nó là `LinkedBlockingQueue` gần như không giới hạn theo `Integer.MAX_VALUE`.
+**Never use `CallerRunsPolicy` carelessly in a Netty pipeline.** When the pool fills, it runs the business task directly on the thread calling `execute()`—which is the `EventLoop`—blocking every Channel sharing that EventLoop. Similarly, avoid `newFixedThreadPool(n)` unless you realize its default queue is a virtually unbounded `LinkedBlockingQueue` of `Integer.MAX_VALUE`.
 
-Với nghiệp vụ không được phép mất dữ liệu, cần thiết kế tầng tiếp nhận bền vững: xác nhận request đã được ghi chắc chắn vào hệ thống lưu trữ/queue bền vững trước khi ACK, giới hạn producer theo khả năng tiêu thụ, idempotency và cơ chế retry có giới hạn. **Queue RAM của worker không thay thế message broker có bảo đảm lưu trữ.**
+For loss-intolerant workloads, build a durable ingestion layer: confirm requests are durably written to storage/queues before ACKing, throttle producers to consumption capacity, and enforce idempotency plus bounded retries. **In-memory worker queues do not replace durable message brokers.**
 
-## 7. Đo đạc và kiểm thử overload
+## 7. Measuring and Testing Overload
 
-### 7.1. Nhóm metric tối thiểu
+### 7.1. Minimum Metric Set
 
-| Metric | Ý nghĩa | Cảnh báo nên xét |
+| Metric | Meaning | Alert Condition to Consider |
 | --- | --- | --- |
-| `business.queue.depth` | Task đang chờ trong `ThreadPoolExecutor` | Tăng đều, đứng gần giới hạn |
-| `business.active` | Worker đang thực thi | Luôn sát số worker tối đa |
-| `business.outstanding.global` | Permit đã chiếm, gồm pending response | Sát hạn mức kéo dài |
-| `business.outstanding.per_channel` | Request chưa kết thúc của một kết nối | Một số Channel liên tục chạm HIGH/HARD |
-| `business.queue.wait.p95/p99` | Chờ trước khi worker bắt đầu | Vượt ngân sách latency |
-| `business.exec.duration.p95/p99` | Thời gian nghiệp vụ | Thay đổi do downstream chậm |
-| `business.rejected.count` | Request bị từ chối khi quá tải | Spike hoặc tỷ lệ tăng lâu |
-| `netty.channel.unwritable.time` | Thời gian write buffer nghẽn | Client đọc chậm / outbound bottleneck |
-| `event_loop.lag` và CPU | EventLoop có được chạy đúng hạn không | Callback bị trì hoãn, code blocking |
-| `heap.used`, direct memory, GC | Bộ nhớ thực tế và áp lực cấp phát | Tăng bất thường theo queue |
+| `business.queue.depth` | Tasks waiting in `ThreadPoolExecutor` | Rising steadily, hovering near limit |
+| `business.active` | Actively executing workers | Consistently pinned at max workers |
+| `business.outstanding.global` | Acquired permits, including pending responses | Sustained near cap |
+| `business.outstanding.per_channel` | Unfinished requests on a connection | Specific Channels repeatedly hitting HIGH/HARD |
+| `business.queue.wait.p95/p99` | Wait before worker starts | Exceeding latency budget |
+| `business.exec.duration.p95/p99` | Business execution duration | Spiking due to slow downstream |
+| `business.rejected.count` | Requests rejected on overload | Spikes or sustained elevated rate |
+| `netty.channel.unwritable.time` | Time write buffer stayed congested | Slow-reading clients / outbound bottleneck |
+| `event_loop.lag` and CPU | Whether EventLoop runs on schedule | Delayed callbacks, blocking code |
+| `heap.used`, direct memory, GC | Actual memory and allocation pressure | Growing abnormally with queue size |
 
-Giá trị `BUSINESS.getQueue().size()` và `BUSINESS.getActiveCount()` hữu ích để quan sát nhưng chỉ là **ảnh chụp biến đổi liên tục**, không phải con số dùng để quyết định tiếp nhận một cách nguyên tử. Admission phải dùng queue bounded, permit và thao tác `tryAcquire`/`execute` có xử lý cạnh tranh.
+`BUSINESS.getQueue().size()` and `BUSINESS.getActiveCount()` are useful for observation, yet they are **point-in-time snapshots**, not atomic admission values. Admission must use bounded queues, permits, and race-safe `tryAcquire`/`execute` calls.
 
-Thêm tag theo service, loại request, kết quả, tenant (trong giới hạn cardinality), **không** gắn user ID/request ID vào mọi metric histogram. Nên giữ trace/log cho sample lỗi để phân tích, tránh log cả payload nhạy cảm.
+Add tags for service, request type, outcome, and tenant (within cardinality limits), and **never** attach user ID or request ID to every histogram. Keep traces/logs on sampled errors for debugging while avoiding logging sensitive payloads.
 
-### 7.2. Kịch bản kiểm thử
+### 7.2. Test Scenarios
 
-1. **Tải dưới capacity:** client gửi ít request; queue gần 0, response đúng, không reject.
-2. **Burst ngắn:** nhiều client gửi nhanh trong thời gian ngắn; tổng outstanding không vượt giới hạn, queue không quá 64, p99 có thể tăng tạm thời rồi giảm.
-3. **Tải vượt capacity kéo dài:** queue lấp đầy; tỷ lệ `BUSY`/đóng channel tăng có kiểm soát; không xuất hiện tăng heap không giới hạn.
-4. **Một client chiếm tải:** một Channel gửi rất nhiều dòng; xác minh pending theo Channel không vượt HARD và client khác vẫn có cơ hội phục vụ.
-5. **Client không đọc response:** outbound trở nên unwritable; đọc được tạm dừng; response pending không tăng vô hạn.
-6. **Business chậm bất thường:** tăng thời gian xử lý, xem queue wait, saturation, timeout và tải xuống downstream.
-7. **Đóng kết nối giữa chừng:** client đóng socket khi worker đang xử lý; khi callback hoàn tất, global permit được trả, không bị double-release.
-8. **Executor từ chối task:** cấu hình pool nhỏ để dễ bão hòa; kiểm tra `RejectedExecutionException` được xử lý và không chạy công việc blocking trên EventLoop.
-9. **ByteBuf ownership:** với pipeline xử lý `ByteBuf`, chạy leak detection phù hợp test và kiểm tra đường từ chối/timeout không leak/refcount sai.
-10. **Recovery:** sau khi burst kết thúc, queue giảm, `AUTO_READ` được bật lại đúng điều kiện và latency phục hồi.
+1. **Below-capacity load:** clients send light traffic; queue stays near 0, responses succeed, zero rejections.
+2. **Short burst:** many clients send a brief spike; total outstanding never breaches the cap, queue stays <= 64, p99 rises briefly then recovers.
+3. **Sustained overload:** queue fills; `BUSY`/channel-close rate rises cleanly; no unbounded heap growth.
+4. **One greedy client:** one Channel sends many lines; verify per-Channel pending stays <= HARD while other clients still get served.
+5. **Client stops reading responses:** outbound turns unwritable; reads pause; pending responses stay bounded.
+6. **Abnormally slow business logic:** increase processing time; observe queue wait, saturation, timeouts, and downstream load.
+7. **Mid-flight disconnect:** client closes socket while worker is busy; on completion, global permit returns without double-release.
+8. **Executor rejects tasks:** configure a tiny pool to saturate easily; verify `RejectedExecutionException` is handled and no blocking runs on EventLoop.
+9. **`ByteBuf` ownership:** for `ByteBuf` pipelines, run with appropriate leak detection and verify reject/timeout paths have zero leaks/refcount bugs.
+10. **Recovery:** after burst ends, queue drains, `AUTO_READ` re-enables properly, and latency recovers.
 
-**Bất biến (invariants) cần xác minh:**
+**Invariants to assert:**
 
 ```text
 0 <= global_outstanding <= GLOBAL_LIMIT
 0 <= channel_outstanding <= HARD_LIMIT
 0 <= executor_queue_depth <= QUEUE_LIMIT
 active_workers <= WORKERS
-rejected_request => không bị gửi vào xử lý nghiệp vụ
-accepted_request => permit trả đúng một lần khi kết thúc vòng đời
-blocked_channel => chỉ resume khi hết các nguyên nhân phải pause
+rejected_request => never enters business processing
+accepted_request => permit released exactly once at end of lifecycle
+blocked_channel => resumes only when all pause causes clear
 ```
 
-Với hệ thống có retry, cần đo thêm số lần retry/duplicate, thời gian xếp hàng và cơ chế deadline. Không để request đã hết hạn tiếp tục chiếm worker hàng giây mà không có giá trị nghiệp vụ.
+Where retries exist, also measure retry/duplicate rates, queue wait, and deadlines. Never let expired requests occupy workers for seconds when they carry zero business value.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân có khả năng | Hướng khắc phục |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| Heap tăng khi CPU chưa cao | Unbounded queue, payload lớn hoặc giữ callback lâu | Bounded queue + byte budget + giới hạn frame |
-| Sau khi pool đầy, mọi TCP connection đều đứng | `CallerRunsPolicy` chạy việc blocking trên EventLoop | Dùng reject policy và worker pool thích hợp |
-| Đã `setAutoRead(false)` nhưng vẫn thấy `channelRead0` | Frame/byte đã vào pipeline trước khi dừng đọc | Thêm hard admission limit |
-| `isWritable()` luôn true nhưng DB quá tải | Write buffer không liên quan DB concurrency | Thêm downstream semaphore và timeout |
-| Ngừng đọc rồi không phục hồi | Không có low watermark/resume callback hoặc pause flag sai | Đồng bộ lý do pause và điều kiện resume |
-| Một tenant chiếm hết công suất | Chỉ có global limit, thiếu fairness | Per-tenant quotas, phân lớp hoặc fair scheduler |
-| Response không đúng thứ tự request | Nhiều worker cùng chạy trên một Channel | Request ID hoặc serial processing |
-| Direct memory leak khi overload | `ByteBuf.retain()` không release ở reject/cancel | Xác định ownership, release đúng một lần |
-| Ghi nhiều response rồi tiếp tục enqueue | Outbound bị nghẽn, không theo dõi writability | Dừng phát/đọc theo watermark và tổng pending |
-| Đã giảm traffic nhưng p99 vẫn cao | Backlog cũ chưa được xử lý hết | Queue time budget, reject sớm, deadline-aware queue |
-| `Semaphore.acquire()` làm EventLoop đứng | Chặn chờ permit ngay trong handler | Dùng `tryAcquire()` và từ chối/pause |
-| Nhiều request bị xử lý lại sau retry | Client retry thiếu idempotency | Request ID, deduplication và retry budget |
+| Heap grows while CPU is low | Unbounded queue, large payloads, or long-held callbacks | Bounded queue + byte budget + frame limits |
+| Once pool fills, all TCP connections stall | `CallerRunsPolicy` runs blocking work on EventLoop | Use abort policy and proper worker pool |
+| `channelRead0` still fires after `setAutoRead(false)` | Frames/bytes already entered pipeline before pause | Add hard admission limit |
+| `isWritable()` is always true yet DB overloads | Write buffer is unrelated to DB concurrency | Add downstream semaphore and timeouts |
+| Reading pauses and never recovers | Missing low watermark/resume callback or wrong pause flag | Synchronize pause causes and resume conditions |
+| One tenant consumes all capacity | Only global limit exists, no fairness | Per-tenant quotas, tiering, or fair scheduler |
+| Responses arrive out of request order | Multiple workers execute concurrently per Channel | Request IDs or serial processing |
+| Direct memory leaks under overload | `ByteBuf.retain()` not released on reject/cancel | Clear ownership, single release |
+| Many responses written and queued endlessly | Outbound congested without monitoring writability | Stop emitting/reading via watermarks and pending cap |
+| Traffic dropped yet p99 stays high | Old backlog still draining | Queue time budget, early reject, deadline-aware queue |
+| `Semaphore.acquire()` freezes EventLoop | Blocking wait for permit inside handler | Use `tryAcquire()` and reject/pause |
+| Duplicate request execution after retries | Client retries without idempotency | Request IDs, deduplication, and retry budgets |
 
-## 9. Bài tập áp dụng
+## 9. Practice Exercises
 
-### Bài tập 1: Giới hạn công việc đang xử lý
+### Exercise 1: Bounding Work in Progress
 
-Server nhận tối đa 5.000 connections, mỗi connection có thể gửi 100 request liên tục. Nghiệp vụ dùng 16 worker và một database pool 20 connections. Hãy đề xuất `GLOBAL_LIMIT`, `QUEUE_LIMIT`, per-channel `HIGH/LOW/HARD` và DB concurrency limit, rồi nêu **bằng chứng đo tải** cần có để chấp nhận lựa chọn. Không chọn giới hạn chỉ dựa vào số connection tối đa.
+A server handles up to 5,000 connections, each capable of sending 100 consecutive requests. Business logic uses 16 workers and a 20-connection DB pool. Propose `GLOBAL_LIMIT`, `QUEUE_LIMIT`, per-channel `HIGH/LOW/HARD`, and DB concurrency limits, and state what **load-test evidence** is required to validate your choices. Do not size limits solely from max connection count.
 
-### Bài tập 2: Tối ưu chính sách khi client đọc chậm
+### Exercise 2: Tuning Policy for a Slow-Reading Client
 
-Thử client gửi 50 dòng nhưng không đọc response. Đo `Channel.isWritable()`, pending outbound bytes, `outstanding`, queue depth. Xác định thời điểm cần pause inbound và khi nào có thể resume. Giải thích vì sao quota business và watermarks outbound phải phối hợp.
+Have a client send 50 lines without reading responses. Measure `Channel.isWritable()`, pending outbound bytes, `outstanding`, and queue depth. Determine when to pause inbound and when to resume. Explain why business quotas and outbound watermarks must work together.
 
-### Bài tập 3: Sửa lỗi resource leak
+### Exercise 3: Fixing a Resource Leak
 
-Giả sử handler giữ một `ByteBuf` bằng `retainedDuplicate()` để đưa vào worker nhưng nhánh `RejectedExecutionException` không release. Mô tả vòng đời đúng của buffer trong ba trường hợp: task chạy thành công, task bị từ chối, task bị hủy khi channel đóng.
+Suppose a handler retains a `ByteBuf` via `retainedDuplicate()` for a worker, but the `RejectedExecutionException` catch block forgets to release it. Describe the exact buffer lifecycle across three cases: task succeeds, task is rejected, and task is cancelled when the channel closes.
 
-### Bài tập 4: Bảo đảm thứ tự response
+### Exercise 4: Guaranteeing Response Ordering
 
-Điều chỉnh thiết kế mẫu để request được trả đúng thứ tự nhận vào trên mỗi Channel, dù thời gian thực thi khác nhau. So sánh hai phương án: chỉ cho phép một request active mỗi Channel hoặc dùng request IDs với bộ sắp kết quả có giới hạn. Cần hạn mức riêng cho số response đang chờ sắp thứ tự.
+Modify the sample design so responses return in strict arrival order per Channel despite varying worker execution times. Compare two options: allowing only one active request per Channel vs. using request IDs with a bounded reorder buffer. Explain why the reorder buffer needs its own cap.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao tăng số phần tử hàng đợi không làm tăng throughput lâu dài?
-- Vì sao `Channel.isWritable()` không đủ để giới hạn business queue?
-- Khi nào `setAutoRead(false)` còn cho phép vài `channelRead0` tiếp tục xảy ra?
-- Lý do nào khiến `CallerRunsPolicy` đặc biệt nguy hiểm với `EventLoop`?
-- Cần giải phóng permit và `ByteBuf` tại những đường kết thúc nào?
-- Một bounded queue dùng chung có bảo đảm công bằng giữa các client không?
+- Why does increasing queue capacity fail to increase sustained throughput?
+- Why is `Channel.isWritable()` insufficient to bound a business queue?
+- When can `setAutoRead(false)` still allow several `channelRead0` calls afterward?
+- Why is `CallerRunsPolicy` especially dangerous on an `EventLoop`?
+- At which termination paths must permits and `ByteBuf` instances be released?
+- Does a single shared bounded queue guarantee fairness across clients?
 
-**Điểm cốt lõi:** Backpressure trong Netty phải kiểm soát **lượng công việc đã được nhận nhưng chưa kết thúc**. Giới hạn số worker và hàng đợi, đặt quota global/per-channel, dừng đọc theo ngưỡng, theo dõi writable outbound, giải phóng tài nguyên chính xác, và từ chối sớm khi capacity không còn. Đây là nền tảng để server giữ được độ trễ và độ ổn định khi tải vượt năng lực.
-
+**Core takeaway:** Backpressure in Netty must bound **work already accepted but not yet finished**. Cap worker counts and queues, enforce global/per-channel quotas, pause reads by thresholds, watch outbound writability, release resources accurately, and reject early when capacity is gone. This is how servers preserve latency and stability when load exceeds capacity.

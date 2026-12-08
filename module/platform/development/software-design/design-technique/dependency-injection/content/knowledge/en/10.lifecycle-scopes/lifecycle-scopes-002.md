@@ -1,92 +1,92 @@
-# Dùng chung toàn ứng dụng, theo yêu cầu và tạo mới mỗi lần phân giải
+# Application-Wide, Request-Scoped, and Transient Instances
 
-Khi sử dụng **Dependency Injection (DI)**, việc đưa cộng tác viên vào constructor mới giải quyết được câu hỏi **“đối tượng này nhận phụ thuộc từ đâu?”**. Một câu hỏi khác cũng quan trọng là: **“khi nào tạo một instance mới, những ai được dùng chung instance đó, và khi nào kết thúc vòng đời của nó?”**
+When using **Dependency Injection (DI)**, passing collaborators into a constructor only answers the question **“where does this object receive its dependencies from?”**. Another equally important question is: **“when is a new instance created, who shares that instance, and when does its lifecycle end?”**
 
-Ba cách tổ chức phổ biến là:
+Three common ways to organize this are:
 
-- **Dùng chung toàn ứng dụng (application-wide):** một instance phục vụ nhiều thành phần hoặc nhiều công việc trong phạm vi một ứng dụng/container cụ thể.
-- **Theo yêu cầu (request-scoped):** mỗi request có một instance riêng, nhưng các thành phần tham gia *cùng request* có thể chia sẻ instance đó.
-- **Tạo mới mỗi lần phân giải (transient/prototype):** mỗi thao tác yêu cầu nhà cung cấp tạo dependency có thể nhận một instance mới; nhà cung cấp không giữ lại instance để tái sử dụng theo chính sách này.
+- **Application-wide:** one instance serves multiple components or multiple units of work within a specific application/container boundary.
+- **Request-scoped:** each request gets its own instance, while components participating in the *same request* can share that instance.
+- **New per resolution (transient/prototype):** each request asking a provider for a dependency can receive a new instance; the provider does not retain the instance for reuse under this policy.
 
-Ba tên gọi trên thường được nhắc cùng **singleton**, **request scope** và **transient/prototype**. Tuy nhiên, ý nghĩa chính xác về thời điểm tạo, cách lấy instance và trách nhiệm giải phóng còn tùy DI container. Bài này dùng **Java thuần** để thấy rõ các cơ chế, rồi mới liên hệ với container.
+These three terms are often mentioned alongside **singleton**, **request scope**, and **transient/prototype**. However, the exact semantics regarding creation timing, instance retrieval, and release responsibility depend on the DI container. This lesson uses **plain Java** to make the mechanisms clear before relating them to containers.
 
-## 1. Phân biệt *scope* với *lifetime*
+## 1. Distinguishing *Scope* from *Lifetime*
 
-**Scope (phạm vi chia sẻ)** cho biết các nơi yêu cầu một dependency có thể nhận **cùng một instance** trong ranh giới nào. **Lifetime (vòng đời)** mô tả khoảng thời gian instance được tạo, sử dụng và kết thúc.
+**Scope** specifies the boundary within which callers requesting a dependency can receive **the same instance**. **Lifetime** describes the span of time during which an instance is created, used, and terminated.
 
-Hai khía cạnh thường liên quan nhưng không đồng nhất. Một đối tượng có thể được đăng ký dạng dùng chung và chỉ được tạo lười khi sử dụng lần đầu. Một đối tượng transient có thể được tạo mới khi resolve, nhưng vẫn sống rất lâu nếu một đối tượng dùng chung giữ tham chiếu đến nó. Vì vậy:
+The two aspects are often related, yet not identical. An object can be registered as shared and created lazily on first use. A transient object can be freshly created upon resolution, yet live for a very long time if a shared object retains a reference to it. Therefore:
 
-> **Scope quyết định chính sách cung cấp và chia sẻ instance; vòng đời thực tế còn phụ thuộc nơi giữ tham chiếu và cơ chế giải phóng tài nguyên.**
+> **Scope determines the policy for providing and sharing instances; actual lifetime also depends on where references are held and how resources are released.**
 
-Ví dụ một ứng dụng đặt hàng có:
+Consider an ordering application with:
 
-- `MetricsCounter` chỉ đếm số thao tác thành công, an toàn khi nhiều luồng dùng chung.
-- `RequestWorkspace` giữ thông tin và tài nguyên liên quan tới **một request**.
-- `FormatToken` chỉ tạo nhãn tạm cho một lần xử lý nhỏ, không cần chia sẻ.
+- `MetricsCounter` that only counts successful operations, safe for concurrent sharing across threads.
+- `RequestWorkspace` holding information and resources related to **one request**.
+- `FormatToken` creating only a temporary label for a small processing step, with no need to share.
 
-Object graph dự kiến:
+Expected object graph:
 
 ```text
 ApplicationRoot
    │
-   ├── MetricsCounter ───────────────────┐  dùng chung trong app
+   ├── MetricsCounter ───────────────────┐  shared across the app
    │                                     │
    ├── RequestScope(REQ-1)               │
-   │     ├── RequestWorkspace #1 ────────┤  cùng request dùng chung
+   │     ├── RequestWorkspace #1 ────────┤  shared within the same request
    │     ├── RequestHandler #1           │
    │     └── resolve FormatToken         │
-   │            ├── FormatToken #1       │  mỗi lần resolve là mới
+   │            ├── FormatToken #1       │  new on each resolution
    │            └── FormatToken #2       │
    │
    └── RequestScope(REQ-2)
-         ├── RequestWorkspace #2 ────────┘  khác request là khác instance
+         ├── RequestWorkspace #2 ────────┘  different requests get different instances
          ├── RequestHandler #2
          └── resolve FormatToken
                 └── FormatToken #3
 ```
 
-Không có quy tắc “class A luôn phải singleton” hoặc “interface B luôn phải request scope”. Scope là **quyết định lắp ghép** dựa trên trách nhiệm, trạng thái và an toàn đồng thời của implementation.
+There is no rule saying “class A must always be a singleton” or “interface B must always be request-scoped.” Scope is a **wiring decision** based on the implementation's responsibilities, state, and concurrency safety.
 
-## 2. So sánh ba chính sách cung cấp instance
+## 2. Comparing the Three Provisioning Policies
 
-| Tiêu chí | Dùng chung toàn ứng dụng | Theo yêu cầu | Mới mỗi lần phân giải |
+| Criterion | Application-wide | Request-scoped | New per resolution |
 |---|---|---|---|
-| Phạm vi dùng chung | Các consumer trong một application/container | Các consumer trong cùng request/scope | Thông thường không chia sẻ tự động giữa hai lần resolve |
-| Thời điểm tạo | Khi startup hoặc lúc sử dụng đầu tiên, tùy cấu hình | Khi bắt đầu request hoặc khi request cần lần đầu | Khi gọi factory/provider/resolve |
-| Ví dụ hợp lý | Client/pool dùng chung được thiết kế thread-safe, bộ đếm an toàn luồng, policy bất biến | Thông tin request, unit of work theo request, bối cảnh phân quyền của request | Formatter có trạng thái cục bộ, đối tượng xử lý ngắn hạn |
-| Vấn đề cần tránh | Giữ dữ liệu request hoặc mutable state không an toàn | Để instance thoát khỏi ranh giới request | Tưởng “resolve mỗi lần” là “gọi method mỗi lần”; không đóng resource đã tạo |
-| Kết thúc vòng đời | Khi chủ sở hữu ứng dụng/container đóng | Khi request/scope đóng | Do nơi nhận hoặc scope/container nắm quyền sở hữu, tùy hợp đồng |
+| Sharing boundary | Consumers within one application/container | Consumers within the same request/scope | Normally not shared automatically between two resolutions |
+| Creation time | At startup or on first use, depending on configuration | When the request starts or when first needed in the request | When calling the factory/provider/resolve |
+| Reasonable examples | Thread-safe shared client/pool, thread-safe counter, immutable policy | Request metadata, per-request unit of work, request authorization context | Formatter with local state, short-lived processing object |
+| Pitfalls to avoid | Holding request data or unsafe mutable state | Letting the instance escape the request boundary | Confusing “new per resolution” with “new per method call”; failing to close created resources |
+| End of lifetime | When the application owner/container closes | When the request/scope closes | Owned by the receiver or the scope/container, depending on contract |
 
-Một số hệ thống còn có **transaction scope**, **session scope**, **thread scope**, **job scope** hoặc scope do người dùng định nghĩa. Request scope cũng không nhất thiết đồng nghĩa HTTP: một message, job hoặc lệnh CLI có thể là *đơn vị công việc* mà ứng dụng chọn để mở và đóng scope.
+Some systems also have **transaction scope**, **session scope**, **thread scope**, **job scope**, or user-defined scopes. Request scope does not necessarily mean HTTP: a message, job, or CLI command can be the *unit of work* for which the application chooses to open and close a scope.
 
-### “Toàn ứng dụng” có nghĩa chính xác đến đâu?
+### How Exact Is “Application-Wide”?
 
-Trong DI container, singleton thường nghĩa là **một instance cho mỗi registration trong một container/context**, không phải một đối tượng duy nhất trên toàn máy, toàn JVM hoặc toàn cụm dịch vụ. Hai ứng dụng được chạy riêng, hai container hoặc hai registration độc lập có thể có các instance khác nhau.
+In a DI container, singleton usually means **one instance per registration within a container/context**, not one unique object across the entire machine, entire JVM, or entire service cluster. Two separately launched applications, two containers, or two independent registrations can have different instances.
 
-Trong DI thủ công, chúng ta tạo một instance ở composition root và truyền chính instance đó cho các consumer cần chia sẻ. Không nhất thiết phải viết **Singleton pattern** với `private static instance`. Một biến được tạo một lần và inject nhất quán đã đủ để thực hiện chính sách dùng chung.
+In manual DI, we create one instance in the composition root and pass that exact instance to the consumers that need to share it. You do not need to write the **Singleton pattern** with a `private static instance`. A variable created once and injected consistently is enough to implement a sharing policy.
 
-## 3. Dùng chung toàn ứng dụng: lợi ích và điều kiện
+## 3. Application-Wide Sharing: Benefits and Conditions
 
-Một instance dùng chung có thể giúp tiết kiệm chi phí khởi tạo và giữ trạng thái chung có chủ đích. Ví dụ pool kết nối tới database thường là tài nguyên được tạo ở ranh giới ứng dụng, còn từng connection từ pool có vòng đời riêng.
+A shared instance can save initialization overhead and maintain intentional shared state. For example, a database connection pool is typically a resource created at the application boundary, while each connection borrowed from the pool has its own lifetime.
 
 ```java
 MetricsCounter shared = new MetricsCounter();
 
 OrderService orderService = new OrderService(shared);
 RefundService refundService = new RefundService(shared);
-// Cả hai nhận đúng một instance MetricsCounter.
+// Both receive the exact same MetricsCounter instance.
 ```
 
-Đây là mã minh họa cách lắp ghép khi các class đã được khai báo. Điều kiện quan trọng là **instance được chia sẻ phải phù hợp với concurrency và ownership của ứng dụng**.
+This illustrates wiring code assuming the classes are already declared. The critical condition is that **the shared instance must fit the application's concurrency and ownership model**.
 
-Một ví dụ không an toàn:
+An unsafe example:
 
 ```java
 final class UnsafeCounter {
     private int count;
 
     void increment() {
-        count++; // Không phải thao tác nguyên tử.
+        count++; // Not an atomic operation.
     }
 
     int value() {
@@ -95,7 +95,7 @@ final class UnsafeCounter {
 }
 ```
 
-Nếu nhiều thread gọi `increment()`, giá trị có thể sai vì `count++` là chuỗi đọc, tăng và ghi. Chỉ đánh dấu dependency là singleton không tự động bảo vệ trạng thái mutable. Có thể dùng cơ chế đồng bộ phù hợp hoặc một kiểu dữ liệu hỗ trợ đồng thời:
+If multiple threads call `increment()`, the count can become inaccurate because `count++` is a read-increment-write sequence. Simply marking a dependency as singleton does not automatically protect mutable state. You can use an appropriate synchronization mechanism or a concurrency-ready type:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -113,17 +113,17 @@ final class MetricsCounter {
 }
 ```
 
-`AtomicInteger` làm thao tác tăng và đọc ở ví dụ này an toàn theo hợp đồng atomic; điều đó **không có nghĩa mọi logic nhiều bước trên cùng object sẽ tự an toàn**. Một dependency dùng chung còn phải tránh giữ trạng thái riêng của request như `currentUserId` hoặc `currentTransaction` trong field.
+`AtomicInteger` makes incrementing and reading in this example safe under its atomic contract; that **does not mean every multi-step logic on the same object is automatically safe**. A shared dependency must also avoid storing request-specific state such as `currentUserId` or `currentTransaction` in fields.
 
-## 4. Theo yêu cầu: chia sẻ bên trong, cô lập giữa các request
+## 4. Request-Scoped: Shared Within, Isolated Across Requests
 
-Giả sử `CheckoutHandler` và `PaymentService` đều cần bối cảnh làm việc của request đang xử lý. Ta muốn:
+Suppose `CheckoutHandler` and `PaymentService` both need the working context of the current request. We want:
 
-- Trong request `REQ-1`, các thành phần liên quan dùng cùng `RequestWorkspace #1`.
-- Sang request `REQ-2`, chúng dùng một `RequestWorkspace #2` khác.
-- Khi `REQ-1` kết thúc, các tài nguyên gắn với `RequestWorkspace #1` được đóng hoặc giải phóng.
+- During request `REQ-1`, related components use the same `RequestWorkspace #1`.
+- In request `REQ-2`, they use a different `RequestWorkspace #2`.
+- When `REQ-1` finishes, resources bound to `RequestWorkspace #1` are closed or released.
 
-Đây là ý tưởng **scope theo yêu cầu**, không đồng nghĩa “mỗi lời gọi method tạo một instance”.
+This is the idea of **request scope**, which is not synonymous with “every method call creates an instance.”
 
 ```text
 REQ-1
@@ -137,19 +137,19 @@ REQ-2
   PaymentService ───┘
 ```
 
-Điểm tạo scope nên nằm ở ranh giới request/job, ví dụ HTTP middleware, message consumer hoặc phần điều phối lệnh. Composition root ứng dụng có thể dùng một `RequestScopeFactory` để tạo scope riêng cho từng đơn vị công việc.
+The scope creation point should sit at the request/job boundary, such as HTTP middleware, a message consumer, or a command dispatcher. The application's composition root can use a `RequestScopeFactory` to create a separate scope for each unit of work.
 
-Nếu một request có ba lần gọi tới repository, không nhất thiết cần ba instance repository nếu repository được thiết kế chia sẻ trong request. Ngược lại, nếu mỗi thao tác cần transaction độc lập, scope transaction có thể ngắn hơn cả request. **Không chọn scope chỉ theo tên class.**
+If one request makes three calls to a repository, you do not necessarily need three repository instances if the repository is designed to be shared within the request. Conversely, if each operation requires an independent transaction, the transaction scope may be shorter than the request. **Do not choose a scope solely by class name.**
 
-### Request scope không thay thế dữ liệu đầu vào mỗi lời gọi
+### Request Scope Does Not Replace Per-Call Input Data
 
-`orderId`, `quantity` hay `paymentMethod` do caller cung cấp vẫn thường là tham số phương thức hoặc DTO. Chỉ vì dữ liệu xuất hiện trong một request không có nghĩa phải đăng ký từng giá trị vào container dưới dạng request-scoped bean.
+Caller-supplied `orderId`, `quantity`, or `paymentMethod` typically remain method parameters or DTOs. Just because data appears during a request does not mean every value must be registered in the container as a request-scoped bean.
 
-Một bối cảnh có thể bao gồm thông tin chung thật sự cần dùng xuyên suốt request (ví dụ ID truy vết hoặc metadata được xác thực), nhưng nó cần hợp đồng rõ ràng; không nên biến context thành “túi dữ liệu toàn năng” để mọi service tìm tùy ý.
+A context can include shared metadata genuinely needed throughout the request (such as a trace ID or authenticated metadata), but it needs a clear contract; do not turn context into an “all-purpose data bag” that every service queries arbitrarily.
 
-## 5. Mới mỗi lần phân giải: khác với “mới mỗi lần sử dụng”
+## 5. New Per Resolution: Different from “New Per Use”
 
-Với **transient**, từ khóa cần chú ý là **phân giải (resolve)** — hành động lấy một dependency từ factory/provider/container. Nếu gọi factory hai lần, ta thường nhận hai instance khác nhau:
+With **transient**, the keyword to note is **resolution** — the act of obtaining a dependency from a factory, provider, or container. Calling a factory twice usually yields two different instances:
 
 ```java
 Supplier<FormatToken> tokens = FormatToken::new;
@@ -160,9 +160,9 @@ FormatToken second = tokens.get();
 System.out.println(first == second); // false
 ```
 
-Đoạn phác họa giả định đã import `java.util.function.Supplier` và đã định nghĩa `FormatToken`.
+This sketch assumes `java.util.function.Supplier` is imported and `FormatToken` is defined.
 
-Nhưng nếu một instance transient được inject vào constructor của một service dùng chung:
+However, if a transient instance is injected into the constructor of a shared service:
 
 ```java
 final class ReportService {
@@ -178,7 +178,7 @@ final class ReportService {
 }
 ```
 
-`token` được cung cấp **một lần khi `ReportService` được tạo**. Mỗi lần gọi `createReport()` sau đó dùng lại **cùng instance được giữ trong field**, dù registration nguồn là transient. Muốn tạo token mới mỗi lượt xử lý, có thể inject **khả năng tạo/lấy mới**:
+`token` is supplied **once when `ReportService` is constructed**. Subsequent calls to `createReport()` reuse **the same instance stored in the field**, even though the source registration is transient. To create a fresh token for each processing run, you can inject **the capability to create/obtain a new one**:
 
 ```java
 final class ReportService {
@@ -194,17 +194,17 @@ final class ReportService {
 }
 ```
 
-Đây là **factory/provider injection**: collaborator được inject là một nhà cung cấp, còn thời điểm tạo `FormatToken` được đặt tại ranh giới xử lý. Java thuần làm điều đó bằng `Supplier`; DI container có thể có `Provider<T>`, object factory hoặc scope proxy tùy hệ sinh thái. Không phải mọi API tên `get()` đều có cùng ngữ nghĩa, nên cần đọc hợp đồng framework.
+This is **factory/provider injection**: the injected collaborator is a provider, while the creation timing of `FormatToken` is placed at the processing boundary. Plain Java achieves this with `Supplier`; a DI container may offer `Provider<T>`, an object factory, or a scoped proxy depending on the ecosystem. Not every API named `get()` has the same semantics, so read the framework's contract.
 
-## 6. Ví dụ Java thuần hoàn chỉnh: ba phạm vi trong một ứng dụng
+## 6. Complete Plain Java Example: Three Scopes in One Application
 
-Ta mô phỏng một ứng dụng xử lý yêu cầu với **ba cơ chế cung cấp khác nhau**:
+We simulate an application handling requests with **three different provisioning mechanisms**:
 
-1. `OperationCounter` dùng chung trong một `ApplicationRoot`.
-2. `RequestWorkspace` và `RequestHandler` được tạo **một lần cho một `RequestScope`**.
-3. `FormatToken` được tạo mới mỗi lần gọi `resolveToken()`.
+1. `OperationCounter` shared across an `ApplicationRoot`.
+2. `RequestWorkspace` and `RequestHandler` created **once per `RequestScope`**.
+3. `FormatToken` created anew on each call to `resolveToken()`.
 
-Mã còn thể hiện **constructor injection**, **composition root**, provider truyền qua method reference và đóng scope rõ ràng. Lưu toàn bộ thành `ScopeDemo.java`, chạy với Java 17 trở lên:
+The code also demonstrates **constructor injection**, **composition root**, provider passing via method reference, and explicit scope closing. Save the full code as `ScopeDemo.java` and run with Java 17 or higher:
 
 ```java
 import java.util.Objects;
@@ -214,7 +214,7 @@ import java.util.function.Supplier;
 
 public final class ScopeDemo {
 
-    // Dùng chung trong phạm vi một application root.
+    // Shared within the boundary of one application root.
     static final class OperationCounter implements AutoCloseable {
         private final AtomicInteger total = new AtomicInteger();
         private final AtomicBoolean closed = new AtomicBoolean();
@@ -236,7 +236,7 @@ public final class ScopeDemo {
         }
     }
 
-    // Tạo mới theo mỗi lần resolve.
+    // Created anew on each resolution.
     static final class FormatToken {
         private static final AtomicInteger sequence = new AtomicInteger();
         private final int id = sequence.incrementAndGet();
@@ -250,7 +250,7 @@ public final class ScopeDemo {
         }
     }
 
-    // Được sở hữu và dùng chung trong đúng một request.
+    // Owned and shared within exactly one request.
     static final class RequestWorkspace implements AutoCloseable {
         private static final AtomicInteger sequence = new AtomicInteger();
 
@@ -282,7 +282,7 @@ public final class ScopeDemo {
             Objects.requireNonNull(token, "token");
 
             String label = token.decorate(operation);
-            // Ví dụ chỉ ghi nhận thao tác, không dùng network thật.
+            // Example only records the operation, without real networking.
             counter.record();
         }
 
@@ -292,7 +292,7 @@ public final class ScopeDemo {
         }
     }
 
-    // Handler nhận request dependency và nhà cung cấp transient.
+    // Handler receives a request dependency and a transient provider.
     static final class RequestHandler {
         private final RequestWorkspace workspace;
         private final Supplier<FormatToken> tokens;
@@ -309,7 +309,7 @@ public final class ScopeDemo {
         }
     }
 
-    // Phạm vi request được tạo và đóng ở ranh giới công việc.
+    // Request scope created and closed at the unit-of-work boundary.
     static final class RequestScope implements AutoCloseable {
         private final RequestWorkspace workspace;
         private final RequestHandler handler;
@@ -350,7 +350,7 @@ public final class ScopeDemo {
         }
     }
 
-    // Composition root: quyết định phạm vi và quyền sở hữu.
+    // Composition root: decides scopes and ownership.
     static final class ApplicationRoot implements AutoCloseable {
         private final OperationCounter counter = new OperationCounter();
         private final AtomicBoolean closed = new AtomicBoolean();
@@ -419,14 +419,14 @@ public final class ScopeDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ScopeDemo.java
 java ScopeDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Shared counter: true
@@ -436,27 +436,27 @@ Different workspace across requests: true
 Operations recorded: 3
 ```
 
-### Đọc ví dụ theo thứ tự tạo đối tượng
+### Reading the Example in Object Creation Order
 
-`ApplicationRoot` tạo đúng một `OperationCounter` và giữ nó suốt vòng đời ứng dụng. Cả hai lần `beginRequest(...)` đều nhận cùng đối tượng đếm.
+`ApplicationRoot` creates exactly one `OperationCounter` and retains it throughout the application's lifecycle. Both calls to `beginRequest(...)` receive the same counter object.
 
-Mỗi `beginRequest(...)` tạo **một `RequestScope` mới**. Trong constructor của scope, `RequestWorkspace` và `RequestHandler` được tạo một lần. Hai lần gọi `request.workspace()` trả về cùng một tham chiếu, còn hai scope khác nhau có workspace khác nhau.
+Each `beginRequest(...)` creates **a new `RequestScope`**. Inside the scope constructor, `RequestWorkspace` and `RequestHandler` are created once. Two calls to `request.workspace()` return the same reference, whereas two different scopes have different workspaces.
 
-Mỗi lần gọi `request.resolveToken()` thực hiện `new FormatToken()`. `RequestHandler` nhận một `Supplier<FormatToken>` và gọi `get()` khi cần xử lý. Vì vậy, dù handler được dùng lại trong suốt request, từng thao tác có token mới.
+Each call to `request.resolveToken()` executes `new FormatToken()`. `RequestHandler` receives a `Supplier<FormatToken>` and calls `get()` when handling an operation. Thus, even though the handler is reused throughout the request, each operation receives a fresh token.
 
-`RequestScope` được đóng khi rời `try-with-resources`. `RequestWorkspace.process(...)` từ chối thao tác sau khi scope kết thúc. `ApplicationRoot` đóng counter khi ứng dụng kết thúc.
+`RequestScope` is closed upon exiting `try-with-resources`. `RequestWorkspace.process(...)` rejects operations after the scope ends. `ApplicationRoot` closes the counter when the application terminates.
 
-### Điều gì được mô phỏng và điều gì chưa?
+### What Is Simulated and What Is Not?
 
-Mã mô phỏng ranh giới request bằng phương thức `beginRequest(...)`, **không mở HTTP server** và không tạo thread. Nó giúp quan sát semantics bằng Java thuần, nhưng chưa bao gồm xử lý đồng thời các request, cancellation, timeout hoặc graceful shutdown.
+The code simulates request boundaries via `beginRequest(...)`, **without opening an HTTP server** or spawning threads. It lets us observe the semantics in plain Java, though it does not yet cover concurrent requests, cancellation, timeouts, or graceful shutdown.
 
-`OperationCounter` dùng `AtomicInteger` để đếm, nhưng điều kiện “đã đóng” và lệnh tăng không tạo thành một giao dịch nguyên tử duy nhất. Ứng dụng có truy cập đồng thời cần quy định rõ ranh giới dừng nhận việc, chờ các request đang xử lý và đóng root cuối cùng. Không nên coi `AtomicBoolean` tự giải quyết toàn bộ lifecycle concurrency.
+`OperationCounter` uses `AtomicInteger` for counting, but the “is closed” check and increment do not form a single atomic transaction. An application with concurrent access must clearly define boundaries for stopping new work, awaiting in-flight requests, and closing the root last. Do not assume `AtomicBoolean` alone solves all lifecycle concurrency.
 
-Trong `RequestWorkspace.process`, biến `label` chỉ cho thấy một token được dùng để biến đổi nội dung. Ứng dụng thực tế có thể đưa label đó vào kết quả hoặc log; ví dụ này chỉ quan tâm đến đếm số thao tác và danh tính instance.
+In `RequestWorkspace.process`, the `label` variable merely shows a token being used to transform text. A real application might include that label in the output or logs; this example cares only about operation counts and instance identity.
 
-## 7. Kiểm thử phạm vi và việc đóng request bằng Java thuần
+## 7. Testing Scope and Request Closing in Plain Java
 
-Có thể viết một chương trình kiểm thử riêng để kiểm tra **identity, tính cô lập và lifetime** mà không dùng DI container. Lưu mã dưới đây thành `ScopeDemoCheck.java`, cùng thư mục với `ScopeDemo.java`:
+You can write a separate test program to verify **identity, isolation, and lifetime** without a DI container. Save the code below as `ScopeDemoCheck.java` in the same directory as `ScopeDemo.java`:
 
 ```java
 public final class ScopeDemoCheck {
@@ -491,7 +491,7 @@ public final class ScopeDemoCheck {
                 first.handler().handle("confirm");
             }
 
-            // Đã đóng request: một reference cũ không được tiếp tục dùng.
+            // Request already closed: an old reference must no longer be used.
             boolean rejected = false;
             try {
                 closedWorkspace.process(
@@ -525,43 +525,43 @@ public final class ScopeDemoCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ScopeDemo.java ScopeDemoCheck.java
 java ScopeDemoCheck
 ```
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Chương trình kiểm tra rằng application dependency được dùng chung; dependency theo request là cùng một instance trong một scope và khác giữa hai scope; transient được tạo mới ở các lần resolution; workspace đã đóng không tiếp tục nhận công việc. Đó là kiểm tra **chính sách lắp ghép**, còn tính đúng đắn nghiệp vụ của từng collaborator nên được kiểm thử riêng.
+The program verifies that the application dependency is shared; request dependencies are the same instance within a scope and different across scopes; transient dependencies are newly created per resolution; and a closed workspace no longer accepts work. That checks **wiring policy**, while the business correctness of each collaborator should be tested separately.
 
-## 8. Vì sao scope ngắn không nên bị giữ trong scope dài?
+## 8. Why Should a Short Scope Not Be Held Inside a Long Scope?
 
-Một lỗi nguy hiểm là **captive dependency**: đối tượng sống lâu giữ tham chiếu trực tiếp tới dependency được thiết kế chỉ hợp lệ trong vòng đời ngắn hơn.
+A dangerous error is a **captive dependency**: a long-lived object holds a direct reference to a dependency designed to be valid only within a shorter lifetime.
 
 ```text
-Sai về vòng đời:
+Lifetime mismatch:
 
-ApplicationScope (sống lâu)
+ApplicationScope (long-lived)
        │
        ▼
 Singleton OrderProcessor
-       │ giữ trực tiếp
+       │ directly retains
        ▼
-RequestWorkspace từ REQ-1 (đã đóng)
+RequestWorkspace from REQ-1 (already closed)
        │
-       └── REQ-2 vẫn vô tình dùng REQ-1
+       └── REQ-2 still accidentally uses REQ-1
 ```
 
-Ví dụ phản thiết kế:
+Anti-pattern example:
 
 ```java
 final class OrderProcessor {
     private final RequestWorkspace workspace;
 
-    // Nếu OrderProcessor được tạo một lần ở application scope,
-    // workspace từ request đầu có thể bị giữ lại quá lâu.
+    // If OrderProcessor is created once at application scope,
+    // the workspace from the first request may be retained too long.
     OrderProcessor(RequestWorkspace workspace) {
         this.workspace = workspace;
     }
@@ -572,99 +572,99 @@ final class OrderProcessor {
 }
 ```
 
-*Đoạn trên minh họa khi các kiểu `RequestWorkspace`, `FormatToken` tồn tại trong cùng ngữ cảnh.* Vấn đề không nằm ở constructor injection tự thân; vấn đề là **composition root chọn vòng đời không tương thích**.
+*The snippet above illustrates when `RequestWorkspace` and `FormatToken` exist in the same context.* The problem is not constructor injection itself; the problem is that **the composition root chose incompatible lifetimes**.
 
-Có ba hướng giải quyết thường gặp:
+There are three common ways to fix this:
 
-1. Tạo `OrderProcessor` **trong cùng request scope** với `RequestWorkspace` nếu chúng thực sự gắn với request.
-2. Giữ `OrderProcessor` ở application scope, nhưng **truyền dữ liệu/ngữ cảnh cần dùng theo lời gọi** nếu nó không cần giữ request dependency.
-3. Inject **factory hoặc cơ chế truy cập scope hiện hành có hợp đồng hẹp** thay vì giữ trực tiếp instance ngắn hạn. Khi resolve tài nguyên, phải bảo đảm có scope hợp lệ và giải phóng đúng chủ sở hữu.
+1. Create `OrderProcessor` **within the same request scope** as `RequestWorkspace` if it truly belongs to the request.
+2. Keep `OrderProcessor` at application scope, but **pass the needed data/context per call** if it does not need to hold the request dependency.
+3. Inject a **factory or a mechanism to access the active scope with a narrow contract** instead of holding the short-lived instance directly. When resolving a resource, ensure a valid scope is active and release it via the proper owner.
 
-Một số DI container cung cấp scope proxy hoặc kiểm tra mismatch khi xây graph. Một số container chỉ kiểm tra ở runtime, và việc inject transient vào singleton có thể hoàn toàn được phép. **Đừng suy ra rằng container sẽ tự phát hiện mọi captive dependency.** Hãy xem contract và validation cụ thể của framework.
+Some DI containers provide scoped proxies or validate mismatches when building the graph. Some containers only check at runtime, and injecting a transient into a singleton can be completely allowed. **Do not assume the container will automatically detect every captive dependency.** Check the specific framework's contract and validation rules.
 
-### Transient cũng có thể bị giữ lâu
+### Transient Dependencies Can Also Be Retained Long-Term
 
-Nếu một `ReportService` dùng chung nhận một `FormatToken` transient **trực tiếp qua constructor**, token đó có thể sống bằng `ReportService` vì service giữ tham chiếu. Điều này không vi phạm quy tắc “new at resolution”: thời điểm tạo `ReportService` đã có một lần resolution, sau đó không có lần resolution nào mới của token.
+If a shared `ReportService` receives a transient `FormatToken` **directly via its constructor**, that token can live as long as `ReportService` because the service retains the reference. This does not violate the “new at resolution” rule: at the time `ReportService` was created there was one resolution, and afterward no new resolution of the token occurs.
 
-Nếu token có trạng thái mutable riêng cho từng lần xử lý, việc giữ lâu sẽ tạo lỗi đồng thời hoặc nhiễm trạng thái. Khi thật sự cần một instance cho mỗi thao tác, hãy inject factory/provider và gọi tại đúng thời điểm.
+If the token carries mutable state specific to each run, keeping it long-term will cause concurrency bugs or state contamination. When you genuinely need one instance per operation, inject a factory/provider and call it at the right moment.
 
-## 9. Vòng đời, quyền sở hữu và tài nguyên cần đóng
+## 9. Lifecycle, Ownership, and Resources Requiring Closing
 
-Scope được dùng để **chia sẻ** và **quản lý lifetime**, nhưng lifetime không đơn giản là “để garbage collector thu hồi”.
+Scopes are used to **share** and **manage lifetimes**, but lifetime is not simply “letting the garbage collector reclaim memory.”
 
-- Đối tượng chỉ chứa dữ liệu bất biến thường không cần bước `close()`; khi hết tham chiếu, JVM có thể thu hồi bộ nhớ.
-- Connection, file handle, socket, transaction, scheduler hoặc thread pool thường có **tài nguyên ngoài heap** và cần cơ chế giải phóng rõ ràng.
-- Nếu factory tạo tài nguyên để caller sở hữu, caller hoặc request scope phải đóng nó khi xong.
-- Nếu container sở hữu tài nguyên dùng chung, container hoặc application lifecycle manager thường đóng nó lúc shutdown.
+- Objects containing only immutable data generally do not need a `close()` step; when unreferenced, the JVM can reclaim their memory.
+- Connections, file handles, sockets, transactions, schedulers, or thread pools typically hold **off-heap resources** and require explicit release mechanisms.
+- If a factory creates a resource for the caller to own, the caller or request scope must close it when finished.
+- If the container owns a shared resource, the container or application lifecycle manager typically closes it at shutdown.
 
-Sơ đồ ownership:
+Ownership diagram:
 
 ```text
 ApplicationRoot
-   ├── tạo ConnectionPool ────────────────┐
-   ├── tạo RequestScope REQ-1             │
-   │     └── mượn Connection từ pool      │
-   │            └── đóng/trả về pool      │
-   ├── tạo RequestScope REQ-2             │
-   │     └── mượn Connection từ pool      │
-   │            └── đóng/trả về pool      │
-   └── đóng ConnectionPool <──────────────┘
+   ├── creates ConnectionPool ────────────┐
+   ├── creates RequestScope REQ-1         │
+   │     └── borrows Connection from pool │
+   │            └── closes/returns to pool│
+   ├── creates RequestScope REQ-2         │
+   │     └── borrows Connection from pool │
+   │            └── closes/returns to pool│
+   └── closes ConnectionPool <────────────┘
 ```
 
-Trong thực tế, `Connection.close()` có thể có ngữ nghĩa **trả connection về pool** thay vì đóng kết nối vật lý; điều này phụ thuộc thư viện. Dù vậy, ranh giới ownership vẫn là yêu cầu cốt lõi.
+In practice, `Connection.close()` may have the semantics of **returning the connection to the pool** rather than closing the physical connection; this depends on the library. Even so, ownership boundaries remain a core requirement.
 
-Một transient mở tài nguyên mới sau mỗi resolve có thể gây rò rỉ nếu consumer quên đóng. Một số container theo dõi disposable transient và giữ nó để đóng cuối scope; cách này có thể vô tình giữ nhiều đối tượng lâu hơn mong muốn. Do đó **không dùng transient như một giải pháp mặc định cho mọi tài nguyên ngắn hạn**. Cần biết ai gọi `close()` và thời điểm đóng có khớp với mức tiêu thụ tài nguyên hay không.
+A transient that opens a new resource on each resolution can leak if the consumer forgets to close it. Some containers track disposable transients and retain them to close at the end of the scope; this can inadvertently keep many objects alive longer than intended. Therefore, **do not use transient as a default solution for every short-lived resource**. You must know who calls `close()` and whether closing timing matches resource consumption.
 
-### Đóng theo thứ tự phụ thuộc
+### Closing in Dependency Order
 
-Giả sử root sở hữu `ClientPool` và một `Worker` sử dụng pool. Thông thường cần dừng worker trước khi đóng pool:
+Suppose the root owns `ClientPool` and a `Worker` that uses the pool. Normally the worker must stop before the pool is closed:
 
 ```text
-Khởi tạo: ClientPool → Worker
-Shutdown: Worker → ClientPool
+Initialization: ClientPool → Worker
+Shutdown:       Worker → ClientPool
 ```
 
-Nếu không, worker có thể đang xử lý job và sử dụng pool vừa bị đóng. Khi có nhiều request đồng thời, quy trình dừng nên chặn công việc mới, chờ công việc đang xử lý hoàn thành theo chính sách, rồi đóng các tài nguyên chung.
+Otherwise, the worker might still be processing a job and using a pool that was just closed. When multiple concurrent requests exist, the shutdown sequence should block new work, allow in-flight work to complete according to policy, and then close shared resources.
 
-## 10. Scope trong ứng dụng bất đồng bộ và nhiều luồng
+## 10. Scope in Asynchronous and Multi-Threaded Applications
 
-Ranh giới request trong máy chủ web không nhất thiết trùng ranh giới **một thread**. Một yêu cầu có thể bắt đầu ở thread A, tiếp tục trên thread B sau thao tác bất đồng bộ, rồi hoàn thành ở thread C.
+Request boundaries in a web server do not necessarily match **a single thread**. A request can start on thread A, resume on thread B after an asynchronous operation, and finish on thread C.
 
-Vì vậy, **thread-local không tự động đồng nghĩa request-local**:
+Therefore, **thread-local does not automatically mean request-local**:
 
-- Thread pool tái sử dụng thread cho nhiều request.
-- Request có thể di chuyển giữa các thread do executor, callback hoặc reactive pipeline.
-- Nếu quên xóa `ThreadLocal`, dữ liệu request trước có thể lọt sang công việc sau.
-- Với cơ chế context propagation, phải hiểu cách capture/restore, thời điểm kết thúc scope và cách xử lý cancellation.
+- Thread pools reuse threads across many requests.
+- Requests can hop across threads due to executors, callbacks, or reactive pipelines.
+- Forgetting to clear a `ThreadLocal` can leak the previous request's data into subsequent work.
+- With context propagation mechanisms, you must understand how capture/restore works, when the scope ends, and how cancellation is handled.
 
-Trong Java thuần, một cách đơn giản để tránh phụ thuộc vào thread hiện hành là **truyền request context hoặc collaborator theo ranh giới lời gọi**. Nếu framework quản lý request scope, nên dùng cơ chế propagation chính thức của framework và tránh giữ reference sau khi request kết thúc.
+In plain Java, a simple way to avoid relying on the current thread is to **pass the request context or collaborator along call boundaries**. If a framework manages request scope, use the framework's official propagation mechanism and avoid keeping references after the request ends.
 
-Ví dụ API tường minh:
+Explicit API example:
 
 ```java
 record RequestData(String requestId, String userId) {}
 
 final class AuditService {
     void writeAudit(RequestData request, String action) {
-        // Sử dụng dữ liệu của lời gọi, không tìm một "current request"
-        // bất kỳ từ thread-local toàn cục.
+        // Uses data from the call, rather than looking up an arbitrary
+        // "current request" from a global thread-local.
     }
 }
 ```
 
-Đoạn này chỉ minh họa hướng thiết kế. Nếu `AuditService` phải dùng connection hoặc transaction, dependency đó cần được cung cấp và quản lý theo scope thích hợp.
+This snippet only illustrates design direction. If `AuditService` must use a connection or transaction, that dependency must be supplied and managed in the appropriate scope.
 
-## 11. Khi dùng DI container: khác biệt về cách phân giải
+## 11. When Using a DI Container: Differences in Resolution
 
-Các container thường cung cấp cơ chế đăng ký lifetime tương tự:
+Containers typically offer similar lifetime registration mechanisms:
 
-| Khái niệm | Ý định chung | Điều cần xác nhận trong framework |
+| Concept | General intent | What to verify in the framework |
 |---|---|---|
-| Singleton/application-scoped | Chia sẻ một instance trong ranh giới container | Phạm vi của context; tạo eager hay lazy; dispose khi nào |
-| Request/scoped | Một instance cho scope hiện hành | Cách mở/đóng scope; request async; phụ thuộc được phép inject vào singleton không |
-| Transient/prototype | Tạo mới ở mỗi lần container được yêu cầu cung cấp | Khi nào xảy ra resolution; ai sở hữu và dispose instance được tạo |
+| Singleton / application-scoped | Share one instance within a container boundary | Scope of the context; eager vs. lazy creation; when it is disposed |
+| Request / scoped | One instance for the active scope | How scopes open/close; async requests; whether injection into a singleton is allowed |
+| Transient / prototype | Created anew whenever the container is asked to provide it | When resolution occurs; who owns and disposes the created instance |
 
-**Ví dụ minh họa ngữ nghĩa, không phải cấu hình bắt buộc của một framework cụ thể:**
+**Illustrative semantics example, not mandatory configuration for a specific framework:**
 
 ```text
 register(OperationCounter, application)
@@ -674,7 +674,7 @@ register(FormatToken, transient)
 app = buildContainer()
 request1 = app.openScope()
 a = request1.resolve(RequestWorkspace) // instance X
-b = request1.resolve(RequestWorkspace) // vẫn X
+b = request1.resolve(RequestWorkspace) // still X
 
 t1 = request1.resolve(FormatToken)      // instance Y
 t2 = request1.resolve(FormatToken)      // instance Z
@@ -683,78 +683,78 @@ request1.close()
 app.close()
 ```
 
-Với Spring, một bean singleton thường có scope trên mỗi application context; request scope cần một request context đang hoạt động. Prototype tạo instance khi bean được yêu cầu tạo/phân giải; inject prototype trực tiếp vào singleton không tự khiến nó đổi instance ở mỗi method call. Các framework khác có mô hình và thuật ngữ riêng, nên tránh bê nguyên cấu hình hoặc suy đoán semantics giữa các nền tảng.
+In Spring, a singleton bean is normally scoped per application context; request scope requires an active request context. Prototype creates an instance when the bean is requested to be created/resolved; injecting a prototype directly into a singleton does not automatically make it swap instances on every method call. Other frameworks have their own models and terminology, so avoid blindly copying configurations or guessing semantics across platforms.
 
-Dù dùng framework nào, **composition root** vẫn chịu trách nhiệm chọn implementation và wiring của ứng dụng. DI container chỉ tự động hóa một phần việc lắp ghép; nó không tự xác định dependency nào an toàn khi dùng chung, vòng đời request thực tế kéo dài bao lâu, hoặc một tài nguyên do ai sở hữu.
+Regardless of the framework, the **composition root** remains responsible for choosing implementations and wiring the application. A DI container only automates part of the wiring; it does not automatically decide which dependencies are safe to share, how long an actual request lasts, or who owns a resource.
 
-## 12. Cách lựa chọn scope theo trách nhiệm
+## 12. Choosing Scope by Responsibility
 
-Khi thiết kế một collaborator, hãy hỏi theo thứ tự:
+When designing a collaborator, ask in order:
 
-1. **Nó giữ trạng thái mutable nào?** Nếu chỉ giữ cấu hình bất biến và được thiết kế thread-safe, chia sẻ rộng có thể hợp lý. Nếu giữ dữ liệu request, scope rộng có thể không an toàn.
-2. **Những ai phải quan sát cùng trạng thái?** Nếu nhiều thành phần của cùng request phải thấy một đơn vị công việc, hãy chia sẻ trong request thay vì tạo từng instance độc lập.
-3. **Thời điểm tạo có tốn kém?** Kết nối mạng, pool và cache có thể cần dùng chung hoặc factory; tạo mới liên tục dễ gây quá tải.
-4. **Phải đóng tài nguyên lúc nào?** Đây là quyết định ownership quan trọng hơn việc đặt nhãn singleton/transient.
-5. **Có cần một instance mới cho *mỗi resolve* hay *mỗi thao tác*?** Nếu mỗi thao tác, provider/factory phải được gọi trong thao tác; chỉ đăng ký transient chưa đủ.
-6. **Có cần dùng trong async hoặc đa luồng không?** Nếu có, xác định propagation của scope, tính an toàn luồng và quy tắc shutdown.
+1. **What mutable state does it hold?** If it only holds immutable configuration and is designed to be thread-safe, broad sharing can be reasonable. If it holds request data, a wide scope may be unsafe.
+2. **Who must observe the same state?** If multiple components of the same request must see a single unit of work, share within the request rather than creating independent instances.
+3. **Is creation expensive?** Network connections, pools, and caches may require sharing or factories; recreating them repeatedly can easily cause overload.
+4. **When must resources be closed?** This is an ownership decision more important than labeling something singleton or transient.
+5. **Do you need a new instance *per resolution* or *per operation*?** If per operation, the provider/factory must be called inside the operation; merely registering it as transient is insufficient.
+6. **Does it need to work asynchronously or across multiple threads?** If so, define scope propagation, thread safety, and shutdown rules.
 
-Một số lựa chọn thực hành:
+Some practical choices:
 
-| Thành phần | Scope thường cân nhắc | Lý do |
+| Component | Commonly considered scope | Reason |
 |---|---|---|
-| Chính sách giá bất biến | Dùng chung | Không giữ dữ liệu từng request; có thể chia sẻ an toàn |
-| HTTP client có cơ chế thread-safe và pooling | Dùng chung theo hợp đồng thư viện | Giảm chi phí tạo và quản lý tài nguyên |
-| Request trace/tenant context | Theo request hoặc truyền tường minh | Không rò dữ liệu giữa các yêu cầu |
-| Unit of work gắn một transaction | Theo transaction/đơn vị công việc | Cần một biên commit/rollback nhất quán |
-| Bộ tạo nhãn mang state riêng cho thao tác | Mới khi cần | Không chia sẻ state của một thao tác |
-| DTO chứa `orderId`, `quantity` | Dữ liệu per-call, không nhất thiết là dependency của container | Caller chủ động truyền tới use case |
+| Immutable pricing policy | Shared | Holds no per-request data; safe to share |
+| HTTP client with thread-safe pooling | Shared per library contract | Reduces creation overhead and manages resources |
+| Request trace / tenant context | Per-request or passed explicitly | Prevents data leakage across requests |
+| Unit of work tied to a transaction | Per-transaction / unit of work | Needs a consistent commit/rollback boundary |
+| Label generator with per-operation state | New when needed | Must not share one operation's state |
+| DTO containing `orderId`, `quantity` | Per-call data, not necessarily a container dependency | Caller actively passes it to the use case |
 
-Những gợi ý trên **không phải luật phổ quát**. Ví dụ HTTP client phải được xem xét theo tài liệu thread-safety của thư viện; một “policy” có cache mutable cần bảo vệ đồng thời; còn unit of work có thể có phạm vi khác HTTP request.
+These suggestions are **not universal laws**. For example, an HTTP client must be checked against the library's thread-safety documentation; a “policy” with a mutable cache needs concurrency protection; and a unit of work can have a different scope from an HTTP request.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Biểu hiện | Hệ quả | Cách xử lý |
+| Symptom | Consequence | Fix |
 |---|---|---|
-| Singleton giữ `currentRequest` ở field | Dữ liệu request trộn lẫn khi có nhiều lời gọi | Truyền DTO theo method hoặc tạo collaborator theo request |
-| Singleton giữ trực tiếp session/connection ngắn hạn | Dùng tài nguyên đã đóng hoặc sai transaction | Tách scope; inject factory/provider phù hợp |
-| Dùng transient nhưng giữ instance trong singleton suốt đời | Vẫn dùng chung một object dù tưởng mỗi lần mới | Resolve bằng provider tại thời điểm cần |
-| Tạo client/pool mới mỗi request không kiểm soát | Tăng chi phí khởi tạo và số kết nối | Dùng chung component thread-safe, phân biệt pool với connection |
-| Request scope dựa vào thread-local mà không cleanup | Nhiễm ngữ cảnh giữa các request hoặc async task | Ràng buộc scope với request và propagate/close đúng cách |
-| Không đóng scope khi request thất bại | Rò connection, transaction, buffer | `try-with-resources`/`finally` và ownership rõ |
-| Đóng dependency dùng chung từ một request | Các request khác mất tài nguyên | Chỉ owner của application scope đóng dependency dùng chung |
-| Đăng ký hết mọi thứ dạng singleton để “nhanh” | Có thể gây race và giữ state nhạy cảm | Chọn scope theo state, thread-safety và vòng đời |
-| Đăng ký hết mọi thứ dạng transient để “an toàn” | Tạo thừa đối tượng, chi phí cao, khó dispose | Chỉ tạo mới theo nhu cầu tách state thực sự |
-| Cho rằng container xác minh toàn bộ scope | Lỗi chỉ lộ ở runtime hoặc khi tải cao | Kiểm thử scope và đọc validation của framework |
+| Singleton holds `currentRequest` in a field | Request data mixes under multiple calls | Pass DTO per method or create collaborator per request |
+| Singleton directly holds a short-lived session/connection | Uses closed resources or wrong transaction | Separate scopes; inject an appropriate factory/provider |
+| Uses transient but holds the instance inside a singleton forever | Still shares one object despite expecting a fresh one each time | Resolve via a provider at the moment needed |
+| Uncontrolled creation of a new client/pool per request | Increases initialization cost and connection count | Share thread-safe components; distinguish pool from connection |
+| Request scope relies on thread-local without cleanup | Context contamination across requests or async tasks | Bind scope to the request and propagate/close properly |
+| Failing to close scope when request fails | Connection, transaction, buffer leaks | `try-with-resources`/`finally` and clear ownership |
+| Closing a shared dependency from inside one request | Other requests lose the resource | Only the application-scope owner closes shared dependencies |
+| Registering everything as singleton to be “fast” | Can cause races and retain sensitive state | Choose scope based on state, thread safety, and lifecycle |
+| Registering everything as transient to be “safe” | Excess object creation, high cost, hard to dispose | Create anew only when state isolation actually requires it |
+| Assuming the container validates all scopes | Bugs surface only at runtime or under high load | Test scopes and review the framework's validation behavior |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-Dùng `ScopeDemo.java` để thực hiện các nhiệm vụ sau.
+Use `ScopeDemo.java` to complete the following tasks.
 
-**Bài tập 1 — Thấy rõ ý nghĩa “per resolution”.** Trong `REQ-1`, gọi `resolveToken()` ba lần và so sánh tham chiếu bằng `==`. Sau đó tạo một `FormatToken` duy nhất và truyền nó vào ba lần `workspace.process(...)`. Giải thích vì sao ba lần gọi method thứ hai **vẫn dùng chung token**, dù token lúc tạo được xem là transient.
+**Exercise 1 — See clearly what “per resolution” means.** Inside `REQ-1`, call `resolveToken()` three times and compare references with `==`. Then create a single `FormatToken` and pass it into three calls to `workspace.process(...)`. Explain why the second set of three method calls **still shares the same token**, even though the token is considered transient upon creation.
 
-**Bài tập 2 — Kiểm tra request isolation.** Tạo hai `RequestScope` nối tiếp và ghi lại `workspace.id()` của từng request. Vì sao hai ID khác nhau, còn `app.counter()` vẫn là cùng instance?
+**Exercise 2 — Verify request isolation.** Create two consecutive `RequestScope` instances and record each request's `workspace.id()`. Why are the two IDs different while `app.counter()` remains the same instance?
 
-**Bài tập 3 — Thử lifetime sau khi đóng.** Lưu tham chiếu `RequestWorkspace`, đóng scope rồi gọi `process(...)`. Chương trình phải ném `IllegalStateException`. Hãy giải thích vì sao API không được giữ workspace để dùng ở request kế tiếp.
+**Exercise 3 — Test lifetime after closing.** Save a reference to `RequestWorkspace`, close the scope, and then call `process(...)`. The program must throw `IllegalStateException`. Explain why the API must not retain the workspace for use in the next request.
 
-**Bài tập 4 — Tìm captive dependency.** Giả sử `ReportService` là application-scoped, còn `CurrentUserContext` là request-scoped. Phân tích ưu/nhược điểm của (a) inject trực tiếp instance; (b) tạo `ReportService` theo request; (c) truyền `CurrentUserContext` theo method; (d) inject một provider có thể resolve trong request scope hợp lệ.
+**Exercise 4 — Spot a captive dependency.** Suppose `ReportService` is application-scoped while `CurrentUserContext` is request-scoped. Analyze the pros/cons of (a) injecting the instance directly; (b) creating `ReportService` per request; (c) passing `CurrentUserContext` via method parameters; (d) injecting a provider capable of resolving within a valid request scope.
 
-**Bài tập 5 — Quản lý tài nguyên thật.** Thay `RequestWorkspace` bằng một tài nguyên giả có bộ đếm `open` và `close`. Viết test kiểm tra mỗi request mở và đóng đúng một lần kể cả khi handler ném exception. Sau đó thêm một tài nguyên chia sẻ cấp ứng dụng và đảm bảo nó chỉ đóng khi application root đóng.
+**Exercise 5 — Real resource management.** Replace `RequestWorkspace` with a fake resource that counts `open` and `close` calls. Write a test verifying each request opens and closes exactly once even when the handler throws an exception. Then add an application-level shared resource and ensure it closes only when the application root closes.
 
-### Tự kiểm tra
+### Self-Check
 
-1. “Singleton” trong container có bắt buộc là một object duy nhất trên mọi process không?
-2. “Request-scoped” có nghĩa mỗi lời gọi method nhận một instance mới không?
-3. Nếu một transient được inject trực tiếp vào constructor singleton, có chắc mỗi lần gọi method singleton là một transient mới không?
-4. Nếu một resource cần `close()`, ai phải đóng nó khi scope kết thúc?
-5. Tại sao thread pool và async callback khiến việc dựa vào thread-local cho request context trở nên rủi ro?
-6. Một service bất biến có thể chia sẻ rộng trong khi dữ liệu từng request vẫn truyền qua method không?
+1. Must a “singleton” in a container be a single unique object across all processes?
+2. Does “request-scoped” mean every method call receives a new instance?
+3. If a transient is injected directly into a singleton's constructor, is each call to a singleton method guaranteed a new transient?
+4. If a resource requires `close()`, who must close it when the scope ends?
+5. Why do thread pools and async callbacks make relying on thread-locals for request context risky?
+6. Can an immutable service be broadly shared while per-request data is still passed through method parameters?
 
-**Gợi ý trả lời:** (1) Không, chỉ trong ranh giới container/registration tương ứng; (2) không, trong cùng scope thường chia sẻ một instance; (3) không, phải resolve lại qua provider khi cần; (4) chủ sở hữu theo hợp đồng; (5) thread được tái sử dụng và request có thể đổi thread; (6) có, đó là một cách tách collaborator ổn định khỏi per-call data.
+**Answer hints:** (1) No, only within the corresponding container/registration boundary; (2) no, within the same scope an instance is usually shared; (3) no, it must be re-resolved via a provider when needed; (4) the owner according to the contract; (5) threads are reused and a request can switch threads; (6) yes, that is one way to separate a stable collaborator from per-call data.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Dùng chung toàn ứng dụng:** cùng một instance được nhiều consumer sử dụng trong ranh giới ứng dụng/container; phải xét thread-safety, trạng thái và shutdown.
-- **Theo yêu cầu:** cùng một request có thể chia sẻ dependency, còn request khác nhận instance khác; phải cô lập dữ liệu và đóng scope đúng thời điểm.
-- **Tạo mới mỗi lần phân giải:** mỗi lần gọi factory/provider/resolve có thể tạo object mới; **không mặc định** có object mới mỗi lần method chạy.
-- **Scope không thay thế ownership:** resource ngắn hạn phải được đóng, resource dùng chung không được một request tùy tiện đóng.
-- **Constructor injection và composition root** giúp lắp graph có chủ đích; Java thuần đủ để thử nghiệm identity, vòng đời, captive dependency và cách cung cấp instance trước khi sử dụng DI container.
+- **Application-wide:** the same instance is used by multiple consumers within the application/container boundary; thread safety, state, and shutdown must be considered.
+- **Request-scoped:** the same request can share a dependency, while another request receives a different instance; data must be isolated and the scope closed at the right time.
+- **New per resolution:** each factory/provider/resolve call can create a new object; you do **not by default** get a new object on every method invocation.
+- **Scope does not replace ownership:** short-lived resources must be closed, and shared resources must not be arbitrarily closed by a single request.
+- **Constructor injection and composition root** help wire the graph intentionally; plain Java is sufficient to test identity, lifecycle, captive dependencies, and instance provisioning before using a DI container.

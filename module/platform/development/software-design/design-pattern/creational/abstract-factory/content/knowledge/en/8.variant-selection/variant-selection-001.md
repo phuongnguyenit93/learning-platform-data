@@ -1,70 +1,70 @@
-# Chọn factory từ tham số dòng lệnh, tệp cấu hình hoặc biến môi trường
+# Selecting a Factory from Command-Line Arguments, Config Files, or Environment Variables
 
-## 1. Bài toán: chọn một họ đối tượng khi ứng dụng khởi động
+## 1. The Problem: Choosing a Family of Objects at Application Startup
 
-**Abstract Factory** là mẫu thiết kế khởi tạo cung cấp một giao diện để tạo ra **cả họ đối tượng có liên quan và tương thích với nhau**, mà mã sử dụng không cần biết lớp cụ thể của từng đối tượng. Sau khi có nhiều concrete factory, ứng dụng phải quyết định **factory nào sẽ được dùng**. Quyết định này thường phụ thuộc vào môi trường chạy, cách triển khai hoặc yêu cầu của người vận hành.
+**Abstract Factory** is a creational design pattern that provides an interface for creating **entire families of related and compatible objects**, without requiring client code to know the concrete classes of individual objects. Once multiple concrete factories exist, the application must decide **which factory will be used**. This decision often depends on the runtime environment, deployment setup, or operator requirements.
 
-Giả sử ứng dụng hỗ trợ hai giao diện:
+Suppose an application supports two themes:
 
-- `LightFactory` tạo `LightButton` và `LightCheckbox`.
-- `DarkFactory` tạo `DarkButton` và `DarkCheckbox`.
+- `LightFactory` creates `LightButton` and `LightCheckbox`.
+- `DarkFactory` creates `DarkButton` and `DarkCheckbox`.
 
-`SettingsScreen` chỉ làm việc với `WidgetFactory`, `Button` và `Checkbox`. Nó không tự đọc biến môi trường, phân tích tham số dòng lệnh hay tạo trực tiếp các lớp `Light*`/`Dark*`.
+`SettingsScreen` works only with `WidgetFactory`, `Button`, and `Checkbox`. It does not read environment variables itself, parse command-line arguments, or directly instantiate `Light*`/`Dark*` classes.
 
-Nhu cầu cụ thể: người chạy ứng dụng có thể chọn giao diện bằng một trong ba nguồn cấu hình:
+The concrete requirement: whoever runs the application can select the theme using one of three configuration sources:
 
-1. Tham số dòng lệnh, ví dụ `--theme=dark`.
-2. Biến môi trường, ví dụ `APP_THEME=dark`.
-3. Tệp cấu hình, ví dụ `theme=dark` trong `app.properties`.
+1. Command-line arguments, for example `--theme=dark`.
+2. Environment variables, for example `APP_THEME=dark`.
+3. Configuration files, for example `theme=dark` in `app.properties`.
 
-Nếu không có nguồn nào khai báo, ứng dụng sử dụng biến thể mặc định `light`. Việc **chọn concrete factory diễn ra ở điểm khởi tạo ứng dụng** (*composition root*); các phần còn lại chỉ nhận và dùng giao diện factory.
+If none of the sources specifies a value, the application uses the default variant `light`. **Selecting the concrete factory happens at the application's startup entry point** (*composition root*); the rest of the application only receives and uses the factory interface.
 
-## 2. Phân chia trách nhiệm
+## 2. Separation of Responsibilities
 
-| Thành phần | Trách nhiệm | Không nên làm |
+| Component | Responsibility | Should Not Do |
 | --- | --- | --- |
-| Tham số dòng lệnh / biến môi trường / tệp cấu hình | Cung cấp tên biến thể theo cách vận hành ứng dụng | Chứa logic tạo `Button`, `Checkbox` |
-| `Theme` và logic đọc cấu hình | Chuẩn hóa, kiểm tra giá trị và xác định biến thể hiệu lực | Tạo từng sản phẩm giao diện |
-| `createFactory(Theme)` | Ánh xạ biến thể hợp lệ sang một concrete factory | Đọc lại nhiều nguồn cấu hình |
-| `WidgetFactory` | Khai báo các phương thức tạo sản phẩm cùng họ | Quyết định nên dùng `light` hay `dark` |
-| `SettingsScreen` | Sử dụng sản phẩm qua abstraction | Gọi `new LightButton()` hay kiểm tra `APP_THEME` |
+| Command-line args / env vars / config file | Provide the variant name according to how the app is operated | Contain creation logic for `Button`, `Checkbox` |
+| `Theme` and config-reading logic | Normalize, validate values, and determine the effective variant | Create individual UI products |
+| `createFactory(Theme)` | Map a valid variant to a concrete factory | Re-read multiple configuration sources |
+| `WidgetFactory` | Declare creation methods for products in the same family | Decide whether to use `light` or `dark` |
+| `SettingsScreen` | Use products through abstractions | Call `new LightButton()` or inspect `APP_THEME` |
 
 ```mermaid
 flowchart TD
-    CLI["CLI: --theme=dark"] --> SELECT["Đọc nguồn theo độ ưu tiên"]
+    CLI["CLI: --theme=dark"] --> SELECT["Read sources by precedence"]
     ENV["Environment: APP_THEME"] --> SELECT
     FILE["app.properties: theme"] --> SELECT
-    DEFAULT["Mặc định: light"] --> SELECT
-    SELECT --> VALIDATE["Kiểm tra và chuẩn hóa Theme"]
-    VALIDATE --> CHOOSE{"Biến thể?"}
+    DEFAULT["Default: light"] --> SELECT
+    SELECT --> VALIDATE["Validate and normalize Theme"]
+    VALIDATE --> CHOOSE{"Variant?"}
     CHOOSE -->|LIGHT| LIGHT["LightFactory"]
     CHOOSE -->|DARK| DARK["DarkFactory"]
-    LIGHT --> SCREEN["SettingsScreen dùng WidgetFactory"]
+    LIGHT --> SCREEN["SettingsScreen uses WidgetFactory"]
     DARK --> SCREEN
 ```
 
-Sơ đồ cho thấy **nguồn cấu hình chỉ quyết định biến thể**, còn concrete factory mới quyết định cách tạo *toàn bộ họ sản phẩm*. Nhờ vậy, đổi giao diện không làm phát sinh các câu lệnh `if (theme == ...)` rải rác ở từng màn hình.
+The diagram shows that **configuration sources only decide the variant**, whereas the concrete factory decides how to create *the entire product family*. As a result, changing the theme does not scatter `if (theme == ...)` statements across individual screens.
 
-## 3. Quy tắc chọn biến thể và độ ưu tiên
+## 3. Variant Selection Rules and Precedence
 
-Một ứng dụng nên công bố thứ tự ưu tiên rõ ràng, vì nhiều nguồn có thể cùng tồn tại. Trong ví dụ này:
+An application should publish a clear precedence order, because multiple sources can coexist. In this example:
 
-**Tham số dòng lệnh > Biến môi trường > Tệp cấu hình > Giá trị mặc định.**
+**Command-line arguments > Environment variables > Configuration file > Default value.**
 
-| Nguồn | Cách khai báo | Độ ưu tiên | Cách sử dụng điển hình |
+| Source | How It Is Specified | Precedence | Typical Use |
 | --- | --- | --- | --- |
-| CLI | `--theme=light` hoặc `--theme=dark` | 1 — cao nhất | Chạy thủ công, kiểm thử, ghi đè cho một lần chạy |
-| Biến môi trường | `APP_THEME=light` hoặc `APP_THEME=dark` | 2 | Container, CI/CD, cấu hình theo môi trường triển khai |
-| Tệp cấu hình | `theme=light` hoặc `theme=dark` trong `app.properties` | 3 | Cấu hình mặc định của bản triển khai |
-| Giá trị mặc định | `light` | 4 — thấp nhất | Chạy nhanh khi không có cấu hình |
+| CLI | `--theme=light` or `--theme=dark` | 1 — highest | Manual runs, testing, single-run overrides |
+| Environment variable | `APP_THEME=light` or `APP_THEME=dark` | 2 | Containers, CI/CD, deployment-environment config |
+| Configuration file | `theme=light` or `theme=dark` in `app.properties` | 3 | Default configuration of a deployment |
+| Default value | `light` | 4 — lowest | Quick runs without configuration |
 
-Ví dụ, nếu `app.properties` ghi `theme=dark` nhưng `APP_THEME=light`, kết quả là `light`. Nếu bổ sung `--theme=dark`, kết quả cuối là `dark`. Nguồn có độ ưu tiên cao hơn **ghi đè toàn bộ lựa chọn biến thể**, chứ không tạo một phần sản phẩm từ factory này và phần còn lại từ factory khác.
+For example, if `app.properties` says `theme=dark` but `APP_THEME=light`, the result is `light`. If `--theme=dark` is also passed, the final result is `dark`. A higher-precedence source **overrides the entire variant selection**, rather than creating part of the products from one factory and the rest from another.
 
-Điểm cần phân biệt: **không khai báo** khác với **khai báo một giá trị sai**. Nếu truyền `--theme=blue` hoặc đặt `APP_THEME` thành chuỗi rỗng, ứng dụng nên báo lỗi rõ ràng thay vì âm thầm chuyển sang nguồn có độ ưu tiên thấp hơn. Cách này giúp phát hiện lỗi cấu hình sớm và tránh ứng dụng chạy với giao diện ngoài ý muốn.
+An important distinction: **not specified** is different from **specifying an invalid value**. If `--theme=blue` is passed or `APP_THEME` is set to an empty string, the application should report a clear error instead of silently falling back to a lower-precedence source. This catches configuration mistakes early and prevents the application from running with an unintended UI.
 
-## 4. Ví dụ Java 17 có thể chạy độc lập
+## 4. Standalone Runnable Java 17 Example
 
-Tạo tệp `VariantSelectionDemo.java` với mã dưới đây. Ví dụ dùng kết quả chuỗi từ `render()` để quan sát họ sản phẩm; trong ứng dụng giao diện thực, sản phẩm có thể là widget, renderer hoặc đối tượng tích hợp nền tảng.
+Create a file named `VariantSelectionDemo.java` with the code below. The example uses string output from `render()` to observe the product family; in a real UI application, products can be widgets, renderers, or platform integration objects.
 
 ```java
 import java.io.IOException;
@@ -77,7 +77,7 @@ import java.util.Properties;
 
 public final class VariantSelectionDemo {
 
-    // Abstract products: mã sử dụng chỉ biết các interface này.
+    // Abstract products: client code only knows these interfaces.
     interface Button {
         String render();
     }
@@ -86,28 +86,28 @@ public final class VariantSelectionDemo {
         String render();
     }
 
-    // Abstract factory: tạo một họ sản phẩm tương thích.
+    // Abstract factory: creates a compatible product family.
     interface WidgetFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // Các sản phẩm của họ Light.
+    // Products of the Light family.
     static final class LightButton implements Button {
-        public String render() { return "[Light] Button: Lưu"; }
+        public String render() { return "[Light] Button: Save"; }
     }
 
     static final class LightCheckbox implements Checkbox {
-        public String render() { return "[Light] Checkbox: Đồng ý"; }
+        public String render() { return "[Light] Checkbox: Agree"; }
     }
 
-    // Các sản phẩm của họ Dark.
+    // Products of the Dark family.
     static final class DarkButton implements Button {
-        public String render() { return "[Dark] Button: Lưu"; }
+        public String render() { return "[Dark] Button: Save"; }
     }
 
     static final class DarkCheckbox implements Checkbox {
-        public String render() { return "[Dark] Checkbox: Đồng ý"; }
+        public String render() { return "[Dark] Checkbox: Agree"; }
     }
 
     static final class LightFactory implements WidgetFactory {
@@ -120,7 +120,7 @@ public final class VariantSelectionDemo {
         public Checkbox createCheckbox() { return new DarkCheckbox(); }
     }
 
-    // Client không biết concrete products hay nguồn cấu hình.
+    // Client knows neither concrete products nor configuration sources.
     static final class SettingsScreen {
         private final WidgetFactory factory;
 
@@ -143,7 +143,7 @@ public final class VariantSelectionDemo {
                 case "light" -> LIGHT;
                 case "dark" -> DARK;
                 default -> throw new IllegalArgumentException(
-                    "theme không hợp lệ: '" + raw + "' (chỉ nhận light hoặc dark)"
+                    "Invalid theme: '" + raw + "' (only light or dark is accepted)"
                 );
             };
         }
@@ -151,7 +151,7 @@ public final class VariantSelectionDemo {
 
     record Options(String themeFromCli, Path configPath, boolean explicitConfig) {}
 
-    // Ví dụ chấp nhận cú pháp --theme=... và --config=...
+    // Example accepts --theme=... and --config=... syntax.
     static Options parseArgs(String[] args) {
         String theme = null;
         Path config = Path.of("app.properties");
@@ -160,21 +160,21 @@ public final class VariantSelectionDemo {
         for (String arg : args) {
             if (arg.startsWith("--theme=")) {
                 if (theme != null) {
-                    throw new IllegalArgumentException("--theme được khai báo nhiều lần");
+                    throw new IllegalArgumentException("--theme specified multiple times");
                 }
                 theme = arg.substring("--theme=".length());
             } else if (arg.startsWith("--config=")) {
                 if (explicitConfig) {
-                    throw new IllegalArgumentException("--config được khai báo nhiều lần");
+                    throw new IllegalArgumentException("--config specified multiple times");
                 }
                 String value = arg.substring("--config=".length());
                 if (value.isBlank()) {
-                    throw new IllegalArgumentException("--config cần đường dẫn tệp");
+                    throw new IllegalArgumentException("--config requires a file path");
                 }
                 config = Path.of(value);
                 explicitConfig = true;
             } else {
-                throw new IllegalArgumentException("Tham số không hỗ trợ: " + arg);
+                throw new IllegalArgumentException("Unsupported argument: " + arg);
             }
         }
         return new Options(theme, config, explicitConfig);
@@ -184,9 +184,9 @@ public final class VariantSelectionDemo {
         Properties properties = new Properties();
         if (Files.notExists(path)) {
             if (required) {
-                throw new IOException("Không tìm thấy tệp cấu hình: " + path);
+                throw new IOException("Configuration file not found: " + path);
             }
-            return properties; // Tệp mặc định là tùy chọn.
+            return properties; // Default file is optional.
         }
         try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
             properties.load(reader);
@@ -206,7 +206,7 @@ public final class VariantSelectionDemo {
         return Theme.parse(value);
     }
 
-    // Chỉ ánh xạ Theme -> concrete factory ở composition root.
+    // Only map Theme -> concrete factory at the composition root.
     static WidgetFactory createFactory(Theme theme) {
         return switch (theme) {
             case LIGHT -> new LightFactory();
@@ -221,47 +221,47 @@ public final class VariantSelectionDemo {
             Theme theme = resolveTheme(options, properties);
             WidgetFactory factory = createFactory(theme);
 
-            System.out.println("Đã chọn theme: " + theme);
+            System.out.println("Selected theme: " + theme);
             new SettingsScreen(factory).render();
         } catch (IllegalArgumentException | IOException ex) {
-            System.err.println("Lỗi cấu hình: " + ex.getMessage());
+            System.err.println("Configuration error: " + ex.getMessage());
             System.exit(2);
         }
     }
 }
 ```
 
-Các điểm quan trọng trong mã:
+Key points in the code:
 
-- `parseArgs` chỉ phân tích tham số và phát hiện tham số lặp/không hỗ trợ; nó không tạo đối tượng giao diện.
-- `loadConfig` đọc tệp mặc định `app.properties` nếu tệp tồn tại. Khi người dùng chỉ rõ `--config=...`, việc không tìm thấy tệp trở thành lỗi.
-- `resolveTheme` áp dụng đúng một thứ tự ưu tiên và dùng `Theme.parse` để kiểm tra giá trị. Giá trị chữ hoa/thường như `DARK` và khoảng trắng đầu/cuối vẫn được chấp nhận.
-- `createFactory` gom việc chọn concrete factory vào một nơi. `SettingsScreen` chỉ phụ thuộc `WidgetFactory` nên không cần thay đổi khi chuyển giữa hai họ sản phẩm.
+- `parseArgs` only parses arguments and detects duplicate/unsupported arguments; it does not create UI objects.
+- `loadConfig` reads the default file `app.properties` if it exists. When the user explicitly specifies `--config=...`, a missing file becomes an error.
+- `resolveTheme` applies a single precedence order and uses `Theme.parse` to validate the value. Uppercase/lowercase values such as `DARK` and leading/trailing whitespace are still accepted.
+- `createFactory` centralizes concrete factory selection in one place. `SettingsScreen` depends only on `WidgetFactory`, so it requires no changes when switching between the two product families.
 
-### Chạy thử
+### Trying It Out
 
-Biên dịch (JDK 17 trở lên):
+Compile (JDK 17 or later):
 
 ```bash
 javac -encoding UTF-8 VariantSelectionDemo.java
 java VariantSelectionDemo --theme=dark
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-Đã chọn theme: DARK
-[Dark] Button: Lưu
-[Dark] Checkbox: Đồng ý
+Selected theme: DARK
+[Dark] Button: Save
+[Dark] Checkbox: Agree
 ```
 
-Tạo `app.properties` cùng thư mục chạy chương trình:
+Create `app.properties` in the same directory where the program runs:
 
 ```properties
 theme=dark
 ```
 
-Sau đó chạy `java VariantSelectionDemo` sẽ chọn `DARK`, miễn là không có `APP_THEME` hoặc `--theme` ghi đè. Có thể chỉ định tệp khác bằng `java VariantSelectionDemo --config=config/production.properties` (đường dẫn tính từ thư mục hiện hành). Ví dụ đặt biến môi trường trong PowerShell:
+Then running `java VariantSelectionDemo` will select `DARK`, provided neither `APP_THEME` nor `--theme` overrides it. You can specify another file with `java VariantSelectionDemo --config=config/production.properties` (path relative to the current working directory). Example of setting an environment variable in PowerShell:
 
 ```powershell
 $env:APP_THEME = 'light'
@@ -269,38 +269,38 @@ java VariantSelectionDemo
 Remove-Item Env:APP_THEME
 ```
 
-Trên Linux/macOS, có thể áp dụng biến môi trường cho đúng một lệnh bằng `APP_THEME=light java VariantSelectionDemo`.
+On Linux/macOS, you can apply an environment variable for a single command with `APP_THEME=light java VariantSelectionDemo`.
 
-## 5. Các tình huống cần kiểm chứng
+## 5. Scenarios to Verify
 
-| Tệp `app.properties` | `APP_THEME` | CLI | Factory được tạo |
+| `app.properties` File | `APP_THEME` | CLI | Factory Created |
 | --- | --- | --- | --- |
-| Không có tệp | Không đặt | Không đặt | `LightFactory` (mặc định) |
-| `theme=dark` | Không đặt | Không đặt | `DarkFactory` |
-| `theme=dark` | `light` | Không đặt | `LightFactory` |
+| No file | Not set | Not set | `LightFactory` (default) |
+| `theme=dark` | Not set | Not set | `DarkFactory` |
+| `theme=dark` | `light` | Not set | `LightFactory` |
 | `theme=light` | `light` | `--theme=dark` | `DarkFactory` |
-| `theme=dark` | `unknown` | Không đặt | Lỗi cấu hình, không tạo factory |
-| `theme=dark` | `unknown` | `--theme=light` | `LightFactory` vì CLI có độ ưu tiên cao hơn |
-| `theme=dark` | Không đặt | `--theme=` | Lỗi cấu hình, không tự quay về `dark` |
+| `theme=dark` | `unknown` | Not set | Configuration error, no factory created |
+| `theme=dark` | `unknown` | `--theme=light` | `LightFactory` because CLI has higher precedence |
+| `theme=dark` | Not set | `--theme=` | Configuration error, does not fall back to `dark` |
 
-Ví dụ này cố ý **đọc cấu hình khi khởi động rồi chọn một factory cho phiên chạy**. Đổi tệp hoặc biến môi trường sau khi chương trình đã chạy sẽ không tự thay factory. Muốn hỗ trợ thay đổi động phải thiết kế thêm cơ chế cập nhật trạng thái, quản lý vòng đời đối tượng và tái tạo nhất quán các sản phẩm liên quan.
+This example intentionally **reads configuration at startup and selects one factory for the session**. Changing the file or environment variable after the program has started will not automatically change the factory. Supporting dynamic changes requires additionally designing state update mechanisms, object lifecycle management, and consistent recreation of related products.
 
-## 6. Những lỗi thiết kế thường gặp
+## 6. Common Design Mistakes
 
-**Rải việc chọn biến thể ở nhiều nơi.** Nếu `SettingsScreen`, `ProfileScreen` và `Dialog` đều đọc `APP_THEME` rồi tự chọn từng lớp, quy tắc ưu tiên dễ bị sai lệch và các sản phẩm có thể không đồng bộ. Nên chọn `WidgetFactory` một lần, sau đó truyền qua constructor hoặc cơ chế dependency injection.
+**Scattering variant selection across multiple places.** If `SettingsScreen`, `ProfileScreen`, and `Dialog` all read `APP_THEME` and pick classes individually, precedence rules can easily drift and products can go out of sync. Select `WidgetFactory` once, then pass it via constructor or a dependency injection mechanism.
 
-**Trộn hai họ sản phẩm.** Ví dụ sử dụng `LightButton` với `DarkCheckbox` có thể làm giao diện thiếu nhất quán. Một concrete factory phải chịu trách nhiệm tạo đủ các loại sản phẩm mà client cần. Nếu họ sản phẩm có thêm `Menu`, nên bổ sung `createMenu()` vào hợp đồng factory và thực hiện tại các concrete factory tương ứng.
+**Mixing two product families.** For instance, using `LightButton` with `DarkCheckbox` can make the UI inconsistent. A concrete factory must be responsible for creating all product types that the client needs. If the product family gains a `Menu`, add `createMenu()` to the factory contract and implement it in the corresponding concrete factories.
 
-**Phân tích tên biến thể ngay trong concrete factory.** Các factory như `DarkFactory` nên biết *cách tạo* sản phẩm Dark, không cần biết tên biến môi trường, đường dẫn cấu hình hay cú pháp CLI. Việc tách biệt này cho phép dùng cùng factory trong ứng dụng desktop, dịch vụ hoặc bài kiểm thử.
+**Parsing variant names inside concrete factories.** Factories like `DarkFactory` should know *how to create* Dark products, without needing to know environment variable names, config file paths, or CLI syntax. This separation allows the same factory to be reused in desktop apps, services, or tests.
 
-**Âm thầm sử dụng mặc định khi cấu hình sai.** `darkk` rất có thể là lỗi gõ. Nên thất bại sớm với thông báo chứa khóa cấu hình và tập giá trị được phép. Mặc định chỉ áp dụng khi không có nguồn nào cung cấp giá trị.
+**Silently falling back to the default on invalid configuration.** `darkk` is very likely a typo. Fail early with a message containing the configuration key and the allowed set of values. The default should only apply when no source provides a value.
 
-**Gắn chặt client với số lượng biến thể.** Mã kiểu `if (theme == DARK) new DarkButton()` trong client khiến mỗi biến thể mới kéo theo nhiều thay đổi. Client nên phụ thuộc vào abstract factory; chỉ logic ánh xạ và lớp concrete mới cần được mở rộng. Nếu số lượng biến thể lớn hoặc được cung cấp qua plugin, có thể thay `switch` tập trung bằng một registry `Map<Theme, Supplier<WidgetFactory>>`.
+**Tightly coupling the client to the number of variants.** Code like `if (theme == DARK) new DarkButton()` in the client causes every new variant to trigger widespread changes. The client should depend on the abstract factory; only the mapping logic and new concrete classes need to be extended. If the number of variants is large or provided via plugins, the centralized `switch` can be replaced with a `Map<Theme, Supplier<WidgetFactory>>` registry.
 
-## 7. Khi nào nên dùng cách chọn này?
+## 7. When Should You Use This Selection Approach?
 
-Cách chọn từ CLI/tệp cấu hình/biến môi trường hữu ích khi ứng dụng có các **họ thành phần thay thế nhau**: giao diện sáng/tối, adapter cho nhiều nhà cung cấp, bộ mã hóa/giải mã tương thích, hoặc tầng lưu trữ thử nghiệm/sản xuất. Nó đặc biệt phù hợp khi biến thể được quyết định ở lúc triển khai hoặc khởi động.
+Selecting from CLI/config file/environment variables is useful when an application has **interchangeable component families**: light/dark themes, adapters for multiple providers, compatible encoders/decoders, or staging/production storage layers. It is especially suitable when the variant is decided at deployment or startup time.
 
-Tuy nhiên, **chỉ có một cờ cấu hình không tự động tạo ra nhu cầu Abstract Factory**. Nếu biến thể chỉ thay đổi một giá trị đơn lẻ, enum hoặc cấu hình thông thường có thể đủ. Abstract Factory có ích khi một lựa chọn phải quyết định **nhiều sản phẩm liên quan** và bảo đảm client dùng chúng như một bộ nhất quán.
+However, **having a configuration flag alone does not automatically create a need for Abstract Factory**. If a variant only changes a single value, an enum or regular configuration may suffice. Abstract Factory is useful when one choice must determine **multiple related products** and ensure the client uses them as a consistent set.
 
-**Ghi nhớ:** nguồn cấu hình trả lời câu hỏi *“chọn biến thể nào?”*; Abstract Factory trả lời câu hỏi *“tạo cả họ đối tượng của biến thể đó như thế nào?”*. Giữ hai trách nhiệm riêng biệt giúp ứng dụng có thể thay đổi cách triển khai mà không sửa logic nghiệp vụ sử dụng các sản phẩm.
+**Remember:** configuration sources answer the question *"which variant should be selected?"*; Abstract Factory answers *"how do we create the entire family of objects for that variant?"*. Keeping these two responsibilities separate enables the application to swap implementations without modifying the business logic that uses the products.

@@ -1,94 +1,94 @@
-# Lưu test report, coverage, log và artifact để chẩn đoán trong Gradle CI/CD
+# Retaining Test Reports, Coverage, Logs, and Artifacts for Diagnosis in Gradle CI/CD
 
-## 1. Vì sao CI thất bại nhưng lại không có bằng chứng?
+## 1. Why Does CI Fail Without Leaving Any Evidence?
 
-Hãy tưởng tượng pipeline GitHub Actions/GitLab CI hiển thị một dòng:
+Imagine a GitHub Actions/GitLab CI pipeline showing a single line:
 
 ~~~text
 > Task :test FAILED
 ~~~
 
-Developer muốn biết test nào lỗi, assertion expected/actual ra sao, lỗi chỉ xuất hiện trên Java 17 hay trên CI Linux, và JaCoCo đã đo được coverage đến mức nào. Nhưng job kết thúc với exit code khác 0 rồi runner dọn workspace; thư mục `build/reports` không còn truy cập được. Việc chạy lại trên máy cá nhân có thể không tái hiện lỗi.
+The developer wants to know which test failed, what expected/actual assertion failed, whether it reproduces only on Java 17 or on Linux CI, and how much coverage JaCoCo measured. Instead, the job exits with a non-zero code and the runner discards the workspace; `build/reports` is no longer accessible. Re-running locally may fail to reproduce the error.
 
-**Một CI pipeline đáng tin phải làm hai việc song song:**
+**A reliable CI pipeline must do two things in parallel:**
 
-1. **Báo trạng thái đúng**: test/coverage/build thất bại thì job phải báo thất bại, không nuốt exit code.
-2. **Giữ chứng cứ phù hợp**: lưu JUnit XML, HTML test report, JaCoCo XML/HTML/exec, Gradle console log và artifact build vào hệ thống artifacts có kiểm soát, **kể cả khi job fail**.
+1. **Report the true status**: if tests/coverage/build fail, the job must fail—never swallow the exit code.
+2. **Retain the right evidence**: upload JUnit XML, HTML test reports, JaCoCo XML/HTML/exec, Gradle console logs, and build artifacts into a controlled artifact store, **even when the job fails**.
 
-Các artifacts này phục vụ chẩn đoán, đối chiếu lịch sử, báo cáo merge request, audit release và phối hợp giữa developer, QA, SRE. Chúng **không phải** cùng một thứ với Gradle Build Cache và không nên được giữ mãi nếu chứa dữ liệu nhạy cảm.
+These artifacts serve debugging, historical comparison, merge request reporting, release auditing, and collaboration across developers, QA, and SREs. They are **not** the same thing as the Gradle Build Cache and should not be kept indefinitely if they contain sensitive data.
 
-Bài thuộc chủ đề **Tích hợp CI/CD** của module **Build Tool Gradle**. Ví dụ sử dụng Java 17, Gradle Kotlin DSL, JUnit Jupiter, JaCoCo, và cấu hình thực hành cho GitHub Actions, GitLab CI, Jenkins.
+This lesson belongs to the **CI/CD Integration** topic of the **Gradle Build Tool** module. Examples use Java 17, Gradle Kotlin DSL, JUnit Jupiter, JaCoCo, and practical configurations for GitHub Actions, GitLab CI, and Jenkins.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Biết chính xác Gradle `Test` xuất **JUnit XML**, **HTML report** và **binary test results** ở đâu.
-2. Bật JaCoCo `xml` và `html` reports, hiểu file `.exec` và coverage metrics.
-3. Hiểu vì sao `jacocoTestReport` không tự động chạy `test` hoặc chạy sau `test` nếu không cấu hình thứ tự.
-4. Sử dụng `finalizedBy` để tạo coverage report sau khi test chạy, kể cả khi test có assertion failure, khi execution data tồn tại.
-5. Phân biệt **test report**, **coverage report**, **build log**, **binary release artifact**, **diagnostic snapshot** và **Gradle Build Cache**.
-6. Ghi log ra file nhưng vẫn bảo toàn exit code của Gradle, kể cả khi dùng `tee`.
-7. Upload artifacts khi thành công/thất bại qua `if: always()` (GitHub Actions) và `artifacts: when: always` (GitLab).
-8. Đăng ký JUnit reports với CI để xem test cases trực tiếp, không chỉ download ZIP.
-9. Nhận diện vấn đề multi-project, multi-suite, dynamic report paths, test retry, flaky test và crash giữa chừng.
-10. Thiết lập retention, size limits, quyền truy cập, kiểm soát log chứa secrets và policy cho PR không tin cậy.
-11. Viết/ chạy một project Java 17 có kiểm thử JUnit với case **fail có chủ đích**, thu thập evidence sau failure.
-12. Thiết kế runbook triage để từ một CI run tìm được nguyên nhân và tái hiện trên local.
+1. Know exactly where Gradle `Test` outputs **JUnit XML**, **HTML reports**, and **binary test results**.
+2. Enable JaCoCo `xml` and `html` reports, and understand `.exec` files and coverage metrics.
+3. Understand why `jacocoTestReport` does not automatically run `test` or run after `test` unless ordering is configured.
+4. Use `finalizedBy` to generate coverage reports after tests run—even on test assertion failures—when execution data exists.
+5. Distinguish **test reports**, **coverage reports**, **build logs**, **binary release artifacts**, **diagnostic snapshots**, and **Gradle Build Cache**.
+6. Capture logs to a file while preserving Gradle's exit code, including when using `tee`.
+7. Upload artifacts on both success and failure using `if: always()` (GitHub Actions) and `artifacts: when: always` (GitLab).
+8. Register JUnit reports with CI so test cases appear directly in the UI rather than only inside a ZIP download.
+9. Recognize challenges with multi-project builds, multi-suite setups, dynamic report paths, test retries, flaky tests, and mid-run crashes.
+10. Configure retention, size limits, access control, secret filtering in logs, and policies for untrusted PRs.
+11. Write and run a Java 17 project with JUnit tests featuring an **intentionally toggleable failure**, collecting evidence after failure.
+12. Design a triage runbook to trace root causes from a CI run and reproduce them locally.
 
-## 2. Định nghĩa đúng loại dữ liệu muốn lưu
+## 2. Defining the Right Types of Data to Retain
 
-Một pipeline Gradle có nhiều đầu ra khác nhau:
+A Gradle pipeline produces several distinct outputs:
 
-| Loại dữ liệu | Dùng để làm gì? | Ví dụ thông dụng |
+| Data Type | Purpose | Common Example |
 | --- | --- | --- |
-| **JUnit XML test results** | CI phân tích số tests, failures, thời gian, testcase names | `build/test-results/test/TEST-*.xml` |
-| **HTML test report** | Developer duyệt failures/stacktraces trên trình duyệt | `build/reports/tests/test/index.html` |
-| **Binary test results của Gradle** | Dữ liệu máy đọc để tạo/aggregate Gradle reports | `build/test-results/test/binary/` |
-| **JaCoCo execution data** | Dữ liệu thực thi do JaCoCo agent ghi | `build/jacoco/test.exec` |
-| **JaCoCo XML coverage** | Tool/CI parse counters, annotations, gates | `build/reports/jacoco/test/jacocoTestReport.xml` |
-| **JaCoCo HTML coverage** | Con người xem lớp, phương thức và dòng được cover | `build/reports/jacoco/test/html/index.html` |
-| **Gradle console log** | Task order, root cause, compiler/test exceptions, stacktraces | `ci-output/gradle-test.log` |
-| **JAR/WAR/distribution artifact** | Tái hiện binary đã tạo, kiểm packaging/version | `build/libs/*.jar` hoặc `build/distributions/*` |
-| **Environment/build manifest** | Gắn evidence với commit/JDK/OS/Gradle/build number | `ci-output/build-context.txt` |
-| **Heap dump/thread dump** | Chẩn đoán JVM memory/deadlocks, khi cần | file do JVM và công cụ tạo |
-| **Build Scan/Develocity link** | Profiling/dependency/Task insights | URL có quyền truy cập riêng |
+| **JUnit XML test results** | CI parses test counts, failures, durations, testcase names | `build/test-results/test/TEST-*.xml` |
+| **HTML test report** | Developers browse failures/stack traces in a browser | `build/reports/tests/test/index.html` |
+| **Gradle binary test results** | Machine-readable data used to generate/aggregate Gradle reports | `build/test-results/test/binary/` |
+| **JaCoCo execution data** | Execution data written by the JaCoCo agent | `build/jacoco/test.exec` |
+| **JaCoCo XML coverage** | Tools/CI parse counters, annotations, gates | `build/reports/jacoco/test/jacocoTestReport.xml` |
+| **JaCoCo HTML coverage** | Humans inspect covered classes, methods, and lines | `build/reports/jacoco/test/html/index.html` |
+| **Gradle console log** | Task order, root cause, compiler/test exceptions, stack traces | `ci-output/gradle-test.log` |
+| **JAR/WAR/distribution artifact** | Reproduces generated binary, checks packaging/version | `build/libs/*.jar` or `build/distributions/*` |
+| **Environment/build manifest** | Binds evidence to commit/JDK/OS/Gradle/build number | `ci-output/build-context.txt` |
+| **Heap dump/thread dump** | Diagnoses JVM memory/deadlocks when needed | Files generated by JVM and tools |
+| **Build Scan/Develocity link** | Profiling/dependency/task insights | URL with its own access control |
 
-Những paths trên là **mặc định cho Java plugin, JaCoCo test suite `test` và project ví dụ**, không phải quy tắc mọi plugin/task. Khi có `integrationTest`, custom reports directories, nhiều subprojects hoặc JaCoCo aggregation, đường dẫn sẽ khác.
+These paths are **defaults for the Java plugin, the `test` JaCoCo suite, and the example project**, not universal rules for every plugin/task. When using `integrationTest`, custom report directories, multiple subprojects, or JaCoCo aggregation, paths differ.
 
-### 2.1. Report và artifact không giống nhau
+### 2.1. Reports and Artifacts Are Not the Same
 
-- **Report**: nội dung mô tả kết quả, như JUnit XML hoặc HTML test report.
-- **Artifact**: file/directory được CI server giữ lại cho một run, có thể bao gồm reports và cả compiled JARs.
-- **CI test report integration**: cơ chế CI **đọc** file JUnit XML để hiển thị test cases trong giao diện.
-- **Artifact retention**: cơ chế CI **lưu bytes** để tải xuống sau này.
-- **Build Cache**: cache task outputs để tăng tốc build dựa vào cache key; **không phải** kho lưu test failures để điều tra.
+- **Report**: content describing results, such as JUnit XML or an HTML test report.
+- **Artifact**: a file/directory retained by the CI server for a run, which can include reports as well as compiled JARs.
+- **CI test report integration**: the mechanism by which CI **reads** JUnit XML files to display test cases in the UI.
+- **Artifact retention**: the mechanism by which CI **stores bytes** for later download.
+- **Build Cache**: caches task outputs by cache key to accelerate builds; **not** a store for investigating test failures.
 
-Một XML có thể **vừa** được đăng ký cho CI parser, **vừa** được lưu như artifact thông thường. Đó thường là cách tốt nhất.
+An XML file can **both** be registered with the CI parser **and** stored as a regular artifact. That is usually the best approach.
 
-### 2.2. Report nào người đọc nên mở trước?
+### 2.2. Which Report Should a Reader Open First?
 
-Sau failure:
+After a failure:
 
-1. Xem **CI log** để biết task nào fail và build có dừng trước khi test bắt đầu không.
-2. Nếu `:test FAILED`, xem **JUnit XML / CI Tests tab / HTML test report** để định vị testcase và assertion.
-3. Nếu coverage threshold fail, xem **JaCoCo XML/HTML** và violation rule.
-4. Nếu class-loading/compiler failure, xem **Gradle `--stacktrace`** và Java/Gradle versions.
-5. Nếu packaging/release failure, mở **JAR/distribution**, manifest, metadata và checksums.
+1. Check the **CI log** to see which task failed and whether the build stopped before tests started.
+2. If `:test FAILED`, open **JUnit XML / CI Tests tab / HTML test report** to pinpoint the test case and assertion.
+3. If a coverage threshold failed, open **JaCoCo XML/HTML** and check the violated rule.
+4. If class-loading/compilation failed, inspect **Gradle `--stacktrace`** and Java/Gradle versions.
+5. If packaging/release failed, inspect the **JAR/distribution**, manifest, metadata, and checksums.
 
-Không cố đọc JaCoCo HTML để giải thích một lỗi `compileJava` trước khi tests chạy: khi đó coverage report có thể chưa tồn tại.
+Do not try to read JaCoCo HTML to diagnose a `compileJava` error before tests ran: at that stage, no coverage report exists yet.
 
-## 3. Gradle Test task mặc định tạo gì?
+## 3. What Does the Gradle `Test` Task Produce by Default?
 
-Khi áp `java`/`java-library` hoặc `application`, Gradle thường tạo `test` task kiểu `org.gradle.api.tasks.testing.Test`.
+When applying `java`/`java-library` or `application`, Gradle typically creates a `test` task of type `org.gradle.api.tasks.testing.Test`.
 
-Theo tài liệu Gradle hiện hành, Test task có ba nhóm kết quả chính:
+Per current Gradle documentation, the `Test` task produces three main groups of outputs:
 
-1. **HTML report** để người đọc.
-2. **JUnit-compatible XML results** để các CI servers và tools phân tích.
-3. **Gradle binary results** dùng nội bộ và cho test report aggregation.
+1. **HTML report** for human readers.
+2. **JUnit-compatible XML results** for CI servers and tools to parse.
+3. **Gradle binary results** used internally and for test report aggregation.
 
-Cấu trúc điển hình của project một module:
+Typical single-module project layout:
 
 ~~~text
 build/
@@ -103,11 +103,11 @@ build/
             └── (Gradle binary test result files)
 ~~~
 
-Lưu ý: tên file XML phụ thuộc fully qualified test class names, output có thể thêm files/dirs khác, và cấu trúc report thay đổi theo Gradle version.
+Note: XML filenames depend on fully qualified test class names, outputs may include additional files/dirs, and report structure varies across Gradle versions.
 
-### 3.1. XML khác HTML ở điểm nào?
+### 3.1. How Does XML Differ from HTML?
 
-JUnit XML có thể chứa:
+JUnit XML can contain:
 
 ~~~xml
 <testsuite name="dev.example.ci.FeeCalculatorTest"
@@ -116,22 +116,22 @@ JUnit XML có thể chứa:
 </testsuite>
 ~~~
 
-Đây là **XML trích đoạn minh họa**, không phải file báo cáo được tạo nguyên văn. Thực tế XML có timestamps, durations, stacktraces, stdout/stderr hoặc namespace khác.
+This is an **illustrative XML excerpt**, not a verbatim generated report file. Real XML includes timestamps, durations, stack traces, stdout/stderr, or different namespaces.
 
-- CI parser thường đọc `TEST-*.xml`.
-- Người đọc thường mở HTML.
-- HTML không phải lựa chọn tốt để CI tổng hợp test counts nếu có JUnit XML sẵn.
-- XML có thể chứa stacktraces và test stdout/stderr, do đó cần security policy.
+- CI parsers typically read `TEST-*.xml`.
+- Human readers typically open HTML.
+- HTML is a poor choice for CI test count aggregation when JUnit XML is available.
+- XML can contain stack traces and test stdout/stderr, requiring a security policy.
 
-### 3.2. Test report không nhất thiết có khi build fail
+### 3.2. Test Reports Do Not Always Exist When a Build Fails
 
-Nếu build fail ở `compileJava`, `compileTestJava`, dependency resolution, plugin application hoặc JVM startup, `test` có thể chưa thực thi. Khi đó **không có JUnit XML/HTML mới**. Pipeline upload cần xử lý việc thiếu files một cách hợp lý và vẫn lưu console log.
+If the build fails during `compileJava`, `compileTestJava`, dependency resolution, plugin application, or JVM startup, `test` may never execute. In that case **there is no new JUnit XML/HTML**. Pipeline uploads must handle missing files gracefully while still saving console logs.
 
-Nếu test process crash/OS kill trước khi Gradle flush results, report có thể bị thiếu hoặc không đầy đủ. `always()` trong CI **không tự tạo report đã mất**; nó chỉ upload các files còn tồn tại.
+If the test process crashes or is killed by the OS before Gradle flushes results, reports may be missing or incomplete. `always()` in CI **does not recreate lost reports**; it only uploads files that actually exist.
 
-### 3.3. Bật JUnit XML rõ ràng
+### 3.3. Explicitly Enabling JUnit XML
 
-Trong Kotlin DSL:
+In Kotlin DSL:
 
 ~~~kotlin
 tasks.test {
@@ -143,11 +143,11 @@ tasks.test {
 }
 ~~~
 
-Với JUnit Jupiter cần đúng dependencies/test engine và Java plugin. `useJUnitPlatform()` chỉ chọn JUnit Platform, không tự cài JUnit Jupiter.
+JUnit Jupiter requires the proper dependencies/test engine and Java plugin. `useJUnitPlatform()` only selects the JUnit Platform; it does not install JUnit Jupiter automatically.
 
-### 3.4. Log riêng cho tests
+### 3.4. Dedicated Test Logging
 
-Gradle `Test.testLogging` hỗ trợ:
+Gradle `Test.testLogging` supports:
 
 ~~~kotlin
 tasks.test {
@@ -159,11 +159,11 @@ tasks.test {
 }
 ~~~
 
-`FULL` cho thông tin exceptions chi tiết hơn; đừng bật `showStandardStreams=true` trên CI nếu tests có thể in access tokens/PII. JUnit XML cũng có options `includeSystemOutLog`, `includeSystemErrLog` và `isOutputPerTestCase` để kiểm soát dữ liệu sẽ được lưu.
+`FULL` provides more detailed exception traces; never enable `showStandardStreams=true` on CI if tests might print access tokens/PII. JUnit XML also exposes `includeSystemOutLog`, `includeSystemErrLog`, and `isOutputPerTestCase` to control what gets persisted.
 
-## 4. JaCoCo: coverage data khác coverage report
+## 4. JaCoCo: Coverage Data Differs from Coverage Reports
 
-Gradle `jacoco` plugin hỗ trợ đo coverage code Java thông qua JaCoCo agent.
+Gradle's `jacoco` plugin supports measuring Java code coverage through the JaCoCo agent.
 
 ~~~kotlin
 plugins {
@@ -172,15 +172,15 @@ plugins {
 }
 ~~~
 
-Sau khi chạy tests với JaCoCo agent:
+After running tests with the JaCoCo agent:
 
 ~~~text
 build/jacoco/test.exec
 ~~~
 
-là **execution data**, không phải HTML report và không phải XML cho CI parser. Nó cần class/source thông tin tương ứng để tạo report.
+is **execution data**, not an HTML report and not XML for CI parsers. It needs matching class/source info to render reports.
 
-`jacocoTestReport` có thể sinh:
+`jacocoTestReport` can generate:
 
 ~~~text
 build/reports/jacoco/test/
@@ -189,11 +189,11 @@ build/reports/jacoco/test/
     └── index.html
 ~~~
 
-### 4.1. Chú ý dependency giữa test và report
+### 4.1. Note the Dependency Between `test` and `jacocoTestReport`
 
-Theo Gradle JaCoCo plugin guide, **`jacocoTestReport` không tự phụ thuộc `test`**. Bạn phải đảm bảo tests chạy trước khi tạo report.
+Per the Gradle JaCoCo plugin guide, **`jacocoTestReport` does not automatically depend on `test`**. You must ensure tests run before generating the report.
 
-Khi muốn report chạy sau `test`, cấu hình:
+To run the report after `test`, configure:
 
 ~~~kotlin
 tasks.test {
@@ -201,9 +201,9 @@ tasks.test {
 }
 ~~~
 
-`finalizedBy` là finalizer task relationship: Gradle cố chạy report sau khi test task đã được scheduled/executed, kể cả khi test task báo thất bại. Nó **không** cứu được dữ liệu nếu JVM/runner bị kill hoặc JaCoCo execution file chưa từng được tạo.
+`finalizedBy` is a finalizer task relationship: Gradle attempts to run the report after the `test` task is scheduled/executed, even if the `test` task fails. It **cannot** recover data if the JVM/runner was killed or the JaCoCo execution file was never written.
 
-Bạn cũng có thể dùng:
+You can also use:
 
 ~~~kotlin
 tasks.jacocoTestReport {
@@ -211,11 +211,11 @@ tasks.jacocoTestReport {
 }
 ~~~
 
-trong tình huống muốn chạy report theo yêu cầu trước khi tests chưa được chạy. Nhưng **không dựa riêng vào `dependsOn(test)` để bảo đảm report chạy sau một test task FAILED**: dependency đã fail có thể khiến task downstream bị skip. Để có reports trên assertion failures, cấu hình finalizer và thiết kế CI upload `always`.
+when you want invoking the report directly to trigger tests if they haven't run yet. However, **do not rely solely on `dependsOn(test)` to ensure reports run after a FAILED `test` task**: a failed dependency can cause downstream tasks to be skipped. To obtain reports on assertion failures, configure a finalizer and set CI uploads to `always`.
 
-### 4.2. JaCoCo metrics không phải một con số duy nhất
+### 4.2. JaCoCo Metrics Are Not One Single Number
 
-JaCoCo có thể báo các counters:
+JaCoCo reports counters such as:
 
 - Instruction coverage.
 - Branch coverage.
@@ -224,50 +224,50 @@ JaCoCo có thể báo các counters:
 - Class coverage.
 - Complexity-related metrics.
 
-CI có thể hiển thị line coverage, instruction coverage hoặc custom metric theo tool. **Không** nói “coverage 80%” nếu chưa chỉ rõ denominator/counter, tập classes và test suites.
+CI tools may display line coverage, instruction coverage, or custom metrics. **Never** say "80% coverage" without specifying the denominator/counter, class set, and test suites.
 
-### 4.3. Coverage là tín hiệu, không chứng minh correctness
+### 4.3. Coverage Is a Signal, Not Proof of Correctness
 
-100% line coverage vẫn có thể bỏ sót edge cases và assertions vô nghĩa. Ngược lại, một số generated code/DTOs không hợp lý để yêu cầu 100%. Quality gate nên kết hợp tests, code review, static analysis và security checks.
+100% line coverage can still miss edge cases and have meaningless assertions. Conversely, requiring 100% on generated code/DTOs makes little sense. Quality gates should combine tests, code reviews, static analysis, and security checks.
 
-### 4.4. JaCoCo XML dành cho CI integrations
+### 4.4. JaCoCo XML Is for CI Integrations
 
-Với `jacocoTestReport.reports.xml.required=true`, có thể upload XML vào GitLab code-coverage diff annotations hoặc coverage services. HTML dùng để đọc thủ công. Không dùng `test.exec` thay cho XML trong `artifacts:reports:coverage_report`.
+With `jacocoTestReport.reports.xml.required=true`, XML can be uploaded for GitLab code-coverage diff annotations or coverage services. HTML is for human inspection. Never pass `test.exec` instead of XML in `artifacts:reports:coverage_report`.
 
-## 5. Project thực hành đầy đủ: Java 17 + JUnit + JaCoCo
+## 5. Complete Practice Project: Java 17 + JUnit + JaCoCo
 
-Bài lab tạo project độc lập và một lỗi test có thể bật bằng property. Mục tiêu là chứng minh: **failure vẫn được ghi nhận, các report files vẫn có cơ hội được tạo, CI vẫn fail và diagnostics vẫn được upload**.
+The lab creates a standalone project with a test failure toggleable via property. The goal is to prove: **the failure is still recorded, report files still get a chance to be generated, CI still fails, and diagnostics are still uploaded**.
 
-### 5.1. Cấu trúc files
+### 5.1. File Layout
 
 ~~~text
 gradle-ci-evidence/
 ├── settings.gradle.kts
 ├── build.gradle.kts
 ├── gradle/
-│   └── wrapper/                  (nếu dùng Wrapper, lấy từ Gradle)
-├── gradlew                         (nếu đã tạo Wrapper)
-├── gradlew.bat                     (nếu đã tạo Wrapper)
+│   └── wrapper/                  (if using Wrapper, generated by Gradle)
+├── gradlew                         (if Wrapper was created)
+├── gradlew.bat                     (if Wrapper was created)
 ├── src/
 │   ├── main/java/dev/example/ci/
 │   │   ├── FeeCalculator.java
 │   │   └── DemoMain.java
 │   └── test/java/dev/example/ci/
 │       └── FeeCalculatorTest.java
-├── ci-output/                      (tạo trong CI)
+├── ci-output/                      (created during CI)
 ├── .github/workflows/gradle.yml    (GitHub Actions variant)
 └── .gitlab-ci.yml                  (GitLab variant)
 ~~~
 
-Không nhất thiết sử dụng đồng thời GitHub Actions và GitLab CI trong một repo; chúng là **hai cấu hình thay thế**. Core plugins `java` và `jacoco` không yêu cầu external plugin id; JUnit Jupiter dependency có thể cần Internet/cache.
+You do not need to run GitHub Actions and GitLab CI simultaneously in one repo; they are **two alternative configurations**. Core plugins `java` and `jacoco` require no external plugin IDs; the JUnit Jupiter dependency may require Internet/cache access.
 
-### 5.2. settings.gradle.kts
+### 5.2. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "gradle-ci-evidence"
 ~~~
 
-### 5.3. build.gradle.kts hoàn chỉnh
+### 5.3. Complete `build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -309,7 +309,7 @@ jacoco {
 tasks.test {
     useJUnitPlatform()
 
-    // Thí nghiệm fail có chủ đích, mặc định là false.
+    // Intentional failure toggle, defaults to false.
     systemProperty(
         "demo.fail",
         providers.gradleProperty("demoFail")
@@ -323,7 +323,7 @@ tasks.test {
 
         junitXml.isOutputPerTestCase = true
 
-        // An toàn hơn khi không đưa stdout/stderr tùy ý vào XML.
+        // Safer not to include arbitrary stdout/stderr in XML.
         junitXml.includeSystemOutLog = false
         junitXml.includeSystemErrLog = false
     }
@@ -334,7 +334,7 @@ tasks.test {
         showStandardStreams = false
     }
 
-    // Tạo report cả khi test assertion fail, nếu còn execution data.
+    // Generate report even on test assertion failure, if execution data exists.
     finalizedBy(tasks.jacocoTestReport)
 }
 
@@ -347,24 +347,24 @@ tasks.jacocoTestReport {
 }
 ~~~
 
-**Vì sao cấu hình này quan trọng?**
+**Why does this configuration matter?**
 
-- `java` tạo `test` task, compile main/test source sets và `jar`.
-- `jacoco` instrument test process, tạo execution data và task report.
-- JUnit BOM giữ versions của JUnit Jupiter/Platform modules nhất quán.
-- `testRuntimeOnly("org.junit.platform:junit-platform-launcher")` giúp Gradle sử dụng JUnit Platform launcher đúng dependency graph.
-- Java toolchain/`options.release=17` đảm bảo compile target Java17.
-- `-PdemoFail=true` làm một assertion sai có chủ đích để kiểm đường failure.
-- `junitXml` và `html` được bật tường minh.
-- `junitXml.includeSystemOutLog/ErrLog=false` giảm việc đưa stdout/stderr tùy ý vào archived XML, **không tự scrub stacktrace/assertion text**.
-- `TestExceptionFormat.FULL` cung cấp trace hữu ích trong console log khi có test fail.
-- `finalizedBy(jacocoTestReport)` cho phép report chạy sau Test task ngay cả khi Test failure, miễn process Gradle vẫn sống và execution file hợp lệ.
-- Không đặt `ignoreFailures=true`: điều đó có thể khiến CI báo xanh dù tests fail.
-- Không bắt JaCoCo report task dùng `dependsOn(test)` trong project lab, vì ta chạy `test` rồi lấy finalizer.
+- `java` creates the `test` task, compiles main/test source sets, and creates `jar`.
+- `jacoco` instruments the test process, producing execution data and report tasks.
+- JUnit BOM aligns versions of JUnit Jupiter/Platform modules.
+- `testRuntimeOnly("org.junit.platform:junit-platform-launcher")` ensures Gradle resolves the JUnit Platform launcher cleanly in the dependency graph.
+- Java toolchain/`options.release=17` ensure Java 17 compilation target.
+- `-PdemoFail=true` triggers an intentional assertion failure to test the failure path.
+- `junitXml` and `html` are explicitly enabled.
+- `junitXml.includeSystemOutLog/ErrLog=false` reduces arbitrary stdout/stderr written into archived XML, though it **does not automatically scrub stack traces/assertion text**.
+- `TestExceptionFormat.FULL` gives useful traces in console logs on test failures.
+- `finalizedBy(jacocoTestReport)` allows the report to run after `Test` even on test failure, as long as the Gradle process survives and the execution file is valid.
+- `ignoreFailures=true` is not set: doing so could make CI report green despite failing tests.
+- The JaCoCo report task is not set to `dependsOn(test)` in this lab because we invoke `test` and rely on the finalizer.
 
-### 5.4. FeeCalculator.java
+### 5.4. `FeeCalculator.java`
 
-Đặt file `src/main/java/dev/example/ci/FeeCalculator.java`:
+Place in `src/main/java/dev/example/ci/FeeCalculator.java`:
 
 ~~~java
 package dev.example.ci;
@@ -384,11 +384,11 @@ public final class FeeCalculator {
 }
 ~~~
 
-Method dùng `Math.addExact` để không âm thầm overflow `int`. Một số nhánh sẽ được cover bằng JUnit tests phía dưới.
+The method uses `Math.addExact` to prevent silent `int` overflow. Branches are covered by the JUnit tests below.
 
-### 5.5. DemoMain.java
+### 5.5. `DemoMain.java`
 
-Đặt file `src/main/java/dev/example/ci/DemoMain.java`:
+Place in `src/main/java/dev/example/ci/DemoMain.java`:
 
 ~~~java
 package dev.example.ci;
@@ -405,11 +405,11 @@ public final class DemoMain {
 }
 ~~~
 
-Không cần `application` plugin để chạy `DemoMain` thủ công; bài lab tập trung `java`/`test`/`jacoco`.
+No `application` plugin is needed to run `DemoMain` manually; the lab focuses on `java`/`test`/`jacoco`.
 
-### 5.6. FeeCalculatorTest.java
+### 5.6. `FeeCalculatorTest.java`
 
-Đặt file `src/test/java/dev/example/ci/FeeCalculatorTest.java`:
+Place in `src/test/java/dev/example/ci/FeeCalculatorTest.java`:
 
 ~~~java
 package dev.example.ci;
@@ -445,17 +445,17 @@ final class FeeCalculatorTest {
 }
 ~~~
 
-Khi không truyền `-PdemoFail`, cả ba tests pass. Khi truyền `-PdemoFail=true`, method `optionalFailureForCiDiagnostics` kỳ vọng 7 nhưng nhận 5 và fail **có chủ đích**. Những tests khác vẫn pass. Đây là cách kiểm pipeline lưu artifacts khi test fail mà không cần sửa source.
+Without `-PdemoFail`, all three tests pass. With `-PdemoFail=true`, `optionalFailureForCiDiagnostics` expects 7 yet receives 5 and fails **intentionally**. The other tests still pass. This lets you test pipeline artifact retention on test failure without modifying source code.
 
-### 5.7. Chạy thành công
+### 5.7. Passing Run
 
-Đứng trong project:
+Inside the project directory:
 
 ~~~bash
 gradle clean test
 ~~~
 
-Nếu Gradle/JDK/JUnit deps có sẵn, kỳ vọng `:test` pass và finalizer `:jacocoTestReport` chạy. Những file quan trọng:
+With Gradle/JDK/JUnit deps available, `:test` passes and finalizer `:jacocoTestReport` runs. Key files:
 
 ~~~text
 build/test-results/test/TEST-dev.example.ci.FeeCalculatorTest.xml
@@ -465,27 +465,27 @@ build/reports/jacoco/test/jacocoTestReport.xml
 build/reports/jacoco/test/html/index.html
 ~~~
 
-Tên và paths trên mô tả convention của Gradle Java Test/JaCoCo cho task `test` khi không đổi report directories.
+Names and paths above describe Gradle Java Test/JaCoCo conventions for the `test` task when report directories are not customized.
 
-### 5.8. Chạy cố ý fail
+### 5.8. Intentionally Failing Run
 
 ~~~bash
 gradle clean test -PdemoFail=true --stacktrace --console=plain
 ~~~
 
-Dù test fail:
+Even though a test fails:
 
-- `test` phải đưa exit code khác 0 cho Gradle process.
-- JUnit results được Gradle cố tạo từ tests đã chạy.
-- `jacocoTestReport` là finalizer; thường chạy nếu JaCoCo execution data tồn tại.
-- Job CI phải vẫn **FAILED**, không chuyển thành PASS chỉ để xuất report.
-- Lưu artifact step sau đó phải dùng "always" trigger.
+- `test` returns a non-zero exit code to the Gradle process.
+- Gradle attempts to write JUnit results for the executed tests.
+- `jacocoTestReport` is a finalizer and generally runs if JaCoCo execution data exists.
+- The CI job must stay **FAILED**, never flipping to PASS just to emit reports.
+- Subsequent artifact-saving steps must use an "always" trigger.
 
-**Lưu ý:** Nếu CI process bị SIGKILL/OOMKilled trước khi finalizer chạy, report vẫn có thể không tồn tại. Đó là lý do cần lưu logs và CI runner context ngoài Gradle.
+**Note:** if the CI process receives SIGKILL/OOMKilled before the finalizer runs, reports may still be missing. That is why you also retain logs and CI runner context outside Gradle.
 
-### 5.9. Javac/java độc lập với Gradle
+### 5.9. Standalone `javac`/`java` Without Gradle
 
-Với JDK17, trên Linux/macOS:
+With JDK 17 on Linux/macOS:
 
 ~~~bash
 mkdir -p out
@@ -496,7 +496,7 @@ javac --release 17 -d out \
 java -cp out dev.example.ci.DemoMain
 ~~~
 
-Stdout **chính xác**:
+**Exact stdout:**
 
 ~~~text
 TOTAL=110
@@ -512,28 +512,28 @@ javac --release 17 -d out src\main\java\dev\example\ci\FeeCalculator.java src\ma
 java -cp out dev.example.ci.DemoMain
 ~~~
 
-Cũng in `TOTAL=110`. Lệnh Java độc lập **không chạy JUnit/JaCoCo** và không tạo Gradle report; muốn kiểm pipeline artifacts phải chạy `gradle test`.
+Also prints `TOTAL=110`. Standalone Java commands **do not run JUnit/JaCoCo** and produce no Gradle reports; to verify pipeline artifacts, run `gradle test`.
 
-## 6. Đọc JUnit XML và JaCoCo report đúng cách
+## 6. Reading JUnit XML and JaCoCo Reports Properly
 
 ### 6.1. JUnit XML
 
-Sau test:
+After tests:
 
 ~~~bash
 cat build/test-results/test/TEST-dev.example.ci.FeeCalculatorTest.xml
 ~~~
 
-Tìm:
+Look for:
 
-- `testsuite`: tests/failures/errors/skipped counts, time.
-- `testcase`: tên class/method.
-- `failure`: assertion message/stacktrace.
-- `error`: ngoại lệ từ execution infrastructure hoặc test code.
-- `skipped`: disabled/skipped tests, nếu có.
-- `system-out`/`system-err` nếu được cho phép.
+- `testsuite`: `tests`/`failures`/`errors`/`skipped` counts, `time`.
+- `testcase`: class/method name.
+- `failure`: assertion message/stack trace.
+- `error`: exceptions from execution infrastructure or test code.
+- `skipped`: disabled/skipped tests, if any.
+- `system-out`/`system-err` if enabled.
 
-JUnit XML thực tế không phải tiêu chuẩn XML duy nhất bất biến; mỗi CI parser có tập khả năng khác nhau. Gradle cung cấp JUnit-compatible XML format, nhưng nên kiểm tên report pattern và CI parsing warnings.
+In practice, JUnit XML has no single immutable standard schema; each CI parser supports a slightly different subset. Gradle emits a JUnit-compatible XML format, yet you should check report path patterns and CI parsing warnings.
 
 ### 6.2. JaCoCo XML
 
@@ -541,21 +541,21 @@ JUnit XML thực tế không phải tiêu chuẩn XML duy nhất bất biến; m
 cat build/reports/jacoco/test/jacocoTestReport.xml
 ~~~
 
-XML có `counter` với các loại như `INSTRUCTION`, `BRANCH`, `LINE`, `METHOD`, `CLASS`. Một trích đoạn giả lập:
+The XML contains `counter` elements with types like `INSTRUCTION`, `BRANCH`, `LINE`, `METHOD`, `CLASS`. A sample excerpt:
 
 ~~~xml
 <counter type="INSTRUCTION" missed="4" covered="12"/>
 ~~~
 
-Nếu công cụ tính instruction coverage từ đoạn ví dụ trên:
+If a tool computes instruction coverage from that excerpt:
 
 ~~~text
 12 / (4 + 12) = 75%
 ~~~
 
-**Đây chỉ là ví dụ tính metric**, không khẳng định coverage thực tế của project lab là 75%. Coverage thực phụ thuộc bytecode, JaCoCo version, tập classes, tests và exclude rules.
+**This is solely an example metric calculation**, not a claim that the lab project's actual coverage is 75%. Actual coverage depends on bytecode, JaCoCo version, class set, tests, and exclusion rules.
 
-### 6.3. Mở HTML reports
+### 6.3. Opening HTML Reports
 
 Linux:
 
@@ -578,28 +578,28 @@ Start-Process .\build\reports\tests\test\index.html
 Start-Process .\build\reports\jacoco\test\html\index.html
 ~~~
 
-Không mở HTML của artifact **không đáng tin** từ nguồn không xác định trong context có quyền đặc biệt; với CI artifacts nội bộ vẫn cần quyền truy cập phù hợp.
+Never open HTML from **untrusted** artifacts from unknown sources in a privileged context; internal CI artifacts still require appropriate access control.
 
-### 6.4. Vì sao upload cả XML và HTML?
+### 6.4. Why Upload Both XML and HTML?
 
-- XML: CI/MR test summaries, coverage annotations và tools đọc máy.
-- HTML: developer đọc failure drill-down và những class/method chưa cover.
-- `.exec`: hỗ trợ re-create JaCoCo reports khi có đúng class/source data.
-- Log: thấy Gradle task failures trước khi report được tạo.
+- XML: CI/MR test summaries, coverage annotations, and machine parsing.
+- HTML: developers drilling down into failures and uncovered classes/methods.
+- `.exec`: supports regenerating JaCoCo reports when matching classes/sources are available.
+- Logs: reveal Gradle task failures that occurred before reports were generated.
 
-Chỉ upload HTML có thể khiến CI không nhận test counts; chỉ upload XML có thể khó duyệt coverage trực quan.
+Uploading only HTML may prevent CI from ingesting test counts; uploading only XML makes visual coverage inspection harder.
 
-## 7. Thu Gradle console log mà không nuốt exit code
+## 7. Capturing Gradle Console Logs Without Swallowing the Exit Code
 
-Một sai lầm hay gặp:
+A common mistake:
 
 ~~~bash
 ./gradlew test | tee gradle-test.log
 ~~~
 
-Nếu shell chỉ trả exit code của `tee`, Gradle fail nhưng shell command vẫn có thể trả 0. Khi đó CI báo PASS giả.
+If the shell returns `tee`'s exit code, Gradle can fail while the shell command still returns 0, causing CI to report a false PASS.
 
-### 7.1. Bash: bật pipefail
+### 7.1. Bash: Enable `pipefail`
 
 ~~~bash
 set -o pipefail
@@ -609,17 +609,17 @@ mkdir -p ci-output
     2>&1 | tee ci-output/gradle-test.log
 ~~~
 
-- `2>&1` gộp stderr vào stdout để log file đủ context.
-- `tee` vừa in vừa ghi file.
-- `set -o pipefail` khiến pipeline trả nonzero khi Gradle command fail.
-- `--console=plain` giảm ANSI/color/progress rendering khó đọc trong archived logs.
-- `--stacktrace` bổ sung trace hữu ích. Nếu quá nhiều, bắt đầu với default log/`--stacktrace` và chỉ dùng `--info` khi cần.
-- `jar` được đặt trước `test`, nên JAR có cơ hội tồn tại dù JUnit assertions fail; compiler failure vẫn có thể chặn cả hai.
-- `test` có finalizer tạo coverage report ngay cả khi tests fail (nếu Gradle còn chạy).
+- `2>&1` merges stderr into stdout so the log file captures full context.
+- `tee` prints to console while writing to the file.
+- `set -o pipefail` makes the pipeline return non-zero when the Gradle command fails.
+- `--console=plain` avoids ANSI/color/progress rendering that clutters archived logs.
+- `--stacktrace` adds useful traces. If overly verbose, start with default logs/`--stacktrace` and use `--info` only when needed.
+- `jar` comes before `test`, giving the JAR a chance to exist even if JUnit assertions fail; compilation errors still block both.
+- `test` has a finalizer generating the coverage report even on test failure (provided Gradle stays alive).
 
-**Không** thêm `|| true` ở cuối chỉ để job tiếp tục upload. Dùng CI cleanup/upload step với trigger always để giữ failure status.
+**Never** append `|| true` just to let the job proceed to upload. Use a CI cleanup/upload step with an `always` trigger to preserve failure status.
 
-### 7.2. Bash: thu exit code riêng khi cần
+### 7.2. Bash: Capturing the Exit Code Explicitly When Needed
 
 ~~~bash
 set -o pipefail
@@ -635,9 +635,9 @@ cat ci-output/gradle-test.log
 exit "$gradle_status"
 ~~~
 
-Đây là script độc lập. Nó không dùng `tee`; capture exit status trước khi `cat` để không bị kết quả của lệnh in log che. Phù hợp khi cần thêm bước thống kê/log sanitization nội bộ.
+This is a standalone script. It avoids `tee`, capturing the exit status before `cat` so printing the log does not mask it. Useful when adding internal statistics or log sanitization steps.
 
-### 7.3. PowerShell: kiểm LASTEXITCODE
+### 7.3. PowerShell: Checking `LASTEXITCODE`
 
 ~~~powershell
 New-Item -ItemType Directory -Force ci-output | Out-Null
@@ -651,26 +651,26 @@ if ($exitCode -ne 0) {
 }
 ~~~
 
-Đây là mẫu PowerShell để minh họa exit status; behavior native process/pipelines có thể khác giữa Windows PowerShell 5.1 và PowerShell 7. Trong CI production, nên ưu tiên wrapper chạy trực tiếp rồi kiểm `$LASTEXITCODE` ngay sau call, hoặc dùng PowerShell script được team xác minh. Không giả định một transcript log chỉ ra build PASS khi native exit status nonzero.
+This PowerShell snippet illustrates exit status handling; native process/pipeline behavior can differ between Windows PowerShell 5.1 and PowerShell 7. In production CI, prefer invoking the wrapper directly and checking `$LASTEXITCODE` immediately after, or using a team-verified PowerShell script. Never assume a transcript log indicates PASS when the native exit status is non-zero.
 
-### 7.4. Mức log nào nên lưu?
+### 7.4. Which Log Level Should You Retain?
 
-| Option | Dùng khi nào | Rủi ro |
+| Option | When to Use | Risk |
 | --- | --- | --- |
-| `--console=plain` | CI logs text dễ tìm | Ít định dạng màu/progress |
-| `--stacktrace` | Build/plugin/task failure | Trace dài, có paths |
-| `--info` | Dependency/Task/Cache diagnostics | Rất nhiều log, có metadata |
-| `--debug` | Điều tra sâu tạm thời | Có thể lộ headers/credentials và quá lớn |
-| `--scan` | Profiling/troubleshooting được phép | Có thể chia sẻ metadata tới service khác |
-| JVM GC/heap dumps | JVM crash/OOM chuyên sâu | Dung lượng và độ nhạy cao |
+| `--console=plain` | Searchable text CI logs | Less color/progress formatting |
+| `--stacktrace` | Build/plugin/task failures | Long traces, includes paths |
+| `--info` | Dependency/Task/Cache diagnostics | Verbose logs, includes metadata |
+| `--debug` | Temporary deep investigation | Can expose headers/credentials and grow huge |
+| `--scan` | Approved profiling/troubleshooting | Can share metadata with external service |
+| JVM GC/heap dumps | Deep JVM crash/OOM analysis | High size and sensitivity |
 
-**Quy tắc:** debug verbosity tăng theo nhu cầu triage, không bật tất cả flags lên mọi PR build.
+**Rule:** escalate debug verbosity based on triage needs; never turn on all flags on every PR build.
 
-## 8. GitHub Actions: luôn upload evidence sau test failure
+## 8. GitHub Actions: Always Upload Evidence After Test Failures
 
-Ví dụ file `.github/workflows/gradle.yml` dùng các action major versions được tài liệu chính thức công bố ở thời điểm biên soạn: `actions/checkout@v7`, `actions/setup-java@v6`, `gradle/actions/setup-gradle@v6` và `actions/upload-artifact@v7`. Với repo sản xuất, tổ chức có thể yêu cầu pin full commit SHA để chống supply-chain substitution.
+The `.github/workflows/gradle.yml` example uses action major versions published in official documentation at the time of writing: `actions/checkout@v7`, `actions/setup-java@v6`, `gradle/actions/setup-gradle@v6`, and `actions/upload-artifact@v7`. In production repos, organizations may require pinning full commit SHAs to prevent supply-chain substitution.
 
-### 8.1. Workflow đầy đủ cho project mẫu
+### 8.1. Complete Workflow for the Sample Project
 
 ~~~yaml
 name: Gradle test diagnostics
@@ -733,50 +733,50 @@ jobs:
           path: build/test-results/test/TEST-*.xml
 ~~~
 
-### 8.2. Vì sao upload phải dùng if: always()?
+### 8.2. Why Must Upload Use `if: always()`?
 
-GitHub Actions steps có mặc định status check khiến bước upload sau test failure bị skip nếu không override. `if: always()` cho phép bước upload được chạy ngay cả khi bước test trước đã fail.
+GitHub Actions steps have an implicit status check that skips steps after a test failure unless overridden. `if: always()` allows the upload step to run even when the preceding test step failed.
 
-**Giới hạn:** Nếu whole job/runner bị force-terminated, process bị kill trước khi flush report hoặc GitHub service unavailable, upload vẫn có thể thất bại. `always()` không tạo lại lost files và không làm failure trở thành success.
+**Limitation:** if the whole job/runner is force-terminated, the process is killed before flushing reports, or the GitHub service is unavailable, the upload can still fail. `always()` does not regenerate lost files and does not turn failure into success.
 
-### 8.3. Không che failure status
+### 8.3. Do Not Mask Failure Status
 
-Workflow không dùng:
+The workflow does not use:
 
 ~~~yaml
 continue-on-error: true
 ~~~
 
-cho test step. Nó cũng không dùng shell `|| true`. Khi tests fail, test step nonzero và job vẫn red dù artifact step có thể thành công.
+on the test step, nor shell `|| true`. When tests fail, the test step returns non-zero and the job stays red even though the artifact step succeeds.
 
-### 8.4. if-no-files-found: warn có nghĩa gì?
+### 8.4. What Does `if-no-files-found: warn` Mean?
 
-Nếu test chưa chạy do compile failure, JUnit XML có thể thiếu. `if-no-files-found: warn` tạo warning thay vì fail thêm artifact step. Điều này hữu ích vì **root failure đã nằm ở Gradle step**.
+If tests did not run because of a compile failure, JUnit XML may be absent. `if-no-files-found: warn` emits a warning rather than causing a secondary failure in the artifact step. This helps because **the root failure is already recorded on the Gradle step**.
 
-Tuy nhiên, nếu test step báo SUCCESS mà JUnit XML vẫn thiếu, cần quality gate riêng phát hiện “no tests executed” hoặc XML path sai. Đừng dùng warn mãi để che configuration bug.
+However, if the test step reports SUCCESS while JUnit XML is missing, a dedicated quality gate should catch "no tests executed" or wrong XML paths. Never rely on `warn` forever to hide a configuration bug.
 
-### 8.5. Retention days
+### 8.5. Retention Days
 
-`retention-days: 7` là ví dụ policy ngắn hạn. GitHub Actions artifact retention chịu repository/org/enterprise policies, plan và giới hạn của upload action. Đừng mặc định artifact tồn tại vĩnh viễn hoặc có thể truy cập công khai.
+`retention-days: 7` is an example short-term policy. GitHub Actions artifact retention is bounded by repository/org/enterprise policies, plan limits, and upload action constraints. Never assume artifacts live forever or are publicly accessible.
 
-### 8.6. Một upload hay nhiều uploads?
+### 8.6. One Upload or Multiple Uploads?
 
-Ví dụ cố ý dùng hai uploads:
+The example intentionally uses two uploads:
 
-- `gradle-ci-diagnostics`: đầy đủ log, reports, coverage data và JAR nếu có.
-- `junit-xml`: JUnit XML riêng, tiện tích hợp downstream tools.
+- `gradle-ci-diagnostics`: complete logs, reports, coverage data, and JAR if built.
+- `junit-xml`: JUnit XML alone, convenient for downstream tool integration.
 
-Với `actions/upload-artifact` hiện đại, artifacts là immutable upload units; không để **nhiều steps/jobs ghi chồng cùng artifact name**. Nếu matrix JDK17/JDK21/OS có nhiều jobs, dùng tên phân biệt theo job/matrix/run hoặc merge artifacts bằng action chuyên dụng phù hợp.
+With modern `actions/upload-artifact`, artifacts are immutable upload units; never let **multiple steps/jobs overwrite the same artifact name**. In a matrix across JDK 17/JDK 21/OSes, include job/matrix/run identifiers in the name or merge artifacts with an appropriate dedicated action.
 
-### 8.7. GitHub không tự hiển thị JUnit XML thành test dashboard
+### 8.7. GitHub Does Not Automatically Render JUnit XML as a Test Dashboard
 
-`actions/upload-artifact` chỉ lưu files. Để hiện test annotations/checks, cần một reporter/tool/action thích hợp có quyền phù hợp, và phải cân nhắc security của `pull_request` từ forks. Không tự thêm action có quyền write token vào untrusted PR chỉ để đọc XML khi chưa review threat model.
+`actions/upload-artifact` only stores files. To display test annotations/checks, you need an appropriate reporter/tool/action with suitable permissions, carefully weighing the security of `pull_request` from forks. Never add a reporter action needing write tokens onto untrusted PRs without reviewing the threat model.
 
-## 9. GitLab CI: artifacts:when:always + reports:junit + coverage_report
+## 9. GitLab CI: `artifacts: when: always` + `reports: junit` + `coverage_report`
 
-GitLab cho phép upload artifacts kể cả khi job failed và **đăng ký reports để hiện Test summary/MR**.
+GitLab lets you upload artifacts even when a job fails and **register reports to render Test summaries/MR widgets**.
 
-### 9.1. .gitlab-ci.yml đầy đủ
+### 9.1. Complete `.gitlab-ci.yml`
 
 ~~~yaml
 stages:
@@ -809,37 +809,37 @@ gradle-verification:
         path: build/reports/jacoco/test/jacocoTestReport.xml
 ~~~
 
-Đây là pipeline **cho project một module**. Image cung cấp JDK17; repository phải có `gradlew`, `gradlew.bat` và Wrapper JAR/properties được commit, và file `gradlew` phải có execute bit hợp lệ trên Linux runner.
+This pipeline is **for a single-module project**. The image provides JDK 17; the repository must commit `gradlew`, `gradlew.bat`, and Wrapper JAR/properties, with a valid execute bit on `gradlew` for Linux runners.
 
-### 9.2. Vì sao cả paths và reports?
+### 9.2. Why Both `paths` and `reports`?
 
-- `artifacts.paths` giữ raw XML/HTML/exec/log/JAR để download và mở.
-- `artifacts.reports.junit` cho GitLab parse test cases vào Tests tab/MR summaries.
-- `artifacts.reports.coverage_report` cho GitLab đọc JaCoCo XML và hiển thị **line-by-line diff annotations** khi tính năng hỗ trợ.
-- `artifacts.when: always` yêu cầu lưu files khi job FAILED hoặc SUCCESS, nếu runner còn khả năng upload.
-- `expire_in: 7 days` đặt TTL cơ bản, subject to GitLab instance/latest-job retention policy.
+- `artifacts.paths` keeps raw XML/HTML/exec/log/JAR files for downloading and opening.
+- `artifacts.reports.junit` lets GitLab parse test cases into the Tests tab/MR summaries.
+- `artifacts.reports.coverage_report` lets GitLab read JaCoCo XML and display **line-by-line diff annotations** where supported.
+- `artifacts.when: always` retains files whether the job FAILED or SUCCEEDED, as long as the runner can still upload.
+- `expire_in: 7 days` sets a basic TTL, subject to GitLab instance/latest-job retention policies.
 
-GitLab JaCoCo coverage visualization không có nghĩa coverage percentage tự động xuất hiện trong mọi MR widget: với GitLab, % coverage và line-diff annotations là **hai tính năng khác nhau**. Tài liệu GitLab có lưu ý khả năng aggregate JaCoCo multi-module vẫn bị giới hạn; kiểm chính xác version/server đang triển khai.
+GitLab JaCoCo coverage visualization does not automatically populate coverage percentage in every MR widget: in GitLab, coverage % and line-diff annotations are **two separate features**. GitLab documentation also notes limitations on multi-module JaCoCo aggregation; verify your exact deployed server version.
 
-### 9.3. Khi paths không tồn tại
+### 9.3. When Paths Do Not Exist
 
-Nếu `test` chưa được gọi do compiler failure, `build/test-results/test` không có. GitLab runner có thể in warning khi không tìm thấy report/file. Đừng coi đó là root cause; xem `ci-output/gradle-test.log` hoặc primary job trace.
+If `test` was not invoked because of a compiler failure, `build/test-results/test` is missing. GitLab Runner may print a warning when a report/file is missing. Do not mistake that for the root cause; inspect `ci-output/gradle-test.log` or the main job trace.
 
-### 9.4. Đừng dùng allow_failure để được upload artifacts
+### 9.4. Never Use `allow_failure` Just to Upload Artifacts
 
 ~~~yaml
 allow_failure: true
 ~~~
 
-trên job test sẽ khiến thất bại được coi là có thể bỏ qua, không phù hợp test quality gate chính. Dùng `artifacts.when: always` là cách **giữ evidence nhưng vẫn giữ kết luận fail**.
+on a test job marks failures as ignorable, which is inappropriate for a primary test quality gate. Use `artifacts.when: always` to **keep the evidence while keeping the failed verdict**.
 
-### 9.5. GitLab JaCoCo multi-module
+### 9.5. GitLab Multi-Module JaCoCo
 
-Nếu có nhiều `**/build/reports/jacoco/test/jacocoTestReport.xml`, xem docs GitLab về multi-module class-name ambiguity và aggregated JaCoCo reports. Không giả định pattern wildcard tự giải quyết mọi vấn đề module/package overlap.
+When multiple `**/build/reports/jacoco/test/jacocoTestReport.xml` files exist, consult GitLab docs on multi-module class-name ambiguity and aggregated JaCoCo reports. Never assume a wildcard pattern automatically resolves every module/package overlap.
 
-## 10. Jenkins declarative pipeline: post always
+## 10. Jenkins Declarative Pipeline: `post` `always`
 
-Với Jenkins, có thể chạy Gradle và lưu báo cáo trong `post { always { ... } }`:
+In Jenkins, you can run Gradle and archive reports inside `post { always { ... } }`:
 
 ~~~groovy
 pipeline {
@@ -874,19 +874,19 @@ pipeline {
 }
 ~~~
 
-**Điều kiện môi trường:** Jenkins agent là Unix-like có `sh`, công cụ JDK có tên `jdk17` đã được cấu hình trong Jenkins, và các plugins pipeline/JUnit/artifact archive có sẵn. Trên Windows agent phải dùng `bat`/`powershell` phù hợp; vì vậy snippet này **không chạy độc lập trên mọi Jenkins installation**.
+**Environment prerequisites:** Unix-like Jenkins agent with `sh`, a JDK tool named `jdk17` configured in Jenkins, and pipeline/JUnit/artifact archive plugins installed. On Windows agents use `bat`/`powershell`; thus this snippet is **not runnable standalone on every Jenkins installation**.
 
-- `junit(...)` đăng ký test results với Jenkins UI.
-- `archiveArtifacts(...)` lưu raw reports/JAR.
-- `post.always` được thực thi sau stage kết thúc khi pipeline có cơ hội cleanup.
-- `allowEmptyResults/allowEmptyArchive` tránh tạo secondary failure nếu compile dừng sớm.
-- `fingerprint: true` phục vụ artifact traceability của Jenkins, **không phải** cryptographic signature thay thế release attestation.
+- `junit(...)` registers test results with the Jenkins UI.
+- `archiveArtifacts(...)` saves raw reports/JARs.
+- `post.always` runs after stages finish whenever the pipeline reaches cleanup.
+- `allowEmptyResults`/`allowEmptyArchive` prevent secondary failures on early compile stops.
+- `fingerprint: true` provides Jenkins artifact traceability, **not** a cryptographic signature replacing release attestation.
 
-Trong production, nên thêm console log capture riêng khi Jenkins job trace/retention không đủ, và giới hạn artifact lưu theo policy.
+In production, add dedicated console log capture if Jenkins job trace/retention is insufficient, and scope archived artifacts per policy.
 
-## 11. Multi-project Gradle: phải thu thập đúng mọi module
+## 11. Multi-Project Gradle: Must Collect Every Module
 
-Một root Gradle build có:
+A root Gradle build containing:
 
 ~~~text
 root/
@@ -906,11 +906,11 @@ root/
         └── libs/
 ~~~
 
-Một path chỉ `build/test-results/test/*` ở root có thể bỏ sót results của `:api:test` và `:service:test`.
+A path targeting only `build/test-results/test/*` at the root misses results from `:api:test` and `:service:test`.
 
-### 11.1. Paths cho multi-module artifact upload
+### 11.1. Paths for Multi-Module Artifact Uploads
 
-GitHub Actions `path` dạng:
+GitHub Actions `path`:
 
 ~~~yaml
 path: |
@@ -922,7 +922,7 @@ path: |
   ci-output/*.log
 ~~~
 
-Trên GitLab có thể dùng patterns thích hợp:
+On GitLab, use explicit patterns:
 
 ~~~yaml
 artifacts:
@@ -939,11 +939,11 @@ artifacts:
       - service/build/test-results/test/TEST-*.xml
 ~~~
 
-Hai snippets ở trên là **những fragments thay thế path cho ví dụ một module**, không phải đầy đủ workflows. Với mono-repo sâu, kiểm glob semantics của CI provider: `**`, leading root, hidden files, symlinks và artifact path root có thể khác nhau.
+These two snippets are **path-replacement fragments for the single-module examples**, not complete standalone workflows. In deep monorepos, verify your CI provider's glob semantics: `**`, leading root, hidden files, symlinks, and artifact root paths can behave differently.
 
-### 11.2. IntegrationTest là một Test task khác
+### 11.2. `integrationTest` Is Another `Test` Task
 
-Ví dụ có `test` và `integrationTest`:
+When both `test` and `integrationTest` exist:
 
 ~~~text
 build/test-results/test/TEST-*.xml
@@ -952,27 +952,27 @@ build/reports/tests/test/index.html
 build/reports/tests/integrationTest/index.html
 ~~~
 
-Khi bạn chỉ upload `test/*`, integration failures có thể không được giữ. Nên chọn `**/build/test-results/*/TEST-*.xml` và relevant reports dirs, hoặc liệt kê suites riêng để CI Tests tab phân loại.
+If you only upload `test/*`, integration failures are lost. Include `**/build/test-results/*/TEST-*.xml` and relevant report directories, or list suites separately so the CI Tests tab categorizes them.
 
-### 11.3. JaCoCo report từ test suite nào?
+### 11.3. Which Test Suite Produces the JaCoCo Report?
 
-Mặc định `jacocoTestReport` là report cho `test` suite. Nếu có `integrationTest`, cần thêm corresponding execution data/aggregated report bằng Gradle tasks đúng, **không tự đoán** `jacocoTestReport` đã bao gồm tất cả tests.
+By default, `jacocoTestReport` covers the `test` suite. If `integrationTest` exists, include its execution data or build an aggregated report using the proper Gradle tasks—**never guess** that `jacocoTestReport` automatically covers every test suite.
 
-Có thể dùng Gradle **JaCoCo Report Aggregation Plugin** cho multi-project/test suites theo các constraints của nó. Cần cấu hình JVM Test Suites/outgoing variants và xác nhận coverage XML cuối thực sự bao gồm modules mong muốn.
+You can use Gradle's **JaCoCo Report Aggregation Plugin** for multi-project/multi-suite setups within its constraints. Configure JVM Test Suites/outgoing variants and confirm the final coverage XML actually covers the intended modules.
 
-### 11.4. Tổng hợp JUnit results
+### 11.4. Aggregating JUnit Results
 
-Gradle có **Test Report Aggregation Plugin** để tạo HTML aggregate và CI có thể lấy nhiều JUnit XML files. Đừng concat XML đơn giản bằng `cat TEST-*.xml > combined.xml`: nhiều XML documents nối trực tiếp không thành một tài liệu XML hợp lệ.
+Gradle provides the **Test Report Aggregation Plugin** to create aggregate HTML reports, and CI tools can ingest multiple JUnit XML files. Never concatenate XML files blindly with `cat TEST-*.xml > combined.xml`: multiple XML documents glued together do not form a valid XML document.
 
-### 11.5. Artifact names cần tránh đụng nhau
+### 11.5. Artifact Names Must Avoid Collisions
 
-Trong GitHub Actions matrix, tạo tên như `test-jdk17-linux` và `test-jdk21-windows` để nhận dạng platform rõ. Nếu chỉ có `gradle-ci-diagnostics` cho nhiều jobs, upload action có thể từ chối viết nhiều artifact cùng tên ở phiên bản hiện hành.
+In a GitHub Actions matrix, generate names like `test-jdk17-linux` and `test-jdk21-windows` to clearly identify platforms. If multiple jobs all upload under `gradle-ci-diagnostics`, modern upload actions will reject duplicate names.
 
-## 12. Coverage threshold: fail đúng nhưng vẫn giữ report
+## 12. Coverage Thresholds: Fail Properly While Keeping Reports
 
-Một số nhóm quy định CI phải fail nếu coverage dưới ngưỡng. Gradle có task `jacocoTestCoverageVerification`.
+Some teams require CI to fail if coverage falls below a threshold. Gradle provides `jacocoTestCoverageVerification`.
 
-Ví dụ bổ sung vào `build.gradle.kts`:
+Optional addition to `build.gradle.kts`:
 
 ~~~kotlin
 import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
@@ -990,32 +990,32 @@ tasks.named<JacocoCoverageVerification>(
 }
 ~~~
 
-Đây là **fragment mở rộng**, không thuộc project lab tối thiểu. Ngưỡng 0.80 là ví dụ metric mặc định của rule; trong production cần chỉ rõ counter (`LINE`/`INSTRUCTION`/`BRANCH`), value (`COVEREDRATIO`/`MISSEDRATIO`) và scope (`BUNDLE`/`CLASS`). Ngưỡng phải phản ánh quality policy, không copy máy móc.
+This is an **extension fragment**, not part of the minimal lab project. The `0.80` threshold is an example rule default; in production, specify the counter (`LINE`/`INSTRUCTION`/`BRANCH`), value (`COVEREDRATIO`/`MISSEDRATIO`), and scope (`BUNDLE`/`CLASS`). Thresholds should reflect quality policy rather than blind copying.
 
-### 12.1. Thứ tự chạy coverage verification
+### 12.1. Execution Order for Coverage Verification
 
-Một cách rõ ràng:
+A clean approach:
 
 ~~~bash
 ./gradlew clean test
 ./gradlew jacocoTestCoverageVerification
 ~~~
 
-Dòng thứ hai **chỉ chạy nếu dòng đầu pass** trong CI script có default fail-fast. Khi tests fail, report finalizer vẫn có thể tạo coverage, nhưng coverage gate không cần thay failure nguyên nhân thành violation thứ cấp.
+The second line **runs only if the first passes** in a fail-fast CI script. When tests fail, the report finalizer can still generate coverage, yet the coverage gate need not turn the root test failure into a secondary threshold violation.
 
-### 12.2. Khi coverage gate fail
+### 12.2. When the Coverage Gate Fails
 
-Nếu tests pass nhưng `jacocoTestCoverageVerification` fail, pipeline phải:
+If tests pass yet `jacocoTestCoverageVerification` fails, the pipeline must:
 
-- Giữ `build/reports/jacoco/test/` và `build/jacoco/test.exec`.
-- Giữ log chứa violation rule.
-- Báo job FAILED.
-- Cho developer nhìn line/branch coverage thực tế.
-- Không tự thay đổi threshold để được green nếu chưa được review.
+- Retain `build/reports/jacoco/test/` and `build/jacoco/test.exec`.
+- Retain logs showing the violated rule.
+- Mark the job FAILED.
+- Let developers inspect actual line/branch coverage.
+- Never lower the threshold just to turn green without review.
 
-### 12.3. Cách nối vào GitHub Actions workflow
+### 12.3. Wiring into a GitHub Actions Workflow
 
-Sau bước test của mục 8, có thể thêm step:
+After the test step in section 8, add:
 
 ~~~yaml
 - name: Check coverage gate
@@ -1023,15 +1023,15 @@ Sau bước test của mục 8, có thể thêm step:
   run: ./gradlew jacocoTestCoverageVerification --stacktrace --console=plain
 ~~~
 
-Step này chỉ chạy khi các steps trước pass theo default GitHub Actions status behavior. Bước `Upload CI diagnostics` với `if: always()` nên nằm **sau coverage gate** để giữ cả report của coverage fail. Không dùng `continue-on-error: true` cho gate bắt buộc.
+This step runs only if preceding steps pass under default GitHub Actions status rules. Keep `Upload CI diagnostics` with `if: always()` **after the coverage gate** so reports are still saved when coverage verification fails. Never set `continue-on-error: true` on a mandatory gate.
 
-### 12.4. Vì sao không dùng coverage XML như một test report?
+### 12.4. Why Not Use Coverage XML as a Test Report?
 
-JaCoCo XML có counters/packages/classes, **không** có JUnit testcase failures theo định dạng `testsuite/testcase`. CI muốn Tests tab cần JUnit XML; muốn line annotations/coverage phải dùng JaCoCo XML đúng adapter.
+JaCoCo XML holds counters/packages/classes, **not** JUnit test case failures in `testsuite/testcase` format. A CI Tests tab needs JUnit XML; line annotations/coverage need JaCoCo XML via the proper adapter.
 
-## 13. Log trong test reports: cân bằng chẩn đoán và bảo mật
+## 13. Logs in Test Reports: Balancing Diagnostics and Security
 
-### 13.1. Bật log chi tiết có mục đích
+### 13.1. Enabling Detailed Logs Intentionally
 
 Kotlin DSL:
 
@@ -1045,9 +1045,9 @@ tasks.test {
 }
 ~~~
 
-Khi cần điều tra flaky test, có thể bật stdout/stderr có chọn lọc trong một **job giới hạn quyền truy cập**, sau khi bảo đảm không in tokens/passwords/PII.
+When investigating a flaky test, you can selectively enable stdout/stderr in an **access-restricted job** after ensuring no tokens/passwords/PII are printed.
 
-### 13.2. JUnit XML cũng có log capture
+### 13.2. JUnit XML Also Has Log Capture
 
 ~~~kotlin
 tasks.test {
@@ -1059,57 +1059,57 @@ tasks.test {
 }
 ~~~
 
-Đây là **cấu hình thay thế** cho thiết lập an toàn hơn của project lab, không được dùng vô điều kiện. Nó có thể khiến logs rất lớn và lưu secret strings vào artifacts.
+This is an **alternative configuration** to the lab project's safer settings, not to be enabled unconditionally. It can bloat XML sizes and persist secret strings inside artifacts.
 
-### 13.3. Những thứ không nên lưu public
+### 13.3. What Should Never Be Stored Publicly
 
 - Cloud/CI tokens, OAuth bearer tokens, database passwords.
-- HTTP request headers có `Authorization`/`Cookie`.
-- Personal data thật trong test fixtures.
-- Full environment dumps chứa secrets.
+- HTTP request headers containing `Authorization`/`Cookie`.
+- Real personal data in test fixtures.
+- Full environment dumps containing secrets.
 - Production database snapshots.
-- Heap dumps hoặc core dumps khi chưa redacted/kiểm quyền.
-- Bản build artifact có embedded secrets/key files.
+- Heap dumps or core dumps before redaction/access control.
+- Build artifacts containing embedded secrets/key files.
 - Sensitive generated configuration files.
 
-Artifact được CI giữ lại không mặc nhiên là “nội bộ an toàn”: quyền download phụ thuộc provider, repository visibility, fork/PR permission settings và retention policy.
+Artifacts retained by CI are not automatically "safely internal": download permissions depend on provider, repository visibility, fork/PR permissions, and retention policy.
 
-### 13.4. Redaction phải diễn ra trước upload
+### 13.4. Redaction Must Happen Before Upload
 
-CI secret masking chủ yếu áp vào console logs theo cơ chế provider; **không bảo đảm** scrub toàn bộ JUnit XML, JaCoCo report, heap dump hoặc ZIP đã upload. Đừng ghi secrets vào files từ đầu, hoặc dùng sanitization có kiểm thử và access controls.
+CI secret masking mainly targets console logs per provider mechanics; it **does not guarantee** scrubbing JUnit XML, JaCoCo reports, heap dumps, or uploaded ZIPs. Avoid writing secrets to files in the first place, or apply tested sanitization and access controls.
 
-### 13.5. PR từ forks và không tin cậy
+### 13.5. PRs from Forks and Untrusted Sources
 
-Pull request code có thể điều khiển test output. Không đưa production secrets vào workflow chạy untrusted fork code, không dùng privileged workflow events một cách tùy tiện và không cho external reporter action quá nhiều quyền. Tách build/test permissions khỏi release/publish credentials.
+Pull request code can control test output. Never inject production secrets into workflows running untrusted fork code, avoid unsafe privileged workflow triggers, and never grant excessive permissions to external reporter actions. Separate build/test permissions from release/publish credentials.
 
-## 14. Bảo quản artifacts đúng chính sách
+## 14. Retaining Artifacts According to Policy
 
-### 14.1. Retention: chọn theo giá trị chẩn đoán
+### 14.1. Retention: Choose by Diagnostic Value
 
-Một chính sách tham khảo:
+An illustrative policy:
 
-| Nhóm evidence | Gợi ý retention | Lý do |
+| Evidence Group | Suggested Retention | Reason |
 | --- | --- | --- |
-| PR test XML/HTML/coverage | 7–14 ngày | Debug vòng đời PR gần |
-| Main-branch integration reports | 14–30 ngày | So regressions dài hơn |
-| Release checksums/attestations | Theo audit/release policy | Traceability |
-| Debug logs/heap dumps nhạy cảm | Cực ngắn, giới hạn quyền | Giảm leakage |
-| Production binaries | Artifact registry với lifecycle riêng | Release reproducibility |
+| PR test XML/HTML/coverage | 7–14 days | Debug recent PR lifecycle |
+| Main-branch integration reports | 14–30 days | Longer regression comparisons |
+| Release checksums/attestations | Per audit/release policy | Traceability |
+| Sensitive debug logs/heap dumps | Very short, restricted access | Minimize leakage |
+| Production binaries | Artifact registry with dedicated lifecycle | Release reproducibility |
 
-Các mốc chỉ là **gợi ý thiết kế**, không phải retention defaults/requirements chính thức của provider. Cần xét compliance, storage cost, branch/run policies và nhu cầu phục hồi incident.
+These durations are **design suggestions**, not official provider defaults or requirements. Consider compliance, storage cost, branch/run policies, and incident recovery needs.
 
-### 14.2. Name artifacts có ngữ cảnh
+### 14.2. Name Artifacts with Context
 
-Đặt tên biểu thị:
+Use names indicating:
 
 - Component/module.
-- Branch/commit SHA hoặc run ID.
+- Branch/commit SHA or run ID.
 - Build job.
 - JDK/OS matrix.
-- Loại report.
+- Report type.
 - Test suite.
 
-Ví dụ tên con người đọc được:
+Human-readable examples:
 
 ~~~text
 gradle-ci-diagnostics-linux-jdk17
@@ -1118,26 +1118,26 @@ coverage-service-integration
 release-jar-1.0.0
 ~~~
 
-CI có thể tạo names tự động với context expressions; trong doc dùng literal để không vô tình lộ internal IDs.
+CI can construct names dynamically using context expressions; literals are used in docs to avoid leaking internal IDs accidentally.
 
-### 14.3. Artifact size management
+### 14.3. Artifact Size Management
 
-Đừng upload toàn bộ `build/` hay `~/.gradle` cho mọi job:
+Never upload all of `build/` or `~/.gradle` on every job:
 
-- `build/tmp` và incremental compiler caches có thể rất lớn.
-- Build caches chứa intermediate files không cần để xem test failure.
-- Dữ liệu debug nội bộ có thể nhạy cảm.
-- File artifacts nhiều khiến upload/download chậm và tốn tiền.
+- `build/tmp` and incremental compiler caches can be huge.
+- Build caches hold intermediate files unnecessary for inspecting test failures.
+- Internal debug data may be sensitive.
+- Large artifacts slow down uploads/downloads and increase cost.
 
-Chọn đúng `reports/`, `test-results/`, `jacoco/`, `libs/` và `ci-output/`. Chỉ giữ `.exec`/binary test results khi cần regenerate/report aggregation hoặc debug chuyên sâu.
+Select specifically `reports/`, `test-results/`, `jacoco/`, `libs/`, and `ci-output/`. Keep `.exec`/binary test results only when needed for regenerating/aggregating reports or deep debugging.
 
-### 14.4. Artifact registry khác CI run artifact
+### 14.4. Artifact Registry Differs from CI Run Artifacts
 
-JAR phục vụ deployment nên publish lên Maven/Nexus/Artifactory/GitHub Packages hoặc registry phù hợp, với version/metadata/checksum/signing. Một ZIP tải về từ CI artifact step **không thay** immutable artifact repository và release promotion process.
+JARs meant for deployment should be published to Maven/Nexus/Artifactory/GitHub Packages or an appropriate registry with versioning/metadata/checksums/signing. A ZIP downloaded from a CI artifact step **does not replace** an immutable artifact repository and release promotion process.
 
-## 15. Tạo build-context manifest để tái hiện
+## 15. Generating a Build-Context Manifest for Reproduction
 
-Bên cạnh reports, lưu một file text ngắn với môi trường chạy:
+Alongside reports, save a short text file recording the execution environment:
 
 ~~~bash
 mkdir -p ci-output
@@ -1153,107 +1153,107 @@ mkdir -p ci-output
 } > ci-output/build-context.txt
 ~~~
 
-Đây là script **Linux/macOS**, giả định repo có Gradle Wrapper và Git. Nó phục vụ reproducibility; file có thể chứa đường JDK, OS/architecture và môi trường. Không in toàn bộ `env` hoặc `gradle properties`: có nguy cơ để lộ credentials.
+This is a **Linux/macOS** script assuming the repo has a Gradle Wrapper and Git. It aids reproducibility; the file may contain JDK paths, OS/architecture, and environment details. Never dump full `env` or `gradle properties`: that risks exposing credentials.
 
-### 15.1. Những trường nên thu
+### 15.1. Fields Worth Capturing
 
-- Git commit SHA / CI job URL và run ID.
-- Gradle Wrapper version + JVM đang chạy Gradle.
-- JDK17 toolchain/vendor ở relevant stage.
+- Git commit SHA / CI job URL and run ID.
+- Gradle Wrapper version + JVM running Gradle.
+- JDK 17 toolchain/vendor at the relevant stage.
 - OS/architecture/runner type.
-- Task commands và flags quan trọng.
+- Task commands and major flags.
 - Project/module/test suite.
-- Lockfile/dependency graph reference khi đã được kiểm duyệt.
-- Artifact checksum nếu là release candidate.
+- Lockfile/dependency graph reference when audited.
+- Artifact checksum if a release candidate.
 
-### 15.2. Manifest không thể thay full build reproduction
+### 15.2. A Manifest Cannot Replace Full Build Reproduction
 
-Muốn tái hiện hoàn toàn còn cần dependency versions, repository accessibility, system services, test data và clock/timezone/locale khi tác động behavior. Một manifest ngắn chỉ giúp phân loại nhanh nguyên nhân.
+Full reproduction still requires dependency versions, repository accessibility, system services, test data, and clock/timezone/locale where behavior depends on them. A concise manifest simply speeds up initial triage.
 
-## 16. Phân biệt các kiểu lỗi khi không có report
+## 16. Distinguishing Failure Types When Reports Are Missing
 
-| Triệu chứng | Đọc bằng chứng gì? | Hướng xử lý |
+| Symptom | What Evidence to Read? | Action |
 | --- | --- | --- |
-| `compileJava FAILED` | Gradle log/stacktrace | Sửa compile error, không mong có JUnit XML |
-| `compileTestJava FAILED` | Gradle log/test deps | Sửa test imports/engine versions |
-| `test NO-SOURCE` | Task outcome, test discovery | Kiểm source set/test dirs |
-| `test` chạy nhưng 0 tests | Test counts, JUnit deps | Kiểm `useJUnitPlatform`, class/package discovery |
-| `test FAILED` assertion | JUnit XML/HTML, CI Tests tab | Tái hiện exact testcase |
-| Test JVM crash/OOM | Daemon/test worker logs, OS events | Đúng JVM heap/worker/process |
-| JaCoCo XML missing | `jacocoTestReport` task outcome | Kiểm finalizer/execution data/XML toggle |
-| JaCoCo XML có nhưng GitLab không hiện | GitLab report path/parser/rules | Kiểm coverage_report format và MR support |
-| XML có nhưng GitHub Tests tab trống | Upload artifact chỉ giữ bytes | Cần reporter integration phù hợp |
-| Artifact upload skipped | Upload step default conditional | Dùng `if: always()` / `when: always` |
-| Artifact upload failed | Path, permissions, quota, service | Kiểm uploader logs/policies |
-| CI green dù test failure | `tee` exit status, `|| true`, ignoreFailures | Giữ Gradle nonzero status |
-| Test report cũ từ lần trước | Reused workspace và stale build dirs | `clean`, run isolation, actual task verification |
-| Coverage lệch local/CI | JDK/compiler/instrumentation/test selection | Pin environment và kiểm tasks/suites |
-| Log không đọc được | ANSI progress/binary data | `--console=plain`, UTF-8/sanitization |
+| `compileJava FAILED` | Gradle log/stack trace | Fix compile error; do not expect JUnit XML |
+| `compileTestJava FAILED` | Gradle log/test deps | Fix test imports/engine versions |
+| `test NO-SOURCE` | Task outcome, test discovery | Check source sets/test dirs |
+| `test` ran yet 0 tests | Test counts, JUnit deps | Check `useJUnitPlatform`, class/package discovery |
+| `test FAILED` assertion | JUnit XML/HTML, CI Tests tab | Reproduce exact test case |
+| Test JVM crash/OOM | Daemon/test worker logs, OS events | Tune JVM heap/worker/process |
+| JaCoCo XML missing | `jacocoTestReport` task outcome | Check finalizer/execution data/XML toggle |
+| JaCoCo XML exists yet GitLab hides it | GitLab report path/parser/rules | Check `coverage_report` format and MR support |
+| XML exists yet GitHub Tests tab empty | `upload-artifact` only saves bytes | Add an appropriate reporter integration |
+| Artifact upload skipped | Upload step default conditional | Use `if: always()` / `when: always` |
+| Artifact upload failed | Path, permissions, quota, service | Inspect uploader logs/policies |
+| CI green despite test failure | `tee` exit status, `|| true`, `ignoreFailures` | Preserve Gradle non-zero exit status |
+| Stale test report from previous run | Reused workspace and stale build dirs | `clean`, run isolation, real task verification |
+| Coverage differs locally vs CI | JDK/compiler/instrumentation/test selection | Pin environment and check tasks/suites |
+| Unreadable log | ANSI progress/binary data | `--console=plain`, UTF-8/sanitization |
 
-### 16.1. Coverage report không có khi test fail
+### 16.1. Coverage Report Missing When Tests Fail
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-1. `jacocoTestReport` không được scheduled.
-2. Chỉ khai `dependsOn(test)` và upstream test failed.
-3. Test JVM bị kill trước khi xuất execution data.
-4. Task `jacocoTestReport` thấy no source/no execution data và SKIPPED.
-5. JaCoCo XML bị disable.
-6. Upload path trỏ sai module/suite.
-7. Cleanup xóa file trước khi upload.
-8. CI job/runner không đi được tới upload step.
+1. `jacocoTestReport` was never scheduled.
+2. Only `dependsOn(test)` was declared and upstream tests failed.
+3. The Test JVM was killed before writing execution data.
+4. `jacocoTestReport` saw no sources/no execution data and became `SKIPPED`.
+5. JaCoCo XML output was disabled.
+6. Upload path pointed to the wrong module/suite.
+7. Cleanup deleted files before upload.
+8. CI job/runner never reached the upload step.
 
-Khắc phục theo **thứ tự failure chain**, không chỉ bật `xml.required` và mong đầy đủ.
+Fix along the **failure chain in order**, rather than just toggling `xml.required` and hoping everything appears.
 
-### 16.2. CI parser báo invalid JUnit XML
+### 16.2. CI Parser Reports Invalid JUnit XML
 
-Tìm nguyên nhân:
+Investigate:
 
-- HTML bị đưa vào path JUnit.
-- Nhiều XML documents bị nối bằng text.
-- File XML bị cắt vì runner process crash.
+- HTML accidentally matched by the JUnit path.
+- Multiple XML documents concatenated via text.
+- XML file truncated due to runner process crash.
 - Custom parser/schema incompatibility.
-- Output chứa ký tự không hợp lệ trong XML do tool xuất không đúng.
-- Reporter đang scan files cũ từ workspace khác.
+- Output contains invalid XML characters emitted by a tool.
+- Reporter scanning stale files from another workspace.
 
-Khi cần inspect XML, dùng XML parser chuẩn hoặc công cụ CI parser logs; đừng sửa test counts thủ công.
+When inspecting XML, use a standard XML parser or CI parser logs; never hand-edit test counts.
 
-## 17. Flaky tests và retries
+## 17. Flaky Tests and Retries
 
-Một testcase fail lần đầu, pass lần thứ hai có thể làm CI green nếu retry plugin/job được cấu hình, nhưng điều đó **không đồng nghĩa không có lỗi**.
+A test case failing on attempt 1 and passing on attempt 2 may turn CI green if a retry plugin/job is configured, yet that **does not mean there is no bug**.
 
-### 17.1. Retain evidence của từng attempt
+### 17.1. Retain Evidence from Every Attempt
 
-Nên giữ:
+Preserve:
 
 - Test class/method.
 - Attempt number.
-- Original failure stacktrace.
-- Rerun result.
-- Environment/time.
+- Original failure stack trace.
+- Rerun outcome.
+- Environment/timestamp.
 - CI run/commit.
-- Logs của attempts thất bại.
+- Logs from failed attempts.
 
-Đừng chỉ lưu report của lần cuối rồi xóa toàn bộ dấu vết lỗi tạm thời.
+Never save only the final attempt's report while discarding traces of transient failures.
 
-### 17.2. Gradle JUnit XML mergeReruns
+### 17.2. Gradle JUnit XML `mergeReruns`
 
-Gradle Test XML reporting có tùy chọn `junitXml.mergeReruns` để thể hiện các reruns theo schema được hỗ trợ. Một số CI parsers hiểu `flakyFailure`, một số có thể bỏ qua phần đó; behavior tùy provider. Chỉ bật sau khi test reporter/retry engine và CI adapter đã được kiểm tương thích.
+Gradle Test XML reporting supports `junitXml.mergeReruns` to represent reruns in supported schemas. Some CI parsers understand `flakyFailure`, while others ignore it; behavior varies by provider. Enable only after verifying compatibility across your test reporter/retry engine and CI adapter.
 
-### 17.3. Không nên retry mọi failure vô hạn
+### 17.3. Do Not Retry Every Failure Indefinitely
 
-Nếu retry làm pipeline xanh nhưng failure vẫn xuất hiện thường xuyên, chất lượng thực tế có vấn đề. Tách flaky tests dashboard và đặt ngưỡng/policy thay vì che failure bằng `ignoreFailures`.
+If retries turn pipelines green while failures keep happening regularly, product quality is degraded. Track flaky tests on a dedicated dashboard and enforce thresholds/policies instead of masking failures with `ignoreFailures`.
 
-## 18. Trường hợp coverage thấp nhưng tests vẫn pass
+## 18. Low Coverage While Tests Pass
 
-Đây là **quality gate khác** test failure:
+This is a **different quality gate** from test failures:
 
-- `Test` pass: các assertions đã chạy không fail.
-- JaCoCo reports: cho biết phần code được executed.
-- Coverage verification: fail nếu metric dưới ngưỡng đã khai.
-- SAST/security scans: xét những vấn đề khác với line coverage.
+- `Test` passes: executed assertions did not fail.
+- JaCoCo reports: show which code was executed.
+- Coverage verification: fails if metrics fall below configured thresholds.
+- SAST/security scans: evaluate different concerns from line coverage.
 
-Một pipeline có thể có:
+A pipeline might show:
 
 ~~~text
 BUILD=SUCCESS
@@ -1264,25 +1264,25 @@ ARTIFACT_UPLOAD=SUCCESS
 CI_JOB=FAILED
 ~~~
 
-Đây là **mẫu trạng thái logic**, không phải output mặc định của Gradle. Khi coverage gate fail, artifacts vẫn phải có và job vẫn fail.
+This is an **illustrative logical status model**, not default Gradle output. When the coverage gate fails, artifacts must still be retained and the job must fail.
 
-## 19. Build artifacts: phục vụ debug và release
+## 19. Build Artifacts: For Debugging and Release
 
-### 19.1. Vì sao lưu JAR nếu pipeline fail?
+### 19.1. Why Save the JAR When a Pipeline Fails?
 
-Nếu JAR đã được tạo thành công trước khi một integration test fail, lưu nó có thể giúp:
+If a JAR was built before an integration test failed, keeping it helps:
 
-- Reproduce classpath/package content.
-- Kiểm manifest/main class/resources.
-- So checksums giữa CI runs.
-- Chẩn đoán class loading issues trên JDK khác.
-- Test lại binary trong controlled sandbox.
+- Reproduce classpath/packaging contents.
+- Inspect manifest/main class/resources.
+- Compare checksums across CI runs.
+- Diagnose class-loading issues on another JDK.
+- Re-test the binary in a controlled sandbox.
 
-**Không** deploy một artifact từ job FAILED như release đã qua QA; đây là **diagnostic artifact**, trừ khi release policy cho phép bước riêng.
+**Never** deploy an artifact from a FAILED job as a QA-approved release; it is a **diagnostic artifact**, unless release policy defines an explicit separate workflow.
 
-### 19.2. JAR không phải bao gồm cả dependencies
+### 19.2. A JAR Does Not Always Include Dependencies
 
-Java `jar` task bình thường tạo project artifact, thường không phải fat JAR chứa mọi runtime deps. Nếu failure do missing transitive dependency, lưu `build/libs/*.jar` thôi có thể chưa đủ; nên giữ Gradle dependency graph hoặc runtime resolution evidence theo policy.
+The normal Java `jar` task creates a project artifact, typically not a fat JAR containing all runtime dependencies. If a failure stems from a missing transitive dependency, keeping `build/libs/*.jar` alone may not suffice; retain the Gradle dependency graph or runtime resolution evidence per policy.
 
 ### 19.3. Checksums
 
@@ -1298,348 +1298,348 @@ Windows PowerShell:
 Get-FileHash .\build\libs\gradle-ci-evidence-1.0.0.jar -Algorithm SHA256
 ~~~
 
-SHA-256 giúp nhận biết bytes thay đổi, nhưng **không tự xác minh publisher identity/signature**. Đối với production release cần artifact signing/provenance và trusted registry workflow phù hợp.
+SHA-256 detects byte modifications, yet **does not verify publisher identity/signature**. Production releases require artifact signing/provenance and an appropriate trusted registry workflow.
 
-### 19.4. Manifest và GAV
+### 19.4. Manifest and GAV
 
-Lưu version, Git SHA và release coordinates trong metadata đáng tin, tránh phụ thuộc các artifact names có timestamp tùy ý. Khi build reproducibility được yêu cầu, pin Gradle Wrapper/JDK/dependencies và kiểm reproducible ZIP/JAR rules.
+Record version, Git SHA, and release coordinates in trusted metadata, avoiding arbitrary timestamped artifact filenames. When build reproducibility is required, pin Gradle Wrapper/JDK/dependencies and verify reproducible ZIP/JAR settings.
 
-## 20. Build Cache, CI artifacts và workspace cleanup
+## 20. Build Cache, CI Artifacts, and Workspace Cleanup
 
-### 20.1. Không dùng Build Cache làm report archive
+### 20.1. Do Not Use Build Cache as a Report Archive
 
-Gradle Build Cache lưu task outputs theo cache keys cho **hiệu năng**, không cung cấp UI lịch sử test failures theo CI run. Cache entries có thể bị evict, task input change, hoặc chỉ tồn tại trên một máy.
+Gradle Build Cache stores task outputs by cache key for **performance**, not a historical UI of CI test failures per run. Cache entries can be evicted, invalidated by task input changes, or exist only on a single machine.
 
-### 20.2. Không upload toàn bộ GRADLE_USER_HOME
+### 20.2. Never Upload All of `GRADLE_USER_HOME`
 
-`~/.gradle` chứa dependencies, daemon logs, Gradle distributions, caches và có thể chứa user properties/secrets. Upload nguyên thư mục vào CI artifacts là anti-pattern bảo mật và size. Nếu cần daemon logs vì Gradle crash, thu **đúng file/đúng PID**, scrub và giới hạn access.
+`~/.gradle` contains dependencies, daemon logs, Gradle distributions, caches, and possibly user properties/secrets. Uploading the entire directory as a CI artifact is a security and size anti-pattern. If daemon logs are needed for a Gradle crash, collect **the exact file/PID**, scrub it, and restrict access.
 
-### 20.3. Cleanup order quan trọng
+### 20.3. Cleanup Order Matters
 
-Thứ tự tốt:
+Good order:
 
 ~~~text
 checkout -> setup JDK/Gradle
          -> clean/build/test
-         -> finalizers tạo reports
+         -> finalizers generate reports
          -> upload JUnit/coverage/log/JAR
-         -> CI cleanup workspace
+         -> CI workspace cleanup
 ~~~
 
-Thứ tự sai:
+Bad order:
 
 ~~~text
 test fail -> rm -rf build -> upload artifacts
 ~~~
 
-Khi cleanup sớm, report bị mất dù upload step dùng always.
+With premature cleanup, reports are gone even if the upload step uses `always`.
 
-### 20.4. Lưu artifacts kể cả khi Test task SKIPPED?
+### 20.4. Retain Artifacts Even When the `Test` Task Is `SKIPPED`?
 
-Nếu không chạy tests do workflow selection, upload JUnit path có thể trống. Job cần phân biệt **test intentionally skipped** với **test should have run but no tests discovered**. CI quality gate có thể dùng `failOnNoDiscoveredTests` hoặc equivalent policy theo Gradle version/test task APIs và explicit check trên files/test counts.
+If tests are skipped due to workflow selection, the JUnit upload path may be empty. The job must distinguish **tests intentionally skipped** from **tests should have run yet none discovered**. CI quality gates can use `failOnNoDiscoveredTests` or an equivalent policy per Gradle version/test task APIs plus explicit checks on files/test counts.
 
-## 21. Lỗi thường gặp và cách xử lý
+## 21. Common Mistakes and How to Fix Them
 
-### Lỗi 1. Chỉ giữ stdout trên CI
+### Mistake 1. Keeping Only CI Stdout
 
-Job retention ngắn hoặc web console logs bị truncate.
+Short job retention or truncated web console logs.
 
-**Sửa:** lưu riêng `ci-output/gradle-test.log` cùng JUnit XML/HTML và coverage.
+**Fix:** save `ci-output/gradle-test.log` separately alongside JUnit XML/HTML and coverage.
 
-### Lỗi 2. Upload step bị skip sau test failure
+### Mistake 2. Upload Step Skipped After Test Failure
 
-Thiếu `if: always()` hoặc `artifacts.when: always`.
+Missing `if: always()` or `artifacts.when: always`.
 
-**Sửa:** dùng provider-specific cleanup/upload hook, không nuốt Gradle failure.
+**Fix:** use the provider's cleanup/upload hook without swallowing Gradle's failure.
 
-### Lỗi 3. Dùng || true hoặc ignoreFailures
+### Mistake 3. Using `|| true` or `ignoreFailures`
 
-CI xanh dù tests fail.
+CI shows green even when tests fail.
 
-**Sửa:** giữ exit code nonzero; upload độc lập với test success.
+**Fix:** preserve the non-zero exit code; keep upload independent of test success.
 
-### Lỗi 4. Dùng tee mà không có pipefail
+### Mistake 4. Using `tee` Without `pipefail`
 
-Shell trả exit code của tee thay vì Gradle.
+The shell returns `tee`'s exit code instead of Gradle's.
 
-**Sửa:** `set -o pipefail` hoặc capture `PIPESTATUS`/exit status đúng.
+**Fix:** `set -o pipefail` or capture `PIPESTATUS`/exit status explicitly.
 
-### Lỗi 5. Chỉ upload HTML
+### Mistake 5. Uploading Only HTML
 
-GitLab/Jenkins không có JUnit XML để parse.
+GitLab/Jenkins lack JUnit XML to parse.
 
-**Sửa:** upload `TEST-*.xml` và đăng ký CI test report integration.
+**Fix:** upload `TEST-*.xml` and register CI test report integration.
 
-### Lỗi 6. Chỉ upload XML
+### Mistake 6. Uploading Only XML
 
-Developer khó đọc stacktrace/coverage trực quan.
+Developers struggle to inspect stack traces/coverage visually.
 
-**Sửa:** giữ HTML và console logs khi cần.
+**Fix:** retain HTML and console logs as needed.
 
-### Lỗi 7. Upload JaCoCo .exec làm coverage_report
+### Mistake 7. Uploading JaCoCo `.exec` as `coverage_report`
 
-GitLab cần JaCoCo XML theo parser; `test.exec` là raw execution data.
+GitLab expects JaCoCo XML per parser; `test.exec` is raw execution data.
 
-**Sửa:** bật `jacocoTestReport.reports.xml` và trỏ XML path.
+**Fix:** enable `jacocoTestReport.reports.xml` and point to the XML path.
 
-### Lỗi 8. Nghĩ jacocoTestReport tự chạy sau test
+### Mistake 8. Assuming `jacocoTestReport` Automatically Runs After `test`
 
-Mặc định task report không tự phụ thuộc vào test.
+By default, the report task does not depend on `test`.
 
-**Sửa:** `test.finalizedBy(jacocoTestReport)` theo failure-retention workflow.
+**Fix:** `test.finalizedBy(jacocoTestReport)` for failure-retention workflows.
 
-### Lỗi 9. Chỉ dùng report.dependsOn(test) khi test fail
+### Mistake 9. Using Only `report.dependsOn(test)` When Tests Fail
 
-Downstream report có thể bị skip sau dependency failure.
+Downstream report tasks may be skipped after a dependency failure.
 
-**Sửa:** dùng finalizer nếu cần tạo report sau failing tests và giữ execution data.
+**Fix:** use a finalizer when reports must be generated after failing tests and execution data exists.
 
-### Lỗi 10. Coverage report chưa tồn tại vì compile fail
+### Mistake 10. Coverage Report Missing Due to Compile Failure
 
-JaCoCo không thể báo code chưa compile/test.
+JaCoCo cannot report on code that never compiled/tested.
 
-**Sửa:** giữ Gradle stacktrace và xác định lifecycle stage, không coi missing coverage là root bug.
+**Fix:** keep the Gradle stack trace and identify the failing lifecycle stage instead of blaming missing coverage.
 
-### Lỗi 11. Test logs chứa secrets
+### Mistake 11. Test Logs Contain Secrets
 
-JUnit XML/console/CI artifacts có tokens.
+JUnit XML/console/CI artifacts hold tokens.
 
-**Sửa:** không in secrets, cấu hình output capture hạn chế, redact và giới hạn quyền/TTL.
+**Fix:** never print secrets, restrict output capture, redact, and enforce strict permissions/TTL.
 
-### Lỗi 12. Upload cả ~/.gradle
+### Mistake 12. Uploading All of `~/.gradle`
 
-Rò user properties/caches và artifacts quá lớn.
+Leaks user properties/caches and inflates artifact size.
 
-**Sửa:** chỉ chọn evidence directories có giá trị.
+**Fix:** upload only valuable evidence directories.
 
-### Lỗi 13. Multi-project path chỉ ở root build
+### Mistake 13. Multi-Project Path Covers Only Root Build
 
-Bỏ sót `:api:test`.
+Misses `:api:test`.
 
-**Sửa:** upload từng module hoặc glob `**/build/test-results/*/TEST-*.xml` và reports tương ứng.
+**Fix:** list each module or glob `**/build/test-results/*/TEST-*.xml` and corresponding reports.
 
-### Lỗi 14. IntegrationTest results không được lưu
+### Mistake 14. `integrationTest` Results Not Retained
 
-Chỉ dùng `test` path.
+Only `test` path was included.
 
-**Sửa:** include `integrationTest` task paths và coverage execution data nếu relevant.
+**Fix:** include `integrationTest` task paths and coverage execution data if relevant.
 
-### Lỗi 15. CI green mà không chạy test nào
+### Mistake 15. CI Green Without Running Any Tests
 
-Test task NO-SOURCE/skipped hoặc discovery sai.
+`Test` task `NO-SOURCE`/`skipped` or broken discovery.
 
-**Sửa:** kiểm test counts, JUnit engine và test filters; đặt policy kiểm no-tests.
+**Fix:** verify test counts, JUnit engine, and test filters; enforce a no-tests check policy.
 
-### Lỗi 16. Upload artifact cùng tên từ nhiều matrix jobs
+### Mistake 16. Matrix Jobs Upload Under the Same Artifact Name
 
-Artifact conflict/overwrites bị cấm trong các uploader hiện đại.
+Artifact conflicts/overwrites are rejected by modern uploaders.
 
-**Sửa:** tên unique theo OS/JDK/job/run hoặc merge có kiểm soát.
+**Fix:** unique names per OS/JDK/job/run, or controlled merging.
 
-### Lỗi 17. File paths chứa environment-specific directory
+### Mistake 17. File Paths Use Environment-Specific Directories
 
-Artifact uploader không tìm thấy reports.
+The artifact uploader cannot find reports.
 
-**Sửa:** xem Gradle `layout.buildDirectory`, `Test.reports` custom paths, multi-project dirs; kiểm file tồn tại trước upload.
+**Fix:** check Gradle `layout.buildDirectory`, custom `Test.reports` paths, and multi-project dirs; verify files exist before uploading.
 
-### Lỗi 18. Cleanup xóa reports trước upload
+### Mistake 18. Cleanup Deletes Reports Before Upload
 
-**Sửa:** upload ở post/always trước cleanup.
+**Fix:** upload in `post`/`always` before cleanup.
 
-### Lỗi 19. Thấy coverage 80% nhưng không biết metric
+### Mistake 19. Seeing 80% Coverage Without Knowing the Metric
 
-CI tool có thể hiển thị instruction/line/branch khác nhau.
+CI tools may show instruction/line/branch differently.
 
-**Sửa:** ghi rõ type/denominator/scope và threshold policy.
+**Fix:** specify counter type/denominator/scope and threshold policy.
 
-### Lỗi 20. Coverage gate fail nhưng artifacts step không chạy
+### Mistake 20. Coverage Gate Fails Yet Artifact Step Does Not Run
 
-Upload step dùng default success condition.
+Upload step uses the default success condition.
 
-**Sửa:** bảo đảm luôn upload sau coverage verification thất bại.
+**Fix:** ensure uploads always run even after coverage verification failure.
 
-### Lỗi 21. Chỉ lưu JaCoCo HTML cho MR annotations
+### Mistake 21. Saving Only JaCoCo HTML for MR Annotations
 
-GitLab cần `coverage_report` XML.
+GitLab requires `coverage_report` XML.
 
-**Sửa:** bật XML và cấu hình reports coverage_format jacoco.
+**Fix:** enable XML and configure `reports` `coverage_format: jacoco`.
 
-### Lỗi 22. Dùng GitHub upload-artifact để mong Tests tab tự có
+### Mistake 22. Expecting GitHub `upload-artifact` to Populate the Tests Tab Automatically
 
-Upload raw XML không tự tạo CI test checks/annotations.
+Uploading raw XML does not create CI test checks/annotations by itself.
 
-**Sửa:** dùng reporter integration phù hợp với quyền, security policy.
+**Fix:** add an appropriate reporter integration compatible with permissions and security policy.
 
-### Lỗi 23. Dùng Jenkins allowEmptyResults=true rồi bỏ qua mọi report thiếu
+### Mistake 23. Using Jenkins `allowEmptyResults=true` and Ignoring All Missing Reports
 
-Có thể che lỗi test discovery.
+Can mask broken test discovery.
 
-**Sửa:** chỉ dùng để tránh secondary failures khi compile fail, kết hợp check test task execution/expected counts.
+**Fix:** use only to prevent secondary failures on compile failure, paired with checks on test execution/expected counts.
 
-### Lỗi 24. Coverage report từ test suite khác
+### Mistake 24. Coverage Reports from Other Test Suites
 
-Mặc định `jacocoTestReport` cho `test`, không tự merge `integrationTest`.
+`jacocoTestReport` defaults to `test` and does not auto-merge `integrationTest`.
 
-**Sửa:** cấu hình aggregation/executionData đúng suites.
+**Fix:** configure aggregation/`executionData` for the intended suites.
 
-### Lỗi 25. Runner mất nguồn điện/OOMKilled nhưng kỳ vọng luôn có files
+### Mistake 25. Runner Loses Power / OOMKilled Yet Expecting Files Always Present
 
-Artifacts chỉ được upload nếu runner còn sống và files đã flush.
+Artifacts upload only if the runner stays alive and files were flushed.
 
-**Sửa:** dựa thêm CI runner logs/event, OOM monitoring và external log shipping khi cần.
+**Fix:** also rely on CI runner logs/events, OOM monitoring, and external log shipping where needed.
 
-### Lỗi 26. Retention quá ngắn
+### Mistake 26. Retention Too Short
 
-Artifacts hết hạn trước khi bug được điều tra.
+Artifacts expire before the bug is investigated.
 
-**Sửa:** chọn TTL theo incident triage window và release compliance.
+**Fix:** choose TTL based on incident triage windows and release compliance.
 
-### Lỗi 27. Retention quá dài
+### Mistake 27. Retention Too Long
 
-Lưu PII/secrets/artifacts lớn không cần thiết.
+Retains PII/secrets/large artifacts unnecessarily.
 
-**Sửa:** data classification, access control, TTL, deletion policy.
+**Fix:** data classification, access control, TTL, and deletion policy.
 
-### Lỗi 28. Release JAR lấy từ failing job
+### Mistake 28. Taking a Release JAR from a Failing Job
 
-**Sửa:** phân biệt diagnostic artifact và promoted release artifact; chỉ publish theo policy các builds đã qua gates.
+**Fix:** distinguish diagnostic artifacts from promoted release artifacts; publish per policy only from builds passing all gates.
 
-## 22. Bài tập có đáp án
+## 22. Exercises with Answers
 
-### Bài 1. Test fail, upload step có chạy?
+### Exercise 1. Test Fails—Does the Upload Step Run?
 
-GitHub Actions không khai `if` cho upload step đặt sau test failed.
+GitHub Actions has no `if` condition on an upload step placed after a failed test step.
 
-**Đáp án:** Mặc định step có thể bị skip do implicit success condition. Dùng `if: always()` cho upload, không đổi test exit status.
+**Answer:** By default, the step is skipped due to the implicit success condition. Use `if: always()` on the upload without altering the test exit status.
 
-### Bài 2. GitLab upload cả khi fail?
+### Exercise 2. GitLab Upload Even on Failure?
 
-**Đáp án:**
+**Answer:**
 
 ~~~yaml
 artifacts:
   when: always
 ~~~
 
-Đồng thời khai paths/reports đúng.
+along with valid `paths`/`reports`.
 
-### Bài 3. File JUnit XML mặc định ở đâu?
+### Exercise 3. Where Are Default JUnit XML Files?
 
-**Đáp án:** `build/test-results/test/TEST-*.xml` trong single-module Java project mặc định.
+**Answer:** `build/test-results/test/TEST-*.xml` in a default single-module Java project.
 
-### Bài 4. File HTML test report?
+### Exercise 4. Where Is the HTML Test Report File?
 
-**Đáp án:** `build/reports/tests/test/index.html`.
+**Answer:** `build/reports/tests/test/index.html`.
 
-### Bài 5. File JaCoCo XML?
+### Exercise 5. Where Is the JaCoCo XML File?
 
-**Đáp án:** `build/reports/jacoco/test/jacocoTestReport.xml` khi `xml.required=true` cho `jacocoTestReport`.
+**Answer:** `build/reports/jacoco/test/jacocoTestReport.xml` when `xml.required=true` for `jacocoTestReport`.
 
-### Bài 6. JaCoCo exec có phải XML?
+### Exercise 6. Is JaCoCo `.exec` XML?
 
-**Đáp án:** Không. `build/jacoco/test.exec` là execution data binary.
+**Answer:** No. `build/jacoco/test.exec` is binary execution data.
 
-### Bài 7. Dùng tee mà pipeline xanh giả?
+### Exercise 7. Using `tee` Yet Pipeline Reports False Green?
 
-**Đáp án:** Nếu không `pipefail`, shell có thể trả code của `tee`. Bật pipefail/capture Gradle exit.
+**Answer:** Without `pipefail`, the shell may return `tee`'s exit code. Enable `pipefail` or capture Gradle's exit status explicitly.
 
-### Bài 8. Vì sao không dùng ignoreFailures=true?
+### Exercise 8. Why Not Use `ignoreFailures=true`?
 
-**Đáp án:** Nó có thể che test failures khỏi CI gate.
+**Answer:** It hides test failures from the CI gate.
 
-### Bài 9. finalize report khi test fails?
+### Exercise 9. Finalize Report When Tests Fail?
 
-**Đáp án:** `tasks.test { finalizedBy(tasks.jacocoTestReport) }`, report vẫn phụ thuộc execution data tồn tại.
+**Answer:** `tasks.test { finalizedBy(tasks.jacocoTestReport) }`, though the report still depends on execution data existing.
 
-### Bài 10. Test chưa compile?
+### Exercise 10. Tests Failed to Compile?
 
-**Đáp án:** JUnit XML có thể không tồn tại; giữ console log/stacktrace để chẩn đoán compile failure.
+**Answer:** JUnit XML may not exist; retain console logs/stack traces to diagnose the compilation failure.
 
-### Bài 11. Coverage gate 80% nhưng tests pass?
+### Exercise 11. 80% Coverage Gate Yet Tests Pass?
 
-**Đáp án:** CI vẫn fail nếu `jacocoTestCoverageVerification` violation; upload reports ở always hook.
+**Answer:** CI still fails on a `jacocoTestCoverageVerification` violation; upload reports in an `always` hook.
 
-### Bài 12. Multi-module test paths?
+### Exercise 12. Multi-Module Test Paths?
 
-**Đáp án:** Xem `api/build/test-results/test/...`, `service/build/test-results/test/...`; không chỉ root.
+**Answer:** Check `api/build/test-results/test/...`, `service/build/test-results/test/...`, not just the root.
 
-### Bài 13. Mở HTML để xem failure?
+### Exercise 13. Open HTML to Inspect Failure?
 
-**Đáp án:** `build/reports/tests/test/index.html` hoặc artifact tải về tương ứng.
+**Answer:** `build/reports/tests/test/index.html` or the corresponding downloaded artifact.
 
-### Bài 14. GitHub upload JUnit XML là đủ cho Tests tab?
+### Exercise 14. Is Uploading JUnit XML on GitHub Enough for a Tests Tab?
 
-**Đáp án:** Không. Upload chỉ giữ files; cần adapter/reporter integration để có checks/test annotations.
+**Answer:** No. Uploading only retains files; an adapter/reporter integration is needed for checks/test annotations.
 
-### Bài 15. Logs có secrets bị masked bởi CI UI thì artifact an toàn?
+### Exercise 15. If Logs with Secrets Are Masked by CI UI, Is the Artifact Safe?
 
-**Đáp án:** Không chắc. Raw XML/ZIP có thể vẫn giữ dữ liệu; sanitize trước upload và giới hạn quyền.
+**Answer:** Not necessarily. Raw XML/ZIP files can still contain the data; sanitize before uploading and restrict access.
 
-### Bài 16. Test mới chạy fail trên CI, local pass?
+### Exercise 16. A New Test Fails on CI Yet Passes Locally?
 
-**Đáp án:** Lưu Gradle/JDK versions, OS, commit, test output và CI environment info đã lọc; dùng test XML/log tái hiện.
+**Answer:** Retain Gradle/JDK versions, OS, commit, test outputs, and sanitized CI environment info; use the test XML/log to reproduce.
 
-### Bài 17. CI jar upload đủ làm release promotion?
+### Exercise 17. Is a CI JAR Upload Enough for Release Promotion?
 
-**Đáp án:** Không. Cần all required gates, immutable artifact registry/checksums/signing/provenance theo policy.
+**Answer:** No. All required gates, an immutable artifact registry/checksums/signing/provenance per policy are needed.
 
-### Bài 18. Project lab Java17 stdout từ javac/java?
+### Exercise 18. Lab Java 17 Stdout from `javac`/`java`?
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 TOTAL=110
 ~~~
 
-### Bài 19. Bật -PdemoFail=true?
+### Exercise 19. Enabling `-PdemoFail=true`?
 
-**Đáp án:** `optionalFailureForCiDiagnostics` cố ý fail expected7 actual5; CI phải red, JUnit XML/HTML và JaCoCo report vẫn có cơ hội được giữ.
+**Answer:** `optionalFailureForCiDiagnostics` intentionally fails (expected 7, actual 5); CI must stay red, while JUnit XML/HTML and JaCoCo reports are still retained.
 
-### Bài 20. CI runner bị OOMKilled?
+### Exercise 20. CI Runner OOMKilled?
 
-**Đáp án:** Upload always không bảo đảm, vì runner process có thể đã chết. Xem CI events/system logs và memory metrics.
+**Answer:** `always` upload is not guaranteed because the runner process died. Inspect CI events/system logs and memory metrics.
 
-## 23. Checklist cho PR và pipeline review
+## 23. Checklist for PR and Pipeline Review
 
-| Mục | Điều kiện đạt |
+| Item | Pass Condition |
 | --- | --- |
-| Java/Gradle | Wrapper và Java17 toolchain pin, build thực sự chạy tests |
-| JUnit XML | `TEST-*.xml` tồn tại khi tests đã executed |
-| HTML Test | `build/reports/tests/test/index.html` có thể đọc |
-| JaCoCo data | `build/jacoco/test.exec` được tạo khi instrumentation chạy |
-| JaCoCo XML/HTML | `jacocoTestReport` chạy, reports enabled |
-| Test failure | Gradle command có exit code !=0, CI job FAILED |
-| Coverage gate | Violation làm CI FAILED, report vẫn lưu |
-| Log capture | `--console=plain --stacktrace`, pipefail/exit preserved |
-| Always upload | GitHub `if: always()`/GitLab `when: always`/Jenkins `post.always` |
-| Artifact scope | Không upload secrets/cache dirs hoặc files quá lớn |
-| Multi-project | Paths đúng tất cả modules và custom Test suites |
-| CI parser | JUnit XML được đăng ký, JaCoCo XML đúng coverage adapter |
-| Missing files | Compile failure không bị che; zero-test được kiểm khi cần |
+| Java/Gradle | Wrapper and Java 17 toolchain pinned; build genuinely runs tests |
+| JUnit XML | `TEST-*.xml` exists once tests have executed |
+| HTML Test | `build/reports/tests/test/index.html` is readable |
+| JaCoCo data | `build/jacoco/test.exec` generated when instrumentation runs |
+| JaCoCo XML/HTML | `jacocoTestReport` runs, reports enabled |
+| Test failure | Gradle command exits `!= 0`, CI job `FAILED` |
+| Coverage gate | Violation marks CI `FAILED`, reports still retained |
+| Log capture | `--console=plain --stacktrace`, `pipefail`/exit status preserved |
+| Always upload | GitHub `if: always()` / GitLab `when: always` / Jenkins `post.always` |
+| Artifact scope | Never upload secrets/cache dirs or oversized files |
+| Multi-project | Paths cover all modules and custom `Test` suites |
+| CI parser | JUnit XML registered, JaCoCo XML wired to coverage adapter |
+| Missing files | Compile failures not masked; zero-test conditions checked when required |
 | Security | Redaction, least privilege, fork PR threat model |
-| Retention | TTL phù hợp support/compliance/cost |
-| Reproducibility | Commit, JDK, Gradle version, OS/build commands có manifest |
-| Release | Diagnostic JAR không tự được promote nếu failing job |
-| Triage | Developer biết mở Tests tab/HTML/coverage/log theo thứ tự |
+| Retention | TTL aligned with support/compliance/cost |
+| Reproducibility | Commit, JDK, Gradle version, OS/build commands captured in manifest |
+| Release | Diagnostic JAR never promoted from a failing job |
+| Triage | Developers know to inspect Tests tab/HTML/coverage/logs in order |
 
-**Kết luận:** CI/CD Gradle không chỉ cần chạy `test` rồi chuyển job sang đỏ/xanh. Cần **giữ lại bằng chứng đúng định dạng**: JUnit XML cho test parsers, HTML cho người đọc, JaCoCo XML/HTML/exec cho coverage, Gradle `--stacktrace` log cho lỗi build và JAR/metadata khi cần truy vết. `finalizedBy` giúp coverage report có cơ hội được tạo ngay cả khi test assertion fail, còn GitHub `if: always()`, GitLab `artifacts: when: always` và Jenkins `post { always { ... } }` giúp artifact upload không bị bỏ qua vì failure. Luôn **bảo toàn exit code** để CI không xanh giả, giới hạn artifact retention/permissions, và phân biệt rõ diagnostic outputs với release artifacts.
+**Conclusion:** Gradle CI/CD must not merely run `test` and flip a job red or green. It must **retain evidence in the right formats**: JUnit XML for test parsers, HTML for human readers, JaCoCo XML/HTML/exec for coverage, Gradle `--stacktrace` logs for build errors, and JAR/metadata for traceability. `finalizedBy` gives coverage reports a chance to generate even when test assertions fail, while GitHub `if: always()`, GitLab `artifacts: when: always`, and Jenkins `post { always { ... } }` ensure artifact uploads are not skipped on failure. Always **preserve exit codes** so CI never turns falsely green, scope artifact retention/permissions, and clearly separate diagnostic outputs from release artifacts.
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-- [Gradle — Testing in Java & JVM projects](https://docs.gradle.org/current/userguide/java_testing.html) — Test task, HTML/JUnit XML/binary results, test logging và JUnit 5.
-- [Gradle — JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html) — report tasks, finalizers, execution data, XML/HTML, coverage verification và aggregation.
-- [Gradle — Test DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html) — test reports, testLogging và fail behavior.
-- [Gradle — Test Report Aggregation Plugin](https://docs.gradle.org/current/userguide/test_report_aggregation_plugin.html) — multi-project TestReport aggregation.
+- [Gradle — Testing in Java & JVM projects](https://docs.gradle.org/current/userguide/java_testing.html) — `Test` task, HTML/JUnit XML/binary results, test logging, and JUnit 5.
+- [Gradle — JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html) — report tasks, finalizers, execution data, XML/HTML, coverage verification, and aggregation.
+- [Gradle — Test DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html) — test reports, `testLogging`, and failure behavior.
+- [Gradle — Test Report Aggregation Plugin](https://docs.gradle.org/current/userguide/test_report_aggregation_plugin.html) — multi-project `TestReport` aggregation.
 - [Gradle — JaCoCo Report Aggregation Plugin](https://docs.gradle.org/current/userguide/jacoco_report_aggregation_plugin.html) — coverage across Gradle subprojects.
-- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html) — `--stacktrace`, `--info`, `--console=plain` và exit codes.
-- [Gradle — GitHub Actions integration](https://docs.gradle.org/current/userguide/github-actions.html) — official setup-gradle action và caching.
+- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html) — `--stacktrace`, `--info`, `--console=plain`, and exit codes.
+- [Gradle — GitHub Actions integration](https://docs.gradle.org/current/userguide/github-actions.html) — official `setup-gradle` action and caching.
 - [GitHub Actions — upload-artifact](https://github.com/actions/upload-artifact) — `path`, `retention-days`, `if-no-files-found`, immutable artifact uploads.
-- [GitHub Actions — workflow status check functions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions) — `always()` và job/step conditions.
-- [GitHub Actions — setup-java](https://github.com/actions/setup-java) — Java17 setup và runner/toolcache behavior.
+- [GitHub Actions — workflow status check functions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions) — `always()` and job/step conditions.
+- [GitHub Actions — setup-java](https://github.com/actions/setup-java) — Java 17 setup and runner/toolcache behavior.
 - [GitLab CI — Unit test reports](https://docs.gitlab.com/ci/testing/unit_test_reports/) — `artifacts:reports:junit`, MR/Pipeline Tests tab.
 - [GitLab CI — JaCoCo coverage visualization](https://docs.gitlab.com/ci/testing/code_coverage/jacoco/) — `coverage_format: jacoco`, line-diff annotations, limitations.
-- [GitLab CI — Artifacts reports types](https://docs.gitlab.com/ci/yaml/artifacts_reports/) — `junit` và `coverage_report` semantics.
+- [GitLab CI — Artifacts reports types](https://docs.gitlab.com/ci/yaml/artifacts_reports/) — `junit` and `coverage_report` semantics.
 - [GitLab CI — Job artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/) — `when`, `expire_in`, storage/retention.
 - [Jenkins Pipeline — Pipeline Syntax](https://www.jenkins.io/doc/book/pipeline/syntax/) — Declarative `post { always { ... } }`.
-- [Jenkins — Recording tests and artifacts](https://www.jenkins.io/doc/pipeline/tour/tests-and-artifacts/) — `junit` và `archiveArtifacts` steps.
-- [Oracle Java SE 17 — javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html) — `--release 17`, Java compile.
+- [Jenkins — Recording tests and artifacts](https://www.jenkins.io/doc/pipeline/tour/tests-and-artifacts/) — `junit` and `archiveArtifacts` steps.
+- [Oracle Java SE 17 — javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html) — `--release 17`, Java compilation.

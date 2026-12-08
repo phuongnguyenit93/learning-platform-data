@@ -1,69 +1,69 @@
-# Co giãn theo lịch, theo ngưỡng và theo tải mục tiêu trên Alibaba Cloud
+# Scheduled, Threshold, and Target Tracking Scaling on Alibaba Cloud
 
-## 1. Mục tiêu và bài toán cần giải quyết
+## 1. Objectives and problem statement
 
-Trong chương **Co giãn và lựa chọn compute** của module **CLOUD_PROVIDERS_ALIBABA**, chúng ta đã có thể triển khai ứng dụng trên ECS, tổ chức mạng bằng VPC, gắn backend sau ALB/NLB, lưu đối tượng trong OSS và sử dụng các dịch vụ dữ liệu. Bài tiếp theo là **điều chỉnh số lượng tài nguyên compute theo nhu cầu thật**: không để thiếu năng lực vào giờ cao điểm nhưng cũng không trả tiền cho những máy chủ nhàn rỗi suốt ngày.
+In the **Compute Scaling and Selection** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, we can already deploy applications on ECS, organize networking with VPC, place backends behind ALB/NLB, store objects in OSS, and use data services. The next task is **adjusting compute capacity to match real demand**: avoiding resource shortages during peak hours while not paying for idle servers all day.
 
-Bài học tập trung vào ba phương pháp:
+This lesson focuses on three methods:
 
-1. **Co giãn theo lịch (scheduled scaling):** chủ động thay đổi số instance vào thời điểm đã biết.
-2. **Co giãn theo ngưỡng (threshold/event-triggered scaling):** thực hiện một quy tắc khi metric vượt hoặc xuống dưới ngưỡng.
-3. **Co giãn theo tải mục tiêu (target tracking):** tự điều chỉnh số instance để giữ một metric gần giá trị mục tiêu.
+1. **Scheduled scaling:** proactively changing the instance count at known times.
+2. **Threshold / event-triggered scaling:** executing a rule when a metric crosses above or below a threshold.
+3. **Target tracking scaling:** automatically adjusting the instance count to keep a metric near a target value.
 
-Trong Alibaba Cloud, dịch vụ **Auto Scaling** có thể điều chỉnh số lượng **ECS** hoặc **Elastic Container Instance (ECI)** trong các scaling group theo cấu hình. Bài sử dụng **ECS scaling group** làm ví dụ chính. Auto Scaling không tự thay đổi số **vCPU/RAM** của từng ECS đã có; điều đó thuộc bài toán chọn/thay đổi loại instance hoặc các công cụ khác.
+In Alibaba Cloud, the **Auto Scaling** service can adjust the number of **ECS** or **Elastic Container Instance (ECI)** instances in scaling groups per configuration. This lesson uses **ECS scaling groups** as the primary example. Auto Scaling does not change the **vCPU/RAM** of individual existing ECS instances; that belongs to instance type selection/modification or other tools.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích scaling group, instance configuration, scaling rule, scheduled task và event-triggered task.
-- Phân biệt **minimum**, **maximum**, **expected** và **actual** instance count.
-- Chọn chính sách theo lịch, ngưỡng hoặc tải mục tiêu cho từng mẫu traffic; biết khi nào nên phối hợp chúng.
-- Thiết kế metric CloudMonitor, cửa sổ quan sát, cooldown, instance warmup và xử lý scale-in an toàn.
-- Tính sơ bộ năng lực và chi phí theo lịch tải, hiểu vì sao scale-out không xảy ra tức thì.
-- Kiểm tra hiệu lực cấu hình với load balancer, VPC, RAM, health check và vòng đời ECS.
-- Thực hành triển khai sandbox, thử đợt tải và phân tích nguyên nhân khi không scale đúng kỳ vọng.
+- Explain scaling group, instance configuration, scaling rule, scheduled task, and event-triggered task.
+- Distinguish **minimum**, **maximum**, **expected**, and **actual** instance counts.
+- Choose scheduled, threshold, or target tracking policies for different traffic patterns; know when to combine them.
+- Design CloudMonitor metrics, evaluation windows, cooldown, instance warmup, and safe scale-in handling.
+- Estimate capacity and cost from load schedules, and understand why scale-out does not happen instantaneously.
+- Verify configuration validity across load balancer, VPC, RAM, health checks, and ECS lifecycles.
+- Practice sandbox deployment, controlled load testing, and root-cause analysis when scaling does not match expectations.
 
-**Phạm vi:** Bài giải thích điều khiển **số lượng instance**, không thay thế sizing vCPU/RAM, kiến trúc container autoscaling hoặc tối ưu database. Tên nút Console, quota, metric có sẵn và khả năng rule phụ thuộc loại scaling group, region và phiên bản dịch vụ; khi triển khai phải xác nhận trong tài liệu Alibaba Cloud hiện hành.
+**Scope:** This lesson explains controlling **instance count**, not vCPU/RAM sizing, container autoscaling architecture, or database tuning. Console button names, quotas, available metrics, and rule capabilities depend on scaling group type, region, and service version; verify against current Alibaba Cloud documentation before deployment.
 
-## 2. Scale-up và scale-out không phải một
+## 2. Scale-up and scale-out are not the same
 
-**Scale-up (vertical scaling)** tăng cấu hình một máy, ví dụ chuyển ECS 2 vCPU/8 GiB sang 4 vCPU/16 GiB. Tùy instance type và chính sách sản phẩm, thao tác này có thể yêu cầu dừng máy, thay type hoặc khởi tạo lại.
+**Scale-up (vertical scaling)** increases a single machine's specs, such as upgrading an ECS from 2 vCPU/8 GiB to 4 vCPU/16 GiB. Depending on instance type and product policies, this may require stopping the machine, changing type, or re-initializing.
 
-**Scale-out (horizontal scaling)** thêm replica, ví dụ từ hai ECS thành sáu ECS, thường qua **Auto Scaling** và load balancer. **Scale-in** là giảm replica khi tải giảm.
+**Scale-out (horizontal scaling)** adds replicas, such as scaling from two ECS to six ECS, usually via **Auto Scaling** and a load balancer. **Scale-in** removes replicas when load drops.
 
-| Góc nhìn | Scale-up | Scale-out |
+| Perspective | Scale-up | Scale-out |
 | --- | --- | --- |
-| Đơn vị điều chỉnh | Tài nguyên của một instance | Số lượng instance |
-| Ứng dụng thích hợp | Khó phân tán, license đặc biệt, một số workload stateful | Web/API stateless, worker, dịch vụ có khả năng chia tải |
-| Giới hạn | Trần size, downtime chuyển type | Quota, capacity theo AZ, thời gian boot, ứng dụng cần khả năng nhiều replica |
-| High availability | Một máy mạnh vẫn là điểm lỗi đơn lẻ | Có thể trải replica qua nhiều AZ |
-| Công cụ | Chọn instance type, orchestration theo loại tài nguyên | Scaling group, rule, scheduler và monitoring |
-| Nguy cơ | Thay type không tương thích, tăng chi phí mà không giải bottleneck | Session state, database connection spike, thay đổi topology và scale-in quá sớm |
+| Unit of adjustment | Resources of one instance | Number of instances |
+| Suitable applications | Hard to distribute, special licensing, some stateful workloads | Stateless web/API, workers, load-sharable services |
+| Limits | Size ceiling, type-change downtime | Quotas, per-AZ capacity, boot time, app must support multiple replicas |
+| High availability | One powerful machine remains a single point of failure | Replicas can span multiple AZs |
+| Tools | Instance type selection, resource-type orchestration | Scaling groups, rules, schedulers, and monitoring |
+| Risks | Incompatible type change, higher cost without fixing bottleneck | Session state, database connection spikes, topology shifts, premature scale-in |
 
-**Auto Scaling theo lịch/ngưỡng/target** thuộc nhóm **horizontal scaling**. Nếu mỗi ECS bị nghẽn do một tác vụ đơn luồng, thêm replica chỉ giúp khi tải có thể chia thành tác vụ/request độc lập. Nếu database đã chạm trần IOPS, thêm API replicas có thể còn làm database quá tải hơn.
+**Scheduled/threshold/target Auto Scaling** belongs to **horizontal scaling**. If each ECS is bottlenecked by a single-threaded task, adding replicas only helps if work can be split into independent tasks/requests. If the database is already at its IOPS ceiling, adding API replicas may overload the database further.
 
-## 3. Các thành phần của Alibaba Cloud Auto Scaling
+## 3. Components of Alibaba Cloud Auto Scaling
 
-Để một rule có tác dụng, cần nhiều hơn một biểu thức “CPU > 70%”.
+For a rule to work effectively, you need more than an expression like "CPU > 70%".
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Scaling group** | Tập instance cho cùng một loại công việc và các ràng buộc số lượng | Nhóm ECS chạy Spring Boot API |
-| **Instance configuration source** | Nguồn cấu hình khi tạo instance mới | Scaling configuration, launch template hoặc nguồn được hỗ trợ |
-| **Minimum instances** | Mức sàn nhóm phải duy trì | 2 |
-| **Maximum instances** | Mức trần, giới hạn mở rộng và chi phí/rủi ro | 12 |
-| **Expected instances** (nếu bật) | Số instance đích được nhóm duy trì, có thể bị cập nhật bởi các cơ chế scaling | 4 |
-| **Scaling rule** | Xác định cách thay số lượng hoặc mục tiêu metric | Add 2 ECS, step rule, CPU target 55% |
-| **Scheduled task** | Chạy hành động tại thời điểm/lịch lặp lại | 08:30 các ngày làm việc |
-| **Event-triggered task** | Theo dõi metric CloudMonitor và kích hoạt rule theo điều kiện | CPU cao liên tục ba kỳ đo |
-| **Scaling activity** | Bản ghi một lần thêm/bớt instance hoặc thay giới hạn | Thêm hai ECS lúc 09:05 |
-| **Health check / lifecycle** | Bảo đảm instance được thêm vào, rời nhóm và phục vụ traffic đúng quy trình | Backend healthy rồi mới nhận request |
-| **Load balancer / server group** | Phân phối request tới những backend đang phục vụ | ALB server group cho API |
+| **Scaling group** | Group of instances for the same workload and count constraints | ECS group running Spring Boot API |
+| **Instance configuration source** | Configuration source when creating new instances | Scaling configuration, launch template, or supported source |
+| **Minimum instances** | Floor the group must maintain | 2 |
+| **Maximum instances** | Ceiling limiting expansion and cost/risk | 12 |
+| **Expected instances** (if enabled) | Target instance count maintained by the group, updatable by scaling mechanisms | 4 |
+| **Scaling rule** | Defines how to change count or target metric | Add 2 ECS, step rule, CPU target 55% |
+| **Scheduled task** | Executes an action at a specific time/recurring schedule | 08:30 on weekdays |
+| **Event-triggered task** | Monitors CloudMonitor metrics and triggers rules on conditions | High CPU for three consecutive periods |
+| **Scaling activity** | Record of one add/remove instance event or limit change | Added two ECS at 09:05 |
+| **Health check / lifecycle** | Ensures instances join, leave, and serve traffic properly | Backend healthy before receiving requests |
+| **Load balancer / server group** | Distributes requests to serving backends | ALB server group for API |
 
-Theo tài liệu Alibaba Cloud, một scaling group và nguồn cấu hình instance là phần bắt buộc; các rule/task là cơ chế bổ sung để thực hiện tự động hóa theo nhu cầu. Với ECS, Auto Scaling có thể kết hợp với ALB/CLB hoặc các tích hợp được hỗ trợ; không tự giả định mọi loại load balancer hay backend đều cấu hình giống nhau.
+According to Alibaba Cloud documentation, a scaling group and an instance configuration source are mandatory; rules/tasks are additional mechanisms for automation as needed. For ECS, Auto Scaling integrates with ALB/CLB or supported integrations; do not assume all load balancer or backend types configure identically.
 
-### 3.1. Minimum, maximum, expected và actual
+### 3.1. Minimum, maximum, expected, and actual
 
-Giả sử:
+Suppose:
 
 ~~~text
 minimum = 2
@@ -72,207 +72,207 @@ expected = 4
 actual = 4
 ~~~
 
-Số instance kỳ vọng thỏa:
+The expected instance count satisfies:
 
 \[
 N_{\min} \leq N_{\text{expected}} \leq N_{\max}
 \]
 
-Nếu một rule muốn tăng lên 15 nhưng **maximum = 12**, scaling group không được vượt trần theo cách đó. Nếu target tracking muốn giảm về 1 nhưng **minimum = 2**, nhóm không được scale-in dưới 2.
+If a rule tries to scale to 15 while **maximum = 12**, the scaling group cannot exceed the ceiling that way. If target tracking wants to reduce to 1 while **minimum = 2**, the group cannot scale in below 2.
 
-**Actual** có thể tạm thời khác **expected** vì instance đang khởi tạo, health check, lifecycle hook, thiếu capacity, lỗi quota hoặc một scaling activity đang chạy. Không đánh giá lỗi chỉ từ việc hai số chưa khớp trong một khoảnh khắc.
+**Actual** can temporarily differ from **expected** due to instance provisioning, health checks, lifecycle hooks, insufficient capacity, quota errors, or an active scaling activity. Do not diagnose a failure solely from a momentary mismatch between the two numbers.
 
-**Tính năng expected instances là tùy chọn**: nếu group không bật tính năng này lúc tạo, một số thao tác cấu hình target count qua scheduled task không khả dụng. Khi thiết kế, phải xác nhận group đang dùng có expected count hay chỉ min/max và scaling rule.
+**Expected instances is optional**: if a group does not enable this feature at creation, certain target count operations via scheduled tasks are unavailable. When designing, confirm whether the group uses expected count or only min/max and scaling rules.
 
-### 3.2. Quy trình từ metric tới backend
+### 3.2. Workflow from metric to backend
 
 ~~~mermaid
 flowchart LR
-    Traffic["Người dùng / lượng việc"] --> LB["ALB hoặc hàng đợi"]
-    LB --> App["ECS đang phục vụ"]
+    Traffic["Users / workload"] --> LB["ALB or queue"]
+    LB --> App["Serving ECS"]
     App --> Metric["CloudMonitor / custom metrics"]
     Metric --> Policy{"Scheduled / threshold / target tracking"}
     Policy --> AS["Auto Scaling group"]
-    AS --> EC2["Tạo, thêm hoặc loại ECS"]
+    AS --> EC2["Create, add, or remove ECS"]
     EC2 --> Ready["Bootstrap + health check"]
     Ready --> LB
 ~~~
 
-Sơ đồ là luồng điều khiển logic; một **scheduled task** không cần chờ metric để kích hoạt, còn **target tracking** sử dụng metric. Với queue worker, load balancer có thể được thay bằng hàng đợi và quy trình consumer.
+The diagram shows logical control flow; a **scheduled task** does not wait for metrics to trigger, while **target tracking** consumes metrics. For queue workers, the load balancer may be replaced by a queue and consumer process.
 
-## 4. Trước khi bật autoscaling: ứng dụng phải sẵn sàng scale ngang
+## 4. Before enabling autoscaling: the application must be horizontally scalable
 
-Không có chính sách nào sửa được một ứng dụng được thiết kế chỉ chạy trên một máy.
+No policy can fix an application designed to run only on a single machine.
 
-### 4.1. Tách trạng thái khỏi ECS có thể bị loại
+### 4.1. Externalizing state from removable ECS instances
 
-Một ECS trong scaling group có thể được tạo hoặc thu hồi mà không giữ danh tính cố định. Vì vậy:
+An ECS in a scaling group can be created or reclaimed without preserving a fixed identity. Therefore:
 
-- **Session web** không nên chỉ nằm trong bộ nhớ của đúng một ECS nếu request có thể tới replica khác; dùng giải pháp session chung hoặc thiết kế stateless khi phù hợp.
-- **File upload** nên được đưa vào OSS hoặc hệ thống lưu trữ dùng chung được thiết kế, không đặt bản duy nhất trên local disk của một replica.
-- **Job dài** cần checkpoint, visibility timeout, lease hoặc cơ chế retry/idempotency; scale-in không được làm mất việc.
-- **Database migrations** phải được thực hiện bởi pipeline có kiểm soát, không để mọi ECS mới tự chạy migration cạnh tranh với nhau.
-- **Secrets/credentials** nên đi qua RAM role và cơ chế phân phối an toàn, không hard-code AccessKey trong image hoặc startup script.
-- **Log và telemetry** phải gửi tới hệ thống tập trung; khi ECS bị loại, log cục bộ có thể không còn.
+- **Web sessions** must not live solely in one ECS's memory if requests can hit another replica; use a shared session store or stateless design where appropriate.
+- **File uploads** should go to OSS or a designed shared storage system, not solely onto a replica's local disk.
+- **Long jobs** need checkpoints, visibility timeouts, leases, or retry/idempotency mechanisms; scale-in must not lose work.
+- **Database migrations** must run via a controlled pipeline, not by letting every new ECS run competing migrations.
+- **Secrets/credentials** should use RAM roles and secure distribution rather than hardcoding AccessKeys in images or startup scripts.
+- **Logs and telemetry** must ship to centralized systems; when an ECS is removed, local logs may be gone.
 
-### 4.2. Tạo một ECS mới phải tái lập được
+### 4.2. Creating a new ECS must be reproducible
 
-Instance configuration/launch template nên mô tả image đúng kiến trúc, instance type hoặc danh sách type phù hợp, VPC/vSwitch, Security Group, disk, tagging, bootstrap và các tham số cần thiết.
+The instance configuration/launch template should specify the right architecture image, instance type or candidate list, VPC/vSwitch, Security Group, disks, tagging, bootstrap, and required parameters.
 
-Một quy trình khởi tạo điển hình:
+A typical launch flow:
 
 ~~~mermaid
 flowchart TD
-    A["Auto Scaling cần thêm instance"] --> B["Chọn type/AZ/vSwitch còn capacity"]
-    B --> C["Tạo ECS từ image / template"]
-    C --> D["Khởi động app, agent, cấu hình an toàn"]
-    D --> E{"Readiness & health check đạt?"}
-    E -->|Có| F["Nhận traffic từ LB hoặc nhận job"]
-    E -->|Chưa| G["Không gửi traffic production; điều tra"]
-    F --> H["CloudMonitor có dữ liệu để đánh giá tải"]
+    A["Auto Scaling needs more instances"] --> B["Select type/AZ/vSwitch with capacity"]
+    B --> C["Create ECS from image / template"]
+    C --> D["Start app, agents, secure config"]
+    D --> E{"Readiness & health check pass?"}
+    E -->|Yes| F["Receive LB traffic or pick up jobs"]
+    E -->|Not yet| G["Do not route production traffic; investigate"]
+    F --> H["CloudMonitor gets data to evaluate load"]
 ~~~
 
-Thời gian tạo ECS, kéo container image, chạy Java startup, đăng ký load balancer và đạt health check có thể kéo dài vài phút. Nếu traffic tăng trong 30 giây nhưng cold start mất 8 phút, **threshold scaling đơn thuần có thể phản ứng quá muộn**. Cần chủ động dự phòng hoặc theo lịch.
+Provisioning an ECS, pulling container images, running Java startup, registering with the load balancer, and passing health checks can take several minutes. If traffic spikes in 30 seconds while cold start takes 8 minutes, **pure threshold scaling may react too late**. Proactive buffers or schedules are required.
 
-### 4.3. High availability và capacity
+### 4.3. High availability and capacity
 
-Nếu cần chịu lỗi một AZ, scaling group phải có vSwitch/zone và backend đủ điều kiện để tạo instance ở nhiều AZ khi sản phẩm hỗ trợ. Chỉ đặt **minimum = 2** không bảo đảm hai ECS nằm ở hai AZ khác nhau; cần xem cấu hình multi-zone distribution và kết quả thực tế.
+To survive a single-AZ failure, the scaling group must have vSwitches/zones and backends eligible to launch instances across multiple AZs where supported. Merely setting **minimum = 2** does not guarantee two ECS instances reside in different AZs; verify multi-zone distribution settings and actual placement.
 
-Nên chuẩn bị nhiều instance type tương thích trong launch template để giảm rủi ro hết hàng tại một AZ, nhưng không tự chọn loại CPU/architecture khác nếu image hoặc binary không tương thích.
+Prepare multiple compatible instance types in the launch template to reduce AZ stockout risk, but do not pick incompatible CPU/architectures for your image or binaries.
 
-## 5. Co giãn theo lịch: Scheduled Scaling
+## 5. Scheduled Scaling
 
-**Scheduled scaling** chạy một hành động vào thời điểm định trước, một lần hoặc lặp lại. Đây là cách phù hợp khi mô hình traffic **có thể dự báo theo đồng hồ hoặc lịch kinh doanh**.
+**Scheduled scaling** executes an action at a predefined time, once or recurring. It suits traffic patterns that are **predictable by clock or business calendar**.
 
-Ví dụ:
+Examples:
 
-- Sàn thương mại điện tử có cao điểm hàng ngày lúc 09:00–18:00.
-- Hệ thống báo cáo xử lý dữ liệu vào 01:00 mỗi ngày.
-- Buổi học trực tuyến có lịch cố định.
-- Marketing biết trước giờ bắt đầu chiến dịch.
-- Hệ thống kế toán tăng tải cuối tháng.
+- An e-commerce platform with daily peaks from 09:00–18:00.
+- A reporting system processing data at 01:00 daily.
+- Online classes on a fixed timetable.
+- Marketing campaigns with a known launch time.
+- Accounting systems facing month-end load spikes.
 
-### 5.1. Hai cách tác động theo lịch
+### 5.1. Two ways to act on a schedule
 
-Tài liệu Auto Scaling mô tả hai lựa chọn thường gặp:
+Auto Scaling documentation describes two common options:
 
-1. **Chạy một simple scaling rule đã có:** tại giờ hẹn, thêm/bớt N instance, thay đổi theo phần trăm hoặc điều chỉnh đến một lượng cố định theo rule.
-2. **Cấu hình số lượng instance của scaling group:** thay **minimum**, **maximum** và **expected** (nếu group bật expected count) theo thời điểm.
+1. **Run an existing simple scaling rule:** at the scheduled time, add/remove N instances, change by percentage, or adjust to a fixed count per the rule.
+2. **Configure the scaling group's instance counts:** update **minimum**, **maximum**, and **expected** (if expected count is enabled) on schedule.
 
-Scheduled task **không đồng nghĩa** được chọn bất kỳ rule nào: theo tài liệu hiện hành, lựa chọn *Run existing rule* trong scheduled task hỗ trợ **simple scaling rule**; các rule target tracking có cơ chế event-triggered riêng.
+Scheduled tasks **do not mean** you can select any rule type: per current documentation, the *Run existing rule* option in scheduled tasks supports **simple scaling rules**; target tracking rules have their own event-triggered mechanism.
 
-### 5.2. Lập lịch tăng trước lúc traffic đến
+### 5.2. Scheduling scale-up before traffic arrives
 
-Giả sử giờ cao điểm dự kiến bắt đầu lúc **09:00**, ECS mới cần 6–8 phút để khởi động và health check. Nếu lập lịch lúc 09:00, năng lực mới có thể chỉ sẵn sàng sau khi người dùng đã vào đông.
+Suppose peak hours begin at **09:00**, and a new ECS takes 6–8 minutes to boot and pass health checks. If scheduled for 09:00, new capacity may only become ready after users have already flooded in.
 
-Một cách chuẩn bị:
+A preparation schedule:
 
-| Giờ minh họa | Mức nền mong muốn | Hành động |
+| Illustrative time | Desired baseline | Action |
 | --- | ---: | --- |
-| 00:00–08:45 | 3 ECS | Duy trì năng lực ngoài cao điểm |
-| 08:45 | 8 ECS | Scheduled scale-out trước traffic |
-| 09:00–18:00 | Tối thiểu 8 ECS | Cho phép rule theo tải bổ sung nếu cần |
-| 18:30 | Trở về tối thiểu 3 ECS | Scheduled giảm mức nền, có thể scale-in dần |
-| Ngoài giờ | 3 ECS | Vẫn để rule theo tải ứng phó bất thường |
+| 00:00–08:45 | 3 ECS | Maintain off-peak capacity |
+| 08:45 | 8 ECS | Scheduled scale-out before traffic |
+| 09:00–18:00 | Minimum 8 ECS | Allow load-based rules to scale higher if needed |
+| 18:30 | Return to minimum 3 ECS | Scheduled baseline reduction, allowing gradual scale-in |
+| Off-hours | 3 ECS | Keep load-based rules active for anomalies |
 
-Lịch phải dựa vào **thời gian bootstrap đo được** và khoảng dự phòng, không chọn một offset cố định cho mọi ứng dụng.
+Schedules must be based on **measured bootstrap time** plus a safety buffer, rather than a fixed arbitrary offset for all applications.
 
-### 5.3. Bài toán múi giờ, ngày nghỉ và lịch lặp
+### 5.3. Timezones, holidays, and recurring schedules
 
-Khi thiết lập recurring scheduled task:
+When configuring recurring scheduled tasks:
 
-- Xác minh múi giờ được Console/API sử dụng; không tự hiểu giờ local là UTC hoặc ngược lại.
-- Kiểm tra cron syntax/giới hạn được Auto Scaling hỗ trợ; không bê nguyên một cron của Linux nếu định dạng khác.
-- Xác định ngày nghỉ, chiến dịch ngoại lệ và thời hạn kết thúc recurrence.
-- Kiểm tra có cần scheduled task **scale-in tương ứng** để giảm capacity sau giờ cao điểm.
-- Theo dõi task thất bại, retry và actual count thay vì chỉ nhìn lịch đã được tạo.
+- Verify the timezone used by Console/API; never assume local time is UTC or vice versa.
+- Check the cron syntax/limits supported by Auto Scaling; do not blindly copy Linux cron expressions if formats differ.
+- Account for holidays, exception campaigns, and recurrence end dates.
+- Verify whether a corresponding **scale-in scheduled task** is needed to release capacity after peak hours.
+- Monitor failed tasks, retries, and actual counts rather than just checking that the schedule was created.
 
-**Điểm mạnh:** có thể chủ động cấp capacity trước khi metric tăng.
+**Strength:** can proactively provision capacity before metrics climb.
 
-**Giới hạn:** lịch không tự biết chiến dịch bất thường, tăng traffic đột xuất hay sự cố hệ thống; nếu dự đoán sai, vẫn có thể thừa hoặc thiếu instance.
+**Limitation:** schedules have no awareness of unannounced campaigns, sudden traffic surges, or system incidents; inaccurate forecasts still result in over- or under-provisioning.
 
-## 6. Co giãn theo ngưỡng: Threshold / Event-triggered Scaling
+## 6. Threshold / Event-triggered Scaling
 
-Với tải khó dự báo, có thể dùng **CloudMonitor** theo dõi metric và tạo **event-triggered task** kích hoạt **scaling rule** khi điều kiện thỏa.
+For unpredictable load, use **CloudMonitor** to track metrics and create **event-triggered tasks** that invoke a **scaling rule** when conditions match.
 
-Ví dụ chính sách:
+Example policy:
 
 ~~~text
-Nếu CPU trung bình nhóm > 70% trong 3 khoảng đo liên tiếp:
-    Thêm 2 ECS (simple rule)
+If group average CPU > 70% for 3 consecutive intervals:
+    Add 2 ECS (simple rule)
 
-Nếu CPU trung bình nhóm < 30% trong 10 khoảng đo liên tiếp:
-    Giảm 1 ECS (simple rule)
+If group average CPU < 30% for 10 consecutive intervals:
+    Remove 1 ECS (simple rule)
 ~~~
 
-Đây là **mẫu logic để học**, không phải nội dung cấu hình có thể import nguyên xi. Hãy kiểm tra đơn vị metric, phương pháp thống kê, số lần liên tiếp, loại trigger, rule và quota được hỗ trợ tại Console.
+This is a **logical learning example**, not a literal importable config. Verify metric units, statistical methods, consecutive counts, trigger types, rules, and quotas in the Console.
 
-### 6.1. Thành phần của một trigger
+### 6.1. Components of a trigger
 
-| Tham số | Câu hỏi | Ví dụ minh họa |
+| Parameter | Question | Illustrative example |
 | --- | --- | --- |
-| Metric | Đo điều gì? | ECS Average CPU Utilization |
+| Metric | What is measured? | ECS Average CPU Utilization |
 | Statistical method | Average/Maximum/Minimum? | Average |
-| Reference period | Gộp metric theo cửa sổ nào? | 1 phút |
-| Comparator/threshold | Điều kiện kích hoạt? | CPU > 70% |
-| Triggered After | Cần bao nhiêu kỳ liên tục? | 3 kỳ |
-| Effective period | Rule hoạt động thời gian nào? | Mọi giờ |
-| Triggered rule | Khi điều kiện thỏa, phải làm gì? | Add 2 ECS |
-| Cooldown/warmup | Bao giờ đánh giá hành động tiếp theo? | Theo cấu hình rule/group |
+| Reference period | Over what window are metrics aggregated? | 1 minute |
+| Comparator/threshold | Trigger condition? | CPU > 70% |
+| Triggered After | How many consecutive periods? | 3 periods |
+| Effective period | When is the rule active? | All hours |
+| Triggered rule | What action executes when met? | Add 2 ECS |
+| Cooldown/warmup | When is the next action evaluated? | Per rule/group configuration |
 
-Nếu metric thu thập theo các khoảng trễ hoặc thiếu dữ liệu, một trigger có thể không kích hoạt đúng lúc. Cần xem dashboard CloudMonitor và **lịch sử sự kiện**, không giả định dữ liệu luôn tới tức thì.
+If metrics arrive with delays or missing data points, a trigger may not fire in time. Inspect CloudMonitor dashboards and **event history** rather than assuming metrics arrive instantaneously.
 
-### 6.2. Simple scaling và step scaling
+### 6.2. Simple scaling and step scaling
 
-**Simple scaling rule:** làm một hành động tương đối đơn giản, chẳng hạn:
+**Simple scaling rule:** performs one straightforward action, such as:
 
-- Thêm 2 instance.
-- Giảm 1 instance.
-- Tăng/giảm theo tỷ lệ.
-- Đặt về một số instance cụ thể.
+- Add 2 instances.
+- Remove 1 instance.
+- Increase/decrease by a percentage.
+- Set to a specific instance count.
 
-**Step scaling rule:** quy định các mức điều chỉnh khác nhau tùy độ lệch so với ngưỡng báo động, khi loại scaling group hỗ trợ.
+**Step scaling rule:** specifies different adjustment sizes depending on the magnitude of threshold breach, when supported by the scaling group type.
 
-Ví dụ **diễn giải ý định**:
+Example **expressing intent**:
 
-| Mức độ quá tải so với ngưỡng | Đề xuất step |
+| Overload magnitude above threshold | Proposed step |
 | --- | --- |
-| Nhỉnh hơn ngưỡng | +1 ECS |
-| Cao đáng kể | +3 ECS |
-| Rất cao | +5 ECS |
+| Slightly above threshold | +1 ECS |
+| Significantly high | +3 ECS |
+| Very high | +5 ECS |
 
-Phạm vi step, khoảng độ lệch và quy tắc tính số instance phải tuân theo cú pháp Auto Scaling hiện hành. Không mặc định Step Scaling cùng cách xử lý cho ECS và ECI: tài liệu hiện hành cho biết **ECS-type** hỗ trợ simple, step, target tracking và predictive; **ECI-type** chỉ hỗ trợ simple và target tracking trong tập rule đó.
+Step ranges, breach intervals, and instance calculation rules must follow current Auto Scaling syntax. Do not assume Step Scaling behaves identically for ECS and ECI: current documentation notes **ECS-type** supports simple, step, target tracking, and predictive; **ECI-type** only supports simple and target tracking within that rule set.
 
-### 6.3. Hysteresis để tránh nhấp nháy
+### 6.3. Hysteresis to prevent flapping
 
-Nếu scale-out ở CPU > 60% và scale-in ở CPU < 60%, metric dao động quanh 60% có thể làm nhóm liên tục tăng rồi giảm instance (**flapping**).
+If scale-out happens at CPU > 60% and scale-in at CPU < 60%, metrics hovering around 60% can cause the group to repeatedly add and remove instances (**flapping**).
 
-Tốt hơn là:
+Better practice:
 
-- **Scale-out nhanh hơn**, ví dụ vượt 70% đủ 3 kỳ.
-- **Scale-in thận trọng hơn**, ví dụ dưới 35% đủ 10–15 kỳ.
-- Dùng warmup/cooldown hợp lý.
-- Giới hạn tốc độ thay đổi và duy trì minimum để chịu lỗi.
+- **Scale out faster**, e.g., above 70% for 3 periods.
+- **Scale in conservatively**, e.g., below 35% for 10–15 periods.
+- Apply appropriate warmup/cooldown.
+- Limit rate of change and maintain a minimum for fault tolerance.
 
-Con số trên là **giá trị minh họa**, phải hiệu chỉnh theo thời gian bootstrap, tải thực tế và SLO.
+These figures are **illustrative values**; tune them to bootstrap times, actual traffic, and SLOs.
 
-### 6.4. Metric nào đáng dùng?
+### 6.4. Which metrics are worth using?
 
-CPU là điểm bắt đầu phổ biến khi mỗi request tạo chi phí CPU tương đối ổn định. Nhưng:
+CPU is a common starting point when each request consumes relatively steady CPU. However:
 
-- API chờ database có thể nghẽn với **CPU thấp**.
-- Worker chờ queue cần nhìn **backlog và tốc độ xử lý**.
-- HTTP server có thể quan tâm **QPS trên mỗi backend**, error rate và latency.
-- Ứng dụng memory-bound cần xem memory hoặc cache pressure; khả năng target tracking theo memory phụ thuộc metric agent/loại group và cấu hình giám sát.
-- Network-bound worker cần xem bandwidth/packet rate hoặc metric phù hợp do sản phẩm hỗ trợ.
+- Database-bound APIs can bottleneck while **CPU is low**.
+- Queue workers need to watch **backlog and processing rate**.
+- HTTP servers may track **QPS per backend**, error rates, and latency.
+- Memory-bound apps need memory or cache pressure; target tracking on memory depends on monitoring agents/group types and configuration.
+- Network-bound workers need bandwidth/packet rates or supported product metrics.
 
-Không dùng một metric chỉ vì nó dễ lấy. Metric phải có quan hệ với **khả năng xử lý bằng cách thêm replica**, nếu không autoscaling có thể tăng số máy vô ích.
+Never pick a metric simply because it is easy to collect. The metric must correlate with **processing capacity improved by adding replicas**, otherwise autoscaling will add machines pointlessly.
 
-## 7. Co giãn theo tải mục tiêu: Target Tracking
+## 7. Target Tracking Scaling
 
-**Target tracking scaling rule** nhận một metric CloudMonitor và một **target value**, rồi điều chỉnh số instance để giữ metric gần mục tiêu. Thay vì tự khai báo “CPU > 70% thì +2”, người vận hành khai báo “cố gắng duy trì CPU trung bình xấp xỉ 55%”.
+A **target tracking scaling rule** takes a CloudMonitor metric and a **target value**, then adjusts the instance count to keep the metric near the target. Instead of manually declaring "CPU > 70% -> +2", operators declare "try to maintain average CPU around 55%".
 
-Ví dụ:
+Example:
 
 ~~~text
 Scaling group:      api-prod
@@ -281,378 +281,378 @@ Target:             55%
 Minimum instances:  3
 Maximum instances:  16
 Scale-in:           enabled
-Instance warmup:    theo thời gian khởi tạo thực tế
+Instance warmup:    based on actual initialization time
 ~~~
 
-Auto Scaling xử lý cách thay số lượng và điều khiển các event-triggered task theo cơ chế target tracking. Theo tài liệu, tạo target tracking rule tự tạo **hai event-triggered task** tương ứng scale-out và scale-in; chúng được quản lý qua rule, không phải chỉnh tay như event-triggered task độc lập.
+Auto Scaling handles count adjustments and manages event-triggered tasks under target tracking. According to documentation, creating a target tracking rule automatically generates **two event-triggered tasks** for scale-out and scale-in; they are managed by the rule rather than manually edited as standalone event-triggered tasks.
 
-### 7.1. Cách suy luận số instance cần thiết
+### 7.1. Estimating the required instance count
 
-Nếu công việc chia đều giữa các instance và metric CPU tỷ lệ với lượng tải mỗi instance, có thể dùng **ước lượng toán học** để hiểu hướng điều khiển:
+If work is evenly distributed across instances and CPU scales proportionally with per-instance load, a **mathematical estimate** illustrates the control direction:
 
 \[
 N_{\text{estimated}} \approx \left\lceil N_{\text{current}}\times\frac{M_{\text{current}}}{M_{\text{target}}}\right\rceil
 \]
 
-Giả sử:
+Suppose:
 
-- Hiện có **6 ECS**.
-- CPU trung bình đo được **78%**.
-- Mục tiêu là **55%**.
+- Currently running **6 ECS**.
+- Measured average CPU is **78%**.
+- Target is **55%**.
 
 \[
 N_{\text{estimated}}\approx\left\lceil6\times\frac{78}{55}\right\rceil
 =\lceil8.51\rceil=9
 \]
 
-Nghĩa là về mặt trực giác có thể cần khoảng 9 instance để giảm tải trên mỗi instance. **Đây không phải thuật toán nội bộ chính xác của Alibaba Cloud**: kết quả thực tế còn phụ thuộc lịch sử metric, min/max, warmup, quy tắc làm tròn, trạng thái scaling activity, điều kiện hỗ trợ và khả năng chia đều tải.
+Intuitively, roughly 9 instances may be needed to lower per-instance load. **This is not Alibaba Cloud's exact internal algorithm**: actual results depend on metric history, min/max, warmup, rounding rules, scaling activity states, supported conditions, and load-balancing evenness.
 
-### 7.2. Metric phù hợp cho target tracking
+### 7.2. Suitable metrics for target tracking
 
-Một metric tốt thường:
+A good metric typically:
 
-1. **Phản ánh tải tổng thể** của nhóm.
-2. **Giảm khi bổ sung instance có ích**, với cùng tổng lượng việc, hoặc tăng tương ứng khi instance bị loại.
-3. Được thu thập đầy đủ và đều đặn.
-4. Không tăng chỉ vì đã thêm máy, nếu hành động đó không xử lý được nhu cầu.
-5. Có target diễn giải được thành năng lực và SLO.
+1. **Reflects overall load** of the group.
+2. **Decreases when adding useful instances** under constant total work, or rises proportionally when instances are removed.
+3. Is collected reliably and consistently.
+4. Does not increase solely because a machine was added if that action cannot serve the demand.
+5. Has a target translatable to capacity and SLOs.
 
-Tài liệu Alibaba Cloud mô tả các metric target tracking tùy nhóm, gồm **ECS Average CPU Utilization**, traffic nội bộ/public, **ALB QPS per Backend Server** và một số metric memory khi agent/cấu hình đáp ứng. Với ECI, tập metric và cách đo khác ECS. Có thể có **custom target tracking metric** qua Hybrid Cloud Monitoring khi bài toán nâng cao cần.
+Alibaba Cloud documentation describes target tracking metrics by group type, including **ECS Average CPU Utilization**, internal/public traffic, **ALB QPS per Backend Server**, and certain memory metrics when agents/configs meet requirements. For ECI, available metrics and measurement differ from ECS. **Custom target tracking metrics** via Hybrid Cloud Monitoring may be used for advanced cases.
 
-Ví dụ với hàng đợi:
+Queue example:
 
 \[
 BacklogPerInstance=\frac{QueueActiveMessages}{RunningInstanceCount}
 \]
 
-Nếu target backlog là **10 message/instance** và queue có **180 message** đang chờ, ước tính cần khoảng **18 worker** nếu throughput của mỗi worker đáp ứng. Tuy nhiên, metric tùy chỉnh phải được đăng ký và cấu hình theo khả năng sản phẩm; không giả định mọi queue đều xuất hiện sẵn trong danh sách metric Auto Scaling.
+If the target backlog is **10 messages/instance** and the queue holds **180 waiting messages**, roughly **18 workers** are needed if per-worker throughput holds. However, custom metrics must be registered and configured per product capabilities; do not assume every queue automatically appears in Auto Scaling's metric dropdown.
 
-### 7.3. Target tracking khác threshold như thế nào?
+### 7.3. How target tracking differs from threshold scaling
 
-| Khía cạnh | Threshold | Target tracking |
+| Aspect | Threshold | Target tracking |
 | --- | --- | --- |
-| Đầu vào | Ngưỡng cảnh báo và scaling rule | Metric và target value |
-| Người vận hành quyết định | Bao nhiêu instance thêm/bớt theo rule/step | Mức metric muốn duy trì |
-| Sự kiện điều khiển | Tự tạo event-triggered task, gắn rule | Auto Scaling quản lý các task liên quan |
-| Cần hysteresis tự thiết kế? | Thường có | Dịch vụ có cơ chế ổn định/warmup; vẫn cần tuning |
-| Phù hợp | Điều kiện cụ thể, kịch bản đặc biệt | Metric có quan hệ ổn định với capacity |
-| Rủi ro | Flapping, rule xung đột, điều chỉnh quá ít/quá nhiều | Metric không phù hợp hoặc target quá thấp gây scale vô ích |
+| Input | Alarm threshold and scaling rule | Metric and target value |
+| Operator decides | How many instances to add/remove per rule/step | Metric level to maintain |
+| Control events | Manually create event-triggered tasks and bind rules | Auto Scaling manages associated tasks |
+| Needs manual hysteresis? | Usually yes | Service has stabilization/warmup mechanisms; still needs tuning |
+| Best suited for | Specific conditions, special scenarios | Metrics with a stable relationship to capacity |
+| Risks | Flapping, conflicting rules, over- or under-adjustment | Wrong metric or overly low target causing wasteful scaling |
 
-Theo tài liệu, trong một scaling group chỉ được tạo **một target tracking rule cho mỗi metric type**. Không nên tìm cách chỉnh trực tiếp các event-triggered task mà nó tạo ra: các task này được quản lý theo vòng đời của target tracking rule.
+Per documentation, only **one target tracking rule per metric type** can be created in a scaling group. Do not attempt to edit the generated event-triggered tasks directly: those tasks are managed under the lifecycle of the target tracking rule.
 
-### 7.4. Scale-in thận trọng hơn scale-out
+### 7.4. More conservative scale-in than scale-out
 
-Target tracking thường phải đáp ứng tải tăng nhanh, nhưng scale-in quá nhanh có thể cắt capacity khi request đang xử lý. Dịch vụ có cơ chế đánh giá ổn định và **instance warmup**, song ứng dụng vẫn phải có khả năng draining, graceful shutdown, session persistence và hàng đợi retry.
+Target tracking generally needs to respond quickly to rising demand, whereas scaling in too fast can cut capacity while requests are still running. The service provides stabilization checks and **instance warmup**, yet the application still requires draining, graceful shutdown, session persistence, and queue retries.
 
-Có thể tắt scale-in trong một số target tracking configuration để chỉ sử dụng scale-out, còn việc giảm số máy được quản lý riêng. Đây là lựa chọn vận hành, nhưng nếu không có cơ chế giảm capacity thay thế, chi phí có thể tăng không kiểm soát.
+Some target tracking configurations allow disabling scale-in to use target tracking strictly for scale-out while managing reductions separately. That is an operational option, though without an alternative capacity reduction process, costs can grow unchecked.
 
-### 7.5. Target tracking không đảm bảo một con số chính xác từng phút
+### 7.5. Target tracking does not guarantee an exact number every minute
 
-Giá trị CPU có thể dao động quanh target vì request không chia đều, bộ nhớ/CPU theo từng loại instance khác nhau, metric trễ, warmup và giới hạn integer của số máy. Với nhóm rất nhỏ, loại đi một instance có thể thay đổi đáng kể tải trên mỗi instance nên hệ thống có thể giữ nguyên thay vì scale-in.
+CPU values can oscillate around the target due to uneven request routing, varying memory/CPU across instance types, metric lag, warmup, and integer instance counts. In very small groups, removing a single instance significantly shifts per-instance load, so the system may hold steady rather than scaling in.
 
-**Không có metric hoặc dữ liệu không đủ** cũng có thể làm target tracking không thực hiện scaling activity; cần giám sát dữ liệu đầu vào, không chỉ kiểm tra rule đã Enabled.
+**Missing metrics or insufficient data** can also prevent target tracking from executing scaling activities; monitor input metric streams rather than checking only that the rule is Enabled.
 
-## 8. So sánh ba phương pháp trong một bảng
+## 8. Comparing the three methods in one table
 
-| Tiêu chí | Scheduled | Threshold | Target tracking |
+| Criterion | Scheduled | Threshold | Target tracking |
 | --- | --- | --- | --- |
-| Trigger | Đồng hồ/lịch | Metric vượt ngưỡng | Metric lệch khỏi target |
-| Khả năng dự báo | Cần biết khung giờ | Không cần biết trước giờ | Không cần biết trước giờ |
-| Độ chủ động | Tăng trước đợt tải | Phản ứng sau khi metric vượt ngưỡng | Điều chỉnh liên tục theo target và cơ chế dịch vụ |
-| Cấu hình chính | Thời gian, simple rule hoặc min/max/expected | Metric, threshold, cửa sổ, rule | Metric, target, min/max, warmup |
-| Điểm mạnh | Đối phó cao điểm biết trước, dự toán dễ | Dễ giải thích, phù hợp điều kiện đặc thù | Giảm thao tác tự chọn số instance từng bước |
-| Điểm yếu | Sai dự báo, xử lý kém với traffic bất thường | Dễ dao động hoặc phản ứng chậm | Phụ thuộc metric tỷ lệ đúng với capacity |
-| Ví dụ | Mở thêm ECS trước 09:00 | CPU > 75% trong ba kỳ → +2 | Duy trì CPU khoảng 55% |
-| Phối hợp | Đặt năng lực nền | Bổ sung khi trigger đặc thù | Co giãn phía trên mức nền |
+| Trigger | Clock/schedule | Metric crosses threshold | Metric deviates from target |
+| Predictability | Requires knowing time windows | No advance time knowledge needed | No advance time knowledge needed |
+| Proactiveness | Adds capacity before load arrives | Reacts after metric breaches threshold | Continuously adjusts toward target per service mechanics |
+| Core configuration | Time, simple rule or min/max/expected | Metric, threshold, window, rule | Metric, target, min/max, warmup |
+| Strengths | Handles known peaks, easy cost budgeting | Easy to explain, fits custom conditions | Reduces manual step-size tuning |
+| Weaknesses | Wrong forecasts, poor with unexpected traffic | Prone to flapping or slow reaction | Relies on metric scaling linearly with capacity |
+| Example | Add ECS before 09:00 | CPU > 75% for 3 periods -> +2 | Keep CPU around 55% |
+| Combination | Sets baseline capacity | Supplements on special triggers | Scales elastically above baseline |
 
-**Không có lựa chọn “tốt nhất” cho mọi bài toán.** Một workload có cao điểm đều đặn và spike bất thường thường cần **scheduled base + dynamic scaling**, còn batch chạy đúng 01:00 có thể chỉ cần scheduled nếu thời gian xử lý ổn định.
+**No single choice is "best" for every problem.** Workloads with regular peaks and unexpected spikes often need **scheduled base + dynamic scaling**, whereas a 01:00 batch job with steady duration may need only scheduled scaling.
 
-## 9. Kết hợp scheduled với target tracking mà không xung đột
+## 9. Combining scheduled with target tracking without conflicts
 
-Đây là điểm rất quan trọng với **Expected Instances**.
+This is a critical consideration with **Expected Instances**.
 
-Giả sử nhóm có min=3, max=16, expected=3. Lúc 08:40, scheduled task chỉ đổi **expected=8**. Trong khoảng thay đổi expected chưa được áp dụng đầy đủ, target tracking có thể đánh giá CPU thấp và kích hoạt hành động scale-in hoặc cập nhật expected theo số máy hiện tại. Kết quả: lịch tăng trước peak có thể bị ghi đè.
+Suppose a group has min=3, max=16, expected=3. At 08:40, a scheduled task changes only **expected=8**. During the interval before expected=8 fully takes effect, target tracking might observe low CPU and trigger a scale-in or reset expected to the current machine count. As a result, the pre-peak schedule gets overridden.
 
-Tài liệu Alibaba Cloud nêu một cách phối hợp:
+Alibaba Cloud documentation recommends a coordinated pattern:
 
-> **Scheduled tasks quản lý mức nền; target tracking/event-triggered rules quản lý phần năng lực đàn hồi phía trên mức nền.**
+> **Scheduled tasks manage the baseline; target tracking/event-triggered rules manage elastic capacity above the baseline.**
 
-### 9.1. Thiết kế mức nền theo giờ
+### 9.1. Designing hourly baselines
 
-Ví dụ với group hỗ trợ expected count:
+Example for a group supporting expected count:
 
-| Thời điểm | Min | Expected | Max | Ý nghĩa |
+| Time | Min | Expected | Max | Meaning |
 | --- | ---: | ---: | ---: | --- |
-| Ngoài giờ | 3 | 3 | 16 | Giữ mức tối thiểu 3 ECS |
-| 08:40 | 8 | 8 | 16 | Tạo nền trước peak |
-| 09:00–18:00 | 8 | ≥8 theo tải | 16 | Target tracking có thể tăng trên 8 |
-| 18:30 | 3 | 3, rồi có thể được điều chỉnh theo tải | 16 | Hạ mức sàn, trả capacity khi không cần |
+| Off-hours | 3 | 3 | 16 | Keep minimum 3 ECS |
+| 08:40 | 8 | 8 | 16 | Establish baseline before peak |
+| 09:00–18:00 | 8 | >=8 based on load | 16 | Target tracking can scale above 8 |
+| 18:30 | 3 | 3, then load-adjusted | 16 | Lower floor, release capacity when unneeded |
 
-Hai scheduled task đặt **minimum và expected cùng nhau** (nếu group và method hỗ trợ), không chỉ thay expected. Khi min=8, target tracking không scale-in dưới 8 trong giờ cần capacity.
+The two scheduled tasks set **minimum and expected together** (where supported by group and method), rather than changing expected alone. With min=8, target tracking cannot scale in below 8 during hours requiring capacity.
 
-**Điểm cần lưu ý:** Khi hạ min và expected vào cuối giờ, nếu tải vẫn cao, target tracking có thể sớm tăng thêm máy; đây thường là hành vi bảo vệ ứng dụng, không phải task theo lịch thất bại. Nếu tải đã giảm, capacity sẽ được trả dần tùy rule và trạng thái phiên.
+**Note:** When lowering min and expected at the end of the day, if load remains high, target tracking may quickly add instances back; this is protective application behavior, not a failed scheduled task. Once load drops, capacity returns gradually depending on rules and session state.
 
-### 9.2. Quy tắc bất biến
+### 9.2. Invariant rule
 
 \[
 Minimum\ Instances\le Expected\ Instances\le Maximum\ Instances
 \]
 
-Nếu một scheduled task cập nhật min thành 10 khi expected=8, hoặc expected lên 20 khi max=16 mà không điều chỉnh các giới hạn đúng cách, task có thể thất bại. Không nên để hai quy trình tự động cùng sửa min/max/expected mà không thống nhất chủ sở hữu và mục tiêu.
+If a scheduled task updates min to 10 while expected=8, or expected to 20 while max=16 without adjusting bounds properly, the task may fail. Do not let two automated processes modify min/max/expected independently without a unified owner and objective.
 
-### 9.3. Cấu hình chỉ thay expected có gì nguy hiểm?
+### 9.3. Why is changing expected alone risky?
 
-Tài liệu hiện hành cảnh báo các event-triggered rule có thể ghi đè expected trong khoảng trễ sau scheduled change, đặc biệt khi rule target tracking liên tục kiểm tra trạng thái. Vì vậy nên dùng cách đặt **capacity floor** rõ ràng hoặc cơ chế phối hợp được khuyến nghị cho loại group.
+Current documentation warns that event-triggered rules can overwrite expected during the lag window after a scheduled change, especially as target tracking continuously evaluates state. Therefore, establish an explicit **capacity floor** or use the recommended coordination mechanism for the group type.
 
-Không xem scheduled và target tracking là hai bộ điều khiển độc lập hoàn toàn: chúng cùng ảnh hưởng một scaling group và phải chia sẻ giới hạn min/max cũng như kế hoạch capacity.
+Never treat scheduled tasks and target tracking as completely independent controllers: they act on the same scaling group and must share min/max limits and capacity plans.
 
-### 9.4. Khi nào kết hợp threshold với target tracking?
+### 9.4. When to combine threshold with target tracking?
 
-Có thể kết hợp khi metric riêng phục vụ một mục tiêu khác, ví dụ:
+They can be combined when separate metrics serve distinct objectives, such as:
 
-- Target tracking CPU giúp giữ mức utilization ổn định.
-- Event-triggered task riêng cho một chỉ số backlog quan trọng trong giờ chạy batch.
-- Scheduled task dự phòng năng lực theo lịch marketing.
+- CPU target tracking keeps compute utilization steady.
+- A separate event-triggered task monitors a critical backlog metric during batch windows.
+- A scheduled task reserves capacity for marketing calendars.
 
-Nhưng nếu các rule mâu thuẫn — một rule cố giảm số ECS, rule khác tăng ngay — hệ thống có thể dao động và gây phí. Thiết kế cần chọn **nguồn sự thật chính của capacity**, xác định min/max và ưu tiên xử lý nghiệp vụ bằng metric thích hợp.
+However, if rules conflict—one trying to reduce ECS while another adds immediately—the system can oscillate and waste money. Designate a **primary source of truth for capacity**, define min/max, and prioritize business handling with appropriate metrics.
 
-## 10. Cooldown, warmup và vòng đời instance
+## 10. Cooldown, warmup, and instance lifecycle
 
-### 10.1. Tại sao scaling activity không có tác dụng tức thì?
+### 10.1. Why do scaling activities not take effect instantly?
 
-Một đợt scale-out có thể trải qua:
+A scale-out goes through:
 
 ~~~text
-Alarm hoặc scheduled task
-  -> Auto Scaling đánh giá và bắt đầu activity
-  -> Chọn instance type/AZ/vSwitch
-  -> Tạo ECS, attach disk/network
-  -> Khởi động hệ điều hành, cloud-init hoặc bootstrap
-  -> Tải cấu hình, khởi động ứng dụng
-  -> Đăng ký backend và đạt health check
-  -> ECS thật sự nhận traffic, metric dần ổn định
+Alarm or scheduled task
+  -> Auto Scaling evaluates and starts activity
+  -> Select instance type/AZ/vSwitch
+  -> Create ECS, attach disk/network
+  -> Boot OS, cloud-init, or bootstrap
+  -> Load config, start application
+  -> Register backend and pass health check
+  -> ECS actually receives traffic, metrics gradually stabilize
 ~~~
 
-Nếu chỉ nhìn số ECS đã tạo, có thể nhầm rằng capacity đã sẵn sàng. Nên phân biệt **actual instance count**, **InService instances**, **healthy backend count** và **request capacity**.
+Looking only at created ECS count can mislead you into thinking capacity is ready. Distinguish **actual instance count**, **InService instances**, **healthy backend count**, and **effective request capacity**.
 
-### 10.2. Cooldown và warmup
+### 10.2. Cooldown and warmup
 
-**Cooldown** là khoảng kiểm soát để các scaling activity không kích hoạt dồn dập theo cách mất ổn định, tùy chính sách/rule. **Instance warmup** là khoảng thời gian một instance mới chưa nên ảnh hưởng toàn phần tới metric quyết định scale vì nó đang khởi động hoặc vừa nhận tải.
+**Cooldown** is a control period preventing scaling activities from firing repeatedly in an unstable manner, per policy/rule. **Instance warmup** is the window during which a new instance should not fully influence scale-decision metrics because it is still starting up or warming into load.
 
-Khái niệm khác nhau:
+Distinct concepts:
 
-| Cơ chế | Bảo vệ điều gì? | Sai lầm thường gặp |
+| Mechanism | What it protects | Common mistake |
 | --- | --- | --- |
-| Cooldown | Tránh hành động tăng/giảm liên tiếp quá nhanh | Đặt quá dài làm chậm phản ứng |
-| Warmup | Tránh coi metric của ECS mới chưa phục vụ tải là tín hiệu đủ capacity | Đặt quá ngắn gây over-scaling, quá dài gây chậm |
-| Health check | Bảo đảm backend có thể phục vụ | Chỉ kiểm tra TCP mở, ứng dụng thực tế chưa sẵn sàng |
-| Lifecycle hook | Cho phép thực hiện bước chuẩn bị/dọn dẹp trong vòng đời instance | Chờ hook quá lâu, thiếu xử lý timeout |
-| Connection draining | Giúp connection còn hoạt động được xử lý khi loại backend | Giảm instance ngay, làm rớt job/stream |
+| Cooldown | Prevents consecutive add/remove actions too quickly | Setting too long, slowing reaction |
+| Warmup | Prevents treating an unready new ECS's low metrics as full capacity | Too short causes over-scaling, too long slows reaction |
+| Health check | Ensures backend can serve traffic | Checking only TCP port open while app isn't ready |
+| Lifecycle hook | Allows setup/cleanup steps during instance lifecycle | Waiting too long in hook, missing timeout handling |
+| Connection draining | Lets active connections finish when removing a backend | Terminating instance immediately, dropping jobs/streams |
 
-**Không dùng cùng một con số** cho cooldown/warmup/health interval theo thói quen. Hãy đo bootstrap p95, thời gian ALB xác nhận backend healthy, thời gian job, session timeout và đặc điểm metric.
+**Do not reuse the same number** for cooldown/warmup/health interval out of habit. Measure p95 bootstrap time, ALB healthy confirmation time, job duration, session timeout, and metric behavior.
 
-### 10.3. Scale-in an toàn
+### 10.3. Safe scale-in
 
-Khi Auto Scaling muốn giảm ECS:
+When Auto Scaling wants to remove an ECS:
 
-1. Ngừng nhận request/job mới nếu ứng dụng hỗ trợ.
-2. Dùng load balancer deregistration/connection draining hoặc lifecycle hook được hỗ trợ.
-3. Chờ công việc đang chạy hoàn tất hoặc checkpoint.
-4. Bảo đảm dữ liệu, log và trạng thái phiên không bị mất.
-5. Chỉ sau đó kết thúc instance theo lifecycle được phê duyệt.
+1. Stop accepting new requests/jobs if the app supports it.
+2. Use supported load balancer deregistration/connection draining or lifecycle hooks.
+3. Wait for in-flight work to finish or checkpoint.
+4. Ensure data, logs, and session state are not lost.
+5. Only then terminate the instance per approved lifecycle.
 
-Cần kiểm tra **scale-in policy** chọn ECS nào bị loại, chế độ bảo vệ instance, cách xử lý instance thuộc hệ thống khác và các hooks cụ thể. Không đưa ECS chứa dữ liệu duy nhất hoặc dịch vụ không thể shutdown an toàn vào nhóm tự động xóa.
+Verify the **scale-in policy** choosing which ECS to remove, instance protection modes, handling of externally attached instances, and specific hooks. Never put an ECS holding unique data or an app incapable of safe shutdown into an auto-terminating group.
 
-## 11. Chọn metric đúng cho workload
+## 11. Selecting the right metric for each workload
 
-### 11.1. Spring Boot REST API sau ALB
+### 11.1. Spring Boot REST API behind ALB
 
-Nếu mỗi request tiêu tốn CPU tương đối ổn định, có thể bắt đầu với **ECS Average CPU Utilization target = 55–60%**. Nếu API là I/O-bound, cân nhắc **ALB QPS per Backend Server** (theo tính năng được hỗ trợ) hoặc metric tùy chỉnh gắn với queue/backpressure.
+If each request consumes relatively steady CPU, start with **ECS Average CPU Utilization target = 55–60%**. If the API is I/O-bound, consider **ALB QPS per Backend Server** (per supported features) or a custom metric tied to queue/backpressure.
 
-Đồng thời đo:
+Also measure:
 
 - p50/p95/p99 latency.
-- HTTP 5xx, timeout, số backend healthy.
-- CPU average và peak, RAM RSS/heap, GC pauses.
-- Database active connections, query latency và saturation.
-- Network/IOPS, số lượng ECS và chi phí.
+- HTTP 5xx, timeouts, healthy backend count.
+- Average and peak CPU, RSS/heap RAM, GC pauses.
+- Database active connections, query latency, and saturation.
+- Network/IOPS, ECS count, and cost.
 
-**CPU thấp + latency cao** có thể do database hoặc downstream API; thêm ECS thường không giúp, nên cần điều tra nguyên nhân trước.
+**Low CPU + high latency** often indicates database or downstream API stalls; adding ECS usually won't help, so investigate root causes first.
 
-### 11.2. Background worker xử lý queue
+### 11.2. Queue-processing background worker
 
-Metric queue length tổng có thể tăng ngay khi số worker tăng vì traffic nguồn cũng tăng; đây không nhất thiết phản ánh mức tải mỗi worker. Một metric có ý nghĩa là:
+Total queue length may keep rising even as workers scale up because incoming traffic also grows; total length does not necessarily reflect per-worker load. A meaningful metric is:
 
 \[
 BacklogPerWorker=\frac{ActiveMessages}{HealthyWorkers}
 \]
 
-Nhưng còn cần đo **message age**, processing time, error rate, retry và throughput/worker. Với job dài, scale-in cần bảo đảm checkpoint và visibility timeout phù hợp.
+Still measure **message age**, processing time, error rate, retries, and per-worker throughput. For long jobs, scale-in must ensure proper checkpoints and visibility timeouts.
 
-Có thể chọn threshold scaling theo queue depth hoặc **custom target tracking** nếu đã có metric tích hợp đáp ứng điều kiện và môi trường sử dụng hỗ trợ.
+You can use threshold scaling on queue depth or **custom target tracking** if integrated metrics meet requirements and are supported in your environment.
 
 ### 11.3. Event consumer / streaming
 
-Nếu mỗi consumer có hạn mức partition/shard, tăng instance vượt số partition có thể không tăng throughput. Trước khi đặt target thấp làm số worker tăng mãi, kiểm tra khả năng chia việc của hệ thống sự kiện, downstream rate limit và cấu trúc consumer group.
+If consumers are bounded by partition/shard counts, scaling instances beyond partition count may yield zero throughput gain. Before setting an aggressive low target that scales workers endlessly, inspect event partitioning, downstream rate limits, and consumer group structure.
 
-### 11.4. Database tự quản lý
+### 11.4. Self-managed databases
 
-Tăng số ECS chạy database thường không phải “thêm replica” đơn giản như web server; cần replication, leader/follower, consistency, backup và quyền truy cập dữ liệu. Với ApsaraDB RDS, việc mở rộng compute có thể là điều chỉnh dịch vụ database theo tính năng riêng, **không áp dụng máy móc scaling group ECS API cho RDS**.
+Scaling ECS instances running a database is not a simple "add replicas" operation like a web server; it involves replication, leader/follower roles, consistency, backups, and data permissions. For ApsaraDB RDS, compute scaling uses dedicated database service features—**never blindly apply ECS Auto Scaling API groups to RDS**.
 
-### 11.5. ECS và ECI/Kubernetes
+### 11.5. ECS vs. ECI/Kubernetes
 
-Auto Scaling có thể quản lý ECS hoặc ECI group theo sản phẩm, nhưng **Kubernetes Horizontal Pod Autoscaler (HPA)** thay số lượng Pod, trong khi cluster/node autoscaling có thể thay tài nguyên node. Chúng không phải cùng một điều khiển:
+Auto Scaling can manage ECS or ECI groups per product specs, while **Kubernetes Horizontal Pod Autoscaler (HPA)** scales Pod counts and cluster/node autoscalers adjust node capacity. They are not the same control loop:
 
-- HPA: replica ứng dụng ở cấp Pod.
-- ECS Auto Scaling: replica instance ECS trong group.
-- Cluster autoscaler/node scaling: năng lực node để đặt Pod.
-- ECI: instance container tùy cơ chế nhóm hoặc workload.
+- HPA: application replicas at the Pod level.
+- ECS Auto Scaling: ECS instance replicas in a group.
+- Cluster autoscaler/node scaling: node capacity to schedule Pods.
+- ECI: container instances depending on group or workload mechanisms.
 
-Phải tránh các bộ điều khiển tranh nhau cùng một nguồn capacity hoặc dùng metric có đơn vị không tương thích.
+Prevent controllers from fighting over the same capacity source or using incompatible metric units.
 
-## 12. Thiết kế min/max theo tải, quota và mức phục vụ
+## 12. Designing min/max for load, quotas, and service levels
 
-### 12.1. Tính số instance từ năng lực thử tải
+### 12.1. Calculating instance count from load testing
 
-Giả sử một ECS chạy API đạt **350 RPS** ổn định trong điều kiện vẫn đáp ứng p95 latency mục tiêu. Hệ thống dự báo peak **2.000 RPS**.
+Suppose one API ECS sustains **350 RPS** while still meeting target p95 latency. Forecast peak is **2,000 RPS**.
 
-Ước tính số instance:
+Estimated instance count:
 
 \[
 N_{\text{basic}}=\left\lceil\frac{2000}{350}\right\rceil=6
 \]
 
-Nếu cần dự phòng một instance lỗi mà vẫn chịu peak, cần thử khả năng **5 hoặc 6 instance còn lại** phục vụ tải, rồi đặt minimum/expected/max phù hợp. Công thức đơn giản không thay kiểm thử tải, vì nhiều instance cùng chia database/cache/network.
+If you need redundancy for one failed instance while handling peak, test whether the **remaining 5 or 6 instances** carry the load, then set minimum/expected/max accordingly. Simple formulas never replace load testing because multiple instances share databases, caches, and networks.
 
-Nếu muốn dư capacity để đáp ứng spike mới xuất hiện trước khi autoscaling bắt kịp, mức nền có thể cao hơn số máy tối thiểu trên giấy.
+If spare capacity is needed to absorb sudden spikes before autoscaling catches up, raise the baseline above the theoretical minimum.
 
-### 12.2. Minimum và yêu cầu HA
+### 12.2. Minimum and HA requirements
 
-Một ứng dụng cần RTO ngắn có thể đặt **minimum >= 2** và đa AZ. Nhưng để chịu một AZ lỗi, không chỉ quan tâm N mà còn phải xem cách phân bố backend, capacity còn ở AZ kia và khả năng failover.
+An application needing short RTO may set **minimum >= 2** across multiple AZs. Yet surviving an AZ failure requires checking backend distribution, remaining capacity in the surviving AZ, and failover behavior—not just N.
 
-### 12.3. Maximum và quota
+### 12.3. Maximum and quotas
 
-Maximum phải xét:
+Maximum must consider:
 
-- **Quota ECS**, quota IP trong vSwitch, ENI, cloud disk và các hạn mức khác.
-- Sức chứa instance type trong từng AZ; có thể cần danh sách type thay thế.
-- Giới hạn ALB/NLB/CLB server group/backend và năng lực downstream.
-- Ngân sách compute, traffic Internet, logging và database connections.
-- Nguy cơ metric lỗi làm scale-out quá mức.
+- **ECS quotas**, vSwitch IP quotas, ENIs, cloud disks, and related limits.
+- Instance type stock availability per AZ; an allowlist of fallback types may be needed.
+- ALB/NLB/CLB server group/backend limits and downstream capacity.
+- Budgets for compute, Internet traffic, logging, and database connections.
+- Risk of faulty metrics causing runaway scale-out.
 
-Một maximum = 50 trên Console **không có nghĩa chắc chắn sẽ tạo được 50 ECS**: capacity và quota thực tế có thể ngăn hoạt động scale-out.
+Setting maximum = 50 in Console **does not guarantee 50 ECS can actually be created**: real-world capacity and quotas can block scale-out.
 
-## 13. Ví dụ tổng hợp: nền theo lịch và CPU target tracking
+## 13. Integrated example: scheduled baseline plus CPU target tracking
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Một hệ thống bán hàng triển khai API Spring Boot sau ALB, ECS chạy ở nhiều AZ. Dự báo:
+A retail system deploys a Spring Boot API behind ALB with multi-AZ ECS instances. Forecast:
 
-- 00:00–08:40: tải thấp, đủ với **3 ECS**.
-- 09:00–18:00: mức tải nền cần **8 ECS**.
-- Đôi khi có flash sale bất ngờ làm CPU tăng.
-- SLO p95 latency dưới 200 ms, không chấp nhận downtime khi một ECS lỗi.
-- Boot, cấu hình và health check ECS mới mất khoảng **7 phút** theo số liệu sandbox.
+- 00:00–08:40: low load, **3 ECS** suffice.
+- 09:00–18:00: baseline load requires **8 ECS**.
+- Occasional unscheduled flash sales spike CPU.
+- SLO p95 latency under 200 ms, zero downtime tolerated on single-ECS failure.
+- Boot, configuration, and health check of a new ECS take ~**7 minutes** per sandbox metrics.
 
-**Thiết kế tham khảo:**
+**Reference design:**
 
-- Group: **min 3**, **max 16**, expected 3 khi ngoài giờ.
-- **08:40:** scheduled task đặt **min 8 và expected 8**.
-- **18:30:** scheduled task trả **min 3 và expected 3**.
-- Target tracking: **ECS Average CPU Utilization khoảng 55%**.
-- Backend: ALB server group có health check, deregistration/draining phù hợp.
-- Dashboard: số ECS InService, backend healthy, CPU, p95 latency, errors, RPS và cost.
+- Group: **min 3**, **max 16**, expected 3 off-hours.
+- **08:40:** scheduled task sets **min 8 and expected 8**.
+- **18:30:** scheduled task restores **min 3 and expected 3**.
+- Target tracking: **ECS Average CPU Utilization ~55%**.
+- Backend: ALB server group with health check and proper deregistration/draining.
+- Dashboard: InService ECS count, healthy backends, CPU, p95 latency, errors, RPS, and cost.
 
-Không nên đặt lịch tăng lúc 09:00 khi đã biết bootstrap cần 7 phút.
+Do not schedule the increase at 09:00 when bootstrap is known to take 7 minutes.
 
 ~~~mermaid
 flowchart TD
-    Schedule["Scheduled tasks: mức nền theo giờ"] --> AS["Auto Scaling group (3..16 ECS)"]
-    Cloud["CloudMonitor CPU trung bình"] --> TT["Target tracking 55%"]
+    Schedule["Scheduled tasks: hourly baseline"] --> AS["Auto Scaling group (3..16 ECS)"]
+    Cloud["CloudMonitor average CPU"] --> TT["Target tracking 55%"]
     TT --> AS
-    AS --> ECS["ECS trong các AZ"]
+    AS --> ECS["ECS across AZs"]
     ALB["ALB HTTPS"] --> ECS
     ECS --> RDS["ApsaraDB RDS"]
     ECS --> OSS["OSS"]
 ~~~
 
-### 13.2. Bảng diễn biến giả lập
+### 13.2. Simulated timeline table
 
-| Thời gian | Tải/metric minh họa | Minimum | Expected/actual dự kiến | Lý do |
+| Time | Illustrative load/metric | Minimum | Expected/actual projection | Reason |
 | --- | --- | ---: | --- | --- |
-| 08:00 | CPU thấp | 3 | 3 ECS | Ngoài giờ |
-| 08:40 | Chưa bắt đầu peak | 8 | Tăng dần tới 8 | Scheduled đặt nền |
-| 09:05 | CPU khoảng 48–55% | 8 | Khoảng 8 | Đã đón tải |
-| 12:10 | CPU khoảng 78% | 8 | Target tracking có thể tăng lên >8 | Spike trưa |
-| 13:00 | CPU giảm còn gần target | 8 | Có thể giữ hoặc giảm dần, không dưới 8 | Tránh scale-in sớm |
-| 18:30 | Tải giảm | 3 | Có thể giảm dần | Hạ nền và cho rule phản ứng |
-| 23:00 | CPU thấp | 3 | 3 ECS | Duy trì mức HA nền |
+| 08:00 | Low CPU | 3 | 3 ECS | Off-hours |
+| 08:40 | Peak not started yet | 8 | Ramping to 8 | Schedule sets baseline |
+| 09:05 | CPU ~48–55% | 8 | ~8 | Ready for load |
+| 12:10 | CPU ~78% | 8 | Target tracking may scale >8 | Noon spike |
+| 13:00 | CPU drops near target | 8 | Holds or scales down gradually, not below 8 | Prevents premature scale-in |
+| 18:30 | Load drops | 3 | May gradually scale in | Lower baseline and let rules react |
+| 23:00 | Low CPU | 3 | 3 ECS | Maintain HA baseline |
 
-Đây là **kịch bản dự kiến**, không phải bản log do Auto Scaling đã chạy. Con số instance cuối cùng do quy tắc thực tế, metric, warmup, quotas và trạng thái nhóm quyết định.
+This is an **illustrative projected scenario**, not a real Auto Scaling execution log. Final counts depend on actual rules, metrics, warmup, quotas, and group state.
 
-### 13.3. Nếu flash sale xảy ra trước lịch?
+### 13.3. What if a flash sale happens ahead of schedule?
 
-Scheduled task không biết sự kiện bất ngờ, nhưng target tracking vẫn có thể scale-out trên mức nền ngoài giờ. Nếu flash sale lớn đến quá nhanh, vẫn có khoảng chờ instance mới và có thể gặp lỗi hoặc chậm response. Khi đó cần thêm capacity buffer, caching/rate limiting, hàng đợi hoặc thông báo chiến dịch trước để thay lịch.
+Scheduled tasks do not know about surprise events, but target tracking can still scale out above the off-hours baseline. If a massive flash sale hits too abruptly, there will still be a wait window for new instances, risking errors or slow responses. Mitigate with extra capacity buffers, caching/rate limiting, queuing, or advance campaign notices to update schedules.
 
-### 13.4. Nếu không có enough metrics?
+### 13.4. What if metrics are insufficient?
 
-Target tracking cần metric CloudMonitor đầy đủ. Nếu agent lỗi, backend target không được đăng ký đúng hoặc metric chưa được xuất bản, không nên mong rule phản ứng như kế hoạch. Phải có cảnh báo về **missing metric data** hoặc bất thường ở capacity và SLO.
+Target tracking relies on complete CloudMonitor metrics. If agents fail, backend targets aren't registered properly, or metrics aren't published, rules cannot react as planned. Alert on **missing metric data** and anomalies in capacity and SLOs.
 
-## 14. Ước tính chi phí scheduled scaling
+## 14. Estimating scheduled scaling cost
 
-Giả sử có thể giữ **8 ECS** suốt 24 giờ nhưng muốn dùng lịch:
+Suppose you could keep **8 ECS** running 24 hours a day, vs. using schedules:
 
-- Ngoài giờ: **3 ECS trong 16 giờ**.
-- Giờ cao điểm: **8 ECS trong 8 giờ**.
+- Off-hours: **3 ECS for 16 hours**.
+- Peak hours: **8 ECS for 8 hours**.
 
-Số **instance-hours** theo kịch bản lịch:
+Scheduled **instance-hours**:
 
 \[
 3\times16+8\times8=112\ \text{instance-hours/day}
 \]
 
-Nếu giữ 8 ECS cả ngày:
+Keeping 8 ECS all day:
 
 \[
 8\times24=192\ \text{instance-hours/day}
 \]
 
-Mức giảm tương đối về **instance-hours**:
+Relative reduction in **instance-hours**:
 
 \[
 \frac{192-112}{192}\times100\%\approx41.7\%
 \]
 
-**Đây không phải lời hứa tiết kiệm 41,7% tổng hóa đơn**: target tracking có thể thêm máy trong spike, thời gian tạo/scale-in lệch lịch, ECS billing theo type/phương thức mua, disk, load balancer, Internet, logs và database vẫn phát sinh phí. Nếu dùng subscription đã trả trước, việc scale-in instance không nhất thiết giảm chi phí tương ứng.
+**This is not a promise of 41.7% savings on the total bill**: target tracking may add instances during spikes, provisioning/scale-in timing lags schedules, and ECS billing by type/purchase model, disks, load balancers, Internet egress, logs, and databases still incur costs. With prepaid subscriptions, scaling in instances does not automatically yield proportional savings.
 
-Một cách mô hình hóa tổng chi phí:
+A total cost model:
 
 \[
 Cost_{\text{total}}=Cost_{\text{compute}}+Cost_{\text{storage}}+Cost_{\text{network}}+Cost_{\text{LB}}+Cost_{\text{monitoring}}+\ldots
 \]
 
-Với compute tính theo thời gian chạy, có thể lấy tổng instance-hours nhân đơn giá hiệu lực của từng loại ECS. Cần kiểm tra **Billing/Cost Management** và giá theo tài khoản, region, discount, EIP, disk và quota trước khi triển khai.
+For time-billed compute, multiply total instance-hours by the effective unit price of each ECS type. Check **Billing/Cost Management** and account/region pricing, discounts, EIPs, disks, and quotas before deployment.
 
-Theo tài liệu Alibaba Cloud, bản thân dịch vụ **Auto Scaling** không thu phí riêng; tổ chức trả phí cho các tài nguyên được nó tạo/quản lý và các dịch vụ đi kèm. Điều này **không có nghĩa autoscaling mặc định rẻ**: một rule sai có thể khiến ECS được tạo không cần thiết.
+Per Alibaba Cloud documentation, the **Auto Scaling** service itself carries no separate fee; organizations pay for the resources it provisions/manages and companion services. This **does not mean autoscaling is cheap by default**: a misconfigured rule can spin up unnecessary ECS instances.
 
-## 15. Hướng dẫn thực hành trên môi trường sandbox
+## 15. Sandbox hands-on guide
 
-**Điều kiện:** Người học có tài khoản được cấp quyền, VPC/vSwitch, mẫu ECS phù hợp, một ứng dụng test có health endpoint và ngân sách được phê duyệt. Nếu không có sandbox, hãy hoàn thành bằng cấu hình thiết kế/diễn biến giả lập; không chỉnh nhóm production khi chưa có quy trình thay đổi.
+**Prerequisites:** Learners have an authorized account, VPC/vSwitch, suitable ECS templates, a test app with a health endpoint, and an approved budget. Without a sandbox, complete the design configuration/simulated timeline; never modify production groups without change control.
 
-### 15.1. Bước 1 — Chuẩn bị ứng dụng có thể tạo replica
+### 15.1. Step 1 — Prepare a replicable application
 
-- Tạo một image hoặc launch template có thể tự khởi động service.
-- Sử dụng RAM role/credentials theo chuẩn tổ chức, không đưa secret vào script plain text.
-- Đưa log ra hệ thống tập trung; lưu state cần thiết ngoài ECS.
-- Tạo endpoint readiness như **/health/ready**.
-- Bảo đảm Security Group/VPC cho phép ALB tới backend và ECS tới các dependency cần thiết.
+- Build an image or launch template capable of auto-starting the service.
+- Use organizational RAM roles/credentials; never put plaintext secrets in scripts.
+- Ship logs centrally; store essential state outside ECS.
+- Expose a readiness endpoint such as **/health/ready**.
+- Ensure Security Groups/VPC permit ALB-to-backend traffic and ECS-to-dependency traffic.
 
-### 15.2. Bước 2 — Tạo ECS scaling group
+### 15.2. Step 2 — Create an ECS scaling group
 
-Ví dụ thông số học tập:
+Learning parameters example:
 
 ~~~yaml
-# ĐÂY LÀ TÀI LIỆU THIẾT KẾ, KHÔNG PHẢI YAML IMPORT VÀO ALIBABA CLOUD.
+# THIS IS A DESIGN DOCUMENT, NOT YAML IMPORTABLE INTO ALIBABA CLOUD.
 scaling_group:
   name: api-sandbox
   type: ECS
@@ -666,201 +666,201 @@ scaling_group:
   health_check: /health/ready
 ~~~
 
-**Expected instances** chỉ dùng nếu đã bật tính năng tương ứng. Các tên field giả định ở trên giúp người học thảo luận, **không phải** tham số API chính thức.
+**Expected instances** applies only if that feature is enabled. The placeholder field names above aid discussion and are **not** official API parameters.
 
-### 15.3. Bước 3 — Tạo scheduled tasks
+### 15.3. Step 3 — Create scheduled tasks
 
-Tạo hai lịch thử nghiệm, thời điểm cách nhau đủ để bạn quan sát hoạt động:
+Create two test schedules spaced far enough apart to observe behavior:
 
-1. **Scale-out:** vào thời gian T1, đặt minimum và expected lên 4 ECS.
-2. **Scale-in:** vào T2, đặt minimum và expected về 2 ECS.
+1. **Scale-out:** at time T1, set minimum and expected to 4 ECS.
+2. **Scale-in:** at T2, set minimum and expected back to 2 ECS.
 
-Xác minh mỗi task được lưu đúng timezone và recurrence. Nếu dùng chế độ “Run existing rule”, nhớ rằng scheduled task gắn **simple scaling rule** theo khả năng hiện hành; không gắn trực tiếp target tracking như một simple rule.
+Verify each task saves the right timezone and recurrence. If using "Run existing rule", remember scheduled tasks bind to **simple scaling rules** per current capabilities; do not attach target tracking directly like a simple rule.
 
-### 15.4. Bước 4 — Tạo threshold rules
+### 15.4. Step 4 — Create threshold rules
 
-Dùng CloudMonitor event-triggered task:
+Use CloudMonitor event-triggered tasks:
 
-- CPU vượt 70% trong vài kỳ liên tiếp → simple rule thêm 1–2 ECS.
-- CPU thấp liên tục trong khoảng dài hơn → simple rule giảm 1 ECS.
+- CPU > 70% for several consecutive periods -> simple rule adds 1–2 ECS.
+- CPU persistently low for a longer window -> simple rule removes 1 ECS.
 
-Chỉ dùng chúng trong bài thực hành so sánh riêng hoặc tắt khi chuyển sang target tracking để tránh hai bộ điều khiển cùng tác động lên CPU mà không có thiết kế phối hợp. Xác minh trigger period, điều kiện event, rule và cooldown.
+Use these only in separate comparison labs, or disable them when switching to target tracking so two controllers do not fight over CPU without coordination. Verify trigger period, event condition, rule, and cooldown.
 
-### 15.5. Bước 5 — Tạo target tracking rule
+### 15.5. Step 5 — Create a target tracking rule
 
-Dùng target **ECS Average CPU Utilization = 55%** hoặc metric tương thích được Console cho phép. Cấu hình warmup theo thời gian boot thực tế, min/max hợp lý, kiểm tra scale-in enabled/disabled theo ý định.
+Set target **ECS Average CPU Utilization = 55%** or another Console-supported compatible metric. Configure warmup to real boot time, reasonable min/max, and verify scale-in enabled/disabled as intended.
 
-Khi tạo, xác minh các event-triggered task được hệ thống sinh ra và gắn với rule. Không sửa các task do target tracking quản lý như task độc lập.
+Upon creation, verify the system-generated event-triggered tasks bound to the rule. Do not edit target-tracking-managed tasks as standalone tasks.
 
-### 15.6. Bước 6 — Tạo tải thử có kiểm soát
+### 15.6. Step 6 — Run controlled load tests
 
-Chỉ gửi lưu lượng vào **endpoint sandbox**. Dùng công cụ kiểm thử được tổ chức cho phép (JMeter, k6 hoặc công cụ tương đương) và tăng tải từng nấc, không tạo request phá hoại hoặc flood vào production.
+Send traffic strictly to the **sandbox endpoint**. Use organization-approved load tools (JMeter, k6, or equivalent) and ramp gradually; never generate destructive requests or flood production.
 
-Ghi:
+Record:
 
-| Thời điểm | RPS test | Avg CPU | ECS InService | Healthy backends | p95 latency | Scaling activity |
+| Timestamp | Test RPS | Avg CPU | ECS InService | Healthy backends | p95 latency | Scaling activity |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| T0 | Baseline | ... | ... | ... | ... | Không |
-| T1 | Tăng tải nhẹ | ... | ... | ... | ... | Theo metric |
-| T2 | Tăng tải cao | ... | ... | ... | ... | Scale-out nếu đủ điều kiện |
-| T3 | Sau warmup | ... | ... | ... | ... | Ổn định |
-| T4 | Giảm tải | ... | ... | ... | ... | Scale-in nếu đủ điều kiện |
+| T0 | Baseline | ... | ... | ... | ... | None |
+| T1 | Light ramp | ... | ... | ... | ... | Per metric |
+| T2 | High ramp | ... | ... | ... | ... | Scale-out if eligible |
+| T3 | Post-warmup | ... | ... | ... | ... | Stable |
+| T4 | Load drop | ... | ... | ... | ... | Scale-in if eligible |
 
-Chỉ nhập các giá trị thực đo được; không kết luận rule chính xác từ vài số minh họa.
+Record only actually measured values; do not validate rule accuracy from a few illustrative numbers.
 
-### 15.7. Bước 7 — Kiểm tra negative và failure cases
+### 15.7. Step 7 — Test negative and failure cases
 
-- Khi CPU chỉ vừa nhỉnh hơn threshold trong một kỳ ngắn, rule có scale không? Vì sao?
-- Khi đạt maximum, có scale-out vượt trần không?
-- Khi min theo lịch là 4, target tracking có cố giảm xuống 2 không?
-- Khi một ECS mới khởi động chưa đạt readiness, nó có nhận traffic production không?
-- Khi tắt một ECS test, hệ thống có phát hiện lỗi và bảo đảm mức tối thiểu không?
-- Khi metric mất dữ liệu, có cảnh báo và hành vi bảo vệ hệ thống thế nào?
-- Khi scale-in, công việc đang chạy và phiên HTTP được bảo toàn thế nào?
+- When CPU barely exceeds the threshold for one short period, does the rule scale? Why?
+- At maximum capacity, does scale-out breach the ceiling?
+- When scheduled min is 4, does target tracking try to shrink to 2?
+- While a new ECS is booting and not yet ready, does it receive production traffic?
+- When stopping a test ECS, does the system detect failure and preserve minimum count?
+- When metric data goes missing, what alerts fire and how does the system protect itself?
+- During scale-in, how are in-flight jobs and HTTP sessions preserved?
 
-Kết thúc bài, trả lại tài nguyên test về trạng thái được phê duyệt và xóa instance/nhóm không cần thiết để tránh phí kéo dài.
+After finishing, revert test resources to approved states and delete unneeded instances/groups to avoid lingering charges.
 
-## 16. Kiểm tra kết quả: scaling đúng không chỉ là tạo đủ số ECS
+## 16. Verifying results: proper scaling is more than launching enough ECS
 
-Một thí nghiệm đạt yêu cầu khi kiểm tra được:
+An experiment passes when you verify:
 
-1. **Control plane:** task/rule đúng trạng thái, scaling activity ghi nhận kết quả, không có thông báo lỗi quota/capacity.
-2. **Instance lifecycle:** ECS được tạo và InService, bootstrapping ổn, cloud-init/ứng dụng không lỗi.
-3. **Data plane:** backend healthy và thật sự nhận request/job.
-4. **SLO:** throughput, p95/p99 latency và error rate không vượt ngưỡng.
-5. **Cơ chế phản hồi:** CPU/QPS/queue metric thay đổi đúng hướng khi thêm/bớt instance.
-6. **Bảo mật:** ECS mới nhận đúng SG/RAM role; không mở public port hoặc lưu secret trong image.
-7. **Chi phí:** instance-hours, EIP/disk/LB và các phí liên quan nằm trong budget.
-8. **Khả năng rollback:** có thể tắt các task/rule và đưa min/expected về cấu hình an toàn.
+1. **Control plane:** tasks/rules are in the right state, scaling activities log outcomes, zero quota/capacity errors.
+2. **Instance lifecycle:** ECS instances are created and InService, bootstrapping is clean, cloud-init/app show no errors.
+3. **Data plane:** backends are healthy and actively serving requests/jobs.
+4. **SLOs:** throughput, p95/p99 latency, and error rates stay within bounds.
+5. **Feedback loop:** CPU/QPS/queue metrics move in the right direction as instances are added/removed.
+6. **Security:** new ECS inherit proper SGs/RAM roles; no public ports opened or secrets stored in images.
+7. **Cost:** instance-hours, EIP/disk/LB, and related fees stay within budget.
+8. **Rollback:** tasks/rules can be disabled and min/expected reverted safely.
 
-### 16.1. Ví dụ đánh giá hiệu quả
+### 16.1. Effectiveness evaluation example
 
-Giả sử sau scale từ 4 lên 6 ECS, CPU trung bình giảm từ 75% còn 50% nhưng p95 latency tăng từ 180 ms lên 400 ms. Auto Scaling có vẻ đã làm đúng phần CPU, nhưng **mục tiêu dịch vụ vẫn thất bại**. Phải kiểm tra database connections, queueing, cache, network, lỗi dependency và cấu hình ALB.
+Suppose after scaling from 4 to 6 ECS, average CPU drops from 75% to 50%, yet p95 latency climbs from 180 ms to 400 ms. Auto Scaling appears to have succeeded on CPU, yet **the service objective still failed**. Inspect database connections, queueing, caches, networking, dependency errors, and ALB configuration.
 
-Không tối ưu chỉ số riêng của scaling group mà quên SLA/SLO của người dùng cuối.
+Never optimize scaling group metrics in isolation while ignoring end-user SLAs/SLOs.
 
-## 17. Troubleshooting: Vì sao Auto Scaling không hoạt động như mong đợi?
+## 17. Troubleshooting: why isn't Auto Scaling behaving as expected?
 
-| Triệu chứng | Nguyên nhân có thể | Bước điều tra |
+| Symptom | Possible cause | Investigation steps |
 | --- | --- | --- |
-| Scheduled task không chạy | Sai timezone/recurrence, task disabled, thời gian không hợp lệ | Xem task status, lịch và scaling activity |
-| Scheduled task chạy nhưng số instance không tăng | Không bật expected, điều kiện min/expected/max sai, quota/capacity | Xem group config và lỗi activity |
-| Vừa tăng theo lịch lại giảm | Target/event task ghi đè expected hoặc min chưa tăng | Thiết kế base capacity bằng min+expected |
-| CPU vượt ngưỡng nhưng không scale | Alarm chưa đủ số kỳ, metric trễ, task không active, rule disabled | Kiểm tra CloudMonitor và task |
-| Target tracking im lặng | Thiếu data, sai metric/server group hoặc target không khả thi | Kiểm tra lịch sử metric và rule |
-| Scaling activity thất bại | Không còn quota, instance type không có hàng, VSwitch hết IP, thiếu permission | Xem thông báo lỗi và khả năng thay type/AZ |
-| Instance được tạo nhưng backend Unhealthy | Bootstrap lỗi, SG, port, health path, image sai | Xem instance logs/health checks |
-| Scale-out nhiều nhưng latency không giảm | Nghẽn DB, downstream, network hoặc session hotspot | Phân tích tracing và saturation |
-| Liên tục tăng rồi giảm | Threshold sát nhau, cooldown/warmup sai, noisy metric | Hysteresis, target và quy tắc ổn định |
-| Scale-in gây lỗi client | Đóng session/job quá sớm, thiếu draining | Lifecycle hooks, graceful shutdown |
-| Không scale-in dù CPU thấp | Min cao, scale-in disabled, bảo vệ instance, metric chưa đủ | Xem min, rule, protection, scaling activity |
-| Số instance đúng nhưng quá đắt | Target quá thấp, min quá cao, scale-in chậm, disk/EIP còn phí | So load profile, budget và resource cleanup |
-| Chỉ lỗi trong một AZ | Hết hàng instance type, lỗi VSwitch/SG/route | So zone placement, quota và backend health |
+| Scheduled task didn't run | Wrong timezone/recurrence, task disabled, invalid time | Check task status, schedule, and scaling activities |
+| Scheduled task ran, instance count unchanged | Expected not enabled, invalid min/expected/max bounds, quota/capacity | Inspect group config and activity errors |
+| Scaled up on schedule, immediately scaled down | Target/event task overrode expected or min wasn't raised | Design baseline using min+expected together |
+| CPU crossed threshold, no scaling | Not enough consecutive periods, metric lag, inactive task, disabled rule | Inspect CloudMonitor and task state |
+| Target tracking silent | Missing data, wrong metric/server group, infeasible target | Inspect metric history and rule config |
+| Scaling activity failed | Out of quota, instance type out of stock, vSwitch out of IPs, missing permissions | Inspect error message and fallback types/AZs |
+| Instance created, backend Unhealthy | Bootstrap error, SG, port, health path, wrong image | Check instance logs/health checks |
+| Scaled out heavily, latency unchanged | DB, downstream, network, or session hotspot | Run tracing and saturation analysis |
+| Continuously scaling up and down | Close thresholds, bad cooldown/warmup, noisy metric | Tune hysteresis, targets, and stabilization |
+| Scale-in causes client errors | Sessions/jobs cut off prematurely, missing draining | Lifecycle hooks, graceful shutdown |
+| No scale-in despite low CPU | High min, scale-in disabled, instance protection, insufficient periods | Check min, rule, protection, scaling activities |
+| Right instance count, too expensive | Target too low, min too high, slow scale-in, leftover disk/EIP charges | Compare load profile, budget, and resource cleanup |
+| Fails in only one AZ | Instance type stockout, VSwitch/SG/route error | Compare zone placement, quotas, and backend health |
 
-### 17.1. Luồng xử lý sự cố
+### 17.1. Troubleshooting flow
 
 ~~~mermaid
 flowchart TD
-    A["Kỳ vọng scaling không đúng"] --> B{"Task/rule có kích hoạt không?"}
-    B -->|Không| C["Kiểm tra lịch, metric, alert window, trạng thái"]
-    B -->|Có| D{"Scaling activity thành công?"}
-    D -->|Không| E["Quota, capacity AZ, image, RAM permission, VSwitch IP"]
-    D -->|Có| F{"ECS InService và backend Healthy?"}
-    F -->|Không| G["Bootstrap, health check, SG, app logs"]
-    F -->|Có| H{"SLO và metric có cải thiện?"}
-    H -->|Không| I["Bottleneck downstream, config, warmup và rule"]
-    H -->|Có| J["Đối chiếu chi phí, capacity và tài liệu vận hành"]
+    A["Scaling behavior off expectations"] --> B{"Did task/rule trigger?"}
+    B -->|No| C["Check schedule, metric, alert window, status"]
+    B -->|Yes| D{"Did scaling activity succeed?"}
+    D -->|No| E["Quotas, AZ capacity, image, RAM permissions, VSwitch IPs"]
+    D -->|Yes| F{"ECS InService and backend Healthy?"}
+    F -->|No| G["Bootstrap, health check, SG, app logs"]
+    F -->|Yes| H{"Did SLOs and metrics improve?"}
+    H -->|No| I["Downstream bottlenecks, config, warmup, and rules"]
+    H -->|Yes| J["Reconcile costs, capacity, and runbooks"]
 ~~~
 
-**Đừng sửa bằng cách tăng maximum lên vô hạn hoặc mở toàn bộ Security Group.** Hãy đọc chi tiết scaling activity, metric CloudMonitor và ứng dụng để tìm nguyên nhân đúng lớp.
+**Do not "fix" issues by raising maximum endlessly or opening Security Groups wide.** Read scaling activity details, CloudMonitor metrics, and application logs to find the exact failing layer.
 
-## 18. Bảo mật và vận hành khi compute co giãn tự động
+## 18. Security and operations for elastic compute
 
-Một scaling group có quyền tự tạo nhiều ECS. Nếu template hoặc quyền bị cấu hình sai, sai sót có thể lan sang tất cả replica mới. Vì vậy:
+A scaling group has authority to launch multiple ECS instances. If a template or permission is misconfigured, the mistake propagates across all new replicas. Therefore:
 
-- Dùng RAM policy **quyền tối thiểu** cho người tạo/sửa group, scaling rule và launch template.
-- Tách vai trò của ứng dụng ra khỏi vai trò thao tác control plane; tránh dùng AccessKey của root.
-- Giữ image được vá, cấu hình cloud-init/user data được kiểm tra, không chứa secret plaintext.
-- Dùng vSwitch private, Security Group chỉ mở các luồng cần; không tự gán EIP cho mọi instance nếu chỉ nhận request qua ALB.
-- Áp dụng kiểm soát cấu hình và audit thay đổi task/rule/min/max.
-- Đặt alert cho **maximum reached**, **insufficient healthy instances**, **scaling failure**, **metric missing** và **budget exceeded**.
-- Rà soát quyền OSS/RDS, network egress và database connections khi số replica tăng.
-- Có owner cho rule và ngày rà soát để tránh task tạm tiếp tục chạy sau chiến dịch.
+- Apply **least-privilege** RAM policies for operators creating/editing groups, scaling rules, and launch templates.
+- Separate application runtime roles from control-plane operator roles; avoid root AccessKeys.
+- Keep images patched, review cloud-init/user data, and keep plaintext secrets out.
+- Use private vSwitches and tight Security Groups; do not assign EIPs to every instance if traffic only enters through ALB.
+- Enforce configuration controls and audit changes to tasks/rules/min/max.
+- Alert on **maximum reached**, **insufficient healthy instances**, **scaling failure**, **metric missing**, and **budget exceeded**.
+- Review OSS/RDS permissions, network egress, and database connections as replica counts grow.
+- Assign rule owners and review dates so temporary campaign tasks do not linger indefinitely.
 
-Co giãn có thể làm tăng số máy nhanh hơn nhóm vận hành kịp xem thủ công. **Khả năng tái lập cấu hình và quan sát tự động là yêu cầu thiết kế, không phải tùy chọn sau cùng.**
+Scaling can add machines faster than an operations team can inspect manually. **Reproducible configuration and automated observability are design requirements, not afterthoughts.**
 
-## 19. Bài tập tình huống và đáp án định hướng
+## 19. Scenario exercises and guidance
 
-### 19.1. Bài A — Lưu lượng tăng đều hàng ngày
+### 19.1. Scenario A — Predictable daily traffic surge
 
-Một ứng dụng đào tạo trực tuyến có giờ cao điểm 19:00–22:00; việc thêm ECS mất 10 phút.
+An online training app peaks from 19:00–22:00; provisioning an ECS takes 10 minutes.
 
-**Câu hỏi:** Chọn chính sách nào và nên tăng lúc nào?
+**Question:** Which policy should be used and when should scale-up occur?
 
-**Gợi ý:** Scheduled scaling để đặt mức nền trước 19:00 (ví dụ 18:45–18:50 tùy số liệu boot), kết hợp target tracking hoặc threshold để ứng phó spike. Hạ nền sau 22:00 nhưng không giảm nếu tải thực còn cao.
+**Guidance:** Use scheduled scaling to establish baseline capacity before 19:00 (e.g., 18:45–18:50 per boot measurements), combined with target tracking or thresholds for unexpected spikes. Lower the baseline after 22:00 without shrinking if live load stays high.
 
-### 19.2. Bài B — Traffic không dự báo được
+### 19.2. Scenario B — Unpredictable traffic
 
-Một API nhận request đến ngẫu nhiên, chi phí CPU gần tỷ lệ với RPS.
+An API receives random traffic where CPU cost scales roughly linearly with RPS.
 
-**Gợi ý:** Bắt đầu với target tracking CPU hoặc ALB QPS/backend theo khả năng hỗ trợ; đặt min đủ HA, max theo quota/budget, warmup theo thời gian startup. Đo p95 latency và error rate để đánh giá target value.
+**Guidance:** Start with CPU target tracking or ALB QPS/backend per supported capabilities; set min for HA, max per quotas/budget, and warmup per startup time. Track p95 latency and error rates to validate the target value.
 
-### 19.3. Bài C — CPU tăng vì database chậm
+### 19.3. Scenario C — High latency with slow database
 
-Hệ thống có CPU app 35%, p95 latency 900 ms; database gần 100% IOPS.
+App CPU is 35%, p95 latency is 900 ms; database is near 100% IOPS.
 
-**Gợi ý:** Không tăng số API ECS chỉ vì latency cao. Điều tra/tối ưu database, query, pool, cache hoặc nâng năng lực database. Auto Scaling CPU sẽ không tự giải quyết bottleneck downstream.
+**Guidance:** Do not scale out API ECS just because latency is high. Investigate/optimize database queries, pools, caching, or upgrade database capacity. CPU Auto Scaling will not fix downstream bottlenecks.
 
-### 19.4. Bài D — Flapping khi CPU quanh 60%
+### 19.4. Scenario D — Flapping around 60% CPU
 
-Rule scale-out khi CPU > 60%, scale-in khi < 60%, đều chỉ cần một kỳ.
+Scale-out rule triggers at CPU > 60%, scale-in at < 60%, both using one evaluation period.
 
-**Gợi ý:** Tách ngưỡng có hysteresis (ví dụ 70% và 35%), tăng số kỳ để scale-in, điều chỉnh cooldown/warmup. Hoặc đánh giá target tracking có cơ chế ổn định hơn nếu metric thích hợp.
+**Guidance:** Separate thresholds with hysteresis (e.g., 70% and 35%), increase evaluation periods for scale-in, and tune cooldown/warmup. Alternatively, evaluate target tracking for better built-in stabilization if the metric fits.
 
-### 19.5. Bài E — Scheduled + target tracking không ổn
+### 19.5. Scenario E — Unstable scheduled + target tracking
 
-Lúc 08:40 scheduler đặt expected=8, nhưng 08:41 group vẫn còn 3 và target tracking cập nhật expected xuống thấp vì CPU ít.
+At 08:40 scheduler sets expected=8, but at 08:41 the group still has 3 instances and target tracking resets expected down because CPU is low.
 
-**Gợi ý:** Thiết kế scheduled để cùng đặt **min=8, expected=8** trên group hỗ trợ expected, không chỉ đổi expected; kiểm tra constraint min≤expected≤max và các automation khác.
+**Guidance:** Configure the scheduled task to set **min=8, expected=8** together on expected-enabled groups rather than changing expected alone; check min<=expected<=max constraints and other automations.
 
-### 19.6. Bài F — Worker queue không scale đúng
+### 19.6. Scenario F — Queue workers failing to scale properly
 
-Queue backlog tăng, CPU worker chỉ 20% vì phần lớn thời gian chờ I/O.
+Queue backlog grows while worker CPU sits at 20% due to I/O waits.
 
-**Gợi ý:** Metric CPU không phản ánh backlog. Dùng queue depth/age, throughput per worker hoặc backlog per worker và logic riêng; tránh scale vượt khả năng downstream, giới hạn concurrency và kiểm thử idempotency khi scale-in.
+**Guidance:** CPU does not reflect backlog. Use queue depth/age, throughput per worker, or backlog per worker with tailored logic; avoid scaling past downstream limits, cap concurrency, and test idempotency on scale-in.
 
-## 20. Checklist triển khai production
+## 20. Production readiness checklist
 
-- [ ] Ứng dụng có thể scale-out/in, không phụ thuộc duy nhất vào local state.
-- [ ] Image/launch template có thể tái lập và dùng RAM role/secret an toàn.
-- [ ] Scaling group có đúng VPC/vSwitch/AZ, SG, instance type, source config.
-- [ ] Minimum đáp ứng HA; maximum theo quota, downstream và ngân sách.
-- [ ] Expected instances được dùng đúng theo trạng thái tính năng của group.
-- [ ] Scheduled task có giờ chạy, timezone, recurrence và scale-in task tương ứng.
-- [ ] Threshold task có metric, reference period, triggered-after và rule đúng.
-- [ ] Target tracking dùng metric phản ánh tải/instance và target có căn cứ.
-- [ ] Không có rule trùng mục tiêu gây giằng co; scheduled min/expected phối hợp với dynamic rules.
-- [ ] Warmup, cooldown, health check, connection draining và lifecycle phù hợp.
-- [ ] ALB/backend chỉ đưa ECS sẵn sàng vào phục vụ.
-- [ ] Có thử nghiệm spike, khi missing metric, AZ/instance lỗi và scaling group đạt maximum.
-- [ ] Theo dõi healthy backends, actual/InService instances, RPS, latency, errors và costs.
-- [ ] Có runbook rollback và người chịu trách nhiệm với lịch/tài nguyên tạm.
+- [ ] Application can scale out/in without relying solely on local state.
+- [ ] Images/launch templates are reproducible and use RAM roles/secrets securely.
+- [ ] Scaling group has correct VPC/vSwitch/AZ, SG, instance types, and config source.
+- [ ] Minimum satisfies HA; maximum aligns with quotas, downstream capacity, and budget.
+- [ ] Expected instances is used appropriately per group feature state.
+- [ ] Scheduled tasks have accurate run times, timezones, recurrences, and matching scale-in tasks.
+- [ ] Threshold tasks have valid metrics, reference periods, triggered-after counts, and rules.
+- [ ] Target tracking uses a metric reflecting per-instance load and a justified target.
+- [ ] No conflicting rules fight each other; scheduled min/expected coordinate with dynamic rules.
+- [ ] Warmup, cooldown, health checks, connection draining, and lifecycle hooks align.
+- [ ] ALB/backends only route traffic to ready ECS instances.
+- [ ] Tested for spikes, missing metrics, AZ/instance failures, and hitting max capacity.
+- [ ] Monitoring covers healthy backends, actual/InService instances, RPS, latency, errors, and costs.
+- [ ] Rollback runbooks and owners exist for temporary schedules/resources.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official references
 
-Những trang Alibaba Cloud sau giải thích những tính năng được đề cập. Hãy kiểm tra thông số cụ thể cho **ECS/ECI type, region và Console/API** khi triển khai thực tế:
+The following Alibaba Cloud pages explain the features discussed. Verify exact specs for **ECS/ECI type, region, and Console/API** before production deployment:
 
-1. [What is Auto Scaling?](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/what-is-auto-scaling) — phạm vi Auto Scaling, thành phần chính và nguyên tắc tính phí.
-2. [How Auto Scaling works](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/how-auto-scaling-works) — scheduled, dynamic, fixed, health và phối hợp chế độ.
-3. [Auto Scaling workflow](https://www.alibabacloud.com/help/en/auto-scaling/getting-started/usage-process) — scaling group, instance configuration và scaling rule.
-4. [Configure scaling rules](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-scaling-rules) — simple, step, target tracking, predictive và điều kiện theo loại group.
-5. [Configure scheduled tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-scheduled-tasks) — lịch, recurrence, simple rule và thay min/max/expected.
-6. [Configure scaling group counts using scheduled tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/configure-the-maximum-minimum-and-expected-numbers-of-instances-by-using-scheduled-tasks) — giới hạn min≤expected≤max.
-7. [Event-triggered tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview-11) và [Configure event-triggered tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-event-triggered-tasks) — CloudMonitor alarms, statistical period và trigger.
-8. [Target tracking scaling rules](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/target-tracking-scaling-rules) — mục tiêu metric, warmup, scale-in và rule tự quản lý event tasks.
-9. [Coordinating scheduled and event-triggered tasks](https://www.alibabacloud.com/help/en/auto-scaling/use-cases/use-scheduled-and-event-triggered-tasks) — giải quyết xung đột scheduled expected với target tracking.
-10. [Custom target tracking metric](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/custom-target-tracking-scaling-rule) — metric kết hợp như backlog per instance.
-11. [Create an ECS scaling group](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-an-ecs-scaling-group) — minimum/maximum, launch template và lựa chọn instance.
-12. [Instance lifecycle](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/instance-lifecycles) — instance states, hooks và scale-in.
+1. [What is Auto Scaling?](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/what-is-auto-scaling) — Auto Scaling scope, core components, and billing principles.
+2. [How Auto Scaling works](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/how-auto-scaling-works) — scheduled, dynamic, fixed, health, and mixed modes.
+3. [Auto Scaling workflow](https://www.alibabacloud.com/help/en/auto-scaling/getting-started/usage-process) — scaling group, instance configuration, and scaling rules.
+4. [Configure scaling rules](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-scaling-rules) — simple, step, target tracking, predictive, and group-type conditions.
+5. [Configure scheduled tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-scheduled-tasks) — schedules, recurrence, simple rules, and modifying min/max/expected.
+6. [Configure scaling group counts using scheduled tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/configure-the-maximum-minimum-and-expected-numbers-of-instances-by-using-scheduled-tasks) — min<=expected<=max constraints.
+7. [Event-triggered tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview-11) and [Configure event-triggered tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-event-triggered-tasks) — CloudMonitor alarms, statistical periods, and triggers.
+8. [Target tracking scaling rules](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/target-tracking-scaling-rules) — target metrics, warmup, scale-in, and rule-managed event tasks.
+9. [Coordinating scheduled and event-triggered tasks](https://www.alibabacloud.com/help/en/auto-scaling/use-cases/use-scheduled-and-event-triggered-tasks) — resolving conflicts between scheduled expected and target tracking.
+10. [Custom target tracking metric](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/custom-target-tracking-scaling-rule) — composite metrics such as backlog per instance.
+11. [Create an ECS scaling group](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-an-ecs-scaling-group) — minimum/maximum, launch templates, and instance selection.
+12. [Instance lifecycle](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/instance-lifecycles) — instance states, hooks, and scale-in.
 
-**Kết luận:** Scheduled scaling chủ động đón tải dự báo được; threshold scaling phản ứng trước điều kiện metric; target tracking điều chỉnh để giữ một mức tải theo mục tiêu. Khi kết hợp đúng **minimum/expected/maximum**, metric, warmup và lifecycle, ba phương pháp này giúp ứng dụng Alibaba Cloud vừa đáp ứng tăng trưởng, vừa duy trì tính sẵn sàng và kiểm soát chi phí mà không phải tăng cố định số ECS cho mọi thời điểm.
+**Conclusion:** Scheduled scaling proactively prepares for predictable loads; threshold scaling reacts to metric conditions; target tracking adjusts capacity to hold a target load level. When **minimum/expected/maximum**, metrics, warmup, and lifecycle are combined properly, these three approaches help Alibaba Cloud applications handle growth, maintain availability, and control costs without provisioning peak ECS counts permanently.

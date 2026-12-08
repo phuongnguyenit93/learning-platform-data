@@ -1,83 +1,83 @@
-# Hủy thao tác và kết thúc có kiểm soát
+# Operation Cancellation and Graceful Shutdown
 
-> **Chương:** Độ tin cậy  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Reliability  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understand the attributes that determine whether source code is reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **yêu cầu hủy**, **tác vụ thực sự dừng**, **hết thời gian chờ** và **kết thúc dịch vụ có kiểm soát**.
-2. Thiết kế tác vụ Java có thể nhận tín hiệu hủy, dừng tại điểm an toàn và giải phóng tài nguyên.
-3. Sử dụng `Thread.interrupt()`, `InterruptedException`, `Future.cancel(...)` và `ExecutorService` đúng với giới hạn thực tế của chúng.
-4. Xác định cách xử lý công việc đang dở, giao dịch, thông điệp hàng đợi và tác dụng phụ bên ngoài khi hủy.
-5. Lập quy trình dừng dịch vụ có thời hạn, có quan sát và có kiểm thử cho các tình huống tranh chấp (race condition).
+1. Distinguish **cancellation request**, **task actually stopped**, **timeout**, and **graceful service shutdown**.
+2. Design Java tasks capable of observing cancellation signals, stopping at safe points, and releasing resources.
+3. Use `Thread.interrupt()`, `InterruptedException`, `Future.cancel(...)`, and `ExecutorService` within their real-world limits.
+4. Decide how to handle in-progress work, transactions, queue messages, and external side effects upon cancellation.
+5. Establish a time-bounded, observable shutdown procedure with tests covering race conditions.
 
-## 1. Vì sao hủy và dừng có kiểm soát là một phần của độ tin cậy?
+## 1. Why Are Cancellation and Graceful Shutdown Part of Reliability?
 
-Một chương trình đáng tin cậy cần hoàn thành yêu cầu đúng; nó cũng cần **dừng đúng khi yêu cầu không còn cần thiết hoặc môi trường đang kết thúc**. Nếu thao tác đã bị người dùng hủy mà vẫn tiếp tục tiêu tốn tài nguyên, hệ thống có thể chậm hoặc gây tác dụng phụ ngoài ý muốn. Nếu dịch vụ bị tắt khi đang ghi dữ liệu, gửi thanh toán hoặc xử lý hàng đợi, hệ thống có thể để lại trạng thái dở dang hoặc mất công việc.
+A reliable program must complete valid requests accurately; it must also **stop cleanly when a request is no longer needed or the environment is shutting down**. If a user-canceled operation keeps consuming resources, the system slows down or causes unwanted side effects. If a service terminates mid-write, mid-payment, or mid-queue-processing, it can leave partial state or lose work.
 
-Ví dụ thực tế:
+Real-world examples:
 
-- Người dùng hủy thao tác xuất báo cáo dài: hệ thống cần biết có tiếp tục tạo tệp không, tệp tạm được dọn ở đâu và trạng thái cuối được ghi thế nào.
-- Một HTTP request hết hạn: không nên tiếp tục gọi nhiều dịch vụ tốn kém nếu không còn ai cần kết quả, nhưng phải tránh xem timeout là bằng chứng công việc đã dừng.
-- Container nhận tín hiệu dừng để triển khai phiên bản mới: cần ngừng nhận công việc mới, xử lý hoặc bàn giao công việc đang chạy, rồi mới đóng tài nguyên.
-- Worker đang thực hiện lệnh thanh toán: không thể giả định ngắt thread sẽ hoàn tác yêu cầu đã gửi ra hệ thống bên ngoài.
+- A user cancels a long report export: the system must decide whether file generation stops, where temp files are cleaned up, and what final status gets recorded.
+- An HTTP request expires: avoid continuing expensive downstream calls when nobody awaits the result, yet avoid treating a timeout as proof work stopped.
+- A container receives a stop signal during deployment: stop accepting new work, finish or hand off in-flight work, and only then close resources.
+- A worker is executing a payment command: you cannot assume interrupting the thread undoes a request already sent externally.
 
-**Hủy an toàn** là một hợp đồng giữa bên yêu cầu và bên thực hiện: yêu cầu hủy được truyền đi, tác vụ quan sát tín hiệu, chọn thời điểm có thể dừng, dọn dẹp và công bố kết quả cuối. **Kết thúc có kiểm soát** (graceful shutdown) là quá trình dừng nhận việc mới, giải quyết việc đang chạy trong giới hạn thời gian và giải phóng tài nguyên trước khi tiến trình kết thúc.
+**Safe cancellation** is a contract between caller and executor: a cancellation request is propagated, the task observes the signal, chooses a safe stopping point, cleans up, and publishes a final outcome. **Graceful shutdown** is the process of stopping new intake, draining in-flight work within a time limit, and releasing resources before the process exits.
 
-### Phân biệt những trạng thái dễ nhầm
+### Distinguishing easily confused states
 
-| Trạng thái/sự kiện | Ý nghĩa | Điều chưa thể kết luận |
+| State / event | Meaning | What cannot yet be concluded |
 | --- | --- | --- |
-| **Cancel requested** | Đã phát tín hiệu muốn hủy | Tác vụ đã dừng hoặc tác dụng phụ đã được hoàn tác |
-| **Cancelled** | Theo hợp đồng hệ thống, tác vụ kết thúc theo đường hủy | Mọi hành động đã thực hiện trước đó đều bị đảo ngược |
-| **Timed out** | Bên chờ đã vượt hạn chờ hoặc deadline | Công việc phía sau chắc chắn đã ngừng |
-| **Failed** | Tác vụ gặp lỗi khi thực hiện | Lỗi do yêu cầu hủy hay do nguyên nhân độc lập |
-| **Completed** | Tác vụ hoàn tất theo tiêu chí thành công | Bên gọi còn đang chờ hoặc đã nhận được kết quả |
-| **Shutdown requested** | Dịch vụ được yêu cầu dừng | Tất cả tác vụ, kết nối và luồng đều đã kết thúc |
+| **Cancel requested** | Signal sent requesting cancellation | Task has stopped or side effects were undone |
+| **Cancelled** | Per system contract, task ended via the cancellation path | All prior actions were rolled back |
+| **Timed out** | Waiter exceeded wait limit or deadline | Downstream work has definitely halted |
+| **Failed** | Task hit an error during execution | Whether the error came from cancellation or an independent cause |
+| **Completed** | Task finished per success criteria | Caller is still waiting or received the result |
+| **Shutdown requested** | Service was asked to stop | All tasks, connections, and threads have finished |
 
-Một lệnh `cancel()` trả về `true` thường chỉ phản ánh **trạng thái hủy theo API tương ứng**, không phải cam kết rằng mọi dòng mã của tác vụ đã ngừng chạy. Người thiết kế cần phân biệt trạng thái **được công bố** với trạng thái **thực tế của hoạt động bên ngoài**.
+Calling `cancel()` and getting `true` typically reflects only **the API's cancellation state**, not a guarantee that every line of task code has stopped executing. Designers must separate **reported state** from **the actual state of external actions**.
 
-## 2. Xây dựng hợp đồng hủy rõ ràng
+## 2. Building an Explicit Cancellation Contract
 
-Trước khi triển khai, cần thống nhất:
+Before implementing, agree on:
 
-1. **Ai có quyền yêu cầu hủy?** Người tạo tác vụ, quản trị viên, HTTP client, scheduler hay hệ thống giám sát?
-2. **Điều gì được hủy?** Một lượt thử, một tác vụ logic, toàn bộ batch, các tác vụ con hay cả dịch vụ?
-3. **Hủy có hiệu lực ở điểm nào?** Trước khi bắt đầu, giữa các bản ghi, khi chờ I/O hay sau khi đã ghi nhận một giao dịch?
-4. **Kết quả nào được coi là thành công?** Dừng thực thi, hoàn tác thay đổi chưa commit, bù trừ tác dụng phụ hay chỉ dừng các bước còn lại?
-5. **Bên gọi nhận tín hiệu nào?** Chấp nhận yêu cầu hủy, đang hủy, đã hủy, hoàn tất hoặc hủy không còn khả thi?
-6. **Ai quản lý tài nguyên và công việc dở?** Chủ sở hữu của thread pool, kết nối, tệp tạm, thông điệp hay lệnh thanh toán?
+1. **Who may request cancellation?** Task creator, admin, HTTP client, scheduler, or monitoring system?
+2. **What gets canceled?** One attempt, one logical task, an entire batch, child tasks, or the whole service?
+3. **Where does cancellation take effect?** Before starting, between records, while waiting on I/O, or after recording a transaction?
+4. **What outcome counts as success?** Stop execution, roll back uncommitted changes, compensate side effects, or simply halt remaining steps?
+5. **What signal does the caller receive?** Cancellation accepted, canceling, canceled, completed, or cancellation no longer possible?
+6. **Who manages resources and partial work?** Owners of thread pools, connections, temp files, messages, or payment commands?
 
-Một mô hình trạng thái khái niệm có thể là:
+A conceptual state model might be:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> QUEUED
-    QUEUED --> RUNNING: bắt đầu
-    QUEUED --> CANCELLED: hủy khi chưa chạy
-    RUNNING --> COMPLETED: hoàn tất
-    RUNNING --> FAILED: lỗi
-    RUNNING --> CANCELLING: yêu cầu hủy
-    CANCELLING --> CANCELLED: dừng ở điểm an toàn
-    CANCELLING --> COMPLETED: hoàn tất đã thắng cuộc đua
-    CANCELLING --> FAILED: lỗi trước khi kết thúc
+    QUEUED --> RUNNING: start
+    QUEUED --> CANCELLED: cancel before running
+    RUNNING --> COMPLETED: complete
+    RUNNING --> FAILED: error
+    RUNNING --> CANCELLING: cancel requested
+    CANCELLING --> CANCELLED: stopped at safe point
+    CANCELLING --> COMPLETED: completion won the race
+    CANCELLING --> FAILED: error before finishing
 ~~~
 
-Đây là **mô hình thiết kế**, không phải máy trạng thái tự động do Java cung cấp. Hủy có thể xảy ra đồng thời với hoàn tất; hệ thống cần quy tắc chuyển trạng thái nguyên tử (ví dụ compare-and-set hoặc cập nhật có điều kiện trong database), tránh hai kết quả cuối mâu thuẫn. Khi đã có tác dụng phụ không thể đảo ngược, cần mô tả rõ giới hạn của trạng thái `CANCELLED`.
+This is a **design model**, not an automatic state machine provided by Java. Cancellation can race with completion; the system needs atomic state transitions (such as compare-and-set or conditional database updates) to prevent two conflicting final outcomes. Once irreversible side effects have occurred, clearly document the limits of the `CANCELLED` state.
 
-**Tính idempotent của yêu cầu hủy:** gửi yêu cầu hủy lần hai không được tạo thêm tác dụng phụ bất ngờ. Có thể phản hồi trạng thái hiện tại thay vì cố bắt đầu một quy trình hủy mới.
+**Idempotency of cancellation requests:** sending a second cancellation request must not trigger unexpected side effects. Return the current state rather than trying to restart a cancellation flow.
 
-## 3. Hủy cộng tác trong Java: ngắt là tín hiệu, không phải cưỡng chế
+## 3. Cooperative Cancellation in Java: Interrupt Is a Signal, Not Force
 
-Java chủ yếu dùng **cơ chế hủy hợp tác** (cooperative cancellation): một bên phát tín hiệu, bên chạy kiểm tra tín hiệu và tự chọn thời điểm thoát. `Thread.interrupt()` đặt cờ ngắt trên thread. Nó không bảo đảm dừng tức thì, không tự đóng mọi tài nguyên và không hoàn tác giao dịch.
+Java primarily uses **cooperative cancellation**: one side sends a signal, and the running side checks the signal and chooses when to exit. `Thread.interrupt()` sets the thread's interrupt flag. It does not guarantee immediate termination, automatically close all resources, or roll back transactions.
 
-Một số thao tác chờ như `Thread.sleep()`, `Object.wait()` hoặc `BlockingQueue.take()` phản ứng với interrupt bằng cách ném `InterruptedException`. Nhiều lời gọi thư viện, tác vụ CPU hoặc I/O bên ngoài **không tự dừng** chỉ vì thread bị ngắt; cần kiểm tra đặc tính API và cấu hình timeout thích hợp.
+Some blocking operations such as `Thread.sleep()`, `Object.wait()`, or `BlockingQueue.take()` react to interrupts by throwing `InterruptedException`. Many library calls, CPU loops, and external I/O operations **do not stop automatically** simply because a thread is interrupted; verify API behavior and configure appropriate timeouts.
 
-### 3.1. Kiểm tra cờ ngắt tại điểm an toàn
+### 3.1. Checking the interrupt flag at safe points
 
-Ví dụ một tác vụ xử lý lần lượt các bản ghi, với thao tác `processOne` do ứng dụng định nghĩa:
+Example of a task processing records sequentially with an application-defined `processOne`:
 
 ~~~java
 import java.util.List;
@@ -97,7 +97,7 @@ static int processBatch(
             throw new InterruptedException("Batch cancellation requested");
         }
 
-        handler.processOne(id); // Phải có chính sách timeout/interrupt riêng.
+        handler.processOne(id); // Must have its own timeout/interrupt policy.
         processed++;
     }
 
@@ -105,15 +105,15 @@ static int processBatch(
 }
 ~~~
 
-Tác vụ kiểm tra cờ **trước khi bắt đầu bản ghi tiếp theo**. Điểm dừng này hợp lý khi mỗi bản ghi có thể xử lý độc lập. Nếu mỗi bản ghi chứa giao dịch nhiều bước, cần dừng ở ranh giới an toàn của giao dịch, tránh bỏ ngang ngay sau khi ghi một phần dữ liệu.
+The task checks the flag **before starting the next record**. This stopping point makes sense when records are processed independently. If each record runs a multi-step transaction, stop at safe transaction boundaries rather than aborting halfway through partial writes.
 
-`Thread.currentThread().isInterrupted()` **chỉ đọc cờ**, không xóa nó. Trong khi đó, phương thức tĩnh `Thread.interrupted()` đọc **và xóa** trạng thái ngắt của thread hiện tại. Việc vô tình xóa cờ có thể khiến tầng bên ngoài không còn biết yêu cầu hủy.
+`Thread.currentThread().isInterrupted()` **only reads the flag** without clearing it. By contrast, the static method `Thread.interrupted()` reads **and clears** the current thread's interrupt status. Accidentally clearing the flag can hide cancellation from outer layers.
 
-### 3.2. Xử lý `InterruptedException`
+### 3.2. Handling `InterruptedException`
 
-Khi một thao tác chờ ném `InterruptedException`, cờ ngắt thường đã được xóa bởi thao tác đó. Có hai hướng hợp lý:
+When a blocking call throws `InterruptedException`, the interrupt flag has normally been cleared by that call. Two reasonable paths exist:
 
-**Nếu API hiện tại cho phép, chuyển tiếp ngoại lệ** để tầng sở hữu tác vụ quyết định:
+**If the current API permits, propagate the exception** so the task owner decides:
 
 ~~~java
 static String waitForResult(
@@ -123,7 +123,7 @@ static String waitForResult(
 }
 ~~~
 
-**Nếu phải bắt ngoại lệ rồi kết thúc tại đây, khôi phục cờ ngắt** để những tầng gọi phía trên vẫn nhận biết tín hiệu:
+**If you must catch and exit here, restore the interrupt flag** so upper layers still observe the signal:
 
 ~~~java
 static void runWorker(
@@ -132,41 +132,41 @@ static void runWorker(
     try {
         while (!Thread.currentThread().isInterrupted()) {
             String item = queue.take();
-            handle(item); // Hàm nghiệp vụ do ứng dụng triển khai.
+            handle(item); // Business logic implemented by application.
         }
     } catch (InterruptedException interrupted) {
         Thread.currentThread().interrupt();
     } finally {
-        releaseWorkerResources(); // Dọn tài nguyên do worker sở hữu.
+        releaseWorkerResources(); // Clean up worker-owned resources.
     }
 }
 ~~~
 
-Hai hàm `handle` và `releaseWorkerResources` chỉ là điểm mở rộng minh họa. Với hệ thống thật, cần xác định ai sở hữu item đã lấy khỏi queue và chuyện gì xảy ra nếu đang `handle(item)` thì hủy.
+`handle` and `releaseWorkerResources` are illustrative extension points. In real systems, determine who owns an item pulled from the queue and what happens if cancellation hits mid-`handle(item)`.
 
-**Mẫu sai thường gặp:**
+**Common anti-pattern:**
 
 ~~~java
 try {
     queue.take();
 } catch (InterruptedException ignored) {
-    // Sai: nuốt tín hiệu rồi tiếp tục làm việc vô hạn.
+    // Wrong: swallows the signal and keeps working indefinitely.
 }
 ~~~
 
-Không nên dùng `Thread.stop()` để cưỡng chế dừng, vì việc dừng bất thường có thể phá vỡ bất biến trạng thái và tài nguyên. Cũng không nên biến mọi `InterruptedException` thành lỗi nghiệp vụ thông thường rồi retry không giới hạn.
+Never use `Thread.stop()` to force termination, as abrupt stops can corrupt state invariants and resources. Nor should you turn `InterruptedException` into an ordinary business error and retry endlessly.
 
-### 3.3. Hủy tác vụ CPU và các lời gọi chặn lâu
+### 3.3. Canceling CPU work and long blocking calls
 
-Với một vòng lặp tính toán dài, cần kiểm tra tín hiệu theo chu kỳ hoặc ở mỗi đơn vị công việc đủ nhỏ. Với truy vấn database, HTTP call và I/O, cần timeout được hỗ trợ bởi thư viện, cơ chế hủy riêng của API hoặc đóng tài nguyên theo hợp đồng thư viện.
+For long computation loops, check the signal periodically or per sufficiently small unit of work. For database queries, HTTP calls, and I/O, use library-supported timeouts, API cancellation hooks, or resource closure per library contract.
 
-Một lời gọi `Future.cancel(true)` có thể phát interrupt nhưng **không chứng minh** socket, truy vấn hay yêu cầu của dịch vụ bên ngoài đã bị dừng. Khi thư viện không hỗ trợ ngắt, việc hủy có thể bị trì hoãn đến lúc lời gọi trả về hoặc timeout.
+A call to `Future.cancel(true)` may send an interrupt, yet **does not prove** sockets, queries, or external service requests stopped. When a library ignores interrupts, cancellation may be delayed until the call returns or times out.
 
-Đừng kiểm tra interrupt bên trong từng phép cộng cực nhỏ nếu việc đó làm tăng đáng kể chi phí chạy; nên chọn **điểm kiểm tra có độ trễ hủy chấp nhận được**, xác định bằng yêu cầu hệ thống.
+Avoid checking interrupt status inside every tiny addition if doing so adds noticeable overhead; pick **checkpoints with acceptable cancellation latency** dictated by system requirements.
 
-## 4. `Future`, `CompletableFuture` và giới hạn của lệnh hủy
+## 4. `Future`, `CompletableFuture`, and Limits of Cancellation Calls
 
-`ExecutorService.submit(...)` trả về `Future` để bên gọi theo dõi kết quả:
+`ExecutorService.submit(...)` returns a `Future` so callers can track outcomes:
 
 ~~~java
 import java.util.concurrent.*;
@@ -178,52 +178,52 @@ Future<Integer> future = pool.submit(() -> {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException("Cancelled");
         }
-        // Giả sử mỗi bước tính toán có thể dừng trước tác dụng phụ tiếp theo.
+        // Assume each computation step can stop before the next side effect.
         processed++;
     }
     return processed;
 });
 
-// Tại một thời điểm sau khi submit, khi không còn cần kết quả:
+// Later after submission, when the result is no longer needed:
 boolean requestAccepted = future.cancel(true);
 ~~~
 
-Lưu ý mã trên chỉ minh họa cơ chế gửi yêu cầu; trong ứng dụng thật, **đối tượng sở hữu pool phải đóng pool** theo quy trình ở phần sau.
+Note that this snippet only illustrates submitting a request; in real apps, **the pool owner must shut down the pool** following the steps below.
 
-- `future.cancel(true)` cố đưa `Future` vào trạng thái bị hủy và, nếu đang chạy trong thread do `Future` quản lý, **yêu cầu ngắt** thread đó. Tác vụ có hợp tác hay không phụ thuộc mã thực thi.
-- `future.cancel(false)` không yêu cầu ngắt thread đang chạy; vẫn có thể chuyển trạng thái của `Future` sang canceled tùy việc tác vụ đã hoàn thành hay chưa và triển khai cụ thể.
-- `future.get()` trên `Future` bị hủy ném `CancellationException`; `isCancelled()` không phải phép đo chắc chắn rằng side effect đã dừng.
-- Nếu tác vụ đã hoàn tất trước khi hủy, `cancel(...)` có thể trả `false`: việc hoàn tất và hủy có một **cuộc đua thời gian**.
-- Tác vụ đang chạy có thể đã gửi lệnh ra mạng trước khi nhận ngắt. Không nên dùng kết quả `cancel(true)` để quyết định tự động thanh toán lại.
+- `future.cancel(true)` attempts to transition the `Future` to canceled and, if running on a managed thread, **requests an interrupt** on that thread. Whether the task cooperates depends on its implementation.
+- `future.cancel(false)` does not interrupt a running thread; it can still mark the `Future` canceled depending on whether execution started/finished and implementation details.
+- `future.get()` on a canceled `Future` throws `CancellationException`; `isCancelled()` is no proof that side effects halted.
+- If the task finished before cancellation, `cancel(...)` may return `false`: completion and cancellation have a **timing race**.
+- A running task may already have sent commands over the network before seeing the interrupt. Never use `cancel(true)`'s return value to decide to automatically re-charge a payment.
 
-Đối với `CompletableFuture`, `cancel(boolean mayInterruptIfRunning)` chủ yếu hoàn tất future theo hướng hủy/ngoại lệ. **Tham số `mayInterruptIfRunning` không dùng để điều khiển việc ngắt tác vụ bên dưới** theo hợp đồng của `CompletableFuture`. Muốn hủy công việc thực sự, cần giữ quyền sở hữu tác vụ, truyền tín hiệu hủy hoặc dùng API của executor/operation tương ứng.
+For `CompletableFuture`, `cancel(boolean mayInterruptIfRunning)` primarily completes the future exceptionally as canceled. **The `mayInterruptIfRunning` flag does not interrupt the underlying task** under `CompletableFuture`'s contract. To actually cancel work, retain task ownership, propagate cancellation tokens/signals, or use the underlying executor/operation APIs.
 
-### Hết thời gian chờ không đồng nghĩa hủy công việc
+### Timing out does not mean canceling work
 
 ~~~java
 try {
     Integer result = future.get(2, TimeUnit.SECONDS);
     use(result);
 } catch (TimeoutException timeout) {
-    future.cancel(true); // Yêu cầu hủy tường minh, vẫn không bảo đảm dừng.
+    future.cancel(true); // Explicit cancellation request, still no guarantee of stopping.
 }
 ~~~
 
-`get(timeout, unit)` chỉ giới hạn **thời gian của lời chờ**. Khi quá hạn, công việc vẫn có thể đang chạy. Tương tự, `CompletableFuture.orTimeout(...)` và `completeOnTimeout(...)` thay đổi cách future hoàn tất theo thời hạn; không tự bảo đảm dừng phép tính hay I/O bên dưới.
+`get(timeout, unit)` only bounds **how long the caller waits**. Once expired, the task may still be running. Similarly, `CompletableFuture.orTimeout(...)` and `completeOnTimeout(...)` govern how the future completes on timeout; they do not automatically halt underlying computation or I/O.
 
-Nên phân biệt **timeout của từng phụ thuộc** với **deadline của toàn yêu cầu**. Nếu tổng ngân sách còn 800 ms thì lời gọi tiếp theo không nên dùng timeout 5 giây chỉ vì đó là cấu hình mặc định. Khi truyền deadline sang dịch vụ khác, cần thống nhất cách biểu diễn và tính đến sai lệch đồng hồ giữa máy; khi đo thời gian còn lại trong một tiến trình, đồng hồ đo khoảng tương đối là lựa chọn thích hợp.
+Distinguish **per-dependency timeout** from **overall request deadline**. If total budget has 800 ms left, the next call must not use a 5-second timeout just because it is the default. When passing deadlines to other services, align on representation and account for clock skew; when measuring remaining time within a single process, monotonic elapsed timers are appropriate.
 
-## 5. Dọn dẹp tài nguyên và giữ bất biến dữ liệu
+## 5. Cleaning Up Resources and Preserving Data Invariants
 
-Khi hủy hoặc shutdown, việc quan trọng không chỉ là thoát vòng lặp. Tác vụ còn cần giải phóng **những tài nguyên mà nó sở hữu**:
+During cancellation or shutdown, exiting loops is not enough. The task must also release **resources it owns**:
 
-- Đóng tệp, stream, socket, phiên database và tài nguyên tạm.
-- Hoàn tác giao dịch chưa commit nếu hệ thống hoặc tầng giao dịch cung cấp cơ chế rollback.
-- Dừng timer hoặc tác vụ con thuộc cùng vòng đời.
-- Ghi trạng thái cuối và thông tin chẩn đoán theo hợp đồng, không lộ dữ liệu nhạy cảm.
-- Hoàn trả hoặc ghi nhận công việc chưa xong để có thể tiếp tục xử lý sau.
+- Close files, streams, sockets, database sessions, and temporary resources.
+- Roll back uncommitted transactions if the system or transaction layer supports rollback.
+- Stop timers or child tasks belonging to the same lifecycle.
+- Record final state and diagnostics per contract without exposing sensitive data.
+- Requeue or record unfinished work so it can resume later.
 
-Với tài nguyên triển khai `AutoCloseable`, dùng `try-with-resources`:
+For `AutoCloseable` resources, use `try-with-resources`:
 
 ~~~java
 static void importFile(java.nio.file.Path path)
@@ -235,61 +235,61 @@ static void importFile(java.nio.file.Path path)
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedException("Import cancelled");
             }
-            validateAndWrite(line); // Chỉ minh họa: phải định nghĩa ranh giới commit.
+            validateAndWrite(line); // Illustrative only: commit boundaries must be defined.
         }
-    } // Reader được đóng cả khi xử lý xong, có lỗi hoặc bị ngắt.
+    } // Reader closes on completion, error, or interruption.
 }
 ~~~
 
-`validateAndWrite` biểu thị logic do ứng dụng định nghĩa. Nó không có đảm bảo rollback chỉ nhờ `try-with-resources`: nếu đã ghi một số dòng vào database rồi bị hủy, các dòng đó vẫn có thể tồn tại.
+`validateAndWrite` represents application-defined logic. `try-with-resources` alone provides no rollback guarantee: if some rows already committed to the database before interruption, those rows remain.
 
-**Phân biệt tài nguyên cục bộ và tác dụng phụ bên ngoài:** đóng một file tạm khác với hoàn tác email đã gửi, tiền đã trừ hoặc sự kiện đã được hệ thống ngoài xác nhận. Khi không thể rollback, có thể cần **bước bù trừ** (compensation), ví dụ tạo yêu cầu hoàn tiền theo quy trình nghiệp vụ. Bước bù trừ cũng có thể thất bại và cần truy vết, retry hợp lệ hoặc xử lý thủ công.
+**Distinguish local resources from external side effects:** closing a temp file differs from undoing a sent email, debited funds, or an event confirmed by an external system. When rollback is impossible, you may need a **compensation step**, such as creating a refund per business workflow. Compensation steps can also fail and require tracing, valid retries, or manual intervention.
 
-### Ranh giới commit quyết định khả năng hủy
+### Commit boundaries determine cancellability
 
-Giả sử một đơn hàng có ba bước:
+Suppose an order goes through three steps:
 
 ~~~text
-1. Kiểm tra điều kiện -> 2. Ghi trạng thái -> 3. Gọi cổng thanh toán
-                                          ^
-                            Có thể đã xuất hiện tác dụng phụ
+1. Check eligibility -> 2. Save status -> 3. Call payment gateway
+                                           ^
+                             Side effects may already have occurred
 ~~~
 
-Nếu yêu cầu hủy đến giữa bước 2 và 3, không nên tự đặt `CANCELLED` mà bỏ qua việc đồng bộ trạng thái. Nếu yêu cầu đến sau khi cổng thanh toán nhận lệnh, **không thể suy ra giao dịch chưa diễn ra** chỉ vì lời gọi HTTP của ứng dụng bị timeout. Cần đối soát trạng thái bằng mã giao dịch/idempotency key, và thiết kế chuyển trạng thái theo kết quả thực tế.
+If cancellation arrives between steps 2 and 3, do not blindly set `CANCELLED` while skipping state synchronization. If it arrives after the payment gateway received the command, **you cannot deduce the transaction never occurred** just because the app's HTTP call timed out. Reconcile status via transaction ID / idempotency key, and transition states according to real outcomes.
 
-Đối với một quy trình dài, phân đoạn công việc thành các bước **có checkpoint rõ ràng**, lưu tiến độ bền vững ở điểm thích hợp và quyết định nhất quán: hoàn tất, tiếp tục, bù trừ hay chờ đối soát. Không nên dùng thread interrupt như một dạng transaction rollback.
+For long workflows, break work into steps **with explicit checkpoints**, persist progress durably at appropriate points, and decide consistently: finish, resume, compensate, or await reconciliation. Never treat thread interrupts as a form of transaction rollback.
 
-## 6. Kết thúc có kiểm soát của dịch vụ
+## 6. Graceful Service Shutdown
 
-Khi một ứng dụng cần dừng, mục tiêu là kết thúc đúng theo **thứ tự sở hữu và phụ thuộc** của các thành phần. Ví dụ thông thường:
+When an application must stop, the goal is shutting down in **ownership and dependency order** across components. Typical sequence:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận tín hiệu dừng"] --> B["Báo không sẵn sàng nhận việc mới"]
-    B --> C["Dừng tiếp nhận request/job mới"]
-    C --> D["Đợi request/job đang chạy trong thời hạn cho phép"]
-    D --> E{"Đã xử lý hết?"}
-    E -->|Có| F["Đóng tài nguyên theo thứ tự phụ thuộc"]
-    E -->|Chưa| G["Yêu cầu hủy, bàn giao/retry việc chưa xong"]
+    A["Receive shutdown signal"] --> B["Report unready for new work"]
+    B --> C["Stop accepting new requests/jobs"]
+    C --> D["Wait for in-flight requests/jobs within budget"]
+    D --> E{"All finished?"}
+    E -->|Yes| F["Close resources in dependency order"]
+    E -->|No| G["Request cancel, hand off/retry unfinished work"]
     G --> F
-    F --> H["Ghi nhận trạng thái và kết thúc tiến trình"]
+    F --> H["Record status and exit process"]
 ~~~
 
-Thứ tự cụ thể tùy ứng dụng. Ví dụ: **không đóng database trước khi worker đang chạy xong phần cần dùng database**. Tương tự, nếu request handler còn cần gọi service nội bộ, không nên đóng service đó ngay khi nhận tín hiệu.
+Exact order depends on the application. For example: **never close the database before running workers finish steps that need the database**. Likewise, if request handlers still call internal services, do not shut down those services immediately on receiving the signal.
 
-Một quy trình thường gồm:
+A standard procedure includes:
 
-1. **Ngừng tiếp nhận:** giảm khả năng có thêm việc mới; cập nhật readiness để hệ thống điều phối ngừng gửi lưu lượng, đồng thời xử lý độ trễ lan truyền và các request đã được chấp nhận.
-2. **Drain:** cho các tác vụ đang chạy thời gian hoàn thành tự nhiên; với công việc dài, chọn checkpoint để dừng hoặc bàn giao.
-3. **Escalate:** khi quá ngân sách, phát tín hiệu hủy hợp tác và ghi lại việc chưa xong. Một số công việc không thể dừng an toàn giữa chừng, cần chính sách xử lý riêng.
-4. **Đóng tài nguyên:** đóng executor, kết nối, consumer, scheduler, tệp và telemetry theo đúng quan hệ phụ thuộc.
-5. **Quan sát kết quả:** ghi log/metric về số tác vụ đã hoàn thành, còn dở, bị hủy, thời gian drain, nguyên nhân dừng và tình trạng bàn giao.
+1. **Stop intake:** block new incoming work; update readiness so orchestrators stop routing traffic while accounting for propagation delays and already-accepted requests.
+2. **Drain:** give running tasks time to finish naturally; for long jobs, stop or hand off at checkpoints.
+3. **Escalate:** once budget expires, send cooperative cancellation signals and persist unfinished work. Some tasks cannot stop safely mid-flight and need dedicated policies.
+4. **Close resources:** shut down executors, connections, consumers, schedulers, files, and telemetry in dependency order.
+5. **Observe outcomes:** log/emit metrics on completed, partial, and canceled tasks, drain duration, stop cause, and handoff status.
 
-**Readiness** và **liveness** không cùng nghĩa. Readiness cho biết tiến trình có nên nhận thêm lưu lượng hay không; trong giai đoạn drain tiến trình có thể vẫn còn sống và đang xử lý đúng công việc đã nhận. Không nên cấu hình probe khiến tiến trình bị giết ngay khi cần thời gian drain.
+**Readiness** and **liveness** are not the same. Readiness indicates whether a process should receive new traffic; during draining the process remains alive and legitimately finishing accepted work. Never configure probes that kill the process before it gets time to drain.
 
-### 6.1. Kết thúc `ExecutorService` có thời hạn
+### 6.1. Time-bounded `ExecutorService` shutdown
 
-Ví dụ một hàm dừng pool trong Java:
+Example pool-shutdown helper in Java:
 
 ~~~java
 import java.util.List;
@@ -297,16 +297,16 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 
 static void stopExecutor(ExecutorService executor) {
-    executor.shutdown(); // Không nhận task mới; cho task đã nhận tiếp tục.
+    executor.shutdown(); // Reject new tasks; let accepted tasks continue.
     try {
         if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
-            // Tác vụ chưa bắt đầu được trả về; tác vụ đang chạy chỉ được
-            // yêu cầu ngắt, không có bảo đảm đã dừng.
+            // Unstarted tasks are returned; running tasks are only
+            // requested to interrupt, with no guarantee they stopped.
             List<Runnable> neverStarted = executor.shutdownNow();
-            reportUnstartedTasks(neverStarted); // Ứng dụng tự định nghĩa.
+            reportUnstartedTasks(neverStarted); // Application-defined.
 
             if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                reportStillRunning(); // Ghi nhận và kích hoạt xử lý vận hành.
+                reportStillRunning(); // Record and trigger operational handling.
             }
         }
     } catch (InterruptedException interrupted) {
@@ -316,86 +316,86 @@ static void stopExecutor(ExecutorService executor) {
 }
 ~~~
 
-`reportUnstartedTasks` và `reportStillRunning` là các hàm ứng dụng cần triển khai. Đoạn mẫu minh họa thứ tự dừng, **không phải cơ chế bàn giao công việc đã hoàn chỉnh**.
+`reportUnstartedTasks` and `reportStillRunning` are hooks the application must implement. This snippet illustrates shutdown ordering, **not a complete work-handoff mechanism**.
 
-- `shutdown()` từ chối task mới và cho task đã nhận chạy tiếp.
-- `awaitTermination(...)` chờ trong giới hạn; khi trả `false`, executor chưa kết thúc hoàn toàn.
-- `shutdownNow()` thử ngắt task đang chạy và trả về danh sách task trong hàng đợi chưa bắt đầu; không cam kết dừng tác vụ không hợp tác.
-- Nếu thread đang thực hiện shutdown bị ngắt, nên đáp ứng tín hiệu và **khôi phục cờ ngắt** sau khi gọi cơ chế dừng cần thiết.
-- Những tác vụ đã submit nhưng chưa bắt đầu **không tự động được gửi lại** chỉ vì `shutdownNow()` trả danh sách `Runnable`. Bên sở hữu phải có quy trình bền vững để không làm mất công việc.
+- `shutdown()` rejects new tasks while letting submitted tasks continue.
+- `awaitTermination(...)` waits up to a limit; returning `false` means the executor has not fully terminated.
+- `shutdownNow()` attempts to interrupt running tasks and returns queued unstarted tasks; it cannot force uncooperative tasks to stop.
+- If the thread performing shutdown is interrupted, respond to the signal and **restore the interrupt flag** after invoking necessary stop calls.
+- Submitted tasks not yet started **are not automatically requeued** just because `shutdownNow()` returns a `List<Runnable>`. Owners need durable mechanisms to avoid losing work.
 
-Trong ứng dụng thực, **tổng thời gian** chờ còn phải nằm trong ngân sách dừng được môi trường triển khai cấp. Thời gian drain ở ứng dụng cần đủ ngắn để còn thời gian đóng tài nguyên, gửi log và thực hiện bước dự phòng. Không nên giả định mọi shutdown hook đều sẽ được chạy, ví dụ khi tiến trình bị kill cưỡng bức, máy mất điện hoặc hết hạn grace period.
+In real applications, **total wait time** must also fit inside the shutdown grace period granted by the deployment environment. Application drain time must be short enough to leave room for closing resources, flushing logs, and running fallback steps. Never assume every shutdown hook always runs—for instance, during forced kills, power loss, or expired grace periods.
 
-### 6.2. Tín hiệu dừng, hook và quyền sở hữu vòng đời
+### 6.2. Shutdown signals, hooks, and lifecycle ownership
 
-Trên JVM có thể đăng ký shutdown hook, hoặc dùng lifecycle callback của framework đang chạy. Hook chỉ nên điều phối việc dừng theo thứ tự và giới hạn đã định, tránh chờ vô hạn hoặc phụ thuộc vào thành phần cũng đang đóng. Môi trường hệ điều hành/container có thể giới hạn nghiêm ngặt thời gian kết thúc; sau hạn đó, tiến trình có thể bị kết thúc cưỡng bức.
+On the JVM, register shutdown hooks or use lifecycle callbacks from your framework. Hooks should coordinate ordered, time-bounded shutdown without waiting forever or depending on components that are themselves closing. OS/container runtimes enforce strict termination budgets; once expired, processes can be forcibly killed.
 
-Chủ sở hữu của thread pool, HTTP client, database pool hoặc scheduler phải **được xác định rõ**. Nếu mỗi tác vụ tự đóng shared executor, các tác vụ khác có thể bị từ chối ngoài dự kiến. Ngược lại, nếu không ai có trách nhiệm đóng, tiến trình có thể treo do thread còn sống hoặc kết nối bị rò rỉ.
+Owners of thread pools, HTTP clients, database pools, or schedulers must **be explicitly defined**. If individual tasks shut down a shared executor, other tasks will fail unexpectedly. Conversely, if nobody owns closing it, the process may hang with live threads or leaked connections.
 
-## 7. Hủy trong hệ thống phân tán và hàng đợi
+## 7. Cancellation in Distributed Systems and Queues
 
-Trong hệ thống nhiều dịch vụ, hủy một HTTP request ở phía client **không tự động** hủy truy vấn database hay tác vụ đã được đẩy vào message queue. Tín hiệu hủy phải được truyền qua những thành phần có hợp đồng hỗ trợ nó.
+In multi-service systems, canceling a client HTTP request **does not automatically** cancel database queries or jobs already pushed to a message queue. Cancellation signals must be propagated across components whose contracts support them.
 
-| Tình huống | Điều dễ hiểu nhầm | Điều cần thiết kế |
+| Scenario | Common misconception | What must be designed |
 | --- | --- | --- |
-| Client ngắt kết nối | Backend chắc chắn đã ngừng | Server có cơ chế phát hiện ngắt và truyền tín hiệu, nhưng vẫn giữ bất biến dữ liệu |
-| API trả timeout | Tác vụ nền chắc chắn thất bại | Trạng thái thực phải được kiểm tra; hạn chế retry tạo tác dụng phụ trùng |
-| Message consumer bị dừng | Message đã nhận sẽ không bị mất | Chỉ acknowledge theo thời điểm xử lý bền vững; nắm rõ cơ chế redelivery |
-| Tác vụ bị retry | Công việc sẽ chỉ thực hiện một lần | Thiết kế idempotency/deduplication phù hợp với side effect |
-| Dừng worker giữa batch | Toàn batch được tự động rollback | Có checkpoint, ghi nhận phần đã xong và phần cần xử lý tiếp |
-| Gửi tín hiệu hủy đến service phụ | Mọi service đều dừng lập tức | Có truyền deadline/cancellation, chính sách timeout và xác minh kết quả |
+| Client disconnects | Backend definitely stopped | Server detects disconnect and propagates signals while still preserving data invariants |
+| API returns timeout | Background task definitely failed | Real state must be queried; limit retries that duplicate side effects |
+| Message consumer stops | Received messages won't be lost | Acknowledge only at durable processing boundaries; understand redelivery semantics |
+| Task is retried | Work runs only once | Design idempotency/deduplication matched to side effects |
+| Worker stops mid-batch | Whole batch automatically rolls back | Use checkpoints recording completed work and remaining items |
+| Cancel signal sent to downstream service | Every service stops instantly | Propagate deadlines/cancellation, timeout policies, and outcome verification |
 
-### 7.1. Ví dụ với consumer hàng đợi
+### 7.1. Queue consumer example
 
-Giả sử một worker nhận thông điệp từ broker:
+Suppose a worker consumes messages from a broker:
 
 ~~~text
-Nhận message
+Receive message
     |
     v
-Kiểm tra trùng / idempotency
+Check duplicates / idempotency
     |
     v
-Xử lý nghiệp vụ và lưu tiến độ bền vững
+Execute business logic and persist progress durably
     |
     v
 Acknowledge message
 ~~~
 
-Nếu worker bị hủy **trước khi xử lý xong**, việc không xác nhận thông điệp có thể giúp broker phát lại tùy ngữ nghĩa của broker và cấu hình consumer. Nếu nghiệp vụ đã commit nhưng acknowledgement chưa thành công, broker **có thể phát lại** thông điệp: do đó cần xử lý trùng (ví dụ khóa idempotency hoặc trạng thái xử lý bền vững).
+If the worker is canceled **before finishing**, withholding acknowledgement lets the broker redeliver depending on broker semantics and consumer config. If business logic committed yet acknowledgement failed, the broker **may redeliver** the message: thus deduplication (e.g., idempotency keys or durable processed state) is essential.
 
-Không được coi `cancel()` là bằng chứng message đã bị trả về hàng đợi; phải sử dụng API của broker và kiểm tra cơ chế ack/nack, lease hoặc visibility timeout tương ứng. Các bảo đảm như at-most-once, at-least-once và exactly-once cũng phụ thuộc phạm vi; không nên đồng nhất “exactly-once ở broker” với “mọi tác dụng phụ ngoài broker chỉ xảy ra một lần”.
+Never treat `cancel()` as proof a message returned to the queue; use broker APIs and verify ack/nack, lease, or visibility-timeout mechanics. Guarantees like at-most-once, at-least-once, and exactly-once are also scope-dependent; never equate "broker-level exactly-once" with "every external side effect runs only once."
 
-### 7.2. Lệnh hủy trong giao dịch nhiều bước
+### 7.2. Cancellation in multi-step transactions
 
-Có những thao tác hủy được **trước điểm cam kết**, nhưng sau điểm đó phải dùng một hành động nghiệp vụ khác, như hoàn tiền, hủy vận chuyển hoặc tạo bản ghi điều chỉnh. Đối với thao tác thanh toán, nên thiết kế trạng thái bền vững và khả năng đối soát, tránh trả về kết quả `CANCELLED` gây hiểu nhầm rằng tiền chưa bị trừ.
+Some actions can be canceled **before the commit point**, whereas afterward a different business action is needed—such as refunding, canceling shipment, or creating adjustment entries. For payments, design durable state and reconciliation rather than returning `CANCELLED` misleadingly implying no funds were taken.
 
-Khi có yêu cầu hủy và hoàn tất cùng lúc, hãy đặt quy tắc xác định kết quả cuối tại **nguồn sự thật có kiểm soát đồng thời**, không chỉ dựa vào thứ tự log hoặc response của hai thread.
+When completion and cancellation arrive simultaneously, place final-state resolution at **a concurrency-controlled source of truth**, not merely log timestamps or response ordering across threads.
 
-## 8. Độ tin cậy cần quan sát được khi hủy và dừng
+## 8. Observability Needed During Cancellation and Shutdown
 
-Lỗi trong quá trình shutdown thường khó tái hiện vì chỉ xuất hiện lúc triển khai hoặc mất kết nối. Log và metric có cấu trúc giúp phân biệt nguyên nhân:
+Shutdown bugs are often hard to reproduce because they appear only during deployments or disconnects. Structured logs and metrics distinguish causes:
 
-| Dấu hiệu | Ý nghĩa cần điều tra |
+| Signal | What to investigate |
 | --- | --- |
-| `active_tasks` không giảm khi drain | Tác vụ chặn, không kiểm tra hủy, timeout quá dài hoặc deadlock |
-| `cancel_requested` tăng nhưng `cancel_completed` không tăng | Tín hiệu không truyền tới nơi chạy, tác vụ không hợp tác hoặc trạng thái không được chốt |
-| `shutdown_duration` chạm giới hạn | Ngân sách quá ngắn, nhiều công việc dài hoặc thứ tự đóng tài nguyên sai |
-| Số message redelivery tăng sau deploy | Task bị ngắt trước ack, checkpoint thiếu hoặc retry đang trùng |
-| Lỗi “executor rejected” xuất hiện khi dừng | Thành phần vẫn submit việc sau khi pool đã shutdown |
-| Thiếu log kết thúc hoặc file còn khóa | Shutdown không hoàn thành, tài nguyên không được dọn hoặc tiến trình bị kết thúc cưỡng bức |
+| `active_tasks` does not drop during drain | Blocking tasks ignoring cancellation, oversized timeouts, or deadlocks |
+| `cancel_requested` rises while `cancel_completed` stays flat | Signal not reaching execution, uncooperative tasks, or final state never finalized |
+| `shutdown_duration` hits the limit | Budget too short, long-running jobs, or wrong resource close order |
+| Message redeliveries spike after deploy | Tasks interrupted before ack, missing checkpoints, or duplicate retries |
+| "Executor rejected" errors during stop | Components still submitting work after pool shutdown began |
+| Missing shutdown logs or locked files | Shutdown incomplete, resources not cleaned up, or process force-killed |
 
-Những chỉ số này cần gắn với **loại tác vụ, nguyên nhân dừng, request/job ID và giai đoạn vòng đời** khi phù hợp. Tránh log dữ liệu nhạy cảm, token hay toàn bộ payload chỉ để điều tra.
+Attach **task type, stop reason, request/job ID, and lifecycle stage** to these signals where appropriate. Never log sensitive data, tokens, or full payloads just for investigation.
 
-Người bảo trì cần nhận biết rõ một trạng thái **đang hủy** khác với **đã hủy**, vì điều đó quyết định có an toàn để retry, hiển thị hoàn tất hoặc giải phóng tài nguyên hay chưa.
+Maintainers must clearly distinguish **canceling** from **canceled**, as that determines whether it is safe to retry, display completion, or release resources.
 
-## 9. Kiểm thử hủy mà không dựa vào may rủi thời gian
+## 9. Testing Cancellation Without Relying on Timing Luck
 
-Hủy là hành vi đồng thời nên rất dễ có kiểm thử lúc qua lúc trượt nếu chỉ dùng `Thread.sleep(...)` rồi đoán tác vụ đã bắt đầu. Thay vào đó, đồng bộ bằng `CountDownLatch`, `Future` và các giới hạn chờ rõ ràng.
+Cancellation is concurrent behavior, so tests relying on `Thread.sleep(...)` and guessing when a task started easily flake. Instead, synchronize using `CountDownLatch`, `Future`, and explicit wait bounds.
 
-### 9.1. Kiểm tra tác vụ đang chờ phản ứng với ngắt
+### 9.1. Verifying a waiting task responds to interruption
 
-Ví dụ JUnit 5 sau chứng minh **tác vụ thực sự thoát**, thay vì chỉ kiểm tra `Future.isCancelled()`:
+This JUnit 5 example proves **the task actually exits**, rather than only checking `Future.isCancelled()`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -434,64 +434,64 @@ class CancellationTest {
 }
 ~~~
 
-Ví dụ chỉ kiểm tra thao tác chờ có khả năng bị interrupt; nó **không chứng minh** việc hủy truy vấn database hoặc hành động bên ngoài. Trong bộ test thật cần bao phủ đúng loại công việc và cơ chế hủy của thư viện đang dùng.
+This snippet only verifies an interruptible wait; it **does not prove** cancellation of database queries or external calls. Real test suites must cover actual workloads and the cancellation mechanisms of the libraries used.
 
-### 9.2. Các trường hợp nên có trong bộ kiểm thử
+### 9.2. Cases to include in the test suite
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Hủy trước khi task bắt đầu | Task không thực hiện tác dụng phụ, trạng thái cuối nhất quán |
-| Hủy khi task đang chờ interruptible operation | Task phản hồi, giải phóng tài nguyên, không nuốt `InterruptedException` |
-| Hủy khi task đang xử lý bước có tác dụng phụ | Không để lại trạng thái sai; có checkpoint/compensation khi cần |
-| Hủy và hoàn tất xảy ra gần như đồng thời | Chỉ một trạng thái cuối hợp lệ, không mất kết quả hoặc ghi đè |
-| Hai yêu cầu hủy liên tiếp | Không tạo thao tác lặp nguy hiểm |
-| Hết timeout chờ kết quả | Phân biệt timeout của caller với trạng thái thực tế của worker |
-| Hủy khi phụ thuộc không phản hồi | Timeout được áp dụng; giải phóng hoặc cô lập tài nguyên theo hợp đồng |
-| Shutdown khi đang nhận request mới | Dừng intake, từ chối/điều hướng công việc mới đúng lúc |
-| Shutdown khi có task đã nhận, task đang chạy | Drain trong ngân sách và xử lý rõ việc chưa hoàn thành |
-| Shutdown bị ngắt hoặc quá grace period | Có đường dừng dự phòng và khả năng khôi phục khi khởi động lại |
-| Worker xử lý message bị ngắt trước/sau commit | Không mất message, tránh nhân đôi side effect |
-| Khởi động lại sau dừng giữa batch | Tiếp tục từ checkpoint hợp lệ, không xử lý trùng không kiểm soát |
+| Cancel before task starts | Task performs no side effects; final state stays consistent |
+| Cancel while waiting on interruptible operation | Task responds, cleans up resources, never swallows `InterruptedException` |
+| Cancel while executing a step with side effects | No corrupt partial state; checkpoints/compensation applied as needed |
+| Cancel and completion happen nearly simultaneously | Single valid final state; no lost results or overwrites |
+| Two consecutive cancel requests | No dangerous repeated actions |
+| Result wait times out | Distinguishes caller timeout from actual worker state |
+| Cancel when dependency is unresponsive | Timeout enforced; resources released or isolated per contract |
+| Shutdown while receiving new requests | Stops intake, rejects/redirects new work promptly |
+| Shutdown with accepted/running tasks | Drains within budget and handles unfinished work explicitly |
+| Shutdown interrupted or grace period exceeded | Fallback stop path and restart recovery exist |
+| Message worker interrupted before/after commit | No lost messages, avoids duplicate side effects |
+| Restart after mid-batch stop | Resumes from valid checkpoint without uncontrolled reprocessing |
 
-Nên đưa một số tình huống vào **integration test với database/broker thật hoặc môi trường gần thực tế**. Unit test không thể khẳng định được ngữ nghĩa của giao dịch hoặc acknowledgement nếu chúng chỉ được giả lập bằng mock.
+Include key scenarios in **integration tests with real databases/brokers or realistic environments**. Unit tests cannot verify transaction or acknowledgement semantics when mocked away.
 
-## 10. Mối quan hệ với chất lượng mã nguồn
+## 10. Relationship to Source Code Quality
 
-Trong Code Quality Fundamentals, tính dễ hiểu và dễ thay đổi liên quan trực tiếp đến khả năng hủy an toàn:
+In Code Quality Fundamentals, understandability and modifiability tie directly to safe cancellation:
 
-- **Trách nhiệm rõ ràng:** người đọc biết thành phần nào tạo task, gửi tín hiệu hủy, quyết định trạng thái cuối và đóng tài nguyên.
-- **API thể hiện vòng đời:** phân biệt `requestCancellation()` với `awaitStopped()`; không đặt tên `stopImmediately()` nếu chỉ yêu cầu dừng.
-- **Ranh giới tác dụng phụ rõ:** những bước đã commit, chưa commit, cần rollback hoặc cần bù trừ được mô tả tường minh.
-- **Lỗi và trạng thái riêng biệt:** không gộp `TIMEOUT`, `CANCELLED` và `FAILED` vào một cờ boolean mơ hồ.
-- **Tính quan sát được:** log và metric giúp chẩn đoán vì sao shutdown quá hạn, tác vụ bị kẹt hoặc công việc bị phát lại.
-- **Thiết kế thuận tiện cho kiểm thử:** có thể chặn worker ở checkpoint bằng latch/test double, rồi xác minh hành vi khi hủy mà không phụ thuộc vào ngủ chờ.
+- **Clear responsibilities:** readers know which component creates tasks, sends cancellation signals, decides final state, and closes resources.
+- **Lifecycle-expressive APIs:** distinguish `requestCancellation()` from `awaitStopped()`; never name a method `stopImmediately()` if it only requests stopping.
+- **Explicit side-effect boundaries:** committed steps, uncommitted steps, rollback targets, and compensation targets are clearly documented.
+- **Distinct errors and states:** never collapse `TIMEOUT`, `CANCELLED`, and `FAILED` into one vague boolean flag.
+- **Observability:** logs and metrics explain why shutdown timed out, where tasks stalled, or why work replayed.
+- **Testable design:** workers can pause at checkpoints via latches or test doubles to verify cancellation deterministically without sleep timing.
 
-Tăng số lượng thread, timeout hay hook không tự nâng độ tin cậy. Một giải pháp có thể đơn giản hơn nếu tác vụ có ranh giới rõ, nguyên tắc sở hữu tài nguyên nhất quán và quy trình kết thúc được mô tả bằng các trạng thái có thể kiểm tra.
+Adding more threads, timeouts, or hooks does not automatically boost reliability. A simpler solution emerges when tasks have clear boundaries, consistent resource ownership, and verifiable shutdown states.
 
-## 11. Các ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-- **“Gọi `interrupt()` là thread đã dừng.”** Interrupt là tín hiệu; mã đang chạy và thư viện bên dưới phải hợp tác.
-- **“`cancel(true)` trả `true` thì mọi side effect đã bị hủy.”** Trạng thái `Future` không thể thay thế kiểm tra thực tế tác dụng phụ.
-- **“Một lần timeout là lệnh phía server chưa thực hiện.”** Timeout của bên chờ có thể xảy ra sau khi bên kia đã xử lý xong.
-- **“Bắt `InterruptedException` rồi bỏ qua sẽ giúp chương trình ổn định.”** Nuốt ngắt có thể làm task không bao giờ dừng khi dịch vụ shutdown.
-- **“Đóng executor là xong mọi công việc.”** Cần biết còn những task nào đã nhận, chưa bắt đầu, đang chạy hoặc chưa bền vững.
-- **“`finally` luôn chạy khi tiến trình bị kill.”** Khi bị kết thúc cưỡng bức hoặc mất nguồn, không thể dựa vào cleanup trong tiến trình; phải thiết kế khôi phục.
-- **“Chỉ cần retry là không mất dữ liệu.”** Retry có thể tạo tác dụng phụ trùng nếu không có idempotency và checkpoint.
-- **“Shutdown chậm thì tăng grace period thật lớn.”** Cần xác định việc nào không hợp tác, độ trễ được chấp nhận và giới hạn của môi trường triển khai.
+- **"Calling `interrupt()` means the thread stopped."** Interrupt is a signal; running code and underlying libraries must cooperate.
+- **"`cancel(true)` returned `true`, so all side effects were canceled."** `Future` state cannot substitute for checking real side effects.
+- **"A timeout means the server never executed the command."** Caller timeouts can happen after the remote side already finished.
+- **"Catching and ignoring `InterruptedException` keeps the program stable."** Swallowing interrupts can prevent tasks from ever stopping during service shutdown.
+- **"Closing the executor finishes everything."** You must account for accepted, unstarted, running, and non-persisted tasks.
+- **"`finally` always runs when the process is killed."** Under forced termination or power loss, in-process cleanup cannot be relied upon; design recovery.
+- **"Retries alone guarantee zero data loss."** Retries can duplicate side effects without idempotency and checkpoints.
+- **"If shutdown is slow, just set a huge grace period."** Identify uncooperative tasks, acceptable latency, and deployment-environment limits.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Người dùng hủy xuất báo cáo khi tác vụ đã ghi xong một phần tệp. Cần làm gì với tệp tạm, trạng thái job và tiến độ đã lưu?
-2. Phân biệt `Thread.currentThread().isInterrupted()` và `Thread.interrupted()`. Khi nào nên dùng từng phương thức?
-3. Vì sao `Future.isCancelled()` không đủ để khẳng định một lệnh thanh toán chưa được gửi?
-4. Điều gì xảy ra khi gọi `Future.get(2, SECONDS)` và nhận `TimeoutException`? Tác vụ có tự dừng không?
-5. Hãy giải thích thứ tự `shutdown()` → `awaitTermination()` → `shutdownNow()` và giới hạn của từng bước.
-6. Một consumer xử lý và commit message xong nhưng chưa kịp ack thì tiến trình dừng. Khi khởi động lại, lỗi nào có thể xảy ra? Cần thiết kế gì để giảm nguy cơ?
-7. Khi có hai sự kiện hoàn tất và hủy xảy ra cùng thời điểm, cần lưu trạng thái ra sao để không có hai kết quả cuối mâu thuẫn?
-8. Nêu một cách kiểm thử một tác vụ phản hồi với interrupt mà không chỉ sử dụng `Thread.sleep` để chờ may rủi.
-9. Tại sao cần giảm readiness trước khi dừng toàn bộ worker nhưng vẫn phải duy trì liveness đủ lâu cho drain?
-10. Với một tác vụ gồm bước ghi database và gọi API ngoài, hãy chỉ ra checkpoint an toàn và hành động bù trừ có thể cần thiết.
+1. A user cancels a report export after the task already wrote part of the file. What should happen to the temp file, job status, and saved progress?
+2. Distinguish `Thread.currentThread().isInterrupted()` from `Thread.interrupted()`. When should each be used?
+3. Why is `Future.isCancelled()` insufficient to assert a payment command was never sent?
+4. What happens when calling `Future.get(2, SECONDS)` and receiving `TimeoutException`? Does the task stop automatically?
+5. Explain the sequence `shutdown()` → `awaitTermination()` → `shutdownNow()` and the limits of each step.
+6. A consumer processes and commits a message yet stops before acknowledging it. On restart, what bug can occur, and what design reduces the risk?
+7. When completion and cancellation events occur simultaneously, how should state be persisted to avoid conflicting final outcomes?
+8. Describe a way to test an interrupt-responsive task without relying on `Thread.sleep` luck.
+9. Why should readiness drop before stopping all workers while keeping liveness alive long enough for draining?
+10. For a task combining a database write and an external API call, identify safe checkpoints and potential compensation actions.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Hủy thao tác là một giao thức hợp tác có trạng thái, không phải lệnh xóa bỏ mọi điều đã diễn ra.** **Kết thúc có kiểm soát** là khả năng ngừng nhận việc, giải quyết hoặc bàn giao phần đang làm, đóng tài nguyên và công bố kết quả trong giới hạn thời gian. Muốn mã đáng tin cậy, cần thiết kế quyền sở hữu công việc, tín hiệu hủy, ranh giới commit, cơ chế retry/idempotency và kiểm thử các tình huống tranh chấp ngay từ đầu.
+**Operation cancellation is a stateful cooperative protocol, not a command erasing history.** **Graceful shutdown** is the ability to stop accepting new work, resolve or hand off in-flight work, close resources, and report final state within time limits. Reliable code requires designing work ownership, cancellation signals, commit boundaries, retry/idempotency rules, and race-condition tests right from the start.

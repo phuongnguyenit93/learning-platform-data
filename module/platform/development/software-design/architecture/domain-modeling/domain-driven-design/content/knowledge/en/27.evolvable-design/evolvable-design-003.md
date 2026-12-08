@@ -1,32 +1,32 @@
-# Tiền điều kiện, hậu điều kiện và bất biến có thể kiểm chứng
+# Verifiable Preconditions, Postconditions, and Invariants
 
-Trong Domain-Driven Design (DDD), một mô hình miền tốt phải làm rõ hành vi nào được phép, điều gì phải đúng trước khi hành vi bắt đầu và điều gì được bảo đảm sau khi hành vi hoàn tất. Những cam kết này giúp đội ngũ thay đổi phần mềm mà vẫn giữ được quy tắc nghiệp vụ.
+In Domain-Driven Design (DDD), a good domain model must make clear which behaviors are permitted, what must hold true before a behavior begins, and what is guaranteed after the behavior completes. These commitments allow a team to evolve software while preserving business rules.
 
-**Design by Contract (DbC)** diễn đạt hành vi bằng ba khái niệm: tiền điều kiện (precondition), hậu điều kiện (postcondition) và bất biến (invariant). Tiền điều kiện mô tả những gì phải đúng trước khi gọi một hành vi. Hậu điều kiện mô tả điều được bảo đảm nếu hành vi hoàn tất thành công. Bất biến mô tả trạng thái luôn phải hợp lệ tại các ranh giới công khai của một đối tượng hoặc Aggregate.
+**Design by Contract (DbC)** expresses behavior through three concepts: preconditions, postconditions, and invariants. A precondition describes what must be true before calling a behavior. A postcondition describes what is guaranteed if the behavior completes successfully. An invariant describes state that must always remain valid at the public boundaries of an object or Aggregate.
 
-Trong DDD, các hợp đồng này có thể được diễn đạt bằng Value Object, phương thức của Entity/Aggregate, application use case, validation, database constraint và automated test. Mục tiêu là biến quy tắc thành điều có thể đọc, thực thi và kiểm chứng, để một thay đổi trong tương lai không vô tình phá vỡ hành vi đã được thống nhất với chuyên gia nghiệp vụ.
+In DDD, these contracts can be expressed via Value Objects, Entity/Aggregate methods, application use cases, validation, database constraints, and automated tests. The goal is to turn rules into something readable, executable, and verifiable so future changes do not accidentally break behavior agreed upon with domain experts.
 
-## 1. Design by Contract là gì?
+## 1. What is Design by Contract?
 
-Design by Contract xem một thao tác phần mềm như một thỏa thuận giữa bên gọi và bên thực hiện:
+Design by Contract treats a software operation as an agreement between the caller and the provider:
 
-- Bên gọi phải đáp ứng các điều kiện đầu vào đã cam kết.
-- Bên thực hiện phải duy trì các invariant và cung cấp kết quả đúng như cam kết khi thao tác thành công.
-- Nếu điều kiện không được đáp ứng, thao tác phải từ chối theo cách đã định nghĩa.
+- The caller must satisfy the promised input conditions.
+- The provider must preserve invariants and deliver the promised outcome when the operation succeeds.
+- If the conditions are not met, the operation must reject in the defined manner.
 
-Một hợp đồng có thể được biểu diễn bằng ký hiệu Hoare:
+A contract can be expressed in Hoare notation:
 
 \[
 \{P\}\ C\ \{Q\}
 \]
 
-Trong đó:
+Where:
 
-- \(P\) là precondition: điều kiện phải đúng trước khi chạy.
-- \(C\) là command hoặc hành vi được thực hiện.
-- \(Q\) là postcondition: điều kiện phải đúng sau khi hành vi hoàn tất thành công.
+- \(P\) is the precondition: the condition that must hold before running.
+- \(C\) is the command or behavior being executed.
+- \(Q\) is the postcondition: the condition that must hold after the behavior completes successfully.
 
-Ví dụ, hành vi rút tiền:
+For example, a withdrawal behavior:
 
 \[
 \{amount > 0 \land balance \ge amount\}
@@ -34,170 +34,170 @@ Ví dụ, hành vi rút tiền:
 \{balance' = balance - amount\}
 \]
 
-Hợp đồng nói rằng số tiền rút phải dương và số dư đủ trước khi thực hiện. Nếu rút thành công, số dư mới bằng số dư cũ trừ số tiền rút.
+The contract states that the withdrawal amount must be positive and the balance must be sufficient beforehand. If the withdrawal succeeds, the new balance equals the old balance minus the withdrawal amount.
 
-Ký hiệu trên mô tả ý nghĩa logic. Trong code thực tế, cần xác định cả lỗi, side effect, concurrency và điều kiện nào được bảo đảm khi thao tác thất bại.
+This notation describes logical meaning. In real code, you must also define errors, side effects, concurrency, and what is guaranteed when the operation fails.
 
-### Hợp đồng giúp đội ngũ làm rõ điều gì?
+### What do contracts help a team clarify?
 
-Một hợp đồng tốt trả lời được:
+A good contract answers:
 
-- Ai chịu trách nhiệm cung cấp dữ liệu hợp lệ?
-- Hành vi nào được phép ở trạng thái hiện tại?
-- Trạng thái nào phải luôn hợp lệ?
-- Khi thành công, hệ thống bảo đảm điều gì?
-- Khi thất bại, state có được giữ nguyên không?
-- Những thành phần nào có thể thay đổi?
-- Làm thế nào kiểm thử được cam kết đó?
+- Who is responsible for providing valid data?
+- Which behaviors are permitted in the current state?
+- Which state must always remain valid?
+- Upon success, what does the system guarantee?
+- Upon failure, does state remain unchanged?
+- Which parts are allowed to change?
+- How can that commitment be tested?
 
-Hợp đồng không chỉ là comment hoặc tài liệu. Những điều kiện quan trọng cần được thực thi trong code và kiểm chứng bằng test hoặc constraint phù hợp.
+Contracts are not mere comments or documentation. Critical conditions must be enforced in code and verified with appropriate tests or constraints.
 
-## 2. Phân biệt Precondition, Postcondition và Invariant
+## 2. Distinguishing Preconditions, Postconditions, and Invariants
 
-Ba khái niệm có liên quan nhưng không thay thế nhau.
+These three concepts are related, but they do not replace one another.
 
-| Khái niệm | Câu hỏi | Thời điểm | Ví dụ |
+| Concept | Question | Timing | Example |
 |---|---|---|---|
-| Precondition | Điều gì phải đúng để bắt đầu hành vi? | Trước thao tác | Số lượng giữ chỗ phải dương |
-| Postcondition | Điều gì được bảo đảm sau khi thành công? | Sau thao tác | Số lượng đã giữ tăng đúng lượng yêu cầu |
-| Invariant | Trạng thái nào luôn phải hợp lệ? | Trước và sau mọi thao tác công khai | Tồn kho khả dụng không âm |
+| Precondition | What must be true to start the behavior? | Before operation | Reserved quantity must be positive |
+| Postcondition | What is guaranteed after success? | After operation | Reserved quantity increases by requested amount |
+| Invariant | What state must always be valid? | Before and after every public operation | Available stock is non-negative |
 
-Ví dụ với Aggregate Inventory:
+Example with an `Inventory` Aggregate:
 
-- Precondition của reserve(quantity): quantity lớn hơn 0 và số lượng khả dụng đủ.
-- Postcondition khi thành công: reserved tăng quantity, available giảm quantity.
-- Invariant: onHand không âm, reserved không âm và reserved không vượt onHand.
+- Precondition of `reserve(quantity)`: `quantity` is greater than 0 and available quantity is sufficient.
+- Postcondition upon success: `reserved` increases by `quantity`, `available` decreases by `quantity`.
+- Invariant: `onHand` is non-negative, `reserved` is non-negative, and `reserved` does not exceed `onHand`.
 
-Một precondition có thể kiểm tra một invariant trước khi hành vi chạy. Postcondition có thể chứng minh một invariant vẫn được giữ sau khi chạy. Nhưng mỗi loại trả lời một câu hỏi khác nhau.
+A precondition may verify an invariant before a behavior runs. A postcondition may prove an invariant still holds afterward. Yet each answers a distinct question.
 
-### Invariant không phải điều kiện chỉ kiểm tra khi tạo object
+### Invariants are not conditions checked only at object creation
 
-Invariant phải đúng trong toàn bộ vòng đời của đối tượng tại các ranh giới công khai. Nếu chỉ kiểm tra trong constructor mà các phương thức sau đó có thể phá vỡ trạng thái, invariant chưa được bảo vệ.
+An invariant must hold throughout the object's entire lifecycle at public boundaries. If it is checked only in the constructor while subsequent methods can corrupt state, the invariant is not protected.
 
-### Postcondition chỉ áp dụng khi hành vi thành công
+### Postconditions apply only when the behavior succeeds
 
-Nếu một command bị từ chối vì không đủ tồn kho, postcondition của nhánh thành công không áp dụng. Hợp đồng cần mô tả rõ kết quả thất bại, chẳng hạn state không đổi và không phát event StockReserved.
+If a command is rejected due to insufficient stock, the postcondition of the success branch does not apply. The contract should specify the failure outcome clearly—for example, state remains unchanged and no `StockReserved` event is emitted.
 
-## 3. Precondition: điều kiện để hành vi được phép bắt đầu
+## 3. Preconditions: conditions to allow a behavior to start
 
-Precondition xác định yêu cầu tối thiểu để một hành vi có ý nghĩa và có thể được thực hiện an toàn.
+Preconditions specify the minimum requirements for a behavior to be meaningful and safely executable.
 
-Ví dụ:
+For example:
 
-- Order.confirm() yêu cầu đơn còn ở trạng thái Draft và có ít nhất một dòng hàng.
-- Payment.capture(amount) yêu cầu payment đã được authorize và amount nằm trong giới hạn được phép capture.
-- Inventory.reserve(quantity) yêu cầu quantity dương và còn đủ hàng.
-- Membership.upgrade(tier) yêu cầu tier mới cao hơn tier hiện tại và khách hàng đáp ứng điều kiện nâng hạng.
+- `Order.confirm()` requires the order to still be in Draft status and contain at least one order line.
+- `Payment.capture(amount)` requires the payment to be authorized and `amount` to be within the capturable limit.
+- `Inventory.reserve(quantity)` requires `quantity` to be positive and enough stock to be available.
+- `Membership.upgrade(tier)` requires the new tier to be higher than the current tier and the customer to meet upgrade eligibility.
 
-Precondition có thể gồm:
+Preconditions may include:
 
-1. Điều kiện về kiểu và cấu trúc dữ liệu.
-2. Điều kiện về giá trị.
-3. Điều kiện về trạng thái hiện tại.
-4. Điều kiện về quyền thực hiện.
-5. Điều kiện về tài nguyên hoặc dữ liệu liên quan.
-6. Điều kiện về thời gian hoặc phiên bản.
+1. Type and data-structure conditions.
+2. Value conditions.
+3. Current-state conditions.
+4. Authorization conditions.
+5. Related-resource or reference-data conditions.
+6. Time or version conditions.
 
-Không phải mọi precondition đều thuộc cùng một layer. Ví dụ, JSON có đúng kiểu là trách nhiệm API adapter; Order có thể được xác nhận hay không là trách nhiệm domain; actor có quyền trên order hay không thường được kiểm tra ở application/security layer.
+Not all preconditions belong to the same layer. For instance, verifying JSON types is the API adapter's responsibility; whether an `Order` can be confirmed is the domain's responsibility; whether an actor has permission on an order is typically checked in the application/security layer.
 
-### Kiểm tra precondition tại nơi có thẩm quyền
+### Enforce preconditions at the authoritative location
 
-Giả sử một endpoint kiểm tra đơn đang ở trạng thái Draft trước khi gọi handler:
+Suppose an endpoint checks that an order is in Draft status before calling the handler:
 
     if (order.status() == DRAFT) {
         handler.confirm(orderId);
     }
 
-Kiểm tra này có thể hữu ích để trả phản hồi sớm, nhưng không đủ để bảo vệ quy tắc. Trạng thái có thể thay đổi sau lần đọc, và một use case khác có thể gọi Aggregate mà không đi qua endpoint này.
+This check can be useful for providing early feedback, but it is insufficient to protect the rule. State can change after the read, and another use case might call the Aggregate without going through this endpoint.
 
-Aggregate vẫn phải tự kiểm tra điều kiện khi thực thi:
+The Aggregate must still check the condition upon execution:
 
     order.confirm();
 
-Domain behavior phải bảo vệ precondition có ý nghĩa nghiệp vụ. Kiểm tra ở API chỉ là lớp phản hồi sớm, không phải nguồn bảo vệ cuối cùng.
+Domain behavior must protect business-meaningful preconditions. API checks serve only as an early feedback layer, not the final authority.
 
-## 4. Postcondition: cam kết sau khi hành vi hoàn tất
+## 4. Postconditions: commitments after behavior completes
 
-Postcondition mô tả điều mà bên gọi có thể tin cậy sau khi hành vi trả về thành công.
+A postcondition describes what the caller can rely on after the behavior returns successfully.
 
-Ví dụ với Order.confirm():
+Example with `Order.confirm()`:
 
-- Trạng thái đơn chuyển từ Draft sang Confirmed.
-- Thời điểm xác nhận được ghi nhận.
-- Mọi dòng hàng cần thiết vẫn thuộc đơn.
-- Event OrderConfirmed được ghi nhận để phát sau commit.
+- Order status transitions from Draft to Confirmed.
+- The confirmation timestamp is recorded.
+- All required order lines remain attached to the order.
+- An `OrderConfirmed` event is recorded for publishing after commit.
 
-Ví dụ với Inventory.reserve(quantity):
+Example with `Inventory.reserve(quantity)`:
 
-- reserved tăng đúng quantity.
-- available giảm đúng quantity.
-- Reservation mới có identity.
-- Tổng lượng giữ chỗ không vượt lượng tồn thực tế.
+- `reserved` increases by exactly `quantity`.
+- `available` decreases by exactly `quantity`.
+- The new Reservation has an identity.
+- Total reserved quantity does not exceed physical on-hand stock.
 
-Một postcondition tốt không chỉ nói “method trả về true”. Nó nói kết quả nghiệp vụ nào được bảo đảm.
+A good postcondition does not merely say "the method returns true." It specifies what business outcome is guaranteed.
 
-### Postcondition và frame condition
+### Postconditions and frame conditions
 
-Ngoài điều gì thay đổi, hợp đồng có thể mô tả điều gì không được thay đổi. Trong DbC, phần này thường được gọi là frame condition.
+In addition to what changes, a contract can describe what must not change. In DbC, this is often called a frame condition.
 
-Ví dụ, khi đổi địa chỉ giao hàng:
+For example, when changing a shipping address:
 
-- deliveryAddress phải bằng địa chỉ mới.
-- orderId, customerId và các dòng hàng không đổi.
-- Tổng tiền không đổi nếu phí giao hàng không phụ thuộc địa chỉ.
-- Trạng thái đơn vẫn được giữ nguyên nếu nghiệp vụ cho phép đổi địa chỉ ở trạng thái hiện tại.
+- `deliveryAddress` must equal the new address.
+- `orderId`, `customerId`, and order lines remain unchanged.
+- Total amount remains unchanged if shipping fees do not depend on address.
+- Order status remains unchanged if the business permits address changes in the current status.
 
-Frame condition giúp ngăn một refactor vô tình thay đổi dữ liệu ngoài phạm vi use case.
+Frame conditions help prevent refactorings from accidentally altering data outside the use case's scope.
 
-### Hành vi thất bại cũng cần hợp đồng
+### Failed behaviors also need a contract
 
-Ví dụ reserve(quantity) có thể trả về InsufficientStock. Hợp đồng nên nói rõ:
+For example, `reserve(quantity)` may return `InsufficientStock`. The contract should make clear:
 
-- Không tạo reservation.
-- onHand và reserved không đổi.
-- Không phát event thành công.
-- Kết quả lỗi chứa thông tin đủ để application xử lý.
+- No reservation is created.
+- `onHand` and `reserved` remain unchanged.
+- No success event is emitted.
+- The failure result carries enough information for the application to handle.
 
-Điều này quan trọng với thao tác có side effect hoặc nhiều bước.
+This matters especially for operations with side effects or multiple steps.
 
-## 5. Invariant: trạng thái luôn phải hợp lệ
+## 5. Invariants: state that must always be valid
 
-Invariant là quy tắc mà đối tượng hoặc Aggregate phải duy trì. Nó giới hạn những state có thể tồn tại ở ranh giới công khai.
+An invariant is a rule that an object or Aggregate must maintain. It restricts which states can exist at public boundaries.
 
-Ví dụ:
+For example:
 
-- Số lượng của một OrderLine phải lớn hơn 0.
-- Tổng tiền của Order không được âm.
-- Tổng số lượng đã giữ không được vượt số lượng tồn.
-- Một Payment đã Captured không thể quay về Authorized.
-- Một Invoice đã Issued không thể bị xóa như một draft.
-- Một tài khoản đã đóng không thể tiếp tục ghi nhận giao dịch mới.
+- An `OrderLine`'s quantity must be greater than 0.
+- An `Order`'s total amount must not be negative.
+- Total reserved quantity must not exceed on-hand quantity.
+- A Captured `Payment` cannot transition back to Authorized.
+- An Issued `Invoice` cannot be deleted like a draft.
+- A closed account cannot continue recording new transactions.
 
-Invariant có thể ở nhiều phạm vi:
+Invariants can exist at multiple scopes:
 
-| Phạm vi | Ví dụ | Cơ chế bảo vệ |
+| Scope | Example | Enforcement mechanism |
 |---|---|---|
-| Value Object | Quantity luôn dương | Constructor/factory |
-| Entity | Email hoặc identity không bị thay đổi tùy tiện | Encapsulation và behavior |
-| Aggregate | Order không xác nhận khi chưa có dòng hàng | Aggregate Root |
-| Bounded Context | Mã hóa đơn là duy nhất | Domain policy và database unique constraint |
-| Hệ thống phân tán | Không giữ hàng vượt tồn kho | Context sở hữu Inventory, transaction và concurrency control |
+| Value Object | Quantity is always positive | Constructor/factory |
+| Entity | Email or identity cannot be mutated arbitrarily | Encapsulation and behavior |
+| Aggregate | Order cannot confirm with no lines | Aggregate Root |
+| Bounded Context | Invoice number is unique | Domain policy and database unique constraint |
+| Distributed system | Do not reserve beyond stock | Inventory-owning context, transactions, and concurrency control |
 
-### Invariant cần được bảo vệ ở mọi đường thay đổi
+### Invariants must be protected along every mutation path
 
-Nếu một Aggregate có nhiều phương thức công khai, mỗi phương thức có khả năng thay đổi state đều phải duy trì invariant. Không nên dựa vào một application handler duy nhất để giữ quy tắc nếu còn đường ghi khác.
+If an Aggregate has multiple public methods, every method capable of changing state must maintain invariants. Do not rely on a single application handler to preserve a rule if another write path exists.
 
-### Invariant có thể phụ thuộc vào dữ liệu ngoài
+### Invariants may depend on external data
 
-Một số quy tắc cần thông tin do context khác sở hữu, ví dụ hạn mức tín dụng hoặc tồn kho. Aggregate không nên tự gọi network để lấy dữ liệu. Application có thể lấy thông tin qua port, sau đó gọi domain behavior với dữ kiện cần thiết. Nếu dữ liệu có thể thay đổi đồng thời, context sở hữu phải bảo vệ quyết định cuối cùng.
+Some rules require information owned by another context, such as credit limits or inventory stock. An Aggregate should not make network calls on its own to fetch data. The Application layer can fetch the data via a port and pass the necessary facts into the domain behavior. If that data can change concurrently, the owning context must protect the final decision.
 
-## 6. Đặt hợp đồng ở đúng nơi trong DDD
+## 6. Place contracts in the right layer in DDD
 
-Một quy tắc cần được đặt ở layer có đủ thông tin và quyền kiểm soát để bảo vệ nó.
+A rule must be placed in the layer that has sufficient information and authority to enforce it.
 
 ### Value Object
 
-Value Object bảo vệ invariant nội tại của một giá trị.
+A Value Object protects the intrinsic invariants of a value.
 
 ~~~java
 public record Quantity(int value) {
@@ -211,53 +211,53 @@ public record Quantity(int value) {
 }
 ~~~
 
-Sau khi tạo thành công, mọi Quantity đều có giá trị dương. Các domain method có thể dựa vào cam kết đó mà không phải lặp lại kiểm tra.
+Once constructed successfully, every `Quantity` holds a positive value. Domain methods can rely on that commitment without repeating the check.
 
 ### Entity
 
-Entity bảo vệ identity và các chuyển đổi hợp lệ trong vòng đời của nó.
+An Entity protects its identity and valid transitions throughout its lifecycle.
 
-Ví dụ, Payment có thể cho phép authorize khi đang Pending và capture khi đang Authorized. Không nên cho phép code bên ngoài gán trực tiếp status.
+For example, `Payment` may allow `authorize` while Pending and `capture` while Authorized. External code should not be allowed to assign `status` directly.
 
 ### Aggregate Root
 
-Aggregate Root bảo vệ invariant cần nhất quán trong Aggregate boundary. Nó là cổng thay đổi state của các entity con.
+The Aggregate Root protects invariants that must remain consistent within the Aggregate boundary. It acts as the gateway for mutating child entities.
 
-Ví dụ, Order quyết định có thể thêm dòng hàng, xác nhận hoặc hủy đơn hay không. Application gọi hành vi root thay vì sửa trực tiếp OrderLine rồi tự cập nhật tổng tiền.
+For example, `Order` decides whether lines can be added, confirmed, or cancelled. The Application layer calls root behaviors instead of modifying `OrderLine` directly and updating totals itself.
 
 ### Application Layer
 
-Application Layer kiểm tra và phối hợp các điều kiện của use case:
+The Application Layer verifies and coordinates use-case conditions:
 
-- Actor có quyền thực hiện không?
-- Tài nguyên có tồn tại không?
-- Dữ liệu tham chiếu đã được tải chưa?
-- Transaction boundary và expected version là gì?
-- Sau commit cần trả kết quả nào?
+- Is the actor authorized to perform the action?
+- Does the resource exist?
+- Has reference data been loaded?
+- What are the transaction boundary and expected version?
+- What result should be returned after commit?
 
-Application không nên thay thế invariant của Aggregate bằng các câu lệnh điều kiện rải rác.
+The Application layer should not replace Aggregate invariants with scattered conditional checks.
 
-### Infrastructure và database
+### Infrastructure and database
 
-Database constraint bảo vệ những điều kiện cần đúng ngay cả khi có nhiều instance hoặc nhiều tiến trình ghi đồng thời:
+Database constraints protect conditions that must hold even across multiple instances or concurrent writers:
 
-- Unique constraint.
-- Foreign key.
-- Check constraint.
-- Optimistic version.
-- Atomic conditional update.
+- Unique constraints.
+- Foreign keys.
+- Check constraints.
+- Optimistic version columns.
+- Atomic conditional updates.
 
-Các constraint này bổ sung cho domain model, không thay thế việc diễn đạt quy tắc bằng ngôn ngữ nghiệp vụ.
+These constraints complement the domain model; they do not replace expressing rules in the domain language.
 
-## 7. Ví dụ: hợp đồng của Aggregate Inventory
+## 7. Example: contract of the Inventory Aggregate
 
-Giả sử Inventory quản lý số lượng hàng tại một kho. Mô hình có:
+Suppose `Inventory` manages stock quantities at a warehouse. The model has:
 
-- onHand: số lượng thực có trong kho.
-- reserved: số lượng đã giữ cho các đơn.
-- available: số lượng có thể tiếp tục giữ.
+- `onHand`: physical quantity in the warehouse.
+- `reserved`: quantity reserved for orders.
+- `available`: quantity still available to reserve.
 
-Các invariant:
+Invariants:
 
 \[
 onHand \ge 0
@@ -275,13 +275,13 @@ reserved \le onHand
 available = onHand - reserved
 \]
 
-Precondition của reserve(quantity):
+Precondition of `reserve(quantity)`:
 
 \[
 quantity > 0 \land quantity \le available
 \]
 
-Postcondition khi thành công:
+Postconditions upon success:
 
 \[
 reserved' = reserved + quantity
@@ -291,13 +291,13 @@ reserved' = reserved + quantity
 available' = available - quantity
 \]
 
-Frame condition:
+Frame conditions:
 
-- onHand không đổi.
-- productId và warehouseId không đổi.
-- Các reservation đã tồn tại không bị thay đổi.
+- `onHand` does not change.
+- `productId` and `warehouseId` do not change.
+- Existing reservations are not altered.
 
-### Triển khai domain model
+### Domain model implementation
 
 ~~~java
 public final class Inventory {
@@ -369,48 +369,48 @@ public final class Inventory {
 }
 ~~~
 
-Constructor bảo vệ invariant ban đầu. Các behavior công khai bảo vệ precondition và giữ invariant sau mỗi thay đổi.
+The constructor enforces the initial invariant. Public behaviors enforce preconditions and preserve invariants after each change.
 
-Trong ví dụ đơn giản, reserved += quantity không thể vượt onHand vì precondition đã kiểm tra quantity <= available(). Với hệ thống thật, cần bổ sung identity và lifecycle của Reservation, persistence, transaction và concurrency control.
+In this simple example, `reserved += quantity` cannot exceed `onHand` because the precondition checked `quantity <= available()`. In a real system, Reservation identity and lifecycle, persistence, transactions, and concurrency control would be added.
 
-### Kiểm chứng postcondition
+### Verifying postconditions
 
-Sau khi reserve(3) thành công:
+After `reserve(3)` succeeds:
 
-- reserved mới bằng reserved cũ cộng 3.
-- available mới bằng available cũ trừ 3.
-- onHand không đổi.
-- Invariant vẫn đúng.
+- New `reserved` equals old `reserved` plus 3.
+- New `available` equals old `available` minus 3.
+- `onHand` is unchanged.
+- Invariants still hold.
 
-Nếu reserve(3) thất bại do thiếu hàng, state phải không thay đổi.
+If `reserve(3)` fails due to insufficient stock, state must remain unchanged.
 
-## 8. Precondition của command và authorization
+## 8. Command preconditions and authorization
 
-Không phải mọi điều kiện đầu vào đều là domain invariant. Một use case có thể yêu cầu actor phải có quyền thao tác trên tài nguyên.
+Not every input condition is a domain invariant. A use case may require the actor to have permission to act on the resource.
 
-Ví dụ CancelOrderCommand có thể cần:
+For example, `CancelOrderCommand` may require:
 
-- Order ID hợp lệ.
-- Actor đã xác thực.
-- Actor có quyền hủy đơn của customer đó.
-- Đơn chưa được giao.
-- Lý do hủy đáp ứng policy.
+- A valid Order ID.
+- An authenticated actor.
+- The actor has permission to cancel that customer's order.
+- The order has not yet shipped.
+- The cancellation reason satisfies policy.
 
-Phân loại:
+Classification:
 
-- Order ID có cấu trúc hợp lệ: boundary hoặc Value Object.
-- Actor đã xác thực: authentication layer.
-- Actor có quyền hủy order: application authorization policy.
-- Đơn có thể hủy ở trạng thái hiện tại: domain behavior.
-- Lý do hủy là bắt buộc theo chính sách: application/domain tùy ownership.
+- Order ID is structurally valid: boundary or Value Object.
+- Actor is authenticated: authentication layer.
+- Actor is authorized to cancel the order: application authorization policy.
+- Order can be cancelled in its current state: domain behavior.
+- Cancellation reason is mandatory per policy: application or domain depending on ownership.
 
-Không nên gom mọi điều kiện vào một method validate() khổng lồ. Hãy đặt từng điều kiện ở nơi chịu trách nhiệm và đảm bảo use case không thể bỏ qua các kiểm tra có ý nghĩa bảo mật hoặc nghiệp vụ.
+Do not lump every condition into a single giant `validate()` method. Place each condition where responsibility lies and ensure the use case cannot bypass security- or business-critical checks.
 
-## 9. Hợp đồng cho state transition
+## 9. Contracts for state transitions
 
-Một Entity hoặc Aggregate thường có state machine. Hợp đồng của từng hành vi cần xác định trạng thái nguồn, trạng thái đích và điều kiện chuyển đổi.
+An Entity or Aggregate often has a state machine. Each behavior's contract should define source states, target states, and transition conditions.
 
-Ví dụ Order:
+Example for `Order`:
 
     DRAFT
       | confirm
@@ -423,34 +423,34 @@ Ví dụ Order:
       v
     DELIVERED
 
-Một số chuyển đổi có thể bị từ chối:
+Some transitions must be rejected:
 
     DRAFT -> DELIVERED
     CANCELLED -> SHIPPED
     DELIVERED -> CANCELLED
 
-Bảng hợp đồng:
+Contract table:
 
-| Hành vi | Precondition | Postcondition |
+| Behavior | Precondition | Postcondition |
 |---|---|---|
-| confirm() | Draft, có ít nhất một line, dữ liệu giá đã chốt | Confirmed, có confirmedAt |
-| ship() | Confirmed, fulfillment đã sẵn sàng | Shipped, có shippedAt |
-| deliver() | Shipped, có bằng chứng giao hàng hợp lệ | Delivered, có deliveredAt |
-| cancel(reason) | Chưa Shipped hoặc Delivered, lý do hợp lệ | Cancelled, lưu reason và cancelledAt |
+| `confirm()` | Draft, at least one line, pricing finalized | Confirmed, `confirmedAt` recorded |
+| `ship()` | Confirmed, fulfillment ready | Shipped, `shippedAt` recorded |
+| `deliver()` | Shipped, valid proof of delivery | Delivered, `deliveredAt` recorded |
+| `cancel(reason)` | Not Shipped or Delivered, valid reason | Cancelled, `reason` and `cancelledAt` saved |
 
-Aggregate phải kiểm soát các chuyển đổi này. Không nên expose setter cho status để caller tự quyết định trạng thái đích.
+The Aggregate must control these transitions. Do not expose a setter for `status` that lets callers pick the target state themselves.
 
-### State transition có thể phát Domain Event
+### State transitions can emit Domain Events
 
-Nếu confirm() thành công, Aggregate có thể ghi nhận OrderConfirmed. Event chỉ được publish sau khi transaction lưu Aggregate commit, thường qua outbox nếu cần bảo đảm không mất thông điệp.
+If `confirm()` succeeds, the Aggregate can record `OrderConfirmed`. The event is published only after the transaction saving the Aggregate commits, typically via an outbox if delivery guarantees are needed.
 
-Postcondition của domain method có thể là event đã được ghi nhận trong Aggregate; postcondition của use case có thể bao gồm event được lưu bền vững cùng thay đổi. Hai cam kết này thuộc hai phạm vi khác nhau.
+A domain method's postcondition may be that the event has been recorded on the Aggregate; the use case's postcondition may include the event being durably persisted alongside the state change. Those two commitments belong to different scopes.
 
-## 10. Hợp đồng và lỗi nghiệp vụ
+## 10. Contracts and business errors
 
-Khi precondition không được đáp ứng, hệ thống cần một cách từ chối rõ ràng.
+When a precondition is not met, the system needs a clear way to reject the request.
 
-Có thể dùng exception có ý nghĩa domain:
+You can use domain-meaningful exceptions:
 
 ~~~java
 if (quantity > available()) {
@@ -458,7 +458,7 @@ if (quantity > available()) {
 }
 ~~~
 
-Hoặc trả về kiểu kết quả:
+Or return a result type:
 
 ~~~java
 public sealed interface ReserveResult {
@@ -467,63 +467,63 @@ public sealed interface ReserveResult {
 }
 ~~~
 
-Chọn exception hay Result tùy convention và semantics của ứng dụng. Điều quan trọng là:
+Choosing exceptions or Result types depends on application conventions and semantics. What matters is:
 
-- Business rejection không bị nhầm với lỗi hạ tầng.
-- Caller biết hành vi đã thành công hay bị từ chối.
-- State không bị thay đổi một phần ngoài hợp đồng.
-- Không trả stack trace hoặc chi tiết nội bộ ra API.
-- Các lỗi quan trọng có mã ổn định để client và vận hành xử lý.
+- Business rejections are not confused with infrastructure errors.
+- Callers know whether the behavior succeeded or was rejected.
+- State is not partially mutated outside the contract.
+- Stack traces or internal details are not returned in APIs.
+- Important errors carry stable codes for clients and operations to handle.
 
-Một postcondition của nhánh rejected có thể là state không đổi. Nếu thao tác có thể thực hiện một số bước trước khi thất bại, cần transaction hoặc thiết kế workflow để bảo đảm kết quả đúng như cam kết.
+A postcondition of the rejected branch can be that state remains unchanged. If an operation performs intermediate steps before failing, transactions or workflow design are required to uphold that commitment.
 
-## 11. Hợp đồng giữa Application Service và Repository
+## 11. Contracts between Application Service and Repository
 
-Repository cũng có contract, không chỉ là một API truy cập dữ liệu.
+A Repository also has a contract, not just a data-access API.
 
-Ví dụ:
+For example:
 
-findById(id):
+`findById(id)`:
 
-- Nếu tìm thấy, trả về Aggregate tương ứng với identity.
-- Nếu không có, trả về empty hoặc một lỗi đã quy ước.
-- Không trả về Aggregate thuộc identity khác.
+- If found, returns the Aggregate matching the identity.
+- If absent, returns empty or an agreed error.
+- Never returns an Aggregate belonging to a different identity.
 
-save(aggregate):
+`save(aggregate)`:
 
-- Lưu state của Aggregate theo identity.
-- Tuân thủ optimistic version nếu có.
-- Thay đổi được commit trong transaction của use case.
-- Nếu conflict, trả lỗi concurrency rõ ràng.
-- Không âm thầm ghi đè state mới hơn.
+- Persists the Aggregate's state by identity.
+- Respects optimistic versioning if present.
+- Changes commit within the use case's transaction.
+- On conflict, throws/returns a clear concurrency error.
+- Does not silently overwrite newer state.
 
-Một contract quan trọng là semantics của save() không nên bị hiểu nhầm là dữ liệu đã commit nếu ORM mới chỉ flush. Application cần biết khi nào transaction hoàn tất để công bố kết quả hoặc phát event.
+A crucial contract detail is that `save()` semantics should not be mistaken for committed data if an ORM has only flushed. The Application layer must know when the transaction completes before announcing results or publishing events.
 
-### Repository contract test
+### Repository contract tests
 
-Nếu có nhiều implementation, ví dụ in-memory repository và SQL repository, contract test có thể xác nhận cả hai tuân thủ cùng semantics:
+If multiple implementations exist—such as an in-memory repository and a SQL repository—contract tests can verify both obey the same semantics:
 
-- Save rồi load trả lại Aggregate tương đương.
-- Không tìm thấy trả đúng kết quả.
-- Version conflict không ghi đè dữ liệu.
-- Query không làm lộ Aggregate khác.
-- Transaction rollback không để lại thay đổi đã thất bại.
+- Saving then loading returns an equivalent Aggregate.
+- Missing IDs return the expected empty/error result.
+- Version conflicts do not overwrite data.
+- Queries do not leak other Aggregates.
+- Transaction rollbacks leave no failed changes behind.
 
-Contract test giúp thay implementation persistence mà không làm thay đổi hành vi được application kỳ vọng.
+Contract tests enable swapping persistence implementations without altering the behavior expected by the application.
 
-## 12. Hợp đồng ở ranh giới API
+## 12. Contracts at API boundaries
 
-API request có thể được kiểm tra trước khi tạo Command:
+API requests can be validated before constructing a Command:
 
-- Field bắt buộc có mặt.
-- Chuỗi có độ dài hợp lệ.
-- Kiểu dữ liệu đúng.
-- Số lượng dương.
-- Header và version đúng format.
+- Required fields are present.
+- String lengths are valid.
+- Data types are correct.
+- Quantities are positive.
+- Headers and versions match expected formats.
 
-Nhưng validation ở API không phải hợp đồng cuối cùng của domain. Client có thể bỏ qua validation, request có thể đến từ message consumer hoặc batch job, và state có thể thay đổi sau khi request được kiểm tra.
+However, API validation is not the final domain contract. Clients can bypass validation, requests can arrive from message consumers or batch jobs, and state may change after the request is validated.
 
-Một luồng phù hợp:
+An appropriate flow:
 
     HTTP DTO
        |
@@ -548,47 +548,47 @@ Một luồng phù hợp:
        v
     HTTP response
 
-Mỗi lớp bảo vệ một loại hợp đồng. Không nên lặp cùng một quy tắc ở mọi nơi nếu không có lý do, nhưng điều kiện có thẩm quyền phải được bảo vệ tại nơi có thể kiểm soát nó.
+Each layer enforces a distinct kind of contract. Do not duplicate the same rule everywhere without reason, but authoritative conditions must be enforced where they can actually be controlled.
 
-## 13. Hậu điều kiện với transaction và side effect
+## 13. Postconditions with transactions and side effects
 
-Postcondition cần phân biệt kết quả trong bộ nhớ với kết quả đã được commit.
+Postconditions must distinguish in-memory outcomes from committed outcomes.
 
-Ví dụ, application gọi:
+For example, the application calls:
 
     order.confirm();
     orders.save(order);
 
-Sau khi save() trả về, transaction có thể chưa commit. Nếu commit thất bại, không thể tuyên bố use case đã thành công.
+After `save()` returns, the transaction may not have committed yet. If the commit fails, the use case cannot claim success.
 
-Với side effect ngoài database như gửi email hoặc publish message, postcondition cũng cần xác định thời điểm:
+For side effects outside the database, such as sending emails or publishing messages, postconditions must also clarify timing:
 
-- Domain method ghi nhận event.
-- Transaction lưu Aggregate và outbox record.
-- Database commit thành công.
-- Publisher gửi event.
-- Consumer xử lý event.
+- The domain method records an event.
+- The transaction saves the Aggregate and an outbox record.
+- The database commit succeeds.
+- A publisher dispatches the event.
+- A consumer processes the event.
 
-Một use case có thể bảo đảm “đã ghi nhận yêu cầu gửi thông báo” sau commit, nhưng không thể bảo đảm email đã đến inbox người nhận chỉ vì outbox record được commit.
+A use case can guarantee "a notification request was durably recorded" after commit, but it cannot guarantee an email has arrived in the recipient's inbox simply because an outbox record was committed.
 
-Hãy mô tả chính xác mức cam kết của từng bước. Điều này đặc biệt quan trọng với payment, shipping, notification và workflow nhiều context.
+Specify the exact commitment level of each step. This is especially important for payments, shipping, notifications, and multi-context workflows.
 
-## 14. Invariant và concurrency
+## 14. Invariants and concurrency
 
-Một precondition có thể đúng khi đọc state nhưng không còn đúng khi ghi.
+A precondition can hold when reading state yet no longer hold when writing.
 
-Ví dụ, Inventory có 5 đơn vị khả dụng. Hai request cùng đọc số lượng 5 và mỗi request muốn giữ 4. Nếu cả hai cùng kiểm tra trong bộ nhớ rồi ghi, tổng lượng giữ có thể vượt tồn.
+For example, `Inventory` has 5 available units. Two requests both read 5 and each wants to reserve 4. If both validate in memory and then write, total reserved stock could exceed available stock.
 
-Vì vậy, invariant cần được bảo vệ tại thời điểm commit bằng cơ chế phù hợp:
+Therefore, invariants must be protected at commit time via an appropriate mechanism:
 
-- Optimistic locking với version.
-- Pessimistic locking trên tài nguyên cần bảo vệ.
-- Atomic conditional update.
-- Unique/check constraint.
-- Serialize command theo identity.
-- Transaction isolation phù hợp.
+- Optimistic locking with version numbers.
+- Pessimistic locking on the protected resource.
+- Atomic conditional updates.
+- Unique/check constraints.
+- Serializing commands by identity.
+- Appropriate transaction isolation levels.
 
-Ví dụ một conditional update:
+Example of a conditional update:
 
 ~~~sql
 UPDATE inventory
@@ -600,50 +600,50 @@ WHERE product_id = :productId
   AND version = :expectedVersion;
 ~~~
 
-Nếu số dòng được cập nhật bằng 0, điều kiện không còn đúng hoặc version đã thay đổi. Application phải nạp state mới và quyết định lại, hoặc trả conflict.
+If the updated row count is 0, either the condition no longer holds or the version has changed. The Application layer must reload fresh state and decide again, or return a conflict.
 
-Không nên chỉ kiểm tra precondition trong Java rồi cho rằng database sẽ giữ invariant khi có nhiều request đồng thời.
+Do not check preconditions only in Java and assume the database will maintain invariants under concurrent requests.
 
-## 15. Invariant qua nhiều Aggregate và Bounded Context
+## 15. Invariants across multiple Aggregates and Bounded Contexts
 
-Một invariant nằm trong một Aggregate có thể được bảo vệ bằng behavior của root và transaction local. Nhưng một số quy tắc liên quan nhiều Aggregate hoặc nhiều context.
+An invariant confined to a single Aggregate can be enforced by root behaviors and a local transaction. However, some rules span multiple Aggregates or contexts.
 
-Ví dụ:
+For example:
 
-- Một customer không được có quá 3 reservation đang hoạt động.
-- Tổng chi tiêu trong kỳ không vượt hạn mức tín dụng.
-- Một mã coupon chỉ được sử dụng tối đa N lần.
-- Một ghế trong chuyến bay không được bán cho hai booking.
+- A customer may have at most 3 active reservations.
+- Total spending in a billing period must not exceed the credit limit.
+- A coupon code can be redeemed at most N times.
+- An airline seat cannot be sold to two bookings.
 
-Cần xác định nơi sở hữu quyết định và cách bảo vệ cạnh tranh. Có thể dùng một Aggregate chuyên trách quota/reservation, atomic counter, unique constraint hoặc transaction phù hợp.
+Identify where the decision is owned and how contention is controlled. You may use a dedicated quota/reservation Aggregate, atomic counters, unique constraints, or suitable transactions.
 
-Khi quy tắc trải qua nhiều bounded context, không nên giả định một transaction phân tán sẽ giữ invariant toàn cục tức thời. Có thể cần reservation, workflow, saga và trạng thái trung gian.
+When rules span multiple bounded contexts, do not assume a distributed transaction will enforce a global invariant instantaneously. Reservations, workflows, sagas, and intermediate states may be needed.
 
-Hợp đồng của một use case phân tán nên nói rõ:
+The contract of a distributed use case should state clearly:
 
-- Khi nào yêu cầu được chấp nhận.
-- Khi nào kết quả chỉ đang chờ.
-- Điều kiện nào đánh dấu hoàn tất.
-- Nếu một bước thất bại, có compensation nào.
-- Khi nào người dùng cần thử lại hoặc xử lý thủ công.
+- When a request is accepted.
+- When an outcome is merely pending.
+- Which conditions mark completion.
+- If a step fails, what compensation applies.
+- When users must retry or intervene manually.
 
-## 16. Hợp đồng có thể kiểm chứng bằng automated test
+## 16. Contracts verifiable by automated tests
 
-Một hợp đồng chỉ hữu ích khi có cách xác nhận nó vẫn đúng sau thay đổi code.
+A contract is useful only when there is a way to verify it still holds after code changes.
 
-Các lớp test có thể gồm:
+Test layers may include:
 
-| Loại test | Mục tiêu | Ví dụ |
+| Test type | Goal | Example |
 |---|---|---|
-| Unit test Value Object | Kiểm tra invariant nội tại | Quantity không nhận số âm |
-| Unit test Aggregate | Kiểm tra precondition/postcondition/invariant | Order không confirm khi không có line |
-| Property-based test | Kiểm tra quy tắc trên nhiều dữ liệu | Tổng reserved không vượt onHand |
-| State transition test | Kiểm tra hành vi theo state | Delivered không thể cancel |
-| Repository contract test | Kiểm tra semantics persistence | Optimistic conflict không ghi đè |
-| Integration test | Kiểm tra transaction và database constraint | Hai request cạnh tranh không vượt quota |
-| API contract test | Kiểm tra input/output contract | Invalid request trả lỗi ổn định |
+| Value Object unit test | Verify intrinsic invariants | Quantity rejects negative numbers |
+| Aggregate unit test | Verify preconditions/postconditions/invariants | Order cannot confirm with no lines |
+| Property-based test | Verify rules across wide inputs | Total reserved never exceeds onHand |
+| State transition test | Verify state-dependent behavior | Delivered order cannot be cancelled |
+| Repository contract test | Verify persistence semantics | Optimistic conflict does not overwrite |
+| Integration test | Verify transactions and DB constraints | Two competing requests cannot exceed quota |
+| API contract test | Verify input/output contract | Invalid requests return stable errors |
 
-### Unit test cho Inventory
+### Unit tests for Inventory
 
 ~~~java
 class InventoryTest {
@@ -680,11 +680,11 @@ class InventoryTest {
 }
 ~~~
 
-Test thứ hai kiểm tra cả kết quả từ chối lẫn postcondition thất bại: available vẫn là 2 sau khi reserve bị từ chối.
+The second test verifies both the rejection outcome and the failure postcondition: `available` remains 2 after `reserve` is rejected.
 
-### Kiểm tra invariant sau mỗi hành vi
+### Verifying invariants after every behavior
 
-Có thể tạo helper trong test:
+You can create a helper in tests:
 
 ~~~java
 private void assertInventoryInvariant(Inventory inventory) {
@@ -698,204 +698,204 @@ private void assertInventoryInvariant(Inventory inventory) {
 }
 ~~~
 
-Nếu cần, expose các accessor chỉ đọc phù hợp. Không mở setter chỉ để test có thể sửa state tùy ý.
+Expose appropriate read-only accessors if needed. Never open setters just so tests can mutate state arbitrarily.
 
-## 17. Property-based testing cho invariant
+## 17. Property-based testing for invariants
 
-Unit test thường kiểm tra một số ví dụ cụ thể. Property-based testing tạo nhiều input để kiểm tra một tính chất tổng quát.
+Unit tests typically check a few concrete examples. Property-based testing generates many inputs to verify a general property.
 
-Ví dụ property:
+Example properties:
 
-- Với mọi onHand >= 0 và 0 <= reserved <= onHand, available() luôn bằng onHand - reserved.
-- Với mọi quantity > available, reserve(quantity) bị từ chối và state không đổi.
-- Với mọi quantity hợp lệ, sau reserve, reserved' <= onHand.
-- Sau reserve rồi release cùng một quantity, state trở về giá trị ban đầu nếu không có thao tác xen giữa.
+- For all `onHand >= 0` and `0 <= reserved <= onHand`, `available()` always equals `onHand - reserved`.
+- For all `quantity > available`, `reserve(quantity)` is rejected and state remains unchanged.
+- For all valid `quantity`, after `reserve`, `reserved' <= onHand`.
+- After `reserve` followed by `release` of the same `quantity`, state returns to its initial values if no intervening operations occurred.
 
-Có thể dùng thư viện như jqwik hoặc QuickTheories trong Java. Ý tưởng không phụ thuộc thư viện cụ thể.
+Libraries such as jqwik or QuickTheories can be used in Java. The idea does not depend on any specific library.
 
-Property test hữu ích khi:
+Property tests are helpful when:
 
-- Có nhiều biên số học.
-- Nhiều chuỗi hành vi có thể xảy ra.
-- Invariant liên quan đến nhiều field.
-- Muốn tìm các tổ hợp input mà ví dụ thủ công chưa bao phủ.
+- There are many numerical boundaries.
+- Many sequences of behaviors can occur.
+- Invariants involve multiple fields.
+- You want to uncover input combinations that manual examples miss.
 
-Không nên chỉ viết property phản ánh đúng implementation. Hãy diễn đạt property từ quy tắc nghiệp vụ và kiểm tra nó độc lập.
+Do not simply write properties that mirror the implementation. Express properties from business rules and verify them independently.
 
-## 18. Model-based testing cho state machine
+## 18. Model-based testing for state machines
 
-Với Aggregate có nhiều trạng thái, có thể mô hình hóa tập hành vi hợp lệ và bất hợp lệ.
+For Aggregates with many states, you can model the set of valid and invalid behaviors.
 
-Ví dụ Order:
+Example for `Order`:
 
-| State hiện tại | Command | Kết quả |
+| Current state | Command | Outcome |
 |---|---|---|
-| Draft | Confirm | Confirmed nếu có line |
+| Draft | Confirm | Confirmed if lines exist |
 | Draft | Ship | Rejected |
-| Confirmed | Ship | Shipped nếu fulfillment sẵn sàng |
-| Shipped | Deliver | Delivered khi có bằng chứng |
+| Confirmed | Ship | Shipped if fulfillment ready |
+| Shipped | Deliver | Delivered with proof |
 | Delivered | Cancel | Rejected |
 | Cancelled | Confirm | Rejected |
 
-Model-based test có thể sinh chuỗi command và so sánh state thực tế với model kỳ vọng. Điều này giúp phát hiện lỗi chỉ xuất hiện sau một chuỗi hành vi dài.
+Model-based tests can generate sequences of commands and compare actual state against the expected model. This uncovers bugs that surface only after a long chain of actions.
 
-Một test đơn lẻ deliveredOrderCannotBeCancelled chưa đủ nếu có đường chuyển trạng thái khác khiến order rơi vào state không hợp lệ trước đó.
+A single `deliveredOrderCannotBeCancelled` test is insufficient if another transition path could push the order into an invalid state beforehand.
 
-## 19. Contract test và kiểm thử ở nhiều implementation
+## 19. Contract tests and testing across multiple adapters
 
-Khi application có nhiều adapter, ví dụ REST API, message consumer và batch import, tất cả đều cần tuân thủ cùng application/domain contract.
+When an application has multiple adapters—such as a REST API, a message consumer, and a batch importer—all of them must uphold the same application/domain contract.
 
-Một command có thể đến từ nhiều nguồn:
+A command can arrive from multiple sources:
 
     REST API --------\
     Message Consumer --+--> Application Command --> Domain
     Batch Import -----/
 
-Không nên chỉ kiểm tra precondition trong controller. Handler và Aggregate cần bảo vệ điều kiện nghiệp vụ bất kể nguồn gọi.
+Do not check preconditions only in controllers. Handlers and Aggregates must protect business conditions regardless of the invocation source.
 
-Contract test có thể xác minh:
+Contract tests can verify:
 
-- Adapter map đúng dữ liệu vào command.
-- Actor/context được truyền đúng.
-- Business rejection không bị chuyển thành success.
-- Retry không tạo side effect trùng.
-- Version conflict được trả đúng.
-- Postcondition được giữ sau commit.
+- Adapters map data accurately into commands.
+- Actor/context information is propagated accurately.
+- Business rejections are not turned into successes.
+- Retries do not create duplicate side effects.
+- Version conflicts are returned properly.
+- Postconditions hold after commit.
 
-## 20. Đừng dùng assert như cơ chế bảo vệ nghiệp vụ duy nhất
+## 20. Do not use `assert` as the sole business protection mechanism
 
-Trong Java, assert có thể bị tắt khi chạy nếu JVM không bật assertions. Vì vậy không nên dùng nó để bảo vệ input hoặc invariant quan trọng trong production.
+In Java, `assert` can be disabled at runtime if the JVM does not enable assertions. Therefore, never use it to guard inputs or critical invariants in production.
 
-Ví dụ:
+For example:
 
     assert quantity > 0;
 
-Nếu assertions bị tắt, điều kiện này không bảo vệ hệ thống.
+If assertions are disabled, this condition provides zero protection.
 
-Dùng validation rõ ràng:
+Use explicit validation:
 
     if (quantity <= 0) {
         throw new InvalidQuantity(quantity);
     }
 
-Assertion vẫn hữu ích cho giả định nội bộ hoặc kiểm tra trong môi trường phát triển, nhưng business contract phải được thực thi bằng logic luôn hoạt động, Value Object, Aggregate và database constraint phù hợp.
+Assertions remain useful for internal assumptions or development-time checks, but business contracts must be enforced via always-active logic, Value Objects, Aggregates, and appropriate database constraints.
 
-## 21. Tránh hợp đồng quá yếu hoặc quá chặt
+## 21. Avoid contracts that are too weak or too tight
 
-Một hợp đồng quá yếu không bảo vệ được quy tắc. Một hợp đồng quá chặt có thể ngăn thay đổi hợp lệ trong tương lai.
+A contract that is too weak fails to protect rules. A contract that is too tight can block valid future changes.
 
-### Quá yếu
+### Too weak
 
-- Cho phép setter sửa status bất kỳ.
-- Chỉ kiểm tra dữ liệu ở UI.
-- Không kiểm tra concurrency.
-- Không xác định state sau khi command thất bại.
-- Không có test cho invariant.
+- Allowing setters to change status arbitrarily.
+- Validating data only in the UI.
+- Not checking concurrency.
+- Not defining state after a failed command.
+- Having no tests for invariants.
 
-### Quá chặt
+### Too tight
 
-- Tạo precondition cho mọi chi tiết triển khai không thuộc nghiệp vụ.
-- Bắt caller cung cấp field mà hệ thống có thể xác định an toàn.
-- Đóng cứng enum hoặc trạng thái khiến mở rộng hợp lệ trở nên khó khăn.
-- Đưa giả định về database hoặc framework vào domain contract.
-- Bắt buộc thứ tự gọi method không có ý nghĩa nghiệp vụ.
+- Adding preconditions for non-domain implementation details.
+- Forcing callers to supply fields the system can safely determine.
+- Hardcoding enums or states in ways that make legitimate extension difficult.
+- Embedding database or framework assumptions into domain contracts.
+- Enforcing method call orderings that have no business meaning.
 
-Hợp đồng nên bảo vệ điều quan trọng đối với domain, đồng thời cho phép thay đổi implementation khi hành vi quan sát được vẫn đúng.
+A contract should protect what matters to the domain while permitting implementation changes as long as observable behavior remains correct.
 
-## 22. Hợp đồng và khả năng tương thích khi tiến hóa mô hình
+## 22. Contracts and compatibility as the model evolves
 
-Khi thay đổi một Aggregate hoặc API, cần xác định hợp đồng cũ có còn được giữ không.
+When modifying an Aggregate or API, determine whether the old contract still holds.
 
-Ví dụ, một phiên bản mới của Order bổ sung trạng thái ON_HOLD. Điều này có thể ảnh hưởng:
+For example, a new version of `Order` adds an `ON_HOLD` state. This may affect:
 
-- Những command nào được phép ở trạng thái mới.
-- Query và response DTO.
-- Event consumer.
-- Báo cáo.
-- Workflow.
-- Test state transition.
+- Which commands are permitted in the new state.
+- Queries and response DTOs.
+- Event consumers.
+- Reports.
+- Workflows.
+- State transition tests.
 
-Một thay đổi có thể giữ nguyên precondition cho confirm() nhưng thay đổi postcondition hoặc frame condition. Khi đó cần xem đây có phải breaking change đối với caller hay consumer không.
+A change might keep the precondition for `confirm()` unchanged while altering its postcondition or frame condition. Assess whether that constitutes a breaking change for callers or consumers.
 
-Một số kỹ thuật hỗ trợ tiến hóa:
+Techniques supporting evolution:
 
-- Characterization test ghi lại hành vi hiện tại trước refactor.
-- Contract test cho API và integration event.
-- Versioning event/schema.
-- Migration có kiểm soát.
-- Feature flag khi chuyển đổi hành vi.
-- Deprecation period cho contract bên ngoài.
+- Characterization tests capturing current behavior prior to refactoring.
+- Contract tests for APIs and integration events.
+- Event/schema versioning.
+- Controlled migrations.
+- Feature flags when transitioning behavior.
+- Deprecation periods for external contracts.
 
-Không nên thay đổi ý nghĩa của một postcondition mà không cập nhật bên gọi và hợp đồng tích hợp liên quan.
+Do not change the meaning of a postcondition without updating callers and related integration contracts.
 
-## 23. Ghi nhận và quan sát vi phạm hợp đồng
+## 23. Logging and observing contract violations
 
-Một số vi phạm cần bị từ chối ngay; một số sai lệch dữ liệu lịch sử cần được ghi nhận để điều tra.
+Some violations must be rejected immediately; some historical data anomalies must be recorded for investigation.
 
-Ví dụ:
+For example:
 
-- Quantity âm: từ chối command.
-- Order không được phép cancel: trả business rejection.
-- Optimistic version conflict: trả conflict để reload hoặc retry có kiểm soát.
-- Database constraint vi phạm: ghi log kỹ thuật và ánh xạ lỗi phù hợp.
-- Dữ liệu legacy không thỏa invariant mới: quarantine hoặc chạy migration/reconciliation.
+- Negative quantity: reject the command.
+- Order not eligible for cancellation: return a business rejection.
+- Optimistic version conflict: return conflict for controlled reload or retry.
+- Violated database constraint: log technical details and map the error appropriately.
+- Legacy data violating new invariants: quarantine or run migration/reconciliation.
 
-Không nên log toàn bộ payload nhạy cảm. Log cần có Aggregate ID, command type, correlation ID, version và reason code khi phù hợp.
+Do not log entire sensitive payloads. Logs should include Aggregate ID, command type, correlation ID, version, and reason code where appropriate.
 
-Metric hữu ích:
+Useful metrics:
 
-- Số lần business precondition bị từ chối theo reason code.
-- Số optimistic conflict.
-- Số invariant violation từ dữ liệu persistence.
-- Số message bị quarantine.
-- Số lần retry thất bại.
-- Số lỗi contract theo API version.
+- Count of rejected business preconditions by reason code.
+- Count of optimistic conflicts.
+- Count of invariant violations from persisted data.
+- Count of quarantined messages.
+- Count of failed retries.
+- Count of contract errors by API version.
 
-Các metric này giúp nhận ra hợp đồng đang bị vi phạm thường xuyên do UI, tích hợp hoặc quy trình nghiệp vụ chưa phù hợp.
+These metrics reveal where contracts are frequently violated due to UI issues, integrations, or misaligned business workflows.
 
-## 24. Quy trình thiết kế hợp đồng cho một hành vi
+## 24. Process for designing a behavior's contract
 
-Khi thêm hoặc thay đổi behavior trong domain model, có thể làm theo các bước:
+When adding or modifying behavior in a domain model, follow these steps:
 
-1. **Mô tả ý định:** hành vi nghiệp vụ nào cần được hỗ trợ?
-2. **Xác định trạng thái đầu:** object/Aggregate đang ở state nào?
-3. **Liệt kê precondition:** điều kiện nào phải đúng trước khi chạy?
-4. **Xác định authority:** layer hoặc context nào có thể xác minh từng điều kiện?
-5. **Liệt kê invariant:** state nào phải luôn hợp lệ?
-6. **Mô tả postcondition:** điều gì được bảo đảm khi thành công?
-7. **Mô tả failure contract:** khi bị từ chối, state và side effect ra sao?
-8. **Mô tả frame condition:** dữ liệu nào không được thay đổi?
-9. **Xác định concurrency:** điều kiện nào cần được kiểm tra nguyên tử tại thời điểm ghi?
-10. **Viết executable test:** unit, property, state transition, repository và integration test phù hợp.
-11. **Rà caller:** mọi adapter/use case có còn đáp ứng hợp đồng không?
-12. **Theo dõi tiến hóa:** thay đổi nào là breaking change và cần migration/versioning?
+1. **Describe intent:** what business behavior needs to be supported?
+2. **Identify initial states:** what state is the object/Aggregate in beforehand?
+3. **List preconditions:** what must be true before execution?
+4. **Determine authority:** which layer or context can verify each condition?
+5. **List invariants:** what state must always remain valid?
+6. **Describe postconditions:** what is guaranteed upon success?
+7. **Describe failure contracts:** when rejected, what happens to state and side effects?
+8. **Describe frame conditions:** what data must not change?
+9. **Identify concurrency:** which conditions must be checked atomically at write time?
+10. **Write executable tests:** appropriate unit, property, state transition, repository, and integration tests.
+11. **Audit callers:** do all adapters and use cases still satisfy the contract?
+12. **Track evolution:** which changes are breaking and require migration or versioning?
 
-## 25. Checklist tiền điều kiện, hậu điều kiện và bất biến
+## 25. Precondition, postcondition, and invariant checklist
 
-Trước khi hoàn thiện một behavior, hãy kiểm tra:
+Before finalizing a behavior, verify:
 
-- Precondition đã được viết rõ bằng ngôn ngữ nghiệp vụ chưa?
-- Mỗi điều kiện được kiểm tra ở đúng layer có thẩm quyền chưa?
-- Aggregate có tự bảo vệ precondition quan trọng không?
-- Invariant có được bảo vệ ở mọi đường thay đổi state không?
-- Value Object có ngăn tạo giá trị không hợp lệ không?
-- Postcondition mô tả kết quả cụ thể khi thành công chưa?
-- Failure contract có xác định state và side effect không?
-- Frame condition có nói rõ dữ liệu không được thay đổi không?
-- State transition có được kiểm soát qua behavior thay vì setter không?
-- Database constraint có bảo vệ uniqueness và concurrency cần thiết không?
-- Có race condition giữa kiểm tra và ghi không?
-- Repository contract có semantics rõ về save, commit và version không?
-- API/message adapter có cùng tuân thủ application contract không?
-- Có unit test cho precondition, postcondition và invariant không?
-- Có property-based hoặc model-based test khi quy tắc đủ phức tạp không?
-- Có kiểm tra khả năng tương thích khi thay đổi contract không?
-- Vi phạm có reason code, log và metric phù hợp không?
+- Are preconditions written clearly in the domain language?
+- Is each condition checked at the authoritative layer?
+- Does the Aggregate protect critical preconditions itself?
+- Are invariants protected along every state-mutation path?
+- Do Value Objects prevent creating invalid values?
+- Do postconditions describe concrete outcomes upon success?
+- Does the failure contract define resulting state and side effects?
+- Do frame conditions clarify which data must remain unchanged?
+- Are state transitions controlled via behaviors rather than setters?
+- Do database constraints protect necessary uniqueness and concurrency?
+- Are there race conditions between checking and writing?
+- Does the Repository contract have clear semantics for `save`, commit, and versioning?
+- Do all API and message adapters obey the same application contract?
+- Are there unit tests for preconditions, postconditions, and invariants?
+- Are there property-based or model-based tests when rules are complex enough?
+- Has compatibility been checked when altering contracts?
+- Do violations have appropriate reason codes, logs, and metrics?
 
-## 26. Kết luận
+## 26. Conclusion
 
-Tiền điều kiện, hậu điều kiện và bất biến là cách diễn đạt hợp đồng của một hành vi. Precondition xác định điều kiện để bắt đầu; postcondition mô tả kết quả được bảo đảm khi thành công; invariant xác định trạng thái luôn phải hợp lệ. Khi được đặt đúng phạm vi trong Value Object, Entity, Aggregate, Application Layer và persistence, chúng làm rõ trách nhiệm và ngăn state không hợp lệ lan vào hệ thống.
+Preconditions, postconditions, and invariants are how a behavior's contract is expressed. Preconditions define the requirements to start; postconditions describe outcomes guaranteed upon success; invariants define state that must always remain valid. When scoped properly across Value Objects, Entities, Aggregates, the Application Layer, and persistence, they clarify responsibilities and prevent invalid state from entering the system.
 
-Trong DDD, Aggregate Root phải bảo vệ invariant của Aggregate; Application Layer điều phối điều kiện của use case; Repository và database hỗ trợ tính nhất quán khi lưu; automated tests kiểm chứng các cam kết qua nhiều tình huống. Với hệ thống có concurrency hoặc nhiều Bounded Context, cần kiểm tra hợp đồng tại thời điểm ghi và xác định rõ kết quả bất đồng bộ.
+In DDD, the Aggregate Root must protect Aggregate invariants; the Application Layer orchestrates use-case conditions; Repositories and databases support consistency on save; automated tests verify commitments across scenarios. In systems with concurrency or multiple Bounded Contexts, contracts must be enforced at write time and asynchronous outcomes must be defined clearly.
 
-Một hợp đồng tốt vừa đủ chặt để bảo vệ quy tắc nghiệp vụ, vừa đủ rõ để đội ngũ có thể thay đổi implementation mà không làm đổi hành vi đã cam kết. Khi các điều kiện trở thành executable contracts và test có ý nghĩa, thiết kế sẽ dễ tiến hóa hơn mà vẫn giữ được tính đúng đắn của mô hình miền.
+A good contract is tight enough to safeguard business rules yet clear enough for the team to change implementations without altering promised behavior. When conditions become executable contracts and meaningful tests, the design becomes easier to evolve while preserving the correctness of the domain model.

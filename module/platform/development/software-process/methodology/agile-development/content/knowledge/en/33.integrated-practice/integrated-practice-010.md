@@ -1,174 +1,174 @@
-# Đọc dữ liệu dòng công việc để phát hiện nút thắt và lập dự báo
+# Reading Workflow Data to Spot Bottlenecks and Build Forecasts
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định **đơn vị công việc**, ranh giới **Started/Finished**, các trạng thái đang xử lý/chờ và chính sách phù hợp trước khi đọc dữ liệu.
-- Tính và giải thích đúng **Work in Progress (WIP)**, **throughput**, **cycle time** và **work item age**; hiểu sự khác biệt giữa dữ liệu **hạng mục đã hoàn thành** và **hạng mục chưa hoàn thành**.
-- Phân tích **Cumulative Flow Diagram (CFD)**, hàng đợi, thời gian chờ, blocker và tốc độ ra/vào để **nêu giả thuyết về nút thắt**, không kết luận nguyên nhân chỉ từ một đồ thị.
-- Dùng phân vị thực nghiệm để lập **Service Level Expectation (SLE)** có điều kiện, tránh biến SLE thành **bảo đảm** hoặc phép đo năng suất cá nhân.
-- Thực hiện hai câu hỏi dự báo: **“Trong N tuần có thể hoàn tất bao nhiêu hạng mục?”** và **“Cần khoảng bao nhiêu tuần để hoàn tất N hạng mục?”**.
-- Đánh giá giả định của dự báo theo **độ ổn định workflow, loại/kích cỡ công việc, ưu tiên, biến động đầu vào, số mẫu, kỳ nghỉ và chất lượng**.
-- Phân biệt **dự báo theo throughput, dự báo theo cycle time, mô phỏng Monte Carlo** và các giới hạn khi dùng từng cách.
-- Kết nối dữ liệu flow với **Product Goal, Sprint Goal, Definition of Done, Product Backlog**, chất lượng, phản hồi người dùng và các quyết định cải tiến.
-- Xử lý tình huống nền tảng học Java với **bảng dữ liệu nhất quán, phép tính, biểu đồ, kịch bản ngoại lệ, kế hoạch thử nghiệm và bài tập tự kiểm tra**.
+- Define the **work item unit**, **Started/Finished** boundaries, active/waiting states, and workflow policies before reading metrics.
+- Accurately calculate and interpret **Work in Progress (WIP)**, **throughput**, **cycle time**, and **work item age**; understand how data on **completed items** differs from **in-progress items**.
+- Analyze a **Cumulative Flow Diagram (CFD)**, queues, wait times, blockers, and inflow/outflow rates to **form bottleneck hypotheses**, rather than concluding causes from a single chart.
+- Use empirical percentiles to establish a conditional **Service Level Expectation (SLE)** without turning it into a **guarantee** or individual productivity score.
+- Answer two core forecasting questions: **"How many items can likely finish within N weeks?"** and **"Roughly how many weeks will it take to finish N items?"**.
+- Evaluate forecast assumptions across **workflow stability, item type/size, prioritization shifts, arrival variability, sample size, holidays, and quality**.
+- Distinguish **throughput-based forecasts, cycle-time-based forecasts, and Monte Carlo simulation**, along with their limits.
+- Connect flow data to the **Product Goal, Sprint Goal, Definition of Done, Product Backlog**, quality, user feedback, and improvement decisions.
+- Work through an online Java learning platform scenario complete with **consistent datasets, calculations, charts, edge scenarios, experiment plans, and practice exercises**.
 
-> **Thông điệp xuyên suốt:** Dữ liệu flow giúp thấy công việc đang di chuyển ra sao và dự báo trong những điều kiện nhất định; nó **không phải lời tiên tri**, không thay quyết định sản phẩm và không chứng minh riêng ai là “nút thắt”.
+> **Core takeaway:** Flow data reveals how work moves and supports forecasts under explicit assumptions; it is **not a crystal ball**, never replaces product decisions, and never labels individuals as "the bottleneck."
 
-## 1. Tình huống mở đầu: “Sao việc nào cũng gần xong mà vẫn không ra bản mới?”
+## 1. Opening Scenario: "Why Is Everything Almost Done Yet Nothing Ships?"
 
-Một nhóm phát triển **nền tảng học trực tuyến** đang triển khai hành trình:
+A team building an **online learning platform** is delivering the learner journey:
 
-> “Học viên đã ghi danh có thể mở bài đúng quyền, lưu tiến độ và quay lại bài đang dở.”
+> "Enrolled learners can open lessons with proper access, save study progress, and resume where they left off."
 
-Trong Daily Scrum, mọi người báo rằng backend đã gần xong, giao diện đã merge và một số kiểm thử đã viết. Nhưng Product Owner liên tục nghe:
+At Daily Scrum, teammates report backend coding nearly done, UI merged, and some tests drafted. Yet the Product Owner keeps hearing:
 
-- “Mỗi PBI còn thiếu một chút kiểm thử.”
-- “Hạng mục này đang đợi môi trường tích hợp.”
-- “Chúng tôi đã bắt đầu thêm những yêu cầu mới để không ai phải chờ.”
-- “Có lẽ tuần sau sẽ xong, nếu không có yêu cầu khẩn.”
+- "Each PBI still lacks a bit of testing."
+- "This card is waiting on the integration environment."
+- "We pulled in a few fresh requests so nobody sits idle."
+- "Maybe next week if no urgent work drops in."
 
-Đội có một bảng `To Do → Development → Review → Waiting for Test → Testing → Done`. Tuy nhiên, số PBI **Waiting for Test** tăng dần, việc gần hoàn tất bị già đi, còn những yêu cầu mới liên tục được kéo vào.
+The team tracks a board: `To Do → Development → Review → Waiting for Test → Testing → Done`. Meanwhile, PBIs pile up in **Waiting for Test**, nearly finished work ages quietly, and new requests keep getting pulled in.
 
-Stakeholders hỏi hai điều khác nhau:
+Stakeholders ask two distinct questions:
 
-1. **Nút thắt ở đâu?** Có phải khâu kiểm thử hay nguyên nhân là công việc đến quá nhanh, hợp đồng API chưa rõ, môi trường bị chặn?
-2. **Khi nào xong?** Dự báo nào có căn cứ, giới hạn nào cần nói rõ, và điều kiện nào khiến dự báo không còn đúng?
+1. **Where is the bottleneck?** Is testing understaffed, or are changes arriving too fast, API contracts vague, or environments blocked?
+2. **When will it finish?** What forecast holds water, what caveats must be stated, and what changes invalidate it?
 
-Chỉ nhìn số ticket trong một cột **không trả lời đủ**. Bài này thực hành **từ định nghĩa dữ liệu đến phép tính, kiểm tra giả thuyết, dự báo và quyết định cải tiến**.
+Staring at card counts in one column **answers neither question cleanly**. This practice walks **from metric definitions to calculations, hypothesis tests, forecasts, and improvement experiments**.
 
-### 1.1. Quy trình tư duy
+### 1.1. Analytical Sequence
 
 ```mermaid
 flowchart TD
-    A["Hiểu Product Goal và loại công việc"] --> B["Định nghĩa workflow + Start/Finish + DoD"]
-    B --> C["Kiểm tra chất lượng dữ liệu"]
-    C --> D["Đọc WIP, throughput, age, cycle time, CFD"]
-    D --> E["Phát hiện tín hiệu hàng đợi, quá tải, blocker"]
-    E --> F["Điều tra nguyên nhân, đối chiếu hành vi thực"]
-    F --> G["Dự báo có giả định và khoảng bất định"]
-    G --> H["Chọn thử nghiệm cải tiến, guardrails"]
-    H --> I["Quan sát kết quả và cập nhật dự báo"]
+    A["Understand Product Goal & item types"] --> B["Define workflow + Start/Finish + DoD"]
+    B --> C["Verify data hygiene"]
+    C --> D["Read WIP, throughput, age, cycle time, CFD"]
+    D --> E["Spot queues, overload, blocker signals"]
+    E --> F["Investigate mechanisms against real behavior"]
+    F --> G["Forecast with explicit assumptions & uncertainty"]
+    G --> H["Pick improvement trial & guardrails"]
+    H --> I["Observe outcomes & update forecast"]
     I --> C
 ```
 
-Cần chú ý thứ tự: **định nghĩa trước, tính sau; quan sát trước, kết luận sau; dự báo kèm giả định; cải tiến xong phải đo lại**.
+Follow the sequence strictly: **define first, compute second; observe first, conclude second; state assumptions alongside forecasts; re-measure after every change**.
 
-## 2. Ranh giới đo: không có Definition of Workflow thì số có thể vô nghĩa
+## 2. Measurement Boundaries: Without a Definition of Workflow, Numbers Lose Meaning
 
-Trong Kanban, **Definition of Workflow (DoW)** mô tả cách công việc đi qua hệ thống, trong đó có các điểm **Started** và **Finished**, các trạng thái, chính sách WIP, chính sách rõ để điều hành và **Service Level Expectation (SLE)**.
+In Kanban, a **Definition of Workflow (DoW)** specifies how items flow through the system, including **Started** and **Finished** boundaries, active/wait states, WIP rules, explicit operating policies, and **Service Level Expectation (SLE)**.
 
-Để thực hành, giả định đội thống nhất:
+For this exercise, assume the team adopts:
 
 ```text
 Intake / Backlog
     |
     v
-Ready for Pull       ← chưa Started, không tính WIP của workflow
+Ready for Pull       ← not yet Started; excluded from workflow WIP
     |
     v
-Development          ← Started khi bắt đầu thực hiện thật
+Development          ← Started when real execution begins
     |
     v
 Review
     |
     v
-Waiting for Test     ← đang trong WIP, dù không ai xử lý trực tiếp
+Waiting for Test     ← actively inside WIP even while nobody works on it
     |
     v
 Testing
     |
     v
-Done                 ← Finished khi tích hợp và đạt DoD
+Done                 ← Finished when integrated & meeting DoD
 ```
 
-Trạng thái `Blocked` có thể được biểu diễn bằng **nhãn** trên hạng mục đang ở một bước, hoặc **một cột riêng**. Trong bộ dữ liệu thực hành dưới đây ta chọn **cột riêng**, mỗi hạng mục blocked được đếm **một lần** trong WIP và **không đồng thời đếm ở cột cũ**.
+`Blocked` can be tracked either as a **tag** on cards inside active columns or as **its own column**. In our practice dataset below, we use a **separate column**, where each blocked card counts **once** in WIP and **is not double-counted in its previous column**.
 
-### 2.1. Một đơn vị công việc là gì?
+### 2.1. What Counts as One Work Item?
 
-Đội chọn **PBI/lát giá trị tương đối nhỏ**, có định nghĩa hoàn tất rõ; ví dụ:
+The team selects **comparably sized PBIs / thin value slices** with clear Done criteria, such as:
 
-- “Học viên mất quyền không thể mở bài riêng bằng link cũ.”
-- “Lưu tiến độ và tải lại không đánh dấu hoàn thành sai.”
-- “Sau khi ghi danh, học viên mở được đúng bài đầu.”
+- "Revoked learners cannot open restricted lessons via stale links."
+- "Saving and reloading progress never marks lessons falsely completed."
+- "Upon enrollment, learners open the exact first lesson."
 
-Không dùng cùng một dòng dữ liệu để lẫn:
+Avoid mixing incompatible items inside the same metric series:
 
-- Task lập trình kéo dài vài giờ.
-- Epic cần nhiều nhóm trong nhiều tháng.
-- Sự cố production.
-- User story nhỏ.
-- Việc vận hành định kỳ.
+- Two-hour coding subtasks.
+- Multi-team epics spanning months.
+- Live production incidents.
+- Small user stories.
+- Routine scheduled ops tasks.
 
-Có thể **phân lớp loại việc** và phân tích riêng. Nếu đội chia một PBI thành 10 ticket mà không thay giá trị giao, throughput có thể tăng dù hệ thống không tốt hơn.
+Separate **work item classes** and analyze them distinctly when needed. Splitting one PBI into 10 micro-tickets without changing delivered value boosts throughput on paper while accomplishing nothing real.
 
-### 2.2. Start, Finish và giao tới khách hàng là ba việc khác nhau
+### 2.2. Start, Finish, and Customer Exposure Are Three Distinct Moments
 
-| Mốc | Ví dụ | Nó đo điều gì? |
+| Milestone | Example | What It Measures |
 | --- | --- | --- |
-| **Request Received** | Người học phản ánh lỗi mở bài. | Bắt đầu thời gian từ nhu cầu/feedback. |
-| **Started** | Developers kéo PBI vào Development. | Bắt đầu **work item age** và cycle time theo workflow này. |
-| **Finished / Done** | Lát tích hợp đáp ứng **Definition of Done**. | Kết thúc cycle time và góp vào throughput. |
-| **Released/Exposed** | Flag mở cho người học phù hợp. | Thời điểm người dùng thực sự có thể sử dụng thay đổi. |
-| **Outcome observed** | Người học mở được đúng bài đầu. | Tín hiệu giá trị, không chỉ trạng thái delivery. |
+| **Request Received** | Learner reports broken lesson open. | Customer wait from initial need/feedback. |
+| **Started** | Developers pull PBI into Development. | Starts **work item age** and workflow cycle time. |
+| **Finished / Done** | Integrated slice meets **Definition of Done**. | Stops cycle time and adds to throughput. |
+| **Released / Exposed** | Feature flag enabled for target learners. | Moment users can actually experience the change. |
+| **Outcome observed** | Learners reliably open the right first lesson. | Real value validation, beyond delivery status. |
 
-Trong Scrum, một hạng mục **không đạt DoD không được tính là Increment hoàn tất**, dù đã code hoặc đã demo giao diện. **Done không tự có nghĩa đã release**; có thể cần thêm các điều kiện triển khai áp dụng.
+In Scrum, work **missing DoD never counts as a completed Increment**, even if coded or demoed in UI. **Done also does not automatically mean released** when extra deployment gates apply.
 
-### 2.3. Chính sách bắt buộc rõ trong bài tập
+### 2.3. Explicit Working Rules for This Practice
 
-- `Ready for Pull` chưa thuộc WIP.
-- `Development`, `Review`, `Waiting for Test`, `Testing` và `Blocked` đều thuộc WIP.
-- `Done` nghĩa đã tích hợp và đạt DoD; **không gắn Done trước để tăng số**.
-- Ngày đo là **ngày lịch** đối với cycle time/age trong dữ liệu, dù phân tích throughput theo **tuần**.
-- `Start` và `Finish` không được thay giữa chuỗi dữ liệu mà không đánh dấu đổi định nghĩa.
-- Các công việc bị hủy/rút khỏi workflow cần ghi **sự kiện rời luồng riêng**, không gộp thành Done.
+- `Ready for Pull` sits outside active WIP.
+- `Development`, `Review`, `Waiting for Test`, `Testing`, and `Blocked` all count inside WIP.
+- `Done` requires full integration and DoD; **never mark Done early to pad numbers**.
+- Cycle time and age use **calendar days** in this dataset, while throughput uses **weeks**.
+- Never alter `Start` or `Finish` mid-series without flagging a boundary change.
+- Canceled or dropped items record **a separate exit event**, never folded into Done.
 
-Đây là **định nghĩa minh họa cho bài thực hành**, không áp đặt cho mọi đội hay biến một bản DoW cụ thể thành quy tắc Scrum.
+These are **illustrative teaching definitions**, not universal mandates across all teams or Scrum rules.
 
-## 3. Kiểm tra nguồn dữ liệu trước khi tính
+## 3. Audit Data Quality Before Calculating Anything
 
-Dữ liệu có thể đến từ bảng Kanban/Jira, Git/PR, CI, test reports và bản ghi release. Không phải trạng thái công cụ nào cũng phản ánh **công việc thật**.
+Data flows from boards (Kanban/Jira), Git/PRs, CI runs, test logs, and release notes. Tool statuses frequently drift from **real engineering work**.
 
-### 3.1. Một bản ghi tối thiểu
+### 3.1. Minimal Data Schema
 
-| Trường | Ví dụ | Lưu ý |
+| Field | Example | Caution |
 | --- | --- | --- |
-| `item_id` | `LMS-081` | ID ổn định, không bị trùng khi đổi tên. |
-| `class` | `Feature / Defect / Incident` | Phân loại để tránh so việc khác bản chất. |
-| `started_at` | Mốc bắt đầu thật. | Không tự lấy ngày tạo ticket thay Started. |
-| `finished_at` | Mốc đạt DoD, nếu có. | Trống đối với hạng mục chưa Done. |
-| `state` | Waiting for Test. | Trạng thái hiện tại theo DoW. |
-| `entered_state_at` | Lúc bắt đầu chờ test. | Dùng để xem tuổi riêng của hàng đợi. |
-| `blocked_reason` | Chờ tài khoản kiểm thử hợp lệ. | Là giả thuyết có thể xác minh, không là đánh giá cá nhân. |
-| `rework/return` | Trở về Development sau test. | Giúp hiểu chất lượng và đi vòng. |
-| `release` | Chưa phát hành / phiên bản. | Không nhập nhằng Done với đã tới người dùng. |
-| `outcome` | Tỷ lệ mở đúng bài. | Bằng chứng giá trị riêng, có mẫu số và cohort. |
+| `item_id` | `LMS-081` | Immutable ID unaffected by title edits. |
+| `class` | `Feature / Defect / Incident` | Segment dissimilar classes cleanly. |
+| `started_at` | Actual work start timestamp. | Never substitute ticket creation date for Started. |
+| `finished_at` | Timestamp when DoD was met (if any). | Blank while unfinished. |
+| `state` | Waiting for Test. | Current state matching DoW. |
+| `entered_state_at` | Entry timestamp into wait queue. | Tracks queue-specific aging. |
+| `blocked_reason` | Awaiting valid test accounts. | Verifiable hypothesis, never personal blame. |
+| `rework / return` | Returned from Testing to Development. | Captures quality loops. |
+| `release` | Unreleased / v1.4. | Keeps Done distinct from live user access. |
+| `outcome` | Right-lesson open rate. | Value signal carrying clear cohort & denominator. |
 
-Khi dữ liệu thiếu, hãy **đánh dấu thiếu**. Không tự điền `finished_at` bằng ngày báo cáo hay coi ticket không cập nhật là Done.
+Whenever fields are missing, **flag them missing**. Never backfill `finished_at` with today's report date or treat stale abandoned tickets as Done.
 
-### 3.2. Những phép kiểm tra dữ liệu đơn giản
+### 3.2. Simple Sanity Checks
 
-1. Mỗi hạng mục có **một trạng thái hiện tại** trong bản snapshot.
-2. `finished_at` không sớm hơn `started_at`, trừ trường hợp dữ liệu/timezone sai cần sửa.
-3. Hạng mục `Done` phải có mốc Finish hợp lệ và tiêu chí chất lượng tương ứng.
-4. Hạng mục đang làm dở **không có** `finished_at`; nếu có, cần giải thích reopen hoặc version mới.
-5. Những hạng mục bị chặn phải thể hiện **tuổi** và tác động, không bị giấu sang backlog.
-6. Ngày nghỉ, đêm cuối tuần, timezone và đơn vị thời gian được xử lý nhất quán.
-7. Người thay đổi cách chia ticket, cột workflow hoặc chính sách DoD phải **ghi mốc thay đổi**.
-8. Nếu team nhận incident khẩn từ kênh riêng, cần biết chúng **có được đo trong cùng workflow hay không**.
+1. Every item holds **one active state** per point-in-time snapshot.
+2. `finished_at` never precedes `started_at` (fix clock/timezone errors first).
+3. `Done` items carry valid Finish timestamps and DoD evidence.
+4. In-progress items hold **no** `finished_at` (explain reopens or versioning explicitly if present).
+5. Blocked cards retain visible **age** and impact rather than sliding back into backlog.
+6. Holidays, weekends, timezones, and time units stay consistent.
+7. Any change to slicing granularity, columns, or DoD triggers a **marked series break**.
+8. Confirm whether urgent incidents entering outside normal intake share the same workflow metrics.
 
-### 3.3. Tránh “dữ liệu chọn lọc”
+### 3.3. Guard Against Survivor Bias ("Cherry-Picked History")
 
-Chỉ phân tích 20 PBI đã Done gần đây mà bỏ những PBI **đã bắt đầu 40 ngày vẫn chưa hoàn tất** có thể tạo bức tranh tốc độ giả. Dữ liệu Done giúp tính cycle time của những hạng mục đã xong, nhưng **để dự báo và phát hiện rủi ro còn phải nhìn work item age của việc đang dở**.
+Reviewing only 20 recently Done PBIs while ignoring PBIs **stuck open for 40+ days** creates artificial optimism. Done items give historical cycle time, yet **live forecasting and risk spotting demand inspecting unfinished work item age too**.
 
-## 4. Bộ dữ liệu xuyên suốt: tám tuần của đội học trực tuyến
+## 4. Core Teaching Dataset: Eight Weeks of an E-Learning Team
 
-Ta dùng **dữ liệu giả định** để luyện tính toán. Không số nào là mức chuẩn Kanban/Scrum hay kết quả của một công ty thật.
+We use **fictional teaching data** to practice math and interpretation. No figure represents industry benchmarks or real company records.
 
-Workflow đã định nghĩa ở mục 2; mỗi đơn vị là một hạng mục tương đối nhỏ. Đội quan sát **tám tuần**, với WIP tại đầu tuần 1 là **13 hạng mục**.
+Using Section 2's workflow with comparably sized items, the team observes **eight weeks**, starting Week 1 with **13 items already in WIP**.
 
-| Tuần | Started mới trong workflow | Finished (Done) | WIP đầu tuần | WIP cuối tuần |
+| Week | Newly Started | Finished (Done) | Week-Start WIP | Week-End WIP |
 | --- | ---: | ---: | ---: | ---: |
 | W1 | 5 | 4 | 13 | 14 |
 | W2 | 5 | 5 | 14 | 14 |
@@ -178,249 +178,249 @@ Workflow đã định nghĩa ở mục 2; mỗi đơn vị là một hạng mụ
 | W6 | 6 | 6 | 14 | 14 |
 | W7 | 4 | 4 | 14 | 14 |
 | **W8** | **10** | **4** | **14** | **20** |
-| **Tổng** | **42** | **35** | — | — |
+| **Total** | **42** | **35** | — | — |
 
-Giả định trong bảng này **không có công việc bị hủy/rút khỏi workflow**; nếu có, phép cân bằng WIP phải tính thêm số hạng mục rời luồng vì lý do khác Finished.
+This dataset assumes **zero canceled/withdrawn items**; otherwise WIP conservation subtracts non-Finished exits explicitly.
 
-### 4.1. Tính WIP bằng phép cân bằng dòng
+### 4.1. Verifying WIP via Flow Conservation
 
 ```text
 WIP_end = WIP_start + Started - Finished
 ```
 
-Ví dụ W8:
+Example for W8:
 
 ```text
-WIP_end(W8) = 14 + 10 - 4 = 20 hạng mục
+WIP_end(W8) = 14 + 10 - 4 = 20 items
 ```
 
-Cả tám tuần:
+Across all eight weeks:
 
 ```text
-WIP cuối W8 = 13 + (42 Started) - (35 Finished)
-             = 20 hạng mục
+End of W8 WIP = 13 + (42 Started) - (35 Finished)
+              = 20 items
 ```
 
-**Điểm đáng chú ý:** W1–W7 WIP cuối tuần giữ ở mức 14, nhưng W8 **10 Started so với 4 Finished**. Sự chênh lệch ấy **có thể làm tồn đọng tăng** nếu tiếp tục lặp lại.
+**Notice:** Weeks W1–W7 held steady at 14 end-of-week WIP, whereas W8 had **10 Started vs. 4 Finished**. Sustained imbalance here **grows unfinished backlogs**.
 
-### 4.2. Tại sao không gọi W8 là tuần “năng suất cao”?
+### 4.2. Why W8 Is Not a "High-Productivity Week"
 
-W8 có **10 hạng mục bắt đầu**, nhiều nhất chuỗi, nhưng chỉ **4 hạng mục Done**. Nếu báo cáo “đội hoàn thành 10 việc mới” khi mới Started, đã nhập nhằng **hoạt động** với **kết quả giao hàng**.
+W8 saw **10 items started** — the highest in eight weeks — yet only **4 Done**. Reporting "the team completed 10 new items" based on intake confuses **busy starts** with **finished delivery**.
 
-Cần hỏi:
+Ask instead:
 
-- Vì sao bắt đầu nhiều PBI mới?
-- Có yêu cầu khẩn hợp lệ hay Product Owner đổi thứ tự?
-- Những việc gần Done có chờ kiểm thử?
-- Có thay đổi kích cỡ/loại hạng mục?
-- Hạng mục đang già có được hỗ trợ hoàn tất?
-- Các hạng mục Done có đạt **DoD chung**?
+- Why did so many new PBIs start?
+- Were there legitimate urgent needs or shifting Product Owner priorities?
+- Were nearly-Done cards stuck awaiting verification?
+- Did item sizing or work types shift?
+- Did aging cards receive finishing help?
+- Did all Done cards uphold the **shared DoD**?
 
-Một tuần WIP tăng là **tín hiệu cần điều tra**, chưa đủ chứng minh một cá nhân hay một khâu có lỗi.
+A WIP spike is an **investigation trigger**, never instant proof that a person or role failed.
 
-## 5. Đọc snapshot theo trạng thái để tìm nơi công việc đang xếp hàng
+## 5. Inspecting State Snapshots to Locate Queues
 
-Trong tuần W8, đội chụp snapshot **cuối mỗi ngày làm việc**, sau khi các trạng thái đã được cập nhật.
+During W8, the team captures daily **end-of-working-day snapshots** after updating card statuses.
 
-| Ngày W8 | Development | Review | Waiting for Test | Testing | Blocked (cột riêng) | **WIP cuối ngày** |
+| W8 Day | Development | Review | Waiting for Test | Testing | Blocked (Separate) | **End-of-Day WIP** |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Thứ Hai | 4 | 3 | 6 | 2 | 0 | **15** |
-| Thứ Ba | 4 | 3 | 7 | 2 | 1 | **17** |
-| Thứ Tư | 4 | 3 | 8 | 2 | 1 | **18** |
-| Thứ Năm | 3 | 3 | 9 | 2 | 1 | **18** |
-| Thứ Sáu | 3 | 4 | 9 | 2 | 2 | **20** |
+| Monday | 4 | 3 | 6 | 2 | 0 | **15** |
+| Tuesday | 4 | 3 | 7 | 2 | 1 | **17** |
+| Wednesday | 4 | 3 | 8 | 2 | 1 | **18** |
+| Thursday | 3 | 3 | 9 | 2 | 1 | **18** |
+| Friday | 3 | 4 | 9 | 2 | 2 | **20** |
 
-Tổng từng dòng khớp bảng WIP cuối ngày. **Blocked được đếm riêng, không đồng thời ở cột cũ**.
+Row sums match end-of-day WIP cleanly. **Blocked items count strictly in their own column, never twice.**
 
-### 5.1. Nguồn thay đổi WIP theo ngày
+### 5.1. Daily WIP Movements
 
-| Ngày W8 | WIP đầu ngày | Started | Finished | WIP cuối ngày |
+| W8 Day | Day-Start WIP | Started | Finished | Day-End WIP |
 | --- | ---: | ---: | ---: | ---: |
-| Thứ Hai | 14 | 2 | 1 | 15 |
-| Thứ Ba | 15 | 2 | 0 | 17 |
-| Thứ Tư | 17 | 2 | 1 | 18 |
-| Thứ Năm | 18 | 1 | 1 | 18 |
-| Thứ Sáu | 18 | 3 | 1 | 20 |
-| **Cộng** | — | **10** | **4** | **20** |
+| Monday | 14 | 2 | 1 | 15 |
+| Tuesday | 15 | 2 | 0 | 17 |
+| Wednesday | 17 | 2 | 1 | 18 |
+| Thursday | 18 | 1 | 1 | 18 |
+| Friday | 18 | 3 | 1 | 20 |
+| **Total** | — | **10** | **4** | **20** |
 
-Dữ liệu chi tiết và dữ liệu tuần **nhất quán**: WIP 14 → 20, Started 10, Finished 4.
+Daily movements reconcile **100%** with weekly summary numbers: WIP 14 → 20, Started 10, Finished 4.
 
-### 5.2. Những tín hiệu từ snapshot
+### 5.2. Signals Emerging from Snapshots
 
-- `Waiting for Test` tăng từ **6 lên 9**, trong khi `Testing` giữ ở **2** theo các thời điểm chụp.
-- `Blocked` tăng từ **0 lên 2**; cần biết **điều gì đang chặn**, không chỉ tổng số.
-- WIP tổng tăng từ **15 lên 20** giữa hai snapshot đầu/cuối tuần.
-- `Development` giảm từ 4 xuống 3, nhưng **không chứng minh Developers ít làm việc**; họ có thể đã hỗ trợ test, xử lý sự cố hoặc hoàn tất một lát.
-- `Testing` có 2 hạng mục ở mỗi snapshot **không có nghĩa người kiểm thử làm đúng 2 việc suốt tuần**, vì các hạng mục có thể đã ra/vào giữa các lần chụp.
+- `Waiting for Test` grew from **6 to 9**, while `Testing` showed **2** at each snapshot.
+- `Blocked` rose from **0 to 2**; examine **what blocks them**, not just headcount.
+- Total WIP climbed from **15 to 20** across Mon–Fri snapshots.
+- `Development` dropped from 4 to 3, which **does not prove Developers slacked off** — they may have paired on tests, triaged incidents, or polished slices.
+- `Testing` holding 2 items at end-of-day **does not mean testers handled only two cards all week** — items likely moved in and out mid-day.
 
-**Kết luận hợp lý:** Có tín hiệu **hàng đợi trước kiểm thử tích tụ**, cần điều tra lưu lượng và thời gian chờ. **Chưa đủ bằng chứng kết luận “tester là nút thắt”**.
+**Sound conclusion:** Clear signs show **a pre-test queue building up**, calling for inflow/outflow and wait-time checks. **Not yet enough evidence to declare "QA is the bottleneck."**
 
-### 5.3. Vì sao một snapshot không đủ?
+### 5.3. Why Snapshots Alone Fall Short
 
-Một hàng đợi lớn có thể do:
+A swelling queue might stem from:
 
-- Công việc đến **theo đợt** sau merge hàng loạt.
-- Nguồn test environment bị gián đoạn.
-- Hợp đồng API/acceptance criteria chưa rõ nên test không thể bắt đầu.
-- Công việc bị trả đi trả lại vì lỗi tích hợp.
-- Một chính sách review hoặc pull khiến Test chỉ nhận việc theo đợt.
-- Lúc snapshot có nhiều item đến nhưng sau đó được hoàn tất nhanh.
+- Changes arriving **in bursts** after bulk merges.
+- Flaky or unavailable staging environments.
+- Unclear API contracts or missing acceptance criteria stalling test prep.
+- Integration bounces sending cards backward.
+- Pull/review batching policies starving steady test flow.
+- Items arriving right before snapshot time and clearing quickly next morning.
 
-Cần quan sát **xu hướng, thời gian chờ, luồng vào/ra, dữ liệu blocker và câu chuyện công việc thật**.
+Inspect **trends, queue durations, arrival/departure flows, blocker details, and live team context**.
 
-## 6. Throughput: hệ thống thực sự hoàn tất được bao nhiêu?
+## 6. Throughput: How Much Actually Finishes?
 
-Theo DoW ở đây, **throughput** là số PBI/lát đạt Done trong một khoảng thời gian.
+Under our DoW, **throughput** measures PBIs/slices reaching Done per time window.
 
-Từ W1–W8:
+From W1–W8:
 
 ```text
-Throughput theo tuần = [4, 5, 3, 5, 4, 6, 4, 4]
-Tổng Done          = 35 hạng mục
-Trung bình tuần    = 35 / 8 = 4,375 hạng mục/tuần
-Trung vị tuần      = (4 + 4)/2 = 4 hạng mục/tuần
-Khoảng đã quan sát = 3 đến 6 hạng mục/tuần
+Weekly throughput = [4, 5, 3, 5, 4, 6, 4, 4]
+Total Done        = 35 items
+Weekly mean       = 35 / 8 = 4.375 items/week
+Weekly median     = (4 + 4)/2 = 4 items/week
+Observed range    = 3 to 6 items/week
 ```
 
-Đây **không phải lời hứa** rằng mỗi tuần luôn có ít nhất 3 hoặc nhiều nhất 6 việc Done. Chuỗi mới có thể có tuần 0 vì sự cố, nghỉ lễ hoặc thay đổi loại việc; cũng có thể nhiều hơn 6 nếu bỏ được nút thắt.
+This is **not a guarantee** that every future week finishes 3–6 items. Future weeks could hit 0 during outages, holidays, or heavy work — or exceed 6 once bottlenecks ease.
 
-### 6.1. Thước đo không phụ thuộc story points
+### 6.1. A Story-Point-Free Metric
 
-Throughput theo đơn vị hạng mục hữu ích khi **đơn vị công việc tương đối nhất quán**. Nếu team chia ticket nhỏ hơn để tăng số Done, throughput bị méo.
+Counting finished items works reliably when **work units share rough sizing**. Splitting cards purely to inflate Done counts corrupts throughput.
 
-Có thể:
+Teams can preserve clarity by:
 
-- Dùng một tập loại công việc **có khả năng so sánh**.
-- Ghi rõ khi có thay đổi chính sách chia lát.
-- Phân tích riêng incident, nghiên cứu và feature nếu cần.
-- Cùng xem **chất lượng và outcome người dùng**.
+- Grouping **reasonably comparable work classes**.
+- Logging any slicing policy changes explicitly.
+- Separating incidents, research spikes, and features where appropriate.
+- Evaluating **quality and user outcomes** alongside counts.
 
-Không dùng throughput để xếp hạng Developers hoặc coi `35 hạng mục Done` tương đương `35 đơn vị giá trị khách hàng`.
+Never rank Developers by personal throughput or equate `35 Done items` with `35 equal units of customer value`.
 
-### 6.2. Throughput là một phân bố, không chỉ số trung bình
+### 6.2. Throughput Is a Distribution, Not Just a Mean
 
-Nhìn chuỗi tuần cho thấy khả năng biến động. Một dự báo dựa trên **trung bình 4,375** sẽ làm mất thông tin rằng tuần thấp nhất là 3, tuần cao nhất là 6.
+The weekly sequence shows natural variability. Forecasting solely from the **mean 4.375** throws away the spread between 3 and 6.
 
-Trong phần dự báo, ta sẽ thử:
+Later in forecasting, we will check:
 
-- Lấy các tổng **cửa sổ bốn tuần** thực tế.
-- Xem **những kịch bản throughput khác nhau**.
-- Mô phỏng chọn lại throughput tuần với các giả định rõ.
+- Actual rolling **four-week windows**.
+- Multiple **throughput sequences**.
+- Resampling weekly throughput under explicit assumptions.
 
-Không nên tự đặt **velocity = throughput**: velocity thường gắn story points ước lượng nội bộ, trong khi throughput ở đây đếm số hạng mục thực sự Done.
+Never equate **velocity = throughput**: velocity typically sums internal story-point estimates, whereas throughput here counts real DoD-verified deliveries.
 
-## 7. Cycle time: những hạng mục đã Done đã mất bao lâu?
+## 7. Cycle Time: How Long Did Finished Items Take?
 
-Để tránh chỉ nhìn trung bình, đội lấy **20 hạng mục hoàn tất gần đây**, cùng định nghĩa Start/Finish và cùng loại việc tương đối phù hợp. Giả sử cycle time theo **ngày lịch** đã sắp tăng dần:
+To look past averages, the team samples **20 recently Done items** under consistent Start/Finish boundaries and comparable work class. Sorted **calendar-day** cycle times:
 
 ```text
 [8, 10, 12, 13, 14, 15, 16, 17, 18, 18,
  19, 20, 21, 22, 24, 25, 27, 30, 35, 45]
 ```
 
-### 7.1. Phân tích cơ bản
+### 7.1. Core Summary Statistics
 
-| Phép đo | Cách tính | Kết quả |
+| Measure | Calculation | Result |
 | --- | --- | ---: |
-| **Số hạng mục Done trong mẫu** | Đếm số quan sát. | **20** |
-| **Tổng cycle time** | Cộng tất cả 20 giá trị. | **409 ngày-hạng mục** |
-| **Trung bình** | 409 / 20. | **20,45 ngày lịch** |
-| **Trung vị** | Trung bình giá trị vị trí 10 và 11: (18 + 19)/2. | **18,5 ngày lịch** |
-| **Nhỏ nhất/lớn nhất** | Quan sát vị trí đầu/cuối. | **8 / 45 ngày** |
-| **p85 theo nearest-rank** | Vị trí ceil(0,85 × 20) = 17, giá trị thứ 17. | **27 ngày** |
-| **p95 theo nearest-rank** | Vị trí ceil(0,95 × 20) = 19, giá trị thứ 19. | **35 ngày** |
+| **Sampled Done items** | Count of observations. | **20** |
+| **Sum of cycle times** | Sum of all 20 values. | **409 item-days** |
+| **Mean** | 409 / 20. | **20.45 calendar days** |
+| **Median** | Average of ranks 10 & 11: (18 + 19)/2. | **18.5 calendar days** |
+| **Min / Max** | First and last values. | **8 / 45 days** |
+| **Nearest-rank p85** | Rank ceil(0.85 × 20) = 17 → 17th value. | **27 days** |
+| **Nearest-rank p95** | Rank ceil(0.95 × 20) = 19 → 19th value. | **35 days** |
 
-**Lưu ý về phân vị:** phần mềm thống kê có nhiều quy ước nội suy khác nhau. Trong bài này, p85 và p95 sử dụng **nearest-rank** để có thể tính tay; nếu dùng công cụ khác phải ghi rõ cách tính.
+**Percentile note:** Tools vary in interpolation formulas. This guide uses **nearest-rank** for transparent hand checking; declare your method whenever reporting tool numbers.
 
-### 7.2. p85 = 27 ngày nói điều gì?
+### 7.2. What Does p85 = 27 Days Mean?
 
-Trong **20 hạng mục đã Done của mẫu**, có **17/20 = 85%** hoàn tất không quá **27 ngày lịch** theo cách đo này.
+Across **the 20 sampled Done items**, **17/20 = 85%** finished in **27 calendar days or fewer** under these definitions.
 
-Nó **không bảo đảm** một PBI mới chắc chắn xong trong 27 ngày. Để dùng làm tín hiệu SLE cho tương lai, cần điều kiện như:
+It **never guarantees** a new PBI finishes within 27 days. Relying on it as a forward SLE requires conditions such as:
 
-- Loại và kích thước công việc **tương đương**.
-- DoW, điểm Start/Finish, DoD và môi trường **đủ ổn định**.
-- Mẫu dữ liệu đủ đại diện, không bỏ những item đang rất già.
-- Các ưu tiên/incident ngoại lệ không làm phân bố thay đổi quá lớn.
+- Work types and sizes remain **comparable**.
+- DoW, Start/Finish bounds, DoD, and environment stability hold **steady**.
+- Historical sample avoids dropping very old open items.
+- Urgent expedites or severe incidents haven't reshaped capacity.
 
-Với **20 quan sát**, ước lượng phân vị cao có **bất định đáng kể**. Nếu có thêm một ít hạng mục rất chậm, p85 có thể đổi rõ rệt. Không ghi `85% chắc chắn đúng trên mọi hạng mục`.
+With only **20 points**, tail percentiles carry **substantial sampling uncertainty**. A couple of slow items can swing p85 markedly. Never state `85% guaranteed accurate for every item`.
 
-### 7.3. Trung bình không nói đủ về đuôi dài
+### 7.3. Averages Hide Long Tails
 
-Giá trị **45 ngày** ở đuôi phân bố có thể là hạng mục bị chặn bởi môi trường/contract. Nếu đội chỉ nói “trung bình 20,45 ngày”, rủi ro hạng mục già có thể bị làm mờ.
+That **45-day** outlier might be an item stuck on test environments or partner contracts. Reporting merely "20.45 days on average" masks tail risks.
 
-Cần hỏi:
+Investigate:
 
-- Hạng mục 35 và 45 ngày đã chờ ở trạng thái nào?
-- Có bị trả lại từ Testing về Development không?
-- Có cùng loại việc với các hạng mục nhanh không?
-- Nếu chia lát khác đi, giá trị có thể đến người học sớm hơn không?
-- Chất lượng và điều kiện Done có nhất quán?
+- Where did the 35- and 45-day cards spend their waiting time?
+- Did they bounce from Testing back to Development?
+- Were they truly the same class as fast cards?
+- Could different vertical slicing get value to learners sooner?
+- Did Done criteria stay consistent?
 
-**Phân vị không chẩn đoán nguyên nhân**; nó giúp đặt câu hỏi và quản lý kỳ vọng.
+**Percentiles don't diagnose causes** — they prompt sharper questions and safer expectations.
 
-## 8. Work item age: việc chưa Done là dữ liệu quan trọng
+## 8. Work Item Age: Unfinished Work Is Vital Signal
 
-**Work item age** đo thời gian từ `Started` tới **thời điểm hiện tại** của một hạng mục chưa Finished. Đây **không phải cycle time đã hoàn tất**, cũng không nên bỏ qua vì `finished_at` trống.
+**Work item age** tracks elapsed time from `Started` to **now** for any item not yet Finished. It is **not cycle time**, and must never be ignored simply because `finished_at` is blank.
 
-Ví dụ cuối ngày thứ Sáu W8:
+Snapshot at W8 Friday close:
 
-| ID giả định | Hạng mục | Trạng thái hiện tại | Age từ Started | Thời gian ở trạng thái hiện tại | Tín hiệu |
+| Fictional ID | Item | Current State | Age from Started | Time in Current State | Signal |
 | --- | --- | --- | ---: | ---: | --- |
-| **LMS-081** | Thu hồi quyền xem bài | Waiting for Test | **33 ngày** | 8 ngày | Đã vượt p85 lịch sử. |
-| **LMS-082** | Mở bài đầu trên di động | Waiting for Test | **26 ngày** | 10 ngày | Gần p85 và chờ test lâu. |
-| **LMS-083** | Đồng bộ tiến độ 2 thiết bị | Blocked | **19 ngày** | 6 ngày | Phụ thuộc môi trường/dữ liệu cần xác minh. |
-| **LMS-084** | Xử lý gửi lặp ghi danh | Review | **11 ngày** | 2 ngày | Cần xem điều kiện chuyển và hỗ trợ. |
-| **LMS-085** | Từ chối link bài trái quyền | Testing | **7 ngày** | 3 ngày | Có thể cần kiểm tra test case quyền. |
+| **LMS-081** | Revoke lesson access | Waiting for Test | **33 days** | 8 days | Exceeds historical p85. |
+| **LMS-082** | Open first lesson on mobile | Waiting for Test | **26 days** | 10 days | Near p85, long test wait. |
+| **LMS-083** | Two-device progress sync | Blocked | **19 days** | 6 days | Environment/data dependency needs resolving. |
+| **LMS-084** | Handle duplicate enrollment submits | Review | **11 days** | 2 days | Inspect readiness and assist review. |
+| **LMS-085** | Reject unauthorized lesson URLs | Testing | **7 days** | 3 days | Verify permission edge test cases. |
 
-Các age ở đây là **dữ liệu minh họa riêng cho những hạng mục đang dở**. Không cộng chúng vào danh sách cycle time của 20 hạng mục đã Done.
+These ages represent **live open items separately**. Never append them into the 20-item Done cycle-time array.
 
-### 8.1. Hai đồng hồ khác nhau
+### 8.1. Two Separate Clocks
 
 ```text
-Work item age        = hiện tại - Started     (chưa Done)
-Time in current state = hiện tại - entered_state_at
-Cycle time           = Finished - Started    (đã Done)
+Work item age         = now - Started            (unfinished)
+Time in current state = now - entered_state_at
+Cycle time            = Finished - Started       (Done only)
 ```
 
-Ví dụ LMS-081 có **age 33 ngày**, nhưng ở `Waiting for Test` **8 ngày**. Điều này cho thấy không phải toàn bộ 33 ngày đều bị chặn ở Testing; muốn tìm nguyên nhân phải xem **lịch sử chuyển trạng thái**.
+LMS-081 carries **33 days total age**, yet spent **8 days** in `Waiting for Test`. Clearly it wasn't blocked purely in Testing for all 33 days; diagnosing delay requires inspecting **its full state transition history**.
 
-### 8.2. Đừng lấy p85 trừ age để hứa còn bao lâu
+### 8.2. Never Subtract Age from p85 to Promise Remaining Days
 
-Nếu p85 lịch sử là 27 ngày, một hạng mục age 26 ngày **không có nghĩa chắc chắn còn đúng một ngày**.
+With historical p85 = 27 days, a 26-day-old open item **is not guaranteed to finish in one day**.
 
-Nguyên nhân:
+Why?
 
-- p85 là phân vị **của toàn bộ cycle time các việc đã Done**.
-- Với hạng mục vẫn chưa Done ở ngày 26, ta đang quan sát một **trường hợp điều kiện** khác: nó đã sống sót qua 26 ngày chưa hoàn tất.
-- Phân bố **thời gian còn lại có điều kiện** không thể lấy bằng phép trừ đơn giản `p85 - age`.
-- Các hạng mục cực già chưa hoàn tất bị thiếu trong mẫu Done, gây **thiên lệch chọn mẫu** nếu chỉ dựa vào cycle time hoàn thành.
+- p85 describes the **unconditional Done distribution**.
+- An item still open at day 26 represents a **conditional survivor distribution** — it has already beaten 26 days unfinished.
+- **Conditional remaining time** cannot be computed via `p85 - age`.
+- Ultra-aged unfinished cards are absent from Done samples, creating **censoring/survivor bias** if Done cycle times are read alone.
 
-Do đó age nên dùng như **tín hiệu hỗ trợ/swatch**, không tạo một ngày cam kết cá nhân từ phép trừ ngây thơ.
+Use Work Item Age as an **early intervention alert**, never a naive subtraction countdown.
 
-### 8.3. Hành động khi hạng mục già
+### 8.3. Actions When Items Age Out
 
-Đội có thể:
+Teams can respond by:
 
-1. Xem hạng mục có còn giá trị/đúng ưu tiên không.
-2. Làm rõ **vì sao chưa Done**: thiếu test, thiếu contract, blocked, nhiều việc dở?
-3. Hỗ trợ **swarm/pairing** để tháo chặn khi hợp lý.
-4. Ngừng kéo việc mới nếu WIP cao và nút thắt chưa được giải quyết.
-5. Đàm phán **chia lát giá trị** nhỏ hơn mà không hạ DoD.
-6. Cập nhật dự báo với stakeholders thay vì che tuổi thật.
+1. Checking whether the card remains valuable and rightly prioritized.
+2. Uncovering **why it hasn't finished**: missing tests, unclear contracts, blockers, high WIP?
+3. **Swarming or pairing** to unblock progress sensibly.
+4. Halting new starts while WIP stays high and bottlenecks persist.
+5. Negotiating **smaller vertical slices** without lowering DoD.
+6. Updating stakeholder forecasts transparently instead of hiding item age.
 
-Không biến `age > p85` thành lý do đổ lỗi cho người được gán ticket.
+Never turn `age > p85` into blame aimed at the card's assignee.
 
-## 9. Cumulative Flow Diagram: xem hàng đợi thay đổi theo thời gian
+## 9. Cumulative Flow Diagram: Watching Queues Evolve Over Time
 
-**Cumulative Flow Diagram (CFD)** mô tả số hạng mục tích lũy theo trạng thái hoặc theo các ranh giới workflow. Trên biểu đồ dạng dải theo trạng thái, **bề rộng dải** có thể cho biết số lượng công việc đang ở các giai đoạn theo thời điểm.
+A **Cumulative Flow Diagram (CFD)** plots cumulative item counts across workflow states over time. Across multi-band state charts, **vertical band thickness** indicates WIP per state over time.
 
-Để luyện số học mà không cần công cụ đồ họa chuyên dụng, ta dùng **hai đường tích lũy**:
+To practice the math cleanly without custom charting suites, examine **two cumulative curves**:
 
-- **Cumulative Entered WIP:** số item đã có trong workflow ở đầu kỳ (13) cộng số Started mới.
-- **Cumulative Finished:** số item Done tích lũy kể từ đầu kỳ.
+- **Cumulative Entered WIP:** initial active items (13) plus cumulative new Starts.
+- **Cumulative Finished:** cumulative Done deliveries since week 0.
 
-| Cuối tuần | Started mới tích lũy | Entered WIP tích lũy (13 + Started) | Finished tích lũy | **Khoảng cách = WIP** |
+| Week End | Cumulative New Starts | Cumulative Entered WIP (13 + Starts) | Cumulative Finished | **Gap = WIP** |
 | --- | ---: | ---: | ---: | ---: |
 | W1 | 5 | 18 | 4 | **14** |
 | W2 | 10 | 23 | 9 | **14** |
@@ -433,265 +433,265 @@ Không biến `age > p85` thành lý do đổ lỗi cho người được gán t
 
 ```mermaid
 xychart-beta
-    title "Dòng tích lũy minh họa: bắt đầu gồm 13 WIP ban đầu và hoàn tất"
+    title "Illustrative Cumulative Flow: 13 Initial WIP + Starts vs. Finished"
     x-axis [W1, W2, W3, W4, W5, W6, W7, W8]
-    y-axis "Số hạng mục tích lũy" 0 --> 60
+    y-axis "Cumulative Items" 0 --> 60
     line [18, 23, 26, 31, 35, 41, 45, 55]
     line [4, 9, 12, 17, 21, 27, 31, 35]
 ```
 
-**Cách đọc:** khoảng cách giữa hai đường **ở cùng mốc tuần** là WIP theo ranh giới đã chọn. Từ W1 đến W7 khoảng cách là 14, tới W8 nới thành 20 vì Started mới nhanh hơn Finished.
+**How to read it:** vertical distance between curves **at any week** shows WIP within defined workflow bounds. From W1 to W7 that gap held at 14; at W8 it widened to 20 as arrivals outpaced completions.
 
-### 9.1. CFD không chỉ có một loại
+### 9.1. CFDs Have Multiple Views
 
-CFD đầy đủ thường thể hiện nhiều **dải theo trạng thái**; biểu đồ hai đường trên là **phiên bản rút gọn để hiểu cân bằng dòng**, không thay khả năng phân tích các giai đoạn con của CFD thực.
+Full CFDs display stacked **per-state bands**; our two-line summary teaches **flow conservation math** rather than replacing full multi-stage queue inspection.
 
-Từ bảng trạng thái W8 (mục 5), đội có thể dựng CFD theo ngày để thấy **dải Waiting for Test dày lên**. Nhưng nếu cột Testing bị đổi tên, nếu blocked được tính hai lần, hoặc nếu lịch sử trạng thái không đầy đủ, hình vẽ có thể gây hiểu lầm.
+From W8's daily state table (Section 5), teams can render daily stacked bands confirming **`Waiting for Test` widening**. Yet renaming `Testing`, double-counting blocked items, or losing transition history will distort any CFD visually.
 
-### 9.2. Bốn câu hỏi khi đọc CFD
+### 9.2. Four Questions to Ask of Any CFD
 
-- **Dải nào mở rộng?** Có hàng đợi đang tích tụ không?
-- **Dải nào đứng yên lâu?** Hạng mục có bị chặn hoặc thiếu khả năng kéo việc?
-- **Lưu lượng vào so với ra ra sao?** Có đang nhận nhanh hơn hoàn tất?
-- **Có thay đổi chính sách/cách đo không?** Dải thay đổi vì workflow được chỉnh hay vì khả năng thực tế?
+- **Which band is widening?** Is a queue building up?
+- **Which band sits flat?** Are items stalled or blocked from being pulled?
+- **How does arrival slope compare to departure slope?** Are we starting faster than finishing?
+- **Did policies or measurement definitions shift?** Did bands move from real work or board edits?
 
-Đừng kết luận `reviewer/tester chậm` chỉ vì một dải dày. **Cần kiểm tra luồng, age, blocker và điều kiện chất lượng**.
+Never announce "reviewers/testers are slow" just from a fat band. **Verify flow transitions, item ages, blockers, and quality rules.**
 
-## 10. Phát hiện nút thắt: phân biệt tín hiệu, giả thuyết và bằng chứng
+## 10. Spotting Bottlenecks: Separating Signals, Hypotheses, and Evidence
 
-**Nút thắt (bottleneck)** là giới hạn nào đó khiến **toàn dòng khó hoàn tất giá trị nhanh, ổn định hoặc an toàn hơn**. Nó có thể thay đổi theo thời gian.
+A **bottleneck** is any constraint limiting the **entire stream from finishing value faster, steadier, or more safely**. Constraints can shift over time.
 
-### 10.1. Một bảng chẩn đoán thực dụng
+### 10.1. Practical Diagnostic Matrix
 
-| Quan sát | Giả thuyết có thể | Dữ liệu cần kiểm chứng | Can thiệp có thể thử |
+| Observation | Candidate Hypothesis | Evidence Needed | Trial Intervention |
 | --- | --- | --- | --- |
-| Waiting for Test tăng từ 6 lên 9. | Lưu lượng vào Test lớn hơn khả năng kéo/hoàn tất. | Số item vào/ra queue, thời gian chờ, test capacity thật. | Giảm batch, pull có giới hạn, hỗ trợ hoàn tất test. |
-| Testing có 2 item mỗi snapshot. | Giới hạn năng lực/môi trường hoặc chính sách WIP. | Thời gian test thực, số lần hoàn tất, hàng đợi, tài nguyên. | Tháo rào cản môi trường, test tự động phù hợp. |
-| Blocked tăng từ 0 lên 2. | Phụ thuộc contract, quyền truy cập môi trường, dữ liệu. | Block reason, thời gian chờ, người có quyền tháo chặn. | Escalate có căn cứ, cải thiện contract/CI. |
-| W8 bắt đầu 10 nhưng Done 4. | Intake/ưu tiên đẩy nhiều việc mới, WIP tăng. | Lịch thay đổi ưu tiên, loại việc, tuổi hạng mục. | Bảo vệ pull, ngừng bắt đầu khi gần Done chưa xong. |
-| Hạng mục quyền age 33 ngày. | Kiểm thử muộn hoặc chờ phụ thuộc lâu. | Lịch sử chuyển trạng thái, thời gian từng bước. | Swarm tháo chặn, kiểm tra rủi ro quyền. |
-| Một số lỗi chỉ phát hiện sau release. | Check/DoD không phát hiện đủ sớm. | Loại lỗi, thời điểm phát hiện, test evidence. | Contract/integration/security tests sớm hơn. |
+| Waiting for Test jumps 6 → 9. | Arrivals exceed test pull/finish rate. | Queue arrivals/pulls, wait time, true test bandwidth. | Cut batch size, cap pulls, swarm on verification. |
+| Testing stays at 2 items daily. | Environment/capacity cap or Testing WIP limit. | Active test duration, completions, environment availability. | Fix test infra bottlenecks, target automation. |
+| Blocked climbs 0 → 2. | Contract ambiguity, env access, missing test fixtures. | Blocker logs, blocked duration, resolution authority. | Escalate cleanly, harden contracts & CI fixtures. |
+| W8 starts 10 while finishing 4. | Unbounded intake/priority pushes inflate WIP. | Priority change log, item mix, WIP ages. | Enforce pull discipline; finish near-Done items first. |
+| Auth card reaches age 33 days. | Late testing or lingering external waits. | Full state timeline and time-in-state log. | Swarm to unblock; inspect permission complexity. |
+| Defects surface mainly post-release. | Checks/DoD fail to catch gaps early. | Bug types, detection stage, test coverage. | Shift contract, integration, and security checks left. |
 
-**Một quan sát có thể có nhiều nguyên nhân.** Tăng năng lực Testing không chắc giải quyết được nếu công việc đến Testing **thiếu ví dụ nghiệp vụ hoặc không có môi trường ổn định**.
+**One observation fits multiple explanations.** Hiring extra testers won't fix anything if incoming builds arrive **lacking clear acceptance criteria or stable test environments**.
 
-### 10.2. Câu hỏi quan trọng: có đang tối ưu sai chỗ?
+### 10.2. Crucial Trap: Optimizing a Non-Constraint
 
-Nếu Developers tăng tốc code nhưng các PBI vẫn chờ Test 10 ngày, thêm một công cụ tăng số dòng mã có thể **làm hàng đợi dày hơn**.
+If Developers code twice as fast while PBIs sit 10 days waiting for Test, tools generating even more code simply **pack queues thicker**.
 
-Ngược lại, nếu Testing hiện chậm vì môi trường bị lỗi thì yêu cầu tester làm thêm giờ **không giải quyết ràng buộc**. Có khi cải thiện **một contract test hoặc dữ liệu kiểm thử ổn định** giúp cả dòng hơn là tăng nhân lực cục bộ.
+Likewise, if broken test environments block QA, demanding tester overtime **leaves the true constraint untouched**. Fixing **one unreliable contract check or test-data script** often accelerates the whole stream far more than adding headcount locally.
 
-### 10.3. Không “đẩy việc” sang cột khác để bảng đẹp
+### 10.3. Never "Sweep Cards Into Other Columns" for Prettier Charts
 
-Các anti-pattern:
+Anti-patterns to avoid:
 
-- Đưa hạng mục blocked về Backlog để **WIP giảm giả**.
-- Đánh dấu Done khi code merge, đẩy Test sang Sprint sau.
-- Tạo cột “Almost Done” ngoài ranh giới DoW.
-- Chia hạng mục thành nhiều ticket cực nhỏ để **throughput tăng**.
-- Ghi `Testing 2 item` như năng suất của người kiểm thử, bỏ qua chờ môi trường.
+- Sending blocked cards back to Backlog to **shrink WIP artificially**.
+- Calling merged code Done and pushing Testing to next Sprint.
+- Inventing an "Almost Done" parking column outside DoW bounds.
+- Slicing trivial micro-tickets just to **inflate throughput**.
+- Judging tester productivity from `Testing = 2 items` while ignoring broken environments.
 
-**Chỉ số có ích khi nó phản ánh đúng công việc, không khi nó được tối ưu để làm đẹp báo cáo.**
+**Metrics serve reality when honest — never when gamed for cosmetic reports.**
 
-## 11. Kiểm tra giả thuyết “Waiting for Test là nút thắt”
+## 11. Testing the Hypothesis: "Is Waiting for Test the Bottleneck?"
 
-Ta đã thấy số hạng mục `Waiting for Test` từ 6 lên 9 trong W8. Muốn biết đây là **nút thắt về khả năng kéo việc** hay chỉ là một đợt dồn việc tạm thời, cần xem số hạng mục **vào/ra hàng đợi**.
+We saw `Waiting for Test` rise from 6 to 9 in W8. To test whether this reflects **downstream pull capacity limits** or a brief arrival burst, measure **queue arrivals and pulls**.
 
-### 11.1. Ví dụ bổ sung về lưu lượng hàng đợi
+### 11.1. Supplemental Queue Flow Example
 
-Giả sử hệ thống ghi được các chuyển trạng thái từ **cuối Thứ Hai tới cuối Thứ Sáu**:
+Suppose transition logs from **Monday close through Friday close** show:
 
-| Khoảng thời gian | Waiting for Test đầu khoảng | Vào hàng đợi | Được kéo khỏi hàng đợi vào Testing | Waiting for Test cuối khoảng |
+| Period | Start Waiting for Test | Arrivals Into Queue | Pulled Into Testing | End Waiting for Test |
 | --- | ---: | ---: | ---: | ---: |
-| Thứ Ba | 6 | 2 | 1 | 7 |
-| Thứ Tư | 7 | 3 | 2 | 8 |
-| Thứ Năm | 8 | 2 | 1 | 9 |
-| Thứ Sáu | 9 | 2 | 2 | 9 |
-| **Tổng chuyển động** | — | **9** | **6** | — |
+| Tuesday | 6 | 2 | 1 | 7 |
+| Wednesday | 7 | 3 | 2 | 8 |
+| Thursday | 8 | 2 | 1 | 9 |
+| Friday | 9 | 2 | 2 | 9 |
+| **Total Flow** | — | **9** | **6** | — |
 
 ```text
 Queue_end = Queue_start + Arrivals - Pulls
 
-Waiting for Test cuối thứ Sáu
+Friday close Waiting for Test
   = 6 + 9 - 6
-  = 9 hạng mục
+  = 9 items
 ```
 
-Bảng khớp các snapshot ở mục 5. Đây là **dữ liệu giả định bổ sung** chỉ để xem cơ chế hàng đợi. `Pulls` từ hàng đợi tới Testing **không đồng nghĩa 6 PBI đã Done**, vì Testing có thể tiếp tục kéo dài, phát hiện lỗi hoặc chuyển hạng mục quay lại.
+Counts match Section 5 snapshots identically. This **supplemental synthetic data** illustrates queue balance. Note `Pulls` out of the queue into Testing **do not mean 6 PBIs reached Done** — Testing may uncover bugs, stall, or bounce items backward.
 
-### 11.2. Có thể kết luận gì?
+### 11.2. What Can We Conclude?
 
-**Có thể nói:**
+**Supported claims:**
 
-- Trong bốn khoảng quan sát, có **9 hạng mục vào** nhưng chỉ **6 hạng mục được kéo ra**.
-- Vì thế hàng đợi tăng ròng **3**.
-- Nếu tốc độ tương tự tiếp diễn, có nguy cơ **age của item chờ test tăng**, kéo cycle time và độ bất định.
-- Cần xem **khả năng kéo từ hàng đợi** và lý do vì sao Testing chưa kéo nhanh như tốc độ đầu vào.
+- Over four days, **9 items arrived** while only **6 were pulled out**.
+- Net queue grew by **+3 items**.
+- Continued mismatch threatens **rising age in test wait**, stretching cycle time and variance.
+- Inspect **Testing pull rate** and why items stall before/inside Testing.
 
-**Chưa thể nói:**
+**Unsupported leaps:**
 
-- “Tester làm việc chậm hơn Developers” chỉ từ số liệu.
-- “Chắc chắn cần tuyển thêm hai người test.”
-- “Chỉ cần tăng WIP ở Testing thì sẽ hoàn thành nhanh.”
-- “Cắt kiểm thử sẽ giảm cycle time nhưng không ảnh hưởng chất lượng.”
-- “Hết tuần sau toàn bộ 9 item sẽ Done.”
+- "Testers work slower than Developers" purely from numbers.
+- "We definitely need two new QA hires."
+- "Just raise Testing WIP limits to clear work faster."
+- "Skip tests to cut cycle time safely."
+- "All 9 queued cards will finish Done next week."
 
-Để đi từ giả thuyết tới quyết định, hỏi tại sao item chưa được kéo: môi trường, dữ liệu, chính sách thứ tự, chuyên môn, lỗi tích hợp, release gate hay tính chưa rõ của acceptance criteria?
+Bridge hypothesis to action by checking real blockers: environment uptime, test data readiness, ordering rules, specialized skills, integration bugs, release freezes, or ambiguous acceptance criteria?
 
-### 11.3. Kiểm tra điểm nghẽn có dịch chuyển không
+### 11.3. Watch for Shifting Bottlenecks
 
-Giả sử đội tự động hóa test API và hàng `Waiting for Test` giảm. Nếu sau đó `Review` tăng mạnh vì chỉ một người có quyền phê duyệt, nút thắt có thể đã **chuyển sang giai đoạn khác**.
+Suppose the team automates API verification and shrinks `Waiting for Test`. Soon after, `Review` swells because only one senior holds merge permission — the constraint **shifted upstream**.
 
-Cải tiến nên theo **toàn dòng**:
+Evaluate improvements **system-wide**:
 
-- WIP tổng và work item age có đổi?
-- Throughput và cycle time của hạng mục đạt DoD có đổi?
-- Tần suất lỗi lọt, lỗi quyền/dữ liệu có đổi?
-- Có hàng đợi mới, rework hoặc tác dụng phụ khác?
-- Người học nhận được Increment hữu dụng nhanh hơn không?
+- Did total WIP and Work Item Age improve?
+- Did DoD-verified throughput and cycle time change?
+- Did escaped defects or permission/data issues change?
+- Did queues, rework, or unintended side effects pop up elsewhere?
+- Do learners receive usable Increments sooner?
 
-**Không tối ưu riêng một cột mà bỏ giá trị và chất lượng của toàn hệ thống.**
+**Never locally optimize one column at the expense of whole-system value and quality.**
 
-## 12. Little's Law: công cụ lý giải, không phải máy dự báo tự động
+## 12. Little's Law: Diagnostic Thinking Tool, Not an Automatic Forecasting Machine
 
-**Little’s Law** mô tả quan hệ giữa số công việc trung bình đang ở trong một hệ thống ổn định, tốc độ ra trung bình và thời gian lưu trú trung bình:
+**Little's Law** relates long-run average inventory inside a stable system, average departure rate, and average residence time:
 
 ```text
 L = λ × W
 
-L: số hạng mục trung bình trong ranh giới hệ thống
-λ: tốc độ hoàn tất/đi qua hệ thống trung bình
-W: thời gian trung bình hạng mục ở trong ranh giới hệ thống
+L: average number of items inside system boundaries
+λ: average completion / throughput rate leaving system
+W: average time an item spends inside boundaries
 ```
 
-Để diễn giải cho workflow:
+Translated to workflow metrics:
 
 ```text
 Average WIP ≈ Average Throughput Rate × Average Flow Time
 ```
 
-### 12.1. Ví dụ có điều kiện
+### 12.1. Conditional Example
 
-W1–W7 có **31 hạng mục Done**, tương đương:
-
-```text
-Throughput trung bình W1–W7
-  = 31 / 7 tuần
-  ≈ 4,43 hạng mục/tuần
-```
-
-Nếu **giả sử thêm** rằng:
-
-- Hệ thống trong giai đoạn đủ ổn định.
-- **WIP trung bình theo thời gian** cũng xấp xỉ 14 hạng mục, không chỉ WIP snapshot cuối tuần bằng 14.
-- Ranh giới Started/Finished, loại việc và dữ liệu nhất quán.
-
-Ta có thể ước tính:
+Across W1–W7, **31 items reached Done**:
 
 ```text
-Average Flow Time ≈ 14 / 4,43
-                  ≈ 3,16 tuần
-                  ≈ 22,1 ngày lịch (giả sử tuần = 7 ngày lịch)
+W1–W7 mean throughput
+  = 31 / 7 weeks
+  ≈ 4.43 items/week
 ```
 
-Đây là **ước tính có điều kiện**, không phải cycle time đo trực tiếp từ từng PBI. Mẫu 20 hạng mục Done ở mục 7 có trung bình 20,45 ngày, nhưng **không dùng sự gần nhau để tuyên bố đã “chứng minh” Little’s Law**: hai phép đo không cùng một tập kỳ/đơn vị quan sát, và chưa đo WIP time-average đúng cách.
+If we **further assume** that:
 
-### 12.2. Vì sao không lấy WIP W8 chia ngay throughput W8?
+- The system remained reasonably stationary over W1–W7.
+- **Time-averaged WIP** truly hovered near 14 (not merely Friday snapshots matching 14).
+- Start/Finish boundaries, item classes, and hygiene remained stable.
 
-W8 có WIP cuối tuần 20 và throughput 4. Phép chia:
+Then average flow time approximates:
 
 ```text
-20 / (4 hạng mục/tuần) = 5 tuần
+Average Flow Time ≈ 14 / 4.43
+                  ≈ 3.16 weeks
+                  ≈ 22.1 calendar days (using 7-day weeks)
 ```
 
-**Không cho phép kết luận “mọi PBI bây giờ sẽ mất 5 tuần”**, vì:
+This yields a **conditional estimate**, not directly measured item cycle time. Section 7's 20-item Done sample averaged 20.45 days — **never cite that closeness as "proving Little's Law"**, because sample periods/items differ and we lacked continuous time-averaged WIP tracking.
 
-- WIP 20 chỉ là **snapshot cuối tuần**, không phải trung bình ổn định.
-- Hệ thống có **WIP tăng nhanh** trong tuần, không đủ điều kiện giả định ổn định.
-- Throughput của một tuần có thể dao động mạnh.
-- PBI đang chờ có độ tuổi và loại công việc khác nhau.
-- Little’s Law cho quan hệ **trung bình toàn hệ thống**, không phải ngày hoàn thành một item cụ thể.
+### 12.2. Why Not Divide W8 WIP by W8 Throughput Directly?
 
-### 12.3. Cần kiểm tra gì trước khi vận dụng?
+W8 ended at WIP = 20 with throughput = 4. Dividing:
 
-| Điều kiện | Câu hỏi thực tế |
+```text
+20 / (4 items/week) = 5 weeks
+```
+
+**Never justifies promising "every PBI now takes 5 weeks,"** because:
+
+- 20 is one **end-of-week snapshot**, not a steady time-average.
+- WIP **surged sharply mid-week**, violating stability assumptions.
+- Single-week throughput fluctuates widely.
+- Waiting items carry varying ages and item types.
+- Little's Law ties **system-wide averages**, not individual ship dates.
+
+### 12.3. Conditions to Check Before Applying Little's Law
+
+| Condition | Practical Check |
 | --- | --- |
-| **Ranh giới nhất quán** | WIP, throughput và thời gian được đo trên cùng Start/Finish? |
-| **Trung bình theo thời gian phù hợp** | WIP có được theo dõi qua nhiều mốc chứ không chỉ một ảnh chụp? |
-| **Tương đối ổn định** | Số item đến và Done có xu hướng cân bằng đủ lâu? |
-| **Không mất dấu hạng mục** | Bị hủy/chuyển sang luồng khác có được ghi riêng? |
-| **Đơn vị tương thích** | Đều là PBI/lát cùng loại, hay trộn epic với bug/task? |
-| **Chất lượng số liệu** | Có đổi cách chia việc, Done hoặc trạng thái không? |
-| **Diễn giải đúng** | Đây là trung bình, không biến thành cam kết từng item. |
+| **Consistent bounds** | Do WIP, throughput, and flow time share identical Start/Finish? |
+| **Proper time average** | Is WIP sampled continuously rather than cherry-picking one snapshot? |
+| **Approximate stability** | Have arrivals and completions balanced over an adequate stretch? |
+| **Conserved items** | Are canceled or rerouted cards accounted for cleanly? |
+| **Comparable units** | Are units consistent PBIs/slices rather than epics mixed with subtasks? |
+| **Data hygiene** | Have workflow states, DoD, and slicing rules stayed uniform? |
+| **Proper framing** | Interpreted as averages, never individual SLA deadlines? |
 
-**Little’s Law đặc biệt hữu ích để thấy mâu thuẫn**: nếu throughput không tăng mà WIP tăng liên tục, đội không nên kỳ vọng thời gian hoàn tất tự động giảm.
+**Little's Law shines when exposing contradictions**: if WIP steadily swells while throughput stays flat, no team should expect cycle times to stay short.
 
-## 13. Từ phân vị cycle time tới Service Level Expectation
+## 13. From Cycle Time Percentiles to Service Level Expectation (SLE)
 
-**Service Level Expectation (SLE)** trong Kanban là một kỳ vọng về **thời gian một hạng mục đi qua workflow**, gắn với xác suất/phần trăm được kỳ vọng, thường dựa trên dữ liệu lịch sử. Đây **không phải** một SLA pháp lý hoặc lời hứa “mọi item chắc chắn Done trước ngày X”.
+In Kanban, a **Service Level Expectation (SLE)** states a probabilistic forecast for **how long an item takes to traverse the workflow**, typically anchored in empirical history. It is **not** a legal SLA or rigid guarantee that "every item finishes by day X."
 
-Với mẫu ở mục 7, một SLE minh họa có thể nói:
+For Section 7's sample, a clear SLE reads:
 
-> **“Đối với những PBI/lát giá trị tương đương và cùng DoW, khoảng 85% những hạng mục đã hoàn tất trong mẫu lịch sử có cycle time không quá 27 ngày lịch.”**
+> **"For comparable PBIs/slices under our current DoW, roughly 85% of historically completed items took 27 calendar days or fewer."**
 
-Nếu muốn dùng cho kỳ vọng tương lai, cần nói rõ đây là **ước lượng dựa trên 20 quan sát**, chưa ổn định và cần xem lại khi workflow, scope hoặc phân bố thay đổi.
+When projecting forward, qualify explicitly that **20 data points remain volatile** and require recalibration whenever workflow, scope mix, or distributions shift.
 
-### 13.1. Vì sao mẫu ít có thể gây tự tin giả?
+### 13.1. Why Small Samples Breed False Confidence
 
-Với 20 quan sát:
+With 20 observations:
 
-- p85 theo nearest-rank lấy **giá trị thứ 17**.
-- Chỉ một vài item cực chậm hoặc thay đổi lớp công việc có thể làm phân vị biến động.
-- Những item **đang dở rất lâu** chưa có mặt trong tập cycle time hoàn tất.
-- Một thay đổi chính sách WIP hoặc test có thể làm dữ liệu quá khứ **kém đại diện** cho tương lai.
+- Nearest-rank p85 depends strictly on the **17th item**.
+- Just two stalled cards or a shift in work complexity swing percentiles sharply.
+- **Ultra-aged open WIP** hasn't hit Done yet and stays invisible in cycle-time history.
+- Tightening WIP or upgrading tests makes historical periods **less representative** of tomorrow.
 
-Nếu cần cam kết rủi ro cao, đội phải dùng **thêm bằng chứng, phân đoạn và cách kiểm tra phù hợp**, không lấy 85% như mức bảo đảm pháp lý.
+High-stakes dates call for **segmented analysis, dependency tracking, and active checks** — never treating an empirical 85% percentile as legal assurance.
 
-### 13.2. SLE, SLA và target nội bộ
+### 13.2. SLE vs. SLA vs. Internal Target
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| **SLE** | Kỳ vọng thời gian qua workflow, dựa trên dữ liệu và xác suất. | Khoảng 85% PBI tương tự đã Done trong ≤ 27 ngày ở mẫu. |
-| **SLA** | Thỏa thuận mức dịch vụ có điều kiện, có thể kèm nghĩa vụ và hậu quả thực thi. | Dịch vụ hỗ trợ có điều kiện phản hồi theo hợp đồng. |
-| **Mục tiêu cải tiến** | Mức kết quả muốn đạt sau thay đổi; chưa phải khả năng hiện tại. | Muốn giảm p85 cycle time trong điều kiện không tăng lỗi. |
-| **Dự báo hạng mục/cụm hạng mục** | Ước lượng thời điểm hoặc khối lượng hoàn tất trong điều kiện cụ thể. | Với throughput lịch sử, khoảng bao lâu để hoàn tất N item? |
+| **SLE** | Probabilistic workflow duration expectation from data. | Roughly 85% of similar PBIs finished in ≤ 27 days in sample. |
+| **SLA** | Formal service agreement carrying explicit obligations/remedies. | Contracted incident response commitment. |
+| **Improvement target** | Desired future capability not yet reached. | Aim to lower p85 cycle time without raising defects. |
+| **Scope/volume forecast** | Estimate volume or completion window under assumptions. | Using historical throughput, roughly how long for N items? |
 
-Đừng **đổi nhãn mục tiêu thành SLE** nếu chưa có căn cứ lịch sử, hay **đổi SLE thành SLA** nếu chưa có thỏa thuận và phạm vi nghĩa vụ tương ứng.
+Never **relabel an internal wish an SLE** lacking historical grounding, and never **convert an SLE into a binding SLA** without contractual authority and backing controls.
 
-### 13.3. Age làm tín hiệu sớm cho điều chỉnh
+### 13.3. Using Work Item Age as an Early Trigger
 
-Ví dụ LMS-081 age 33 ngày, vượt p85 lịch sử 27 ngày. Một cuộc xem luồng có thể hỏi:
+Take LMS-081 at age 33 days, exceeding historical p85 = 27 days. During daily flow review, ask:
 
-1. Item còn quan trọng và chưa hoàn thành vì đâu?
-2. Có phụ thuộc ngoài đội không?
-3. Phần nào cần phối hợp, đổi thứ tự hoặc swarming?
-4. Nó có đe dọa Sprint Goal hay chất lượng sản phẩm?
-5. Có cần cập nhật dự báo và thông báo khách hàng/stakeholder không?
+1. Is this item still high-priority, and why is it stuck?
+2. Is an external dependency blocking it?
+3. Who can swarm, reprioritize, or unblock it?
+4. Does it jeopardize the Sprint Goal or product quality?
+5. Must stakeholder forecasts be refreshed?
 
-**Đừng đặt cờ đỏ rồi trách người được giao**. Item già có thể cho thấy vấn đề quy trình và cơ chế ưu tiên, không phải “người chậm”.
+**Never attach red alerts just to shame assignees.** Aging exposes systemic friction and queue policies, not "slow people."
 
-## 14. Câu hỏi dự báo thứ nhất: “Trong bốn tuần có thể hoàn tất bao nhiêu?”
+## 14. Forecast Question 1: "How Much Can Finish in Four Weeks?"
 
-Đây là bài toán **fixed date, variable scope**: giữ một cửa sổ thời gian, xem khối lượng có thể hoàn tất, thay vì định trước một danh sách bắt buộc phải hoàn thành hết.
+This frames a **fixed-date, variable-scope** problem: hold the time window steady and examine feasible throughput volume rather than locking an oversized shopping list upfront.
 
-### 14.1. Ước lượng điểm xuất phát từ trung bình
+### 14.1. Starting Estimate from the Mean
 
-Với 8 tuần throughput ở mục 6:
+From Section 6's eight-week throughput:
 
 ```text
-Throughput trung bình ≈ 4,375 hạng mục/tuần
+Mean throughput ≈ 4.375 items/week
 
-Trong 4 tuần, kỳ vọng số Done trung bình đơn giản:
-  ≈ 4 × 4,375
-  ≈ 17,5 hạng mục
+Simple expected four-week volume:
+  ≈ 4 × 4.375
+  ≈ 17.5 items
 ```
 
-**17,5 là giá trị kỳ vọng trung bình**, không phải “đội sẽ bàn giao nửa ticket” hay cam kết chính xác 17 hoặc 18.
+**17.5 represents an expected average**, never claiming "we will ship half a ticket" or guaranteeing 17–18 items.
 
-### 14.2. Nhìn các cửa sổ bốn tuần đã quan sát
+### 14.2. Inspect Observed Rolling Four-Week Windows
 
-Với các tuần W1–W8, có năm cửa sổ liên tiếp dài bốn tuần:
+Across W1–W8, five consecutive four-week spans exist:
 
-| Cửa sổ | Thông lượng tuần | Tổng Done trong 4 tuần |
+| Window | Weekly Throughputs | Four-Week Total Done |
 | --- | --- | ---: |
 | **W1–W4** | 4, 5, 3, 5 | **17** |
 | **W2–W5** | 5, 3, 5, 4 | **17** |
@@ -701,90 +701,90 @@ Với các tuần W1–W8, có năm cửa sổ liên tiếp dài bốn tuần:
 
 ```mermaid
 xychart-beta
-    title "Throughput quan sát theo cửa sổ 4 tuần"
+    title "Observed Throughput Across Rolling 4-Week Windows"
     x-axis [W1-W4, W2-W5, W3-W6, W4-W7, W5-W8]
-    y-axis "Số hạng mục Done" 0 --> 20
+    y-axis "Done Items" 0 --> 20
     bar [17, 17, 18, 19, 18]
 ```
 
-**Cách nói hợp lý:**
+**Sound phrasing:**
 
-> “Trong năm cửa sổ bốn tuần gần đây, nhóm đã hoàn tất từ 17 đến 19 hạng mục theo định nghĩa hiện tại. Đây là tham chiếu ban đầu cho cuộc trao đổi về phạm vi bốn tuần tiếp, chưa phải khoảng bảo đảm.”
+> "Across five recent four-week windows under current definitions, the team delivered 17 to 19 items. Use this as a starting anchor for scoping the next four weeks — not a guaranteed floor."
 
-### 14.3. Vì sao không gọi 3/5 là “60% xác suất chắc chắn”?
+### 14.3. Why Calling 3/5 "60% Certainty" Fails Statistically
 
-Trong năm cửa sổ, có ba cửa sổ Done từ 18 item trở lên. Nhưng:
+Three of five windows finished 18+ items. Yet:
 
-- Cửa sổ **chồng lấp dữ liệu rất nhiều**; W4 xuất hiện trong nhiều cửa sổ.
-- Chỉ có **tám tuần lịch sử** và năm cửa sổ, mẫu nhỏ.
-- W8 đã xuất hiện **WIP tăng và hàng chờ Test**, có thể báo hiệu điều kiện tương lai khác quá khứ.
-- Throughput có thể phụ thuộc kỳ nghỉ, sự cố, độ lớn PBI hoặc thay đổi ưu tiên.
+- Windows **overlap heavily** — W4 contributes to four of the five counts.
+- Only **eight historical weeks** exist, a tiny dependent dataset.
+- W8 already signals **rising WIP and test queues**, suggesting shifting conditions ahead.
+- Future throughput stays sensitive to holidays, outages, item sizes, and reprioritization.
 
-Vì vậy, không tuyên bố “xác suất Done ít nhất 18 item trong bốn tuần là đúng 60%” từ bảng này. Nó là **quan sát lịch sử**, chưa phải phân bố dự báo được kiểm chứng.
+Never state "there is an exact 60% probability of finishing ≥18 items in four weeks" from overlapping rolls. It is **descriptive history**, not a calibrated predictive distribution.
 
-### 14.4. Quyết định phạm vi với một mốc cố định
+### 14.4. Making Scope Choices Around Fixed Dates
 
-Nếu một sự kiện của học viên diễn ra sau bốn tuần, đội có thể:
+Facing a learner launch event in four weeks, teams can:
 
-- Chọn **một lát giá trị tối thiểu** đáp ứng mục tiêu.
-- Giữ chất lượng/DoD và các ràng buộc an toàn bắt buộc.
-- Đặt các lát bổ sung theo thứ tự giá trị.
-- Xem rủi ro chờ Test, scope thay đổi và khả năng tích hợp.
-- Thảo luận **mức khả thi**, không nhận 25 hạng mục chỉ vì marketing muốn con số đẹp.
+- Lock in a **minimum viable value slice** hitting the core goal.
+- Protect DoD quality and mandatory safety/access checks.
+- Rank remaining enhancements cleanly by user value.
+- Flag test queues, scope volatility, and integration risks upfront.
+- Negotiate **realistic capacity** rather than saying yes to 25 items just to please marketing.
 
-Một dự báo khối lượng **không tự chọn hạng mục nào có giá trị cao nhất**. Product Owner và Developers vẫn phải phối hợp về thứ tự và cách chia lát.
+Volume forecasts **never choose highest-value features automatically**. Product Owner and Developers collaborate on ordering and slicing.
 
-## 15. Câu hỏi dự báo thứ hai: “Cần khoảng bao lâu để hoàn tất 18 hạng mục?”
+## 15. Forecast Question 2: "Roughly How Long to Finish 18 Items?"
 
-Đây là bài toán **fixed scope, variable date**: số hạng mục mục tiêu được xác định, thời gian được ước lượng từ dữ liệu thực.
+This frames a **fixed-scope, variable-date** problem: fix item count and estimate time horizons from empirical flow.
 
-Để tránh nhập nhằng, trước hết ta hỏi một câu **thuần năng lực**:
+Start cleanly with a **workflow capacity question**:
 
-> **“Mất khoảng bao nhiêu tuần để toàn workflow hoàn tất thêm 18 hạng mục tiếp theo, bất kể ID của chúng?”**
+> **"Roughly how many weeks for the whole workflow to finish the next 18 Done items regardless of specific IDs?"**
 
-Câu này khác với:
+Notice how this differs from:
 
-> “Đến khi nào toàn bộ **18 PBI có tên thuộc release R** sẽ hoàn tất?”
+> **"By when will all 18 named PBIs in release R reach Done?"**
 
-Nếu 18 PBI được chọn có thể **không phải 18 item tiếp theo Done** vì vẫn có việc khẩn hoặc việc ngoài release, dùng thông lượng toàn dòng như thể chỉ phục vụ release sẽ **lạc quan sai**. Cần thêm dữ liệu về **thứ tự thực tế, năng lực dành cho release, phụ thuộc và những item chậm nhất**.
+If other urgent tasks or non-release items also run through the team, treating total workflow throughput as dedicated solely to Release R breeds **false optimism**. Named releases demand **actual priority order, release capacity share, dependencies, and slowest-item risks**.
 
-### 15.1. Ước lượng thô từ throughput trung bình
+### 15.1. Rough Point Estimate from Mean Throughput
 
 ```text
-Target = 18 hạng mục Done tiếp theo
+Target = next 18 Done items
 
-18 / 4,375 ≈ 4,11 tuần
+18 / 4.375 ≈ 4.11 weeks
 ```
 
-**4,11 tuần chỉ là tỷ số điểm tham chiếu**, không phải dự báo xác suất hay cam kết “xong đầu ngày thứ Hai của tuần thứ năm”. Công việc hoàn tất theo số nguyên và thông lượng có biến động.
+**4.11 weeks is merely a rough ratio**, never a probabilistic range or promise of "Monday morning in Week 5." Deliveries come in discrete integer counts across fluctuating weeks.
 
-### 15.2. Một số kịch bản lấy từ throughput lịch sử
+### 15.2. Sample Sequences Drawn from Historical Throughput
 
-Giả sử các tuần tương lai có thông lượng thuộc tập lịch sử `[4,5,3,5,4,6,4,4]` và điều kiện tương tự. Ta có thể xây vài **kịch bản minh họa**:
+Assuming future weeks draw from observed `[4,5,3,5,4,6,4,4]` under comparable conditions, trace illustrative scenarios:
 
-| Kịch bản | Throughput các tuần kế tiếp | Tổng đạt 18 khi nào? |
+| Scenario | Next Weekly Throughputs | When Cumulative Hits ≥18 |
 | --- | --- | --- |
-| A | 4, 5, 4, 5 | **Tuần 4** (đúng 18). |
-| B | 3, 4, 4, 4, 4 | **Tuần 5** (đạt 19). |
-| C | 6, 6, 6 | **Tuần 3** (đạt 18; kịch bản hiếm). |
-| D | 3, 4, 5, 5, 4 | **Tuần 5** (đạt 21). |
-| E | 4, 4, 4, 4, 4 | **Tuần 5** (đạt 20). |
-| F | 4, 6, 3, 5 | **Tuần 4** (đạt 18). |
+| A | 4, 5, 4, 5 | **Week 4** (exact 18). |
+| B | 3, 4, 4, 4, 4 | **Week 5** (reaches 19). |
+| C | 6, 6, 6 | **Week 3** (reaches 18; rare best-case). |
+| D | 3, 4, 5, 5, 4 | **Week 5** (reaches 21). |
+| E | 4, 4, 4, 4, 4 | **Week 5** (reaches 20). |
+| F | 4, 6, 3, 5 | **Week 4** (reaches 18). |
 
-**Đây là những đường giả định được chọn để luyện tư duy, không phải một mẫu thống kê độc lập hoặc phân vị dự báo**. Không kết luận xác suất từ sáu dòng này.
+**These hand-picked trajectories aid intuition — they are neither independent trials nor formal percentiles.** Never deduce probabilities from six hand-picked rows.
 
-### 15.3. Monte Carlo theo thông lượng: cách làm cơ bản
+### 15.3. Basic Throughput Monte Carlo Mechanics
 
-Một mô hình rất đơn giản:
+A straightforward simulation algorithm:
 
-1. Chuẩn bị **chuỗi throughput tuần lịch sử** đã kiểm tra.
-2. Đặt mục tiêu **N = 18** hạng mục Done tiếp theo.
-3. Với mỗi lần mô phỏng, chọn **ngẫu nhiên có hoàn lại** một giá trị throughput tuần từ mẫu.
-4. Cộng dần đến khi **cumulative Done ≥ 18**.
-5. Ghi lại số tuần cần thiết.
-6. Lặp đủ nhiều lần, tính phân bố kết quả, rồi diễn giải **giới hạn của giả định**.
+1. Prepare verified **weekly historical throughput array**.
+2. Set target **N = 18** additional Done items.
+3. In each trial, **randomly sample with replacement** one historical week at a time.
+4. Accumulate completions until **cumulative Done ≥ 18**.
+5. Record elapsed weeks needed.
+6. Repeat thousands of runs, extract percentiles, and **examine assumption limits**.
 
-Giả mã:
+Pseudocode:
 
 ```text
 samples = [4, 5, 3, 5, 4, 6, 4, 4]
@@ -805,769 +805,769 @@ repeat 10_000 times:
 report distribution and percentiles(results)
 ```
 
-Đoạn trên là **giả mã minh họa**, không được thực thi trong bài. Khi áp dụng thật cần kiểm tra dữ liệu, chọn mô hình phù hợp, quản lý số ngẫu nhiên, xử lý những tuần 0 hoặc hạng mục không so sánh được và giới hạn số lần lặp.
+This **illustrative pseudocode** is not executed directly in this lesson. Real applications must validate sample integrity, manage random seeds, handle zero-throughput weeks or incomparable items, and inspect convergence.
 
-### 15.4. Một mô hình có thể rất tự tin nhưng sai vì giả định
+### 15.4. How Clean Models Stay Mathematically Precise Yet Dangerously Wrong
 
-Với đúng tám giá trị lịch sử ở trên, nếu giả sử mỗi tuần tương lai được lấy **độc lập**, mọi giá trị trong mẫu **có cơ hội được chọn như nhau** và không có biến cố khác, có thể **liệt kê các tổ hợp**:
+Even if you assume future weeks draw **independently and uniformly** from those exact eight numbers `[4,5,3,5,4,6,4,4]` with zero outside shocks, exact combinatorics under that toy model yield:
 
-- Xác suất **đạt ít nhất 18 hạng mục sau 4 tuần** trong **mô hình giả định** khoảng **48,5%**.
-- Sau **5 tuần**, mô hình này cho khoảng **99,4%**.
-- Phân vị 85% của **thời gian hoàn tất trong mô hình** là **5 tuần**.
+- Toy-model probability of **≥18 items within 4 weeks**: roughly **48.5%**.
+- Within **5 weeks**: roughly **99.4%**.
+- Model **85th percentile duration**: **5 weeks**.
 
-**Những phần trăm này chỉ là kết quả của mô hình đồ chơi**, không phải mức độ tin cậy thật ngoài đời. Trong dữ liệu thật:
+**Those percentages belong strictly to the toy model**, never real-world certainty. In reality:
 
-- W8 đã có dấu hiệu WIP tăng và queue Test tích tụ.
-- Các tuần có thể **phụ thuộc nhau**: sự cố hoặc blocker kéo dài nhiều tuần.
-- Mẫu chỉ có tám tuần, không đại diện cho các tuần nghỉ lễ hoặc hệ thống thay đổi.
-- Hạng mục có kích thước và rủi ro khác nhau.
-- Không biết work items được kéo theo thứ tự nào, có expedite hay bị hủy không.
+- W8 already flashed rising WIP and growing test queues.
+- Real weeks **correlate**: multi-week outages or blockers depress consecutive weeks together.
+- Eight historical weeks omit seasonal holidays and major architecture shifts.
+- PBIs vary in size and risk.
+- Actual scheduling faces urgent expedites, cancellations, and mixed priorities.
 
-Mô hình có thể cực kỳ chắc chắn **vì ta đã cấm các kết quả xấu chưa từng có trong mẫu**, chứ không phải vì thực tế an toàn. **Độ chính xác số học không phải độ tin cậy của dự báo.**
+A simulation looks ultra-confident whenever **bad outcomes absent from tiny historical samples are locked out by assumption** — never confuse safe reality with sample blindness. **Arithmetic precision never equals forecast reliability.**
 
-### 15.5. Cách diễn đạt dự báo để hỗ trợ quyết định
+### 15.5. Communicating Forecasts to Support Real Decisions
 
-Một báo cáo hợp lý hơn:
+A responsible statement reads:
 
-> “Nếu dòng công việc giữ cơ cấu hạng mục và năng lực tương tự tám tuần đã quan sát, hoàn tất thêm khoảng 18 hạng mục có thể cần xấp xỉ bốn đến năm tuần. Mô hình lấy mẫu throughput cho thấy mức biến thiên trong giả định đó, nhưng WIP tăng và hàng chờ Test ở tuần gần nhất khiến mức tự tin thực tế thấp hơn kết quả số học. Chúng tôi sẽ kiểm tra blocker, giữ các công việc thiết yếu được ưu tiên, cập nhật dự báo theo dữ liệu mới và không cam kết một ngày cố định trước khi xác minh scope và chất lượng.”
+> "Assuming item mix and capacity stay comparable to our past eight weeks, completing roughly 18 workflow items spans around four to five weeks. Throughput sampling reflects historical variance under steady-state assumptions, though rising W8 WIP and test queues push real confidence below raw model math. We are actively addressing blockers, protecting top-priority work, tracking updates, and holding off on locking a fixed date until scope and quality gates clear."
 
-**Nếu stakeholders cần ngày cam kết mang hậu quả lớn**, đội phải đánh giá rủi ro, phạm vi, điều kiện không đổi, nguồn lực, mức chấp nhận và các phương án cắt scope có căn cứ; không biến Monte Carlo thành hợp đồng tự động.
+**Whenever stakeholders attach heavy consequences to a date**, assess risks, scope stability, staffing, contingency, and defensible scope cuts — never treat Monte Carlo output as an automatic contract.
 
-## 16. Dự báo theo cycle time cho từng hạng mục: nên dùng thế nào?
+## 16. Cycle-Time Forecasting per Item: When and How?
 
-### 16.1. Khi nào phù hợp?
+### 16.1. Appropriate Use
 
-Khi muốn hỏi một item mới, tương đối cùng loại và chưa có phụ thuộc đặc biệt:
+When estimating a single new item of familiar class lacking unusual blockers:
 
-> “Đối với một PBI khi Started, kỳ vọng khoảng thời gian qua workflow là gì?”
+> "Once a standard PBI Starts, what duration range does the workflow typically take?"
 
-Dữ liệu cycle time và **SLE có điều kiện** có thể hỗ trợ đối thoại, ví dụ **85% item đã Done trong mẫu ≤ 27 ngày**. Nhưng 20 điểm dữ liệu quá ít để hứa mạnh, nhất là nếu W8 vừa đổi điều kiện.
+Cycle time history and a **conditional SLE** frame conversations usefully — e.g., **85% of sampled Done items took ≤ 27 days**. Yet 20 samples remain fragile, particularly after W8's queue jump.
 
-### 16.2. Khi nào không được dùng trực tiếp?
+### 16.2. When Single-Item SLE Must Not Be Applied Directly
 
-- Item hiện **age 33 ngày** và đang blocked: không thể áp 27 ngày như lời hứa; nó đã vượt mốc.
-- Một epic cần **năm PBI liên tiếp**: không thể coi cả epic như một PBI lịch sử.
-- Một hạng mục migration dữ liệu có rủi ro cao, khác loại việc trong mẫu.
-- Một item chưa Started nhưng khách hàng hỏi **thời gian từ lúc đưa yêu cầu**: cần cộng hàng đợi trước Started theo định nghĩa lead time khác.
-- Một release có nhiều PBI phụ thuộc: **phân vị thời gian từng item không tự là phân vị thời gian hoàn tất cả tập**.
+- A card currently **aged 33 days** and blocked: cannot cite 27 days since it already passed that threshold.
+- An epic spanning **five sequential PBIs**: never apply one historical PBI duration to a whole epic.
+- High-risk data migrations falling outside typical feature classes.
+- Unstarted backlog items where stakeholders ask **total lead time from request**: pre-Start intake wait adds separately.
+- Multi-PBI dependent releases: **individual percentiles never determine combined release duration**.
 
-### 16.3. Đừng cộng các p85 rồi coi là p85 của toàn bộ công việc
+### 16.3. Never Add Individual p85s to Forecast Whole Releases
 
-Ví dụ ba hạng mục liên quan đều có SLE cá thể 27 ngày. Việc nói:
+Suppose three linked items each carry an individual 27-day SLE. Saying:
 
 ```text
-3 × 27 ngày = 81 ngày là p85 của cả ba
+3 × 27 days = 81 days is the combined p85
 ```
 
-là **sai về ý nghĩa xác suất** nếu chưa biết thứ tự, phụ thuộc, cách chạy song song và phân bố chung. Phân vị của tổng hoặc max **không bằng phép cộng các phân vị cá thể** trong mọi trường hợp.
+is **mathematically false** absent knowing sequence, parallel capacity, dependencies, and joint distributions. Percentiles of sums or maxima **almost never equal the sum of individual percentiles**.
 
-Với một release gồm nhiều hạng mục, ưu tiên dùng **dữ liệu throughput và mô hình quan hệ phụ thuộc** khi phù hợp, kết hợp rủi ro quan trọng; không nhân cơ học SLE.
+For multi-item releases, rely on **throughput models paired with dependency mapping** and risk triage rather than multiplying SLEs mechanically.
 
-### 16.4. Item age giúp cải thiện forecast thế nào?
+### 16.4. How Work Item Age Refines Live Forecasts
 
-Dữ liệu age cho biết rủi ro đang hiện hữu:
+Age spotlights active schedule risk:
 
-- Những item ở WIP lâu hơn p85 cần điều tra **nguyên nhân và điều kiện hoàn thành**.
-- Nếu nhiều item già đang **tập trung trước cùng một cổng**, throughput tương lai có thể chịu ảnh hưởng của nút thắt đó.
-- Nếu team đang gỡ blocker và chuẩn hóa contract, mẫu lịch sử **có thể cần cập nhật** sau khi chính sách mới ổn định.
-- Để ước lượng thời gian còn lại của item đã chạy dở, cần **cách tiếp cận có điều kiện hoặc dữ liệu theo trạng thái**, không lấy SLE trừ age.
+- Open cards older than p85 demand inspection of **causes and finishing paths**.
+- Multiple aging cards **clustered ahead of one gate** warn that upcoming throughput will feel that bottleneck.
+- As teams clear blockers or standardize contracts, re-baseline samples after new policies stabilize.
+- For remaining time on in-progress items, analyze **state transitions and conditional data**, never `SLE - age`.
 
-**Forecast nên được cập nhật bằng dữ kiện mới, chứ không dùng để ép các item phải “nhanh theo phân vị”.**
+**Refresh forecasts with emerging evidence — never bully cards into "moving faster to match percentiles."**
 
-## 17. Điều gì làm dự báo thay đổi? Scope, loại việc, chất lượng và rủi ro
+## 17. What Shifts Forecasts? Scope, Work Mix, Quality, and Risk
 
-Một dự báo luôn ngầm giả định **tương lai đủ giống quá khứ**. Các sự kiện sau có thể làm giả định sai.
+Every forecast quietly assumes **the future resembles the past**. Several realities routinely break that assumption.
 
-### 17.1. Thay đổi phạm vi
+### 17.1. Scope Changes
 
-Giả sử kế hoạch ban đầu có **18 PBI** cần Done. Sau khi nhận feedback, Product Owner bổ sung thêm ba PBI quan trọng và bỏ hai PBI không còn cần.
+Suppose a release initially needs **18 Done PBIs**. After feedback, the Product Owner adds three critical PBIs and drops two unneeded ones:
 
 ```text
-Scope mới = 18 + 3 - 2 = 19 PBI
+Updated scope = 18 + 3 - 2 = 19 PBIs
 ```
 
-Không báo “đội chậm một PBI” nếu chưa xét **đầu vào thay đổi**. Cũng không tính **bỏ hai PBI** là đã Done hai PBI.
+Never report "the team slipped by one PBI" without highlighting **scope inflow**. Nor count **2 dropped PBIs** as 2 completed deliveries.
 
-Có thể dùng **Burnup** để vẽ đồng thời:
+Track both lines transparently on a **Burnup chart**:
 
-- **Done tích lũy**.
-- **Tổng scope có hiệu lực**.
+- **Cumulative Done.**
+- **Effective Total Scope.**
 
-Và theo dõi thay đổi có lý do, không tìm cách che scope để làm đẹp dự báo.
+Document justified scope shifts rather than hiding changes to make progress slopes look steady.
 
-### 17.2. Expedite và sự cố bảo mật
+### 17.2. Expedites and Security Incidents
 
-Nếu phát hiện lỗi cho phép học viên không có quyền xem bài riêng, tổ chức có thể cần **triage và giảm tác động ngay**. Sự cố ấy chiếm năng lực thực tế; nếu throughput lịch sử chủ yếu là công việc tính năng thông thường, dự báo release có thể **quá lạc quan**.
+Discovering an auth bug exposing private lessons requires **immediate triage and containment**. Mitigation consumes real capacity; whenever past throughput reflects mostly routine feature work, release forecasts immediately turn **over-optimistic**.
 
-Không coi việc có sự cố là lý do **bỏ DoD hoặc kiểm thử**. Dự báo phải phản ánh **năng lực, rủi ro và sự thay đổi ưu tiên**.
+Never waive DoD or security tests under incident pressure. Update forecasts to reflect **true capacity, risks, and shifting priorities**.
 
-### 17.3. Lịch nghỉ và nhịp công việc
+### 17.3. Calendars, Holidays, and Working Rhythm
 
-Đội có thể làm việc năm ngày/tuần, còn cycle time đo **ngày lịch**. Khi lập lịch thực:
+Teams may work 5-day weeks while measuring cycle time in **calendar days**. For calendar projections:
 
-- Xem kỳ nghỉ, lịch trực, môi trường và lịch phê duyệt.
-- Không nhầm **một tuần lịch = năm ngày làm việc = bảy ngày lịch**.
-- Nếu throughput được đo theo tuần có nghỉ lễ khác nhau, cần xét sự tương thích khi lấy mẫu.
-- Không đặt lịch giao hàng dựa trên trung bình qua các tuần khác cơ cấu nhân sự/quy định mà không xem lại.
+- Account for public holidays, rotations, release freezes, and approval windows.
+- Never conflate **1 calendar week = 5 working days = 7 calendar days**.
+- Adjust samples if holiday weeks distort normal output.
+- Recalibrate whenever team composition or working rules change.
 
-### 17.4. Thay đổi chính sách WIP hoặc tiêu chuẩn chất lượng
+### 17.4. Policy Shifts in WIP or Quality Bars
 
-Nếu team giảm WIP và chạy test sớm, throughput có thể **giảm tạm thời** trong lúc giải quyết công việc già, sau đó tăng bền vững. Nếu Definition of Done được tăng cường để bảo vệ quyền, cycle time có thể thay đổi vì **chuẩn kết thúc đã trở nên nghiêm ngặt hơn**.
+Tightening WIP and moving tests upstream can **dip throughput temporarily** while aging cards clear, followed by steadier flow later. Strengthening DoD for strict access checks can raise cycle times simply because **Done now requires higher quality**.
 
-Cần ghi mốc thay đổi, điều kiện tương đương và các tác dụng phụ trước khi kết luận tăng/giảm hiệu quả.
+Record baseline breaks, equivalences, and side effects before declaring wins or losses.
 
-### 17.5. Một bảng quản trị giả định dự báo
+### 17.5. Forecast Assumption Register
 
-| Giả định | Dấu hiệu nó còn đúng | Trigger cần lập lại dự báo |
+| Assumption | Signal It Still Holds | Re-Forecast Trigger |
 | --- | --- | --- |
-| Cùng ranh giới workflow. | Start/Finish và DoD ổn định. | Đổi cột, đổi cách tính Done. |
-| Loại PBI đủ tương đương. | Phân bố kích thước và rủi ro tương tự. | Xuất hiện migration lớn/incident nhiều. |
-| Năng lực giao hàng đủ giống kỳ trước. | Throughput, blocker, lịch làm việc gần mức cũ. | Thành viên chủ chốt vắng hoặc môi trường bị khóa. |
-| Phạm vi thực sự cố định. | Product Owner xác nhận các PBI mục tiêu. | Thêm/bỏ/split PBI ảnh hưởng mục tiêu release. |
-| Không có nút thắt mới. | CFD/age/queue theo dõi ổn định. | Waiting for Test hoặc Blocked mở rộng nhanh. |
-| Chất lượng vẫn được bảo vệ. | Test, DoD và sự cố không bị che. | Phát hiện rủi ro quyền/dữ liệu cần dừng. |
-| Dữ liệu đại diện. | Nhiều kỳ có định nghĩa tương thích. | Thay cơ chế ghi event hoặc lịch sử quá ngắn. |
+| Same workflow bounds | Start/Finish and DoD unchanged | Column edits or redefined Done |
+| Comparable PBI profile | Similar size and risk distribution | Surge in heavy migrations or incidents |
+| Steady capacity | Throughput, blockers, staffing near norms | Key absences or environment freezes |
+| Fixed target scope | PO confirms scope unchanged | Added, split, or cut release PBIs |
+| No emerging bottlenecks | Stable CFD bands, ages, queues | Waiting for Test or Blocked expands sharply |
+| Quality gates intact | Tests, DoD, and defects honest | Emerging data/auth risks demanding pause |
+| Representative history | Consistent periods & instrumentation | Logging changes or ultra-short history |
 
-Một forecast tốt có thể nói rõ: **“Nếu A/B/C giữ nguyên, kỳ vọng D; khi X xảy ra, dự báo phải được cập nhật.”**
+A strong forecast states explicitly: **"Assuming A/B/C hold, expect D; whenever X breaks, we re-forecast."**
 
-## 18. Kết hợp flow forecast với Scrum và quyết định sản phẩm
+## 18. Integrating Flow Forecasts with Scrum and Product Decisions
 
-### 18.1. Trong Scrum, dự báo không thay Sprint Goal
+### 18.1. In Scrum, Forecasts Never Replace the Sprint Goal
 
-Scrum sử dụng **Product Goal, Sprint Goal, Increment và Definition of Done** để làm rõ mục tiêu và chất lượng. Dự báo từ throughput có thể giúp **Product Owner và Developers** cân nhắc năng lực, chia lát và lựa chọn thứ tự.
+Scrum anchors direction and quality through **Product Goal, Sprint Goal, Increment, and Definition of Done**. Throughput forecasts help **Product Owner and Developers** judge feasibility, slice cleanly, and order backlogs.
 
-Nhưng:
+Keep boundaries sharp:
 
-- **Sprint Goal** là cam kết hướng tới mục tiêu, không phải “hoàn tất đúng 18 ticket”.
-- **Sprint Backlog** là kế hoạch do Developers tự quản, thay đổi khi học thêm.
-- Product Owner chịu trách nhiệm hiệu quả **Product Backlog** và giá trị, không tự ép mọi PBI vào Sprint dựa trên số liệu thô.
-- Một PBI chưa đạt DoD **không được tính Done** chỉ để khớp forecast.
-- Các Sprint có thể có công việc nghiên cứu, rủi ro sản phẩm hoặc sửa lỗi quan trọng mà một throughput đơn giản chưa mô tả đủ.
+- **Sprint Goal** commits to cohesive value, never "close exactly 18 tickets."
+- **Sprint Backlog** belongs to self-managing Developers, adapting as insights emerge.
+- The Product Owner optimizes **Product Backlog** value without jamming raw throughput quotas into Sprints.
+- Any PBI missing DoD **never counts as Done** to match a forecast.
+- Sprints often carry discovery spikes, risk reduction, or fixes poorly captured by raw item counts.
 
-### 18.2. Trong Kanban, dự báo hỗ trợ pull và chính sách workflow
+### 18.2. In Kanban, Forecasts Guide Pull and Policy Design
 
-Dữ liệu WIP/age/cycle time/throughput giúp nhóm:
+WIP/age/cycle time/throughput empower teams to:
 
-- Xác định nơi **hạng mục già cần hỗ trợ**.
-- Giới hạn kéo công việc mới khi công việc đang dở quá nhiều.
-- Tạo **SLE có căn cứ** khi dữ liệu đại diện.
-- Cân nhắc **lớp dịch vụ** và chính sách việc khẩn nếu có điều kiện thực.
-- Chủ động nhận phản hồi và điều chỉnh workflow.
+- Spot **aging work needing help**.
+- Throttle new pulls when active work swells.
+- Ground **conditional SLEs** once samples qualify.
+- Shape **classes of service** and genuine expedite thresholds.
+- Continuously tune workflow policies from empirical evidence.
 
-**Không có con số WIP limit “đúng cho mọi đội”**. Giới hạn cần thử và điều chỉnh theo cấu trúc công việc và năng lực, không làm đẹp đồ thị.
+**No universal "optimal WIP limit" exists.** Test and calibrate limits empirically around team structure and work mix rather than chasing pretty curves.
 
-### 18.3. Dự báo chưa thể trả lời “điều gì có giá trị nhất?”
+### 18.3. Forecasts Never Answer "What Matters Most?"
 
-18 hạng mục tiếp theo có thể hoàn tất trong bốn–năm tuần nhưng không hẳn là **18 hạng mục giúp học viên ghi danh và tiếp tục học tốt hơn**.
+Finishing 18 items in 4–5 weeks tells nothing about whether those are the **18 items helping learners enroll and stay engaged**.
 
-Product Owner cùng Developers cần xác định:
+The Product Owner and Developers must still decide:
 
-- **Hành trình người học** nào cần hoàn tất?
-- Các hạng mục có **phụ thuộc** và thứ tự bắt buộc nào?
-- Đâu là **lát nhỏ có thể kiểm chứng sớm**?
-- Rủi ro quyền, dữ liệu và chất lượng cần bảo vệ là gì?
-- Sau release, outcome nào xác nhận giá trị?
-- Nếu không đủ thời gian, **lát nào nên giữ và lát nào có thể hoãn**?
+- Which **learner journey** completes end-to-end?
+- Which **dependencies** dictate mandatory order?
+- Which **thin vertical slice validates assumptions earliest**?
+- Which access, data, and quality risks are non-negotiable?
+- Which post-release outcomes confirm genuine value?
+- If time squeezes, **which slices stay and which defer**?
 
-Kết hợp **mục tiêu sản phẩm + bằng chứng flow + chất lượng + phản hồi** mới tạo quyết định Agile có ích.
+Only combining **product purpose + flow evidence + quality bars + user feedback** yields sound Agile choices.
 
-## 19. Từ phát hiện nút thắt đến thử nghiệm cải tiến có bằng chứng
+## 19. From Bottleneck Detection to Evidence-Backed Improvement Trials
 
-Dữ liệu W8 cho thấy:
+W8 data shows:
 
-- **10 Started** nhưng chỉ **4 Finished**.
-- **WIP cuối tuần tăng từ 14 lên 20**.
-- `Waiting for Test` tăng **6 → 9** trong tuần.
-- Một hạng mục quyền age **33 ngày**, đã vượt p85 lịch sử **27 ngày**.
-- Dữ liệu tám tuần hiện **quá ít** để đưa một ngày giao hàng có độ tin cậy cao.
+- **10 Started** vs. **4 Finished**.
+- **Week-end WIP climbed 14 → 20**.
+- `Waiting for Test` jumped **6 → 9** mid-week.
+- An access card reached **33 days age**, past historical p85 (**27 days**).
+- Eight weeks remains **too sparse** for high-confidence fixed delivery promises.
 
-Đội nên **chuyển quan sát thành một giả thuyết có thể kiểm chứng**, không bắt đầu bằng quyết định “tuyển tester” hoặc “Dev phải code nhanh hơn”.
+Turn observations into a **testable experiment hypothesis**, rather than knee-jerk commands like "hire QA" or "code faster."
 
-### 19.1. Một giả thuyết khả thi
+### 19.1. Candidate Hypothesis
 
-> **“Nếu đội giới hạn số PBI được bắt đầu thêm khi hàng chờ kiểm thử đang lớn, làm rõ acceptance examples sớm và hỗ trợ hoàn tất những PBI gần Done, thì tuổi hạng mục đang chờ test và WIP toàn dòng có thể giảm mà không làm chất lượng quyền/tiến độ xấu đi.”**
+> **"If the team limits new PBI starts whenever verification queues swell, clarifies acceptance examples earlier, and swarms on nearly-Done PBIs, then test-wait age and total WIP should decline without hurting authorization or progress quality."**
 
-Giả thuyết có:
+Components present:
 
-- **Vấn đề:** hàng chờ kiểm thử và WIP tăng.
-- **Can thiệp:** điều chỉnh chính sách pull và phối hợp kiểm thử sớm.
-- **Cơ chế kỳ vọng:** giảm dồn việc và phát hiện vấn đề nhanh.
-- **Tín hiệu:** age trong hàng chờ, WIP, throughput/cycle time.
-- **Guardrail:** chất lượng, DoD và áp lực làm việc bền vững.
+- **Problem:** swelling test queues and active WIP.
+- **Intervention:** tighter pull discipline and earlier test collaboration.
+- **Expected mechanism:** less queue buildup and faster bug discovery.
+- **Signals:** queue age, WIP, throughput/cycle time.
+- **Guardrails:** DoD adherence, quality defects, sustainable workload.
 
-### 19.2. Vòng Plan–Do–Study–Act minh họa
+### 19.2. Illustrative Plan–Do–Study–Act Loop
 
-| Bước | Quyết định và hành động | Bằng chứng cần |
+| Phase | Decisions & Actions | Required Evidence |
 | --- | --- | --- |
-| **Plan** | Xác định cách đo hàng chờ, chọn chính sách thử và thời hạn xem lại. | Baseline WIP 14→20, Waiting Test 6→9, age item già. |
-| **Do** | Trong hai tuần tiếp, ưu tiên hoàn tất, hỗ trợ Testing, làm rõ contract/acceptance sớm; không kéo thêm việc mới khi quá tải theo chính sách thử. | Lịch sử kéo việc, blocker, thời gian từng trạng thái, CI/test logs. |
-| **Study** | So sánh xu hướng theo cùng định nghĩa; xem tác dụng phụ. | WIP, age, queue time, throughput, cycle time theo thời gian, lỗi sau release. |
-| **Act** | Giữ, sửa, dừng hoặc thử tiếp dựa trên bằng chứng. | Quyết định và chính sách được cập nhật, không chỉ ghi “đã thử”. |
+| **Plan** | Define queue checks, trial pull rule, and review date. | Baseline WIP 14→20, Waiting Test 6→9, aging cards. |
+| **Do** | For two weeks, prioritize finishing, pair on Testing, align contracts/AC early; stop new pulls during overload per rule. | Pull logs, blockers, state durations, CI/test output. |
+| **Study** | Compare identical definitions; inspect side effects. | Trends in WIP, age, queue waits, throughput, cycle time, post-release bugs. |
+| **Act** | Keep, adjust, drop, or continue based on evidence. | Updated policy & rationale, never merely "we tried it." |
 
-**PDSA/PDCA** là cách tư duy cải tiến dùng được trong nhiều bối cảnh, **không phải sự kiện Scrum hoặc thành phần bắt buộc của Kanban Guide**.
+**PDSA/PDCA** is a general improvement cycle applicable across domains — **neither an official Scrum event nor a mandatory element of the Kanban Guide**.
 
-### 19.3. Chính sách thử đủ cụ thể nhưng không cứng nhắc
+### 19.3. Specific Yet Flexible Trial Rules
 
-Ví dụ đội có thể thỏa thuận:
+Teams might agree to:
 
-1. Mỗi ngày nhìn **WIP, hạng mục già và queue Waiting for Test** trước khi kéo việc mới.
-2. Khi hàng đợi Test tăng và có item gần Done bị chặn, **ưu tiên swarming/pairing** để hoàn tất trước.
-3. Các PBI về quyền/tiến độ phải có **ví dụ nghiệp vụ và test tích hợp phù hợp sớm**, thay vì tới cuối Sprint.
-4. Khi môi trường hoặc dữ liệu làm chậm test, ghi **blocked reason, người có thẩm quyền giúp và mốc xử lý**.
-5. Không lấy việc di chuyển PBI sang một cột ngoài DoW làm “giảm WIP”.
-6. Với sự cố an toàn nghiêm trọng, dùng **cơ chế xử lý khẩn có thẩm quyền**, ghi rõ tác động lên công việc khác.
-7. Giữ **DoD chung**, test quyền/dữ liệu và khả năng khôi phục; không cho phép cải tiến flow bằng cách bỏ chất lượng.
+1. Inspect **WIP, aging cards, and Waiting for Test queues** daily before pulling new work.
+2. Whenever test queues grow and nearly-Done items stall, **swarm or pair** to push them through first.
+3. Access and progress PBIs establish **business examples and integration checks early**, never end-of-Sprint.
+4. Log **blocker reasons, resolution owners, and check-in dates** whenever environments or data slow verification.
+5. Forbid moving PBIs to uncounted side columns to "look like lower WIP."
+6. Route severe live incidents through **authorized emergency channels**, logging disruption to regular flow.
+7. Protect **shared DoD**, auth/data tests, and rollback readiness — never trade quality for prettier flow.
 
-Nếu đặt một **WIP limit thử nghiệm**, nó phải phù hợp năng lực và định nghĩa workflow. Khi WIP hiện là 20, không thể chỉ viết “WIP limit = 14” rồi đánh dấu thành công trong ngày; cần **thay hành vi kéo/hoàn tất** và quan sát cách đội tiến về chính sách.
+When setting a **trial WIP cap**, align it to capacity and DoW. With WIP sitting at 20, declaring "WIP limit = 14" accomplishes nothing overnight; teams must **shift pulling and finishing behavior** and watch inventory converge toward the policy.
 
-### 19.4. Các tín hiệu giúp biết thử nghiệm có ích không
+### 19.4. Signals Checking Whether the Trial Helps
 
-| Loại | Tín hiệu | Câu hỏi |
+| Category | Signals | Diagnostic Question |
 | --- | --- | --- |
-| **Adoption/hành vi** | Số PBI mới được kéo khi đã có queue, số lần swarming, test được chuẩn bị sớm. | Nhóm có thực sự làm khác đi? |
-| **Flow** | WIP và queue Waiting for Test, work item age, cycle time, throughput. | Dòng công việc có chảy tốt hơn hay chuyển tắc nghẽn? |
-| **Chất lượng** | Lỗi quyền, ghi đè tiến độ, lỗi tích hợp phát hiện muộn, DoD. | Có giảm chất lượng để tăng số Done không? |
-| **Sức khỏe nhóm** | Gián đoạn và khả năng làm việc bền vững qua phản hồi phù hợp. | Cách mới có phụ thuộc làm thêm hoặc một người gánh quá nhiều? |
-| **Outcome người dùng** | Tỷ lệ học viên có quyền mở đúng bài đầu/tiếp tục học. | Người dùng có nhận giá trị đáng tin hơn không? |
+| **Adoption / behavior** | New pulls started under heavy queues, swarming events, early test prep. | Did team habits actually shift? |
+| **Flow** | Total WIP, Waiting for Test queue, work item age, cycle time, throughput. | Did flow smooth out or merely shift bottlenecks? |
+| **Quality** | Permission bugs, progress regressions, late integration breaks, DoD compliance. | Were shortcuts taken to pump Done counts? |
+| **Team health** | Interruptions and overtime trends via team feedback. | Did gains rely on unsustainable crunch? |
+| **User outcomes** | Share of authorized learners opening right lessons cleanly. | Did learners actually receive reliable value? |
 
-Không cần đo mọi mục ngay; chọn các tín hiệu **liên quan giả thuyết, có thể thu đáng tin và dẫn tới quyết định**.
+No need to track every metric at once; pick **hypothesis-linked, trustworthy measures driving concrete calls**.
 
-### 19.5. Đọc kết quả sau thử nghiệm, kể cả không như kỳ vọng
+### 19.5. Interpreting Results — Including Surprises
 
-Giả sử sau hai tuần:
+Suppose after two weeks:
 
-- Waiting for Test giảm từ 9 xuống 5.
-- WIP toàn dòng giảm từ 20 xuống 16.
-- Một số item già đã đạt Done.
-- Throughput hai tuần gần mức lịch sử.
-- Nhưng lỗi phân quyền mới phát hiện trong Testing tăng vì đội kiểm tra nhiều trường hợp hơn.
+- `Waiting for Test` drops 9 → 5.
+- Total WIP falls 20 → 16.
+- Several aging cards finish Done.
+- Two-week throughput holds near historical norms.
+- Yet authorization defects caught *during* Testing rose because checks grew more thorough.
 
-Chưa thể nói chất lượng đã xấu đi chỉ từ **số lỗi phát hiện trong kiểm thử**. Cần phân biệt:
+Increased *pre-release* catches do **not prove quality worsened**. Separate carefully:
 
-- **Lỗi được phát hiện sớm trước release** có thể là tiến bộ trong khả năng quan sát.
-- **Lỗi nghiêm trọng lọt tới người dùng** là một guardrail khác.
-- Cần xem mức độ nghiêm trọng, loại lỗi, tần suất, số mẫu và sự thay đổi cách test.
+- **Defects caught earlier pre-release** often reflect stronger detection rigor.
+- **Severe defects escaping to real users** form the critical quality guardrail.
+- Check severity, root types, volumes, sample sizes, and expanded test depth.
 
-Kết luận phù hợp là: **có tín hiệu flow cải thiện**, nhưng cần xem tính ổn định và chất lượng trước khi mở rộng chính sách.
+Sound conclusion: **promising flow gains**, requiring ongoing stability and quality confirmation before locking policies permanently.
 
-## 20. Lập dự báo cho release thực tế: thêm phụ thuộc và lát giá trị
+## 20. Real-World Release Forecasting: Layering Dependencies and Value Slices
 
-Dự báo “18 item tiếp theo” trong mục 15 chỉ nói về **thông lượng toàn workflow**. Nhưng Product Owner thường quan tâm:
+Section 15's "next 18 items" tracked **workflow volume**. Yet Product Owners really care about:
 
-> “Khi nào người học có thể hoàn tất hành trình ghi danh → mở bài → lưu tiến độ → tiếp tục học?”
+> **"When can learners complete the end-to-end journey: enroll → open lesson → save progress → resume study?"**
 
-Câu trả lời cần **lập bản đồ giá trị và phụ thuộc**, không chỉ đếm ticket.
+Answering demands **value slicing and dependency mapping**, beyond raw ticket counting.
 
-### 20.1. Một ví dụ phân rã release
+### 20.1. Illustrative Release Breakdown
 
-| Lát giá trị | Nhóm/đầu ra | Phụ thuộc quan trọng | Điều kiện Done |
+| Value Slice | Scope / Groups | Key Dependencies | Done Criteria |
 | --- | --- | --- | --- |
-| **L1 — Mở bài đầu** | Enrollment + Access + UI | Quyền hợp lệ và hợp đồng lỗi. | Học viên có quyền mở đúng bài, không có quyền bị từ chối. |
-| **L2 — Lưu tiến độ** | Progress + UI | Nguồn sự thật và idempotency. | Lưu/tải lại không mất tiến độ. |
-| **L3 — Tiếp tục bài đang dở** | Progress + UI + Access | Quy tắc “bài dở”, quyền khi quay lại. | Đúng bài, đúng tài khoản, có kiểm thử tích hợp. |
-| **L4 — Hai thiết bị** | Progress + dữ liệu + UI | Đồng thời và hòa giải xung đột. | Không ghi đè sai dữ liệu hợp lệ theo chính sách. |
+| **L1 — Open first lesson** | Enrollment + Access + UI | Valid permissions & error contract. | Authorized learners open right lesson; unauthorized denied. |
+| **L2 — Save progress** | Progress + UI | Source of truth & idempotency. | Save/reload retains progress accurately. |
+| **L3 — Resume unfinished lesson** | Progress + UI + Access | Resume logic & return-visit checks. | Right lesson, right account, integration-verified. |
+| **L4 — Dual-device sync** | Progress + Data + UI | Concurrency & conflict rules. | Valid progress never overwrites backward per policy. |
 
-Nếu chỉ cần **L1 + L2** để tạo một lát hữu dụng cho nhóm thử, đội có thể bàn giao giá trị sớm hơn việc đợi mọi PBI của L4. Nhưng nếu **L4 là điều kiện chất lượng/đúng đắn bắt buộc** của những lát trước, không được chia như thể có thể bỏ qua an toàn.
+If **L1 + L2** delivers an early testable slice for a pilot group, value ships far sooner than awaiting all of L4. Conversely, if **L4 prevents critical corruption across prior slices**, never slice away mandatory correctness blindly.
 
-### 20.2. Ngày sớm nhất phụ thuộc đường găng và rủi ro tích hợp
+### 20.2. Earliest Dates Hinged on Critical Paths and Integration Risks
 
-Giả sử một release có 18 PBI nhưng:
+Suppose a release spans 18 PBIs, yet:
 
-- 4 PBI phụ thuộc môi trường do bộ phận khác cấp.
-- 3 PBI bắt buộc xử lý tuần tự vì dữ liệu.
-- 5 PBI đã age cao và chưa qua test.
-- Một rủi ro quyền chưa có test phù hợp.
+- 4 PBIs depend on external environments from another group.
+- 3 PBIs require strict sequential data migrations.
+- 5 PBIs already carry high age without verification.
+- One unresolved authorization gap lacks integration tests.
 
-Một mô hình chỉ rút ngẫu nhiên throughput **không biết các phụ thuộc ấy**. Đội cần ít nhất:
+Naive throughput resampling **knows zero about those constraints**. Teams need at least:
 
-1. **Danh sách PBI mục tiêu** và phạm vi đang có hiệu lực.
-2. **Những phụ thuộc ngăn tạo Increment**.
-3. **Lát nào có thể đạt DoD độc lập**, không phải chia giả.
-4. Năng lực/đường xử lý cho **công việc khẩn và vận hành**.
-5. Ranh giới **Done, Released và Outcome**.
-6. Các **điều kiện tạm dừng rollout** về quyền/dữ liệu.
+1. Explicit **target PBI list** and active scope.
+2. **Hard dependencies blocking Increment creation.**
+3. **Truly independent DoD-capable slices** (no fake horizontal splits).
+4. Reserved bandwidth for **incidents and operational work**.
+5. Clear distinctions across **Done, Released, and Outcome**.
+6. Explicit **rollout stop triggers** guarding permissions and data.
 
-Khi dữ liệu không đủ, báo **dự báo có điều kiện hoặc phạm vi khả thi**, không tự tạo một mốc chính xác đến ngày/giờ.
+Where uncertainty runs deep, offer **conditional date ranges or feasible scope ranges** rather than false precision down to day and hour.
 
-### 20.3. Khi nên chia thành các lần phát hành tăng dần
+### 20.3. When to Ship Incrementally vs. Together
 
-| Lựa chọn | Điều kiện | Lợi ích | Rủi ro cần bảo vệ |
+| Choice | When Fit | Benefit | Risks to Manage |
 | --- | --- | --- | --- |
-| **Một release lớn** | Có lý do phối hợp ngoài thực tế hoặc phụ thuộc không thể chia an toàn. | Ít điểm bật tính năng. | Phản hồi muộn, nhiều thay đổi tích hợp cùng lúc. |
-| **Lát nhỏ được phát hành tăng dần** | Có thể tạo Increment hữu dụng và an toàn từng phần. | Học sớm, giảm phạm vi rủi ro, đổi ưu tiên khi cần. | Tương thích version, dữ liệu và điều kiện feature flag. |
-| **Canary/progressive rollout** | Có khả năng phân nhóm và observability phù hợp. | Giảm phạm vi ảnh hưởng, lấy tín hiệu sớm. | Mẫu nhỏ/không đại diện; flag không tự sửa dữ liệu. |
-| **Hoãn release để xử lý chất lượng** | Có rủi ro quyền/dữ liệu/DoD chưa đạt. | Bảo vệ người dùng và uy tín. | Cần truyền thông chi phí chậm và kế hoạch xử lý. |
+| **Single larger release** | External coordination or indivisible dependencies forbid safe splits. | One activation window. | Delayed learning, risky mega-integrations. |
+| **Incremental thin slices** | Each slice stays safe and usable standalone. | Early validation, contained blast radius, agile reprioritization. | Version compatibility, schema evolution, flag cleanup. |
+| **Canary / progressive rollout** | Cohort segmentation & observability ready. | Tight blast radius, early live signals. | Unrepresentative cohorts; flags don't auto-fix bad data. |
+| **Hold release for quality** | Permission, data, or DoD gaps stay open. | Shields learners and trust. | Requires proactive stakeholder notice & remediation plan. |
 
-**Dữ liệu flow giúp cân nhắc thời gian và năng lực; Product Owner/những người có quyền phát hành vẫn phải xem giá trị và rủi ro.**
+**Flow metrics clarify timing and capacity; Product Owners and release authorities still govern value and risk.**
 
-## 21. Báo cáo cho stakeholders: dự báo có điều kiện và dữ liệu trung thực
+## 21. Communicating with Stakeholders: Conditional Forecasts and Honest Data
 
-### 21.1. Mẫu báo cáo một trang
+### 21.1. One-Page Flow & Forecast Brief Template
 
 ```text
-BÁO CÁO FLOW & FORECAST — [Tên dòng sản phẩm]
+FLOW & FORECAST BRIEF — [Product Stream Name]
 
-1. Mục tiêu sản phẩm / người dùng
-   [Hành trình nào cần giao, ai hưởng lợi?]
+1. Product / Learner Objective
+   [Which journey matters, and who benefits?]
 
-2. Định nghĩa đo
-   Workflow Start/Finish, Done/DoD, đơn vị hạng mục, kỳ quan sát.
+2. Measurement Definitions
+   Workflow Start/Finish, Done/DoD, work unit, observation window.
 
-3. Quan sát trong kỳ
-   WIP: [mức và xu hướng]
-   Throughput: [mẫu tuần, tổng, phân bố]
-   Cycle time: [số mẫu, median/p85, đơn vị]
-   Work item age: [những item đang già hoặc blocked]
-   Queue/CFD: [nơi và mức hàng đợi]
+3. Observed Period Signals
+   WIP: [level & trend]
+   Throughput: [weekly series, total, spread]
+   Cycle time: [sample size, median/p85, units]
+   Work item age: [aging or blocked highlights]
+   Queues / CFD: [where inventory concentrates]
 
-4. Giả thuyết nút thắt và điều chưa xác minh
-   [Luồng vào/ra, blocker, chất lượng dữ liệu]
+4. Bottleneck Hypotheses & Unverified Gaps
+   [Inflow/outflow checks, blockers, data caveats]
 
-5. Forecast có điều kiện
-   [Forecast bao nhiêu trong N tuần hoặc N item cần bao lâu,
-    giả định, phạm vi, mức bất định]
+5. Conditional Forecast
+   [How many in N weeks or time for N items,
+    assumptions, scope boundaries, uncertainty band]
 
 6. Guardrails
-   [DoD, quyền, dữ liệu, lỗi sau release, khả năng khôi phục]
+   [DoD, permissions, data safety, escaped bugs, rollback readiness]
 
-7. Quyết định
-   [Ưu tiên việc nào, thử thay đổi gì, ai tháo chặn?]
+7. Active Decisions
+   [Top priorities, trial interventions, blocker owners]
 
-8. Mốc xem lại / trigger đổi dự báo
-   [Khi có sự cố, scope đổi, WIP/throughput khác đáng kể]
+8. Review Checkpoint / Re-Forecast Triggers
+   [Incidents, scope shifts, sharp WIP/throughput changes]
 ```
 
-### 21.2. Một ví dụ báo cáo từ dữ liệu tám tuần
+### 21.2. Sample Brief Using the Eight-Week Dataset
 
-> “Trong tám tuần minh họa, nhóm đã hoàn tất 35 PBI/lát giá trị với throughput tuần từ 3 đến 6; trung bình 4,375. WIP cuối tuần giữ mức 14 trong W1–W7 nhưng tăng thành 20 ở W8 do bắt đầu 10 hạng mục và chỉ hoàn tất 4. Hàng đợi Waiting for Test tăng từ 6 lên 9, một item quyền có age 33 ngày; đây là tín hiệu cần kiểm tra chính sách kéo việc, môi trường và khả năng kiểm thử, chưa phải kết luận cá nhân nào chậm. Với 20 hạng mục Done gần đây, median cycle time là 18,5 ngày và p85 theo cách tính nêu rõ là 27 ngày lịch. Nếu điều kiện dòng việc tương tự lịch sử, hoàn tất thêm khoảng 18 item của toàn workflow có thể được thảo luận ở mức bốn đến năm tuần, nhưng WIP và hàng đợi đang tăng khiến dự báo cần được kiểm tra lại; điều này chưa cam kết rằng mọi PBI của một release cụ thể sẽ Done trong cùng mốc. Đội đang ưu tiên xử lý công việc già, giảm hàng đợi kiểm thử và giữ DoD cùng rủi ro quyền/dữ liệu, rồi cập nhật dự báo theo dữ liệu tiếp theo.”
+> "Across eight illustrative weeks, the team completed 35 PBIs/value slices, averaging 4.375 per week (ranging 3 to 6). Week-end WIP held at 14 through W1–W7 before climbing to 20 in W8 after 10 Starts against 4 Done. `Waiting for Test` grew from 6 to 9 and one authorization item reached age 33 days — triggering review of pull policies, test environments, and verification capacity rather than blaming individuals. Across 20 recent Done items, median cycle time is 18.5 days and nearest-rank p85 is 27 calendar days. Assuming comparable flow conditions, roughly 18 workflow items span an estimated four to five weeks, though rising WIP and test queues require validating blockers first and do not yet guarantee a named release date. We are prioritizing aging items, relieving test queues, preserving DoD and permission safety, and refreshing forecasts as fresh evidence arrives."
 
-Một đoạn ngắn như vậy nêu rõ **định nghĩa, bằng chứng, giới hạn, quyết định và mốc xem lại**; không chỉ một ngày dự kiến được hiển thị bằng màu xanh.
+One crisp paragraph states **definitions, data, limitations, actions, and review triggers** instead of flashing an unbacked green date.
 
-### 21.3. Trả lời câu hỏi “Có chắc kịp không?”
+### 21.3. Answering "Are We Definitely On Time?"
 
-Không nên trả lời:
+Never answer:
 
-> “Chắc 100%, mô hình dự báo 99,4%.”
+> "100% yes — the simulation says 99.4%."
 
-Mô hình ở mục 15 **chỉ mô phỏng một giả định đơn giản**. Trả lời có trách nhiệm:
+Section 15's toy model **only simulated stationary assumptions**. Reply transparently:
 
-> “Bằng dữ liệu throughput gần đây, mục tiêu khoảng 18 hạng mục có một số kịch bản hoàn tất trong bốn–năm tuần, nhưng chưa có cơ sở khẳng định một mốc bảo đảm vì queue Test đang tăng, phụ thuộc và phạm vi release chưa được xác minh hết. Chúng tôi có thể bảo vệ một lát giá trị ưu tiên, nêu các điều kiện phải đúng, và cập nhật dự báo sau khi tháo nút thắt đã quan sát. Các rủi ro quyền và dữ liệu không được đánh đổi để đạt ngày.”
+> "Recent throughput shows scenarios finishing roughly 18 workflow items around four to five weeks, yet we cannot guarantee a fixed date while test queues expand and release dependencies remain unverified. We can protect top-priority value slices, name the conditions that must hold, and refresh our forecast once active bottlenecks ease. Access and data-safety guardrails will never be traded to chase a date."
 
-**Dự báo tốt giúp quyết định sớm hơn**, không phải hứa chắc hơn khả năng hiểu biết.
+**Strong forecasts enable smarter early adjustments**, never false confidence beyond actual knowledge.
 
-### 21.4. Khi nào phải chủ động cập nhật dự báo?
+### 21.4. When Must Forecasts Be Refreshed Proactively?
 
-- Product Owner thêm/bỏ PBI làm đổi mục tiêu phạm vi.
-- Có incident nghiêm trọng chuyển năng lực khỏi dòng việc.
-- Hàng đợi Test hoặc work item age **vượt hẳn điều kiện lịch sử**.
-- Thay đổi DoW/DoD hoặc cách chia PBI.
-- Hạng mục quan trọng bị chặn ở phụ thuộc ngoài đội.
-- Dữ liệu telemetry/workflow được phát hiện sai.
-- Kết quả thực khác đáng kể kịch bản dự báo.
-- Có bằng chứng mới cho phép chia lát hoặc thay cách phối hợp.
+- The Product Owner adds or drops scope-critical PBIs.
+- A severe incident pulls sustained capacity off feature work.
+- Test queues or work item ages **break historical operating bounds**.
+- DoW, DoD, or item-slicing policies shift.
+- Key items stall on external cross-team blockers.
+- Telemetry or board data proves corrupted.
+- Actual progress diverges noticeably from modeled bands.
+- New discoveries allow thinner slicing or better coordination.
 
-Không cần cập nhật biểu đồ mỗi giờ nếu nó **không làm thay đổi quyết định**. Nhưng khi giả định cốt lõi sai, không được tiếp tục lặp lại một mốc cũ chỉ vì đã trình bày trên slide.
+No need to regenerate charts hourly if **nothing alters decisions**. Yet once core assumptions break, stop repeating outdated slide dates.
 
-## 22. Những sai lầm thường gặp khi đọc flow và dự báo
+## 22. Common Pitfalls Reading Flow Metrics and Forecasts
 
-### 22.1. “Có nhiều ticket ở Testing nghĩa là tester làm chậm cả đội”
+### 22.1. "Testing Holds Lots of Cards, So QA Is Slowing Everyone Down"
 
-Không đủ bằng chứng. Có thể nguyên nhân là batch lớn, test environment, acceptance criteria thiếu rõ hoặc chính sách kéo việc.
+Insufficient proof. Causes routinely include giant PR batches, broken test environments, vague acceptance criteria, or undisciplined pulls.
 
-**Cách sửa:** xem luồng vào/ra, time in state, blocker, chất lượng và luồng end-to-end.
+**Fix:** inspect inflows/outflows, time in state, blockers, quality loops, and end-to-end flow.
 
-### 22.2. “Thời gian chờ không phải WIP vì không ai code”
+### 22.2. "Waiting Time Shouldn't Count in WIP Because Nobody Is Coding"
 
-Sai theo DoW đã chọn. Những hạng mục Started nhưng chờ Review/Test vẫn tiêu thụ năng lực và làm kéo dài thời gian hoàn tất.
+False under defined DoW. Started items idling in Review or Test wait still tie up capacity, hide risks, and stretch completion times.
 
-**Cách sửa:** đếm WIP theo ranh giới Start/Finish, không theo cảm giác “đang bận”.
+**Fix:** count WIP strictly from Start to Finish boundaries, never "who feels busy."
 
-### 22.3. “Đã merge code thì tính Done”
+### 22.3. "Merged Code Equals Done"
 
-Chưa chắc. Nếu Increment chưa đạt DoD, test và tích hợp bắt buộc còn thiếu thì chưa thể tính hạng mục hoàn tất.
+Not necessarily. Missing DoD verification or integration tests mean work is not Done.
 
-**Cách sửa:** giữ một Finish có ý nghĩa và cùng chính sách chất lượng.
+**Fix:** anchor Finish to authentic quality readiness.
 
-### 22.4. “Chỉ cần đo cycle time của việc Done là đủ”
+### 22.4. "Cycle Time of Done Cards Tells Us Everything"
 
-Thiếu những item đang bị kẹt. Chỉ nhìn mẫu Done có thể bỏ sót **hạng mục 50 ngày chưa hoàn thành**.
+Blind to stuck work. Looking solely at finished work misses **50-day open items**.
 
-**Cách sửa:** xem work item age và những item chưa Done cùng cycle time.
+**Fix:** always inspect Work Item Age and open inventory alongside Done cycle times.
 
-### 22.5. “p85 = 27 ngày nghĩa tất cả item xong trước ngày 27”
+### 22.5. "p85 = 27 Days Means Every Card Finishes Within 27 Days"
 
-Sai. p85 là phân vị dữ liệu, không phải max, bảo đảm hoặc SLA.
+False. p85 summarizes historical distribution quantiles, never upper bounds, guarantees, or SLAs.
 
-**Cách sửa:** nêu tỷ lệ, mẫu, kỳ, phương pháp tính và điều kiện phù hợp.
+**Fix:** specify percentage, sample size, timeframe, calculation method, and assumptions.
 
-### 22.6. “Item age 26, p85 là 27 nên còn một ngày”
+### 22.6. "Age Is 26 and p85 Is 27, So 1 Day Remains"
 
-Sai vì **phân bố thời gian còn lại có điều kiện** không bằng p85 trừ age.
+Mathematically false because **conditional remaining time** does not equal `p85 - age`.
 
-**Cách sửa:** kiểm tra trạng thái, blocker và dữ liệu phù hợp với item đã chạy dở.
+**Fix:** check current state, blockers, and survivor-appropriate context.
 
-### 22.7. “Throughput trung bình 4,375 nghĩa tuần nào cũng Done 4 hoặc 5”
+### 22.7. "Mean Throughput 4.375 Means 4 or 5 Finish Every Week"
 
-Sai. Mẫu có tuần 3 và 6, tương lai có thể nằm ngoài phạm vi.
+False. Observed weeks spanned 3 to 6, and future variance can exceed those bounds.
 
-**Cách sửa:** xem phân bố, các biến cố, lịch và chất lượng mẫu.
+**Fix:** plan around distributions, anomalies, calendars, and sample constraints.
 
-### 22.8. “CFD dải dày chứng minh chắc chắn thiếu nhân lực ở cột đó”
+### 22.8. "A Thick CFD Band Proves Understaffing in That Column"
 
-Không đủ. Có thể có thay đổi ưu tiên, batch, luật pull hoặc blocked bị tính sai.
+Unproven. Widening bands stem equally from priority surges, batching, pull rules, or blocker miscounting.
 
-**Cách sửa:** kiểm tra chuyển trạng thái, thời gian chờ và lý do thực tế trước khi can thiệp.
+**Fix:** trace actual state transitions, queue waits, and root causes first.
 
-### 22.9. “WIP tăng là lỗi của Developers chưa cố đủ”
+### 22.9. "Rising WIP Means Developers Aren't Trying Hard Enough"
 
-Không có căn cứ. WIP có thể tăng vì chính sách intake, ưu tiên ngoài đội, phụ thuộc hoặc work mix.
+Baseless. Intake policies, cross-team priorities, external dependencies, and shifting work types routinely inflate WIP.
 
-**Cách sửa:** xem hệ thống, quyền quyết định và tính minh bạch.
+**Fix:** examine system policies, authority, and visibility.
 
-### 22.10. “Little’s Law dùng một snapshot là ra deadline”
+### 22.10. "Little's Law Turns One Snapshot Into a Ship Date"
 
-Sai. Quan hệ này nói về **các giá trị trung bình với ranh giới và điều kiện phù hợp**, không dự báo từng item từ một ảnh chụp.
+False. It relates **long-run steady-state averages under consistent bounds**, not single-snapshot deadlines.
 
-**Cách sửa:** kiểm tra độ ổn định, tính trung bình đúng và giới hạn.
+**Fix:** check stationarity, true time-averages, and scope limits.
 
-### 22.11. “Năm cửa sổ chồng lấp là năm phép thử độc lập”
+### 22.11. "Five Rolling Windows Equal Five Independent Trials"
 
-Sai. Một tuần có thể nằm trong nhiều cửa sổ, nên các quan sát có tương quan.
+False. Overlapping weeks correlate across adjacent windows.
 
-**Cách sửa:** không biến tỷ lệ quan sát thô thành xác suất dự báo chắc chắn.
+**Fix:** avoid quoting overlap counts as firm predictive probabilities.
 
-### 22.12. “Monte Carlo nói 99,4% nên có thể ký cam kết”
+### 22.12. "Monte Carlo Said 99.4%, So Sign the Contract"
 
-Sai nếu dữ liệu và giả định mô hình chưa được chứng minh. Một mô hình quá đơn giản có thể bỏ qua **các tuần 0, incident kéo dài và công việc khó**.
+Dangerous whenever sample assumptions fail. Simple resampling ignores **zero-output weeks, prolonged outages, and tougher unseen work**.
 
-**Cách sửa:** nói rõ giả định, độ bất định mô hình và điều kiện thay đổi.
+**Fix:** expose model assumptions, uncertainty, and invalidation triggers.
 
-### 22.13. “Dự báo 18 hạng mục Done tiếp theo là ngày kết thúc 18 PBI release”
+### 22.13. "Forecasting Next 18 Workflow Items Equals Finishing 18 Named Release PBIs"
 
-Không nhất thiết: những item Done trước có thể nằm ngoài release. PBI release còn phụ thuộc, thứ tự và lớp công việc khác.
+Not necessarily: unrelated or urgent items often finish first, and release PBIs carry distinct dependencies and classes.
 
-**Cách sửa:** mô hình hóa phạm vi mục tiêu, năng lực thực dành cho nó và phụ thuộc.
+**Fix:** model target scope, dedicated bandwidth, and critical dependencies.
 
-### 22.14. “Cộng ba p85 cá thể sẽ được p85 của cả release”
+### 22.14. "Adding Three Individual p85s Gives Combined Release p85"
 
-Sai do quan hệ phụ thuộc, chạy song song, xác suất tổng/max không đơn giản.
+Mathematically flawed across joint distributions, parallelism, and dependencies.
 
-**Cách sửa:** dùng mô hình phù hợp với flow và phụ thuộc của toàn tập.
+**Fix:** use flow/throughput models tuned to release structure and dependencies.
 
-### 22.15. “Muốn throughput tăng, cứ chia ticket thành nhiều mẩu”
+### 22.15. "Split Tickets Tiny to Raise Throughput"
 
-Có thể chỉ tăng số lượng được đếm mà không tạo thêm giá trị.
+Inflates counts without shipping user value.
 
-**Cách sửa:** chia lát vì **khả năng giao/kiểm chứng độc lập**, giữ ngữ nghĩa của đơn vị công việc.
+**Fix:** slice strictly for **independent deployability/verifiability** preserving consistent unit semantics.
 
-### 22.16. “Kéo nhiều việc vào Development giúp mọi người bận nên tốt”
+### 22.16. "Keep Pulling Into Development So Nobody Sits Idle"
 
-WIP cao có thể tăng đổi ngữ cảnh, chờ kiểm thử và công việc già.
+Inflated WIP breeds context switching, testing bottlenecks, and aged inventory.
 
-**Cách sửa:** ưu tiên hoàn tất, chính sách pull, kiểm tra luồng và chất lượng.
+**Fix:** prioritize finishing, enforce pull limits, protect flow and quality.
 
-### 22.17. “Giảm queue bằng cách chuyển hạng mục ra backlog”
+### 22.17. "Shrink Queues by Pushing Cards Back to Backlog"
 
-Làm số đẹp nhưng không giải quyết công việc đang chờ nếu đó vẫn là hạng mục đã Started.
+Beautifies charts while masking real active inventory if work already Started.
 
-**Cách sửa:** phân biệt **hủy có quyết định thật** với đổi trạng thái để che WIP.
+**Fix:** separate **genuine product cancellations** from WIP-hiding board tricks.
 
-### 22.18. “Cycle time thấp quan trọng hơn lỗi quyền”
+### 22.18. "Low Cycle Time Outranks Authorization Bugs"
 
-Sai trong bối cảnh quyền/dữ liệu nghiêm trọng. Giảm kiểm thử để đi nhanh có thể tăng hậu quả người dùng.
+Reckless in high-risk permission/data workflows. Cutting tests to go fast triggers real user harm.
 
-**Cách sửa:** đo **guardrails, DoD và outcome** cùng flow.
+**Fix:** monitor **guardrails, DoD, and outcomes** right alongside flow.
 
-### 22.19. “SLE càng ngắn càng tốt dù thực tế không đáp ứng”
+### 22.19. "Set Shorter SLE Targets Even When Reality Misses Them"
 
-Một mục tiêu tùy tiện không phải SLE đáng tin. Có thể gây áp lực ghi sai dữ liệu.
+Wishful goals aren't empirical SLEs and incentivize distorted timestamps.
 
-**Cách sửa:** phân biệt **mục tiêu cải tiến** với **kỳ vọng dựa trên lịch sử**.
+**Fix:** separate **aspirational improvement targets** from **historical expectations**.
 
-### 22.20. “Dự báo chỉ cần lập một lần ở đầu dự án”
+### 22.20. "Forecast Once at Kickoff and Never Revisit"
 
-Một forecast mất giá trị khi scope, workflow, năng lực hoặc rủi ro thay đổi.
+Forecasts decay rapidly as scope, workflow, staffing, or risks shift.
 
-**Cách sửa:** xem lại khi **giả định trọng yếu** không còn đúng.
+**Fix:** refresh whenever **key assumptions** break.
 
-### 22.21. “Nếu throughput giảm trong khi sửa nợ kỹ thuật, cải tiến đã thất bại”
+### 22.21. "Throughput Dipped While Paying Tech Debt, So Improvement Failed"
 
-Không chắc. Đội có thể đầu tư để sửa pipeline, giải quyết item già hoặc tăng DoD, giúp giao an toàn hơn sau đó.
+Not automatically. Investing in pipeline reliability, clearing aged work, or strengthening DoD often enables safer delivery afterward.
 
-**Cách sửa:** xem **thời gian đủ dài**, chất lượng và kết quả thật.
+**Fix:** judge over **adequate windows** alongside quality and real outcomes.
 
-### 22.22. “Dữ liệu flow có thể thay Product Owner quyết định giá trị”
+### 22.22. "Flow Data Replaces Product Owner Value Calls"
 
-Không đúng. Chỉ số flow mô tả công việc; nó không tự biết nhu cầu học viên, Product Goal và tác động kinh doanh.
+False. Flow metrics quantify movement — they know nothing about learner needs, Product Goals, or business impact.
 
-**Cách sửa:** dùng dữ liệu để thảo luận lựa chọn, không thay trách nhiệm về giá trị.
+**Fix:** let data inform trade-offs while preserving Product Owner value accountability.
 
-## 23. Bài tập thực hành có hướng dẫn
+## 23. Guided Practice Exercises
 
-### Bài tập A — Kiểm tra ranh giới workflow
+### Exercise A — Audit Workflow Boundaries
 
-Đội có các trạng thái: `Backlog`, `Ready`, `Development`, `Review`, `Waiting for Test`, `Testing`, `Done`. PBI được đưa vào `Development` mới tính Started; `Done` chỉ khi tích hợp và đạt DoD.
+A team board uses `Backlog`, `Ready`, `Development`, `Review`, `Waiting for Test`, `Testing`, `Done`. PBIs start when pulled into `Development`; `Done` requires integration and DoD.
 
-Hãy:
+Tasks:
 
-1. Xác định những trạng thái nào thuộc WIP.
-2. Một PBI `Waiting for Test` được tính WIP không? Vì sao?
-3. Khi một PBI bị blocked và chuyển sang cột `Blocked` riêng, có nên đồng thời tính ở cột cũ?
-4. Một PBI vừa merge nhưng chưa chạy test theo DoD có được tính throughput không?
-5. Nếu đội đổi Finish từ “merge code” thành “đạt DoD”, có thể so cycle time trước–sau trực tiếp không?
-6. Một việc đã Done nhưng chưa release tới học viên có phải outcome người dùng không?
+1. Identify which columns belong in WIP.
+2. Does a PBI in `Waiting for Test` count in WIP? Why?
+3. When a blocked PBI moves to a separate `Blocked` column, should it still count in its prior column?
+4. Should a newly merged PBI missing DoD tests count toward throughput?
+5. If Finish shifts from "code merged" to "DoD verified," can pre/post cycle times be compared raw?
+6. Is a Done item not yet released to learners a user outcome?
 
-**Gợi ý:** WIP tính từ Started đến trước Finished; blocked vẫn thuộc WIP và đếm một lần; Done theo DoD, release và outcome có mốc riêng.
+**Hint:** Count WIP strictly Started through prior to Finished; count blocked once inside WIP; anchor Done to DoD; keep release and outcomes distinct.
 
-### Bài tập B — Tính WIP tám tuần
+### Exercise B — Compute Eight-Week WIP
 
-Sử dụng bảng mục 4, WIP đầu W1 = 13, Started theo tuần `[5,5,3,5,4,6,4,10]`, Finished `[4,5,3,5,4,6,4,4]`.
+From Section 4: Week 1 starts at WIP = 13, weekly Starts `[5,5,3,5,4,6,4,10]`, Finished `[4,5,3,5,4,6,4,4]`.
 
-Tính:
+Calculate:
 
-1. WIP cuối W1, W2, W7, W8.
-2. Tổng Started và Finished.
-3. Vì sao WIP tăng mạnh ở W8?
-4. Nếu có **2 PBI bị hủy thật** và rời khỏi workflow trong W8, phép cân bằng cần đổi thế nào? Có được tính vào throughput không?
-5. Từ bảng này, có thể kết luận “tester thiếu năng lực” không?
+1. End-of-week WIP for W1, W2, W7, W8.
+2. Cumulative Started and Finished.
+3. Why did W8 WIP jump sharply?
+4. If **2 PBIs were legitimately canceled** and exited mid-W8, how does conservation adjust? Do cancellations count in throughput?
+5. From this table alone, can we claim "testers lack capacity"?
 
-**Đáp án định hướng:** cuối W1 = 14, W2 = 14, W7 = 14, W8 = 20; Started = 42, Finished = 35. Nếu **thêm giả định** có hai PBI bị hủy ở W8 (không có trong dữ liệu gốc), WIP cuối W8 sẽ là **18**, tính `14+10−4−2`; hai PBI bị hủy **không phải Finished**.
+**Guided answer:** End WIP: W1 = 14, W2 = 14, W7 = 14, W8 = 20; Started = 42, Finished = 35. If **hypothetically adding** 2 W8 cancellations (absent from original data), end W8 WIP becomes **18** (`14 + 10 - 4 - 2`); canceled items **never count as Finished**.
 
-### Bài tập C — Phân tích snapshot theo trạng thái
+### Exercise C — Analyze Daily State Snapshots
 
-Dùng bảng mục 5.
+Use Section 5's table.
 
-1. Đối chiếu tổng từng dòng với WIP cuối ngày.
-2. Cột nào tăng nhiều nhất từ Thứ Hai tới Thứ Sáu?
-3. `Testing` giữ ở 2 hạng mục mỗi ngày có đủ để biết khối lượng công việc đã xử lý không?
-4. Nêu ít nhất **ba giả thuyết khác nhau** giải thích queue Waiting for Test tăng.
-5. Cần thu thêm dữ liệu chuyển trạng thái/blocked nào?
-6. Đề xuất một hành động thử có thể kiểm chứng và một guardrail chất lượng.
+1. Reconcile row totals against daily end-of-day WIP.
+2. Which column grew most from Monday to Friday?
+3. Does `Testing = 2` each snapshot reveal how many items testers handled all week?
+4. List **three distinct hypotheses** explaining why `Waiting for Test` swelled.
+5. Which additional transition/blocker fields would help diagnose?
+6. Propose one testable action and one quality guardrail.
 
-**Gợi ý:** Waiting for Test tăng 6→9; trạng thái snapshot không cho biết lưu lượng thực trong ngày. Cần age, arrivals, pulls, blocked reason và kết quả test.
+**Guided answer:** `Waiting for Test` rose 6→9; snapshots omit intraday completions/flows. Inspect ages, arrivals, pulls, blocker logs, and test results.
 
-### Bài tập D — Tính throughput và quan sát phân bố
+### Exercise D — Throughput and Spread
 
-Với `[4,5,3,5,4,6,4,4]`:
+Given `[4,5,3,5,4,6,4,4]`:
 
-1. Tính tổng, trung bình, trung vị, min và max.
-2. Kết luận nào có thể nêu về throughput của **tám tuần đã đo**?
-3. Vì sao không được hứa “tuần nào cũng ≥3 item”?
-4. Nếu từ tuần 9 đội chia mọi PBI thành hai ticket nhưng không đổi cách giao giá trị, điều gì có thể xảy ra với throughput?
-5. Vì sao không so throughput của đội làm bug nhỏ với đội làm migration dữ liệu dài mà không xem loại việc?
+1. Compute total, mean, median, min, max.
+2. What factual conclusion holds for the **eight observed weeks**?
+3. Why can't we guarantee "≥3 items every week"?
+4. If Week 9 splits every PBI into two tickets with identical delivered value, what happens to raw throughput?
+5. Why avoid comparing raw throughput between a bug-patch team and a heavy data-migration team without normalizing work type?
 
-**Đáp án định hướng:** tổng **35**, trung bình **4,375**, trung vị **4**, min **3**, max **6**; đây là mô tả lịch sử, không phải mức bảo đảm cho tương lai.
+**Guided answer:** Total **35**, mean **4.375**, median **4**, min **3**, max **6**; strictly historical description, never a future guarantee.
 
-### Bài tập E — Tính cycle time và phân vị
+### Exercise E — Cycle Time and Percentiles
 
-Dùng 20 giá trị ở mục 7:
+Using Section 7's 20 values:
 
 ```text
 [8, 10, 12, 13, 14, 15, 16, 17, 18, 18,
  19, 20, 21, 22, 24, 25, 27, 30, 35, 45]
 ```
 
-Hãy:
+Tasks:
 
-1. Tính tổng và trung bình.
-2. Tính median.
-3. Tính p85 và p95 theo **nearest-rank**.
-4. Giải thích câu “17/20 item đã Done trong ≤27 ngày”.
-5. Tại sao không gọi p85 là SLA hoặc hạn chắc chắn?
-6. Tại sao phải xem những item đang dở dù đã có 20 item Done?
+1. Compute sum and mean.
+2. Compute median.
+3. Compute nearest-rank p85 and p95.
+4. Interpret "17/20 Done items took ≤27 days."
+5. Why isn't p85 an SLA or hard promise?
+6. Why inspect open cards even with 20 Done records in hand?
 
-**Đáp án định hướng:** tổng **409**, mean **20,45 ngày**, median **18,5 ngày**, p85 **27 ngày** (rank 17), p95 **35 ngày** (rank 19). Các phân vị phụ thuộc định nghĩa tính và mẫu.
+**Guided answer:** Sum **409**, mean **20.45 days**, median **18.5 days**, p85 **27 days** (rank 17), p95 **35 days** (rank 19). Percentiles depend strictly on formula and sample bounds.
 
-### Bài tập F — Work item age không phải thời gian còn lại
+### Exercise F — Work Item Age vs. Remaining Time
 
-LMS-081 đang ở Waiting for Test, age **33 ngày**, chờ trong trạng thái đó **8 ngày**. p85 cycle time lịch sử là **27 ngày**.
+LMS-081 sits in `Waiting for Test` at age **33 days**, **8 days** in current state. Historical p85 cycle time is **27 days**.
 
-Trả lời:
+Answer:
 
-1. LMS-081 vượt ngưỡng SLE tham chiếu chưa?
-2. Có thể nói nó “trễ sáu ngày” theo SLA hay không khi chưa có hợp đồng?
-3. Có thể lấy `27 − 33 = −6` để suy ra thời gian còn lại không?
-4. Phân biệt nguyên nhân trước khi đến Waiting for Test và nguyên nhân ở hàng đợi hiện tại.
-5. Nêu một bước hỗ trợ hạng mục và một cách cập nhật dự báo trung thực.
+1. Did LMS-081 exceed the reference SLE benchmark?
+2. Can we claim it is "six days late under SLA" absent any contract?
+3. Does `27 − 33 = −6` calculate remaining duration?
+4. Separate delays preceding `Waiting for Test` from current queue delays.
+5. Suggest one intervention and one honest forecast update.
 
-**Gợi ý:** item vượt phân vị lịch sử, nhưng điều đó **không tự là vi phạm SLA**; cần xem blocker, đường xử lý và lịch sử chuyển trạng thái.
+**Guided note:** It crossed the historical quantile, yet that is **no automatic SLA breach**; inspect blockers, transition history, and resolution paths.
 
-### Bài tập G — Kiểm tra hàng đợi bằng bảo toàn dòng
+### Exercise G — Verify Queues via Flow Conservation
 
-Dùng bảng mục 11:
+From Section 11:
 
-- Cuối Thứ Hai có 6 item Waiting for Test.
-- Trong Thứ Ba–Thứ Sáu có 9 item vào hàng đợi và 6 item được kéo ra.
+- Monday close holds 6 items in `Waiting for Test`.
+- Tue–Fri log 9 arrivals and 6 pulls into Testing.
 
-Hãy:
+Tasks:
 
-1. Tính số item cuối Thứ Sáu.
-2. Nếu có thêm một item quay trở lại queue vì test thất bại, phép tính cần đổi gì?
-3. Vì sao số item được kéo vào Testing không tự bằng số Done?
-4. Nêu hai nguyên nhân khác ngoài “tester làm chậm” gây tích tụ queue.
-5. Điều gì cần quan sát nếu đội tăng kiểm thử tự động để biết nút thắt không chuyển sang Review?
+1. Compute Friday close count.
+2. If one extra item bounced backward from Testing into the queue, how does math adjust?
+3. Why don't pulls into Testing equal Done throughput?
+4. Give two causes besides "slow testers" causing queue pileups.
+5. What confirms added test automation didn't merely shift congestion to Review?
 
-**Đáp án định hướng:** `6+9−6=9`. Nếu có một item **quay lại hàng đợi ngoài 9 arrivals đã đếm**, cuối kỳ là **10**. Nếu 9 arrivals **đã bao gồm** việc quay lại, không cộng thêm lần nữa.
+**Guided answer:** `6 + 9 - 6 = 9`. If an uncounted bounce returned **beyond the 9 logged arrivals**, Friday ends at **10**. If the 9 logged arrivals **already included re-entries**, do not add twice.
 
-### Bài tập H — Đọc CFD rút gọn
+### Exercise H — Read Simplified CFDs
 
-Trong W7, `Entered WIP` tích lũy là 45 và `Finished` tích lũy là 31. Sang W8, các giá trị là 55 và 35.
+By W7, cumulative `Entered WIP` = 45 and `Finished` = 31. By W8, values stand at 55 and 35.
 
-Hãy:
+Tasks:
 
-1. Tính WIP mỗi mốc.
-2. Tính độ mở rộng khoảng cách.
-3. Vì sao đồ thị W8 có thể báo hiệu rủi ro cycle time tăng?
-4. Cần gì để chứng minh queue Testing thực sự là nguyên nhân?
-5. Nếu có item rời workflow vì hủy, CFD cần thể hiện thế nào để không làm giả số Done?
+1. Compute WIP at both points.
+2. Compute vertical gap expansion.
+3. Why does W8's widening signal cycle-time risk?
+4. What proves whether Testing queues specifically caused expansion?
+5. How should canceled items exit a CFD without inflating Done?
 
-**Đáp án định hướng:** W7 = **14**, W8 = **20**, mở rộng **6**; cần luồng vào/ra, age, blocker và định nghĩa đúng.
+**Guided answer:** W7 = **14**, W8 = **20**, widening **+6**; corroborate with arrival/pull rates, ages, blockers, and clean exit bands.
 
-### Bài tập I — Vận dụng Little’s Law đúng điều kiện
+### Exercise I — Applying Little's Law Properly
 
-Giả sử một workflow **ổn định** có **average WIP = 12** và **average throughput rate = 4 item/tuần**, cùng ranh giới Start/Finish.
+Suppose a **stable** workflow holds **average WIP = 12** and **average throughput = 4 items/week** under uniform boundaries.
 
-1. Ước lượng average flow time.
-2. Nếu WIP tăng lên 20 nhưng throughput vẫn 4/tuần **và hệ thống đạt trạng thái ổn định mới**, trung bình thay đổi thế nào?
-3. Vì sao không lấy WIP snapshot cuối W8 = 20 và throughput W8 = 4 để cam kết mọi item xong trong năm tuần?
-4. Cần kiểm tra những giả định gì?
-5. Mục tiêu có nên là ép mọi người bận hơn hay giảm hàng đợi/đổi chính sách pull?
+1. Estimate average flow time.
+2. If average WIP climbs to 20 while throughput remains 4/week **once settled at a new steady state**, how does average flow time shift?
+3. Why avoid taking W8 snapshot WIP = 20 and W8 throughput = 4 to promise every card finishes in five weeks?
+4. Which assumptions must be checked?
+5. Should improvement push everyone busier or shrink queues and tighten pull rules?
 
-**Đáp án định hướng:** ở trạng thái ổn định, `12/4 = 3 tuần`; với average WIP 20 và rate 4, `20/4 = 5 tuần`. Không chuyển quan hệ trung bình thành deadline từng item.
+**Guided answer:** Steady-state `12/4 = 3 weeks`; at steady WIP 20 and rate 4, `20/4 = 5 weeks`. Never turn steady-state averages into individual commitments.
 
-### Bài tập J — Fixed date: bốn tuần có thể Done bao nhiêu?
+### Exercise J — Fixed Date: Four-Week Capacity
 
-Từ dữ liệu tám tuần:
+From the eight-week dataset:
 
-1. Tính tổng throughput của mỗi cửa sổ bốn tuần liên tiếp.
-2. Xác định min/max lịch sử trong năm cửa sổ.
-3. Vì sao không được coi tỷ lệ cửa sổ Done ≥18 là xác suất có độ tin cậy cao?
-4. Nếu một stakeholder muốn 25 PBI sau bốn tuần, cần đặt những câu hỏi về **loại việc, phụ thuộc, chất lượng và khả năng chia lát**?
-5. Viết 4–6 câu báo cáo có điều kiện thay vì một ngày cam kết.
+1. Sum every rolling four-week window.
+2. Identify historical min/max across those five windows.
+3. Why not treat the share of windows ≥18 as a high-confidence probability?
+4. If a stakeholder requests 25 PBIs in four weeks, what questions must be raised on **work type, dependencies, quality, and slicing**?
+5. Draft a 4–6 sentence conditional forecast rather than a hard date promise.
 
-**Đáp án định hướng:** các cửa sổ là **17, 17, 18, 19, 18**; khoảng lịch sử 17–19; các cửa sổ chồng lấp và dữ liệu quá ít để xác định chắc tương lai.
+**Guided answer:** Rolling windows total **17, 17, 18, 19, 18**; historical span 17–19; overlapping windows and sparse weeks forbid tight certainty claims.
 
-### Bài tập K — Fixed scope: cần bao lâu để Done thêm 18 item?
+### Exercise K — Fixed Scope: Time for Next 18 Items
 
-1. Tính `18/4,375` và giải thích ý nghĩa.
-2. Với kịch bản `[3,4,4,4,4]`, hoàn tất mục tiêu vào tuần nào?
-3. Với `[6,6,6]`, vì sao kịch bản ba tuần không nên được chọn làm cam kết?
-4. Mô tả các bước của mô phỏng Monte Carlo theo throughput.
-5. Tại sao kết quả mô hình `99,4% trong năm tuần` **không phải mức bảo đảm ngoài thực tế**?
-6. Nếu 18 item là **một release có tên** nhưng 8 item ngoài release cũng đang làm, cần bổ sung điều gì vào mô hình?
+1. Compute `18 / 4.375` and explain what it signifies.
+2. Along `[3,4,4,4,4]`, which week clears target 18?
+3. Why reject `[6,6,6]`'s three-week trajectory as a delivery promise?
+4. Summarize Monte Carlo throughput simulation steps.
+5. Why is a toy model's `99.4% within five weeks` **no real-world guarantee**?
+6. If those 18 items belong to a **named release** competing alongside 8 non-release items, what must the model incorporate?
 
-**Đáp án định hướng:** `18/4,375 ≈ 4,11 tuần` là tham chiếu thô; chuỗi `[3,4,4,4,4]` đạt 19 ở **tuần 5**; `[6,6,6]` đạt 18 ở tuần 3 nhưng giả định thông lượng rất cao liên tục. Cần dự báo theo **phạm vi và cạnh tranh năng lực thực**.
+**Guided answer:** `18 / 4.375 ≈ 4.11 weeks` is a rough reference ratio; `[3,4,4,4,4]` hits 19 in **Week 5**; `[6,6,6]` assumes sustained peak output. Model **named release priority and shared capacity contention**.
 
-### Bài tập L — Cập nhật dự báo khi scope thay đổi
+### Exercise L — Updating Forecasts Under Scope Churn
 
-Product Owner xác nhận:
+Product Owner updates:
 
-- Ban đầu cần 18 PBI cho một mục tiêu.
-- Có 3 PBI mới thực sự cần thiết.
-- Hai PBI cũ không còn mang giá trị.
+- Original target: 18 PBIs.
+- 3 vital new PBIs added.
+- 2 obsolete PBIs dropped.
 
-Hãy:
+Tasks:
 
-1. Tính scope mới.
-2. Nếu chưa có PBI mới nào Done, việc bỏ 2 PBI có làm tăng throughput không?
-3. Vẽ sơ bộ hai đường **Done** và **Total Scope** trong Burnup.
-4. Vì sao không dùng lịch sử throughput nguyên xi nếu ba PBI mới là migration lớn?
-5. Nếu một sự cố quyền nghiêm trọng xuất hiện, điều gì cần xem trước ngày dự kiến release?
+1. Compute updated total scope.
+2. If zero new PBIs finished yet, does dropping 2 PBIs raise throughput?
+3. Sketch both **Done** and **Total Scope** lines on a Burnup.
+4. Why fail old throughput samples if the 3 new PBIs are heavy data migrations?
+5. If a serious permission incident hits mid-stream, what must take precedence over release dates?
 
-**Đáp án định hướng:** scope **19**; bỏ PBI không phải Done; dự báo phải phản ánh loại việc và rủi ro.
+**Guided answer:** Updated scope **19**; dropping items never equals Done completions; forecasts must adjust to heavy work classes and security priorities.
 
-### Bài tập M — Đề xuất thử nghiệm tháo nút thắt
+### Exercise M — Proposing a Bottleneck Relief Experiment
 
-Từ W8, hãy viết một kế hoạch PDSA gồm:
+Starting from W8, outline a PDSA plan covering:
 
-- **Vấn đề và baseline:** WIP, Waiting Test, throughput, age.
-- **Giả thuyết:** điều gì có thể giảm chờ hoặc hạn chế mở quá nhiều việc?
-- **Thay đổi nhỏ:** chính sách pull, phối hợp kiểm thử sớm, công cụ/contract cần thiết.
-- **Người điều phối:** ai theo dõi, ai có quyền tháo chặn phụ thuộc?
-- **Mốc xem lại:** chọn kỳ đo phù hợp.
-- **Outcome flow:** WIP/age/cycle time nào cần xem?
-- **Guardrails:** DoD, lỗi quyền, mất dữ liệu, làm thêm giờ.
-- **Quyết định:** giữ/chỉnh/dừng/tìm hiểu thêm dựa trên bằng chứng.
+- **Problem & baseline:** WIP, Waiting Test, throughput, ages.
+- **Hypothesis:** what trims wait times or bounds excess starts?
+- **Small intervention:** pull rules, early test alignment, tooling/contract fixes.
+- **Coordinators:** who tracks metrics, who holds unblock authority?
+- **Review point:** reasonable trial duration.
+- **Flow outcomes:** which WIP/age/cycle time signals to monitor?
+- **Guardrails:** DoD, authorization, data safety, sustainable hours.
+- **Decision rule:** keep/adjust/stop/investigate criteria grounded in data.
 
-**Gợi ý:** tránh đặt “tester phải làm nhanh 50%” khi chưa có dữ liệu chứng minh vấn đề nằm ở tốc độ kiểm thử.
+**Hint:** Avoid demanding "QA must test 50% faster" absent evidence pinning delay on testing speed.
 
-### Bài tập N — Viết báo cáo dự báo trung thực
+### Exercise N — Writing an Honest Forecast Update
 
-Hãy viết 7–10 câu cho Product Owner và stakeholders, bao gồm:
+Draft 7–10 sentences to the Product Owner and stakeholders covering:
 
-1. Mục tiêu giá trị người học.
-2. Định nghĩa Started/Finished và DoD.
-3. Throughput tám tuần và phân bố.
-4. WIP 14→20 cùng queue Waiting Test 6→9.
-5. p85 của 20 item đã Done và item age 33 ngày.
-6. Dự báo có điều kiện “18 item tiếp theo”, không đánh đồng release có tên.
-7. Một yếu tố gây bất định lớn.
-8. Hai guardrails chất lượng.
-9. Một quyết định cải tiến và mốc xem lại.
+1. Learner value objective.
+2. Start/Finish bounds and DoD.
+3. Eight-week throughput and spread.
+4. WIP 14→20 alongside Waiting Test 6→9.
+5. Done sample p85 (20 items) and 33-day aging item.
+6. Conditional forecast for "next 18 items" distinct from a named release.
+7. Major uncertainty driver.
+8. Two quality guardrails.
+9. One improvement step and review milestone.
 
-**Tiêu chí thành công:** người đọc hiểu cả **điều đã biết và giới hạn**, không bị dẫn đến lời hứa ngày giao vô căn cứ.
+**Success criterion:** Readers clearly grasp **both known facts and uncertainties**, never misled into false certainty.
 
-### Bài tập O — Chọn giữa Scrum, Kanban và thực hành kỹ thuật
+### Exercise O — Harmonizing Scrum, Kanban, and Engineering Practices
 
-Một đội Scrum theo Sprint hai tuần, có bảng Kanban, kiểm thử API tự động và user stories, nhưng vẫn có WIP tăng và lỗi quyền phát hiện muộn.
+A two-week Scrum team uses a Kanban board, automated API tests, and user stories, yet still fights rising WIP and late authorization bugs.
 
-Hãy trả lời:
+Answer:
 
-1. Scrum giúp đội thanh tra **mục tiêu, Increment và giá trị** bằng những hiện vật/sự kiện nào?
-2. Kanban giúp thấy **flow và nút thắt** ra sao?
-3. XP/CI/test practices nào giúp đổi hướng an toàn?
-4. Vì sao không nên thay tất cả bằng một framework mới chỉ vì biểu đồ đẹp?
-5. Một thay đổi có thể làm **trong Sprint hiện tại** để kiểm chứng giả thuyết là gì?
-6. Làm sao biết thay đổi đó phục vụ **Product Goal** thay vì chỉ tăng KPI?
+1. Which Scrum artifacts/events inspect **goals, Increments, and value**?
+2. How does Kanban expose **flow and bottlenecks**?
+3. Which XP/CI/testing practices support safe course correction?
+4. Why avoid swapping the entire framework just because charts look messy?
+5. Name one hypothesis-testing shift executable **within the current Sprint**.
+6. How do we confirm that change serves the **Product Goal** rather than gaming KPIs?
 
-### Bảng tự đánh giá
+### Self-Assessment Table
 
-| Câu hỏi | Biểu hiện hiểu đúng |
+| Question | Sign of Solid Understanding |
 | --- | --- |
-| Vì sao phải định nghĩa Start/Finish trước? | Mọi số WIP, age, cycle time và throughput phụ thuộc cùng ranh giới. |
-| WIP trong hàng chờ Test có được đếm? | Có nếu Started nhưng chưa Finished theo DoW đã chọn. |
-| Phân biệt throughput và WIP? | Throughput là số Done/kỳ; WIP là số đang dở tại thời điểm. |
-| Cycle time của việc chưa Done có biết không? | Chưa; chỉ biết age hiện tại, không gán finished_at giả. |
-| p85 SLE có bảo đảm không? | Không; kỳ vọng có điều kiện dựa trên dữ liệu, khác SLA. |
-| CFD dải rộng có chứng minh nguyên nhân? | Không; là tín hiệu cần kiểm tra luồng/age/blockers. |
-| Khi nào Little's Law hữu ích? | Khi ranh giới và trung bình phù hợp, hệ thống đủ ổn định. |
-| Monte Carlo giải quyết gì? | Mô phỏng biến động qua một mô hình, không bảo đảm nếu giả định sai. |
-| Forecast “18 tiếp theo” khác “18 của release”? | Có; phải xem ID/ưu tiên/phụ thuộc/năng lực dành cho release. |
-| Dự báo có cần cập nhật không? | Có khi scope, WIP, rủi ro hoặc DoW thay đổi. |
-| Thế nào là cải tiến tốt? | Hành vi đổi, flow/outcome phù hợp hơn, chất lượng được bảo vệ. |
-| Số liệu dùng để đánh giá người hay hệ thống? | Chủ yếu để hiểu và cải tiến hệ thống làm việc. |
+| Why define Start/Finish upfront? | WIP, age, cycle time, and throughput all hinge on identical bounds. |
+| Do items in `Waiting for Test` count in WIP? | Yes if Started and not yet Finished under chosen DoW. |
+| Distinguish throughput from WIP? | Throughput = completions/period; WIP = active inventory at a point in time. |
+| Do we know Cycle Time for open cards? | No; track live Work Item Age without faking `finished_at`. |
+| Does a p85 SLE guarantee deadlines? | Never; it expresses empirical expectation, distinct from contractual SLAs. |
+| Does a thick CFD band prove root cause? | No; it flags queues needing flow/age/blocker investigation. |
+| When does Little's Law fit cleanly? | Consistent bounds, proper time-averages, reasonably stable system. |
+| What does Monte Carlo achieve? | Models variability inside stated assumptions — never bulletproofs bad inputs. |
+| Does "next 18 items" match "Release R's 18 items"? | No; account for IDs, ordering, dependencies, and competing intake. |
+| Should forecasts evolve? | Yes whenever scope, WIP, risks, or DoW shift. |
+| What defines genuine improvement? | Real habit shifts, healthier flow/outcomes, preserved quality. |
+| Do flow metrics judge people or systems? | Primarily diagnose and improve the delivery system. |
 
-## 24. Ghi nhớ cốt lõi
+## 24. Core Takeaways
 
-1. **Đọc flow bắt đầu từ định nghĩa**, không từ đồ thị: phải rõ đơn vị công việc, Start, Finish, DoW, trạng thái chờ, DoD và loại việc.
-2. **WIP, throughput, cycle time và work item age** bổ sung nhau. Chỉ một metric không đủ hiểu dòng công việc.
-3. **Hạng mục chưa Done phải được nhìn thấy**: work item age và time in state giúp thấy rủi ro mà mẫu cycle time hoàn tất có thể bỏ sót.
-4. **CFD và hàng đợi cho tín hiệu nút thắt**, không tự chứng minh nguyên nhân. Cần kiểm tra arrivals, pulls, blocked reason, rework và chính sách vận hành.
-5. Với dữ liệu minh họa, WIP W1–W7 là **14**, tới W8 là **20** vì **10 Started so với 4 Finished**; `Waiting for Test` tăng từ **6 lên 9** là điểm cần điều tra.
-6. Throughput tám tuần là **[4,5,3,5,4,6,4,4]**, trung bình **4,375/tuần**; lịch sử có biến động, không phải lời hứa mỗi tuần.
-7. Mẫu 20 item Done có **mean cycle time 20,45 ngày**, median **18,5 ngày**, p85 theo nearest-rank **27 ngày**. Phân vị chỉ có ý nghĩa cùng định nghĩa và bối cảnh.
-8. **SLE là kỳ vọng thời gian có điều kiện**, không phải SLA, deadline cá thể hoặc phép trừ `p85 − age` để tìm thời gian còn lại.
-9. **Little’s Law** nối trung bình WIP–throughput–thời gian lưu trú trong điều kiện phù hợp; không dùng snapshot ở hệ thống WIP đang tăng làm ngày cam kết.
-10. Dự báo **fixed date** hỏi có thể Done bao nhiêu trong thời gian xác định; dự báo **fixed scope** hỏi bao lâu để Done một số item. Hai câu hỏi cần mô hình và phạm vi rõ.
-11. Mô phỏng Monte Carlo có thể biểu diễn **bất định trong giả định**, nhưng không tính được những rủi ro bị loại khỏi dữ liệu; phần trăm rất đẹp từ mô hình yếu không phải độ chắc chắn thực tế.
-12. **18 hạng mục Done tiếp theo của workflow không nhất thiết là 18 hạng mục của một release**: phải tính phụ thuộc, ưu tiên, loại việc và năng lực ngoài release.
-13. **Forecast phải cập nhật** khi scope, chính sách, chất lượng, sự cố, năng lực, hàng đợi hoặc nguồn dữ liệu thay đổi.
-14. **Cải tiến flow không được hạ DoD, quyền, dữ liệu hay nhịp làm việc bền vững**. Giảm queue có ích khi Increment và outcome người học cũng tốt hơn.
-15. Dữ liệu tốt nhất dùng để **hỏi đúng, tháo nút thắt, thử thay đổi và học**, không để đổ lỗi hay tạo KPI khiến đội che công việc.
+1. **Flow reading starts with definitions**, never charts: clarify work unit, Start, Finish, DoW, wait states, DoD, and item classes.
+2. **WIP, throughput, cycle time, and work item age** reinforce one another — no single metric tells the whole story.
+3. **Never hide unfinished work**: Work Item Age and time-in-state expose risks masked by Done-only cycle time samples.
+4. **CFDs and queues trigger hypotheses**, never instant proof of blame. Inspect arrivals, pulls, blocker logs, rework, and operating rules.
+5. In our dataset, W1–W7 WIP held at **14** before W8 jumped to **20** via **10 Started vs. 4 Finished**, with `Waiting for Test` swelling **6 → 9**.
+6. Eight-week throughput `[4,5,3,5,4,6,4,4]` averages **4.375/week** — historical variance, never a weekly floor guarantee.
+7. The 20-item Done sample shows **mean cycle time 20.45 days**, median **18.5 days**, nearest-rank p85 **27 days** — meaningful solely inside shared definitions.
+8. **SLE expresses conditional expectation**, never an SLA, hard promise, or naive `p85 − age` countdown.
+9. **Little's Law** links long-term averages under stability conditions; never divide unstable snapshots into promised delivery dates.
+10. **Fixed-date** forecasts ask feasible volume in a window; **fixed-scope** forecasts ask duration for a target count — both need clear scope and models.
+11. Monte Carlo expresses **uncertainty inside model assumptions**, blind to excluded tail shocks; sleek model percentages never prove real-world certainty.
+12. **Next 18 workflow completions ≠ 18 named release PBIs**: account for dependencies, ordering, work types, and competing work.
+13. **Refresh forecasts** whenever scope, policies, quality gates, incidents, capacity, queues, or data hygiene shift.
+14. **Flow gains must never erode DoD, authorization, data safety, or sustainable pace.** Shrinking queues matters only alongside trustworthy Increments and learner outcomes.
+15. Best use of data: **ask sharper questions, clear constraints, test small shifts, and learn** — never point blame or incentivize hidden WIP.
 
-Hãy kết thúc một lần phân tích flow bằng câu hỏi:
+Close every flow review with:
 
-> **“Hạng mục nào đang già hoặc chờ lâu nhất, bằng chứng nào chỉ ra cơ chế gây chờ, chúng ta có thể thử thay đổi nhỏ nào, và dự báo nào còn hợp lệ sau khi nêu rõ các giả định?”**
+> **"Which items sit oldest or longest waiting, what evidence exposes the delay mechanism, which small policy shift can we safely trial, and which forecasts hold once assumptions are stated openly?"**
 
-## Nguồn tham khảo
+## References
 
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — Definition of Workflow, WIP, work item age, cycle time, throughput, SLE và chiến lược quản lý flow.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Sprint Goal, Product Goal, Product Backlog, Sprint Backlog, Increment, Definition of Done và thanh tra–thích nghi.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giao phần mềm hữu dụng, đón nhận thay đổi, cộng tác và nhịp phát triển bền vững.
-- [Kanban University](https://kanban.university/) — Kanban Method, nguyên tắc quản lý công việc và cải tiến hệ thống bằng dữ liệu.
-- Daniel S. Vacanti, *Actionable Agile Metrics for Predictability: An Introduction* (2015), ActionableAgile — flow metrics, CFD, aging work và năng lực dự báo.
-- Daniel S. Vacanti, *When Will It Be Done? Lean-Agile Forecasting to Answer Your Customers’ Most Important Question* (2017), ActionableAgile — suy nghĩ và kỹ thuật dự báo theo dữ liệu throughput/cycle time.
-- John D. C. Little, “A Proof for the Queuing Formula: L = λW”, *Operations Research*, 1961 — quan hệ Little’s Law và điều kiện diễn giải theo hệ thống dòng chờ.
-- [Scrum.org — Evidence-Based Management Guide](https://www.scrum.org/resources/evidence-based-management-guide) — đặt kết quả giá trị, bằng chứng và thử nghiệm cải tiến cạnh số liệu delivery.
-- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — tích hợp thường xuyên và nhận phản hồi kiểm thử sớm.
-- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/) — cách diễn đạt ví dụ nghiệp vụ có thể kiểm chứng khi làm rõ lát giá trị.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — Definition of Workflow, WIP, work item age, cycle time, throughput, SLE, and flow management strategies.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Sprint Goal, Product Goal, Product Backlog, Sprint Backlog, Increment, Definition of Done, and empiricism.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — working software, welcoming change, collaboration, and sustainable pace.
+- [Kanban University](https://kanban.university/) — Kanban Method principles and data-driven evolutionary change.
+- Daniel S. Vacanti, *Actionable Agile Metrics for Predictability: An Introduction* (2015), ActionableAgile — flow metrics, CFDs, aging work, and forecasting foundations.
+- Daniel S. Vacanti, *When Will It Be Done? Lean-Agile Forecasting to Answer Your Customers' Most Important Question* (2017), ActionableAgile — throughput/cycle-time forecasting thinking.
+- John D. C. Little, "A Proof for the Queuing Formula: L = λW", *Operations Research*, 1961 — Little's Law and stationary queuing assumptions.
+- [Scrum.org — Evidence-Based Management Guide](https://www.scrum.org/resources/evidence-based-management-guide) — connecting delivery evidence with user value outcomes and experiments.
+- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — frequent integration and rapid verification feedback.
+- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/) — expressing verifiable behavioral examples for value slices.

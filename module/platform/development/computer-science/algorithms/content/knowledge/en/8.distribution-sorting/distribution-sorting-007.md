@@ -1,32 +1,32 @@
-# Bucket sort và giả thiết về phân bố dữ liệu
+# Bucket Sort and Data Distribution Assumptions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **bucket sort (sắp xếp theo thùng)**: ánh xạ khóa vào các khoảng giá trị, sắp xếp từng thùng và nối kết quả.
-2. Phân biệt **đúng đắn của thuật toán** với **giả thiết phân bố dữ liệu để đạt hiệu năng tốt**.
-3. Thiết kế hàm ánh xạ phần tử vào thùng với biên rõ ràng; xử lý giá trị biên, âm, trùng, mảng rỗng và tính ổn định.
-4. Phân tích số lượng phần tử trong mỗi thùng, chi phí dự kiến khi đầu vào độc lập và phân bố đều, cùng **trường hợp xấu khi dữ liệu lệch mạnh**.
-5. Cài đặt bucket sort trong Java 17+ cho một miền số nguyên đã quy định, kiểm thử và so sánh với counting sort, radix sort và sắp xếp so sánh.
+1. Explain **bucket sort**: mapping keys into value intervals, sorting each bucket, and concatenating the results.
+2. Distinguish **algorithm correctness** from **data distribution assumptions for good performance**.
+3. Design a bucket-mapping function with clear boundaries; handle boundary values, negatives, duplicates, empty arrays, and stability.
+4. Analyze bucket sizes, expected cost when inputs are independent and uniformly distributed, and the **worst case when data is heavily skewed**.
+5. Implement bucket sort in Java 17+ for a specified integer domain, test it, and compare it with counting sort, radix sort, and comparison sorts.
 
-## 1. Bucket sort là gì?
+## 1. What Is Bucket Sort?
 
-Bucket sort là một kỹ thuật thuộc nhóm **sắp xếp phân phối (distribution sorting)**. Thay vì so sánh trực tiếp tất cả phần tử với nhau trong một cấu trúc duy nhất, ta sử dụng **thông tin về miền giá trị** để chia dãy thành nhiều **thùng (bucket)**.
+Bucket sort belongs to the **distribution sorting** family. Instead of directly comparing all elements with one another in a single structure, we use **value-domain information** to partition the sequence into multiple **buckets**.
 
-Quy trình tiêu biểu:
+Typical workflow:
 
-1. **Chọn miền khóa và các khoảng thùng.** Ví dụ miền số nguyên từ 0 đến 99 được chia thành năm khoảng gần bằng nhau.
-2. **Phân phối:** với mỗi phần tử đầu vào, tính chỉ số thùng rồi đưa phần tử vào thùng đó.
-3. **Sắp xếp nội bộ:** sắp từng thùng bằng một thuật toán thích hợp, thường là insertion sort khi mỗi thùng dự kiến chứa ít phần tử.
-4. **Ghép kết quả:** duyệt các thùng theo thứ tự giá trị tăng dần và nối các phần tử đã sắp trong mỗi thùng.
+1. **Choose the key domain and bucket intervals.** For instance, integers from 0 to 99 are divided into five roughly equal intervals.
+2. **Distribute:** for each input element, compute its bucket index and append the element to that bucket.
+3. **Sort internally:** sort each bucket with a suitable algorithm, often insertion sort when buckets are expected to be small.
+4. **Concatenate results:** iterate over the buckets in ascending value order and concatenate the sorted elements from each bucket.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Input: [42, 5, 19, 80, 62, 41, 21, 99, 40, 20]
                          |
-                Phân phối theo khóa
+                Distribute by key
                          |
 Bucket 0 [0,20):     [5, 19]
 Bucket 1 [20,40):    [21, 20]
@@ -34,7 +34,7 @@ Bucket 2 [40,60):    [42, 41, 40]
 Bucket 3 [60,80):    [62]
 Bucket 4 [80,100):   [80, 99]
                          |
-                Sắp xếp từng bucket
+                 Sort each bucket
                          |
 Bucket 0: [5, 19]
 Bucket 1: [20, 21]
@@ -42,40 +42,40 @@ Bucket 2: [40, 41, 42]
 Bucket 3: [62]
 Bucket 4: [80, 99]
                          |
-                     Nối lại
+                    Concatenate
                          v
 [5, 19, 20, 21, 40, 41, 42, 62, 80, 99]
 ```
 
-Hai sự thật cần tách biệt:
+Two facts must be kept separate:
 
-- **Đúng đắn:** nếu tất cả phần tử trong thùng đứng trước không lớn hơn tất cả phần tử trong thùng đứng sau, đồng thời mỗi thùng đã được sắp xếp đúng, thì kết quả nối các thùng có thứ tự toàn cục.
-- **Hiệu năng:** nếu phần tử được phân bố tương đối đều vào nhiều thùng, các bài toán sắp xếp nội bộ trở nên nhỏ. Nếu gần như mọi phần tử rơi vào cùng một thùng, phép phân phối không giúp giảm đáng kể chi phí sắp xếp nội bộ.
+- **Correctness:** if every element in an earlier bucket is no greater than every element in a later bucket, and each bucket is properly sorted, then concatenating the buckets produces a globally sorted sequence.
+- **Performance:** if elements spread fairly evenly across many buckets, the internal sorting subproblems become small. If nearly all elements land in the same bucket, distribution does not meaningfully reduce internal sorting cost.
 
-Vì vậy, tên “bucket sort” không tự bảo đảm thời gian chạy tuyến tính. **Mô hình phân bố dữ liệu, số thùng và thuật toán sắp xếp trong thùng** quyết định hiệu năng.
+Thus, the name “bucket sort” does not by itself guarantee linear runtime. **The data distribution model, bucket count, and in-bucket sorting algorithm** determine performance.
 
-## 2. Mô hình bài toán và hợp đồng đầu vào
+## 2. Problem Model and Input Contract
 
-Trong ví dụ chính, ta xét:
+In our main example, consider:
 
-- Mảng `a` có `n` số nguyên, có thể trùng.
-- Miền hợp lệ: `0 <= a[i] < B`, với `B` là số nguyên dương.
-- Có `k >= 1` thùng đánh chỉ số `0, 1, ..., k-1`.
-- Yêu cầu đầu ra là mảng mới chứa đúng các giá trị ban đầu với đúng số lần xuất hiện, sắp tăng dần không giảm.
-- Mảng gốc giữ nguyên (chương trình Java minh họa dùng mảng kết quả mới).
-- Nếu phần tử không thuộc miền đã công bố thì báo lỗi, **không** âm thầm bỏ qua hoặc ép vào một thùng sai.
+- Array `a` of `n` integers, possibly with duplicates.
+- Valid domain: `0 <= a[i] < B`, where `B` is a positive integer.
+- `k >= 1` buckets indexed `0, 1, ..., k-1`.
+- Output must be a new array containing the exact original values with exact multiplicities, sorted in non-decreasing order.
+- The original array remains unmodified (the Java demo returns a new result array).
+- If an element falls outside the declared domain, throw an error—**never** silently drop it or clamp it into a wrong bucket.
 
-Công thức ánh xạ chỉ số thùng:
+Bucket index mapping formula:
 
 \[
 b(x)=\left\lfloor\frac{kx}{B}\right\rfloor,\qquad 0\le x<B.
 \]
 
-Vì `0 <= x < B` nên `0 <= kx/B < k`, do đó luôn có `0 <= b(x) < k`. Đặc biệt, nếu `x=B-1` thì `b(x)` không vượt `k-1`.
+Since `0 <= x < B`, we have `0 <= kx/B < k`, so `0 <= b(x) < k` always holds. In particular, when `x=B-1`, `b(x)` never exceeds `k-1`.
 
-Ví dụ `B=100`, `k=5`:
+Example `B=100`, `k=5`:
 
-| Chỉ số thùng | Khoảng giá trị của thùng | Một số giá trị |
+| Bucket Index | Value Interval | Sample Values |
 | ---: | --- | --- |
 | 0 | `[0,20)` | 0, 5, 19 |
 | 1 | `[20,40)` | 20, 21, 39 |
@@ -83,64 +83,64 @@ Ví dụ `B=100`, `k=5`:
 | 3 | `[60,80)` | 60, 62, 79 |
 | 4 | `[80,100)` | 80, 99 |
 
-Với `B` không chia hết cho `k`, các khoảng chứa số nguyên có thể lệch nhau một ít về kích thước. Công thức vẫn đúng vì chỉ số thùng tăng **không giảm** khi `x` tăng.
+When `B` is not divisible by `k`, integer intervals can differ slightly in size. The formula remains valid because the bucket index is **non-decreasing** as `x` increases.
 
-**Không được lấy tùy tiện `b(x)=x/k`**, trừ khi `k` đồng thời được định nghĩa là **bề rộng** chứ không phải **số thùng**. Trong bài này, `k` luôn biểu thị **số lượng thùng**, còn `B` là giới hạn trên không bao gồm của miền giá trị.
+**Do not arbitrarily write `b(x)=x/k`**, unless `k` is simultaneously defined as **bucket width** rather than **bucket count**. Throughout this lesson, `k` always denotes the **number of buckets**, and `B` is the exclusive upper bound of the value domain.
 
-### Ánh xạ cho số thực chuẩn hóa
+### Mapping for Normalized Real Numbers
 
-Dạng kinh điển trong sách thuật toán xét các khóa thực `x` nằm trong khoảng nửa mở `[0,1)`:
+The textbook formulation considers real keys `x` in the half-open interval `[0,1)`:
 
 \[
 b(x)=\lfloor kx\rfloor.
 \]
 
-Ví dụ `k=5` thì `x=0.62` rơi vào thùng `3`, vì `floor(5 * 0.62)=3`.
+For `k=5`, `x=0.62` falls into bucket `3` because `floor(5 * 0.62)=3`.
 
-**Giới hạn `1` không thuộc miền `[0,1)`.** Nếu `x=1.0` mà vẫn dùng công thức này, chỉ số thu được là `k` — nằm ngoài mảng thùng `0..k-1`. Phải chọn một hợp đồng rõ ràng: loại giá trị `1`, hoặc dùng miền đóng `[0,1]` và xử lý riêng giá trị tại cận trên. Không âm thầm dùng phép nhân rồi truy cập phần tử vượt giới hạn.
+**The boundary `1` is not in `[0,1)`.** If `x=1.0` and you apply this formula directly, the resulting index is `k`—out of bounds for buckets `0..k-1`. You must pick an explicit contract: reject `1`, or use the closed interval `[0,1]` and handle the upper endpoint explicitly. Never blindly multiply and index out of bounds.
 
-Với miền tổng quát `[min, max)` và `max > min`, công thức lý tưởng cho số thực là:
+For a general interval `[min, max)` with `max > min`, the ideal real-number formula is:
 
 \[
 b(x)=\left\lfloor k\,\frac{x-min}{max-min}\right\rfloor.
 \]
 
-Khi lập trình cần kiểm tra các giới hạn, phép toán tràn, độ chính xác số thực và `NaN`/vô cực. Với số nguyên, nên dùng kiểu rộng khi tính tử số trước phép chia để tránh tràn `int`.
+In code, validate endpoints, overflow, floating-point precision, and `NaN`/infinities. For integers, use a wide type when multiplying the numerator before division to prevent `int` overflow.
 
-## 3. Giả mã thuật toán
+## 3. Algorithm Pseudocode
 
-Giả sử có một hàm `bucketIndex(x)` bảo đảm tính **đơn điệu theo khóa**: nếu `x < y` thì `bucketIndex(x) <= bucketIndex(y)`; quan trọng hơn, nếu hai phần tử ở hai thùng khác nhau thì khóa trong thùng có chỉ số nhỏ hơn phải đứng trước khóa trong thùng có chỉ số lớn hơn.
+Assume a `bucketIndex(x)` function guaranteeing **monotonicity with respect to keys**: if `x < y`, then `bucketIndex(x) <= bucketIndex(y)`; more importantly, for any two elements in different buckets, the key in the lower-indexed bucket must precede the key in the higher-indexed bucket.
 
 ```text
 BUCKET_SORT(a, B, k):
-    yêu cầu:
-        a không null
+    requires:
+        a is non-null
         B > 0, k >= 1
-        mọi phần tử x thỏa 0 <= x < B
+        every element x satisfies 0 <= x < B
 
-    tạo k thùng rỗng buckets[0..k-1]
+    create k empty buckets buckets[0..k-1]
 
-    for mỗi x trong a theo thứ tự đầu vào:
+    for each x in a in input order:
         index <- floor(k * x / B)
-        đưa x vào cuối buckets[index]
+        append x to the end of buckets[index]
 
-    for index từ 0 đến k-1:
-        sắp xếp tăng dần buckets[index]
+    for index from 0 to k-1:
+        sort buckets[index] in ascending order
 
-    tạo result là mảng mới có cùng độ dài a
-    for index từ 0 đến k-1:
-        chép các phần tử của buckets[index] vào cuối result
+    create result as a new array of the same length as a
+    for index from 0 to k-1:
+        copy elements of buckets[index] to the end of result
 
     return result
 ```
 
-Với mô hình thùng là danh sách động, việc **đưa vào cuối thùng** có thể thực hiện trong thời gian khấu hao hằng số mỗi phần tử. Trong phân tích chuẩn, ta coi chi phí phân phối và ghép là `O(n+k)`, với giả định cấp phát/ghi danh sách hợp lý. Nếu chọn cấu trúc thùng khác, phải phân tích lại chi phí thao tác tương ứng.
+With dynamic lists as buckets, **appending to the end of a bucket** takes amortized constant time per element. In standard analysis, distribution and concatenation cost `O(n+k)` assuming reasonable list allocation/writes. If you choose a different bucket data structure, re-analyze its operation costs.
 
-**Thuật toán sắp xếp nội bộ không bắt buộc là insertion sort.** Bạn có thể chọn insertion sort cho thùng nhỏ, một thuật toán `O(m log m)` cho thùng lớn, hoặc một chiến lược thích nghi. Khi thay cách sắp xếp thùng, **kết quả đúng đắn** vẫn theo cùng lập luận, nhưng **độ phức tạp và tính ổn định** phải xét lại.
+**The internal sorting algorithm does not have to be insertion sort.** You can choose insertion sort for small buckets, an `O(m log m)` algorithm for large buckets, or an adaptive strategy. Changing the in-bucket sort preserves **correctness** under the same argument, while **complexity and stability** must be re-evaluated.
 
-## 4. Vết chạy đầy đủ theo năm thùng
+## 4. Complete Five-Bucket Execution Trace
 
-Xét:
+Consider:
 
 ```text
 a = [42, 5, 19, 80, 62, 41, 21, 99, 40, 20]
@@ -148,22 +148,22 @@ B = 100
 k = 5
 ```
 
-Với công thức `b(x) = floor(5*x/100)`:
+With `b(x) = floor(5*x/100)`:
 
-| Phần tử `x` | Chỉ số `b(x)` | Thùng |
+| Element `x` | Index `b(x)` | Bucket |
 | ---: | ---: | --- |
-| 42 | 2 | Thùng 2 |
-| 5 | 0 | Thùng 0 |
-| 19 | 0 | Thùng 0 |
-| 80 | 4 | Thùng 4 |
-| 62 | 3 | Thùng 3 |
-| 41 | 2 | Thùng 2 |
-| 21 | 1 | Thùng 1 |
-| 99 | 4 | Thùng 4 |
-| 40 | 2 | Thùng 2 |
-| 20 | 1 | Thùng 1 |
+| 42 | 2 | Bucket 2 |
+| 5 | 0 | Bucket 0 |
+| 19 | 0 | Bucket 0 |
+| 80 | 4 | Bucket 4 |
+| 62 | 3 | Bucket 3 |
+| 41 | 2 | Bucket 2 |
+| 21 | 1 | Bucket 1 |
+| 99 | 4 | Bucket 4 |
+| 40 | 2 | Bucket 2 |
+| 20 | 1 | Bucket 1 |
 
-Kết thúc pha phân phối:
+End of distribution phase:
 
 ```text
 bucket[0] = [5, 19]
@@ -173,7 +173,7 @@ bucket[3] = [62]
 bucket[4] = [80, 99]
 ```
 
-Pha sắp xếp nội bộ bằng insertion sort:
+Internal sorting phase via insertion sort:
 
 ```text
 bucket[0] = [5, 19]
@@ -183,114 +183,114 @@ bucket[3] = [62]
 bucket[4] = [80, 99]
 ```
 
-Ghép lần lượt từ thùng 0 đến thùng 4:
+Concatenate sequentially from bucket 0 to bucket 4:
 
 ```text
 result = [5, 19, 20, 21, 40, 41, 42, 62, 80, 99]
 ```
 
-Không cần so sánh trực tiếp phần tử 19 ở thùng 0 với 20 ở thùng 1, vì **ranh giới thùng đã bảo đảm** mọi khóa thùng 0 nhỏ hơn mọi khóa thùng 1. Đó là lợi ích của việc sử dụng thông tin miền giá trị: các thao tác so sánh nội bộ chỉ diễn ra giữa những phần tử rơi vào cùng thùng.
+We never need to compare `19` in bucket 0 with `20` in bucket 1 directly, because **bucket boundaries guarantee** every key in bucket 0 is smaller than every key in bucket 1. That is the benefit of using range information: internal comparisons happen only among elements landing in the same bucket.
 
-## 5. Chứng minh tính đúng
+## 5. Proof of Correctness
 
-Cần chứng minh **cả thứ tự** lẫn **bảo toàn đa tập phần tử**.
+We must prove **both sorted order** and **multiset preservation**.
 
-### 5.1. Không mất, thêm hoặc thay đổi phần tử
+### 5.1. No Elements Lost, Added, or Altered
 
-Mỗi phần tử đầu vào được duyệt một lần và đưa vào **đúng một thùng**. Điều kiện `0<=b(x)<k` bảo đảm phần tử có thùng hợp lệ. Sắp xếp nội bộ chỉ thay đổi vị trí, không thay đổi số lần xuất hiện của mỗi giá trị. Giai đoạn ghép chép tất cả phần tử của từng thùng đúng một lần. Vì vậy dãy đầu ra là **một hoán vị (theo đa tập)** của dãy đầu vào.
+Each input element is visited once and placed into **exactly one bucket**. The condition `0<=b(x)<k` ensures a valid bucket index. Internal sorting only permutes positions without changing element multiplicities. Concatenation copies every element of every bucket once. Hence the output sequence is **a permutation (as a multiset)** of the input sequence.
 
-### 5.2. Thứ tự trong từng thùng
+### 5.2. Ordering Within Each Bucket
 
-Giả sử thuật toán nội bộ sắp thùng `j` theo cùng quan hệ tăng dần của khóa. Khi hoàn tất pha này, mọi cặp phần tử liên tiếp bên trong thùng `j` đều không giảm. Điều này phải được bảo đảm bởi thuật toán nội bộ, không tự suy ra từ phép phân phối.
+Suppose the internal sorting algorithm sorts bucket `j` under the same ascending key relation. Upon completing this phase, every adjacent pair inside bucket `j` is non-decreasing. This must be guaranteed by the internal sorting algorithm; it does not follow from distribution alone.
 
-### 5.3. Thứ tự giữa các thùng
+### 5.3. Ordering Across Buckets
 
-Với công thức `b(x)=floor(kx/B)`, nếu `b(x)<b(y)` thì phải có `x<y`. Thật vậy, giả sử ngược lại `x>=y`; do phép nhân với `k/B>0` và hàm floor không giảm, sẽ có `b(x)>=b(y)`, mâu thuẫn.
+With `b(x)=floor(kx/B)`, if `b(x)<b(y)` then `x<y` must hold. Indeed, suppose to the contrary `x>=y`; multiplying by `k/B>0` and applying the non-decreasing floor function yields `b(x)>=b(y)`, a contradiction.
 
-Bởi vậy mọi phần tử của thùng có chỉ số nhỏ hơn đều **nhỏ hơn** mọi phần tử của thùng có chỉ số lớn hơn. Sau khi các thùng được sắp riêng, nối chúng theo thứ tự chỉ số tăng dần cho dãy tăng dần toàn cục.
+Thus every element in a lower-indexed bucket is **strictly smaller** than every element in a higher-indexed bucket. Once each bucket is sorted individually, concatenating them in ascending bucket index order produces a globally non-decreasing sequence.
 
-Kết hợp với tính bảo toàn, ta có đáp án đúng cho mọi đầu vào hợp lệ, **không cần giả định dữ liệu ngẫu nhiên hoặc phân bố đều**.
+Combined with multiset preservation, the output is correct for every valid input, **without assuming random or uniformly distributed data**.
 
-### 5.4. Tính dừng
+### 5.4. Termination
 
-Giai đoạn phân phối duyệt hữu hạn `n` phần tử; có `k` thùng, mỗi thùng chứa hữu hạn phần tử; insertion sort nội bộ có các vòng lặp chỉ số tiến hoặc giảm có giới hạn; giai đoạn ghép chép hữu hạn `n` phần tử. Vì vậy chương trình dừng.
+The distribution phase loops over finitely many (`n`) elements; there are `k` buckets, each holding finitely many elements; internal insertion sort uses bounded forward/backward index loops; concatenation copies `n` elements. Thus the program terminates.
 
-**Kết luận quan trọng:** giả thiết phân bố đều giúp chứng minh **hiệu năng kỳ vọng**, không phải điều kiện cần để bảo đảm **tính đúng** của bucket sort.
+**Key conclusion:** the uniform distribution assumption helps prove **expected performance**, not the **correctness** of bucket sort.
 
-## 6. Chi phí theo số phần tử trong từng thùng
+## 6. Cost in Terms of Bucket Sizes
 
-Gọi:
+Let:
 
-- `n`: số phần tử đầu vào.
-- `k`: số thùng.
-- `b_j`: số phần tử rơi vào thùng thứ `j`, với `0<=j<k`.
-- Luôn có `b_0+b_1+...+b_{k-1}=n`.
+- `n`: number of input elements.
+- `k`: number of buckets.
+- `b_j`: number of elements falling into bucket `j`, for `0<=j<k`.
+- Always `b_0+b_1+...+b_{k-1}=n`.
 
-Giả sử sắp mỗi thùng bằng insertion sort, có chặn trên `O(b_j^2)` trên thùng chứa `b_j` phần tử. Pha khởi tạo thùng tốn `O(k)`, phân phối tốn `O(n)` và ghép tốn `O(n)`.
+Assuming each bucket is sorted with insertion sort, with an `O(b_j^2)` upper bound on a bucket of `b_j` elements: initializing buckets costs `O(k)`, distribution costs `O(n)`, and concatenation costs `O(n)`.
 
-Do đó:
+Hence:
 
 \[
 T(n,k)=O\left(n+k+\sum_{j=0}^{k-1} b_j^2\right).
 \]
 
-Đây là **một chặn theo lượng phần tử thực tế trong từng thùng**. Nó giải thích rõ tại sao phải quan tâm đến phân bố:
+This is a **bound in terms of actual bucket counts**. It explains why distribution matters:
 
-- Nếu nhiều thùng đều nhỏ, tổng các bình phương `b_j^2` nhỏ.
-- Nếu một thùng chứa gần như toàn bộ `n` phần tử, `b_j^2` có thể tới `n^2`.
-- Nếu chọn quá nhiều thùng, phần `O(k)` để khởi tạo và duyệt thùng cũng tốn đáng kể.
+- If buckets are all small, the sum of squares `b_j^2` is small.
+- If one bucket receives almost all `n` elements, `b_j^2` can reach `n^2`.
+- If too many buckets are chosen, the `O(k)` cost to initialize and scan buckets becomes significant.
 
-### Phân bố cân bằng
+### Balanced Distribution
 
-Giả sử `n` phần tử được chia gần đều vào `k` thùng, mỗi thùng có xấp xỉ `n/k` phần tử. Khi ấy:
+Suppose `n` elements split nearly evenly across `k` buckets, each having roughly `n/k` elements. Then:
 
 \[
 \sum b_j^2 \approx k\left(\frac nk\right)^2=\frac{n^2}{k}.
 \]
 
-Chặn chi phí tương ứng:
+Corresponding cost bound:
 
 \[
 O\left(n+k+\frac{n^2}{k}\right).
 \]
 
-Nếu `k` cùng bậc với `n` và mỗi thùng chứa số phần tử bị chặn bởi một hằng số, thời gian là `O(n)`. Nhưng **không có chuyện một dãy bất kỳ tự động tạo ra cân bằng** chỉ vì ta chọn `k=n`: mọi phần tử vẫn có thể rơi vào một thùng.
+If `k` is on the order of `n` and every bucket holds a constant-bounded number of elements, runtime is `O(n)`. Yet **an arbitrary sequence does not automatically balance** just because we choose `k=n`: all elements can still land in one bucket.
 
-### Trường hợp xấu với insertion sort
+### Worst Case with Insertion Sort
 
-Nếu gần như tất cả phần tử rơi vào một thùng và thứ tự bên trong thùng là đảo ngược với các khóa phân biệt, insertion sort trên thùng đó có thể phải thực hiện `Theta(n^2)` phép so sánh/dịch chuyển.
+If nearly all elements fall into one bucket and arrive in reverse order with distinct keys, insertion sort on that bucket can perform `Theta(n^2)` comparisons and shifts.
 
-Ví dụ với `B=100`, `k=5`:
+Example with `B=100`, `k=5`:
 
 ```text
 Input = [19, 18, 17, 16, 15]
-Mọi giá trị đều thuộc bucket[0], vì đều ở [0,20).
-Bucket[0] trước sắp = [19,18,17,16,15].
+All values belong to bucket[0], since all lie in [0,20).
+Bucket[0] before sorting = [19,18,17,16,15].
 ```
 
-Thuật toán thực chất phải insertion sort một nhóm năm phần tử đảo ngược. Ví dụ mở rộng cho kích thước tùy ý: lấy `B=n^2`, `k=n` và dãy đầu vào `[n-1,n-2,...,0]` với `n>=2`; tất cả vẫn rơi vào thùng 0, vì `floor(nx/n^2)=floor(x/n)=0` khi `0<=x<n`. Khi đó chi phí sắp thùng 0 bằng insertion sort là `Theta(n^2)`, **dù số thùng bằng số phần tử**.
+The algorithm essentially runs insertion sort on five reversed elements. Scaling to arbitrary size: pick `B=n^2`, `k=n`, and input `[n-1,n-2,...,0]` for `n>=2`; all elements still fall into bucket 0 because `floor(nx/n^2)=floor(x/n)=0` for `0<=x<n`. Sorting bucket 0 with insertion sort then takes `Theta(n^2)`, **even though bucket count equals element count**.
 
-Vì vậy với insertion sort nội bộ, trường hợp xấu tổng quát có chặn **`O(n^2+k)`**, và có những họ đầu vào đạt phần bậc hai đó. Không được phát biểu “bucket sort luôn `O(n)`” mà không nêu mô hình phân bố và lựa chọn số thùng.
+Therefore, with internal insertion sort, the general worst case has bound **`O(n^2+k)`**, and there exist input families achieving that quadratic term. Never state “bucket sort is always `O(n)`” without specifying the distribution model and bucket-count choice.
 
-### Bộ nhớ phụ
+### Auxiliary Space
 
-Nếu dùng `k` danh sách thùng và lưu lại toàn bộ `n` phần tử trong các danh sách, cần `O(n+k)` chỗ lưu cho thùng và phần tử. Chương trình bên dưới còn tạo mảng kết quả độ dài `n`; tổng vẫn là `O(n+k)` bộ nhớ phụ, không phải `O(1)`.
+Using `k` bucket lists storing all `n` elements requires `O(n+k)` space for buckets and elements. The program below also allocates an output array of length `n`; total auxiliary space remains `O(n+k)`, not `O(1)`.
 
-Chi phí cấp phát của một cấu trúc danh sách cụ thể, boxing `int` thành `Integer` trong Java và overhead đối tượng có thể lớn hơn nhiều so với số đếm phần tử đơn giản, nhưng không làm thay đổi biểu thức bậc `O(n+k)` theo mô hình chuẩn.
+The allocation overhead of a particular list structure, boxing `int` into `Integer` in Java, and object headers can be substantially larger than simple element counts, though they do not change the asymptotic `O(n+k)` order in the standard model.
 
-## 7. Giả thiết nào giúp thời gian kỳ vọng tuyến tính?
+## 7. Which Assumptions Yield Linear Expected Time?
 
-Một phân tích kinh điển giả sử:
+A classic analysis assumes:
 
-1. Mỗi khóa `X_i` được lấy **độc lập** với các khóa khác.
-2. Mỗi `X_i` có phân bố **đều** trên khoảng `[0,1)`.
-3. Dùng `k` khoảng con có độ rộng bằng nhau; mỗi khóa có xác suất `1/k` đi vào một thùng.
-4. Sắp từng thùng bằng insertion sort.
-5. Chi phí phân phối và chèn vào cuối một danh sách thùng được tính như ở mục 6.
+1. Each key `X_i` is drawn **independently** of the other keys.
+2. Each `X_i` is **uniformly** distributed on `[0,1)`.
+3. `k` equal-width subintervals are used; each key has probability `1/k` of entering any given bucket.
+4. Each bucket is sorted using insertion sort.
+5. Distribution and appending to a bucket list are accounted for as in Section 6.
 
-Khi đó số phần tử `b_j` của từng thùng có phân bố nhị thức `Binomial(n,1/k)`. Mặc dù các `b_j` không độc lập với nhau vì tổng luôn bằng `n`, ta **không cần chúng độc lập** để tính kỳ vọng tổng bình phương.
+Then each bucket size `b_j` follows a binomial distribution `Binomial(n,1/k)`. Although the `b_j` values are not mutually independent because their sum is always `n`, we **do not need them to be independent** to compute the expectation of the sum of squares.
 
-Với `b_j = sum_i I(X_i rơi vào thùng j)` và các chỉ báo của **những phần tử khác nhau** độc lập:
+Writing `b_j = sum_i I(X_i falls in bucket j)` and using independence across **distinct elements**:
 
 \[
 \mathbb E[b_j^2]
@@ -298,21 +298,21 @@ Với `b_j = sum_i I(X_i rơi vào thùng j)` và các chỉ báo của **nhữn
  =\frac nk+\frac{n(n-1)}{k^2}.
 \]
 
-Cộng theo `k` thùng:
+Summing over `k` buckets:
 
 \[
 \mathbb E\left[\sum_{j=0}^{k-1} b_j^2\right]
  =n+\frac{n(n-1)}{k}.
 \]
 
-Do đó:
+Hence:
 
 \[
 \mathbb E[T(n,k)]
 =O\left(n+k+\frac{n^2}{k}\right).
 \]
 
-Nếu chọn `k=n` với `n>=1`:
+Choosing `k=n` for `n>=1`:
 
 \[
 \mathbb E\left[\sum b_j^2\right]=2n-1,
@@ -320,54 +320,54 @@ Nếu chọn `k=n` với `n>=1`:
 \mathbb E[T(n,n)]=O(n).
 \]
 
-Đó là cơ sở của câu “bucket sort có thể đạt **thời gian kỳ vọng tuyến tính**”.
+That is the basis for saying “bucket sort can achieve **linear expected time**”.
 
-**Không được đánh tráo giả thiết:** nếu mỗi phần tử có phân bố đều nhưng chúng **phụ thuộc hoàn toàn**, chẳng hạn mọi phần tử có cùng một giá trị ngẫu nhiên `U`, thì các thùng không nhận các mẫu độc lập. Tất cả phần tử có thể rơi vào cùng một thùng. Phép tính xác suất `1/k^2` cho hai phần tử cùng vào một thùng không còn hợp lệ. Do đó “đều” mà không nói rõ tính độc lập là chưa đủ cho chứng minh trên.
+**Do not swap assumptions:** if each element is uniformly distributed individually yet they are **completely dependent**—for instance every element equals the same random draw `U`—then buckets do not receive independent samples. All elements can land in the same bucket. The `1/k^2` probability for two elements sharing a bucket no longer holds. Hence “uniform” without specifying independence is insufficient for this proof.
 
-Một thận trọng khác: `E[T]=O(n)` là một phát biểu về **kỳ vọng trên mô hình dữ liệu**, không bảo đảm mỗi lần chạy đều nhanh; một mẫu hiếm hoặc đầu vào đối kháng vẫn có thể gây lệch lớn.
+Another caution: `E[T]=O(n)` is a statement about **expectation over the data model**, not a guarantee that every single run is fast; a rare sample or adversarial input can still cause severe skew.
 
-### Nếu k cố định khi n tăng?
+### What If k Is Fixed While n Grows?
 
-Giả sử chọn đúng năm thùng bất kể số lượng phần tử và các phần tử thực sự được phân phối đều. Khi đó chi phí sắp xếp nội bộ theo chặn bình phương có:
+Suppose we pick exactly five buckets regardless of input size and elements are genuinely uniformly distributed. Then the quadratic bound on internal sorting yields:
 
 \[
 O\left(n+5+\frac{n^2}{5}\right)=O(n^2).
 \]
 
-Vì vậy không nên ghi “dữ liệu đều ⇒ `O(n)`” mà bỏ mất điều kiện **số thùng phải tăng phù hợp với `n`** (khi vẫn sử dụng insertion sort). Ví dụ Java dưới đây dùng năm thùng để **quan sát thuật toán trên mảng ngắn**, không nhằm khẳng định năm thùng luôn tối ưu cho mọi kích thước.
+So never write “uniform data ⇒ `O(n)`” while omitting the condition that **bucket count must scale appropriately with `n`** (when still using insertion sort). The Java example below uses five buckets to **demonstrate the algorithm on a short array**, not to claim five buckets are optimal for all sizes.
 
-## 8. Phân bố không đều: vì sao bucket sort có thể kém?
+## 8. Non-Uniform Distributions: Why Can Bucket Sort Perform Poorly?
 
-Dữ liệu trong thực tế hiếm khi có phân bố đều hoàn hảo:
+Real-world data is rarely perfectly uniform:
 
-- Điểm thi có thể tập trung quanh vùng trung bình.
-- Thời gian phản hồi thường lệch phải, có nhiều giá trị nhỏ và ít ngoại lệ lớn.
-- Giá hàng hóa, giao dịch hoặc chiều cao có thể tập trung theo cụm.
-- Rất nhiều bản ghi có cùng một khóa, chẳng hạn cùng trạng thái hoặc cùng mã.
-- Một tác nhân đối kháng có thể cố ý tạo đầu vào làm quá tải một thùng.
+- Exam scores often cluster around the mean.
+- Response latencies are typically right-skewed, with many small values and a few large outliers.
+- Product prices, transactions, or heights may cluster in bands.
+- Many records share the same key, such as the same status or code.
+- An adversary may deliberately craft inputs that overload one bucket.
 
-Nếu dùng **những khoảng có độ rộng bằng nhau** mà dữ liệu tập trung ở một vùng hẹp, tải giữa các thùng trở nên mất cân bằng. Một thùng lớn có thể chi phối toàn bộ chi phí.
+Using **equal-width intervals** when data clusters in a narrow region makes bucket loads unbalanced. One large bucket can dominate total cost.
 
-**Phân biệt hai tình huống:**
+**Distinguish two scenarios:**
 
-1. **Nhiều khóa phân biệt tập trung một thùng, theo thứ tự nghịch:** insertion sort trên thùng dễ chạm trường hợp xấu bậc hai.
-2. **Rất nhiều khóa bằng hệt nhau:** chúng cũng tập trung một thùng, nhưng insertion sort với điều kiện dịch `previous > key` thường không phải dịch nhiều khi các khóa hoàn toàn bằng nhau. Vì vậy “mọi phần tử bằng nhau” **không tự chứng minh** một lượt chạy có chi phí `Theta(n^2)`; chặn tổng quát theo `b_j^2` có thể không chặt đối với đầu vào ấy.
+1. **Many distinct keys clustered in one bucket in reverse order:** insertion sort on that bucket easily hits quadratic worst-case work.
+2. **Many identical keys:** they also cluster in one bucket, yet insertion sort with shift condition `previous > key` performs minimal shifts when keys are all equal. Thus “all elements equal” **does not by itself prove** a run takes `Theta(n^2)`; the general `b_j^2` upper bound can be loose on that input.
 
-Về hiệu năng, vấn đề là **khối lượng và thứ tự dữ liệu trong từng thùng**, không chỉ số thùng khác rỗng. Khi mô phỏng/benchmark, cần xem cả độ lớn thùng và số so sánh/dịch chuyển.
+What matters for performance is **the volume and internal order of data inside each bucket**, not merely how many buckets are non-empty. When profiling or benchmarking, inspect max bucket size and comparison/shift counts.
 
-### Biện pháp khi không biết hoặc không có phân bố đều
+### Mitigations When Distribution Is Unknown or Non-Uniform
 
-- **Khảo sát trước:** lấy mẫu dữ liệu và ước lượng phân bố, tỷ lệ trùng, min/max, điểm bất thường; cân nhắc chi phí lấy mẫu.
-- **Chia thùng theo quantile (phân vị):** nếu biết phân bố đáng tin, có thể chọn ranh giới sao cho xác suất mỗi thùng gần bằng nhau. Điều này khác với chia đều **giá trị**. Cần bảo đảm ánh xạ thùng vẫn đơn điệu và quản lý các khóa trùng ngay ranh giới.
-- **Chọn bộ sắp xếp thùng thích nghi:** nếu thùng lớn, dùng thuật toán có chặn tốt hơn insertion sort thay vì để một thùng trở thành nút thắt.
-- **Giới hạn số thùng:** số thùng quá nhiều làm tăng cấp phát và quét, thậm chí phần lớn thùng rỗng.
-- **Đổi thuật toán:** nếu không có giả thiết phân bố và cần bảo đảm worst-case `O(n log n)`, cân nhắc một thuật toán sắp xếp so sánh phù hợp; nếu miền khóa nguyên nhỏ, cân nhắc counting sort; nếu khóa có cấu trúc chữ số/byte, cân nhắc radix sort.
+- **Inspect beforehand:** sample the data to estimate distribution, duplicate rate, min/max, and outliers; account for sampling cost.
+- **Quantile bucketing:** if a reliable distribution is known, pick boundaries so each bucket has roughly equal probability. This differs from equal **value** spacing. Ensure the bucket mapping stays monotonic and handle boundary duplicates properly.
+- **Adaptive per-bucket sorting:** if a bucket grows large, switch to an algorithm with better worst-case bounds than insertion sort instead of letting one bucket become a bottleneck.
+- **Cap bucket count:** too many buckets increase allocation and scanning overhead, leaving most buckets empty.
+- **Switch algorithms:** if no distribution assumption holds and `O(n log n)` worst-case guarantees are needed, pick a suitable comparison sort; if the integer domain is small, consider counting sort; if keys have digit/byte structure, consider radix sort.
 
-Các biện pháp này có chi phí và yêu cầu riêng. Đặc biệt, ước lượng phân vị không tự giải quyết được chuyện **rất nhiều khóa trùng**: không thể vừa chia một giá trị khóa duy nhất vào nhiều khoảng giá trị khác nhau vừa mặc định bảo toàn tính ổn định bằng cách nối thùng, trừ khi có thêm quy tắc phân phối và xử lý hòa chính xác.
+These mitigations carry their own costs and preconditions. In particular, quantile estimation does not automatically solve **heavy duplicate keys**: you cannot split a single key value across multiple value intervals and still expect concatenation alone to preserve stability without explicit tie-handling and distribution rules.
 
-## 9. Chương trình Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Program
 
-Ví dụ lưu dưới tên **`BucketSortDemo.java`**. Chương trình dùng mảng `int[]` với miền `[0, upperExclusive)`, ánh xạ theo công thức ở mục 2, dùng `ArrayList<Integer>` cho từng thùng và **insertion sort ổn định** trong thùng. Mảng đầu vào không bị thay đổi.
+Save the example as **`BucketSortDemo.java`**. It operates on `int[]` in the domain `[0, upperExclusive)`, maps using the formula in Section 2, uses `ArrayList<Integer>` per bucket, and performs **stable insertion sort** inside each bucket. The input array is unmodified.
 
 ```java
 import java.util.ArrayList;
@@ -451,14 +451,14 @@ public class BucketSortDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 17 trở lên từ thư mục chứa tệp:
+Compile and run with JDK 17 or later from the file's directory:
 
 ```bash
 javac BucketSortDemo.java
 java BucketSortDemo
 ```
 
-Đầu ra chuẩn:
+Stdout:
 
 ```text
 Original: [42, 5, 19, 80, 62, 41, 21, 99, 40, 20]
@@ -467,142 +467,142 @@ Duplicates: [0, 0, 0, 50, 50, 99]
 Empty: []
 ```
 
-### Vì sao code đúng theo hợp đồng?
+### Why Does the Code Satisfy the Contract?
 
-- `bucketCount` phải dương nên có ít nhất một thùng.
-- `upperExclusive` dương và mọi giá trị phải trong `[0, upperExclusive)`, nên ánh xạ không sinh chỉ số âm hoặc vượt giới hạn.
-- Biểu thức `((long)value * bucketCount)` nâng tích sang `long` **trước** khi nhân, tránh lỗi tràn `int` khi cả hai số lớn. Vì `value<upperExclusive` và `bucketCount>0`, kết quả phép chia nằm trong `[0,bucketCount)`. Với hai toán hạng là `int` không âm, tích tối đa vẫn nằm trong miền `long`.
-- Mỗi phần tử được thêm **đúng một lần** vào danh sách của thùng tương ứng.
-- `insertionSort` dùng phép so sánh `>`, chỉ dịch phần tử có khóa lớn hơn; phần tử bằng khóa không bị cố ý dịch qua nhau trong một thùng.
-- `result` có độ dài bằng input và được lấp đầy bằng toàn bộ phần tử của từng thùng theo chỉ số tăng dần.
-- Mảng `input` không bị sửa: ta chỉ đọc giá trị của nó khi phân phối.
-- Mảng rỗng hợp lệ, tạo các thùng rỗng, rồi trả `[]`.
-- `0` đi vào thùng đầu; `upperExclusive - 1` đi vào một thùng hợp lệ cuối miền. Giá trị bằng `upperExclusive` bị từ chối.
+- `bucketCount` must be positive, ensuring at least one bucket.
+- `upperExclusive` is positive and every value lies in `[0, upperExclusive)`, so mapping never yields a negative or out-of-bounds index.
+- `((long)value * bucketCount)` widens the product to `long` **before** multiplication, preventing `int` overflow when both operands are large. Because `value<upperExclusive` and `bucketCount>0`, the quotient lies in `[0,bucketCount)`. With two non-negative `int` operands, the maximum product fits comfortably in `long`.
+- Every element is added **exactly once** to its corresponding bucket's list.
+- `insertionSort` uses `>`, shifting only strictly larger keys; equal keys are never shifted past one another inside a bucket.
+- `result` has the same length as `input` and is filled with all elements from each bucket in ascending bucket index order.
+- `input` is untouched: we only read its values during distribution.
+- An empty array is valid, creating empty buckets and returning `[]`.
+- `0` enters the first bucket; `upperExclusive - 1` enters a valid bucket at the upper end of the domain. Values equal to `upperExclusive` are rejected.
 
-**Giới hạn của minh họa:** tạo `bucketCount` đối tượng thùng có thể tốn đáng kể bộ nhớ khi số thùng cực lớn. Không được suy rằng phương thức này tự động là phương án tối ưu về bộ nhớ hoặc chạy được với mọi `bucketCount` do người dùng nhập; một ứng dụng thật cần giới hạn tài nguyên.
+**Limitation of the demo:** creating `bucketCount` bucket objects can consume substantial memory when `bucketCount` is huge. Do not assume this method is automatically memory-optimal or viable for arbitrary user-supplied `bucketCount`; production code needs resource limits.
 
-### Tại sao dùng insertion sort cho từng thùng?
+### Why Use Insertion Sort for Each Bucket?
 
-Với mỗi thùng nhỏ, insertion sort đơn giản, chi phí cấu hình thấp, có thể sắp nhanh khi số phần tử ít hoặc gần có thứ tự. Nhưng nếu thùng lớn, chi phí tệ nhất bậc hai có thể trở thành vấn đề. Đổi sang một phương pháp sắp xếp có giới hạn tốt hơn trong từng thùng làm thay đổi phân tích ở mục 6–7; không được lấy công thức kỳ vọng của **insertion sort** áp lên mọi cách sắp thùng.
+For small buckets, insertion sort is simple, has low setup overhead, and runs fast when element counts are tiny or nearly sorted. However, if a bucket grows large, its quadratic worst case becomes a problem. Switching to an internal sort with tighter bounds changes the analysis in Sections 6–7; never apply the **insertion sort** expectation formula to every possible in-bucket sorter.
 
-## 10. Bucket sort có ổn định không?
+## 10. Is Bucket Sort Stable?
 
-**Có thể ổn định, nhưng không mặc định.** Một thuật toán sắp xếp ổn định phải giữ nguyên thứ tự tương đối của các **bản ghi khác nhau có cùng khóa so sánh**.
+**It can be stable, though not by default.** A stable sorting algorithm must preserve the relative order of **distinct records sharing the same comparison key**.
 
-Bucket sort ổn định nếu đồng thời thỏa:
+Bucket sort is stable if all of the following hold simultaneously:
 
-1. Mọi bản ghi có khóa bằng nhau được ánh xạ vào **cùng một thùng** (ví dụ chỉ số thùng là một hàm xác định của khóa).
-2. Bản ghi được đưa vào thùng theo đúng **thứ tự duyệt đầu vào**.
-3. Thuật toán sắp **bên trong thùng là ổn định**.
-4. Ghép thùng từ chỉ số thấp đến cao mà không đổi thứ tự nội bộ đã có.
+1. All records with equal keys map to the **exact same bucket** (for example, bucket index is a deterministic function of the key).
+2. Records are appended to buckets in **input traversal order**.
+3. The sorting algorithm **inside each bucket is stable**.
+4. Buckets are concatenated from lowest index to highest without altering their internal ordering.
 
-Ví dụ có hai bản ghi `(A,score=42)` và `(B,score=42)`, A xuất hiện trước B. Cả hai vào cùng thùng theo score. Nếu thùng lưu theo thứ tự đến và sắp nội bộ ổn định, A vẫn đứng trước B.
+For instance, given `(A,score=42)` and `(B,score=42)` with `A` before `B`, both enter the same bucket by score. If the bucket stores them in arrival order and uses a stable internal sort, `A` stays before `B`.
 
-Ngược lại, nếu dùng thuật toán nội bộ không ổn định, hoặc phân phối các bản ghi đồng khóa vào thùng khác nhau theo cách thiếu quy tắc, toàn bộ bucket sort có thể mất tính ổn định. Với chương trình `int[]` trong mục 9, hai giá trị 42 là không phân biệt được về danh tính; muốn **kiểm tra ổn định**, cần test trên bản ghi mang `id` cùng khóa số.
+Conversely, using an unstable internal sort or scattering equal-key records into different buckets without an ordering rule causes bucket sort to lose stability. In Section 9's `int[]` program, two `42` values are indistinguishable by identity; to **test stability**, test on records carrying both an `id` and a numeric key.
 
-**Ổn định không liên quan trực tiếp đến phân bố đều**: một phương án có thể ổn định trên dữ liệu lệch và vẫn chậm; một phương án được phân bố đều có thể nhanh nhưng không ổn định.
+**Stability is orthogonal to uniform distribution**: a design can be stable on skewed data and still be slow; a design on uniform data can be fast yet unstable.
 
-## 11. So sánh với counting sort, radix sort và comparison sort
+## 11. Comparison with Counting Sort, Radix Sort, and Comparison Sort
 
-| Thuật toán | Điều kiện / cách làm | Hiệu năng và điểm cần chú ý |
+| Algorithm | Condition / Mechanism | Performance and Caveats |
 | --- | --- | --- |
-| **Bucket sort** | Phân phối khóa vào các thùng theo khoảng, sắp nội bộ rồi nối | Có thể kỳ vọng `O(n)` với giả thiết phân bố và `k≈n`; worst-case phụ thuộc cách sắp nội bộ; bộ nhớ `O(n+k)` trong minh họa |
-| **Counting sort** | Đếm số lần xuất hiện của từng khóa nguyên trong một miền rời rạc đủ nhỏ, rồi tạo đầu ra | Thời gian `O(n+R)` và bộ nhớ `O(n+R)` với phiên bản ổn định dùng mảng đầu ra; `R` là số giá trị trong miền |
-| **Radix sort** | Xử lý từng chữ số/byte theo từng lượt bằng phân phối ổn định | Chi phí phụ thuộc số lượt chữ số và cơ số; yêu cầu biểu diễn khóa/chiến lược xử lý dấu và độ ổn định của các lượt |
-| **Merge sort** | Chia, sắp và trộn theo so sánh | `O(n log n)` worst-case với thiết kế chuẩn; có thể ổn định; không đòi dữ liệu phân bố đều |
+| **Bucket sort** | Distribute keys into interval buckets, sort internally, concatenate | Can achieve expected `O(n)` under distribution assumptions and `k≈n`; worst case depends on internal sort; `O(n+k)` memory in demo |
+| **Counting sort** | Count occurrences of each integer key in a sufficiently small discrete domain, then construct output | `O(n+R)` time and `O(n+R)` space for stable output-array version; `R` is domain size |
+| **Radix sort** | Process digits/bytes pass by pass using stable distribution | Cost depends on digit pass count and base; requires key representation/sign strategy and pass stability |
+| **Merge sort** | Divide, sort, and merge by comparisons | `O(n log n)` worst-case in standard design; can be stable; does not require uniform distribution |
 
-Một hiểu nhầm phổ biến: “Bucket sort là non-comparison sort nên đương nhiên vượt giới hạn `Omega(n log n)`.” Thực tế **bucket sort thường vẫn so sánh phần tử trong mỗi thùng**. Tính hiệu quả đến từ **thông tin miền và giả thiết phân bố**, không phải một phép màu loại bỏ mọi phép so sánh đối với đầu vào tùy ý.
+A common misconception: “Bucket sort is a non-comparison sort so it automatically beats the `Omega(n log n)` bound.” In fact, **bucket sort typically still compares elements inside each bucket**. Its efficiency stems from **domain information and distribution assumptions**, not a magical mechanism eliminating comparisons for arbitrary inputs.
 
-Nếu miền khóa chỉ gồm vài giá trị nguyên, counting sort có thể hợp lý hơn. Nếu các khóa là chuỗi số dài hoặc có cấu trúc chữ số, radix sort có thể phù hợp khi thiết kế lượt phân phối chính xác. Nếu không có giới hạn miền và không có giả thiết xác suất, một thuật toán so sánh có worst-case `O(n log n)` thường cho bảo đảm dễ dự đoán hơn.
+If the key domain has only a few integer values, counting sort is often better. If keys are long numbers or have digit structure, radix sort fits well when distribution passes are designed properly. Without domain bounds or probabilistic guarantees, a comparison sort with worst-case `O(n log n)` usually offers more predictable guarantees.
 
-## 12. Cách chọn số thùng và ranh giới trong thực tế
+## 12. Choosing Bucket Count and Boundaries in Practice
 
-Giả sử dữ liệu có `n` phần tử và miền `[min,max)`. Trước khi chọn `k`:
+Suppose data has `n` elements in domain `[min,max)`. Before choosing `k`:
 
-1. **Xác định miền hợp lệ thật sự.** Có giá trị âm, giá trị ở cận trên, `NaN`, phần tử `null` hoặc khóa không số hay không?
-2. **Ước lượng phân bố.** Nếu tập trung lệch hoặc có cụm, chia đều miền giá trị có thể không cân bằng.
-3. **Chọn số thùng theo kích thước dữ liệu và overhead.** Mục tiêu `k≈n` có ý nghĩa trong mô hình phân bố đều khi dùng insertion sort nội bộ, nhưng tạo hàng triệu thùng có thể không thực tế.
-4. **Đặt quy tắc biên nửa mở.** Ví dụ `[0,20),[20,40),...` để giá trị tại ranh giới thuộc đúng một thùng.
-5. **Đảm bảo tính đơn điệu của ánh xạ.** Các thùng phải tương ứng với những khoảng giá trị tăng dần để ghép kết quả không cần so sánh lại giữa thùng.
-6. **Chọn cách sắp nội bộ phù hợp tải thực.** Không coi mọi thùng đều nhỏ chỉ vì số thùng lớn.
-7. **Kiểm tra tiêu chí ổn định và dữ liệu trùng.** Các khóa bằng nhau phải được xử lý có chủ ý.
-8. **Đo và kiểm thử:** ghi nhận số phần tử mỗi thùng, thùng lớn nhất, số thùng rỗng, số so sánh/dịch chuyển, thời gian, bộ nhớ, và chạy trên nhiều phân bố dữ liệu.
+1. **Identify the true valid domain.** Can there be negative values, upper-endpoint values, `NaN`, `null` elements, or non-numeric keys?
+2. **Estimate the distribution.** If heavily skewed or clustered, equal-width value intervals will be unbalanced.
+3. **Choose bucket count based on data size and overhead.** Aiming for `k≈n` makes sense under uniform distribution with internal insertion sort, yet creating millions of buckets may be impractical.
+4. **Use half-open boundary rules.** E.g., `[0,20),[20,40),...` so boundary values belong to exactly one bucket.
+5. **Ensure mapping monotonicity.** Buckets must correspond to ascending value intervals so concatenation needs no cross-bucket comparisons.
+6. **Pick an internal sort suited to actual load.** Never assume all buckets are small merely because `k` is large.
+7. **Check stability criteria and duplicates.** Equal keys must be handled deliberately.
+8. **Measure and test:** record per-bucket counts, max bucket size, empty bucket count, comparison/shift counts, runtime, and memory across multiple data distributions.
 
-Khi muốn dùng **quantile buckets**, có thể xây ranh giới sao cho các khoảng có xác suất xấp xỉ `1/k` theo phân bố ước lượng. Tuy nhiên, chi phí học/duy trì ranh giới, sai lệch phân bố theo thời gian và các khóa trùng ở biên phải được tính vào tổng chi phí.
+When using **quantile buckets**, you can construct boundaries so intervals each have probability roughly `1/k` under an estimated distribution. However, the cost of learning/maintaining boundaries, distribution drift over time, and boundary-duplicate handling must be included in total cost.
 
-### Bảo vệ trước dữ liệu lệch nặng
+### Guarding Against Heavily Skewed Data
 
-Một chiến lược thực dụng là **chuyển sang thuật toán nội bộ tốt hơn khi một thùng quá lớn**, chẳng hạn dùng thuật toán sắp xếp `O(m log m)` worst-case cho một thùng có `m` phần tử. Với giả định thao tác phân phối/ghép `O(n+k)`, tổng chặn khi đó có dạng:
+A pragmatic strategy is **switching to a stronger internal sorter when a bucket becomes too large**, such as using an `O(m log m)` worst-case algorithm on a bucket of `m` elements. Assuming `O(n+k)` distribution/concatenation, the overall bound becomes:
 
 \[
 O\left(n+k+\sum_j b_j\log(b_j+1)\right)
 \subseteq O(n+k+n\log(n+1)).
 \]
 
-Chiến lược này giảm rủi ro bình phương từ một thùng lớn, nhưng làm thay đổi đặc tính ổn định và overhead tùy bộ sắp xếp được chọn. Phải mô tả chính xác thuật toán được dùng, không chỉ nói “có thể tối ưu”.
+This mitigates quadratic blowup from one giant bucket, though stability and overhead change depending on the chosen sorter. State the exact algorithm used rather than merely saying “it can be optimized”.
 
-## 13. Kiểm thử và các lỗi phổ biến
+## 13. Testing and Common Mistakes
 
-### Bộ kiểm thử cơ bản
+### Basic Test Suite
 
-| Dữ liệu | Tham số | Kết quả / điều kiện cần kiểm tra |
+| Data | Parameters | Result / Condition to Verify |
 | --- | --- | --- |
-| `[]` | `B=100,k=5` | `[]`, không truy cập ngoài mảng |
-| `[0]` | `B=100,k=5` | `[0]`, thuộc bucket 0 |
-| `[99]` | `B=100,k=5` | `[99]`, thuộc bucket 4 |
-| `[20,19,40,39]` | `B=100,k=5` | `[19,20,39,40]`, ranh giới giữa các thùng đúng |
-| `[50,0,50,99,0,0]` | `B=100,k=5` | `[0,0,0,50,50,99]`, giữ số lần xuất hiện |
-| `[19,18,17,16,15]` | `B=100,k=5` | `[15,16,17,18,19]`, trường hợp lệch một thùng |
-| `[100]` | `B=100,k=5` | Từ chối vì 100 không thuộc `[0,100)` |
-| `[-1]` | `B=100,k=5` | Từ chối vì giá trị âm ngoài miền |
-| `[5]` | `B=100,k=0` | Từ chối vì không có thùng |
-| `null` | `B=100,k=5` | Từ chối theo hợp đồng |
+| `[]` | `B=100,k=5` | `[]`, no out-of-bounds access |
+| `[0]` | `B=100,k=5` | `[0]`, goes to bucket 0 |
+| `[99]` | `B=100,k=5` | `[99]`, goes to bucket 4 |
+| `[20,19,40,39]` | `B=100,k=5` | `[19,20,39,40]`, bucket boundaries handled accurately |
+| `[50,0,50,99,0,0]` | `B=100,k=5` | `[0,0,0,50,50,99]`, preserves multiplicities |
+| `[19,18,17,16,15]` | `B=100,k=5` | `[15,16,17,18,19]`, single-bucket skew case |
+| `[100]` | `B=100,k=5` | Rejected because 100 is not in `[0,100)` |
+| `[-1]` | `B=100,k=5` | Rejected because negative value is out of domain |
+| `[5]` | `B=100,k=0` | Rejected because zero buckets |
+| `null` | `B=100,k=5` | Rejected per contract |
 
-Một bộ kiểm thử có thể tạo ngẫu nhiên nhiều mảng **trong miền hợp lệ**, chạy `bucketSort` và đối chiếu với `Arrays.sort` trên bản sao. Đồng thời kiểm tra mảng nguồn **không đổi**, đầu ra không giảm và có đúng đa tập phần tử gốc.
+A test harness can randomly generate many arrays **within the valid domain**, run `bucketSort`, and compare against `Arrays.sort` on a copy. Also verify the source array is **unmodified**, the output is non-decreasing, and the exact input multiset is preserved.
 
-**Kiểm thử hiệu năng cần thêm các phân bố khác nhau:** đều, lệch trái, lệch phải, tập trung một cụm, nhiều khóa trùng, đảo ngược trong cùng một thùng. Chỉ chạy một dãy ngẫu nhiên rồi kết luận “bucket sort tuyến tính trong mọi trường hợp” là sai.
+**Performance testing must include diverse distributions:** uniform, left-skewed, right-skewed, single-cluster, heavy duplicates, and reversed within a single bucket. Running one random array and concluding “bucket sort is linear in all cases” is wrong.
 
-### Lỗi thường gặp
+### Common Mistakes
 
-1. **Nhầm số thùng với bề rộng thùng.** Ánh xạ sai có thể bỏ giá trị hoặc đảo thứ tự giữa thùng.
-2. **Quên xử lý cận trên.** Với `[0,1)`, `x=1` không hợp lệ; với `[0,B)`, `x=B` không hợp lệ.
-3. **Ánh xạ không đơn điệu.** Nếu thùng có chỉ số nhỏ lại chứa một khóa lớn hơn khóa ở thùng sau, nối các thùng chưa chắc đã sắp đúng.
-4. **Không sắp nội bộ thùng.** Phân phối theo khoảng không tự làm mọi phần tử trong cùng thùng có thứ tự.
-5. **Nối thùng sai thứ tự.** Duyệt thùng 4 trước thùng 2 sẽ phá thứ tự tăng dần.
-6. **Coi phân bố đều là điều kiện đúng đắn.** Thuật toán vẫn đúng khi dữ liệu lệch; thứ bị ảnh hưởng là thời gian.
-7. **Coi dữ liệu đều là đủ để chắc chắn `O(n)`.** Phân tích kỳ vọng còn phụ thuộc tính độc lập, số thùng và chi phí sắp nội bộ.
-8. **Dùng phép nhân `int` trực tiếp khi tính chỉ số.** `value*bucketCount` có thể tràn trước khi chia; dùng kiểu rộng.
-9. **Không có chiến lược cho thùng quá lớn.** Với insertion sort, một thùng đảo ngược có thể tạo nhiều phép dịch.
-10. **Nhầm dữ liệu cùng khóa với cùng bản ghi.** Nếu cần ổn định, phải lưu và giữ thứ tự bản ghi có khóa trùng.
-11. **Quên overhead thùng rỗng.** Khởi tạo và duyệt `k` thùng vẫn tốn `O(k)` dù chỉ có rất ít phần tử.
-12. **Quên phân biệt độ phức tạp kỳ vọng và worst-case.** Cùng một thuật toán có thể đạt kỳ vọng `O(n)` nhưng worst-case `Theta(n^2)` với insertion sort nội bộ.
+1. **Confusing bucket count with bucket width.** Wrong mapping drops values or breaks cross-bucket order.
+2. **Forgetting the exclusive upper endpoint.** For `[0,1)`, `x=1` is invalid; for `[0,B)`, `x=B` is invalid.
+3. **Non-monotonic mapping.** If a lower-indexed bucket holds a key larger than a later bucket, concatenation will not produce sorted output.
+4. **Skipping internal bucket sorting.** Interval distribution does not automatically order elements inside the same bucket.
+5. **Concatenating buckets in the wrong order.** Reading bucket 4 before bucket 2 breaks ascending order.
+6. **Treating uniform distribution as a correctness condition.** The algorithm stays correct on skewed data; only runtime suffers.
+7. **Treating uniform data as sufficient for `O(n)`.** Expected-time analysis also requires independence, proper bucket scaling, and bounded internal-sort cost.
+8. **Multiplying directly in `int` when computing indices.** `value*bucketCount` can overflow before division; use a wider integer type.
+9. **Having no fallback for oversized buckets.** With insertion sort, a reversed bucket causes quadratic shifts.
+10. **Confusing equal-key data with identical records.** If stability is required, preserve and retain duplicate-key record order.
+11. **Ignoring empty-bucket overhead.** Creating and scanning `k` buckets still costs `O(k)` even with very few elements.
+12. **Failing to distinguish expected vs. worst-case complexity.** The same algorithm can achieve expected `O(n)` yet `Theta(n^2)` worst case with internal insertion sort.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1 — Phân phối.** Với `B=100` và `k=5`, hãy tìm thùng của các giá trị `0,19,20,39,40,79,80,99`. Giải thích vì sao giá trị 100 không được phép.
+**Exercise 1 — Distribution.** Given `B=100` and `k=5`, find the bucket for `0,19,20,39,40,79,80,99`. Explain why `100` is disallowed.
 
-**Bài 2 — Mô phỏng.** Với `a=[42,5,19,80,62,41,21,99,40,20]`, hãy viết nội dung cả năm thùng **trước** và **sau** insertion sort nội bộ, rồi ghi kết quả cuối.
+**Exercise 2 — Trace.** Given `a=[42,5,19,80,62,41,21,99,40,20]`, write the contents of all five buckets **before** and **after** internal insertion sort, then state the final output.
 
-**Bài 3 — Chặn theo kích thước thùng.** Với mảng `n=10` có kích thước thùng `[2,2,3,1,2]`, tính `sum_j b_j^2`. Nếu `n=10` nhưng kích thước thùng `[10,0,0,0,0]` thì tổng bình phương đổi thế nào? Điều đó gợi ý gì?
+**Exercise 3 — Bucket-size bound.** For an array of `n=10` with bucket sizes `[2,2,3,1,2]`, compute `sum_j b_j^2`. If `n=10` yet bucket sizes are `[10,0,0,0,0]`, how does the sum of squares change? What does that imply?
 
-**Bài 4 — Kỳ vọng.** Giả sử `n=10` phần tử độc lập và đều trên `[0,1)`, `k=5`. Tính `E[sum_j b_j^2]` theo công thức đã học. Khi `k=n` và `n` lớn, chặn kỳ vọng thay đổi ra sao?
+**Exercise 4 — Expectation.** Suppose `n=10` independent elements are uniform on `[0,1)` with `k=5`. Compute `E[sum_j b_j^2]` using the formula learned. When `k=n` and `n` is large, how does the expected bound behave?
 
-**Bài 5 — Phản ví dụ.** Một bạn khẳng định “cứ chọn `k=n` thùng thì mọi đầu vào đều được sắp trong `O(n)`”. Hãy phản bác bằng một họ đầu vào tập trung một thùng, gồm nhiều khóa phân biệt theo thứ tự giảm.
+**Exercise 5 — Counterexample.** Someone claims “just pick `k=n` buckets and every input sorts in `O(n)`”. Refute this with an input family concentrating in one bucket, consisting of distinct keys in descending order.
 
-**Bài 6 — Tính ổn định.** Cho ba bản ghi `(A,42)`, `(B,42)`, `(C,13)` với thứ tự đầu vào A, B, C. Nêu điều kiện để kết quả bucket sort giữ A đứng trước B.
+**Exercise 6 — Stability.** Given three records `(A,42)`, `(B,42)`, `(C,13)` in input order A, B, C. State the conditions for bucket sort to keep A before B.
 
-**Bài 7 — Chọn thuật toán.** Khi khóa là số nguyên trong miền rất nhỏ, nên cân nhắc thuật toán nào thay cho bucket sort? Khi miền lớn và phân bố lệch nặng nhưng phải có worst-case tốt, bạn sẽ thay đổi gì ở cách sắp nội bộ hoặc thuật toán tổng thể?
+**Exercise 7 — Choosing an algorithm.** When keys are integers in a very small domain, which algorithm should you consider instead of bucket sort? When the domain is large and heavily skewed yet a good worst-case bound is required, what would you change in the internal sort or overall algorithm?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Giá trị `0,19` vào thùng 0; `20,39` vào thùng 1; `40` vào thùng 2; `79` vào thùng 3; `80,99` vào thùng 4. Giá trị 100 nằm ngoài cận trên không bao gồm `[0,100)`.
-2. Trước sắp: `[5,19]`; `[21,20]`; `[42,41,40]`; `[62]`; `[80,99]`. Sau sắp: `[5,19]`; `[20,21]`; `[40,41,42]`; `[62]`; `[80,99]`. Kết quả `[5,19,20,21,40,41,42,62,80,99]`.
-3. `2²+2²+3²+1²+2²=4+4+9+1+4=22`; nếu `[10,0,0,0,0]` thì tổng bằng `100`. Mất cân bằng tăng chặn chi phí sắp nội bộ theo bình phương.
-4. `E[sum b_j²]=10+10·9/5=28`. Với `k=n`, kỳ vọng tổng bình phương bằng `2n-1`, dẫn đến kỳ vọng `O(n)` theo các giả thiết đã nêu.
-5. Lấy `B=n²`, `k=n` và mảng giảm `[n-1,n-2,...,0]` với `n≥2`. Tất cả khóa vào thùng 0; insertion sort trên thùng ấy tốn `Theta(n²)`.
-6. Phải đưa các bản ghi khóa 42 vào cùng thùng, duy trì thứ tự đưa vào và dùng bộ sắp nội bộ **ổn định**, rồi ghép thùng đúng thứ tự.
-7. Với miền khóa nguyên nhỏ, cân nhắc counting sort. Với dữ liệu lệch và yêu cầu giới hạn trường hợp xấu, dùng thuật toán nội bộ có worst-case `O(m log m)` cho thùng lớn, hoặc chọn một thuật toán so sánh có worst-case `O(n log n)` trên toàn dãy.
+1. `0,19` go to bucket 0; `20,39` to bucket 1; `40` to bucket 2; `79` to bucket 3; `80,99` to bucket 4. `100` lies outside the half-open interval `[0,100)`.
+2. Before sorting: `[5,19]`; `[21,20]`; `[42,41,40]`; `[62]`; `[80,99]`. After sorting: `[5,19]`; `[20,21]`; `[40,41,42]`; `[62]`; `[80,99]`. Final result `[5,19,20,21,40,41,42,62,80,99]`.
+3. `2²+2²+3²+1²+2²=4+4+9+1+4=22`; for `[10,0,0,0,0]`, the sum is `100`. Imbalance increases the internal-sorting cost bound quadratically.
+4. `E[sum b_j²]=10+10·9/5=28`. When `k=n`, the expected sum of squares is `2n-1`, yielding expected `O(n)` under the stated assumptions.
+5. Take `B=n²`, `k=n`, and descending array `[n-1,n-2,...,0]` for `n≥2`. All keys land in bucket 0; insertion sort on that bucket takes `Theta(n²)`.
+6. Map key-42 records into the same bucket, preserve insertion order into the bucket, use a **stable** internal sorter, and concatenate buckets in ascending order.
+7. For a small integer domain, consider counting sort. For skewed data requiring a worst-case guarantee, use an internal sorter with `O(m log m)` worst case for large buckets, or switch to a global `O(n log n)` worst-case comparison sort.
 
-## Ghi nhớ
+## Key Takeaways
 
-Bucket sort gồm **phân phối theo miền khóa → sắp xếp từng thùng → ghép thùng theo thứ tự**. Điều kiện đúng đắn là **ánh xạ thùng nhất quán với thứ tự khóa** và **mỗi thùng được sắp đúng**; không cần phân bố đều để kết quả chính xác. Với insertion sort nội bộ, chi phí có chặn `O(n+k+sum b_j²)`; nếu các khóa **độc lập, phân bố đều** và `k≈n`, thời gian có thể đạt **kỳ vọng `O(n)`**. Ngược lại, dữ liệu tập trung một thùng có thể làm thời gian tệ nhất bậc hai. Khi áp dụng thực tế, hãy công bố miền đầu vào, số thùng, quy tắc biên, giả thiết phân bố, thuật toán nội bộ, tính ổn định và giới hạn tài nguyên.
+Bucket sort consists of **distributing by key domain → sorting each bucket → concatenating buckets in order**. Correctness requires **a bucket mapping consistent with key order** and **properly sorting each bucket**; uniform distribution is not required for correctness. With internal insertion sort, cost is bounded by `O(n+k+sum b_j²)`; if keys are **independent and uniformly distributed** with `k≈n`, runtime can achieve **expected `O(n)`**. Conversely, data clustered into one bucket can push worst-case time to quadratic. In practice, explicitly declare the input domain, bucket count, boundary rules, distribution assumptions, internal sorter, stability, and resource limits.

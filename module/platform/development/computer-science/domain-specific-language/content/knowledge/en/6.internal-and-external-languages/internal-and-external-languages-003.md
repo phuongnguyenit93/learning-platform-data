@@ -1,8 +1,8 @@
-# DSL nhúng trong ngôn ngữ chủ
+# DSL Embedded in a Host Language
 
-Một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL) có thể được xây dựng như một ngôn ngữ riêng với cú pháp và bộ xử lý độc lập, hoặc được biểu diễn ngay bên trong một ngôn ngữ lập trình tổng quát. Cách thứ hai được gọi là **DSL nhúng** (*embedded DSL*), thường cũng được gọi là **DSL nội bộ** (*internal DSL*). DSL nhúng tận dụng cú pháp, hệ thống kiểu, hàm, đối tượng và công cụ của một **ngôn ngữ chủ** (*host language*) để diễn đạt các khái niệm của một miền cụ thể.
+A Domain-Specific Language (DSL) can be built as a standalone language with its own syntax and processor, or expressed directly inside a general-purpose programming language. The second approach is called an **embedded DSL**, also commonly referred to as an **internal DSL**. An embedded DSL leverages the syntax, type system, functions, objects, and tools of a **host language** to express concepts of a specific domain.
 
-Ví dụ, Java Stream API cho phép mô tả thao tác lọc và biến đổi dữ liệu theo một chuỗi biểu thức:
+For example, the Java Stream API lets you describe data filtering and transformation operations as a chain of expressions:
 
 ~~~java
 List<String> customerNames = orders.stream()
@@ -11,86 +11,86 @@ List<String> customerNames = orders.stream()
     .toList();
 ~~~
 
-Người đọc có thể nhận ra ý nghĩa nghiệp vụ của các bước `filter` và `map`, trong khi trình biên dịch vẫn phân tích chương trình theo cú pháp Java. Các phương thức của Stream API tạo nên một cách diễn đạt có tính DSL cho miền xử lý luồng dữ liệu.
+Readers can recognize the business meaning of the `filter` and `map` steps, while the compiler still parses the program using Java syntax. The Stream API methods create a DSL-like style of expression for the data stream processing domain.
 
-DSL nhúng phù hợp khi người sử dụng có thể làm việc trong ngôn ngữ chủ, khi miền có thể được mô hình hóa tốt bằng API và khi lợi ích từ kiểu dữ liệu, IDE, trình biên dịch cùng hệ sinh thái của ngôn ngữ chủ lớn hơn nhu cầu có cú pháp hoàn toàn độc lập.
+An embedded DSL is appropriate when users can work within the host language, when the domain can be modeled well with APIs, and when the benefits of the host language's data types, IDE, compiler, and ecosystem outweigh the need for a completely independent syntax.
 
-## 1. Khái niệm và cách hoạt động
+## 1. Concept and How It Works
 
-### Ngôn ngữ chủ là gì?
+### What Is a Host Language?
 
-Ngôn ngữ chủ là ngôn ngữ lập trình tổng quát chứa phần biểu diễn DSL. Ví dụ:
+A host language is the general-purpose programming language that hosts the DSL representation. For example:
 
-- Java có thể làm ngôn ngữ chủ cho DSL cấu hình quy trình, kiểm thử hoặc truy vấn dữ liệu thông qua API.
-- Kotlin có thể làm ngôn ngữ chủ cho DSL xây dựng giao diện, cấu hình hoặc kiểm thử với lambda có receiver.
-- Groovy có thể làm ngôn ngữ chủ cho DSL cấu hình build và tự động hóa.
-- Scala có thể làm ngôn ngữ chủ cho DSL xử lý dữ liệu hoặc mô hình hóa tính toán.
-- Ruby có thể làm ngôn ngữ chủ cho DSL mô tả cấu hình, định tuyến hoặc kiểm thử.
+- Java can act as a host language for workflow configuration, testing, or data querying DSLs via APIs.
+- Kotlin can act as a host language for UI-building, configuration, or testing DSLs using lambdas with receivers.
+- Groovy can act as a host language for build configuration and automation DSLs.
+- Scala can act as a host language for data processing or computational modeling DSLs.
+- Ruby can act as a host language for configuration description, routing, or testing DSLs.
 
-Ngôn ngữ chủ cung cấp nền tảng cú pháp và ngữ nghĩa. DSL nhúng bổ sung một bộ API, quy ước và kiểu dữ liệu có tên gọi gần với thuật ngữ của miền nghiệp vụ.
+The host language provides the syntactic and semantic foundation. The embedded DSL adds a set of APIs, conventions, and data types whose names closely match business domain terminology.
 
-### DSL nhúng là gì?
+### What Is an Embedded DSL?
 
-DSL nhúng là một cách diễn đạt chuyên biệt được xây dựng bằng các cấu trúc hợp lệ của ngôn ngữ chủ. Người thiết kế tạo các hàm, phương thức, lớp, đối tượng, kiểu dữ liệu và quy tắc kết hợp để người dùng có thể viết chương trình gần với ngôn ngữ của miền.
+An embedded DSL is a specialized form of expression built using valid constructs of a host language. Designers create functions, methods, classes, objects, data types, and composition rules so users can write programs close to the domain's language.
 
-Thông thường, DSL nhúng không cần một bộ phân tích cú pháp độc lập. Trình biên dịch hoặc trình thông dịch của ngôn ngữ chủ phân tích mã nguồn; các API của DSL tiếp nhận lời gọi và xây dựng cấu trúc, kiểm tra quy tắc hoặc thực hiện hành động tương ứng.
+Typically, an embedded DSL does not need a standalone parser. The host language's compiler or interpreter parses the source code; the DSL's APIs receive the calls and construct structures, validate rules, or perform corresponding actions.
 
-Ví dụ, một thư viện có thể cung cấp phương thức `rule`, `when` và `then`. Khi người dùng viết:
+For example, a library may provide `rule`, `when`, and `then` methods. When a user writes:
 
 ~~~java
 policy("standard")
     .rule("confirm paid orders", Order::isPaid, Order::confirm);
 ~~~
 
-thì `policy` và `rule` là các phương thức Java. Thư viện định nghĩa ý nghĩa của chúng trong miền chính sách đơn hàng. Trình biên dịch Java kiểm tra cú pháp, kiểu tham số, phương thức được gọi và kiểu trả về.
+`policy` and `rule` are Java methods. The library defines their meaning in the order policy domain. The Java compiler checks syntax, parameter types, called methods, and return types.
 
-### DSL nhúng không phải một đoạn văn bản DSL nằm trong chuỗi
+### An Embedded DSL Is Not DSL Text Placed Inside a String
 
-Cần phân biệt DSL nhúng thực sự với một ngôn ngữ khác được đặt trong chuỗi ký tự của chương trình chủ.
+It is important to distinguish a true embedded DSL from another language placed inside a string literal in a host program.
 
-Ví dụ:
+For example:
 
 ~~~java
 String sql = "select id, name from customer where active = true";
 PreparedStatement statement = connection.prepareStatement(sql);
 ~~~
 
-Đoạn SQL nằm trong chương trình Java, nhưng cú pháp `select ... from ... where ...` không phải cú pháp Java. SQL có ngữ pháp và bộ xử lý riêng; Java chỉ lưu và chuyển chuỗi đó cho hệ quản trị cơ sở dữ liệu. Đây thường được gọi là ngôn ngữ ngoài được nhúng trong mã nguồn hoặc chuỗi truy vấn, chứ không phải DSL nội bộ được biểu diễn bằng API Java.
+The SQL snippet sits inside a Java program, but the `select ... from ... where ...` syntax is not Java syntax. SQL has its own grammar and processor; Java merely stores and passes that string to the database management system. This is usually referred to as an external language embedded in source code or a query string, rather than an internal DSL expressed through Java APIs.
 
-Ngược lại, khi dùng API có kiểu như Criteria API hoặc một thư viện xây dựng truy vấn bằng các lời gọi phương thức Java, phần diễn đạt đó là DSL nhúng. Một ứng dụng có thể kết hợp cả hai cách: API Java tạo cấu trúc truy vấn, sau đó thư viện sinh SQL để gửi đến cơ sở dữ liệu.
+Conversely, when using a typed API like Criteria API or a query-building library with Java method calls, that expression is an embedded DSL. An application can combine both approaches: the Java API builds a query structure, and the library then generates SQL to send to the database.
 
-## 2. Vị trí của DSL nhúng trong nhóm DSL nội bộ và bên ngoài
+## 2. Position of Embedded DSLs Within Internal and External DSLs
 
-Hai hướng triển khai thường được phân biệt như sau:
+The two implementation directions are commonly distinguished as follows:
 
-- **DSL nội bộ (internal DSL):** dựa trên cú pháp và cơ chế của ngôn ngữ chủ. DSL thường được biểu diễn bằng API có kiểu, biểu thức, lambda, builder hoặc các cấu trúc ngôn ngữ khác.
-- **DSL bên ngoài (external DSL):** có ngữ pháp và cú pháp riêng, thường cần lexer/parser, bộ phân tích ngữ nghĩa, mô hình trung gian và trình thực thi hoặc trình sinh mã riêng.
+- **Internal DSL:** relies on the syntax and mechanisms of a host language. The DSL is typically expressed through typed APIs, expressions, lambdas, builders, or other language constructs.
+- **External DSL:** has its own grammar and syntax, usually requiring a dedicated lexer/parser, semantic analyzer, intermediate model, and executor or code generator.
 
-DSL nhúng là cách triển khai tiêu biểu của DSL nội bộ. Tuy nhiên, một dự án có thể phối hợp cả hai: cung cấp DSL bên ngoài cho chuyên viên nghiệp vụ, đồng thời cung cấp API nhúng cho nhà phát triển cần tích hợp sâu vào ứng dụng.
+An embedded DSL is the representative implementation style of an internal DSL. However, a project can combine both: providing an external DSL for business specialists while offering an embedded API for developers who need deep integration with the application.
 
-| Tiêu chí | DSL nhúng trong ngôn ngữ chủ | DSL bên ngoài |
+| Criterion | DSL Embedded in a Host Language | External DSL |
 |---|---|---|
-| Cú pháp | Tuân theo cú pháp ngôn ngữ chủ, được định hình qua API và quy ước. | Có ngữ pháp riêng được thiết kế cho miền. |
-| Phân tích cú pháp | Dùng parser của ngôn ngữ chủ. | Thường cần lexer/parser riêng hoặc công cụ sinh parser. |
-| Kiểm tra kiểu | Có thể tận dụng hệ thống kiểu của ngôn ngữ chủ. | Cần tự định nghĩa và triển khai kiểm tra kiểu/ngữ nghĩa của DSL. |
-| IDE | Thường có thể tận dụng hoàn thành mã, điều hướng, tái cấu trúc và kiểm tra lỗi của IDE chủ. | Cần plugin hoặc hỗ trợ ngôn ngữ riêng để có trải nghiệm tương đương. |
-| Tự do thiết kế cú pháp | Bị giới hạn bởi ngữ pháp của ngôn ngữ chủ. | Có thể thiết kế cú pháp gần với ngôn ngữ nghiệp vụ hơn. |
-| Người sử dụng | Thường phù hợp với lập trình viên quen ngôn ngữ chủ. | Có thể hướng đến chuyên viên nghiệp vụ nếu cú pháp dễ tiếp cận. |
-| Tích hợp | Gọi trực tiếp kiểu, hàm, thư viện và thành phần của ứng dụng chủ. | Cần cơ chế tích hợp, ánh xạ dữ liệu hoặc sinh mã. |
-| Triển khai | Thường phân phối như thư viện hoặc module của ngôn ngữ chủ. | Phải phân phối bộ xử lý, công cụ và có thể cả môi trường chạy riêng. |
-| Phụ thuộc | Gắn với phiên bản, quy ước và hệ sinh thái của ngôn ngữ chủ. | Phụ thuộc vào bộ xử lý và công cụ riêng của DSL. |
+| Syntax | Follows host language syntax, shaped through APIs and conventions. | Has its own grammar designed for the domain. |
+| Parsing | Uses the host language's parser. | Usually requires a dedicated lexer/parser or parser generator. |
+| Type checking | Can leverage the host language's type system. | Must define and implement the DSL's own type/semantic checking. |
+| IDE | Usually leverages code completion, navigation, refactoring, and error checking of the host IDE. | Needs plugins or custom language support for a comparable experience. |
+| Freedom of syntax design | Constrained by the host language's grammar. | Can design syntax closer to business language. |
+| Users | Usually suited for programmers familiar with the host language. | Can target business specialists if the syntax is approachable. |
+| Integration | Directly calls types, functions, libraries, and components of the host application. | Requires integration mechanisms, data mapping, or code generation. |
+| Deployment | Usually distributed as a library or module of the host language. | Must distribute a dedicated processor, tooling, and potentially a separate runtime environment. |
+| Dependencies | Tied to the versions, conventions, and ecosystem of the host language. | Depends on the DSL's own processor and tooling. |
 
-Không có hướng nào tốt nhất cho mọi trường hợp. Quyết định cần dựa vào người sử dụng, độ phức tạp của miền, yêu cầu cú pháp, môi trường tích hợp và chi phí duy trì.
+Neither direction is best in every case. The decision should be based on users, domain complexity, syntactic requirements, integration environment, and maintenance costs.
 
-## 3. Các kỹ thuật xây dựng DSL nhúng
+## 3. Techniques for Building Embedded DSLs
 
-DSL nhúng thường được hình thành từ một hoặc nhiều kỹ thuật dưới đây. Các kỹ thuật có thể kết hợp để tạo ra một API vừa dễ đọc vừa có kiểm tra kiểu tốt.
+An embedded DSL is usually formed from one or more of the techniques below. Techniques can be combined to produce an API that is both readable and strongly type-checked.
 
-### 3.1. Fluent interface và method chaining
+### 3.1. Fluent Interface and Method Chaining
 
-**Fluent interface** là cách thiết kế API sao cho các lời gọi phương thức nối tiếp nhau thành một biểu thức có thể đọc như một chuỗi thao tác. Phương thức thường trả về đối tượng hiện tại hoặc một đối tượng builder tiếp theo.
+A **fluent interface** is an API design style where method calls chain together into an expression readable as a sequence of operations. Methods typically return the current object or a subsequent builder object.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Order> eligibleOrders = orders.stream()
@@ -100,21 +100,21 @@ List<Order> eligibleOrders = orders.stream()
     .toList();
 ~~~
 
-Chuỗi lời gọi thể hiện lần lượt các điều kiện và thao tác trên tập đơn hàng. Mỗi phương thức trả về một `Stream` để bước tiếp theo có thể tiếp tục được nối.
+The call chain expresses sequential conditions and operations on the collection of orders. Each method returns a `Stream` so the next step can continue chaining.
 
-Khi thiết kế API kiểu này, cần chú ý:
+When designing an API of this style, note that:
 
-- Tên phương thức nên dùng từ vựng của miền.
-- Kiểu trả về phải cho phép bước kế tiếp hợp lệ.
-- Thứ tự lời gọi phải có ý nghĩa rõ ràng.
-- Không nên tạo chuỗi quá dài hoặc yêu cầu người dùng nhớ nhiều quy tắc ngầm.
-- Cần xác định thao tác nào chỉ cấu hình, thao tác nào thực sự thực thi.
+- Method names should use domain vocabulary.
+- Return types must permit valid subsequent steps.
+- Call order must have a clear meaning.
+- Chains should not become excessively long or force users to remember many implicit rules.
+- It must be clear which operations only configure and which actually execute.
 
-### 3.2. Builder pattern
+### 3.2. Builder Pattern
 
-Builder pattern giúp tạo một đối tượng cấu hình hoặc mô hình nhiều bước bằng API có thể đọc được. Nó đặc biệt hữu ích khi DSL có nhiều thuộc tính tùy chọn, quy tắc hoặc nhánh cấu hình.
+The builder pattern helps construct a configuration object or multi-step model with a readable API. It is particularly useful when the DSL has many optional properties, rules, or configuration branches.
 
-Ví dụ xây dựng chính sách giao hàng:
+Example of building a delivery policy:
 
 ~~~java
 DeliveryPolicy policy = DeliveryPolicy.builder()
@@ -125,15 +125,15 @@ DeliveryPolicy policy = DeliveryPolicy.builder()
     .build();
 ~~~
 
-Người dùng không phải gọi constructor với nhiều tham số khó nhớ. Mỗi phương thức builder thể hiện một phần ý nghĩa của cấu hình. Phương thức `build()` có thể kiểm tra các trường bắt buộc và bất biến trước khi tạo đối tượng cuối cùng.
+Users do not have to call a constructor with many hard-to-remember parameters. Each builder method conveys part of the configuration's meaning. The `build()` method can check required fields and invariants before creating the final object.
 
-Builder phù hợp khi cấu trúc được mô tả theo từng thuộc tính. Nếu miền có các nhánh điều kiện hoặc luồng hành động, có thể kết hợp builder với lambda hoặc các đối tượng cấu hình lồng nhau.
+Builders work well when structures are described property by property. If the domain has conditional branches or action flows, builders can be combined with lambdas or nested configuration objects.
 
-### 3.3. Lambda và functional interface
+### 3.3. Lambdas and Functional Interfaces
 
-Lambda cho phép người dùng truyền một đoạn hành vi vào API. Trong Java, các functional interface như `Predicate<T>`, `Function<T, R>`, `Consumer<T>`, `Supplier<T>` và `BiFunction<T, U, R>` thường được dùng để biểu diễn điều kiện, phép biến đổi, hành động hoặc giá trị được tính sau.
+Lambdas let users pass a piece of behavior into an API. In Java, functional interfaces such as `Predicate<T>`, `Function<T, R>`, `Consumer<T>`, `Supplier<T>`, and `BiFunction<T, U, R>` are commonly used to represent conditions, transformations, actions, or lazily computed values.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Order> urgentOrders = orders.stream()
@@ -142,9 +142,9 @@ List<Order> urgentOrders = orders.stream()
     .toList();
 ~~~
 
-Hai lambda biểu diễn điều kiện theo ngôn ngữ miền. Người thiết kế API có thể chọn kiểu hàm để kiểm soát dữ liệu đầu vào và kết quả mà người dùng được phép cung cấp.
+The two lambdas express conditions in domain terms. API designers can choose function types to control the input data and results users are allowed to provide.
 
-Lambda cũng cho phép xây dựng cấu trúc lồng nhau:
+Lambdas also enable building nested structures:
 
 ~~~java
 workflow("fulfill-order", workflow -> {
@@ -154,11 +154,11 @@ workflow("fulfill-order", workflow -> {
 });
 ~~~
 
-Trong ví dụ, lambda nhận một đối tượng cấu hình `workflow` và khai báo các bước. Cấu trúc này hữu ích cho DSL mô tả quy trình, kiểm thử hoặc chính sách.
+In this example, the lambda receives a `workflow` configuration object and declares the steps. This structure is useful for DSLs describing workflows, tests, or policies.
 
-### 3.4. Static import và tên API gần ngôn ngữ miền
+### 3.4. Static Imports and Domain-Near API Naming
 
-Java hỗ trợ `static import`, cho phép gọi phương thức tĩnh mà không phải viết tên lớp ở mỗi lần gọi. Điều này có thể làm biểu thức DSL ngắn hơn:
+Java supports `static import`, allowing static methods to be called without writing the class name at every call. This can make DSL expressions shorter:
 
 ~~~java
 import static com.example.policy.Policies.policy;
@@ -168,11 +168,11 @@ Policy standard = policy("standard")
     .build();
 ~~~
 
-Tên phương thức và tham số nên được chọn sao cho người đọc hiểu được mục đích. Tuy nhiên, không nên lạm dụng tên chung như `of`, `do`, `with`, `run` ở mọi nơi nếu chúng làm mất ngữ cảnh hoặc gây xung đột khi import.
+Method and parameter names should be chosen so readers understand the intent. However, generic names such as `of`, `do`, `with`, and `run` should not be overused everywhere if they remove context or cause import collisions.
 
-### 3.5. Generics và kiểu dữ liệu miền
+### 3.5. Generics and Domain Data Types
 
-Generics giúp API DSL giới hạn kiểu dữ liệu hợp lệ và truyền thông tin kiểu qua các bước. Ví dụ, một builder có thể đảm bảo một bước chỉ nhận `Order`, còn bước xử lý thanh toán chỉ nhận `Payment`.
+Generics help a DSL API restrict valid data types and propagate type information across steps. For example, a builder can ensure one step only accepts `Order`, while a payment-processing step only accepts `Payment`.
 
 ~~~java
 public interface Rule<T> {
@@ -199,13 +199,13 @@ public final class Rules {
 }
 ~~~
 
-Khi gọi `Rules.rule(Order::isPaid, Order::confirm)`, trình biên dịch có thể suy luận `T` là `Order` nếu chữ ký phương thức tương thích. Nếu truyền một hàm không nhận `Order`, lỗi kiểu có thể được phát hiện ngay khi biên dịch.
+When calling `Rules.rule(Order::isPaid, Order::confirm)`, the compiler can infer `T` as `Order` if method signatures are compatible. If a function not accepting `Order` is passed, a type error can be detected at compile time.
 
-Kiểu dữ liệu miền cũng giúp ngăn nhầm lẫn giữa các giá trị có cùng kiểu nguyên thủy. Chẳng hạn, `OrderId` và `CustomerId` có thể là hai kiểu riêng thay vì cùng dùng `String`. Cách này làm API rõ ràng và giảm lỗi truyền nhầm dữ liệu.
+Domain data types also help prevent mixing up values that share the same primitive type. For instance, `OrderId` and `CustomerId` can be two distinct types rather than both using `String`. This makes the API clearer and reduces accidental data mix-ups.
 
-### 3.6. Extension function và receiver lambda
+### 3.6. Extension Functions and Receiver Lambdas
 
-Một số ngôn ngữ chủ hỗ trợ mở rộng cú pháp API mạnh hơn Java. Kotlin có extension function và lambda với receiver, cho phép tạo cấu trúc lồng nhau gần với ngôn ngữ cấu hình.
+Some host languages support stronger API syntactic extensions than Java. Kotlin has extension functions and lambdas with receivers, allowing nested structures close to configuration languages.
 
 ~~~kotlin
 data class Order(val id: String, val paid: Boolean)
@@ -227,15 +227,15 @@ val policy = orderPolicy {
 }
 ~~~
 
-Lambda `OrderPolicyBuilder.() -> Unit` có `OrderPolicyBuilder` làm receiver. Vì vậy, bên trong khối, người dùng có thể gọi `require` trực tiếp mà không cần viết `builder.require(...)`. Đây là một kỹ thuật thường dùng để xây dựng Kotlin DSL.
+The lambda `OrderPolicyBuilder.() -> Unit` has `OrderPolicyBuilder` as its receiver. Inside the block, users can call `require` directly without writing `builder.require(...)`. This is a common technique for building Kotlin DSLs.
 
-Java không có extension function hoặc lambda receiver theo cách Kotlin cung cấp. Trong Java, có thể đạt trải nghiệm gần tương tự bằng builder, phương thức lồng nhau, static import và lambda nhận đối tượng cấu hình tường minh.
+Java does not have extension functions or receiver lambdas in the way Kotlin provides. In Java, a similar experience can be achieved with builders, nested methods, static imports, and lambdas receiving an explicit configuration object.
 
-### 3.7. Operator overloading và cú pháp đặc thù của ngôn ngữ chủ
+### 3.7. Operator Overloading and Host-Specific Syntax
 
-Một số ngôn ngữ cho phép định nghĩa lại ý nghĩa của toán tử trong những kiểu do người dùng tạo. Kotlin và Scala có những cơ chế như vậy; Java không hỗ trợ nạp chồng toán tử do người dùng định nghĩa.
+Some languages allow redefining the meaning of operators for user-defined types. Kotlin and Scala have such mechanisms; Java does not support user-defined operator overloading.
 
-Ví dụ Kotlin có thể dùng toán tử `plus` cho một kiểu miền:
+For example, Kotlin can use the `plus` operator for a domain type:
 
 ~~~kotlin
 data class Money(val amount: Long) {
@@ -245,17 +245,17 @@ data class Money(val amount: Long) {
 val total = Money(100) + Money(50)
 ~~~
 
-Biểu thức `+` có ý nghĩa cộng hai giá trị tiền. Khi sử dụng operator overloading, cần bảo đảm ý nghĩa gần với trực giác của toán tử và không tạo hành vi bất ngờ. Không nên dùng toán tử quen thuộc cho thao tác có tác dụng phụ hoặc ý nghĩa nghiệp vụ khó đoán.
+The `+` expression has the meaning of adding two monetary values. When using operator overloading, ensure the meaning stays close to the operator's intuition and does not create surprising behavior. Familiar operators should not be used for operations with side effects or unpredictable business meanings.
 
-Các ngôn ngữ như Scala còn cung cấp nhiều khả năng trừu tượng hóa để xây dựng DSL ngắn gọn. Tuy vậy, cú pháp càng dựa nhiều vào tính năng nâng cao của host language thì người mới càng cần hiểu ngôn ngữ chủ để đọc và sửa DSL.
+Languages like Scala also offer rich abstraction capabilities for building concise DSLs. However, the more syntax relies on advanced features of the host language, the more newcomers need to understand the host language to read and edit the DSL.
 
-## 4. Ví dụ xây dựng DSL nhúng bằng Java
+## 4. Example of Building an Embedded DSL in Java
 
-Giả sử cần mô tả các quy tắc xác nhận đơn hàng. Người dùng mong muốn khai báo điều kiện và hành động bằng thuật ngữ của miền, đồng thời tận dụng hệ thống kiểu Java.
+Suppose we need to describe order confirmation rules. Users want to declare conditions and actions using domain terminology while leveraging Java's type system.
 
-### Mục tiêu API
+### Target API
 
-Một cách sử dụng mong muốn:
+A desired usage style:
 
 ~~~java
 Policy policy = policy("standard-order")
@@ -264,15 +264,15 @@ Policy policy = policy("standard-order")
     .build();
 ~~~
 
-API cần cung cấp:
+The API needs to provide:
 
-- `policy(name)` để bắt đầu khai báo chính sách.
-- `rule(name, condition, action)` để thêm một quy tắc.
-- `condition` là điều kiện nhận `Order` và trả về `boolean`.
-- `action` là hành động nhận `Order` và không cần trả về giá trị.
-- `build()` để kiểm tra và tạo đối tượng chính sách bất biến hoặc đã hoàn chỉnh.
+- `policy(name)` to start declaring a policy.
+- `rule(name, condition, action)` to add a rule.
+- `condition` as a condition taking an `Order` and returning `boolean`.
+- `action` as an action taking an `Order` and returning no value.
+- `build()` to validate and produce an immutable or finalized policy object.
 
-### Các kiểu miền tối thiểu
+### Minimal Domain Types
 
 ~~~java
 public final class Order {
@@ -298,9 +298,9 @@ public final class Order {
 }
 ~~~
 
-Đây là mô hình tối giản để minh họa DSL. Trong ứng dụng thực tế, các phương thức miền cần bảo vệ bất biến, kiểm tra trạng thái hiện tại và xử lý lỗi phù hợp.
+This is a minimal model to illustrate the DSL. In a real application, domain methods must protect invariants, check current state, and handle errors properly.
 
-### Cài đặt builder và quy tắc
+### Implementing the Builder and Rules
 
 ~~~java
 import java.util.ArrayList;
@@ -370,9 +370,9 @@ public final class Policy {
 }
 ~~~
 
-Đoạn mã minh họa một triển khai nhỏ, trong đó builder thu thập quy tắc và `Policy.apply` thực thi chúng theo thứ tự khai báo. Các quy tắc được biểu diễn bằng `Predicate<Order>` và `Consumer<Order>`, nên trình biên dịch kiểm tra kiểu dữ liệu được truyền vào.
+The snippet illustrates a small implementation where the builder collects rules and `Policy.apply` executes them in declaration order. Rules are represented using `Predicate<Order>` and `Consumer<Order>`, so the compiler checks the types of passed arguments.
 
-### Sử dụng DSL
+### Using the DSL
 
 ~~~java
 import static com.example.Policy.policy;
@@ -386,22 +386,22 @@ Order order = new Order();
 standardPolicy.apply(order);
 ~~~
 
-Người đọc có thể hiểu ý nghĩa tổng thể mà không cần xem phần cài đặt builder. Tuy nhiên, để DSL đáng tin cậy trong sản phẩm thật, cần bổ sung những quyết định mà ví dụ tối giản chưa xử lý:
+Readers can understand the overall intent without looking at the builder implementation. However, for a DSL to be reliable in production, decisions not handled by the minimal example must be addressed:
 
-- Nếu một hành động làm thay đổi điều kiện của quy tắc tiếp theo, chính sách có chủ ý đánh giá lại điều kiện đó không?
-- Nếu một hành động phát sinh lỗi, các quy tắc còn lại có tiếp tục chạy không?
-- Nếu hai quy tắc xung đột, thứ tự khai báo có quyết định kết quả không?
-- Có cần dừng sau quy tắc đầu tiên khớp điều kiện không?
-- Có cần kiểm tra trùng tên, quy tắc không thể đạt tới hoặc điều kiện mâu thuẫn không?
-- Các hành động có cần chạy trong một giao dịch để bảo đảm tính nhất quán không?
+- If an action changes the condition of a subsequent rule, is the policy intended to re-evaluate that condition?
+- If an action throws an error, do remaining rules continue running?
+- If two rules conflict, does declaration order determine the outcome?
+- Should execution stop after the first matching rule?
+- Do duplicate names, unreachable rules, or conflicting conditions need to be checked?
+- Do actions need to run inside a transaction to ensure consistency?
 
-Những câu hỏi này thuộc ngữ nghĩa của DSL và phải được xác định rõ. Cú pháp fluent dễ đọc không tự động bảo đảm hành vi đúng.
+These questions belong to the DSL's semantics and must be explicitly defined. Readable fluent syntax does not automatically guarantee correct behavior.
 
-## 5. Một số dạng DSL nhúng phổ biến
+## 5. Some Common Forms of Embedded DSLs
 
-### DSL truy vấn và biến đổi dữ liệu
+### Data Query and Transformation DSLs
 
-Java Stream API là ví dụ nổi bật. Người dùng mô tả một pipeline gồm nguồn dữ liệu, thao tác trung gian và thao tác kết thúc:
+The Java Stream API is a prominent example. Users describe a pipeline consisting of a data source, intermediate operations, and a terminal operation:
 
 ~~~java
 Map<Department, Long> counts = employees.stream()
@@ -412,11 +412,11 @@ Map<Department, Long> counts = employees.stream()
     ));
 ~~~
 
-Các thao tác như `filter`, `map`, `flatMap`, `sorted`, `groupingBy` và `counting` tạo nên từ vựng của miền xử lý dữ liệu. Người dùng kết hợp các thao tác bằng cú pháp Java và nhận lợi ích từ generic type, lambda và kiểm tra kiểu.
+Operations such as `filter`, `map`, `flatMap`, `sorted`, `groupingBy`, and `counting` form the vocabulary of the data processing domain. Users compose operations using Java syntax and gain benefits from generic types, lambdas, and type checking.
 
-### DSL kiểm thử
+### Testing DSLs
 
-Các framework kiểm thử thường cung cấp API có thể đọc như một kịch bản:
+Testing frameworks often provide APIs readable like a scenario:
 
 ~~~java
 assertThat(order.status())
@@ -425,11 +425,11 @@ assertThat(order.status())
 verify(paymentGateway).capture(order.total());
 ~~~
 
-Các thư viện kiểm thử hành vi còn cho phép diễn đạt điều kiện, hành động và kết quả bằng các lời gọi liên tiếp. DSL kiểm thử làm cho ý định của ca kiểm thử rõ hơn, đồng thời vẫn chạy trong hệ sinh thái ngôn ngữ chủ.
+Behavior-testing libraries also allow expressing conditions, actions, and outcomes through consecutive calls. Testing DSLs make the intent of a test case clearer while still running within the host language ecosystem.
 
-### DSL cấu hình build
+### Build Configuration DSLs
 
-Gradle hỗ trợ DSL bằng Groovy hoặc Kotlin. Ví dụ Kotlin DSL:
+Gradle supports DSLs in Groovy or Kotlin. Kotlin DSL example:
 
 ~~~kotlin
 plugins {
@@ -445,11 +445,11 @@ tasks.test {
 }
 ~~~
 
-Các khối `plugins`, `dependencies` và `tasks.test` là API cấu hình được biểu diễn bằng cú pháp Kotlin. Người dùng khai báo mong muốn cấu hình; Gradle đọc cấu trúc đó để tạo và thực thi đồ thị tác vụ.
+The `plugins`, `dependencies`, and `tasks.test` blocks are configuration APIs expressed in Kotlin syntax. Users declare desired configuration; Gradle reads that structure to build and execute the task graph.
 
-### DSL định tuyến hoặc cấu hình ứng dụng
+### Routing or Application Configuration DSLs
 
-Framework web có thể cung cấp API để khai báo tuyến:
+Web frameworks can provide APIs for declaring routes:
 
 ~~~java
 router.get("/orders/{id}", request -> {
@@ -458,11 +458,11 @@ router.get("/orders/{id}", request -> {
 });
 ~~~
 
-Các lời gọi `get`, `pathParam` và lambda handler tạo một cách diễn đạt chuyên biệt cho miền định tuyến HTTP. Kiểu dữ liệu và chữ ký hàm giúp người dùng biết dữ liệu nào có thể truy cập ở từng bước.
+Calls like `get`, `pathParam`, and handler lambdas create a specialized style of expression for the HTTP routing domain. Data types and function signatures help users know what data is accessible at each step.
 
-### DSL mô tả giao dịch hoặc truy vấn bằng API
+### Transaction or Query Description DSLs via APIs
 
-Một API có thể mô tả điều kiện truy vấn bằng đối tượng và lời gọi phương thức:
+An API can describe query conditions using objects and method calls:
 
 ~~~java
 Predicate<Order> condition = order ->
@@ -470,38 +470,38 @@ Predicate<Order> condition = order ->
         && order.total().compareTo(minimumTotal) >= 0;
 ~~~
 
-Ở mức phức tạp hơn, thư viện có thể tạo cây biểu thức để phân tích, tối ưu hoặc sinh câu truy vấn. Khi API chỉ tạo và giữ cấu trúc biểu thức, nó có thể trì hoãn việc thực thi đến một thời điểm khác.
+At a more advanced level, a library can build an expression tree to analyze, optimize, or generate query statements. When an API only creates and holds an expression structure, it can defer execution to another time.
 
-## 6. Tận dụng hệ thống kiểu của ngôn ngữ chủ
+## 6. Leveraging the Host Language's Type System
 
-Một lợi thế quan trọng của DSL nhúng là khả năng sử dụng hệ thống kiểu của host language. Thay vì phân tích một văn bản tùy ý rồi tự kiểm tra mọi loại giá trị, DSL có thể biểu diễn nhiều ràng buộc ngay trong chữ ký API.
+An important advantage of embedded DSLs is the ability to use the host language's type system. Instead of parsing arbitrary text and manually checking every kind of value, the DSL can encode many constraints directly in API signatures.
 
-### Kiểm tra kiểu khi biên dịch
+### Compile-Time Type Checking
 
-Giả sử API yêu cầu một `Predicate<Order>`:
+Suppose the API requires a `Predicate<Order>`:
 
 ~~~java
 rule("paid", Order::isPaid, Order::confirm);
 ~~~
 
-Nếu người dùng truyền một phương thức không tương thích với `Order`, trình biên dịch có thể báo lỗi. Điều này giúp phát hiện một số lỗi trước khi chương trình chạy.
+If a user passes a method incompatible with `Order`, the compiler can report an error. This helps catch some mistakes before the program runs.
 
-Tuy nhiên, kiểm tra kiểu không thay thế kiểm tra nghiệp vụ. Trình biên dịch có thể xác nhận rằng một hàm nhận `Order` và trả về `boolean`, nhưng không biết điều kiện đó có đúng với chính sách thanh toán của tổ chức hay không. Những quy tắc như “thanh toán đã được chấp nhận” vẫn cần được xác nhận bằng mô hình miền và kiểm thử.
+However, type checking does not replace business validation. The compiler can confirm that a function takes an `Order` and returns `boolean`, but it does not know whether that condition aligns with the organization's payment policy. Rules such as “payment has been accepted” still must be verified through domain modeling and testing.
 
-### Kiểu miền thay cho kiểu nguyên thủy
+### Domain Types Instead of Primitives
 
-Thay vì dùng `String` cho mọi mã định danh, có thể định nghĩa:
+Instead of using `String` for every identifier, you can define:
 
 ~~~java
 public record OrderId(String value) {}
 public record CustomerId(String value) {}
 ~~~
 
-API nhận `OrderId` sẽ không vô tình chấp nhận `CustomerId` nếu hai kiểu không có quan hệ chuyển đổi. Các kiểu như `Money`, `Quantity`, `EmailAddress` và `TimeRange` cũng có thể chứa quy tắc kiểm tra riêng.
+An API accepting `OrderId` will not accidentally accept `CustomerId` if the two types have no conversion relationship. Types such as `Money`, `Quantity`, `EmailAddress`, and `TimeRange` can also encapsulate their own validation rules.
 
-### Kiểu trạng thái và API theo từng giai đoạn
+### State Types and Staged APIs
 
-Một DSL có thể sử dụng kiểu khác nhau cho từng giai đoạn builder để hạn chế gọi sai thứ tự. Ví dụ, builder của một yêu cầu đặt chỗ có thể chỉ cho phép `confirm()` sau khi đã chọn phòng và thời gian.
+A DSL can use distinct types for each builder stage to prevent out-of-order calls. For example, a reservation request builder might only allow `confirm()` after selecting a room and time.
 
 ~~~java
 interface NeedRoom {
@@ -517,44 +517,44 @@ interface Ready {
 }
 ~~~
 
-API theo giai đoạn giúp một số trạng thái không hợp lệ khó biểu diễn ngay từ lúc biên dịch. Đổi lại, số lượng kiểu và độ phức tạp của API tăng lên. Chỉ nên dùng khi lợi ích của việc ngăn lỗi đủ lớn.
+Staged APIs make certain invalid states hard to even express at compile time. In return, the number of types and API complexity increase. They should only be used when the benefit of error prevention is large enough.
 
-### Giới hạn của kiểm tra tĩnh
+### Limits of Static Checking
 
-Không phải mọi điều kiện đều biết được khi biên dịch. Một quy tắc có thể phụ thuộc vào dữ liệu trong cơ sở dữ liệu, quyền hiện tại của người dùng hoặc trạng thái của dịch vụ bên ngoài. DSL cần phân biệt:
+Not all conditions are known at compile time. A rule may depend on database records, the user's current permissions, or the status of external services. The DSL must distinguish between:
 
-- **Lỗi cú pháp hoặc kiểu:** cấu trúc lời gọi sai, kiểu tham số không phù hợp.
-- **Lỗi cấu hình tĩnh:** thiếu trường bắt buộc, khai báo trùng hoặc tham chiếu không hợp lệ có thể phát hiện trước khi chạy.
-- **Vi phạm quy tắc lúc chạy:** dữ liệu thực tế không đáp ứng điều kiện nghiệp vụ tại thời điểm thực thi.
-- **Lỗi môi trường:** dịch vụ ngoài không sẵn sàng, timeout hoặc lỗi truy cập.
+- **Syntax or type errors:** malformed call structure, incompatible parameter types.
+- **Static configuration errors:** missing required fields, duplicate declarations, or invalid references detectable before running.
+- **Runtime rule violations:** actual data failing business conditions at execution time.
+- **Environment errors:** external service unavailable, timeouts, or access failures.
 
-Thông báo lỗi nên chỉ rõ loại lỗi, vị trí hoặc quy tắc liên quan và cách xử lý nếu có thể.
+Error messages should clearly indicate the error type, relevant location or rule, and how to resolve it if possible.
 
-## 7. Thiết kế cú pháp của một DSL nhúng
+## 7. Designing the Syntax of an Embedded DSL
 
-DSL nhúng không có quyền tự do tạo ngữ pháp hoàn toàn mới, vì vậy thiết kế chủ yếu là thiết kế API và cách kết hợp các cấu trúc hợp lệ của ngôn ngữ chủ.
+An embedded DSL does not have the freedom to invent an entirely new grammar, so design is mainly about designing APIs and combining valid constructs of the host language.
 
-### Bắt đầu từ từ vựng của miền
+### Start from Domain Vocabulary
 
-Thu thập động từ, danh từ và điều kiện mà chuyên gia miền thường dùng. Ví dụ trong miền giao hàng:
+Gather verbs, nouns, and conditions that domain experts commonly use. For example, in the delivery domain:
 
-- Danh từ: `Shipment`, `Address`, `DeliveryWindow`, `Carrier`.
-- Động từ: `dispatch`, `assign`, `track`, `cancel`, `confirm`.
-- Điều kiện: `withinDistance`, `available`, `requiresSignature`.
-- Kết quả: `scheduled`, `inTransit`, `delivered`, `failed`.
+- Nouns: `Shipment`, `Address`, `DeliveryWindow`, `Carrier`.
+- Verbs: `dispatch`, `assign`, `track`, `cancel`, `confirm`.
+- Conditions: `withinDistance`, `available`, `requiresSignature`.
+- Outcomes: `scheduled`, `inTransit`, `delivered`, `failed`.
 
-Chọn tên API có ý nghĩa trong ngữ cảnh. Tránh tạo ra một lớp từ vựng hoàn toàn khác với cách gọi trong nghiệp vụ.
+Choose API names that make sense in context. Avoid creating a vocabulary completely divorced from business terminology.
 
-### Thiết kế cách đọc từ ngoài vào trong
+### Design for Outside-In Reading
 
-Một lời gọi DSL nên giúp người đọc trả lời nhanh:
+A DSL call should help readers quickly answer:
 
-1. Đang khai báo hoặc thực hiện đối tượng gì?
-2. Điều kiện hoặc hành động nào được mô tả?
-3. Dữ liệu nào được sử dụng?
-4. Kết quả hoặc tác dụng phụ nào có thể xảy ra?
+1. What object is being declared or acted upon?
+2. What condition or action is being described?
+3. What data is being used?
+4. What result or side effects may occur?
 
-Ví dụ:
+Example:
 
 ~~~java
 deliveryPolicy("regional")
@@ -564,11 +564,11 @@ deliveryPolicy("regional")
     .build();
 ~~~
 
-Người đọc nhận ra đây là cấu hình chính sách giao hàng theo vùng. Tuy nhiên, cần làm rõ `maxDistance` có đơn vị gì, khoảng cách được tính theo đường chim bay hay tuyến đường, và điều gì xảy ra khi vượt giới hạn.
+Readers recognize this as a regional delivery policy configuration. However, it must be made clear what unit `maxDistance` uses, whether distance is measured straight-line or by route, and what happens when the limit is exceeded.
 
-### Cân nhắc cú pháp lồng nhau
+### Consider Nested Syntax
 
-Lambda hoặc builder lồng nhau phù hợp khi cấu hình có cấu trúc cha-con:
+Nested lambdas or builders work well when configuration has a parent-child structure:
 
 ~~~java
 workflow("refund")
@@ -581,27 +581,27 @@ workflow("refund")
     .build();
 ~~~
 
-Cấu trúc lồng giúp gom các thiết lập cùng một bước. Không nên lồng quá nhiều cấp khiến người dùng khó xác định phạm vi của lambda hoặc biến đang được tham chiếu.
+Nesting groups settings belonging to the same step. Avoid nesting too many levels deep, which makes it hard for users to identify lambda scope or which variable is being referenced.
 
-### Tránh API có ngữ nghĩa mơ hồ
+### Avoid APIs with Ambiguous Semantics
 
-Một số phương thức như `apply`, `execute`, `process`, `use` có thể quá chung nếu không có ngữ cảnh. Hãy dùng tên miền cụ thể hoặc cung cấp kiểu tham số và kiểu trả về rõ ràng.
+Some methods such as `apply`, `execute`, `process`, and `use` can be too generic without context. Use specific domain names or provide clear parameter and return types.
 
-Ví dụ, `cancelOrder(order)` dễ hiểu hơn `process(order)` nếu hành động thật sự là hủy đơn. Tương tự, phân biệt `validate`, `authorize`, `reserve` và `confirm` vì chúng có thể là các bước nghiệp vụ khác nhau.
+For example, `cancelOrder(order)` is easier to understand than `process(order)` if the actual action is cancelling an order. Similarly, distinguish `validate`, `authorize`, `reserve`, and `confirm` because they can be distinct business steps.
 
-## 8. Ngữ nghĩa và mô hình thực thi
+## 8. Semantics and Execution Model
 
-Thiết kế DSL nhúng không dừng ở việc tạo ra một API đẹp. Cần xác định chính xác mỗi lời gọi có ý nghĩa gì và khi nào hành vi xảy ra.
+Designing an embedded DSL does not stop at making a pleasant API. You must precisely define what each call means and when behavior occurs.
 
-### Thực thi ngay (eager execution)
+### Eager Execution
 
-Một lời gọi có thể thực hiện hành động ngay khi được gọi. Ví dụ, `repository.save(order)` thường ghi dữ liệu ngay trong thao tác gọi, tùy hợp đồng của API.
+A call can perform its action immediately when invoked. For example, `repository.save(order)` usually writes data during the call itself, depending on the API contract.
 
-Ưu điểm là luồng điều khiển dễ hiểu. Nhược điểm là khi DSL được dùng để mô tả một kế hoạch hoặc quy trình, việc thực thi ngay có thể làm khó phân tích, tối ưu, xem trước hoặc xác nhận toàn bộ cấu hình trước khi chạy.
+The advantage is straightforward control flow. The disadvantage is that when the DSL is used to describe a plan or workflow, immediate execution can make it harder to analyze, optimize, preview, or validate the entire configuration before running.
 
-### Xây dựng cấu trúc rồi thực thi (deferred execution)
+### Building Structure Then Executing (Deferred Execution)
 
-Một DSL có thể chỉ tạo đối tượng biểu diễn hoặc cây biểu thức trước, sau đó mới thực thi:
+A DSL can build a representation object or expression tree first, and execute it later:
 
 ~~~java
 Query<Order> query = query(Order.class)
@@ -611,13 +611,13 @@ Query<Order> query = query(Order.class)
 List<Order> result = query.execute();
 ~~~
 
-Ở đây, các lời gọi đầu tiên mô tả truy vấn. `execute()` mới yêu cầu hệ thống chạy truy vấn. Thư viện có thể kiểm tra, tối ưu hoặc chuyển cấu trúc đó thành SQL.
+Here, the initial calls describe the query. `execute()` is what asks the system to run the query. The library can validate, optimize, or translate that structure into SQL.
 
-Hai cách thực thi có thể cùng tồn tại trong một DSL. Cần đặt tên rõ để người dùng biết lời gọi nào chỉ xây dựng cấu hình, lời gọi nào thực hiện tác dụng phụ.
+Both execution styles can coexist in one DSL. Name things clearly so users know which calls only build configuration and which cause side effects.
 
-### Mô hình lệnh và mô hình khai báo
+### Imperative Model and Declarative Model
 
-DSL theo phong cách mệnh lệnh (*imperative*) mô tả các bước cần thực hiện:
+An **imperative** DSL describes the steps to perform:
 
 ~~~java
 order.validate();
@@ -626,7 +626,7 @@ payment.capture(order);
 shipment.create(order);
 ~~~
 
-DSL theo phong cách khai báo (*declarative*) mô tả điều kiện hoặc kết quả mong muốn:
+A **declarative** DSL describes desired conditions or outcomes:
 
 ~~~java
 orderPolicy("standard")
@@ -635,116 +635,116 @@ orderPolicy("standard")
     .shipAfterConfirmation();
 ~~~
 
-Phong cách khai báo có thể giúp người dùng tập trung vào chính sách và để thư viện quyết định cách thực hiện. Tuy nhiên, DSL cần định nghĩa rõ thứ tự, ưu tiên, xử lý xung đột và hành vi khi thất bại.
+A declarative style helps users focus on policy and lets the library decide how to execute. However, the DSL must clearly define ordering, priorities, conflict resolution, and failure behavior.
 
-## 9. Lợi ích của DSL nhúng
+## 9. Benefits of Embedded DSLs
 
-### Tận dụng trình biên dịch và hệ thống kiểu
+### Leveraging the Compiler and Type System
 
-Các lỗi cú pháp, lỗi tên phương thức, sai số lượng tham số và nhiều lỗi kiểu có thể được phát hiện bởi trình biên dịch của ngôn ngữ chủ. Nhóm không cần tự xây dựng toàn bộ lexer, parser và bộ kiểm tra kiểu cho một cú pháp mới.
+Syntax errors, misspelled method names, wrong argument counts, and many type errors can be detected by the host language's compiler. The team does not need to build a full lexer, parser, and type checker for a new syntax.
 
-### Tích hợp trực tiếp với mã ứng dụng
+### Direct Integration with Application Code
 
-DSL có thể gọi trực tiếp đối tượng miền, dịch vụ, thư viện và thành phần hiện có. Không cần một lớp chuyển đổi văn bản DSL sang mô hình ứng dụng nếu API đã biểu diễn được cấu trúc cần thiết.
+The DSL can directly invoke domain objects, services, libraries, and existing components. There is no need for a translation layer from DSL text to application models if the API already represents the required structure.
 
-### Tận dụng IDE và công cụ phát triển
+### Leveraging IDEs and Development Tools
 
-Người dùng có thể nhận gợi ý mã, điều hướng đến định nghĩa, đổi tên, tìm tham chiếu, định dạng mã và chạy kiểm thử bằng công cụ của ngôn ngữ chủ. Trải nghiệm thực tế tùy thuộc cách API được thiết kế và mức độ hỗ trợ của IDE.
+Users can get code completion, go-to-definition, renaming, find references, code formatting, and test execution using the host language's tools. The actual experience depends on how the API is designed and IDE support levels.
 
-### Phân phối và quản lý phụ thuộc quen thuộc
+### Familiar Distribution and Dependency Management
 
-DSL thường được đóng gói cùng thư viện hoặc module của ngôn ngữ chủ. Nhóm có thể sử dụng hệ thống dependency, build, test và phát hành đang có.
+DSLs are typically packaged alongside libraries or modules of the host language. Teams can use existing dependency, build, test, and release systems.
 
-### Dễ tái sử dụng cơ chế của host language
+### Easy Reuse of Host Language Mechanisms
 
-Hàm, generic, module, interface, annotation, exception và các thư viện chuẩn có thể được tận dụng. Những khả năng này giúp giảm lượng hạ tầng phải xây dựng riêng.
+Functions, generics, modules, interfaces, annotations, exceptions, and standard libraries can all be leveraged. These capabilities reduce the amount of custom infrastructure needed.
 
-### Phù hợp với lập trình viên
+### Well Suited for Programmers
 
-Khi người dùng đã thành thạo ngôn ngữ chủ, họ có thể học DSL bằng cách hiểu thêm từ vựng và API của miền. Họ không phải học thêm một trình soạn thảo hoặc bộ công cụ hoàn toàn mới.
+When users are already proficient in the host language, they can learn the DSL by understanding the domain's vocabulary and APIs. They do not have to learn a brand-new editor or toolchain.
 
-## 10. Hạn chế và chi phí cần cân nhắc
+## 10. Limitations and Costs to Consider
 
-### Bị giới hạn bởi cú pháp ngôn ngữ chủ
+### Constrained by Host Language Syntax
 
-Ngôn ngữ chủ quyết định những biểu thức nào hợp lệ. Nếu cú pháp của nó không hỗ trợ cách diễn đạt tự nhiên cho miền, API có thể trở nên dài, nhiều dấu ngoặc hoặc khó đọc.
+The host language dictates which expressions are valid. If its syntax does not support natural expressions for the domain, the API can become verbose, filled with parentheses, or hard to read.
 
-Ví dụ, Java không cho phép định nghĩa toán tử mới hoặc extension function như Kotlin. Một biểu thức có thể cần gọi phương thức tĩnh hoặc builder nhiều bước thay vì dùng ký hiệu gần với ngôn ngữ nghiệp vụ.
+For example, Java does not allow defining new operators or extension functions like Kotlin. An expression may require static method calls or multi-step builders instead of notation close to business language.
 
-### Người dùng phải hiểu ngôn ngữ chủ
+### Users Must Understand the Host Language
 
-Một DSL nhúng thường khó tiếp cận với người không lập trình. Chuyên viên nghiệp vụ có thể phải hiểu kiểu dữ liệu, lambda, generic, import hoặc cấu trúc chương trình để sửa cấu hình.
+An embedded DSL is often hard to approach for non-programmers. Business specialists may have to understand data types, lambdas, generics, imports, or program structure to modify configurations.
 
-### API có thể rò rỉ chi tiết kỹ thuật
+### APIs Can Leak Technical Details
 
-Nếu người dùng phải biết quá nhiều về lớp triển khai, repository, transaction hoặc framework thì DSL không còn diễn đạt tốt ngôn ngữ miền. Cần tạo một lớp trừu tượng đủ rõ để che đi chi tiết không cần thiết.
+If users must know too much about implementation classes, repositories, transactions, or frameworks, the DSL no longer expresses the domain language well. An abstraction layer must be clear enough to hide unnecessary details.
 
-### Kiểm tra nghiệp vụ vẫn cần được xây dựng
+### Business Validation Still Needs to Be Built
 
-Trình biên dịch của host language chỉ hiểu quy tắc của ngôn ngữ chủ và chữ ký API. Nó không tự biết chính sách nghiệp vụ. Nhóm vẫn cần kiểm tra ngữ nghĩa, xác thực dữ liệu, thông báo lỗi và kiểm thử miền.
+The host language's compiler only understands host language rules and API signatures. It does not automatically know business policies. The team still needs semantic checks, data validation, error messages, and domain tests.
 
-### Thay đổi host language có thể ảnh hưởng DSL
+### Host Language Changes Can Affect the DSL
 
-Nâng cấp phiên bản ngôn ngữ, thư viện chuẩn hoặc framework có thể làm thay đổi hành vi, API hoặc khả năng tương thích của DSL. Người duy trì cần quản lý phiên bản và kiểm thử hồi quy.
+Upgrading the language version, standard library, or framework can alter the DSL's behavior, APIs, or compatibility. Maintainers must manage versioning and regression testing.
 
-### Có thể tạo ra API khó bảo trì
+### Can Produce Hard-to-Maintain APIs
 
-Một fluent API quá nhiều overload, generic phức tạp, lambda lồng sâu hoặc trạng thái builder khó hiểu sẽ làm tăng chi phí học và bảo trì. Cú pháp ngắn chưa chắc là cú pháp dễ hiểu.
+A fluent API with excessive overloads, complex generics, deeply nested lambdas, or confusing builder states increases learning and maintenance costs. Short syntax is not necessarily understandable syntax.
 
-## 11. Khi nào nên chọn DSL nhúng?
+## 11. When Should You Choose an Embedded DSL?
 
-DSL nhúng thường phù hợp khi:
+An embedded DSL is usually appropriate when:
 
-- Người sử dụng chủ yếu là lập trình viên quen ngôn ngữ chủ.
-- Miền có thể được biểu diễn bằng lời gọi API, biểu thức, kiểu dữ liệu và các cấu trúc hàm.
-- Cần tích hợp chặt với mô hình đối tượng, thư viện và dịch vụ của ứng dụng.
-- Cần tận dụng hệ thống kiểu, IDE, trình biên dịch và công cụ build có sẵn.
-- Cú pháp riêng không phải yêu cầu bắt buộc.
-- Quy mô ngôn ngữ và số lượng quy tắc có thể quản lý bằng một thư viện có cấu trúc tốt.
+- Users are primarily programmers familiar with the host language.
+- The domain can be expressed using API calls, expressions, data types, and function constructs.
+- Tight integration with the application's object model, libraries, and services is needed.
+- Leveraging the existing type system, IDE, compiler, and build tools is desired.
+- Custom syntax is not a strict requirement.
+- The language scale and number of rules can be managed with a well-structured library.
 
-DSL nhúng có thể không phù hợp khi:
+An embedded DSL may not be suitable when:
 
-- Người dùng chính là chuyên viên nghiệp vụ không quen lập trình.
-- Miền cần cú pháp rất khác với ngôn ngữ chủ để dễ đọc và dễ kiểm soát.
-- Cần cho phép người dùng chỉnh sửa cấu hình độc lập với quá trình biên dịch ứng dụng.
-- Cần phân tích, xác thực, chuyển đổi hoặc tối ưu một chương trình DSL như một tài liệu độc lập.
-- Cần hỗ trợ nhiều ngôn ngữ chủ hoặc nhiều môi trường thực thi khác nhau.
-- Yêu cầu kiểm soát chặt quyền thực thi, giới hạn tài nguyên hoặc sandbox cho mã do người dùng cung cấp.
+- Primary users are business specialists unfamiliar with programming.
+- The domain requires syntax very different from the host language for readability and control.
+- Users need to edit configurations independently of the application's compilation process.
+- A DSL program must be analyzed, validated, transformed, or optimized as an independent document.
+- Multiple host languages or different execution environments must be supported.
+- Strict execution permissions, resource limits, or sandboxing are required for user-supplied code.
 
-Đây là các dấu hiệu để cân nhắc, không phải quy tắc tuyệt đối. Một DSL nhúng vẫn có thể phục vụ cấu hình nghiệp vụ nếu API đủ đơn giản và người dùng có năng lực phù hợp; một DSL bên ngoài cũng có thể yêu cầu người dùng hiểu nhiều khái niệm kỹ thuật.
+These are considerations to weigh, not absolute rules. An embedded DSL can still serve business configuration if the API is simple enough and users have suitable skills; an external DSL can also require users to understand many technical concepts.
 
-## 12. So sánh Java, Kotlin, Groovy và Scala khi xây dựng DSL nhúng
+## 12. Comparing Java, Kotlin, Groovy, and Scala for Building Embedded DSLs
 
-Mỗi ngôn ngữ chủ cung cấp mức độ biểu đạt khác nhau. Việc lựa chọn cần xét đến kỹ năng đội ngũ, môi trường chạy và hệ sinh thái hiện tại.
+Each host language provides a different level of expressiveness. The choice should consider team skills, runtime environment, and existing ecosystem.
 
-| Ngôn ngữ chủ | Khả năng thường dùng để xây dựng DSL | Điểm cần cân nhắc |
+| Host Language | Features Commonly Used to Build DSLs | Points to Consider |
 |---|---|---|
-| Java | Fluent API, builder, lambda, method reference, generic, static import, annotation. | Cú pháp tương đối tường minh; không có operator overloading hoặc extension function do người dùng định nghĩa. |
-| Kotlin | Lambda with receiver, extension function, infix function, operator overloading, type-safe builder. | Cần hiểu thêm cú pháp Kotlin và một số quy ước của DSL; tương thích JVM nhưng cần cân nhắc API khi dùng từ Java. |
-| Groovy | Closure, dynamic dispatch, builder, method missing và cú pháp linh hoạt. | Khả năng động giúp DSL ngắn gọn nhưng một số lỗi chỉ xuất hiện lúc chạy; cần quản lý rõ hợp đồng API. |
-| Scala | Higher-order function, implicit/given, extension method, operator notation, type system phong phú. | Có khả năng biểu đạt mạnh nhưng một DSL quá trừu tượng có thể khó học và khó gỡ lỗi với người chưa quen Scala. |
+| Java | Fluent APIs, builders, lambdas, method references, generics, static imports, annotations. | Relatively explicit syntax; no user-defined operator overloading or extension functions. |
+| Kotlin | Lambdas with receivers, extension functions, infix functions, operator overloading, type-safe builders. | Requires understanding additional Kotlin syntax and DSL conventions; JVM-compatible, but API ergonomics from Java must be considered. |
+| Groovy | Closures, dynamic dispatch, builders, methodMissing, and flexible syntax. | Dynamic features keep DSLs concise, but some errors only appear at runtime; API contracts must be carefully managed. |
+| Scala | Higher-order functions, implicit/given, extension methods, operator notation, rich type system. | High expressive power, but an overly abstract DSL can be hard to learn and debug for those unfamiliar with Scala. |
 
 ### Java
 
-Java phù hợp khi dự án đã sử dụng JVM và cần API rõ ràng, có kiểu tĩnh. Builder, generic, lambda và static import có thể tạo ra DSL nội bộ đủ dễ đọc cho nhiều miền. Các giới hạn về cú pháp được bù lại bằng tính tường minh và khả năng hỗ trợ công cụ tốt.
+Java is suitable when a project already uses the JVM and needs explicit, statically typed APIs. Builders, generics, lambdas, and static imports can produce an internal DSL readable enough for many domains. Syntactic limitations are offset by explicitness and strong tooling support.
 
 ### Kotlin
 
-Kotlin có các tính năng thuận lợi cho DSL nhúng như extension function và lambda with receiver. Nhờ đó, có thể tạo cấu trúc lồng giống ngôn ngữ cấu hình mà vẫn giữ kiểm tra kiểu. Kotlin thường được chọn khi cần DSL có cú pháp gọn nhưng vẫn nằm trong hệ sinh thái JVM.
+Kotlin has features favorable to embedded DSLs such as extension functions and lambdas with receivers. This enables nested structures resembling configuration languages while preserving type checking. Kotlin is often chosen when a concise DSL syntax is desired while remaining in the JVM ecosystem.
 
 ### Groovy
 
-Groovy có cú pháp linh hoạt và closure, thường được dùng để viết cấu hình build hoặc tự động hóa. Khả năng động có thể làm DSL dễ đọc, nhưng cần thiết kế thông báo lỗi và kiểm tra cấu hình cẩn thận để giảm lỗi chỉ phát hiện lúc thực thi.
+Groovy has flexible syntax and closures, often used for writing build configurations or automation scripts. Its dynamic capabilities can make a DSL easy to read, but error messages and configuration validation must be carefully designed to reduce errors caught only at execution time.
 
 ### Scala
 
-Scala cung cấp abstraction mạnh để tạo DSL biểu đạt cao. Các hàm bậc cao, kiểu dữ liệu và cú pháp toán tử có thể giúp biểu diễn phép tính phức tạp. Nhóm cần kiểm soát độ trừu tượng để DSL không trở nên khó hiểu với người đọc thông thường.
+Scala provides powerful abstractions for creating highly expressive DSLs. Higher-order functions, data types, and operator notation can help express complex computations. Teams must keep abstraction levels in check so the DSL does not become confusing for ordinary readers.
 
-## 13. Tổ chức mã nguồn của một DSL nhúng
+## 13. Organizing Source Code of an Embedded DSL
 
-Khi DSL lớn dần, nên tổ chức mã nguồn theo trách nhiệm thay vì gom toàn bộ API vào một lớp tiện ích.
+As a DSL grows, source code should be organized by responsibility rather than lumping the entire API into a single utility class.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ~~~text
 order-policy-dsl/
@@ -775,43 +775,43 @@ order-policy-dsl/
     PolicyExecutionTest.java
 ~~~
 
-Ý nghĩa các phần:
+Meaning of each part:
 
-- `domain` chứa khái niệm và quy tắc miền độc lập với cách viết DSL.
-- `api` cung cấp từ vựng và cấu trúc để người dùng khai báo DSL.
-- `validation` kiểm tra cấu hình và phát hiện lỗi trước khi thực thi khi có thể.
-- `execution` diễn giải hoặc thực thi mô hình chính sách.
-- `integration` định nghĩa ranh giới với hệ thống bên ngoài.
-- `examples` cung cấp chương trình mẫu.
-- `tests` kiểm tra cú pháp API, ngữ nghĩa, xác thực và hành vi.
+- `domain` contains domain concepts and rules independent of how the DSL is written.
+- `api` provides vocabulary and constructs for users to declare the DSL.
+- `validation` checks configuration and catches errors before execution when possible.
+- `execution` interprets or executes the policy model.
+- `integration` defines boundaries with external systems.
+- `examples` provides sample programs.
+- `tests` tests API syntax, semantics, validation, and behavior.
 
-Tách mô hình miền khỏi API DSL giúp thay đổi cách diễn đạt mà không phải viết lại toàn bộ quy tắc nghiệp vụ. Nó cũng giúp nhóm kiểm thử mô hình độc lập với cách người dùng khai báo.
+Separating the domain model from the DSL API allows changing the expression style without rewriting all business rules. It also lets the team test the model independently of how users declare it.
 
-## 14. Kiểm thử DSL nhúng
+## 14. Testing Embedded DSLs
 
-DSL nhúng là mã của ngôn ngữ chủ, nhưng vẫn có ngữ nghĩa riêng cần kiểm thử. Không nên chỉ kiểm tra rằng chương trình biên dịch thành công.
+An embedded DSL is host-language code, yet it still has its own semantics that need testing. One should not just test that the program compiles successfully.
 
-### Kiểm thử API và builder
+### Testing APIs and Builders
 
-Kiểm tra builder tạo đúng cấu trúc, từ chối giá trị thiếu hoặc sai và bảo đảm các bất biến được giữ. Ví dụ, tên chính sách rỗng hoặc quy tắc không có điều kiện phải được xử lý theo hợp đồng API.
+Check that the builder produces the right structure, rejects missing or invalid values, and preserves invariants. For example, an empty policy name or a rule without a condition must be handled according to the API contract.
 
-### Kiểm thử ngữ nghĩa
+### Testing Semantics
 
-Kiểm tra ý nghĩa của mỗi cấu trúc DSL. Nếu `rule` được khai báo trước `build`, cần xác nhận quy tắc được giữ đúng thứ tự và được áp dụng theo chính sách đã định.
+Test the meaning of each DSL construct. If `rule` is declared before `build`, verify that rules are kept in the right order and applied according to the defined policy.
 
-### Kiểm thử hành vi đầu cuối
+### End-to-End Behavior Testing
 
-Tạo chương trình DSL mẫu, áp dụng lên dữ liệu đại diện và kiểm tra kết quả. Ví dụ, chính sách xác nhận đơn không được xác nhận đơn chưa thanh toán.
+Create sample DSL programs, apply them to representative data, and verify the outcomes. For example, an order confirmation policy must not confirm unpaid orders.
 
-### Kiểm thử lỗi và chẩn đoán
+### Testing Errors and Diagnostics
 
-Kiểm tra thông báo khi cấu hình không hợp lệ, hành động ném exception, dữ liệu ngoài thiếu hoặc dịch vụ tích hợp gặp lỗi. Thông báo nên giúp người dùng biết lỗi nằm ở khai báo nào và cách khắc phục.
+Check messages when configuration is invalid, actions throw exceptions, external data is missing, or integration services fail. Messages should help users know which declaration caused the error and how to fix it.
 
-### Kiểm thử tương thích
+### Compatibility Testing
 
-Khi nâng cấp host language hoặc thư viện, chạy kiểm thử trên các chương trình DSL mẫu đã phát hành. Điều này giúp phát hiện thay đổi hành vi hoặc lỗi nguồn tương thích.
+When upgrading the host language or library, run tests against previously released sample DSL programs. This helps detect behavioral changes or source-compatibility regressions.
 
-Ví dụ kiểm thử JUnit:
+JUnit test example:
 
 ~~~java
 @Test
@@ -827,92 +827,92 @@ void confirmsOnlyPaidOrders() {
 }
 ~~~
 
-Ví dụ này giả định `Order` mới tạo chưa thanh toán. Trong một bộ kiểm thử thực tế, nên có cả trường hợp thanh toán thành công, trường hợp chưa thanh toán và trường hợp trạng thái không hợp lệ.
+This example assumes a newly created `Order` is unpaid. In a real test suite, there should be cases for successful payment, unpaid orders, and invalid states.
 
-## 15. Tài liệu hóa và trải nghiệm người dùng
+## 15. Documentation and User Experience
 
-Một DSL nhúng tốt cần tài liệu hướng dẫn theo góc nhìn người sử dụng, không chỉ tài liệu Javadoc của từng phương thức.
+A good embedded DSL needs guide documentation written from the user's perspective, not just Javadoc for individual methods.
 
-Nên cung cấp:
+It should provide:
 
-- **Từ vựng miền:** giải thích ý nghĩa của các khái niệm, trạng thái và quy tắc.
-- **Ví dụ hoàn chỉnh:** chương trình DSL có thể biên dịch hoặc chạy được, kèm đầu vào và kết quả mong đợi.
-- **Hướng dẫn theo tác vụ:** cách tạo một chính sách, truy vấn, quy trình hoặc cấu hình thường gặp.
-- **Tài liệu API:** kiểu tham số, giá trị trả về, ngoại lệ, tác dụng phụ và thứ tự gọi.
-- **Hướng dẫn lỗi:** giải thích lỗi thường gặp và cách sửa.
-- **Quy tắc tương thích:** thay đổi API, phiên bản thư viện và cách di chuyển mã cũ.
+- **Domain vocabulary:** explaining the meanings of concepts, states, and rules.
+- **Complete examples:** compilable or runnable DSL programs with inputs and expected results.
+- **Task-oriented guides:** how to create a common policy, query, workflow, or configuration.
+- **API documentation:** parameter types, return values, exceptions, side effects, and call ordering.
+- **Error guides:** explaining common errors and how to fix them.
+- **Compatibility rules:** API changes, library versions, and how to migrate old code.
 
-Ví dụ nên thể hiện cả trường hợp thành công lẫn trường hợp bị từ chối. Nếu API có nhiều kiểu builder, tài liệu cần chỉ ra bước tiếp theo hợp lệ và thời điểm cấu hình được thực thi.
+Examples should demonstrate both successful and rejected cases. If the API has multiple builder types, documentation should indicate valid next steps and when configuration is executed.
 
-## 16. Bảo mật và ranh giới thực thi
+## 16. Security and Execution Boundaries
 
-DSL nhúng có thể chạy với đầy đủ quyền của chương trình chủ. Nếu người dùng được phép cung cấp lambda hoặc đoạn mã tùy ý, họ có thể gọi bất kỳ API nào mà ngữ cảnh thực thi cho phép. Vì vậy, không nên coi DSL nhúng là sandbox tự động.
+An embedded DSL can run with the full privileges of the host program. If users are allowed to supply lambdas or arbitrary code snippets, they can call any API permitted by the execution context. Therefore, an embedded DSL should not be treated as an automatic sandbox.
 
-Với mã chỉ do lập trình viên tin cậy viết và được biên dịch như một phần của ứng dụng, quyền thực thi thường được quản lý theo quy trình phát triển phần mềm. Với cấu hình hoặc mã do người dùng bên ngoài cung cấp, cần đánh giá kỹ hơn:
+For code written solely by trusted developers and compiled as part of the application, execution privileges are normally managed through the software development process. For configurations or code supplied by external users, closer evaluation is required:
 
-- Ai được phép tạo và sửa chương trình DSL?
-- DSL có cho phép thực thi lambda tùy ý hay chỉ khai báo dữ liệu và biểu thức giới hạn?
-- Chương trình có thể truy cập file, mạng, biến môi trường hoặc dịch vụ nhạy cảm không?
-- Có giới hạn thời gian, bộ nhớ và số lần gọi dịch vụ không?
-- Có ghi nhận người tạo, người phê duyệt và lịch sử thực thi không?
-- Có thể xác thực cấu hình trước khi đưa vào môi trường chạy thật không?
+- Who is allowed to create and edit DSL programs?
+- Does the DSL allow executing arbitrary lambdas, or only declaring data and restricted expressions?
+- Can the program access files, networks, environment variables, or sensitive services?
+- Are there limits on execution time, memory, and number of service calls?
+- Are creators, approvers, and execution history recorded?
+- Can configurations be validated before entering the production environment?
 
-Nếu cần cho phép người dùng không đáng tin cậy khai báo quy tắc, một DSL bên ngoài với ngữ pháp và tập biểu thức giới hạn có thể dễ kiểm soát hơn. Dù chọn hướng nào, ranh giới quyền hạn và dữ liệu phải được xác định rõ.
+If untrusted users need to declare rules, an external DSL with a restricted grammar and expression set may be easier to control. Whichever direction is chosen, permission and data boundaries must be clearly defined.
 
-## 17. Quản lý phiên bản và tương thích
+## 17. Versioning and Compatibility Management
 
-Vì DSL nhúng phụ thuộc vào API của ngôn ngữ chủ, thay đổi chữ ký phương thức có thể làm mã DSL hiện tại không biên dịch hoặc thay đổi hành vi.
+Because an embedded DSL depends on host language APIs, changing method signatures can cause existing DSL code to fail to compile or behave differently.
 
-Một số nguyên tắc:
+Some principles:
 
-1. Xem các phương thức và kiểu công khai của DSL là hợp đồng được sử dụng bởi mã bên ngoài.
-2. Ưu tiên bổ sung API mới mà vẫn giữ cách gọi cũ trong thời gian chuyển tiếp.
-3. Khi cần loại bỏ phương thức, đánh dấu deprecated và cung cấp hướng thay thế.
-4. Viết kiểm thử tương thích cho các chương trình DSL đại diện.
-5. Ghi rõ phiên bản Java/Kotlin/Groovy/Scala và phiên bản thư viện được hỗ trợ.
-6. Phân biệt thay đổi cú pháp API với thay đổi ngữ nghĩa nghiệp vụ.
-7. Nếu hành vi thay đổi, nêu rõ tác động lên dữ liệu, kết quả và chương trình DSL đã tồn tại.
+1. Treat public DSL methods and types as a contract used by external code.
+2. Prefer adding new APIs while keeping old call styles during a transition period.
+3. When a method must be removed, mark it deprecated and provide a replacement path.
+4. Write compatibility tests for representative DSL programs.
+5. Clearly state supported Java/Kotlin/Groovy/Scala versions and library versions.
+6. Distinguish API syntax changes from business semantic changes.
+7. If behavior changes, clearly describe the impact on data, results, and existing DSL programs.
 
-Ví dụ, đổi tên `requirePaid()` thành `requirePaymentAccepted()` có thể là thay đổi API dễ hiểu hơn nhưng làm mã nguồn cũ không biên dịch. Ngược lại, giữ tên cũ nhưng đổi ý nghĩa của nó có thể gây lỗi nghiệp vụ khó phát hiện hơn. Cần quản lý cả tính tương thích nguồn lẫn tính tương thích hành vi.
+For example, renaming `requirePaid()` to `requirePaymentAccepted()` may be a clearer API change but breaks compilation of old source code. Conversely, keeping the old name while changing its meaning can cause harder-to-detect business bugs. Both source compatibility and behavioral compatibility must be managed.
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-**Cố mô phỏng cú pháp của một ngôn ngữ khác.** Ngôn ngữ chủ có quy tắc riêng. Cố tạo cú pháp trông giống một DSL bên ngoài có thể dẫn đến nhiều dấu ngoặc, overload khó hiểu và lỗi thông báo kém rõ.
+**Trying to mimic the syntax of another language.** A host language has its own rules. Trying to force syntax that looks like an external DSL can lead to excessive parentheses, confusing overloads, and poor error messages.
 
-**Đặt tên theo cách triển khai.** API như `invokeProcessor`, `setFlag` hoặc `executeInternalStep` làm lộ chi tiết kỹ thuật. Hãy tìm từ vựng miền nếu người dùng cần hiểu hành vi nghiệp vụ.
+**Naming after implementation details.** APIs like `invokeProcessor`, `setFlag`, or `executeInternalStep` expose technical details. Look for domain vocabulary if users need to understand business behavior.
 
-**Dùng lambda cho mọi thứ.** Lambda ngắn nhưng nhiều khối lồng nhau có thể khó đọc và khó gỡ lỗi. Hãy cân nhắc phương thức có tên, kiểu dữ liệu hoặc builder khi cấu trúc phức tạp.
+**Using lambdas for everything.** Short lambdas are concise, but many nested blocks can become hard to read and debug. Consider named methods, data types, or builders when structures grow complex.
 
-**Lạm dụng generic và overload.** API có thể trở nên khó suy luận kiểu, gây thông báo lỗi dài hoặc mơ hồ. Nên ưu tiên kiểu rõ và số lượng overload vừa phải.
+**Overusing generics and overloads.** The API can become hard for type inference, producing long or ambiguous error messages. Prefer explicit types and a moderate number of overloads.
 
-**Không phân biệt cấu hình với thực thi.** Người dùng không biết lời gọi đã gây tác dụng phụ hay chỉ ghi nhận một khai báo. Tên phương thức và tài liệu cần làm rõ thời điểm thực thi.
+**Not distinguishing configuration from execution.** Users cannot tell whether a call already caused a side effect or merely recorded a declaration. Method names and documentation must clarify execution timing.
 
-**Để thứ tự gọi tạo ra hành vi bất ngờ.** Nếu đổi thứ tự hai lời gọi làm kết quả thay đổi, cần xác định đó là ngữ nghĩa chủ ý và ghi rõ trong tài liệu.
+**Letting call order produce surprising behavior.** If swapping two calls changes the outcome, ensure that is intentional semantics and document it clearly.
 
-**Không có thông báo lỗi theo miền.** Một exception chung như `IllegalStateException` không đủ nếu người dùng cần biết quy tắc nghiệp vụ nào bị vi phạm. Có thể định nghĩa lỗi miền và gắn ngữ cảnh thích hợp.
+**Lacking domain-specific error messages.** A generic exception such as `IllegalStateException` is insufficient if users need to know which business rule was violated. Define domain errors and attach appropriate context.
 
-**Trộn API DSL với mô hình nghiệp vụ.** Nếu lớp miền chứa nhiều phương thức chỉ phục vụ cú pháp builder, việc thay đổi cách viết DSL sẽ ảnh hưởng đến mô hình. Nên tách phần API và phần ngữ nghĩa khi cần.
+**Mixing the DSL API with the business model.** If domain classes contain many methods solely serving builder syntax, changing how the DSL is written impacts the model. Separate the API layer from the semantic layer when needed.
 
-**Không kiểm tra chương trình DSL như một sản phẩm.** Cần có ví dụ, kiểm thử ngữ nghĩa, kiểm thử tương thích và tài liệu cho người dùng DSL.
+**Not treating DSL programs as a product.** Provide examples, semantic tests, compatibility tests, and documentation for DSL users.
 
-## 19. Quy trình thiết kế một DSL nhúng
+## 19. Process for Designing an Embedded DSL
 
-Một quy trình thực tế có thể thực hiện theo các bước sau:
+A practical process can follow these steps:
 
-1. **Xác định người dùng và mục tiêu:** ai sẽ viết DSL, họ muốn mô tả công việc nào và mức độ quen thuộc với ngôn ngữ chủ ra sao?
-2. **Khám phá từ vựng miền:** thu thập khái niệm, hành động, điều kiện, trạng thái và quy tắc từ ví dụ nghiệp vụ.
-3. **Xây dựng mô hình miền:** định nghĩa kiểu dữ liệu, quan hệ, bất biến và hành vi cần thiết.
-4. **Chọn ngôn ngữ chủ:** xét hệ sinh thái hiện tại, khả năng biểu đạt, kiểu dữ liệu, công cụ và kỹ năng nhóm.
-5. **Phác thảo cách sử dụng:** viết vài đoạn DSL mẫu trước khi triển khai API để kiểm tra độ dễ đọc.
-6. **Chọn kỹ thuật API:** fluent interface, builder, lambda, generic, extension function hoặc cấu trúc khác phù hợp.
-7. **Định nghĩa ngữ nghĩa:** làm rõ thứ tự, thời điểm thực thi, tác dụng phụ, lỗi, trạng thái và xử lý xung đột.
-8. **Triển khai và kiểm tra:** xây dựng API, xác thực cấu hình, kiểm thử kiểu, ngữ nghĩa và hành vi đầu cuối.
-9. **Tài liệu hóa:** cung cấp ví dụ, hướng dẫn, API reference và thông báo lỗi có ý nghĩa.
-10. **Phát hành và duy trì:** quản lý phiên bản, tương thích, phản hồi người dùng và thay đổi mô hình miền.
+1. **Identify users and goals:** who will write the DSL, what work do they want to describe, and what is their familiarity with the host language?
+2. **Discover domain vocabulary:** gather concepts, actions, conditions, states, and rules from business examples.
+3. **Build the domain model:** define data types, relationships, invariants, and required behaviors.
+4. **Choose the host language:** consider the existing ecosystem, expressiveness, data types, tooling, and team skills.
+5. **Sketch usage examples:** write a few sample DSL snippets before implementing the API to check readability.
+6. **Choose API techniques:** fluent interface, builder, lambda, generics, extension functions, or other suitable constructs.
+7. **Define semantics:** clarify ordering, execution timing, side effects, errors, state, and conflict handling.
+8. **Implement and test:** build the API, validate configurations, and test types, semantics, and end-to-end behavior.
+9. **Document:** provide examples, guides, API reference, and meaningful error messages.
+10. **Release and maintain:** manage versions, compatibility, user feedback, and domain model changes.
 
-### Phác thảo API trước khi viết phần triển khai
+### Sketching the API Before Writing Implementation
 
-Trước khi tạo nhiều lớp, hãy viết một số chương trình ví dụ thể hiện trải nghiệm mong muốn. Chẳng hạn:
+Before creating many classes, write several example programs illustrating the desired experience. For example:
 
 ~~~java
 orderPolicy("standard")
@@ -922,40 +922,40 @@ orderPolicy("standard")
     .build();
 ~~~
 
-Sau đó kiểm tra với người dùng:
+Then check with users:
 
-- Họ có hiểu ý nghĩa từng dòng không?
-- Có thuật ngữ nào không đúng với cách gọi trong nghiệp vụ không?
-- Có quy tắc quan trọng nào chưa thể diễn đạt không?
-- Có trường hợp nào cần tham số hoặc điều kiện rõ hơn không?
-- Có thể đọc cấu hình mà không phải xem mã triển khai không?
+- Do they understand the meaning of each line?
+- Are any terms inconsistent with business terminology?
+- Are any important rules still unexpressible?
+- Do any cases need clearer parameters or conditions?
+- Can the configuration be read without inspecting implementation code?
 
-Nếu ví dụ ban đầu đã khó đọc, việc triển khai thêm nhiều lớp thường không giải quyết được vấn đề cốt lõi. Hãy điều chỉnh cách diễn đạt và mô hình trước khi mở rộng API.
+If the initial examples are already hard to read, implementing more classes usually will not solve the core problem. Adjust the style of expression and model before expanding the API.
 
-## 20. Cách đánh giá chất lượng DSL nhúng
+## 20. How to Evaluate the Quality of an Embedded DSL
 
-Có thể đánh giá DSL nhúng qua nhiều góc độ:
+An embedded DSL can be evaluated from multiple angles:
 
-| Tiêu chí | Câu hỏi đánh giá |
+| Criterion | Evaluation Question |
 |---|---|
-| Tính biểu đạt | API có diễn đạt được các khái niệm và quy tắc quan trọng của miền không? |
-| Khả năng đọc | Người có kiến thức miền có hiểu cấu hình mà không cần lần theo toàn bộ mã nguồn thư viện không? |
-| An toàn kiểu | Trình biên dịch có phát hiện được những cách sử dụng sai có thể phát hiện tĩnh không? |
-| Ngữ nghĩa rõ ràng | Thứ tự gọi, thời điểm thực thi, tác dụng phụ và lỗi có được định nghĩa không? |
-| Khả năng tích hợp | DSL có làm việc tự nhiên với đối tượng, dịch vụ và thư viện của ứng dụng không? |
-| Khả năng kiểm thử | Có thể kiểm tra riêng cấu hình, ngữ nghĩa và kết quả thực thi không? |
-| Trải nghiệm công cụ | IDE có hỗ trợ gợi ý, điều hướng, tái cấu trúc và thông báo lỗi hữu ích không? |
-| Khả năng bảo trì | API có thể mở rộng và thay đổi mà không phá vỡ quá nhiều chương trình DSL không? |
-| Tính bảo mật | Quyền thực thi và khả năng truy cập tài nguyên có được giới hạn phù hợp không? |
-| Chi phí học | Người dùng mục tiêu cần biết bao nhiêu về ngôn ngữ chủ để sử dụng DSL hiệu quả? |
+| Expressiveness | Does the API express the important concepts and rules of the domain? |
+| Readability | Can someone with domain knowledge understand the configuration without tracing the entire library source code? |
+| Type safety | Does the compiler catch misuse that can be detected statically? |
+| Clear semantics | Are call ordering, execution timing, side effects, and errors defined? |
+| Integrability | Does the DSL work naturally with application objects, services, and libraries? |
+| Testability | Can configuration, semantics, and execution outcomes be tested separately? |
+| Tooling experience | Does the IDE support suggestions, navigation, refactoring, and helpful error messages? |
+| Maintainability | Can the API evolve and change without breaking too many DSL programs? |
+| Security | Are execution permissions and resource access appropriately restricted? |
+| Learning cost | How much of the host language must target users know to use the DSL effectively? |
 
-Một DSL có cú pháp ngắn nhưng người dùng phải biết nhiều chi tiết nội bộ có thể có chi phí học cao. Một DSL tường minh hơn đôi khi lại dễ bảo trì và dễ gỡ lỗi hơn. Cần đánh giá trên các tác vụ thực tế, không chỉ dựa vào số dòng mã.
+A DSL with short syntax where users must know many internal details can carry a high learning cost. A more explicit DSL is sometimes easier to maintain and debug. Evaluate on real tasks, not solely on line count.
 
-## 21. Bài tập minh họa
+## 21. Illustrative Exercises
 
-### Bài tập 1: Nhận diện DSL nhúng
+### Exercise 1: Identifying Embedded DSLs
 
-Xem các đoạn mã sau và xác định phần nào là DSL nhúng, phần nào là ngôn ngữ ngoài được lưu trong chuỗi.
+Look at the following code snippets and identify which part is an embedded DSL and which is an external language stored in a string.
 
 ~~~java
 // A
@@ -971,20 +971,20 @@ connection.prepareStatement(query);
 assertThat(order.status()).isEqualTo(OrderStatus.PAID);
 ~~~
 
-Gợi ý: A và C sử dụng API Java để biểu diễn thao tác chuyên biệt; B lưu một câu SQL có cú pháp và bộ xử lý riêng trong chuỗi Java.
+Hint: A and C use Java APIs to express specialized operations; B stores a SQL statement with its own syntax and processor inside a Java string.
 
-### Bài tập 2: Thiết kế API
+### Exercise 2: API Design
 
-Hãy thiết kế một DSL nhúng để mô tả chính sách giảm giá. DSL cần hỗ trợ:
+Design an embedded DSL to describe a discount policy. The DSL needs to support:
 
-- Đặt tên chính sách.
-- Xác định điều kiện áp dụng theo hạng khách hàng.
-- Xác định mức giảm theo phần trăm.
-- Giới hạn số tiền giảm tối đa.
-- Xác định thời gian hiệu lực.
-- Xây dựng đối tượng chính sách sau khi kiểm tra cấu hình.
+- Naming the policy.
+- Specifying applicability conditions by customer tier.
+- Specifying the percentage discount.
+- Capping the maximum discount amount.
+- Specifying the validity period.
+- Building the policy object after validating the configuration.
 
-Một cách sử dụng mong muốn có thể là:
+A desired usage style could be:
 
 ~~~java
 discountPolicy("member-sale")
@@ -995,22 +995,22 @@ discountPolicy("member-sale")
     .build();
 ~~~
 
-Hãy xác định kiểu dữ liệu, chữ ký phương thức, bất biến và thông báo lỗi cần có. Ví dụ, phần trăm phải nằm trong phạm vi hợp lệ, mức giảm tối đa không âm và thời gian kết thúc phải sau thời gian bắt đầu.
+Identify the data types, method signatures, invariants, and error messages needed. For example, the percentage must be within a valid range, the maximum discount must be non-negative, and the end time must be after the start time.
 
-### Bài tập 3: Xác định ngữ nghĩa
+### Exercise 3: Defining Semantics
 
-Giả sử DSL cho phép khai báo nhiều quy tắc giảm giá. Hãy trả lời:
+Suppose the DSL allows declaring multiple discount rules. Answer the following:
 
-- Nếu một khách hàng thỏa mãn hai quy tắc, áp dụng cả hai hay chỉ quy tắc ưu tiên cao nhất?
-- Thứ tự khai báo có ảnh hưởng đến kết quả không?
-- Điều kiện được đánh giá khi xây dựng chính sách hay khi tính giá?
-- Nếu dữ liệu hạng khách hàng thay đổi trong lúc thực thi, dùng giá trị nào?
-- Có cần ghi lại quy tắc nào đã tạo ra mức giảm cuối cùng không?
+- If a customer satisfies two rules, are both applied or only the highest-priority rule?
+- Does declaration order affect the result?
+- Are conditions evaluated when building the policy or when calculating the price?
+- If customer tier data changes during execution, which value is used?
+- Should it record which rule produced the final discount?
 
-Các câu hỏi này cho thấy DSL cần ngữ nghĩa được xác định trước khi triển khai API.
+These questions show that a DSL requires semantics to be defined before implementing the API.
 
-## 22. Kết luận về cách sử dụng DSL nhúng
+## 22. Conclusion on Using Embedded DSLs
 
-DSL nhúng cho phép xây dựng ngôn ngữ chuyên biệt ngay trong một ngôn ngữ lập trình tổng quát. Bằng cách kết hợp fluent interface, builder, lambda, generic, kiểu dữ liệu miền và các tính năng đặc thù của ngôn ngữ chủ, nhóm có thể tạo API diễn đạt nghiệp vụ mà vẫn tận dụng trình biên dịch, IDE, thư viện và quy trình phát triển hiện có.
+Embedded DSLs enable building specialized languages directly inside a general-purpose programming language. By combining fluent interfaces, builders, lambdas, generics, domain data types, and host-language-specific features, teams can create APIs that express business concepts while still leveraging the compiler, IDE, libraries, and existing development workflows.
 
-Đổi lại, cú pháp của DSL bị giới hạn bởi ngôn ngữ chủ và người dùng thường cần hiểu ngôn ngữ đó. Nhóm thiết kế phải xác định rõ ngữ nghĩa, thời điểm thực thi, tác dụng phụ, cách xử lý lỗi và chính sách tương thích. Một DSL nhúng hiệu quả cần giúp người dùng diễn đạt đúng công việc bằng thuật ngữ miền, đồng thời giữ cho API có kiểu, dễ đọc, dễ kiểm thử và có thể duy trì lâu dài.
+In return, the DSL's syntax is constrained by the host language and users usually need to understand that language. Designers must clearly define semantics, execution timing, side effects, error handling, and compatibility policies. An effective embedded DSL helps users express their work accurately in domain terminology while keeping the API typed, readable, testable, and sustainable long-term.

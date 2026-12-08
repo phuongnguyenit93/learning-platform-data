@@ -1,10 +1,10 @@
-# Chọn và chiếu dữ liệu
+# Data Selection and Projection
 
-Trong ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL) dùng để truy vấn, người dùng thường cần lấy một tập dữ liệu từ nguồn, xác định bản ghi nào đáp ứng điều kiện và chọn những thông tin cần thiết để trả về. Hai thao tác cốt lõi trong công việc này là **chọn dữ liệu (selection)** và **chiếu dữ liệu (projection)**.
+In a Domain-Specific Language (DSL) used for querying, users often need to retrieve a dataset from a source, determine which records meet a condition, and choose which pieces of information to return. Two core operations in this work are **selection** and **projection**.
 
-Selection xác định những phần tử hoặc bản ghi nào được giữ lại dựa trên một điều kiện. Projection xác định những trường, biểu thức hoặc cấu trúc nào được đưa vào kết quả. Trong nhiều DSL, selection được viết bằng từ khóa **where**, còn projection được viết bằng **select**. Cú pháp cụ thể có thể khác nhau, nhưng sự phân biệt về ý nghĩa vẫn quan trọng.
+Selection determines which elements or records are retained based on a condition. Projection determines which fields, expressions, or structures are included in the output. In many DSLs, selection is written with the keyword **where**, while projection is written with **select**. Specific syntax may vary, but the semantic distinction remains crucial.
 
-Ví dụ, một truy vấn đơn hàng có thể lấy các đơn đã thanh toán có tổng tiền lớn hơn một ngưỡng, rồi chỉ trả về mã đơn, thời điểm tạo và tổng tiền:
+For example, an order query might fetch paid orders whose total exceeds a threshold, and then return only the order ID, creation timestamp, and total:
 
 ~~~text
 from Order as order
@@ -17,18 +17,18 @@ select {
 }
 ~~~
 
-Where lọc tập Order theo điều kiện; select tạo hình dạng kết quả mới chỉ chứa ba thông tin được yêu cầu. Nếu đảo lẫn hai trách nhiệm này, truy vấn có thể đọc khó hiểu, trả thừa dữ liệu hoặc làm sai ý nghĩa khi kết hợp với phép toán khác.
+`Where` filters the `Order` set by condition; `select` constructs a new result shape containing only the three requested fields. Mixing up these two responsibilities can make queries hard to read, return excess data, or distort meaning when composed with other operations.
 
-Bài học này trình bày cách chọn bản ghi, chiếu trường và biểu thức, đặt alias, tạo kết quả có cấu trúc, xử lý null và collection, hiểu thứ tự các toán tử truy vấn, phân biệt projection với lọc, tối ưu truy vấn, kiểm soát dữ liệu nhạy cảm và kiểm thử kết quả.
+This lesson covers selecting records, projecting fields and expressions, aliasing, constructing structured results, handling nulls and collections, understanding query operator ordering, distinguishing projection from filtering, optimizing queries, controlling sensitive data, and testing results.
 
-## 1. Selection và projection là gì?
+## 1. What Are Selection and Projection?
 
-Selection và projection là hai phép biến đổi cơ bản trên dữ liệu.
+Selection and projection are two fundamental transformations over data.
 
-- **Selection:** giữ lại những bản ghi thỏa mãn một predicate.
-- **Projection:** tạo kết quả từ một hoặc nhiều trường hoặc biểu thức của bản ghi.
+- **Selection:** retains records that satisfy a predicate.
+- **Projection:** constructs an output from one or more fields or expressions of a record.
 
-Giả sử nguồn dữ liệu có bảng Order:
+Suppose the data source has an `Order` table:
 
 | id | status | customerId | total | createdAt |
 | --- | --- | --- | ---: | --- |
@@ -37,11 +37,11 @@ Giả sử nguồn dữ liệu có bảng Order:
 | O-103 | PAID | C-3 | 90000 | 2026-01-12 |
 | O-104 | CANCELLED | C-1 | 400000 | 2026-01-13 |
 
-Selection với điều kiện status bằng PAID giữ lại O-101 và O-103.
+Selection with the condition `status == PAID` retains `O-101` and `O-103`.
 
-Projection chọn id và total chỉ giữ hai trường đó của mỗi bản ghi.
+Projection choosing `id` and `total` keeps only those two fields from each record.
 
-Kết hợp cả hai:
+Combining both:
 
 ~~~text
 from Order
@@ -49,32 +49,32 @@ where status == PAID
 select { id, total }
 ~~~
 
-Kết quả:
+Result:
 
 | id | total |
 | --- | ---: |
 | O-101 | 250000 |
 | O-103 | 90000 |
 
-### 1.1. Selection không nhất thiết thay đổi cấu trúc bản ghi
+### 1.1. Selection Does Not Necessarily Change Record Structure
 
-Selection thường giữ nguyên kiểu phần tử nguồn, chỉ làm giảm số phần tử trong tập kết quả.
+Selection typically preserves the source element type, reducing only the number of elements in the result set.
 
-Nếu nguồn là List<Order>, sau selection vẫn là tập các Order, nhưng có thể ít phần tử hơn.
+If the source is `List<Order>`, after selection it remains a collection of `Order`, potentially with fewer elements.
 
-### 1.2. Projection thường thay đổi kiểu kết quả
+### 1.2. Projection Usually Changes the Result Type
 
-Projection có thể biến Order thành một record mới chỉ gồm id và total:
+Projection can transform an `Order` into a new record containing only `id` and `total`:
 
 ~~~text
 Order -> OrderSummary
 ~~~
 
-Kiểu kết quả có thể là tuple, record ẩn danh, DTO, map, object hoặc một kiểu do DSL định nghĩa.
+The result type can be a tuple, anonymous record, DTO, map, object, or a DSL-defined type.
 
-### 1.3. Hai phép toán có thể kết hợp
+### 1.3. The Two Operations Compose
 
-Một query thường có dạng:
+A query typically takes the form:
 
 ~~~text
 source
@@ -82,11 +82,11 @@ source
   -> projection
 ~~~
 
-Tuy nhiên, ngữ nghĩa thực tế còn phụ thuộc grouping, ordering, distinct, pagination, join và cách runtime tối ưu pipeline.
+However, actual semantics also depend on grouping, ordering, distinct, pagination, joins, and how the runtime optimizes the pipeline.
 
-## 2. Cú pháp truy vấn cơ bản
+## 2. Basic Query Syntax
 
-Một DSL truy vấn có thể cung cấp cấu trúc tổng quát:
+A query DSL may provide a general structure:
 
 ~~~text
 from Source
@@ -94,13 +94,13 @@ where Predicate
 select Projection
 ~~~
 
-Trong đó:
+Where:
 
-- **from** xác định nguồn dữ liệu và tên biến đại diện cho phần tử hiện tại.
-- **where** chứa biểu thức Boolean để quyết định giữ hay loại phần tử.
-- **select** mô tả kết quả được tạo ra từ mỗi phần tử còn lại.
+- **from** identifies the data source and a variable name representing the current element.
+- **where** contains a Boolean expression deciding whether to keep or discard an element.
+- **select** describes the output constructed from each remaining element.
 
-Ví dụ:
+For example:
 
 ~~~text
 from Customer as customer
@@ -111,7 +111,7 @@ select {
 }
 ~~~
 
-Nếu DSL hỗ trợ alias mặc định, có thể viết ngắn hơn:
+If the DSL supports implicit/default aliases, it can be written more concisely:
 
 ~~~text
 from Customer
@@ -119,11 +119,11 @@ where active == true
 select { id, name }
 ~~~
 
-Cú pháp rút gọn chỉ rõ ràng khi phạm vi tên không mơ hồ. Với query có join hoặc nhiều nguồn, nên dùng alias tường minh.
+Shorthand syntax is clear only when name scopes are unambiguous. For queries with joins or multiple sources, explicit aliases should be used.
 
-### 2.1. Query expression và query statement
+### 2.1. Query Expressions and Query Statements
 
-Một query expression trả về một giá trị, thường là collection:
+A query expression returns a value, typically a collection:
 
 ~~~text
 let activeCustomers =
@@ -132,13 +132,13 @@ let activeCustomers =
   select { id, name }
 ~~~
 
-Một query statement có thể được dùng như câu lệnh riêng để tạo báo cáo, xuất dữ liệu hoặc đưa kết quả vào bước workflow.
+A query statement can be used as a standalone statement to generate a report, export data, or pass results to a workflow step.
 
-Dù là expression hay statement, kiểu kết quả và thời điểm thực thi cần được đặc tả.
+Whether expression or statement, the result type and evaluation time must be specified.
 
-### 2.2. Alias nguồn
+### 2.2. Source Aliases
 
-Alias đặt tên cho phần tử đang được xét:
+An alias names the element currently being examined:
 
 ~~~text
 from Order as order
@@ -146,11 +146,11 @@ where order.total > 100000
 select order.id
 ~~~
 
-Alias giúp phân biệt các nguồn và làm rõ receiver khi truy cập thuộc tính.
+Aliases help distinguish sources and clarify the receiver when accessing properties.
 
-### 2.3. Biểu thức trong projection
+### 2.3. Expressions in Projection
 
-Projection có thể chứa trường trực tiếp, literal, phép toán, lời gọi hàm thuần hoặc biểu thức điều kiện:
+Projection can contain direct fields, literals, operations, pure function calls, or conditional expressions:
 
 ~~~text
 select {
@@ -160,30 +160,30 @@ select {
 }
 ~~~
 
-Mỗi biểu thức cần được kiểm tra kiểu và đánh giá theo semantics của DSL.
+Every expression must be type-checked and evaluated according to the DSL's semantics.
 
-## 3. Phân biệt selection với các thao tác truy vấn khác
+## 3. Distinguishing Selection from Other Query Operations
 
-Một query pipeline có thể gồm nhiều phép biến đổi. Cần hiểu đúng vai trò từng phép toán.
+A query pipeline may consist of multiple transformations. It is important to understand each operation's exact role.
 
-| Phép toán | Mục đích | Ví dụ |
+| Operation | Purpose | Example |
 | --- | --- | --- |
-| Source | Chọn nguồn đầu vào | from Order |
-| Selection | Lọc phần tử theo điều kiện | where total > 0 |
-| Projection | Chọn hoặc tính trường đầu ra | select { id, total } |
-| Ordering | Sắp xếp kết quả | order by createdAt desc |
-| Distinct | Loại kết quả trùng | distinct |
-| Grouping | Gom phần tử theo khóa | group by customerId |
-| Pagination | Giới hạn một đoạn kết quả | limit 20 offset 40 |
-| Join | Kết hợp nhiều nguồn | join Customer |
+| Source | Choose the input source | from Order |
+| Selection | Filter elements by condition | where total > 0 |
+| Projection | Select or compute output fields | select { id, total } |
+| Ordering | Sort results | order by createdAt desc |
+| Distinct | Remove duplicate results | distinct |
+| Grouping | Group elements by key | group by customerId |
+| Pagination | Limit a slice of results | limit 20 offset 40 |
+| Join | Combine multiple sources | join Customer |
 
-Một số DSL có thể gộp hoặc đổi tên các toán tử. Điều quan trọng là giữ ranh giới ngữ nghĩa: lọc bản ghi không giống chọn trường, và sắp xếp không giống grouping.
+Some DSLs merge or rename operators. What matters is keeping semantic boundaries intact: filtering records is not selecting fields, and sorting is not grouping.
 
-### 3.1. Selection không phải projection
+### 3.1. Selection Is Not Projection
 
-Where trả lời câu hỏi “bản ghi nào được giữ lại?”. Select trả lời “mỗi bản ghi được biểu diễn ra sao trong kết quả?”.
+`Where` answers "which records are kept?". `Select` answers "how is each record represented in the result?".
 
-Ví dụ:
+For example:
 
 ~~~text
 from Customer
@@ -191,11 +191,11 @@ where countryCode == "VN"
 select { id, name }
 ~~~
 
-Không có nghĩa chỉ chọn trường countryCode. Điều kiện countryCode chỉ quyết định bản ghi nào được giữ.
+This does not mean only selecting the `countryCode` field. The `countryCode` condition only decides which records are retained.
 
-### 3.2. Projection không phải update
+### 3.2. Projection Is Not Update
 
-Projection tạo một kết quả mới; nó không nhất thiết sửa record nguồn.
+Projection creates a new result; it does not modify the source record.
 
 ~~~text
 select {
@@ -203,27 +203,27 @@ select {
 }
 ~~~
 
-displayName là trường kết quả tính ra. Nó không tự động được ghi vào Customer.
+`displayName` is a computed output field. It is not automatically written back to `Customer`.
 
-### 3.3. Selection không phải authorization
+### 3.3. Selection Is Not Authorization
 
-Điều kiện ownerId bằng currentUser.id có thể lọc dữ liệu theo người dùng, nhưng không nên xem đó là ranh giới bảo mật duy nhất. Hệ thống cần áp dụng authorization ở tầng truy cập dữ liệu hoặc service có thẩm quyền.
+A condition like `ownerId == currentUser.id` can filter data per user, but should not be treated as the sole security boundary. The system must enforce authorization at an authoritative data access layer or service.
 
-## 4. Selection predicate
+## 4. Selection Predicates
 
-Predicate là biểu thức có kết quả Boolean hoặc một kiểu điều kiện theo quy ước của DSL. Mỗi phần tử nguồn được đánh giá predicate để quyết định có giữ lại hay không.
+A predicate is an expression evaluating to a Boolean or a conditional type according to DSL conventions. Each source element is evaluated against the predicate to decide whether to retain it.
 
-Ví dụ:
+For example:
 
 ~~~text
 where order.total >= 500000
 ~~~
 
-Predicate tham chiếu đến bản ghi hiện tại thông qua alias order.
+The predicate references the current record via the alias `order`.
 
-### 4.1. So sánh
+### 4.1. Comparisons
 
-Các phép so sánh thường gặp:
+Common comparison operators:
 
 ~~~text
 price > minimum
@@ -233,11 +233,11 @@ region != "UNKNOWN"
 createdAt < cutoff
 ~~~
 
-Cần định nghĩa cách so sánh theo kiểu dữ liệu. So sánh Decimal, Date, String và enum có thể có semantics khác nhau.
+Comparison rules must be defined per data type. Comparing `Decimal`, `Date`, `String`, and enums may have different semantics.
 
-### 4.2. Logic Boolean
+### 4.2. Boolean Logic
 
-Có thể kết hợp điều kiện bằng AND, OR và NOT:
+Conditions can be combined with AND, OR, and NOT:
 
 ~~~text
 where status == PAID
@@ -245,7 +245,7 @@ where status == PAID
   and not archived
 ~~~
 
-Thứ tự ưu tiên và short-circuit phải được xác định. Dùng ngoặc giúp thể hiện ý định:
+Precedence and short-circuiting must be defined. Parentheses clarify intent:
 
 ~~~text
 where (status == PAID or status == CONFIRMED)
@@ -254,31 +254,31 @@ where (status == PAID or status == CONFIRMED)
 
 ### 4.3. Membership
 
-Kiểm tra giá trị có thuộc một tập:
+Checks whether a value belongs to a set:
 
 ~~~text
 where status in [PAID, CONFIRMED]
 ~~~
 
-Tập bên phải có thể là literal, biến hoặc kết quả truy vấn khác. Cần quy định xử lý null và collection rỗng.
+The right-hand set can be a literal, variable, or another query result. Handling of null and empty collections must be specified.
 
 ### 4.4. Range
 
-Điều kiện trong khoảng:
+Checks whether a value lies within a range:
 
 ~~~text
 where total between 100000 and 500000
 ~~~
 
-Cần định nghĩa hai đầu mút có bao gồm hay không. Một cách viết tương đương có thể là:
+Whether the endpoints are inclusive must be defined. An equivalent form might be:
 
 ~~~text
 where total >= 100000 and total <= 500000
 ~~~
 
-### 4.5. String predicate
+### 4.5. String Predicates
 
-Một số DSL hỗ trợ:
+Some DSLs support:
 
 ~~~text
 where name startsWith "Nguyen"
@@ -286,11 +286,11 @@ where email contains "@example.org"
 where code matches "[A-Z]{3}-[0-9]+"
 ~~~
 
-Các hàm chuỗi cần xác định quy tắc phân biệt hoa thường, Unicode normalization và semantics của pattern. Không nên để hành vi phụ thuộc locale của máy chạy.
+String functions must specify case sensitivity, Unicode normalization, and pattern semantics. Behavior should not depend on the host machine's locale.
 
-### 4.6. Predicate có thể tái sử dụng
+### 4.6. Reusable Predicates
 
-Điều kiện thường dùng có thể được đặt tên:
+Frequently used conditions can be given names:
 
 ~~~text
 predicate isActiveCustomer(customer: Customer) {
@@ -302,11 +302,11 @@ where isActiveCustomer(customer)
 select { customer.id, customer.name }
 ~~~
 
-Predicate có tên giúp diễn đạt quy tắc miền và tránh sao chép điều kiện ở nhiều query. Cần đảm bảo predicate có semantics thuần nếu muốn dùng trong tối ưu truy vấn.
+Named predicates express domain rules and avoid duplicating conditions across queries. Predicates must have pure semantics if they are to participate in query optimization.
 
-## 5. Kết hợp nhiều điều kiện và short-circuit
+## 5. Combining Multiple Conditions and Short-Circuiting
 
-Một selection có thể chứa nhiều predicate:
+A selection may contain multiple predicates:
 
 ~~~text
 where order.status == PAID
@@ -314,31 +314,31 @@ where order.status == PAID
   and order.customer.active
 ~~~
 
-### 5.1. Thứ tự đánh giá
+### 5.1. Evaluation Order
 
-Nếu các predicate thuần và không có tác động phụ, runtime có thể tối ưu thứ tự đánh giá trong giới hạn semantics. Nếu predicate có thể gọi service hoặc ném lỗi, đổi thứ tự có thể thay đổi hành vi.
+If predicates are pure and free of side effects, the runtime can optimize evaluation order within semantic bounds. If a predicate can call a service or throw errors, reordering can alter behavior.
 
-Ví dụ:
+For example:
 
 ~~~text
 where customer != null
   and customer.active
 ~~~
 
-Nếu AND dùng short-circuit từ trái sang phải, phép truy cập customer.active chỉ được thực hiện khi customer khác null.
+If AND short-circuits left-to-right, accessing `customer.active` occurs only when `customer` is non-null.
 
-Nếu đổi thứ tự:
+Reversing the order:
 
 ~~~text
 where customer.active
   and customer != null
 ~~~
 
-có thể phát sinh lỗi null trước khi điều kiện thứ hai được xét.
+may trigger a null error before the second condition is checked.
 
-### 5.2. Ngoặc và precedence
+### 5.2. Parentheses and Precedence
 
-Không nên dựa vào trí nhớ về precedence khi biểu thức có cả AND và OR:
+Do not rely on memory for precedence when an expression mixes AND and OR:
 
 ~~~text
 where status == PAID
@@ -346,40 +346,40 @@ where status == PAID
   and total > minimum
 ~~~
 
-Nếu AND có ưu tiên cao hơn OR, biểu thức tương đương:
+If AND has higher precedence than OR, this is equivalent to:
 
 ~~~text
 where status == PAID
   or (status == CONFIRMED and total > minimum)
 ~~~
 
-Nếu ý định là cả hai trạng thái đều phải thỏa total, cần viết:
+If the intent is that both statuses must satisfy `total`, write:
 
 ~~~text
 where (status == PAID or status == CONFIRMED)
   and total > minimum
 ~~~
 
-### 5.3. Điều kiện có thể lỗi
+### 5.3. Predicates That Can Error
 
-Một predicate có thể phát sinh lỗi khi:
-- Truy cập property trên null.
-- Chuyển kiểu thất bại.
-- Gọi hàm không hợp lệ.
-- Chia cho zero.
-- Truy cập dữ liệu không có quyền.
+A predicate can raise errors when:
+- Accessing a property on null.
+- Type conversion fails.
+- Calling an invalid function.
+- Dividing by zero.
+- Accessing unauthorized data.
 
-DSL cần quy định query dừng toàn bộ, loại bản ghi, trả diagnostic hay chuyển lỗi theo policy. Không nên âm thầm coi mọi lỗi là false vì điều đó có thể che giấu lỗi dữ liệu.
+The DSL must specify whether the query aborts completely, discards the record, returns a diagnostic, or propagates the error according to policy. Errors should not silently become false, as that can mask data corruption.
 
-### 5.4. Null trong predicate
+### 5.4. Null in Predicates
 
-Một số hệ thống dùng logic ba giá trị: true, false và unknown. Ví dụ so sánh null với 5 có thể cho unknown thay vì false.
+Some systems use three-valued logic: true, false, and unknown. For instance, comparing null with 5 may yield unknown rather than false.
 
-Nếu DSL dùng ba giá trị, where cần quy định chỉ true mới giữ record hay có quy tắc khác. Nếu dùng Boolean hai giá trị, semantics của null phải được mô tả rõ.
+If a DSL uses three-valued logic, `where` must specify whether only true retains a record or if another rule applies. If using two-valued Boolean logic, null semantics must be clearly documented.
 
-## 6. Projection chọn trường trực tiếp
+## 6. Direct Field Projection
 
-Projection đơn giản nhất trả về một hoặc nhiều trường có sẵn.
+The simplest projection returns one or more existing fields.
 
 ~~~text
 from Customer as customer
@@ -390,18 +390,18 @@ select {
 }
 ~~~
 
-Kết quả có thể là collection của CustomerSummary hoặc record ẩn danh với ba field.
+The result can be a collection of `CustomerSummary` or anonymous records with three fields.
 
-### 6.1. Chọn một trường
+### 6.1. Selecting a Single Field
 
 ~~~text
 from Customer as customer
 select customer.email
 ~~~
 
-Kết quả là collection các email, không còn là collection Customer.
+The result is a collection of emails, no longer a collection of `Customer`.
 
-### 6.2. Chọn nhiều trường
+### 6.2. Selecting Multiple Fields
 
 ~~~text
 select {
@@ -410,17 +410,17 @@ select {
 }
 ~~~
 
-Kết quả thường là record hoặc tuple có hai thành phần.
+The result is typically a record or tuple with two components.
 
-### 6.3. Thứ tự trường
+### 6.3. Field Order
 
-Nếu projection trả record có thứ tự, thứ tự field trong khai báo có thể ảnh hưởng serialization hoặc tuple access. Nếu kết quả là object theo tên, thứ tự có thể chỉ là thứ tự trình bày.
+If projection returns an ordered record, the field declaration order can affect serialization or tuple access. If the result is a named object, order may be purely presentational.
 
-DSL cần xác định liệu thứ tự projection có thuộc contract hay không.
+The DSL should specify whether projection field order is part of the contract.
 
-### 6.4. Trường trùng tên
+### 6.4. Duplicate Field Names
 
-Nếu hai nguồn cùng có field id, projection cần alias:
+If two sources both have an `id` field, projection needs aliases:
 
 ~~~text
 select {
@@ -429,15 +429,15 @@ select {
 }
 ~~~
 
-Không nên tự ghi đè một field bằng field khác chỉ vì chúng có cùng tên.
+One field should not silently overwrite another simply because they share the same name.
 
-### 6.5. Projection rỗng
+### 6.5. Empty Projection
 
-Một projection không có field có thể hữu ích cho truy vấn chỉ cần đếm hoặc kiểm tra tồn tại, nhưng không phải mọi DSL đều cho phép. Nếu không hỗ trợ, parser hoặc validator nên báo lỗi rõ.
+A projection with zero fields can be useful for queries that only count or check existence, though not every DSL allows it. If unsupported, the parser or validator should report a clear error.
 
-## 7. Alias trong projection
+## 7. Aliases in Projection
 
-Alias đặt tên cho trường đầu ra. Nó đặc biệt hữu ích với biểu thức tính toán, tên field trùng nhau hoặc khi muốn tạo DTO có schema ổn định.
+An alias names an output field. It is especially useful for computed expressions, colliding field names, or creating DTOs with stable schemas.
 
 ~~~text
 select {
@@ -446,9 +446,9 @@ select {
 }
 ~~~
 
-### 7.1. Alias cho biểu thức
+### 7.1. Aliases for Expressions
 
-Biểu thức thường không có tên tự nhiên:
+Expressions usually lack natural field names:
 
 ~~~text
 select {
@@ -457,28 +457,28 @@ select {
 }
 ~~~
 
-Alias giúp consumer truy cập kết quả bằng tên ổn định.
+Aliases allow consumers to access results by stable names.
 
-### 7.2. Quy tắc đặt tên alias
+### 7.2. Alias Naming Rules
 
-Alias nên:
-- Là identifier hợp lệ.
-- Không trùng với field khác trong cùng projection.
-- Có tên ổn định theo contract.
-- Không phụ thuộc vào cách format biểu thức.
-- Phù hợp với quy ước serialization của target.
+Aliases should:
+- Be valid identifiers.
+- Not collide with other fields in the same projection.
+- Have contract-stable names.
+- Not depend on how an expression is formatted.
+- Match the target's serialization conventions.
 
-### 7.3. Alias và tên field nguồn
+### 7.3. Aliases and Source Field Names
 
-Nếu projection dùng field trực tiếp, DSL có thể tự đặt tên output theo tên field. Nhưng khi có nhiều nguồn hoặc expression, alias tường minh giúp tránh phụ thuộc vào quy tắc suy luận tên.
+When projecting a field directly, the DSL may default the output name to the field name. However, with multiple sources or expressions, explicit aliases avoid depending on name-inference heuristics.
 
-### 7.4. Alias không đổi tên dữ liệu nguồn
+### 7.4. Aliases Do Not Rename Source Data
 
-totalWithTax trong kết quả không đổi tên property total trên entity Order. Alias chỉ tồn tại trong projection result.
+`totalWithTax` in the result does not rename the `total` property on the `Order` entity. The alias exists only in the projection result.
 
-## 8. Projection tính toán
+## 8. Computed Projections
 
-Projection có thể tính giá trị mới từ các field nguồn.
+Projection can compute new values from source fields.
 
 ~~~text
 from Order as order
@@ -490,9 +490,9 @@ select {
 }
 ~~~
 
-### 8.1. Phép toán số học
+### 8.1. Arithmetic Operations
 
-Có thể dùng cộng, trừ, nhân, chia và modulo nếu kiểu hỗ trợ:
+Addition, subtraction, multiplication, division, and modulo can be used where supported by types:
 
 ~~~text
 select {
@@ -501,11 +501,11 @@ select {
 }
 ~~~
 
-Với Decimal, runtime cần giữ precision và scale theo semantics của DSL. Không nên để phép toán tiền tệ rơi vào floating-point không chính xác.
+For `Decimal`, the runtime must preserve precision and scale per DSL semantics. Monetary arithmetic should not fall back to imprecise floating-point math.
 
-### 8.2. Biểu thức điều kiện
+### 8.2. Conditional Expressions
 
-Projection có thể tạo nhãn hoặc phân loại:
+Projection can produce labels or classifications:
 
 ~~~text
 select {
@@ -514,11 +514,11 @@ select {
 }
 ~~~
 
-Kiểu của nhánh then và else cần tương thích. Nếu một nhánh trả String, nhánh còn lại trả Integer, DSL phải có quy tắc union hoặc báo lỗi kiểu.
+The types of the `then` and `else` branches must be compatible. If one returns `String` and the other returns `Integer`, the DSL must apply a union/common-type rule or report a type error.
 
-### 8.3. Gọi hàm
+### 8.3. Function Calls
 
-Hàm thuần có thể được dùng để chuẩn hóa hoặc tính toán:
+Pure functions can be used for normalization or computation:
 
 ~~~text
 select {
@@ -527,11 +527,11 @@ select {
 }
 ~~~
 
-Nếu function có side effect, query engine cần quyết định có cho phép gọi trong projection hay không. Thông thường, projection nên tránh action ghi dữ liệu hoặc gọi dịch vụ không xác định để kết quả có thể dự đoán và tối ưu.
+If a function has side effects, the query engine must decide whether to permit calling it in projection. Generally, projections should avoid write actions or non-deterministic service calls so results stay predictable and optimizable.
 
-### 8.4. Literal và hằng số
+### 8.4. Literals and Constants
 
-Có thể thêm giá trị cố định vào từng record:
+Constant values can be added to every record:
 
 ~~~text
 select {
@@ -541,11 +541,11 @@ select {
 }
 ~~~
 
-Literal có thể hữu ích khi tạo payload theo contract. Tuy nhiên, giá trị mặc định cho toàn bộ bản ghi thường có thể được xử lý ở tầng serializer hoặc schema nếu semantics phù hợp.
+Literals can be useful when shaping payloads to match a contract. However, static defaults across all records can often be handled at the serializer or schema layer if semantics allow.
 
-### 8.5. Date và time
+### 8.5. Dates and Times
 
-Projection có thể tính ngày hoặc khoảng thời gian:
+Projection can compute dates or durations:
 
 ~~~text
 select {
@@ -554,11 +554,11 @@ select {
 }
 ~~~
 
-currentTime làm kết quả phụ thuộc thời điểm đánh giá. Nếu cần tái lập, nên truyền clock hoặc cutoff time vào query context.
+`currentTime` makes the result depend on evaluation time. For reproducibility, pass a clock or cutoff timestamp into the query context.
 
-## 9. Projection thành record hoặc object mới
+## 9. Projecting into New Records or Objects
 
-Một query thường tạo kiểu kết quả riêng thay vì trả entity nguồn.
+A query often builds a dedicated result type rather than returning the source entity.
 
 ~~~text
 type OrderSummary {
@@ -578,9 +578,9 @@ select OrderSummary {
 }
 ~~~
 
-### 9.1. Anonymous projection
+### 9.1. Anonymous Projection
 
-Một số DSL cho phép record ẩn danh:
+Some DSLs permit anonymous records:
 
 ~~~text
 select {
@@ -589,11 +589,11 @@ select {
 }
 ~~~
 
-Kiểu kết quả có thể được suy luận từ tên và kiểu field.
+The result type can be inferred from the field names and types.
 
-### 9.2. Named projection type
+### 9.2. Named Projection Types
 
-Một kiểu có tên giúp tái sử dụng kết quả giữa nhiều query, API và service:
+A named type allows sharing results across multiple queries, APIs, and services:
 
 ~~~text
 projection OrderSummary {
@@ -602,11 +602,11 @@ projection OrderSummary {
 }
 ~~~
 
-Named projection tạo contract rõ ràng và dễ kiểm tra tương thích.
+Named projections establish an explicit contract that is easy to check for compatibility.
 
-### 9.3. Constructor projection
+### 9.3. Constructor Projection
 
-Một DSL có thể gọi constructor hoặc factory:
+A DSL may invoke a constructor or factory:
 
 ~~~text
 select new OrderSummary(
@@ -615,19 +615,19 @@ select new OrderSummary(
 )
 ~~~
 
-Cần xác định thứ tự tham số và kiểu tương ứng. Object-style assignment thường ít nhạy cảm hơn khi thêm field.
+Parameter ordering and types must be verified. Object-style named assignment is generally less brittle when fields are added.
 
-### 9.4. Immutable result
+### 9.4. Immutable Results
 
-Projection result thường phù hợp với cấu trúc bất biến. Điều này giúp tránh consumer thay đổi kết quả và vô tình ảnh hưởng object nguồn nếu hai bên dùng chung reference.
+Projection results typically fit immutable structures well. This prevents consumers from mutating results and inadvertently affecting source objects if references are shared.
 
-### 9.5. Projection và entity identity
+### 9.5. Projection and Entity Identity
 
-Projection không nhất thiết giữ identity hoặc lifecycle của entity. Một OrderSummary chỉ là dữ liệu trình bày. Không nên truyền nó vào operation yêu cầu một entity có identity và hành vi đầy đủ nếu type system không cho phép.
+A projection does not necessarily preserve entity identity or lifecycle. An `OrderSummary` is merely data for presentation or transfer. It should not be passed to operations expecting a full entity with identity and behavior if the type system disallows it.
 
-## 10. Projection lồng nhau
+## 10. Nested Projections
 
-Có thể tạo object con từ các thuộc tính liên quan:
+Child objects can be constructed from related properties:
 
 ~~~text
 from Order as order
@@ -645,7 +645,7 @@ select {
 }
 ~~~
 
-Kết quả có cấu trúc:
+Structured output:
 
 ~~~json
 {
@@ -662,15 +662,15 @@ Kết quả có cấu trúc:
 }
 ~~~
 
-### 10.1. Object lồng nhau và reference
+### 10.1. Nested Objects and References
 
-Projection có thể nhúng toàn bộ object liên quan hoặc chỉ chọn một số field. Nhúng quá sâu có thể tạo payload lớn hoặc vòng lặp.
+Projection can embed entire related objects or pick specific fields. Deep nesting can inflate payloads or introduce cycles.
 
-Nên chọn đúng mức dữ liệu cần thiết và giới hạn độ sâu.
+Select only the required depth of data and enforce depth limits.
 
-### 10.2. Collection lồng nhau
+### 10.2. Nested Collections
 
-Ví dụ, trả về các item của đơn hàng:
+For example, returning an order's line items:
 
 ~~~text
 select {
@@ -683,25 +683,25 @@ select {
 }
 ~~~
 
-Cú pháp lồng có thể khác nhau. Semantics cần làm rõ projection con chạy trên collection nào và scope alias nào đang có hiệu lực.
+Nested syntax varies by DSL. Semantics must clarify which collection the sub-projection iterates over and which alias scopes are active.
 
-### 10.3. Empty collection và null
+### 10.3. Empty Collections and Null
 
-Nếu order không có item, kết quả items có thể là collection rỗng. Nếu order.items là null hoặc chưa tải, hành vi có thể khác. Schema kết quả nên xác định collection có luôn tồn tại hay có thể null.
+If an order has no items, `items` may be an empty collection. If `order.items` is null or unloaded, behavior may differ. The result schema should specify whether the collection is always non-null or nullable.
 
-### 10.4. Projection nhiều cấp
+### 10.4. Multi-Level Projections
 
-Nhiều cấp object và collection có thể tạo cấu trúc phức tạp. Cần kiểm soát:
-- Số lượng phần tử.
-- Độ sâu lồng.
+Multiple levels of objects and collections can create complex structures. Controls are needed for:
+- Element counts.
+- Nesting depth.
 - Lazy loading.
-- Vòng tham chiếu.
-- Chi phí truy vấn.
-- Quyền truy cập từng trường.
+- Reference cycles.
+- Query cost.
+- Field-level access permissions.
 
-## 11. Chọn và chiếu dữ liệu từ nhiều nguồn
+## 11. Selecting and Projecting from Multiple Sources
 
-Query có thể kết hợp nhiều nguồn bằng join. Khi đó, selection và projection phải xác định rõ alias của từng nguồn.
+Queries can combine multiple sources via joins. Selection and projection must then unambiguously specify each source's alias.
 
 ~~~text
 from Order as order
@@ -715,13 +715,13 @@ select {
 }
 ~~~
 
-### 11.1. Inner join
+### 11.1. Inner Join
 
-Inner join chỉ giữ cặp bản ghi có điều kiện join khớp. Nếu một Order không có Customer tương ứng, nó không xuất hiện trong kết quả.
+An inner join retains only record pairs matching the join condition. If an `Order` has no matching `Customer`, it does not appear in the result.
 
-### 11.2. Left join
+### 11.2. Left Join
 
-Left join giữ tất cả bản ghi bên trái, kể cả khi không có bản ghi bên phải. Field lấy từ phía phải có thể null:
+A left join keeps all records on the left side even when no right-side record matches. Fields read from the right side may be null:
 
 ~~~text
 from Customer as customer
@@ -734,11 +734,11 @@ select {
 }
 ~~~
 
-Nếu khách hàng chưa có đơn, orderId có thể là null. Type inference cần phản ánh điều đó.
+If a customer has no orders, `orderId` may be null. Type inference must reflect this.
 
-### 11.3. Điều kiện lọc sau left join
+### 11.3. Filter Conditions After Left Join
 
-Xét:
+Consider:
 
 ~~~text
 from Customer as customer
@@ -748,17 +748,17 @@ where order.status == PAID
 select { customer.id, order.id }
 ~~~
 
-Predicate order.status bằng PAID loại các dòng mà order là null. Kết quả có thể tương đương inner join trong trường hợp này.
+The predicate `order.status == PAID` eliminates rows where `order` is null. The result becomes effectively equivalent to an inner join in this case.
 
-Nếu muốn giữ cả khách hàng không có đơn, điều kiện cần xử lý null:
+To retain customers without orders, the condition must handle null:
 
 ~~~text
 where order == null or order.status == PAID
 ~~~
 
-### 11.4. Tên field trùng
+### 11.4. Colliding Field Names
 
-Khi cả Order và Customer đều có id, projection cần alias riêng:
+When both `Order` and `Customer` have an `id`, projection requires separate aliases:
 
 ~~~text
 select {
@@ -767,9 +767,9 @@ select {
 }
 ~~~
 
-### 11.5. Join nhiều nguồn
+### 11.5. Joining Multiple Sources
 
-Với nhiều nguồn, nên dùng alias nhất quán và qualify field khi cần:
+With multiple sources, use consistent aliases and qualify fields where needed:
 
 ~~~text
 from Order as order
@@ -782,11 +782,11 @@ select {
 }
 ~~~
 
-Query planner có thể chọn thứ tự join khác nhau, nhưng kết quả phải giữ semantics được DSL quy định.
+The query planner may pick different join orders, but results must preserve the semantics specified by the DSL.
 
-## 12. Selection và projection trên collection
+## 12. Selection and Projection on Collections
 
-DSL có thể truy vấn collection trong bộ nhớ thay vì database.
+A DSL can query in-memory collections instead of a database.
 
 ~~~text
 let activeOrders =
@@ -798,31 +798,31 @@ let activeOrders =
     })
 ~~~
 
-### 12.1. Eager evaluation
+### 12.1. Eager Evaluation
 
-Eager evaluation tạo toàn bộ kết quả ngay khi query chạy. Nó đơn giản cho collection nhỏ nhưng có thể tốn bộ nhớ với dữ liệu lớn.
+Eager evaluation materializes the entire result as soon as the query runs. It is simple for small collections but can consume significant memory on large datasets.
 
-### 12.2. Lazy evaluation
+### 12.2. Lazy Evaluation
 
-Lazy query chỉ tính phần tử khi consumer yêu cầu. Điều này có thể giảm bộ nhớ và cho phép pipeline kết hợp nhiều phép toán.
+Lazy queries compute elements only as the consumer requests them. This reduces memory usage and allows pipelines to fuse multiple operations.
 
-Tuy nhiên, thời điểm phát sinh lỗi hoặc đọc dữ liệu có thể muộn hơn thời điểm khai báo query.
+However, errors or data reads occur later than when the query is declared.
 
-### 12.3. Deferred query
+### 12.3. Deferred Queries
 
-Một query có thể được xây dựng trước rồi thực thi sau. Nếu nguồn dữ liệu hoặc context thay đổi trước khi thực thi, kết quả có thể khác. DSL cần xác định query capture giá trị tại lúc tạo hay đọc giá trị tại lúc chạy.
+A query can be constructed first and executed later. If the underlying data source or context changes before execution, the result may change. The DSL must define whether queries capture values at creation time or read them at execution time.
 
 ### 12.4. Streaming
 
-Với stream lớn, projection có thể chạy từng record và phát kết quả dần. Cần xác định backpressure, cancellation và cách xử lý lỗi giữa stream.
+For large streams, projection can run per record and emit results incrementally. Backpressure, cancellation, and mid-stream error handling must be specified.
 
 ### 12.5. Materialization
 
-Khi kết quả được materialize thành List hoặc array, runtime tiêu thụ bộ nhớ tương ứng. Người dùng nên biết query có lazy hay eager semantics, đặc biệt khi kết quả lớn.
+When results are materialized into a `List` or array, the runtime allocates corresponding memory. Users should know whether a query has lazy or eager semantics, especially on large datasets.
 
-## 13. Projection và kiểu kết quả
+## 13. Projection and Result Types
 
-Type system cần suy ra hoặc kiểm tra kiểu của projection.
+The type system must infer or validate the projection's type.
 
 ~~~text
 select {
@@ -832,7 +832,7 @@ select {
 }
 ~~~
 
-Kiểu kết quả có thể là:
+The result type might be:
 
 ~~~text
 Record {
@@ -842,16 +842,16 @@ Record {
 }
 ~~~
 
-### 13.1. Suy luận kiểu từng field
+### 13.1. Per-Field Type Inference
 
-Mỗi field output lấy kiểu từ:
-- Field nguồn.
-- Kiểu của expression.
-- Kiểu literal.
-- Kiểu trả về của function.
-- Kiểu nullable do join hoặc safe navigation.
+Each output field derives its type from:
+- Source field.
+- Expression type.
+- Literal type.
+- Function return type.
+- Nullable type introduced by a join or safe navigation.
 
-### 13.2. Kiểu của conditional expression
+### 13.2. Conditional Expression Types
 
 ~~~text
 select {
@@ -859,13 +859,13 @@ select {
 }
 ~~~
 
-Hai nhánh đều String, nên output label có kiểu String.
+Both branches are `String`, so output `label` has type `String`.
 
-Nếu hai nhánh có kiểu khác nhau, DSL cần quy tắc common type, union type hoặc yêu cầu conversion tường minh.
+If the two branches have different types, the DSL needs common-type rules, union types, or explicit conversion requirements.
 
-### 13.3. Numeric promotion
+### 13.3. Numeric Promotion
 
-Ví dụ Decimal kết hợp Integer:
+For example, combining `Decimal` and `Integer`:
 
 ~~~text
 select {
@@ -873,11 +873,11 @@ select {
 }
 ~~~
 
-Type checker cần áp dụng numeric promotion đã định nghĩa. Không nên để host language tự quyết định.
+The type checker must apply defined numeric promotion rules rather than delegating implicitly to the host language.
 
-### 13.4. Nullability propagation
+### 13.4. Nullability Propagation
 
-Nếu field từ phía phải của left join có thể thiếu, output tương ứng có thể nullable:
+If a field from the right side of a left join can be absent, the corresponding output can be nullable:
 
 ~~~text
 select {
@@ -886,44 +886,44 @@ select {
 }
 ~~~
 
-Nếu lastOrder không tồn tại, lastOrderId cần có kiểu nullable hoặc biểu diễn optional tương đương.
+If `lastOrder` does not exist, `lastOrderId` must have a nullable type or equivalent optional representation.
 
-### 13.5. Generic và collection type
+### 13.5. Generic and Collection Types
 
-Nếu projection tạo danh sách, kiểu kết quả có thể là List<Decimal> hoặc Sequence<Decimal>, tùy semantics thực thi.
+If projection produces a list, the result type can be `List<Decimal>` or `Sequence<Decimal>`, depending on execution semantics.
 
-### 13.6. Named projection compatibility
+### 13.6. Named Projection Compatibility
 
-Nếu projection được gán vào kiểu OrderSummary, type checker cần kiểm tra:
-- Field bắt buộc có mặt.
-- Field không thừa nếu schema cấm.
-- Kiểu tương thích.
+When a projection is assigned to `OrderSummary`, the type checker must verify:
+- Required fields are present.
+- No extra fields if the schema forbids them.
+- Compatible types.
 - Nullability.
-- Default.
-- Visibility hoặc access rule.
+- Defaults.
+- Visibility or access rules.
 
-## 14. Projection, duplicate và distinct
+## 14. Projection, Duplicates, and Distinct
 
-Projection có thể làm nhiều bản ghi nguồn trở thành kết quả giống nhau.
+Projection can cause multiple source records to map to identical outputs.
 
-Ví dụ, nhiều đơn hàng của cùng khách hàng:
+For instance, multiple orders from the same customer:
 
 ~~~text
 from Order as order
 select order.customerId
 ~~~
 
-Kết quả có thể có nhiều customerId trùng lặp.
+The result can contain duplicate `customerId` values.
 
-### 14.1. Giữ duplicate theo mặc định
+### 14.1. Preserving Duplicates by Default
 
-Nhiều query giữ nguyên multiplicity của nguồn. Nếu có 5 đơn hàng của một khách hàng, customerId có thể xuất hiện 5 lần.
+Many queries preserve source multiplicity. If a customer has 5 orders, `customerId` can appear 5 times.
 
-Không nên giả định projection tự loại trùng.
+Do not assume projection automatically deduplicates.
 
 ### 14.2. Distinct
 
-Nếu muốn danh sách customerId duy nhất:
+To obtain a unique list of `customerId` values:
 
 ~~~text
 from Order
@@ -931,38 +931,38 @@ select customerId
 distinct
 ~~~
 
-Hoặc cú pháp:
+Or with syntax:
 
 ~~~text
 select distinct customerId
 ~~~
 
-Vị trí toán tử và semantics phụ thuộc DSL. Cần định nghĩa distinct áp dụng trước hay sau projection.
+Operator placement and semantics depend on the DSL. It must be specified whether `distinct` applies before or after projection.
 
-### 14.3. Distinct trước và sau projection
+### 14.3. Distinct Before vs. After Projection
 
-Hai cách có thể khác nhau:
+The two behave differently:
 
-- Distinct trên entity trước projection loại các entity trùng theo identity.
-- Projection rồi distinct loại các kết quả có cùng giá trị field được chọn.
+- `distinct` on entities before projection removes duplicate entities by identity.
+- Projection followed by `distinct` removes outputs with identical projected field values.
 
-Ví dụ hai Order khác nhau cùng customerId. Distinct trên Order không loại hai Order; distinct sau projection trên customerId có thể chỉ giữ một giá trị.
+For example, two different `Order` entities can share the same `customerId`. `distinct` on `Order` keeps both orders; `distinct` after projecting `customerId` retains only one value.
 
-### 14.4. Equality semantics
+### 14.4. Equality Semantics
 
-Để distinct hoạt động, DSL cần định nghĩa equality cho:
-- Scalar.
-- Decimal.
-- Record.
-- Collection.
+For `distinct` to work, the DSL must define equality for:
+- Scalars.
+- Decimals.
+- Records.
+- Collections.
 - Entity identity.
 - Null.
 
-Không nên dựa vào object reference của host language nếu DSL có semantics riêng.
+Do not rely on host-language object reference equality if the DSL defines its own semantics.
 
-## 15. Projection cùng grouping và aggregate
+## 15. Projection with Grouping and Aggregation
 
-Grouping chia bản ghi thành các nhóm theo khóa; projection có thể trả về khóa nhóm và các phép tổng hợp.
+Grouping partitions records by key; projection can return group keys and aggregate values.
 
 ~~~text
 from Order as order
@@ -974,9 +974,9 @@ select {
 }
 ~~~
 
-### 15.1. Selection trước grouping
+### 15.1. Selection Before Grouping
 
-Có thể lọc đơn hàng trước khi nhóm:
+Orders can be filtered before grouping:
 
 ~~~text
 from Order as order
@@ -988,11 +988,11 @@ select {
 }
 ~~~
 
-Chỉ đơn đã thanh toán được tính vào aggregate.
+Only paid orders are included in the aggregation.
 
-### 15.2. Filter sau aggregate
+### 15.2. Filtering After Aggregation
 
-Điều kiện trên aggregate thường cần một bước lọc nhóm, tương tự HAVING:
+Conditions on aggregates typically require a group-filtering step, similar to `HAVING`:
 
 ~~~text
 group by customerId
@@ -1003,27 +1003,27 @@ select {
 }
 ~~~
 
-Không thể luôn thay having bằng where, vì where trước grouping xét từng record còn having xét cả nhóm.
+`having` cannot always be replaced by `where`, because `where` runs per record before grouping whereas `having` evaluates each group.
 
-### 15.3. Aggregate phổ biến
+### 15.3. Common Aggregates
 
-- count.
-- sum.
-- average.
-- min.
-- max.
-- countDistinct.
-- collect.
+- `count`.
+- `sum`.
+- `average`.
+- `min`.
+- `max`.
+- `countDistinct`.
+- `collect`.
 
-Cần định nghĩa xử lý null và nhóm rỗng. Ví dụ sum của collection rỗng có thể là 0 hoặc null tùy DSL.
+Null handling and empty-group behavior must be defined. For instance, `sum` of an empty collection may be `0` or `null` depending on the DSL.
 
-### 15.4. Group key và output type
+### 15.4. Group Keys and Output Types
 
-Kết quả sau grouping thường không còn là entity nguồn mà là record gồm group key và aggregate fields. Type checker cần phản ánh kiểu này.
+After grouping, results are usually no longer source entities, but records comprising group keys and aggregate fields. The type checker must reflect this type.
 
-### 15.5. Nhiều khóa nhóm
+### 15.5. Multiple Grouping Keys
 
-Có thể nhóm theo nhiều trường:
+Grouping can use multiple fields:
 
 ~~~text
 group by {
@@ -1032,11 +1032,11 @@ group by {
 }
 ~~~
 
-Projection cần trả đủ các khóa hoặc một biểu diễn group key có cấu trúc.
+Projection should return all keys or a structured group-key representation.
 
-## 16. Ordering và pagination sau projection
+## 16. Ordering and Pagination After Projection
 
-Ordering xác định thứ tự kết quả. Pagination giới hạn phần kết quả được trả về.
+Ordering specifies the sequence of results. Pagination limits the slice of results returned.
 
 ~~~text
 from Order as order
@@ -1050,41 +1050,41 @@ order by createdAt desc
 limit 20
 ~~~
 
-### 16.1. Sort key
+### 16.1. Sort Keys
 
-Sort key có thể là field nguồn hoặc alias projection. DSL cần quy định alias có được tham chiếu trong order by không.
+Sort keys can be source fields or projection aliases. The DSL must specify whether projection aliases can be referenced in `order by`.
 
-Nếu sort theo field không có trong projection, query engine có thể vẫn dùng field nguồn nội bộ. Nhưng nếu target database hoặc API yêu cầu, cần xác định khả năng thực thi.
+If sorting on a field omitted from projection, the query engine can still use the source field internally, provided the target database or API supports it.
 
-### 16.2. Nhiều sort key
+### 16.2. Multiple Sort Keys
 
 ~~~text
 order by createdAt desc, total asc
 ~~~
 
-Nếu hai record bằng nhau ở sort key đầu, sort key tiếp theo quyết định thứ tự.
+If two records tie on the first sort key, subsequent sort keys break the tie.
 
-### 16.3. Stable ordering
+### 16.3. Stable Ordering
 
-Nếu tất cả sort key bằng nhau, thứ tự có thể không xác định trừ khi DSL hoặc nguồn bảo đảm stable order. Pagination cần thứ tự ổn định để tránh bản ghi xuất hiện lặp hoặc bị bỏ qua giữa các trang.
+If all sort keys match, order can be non-deterministic unless the DSL or source guarantees a stable order. Pagination requires deterministic ordering so records do not repeat or vanish across pages.
 
-Có thể thêm tie-breaker duy nhất như id:
+A unique tie-breaker such as `id` can be added:
 
 ~~~text
 order by createdAt desc, id asc
 ~~~
 
-### 16.4. Offset pagination
+### 16.4. Offset Pagination
 
 ~~~text
 limit 20 offset 40
 ~~~
 
-Cách này dễ hiểu nhưng offset lớn có thể tốn chi phí và dữ liệu thay đổi giữa các trang có thể làm kết quả dịch chuyển.
+This is straightforward, but large offsets can be costly, and data mutations between pages can cause results to shift.
 
-### 16.5. Keyset pagination
+### 16.5. Keyset Pagination
 
-Keyset pagination dùng giá trị của sort key cuối trang trước để lấy trang tiếp theo. Ví dụ sort theo createdAt và id:
+Keyset pagination uses the sort key values from the end of the previous page to fetch the next page. For example, sorting by `createdAt` and `id`:
 
 ~~~text
 where createdAt < lastCreatedAt
@@ -1093,15 +1093,15 @@ order by createdAt desc, id asc
 limit 20
 ~~~
 
-Điều kiện chính xác phụ thuộc hướng sort. Keyset pagination cần sort key ổn định và thường có hiệu năng tốt hơn với tập dữ liệu lớn.
+The exact comparison depends on sort directions. Keyset pagination requires stable sort keys and typically performs better on large datasets.
 
-### 16.6. Pagination và projection
+### 16.6. Pagination and Projection
 
-Nếu projection bỏ mất sort key, query engine vẫn cần giữ thông tin đó trong execution plan. Không nên yêu cầu consumer nhận thêm field chỉ để phục vụ pagination nếu contract không cần.
+If projection drops a sort key, the query engine still needs to retain it in the execution plan. Consumers should not be forced to accept extra fields purely for pagination if their contract does not need them.
 
-## 17. Subquery và projection lồng query
+## 17. Subqueries and Subquery Projections
 
-Projection có thể chứa một query con hoặc một collection được tạo từ nguồn liên quan.
+A projection can contain a subquery or a collection derived from a related source.
 
 ~~~text
 from Customer as customer
@@ -1120,13 +1120,13 @@ select {
 }
 ~~~
 
-### 17.1. Correlated subquery
+### 17.1. Correlated Subqueries
 
-Query con tham chiếu đến customer từ query ngoài. Đây là correlated subquery. Scope của query con cần liên kết với outer environment theo quy tắc lexical scope.
+The inner query references `customer` from the outer query. This is a correlated subquery. Its scope must bind to the outer environment according to lexical scoping rules.
 
-### 17.2. Subquery trả scalar
+### 17.2. Scalar-Returning Subqueries
 
-Một subquery có thể trả một giá trị như tổng đơn hàng:
+A subquery can return a single value, such as total orders:
 
 ~~~text
 select {
@@ -1139,11 +1139,11 @@ select {
 }
 ~~~
 
-Cần xác định subquery có thể trả zero, one hay many values. Nếu yêu cầu scalar nhưng kết quả có nhiều dòng, runtime phải báo lỗi hoặc có quy tắc aggregate rõ.
+It must be defined whether the subquery can return zero, one, or many values. If a scalar is expected and multiple rows are returned, the runtime must raise an error or apply explicit aggregation rules.
 
 ### 17.3. Exists
 
-Nếu chỉ cần biết có bản ghi liên quan hay không, dùng exists thường rõ hơn materialize cả collection:
+When only checking whether related records exist, `exists` is clearer than materializing an entire collection:
 
 ~~~text
 where exists (
@@ -1152,21 +1152,21 @@ where exists (
 )
 ~~~
 
-### 17.4. Tránh N+1 query
+### 17.4. Avoiding N+1 Queries
 
-Nếu projection có subquery được thực thi riêng cho từng Customer, có thể tạo N+1 query. Query planner có thể chuyển thành join, batch fetch hoặc aggregate nếu semantics cho phép.
+If a projection subquery runs separately for each `Customer`, it can cause N+1 queries. The query planner can rewrite it into a join, batch fetch, or aggregation if semantics permit.
 
-### 17.5. Giới hạn nested result
+### 17.5. Limiting Nested Results
 
-Nested projection có thể tạo payload lớn. Cần hỗ trợ giới hạn số phần tử con, chọn field cần thiết và phân trang collection lồng nhau khi cần.
+Nested projections can yield huge payloads. Support limiting child element counts, selecting only required fields, and paginating nested collections when necessary.
 
-## 18. Projection cho API, DTO và serialization
+## 18. Projection for APIs, DTOs, and Serialization
 
-Projection thường là ranh giới giữa mô hình nội bộ và dữ liệu được trả cho client.
+Projection is often the boundary between internal models and data returned to clients.
 
-### 18.1. DTO projection
+### 18.1. DTO Projections
 
-Thay vì trả entity trực tiếp:
+Instead of returning entities directly:
 
 ~~~text
 from Customer as customer
@@ -1177,25 +1177,25 @@ select CustomerResponse {
 }
 ~~~
 
-DTO chỉ chứa dữ liệu cần cho response.
+The DTO contains only data needed for the response.
 
-### 18.2. Request và response projection
+### 18.2. Request and Response Projections
 
-Request projection mô tả dữ liệu client được phép gửi. Response projection mô tả dữ liệu server được phép trả.
+Request projection describes data the client is permitted to send. Response projection describes data the server is permitted to return.
 
-Hai chiều có thể khác nhau:
-- ID có thể do server tạo, không xuất hiện trong request.
-- Internal status có thể không xuất hiện trong response.
-- Display field có thể được tính ở server.
-- Secret hoặc audit metadata không được công khai.
+The two directions can differ:
+- IDs may be server-generated and absent from requests.
+- Internal statuses may be omitted from responses.
+- Display fields may be computed on the server.
+- Secrets or audit metadata must not be exposed.
 
-### 18.3. Projection không thay authorization
+### 18.3. Projection Does Not Replace Authorization
 
-Việc không đưa field vào projection giúp giảm dữ liệu trả về, nhưng service vẫn cần kiểm tra quyền truy cập. Một query được sửa bởi người dùng không được phép tự chọn field bí mật chỉ bằng cách thêm nó vào projection.
+Omitting fields from projection reduces returned data, but the service still needs access-control checks. A user-modified query must not be able to select a restricted field simply by adding it to the projection.
 
-### 18.4. Field theo role hoặc policy
+### 18.4. Policy- or Role-Based Fields
 
-Một projection có thể phụ thuộc policy:
+A projection can depend on policy:
 
 ~~~text
 select {
@@ -1207,23 +1207,23 @@ select {
 }
 ~~~
 
-Nếu quyền là điều kiện bảo mật, nên kiểm tra ở service hoặc query policy có thẩm quyền. Không chỉ dựa vào biểu thức UI do client điều khiển.
+If access control is a security requirement, enforce it in an authoritative service or query policy rather than relying on client-controlled UI expressions.
 
-### 18.5. Serialization naming
+### 18.5. Serialization Naming
 
-Alias output có thể được ánh xạ sang JSON field, XML element hoặc tên cột. Cần quy định camelCase, snake_case, case sensitivity và escaping.
+Output aliases can map to JSON fields, XML elements, or column names. Rules for camelCase, snake_case, case sensitivity, and escaping must be specified.
 
-### 18.6. Schema contract
+### 18.6. Schema Contracts
 
-Projection có thể được kiểm tra với named schema hoặc DTO type. Điều này giúp phát hiện thiếu field bắt buộc, sai kiểu và thay đổi không tương thích trước khi trả dữ liệu.
+Projections can be checked against a named schema or DTO type. This helps catch missing required fields, type mismatches, and breaking changes before returning data.
 
-## 19. Tối ưu selection và projection
+## 19. Optimizing Selection and Projection
 
-Query engine có thể tối ưu selection và projection để giảm lượng dữ liệu đọc và tính toán.
+A query engine can optimize selection and projection to reduce data read and computation.
 
-### 19.1. Predicate pushdown
+### 19.1. Predicate Pushdown
 
-Nếu nguồn là database hoặc remote service, engine có thể đẩy điều kiện where xuống nguồn để chỉ tải bản ghi cần thiết.
+If the source is a database or remote service, the engine can push `where` conditions down to fetch only relevant records.
 
 ~~~text
 from Order
@@ -1231,11 +1231,11 @@ where status == PAID and total > 100000
 select { id, total }
 ~~~
 
-Thay vì tải toàn bộ Order rồi lọc trong memory, query provider có thể chuyển predicate thành SQL WHERE.
+Rather than loading all `Order` records and filtering in memory, the query provider can translate the predicate into a SQL `WHERE` clause.
 
-### 19.2. Projection pushdown
+### 19.2. Projection Pushdown
 
-Engine có thể chỉ yêu cầu các cột cần thiết:
+The engine can request only the needed columns:
 
 ~~~sql
 SELECT id, total
@@ -1243,35 +1243,35 @@ FROM Orders
 WHERE status = 'PAID' AND total > 100000;
 ~~~
 
-Điều này giảm I/O, băng thông và bộ nhớ.
+This reduces I/O, bandwidth, and memory usage.
 
-### 19.3. Predicate và projection dependency
+### 19.3. Predicate and Projection Dependencies
 
-Nếu projection cần một biểu thức dựa trên field taxRate, dù taxRate không xuất hiện trong kết quả cuối, query engine vẫn phải đọc nó để tính output.
+If projection computes an expression using `taxRate`, even though `taxRate` does not appear in the final output, the query engine must still read it to compute the output.
 
-Optimizer cần phân tích dependency của expression để không bỏ cột cần thiết.
+The optimizer must analyze expression dependencies so required columns are not pruned.
 
 ### 19.4. Reordering
 
-Với các phép toán thuần và tương đương, optimizer có thể đổi thứ tự filter hoặc đẩy filter qua projection. Nhưng phải bảo toàn:
+For pure and equivalent operations, the optimizer can reorder filters or push filters past projections. However, it must preserve:
 - Null semantics.
 - Exception behavior.
 - Side effects.
-- Evaluation order khi được đặc tả.
-- Cardinality và duplicate.
-- Collation và comparison semantics.
+- Evaluation order when specified.
+- Cardinality and duplicates.
+- Collation and comparison semantics.
 
-### 19.5. Projection pruning
+### 19.5. Projection Pruning
 
-Nếu consumer chỉ dùng một số field trong projection, compiler hoặc query planner có thể loại field không cần thiết. Điều này chỉ an toàn khi field bị loại không có side effect hoặc error behavior quan sát được.
+If a consumer uses only a subset of projected fields, the compiler or query planner can drop unused fields. This is safe only when the dropped fields have no observable side effects or error behavior.
 
-### 19.6. Index
+### 19.6. Indexes
 
-Selection thường hiệu quả hơn nếu predicate dùng field có index. DSL có thể cung cấp query plan hoặc hint, nhưng không nên buộc người dùng phải biết mọi chi tiết vật lý trong truy vấn nghiệp vụ.
+Selection is usually more efficient when predicates target indexed fields. A DSL can expose query plans or hints, but business queries should not require users to know every physical storage detail.
 
-### 19.7. Query plan
+### 19.7. Query Plans
 
-Workbench có thể hiển thị plan:
+A workbench can display the execution plan:
 
 ~~~text
 Scan Orders
@@ -1286,21 +1286,21 @@ Filter total > 100000
 Project id, total
 ~~~
 
-Plan thực tế có thể dùng index scan, join hoặc aggregate. Người dùng có thể xem ước lượng và thống kê nếu provider hỗ trợ.
+Actual plans may use index scans, joins, or aggregates. Users can inspect estimates and statistics if supported by the provider.
 
-## 20. Selection và projection trên dữ liệu phân tán
+## 20. Selection and Projection on Distributed Data
 
-Một DSL có thể truy vấn nhiều nguồn: database, API, file hoặc event stream.
+A DSL may query diverse sources: databases, APIs, files, or event streams.
 
-### 20.1. Source capability
+### 20.1. Source Capabilities
 
-Không phải nguồn nào cũng hỗ trợ cùng toán tử. Một API có thể hỗ trợ filter theo một số field nhưng không hỗ trợ arbitrary expression. File CSV có thể cần lọc trong memory.
+Not every source supports the same operators. An API may support filtering on specific fields but not arbitrary expressions. A CSV file may require in-memory filtering.
 
-Provider nên khai báo capability và query planner chọn cách thực thi phù hợp.
+Providers should declare capabilities so the query planner can choose an appropriate execution strategy.
 
-### 20.2. Pushdown và local execution
+### 20.2. Pushdown and Local Execution
 
-Một phần query có thể được đẩy xuống nguồn, phần còn lại thực thi local:
+Part of a query can be pushed down to the source while the rest runs locally:
 
 ~~~text
 Remote Source
@@ -1310,35 +1310,35 @@ Remote Source
   -> final result
 ~~~
 
-Cần kiểm soát số record tải về và không kéo dữ liệu quá lớn chỉ vì provider thiếu capability.
+Control the number of records fetched and avoid pulling massive datasets merely because a provider lacks capabilities.
 
-### 20.3. Distributed join
+### 20.3. Distributed Joins
 
-Join hai nguồn có thể yêu cầu đưa dữ liệu qua mạng hoặc thực hiện tại một engine trung gian. Query planner cần cân nhắc kích thước dữ liệu, vị trí nguồn và khả năng join.
+Joining two sources may require transferring data over the network or executing in an intermediate engine. The query planner must weigh data sizes, source locations, and join capabilities.
 
 ### 20.4. Consistency
 
-Nếu hai nguồn được đọc ở thời điểm khác nhau, kết quả có thể phản ánh snapshot không đồng nhất. DSL hoặc runtime cần xác định consistency guarantee nếu nghiệp vụ yêu cầu.
+If two sources are read at different times, results may reflect inconsistent snapshots. The DSL or runtime must define consistency guarantees when required by the domain.
 
-### 20.5. Partial failure
+### 20.5. Partial Failure
 
-Một nguồn có thể timeout hoặc không khả dụng. Query cần quy định fail toàn bộ, trả partial result hay dùng fallback. Không nên âm thầm bỏ nguồn lỗi nếu điều đó làm kết quả sai.
+A source may time out or become unavailable. Queries must specify whether to fail completely, return partial results, or use a fallback. Failing sources should not be silently skipped if doing so corrupts the result.
 
-## 21. Bảo mật và quyền riêng tư trong projection
+## 21. Security and Privacy in Projection
 
-Projection quyết định dữ liệu nào đi ra khỏi query. Đây là điểm quan trọng để giảm rò rỉ dữ liệu.
+Projection determines which data leaves a query. It is a key control point for limiting data leakage.
 
-### 21.1. Data minimization
+### 21.1. Data Minimization
 
-Chỉ chọn trường cần cho mục đích sử dụng. Nếu màn hình chỉ cần id và displayName, không nên lấy toàn bộ Customer record.
+Select only the fields required for the purpose. If a screen needs only `id` and `displayName`, do not fetch the entire `Customer` record.
 
-### 21.2. Field-level authorization
+### 21.2. Field-Level Authorization
 
-Một số field chỉ được đọc bởi vai trò nhất định. Query engine hoặc data service cần kiểm tra quyền trước khi trả field, ngay cả khi người dùng tự viết projection.
+Certain fields may be readable only by specific roles. The query engine or data service must verify permissions before returning fields, even if users author their own projections.
 
 ### 21.3. Masking
 
-Có thể cung cấp hàm hoặc policy mask:
+Masking functions or policies can be provided:
 
 ~~~text
 select {
@@ -1347,47 +1347,47 @@ select {
 }
 ~~~
 
-Masking nên được thực thi ở lớp có thẩm quyền và có semantics rõ, không dựa vào một helper mà người dùng có thể bỏ qua.
+Masking should be enforced at an authoritative layer with clear semantics, not via optional helpers that users can bypass.
 
-### 21.4. Sensitive field propagation
+### 21.4. Sensitive Field Propagation
 
-Nếu projection tạo field từ dữ liệu nhạy cảm, output vẫn có thể được xem là nhạy cảm. Ví dụ, hash hoặc một phần số định danh vẫn có thể tiết lộ thông tin.
+If a projection derives a field from sensitive data, the output may still be considered sensitive. For example, a hash or partial identifier can still leak information.
 
-Metadata phân loại dữ liệu nên được truyền qua expression và projection nếu hệ thống có data lineage hoặc policy enforcement.
+Data classification metadata should propagate through expressions and projections if the system enforces data lineage or policies.
 
-### 21.5. Injection và dynamic query
+### 21.5. Injection and Dynamic Queries
 
-Nếu predicate hoặc projection được tạo bằng cách nối chuỗi từ input người dùng, có thể xuất hiện injection. Hãy dùng AST, parameter binding và query builder có kiểu thay vì ghép văn bản tùy tiện.
+If predicates or projections are constructed by concatenating user input strings, injection vulnerabilities can arise. Use ASTs, parameter binding, and typed query builders rather than arbitrary string concatenation.
 
-### 21.6. Giới hạn dữ liệu
+### 21.6. Data Limits
 
-Áp dụng giới hạn:
-- Số bản ghi.
-- Kích thước payload.
-- Độ sâu nested projection.
-- Số lượng field.
-- Thời gian query.
-- Số nguồn được truy cập.
+Enforce limits on:
+- Record count.
+- Payload size.
+- Nested projection depth.
+- Field count.
+- Query execution time.
+- Number of accessed sources.
 
-Các giới hạn cần được thực thi ở runtime/provider, không chỉ hiển thị trong editor.
+Limits must be enforced by the runtime/provider, not merely checked in the editor.
 
-## 22. Diagnostic và lỗi trong selection/projection
+## 22. Diagnostics and Errors in Selection and Projection
 
-Query có thể sai cú pháp, sai tên, sai kiểu hoặc có semantics không hợp lệ.
+A query may have syntax, naming, type, or semantic errors.
 
-### 22.1. Lỗi trong predicate
+### 22.1. Predicate Errors
 
-Ví dụ:
+For example:
 
 ~~~text
 where order.total > "high"
 ~~~
 
-Nếu total là Decimal và high là String, type checker nên báo lỗi so sánh không hợp lệ.
+If `total` is `Decimal` and `"high"` is `String`, the type checker should report an invalid comparison error.
 
-### 22.2. Lỗi trong projection
+### 22.2. Projection Errors
 
-Ví dụ:
+For example:
 
 ~~~text
 select {
@@ -1396,9 +1396,9 @@ select {
 }
 ~~~
 
-Name resolver cần chỉ ra unknownField không tồn tại trên kiểu Order.
+The name resolver must report that `unknownField` does not exist on type `Order`.
 
-### 22.3. Alias trùng
+### 22.3. Duplicate Aliases
 
 ~~~text
 select {
@@ -1407,27 +1407,27 @@ select {
 }
 ~~~
 
-Nếu output record không cho phép field trùng, validator cần báo conflict.
+If the output record forbids duplicate fields, the validator must report a conflict.
 
-### 22.4. Kiểu output không phù hợp
+### 22.4. Output Type Mismatches
 
-Nếu projection được gán cho OrderSummary nhưng thiếu field required, type checker cần báo trường thiếu hoặc sai kiểu.
+If a projection is assigned to `OrderSummary` but omits a required field, the type checker must report the missing or mismatched field.
 
-### 22.5. Nullability mismatch
+### 22.5. Nullability Mismatches
 
-Nếu output yêu cầu String không nullable nhưng expression có thể trả null, cần báo lỗi hoặc yêu cầu default/coalescing rõ ràng.
+If the output expects a non-nullable `String` while the expression can evaluate to null, report an error or require explicit defaulting/coalescing.
 
-### 22.6. Runtime error
+### 22.6. Runtime Errors
 
-Các lỗi như timeout, mất kết nối nguồn, permission denied hoặc dữ liệu không đúng schema cần được phân biệt với lỗi cú pháp. Diagnostic nên có source location của toán tử hoặc field liên quan.
+Runtime errors such as timeouts, source disconnections, permission denied, or schema mismatches in data must be distinguished from syntax errors. Diagnostics should include the source location of the relevant operator or field.
 
-## 23. Debugging và quan sát query
+## 23. Debugging and Query Observability
 
-Khi query trả kết quả không đúng, cần quan sát cả số lượng bản ghi và giá trị trung gian.
+When a query returns incorrect results, inspect both record counts and intermediate values.
 
-### 23.1. Đếm sau mỗi bước
+### 23.1. Per-Step Row Counts
 
-Một query pipeline có thể hiển thị:
+A query pipeline can report:
 
 ~~~text
 Source Order             10,000 rows
@@ -1437,11 +1437,11 @@ After projection          1,150 records
 After distinct            1,020 records
 ~~~
 
-Số liệu minh họa. Nó giúp xác định bước nào loại nhiều record hoặc tạo duplicate.
+Illustrative figures. These help pinpoint which step eliminates most records or introduces duplicates.
 
-### 23.2. Predicate breakdown
+### 23.2. Predicate Breakdown
 
-Với một record cụ thể:
+For a specific record:
 
 ~~~text
 status == PAID           true
@@ -1450,23 +1450,23 @@ customer.active          true
 overall predicate        false
 ~~~
 
-Đây là thông tin hữu ích để giải thích vì sao record không được chọn.
+This helps explain why a record was not selected.
 
-### 23.3. Projection preview
+### 23.3. Projection Previews
 
-Workbench có thể hiển thị một số record đầu ra, kiểu field và giá trị null. Cần mask dữ liệu nhạy cảm và giới hạn số dòng.
+A workbench can display sample output records, field types, and nulls. Sensitive data must be masked and row counts bounded.
 
-### 23.4. Query explain
+### 23.4. Query Explain
 
-Explain có thể trình bày kế hoạch thực thi và các thao tác pushdown. Nó giúp người dùng hiểu tại sao một query chậm hoặc tải nhiều dữ liệu.
+Explain can show the execution plan and pushdown operations. This helps users understand why a query is slow or scans excessive data.
 
-### 23.5. Tránh debug làm thay đổi kết quả
+### 23.5. Avoiding Side Effects During Debugging
 
-Preview và watch nên tránh gọi function có side effect hoặc đọc nguồn theo cách khác với query thật. Dùng snapshot hoặc execution plan có kiểm soát khi cần tái hiện chính xác.
+Previews and watches should avoid calling side-effecting functions or reading sources differently than real queries. Use controlled snapshots or execution plans when exact reproduction is required.
 
-## 24. Ví dụ tổng hợp: báo cáo đơn hàng theo khách hàng
+## 24. Comprehensive Example: Customer Order Report
 
-Giả sử có các kiểu:
+Suppose we have the following types:
 
 ~~~text
 entity Customer {
@@ -1484,9 +1484,9 @@ entity Order {
 }
 ~~~
 
-Yêu cầu: lấy các khách hàng đang hoạt động có ít nhất một đơn đã thanh toán trong khoảng thời gian xác định; trả về mã khách hàng, tên, số đơn và tổng chi tiêu.
+Requirement: retrieve active customers who have at least one paid order within a given period; return customer ID, name, order count, and total spending.
 
-### 24.1. Query minh họa
+### 24.1. Illustrative Query
 
 ~~~text
 from Customer as customer
@@ -1515,20 +1515,20 @@ select {
 }
 ~~~
 
-Đây là cú pháp minh họa để thể hiện hai giai đoạn projection. Một DSL cụ thể có thể yêu cầu let, subquery hoặc grouping thay vì dùng alias projection trong bước lọc tiếp theo.
+This illustrative syntax demonstrates a two-stage projection. A concrete DSL may require `let`, subqueries, or grouping rather than referencing a projection alias in a subsequent filter step.
 
-### 24.2. Cách hiểu từng bước
+### 24.2. Step-by-Step Interpretation
 
-1. Nguồn là Customer.
-2. Selection đầu tiên giữ khách hàng active.
-3. Với mỗi khách hàng, subquery tìm các Order đã thanh toán trong khoảng thời gian.
-4. Projection con chỉ giữ id và total.
-5. Selection tiếp theo giữ khách hàng có ít nhất một đơn.
-6. Projection cuối tạo báo cáo với số đơn và tổng chi tiêu.
+1. The source is `Customer`.
+2. The first selection retains active customers.
+3. For each customer, the subquery finds paid `Order` records in the period.
+4. The sub-projection keeps only `id` and `total`.
+5. The next selection keeps customers with at least one order.
+6. The final projection constructs the report with order count and total spending.
 
-### 24.3. Phiên bản dùng grouping
+### 24.3. Grouping Variant
 
-Nếu query engine hỗ trợ join và grouping, có thể diễn đạt trực tiếp:
+If the query engine supports joins and grouping, this can be expressed directly:
 
 ~~~text
 from Customer as customer
@@ -1549,9 +1549,9 @@ select {
 }
 ~~~
 
-### 24.4. Kiểu kết quả
+### 24.4. Result Type
 
-Projection cuối có thể tạo:
+The final projection can produce:
 
 ~~~text
 CustomerSpendingReport {
@@ -1562,96 +1562,95 @@ CustomerSpendingReport {
 }
 ~~~
 
-### 24.5. Các điểm cần kiểm tra
+### 24.5. Verification Points
 
-- periodStart phải nhỏ hơn periodEnd.
-- Khoảng thời gian dùng quy ước timezone rõ.
-- Decimal giữ precision.
-- Customer active được kiểm tra theo đúng thời điểm nghiệp vụ.
-- Chỉ đơn thuộc trạng thái PAID được tính.
-- Khách không có đơn bị loại theo yêu cầu.
-- Query có index phù hợp trên customerId, status và createdAt.
-- Người dùng chỉ được xem khách hàng trong phạm vi quyền của họ.
+- `periodStart` must be less than `periodEnd`.
+- Time ranges use explicit timezone conventions.
+- `Decimal` preserves precision.
+- Customer `active` state is checked as of the relevant business point in time.
+- Only orders with `PAID` status are included.
+- Customers with zero orders are excluded as required.
+- Queries have suitable indexes on `customerId`, `status`, and `createdAt`.
+- Users can view only customers within their access scope.
 
-Ví dụ này minh họa cách selection, projection, join, grouping và aggregate phối hợp để tạo kết quả theo mục đích nghiệp vụ.
+This example demonstrates how selection, projection, joins, grouping, and aggregation work together to fulfill a business requirement.
 
-## 25. Các lỗi thiết kế thường gặp
+## 25. Common Design Pitfalls
 
-**Nhầm where với select.** Điều kiện lọc quyết định record nào được giữ; projection quyết định cấu trúc output. Tách hai vai trò giúp query dễ đọc.
+**Confusing where with select.** Filter conditions decide which records are kept; projection decides output shape. Separating the two keeps queries readable.
 
-**Chọn toàn bộ entity khi chỉ cần vài field.** Điều này tăng I/O và có thể làm lộ dữ liệu. Hãy projection đúng trường cần thiết.
+**Selecting entire entities when only a few fields are needed.** This increases I/O and can expose unwanted data. Project only the required fields.
 
-**Không đặt alias cho field trùng tên.** Join nhiều nguồn có thể tạo tên output mơ hồ. Hãy dùng alias tường minh.
+**Omitting aliases for colliding field names.** Joining multiple sources can produce ambiguous output names. Use explicit aliases.
 
-**Cho phép projection thay đổi entity nguồn.** Projection nên tạo kết quả mới trừ khi DSL có một thao tác update riêng. Tránh nhầm query đọc với lệnh ghi.
+**Allowing projection to mutate source entities.** Projection should produce new results unless the DSL has a separate update operation. Avoid conflating read queries with write commands.
 
-**Không định nghĩa null semantics.** Null trong predicate, left join và projection có thể tạo kết quả khó đoán. Hãy quy định Boolean logic và nullability.
+**Leaving null semantics undefined.** Nulls in predicates, left joins, and projections can cause unpredictable outcomes. Define Boolean logic and nullability rules.
 
-**Bỏ qua thứ tự đánh giá.** Đổi thứ tự predicate có thể làm lỗi null hoặc side effect xuất hiện khác. Hãy xác định short-circuit và purity.
+**Ignoring evaluation order.** Reordering predicates can surface null errors or side effects differently. Define short-circuiting and purity.
 
-**Giả định projection tự loại duplicate.** Nhiều record nguồn có thể tạo output giống nhau. Chỉ dùng distinct khi yêu cầu semantics rõ.
+**Assuming projection automatically deduplicates.** Multiple source records can produce identical outputs. Apply `distinct` only when semantics require it.
 
-**Dùng alias không ổn định.** Consumer có thể phụ thuộc vào tên field tự suy luận. Hãy dùng alias hoặc named projection cho contract quan trọng.
+**Using unstable aliases.** Consumers may end up depending on inferred field names. Use explicit aliases or named projections for important contracts.
 
-**Trả nested object quá sâu.** Payload lớn, query tốn kém và có thể tạo vòng tham chiếu. Hãy giới hạn độ sâu và chọn field cần thiết.
+**Returning overly deep nested objects.** Payloads grow large, queries become expensive, and reference cycles may occur. Bound depth and select only needed fields.
 
-**Tính subquery riêng cho từng record.** Có thể tạo N+1 query. Hãy xem query plan và dùng join hoặc batch khi semantics cho phép.
+**Evaluating subqueries per record.** This can cause N+1 queries. Inspect query plans and use joins or batching when semantics permit.
 
-**Đẩy predicate xuống nguồn mà đổi semantics.** Collation, null, timezone và function behavior của database có thể khác DSL. Provider phải chỉ pushdown biểu thức tương đương.
+**Pushing predicates down in ways that alter semantics.** Database collation, nulls, timezones, and function behavior may differ from the DSL. Providers must push down only semantically equivalent expressions.
 
-**Dựa vào selection để bảo mật.** Predicate do người dùng điều khiển không thay thế authorization. Kiểm tra quyền ở service hoặc data provider.
+**Relying on selection for security.** User-controlled predicates do not replace authorization. Enforce permissions in the service or data provider.
 
-**Không kiểm thử output type.** Projection có thể tạo field thiếu, sai kiểu hoặc nullable ngoài dự kiến. Hãy type-check và validate với schema kết quả.
+**Failing to test output types.** Projections can miss fields, mismatch types, or introduce unexpected nullability. Type-check and validate against result schemas.
 
-## 26. Quy trình thiết kế selection và projection cho DSL
+## 26. Process for Designing Selection and Projection in a DSL
 
-Khi xây dựng query feature, có thể thực hiện theo trình tự:
+When building query capabilities, follow these steps:
 
-### Bước 1: Xác định mô hình nguồn
+### Step 1: Define the Source Model
 
-Quy định from nhận entity, collection, stream, table hay query con. Xác định alias và cách resolve field.
+Specify whether `from` accepts entities, collections, streams, tables, or subqueries. Define aliases and field resolution.
 
-### Bước 2: Định nghĩa semantics của predicate
+### Step 2: Define Predicate Semantics
 
-Quy định kiểu Boolean, null logic, precedence, short-circuit, exception và hàm được phép dùng.
+Specify Boolean types, null logic, precedence, short-circuiting, exceptions, and permitted functions.
 
-### Bước 3: Định nghĩa projection grammar
+### Step 3: Define Projection Grammar
 
-Quy định projection có thể chứa field, alias, literal, expression, nested object, collection và named type hay không.
+Specify whether projection supports fields, aliases, literals, expressions, nested objects, collections, and named types.
 
-### Bước 4: Thiết kế type inference
+### Step 4: Design Type Inference
 
-Suy ra kiểu của từng output field, nullability, collection và record. Kiểm tra tương thích với DTO hoặc schema đích.
+Infer types for every output field, nullability, collections, and records. Check compatibility with target DTOs or schemas.
 
-### Bước 5: Xác định duplicate và ordering
+### Step 5: Define Duplicates and Ordering
 
-Quy định multiplicity, distinct, stable ordering và cách pagination tương tác với projection.
+Specify multiplicity, `distinct`, stable ordering, and how pagination interacts with projection.
 
-### Bước 6: Hỗ trợ join và nested query
+### Step 6: Support Joins and Nested Queries
 
-Xác định scope alias, correlated reference, null từ outer join và cardinality của subquery.
+Define alias scoping, correlated references, nulls from outer joins, and subquery cardinality.
 
-### Bước 7: Tạo query plan
+### Step 7: Build Query Plans
 
-Tách logical operators khỏi provider execution. Hỗ trợ pushdown khi semantics tương đương và provider có capability.
+Separate logical operators from provider execution. Support pushdown when semantics are equivalent and providers have the capability.
 
-### Bước 8: Kiểm soát bảo mật
+### Step 8: Enforce Security
 
-Áp dụng field-level authorization, masking, data minimization, parameter binding và giới hạn tài nguyên.
+Apply field-level authorization, masking, data minimization, parameter binding, and resource limits.
 
-### Bước 9: Cung cấp diagnostics và explain
+### Step 9: Provide Diagnostics and Explain
 
-Hiển thị lỗi cú pháp, tên, kiểu, nullability và query plan. Hỗ trợ preview kết quả có giới hạn.
+Report syntax, name, type, and nullability errors along with query plans. Support bounded result previews.
 
-### Bước 10: Kiểm thử
+### Step 10: Test Thoroughly
 
-Kiểm tra tập dữ liệu rỗng, null, duplicate, join, grouping, nested projection, pagination, provider khác nhau, security và performance.
+Test empty datasets, nulls, duplicates, joins, grouping, nested projections, pagination, multiple providers, security, and performance.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Selection và projection là hai phép biến đổi cốt lõi của DSL truy vấn. Selection dùng predicate để quyết định bản ghi nào được giữ lại; projection tạo hình dạng kết quả bằng cách chọn trường, đặt alias, tính expression hoặc tạo record lồng nhau. Khi kết hợp với join, grouping, aggregate, distinct, ordering và pagination, chúng tạo nên khả năng truy vấn dữ liệu linh hoạt.
+Selection and projection are two core transformations of a query DSL. Selection uses predicates to decide which records are retained; projection shapes the output by selecting fields, assigning aliases, computing expressions, or constructing nested records. Combined with joins, grouping, aggregation, distinct, ordering, and pagination, they provide flexible querying capabilities.
 
-Một DSL tốt cần quy định rõ predicate semantics, null và short-circuit, scope alias, kiểu kết quả, duplicate, thứ tự và hành vi của subquery. Query planner có thể tối ưu bằng predicate pushdown, projection pushdown và projection pruning, nhưng mọi tối ưu phải giữ nguyên semantics của ngôn ngữ. Projection cũng là ranh giới quan trọng cho data minimization và field-level authorization.
+A well-designed DSL clearly specifies predicate semantics, null and short-circuit behavior, alias scopes, result types, duplicates, ordering, and subquery behavior. The query planner can optimize via predicate pushdown, projection pushdown, and projection pruning, provided every optimization preserves the language's semantics. Projection also serves as a crucial boundary for data minimization and field-level authorization.
 
-Hãy chọn đúng những bản ghi cần xử lý và chỉ chiếu những thông tin cần trả về. Khi hai thao tác có ngữ nghĩa rõ, type checker và query planner hiểu được chúng, truy vấn DSL sẽ dễ đọc, an toàn, hiệu quả và dễ kiểm thử hơn.
-
+Select only the records that need processing and project only the information that needs returning. When both operations have clear semantics understood by the type checker and query planner, DSL queries become easier to read, safer, more efficient, and easier to test.

@@ -1,67 +1,67 @@
-# Kiểm thử phiên bản
+# Version Testing
 
-## 1. Kiểm thử phiên bản là gì?
+## 1. What Is Version Testing?
 
-Kiểm thử phiên bản (version testing) là quá trình xác minh một phiên bản DSL (Domain-Specific Language), compiler, runtime, plugin, schema hoặc artifact có hoạt động đúng theo hợp đồng đã công bố và tương thích với các thành phần mà nó cần phối hợp hay không.
+**Version testing** is the process of verifying that a version of a DSL (Domain-Specific Language), compiler, runtime, plugin, schema, or artifact operates according to its published contract and remains compatible with every component it must interoperate with.
 
-Một hệ sinh thái DSL thường có nhiều version độc lập:
+A DSL ecosystem typically involves multiple independent versions:
 
-- Language version quy định cú pháp và ngữ nghĩa.
-- Compiler version phân tích và tạo artifact.
-- Runtime version thực thi artifact.
-- Artifact format version mô tả cấu trúc package, bytecode hoặc IR.
-- Runtime ABI version mô tả hợp đồng liên kết.
-- Plugin API version mô tả khả năng mở rộng.
-- Schema version mô tả cấu trúc dữ liệu.
-- Language server và IDE extension version hỗ trợ developer tooling.
+- Language version defining syntax and semantics.
+- Compiler version analyzing source and emitting artifacts.
+- Runtime version executing artifacts.
+- Artifact format version defining package, bytecode, or IR layout.
+- Runtime ABI version defining linking contracts.
+- Plugin API version defining extensibility contracts.
+- Schema version defining data structures.
+- Language server and IDE extension versions powering developer tooling.
 
-Một project có thể compile thành công bằng compiler mới nhưng artifact không chạy trên runtime cũ. Một source có thể vẫn parse được nhưng kết quả thay đổi do semantics của toán tử được cập nhật. Một migration có thể đổi schema thành công nhưng ứng dụng phiên bản trước không còn đọc được dữ liệu.
+A project may compile cleanly on a new compiler yet fail to run on an older runtime. Source may still parse while producing different outcomes because operator semantics changed. A migration may update a schema cleanly while leaving older application versions unable to read stored records.
 
-Kiểm thử phiên bản tìm ra các vấn đề này trước khi phát hành hoặc nâng cấp môi trường. Nó kiểm tra cả hành vi của một phiên bản riêng lẻ lẫn cách nhiều phiên bản tương tác.
+Version testing uncovers these gaps before releases or environment upgrades, validating both single-version behavior and cross-version interactions.
 
-## 2. Vì sao cần kiểm thử phiên bản?
+## 2. Why Is Version Testing Necessary?
 
-DSL thường được sử dụng lâu dài trong nhiều project, workflow và ứng dụng. Khi compiler, runtime hoặc schema được nâng cấp, nhóm cần biết chương trình cũ có tiếp tục hoạt động đúng hay không.
+DSLs often power long-lived projects, workflows, and applications. Whenever compilers, runtimes, or schemas upgrade, teams need assurance that existing programs continue working reliably.
 
-Kiểm thử phiên bản giúp:
+Version testing helps:
 
-1. Phát hiện breaking change trước khi người dùng nâng cấp.
-2. Xác nhận compiler và runtime tương thích.
-3. Kiểm tra artifact cũ có thể được đọc hoặc thực thi hay không.
-4. Bảo đảm semantics không đổi ngoài chủ đích.
-5. Xác minh migration chuyển source, schema hoặc configuration chính xác.
-6. Phát hiện dependency hoặc plugin không còn tương thích.
-7. Duy trì khả năng tái lập build và deployment.
-8. Kiểm tra deprecation warning và API replacement.
-9. Cung cấp bằng chứng cho release và support matrix.
-10. Giảm rủi ro khi triển khai phiên bản mới lên môi trường đang chạy.
+1. Catch breaking changes before users upgrade.
+2. Confirm compiler and runtime compatibility.
+3. Verify whether older artifacts still load and execute.
+4. Ensure semantics do not drift unintentionally.
+5. Verify migrations convert source, schemas, and configs accurately.
+6. Surface incompatible dependencies or plugins.
+7. Preserve build and deployment reproducibility.
+8. Validate deprecation warnings and API replacements.
+9. Provide objective evidence for release and support matrices.
+10. Lower operational risk when rolling out new versions to live environments.
 
-Một version number tăng không tự chứng minh tính tương thích. Chính sách SemVer, release note và compatibility matrix cần được xác minh bằng test trên các tổ hợp version được hỗ trợ.
+Incrementing a version number never proves compatibility on its own. SemVer policies, release notes, and compatibility matrices must be proven by testing across supported version combinations.
 
-## 3. Phạm vi và các loại kiểm thử phiên bản
+## 3. Scope and Categories of Version Testing
 
-Kiểm thử phiên bản có thể được chia thành các nhóm:
+Version testing spans several focused areas:
 
-| Nhóm | Mục tiêu |
+| Category | Goal |
 |---|---|
-| Language compatibility | Source cũ có còn hợp lệ và giữ semantics không? |
-| Compiler regression | Compiler mới có tạo kết quả đúng không? |
-| Runtime compatibility | Runtime có thực thi artifact từ compiler được hỗ trợ không? |
-| Artifact compatibility | Package, bytecode, AST hoặc IR có đọc được qua version không? |
-| API compatibility | Public API và plugin contract có bị phá vỡ không? |
-| Schema compatibility | Dữ liệu và schema có tương thích giữa ứng dụng cũ/mới không? |
-| Migration testing | Công cụ nâng cấp có chuyển đổi chính xác không? |
-| Tooling compatibility | IDE, language server, formatter và debugger có phối hợp đúng không? |
-| Dependency compatibility | Dependency trực tiếp và bắc cầu có đáp ứng constraints không? |
-| Deployment compatibility | Artifact, runtime, configuration và hạ tầng có thể triển khai cùng nhau không? |
+| Language compatibility | Does old source remain valid and preserve semantics? |
+| Compiler regression | Does the new compiler produce accurate outputs? |
+| Runtime compatibility | Does the runtime execute artifacts from supported compilers? |
+| Artifact compatibility | Are packages, bytecode, ASTs, or IR readable across versions? |
+| API compatibility | Are public APIs and plugin contracts preserved? |
+| Schema compatibility | Do data and schemas interoperate between old and new apps? |
+| Migration testing | Do upgrade tools transform assets accurately? |
+| Tooling compatibility | Do IDEs, language servers, formatters, and debuggers align? |
+| Dependency compatibility | Do direct and transitive dependencies satisfy constraints? |
+| Deployment compatibility | Can artifacts, runtimes, configs, and infrastructure ship together? |
 
-Một release có thể cần nhiều nhóm test. Ví dụ nâng compiler nhưng giữ runtime không đổi vẫn cần language compatibility, artifact compatibility và regression test; nâng schema có thể cần migration test và kiểm tra backward compatibility.
+A single release often spans multiple categories. Upgrading the compiler while holding the runtime steady still requires language compatibility, artifact compatibility, and regression suites; upgrading schemas demands migration testing and backward-compatibility verification.
 
-## 4. Phân biệt version và compatibility
+## 4. Distinguishing Version from Compatibility
 
-Version là định danh một bản phát hành. Compatibility là khả năng hai thành phần hoặc hai phiên bản phối hợp theo một hợp đồng.
+A version identifies a release. Compatibility is the ability of two components or versions to interoperate under a contract.
 
-Ví dụ:
+Example:
 
 ~~~text
 Compiler 4.2 -> Artifact format 3
@@ -69,92 +69,92 @@ Runtime 5.0 -> Supports artifact format 2 and 3
 Runtime 4.8 -> Supports artifact format 2 only
 ~~~
 
-Compiler 4.2 có thể tương thích với Runtime 5.0 nhưng không tương thích với Runtime 4.8. Không thể suy ra điều này chỉ từ số version.
+Compiler `4.2` is compatible with Runtime `5.0` yet incompatible with Runtime `4.8`. You cannot deduce this purely from version numbers.
 
-### 4.1. Backward compatibility
+### 4.1. Backward Compatibility
 
-Phiên bản mới tiếp tục hỗ trợ source, API hoặc artifact được tạo theo phiên bản cũ trong phạm vi đã công bố.
+Newer versions continue supporting source, APIs, or artifacts produced by older versions within the published support scope.
 
-Ví dụ, compiler mới vẫn parse cú pháp DSL version 2 và giữ semantics cũ khi source khai báo version 2.
+For example, a new compiler keeps parsing DSL version 2 syntax and preserves legacy semantics when source declares version 2.
 
-### 4.2. Forward compatibility
+### 4.2. Forward Compatibility
 
-Thành phần cũ có thể xử lý dữ liệu hoặc artifact từ phiên bản mới ở mức được quy định. Điều này thường khó hơn backward compatibility vì thành phần cũ có thể không hiểu feature mới.
+Older components handle data or artifacts produced by newer versions to a defined degree—typically harder than backward compatibility because older tools lack awareness of new features.
 
-Ví dụ, một reader có thể bỏ qua metadata field không bắt buộc mà nó chưa biết, nhưng không thể tự động hiểu instruction bytecode mới.
+For example, an older reader may ignore unrecognized optional metadata fields, though it cannot interpret new bytecode instructions automatically.
 
-### 4.3. Source compatibility
+### 4.3. Source Compatibility
 
-Source compatibility nghĩa là chương trình cũ tiếp tục compile hoặc được chuyển đổi với ít thay đổi. Nó không tự bảo đảm runtime behavior giống nhau.
+Source compatibility means legacy programs compile or convert with minimal edits. It does not guarantee identical runtime behavior.
 
-### 4.4. Binary và ABI compatibility
+### 4.4. Binary and ABI Compatibility
 
-Binary compatibility liên quan tới khả năng liên kết hoặc tải artifact đã biên dịch. ABI compatibility bao gồm calling convention, layout dữ liệu, symbol và runtime contract.
+Binary compatibility concerns linking or loading compiled artifacts. ABI compatibility covers calling conventions, data layouts, symbols, and runtime contracts.
 
-### 4.5. Behavioral compatibility
+### 4.5. Behavioral Compatibility
 
-Behavioral compatibility yêu cầu hành vi quan sát được giữ nguyên theo contract, kể cả khi internal implementation thay đổi.
+Behavioral compatibility requires observable behavior to stay intact per contract even when internal implementations change.
 
-## 5. Semantic Versioning và kiểm thử
+## 5. Semantic Versioning and Testing
 
-SemVer thường dùng MAJOR.MINOR.PATCH:
+SemVer uses `MAJOR.MINOR.PATCH`:
 
-- MAJOR: thay đổi không tương thích.
-- MINOR: thêm tính năng tương thích ngược.
-- PATCH: sửa lỗi tương thích.
+- MAJOR: incompatible changes.
+- MINOR: backward-compatible additions.
+- PATCH: compatible bug fixes.
 
-Kiểm thử cần xác minh release đúng với cam kết:
+Testing verifies each release honors its promise:
 
-| Loại release | Kỳ vọng kiểm thử |
+| Release type | Testing expectation |
 |---|---|
-| Patch | Regression fix, không tạo breaking change ngoài chủ đích |
-| Minor | Tính năng mới hoạt động, source/API cũ tiếp tục hoạt động |
-| Major | Breaking changes được xác định, migration và upgrade path được kiểm tra |
-| Pre-release | Feature thử nghiệm, compatibility risk và migration được ghi rõ |
+| Patch | Regression fixes with no unintended breaking changes |
+| Minor | New features work; legacy source/APIs keep working |
+| Major | Breaking changes identified; migration and upgrade paths tested |
+| Pre-release | Experimental features, compatibility risks, and migrations documented |
 
-Một bug fix có thể thay đổi output của chương trình trước đó phụ thuộc vào behavior sai. Khi đó release note cần nêu hành vi thay đổi và test cần phân biệt bug fix với contract change.
+A bug fix can still alter outputs for programs that inadvertently relied on the broken behavior. Release notes must highlight behavioral changes, and tests must separate intended bug fixes from contract regressions.
 
-### 5.1. Language version khác compiler version
+### 5.1. Language Version Distinct from Compiler Version
 
-Compiler 5.x có thể hỗ trợ nhiều language version. Source cần khai báo language version để compiler không âm thầm đổi semantics khi được nâng cấp.
+Compiler `5.x` may support several language versions. Source should declare its language version so compiler upgrades never silently alter semantics.
 
-Ví dụ:
+Example:
 
 ~~~text
 languageVersion = 3
 ~~~
 
-Kiểm thử cần chạy cùng source trên compiler versions khác nhau với language version được cố định để xác nhận contract.
+Test suites should run identical source across multiple compiler versions with `languageVersion` pinned to verify the contract.
 
-## 6. Compatibility matrix
+## 6. Compatibility Matrix
 
-Compatibility matrix liệt kê các tổ hợp version được hỗ trợ và đã kiểm thử.
+A compatibility matrix enumerates supported, tested version combinations.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Compiler | Language version | Artifact format | Runtime được hỗ trợ |
+| Compiler | Language version | Artifact format | Supported runtimes |
 |---|---|---|---|
 | 3.8 | 2 | 2 | Runtime 4.x |
 | 4.2 | 2, 3 | 2, 3 | Runtime 4.x, 5.x |
 | 5.0 | 3, 4 | 3, 4 | Runtime 5.x, 6.x |
 
-Bảng thực tế cần chỉ rõ minor/patch range, platform, ABI và feature capability khi chúng ảnh hưởng compatibility.
+Production matrices must specify minor/patch ranges, platforms, ABIs, and feature capabilities wherever relevant.
 
-### 6.1. Chọn tổ hợp cần kiểm thử
+### 6.1. Selecting Combinations to Test
 
-Không phải lúc nào cũng cần kiểm thử mọi tổ hợp giữa tất cả compiler, runtime, plugin và platform. Có thể:
+Testing the full Cartesian product of every compiler, runtime, plugin, and platform is rarely feasible. Prioritize:
 
-- Kiểm thử đầy đủ các tổ hợp được hỗ trợ.
-- Kiểm thử boundary versions.
-- Kiểm thử version mới nhất và version cũ nhất trong support window.
-- Kiểm thử tổ hợp được sử dụng phổ biến.
-- Kiểm thử tổ hợp có rủi ro cao hoặc có thay đổi liên quan.
+- All officially supported pairs.
+- Boundary versions.
+- Newest and oldest versions inside the support window.
+- Most widely deployed combinations.
+- High-risk combinations or those touched by recent changes.
 
-Mỗi tổ hợp không được kiểm thử cần được đánh dấu unsupported hoặc unverified, không nên ngầm hiểu là tương thích.
+Mark untested combinations explicitly as unsupported or unverified—never implicitly compatible.
 
-### 6.2. Compatibility gate
+### 6.2. Compatibility Gates
 
-Build hoặc deployment pipeline có thể kiểm tra manifest so với matrix:
+Build and deployment pipelines can check manifests against the matrix:
 
 ~~~text
 project compiler: 4.2.1
@@ -164,143 +164,143 @@ artifact format: 3
 matrix result: supported
 ~~~
 
-Nếu tổ hợp không được hỗ trợ, pipeline nên dừng với thông báo nêu rõ version yêu cầu và các tổ hợp hợp lệ.
+If a combination is unsupported, fail the pipeline with a diagnostic stating requested versions alongside valid combinations.
 
-## 7. Kiểm thử source compatibility
+## 7. Source Compatibility Testing
 
-Source compatibility test dùng một corpus chương trình DSL đã tồn tại qua nhiều phiên bản.
+Source compatibility suites run a corpus of real-world DSL programs accumulated across versions.
 
-Corpus nên gồm:
+Corpora should include:
 
-- Chương trình cơ bản.
-- Type và function phổ biến.
-- Generic và overload.
-- Macro hoặc extension nếu có.
-- Query và workflow đại diện.
-- Cú pháp deprecated.
-- Trường hợp biên và lỗi được kỳ vọng.
+- Basic programs.
+- Common types and functions.
+- Generics and overloads.
+- Macros or extensions if supported.
+- Representative queries and workflows.
+- Deprecated syntax.
+- Edge cases and expected compile errors.
 
-Một quy trình:
+A workflow:
 
-1. Chọn source được tạo bởi phiên bản cũ.
-2. Compile bằng compiler mới.
-3. Ghi nhận warning và error.
-4. So sánh output hoặc semantics với baseline.
-5. Xác định thay đổi nào được chủ đích.
+1. Select source written for older versions.
+2. Compile with the new compiler.
+3. Capture warnings and errors.
+4. Compare outputs or semantics against baselines.
+5. Verify which differences are intentional.
 
-### 7.1. Compile-only compatibility
+### 7.1. Compile-Only Compatibility
 
-Compile-only test xác nhận source vẫn được chấp nhận. Nó không xác nhận behavior khi chạy. Cần runtime test cho những chương trình có semantics quan trọng.
+Compile-only tests verify syntactic and type acceptance without proving runtime behavior. Pair them with runtime execution tests for semantically critical programs.
 
-### 7.2. Warning compatibility
+### 7.2. Warning Compatibility
 
-Phiên bản mới có thể thêm warning cho cú pháp deprecated. Test nên xác nhận warning xuất hiện đúng vị trí và không biến thành error ngoài policy.
+New compilers may emit new warnings on deprecated syntax. Verify warnings highlight accurate locations without turning into errors unless policy dictates.
 
-### 7.3. Source formatting
+### 7.3. Source Formatting
 
-Formatter mới có thể thay đổi cách trình bày source. Nếu project dùng generated formatting hoặc format check, cần kiểm tra diff và bảo đảm formatter không đổi semantics.
+New formatters may change layout details. If projects enforce formatting checks, inspect diffs and verify formatters never alter semantics.
 
-## 8. Kiểm thử semantic regression
+## 8. Semantic Regression Testing
 
-Semantic regression test xác nhận cùng chương trình và input vẫn tạo hành vi theo contract sau khi nâng compiler hoặc runtime.
+Semantic regression tests confirm identical programs and inputs uphold behavioral contracts across compiler or runtime upgrades.
 
-Ví dụ:
+Example:
 
 ~~~text
 let result = 10 / 4
 assert result == expectedValue
 ~~~
 
-Test cần cố định type và numeric semantics để không so sánh kết quả mơ hồ.
+Pin types and numeric semantics explicitly in tests so assertions stay unambiguous.
 
-Các nhóm semantics cần test:
+Semantic areas requiring test coverage:
 
-- Scope và name resolution.
-- Type inference và overload.
+- Scope and name resolution.
+- Type inference and overload resolution.
 - Evaluation order.
-- Short-circuit.
-- Null và missing value.
-- Numeric overflow và rounding.
-- String và Unicode.
-- Date/time và timezone.
+- Short-circuiting.
+- Null and missing values.
+- Numeric overflow and rounding.
+- Strings and Unicode.
+- Date/time and timezones.
 - Exception propagation.
-- Side effect và transaction.
-- Concurrency và cancellation.
-- Query ordering và aggregation.
-- Workflow state transition.
+- Side effects and transactions.
+- Concurrency and cancellation.
+- Query ordering and aggregation.
+- Workflow state transitions.
 
-### 8.1. Golden test
+### 8.1. Golden Tests
 
-Golden test lưu output mong đợi từ một bộ input. Khi compiler mới tạo output khác, diff cho thấy thay đổi.
+Golden tests store expected outputs for fixed inputs; diffs surface any shifts under new compilers.
 
-Golden test hữu ích cho:
+Useful for:
 
 - Generated source.
-- Bytecode hoặc normalized IR.
+- Bytecode or normalized IR.
 - Diagnostics.
 - Documentation.
-- Serialized artifact.
+- Serialized artifacts.
 
-Không nên cập nhật golden file tự động mà không xem xét diff. Output mới có thể phản ánh breaking change hoặc bug.
+Never regenerate golden files blindly without reviewing diffs, as updates can mask breaking changes or bugs.
 
-### 8.2. Differential testing
+### 8.2. Differential Testing
 
-Chạy cùng source trên compiler/runtime cũ và mới rồi so sánh kết quả. Cần phân biệt:
+Run identical source on old and new compilers/runtimes and compare outputs, categorizing:
 
-- Khác biệt được chủ đích.
-- Khác biệt do bug đã sửa.
-- Regression không mong muốn.
-- Output không deterministic.
+- Intentional changes.
+- Fixed bugs.
+- Unintended regressions.
+- Permitted nondeterminism.
 
-Nếu backend có nondeterminism được cho phép, cần so sánh invariant hoặc normalized result thay vì byte output tuyệt đối.
+Where backends allow bounded nondeterminism, compare invariants or normalized outputs instead of exact byte streams.
 
-### 8.3. Property-based testing
+### 8.3. Property-Based Testing
 
-Sinh nhiều input theo property để kiểm tra semantics tổng quát. Ví dụ, serialize rồi deserialize một giá trị hợp lệ phải giữ giá trị; format rồi parse lại phải giữ AST hoặc semantics theo contract.
+Generate diverse inputs verifying universal invariants—for example, serialize/deserialize round-trips preserve values, or format/reparse round-trips preserve ASTs and semantics per contract.
 
-## 9. Kiểm thử compiler version
+## 9. Compiler Version Testing
 
-Compiler mới cần được kiểm tra theo các giai đoạn:
+Validate new compilers across every pipeline stage:
 
-- Lexer và parser.
+- Lexing and parsing.
 - Name resolution.
 - Type checking.
 - Semantic analysis.
 - Optimization.
 - Code generation.
 - Artifact packaging.
-- Diagnostic và source mapping.
+- Diagnostics and source mapping.
 
-Một thay đổi ở parser có thể làm source cũ không parse; một thay đổi optimizer có thể tạo kết quả sai; một thay đổi code generator có thể làm artifact không chạy trên runtime được hỗ trợ.
+Parser edits can break old source; optimizer edits can alter edge-case results; codegen edits can emit artifacts incompatible with supported runtimes.
 
-### 9.1. Compiler regression corpus
+### 9.1. Compiler Regression Corpora
 
-Giữ corpus gồm source hợp lệ, source lỗi và các trường hợp biên. Mỗi bug đã sửa có thể bổ sung một fixture để ngăn lỗi tái xuất hiện.
+Maintain fixtures covering valid source, error cases, and corner cases. Add a dedicated regression fixture for every resolved bug.
 
-### 9.2. Compiler output comparison
+### 9.2. Compiler Output Comparison
 
-Có thể so sánh AST, IR, bytecode hoặc generated source. Cần chuẩn hóa những metadata không có ý nghĩa như temporary ID hoặc timestamp nếu mục tiêu là so sánh semantics.
+Compare ASTs, IR, bytecode, or generated code while normalizing meaningless metadata such as temporary IDs or timestamps when checking semantic equivalence.
 
-### 9.3. Diagnostic compatibility
+### 9.3. Diagnostic Compatibility
 
-Diagnostic có thể thay đổi câu chữ giữa các version. Nếu tool hoặc test phụ thuộc diagnostic code, nên giữ code ổn định và chỉ thay message khi cần.
+Diagnostic phrasing evolves across releases. When external tools or tests match diagnostics, keep diagnostic codes stable while refining message text.
 
-## 10. Kiểm thử runtime và ABI compatibility
+## 10. Runtime and ABI Compatibility Testing
 
-Runtime cần kiểm tra artifact được tạo từ compiler trong compatibility matrix.
+Runtimes must validate artifacts produced by every compiler in the compatibility matrix.
 
-Các kiểm thử:
+Tests should cover:
 
-- Runtime load artifact.
-- Resolve symbol và function.
-- Calling convention và data layout.
+- Artifact loading.
+- Symbol and function resolution.
+- Calling conventions and data layouts.
 - Standard library behavior.
-- Exception và error mapping.
-- Memory/resource behavior.
-- Runtime API deprecation.
+- Exception and error mapping.
+- Memory and resource behavior.
+- Runtime API deprecations.
 - Artifact metadata validation.
 
-Ví dụ ma trận:
+Example matrix:
 
 ~~~text
 compiler 4.2 -> runtime 5.0: supported
@@ -308,79 +308,79 @@ compiler 4.2 -> runtime 4.8: unsupported
 compiler 3.8 -> runtime 5.0: supported via format 2
 ~~~
 
-### 10.1. Artifact format
+### 10.1. Artifact Formats
 
-Artifact format cần version riêng nếu cấu trúc có thể thay đổi độc lập với compiler version. Test cần:
+Version artifact formats independently when layout changes independently of compiler releases. Verify:
 
-- Reader mới đọc artifact cũ.
-- Reader cũ từ chối artifact mới với lỗi rõ ràng.
-- Unknown optional field được xử lý theo contract.
-- Corrupt artifact bị phát hiện.
-- Signature hoặc checksum được xác minh trước load nếu cần.
+- New readers load legacy artifacts.
+- Old readers reject newer artifacts with clear errors.
+- Unknown optional fields obey forward-compatibility rules.
+- Corrupted artifacts are detected.
+- Signatures or checksums validate prior to loading where required.
 
 ### 10.2. ABI
 
-Nếu runtime ABI thay đổi, cần kiểm tra function call, object layout, exception, memory ownership và native extension. Một artifact có thể parse được nhưng vẫn crash hoặc sai dữ liệu khi ABI không tương thích.
+When runtime ABIs change, test function calls, object layouts, exceptions, memory ownership, and native extensions. Artifacts may load cleanly yet crash or corrupt data under ABI mismatches.
 
-## 11. API và plugin compatibility
+## 11. API and Plugin Compatibility
 
-Framework hoặc workbench có thể cung cấp public API cho plugin:
+Frameworks and workbenches often expose public extension APIs:
 
-- Compiler extension API.
-- Parser/AST API.
-- Runtime function registry.
-- Language server protocol.
-- Debug adapter API.
-- Build plugin API.
+- Compiler extension APIs.
+- Parser/AST APIs.
+- Runtime function registries.
+- Language server protocols.
+- Debug adapter APIs.
+- Build plugin APIs.
 
-Kiểm thử API compatibility nên xác nhận:
+API compatibility tests should verify:
 
-- Public method hoặc symbol không bị xóa ngoài chính sách.
-- Signature và generic constraints giữ contract.
-- Visibility và default behavior không đổi bất ngờ.
-- Plugin cũ có thể load trong support range.
-- API deprecated phát warning và replacement đúng.
-- Binary compatibility nếu hệ sinh thái yêu cầu.
+- Public methods or symbols are not removed prematurely.
+- Signatures and generic bounds preserve contracts.
+- Visibility and defaults do not shift unexpectedly.
+- Older plugins load across the supported range.
+- Deprecated APIs emit accurate warnings and replacements.
+- Binary compatibility holds where ecosystems mandate it.
 
-### 11.1. Plugin fixture
+### 11.1. Plugin Fixtures
 
-Giữ một số plugin mẫu được build bằng các API version cũ. Khi nâng framework, thử load hoặc compile chúng theo compatibility matrix.
+Keep sample plugins built against legacy API versions and test loading or compiling them against new framework releases per matrix.
 
-### 11.2. Capability negotiation
+### 11.2. Capability Negotiation
 
-Plugin hoặc LSP client có thể hỗ trợ một tập capability khác nhau. Test cần xác nhận fallback khi capability không có và không gửi protocol feature mà client chưa công bố hỗ trợ.
+Plugins or LSP clients support varying capability sets. Test fallbacks when capabilities are absent and confirm servers never send protocol features unannounced by the client.
 
-### 11.3. Extension API
+### 11.3. Extension APIs
 
-Nếu framework có internal API không được bảo đảm tương thích, cần đánh dấu rõ. Không nên dùng test của public API để ngầm cam kết compatibility cho internal API.
+Mark internal APIs lacking compatibility guarantees explicitly. Never let public API tests implicitly promise stability for internal hooks.
 
-## 12. Schema compatibility
+## 12. Schema Compatibility
 
-DSL thường tham chiếu schema của database, event, API hoặc domain object. Schema evolution có thể làm source compile lỗi hoặc runtime behavior thay đổi.
+DSLs reference database, event, API, and domain object schemas. Schema evolution can break compilation or silently alter runtime behavior.
 
-Các thay đổi schema:
+Schema changes include:
 
-- Thêm field optional.
-- Thêm field required.
-- Xóa field.
-- Đổi tên field.
-- Đổi type.
-- Thay enum value.
-- Đổi default.
-- Thay constraint.
-- Thay quan hệ hoặc cardinality.
+- Adding optional fields.
+- Adding required fields.
+- Removing fields.
+- Renaming fields.
+- Changing types.
+- Modifying enum values.
+- Changing defaults.
+- Changing constraints.
+- Changing relationships or cardinality.
 
-### 12.1. Backward-compatible schema change
+### 12.1. Backward-Compatible Schema Changes
 
-Thêm field optional thường ít gây phá vỡ hơn xóa field hoặc đổi kiểu, nhưng vẫn có thể ảnh hưởng code generator, serializer hoặc query wildcard.
+Adding optional fields is less disruptive than deletions or type shifts, yet still impacts code generators, serializers, and wildcard queries.
 
-### 12.2. Forward-compatible reader
+### 12.2. Forward-Compatible Readers
 
-Reader cũ có thể bỏ qua field mới nếu format cho phép. Nhưng nếu field mới làm thay đổi semantics hoặc invariant, bỏ qua có thể không an toàn.
+Legacy readers ignore unrecognized fields when formats permit, though ignoring fields carrying new invariants or semantic overrides may be unsafe.
 
-### 12.3. Schema contract test
+### 12.3. Schema Contract Tests
 
-Kiểm tra producer và consumer ở các version khác nhau:
+Test cross-version producer/consumer pairs:
 
 ~~~text
 producer v2 -> consumer v1
@@ -388,23 +388,23 @@ producer v1 -> consumer v2
 producer v2 -> consumer v2
 ~~~
 
-Không phải mọi hướng đều phải được hỗ trợ. Matrix cần ghi rõ compatibility được cam kết.
+Not every direction must pass; matrices document which directions are guaranteed.
 
-## 13. Kiểm thử migration
+## 13. Migration Testing
 
-Migration test xác nhận công cụ chuyển đổi source, schema, artifact hoặc configuration từ version cũ sang version mới.
+Migration tests validate tools converting source, schemas, artifacts, or configs from older to newer versions.
 
-Migration có thể gồm:
+Migrations include:
 
-- Cập nhật syntax DSL.
-- Đổi API hoặc function name.
-- Chuyển schema.
-- Chuyển workflow definition.
-- Nâng artifact format.
-- Cập nhật build manifest.
-- Thay đổi configuration key.
+- Updating DSL syntax.
+- Renaming APIs or functions.
+- Converting schemas.
+- Migrating workflow definitions.
+- Upgrading artifact formats.
+- Updating build manifests.
+- Updating config keys.
 
-Ví dụ:
+Example:
 
 ~~~text
 old:
@@ -414,227 +414,227 @@ new:
   requireManualReview(orderId)
 ~~~
 
-Một migration tool nên dùng parser/AST khi thay đổi cấu trúc source, thay vì thay chuỗi toàn cục có thể sửa nhầm comment hoặc string.
+Structural source migrations must operate via parsers/ASTs instead of global string replacements that corrupt comments or strings.
 
-### 13.1. Migration fixture
+### 13.1. Migration Fixtures
 
-Chuẩn bị project fixture ở mỗi source version được hỗ trợ. Chạy migration và xác nhận:
+Maintain project fixtures per supported source version. Run migrations and verify:
 
-- Output parse được.
-- Type checking thành công.
-- Semantics giữ đúng hoặc thay đổi theo migration spec.
-- Comment và formatting quan trọng được giữ.
-- Import và dependency được cập nhật.
-- Diagnostic nêu trường hợp không thể tự động chuyển.
+- Outputs parse cleanly.
+- Type checking passes.
+- Semantics hold or change strictly per migration spec.
+- Comments and key formatting remain intact.
+- Imports and dependencies update.
+- Diagnostics flag un-automatable cases.
 
-### 13.2. Idempotence
+### 13.2. Idempotency
 
-Nếu migration được thiết kế idempotent, chạy hai lần phải cho cùng kết quả như chạy một lần. Test này phát hiện tool vô tình lặp thay đổi hoặc tạo source hỏng khi chạy lại.
+Idempotent migrations yield identical outputs whether run once or twice, catching tools that duplicate edits or corrupt already migrated source.
 
-### 13.3. Migration có mất mát
+### 13.3. Lossy Migrations
 
-Một chuyển đổi có thể không tự động bảo toàn toàn bộ thông tin. Tool cần báo rõ những trường hợp cần quyết định của người dùng, thay vì âm thầm xóa hoặc suy diễn dữ liệu.
+When information cannot be preserved automatically, tools must report cases requiring human decisions rather than silently dropping or fabricating data.
 
 ### 13.4. Rollback
 
-Nếu migration thay đổi data hoặc artifact, cần kiểm tra có thể phục hồi từ backup hoặc migration ngược hay không. Không phải migration nào cũng có inverse transformation.
+For data or artifact migrations, test backup restoration and reverse migrations where defined—recognizing not all transformations are invertible.
 
-## 14. Deprecation testing
+## 14. Deprecation Testing
 
-Deprecation là giai đoạn thông báo một API hoặc syntax không còn được khuyến nghị và có thể bị loại bỏ.
+Deprecation announces that an API or syntax is discouraged and scheduled for removal.
 
-Test cần xác nhận:
+Tests must verify:
 
-- API cũ vẫn hoạt động trong version hỗ trợ.
-- Warning xuất hiện đúng vị trí.
-- Replacement được chỉ ra chính xác.
-- API mới có semantics tương ứng.
-- Removal chỉ xảy ra ở version đã công bố.
-- Migration tool xử lý trường hợp phổ biến.
+- Old APIs still work within supported versions.
+- Warnings highlight accurate spans.
+- Replacements are named accurately.
+- Replacement APIs exhibit matching semantics.
+- Removal happens strictly in the announced version.
+- Migration tools convert common patterns.
 
-Ví dụ:
+Example:
 
 ~~~text
 @deprecated(since = "4.2", replacement = "requireManualReview")
 function requireReview(orderId: OrderId)
 ~~~
 
-Warning nên có diagnostic code ổn định để IDE và CI có thể lọc hoặc hiển thị. Không nên biến mọi deprecation thành error trước khi support policy quy định.
+Warnings should carry stable diagnostic codes for IDE and CI integration. Avoid turning deprecations into hard errors prematurely outside policy.
 
-## 15. Kiểm thử dependency và toolchain
+## 15. Dependency and Toolchain Testing
 
-Toolchain DSL có thể phụ thuộc:
+DSL toolchains rely on:
 
-- Parser generator.
-- Runtime library.
-- Build plugin.
-- Formatter.
-- Documentation generator.
-- IDE extension.
-- Native compiler.
-- Package manager.
+- Parser generators.
+- Runtime libraries.
+- Build plugins.
+- Formatters.
+- Documentation generators.
+- IDE extensions.
+- Native compilers.
+- Package managers.
 
-Khi nâng dependency, cần kiểm tra:
+When upgrading dependencies, verify:
 
-- Version range và lockfile.
-- Dependency bắc cầu.
-- Checksum hoặc signature.
-- License và security advisory.
+- Version ranges and lockfiles.
+- Transitive dependencies.
+- Checksums or signatures.
+- Licenses and security advisories.
 - API compatibility.
 - Platform support.
-- Reproducible build.
+- Reproducible builds.
 
-### 15.1. Dependency matrix
+### 15.1. Dependency Matrix
 
-Nếu compiler hỗ trợ nhiều JDK hoặc OS, có thể cần matrix theo platform:
+When compilers support multiple JDKs or OSes, test across platform matrices:
 
-| Compiler | JDK | OS | Kết quả |
+| Compiler | JDK | OS | Result |
 |---|---|---|---|
 | 4.2 | 17 | Linux | Supported |
 | 4.2 | 21 | Linux | Supported |
 | 4.2 | 21 | Windows | Supported |
 | 4.2 | 11 | Linux | Unsupported |
 
-Đây là ví dụ minh họa. Chỉ ghi Supported khi tổ hợp đã được kiểm thử hoặc có cam kết chính thức.
+This table is illustrative. Mark combinations `Supported` only when actually tested or formally committed.
 
-### 15.2. Lockfile verification
+### 15.2. Lockfile Verification
 
-Build cần xác nhận lockfile được dùng và checksum đúng. Nếu resolver tự chọn dependency mới ngoài lockfile, kết quả test không còn chứng minh được compatibility của tổ hợp đã khai báo.
+Verify builds honor lockfiles and checksums. If resolvers pull newer versions outside lockfiles, test results no longer validate the declared combination.
 
-## 16. Kiểm thử IDE, language server và formatter
+## 16. Testing IDEs, Language Servers, and Formatters
 
-Developer tooling có thể có version cycle riêng với compiler.
+Developer tooling often ships on release cycles independent from compilers.
 
-Các kiểm thử:
+Tests should cover:
 
-- IDE nhận diện language version.
-- Syntax highlighting đúng với grammar.
-- Completion dựa trên schema và symbol mới.
-- Hover hiển thị đúng documentation.
-- Diagnostic khớp compiler.
-- Rename và go-to-definition hoạt động.
-- Formatter không làm đổi semantics.
-- Debugger hiểu source map của artifact.
-- LSP capability negotiation đúng với client cũ.
+- IDE detection of language version.
+- Grammar-accurate syntax highlighting.
+- Completion aligned with updated schemas and symbols.
+- Hover displaying accurate docs.
+- Diagnostic parity with the compiler.
+- Rename and go-to-definition accuracy.
+- Semantics preservation across formatting.
+- Debugger compatibility with artifact source maps.
+- LSP capability negotiation with older clients.
 
-### 16.1. Editor compatibility
+### 16.1. Editor Compatibility
 
-Một extension có thể yêu cầu editor version tối thiểu. Test cần xác nhận activation, command registration, document sync và protocol feature.
+Extensions specify minimum editor versions. Test activation, command registration, document sync, and protocol features.
 
-### 16.2. Formatter compatibility
+### 16.2. Formatter Compatibility
 
-Formatter mới có thể đổi layout nhưng không nên đổi semantics. Có thể parse source trước và sau formatting rồi so sánh AST hoặc chạy conformance tests.
+New formatters may revise layout without altering semantics. Parse before and after formatting to compare ASTs or run conformance suites.
 
-### 16.3. Language server/compiler parity
+### 16.3. Language Server / Compiler Parity
 
-Nếu language server dùng compiler library riêng, version drift có thể làm IDE chấp nhận source mà build từ chối hoặc ngược lại. Cần test parity trên cùng corpus.
+When language servers embed separate compiler libraries, version drift causes IDEs to accept code that builds reject or vice versa. Test parity on shared corpora.
 
-## 17. Kiểm thử generated artifact và documentation
+## 17. Testing Generated Artifacts and Documentation
 
-Compiler hoặc generator có thể tạo:
+Compilers and generators produce:
 
 - Source code.
 - Bytecode.
-- Schema.
-- API reference.
-- Documentation site.
-- Workflow bundle.
+- Schemas.
+- API references.
+- Documentation sites.
+- Workflow bundles.
 
-Version test nên xác nhận:
+Version tests verify:
 
-- Output có đúng format version.
-- Generated source compile được với target toolchain.
-- Cross-reference và source mapping hợp lệ.
-- Documentation phản ánh semantics của language version.
-- Artifact có thể được load bởi runtime được hỗ trợ.
-- Output deterministic theo mức cam kết.
+- Outputs carry expected format versions.
+- Generated code compiles on target toolchains.
+- Cross-references and source maps are valid.
+- Docs match current language-version semantics.
+- Artifacts load on supported runtimes.
+- Outputs are deterministic to promised bounds.
 
-Golden-file test hữu ích nhưng cần normalize timestamp, path hoặc metadata không có ý nghĩa nếu mục tiêu là so sánh nội dung.
+Golden-file tests work well when volatile metadata like timestamps or paths are normalized.
 
-## 18. Compatibility của query và workflow
+## 18. Query and Workflow Compatibility
 
-DSL query và workflow có semantics riêng cần kiểm thử khi version thay đổi.
+DSL queries and workflows carry specialized semantics requiring regression coverage across versions.
 
-### 18.1. Query compatibility
+### 18.1. Query Compatibility
 
-Kiểm tra:
+Test:
 
-- Null và missing behavior.
-- Ordering và pagination.
+- Null and missing-value behavior.
+- Ordering and pagination.
 - Aggregate semantics.
 - Join cardinality.
-- Numeric conversion.
-- Timezone.
-- Backend pushdown.
-- Authorization policy.
+- Numeric conversions.
+- Timezones.
+- Backend pushdowns.
+- Authorization policies.
 - Query plan correctness.
 
-Cùng query chạy trên compiler/engine mới cần giữ kết quả theo contract hoặc ghi rõ thay đổi.
+Identical queries on upgraded engines must preserve results per contract or document intended changes.
 
-### 18.2. Workflow compatibility
+### 18.2. Workflow Compatibility
 
-Kiểm tra:
+Test:
 
-- Workflow definition cũ có load được không.
-- Instance đang chạy được tiếp tục bằng version nào.
-- Event schema có tương thích không.
-- Retry và timeout semantics có đổi không.
-- Activity API có còn tồn tại không.
-- Compensation và replay có giữ semantics không.
+- Loading legacy workflow definitions.
+- Which version running instances resume under.
+- Event schema compatibility.
+- Retry and timeout semantics.
+- Activity API continuity.
+- Compensation and replay semantics.
 
-Workflow đang chạy lâu dài có thể được pin vào definition version cũ. Không nên tự động áp dụng semantics mới cho instance cũ nếu chưa có migration hoặc versioning policy.
+Long-running workflows often stay pinned to their launch definition version. Never apply new semantics to active instances automatically without migration policies.
 
-## 19. Kiểm thử deployment và runtime upgrade
+## 19. Deployment and Runtime Upgrade Testing
 
-Deployment test xác nhận artifact, runtime, configuration và schema có thể phối hợp.
+Deployment tests confirm artifacts, runtimes, configurations, and schemas work together live.
 
-Các kịch bản:
+Scenarios:
 
-- Nâng runtime nhưng giữ artifact cũ.
-- Nâng artifact nhưng giữ runtime trong support range.
-- Rolling upgrade với instance cũ và mới cùng tồn tại.
-- Blue/green deployment.
-- Rollback application sau schema migration.
-- Restart worker khi workflow đang chờ.
-- Restore backup và tiếp tục execution.
+- Upgrading runtime while keeping legacy artifacts.
+- Upgrading artifacts while keeping runtimes within support range.
+- Rolling upgrades with coexisting old and new instances.
+- Blue-green deployments.
+- Application rollbacks after schema migrations.
+- Worker restarts while workflows are paused.
+- Restoring backups and resuming execution.
 
-### 19.1. Expand-and-contract migration
+### 19.1. Expand-and-Contract Migrations
 
-Một cách nâng schema an toàn:
+A safe schema upgrade flow:
 
-1. Expand: thêm field hoặc cấu trúc mới nhưng vẫn giữ cấu trúc cũ.
-2. Deploy code có thể đọc cả hai dạng.
-3. Migrate dữ liệu.
-4. Chuyển writer sang dạng mới.
-5. Verify không còn consumer dùng cấu trúc cũ.
-6. Contract: xóa cấu trúc cũ trong release sau.
+1. Expand: add new fields/structures alongside legacy structures.
+2. Deploy code reading both formats.
+3. Migrate data.
+4. Switch writers to the new format.
+5. Confirm zero consumers use legacy structures.
+6. Contract: drop legacy structures in a later release.
 
-Test cần bao gồm trạng thái trung gian, không chỉ schema trước và sau cuối cùng.
+Test intermediate mixed states, not merely initial and final schemas.
 
-### 19.2. Rolling upgrade
+### 19.2. Rolling Upgrades
 
-Trong rolling upgrade, nhiều runtime version có thể chạy cùng lúc. Cần kiểm tra event, message và artifact được tạo bởi version mới có thể được worker cũ đọc hay không.
+During rolling upgrades, multiple runtime versions coexist. Verify events, messages, and artifacts emitted by new versions can be read by older workers.
 
-## 20. Test strategy theo tầng
+## 20. Layered Test Strategy
 
-Một chiến lược test phiên bản có thể chia thành:
+Organize version testing into layers:
 
-| Tầng | Nội dung | Mục đích |
+| Layer | Scope | Purpose |
 |---|---|---|
-| Unit | Type rule, parser rule, migration function | Phát hiện lỗi cục bộ |
-| Conformance | Semantic rules và expected behavior | Xác nhận hợp đồng DSL |
-| Compatibility | Compiler/runtime/API matrix | Xác nhận tổ hợp version |
-| Integration | Database, connector, plugin và build tool | Kiểm tra phối hợp |
-| End-to-end | Build, deploy, execute workflow/query | Xác nhận luồng thật |
-| Upgrade/migration | Nâng source, schema và artifact | Kiểm tra đường nâng cấp |
-| Performance regression | Latency, throughput, memory và build time | Phát hiện suy giảm |
-| Security regression | Dependency, policy và artifact integrity | Ngăn lỗi bảo mật tái xuất |
+| Unit | Type rules, parser rules, migration functions | Catch localized defects |
+| Conformance | Semantic rules and expected behavior | Verify DSL contracts |
+| Compatibility | Compiler/runtime/API matrices | Verify version combinations |
+| Integration | Databases, connectors, plugins, build tools | Verify interoperability |
+| End-to-end | Build, deploy, execute workflows/queries | Verify full flows |
+| Upgrade/migration | Source, schema, and artifact upgrades | Verify upgrade paths |
+| Performance regression | Latency, throughput, memory, build times | Catch regressions |
+| Security regression | Dependencies, policies, artifact integrity | Prevent recurring flaws |
 
-Test ở tầng thấp chạy thường xuyên; test matrix lớn có thể chạy theo lịch hoặc trước release candidate. Release gate cần chọn đủ test để bảo vệ rủi ro chính.
+Low-level suites run on every change; broad matrices run on schedules or release candidates. Release gates select sufficient coverage for key risks.
 
-## 21. Test data và versioned fixtures
+## 21. Test Data and Versioned Fixtures
 
-Fixture cần ghi rõ version:
+Label fixtures explicitly with versions:
 
 ~~~text
 fixtures/
@@ -646,19 +646,19 @@ fixtures/
   schema-v5/
 ~~~
 
-Mỗi fixture nên có metadata:
+Each fixture needs metadata:
 
-- Version tạo fixture.
-- Compiler hoặc runtime nguồn.
+- Fixture creation version.
+- Source compiler or runtime.
 - Expected result.
-- Migration path nếu có.
-- Test case liên quan.
+- Migration path if applicable.
+- Linked test cases.
 
-Không nên regenerate toàn bộ fixture bằng compiler mới mà không giữ bản cũ, vì có thể làm mất baseline cần thiết để phát hiện regression.
+Never regenerate all historical fixtures with a new compiler without archiving originals, or regression baselines vanish.
 
-## 22. Test matrix và tự động hóa CI
+## 22. Test Matrices and CI Automation
 
-Một CI matrix có thể kiểm tra compiler/runtime:
+A CI matrix validates compiler/runtime pairs:
 
 ~~~yaml
 strategy:
@@ -667,84 +667,84 @@ strategy:
     runtime: ["4.8", "5.0", "6.0"]
 ~~~
 
-Trong thực tế, cần lọc matrix theo compatibility support. Không phải mọi tổ hợp đều cần chạy hoặc đều được phép.
+Filter matrices by supported compatibility ranges rather than running invalid or unsupported combinations indiscriminately.
 
-### 22.1. Fast checks và full matrix
+### 22.1. Fast Checks vs. Full Matrix
 
-- Pull request: unit, conformance subset, compile corpus và API check.
-- Nightly: full compatibility matrix, integration và performance regression.
-- Release candidate: migration, deployment, security và end-to-end.
+- Pull requests: unit tests, conformance subsets, corpus compilation, API checks.
+- Nightly: full compatibility matrix, integration suites, performance regressions.
+- Release candidates: migrations, deployments, security scans, end-to-end tests.
 
-### 22.2. Fail-fast
+### 22.2. Fail-Fast
 
-Nếu manifest yêu cầu compiler 4.2 nhưng CI đang chạy 5.0, pipeline nên báo mismatch ngay. Không nên để test chạy với toolchain không đúng rồi tạo kết quả khó diễn giải.
+If a manifest demands compiler `4.2` while CI invokes `5.0`, fail immediately on mismatch rather than producing misleading test results.
 
-### 22.3. Test result provenance
+### 22.3. Test Result Provenance
 
-Kết quả test nên gắn compiler/runtime version, lockfile hash, platform và fixture revision. Nếu không, một pass result có thể không áp dụng cho artifact hoặc tổ hợp version đang phát hành.
+Tag test reports with compiler/runtime versions, lockfile hashes, platforms, and fixture revisions so pass results unambiguously map to released combinations.
 
-## 23. Performance compatibility
+## 23. Performance Compatibility
 
-Phiên bản mới có thể giữ correctness nhưng làm hiệu năng suy giảm.
+New versions can preserve correctness while degrading performance.
 
-Các chỉ số cần so sánh:
+Metrics to compare:
 
-- Parse/compile time.
-- Startup time.
+- Parse/compile duration.
+- Startup duration.
 - Runtime latency p50/p95/p99.
 - Throughput.
-- CPU và memory.
-- GC pause.
+- CPU and memory footprint.
+- GC pauses.
 - Query rows/bytes scanned.
-- Workflow queue wait.
-- Artifact size.
+- Workflow queue wait times.
+- Artifact sizes.
 
-### 23.1. Baseline
+### 23.1. Baselines
 
-Giữ benchmark có version và workload rõ. Không so sánh số liệu từ hai môi trường khác nhau rồi kết luận compiler mới chậm hơn.
+Maintain versioned benchmarks on controlled workloads. Never compare numbers across dissimilar hardware to claim speedups or regressions.
 
-### 23.2. Threshold
+### 23.2. Thresholds
 
-Có thể đặt regression threshold, ví dụ p95 latency không được tăng quá một mức đã thống nhất trong workload quan trọng. Threshold cần xét variance và noise của benchmark.
+Enforce regression budgets—for instance, p95 latency cannot exceed an agreed percentage on critical workloads, factoring in measurement variance and noise.
 
-### 23.3. Không đánh đổi correctness
+### 23.3. Never Trade Correctness for Speed
 
-Nếu tối ưu mới tăng tốc nhưng thay đổi semantics, đó là compatibility regression trừ khi behavior change đã được công bố và version hóa.
+If an optimization accelerates execution by altering semantics, that constitutes a compatibility regression unless explicitly versioned and announced.
 
-## 24. Security compatibility
+## 24. Security Compatibility
 
-Nâng version có thể thay đổi authentication, authorization, serialization hoặc sandbox behavior.
+Version upgrades can shift authentication, authorization, serialization, or sandboxing.
 
-Kiểm thử:
+Verify:
 
-- Policy cũ có giữ quyền đúng không.
-- Default permission có thay đổi không.
-- Artifact signature được xác minh thế nào.
-- Token và credential có được parse đúng.
-- Deserialization có chấp nhận format không an toàn không.
-- Sandbox và resource limits có còn hoạt động.
-- Dependency mới có vulnerability đã biết không.
+- Legacy policies enforce identical permissions.
+- Default permissions do not widen silently.
+- Artifact signatures verify properly.
+- Tokens and credentials parse accurately.
+- Deserializers reject unsafe formats.
+- Sandboxes and resource limits stay enforced.
+- New dependencies carry no known vulnerabilities.
 
-Một release không nên được xem là compatible chỉ vì test chức năng pass nếu nó làm mở rộng quyền truy cập ngoài chủ đích.
+Passing functional tests never implies compatibility if an upgrade inadvertently broadens access controls.
 
-## 25. Kiểm thử rollback và phục hồi
+## 25. Testing Rollback and Recovery
 
-Rollback test xác nhận có thể quay lại phiên bản ổn định trước đó trong điều kiện được hỗ trợ.
+Rollback tests prove systems revert cleanly to prior stable versions within supported bounds.
 
-Các câu hỏi:
+Key questions:
 
-- Artifact cũ còn được lưu và xác minh không?
-- Runtime cũ có đọc được schema hiện tại không?
-- Configuration mới có tương thích với ứng dụng cũ không?
-- Workflow đang chạy có tiếp tục được không?
-- Migration có thể đảo ngược không?
-- External side effect đã xảy ra có cần compensation không?
+- Are older artifacts retained and verifiable?
+- Can the older runtime read the active schema?
+- Are active configs readable by older application code?
+- Can running workflows continue uninterrupted?
+- Are data migrations reversible?
+- Do external side effects require compensation?
 
-Rollback application không đồng nghĩa rollback data. Test cần mô phỏng cả hai phần.
+Remember: rolling back applications is not rolling back data—test both paths together.
 
-## 26. Quản lý kết quả và triage
+## 26. Result Management and Triage
 
-Khi version test thất bại, cần phân loại:
+Classify version-test failures by root cause:
 
 - Test infrastructure failure.
 - Unsupported version combination.
@@ -756,120 +756,120 @@ Khi version test thất bại, cần phân loại:
 - Performance regression.
 - Security regression.
 
-Mỗi failure cần lưu:
+Log every failure with:
 
-- Version và platform.
-- Source fixture hoặc artifact digest.
+- Versions and platform.
+- Source fixture or artifact digest.
 - Test case ID.
-- Expected và actual result.
-- Log/trace có liên quan.
-- Mức ảnh hưởng.
-- Owner và quyết định xử lý.
+- Expected vs. actual outcomes.
+- Relevant logs/traces.
+- Impact severity.
+- Owner and resolution decision.
 
-Không nên bỏ qua test fail chỉ vì nó xuất hiện ở tổ hợp ít dùng. Nếu tổ hợp đó được công bố hỗ trợ, failure vẫn cần được giải quyết hoặc support matrix phải được điều chỉnh minh bạch.
+Never ignore failures simply because a combination is uncommon. If published as supported, either fix the defect or update the support matrix transparently.
 
-## 27. Những lỗi thường gặp khi kiểm thử phiên bản
+## 27. Common Version Testing Mistakes
 
-### Chỉ test phiên bản mới nhất
+### Testing Only the Latest Version
 
-Người dùng đang chạy version cũ không được bảo vệ. Giữ fixture và matrix cho support window.
+Users on older supported versions remain unprotected. Retain fixtures and matrices across the entire support window.
 
-### Chỉ kiểm tra compile
+### Checking Compilation Alone
 
-Source có thể compile nhưng behavior thay đổi. Bổ sung semantic regression và runtime tests.
+Source compiles while runtime behavior shifts. Add semantic regression and runtime execution suites.
 
-### Không test artifact cũ
+### Skipping Legacy Artifacts
 
-Runtime mới có thể không đọc được bundle đã phát hành. Giữ artifact fixture từ các version được hỗ trợ.
+New runtimes fail loading previously shipped bundles. Keep artifact fixtures from every supported version.
 
-### Chỉ test migration trên project nhỏ
+### Testing Migrations Only on Toy Projects
 
-Migration có thể lỗi với import phức tạp, comment hoặc cấu trúc lớn. Dùng corpus thực tế đã ẩn dữ liệu nhạy cảm.
+Real-world imports, comments, and scale expose bugs hidden by tiny fixtures. Test sanitized production-scale corpora.
 
-### Regenerate golden file vô điều kiện
+### Unconditionally Regenerating Golden Files
 
-Baseline bị ghi đè và regression biến mất. Review diff và giữ expected result có version.
+Baselines overwrite and regressions vanish silently. Inspect every diff and keep expected results versioned.
 
-### Không kiểm thử trạng thái trung gian
+### Neglecting Intermediate States
 
-Rolling upgrade hoặc expand-and-contract có thể lỗi dù trạng thái cuối cùng hợp lệ. Test từng giai đoạn.
+Rolling upgrades and expand-and-contract fail mid-transition even when end states pass. Test intermediate states explicitly.
 
-### Matrix quá rộng nhưng không có mục tiêu
+### Bloated Untargeted Matrices
 
-CI tốn thời gian mà không tăng độ tin cậy tương xứng. Chọn tổ hợp theo support policy và risk.
+CI wastes compute without raising real confidence. Scope matrices by support policy and risk.
 
-### Không ghi version vào test result
+### Omitting Versions from Test Reports
 
-Không thể biết pass result áp dụng cho compiler hoặc runtime nào. Lưu provenance của test.
+Teams cannot tell which compiler or runtime produced a green build. Record complete test provenance.
 
-### Bỏ qua hiệu năng và bảo mật
+### Ignoring Performance and Security
 
-Correctness pass nhưng latency hoặc quyền truy cập bị suy giảm. Có performance và security regression suite.
+Functional checks pass while latency spikes or permissions leak. Maintain performance and security regression suites.
 
-## 28. Quy trình kiểm thử một lần nâng phiên bản
+## 28. Process for Testing a Version Upgrade
 
-Một quy trình có thể thực hiện:
+Follow a structured workflow:
 
-1. **Đọc release notes và support matrix.** Xác định breaking changes, deprecation và version range.
-2. **Khóa toolchain test.** Ghi compiler, runtime, plugin, dependency và platform.
-3. **Chọn corpus.** Bao gồm source, artifact, schema, query và workflow đại diện.
-4. **Chạy baseline cũ.** Lưu expected result và metric.
-5. **Chạy compiler/runtime mới.** Thu thập compile, runtime và diagnostic result.
-6. **Kiểm tra compatibility matrix.** Chỉ chạy tổ hợp được hỗ trợ hoặc cần xác nhận.
-7. **Chạy migration test.** Nâng source, schema, artifact và configuration.
-8. **Kiểm tra plugin/tooling.** IDE, language server, formatter và build integration.
-9. **Chạy performance/security regression.** So sánh latency, resource và policy.
-10. **Kiểm tra deployment/rollback.** Thử trạng thái trung gian và phục hồi.
-11. **Phân loại sai khác.** Expected change, regression hay unsupported combination.
-12. **Cập nhật tài liệu và support matrix.** Công bố kết quả và giới hạn.
+1. **Review release notes and support matrix.** Identify breaking changes, deprecations, and version ranges.
+2. **Lock the test toolchain.** Record compiler, runtime, plugins, dependencies, and platforms.
+3. **Assemble the corpus.** Include representative source, artifacts, schemas, queries, and workflows.
+4. **Run the baseline.** Record expected outputs and metrics on the old version.
+5. **Run the new compiler/runtime.** Capture compilation, runtime, and diagnostic outcomes.
+6. **Verify the compatibility matrix.** Execute supported and boundary combinations.
+7. **Run migration tests.** Upgrade source, schemas, artifacts, and configurations.
+8. **Verify plugins and tooling.** Test IDEs, language servers, formatters, and build integrations.
+9. **Run performance/security regressions.** Compare latency, resource usage, and security policies.
+10. **Test deployment and rollback.** Exercise intermediate rolling states and recovery paths.
+11. **Triage discrepancies.** Distinguish expected shifts, regressions, and unsupported combinations.
+12. **Update docs and support matrices.** Publish verified coverage and known limits.
 
-## 29. Ví dụ end-to-end: nâng compiler DSL
+## 29. End-to-End Example: Upgrading a DSL Compiler
 
-Một project hiện dùng compiler 4.2, runtime 5.0, language version 3 và artifact format 3. Nhóm muốn nâng compiler lên 5.0.
+A project currently runs compiler `4.2`, runtime `5.0`, language version `3`, and artifact format `3`, planning an upgrade to compiler `5.0`.
 
-### 29.1. Chuẩn bị
+### 29.1. Preparation
 
-- Đọc release notes compiler 5.0.
-- Xác định language version 3 còn được hỗ trợ.
-- Xác nhận runtime 5.0 có đọc artifact format mới hay không.
-- Chuẩn bị source corpus và artifact từ release hiện tại.
+- Read compiler `5.0` release notes.
+- Confirm language version `3` remains supported.
+- Confirm runtime `5.0` reads any updated artifact format.
+- Gather source corpora and artifacts from the current release.
 
-### 29.2. Test
+### 29.2. Testing
 
-1. Compile source corpus bằng compiler 4.2 để tạo baseline.
-2. Compile cùng source bằng compiler 5.0 với language version 3.
-3. So sánh diagnostics, normalized IR và generated artifact.
-4. Chạy artifact mới trên runtime 5.0.
-5. Chạy artifact cũ trên runtime mới nếu matrix cam kết.
-6. Chạy conformance suite về null, numeric, scope và evaluation order.
-7. Chạy query/workflow integration tests.
-8. Chạy migration cho API đã deprecated.
-9. Đo compile time và runtime latency.
-10. Thử deploy staging và rollback về artifact cũ.
+1. Compile the corpus with compiler `4.2` as baseline.
+2. Compile the identical corpus with compiler `5.0` pinned to language version `3`.
+3. Compare diagnostics, normalized IR, and generated artifacts.
+4. Execute new artifacts on runtime `5.0`.
+5. Execute old artifacts on newer runtimes where matrix promises support.
+6. Run conformance tests covering null, numeric, scope, and evaluation-order semantics.
+7. Run query and workflow integration suites.
+8. Run deprecation migrations.
+9. Measure compile times and runtime latency.
+10. Rehearse staging deployment and rollback to older artifacts.
 
-### 29.3. Kết quả minh họa
+### 29.3. Illustrative Results
 
-| Kiểm tra | Kết quả |
+| Check | Outcome |
 |---|---|
-| Source compile với language version 3 | Pass |
-| Runtime load artifact format 3 | Pass |
+| Source compilation on language version 3 | Pass |
+| Runtime loading artifact format 3 | Pass |
 | Semantic conformance | Pass |
 | Plugin API compatibility | Pass |
-| Migration fixture | 1 case cần chỉnh thủ công |
-| Compile time | Tăng 4% |
-| Runtime p95 | Không thay đổi đáng kể |
-| Rollback | Pass với schema hiện tại |
+| Migration fixtures | 1 case requires manual edit |
+| Compile time | +4% |
+| Runtime p95 | No significant change |
+| Rollback | Pass with current schema |
 
-Các số liệu là ví dụ để minh họa báo cáo. Trong một lần nâng cấp thực tế, cần đính kèm test run, environment và artifact identity.
+Numbers illustrate sample report output. Real upgrades must attach run IDs, environments, and artifact identities.
 
-### 29.4. Quyết định release
+### 29.4. Release Decision
 
-Nếu một migration case cần can thiệp thủ công, release note và migration guide phải chỉ rõ trường hợp đó. Không nên tuyên bố migration tự động hoàn toàn khi fixture cho thấy có source không thể chuyển an toàn.
+Because one migration case requires manual intervention, release notes and migration guides must document it explicitly. Never claim 100% automated migration when fixtures prove manual intervention is needed.
 
-## 30. Kết luận
+## 30. Conclusion
 
-Kiểm thử phiên bản xác minh rằng compiler, runtime, language, artifact, schema, plugin và công cụ DSL phối hợp đúng theo support policy. Nó bao gồm source compatibility, semantic regression, ABI và artifact compatibility, API/plugin compatibility, migration, deployment, performance và security.
+Version testing verifies that DSL compilers, runtimes, languages, artifacts, schemas, plugins, and tooling interoperate cleanly per support policy. It spans source compatibility, semantic regression, ABI and artifact compatibility, API/plugin compatibility, migration, deployment, performance, and security.
 
-Một chiến lược hiệu quả kết hợp compatibility matrix, corpus source/artifact có version, conformance tests, golden/differential tests và migration fixtures. CI cần ghi rõ toolchain và môi trường của mỗi kết quả, còn release process cần kiểm tra cả trạng thái trung gian và rollback.
+An effective strategy pairs compatibility matrices, versioned source/artifact corpora, conformance suites, golden/differential tests, and migration fixtures. CI must stamp every result with exact toolchain and environment provenance, while release workflows validate intermediate rollout states and rollback paths.
 
-Khi kiểm thử phiên bản được thực hiện cùng quá trình phát triển và phát hành, nhóm có thể phát hiện breaking change sớm, cung cấp migration path rõ ràng và nâng cấp DSL mà vẫn bảo vệ các chương trình cùng dữ liệu đã được triển khai trước đó.
+Integrating version testing into ongoing development and release pipelines catches breaking changes early, proves clear migration paths, and lets DSLs upgrade while protecting previously deployed programs and data.

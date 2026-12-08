@@ -1,43 +1,43 @@
-# Đánh giá lợi ích về tính nhất quán, khả năng thay thế và cô lập phụ thuộc
+# Evaluating Benefits in Consistency, Replaceability, and Dependency Isolation
 
-**Abstract Factory** là mẫu thiết kế khởi tạo (creational design pattern) cung cấp một hợp đồng để tạo **các nhóm đối tượng liên quan** mà mã sử dụng chúng không cần gọi trực tiếp các lớp hiện thực cụ thể. Trong chủ đề *Chi phí và đánh đổi*, điều cần đánh giá không chỉ là khả năng tạo đối tượng, mà là liệu cơ chế này có giúp hệ thống **nhất quán**, **dễ thay thế** và **ít phụ thuộc vào chi tiết triển khai** đến mức xứng đáng với số lớp và interface phát sinh hay không.
+**Abstract Factory** is a creational design pattern that provides a contract for creating **groups of related objects** without requiring the code that uses them to directly call concrete implementation classes. In the *Costs and Trade-offs* chapter, what needs to be evaluated is not merely the ability to create objects, but whether this mechanism makes the system **consistent**, **easy to replace**, and **less dependent on implementation details** enough to justify the additional classes and interfaces introduced.
 
-Ba lợi ích này liên quan chặt chẽ nhưng không đồng nghĩa:
+These three benefits are closely related, yet not synonymous:
 
-| Lợi ích | Câu hỏi cần trả lời | Kết quả kỳ vọng |
+| Benefit | Question to answer | Expected outcome |
 | --- | --- | --- |
-| **Tính nhất quán** (consistency) | Các đối tượng cùng hoạt động có được tạo theo một quy tắc thống nhất? | Hạn chế trộn các sản phẩm thuộc những họ không tương thích |
-| **Khả năng thay thế** (replaceability) | Có thể chuyển từ họ sản phẩm A sang B mà ít sửa mã nghiệp vụ không? | Đổi factory được cung cấp cho client thay vì sửa hàng loạt chỗ khởi tạo |
-| **Cô lập phụ thuộc** (dependency isolation) | Mã nghiệp vụ có phải biết các lớp, thư viện hoặc nền tảng cụ thể không? | Client phụ thuộc vào interface; mã chọn và lắp ghép hiện thực tập trung ở ranh giới hệ thống |
+| **Consistency** | Are objects that work together created according to a unified rule? | Limit mixing products from incompatible families |
+| **Replaceability** | Can the system switch from product family A to B with minimal changes to business code? | Swap the factory provided to the client instead of modifying numerous instantiation sites |
+| **Dependency isolation** | Does business code need to know concrete classes, libraries, or platforms? | Client depends on interfaces; code that selects and wires implementations is concentrated at the system boundary |
 
-Đây là những **lợi ích có điều kiện**, không phải bảo đảm tự động của mọi chương trình có tên lớp kết thúc bằng `Factory`.
+These are **conditional benefits**, not automatic guarantees of every program that has class names ending in `Factory`.
 
-## 1. Bối cảnh: chọn một họ sản phẩm cho toàn bộ màn hình
+## 1. Context: choosing one product family for an entire screen
 
-Xét một ứng dụng cần hiển thị **Button** (nút bấm) và **Checkbox** (ô chọn) theo giao diện Windows hoặc macOS:
+Consider an application that needs to display a **Button** and a **Checkbox** using either a Windows or macOS interface:
 
-| Họ sản phẩm | Loại Button | Loại Checkbox |
+| Product family | Button type | Checkbox type |
 | --- | --- | --- |
 | Windows | WindowsButton | WindowsCheckbox |
 | macOS | MacButton | MacCheckbox |
 
-**Button** và **Checkbox** là hai *loại sản phẩm* (abstract products). Các lớp WindowsButton, MacButton, WindowsCheckbox và MacCheckbox là *biến thể cụ thể* (concrete products). Mỗi hàng trong bảng là một *họ sản phẩm* (product family).
+**Button** and **Checkbox** are two *abstract products*. The classes WindowsButton, MacButton, WindowsCheckbox, and MacCheckbox are *concrete products*. Each row in the table is a *product family*.
 
-Nếu màn hình tự tạo từng thành phần tại nhiều vị trí, các quyết định chọn biến thể có thể bị phân tán:
+If the screen creates each component on its own across multiple places, variant-selection decisions can become scattered:
 
 ~~~java
-// Ví dụ minh họa cách ghép không nhất quán.
+// Example illustrating inconsistent pairing.
 Button button = new WindowsButton();
 Checkbox checkbox = new MacCheckbox();
 ~~~
 
-Đoạn mã có thể hợp lệ về kiểu dữ liệu nhưng vi phạm quy ước giao diện của ứng dụng: nút bấm dùng phong cách Windows, ô chọn dùng phong cách macOS. Trong một hệ thống khác, việc trộn họ còn có thể gây lỗi cấu hình hoặc giao thức thực sự. **Abstract Factory giải quyết vấn đề ở thời điểm tạo một bộ sản phẩm**, bằng cách để một concrete factory chịu trách nhiệm cung cấp các thành viên của cùng một họ.
+The snippet may be valid in terms of data types, yet it violates the application's UI convention: the button uses the Windows style while the checkbox uses the macOS style. In another system, mixing families can even cause actual configuration or protocol errors. **Abstract Factory solves the problem at the time a set of products is created**, by making a single concrete factory responsible for providing the members of the same family.
 
-## 2. Lợi ích thứ nhất: tính nhất quán giữa các sản phẩm
+## 2. First benefit: consistency across products
 
-### 2.1. Cơ chế tạo ra lợi ích
+### 2.1. Mechanism that produces the benefit
 
-Một abstract factory khai báo các thao tác tạo những loại sản phẩm mà client cần:
+An abstract factory declares operations for creating the product types that the client needs:
 
 ~~~java
 interface GUIFactory {
@@ -46,22 +46,22 @@ interface GUIFactory {
 }
 ~~~
 
-Một concrete factory cho Windows triển khai **cả hai phương thức** để trả về biến thể Windows; concrete factory cho macOS làm tương tự cho macOS. Client nhận **một factory** rồi dùng chính factory đó để tạo các sản phẩm liên quan.
+A concrete factory for Windows implements **both methods** to return Windows variants; the concrete factory for macOS does the same for macOS. The client receives **one factory** and then uses that same factory to create related products.
 
-Nhờ vậy, quy tắc **“một màn hình sử dụng một họ giao diện”** được đặt ở một vị trí thiết kế rõ ràng:
+As a result, the rule **"one screen uses one UI family"** is placed in a clear design location:
 
-- Quyết định chọn họ diễn ra khi cung cấp `GUIFactory` cho màn hình.
-- Các vị trí tạo Button và Checkbox cùng dựa trên factory đã chọn.
-- Khi cần sửa quy tắc khởi tạo của một họ, lập trình viên có một nơi chịu trách nhiệm rõ ràng để kiểm tra.
+- The family-selection decision happens when providing `GUIFactory` to the screen.
+- The sites creating Button and Checkbox both rely on the selected factory.
+- When the initialization rule for a family needs to change, developers have one clear place of responsibility to inspect.
 
-Điều này giảm nguy cơ nhầm biến thể khi một màn hình có nhiều thành phần hoặc khi cách chọn nền tảng thay đổi.
+This reduces the risk of picking the wrong variant when a screen has many components or when platform-selection logic changes.
 
-### 2.2. Phạm vi bảo đảm: nhất quán bằng quy ước triển khai
+### 2.2. Scope of guarantee: consistency by implementation convention
 
-Cần phân biệt **thiết kế khuyến khích tính nhất quán** với **chứng minh tính nhất quán bằng hệ thống kiểu**. Chữ ký `Button createButton()` không ngăn một lập trình viên viết sai:
+It is important to distinguish **a design that encourages consistency** from **proving consistency via the type system**. The signature `Button createButton()` does not prevent a developer from writing incorrect code:
 
 ~~~java
-// Sai về quy ước họ sản phẩm nhưng vẫn có thể biên dịch.
+// Violates the product-family convention, yet still compiles.
 final class BrokenWindowsFactory implements GUIFactory {
     public Button createButton() {
         return new WindowsButton();
@@ -73,19 +73,19 @@ final class BrokenWindowsFactory implements GUIFactory {
 }
 ~~~
 
-Để lợi ích thực sự tồn tại, cần:
+For the benefit to actually hold, the following are required:
 
-1. Mỗi concrete factory trả về đúng bộ biến thể theo quy tắc của họ.
-2. Client không bỏ qua factory để trực tiếp khởi tạo hoặc trộn sản phẩm từ nhiều factory.
-3. Có kiểm thử hoặc kiểm tra cấu hình xác nhận từng factory tạo các thành viên tương thích.
+1. Each concrete factory returns the exact set of variants according to its family's rules.
+2. The client does not bypass the factory to directly instantiate or mix products from multiple factories.
+3. Tests or configuration checks exist to verify that each factory creates compatible members.
 
-**Cách đánh giá:** kiểm tra các đường đi tạo đối tượng. Nếu trước đây nhiều nơi tự lựa chọn lớp cụ thể và nay chỉ còn một đầu mối chọn họ, khả năng duy trì tính nhất quán đã tăng. Nếu client vẫn dùng `new WindowsButton()` rải rác, lợi ích chưa đạt được dù đã tồn tại `GUIFactory`.
+**How to evaluate:** inspect the object-creation paths. If previously multiple places chose concrete classes on their own and now only one entry point selects the family, the ability to maintain consistency has increased. If the client still scatters `new WindowsButton()` calls, the benefit has not been achieved even though `GUIFactory` exists.
 
-## 3. Lợi ích thứ hai: thay thế cả họ sản phẩm
+## 3. Second benefit: replacing an entire product family
 
-### 3.1. Thay đổi quyết định cấu hình thay vì thay đổi mã nghiệp vụ
+### 3.1. Changing a configuration decision instead of changing business code
 
-Một client chỉ cần hợp đồng `Button`, `Checkbox` và `GUIFactory` sẽ không phụ thuộc vào việc họ đang dùng là Windows hay macOS. Khi chuyển nền tảng, ứng dụng có thể cung cấp một concrete factory khác tại nơi lắp ghép các thành phần (*composition root*).
+A client that only requires the `Button`, `Checkbox`, and `GUIFactory` contracts will not depend on whether the active family is Windows or macOS. When switching platforms, the application can supply a different concrete factory at the place where components are assembled (*composition root*).
 
 ~~~text
 SettingsScreen(GUIFactory)
@@ -93,27 +93,27 @@ SettingsScreen(GUIFactory)
     + MacFactory      -> MacButton     + MacCheckbox
 ~~~
 
-Mã vẽ màn hình giữ nguyên khi thay cả họ. Việc chọn factory có thể dựa trên cấu hình, nền tảng, tham số khởi chạy hoặc một cơ chế dependency injection.
+The screen-rendering code remains unchanged when replacing the whole family. Factory selection can be based on configuration, platform, launch arguments, or a dependency injection mechanism.
 
-### 3.2. “Thay thế” có nghĩa chính xác là gì?
+### 3.2. What does "replacement" mean precisely?
 
-Khả năng thay thế được hiểu là **thay một tập các hiện thực có cùng hợp đồng quan sát được từ phía client**. Nó không có nghĩa mọi tính năng đặc thù của các nền tảng đều giống nhau, cũng không đồng nghĩa có thể đổi các đối tượng đang hoạt động ngay lập tức mà không xử lý trạng thái.
+Replaceability is understood as **swapping a set of implementations that share the same contract observable from the client side**. It does not mean all platform-specific features are identical, nor does it mean active objects can be swapped immediately at runtime without handling state.
 
-Ví dụ, nếu `SettingsScreen` lưu Button và Checkbox ngay trong constructor, muốn chuyển họ khi ứng dụng đang chạy có thể cần tạo lại màn hình hoặc thiết kế quy trình cập nhật trạng thái. Abstract Factory **không tự triển khai cơ chế chuyển nóng** (*hot switching*).
+For example, if `SettingsScreen` stores Button and Checkbox right in its constructor, switching families while the application is running may require recreating the screen or designing a state-update workflow. Abstract Factory **does not implement a hot-switching mechanism by itself**.
 
-Khi một họ mới xuất hiện, chẳng hạn Linux, đội phát triển thường phải thêm `LinuxButton`, `LinuxCheckbox` và `LinuxFactory`. Client đã dùng các interface có thể giữ nguyên; nhưng **phần chọn factory, đóng gói và kiểm thử họ mới** vẫn phải được cập nhật.
+When a new family appears, such as Linux, the development team typically has to add `LinuxButton`, `LinuxCheckbox`, and `LinuxFactory`. Clients already using the interfaces can remain unchanged; however, **factory selection, packaging, and testing of the new family** still need to be updated.
 
-**Cách đánh giá:** thử thêm một họ mới và đếm các vị trí phải chỉnh sửa. Nếu những thay đổi chủ yếu nằm ở hiện thực của họ và ở bước cấu hình, còn mã nghiệp vụ giữ nguyên, mục tiêu thay thế đã đạt được. Nếu mọi màn hình đều phải thêm `if (platform == ...)`, việc trừu tượng hóa chưa hiệu quả.
+**How to evaluate:** try adding a new family and count the places that must be edited. If the changes mainly stay within the family's implementations and the configuration step, while business code remains untouched, the replaceability goal has been met. If every screen has to add `if (platform == ...)`, the abstraction is not yet effective.
 
-## 4. Lợi ích thứ ba: cô lập phụ thuộc vào chi tiết triển khai
+## 4. Third benefit: isolating dependencies on implementation details
 
-### 4.1. Hướng phụ thuộc được thiết kế có chủ đích
+### 4.1. Intentionally designed dependency direction
 
-Không dùng factory, một màn hình có thể trực tiếp nhập các lớp theo nền tảng và tự khởi tạo chúng. Khi dùng Abstract Factory, client có thể chỉ biết các interface:
+Without a factory, a screen may directly import platform-specific classes and instantiate them itself. When using Abstract Factory, the client can know only the interfaces:
 
 ~~~mermaid
 flowchart LR
-    Composition["Composition root: chọn họ"] --> WindowsFactory["WindowsFactory"]
+    Composition["Composition root: select family"] --> WindowsFactory["WindowsFactory"]
     Composition --> MacFactory["MacFactory"]
     Composition --> Client["SettingsScreen"]
     Client --> Contracts["GUIFactory, Button, Checkbox"]
@@ -125,29 +125,29 @@ flowchart LR
     MacProducts -. "implements" .-> Contracts
 ~~~
 
-Đây là một ứng dụng của **Dependency Inversion Principle** (nguyên tắc đảo ngược phụ thuộc): mã cấp cao sử dụng hợp đồng trừu tượng, thay vì biết các lớp khởi tạo cụ thể. Hệ quả có ích:
+This is an application of the **Dependency Inversion Principle**: high-level code uses abstract contracts instead of knowing concrete instantiation classes. Useful consequences:
 
-- **Giảm thay đổi lan truyền:** đổi thư viện hoặc hiện thực giao diện có thể được xử lý trong concrete products và concrete factory tương ứng.
-- **Dễ kiểm thử độc lập:** có thể đưa một factory giả (*fake/stub*) vào client, tránh cần giao diện hoặc dịch vụ thật.
-- **Rõ ranh giới tích hợp:** mã lựa chọn nhà cung cấp/nền tảng và mã nghiệp vụ được đặt ở những vị trí có trách nhiệm khác nhau.
+- **Reduced cascading changes:** swapping UI libraries or implementations can be handled inside the corresponding concrete products and concrete factory.
+- **Easier isolated testing:** a fake/stub factory can be passed into the client, avoiding the need for real UI components or services.
+- **Clear integration boundaries:** vendor/platform selection code and business code are placed in distinct locations of responsibility.
 
-Tuy nhiên, **phụ thuộc vẫn tồn tại ở nơi lắp ghép và ở thời điểm chạy**. Ứng dụng vẫn phải có các lớp, thư viện và cấu hình cần thiết để tạo WindowsButton hoặc MacButton. Abstract Factory **không tự loại bỏ** dependency, chi phí khởi tạo hay yêu cầu đóng gói; nó chỉ giúp client không phải biết trực tiếp các chi tiết đó.
+However, **dependencies still exist at the wiring site and at runtime**. The application must still have the classes, libraries, and configuration needed to create WindowsButton or MacButton. Abstract Factory **does not eliminate** dependencies, initialization cost, or packaging requirements; it only keeps the client from having to know those details directly.
 
-### 4.2. Cô lập phụ thuộc chỉ hiệu quả khi interface không rò rỉ chi tiết
+### 4.2. Dependency isolation is only effective when interfaces do not leak details
 
-Giả sử interface `Button` trả về `WindowsNativeHandle`. Dù client không gọi `new WindowsButton()`, mã sử dụng interface vẫn phải biết kiểu dữ liệu của Windows. Khi đó việc cô lập phụ thuộc bị suy giảm.
+Suppose the `Button` interface returns `WindowsNativeHandle`. Even if the client never calls `new WindowsButton()`, the code using the interface still has to know a Windows-specific data type. In that case, dependency isolation is weakened.
 
-Một hợp đồng hợp lý nên biểu đạt nhu cầu chung của client, chẳng hạn `render()`, `onClick()` hoặc một mô hình dữ liệu trung lập. Nếu API giữa các nền tảng khác nhau quá sâu, hệ thống có thể cần **Adapter** hoặc thiết kế lại abstraction; thêm factory đơn thuần chưa giải quyết được.
+A sound contract should express the client's shared needs, such as `render()`, `onClick()`, or a neutral data model. If APIs differ too deeply across platforms, the system may need an **Adapter** or an abstraction redesign; simply adding a factory will not solve it.
 
-**Cách đánh giá:** kiểm tra import, kiểu tham số, kiểu trả về và module dependency của client. Những phần này có còn phụ thuộc trực tiếp vào SDK hoặc lớp cụ thể không? Có thể chạy kiểm thử client với factory giả mà không tải thư viện nền tảng không? Đây là bằng chứng thực tế rõ hơn việc chỉ đếm số interface.
+**How to evaluate:** inspect the client's imports, parameter types, return types, and module dependencies. Do these parts still depend directly on an SDK or concrete class? Can client tests run with a fake factory without loading platform libraries? This is clearer practical evidence than merely counting interfaces.
 
-## 5. Ví dụ Java hoàn chỉnh: ba lợi ích trong một thiết kế
+## 5. Complete Java example: three benefits in one design
 
-Chương trình sau dùng một tệp `Main.java`. Để dễ chạy độc lập, `render()` trả về chuỗi thay vì gọi API cửa sổ thật. Mã minh họa đúng ba điểm: **một factory tạo trọn một họ**, **client không đổi khi thay factory**, và **client có thể kiểm thử với fake factory**.
+The following program uses a single file `Main.java`. To make it easy to run standalone, `render()` returns a string rather than calling real windowing APIs. The code illustrates three exact points: **one factory creates a complete family**, **the client does not change when swapping the factory**, and **the client can be tested with a fake factory**.
 
 ~~~java
 public class Main {
-    // Hợp đồng của hai loại sản phẩm.
+    // Contracts for the two product types.
     interface Button {
         String render();
     }
@@ -156,13 +156,13 @@ public class Main {
         String render();
     }
 
-    // Abstract Factory: tạo toàn bộ các loại sản phẩm liên quan.
+    // Abstract Factory: creates the entire set of related product types.
     interface GUIFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // Các biến thể của họ Windows.
+    // Variants of the Windows family.
     static final class WindowsButton implements Button {
         public String render() {
             return "[Windows] Button";
@@ -175,7 +175,7 @@ public class Main {
         }
     }
 
-    // Các biến thể của họ macOS.
+    // Variants of the macOS family.
     static final class MacButton implements Button {
         public String render() {
             return "[macOS] Button";
@@ -188,7 +188,7 @@ public class Main {
         }
     }
 
-    // Mỗi concrete factory cung cấp một họ nhất quán.
+    // Each concrete factory provides a consistent family.
     static final class WindowsFactory implements GUIFactory {
         public Button createButton() {
             return new WindowsButton();
@@ -209,7 +209,7 @@ public class Main {
         }
     }
 
-    // Client chỉ dùng hợp đồng; không biết các lớp Windows/Mac.
+    // Client uses only the contracts; unaware of Windows/Mac classes.
     static final class SettingsScreen {
         private final Button button;
         private final Checkbox checkbox;
@@ -224,7 +224,7 @@ public class Main {
         }
     }
 
-    // Fake factory dùng được mà không cần các biến thể thật.
+    // Fake factory usable without real variants.
     static final class FakeFactory implements GUIFactory {
         public Button createButton() {
             return () -> "[Test] Button";
@@ -236,7 +236,7 @@ public class Main {
     }
 
     public static void main(String[] args) {
-        // Composition root: một quyết định chọn cả họ.
+        // Composition root: one decision selects the entire family.
         GUIFactory factory = args.length > 0
                 && "mac".equalsIgnoreCase(args[0])
                 ? new MacFactory()
@@ -248,7 +248,7 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy ở thư mục chứa `Main.java`:
+Compile and run in the directory containing `Main.java`:
 
 ~~~text
 javac Main.java
@@ -261,94 +261,94 @@ java Main mac
 [Test] Button | [Test] Checkbox
 ~~~
 
-Liên hệ kết quả với ba lợi ích:
+Relating the output to the three benefits:
 
-1. **Nhất quán:** `WindowsFactory` luôn tạo cả hai biến thể Windows; `MacFactory` luôn tạo cả hai biến thể macOS. Một instance của `SettingsScreen` lấy các thành phần từ đúng factory được truyền vào.
-2. **Thay thế:** hai lần chạy sử dụng cùng mã `SettingsScreen`; chỉ lựa chọn `GUIFactory` ở `main()` thay đổi.
-3. **Cô lập phụ thuộc:** `SettingsScreen` khai báo trường kiểu `Button`, `Checkbox` và nhận `GUIFactory`; `FakeFactory` chứng minh có thể thay nguồn tạo đối tượng mà không sửa client.
+1. **Consistency:** `WindowsFactory` always creates both Windows variants; `MacFactory` always creates both macOS variants. A `SettingsScreen` instance obtains its components from the exact factory passed in.
+2. **Replaceability:** both runs use the exact same `SettingsScreen` code; only the `GUIFactory` selection in `main()` changes.
+3. **Dependency isolation:** `SettingsScreen` declares fields of type `Button` and `Checkbox` and receives `GUIFactory`; `FakeFactory` demonstrates that the object-creation source can be swapped without modifying the client.
 
-Trong phần mềm thật, **kiểm thử tự động** cần thêm assertion về hành vi và quy tắc cùng họ. Việc ví dụ in chuỗi đúng chỉ minh họa cấu trúc phụ thuộc, chưa chứng minh được toàn bộ chất lượng hay tương thích của một thư viện giao diện.
+In real software, **automated tests** need to add assertions about behavior and same-family rules. The fact that the example prints the right strings only illustrates the dependency structure and does not prove the full quality or compatibility of a UI library.
 
-## 6. Chi phí và những đánh đổi của Abstract Factory
+## 6. Costs and trade-offs of Abstract Factory
 
-Lợi ích tăng lên nhờ có các hợp đồng và ranh giới rõ ràng. Chính các thành phần này cũng làm tăng chi phí thiết kế, phát triển và bảo trì.
+The benefits come from having clear contracts and boundaries. Those very elements also increase design, development, and maintenance costs.
 
-| Chi phí / đánh đổi | Nguyên nhân | Tác động cần tính đến |
+| Cost / trade-off | Cause | Impact to account for |
 | --- | --- | --- |
-| **Thêm lớp và interface** | Mỗi loại cần hợp đồng; mỗi họ cần các hiện thực và factory tương ứng | Tốn công đặt tên, tổ chức tệp, đọc và điều hướng mã |
-| **Khó bổ sung loại sản phẩm mới** | Abstract factory có thêm phương thức tạo mới | Mọi concrete factory phải cập nhật để đáp ứng hợp đồng mới |
-| **Dễ có abstraction quá rộng** | Tập hợp quá nhiều loại sản phẩm không liên quan vào một factory | Client bị phụ thuộc vào interface lớn, khó triển khai và kiểm thử |
-| **Chi phí quản lý biến thể** | Mỗi họ có thể có cách cài đặt riêng và ràng buộc tương thích khác nhau | Cần kiểm thử từng họ và các trường hợp cấu hình hợp lệ |
-| **Khó biểu đạt khác biệt đặc thù** | Interface chung chỉ mô tả hành vi mà các họ cùng hỗ trợ | Có thể phải dùng Adapter, tách interface, hoặc chấp nhận thiếu chức năng đặc thù |
-| **Gia tăng cấu hình lúc khởi tạo** | Phải chọn và cung cấp factory tại composition root | Cần xác định vòng đời, phạm vi sử dụng và xử lý cấu hình sai |
+| **More classes and interfaces** | Each type needs a contract; each family needs corresponding implementations and factory | Effort spent on naming, file organization, reading, and navigating code |
+| **Hard to add new product types** | Abstract factory gains a new creation method | Every concrete factory must be updated to satisfy the new contract |
+| **Risk of overly broad abstractions** | Grouping too many unrelated product types into one factory | Clients depend on a large interface, making implementation and testing harder |
+| **Variant management overhead** | Each family may have its own implementation approach and compatibility constraints | Must test each family and valid configuration cases |
+| **Difficulty expressing specific differences** | A shared interface only describes behavior supported by all families | May require Adapters, splitting interfaces, or accepting missing specialized features |
+| **Increased startup configuration** | Must select and supply the factory at the composition root | Need to define lifecycle, usage scope, and invalid-configuration handling |
 
-### 6.1. Khi thêm họ mới và khi thêm loại mới
+### 6.1. Adding a new family vs. adding a new type
 
-Gọi `P` là số **loại sản phẩm** mà mỗi họ phải hỗ trợ, `F` là số **họ sản phẩm**. Trong thiết kế đơn giản với một lớp concrete product cho mỗi cặp (loại, họ), có khoảng **`P × F` lớp sản phẩm cụ thể**, thêm `P` interface sản phẩm, một abstract factory và `F` concrete factory. Đây chỉ là mô hình ước lượng; số lớp thực tế có thể khác do tái sử dụng hoặc gom triển khai.
+Let `P` be the number of **product types** each family must support, and `F` be the number of **product families**. In a straightforward design with one concrete product class per (type, family) pair, there are roughly **`P × F` concrete product classes**, plus `P` product interfaces, one abstract factory, and `F` concrete factories. This is only an estimation model; the actual number of classes may differ due to reuse or combined implementations.
 
-Ví dụ với 3 loại và 4 họ, có thể phải duy trì 12 lớp sản phẩm cụ thể:
+For example, with 3 types and 4 families, you may have to maintain 12 concrete product classes:
 
-- **Thêm họ thứ năm:** thêm tối đa 3 sản phẩm cụ thể và 1 concrete factory (nếu các họ có cấu trúc giống nhau); các interface cũ không nhất thiết thay đổi.
-- **Thêm loại thứ tư:** thêm hợp đồng loại mới, phương thức tạo mới và cập nhật **cả 4 concrete factory hiện có**, cùng những hiện thực cụ thể tương ứng.
+- **Adding a fifth family:** add at most 3 concrete products and 1 concrete factory (if the families share the same structure); existing interfaces do not necessarily change.
+- **Adding a fourth type:** add a new type contract, a new creation method, and update **all 4 existing concrete factories**, along with their corresponding concrete implementations.
 
-Vì vậy, Abstract Factory thường phù hợp khi **các loại sản phẩm tương đối ổn định** nhưng hệ thống có nhu cầu **thêm hoặc đổi họ**. Khi các loại thay đổi liên tục còn số họ ít, chi phí sửa interface factory và toàn bộ hiện thực có thể lớn hơn lợi ích.
+Therefore, Abstract Factory is usually suitable when **product types are relatively stable** while the system needs to **add or swap families**. When types change continuously and families are few, the cost of modifying the factory interface and all implementations may outweigh the benefits.
 
-### 6.2. Không tự mặc định có lợi về hiệu năng
+### 6.2. No automatic performance advantage by default
 
-Gọi một phương thức factory thường không phải chi phí đáng kể so với kết nối mạng, truy vấn dữ liệu hoặc dựng UI, nhưng không có nghĩa mọi triển khai đều tương đương hiệu năng. Factory có thể thực hiện tra cứu cấu hình, cấp phát, quản lý tài nguyên hoặc khởi tạo kết nối đắt đỏ. Chỉ kết luận về hiệu năng sau khi đo **đường đi thật** của ứng dụng, đặc biệt khi việc tạo đối tượng diễn ra trong vòng lặp nóng.
+Calling a factory method is usually not a significant overhead compared to network connections, data queries, or UI rendering, yet that does not mean all implementations perform identically. A factory might perform configuration lookups, allocations, resource management, or expensive connection initialization. Only draw performance conclusions after measuring the application's **real execution paths**, especially when object creation occurs inside a hot loop.
 
-### 6.3. Những tình huống dễ áp dụng sai
+### 6.3. Common misuse scenarios
 
-- **Chỉ có một loại sản phẩm:** nếu chỉ cần tạo một `Logger` với vài biến thể, một factory đơn giản, Factory Method hoặc dependency injection trực tiếp thường dễ hiểu hơn.
-- **Không tồn tại yêu cầu nhất quán theo nhóm:** nếu Button và Checkbox được lựa chọn hoàn toàn độc lập mà không có quy tắc phối hợp, ép chúng vào cùng factory có thể tạo ràng buộc nhân tạo.
-- **Các họ không chia sẻ hợp đồng hợp lý:** ví dụ hai nhà cung cấp có mô hình giao dịch hoặc giới hạn chức năng quá khác nhau. Che sự khác biệt bằng interface chung có thể dẫn đến phương thức không hỗ trợ hoặc lỗi ở thời điểm chạy.
-- **Client vẫn gọi sản phẩm cụ thể ở khắp nơi:** có thêm factory nhưng mã nghiệp vụ tiếp tục `new` các lớp nền tảng làm mất phần lớn lợi ích cô lập và chọn họ tập trung.
+- **Only one product type exists:** if you only need to create a `Logger` with a few variants, a simple factory, Factory Method, or direct dependency injection is usually easier to understand.
+- **No group-consistency requirement exists:** if Button and Checkbox are chosen completely independently with no coordination rule, forcing them into the same factory can create artificial constraints.
+- **Families do not share a reasonable contract:** for instance, two providers have vastly different transaction models or feature limits. Hiding differences behind a shared interface can lead to unsupported methods or runtime errors.
+- **Clients still invoke concrete products everywhere:** adding a factory while business code continues calling `new` on platform classes forfeits most of the isolation and centralized family-selection benefits.
 
-## 7. Đánh giá lợi ích theo bằng chứng trong dự án
+## 7. Evaluating benefits using project evidence
 
-Để đánh giá thực tế, không nhất thiết cần một điểm số tuyệt đối. Nên bắt đầu từ **một thay đổi điển hình mà dự án thật sự dự kiến thực hiện** rồi xem thiết kế phản ứng thế nào.
+For a practical evaluation, an absolute score is not strictly necessary. It is best to start from **a typical change the project genuinely expects to make** and observe how the design responds.
 
-| Tiêu chí | Cách kiểm tra | Dấu hiệu tốt | Dấu hiệu cần xem lại |
+| Criterion | How to check | Good sign | Sign to reconsider |
 | --- | --- | --- | --- |
-| **Nhất quán** | Rà soát cách một màn hình/dịch vụ lấy các sản phẩm liên quan | Một factory tạo trọn họ; quy tắc tương thích có kiểm thử | Các sản phẩm được chọn độc lập, có đường đi trộn họ |
-| **Khả năng thay thế** | Thử thêm một họ giả định hoặc đổi họ bằng cấu hình | Chủ yếu thêm concrete products, concrete factory, cấu hình | Phải sửa nhiều client và rải thêm điều kiện chọn nền tảng |
-| **Cô lập phụ thuộc** | Kiểm tra import và chữ ký các interface trong module nghiệp vụ | Client chỉ tham chiếu hợp đồng; dùng fake factory dễ dàng | Interface lộ kiểu SDK; client biết tên lớp cụ thể |
-| **Chi phí mở rộng loại** | Giả lập thêm một loại sản phẩm vào bộ | Số loại ổn định, việc cập nhật các factory chấp nhận được | Thường xuyên phải mở rộng factory và cập nhật nhiều họ |
-| **Mức độ phức tạp** | So sánh với factory đơn giản/DI trực tiếp | Mỗi abstraction có trách nhiệm dễ giải thích | Nhiều lớp chuyển tiếp chỉ để tạo một đối tượng đơn lẻ |
+| **Consistency** | Review how a screen/service obtains related products | One factory creates the whole family; compatibility rules have tests | Products are chosen independently; code paths exist that mix families |
+| **Replaceability** | Try adding a hypothetical family or swapping families via configuration | Mostly adding concrete products, concrete factory, and configuration | Must edit many clients and scatter additional platform conditionals |
+| **Dependency isolation** | Inspect imports and interface signatures in business modules | Client references only contracts; using a fake factory is straightforward | Interfaces expose SDK types; client knows concrete class names |
+| **Type-extension cost** | Simulate adding one product type to the set | Number of types is stable; updating factories is acceptable | Frequently having to expand the factory and update many families |
+| **Complexity level** | Compare against simple factory / direct DI | Each abstraction has an easily explainable responsibility | Multiple forwarding layers just to create a single object |
 
-**Ví dụ đánh giá A — ứng dụng UI đa nền tảng:** ứng dụng luôn cần tạo Button, Checkbox và Menu theo cùng phong cách; dự kiến thêm nền tảng mới. Abstract Factory có khả năng mang lại giá trị rõ ràng: một factory chọn nguyên bộ thành phần, client ít phụ thuộc nền tảng và việc thêm họ mới tương đối gọn. Chi phí phù hợp khi số loại thành phần không biến động quá thường xuyên.
+**Evaluation example A — cross-platform UI application:** the application always needs to create Button, Checkbox, and Menu in the same style; new platforms are expected to be added. Abstract Factory is likely to deliver clear value: one factory selects the whole component suite, clients have low platform coupling, and adding a new family is relatively clean. The cost is appropriate when the number of component types does not fluctuate too often.
 
-**Ví dụ đánh giá B — dịch vụ chỉ cần một bộ gửi thông báo:** hệ thống chỉ chọn một hiện thực `NotificationSender` (ví dụ email hoặc SMS) tại khởi động, không cần tạo thêm các sản phẩm có liên hệ với nó. Lợi ích chọn bộ sản phẩm nhất quán hầu như không có; inject trực tiếp `NotificationSender` hoặc dùng factory đơn giản thường ít phức tạp hơn.
+**Evaluation example B — service needing only one notification sender:** the system only selects one `NotificationSender` implementation (such as email or SMS) at startup and does not need to create other related products alongside it. The benefit of selecting a consistent product suite is virtually nonexistent; injecting `NotificationSender` directly or using a simple factory is usually less complex.
 
-**Ví dụ đánh giá C — tích hợp nhiều cloud provider:** mỗi nhà cung cấp có storage client và queue client. Một factory theo nhà cung cấp *có thể* giúp tạo bộ client đồng nhất, nhưng cần làm rõ sự khác nhau về độ tin cậy, giao dịch, quyền truy cập và cách xử lý lỗi. Nếu interface chung che giấu những khác biệt ảnh hưởng nghiệp vụ, lợi ích cô lập chỉ mang tính hình thức. Có thể cần Adapter và các hợp đồng được thiết kế cẩn thận trước khi dùng Abstract Factory.
+**Evaluation example C — multi-cloud provider integration:** each provider has a storage client and a queue client. A per-provider factory *can* help create a uniform client suite, yet differences in reliability, transactions, access permissions, and error handling must be clarified. If the shared interface hides differences that affect business logic, the isolation benefit is merely superficial. Adapters and carefully designed contracts may be needed before applying Abstract Factory.
 
-### Một quy trình quyết định ngắn
+### A short decision process
 
-1. **Liệt kê các loại sản phẩm** mà cùng một client cần phối hợp; ghi rõ quy tắc tương thích giữa chúng.
-2. **Liệt kê các họ** dự kiến tồn tại và mức độ thường xuyên phải chuyển hoặc bổ sung họ.
-3. **Vẽ luồng khởi tạo hiện tại** để xem lựa chọn biến thể có bị rải ở nhiều chỗ hay không.
-4. **Phác thảo abstract product và abstract factory** với ít phương thức nhất đáp ứng nhu cầu client.
-5. **Thử hai thay đổi:** thêm một họ và thêm một loại; so sánh số nơi phải sửa, mức độ phụ thuộc và công kiểm thử.
-6. **Chọn thiết kế đơn giản nhất đáp ứng ràng buộc thực tế.** Nếu không có nhu cầu tạo đồng bộ nhiều loại sản phẩm theo từng họ, Abstract Factory chưa chắc là lựa chọn tốt.
+1. **List the product types** that the same client needs to coordinate; state the compatibility rules among them explicitly.
+2. **List the families** expected to exist and how frequently families must be switched or added.
+3. **Map the current instantiation flow** to see whether variant selection is scattered across multiple locations.
+4. **Draft the abstract products and abstract factory** with the fewest methods that satisfy client needs.
+5. **Dry-run two changes:** adding a family and adding a type; compare the number of places to edit, dependency coupling, and testing effort.
+6. **Choose the simplest design that meets real constraints.** If there is no need to synchronously create multiple product types per family, Abstract Factory may not be the right choice.
 
-## 8. Quan hệ với Dependency Injection, Factory Method và Adapter
+## 8. Relationship with Dependency Injection, Factory Method, and Adapter
 
-Ba kỹ thuật này có thể xuất hiện cùng Abstract Factory nhưng giải quyết các khía cạnh khác nhau:
+These three techniques can appear alongside Abstract Factory, yet they address different concerns:
 
-| Kỹ thuật | Trọng tâm | Quan hệ với Abstract Factory |
+| Technique | Focus | Relationship with Abstract Factory |
 | --- | --- | --- |
-| **Dependency Injection (DI)** | Cung cấp phụ thuộc từ bên ngoài cho đối tượng | Có thể inject một `GUIFactory` vào client; DI không tự quy định cấu trúc họ sản phẩm |
-| **Factory Method** | Đặt việc tạo một loại sản phẩm sau một phương thức có thể được thay đổi bởi lớp con hoặc hiện thực | Thường phù hợp hơn khi bài toán chủ yếu xoay quanh một loại sản phẩm |
-| **Adapter** | Chuyển giao diện của một hiện thực hiện có thành hợp đồng client cần | Có thể bọc SDK nền tảng thành các concrete products, giúp abstract product không lộ kiểu đặc thù |
+| **Dependency Injection (DI)** | Supplying dependencies to an object from the outside | Can inject a `GUIFactory` into the client; DI does not dictate product-family structure itself |
+| **Factory Method** | Placing creation of a single product type behind a method overridable by subclasses or implementations | Usually more suitable when the problem mainly revolves around one product type |
+| **Adapter** | Converting the interface of an existing implementation into the contract the client needs | Can wrap platform SDKs into concrete products, keeping abstract products free of platform-specific types |
 
-Abstract Factory tập trung vào **việc tạo bộ sản phẩm liên quan**, DI tập trung vào **cách cung cấp phụ thuộc**, còn Adapter tập trung vào **cách tương thích giao diện**. Kết hợp đúng vai trò của chúng có thể giảm phụ thuộc hơn so với dùng một mẫu đơn lẻ.
+Abstract Factory focuses on **creating a suite of related products**, DI focuses on **how dependencies are supplied**, and Adapter focuses on **how interfaces are made compatible**. Combining their roles appropriately can reduce dependencies further than using a single pattern alone.
 
-## 9. Kết luận thực hành
+## 9. Practical conclusion
 
-Khi xem xét Abstract Factory, hãy ghi nhớ **ba lợi ích tương ứng với ba điều kiện phải kiểm chứng**:
+When evaluating Abstract Factory, keep in mind **three benefits corresponding to three conditions that must be verified**:
 
-1. **Nhất quán:** mỗi concrete factory phải tạo các sản phẩm thuộc một họ hợp lệ và client phải dùng cùng nguồn tạo cho bộ sản phẩm liên quan.
-2. **Thay thế:** client phải dựa trên hợp đồng chung; việc đổi họ nằm chủ yếu ở bước chọn hoặc cung cấp factory.
-3. **Cô lập phụ thuộc:** hợp đồng không được làm lộ chi tiết của SDK hoặc hiện thực cụ thể; phụ thuộc vào chi tiết được tập trung tại ranh giới tích hợp.
+1. **Consistency:** each concrete factory must create products belonging to a valid family, and the client must use the same creation source for the related product suite.
+2. **Replaceability:** the client must rely on shared contracts; switching families occurs mainly at the factory-selection or injection step.
+3. **Dependency isolation:** contracts must not leak SDK or concrete implementation details; implementation dependencies are concentrated at the integration boundary.
 
-Đổi lại, hệ thống gánh thêm interface, concrete factories, các hiện thực theo từng họ và công kiểm thử. **Lợi ích thường vượt chi phí khi có nhiều loại sản phẩm phải phối hợp nhất quán, có từ hai họ trở lên và các họ có khả năng thay đổi hoặc được bổ sung.** Nếu nhu cầu chỉ là tạo một đối tượng độc lập, thiết kế đơn giản hơn thường dễ bảo trì hơn.
+In return, the system takes on additional interfaces, concrete factories, per-family implementations, and testing effort. **The benefits usually outweigh the costs when multiple product types must work together consistently, there are two or more families, and families are likely to change or be added.** If the requirement is simply creating a standalone object, a simpler design is usually easier to maintain.

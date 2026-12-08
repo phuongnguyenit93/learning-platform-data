@@ -1,25 +1,25 @@
-# Tránh tối ưu cục bộ làm quá tải hệ thống phía sau
+# Avoiding Local Optimizations That Overload Downstream Systems
 
-## 1. Vấn đề: một thành phần nhanh hơn có thể làm cả hệ thống chậm hơn
+## 1. The Problem: Making One Component Faster Can Make the Whole System Slower
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, ta xây dựng client/server bất đồng bộ bằng Netty, sử dụng `EventLoop`, `Channel`, `ChannelPipeline`, codec và các transport TCP/UDP. Ta còn phải quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn EventLoop. Những kỹ thuật tối ưu ở một tầng có thể làm tăng áp lực ở tầng kế tiếp nếu không xét năng lực toàn hệ thống.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we build asynchronous clients and servers with Netty using `EventLoop`, `Channel`, `ChannelPipeline`, codecs, and TCP/UDP transports. We also manage `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and keeping the EventLoop unblocked. Optimizations at one layer can increase pressure on the next layer if system-wide capacity is ignored.
 
-Ví dụ, một gateway Netty được tối ưu để nhận 10.000 request/giây. Đội phát triển tăng số worker, gom request thành batch lớn và bật retry nhanh để giảm lỗi tạm thời. Gateway có throughput cao hơn, nhưng database chỉ xử lý ổn định 2.000 request/giây. Hàng đợi truy vấn tăng liên tục, connection pool cạn, thời gian chờ vượt timeout. Client retry, khiến database nhận thêm request. Kết quả là **gateway có vẻ nhanh hơn trong khi toàn dịch vụ chậm và dễ sụp đổ hơn**.
+For instance, a Netty gateway is tuned to accept 10,000 requests/second. The team adds workers, groups requests into large batches, and enables fast retries for transient errors. The gateway achieves higher throughput, yet the database can sustainably handle only 2,000 requests/second. Query queues grow continuously, connection pools exhaust, and wait times exceed timeouts. Clients retry, sending even more requests to the database. As a result, **the gateway looks faster while the overall service becomes slower and more fragile**.
 
-Đó là hiện tượng tối ưu cục bộ: cải thiện một thành phần bằng cách đẩy thêm công việc, độ trễ hoặc chi phí sang thành phần khác.
+This is local optimization: improving one component by shifting extra work, latency, or cost onto another component.
 
-Bài học này tập trung vào cách tối ưu Netty mà vẫn tôn trọng năng lực của downstream:
+This lesson focuses on optimizing Netty while respecting downstream capacity:
 
-- Đo throughput và capacity ở từng tầng thay vì chỉ đo số request gateway nhận.
-- Giới hạn concurrency và hàng đợi trước khi gửi công việc tới dịch vụ phía sau.
-- Dùng backpressure, admission control, rate limit và load shedding để giữ tải trong ngân sách.
-- Điều chỉnh batch, cache, retry và connection pool theo tác động end-to-end.
-- Truyền deadline, phân loại lỗi và chỉ retry khi có thể bảo đảm ngữ nghĩa nghiệp vụ.
-- Kiểm thử khi downstream chậm, lỗi hoặc phục hồi; chứng minh hệ thống không tạo backlog vô hạn.
+- Measure throughput and capacity per layer instead of measuring only gateway intake.
+- Bound concurrency and queues before dispatching work to backend services.
+- Use backpressure, admission control, rate limiting, and load shedding to keep load within budget.
+- Tune batching, caching, retries, and connection pools based on end-to-end impact.
+- Propagate deadlines, classify errors, and retry only when business semantics allow.
+- Test with slow, failing, and recovering downstream services; prove the system never builds unbounded backlogs.
 
-## 2. Nhìn hệ thống theo chuỗi năng lực
+## 2. Viewing the System as a Capacity Chain
 
-Một request thường đi qua nhiều thành phần:
+A request typically traverses multiple components:
 
 ```text
 Client
@@ -43,122 +43,122 @@ Response encode / TLS / ChannelOutboundBuffer
 TCP socket / network / client
 ```
 
-Mỗi tầng có năng lực xử lý, giới hạn kết nối, ngân sách bộ nhớ và thời gian chờ riêng. Nếu tầng A tạo công việc nhanh hơn tầng B xử lý, phần chênh lệch phải nằm ở đâu đó: queue, pending future, connection pool, socket buffer hoặc bộ nhớ ứng dụng.
+Each layer has its own processing capacity, connection limits, memory budget, and timeouts. If layer A produces work faster than layer B can process it, the difference must accumulate somewhere: queues, pending futures, connection pools, socket buffers, or application memory.
 
-**Queue không làm tăng capacity của downstream.** Queue chỉ hấp thụ burst trong một khoảng thời gian hữu hạn và đổi bộ nhớ lấy thời gian chờ. Nếu tốc độ đến trung bình lớn hơn tốc độ phục vụ trong thời gian dài, queue sẽ tăng cho đến khi chạm giới hạn hoặc hệ thống hết tài nguyên.
+**Queues do not increase downstream capacity.** Queues only absorb bursts for a finite interval, trading memory for waiting time. If average arrival rate exceeds service rate over an extended period, queues grow until limits are hit or resources run out.
 
-### 2.1. Định nghĩa capacity và offered load
+### 2.1. Defining Capacity and Offered Load
 
-- **Offered load:** tốc độ công việc được gửi tới một thành phần, ví dụ request/giây hoặc byte/giây.
-- **Service capacity:** tốc độ thành phần có thể xử lý ổn định trong điều kiện tải và SLA cụ thể.
-- **Concurrency:** số công việc đang được thực hiện hoặc đang chiếm một tài nguyên tại cùng thời điểm.
-- **Queue depth:** số công việc đã được nhận nhưng chưa bắt đầu hoặc chưa hoàn tất ở một ranh giới được xác định.
-- **Latency:** thời gian từ một mốc bắt đầu đến một mốc kết thúc cụ thể; phải nêu rõ đo queue wait, service time hay end-to-end.
+- **Offered load:** rate of work sent to a component, e.g., requests/second or bytes/second.
+- **Service capacity:** rate a component can sustainably process under a specific load profile and SLA.
+- **Concurrency:** number of tasks actively executing or holding a resource at the same instant.
+- **Queue depth:** number of items accepted but not yet started or completed at a defined boundary.
+- **Latency:** time between a specific start point and end point; always clarify whether measuring queue wait, service time, or end-to-end.
 
-Không so sánh hai con số nếu đơn vị hoặc điểm đo khác nhau. Ví dụ 5.000 message/giây ở gateway không thể so trực tiếp với 1.000 transaction/giây ở database nếu mỗi message có thể tạo nhiều truy vấn.
+Never compare two numbers whose units or measurement points differ. For example, 5,000 messages/second at the gateway cannot be compared directly to 1,000 transactions/second at the database if each message can trigger multiple queries.
 
-### 2.2. Nút nghẽn quyết định thông lượng end-to-end
+### 2.2. The Bottleneck Determines End-to-End Throughput
 
-Giả sử một request cần gọi database, cache và một dịch vụ RPC. Nếu mỗi thành phần có capacity hữu hạn, throughput toàn tuyến bị giới hạn bởi nút nghẽn và các tài nguyên dùng chung. Tăng worker ở gateway không làm database xử lý nhanh hơn; nó có thể chỉ tăng số request chờ ở database.
+Suppose a request calls a database, a cache, and an RPC service. Each component has finite capacity, so end-to-end throughput is governed by the bottleneck and shared resources. Adding gateway workers does not make the database run faster; it may merely increase the number of requests waiting on the database.
 
-Một cách đánh giá hữu ích là vẽ luồng phụ thuộc và ghi rõ:
+A useful evaluation is mapping the dependency flow and documenting:
 
-| Tầng | Đơn vị công việc | Giới hạn cần đo |
+| Layer | Work Unit | Limits to Measure |
 |---|---|---|
 | Netty ingress | connection, frame, request | accept rate, EventLoop lag, decode CPU |
-| Admission | request được nhận | in-flight quota, reject rate |
-| Worker | business task | active worker, queue wait, execution time |
+| Admission | accepted request | in-flight quota, rejection rate |
+| Worker | business task | active workers, queue wait, execution time |
 | Database | query/transaction | pool active/pending, query latency, lock wait |
-| RPC downstream | call | concurrent calls, rate limit, timeout, error rate |
-| Netty egress | byte/message | outbound pending, writability, write failure |
+| Downstream RPC | call | concurrent calls, rate limit, timeouts, error rate |
+| Netty egress | bytes/message | outbound pending, writability, write failures |
 
-## 3. Dùng Little's Law để hiểu hàng đợi
+## 3. Using Little's Law to Understand Queues
 
-**Little's Law** mô tả quan hệ trong một hệ thống ổn định:
+**Little's Law** describes the relationship in a stable system:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số công việc trung bình đang ở trong hệ thống (đang xử lý và/hoặc chờ, tùy ranh giới đo).
-- \(\lambda\): throughput trung bình qua hệ thống.
-- \(W\): thời gian trung bình một công việc ở trong hệ thống.
+- \(L\): average number of work items inside the system (actively processing and/or waiting, depending on boundary).
+- \(\lambda\): average throughput through the system.
+- \(W\): average time an item spends in the system.
 
-Ví dụ: downstream xử lý 800 request/giây với thời gian ở trong tầng đó trung bình 40 ms:
+Example: a downstream service processes 800 requests/second with an average residence time of 40 ms in that layer:
 
 \[
 L = 800 \times 0.040 = 32
 \]
 
-Tức trung bình khoảng 32 request đang ở trong tầng đó. Đây là quan hệ đo đạc, không phải khuyến nghị rằng nên đặt concurrency đúng 32 cho mọi thời điểm.
+On average, roughly 32 requests are inside that layer. This is an observed relationship, not a recommendation to hard-set concurrency to 32 at all times.
 
-### 3.1. Khi tốc độ đến vượt capacity
+### 3.1. When Arrival Rate Exceeds Capacity
 
-Giả sử database xử lý bền vững 800 request/giây, nhưng gateway gửi 1.200 request/giây. Nếu không reject, giảm tốc hoặc giới hạn queue, lượng backlog tăng xấp xỉ 400 request mỗi giây trong giai đoạn đơn giản hóa này.
+Suppose a database sustainably handles 800 requests/second, yet the gateway sends 1,200 requests/second. Without rejections, throttling, or queue bounds, the backlog grows by roughly 400 requests each second in this simplified phase.
 
 ```text
-Thời điểm     Đến mỗi giây     Xử lý mỗi giây     Backlog tăng
-t0                1.200             800                 400
-t1                1.200             800                 800
-t2                1.200             800               1.200
-t3                1.200             800               1.600
-...                 ...             ...                 ...
+Time      Arrivals/sec      Processed/sec      Backlog Growth
+t0               1,200                800                 400
+t1               1,200                800                 800
+t2               1,200                800               1,200
+t3               1,200                800               1,600
+...                ...                ...                 ...
 ```
 
-Khi backlog tăng, thời gian chờ cũng tăng. Request có thể hết deadline trước khi tới lượt chạy; client timeout rồi retry, khiến offered load tăng thêm. Đây là cách một hệ thống quá tải tự khuếch đại sự cố.
+As backlog grows, waiting time rises too. Requests can pass their deadlines before ever running; clients time out and retry, pushing offered load even higher. That is how an overloaded system self-amplifies an outage.
 
-### 3.2. Queue hữu hạn là một phần của thiết kế
+### 3.2. Bounded Queues Are a Core Design Element
 
-Một queue nên có ít nhất:
+A queue should specify at least:
 
-- Giới hạn số phần tử.
-- Giới hạn tổng byte nếu phần tử có kích thước thay đổi.
-- Chính sách khi đầy: reject, drop, coalesce, pause producer hoặc chuyển sang durable queue.
-- Thời gian chờ tối đa hoặc deadline cho từng công việc.
-- Metric queue depth, queue bytes, queue wait và số lần từ chối.
+- Maximum item count.
+- Maximum total bytes if item sizes vary.
+- Full-queue policy: reject, drop, coalesce, pause producer, or route to a durable queue.
+- Maximum wait time or per-item deadline.
+- Metrics for queue depth, queue bytes, queue wait, and rejections.
 
-Không đặt queue chỉ theo số message nếu một message có thể lớn hàng megabyte. Không đặt queue theo byte mà bỏ qua số lượng object nhỏ có thể tạo overhead lớn.
+Do not bound a queue solely by message count if a single message can be megabytes. Do not bound solely by bytes while ignoring millions of tiny objects that create heavy overhead.
 
-## 4. Các tối ưu cục bộ thường gây quá tải downstream
+## 4. Local Optimizations That Commonly Overload Downstream
 
-| Tối ưu ở gateway/Netty | Hệ quả có thể xảy ra ở tầng sau | Kiểm soát cần có |
+| Optimization at Gateway / Netty | Possible Downstream Consequence | Required Control |
 |---|---|---|
-| Tăng số worker/thread | Tăng concurrent DB/RPC, cạn pool hoặc quota | Bulkhead, concurrency limit |
-| Dùng virtual thread cho mọi request mà không admission | Tạo rất nhiều task chờ downstream | Bounded admission, semaphore, rate limit |
-| Gom batch quá lớn | DB transaction/lock lâu, burst tải, tăng latency | Giới hạn count/bytes/time, batch concurrency |
-| Tăng queue để giảm reject | Queue wait và memory tăng, request hết hạn | Queue budget, deadline, load shedding |
-| Retry nhanh khi lỗi | Request storm, nhân tải đúng lúc downstream yếu | Backoff, jitter, retry budget |
-| Tăng connection pool | DB chịu nhiều query đồng thời hơn, contention tăng | Giới hạn theo capacity DB và workload |
-| Cache miss đồng loạt | Cache stampede làm nguồn gốc bị gọi dồn dập | Single-flight, TTL jitter, stale-while-revalidate |
-| Prefetch quá nhiều | Tạo backlog và chiếm bộ nhớ trước khi consumer cần | Bounded prefetch/credit |
-| Nén/mã hóa song song không giới hạn | CPU downstream hoặc EventLoop bị bão hòa | CPU pool, quota, profiling |
-| Flush/write nhanh hơn | Client/network chậm, outbound buffer tăng | Watermark, bounded output queue |
+| Increasing workers / threads | Higher concurrent DB/RPC calls, exhausting pools or quotas | Bulkheads, concurrency limits |
+| Virtual threads per request without admission | Vast numbers of tasks waiting on downstream | Bounded admission, semaphores, rate limits |
+| Overly large batches | Long DB transactions/locks, load bursts, higher latency | Cap count/bytes/time, bound batch concurrency |
+| Enlarging queues to cut rejections | Queue wait and memory grow, requests expire | Queue budgets, deadlines, load shedding |
+| Fast retries on errors | Request storms multiplying load while downstream is weak | Backoff, jitter, retry budgets |
+| Enlarging connection pools | More concurrent DB queries, higher lock/CPU contention | Size to DB capacity and workload |
+| Simultaneous cache misses | Cache stampede hammering origin | Single-flight, TTL jitter, stale-while-revalidate |
+| Excessive prefetching | Creates backlog and eats memory before consumers need it | Bounded prefetch/credits |
+| Unbounded parallel compression/encryption | Downstream CPU or EventLoop saturation | CPU pools, quotas, profiling |
+| Faster flushing / writing | Slow clients/network cause outbound buffers to bloat | Watermarks, bounded output queues |
 
-Một tối ưu chỉ được coi là tốt khi cải thiện mục tiêu đã định mà vẫn giữ các ràng buộc của hệ thống: latency, error rate, memory, downstream saturation và công bằng giữa tenant/client.
+An optimization is valid only if it improves the stated goal while respecting system constraints: latency, error rate, memory, downstream saturation, and fairness across tenants/clients.
 
-## 5. Đặt ngân sách end-to-end cho request
+## 5. Setting End-to-End Budgets for Requests
 
-Mỗi request quan trọng nên có **deadline** hoặc ngân sách thời gian tổng thể. Nếu SLA end-to-end là 500 ms, không thể để mỗi tầng tự chờ 500 ms độc lập.
+Every important request should carry a **deadline** or overall time budget. If the end-to-end SLA is 500 ms, each layer cannot independently wait 500 ms.
 
-Ví dụ một request có ngân sách minh họa:
+Illustrative request budget:
 
-| Giai đoạn | Ngân sách |
+| Stage | Budget |
 |---|---:|
-| Nhận frame, decode, validate | 10 ms |
-| Chờ admission/worker | 20 ms |
+| Frame receipt, decode, validate | 10 ms |
+| Admission / worker wait | 20 ms |
 | Business logic + database | 300 ms |
-| Gọi dịch vụ RPC | 100 ms |
-| Encode và gửi response | 30 ms |
-| Dự phòng scheduling/network | 40 ms |
-| **Tổng** | **500 ms** |
+| Downstream RPC call | 100 ms |
+| Encode and send response | 30 ms |
+| Scheduling / network reserve | 40 ms |
+| **Total** | **500 ms** |
 
-Các con số cần đo theo phân phối thực tế; bảng không phải cấu hình mặc định. Khi request đã chờ 250 ms ở queue, downstream không nên được cấp lại toàn bộ 500 ms.
+Numbers must be measured from real distributions; this table is not a default config. If a request already waited 250 ms in a queue, downstream should not be granted another full 500 ms.
 
-### 5.1. Truyền deadline thay vì timeout độc lập
+### 5.1. Propagate Deadlines Instead of Independent Timeouts
 
-Một request context có thể mang:
+A request context can carry:
 
 ```java
 record RequestContext(
@@ -176,45 +176,45 @@ record RequestContext(
 }
 ```
 
-`System.nanoTime()` phù hợp để tính khoảng thời gian trôi qua trong cùng tiến trình; không gửi giá trị nanoTime giữa các máy như timestamp. Khi truyền qua RPC, dùng deadline tương đối còn lại hoặc định dạng deadline chuẩn có đồng bộ đồng hồ và xử lý clock skew.
+`System.nanoTime()` is suited for elapsed intervals within the same process; never send `nanoTime` values across hosts as timestamps. Across RPCs, send relative remaining time or synchronized deadline formats with clock-skew handling.
 
-Trước khi đưa công việc vào queue, trước khi gọi downstream và trước khi gửi response, kiểm tra ngân sách còn lại. Nếu deadline đã hết, reject hoặc hủy theo policy thay vì tiếp tục tiêu tốn tài nguyên cho kết quả không còn giá trị.
+Check remaining budget before enqueuing work, before calling downstream, and before sending responses. If the deadline has expired, reject or cancel per policy rather than burning resources on worthless results.
 
-### 5.2. Queue wait cũng tiêu thụ deadline
+### 5.2. Queue Wait Also Consumes the Deadline
 
-Đừng chỉ đo thời gian service method. Một request có thể chờ 200 ms trong executor queue rồi chạy query 20 ms. Nếu dashboard chỉ báo query nhanh, hệ thống có thể tưởng đang khỏe dù người dùng phải chờ 220 ms.
+Do not measure service method duration alone. A request can wait 200 ms in an executor queue and then run a 20 ms query. If dashboards report only fast queries, the system looks healthy while users wait 220 ms.
 
-Hãy tách ít nhất:
+Separate at least:
 
-- Admission wait/rejection.
+- Admission wait / rejections.
 - Worker queue wait.
 - Downstream execution time.
 - Response scheduling delay.
 - Outbound write completion.
-- End-to-end latency hoặc application ACK latency.
+- End-to-end latency or application ACK latency.
 
-## 6. Giới hạn concurrency tại ranh giới downstream
+## 6. Bounding Concurrency at the Downstream Boundary
 
-### 6.1. Semaphore và bulkhead
+### 6.1. Semaphores and Bulkheads
 
-Một **bulkhead** tách tài nguyên để một loại tải không chiếm hết khả năng của loại khác. Ví dụ database query, gửi email và gọi API đối tác có thể có quota riêng.
+A **bulkhead** isolates resources so one workload cannot starve another. For instance, database queries, email sending, and partner API calls can each have dedicated quotas.
 
 ```java
 import java.util.concurrent.Semaphore;
 
 final class DownstreamLimits {
-    // Các con số chỉ minh họa; phải đo theo capacity thực.
+    // Numbers are illustrative only; size against real capacity.
     final Semaphore databaseSlots = new Semaphore(24, true);
     final Semaphore partnerApiSlots = new Semaphore(40, true);
     final Semaphore reportSlots = new Semaphore(4, true);
 }
 ```
 
-Không dùng một semaphore chung cho mọi loại công việc nếu chúng có đặc tính và capacity khác nhau. Query DB ngắn không nên bị một số report export kéo dài chiếm hết slot.
+Never share one semaphore across workloads with different characteristics and capacities. Short DB queries should not lose all slots to slow report exports.
 
-### 6.2. Acquire không được block EventLoop
+### 6.2. Never Block the EventLoop When Acquiring
 
-Trong Netty handler, không gọi `semaphore.acquire()` trên EventLoop. Dùng `tryAcquire()` để quyết định nhận hay từ chối ngay:
+Inside a Netty handler, never call `semaphore.acquire()` on the EventLoop. Use `tryAcquire()` to admit or reject immediately:
 
 ```java
 if (!limits.databaseSlots.tryAcquire()) {
@@ -236,19 +236,19 @@ try {
 }
 ```
 
-Đây là pseudocode minh họa admission; code thật cần bảo đảm response đi qua encoder, có request ID, deadline và policy cho client gửi nhiều request. Khi task được nhận, đúng một nhánh phải trả permit; không release hai lần hoặc quên release khi executor từ chối.
+This is pseudocode illustrating admission; real code must ensure responses traverse encoders, carry request IDs and deadlines, and handle multi-request clients. Once admitted, exactly one branch must release the permit; never double-release or leak permits on executor rejection.
 
-### 6.3. Giới hạn cả queue và concurrency
+### 6.3. Bound Both Queues and Concurrency
 
-Semaphore giới hạn số task được nhận nếu permit được lấy **trước submit** và trả ở đúng lifecycle. Executor vẫn cần queue hữu hạn. Một pool với 32 worker và queue 64 có giới hạn tổng số công việc được nhận ở tầng đó; nếu queue đầy, reject theo policy.
+A semaphore bounds admitted tasks if permits are acquired **before submission** and released across all completion/failure paths. The executor still needs a bounded queue. A pool with 32 workers and a 64-slot queue bounds total admitted tasks at that tier; when full, reject per policy.
 
-Không dùng `CallerRunsPolicy` một cách tùy tiện trong Netty. Khi executor từ chối, caller có thể là EventLoop; policy này có thể chạy tác vụ blocking ngay trên EventLoop và phá vỡ toàn bộ thiết kế.
+Never use `CallerRunsPolicy` casually in Netty. When the executor rejects, the caller may be the EventLoop; this policy can run blocking tasks directly on the EventLoop and break the entire architecture.
 
-## 7. Ví dụ Netty: admission bounded trước khi gọi database
+## 7. Netty Example: Bounded Admission Before Calling a Database
 
-Ví dụ server TCP nhận một dòng lệnh `LOOKUP item-42\n`. Mỗi Channel chỉ có một request đang xử lý; toàn service giới hạn số tác vụ database được nhận. Dữ liệu được decode thành `String` bất biến trước khi offload, và kết quả quay lại EventLoop để ghi đúng Channel.
+This TCP server accepts command lines like `LOOKUP item-42\n`. Each Channel allows one in-flight request; the whole service caps admitted database tasks. Data is decoded into an immutable `String` before offloading, and results return to the EventLoop to write to the proper Channel.
 
-### 7.1. Executor và quota ở cấp service
+### 7.1. Service-Level Executor and Quota
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -257,20 +257,20 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 final class BusinessExecutors {
-    // 32 task chạy đồng thời, tối đa 32 task chờ.
+    // 32 concurrent running tasks, at most 32 queued tasks.
     final ThreadPoolExecutor databaseWorkers = new ThreadPoolExecutor(
             32, 32, 0L, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(32),
             new ThreadPoolExecutor.AbortPolicy());
 
-    // Tối đa 64 task được nhận (running + queued).
+    // At most 64 admitted tasks (running + queued).
     final Semaphore databaseAdmission = new Semaphore(64, true);
 }
 ```
 
-Quota 64 khớp với 32 worker đang chạy và 32 vị trí queue trong ví dụ. Nếu semaphore lớn hơn sức chứa executor, submit có thể bị reject; nếu semaphore nhỏ hơn, một phần queue không được tận dụng. Dù chọn thế nào, **executor vẫn phải có giới hạn độc lập** để bảo vệ chính nó.
+Quota 64 matches the 32 running workers plus 32 queue slots in this example. If the semaphore exceeds executor capacity, submissions can be rejected; if smaller, part of the queue goes unused. Either way, **the executor must still enforce its own independent bounds** to protect itself.
 
-### 7.2. Pipeline có framing và encoder
+### 7.2. Pipeline with Framing and Encoder
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -302,9 +302,9 @@ final class LookupInitializer extends ChannelInitializer<SocketChannel> {
 }
 ```
 
-Nếu dùng TLS, thêm `SslHandler` trước decoder plaintext. `StringEncoder` nằm trước handler nghiệp vụ trong pipeline để `ctx.writeAndFlush(String)` từ handler phía sau đi qua encoder theo chiều outbound.
+If using TLS, add `SslHandler` before plaintext decoders. `StringEncoder` sits ahead of the business handler in pipeline order so `ctx.writeAndFlush(String)` from downstream handlers passes through the encoder outbound.
 
-### 7.3. Handler có single-flight và admission control
+### 7.3. Handler with Single-Flight and Admission Control
 
 ```java
 import io.netty.channel.Channel;
@@ -314,14 +314,14 @@ import io.netty.channel.SimpleChannelInboundHandler;
 import java.util.concurrent.RejectedExecutionException;
 
 interface LookupService {
-    String find(String key) throws Exception; // Có thể blocking.
+    String find(String key) throws Exception; // May block.
 }
 
 final class LookupHandler extends SimpleChannelInboundHandler<String> {
     private final BusinessExecutors executors;
     private final LookupService service;
 
-    // Chỉ truy cập trên EventLoop của Channel này.
+    // Accessed only on this Channel's EventLoop.
     private boolean requestInFlight;
 
     LookupHandler(BusinessExecutors executors, LookupService service) {
@@ -333,7 +333,7 @@ final class LookupHandler extends SimpleChannelInboundHandler<String> {
     protected void channelRead0(ChannelHandlerContext ctx, String line) {
         Channel ch = ctx.channel();
 
-        // Protocol ví dụ chỉ cho phép một request đang chờ mỗi Channel.
+        // Example protocol permits only one pending request per Channel.
         if (requestInFlight) {
             ch.close();
             return;
@@ -351,11 +351,11 @@ final class LookupHandler extends SimpleChannelInboundHandler<String> {
             return;
         }
 
-        // Protocol single-flight: khóa request tiếp theo cho tới khi
-        // response (kể cả BUSY) được ghi xong.
+        // Single-flight protocol: lock out next request until
+        // response (including BUSY) finishes writing.
         requestInFlight = true;
 
-        // Admission diễn ra trước submit và không block EventLoop.
+        // Admission runs before submit without blocking the EventLoop.
         if (!executors.databaseAdmission.tryAcquire()) {
             ctx.writeAndFlush("BUSY\n").addListener(future -> {
                 if (!future.isSuccess()) {
@@ -380,18 +380,18 @@ final class LookupHandler extends SimpleChannelInboundHandler<String> {
                 } catch (Exception failure) {
                     response = "ERROR\n";
                 } finally {
-                    // Permit bảo vệ số tác vụ database đang chạy/được nhận.
+                    // Permit protects running/admitted database tasks.
                     executors.databaseAdmission.release();
                 }
 
                 try {
                     ch.eventLoop().execute(() -> {
                         if (!ch.isActive()) {
-                            return; // Client đã ngắt; bỏ kết quả.
+                            return; // Client disconnected; discard result.
                         }
 
                         if (!ch.isWritable()) {
-                            // Chính sách minh họa cho client đọc chậm.
+                            // Illustrative policy for slow-reading clients.
                             ch.close();
                             return;
                         }
@@ -405,7 +405,7 @@ final class LookupHandler extends SimpleChannelInboundHandler<String> {
                         });
                     });
                 } catch (RejectedExecutionException eventLoopStopped) {
-                    // EventLoop shutdown; response là String, không có ByteBuf riêng.
+                    // EventLoop shutting down; response is String, no separate ByteBuf.
                 }
             });
         } catch (RejectedExecutionException overloaded) {
@@ -421,29 +421,29 @@ final class LookupHandler extends SimpleChannelInboundHandler<String> {
     }
 
     private static String sanitize(String value) {
-        // Không cho dữ liệu service chèn newline vào protocol dòng.
+        // Prevent service data from injecting newlines into line protocol.
         return value.replace('\r', ' ').replace('\n', ' ');
     }
 }
 ```
 
-**Cách đọc ví dụ:**
+**How to read the example:**
 
-1. Request được parse và kiểm tra kích thước trên EventLoop; chưa có lời gọi database.
-2. `tryAcquire()` quyết định admission không blocking. Hết slot thì trả `BUSY`.
-3. Worker pool có 32 thread và queue 32 phần tử; `AbortPolicy` không chạy task blocking trên EventLoop khi queue đầy.
-4. `String` được chuyển sang worker là immutable, không cần giữ `ByteBuf` inbound sau khi `SimpleChannelInboundHandler` kết thúc.
-5. Worker gọi database, rồi schedule kết quả về `ch.eventLoop()`. Worker không trực tiếp thay đổi `requestInFlight` hoặc Channel state.
-6. Callback kiểm tra Channel còn active và writable trước khi ghi. Write future được quan sát để đóng khi lỗi.
-7. Protocol ví dụ chỉ cho một request outstanding mỗi Channel. Với pipelining hoặc HTTP/2, cần request ID/stream state và quota riêng.
+1. Requests are parsed and size-checked on the EventLoop before any database call.
+2. `tryAcquire()` performs non-blocking admission. If slots are exhausted, it returns `BUSY`.
+3. The worker pool has 32 threads and a 32-item queue; `AbortPolicy` avoids executing blocking tasks on the EventLoop when full.
+4. `String` passed to the worker is immutable, so no inbound `ByteBuf` needs retention after `SimpleChannelInboundHandler` returns.
+5. The worker calls the database, then schedules the result back onto `ch.eventLoop()`. Workers never mutate `requestInFlight` or Channel state directly.
+6. The callback verifies the Channel is still active and writable before writing. The write future is observed to close on failure.
+7. The example protocol allows only one outstanding request per Channel. For pipelining or HTTP/2, maintain request IDs / stream state and separate quotas.
 
-Trong production, cần thêm deadline truyền tới database, giới hạn kích thước response, metrics cho queue wait/query time, rate limit theo tenant, audit, cancellation nếu driver hỗ trợ và graceful shutdown. `sanitize` chỉ minh họa bảo vệ framing; không thay thế escaping/encoding theo protocol thực tế.
+Production systems also need deadlines passed to the database, response size caps, queue-wait/query-time metrics, per-tenant rate limits, auditing, cancellation where drivers support it, and graceful shutdown. `sanitize` only illustrates framing safety; it does not replace real protocol escaping/encoding.
 
-## 8. Backpressure phải truyền về nguồn tạo tải
+## 8. Backpressure Must Propagate to the Load Source
 
-Netty cung cấp tín hiệu `Channel.isWritable()` và `channelWritabilityChanged(...)` dựa trên trạng thái outbound của Channel. Khi vượt high watermark, Channel có thể trở thành unwritable; khi pending giảm xuống dưới low watermark, nó có thể writable trở lại nếu không có cờ khác giữ trạng thái.
+Netty provides `Channel.isWritable()` and `channelWritabilityChanged(...)` based on the Channel's outbound state. Above the high watermark, the Channel can become unwritable; once pending drops below the low watermark, it can become writable again if nothing else holds the flag.
 
-Nhưng đây là backpressure **ở đường outbound của Channel**. Nó không tự giới hạn request đang được gửi sang database hoặc RPC. Cần nối tín hiệu với đúng nguồn:
+However, that is backpressure **on the Channel's outbound path**. It does not automatically limit requests sent to databases or RPCs. Connect signals to the right source:
 
 ```text
 Client input → Netty handler → business queue → database
@@ -460,228 +460,228 @@ Business response → ChannelOutboundBuffer → TCP
                                    └── pause output producer
 ```
 
-### 8.1. Không nhầm hai chiều backpressure
+### 8.1. Do Not Confuse the Two Backpressure Directions
 
-- **Input/business backpressure:** hạn chế request được nhận và gửi tới downstream khi worker/database không còn capacity.
-- **Output backpressure:** hạn chế response/message được đưa vào Channel khi peer đọc chậm.
+- **Input / business backpressure:** limits requests admitted and sent downstream when workers/databases run out of capacity.
+- **Output backpressure:** limits responses/messages written into the Channel when the peer reads slowly.
 
-Một Channel có thể writable nhưng database đã quá tải. Ngược lại, database khỏe nhưng một client cụ thể không đọc response, làm outbound Channel unwritable. Cần metric và quota riêng cho hai chiều.
+A Channel can be writable while the database is overloaded. Conversely, the database may be healthy while one specific client stops reading responses, making its outbound Channel unwritable. Track metrics and quotas separately for both directions.
 
-### 8.2. Dùng channelWritabilityChanged đúng cách
+### 8.2. Using `channelWritabilityChanged` Properly
 
-Handler có thể dừng producer khi Channel unwritable và tiếp tục khi writable trở lại. Không gọi `Thread.sleep()` hoặc vòng lặp đợi trong EventLoop. Nếu ứng dụng có queue response riêng, queue phải giới hạn theo số message và byte; khi đầy, áp dụng drop/coalesce/reject/disconnect tùy semantics.
+Handlers can pause producers when a Channel turns unwritable and resume when writable again. Never call `Thread.sleep()` or spin-wait inside an EventLoop. If the application maintains a separate response queue, bound it by message count and bytes; when full, apply drop/coalesce/reject/disconnect per semantics.
 
-### 8.3. AUTO_READ và giới hạn upstream
+### 8.3. `AUTO_READ` and Upstream Limits
 
-`channel.config().setAutoRead(false)` có thể tạm ngừng yêu cầu đọc tự động từ socket. Đây là một công cụ, không phải backpressure tức thời tới ứng dụng client:
+`channel.config().setAutoRead(false)` pauses automatic socket read requests. It is a tool, not instantaneous backpressure to the remote client application:
 
-- Dữ liệu đã đọc hoặc đã decode vẫn có thể đang nằm trong pipeline.
-- TCP cần thời gian để receive window phản ánh việc server không đọc.
-- Tầng TLS/protocol có thể cần đọc control messages để tiến triển.
-- WebSocket Ping/Pong/Close và HTTP/2 control/flow-control không nên bị bỏ qua tùy tiện.
+- Already-read or already-decoded data may still reside in the pipeline.
+- TCP takes time for the receive window to reflect that the server stopped reading.
+- TLS/protocol layers may still need to read control messages to make progress.
+- WebSocket Ping/Pong/Close and HTTP/2 control/flow-control frames must not be neglected arbitrarily.
 
-Với TCP request/response đơn giản, có thể pause read khi đã nhận đủ số request in-flight. Với HTTP/2, thường cần điều khiển theo stream/connection flow control. Với UDP, không có cơ chế TCP receive-window để buộc sender giảm tốc; phải dùng rate limit, drop và protocol-level feedback nếu cần.
+For simple TCP request/response protocols, you can pause reads once enough in-flight requests arrive. For HTTP/2, manage stream/connection flow control. For UDP, there is no TCP receive window to slow senders; use rate limits, drops, and protocol-level feedback if needed.
 
-## 9. Tối ưu batch mà không tạo burst cho downstream
+## 9. Optimizing Batching Without Creating Downstream Bursts
 
-Batching có thể giảm overhead round trip và transaction, nhưng batch lớn thường tạo burst và giữ lock lâu hơn.
+Batching cuts round-trip and transaction overhead, yet large batches create bursts and hold locks longer.
 
-Ví dụ một service nhận 1.000 event/giây:
+Suppose a service receives 1,000 events/second:
 
-- Batch 10: nhiều transaction nhỏ, overhead cao hơn nhưng thời gian chờ và lock scope có thể thấp.
-- Batch 1.000: ít transaction hơn, nhưng một transaction lớn có thể tăng lock contention, log/redo pressure, memory và tail latency.
-- Nhiều batch lớn chạy song song: có thể làm database nhận burst lớn hơn capacity.
+- Batch 10: more small transactions, higher overhead, but shorter waits and smaller lock scopes.
+- Batch 1,000: fewer transactions, yet one giant transaction can raise lock contention, redo/log pressure, memory, and tail latency.
+- Multiple large batches running concurrently: can hit the database with bursts exceeding its capacity.
 
-### 9.1. Giới hạn batch theo ba chiều
+### 9.1. Bound Batches in Three Dimensions
 
-Một batcher nên có:
+A batcher should enforce:
 
-1. **Max count:** số phần tử tối đa.
-2. **Max bytes:** tổng payload tối đa.
-3. **Max delay:** thời gian chờ tối đa trước khi flush/submit batch.
+1. **Max count:** maximum items.
+2. **Max bytes:** maximum total payload.
+3. **Max delay:** maximum wait time before flushing/submitting a batch.
 
-Ngoài ra, giới hạn **số batch đang chạy song song**. Nếu một batch đang chạy lâu, không tiếp tục mở thêm batch vô hạn chỉ vì timer mới hết hạn.
+Also limit **concurrent in-flight batches**. If one batch runs slow, do not keep launching unbounded new batches whenever timers expire.
 
-### 9.2. Batch phải có deadline và chính sách lỗi
+### 9.2. Batches Need Deadlines and Error Policies
 
-Nếu một phần tử trong batch lỗi, cần xác định:
+If one item in a batch fails, specify:
 
-- Toàn batch rollback hay xử lý từng phần?
-- Có thể retry riêng phần tử lỗi không?
-- Thao tác có idempotent không?
-- Kết quả một phần có thể được báo lại không?
-- Batch đã quá deadline thì còn đáng thực hiện không?
+- Does the whole batch roll back, or process partially?
+- Can failed items be retried individually?
+- Is the operation idempotent?
+- Can partial results be reported?
+- If the batch missed its deadline, is it still worth executing?
 
-Không retry cả batch nếu đã commit một phần mà không có idempotency hoặc transaction boundary rõ ràng. Không gom thao tác có semantics khác nhau chỉ vì chúng cùng loại message.
+Never retry an entire batch after partial commits without idempotency or clear transaction boundaries. Never batch operations with differing semantics solely because they share a message type.
 
-## 10. Retry có thể khuếch đại sự cố
+## 10. Retries Can Amplify Outages
 
-Retry hữu ích khi lỗi thực sự tạm thời và request còn thời gian hoàn thành. Nhưng retry nhanh từ nhiều client có thể tạo **retry storm**.
+Retries help when errors are genuinely transient and the request still has time left. However, fast retries across many clients create a **retry storm**.
 
-Giả sử một downstream capacity 1.000 request/giây đang nhận 1.200 request/giây. Nếu 20% request timeout và client lập tức retry, offered load có thể tăng thêm 240 request/giây, làm downstream càng quá tải. Nhiều retry chồng lặp có thể tạo thêm nhiều request thực tế hơn số thao tác người dùng yêu cầu.
+Suppose a downstream with 1,000 requests/second capacity receives 1,200 requests/second. If 20% time out and clients immediately retry, offered load climbs by another 240 requests/second, overloading downstream further. Cascading retries can generate far more traffic than original user actions.
 
-### 10.1. Exponential backoff và jitter
+### 10.1. Exponential Backoff and Jitter
 
-Một policy tham khảo:
+A reference policy:
 
 ```text
 delay(attempt) = min(maxDelay, baseDelay × 2^attempt)
 actualDelay    = random(0, delay(attempt))  // full jitter
 ```
 
-Jitter giúp các client không đồng loạt retry đúng một thời điểm. Cần có số lần retry tối đa, tổng retry budget và deadline. Không retry lỗi validation, permission denied hoặc các lỗi nghiệp vụ không thể tự phục hồi.
+Jitter prevents clients from retrying synchronously in lockstep. Enforce max retry counts, total retry budgets, and deadlines. Never retry validation failures, permission denied, or non-recoverable business errors.
 
-### 10.2. Retry chỉ khi ngữ nghĩa cho phép
+### 10.2. Retry Only When Semantics Allow
 
-| Tình huống | Quyết định cần cân nhắc |
+| Situation | Decision to Consider |
 |---|---|
-| Connect thất bại trước khi gửi request | Có thể retry theo deadline/backoff |
-| Read timeout sau khi gửi lệnh ghi | Kết quả có thể đã commit; cần idempotency/status lookup |
-| HTTP 429 / rate limit | Tôn trọng retry-after nếu có, áp dụng jitter và budget |
-| HTTP 5xx tạm thời | Retry có điều kiện, giới hạn số lần và deadline |
-| Authentication/authorization failure | Không retry tự động như lỗi mạng |
-| Validation/business conflict | Thường trả lỗi; không retry mù quáng |
-| Database connection reset khi commit | Kết quả có thể không rõ; cần transaction/idempotency strategy |
+| Connect failed before sending request | Safe to retry within deadline/backoff |
+| Read timeout after sending a write command | Outcome may already be committed; require idempotency/status lookup |
+| HTTP 429 / rate limit | Honor `Retry-After` if present, apply jitter and budget |
+| Transient HTTP 5xx | Conditional retry, bounded attempts and deadline |
+| Authentication/authorization failure | Do not retry automatically like network errors |
+| Validation / business conflict | Usually return error; do not retry blindly |
+| Database connection reset during commit | Outcome uncertain; require transaction/idempotency strategy |
 
-**Timeout không chứng minh thao tác chưa xảy ra.** Với thanh toán, đặt vé hoặc cập nhật cấu hình, dùng idempotency key và khả năng tra cứu trạng thái thay vì retry mù.
+**A timeout does not prove the operation never happened.** For payments, bookings, or configuration updates, use idempotency keys and state lookups instead of blind retries.
 
-## 11. Cache có thể làm tăng tải khi miss hoặc hết hạn đồng loạt
+## 11. Caches Can Spike Load on Mass Misses or Expiration
 
-Cache giảm tải cho database khi hit, nhưng cũng có thể tạo stampede:
+Caches offload databases on hits, yet can trigger stampedes:
 
-1. Một key phổ biến hết TTL.
-2. Hàng nghìn request cùng miss.
-3. Tất cả đồng thời gọi database để lấy cùng một dữ liệu.
-4. Database bị burst dù tỷ lệ cache hit bình thường rất cao.
+1. A hot key's TTL expires.
+2. Thousands of requests miss simultaneously.
+3. All call the database at once for the same record.
+4. The database suffers a burst despite normally high cache hit rates.
 
-Biện pháp:
+Mitigations:
 
-- **Single-flight per key:** chỉ một tác vụ làm mới key; request khác dùng kết quả đang chờ hoặc stale value theo policy.
-- **TTL jitter:** phân tán thời điểm hết hạn, tránh nhiều key cùng expire.
-- **Stale-while-revalidate:** nếu dữ liệu cho phép, trả dữ liệu cũ trong một khoảng ngắn trong lúc refresh.
-- **Bounded refresh concurrency:** giới hạn số key được làm mới cùng lúc.
-- **Negative caching có thời hạn:** tránh lặp truy vấn cho key không tồn tại, nếu semantics cho phép.
-- **Cache size/eviction:** giới hạn bộ nhớ và tránh giữ dữ liệu nhạy cảm quá thời hạn.
+- **Single-flight per key:** only one refresh runs per key; concurrent callers share the in-flight result or stale value per policy.
+- **TTL jitter:** spread expiration times so keys do not expire together.
+- **Stale-while-revalidate:** where data allows, serve slightly stale values briefly during background refresh.
+- **Bounded refresh concurrency:** cap simultaneous key refreshes.
+- **Bounded negative caching:** avoid repeated queries for missing keys if semantics permit.
+- **Cache size/eviction:** bound memory and avoid retaining sensitive data past policy lifetimes.
 
-Không cache quyết định quyền truy cập quá lâu nếu quyền có thể bị thu hồi. Cache phải có key theo tenant/principal/resource đúng cách để tránh rò dữ liệu giữa người dùng.
+Never cache authorization decisions too long if access can be revoked. Partition cache keys by tenant/principal/resource to prevent cross-user data leaks.
 
-## 12. Connection pool lớn hơn không đồng nghĩa downstream nhanh hơn
+## 12. Larger Connection Pools Do Not Make Downstream Faster
 
-Tăng connection pool có thể giảm thời gian chờ lấy connection khi pool đang quá nhỏ, nhưng cũng có thể tăng số query đồng thời tới database. Nếu database đã bão hòa CPU, disk hoặc lock, thêm connection làm contention lớn hơn.
+Enlarging a connection pool reduces wait time when the pool was undersized, but also increases concurrent queries reaching the database. If the database is already CPU-, disk-, or lock-saturated, extra connections increase contention.
 
-Khi điều chỉnh pool, đo:
+When tuning pools, measure:
 
-- Pool active/idle/pending.
-- Thời gian chờ lấy connection.
-- Query latency và lock wait.
-- Database CPU, I/O, replication lag.
-- Số request đang chạy và timeout.
-- Số connection thực tế ở tất cả instance, không chỉ một process.
+- Pool active/idle/pending counts.
+- Connection acquisition wait time.
+- Query latency and lock waits.
+- Database CPU, I/O, and replication lag.
+- Active requests and timeouts.
+- Total connections across all instances, not just one process.
 
-Nếu có 10 instance, mỗi instance pool 50 connection, database có thể nhận tối đa 500 connection từ dịch vụ này. Cần tính **tổng theo toàn cluster** và cộng các client/worker khác.
+With 10 instances each holding a pool of 50 connections, the database can receive up to 500 connections from this service alone. Calculate **cluster-wide totals** plus all other clients and workers.
 
-Không giữ connection trong khi chờ tác vụ không liên quan như gọi API ngoài hoặc ghi file. Giữ connection lâu làm giảm capacity pool và tăng queue wait của request khác.
+Never hold a database connection while waiting on unrelated tasks like external API calls or file writes. Holding connections idle reduces pool capacity and raises queue wait for others.
 
-## 13. Bulkhead, circuit breaker và load shedding
+## 13. Bulkheads, Circuit Breakers, and Load Shedding
 
-Ba kỹ thuật này bổ sung nhau nhưng giải quyết vấn đề khác nhau:
+These techniques complement one another while solving distinct problems:
 
-| Kỹ thuật | Mục tiêu | Hành vi |
+| Technique | Goal | Behavior |
 |---|---|---|
-| **Bulkhead** | Cô lập tài nguyên | Giới hạn concurrency/queue theo downstream hoặc loại tác vụ |
-| **Circuit breaker** | Ngừng gọi dependency đang lỗi kéo dài | Chuyển open, từ chối nhanh; sau thời gian thử half-open |
-| **Load shedding** | Bảo vệ hệ thống khi tải vượt khả năng | Từ chối công việc ít ưu tiên hoặc không còn deadline |
-| **Rate limit** | Giới hạn tốc độ request | Token bucket/sliding window theo client/tenant/route |
-| **Admission control** | Chỉ nhận công việc còn ngân sách | Kiểm tra quota trước khi xếp hàng hoặc gọi downstream |
+| **Bulkhead** | Isolate resources | Bounds concurrency/queues per downstream or task type |
+| **Circuit breaker** | Stop calling persistently failing dependencies | Trips open, fails fast; probes half-open after cooldown |
+| **Load shedding** | Protect system when load exceeds capacity | Rejects low-priority or expired-deadline work |
+| **Rate limit** | Cap request rate | Token bucket / sliding window per client/tenant/route |
+| **Admission control** | Accept only work within budget | Checks quota before queuing or calling downstream |
 
-Circuit breaker không thay thế timeout hay bulkhead. Nếu không có giới hạn concurrency, trước khi breaker mở vẫn có thể có rất nhiều request đang chờ. Nếu breaker mở, response lỗi nhanh cũng cần rate/queue policy để không tạo thêm tải cho các tầng khác.
+A circuit breaker does not replace timeouts or bulkheads. Without concurrency limits, massive queues can still build up before the breaker trips. Once open, fast-fail error responses still need rate/queue discipline so they do not overwhelm other tiers.
 
-### 13.1. Load shedding theo mức ưu tiên
+### 13.1. Priority-Based Load Shedding
 
-Ví dụ API dashboard có các loại công việc:
+Example dashboard API task tiers:
 
-- P0: xác nhận giao dịch đã commit.
-- P1: cập nhật trạng thái thiết bị quan trọng.
-- P2: truy vấn báo cáo tương tác.
-- P3: thống kê nền có thể chạy lại.
+- P0: confirming committed transactions.
+- P1: critical device state updates.
+- P2: interactive report queries.
+- P3: retryable background analytics.
 
-Khi tải cao, có thể từ chối P3 trước, giảm tần suất P2, giữ capacity cho P0/P1. Việc phân loại phải rõ ràng, tránh để mọi request tự khai priority cao. Không drop công việc đã commit hoặc message cần bảo đảm giao hàng mà không có durable state/ACK.
+Under heavy load, shed P3 first, throttle P2, and preserve capacity for P0/P1. Keep classification strict so requests cannot all claim top priority. Never drop committed work or guaranteed-delivery messages without durable state/ACKs.
 
-### 13.2. Fairness giữa tenant
+### 13.2. Cross-Tenant Fairness
 
-Một tenant gửi burst lớn không nên chiếm hết slot của tenant khác. Có thể kết hợp global quota với quota per-tenant, weighted fair queue hoặc rate limit theo danh tính đã xác thực. Cẩn trọng với label/metric cardinality khi tenant rất nhiều; không tạo time series vô hạn.
+One tenant sending a huge burst must not starve other tenants' slots. Combine global quotas with per-tenant quotas, weighted fair queues, or rate limits keyed by authenticated identity. Watch metric/label cardinality when tenant counts are huge; never create unbounded time series.
 
-## 14. Điều chỉnh parallelism theo loại công việc
+## 14. Aligning Parallelism with Workload Type
 
-### 14.1. I/O-bound và CPU-bound khác nhau
+### 14.1. I/O-Bound vs. CPU-Bound Differ
 
-- **I/O-bound:** phần lớn thời gian chờ database/RPC; concurrency bị giới hạn bởi downstream và connection pool.
-- **CPU-bound:** phần lớn thời gian dùng CPU để encode, compress, encrypt hoặc tính toán; tăng thread có thể gây context switching và tranh chấp CPU.
-- **Mixed:** cần tách phần CPU khỏi phần chờ I/O hoặc đặt pool/quota khác nhau.
+- **I/O-bound:** mostly waiting on DB/RPC; concurrency is bounded by downstream capacity and connection pools.
+- **CPU-bound:** mostly burning CPU on encoding, compression, encryption, or math; excess threads trigger context switching and CPU contention.
+- **Mixed:** separate CPU stages from I/O waits or assign distinct pools/quotas.
 
-Virtual thread giúp triển khai nhiều tác vụ chờ blocking với ít platform thread hơn, nhưng không tạo thêm capacity cho database. Netty EventLoop vẫn phải xử lý I/O; không đưa CPU-bound/blocking job dài vào callback của nó.
+Virtual threads make blocking waits cheaper in platform threads, yet add zero extra capacity to the database. Netty's EventLoop still drives I/O; never place long CPU-bound or blocking jobs inside its callbacks.
 
-### 14.2. Không để một pool dùng chung cho mọi việc
+### 14.2. Never Share One Pool for Everything
 
-Nếu report export chiếm toàn bộ worker, các truy vấn nhỏ cũng phải chờ. Có thể tách pool theo downstream hoặc loại công việc, nhưng không tạo pool vô hạn. Mỗi pool cần capacity, queue, timeout, rejection và metrics riêng.
+If report exports occupy every worker, short lookups wait behind them. Split pools by downstream or task class while keeping every pool bounded. Each pool needs its own capacity, queue, timeout, rejection policy, and metrics.
 
-## 15. Đo hiệu quả end-to-end thay vì chỉ đo throughput gateway
+## 15. Measure End-to-End Impact Instead of Gateway Throughput Alone
 
-Một thử nghiệm tối ưu nên thu thập các số liệu sau:
+An optimization experiment should collect:
 
-| Nhóm | Metric |
+| Group | Metrics |
 |---|---|
 | Ingress | request rate, accepted/rejected, frame decode latency |
-| Admission | in-flight, permit usage, rejection rate |
+| Admission | in-flight, permit utilization, rejection rate |
 | Worker | active threads, queue depth/bytes, queue wait, task duration |
-| Downstream | connection pool pending, query/RPC latency, error/timeout, CPU |
-| Egress | Channel writable ratio, outbound pending, write failure, response queue |
-| User impact | p50/p95/p99 end-to-end latency, timeout, success rate |
+| Downstream | connection pool pending, query/RPC latency, errors/timeouts, CPU |
+| Egress | Channel writable ratio, outbound pending, write failures, response queues |
+| User impact | p50/p95/p99 end-to-end latency, timeouts, success rate |
 | Stability | heap/direct memory, GC, EventLoop lag, retry rate, recovery time |
 
-Không kết luận tối ưu thành công chỉ vì throughput gateway tăng. So sánh trong cùng điều kiện tải và kiểm tra downstream saturation, p99, error rate và thời gian phục hồi.
+Never declare an optimization successful solely because gateway throughput rose. Compare under identical load and check downstream saturation, p99, error rate, and recovery time.
 
-### 15.1. Thử tải mở và tải đóng
+### 15.1. Open-Loop vs. Closed-Loop Load Tests
 
-- **Closed-loop load test:** client gửi request mới sau khi request trước hoàn tất; khi server chậm, tốc độ tạo request tự giảm. Có thể che giấu queue growth.
-- **Open-loop load test:** client phát request theo tốc độ mục tiêu độc lập với latency phản hồi; hữu ích để thấy điều gì xảy ra khi offered load vượt capacity.
+- **Closed-loop load test:** clients send the next request only after the prior finishes; when the server slows, emission rate drops automatically, masking queue growth.
+- **Open-loop load test:** clients emit at a target rate independent of response latency, exposing queue buildup when offered load exceeds capacity.
 
-Nên dùng cả hai. Open-loop giúp phát hiện overload và queue tăng; closed-loop giúp đo trải nghiệm client dưới mô hình chờ response. Đảm bảo load generator không trở thành bottleneck.
+Use both. Open-loop catches overload and queue growth; closed-loop measures client experience under wait-for-response behavior. Ensure the load generator never becomes the bottleneck.
 
-### 15.2. Thử nghiệm capacity có kiểm soát
+### 15.2. Controlled Capacity Testing
 
-1. Xác định baseline với downstream khỏe.
-2. Tăng offered load theo từng bước, giữ đủ lâu để queue/latency phản ánh trạng thái ổn định.
-3. Ghi throughput thành công, reject, queue wait, downstream saturation và p99.
-4. Làm chậm hoặc giới hạn downstream để mô phỏng bottleneck.
-5. Xác minh admission control giữ backlog trong giới hạn.
-6. Dừng tải, quan sát hệ thống drain queue và phục hồi.
-7. Chạy lại với retry/cache/batch policy mới và so sánh cùng workload.
+1. Establish a baseline with healthy downstream.
+2. Step up offered load, holding each step long enough for queues/latencies to stabilize.
+3. Record goodput, rejections, queue wait, downstream saturation, and p99.
+4. Slow or throttle downstream to simulate a bottleneck.
+5. Verify admission control keeps backlogs bounded.
+6. Stop load and observe queue drain and recovery.
+7. Re-run with new retry/cache/batch policies on the exact same workload.
 
-Không tạo tải phá hoại lên database production. Dùng môi trường thử nghiệm có quota và dừng khi chạm giới hạn đã thống nhất.
+Never run destructive load tests against a production database. Use isolated test environments with quotas and abort at agreed limits.
 
-## 16. Các dấu hiệu cho thấy đang tối ưu cục bộ
+## 16. Signs of Local Optimization
 
-| Dấu hiệu | Cách diễn giải cần kiểm tra |
+| Symptom | Interpretation to Check |
 |---|---|
-| Gateway throughput tăng nhưng downstream latency tăng nhanh | Có thể đang đẩy quá nhiều concurrency xuống dependency |
-| Thread/virtual thread tăng nhưng throughput không tăng | Nút nghẽn ở DB, lock, CPU hoặc network |
-| Queue depth tăng đều dù worker hoạt động tối đa | Offered load vượt service capacity |
-| Retry rate tăng cùng lúc với 5xx/timeout | Retry storm có thể khuếch đại overload |
-| Pool active luôn max và pending tăng | Pool/downstream là bottleneck; tăng pool cần đánh giá DB |
-| Cache hit cao nhưng DB vẫn có burst | Stampede, key skew hoặc miss refresh đồng thời |
-| Batch lớn giảm CPU nhưng p99 tăng | Queue/batch wait hoặc transaction duration tăng |
-| Outbound Channel writable nhưng request DB bị reject | Hai hướng backpressure khác nhau |
-| Client nhanh cũng chậm khi một tenant burst | Thiếu fairness/bulkhead |
-| Sau khi giảm tải, hệ thống phục hồi rất chậm | Backlog lớn, retry đang tiếp diễn hoặc resource leak |
+| Gateway throughput climbs while downstream latency spikes | Pushing excessive concurrency onto dependencies |
+| Threads/virtual threads increase while throughput stays flat | Bottleneck in DB, locks, CPU, or network |
+| Queue depth climbs steadily with workers maxed out | Offered load exceeds service capacity |
+| Retry rate climbs alongside 5xx/timeouts | Retry storm amplifying overload |
+| Pool active stays maxed and pending climbs | Pool/downstream is the bottleneck; enlarging pool requires DB evaluation |
+| High cache hit rate yet DB sees bursts | Stampede, key skew, or synchronized expiration refreshes |
+| Larger batches cut CPU yet raise p99 | Queue/batch wait or transaction duration increased |
+| Outbound Channel writable while DB requests are rejected | Two separate backpressure directions |
+| Fast clients slow down when one tenant bursts | Missing fairness/bulkheads |
+| System recovers very slowly after load drops | Deep backlogs, lingering retries, or resource leaks |
 
-## 17. Kiểm thử với Netty và EmbeddedChannel
+## 17. Testing with Netty and EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm tra handler admission và outbound response mà không cần socket thật. Nó không mô phỏng database capacity hoặc TCP congestion; các tình huống đó cần fake service có điều khiển và integration/load test.
+`EmbeddedChannel` tests admission handlers and outbound responses without real sockets. It does not model database capacity or TCP congestion; those require controlled fake services and integration/load tests.
 
-### 17.1. Kiểm thử từ chối khi hết permit
+### 17.1. Testing Rejection When Permits Are Exhausted
 
-Có thể dùng một `Semaphore` có 0 permit trong test và gửi request hợp lệ:
+Use a zero-permit `Semaphore` in a test and send a valid request:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -718,50 +718,50 @@ void rejectsWhenDownstreamCapacityIsExhausted() {
 }
 ```
 
-`AdmissionProbeHandler` ở đây là handler test nhỏ được xây dựng để cô lập hành vi admission; không phải `LookupHandler` đầy đủ ở mục 7. Khi test handler thật, inject executor/service có thể điều khiển để xác minh không gọi downstream nếu `tryAcquire()` thất bại.
+`AdmissionProbeHandler` here is a small test handler built to isolate admission behavior, not the full `LookupHandler` from Section 7. When testing the real handler, inject controllable executors/services to verify downstream is never called when `tryAcquire()` fails.
 
-### 17.2. Ma trận test cần có
+### 17.2. Required Test Matrix
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What Must Be Proven |
 |---|---|
-| Downstream còn quota | Request được nhận, gọi service đúng một lần |
-| Hết permit | Reject nhanh, không submit task |
-| Worker queue đầy | Rejection được xử lý, permit trả đúng |
-| Service chậm | In-flight không vượt quota |
-| Channel đóng trước completion | Không ghi response vào Channel đóng |
-| Client gửi pipelining vượt policy | Được reject/đóng theo protocol |
-| Response lớn | Bị giới hạn trước khi làm outbound queue tăng |
-| Channel unwritable | Producer bị pause hoặc output queue bounded |
-| Downstream timeout | Không retry vô hạn, deadline được giữ |
-| Retry nhiều client | Backoff/jitter và retry budget giới hạn tải |
-| Cache miss đồng loạt | Single-flight/refresh quota ngăn stampede |
-| Tenant burst | Tenant khác vẫn có capacity theo fairness policy |
-| Hệ thống phục hồi | Queue drain trong thời hạn, không gửi trùng |
+| Downstream has quota | Request admitted, service called once |
+| Permits exhausted | Fast rejection, task not submitted |
+| Worker queue full | Rejection handled, permit released properly |
+| Slow service | In-flight never exceeds quota |
+| Channel closes before completion | Nothing written to closed Channel |
+| Client pipelines past policy | Rejected/closed per protocol |
+| Large response | Bounded before bloating outbound queue |
+| Channel unwritable | Producer paused or output queue bounded |
+| Downstream timeout | No infinite retries, deadlines honored |
+| Multi-client retries | Backoff/jitter and retry budgets cap load |
+| Simultaneous cache misses | Single-flight/refresh quota stops stampedes |
+| Tenant burst | Other tenants retain capacity per fairness policy |
+| System recovery | Queues drain on time without duplicate sends |
 
-### 17.3. Integration/load test cho downstream chậm
+### 17.3. Integration/Load Testing Slow Downstream
 
-Dùng một downstream giả lập có giới hạn concurrency và độ trễ điều khiển được. Tăng request rate qua Netty server, rồi làm downstream chậm hơn. Kiểm tra:
+Use a simulated downstream with configurable concurrency caps and latency. Ramp request rate through the Netty server, then slow downstream down. Verify:
 
-- Số request admitted không vượt quota.
-- Queue depth/bytes không tăng vô hạn.
-- Reject rate tăng rõ khi capacity đã cạn.
-- EventLoop lag vẫn nằm trong ngân sách vì không có blocking wait.
-- Client nhanh/tenant khác không bị ảnh hưởng quá mức.
-- Khi downstream phục hồi, backlog giảm và retry không tạo đợt tải mới.
+- Admitted requests never exceed the quota.
+- Queue depth/bytes do not grow unbounded.
+- Rejection rate climbs cleanly once capacity is exhausted.
+- EventLoop lag remains within budget due to zero blocking waits.
+- Fast clients / other tenants are not unduly degraded.
+- When downstream recovers, backlogs drain and retries do not trigger a secondary surge.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Tối ưu một tầng có thể làm quá tải tầng sau.** Đánh giá hiệu quả theo throughput, latency, error rate và tài nguyên end-to-end.
-- Dùng **Little's Law** để hiểu quan hệ giữa throughput, latency và số request đang ở trong hệ thống; queue không làm tăng capacity.
-- Giới hạn concurrency và queue **trước khi submit** công việc tới database/RPC; không block Netty EventLoop để chờ permit.
-- Tách bulkhead theo downstream, tenant hoặc loại công việc; dùng admission control và load shedding có ưu tiên.
-- Batch phải giới hạn count, byte, delay và số batch chạy song song; batch lớn có thể tăng lock time và tail latency.
-- Retry cần exponential backoff, jitter, retry budget, deadline và idempotency phù hợp; timeout không chứng minh thao tác chưa commit.
-- Cache cần chống stampede; connection pool phải được tính trên tổng số instance và capacity database.
-- `Channel.isWritable()` bảo vệ đường outbound của Channel, không tự giới hạn request đi tới database.
-- Kiểm thử với downstream chậm, lỗi và phục hồi; đo cả queue wait, p99, rejection, retry, EventLoop lag và thời gian drain.
+- **Optimizing one layer can overload the next.** Judge effectiveness by end-to-end throughput, latency, error rates, and resource consumption.
+- Use **Little's Law** to relate throughput, latency, and in-flight work; queues never increase capacity.
+- Bound concurrency and queues **before submitting** work to databases/RPCs; never block a Netty EventLoop waiting for a permit.
+- Isolate bulkheads by downstream, tenant, or task type; apply admission control and priority-based load shedding.
+- Batches must bound count, bytes, delay, and concurrent in-flight batches; oversized batches inflate lock times and tail latency.
+- Retries require exponential backoff, jitter, retry budgets, deadlines, and proper idempotency; timeouts never prove an operation did not commit.
+- Caches must prevent stampedes; connection pools must be sized across all cluster instances and real database capacity.
+- `Channel.isWritable()` protects a Channel's outbound path and does not automatically throttle requests heading to the database.
+- Test slow, failing, and recovering downstreams; measure queue wait, p99, rejections, retries, EventLoop lag, and drain times.
 
-### Tài liệu tham khảo
+### References
 
 - [Little's Law — John D. C. Little, A Proof for the Queuing Formula L = λW](https://doi.org/10.1287/opre.9.3.383)
 - [Google SRE Book — Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/)

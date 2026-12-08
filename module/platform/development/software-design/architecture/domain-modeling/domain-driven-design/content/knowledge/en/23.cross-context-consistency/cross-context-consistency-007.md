@@ -1,107 +1,107 @@
-# Trạng thái trung gian và cách phản ánh cho người dùng
+# Intermediate States and How to Reflect Them to Users
 
-Trong Domain-Driven Design (DDD), một quy trình nghiệp vụ có thể đi qua nhiều Bounded Context trước khi hoàn tất. Ví dụ, xác nhận đơn hàng có thể cần kiểm tra khách hàng, giữ hàng trong Inventory, cấp phép thanh toán trong Payment rồi mới xác nhận đơn trong Order Management. Khi các bước được phối hợp bất đồng bộ, người dùng có thể nhận phản hồi rằng yêu cầu đã được tiếp nhận trong khi kết quả cuối cùng vẫn đang chờ.
+In Domain-Driven Design (DDD), a business workflow may traverse multiple Bounded Contexts before completion. For instance, confirming an order may require checking customer eligibility, reserving stock in Inventory, authorizing payment in Payment, and finally confirming the order in Order Management. When steps are coordinated asynchronously, the user may receive a response stating the request was received while the final outcome is still pending.
 
-Hệ thống cần mô hình hóa trạng thái trung gian một cách rõ ràng và công bố trạng thái đó bằng ngôn ngữ người dùng hiểu được. **Đã tiếp nhận**, **đang xử lý**, **đang chờ thanh toán**, **đã hoàn tất** và **không thể hoàn tất** là những kết quả khác nhau. Không nên hiển thị thành công chỉ vì một command đã được nhận, một message đã được gửi hoặc một bước trong quy trình đã hoàn thành.
+The system must model intermediate states explicitly and communicate them in language users understand. **Received**, **in progress**, **awaiting payment**, **completed**, and **unable to complete** are distinct outcomes. Do not display success merely because a command was accepted, a message was sent, or a single step in the workflow finished.
 
-## 1. Vì sao cần trạng thái trung gian?
+## 1. Why Are Intermediate States Necessary?
 
-Trong một thao tác đồng bộ đơn giản, server có thể xử lý xong trước khi trả response. Nhưng một quy trình liên ngữ cảnh có thể kéo dài từ vài giây đến vài giờ hoặc vài ngày vì:
+In a simple synchronous operation, the server can finish processing before returning a response. However, a cross-context workflow may take anywhere from a few seconds to hours or days because:
 
-- Một context cần xử lý bất đồng bộ qua message broker.
-- Hệ thống bên ngoài cần thời gian xác nhận thanh toán hoặc vận chuyển.
-- Quy trình cần chờ nhân viên phê duyệt hoặc bổ sung thông tin.
-- Một bước phải retry sau lỗi tạm thời.
-- Các context cập nhật projection theo eventual consistency.
-- Quy trình có thể tạm dừng, bị từ chối, bị hủy hoặc cần can thiệp.
+- A context must process asynchronously via a message broker.
+- An external system needs time to confirm payment or shipping.
+- The workflow must wait for staff approval or additional information.
+- A step must retry after a transient failure.
+- Contexts update projections under eventual consistency.
+- The workflow may pause, be rejected, be cancelled, or require intervention.
 
-Ví dụ, khi người dùng đặt hàng, hệ thống có thể nhận lệnh và tạo một yêu cầu xử lý. Việc đó chưa chứng minh hàng đã được giữ hoặc thanh toán đã được cấp phép. Nếu giao diện hiển thị ngay "Đặt hàng thành công", người dùng có thể tưởng đơn đã được xác nhận và thực hiện hành động tiếp theo dựa trên thông tin sai.
+For example, when a user places an order, the system may accept the command and create a processing request. That alone does not prove stock was reserved or payment was authorized. If the interface immediately displays "Order placed successfully," the user may assume the order is confirmed and take subsequent actions based on incorrect information.
 
-Trạng thái trung gian giúp hệ thống nói chính xác điều đã biết tại thời điểm hiện tại, đồng thời cho người dùng biết họ nên chờ, kiểm tra lại hay thực hiện hành động khác.
+Intermediate states enable the system to state accurately what is known at the present moment while telling users whether they should wait, check back, or take another action.
 
-## 2. Phân biệt tiếp nhận yêu cầu và hoàn tất nghiệp vụ
+## 2. Distinguishing Request Acceptance from Business Completion
 
-Command được tiếp nhận chỉ có nghĩa hệ thống đã nhận yêu cầu ở một ranh giới nào đó. Nó không đồng nghĩa tất cả điều kiện nghiệp vụ đã được thỏa mãn.
+An accepted command only means the system received the request at a given boundary. It does not mean all business conditions have been satisfied.
 
-| Kết quả | Ý nghĩa | Ví dụ thông báo |
+| Outcome | Meaning | Example Message |
 | --- | --- | --- |
-| Received / Accepted | Hệ thống đã ghi nhận yêu cầu và sẽ xử lý | "Yêu cầu đặt hàng đã được tiếp nhận" |
-| In progress | Quy trình đang thực hiện một hoặc nhiều bước | "Đang kiểm tra tồn kho và thanh toán" |
-| Waiting | Quy trình đang chờ một điều kiện hoặc bên khác | "Đang chờ xác nhận thanh toán" |
-| Completed | Kết quả nghiệp vụ cuối cùng đã đạt | "Đơn hàng đã được xác nhận" |
-| Rejected | Yêu cầu bị từ chối theo quy tắc nghiệp vụ | "Không thể xác nhận đơn vì báo giá đã hết hạn" |
-| Failed | Quy trình không thể tiếp tục sau lỗi | "Không thể hoàn tất yêu cầu lúc này" |
-| Cancelled | Quy trình đã được hủy theo quy tắc cho phép | "Yêu cầu đã được hủy" |
+| Received / Accepted | The system recorded the request and will process it | "Your order request has been received" |
+| In progress | The workflow is executing one or more steps | "Checking inventory and payment" |
+| Waiting | The workflow is awaiting a condition or another party | "Awaiting payment confirmation" |
+| Completed | The final business outcome has been achieved | "Your order has been confirmed" |
+| Rejected | The request was rejected under business rules | "Cannot confirm order because the quote has expired" |
+| Failed | The workflow cannot continue after an error | "Unable to complete your request at this time" |
+| Cancelled | The workflow was cancelled under permitted rules | "The request has been cancelled" |
 
-Một HTTP `202 Accepted` thường phù hợp khi server đã tiếp nhận yêu cầu xử lý bất đồng bộ nhưng chưa có kết quả cuối. API nên trả định danh của operation để client tra cứu trạng thái. Nếu server đã hoàn tất nghiệp vụ ngay trong request, có thể trả response hoàn tất tương ứng thay vì dùng trạng thái chờ.
+An HTTP `202 Accepted` is often appropriate when the server has accepted an asynchronous processing request without a final outcome yet. The API should return an operation identifier for the client to poll or look up status. If the server already completed the business work within the request, it can return the corresponding completion response instead of a pending state.
 
-## 3. Mô hình hóa trạng thái của quy trình
+## 3. Modeling Workflow States
 
-Không nên dùng một cờ boolean như `done` để mô tả một quy trình có nhiều bước và nhiều kết quả. Một mô hình trạng thái cần thể hiện được tiến trình và các kết quả có thể xảy ra.
+Do not use a single boolean flag like `done` to describe a workflow with multiple steps and multiple outcomes. A state model must capture progress and possible outcomes.
 
-Ví dụ, một quy trình xác nhận đơn có thể dùng các trạng thái:
+For example, an order confirmation workflow might use these states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `RECEIVED` | Đã ghi nhận yêu cầu xử lý |
-| `VALIDATING` | Đang kiểm tra dữ kiện và điều kiện |
-| `RESERVING_INVENTORY` | Đang yêu cầu giữ hàng |
-| `AUTHORIZING_PAYMENT` | Đang yêu cầu cấp phép thanh toán |
-| `AWAITING_CONFIRMATION` | Đang chờ phản hồi hoặc xác nhận cần thiết |
-| `COMPLETED` | Đơn đã được xác nhận |
-| `REJECTED` | Bị từ chối theo quy tắc nghiệp vụ |
-| `FAILED` | Không thể tiếp tục do lỗi không phục hồi được |
-| `CANCELLED` | Quy trình đã được hủy hợp lệ |
+| `RECEIVED` | Processing request recorded |
+| `VALIDATING` | Checking facts and conditions |
+| `RESERVING_INVENTORY` | Requesting stock reservation |
+| `AUTHORIZING_PAYMENT` | Requesting payment authorization |
+| `AWAITING_CONFIRMATION` | Awaiting response or required confirmation |
+| `COMPLETED` | Order has been confirmed |
+| `REJECTED` | Rejected under business rules |
+| `FAILED` | Cannot proceed due to unrecoverable error |
+| `CANCELLED` | Workflow validly cancelled |
 
-Các trạng thái trên là ví dụ cho một quy trình cụ thể. Không nên tạo một enum toàn cục áp dụng cho mọi bounded context. Payment, Inventory và Order Management có vòng đời riêng; process manager hoặc context điều phối có thể duy trì trạng thái tổng hợp phục vụ toàn quy trình.
+These states are examples for a specific workflow. Do not create a single global enum forced across every bounded context. Payment, Inventory, and Order Management have their own lifecycles; a process manager or coordinating context can maintain an aggregated workflow status for the overall process.
 
-## 4. Trạng thái của từng context và trạng thái tổng thể
+## 4. Per-Context State and Overall State
 
-Mỗi context chịu trách nhiệm cho trạng thái nghiệp vụ thuộc phạm vi của nó. Inventory biết reservation đang được giữ, đã xác nhận hay đã giải phóng. Payment biết giao dịch đang chờ, đã cấp phép, bị từ chối hay đã hoàn tiền. Order Management biết đơn đang chờ xác nhận, đã xác nhận hay đã hủy.
+Each context is responsible for business state within its scope. Inventory knows whether a reservation is held, confirmed, or released. Payment knows whether a transaction is pending, authorized, declined, or refunded. Order Management knows whether an order is awaiting confirmation, confirmed, or cancelled.
 
-Trạng thái tổng thể là kết quả điều phối các bước theo quy tắc quy trình. Nó không nên thay thế hoặc ghi đè trạng thái nội bộ của các context tham gia.
+The overall state is the coordination outcome of steps under workflow rules. It must not replace or overwrite internal states of participating contexts.
 
-Ví dụ:
+Example:
 
-| Context | Trạng thái cục bộ | Ý nghĩa với quy trình |
+| Context | Local State | Meaning to the Workflow |
 | --- | --- | --- |
-| Customer Management | `ELIGIBLE` | Khách hàng đủ điều kiện đặt đơn |
-| Inventory | `RESERVED` | Hàng đã được giữ |
-| Payment | `AUTHORIZATION_PENDING` | Đang chờ cổng thanh toán |
-| Order Management | `PENDING_CONFIRMATION` | Đơn chưa được xác nhận cuối cùng |
-| Process Manager | `AWAITING_PAYMENT_RESULT` | Quy trình đang chờ kết quả thanh toán |
+| Customer Management | `ELIGIBLE` | Customer is eligible to place an order |
+| Inventory | `RESERVED` | Stock has been reserved |
+| Payment | `AUTHORIZATION_PENDING` | Awaiting payment gateway |
+| Order Management | `PENDING_CONFIRMATION` | Order is not yet finally confirmed |
+| Process Manager | `AWAITING_PAYMENT_RESULT` | Workflow is awaiting the payment outcome |
 
-Process manager có thể duy trì một trạng thái tóm tắt để giao diện đọc. Nó không có quyền tự sửa dữ liệu nội bộ của Inventory hoặc Payment. Khi cần thay đổi, nó gửi command qua hợp đồng của context sở hữu.
+The process manager can maintain a summary status for the UI to read. It has no authority to directly edit internal data in Inventory or Payment. When changes are needed, it sends commands through the owning context's contract.
 
-## 5. Quy trình nhiều bước và Process Manager
+## 5. Multi-Step Workflows and Process Managers
 
-Khi nhiều context tham gia một quy trình kéo dài, có thể dùng Saga hoặc Process Manager để theo dõi tiến trình và quyết định bước tiếp theo. Process Manager lưu trạng thái điều phối, nhận kết quả từ các context và phát command tiếp theo.
+When multiple contexts participate in a long-running workflow, a Saga or Process Manager can track progress and decide the next step. The Process Manager persists coordination state, receives results from contexts, and emits the next command.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu được tiếp nhận"] --> B["Kiểm tra khách hàng"]
-    B --> C{"Đủ điều kiện?"}
-    C -->|"Không"| R["Từ chối"]
-    C -->|"Có"| D["Yêu cầu giữ hàng"]
-    D --> E{"Đã giữ hàng?"}
-    E -->|"Không"| R
-    E -->|"Có"| F["Yêu cầu cấp phép thanh toán"]
-    F --> G{"Thanh toán được cấp phép?"}
-    G -->|"Đang chờ"| W["Chờ kết quả thanh toán"]
+    A["Request received"] --> B["Check customer"]
+    B --> C{"Eligible?"}
+    C -->|"No"| R["Reject"]
+    C -->|"Yes"| D["Request stock reservation"]
+    D --> E{"Stock reserved?"}
+    E -->|"No"| R
+    E -->|"Yes"| F["Request payment authorization"]
+    F --> G{"Payment authorized?"}
+    G -->|"Pending"| W["Wait for payment result"]
     W --> G
-    G -->|"Từ chối"| CXL["Giải phóng reservation"]
+    G -->|"Declined"| CXL["Release reservation"]
     CXL --> R
-    G -->|"Có"| H["Xác nhận đơn"]
-    H --> S["Hoàn tất"]
+    G -->|"Yes"| H["Confirm order"]
+    H --> S["Complete"]
 ```
 
-Process Manager cần ghi nhận bước hiện tại, định danh các operation liên quan, kết quả đã nhận và thông tin cần để tiếp tục hoặc bù trừ. Nếu process manager bị khởi động lại, nó phải khôi phục được tiến trình từ dữ liệu bền vững, không dựa vào trạng thái chỉ tồn tại trong bộ nhớ.
+The Process Manager must persist the current step, identifiers of related operations, received results, and information needed to continue or compensate. If the process manager restarts, it must recover progress from durable storage rather than relying on in-memory state.
 
-## 6. Mô hình trạng thái cần có chuyển đổi hợp lệ
+## 6. State Models Need Valid Transitions
 
-Không phải trạng thái nào cũng có thể chuyển sang trạng thái bất kỳ. Ví dụ, `COMPLETED` là trạng thái kết thúc; một quy trình đã hoàn tất không nên quay lại `AUTHORIZING_PAYMENT` chỉ vì nhận một message trùng.
+Not every state can transition to any arbitrary state. For example, `COMPLETED` is a terminal state; a completed workflow must not revert to `AUTHORIZING_PAYMENT` simply because a duplicate message arrived.
 
-| Trạng thái hiện tại | Sự kiện/kết quả | Trạng thái tiếp theo |
+| Current State | Event/Outcome | Next State |
 | --- | --- | --- |
 | `RECEIVED` | `CustomerEligibilityConfirmed` | `RESERVING_INVENTORY` |
 | `RECEIVED` | `CustomerEligibilityRejected` | `REJECTED` |
@@ -113,45 +113,45 @@ Không phải trạng thái nào cũng có thể chuyển sang trạng thái b�
 | `CONFIRMING_ORDER` | `OrderConfirmed` | `COMPLETED` |
 | `COMPENSATING_INVENTORY` | `InventoryReleased` | `REJECTED` |
 
-Chuyển đổi phải được kiểm tra theo trạng thái hiện tại và định danh quy trình. Message đến sai thứ tự hoặc message trùng cần được bỏ qua, ghi nhận để xử lý hoặc đưa vào quy trình đối soát theo chính sách đã định nghĩa.
+Transitions must be validated against the current state and workflow identifier. Out-of-order or duplicate messages should be ignored, logged for handling, or routed to reconciliation according to defined policy.
 
-## 7. Thiết kế trạng thái hiển thị cho người dùng
+## 7. Designing User-Facing Display States
 
-Trạng thái nội bộ có thể chi tiết hơn trạng thái giao diện. Người dùng thường không cần thấy tên queue, tên service, exception hoặc tên topic. Giao diện nên chuyển trạng thái kỹ thuật và nghiệp vụ thành thông điệp ngắn, chính xác và hướng hành động.
+Internal states may be more granular than UI states. Users generally do not need to see queue names, service names, exceptions, or topic names. The UI should translate technical and business states into concise, accurate, and actionable messages.
 
-| Trạng thái nội bộ | Trạng thái hiển thị | Hành động gợi ý |
+| Internal State | Display State | Suggested Action |
 | --- | --- | --- |
-| `RECEIVED` | Đã tiếp nhận | Có thể rời trang và tra cứu bằng mã yêu cầu |
-| `VALIDATING` | Đang kiểm tra thông tin | Chờ kết quả |
-| `RESERVING_INVENTORY` | Đang kiểm tra và giữ hàng | Chờ kết quả |
-| `AWAITING_PAYMENT_RESULT` | Đang chờ xác nhận thanh toán | Kiểm tra phương thức thanh toán nếu được yêu cầu |
-| `COMPENSATING_INVENTORY` | Đang hoàn tất các bước xử lý sau khi thanh toán bị từ chối | Chờ kết quả cuối |
-| `COMPLETED` | Đã hoàn tất | Mở chi tiết đơn hàng |
-| `REJECTED` | Không thể thực hiện yêu cầu | Hiển thị lý do nghiệp vụ và cách xử lý |
-| `FAILED` | Có lỗi khi xử lý | Thử lại nếu được phép hoặc liên hệ hỗ trợ |
+| `RECEIVED` | Received | You may leave this page and track using the request code |
+| `VALIDATING` | Verifying details | Wait for result |
+| `RESERVING_INVENTORY` | Checking and reserving stock | Wait for result |
+| `AWAITING_PAYMENT_RESULT` | Awaiting payment confirmation | Check your payment method if prompted |
+| `COMPENSATING_INVENTORY` | Finalizing steps after payment was declined | Wait for final result |
+| `COMPLETED` | Completed | Open order details |
+| `REJECTED` | Unable to fulfill request | Display business reason and next steps |
+| `FAILED` | Processing error occurred | Retry if permitted or contact support |
 
-Thông điệp cần dựa trên sự thật đã biết. Nếu chỉ biết command đã được tiếp nhận, hãy hiển thị "Đã tiếp nhận yêu cầu". Không dùng "Thành công" hoặc "Đơn đã xác nhận" cho đến khi Order Management thực sự xác nhận đơn.
+Messages must be grounded in known facts. If you only know the command was accepted, display "Request received." Do not use "Success" or "Order confirmed" until Order Management has actually confirmed the order.
 
-## 8. Phân biệt trạng thái nghiệp vụ với trạng thái kỹ thuật
+## 8. Distinguishing Business State from Technical State
 
-Trạng thái nghiệp vụ mô tả điều người dùng quan tâm: đơn đã được xác nhận chưa, khoản thanh toán đã được cấp phép chưa, hàng đã được giao chưa. Trạng thái kỹ thuật mô tả hệ thống đang làm gì: message đang ở queue, worker đang retry, API đang timeout hoặc database đang bảo trì.
+Business state describes what users care about: whether the order is confirmed, whether payment is authorized, whether goods are shipped. Technical state describes what the system is doing: a message is in a queue, a worker is retrying, an API timed out, or a database is under maintenance.
 
-| Trạng thái nghiệp vụ | Trạng thái kỹ thuật có thể đi kèm |
+| Business State | Possible Accompanying Technical State |
 | --- | --- |
-| Đang chờ thanh toán | Đã publish command, đang chờ callback từ cổng thanh toán |
-| Đang giữ hàng | Worker đang xử lý message reservation |
-| Chưa có kết quả | API đối tác timeout, kết quả chưa xác định |
-| Đã hoàn tất | Event đã được lưu và đang chờ publish đến consumer |
+| Awaiting payment | Command published, waiting for callback from payment gateway |
+| Reserving stock | Worker is processing reservation message |
+| Outcome not yet available | Partner API timed out, outcome unknown |
+| Completed | Event saved and waiting to be published to consumers |
 
-Không nên để lỗi kỹ thuật tạm thời tự động biến thành kết quả nghiệp vụ thất bại. Ví dụ, timeout khi gọi cổng thanh toán không chứng minh thanh toán bị từ chối. Hệ thống có thể cần tra cứu trạng thái giao dịch hoặc chờ callback trước khi kết luận.
+Do not let transient technical errors automatically turn into business failures. For instance, a timeout calling a payment gateway does not prove payment was declined. The system may need to query transaction status or await a callback before concluding.
 
-Thông tin kỹ thuật chi tiết phù hợp với log, trace hoặc màn hình vận hành. Người dùng cuối chỉ nên nhận thông tin cần thiết để hiểu tình trạng và hành động tiếp theo.
+Detailed technical information belongs in logs, traces, or operational dashboards. End users should receive only the information needed to understand status and next actions.
 
-## 9. Thiết kế Operation Resource để client tra cứu
+## 9. Designing an Operation Resource for Client Polling
 
-Với quy trình bất đồng bộ, API có thể tạo một tài nguyên operation đại diện cho yêu cầu xử lý. Client nhận `operationId` rồi dùng ID đó để tra cứu.
+For asynchronous workflows, the API can create an operation resource representing the processing request. The client receives an `operationId` and uses it to look up status.
 
-Ví dụ response khi tiếp nhận:
+Example response upon acceptance:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -166,13 +166,13 @@ Content-Type: application/json
 }
 ```
 
-Tài nguyên trạng thái có thể trả về:
+The status resource can return:
 
 ```json
 {
   "operationId": "op-7f31",
   "status": "AWAITING_PAYMENT_RESULT",
-  "displayStatus": "Đang chờ xác nhận thanh toán",
+  "displayStatus": "Awaiting payment confirmation",
   "currentStep": "PAYMENT",
   "updatedAt": "2026-11-18T03:20:00Z",
   "retryable": false,
@@ -181,65 +181,65 @@ Tài nguyên trạng thái có thể trả về:
 }
 ```
 
-Khi hoàn tất, response có thể chứa `resultUrl` hoặc định danh tài nguyên nghiệp vụ đã tạo. Khi thất bại, chỉ công bố `failureCode` và thông điệp an toàn, ổn định; không gửi stack trace, SQL hoặc thông tin nhạy cảm.
+Upon completion, the response can include `resultUrl` or the identifier of the created business resource. Upon failure, expose only a stable `failureCode` and a safe message; never leak stack traces, SQL, or sensitive data.
 
-Operation resource là hợp đồng theo dõi quy trình. Nó có thể được lưu bởi Process Manager hoặc application context điều phối. Nó không thay thế Aggregate của từng context tham gia.
+An operation resource is a workflow tracking contract. It can be persisted by the Process Manager or coordinating application context. It does not replace the Aggregates of participating contexts.
 
-## 10. Polling, Server-Sent Events và WebSocket
+## 10. Polling, Server-Sent Events, and WebSockets
 
-Client có nhiều cách nhận cập nhật:
+Clients have several ways to receive updates:
 
-| Cách | Cách hoạt động | Phù hợp khi |
+| Mechanism | How It Works | Suitable When |
 | --- | --- | --- |
-| Polling | Client định kỳ gọi `GET /operations/{id}` | Đơn giản, số lượng operation và tần suất cập nhật vừa phải |
-| Long polling | Request giữ mở đến khi có thay đổi hoặc hết thời gian | Muốn giảm số request nhưng chưa cần kết nối hai chiều |
-| Server-Sent Events (SSE) | Server đẩy sự kiện một chiều qua HTTP | Theo dõi tiến trình từ server đến trình duyệt |
-| WebSocket | Kết nối hai chiều liên tục | Ứng dụng cần trao đổi thời gian thực hai chiều |
+| Polling | Client periodically calls `GET /operations/{id}` | Simple, moderate operation volume and update frequency |
+| Long polling | Request stays open until a change occurs or timeout | Wanting fewer requests without needing a bidirectional connection |
+| Server-Sent Events (SSE) | Server pushes one-way events over HTTP | Tracking progress from server to browser |
+| WebSocket | Persistent bidirectional connection | Application needs real-time two-way interaction |
 
-Không cần dùng WebSocket cho mọi quy trình. Polling có thể đủ cho tác vụ mất vài giây hoặc vài phút. SSE hữu ích khi muốn đẩy cập nhật trạng thái từ server đến client mà không cần kênh gửi ngược.
+You do not need WebSockets for every workflow. Polling may suffice for tasks lasting a few seconds or minutes. SSE is useful when pushing status updates from server to client without needing a reverse channel.
 
-Polling nên có khoảng chờ hợp lý, tôn trọng `Retry-After`, tăng dần thời gian giữa các lần gọi khi chưa có thay đổi và dừng khi đạt trạng thái kết thúc. Tránh polling mỗi vài chục mili giây vì sẽ tạo tải không cần thiết.
+Polling should use sensible intervals, honor `Retry-After`, back off when nothing changes, and stop when a terminal state is reached. Avoid polling every few dozen milliseconds, which creates unnecessary load.
 
-Kết nối SSE hoặc WebSocket có thể bị ngắt. Client cần có cách kết nối lại và đọc trạng thái hiện tại từ operation resource để không bỏ lỡ cập nhật. Push notification là tín hiệu cập nhật; trạng thái bền vững từ API vẫn là nguồn tra cứu đáng tin cậy.
+SSE or WebSocket connections can drop. Clients need a way to reconnect and read current state from the operation resource so updates are not missed. Push notifications are update signals; durable state from the API remains the reliable lookup source.
 
-## 11. Tiến độ phần trăm có ý nghĩa khi nào?
+## 11. When Is Percentage Progress Meaningful?
 
-Không phải quy trình nào cũng có thể tính tiến độ phần trăm chính xác. Nếu các bước có thời lượng biến động lớn hoặc phụ thuộc bên ngoài, hiển thị `73%` có thể tạo cảm giác chính xác giả.
+Not every workflow can calculate accurate percentage progress. If steps have highly variable durations or external dependencies, displaying `73%` creates false precision.
 
-Chỉ hiển thị phần trăm khi:
+Display percentages only when:
 
-- Có tổng số đơn vị công việc hoặc trọng số bước được xác định.
-- Hệ thống đo được phần đã hoàn tất một cách đáng tin cậy.
-- Phần trăm không bị lùi hoặc nhảy bất thường ngoài quy tắc đã giải thích.
-- Người dùng hiểu phần trăm phản ánh công việc nào.
+- Total work units or step weights are well defined.
+- The system can reliably measure completed work.
+- The percentage does not move backward or jump erratically outside explained rules.
+- Users understand what work the percentage reflects.
 
-Nếu không đo được, hãy hiển thị bước hiện tại như "Đang giữ hàng", "Đang chờ ngân hàng xác nhận" hoặc "Đang chuẩn bị giao hàng". Một thông điệp đúng thường hữu ích hơn một con số phỏng đoán.
+If unmeasurable, show the current step instead, such as "Reserving stock," "Awaiting bank confirmation," or "Preparing shipment." An accurate message is usually more helpful than a guessed number.
 
-Nếu một bước có thể chờ lâu, cung cấp thông tin thời điểm cập nhật gần nhất hoặc thời gian dự kiến chỉ khi có cơ sở. Không đưa ra ETA giả định như cam kết.
+If a step may take a long time, provide the last updated timestamp or an estimated time only when well-founded. Do not present a speculative ETA as a promise.
 
-## 12. Mô hình dữ liệu cho trạng thái quy trình
+## 12. Data Model for Workflow State
 
-Một operation có thể cần các trường:
+An operation may require these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `operationId` | Định danh duy nhất của quy trình |
-| `businessReference` | Mã đơn, hồ sơ hoặc giao dịch liên quan |
-| `status` | Trạng thái hiện tại của quy trình |
-| `currentStep` | Bước đang chờ hoặc đang thực hiện |
-| `version` | Phát hiện cập nhật cũ hoặc trùng |
-| `createdAt` | Thời điểm tạo operation |
-| `updatedAt` | Thời điểm trạng thái gần nhất thay đổi |
-| `completedAt` | Thời điểm hoàn tất nếu có |
-| `failureCode` | Mã lý do ổn định nếu kết thúc thất bại |
-| `retryable` | Cho biết có thể thử lại theo quy trình hay không |
-| `resultReference` | Tham chiếu đến tài nguyên kết quả nếu có |
+| `operationId` | Unique identifier of the workflow |
+| `businessReference` | Related order, application, or transaction ID |
+| `status` | Current workflow state |
+| `currentStep` | Step currently awaited or executing |
+| `version` | Detects stale or duplicate updates |
+| `createdAt` | Operation creation timestamp |
+| `updatedAt` | Timestamp of most recent state change |
+| `completedAt` | Completion timestamp if applicable |
+| `failureCode` | Stable reason code if ended in failure |
+| `retryable` | Indicates whether retry is allowed under workflow rules |
+| `resultReference` | Reference to the resulting resource if any |
 
-Không nhất thiết lưu mọi trường trong một bảng hoặc công bố tất cả cho client. Mô hình persistence có thể khác Operation DTO. Cần lưu đủ dữ kiện để phục hồi quy trình, hiển thị trạng thái và hỗ trợ đối soát.
+You do not have to store all fields in a single table or expose all of them to clients. The persistence model can differ from the Operation DTO. Store enough facts to recover the workflow, display status, and support reconciliation.
 
-## 13. Ví dụ Java: Operation State
+## 13. Java Example: Operation State
 
-Một mô hình tối giản:
+A minimal model:
 
 ```java
 public enum OperationStatus {
@@ -304,155 +304,155 @@ public final class CrossContextOperation {
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa rằng trạng thái được thay đổi qua hành vi, không phải setter công khai. Mô hình thực tế cần kiểm tra chuyển đổi cụ thể, định danh quy trình, quyền hủy, retry, version concurrency và lưu lịch sử thay đổi. `FAILED` và `CANCELLED` cũng cần phương thức tương ứng với quy tắc nghiệp vụ.
+This is a simplified example illustrating that state changes through behavioral methods rather than public setters. A real model must validate specific transitions, workflow identifiers, cancellation permissions, retries, version concurrency, and change history persistence. `FAILED` and `CANCELLED` also need corresponding methods aligned with business rules.
 
-## 14. Cập nhật trạng thái từ event và chống message cũ
+## 14. Updating State from Events and Guarding Against Stale Messages
 
-Process Manager thường nhận Integration Event từ các context. Message có thể bị gửi lặp, đến trễ hoặc sai thứ tự. Vì vậy, cập nhật trạng thái cần có điều kiện.
+Process Managers typically receive Integration Events from contexts. Messages can be duplicated, delayed, or arrive out of order. Therefore, state updates must be conditional.
 
-Ví dụ, operation đã chuyển sang `COMPLETED` thì một message `PaymentAuthorizationPending` đến muộn không được kéo nó quay lại `WAITING`. Có thể dùng:
+For instance, if an operation has already transitioned to `COMPLETED`, a late-arriving `PaymentAuthorizationPending` message must not pull it back to `WAITING`. You can use:
 
-- `eventId` để phát hiện message đã xử lý.
-- `aggregateVersion` hoặc sequence để phát hiện message cũ.
-- `operationId` và `correlationId` để xác định đúng quy trình.
-- Quy tắc chuyển trạng thái để từ chối chuyển đổi không hợp lệ.
-- Optimistic locking trên operation để xử lý nhiều consumer cùng cập nhật.
+- `eventId` to detect already-processed messages.
+- `aggregateVersion` or sequence to detect stale messages.
+- `operationId` and `correlationId` to target the right workflow.
+- State transition rules to reject invalid transitions.
+- Optimistic locking on the operation to handle concurrent consumers.
 
-Nếu một event không khớp trạng thái mong đợi, không nên âm thầm bỏ qua mọi trường hợp. Có thể ghi log có cấu trúc, đưa vào hàng đợi xử lý lỗi hoặc kích hoạt đối soát tùy mức độ quan trọng. Consumer phải phân biệt message trùng có thể bỏ qua với message cho thấy quy trình đang thiếu một bước.
+If an event does not match the expected state, do not silently ignore every case. Use structured logging, route to an error queue, or trigger reconciliation depending on severity. Consumers must distinguish ignorable duplicates from messages indicating the workflow missed a step.
 
-## 15. Lỗi, timeout và kết quả chưa xác định
+## 15. Errors, Timeouts, and Unknown Outcomes
 
-Timeout không phải lúc nào cũng là thất bại nghiệp vụ. Ví dụ, Order Management gửi yêu cầu cấp phép thanh toán nhưng không nhận phản hồi đúng hạn. Payment Provider có thể đã xử lý thành công nhưng callback bị trễ.
+A timeout is not always a business failure. For instance, Order Management sends a payment authorization request but receives no response in time. The Payment Provider may have succeeded while the callback was delayed.
 
-Không nên chuyển ngay operation sang `FAILED` hoặc yêu cầu người dùng thanh toán lần nữa. Một trạng thái như `WAITING_FOR_PAYMENT_RESULT` hoặc `RECONCILING_PAYMENT` thể hiện đúng việc hệ thống chưa biết kết quả cuối.
+Do not immediately transition the operation to `FAILED` or ask the user to pay again. A state like `WAITING_FOR_PAYMENT_RESULT` or `RECONCILING_PAYMENT` accurately shows the system does not yet know the final outcome.
 
-Quy trình có thể:
+The workflow can:
 
-1. Ghi nhận timeout như một tình trạng kỹ thuật.
-2. Tra cứu trạng thái giao dịch bằng mã tham chiếu/idempotency key.
-3. Chờ callback hoặc event xác nhận.
-4. Retry truy vấn an toàn nếu cần.
-5. Chỉ kết luận `COMPLETED`, `REJECTED` hoặc `FAILED` khi có bằng chứng phù hợp.
+1. Record the timeout as a technical condition.
+2. Query transaction status using a reference/idempotency key.
+3. Wait for a callback or confirmation event.
+4. Safely retry the status query if needed.
+5. Conclude `COMPLETED`, `REJECTED`, or `FAILED` only with appropriate evidence.
 
-Thông báo cho người dùng có thể là "Đang xác minh kết quả thanh toán. Vui lòng không gửi lại yêu cầu." Nội dung cần phù hợp với khả năng thực tế của hệ thống và không hứa chắc khi chưa có kết quả.
+A user-facing message might be "Verifying payment result. Please do not resubmit your request." Content must reflect the system's real capabilities and avoid making promises before results are confirmed.
 
-## 16. Hủy quy trình và hành động bù trừ
+## 16. Cancelling a Workflow and Compensating Actions
 
-Người dùng có thể yêu cầu hủy trong khi quy trình đang chạy. Khả năng hủy phụ thuộc vào bước hiện tại và quy tắc của từng context.
+Users may request cancellation while a workflow is running. Whether cancellation is allowed depends on the current step and each context's rules.
 
-Ví dụ:
+Examples:
 
-- Trước khi giữ hàng, có thể hủy operation ngay.
-- Sau khi giữ hàng, cần yêu cầu Inventory giải phóng reservation.
-- Sau khi thanh toán được cấp phép, có thể cần void authorization.
-- Sau khi hàng đã giao, không thể đơn giản chuyển đơn về `CANCELLED`; cần quy trình trả hàng/hoàn tiền.
+- Before reserving stock, the operation can be cancelled immediately.
+- After reserving stock, Inventory must be asked to release the reservation.
+- After payment is authorized, voiding authorization may be required.
+- After goods have shipped, the order cannot simply become `CANCELLED`; a return/refund workflow is needed.
 
-Do đó, command `CancelOperation` có thể được tiếp nhận nhưng operation chưa được xem là `CANCELLED` cho đến khi các bước cần thiết hoàn tất. Trong thời gian bù trừ, trạng thái có thể là `CANCELLING` hoặc `COMPENSATING`.
+Thus, a `CancelOperation` command may be accepted, yet the operation is not considered `CANCELLED` until required steps complete. During compensation, the status can be `CANCELLING` or `COMPENSATING`.
 
-Thông báo nên phân biệt "Đang xử lý yêu cầu hủy" với "Đã hủy". Nếu một bước không thể bù trừ tự động, operation có thể chuyển sang `NEEDS_ATTENTION` để nhân viên hỗ trợ xử lý.
+Messages should distinguish "Processing cancellation request" from "Cancelled." If a step cannot be compensated automatically, the operation can transition to `NEEDS_ATTENTION` for support staff to resolve.
 
-## 17. Thiết kế nội dung thông báo dễ hiểu và có thể hành động
+## 17. Crafting Clear, Actionable Notification Copy
 
-Thông báo trạng thái tốt nên trả lời ba câu hỏi:
+A good status message answers three questions:
 
-1. **Điều gì đã xảy ra?** Yêu cầu đã được tiếp nhận, đang chờ thanh toán hay đã hoàn tất?
-2. **Hiện hệ thống đang làm gì hoặc chờ điều gì?** Đang kiểm tra tồn kho, chờ ngân hàng hay đang giải phóng reservation?
-3. **Người dùng nên làm gì tiếp theo?** Chờ, kiểm tra phương thức thanh toán, tải lại, bổ sung thông tin hay liên hệ hỗ trợ?
+1. **What happened?** Was the request received, is it awaiting payment, or has it completed?
+2. **What is the system currently doing or waiting for?** Checking inventory, waiting for the bank, or releasing a reservation?
+3. **What should the user do next?** Wait, update payment method, reload, provide info, or contact support?
 
-Ví dụ:
+Examples:
 
-| Tình huống | Thông báo nên dùng |
+| Scenario | Recommended Message |
 | --- | --- |
-| Vừa tiếp nhận | "Yêu cầu đã được tiếp nhận. Mã theo dõi: OP-1234." |
-| Đang xử lý | "Đang kiểm tra tồn kho cho đơn hàng của bạn." |
-| Chờ bên ngoài | "Đang chờ ngân hàng xác nhận thanh toán. Bạn chưa cần gửi lại yêu cầu." |
-| Bị từ chối | "Không thể xác nhận đơn vì báo giá đã hết hạn. Hãy tạo báo giá mới." |
-| Lỗi tạm thời | "Hệ thống chưa nhận được kết quả. Chúng tôi đang kiểm tra lại." |
-| Cần người dùng hành động | "Vui lòng cập nhật phương thức thanh toán để tiếp tục." |
-| Hoàn tất | "Đơn hàng đã được xác nhận. Xem chi tiết đơn hàng." |
+| Just received | "Your request has been received. Tracking ID: OP-1234." |
+| In progress | "Checking inventory for your order." |
+| Waiting on external party | "Awaiting bank confirmation for payment. You do not need to resubmit." |
+| Rejected | "Unable to confirm order because the quote expired. Please create a new quote." |
+| Transient error | "We haven't received a result yet. We are checking again." |
+| User action required | "Please update your payment method to continue." |
+| Completed | "Your order has been confirmed. View order details." |
 
-Tránh các thông báo chung chung như "Có lỗi", "Đang chạy" hoặc "Thành công" nếu chúng không nói rõ đối tượng và bước tiếp theo. Cũng không hiển thị mã exception, tên microservice, stack trace hoặc dữ liệu nội bộ cho người dùng cuối.
+Avoid vague messages like "Error occurred," "Running," or "Success" if they omit the subject and next step. Also never expose exception codes, microservice names, stack traces, or internal data to end users.
 
-## 18. Tránh tiến độ giả và trạng thái chờ vô hạn
+## 18. Avoiding Fake Progress and Unbounded Waiting
 
-Một operation không nên ở `IN_PROGRESS` mãi mà không có thời hạn hoặc cơ chế phục hồi. Cần xác định:
+An operation must not stay `IN_PROGRESS` forever without a deadline or recovery mechanism. Define:
 
-- Thời gian xử lý dự kiến nếu có cơ sở.
-- Timeout cho từng bước và timeout toàn quy trình.
-- Số lần retry và khoảng chờ.
-- Khi nào chuyển sang trạng thái cần đối soát hoặc can thiệp.
-- Khi nào được xem là thất bại cuối cùng.
-- Cách khôi phục operation sau khi worker hoặc process manager khởi động lại.
+- Expected processing duration if grounded in data.
+- Per-step timeouts and overall workflow timeouts.
+- Retry counts and wait intervals.
+- When to move to a status requiring reconciliation or intervention.
+- When it is considered finally failed.
+- How to recover operations after worker or process manager restarts.
 
-Nếu chưa có ETA đáng tin cậy, hãy cung cấp thời điểm cập nhật gần nhất hoặc thông báo rằng hệ thống sẽ gửi kết quả khi hoàn tất. Không hiển thị phần trăm tăng đều chỉ để tạo cảm giác có tiến triển.
+If no reliable ETA exists, display the last updated time or state that the system will deliver the result once finished. Do not show a steadily climbing percentage bar solely to create the illusion of progress.
 
-Một quy trình kéo dài cần có cơ chế giám sát các operation quá hạn. Những operation bị kẹt có thể cần retry, truy vấn lại context liên quan hoặc đưa vào hàng đợi xử lý thủ công.
+Long-running workflows need monitoring for overdue operations. Stuck operations may require retries, re-querying related contexts, or routing to a manual handling queue.
 
-## 19. Bảo vệ quyền truy cập operation status
+## 19. Securing Access to Operation Status
 
-`operationId` không nên được coi là bí mật đủ để cho phép mọi người đọc trạng thái. Endpoint tra cứu cần xác thực và kiểm tra người dùng có quyền xem operation hoặc tài nguyên nghiệp vụ liên quan.
+`operationId` should not be treated as a secret sufficient to grant anyone read access to status. Lookup endpoints must authenticate and authorize that the user is allowed to view the operation or related business resource.
 
-Hãy chú ý:
+Keep in mind:
 
-- Gắn operation với tenant, người dùng hoặc chủ thể nghiệp vụ phù hợp.
-- Không để người dùng đoán ID tuần tự để xem operation của người khác.
-- Không đưa thông tin cá nhân, dữ liệu thanh toán hoặc lỗi nội bộ không cần thiết vào status DTO.
-- Áp dụng chính sách lưu giữ và xóa dữ liệu trạng thái theo yêu cầu nghiệp vụ.
-- Kiểm soát quyền hủy hoặc retry; không phải người xem nào cũng được phép thay đổi operation.
+- Associate operations with the appropriate tenant, user, or business owner.
+- Prevent users from guessing sequential IDs to view someone else's operations.
+- Exclude unnecessary personal info, payment data, or internal errors from status DTOs.
+- Apply retention and deletion policies to status data per business requirements.
+- Control permissions for cancelling or retrying; not every viewer should be allowed to mutate the operation.
 
-Trạng thái tổng hợp cũng có thể tiết lộ thông tin về bên thứ ba. Chỉ công bố dữ kiện cần thiết cho người dùng và vai trò được phép.
+Aggregated status can also leak third-party details. Expose only facts necessary for the authorized user and role.
 
-## 20. Kiểm thử trạng thái trung gian và trải nghiệm người dùng
+## 20. Testing Intermediate States and User Experience
 
-Kiểm thử cần bao phủ cả chuyển trạng thái và thông điệp hiển thị:
+Tests should cover both state transitions and displayed messages:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Command được tiếp nhận nhưng chưa có kết quả context khác | Hiển thị "Đã tiếp nhận", không hiển thị thành công |
-| Inventory đã giữ hàng, Payment còn chờ | Operation ở trạng thái chờ thanh toán |
-| Payment bị từ chối | Quy trình thực hiện bù trừ và chỉ kết thúc sau kết quả cần thiết |
-| Event được gửi lặp | Trạng thái không bị áp dụng hai lần |
-| Event đến sai thứ tự | Không làm lùi trạng thái đã đạt |
-| API polling trả trạng thái kết thúc | Client dừng polling |
-| Kết nối SSE bị ngắt | Client có thể kết nối lại và đọc trạng thái hiện tại |
-| Timeout khi thanh toán | Không kết luận thanh toán thất bại khi chưa xác minh |
-| Người dùng không có quyền | Không tiết lộ operation của người khác |
-| Yêu cầu hủy đang bù trừ | Hiển thị "Đang xử lý yêu cầu hủy", chưa hiển thị "Đã hủy" |
+| Command accepted but other contexts have no result yet | Displays "Received," does not display success |
+| Inventory reserved, Payment still pending | Operation is in awaiting payment state |
+| Payment declined | Workflow runs compensation and only finishes after required results |
+| Event delivered twice | State transition is not applied twice |
+| Event arrives out of order | Already achieved state does not regress |
+| Polling API returns terminal state | Client stops polling |
+| SSE connection drops | Client can reconnect and read current state |
+| Payment times out | Does not conclude payment failed before verifying |
+| Unauthorized user | Does not disclose another user's operation |
+| Cancellation request is compensating | Displays "Processing cancellation request," not yet "Cancelled" |
 
-Ngoài unit test cho state machine, nên có integration test cho message duplicate/out-of-order, process restart, timeout và việc đồng bộ operation projection. Kiểm thử giao diện cần xác nhận nội dung thông báo tương ứng với trạng thái thật.
+Alongside unit tests for the state machine, write integration tests for duplicate/out-of-order messages, process restarts, timeouts, and operation projection synchronization. UI tests should confirm displayed messages match actual states.
 
-## 21. Quy trình thiết kế trạng thái trung gian
+## 21. Process for Designing Intermediate States
 
-1. **Xác định quy trình nghiệp vụ:** mô tả điểm bắt đầu, các bước, kết quả thành công và kết quả thất bại.
-2. **Xác định owner của từng bước:** mỗi Bounded Context giữ trạng thái và bất biến của riêng mình.
-3. **Thiết kế Process Manager/Saga:** lưu bước hiện tại, correlation và dữ kiện cần để tiếp tục hoặc bù trừ.
-4. **Định nghĩa state machine:** liệt kê trạng thái, chuyển đổi hợp lệ và trạng thái kết thúc.
-5. **Tách trạng thái nghiệp vụ và kỹ thuật:** timeout, retry hoặc queue lag không tự động đồng nghĩa thất bại nghiệp vụ.
-6. **Thiết kế Operation Resource:** cung cấp ID, trạng thái, bước hiện tại, thời điểm cập nhật và tham chiếu kết quả.
-7. **Thiết kế thông điệp người dùng:** ánh xạ trạng thái nội bộ sang nội dung chính xác, dễ hiểu và có hành động tiếp theo.
-8. **Chọn cách cập nhật client:** polling, long polling, SSE hoặc WebSocket theo nhu cầu thực tế.
-9. **Bảo vệ message và chuyển trạng thái:** idempotency, version, deduplication và xử lý event sai thứ tự.
-10. **Xử lý timeout, hủy và phục hồi:** xác định retry, compensation, trạng thái cần can thiệp và giám sát operation quá hạn.
-11. **Kiểm thử toàn quy trình:** kiểm tra trạng thái trung gian, kết quả cuối, thông báo và quyền truy cập.
+1. **Define the business workflow:** describe the starting point, steps, success outcomes, and failure outcomes.
+2. **Identify each step's owner:** each Bounded Context holds its own state and invariants.
+3. **Design Process Manager/Saga:** store current step, correlation, and facts needed to continue or compensate.
+4. **Define the state machine:** list states, valid transitions, and terminal states.
+5. **Separate business and technical states:** timeouts, retries, or queue lag do not automatically equal business failure.
+6. **Design the Operation Resource:** provide ID, status, current step, last updated timestamp, and result references.
+7. **Design user-facing copy:** map internal states to accurate, clear messages with next steps.
+8. **Choose client update mechanisms:** polling, long polling, SSE, or WebSockets based on real needs.
+9. **Protect messages and transitions:** idempotency, versions, deduplication, and out-of-order event handling.
+10. **Handle timeouts, cancellations, and recovery:** define retries, compensations, intervention states, and overdue operation monitoring.
+11. **Test the entire workflow:** verify intermediate states, final outcomes, messaging, and access control.
 
-## 22. Checklist rà soát
+## 22. Review Checklist
 
-- Người dùng có phân biệt được yêu cầu đã tiếp nhận với nghiệp vụ đã hoàn tất không?
-- Trạng thái tổng thể có phản ánh đúng kết quả của các context tham gia không?
-- Mỗi trạng thái có ý nghĩa và chuyển đổi hợp lệ rõ ràng không?
-- Process Manager có lưu tiến trình bền vững và phục hồi được không?
-- Timeout có được phân biệt với thất bại nghiệp vụ không?
-- Operation status có API tra cứu ổn định không?
-- Client có cách cập nhật phù hợp và dừng khi trạng thái kết thúc không?
-- Thông báo có nói rõ điều đã xảy ra và hành động tiếp theo không?
-- Phần trăm/ETA có dựa trên dữ liệu đáng tin cậy không?
-- Event trùng hoặc đến sai thứ tự có thể làm hỏng trạng thái không?
-- Hủy quy trình có xử lý compensation trước khi báo đã hủy không?
-- Endpoint status có kiểm tra quyền truy cập và giới hạn dữ liệu công bố không?
-- Operation bị kẹt có cơ chế cảnh báo, retry hoặc can thiệp không?
+- Can users distinguish an accepted request from completed business work?
+- Does overall status accurately reflect outcomes from participating contexts?
+- Does each state have clear meaning and valid transitions?
+- Does the Process Manager persist progress durably and recover cleanly?
+- Are timeouts distinguished from business failures?
+- Does operation status have a stable lookup API?
+- Do clients have an appropriate update mechanism and stop upon reaching terminal states?
+- Do messages clearly explain what happened and what to do next?
+- Are percentages/ETAs grounded in reliable data?
+- Can duplicate or out-of-order events corrupt state?
+- Does workflow cancellation complete compensation before reporting cancelled?
+- Do status endpoints enforce access control and limit exposed data?
+- Are there alerts, retries, or intervention mechanisms for stuck operations?
 
-## 23. Nguyên tắc cần ghi nhớ
+## 23. Key Principle to Remember
 
-Trong quy trình liên ngữ cảnh, việc một command được tiếp nhận không đồng nghĩa nghiệp vụ đã hoàn tất. Hãy mô hình hóa trạng thái trung gian của quy trình bằng state machine hoặc Process Manager, giữ trạng thái nội bộ của từng Bounded Context trong quyền sở hữu của nó và tổng hợp kết quả qua các hợp đồng/event.
+In a cross-context workflow, accepting a command does not mean the business work is complete. Model intermediate workflow states with a state machine or Process Manager, keep each Bounded Context's internal state under its own ownership, and aggregate outcomes via contracts/events.
 
-Giao diện nên hiển thị đúng điều hệ thống đã biết: đã tiếp nhận, đang xử lý, đang chờ, cần hành động, đã hoàn tất hoặc không thể hoàn tất. Cung cấp operation ID để tra cứu, chọn polling hoặc push theo nhu cầu, xử lý timeout và hủy một cách rõ ràng, đồng thời tránh phần trăm hoặc thông báo thành công không có căn cứ. Khi trạng thái trung gian được mô hình hóa và công bố đúng, người dùng có thể tin vào thông tin hệ thống đưa ra ngay cả khi quy trình cần thời gian để hoàn thành.
+The UI should display accurately what the system knows: received, processing, waiting, action required, completed, or unable to complete. Provide an operation ID for lookup, choose polling or push as needed, handle timeouts and cancellations explicitly, and avoid ungrounded percentages or premature success messages. When intermediate states are modeled and communicated faithfully, users can trust what the system tells them even when workflows take time to finish.

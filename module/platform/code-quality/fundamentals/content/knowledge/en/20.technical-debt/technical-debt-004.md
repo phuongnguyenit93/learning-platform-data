@@ -1,102 +1,102 @@
-# Nợ trong thiết kế, kiểm thử, phụ thuộc và tri thức
+# Debt in Design, Testing, Dependencies, and Knowledge
 
-Một chức năng báo giá vẫn hoạt động đúng hôm nay, nhưng mỗi lần thay nguồn phí vận chuyển, nhóm phải sửa ba lớp nghiệp vụ, chạy thủ công hàng chục kịch bản và hỏi một đồng nghiệp duy nhất về quy tắc tính tiền. Thư viện gọi dịch vụ ngoài đã lâu chưa cập nhật, khiến việc nâng JDK ngày càng khó. Các chi phí này không nhất thiết hiện ra trong số lỗi production hôm nay, nhưng chúng làm **những thay đổi trong tương lai chậm hơn, rủi ro hơn và khó dự đoán hơn**.
+A quoting feature still works properly today, yet every time the shipping fee source changes, the team must modify three business classes, manually run dozens of scenarios, and ask a single colleague about the pricing rules. The library calling an external service has not been updated in ages, making JDK upgrades increasingly difficult. These costs do not necessarily show up in today's production bug count, but they make **future changes slower, riskier, and harder to predict**.
 
-Đó là một cách nhận diện **nợ kỹ thuật** (*technical debt*). Trong chương **Nợ kỹ thuật** của **CODE_QUALITY_FUNDAMENTALS**, bài học này tập trung vào bốn nơi nợ thường tích tụ: **thiết kế, kiểm thử, phụ thuộc và tri thức**. Chủ đề gắn với mục tiêu của module: hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không.
+That is one way to recognize **technical debt**. Within the **Technical Debt** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson focuses on four places where debt commonly accumulates: **design, testing, dependencies, and knowledge**. The topic ties directly to the module's goal: understanding the attributes that determine whether source code is **reliable, understandable, and easy to change**.
 
-Nợ kỹ thuật không đồng nghĩa mọi đoạn mã xấu đều phải sửa ngay. Điều quan trọng là xác định **đánh đổi**, **chi phí phát sinh khi tiếp tục sử dụng**, **rủi ro** và **cách giảm nợ có thể kiểm chứng**.
+Technical debt does not mean every ugly piece of code must be fixed immediately. What matters is identifying **trade-offs**, **ongoing costs of continued use**, **risks**, and **verifiable ways to reduce the debt**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt nợ kỹ thuật với lỗi phần mềm, yêu cầu tính năng và những lựa chọn thiết kế hợp lý.
-2. Nhận diện nợ trong cấu trúc mã, mức độ bảo vệ của kiểm thử, dependency và tri thức vận hành.
-3. Giải thích vì sao bốn loại nợ có thể khuếch đại tác động của nhau.
-4. Ghi nhận nợ thành vấn đề cụ thể, có bằng chứng, người chịu trách nhiệm và điều kiện hoàn tất.
-5. Ưu tiên xử lý theo tác động, tần suất thay đổi, xác suất sự cố và chi phí chuyển đổi thay vì chỉ dựa vào số lượng code smell.
-6. Lập kế hoạch giảm nợ từng bước bằng Java refactoring, kiểm thử, quản lý dependency và tài liệu quyết định thiết kế.
+1. Distinguish technical debt from software bugs, feature requests, and sound design choices.
+2. Identify debt in code structure, test protection levels, dependencies, and operational knowledge.
+3. Explain why the four types of debt can amplify one another's impact.
+4. Record debt as concrete issues with evidence, an owner, and completion criteria.
+5. Prioritize remediation by impact, change frequency, incident probability, and transition cost rather than merely code smell counts.
+6. Plan incremental debt reduction using Java refactoring, testing, dependency management, and design decision records.
 
-## 1. Nợ kỹ thuật là gì?
+## 1. What Is Technical Debt?
 
-Ẩn dụ “nợ” mô tả tình huống một lựa chọn hiện tại tiết kiệm thời gian hoặc công sức trước mắt nhưng có thể tạo **chi phí bổ sung** trong những lần sửa đổi, mở rộng, vận hành hoặc xử lý sự cố sau này.
+The "debt" metaphor describes a situation where a current choice saves time or effort in the short term while potentially creating **additional cost** in future modifications, extensions, operations, or incident handling.
 
-Có thể hình dung:
+You can think of it as:
 
-- **Phần gốc** (*principal*): công sức cần bỏ ra để xử lý nguyên nhân hiện tại, ví dụ tách một lớp phụ thuộc chặt vào SDK.
-- **“Lãi”** (*interest*): chi phí cộng thêm mà nhóm tiếp tục chịu khi chưa xử lý, ví dụ mỗi lần thay SDK lại phải sửa nhiều luồng nghiệp vụ.
-- **Rủi ro tích tụ**: xác suất hoặc tác động sự cố tăng lên theo thời gian, ví dụ phụ thuộc không còn được hỗ trợ hoặc chỉ một người biết cách khôi phục dữ liệu.
+- **Principal:** the effort required to address the current root cause, such as decoupling a class tightly bound to an SDK.
+- **"Interest":** the extra cost the team keeps bearing while unaddressed, such as editing multiple business flows every time the SDK changes.
+- **Accumulated risk:** the probability or impact of incidents rising over time, such as an unsupported dependency or only one person knowing how to recover data.
 
-Đây là **ẩn dụ quản trị**, không phải khoản vay tài chính có công thức lãi suất chuẩn. Phần gốc và “lãi” thường khó quy đổi chính xác thành tiền; có thể ước lượng bằng thời gian thay đổi, số lần phát sinh lỗi, gánh nặng vận hành hoặc mức rủi ro.
+This is a **management metaphor**, not a financial loan with a standard interest formula. Principal and "interest" are often hard to convert precisely into money; they can be estimated via change duration, bug frequency, operational burden, or risk level.
 
-### Nợ có thể được tạo ra có chủ đích hoặc vô tình
+### Debt Can Be Created Intentionally or Unintentionally
 
-| Cách hình thành | Ví dụ | Cách nhìn nhận |
+| How It Forms | Example | How to View It |
 | --- | --- | --- |
-| **Đánh đổi có chủ đích** | Dùng adapter tạm để kịp tích hợp đối tác trong một mốc phát hành. | Có thể hợp lý nếu ghi phạm vi, thời điểm xem lại và kế hoạch loại bỏ. |
-| **Thiếu thông tin ban đầu** | Khi thiết kế chưa biết sẽ có thêm nhiều nguồn tính phí. | Nợ có thể xuất hiện khi yêu cầu phát triển; không nhất thiết do quyết định ban đầu kém. |
-| **Thiếu năng lực hoặc quy trình** | Mỗi tính năng được thêm nhưng không bổ sung test hay cập nhật dependency. | Nợ tăng đều nếu không có hàng rào duy trì. |
-| **Thay đổi môi trường** | JDK, thư viện hoặc hạ tầng cũ hết hỗ trợ dù mã ứng dụng không đổi. | Nợ có thể phát sinh vì bối cảnh ngoài hệ thống thay đổi. |
+| **Intentional trade-off** | Using a temporary adapter to ship a partner integration by a release milestone. | Can be reasonable if scope, review date, and removal plan are recorded. |
+| **Initial lack of information** | At design time, it was unknown that more fee sources would be added. | Debt can emerge as requirements evolve; not necessarily due to poor initial decisions. |
+| **Lack of capability or process** | Features are added without adding tests or updating dependencies. | Debt grows steadily without maintenance guardrails. |
+| **Environmental shift** | JDK, libraries, or old infrastructure reach end of support even though app code has not changed. | Debt can arise because context outside the system changed. |
 
-Một quyết định từng hợp lý có thể **trở thành nợ** khi tần suất thay đổi, quy mô người dùng hoặc rủi ro vận hành đã khác trước.
+A once-reasonable decision can **become debt** when change frequency, user scale, or operational risk is no longer the same.
 
-### Phân biệt nợ kỹ thuật với các vấn đề khác
+### Distinguishing Technical Debt from Other Issues
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Primary Question | Example |
 | --- | --- | --- |
-| **Lỗi hiện hữu (bug)** | Phần mềm đang vi phạm hợp đồng nào? | Giỏ hàng 500.000 vẫn bị tính phí dù hợp đồng miễn phí từ ngưỡng đó. |
-| **Tính năng còn thiếu** | Khả năng nào chưa được triển khai? | Chưa hỗ trợ tính phí theo khu vực mới. |
-| **Nợ kỹ thuật** | Điều gì làm việc sửa, kiểm chứng hoặc vận hành sau này tốn kém/rủi ro hơn? | Quy tắc phí vận chuyển bị nhân bản ở bốn service, khiến mỗi thay đổi phải sửa bốn nơi. |
-| **Lựa chọn thiết kế đơn giản có chủ đích** | Đã có bằng chứng cần cấu trúc phức tạp hơn chưa? | Một lớp nhỏ phụ thuộc trực tiếp vào một value object ổn định. |
+| **Existing bug** | Which contract is the software currently violating? | A 500,000 cart is still charged shipping despite a free-shipping contract at that threshold. |
+| **Missing feature** | Which capability has not been implemented yet? | Shipping calculation for a new region is not supported yet. |
+| **Technical debt** | What makes future edits, verification, or operations costlier/riskier? | Shipping fee rule is duplicated across four services, forcing every change to edit four places. |
+| **Intentional simple design** | Is there evidence that a more complex structure is needed yet? | A small class depending directly on a stable value object. |
 
-Một vấn đề có thể nằm ở **nhiều nhóm**: quy tắc bị nhân bản là nợ thiết kế; khi một bản sao bị bỏ quên, nó đồng thời tạo bug. Nhưng **không nên gắn nhãn “nợ” để trì hoãn xử lý lỗi bảo mật hoặc mất dữ liệu đang xảy ra**. Những lỗi đó cần quy trình xử lý sự cố tương ứng.
+An issue can fall into **multiple categories**: a duplicated rule is design debt; when one copy is forgotten, it simultaneously creates a bug. However, **never label active security flaws or ongoing data loss as "debt" to delay handling them**. Those bugs require corresponding incident processes.
 
-## 2. Bốn nơi nợ kỹ thuật thường tích tụ
+## 2. Four Places Where Technical Debt Commonly Accumulates
 
-| Loại nợ | Dấu hiệu điển hình | “Lãi” phát sinh | Bằng chứng nên tìm |
+| Debt Type | Typical Symptoms | Incurred "Interest" | Evidence to Look For |
 | --- | --- | --- | --- |
-| **Nợ thiết kế** | Cấu trúc phụ thuộc chặt, trách nhiệm lẫn lộn, quy tắc nhân bản. | Một thay đổi chạm nhiều lớp, khó thay adapter, dễ tạo lỗi dây chuyền. | Lịch sử sửa cùng file, vòng phụ thuộc, thời gian review, ca regression. |
-| **Nợ kiểm thử** | Test thiếu nhánh lỗi, flaky, chỉ happy path, nhiều mock mô phỏng implementation. | Mỗi lần sửa phải kiểm thủ công, triển khai chậm, lỗi lọt qua. | Những kịch bản chưa có bằng chứng, tỷ lệ test thất thường, bug tái phát. |
-| **Nợ phụ thuộc** | Dependency quá cũ, không còn hỗ trợ, phiên bản phân tán, khóa API cũ. | Khó nâng JDK, khó vá rủi ro, xung đột phiên bản, build khó tái hiện. | Danh mục direct/transitive dependency, release support, build và test nâng cấp. |
-| **Nợ tri thức** | Quy tắc chỉ nằm trong đầu một người, runbook lỗi thời, thiếu lý do quyết định. | Onboarding chậm, xử lý sự cố phụ thuộc cá nhân, quyết định cũ bị lặp lại. | Câu hỏi lặp lại, tài liệu sai hành vi, thiếu ADR, thực hành vận hành chỉ truyền miệng. |
+| **Design debt** | Tight coupling, mixed responsibilities, duplicated rules. | One change touches many classes, hard to swap adapters, prone to cascading bugs. | Co-change file history, circular dependencies, review time, regression cases. |
+| **Test debt** | Tests missing error branches, flaky, happy-path only, heavy mocks mirroring implementation. | Every edit needs manual checks, slow deploys, bugs slip through. | Scenarios lacking evidence, flaky test rate, recurring bugs. |
+| **Dependency debt** | Outdated dependencies, unsupported, fragmented versions, old API lock-in. | Hard to upgrade JDK, hard to patch risks, version conflicts, non-reproducible builds. | Direct/transitive dependency inventory, support releases, upgrade builds and tests. |
+| **Knowledge debt** | Rules live only in one person's head, outdated runbooks, missing decision rationale. | Slow onboarding, incident response tied to individuals, old decisions re-debated. | Repeated questions, docs mismatching behavior, missing ADRs, oral operational practices. |
 
-Các loại nợ thường **liên kết với nhau**. Nếu mã khó tách khỏi SDK cũ, việc nâng dependency đòi refactor lớn; vì test không đủ, nhóm không dám refactor; vì không ai biết lý do thiết kế, mọi người lại chọn cách vá tạm. Xử lý từng triệu chứng riêng lẻ có thể không cắt được vòng lặp.
+Debt types often **reinforce each other**. If code is hard to decouple from an old SDK, upgrading dependencies requires a big refactor; because tests are insufficient, the team fears refactoring; because no one knows the design rationale, everyone picks quick patches. Treating symptoms in isolation may fail to break the cycle.
 
 ```mermaid
 flowchart LR
-    A["Thiết kế phụ thuộc chặt"] --> B["Nâng dependency tốn kém"]
-    B --> C["Trì hoãn nâng cấp"]
-    C --> D["Thay đổi về sau rủi ro hơn"]
-    E["Kiểm thử thiếu"] --> D
-    F["Tri thức không được ghi"] --> A
+    A["Tightly coupled design"] --> B["Costly dependency upgrades"]
+    B --> C["Delayed upgrades"]
+    C --> D["Future changes become riskier"]
+    E["Insufficient tests"] --> D
+    F["Unrecorded knowledge"] --> A
     F --> E
     D --> A
 ```
 
-Sơ đồ diễn đạt **một kiểu vòng lặp rủi ro**, không khẳng định mọi dự án đều đi theo đúng thứ tự đó.
+The diagram illustrates **one pattern of risk loop**, not claiming every project follows this exact sequence.
 
-## 3. Nợ thiết kế: mã chạy được nhưng khó thay đổi
+## 3. Design Debt: Code That Runs but Is Hard to Change
 
-Nợ thiết kế xuất hiện khi cấu trúc hiện tại buộc một thay đổi hợp lý phải **đụng đến nhiều trách nhiệm không liên quan** hoặc làm người sửa mã phải hiểu chi tiết đáng lẽ đã được che sau một ranh giới.
+Design debt appears when the current structure forces a reasonable change to **touch multiple unrelated responsibilities** or requires the editor to understand details that should have been hidden behind a boundary.
 
-### Những dấu hiệu đáng điều tra
+### Signs Worth Investigating
 
-- Một lớp nghiệp vụ vừa tính toán vừa tự tạo HTTP client, gọi SQL và gửi email.
-- Nhiều module import trực tiếp cùng một SDK hoặc DTO của dịch vụ ngoài.
-- Quy tắc tính giá, quyền truy cập hoặc chuyển trạng thái bị lặp ở nhiều nơi.
-- Những module đáng lẽ tách trách nhiệm lại phụ thuộc vòng vào nhau.
-- Một phương thức dài chứa nhiều nhánh của các use case khác nhau.
-- Chỉ thay công nghệ lưu trữ đã buộc sửa logic nghiệp vụ và hàng loạt kiểm thử.
+- A business class performs calculations while also instantiating an HTTP client, calling SQL, and sending emails.
+- Multiple modules directly import the same external service's SDK or DTOs.
+- Pricing, access control, or state transition rules are duplicated across multiple places.
+- Modules that ought to separate responsibilities depend circularly on one another.
+- A long method contains branches for many distinct use cases.
+- Simply changing storage technology forces edits to business logic and dozens of tests.
 
-**Không phải nhiều import hay nhiều dòng là bằng chứng tự thân.** Cần tìm tác động cụ thể: thời gian thay đổi tăng, loại thay đổi lặp lại, lỗi do sửa thiếu một nơi hoặc khó viết test vì các phụ thuộc bị gắn chặt.
+**Many imports or many lines are not proof by themselves.** Look for concrete impact: increased change time, recurring change patterns, bugs from missing an edit site, or hard-to-write tests due to tight coupling.
 
-### Ví dụ Java: logic báo giá gắn với chi tiết hạ tầng
+### Java Example: Quoting Logic Coupled to Infrastructure Details
 
-Giả sử ứng dụng tính tổng gồm tiền hàng và phí vận chuyển. Bản thiết kế ban đầu có thể viết:
+Suppose an application computes a total from merchandise subtotal and shipping fee. An initial design might look like:
 
 ```java
-// Ví dụ minh họa cấu trúc có nợ thiết kế.
-// ShippingHttpClient là một adapter kỹ thuật được giả định có sẵn.
+// Illustrative example of a structure with design debt.
+// ShippingHttpClient is an assumed available technical adapter.
 final class CheckoutService {
     private final ShippingHttpClient http = new ShippingHttpClient();
 
@@ -107,17 +107,17 @@ final class CheckoutService {
 }
 ```
 
-Đây là đoạn minh họa, **không phải ví dụ độc lập có thể biên dịch** nếu chưa có `ShippingHttpClient`. Nó cho thấy ba vấn đề:
+This is an illustrative snippet, **not a standalone compilable example** without `ShippingHttpClient`. It highlights three problems:
 
-1. `CheckoutService` tự tạo HTTP client, khiến unit test logic tổng tiền phụ thuộc kết nối và cấu hình thực tế.
-2. Phép cộng có thể tràn `long` và không có kiểm tra giá trị âm theo hợp đồng.
-3. Nếu đổi từ HTTP sang nguồn phí khác, chính lớp tính toán phải biết chi tiết chuyển đổi.
+1. `CheckoutService` instantiates the HTTP client itself, tying unit tests of total-amount logic to live connections and configuration.
+2. Addition can overflow `long` and lacks negative-value checks per contract.
+3. Switching from HTTP to another fee source forces the calculation class itself to know conversion details.
 
-Mục tiêu sửa không phải thêm thật nhiều interface. Ta chỉ cần một **ranh giới nhỏ cho dữ liệu phí** mà ứng dụng thực sự cần.
+The fix goal is not adding lots of interfaces. We just need a **small boundary for the fee data** the application actually requires.
 
-### Tách chính sách ứng dụng khỏi adapter
+### Separating Application Policy from the Adapter
 
-**`CheckoutQuoteService.java` — ví dụ Java 17:**
+**`CheckoutQuoteService.java` — Java 17 example:**
 
 ```java
 import java.util.Objects;
@@ -155,28 +155,28 @@ final class CheckoutQuoteService {
 }
 ```
 
-Lúc chạy, adapter HTTP vẫn có thể cung cấp phí; nhưng **logic tính tổng** chỉ biết `ShippingFeeSource`. Điểm khởi tạo ứng dụng chịu trách nhiệm cung cấp implementation thực tế.
+At runtime, an HTTP adapter can still supply the fee; however, the **total calculation logic** only knows `ShippingFeeSource`. The application composition root is responsible for supplying the real implementation.
 
-Giới hạn cần hiểu: tách interface **không** giải quyết việc adapter có thể timeout, trả dữ liệu sai hoặc dùng một kiểu tiền tệ khác. Hợp đồng của `ShippingFeeSource` còn phải quy định đơn vị tiền, lỗi và độ tin cậy; adapter cần kiểm thử tích hợp riêng. Trong ví dụ, tất cả giá trị được giả định cùng một đơn vị tiền nhỏ nhất và cùng loại tiền.
+A limitation to understand: extracting an interface **does not** solve adapter timeouts, malformed responses, or differing currencies. `ShippingFeeSource`'s contract must also specify currency units, errors, and reliability; the adapter needs separate integration testing. In this example, all values are assumed to share the same minor currency unit and currency.
 
-## 4. Nợ kiểm thử: thiếu bằng chứng để thay đổi tự tin
+## 4. Test Debt: Lacking Evidence to Change Confidently
 
-Nợ kiểm thử không chỉ là “chưa đạt 80% code coverage”. Nó xảy ra khi **hệ thống thiếu bằng chứng đủ tin cậy** để sửa đổi hoặc phát hành mà không phải dựa vào thử thủ công, đoán hành vi hoặc chấp nhận nguy cơ tái phát lỗi.
+Test debt is not merely "under 80% code coverage." It occurs when **the system lacks sufficiently reliable evidence** to modify or release without relying on manual testing, guessing behavior, or accepting regression risk.
 
-### Một số biểu hiện
+### Common Manifestations
 
-| Biểu hiện | Hệ quả có thể thấy | Hướng cải thiện |
+| Manifestation | Observable Consequence | Improvement Direction |
 | --- | --- | --- |
-| Chỉ test đường thành công. | Lỗi ở input biên, timeout và chuyển trạng thái sai. | Viết negative/boundary tests theo hợp đồng. |
-| Test chỉ kiểm `not null` hoặc status `200`. | Kết quả sai nhưng test vẫn xanh. | Kiểm chứng giá trị, bất biến, mã lỗi và tác dụng phụ. |
-| Test dùng quá nhiều mock phản chiếu implementation. | Refactor nội bộ làm test hỏng dù hành vi không đổi. | Test qua API/port rõ nghĩa; mock đúng ranh giới. |
-| Test flaky do thời gian, mạng, dữ liệu chung. | Nhóm mất niềm tin và bắt đầu bỏ qua CI. | Clock được tiêm vào, dữ liệu cô lập, môi trường xác định. |
-| Không có test tích hợp ở ranh giới quan trọng. | Adapter và DB sai dù unit test xanh. | Contract/integration tests cho giao thức, schema, transaction. |
-| Test chạy quá lâu nên hiếm được chạy. | Phản hồi chậm, lỗi chỉ lộ gần phát hành. | Phân tầng kiểm thử nhanh/chậm, chọn phạm vi hợp lý. |
+| Testing only the happy path. | Bugs on boundary inputs, timeouts, and invalid state transitions. | Write negative/boundary tests per contract. |
+| Tests check only `not null` or status `200`. | Wrong outputs while tests stay green. | Verify values, invariants, error codes, and side effects. |
+| Tests overuse mocks mirroring implementation. | Internal refactors break tests even when behavior is unchanged. | Test through meaningful APIs/ports; mock at true boundaries. |
+| Flaky tests due to time, network, or shared data. | Team loses trust and starts ignoring CI. | Inject clocks, isolate data, deterministic environments. |
+| No integration tests at key boundaries. | Adapters and DB fail despite green unit tests. | Contract/integration tests for protocols, schemas, transactions. |
+| Tests take too long so they are rarely run. | Slow feedback; bugs surface near release. | Tier fast/slow tests; scope appropriately. |
 
-### JUnit 5: tăng bằng chứng mà không phụ thuộc HTTP thật
+### JUnit 5: Increasing Evidence Without Real HTTP
 
-Từ `CheckoutQuoteService` ở mục 3, ta có thể viết những test có expected **độc lập với implementation**:
+Building on `CheckoutQuoteService` from Section 3, we can write tests whose expectations are **independent of implementation**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -230,437 +230,437 @@ class CheckoutQuoteServiceTest {
 }
 ```
 
-Những test này xác minh **tính tổng, đầu vào sai, giá trị trả về không hợp lệ và tràn số** mà không cần dựng HTTP server. Chúng giúp giảm chi phí thử tay khi sửa logic. Nhưng fake `ShippingFeeSource` không chứng minh nguồn phí HTTP thật trả đúng cấu trúc, đơn vị và mã lỗi; phần đó phải được bảo vệ tại adapter bằng kiểm thử contract hoặc integration phù hợp.
+These tests verify **summation, invalid inputs, invalid return values, and integer overflow** without spinning up an HTTP server. They cut manual testing costs during logic edits. However, a fake `ShippingFeeSource` does not prove the real HTTP fee source returns the right structure, unit, and error codes; that part must be protected at the adapter via appropriate contract or integration tests.
 
-### Kiểm thử cần độc lập với quyết định triển khai
+### Tests Should Be Independent of Implementation Choices
 
-Một test chỉ khẳng định “`http.fetchShippingFee()` được gọi đúng một lần” có thể gắn chặt với cách cài đặt, trong khi hợp đồng chỉ yêu cầu tổng tiền đúng. Khi cache được thêm vào, một số request không còn gọi HTTP nhưng hành vi vẫn đúng. Test nên khẳng định **những lời hứa thật sự cần giữ**; các lời gọi nội bộ chỉ nên bị kiểm tra nếu tần suất hoặc tác dụng phụ của chúng là một phần hợp đồng.
+A test asserting "`http.fetchShippingFee()` was called exactly once" can couple tightly to implementation details when the contract only requires the right total. Once caching is added, some requests no longer call HTTP while behavior remains right. Tests should assert **promises that genuinely must hold**; internal calls should only be verified if their frequency or side effects are part of the contract.
 
-### Characterization test khi chưa hiểu mã cũ
+### Characterization Tests When Legacy Code Is Unclear
 
-Với legacy code không có test, trước khi refactor có thể ghi lại các trường hợp **hành vi đang quan sát** (*characterization tests*). Mục đích là phát hiện những thay đổi ngoài ý muốn trong quá trình di trú.
+For untested legacy code, before refactoring you can record cases of **currently observed behavior** (*characterization tests*). The purpose is detecting unintended shifts during migration.
 
-Tuy nhiên, characterization test **không tự xác nhận hành vi cũ đúng nghiệp vụ**. Nếu mã cũ tính phí sai ở ngưỡng, test ghi nhận giá trị sai chỉ nên đóng vai trò công cụ di trú có nhãn rõ; khi xác nhận yêu cầu đúng, cần tạo test theo hợp đồng và sửa bug riêng.
+However, characterization tests **do not confirm legacy behavior is business-correct**. If legacy code miscalculates a threshold fee, a test recording the wrong value should only serve as a clearly labeled migration tool; once true requirements are confirmed, add contract tests and fix the bug separately.
 
-## 5. Nợ phụ thuộc: rủi ro nằm ngoài phần mã do nhóm viết
+## 5. Dependency Debt: Risk Outside Code Written by the Team
 
-Ứng dụng Java sử dụng JDK, framework, thư viện và plugin build. Mỗi dependency có thể kéo theo **transitive dependencies** (phụ thuộc gián tiếp). Khi chúng già đi hoặc không tương thích, chi phí thay đổi và xử lý sự cố có thể tăng dù code ứng dụng ít thay đổi.
+A Java application uses a JDK, frameworks, libraries, and build plugins. Each dependency can pull in **transitive dependencies**. As they age or turn incompatible, change and incident-handling costs can rise even if application code barely changes.
 
-### Những dạng nợ phụ thuộc cần phân biệt
+### Forms of Dependency Debt to Distinguish
 
-- **Thư viện không còn được hỗ trợ:** không có bản vá hoặc hướng dẫn tương thích mới.
-- **Phiên bản quá xa bản có thể nâng:** mỗi bước nâng cấp lớn có nhiều thay đổi API và hành vi.
-- **Phụ thuộc gián tiếp không được quan sát:** một thư viện kéo theo nhiều thành phần không ai biết đang hiện diện.
-- **Xung đột phiên bản:** hai nhánh dependency cần những phiên bản không tương thích của cùng một thư viện.
-- **Build thiếu khả năng tái hiện:** phiên bản động hoặc quy trình lấy artifact khiến hai lần build cùng commit có thể tạo ra dependency graph khác nhau.
-- **Mã ứng dụng gắn trực tiếp với API đặc thù của thư viện:** đổi provider phải sửa rộng trong logic nghiệp vụ.
+- **Unsupported libraries:** no patches or new compatibility guidance.
+- **Versions too far behind upgradable releases:** each major upgrade brings large API and behavior changes.
+- **Unobserved transitive dependencies:** one library pulls in many components nobody knows are present.
+- **Version conflicts:** two dependency branches require incompatible versions of the same library.
+- **Non-reproducible builds:** dynamic versions or artifact resolution cause two builds of the same commit to yield different dependency graphs.
+- **App code tied directly to library-specific APIs:** switching providers requires wide edits across business logic.
 
-Không phải mọi phiên bản cũ đều đã có lỗ hổng khai thác được. Ngược lại, một bản thư viện “mới nhất” không tự động an toàn hoặc tương thích. Cần đánh giá **phiên bản thực tế, môi trường sử dụng, đường khai thác, mức hỗ trợ và khả năng nâng cấp**.
+Not every old version has an exploitable vulnerability. Conversely, a "latest" library version is not automatically safe or compatible. Evaluate **actual version, runtime environment, exploit paths, support status, and upgradability**.
 
-### Phụ thuộc trực tiếp và gián tiếp
+### Direct and Transitive Dependencies
 
 ```mermaid
 flowchart TD
-    APP["Ứng dụng Java"] --> A["HTTP Client A"]
+    APP["Java Application"] --> A["HTTP Client A"]
     APP --> B["Framework B"]
     A --> C["JSON Library C"]
     B --> C
     B --> D["Logging Library D"]
 ```
 
-Một bản sửa ở thư viện JSON C có thể đòi đánh giá tác động qua cả A và B. Do đó chỉ xem danh sách `implementation(...)` trực tiếp là chưa đủ.
+A fix in JSON library C may require assessing impact across both A and B. Reviewing only the direct `implementation(...)` list is therefore insufficient.
 
-### Quy trình nhận diện và xử lý
+### Identification and Handling Process
 
-1. **Lập danh mục dependency hiện đang dùng.** Gồm direct, transitive, JDK, runtime và plugin build khi có liên quan; có thể dùng dependency report hoặc SBOM.
-2. **Xác định mức hỗ trợ và rủi ro.** Đối chiếu thông tin nhà phát hành, thay đổi API, thông báo bảo mật và chính sách hỗ trợ.
-3. **Đánh giá khả năng bị ảnh hưởng.** Một advisory không mặc nhiên đồng nghĩa mọi ứng dụng sử dụng thư viện đều khai thác được; cần xem phiên bản, cấu hình và đường gọi có liên quan.
-4. **Chọn lộ trình nâng cấp.** Thử nâng từng nhóm hợp lý, tránh thay đồng thời toàn bộ runtime và framework nếu khó cô lập nguyên nhân.
-5. **Chạy test theo ranh giới.** Unit, adapter contract, integration, schema, serialization và các kịch bản vận hành có tác động.
-6. **Đánh giá khả năng rollback.** Khi đổi protocol hoặc schema, quay về phiên bản cũ có còn an toàn không?
-7. **Gỡ dependency không còn dùng.** Không chỉ cập nhật phiên bản; giảm bề mặt phụ thuộc cũng có thể là mục tiêu.
+1. **Inventory current dependencies.** Include direct, transitive, JDK, runtime, and build plugins where relevant; use dependency reports or SBOMs.
+2. **Determine support status and risk.** Check vendor advisories, API changes, security notices, and support policies.
+3. **Assess actual exposure.** An advisory does not automatically mean every app using the library is exploitable; inspect version, configuration, and relevant call paths.
+4. **Choose an upgrade path.** Upgrade in sensible groups; avoid swapping the entire runtime and framework simultaneously if root causes become hard to isolate.
+5. **Run tests across boundaries.** Unit, adapter contract, integration, schema, serialization, and affected operational scenarios.
+6. **Evaluate rollback readiness.** When protocols or schemas change, is reverting to the previous version still safe?
+7. **Remove unused dependencies.** Do not only bump versions; shrinking the dependency surface can also be a goal.
 
-### Một ví dụ lệnh kiểm tra, không phải yêu cầu chạy trong bài học
+### Example Inspection Command, Not Required to Run in This Lesson
 
-Với dự án dùng Gradle, có thể kiểm tra một dependency trong cấu hình runtime:
+For a Gradle project, inspect a dependency in the runtime configuration:
 
 ```shell
 ./gradlew dependencyInsight --dependency example-client --configuration runtimeClasspath
 ```
 
-Đây là **lệnh minh họa**: `example-client` là tên placeholder cần thay bằng dependency thực, và cấu hình `runtimeClasspath` có thể khác tùy module. Tập công cụ khác (Maven, hệ thống quản lý SBOM) có thao tác tương ứng. Kết quả dependency graph chỉ giúp biết đang dùng gì; nó **không tự chứng minh** code đã an toàn hay tương thích.
+This is an **illustrative command**: `example-client` is a placeholder to replace with a real dependency, and `runtimeClasspath` may vary by module. Other toolchains (Maven, SBOM managers) have equivalent commands. Dependency graph output only tells you what is used; it **does not by itself prove** the code is safe or compatible.
 
-### Không chữa nợ phụ thuộc bằng cách vô hiệu hóa kiểm tra
+### Do Not Fix Dependency Debt by Disabling Checks
 
-Nếu một lần nâng cấp làm test lỗi, việc tắt test, khóa cảnh báo hoặc vô hiệu hóa kiểm tra chữ ký/tính toàn vẹn chỉ để build xanh thường **chuyển nợ từ phụ thuộc sang kiểm thử và an toàn chuỗi cung ứng**.
+If an upgrade breaks tests, disabling tests, suppressing warnings, or turning off signature/integrity checks just to make the build green usually **shifts debt from dependencies into testing and supply-chain security**.
 
-Thay vào đó, cần xác định lỗi do API thay đổi, hành vi khác, cấu hình mới, dữ liệu test không phù hợp hay thực sự có hồi quy. Việc hoãn nâng cấp có thể hợp lý trong một thời gian, nhưng phải ghi **mức rủi ro và thời hạn xem lại**, không chỉ “để sau”.
+Instead, identify whether failures stem from API changes, altered behavior, new configuration, unsuitable test data, or genuine regressions. Deferring an upgrade can be reasonable for a time, provided you record **risk level and review deadline**, rather than merely "later."
 
-## 6. Nợ tri thức: hệ thống không chỉ gồm source code
+## 6. Knowledge Debt: A System Is More Than Source Code
 
-Một hệ thống có thể có code sạch và test tốt nhưng vẫn khó bảo trì nếu những quyết định cốt lõi không được ghi lại. Ví dụ:
+A system can have clean code and good tests yet remain hard to maintain if key decisions are unrecorded. Examples:
 
-- Chỉ một người biết vì sao không được retry một loại giao dịch thanh toán.
-- Một ngưỡng tính phí được lưu trong config nhưng không ai biết nguồn phê duyệt.
-- Runbook khôi phục dữ liệu mô tả tên bảng cũ; khi có sự cố mới phát hiện không dùng được.
-- Người mới không biết service nào sở hữu dữ liệu khách hàng hoặc cách phát hành API tương thích.
-- Mọi cuộc họp lại tranh luận lại quyết định từng được giải quyết nhưng chưa có lý do hay đánh đổi.
+- Only one person knows why a certain payment transaction type must not be retried.
+- A fee threshold sits in configuration, yet nobody knows who approved it.
+- The data recovery runbook references old table names; only during an outage is it discovered unusable.
+- Newcomers do not know which service owns customer data or how to release compatible APIs.
+- Meetings keep re-arguing previously settled decisions that lack recorded rationale or trade-offs.
 
-**Nợ tri thức** là chi phí và rủi ro do những thông tin cần cho phát triển/vận hành **khó tìm, lỗi thời, chỉ tồn tại truyền miệng hoặc không có người sở hữu**.
+**Knowledge debt** is the cost and risk caused by development/operations information being **hard to find, outdated, oral-only, or unowned**.
 
-### Không phải cứ thiếu tài liệu là có nợ
+### Missing Documentation Is Not Always Debt
 
-Một helper nhỏ có tên và test rõ ràng có thể không cần một trang tài liệu riêng. Tài liệu dài nhưng lặp code hoặc đã lỗi thời còn nguy hiểm hơn việc không có nó.
+A small helper with clear naming and tests may not need a dedicated doc page. Long documentation that repeats code or is outdated is more dangerous than having none.
 
-Thông tin nên được ghi khi nó **không thể suy ra an toàn chỉ từ mã**, hoặc khi người khác cần biết nó để đưa ra quyết định:
+Information should be documented when it **cannot be safely inferred from code alone**, or when others need it to make decisions:
 
-| Loại tri thức | Ví dụ cần ghi | Vị trí thường phù hợp |
+| Knowledge Type | Examples to Record | Typical Appropriate Location |
 | --- | --- | --- |
-| **Hợp đồng công khai** | Input, output, mã lỗi, trạng thái và giới hạn. | API spec, JavaDoc, contract test. |
-| **Bất biến nghiệp vụ** | Tại sao phí không thể âm, thời điểm chốt giá. | Domain type, test, tài liệu nghiệp vụ ngắn. |
-| **Lý do kiến trúc** | Tại sao chọn đồng bộ thay vì event cho thao tác thanh toán. | Architecture Decision Record (ADR). |
-| **Quy trình vận hành** | Bước giảm tải hoặc khôi phục khi upstream lỗi. | Runbook có quyền truy cập phù hợp. |
-| **Phụ thuộc và sở hữu** | Service nào sở hữu schema, ai duyệt thay contract. | Service catalog, module ownership. |
-| **Cách xây dựng/phát hành** | Lệnh build, môi trường, điều kiện rollback. | Hướng dẫn phát triển và CI/CD được xác minh. |
+| **Public contract** | Inputs, outputs, error codes, states, and limits. | API spec, JavaDoc, contract tests. |
+| **Business invariants** | Why fees cannot be negative, when price is locked. | Domain types, tests, concise business docs. |
+| **Architectural rationale** | Why synchronous calls were chosen over events for payments. | Architecture Decision Record (ADR). |
+| **Operational procedures** | Shedding load or recovery steps when upstream fails. | Runbooks with appropriate access control. |
+| **Dependencies and ownership** | Which service owns a schema, who approves contract changes. | Service catalog, module ownership. |
+| **Build/release process** | Build commands, environments, rollback conditions. | Verified developer guides and CI/CD configs. |
 
-**Cốt lõi:** ghi đúng thông tin cho **đúng người cần dùng**, đúng nơi họ tìm và với một cách để biết nó còn hiệu lực.
+**Key principle:** record the right information for the **right audience**, where they look, with a way to verify it remains valid.
 
-### ADR: ghi quyết định, không chỉ kết quả
+### ADRs: Record the Decision, Not Just the Outcome
 
-Một ADR nhỏ có thể viết:
+A short ADR might read:
 
 ```markdown
-# ADR-007: Tách nguồn phí vận chuyển khỏi logic báo giá
+# ADR-007: Decouple Shipping Fee Source from Quoting Logic
 
-Trạng thái: Accepted
-Ngày: 2026-11-16
+Status: Accepted
+Date: 2026-11-16
 
-## Bối cảnh
-Logic báo giá tự tạo HTTP client. Test nghiệp vụ cần mạng
-và việc đổi nhà cung cấp làm sửa lớp tính tổng.
+## Context
+Quoting logic instantiates the HTTP client directly. Business tests need network
+access and changing providers forces edits to the total-calculation class.
 
-## Quyết định
-CheckoutQuoteService phụ thuộc ShippingFeeSource.
-Adapter HTTP triển khai hợp đồng này ở lớp hạ tầng.
+## Decision
+CheckoutQuoteService depends on ShippingFeeSource.
+The HTTP adapter implements this contract in the infrastructure layer.
 
-## Lý do và đánh đổi
-Unit test tách khỏi mạng; có thêm một interface và wiring.
-Không thay đổi contract API báo giá ngoài hệ thống.
+## Rationale and Trade-Offs
+Unit tests are decoupled from network; adds one interface and wiring.
+No change to the external quoting API contract.
 
-## Hệ quả và kiểm chứng
-Test giá trị, lỗi đầu vào và overflow ở tầng ứng dụng.
-Test mapping HTTP/status/timeout ở adapter.
+## Consequences and Verification
+Test values, invalid inputs, and overflow at the application layer.
+Test HTTP mapping/status/timeouts at the adapter.
 
-## Xem lại khi
-Có nhiều loại tiền tệ hoặc quy tắc chốt giá thay đổi.
+## Review When
+Multiple currencies are introduced or price-locking rules change.
 ```
 
-Đây là tài liệu **giả định trong ví dụ**, không phải quyết định đã được một tổ chức cụ thể phê duyệt. ADR nên có trạng thái như *Proposed*, *Accepted*, *Superseded* tùy quy ước và liên kết bản thay thế khi quyết định đổi. Không xóa lịch sử lý do chỉ để tài liệu trông “sạch”.
+This is a **hypothetical example document**, not a decision approved by a specific organization. ADRs should carry statuses such as *Proposed*, *Accepted*, *Superseded* by convention and link to replacements when decisions change. Do not erase historical rationale just to make docs look "clean."
 
-### Tránh tạo nợ tài liệu mới
+### Avoid Creating New Documentation Debt
 
-Tài liệu có thể lệch code (*documentation drift*). Vì vậy:
+Documentation can drift from code (*documentation drift*). Therefore:
 
-- Đặt người chịu trách nhiệm cho tài liệu hoặc runbook quan trọng.
-- Liên kết tài liệu với test/hợp đồng có thể kiểm tra khi phù hợp.
-- Review tài liệu trong cùng thay đổi làm ảnh hưởng hành vi.
-- Ghi phạm vi phiên bản, feature flag và môi trường khi cần.
-- Diễn tập runbook có rủi ro lớn; không chỉ đọc mà tin là nó chạy đúng.
-- Không đưa mật khẩu, token hoặc dữ liệu nhạy cảm vào ADR/runbook để “giúp vận hành tiện hơn”.
+- Assign an owner to important docs or runbooks.
+- Tie docs to executable tests/contracts where fitting.
+- Review documentation within the same change that affects behavior.
+- State version, feature flag, and environment scope when needed.
+- Rehearse high-risk runbooks; do not merely read them and assume they work.
+- Never put passwords, tokens, or sensitive data into ADRs/runbooks for "operational convenience."
 
-Tri thức nên được **chia sẻ và có thể kiểm chứng**, không chỉ chuyển sự phụ thuộc từ một người sang một tài liệu có nguy cơ bị bỏ quên.
+Knowledge should be **shared and verifiable**, not merely shifting dependency from one person onto a forgotten document.
 
-## 7. Bốn loại nợ tương tác trong một thay đổi Java
+## 7. Four Debt Types Interacting in a Java Change
 
-Giả sử team được giao thay nhà cung cấp phí vận chuyển:
+Suppose a team is tasked with replacing the shipping fee provider:
 
-| Trạng thái hiện tại | Điều xảy ra khi thay nhà cung cấp |
+| Current State | What Happens When Swapping the Provider |
 | --- | --- |
-| **Thiết kế:** service tự khởi tạo SDK ở nhiều lớp. | Phải thay API của SDK ở nhiều file, có nguy cơ sót nhánh. |
-| **Kiểm thử:** test chỉ kiểm tổng dương. | Khó biết cách đổi làm tính sai giá hay sai tiền tệ; phải kiểm thủ công. |
-| **Phụ thuộc:** SDK cũ còn kéo theo serializer đời cũ. | Nâng một SDK kéo theo thay đổi dependency graph và cách parse dữ liệu. |
-| **Tri thức:** không ghi cách xử lý timeout và retry. | Người thay dễ mặc định retry khi lỗi dù giao dịch có tác dụng phụ. |
+| **Design:** service instantiates SDK across multiple classes. | Must swap SDK APIs across multiple files; risk of missing branches. |
+| **Testing:** tests only check positive totals. | Hard to tell if conversion miscalculates price or currency; manual checks needed. |
+| **Dependencies:** old SDK pulls in an old serializer. | Upgrading one SDK alters the dependency graph and data parsing. |
+| **Knowledge:** timeout and retry handling are undocumented. | Implementer may default to retrying errors despite side effects. |
 
-Nếu chỉ thay SDK, phần còn lại của vòng rủi ro vẫn tồn tại. Một kế hoạch có tính hệ thống hơn:
+Simply swapping the SDK leaves the rest of the risk loop intact. A more systematic plan:
 
-1. Xác nhận hợp đồng và những hành vi bắt buộc giữ: đơn vị tiền, ngưỡng, lỗi và tác dụng phụ.
-2. Viết test cho hành vi quan trọng trước khi thay hạ tầng.
-3. Tạo một ranh giới port/adapter có mục đích rõ ràng nếu nó giảm phạm vi thay đổi.
-4. Nâng dependency và kiểm tra cách mapping JSON, lỗi, timeout ở adapter.
-5. Ghi lại quyết định về retry, tiền tệ và cách rollback; cập nhật runbook.
+1. Confirm the contract and mandatory invariants: currency units, thresholds, errors, and side effects.
+2. Write tests for critical behaviors before swapping infrastructure.
+3. Introduce a clear-purpose port/adapter boundary if it narrows change scope.
+4. Upgrade the dependency and verify JSON mapping, errors, and timeouts in the adapter.
+5. Document retry, currency, and rollback decisions; update runbooks.
 
-Không phải mọi thay đổi đều cần làm đủ năm bước với cùng độ sâu. Mức kiểm chứng phải tương xứng với rủi ro; nhưng **một thay đổi tốt nên giảm ít nhất một nguyên nhân gốc, không chỉ chuyển nợ sang một chỗ khác**.
+Not every change needs all five steps at full depth. Verification depth should match risk; yet **a good change should reduce at least one root cause, rather than shifting debt elsewhere**.
 
-## 8. Làm sao biết một khoản nợ đáng ưu tiên?
+## 8. How Do You Know a Debt Item Deserves Priority?
 
-Một backlog nợ kỹ thuật có hàng chục mục “refactor class X”, “viết lại test”, “nâng framework”. Nếu không có tác động và bằng chứng, rất khó quyết định thứ tự.
+A technical debt backlog holds dozens of items: "refactor class X," "rewrite tests," "upgrade framework." Without impact and evidence, ordering them is hard.
 
-### Ưu tiên theo chi phí và rủi ro
+### Prioritize by Cost and Risk
 
-Một cách thảo luận có cấu trúc là xét:
+A structured discussion considers:
 
-1. **Mức tác động:** nợ có ảnh hưởng đến tiền, dữ liệu, bảo mật, tính sẵn sàng hoặc năng suất nhóm không?
-2. **Tần suất đụng chạm:** khu vực mã có thường xuyên phải thay đổi hoặc bị lỗi không?
-3. **Chi phí phát sinh:** mỗi lần sửa thêm bao nhiêu công sức, test tay hoặc xử lý sự cố?
-4. **Rủi ro trì hoãn:** dependency hết hỗ trợ, nhân sự chuyển nhóm, deadline tương thích hoặc tăng lưu lượng có làm vấn đề nghiêm trọng hơn không?
-5. **Chi phí giảm nợ:** có thể xử lý theo bước nhỏ không; cần migration dữ liệu hoặc đổi hợp đồng công khai không?
-6. **Độ tin cậy của bằng chứng:** có số liệu/ca lỗi cụ thể hay chỉ là cảm giác “code hơi xấu”?
+1. **Impact:** does the debt affect money, data, security, availability, or team velocity?
+2. **Touch frequency:** is the code area edited often or plagued by recurring bugs?
+3. **Incurred surcharge:** how much extra effort, manual testing, or incident work does each change add?
+4. **Delay risk:** will end-of-support dependencies, staff turnover, compatibility deadlines, or traffic growth worsen the issue?
+5. **Paydown cost:** can it be tackled in small steps; does it need data migration or public contract changes?
+6. **Strength of evidence:** are there concrete numbers/failure cases, or just a feeling the "code looks messy"?
 
-### Ví dụ ma trận ưu tiên
+### Sample Priority Matrix
 
-| Khoản nợ minh họa | Bằng chứng | Mức ưu tiên có thể hợp lý |
+| Illustrative Debt Item | Evidence | Potentially Reasonable Priority |
 | --- | --- | --- |
-| Luồng hoàn tiền không có test retry sau timeout. | Có giao dịch quan trọng, chưa có kiểm chứng idempotency. | Cao vì hậu quả sai có thể lớn. |
-| Một thư viện xác thực đã hết hỗ trợ. | Nhà phát hành công bố dừng hỗ trợ; ứng dụng dùng ở ranh giới xác thực. | Cao; đánh giá lộ trình nâng cấp và biện pháp giảm thiểu sớm. |
-| Báo giá phải sửa năm file cùng nhau cho một quy tắc. | Nhiều PR gần đây cùng thay năm file và từng bỏ sót test. | Trung bình/cao tùy tần suất và tác động. |
-| Một helper có sáu tham số nhưng rõ nghĩa, ít thay. | Chưa có sai sót hoặc thay đổi lặp lại liên quan. | Thấp; có thể chưa cần refactor. |
-| Runbook xử lý mất kết nối DB đã lỗi thời. | Diễn tập không thành công, thời gian khôi phục kéo dài. | Cao nếu ảnh hưởng phục hồi production. |
+| Refund flow lacks timeout retry tests. | Handles critical transactions; idempotency unverified. | High because error consequences can be severe. |
+| An authentication library reached end of support. | Vendor announced EOL; app uses it at auth boundary. | High; evaluate upgrade roadmap and early mitigations. |
+| Quoting requires editing five files together for one rule. | Several recent PRs touched all five files and missed tests once. | Medium/high depending on frequency and impact. |
+| A helper has six parameters yet clear meaning and rarely changes. | No bugs or repeated edits related to it. | Low; may not need refactoring yet. |
+| DB connection-loss runbook is outdated. | Game-day drill failed; recovery time dragged out. | High if it impacts production recovery. |
 
-Các mức trên chỉ là **đánh giá định tính trong ví dụ**. Không có bảng điểm hay công thức nào thay được quyết định dựa trên bối cảnh hệ thống thực.
+These levels are **illustrative qualitative assessments**. No scoring table or formula replaces judgment grounded in the real system context.
 
-### Ước lượng “lãi” theo thay đổi
+### Estimating "Interest" per Change
 
-Giả sử một nhóm quan sát thấy việc sửa quy tắc phí phát sinh trung bình **2 giờ công việc bổ sung** vì phải cập nhật nhiều bản sao. Nếu cùng loại thay đổi xuất hiện **10 lần mỗi năm**, có thể ước lượng sơ bộ:
+Suppose a team observes that updating a fee rule incurs an average of **2 hours of extra work** because multiple copies must be updated. If the same change happens **10 times per year**, a rough estimate is:
 
 ```text
-Chi phí bổ sung dự kiến theo quan sát
-    ≈ 2 giờ/thay đổi × 10 thay đổi/năm
-    ≈ 20 giờ/năm
+Expected extra cost based on observation
+    ≈ 2 hours/change × 10 changes/year
+    ≈ 20 hours/year
 ```
 
-Đây là **ước lượng minh họa** dựa trên giả định, không phải dự báo chắc chắn hay phép tính ROI hoàn chỉnh. Số thay đổi tương lai có thể khác; chi phí sửa một lần có thể biến động; rủi ro lỗi, review, cơ hội bị trì hoãn và hiệu quả của refactor cũng cần được cân nhắc.
+This is an **illustrative estimate** built on assumptions, not a certain forecast or complete ROI calculation. Future change counts can vary; per-edit cost fluctuates; bug risk, review, delayed opportunities, and refactor effectiveness must also be weighed.
 
-Một khoản nợ có “lãi thời gian” nhỏ vẫn cần ưu tiên cao nếu hậu quả của một lỗi là mất dữ liệu, rò rỉ bí mật hoặc tạo giao dịch trùng.
+A debt item with small "time interest" still takes high priority if a single bug results in data loss, leaked secrets, or duplicate transactions.
 
-## 9. Ghi nợ thành mục có thể hành động
+## 9. Recording Debt as an Actionable Item
 
-Mục ghi nhận kém:
+Poor entry:
 
-> “Checkout code rất xấu, phải rewrite.”
+> "Checkout code is awful, must rewrite."
 
-Nó không nêu lỗi cụ thể, ảnh hưởng hay tiêu chí hoàn tất.
+It states no specific bug, impact, or completion criteria.
 
-Một mẫu ghi nhận hữu ích:
+A useful template:
 
-| Trường | Nội dung ví dụ |
+| Field | Example Content |
 | --- | --- |
 | **ID** | `DEBT-CHECKOUT-07`. |
-| **Loại nợ** | Thiết kế + kiểm thử. |
-| **Vị trí** | `CheckoutService` và adapter phí vận chuyển. |
-| **Triệu chứng** | Mỗi lần thay phí phải sửa nhiều lớp; unit test cần mạng. |
-| **Bằng chứng** | Hai lần sửa gần đây gây regression do thiếu nhánh; test không chạy offline. |
-| **Tác động** | Thời gian phát triển tăng, xác suất tính tổng sai khi đổi nguồn phí. |
-| **Nguyên nhân nghi ngờ** | Mã nghiệp vụ trực tiếp tạo và dùng HTTP client. |
-| **Phương án** | Tách `ShippingFeeSource`, thêm test giá trị và lỗi, adapter contract test. |
-| **Đánh đổi** | Tăng một interface và wiring; không đổi API công khai. |
-| **Người chịu trách nhiệm** | Chủ sở hữu module/nhóm được phân công. |
-| **Điều kiện hoàn tất** | Test chạy offline; đổi nguồn phí chỉ sửa adapter/wiring; hành vi API giữ nguyên. |
-| **Thời điểm xem lại** | Trước đợt đổi nhà cung cấp hoặc kỳ lập kế hoạch tiếp theo. |
+| **Debt type** | Design + testing. |
+| **Location** | `CheckoutService` and shipping fee adapter. |
+| **Symptoms** | Every fee change edits multiple classes; unit tests require network. |
+| **Evidence** | Two recent edits caused regressions from missed branches; tests fail offline. |
+| **Impact** | Longer dev time; risk of miscalculating totals when swapping fee source. |
+| **Suspected cause** | Business code directly instantiates and uses the HTTP client. |
+| **Proposal** | Extract `ShippingFeeSource`, add value and error tests, adapter contract tests. |
+| **Trade-offs** | Adds one interface and wiring; public API unchanged. |
+| **Owner** | Assigned module owner/team. |
+| **Definition of Done** | Tests run offline; swapping fee source only edits adapter/wiring; API behavior preserved. |
+| **Review point** | Before the next provider switch or planning cycle. |
 
-Điều kiện hoàn tất nên là **kết quả quan sát được**, không phải một câu “đã refactor sạch”. Ví dụ “không cần sửa lớp tính tiền để đổi adapter” kiểm chứng cụ thể hơn “kiến trúc tốt hơn”.
+Completion criteria should be **observable outcomes**, not "refactored cleanly." For instance, "no need to edit the pricing class to swap adapters" is far more verifiable than "better architecture."
 
-### Có thể dùng những tín hiệu nào?
+### What Signals Can Be Used?
 
-| Tín hiệu | Đối tượng mà nó gợi ý | Giới hạn |
+| Signal | What It Suggests | Limitations |
 | --- | --- | --- |
-| Số file thường thay cùng nhau. | Coupling hoặc quy tắc nhân bản. | Một thay đổi tính năng lớn có thể hợp lý khi sửa nhiều file. |
-| Branch coverage, mutation test. | Khoảng thiếu trong test và chất lượng assertion. | Coverage cao không chứng minh mọi hợp đồng đúng. |
-| Flaky-test rate, thời gian CI. | Nợ kiểm thử và phản hồi chậm. | Cần tách nguyên nhân hạ tầng với test design. |
-| Dependency age/support/advisory. | Nợ phụ thuộc và rủi ro cập nhật. | Thư viện cũ không tự động có lỗ hổng khai thác. |
-| Thời gian onboarding, câu hỏi lặp. | Nợ tri thức. | Có thể chịu ảnh hưởng tổ chức, không chỉ tài liệu. |
-| Thời gian sửa lỗi, tỷ lệ rollback. | “Lãi” của nợ và rủi ro vận hành. | Nhiều yếu tố khác cũng ảnh hưởng. |
+| Files often changing together. | Coupling or duplicated rules. | Large feature changes can legitimately edit many files. |
+| Branch coverage, mutation testing. | Gaps in tests and assertion quality. | High coverage does not prove every contract is right. |
+| Flaky-test rate, CI duration. | Test debt and slow feedback. | Must separate infra causes from test design. |
+| Dependency age/support/advisories. | Dependency debt and update risk. | Old libraries do not automatically have exploitable flaws. |
+| Onboarding duration, repeated questions. | Knowledge debt. | Can also reflect organizational factors beyond docs. |
+| Bug fix time, rollback rate. | Debt "interest" and operational risk. | Many other factors also influence these. |
 
-**Không tối ưu một con số đến mức mất mục tiêu thực.** Đưa coverage lên 100% bằng test yếu, đóng tất cả cảnh báo dependency bằng suppression hoặc tạo hàng trăm trang tài liệu không ai dùng có thể làm dashboard đẹp hơn nhưng nợ thực tế chưa giảm.
+**Do not optimize a number until you lose sight of the real goal.** Pushing coverage to 100% with weak assertions, silencing all dependency alerts via suppressions, or writing hundreds of unused doc pages can polish dashboards without reducing actual debt.
 
-## 10. Chọn chiến lược trả nợ phù hợp
+## 10. Choosing an Appropriate Paydown Strategy
 
-Không phải mọi khoản nợ đều cần “viết lại hệ thống”.
+Not every debt item requires "rewriting the system."
 
-### Trả nợ ngay khi chạm vào khu vực mã
+### Pay Down When Touching the Code Area
 
-Nếu đang sửa tính năng ở một lớp có logic lặp, có thể kết hợp một **refactor nhỏ được kiểm thử** với thay đổi cần thiết. Phù hợp khi chi phí thêm nhỏ, ranh giới rõ và test đủ để bảo vệ hành vi.
+When modifying a feature in a class with duplicated logic, you can pair a **small tested refactor** with the needed change. This fits when extra cost is small, boundaries are clear, and tests suffice to guard behavior.
 
-Ví dụ: đang thêm khu vực phí mới, trước hết đưa quy tắc tính phí dùng chung về một chính sách duy nhất rồi thêm test biên. Nhưng nên giữ **refactor không đổi hành vi** và **thay đổi nghiệp vụ** thành những bước có thể review/rollback riêng khi rủi ro cao.
+For example, when adding a new fee zone, first unify shared fee rules into one policy and add boundary tests. Still, keep **behavior-preserving refactors** and **business changes** reviewable/rollbackable as distinct steps when risk is high.
 
-### Đợt giảm nợ có kế hoạch
+### Planned Debt Reduction Cycles
 
-Khi cần nâng framework, thay thư viện đã hết hỗ trợ hoặc tách module có chu trình lớn, có thể cần công việc chuyên biệt với mục tiêu, mốc kiểm chứng và ngân sách rõ ràng.
+When upgrading frameworks, replacing EOL libraries, or breaking large module cycles, dedicated work with clear goals, verification milestones, and budget may be needed.
 
-Nên có các bước trung gian có giá trị độc lập:
+Include intermediate steps with standalone value:
 
-- Viết test hiện trạng và hợp đồng.
-- Chuyển một consumer sang interface mới.
-- Đưa phiên bản dependency lên một nhánh hỗ trợ.
-- Cập nhật một runbook và diễn tập lại.
+- Write characterization and contract tests.
+- Migrate one consumer to the new interface.
+- Bring dependency versions onto a supported branch.
+- Update a runbook and rehearse it.
 
-Tránh dự án “rewrite toàn bộ” kéo dài mà **không có bước nào chứng minh rủi ro đã giảm**.
+Avoid long "full rewrite" projects with **no milestones proving risk has dropped**.
 
-### Chấp nhận nợ có chủ đích
+### Accept Debt Intentionally
 
-Đôi khi chưa nên xử lý ngay vì:
+Sometimes it should not be addressed immediately because:
 
-- Khu vực mã sắp được loại bỏ.
-- Chi phí refactor hiện tại lớn hơn lợi ích dự kiến trong thời gian còn sử dụng.
-- Cần đợi hợp đồng ngoài hệ thống ổn định để tránh làm lại.
-- Tồn tại rủi ro nhưng đã có giới hạn sử dụng và biện pháp giảm thiểu tạm thời.
+- The code area is scheduled for retirement.
+- Current refactoring cost exceeds expected benefit over remaining lifetime.
+- External contracts need to stabilize to avoid rework.
+- Risk exists, yet usage limits and temporary mitigations are in place.
 
-**Chấp nhận nợ không có nghĩa bỏ quên**. Cần ghi lý do, điều kiện xem lại và người chịu trách nhiệm. Nếu nợ liên quan lỗ hổng đã khai thác hoặc nguy cơ mất dữ liệu cấp bách, phải dùng quy trình ứng phó phù hợp chứ không viện “nợ chưa đến hạn”.
+**Accepting debt does not mean forgetting it.** Document rationale, review conditions, and an owner. If the debt involves an actively exploited flaw or urgent data-loss risk, use incident response rather than claiming "the debt isn't due yet."
 
-## 11. Một kế hoạch giảm nợ theo từng bước cho Java
+## 11. A Step-by-Step Debt Reduction Plan for Java
 
-Giả sử mục tiêu là giảm nợ ở luồng báo giá đã mô tả:
+Suppose the goal is reducing debt in the quoting flow described earlier:
 
 ```mermaid
 flowchart TD
-    A["Xác nhận hành vi và rủi ro hiện tại"] --> B["Ghi test giá trị/biên và lỗi"]
-    B --> C["Tách port ShippingFeeSource"]
-    C --> D["Di trú caller, giữ API ngoài ổn định"]
-    D --> E["Nâng và kiểm thử HTTP adapter"]
-    E --> F["Ghi ADR, cập nhật runbook"]
-    F --> G["Đo lại bằng tiêu chí hoàn tất"]
+    A["Confirm current behavior and risks"] --> B["Write value/boundary and error tests"]
+    B --> C["Extract ShippingFeeSource port"]
+    C --> D["Migrate callers, keep external API stable"]
+    D --> E["Upgrade and test HTTP adapter"]
+    E --> F["Write ADR, update runbook"]
+    F --> G["Re-evaluate against completion criteria"]
 ```
 
-### Bước 1 — Xác nhận hợp đồng
+### Step 1 — Confirm the Contract
 
-Trước khi sửa code, cần biết:
+Before editing code, know:
 
-- Tiền hàng và phí vận chuyển theo đơn vị nào, có cùng loại tiền không?
-- Giá trị 0 có nghĩa miễn phí thật hay lỗi upstream?
-- Khi upstream timeout, hệ thống trả lỗi hay fallback; có cho phép dùng dữ liệu cũ không?
-- Có tác dụng phụ nào khi “chỉ tính báo giá” không?
-- API báo giá có phải giữ schema và mã lỗi hiện tại không?
+- What unit do goods and shipping fees use, and are they the same currency?
+- Does 0 mean truly free shipping or an upstream error?
+- On upstream timeout, does the system error out or fall back; is stale data allowed?
+- Are there any side effects when "just calculating a quote"?
+- Must the quoting API keep its current schema and error codes?
 
-Đây là nơi phát hiện **nợ tri thức**. Nếu những câu hỏi không có câu trả lời, việc tách lớp quá sớm có thể chỉ cố định một hợp đồng đang bị hiểu sai.
+This is where **knowledge debt** surfaces. If these questions lack answers, extracting classes too early may cement a misunderstood contract.
 
-### Bước 2 — Đặt bằng chứng kiểm thử
+### Step 2 — Establish Test Evidence
 
-Viết test theo hợp đồng thay vì theo chi tiết HTTP client. Test giá trị, đầu vào sai, lỗi upstream, tràn số và nếu cần cả lỗi serialize/deserialize. Tách:
+Write tests against the contract rather than HTTP client internals. Test values, invalid inputs, upstream errors, overflow, and serialization/deserialization failures if needed. Separate:
 
-- Unit test cho phép tính và chính sách trong `CheckoutQuoteService`.
-- Adapter/contract test cho HTTP request-response, tiền tệ, timeout.
-- Integration test cho hành vi phụ thuộc dữ liệu hoặc transaction thực.
+- Unit tests for calculations and policies in `CheckoutQuoteService`.
+- Adapter/contract tests for HTTP request-response, currency, and timeouts.
+- Integration tests for behavior relying on real data or transactions.
 
-**Đừng biến test “ghi nhận hiện trạng” thành yêu cầu nghiệp vụ** khi có nghi ngờ mã cũ sai.
+**Do not turn "current-behavior tests" into business requirements** when legacy code is suspected wrong.
 
-### Bước 3 — Thay một ranh giới, không đổi mọi thứ cùng lúc
+### Step 3 — Swap One Boundary, Not Everything at Once
 
-Cho `CheckoutQuoteService` nhận `ShippingFeeSource`, giữ adapter HTTP ở tầng hạ tầng. Tại điểm khởi động, tạo implementation và truyền vào service. Nếu dùng framework DI, nguyên tắc tương tự; không bắt buộc dùng một framework cụ thể.
+Have `CheckoutQuoteService` accept `ShippingFeeSource`, keeping the HTTP adapter in the infrastructure layer. At startup, instantiate the implementation and pass it to the service. If using a DI framework, the principle is the same; no specific framework is required.
 
-### Bước 4 — Nâng dependency và xác minh
+### Step 4 — Upgrade Dependencies and Verify
 
-Kiểm tra phiên bản client, cách xử lý lỗi, serialization, timeout, pool và cấu hình TLS theo hợp đồng. Chạy test adapter với stub phù hợp rồi test tích hợp nơi có thể. Không dùng kết quả unit test giả để kết luận HTTP provider thật vẫn tương thích.
+Check client version, error handling, serialization, timeouts, pooling, and TLS config against the contract. Run adapter tests with appropriate stubs, then integration tests where possible. Never use mocked unit test results to conclude a real HTTP provider remains compatible.
 
-### Bước 5 — Chuyển tri thức thành tài sản dùng được
+### Step 5 — Turn Knowledge into Usable Assets
 
-Ghi ADR ngắn về hướng phụ thuộc và đánh đổi, cập nhật ví dụ tích hợp, hướng dẫn xử lý lỗi upstream và phương án rollback. Liên kết những phần có thể thực thi với test hoặc CI để giảm nguy cơ tài liệu lỗi thời.
+Write a short ADR on dependency direction and trade-offs, update integration examples, upstream error handling guides, and rollback plans. Link executable parts to tests or CI to reduce documentation drift.
 
-### Bước 6 — Đánh giá nợ đã giảm thật chưa
+### Step 6 — Evaluate Whether Debt Really Decreased
 
-Một số tiêu chí có thể kiểm chứng:
+Verifiable criteria:
 
-| Trước | Sau kỳ vọng | Cách kiểm chứng |
+| Before | Expected After | How to Verify |
 | --- | --- | --- |
-| Unit test cần HTTP thực. | Logic báo giá test offline. | Chạy `CheckoutQuoteServiceTest` không khởi tạo HTTP server. |
-| Đổi provider phải sửa service nghiệp vụ. | Chỉ adapter/wiring thay đổi nếu hợp đồng giữ nguyên. | Thử thay fake/adapter khác trong build thử. |
-| Không biết logic timeout thuộc ai. | Hợp đồng lỗi có owner và test. | Xem ADR/contract test và thực hiện kịch bản timeout. |
-| Dependency cũ không được theo dõi. | Có danh mục version, trạng thái hỗ trợ và lộ trình nâng. | Review dependency report và kết quả kiểm thử nâng cấp. |
-| Quy tắc tiền tệ chỉ truyền miệng. | Đơn vị và giới hạn được ghi và kiểm tra. | Test giá trị, adapter mapping và tài liệu hợp đồng. |
+| Unit tests need live HTTP. | Quoting logic tests offline. | Run `CheckoutQuoteServiceTest` without starting an HTTP server. |
+| Swapping providers edits business service. | Only adapter/wiring changes if contract holds. | Swap in another fake/adapter in a test build. |
+| Unclear who owns timeout logic. | Error contract has owner and tests. | Inspect ADR/contract tests and simulate timeout scenario. |
+| Old dependencies untracked. | Inventory with versions, support status, upgrade path. | Review dependency report and upgrade test results. |
+| Currency rules only oral. | Units and bounds documented and tested. | Value tests, adapter mapping, and contract docs. |
 
-Nếu chỉ chuyển HTTP client sang một lớp khác nhưng mọi service vẫn import DTO SDK cũ và test vẫn chỉ happy path, kết quả có thể mới là **đổi vị trí nợ**, chưa giải quyết nguyên nhân.
+If you merely move the HTTP client into another class while every service still imports old SDK DTOs and tests remain happy-path only, you may have **relocated debt** without solving the root cause.
 
-## 12. Ngăn nợ mới tích tụ nhanh hơn tốc độ trả
+## 12. Prevent New Debt from Accumulating Faster Than Paydown
 
-Giảm nợ sẽ không bền nếu mỗi tính năng mới lặp lại cùng cách gây nợ.
+Debt reduction will not last if every new feature repeats the same debt-creating habits.
 
-### Hàng rào ở thời điểm phát triển
+### Development-Time Guardrails
 
-1. **Review ranh giới trách nhiệm:** module nghiệp vụ không cần biết chi tiết HTTP/DB trừ khi có lý do rõ.
-2. **Thêm test cho rủi ro thực:** input biên, trạng thái, lỗi, tác dụng phụ và hợp đồng ngoài.
-3. **Kiểm tra dependency trong CI:** biết những thành phần mới được đưa vào và thay đổi phiên bản quan trọng.
-4. **Ghi quyết định khác thường:** tại sao chọn cách tạm, nợ nào được chấp nhận và điều kiện xem lại.
-5. **Duy trì ownership:** biết ai chịu trách nhiệm về module, runbook và contract.
-6. **Đo sự thay đổi theo thời gian:** thời gian kiểm thử, flakiness, lỗi tái phát và chi phí nâng cấp.
+1. **Review responsibility boundaries:** business modules should not know HTTP/DB details without clear reason.
+2. **Add tests for real risks:** boundary inputs, states, errors, side effects, and external contracts.
+3. **Check dependencies in CI:** know what new components enter and watch major version shifts.
+4. **Record unusual decisions:** why a temporary path was chosen, what debt is accepted, and review triggers.
+5. **Maintain ownership:** know who owns modules, runbooks, and contracts.
+6. **Track trends over time:** test duration, flakiness, recurring bugs, and upgrade costs.
 
-Không cần biến tất cả thành gate cứng. Một dự án nhỏ có thể bắt đầu bằng checklist review và vài phép kiểm tra đáng tin; dự án có hệ quả bảo mật hoặc giao dịch lớn cần thêm ràng buộc tự động tương xứng.
+Do not turn everything into a hard gate. Small projects can start with a review checklist and a few reliable checks; projects with heavy security or transaction consequences need stronger automated constraints.
 
-### Tránh tạo “nợ quy trình”
+### Avoid Creating "Process Debt"
 
-Nếu quy trình đòi điền một biểu mẫu dài cho mọi thay đổi nhỏ, tài liệu sẽ nhanh chóng bị làm cho có. Tập trung vào **thông tin giúp quyết định và kiểm chứng**: điều gì đang đánh đổi, ai bị ảnh hưởng, khi nào phải xem lại, và bằng chứng nào cho thấy vấn đề đã được giải quyết.
+If the process requires filling out a long form for every minor change, docs quickly become box-ticking. Focus on **information that drives decisions and verification**: what is being traded off, who is affected, when to review, and what evidence proves the issue resolved.
 
-## 13. Những ngộ nhận phổ biến
+## 13. Common Misconceptions
 
-**“Nợ kỹ thuật chỉ là code xấu.”** Nợ còn nằm trong kiểm thử thiếu tin cậy, dependency khó nâng và tri thức vận hành không được bảo tồn.
+**"Technical debt is just bad code."** Debt also lives in unreliable tests, hard-to-upgrade dependencies, and unpreserved operational knowledge.
 
-**“Càng nhiều interface càng ít nợ.”** Abstraction thừa cũng có chi phí. Chỉ tách khi nó tạo ranh giới có ý nghĩa và giảm tác động thay đổi.
+**"More interfaces means less debt."** Unnecessary abstractions carry costs too. Extract only when it creates a meaningful boundary and shrinks change impact.
 
-**“Test coverage cao nghĩa là không có nợ kiểm thử.”** Test có thể chạy nhiều dòng nhưng assertion yếu, bỏ qua lỗi tích hợp và dễ flaky.
+**"High test coverage means zero test debt."** Tests can execute many lines with weak assertions, skip integration failures, and flake easily.
 
-**“Thư viện cũ đồng nghĩa có lỗ hổng.”** Cần xác minh advisory, phiên bản, đường sử dụng và hỗ trợ thực tế; không đánh đồng tuổi với mức bị khai thác.
+**"Old libraries automatically have vulnerabilities."** Verify advisories, versions, usage paths, and actual support; do not equate age with exploitability.
 
-**“Nâng tất cả dependency lên bản mới nhất là hết nợ.”** Có thể phát sinh thay đổi API, rủi ro tương thích và test mới cần thiết. Mục tiêu là phiên bản được hỗ trợ, phù hợp và có bằng chứng an toàn.
+**"Upgrading every dependency to latest removes debt."** API breaks, compatibility risks, and new test needs can arise. The goal is supported, fitting versions with safety evidence.
 
-**“Viết thật nhiều tài liệu là trả được nợ tri thức.”** Tài liệu không có owner, không truy cập được hoặc không còn khớp hành vi chỉ chuyển sự phụ thuộc từ người sang văn bản.
+**"Writing lots of docs pays off knowledge debt."** Unowned, inaccessible, or out-of-sync docs merely shift dependency from people to paper.
 
-**“Nợ luôn do lập trình viên cẩu thả.”** Nợ có thể là đánh đổi có chủ đích hoặc hệ quả của yêu cầu và môi trường thay đổi.
+**"Debt is always due to careless developers."** Debt can be an intentional trade-off or the result of changing requirements and environments.
 
-**“Cần trả hết nợ trước khi làm tính năng.”** Không thực tế với nhiều hệ thống. Nên ưu tiên theo tác động và kết hợp giảm nợ trong những khu vực sẽ tiếp tục thay đổi.
+**"We must pay off all debt before building features."** Unrealistic for most systems. Prioritize by impact and weave debt reduction into areas undergoing change.
 
-**“Rewrite toàn bộ là cách chắc chắn sạch nợ.”** Viết lại có thể làm mất tri thức nghiệp vụ, đưa vào lỗi mới và trì hoãn giá trị. Cần các mốc kiểm chứng và đánh giá chi phí chuyển đổi.
+**"A full rewrite guarantees zero debt."** Rewrites can lose domain knowledge, introduce new bugs, and delay value. Verification milestones and transition costs are essential.
 
-**“Nợ được đóng khi ticket chuyển Done.”** Cần chứng minh hành vi, khả năng nâng cấp hoặc chi phí thay đổi đã được cải thiện theo tiêu chí chấp nhận.
+**"Debt is closed when the ticket moves to Done."** You must prove behavior, upgradability, or change cost improved against acceptance criteria.
 
-## 14. Checklist đánh giá một khoản nợ mới
+## 14. Checklist for Evaluating a New Debt Item
 
-Khi thấy một đoạn mã khó hiểu hoặc một công cụ báo cảnh báo, hãy trả lời:
+When encountering confusing code or a tool warning, answer:
 
-1. **Vấn đề cụ thể là gì?** Thiết kế, kiểm thử, phụ thuộc, tri thức hay kết hợp?
-2. **Có phải bug cần xử lý ngay không?** Có vi phạm hợp đồng, mất dữ liệu hoặc nguy cơ bảo mật cấp bách không?
-3. **Chi phí nào đang phát sinh?** Thời gian sửa, test thủ công, incident, on-call hay lộ trình nâng JDK?
-4. **Có bằng chứng không?** PR lặp, test flaky, advisory, runbook diễn tập thất bại hoặc phản hồi người dùng?
-5. **Nếu chưa sửa sẽ ra sao?** Trong ba tháng tới có thay đổi, tăng tải, deadline hỗ trợ hay chuyển giao nhân sự không?
-6. **Giảm nợ ở ranh giới nào là đủ?** Có thể sửa một nguồn quy tắc, thêm test hay adapter thay vì rewrite không?
-7. **Những tác động phụ của việc sửa?** API compatibility, migration dữ liệu, build, môi trường và rủi ro triển khai?
-8. **Cách xác minh hoàn tất?** Những test, chỉ số hoặc thao tác bảo trì nào sẽ chứng minh cải thiện?
-9. **Ai sở hữu và khi nào xem lại?** Nếu chấp nhận trì hoãn, lý do và thời điểm phải rõ.
-10. **Làm sao tránh tái tích tụ?** Review, test, dependency policy, ADR hoặc cải thiện quy trình nào có ích?
+1. **What is the specific issue?** Design, testing, dependencies, knowledge, or a combination?
+2. **Is it a bug needing immediate fixing?** Are contracts violated, data lost, or urgent security risks present?
+3. **What costs are incurring?** Edit time, manual tests, incidents, on-call, or JDK upgrade roadmap?
+4. **Is there evidence?** Repeated PRs, flaky tests, advisories, failed runbook drills, or user feedback?
+5. **What happens if unfixed?** Over the next three months, are changes, traffic spikes, support deadlines, or handovers coming?
+6. **Which boundary is enough to reduce debt?** Can fixing one rule owner, adding tests, or adding an adapter suffice instead of rewriting?
+7. **What are the side effects of fixing?** API compatibility, data migrations, build, environment, and rollout risk?
+8. **How to verify completion?** Which tests, metrics, or maintenance tasks will prove improvement?
+9. **Who owns it and when to review?** If deferring intentionally, rationale and date must be explicit.
+10. **How to prevent re-accumulation?** Which review rules, tests, dependency policies, ADRs, or process improvements help?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Một lớp Java tự tạo HTTP client và khó kiểm thử offline. Đây có phải là nợ kỹ thuật?
+**Question 1.** A Java class instantiates an HTTP client itself and is hard to test offline. Is this technical debt?
 
-*Gợi ý:* Có thể là nợ thiết kế nếu cấu trúc làm mỗi lần đổi provider tốn công hoặc gây lỗi; cũng có thể tạo nợ kiểm thử. Cần bằng chứng về chi phí/rủi ro chứ không chỉ thấy từ khóa `new`.
+*Hint:* It can be design debt if the structure makes provider swaps costly or error-prone; it can also create test debt. Look for evidence of cost/risk rather than just spotting the `new` keyword.
 
-**Câu 2.** Dự án có 90% line coverage nhưng không test trường hợp thanh toán timeout sau khi provider đã xử lý. Vì sao có thể vẫn có nợ kiểm thử?
+**Question 2.** A project has 90% line coverage but never tests payment timeouts after the provider already processed the charge. Why might test debt still exist?
 
-*Gợi ý:* Coverage không chứng minh mọi hợp đồng hoặc tình huống lỗi quan trọng. Rủi ro retry tạo giao dịch trùng có thể chưa được kiểm chứng ở cấp tích hợp.
+*Hint:* Coverage does not prove all contracts or critical failure cases are verified. Risk of retries creating duplicate transactions may remain untested at the integration level.
 
-**Câu 3.** Một thư viện đã nhiều năm không nâng cấp nhưng vẫn được nhà phát hành hỗ trợ và chạy đúng. Có cần ưu tiên thay ngay?
+**Question 3.** A library has not been upgraded in years yet remains vendor-supported and works correctly. Must it be replaced immediately?
 
-*Gợi ý:* Không thể chỉ dựa vào tuổi. Đánh giá vòng đời hỗ trợ, advisory, mức sử dụng, khả năng nâng cấp và chi phí trì hoãn.
+*Hint:* Do not judge by age alone. Assess support lifecycle, advisories, usage scope, upgradability, and cost of delay.
 
-**Câu 4.** Một runbook phục hồi dữ liệu chỉ được biết qua lời kể và chưa ai thử lại sau khi đổi schema. Đó là loại nợ nào và vì sao nguy hiểm?
+**Question 4.** A data recovery runbook is known only by word of mouth and has not been re-tested since a schema change. What kind of debt is this and why is it dangerous?
 
-*Gợi ý:* Nợ tri thức; thời gian khôi phục phụ thuộc cá nhân và hướng dẫn chưa được kiểm chứng, có thể gây sai thao tác khi sự cố thật.
+*Hint:* Knowledge debt; recovery time depends on individuals and unverified instructions, risking wrong actions during real incidents.
 
-**Câu 5.** Tách logic báo giá khỏi adapter HTTP nhưng không bổ sung test hay cập nhật quyết định retry có đủ để giải quyết mọi khoản nợ liên quan chưa?
+**Question 5.** Separating quoting logic from the HTTP adapter without adding tests or updating retry decisions—is that enough to resolve all related debt?
 
-*Gợi ý:* Chưa. Nợ thiết kế có thể giảm, nhưng nợ kiểm thử và tri thức còn tồn tại; adapter và dependency vẫn cần được kiểm chứng.
+*Hint:* Not yet. Design debt may drop, but test and knowledge debt remain; adapters and dependencies still need verification.
 
-**Câu 6.** Vì sao một mục backlog “Refactor checkout cho sạch” khó ưu tiên hơn một mục có bằng chứng và tiêu chí hoàn tất?
+**Question 6.** Why is a backlog item "Refactor checkout cleanly" harder to prioritize than one with evidence and completion criteria?
 
-*Gợi ý:* Chưa biết tác động, chi phí, rủi ro hoặc kết quả cần đạt. Viết rõ hành vi khó thay đổi, cách xử lý và phép xác minh giúp quyết định có cơ sở.
+*Hint:* Impact, cost, risk, and target outcome are unknown. Clarifying hard-to-change behaviors, approach, and verification enables evidence-based decisions.
 
-**Câu 7.** Một quyết định tạm thời được ghi thành ADR và có ngày xem lại. Điều đó có làm nó không còn là nợ?
+**Question 7.** A temporary decision is recorded in an ADR with a review date. Does that mean it is no longer debt?
 
-*Gợi ý:* Không hẳn. Ghi nhận làm **nợ được quản lý**, không xóa chi phí phát sinh. Cần xử lý hoặc chủ động chấp nhận theo lợi ích/rủi ro.
+*Hint:* Not quite. Documenting makes it **managed debt**, not zero cost. Address or consciously accept it based on benefit/risk.
 
-## Ghi nhớ
+## Takeaways
 
-- **Nợ kỹ thuật không chỉ nằm trong mã**, mà còn trong thiết kế, kiểm thử, dependency và tri thức cần để bảo trì/vận hành.
-- **Phần gốc và “lãi” là ẩn dụ hữu ích** cho chi phí xử lý và chi phí phát sinh theo thời gian; không nên xem như con số tài chính tuyệt đối.
-- **Các loại nợ có thể khuếch đại nhau**: thiết kế phụ thuộc chặt làm nâng thư viện khó, thiếu test làm thay đổi rủi ro, thiếu tri thức khiến cả hai chậm hơn.
-- **Đo bằng tác động thực và bằng chứng**: tần suất sửa, lỗi tái phát, flakiness, support status và khả năng khôi phục; không chỉ đếm smell, coverage hay số ticket.
-- **Trả nợ từng bước và kiểm chứng được** thường an toàn hơn rewrite không có mốc; nợ được chấp nhận vẫn cần owner và thời điểm xem lại.
-- **Mục tiêu cuối là giảm chi phí và rủi ro của thay đổi trong tương lai** mà vẫn giữ đúng hợp đồng nghiệp vụ hiện tại.
+- **Technical debt lives not only in code**, but also in design, testing, dependencies, and the knowledge needed for maintenance/operations.
+- **Principal and "interest" are useful metaphors** for remediation cost and ongoing cost over time; do not treat them as exact financial figures.
+- **Debt types amplify one another**: tight design makes library upgrades hard, missing tests make changes risky, missing knowledge slows both down.
+- **Measure by real impact and evidence**: edit frequency, recurring bugs, flakiness, support status, and recoverability; do not merely count smells, coverage, or tickets.
+- **Incremental, verifiable paydown** is usually safer than milestone-free rewrites; accepted debt still needs an owner and review point.
+- **The ultimate goal is lowering future cost and risk of change** while keeping current business contracts intact.
 
-**Câu hỏi ra quyết định:** “Nếu chưa sửa vấn đề này, những thay đổi nào sắp tới sẽ trở nên chậm hơn hoặc nguy hiểm hơn; và bằng chứng nào cho thấy phương án xử lý thật sự giảm chi phí/rủi ro ấy?”
+**Decision question:** "If this issue stays unfixed, which upcoming changes become slower or more dangerous; and what evidence shows the proposed fix actually reduces that cost/risk?"

@@ -1,112 +1,112 @@
-# Giữ thay đổi đủ tập trung để người khác đánh giá được
+# Keeping Changes Focused Enough for Others to Review
 
-Một pull request được mở để sửa quy tắc miễn phí giao hàng. Khi reviewer mở diff, họ thấy cùng lúc: hàng nghìn dòng được formatter viết lại, một lớp được tách thành nhiều service, điều kiện ngưỡng giá thay đổi, migration thêm cột database, thư viện được nâng phiên bản và một phần logging bị xóa. Mỗi thay đổi có thể có lý do riêng, nhưng reviewer phải tự tìm xem phần nào thực sự sửa lỗi, phần nào chỉ đổi cấu trúc và phần nào có thể ảnh hưởng dữ liệu đang chạy.
+A pull request is opened to fix the free-shipping rule. When the reviewer opens the diff, they see all at once: thousands of lines reformatted by a formatter, a class split into multiple services, a price-threshold condition changed, a migration adding a database column, a library version bump, and some logging deleted. Each change may have its own reason, yet the reviewer must figure out which part actually fixes the bug, which part only restructures, and which part could affect live data.
 
-Khi phạm vi bị trộn, việc đánh giá trở nên khó hơn: reviewer khó xác định ý định, khó nhận ra lỗi trong diff lớn và khó biết test nào bảo vệ hành vi nào. Nếu phát hiện vấn đề, việc tìm nguyên nhân và hoàn tác cũng tốn công hơn.
+When scopes are mixed, evaluation becomes harder: reviewers struggle to identify intent, spot defects inside a large diff, and map which tests guard which behaviors. If an issue is found, tracing root causes and reverting also take more effort.
 
-**Giữ thay đổi đủ tập trung để người khác đánh giá được** là thiết kế một change set có mục đích rõ, các phần liên quan chặt chẽ với nhau và phạm vi vừa đủ để reviewer hiểu được tác động. Điều đó không có nghĩa mọi pull request phải cực nhỏ. Một thay đổi cần nhiều file để giữ hợp đồng nhất quán vẫn có thể là một đơn vị review tốt; ngược lại, một PR chỉ có vài dòng nhưng che giấu nhiều tác động ngoài phạm vi vẫn khó đánh giá.
+**Keeping changes focused enough for others to review** means designing a change set with a clear purpose, closely related parts, and a scope tight enough for reviewers to grasp its impact. That does not mean every pull request must be tiny. A change spanning multiple files to keep a contract consistent can still be a good review unit; conversely, a few-line PR hiding multiple out-of-scope effects remains hard to evaluate.
 
-Trong chương **Rà soát mã** thuộc module `CODE_QUALITY_FUNDAMENTALS`, cách tổ chức thay đổi ảnh hưởng trực tiếp tới khả năng xây dựng mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Review hiệu quả cần giúp người khác kiểm tra được vấn đề, lý do sửa, hành vi mới, rủi ro và bằng chứng xác minh.
+In the **Code Review** chapter of the `CODE_QUALITY_FUNDAMENTALS` module, how changes are organized directly impacts the ability to build code that is **reliable, understandable, and easy to change**. Effective reviews help others check the problem, fix rationale, new behavior, risks, and verification evidence.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện diff đang trộn nhiều mục tiêu độc lập và giải thích vì sao điều đó làm tăng chi phí review.
-- Chọn ranh giới thay đổi dựa trên một mục đích có thể mô tả, không dựa máy móc vào số dòng.
-- Phân biệt refactor bảo toàn hành vi với thay đổi chức năng, sửa lỗi và thay đổi hạ tầng.
-- Chia công việc thành commit hoặc pull request có thứ tự mà vẫn giữ các trạng thái trung gian an toàn.
-- Nhận biết khi nào migration, API, cấu hình, test và mã sản xuất phải được review cùng nhau.
-- Viết mô tả PR, cung cấp bằng chứng và hướng dẫn reviewer đi qua diff.
-- Giảm nhiễu do formatter, mã sinh tự động, file lock và thay đổi không liên quan.
-- Đánh giá phạm vi theo rủi ro, tính gắn kết và khả năng kiểm chứng.
+- Recognize diffs mixing multiple independent goals and explain why that raises review cost.
+- Choose change boundaries around one describable purpose rather than mechanically chasing line counts.
+- Separate behavior-preserving refactors from feature changes, bug fixes, and infrastructure edits.
+- Split work into ordered commits or pull requests while keeping intermediate states safe.
+- Know when migrations, APIs, configs, tests, and production code must be reviewed together.
+- Write PR descriptions, supply evidence, and guide reviewers through diffs.
+- Reduce noise from formatters, generated code, lockfiles, and unrelated edits.
+- Evaluate scope by risk, cohesion, and verifiability.
 
-## 1. Reviewable change là gì?
+## 1. What Is a Reviewable Change?
 
-Một thay đổi dễ review giúp reviewer trả lời được các câu hỏi cốt lõi mà không phải tái dựng toàn bộ lịch sử phát triển:
+A reviewable change lets reviewers answer core questions without reconstructing the entire development history:
 
-1. **Vấn đề nào đang được giải quyết?**
-2. **Thay đổi này có chủ đích gì?**
-3. **Những phần nào của hệ thống bị ảnh hưởng?**
-4. **Hành vi trước và sau khác nhau ở đâu?**
-5. **Bằng chứng nào cho thấy thay đổi đúng và không phá phần liên quan?**
-6. **Rủi ro hoặc điều chưa được kiểm tra là gì?**
+1. **What problem is being solved?**
+2. **What is the intended change?**
+3. **Which parts of the system are affected?**
+4. **Where do before and after behaviors differ?**
+5. **What evidence shows the change is right and does not break related parts?**
+6. **What risks or unchecked areas remain?**
 
-Một change set tốt có thể gồm nhiều file, thậm chí nhiều module, nếu chúng cùng thực hiện một thay đổi nhất quán. Ví dụ, đổi tên một trường API có thể cần cập nhật DTO, mapper, controller, tài liệu, contract test và client nội bộ. Chia các file này thành những PR không thể tích hợp độc lập có thể khiến reviewer mất bối cảnh hoặc tạo trạng thái nửa vời.
+A good change set can span many files, or even multiple modules, if together they execute one coherent change. For instance, renaming an API field may require updating DTOs, mappers, controllers, docs, contract tests, and internal clients. Splitting these files into PRs that cannot integrate independently can strip reviewers of context or create broken half-states.
 
-Ngược lại, một PR có ít dòng nhưng đồng thời thay đổi ngưỡng giá, chính sách hoàn tiền và cách xử lý timeout có thể chứa ba quyết định nghiệp vụ riêng. **Kích thước diff là tín hiệu về chi phí đọc; tính gắn kết của mục tiêu mới quyết định phạm vi có hợp lý hay không.**
+Conversely, a few-line PR that simultaneously alters a price threshold, refund policy, and timeout handling may hold three distinct business decisions. **Diff size signals reading cost; goal cohesion determines whether scope is sound.**
 
-### Ba thuộc tính của một thay đổi tập trung
+### Three Properties of a Focused Change
 
-- **Mục đích đơn nghĩa:** có thể mô tả bằng một câu cụ thể, như “từ chối checkout khi phí vận chuyển âm”.
-- **Các phần phụ thuộc có lý do:** file và commit trong diff cùng góp phần hoàn tất mục tiêu đó.
-- **Có thể kiểm chứng:** reviewer biết test, kiểm tra hoặc bằng chứng nào xác nhận hành vi.
+- **Single clear purpose:** describable in one concrete sentence, e.g., “reject checkout when shipping fee is negative.”
+- **Justified interdependent parts:** files and commits in the diff together complete that goal.
+- **Verifiable:** reviewers know which tests, checks, or evidence confirm the behavior.
 
-“Refactor toàn bộ checkout” có thể là một mục tiêu quá rộng nếu nó bao gồm đồng thời thay đổi API, chính sách giá, transaction và hệ thống thông báo. Nhưng nếu một thay đổi cần chuyển nhiều thành phần để giữ một bất biến, gom chúng trong một PR có thể là lựa chọn đúng.
+“Refactor entire checkout” may be too broad a goal if it mixes API changes, pricing policies, transactions, and notifications. Yet if a change must move multiple components to uphold one invariant, keeping them in one PR can be the right choice.
 
-## 2. Phân biệt phạm vi theo mục tiêu, không theo số file
+## 2. Defining Scope by Goal, Not by File Count
 
-Hãy xem một yêu cầu: “Đơn hàng có tổng tiền từ 500.000 VND trở lên được miễn phí giao hàng.”
+Consider a requirement: “Orders with subtotal from 500,000 VND and up get free shipping.”
 
-Các công việc liên quan có thể là:
+Related tasks might include:
 
-| Công việc | Mục đích | Có thể độc lập không? |
+| Task | Purpose | Can It Be Independent? |
 | --- | --- | --- |
-| Thêm test cho ngưỡng hiện tại | Ghi nhận hành vi và điều kiện biên | Có thể là bước chuẩn bị riêng |
-| Đổi cấu trúc lớp tính phí | Làm rõ trách nhiệm, giữ hành vi | Có thể tách nếu test bảo vệ đủ |
-| Đổi điều kiện từ `>` sang `>=` | Sửa hành vi tại đúng ngưỡng | Có thể là thay đổi chức năng riêng |
-| Thêm chính sách theo vùng | Mở rộng quy tắc nghiệp vụ | Thường là mục tiêu riêng |
-| Định dạng toàn bộ repository | Chuẩn hóa trình bày | Nên có kế hoạch riêng |
-| Nâng phiên bản database driver | Thay đổi phụ thuộc hạ tầng | Cần lý do và xác minh riêng |
+| Add tests for current threshold | Document behavior and boundary conditions | Can be a separate prep step |
+| Restructure fee-calculation class | Clarify responsibilities, preserve behavior | Can be split if tests protect enough |
+| Change condition from `>` to `>=` | Fix behavior right at the threshold | Can be a dedicated functional change |
+| Add regional policy | Expand business rules | Usually a separate goal |
+| Format entire repository | Standardize presentation | Should have a separate plan |
+| Upgrade database driver version | Change infrastructure dependency | Needs separate rationale and verification |
 
-Không phải mọi dòng trong bảng đều bắt buộc thành PR riêng. Đây là cách bóc tách để nhóm nhận ra những quyết định khác nhau đang bị gộp.
+Not every row in the table must become a separate PR. This is a breakdown to help teams spot distinct decisions being bundled together.
 
-### Một câu mô tả phạm vi hữu ích
+### A Useful Scope-Summary Sentence
 
-Thử hoàn thành câu:
+Try completing:
 
-> PR này thay đổi ______ để ______; các hành vi ______ được giữ nguyên và được kiểm tra bằng ______.
+> This PR changes ______ in order to ______; the behaviors ______ remain unchanged and are verified by ______.
 
-Ví dụ:
+Example:
 
-> PR này tách chính sách phí giao hàng khỏi `CheckoutManager` để quy tắc giá có thể được kiểm thử độc lập; ngưỡng và kết quả hiện tại được giữ nguyên, được kiểm tra bằng các test ở dưới ngưỡng, đúng ngưỡng và trên ngưỡng.
+> This PR extracts the shipping-fee policy out of `CheckoutManager` so pricing rules can be tested independently; current thresholds and outputs remain unchanged, verified by tests below, at, and above the threshold.
 
-Nếu không thể mô tả phạm vi theo cách đó, có thể mục tiêu đang quá rộng hoặc chưa được làm rõ.
+If scope cannot be stated like that, the goal may be too broad or still unclear.
 
-## 3. Vì sao diff lớn làm tăng chi phí nhận thức?
+## 3. Why Large Diffs Raise Cognitive Cost
 
-Reviewer không chỉ đọc từng dòng. Họ phải xây dựng mô hình về luồng dữ liệu, các quyết định và tác động của thay đổi. Một diff rộng có thể làm tăng nhiều loại chi phí:
+Reviewers do not just read line by line. They must build a mental model of data flows, decisions, and change impacts. A wide diff increases several costs:
 
-- **Chi phí tìm tín hiệu:** phải phân biệt thay đổi thực chất với dòng chỉ đổi khoảng trắng.
-- **Chi phí chuyển ngữ cảnh:** đang đọc logic giá phải chuyển sang migration, cấu hình hoặc logging không liên quan.
-- **Chi phí kiểm tra quan hệ:** phải hiểu nhiều mục tiêu để biết chúng có tương tác hay không.
-- **Chi phí xác minh:** khó ánh xạ từng yêu cầu sang test tương ứng.
-- **Chi phí phát hiện hồi quy:** thay đổi ở một phần có thể bị che bởi nhiều phần khác.
-- **Chi phí phản hồi:** reviewer mất lâu mới đưa ra nhận xét, tác giả khó biết phần nào cần sửa.
-- **Chi phí hoàn tác:** khi một mục tiêu có vấn đề, có thể không thể revert riêng mà không ảnh hưởng phần còn lại.
+- **Signal-hunting cost:** separating substantive edits from whitespace-only lines.
+- **Context-switching cost:** jumping from pricing logic to unrelated migrations, configs, or logging.
+- **Interaction-checking cost:** understanding multiple goals to tell whether they interact.
+- **Verification cost:** mapping each requirement to its matching test.
+- **Regression-detection cost:** edits in one place get buried under changes elsewhere.
+- **Feedback cost:** reviewers take longer to comment, and authors struggle to tell what needs fixing.
+- **Revert cost:** when one goal has defects, it may be impossible to revert without breaking the rest.
 
-Đây là lý do một diff lớn thường cần nhiều lượt review hơn. Nhưng không thể kết luận “diff càng nhỏ luôn càng tốt”: chia một thay đổi nguyên tử thành nhiều PR khiến trạng thái trung gian không chạy được cũng làm tăng rủi ro.
+That is why large diffs typically take more review passes. Yet one cannot conclude “smaller diff is always better”: splitting an atomic change into PRs whose intermediate states fail to run also increases risk.
 
-### Signal và noise trong diff
+### Signal and Noise in a Diff
 
 ```text
-Một diff dễ đọc:
-  - mục tiêu được nêu rõ
-  - thay đổi liên quan được nhóm gần nhau
-  - test cho hành vi mới hiện diện
-  - phần không liên quan được giữ ngoài phạm vi
+A readable diff:
+  - goal is clearly stated
+  - related edits are grouped close together
+  - tests for new behavior are present
+  - unrelated parts stay out of scope
 
-Một diff nhiều nhiễu:
-  - format hàng loạt trộn với logic
-  - rename hàng loạt không có kế hoạch
-  - file generated thay đổi khó giải thích
-  - dependency update không liên quan
-  - sửa thêm các cảnh báo cũ không thuộc mục tiêu
+A noisy diff:
+  - bulk formatting mixed with logic
+  - unplanned bulk renames
+  - unexplained edits to generated files
+  - unrelated dependency updates
+  - fixing old warnings outside the goal
 ```
 
-“Noise” ở đây không có nghĩa các dòng ấy vô giá trị. Một migration hoặc file lock có thể rất quan trọng, nhưng nếu không giải thích mối liên hệ, reviewer khó phân biệt chúng với phần thêm vào ngoài ý muốn.
+“Noise” here does not mean those lines lack value. A migration or lockfile can be crucial, yet without explaining its link, reviewers struggle to separate it from accidental edits.
 
-## 4. Ví dụ Java: một PR đang trộn refactor và thay đổi hành vi
+## 4. Java Example: A PR Mixing Refactor and Behavior Change
 
-Giả sử phiên bản hiện tại:
+Suppose the current version is:
 
 ```java
 final class ShippingFeePolicy {
@@ -119,34 +119,34 @@ final class ShippingFeePolicy {
 }
 ```
 
-Yêu cầu mới là **đơn hàng đúng 500.000 VND cũng được miễn phí giao hàng**. Thay đổi chức năng cần thiết chỉ là `>` thành `>=` cùng test biên.
+The new requirement is **orders of exactly 500,000 VND also get free shipping**. The needed functional edit is simply `>` to `>=` plus boundary tests.
 
-Nhưng tác giả đưa vào cùng PR một loạt việc:
+Yet the author packs all of these into the same PR:
 
-- Đổi `ShippingFeePolicy` thành `DeliveryPricingEngine`.
-- Chuyển sang một package khác.
-- Tạo interface và factory mới.
-- Đổi tên tham số và mọi biến trong nhiều file.
-- Format toàn bộ module.
-- Thay đổi điều kiện ngưỡng.
-- Thêm một cấu hình vùng giao hàng chưa được yêu cầu.
+- Renames `ShippingFeePolicy` to `DeliveryPricingEngine`.
+- Moves it to another package.
+- Creates a new interface and factory.
+- Renames parameters and all variables across many files.
+- Formats the entire module.
+- Changes the threshold condition.
+- Adds an unrequested delivery-region configuration.
 
-Reviewer phải tự phân biệt **sửa lỗi ngưỡng** với **thay đổi kiến trúc** và **chính sách mới**. Nếu test chỉ kiểm tra đơn 400.000 và 600.000 VND, lỗi ở đúng 500.000 VND còn có thể lọt qua.
+Reviewers must separate **the threshold bug fix** from **architectural changes** and **the new policy**. If tests only check 400,000 and 600,000 VND, the bug at 500,000 VND can still slip through.
 
-Một cách tổ chức tập trung hơn có thể là:
+A more focused organization could be:
 
-1. Thêm test xác nhận hành vi cũ và biên hiện tại.
-2. Tách phương thức hoặc lớp với cùng hành vi, nếu refactor thực sự cần thiết.
-3. Trong một thay đổi riêng, đổi `>` thành `>=` và thêm test đúng ngưỡng.
-4. Đưa chính sách theo vùng vào công việc riêng khi yêu cầu và hợp đồng đã rõ.
+1. Add tests confirming old behavior and current boundaries.
+2. Extract methods or classes with identical behavior, if refactoring is truly needed.
+3. In a separate change, switch `>` to `>=` and add exact-threshold tests.
+4. Put regional policy into separate work once requirements and contracts are clear.
 
-Các bước này chỉ nên thành PR độc lập nếu mỗi trạng thái sau merge vẫn build, test và có thể triển khai an toàn. Nếu việc tách lớp và sửa ngưỡng phải diễn ra đồng thời để mã không có trạng thái trung gian sai, có thể giữ chung nhưng cần trình bày rõ hai phần trong diff và test.
+These steps should become independent PRs only if each post-merge state still builds, passes tests, and deploys safely. If splitting the class and fixing the threshold must happen simultaneously to avoid a broken intermediate state, keep them together yet present the two parts clearly in diff and tests.
 
-## 5. Tách refactor khỏi thay đổi chức năng
+## 5. Separating Refactors from Functional Changes
 
-**Refactor** thay đổi cấu trúc bên trong mà chủ đích là giữ hành vi quan sát được. **Thay đổi chức năng** làm kết quả hoặc hợp đồng thay đổi. Trộn hai loại khiến reviewer khó xác định một khác biệt là chủ đích hay lỗi ngoài ý muốn.
+**Refactors** alter internal structure while intending to preserve observable behavior. **Functional changes** alter outputs or contracts. Mixing both makes it hard for reviewers to tell whether a difference is intentional or an accidental bug.
 
-Ví dụ, refactor:
+Example, refactor:
 
 ```java
 final class ShippingFeePolicy {
@@ -165,9 +165,9 @@ final class ShippingFeePolicy {
 }
 ```
 
-Trong bước này, điều kiện vẫn là `>`. Nếu yêu cầu ban đầu là giữ nguyên hành vi, đổi sang `>=` trong cùng thay đổi sẽ khiến refactor không còn thuần túy.
+In this step, the condition stays `>`. If the initial goal is preserving behavior, switching to `>=` in the same change stops it from being a pure refactor.
 
-Thay đổi chức năng tiếp theo:
+Subsequent functional change:
 
 ```java
 private boolean isFreeShipping(long subtotalVnd, boolean vip) {
@@ -175,7 +175,7 @@ private boolean isFreeShipping(long subtotalVnd, boolean vip) {
 }
 ```
 
-Và test biên:
+And boundary tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -201,45 +201,45 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Khi tách theo cách này, reviewer có thể đánh giá cấu trúc trước rồi đánh giá thay đổi nghiệp vụ ở bước sau. Tuy nhiên, **không được ép mọi refactor và bugfix thành hai PR nếu PR refactor không thể merge an toàn hoặc không thể xác định hành vi cần giữ**. Có thể giữ trong một PR và tách thành hai commit có mô tả rõ nếu sự phụ thuộc kỹ thuật khiến hai phần cần đi cùng nhau.
+Separated this way, reviewers can judge structure first and business change in the next step. However, **never force every refactor and bugfix into two PRs if the refactor PR cannot merge safely or if preserved behavior cannot be established**. Keep them in one PR split into clearly described commits if technical coupling requires them to move together.
 
-## 6. Chọn kích thước PR theo khả năng hiểu và kiểm chứng
+## 6. Choosing PR Size by Comprehensibility and Verifiability
 
-Không có một giới hạn dòng phổ quát cho mọi repository. Một PR 500 dòng thay đổi dữ liệu sinh tự động có thể dễ kiểm tra nếu có nguồn generator và diff được giải thích. Một PR 80 dòng thay đổi thuật toán phân quyền có thể cần review sâu hơn nhiều.
+There is no universal line limit for every repository. A 500-line PR updating auto-generated data can be easy to check given the generator source and explained diff. An 80-line PR changing an authorization algorithm may require far deeper review.
 
-Có thể dùng các tín hiệu sau:
+Use signals like these:
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 | --- | --- |
-| Số file và dòng thay đổi | Reviewer có thể đọc hết trong thời gian hợp lý không? |
-| Số mục tiêu độc lập | Có thể chia một phần mà vẫn giữ trạng thái hợp lệ không? |
-| Số tầng hệ thống | Có thay đổi đồng thời API, DB, queue, UI và vận hành không? |
-| Độ phức tạp nghiệp vụ | Có nhiều quy tắc hoặc điều kiện biên mới không? |
-| Rủi ro | Thay đổi có liên quan tiền, quyền, dữ liệu, concurrency không? |
-| Khả năng test | Có thể chỉ ra test tương ứng cho từng hành vi không? |
-| Mức độ phụ thuộc | Reviewer có cần đọc nhiều thành phần không liên quan mới hiểu được không? |
+| Changed files and lines | Can reviewers read it thoroughly in reasonable time? |
+| Independent goals | Can one part be split off while keeping a valid state? |
+| System layers touched | Does it change API, DB, queue, UI, and ops simultaneously? |
+| Business complexity | Are there many new rules or boundary conditions? |
+| Risk | Does the change touch money, permissions, data, or concurrency? |
+| Testability | Can each behavior be mapped to corresponding tests? |
+| Dependency breadth | Must reviewers read many unrelated components to understand it? |
 
-Một số nhóm chọn mục tiêu thời gian review hoặc giới hạn diff để cảnh báo. Những con số đó nên là **tín hiệu cần trao đổi**, không phải luật cứng. Nếu PR vượt mục tiêu, hãy xem nguyên nhân: thay đổi có thật sự lớn, hay có nhiễu format, generated files hoặc nhiều mục tiêu bị trộn?
+Some teams pick review-time targets or diff-size warnings. Those numbers should be **prompts for discussion**, not rigid laws. If a PR exceeds the target, examine why: is the change genuinely large, or is there formatting noise, generated files, or mixed goals?
 
-### Dấu hiệu PR đã quá rộng
+### Signs a PR Has Grown Too Broad
 
-- Mô tả PR chứa nhiều câu “ngoài ra còn…”.
-- Tiêu đề dùng những từ mơ hồ như “cleanup”, “misc fixes”, “improve everything”.
-- Test thay đổi cho nhiều hành vi không được mô tả trong mục tiêu.
-- Có nhiều file chỉ đổi format hoặc tên nhưng không có lý do.
-- Reviewer phải hỏi “phần này liên quan gì tới yêu cầu?” ở nhiều nơi.
-- Tác giả không thể giải thích vì sao các phần phải merge cùng nhau.
+- The PR description contains multiple “also…” sentences.
+- The title uses vague words like “cleanup,” “misc fixes,” or “improve everything.”
+- Tests change for behaviors not mentioned in the goal.
+- Many files change only formatting or names without rationale.
+- Reviewers keep asking “how does this relate to the requirement?” in multiple spots.
+- The author cannot explain why the parts must merge together.
 
-Một PR rộng vẫn có thể hợp lý nếu thay đổi là một migration xuyên hệ thống hoặc một thay đổi contract không thể chia. Khi đó, cần tăng chất lượng mô tả, thứ tự đọc, test và bằng chứng tương ứng.
+A broad PR can still be justified when the change is a cross-system migration or an indivisible contract change. In that case, elevate description quality, reading order, tests, and evidence accordingly.
 
-## 7. Khi nào nên chia thành nhiều commit hoặc nhiều PR?
+## 7. When to Split into Multiple Commits vs. Multiple PRs
 
-Hai công cụ này giải quyết vấn đề khác nhau.
+These two tools solve different problems:
 
-- **Nhiều commit trong một PR:** giữ một mục tiêu merge nhưng cho reviewer xem quá trình thay đổi theo từng bước logic.
-- **Nhiều PR:** tách những mục tiêu có thể được phát triển, review và tích hợp độc lập.
+- **Multiple commits in one PR:** keep a single merge target while letting reviewers walk through changes step by logical step.
+- **Multiple PRs:** separate goals that can be developed, reviewed, and integrated independently.
 
-Ví dụ refactor một lớp checkout có thể có commit:
+For example, refactoring a checkout class might have commits:
 
 ```text
 1. Add characterization tests for current checkout behavior
@@ -249,122 +249,122 @@ Ví dụ refactor một lớp checkout có thể có commit:
 5. Add tests for the new shipping threshold behavior
 ```
 
-Nếu các commit đầu đều build và test được, reviewer có thể đọc tuần tự. Nếu commit 2 chỉ build sau commit 4 vì thiếu class, vẫn có thể dùng commit sequence nhưng phải giải thích; không nên giả vờ từng commit là trạng thái hoàn chỉnh.
+If early commits build and pass tests, reviewers can read sequentially. If commit 2 only builds after commit 4 due to a missing class, a commit sequence can still help yet must be explained; do not pretend each commit is a complete state.
 
-### Một PR hay nhiều PR?
+### One PR or Multiple PRs?
 
-| Điều kiện | Cách tổ chức có thể phù hợp |
+| Condition | Organization That May Fit |
 | --- | --- |
-| Một mục tiêu, nhiều file phụ thuộc chặt | Một PR, chia commit theo bước |
-| Refactor bảo toàn hành vi có thể merge độc lập | PR refactor trước, PR chức năng sau |
-| Cần cập nhật contract và mọi consumer cùng lúc | Một PR phối hợp hoặc rollout tương thích theo nhiều giai đoạn |
-| Nâng dependency không liên quan tính năng | PR riêng để kiểm tra tác động |
-| Format toàn bộ repository | Commit/PR riêng, có kế hoạch cho nhánh đang mở |
-| Migration và code mới phải triển khai cùng nhau | Một PR nếu có thể; hoặc quy trình expand–migrate–contract |
+| Single goal, tightly coupled files | One PR, commits split by step |
+| Behavior-preserving refactor mergeable independently | Refactor PR first, feature PR after |
+| Contract and all consumers must update together | Coordinated PR or phased backward-compatible rollout |
+| Feature-unrelated dependency bump | Separate PR to isolate impact |
+| Repository-wide formatting | Separate commit/PR, planned around open branches |
+| Migration and new code must deploy together | One PR if possible; or expand–migrate–contract workflow |
 
-Không chia chỉ để giảm số dòng. Hãy chia khi mỗi phần có **giá trị review độc lập và trạng thái tích hợp an toàn**.
+Do not split merely to shrink line counts. Split when each piece has **independent review value and a safe integration state**.
 
-## 8. Giữ trạng thái trung gian an toàn khi chia thay đổi
+## 8. Keeping Intermediate States Safe When Splitting Changes
 
-Một chuỗi PR có thể tạo trạng thái không tương thích. Ví dụ đổi tên cột database:
+A chain of PRs can create incompatible states. Example: renaming a database column:
 
-- PR A đổi code để chỉ đọc cột mới.
-- PR B mới thêm cột mới vào database.
+- PR A updates code to read only the new column.
+- PR B adds the new column to the database.
 
-Nếu PR A được triển khai trước, ứng dụng có thể lỗi. Cần thiết kế trình tự triển khai tương thích.
+If PR A deploys first, the application may fail. Design a compatible rollout order.
 
-Một chiến lược thường dùng là **expand–migrate–contract**:
+A commonly used strategy is **expand–migrate–contract**:
 
 ```text
-Giai đoạn 1 — Expand
-  Thêm cấu trúc mới, giữ cấu trúc cũ hoạt động.
+Phase 1 — Expand
+  Add new structure, keep old structure working.
 
-Giai đoạn 2 — Migrate
-  Ứng dụng hỗ trợ đọc/ghi tương thích trong giai đoạn chuyển đổi.
-  Di chuyển dữ liệu và xác minh.
+Phase 2 — Migrate
+  Application supports compatible read/write during transition.
+  Backfill/migrate data and verify.
 
-Giai đoạn 3 — Switch
-  Chuyển consumer sang cấu trúc mới, theo dõi kết quả.
+Phase 3 — Switch
+  Point consumers to new structure, monitor results.
 
-Giai đoạn 4 — Contract
-  Chỉ xóa cấu trúc cũ khi không còn consumer phụ thuộc.
+Phase 4 — Contract
+  Remove old structure only when no consumers still depend on it.
 ```
 
-Không phải mọi thay đổi schema đều cần bốn giai đoạn; đây là cách tổ chức cho thay đổi có consumer đang hoạt động và yêu cầu tương thích. Cần xác định chính sách rollback, dữ liệu mới/cũ và khả năng chạy song song trước khi chia PR.
+Not every schema change needs four phases; this organizes changes with live consumers and compatibility needs. Define rollback policies, old/new data handling, and parallel-running safety before splitting PRs.
 
-**Một change set tập trung vẫn phải bao gồm đủ phần để bảo đảm tính nhất quán của giai đoạn mà nó thay đổi.** Chia code và migration thành hai PR có thể hợp lý nếu mỗi PR đều giữ hệ thống chạy được; nếu không, cần giữ cùng một đơn vị triển khai hoặc dùng quy trình tương thích rõ ràng.
+**A focused change set must still include enough parts to ensure consistency for the phase it alters.** Splitting code and migration into two PRs makes sense if each PR keeps the system running; otherwise keep them in one deployment unit or follow an explicit compatibility workflow.
 
-## 9. Quản lý các file dễ tạo nhiễu
+## 9. Managing Noise-Prone Files
 
-Một diff có thể chứa nhiều file mà reviewer khó đánh giá bằng cách đọc thông thường.
+A diff can contain many files that reviewers struggle to assess through normal reading.
 
-### File lock và dependency
+### Lockfiles and Dependencies
 
-Khi nâng thư viện, file build và lockfile thường phải thay đổi cùng nhau. Reviewer cần biết:
+When upgrading a library, build files and lockfiles usually change together. Reviewers need to know:
 
-- Dependency nào được nâng và vì sao?
-- Có thay đổi major version hoặc hành vi mặc định không?
-- Lockfile có được sinh bởi đúng package/build tool không?
-- Có CVE, lỗi tương thích hoặc thay đổi license liên quan không?
-- Test nào xác minh đường dùng thư viện trong ứng dụng?
+- Which dependency was upgraded and why?
+- Is there a major-version or default-behavior change?
+- Was the lockfile generated by the right package/build tool?
+- Are there relevant CVEs, compatibility issues, or license changes?
+- Which tests verify how the application uses that library?
 
-Không xóa lockfile khỏi diff chỉ vì nó dài; nó có thể là phần đảm bảo build tái lập. Thay vào đó, hướng reviewer đến phần thay đổi dependency thực chất và báo cáo công cụ.
+Do not omit the lockfile from the diff just because it is long; it may be what ensures reproducible builds. Instead, point reviewers to the substantive dependency change and tool reports.
 
-### Mã sinh tự động
+### Auto-Generated Code
 
-Generated code có thể chiếm phần lớn diff. Cần cung cấp nguồn tạo, phiên bản generator và lệnh tái tạo. Reviewer tập trung vào schema/template hoặc thay đổi đầu vào, sau đó kiểm tra output có được sinh nhất quán không.
+Generated code can dominate a diff. Supply the generator source, generator version, and regeneration command. Reviewers focus on schema/template or input edits, then verify output was generated consistently.
 
-Không chỉnh trực tiếp file generated nếu lần chạy generator tiếp theo sẽ ghi đè thay đổi, trừ khi quy trình dự án xác định rõ đó là nguồn sở hữu.
+Do not hand-edit generated files if the next generator run will overwrite them, unless project workflow explicitly marks them as owned source.
 
-### Snapshot, fixture và dữ liệu mẫu
+### Snapshots, Fixtures, and Sample Data
 
-Các snapshot lớn nên có lý do thay đổi và cách kiểm tra. Nếu hàng trăm dòng JSON thay đổi vì một trường mới, hãy chỉ ra schema hoặc hành vi tạo ra thay đổi. Reviewer có thể dùng công cụ so sánh cấu trúc phù hợp, nhưng cũng không nên che dữ liệu nhạy cảm trong fixture.
+Large snapshots need reasons for changes and verification methods. If hundreds of JSON lines change because of one new field, highlight the schema or behavior causing the change. Reviewers can use structural diff tools while avoiding hiding sensitive data in fixtures.
 
-### File format và rename
+### Formatting and Renames
 
-Nếu thay đổi format hàng loạt, dùng commit format-only riêng hoặc thông báo rõ cách bỏ qua phần format để xem logic. Với rename hàng loạt, giữ mapping cũ–mới hoặc công cụ nhận diện rename để reviewer biết file nào chỉ đổi tên.
+For bulk formatting, use a dedicated format-only commit or clearly state how to filter formatting out to view logic. For bulk renames, preserve old–new mappings or rename detection so reviewers see which files were merely renamed.
 
-## 10. Một thay đổi tập trung vẫn phải có đủ test và tài liệu liên quan
+## 10. A Focused Change Still Needs Adequate Related Tests and Docs
 
-Không nên hiểu “PR nhỏ” là “chỉ sửa file production, không sửa test”. Một thay đổi nghiệp vụ tốt thường cần cập nhật các bằng chứng đi cùng:
+“Small PR” must not mean “edit production files only, skip tests.” A solid business change typically updates accompanying evidence:
 
-- Unit test cho quy tắc và giá trị biên.
-- Integration test khi thay đổi query, transaction, serialization hoặc adapter.
-- Contract/API test nếu consumer phụ thuộc.
-- Migration test hoặc kiểm tra tương thích schema khi có thay đổi dữ liệu.
-- Tài liệu/README/API spec nếu hợp đồng công khai thay đổi.
-- Metric/log/alert nếu thay đổi cách vận hành hoặc xử lý lỗi.
+- Unit tests for rules and boundary values.
+- Integration tests when queries, transactions, serialization, or adapters change.
+- Contract/API tests if consumers depend on them.
+- Migration tests or schema compatibility checks when data changes.
+- Docs/README/API specs if public contracts change.
+- Metrics/logs/alerts if operations or error handling change.
 
-Ví dụ sửa điều kiện phí vận chuyển ở ngưỡng 500.000 VND mà không thêm test đúng ngưỡng có thể tạo diff rất nhỏ nhưng khó review tính đúng. **Độ tập trung không phải cắt bỏ bằng chứng; nó là gom đúng bằng chứng vào cùng mục tiêu.**
+For instance, fixing a shipping condition at 500,000 VND without adding an exact-threshold test creates a tiny diff that is hard to review for correctness. **Focus does not mean stripping out evidence; it means bundling the right evidence with the same goal.**
 
-### Ánh xạ yêu cầu sang bằng chứng
+### Mapping Requirements to Evidence
 
-| Mục tiêu | Bằng chứng nên có |
+| Goal | Evidence That Should Exist |
 | --- | --- |
-| Đơn đúng ngưỡng được miễn phí | Test 499.999, 500.000 và 500.001 |
-| Không lưu đơn khi tính tiền tràn | Test overflow và xác nhận store không nhận lệnh lưu |
-| API mới tương thích consumer | Contract test hoặc kiểm tra consumer liên quan |
-| Cột mới được migrate | Migration test, kiểm tra dữ liệu cũ và rollback |
-| Thay đổi retry | Test số lần thử, deadline và idempotency |
-| Đổi formatter | Format check với đúng phiên bản công cụ |
+| Order at exact threshold gets free shipping | Tests at 499,999, 500,000, and 500,001 |
+| Do not save order on amount overflow | Overflow test verifying store receives no save call |
+| New API compatible with consumers | Contract tests or affected-consumer checks |
+| New column migrated | Migration tests, legacy data check, and rollback |
+| Retry change | Attempt count, deadline, and idempotency tests |
+| Formatter update | Format check using exact tool version |
 
-Test cần chứng minh hành vi được mô tả, không chỉ làm build xanh.
+Tests must prove the described behavior, not merely turn the build green.
 
-## 11. Trình bày diff theo thứ tự giúp reviewer hiểu
+## 11. Ordering Diffs to Help Reviewers Understand
 
-Một PR có thể rất tập trung nhưng vẫn khó đọc nếu các thay đổi được sắp xếp lộn xộn. Tác giả có thể chủ động:
+A PR can be well-focused yet still hard to read if edits appear jumbled. Authors can proactively:
 
-1. Đặt phần thay đổi cốt lõi trước, như mô hình hoặc chính sách.
-2. Tiếp theo là phần tích hợp/call site.
-3. Sau đó là test cho hành vi và trường hợp lỗi.
-4. Để file generated/lockfile ở cuối hoặc tách commit nếu công cụ hỗ trợ.
-5. Nêu các file quan trọng trong mô tả PR.
+1. Place core changes first, such as models or policies.
+2. Follow with integration/call sites.
+3. Then add tests for behaviors and failure cases.
+4. Put generated files/lockfiles last or in separate commits if tools support it.
+5. List key files in the PR description.
 
-Thứ tự commit có thể giúp người review xem từng bước. Tuy nhiên, không phải nền tảng review nào cũng hiển thị commit theo cách giống nhau; mô tả PR nên cung cấp **đường dẫn đọc** rõ ràng.
+Commit ordering helps reviewers step through changes. However, not all review platforms display commits the same way; the PR description should give a clear **reading path**.
 
-### Dùng diff để kiểm tra phạm vi trước khi gửi
+### Using Diff Commands to Check Scope Before Submitting
 
-Tác giả nên tự đọc diff như một reviewer lần đầu:
+Authors should read their own diff like a first-time reviewer:
 
 ```text
 git status --short
@@ -374,238 +374,238 @@ git diff --name-only
 git diff
 ```
 
-Các lệnh trên chỉ minh họa cho Git:
+These commands are Git illustrations:
 
-- `git status --short` giúp nhận ra file ngoài ý muốn.
-- `git diff --stat` cho biết quy mô thay đổi.
-- `git diff --check` phát hiện whitespace error theo quy tắc Git.
-- `git diff --name-only` giúp kiểm tra phạm vi file.
-- `git diff` cho phép đọc nội dung thực.
+- `git status --short` catches unintended files.
+- `git diff --stat` shows change scale.
+- `git diff --check` flags whitespace errors under Git rules.
+- `git diff --name-only` checks file scope.
+- `git diff` lets you inspect actual content.
 
-Nếu đang dùng commit đã stage, cần xem cả `git diff --cached`; nếu PR so với nhánh base, cần kiểm tra đúng phạm vi so sánh. Đừng chỉ nhìn diff của working tree rồi nghĩ đó là toàn bộ PR.
+If commits are staged, also check `git diff --cached`; if the PR compares against a base branch, check the exact comparison range. Do not inspect only the working-tree diff and assume that is the whole PR.
 
-## 12. Mô tả PR là một phần của khả năng review
+## 12. PR Descriptions Are Part of Reviewability
 
-Reviewer không nên phải suy ra toàn bộ bối cảnh từ tên branch hoặc chat cũ. Một mô tả PR hữu ích có thể theo mẫu:
+Reviewers should not have to infer full context from branch names or old chats. A helpful PR description can follow a template:
 
 ```markdown
-## Vấn đề
-Mô tả hành vi hiện tại và ảnh hưởng quan sát được.
+## Problem
+Describe current behavior and observed impact.
 
-## Mục tiêu thay đổi
-Nêu chính xác hành vi hoặc cấu trúc cần thay đổi.
+## Goal of Change
+State the exact behavior or structure being changed.
 
-## Phạm vi
-- Các thành phần được sửa và lý do.
-- Những phần liên quan được giữ nguyên.
-- Điều không thuộc phạm vi.
+## Scope
+- Modified components and why.
+- Related parts preserved unchanged.
+- What is out of scope.
 
-## Cách triển khai
-Tóm tắt các quyết định kỹ thuật quan trọng.
+## Implementation
+Summarize key technical decisions.
 
-## Kiểm thử
-- Lệnh đã chạy.
-- Test/điều kiện biên được bổ sung.
-- Kết quả thực tế.
+## Testing
+- Commands executed.
+- Tests/boundary conditions added.
+- Actual results.
 
-## Rủi ro và rollout
-Migration, tương thích, feature flag, rollback hoặc điều chưa xác minh.
+## Risks and Rollout
+Migrations, compatibility, feature flags, rollback, or unverified areas.
 
-## Hướng dẫn review
-Các file/commit nên đọc trước và câu hỏi cần tập trung.
+## Review Guide
+Files/commits to read first and questions to focus on.
 ```
 
-Không cần giữ đủ mọi heading cho một PR rất nhỏ. Một sửa lỗi đơn giản có thể chỉ cần vấn đề, thay đổi và test. Mục tiêu là cung cấp đủ thông tin để người khác đánh giá độc lập.
+You do not need every heading for a tiny PR. A simple bugfix may only need problem, change, and tests. The goal is giving enough information for independent evaluation.
 
-### Nêu rõ điều không thuộc phạm vi
+### Explicitly State What Is Out of Scope
 
-Nếu PR tách chính sách giá nhưng chưa thay đổi cách gửi email, hãy nói rõ. Điều này giúp reviewer không hiểu nhầm rằng việc gửi email đã được xử lý. Tương tự, nếu test chỉ chạy unit test chứ chưa chạy integration test với database thật, hãy ghi rõ giới hạn đó.
+If a PR extracts pricing policy without changing email sending, say so clearly. That prevents reviewers from mistakenly assuming email sending was handled. Similarly, if only unit tests ran and not integration tests against a real database, state that limit clearly.
 
-Đừng ghi “đã test đầy đủ” nếu chỉ chạy một lệnh. Hãy nêu lệnh và kết quả thực tế.
+Never write “fully tested” after running only one command. State actual commands and results.
 
-## 13. Reviewer nên đọc theo mục tiêu và rủi ro
+## 13. Reviewers Should Read by Goal and Risk
 
-Reviewer có thể dùng trình tự sau:
+Reviewers can use this sequence:
 
-1. **Đọc vấn đề và mục tiêu:** hiểu hành vi nào cần thay đổi.
-2. **Xem test:** xác định tác giả đã diễn đạt kỳ vọng nào thành kiểm thử.
-3. **Đọc đường đi chính:** theo dõi dữ liệu từ đầu vào tới kết quả/tác dụng phụ.
-4. **Kiểm tra các biên:** null, giá trị ngưỡng, lỗi, concurrency, quyền truy cập và dữ liệu cũ khi có liên quan.
-5. **Xem migration/cấu hình/dependency:** bảo đảm rollout và vận hành an toàn.
-6. **Đối chiếu phần ngoài phạm vi:** hỏi vì sao chúng xuất hiện trong diff.
-7. **Đưa phản hồi cụ thể:** nêu vị trí, vấn đề, tác động và hướng giải quyết khi cần.
+1. **Read problem and goal:** understand which behavior must change.
+2. **Inspect tests:** see which expectations the author codified into tests.
+3. **Read the main path:** trace data from input to output/side effects.
+4. **Check boundaries:** nulls, threshold values, errors, concurrency, access control, and legacy data when relevant.
+5. **Inspect migrations/config/dependencies:** ensure safe rollout and operations.
+6. **Challenge out-of-scope parts:** ask why they appear in the diff.
+7. **Give concrete feedback:** specify location, issue, impact, and fix direction when needed.
 
-Review không phải cuộc thi tìm thật nhiều comment. Một nhận xét về điều kiện có thể làm sai tiền quan trọng hơn mười nhận xét về tên biến. Khi vấn đề không ảnh hưởng tính đúng, bảo mật, khả năng bảo trì hoặc quy ước đã thống nhất, có thể để lại như gợi ý thay vì blocker.
+Review is not a contest for maximum comments. One comment on a condition that miscalculates money outweighs ten comments on variable names. When an issue does not affect correctness, security, maintainability, or agreed conventions, leave it as a suggestion rather than a blocker.
 
-### Phân biệt blocker và đề xuất
+### Distinguishing Blockers from Suggestions
 
-- **Blocker:** lỗi có thể gây sai hành vi, mất dữ liệu, lộ quyền, vi phạm contract hoặc làm hệ thống không triển khai được.
-- **Cần làm rõ:** thiếu thông tin để xác nhận an toàn, ví dụ migration chưa có chiến lược rollback.
-- **Đề xuất:** cải thiện có ích nhưng không bắt buộc để thay đổi hiện tại đúng.
-- **Vấn đề ngoài phạm vi:** nên tạo công việc riêng nếu không cần xử lý ngay để PR an toàn.
+- **Blocker:** defect capable of causing wrong behavior, data loss, permission leaks, contract violations, or un-deployable systems.
+- **Needs clarification:** missing information to confirm safety, e.g., migration without rollback strategy.
+- **Suggestion:** useful improvement not required for the current change to be right.
+- **Out-of-scope issue:** create separate tracked work if it does not need immediate fixing for PR safety.
 
-Cách phân loại rõ giúp tác giả biết cần sửa gì và tránh mở rộng PR vì những đề xuất không liên quan.
+Clear classification tells authors what to fix and avoids bloating the PR over unrelated suggestions.
 
-## 14. Khi nào không nên tách?
+## 14. When Not to Split?
 
-Có những thay đổi phải được đánh giá như một đơn vị vì các phần phụ thuộc chặt:
+Some changes must be evaluated as one unit because parts depend tightly on one another:
 
-- Đổi chữ ký phương thức và tất cả call site cần cập nhật để code biên dịch.
-- Thay schema và mapper cần cùng nhau để dữ liệu được đọc đúng.
-- Thêm validation và cập nhật test cho contract mới.
-- Sửa thứ tự transaction và side effect để bảo vệ bất biến.
-- Đổi định dạng lưu trữ cùng code đọc/ghi tương thích.
-- Một thay đổi bảo mật cần cập nhật policy, enforcement và test cùng lúc.
+- Changing a method signature and updating all call sites so code compiles.
+- Changing schema and mapper together so data reads properly.
+- Adding validation and updating tests for the new contract.
+- Fixing transaction and side-effect order to protect invariants.
+- Changing storage format along with compatible read/write code.
+- A security fix updating policy, enforcement, and tests together.
 
-Nếu tách, mỗi bước phải có trạng thái **build/test được và triển khai an toàn**, hoặc phải có kế hoạch rollout tương thích cụ thể. Nếu không, việc chia chỉ chuyển độ khó từ reviewer sang người tích hợp.
+If split, each step must stay **buildable, testable, and safely deployable**, or follow a concrete compatibility rollout plan. Otherwise splitting merely shifts complexity from reviewers onto integrators.
 
-### Một ví dụ về thay đổi API
+### An API Change Example
 
-Giả sử API đổi trường `customerId` thành `customerRef`. Nếu server bỏ trường cũ trước khi mọi consumer được cập nhật, ứng dụng client cũ sẽ lỗi. Có thể cần một giai đoạn server chấp nhận cả hai, cập nhật consumer, theo dõi usage rồi mới loại bỏ trường cũ. Đây là nhiều bước có thể review riêng nếu mỗi bước giữ tương thích; nếu không, chúng phải được điều phối như một thay đổi phát hành có thứ tự.
+Suppose an API renames `customerId` to `customerRef`. If the server drops the old field before all consumers upgrade, legacy client apps break. You may need a phase where the server accepts both, consumers upgrade, usage is monitored, and only then is the old field removed. Those steps can be reviewed separately if each step preserves compatibility; otherwise they must be coordinated as an ordered release change.
 
-**Tập trung không đồng nghĩa độc lập giả tạo.** Ranh giới tốt phản ánh sự phụ thuộc thật.
+**Focus does not mean artificial independence.** Good boundaries reflect real dependencies.
 
-## 15. Dùng stacked PR khi một thay đổi lớn có các bước phụ thuộc
+## 15. Using Stacked PRs When a Large Change Has Dependent Steps
 
-Một chuỗi PR phụ thuộc (*stacked changes*) có thể giúp chia công việc lớn thành các đơn vị reviewable:
+A chain of dependent PRs (*stacked changes*) can divide large work into reviewable units:
 
 ```text
-PR 1: Thêm mô hình/policy mới, chưa chuyển consumer
+PR 1: Add new model/policy without switching consumers yet
              |
              v
-PR 2: Chuyển một nhóm consumer sang policy mới
+PR 2: Migrate one group of consumers to the new policy
              |
              v
-PR 3: Chuyển consumer còn lại và xóa đường cũ
+PR 3: Migrate remaining consumers and remove old path
              |
              v
-PR 4: Dọn cấu hình/compatibility không còn cần
+PR 4: Clean up configs/compatibility shims no longer needed
 ```
 
-Cách này phù hợp khi mỗi bước có thể được tích hợp an toàn và reviewer có thể xem phạm vi nhỏ. Cần ghi rõ PR sau phụ thuộc PR trước, nhánh base và cách cập nhật khi PR nền thay đổi.
+This fits when each step integrates safely and reviewers can inspect small scopes. Clearly state which PR depends on which earlier PR, the base branch, and how downstream PRs update when base PRs change.
 
-Các rủi ro:
+Risks:
 
-- PR con có diff chứa cả thay đổi của PR cha nếu chọn sai base.
-- PR cha bị sửa có thể khiến các PR sau cần rebase.
-- Merge một phần không theo thứ tự có thể làm mất tương thích.
-- Reviewer mất bối cảnh nếu mô tả không liên kết các phần.
+- Child PR diffs include parent PR changes if the wrong base branch is chosen.
+- Edits to parent PRs force downstream PRs to rebase.
+- Merging out of order breaks compatibility.
+- Reviewers lose context if descriptions do not link the pieces.
 
-Nếu nhóm không có quy trình hỗ trợ stacked PR, có thể dùng một PR với nhiều commit có thứ tự. Hãy chọn cách phù hợp với năng lực tích hợp của repository.
+If the team lacks workflow support for stacked PRs, use one PR with ordered commits. Pick what fits the repository's integration capabilities.
 
-## 16. Phân chia theo rủi ro, không chỉ theo cấu trúc thư mục
+## 16. Split by Risk, Not Only by Directory Structure
 
-Một thay đổi có thể chạm nhiều package nhưng chỉ một rủi ro xuyên suốt. Ví dụ thêm idempotency key cho thao tác tạo đơn có thể cần cập nhật controller, service, schema, repository và test. Tách theo package thành năm PR sẽ không phản ánh mục tiêu.
+One change can touch many packages yet carry a single cross-cutting risk. Adding an idempotency key to order creation may require updating controller, service, schema, repository, and tests. Splitting by package into five PRs fails to reflect the goal.
 
-Ngược lại, một PR chỉ sửa một package có thể chứa hai hành vi nghiệp vụ không liên quan.
+Conversely, a PR editing one package might hold two unrelated business behaviors.
 
-Một cách xác định ranh giới:
+One way to find boundaries:
 
-| Trục phân chia | Câu hỏi |
+| Split Axis | Question |
 | --- | --- |
-| Hành vi | Có bao nhiêu hành vi mới hoặc thay đổi? |
-| Bất biến | Các phần có cùng bảo vệ một bất biến không? |
-| Rủi ro | Có cùng kiểu lỗi và cùng cách kiểm chứng không? |
-| Triển khai | Có thể phát hành từng phần an toàn không? |
-| Sở hữu | Có cần phối hợp nhiều nhóm hoặc chủ sở hữu khác nhau không? |
-| Phản hồi | Reviewer có thể xác nhận phần này mà không phải hiểu toàn bộ phần khác không? |
+| Behavior | How many new or changed behaviors exist? |
+| Invariant | Do the parts together guard one invariant? |
+| Risk | Do they share failure modes and verification methods? |
+| Deployment | Can parts release independently and safely? |
+| Ownership | Does this require coordinating different teams or owners? |
+| Feedback | Can reviewers verify this part without understanding all the rest? |
 
-Nếu các phần cùng thay đổi một contract hoặc bất biến, chúng thường nên được review cùng. Nếu chúng chỉ tình cờ xuất hiện trong cùng một buổi làm việc, hãy cân nhắc tách.
+If parts together change one contract or invariant, review them together. If they merely happened during the same work session, consider splitting.
 
-## 17. Ví dụ phân rã một công việc checkout thành các PR
+## 17. Example: Breaking Down Checkout Work into PRs
 
-Yêu cầu lớn: “Cải thiện checkout để dễ thay đổi chính sách phí, hỗ trợ phí theo vùng và bảo đảm không tạo đơn trùng khi client retry.”
+Large requirement: “Improve checkout so fee policies are easy to change, support regional fees, and prevent duplicate orders on client retries.”
 
-Có ít nhất ba mục tiêu khác nhau:
+There are at least three distinct goals:
 
-1. Tách chính sách phí khỏi điều phối checkout.
-2. Bổ sung quy tắc tính phí theo vùng.
-3. Bảo vệ idempotency cho thao tác tạo đơn.
+1. Extract fee policy from checkout orchestration.
+2. Add regional fee rules.
+3. Guard idempotency for order creation.
 
-Một kế hoạch có thể là:
+One possible plan:
 
-| PR | Phạm vi | Điều kiện để review/merge |
+| PR | Scope | Review/Merge Conditions |
 | --- | --- | --- |
-| PR A | Thêm test đặc tả và tách `ShippingFeePolicy`, giữ nguyên hành vi | Test xác nhận kết quả cũ và ngưỡng hiện tại |
-| PR B | Thêm chính sách theo vùng và test các vùng/giá trị biên | Hợp đồng vùng và cấu hình đã rõ |
-| PR C | Thêm idempotency key, ràng buộc lưu trữ và xử lý retry | Migration, transaction và test concurrency được kiểm tra cùng |
-| PR D nếu cần | Xóa code cũ hoặc cấu hình tương thích sau rollout | Không còn consumer dùng đường cũ |
+| PR A | Add characterization tests and extract `ShippingFeePolicy`, preserving behavior | Tests confirm old outputs and current threshold |
+| PR B | Add regional policy and tests for regions/boundaries | Region contracts and config are clear |
+| PR C | Add idempotency key, storage constraints, and retry handling | Migration, transactions, and concurrency tests reviewed together |
+| PR D if needed | Remove legacy code or compatibility config post-rollout | No consumers still using old path |
 
-PR C có thể cần bao gồm cả schema, repository, service và integration test trong cùng một PR vì chúng cùng bảo vệ một bất biến. PR A và B có thể độc lập nếu mỗi bước đều giữ contract hợp lệ.
+PR C may need schema, repository, service, and integration tests in one PR because together they protect one invariant. PRs A and B can stand independently if each keeps valid contracts.
 
-Đây là **một cách phân rã minh họa**, không phải thứ tự bắt buộc. Nếu chính sách vùng cần thay đổi cùng API contract, hoặc idempotency phải triển khai trước khi mở traffic mới, thứ tự cần điều chỉnh.
+This is an **illustrative breakdown**, not a mandatory order. If regional policy must ship alongside an API contract change, or idempotency must deploy before opening new traffic, adjust the sequence.
 
-## 18. Những dấu hiệu cho thấy PR cần được tổ chức lại
+## 18. Signs a PR Needs Reorganizing
 
-| Triệu chứng | Câu hỏi chẩn đoán | Hướng xử lý |
+| Symptom | Diagnostic Question | Action |
 | --- | --- | --- |
-| Diff hàng nghìn dòng chỉ cho một bugfix | Có format/rename hàng loạt không? | Tách format-only hoặc giới hạn phạm vi |
-| Một PR có nhiều tiêu đề tính năng | Các mục tiêu có thể merge độc lập không? | Tạo PR riêng hoặc chia commit |
-| Reviewer không biết bắt đầu ở đâu | Có đường đọc và file cốt lõi không? | Thêm hướng dẫn review và thứ tự commit |
-| Test thay đổi ở nhiều vùng không liên quan | Có mục tiêu ẩn thứ hai không? | Phân loại test theo hành vi và tách phần độc lập |
-| Migration không khớp code | Trạng thái triển khai trung gian có an toàn không? | Thiết kế expand–migrate–contract hoặc giữ cùng đơn vị |
-| PR con chứa toàn bộ diff của PR cha | Base branch có đúng không? | Sửa quan hệ stacked PR và mô tả dependency |
-| Reviewer liên tục phát hiện file ngoài phạm vi | Tác giả đã tự kiểm tra diff chưa? | Kiểm tra `git status`, `git diff --stat`, `git diff --name-only` |
-| PR nhỏ nhưng không có test cho hành vi mới | Đã cắt mất bằng chứng cần thiết? | Bổ sung test liên quan vào cùng mục tiêu |
-| Một PR phải chờ nhiều nhóm không liên quan | Phạm vi có thể tách theo contract không? | Xác định ranh giới phối hợp và chủ sở hữu |
-| Không thể rollback riêng một phần | Các mục tiêu có bị ghép vào một release không? | Xem lại feature flag, migration và trình tự rollout |
+| Thousands-of-lines diff for one bugfix | Is there bulk formatting/renaming? | Separate format-only edits or limit scope |
+| One PR has multiple feature titles | Can goals merge independently? | Create separate PRs or split commits |
+| Reviewers don't know where to start | Are reading path and core files listed? | Add review guide and commit ordering |
+| Tests change across unrelated areas | Is there a hidden second goal? | Group tests by behavior and split independent parts |
+| Migration mismatches code | Are intermediate deploy states safe? | Use expand–migrate–contract or keep in one unit |
+| Child PR shows full parent PR diff | Is the base branch right? | Fix stacked PR base and describe dependencies |
+| Reviewers repeatedly find out-of-scope files | Did the author self-check the diff? | Inspect `git status`, `git diff --stat`, `git diff --name-only` |
+| Small PR lacks tests for new behavior | Was essential evidence trimmed away? | Add matching tests to the same goal |
+| One PR blocked waiting on unrelated teams | Can scope split along contracts? | Define coordination boundaries and owners |
+| Cannot roll back one part separately | Were goals coupled into one release? | Review feature flags, migrations, and rollout sequence |
 
-Bảng là công cụ điều tra, không phải quy tắc tự động. Một PR có 1.000 dòng không nhất thiết cần chia nếu đó là thay đổi sinh mã được kiểm soát; một PR 20 dòng liên quan quyền truy cập vẫn có thể cần review chuyên sâu.
+This table is a diagnostic tool, not an automated rule. A 1,000-line PR need not be split if it is controlled generated code; a 20-line PR touching access control can still warrant deep review.
 
-## 19. Bài tập tình huống
+## 19. Case Study Exercises
 
-### Tình huống A: một bugfix, năm mục tiêu
+### Case A: One Bugfix, Five Goals
 
-PR sửa lỗi ngưỡng phí giao hàng đồng thời format toàn module, đổi tên package, nâng database driver và thêm chính sách VIP mới.
+A PR fixes a shipping-fee threshold bug while also formatting the whole module, renaming packages, upgrading the database driver, and adding a new VIP policy.
 
-Hãy liệt kê các mục tiêu độc lập, xác định phần nào phải đi cùng nhau để build và triển khai an toàn, rồi đề xuất commit/PR sequence. Test nào chứng minh bug ngưỡng đã được sửa?
+List the independent goals, identify which parts must travel together to build and deploy safely, and propose a commit/PR sequence. Which test proves the threshold bug is fixed?
 
-### Tình huống B: migration và code không tương thích
+### Case B: Incompatible Migration and Code
 
-Một PR đổi tên cột `customer_id` thành `customer_ref`, nhưng ứng dụng cũ vẫn đang chạy trong quá trình rollout. Nhóm muốn tách migration và code thành hai PR nhỏ.
+A PR renames column `customer_id` to `customer_ref`, while the old application stays live during rollout. The team wants to split migration and code into two small PRs.
 
-Hãy mô tả các trạng thái trung gian có thể xảy ra, xác định thứ tự expand–migrate–contract phù hợp và giải thích khi nào cần review chúng như một kế hoạch phát hành thống nhất.
+Describe possible intermediate states, determine a suitable expand–migrate–contract sequence, and explain when they must be reviewed as a unified release plan.
 
-### Tình huống C: PR 30 dòng thay đổi quyền truy cập
+### Case C: 30-Line PR Changing Access Control
 
-Một thay đổi chỉ sửa 30 dòng trong service phân quyền nhưng có thể làm lộ dữ liệu tenant khác. Reviewer cần bằng chứng gì ngoài số dòng? Hãy xác định test, contract, dữ liệu biên và rủi ro cần kiểm tra.
+A change edits only 30 lines in an authorization service yet could expose cross-tenant data. What evidence do reviewers need beyond line count? Identify tests, contracts, boundary data, and risks to inspect.
 
-### Tình huống D: format-only diff
+### Case D: Format-Only Diff
 
-Một PR sửa một điều kiện nhưng IDE format lại 400 file. Hãy đề xuất cách tách thay đổi định dạng, giữ lịch sử Git hữu ích và giúp reviewer xác định dòng logic thực sự đổi.
+A PR fixes one condition yet the IDE reformats 400 files. Propose how to separate formatting edits, keep Git history useful, and help reviewers locate the actual logic lines changed.
 
-### Tình huống E: stacked PR bị lệch base
+### Case E: Stacked PR with Stale Base
 
-PR B phụ thuộc PR A, nhưng PR A được cập nhật sau khi reviewer yêu cầu sửa API. Diff của PR B giờ hiển thị cả thay đổi của A và B.
+PR B depends on PR A, yet PR A is updated after a reviewer asks for an API fix. PR B's diff now displays changes from both A and B.
 
-Hãy giải thích nguyên nhân, cách cập nhật base/rebase và cách mô tả dependency để reviewer không đánh giá trùng lặp.
+Explain why, how to update the base/rebase, and how to document the dependency so reviewers do not evaluate duplicate changes.
 
-### Tình huống F: PR rất nhỏ nhưng không review được
+### Case F: Very Small Yet Unreviewable PR
 
-Một PR chỉ thay một dòng `>` thành `>=`, không có mô tả, test hoặc liên kết yêu cầu. Reviewer không biết ngưỡng có bao gồm giá trị bằng hay không.
+A PR changes one line from `>` to `>=`, with no description, tests, or requirement link. Reviewers do not know whether the threshold includes equality.
 
-Hãy viết lại mục tiêu, test biên và phần mô tả ngắn đủ để người khác đánh giá độc lập.
+Rewrite the goal, boundary tests, and a short description sufficient for independent assessment.
 
-### Tình huống G: thay đổi xuyên nhiều module
+### Case G: Cross-Module Change
 
-Một yêu cầu idempotency cần sửa controller, application service, repository, database migration và integration test. Nhóm muốn chia mỗi module thành một PR.
+An idempotency requirement needs edits to controller, application service, repository, database migration, and integration tests. The team wants one PR per module.
 
-Hãy xác định bất biến chung cần bảo vệ, trạng thái trung gian có an toàn không và cách tổ chức commit/PR để reviewer theo được toàn bộ đường đi mà không làm mất tính nguyên tử.
+Identify the shared invariant to protect, whether intermediate states are safe, and how to structure commits/PRs so reviewers trace the full path without breaking atomicity.
 
-Với mỗi tình huống, trả lời theo chuỗi: **mục tiêu → các phần liên quan → phần độc lập → trạng thái trung gian → bằng chứng kiểm chứng → cách trình bày cho reviewer**.
+For each case, answer along the chain: **goal → related parts → independent parts → intermediate states → verification evidence → presentation to reviewers**.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-Giữ thay đổi đủ tập trung để người khác đánh giá được là làm cho **mục đích, phạm vi, hành vi và bằng chứng** của một change set trở nên rõ ràng.
+Keeping changes focused enough for others to review means making a change set's **purpose, scope, behavior, and evidence** transparent.
 
-- Bắt đầu từ một vấn đề và mục tiêu có thể mô tả bằng một câu.
-- Tách các mục tiêu độc lập, nhưng giữ cùng nhau những phần cần thiết để bảo vệ một contract hoặc bất biến.
-- Phân biệt refactor bảo toàn hành vi với bugfix và thay đổi chức năng.
-- Không dùng số dòng làm tiêu chí duy nhất; đánh giá theo độ gắn kết, rủi ro, khả năng đọc và trạng thái tích hợp.
-- Dùng commit/PR có thứ tự, stacked PR hoặc rollout nhiều giai đoạn khi chúng tạo được trạng thái an toàn.
-- Giải thích file migration, lockfile, generated code và format-only diff để reviewer biết cách đánh giá.
-- Đưa test và bằng chứng liên quan vào cùng mục tiêu; PR nhỏ không có bằng chứng vẫn khó review.
-- Viết mô tả và hướng dẫn review ngắn, cụ thể; nêu cả điều chưa kiểm tra.
-- Review theo tác động và rủi ro, phân biệt blocker với đề xuất để tránh mở rộng phạm vi tùy tiện.
+- Start from one problem and a goal describable in a single sentence.
+- Split independent goals, yet keep together the parts needed to guard a contract or invariant.
+- Separate behavior-preserving refactors from bug fixes and functional changes.
+- Never use line count as the sole criterion; judge by cohesion, risk, readability, and integration state.
+- Use ordered commits/PRs, stacked PRs, or multi-phase rollouts whenever they yield safe states.
+- Explain migrations, lockfiles, generated code, and format-only diffs so reviewers know how to evaluate them.
+- Keep related tests and evidence with the goal; a small PR lacking evidence remains hard to review.
+- Write brief, concrete descriptions and review guides; also disclose what remains untested.
+- Review by impact and risk, separating blockers from suggestions to avoid arbitrary scope creep.
 
-Một thay đổi dễ review không phải lúc nào cũng nhỏ nhất. Nó là thay đổi mà người khác có thể **hiểu vì sao cần, theo dõi điều gì đã đổi, kiểm tra bằng chứng và đánh giá rủi ro** mà không phải đoán ý định của tác giả.
+A reviewable change is not always the smallest one. It is a change where others can **understand why it is needed, trace what changed, check the evidence, and assess risks** without guessing the author's intent.

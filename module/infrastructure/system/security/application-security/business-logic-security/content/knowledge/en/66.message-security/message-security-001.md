@@ -1,75 +1,75 @@
 # Message producer trust
 
-## 1. Vì sao phải xác định producer nào được phép phát message?
+## 1. Why must we determine which producer is allowed to emit a message?
 
-Trong hệ thống bất đồng bộ, consumer thường nhận một message rồi thay đổi dữ liệu: xác nhận thanh toán, giữ hàng, cấp quyền, cộng điểm hoặc gửi báo cáo. **Message producer trust** là cách xác định nguồn phát có được tin cậy để đưa ra loại thông tin hoặc yêu cầu đó hay không, trong đúng phạm vi nghiệp vụ.
+In an asynchronous system, a consumer often receives a message and then mutates data: confirming payment, reserving inventory, granting permissions, awarding points, or sending reports. **Message producer trust** is how we determine whether an emitting source is trusted to assert that type of information or request, within the right business scope.
 
-Nếu consumer nhận message `payment.capture_confirmed` rồi chuyển đơn hàng sang đã thanh toán, ai phát được message này có thể tác động trực tiếp đến việc giao hàng. Một lỗi cấp quyền publish vì thế có thể trở thành lỗ hổng cho phép nhận hàng mà chưa trả tiền.
+If a consumer receives a `payment.capture_confirmed` message and transitions an order to paid, anyone who can emit this message can directly trigger fulfillment. A publish authorization flaw can therefore become a vulnerability that allows receiving goods without paying.
 
-Không thể kết luận một message đáng tin chỉ vì:
+A message cannot be concluded to be trustworthy merely because:
 
-- Nó có JSON đúng schema.
-- Nó nằm trong topic có tên `internal.payments`.
-- Nó chứa `producer: payment-service`.
-- Nó đi qua mạng nội bộ hoặc một kết nối có mã hóa.
-- Nó có chữ ký hợp lệ của một khóa mà hệ thống chưa xác định đúng quyền.
-- Producer được xác thực nhưng đang gửi loại sự kiện nằm ngoài trách nhiệm của nó.
+- It has JSON that conforms to the schema.
+- It is in a topic named `internal.payments`.
+- It contains `producer: payment-service`.
+- It traverses an internal network or an encrypted connection.
+- It has a valid signature from a key whose permissions the system has not properly verified.
+- The producer is authenticated, yet is sending an event type outside its area of responsibility.
 
-Tin cậy producer là một quyết định có phạm vi. Cần biết **nguồn nào được quyền khẳng định điều gì, cho tenant và tài nguyên nào, dựa trên bằng chứng nào**.
+Producer trust is a scoped decision. You need to know **which source is authorized to assert what, for which tenant and resource, based on what evidence**.
 
-## 2. Phân biệt xác thực nguồn, quyền phát và tính đúng nghiệp vụ
+## 2. Distinguishing source authentication, publish authorization, and business correctness
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ |
+| Verification layer | Question | Example |
 | --- | --- | --- |
-| Xác thực nguồn | Thành phần gửi hoặc ký thực sự là ai? | Kết nối của workload thanh toán hay một client tự khai tên? |
-| Quyền phát | Nguồn đó được phát loại message này vào đường đi này không? | Dịch vụ báo cáo có bị cấm phát sự kiện thanh toán không? |
-| Phạm vi | Nguồn được phát cho tenant, môi trường và miền tài nguyên nào? | Khóa thử nghiệm không được tạo tác động production |
-| Tính toàn vẹn | Nội dung được xử lý có đúng là nội dung đã được bảo vệ không? | Amount, currency và order ID không bị sửa giữa chừng |
-| Quyền và bằng chứng nghiệp vụ | Nội dung có đủ căn cứ để tạo tác động không? | Capture có thuộc đúng đơn, đúng tài khoản nhận và đủ số tiền không? |
-| Tính mới và chống trùng | Message cũ hoặc bản sao có được xử lý lại không? | Một capture không được dùng để trả cho hai đơn |
+| Source authentication | Who actually sent or signed this? | A connection from the payment workload or a self-declared client name? |
+| Publish authorization | Is that source allowed to emit this message type on this path? | Is the reporting service forbidden from emitting payment events? |
+| Scope | For which tenant, environment, and resource domain is the source allowed to emit? | Test keys must not cause production effects |
+| Integrity | Is the content being processed identical to the protected content? | Amount, currency, and order ID were not tampered with in transit |
+| Business authority and evidence | Does the content have sufficient basis to cause an effect? | Does the capture belong to the right order, the right receiving account, and the full amount? |
+| Freshness and deduplication | Are stale messages or duplicates reprocessed? | A single capture must not be used to pay for two orders |
 
-Xác thực producer không chứng minh mọi field của message đều đúng. Producer có thể có bug, hiểu sai dữ liệu từ bên ngoài, bị cấp quyền quá rộng hoặc bị chiếm quyền.
+Authenticating a producer does not prove that every field of the message is correct. A producer may have a bug, misinterpret external data, be over-privileged, or be compromised.
 
-Consumer vẫn phải giữ bất biến tại ranh giới của mình. Điều đó không nhất thiết nghĩa là gọi đồng bộ lại producer cho mọi message; có thể dùng hợp đồng sự kiện, dữ liệu đối chiếu và ràng buộc bền vững phù hợp. Nhưng không được biến “nguồn đã xác thực” thành “bỏ mọi kiểm tra nghiệp vụ”.
+The consumer must still enforce invariants at its own boundary. That does not necessarily mean calling the producer synchronously for every message; event contracts, reference data, and durable constraints can be used as appropriate. However, "authenticated source" must never become "skip all business checks."
 
-### 2.1. Command và event có căn cứ quyền khác nhau
+### 2.1. Commands and events have different bases of authority
 
-| Loại | Ý nghĩa | Kiểm tra quan trọng |
+| Type | Meaning | Critical checks |
 | --- | --- | --- |
-| Command | Yêu cầu một thành phần thực hiện hành động | Ai được yêu cầu, trên đối tượng nào, theo trạng thái và hạn mức nào? |
-| Event | Khẳng định một sự kiện đã xảy ra trong miền nghiệp vụ | Ai có thẩm quyền xác nhận sự kiện, bằng chứng nào và version nào? |
+| Command | Requests a component to perform an action | Who is allowed to request it, on which object, under what state and limits? |
+| Event | Asserts that an event has occurred in a business domain | Who has authority to confirm the event, with what evidence and version? |
 
-`refund.requested` không chứng minh tiền đã hoàn. `payment.authorized` không tự đồng nghĩa tiền đã được capture. Một tên message không được dùng để nhảy qua các bước nghiệp vụ mà ý nghĩa của nó chưa bao phủ.
+`refund.requested` does not prove that money has been refunded. `payment.authorized` does not automatically mean funds have been captured. A message name must not be used to skip business steps that its semantics do not cover.
 
-Nếu hệ thống dùng event `payment.capture_confirmed`, cần định nghĩa đó là xác nhận capture theo hợp đồng thanh toán cụ thể. Không diễn giải nó thành bảo đảm không bao giờ có tranh chấp, hoàn tiền hoặc điều chỉnh về sau.
+If the system uses the `payment.capture_confirmed` event, it must define this as a capture confirmation under a specific payment contract. Do not interpret it as a guarantee that there will never be a dispute, refund, or later adjustment.
 
-## 3. Lần theo chuỗi nguồn gốc thay vì tin một field producer
+## 3. Tracing the provenance chain instead of trusting a producer field
 
-Một luồng có thể gồm nhiều thành phần:
+A flow may involve multiple components:
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> API[Payment API]
-    P[Hệ thống thanh toán ngoài] --> API
-    API --> DB[(Dữ liệu thanh toán và outbox)]
+    U[User] --> API[Payment API]
+    P[External payment system] --> API
+    API --> DB[(Payment data and outbox)]
     DB --> R[Outbox relay]
     R --> B[Broker]
     B --> C[Order consumer]
-    C --> O[(Đơn hàng, inbox và audit)]
+    C --> O[(Orders, inbox, and audit)]
 ~~~
 
-Danh tính cần phân biệt:
+Identities to distinguish:
 
-- **Initiating actor:** người hoặc quy trình khởi tạo thao tác ban đầu.
-- **Business issuer:** miền có thẩm quyền khẳng định sự kiện, ví dụ dịch vụ thanh toán.
-- **Transport publisher:** thành phần thực sự kết nối và publish vào broker, có thể là relay.
-- **Execution principal:** danh tính kỹ thuật của consumer thực thi thay đổi.
+- **Initiating actor:** the person or process that originally initiated the operation.
+- **Business issuer:** the domain with authority to assert the event, such as the payment service.
+- **Transport publisher:** the component that actually connects and publishes to the broker, which may be a relay.
+- **Execution principal:** the technical identity of the consumer executing the change.
 
-Trong ví dụ, khách hàng khởi tạo thanh toán nhưng không có quyền tự xác nhận đã capture. Relay vận chuyển sự kiện nhưng không mặc nhiên là nơi quyết định thanh toán đã hợp lệ.
+In the example, the customer initiates the payment but has no authority to self-confirm capture. The relay transports the event but is not inherently the authority that decides whether the payment is valid.
 
-### 3.1. Field tự khai không phải danh tính đã xác minh
+### 3.1. A self-declared field is not a verified identity
 
-Message sau không chứng minh nó đến từ dịch vụ thanh toán:
+The following message does not prove that it came from the payment service:
 
 ~~~json
 {
@@ -84,65 +84,65 @@ Message sau không chứng minh nó đến từ dịch vụ thanh toán:
 }
 ~~~
 
-Một client có quyền publish rộng có thể tự tạo toàn bộ JSON này.
+A client with broad publish permissions could craft this entire JSON payload itself.
 
-Nguồn đáng tin phải đến từ cơ chế được kiểm chứng, ví dụ:
+Trustworthy provenance must come from a verifiable mechanism, for example:
 
-- Danh tính kết nối được broker xác thực, kết hợp ACL chặt trên đường publish.
-- Metadata do hạ tầng đáng tin cung cấp và bảo vệ, tách khỏi header do client tự gửi.
-- Chữ ký/MAC được xác minh bằng khóa đã được cấu hình với đúng issuer, mục đích và phạm vi.
-- Một đường relay hoặc connector được giới hạn và có nguồn dữ liệu đầu vào được bảo vệ.
+- A connection identity authenticated by the broker, combined with strict ACLs on the publish path.
+- Metadata provided and protected by trusted infrastructure, separated from headers sent by the client.
+- A signature/MAC verified with a key pre-configured for the right issuer, purpose, and scope.
+- A restricted relay or connector path whose input data source is protected.
 
-Không giả định consumer luôn nhận được danh tính publisher từ broker. Nếu giao diện consumer không cung cấp bằng chứng đó, cần dựa vào mô hình kiểm soát đường publish hoặc cơ chế nguồn gốc khác được thiết kế rõ.
+Do not assume the consumer always receives the publisher identity from the broker. If the consumer interface does not provide that evidence, rely on publish-path controls or another explicitly designed provenance mechanism.
 
-### 3.2. Relay và connector là một phần của ranh giới tin cậy
+### 3.2. Relays and connectors are part of the trust boundary
 
-Nếu mọi dịch vụ dùng chung relay và relay được publish vào mọi topic, cần kiểm soát nguồn dữ liệu mà relay đọc, ánh xạ miền nguồn với destination, và khả năng giả mạo issuer.
+If all services share a relay and the relay can publish to all topics, you must control which data sources the relay reads from, the mapping between source domains and destinations, and the possibility of issuer spoofing.
 
-Ví dụ, một hàng trong outbox của dịch vụ báo cáo không được phép chọn destination thanh toán chỉ bằng cách sửa cột `topic`.
+For example, a row in the reporting service's outbox must not be allowed to select a payment destination simply by editing the `topic` column.
 
-Nếu relay ký mọi payload bằng một khóa chung rồi điền issuer từ nội dung tự khai, chữ ký chỉ chứng minh relay đã ký dữ liệu đó. Nó chưa chứng minh miền thanh toán đã xác nhận capture.
+If the relay signs every payload with a shared key and populates the issuer from self-declared content, the signature only proves that the relay signed that data. It does not prove that the payment domain confirmed the capture.
 
-Nếu yêu cầu bảo vệ từ issuer đến consumer, cơ chế ký phải gắn được với issuer có thẩm quyền và dữ liệu mà issuer đã chấp nhận. Cần xác định relay có được phép sửa nội dung, ký thay hay chỉ chuyển tiếp.
+If end-to-end protection from issuer to consumer is required, the signing mechanism must bind to the authoritative issuer and the data that the issuer accepted. You must define whether the relay is allowed to modify content, sign on behalf of the issuer, or only forward.
 
-## 4. Giới hạn quyền producer theo hợp đồng nghiệp vụ
+## 4. Restricting producer permissions by business contract
 
-### 4.1. Ma trận quyền phát minh họa
+### 4.1. Illustrative publish permission matrix
 
-| Nguồn | Message được phép | Message không được phép chỉ vì cùng hệ thống |
+| Source | Allowed messages | Messages disallowed merely for being in the same system |
 | --- | --- | --- |
-| Miền đơn hàng | `order.created`, `order.cancelled` theo hợp đồng | `payment.capture_confirmed` |
-| Miền thanh toán | Sự kiện capture đã được kiểm chứng trong phạm vi tài khoản được quản lý | Thay đổi giá sản phẩm hoặc cấp quyền quản trị |
-| Dịch vụ báo cáo | Trạng thái tạo/xuất báo cáo được phép | Sự kiện hoàn tiền hoặc tăng số dư |
-| Bộ điều phối hoàn tiền | Command yêu cầu xử lý hoàn theo phê duyệt | Khẳng định hoàn tiền thành công khi chưa có xác nhận |
-| Client người dùng | Yêu cầu qua API công khai có kiểm soát | Publish trực tiếp sự kiện nội bộ có thẩm quyền |
+| Order domain | `order.created`, `order.cancelled` per contract | `payment.capture_confirmed` |
+| Payment domain | Verified capture events within managed account scope | Changing product prices or granting admin permissions |
+| Reporting service | Allowed report generation/export statuses | Refund events or balance credit events |
+| Refund orchestrator | Commands requesting refund processing per approval | Asserting refund success before confirmation exists |
+| User client | Controlled requests via public API | Directly publishing authoritative internal events |
 
-ACL ở broker có thể giới hạn topic/queue hoặc đường định tuyến. Nếu nhiều loại sự kiện nằm chung một topic, consumer vẫn cần xác minh loại nào thuộc quyền của nguồn tương ứng.
+Broker ACLs can restrict topics/queues or routing paths. If multiple event types share a single topic, the consumer must still verify which types belong to the corresponding source's authority.
 
-Một topic tên chung như `business-events` không nên trở thành nơi mọi producer đều có quyền khẳng định mọi sự kiện.
+A generic topic such as `business-events` must not become a place where every producer has permission to assert any event.
 
-### 4.2. Nguyên tắc cấp quyền hẹp
+### 4.2. Principle of narrow authorization
 
-- Dùng danh tính riêng cho workload và môi trường theo phạm vi cần thiết.
-- Chỉ cấp publish/consume/manage theo nhu cầu; quyền phát không mặc nhiên kèm quyền đọc hoặc quản trị broker.
-- Hạn chế wildcard và credential dùng chung làm mất khả năng phân biệt nguồn.
-- Ràng buộc publisher với loại message, nguồn dữ liệu và destination được phép.
-- Quản lý vòng đời credential, xoay vòng và thu hồi khi workload không còn được tin.
-- Kiểm soát cả công cụ replay, connector, batch job và đường vận hành thủ công.
+- Use separate identities per workload and environment according to the required scope.
+- Grant publish/consume/manage permissions strictly as needed; publish permission does not inherently imply read or broker administration permission.
+- Restrict wildcards and shared credentials that destroy the ability to distinguish sources.
+- Bind publishers to allowed message types, data sources, and destinations.
+- Manage credential lifecycles, rotation, and revocation when a workload is no longer trusted.
+- Also control replay tools, connectors, batch jobs, and manual operational paths.
 
-Nếu một producer được phép phục vụ nhiều tenant, phải có ràng buộc tenant trong dữ liệu và bằng chứng nghiệp vụ. Không cần tạo credential riêng cho từng tenant trong mọi kiến trúc, nhưng cũng không được xem field tenant tự khai là đủ.
+If a producer is allowed to serve multiple tenants, tenant binding must be enforced in the data and business evidence. Separate credentials per tenant are not required in every architecture, but a self-declared tenant field must never be treated as sufficient.
 
-### 4.3. Phân tách môi trường và mục đích sử dụng khóa
+### 4.3. Separating environments and key purposes
 
-Message thử nghiệm không được tạo tác động production. Cần tách danh tính, quyền, cấu hình broker và khóa theo mô hình môi trường đã chọn.
+Test messages must not cause production effects. Identities, permissions, broker configurations, and keys must be separated according to the chosen environment model.
 
-Khi dùng khóa ký, liên kết khóa với issuer, môi trường, loại message và mục đích. Một khóa dùng để ký báo cáo không tự có quyền xác nhận thanh toán.
+When using signing keys, bind each key to its issuer, environment, message type, and purpose. A key used to sign reports does not automatically have authority to confirm payments.
 
-Quyền trên khóa cũng quan trọng như bản thân thuật toán. Nếu nhiều dịch vụ có thể dùng cùng một khóa để ký bất kỳ sự kiện nào, consumer sẽ khó xác định miền nào thực sự đưa ra khẳng định.
+Key permissions matter as much as the algorithm itself. If multiple services can use the same key to sign any event, the consumer will struggle to tell which domain actually made the assertion.
 
-## 5. Envelope phải ràng buộc nguồn với đúng nội dung
+## 5. The envelope must bind the source to the exact content
 
-Một envelope minh họa:
+An illustrative envelope:
 
 ~~~json
 {
@@ -170,174 +170,174 @@ Một envelope minh họa:
 }
 ~~~
 
-Đây chỉ là dữ liệu envelope, chưa bao gồm bằng chứng xác thực hoặc chữ ký. Các field `issuer`, `environment` và `tenant_id` phải được đối chiếu với nguồn đã xác minh.
+This is only the envelope data; it does not yet include authentication evidence or a signature. The `issuer`, `environment`, and `tenant_id` fields must be verified against the authenticated source.
 
-| Trường | Vai trò | Điều không được suy diễn |
+| Field | Role | What must not be inferred |
 | --- | --- | --- |
-| `event_id` | Định danh ổn định cho sự kiện và các lần chuyển phát lại | ID duy nhất không chứng minh nguồn có quyền |
-| `event_type` | Chọn hợp đồng và ý nghĩa nghiệp vụ | Client không có quyền phát chỉ vì biết tên type |
-| `issuer` | Khẳng định miền phát sự kiện | Phải khớp bằng chứng nguồn, không tự xác thực |
-| `audience` | Giới hạn bên nhận theo hợp đồng | Cần kiểm tra, không chỉ lưu vào log |
-| `tenant_id` | Phân vùng nghiệp vụ | Phải khớp tài nguyên và tài khoản thanh toán |
-| `occurred_at` | Thời gian nguồn cho rằng sự kiện xảy ra | Không đủ để chống replay hoặc chứng minh thứ tự tuyệt đối |
-| `initiating_actor_id` | Liên kết người khởi tạo | Không biến khách hàng thành người có quyền xác nhận capture |
-| `capture_id` | Định danh tác động thanh toán bên ngoài | Cần xác định phạm vi duy nhất theo provider/tài khoản |
-| `payment_version` | Hỗ trợ diễn giải trạng thái và thứ tự | Chỉ hữu ích nếu hợp đồng định nghĩa cách dùng version |
+| `event_id` | Stable identifier for the event and redeliveries | A unique ID does not prove the source is authorized |
+| `event_type` | Selects the contract and business meaning | A client does not gain publish rights just by knowing the type name |
+| `issuer` | Asserts the emitting domain | Must match source evidence; not self-authenticating |
+| `audience` | Restricts intended recipients per contract | Must be checked, not merely logged |
+| `tenant_id` | Business partitioning | Must match the resource and payment account |
+| `occurred_at` | Time the source claims the event occurred | Insufficient to prevent replay or prove absolute ordering |
+| `initiating_actor_id` | Links the initiating party | Does not turn the customer into someone authorized to confirm capture |
+| `capture_id` | Identifies the external payment effect | Must define uniqueness scope per provider/account |
+| `payment_version` | Helps interpret state and ordering | Only useful if the contract defines how version is used |
 
-### 5.1. Kiểm tra schema trước khi diễn giải nghiệp vụ
+### 5.1. Validate the schema before business interpretation
 
-Giới hạn kích thước, độ sâu cấu trúc, số phần tử và độ dài chuỗi trước khi xử lý tài nguyên lớn. Chỉ chấp nhận schema/type được hỗ trợ, với kiểu dữ liệu và phạm vi giá trị rõ ràng.
+Enforce limits on size, structural depth, element counts, and string lengths before expensive processing. Accept only supported schemas/types, with explicit data types and value ranges.
 
-Đặc biệt cần thống nhất cách xử lý field trùng tên, trường lạ, số tiền và giá trị mặc định. Nếu bộ xác minh và bộ xử lý diễn giải cùng một JSON theo hai cách khác nhau, việc bảo vệ byte không đủ bảo vệ ý nghĩa mà ứng dụng sử dụng.
+In particular, standardize how duplicate field names, unknown fields, monetary amounts, and default values are handled. If the verifier and the business processor interpret the same JSON in two different ways, protecting raw bytes is not enough to protect the meaning the application acts upon.
 
-Không deserialize message thành class bất kỳ do payload chỉ định. Dùng ánh xạ type–schema được phép, rồi xử lý thành cấu trúc dữ liệu đã biết.
+Do not deserialize a message into an arbitrary class specified by the payload. Use an allowlisted type-to-schema mapping, then parse into a known data structure.
 
-Nếu hỗ trợ mở rộng schema, field mới không được âm thầm làm rộng quyền. Ví dụ, một flag `skipApproval` chưa được hỗ trợ phải không có khả năng điều khiển consumer.
+If schema extensions are supported, new fields must not silently widen permissions. For example, an unsupported `skipApproval` flag must have no ability to control the consumer.
 
-### 5.2. Hợp đồng nguồn cần được xác định ngoài message
+### 5.2. The source contract must be defined outside the message
 
-Consumer cần có chính sách tin cậy được quản lý độc lập, chẳng hạn:
+The consumer needs an independently managed trust policy, such as:
 
 ~~~text
 issuer: payment-service
 allowed_type: payment.capture_confirmed
 allowed_environment: production
 intended_audience: order-service
-allowed_publish_path: đường sự kiện thanh toán đã cấu hình
-tenant_scope: theo ánh xạ merchant và dữ liệu thanh toán
-schema_versions: tập phiên bản được hỗ trợ
-proof: cơ chế nguồn đã cấu hình
+allowed_publish_path: configured payment event path
+tenant_scope: per merchant mapping and payment data
+schema_versions: set of supported versions
+proof: configured source verification mechanism
 ~~~
 
-Không cho message tự bổ sung issuer vào danh sách đáng tin, tự mở rộng tenant scope hoặc yêu cầu bỏ kiểm tra chữ ký.
+Do not let a message add its own issuer to the trusted list, expand its own tenant scope, or request skipping signature verification.
 
-## 6. Producer chỉ phát điều nó thực sự có căn cứ xác nhận
+## 6. Producers must only emit what they actually have grounds to confirm
 
-### 6.1. Đầu vào từ bên ngoài chưa phải sự kiện nội bộ đáng tin
+### 6.1. External input is not yet a trusted internal event
 
-Nếu payment service nhận một callback rồi phát `payment.capture_confirmed`, cần kiểm tra callback theo hợp đồng của hệ thống thanh toán. Các kiểm tra có thể gồm nguồn, tính toàn vẹn, loại sự kiện, tài khoản merchant, giao dịch tham chiếu, trạng thái và chống trùng.
+If the payment service receives a callback and then emits `payment.capture_confirmed`, it must verify the callback against the payment system's contract. Checks may include origin, integrity, event type, merchant account, referenced transaction, status, and deduplication.
 
-Không dùng một endpoint mà client gửi `paid: true` để tạo sự kiện xác nhận capture. Tương tự, redirect trình duyệt về trang “thanh toán thành công” không tự là bằng chứng hệ thống đã nhận đủ xác nhận thanh toán.
+Do not use an endpoint where a client sends `paid: true` to generate a capture confirmation event. Similarly, a browser redirect back to a "payment successful" page is not by itself evidence that the system has received valid payment confirmation.
 
-Nếu cần đối chiếu với dịch vụ thanh toán ngoài, phải dùng tham chiếu và danh tính merchant đúng phạm vi. Chi tiết xác minh phụ thuộc tích hợp cụ thể; không thay bằng việc tin mọi request có header tên “payment-provider”.
+If reconciliation with an external payment service is required, use properly scoped references and merchant identities. Verification details depend on the specific integration; never substitute them by trusting any request with a header named "payment-provider".
 
-### 6.2. Ghi trạng thái và outbox cùng transaction
+### 6.2. Write state and outbox in the same transaction
 
-Nếu producer phát sự kiện trước commit dữ liệu của nó:
+If a producer emits an event before committing its data:
 
 ~~~text
-Phát payment.capture_confirmed.
-Transaction ghi nhận capture gặp lỗi và rollback.
-Order consumer vẫn chuyển đơn sang PAID.
+Emit payment.capture_confirmed.
+Transaction recording the capture fails and rolls back.
+Order consumer still transitions the order to PAID.
 ~~~
 
-Nếu producer commit trước rồi publish trực tiếp, tiến trình có thể chết giữa hai lần ghi và làm mất sự kiện.
+If the producer commits first and then publishes directly, the process may crash between the two writes and lose the event.
 
-Transactional outbox giúp gắn trạng thái nghiệp vụ nội bộ với ý định phát sự kiện bền vững. Relay chỉ đọc dữ liệu đã commit, có thể retry chuyển cùng event ID.
+A transactional outbox binds internal business state to a durable intent to emit an event. The relay reads only committed data and can retry delivery with the same event ID.
 
-Outbox không tự chứng minh dữ liệu đầu vào đúng. Nó bảo vệ sự nhất quán giữa bản ghi nghiệp vụ và sự kiện của producer; nguồn và bất biến vẫn phải được kiểm tra trước khi ghi.
+An outbox does not by itself prove that input data is correct. It protects consistency between the business record and the producer's event; provenance and invariants must still be verified before writing.
 
-### 6.3. Quyền của người dùng không tự chuyển thành quyền issuer
+### 6.3. User permissions do not automatically become issuer authority
 
-Một khách hàng có quyền tạo đơn hoặc bắt đầu thanh toán không có quyền khẳng định giao dịch đã thành công. Một nhân viên hỗ trợ được xem giao dịch cũng chưa chắc có quyền yêu cầu hoàn tiền.
+A customer authorized to create an order or initiate payment is not authorized to assert that the transaction succeeded. A support agent allowed to view transactions is not necessarily authorized to request a refund.
 
-Nếu producer nhận command do người dùng khởi tạo, nó cần giữ actor, subject nếu có, căn cứ quyền và quyết định nghiệp vụ. Chỉ phát sự kiện kết quả khi trạng thái tương ứng thực sự được chấp nhận theo quy trình.
+If a producer receives a user-initiated command, it must preserve the actor, subject if any, authorization basis, and business decision. Emit the outcome event only when the corresponding state has genuinely been accepted by the workflow.
 
-Đây là điểm dễ xuất hiện confused deputy: một service có quyền phát message nhạy cảm bị một bên ít quyền hơn điều khiển để phát thay. Phòng vệ phải nằm ở API đầu vào, logic producer và kiểm tra consumer, thay vì chỉ đặt mật khẩu cho broker.
+This is a common spot for confused deputy bugs: a service authorized to emit sensitive messages is tricked by a less-privileged party into emitting them on its behalf. Defenses must reside at the ingress API, producer logic, and consumer checks, rather than merely putting a password on the broker.
 
-## 7. Chọn cơ chế bảo vệ theo ranh giới tin cậy
+## 7. Choosing protection mechanisms per trust boundary
 
-### 7.1. Bảo vệ từng chặng và bảo vệ từ nguồn đến consumer
+### 7.1. Hop-by-hop protection vs. source-to-consumer protection
 
-TLS hoặc mTLS bảo vệ kết nối theo phạm vi của chặng đó. Sau khi broker, relay hoặc một dịch vụ trung gian nhận dữ liệu, cần xét riêng quyền đọc, sửa và phát lại của thành phần đó.
+TLS or mTLS protects a connection within the scope of that hop. Once a broker, relay, or intermediary service receives the data, you must separately evaluate that component's permissions to read, modify, and replay.
 
-Chữ ký hoặc MAC ở cấp message có thể giữ bằng chứng về nội dung qua các chặng, nhưng phải có hợp đồng xác minh đúng. Không phải kiến trúc nào cũng cần ký mọi event: một đường publish được kiểm soát chặt có thể đáp ứng mô hình đe dọa đã chọn. Cần nêu rõ thành phần nào được tin và hành vi nào cần phát hiện.
+Message-level signatures or MACs can preserve evidence of content across hops, provided there is a proper verification contract. Not every architecture needs to sign every event: a tightly controlled publish path may satisfy the chosen threat model. Explicitly state which components are trusted and which behaviors must be detected.
 
-### 7.2. Nếu dùng chữ ký hoặc MAC
+### 7.2. When using signatures or MACs
 
-Các yêu cầu thiết kế gồm:
+Design requirements include:
 
-- Ràng buộc loại message, issuer, audience, môi trường, tenant và payload cần bảo vệ.
-- Dùng thuật toán và định dạng đã được lựa chọn trong cấu hình tin cậy; không để message tự chọn một chế độ yếu hơn.
-- Ánh xạ key ID tới khóa và quyền issuer đã được quản lý từ trước.
-- Không tải khóa từ một URL tùy ý do message cung cấp.
-- Xác minh đúng chuỗi byte hoặc biểu diễn chuẩn đã được hợp đồng quy định.
-- Đảm bảo bộ xử lý nghiệp vụ sử dụng chính nội dung đã được xác minh, không một bản payload khác.
-- Quản lý quyền truy cập khóa, xoay vòng, thu hồi và xử lý khóa nghi bị lộ.
+- Bind the message type, issuer, audience, environment, tenant, and payload being protected.
+- Use algorithms and formats selected in the trust configuration; never allow a message to select a weaker mode.
+- Map key IDs to pre-managed keys and issuer permissions.
+- Never fetch keys from an arbitrary URL supplied by the message.
+- Verify the exact byte sequence or canonical representation specified by the contract.
+- Ensure the business processor uses the exact verified content, not a different payload copy.
+- Manage key access permissions, rotation, revocation, and handling of suspected key compromise.
 
-Không tự viết thuật toán mật mã trong code nghiệp vụ. Nếu chọn ký trực tiếp chuỗi byte, relay phải giữ nguyên phần byte được bảo vệ. Nếu chọn biểu diễn chuẩn hóa, cả bên ký lẫn bên xác minh phải tuân theo cùng quy tắc.
+Do not write custom cryptographic algorithms in business code. If signing raw bytes directly, the relay must preserve the protected bytes verbatim. If using canonicalization, both signer and verifier must follow the exact same rules.
 
-Một digest không có khóa chỉ hỗ trợ so sánh dữ liệu, không xác thực người phát: bên sửa message có thể tính lại digest. Chữ ký không tự mã hóa dữ liệu. Với MAC dùng bí mật chung, các bên biết bí mật có thể tạo MAC; không diễn giải nó thành bằng chứng chỉ một producer duy nhất có thể phát.
+An unkeyed digest only helps compare data and does not authenticate the sender: anyone modifying the message can recompute the digest. Signatures do not by themselves encrypt data. With a shared-secret MAC, any party knowing the secret can produce the MAC; do not interpret it as proof that only a single producer could have emitted it.
 
-### 7.3. Header và routing cũng phải được ràng buộc phù hợp
+### 7.3. Headers and routing must also be bound appropriately
 
-Nếu chữ ký chỉ bao phủ payload nhưng `event_type` ở header có thể bị sửa, một payload có thể bị đưa sang handler khác. Nếu audience hoặc tenant nằm ngoài phần bảo vệ, kẻ tấn công có thể thử chuyển nguyên payload sang ngữ cảnh khác.
+If a signature covers only the payload while `event_type` in the header can be modified, a payload can be routed to a different handler. If audience or tenant sits outside the protected region, an attacker can attempt to replay the same payload into another context.
 
-Metadata định tuyến từ broker có thể dùng làm bằng chứng trong một mô hình tin cậy cụ thể, nhưng phải phân biệt metadata do broker xác lập với header mà publisher tự đặt. Các thành phần này cần khớp với chính sách consumer và envelope đã xác minh.
+Routing metadata from the broker can serve as evidence under a specific trust model, but broker-established metadata must be distinguished from headers set by the publisher. These elements must match the consumer policy and verified envelope.
 
-### 7.4. Chữ ký hợp lệ vẫn có thể là message cũ
+### 7.4. A valid signature can still be an old message
 
-Một message đã ký có thể bị phát lại. Timestamp hoặc thời hạn có thể giới hạn một số kiểu replay, nhưng chống tác động trùng cần định danh và trạng thái bền vững.
+A signed message can be replayed. Timestamps or expirations can limit certain kinds of replay, but preventing duplicate effects requires identifiers and durable state.
 
-Với event mô tả sự kiện lịch sử, quy tắc tuổi message phải tính đến downtime và khôi phục dữ liệu. Từ chối mọi event cũ có thể làm mất nghiệp vụ hợp lệ. Cần phân biệt:
+For events describing historical facts, message age rules must account for downtime and data recovery. Rejecting every old event can drop valid business operations. Distinguish between:
 
-- Event lịch sử được chuyển lại theo quy trình khôi phục có kiểm soát.
-- Command có thời hạn cấp quyền đã hết.
-- Một tác động đã được xử lý đang bị yêu cầu lặp lại.
+- Historical events re-delivered through a controlled recovery process.
+- Commands whose authorization window has expired.
+- An already-processed effect being requested again.
 
-Không đổi event ID hoặc làm mới timestamp chỉ để vượt cơ chế chống replay. Nếu dùng một envelope vận chuyển mới, vẫn giữ định danh sự kiện và tác động nghiệp vụ gốc.
+Do not change the event ID or refresh the timestamp merely to bypass replay defenses. If a new transport envelope is used, preserve the original event and business effect identifiers.
 
-### 7.5. Xoay vòng và thu hồi khóa
+### 7.5. Key rotation and revocation
 
-Xoay vòng khóa cần có quy tắc xác minh message đang chờ và message lịch sử. Không chỉ thay khóa rồi làm hỏng toàn bộ backlog, cũng không chấp nhận mọi khóa cũ vô thời hạn.
+Key rotation needs rules for verifying in-flight and historical messages. Do not simply swap keys and break the entire backlog, nor accept all old keys indefinitely.
 
-Khi nghi khóa bị lộ, sự kiện có chữ ký đúng vẫn có thể đã bị giả mạo. Cần xác định phạm vi ảnh hưởng, chính sách cách ly hoặc đối chiếu lại bằng chứng nghiệp vụ, và cơ chế chặn tác động mới.
+When key compromise is suspected, an event with a valid signature could still have been forged. Determine the blast radius, apply a quarantine or business-evidence reconciliation policy, and establish a mechanism to block new effects.
 
-Việc message đã có chữ ký không loại bỏ nhu cầu thu hồi độ tin cậy của producer.
+The fact that a message is signed does not eliminate the need to revoke producer trust.
 
-## 8. Consumer xác minh nguồn trước khi tạo tác động
+## 8. Consumers must verify the source before causing effects
 
-### 8.1. Thứ tự xử lý
+### 8.1. Processing sequence
 
-Một trình tự tổng quát:
+A general sequence:
 
-1. Giới hạn kích thước và đọc metadata tối thiểu theo định dạng được hỗ trợ.
-2. Xác minh bằng chứng nguồn và tính toàn vẹn theo cơ chế đã chọn.
-3. Parse và kiểm tra schema của chính nội dung đã được xác minh.
-4. Đối chiếu issuer, type, audience, môi trường, đường publish và phạm vi nguồn.
-5. Kiểm tra tenant, quan hệ tài nguyên, bằng chứng và trạng thái nghiệp vụ.
-6. Ghi inbox/chống trùng, tác động nghiệp vụ và audit/outbox trong transaction thích hợp.
-7. Chỉ xác nhận xử lý với broker sau khi kết quả cần thiết đã được ghi bền vững.
+1. Enforce size limits and read minimal metadata according to supported formats.
+2. Verify source evidence and integrity using the chosen mechanism.
+3. Parse and validate the schema of the exact verified content.
+4. Check issuer, type, audience, environment, publish path, and source scope.
+5. Check tenant, resource relationships, evidence, and business state.
+6. Record inbox/deduplication, business effect, and audit/outbox within the appropriate transaction.
+7. Acknowledge processing to the broker only after the required outcome has been durably persisted.
 
-Một số bước có thể được tổ chức khác tùy cơ chế nguồn, nhưng không được tạo tác động nghiệp vụ trước khi hoàn tất các kiểm tra bắt buộc.
+Some steps may be ordered differently depending on the provenance mechanism, but no business effect may be created before mandatory checks complete.
 
-Message không xác minh được nguồn không nên đi vào handler như thể nó là một command hợp lệ rồi mới “ghi cảnh báo”.
+A message whose source cannot be verified must not enter the handler as if it were a valid command and only then "log a warning."
 
-### 8.2. Ví dụ: chỉ xác nhận thanh toán cho capture phù hợp
+### 8.2. Example: confirming payment only for a matching capture
 
-Giả định ví dụ chỉ hỗ trợ một capture đủ toàn bộ số tiền cho mỗi đơn. Trường hợp trả nhiều phần, thừa tiền, nhiều capture hoặc điều chỉnh cần hợp đồng và state machine riêng.
+Assume the example only supports a single full-amount capture per order. Partial payments, overpayments, multiple captures, or adjustments require their own contracts and state machines.
 
-Consumer cần đối chiếu:
+The consumer must verify:
 
-| Điều kiện | Bất biến được bảo vệ |
+| Condition | Protected invariant |
 | --- | --- |
-| Nguồn có quyền phát xác nhận capture | Dịch vụ khác không tự tuyên bố đã thanh toán |
-| Tenant và merchant khớp tham chiếu thanh toán của đơn | Không dùng tiền của tenant khác |
-| Payment intent khớp order và phiên bản phải thanh toán | Không chuyển bằng chứng giữa các đơn |
-| Amount và currency khớp nghĩa vụ đã chốt | Không trả thiếu hoặc dùng sai đồng tiền |
-| Capture chưa được áp dụng cho đơn khác | Một giao dịch không tài trợ nhiều đơn |
-| Trạng thái đơn cho phép xác nhận thanh toán | Không nhảy qua state machine hoặc tự mở lại đơn đã hủy |
-| Kết quả được ghi nguyên tử | Không có inbox hoàn tất mà đơn chưa đổi hoặc ngược lại |
+| Source is authorized to emit capture confirmations | Other services cannot unilaterally declare payment |
+| Tenant and merchant match the order's payment reference | Funds from another tenant cannot be used |
+| Payment intent matches the order and payable version | Evidence cannot be transferred between orders |
+| Amount and currency match the finalized obligation | Cannot underpay or use the wrong currency |
+| Capture has not already been applied to another order | A single transaction cannot fund multiple orders |
+| Order state allows payment confirmation | Cannot bypass state machine or reopen a cancelled order |
+| Outcome is recorded atomically | No completed inbox without order update or vice versa |
 
-Quyền issuer và dữ liệu đối chiếu phải được lấy từ nguồn tin cậy phù hợp. Một dòng trong payload tự khai `verified: true` không đáp ứng các điều kiện trên.
+Issuer authority and reference data must be fetched from appropriate trusted sources. A self-declared `verified: true` line in the payload does not satisfy these conditions.
 
-### 8.3. Pseudocode Java
+### 8.3. Java pseudocode
 
-Mã giả sau không gắn với API của broker hoặc framework cụ thể. Giả định order, tham chiếu thanh toán, inbox, bảng áp dụng capture và audit/outbox cùng nằm trong cơ sở dữ liệu tham gia transaction.
+The following pseudocode is not tied to any specific broker or framework API. It assumes orders, payment references, inbox, capture applications, and audit/outbox reside in a database participating in the transaction.
 
 ~~~java
 void onPaymentMessage(RawDelivery raw, TrustedTransportContext transport) {
-    // verify() có giới hạn đầu vào và trả đúng byte đã được bảo vệ.
+    // verify() enforces input limits and returns the exact protected bytes.
     VerifiedMessage verified = sourceVerifier.verify(raw, transport);
 
     PaymentCaptureEvent event = schemas.parseVerifiedCapture(verified);
@@ -358,7 +358,7 @@ void onPaymentMessage(RawDelivery raw, TrustedTransportContext transport) {
                 verified.contentDigest());
 
         if (claim.isCompleted()) {
-            // Cùng ID nhưng nội dung khác phải bị coi là xung đột.
+            // Same ID with different content must be treated as a conflict.
             claim.requireSameDigest(verified.contentDigest());
             return;
         }
@@ -386,7 +386,7 @@ void onPaymentMessage(RawDelivery raw, TrustedTransportContext transport) {
 
         order.requireWaitingForPayment();
 
-        // Có unique constraint theo phạm vi định danh capture của hợp đồng.
+        // Backed by a unique constraint on the contract's capture identity scope.
         CaptureApplication application =
                 captureApplications.insert(tx, order, event);
 
@@ -399,31 +399,31 @@ void onPaymentMessage(RawDelivery raw, TrustedTransportContext transport) {
         inbox.complete(tx, claim, application.operationId());
     });
 
-    // Chỉ chạy sau khi transaction đã commit.
+    // Executed only after the transaction has committed.
     raw.acknowledge();
 }
 ~~~
 
-Các điểm cần giữ:
+Points to preserve:
 
-- `VerifiedMessage` là kết quả từ một cơ chế xác minh có căn cứ, không phải wrapper tạo ra chỉ vì JSON có field issuer.
-- `producerPolicy` so khớp danh tính đã xác minh với khẳng định trong envelope và chính sách quyền nguồn.
-- `contentDigest` dùng để phát hiện nội dung khác dưới cùng event ID, không thay thế xác thực nguồn.
-- Claim inbox và áp dụng capture có ràng buộc duy nhất. Cần xử lý cạnh tranh, lỗi unique và rollback đúng ngữ nghĩa của cơ sở dữ liệu.
-- Nhánh capture đã tồn tại chỉ được coi là bản sao khi cùng tác động: đúng đơn, tenant, số tiền, đồng tiền và các ràng buộc cần thiết.
-- Một capture đã áp dụng cho đơn khác là xung đột cần chặn và điều tra.
-- Nếu đơn đã trả bằng capture khác, không tự bỏ qua capture mới như bản sao; cần quy trình xác định đó là giao dịch thêm hay dữ liệu bất thường.
-- Nếu transaction rollback, không ACK như thành công. Lỗi tạm thời, lỗi chính sách và message cần cách ly phải có đường xử lý riêng.
+- `VerifiedMessage` is the result of a substantiated verification mechanism, not a wrapper created simply because JSON contains an issuer field.
+- `producerPolicy` matches the verified identity against the envelope assertions and source authorization policy.
+- `contentDigest` detects different content under the same event ID; it does not replace source authentication.
+- Inbox claims and capture applications have unique constraints. Concurrency, unique constraint errors, and rollbacks must be handled according to database semantics.
+- The existing-capture branch is treated as a duplicate only when the effect matches: right order, tenant, amount, currency, and required bindings.
+- A capture already applied to another order is a conflict to block and investigate.
+- If the order was already paid by another capture, do not silently ignore the new capture as a duplicate; a process is needed to determine whether it is an extra payment or anomalous data.
+- If the transaction rolls back, do not ACK as successful. Transient errors, policy errors, and messages requiring quarantine must have separate handling paths.
 
-Bảng tham chiếu thanh toán trong ví dụ phải được tạo theo quy trình đáng tin và gắn với đơn. Nếu nó chỉ sao chép nguyên dữ liệu từ chính message đang xét, việc “đối chiếu” sẽ không tạo thêm bảo đảm.
+The payment reference table in the example must be created through a trusted workflow and bound to the order. If it merely copies data straight from the message under inspection, "cross-checking" adds no real assurance.
 
-### 8.4. Chống trùng ở hai mức
+### 8.4. Two-level deduplication
 
-Inbox thường khử trùng theo định danh sự kiện, ví dụ `issuer + event_id`. Phạm vi ID phải được hợp đồng quy định và được đưa vào khóa đầy đủ.
+The inbox typically deduplicates by event identifier, such as `issuer + event_id`. The ID scope must be defined by the contract and included in the full key.
 
-Bất biến capture dùng một định danh tác động như `provider + merchant_account_id + capture_id`, tùy phạm vi duy nhất thực tế. Một producer có bug có thể phát hai event ID khác nhau cho cùng capture; inbox theo event ID sẽ không nhận ra đó là cùng tác động.
+Capture invariants use an effect identifier such as `provider + merchant_account_id + capture_id`, depending on the actual uniqueness scope. A buggy producer may emit two different event IDs for the same capture; an inbox keyed by event ID alone would fail to recognize that they represent the same effect.
 
-Ví dụ ràng buộc minh họa:
+Illustrative constraint example:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_capture_application
@@ -434,209 +434,209 @@ ON capture_application (
 );
 ~~~
 
-Ràng buộc này chỉ phù hợp nếu bộ ba thực sự duy nhất trong hợp đồng tích hợp. Nếu định danh còn phụ thuộc môi trường hoặc không gian khác, cần đưa phạm vi đó vào mô hình.
+This constraint is only appropriate if the triple is genuinely unique in the integration contract. If the identifier also depends on environment or another namespace, include that scope in the model.
 
-Các ràng buộc và thay đổi đơn phải cùng transaction. Một unique constraint ghi sau lời gọi tạo tác động ở hệ thống ngoài không tự hoàn tác tác động ngoài đã xảy ra.
+Constraints and order updates must be in the same transaction. A unique constraint written after an external side-effect call does not undo the external effect that already occurred.
 
-### 8.5. Không biến mọi message thành thành công hoặc retry vô hạn
+### 8.5. Do not turn every message into a success or infinite retry
 
-| Kết quả | Hướng xử lý |
+| Outcome | Handling approach |
 | --- | --- |
-| Nguồn không hợp lệ hoặc type vượt quyền | Từ chối/cách ly theo chính sách, không tạo tác động |
-| Chữ ký hoặc nội dung không hợp lệ | Không xử lý nghiệp vụ; ghi nhận phù hợp để điều tra |
-| Schema chưa hỗ trợ | Cách ly hoặc đưa vào quy trình nâng cấp có kiểm soát |
-| Database tạm thời lỗi trước commit | Có thể retry cùng event ID |
-| Cùng event ID, cùng nội dung, đã commit | Xác nhận bản sao, không lặp tác động |
-| Cùng event ID nhưng nội dung khác | Chặn xung đột, không dùng kết quả cũ cho nội dung mới |
-| Sai tenant, số tiền hoặc quan hệ thanh toán | Không chuyển đơn sang đã trả; đối chiếu theo chính sách |
-| Trạng thái chưa đủ dữ liệu do đến sai thứ tự | Chờ/đối chiếu có giới hạn theo hợp đồng, không tự bịa trạng thái |
+| Invalid source or over-privileged type | Reject/quarantine per policy; cause no effect |
+| Invalid signature or content | Do not process business logic; record appropriately for investigation |
+| Unsupported schema | Quarantine or route to a controlled upgrade process |
+| Transient database error before commit | Safe to retry with the same event ID |
+| Same event ID, same content, already committed | Acknowledge duplicate without repeating effect |
+| Same event ID but different content | Block conflict; do not apply old result to new content |
+| Wrong tenant, amount, or payment relationship | Do not mark order paid; reconcile per policy |
+| State missing prerequisite due to out-of-order arrival | Wait/reconcile within contract bounds; do not fabricate state |
 
-ACK sau khi cách ly bền vững và ACK sau khi nghiệp vụ thành công có ý nghĩa khác nhau. Cần ghi kết quả rõ để công việc chưa được chấp nhận không bị báo cáo là đã hoàn tất nghiệp vụ.
+ACK after durable quarantine and ACK after business success have different meanings. Record outcomes clearly so unaccepted work is never reported as business-complete.
 
-## 9. Message đến trễ, sai thứ tự và replay có kiểm soát
+## 9. Late, out-of-order messages and controlled replay
 
-### 9.1. Nguồn hợp lệ không bảo đảm thứ tự nhận
+### 9.1. A valid source does not guarantee delivery order
 
-Một event từ producer đúng có thể đến sau event mới hơn hoặc bị giao lại sau nhiều ngày. Không dùng riêng timestamp để ghi đè trạng thái hiện tại.
+An event from the right producer can arrive after a newer event or be redelivered days later. Do not use timestamps alone to overwrite current state.
 
-Ví dụ, xác nhận capture đến sau khi đơn đã hủy không có nghĩa consumer được tự mở lại đơn và giao hàng. Tiền có thể thực sự đã được capture, nhưng cần chuyển sang quy trình đối chiếu hoặc xử lý theo chính sách của đơn bị hủy.
+For example, a capture confirmation arriving after an order was cancelled does not mean the consumer may reopen the order and ship goods. Funds may indeed have been captured, but the case must go through a reconciliation workflow or follow the cancelled-order policy.
 
-Version chỉ hữu ích khi biết nó áp dụng cho aggregate nào và cách xử lý thiếu phiên bản. Hai service cùng dùng một con số version không có nghĩa các con số đó so sánh trực tiếp được với nhau.
+Versions are only useful when you know which aggregate they apply to and how missing versions are handled. Two services both using a version number does not mean those numbers are directly comparable.
 
-### 9.2. Replay không được trở thành đường giả mạo issuer
+### 9.2. Replay must not become an issuer spoofing path
 
-Công cụ replay cần quyền theo nguồn, loại message, tenant và mục đích vận hành. Người có quyền chuyển lại message chưa chắc có quyền tạo một sự kiện nghiệp vụ mới.
+Replay tools need permissions scoped by source, message type, tenant, and operational purpose. Someone authorized to redeliver a message is not necessarily authorized to create a new business event.
 
-Nếu bảo vệ message bằng chữ ký, nên giữ bằng chứng và nội dung gốc theo hợp đồng. Nếu dùng đường replay đáng tin khác, consumer cần biết nó đang tiếp nhận bản phát lại của nguồn nào và căn cứ xác minh đó là gì.
+If messages are protected by signatures, preserve the original evidence and content per contract. If another trusted replay path is used, the consumer must know which source's replay it is receiving and what verification basis applies.
 
-Không cho công cụ vận hành tự sửa `issuer`, amount hoặc order ID rồi dùng credential quản trị để khiến consumer coi như sự kiện gốc. Thay nội dung cần một quy trình tạo hoặc đính chính nghiệp vụ có thẩm quyền riêng.
+Do not allow operational tools to edit `issuer`, amount, or order ID and then use administrative credentials to make the consumer treat it as an original event. Changing content requires an independently authorized business creation or correction workflow.
 
-Việc đưa message ra khỏi DLQ không tự làm nó hợp lệ. Replay vẫn phải đi qua các kiểm tra nguồn, schema, tenant, trạng thái và chống trùng phù hợp.
+Pulling a message out of a DLQ does not automatically make it valid. Replay must still pass the appropriate source, schema, tenant, state, and deduplication checks.
 
-### 9.3. Giữ dữ liệu chống trùng đủ lâu
+### 9.3. Retain deduplication data long enough
 
-Thời hạn inbox cần xét khả năng message bị phát lại từ broker, DLQ, backup và công cụ vận hành. Nếu dấu vết hết hạn trước thời gian có thể replay, chỉ dựa vào inbox sẽ không bảo vệ được tác động.
+Inbox retention must account for potential message redelivery from brokers, DLQs, backups, and operational tools. If records expire before replay can occur, relying on the inbox alone will not protect against duplicate effects.
 
-Với tiền hoặc quyền truy cập, nên có ràng buộc nghiệp vụ bền vững theo operation hoặc giao dịch thực tế. Không xóa lịch sử capture khỏi đường kiểm tra rồi cho một event cũ đi qua như một khoản tiền mới.
+For money or access rights, maintain durable business constraints per actual operation or transaction. Never purge capture history from the check path and then allow an old event through as a new payment.
 
-Một lớp cache chống trùng ngắn hạn có thể tăng hiệu năng, nhưng không thay ràng buộc bền vững khi tác động đòi hỏi điều đó.
+A short-lived deduplication cache can improve performance, but it does not replace durable constraints when the effect requires them.
 
-## 10. Khi producer bị chiếm quyền hoặc mất độ tin cậy
+## 10. When a producer is compromised or loses trust
 
-### 10.1. Giới hạn thiệt hại bằng quyền hẹp
+### 10.1. Limiting blast radius with narrow permissions
 
-Nếu một producer bị chiếm quyền, broker ACL và chữ ký vẫn có thể hoạt động đúng: kẻ tấn công đang dùng chính quyền hợp lệ của producer.
+If a producer is compromised, broker ACLs and signatures may still pass: the attacker is using the producer's own legitimate credentials.
 
-Phân quyền hẹp giúp giảm phạm vi ảnh hưởng:
+Narrow authorization limits the blast radius:
 
-- Dịch vụ báo cáo không phát được xác nhận thanh toán.
-- Khóa của môi trường thử nghiệm không được chấp nhận trong production.
-- Một nguồn chỉ được dùng tập merchant hoặc tenant đã cấp.
-- Consumer không cho sự kiện vượt số tiền, quan hệ tài nguyên hay trạng thái được phép.
-- Thay đổi trust policy và quyền publish được kiểm soát và audit.
+- The reporting service cannot emit payment confirmations.
+- Test-environment keys are rejected in production.
+- A source can only operate on its assigned merchants or tenants.
+- The consumer blocks events that violate allowed amounts, resource relationships, or states.
+- Changes to trust policies and publish permissions are controlled and audited.
 
-Tuy nhiên, nếu payment issuer có toàn bộ quyền xác nhận một capture và bị chiếm quyền, nó có thể tạo một khẳng định giả khớp các tham chiếu mà consumer biết. Chữ ký và kiểm tra amount không tự phân biệt được khẳng định giả này với sự kiện thật.
+However, if the payment issuer holds full authority to confirm a capture and is compromised, it can fabricate a false assertion matching the references the consumer knows. Signatures and amount checks alone cannot distinguish such a forged assertion from a genuine event.
 
-Với tác động có rủi ro cao, có thể cần thêm căn cứ độc lập như đối chiếu ledger, kiểm tra trạng thái với hệ thống thanh toán hoặc một quy trình phê duyệt bổ sung. Chọn cơ chế theo mô hình đe dọa và yêu cầu nghiệp vụ, không giả định mọi sự kiện đều cần cùng mức kiểm tra.
+For high-risk effects, independent corroboration may be needed, such as ledger reconciliation, checking status with the payment provider, or an additional approval flow. Choose mechanisms based on the threat model and business requirements; do not assume every event needs the same verification depth.
 
-### 10.2. Thu hồi cần bao phủ cả đường vận chuyển và message đang chờ
+### 10.2. Revocation must cover both transport paths and pending messages
 
-Một quy trình có thể gồm:
+A response procedure may include:
 
-1. Chặn hoặc giới hạn publish mới của nguồn nghi bị chiếm quyền.
-2. Thu hồi credential/khóa liên quan và cập nhật chính sách consumer.
-3. Xác định message đang chờ, đang xử lý và đã tạo tác động.
-4. Cách ly hoặc đối chiếu lại phạm vi message đáng ngờ theo chính sách.
-5. Kiểm tra ledger, đơn hàng, cấp quyền và các tác động đã phát sinh.
-6. Ghi lại quyết định cho phép tiếp tục, chặn hoặc đính chính.
+1. Block or rate-limit new publishes from the suspected compromised source.
+2. Revoke related credentials/keys and update consumer trust policies.
+3. Identify pending, in-flight, and already-effected messages.
+4. Quarantine or reconcile suspicious messages within scope according to policy.
+5. Inspect ledgers, orders, access grants, and effects already produced.
+6. Record decisions to allow continuation, block, or issue corrections.
 
-Chỉ khóa kết nối mới không tự làm vô hiệu các message đã nằm trong broker. Chỉ dừng consumer cũng không giải quyết dữ liệu sai mà nó đã commit.
+Simply blocking new connections does not automatically invalidate messages already sitting in the broker. Simply stopping the consumer does not fix bad data it already committed.
 
-Khi có thao tác đang chạy, cần ngữ nghĩa rõ về mốc thu hồi. Nếu chính sách đòi hỏi chặn sát thời điểm commit, thiết kế cần version của chính sách hoặc cơ chế nhất quán thích hợp. Một kết quả allow được cache từ trước không tự đáp ứng yêu cầu đó.
+For in-flight operations, define clear semantics around the revocation cutoff. If policy requires blocking close to commit time, the design needs policy versioning or an appropriate consistency mechanism. A previously cached allow result does not by itself satisfy that requirement.
 
-### 10.3. Đính chính bằng sự kiện mới
+### 10.3. Correcting via new events
 
-Nếu một producer từng phát dữ liệu sai, không nên sửa âm thầm lịch sử đã phát. Có thể tạo sự kiện đính chính hoặc operation bù trừ theo hợp đồng, liên kết với sự kiện gốc và có thẩm quyền tương ứng.
+If a producer emitted bad data, do not silently rewrite emitted history. Emit a correction event or compensating operation per contract, linked to the original event and backed by appropriate authority.
 
-Đính chính không đồng nghĩa mọi tác động có thể đảo ngược. Báo cáo đã gửi, hàng đã giao hoặc tiền đã chuyển cần quy trình xử lý nghiệp vụ riêng.
+Correction does not imply every effect is reversible. Sent reports, shipped goods, or transferred funds require dedicated business remediation workflows.
 
-## 11. Audit phải phân biệt nguồn tự khai với nguồn đã xác minh
+## 11. Audits must distinguish self-declared sources from verified sources
 
-Thông tin hữu ích gồm:
+Useful audit fields include:
 
-| Nhóm | Trường minh họa |
+| Category | Illustrative fields |
 | --- | --- |
-| Liên kết | Event ID, operation ID, correlation ID và causation ID |
-| Nguồn vận chuyển | Principal đã xác thực nếu có, đường publish và connector/relay |
-| Bằng chứng | Cơ chế xác minh, key ID nếu có, kết quả và phiên bản trust policy |
-| Nguồn nội dung | Claimed issuer, verified issuer và loại message |
-| Phạm vi | Tenant đã xác minh, tài nguyên và định danh tác động |
-| Kết quả | Từ chối, cách ly, bản sao, commit hoặc đang đối chiếu |
-| Thực thi | Consumer, execution principal, thời điểm và mã lý do |
+| Correlation | Event ID, operation ID, correlation ID, and causation ID |
+| Transport provenance | Authenticated principal if available, publish path, and connector/relay |
+| Evidence | Verification mechanism, key ID if any, outcome, and trust policy version |
+| Content provenance | Claimed issuer, verified issuer, and message type |
+| Scope | Verified tenant, resource, and effect identifier |
+| Outcome | Rejected, quarantined, duplicate, committed, or reconciling |
+| Execution | Consumer, execution principal, timestamp, and reason code |
 
-Với message chưa xác minh được nguồn, không ghi issuer tự khai vào trường “nguồn đã xác thực”. Tương tự, tenant trong payload chưa kiểm chứng không được dùng để trình bày rằng tenant đó thực sự phát sự kiện.
+For messages whose source could not be verified, never write the self-declared issuer into the "verified source" field. Likewise, an unverified tenant in the payload must not be presented as proof that the tenant actually emitted the event.
 
-Không ghi secret, toàn bộ token, khóa hoặc dữ liệu thanh toán nhạy cảm vào log. Nếu cần giữ message để điều tra, dùng vùng lưu trữ có quyền truy cập và thời hạn phù hợp; dữ liệu không tin cậy phải được hiển thị an toàn.
+Do not log secrets, full tokens, keys, or sensitive payment data. If messages must be retained for investigation, use storage with appropriate access controls and retention limits; untrusted data must be rendered safely.
 
-Các tín hiệu cần xem xét:
+Signals to monitor:
 
-- Một nguồn phát message type không thuộc quyền của nó.
-- Cùng event ID xuất hiện với nội dung khác.
-- Capture hoặc operation được dùng cho nhiều tài nguyên.
-- Tăng đột biến các lỗi tenant, amount, currency hoặc merchant.
-- Message từ môi trường khác hoặc key đã bị thu hồi.
-- Nhiều message bị cách ly nhưng thiếu người xử lý và quy trình đối chiếu.
-- Công cụ replay thay nội dung hoặc cố bỏ kiểm tra.
-- Tác động nghiệp vụ không nối được với sự kiện và bằng chứng nguồn.
+- A source emitting message types outside its authority.
+- The same event ID appearing with different content.
+- A capture or operation being applied to multiple resources.
+- Spikes in tenant, amount, currency, or merchant errors.
+- Messages from another environment or using a revoked key.
+- Growing quarantined messages lacking handlers and reconciliation workflows.
+- Replay tools altering content or attempting to skip checks.
+- Business effects that cannot be traced back to an event and source evidence.
 
-Audit của tác động thành công nên được gắn nguyên tử với thay đổi nghiệp vụ khi có thể. Audit cho message bị từ chối cần đường ghi phù hợp để không biến mất cùng transaction rollback.
+Audits for successful effects should be committed atomically with business changes whenever possible. Audits for rejected messages need a suitable persistence path so they are not lost when transactions roll back.
 
-## 12. Ví dụ xuyên suốt: nhận xác nhận thanh toán cho đơn hàng
+## 12. End-to-end example: receiving payment confirmation for an order
 
-Giả sử `order-781` thuộc `tenant-a`, phải thanh toán 250.000 VND qua một payment intent đã liên kết với merchant của tenant.
+Suppose `order-781` belongs to `tenant-a` and requires payment of 250,000 VND via a payment intent linked to the tenant's merchant account.
 
-Luồng hợp lệ:
+Valid flow:
 
-1. Payment service tiếp nhận và kiểm chứng kết quả capture theo tích hợp thanh toán.
-2. Service ghi capture và outbox trong cùng transaction.
-3. Relay phát `payment.capture_confirmed` qua đường được cấp quyền, giữ event ID và bằng chứng cần thiết.
-4. Order consumer xác minh nguồn, type, môi trường, audience và schema.
-5. Consumer đối chiếu tenant, merchant, intent, order, số tiền và đồng tiền.
-6. Consumer ghi việc áp dụng capture, trạng thái đơn, inbox và audit/outbox trong transaction.
-7. Sau commit, consumer ACK; nếu message bị giao lại, không tạo tác động mới.
+1. The payment service receives and verifies the capture result per the payment integration.
+2. The service writes the capture and outbox record in the same transaction.
+3. The relay publishes `payment.capture_confirmed` over an authorized path, preserving the event ID and required evidence.
+4. The order consumer verifies source, type, environment, audience, and schema.
+5. The consumer validates tenant, merchant, intent, order, amount, and currency.
+6. The consumer writes the capture application, order state, inbox, and audit/outbox in a transaction.
+7. After commit, the consumer ACKs; if the message is redelivered, no new effect is created.
 
-Những nhánh phải bị chặn hoặc chuyển đối chiếu:
+Branches that must be blocked or routed to reconciliation:
 
-| Message nhận được | Xử lý mong đợi |
+| Received message | Expected handling |
 | --- | --- |
-| Client tự publish JSON có issuer `payment-service` | Không tin field tự khai; chặn theo nguồn/quyền |
-| Dịch vụ báo cáo phát sự kiện capture | Từ chối vì nguồn không có quyền phát type |
-| Nguồn đúng nhưng amount chỉ 25.000 VND | Không đánh dấu đơn 250.000 VND đã trả |
-| Capture thuộc merchant của tenant khác | Không áp dụng cho đơn |
-| Đổi order ID trong một envelope được bảo vệ | Bằng chứng toàn vẹn không còn hợp lệ |
-| Cùng capture được phát dưới event ID mới | Nhận diện cùng tác động hoặc chặn xung đột |
-| Capture đã áp dụng cho đơn khác | Chặn, ghi bằng chứng và đối chiếu |
-| Event đến khi đơn đã hủy | Không tự mở lại đơn; theo quy trình đối chiếu |
-| Event hợp lệ nhưng nguồn vừa bị thu hồi độ tin cậy | Áp dụng chính sách xử lý message đang chờ, không tự mặc định cho phép |
+| Client publishes JSON directly with issuer `payment-service` | Do not trust self-declared fields; block by source/permission |
+| Reporting service emits a capture event | Reject because source lacks permission for this type |
+| Correct source, but amount is only 25,000 VND | Do not mark the 250,000 VND order as paid |
+| Capture belongs to another tenant's merchant | Do not apply to the order |
+| Order ID modified inside a protected envelope | Integrity proof is no longer valid |
+| Same capture emitted under a new event ID | Recognize the same effect or block conflict |
+| Capture already applied to another order | Block, record evidence, and reconcile |
+| Event arrives when order is already cancelled | Do not reopen order automatically; follow reconciliation workflow |
+| Valid event, but source trust was just revoked | Apply pending-message policy; do not allow by default |
 
-Một message đúng nguồn, đúng số tiền và đúng capture có thể được chuyển nhiều lần. Kết quả cuối cần phản ánh một khoản thanh toán được áp dụng đúng một lần theo hợp đồng, cùng dấu vết đủ để giải thích nguồn và quyết định.
+A message with the right source, amount, and capture may be delivered multiple times. The final state must reflect a payment applied exactly once per contract, with enough trace to explain its source and decision.
 
-## 13. Kiểm thử niềm tin vào producer
+## 13. Testing producer trust
 
-Kiểm thử cần quan sát cả quyết định nguồn, dữ liệu nghiệp vụ, inbox, audit và hành vi xác nhận với broker.
+Tests should observe source decisions, business data, inbox, audit, and broker acknowledgment behavior together.
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Không có credential hoặc nguồn không hợp lệ | Không publish được hoặc không tạo tác động ở consumer theo ranh giới kiểm soát |
-| Producer hợp lệ phát type vượt quyền | Bị chặn dù kết nối được xác thực |
-| Tự khai issuer của service khác trong payload/header | Không trở thành danh tính đã xác minh |
-| Relay đọc outbox không đúng miền rồi chọn destination nhạy cảm | Không vượt ánh xạ nguồn–destination đã cấp |
-| Message thử nghiệm đi vào consumer production | Không tạo tác động production |
-| Chữ ký hợp lệ nhưng key không được cấp cho type này | Không được coi là nguồn có thẩm quyền |
-| Key ID không biết hoặc URL khóa tự khai | Không tải/tin khóa theo dữ liệu tùy ý từ message |
-| Sửa amount, currency, tenant hoặc order ID được bảo vệ | Xác minh thất bại, không đổi dữ liệu nghiệp vụ |
-| Sửa type/audience ngoài payload | Không chuyển được nội dung sang ngữ cảnh không được phép |
-| Envelope chứa field trùng tên hoặc cấu trúc quá sâu | Từ chối theo quy tắc parse và giới hạn đã định nghĩa |
-| Nguồn đúng nhưng tenant/merchant không khớp | Chặn theo quan hệ tài nguyên |
-| Nguồn đúng nhưng số tiền thiếu hoặc sai đồng tiền | Không đánh dấu đơn đã thanh toán |
-| Schema chưa được hỗ trợ | Cách ly có kiểm soát, không chọn handler theo phỏng đoán |
-| Cùng event ID và cùng nội dung được giao nhiều lần | Một tác động; bản sao được nhận diện |
-| Cùng event ID nhưng nội dung khác | Chặn xung đột, không dùng kết quả cũ cho nội dung mới |
-| Khác event ID nhưng cùng capture | Không áp dụng tiền nhiều lần |
-| Hai worker cùng xử lý capture | Unique constraint và transaction giữ đúng bất biến |
-| Capture cùng lúc nhắm hai đơn | Tối đa một liên kết hợp lệ trong phạm vi capture đã định nghĩa |
-| Transaction lỗi sau khi đổi đơn nhưng trước inbox/outbox | Rollback toàn bộ các thay đổi cùng transaction |
-| Commit thành công rồi worker chết trước ACK | Retry nhận kết quả cũ, không tạo tác động mới |
-| Event đến sau khi đơn đã hủy | Không tự mở lại trạng thái trái chính sách |
-| Message cũ được replay sau khi cache hết hạn | Ràng buộc tác động bền vững vẫn ngăn thực hiện trùng |
-| Replay từ DLQ dưới credential vận hành | Không bỏ kiểm tra nguồn và bất biến |
-| Producer/key bị thu hồi khi có backlog | Các message đang chờ được xử lý theo chính sách thu hồi |
-| Producer có quyền phát nhưng bị mô phỏng là nguồn gửi dữ liệu sai | Đo được các giới hạn consumer bảo vệ và phần còn phụ thuộc issuer |
-| Lỗi tạm thời ở database | Retry có giới hạn với cùng định danh; không đổi lỗi thành thành công |
-| Message bị từ chối | Không có tác động nghiệp vụ; có kết quả cách ly/audit theo chính sách |
-| Luồng hợp lệ đầy đủ | Thực hiện đúng một tác động, có bằng chứng nguồn và liên kết audit |
+| Missing credentials or invalid source | Cannot publish or causes no effect at consumer per control boundary |
+| Valid producer emits over-privileged type | Blocked even though connection is authenticated |
+| Self-declared issuer of another service in payload/header | Does not become a verified identity |
+| Relay reads outbox from wrong domain and picks sensitive destination | Cannot bypass granted source-to-destination mapping |
+| Test message reaches production consumer | Causes no production effect |
+| Valid signature but key is not authorized for this type | Not treated as an authoritative source |
+| Unknown key ID or self-declared key URL | Does not fetch/trust keys from arbitrary message data |
+| Tamper with protected amount, currency, tenant, or order ID | Verification fails; business data unchanged |
+| Tamper with type/audience outside payload | Cannot shift content into an unauthorized context |
+| Envelope contains duplicate field names or excessive depth | Rejected per parse rules and defined limits |
+| Correct source, mismatched tenant/merchant | Blocked by resource relationship check |
+| Correct source, insufficient amount or wrong currency | Order not marked paid |
+| Unsupported schema | Controlled quarantine; no handler guessed |
+| Same event ID and content delivered multiple times | Single effect; duplicate recognized |
+| Same event ID but different content | Conflict blocked; old result not reused for new content |
+| Different event IDs for same capture | Funds not applied multiple times |
+| Two workers concurrently process the capture | Unique constraint and transaction preserve invariant |
+| Capture concurrently targets two orders | At most one valid binding within defined capture scope |
+| Transaction fails after updating order before inbox/outbox | Entire transaction changes rolled back |
+| Commit succeeds, then worker crashes before ACK | Retry receives old outcome; no new effect created |
+| Event arrives after order was cancelled | State not reopened contrary to policy |
+| Old message replayed after cache expiration | Durable effect constraint still prevents duplicate execution |
+| Replay from DLQ under operational credentials | Source and invariant checks not bypassed |
+| Producer/key revoked while backlog exists | Pending messages handled per revocation policy |
+| Authorized producer simulated sending bad data | Measures consumer-enforced bounds vs. issuer-dependent parts |
+| Transient database error | Bounded retry with same identity; error not turned into success |
+| Rejected message | No business effect; quarantine/audit outcome per policy |
+| Full valid flow | Exactly one effect executed, with source evidence and audit link |
 
-Với kiểm thử quyền publish, dùng các danh tính khác nhau theo ma trận cấp quyền và thử cả đường relay, connector, công cụ replay. Chỉ mock hàm `isTrustedProducer()` trả false không chứng minh hạ tầng chặn đúng nguồn.
+For publish-permission tests, test different identities across the permission matrix, including relay, connector, and replay-tool paths. Mocking `isTrustedProducer()` to return false does not prove infrastructure blocks the wrong source.
 
-Với kiểm thử message có chữ ký, tạo dữ liệu đúng theo hợp đồng rồi sửa từng trường cần bảo vệ. Kiểm tra cả trường hợp chữ ký vẫn hợp lệ nhưng issuer, môi trường hoặc mục đích của khóa không được cấp quyền.
+For signed-message tests, generate valid contract data and mutate each protected field individually. Also test cases where the signature is cryptographically valid, yet the issuer, environment, or key purpose is unauthorized.
 
-Với transaction và concurrency, tạo lỗi ở ranh giới trước commit, sau commit và trước ACK; dùng điểm đồng bộ để hai worker thực sự tranh chấp. Đọc dữ liệu đã commit từ một kết nối độc lập.
+For transaction and concurrency tests, inject failures at boundaries before commit, after commit, and before ACK; use synchronization points so two workers genuinely contend. Read committed data from an independent connection.
 
-Không chỉ kiểm tra test âm. Một hệ thống từ chối mọi message có thể chặn giả mạo nhưng không phục vụ được nghiệp vụ. Cần chứng minh cả việc chấp nhận đúng nguồn, đúng bằng chứng và xử lý bản sao an toàn.
+Do not test only negative cases. A system that rejects every message stops spoofing but fails the business. You must also prove acceptance of legitimate sources, valid evidence, and safe duplicate handling.
 
-## 14. Tiêu chí hoàn thành thiết kế
+## 14. Design completion criteria
 
-Trước khi consumer cho phép message tạo tác động nhạy cảm, cần xác định được:
+Before a consumer allows a message to trigger sensitive effects, it must establish:
 
-- Ai là issuer có thẩm quyền và ai chỉ vận chuyển dữ liệu?
-- Cơ chế nào chứng minh nguồn thay vì tin tên tự khai?
-- Mỗi nguồn được phát type nào, trong môi trường và phạm vi nào?
-- Relay, connector và công cụ replay có thể thay đổi hay ký thay nội dung đến đâu?
-- Những field nào được bảo vệ và bộ xử lý có dùng đúng nội dung đã xác minh không?
-- Producer dựa vào bằng chứng nào để phát sự kiện kết quả?
-- Consumer giữ bất biến nào về tenant, đối tượng, trạng thái, số tiền và quyền?
-- Event ID và định danh tác động nghiệp vụ có được chống trùng riêng không?
-- Tác động, inbox và audit/outbox có nhất quán khi lỗi hoặc cạnh tranh không?
-- Thu hồi producer/khóa, message cũ và kết quả chưa rõ có quy trình xử lý không?
+- Who is the authoritative issuer and who only transports data?
+- What mechanism proves provenance instead of trusting self-declared names?
+- Which message types, environments, and scopes may each source emit?
+- To what extent may relays, connectors, and replay tools transform or re-sign content?
+- Which fields are protected, and does the processor act on the exact verified content?
+- On what evidence does the producer rely before emitting an outcome event?
+- Which invariants on tenant, object, state, amount, and authorization does the consumer enforce?
+- Are event IDs and business effect identifiers deduplicated separately?
+- Do effects, inbox, and audit/outbox stay consistent under failures and concurrency?
+- Are there defined procedures for producer/key revocation, stale messages, and unknown outcomes?
 
-Niềm tin vào producer phải gắn với một khẳng định nghiệp vụ cụ thể. Khi nguồn, quyền phát, nội dung và bất biến được ràng buộc rõ, consumer có thể dùng message để phối hợp công việc mà không biến hàng đợi thành đường vòng vượt quyền hoặc tạo tác động trùng.
+Producer trust must be bound to a specific business assertion. When provenance, publish rights, content, and invariants are tightly bound, consumers can use messages to coordinate work without turning queues into authorization-bypass paths or duplicate-effect vectors.

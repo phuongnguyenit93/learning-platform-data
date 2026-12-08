@@ -1,223 +1,223 @@
 # Unrestricted Access to Sensitive Business Flows
 
-Một API có thể xác thực đúng người dùng, kiểm tra quyền trên từng endpoint và giới hạn số request mỗi phút nhưng vẫn cho phép một người tự động hóa các thao tác hợp lệ để gây thiệt hại cho nghiệp vụ. Ví dụ: một script tạo hàng nghìn tài khoản để nhận ưu đãi chào mừng, giữ toàn bộ vé của một sự kiện, liên tục đặt rồi hủy hàng, lạm dụng mã giới thiệu hoặc gửi nhiều yêu cầu hoàn tiền.
+An API may properly authenticate users, check permissions on every endpoint, and limit the number of requests per minute, yet still allow someone to automate legitimate operations to harm the business. For example: a script creates thousands of accounts to claim welcome promotions, holds all tickets for an event, repeatedly places and cancels orders, abuses referral codes, or submits multiple refund requests.
 
-Các request này có thể đúng cú pháp, dùng token hợp lệ và gọi đúng endpoint mà người dùng được phép sử dụng. Rủi ro nằm ở cách hệ thống cho phép một luồng nghiệp vụ nhạy cảm được thực hiện với tần suất, số lượng, thời điểm hoặc quy mô bất thường. Đây là vấn đề *Unrestricted Access to Sensitive Business Flows* (truy cập không được kiểm soát đầy đủ vào luồng nghiệp vụ nhạy cảm).
+These requests may be syntactically valid, use valid tokens, and call the exact endpoints the user is permitted to use. The risk lies in how the system allows a sensitive business flow to be executed at an abnormal frequency, quantity, timing, or scale. This is the issue of *Unrestricted Access to Sensitive Business Flows* (insufficiently controlled access to sensitive business flows).
 
-Trong module `SECURITY_API_SECURITY`, bảo mật API cần gắn với endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Do đó, không thể chỉ kiểm tra từng request riêng lẻ. Hệ thống cần hiểu toàn bộ hành trình từ lúc bắt đầu đến lúc tạo ra giá trị hoặc side effect, xác định giới hạn hợp lý và phát hiện việc tự động hóa hoặc phối hợp nhiều request để lạm dụng nghiệp vụ.
+In the `SECURITY_API_SECURITY` module, API security must be tied to endpoints, data objects, and business flows. Therefore, it is not enough to inspect each request in isolation. The system needs to understand the entire journey from start to the point where value or side effects are generated, define reasonable limits, and detect automation or coordination of multiple requests to abuse business logic.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện luồng nghiệp vụ nhạy cảm và các tài sản có thể bị lạm dụng.
-- Phân biệt business-flow abuse với lỗi xác thực, phân quyền và unrestricted resource consumption.
-- Xây dựng threat model theo actor, mục tiêu, bước nghiệp vụ, giới hạn và tác động kinh doanh.
-- Thiết kế quota, velocity limit và eligibility rule theo nhiều chiều thay vì chỉ giới hạn IP.
-- Bảo vệ state transition, reservation, thanh toán, coupon, referral và các thao tác có side effect.
-- Kết hợp idempotency, chống replay, kiểm soát đồng thời và transaction để ngăn xử lý trùng hoặc tranh chấp.
-- Sử dụng step-up verification, bot mitigation và tín hiệu rủi ro theo cách phù hợp với trải nghiệm người dùng.
-- Kiểm thử, giám sát và phản ứng với hành vi lạm dụng luồng nghiệp vụ.
+- Identify sensitive business flows and assets that can be abused.
+- Distinguish business-flow abuse from authentication, authorization, and unrestricted resource consumption flaws.
+- Build a threat model by actor, goal, business step, limit, and business impact.
+- Design quotas, velocity limits, and eligibility rules across multiple dimensions instead of limiting by IP alone.
+- Protect state transitions, reservations, payments, coupons, referrals, and operations with side effects.
+- Combine idempotency, anti-replay, concurrency control, and transactions to prevent duplicate processing or race conditions.
+- Use step-up verification, bot mitigation, and risk signals in a way that fits the user experience.
+- Test, monitor, and respond to business-flow abuse behaviors.
 
-## 1. Sensitive business flow là gì?
+## 1. What is a sensitive business flow?
 
-Sensitive business flow là chuỗi thao tác API có thể tạo ra giá trị, quyền lợi, chi phí hoặc thay đổi quan trọng đối với hệ thống và người dùng. Một endpoint đơn lẻ có thể không nhạy cảm, nhưng chuỗi thao tác kết hợp lại có thể tạo ra tác động lớn.
+A sensitive business flow is a sequence of API operations that can generate value, benefits, costs, or significant changes for the system and users. A single endpoint might not be sensitive, but a combined sequence of operations can create a major impact.
 
-Ví dụ:
+Examples:
 
-| Luồng nghiệp vụ | Giá trị cần bảo vệ | Hành vi lạm dụng có thể xảy ra |
+| Business flow | Value to protect | Possible abuse behaviors |
 |---|---|---|
-| Đăng ký và nhận ưu đãi | Ngân sách khuyến mãi, danh tính khách hàng | Tạo nhiều tài khoản để nhận ưu đãi nhiều lần |
-| Đặt vé hoặc đặt chỗ | Vé giới hạn, chỗ ngồi, cơ hội tiếp cận công bằng | Bot giữ chỗ hàng loạt, đầu cơ vé hoặc làm cạn tồn |
-| Checkout và thanh toán | Hàng hóa, tiền, hạn mức thanh toán | Tạo nhiều đơn, giữ tồn kho hoặc thử nhiều giao dịch |
-| Coupon và referral | Chi phí marketing, ngân sách thưởng | Tự giới thiệu, tạo vòng tài khoản hoặc dùng mã nhiều lần |
-| Bình chọn và đánh giá | Tính toàn vẹn của kết quả | Tự động gửi nhiều lượt bình chọn hoặc đánh giá |
-| Hoàn tiền và khiếu nại | Tiền, hàng và quy trình hỗ trợ | Lặp yêu cầu hoàn tiền hoặc lợi dụng chính sách đổi trả |
-| Đặt lịch và đăng ký dịch vụ | Năng lực phục vụ, lịch chuyên gia | Chiếm slot, đặt rồi hủy liên tục hoặc giữ chỗ không có ý định sử dụng |
-| Khôi phục tài khoản hoặc gửi OTP | Kênh liên lạc và chi phí nhà cung cấp | Gửi hàng loạt tin nhắn, spam hoặc gây gián đoạn cho người khác |
+| Registration and claiming promotions | Promotional budget, customer identity | Creating multiple accounts to claim promotions repeatedly |
+| Ticket or seat booking | Limited tickets, seats, fair access opportunity | Bots bulk-holding seats, ticket scalping, or exhausting inventory |
+| Checkout and payment | Goods, money, payment limits | Creating many orders, holding inventory, or probing multiple transactions |
+| Coupons and referrals | Marketing costs, reward budget | Self-referral, creating account rings, or reusing codes multiple times |
+| Voting and reviews | Integrity of results | Automatically submitting numerous votes or reviews |
+| Refunds and claims | Money, goods, and support processes | Repeating refund requests or exploiting return policies |
+| Appointment scheduling and service booking | Service capacity, specialist schedules | Occupying slots, repeatedly booking and canceling, or holding slots with no intent to use |
+| Account recovery or sending OTP | Communication channels and provider costs | Sending bulk messages, spamming, or causing disruption to others |
 
-Một luồng có thể bao gồm nhiều API: xem sản phẩm, áp coupon, giữ hàng, tạo đơn, thanh toán, xác nhận và hủy. Nếu mỗi endpoint đều hợp lệ nhưng hệ thống không giới hạn số lần giữ hàng hoặc số ưu đãi trên một khách hàng, toàn bộ luồng vẫn có thể bị lạm dụng.
+A flow may include multiple APIs: viewing products, applying coupons, holding inventory, creating an order, paying, confirming, and canceling. If every endpoint is valid on its own, yet the system does not limit the number of holds or promotions per customer, the entire flow can still be abused.
 
-### 1.1. Khi nào một luồng cần kiểm soát đặc biệt?
+### 1.1. When does a flow require special controls?
 
-Hãy xem xét tăng mức bảo vệ khi luồng có một hoặc nhiều đặc điểm:
+Consider increasing protection when a flow has one or more of the following characteristics:
 
-- Tạo ra lợi ích kinh tế, tín dụng, điểm thưởng, quyền truy cập hoặc tài nguyên khan hiếm.
-- Có thể gửi cho bên thứ ba một thông điệp hoặc giao dịch gây chi phí.
-- Có side effect khó đảo ngược như chuyển tiền, phát hành vé, xác nhận đơn hoặc thay đổi quyền.
-- Có thể được tự động hóa với chi phí thấp hơn nhiều so với giá trị mà attacker nhận được.
-- Dựa trên tính công bằng, tính duy nhất hoặc giới hạn số lần sử dụng.
-- Có nhiều bước mà mỗi bước riêng lẻ không thể xác định mục đích cuối cùng.
+- Generates economic benefits, credits, reward points, access rights, or scarce resources.
+- Can send a third party a message or transaction that incurs cost.
+- Has hard-to-reverse side effects such as transferring money, issuing tickets, confirming orders, or changing permissions.
+- Can be automated at a much lower cost than the value the attacker receives.
+- Relies on fairness, uniqueness, or usage limits.
+- Has multiple steps where no single step alone can determine the final intent.
 
-Không phải mọi endpoint đều cần CAPTCHA hoặc giới hạn nghiêm ngặt. Mức kiểm soát nên dựa trên tác động, khả năng lạm dụng và chi phí của việc chặn nhầm người dùng hợp lệ.
+Not every endpoint needs a CAPTCHA or strict limits. The level of control should be based on impact, likelihood of abuse, and the cost of falsely blocking legitimate users.
 
-## 2. Phân biệt business-flow abuse với các lỗi API khác
+## 2. Distinguishing business-flow abuse from other API flaws
 
-Các nhóm rủi ro có thể xuất hiện cùng nhau nhưng trả lời những câu hỏi khác nhau:
+Risk categories may appear together, but they answer different questions:
 
-| Nhóm rủi ro | Câu hỏi chính | Ví dụ |
+| Risk category | Primary question | Example |
 |---|---|---|
-| Authentication failure | Caller có chứng minh được danh tính không? | Token giả hoặc credential bị đánh cắp |
-| Broken Function Level Authorization (BFLA) | Caller có quyền thực hiện chức năng này không? | User thường gọi endpoint quản trị |
-| Broken Object Level Authorization (BOLA) | Caller có quyền trên object cụ thể không? | User đọc đơn hàng của người khác |
-| Property-level authorization | Caller có được đọc/ghi field này không? | User tự đổi `role` hoặc `creditLimit` |
-| Unrestricted Resource Consumption | Request có tiêu thụ tài nguyên kỹ thuật vượt giới hạn không? | Request tạo hàng nghìn tác vụ tốn CPU hoặc bộ nhớ |
-| Unrestricted Access to Sensitive Business Flows | Một actor có thể tự động hóa hoặc lặp lại luồng nghiệp vụ để chiếm lợi ích hoặc gây thiệt hại không? | Tạo nhiều tài khoản để lấy cùng ưu đãi |
+| Authentication failure | Can the caller prove their identity? | Forged token or stolen credentials |
+| Broken Function Level Authorization (BFLA) | Does the caller have permission to perform this function? | Regular user calls an administrative endpoint |
+| Broken Object Level Authorization (BOLA) | Does the caller have permission on the specific object? | User reads someone else's order |
+| Property-level authorization | Is the caller allowed to read/write this field? | User modifies their own `role` or `creditLimit` |
+| Unrestricted Resource Consumption | Does the request consume technical resources beyond limits? | Request spawns thousands of CPU- or memory-intensive tasks |
+| Unrestricted Access to Sensitive Business Flows | Can an actor automate or repeat a business flow to gain benefits or cause harm? | Creating multiple accounts to claim the same promotion |
 
-Rate limit có thể giúp cả resource consumption và business-flow abuse, nhưng không giải quyết đầy đủ hai vấn đề. Một request mỗi giây có thể vẫn quá nhiều nếu nghiệp vụ chỉ cho phép một lần nhận thưởng mỗi người. Ngược lại, một người có thể gửi nhiều request đọc dữ liệu công khai mà không gây lạm dụng nghiệp vụ nhưng vẫn cần giới hạn tài nguyên.
+Rate limits can help with both resource consumption and business-flow abuse, but they do not fully solve either problem. One request per second may still be too many if the business rule only allows one reward per person. Conversely, someone may send many requests to read public data without causing business abuse, yet still require resource limits.
 
-## 3. Threat model cho luồng nghiệp vụ
+## 3. Threat model for business flows
 
-Không bắt đầu bằng câu hỏi “endpoint này có rate limit chưa?”. Hãy mô tả luồng và lợi ích mà attacker muốn đạt được.
+Do not start by asking "does this endpoint have a rate limit yet?". Describe the flow and the benefit the attacker wants to achieve.
 
-### 3.1. Lập bản đồ luồng
+### 3.1. Mapping the flow
 
-Với từng luồng nhạy cảm, ghi nhận:
+For each sensitive flow, document:
 
-1. **Actor:** người dùng thường, đối tác, nhân viên, workload, bot hoặc người đã chiếm tài khoản.
-2. **Mục tiêu:** nhận tiền, coupon, vé, slot, dữ liệu, quyền hoặc gây chi phí cho tổ chức.
-3. **Các bước:** endpoint nào được gọi, theo thứ tự nào, có thể bỏ qua hoặc lặp lại bước nào?
-4. **Tài sản:** tồn kho, ngân sách thưởng, số dư, điểm, hạn mức, lịch đặt chỗ hoặc trạng thái giao dịch.
-5. **Quy tắc nghiệp vụ:** mỗi người được làm bao nhiêu lần, trong khoảng thời gian nào, với điều kiện nào?
-6. **Điểm quyết định:** server kiểm tra eligibility, reservation, thanh toán và xác nhận ở đâu?
-7. **Tác động:** thiệt hại tối đa nếu luồng bị tự động hóa trên quy mô lớn là gì?
-8. **Tín hiệu:** dữ liệu nào giúp phân biệt hành vi bình thường với hành vi bất thường mà không thu thập quá mức?
+1. **Actor:** regular user, partner, employee, workload, bot, or someone who has compromised an account.
+2. **Goal:** obtaining money, coupons, tickets, slots, data, permissions, or inflicting costs on the organization.
+3. **Steps:** which endpoints are called, in what order, and which steps can be skipped or repeated?
+4. **Assets:** inventory, reward budget, balance, points, limits, booking schedule, or transaction state.
+5. **Business rules:** how many times can each person perform it, within what timeframe, and under what conditions?
+6. **Decision points:** where does the server check eligibility, reservation, payment, and confirmation?
+7. **Impact:** what is the maximum damage if the flow is automated at scale?
+8. **Signals:** what data helps distinguish normal behavior from abnormal behavior without over-collecting?
 
-Ví dụ luồng nhận coupon:
+Example coupon claim flow:
 
 ```mermaid
 flowchart TD
-    A[Đăng nhập hoặc tạo tài khoản] --> B[Xác định eligibility]
-    B --> C[Kiểm tra hạn mức coupon]
+    A[Sign in or create account] --> B[Determine eligibility]
+    B --> C[Check coupon quota]
     C --> D[Claim coupon]
-    D --> E[Áp coupon vào đơn]
-    E --> F[Checkout và thanh toán]
-    F --> G[Đánh dấu đã sử dụng]
+    D --> E[Apply coupon to order]
+    E --> F[Checkout and payment]
+    F --> G[Mark as used]
 ```
 
-Các câu hỏi threat model:
+Threat model questions:
 
-- Một người có thể tạo nhiều tài khoản không?
-- Eligibility dựa vào email, số điện thoại, phương thức thanh toán, địa chỉ, tenant hay một định danh khác?
-- Có thể claim nhiều lần bằng cách gửi request đồng thời không?
-- Coupon có thể được áp vào nhiều đơn cùng lúc không?
-- Nếu thanh toán thất bại, coupon hoặc quota được hoàn lại như thế nào?
-- Có thể đổi user ID, tenant ID hoặc mã chiến dịch để đi vòng giới hạn không?
+- Can one person create multiple accounts?
+- Is eligibility based on email, phone number, payment method, address, tenant, or another identifier?
+- Can it be claimed multiple times by sending concurrent requests?
+- Can a coupon be applied to multiple orders at the same time?
+- If payment fails, how is the coupon or quota restored?
+- Can user ID, tenant ID, or campaign code be swapped to bypass limits?
 
-### 3.2. Xác định invariants nghiệp vụ
+### 3.2. Defining business invariants
 
-Invariant là điều kiện phải luôn đúng dù có nhiều request đồng thời, retry hoặc lỗi một service. Ví dụ:
+An invariant is a condition that must always hold true despite concurrent requests, retries, or a service failure. Examples:
 
-- Một promotion chỉ cấp tối đa một benefit cho một eligibility identity trong chiến dịch.
-- Tổng số vé đã bán và đang được giữ không vượt sức chứa.
-- Một coupon không thể được sử dụng cho hai đơn đã thanh toán.
-- Tổng tiền hoàn không vượt số tiền đã thu, sau khi tính các lần hoàn trước đó.
-- Một reservation chỉ được xác nhận một lần và phải hết hạn nếu không hoàn tất.
-- Một referral reward chỉ được phát sau khi điều kiện giao dịch thực sự hoàn thành.
+- A promotion grants at most one benefit per eligibility identity within a campaign.
+- Total tickets sold and currently held do not exceed capacity.
+- A coupon cannot be used for two paid orders.
+- Total refunded amount does not exceed the collected amount, after accounting for previous refunds.
+- A reservation can only be confirmed once and must expire if not completed.
+- A referral reward is only issued after the qualifying transaction is genuinely completed.
 
-Invariant phải được thực thi ở server và tầng lưu trữ phù hợp. Việc chỉ hiển thị thông báo “bạn đã dùng ưu đãi” trên frontend không bảo đảm điều kiện đó.
+Invariants must be enforced on the server and at the appropriate storage layer. Merely displaying a "you have already used this offer" message on the frontend does not guarantee that condition.
 
-## 4. Các kiểu lạm dụng thường gặp
+## 4. Common abuse patterns
 
-### 4.1. Tự động hóa một thao tác hợp lệ
+### 4.1. Automating a legitimate operation
 
-Attacker dùng script, browser automation hoặc bot gọi endpoint đúng như client bình thường nhưng với tốc độ và quy mô lớn. Ví dụ gửi nhiều request claim vé hoặc tạo lịch hẹn ngay khi mở bán.
+Attackers use scripts, browser automation, or bots to call endpoints just like a normal client, but at high speed and scale. For example, sending numerous requests to claim tickets or book appointments the moment sales open.
 
-Kiểm soát phù hợp gồm quota theo nghiệp vụ, hàng đợi công bằng, giới hạn số reservation đang hoạt động, phát hiện automation và xác minh bổ sung khi có rủi ro.
+Appropriate controls include business-based quotas, fair queues, limits on active reservations, automation detection, and additional verification when risk is present.
 
-### 4.2. Chia nhỏ hoạt động qua nhiều tài khoản
+### 4.2. Splitting activity across multiple accounts
 
-Nếu giới hạn chỉ theo `userId`, attacker có thể tạo nhiều tài khoản để nhận ưu đãi hoặc đặt chỗ. Nếu chỉ theo IP, attacker có thể dùng nhiều IP; ngược lại, nhiều người hợp lệ có thể dùng chung NAT hoặc mạng doanh nghiệp.
+If limits are only by `userId`, an attacker can create multiple accounts to claim promotions or book slots. If only by IP, an attacker can use multiple IPs; conversely, many legitimate users may share a NAT or corporate network.
 
-Hãy kết hợp nhiều tín hiệu và định danh phù hợp với mục tiêu nghiệp vụ. Không có một định danh duy nhất luôn đại diện chính xác cho “một người”. Email, số điện thoại, payment instrument, thiết bị, địa chỉ hoặc tài khoản có độ tin cậy và mức độ nhạy cảm khác nhau. Cần xác định rõ chính sách eligibility, cách xử lý người dùng chung thiết bị và quy trình khiếu nại.
+Combine multiple signals and identifiers suited to the business goal. No single identifier always accurately represents "one person." Email, phone number, payment instrument, device, address, or account have different levels of trustworthiness and sensitivity. Eligibility policies, handling of shared-device users, and appeals processes must be clearly defined.
 
-### 4.3. Giữ tài nguyên mà không hoàn tất giao dịch
+### 4.3. Holding resources without completing the transaction
 
-Bot có thể tạo reservation hoặc đơn hàng chờ để giữ hàng, vé hay lịch hẹn, sau đó không thanh toán. Nếu reservation không hết hạn hoặc không có giới hạn số lượng đang hoạt động, tài nguyên thật bị khóa đối với người dùng khác.
+Bots may create reservations or pending orders to hold goods, tickets, or appointments, and then never pay. If reservations do not expire or have no cap on active holds, real resources are locked out for other users.
 
-Thiết kế cần reservation có TTL, giới hạn số reservation đang hoạt động theo principal và chiến dịch, giải phóng khi hết hạn/hủy, cùng cơ chế chống tạo nhiều reservation đồng thời vượt giới hạn.
+The design needs reservations with a TTL, caps on active reservations per principal and campaign, release upon expiry/cancellation, and mechanisms to prevent creating multiple concurrent reservations beyond the limit.
 
-### 4.4. Lạm dụng coupon, referral và loyalty
+### 4.4. Coupon, referral, and loyalty abuse
 
-Các chương trình khuyến mãi thường có quy tắc “mỗi người một lần”, “chỉ khách hàng mới” hoặc “chỉ khi đơn hàng hoàn tất”. Nếu server chỉ kiểm tra mã coupon hợp lệ, attacker có thể dùng nhiều tài khoản, thay đổi thứ tự request hoặc tạo giao dịch giả để nhận thưởng.
+Promotional programs often have rules like "once per person," "new customers only," or "only when the order is completed." If the server only checks whether the coupon code is valid, attackers can use multiple accounts, alter request ordering, or fabricate transactions to earn rewards.
 
-Eligibility phải được xác minh phía server tại thời điểm claim và sử dụng. Phần thưởng nên gắn với điều kiện hoàn tất đã xác minh, có idempotency và có khả năng thu hồi/điều chỉnh khi giao dịch bị hủy hoặc gian lận được xác nhận.
+Eligibility must be verified server-side at both claim time and redemption time. Rewards should be tied to verified completion conditions, include idempotency, and support clawback/adjustment when a transaction is canceled or fraud is confirmed.
 
-### 4.5. Race condition và request đồng thời
+### 4.5. Race conditions and concurrent requests
 
-Hai request đến gần như cùng lúc có thể cùng đọc trạng thái “chưa sử dụng” rồi cả hai cùng cấp coupon hoặc hoàn tiền. Kiểm tra ở controller trước khi ghi không đủ nếu không có bảo đảm nguyên tử.
+Two requests arriving nearly simultaneously can both read the "unused" state and both issue the coupon or refund. Checking in the controller before writing is insufficient without atomic guarantees.
 
-Sử dụng transaction, unique constraint, conditional update hoặc cơ chế khóa phù hợp để quyết định chỉ một request được thắng. Phải kiểm thử với request đồng thời thực tế, không chỉ gọi tuần tự trong unit test.
+Use transactions, unique constraints, conditional updates, or appropriate locking mechanisms to ensure only one request wins. Must be tested with real concurrent requests, not just sequential calls in unit tests.
 
-### 4.6. Đi vòng bằng cách gọi sai thứ tự hoặc bỏ qua bước
+### 4.6. Bypassing via out-of-order calls or skipping steps
 
-Client có thể gọi endpoint xác nhận trước endpoint thanh toán, gửi trực tiếp trạng thái `COMPLETED`, hoặc gọi lại endpoint cũ sau khi luồng đã kết thúc. Server cần kiểm tra state transition hợp lệ dựa trên trạng thái lưu trữ phía server, không dựa vào trình tự giao diện.
+A client might call the confirmation endpoint before the payment endpoint, directly submit `COMPLETED` status, or re-invoke an old endpoint after the flow has ended. The server must validate valid state transitions based on server-stored state, not UI sequence.
 
-### 4.7. Lợi dụng thao tác gây chi phí
+### 4.7. Exploiting cost-incurring operations
 
-Gửi OTP, tạo báo cáo, gửi email, yêu cầu tra cứu bên thứ ba hoặc tạo phiên xác minh có thể tạo chi phí ngay cả khi không có dữ liệu nhạy cảm bị truy cập. Áp dụng quota theo user/client/tenant và ngân sách toàn hệ thống; có cooldown và giới hạn retry; chỉ thực hiện side effect sau khi request qua eligibility và risk checks.
+Sending OTPs, generating reports, sending emails, requesting third-party lookups, or creating verification sessions can incur costs even when no sensitive data is accessed. Apply quotas per user/client/tenant and system-wide budgets; enforce cooldowns and retry limits; only execute side effects after the request passes eligibility and risk checks.
 
-## 5. Thiết kế giới hạn theo nghiệp vụ
+## 5. Designing business-oriented limits
 
-### 5.1. Phân biệt rate limit, quota và eligibility
+### 5.1. Distinguishing rate limits, quotas, and eligibility
 
-Ba loại kiểm soát này có mục tiêu khác nhau:
+These three control types serve different goals:
 
-| Kiểm soát | Ý nghĩa | Ví dụ |
+| Control | Meaning | Example |
 |---|---|---|
-| Rate limit | Giới hạn tốc độ request trong một cửa sổ thời gian | Tối đa 10 request/giây cho một client |
-| Quota/velocity limit | Giới hạn tổng số lần hoặc tổng giá trị trong một khoảng thời gian | Mỗi tài khoản chỉ claim một coupon trong chiến dịch |
-| Eligibility rule | Quyết định actor có đủ điều kiện tham gia luồng không | Chỉ khách hàng đã xác minh và có đơn hoàn tất mới nhận referral reward |
+| Rate limit | Limits request speed within a time window | Maximum 10 requests/second for a client |
+| Quota/velocity limit | Limits total count or total value within a period | Each account can claim only one coupon in a campaign |
+| Eligibility rule | Determines whether an actor qualifies to participate in the flow | Only verified customers with a completed order receive a referral reward |
 
-Một hệ thống thường cần cả ba. Rate limit ngăn burst; quota kiểm soát tổng mức sử dụng; eligibility bảo đảm người tham gia đáp ứng quy tắc nghiệp vụ.
+A system usually needs all three. Rate limits stop bursts; quotas control total usage; eligibility ensures participants meet business rules.
 
-### 5.2. Giới hạn theo nhiều chiều
+### 5.2. Multi-dimensional limiting
 
-Tùy luồng, có thể áp dụng giới hạn theo:
+Depending on the flow, limits can be applied by:
 
-- User/account ID đã xác thực.
-- Client hoặc workload identity.
-- Tenant, tổ chức hoặc project.
-- Payment instrument hoặc định danh thanh toán đã token hóa.
-- Device signal hoặc phiên đăng nhập.
-- IP, subnet hoặc network reputation.
-- Resource/campaign/event cụ thể.
-- Tổng số reservation đang hoạt động.
-- Tổng số lần hoặc tổng giá trị giao dịch trong ngày/tuần/tháng.
-- Toàn hệ thống, nhà cung cấp hoặc ngân sách của chiến dịch.
+- Authenticated user/account ID.
+- Client or workload identity.
+- Tenant, organization, or project.
+- Payment instrument or tokenized payment identifier.
+- Device signal or login session.
+- IP, subnet, or network reputation.
+- Specific resource/campaign/event.
+- Total active reservations.
+- Total count or total value of transactions per day/week/month.
+- System-wide, provider, or campaign budget.
 
-Ví dụ một luồng đặt vé có thể giới hạn số vé mỗi tài khoản, số reservation đang hoạt động, tổng vé theo payment instrument và sức chứa toàn sự kiện. Mỗi chiều phải có lý do nghiệp vụ, thời hạn lưu dữ liệu và cách xử lý false positive.
+For example, a ticket booking flow can limit tickets per account, active reservations, total tickets per payment instrument, and total event capacity. Every dimension must have a business rationale, data retention period, and a way to handle false positives.
 
-Không dùng IP làm định danh duy nhất. IP có thể thay đổi, được chia sẻ hoặc bị che qua proxy. Cũng không nên dùng fingerprint thiết bị xâm lấn hoặc dữ liệu nhạy cảm nếu không cần thiết. Kết hợp tín hiệu để đánh giá rủi ro và có con đường hỗ trợ người dùng bị chặn nhầm.
+Do not use IP as the sole identifier. IPs can change, be shared, or be masked through proxies. Also avoid invasive device fingerprinting or unnecessary sensitive data. Combine signals to assess risk and provide a support path for falsely blocked users.
 
-### 5.3. Giới hạn theo tốc độ và tổng lượng
+### 5.3. Rate and volume limits
 
-Một giới hạn “5 request mỗi phút” không ngăn được người dùng gửi 5 request mỗi phút trong nhiều ngày nếu nghiệp vụ chỉ cho phép một lần. Ngược lại, chỉ giới hạn tổng số lần trong ngày có thể cho phép burst làm cạn tài nguyên trong vài giây.
+A limit of "5 requests per minute" does not prevent a user from sending 5 requests every minute for days if the business only allows it once. Conversely, limiting only the daily total can allow a burst that exhausts resources within seconds.
 
-Hãy xác định:
+Define:
 
-- Burst limit: số thao tác trong vài giây/phút.
-- Sustained rate: tốc độ trung bình trong thời gian dài.
-- Daily/period quota: tổng số lần hoặc giá trị trong ngày/chiến dịch.
-- Concurrent limit: số thao tác đang chạy hoặc reservation đang giữ.
-- Global cap: tổng lượng có thể cấp trên toàn hệ thống.
+- Burst limit: operations within a few seconds/minutes.
+- Sustained rate: average speed over a longer period.
+- Daily/period quota: total count or value per day/campaign.
+- Concurrent limit: operations currently running or reservations currently held.
+- Global cap: total amount grantable across the entire system.
 
-Giới hạn cần được kiểm tra ở nơi thực hiện side effect. Nếu API Gateway áp dụng rate limit nhưng worker phía sau có thể nhận message trực tiếp, quota nghiệp vụ phải được bảo vệ ở service sở hữu trạng thái.
+Limits must be checked where side effects are performed. If the API Gateway enforces rate limits but backend workers can receive messages directly, business quotas must be protected at the service that owns the state.
 
-### 5.4. Quota phải được cập nhật nguyên tử
+### 5.4. Quotas must be updated atomically
 
-Không triển khai “đọc số lần đã dùng, nếu còn thì tăng lên” bằng hai thao tác độc lập mà không có transaction hoặc cơ chế đồng bộ. Hai request đồng thời có thể cùng thấy quota còn và cùng cấp benefit.
+Do not implement "read usage count, if remaining then increment" as two independent operations without a transaction or synchronization mechanism. Two concurrent requests could both see remaining quota and both grant the benefit.
 
-Có thể dùng conditional update hoặc unique constraint. Ví dụ bảng claim có unique key theo chiến dịch và eligibility identity:
+Conditional updates or unique constraints can be used. For example, a claims table has a unique key on campaign and eligibility identity:
 
 ```sql
 CREATE UNIQUE INDEX uq_campaign_claim_identity
 ON campaign_claims (campaign_id, eligibility_key);
 ```
 
-Khi tạo claim, database chỉ cho phép một record cho cặp chiến dịch/định danh. `eligibility_key` phải được tạo từ định danh đã xác minh và quy tắc nghiệp vụ phù hợp; không dùng giá trị do client tùy ý gửi.
+When creating a claim, the database allows only one record per campaign/identity pair. `eligibility_key` must be derived from a verified identity and appropriate business rules; do not use arbitrary client-submitted values.
 
-Ví dụ cập nhật quota có điều kiện:
+Example of a conditional quota update:
 
 ```sql
 UPDATE campaign_quota
@@ -226,56 +226,56 @@ WHERE campaign_id = :campaign_id
   AND claimed < claim_limit;
 ```
 
-Ứng dụng cần kiểm tra số row được cập nhật. Nếu bằng 0, quota đã hết hoặc campaign không còn hợp lệ. Khi thao tác tạo claim và tăng quota nằm ở nhiều bảng, thực hiện trong transaction phù hợp để tránh quota bị tăng mà claim không tồn tại hoặc ngược lại.
+The application must check the number of updated rows. If it is 0, the quota is exhausted or the campaign is no longer valid. When creating the claim and incrementing the quota span multiple tables, perform them in an appropriate transaction to avoid incrementing the quota without a claim existing, or vice versa.
 
-## 6. Bảo vệ state machine và thứ tự nghiệp vụ
+## 6. Protecting the state machine and business order
 
-### 6.1. Trạng thái phải do server quản lý
+### 6.1. State must be server-managed
 
-Với một đơn hàng, state machine có thể là:
+For an order, the state machine might look like:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> RESERVED: giữ hàng
-    RESERVED --> PENDING_PAYMENT: bắt đầu thanh toán
-    PENDING_PAYMENT --> PAID: xác nhận thanh toán
-    PENDING_PAYMENT --> EXPIRED: hết hạn
-    RESERVED --> EXPIRED: hết hạn giữ hàng
-    PAID --> FULFILLING: bắt đầu xử lý
-    FULFILLING --> COMPLETED: hoàn tất
-    DRAFT --> CANCELLED: hủy
-    RESERVED --> CANCELLED: hủy hợp lệ
-    PAID --> REFUND_PENDING: yêu cầu hoàn tiền
-    REFUND_PENDING --> REFUNDED: xác nhận hoàn tiền
+    DRAFT --> RESERVED: hold inventory
+    RESERVED --> PENDING_PAYMENT: start payment
+    PENDING_PAYMENT --> PAID: confirm payment
+    PENDING_PAYMENT --> EXPIRED: expired
+    RESERVED --> EXPIRED: hold expired
+    PAID --> FULFILLING: start fulfillment
+    FULFILLING --> COMPLETED: completed
+    DRAFT --> CANCELLED: cancel
+    RESERVED --> CANCELLED: valid cancel
+    PAID --> REFUND_PENDING: request refund
+    REFUND_PENDING --> REFUNDED: confirm refund
 ```
 
-Client chỉ yêu cầu hành động như “hủy đơn” hoặc “bắt đầu thanh toán”. Server kiểm tra trạng thái hiện tại và tự quyết định trạng thái kế tiếp. Không nhận `status=PAID` hoặc `status=COMPLETED` từ client như bằng chứng giao dịch đã hoàn tất.
+The client only requests actions such as "cancel order" or "start payment." The server checks the current state and decides the next state itself. Do not accept `status=PAID` or `status=COMPLETED` from the client as proof that a transaction is completed.
 
-### 6.2. Kiểm tra transition tại service sở hữu trạng thái
+### 6.2. Checking transitions at the state-owning service
 
-Một transition nên xác minh:
+A transition should verify:
 
-- Principal có quyền thực hiện action trên object.
-- Trạng thái hiện tại nằm trong tập trạng thái cho phép.
-- Điều kiện trước đó đã hoàn thành, ví dụ payment provider xác nhận giao dịch.
-- Thông tin amount, currency, order ID và tenant nhất quán.
-- Transition chưa được xử lý trước đó hoặc có idempotency key hợp lệ.
-- Các side effect downstream được tạo trong transaction/outbox phù hợp.
+- The principal has permission to perform the action on the object.
+- The current state is within the set of allowed states.
+- Prior conditions are met, e.g., the payment provider confirmed the transaction.
+- Amount, currency, order ID, and tenant information are consistent.
+- The transition has not been processed previously or has a valid idempotency key.
+- Downstream side effects are created within an appropriate transaction/outbox.
 
-Không để API Gateway hoặc frontend là nơi duy nhất quyết định thứ tự. Service sở hữu dữ liệu phải kiểm tra transition vì các service khác có thể gọi trực tiếp.
+Do not let the API Gateway or frontend be the sole enforcer of ordering. The service owning the data must validate transitions because other services may call it directly.
 
-### 6.3. Reservation có thời hạn
+### 6.3. Time-bounded reservations
 
-Với vé, hàng hoặc lịch hẹn, dùng trạng thái `HELD`/`RESERVED` có `expiresAt`. Khi thời gian giữ chỗ kết thúc mà chưa hoàn tất, reservation được giải phóng. Cần có cả cơ chế xử lý hết hạn chủ động và logic kiểm tra khi đọc/cập nhật để một worker trễ không giữ tài nguyên vô thời hạn.
+For tickets, goods, or appointments, use a `HELD`/`RESERVED` state with an `expiresAt`. When the hold period ends without completion, the reservation is released. Both proactive expiration handling and read/update-time validation logic are needed so a delayed worker does not hold resources indefinitely.
 
-Đặt giới hạn số reservation đang hoạt động theo actor và giới hạn tổng theo resource. Khi thanh toán thất bại, hủy hoặc hết hạn, giải phóng đúng một lần. Việc giải phóng cũng cần idempotent và an toàn khi worker retry.
+Set active reservation limits per actor and total limits per resource. When payment fails, is canceled, or expires, release exactly once. The release operation also needs to be idempotent and safe when workers retry.
 
-## 7. Idempotency, chống replay và xử lý đồng thời
+## 7. Idempotency, replay protection, and concurrency handling
 
-### 7.1. Idempotency cho thao tác tạo side effect
+### 7.1. Idempotency for side-effecting operations
 
-Client có thể retry khi timeout mà không biết server đã xử lý request hay chưa. Với thao tác tạo đơn, claim coupon, reservation hoặc hoàn tiền, cung cấp idempotency key theo contract:
+Clients may retry on timeout without knowing whether the server processed the request. For operations creating orders, claiming coupons, making reservations, or issuing refunds, provide an idempotency key per the contract:
 
 ```http
 POST /api/orders/ord-1001/payments
@@ -283,72 +283,72 @@ Idempotency-Key: 2f3c2d9a-7e34-4a7b-a3f8-0c2f5f9c81a2
 Content-Type: application/json
 ```
 
-Server lưu key gắn với principal, operation và request fingerprint. Khi nhận lại cùng key và cùng request, trả lại kết quả đã ghi nhận thay vì tạo side effect lần nữa. Nếu cùng key nhưng payload khác, từ chối theo contract. Không dùng idempotency key làm credential hoặc bằng chứng authorization.
+The server stores the key bound to the principal, operation, and request fingerprint. When receiving the same key and same request again, return the recorded result instead of creating the side effect again. If the same key has a different payload, reject it per the contract. Do not use the idempotency key as a credential or proof of authorization.
 
-Idempotency record cần có thời hạn lưu phù hợp với nghiệp vụ, được ghi nguyên tử với trạng thái xử lý và xử lý trường hợp request đồng thời dùng cùng key. Phạm vi uniqueness phải được xác định rõ, ví dụ theo tenant + user + operation, để tránh key của một principal va chạm hoặc đọc kết quả của principal khác.
+Idempotency records need a retention period suited to the business, must be written atomically with processing state, and must handle concurrent requests using the same key. Uniqueness scope must be clearly defined, e.g., by tenant + user + operation, to avoid one principal's key colliding with or reading another principal's result.
 
-### 7.2. Replay protection là vấn đề khác
+### 7.2. Replay protection is a different problem
 
-Idempotency ngăn một operation bị thực hiện lặp do retry cùng key. Replay protection ngăn request hoặc thông điệp cũ bị gửi lại trong ngữ cảnh mà việc lặp lại có thể tạo tác động. Với webhook hoặc signed request, dùng timestamp, nonce/event ID và trạng thái đã xử lý. Một request hợp lệ về chữ ký vẫn có thể là sự kiện cũ bị phát lại.
+Idempotency prevents an operation from being executed repeatedly due to retries with the same key. Replay protection prevents an old request or message from being resent in a context where repetition could have an impact. For webhooks or signed requests, use timestamps, nonces/event IDs, and processed state. A request with a valid signature can still be an old event being replayed.
 
-### 7.3. Xử lý concurrency và thứ tự sự kiện
+### 7.3. Handling concurrency and event ordering
 
-Khi nhiều request cùng thay đổi một resource, cần chọn cơ chế phù hợp:
+When multiple requests modify a resource concurrently, choose the right mechanism:
 
-- Unique constraint cho điều kiện duy nhất.
-- Conditional update hoặc optimistic locking cho chuyển trạng thái.
-- Transaction để cập nhật nhiều record có quan hệ.
-- Outbox/inbox pattern để đồng bộ database và message một cách tin cậy.
-- Idempotent consumer để message retry không tạo side effect trùng.
-- Reservation/lease có TTL cho tài nguyên được giữ tạm thời.
+- Unique constraints for uniqueness conditions.
+- Conditional updates or optimistic locking for state transitions.
+- Transactions to update multiple related records.
+- Outbox/inbox pattern to reliably synchronize database and messages.
+- Idempotent consumers so message retries do not create duplicate side effects.
+- TTL-based reservations/leases for temporarily held resources.
 
-Không giả định queue luôn xử lý đúng một lần hoặc đúng thứ tự nếu hệ thống không cung cấp bảo đảm đó. Thiết kế consumer để chịu được duplicate và out-of-order event theo quy tắc nghiệp vụ.
+Do not assume a queue always delivers exactly once or in order unless the system provides that guarantee. Design consumers to tolerate duplicate and out-of-order events according to business rules.
 
-## 8. Step-up verification và bot mitigation
+## 8. Step-up verification and bot mitigation
 
-### 8.1. Xác minh tăng cường theo rủi ro
+### 8.1. Risk-based step-up verification
 
-Với thao tác có giá trị cao hoặc bất thường, có thể yêu cầu step-up authentication như xác minh lại mật khẩu, MFA, xác nhận thiết bị hoặc xác nhận giao dịch. Việc tăng cường nên dựa trên rủi ro và tác động, ví dụ:
+For high-value or anomalous operations, step-up authentication such as password re-verification, MFA, device confirmation, or transaction confirmation may be required. Escalation should be based on risk and impact, for example:
 
-- Thay đổi thông tin thanh toán hoặc người nhận tiền.
-- Yêu cầu hoàn tiền lớn hoặc vượt hành vi thông thường.
-- Claim ưu đãi có giá trị cao từ tài khoản mới tạo.
-- Đăng nhập rồi thực hiện nhiều thao tác nhạy cảm trong thời gian ngắn.
-- Thay đổi thiết bị/địa điểm bất thường trước giao dịch quan trọng.
+- Changing payment details or payee information.
+- Large refund requests or requests exceeding normal behavior.
+- Claiming high-value promotions from a newly created account.
+- Logging in and performing multiple sensitive operations within a short period.
+- Unusual device/location changes right before an important transaction.
 
-Step-up không thay thế kiểm tra quyền và eligibility. Người dùng xác minh MFA thành công vẫn không được vượt quota hoặc nhận coupon ngoài điều kiện.
+Step-up does not replace permission and eligibility checks. A user who passes MFA still cannot exceed quotas or receive coupons outside eligibility conditions.
 
-### 8.2. Bot mitigation theo nhiều lớp
+### 8.2. Layered bot mitigation
 
-Không có một tín hiệu nào phân biệt bot và người thật hoàn hảo. Có thể kết hợp:
+No single signal distinguishes bots from real humans perfectly. You can combine:
 
-- Velocity và hành vi: tần suất, nhịp request, thời gian giữa các bước, tỷ lệ hủy và retry.
-- Account signals: tuổi tài khoản, trạng thái xác minh, lịch sử giao dịch và mức độ tin cậy.
-- Device/session signals: tính nhất quán của phiên, thiết bị và hành vi, trong phạm vi chính sách quyền riêng tư.
-- Network signals: IP reputation, ASN, proxy/VPN hoặc nguồn traffic bất thường.
-- Challenge: CAPTCHA, proof-of-work nhẹ hoặc xác minh bổ sung khi rủi ro đủ cao.
-- Queue/fairness: hàng đợi có kiểm soát, giới hạn reservation và phân phối cơ hội công bằng.
+- Velocity and behavior: frequency, request cadence, time between steps, cancellation and retry rates.
+- Account signals: account age, verification status, transaction history, and trust level.
+- Device/session signals: consistency of session, device, and behavior, within privacy policy boundaries.
+- Network signals: IP reputation, ASN, proxy/VPN, or anomalous traffic sources.
+- Challenges: CAPTCHA, lightweight proof-of-work, or additional verification when risk is sufficiently high.
+- Queue/fairness: controlled queues, reservation limits, and fair opportunity distribution.
 
-CAPTCHA chỉ tăng chi phí tự động hóa; dịch vụ giải CAPTCHA, browser automation và thiết bị thật vẫn có thể vượt qua. Không dựa vào CAPTCHA làm lớp bảo vệ duy nhất. Cũng không chặn vĩnh viễn chỉ dựa trên một tín hiệu như IP hoặc fingerprint; cần hỗ trợ người dùng hợp lệ và xem xét khả năng tiếp cận.
+CAPTCHA only raises the cost of automation; CAPTCHA-solving services, browser automation, and real devices can still bypass it. Do not rely on CAPTCHA as the sole defense layer. Also do not permanently block solely based on a single signal like IP or fingerprint; support legitimate users and consider accessibility.
 
-### 8.3. Giới hạn theo risk score cần có chính sách rõ
+### 8.3. Risk-score-based limits need clear policies
 
-Nếu dùng risk score, xác định tín hiệu đầu vào, ngưỡng, hành động và thời gian hiệu lực. Ví dụ request rủi ro thấp được xử lý bình thường; rủi ro trung bình bị giới hạn tốc độ hoặc yêu cầu challenge; rủi ro cao cần xác minh bổ sung hoặc review. Không dùng score như quyết định bí ẩn không thể giải thích; cần log mã lý do, theo dõi false positive và có cơ chế kháng nghị.
+If using a risk score, define input signals, thresholds, actions, and effective duration. For example, low-risk requests are processed normally; medium-risk requests are rate-limited or challenged; high-risk requests require additional verification or review. Do not use scores as an unexplainable black-box decision; log reason codes, track false positives, and provide an appeals mechanism.
 
-## 9. Ví dụ thiết kế: giữ vé và thanh toán
+## 9. Design example: ticket holding and payment
 
-Giả sử một sự kiện chỉ có 1.000 vé. Người dùng được giữ tối đa 2 vé trong 5 phút và phải thanh toán để xác nhận.
+Suppose an event only has 1,000 tickets. A user can hold at most 2 tickets for 5 minutes and must pay to confirm.
 
-### 9.1. Các quy tắc nghiệp vụ
+### 9.1. Business rules
 
-- Một account đã xác minh được giữ tối đa 2 vé đang hoạt động.
-- Một event có tổng số vé đã bán và đang giữ không vượt 1.000.
-- Mỗi reservation có thời hạn 5 phút.
-- Một reservation chỉ được thanh toán/xác nhận một lần.
-- Payment callback phải được xác minh từ provider và khớp reservation, số tiền, currency.
-- Khi reservation hết hạn hoặc thanh toán thất bại, vé được trả về inventory đúng một lần.
+- A verified account can hold at most 2 active tickets.
+- An event's total sold and currently held tickets cannot exceed 1,000.
+- Each reservation has a 5-minute expiration.
+- A reservation can only be paid/confirmed once.
+- Payment callbacks must be verified from the provider and match the reservation, amount, and currency.
+- When a reservation expires or payment fails, tickets are returned to inventory exactly once.
 
-### 9.2. Luồng xử lý
+### 9.2. Processing flow
 
 ```mermaid
 sequenceDiagram
@@ -373,7 +373,7 @@ sequenceDiagram
     D-->>A: Commit once
 ```
 
-### 9.3. Pseudocode cho reservation
+### 9.3. Reservation pseudocode
 
 ```text
 function reserveTickets(actor, eventId, quantity, idempotencyKey):
@@ -399,97 +399,97 @@ function reserveTickets(actor, eventId, quantity, idempotencyKey):
         return reservation
 ```
 
-Đây là pseudocode minh họa. `decrementAvailableIfEnough` phải là thao tác nguyên tử hoặc được bảo vệ bởi transaction/locking phù hợp; `activeHoldCount` cần được bảo vệ trước request đồng thời để không vượt giới hạn. Khi triển khai thực tế, có thể dùng bảng reservation và unique/conditional constraints thay vì chỉ dựa vào một phép đếm trước khi insert.
+This is illustrative pseudocode. `decrementAvailableIfEnough` must be an atomic operation or protected by appropriate transactions/locking; `activeHoldCount` must be protected against concurrent requests so it does not exceed the limit. In production implementations, a reservation table and unique/conditional constraints can be used instead of relying solely on a count before insert.
 
-### 9.4. Xử lý payment callback
+### 9.4. Handling payment callbacks
 
-Webhook cần xác minh chữ ký, timestamp và event ID; sau đó kiểm tra payment reference, reservation ID, amount, currency và trạng thái. Chỉ transition từ trạng thái hợp lệ sang `CONFIRMED`; event trùng phải trả kết quả idempotent. Không xác nhận vé chỉ vì client redirect về trang “thành công”.
+Webhooks must verify signature, timestamp, and event ID; then verify payment reference, reservation ID, amount, currency, and status. Only transition from a valid state to `CONFIRMED`; duplicate events must return an idempotent result. Do not confirm tickets merely because the client redirected to a "success" page.
 
-## 10. Giám sát và phát hiện lạm dụng
+## 10. Monitoring and detecting abuse
 
-Để phát hiện business-flow abuse, log từng bước quan trọng với correlation ID và business entity ID. Không chỉ đếm HTTP request; cần đo kết quả của luồng.
+To detect business-flow abuse, log every critical step with a correlation ID and business entity ID. Do not just count HTTP requests; measure flow outcomes.
 
-Các chỉ số có thể theo dõi:
+Metrics to track:
 
-- Tỷ lệ bắt đầu luồng so với hoàn tất.
-- Tỷ lệ claim, checkout, thanh toán, hủy và hết hạn reservation.
-- Số account, device/session hoặc payment instrument tham gia cùng campaign/resource.
-- Số reservation đang hoạt động, thời gian giữ trung bình và số lần hết hạn.
-- Tỷ lệ coupon/referral bị từ chối, hoàn tác hoặc phát hiện trùng.
-- Tỷ lệ retry, idempotency conflict và request đồng thời.
-- Số lần step-up/challenge và tỷ lệ hoàn thành sau challenge.
-- Giá trị tiền, số lượng tài nguyên và chi phí third-party phát sinh theo principal/campaign.
+- Flow initiation-to-completion ratio.
+- Claim, checkout, payment, cancellation, and reservation expiration rates.
+- Number of accounts, devices/sessions, or payment instruments participating in the same campaign/resource.
+- Number of active reservations, average hold duration, and expiration count.
+- Rate of rejected, reversed, or duplicate-detected coupons/referrals.
+- Rate of retries, idempotency conflicts, and concurrent requests.
+- Step-up/challenge count and post-challenge completion rate.
+- Monetary value, resource quantity, and third-party costs incurred per principal/campaign.
 
-Các dấu hiệu đáng chú ý:
+Notable indicators:
 
-- Nhiều account mới cùng claim một ưu đãi hoặc cùng sử dụng một phương thức thanh toán.
-- Một account liên tục giữ rồi để hết hạn nhiều reservation.
-- Tỷ lệ bắt đầu cao nhưng hoàn tất thấp bất thường.
-- Một client gọi đúng một chuỗi endpoint với nhịp thời gian gần như máy móc.
-- Số lượt hoàn tiền, referral hoặc coupon tăng nhanh ngoài baseline.
-- Nhiều request đồng thời cùng một resource hoặc idempotency conflict tăng đột biến.
-- Một tenant/client tiêu thụ phần lớn ngân sách hoặc tài nguyên của chiến dịch.
+- Multiple new accounts claiming the same promotion or using the same payment method.
+- One account repeatedly holding and letting multiple reservations expire.
+- High initiation rate with abnormally low completion rate.
+- A client calling an exact endpoint sequence with near-machine timing cadence.
+- Rapid spikes in refunds, referrals, or coupon usage beyond baseline.
+- Multiple concurrent requests targeting the same resource or sudden spikes in idempotency conflicts.
+- One tenant/client consuming most of a campaign's budget or resources.
 
-Tín hiệu chỉ là căn cứ điều tra hoặc điều chỉnh risk policy, không phải bằng chứng chắc chắn gian lận. Đặt ngưỡng dựa trên baseline, theo dõi false positive và tránh thu thập dữ liệu cá nhân không cần thiết. Log không được chứa token, secret, dữ liệu thanh toán đầy đủ hoặc nội dung nhạy cảm vượt mục đích giám sát.
+Signals are only grounds for investigation or tuning risk policy, not definitive proof of fraud. Set thresholds based on baselines, monitor false positives, and avoid collecting unnecessary personal data. Logs must not contain tokens, secrets, full payment data, or sensitive content beyond monitoring needs.
 
-## 11. Kiểm thử bảo mật cho business flow
+## 11. Security testing for business flows
 
-Kiểm thử phải mô phỏng cả một người dùng hợp lệ và actor tự động hóa hoặc phối hợp nhiều request. Nên kiểm tra theo luồng end-to-end, không chỉ unit test từng controller.
+Testing must simulate both a legitimate user and an automated or multi-request coordinated actor. Test end-to-end flows, not just unit tests of individual controllers.
 
-| Nhóm kiểm thử | Kịch bản | Kết quả mong đợi |
+| Test category | Scenario | Expected result |
 |---|---|---|
-| Eligibility | Account chưa xác minh claim ưu đãi dành cho khách đã xác minh | Bị từ chối trước khi tạo benefit |
-| Per-account quota | Một account claim vượt số lần cho phép | Không cấp vượt quota |
-| Multi-account abuse | Nhiều account cùng dùng một eligibility identity theo chính sách | Giới hạn được thực thi nhất quán |
-| IP/NAT fairness | Nhiều người dùng hợp lệ dùng chung IP | Không khóa hàng loạt chỉ vì IP chung |
-| Burst and sustained | Gửi burst và duy trì request trong thời gian dài | Các lớp giới hạn tương ứng hoạt động |
-| Concurrent claim | Nhiều request cùng claim một coupon/vé | Chỉ số lượng hợp lệ được cấp; invariant không bị phá |
-| Reservation expiry | Không thanh toán trước `expiresAt` | Tài nguyên được giải phóng đúng một lần |
-| State transition | Gửi xác nhận trước thanh toán hoặc gửi status từ client | Transition không hợp lệ bị từ chối |
-| Idempotency | Retry cùng key và cùng payload | Trả cùng kết quả, không tạo side effect mới |
-| Idempotency conflict | Cùng key nhưng payload khác hoặc principal khác | Bị từ chối; không lộ kết quả của request khác |
-| Replay | Gửi lại webhook/event đã xử lý | Không phát sinh giao dịch hoặc reward lần hai |
-| Payment integrity | Callback sai amount, currency hoặc reservation | Không xác nhận đơn/vé |
-| Coupon/referral | Hủy hoặc chargeback sau khi phát thưởng | Chính sách điều chỉnh/thu hồi được thực thi |
-| Resource cost | Lặp gửi OTP/email hoặc tạo report | Quota và ngân sách chi phí được bảo vệ |
-| Queue behavior | Message trùng, đến trễ hoặc sai thứ tự | Consumer idempotent và state transition an toàn |
-| Bot mitigation | Automation thay đổi IP/device hoặc tốc độ | Nhiều tín hiệu được kết hợp; không phụ thuộc một dấu hiệu |
-| Failure mode | Redis, quota store hoặc risk service lỗi | Luồng nhạy cảm có hành vi fail-safe đã định nghĩa, không tự bỏ giới hạn |
+| Eligibility | Unverified account claims an offer meant for verified customers | Rejected before creating benefit |
+| Per-account quota | One account claims beyond allowed count | Not granted beyond quota |
+| Multi-account abuse | Multiple accounts sharing one eligibility identity per policy | Limit enforced consistently |
+| IP/NAT fairness | Many legitimate users sharing an IP | No bulk blocking solely due to shared IP |
+| Burst and sustained | Send bursts and sustain requests over a long period | Corresponding limit layers operate |
+| Concurrent claim | Multiple requests simultaneously claiming a coupon/ticket | Only valid quantity granted; invariant not broken |
+| Reservation expiry | Payment not made before `expiresAt` | Resource released exactly once |
+| State transition | Sending confirmation before payment or sending status from client | Invalid transition rejected |
+| Idempotency | Retry with same key and same payload | Same result returned, no new side effect created |
+| Idempotency conflict | Same key with different payload or different principal | Rejected; does not leak another request's result |
+| Replay | Resending an already processed webhook/event | No second transaction or reward generated |
+| Payment integrity | Callback with wrong amount, currency, or reservation | Order/ticket not confirmed |
+| Coupon/referral | Cancellation or chargeback after issuing reward | Adjustment/clawback policy enforced |
+| Resource cost | Repeatedly sending OTP/email or generating reports | Quota and cost budget protected |
+| Queue behavior | Duplicate, delayed, or out-of-order messages | Idempotent consumer and safe state transitions |
+| Bot mitigation | Automation rotating IP/device or speed | Multiple signals combined; not reliant on one indicator |
+| Failure mode | Redis, quota store, or risk service failure | Sensitive flow has defined fail-safe behavior, does not silently drop limits |
 
-Với các giới hạn quan trọng, chạy kiểm thử concurrency và fault injection. Xác minh database, event, payment provider, inventory và notification để bảo đảm không có side effect vượt giới hạn. Test cần xác nhận cả trường hợp người dùng hợp lệ bị challenge hoặc giới hạn để đo false positive.
+For critical limits, run concurrency and fault injection tests. Verify the database, events, payment provider, inventory, and notifications to ensure no side effects exceed limits. Tests should also verify legitimate users being challenged or limited to measure false positives.
 
-## 12. Xử lý khi phát hiện lạm dụng
+## 12. Responding when abuse is detected
 
-Khi phát hiện một luồng bị lạm dụng, phản ứng nên dựa trên phạm vi và tác động:
+When flow abuse is detected, the response should be based on scope and impact:
 
-1. Xác định campaign, endpoint, tenant, principal và tài nguyên đang bị ảnh hưởng.
-2. Giảm tốc độ hoặc tạm dừng thao tác tạo benefit/reservation nếu cần; bảo đảm không làm hỏng giao dịch đang hợp lệ.
-3. Siết quota hoặc yêu cầu step-up theo risk policy; tránh khóa toàn bộ người dùng chỉ dựa trên một tín hiệu yếu.
-4. Kiểm tra side effect đã phát sinh: vé, đơn hàng, coupon, referral, refund, message và chi phí nhà cung cấp.
-5. Hủy hoặc thu hồi benefit gian lận theo quy trình nghiệp vụ và audit; không tự động xóa dữ liệu điều tra.
-6. Sửa invariant hoặc điểm kiểm soát bị thiếu, thêm test tái hiện và giám sát sau khi mở lại.
-7. Ghi nhận tác động, false positive và cập nhật threat model.
+1. Identify the affected campaign, endpoint, tenant, principal, and resources.
+2. Throttle or pause benefit/reservation creation operations if needed; ensure legitimate in-flight transactions are not broken.
+3. Tighten quotas or require step-up per risk policy; avoid locking all users based on a single weak signal.
+4. Inspect generated side effects: tickets, orders, coupons, referrals, refunds, messages, and provider costs.
+5. Cancel or claw back fraudulent benefits following business and audit procedures; do not automatically delete investigation data.
+6. Fix the missing invariant or control point, add regression tests, and monitor after reopening.
+7. Document the impact, false positives, and update the threat model.
 
-Các thao tác hoàn tác cần có quyền riêng, audit và idempotency. Không dùng một endpoint quản trị rộng để sửa dữ liệu trực tiếp mà bỏ qua state machine.
+Reversal operations require separate permissions, auditing, and idempotency. Do not use a broad administrative endpoint to directly edit data while bypassing the state machine.
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-release checklist
 
-- [ ] Đã xác định luồng nghiệp vụ nhạy cảm, mục tiêu attacker, tài sản và tác động tối đa.
-- [ ] Đã ghi rõ eligibility và invariant như giới hạn mỗi account, campaign, resource hoặc payment instrument.
-- [ ] Rate limit, velocity limit, quota và eligibility được thiết kế riêng theo mục tiêu.
-- [ ] Giới hạn được áp dụng theo nhiều chiều; IP không phải định danh duy nhất.
-- [ ] State machine và transition được kiểm tra ở service sở hữu trạng thái.
-- [ ] Client không thể tự đặt trạng thái thanh toán, phê duyệt hoặc hoàn tất.
-- [ ] Reservation có TTL, giới hạn concurrent hold và giải phóng đúng một lần.
-- [ ] Quota và claim được cập nhật nguyên tử; có unique constraint hoặc conditional update phù hợp.
-- [ ] Side effect có idempotency; webhook/message có replay protection và consumer idempotent.
-- [ ] Step-up và bot mitigation được kích hoạt theo rủi ro, có cơ chế xử lý false positive.
-- [ ] Có timeout, concurrency limit, ngân sách và quota cho thao tác gây chi phí.
-- [ ] Có telemetry cho tỷ lệ bắt đầu/hoàn tất, hủy, hết hạn, retry và giá trị nghiệp vụ.
-- [ ] Có test end-to-end, concurrency, replay, multi-account và failure mode.
-- [ ] Có quy trình phản ứng, hoàn tác và audit khi phát hiện lạm dụng.
-- [ ] Dữ liệu giám sát được tối thiểu hóa, bảo vệ và lưu theo thời hạn phù hợp.
+- [ ] Identified sensitive business flows, attacker goals, assets, and maximum impact.
+- [ ] Documented eligibility and invariants such as limits per account, campaign, resource, or payment instrument.
+- [ ] Rate limits, velocity limits, quotas, and eligibility are tailored to their specific goals.
+- [ ] Limits are applied across multiple dimensions; IP is not the sole identifier.
+- [ ] State machine and transitions are validated at the state-owning service.
+- [ ] Clients cannot self-assign payment, approval, or completion states.
+- [ ] Reservations have a TTL, concurrent hold limits, and are released exactly once.
+- [ ] Quotas and claims are updated atomically with appropriate unique constraints or conditional updates.
+- [ ] Side effects have idempotency; webhooks/messages have replay protection and idempotent consumers.
+- [ ] Step-up and bot mitigation are triggered by risk, with false-positive handling mechanisms.
+- [ ] Timeouts, concurrency limits, budgets, and quotas exist for cost-incurring operations.
+- [ ] Telemetry exists for initiation/completion rates, cancellations, expirations, retries, and business value.
+- [ ] Tests cover end-to-end, concurrency, replay, multi-account, and failure modes.
+- [ ] Response, reversal, and audit procedures exist when abuse is detected.
+- [ ] Monitoring data is minimized, protected, and retained for an appropriate period.
 
-## Kết luận
+## Conclusion
 
-Unrestricted access to sensitive business flows xảy ra khi một actor có thể tự động hóa hoặc lặp lại các thao tác hợp lệ để chiếm lợi ích, làm cạn tài nguyên khan hiếm hoặc gây chi phí và thiệt hại cho nghiệp vụ. Phòng vệ hiệu quả cần mô hình hóa cả luồng, xác định invariant, kiểm tra eligibility, giới hạn theo nhiều chiều, bảo vệ state transition và xử lý đồng thời một cách nguyên tử. Kết hợp idempotency, step-up theo rủi ro, bot mitigation, telemetry và kiểm thử end-to-end giúp API bảo vệ được kết quả nghiệp vụ chứ không chỉ từng request riêng lẻ.
+Unrestricted access to sensitive business flows occurs when an actor can automate or repeat legitimate operations to capture benefits, exhaust scarce resources, or inflict costs and harm on the business. Effective defense requires modeling the entire flow, defining invariants, verifying eligibility, enforcing multi-dimensional limits, protecting state transitions, and handling concurrency atomically. Combining idempotency, risk-based step-up, bot mitigation, telemetry, and end-to-end testing enables APIs to protect business outcomes rather than just individual requests.

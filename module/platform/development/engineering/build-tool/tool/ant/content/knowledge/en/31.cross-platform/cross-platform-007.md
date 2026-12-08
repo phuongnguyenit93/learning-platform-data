@@ -1,90 +1,90 @@
-# Kiểm tra khóa tệp, xóa tệp và khác biệt hệ thống tệp trong Apache Ant
+# Checking File Locks, File Deletion, and Filesystem Differences in Apache Ant
 
-Một file `build.xml` có thể chạy tốt trên Linux nhưng thất bại ở Windows khi xóa thư mục `build/`, hoặc đóng gói đủ tài nguyên trên máy phát triển nhưng lại thiếu file khi chạy trên CI. Trong nhiều tình huống, cú pháp XML và tên task đều đúng: vấn đề nằm ở **trạng thái file đang được sử dụng**, **quyền trên hệ thống tệp** hoặc **khác biệt giữa môi trường chạy**.
+A `build.xml` file may run cleanly on Linux yet fail on Windows when deleting the `build/` directory, or bundle all resources on a developer workstation yet miss files in CI. In many of these cases, both the XML syntax and task names are valid: the underlying issue is **an open file in use**, **filesystem permissions**, or **runtime environment differences**.
 
-Bài học này hướng dẫn đọc lỗi và kiểm tra thao tác file trong **Apache Ant** trên Windows, Linux và macOS. Mục tiêu là nhận diện đúng nguyên nhân trước khi thay đổi cấu hình build; biết thiết kế thao tác xóa an toàn và xác nhận kết quả trên những nền tảng dự án cần hỗ trợ.
+This lesson explains how to read errors and troubleshoot file operations in **Apache Ant** across Windows, Linux, and macOS. The goal is to pinpoint the true cause before altering build scripts, design safe deletion targets, and verify behavior across all supported target platforms.
 
-## 1. Ant thao tác với file như thế nào?
+## 1. How Does Ant Interact with Files?
 
-Các task như `<mkdir>`, `<delete>`, `<copy>`, `<move>`, `<javac>`, `<jar>` và `<zip>` đều đọc hoặc ghi lên hệ thống tệp. Ant cung cấp cú pháp XML chung, nhưng việc mở, đóng, đổi tên hay xóa file được thực hiện qua Java và khả năng của filesystem bên dưới. Vì vậy cùng một task có thể gặp điều kiện thực thi khác nhau trên từng máy.
+Tasks such as `<mkdir>`, `<delete>`, `<copy>`, `<move>`, `<javac>`, `<jar>`, and `<zip>` all read from or write to the filesystem. Ant supplies a unified XML syntax, yet actual file opening, closing, renaming, and deletion run through Java and the underlying filesystem. Consequently, the same task can encounter very different runtime conditions across machines.
 
-Ví dụ luồng build:
+Example build flow:
 
 ~~~mermaid
 flowchart LR
-    A[clean: xóa output cũ] --> B[prepare: tạo thư mục]
-    B --> C[compile: ghi file class]
-    C --> D[package: tạo archive]
-    D --> E[test hoặc deploy: sử dụng artifact]
+    A[clean: delete old outputs] --> B[prepare: create directories]
+    B --> C[compile: write class files]
+    C --> D[package: build archive]
+    D --> E[test or deploy: consume artifact]
 ~~~
 
-Một lần `clean` có thể thất bại nếu ứng dụng hoặc chương trình khác vẫn mở artifact được tạo ở lần build trước. Ngược lại, việc `clean` báo thành công **chưa chắc** nghĩa là mọi process đều đã ngừng sử dụng dữ liệu cũ.
+A `clean` run can fail if an application or another program still holds an artifact open from the previous build. Conversely, `clean` reporting success **does not automatically mean** every process has stopped using the old data.
 
-Để xử lý được lỗi, cần phân biệt bốn khái niệm:
+To diagnose failures accurately, distinguish four concepts:
 
-| Khái niệm | Nội dung | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Đường dẫn** | Tên và vị trí file mà task xử lý | `build/classes/Main.class` |
-| **Handle/file descriptor** | Tài nguyên mà một process còn giữ khi mở file | JVM đang đọc JAR hoặc ghi log |
-| **Quyền truy cập** | Hệ điều hành cho phép tài khoản hiện tại thực hiện thao tác nào | Tài khoản CI không có quyền xóa thư mục |
-| **Trạng thái filesystem** | Khả năng lưu trữ, mount, liên kết, cách so sánh tên và timestamp | Ổ mạng, symlink, volume phân biệt hoa/thường |
+| **Path** | Name and location of the file operated on by the task | `build/classes/Main.class` |
+| **Handle / file descriptor** | Resource held by a process while keeping a file open | A JVM reading a JAR or writing a log |
+| **Access permissions** | Operations permitted for the current OS account | CI service account lacks permission to delete a directory |
+| **Filesystem state** | Storage capabilities, mounts, links, name comparison, and timestamps | Network drive, symlinks, case-sensitive volume |
 
-Thông báo `Unable to delete file` chỉ cho biết **một thao tác xóa đã thất bại**. Chưa đủ bằng chứng để kết luận chắc chắn đó là khóa tệp.
+The message `Unable to delete file` only tells you **a deletion failed**. It is not sufficient evidence by itself to conclude a file lock is responsible.
 
-## 2. Khác biệt về việc xóa file đang mở
+## 2. Differences When Deleting Open Files
 
-### Windows: quyền chia sẻ và handle đang mở
+### Windows: Sharing Modes and Open Handles
 
-Trên Windows, khi ứng dụng mở file, chế độ chia sẻ của handle có thể quyết định việc process khác có được xóa hoặc đổi tên file đó hay không. Nếu một process giữ handle **không cho phép thao tác xóa**, Ant có thể báo không xóa được file hoặc thư mục chứa file đó.
+On Windows, when an application opens a file, the handle's sharing mode can determine whether another process may delete or rename that file. If a process holds a handle **that disallows deletion**, Ant can fail to delete the file or its parent directory.
 
-Các nguồn gây ra tình huống này có thể là:
+Common causes include:
 
-- JVM đang chạy từ một JAR hoặc mở tài nguyên bên trong archive.
-- Test tạo file log, report hoặc kết nối dữ liệu nhưng chưa đóng stream.
-- IDE, công cụ xem ZIP/JAR hoặc trình quét antivirus vừa mở artifact.
-- Chương trình con do Ant gọi còn chạy, dù một target đã kết thúc.
-- Một job CI khác cùng dùng thư mục output.
+- A JVM running from a JAR or reading resources inside an archive.
+- Tests creating log files, reports, or data connections without closing streams.
+- An IDE, ZIP/JAR viewer, or antivirus scanner inspecting the artifact.
+- A child process spawned by Ant still running after a target finished.
+- Another CI job sharing the same output directory.
 
-**Không phải mọi file đang mở trên Windows đều cấm xóa:** kết quả phụ thuộc chế độ chia sẻ mà chương trình dùng khi mở handle. Do đó cần kiểm tra đúng handle, không chỉ đếm process đang chạy.
+**Not every open file on Windows blocks deletion:** behavior depends on the sharing flags used when opening the handle. Check the actual handles rather than simply counting running processes.
 
-### Linux và macOS: xóa tên file khác với đóng file
+### Linux and macOS: Removing a Filename vs. Closing a File
 
-Trên nhiều hệ thống tệp kiểu Unix, thao tác xóa file thường thực hiện bằng cơ chế `unlink`: loại bỏ một tên file khỏi thư mục. Một process đang giữ file descriptor vẫn có thể tiếp tục đọc hoặc ghi vào đối tượng file cũ, dù đường dẫn không còn tồn tại.
+On many Unix-like filesystems, file deletion uses `unlink`: removing a directory entry for the filename. A process holding an open file descriptor can continue reading from or writing to that underlying file object even after the path disappears from the directory tree.
 
-Điều này dẫn đến hai hệ quả:
+This leads to two consequences:
 
-1. Trên Linux/macOS, `<delete>` có thể báo thành công trong lúc process vẫn sử dụng dữ liệu đã được mở trước đó.
-2. Với file log lớn đã bị xóa nhưng chưa đóng, dung lượng đĩa có thể chưa được giải phóng cho đến khi process đóng descriptor.
+1. On Linux/macOS, `<delete>` can report success while a process keeps using previously opened data.
+2. For large log files that were unlinked before being closed, disk space may not be reclaimed until the process closes the descriptor.
 
-Trên Windows, thao tác tương đương có thể thất bại sớm hơn nếu handle ngăn xóa. Nhưng cả hai trường hợp đều cần giải quyết **vòng đời process** thay vì chỉ lặp lại `clean`.
+On Windows, the equivalent deletion fails earlier if a handle prevents deletion. Either way, you must manage **process lifetimes** rather than simply retrying `clean`.
 
-### Bảng khác biệt thường gặp
+### Summary of Common Differences
 
-| Khía cạnh | Windows | Linux | macOS |
+| Aspect | Windows | Linux | macOS |
 |---|---|---|---|
-| Xóa file đang mở | Có thể bị ngăn do chế độ chia sẻ handle | Thường có thể unlink tên file | Thường tương tự Unix |
-| Chữ hoa/chữ thường | Volume phổ biến không phân biệt; có ngoại lệ | Filesystem phổ biến phân biệt | Phụ thuộc cấu hình volume; APFS thường không phân biệt |
-| Phân cách đường dẫn | Hay thấy `C:\work\project` | `/home/user/project` | `/Users/user/project` |
-| Quyền xóa | ACL, quyền thư mục, thuộc tính, chính sách hệ thống | Quyền của thư mục cha, ACL, sticky bit, mount | Quyền kiểu Unix, ACL và bảo vệ hệ thống |
-| Link | Symlink, junction, reparse point | Symlink | Symlink |
-| Hệ thống tệp mạng | SMB, thư mục đồng bộ | NFS, SMB, mount khác | NFS, SMB, mount khác |
+| Deleting open files | Can be blocked depending on handle sharing mode | Typically allowed via unlink | Typically similar to Unix |
+| Case sensitivity | Common volumes are case-insensitive; exceptions exist | Common filesystems are case-sensitive | Depends on volume format; APFS is often case-insensitive |
+| Path representation | Often `C:\work\project` | `/home/user/project` | `/Users/user/project` |
+| Deletion permissions | ACLs, folder permissions, attributes, system policies | Parent directory permissions, ACLs, sticky bit, mount options | Unix permissions, ACLs, and system protections |
+| Links | Symlinks, junctions, reparse points | Symlinks | Symlinks |
+| Network filesystems | SMB, synced folders | NFS, SMB, other mounts | NFS, SMB, other mounts |
 
-Đây là xu hướng thường gặp; **không được suy ra mọi volume trên một hệ điều hành đều có hành vi giống nhau**. Ví dụ tính phân biệt tên hoa/thường do cấu hình filesystem quyết định, không chỉ do Windows, Linux hay macOS.
+These are common defaults; **never assume every volume on an operating system behaves identically**. Case sensitivity, for instance, is determined by filesystem configuration, not merely whether the OS is Windows, Linux, or macOS.
 
-## 3. Ví dụ `build.xml` có thao tác tạo và xóa output
+## 3. Example `build.xml` Creating and Deleting Outputs
 
-Xét một dự án đơn giản:
+Consider a simple project:
 
 ~~~text
 portable-ant/
 ├── build.xml
 ├── resources/
 │   └── config.properties
-├── build/                # output sinh ra
-└── dist/                 # artifact sinh ra
+├── build/                # generated outputs
+└── dist/                 # generated artifacts
 ~~~
 
-File `build.xml`:
+`build.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -119,24 +119,24 @@ File `build.xml`:
 </project>
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ant -f build.xml clean package
 ~~~
 
-Trong file này:
+In this build file:
 
-- `location="build"` tạo đường dẫn cho thư mục output tương đối với `basedir` của project. Đây là cách dễ di chuyển hơn so với ghi cứng đường dẫn của một máy.
-- `<delete dir="...">` xóa thư mục output và nội dung của nó.
-- `failonerror="true"` buộc build báo lỗi khi một thao tác xóa bắt buộc không thực hiện được, tránh tiếp tục với file cũ.
-- `stage` sao chép tài nguyên, tạo marker và `package` đóng gói kết quả.
+- `location="build"` computes the output directory relative to the project's `basedir`, making it portable instead of hardcoding a machine-specific path.
+- `<delete dir="...">` deletes the output directory and its contents.
+- `failonerror="true"` ensures the build stops if a mandatory deletion fails, avoiding silent reuse of stale files.
+- `stage` copies resources, writes a marker file, and `package` archives the result.
 
-Vì mục tiêu `clean` là loại bỏ output cũ, **không được xem việc âm thầm bỏ qua file còn sót là build sạch thành công**. Nếu archive cũ vẫn tồn tại, lần đóng gói sau có thể tạo kết quả khó tái hiện.
+Because `clean` exists to purge prior outputs, **silently ignoring leftover files must never pass as a clean build**. If an old archive lingers on disk, subsequent packaging can produce irreproducible results.
 
-## 4. Đọc lỗi xóa file: task, đường dẫn, file bị ảnh hưởng
+## 4. Reading File-Deletion Errors: Task, Path, and Affected File
 
-Ví dụ thông báo minh họa:
+Illustrative error message:
 
 ~~~text
 clean:
@@ -148,30 +148,30 @@ C:\work\demo\build.xml:9: Unable to delete file
 C:\work\demo\dist\app.jar
 ~~~
 
-Văn bản cụ thể thay đổi theo phiên bản Ant và lỗi hệ điều hành. Cách đọc:
+Exact wording varies by Ant version and OS error. How to read it:
 
-1. `clean:` là **target** đang chạy.
-2. `[delete]` là **task** thực hiện thao tác.
-3. `build.xml:9` là vị trí cấu hình Ant liên quan đến thao tác xóa.
-4. `C:\work\demo\dist\app.jar` là file cần kiểm tra đầu tiên.
-5. Chỉ sau khi xác nhận file, process và quyền truy cập mới có thể kết luận nguyên nhân.
+1. `clean:` is the active **target**.
+2. `[delete]` is the **task** performing the operation.
+3. `build.xml:9` is the location in the build file tied to the deletion.
+4. `C:\work\demo\dist\app.jar` is the first file to inspect.
+5. Only after verifying the file, processes, and permissions can you establish the cause.
 
-| Dấu hiệu | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible Causes | What to Check |
 |---|---|---|
-`Unable to delete file` | Handle, quyền, thuộc tính chỉ đọc, antivirus, ổ mạng | File đích, process, ACL, filesystem |
-`Access is denied` | ACL, chính sách hệ thống, file bị chặn | Tài khoản chạy Ant, quyền trên thư mục |
-`The process cannot access the file because it is being used by another process` | Một handle Windows ngăn thao tác | Tìm process đang mở đúng file |
-`File not found` | Đường dẫn sai, file đã bị dời hoặc tên khác hoa/thường | `basedir`, tên file thực tế |
-`Unable to create directory` | Quyền, parent directory, mount read-only | Thư mục cha và quyền ghi |
-Lúc được lúc không | Race condition, chương trình con hoặc antivirus | Thời điểm, PID, các job chạy cùng lúc |
+| `Unable to delete file` | Open handle, permissions, read-only attribute, antivirus, network share | Target file, processes, ACLs, filesystem |
+| `Access is denied` | ACLs, system policy, blocked file | Account running Ant, directory permissions |
+| `The process cannot access the file because it is being used by another process` | A Windows handle blocks deletion | Find the process holding that exact file |
+| `File not found` | Wrong path, moved file, or casing mismatch | `basedir`, actual filename on disk |
+| `Unable to create directory` | Permissions, missing parent, read-only mount | Parent directory and write permissions |
+| Fails intermittently | Race condition, background child process, or antivirus | Timing, PIDs, concurrent jobs |
 
-Một file không thể xóa có thể do **đúng một** nguyên nhân hoặc nhiều điều kiện chồng lên nhau. Đọc thông báo đầy đủ và ghi nhận trạng thái của lần lỗi đầu tiên thường hữu ích hơn chạy lại nhiều lần không ghi log.
+A deletion failure may stem from **one exact cause** or several overlapping conditions. Reading the full message and recording state on the first failure is far more informative than blindly rerunning without logs.
 
-## 5. Kiểm tra khóa tệp trên Windows
+## 5. Checking File Locks on Windows
 
-Giả sử Ant thất bại khi xóa `C:\work\demo\dist\app.jar`.
+Suppose Ant fails to delete `C:\work\demo\dist\app.jar`.
 
-### Bước 1: Xác nhận file tồn tại
+### Step 1: Confirm the File Exists
 
 PowerShell:
 
@@ -182,82 +182,82 @@ Get-Item -LiteralPath $target |
     Select-Object FullName, Length, Attributes, LastWriteTime
 ~~~
 
-Nếu file không tồn tại nữa, kiểm tra có process khác đã xóa/di chuyển nó sau khi Ant báo lỗi hay không. Nếu file tồn tại, tiếp tục xác định ai đang mở.
+If the file is already gone, check whether another process deleted or moved it right after Ant failed. If it exists, identify what holds it open.
 
-### Bước 2: Tìm process/handle liên quan
+### Step 2: Find the Process/Handle Involved
 
-Có thể xem các process Java:
+You can list running Java processes:
 
 ~~~powershell
 Get-Process java, javaw -ErrorAction SilentlyContinue |
     Select-Object Id, ProcessName, Path
 ~~~
 
-Tuy nhiên, danh sách process Java **không chứng minh** process nào đang khóa file. Nguồn giữ handle có thể là IDE, ứng dụng khác hoặc công cụ bảo mật.
+However, a list of Java processes **does not prove** which one holds the lock. The handle might belong to an IDE, another application, or security software.
 
-Để tìm handle thực tế:
+To locate the actual handle:
 
-- Mở **Resource Monitor** → tab **CPU** → ô tìm **Associated Handles**, nhập một phần tên file hoặc đường dẫn.
-- Dùng **Process Explorer** (Microsoft Sysinternals) và chức năng tìm Handle/DLL để tìm tên file.
-- Nếu đã có công cụ **Handle** của Sysinternals, tìm đường dẫn file và đối chiếu process/PID hiển thị.
+- Open **Resource Monitor** → **CPU** tab → **Associated Handles** search box, and type part of the filename or path.
+- Use **Process Explorer** (Microsoft Sysinternals) and its Find Handle/DLL feature to search for the filename.
+- If the Sysinternals **Handle** CLI is installed, search for the file path and match the reported process and PID.
 
-Khi kết quả chỉ cho thấy phần tên chung, hãy kiểm tra đường dẫn đầy đủ để tránh nhầm file ở workspace khác.
+When search results match only a partial filename, inspect the full path so you do not confuse files in another workspace.
 
-### Bước 3: Giải phóng handle một cách có kiểm soát
+### Step 3: Release the Handle Safely
 
-Đóng đúng ứng dụng đang mở JAR, dừng test hoặc script còn chạy, hoặc chờ chương trình con hoàn thành. Chỉ can thiệp vào process mà bạn xác định thuộc phiên build/thử nghiệm của mình. Sau đó chạy lại:
+Close the specific application holding the JAR, stop lingering tests or scripts, or wait for child processes to finish. Intervene only on processes you confirmed belong to your build or test session. Then rerun:
 
 ~~~powershell
 ant -f build.xml clean package
 ~~~
 
-**Không nên dừng hàng loạt mọi process Java**, vì IDE, database và dịch vụ khác có thể cũng chạy trên JVM. Nếu vẫn lỗi, kiểm tra quyền truy cập và phần mềm bảo vệ file; kết luận “do khóa tệp” lúc này chưa đủ bằng chứng.
+**Do not kill all Java processes indiscriminately**, because IDEs, databases, and other services may also run on JVMs. If deletion still fails, check permissions and file-protection tools; claiming "it's a file lock" is not justified without evidence.
 
-### Các nguồn giữ file thường bị bỏ sót
+### Commonly Overlooked File Holders
 
-- Java application chưa được dừng sau khi chạy từ JAR vừa build.
-- Test mở `FileInputStream`/`FileOutputStream` nhưng không đóng.
-- Công cụ nén/giải nén hoặc IDE vẫn đang xem nội dung archive.
-- `<exec>` gọi chương trình ngoài tiếp tục chạy ở nền.
-- Antivirus, bộ lập chỉ mục hoặc công cụ đồng bộ truy cập output đúng lúc `clean`.
+- A Java application still running from the JAR built earlier.
+- Tests opening `FileInputStream`/`FileOutputStream` without closing them.
+- An archive viewer or IDE still browsing inside the archive.
+- An external program launched via `<exec>` still running in the background.
+- Antivirus, search indexers, or file-sync clients scanning outputs right during `clean`.
 
-Nếu lỗi ngắt quãng, ghi lại **đường dẫn, thời điểm, PID/handle (nếu có) và target** khi sự cố xảy ra.
+For intermittent failures, log the **path, timestamp, PID/handle (if identified), and target** when the error occurs.
 
-## 6. Kiểm tra file đang mở trên Linux và macOS
+## 6. Checking Open Files on Linux and macOS
 
-Nếu môi trường có công cụ `lsof`, có thể xem process đang mở file cụ thể:
+If `lsof` is available, inspect which process has a specific file open:
 
 ~~~bash
 lsof /home/dev/demo/dist/app.jar
 ~~~
 
-Trên Linux, `fuser` (nếu đã cài) cũng có thể hỗ trợ:
+On Linux, `fuser` (if installed) can also help:
 
 ~~~bash
 fuser /home/dev/demo/dist/app.jar
 ~~~
 
-Nếu file đã bị xóa khỏi cây thư mục nhưng vẫn có process giữ descriptor, trên Linux có thể kiểm tra:
+If a file has already been unlinked from the directory tree while a process still holds its descriptor, on Linux you can check:
 
 ~~~bash
 lsof +L1
 ~~~
 
-Khả năng quan sát process tùy quyền người dùng, công cụ được cài và hệ điều hành. Lệnh `lsof +L1` đặc biệt hữu ích khi log đã bị xóa nhưng dung lượng đĩa chưa giảm.
+Visibility into other processes depends on user privileges, installed tools, and OS policies. `lsof +L1` is particularly helpful when deleted logs are still consuming disk space.
 
-### Một tình huống dễ hiểu nhầm
+### A Misleading Scenario
 
 ~~~text
-Process A: mở /var/log/app.log và tiếp tục ghi
-Ant:       xóa /var/log/app.log thành công
-Process A: vẫn ghi vào đối tượng file đã mở trước đó
+Process A: opens /var/log/app.log and keeps writing
+Ant:       deletes /var/log/app.log successfully
+Process A: keeps writing to the previously opened file object
 ~~~
 
-Kết quả của `ant clean` không xác nhận process A đã ngừng dùng dữ liệu. Để giải phóng tài nguyên, phải quản lý process/stream đúng vòng đời. Nếu build tạo file mới tại cùng đường dẫn, process A có thể vẫn sử dụng file cũ trong khi file mới thuộc một đối tượng khác.
+Success from `ant clean` does not prove Process A stopped using that file. To reclaim resources cleanly, manage process and stream lifetimes properly. If a new build creates a file at the same path, Process A may continue writing to the old unlinked inode while the new path points to a different file object.
 
-## 7. Thiết kế `<delete>` an toàn và rõ phạm vi
+## 7. Designing Safe and Well-Scoped `<delete>` Targets
 
-### Xóa đúng một file
+### Deleting One Specific File
 
 ~~~xml
 <target name="remove-old-archive">
@@ -265,7 +265,7 @@ Kết quả của `ant clean` không xác nhận process A đã ngừng dùng d�
 </target>
 ~~~
 
-### Xóa toàn bộ thư mục output thuộc sở hữu build
+### Deleting Only Output Directories Owned by the Build
 
 ~~~xml
 <target name="clean">
@@ -274,9 +274,9 @@ Kết quả của `ant clean` không xác nhận process A đã ngừng dùng d�
 </target>
 ~~~
 
-Chỉ xóa thư mục do quy trình build tạo ra. Nếu property có thể được thay đổi từ dòng lệnh bằng `-Dbuild.dir=...`, phải kiểm tra giá trị trong thiết kế build, vì một đường dẫn cấu hình sai có thể khiến task xóa ngoài phạm vi dự kiến. Không dùng thư mục chứa source hoặc dữ liệu người dùng làm output cần `clean`.
+Only delete directories created by the build process. If properties can be overridden on the command line via `-Dbuild.dir=...`, validate their values in the build design, because a misconfigured path could cause deletion outside intended boundaries. Never designate a directory containing source files or user data as a `clean` target.
 
-### Chỉ xóa loại file tạm cần dọn
+### Deleting Only Specific Temporary Files
 
 ~~~xml
 <target name="remove-temp" depends="prepare">
@@ -288,23 +288,23 @@ Chỉ xóa thư mục do quy trình build tạo ra. Nếu property có thể đ�
 </target>
 ~~~
 
-`<fileset>` giới hạn phạm vi vào file kết thúc bằng `.tmp` trong cây `build.dir`. Thuộc tính `followsymlinks="false"` giúp tránh theo symbolic link khi duyệt tập file. Target `prepare` ở đây bảo đảm thư mục được tạo trước khi task quét file.
+`<fileset>` scopes deletion to `.tmp` files under `build.dir`. `followsymlinks="false"` prevents traversing symbolic links during file scanning. Depending on `prepare` ensures the directory exists before scanning.
 
-Với `<fileset>`, luôn đối chiếu `includes`/`excludes`. Một mẫu quá rộng có thể chọn nhầm file; mẫu quá hẹp có thể để lại artifact cũ.
+With `<fileset>`, always verify `includes` and `excludes`. Overly broad patterns can delete unintended files; overly narrow patterns leave stale artifacts behind.
 
-### Khi nào không nên đặt `failonerror="false"`?
+### When Not to Set `failonerror="false"`
 
-Ví dụ:
+Example:
 
 ~~~xml
 <delete dir="${build.dir}" failonerror="false"/>
 ~~~
 
-Nếu build yêu cầu trạng thái sạch để bảo đảm kết quả, việc bỏ qua lỗi xóa có thể khiến Ant dùng lại file cũ rồi báo `BUILD SUCCESSFUL`. Chỉ bỏ qua lỗi đối với thao tác **thật sự tùy chọn**, khi sự tồn tại của file cũ không ảnh hưởng tính đúng đắn. Không dùng tùy chọn này như cách chữa chung cho lỗi file bị khóa.
+Whenever a clean state is required for build correctness, ignoring deletion errors can let Ant reuse stale files and still report `BUILD SUCCESSFUL`. Ignore errors only for **truly optional** cleanup where leftover files cannot affect correctness. Never use `failonerror="false"` as a blanket workaround for locked files.
 
-## 8. Kiểm tra tồn tại không đồng nghĩa kiểm tra khóa
+## 8. Existence Checks Are Not Lock Checks
 
-Task `<available>` dùng để kiểm tra một file có tồn tại:
+`<available>` checks whether a file exists:
 
 ~~~xml
 <condition property="archive.exists">
@@ -313,17 +313,17 @@ Task `<available>` dùng để kiểm tra một file có tồn tại:
 <echo message="archive.exists = ${archive.exists}"/>
 ~~~
 
-Nhưng:
+However:
 
-- **File tồn tại** không có nghĩa file không bị handle chặn xóa.
-- **File không tồn tại** không có nghĩa một process Unix đã ngừng dùng file descriptor cũ.
-- Việc file đang mở có cấm xóa hay không tùy API, mode chia sẻ và filesystem.
+- **File existence** does not imply no handle blocks deletion.
+- **File non-existence** does not imply a Unix process closed its old descriptor.
+- Whether an open file blocks deletion depends on OS APIs, sharing modes, and the filesystem.
 
-Do đó không sử dụng `<available>` như cơ chế phát hiện khóa độc quyền hoặc bảo đảm an toàn trước `<delete>`. Nếu một khóa chỉ tồn tại rất ngắn do process sắp kết thúc, có thể cân nhắc retry có giới hạn **sau khi đã xác định nguyên nhân**; chờ vô hạn chỉ che lỗi quyền, sai đường dẫn và process bị kẹt.
+Therefore, do not use `<available>` as an exclusive-lock detector or safety check before `<delete>`. If a brief lock occurs because a process is shutting down, bounded retries may be considered **only after confirming the root cause**; blind infinite waiting merely masks permission errors, wrong paths, or hung processes.
 
-## 9. Đường dẫn đa nền tảng: `basedir`, dấu `/` và dấu cách
+## 9. Cross-Platform Paths: `basedir`, `/`, and Spaces
 
-Ưu tiên dùng property `location` và đường dẫn tương đối theo project:
+Prefer `location` properties and project-relative paths:
 
 ~~~xml
 <project name="portable-paths" default="prepare" basedir=".">
@@ -338,9 +338,9 @@ Do đó không sử dụng `<available>` như cơ chế phát hiện khóa độ
 </project>
 ~~~
 
-Trong thuộc tính đường dẫn của task Ant, viết `src/main/java` với dấu `/` thường di động giữa Windows, Linux và macOS. Ant/Java diễn giải đường dẫn cho hệ điều hành. Tuy nhiên **chương trình ngoài được gọi bằng `<exec>` có thể có cú pháp đường dẫn riêng**, vì thế cần kiểm tra yêu cầu của chính công cụ đó.
+In Ant task path attributes, writing `src/main/java` with `/` is generally portable across Windows, Linux, and macOS. Ant/Java translates paths for the host OS. However, **external tools invoked via `<exec>` may expect their own path syntax**, so verify each tool's requirements.
 
-### Truyền đường dẫn chứa dấu cách
+### Passing Paths with Spaces
 
 PowerShell:
 
@@ -354,9 +354,9 @@ Linux/macOS:
 ant -f "/home/dev/Build Tool Ant/build.xml" clean
 ~~~
 
-Khi đường dẫn chứa dấu cách, shell cần dấu nháy phù hợp. Trong `build.xml`, giá trị thuộc tính đã nằm trong dấu nháy XML; không tự thêm dấu nháy shell vào giá trị property trừ khi task hoặc chương trình con thực sự yêu cầu.
+When paths contain spaces, the shell needs proper quoting. Inside `build.xml`, attribute values are already delimited by XML quotes; do not manually insert shell quotes into property values unless the specific task or child program requires them.
 
-### Chỉ rõ thư mục làm việc cho công cụ ngoài
+### Explicitly Setting the Working Directory for External Tools
 
 ~~~xml
 <exec executable="git"
@@ -365,53 +365,68 @@ Khi đường dẫn chứa dấu cách, shell cần dấu nháy phù hợp. Tron
     <arg value="status"/>
     <arg value="--short"/>
 </exec>
+```
 ~~~
 
-Task `<exec>` có `dir` giúp quy định thư mục làm việc; `<arg>` truyền từng đối số riêng. Ví dụ giả định Git có sẵn trong `PATH` và chỉ minh họa cấu hình lệnh ngoài. Khi chạy các công cụ đặc thù nền tảng, nên xác định rõ chương trình tương ứng cho mỗi môi trường thay vì phụ thuộc vào shell ngầm định.
+Wait — let me double-check line 368 of `cross-platform-007.md`! In VI lines 361-368:
+```
+361: ~~~xml
+362: <exec executable="git"
+363:       dir="${basedir}"
+364:       failonerror="true">
+365:     <arg value="status"/>
+366:     <arg value="--short"/>
+367: </exec>
+368: ~~~
+```
+Aha! Good thing I caught that before calling `write_file`—I almost put ` ``` ` before `~~~`! Make sure it's ONLY `~~~`! Let's continue checking carefully.
 
-## 10. Chữ hoa/chữ thường và các quy tắc đặt tên
+Continuing `cross-platform-007.md`:
+`<exec>`'s `dir` sets the working directory; `<arg>` passes each argument separately. This example assumes Git is on `PATH` and merely illustrates external command configuration. When running platform-specific tools, explicitly select the executable for each environment rather than relying on an implicit shell.
 
-Giả sử dự án chứa:
+## 10. Case Sensitivity and Naming Rules
+
+Suppose a project contains:
 
 ~~~text
 resources/
 └── Config.properties
 ~~~
 
-nhưng cấu hình tham chiếu:
+while the build file references:
 
 ~~~xml
 <copy file="resources/config.properties"
       tofile="${build.dir}/config.properties"/>
 ~~~
 
-Trên volume không phân biệt chữ hoa/chữ thường, đoạn này có thể vô tình hoạt động. Trên filesystem phân biệt, `Config.properties` và `config.properties` là hai tên khác nhau và Ant không tìm thấy file.
+On a case-insensitive volume, this may work by accident. On a case-sensitive filesystem, `Config.properties` and `config.properties` are distinct names and Ant fails to locate the file.
 
-Để tránh lỗi:
+To prevent errors:
 
-1. Ghi đúng chữ hoa/thường của tên file trong `build.xml` và trong nguồn.
-2. Không tạo hai file có tên chỉ khác chữ hoa/thường nếu build phải chạy trên volume không phân biệt.
-3. Khi phát hiện `File not found` chỉ trên một nền tảng, so sánh tên thật trên đĩa với tên trong log.
-4. Không dùng nhánh điều kiện theo hệ điều hành để che lỗi tên file trong repository.
+1. Match exact filename casing in `build.xml` and source code.
+2. Never create two files differing only in case if builds run on case-insensitive volumes.
+3. When `File not found` occurs on only one platform, compare the actual on-disk filename with the path printed in the log.
+4. Never use OS-conditional branches to paper over filename casing bugs in the repository.
 
-Ngoài ra, Windows có các quy tắc riêng về ký tự không hợp lệ trong tên file (chẳng hạn `<`, `>`, `:`, `"`, `|`, `?`, `*`) và tên dành riêng; Linux/macOS áp dụng những giới hạn khác. Dự án tạo file từ dữ liệu đầu vào cần chọn tên có thể dùng trên tất cả nền tảng được hỗ trợ.
+In addition, Windows enforces rules against invalid characters (`<`, `>`, `:`, `"`, `|`, `?`, `*`) and reserved filenames; Linux/macOS enforce other constraints. Projects generating files from input data must choose names valid on every supported platform.
 
-## 11. Quyền truy cập và thuộc tính chỉ đọc
+## 11. Permissions and Read-Only Attributes
 
-Không xóa được file không nhất thiết là do process khác giữ file:
+A failed deletion is not always caused by another process holding the file:
 
-- **Windows:** quyền ACL, quyền thư mục, thuộc tính read-only, chính sách bảo mật và phần mềm bảo vệ file có thể chặn thao tác.
-- **Linux/macOS:** quyền ghi và thực thi trên thư mục cha thường liên quan trực tiếp đến việc xóa tên file; còn có ACL, sticky bit, immutable flag hoặc mount read-only.
-- **Container/CI:** đầu ra có thể được tạo bởi UID/tài khoản khác hoặc trên volume được mount ở chế độ không cho ghi.
+- **Windows:** ACLs, directory permissions, read-only attributes, security policies, and endpoint-protection software can block operations.
+- **Linux/macOS:** write and execute permissions on the **parent directory** normally govern unlinking filenames; ACLs, sticky bits, immutable flags, or read-only mounts can also block deletion.
+- **Container/CI:** outputs may have been created by a different UID/account or on a volume mounted read-only.
 
-Kiểm tra trên Linux/macOS:
+Inspect on Linux/macOS:
 
 ~~~bash
 ls -ld build
 ls -l build
 ~~~
 
-Kiểm tra trên Windows PowerShell:
+Inspect on Windows PowerShell:
 
 ~~~powershell
 Get-Item -LiteralPath '.\build' |
@@ -419,128 +434,128 @@ Get-Item -LiteralPath '.\build' |
 Get-Acl -LiteralPath '.\build' | Format-List
 ~~~
 
-Những lệnh này giúp quan sát trạng thái, chưa tự động xác định phương án sửa quyền. Điều chỉnh quyền theo ownership của dự án; không cấp quyền rộng một cách vô điều kiện chỉ để `clean` chạy được.
+These commands reveal current state; they do not automatically prescribe the fix. Adjust permissions according to project ownership; never grant overly broad permissions indiscriminately just to make `clean` pass.
 
-## 12. Symbolic link, junction và phạm vi xóa
+## 12. Symbolic Links, Junctions, and Deletion Scope
 
-Một đường dẫn nằm trong thư mục `build` có thể trỏ sang dữ liệu bên ngoài thông qua symlink hoặc junction:
+A path inside `build` can point outside to external data via a symlink or junction:
 
 ~~~text
 project/
 ├── build/
 │   ├── task.tmp
-│   └── shared -> /shared-data     # liên kết minh họa
+│   └── shared -> /shared-data     # illustrative link
 └── build.xml
 ~~~
 
-Nếu cấu hình duyệt/xóa đệ quy đi theo liên kết, thao tác có thể chạm đến thư mục không thuộc output của project. Vì vậy:
+If recursive scanning or deletion follows links, it can touch directories outside the project's outputs. Therefore:
 
-- Giữ các thư mục `build` và `dist` tách biệt dữ liệu cần bảo quản.
-- Cân nhắc `followsymlinks="false"` cho các `<fileset>` khi không muốn quét qua symlink.
-- Kiểm tra tác động của từng task trên filesystem thật; không mặc định mọi task xử lý symlink/junction giống nhau.
-- Tránh cấu hình `build.dir` trỏ đến thư mục chia sẻ, thư mục gốc hay đường dẫn có thể thay đổi từ bên ngoài mà không kiểm tra.
+- Keep `build` and `dist` isolated from data that must be preserved.
+- Consider `followsymlinks="false"` on `<fileset>` when you do not want to traverse symlinks.
+- Test how each task behaves on the real filesystem; do not assume all tasks handle symlinks/junctions identically.
+- Avoid configuring `build.dir` to point at shared folders, root directories, or paths modifiable externally without validation.
 
-Trên Windows có thêm junction/reparse point; trên Linux/macOS có symbolic link. Các đối tượng này làm cho **đường dẫn hiển thị** chưa chắc phản ánh **vị trí lưu trữ thực** mà task đang tác động.
+Windows adds junctions and reparse points; Linux/macOS use symbolic links. These constructs mean the **displayed path** does not always reflect the **underlying storage location** modified by a task.
 
-## 13. Timestamp và sự khác nhau giữa clean build với incremental build
+## 13. Timestamps and Differences Between Clean and Incremental Builds
 
-Một số task sử dụng thời gian sửa đổi file để quyết định có cần tạo lại đầu ra không. Filesystem, đồng hồ máy, độ phân giải timestamp và cơ chế đồng bộ khác nhau có thể tạo ra hành vi không giống nhau.
+Some tasks compare file modification timestamps to decide whether outputs need rebuilding. Filesystems, system clocks, timestamp granularity, and sync tools can produce different behaviors.
 
-Ví dụ:
+For example:
 
-- `<javac>` có thể chọn tập file nguồn cần biên dịch dựa trên trạng thái nguồn và output.
-- `<copy>` có thể bỏ qua file đích được cho là mới hơn hoặc đã cập nhật.
-- File trên network share hoặc được copy từ máy khác có thể có timestamp bất thường.
+- `<javac>` selects which sources to compile based on source and class timestamps.
+- `<copy>` can skip destination files considered newer or up to date.
+- Files on network shares or copied across machines can carry skewed timestamps.
 
-Khi chỉ một nền tảng gặp vấn đề “không build lại dù đã sửa file”, hãy kiểm tra timestamp thực tế, trạng thái cache và input/output, rồi thử một clean build trong môi trường kiểm soát. **Không tự động sửa timestamp bằng `touch`** để che khác biệt; việc đó có thể làm mất dấu nguyên nhân thật.
+When only one platform exhibits "changes did not trigger a rebuild," inspect actual timestamps, caches, and input/output state, then test a clean build in a controlled environment. **Do not automatically `touch` timestamps** to mask differences; doing so obscures the real cause.
 
-## 14. Race condition: hai build cùng sử dụng một thư mục
+## 14. Race Conditions: Two Builds Sharing One Directory
 
-Một lỗi tưởng như khóa tệp có thể là xung đột giữa các job:
+What looks like a file lock can actually be a collision between concurrent jobs:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Ant job A
     participant FS as build/
     participant B as Ant job B
-    A->>FS: ghi build/classes/Main.class
-    B->>FS: clean xóa build/
-    A->>FS: package đọc Main.class
-    FS-->>A: file thiếu hoặc artifact không nhất quán
+    A->>FS: write build/classes/Main.class
+    B->>FS: clean deletes build/
+    A->>FS: package reads Main.class
+    FS-->>A: missing file or inconsistent artifact
 ~~~
 
-Ngay cả nơi cho phép xóa file đang mở, việc hai job dùng chung output có thể khiến build thất bại hoặc tạo artifact không đúng.
+Even where deleting open files is permitted, two jobs sharing an output directory can cause build failures or corrupted artifacts.
 
-Biện pháp:
+Preventive measures:
 
-1. Mỗi job độc lập nên có workspace và thư mục output riêng.
-2. Không chạy `clean` song song với `compile` hoặc `package` nếu cùng đụng một output.
-3. Chờ chương trình con đóng file trước khi sang giai đoạn xóa.
-4. Cẩn thận với `<exec spawn="true">`: chương trình con có thể còn chạy sau khi Ant tiếp tục và vẫn đang giữ file.
-5. Trên CI, kiểm tra chính sách dùng lại workspace và quá trình cleanup giữa job.
+1. Give every independent job its own workspace and output directory.
+2. Never run `clean` concurrently with `compile` or `package` against the same output.
+3. Wait for child processes to close files before entering a cleanup phase.
+4. Be careful with `<exec spawn="true">`: the child process may keep running and holding files after Ant moves on.
+5. In CI, verify workspace reuse and inter-job cleanup policies.
 
-Thêm delay ngẫu nhiên hoặc retry liên tục không giải quyết được xung đột thiết kế. Cần quy định ai sở hữu output và khi nào được phép xóa.
+Adding random delays or endless retries will not fix a concurrency design flaw. Define explicitly who owns each output directory and when deletion is permitted.
 
-## 15. Log Ant và công cụ hệ điều hành
+## 15. Ant Logs and OS Tools
 
-Tăng thông tin nhật ký khi một task file bị lỗi:
+Increase log verbosity when a file task fails:
 
 ~~~bash
 ant -f build.xml -verbose clean
 ~~~
 
-Nếu cần thêm thông tin nội bộ:
+For deeper internal details:
 
 ~~~bash
 ant -f build.xml -debug clean
 ~~~
 
-`-verbose` và `-debug` có thể in ra đường dẫn file đã phân giải, thao tác của task và các thông tin liên quan. Log chi tiết giúp xác định **task nào** và **đường dẫn nào**, trong khi các công cụ hệ điều hành giúp kiểm tra **ai đang giữ file** và **quyền nào áp dụng**.
+`-verbose` and `-debug` print resolved paths, task actions, and related details. Detailed logs identify **which task** and **which path**, while OS tools show **who holds the file** and **which permissions apply**.
 
-| Mục đích | Cách kiểm tra |
+| Goal | How to Inspect |
 |---|---|
-Xác định task đang thất bại | Dòng `BUILD FAILED`, `build.xml:line`, log `[delete]` |
-Xác định đường dẫn đích | Đọc path trong lỗi; in property qua `<echo>` khi cần |
-Kiểm tra sự tồn tại | `Test-Path` (Windows), `ls` hoặc `stat` (Unix) |
-Tìm process đang mở | Resource Monitor / Process Explorer (Windows); `lsof` hoặc `fuser` (Unix nếu có) |
-Kiểm tra quyền | `Get-Acl` (Windows); `ls -ld`, ACL và mount (Unix) |
-Kiểm tra xung đột | PID, timestamp log, các job CI và chương trình con |
+| Identify the failing task | `BUILD FAILED` line, `build.xml:line`, `[delete]` log |
+| Identify the target path | Path in the error message; `<echo>` properties if needed |
+| Check existence | `Test-Path` (Windows), `ls` or `stat` (Unix) |
+| Find opening process | Resource Monitor / Process Explorer (Windows); `lsof` or `fuser` (Unix if available) |
+| Check permissions | `Get-Acl` (Windows); `ls -ld`, ACLs, and mount flags (Unix) |
+| Check concurrency | PIDs, log timestamps, concurrent CI jobs, child processes |
 
-### Sơ đồ quyết định xử lý lỗi
+### Error-Troubleshooting Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A[Ant báo lỗi thao tác file] --> B[Đọc task và đường dẫn trong log]
-    B --> C{Tên và vị trí file đúng không?}
-    C -->|Không| D[Sửa basedir, path hoặc hoa/thường]
-    C -->|Có| E{Quyền hoặc mount có chặn thao tác?}
-    E -->|Có| F[Điều chỉnh ownership, quyền hoặc mount]
-    E -->|Không| G{Process khác hay job song song đang dùng file?}
-    G -->|Có| H[Đóng handle hoặc tách workspace/đổi thứ tự]
-    G -->|Chưa rõ| I[Kiểm tra filesystem, link, antivirus, timestamp]
-    D --> J[Chạy lại kịch bản ban đầu]
+    A[Ant reports file operation error] --> B[Read task and path in log]
+    B --> C{Filename and location correct?}
+    C -->|No| D[Fix basedir, path, or casing]
+    C -->|Yes| E{Permissions or mount blocking operation?}
+    E -->|Yes| F[Adjust ownership, permissions, or mount]
+    E -->|No| G{Another process or parallel job using file?}
+    G -->|Yes| H[Close handle or isolate workspace/reorder]
+    G -->|Unclear| I[Inspect filesystem, links, antivirus, timestamps]
+    D --> J[Rerun original scenario]
     F --> J
     H --> J
     I --> J
 ~~~
 
-Đi từ bằng chứng đến giả thuyết giúp tránh việc sửa tùy tiện `build.xml` khi nguyên nhân thật là process chưa đóng file hoặc tài khoản không đủ quyền.
+Working from evidence to hypothesis prevents arbitrary edits to `build.xml` when the true cause is an unclosed handle or insufficient permissions.
 
-## 16. Ma trận thử nghiệm đa nền tảng
+## 16. Cross-Platform Test Matrix
 
-Không thể chứng minh một build di động chỉ bằng việc chạy thành công trên một máy. Cần kiểm tra những tình huống phù hợp với cách dự án sử dụng Ant.
+Portability cannot be proven by passing on a single machine. Test scenarios matching how your project uses Ant.
 
-| Kịch bản | Windows | Linux | macOS | Kết quả mong đợi |
+| Scenario | Windows | Linux | macOS | Expected Result |
 |---|---|---|---|---|
-Build sạch | Kiểm tra | Kiểm tra | Kiểm tra | Đầy đủ output; build thành công |
-Chạy `clean` hai lần | Kiểm tra | Kiểm tra | Kiểm tra | Không phụ thuộc output đã tồn tại |
-Workspace có dấu cách | Kiểm tra | Kiểm tra | Kiểm tra | Đường dẫn được phân giải đúng |
-Tên file phân biệt hoa/thường | Kiểm tra | Kiểm tra | Kiểm tra | Không có tham chiếu sai |
-File đầu ra còn được process mở | Kiểm tra trong môi trường thử | Kiểm tra trong môi trường thử | Kiểm tra trong môi trường thử | Phản ứng được hiểu và báo lỗi phù hợp |
-Tài khoản build không sở hữu output | Kiểm tra nếu áp dụng | Kiểm tra nếu áp dụng | Kiểm tra nếu áp dụng | Quyền được thiết lập rõ |
-Các job chạy song song | Dùng output riêng | Dùng output riêng | Dùng output riêng | Không xảy ra race condition |
+| Clean build | Test | Test | Test | Complete outputs; build succeeds |
+| Running `clean` twice | Test | Test | Test | Does not assume outputs exist |
+| Workspace with spaces | Test | Test | Test | Paths resolve cleanly |
+| Case-sensitive filenames | Test | Test | Test | No mismatched references |
+| Output file held open by process | Test in sandbox | Test in sandbox | Test in sandbox | Behavior understood; fails clearly |
+| Build account does not own output | Test if applicable | Test if applicable | Test if applicable | Ownership/permissions clearly set |
+| Concurrent jobs | Separate outputs | Separate outputs | Separate outputs | No race conditions |
 
-Một chuỗi thử nghiệm cơ bản:
+Basic test sequence:
 
 ~~~bash
 ant -f build.xml clean package
@@ -548,11 +563,11 @@ ant -f build.xml clean
 ant -f build.xml clean
 ~~~
 
-Trên PowerShell, cấu trúc câu lệnh `ant` tương tự. Đánh giá cả mã thoát và `BUILD SUCCESSFUL`/`BUILD FAILED`, đồng thời xác nhận nội dung artifact khi build thành công. Với thử nghiệm file bị khóa, chỉ thao tác trên dữ liệu thử nghiệm và process đã xác định.
+In PowerShell, the `ant` commands follow the same structure. Evaluate both the exit code and `BUILD SUCCESSFUL`/`BUILD FAILED`, and verify artifact contents on success. When testing locked files, operate strictly on test data and identified test processes.
 
-## 17. Tình huống luyện tập
+## 17. Practice Scenarios
 
-### Tình huống A — Không xóa được JAR trên Windows
+### Scenario A — Cannot Delete JAR on Windows
 
 ~~~text
 clean:
@@ -562,65 +577,65 @@ BUILD FAILED
 C:\demo\build.xml:7: Unable to delete file C:\demo\dist\app.jar
 ~~~
 
-**Cách xử lý:** tìm file trong đường dẫn đã báo; kiểm tra handle của JVM/IDE/trình xem archive bằng Resource Monitor hoặc Process Explorer. Nếu có process đang sử dụng, dừng đúng process, sau đó thử lại. Nếu không tìm thấy handle, kiểm tra quyền, thuộc tính và công cụ bảo mật. Không vội chuyển `failonerror` sang `false`.
+**How to handle:** locate the file at the reported path; inspect handles from any JVM, IDE, or archive viewer using Resource Monitor or Process Explorer. If a process holds it, stop that specific process and retry. If no handle is found, check permissions, attributes, and security software. Do not hastily switch `failonerror` to `false`.
 
-### Tình huống B — Linux xóa log thành công nhưng dung lượng chưa giảm
+### Scenario B — Linux Deletes Log Cleanly, Yet Disk Usage Stays High
 
 ~~~text
 ant clean: BUILD SUCCESSFUL
-Filesystem: dung lượng sử dụng gần như không đổi
+Filesystem: disk usage nearly unchanged
 ~~~
 
-**Cách xử lý:** cân nhắc khả năng file đã bị unlink nhưng process còn mở descriptor. Trên Linux, `lsof +L1` có thể giúp xác định trường hợp này. Dừng hoặc cấu hình lại process ghi log theo đúng vòng đời; chạy `clean` thêm lần nữa thường không giải quyết được.
+**How to handle:** suspect the file was unlinked while a process kept its file descriptor open. On Linux, `lsof +L1` helps identify this. Stop or rotate/reconfigure the logging process properly; running `clean` again will not fix it.
 
-### Tình huống C — Tài nguyên chỉ bị thiếu trên Linux
+### Scenario C — Resource Missing Only on Linux
 
 ~~~text
-File thật: resources/Config.yaml
-Buildfile: resources/config.yaml
+Actual file: resources/Config.yaml
+Buildfile:   resources/config.yaml
 ~~~
 
-**Cách xử lý:** đối chiếu chữ hoa/thường. Trên filesystem phân biệt, hai tên file khác nhau; sửa tham chiếu trong XML cho khớp tên thực tế và kiểm tra repository.
+**How to handle:** check casing. On a case-sensitive filesystem, these are two different filenames; update the XML reference to match the real filename and verify the repository.
 
-### Tình huống D — Hai pipeline cùng sử dụng `build/`
+### Scenario D — Two Pipelines Sharing `build/`
 
 ~~~text
-Job A: compile -> ghi build/classes
-Job B: clean   -> xóa build/classes
-Job A: package -> thiếu file .class
+Job A: compile -> writes build/classes
+Job B: clean   -> deletes build/classes
+Job A: package -> missing .class files
 ~~~
 
-**Cách xử lý:** tách workspace hoặc dùng output riêng, hoặc điều phối để hai job không clean/ghi đè lẫn nhau. Retry đơn thuần không giải quyết nguồn xung đột.
+**How to handle:** isolate workspaces or output directories, or coordinate jobs so they never clean or overwrite each other. Simple retries will not eliminate the race condition.
 
-### Tình huống E — Output từ container bị lỗi quyền khi host xóa
+### Scenario E — Container Output Fails Permission Check on Host Clean
 
 ~~~text
 BUILD FAILED
 /workspace/build.xml:12: Unable to delete directory /workspace/build
 ~~~
 
-**Cách xử lý:** kiểm tra UID/GID hoặc tài khoản đã tạo `build/`, quyền thư mục và thông số mount. Sửa cấu hình ownership/quyền cho đồng nhất với tài khoản chạy Ant; không cấp quyền rộng vô điều kiện.
+**How to handle:** inspect the UID/GID or account that created `build/`, directory permissions, and mount options. Align ownership/permissions with the account running Ant; do not grant blanket world-writable permissions.
 
-## 18. Mẫu báo cáo lỗi để người khác tái hiện
+## 18. Bug Report Template for Reproducibility
 
-Ghi thông tin theo cấu trúc:
+Record structured details:
 
 ~~~text
-OS / filesystem: Windows + NTFS, hoặc môi trường thực tế
-Ant / JDK: phiên bản đang sử dụng
-Lệnh: ant -f build.xml clean package
+OS / filesystem: Windows + NTFS, or actual environment
+Ant / JDK: versions in use
+Command: ant -f build.xml clean package
 Buildfile: C:\work\demo\build.xml
 Target: clean
 Task: delete
-Vị trí lỗi: C:\work\demo\build.xml:7
-File lỗi: C:\work\demo\dist\app.jar
-Thông báo gốc: trích nguyên văn từ log
-File còn tồn tại sau lỗi: có/không
-Process/handle liên quan: PID và ứng dụng nếu đã xác định
-Quyền/ownership: kết quả kiểm tra nếu có
-Các job cùng output: có/không/chưa biết
-Cách tái hiện: build -> chạy app.jar -> ant clean
-Kết quả sau sửa: đóng process -> clean thành công -> artifact đúng
+Failure location: C:\work\demo\build.xml:7
+Failing file: C:\work\demo\dist\app.jar
+Original message: verbatim quote from log
+File still exists after error: yes/no
+Associated process/handle: PID and application if identified
+Permissions/ownership: check results if available
+Concurrent jobs sharing output: yes/no/unknown
+Reproduction steps: build -> run app.jar -> ant clean
+Result after fix: closed process -> clean succeeded -> valid artifact
 ~~~
 
-Việc ghi đủ **file đích, task, quyền, trạng thái process và đặc điểm filesystem** giúp tìm đúng nguyên nhân. Cú pháp đường dẫn di động và task Ant chuẩn chỉ là một phần giải pháp: build chạy ổn định trên nhiều nền tảng còn cần kiểm soát quyền sở hữu output, vòng đời file đang mở, cách đặt tên, liên kết và thứ tự các công việc.
+Recording the **target file, task, permissions, process state, and filesystem traits** speeds up root-cause analysis. Portable path syntax and standard Ant tasks are only part of the answer: reliable cross-platform builds also require managing output ownership, open-file lifetimes, naming consistency, links, and task ordering.

@@ -1,14 +1,14 @@
-# Actuator, trạng thái sẵn sàng và chỉ số Tomcat
+# Actuator, Readiness State, and Tomcat Metrics
 
-Một ứng dụng Spring Boot sử dụng Apache Tomcat có thể đang chạy, cổng HTTP vẫn mở và endpoint `/actuator/health` trả `UP`, nhưng người dùng vẫn gặp timeout vì database connection pool cạn, Tomcat worker threads bận hết hoặc các request liên tục bị GC pause. Ngược lại, một ứng dụng vừa khởi động có thể hoàn toàn bình thường dù **chưa sẵn sàng nhận traffic**: JVM và Spring context còn đang hoàn tất khởi tạo. Khi rolling deployment, việc nhầm lẫn giữa “process còn sống” với “có thể xử lý request mới” sẽ làm load balancer chuyển traffic quá sớm hoặc restart hàng loạt những instance không hỏng.
+A Spring Boot application using Apache Tomcat may be running, with its HTTP port open and `/actuator/health` returning `UP`, yet users still hit timeouts because the database connection pool is exhausted, all Tomcat worker threads are busy, or requests are continuously stalled by GC pauses. Conversely, a newly started application can be completely healthy while **not yet ready to receive traffic**: the JVM and Spring context are still finishing initialization. During a rolling deployment, confusing "process is alive" with "capable of handling new requests" causes the load balancer to route traffic too early or restart healthy instances en masse.
 
-**Spring Boot Actuator** là nhóm tính năng giúp quan sát và quản lý ứng dụng qua health indicators, application availability, metrics, HTTP endpoints/JMX và tích hợp Micrometer. Trong môi trường Tomcat, Actuator bổ sung góc nhìn ở tầng Spring application bên cạnh connector, servlet container và các MBeans của Tomcat. Nó không thay thế JMX/JULI, access log, tracing, hệ thống theo dõi JVM/host, hoặc một thiết kế readiness phù hợp business dependencies.
+**Spring Boot Actuator** is a set of features for observing and managing an application via health indicators, application availability, metrics, HTTP/JMX endpoints, and Micrometer integration. In a Tomcat environment, Actuator adds a Spring application-level view alongside the connector, servlet container, and Tomcat MBeans. It does not replace JMX/JULI, access logs, tracing, JVM/host monitoring, or a readiness design tailored to business dependencies.
 
-Bài học thuộc chương **Spring Boot** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, tập trung vào cấu trúc và vận hành Apache Tomcat như servlet container cho Java web: cách Actuator chạy trong Tomcat nhúng hoặc WAR trên Tomcat độc lập; phân biệt health/liveness/readiness/startup; cách đưa probes vào Kubernetes/load balancer; bật và đọc metrics `tomcat.*`; kết hợp HTTP/JVM/DB metrics; bảo vệ endpoint monitoring; thiết kế dashboard, cảnh báo, kiểm thử và runbook production.
+This lesson belongs to the **Spring Boot** chapter of module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, focusing on the architecture and operations of Apache Tomcat as a servlet container for Java web apps: how Actuator runs in embedded Tomcat or a WAR on standalone Tomcat; distinguishing health/liveness/readiness/startup; integrating probes into Kubernetes/load balancers; enabling and reading `tomcat.*` metrics; combining HTTP/JVM/DB metrics; securing monitoring endpoints; designing dashboards, alerts, tests, and production runbooks.
 
-Các cấu hình ví dụ hướng tới Spring Boot 3.5/4.x, Micrometer và Tomcat 10.1/11 trên Java 17+ theo bộ phiên bản tương thích. **Với một Spring Boot release cụ thể, cần dùng đúng dependency set, Spring Framework/Jakarta APIs và Tomcat version được hỗ trợ.** Các meter names, tags và cấu hình security có thể khác giữa phiên bản và exporter; luôn xác nhận trên application thực tế.
+Example configurations target Spring Boot 3.5/4.x, Micrometer, and Tomcat 10.1/11 on Java 17+ as compatible stacks. **For a specific Spring Boot release, use the exact supported dependency set, Spring Framework/Jakarta APIs, and Tomcat version.** Meter names, tags, and security configurations can differ across versions and exporters; always verify against the actual application.
 
-## 1. Actuator đứng ở đâu trong kiến trúc Tomcat?
+## 1. Where Does Actuator Sit in Tomcat Architecture?
 
 ~~~mermaid
 flowchart TD
@@ -26,71 +26,71 @@ flowchart TD
     A --> DB[("DB / Cache / Broker")]
 ~~~
 
-Sơ đồ tách các luồng **phục vụ traffic** và **quan sát trạng thái**. Request tới Actuator qua HTTP vẫn đi vào network stack/Servlet layer của ứng dụng, nhưng có thể dùng một management port hoặc Spring management context riêng. Kubelet/LB dùng health response để điều phối, trong khi Prometheus dùng metrics để đo xu hướng; **một probe trả 200 không tự nói lên p99 latency, GC, số request đang chờ hoặc dữ liệu nghiệp vụ đúng**.
+The diagram separates **traffic serving** from **state observation**. HTTP requests to Actuator still enter the application's network stack/Servlet layer, though they may use a dedicated management port or Spring management context. Kubelet/LBs use health responses for routing/orchestration, while Prometheus uses metrics to measure trends; **a probe returning 200 alone never guarantees p99 latency, GC health, queued requests, or business data correctness**.
 
-### Các khái niệm không được đánh đồng
+### Concepts That Must Not Be Equated
 
-| Khái niệm | Phạm vi | Câu hỏi |
+| Concept | Scope | Question Answered |
 |---|---|---|
-| Tomcat Connector | HTTP/TLS, connections, request threads | Server có tiếp nhận và phục vụ request được không? |
-| Spring application context | Beans, lifecycle, services | Business application đã khởi tạo và có thể xử lý không? |
-| Actuator `health` | Tổng hợp các `HealthIndicator` | Những kiểm tra được cấu hình báo gì? |
-| Actuator `liveness` | `LivenessState` | Instance có đang ở trạng thái phải restart không? |
-| Actuator `readiness` | `ReadinessState` và các indicators được chọn | Có nên đưa request mới tới instance không? |
-| Micrometer `tomcat.*` | Container MBean-derived measurements | Thread pool, sessions, connector statistics thế nào? |
-| Micrometer `jvm.*` | JVM memory, GC, threads và class loading | JVM còn headroom và có GC pressure không? |
-| Micrometer `http.server.requests` | Các request đi qua instrumented web framework | Lượng request, outcome và latency theo route thế nào? |
-| Logs/traces | Sự kiện/ngữ cảnh request và lỗi | Root cause và đường đi của request ở đâu? |
+| Tomcat Connector | HTTP/TLS, connections, request threads | Can the server accept and serve requests? |
+| Spring application context | Beans, lifecycle, services | Has the business application initialized and can it process work? |
+| Actuator `health` | Aggregate of `HealthIndicator`s | What do the configured checks report? |
+| Actuator `liveness` | `LivenessState` | Is the instance in a state that requires restarting? |
+| Actuator `readiness` | `ReadinessState` and selected indicators | Should new requests be routed to this instance? |
+| Micrometer `tomcat.*` | Container MBean-derived measurements | How are thread pools, sessions, and connector statistics behaving? |
+| Micrometer `jvm.*` | JVM memory, GC, threads, and class loading | Does the JVM have headroom and is there GC pressure? |
+| Micrometer `http.server.requests` | Requests passing through the instrumented web framework | What are per-route request rates, outcomes, and latencies? |
+| Logs/traces | Request/error events and context | Where are the root cause and request path? |
 
-**Actuator không được tự cài trên mọi Tomcat**. Nó là tính năng trong **Spring Boot application**; một Tomcat chạy WAR Java Servlet thuần không tự nhiên xuất hiện `/actuator/*`. Nếu cùng Tomcat deploy nhiều WAR, chỉ những WAR có cấu hình Actuator mới có endpoint tương ứng.
+**Actuator is not automatically installed on every Tomcat.** It is a feature inside a **Spring Boot application**; a Tomcat running a plain Java Servlet WAR will not spontaneously expose `/actuator/*`. If one Tomcat deploys multiple WARs, only WARs configured with Actuator expose those endpoints.
 
-## 2. Embedded Tomcat (executable JAR) và external Tomcat (WAR)
+## 2. Embedded Tomcat (Executable JAR) vs. External Tomcat (WAR)
 
-Hai mô hình deployment có boundary và cấu hình khác nhau:
+These two deployment models have different boundaries and configurations:
 
 ~~~text
-Mô hình A: executable JAR / embedded Tomcat
+Model A: executable JAR / embedded Tomcat
   java -jar shop.jar
     └── Spring Boot application context
-          ├── Embedded Tomcat server (Spring Boot tạo và cấu hình)
+          ├── Embedded Tomcat server (created and configured by Spring Boot)
           ├── DispatcherServlet / Controllers
           └── Actuator endpoints + Micrometer
 
-Mô hình B: WAR trong Tomcat độc lập
+Model B: WAR in standalone Tomcat
   $CATALINA_BASE/bin/catalina.sh run
     └── Standalone Tomcat Engine / Host / Connector
           ├── /shop WAR: Spring Boot context + Actuator
-          └── /admin WAR: Java Servlet app khác
+          └── /admin WAR: another Java Servlet app
 ~~~
 
-| Điểm khác biệt | Embedded JAR | External WAR |
+| Difference | Embedded JAR | External WAR |
 |---|---|---|
-| Tomcat khởi động bởi | Spring Boot launcher | Tomcat service/systemd/container/Windows service |
-| Connector và pool | Spring Boot properties/customizers và container | `server.xml`, Context/Executor trên Tomcat host |
-| Tomcat MBean registry | Boot property `server.tomcat.mbeanregistry.enabled` | Do standalone Tomcat/JMX cấu hình; Boot không sở hữu toàn bộ Engine |
-| `server.port` | Thường định tuyến embedded server | Không quyết định port Connector của external Tomcat |
-| Context path | `server.servlet.context-path` cho embedded app | WAR context mapping/deployment name/Host config quyết định |
-| Actuator URL | Thường `/actuator/health` tại app port | Ví dụ `/shop/actuator/health` theo WAR context |
-| Restart/rollout | Thay process/pod JAR | Thay WAR hoặc cả standalone Tomcat instance |
-| Metrics `tomcat.*` | Có thể được Boot bind khi MBean registry bật | Không giả định tự động giống embedded; kiểm tra Tomcat JMX và app/exporter |
+| Tomcat started by | Spring Boot launcher | Tomcat service/systemd/container/Windows service |
+| Connector and pool | Spring Boot properties/customizers and container | `server.xml`, Context/Executor on Tomcat host |
+| Tomcat MBean registry | Boot property `server.tomcat.mbeanregistry.enabled` | Configured by standalone Tomcat/JMX; Boot does not own the whole Engine |
+| `server.port` | Typically routes the embedded server | Does not govern external Tomcat Connector ports |
+| Context path | `server.servlet.context-path` for embedded app | Governed by WAR context mapping/deploy name/Host config |
+| Actuator URL | Usually `/actuator/health` on app port | E.g. `/shop/actuator/health` per WAR context |
+| Restart/rollout | Replace JAR process/pod | Redeploy WAR or restart whole standalone Tomcat instance |
+| `tomcat.*` metrics | Can be bound by Boot when MBean registry is enabled | Do not assume identical auto-binding as embedded; verify Tomcat JMX and app/exporter |
 
-Một cấu hình health probe đang đúng trên executable JAR có thể sai sau khi chuyển thành WAR nếu probe vẫn gọi `/actuator/health` thay vì `/shop/actuator/health`. Nếu `management.server.port` có tác dụng tạo management web server riêng trong kiểu embedded, **không mặc định** cùng property đó tạo cổng/Connector mới trong standalone external Tomcat; phải kiểm tra behavior của phiên bản Spring Boot và container thực tế.
+A health probe working on an executable JAR can break after moving to a WAR if the probe still calls `/actuator/health` instead of `/shop/actuator/health`. Where `management.server.port` creates a separate management web server in embedded mode, **do not assume** that property opens a new port/Connector in standalone external Tomcat; verify behavior for your Spring Boot version and container.
 
-### Runtime shared của nhiều WAR
+### Shared Runtime Across Multiple WARs
 
-Nếu hai WAR Spring Boot chạy trong cùng một Tomcat JVM, mỗi WAR có Spring context, health endpoint và Micrometer registry riêng, nhưng dùng chung JVM heap, Tomcat Connector, thread pool và một số hạ tầng container. Vì thế:
+If two Spring Boot WARs share one Tomcat JVM, each WAR has its own Spring context, health endpoint, and Micrometer registry, yet shares the JVM heap, Tomcat Connector, thread pool, and container infrastructure. Consequently:
 
-- `jvm.memory.used` tại mỗi WAR có thể phản ánh **cùng một JVM**; không cộng lại hai lần và gọi đó là tổng heap.
-- Một WAR healthy không bảo đảm WAR khác healthy.
-- LB readiness ở cấp node và readiness ở cấp Context có thể khác nhau.
-- Tomcat Connector metrics thuộc container/shared Executor, không luôn quy được cho từng WAR.
-- Nâng/restart Tomcat host ảnh hưởng mọi WAR, dù chỉ một WAR cần phát hành.
+- `jvm.memory.used` in each WAR may report the **same JVM**; never sum them twice claiming that is total heap.
+- One healthy WAR does not guarantee another WAR is healthy.
+- Node-level LB readiness and per-Context readiness can differ.
+- Tomcat Connector metrics belong to the container/shared Executor and cannot always be attributed per WAR.
+- Upgrading/restarting the Tomcat host impacts every WAR, even when only one WAR needs releasing.
 
-Để quan sát theo ứng dụng, cần thêm `http.server.requests`, business metrics và health groups của mỗi Context. Để quan sát toàn Tomcat instance, dùng container JMX/agent và OS/JVM metrics không đếm trùng.
+To observe per application, rely on `http.server.requests`, business metrics, and per-Context health groups. To observe the whole Tomcat instance, use a container JMX/agent and OS/JVM metrics without double counting.
 
-## 3. Thêm Actuator và Prometheus registry
+## 3. Adding Actuator and the Prometheus Registry
 
-Với Spring Boot 3.x web MVC sử dụng embedded Tomcat, Maven dependencies tối thiểu thường gồm:
+For Spring Boot 3.x web MVC using embedded Tomcat, minimal Maven dependencies usually include:
 
 ~~~xml
 <dependencies>
@@ -104,7 +104,7 @@ Với Spring Boot 3.x web MVC sử dụng embedded Tomcat, Maven dependencies t�
         <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
 
-    <!-- Chỉ cần nếu muốn expose Prometheus scrape endpoint. -->
+    <!-- Only needed if exposing a Prometheus scrape endpoint. -->
     <dependency>
         <groupId>io.micrometer</groupId>
         <artifactId>micrometer-registry-prometheus</artifactId>
@@ -112,9 +112,9 @@ Với Spring Boot 3.x web MVC sử dụng embedded Tomcat, Maven dependencies t�
 </dependencies>
 ~~~
 
-Đây là đoạn `pom.xml` minh họa, **không phải project hoàn chỉnh**: Spring Boot parent/BOM, plugin, Java version, packaging, security và các dependencies khác phải được quản lý ở build thật. Spring Boot 4.x thay đổi/tách một số starters, ví dụ có `spring-boot-starter-webmvc`; dùng đúng starter theo BOM và migration guide của phiên bản đã chọn, không copy Maven fragment 3.x sang 4.x mà không rà soát.
+This is an illustrative `pom.xml` snippet, **not a complete project**: Spring Boot parent/BOM, plugins, Java version, packaging, security, and other dependencies must be managed in the real build. Spring Boot 4.x alters/splits some starters, such as `spring-boot-starter-webmvc`; use the exact starter matching your chosen BOM and migration guide rather than copying a 3.x Maven fragment blindly into 4.x.
 
-Trong Gradle dùng tương đương (theo Spring Boot 3.x):
+Gradle equivalent (for Spring Boot 3.x):
 
 ~~~groovy
 dependencies {
@@ -124,12 +124,12 @@ dependencies {
 }
 ~~~
 
-Thêm Actuator chưa đồng nghĩa tất cả endpoints sẽ được xuất qua HTTP. Mặc định Spring Boot chỉ expose một tập nhỏ — **health** thường là endpoint HTTP được expose mặc định. `metrics`/`prometheus` muốn truy cập cần dependency và exposure phù hợp; **không** đặt `management.endpoints.web.exposure.include=*` để debug trên production mà không có kiểm soát quyền.
+Adding Actuator does not expose every endpoint over HTTP. By default Spring Boot exposes only a small subset—**health** is typically exposed over HTTP by default. Accessing `metrics`/`prometheus` requires the dependency and explicit exposure; **never** set `management.endpoints.web.exposure.include=*` to debug in production without access control.
 
-### Cấu hình lab có kiểm soát
+### Controlled Lab Configuration
 
 ~~~yaml
-# application.yml: ví dụ dành cho một Spring Boot embedded-Tomcat service.
+# application.yml: example for a Spring Boot embedded-Tomcat service.
 server:
   port: 8080
   tomcat:
@@ -149,57 +149,57 @@ management:
         add-additional-paths: true
 ~~~
 
-Với cấu hình này và dependencies tương ứng:
+With this configuration and corresponding dependencies:
 
 ~~~text
-GET /actuator/health              # Health tổng hợp
+GET /actuator/health              # Aggregate health
 GET /actuator/health/liveness     # Liveness group
 GET /actuator/health/readiness    # Readiness group
-GET /livez                        # Liveness trên main server port
-GET /readyz                       # Readiness trên main server port
+GET /livez                        # Liveness on main server port
+GET /readyz                       # Readiness on main server port
 GET /actuator/metrics             # Micrometer meter-name diagnostics
-GET /actuator/prometheus          # Prometheus scrape khi registry có mặt
+GET /actuator/prometheus          # Prometheus scrape when registry is present
 ~~~
 
-Các URL phụ thuộc `management.endpoints.web.base-path`, server/management port, application context path, reverse proxy và phiên bản. **Không coi việc các URL tồn tại là xác nhận được phép public chúng.** `/actuator/metrics` và `/actuator/prometheus` cần giới hạn qua network/security policy hoặc management plane có quyền đọc riêng.
+Actual URLs depend on `management.endpoints.web.base-path`, server/management port, application context path, reverse proxy, and version. **Do not treat URL existence as permission to expose them publicly.** `/actuator/metrics` and `/actuator/prometheus` must be restricted via network/security policy or a read-authorized management plane.
 
-### Lưu ý thay đổi giữa Spring Boot versions
+### Notes on Changes Across Spring Boot Versions
 
-Spring Boot 3.x tự động kích hoạt Kubernetes probe groups khi phát hiện Kubernetes, và có thể bật thủ công bằng `management.endpoint.health.probes.enabled=true` ở môi trường khác. Tài liệu Spring Boot 4.x mới hơn có thể đặt availability/health groups theo mặc định khác. Cấu hình **chủ động bật** trong ví dụ giúp lab nhất quán; khi production dùng một release cụ thể, kiểm tra reference docs và output runtime, không suy diễn mặc định qua bản khác.
+Spring Boot 3.x automatically enables Kubernetes probe groups when detecting Kubernetes, and lets you enable them manually via `management.endpoint.health.probes.enabled=true` elsewhere. Newer Spring Boot 4.x docs may configure availability/health groups with different defaults. Setting them **explicitly** in examples keeps labs consistent; for a specific production release, verify reference docs and runtime output rather than assuming defaults carry across versions.
 
-## 4. Health endpoint: UP/DOWN không tương đương liveness
+## 4. Health Endpoint: `UP`/`DOWN` Does Not Equal Liveness
 
-Actuator `/actuator/health` tổng hợp các `HealthIndicator` đang đăng ký, ví dụ disk space, database, application-specific dependencies và availability indicators khi đã bật. Output cơ bản:
+Actuator `/actuator/health` aggregates registered `HealthIndicator`s, such as disk space, database, app-specific dependencies, and availability indicators when enabled. Basic output:
 
 ~~~json
 {"status":"UP"}
 ~~~
 
-Khi một indicator quan trọng báo `DOWN`, health tổng hợp có thể chuyển xuống `DOWN`. Nhưng **không phải mọi trạng thái health tổng hợp đều là lý do restart JVM**. Nếu shared database vừa lỗi, toàn bộ replicas có thể báo `DOWN`; đồng loạt restart sẽ tạo thêm connection storm khi database hồi phục.
+When a critical indicator reports `DOWN`, aggregate health can flip to `DOWN`. Yet **not every aggregate health failure warrants restarting the JVM**. If a shared database glitches, all replicas may report `DOWN`; restarting them all simultaneously creates a connection storm when the database recovers.
 
-| Health status phổ biến | Ý nghĩa khái quát | HTTP mặc định |
+| Common Health Status | General Meaning | Default HTTP |
 |---|---|---|
-| `UP` | Các indicators được kiểm tra khỏe theo contract | Thường 200 |
-| `DOWN` | Có indicator báo lỗi | Thường 503 |
-| `OUT_OF_SERVICE` | Chưa/không phục vụ traffic theo policy | Thường 503 |
-| `UNKNOWN` | Không xác định | Thường 200 trừ khi custom mapping |
+| `UP` | Checked indicators are healthy per contract | Usually 200 |
+| `DOWN` | An indicator reported failure | Usually 503 |
+| `OUT_OF_SERVICE` | Not serving traffic per policy | Usually 503 |
+| `UNKNOWN` | Indeterminate | Usually 200 unless custom-mapped |
 
-HTTP status mapping có thể custom bằng `HttpCodeStatusMapper`/các property tương ứng; khi thay đổi mappings phải test kubelet/LB, không giả định mọi tổ chức dùng default. Nếu thêm custom mapping nhưng bỏ mappings cho `DOWN` và `OUT_OF_SERVICE`, có thể vô tình khiến LB xem node lỗi là healthy.
+HTTP status mappings can be customized via `HttpCodeStatusMapper`/corresponding properties; whenever changing mappings, test kubelet/LBs rather than assuming defaults. Adding custom mappings while omitting `DOWN` and `OUT_OF_SERVICE` can accidentally tell LBs a failing node is healthy.
 
-### Health components và show-details
+### Health Components and `show-details`
 
-Với cấu hình đủ quyền và `show-details=always`/`when-authorized`, output có thể chứa components như DB/disk và thông tin lỗi. Trên production, **giữ details ẩn cho truy cập không tin cậy**; dùng auth role hoặc management-only interface. Một health response có thể làm lộ JDBC URL, hostname nội bộ hoặc exception nếu tùy chỉnh indicator không cẩn thận.
+With proper permissions and `show-details=always`/`when-authorized`, output can include components like DB/disk and error info. In production, **keep details hidden from untrusted callers**; require an auth role or a management-only interface. Health responses can leak JDBC URLs, internal hostnames, or exceptions if custom indicators are careless.
 
-Health endpoint cũng không phải synthetic transaction đầy đủ: một DB ping trả UP chưa chứng minh query nghiệp vụ p99 tốt, dữ liệu versioned migration đúng hoặc checkout an toàn. Phần còn lại phải được đo qua HTTP request latency, traces, pool metrics và functional synthetic checks có kiểm soát.
+Health endpoints are also not full synthetic transactions: a DB ping returning `UP` does not prove business query p99 is good, migrations match, or checkout works safely. Verify those via HTTP request latency, traces, pool metrics, and controlled functional synthetics.
 
-## 5. Liveness và readiness là hai quyết định vận hành khác nhau
+## 5. Liveness and Readiness Are Two Different Operational Decisions
 
-Spring Boot dùng `ApplicationAvailability` để biểu diễn:
+Spring Boot uses `ApplicationAvailability` to represent:
 
-- `LivenessState.CORRECT` hoặc `BROKEN`: instance còn đúng trạng thái nội bộ để tiếp tục chạy không?
-- `ReadinessState.ACCEPTING_TRAFFIC` hoặc `REFUSING_TRAFFIC`: instance có nên nhận **request mới** không?
+- `LivenessState.CORRECT` or `BROKEN`: is the instance in a sound internal state to keep running?
+- `ReadinessState.ACCEPTING_TRAFFIC` or `REFUSING_TRAFFIC`: should the instance accept **new requests**?
 
-Actuator map thành health groups:
+Actuator maps these into health groups:
 
 ~~~text
 ApplicationAvailability
@@ -207,58 +207,58 @@ ApplicationAvailability
 └── ReadinessStateHealthIndicator -> /actuator/health/readiness
 ~~~
 
-### Lifecycle đơn giản
+### Simplified Lifecycle
 
-| Giai đoạn | Liveness | Readiness | Kỳ vọng của orchestrator |
+| Phase | Liveness | Readiness | Orchestrator Expectation |
 |---|---|---|---|
-| JVM/context đang start | BROKEN hoặc chưa trả probe | REFUSING_TRAFFIC | Không route, có startup allowance |
-| Spring context đã khởi tạo nhưng init runners chưa xong | CORRECT | REFUSING_TRAFFIC | Không route |
-| `ApplicationReadyEvent` đã xử lý xong | CORRECT | ACCEPTING_TRAFFIC | Cho phép nhận traffic |
-| Ứng dụng đang drain/shutdown | Có thể vẫn CORRECT | REFUSING_TRAFFIC | Không route request mới, chờ in-flight |
-| JVM vào trạng thái không thể phục hồi | BROKEN | Không đáng tin | Có thể restart theo policy |
+| JVM/context starting | `BROKEN` or probe not responding | `REFUSING_TRAFFIC` | Do not route; apply startup allowance |
+| Spring context initialized yet init runners running | `CORRECT` | `REFUSING_TRAFFIC` | Do not route |
+| `ApplicationReadyEvent` finished | `CORRECT` | `ACCEPTING_TRAFFIC` | Eligible to receive traffic |
+| App draining/shutting down | May remain `CORRECT` | `REFUSING_TRAFFIC` | Stop routing new requests; wait on in-flight |
+| JVM entered unrecoverable state | `BROKEN` | Unreliable | May restart per policy |
 
-**Liveness không nên phụ thuộc một dịch vụ bên ngoài**. Nếu database hoặc cache bị gián đoạn, tự động đánh `BROKEN` cho mọi pod sẽ khiến kubelet restart hàng loạt và có thể làm sự cố kéo dài. Readiness có thể xét dependency thiết yếu, nhưng phải đánh giá tradeoff: nếu DB toàn cluster hỏng, mọi node đều `not-ready` và LB không còn backend; đây là chính sách fail-fast/degraded-service cần được quyết định trước.
+**Liveness should not depend on an external service.** If a database or cache blips, automatically marking every pod `BROKEN` causes kubelet to restart the whole fleet and prolong the outage. Readiness may consider critical dependencies, yet evaluate the tradeoff: if a cluster-wide DB drops, all nodes become not-ready and the LB loses all backends; decide that fail-fast vs. degraded-service policy upfront.
 
-### Readiness mặc định không tự kiểm tra mọi dependency
+### Default Readiness Does Not Check Every Dependency Automatically
 
-Spring Boot cung cấp `ReadinessStateHealthIndicator`; nhóm readiness **không mặc định thêm mọi external health indicator** như `db` hoặc `redis` chỉ vì chúng tồn tại trong health tổng hợp. Đây là lựa chọn để tránh cascading failures. Nếu business thực sự không thể phục vụ khi một dependency chết, có thể thêm indicator được chọn vào readiness group.
+Spring Boot supplies `ReadinessStateHealthIndicator`; the readiness group **does not include external health indicators like `db` or `redis` by default** merely because they exist in aggregate health. This prevents cascading failures. If the business genuinely cannot serve when a dependency dies, add only the chosen indicator to the readiness group explicitly.
 
-## 6. Đưa readiness/liveness lên cùng cổng của ứng dụng
+## 6. Putting Readiness/Liveness on the Application's Main Port
 
-Spring Boot có thể chạy Actuator trên cổng management riêng như:
+Spring Boot can run Actuator on a separate management port:
 
 ~~~properties
 server.port=8080
 management.server.port=9090
 ~~~
 
-Một probe tới `:9090/actuator/health/readiness` có thể UP **trong khi** connector `:8080` bão hòa, firewall cổng ứng dụng lỗi hoặc request pipeline không hoạt động. Management context/cổng riêng có thể dùng infrastructure khác, nên false positive hoàn toàn có thể xảy ra.
+A probe hitting `:9090/actuator/health/readiness` can return `UP` **while** connector `:8080` is saturated, its port firewall is broken, or the app request pipeline is dead. A separate management context/port can use separate infrastructure, making false positives completely possible.
 
-Để giảm sai lệch, Spring Boot hỗ trợ:
+To close that gap, Spring Boot supports:
 
 ~~~properties
 management.endpoint.health.probes.enabled=true
 management.endpoint.health.probes.add-additional-paths=true
 ~~~
 
-Tạo `/livez` và `/readyz` trên **main application port** trong mô hình embedded web server, ngoài các health group routes qua Actuator management port. Có thể cấu hình `additional-path` riêng cho group tùy phiên bản; tránh chọn path trùng Controller hiện hữu.
+This creates `/livez` and `/readyz` on the **main application port** in embedded web server setups, alongside the health group routes on Actuator's management port. Group `additional-path` can be customized depending on version; avoid colliding with existing Controller routes.
 
-### Một số điều vẫn không được kiểm tra
+### Things Still Left Unchecked
 
-Probe trả UP ở main port chứng minh request đã đi qua một phần cùng HTTP infrastructure, nhưng không bảo đảm:
+A probe returning `UP` on the main port proves requests traversed part of the shared HTTP stack, yet does not guarantee:
 
-- Mọi Servlet/controller route còn hoạt động.
-- Database pool còn đủ connection dưới peak load.
-- Người dùng giữ được session/CSRF sau rolling deploy.
-- JSP compile, WebSocket/SSE hoặc file upload thành công.
-- Tomcat `currentThreadsBusy` không đang gần limit.
-- p95/p99 latency vẫn đạt SLO khi concurrency tăng.
+- Every Servlet/controller route works.
+- The database pool has free connections under peak load.
+- Users keep sessions/CSRF tokens across rolling deploys.
+- JSP compilation, WebSocket/SSE, or file uploads succeed.
+- Tomcat `currentThreadsBusy` is not near its limit.
+- p95/p99 latency meets SLOs under rising concurrency.
 
-Vì vậy nên có readiness rẻ và ổn định, một số synthetic functional checks riêng, kết hợp metrics/alerts. **Đừng nhét toàn bộ load test hoặc truy vấn SQL nặng vào mỗi liveness/readiness probe**.
+Keep readiness cheap and stable, pair it with separate synthetic functional checks, and combine with metrics/alerts. **Never cram full load tests or heavy SQL scans into liveness/readiness probes.**
 
-## 7. Tạo một HealthIndicator riêng cho readiness
+## 7. Creating a Custom `HealthIndicator` for Readiness
 
-Ứng dụng có thể có điều kiện sẵn sàng ngoài lifecycle mặc định, ví dụ đã nạp routing table, feature catalog hoặc schema/serializer tương thích phiên bản session hiện còn trong store. Spring Boot hỗ trợ `HealthIndicator` tùy biến. Ví dụ dùng một cờ trạng thái do thành phần khác cập nhật:
+An app may have readiness prerequisites beyond default lifecycle, such as loading routing tables, feature catalogs, or verifying schema/serializer compatibility with sessions still in the store. Spring Boot supports custom `HealthIndicator`s. Example using a state flag updated by another component:
 
 ~~~java
 package com.example.shop.monitoring;
@@ -273,7 +273,7 @@ public class ShopReadyHealthIndicator implements HealthIndicator {
     private final AtomicBoolean initializationComplete =
             new AtomicBoolean(false);
 
-    // Chỉ lifecycle coordinator đáng tin cậy gọi method này.
+    // Only a trusted lifecycle coordinator should invoke this method.
     public void markInitialized() {
         initializationComplete.set(true);
     }
@@ -293,9 +293,9 @@ public class ShopReadyHealthIndicator implements HealthIndicator {
 }
 ~~~
 
-Đây là **ví dụ riêng về indicator**, chưa có lifecycle coordinator. Nếu không gọi `markInitialized()` sau khi startup thành công, readiness sẽ trả `OUT_OF_SERVICE` mãi. Trong thực tế, nên dùng một thành phần quản lý state được kiểm thử thay vì để bất kỳ HTTP request nào được phép đổi readiness.
+This is an **isolated indicator example**, without the lifecycle coordinator wired in. If `markInitialized()` is never called after successful startup, readiness stays `OUT_OF_SERVICE` forever. In practice, let a tested lifecycle component drive state rather than allowing arbitrary HTTP requests to flip readiness.
 
-Gộp indicator vào **readiness group**, không gắn vào liveness:
+Include the indicator in the **readiness group**, never in liveness:
 
 ~~~yaml
 management:
@@ -308,23 +308,23 @@ management:
           include: "readinessState,shopReady"
 ~~~
 
-Chú ý khi chỉ định `include`: nhóm mới chỉ gồm các indicators liệt kê. Cần có `readinessState` nếu muốn giữ nguyên tín hiệu từ `ApplicationAvailability`, và các tên khác phải khớp HealthIndicator bean IDs thật. Nếu thêm `db`, `redis`, `diskSpace` vào readiness, đó là thay đổi **policy** có thể khiến toàn bộ replicas đồng loạt bị đánh not-ready khi một dependency chung lỗi.
+Be careful when specifying `include`: the group will contain only the listed indicators. Include `readinessState` to retain `ApplicationAvailability` signals, and match bean IDs exactly. Adding `db`, `redis`, or `diskSpace` to readiness is a **policy change** that can mark every replica not-ready simultaneously if a shared dependency fails.
 
-### Readiness indicator nên nhanh và có deadline
+### Readiness Indicators Should Be Fast and Bounded
 
-Một `HealthIndicator` chạy đồng bộ có thể chiếm request thread trên Tomcat. Không nên:
+A synchronous `HealthIndicator` occupies a Tomcat request thread. Never:
 
-- Quét bảng database hàng triệu records mỗi 5 giây.
-- Gọi một HTTP API ngoài không timeout.
-- Ghi file/transaction chỉ để kiểm tra health.
-- Thực hiện migrations hay cố sửa state khi nhận probe.
-- Sử dụng một global lock khiến chính health endpoint làm request chính bị block.
+- Scan multi-million-row database tables every 5 seconds.
+- Call an external HTTP API with no timeout.
+- Write files/transactions solely to check health.
+- Run migrations or mutate state inside a probe handler.
+- Acquire a global lock that lets health probes block primary traffic.
 
-Tốt hơn là giữ **kết quả kiểm tra** ở một state cache do startup/reconciliation logic cập nhật theo nhịp kiểm soát, hoặc dùng check rất nhẹ có timeout, đồng thời đo tuổi của dữ liệu cache. Nếu indicator có bug và luôn UP, một readiness endpoint chỉ trở thành vật trang trí; cần test failure injection trên staging.
+Better practice is maintaining **check results** in a state cache refreshed on a controlled cadence by startup/reconciliation logic, or running a lightweight timeout-bounded check while tracking cache staleness. If a buggy indicator always returns `UP`, readiness becomes decorative; test failure injection in staging.
 
-## 8. ApplicationAvailability và sự kiện chuyển trạng thái
+## 8. `ApplicationAvailability` and State Transition Events
 
-Spring Boot quản lý `ApplicationAvailability` và phát các `AvailabilityChangeEvent` khi lifecycle chuyển trạng thái. Ứng dụng có thể đọc trạng thái hiện tại, ví dụ:
+Spring Boot tracks `ApplicationAvailability` and emits `AvailabilityChangeEvent`s on lifecycle transitions. Application code can read current state, for example:
 
 ~~~java
 import org.springframework.boot.availability.ApplicationAvailability;
@@ -352,9 +352,9 @@ public class AvailabilitySnapshot {
 }
 ~~~
 
-Chỉ số `acceptingTraffic()` phản ánh **state mà Boot biết**, không thay thế chính endpoint HTTP trên connector hoặc thực hiện synthetic transaction.
+`acceptingTraffic()` reflects **Boot's known state**; it does not replace testing the connector's HTTP endpoint or running synthetic transactions.
 
-Khi ứng dụng có quy trình drain được điều phối, có thể phát sự kiện:
+When an app coordinates a custom drain workflow, it can publish the event:
 
 ~~~java
 import org.springframework.boot.availability.AvailabilityChangeEvent;
@@ -375,20 +375,20 @@ public final class DrainCoordinator {
 }
 ~~~
 
-Đây là một **fragment của coordinator**, không phải service shutdown hoàn chỉnh: không tự được Spring Boot gọi khi người vận hành drain backend, không chờ in-flight requests và không shutdown Tomcat. Release controller/lifecycle hook cần gọi đúng lúc; tránh xây endpoint public cho phép bất kỳ người dùng nào trigger `stopNewTraffic()`.
+This is a **coordinator fragment**, not a complete service shutdown: it is not automatically invoked by Spring Boot when operators drain a backend, does not wait for in-flight requests, and does not shut down Tomcat. A release controller/lifecycle hook must invoke it at the right time; never expose a public endpoint letting anyone trigger `stopNewTraffic()`.
 
-### Spring Boot shutdown và readiness
+### Spring Boot Shutdown and Readiness
 
-Spring Boot có thể chuyển readiness thành `REFUSING_TRAFFIC` trong shutdown lifecycle. Nếu bật graceful shutdown, embedded Tomcat có thể ngừng chấp nhận request mới và để request đang chạy hoàn thành trong giai đoạn được cấu hình. Nhưng trạng thái này **không thay đổi tức thời trên mọi proxy/EndpointSlice/LB** và không bảo đảm WebSocket/SSE hoặc job dài sẽ kết thúc trước deadline.
+Spring Boot can transition readiness to `REFUSING_TRAFFIC` during its shutdown lifecycle. With graceful shutdown enabled, embedded Tomcat stops admitting new requests and lets active requests finish within the configured phase. Still, this state **does not propagate instantly to every proxy/EndpointSlice/LB** and does not guarantee WebSockets/SSE or long jobs finish before the deadline.
 
-Điều quan trọng là **thứ tự**: đánh not-ready/cho drain ở gateway, chờ routing propagation và in-flight metrics, rồi shutdown có grace period. Nếu chỉ gọi `System.exit(0)` hoặc kill process khi endpoint vừa báo 503, một phần traffic cũ vẫn có thể tới node.
+Sequence matters: mark not-ready/drain at the gateway, wait for routing propagation and in-flight drain metrics, then shut down with a grace period. Calling `System.exit(0)` or killing the process the instant the endpoint returns 503 still leaves lingering traffic hitting the node.
 
-## 9. Kubernetes probes: startup, liveness, readiness
+## 9. Kubernetes Probes: Startup, Liveness, Readiness
 
-Với executable JAR dùng embedded Tomcat, có thể cấu hình Kubernetes gọi **main port** `/livez` và `/readyz` đã bật trong phần trước:
+For an executable JAR using embedded Tomcat, Kubernetes can target `/livez` and `/readyz` enabled earlier on the **main port**:
 
 ~~~yaml
-# Fragment trong Deployment.spec.template.spec; không phải manifest đầy đủ.
+# Fragment inside Deployment.spec.template.spec; not a complete manifest.
 containers:
   - name: shop
     image: registry.example.test/shop:release-2026-11-28
@@ -418,37 +418,37 @@ containers:
       failureThreshold: 2
 ~~~
 
-`registry.example.test` là image placeholder. Các giá trị 5/15/30 chỉ minh họa phải được chọn từ startup distribution, SLO và tài nguyên cụ thể. Đừng dùng `startupProbe` quá ngắn khiến JVM bị restart mãi khi startup chậm hợp lệ, nhưng cũng đừng để node lỗi treo hàng chục phút mà không cảnh báo.
+`registry.example.test` is an image placeholder. Numbers 5/15/30 are illustrative and must be chosen from startup distributions, SLOs, and resources. Avoid setting `startupProbe` too short (causing restart loops during valid slow startups) or overly huge (leaving hung nodes unalerted for tens of minutes).
 
-| Probe | Kubernetes thường làm gì khi liên tục fail? | Ý nghĩa |
+| Probe | What Kubernetes Normally Does on Repeated Failures | Meaning |
 |---|---|---|
-| Startup | Không chạy liveness/readiness cho tới khi startup thành công; có thể restart nếu quá budget | Ứng dụng có thể cần thời gian khởi tạo |
-| Liveness | Restart container theo failureThreshold | Chỉ dùng cho lỗi khó tự phục hồi trong process |
-| Readiness | Loại Pod khỏi danh sách endpoints eligible cho Service traffic | Giảm traffic mới mà không restart container |
+| Startup | Holds off liveness/readiness until startup succeeds; may restart if budget expires | App may need initialization time |
+| Liveness | Restarts container after `failureThreshold` | Only for unrecoverable in-process faults |
+| Readiness | Removes Pod from eligible Service traffic endpoints | Stops new traffic without restarting container |
 
-### Chú ý path khi deploy WAR
+### Watch Paths When Deploying a WAR
 
-Nếu một Spring Boot WAR chạy tại Context `/shop` trong external Tomcat, URL có thể là `/shop/actuator/health/readiness`, **không phải** `/readyz` ở server root. Một external Tomcat có nhiều WAR còn có nhiều readiness endpoints. Kubernetes probe phải gọi path/port đúng của workload được deploy; cần cấu hình release trên staging và kiểm tra 200/503 thật, không copy nguyên fragment embedded JAR sang WAR.
+If a Spring Boot WAR runs at Context `/shop` in external Tomcat, the URL may be `/shop/actuator/health/readiness`, **not** `/readyz` at the server root. An external Tomcat hosting multiple WARs also has multiple readiness endpoints. Kubernetes probes must target the exact path/port of the deployed workload; test 200/503 responses in staging rather than copying embedded JAR snippets verbatim onto a WAR.
 
-### readiness=false không thay graceful drain
+### `readiness=false` Does Not Replace Graceful Drain
 
-- Service/Ingress có thời gian propagate thay đổi endpoints.
-- Keep-alive connections/HTTP2 streams có thể sống tiếp.
-- WebSocket/TCP connections đã mở không được “chuyển nóng” sang Pod khác.
-- Sticky sessions và session store là vấn đề riêng.
-- `terminationGracePeriodSeconds` chỉ cấp thời gian shutdown; không bảo đảm application ngừng tạo side effects sau deadline.
+- Service/Ingress takes time to propagate endpoint changes.
+- Keep-alive connections/HTTP2 streams can remain open.
+- Open WebSocket/TCP connections do not "hot-migrate" to another Pod.
+- Sticky sessions and session stores are separate concerns.
+- `terminationGracePeriodSeconds` only grants shutdown time; it does not guarantee the app stops generating side effects past the deadline.
 
-Vì vậy cần định nghĩa cả **maxUnavailable, maxSurge, PodDisruptionBudget, preStop/termination, idempotency và session affinity** theo chiến lược availability của hệ thống.
+Define **`maxUnavailable`, `maxSurge`, `PodDisruptionBudget`, `preStop`/termination, idempotency, and session affinity** together per your system's availability strategy.
 
-## 10. Tomcat metrics cần MBean registry ở embedded server
+## 10. Tomcat Metrics Require the MBean Registry on Embedded Servers
 
-Spring Boot tự cấu hình Micrometer JVM metrics, nhưng các metrics dành riêng cho Tomcat lấy từ **Tomcat JMX/MBean registry**. Ở **embedded Tomcat**, registry thường tắt mặc định để giảm overhead. Muốn thu metric `tomcat.*` qua auto-configuration:
+Spring Boot auto-configures Micrometer JVM metrics, whereas Tomcat-specific metrics come from the **Tomcat JMX/MBean registry**. On **embedded Tomcat**, that registry is normally disabled by default to save overhead. To emit `tomcat.*` metrics via auto-configuration:
 
 ~~~properties
 server.tomcat.mbeanregistry.enabled=true
 ~~~
 
-hoặc:
+or:
 
 ~~~yaml
 server:
@@ -457,26 +457,26 @@ server:
       enabled: true
 ~~~
 
-Việc bật property này **không đồng nghĩa bật JMX remote qua mạng**, cũng không mở cổng 1099. Nó làm embedded Tomcat đăng ký các MBeans để Micrometer/Tomcat binder có thể lấy thông tin ở JVM. Remote JMX exposure là một cấu hình bảo mật khác, không nên bật công khai chỉ để scrape metrics.
+Enabling this property **does not turn on remote JMX over the network**, nor open port 1099. It registers embedded Tomcat's MBeans locally inside the JVM so Micrometer's Tomcat binder can read them. Remote JMX exposure is a separate security configuration and should never be opened publicly just to scrape metrics.
 
-### Những nhóm metric Tomcat phổ biến
+### Common Tomcat Metric Families
 
-| Meter name dạng Micrometer | Ý nghĩa | Điều cần lưu ý |
+| Micrometer-Style Meter Name | Meaning | Things to Watch |
 |---|---|---|
-| `tomcat.threads.busy` | Số worker threads đang xử lý | Có thể khác số JVM platform threads |
-| `tomcat.threads.current` | Threads đang tồn tại trong executor/pool được expose | Phụ thuộc connector và tên MBean |
-| `tomcat.threads.config.max` | Max threads cấu hình khi thuộc tính áp dụng | Shared Executor/virtual threads có semantics khác |
-| `tomcat.connections.current` | Connections đang mở trong Connector nếu binder hỗ trợ | Một connection không luôn tương đương một request |
-| `tomcat.connections.config.max` | Giới hạn connections config | Không thay thread pool headroom |
-| `tomcat.global.request` | Counter cho requests trên request processor | Phải kiểm tra bộ nhãn/type của binder |
-| `tomcat.global.error` | Counter errors của Tomcat | Không đồng nghĩa mọi lỗi nghiệp vụ/HTTP 4xx |
-| `tomcat.sessions.active.current` | Số active HttpSessions của một Manager khi binder tìm thấy | Không là toàn bộ sessions của mọi WAR nếu app registry riêng |
-| `tomcat.sessions.active.max` | Mức active sessions tối đa được ghi nhận | Không nhất thiết là `maxActiveSessions` hard limit |
-| `tomcat.sessions.created/expired/rejected` | Session lifecycle cumulative counters | Counter có thể reset khi restart |
+| `tomcat.threads.busy` | Worker threads currently processing | May differ from JVM platform thread counts |
+| `tomcat.threads.current` | Existing threads in the exposed executor/pool | Depends on connector and MBean name |
+| `tomcat.threads.config.max` | Configured max threads when applicable | Shared Executors/virtual threads have different semantics |
+| `tomcat.connections.current` | Open connections in the Connector if supported by binder | One connection does not always equal one request |
+| `tomcat.connections.config.max` | Configured connection cap | Does not replace thread pool headroom |
+| `tomcat.global.request` | Request counter on the request processor | Check the binder's tag set/type |
+| `tomcat.global.error` | Tomcat error counter | Does not map 1:1 to business errors/HTTP 4xx |
+| `tomcat.sessions.active.current` | Active `HttpSession` count of a Manager when found | Not total sessions across all WARs if each has its own registry |
+| `tomcat.sessions.active.max` | Peak active sessions recorded | Not necessarily the `maxActiveSessions` hard limit |
+| `tomcat.sessions.created/expired/rejected` | Cumulative session lifecycle counters | Counters reset on restart |
 
-Tên trong bảng phản ánh các **meter families thường gặp**, không cam kết mỗi phiên bản Boot/Micrometer/Tomcat đều expose mọi meter. Chẳng hạn `tomcat.sessions.*` có thể thiếu nếu ứng dụng chưa tạo Servlet Context/Manager phù hợp hoặc binder không tìm được Manager; một số gauges khác có thể không có với virtual-thread executor.
+Names in the table reflect **common meter families**, not a guarantee every Boot/Micrometer/Tomcat release exposes every meter. For example, `tomcat.sessions.*` may be absent before a Servlet Context/Manager initializes or if the binder cannot locate a Manager; certain gauges may be absent under a virtual-thread executor.
 
-### Đặc biệt: `tomcat.threads.busy` khác `jvm.threads.live`
+### Specifically: `tomcat.threads.busy` Differs from `jvm.threads.live`
 
 ~~~text
 JVM live platform threads    = 340
@@ -487,20 +487,20 @@ CPU process                  = 35%
 HTTP p99                     = 4.5 s
 ~~~
 
-Ví dụ giả định này gợi ý request workers đang chờ DB pool hoặc external I/O dù CPU thấp. Tăng `server.tomcat.threads.max` ngay có thể chỉ làm request chờ nhiều hơn. Cần xem DB wait time, request queue, thread dumps và tracing trước.
+This hypothetical snapshot suggests request workers are blocked waiting on the DB pool or external I/O despite low CPU. Immediately raising `server.tomcat.threads.max` will likely make more requests wait. Inspect DB wait times, request queues, thread dumps, and traces first.
 
-**Không lấy JVM ThreadMXBean để đếm virtual threads Java 21.** Khi dùng virtual threads executor, Micrometer cần binder/JFR/JDK-specific metrics riêng, và `maxThreads` không còn cùng ý nghĩa như pool platform threads truyền thống.
+**Do not use JVM `ThreadMXBean` to count Java 21 virtual threads.** When using a virtual-thread executor, Micrometer needs dedicated binders/JFR/JDK-specific metrics, and `maxThreads` no longer carries the same meaning as a traditional platform thread pool.
 
-## 11. Cách kiểm tra Tomcat meter có được xuất thật không
+## 11. Verifying Whether Tomcat Meters Are Actually Exported
 
-Trên môi trường lab có Actuator `metrics` được bảo vệ:
+In a lab with secured Actuator `metrics`:
 
 ~~~bash
-# URLs dùng localhost lab; nếu server có auth, dùng credentials qua vault.
+# URLs use localhost lab; if server requires auth, pull credentials from vault.
 curl --fail-with-body --silent \
   http://127.0.0.1:8080/actuator/metrics
 
-# Ví dụ meter names, chỉ có dữ liệu nếu binder đã đăng ký.
+# Example meter names; data exists only if the binder registered them.
 curl --fail-with-body --silent \
   http://127.0.0.1:8080/actuator/metrics/tomcat.threads.busy
 
@@ -508,7 +508,7 @@ curl --fail-with-body --silent \
   http://127.0.0.1:8080/actuator/metrics/tomcat.sessions.active.current
 ~~~
 
-Một response tương tự (giả định):
+Hypothetical response:
 
 ~~~json
 {
@@ -522,20 +522,20 @@ Một response tương tự (giả định):
 }
 ~~~
 
-Nếu meter trả 404, không kết luận ngay Tomcat không chạy. Cần kiểm tra:
+If a meter returns 404, do not jump to concluding Tomcat is not running. Check:
 
-1. Spring Boot app có thực sự dùng **Tomcat**, hay đang dùng Jetty/Undertow/Netty?
-2. Đây là **embedded** Tomcat hay external standalone WAR?
-3. `server.tomcat.mbeanregistry.enabled=true` đã được áp đúng profile/release với embedded Tomcat chưa?
-4. Actuator dependency có mặt, `metrics` được expose và auth có cho phép không?
-5. Tomcat MBeans đã được đăng ký trong JVM, có Connector/Manager tương ứng không?
-6. Metric đã được filter/disable qua `management.metrics.enable.*` hoặc MeterFilter chưa?
-7. App có đang gọi sai port/context path/proxy route không?
-8. Bản Micrometer có đổi tên/thêm tags cho meter đó không?
+1. Does the Spring Boot app actually run **Tomcat**, or Jetty/Undertow/Netty?
+2. Is this **embedded** Tomcat or an external standalone WAR?
+3. Was `server.tomcat.mbeanregistry.enabled=true` applied to the active profile/release on embedded Tomcat?
+4. Is the Actuator dependency present, `metrics` exposed, and auth permitting access?
+5. Are Tomcat MBeans registered in the JVM with matching Connector/Manager?
+6. Was the metric disabled/filtered via `management.metrics.enable.*` or a `MeterFilter`?
+7. Are you calling the wrong port/context path/proxy route?
+8. Did the Micrometer version rename or change tags on that meter?
 
-### Actuator metric names và Prometheus names khác nhau
+### Actuator Metric Names Differ from Prometheus Names
 
-Trong `/actuator/metrics`, dùng **tên Micrometer có dấu chấm**, ví dụ `jvm.memory.max`. Trong `/actuator/prometheus`, Prometheus registry chuẩn hóa theo naming convention, thường đổi dấu chấm sang dấu gạch dưới và thêm hậu tố đơn vị/counter:
+In `/actuator/metrics`, Micrometer uses **dot-separated names**, such as `jvm.memory.max`. In `/actuator/prometheus`, the Prometheus registry normalizes per its conventions, typically converting dots to underscores and appending unit/counter suffixes:
 
 ~~~text
 Micrometer:
@@ -543,45 +543,45 @@ Micrometer:
   jvm.memory.used
   http.server.requests
 
-Prometheus (ví dụ, tùy version/type):
+Prometheus (illustrative, depends on version/type):
   tomcat_threads_busy_threads
   jvm_memory_used_bytes
   http_server_requests_seconds_count
   http_server_requests_seconds_sum
 ~~~
 
-Không chuyển tên bằng cách tự động thay dấu chấm rồi đoán hậu tố. **Xem output thực tại `/actuator/prometheus`** trước khi viết PromQL hoặc alert; Micrometer naming, base units, tags và histogram options thay đổi theo bản.
+Never blindly convert names by replacing dots with underscores and guessing suffixes. **Inspect the actual output of `/actuator/prometheus`** before writing PromQL or alerts; Micrometer naming, base units, tags, and histogram options change across versions.
 
-## 12. Metrics JVM, HTTP, DB và Tomcat cần xem cùng nhau
+## 12. View JVM, HTTP, DB, and Tomcat Metrics Together
 
-Các metrics không thuộc Tomcat vẫn rất quan trọng để tìm bottleneck:
+Non-Tomcat metrics remain vital to locating bottlenecks:
 
-| Nhóm Micrometer | Ví dụ | Diễn giải |
+| Micrometer Group | Examples | Interpretation |
 |---|---|---|
-| JVM heap | `jvm.memory.used/max/committed` | Tổng heap/non-heap theo memory pool/area |
-| JVM GC | `jvm.gc.pause`, allocation/promotion nếu có | Pause/event, cần xem p95/p99 và after-GC live set |
-| JVM threads | `jvm.threads.live/daemon/peak` | Platform threads, không bao gồm mọi virtual threads |
-| Process/system | `process.cpu.usage`, `system.cpu.usage`, uptime | JVM CPU và node CPU, không phải cgroup throttling đầy đủ |
-| Tomcat | `tomcat.threads.*`, `tomcat.connections.*`, `tomcat.sessions.*` | Connector/Executor và session Manager |
+| JVM heap | `jvm.memory.used/max/committed` | Heap/non-heap totals by memory pool/area |
+| JVM GC | `jvm.gc.pause`, allocation/promotion if present | Pauses/events; watch p95/p99 and post-GC live set |
+| JVM threads | `jvm.threads.live/daemon/peak` | Platform threads; excludes all virtual threads |
+| Process/system | `process.cpu.usage`, `system.cpu.usage`, uptime | JVM CPU and node CPU; not full cgroup throttling |
+| Tomcat | `tomcat.threads.*`, `tomcat.connections.*`, `tomcat.sessions.*` | Connector/Executor and session Manager |
 | HTTP server | `http.server.requests` | Route-level RPS, latency, status/outcome |
-| DB pool | `jdbc.connections.active/idle/max`, `hikaricp.*` | Connection saturation và wait/pool activity |
-| Application | `application.started.time`, `application.ready.time` | Startup và readiness durations |
-| Security/business | Login failures, cart errors, payment errors | Correctness vượt ngoài JVM metrics |
+| DB pool | `jdbc.connections.active/idle/max`, `hikaricp.*` | Connection saturation and borrow/pool wait |
+| Application | `application.started.time`, `application.ready.time` | Startup and readiness durations |
+| Security/business | Login failures, cart errors, payment errors | Correctness beyond JVM metrics |
 
-**Một source quan sát không thể giải thích mọi vấn đề.** Nếu HTTP p99 tăng và Tomcat busy threads gần max nhưng GC ổn, xem database/external service. Nếu active sessions tăng cùng Old Gen live set, xem session attributes/TTL. Nếu container bị `OOMKilled` dù `jvm.memory.used` không quá cao, xem RSS/cgroup, Metaspace, direct buffers và native thread stacks.
+**No single telemetry source explains everything.** If HTTP p99 climbs and Tomcat busy threads near max while GC looks calm, check the database/external services. If active sessions grow alongside Old Gen live set, inspect session attributes/TTLs. If a container gets `OOMKilled` while `jvm.memory.used` looks modest, inspect RSS/cgroup, Metaspace, direct buffers, and native thread stacks.
 
-### Application metrics trong multi-WAR Tomcat
+### Application Metrics in Multi-WAR Tomcat
 
-Actuator của `/shop` có thể expose HTTP timers chỉ cho những request đi qua Spring MVC của `/shop`. Servlet filters/valves và các WAR khác không nhất thiết được ghi theo cùng metric. Tomcat `GlobalRequestProcessor` metric đo tầng connector có thể bao toàn bộ webapps. Tránh so hai counters như thể phải bằng nhau byte-for-byte.
+`/shop`'s Actuator exposes HTTP timers only for requests passing through `/shop`'s Spring MVC. Servlet filters/valves and sibling WARs are not necessarily recorded under that same metric. Tomcat's `GlobalRequestProcessor` metric measures at the connector level across all webapps. Avoid expecting two counters at different scopes to match byte-for-byte.
 
-Tương tự, nếu một Tomcat đang phục vụ nhiều Context, không cộng `jvm.memory.used` của từng WAR — tất cả có thể phản ánh cùng JVM, dẫn tới double counting.
+Similarly, if one Tomcat serves multiple Contexts, never sum `jvm.memory.used` across WARs—all reflect the same JVM, causing double counting.
 
-## 13. Prometheus: scrape, histogram và dashboard
+## 13. Prometheus: Scraping, Histograms, and Dashboards
 
-Để Prometheus lấy metrics, ứng dụng cần `micrometer-registry-prometheus` và endpoint `prometheus` được phép truy cập trên **mạng quan sát**. Mẫu cấu hình phía Prometheus:
+For Prometheus to scrape metrics, the app needs `micrometer-registry-prometheus` and an accessible `prometheus` endpoint on the **observability network**. Sample Prometheus config:
 
 ~~~yaml
-# Trích từ prometheus.yml ở staging, không phải cấu hình bảo mật đầy đủ.
+# Excerpt from staging prometheus.yml, not a complete security config.
 scrape_configs:
   - job_name: "shop-spring-boot"
     metrics_path: "/actuator/prometheus"
@@ -595,19 +595,19 @@ scrape_configs:
           environment: "staging"
 ~~~
 
-IPs là ví dụ, không yêu cầu app có hai địa chỉ đó. Khi mỗi pod/container có IP biến động, dùng Kubernetes service discovery/ServiceMonitor/PodMonitor tương ứng thay vì danh sách tĩnh. Khi WAR có context path `/shop`, `metrics_path` có thể phải là `/shop/actuator/prometheus`; với management port riêng dùng port/path đúng.
+IPs are examples, not a requirement to have those two addresses. When pod/container IPs are dynamic, use Kubernetes service discovery/`ServiceMonitor`/`PodMonitor` instead of static lists. When a WAR uses context path `/shop`, `metrics_path` may need to be `/shop/actuator/prometheus`; with a separate management port, target that port/path.
 
-### Rủi ro khi scrape qua public load balancer
+### Risk of Scraping Through a Public Load Balancer
 
-Nếu Prometheus chỉ scrape một VIP load-balanced và LB đổi backend mỗi lần, time series `jvm.*`/`tomcat.*` có thể nhảy giữa JVMs; cumulative counters cũng reset bất ngờ theo node, gây biểu đồ sai. **Hãy scrape từng JVM/pod riêng** qua endpoint được bảo vệ, gắn `instance`/`pod`/`release` và không cho client Internet truy cập metrics.
+If Prometheus scrapes a single load-balanced VIP and the LB rotates backends each scrape, `jvm.*`/`tomcat.*` time series bounce across JVMs and cumulative counters appear to reset unpredictably per node, corrupting charts. **Scrape each JVM/pod individually** via a secured endpoint, attach `instance`/`pod`/`release`, and block Internet access to metrics.
 
-Trong một Tomcat host có nhiều WAR, quyết định nơi xuất container/JVM metrics để tránh lặp. Với Spring Boot app A và B chia sẻ một JVM, hai ứng dụng có thể cùng xuất `jvm.*`, làm trùng thời gian quan sát khi query sum. Phân loại metrics theo cấp **process** hay **application**.
+On a Tomcat host running multiple WARs, decide where container/JVM metrics are exported to prevent duplication. When Spring Boot apps A and B share one JVM, both may export `jvm.*`, doubling numbers in `sum()` queries. Classify metrics as **process-level** vs. **application-level**.
 
-### Các truy vấn PromQL minh họa
+### Illustrative PromQL Queries
 
-Tất cả truy vấn dưới đây giả định metric names/tags thực tế tương thích; kiểm tra tại `/actuator/prometheus` trước khi dùng.
+All queries below assume matching metric names/tags; check `/actuator/prometheus` before deploying.
 
-**Requests/second theo instance:**
+**Requests/second per instance:**
 
 ~~~promql
 sum by (instance) (
@@ -615,7 +615,7 @@ sum by (instance) (
 )
 ~~~
 
-**Tỷ lệ HTTP 5xx:**
+**HTTP 5xx ratio:**
 
 ~~~promql
 100 * sum by (instance) (
@@ -628,7 +628,7 @@ sum by (instance) (
 )
 ~~~
 
-Với một hệ thống không dùng status label dạng `"500"`/`"503"` mà dùng `outcome`, điều chỉnh theo series đã expose. Denominator cần cùng tập traffic với numerator; hai phía trong ví dụ đã áp cùng filter exclusions để tránh trộn probe traffic với user-facing APIs. `clamp_min` tránh chia 0 nhưng giá trị khi traffic ít phải được trình bày là không đủ mẫu, không “dịch vụ khỏe 100%”.
+If your stack uses `outcome` rather than `status` labels like `"500"`/`"503"`, adjust to match exposed series. Denominator and numerator must cover the exact same traffic slice; both sides here exclude probes to avoid diluting user-facing API ratios. `clamp_min` prevents divide-by-zero, though low-traffic windows must be displayed as insufficient sample size rather than "100% healthy."
 
 **Tomcat thread utilization:**
 
@@ -639,9 +639,9 @@ tomcat_threads_busy_threads
 clamp_min(tomcat_threads_config_max_threads, 1)
 ~~~
 
-Chỉ có ý nghĩa với connector/thread pool expose được cả hai gauges, cùng labels và max thread semantics phù hợp. Khi dùng shared Executor hoặc virtual threads, không tùy tiện áp ngưỡng 90% theo metric `maxThreads` của Connector vốn có thể không điều khiển executor thực.
+Meaningful only when the connector/thread pool exposes both gauges with matching labels and platform-pool max thread semantics. When using a shared Executor or virtual threads, do not blindly alert at 90% against a Connector `maxThreads` metric that no longer controls the real executor.
 
-**Heap usage theo instance:**
+**Heap usage per instance:**
 
 ~~~promql
 sum by (instance) (
@@ -649,11 +649,11 @@ sum by (instance) (
 )
 ~~~
 
-Muốn tính phần trăm heap max, phải kiểm tra `max` của pool hợp lệ và tử/mẫu cùng scope; một số memory pools có `max=-1` hoặc không xác định. Đừng chia cho mẫu số âm hay cộng hai exporter của cùng JVM.
+To compute heap max percentage, verify valid pool `max` values and matching numerator/denominator scopes; some pools report `max=-1` or undefined. Never divide by a negative denominator or sum two exporters from the same JVM.
 
-### HTTP p99 cần histogram buckets
+### HTTP p99 Requires Histogram Buckets
 
-Một Micrometer timer có `_sum` và `_count` chỉ giúp tính **mean duration**, không đủ để suy p99. Muốn query:
+A Micrometer timer with only `_sum` and `_count` yields **mean duration**, insufficient for p99. To query:
 
 ~~~promql
 histogram_quantile(
@@ -664,58 +664,58 @@ histogram_quantile(
 )
 ~~~
 
-phải có `_bucket` histogram series thực. Để bật histogram cho một meter đã định nghĩa, có thể cân nhắc cấu hình theo tài liệu phiên bản:
+actual `_bucket` histogram series must exist. To enable histograms for a defined meter, configure per your version's docs:
 
 ~~~properties
-# Chỉ minh họa; kiểm tra lại naming trong Spring Boot release đang dùng.
+# Illustrative only; verify exact naming in your Spring Boot release.
 management.metrics.distribution.percentiles-histogram.http.server.requests=true
 ~~~
 
-Histogram làm tăng số time series và chi phí scrape/storage. Chọn buckets/SLO boundaries theo latency objectives, tránh bật cho mọi meter có nhiều tag. Khi tính p99 toàn service từ histogram, cộng **buckets** rồi tính quantile — không lấy trung bình p99 từng pod.
+Histograms multiply time series and scrape/storage cost. Pick buckets/SLO boundaries around latency objectives rather than enabling histograms on high-cardinality tagged meters. When calculating service-wide p99 from histograms, sum **buckets** first and then compute the quantile—never average per-pod p99s.
 
-## 14. Dashboard Tomcat/Spring Boot tối thiểu
+## 14. Minimum Tomcat/Spring Boot Dashboard
 
-Một dashboard giúp on-call trả lời **server có sẵn sàng không**, **người dùng bị ảnh hưởng không**, **giới hạn ở đâu**:
+A dashboard helps on-call answer **is the server ready**, **are users impacted**, and **where is the limit**:
 
-| Khu vực | Biểu đồ/giá trị | Đọc kèm để tránh hiểu sai |
+| Section | Charts / Values | Read Alongside to Avoid Misreading |
 |---|---|---|
-| Release & availability | Số Ready replicas, version, restarts, transition time | Rollout/drain, lỗi ứng dụng |
-| HTTP | RPS, 4xx/5xx, p50/p95/p99, inflight nếu có | Theo URI template, status, instance |
-| Tomcat workers | busy/current/max, connection count, queued requests nếu có | DB wait, CPU, servlet async |
+| Release & availability | Ready replica count, version, restarts, transition times | Rollout/drain, app failures |
+| HTTP | RPS, 4xx/5xx, p50/p95/p99, inflight if present | By URI template, status, instance |
+| Tomcat workers | busy/current/max, connection count, queued requests if present | DB waits, CPU, servlet async |
 | Sessions | active, created, expired, rejected | Session TTL, logout, Old Gen |
-| JVM | heap used/committed/max, GC pause, threads, Metaspace | RSS/cgroup OOM, JFR/GC logs |
-| Dependencies | DB active/idle/max, connection wait, outbound HTTP latency | Worker thread blocking |
-| Observability health | Prometheus scrape up, exporter errors, gaps | Mất metric không phải giá trị 0 |
-| Business | Login success, cart/checkout errors, idempotency mismatches | Correctness sau rollout |
+| JVM | heap used/committed/max, GC pauses, threads, Metaspace | RSS/cgroup OOM, JFR/GC logs |
+| Dependencies | DB active/idle/max, connection waits, outbound HTTP latency | Worker thread blocking |
+| Observability health | Prometheus scrape `up`, exporter errors, gaps | Missing metrics are not zero |
+| Business | Login success, cart/checkout errors, idempotency mismatches | Post-rollout correctness |
 
-### Dashboard nên drill-down theo node/Context
+### Dashboards Should Drill Down by Node/Context
 
-Nếu `busyThreads` của A là 195/200 nhưng B chỉ 30/200, xem sticky sessions, load balancer weights, connections/WebSockets và application specific traffic; một tổng `225/400` trông bình thường nhưng A có thể timeout. Nếu nhiều WAR chia sẻ pool, cần phân biệt metrics container với request metrics từng WAR để tìm Context gây tải.
+If node A's `busyThreads` hits 195/200 while B sits at 30/200, inspect sticky sessions, load balancer weights, long-lived connections/WebSockets, and app-specific traffic; an aggregate `225/400` looks fine while A is timing out. When multiple WARs share a pool, separate container metrics from per-WAR request metrics to pinpoint which Context drives load.
 
-### Chọn alert theo SLO, không chỉ heap %
+### Alert on SLOs, Not Just Heap %
 
-- **Ready replicas thấp hơn N-1 capacity:** phục vụ đang mong manh khi một node tiếp tục lỗi.
-- **Readiness flapping:** một node liên tục UP/DOWN, kiểm tra dependency và timeout chính probe.
-- **Tomcat busy/max duy trì cao cùng HTTP p99 tăng:** nghi queue, DB pool wait hoặc blocking Servlet.
-- **GC pause p99 tăng cùng request latency:** cần JFR/GC logs, live-set after GC.
-- **HTTP 5xx, lỗi phiên hoặc login failures tăng sau release:** canary rollback gate.
-- **Tomcat sessions rejected tăng:** kiểm tra `maxActiveSessions`, tạo session ngoài ý muốn, capacity.
-- **Prometheus scrape `up=0` nhưng app vẫn trả response:** exporter/ACL/mTLS mismatch hoặc management endpoint lỗi.
+- **Ready replicas below N-1 capacity:** service is fragile if one more node fails.
+- **Readiness flapping:** a node flipping UP/DOWN repeatedly; check dependencies and probe timeouts.
+- **High sustained Tomcat busy/max alongside rising HTTP p99:** suspect queues, DB pool waits, or blocking Servlets.
+- **GC pause p99 rising alongside request latency:** inspect JFR/GC logs and post-GC live set.
+- **HTTP 5xx, session errors, or login failures rising post-release:** canary rollback gate.
+- **Rising Tomcat rejected sessions:** inspect `maxActiveSessions`, unintended session creation, capacity.
+- **Prometheus scrape `up=0` while app still serves requests:** exporter/ACL/mTLS mismatch or broken management endpoint.
 
-Ngưỡng/sustain duration phải từ baseline/load test, không dùng số tuyệt đối cho mọi JVM. Một chỉ số CPU thấp không bảo đảm Tomcat còn khả năng xử lý nếu request đang bị block ở external services.
+Thresholds and sustain durations must come from baselines/load tests rather than universal constants across all JVMs. Low CPU does not prove Tomcat has spare serving capacity if requests block on external services.
 
-## 15. Tùy chỉnh Micrometer: meter naming, tags và tính bền vững
+## 15. Customizing Micrometer: Meter Naming, Tags, and Sustainability
 
-Micrometer là API thu metrics; Actuator giúp Boot auto-bind. Tên metric/nội dung metric phụ thuộc **đối tượng đo**:
+Micrometer is the metrics API; Actuator handles Boot auto-binding. Metric names/types depend on **what is measured**:
 
-- **Gauge:** giá trị hiện tại như busy threads, sessions active, heap used.
-- **Counter:** tổng sự kiện từ lúc process start như sessions created hoặc request count; chỉ số này thường reset khi restart.
-- **Timer/DistributionSummary:** đếm, tổng thời gian/lượng và histogram tùy cấu hình.
-- **Long-task timer:** đo công việc đang chạy dài nếu workload phù hợp.
+- **Gauge:** instantaneous value such as busy threads, active sessions, heap used.
+- **Counter:** cumulative events since process start such as sessions created or request count; resets on restart.
+- **Timer/DistributionSummary:** counts, total time/amount, and histograms depending on config.
+- **Long-task timer:** measures actively running long tasks when suited to the workload.
 
-### Ví dụ metric nghiệp vụ
+### Business Metric Example
 
-Một service có thể ghi count giao dịch xử lý thành công:
+A service can count successfully processed orders:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -734,107 +734,107 @@ public class OrderMetrics {
     }
 
     public void recordCommittedOrder() {
-        // Chỉ gọi SAU khi biết giao dịch đã commit thành công.
+        // Call ONLY AFTER confirming the transaction committed successfully.
         ordersSucceeded.increment();
     }
 }
 ~~~
 
-Đoạn code chỉ minh họa pattern instrumentation, **không** giải quyết exactly-once transactions. Nếu service tăng counter trước khi DB commit, dashboard có thể báo thành công dù giao dịch rollback. Với yêu cầu kiểm toán, cần durable business events/outbox chứ không chỉ in-process counter.
+This snippet only illustrates instrumentation patterns; it **does not** provide exactly-once transactions. Incrementing the counter before DB commit makes dashboards report success even when transactions roll back. For audit guarantees, use durable business events/outbox rather than in-process counters alone.
 
-### Kiểm soát cardinality
+### Controlling Cardinality
 
-Nên dùng tags ít biến thể như `service`, `instance`, `environment`, `outcome`, `method`, `uri` ở dạng template (`/orders/{id}`). Không dùng:
+Prefer low-cardinality tags such as `service`, `instance`, `environment`, `outcome`, `method`, and templated `uri` (`/orders/{id}`). Never use:
 
-- Session ID, JWT, cookie, CSRF token.
-- User ID/email/IP cá nhân.
-- Full raw URL path với hàng triệu ID hoặc query parameters.
-- Exception stack trace, SQL query string.
-- Thread name/connection ID thay đổi liên tục cho mọi sample.
+- Session IDs, JWTs, cookies, CSRF tokens.
+- User IDs/emails/personal IPs.
+- Unbounded raw URL paths with millions of IDs or query parameters.
+- Exception stack traces, SQL query strings.
+- Per-request/per-sample changing thread names or connection IDs.
 
-Nếu tạo một time series cho mỗi request hoặc user, Prometheus có thể bị cardinality explosion, mất bộ nhớ và giảm hiệu năng giám sát.
+Creating a new time series per request or user triggers cardinality explosion in Prometheus, exhausting memory and degrading observability.
 
-### Dùng `MeterFilter`/Observations có chủ đích
+### Using `MeterFilter`/Observations Purposefully
 
-Khi cần đặt quy tắc tag hoặc loại bỏ meter, dùng Micrometer `MeterFilter`/Spring Observation configuration theo version đã chọn. Cẩn thận khi xóa metric: các dashboards/alerts có thể mất tín hiệu thay vì ứng dụng thực sự khỏe hơn. Cần có contract về tên, labels và ownership giữa app team và SRE.
+To enforce tag rules or filter meters, use Micrometer `MeterFilter`/Spring Observation configuration matching your version. Be cautious when dropping meters: dashboards and alerts lose visibility rather than the app getting healthier. Align names, labels, and ownership between app teams and SREs.
 
-## 16. Lưu lượng probe cũng ảnh hưởng metrics
+## 16. Probe Traffic Also Affects Metrics
 
-Kubelet thường gọi liveness/readiness mỗi vài giây, Prometheus scrape mỗi 10–30 giây. Nếu bạn tính RPS hoặc lỗi từ toàn bộ `http.server.requests` nhưng không phân biệt routes, một ứng dụng có business traffic thấp có thể bị probe chiếm phần lớn mẫu.
+Kubelet calls liveness/readiness every few seconds, and Prometheus scrapes every 10–30 seconds. Computing RPS or errors across raw `http.server.requests` without filtering routes lets probes dominate samples on low-traffic services:
 
 ~~~text
 Business requests:  10 requests/min
-Readiness probes:  12 requests/min
-Liveness probes:    4 requests/min
-Metrics scrapes:    4 requests/min
+Readiness probes:   12 requests/min
+Liveness probes:     4 requests/min
+Metrics scrapes:     4 requests/min
 -------------------------------
 Total HTTP events:  30 requests/min
 ~~~
 
-Các số chỉ minh họa; với nhiều Pod và probe/lb ở nhiều tầng, số requests health có thể còn lớn hơn. Cần xác nhận các endpoint Actuator có được ghi vào cùng `http.server.requests` hay không trong phiên bản/instrumentation thực tế. Sau đó dùng label theo route để phân loại hoặc cấu hình Observation filter phù hợp.
+Numbers are illustrative; across many Pods and multi-layer probes/LBs, health hits can be even higher. Check whether Actuator endpoints record into `http.server.requests` in your actual version/instrumentation, then filter by route label or configure an Observation filter accordingly.
 
-### Cảnh báo giả từ probe
+### False Alerts from Probes
 
-Khi một node đang drain, readiness 503 có thể **đúng chủ đích**; nếu tính 503 này vào alert “user-facing HTTP 5xx” mà không tách đường probe, một rollout an toàn tạo alert liên tục. Nhưng cũng không được lọc mọi 503 vô điều kiện, vì các API nghiệp vụ thực sự trả 503 phải được phát hiện.
+When a node is draining, readiness 503 can be **intentional**; counting those 503s inside a "user-facing HTTP 5xx" alert without excluding probe routes triggers noisy rollout alerts. Conversely, never strip all 503s unconditionally, or genuine API 503 outages go unseen.
 
-### Kiểm tra phản hồi trực tiếp
+### Direct Response Check
 
 ~~~bash
-# Trên máy có quyền kiểm tra private endpoint.
+# On a machine authorized to inspect private endpoints.
 curl -i --max-time 3 http://127.0.0.1:8080/livez
 curl -i --max-time 3 http://127.0.0.1:8080/readyz
 curl -i --max-time 3 http://127.0.0.1:8080/actuator/health
 ~~~
 
-Cần xác minh **HTTP code** và thời gian trả lời, không chỉ JSON body có chữ `UP`. Cũng phải test public LB path/Host/TLS bằng client thật khi cần, vì localhost request bỏ qua proxy, WAF và TLS termination.
+Check both **HTTP status code** and response time, not just `"UP"` in the JSON body. Also test public LB paths/Host/TLS from real clients when needed, since localhost bypasses proxies, WAFs, and TLS termination.
 
-## 17. Bảo mật Actuator và cổng quản trị
+## 17. Securing Actuator and the Management Port
 
-Actuator chứa nhiều endpoint cực kỳ nhạy cảm nếu được expose:
+Actuator exposes highly sensitive endpoints if left open:
 
-| Endpoint | Rủi ro |
+| Endpoint | Risk |
 |---|---|
-| `health` với details | Tiết lộ dependency names, internal hostnames, trạng thái nhạy cảm |
-| `info` | Có thể lộ version/git/build metadata nếu cấu hình rộng |
-| `metrics`/`prometheus` | Lộ traffic patterns, JVM sizing, backend identities |
-| `env`/`configprops` | Có thể lộ config nội bộ, dù có sanitization |
-| `beans`/`mappings` | Lộ topology class và application routes |
+| `health` with details | Leaks dependency names, internal hostnames, sensitive status |
+| `info` | Can reveal version/git/build metadata if overly verbose |
+| `metrics`/`prometheus` | Reveals traffic patterns, JVM sizing, backend identities |
+| `env`/`configprops` | Can leak internal config despite sanitization |
+| `beans`/`mappings` | Exposes class topology and application routes |
 | `threaddump` | Stack traces, class names, internal addresses/requests |
-| `heapdump` | Có thể chứa password, session tokens và dữ liệu người dùng |
-| `loggers` | Thay logger level nếu cho phép write; ảnh hưởng volume và khả năng lộ dữ liệu |
-| `shutdown` | Dừng service nếu được bật và caller có quyền |
+| `heapdump` | Can contain passwords, session tokens, and user data |
+| `loggers` | Alters log levels if writes allowed; affects volume and leakage risk |
+| `shutdown` | Stops service if enabled and caller authorized |
 
-### Exposure không phải authentication
+### Exposure Is Not Authentication
 
-Cấu hình:
+Configuring:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,metrics,prometheus
 ~~~
 
-chỉ xác định endpoints được route qua HTTP, **không tự xác thực người gọi**. Phải thiết kế network ACL/Private Service/Ingress rules, Spring Security authorization, mTLS hoặc monitoring gateway cho production. Không route `/actuator/prometheus` từ public load balancer chỉ vì Prometheus cần scrape.
+only decides which endpoints are routed over HTTP—it **does not authenticate callers**. Production requires network ACLs/Private Services/Ingress rules, Spring Security authorization, mTLS, or a monitoring gateway. Never route `/actuator/prometheus` through a public load balancer simply so Prometheus can scrape.
 
-Nếu Spring Security được dùng:
+When using Spring Security:
 
-- Khi tự khai báo `SecurityFilterChain`, phải quản lý explicit security cho Actuator paths thay vì dựa vào default auto-security behavior.
-- Đặt quyền read-only/role monitoring riêng; không cấp quyền management/admin cho tài khoản chỉ scrape.
-- Đảm bảo `/livez`/`/readyz` vẫn truy cập được từ kubelet/LB theo network policy nhưng không public diagnostics.
-- Không gộp health probe credentials vào cùng quyền deploy/DB admin.
-- Cân nhắc `management.server.address` để bind vào private interface khi dùng management port riêng ở deployment hỗ trợ.
+- When defining a custom `SecurityFilterChain`, explicitly secure Actuator paths rather than relying on default auto-security behavior.
+- Grant a dedicated read-only monitoring role rather than giving scrapers management/admin privileges.
+- Ensure `/livez`/`/readyz` stay reachable by kubelet/LB per network policy without exposing diagnostics publicly.
+- Never share health probe credentials with deploy/DB admin roles.
+- Consider `management.server.address` to bind a private interface when using a separate management port in supported deployments.
 
-### Spring Boot 4 có thể điều khiển access riêng
+### Spring Boot 4 Supports Granular Access Controls
 
-Trong các bản Spring Boot mới hỗ trợ management endpoint access policy, có thể giới hạn `read-only` hoặc `none` bằng `management.endpoint.<id>.access` và `management.endpoints.access.*`, ngoài danh sách exposure. Khi nâng từ Boot 3.x sang 4.x, kiểm tra properties đã thay đổi và xác minh endpoint thực sự có thể truy cập theo role/port/method yêu cầu.
+In newer Spring Boot versions supporting management endpoint access policies, you can restrict endpoints to `read-only` or `none` via `management.endpoint.<id>.access` and `management.endpoints.access.*` independently of exposure lists. When upgrading from Boot 3.x to 4.x, check changed properties and verify actual accessibility per role, port, and HTTP method.
 
-**Không sao chép một “mọi endpoint đều được exposure” profile từ staging sang production.** Đặc biệt `heapdump`, `threaddump`, `env`, `loggers`, `mappings`, `configprops`, `shutdown` cần chính sách tách biệt, audit, rate limits và TLS.
+**Never copy an "expose everything" profile from staging into production.** `heapdump`, `threaddump`, `env`, `loggers`, `mappings`, `configprops`, and `shutdown` require strict isolation, auditing, rate limits, and TLS.
 
-### Heap dump không phải dữ liệu log thông thường
+### Heap Dumps Are Not Ordinary Log Data
 
-Heap dumps có thể chứa toàn bộ `HttpSession` attributes, credentials, người dùng và token. Nếu cần phân tích OOME qua Actuator/JDK, ưu tiên thu trong môi trường có quyền giới hạn, lưu vào vùng mã hóa, có retention, và tránh download qua HTTP public. Không bật `heapdump` chỉ vì muốn có thêm metric.
+Heap dumps can hold entire `HttpSession` attributes, credentials, user data, and tokens. If investigating an OOME via Actuator/JDK, collect dumps in restricted environments, store encrypted with strict retention, and avoid downloading over public HTTP. Never enable `heapdump` just to get extra metrics.
 
-## 18. Graceful shutdown và readiness trong rolling deployment
+## 18. Graceful Shutdown and Readiness in Rolling Deployments
 
-Khi rolling một Spring Boot service nhúng Tomcat, readiness phải giúp LB tránh gửi traffic mới tới instance sắp dừng, còn graceful shutdown dành thời gian cho các requests đang xử lý. Spring Boot hỗ trợ:
+During a rolling deploy of a Spring Boot service embedding Tomcat, readiness steers LBs away from sending new traffic to the stopping instance, while graceful shutdown gives active requests time to complete. Spring Boot supports:
 
 ~~~yaml
 server:
@@ -852,9 +852,9 @@ management:
         add-additional-paths: true
 ~~~
 
-`server.shutdown=graceful` là cấu hình minh họa rõ chủ đích; ở Spring Boot 3.x cần kiểm tra mặc định của release đang dùng, còn các tài liệu Spring Boot 4.x mới ghi graceful shutdown được bật mặc định cho embedded web servers được hỗ trợ. `timeout-per-shutdown-phase` cấp thời gian cho một shutdown phase, **không có nghĩa hệ thống sẽ hoàn thành mọi streaming/WebSocket/request dài trong 30 giây**.
+`server.shutdown=graceful` illustrates explicit intent; in Spring Boot 3.x check your release's default, while newer Spring Boot 4.x docs note graceful shutdown is enabled by default for supported embedded web servers. `timeout-per-shutdown-phase` allocates time per shutdown phase; **it does not mean all streaming/WebSockets/long requests finish within 30 seconds**.
 
-### Một quy trình triển khai đúng thứ tự
+### Properly Ordered Deployment Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -864,399 +864,399 @@ sequenceDiagram
     participant B as Spring Boot + Tomcat B
     participant U as Client
 
-    Ops->>A: Bắt đầu drain / readiness từ chối traffic
-    A-->>LB: Readiness 503 hoặc EndpointSlice terminating
-    LB->>B: Chọn B cho request mới
-    U->>A: Một request cũ vẫn in-flight
-    A-->>U: Hoàn thành request trong grace window nếu có thể
+    Ops->>A: Begin drain / readiness refuses traffic
+    A-->>LB: Readiness 503 or EndpointSlice terminating
+    LB->>B: Pick B for new requests
+    U->>A: An older request still in flight
+    A-->>U: Finish request within grace window if possible
     Ops->>A: SIGTERM / stop application context
-    A-->>Ops: Đã shutdown
-    Ops->>A: Deploy/start release mới
-    A-->>LB: /readyz 200 sau init
-    LB->>A: Trả traffic lại theo policy
+    A-->>Ops: Shutdown complete
+    Ops->>A: Deploy/start new release
+    A-->>LB: /readyz 200 after init
+    LB->>A: Return traffic per policy
 ~~~
 
-Trình tự ở đây là ý tưởng vận hành, không phải guarantee của từng Ingress. Thời gian truyền EndpointSlice/health state và connection reuse có thể khiến một số requests cũ vẫn tới instance trong giai đoạn drain; cần **quan sát in-flight requests, timeout và grace period** thực tế.
+This sequence is an operational target, not a guarantee for every Ingress. EndpointSlice/health propagation delays and connection reuse can still send old traffic to the instance during draining; monitor **actual in-flight requests, timeouts, and grace periods**.
 
-### Session ảnh hưởng rolling như thế nào?
+### How Do Sessions Impact Rolling Deploys?
 
-Nếu Spring Boot lưu `HttpSession` trong Tomcat local `StandardManager`, khi A bị thay bằng Pod mới session ở A có thể mất; LB còn node B không đồng nghĩa B có state của A. Có thể dùng sticky session để giảm việc đổi node lúc bình thường, nhưng muốn giữ phiên khi A chết phải thiết kế Tomcat replication hoặc external session store (ví dụ Spring Session) **và kiểm thử serialization/compatibility** trong cửa sổ mixed-version.
+If Spring Boot stores `HttpSession` in Tomcat's local `StandardManager`, replacing A with a new Pod loses A's sessions; node B staying up does not mean B holds A's state. Sticky sessions reduce node hopping during normal traffic, yet surviving A's termination requires Tomcat replication or an external session store (such as Spring Session) **and testing serialization compatibility** during mixed-version windows.
 
-Khi two releases dùng cùng Redis/JDBC session store, R2 phải đọc được data R1; nếu rollback về R1 thì R1 có thể phải đọc data R2 ghi. Không được cho rằng Actuator readiness `UP` chứng minh tự động compatibility của serialized objects/auth tokens.
+When two releases share a Redis/JDBC session store, R2 must read R1's data; on rollback to R1, R1 may need to read R2-written data. Never assume Actuator readiness `UP` automatically proves serialized object/auth token compatibility.
 
-### POST đang xử lý khi node bị kill
+### In-Flight POSTs When a Node Is Killed
 
-Một POST có thể đã commit đơn hàng trong DB nhưng LB chưa nhận response. Nếu proxy retry sang node khác, có nguy cơ **duplicate order/payment**. Phải dùng idempotency keys/unique constraints/business deduplication; không bật retry non-idempotent bừa bãi chỉ để giảm 502/504 lúc deploy.
+A POST may commit an order in the DB right before the LB disconnects. If the proxy retries against another node, **duplicate orders/payments** can occur. Enforce idempotency keys, unique constraints, and business deduplication; never blindly turn on retries for non-idempotent requests just to mask rollout 502/504s.
 
-## 19. Actuator trong external Tomcat WAR: lưu ý vận hành
+## 19. Actuator in an External Tomcat WAR: Operational Notes
 
-Một WAR Spring Boot thường kế thừa `SpringBootServletInitializer` (theo hướng dẫn đóng gói WAR cho release tương ứng), dùng Servlet API do Tomcat container cung cấp và được triển khai qua Context path. Actuator ở trong Spring context của WAR, không quản lý vòng đời toàn bộ Tomcat host.
+A Spring Boot WAR typically extends `SpringBootServletInitializer` (per that release's WAR packaging guide), uses the Servlet API supplied by the Tomcat container, and deploys under a Context path. Actuator lives inside the WAR's Spring context rather than managing the entire Tomcat host lifecycle.
 
-### Khác biệt đáng chú ý
+### Notable Differences
 
-| Vấn đề | WAR trên external Tomcat |
+| Aspect | WAR on External Tomcat |
 |---|---|
-| URL probe | Ví dụ `/shop/actuator/health/readiness`, phải tính Context |
-| Main connector | Do standalone Tomcat `server.xml`/Executor quản lý |
-| `server.tomcat.mbeanregistry.enabled` | Property embedded không thay cấu hình Registry của Tomcat standalone |
-| Multiple WAR | Mỗi WAR có health/application metrics; container/JVM chung |
-| Restart | Redeploy WAR hoặc restart Tomcat là hai thao tác khác nhau |
-| `server.shutdown` | Không kiểm soát external container giống embedded server |
-| JMX Tomcat | MBeans có thể do container expose, cần kiểm soát attach/exporter |
-| Servlet/Tomcat API | Jakarta `jakarta.servlet.*` và WAR dependencies phải khớp version |
-| Spring Security | WAR path/management endpoints cần được bảo vệ trong chính Context |
+| Probe URL | E.g. `/shop/actuator/health/readiness`, must include Context |
+| Main connector | Managed by standalone Tomcat `server.xml`/Executor |
+| `server.tomcat.mbeanregistry.enabled` | Embedded property does not alter standalone Tomcat's MBean registry config |
+| Multiple WARs | Each WAR has its own health/app metrics; shared container/JVM |
+| Restart | Redeploying a WAR vs. restarting Tomcat are distinct actions |
+| `server.shutdown` | Does not control external container like an embedded server |
+| Tomcat JMX | MBeans may be exposed by container; control attach/exporters carefully |
+| Servlet/Tomcat API | Jakarta `jakarta.servlet.*` and WAR dependencies must match container version |
+| Spring Security | WAR paths/management endpoints must be secured within the Context itself |
 
-Một deployment có thể muốn **node readiness** (toàn Tomcat host) và **application readiness** (Context `/shop`) riêng:
+A deployment may separate **node readiness** (the whole Tomcat host) from **application readiness** (Context `/shop`):
 
 ~~~text
 Tomcat host A:
-  /shop/actuator/health/readiness  -> shop WAR có sẵn sàng?
-  /billing/actuator/health/readiness -> billing WAR có sẵn sàng?
+  /shop/actuator/health/readiness    -> is shop WAR ready?
+  /billing/actuator/health/readiness -> is billing WAR ready?
 
 Node-level Connector metrics:
-  Catalina MBeans / monitor agent -> Tomcat host có bận, lỗi, hết threads?
+  Catalina MBeans / monitor agent -> is Tomcat host busy, erroring, out of threads?
 ~~~
 
-LB route `/shop` và `/billing` có thể dùng các pools/health checks khác nhau. Nếu chỉ check `/shop`, không được tuyên bố `/billing` đã healthy. Ngược lại, nếu chỉ check Tomcat Manager server status, một WAR có thể chưa deploy/failed initialization trong khi Engine vẫn nhận requests.
+LBs routing `/shop` and `/billing` may use separate pools/health checks. Checking `/shop` alone never certifies `/billing` is healthy. Conversely, checking only Tomcat Manager server status can miss a WAR that failed initialization while the Engine keeps serving other routes.
 
-### Micrometer/Tomcat metrics trong external container
+### Micrometer/Tomcat Metrics in an External Container
 
-Đừng đặt `server.tomcat.mbeanregistry.enabled=true` trong WAR rồi nghĩ đó là cách duy nhất để Tomcat standalone có MBeans. MBean registry của standalone Tomcat đã có lifecycle và configuration của container; có thể quan sát qua JMX exporter/management agent riêng và kết hợp app-level Micrometer metrics.
+Do not set `server.tomcat.mbeanregistry.enabled=true` in a WAR thinking that is the sole way standalone Tomcat gets MBeans. Standalone Tomcat manages its own MBean registry lifecycle and configuration; observe it with a dedicated JMX exporter/management agent alongside app-level Micrometer metrics.
 
-Khi đăng ký binder trong một WAR tới MBeans của container, phải phân biệt:
+When binding a WAR's meter registry to container MBeans, remember:
 
-- Application meter registry bị hủy khi WAR redeploy.
-- Connector MBeans tồn tại ở mức JVM/Engine.
-- Tên ObjectName phụ thuộc Host, Service, Connector, app Context.
-- Hai WAR xuất cùng container MBeans sẽ tạo **duplicate samples** nếu aggregation không đúng.
-- Classloader/webapp lifecycle có thể để lại listeners/threads/metrics nếu cleanup không đúng.
+- Application meter registries are destroyed on WAR redeploy.
+- Connector MBeans exist at the JVM/Engine level.
+- ObjectNames depend on Host, Service, Connector, and app Context.
+- Two WARs exporting identical container MBeans create **duplicate samples** if aggregated carelessly.
+- Classloader/webapp lifecycle leaks can leave listeners/threads/metrics behind without proper cleanup.
 
-Một mô hình hiệu quả có thể là: Spring Actuator expose HTTP/business/health per WAR, còn một JMX exporter chạy **mỗi Tomcat JVM** lấy Connector/session MBeans, GC/threads, và hệ thống giám sát ghép bằng `instance`/`context` labels có kiểm soát.
+An effective pattern is having Spring Actuator expose per-WAR HTTP/business/health metrics, while a single **per-Tomcat-JVM** JMX exporter collects Connector/session MBeans and GC/threads, joining them cleanly via controlled `instance`/`context` labels.
 
-## 20. Khi ứng dụng Spring Boot không dùng Tomcat
+## 20. When a Spring Boot App Does Not Use Tomcat
 
-Spring Boot có thể chạy với Jetty, Undertow (tùy release) hoặc Reactor Netty (WebFlux), không nhất thiết Tomcat. Vì vậy, một service có `spring-boot-starter-actuator` và `/actuator/health` hợp lệ **không chứng minh** nó đang chạy trên Tomcat.
+Spring Boot can run with Jetty, Undertow (depending on release), or Reactor Netty (WebFlux) instead of Tomcat. Thus, seeing `spring-boot-starter-actuator` and a valid `/actuator/health` **does not prove** the app runs on Tomcat.
 
-### Kiểm tra runtime
+### Runtime Verification
 
-- Startup logs/`ServletWebServerApplicationContext` và dependency list cho biết embedded server provider.
-- JMX `Catalina:type=ThreadPool,...`/Servlet Tomcat MBeans chỉ có nếu Tomcat thật được dùng và MBean registry đăng ký.
-- `tomcat.*` không xuất nếu service dùng Netty/Jetty; khi đó dùng metric families tương ứng.
-- Tomcat-specific properties dưới `server.tomcat.*` không có tác dụng ở web server khác.
-- Spring WebFlux có thể chạy trên Reactor Netty mặc định, dù lớp ứng dụng vẫn dùng Actuator.
+- Startup logs/`ServletWebServerApplicationContext` and dependency lists reveal the embedded server provider.
+- JMX `Catalina:type=ThreadPool,...`/Servlet Tomcat MBeans exist only if Tomcat actually runs and registers MBeans.
+- `tomcat.*` meters are absent when using Netty/Jetty; use their corresponding metric families instead.
+- Tomcat-specific `server.tomcat.*` properties do nothing on other web servers.
+- Spring WebFlux can run on Reactor Netty by default even while the application layer uses Actuator.
 
-Không chẩn đoán “Tomcat busy threads thiếu” khi ứng dụng thực chất chạy Reactor Netty event loop. Cần xác minh runtime trước khi chọn metric, tuning và runbook.
+Never diagnose "missing Tomcat busy threads" when the app is actually running the Reactor Netty event loop. Identify the runtime first before choosing metrics, tuning, and runbooks.
 
-## 21. Bốn tình huống chẩn đoán từ production
+## 21. Four Production Diagnostic Scenarios
 
-### Tình huống A — Readiness UP nhưng API trả 504
+### Scenario A — Readiness UP Yet API Returns 504
 
 ~~~text
 /readyz                           200
-/actuator/health                 UP
-HTTP /api/orders p99             8.0 s
-Tomcat busy threads              197 / 200
-Hikari active connections        30 / 30
-Hikari pending connections       tăng
-Process CPU                      35%
+/actuator/health                  UP
+HTTP /api/orders p99              8.0 s
+Tomcat busy threads               197 / 200
+Hikari active connections         30 / 30
+Hikari pending connections        rising
+Process CPU                       35%
 ~~~
 
-Giả thuyết: workers đang block chờ DB hoặc downstream; readiness không kiểm tra **capacity under load**. Bước xác minh:
+Hypothesis: workers are blocking on DB or downstream calls; readiness does not verify **capacity under load**. Verification steps:
 
-1. So thời điểm tăng `tomcat.threads.busy`, DB wait và HTTP p99.
-2. Xem thread dump/JFR/trace để xác định stack chờ.
-3. Kiểm tra query slow, connection leaks/long transactions và pool max.
-4. Tối ưu SQL/downstream, timeout, concurrency/backpressure.
-5. Đánh giá có nên đưa một overload/queue-saturation signal có hysteresis vào readiness không; **không tự động trả 503 tức thì vì một spike 1 giây**.
+1. Correlate timestamps of rising `tomcat.threads.busy`, DB wait, and HTTP p99.
+2. Inspect thread dumps/JFR/traces to pinpoint blocked stacks.
+3. Check slow queries, connection leaks/long transactions, and pool max.
+4. Optimize SQL/downstream calls, timeouts, and concurrency/backpressure.
+5. Evaluate whether a hysteresis-protected overload/queue-saturation signal belongs in readiness; **never flip to 503 instantaneously on a 1-second spike**.
 
-Đừng tăng maxThreads gấp 5 hoặc restart tất cả pods chỉ vì CPU chưa cao.
+Do not multiply `maxThreads` by 5 or restart all pods merely because CPU is not high.
 
-### Tình huống B — DB outage khiến mọi Pod restart liên tục
+### Scenario B — DB Outage Triggers Continuous Pod Restarts
 
-Ai đó đã đưa DB connectivity vào `liveness`. Khi database lỗi tạm, liveness trả `DOWN` cho mọi node; kubelet restart tất cả, mỗi pod startup lại tạo connections, làm DB càng quá tải.
+Someone added DB connectivity into `liveness`. During a brief database blip, liveness returned `DOWN` on every node; kubelet restarted the entire fleet, every starting pod opened fresh connections, and the DB stayed crushed.
 
-Khắc phục:
+Fix:
 
-- Loại external DB indicator ra khỏi liveness; để liveness theo `LivenessState`/internal unrecoverable failure.
-- Nếu DB thiết yếu, quyết định readiness policy với alert và fallback rõ ràng; không mặc định đưa DB vào mọi probe.
-- Dùng circuit breaker/connection timeout hợp lý, theo dõi DB recovery.
-- Thử failure injection trên staging và kiểm chứng không có restart storm.
+- Remove external DB indicators from liveness; keep liveness tied to `LivenessState`/unrecoverable internal failures.
+- If DB is essential, define a readiness policy with clear alerts and fallbacks rather than stuffing DB checks into every probe.
+- Use circuit breakers and reasonable connection timeouts, monitoring DB recovery.
+- Test failure injection in staging to prove zero restart storms occur.
 
-### Tình huống C — Không thấy `tomcat.*` dù `jvm.*` vẫn có
+### Scenario C — `tomcat.*` Missing While `jvm.*` Works
 
-Thường là embedded Tomcat MBean registry chưa bật, metric không được binder đăng ký hoặc runtime không phải Tomcat. Xác minh:
+Usually embedded Tomcat's MBean registry is disabled, metrics are not bound, or the runtime is not Tomcat. Verify:
 
 ~~~properties
 server.tomcat.mbeanregistry.enabled=true
 management.endpoints.web.exposure.include=health,metrics,prometheus
 ~~~
 
-Sau restart trong lab, kiểm tra `/actuator/metrics` và Tomcat MBeans; nếu vẫn không có, xem auto-configuration, dependency version, meter filter, security và app context. **Không bật remote JMX bằng cấu hình không xác thực** để chữa missing metric.
+After restarting in the lab, inspect `/actuator/metrics` and Tomcat MBeans; if still absent, check auto-configuration, dependency versions, meter filters, security, and app context. **Never enable unauthenticated remote JMX** just to recover missing metrics.
 
-### Tình huống D — Pod OOMKilled trong khi Actuator heap used còn thấp
+### Scenario D — Pod `OOMKilled` While Actuator Heap Used Looks Low
 
-Actuator `jvm.memory.used` không bao trùm toàn bộ process RSS/cgroup memory. Ngoài heap còn có Metaspace, code cache, thread stacks, direct buffers và native allocations. Nếu cgroup limit chạm trước `-Xmx`, kubelet có thể thấy OOMKilled ngay cả khi heap used còn thấp.
+Actuator's `jvm.memory.used` does not cover total process RSS/cgroup memory. Beyond heap sit Metaspace, code cache, thread stacks, direct buffers, and native allocations. If the cgroup limit hits before `-Xmx`, kubelet kills the container with `OOMKilled` even with low heap utilization.
 
-Điều tra:
+Investigate:
 
-- Process RSS/cgroup limit, container memory usage và node-level memory pressure.
-- ThreadCount/Tomcat Connector concurrency, direct/mapped buffers, Metaspace.
-- JFR/GC logs, NMT nếu được bật từ JVM startup và có quyền.
-- Thời điểm memory spike so với sessions, uploads và deploy.
+- Process RSS/cgroup limit, container memory usage, and node-level memory pressure.
+- Thread counts/Tomcat Connector concurrency, direct/mapped buffers, Metaspace.
+- JFR/GC logs, and NMT if enabled from JVM startup and authorized.
+- Memory spike timestamps relative to sessions, uploads, and deploys.
 
-Không gọi đây là “heap leak” khi chưa có bằng chứng retained object graph; tăng `-Xmx` khi thiếu native headroom có thể làm tình trạng tệ hơn.
+Do not call this a "heap leak" without retained object graph evidence; raising `-Xmx` when native headroom is tight makes OOMs worse.
 
-### Tình huống E — Canary release mới healthy nhưng login thất bại
+### Scenario E — New Canary Release Healthy Yet Logins Fail
 
-R2 bootstrap tốt, `/readyz=200` và `jvm.*` bình thường, nhưng requests với `JSESSIONID` từ R1 đến R2 bị redirect login hoặc CSRF 403. Lý do có thể là session store format, security context, signing key, cookie path/SameSite hoặc route suffix không tương thích.
+R2 boots cleanly with `/readyz=200` and normal `jvm.*`, yet requests carrying `JSESSIONID` from R1 to R2 redirect to login or return CSRF 403. Likely causes include incompatible session store formats, security contexts, signing keys, cookie paths/`SameSite`, or route suffixes.
 
-Vì vậy:
+Therefore:
 
-- Readiness không tự xác nhận **data/session compatibility**.
-- Canary synthetic tests cần dùng **session tạo ở R1**, rồi gửi vào R2 với cùng cookie.
-- Có alert về forced re-login, CSRF failures, deserialization exceptions và cart/draft mismatch.
-- Không rollback blind nếu R2 đã ghi data mà R1 không đọc được; cần compatibility gate và kế hoạch roll-forward.
+- Readiness never proves **data/session compatibility**.
+- Canary synthetic tests should create a **session on R1** and send that same cookie to R2.
+- Alert on forced re-logins, CSRF failures, deserialization exceptions, and cart/draft mismatches.
+- Never roll back blindly if R2 wrote data R1 cannot deserialize; plan compatibility gates and roll-forward paths.
 
-## 22. Thực hành staging: xem probe thực sự quyết định routing
+## 22. Staging Exercise: Watching Probes Drive Routing
 
-Mục tiêu bài thực hành là làm rõ `health`, `liveness`, `readiness` và metrics — không chỉ thấy một URL trả `200`.
+This exercise clarifies `health`, `liveness`, `readiness`, and metrics—far beyond seeing a URL return `200`.
 
-### Chuẩn bị
+### Preparation
 
-- Một Spring Boot app dùng embedded Tomcat, Actuator và Prometheus registry trên một JDK được release hỗ trợ.
-- Một môi trường staging có thể khởi động lại, Kubernetes namespace riêng hoặc LB lab.
-- Routes `/livez` và `/readyz` trên main port và `/actuator/metrics` ở network riêng.
-- Một HealthIndicator như `ShopReadyHealthIndicator`, có lifecycle coordinator/feature flag **được xác thực và chỉ bật trên staging**.
-- Prometheus scrape theo từng Pod/JVM, có Grafana/dashboard hoặc biểu đồ tương đương.
-- Một endpoint nghiệp vụ giả có thể tạo controlled latency/load mà không ghi data thật.
+- A Spring Boot app using embedded Tomcat, Actuator, and Prometheus registry on a release-supported JDK.
+- A staging environment allowing restarts, a dedicated Kubernetes namespace, or a lab LB.
+- `/livez` and `/readyz` on the main port and `/actuator/metrics` on a private network.
+- A `HealthIndicator` like `ShopReadyHealthIndicator` controlled by an **authenticated staging-only** lifecycle coordinator/feature flag.
+- Per-Pod/JVM Prometheus scraping with Grafana/dashboards or equivalent charts.
+- A dummy business endpoint capable of controlled latency/load without writing real data.
 
-### Bước A — Kiểm tra lifecycle
+### Step A — Inspect Lifecycle
 
-1. Khởi động app; quan sát thời gian port 8080 mở và `application.ready.time`.
-2. Trong lúc startup, readiness chưa UP hoặc route chưa phục vụ; liveness có thể chưa phản hồi nếu server chưa chạy.
-3. Đợi application ready, xác nhận `/livez` và `/readyz` đều 200.
-4. Dùng lifecycle coordinator lab đặt `shopReady=false`, xác nhận readiness về 503 trong khi liveness vẫn 200.
-5. Khôi phục `shopReady=true` và kiểm tra LB/Kubernetes đưa node vào endpoints theo threshold.
+1. Start the app; record when port 8080 opens and `application.ready.time`.
+2. During startup, readiness is not yet UP and routes do not serve; liveness may not answer before the server binds.
+3. Wait for application ready; confirm `/livez` and `/readyz` return 200.
+4. Use the lab coordinator to set `shopReady=false`; confirm readiness flips to 503 while liveness stays 200.
+5. Restore `shopReady=true` and watch the LB/Kubernetes restore the node into endpoints per threshold.
 
-**Không gắn endpoint HTTP public có thể đặt shopReady=false**. Nếu muốn test, dùng flag qua deployment config được quản lý hoặc test-only internal hook có auth và audit.
+**Never expose an unauthenticated public HTTP endpoint that flips `shopReady=false`.** For testing, drive it via managed deployment flags or an authorized, audited internal test hook.
 
-### Bước B — Quan sát Tomcat MBeans
+### Step B — Observe Tomcat MBeans
 
-1. Khi embedded Tomcat `mbeanregistry.enabled=false`, ghi danh sách `tomcat.*` hiện có.
-2. Bật property đúng profile và restart staging.
-3. Kiểm tra `/actuator/metrics` có thêm các `tomcat.threads.*` và/hoặc `tomcat.sessions.*` phù hợp.
-4. Tạo tải và session test có kiểm soát, đối chiếu gauges với JMX.
-5. Giảm tải, xác minh `busyThreads` giảm và sessions có thể vẫn tồn tại theo TTL.
-6. Restart app để thấy cumulative counters reset; verify PromQL `rate()` xử lý reset đúng.
+1. With embedded Tomcat `mbeanregistry.enabled=false`, list currently exported `tomcat.*` meters.
+2. Enable the property in the staging profile and restart.
+3. Verify `/actuator/metrics` now exposes `tomcat.threads.*` and/or `tomcat.sessions.*`.
+4. Generate controlled load and test sessions; compare gauges with JMX.
+5. Stop load and confirm `busyThreads` drops while sessions persist until TTL.
+6. Restart the app to observe cumulative counters reset; verify PromQL `rate()` handles counter resets accurately.
 
-### Bước C — Phân biệt success của probe và error của người dùng
+### Step C — Separate Probe Success from User Errors
 
-1. Cho `shopReady=true`, chứng minh `/readyz=200`.
-2. Dùng dependency giả tăng latency của một endpoint nghiệp vụ lên 1–3 giây.
-3. Quan sát p99 của `http.server.requests` và `tomcat.threads.busy`.
-4. Không thay liveness từ UP sang DOWN chỉ vì endpoint chậm; xác định root cause.
-5. Thêm alert latency/dependency phù hợp, test khi load tăng.
+1. Keep `shopReady=true` and confirm `/readyz=200`.
+2. Use the dummy dependency to raise a business endpoint's latency to 1–3 seconds.
+3. Observe `http.server.requests` p99 and `tomcat.threads.busy`.
+4. Do not flip liveness from UP to DOWN just because an endpoint slowed down; identify the root cause.
+5. Add latency/dependency alerts and test under rising load.
 
-### Bước D — Tách management port
+### Step D — Isolate Management Port
 
-1. Trong môi trường **embedded lab**, đặt `management.server.port=9090` và ứng dụng `server.port=8080`.
-2. Bảo vệ 9090 và không đưa 9090 vào public LB.
-3. Xác nhận `/actuator/health` ở management port và `/readyz` ở main port.
-4. Mô phỏng failure hoặc overload trên app port và xem có trường hợp management port vẫn trả UP.
-5. Viết kết luận vì sao readiness main port quan trọng hơn management-only check trong kiểu deployment này.
+1. In an **embedded lab**, set `management.server.port=9090` and app `server.port=8080`.
+2. Secure 9090 and keep it off the public LB.
+3. Verify `/actuator/health` on the management port and `/readyz` on the main port.
+4. Simulate failure or overload on the app port and see if the management port still reports UP.
+5. Document why main-port readiness matters more than management-only checks in this deployment topology.
 
-### Bước E — Rolling và graceful shutdown
+### Step E — Rolling and Graceful Shutdown
 
-1. Triển khai hai replicas, cùng WAR/JAR version và test state.
-2. Dùng LB/Kubernetes thay một replica; quan sát readiness/draining và in-flight traffic.
-3. Kiểm tra `terminationGracePeriodSeconds` đủ so với `timeout-per-shutdown-phase` và thời gian propagation.
-4. Test keep-alive, POST có idempotency, session affinity, WebSocket reconnect nếu ứng dụng có.
-5. Ghi số HTTP 5xx, p99, session loss và RTO thực tế.
-6. Không tuyên bố “zero downtime” chỉ vì readiness không fail trong khi request nghiệp vụ bị mất.
+1. Deploy two replicas with identical JAR/WAR versions and test state.
+2. Replace one replica via LB/Kubernetes; watch readiness/draining and in-flight traffic.
+3. Verify `terminationGracePeriodSeconds` exceeds `timeout-per-shutdown-phase` plus propagation lag.
+4. Test keep-alive, idempotent POSTs, session affinity, and WebSocket reconnects if applicable.
+5. Record HTTP 5xx, p99, session loss, and actual RTO.
+6. Never declare "zero downtime" just because readiness passed while business requests dropped.
 
-## 23. Runbook khi Actuator/health hoặc Tomcat metrics có vấn đề
+## 23. Runbook When Actuator/Health or Tomcat Metrics Misbehave
 
-### 23.1. Probe trả 404 hoặc bị timeout
+### 23.1. Probe Returns 404 or Times Out
 
-1. Xác nhận ứng dụng **đã cài Actuator** và Context deploy hoàn tất.
-2. Xác nhận route: `/actuator/health/readiness`, `/readyz` hay `/shop/actuator/health/readiness`.
-3. Kiểm tra `management.server.port`, `server.port`, management base path, WAR Context và Ingress path rewrite.
-4. Kiểm tra `management.endpoint.health.probes.enabled`, additional paths và HealthIndicator group.
-5. Phân biệt **404** route không tồn tại, **401/403** bị security chặn, **503** không ready, **connection refused** và **timeout**.
-6. Nếu có management port riêng, kiểm tra cả app port và management port; không suy từ một port sang port còn lại.
-7. Kiểm tra Tomcat Connector/Executor, threadsBusy, GC pause, CPU throttling và SSL/TLS/Host headers.
+1. Confirm the app **has Actuator installed** and Context deployment finished.
+2. Confirm exact route: `/actuator/health/readiness`, `/readyz`, or `/shop/actuator/health/readiness`.
+3. Check `management.server.port`, `server.port`, management base path, WAR Context, and Ingress path rewrites.
+4. Check `management.endpoint.health.probes.enabled`, additional paths, and `HealthIndicator` groups.
+5. Distinguish **404** (missing route), **401/403** (blocked by security), **503** (not ready), **connection refused**, and **timeout**.
+6. If using a separate management port, test both app port and management port; never infer one from the other.
+7. Check Tomcat Connector/Executor, `threadsBusy`, GC pauses, CPU throttling, and SSL/TLS/`Host` headers.
 
-Nếu `/readyz` không phản hồi trong vài giây do Tomcat worker pool bị block, readiness có thể không được kubelet đánh healthy — đây là tín hiệu **tầng HTTP thực tế** cần chẩn đoán, không phải lý do tắt readiness để node vẫn nhận traffic.
+If `/readyz` stalls for seconds because the Tomcat worker pool is blocked, kubelet failing readiness is a **real HTTP-layer symptom** to fix—not a reason to disable readiness so traffic keeps hitting an overloaded node.
 
-### 23.2. Health UP nhưng request latency vượt SLO
+### 23.2. Health `UP` Yet Request Latency Violates SLO
 
-1. Xem p95/p99 của business routes; loại probe traffic khỏi số liệu người dùng.
-2. Xem `tomcat.threads.busy/current/config.max`, keep-alive connections và request queue nếu có.
-3. So sánh `jvm.gc.pause`, Old Gen live set, CPU, RSS và cgroup throttling.
-4. Xem Hikari/`jdbc.connections.active`, DB wait times, SQL slow logs và outbound HTTP timers.
-5. Dùng tracing/JFR/thread dumps có kiểm soát để tìm blocking/deadlocks.
-6. Cân nhắc backpressure, query optimization, timeout policy hoặc scaling với DB headroom; không tăng `maxThreads` mù quáng.
+1. Inspect business route p95/p99, excluding probe traffic from user metrics.
+2. Inspect `tomcat.threads.busy/current/config.max`, keep-alive connections, and request queues if exposed.
+3. Compare `jvm.gc.pause`, Old Gen live set, CPU, RSS, and cgroup throttling.
+4. Inspect Hikari/`jdbc.connections.active`, DB wait times, SQL slow logs, and outbound HTTP timers.
+5. Use controlled tracing/JFR/thread dumps to spot blocking/deadlocks.
+6. Apply backpressure, query optimization, timeout policies, or DB-aware scaling; never raise `maxThreads` blindly.
 
-### 23.3. Health DOWN do dependency chung, toàn bộ replicas bị loại
+### 23.3. Health `DOWN` from Shared Dependency Drops All Replicas
 
-1. Xác định indicator nào ảnh hưởng readiness/liveness.
-2. Nếu **liveness** phụ thuộc DB/cache/broker chung, thay policy để tránh restart storm.
-3. Nếu **readiness** làm tất cả nodes not-ready, xác nhận application có chế độ degraded hay phải trả lỗi có kiểm soát.
-4. Kiểm tra DB service thật sự, DNS/network/tls/auth và connection pool; không giả định mọi JVM đều hỏng.
-5. Nếu global outage, cân nhắc maintenance/503 response ở edge và incident escalation thay vì bypass health checks không có kiểm soát.
-6. Sau phục hồi, để các nodes vào pool dần; theo dõi connection storm và load skew.
+1. Identify which indicator drives readiness/liveness.
+2. If **liveness** depends on a shared DB/cache/broker, change policy immediately to stop restart storms.
+3. If **readiness** marks every node not-ready, determine whether the app supports degraded mode or should return controlled errors.
+4. Inspect the real DB service, DNS/network/TLS/auth, and connection pools rather than assuming every JVM broke.
+5. During global outages, serve clean maintenance/503 responses at the edge and escalate rather than bypassing health checks recklessly.
+6. Upon recovery, admit nodes gradually into the pool, watching for connection storms and load skew.
 
-### 23.4. Metrics biến mất sau khi nâng Spring Boot
+### 23.4. Metrics Vanish After Upgrading Spring Boot
 
-1. Xem **release trước/sau** và migration guide cho endpoint access, metric naming và dependencies.
-2. Kiểm tra Actuator starter, Micrometer registry và management exposure.
-3. Kiểm tra embedded Tomcat MBean registry và JMX MBeans thực tế.
-4. Kiểm tra `management.metrics.enable.*`/MeterFilter và security filter chains.
-5. So sánh output `/actuator/metrics` (Micrometer names) và `/actuator/prometheus` (Prometheus convention).
-6. Kiểm tra exporters, service discovery, scrape path, TLS/mTLS và Prometheus `up`.
-7. Cập nhật dashboard/alert nếu tên series thay đổi; không gọi metric missing là hệ thống khỏe.
+1. Review **before/after release notes** and migration guides for endpoint access, metric naming, and dependencies.
+2. Check Actuator starter, Micrometer registry, and management exposure.
+3. Check embedded Tomcat MBean registry and live JMX MBeans.
+4. Check `management.metrics.enable.*`/`MeterFilter` and security filter chains.
+5. Compare `/actuator/metrics` (Micrometer names) vs. `/actuator/prometheus` (Prometheus convention).
+6. Check exporters, service discovery, scrape path, TLS/mTLS, and Prometheus `up`.
+7. Update dashboards/alerts when series names change; never mistake missing metrics for a healthy system.
 
-### 23.5. Actuator endpoint bị truy cập ngoài ý muốn
+### 23.5. Actuator Endpoints Accessed Without Authorization
 
-1. Cô lập ở ingress/network policy và bảo vệ secrets/credentials nếu có bằng chứng lộ dữ liệu.
-2. Xác định những endpoints đã expose, HTTP methods, auth roles và nguồn truy cập.
-3. Kiểm tra access logs có bị ghi bearer/session token hay không.
-4. Không xóa toàn bộ evidence trước khi bảo đảm forensic/retention.
-5. Thu hẹp exposure; áp Spring Security/mTLS/network ACL và audit; không chỉ đổi URL base path.
-6. Kiểm tra lại từ mạng không tin cậy rằng `metrics`, `heapdump`, `env`, `threaddump` và `shutdown` không thể truy cập khi không được phép.
+1. Isolate immediately at ingress/network policy and rotate exposed secrets/credentials if leakage is evidenced.
+2. Inventory exposed endpoints, HTTP methods, auth roles, and caller origins.
+3. Inspect access logs for leaked bearer/session tokens.
+4. Preserve forensic/retention evidence before purging logs.
+5. Tighten exposure; enforce Spring Security/mTLS/network ACLs and audits rather than merely renaming the base path.
+6. Retest from untrusted networks confirming `metrics`, `heapdump`, `env`, `threaddump`, and `shutdown` reject unauthorized callers.
 
-## 24. Quy trình triển khai Actuator theo hướng an toàn
+## 24. Safe Rollout Process for Actuator
 
-Một quy trình đưa Actuator/Tomcat metrics lên production nên tách ba loại thay đổi:
+Rolling out Actuator/Tomcat metrics to production should separate three change types:
 
-| Loại thay đổi | Mục tiêu | Kiểm tra trước rollout |
+| Change Type | Goal | Pre-Rollout Verification |
 |---|---|---|
-| Bổ sung Actuator/registry | Expose health và metrics | Compatibility của BOM/Boot/Micrometer, CPU/memory overhead |
-| Thêm health groups/probes | Điều khiển routing/restart | Failure injection, 200/503 policy, startup/drain |
-| Mở Tomcat MBean metrics | Theo dõi connector/session | Có Tomcat thật, MBean names, đúng scope/process |
+| Adding Actuator/registry | Expose health and metrics | BOM/Boot/Micrometer compatibility, CPU/memory overhead |
+| Adding health groups/probes | Drive routing/restarts | Failure injection, 200/503 policy, startup/drain |
+| Enabling Tomcat MBean metrics | Track connectors/sessions | Confirm real Tomcat, MBean names, right scope/process |
 
-### Giai đoạn A — Inventory
+### Phase A — Inventory
 
-- Ghi Spring Boot, Spring Framework, Micrometer, Tomcat, JDK versions.
-- Xác định executable JAR hay WAR external container; ghi `server.port`/management port/Context path.
-- Xác định service đang có JMX exporter/Prometheus registry nào để tránh double count.
-- Xác định load balancer/Ingress và chính sách readiness/liveness hiện tại.
-- Xác định users/roles cần xem health/metrics và exposure boundaries.
+- Record Spring Boot, Spring Framework, Micrometer, Tomcat, and JDK versions.
+- Confirm executable JAR vs. external WAR; record `server.port`/management port/Context path.
+- Identify existing JMX exporters/Prometheus registries to prevent double counting.
+- Document current load balancer/Ingress and readiness/liveness policies.
+- Identify authorized users/roles for health/metrics and exposure boundaries.
 
-### Giai đoạn B — Thử nghiệm
+### Phase B — Testing
 
-- Bật Actuator chỉ trên staging/namespace riêng, dùng configuration/profile đã review.
-- Xác minh `/actuator/health` cùng `/livez`/`/readyz` tại main port.
-- Tạo sự cố dependency giả, xác minh readiness lẫn liveness không phản ứng sai.
-- Bật `server.tomcat.mbeanregistry.enabled=true` nếu embedded Tomcat và cần `tomcat.*`.
-- Kiểm tra series/time units/tags, counter resets và HTTP response histogram.
-- Benchmark overhead khi scrape theo chu kỳ dự kiến, không chỉ khi không có traffic.
+- Enable Actuator only in staging/isolated namespaces using reviewed config/profiles.
+- Verify `/actuator/health` alongside `/livez`/`/readyz` on the main port.
+- Inject dummy dependency failures; prove neither readiness nor liveness misbehaves.
+- Set `server.tomcat.mbeanregistry.enabled=true` on embedded Tomcat when `tomcat.*` is needed.
+- Inspect series/time units/tags, counter resets, and HTTP response histograms.
+- Benchmark scrape overhead at the target scrape interval under load, not solely at idle.
 
-### Giai đoạn C — Canary
+### Phase C — Canary
 
-1. Deploy một node/Pod với Actuator config mới.
-2. Verify readiness routing và service SLO không xấu đi.
-3. Xác minh Prometheus scrape từng node; không đi qua LB phân phối random.
-4. So Tomcat busy/session metrics với JMX hoặc thread dumps trên canary để xác định semantics.
-5. Kiểm tra dashboards, alerts và auth/ACL từ monitoring plane.
-6. Quan sát ít nhất một vòng deploy/restart hoặc traffic spike theo kế hoạch.
+1. Deploy one node/Pod with the new Actuator config.
+2. Verify readiness routing and confirm service SLOs do not degrade.
+3. Verify Prometheus scrapes each node individually rather than through a randomizing LB.
+4. Cross-check Tomcat busy/session metrics against JMX or thread dumps on the canary to confirm semantics.
+5. Verify dashboards, alerts, and auth/ACLs from the monitoring plane.
+6. Observe across at least one planned deploy/restart or traffic spike.
 
-### Giai đoạn D — Production và vận hành
+### Phase D — Production and Operations
 
-- Tăng rollout theo batches và N-1 capacity, giữ rollback.
-- Theo dõi startup/ready durations, unexpected restarts, session loss, p99 và Tomcat saturation.
-- Thực hiện least-privilege security cho Actuator, bảo vệ heap/JFR dumps và credential rotation.
-- Có runbook cho 404/401/403/503, missing metrics, OOMKilled và busyThreads.
-- Khi nâng Boot/Micrometer, chạy compatibility tests cho metrics/health contract giống tests của HTTP API.
+- Roll out in batches preserving N-1 capacity and rollback readiness.
+- Monitor startup/ready durations, unexpected restarts, session loss, p99, and Tomcat saturation.
+- Enforce least-privilege security on Actuator, secure heap/JFR dumps, and rotate credentials.
+- Maintain runbooks for 404/401/403/503, missing metrics, `OOMKilled`, and `busyThreads`.
+- When upgrading Boot/Micrometer, run compatibility tests for the metrics/health contract just like HTTP API tests.
 
-## 25. Các câu hỏi kiểm tra hiểu bài
+## 25. Self-Check Questions
 
-**1. `/actuator/health=UP` có nghĩa Tomcat có đủ threads phục vụ HTTP không?**
+**1. Does `/actuator/health=UP` mean Tomcat has enough threads to serve HTTP?**
 
-Không. `health` là tổng hợp những indicators đã cấu hình; có thể không đo connector saturation, request queue, p99 latency hoặc DB wait. Cần `tomcat.*`, `http.server.requests`, DB metrics và SLO dashboards.
+No. `health` aggregates configured indicators and may measure neither connector saturation, request queues, p99 latency, nor DB waits. Use `tomcat.*`, `http.server.requests`, DB metrics, and SLO dashboards.
 
-**2. Khi database tạm lỗi, có nên đánh liveness DOWN cho tất cả Pods?**
+**2. When a database experiences a brief outage, should all Pods mark liveness `DOWN`?**
 
-Thông thường không. Liveness nhằm phát hiện lỗi nội bộ không tự phục hồi để restart; shared database outage không được xử lý bằng restart mọi JVM. Readiness có thể xét dependency thiết yếu nhưng phải cân nhắc cascading failures.
+Usually no. Liveness detects unrecoverable internal process failures warranting a restart; a shared database outage is not fixed by restarting every JVM. Readiness may check essential dependencies while accounting for cascading failures.
 
-**3. Vì sao `/actuator/health/readiness` trên cổng 9090 có thể gây đánh giá sai?**
+**3. Why can `/actuator/health/readiness` on port 9090 mislead?**
 
-Nếu 9090 là management context riêng, nó có thể phục vụ request trong khi app Connector 8080 lỗi hoặc pool/route chính không hoạt động. Thường cần probe trên `/readyz` ở main port, đồng thời giám sát business routes.
+If 9090 runs a separate management context, it can respond while the main 8080 Connector is saturated or broken. Usually probe `/readyz` on the main port while also monitoring business routes.
 
-**4. Đã có `jvm.memory.used` thì `tomcat.threads.busy` có cần thiết không?**
+**4. With `jvm.memory.used` already collected, is `tomcat.threads.busy` still needed?**
 
-Có. JVM memory không thể cho biết request workers đã bị bão hòa vì SQL/network blocking. `tomcat.threads.busy` giúp xác định saturation ở container; vẫn phải so với DB pool và latency.
+Yes. JVM memory cannot reveal request workers stalled on SQL/network blocking. `tomcat.threads.busy` identifies container saturation; read it alongside DB pools and latency.
 
-**5. Bật `server.tomcat.mbeanregistry.enabled=true` có mở remote JMX công khai không?**
+**5. Does setting `server.tomcat.mbeanregistry.enabled=true` expose public remote JMX?**
 
-Không. Nó bật đăng ký Tomcat MBeans ở embedded server để binder có thể đọc. Remote JMX cần cấu hình riêng và phải được bảo vệ.
+No. It enables embedded Tomcat MBean registration locally so the binder can read them. Remote JMX requires separate configuration and strict protection.
 
-**6. Lấy tổng `jvm.memory.used` của hai WAR trên cùng Tomcat có đúng không?**
+**6. Is summing `jvm.memory.used` from two WARs on the same Tomcat accurate?**
 
-Thường không. Hai WAR có thể export cùng một JVM memory usage. Cần scrape/aggregate theo process và tránh double-count.
+Usually no. Both WARs can export the same underlying JVM memory usage. Scrape/aggregate per process and avoid double counting.
 
-**7. Một readiness group có `db` bắt đầu trả 503 khi DB chung lỗi, có nên tăng `failureThreshold` lên rất cao để “che lỗi” không?**
+**7. If a readiness group containing `db` returns 503 during a shared DB failure, should `failureThreshold` be raised hugely to "hide it"?**
 
-Không chỉ che bằng timeout. Cần quyết định policy degraded operation, tách liveness, circuit breaker, alerts và phương án edge khi toàn bộ pool mất dependency.
+Never merely mask it with timeouts. Define a clear degraded-operation policy, keep liveness isolated, configure circuit breakers and alerts, and handle total dependency loss cleanly at the edge.
 
-**8. Prometheus chỉ có `http_server_requests_seconds_sum`/`_count`, có tính p99 chính xác được không?**
+**8. With only `http_server_requests_seconds_sum` and `_count` in Prometheus, can exact p99 be calculated?**
 
-Không. Đó là cumulative duration và count, giúp tính mean/rate. Để tính distribution quantiles cần histogram buckets hoặc event/tracing data thích hợp; không lấy average làm p99.
+No. Those give cumulative duration and count for mean/rate calculations. Distribution quantiles require histogram buckets or appropriate tracing/event data; never pass averages off as p99.
 
-**9. Nếu Actuator `metrics` trả 404, có phải Tomcat không chạy?**
+**9. If Actuator `metrics` returns 404, does that mean Tomcat is stopped?**
 
-Không. Endpoint có thể chưa expose, security chặn, sai context path/management port hoặc binder không đăng ký. Phải kiểm tra lớp HTTP/exposure/routing trước.
+No. The endpoint may be unexposed, blocked by security, on a different context path/management port, or missing the binder. Check HTTP/exposure/routing first.
 
-**10. Trong rolling deployment, readiness UP chứng minh HttpSession sống qua failover chưa?**
+**10. During a rolling deployment, does readiness `UP` prove `HttpSession` survives failover?**
 
-Chưa. Session availability và schema compatibility phụ thuộc Manager/replication/external store, cookie affinity, serialization và tests thực tế. Readiness chỉ là tín hiệu nhận traffic theo contract được cấu hình.
+Not yet. Session availability and schema compatibility depend on Manager/replication/external stores, cookie affinity, serialization, and live tests. Readiness only signals traffic acceptance per configured contract.
 
-## 26. Checklist production: Actuator, readiness và Tomcat metrics
+## 26. Production Checklist: Actuator, Readiness, and Tomcat Metrics
 
-- [ ] Xác nhận ứng dụng thực sự dùng Tomcat, không chỉ Spring Boot Actuator.
-- [ ] Xác định JAR embedded hay external WAR, các Context paths và management ports.
-- [ ] Dùng dependencies Spring Boot/Micrometer/Tomcat tương thích với BOM/JDK.
-- [ ] Chỉ expose những Actuator endpoints cần thiết; không bật `include=*` công khai.
-- [ ] Bảo vệ `metrics`/`prometheus`/JMX bằng network ACL, auth/mTLS/role phù hợp.
-- [ ] Không expose `heapdump`, `threaddump`, `env`, `shutdown` qua public ingress không kiểm soát.
-- [ ] `/actuator/health` không trả sensitive details cho user không được ủy quyền.
-- [ ] Liveness chỉ phụ thuộc internal recoverability, không check DB chung theo cách gây restart storm.
-- [ ] Readiness chứa `readinessState` và đúng business-critical indicators với timeout hợp lý.
-- [ ] Probe health không tự tạo session, thực hiện migrations hoặc gọi dependency đắt tiền.
-- [ ] Health check có ý nghĩa phân biệt 200/503/401/403/404/timeout.
-- [ ] Nếu management port riêng, có `/livez`/`/readyz` trên main port hoặc giải pháp tương đương.
-- [ ] Kubernetes startup/liveness/readiness probes có failureThreshold/period/timeout test thực.
-- [ ] Có chính sách drain/graceful shutdown, LB routing propagation và in-flight requests.
-- [ ] `server.tomcat.mbeanregistry.enabled=true` chỉ áp khi embedded Tomcat và thực sự cần MBeans.
-- [ ] Các metric `tomcat.*` hiện diện; đã xác minh names/tags/units trên app đang chạy.
-- [ ] Không nhầm `tomcat.threads.busy` với tất cả JVM/virtual threads.
-- [ ] Các chỉ số session/Tomcat MBeans được hiểu đúng theo Context/Manager/shared Executor.
-- [ ] Theo dõi thêm `jvm.*`, `process.*`, `http.server.requests`, DB pool và business metrics.
-- [ ] Prometheus scrape theo từng instance/pod, không scrape random qua public LB.
-- [ ] Không cộng trùng JVM/container metrics từ nhiều WAR chạy chung process.
-- [ ] HTTP p95/p99 dùng histogram/event data phù hợp; không dùng mean thay p99.
-- [ ] Filters/labels không làm mất error routes hoặc gây high-cardinality từ session/user IDs.
-- [ ] Dashboard có drill-down per instance, release, Context/Connector và deployment annotations.
-- [ ] Alerts gắn với SLO, readiness replica count, Tomcat saturation, JVM memory/GC và upstream bottlenecks.
-- [ ] Missing metrics/scrape errors được cảnh báo, không tự mặc định giá trị 0.
-- [ ] Có staging failure injection cho startup, DB outage, GC pause, thread/DB pool saturation.
-- [ ] Có session compatibility tests khi canary/rolling/rollback, không chỉ check readiness.
-- [ ] Có runbook 404/401/403/503, probe timeout, OOMKilled, missing Tomcat metrics và Actuator exposure.
-- [ ] Ghi versioned config, artifact hash, authorized owners, rollback steps và tài liệu tham khảo.
+- [ ] Confirmed the app actually runs Tomcat, not merely Spring Boot Actuator.
+- [ ] Identified embedded JAR vs. external WAR, Context paths, and management ports.
+- [ ] Using BOM/JDK-compatible Spring Boot/Micrometer/Tomcat dependencies.
+- [ ] Exposed only required Actuator endpoints; never `include=*` publicly.
+- [ ] Protected `metrics`/`prometheus`/JMX via network ACLs and proper auth/mTLS/roles.
+- [ ] Never exposed `heapdump`, `threaddump`, `env`, or `shutdown` over unguarded public ingress.
+- [ ] `/actuator/health` hides sensitive details from unauthorized callers.
+- [ ] Liveness checks only internal recoverability, avoiding shared-DB restart storms.
+- [ ] Readiness includes `readinessState` and genuinely critical indicators with tight timeouts.
+- [ ] Health probes never create sessions, run migrations, or hit expensive dependencies.
+- [ ] Health checks properly distinguish 200/503/401/403/404/timeouts.
+- [ ] When using a separate management port, `/livez`/`/readyz` or equivalents exist on the main port.
+- [ ] Kubernetes startup/liveness/readiness `failureThreshold`/`period`/`timeout` are empirically tested.
+- [ ] Drain/graceful shutdown, LB routing propagation, and in-flight handling are established.
+- [ ] `server.tomcat.mbeanregistry.enabled=true` applied only on embedded Tomcat when MBeans are needed.
+- [ ] `tomcat.*` metrics are present with verified names/tags/units on the running app.
+- [ ] Not confusing `tomcat.threads.busy` with total JVM/virtual threads.
+- [ ] Session/Tomcat MBean metrics are interpreted accurately per Context/Manager/shared Executor.
+- [ ] Monitoring `jvm.*`, `process.*`, `http.server.requests`, DB pools, and business metrics together.
+- [ ] Prometheus scrapes each instance/pod directly, not randomly behind a public LB.
+- [ ] Not double-counting JVM/container metrics across multiple WARs sharing one process.
+- [ ] HTTP p95/p99 uses histogram/event data rather than means.
+- [ ] Filters/labels avoid stripping error routes or causing high cardinality from session/user IDs.
+- [ ] Dashboards drill down per instance, release, Context/Connector, and deployment markers.
+- [ ] Alerts align with SLOs, ready replica counts, Tomcat saturation, JVM memory/GC, and upstream bottlenecks.
+- [ ] Missing metrics/scrape failures trigger alerts rather than defaulting to 0.
+- [ ] Staging failure injection tests startup, DB outages, GC pauses, and thread/DB pool saturation.
+- [ ] Session compatibility is tested across canary/rolling/rollback, beyond readiness checks.
+- [ ] Runbooks exist for 404/401/403/503, probe timeouts, `OOMKilled`, missing Tomcat metrics, and Actuator exposure.
+- [ ] Recorded versioned config, artifact hashes, authorized owners, rollback steps, and references.
 
-## Kết luận
+## Conclusion
 
-Spring Boot Actuator giúp vận hành Tomcat theo hai cấp: **trạng thái ứng dụng có thể phục vụ** và **số đo về hiệu năng/sức khỏe container**. Health tổng hợp không thay liveness, readiness không đồng nghĩa liveness, và một endpoint UP trên management port riêng không bảo đảm Connector phục vụ người dùng hoạt động. Với Kubernetes hoặc load balancer, hãy dùng readiness để quyết định routing, liveness để phát hiện lỗi không tự phục hồi, startup probe cho ứng dụng khởi động lâu và graceful drain để bảo vệ những requests còn đang xử lý.
+Spring Boot Actuator supports operating Tomcat across two levels: **application serving state** and **container health/performance telemetry**. Aggregate health is not liveness, readiness is not liveness, and an `UP` endpoint on a separate management port does not prove the user-facing Connector works. In Kubernetes or behind load balancers, use readiness to control routing, liveness to catch unrecoverable process faults, startup probes for slow-starting apps, and graceful drains to protect in-flight requests.
 
-Đối với monitoring, **Tomcat metrics cần được kết nối đúng với MBean registry**, đặc biệt ở embedded Tomcat nơi `server.tomcat.mbeanregistry.enabled=true` giúp Micrometer thu `tomcat.*`. Song song, phải theo dõi JVM/GC, HTTP latency/errors, database pool, session và các business metrics; hiểu đúng metric scope khi nhiều WAR chia sẻ một JVM; bảo vệ Actuator endpoints khỏi truy cập không phép. Chỉ khi **probes, metrics, logs, traces và kiểm thử failover/canary** cùng chứng minh hệ thống đáp ứng SLO thì quyết định cho nhận traffic mới hoặc khôi phục một instance mới thật sự có cơ sở.
+For monitoring, **Tomcat metrics must connect properly to the MBean registry**, especially on embedded Tomcat where `server.tomcat.mbeanregistry.enabled=true` lets Micrometer collect `tomcat.*`. Alongside this, track JVM/GC, HTTP latency/errors, database pools, sessions, and business metrics; account for metric scope when multiple WARs share one JVM; and lock down Actuator endpoints from unauthorized callers. Only when **probes, metrics, logs, traces, and failover/canary tests** jointly prove SLO compliance is admitting new traffic or promoting a new instance soundly justified.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 4.x — Actuator Endpoints, Health Groups và Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
-- [Spring Boot 3.5 — Actuator Endpoints và Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html)
-- [Spring Boot — Metrics, JVM, Tomcat, HTTP và Prometheus](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
-- [Spring Boot — Observability và Common Tags](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
-- [Spring Boot — Embedded Web Servers và Tomcat MBean Registry](https://docs.spring.io/spring-boot/4.0/how-to/webserver.html)
+- [Spring Boot 4.x — Actuator Endpoints, Health Groups, and Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
+- [Spring Boot 3.5 — Actuator Endpoints and Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html)
+- [Spring Boot — Metrics, JVM, Tomcat, HTTP, and Prometheus](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
+- [Spring Boot — Observability and Common Tags](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
+- [Spring Boot — Embedded Web Servers and Tomcat MBean Registry](https://docs.spring.io/spring-boot/4.0/how-to/webserver.html)
 - [Spring Boot — Monitoring and Management over HTTP](https://docs.spring.io/spring-boot/reference/actuator/monitoring.html)
 - [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html)
 - [Spring Boot — Traditional Deployment as a WAR](https://docs.spring.io/spring-boot/how-to/deployment/traditional-deployment.html)
@@ -1264,6 +1264,6 @@ Spring Boot Actuator giúp vận hành Tomcat theo hai cấp: **trạng thái �
 - [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html)
 - [Apache Tomcat 11 — Monitoring and Managing Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/monitoring.html)
 - [Apache Tomcat 11 — HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html)
-- [Apache Tomcat 11 — Manager Component, Session metrics](https://tomcat.apache.org/tomcat-11.0-doc/config/manager.html)
+- [Apache Tomcat 11 — Manager Component, Session Metrics](https://tomcat.apache.org/tomcat-11.0-doc/config/manager.html)
 - [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 - [Kubernetes — Pod Lifecycle and Termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)

@@ -1,65 +1,65 @@
-# Ngữ pháp mô-đun
+# Modular Grammars
 
-Khi một ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL) phát triển, số lượng cấu trúc cú pháp thường tăng theo số khái niệm và nhiệm vụ mà ngôn ngữ cần biểu đạt. Một ngữ pháp ban đầu chỉ có vài quy tắc có thể dần chứa khai báo, biểu thức, kiểu dữ liệu, câu lệnh, quy tắc, truy vấn, khối cấu hình và cú pháp mở rộng. Nếu tất cả được đặt trong một đặc tả duy nhất, việc đọc, thay đổi, kiểm thử và tái sử dụng ngữ pháp sẽ ngày càng khó.
+As a Domain-Specific Language (DSL) grows, the number of syntactic constructs typically expands alongside the concepts and tasks the language must express. A grammar that starts with only a few rules can gradually accumulate declarations, expressions, data types, statements, rules, queries, configuration blocks, and extension syntax. Putting all of them in a single specification makes reading, modifying, testing, and reusing the grammar increasingly difficult.
 
-**Ngữ pháp mô-đun (modular grammar)** là cách tổ chức ngữ pháp thành những phần có ranh giới và trách nhiệm rõ ràng, sau đó kết hợp các phần đó thành ngữ pháp hoàn chỉnh cho parser. Mỗi mô-đun có thể định nghĩa một nhóm cấu trúc cú pháp, sử dụng các quy tắc chung và công bố những điểm mà mô-đun khác được phép tham chiếu hoặc mở rộng.
+A **modular grammar** is a way of organizing a grammar into parts with clear boundaries and responsibilities, then combining those parts into a complete grammar for the parser. Each module can define a group of syntactic constructs, use shared rules, and expose specific points that other modules are allowed to reference or extend.
 
-Trong thiết kế DSL, cách tổ chức này giúp tách cú pháp theo khái niệm miền hoặc nhóm chức năng, chẳng hạn mô-đun khai báo, biểu thức, điều kiện, truy vấn và quy tắc nghiệp vụ. Nhờ đó, nhóm có thể phát triển một phần ngôn ngữ mà không phải hiểu hoặc sửa toàn bộ ngữ pháp. Tuy nhiên, mô-đun chỉ hữu ích khi các ranh giới, phụ thuộc, tên quy tắc, điểm mở rộng và cách giải quyết xung đột được định nghĩa nhất quán.
+In DSL design, this organization helps separate syntax by domain concept or functional group, such as declaration, expression, condition, query, and business-rule modules. As a result, a team can develop one part of the language without having to understand or edit the entire grammar. However, modularization is only beneficial when boundaries, dependencies, rule names, extension points, and conflict-resolution strategies are defined consistently.
 
-## 1. Ngữ pháp mô-đun là gì?
+## 1. What Is a Modular Grammar?
 
-Ngữ pháp mô tả cách các token hoặc ký hiệu kết hợp thành những cấu trúc cú pháp hợp lệ. Với một DSL văn bản, ngữ pháp có thể được viết bằng EBNF, PEG, ANTLR grammar hoặc một hình thức tương đương. **Ngữ pháp mô-đun** chia đặc tả đó thành nhiều phần nhỏ có thể quản lý và kết hợp.
+A grammar describes how tokens or symbols combine into valid syntactic constructs. For a textual DSL, the grammar can be written in EBNF, PEG, ANTLR grammar, or an equivalent formalism. A **modular grammar** divides that specification into smaller, manageable, composable units.
 
-Ví dụ, một DSL cấu hình hạ tầng có thể gồm:
+For example, an infrastructure configuration DSL might consist of:
 
-- Mô-đun từ vựng định nghĩa identifier, string, number, comment và keyword.
-- Mô-đun biểu thức định nghĩa literal, phép toán và truy cập thuộc tính.
-- Mô-đun khai báo định nghĩa cấu trúc `resource`, `variable` và `output`.
-- Mô-đun điều kiện định nghĩa `if`, `else` và biểu thức Boolean.
-- Mô-đun tham chiếu định nghĩa cú pháp gọi module hoặc tham chiếu tài nguyên.
+- A lexical module defining identifier, string, number, comment, and keyword.
+- An expression module defining literals, operations, and property access.
+- A declaration module defining `resource`, `variable`, and `output` constructs.
+- A conditional module defining `if`, `else`, and Boolean expressions.
+- A reference module defining module-call or resource-reference syntax.
 
-Các phần này được kết hợp để tạo parser hoàn chỉnh. Mô-đun biểu thức có thể được tái sử dụng trong điều kiện, giá trị thuộc tính và khai báo output, thay vì phải định nghĩa phép toán riêng trong từng nơi.
+These parts are combined to build the full parser. The expression module can be reused in conditions, property values, and output declarations instead of redefining operations in every place.
 
-### 1.1. Mô-đun ngữ pháp không đồng nghĩa với mô-đun chương trình DSL
+### 1.1. Grammar Modules Are Not DSL Program Modules
 
-Hai khái niệm thường dễ bị nhầm:
+Two concepts are often confused:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Mô-đun ngữ pháp | Phần đặc tả cú pháp được dùng để xây dựng parser |
-| Mô-đun chương trình DSL | Đơn vị tổ chức mã DSL mà người dùng viết, có thể có import, export và phạm vi tên riêng |
+| Grammar module | A slice of the syntax specification used to build the parser |
+| DSL program module | An organizational unit of DSL code written by users, possibly with import, export, and its own naming scope |
 
-Ví dụ, `ExpressionGrammar` có thể là một mô-đun trong mã nguồn parser. Trong khi đó, tệp `shipping-policy.dsl` có thể là một mô-đun chương trình do người dùng viết. Hai mô-đun phục vụ hai tầng khác nhau.
+For example, `ExpressionGrammar` can be a module in the parser source code, whereas `shipping-policy.dsl` can be a program module written by a user. The two modules serve different layers.
 
-Một DSL có cú pháp import module vẫn cần ngữ pháp để phân tích câu lệnh import. Ngược lại, parser có thể được chia thành nhiều mô-đun ngữ pháp dù ngôn ngữ mà nó phân tích không có khái niệm module.
+A DSL that has module-import syntax still needs a grammar to parse the import statement. Conversely, a parser can be split into multiple grammar modules even if the language it parses has no concept of modules.
 
-### 1.2. Mục tiêu của mô-đun hóa
+### 1.2. Goals of Modularization
 
-Tổ chức ngữ pháp theo mô-đun thường hướng đến các mục tiêu:
+Organizing a grammar into modules usually aims for:
 
-- **Tách trách nhiệm:** Mỗi phần tập trung vào một nhóm cấu trúc cú pháp.
-- **Tái sử dụng:** Một quy tắc cú pháp có thể được dùng ở nhiều vị trí.
-- **Mở rộng có kiểm soát:** Có thể thêm cú pháp miền mà không làm rối phần lõi.
-- **Dễ kiểm thử:** Mỗi mô-đun có thể có tập ví dụ hợp lệ và không hợp lệ riêng.
-- **Dễ cộng tác:** Các thành viên có thể làm việc trên những phần ít phụ thuộc nhau.
-- **Dễ bảo trì:** Thay đổi có phạm vi nhỏ và có thể truy vết ảnh hưởng.
-- **Quản lý biến thể:** Có thể ghép các phần khác nhau để tạo cấu hình ngôn ngữ phù hợp.
+- **Separation of concerns:** Each part focuses on one group of syntactic constructs.
+- **Reusability:** A syntax rule can be used in multiple places.
+- **Controlled extensibility:** Domain syntax can be added without cluttering the core.
+- **Testability:** Each module can have its own set of valid and invalid examples.
+- **Collaboration:** Team members can work on loosely coupled parts.
+- **Maintainability:** Changes have a small scope and traceable impact.
+- **Variant management:** Different parts can be composed to create tailored language configurations.
 
-Mô-đun hóa không tự động làm ngữ pháp tốt hơn. Nếu chia quá nhỏ, phụ thuộc vòng hoặc điểm mở rộng không rõ, hệ thống còn khó hiểu hơn một ngữ pháp đơn giản được tổ chức tốt.
+Modularization does not automatically make a grammar better. Over-splitting, circular dependencies, or unclear extension points can make a system harder to understand than a well-organized single grammar.
 
-## 2. Thành phần của một mô-đun ngữ pháp
+## 2. Components of a Grammar Module
 
-Một mô-đun ngữ pháp thường có một số thành phần sau. Tên và hình thức khai báo cụ thể phụ thuộc công cụ parser được sử dụng.
+A grammar module usually includes several of the following components. Exact names and declaration syntax depend on the parser tool used.
 
-### 2.1. Tên và định danh mô-đun
+### 2.1. Module Name and Identifier
 
-Mỗi mô-đun nên có tên ổn định và duy nhất trong phạm vi dự án hoặc namespace. Tên nên phản ánh trách nhiệm, ví dụ `CoreLexical`, `ExpressionGrammar`, `PolicyDeclarations` hoặc `QuerySyntax`.
+Each module should have a stable, unique name within the project or namespace. Names should reflect responsibility, such as `CoreLexical`, `ExpressionGrammar`, `PolicyDeclarations`, or `QuerySyntax`.
 
-Tên mô-đun ổn định giúp import, tài liệu, log lỗi và hệ thống build tham chiếu đúng phần ngữ pháp. Tránh đặt tên quá chung như `Common2`, `NewGrammar` hoặc `Misc` vì chúng không cho biết trách nhiệm.
+Stable module names allow imports, documentation, error logs, and the build system to reference the right grammar fragment. Avoid overly generic names like `Common2`, `NewGrammar`, or `Misc` because they do not convey responsibility.
 
-### 2.2. Các quy tắc cú pháp được định nghĩa
+### 2.2. Defined Syntactic Rules
 
-Mô-đun định nghĩa một hoặc nhiều production rule. Ví dụ:
+A module defines one or more production rules. Example:
 
 ```ebnf
 Expression = AdditiveExpression ;
@@ -69,22 +69,22 @@ AdditiveExpression =
     { ( "+" | "-" ), MultiplicativeExpression } ;
 ```
 
-Các quy tắc mô tả cấu trúc biểu thức cộng và trừ. Mô-đun có thể định nghĩa quy tắc nội bộ để hỗ trợ một quy tắc công khai.
+These rules describe addition and subtraction expression structures. A module can define internal rules to support a public rule.
 
-### 2.3. Quy tắc công khai và quy tắc nội bộ
+### 2.3. Public Rules and Internal Rules
 
-Không phải mọi production đều cần được mô-đun khác tham chiếu. Có thể phân biệt:
+Not every production needs to be referenced by other modules. You can distinguish:
 
-- **Quy tắc công khai (public/exported):** Điểm vào hoặc cấu trúc mà mô-đun khác được phép sử dụng.
-- **Quy tắc nội bộ (private/internal):** Chi tiết triển khai chỉ dùng bên trong mô-đun.
+- **Public/exported rules:** Entry points or constructs that other modules are allowed to use.
+- **Private/internal rules:** Implementation details used only inside the module.
 
-Ví dụ, `Expression` có thể được export, trong khi `AdditiveExpression`, `MultiplicativeExpression` và `PrimaryExpression` chỉ là các quy tắc nội bộ. Nếu mọi quy tắc đều trở thành API công khai, việc thay đổi cấu trúc bên trong sẽ rất khó.
+For example, `Expression` might be exported, while `AdditiveExpression`, `MultiplicativeExpression`, and `PrimaryExpression` remain internal rules. If every rule becomes part of the public API, refactoring internal structure becomes very hard.
 
-### 2.4. Phụ thuộc và import
+### 2.4. Dependencies and Imports
 
-Một mô-đun có thể sử dụng token hoặc production từ mô-đun khác. Phụ thuộc cần được khai báo tường minh để công cụ build và parser biết thứ tự kết hợp.
+A module can use tokens or productions from another module. Dependencies should be declared explicitly so the build tool and parser know the composition order.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 module PolicyGrammar
@@ -92,105 +92,105 @@ imports CoreLexical
 imports ExpressionGrammar
 ```
 
-Mô-đun chính sách dùng identifier và literal từ mô-đun từ vựng, đồng thời dùng `Expression` từ mô-đun biểu thức.
+The policy module uses identifiers and literals from the lexical module, as well as `Expression` from the expression module.
 
-### 2.5. Điểm vào và cấu hình parser
+### 2.5. Entry Points and Parser Configuration
 
-Một mô-đun có thể công bố một hoặc nhiều điểm vào (entry point). Ví dụ `ExpressionGrammar` có điểm vào `Expression`, còn `PolicyGrammar` có điểm vào `PolicyFile`.
+A module can expose one or more entry points. For example, `ExpressionGrammar` has entry point `Expression`, while `PolicyGrammar` has entry point `PolicyFile`.
 
-Điểm vào cho biết parser bắt đầu phân tích từ quy tắc nào. Nó cũng hữu ích khi muốn phân tích riêng một đoạn biểu thức trong trình soạn thảo hoặc kiểm thử một phần ngữ pháp.
+Entry points tell the parser which rule to begin parsing from. They are also useful when parsing an isolated expression snippet in an editor or testing part of a grammar.
 
-### 2.6. Metadata và phiên bản
+### 2.6. Metadata and Versioning
 
-Mô-đun có thể mang metadata như phiên bản, mô tả, tác giả, khả năng tương thích và tập mô-đun phụ thuộc. Với ngữ pháp được phân phối độc lập hoặc do nhiều nhóm phát triển, metadata giúp kiểm soát việc ghép phiên bản.
+A module can carry metadata such as version, description, author, compatibility, and dependency list. For grammars distributed independently or developed by multiple teams, metadata helps govern version composition.
 
-## 3. Cách phân chia ngữ pháp thành mô-đun
+## 3. How to Partition a Grammar into Modules
 
-Không có một cách chia duy nhất phù hợp cho mọi DSL. Ranh giới tốt thường phản ánh một nhóm khái niệm cú pháp có tính liên quan cao và thay đổi tương đối độc lập.
+There is no single partitioning scheme suitable for all DSLs. Good boundaries typically reflect a cohesive group of syntactic concepts that evolve relatively independently.
 
-### 3.1. Chia theo tầng cú pháp
+### 3.1. Partitioning by Syntactic Layer
 
-Một cách phổ biến là chia theo tầng xử lý:
+A common approach partitions by processing layer:
 
-1. **Lexical grammar:** Quy tắc token như identifier, string, number, comment và keyword.
-2. **Expression grammar:** Literal, biến, truy cập thuộc tính, lời gọi hàm và toán tử.
-3. **Statement grammar:** Câu lệnh, khối lệnh, điều kiện và cấu trúc lặp.
-4. **Declaration grammar:** Khai báo tài nguyên, kiểu, module hoặc quy tắc.
-5. **Document grammar:** Cấu trúc tệp, thứ tự khai báo và điểm vào của chương trình.
+1. **Lexical grammar:** Token rules such as identifier, string, number, comment, and keyword.
+2. **Expression grammar:** Literals, variables, property access, function calls, and operators.
+3. **Statement grammar:** Statements, blocks, conditionals, and loops.
+4. **Declaration grammar:** Resource, type, module, or rule declarations.
+5. **Document grammar:** File structure, declaration order, and program entry point.
 
-Ưu điểm là ranh giới tương đối tự nhiên đối với kiến trúc parser. Mô-đun biểu thức có thể được dùng trong nhiều loại câu lệnh. Mô-đun tài liệu kết hợp các khai báo thành chương trình hoàn chỉnh.
+The advantage is that boundaries align naturally with parser architecture. The expression module can be reused across many statement types. The document module combines declarations into a complete program.
 
-### 3.2. Chia theo khái niệm miền
+### 3.2. Partitioning by Domain Concept
 
-Với DSL có nhiều miền con, có thể chia theo nhóm khái niệm nghiệp vụ:
+For DSLs with multiple subdomains, partitioning can follow business concept groups:
 
-- `SchedulingGrammar`: cú pháp lịch, thời điểm, thời lượng và lịch lặp.
-- `PricingGrammar`: cú pháp bảng giá, mức phí, chiết khấu và thuế.
-- `AccessPolicyGrammar`: cú pháp vai trò, quyền và điều kiện truy cập.
-- `WorkflowGrammar`: cú pháp bước, chuyển trạng thái và điều kiện luồng công việc.
+- `SchedulingGrammar`: syntax for schedules, timestamps, durations, and recurrence.
+- `PricingGrammar`: syntax for price tables, fee tiers, discounts, and taxes.
+- `AccessPolicyGrammar`: syntax for roles, permissions, and access conditions.
+- `WorkflowGrammar`: syntax for steps, state transitions, and workflow conditions.
 
-Cách chia này giúp nhóm chuyên gia miền làm việc trên phần ngôn ngữ liên quan đến họ. Tuy nhiên, các mô-đun miền thường dùng chung biểu thức, kiểu dữ liệu và token lõi nên vẫn cần một tầng cơ sở chung.
+This partitioning helps domain teams work on the language slice relevant to them. However, domain modules typically share expressions, data types, and core tokens, so a shared base layer is still needed.
 
-### 3.3. Chia theo khả năng tùy chọn
+### 3.3. Partitioning by Optional Capabilities
 
-Một số DSL có phần cú pháp cơ bản và phần mở rộng tùy chọn. Ví dụ, DSL quy tắc cơ bản chỉ cần biểu thức và điều kiện; phần mở rộng nâng cao có thể bổ sung truy vấn, pattern matching hoặc macro.
+Some DSLs have a core syntax and optional extensions. For example, a basic rule DSL needs only expressions and conditions; advanced extensions might add queries, pattern matching, or macros.
 
-Mô-đun tùy chọn giúp tạo các cấu hình ngôn ngữ khác nhau. Cần quy định rõ cấu hình nào được hỗ trợ và chương trình dùng cú pháp của mô-đun chưa được bật sẽ nhận lỗi gì.
+Optional modules make it possible to assemble different language profiles. Clearly specify which profiles are supported and what error a program gets if it uses syntax from an unenabled module.
 
-### 3.4. Chia theo nhóm phát triển
+### 3.4. Partitioning by Development Team
 
-Trong dự án lớn, quyền sở hữu mô-đun có thể được phân theo nhóm. Nhóm ngôn ngữ lõi duy trì biểu thức và từ vựng; nhóm sản phẩm quản lý cú pháp nghiệp vụ; nhóm tích hợp quản lý cú pháp kết nối với dịch vụ.
+In large projects, module ownership may follow team boundaries. A core language team maintains expressions and lexical rules; a product team manages business syntax; an integration team manages service-connector syntax.
 
-Không nên để ranh giới nhóm trở thành lý do duy nhất để chia ngữ pháp. Nếu một quy tắc luôn cần thay đổi đồng thời với nhiều mô-đun khác, có thể ranh giới hiện tại chưa hợp lý hoặc API giữa chúng chưa đủ rõ.
+Team boundaries should not be the sole reason to split a grammar. If a rule always has to change simultaneously with several other modules, the current boundary may be misplaced or the interface between them insufficiently clear.
 
-## 4. Nguyên tắc thiết kế ranh giới mô-đun
+## 4. Principles for Designing Module Boundaries
 
-Ranh giới mô-đun tốt giúp giảm phụ thuộc và giữ cho cấu trúc ngữ pháp có ý nghĩa.
+Good module boundaries reduce coupling and keep grammar structure meaningful.
 
-### 4.1. Tính liên kết cao bên trong mô-đun
+### 4.1. High Cohesion Within a Module
 
-Các quy tắc trong cùng mô-đun nên phục vụ một mục đích chung và thường thay đổi cùng nhau. Ví dụ, quy tắc token số, đơn vị và literal số có thể nằm trong mô-đun literal vì chúng cùng tạo thành cách biểu diễn giá trị.
+Rules in the same module should serve a shared purpose and usually change together. For example, numeric token rules, units, and numeric literals can live in a literal module because together they form value representation.
 
-### 4.2. Phụ thuộc thấp giữa các mô-đun
+### 4.2. Low Coupling Between Modules
 
-Một mô-đun không nên cần biết chi tiết nội bộ của nhiều mô-đun khác. Hãy tham chiếu các quy tắc công khai hoặc điểm mở rộng ổn định thay vì sao chép production hoặc dựa vào tên nội bộ.
+One module should not need to know internal details of many other modules. Reference public rules or stable extension points rather than copying productions or relying on internal names.
 
-### 4.3. Tránh mô-đun quá lớn hoặc quá nhỏ
+### 4.3. Avoid Overly Large or Overly Small Modules
 
-Mô-đun quá lớn làm mất lợi ích của việc phân chia. Mô-đun quá nhỏ khiến dự án có nhiều tệp, import và quan hệ phụ thuộc nhưng không có ranh giới khái niệm thực sự.
+Overly large modules negate the benefits of splitting. Overly small modules burden the project with many files, imports, and dependencies without real conceptual boundaries.
 
-Một production đơn giản chỉ được dùng ở một vị trí thường không cần tách thành mô-đun riêng. Ngược lại, một phần cú pháp được tái sử dụng rộng hoặc do nhóm khác duy trì có thể xứng đáng trở thành mô-đun độc lập.
+A simple production used in only one place generally does not need its own module. Conversely, a syntactic unit reused widely or maintained by another team may warrant becoming an independent module.
 
-### 4.4. Đặt tên theo trách nhiệm
+### 4.4. Name by Responsibility
 
-Tên mô-đun nên mô tả phần ngôn ngữ mà nó cung cấp. Tên rõ giúp người đọc dự đoán phụ thuộc và phạm vi ảnh hưởng.
+Module names should describe the language slice they provide. Clear names help readers predict dependencies and impact scope.
 
-### 4.5. Công bố hợp đồng rõ ràng
+### 4.5. Publish Clear Contracts
 
-Mỗi mô-đun cần nói rõ:
+Each module should state clearly:
 
-- Quy tắc nào được export?
-- Token hoặc kiểu nào được sử dụng?
-- Mô-đun phụ thuộc vào những mô-đun nào?
-- Có điểm mở rộng nào cho mô-đun khác?
-- Có ràng buộc về thứ tự hoặc vị trí cú pháp không?
-- Phiên bản nào tương thích với mô-đun này?
+- Which rules are exported?
+- Which tokens or types are used?
+- Which modules does it depend on?
+- Are there extension points for other modules?
+- Are there ordering or syntactic placement constraints?
+- Which versions are compatible with this module?
 
-### 4.6. Tách cú pháp khỏi ngữ nghĩa khi phù hợp
+### 4.6. Separate Syntax from Semantics When Appropriate
 
-Ngữ pháp mô tả hình thức chương trình; mô hình miền và kiểm tra ngữ nghĩa quyết định tên, kiểu, quyền và quy tắc có hợp lệ hay không. Không nên nhồi mọi kiểm tra nghiệp vụ vào production nếu chúng phụ thuộc dữ liệu hoặc môi trường chạy.
+The grammar describes program form; the domain model and semantic checks decide whether names, types, permissions, and rules are valid. Do not cram every business check into productions if they depend on data or runtime environment.
 
-Ví dụ, ngữ pháp có thể nhận diện cú pháp `resource "server"`, trong khi bước ngữ nghĩa kiểm tra loại tài nguyên `server` có được đăng ký trong cấu hình ngôn ngữ hay không.
+For instance, the grammar can recognize `resource "server"`, while the semantic step checks whether the `server` resource type is registered in the language configuration.
 
-## 5. Cơ chế kết hợp mô-đun ngữ pháp
+## 5. Mechanisms for Composing Grammar Modules
 
-Các công cụ và định dạng ngữ pháp hỗ trợ cơ chế kết hợp khác nhau. Những cơ chế phổ biến gồm import, include, composition, extension và override.
+Different parser tools and grammar formats support different composition mechanisms. Common mechanisms include import, include, composition, extension, and override.
 
-### 5.1. Import hoặc include
+### 5.1. Import or Include
 
-Mô-đun nhập các quy tắc công khai từ mô-đun khác. Đây là hình thức cơ bản nhất.
+A module imports public rules from another module. This is the most basic form.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 module ResourceGrammar
@@ -200,13 +200,13 @@ imports ExpressionGrammar
 export ResourceDeclaration
 ```
 
-`ResourceGrammar` sử dụng token và biểu thức đã có. Việc import không nhất thiết có nghĩa là sao chép nguyên văn tệp; công cụ có thể liên kết các module thành một grammar graph.
+`ResourceGrammar` uses existing tokens and expressions. Importing does not necessarily mean copying files verbatim; the tool can link modules into a grammar graph.
 
 ### 5.2. Composition
 
-Composition kết hợp nhiều mô-đun thành một ngữ pháp lớn hơn mà không cần sửa nội dung từng mô-đun.
+Composition combines multiple modules into a larger grammar without modifying the contents of individual modules.
 
-Ví dụ, parser của một sản phẩm có thể kết hợp:
+For example, a product's parser might combine:
 
 ```text
 ApplicationGrammar =
@@ -216,13 +216,13 @@ ApplicationGrammar =
   + WorkflowGrammar
 ```
 
-Đây là ký hiệu mô tả ý tưởng, không phải cú pháp chuẩn của một công cụ cụ thể. Công cụ thực tế cần xác định cách hợp nhất start rule, token, namespace và điểm mở rộng.
+This notation illustrates the concept, not the exact syntax of a specific tool. Real tools must define how start rules, tokens, namespaces, and extension points are merged.
 
-### 5.3. Extension point
+### 5.3. Extension Points
 
-Một mô-đun cơ sở có thể công bố điểm mở rộng để mô-đun khác bổ sung lựa chọn cú pháp.
+A base module can expose an extension point so other modules can add syntactic alternatives.
 
-Ví dụ:
+Example:
 
 ```ebnf
 Declaration =
@@ -231,48 +231,48 @@ Declaration =
   | ExtensionDeclaration ;
 ```
 
-`ExtensionDeclaration` có thể là một quy tắc trừu tượng được cấu hình bởi các mô-đun mở rộng. Cách hiện thực cụ thể có thể dùng grammar inheritance, plugin registry hoặc bước hợp nhất grammar.
+`ExtensionDeclaration` can be an abstract rule populated by extension modules. Concrete realization can use grammar inheritance, a plugin registry, or a grammar-merging step.
 
-Điểm mở rộng cần giới hạn rõ nơi được phép bổ sung. Nếu mọi mô-đun đều có thể chèn cú pháp ở mọi vị trí, parser dễ phát sinh xung đột và khó dự đoán.
+Extension points must clearly constrain where additions are permitted. If any module can inject syntax anywhere, the parser easily develops conflicts and becomes unpredictable.
 
-### 5.4. Mở rộng quy tắc hiện có
+### 5.4. Extending Existing Rules
 
-Một mô-đun có thể mở rộng một production đã được công bố. Ví dụ, mô-đun lõi định nghĩa:
+A module can extend a published production. For example, the core module defines:
 
 ```ebnf
 PrimaryExpression = Literal | Identifier | ParenthesizedExpression ;
 ```
 
-Mô-đun miền có thể bổ sung một dạng truy cập chuyên biệt:
+A domain module might add a specialized access form:
 
 ```ebnf
 PrimaryExpression += DomainReference ;
 ```
 
-Ký hiệu `+=` chỉ minh họa ý tưởng nối lựa chọn. Không phải EBNF hay parser generator nào cũng hỗ trợ trực tiếp cách viết này. Nếu công cụ không có extension rule, cần dùng cơ chế hợp nhất hoặc tạo production tổng hợp.
+The `+=` notation only illustrates the idea of appending alternatives. Not every EBNF or parser generator supports this syntax directly. If the tool lacks extension rules, use a merge mechanism or construct a composite production.
 
 ### 5.5. Override
 
-Override thay thế định nghĩa hoặc một phần hành vi của mô-đun cơ sở. Cơ chế này mạnh nhưng dễ gây phá vỡ tương thích.
+Override replaces a definition or part of a base module's behavior. This mechanism is powerful but easily breaks compatibility.
 
-Ví dụ, mô-đun sản phẩm có thể muốn thay đổi cú pháp khai báo tài nguyên. Nếu override production lõi, mọi mô-đun phụ thuộc có thể bị ảnh hưởng. Nên ưu tiên extension point có hợp đồng rõ ràng; chỉ override khi có lý do và phạm vi tương thích được kiểm soát.
+For example, a product module might want to alter resource declaration syntax. Overriding a core production can affect every dependent module. Prefer extension points with clear contracts; override only when justified and with controlled compatibility scope.
 
-### 5.6. Chọn cơ chế kết hợp
+### 5.6. Choosing a Composition Mechanism
 
-| Cơ chế | Mục đích | Rủi ro chính |
+| Mechanism | Purpose | Primary Risk |
 |---|---|---|
-| Import/include | Sử dụng quy tắc đã có | Phụ thuộc và trùng tên |
-| Composition | Ghép nhiều phần thành grammar hoàn chỉnh | Xung đột giữa các phần |
-| Extension | Bổ sung cấu trúc tại điểm được cho phép | Mở rộng quá rộng hoặc không tương thích |
-| Override | Thay thế định nghĩa cũ | Thay đổi hành vi của mô-đun phụ thuộc |
+| Import/include | Reuse existing rules | Dependencies and name collisions |
+| Composition | Assemble multiple parts into a full grammar | Conflicts among parts |
+| Extension | Add constructs at permitted points | Overly broad or incompatible extensions |
+| Override | Replace an old definition | Altering behavior of dependent modules |
 
-## 6. Ví dụ xây dựng ngữ pháp mô-đun
+## 6. Example of Building a Modular Grammar
 
-Giả sử cần thiết kế DSL khai báo chính sách giao hàng. Người dùng có thể khai báo chính sách, biểu thức điều kiện, phí và vùng áp dụng.
+Suppose we need to design a DSL for declaring shipping policies. Users can declare policies, conditional expressions, fees, and applicable areas.
 
-### 6.1. Mô-đun từ vựng lõi
+### 6.1. Core Lexical Module
 
-Mô-đun này định nghĩa những thành phần cơ bản mà các phần khác cùng sử dụng:
+This module defines the basic building blocks shared by other parts:
 
 ```ebnf
 Identifier = Letter, { Letter | Digit | "_" } ;
@@ -281,9 +281,9 @@ String     = '"', { StringCharacter }, '"' ;
 Boolean    = "true" | "false" ;
 ```
 
-Trong triển khai thực tế, quy tắc lexical thường được thực hiện bởi lexer riêng. Cần quy định escape trong chuỗi, Unicode, comment, số âm và cách nhận diện từ khóa.
+In a real implementation, lexical rules are usually handled by a dedicated lexer. String escapes, Unicode, comments, negative numbers, and keyword recognition must be specified.
 
-### 6.2. Mô-đun literal và kiểu miền
+### 6.2. Literals and Domain Types Module
 
 ```ebnf
 Literal = Number
@@ -296,9 +296,9 @@ MoneyLiteral = Number, CurrencyCode ;
 DistanceLiteral = Number, DistanceUnit ;
 ```
 
-Mô-đun này phụ thuộc token `Number` và định nghĩa thêm literal có đơn vị. Ngữ nghĩa sẽ kiểm tra mã tiền tệ và đơn vị có được hỗ trợ hay không.
+This module depends on the `Number` token and defines literals with units. Semantics will verify whether currency codes and units are supported.
 
-### 6.3. Mô-đun biểu thức
+### 6.3. Expression Module
 
 ```ebnf
 Expression = OrExpression ;
@@ -326,9 +326,9 @@ PrimaryExpression = Literal
                   | "(", Expression, ")" ;
 ```
 
-Các production được xếp theo tầng để thể hiện độ ưu tiên. Mô-đun biểu thức có thể được tái sử dụng trong điều kiện miễn phí, biểu thức phí và điều kiện vùng.
+Productions are stratified to express precedence. The expression module can be reused in free-shipping conditions, fee formulas, and area conditions.
 
-### 6.4. Mô-đun khai báo chính sách
+### 6.4. Policy Declarations Module
 
 ```ebnf
 PolicyFile = { PolicyDeclaration } ;
@@ -347,11 +347,11 @@ FreeShippingDeclaration = "free_when", Expression ;
 AreaDeclaration = "area", "=", Identifier ;
 ```
 
-Mô-đun này phụ thuộc mô-đun literal và biểu thức. Nó định nghĩa cấu trúc chính sách nhưng không quyết định một vùng có tồn tại hoặc mức phí có hợp lệ về nghiệp vụ hay không.
+This module depends on the literal and expression modules. It defines policy structure without deciding whether an area exists or whether a fee rate is business-valid.
 
-### 6.5. Mô-đun chính sách hoàn chỉnh
+### 6.5. Complete Policy Module
 
-Một mô-đun gốc có thể ghép các phần trên:
+A root module can assemble the parts above:
 
 ```text
 module ShippingPolicyGrammar
@@ -363,11 +363,11 @@ imports PolicyDeclarations
 start PolicyFile
 ```
 
-Đây là mô tả kiến trúc minh họa. Tên khai báo `module`, `imports` và `start` phải được chuyển sang cú pháp mà parser generator hoặc hệ thống grammar thực tế hỗ trợ.
+This is an illustrative architectural description. Keywords like `module`, `imports`, and `start` must be translated into the syntax supported by the actual parser generator or grammar system.
 
-### 6.6. Chương trình DSL sử dụng ngữ pháp
+### 6.6. DSL Program Using the Grammar
 
-Khi parser đã được xây dựng từ các mô-đun, người dùng có thể viết:
+Once the parser is built from the modules, users can write:
 
 ```text
 policy noi_thanh {
@@ -378,15 +378,15 @@ policy noi_thanh {
 }
 ```
 
-Parser nhận diện cấu trúc theo grammar. Sau đó, bước kiểm tra ngữ nghĩa có thể xác minh `NOI_THANH` đã được khai báo, tiền tệ `VND` hợp lệ, biểu thức có kiểu Boolean và chính sách có đủ thông tin cần thiết.
+The parser recognizes the structure according to the grammar. Afterward, semantic checks can verify that `NOI_THANH` has been declared, currency `VND` is valid, the expression has Boolean type, and the policy contains all required information.
 
-## 7. Namespace và quản lý tên quy tắc
+## 7. Namespaces and Rule Name Management
 
-Khi nhiều mô-đun được ghép lại, tên token hoặc production có thể trùng nhau. Namespace giúp tránh xung đột và làm rõ nguồn của quy tắc.
+When multiple modules are combined, token or production names can collide. Namespaces prevent collisions and clarify where a rule originates.
 
-### 7.1. Tên đầy đủ
+### 7.1. Qualified Names
 
-Một quy tắc có thể được tham chiếu bằng tên đầy đủ như:
+A rule can be referenced using a qualified name such as:
 
 ```text
 CoreLexical.Identifier
@@ -394,34 +394,34 @@ ExpressionGrammar.Expression
 PolicyDeclarations.PolicyFile
 ```
 
-Tên đầy đủ giúp phân biệt các quy tắc trùng tên. Công cụ có thể cho phép alias để giảm độ dài khi sử dụng thường xuyên.
+Qualified names disambiguate colliding rule names. Tools may allow aliases to shorten names used frequently.
 
-### 7.2. Alias khi import
+### 7.2. Import Aliases
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 import ExpressionGrammar as Expr
 ```
 
-Mô-đun nhập có thể tham chiếu `Expr.Expression`. Alias hữu ích khi tên mô-đun dài hoặc cần nhập nhiều phiên bản của một mô-đun trong quá trình chuyển đổi.
+The importing module can reference `Expr.Expression`. Aliases are useful when module names are long or when importing multiple versions of a module during a migration.
 
-### 7.3. Xử lý trùng tên
+### 7.3. Handling Name Collisions
 
-Nếu hai mô-đun export cùng một tên, hệ thống cần một chính sách rõ ràng:
+If two modules export the same name, the system needs a clear policy:
 
-- Từ chối import do xung đột.
-- Yêu cầu tham chiếu bằng tên đầy đủ.
-- Cho phép alias để đổi tên một mô-đun.
-- Chỉ cho phép một mô-đun cung cấp tên trong một namespace.
+- Reject the import due to conflict.
+- Require referencing by qualified name.
+- Allow aliases to rename a module.
+- Allow only one module to provide a name within a namespace.
 
-Không nên âm thầm chọn mô-đun được import sau cùng vì kết quả phụ thuộc thứ tự khai báo và khó truy vết.
+Do not silently pick the last-imported module, as the result would depend on declaration order and be hard to trace.
 
-## 8. Đồ thị phụ thuộc và thứ tự kết hợp
+## 8. Dependency Graphs and Composition Order
 
-Các mô-đun tạo thành đồ thị phụ thuộc (dependency graph). Một cạnh từ A đến B có nghĩa A cần B để hoàn thiện ngữ pháp.
+Modules form a dependency graph. An edge from A to B means A needs B to complete its grammar.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
@@ -440,78 +440,78 @@ flowchart TD
     S --> D
 ```
 
-### 8.1. Thứ tự nạp
+### 8.1. Load Order
 
-Nếu mô-đun tham chiếu quy tắc từ mô-đun khác, hệ thống cần nạp và phân giải phụ thuộc theo thứ tự hợp lệ. Có thể dùng topological sort khi đồ thị không có chu trình.
+When a module references rules from another module, the system must load and resolve dependencies in a valid order. Topological sort can be used when the graph has no cycles.
 
-### 8.2. Phụ thuộc vòng
+### 8.2. Circular Dependencies
 
-Phụ thuộc vòng xảy ra khi A cần B và B lại cần A. Một số hệ thống module có thể hỗ trợ tham chiếu vòng có kiểm soát, nhưng nhiều parser generator yêu cầu thứ tự hoặc cấu trúc không vòng.
+A circular dependency occurs when A needs B and B in turn needs A. Some module systems support controlled mutual references, but many parser generators require acyclic ordering or structure.
 
-Ví dụ, mô-đun biểu thức cần kiểu miền, trong khi mô-đun kiểu miền lại dùng biểu thức để định nghĩa ràng buộc. Có thể phá vòng bằng cách đưa kiểu và token chung vào mô-đun lõi, hoặc dùng interface/forward declaration.
+For instance, an expression module needs domain types while the domain-type module uses expressions to define constraints. Cycles can be broken by moving shared types and tokens into a core module, or using interfaces/forward declarations.
 
-### 8.3. Giảm phụ thuộc vòng
+### 8.3. Reducing Circular Dependencies
 
-Các biện pháp thường dùng:
+Common measures:
 
-- Tách quy tắc chung thành mô-đun cơ sở nhỏ.
-- Tham chiếu qua quy tắc công khai thay vì chi tiết nội bộ.
-- Đưa hợp đồng hoặc interface cú pháp vào một mô-đun riêng.
-- Đảo chiều phụ thuộc bằng extension point.
-- Tách cú pháp khỏi kiểm tra ngữ nghĩa khi phụ thuộc chỉ xuất hiện ở tầng nghiệp vụ.
+- Extract shared rules into a small base module.
+- Reference via public rules instead of internal details.
+- Put syntactic contracts or interfaces into a separate module.
+- Invert dependencies via extension points.
+- Separate syntax from semantic checks when the dependency exists only at the business layer.
 
-### 8.4. Tính xác định khi ghép
+### 8.4. Determinism During Composition
 
-Với cùng tập mô-đun và phiên bản, quá trình kết hợp phải tạo ra cùng một ngữ pháp. Không nên để kết quả phụ thuộc thứ tự quét tệp của hệ điều hành hoặc thứ tự không ổn định của collection.
+Given the same set of modules and versions, the composition process must yield the exact same grammar. Do not let results depend on operating-system file scan order or unstable collection iteration order.
 
-## 9. Xung đột khi kết hợp ngữ pháp
+## 9. Conflicts When Combining Grammars
 
-Kết hợp nhiều grammar có thể tạo ra xung đột từ vựng hoặc cú pháp. Xung đột cần được phát hiện trong lúc build grammar, không nên để người dùng gặp lỗi bất ngờ khi chạy chương trình.
+Combining multiple grammars can produce lexical or syntactic conflicts. Conflicts should be detected at grammar build time rather than surfacing as unexpected runtime errors for users.
 
-### 9.1. Xung đột tên token
+### 9.1. Token Name Conflicts
 
-Hai mô-đun có thể định nghĩa token cùng tên nhưng khác pattern. Ví dụ một mô-đun định nghĩa `NUMBER` cho số nguyên, mô-đun khác định nghĩa `NUMBER` cho số thập phân. Cần hợp nhất định nghĩa hoặc đặt tên riêng.
+Two modules might define tokens with the same name but different patterns. For example, one module defines `NUMBER` for integers while another defines `NUMBER` for decimals. Consolidate the definition or give them distinct names.
 
-### 9.2. Xung đột keyword và identifier
+### 9.2. Keyword and Identifier Conflicts
 
-Một từ như `policy` có thể vừa là keyword vừa có thể xuất hiện như tên định danh. Lexer cần quy tắc ưu tiên hoặc cơ chế ngữ cảnh để phân biệt.
+A word like `policy` might act as both a keyword and a possible identifier. The lexer needs precedence rules or a contextual mechanism to distinguish them.
 
-### 9.3. Xung đột production
+### 9.3. Production Conflicts
 
-Hai mô-đun có thể bổ sung các lựa chọn khiến parser không biết chọn nhánh nào. Với parser LL, điều này có thể tạo xung đột lựa chọn; với parser LR, có thể tạo shift/reduce hoặc reduce/reduce conflict.
+Two modules may add alternatives that leave the parser unable to choose a branch. In LL parsers, this can create choice conflicts; in LR parsers, it can create shift/reduce or reduce/reduce conflicts.
 
-### 9.4. Xung đột độ ưu tiên
+### 9.4. Precedence Conflicts
 
-Mô-đun biểu thức có thể định nghĩa `AND` và `OR` theo một thứ tự, trong khi mô-đun mở rộng thêm toán tử mới nhưng không quy định mức ưu tiên. Cần có chính sách trung tâm hoặc extension contract để xác định vị trí của toán tử mới.
+The expression module may define `AND` and `OR` in a certain order, while an extension module adds a new operator without specifying its precedence level. A central policy or extension contract is needed to determine the new operator's position.
 
-### 9.5. Xung đột cú pháp mở rộng
+### 9.5. Extension Syntax Conflicts
 
-Nếu hai plugin cùng thêm cấu trúc bắt đầu bằng một keyword hoặc cùng mở rộng một production, parser có thể trở nên mơ hồ. Cần giới hạn điểm mở rộng, quy định namespace hoặc yêu cầu cú pháp phân biệt.
+If two plugins both add constructs starting with the same keyword or both extend the same production, the parser can become ambiguous. Constrain extension points, require namespaces, or mandate distinguishing syntax.
 
-### 9.6. Chiến lược giải quyết
+### 9.6. Resolution Strategies
 
-- Dùng namespace và tên token riêng.
-- Quy định precedence và associativity ở một nơi có thẩm quyền.
-- Tránh các production chồng lấn không cần thiết.
-- Dùng từ khóa phân biệt hoặc dấu mở đầu rõ ràng cho extension.
-- Bắt build thất bại khi phát hiện xung đột chưa được xử lý.
-- Cung cấp thông báo chỉ rõ hai mô-đun và quy tắc gây xung đột.
+- Use namespaces and distinct token names.
+- Specify precedence and associativity in one authoritative place.
+- Avoid unnecessary overlapping productions.
+- Use distinguishing keywords or clear opening tokens for extensions.
+- Fail the build when unresolved conflicts are detected.
+- Provide diagnostics clearly identifying both conflicting modules and rules.
 
-## 10. Ngữ pháp mô-đun với các công cụ parser
+## 10. Modular Grammars with Parser Tools
 
-Ý tưởng mô-đun có thể được triển khai bằng nhiều công cụ. Cú pháp khai báo và khả năng mở rộng không giống nhau giữa các công cụ.
+The modular idea can be implemented with many tools. Declaration syntax and extensibility vary across tools.
 
-### 10.1. EBNF và đặc tả tự quản lý
+### 10.1. EBNF and Self-Managed Specifications
 
-EBNF thường được dùng để mô tả ngữ pháp một cách độc lập với công cụ. Nhóm có thể chia tài liệu thành nhiều phần và dùng import hoặc tham chiếu theo quy ước dự án.
+EBNF is often used to describe grammars in a tool-independent way. Teams can split documents into sections and use imports or references by project convention.
 
-Tuy nhiên, EBNF tự thân không quy định một hệ thống module thống nhất. Cách tổ chức tệp, namespace và hợp nhất thường do dự án hoặc công cụ xử lý bổ sung.
+However, EBNF itself does not standardize a module system. File organization, namespaces, and merging are typically added by the project or processing tooling.
 
-### 10.2. ANTLR grammar
+### 10.2. ANTLR Grammars
 
-ANTLR hỗ trợ grammar parser, lexer và cơ chế import grammar. Một grammar có thể import grammar khác để sử dụng hoặc kết hợp các quy tắc. Cần hiểu chính xác cách ANTLR xử lý tên quy tắc, token vocabulary, override và thứ tự ưu tiên khi import.
+ANTLR supports parser grammars, lexer grammars, and grammar imports. One grammar can import another to reuse or combine rules. Understand precisely how ANTLR handles rule names, token vocabularies, overrides, and priority order during imports.
 
-Ví dụ minh họa dạng tệp:
+Illustrative file example:
 
 ```antlr
 grammar Policy;
@@ -525,276 +525,276 @@ policyDeclaration
     ;
 ```
 
-Một dự án có thể tách lexer grammar và parser grammar, hoặc chia phần cú pháp theo grammar import. Cấu trúc cụ thể cần tuân thủ quy tắc của ANTLR và phiên bản công cụ được dùng.
+A project can separate lexer and parser grammars or split syntax across imported grammars. Exact structure must conform to ANTLR rules and the tool version in use.
 
-### 10.3. PEG và parser combinator
+### 10.3. PEG and Parser Combinators
 
-PEG (Parsing Expression Grammar) thường sử dụng lựa chọn có thứ tự. Thứ tự nhánh có ý nghĩa: parser thử nhánh trước và chỉ thử nhánh sau khi nhánh trước thất bại theo quy tắc PEG.
+PEG (Parsing Expression Grammar) normally uses ordered choice. Branch order matters: the parser tries an earlier branch and only tries a later branch if the earlier one fails under PEG rules.
 
-Parser combinator cho phép xây dựng parser bằng cách kết hợp các parser nhỏ qua hàm. Đây là cách mô-đun hóa ở cấp mã nguồn, nhưng cần quản lý hiệu năng, lỗi và đệ quy.
+Parser combinators build parsers by composing small parsers via functions. This is code-level modularization, though performance, error reporting, and recursion still need management.
 
-Với PEG, việc ghép mô-đun phải chú ý lựa chọn có thứ tự và left recursion. Hai nhánh có thể không tương đương với phép hợp trong EBNF không thứ tự.
+With PEG, composing modules must pay attention to ordered choice and left recursion. Two branches may not behave equivalently to unordered union in EBNF.
 
-### 10.4. Parser tự viết
+### 10.4. Hand-Written Parsers
 
-Một recursive descent parser có thể được chia thành các lớp hoặc module như `Lexer`, `ExpressionParser`, `DeclarationParser` và `DocumentParser`. Các module chia sẻ token stream và interface AST.
+A recursive descent parser can be organized into classes or modules such as `Lexer`, `ExpressionParser`, `DeclarationParser`, and `DocumentParser`. Modules share a token stream and AST interfaces.
 
-Cách này linh hoạt nhưng nhóm phải tự duy trì hợp đồng giữa các parser con, xử lý lookahead, lỗi và đồng bộ vị trí token.
+This approach is flexible, but the team must maintain contracts across sub-parsers, lookahead handling, error handling, and token position synchronization.
 
-### 10.5. Chọn công cụ theo nhu cầu
+### 10.5. Choosing Tools by Need
 
-| Cách triển khai | Điểm mạnh | Điều cần cân nhắc |
+| Implementation Approach | Strengths | Considerations |
 |---|---|---|
-| EBNF chia tài liệu | Dễ đọc, độc lập công cụ | Cần quy ước build và import |
-| ANTLR | Công cụ sinh parser và hỗ trợ grammar import | Quy tắc kết hợp và xung đột phụ thuộc ANTLR |
-| PEG | Mô tả lựa chọn có thứ tự, phù hợp nhiều parser hiện đại | Thứ tự nhánh và đệ quy trái |
-| Parser combinator | Kết hợp parser bằng mã, linh hoạt | Cần quản lý hiệu năng và lỗi |
-| Recursive descent tự viết | Kiểm soát hoàn toàn | Chi phí triển khai và bảo trì cao hơn |
+| Split EBNF documents | Readable, tool-independent | Requires build and import conventions |
+| ANTLR | Generates parsers and supports grammar imports | Composition rules and conflicts depend on ANTLR |
+| PEG | Expresses ordered choice, suits many modern parsers | Branch order and left recursion |
+| Parser combinators | Composes parsers in code, flexible | Must manage performance and errors |
+| Hand-written recursive descent | Complete control | Higher implementation and maintenance cost |
 
-## 11. Mô-đun từ vựng và ranh giới lexer-parser
+## 11. Lexical Modules and the Lexer-Parser Boundary
 
-Ngữ pháp mô-đun thường cần một quyết định rõ về việc chia lexical grammar và parser grammar.
+Modular grammars typically require a clear decision on splitting the lexical grammar from the parser grammar.
 
-### 11.1. Lexer dùng chung
+### 11.1. Shared Lexer
 
-Một lexer chung có thể định nghĩa token identifier, string, number, comment và punctuation cho toàn DSL. Các mô-đun cú pháp sử dụng token này để định nghĩa production.
+A shared lexer can define identifier, string, number, comment, and punctuation tokens for the entire DSL. Syntax modules use those tokens to define productions.
 
-Ưu điểm là quy tắc từ vựng nhất quán. Hạn chế là mô-đun lõi có thể trở nên quá lớn nếu mọi miền đều thêm token riêng vào đó.
+The benefit is consistent lexical rules. The drawback is that the core module can grow too large if every domain adds custom tokens to it.
 
-### 11.2. Lexer theo miền
+### 11.2. Domain-Specific Lexers
 
-Một số DSL có từ khóa hoặc dạng literal riêng cho từng miền. Có thể tạo lexer extension hoặc cấu hình keyword theo module. Cần tránh để cùng một chuỗi token được nhận diện khác nhau mà không có ngữ cảnh rõ ràng.
+Some DSLs have domain-specific keywords or literal forms. Lexer extensions or per-module keyword configurations can be used. Avoid letting the same token sequence be recognized differently without clear context.
 
-### 11.3. Contextual keyword
+### 11.3. Contextual Keywords
 
-Contextual keyword là từ chỉ được xem là keyword trong một vị trí cú pháp nhất định. Ví dụ `within` có thể là tên biến ở một nơi nhưng là toán tử địa lý trong biểu thức.
+A contextual keyword is a word treated as a keyword only in a specific syntactic position. For example, `within` might be a variable name in one place yet a geospatial operator in an expression.
 
-Cách này giúp giảm số từ khóa dành riêng, nhưng lexer hoặc parser cần thêm ngữ cảnh. Cần kiểm thử các trường hợp từ khóa xuất hiện như identifier.
+This reduces the number of reserved keywords, though the lexer or parser needs extra context. Test cases where keywords appear as identifiers.
 
-### 11.4. Literal có đơn vị
+### 11.4. Literals with Units
 
-Một mô-đun literal có thể định nghĩa tiền tệ, khoảng cách, khối lượng hoặc thời lượng. Các mô-đun miền khác sử dụng lại chúng thay vì tự viết cú pháp số và đơn vị.
+A literal module can define currency, distance, mass, or duration. Other domain modules reuse them instead of writing their own numeric-and-unit syntax.
 
-Ví dụ `500000 VND`, `10 km` và `30 min` có thể được phân tích thành literal có kiểu. Kiểm tra mã đơn vị hợp lệ thuộc bước ngữ nghĩa hoặc registry đơn vị.
+For example, `500000 VND`, `10 km`, and `30 min` can be parsed into typed literals. Validating unit codes belongs to the semantic step or a unit registry.
 
-## 12. Kết hợp ngữ pháp và mô hình AST
+## 12. Combining Grammars and the AST Model
 
-Kết quả parse thường là AST hoặc một mô hình cú pháp tương đương. Cách chia grammar nên phối hợp với cách tổ chức AST, nhưng không nhất thiết phải ánh xạ một-một.
+The parse output is usually an AST or an equivalent syntactic model. Grammar partitioning should coordinate with AST organization, though it does not have to be a one-to-one mapping.
 
-### 12.1. Mô-đun AST
+### 12.1. AST Modules
 
-Có thể tổ chức các kiểu AST theo nhóm:
+AST types can be organized by group:
 
 - Core: `Identifier`, `Literal`, `SourceSpan`.
 - Expression: `BinaryExpression`, `UnaryExpression`, `CallExpression`.
 - Declaration: `PolicyDeclaration`, `VariableDeclaration`.
 - Domain: `MoneyValue`, `AreaReference`, `WorkflowRule`.
 
-Các kiểu AST dùng chung nên được định nghĩa trong module ổn định. Mô-đun mở rộng có thể cung cấp node riêng hoặc dùng node tổng quát đã được công bố.
+Shared AST types should reside in a stable module. Extension modules can provide custom nodes or use published general nodes.
 
-### 12.2. Không để AST phụ thuộc vòng vào parser
+### 12.2. Do Not Let the AST Depend Circularly on the Parser
 
-AST nên biểu diễn cấu trúc chương trình, không nên chứa logic gọi ngược parser hoặc phụ thuộc trực tiếp vào tệp grammar. Tách AST giúp compiler, formatter, validator và IDE dùng chung mô hình.
+The AST should represent program structure, not contain callbacks into the parser or depend directly on grammar files. Separating the AST lets the compiler, formatter, validator, and IDE share the same model.
 
-### 12.3. Giữ vị trí nguồn
+### 12.3. Preserve Source Locations
 
-Node AST nên có source span hoặc thông tin vị trí để thông báo lỗi và công cụ IDE chỉ đúng đoạn mã. Khi grammar được ghép từ nhiều mô-đun, vị trí nguồn vẫn phải trỏ về tệp DSL mà người dùng viết, không phải tệp grammar nội bộ.
+AST nodes should carry source spans or location metadata so error messages and IDE tools highlight the right code segment. When a grammar is assembled from multiple modules, source locations must still point to the DSL file written by the user, not an internal grammar file.
 
-### 12.4. Một mô-đun có thể tạo nhiều node
+### 12.4. One Module Can Produce Multiple Nodes
 
-Một production có thể tạo ra nhiều node AST hoặc được chuẩn hóa thành node chung. Ngược lại, nhiều production có thể cùng tạo một loại node nếu chúng là cách viết khác nhau của cùng một khái niệm.
+A production can produce multiple AST nodes or be normalized into a common node. Conversely, multiple productions can produce the same node type if they are different syntactic forms of the same concept.
 
-## 13. Ngữ pháp mô-đun và mở rộng DSL bằng plugin
+## 13. Modular Grammars and Extending DSLs via Plugins
 
-Một số hệ thống cho phép cài thêm mô-đun để bổ sung cú pháp miền. Khi đó, ngữ pháp mô-đun trở thành nền tảng cho kiến trúc plugin.
+Some systems allow installing additional modules to add domain syntax. Modular grammars then become the foundation for a plugin architecture.
 
-### 13.1. Plugin grammar
+### 13.1. Plugin Grammars
 
-Plugin có thể cung cấp:
+A plugin can provide:
 
-- Grammar fragment.
-- Token hoặc keyword mới.
-- Quy tắc export và extension point cần sử dụng.
-- Node AST hoặc factory tạo node.
-- Metadata phiên bản và phụ thuộc.
-- Bộ kiểm thử conformance.
+- Grammar fragments.
+- New tokens or keywords.
+- Exported rules and consumed extension points.
+- AST nodes or node factories.
+- Version and dependency metadata.
+- A conformance test suite.
 
-Host build hệ thống sẽ kiểm tra plugin tương thích rồi kết hợp grammar fragments.
+The host system build verifies plugin compatibility before merging grammar fragments.
 
-### 13.2. Registry extension
+### 13.2. Extension Registries
 
-Thay vì sửa production lõi, có thể dùng registry để đăng ký các loại khai báo hoặc toán tử mở rộng. Parser lõi nhận một cấu trúc tổng quát, sau đó registry liên kết tên hoặc loại cấu trúc đến handler phù hợp.
+Instead of altering core productions, a registry can register extended declaration types or operators. The core parser recognizes a generic construct, and the registry maps the construct name or kind to an appropriate handler.
 
-Cách này có thể giảm xung đột grammar, nhưng chỉ phù hợp khi cú pháp có điểm phân biệt đủ rõ và không yêu cầu thay đổi tùy ý cấu trúc parser.
+This reduces grammar conflicts, though it works only when syntax has clear distinguishing points and does not require arbitrary parser structure changes.
 
-### 13.3. Kiểm tra plugin trước khi nạp
+### 13.3. Validating Plugins Before Loading
 
-Trước khi kết hợp, hệ thống nên xác minh:
+Before composing, the system should verify:
 
-- Plugin có được phép và có chữ ký hoặc nguồn tin cậy theo chính sách không.
-- Phiên bản grammar và API có tương thích không.
-- Phụ thuộc có đầy đủ và không tạo vòng không hợp lệ không.
-- Tên token, production và extension point có xung đột không.
-- Plugin có vượt phạm vi cú pháp được cấp không.
+- Whether the plugin is authorized and from a trusted source or signature under policy.
+- Whether grammar and API versions are compatible.
+- Whether dependencies are satisfied and free of invalid cycles.
+- Whether token names, productions, and extension points conflict.
+- Whether the plugin exceeds its granted syntactic scope.
 
-### 13.4. Khả năng tái lập
+### 13.4. Reproducibility
 
-Để cùng một chương trình luôn được parse giống nhau, cần khóa phiên bản plugin và cấu hình grammar. Không nên tự động nạp “phiên bản mới nhất” trong môi trường chạy nếu điều đó có thể thay đổi cách phân tích chương trình đã lưu.
+To ensure the same program always parses identically, lock plugin versions and grammar configuration. Do not automatically load “the latest version” at runtime if doing so can change how saved programs are parsed.
 
-## 14. Phiên bản hóa và tương thích
+## 14. Versioning and Compatibility
 
-Ngữ pháp là một phần của hợp đồng ngôn ngữ. Thay đổi production có thể khiến chương trình cũ không parse được hoặc được hiểu theo cách khác.
+A grammar is part of the language contract. Changing productions can make old programs fail to parse or be interpreted differently.
 
-### 14.1. Phiên bản mô-đun
+### 14.1. Module Versioning
 
-Mỗi mô-đun có thể có phiên bản riêng. Metadata cần nêu phiên bản tương thích của các phụ thuộc và phiên bản DSL tổng thể mà nó hỗ trợ.
+Each module can have its own version. Metadata should state compatible dependency versions and the overall DSL version it supports.
 
-### 14.2. Thay đổi tương thích
+### 14.2. Compatible Changes
 
-Một số thay đổi thường ít ảnh hưởng:
+Changes that typically have low impact:
 
-- Thêm production mới không làm mơ hồ cú pháp cũ.
-- Thêm một keyword mới không trùng identifier đang hợp lệ.
-- Bổ sung quy tắc nội bộ không làm đổi hành vi parse.
+- Adding a new production that does not make old syntax ambiguous.
+- Adding a new keyword that does not collide with valid existing identifiers.
+- Adding internal rules that do not alter parsing behavior.
 
-Một số thay đổi có thể phá vỡ tương thích:
+Changes that can break compatibility:
 
-- Đổi tên hoặc xóa production export.
-- Thay đổi độ ưu tiên hoặc tính kết hợp.
-- Thay đổi cách nhận diện token.
-- Thêm keyword khiến tên biến cũ trở thành keyword.
-- Thay đổi thứ tự lựa chọn trong PEG.
-- Override quy tắc mà mô-đun khác đang phụ thuộc.
+- Renaming or deleting an exported production.
+- Changing operator precedence or associativity.
+- Changing how tokens are recognized.
+- Adding a keyword that turns old variable names into keywords.
+- Changing choice order in PEG.
+- Overriding a rule that other modules depend on.
 
-### 14.3. Pin phiên bản
+### 14.3. Version Pinning
 
-Chương trình hoặc dự án có thể khóa phiên bản grammar module để bảo đảm build tái lập. Một lockfile có thể ghi rõ phiên bản của các mô-đun và plugin được sử dụng.
+A program or project can pin grammar module versions to ensure reproducible builds. A lockfile can record the exact versions of modules and plugins used.
 
-### 14.4. Di trú ngữ pháp
+### 14.4. Grammar Migrations
 
-Khi thay đổi lớn, có thể cung cấp công cụ chuyển đổi mã DSL, cảnh báo cú pháp sắp bỏ hoặc chế độ parser tương thích. Việc di trú cần được kiểm thử bằng bộ chương trình thực tế và ví dụ chuẩn.
+For major changes, provide DSL code migration tools, deprecation warnings, or compatibility parser modes. Migrations must be tested against real-world programs and standard examples.
 
-## 15. Kiểm thử ngữ pháp mô-đun
+## 15. Testing Modular Grammars
 
-Mô-đun hóa tạo ra nhiều điểm cần kiểm thử: từng phần riêng, cách ghép và toàn bộ parser.
+Modularization creates multiple testing points: individual parts, composition, and the complete parser.
 
-### 15.1. Kiểm thử mô-đun độc lập
+### 15.1. Isolated Module Tests
 
-Với mỗi mô-đun, chuẩn bị:
+For each module, prepare:
 
-- Ví dụ hợp lệ cho từng production công khai.
-- Ví dụ không hợp lệ để kiểm tra lỗi cú pháp.
-- Trường hợp biên về token và khoảng trắng.
-- Trường hợp tên hoặc keyword có thể gây nhầm.
-- Kiểm tra AST được tạo ra có cấu trúc mong đợi.
+- Valid examples for each exported production.
+- Invalid examples to verify syntax errors.
+- Edge cases around tokens and whitespace.
+- Cases with names or keywords that could cause confusion.
+- Verification that the generated AST has the expected structure.
 
-### 15.2. Kiểm thử phụ thuộc
+### 15.2. Dependency Tests
 
-Xác minh mô-đun khai báo đúng các dependency và không vô tình dùng production nội bộ. Kiểm tra lỗi khi thiếu module hoặc dùng phiên bản không tương thích.
+Verify that modules declare their dependencies properly and do not accidentally rely on internal productions. Test error handling when a module is missing or an incompatible version is used.
 
-### 15.3. Kiểm thử tích hợp
+### 15.3. Integration Tests
 
-Ghép các mô-đun thành parser hoàn chỉnh rồi kiểm thử chương trình sử dụng cấu trúc từ nhiều mô-đun cùng lúc.
+Compose the modules into a full parser and test programs that use constructs from multiple modules together.
 
-Ví dụ, một policy có thể dùng literal tiền tệ từ mô-đun literal, biểu thức Boolean từ mô-đun expression và khai báo vùng từ mô-đun shipping. Kiểm thử tích hợp xác nhận các phần kết hợp đúng.
+For instance, a policy might use currency literals from the literal module, Boolean expressions from the expression module, and area declarations from the shipping module. Integration tests verify that parts compose properly.
 
-### 15.4. Kiểm thử xung đột
+### 15.4. Conflict Tests
 
-Tạo các trường hợp hai mô-đun cùng export tên, cùng khai báo token hoặc cùng mở rộng một production. Build cần phát hiện và báo lỗi rõ ràng.
+Create cases where two modules export the same name, declare the same token, or extend the same production. The build must detect them and report clear errors.
 
-### 15.5. Kiểm thử tương thích
+### 15.5. Compatibility Tests
 
-Giữ bộ chương trình DSL đại diện của các phiên bản trước. Sau mỗi thay đổi grammar, kiểm tra chương trình cũ có tiếp tục parse và tạo AST tương đương hay không.
+Maintain a representative corpus of DSL programs from previous versions. After every grammar change, verify that legacy programs continue to parse and yield equivalent ASTs.
 
-### 15.6. Kiểm thử tái lập
+### 15.6. Reproducibility Tests
 
-Với cùng phiên bản module và cấu hình, build grammar nhiều lần phải cho kết quả tương đương. Điều này giúp phát hiện phụ thuộc vào thứ tự file hoặc trạng thái toàn cục không ổn định.
+Given the same module versions and configuration, building the grammar multiple times must yield equivalent results. This catches dependencies on file ordering or unstable global state.
 
-## 16. Tài liệu hóa và công cụ phát triển
+## 16. Documentation and Developer Tooling
 
-Ngữ pháp mô-đun chỉ dễ sử dụng khi người phát triển biết mỗi mô-đun cung cấp gì và cách kết hợp nó.
+A modular grammar is only easy to use when developers know what each module provides and how to compose it.
 
-### 16.1. Tài liệu hợp đồng mô-đun
+### 16.1. Module Contract Documentation
 
-Mỗi mô-đun nên có phần mô tả:
+Each module should document:
 
-- Mục đích và phạm vi.
-- Quy tắc công khai.
-- Token hoặc kiểu cần có.
-- Phụ thuộc bắt buộc và tùy chọn.
-- Extension point.
-- Xung đột đã biết.
-- Phiên bản và khả năng tương thích.
-- Ví dụ chương trình được chấp nhận.
+- Purpose and scope.
+- Public rules.
+- Required tokens or types.
+- Required and optional dependencies.
+- Extension points.
+- Known conflicts.
+- Version and compatibility.
+- Accepted sample programs.
 
-### 16.2. Sinh tài liệu cú pháp
+### 16.2. Generating Syntax Documentation
 
-Từ grammar có thể sinh sơ đồ railroad, bảng production hoặc tài liệu tham khảo. Tài liệu tự động cần bổ sung mô tả ngữ nghĩa và ví dụ miền vì grammar chỉ cho biết cấu trúc, không giải thích đầy đủ ý nghĩa.
+Railroad diagrams, production tables, or reference manuals can be generated from the grammar. Automated documentation should be supplemented with semantic descriptions and domain examples because a grammar only shows structure, not full meaning.
 
-### 16.3. Hỗ trợ IDE
+### 16.3. IDE Support
 
-IDE có thể dùng metadata grammar để cung cấp syntax highlighting, autocomplete, go-to-definition và thông báo lỗi. Với grammar mô-đun, công cụ cần biết nguồn của production, namespace và extension đang được bật.
+An IDE can use grammar metadata to provide syntax highlighting, autocomplete, go-to-definition, and error reporting. With modular grammars, tooling needs to know production origins, namespaces, and enabled extensions.
 
-### 16.4. Truy xuất nguồn gốc
+### 16.4. Traceability
 
-Nên có liên kết từ cấu trúc DSL đến mô-đun grammar định nghĩa nó, rồi đến tài liệu đặc tả hoặc yêu cầu miền. Khi một production thay đổi, nhóm có thể xác định các tính năng và ví dụ bị ảnh hưởng.
+There should be links from DSL constructs to the grammar module defining them, and onward to specification documents or domain requirements. When a production changes, the team can identify affected features and examples.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-### 17.1. Chia mô-đun chỉ theo tệp
+### 17.1. Splitting Modules Only by File
 
-Tách một grammar thành nhiều tệp nhưng không có ranh giới trách nhiệm, export hoặc dependency rõ ràng chỉ làm tăng số lượng tệp. Mô-đun hóa cần có hợp đồng và mục đích.
+Splitting a grammar into multiple files without clear responsibility boundaries, exports, or dependencies merely increases file count. Modularization needs contracts and purpose.
 
-### 17.2. Sao chép quy tắc thay vì tái sử dụng
+### 17.2. Duplicating Rules Instead of Reusing
 
-Nếu mỗi mô-đun tự định nghĩa identifier, number hoặc expression, các cách viết có thể dần khác nhau. Hãy đưa quy tắc chung vào mô-đun cơ sở và tái sử dụng qua interface công khai.
+If each module defines its own identifier, number, or expression, syntax variants can drift apart. Put shared rules into a base module and reuse them through public interfaces.
 
-### 17.3. Export quá nhiều quy tắc
+### 17.3. Exporting Too Many Rules
 
-Export mọi production làm lộ chi tiết nội bộ và khiến thay đổi khó khăn. Chỉ công bố những quy tắc cần được mô-đun khác sử dụng.
+Exporting every production exposes internal details and makes changes difficult. Only expose rules that other modules need to use.
 
-### 17.4. Phụ thuộc vòng
+### 17.4. Circular Dependencies
 
-Phụ thuộc vòng làm khó thứ tự build và thay đổi. Hãy tách abstraction chung hoặc dùng extension point để phá vòng.
+Circular dependencies complicate build order and change management. Extract shared abstractions or use extension points to break cycles.
 
-### 17.5. Override không kiểm soát
+### 17.5. Uncontrolled Overrides
 
-Override có thể thay đổi cách parser hiểu chương trình ở nhiều nơi. Nên ưu tiên mở rộng có kiểm soát và yêu cầu kiểm thử tương thích.
+Overrides can alter how the parser understands programs across many places. Prefer controlled extensions and require compatibility tests.
 
-### 17.6. Bỏ qua xung đột lexer và parser
+### 17.6. Ignoring Lexer and Parser Conflicts
 
-Một mô-đun thêm keyword có thể làm identifier cũ không còn hợp lệ. Một production mới có thể làm parser mơ hồ. Cần kiểm tra xung đột mỗi khi build grammar tổng hợp.
+One module adding a keyword can invalidate old identifiers. A new production can make the parser ambiguous. Check for conflicts every time the composite grammar is built.
 
-### 17.7. Không khóa phiên bản
+### 17.7. Failing to Pin Versions
 
-Nếu mô-đun phụ thuộc tự cập nhật, cùng một source DSL có thể parse khác giữa hai môi trường. Cần khóa phiên bản và cấu hình grammar trong build có yêu cầu tái lập.
+If dependent modules auto-update, the same DSL source may parse differently across environments. Pin versions and grammar configuration in builds requiring reproducibility.
 
-### 17.8. Nhầm cú pháp với ngữ nghĩa
+### 17.8. Confusing Syntax with Semantics
 
-Ngữ pháp có thể nhận diện `area = NOI_THANH`, nhưng không thể tự xác định vùng đó có tồn tại trong dữ liệu miền hay không. Kiểm tra tham chiếu và quy tắc nghiệp vụ thường thuộc bước ngữ nghĩa.
+The grammar can recognize `area = NOI_THANH`, but cannot by itself verify whether that area exists in domain data. Reference checks and business rules normally belong to the semantic step.
 
-## 18. Quy trình xây dựng ngữ pháp mô-đun
+## 18. Process for Building a Modular Grammar
 
-Một quy trình thực tế có thể thực hiện theo các bước sau:
+A practical workflow can follow these steps:
 
-1. **Liệt kê cấu trúc ngôn ngữ:** Thu thập các khai báo, biểu thức, câu lệnh và dạng tài liệu mà DSL cần hỗ trợ.
-2. **Nhóm theo trách nhiệm:** Tìm những cấu trúc có liên quan cao và thay đổi cùng nhau.
-3. **Xác định phần lõi:** Đưa token, literal và quy tắc biểu thức dùng chung vào mô-đun cơ sở.
-4. **Thiết kế public API:** Chọn production export và điểm vào cho từng mô-đun.
-5. **Khai báo phụ thuộc:** Vẽ đồ thị module và phát hiện chu trình.
-6. **Chọn cơ chế kết hợp:** Quyết định import, composition, extension hoặc override theo khả năng công cụ.
-7. **Xác định namespace:** Quy định tên đầy đủ, alias và cách xử lý xung đột.
-8. **Build grammar tổng hợp:** Kết hợp các mô-đun thành parser có điểm vào rõ.
-9. **Kiểm tra xung đột:** Phát hiện token, production, precedence hoặc lựa chọn parser mơ hồ.
-10. **Viết bộ kiểm thử:** Kiểm thử độc lập, tích hợp, lỗi và tương thích.
-11. **Tài liệu hóa:** Công bố trách nhiệm, quy tắc export, dependency và phiên bản.
-12. **Quản lý thay đổi:** Đánh giá ảnh hưởng và di trú khi mô-đun hoặc ngữ pháp thay đổi.
+1. **Enumerate language constructs:** Collect the declarations, expressions, statements, and document forms the DSL must support.
+2. **Group by responsibility:** Find constructs that are cohesive and change together.
+3. **Define the core:** Put shared tokens, literals, and expression rules into base modules.
+4. **Design public APIs:** Select exported productions and entry points for each module.
+5. **Declare dependencies:** Draw the module graph and detect cycles.
+6. **Choose composition mechanisms:** Decide on import, composition, extension, or override based on tool capabilities.
+7. **Define namespaces:** Specify qualified names, aliases, and conflict-handling rules.
+8. **Build the composite grammar:** Combine modules into a parser with clear entry points.
+9. **Check for conflicts:** Detect token, production, precedence, or parser-choice ambiguities.
+10. **Write test suites:** Test in isolation, integration, error cases, and compatibility.
+11. **Document:** Publish responsibilities, export rules, dependencies, and versions.
+12. **Manage changes:** Assess impact and migrations whenever a module or grammar changes.
 
-Các bước này có thể lặp lại. Khi một phần ngôn ngữ mới được thêm vào, cần xem xét liệu nó thuộc mô-đun hiện có, là một extension độc lập hay làm lộ ra ranh giới module chưa hợp lý.
+These steps can iterate. When a new language feature is added, evaluate whether it belongs in an existing module, forms an independent extension, or exposes a misplaced module boundary.
 
-## 19. Ví dụ cấu trúc thư mục dự án
+## 19. Example Project Directory Structure
 
-Một dự án DSL có thể tổ chức mã nguồn ngữ pháp và AST như sau:
+A DSL project can organize grammar and AST source code as follows:
 
 ```text
 dsl-project/
@@ -830,27 +830,27 @@ dsl-project/
     syntax-reference.md
 ```
 
-Đây chỉ là một cách tổ chức minh họa. Dự án dùng ANTLR có thể đặt lexer và parser grammar theo quy ước ANTLR; dự án dùng parser combinator có thể tổ chức theo package và interface trong mã nguồn. Điều quan trọng là mỗi phần có trách nhiệm, phụ thuộc và kiểm thử rõ.
+This is only an illustrative layout. Projects using ANTLR may place lexer and parser grammars according to ANTLR conventions; projects using parser combinators may organize by packages and interfaces in source code. What matters is that each part has clear responsibilities, dependencies, and tests.
 
-## 20. Thuật ngữ cần nhớ
+## 20. Key Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Modular Grammar (ngữ pháp mô-đun) | Ngữ pháp được chia thành các phần có thể quản lý và kết hợp |
-| Production Rule | Quy tắc mô tả cách tạo một cấu trúc cú pháp |
-| Grammar Module | Đơn vị chứa một nhóm quy tắc cú pháp |
-| Import / Include | Cơ chế sử dụng quy tắc từ mô-đun khác |
-| Composition | Kết hợp nhiều mô-đun thành grammar hoàn chỉnh |
-| Export / Public Rule | Quy tắc được công bố để mô-đun khác sử dụng |
-| Private Rule | Quy tắc chỉ dùng nội bộ trong mô-đun |
-| Extension Point | Vị trí được thiết kế để mô-đun khác bổ sung cú pháp |
-| Override | Thay thế định nghĩa của quy tắc hiện có |
-| Namespace | Phạm vi tên dùng để tránh xung đột |
-| Dependency Graph | Đồ thị mô tả quan hệ phụ thuộc giữa các mô-đun |
-| Grammar Conflict | Xung đột khiến việc kết hợp hoặc phân tích ngữ pháp không rõ ràng |
-| Lexer Grammar | Quy tắc nhận diện token |
-| Parser Grammar | Quy tắc kết hợp token thành cấu trúc cú pháp |
-| Start Rule | Quy tắc điểm vào khi bắt đầu phân tích |
-| Conformance Test | Kiểm thử xác nhận grammar tuân thủ đặc tả |
+| Modular Grammar | A grammar split into manageable, composable units |
+| Production Rule | A rule describing how to form a syntactic construct |
+| Grammar Module | A unit containing a group of syntactic rules |
+| Import / Include | Mechanism for reusing rules from another module |
+| Composition | Combining multiple modules into a complete grammar |
+| Export / Public Rule | A rule exposed for other modules to use |
+| Private Rule | A rule used only internally within a module |
+| Extension Point | A designated spot for other modules to add syntax |
+| Override | Replacing the definition of an existing rule |
+| Namespace | A naming scope used to prevent collisions |
+| Dependency Graph | A graph describing dependency relationships among modules |
+| Grammar Conflict | A conflict making grammar composition or parsing ambiguous |
+| Lexer Grammar | Rules for recognizing tokens |
+| Parser Grammar | Rules for combining tokens into syntactic constructs |
+| Start Rule | The entry-point rule where parsing begins |
+| Conformance Test | A test verifying that a grammar adheres to its specification |
 
-Ngữ pháp mô-đun giúp DSL phát triển theo từng phần có trách nhiệm rõ ràng. Muốn đạt được lợi ích đó, nhóm cần xác định ranh giới theo cấu trúc ngôn ngữ, công bố quy tắc dùng chung, quản lý phụ thuộc và namespace, kiểm soát điểm mở rộng và kiểm thử kết quả ghép. Khi các hợp đồng này ổn định, một DSL có thể bổ sung cú pháp miền theo cách có thể dự đoán, tái sử dụng và bảo trì lâu dài.
+Modular grammars allow a DSL to evolve in pieces with clear responsibilities. To realize those benefits, teams must define boundaries around language constructs, expose shared rules cleanly, manage dependencies and namespaces, control extension points, and test composed results. When these contracts are stable, a DSL can add domain syntax in a predictable, reusable, and long-term maintainable way.

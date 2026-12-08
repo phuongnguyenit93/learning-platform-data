@@ -1,74 +1,74 @@
-# Mã yêu cầu và tương quan request–response
+# Request IDs and Request–Response Correlation
 
-> **Chương:** Giao thức ứng dụng  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** Application Protocols  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients and servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; managing ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel testing, and avoiding EventLoop blocking.
 
-Một client có thể gửi nhiều request trên cùng một kết nối TCP trước khi nhận response. Server xử lý chúng bất đồng bộ, nên response có thể quay về **khác thứ tự gửi**. Nếu client chỉ dựa vào “response tiếp theo thuộc request gần nhất”, nó sẽ ghép nhầm kết quả, trả dữ liệu sai cho caller hoặc làm hỏng trạng thái ứng dụng.
+A client can send multiple requests over the same TCP connection before receiving a response. Because the server processes them asynchronously, responses may return **out of send order**. If the client relies on "the next response belongs to the oldest request," it will mismatch results, return wrong data to callers, or corrupt application state.
 
-Cách giải quyết là đưa **mã yêu cầu (request ID / correlation ID)** vào wire protocol. Client tạo một ID trong phạm vi kết nối, gửi ID cùng request và lưu một mục chờ trong bảng pending. Server giữ nguyên ID khi tạo response. Khi response quay lại, client lấy ID để tìm đúng promise/future đang chờ, hoàn tất đúng request và xóa trạng thái tương ứng.
+The solution is to include a **request ID (correlation ID)** in the wire protocol. The client generates a connection-scoped ID, sends it with the request, and stores a pending entry in a pending map. The server echoes the exact same ID when constructing the response. When the response arrives, the client uses the ID to look up the matching promise/future, completes the right request, and cleans up its state.
 
-Trong Netty, đây là nền tảng cho **multiplexing nhiều request đồng thời trên một Channel**. Muốn triển khai đúng, cần nghĩ cùng lúc về ID, pending map, timeout, write failure, response đến muộn, duplicate response, Channel đóng, giới hạn số request đang chờ và quyền sở hữu state trên EventLoop.
+In Netty, this is the foundation for **multiplexing multiple concurrent requests over a single Channel**. Implementing it correctly requires thinking simultaneously about IDs, the pending map, timeouts, write failures, late responses, duplicate responses, Channel closure, in-flight request limits, and state ownership on the EventLoop.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một kết nối TCP cần request ID khi nhiều request đang được xử lý đồng thời.
-2. Thiết kế wire format có trường correlation ID và quy định ID được tạo, giữ nguyên, kiểm tra và tái sử dụng thế nào.
-3. Phân biệt request ID với connection ID, sequence number, idempotency key và business transaction ID.
-4. Xây pending map theo từng Channel để ghép response với đúng request.
-5. Xử lý response về không theo thứ tự mà không ghép nhầm kết quả.
-6. Dùng `Promise<Response>`/`Future<Response>` để trả kết quả bất đồng bộ cho caller.
-7. Xử lý timeout, write failure, cancellation, late response, duplicate response và Channel inactive.
-8. Giữ pending map trên executor sở hữu handler để tránh race giữa nhiều thread.
-9. Giới hạn số request in-flight và bộ nhớ pending để chống overload.
-10. Viết codec Netty 4.x cho request/response có length-prefix và correlation ID.
-11. Kiểm thử request ID, response đảo thứ tự, timeout/close và wire format bằng `EmbeddedChannel`.
-12. Hiểu giới hạn của correlation ID khi retry, reconnect, streaming, TLS và giao thức hai chiều.
+1. Explain why a TCP connection needs request IDs when multiple requests are processed concurrently.
+2. Design a wire format with a correlation ID field and specify how IDs are generated, preserved, validated, and reused.
+3. Distinguish request IDs from connection IDs, sequence numbers, idempotency keys, and business transaction IDs.
+4. Build a per-Channel pending map to match responses to the right requests.
+5. Handle out-of-order responses without mismatching results.
+6. Use `Promise<Response>`/`Future<Response>` to deliver results asynchronously to callers.
+7. Handle timeouts, write failures, cancellations, late responses, duplicate responses, and Channel inactive events.
+8. Confine pending map access to the handler's owning executor to prevent multi-thread races.
+9. Bound in-flight requests and pending memory to guard against overload.
+10. Write Netty 4.x codecs for length-prefixed request/response messages with correlation IDs.
+11. Test request IDs, out-of-order responses, timeouts/close, and wire format with `EmbeddedChannel`.
+12. Understand the limits of correlation IDs across retries, reconnects, streaming, TLS, and bidirectional protocols.
 
-## 2. Vấn đề: response không nhất thiết về theo thứ tự request
+## 2. The problem: responses do not necessarily return in request order
 
-Giả sử client gửi hai request:
+Suppose the client sends two requests:
 
-- `GET_USER(101)` cần truy vấn cache nhanh;
-- `GET_REPORT(102)` cần tổng hợp dữ liệu lâu hơn.
+- `GET_USER(101)` needs a fast cache lookup;
+- `GET_REPORT(102)` needs slower data aggregation.
 
-Client gửi `GET_USER` trước, `GET_REPORT` sau. Server có thể xử lý `GET_REPORT` ở worker khác và trả response theo thứ tự ngược lại:
+The client sends `GET_USER` first and `GET_REPORT` second. The server may process `GET_REPORT` on another worker and reply in reverse order:
 
 ```text
-Thứ tự gửi:
+Send order:
   Request A ───────────────────────────────►
   Request B ───────────────────────────────►
 
-Thứ tự hoàn thành:
+Completion order:
   Response B ◄─────────────────────────────
   Response A ◄─────────────────────────────
 ```
 
-TCP bảo đảm thứ tự **bytes trên một luồng**, nhưng không bắt server hoàn tất nghiệp vụ theo thứ tự request. Nếu server gửi response B trước A, TCP sẽ chuyển bytes B trước A. Client phải biết response B thuộc request B nào.
+TCP preserves the order of **bytes in a stream**, but it does not force the server to finish business work in request order. If the server writes response B before A, TCP delivers B's bytes before A's. The client must know which request response B belongs to.
 
-### Cách ghép theo thứ tự là không an toàn
+### Order-based matching is unsafe
 
-Một client đơn giản có thể giữ queue:
+A naive client might maintain a queue:
 
 ```java
 Queue<Promise<Response>> pending = new ArrayDeque<>();
 
-// Khi gửi request:
+// When sending request:
 pending.add(promise);
 
-// Khi nhận response:
+// When receiving response:
 Promise<Response> first = pending.remove();
 first.trySuccess(response);
 ```
 
-Cách này chỉ đúng nếu protocol và server **bắt buộc response theo đúng thứ tự request**, không có multiplexing hoặc xử lý song song làm đảo thứ tự. Khi response B về trước A, queue sẽ hoàn tất promise A bằng kết quả B.
+This works only if the protocol and server **strictly enforce in-order responses** without multiplexing or parallel execution reordering replies. When response B returns before A, the queue completes promise A with B's result.
 
-Nếu muốn cho phép nhiều request đồng thời và response out-of-order, cần một khóa tương quan có trong cả request lẫn response.
+To support concurrent requests and out-of-order responses, both request and response must carry a correlation key.
 
-## 3. Request ID là gì?
+## 3. What is a Request ID?
 
-Request ID là một giá trị do bên gửi request tạo ra để nhận diện **một lần trao đổi request–response** trong một phạm vi được giao thức quy định.
+A Request ID is a value generated by the requester to identify **a single request–response exchange** within a protocol-defined scope.
 
 ```text
 Request:
@@ -82,28 +82,28 @@ Response:
   payload    = "{...user data...}"
 ```
 
-Client lưu:
+The client stores:
 
 ```text
 pending[9001] = Promise<Response>
 ```
 
-Khi response `requestId=9001` đến, client tìm `pending[9001]`, xóa mục đó, hủy timeout và hoàn tất promise tương ứng.
+When response `requestId=9001` arrives, the client looks up `pending[9001]`, removes the entry, cancels its timeout, and completes the promise.
 
-### Những tính chất cần có
+### Required properties
 
-- **Duy nhất trong phạm vi pending:** Không được có hai request đang chờ trên cùng scope cùng ID.
-- **Được giữ nguyên:** Server phải sao chép ID request sang response tương ứng.
-- **Có thể parse ổn định:** Kiểu dữ liệu, byte order và độ dài trường phải được quy định.
-- **Có giới hạn vòng đời:** Khi success, failure, timeout, cancel hoặc close, mục pending phải được dọn.
-- **Không mang ý nghĩa quyền truy cập:** Biết ID không chứng minh caller đã xác thực hoặc được phép xem dữ liệu.
-- **Không cần bí mật:** ID dùng để tương quan, không phải token xác thực hay mã hóa.
+- **Unique while pending:** No two concurrent pending requests in the same scope may share an ID.
+- **Preserved:** The server must copy the request's ID onto the corresponding response.
+- **Stably parseable:** Data type, byte order, and field width must be specified.
+- **Bounded lifetime:** On success, failure, timeout, cancellation, or close, the pending entry must be cleaned up.
+- **Carries no access rights:** Knowing an ID does not prove the caller is authenticated or authorized to view data.
+- **Need not be secret:** IDs exist for correlation, not as authentication tokens or encryption.
 
-Request ID không nhất thiết phải duy nhất toàn hệ thống. Với pending map **theo từng Channel**, ID có thể chỉ cần duy nhất trong một kết nối. Nếu map dùng chung toàn process hoặc request có thể sống qua reconnect, scope phải được mở rộng.
+Request IDs do not have to be globally unique. With a **per-Channel** pending map, IDs only need to be unique within a single connection. If a map is shared across a process or requests survive across reconnects, the scope must be widened accordingly.
 
-## 4. Thiết kế wire format có correlation ID
+## 4. Designing a wire format with a correlation ID
 
-Ví dụ trong bài dùng TCP length-prefix:
+The lesson's examples use length-prefixed TCP framing:
 
 ```text
 +----------------------+-----------------------------------------+
@@ -114,19 +114,19 @@ Ví dụ trong bài dùng TCP length-prefix:
                        | 1 byte  | 1 B  | 8 bytes   | N bytes |
 ```
 
-Quy ước:
+Conventions:
 
-| Trường | Kích thước | Ý nghĩa |
+| Field | Size | Meaning |
 | --- | ---: | --- |
-| `bodyLength` | 4 byte | Số byte body, không tính prefix |
-| `version` | 1 byte | Phiên bản protocol, hiện tại `1` |
+| `bodyLength` | 4 bytes | Body byte count, excluding prefix |
+| `version` | 1 byte | Protocol version, currently `1` |
 | `type` | 1 byte | `0x01` request, `0x02` response, `0x03` error response |
-| `requestId` | 8 byte | Số nguyên dương 64-bit, big-endian |
-| `payload` | Phần còn lại | UTF-8, có thể rỗng |
+| `requestId` | 8 bytes | Positive 64-bit integer, big-endian |
+| `payload` | Remainder | UTF-8, may be empty |
 
-Body có header cố định 10 byte. Payload tối đa trong ví dụ là 8182 byte nếu giới hạn body 8192 byte.
+The body has a fixed 10-byte header. Maximum payload in the example is 8,182 bytes when body size is capped at 8,192 bytes.
 
-Ví dụ request ID 9001 (`0x0000000000002329`) gửi lệnh `PING`:
+Example request ID 9001 (`0x0000000000002329`) carrying command `PING`:
 
 ```text
 00 00 00 0E             bodyLength = 14
@@ -136,7 +136,7 @@ Ví dụ request ID 9001 (`0x0000000000002329`) gửi lệnh `PING`:
 50 49 4E 47             UTF-8 "PING"
 ```
 
-Response tương ứng phải mang cùng ID:
+The matching response must carry the same ID:
 
 ```text
 00 00 00 0E             bodyLength = 14
@@ -146,106 +146,106 @@ Response tương ứng phải mang cùng ID:
 50 4F 4E 47             UTF-8 "PONG"
 ```
 
-Nếu response là lỗi theo protocol, `type=0x03` và payload mô tả lỗi theo schema đã định nghĩa. Đây vẫn là **response của request 9001**; nó khác với lỗi ghi socket hoặc lỗi encode ở `ChannelFuture`.
+If the response is a protocol-level error, `type=0x03` and the payload describes the error per the defined schema. This is still the **response to request 9001**; it is distinct from a socket write error or encode error on `ChannelFuture`.
 
-### Tại sao dùng 64-bit?
+### Why use 64-bit IDs?
 
-Một ID 64-bit dương có không gian rất lớn, giảm nguy cơ tái sử dụng trong vòng đời một connection dài. Protocol thực tế có thể dùng 32-bit, UUID, cặp `(connectionEpoch, sequence)` hoặc ID dạng chuỗi; cần cân bằng kích thước header, khả năng tương thích và phạm vi duy nhất.
+A positive 64-bit ID has a vast space, minimizing wraparound risk over the lifetime of a long-lived connection. Real protocols may use 32-bit IDs, UUIDs, `(connectionEpoch, sequence)` pairs, or string IDs; balance header size, compatibility, and uniqueness scope.
 
-Không dùng `System.currentTimeMillis()` đơn lẻ làm request ID: nhiều request có thể được tạo trong cùng millisecond, đồng hồ có thể điều chỉnh và nhiều process có thể trùng giá trị.
+Never use `System.currentTimeMillis()` alone as a request ID: multiple requests can be created within the same millisecond, clocks can jump, and multiple processes can collide.
 
-## 5. Scope của ID: connection, process hay toàn hệ thống?
+## 5. ID scope: connection, process, or system-wide?
 
-Chọn scope trước khi viết pending map:
+Choose the scope before writing the pending map:
 
-| Scope | Ví dụ | Ưu điểm | Điều cần lưu ý |
+| Scope | Example | Pros | Caveats |
 | --- | --- | --- | --- |
-| Theo Channel | `pendingById` trong handler của mỗi connection | Nhỏ, đơn giản, ID có thể bắt đầu lại khi reconnect | Không dùng map chung để tra mà thiếu Channel |
-| Theo client process | Atomic sequence dùng cho nhiều Channel | Dễ log/trace giữa các kết nối | Map phải phân biệt connection/session |
-| Toàn hệ thống | UUID hoặc ID có namespace | Hữu ích qua nhiều service | Header lớn hơn, không thay thế auth |
-| Theo stream/session | `(streamId, sequence)` | Hỗ trợ streaming hoặc multiplex phức tạp | Cần state machine và cleanup theo stream |
+| Per Channel | `pendingById` inside each connection's handler | Small, simple, IDs can restart on reconnect | Never query a shared map without Channel identity |
+| Per client process | Atomic sequence used across multiple Channels | Easy to log/trace across connections | Map must distinguish connection/session |
+| System-wide | UUID or namespaced ID | Useful across multiple services | Larger header, does not replace auth |
+| Per stream/session | `(streamId, sequence)` | Supports streaming or complex multiplexing | Requires per-stream state machine and cleanup |
 
-Trong ví dụ, `ResponseCorrelationHandler` là instance riêng cho một client Channel và sở hữu map riêng. Do đó ID chỉ cần duy nhất trong **các request đang pending trên Channel đó**.
+In the example, `ResponseCorrelationHandler` is a per-Channel instance owning its own map. Therefore IDs only need to be unique among **pending requests on that Channel**.
 
-### Nếu cả hai phía đều có thể khởi tạo request?
+### What if both peers can initiate requests?
 
-Một giao thức hai chiều có thể cho client gửi request tới server đồng thời server cũng chủ động gửi request tới client. Khi đó hai phía có thể cùng chọn `requestId=1`.
+A bidirectional protocol may allow the client to send requests to the server while the server also proactively sends requests to the client. Both sides could simultaneously pick `requestId=1`.
 
-Có thể giải quyết bằng:
+This can be resolved by:
 
-- Không gian ID riêng cho từng hướng (ví dụ bit cao phân biệt initiator);
-- Trường `origin`/`initiatorId`;
-- Cặp `(initiator, requestId)`;
-- Hoặc quy định một bên duy nhất được khởi tạo request trên connection.
+- Partitioning ID spaces by direction (e.g., high bit indicates initiator);
+- Adding an `origin`/`initiatorId` field;
+- Using a `(initiator, requestId)` pair;
+- Or allowing only one designated side to initiate requests on a connection.
 
-Không dựa vào giả định “server chỉ trả response” nếu giao thức cho phép push hoặc callback hai chiều.
+Never rely on "the server only returns responses" if the protocol permits server push or bidirectional callbacks.
 
-## 6. Pending map: bảng nối ID với Promise
+## 6. Pending map: linking IDs to Promises
 
-Pending map giữ trạng thái của các request đã gửi nhưng chưa nhận kết quả:
+The pending map tracks requests that have been sent but have not yet received a result:
 
 ```text
 requestId ───────► PendingRequest
                     ├── Promise<Response>
                     ├── timeout task
-                    ├── request metadata (nếu cần)
+                    ├── request metadata (if needed)
                     └── deadline / cancellation state
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Map<Long, PendingRequest> pendingById = new HashMap<>();
 ```
 
-Với mỗi request:
+For each request:
 
-1. Tạo ID chưa được dùng trong map.
-2. Tạo promise/future cho kết quả response.
-3. Đưa `id → pending` vào map **trước khi ghi request**.
-4. Đặt timeout.
-5. Ghi request chứa ID.
-6. Khi response đến, lấy đúng mục theo ID, xóa khỏi map, hủy timeout và hoàn tất promise.
-7. Nếu write thất bại, timeout hoặc Channel đóng, xóa mục và fail promise.
+1. Allocate an unused ID in the map.
+2. Create a promise/future for the response result.
+3. Insert `id → pending` into the map **before writing the request**.
+4. Schedule a timeout.
+5. Write the request containing the ID.
+6. When the response arrives, look up the matching entry by ID, remove it from the map, cancel the timeout, and complete the promise.
+7. If writing fails, the timeout fires, or the Channel closes, remove the entry and fail the promise.
 
-**Đăng ký pending trước khi write** là quan trọng. Nếu đăng ký sau khi gửi, response nhanh có thể đến trước lúc map có entry, khiến client coi response hợp lệ là unknown/late.
+**Registering pending before writing** is critical. If registered after sending, a fast response can arrive before the entry exists in the map, causing the client to treat a valid response as unknown/late.
 
-### Vì sao map thường chỉ được truy cập trên EventLoop?
+### Why is the map usually accessed only on the EventLoop?
 
-Một Channel Netty có EventLoop sở hữu các callback pipeline. Nếu mọi thao tác đọc/ghi pending map được tuần tự hóa trên EventLoop, có thể dùng `HashMap` thông thường thay vì concurrent map:
+A Netty Channel has an EventLoop that owns pipeline callbacks. If all reads and writes to the pending map are serialized onto the EventLoop, a plain `HashMap` can be used instead of a concurrent map:
 
-- `request(...)` từ thread khác gửi một task về EventLoop;
-- `channelRead0(...)` xử lý response trên EventLoop;
-- timeout task cũng chạy trên EventLoop;
-- `channelInactive(...)` dọn toàn bộ pending trên EventLoop.
+- `request(...)` from another thread submits a task to the EventLoop;
+- `channelRead0(...)` handles responses on the EventLoop;
+- timeout tasks also run on the EventLoop;
+- `channelInactive(...)` cleans up all pending entries on the EventLoop.
 
-Cách này giảm race và làm rõ owner của state. Nếu thiết kế cho phép nhiều thread truy cập map trực tiếp, phải dùng cấu trúc thread-safe và vẫn cần kiểm soát các race giữa timeout, response, cancellation và close.
+This eliminates races and clarifies state ownership. If a design permits multiple threads to touch the map directly, it must use a thread-safe structure and still guard against races between timeouts, responses, cancellations, and closes.
 
-## 7. Request ID khác những loại ID nào?
+## 7. How is Request ID different from other IDs?
 
-Tên gọi gần nhau nhưng ý nghĩa khác:
+Similar-sounding names serve distinct purposes:
 
-| Loại ID | Mục đích | Có thay thế request ID không? |
+| ID type | Purpose | Replaces Request ID? |
 | --- | --- | --- |
-| Request/correlation ID | Ghép một response với request đang chờ | Đây là mục tiêu của bài |
-| Connection ID | Nhận diện một kết nối/session | Không; một connection có nhiều request |
-| Trace ID | Theo dõi một trace xuyên nhiều service | Không; một trace có thể chứa nhiều request/span |
-| Span ID | Nhận diện một đơn vị công việc trong trace | Không |
-| Idempotency key | Nhận diện một thao tác logic để tránh thực hiện lặp khi retry | Không; có thể tồn tại qua nhiều lần request |
-| Sequence number | Thứ tự hoặc vị trí trong một luồng | Không; có thể tăng nhưng không tự biểu thị pending request |
-| Business transaction ID | Nhận diện nghiệp vụ dài hạn | Không; một transaction có thể tạo nhiều RPC |
+| Request/correlation ID | Matches a response to a pending request | This is the topic of this lesson |
+| Connection ID | Identifies a connection/session | No; one connection carries many requests |
+| Trace ID | Tracks a trace across multiple services | No; one trace can span many requests/spans |
+| Span ID | Identifies a single unit of work in a trace | No |
+| Idempotency key | Identifies a logical operation to avoid duplicate execution on retry | No; may persist across multiple requests |
+| Sequence number | Order or position within a stream | No; increments without representing pending state |
+| Business transaction ID | Identifies a long-lived business workflow | No; one transaction can issue many RPCs |
 
-Một request có thể mang cả `requestId`, `traceId` và `idempotencyKey`. Không gộp chúng vào một trường chỉ vì đều là chuỗi/số nhận diện.
+A single request may carry `requestId`, `traceId`, and `idempotencyKey`. Never overload a single field for all of them just because they are all identifiers.
 
-### Correlation ID không bảo đảm idempotency
+### Correlation ID does not guarantee idempotency
 
-Nếu client timeout rồi gửi lại request, server có thể đã xử lý lần đầu nhưng response bị trễ hoặc mất do connection đóng. Gửi lại với request ID mới sẽ tạo một lần tương quan mới, nhưng **không chứng minh thao tác nghiệp vụ chỉ được thực hiện một lần**.
+If a client times out and resends a request, the server may have already processed the first attempt while the response was delayed or lost due to a closed connection. Resending with a new request ID creates a new correlation exchange, **not proof that the business operation runs only once**.
 
-Với thao tác có side effect, cần idempotency key và chính sách deduplication ở server. Request ID phục vụ vòng đời request–response; idempotency key phục vụ semantics thực thi nghiệp vụ.
+For side-effecting operations, use an idempotency key and server-side deduplication policy. Request IDs serve the request–response transport lifecycle; idempotency keys serve business execution semantics.
 
-## 8. Luồng request–response có thể hoàn tất out-of-order
+## 8. Request–response flows can complete out-of-order
 
-Giả sử ba request đang pending:
+Suppose three requests are pending:
 
 ```text
 pending:
@@ -254,7 +254,7 @@ pending:
   1003 → Promise C
 ```
 
-Response về theo thứ tự `1003`, `1001`, `1002`:
+Responses return in the order `1003`, `1001`, `1002`:
 
 ```mermaid
 sequenceDiagram
@@ -265,35 +265,35 @@ sequenceDiagram
     C->>S: Request 1002
     C->>S: Request 1003
     S-->>C: Response 1003
-    Note over C: Hoàn tất Promise C
+    Note over C: Complete Promise C
     S-->>C: Response 1001
-    Note over C: Hoàn tất Promise A
+    Note over C: Complete Promise A
     S-->>C: Response 1002
-    Note over C: Hoàn tất Promise B
+    Note over C: Complete Promise B
 ```
 
-Client không cần reorder response để ghép đúng promise; map xử lý trực tiếp theo ID. Nếu business caller yêu cầu hiển thị theo thứ tự ban đầu, đó là một lớp điều phối kết quả khác, không phải lý do để làm sai correlation layer.
+The client does not need to reorder responses to complete the right promise; the map resolves them directly by ID. If a business caller needs results presented in original submission order, that belongs in a separate orchestration layer—not by breaking the correlation layer.
 
-### Một request, một response hay nhiều response?
+### One request, one response, or multiple responses?
 
-Ví dụ của bài quy định **một request có đúng một response cuối cùng**. Nếu protocol hỗ trợ streaming/chunked response:
+This lesson's example specifies **one request produces one final response**. If a protocol supports streaming or chunked responses:
 
-- Dùng request ID để nhận diện stream;
-- Thêm `sequence`/`chunkIndex`;
-- Có cờ `END` hoặc loại message kết thúc;
-- Pending entry chỉ được xóa khi nhận final response hoặc lỗi/cancel;
-- Giới hạn số chunk và bytes đang giữ.
+- Use the request ID to identify the stream;
+- Add `sequence`/`chunkIndex`;
+- Include an `END` flag or terminal message type;
+- Remove the pending entry only upon receiving the final response, error, or cancellation;
+- Cap chunk count and buffered bytes.
 
-Không xóa pending sau chunk đầu nếu còn response tiếp theo hợp lệ.
+Never remove the pending entry after the first chunk if further valid responses are expected.
 
-## 9. Khi response đến: tìm, hoàn tất và dọn pending
+## 9. When a response arrives: look up, complete, and clean up
 
-Handler inbound nhận một DTO `Response` đã được decoder parse:
+The inbound handler receives a `Response` DTO parsed by the decoder:
 
 ```java
 PendingRequest pending = pendingById.remove(response.requestId);
 if (pending == null) {
-    // Không còn request đang chờ: late, duplicate hoặc ID lạ.
+    // No pending request: late, duplicate, or unknown ID.
     return;
 }
 
@@ -301,60 +301,60 @@ pending.cancelTimeout();
 pending.promise.trySuccess(response);
 ```
 
-Trình tự có ý nghĩa:
+The order matters:
 
-1. `remove` trước để response duplicate sau đó không hoàn tất lại cùng request.
-2. Hủy timeout vì request đã có kết quả.
-3. Hoàn tất promise bằng response.
-4. Caller nhận kết quả qua listener hoặc continuation.
+1. `remove` first so a subsequent duplicate response cannot complete the same request again.
+2. Cancel the timeout because the request now has a result.
+3. Complete the promise with the response.
+4. The caller receives the result via listener or continuation.
 
-`trySuccess` hữu ích vì promise có thể đã bị cancel bởi caller. Nếu `trySuccess` trả false, không được giả định caller vẫn nhận response; nhưng entry đã được lấy khỏi map và timeout phải được dọn.
+`trySuccess` is important because the caller may already have canceled the promise. Even if `trySuccess` returns `false`, you cannot assume the caller still receives the response, yet the entry has been removed from the map and its timeout must be cleaned up.
 
-### Response lỗi ở tầng protocol
+### Protocol-level error responses
 
-Nếu `response.type == ERROR`, promise vẫn có thể hoàn tất **thành công ở tầng transport/correlation** với một `Response` mang lỗi nghiệp vụ/protocol. Caller kiểm tra type và payload để xử lý.
+If `response.type == ERROR`, the promise can still complete **successfully at the transport/correlation layer** with a `Response` carrying the business/protocol error. The caller inspects `type` and `payload` to handle it.
 
-Đừng dùng `promise.tryFailure(...)` chỉ vì server trả một response lỗi hợp lệ. `tryFailure` nên dành cho timeout, Channel đóng, write failure hoặc lỗi local khiến không thể hoàn tất request theo hợp đồng.
+Do not call `promise.tryFailure(...)` merely because the server returned a valid error response. Reserve `tryFailure` for timeouts, Channel close, write failures, or local errors that prevent fulfilling the request contract.
 
-### Response không có ID đang chờ
+### Responses with no matching pending ID
 
-Các trường hợp có thể gặp:
+Possible causes:
 
-- Response tới sau timeout;
-- Caller đã cancel future;
-- Server gửi duplicate response;
-- ID không thuộc connection;
-- Bug protocol hoặc client/server không thống nhất scope.
+- Response arrived after timeout;
+- Caller canceled the future;
+- Server sent a duplicate response;
+- ID does not belong to this connection;
+- Protocol bug or client/server scope mismatch.
 
-Có thể tăng metric `lateOrUnknownResponses`, log có sampling và bỏ qua. Với protocol strict, số lượng lớn response lạ có thể là lỗi giao thức cần đóng connection. Không bao giờ ghép response lạ vào “request kế tiếp”.
+You can increment a `lateOrUnknownResponses` metric, log with sampling, and discard. In strict protocols, a high rate of unknown responses may indicate a protocol error requiring connection closure. Never match an unknown response to "the next request."
 
-## 10. Timeout: pending không thể tồn tại vô hạn
+## 10. Timeouts: pending entries cannot live forever
 
-Mỗi request cần deadline/timeout phù hợp. Khi timeout xảy ra:
+Each request needs an appropriate deadline/timeout. When a timeout fires:
 
-1. Kiểm tra entry đó vẫn là entry đang pending của ID.
-2. Xóa entry khỏi map.
-3. Hủy timer nếu cần (timer hiện tại đã chạy).
-4. Fail promise bằng `TimeoutException`.
-5. Response đến muộn sau đó sẽ không tìm thấy pending entry và bị xử lý theo chính sách late response.
+1. Verify the entry is still the active pending entry for that ID.
+2. Remove the entry from the map.
+3. Cancel the timer if needed (this timer is already running).
+4. Fail the promise with `TimeoutException`.
+5. Any response arriving later finds no pending entry and is handled by the late-response policy.
 
-Timeout phải chạy trên executor sở hữu pending map, thường là EventLoop của Channel.
+Timeouts must execute on the executor owning the pending map, normally the Channel's EventLoop.
 
-### Timeout local không tự hủy xử lý ở server
+### Local timeout does not cancel server-side work
 
-Client timeout chỉ có nghĩa **caller không còn chờ kết quả theo deadline local**. Server có thể vẫn đang truy vấn database hoặc thực hiện side effect. Nếu muốn hủy nghiệp vụ phía server, protocol cần một message cancel riêng có request ID, và server phải hỗ trợ cancellation semantics.
+A client timeout only means **the caller stopped waiting by its local deadline**. The server may still be querying a database or executing side effects. If server-side work must be aborted, the protocol needs an explicit cancel message carrying the request ID, and the server must support cancellation semantics.
 
-### Timeout phải gắn với mục pending cụ thể
+### Timeouts must be tied to a specific pending entry
 
-Một timer cũ không được xóa nhầm request mới nếu ID đã được tái sử dụng. Vì vậy `failPending(id, expectedPending, cause)` nên kiểm tra entry hiện tại có đúng identity với entry mà timer tạo ra hay không.
+An old timer must never accidentally delete a newer request if an ID was reused. `failPending(id, expectedPending, cause)` should check object identity to verify the current entry matches the one the timer created.
 
-Dùng 64-bit ID và không tái sử dụng ID còn pending làm xác suất va chạm rất thấp, nhưng kiểm tra identity vẫn bảo vệ logic khỏi callback cũ.
+Using 64-bit IDs and never reusing pending IDs keeps collision risk negligible, yet an identity check remains a solid safeguard against stale callbacks.
 
-## 11. Write failure và Channel inactive
+## 11. Write failures and Channel inactive
 
-Request có thể không đến server vì Channel đã đóng hoặc outbound write thất bại. Khi đó pending promise cần fail và map phải được dọn.
+A request may fail to reach the server because the Channel closed or the outbound write failed. In that case, the pending promise must fail and the map must be cleaned up.
 
-Write failure chỉ cho biết thao tác ghi local không hoàn tất thành công theo hợp đồng Netty; nó **không phải bằng chứng giao dịch rằng peer chắc chắn chưa nhận byte nào**. Dữ liệu có thể đã được ghi một phần hoặc đã tới peer trước khi lỗi được phát hiện. Với request có side effect, retry vẫn cần idempotency policy.
+A write failure only indicates the local write did not complete under Netty's contract; it is **not transactional proof that the peer definitely received zero bytes**. Data may have been partially written or delivered before the error was detected. For side-effecting requests, retries still require an idempotency policy.
 
 ### Write failure
 
@@ -368,11 +368,11 @@ writeFuture.addListener(future -> {
 });
 ```
 
-`failPending` chỉ xóa đúng entry đang chờ, hủy timeout và gọi `tryFailure`. Nếu response đã về trước khi listener failure chạy, entry không còn trong map; callback failure cũ không được làm hỏng trạng thái mới.
+`failPending` removes only the matching pending entry, cancels the timeout, and calls `tryFailure`. If the response already arrived before the failure listener runs, the entry is no longer in the map; the stale failure callback must not corrupt newer state.
 
 ### Channel inactive
 
-Khi Channel đóng, mọi request còn pending trên Channel đó không thể nhận response qua chính kết nối này:
+When the Channel closes, no pending request on that Channel can receive a response over that connection:
 
 ```java
 @Override
@@ -389,65 +389,65 @@ public void channelInactive(ChannelHandlerContext ctx) {
 }
 ```
 
-Không để caller chờ timeout hàng phút chỉ vì Channel đã đóng. Khi handler bị remove khỏi pipeline trong lúc còn pending, cũng cần fail/cleanup các entry hoặc bảo đảm một owner khác tiếp nhận việc dọn.
+Never leave callers waiting minutes for timeouts just because the Channel already closed. When the handler is removed from the pipeline while requests remain pending, also fail/clean up entries or guarantee another owner takes over cleanup.
 
-### Reconnect tạo scope mới
+### Reconnect creates a new scope
 
-Pending map gắn với Channel cũ không được tự động dùng cho Channel mới. Khi reconnect:
+A pending map tied to an old Channel must never be reused directly on a new Channel. On reconnect:
 
-- Fail hoặc chuyển trạng thái request cũ theo chính sách;
-- Tạo handler/session mới;
-- Không gửi response của Channel cũ vào map của Channel mới;
-- Nếu cần retry, tạo request mới theo protocol và idempotency policy.
+- Fail or transition old requests per policy;
+- Create a fresh handler/session;
+- Never route responses from the old Channel into the new Channel's map;
+- If retrying, issue a new request per protocol and idempotency policy.
 
-## 12. Cancellation, response đến muộn và duplicate response
+## 12. Cancellation, late responses, and duplicate responses
 
-Caller có thể không còn quan tâm kết quả:
+Callers may lose interest in a result:
 
 ```java
 Future<Response> result = correlationHandler.request(
     "GET_USER:42", 3, TimeUnit.SECONDS);
 
-// Caller không muốn chờ nữa.
+// Caller no longer wants to wait.
 result.cancel(false);
 ```
 
-Cancellation local nên xóa pending entry và hủy timeout để giải phóng state. Tuy nhiên:
+Local cancellation should remove the pending entry and cancel the timeout to free state. However:
 
-- Request có thể đã được gửi đi.
-- Server có thể vẫn xử lý và gửi response.
-- Response đến sau cancellation sẽ không còn pending entry.
-- Cancel future không rollback side effect phía server.
+- The request may already have been sent.
+- The server may still process it and reply.
+- Any response arriving after cancellation finds no pending entry.
+- Canceling a future does not roll back server-side effects.
 
-Nếu cần cancel thực sự, gửi control message như `CANCEL(requestId)` và định nghĩa server phản hồi `CANCELLED`, `TOO_LATE` hoặc kết quả đã hoàn tất.
+If true cancellation is needed, send a control message such as `CANCEL(requestId)` and define server responses like `CANCELLED`, `TOO_LATE`, or the completed result.
 
-### Duplicate response
+### Duplicate responses
 
-Sau khi response đầu tiên đã remove pending, response thứ hai cùng ID là duplicate/late. Không hoàn tất promise lần nữa. Đừng tự tạo pending mới cho cùng ID chỉ để “nhận” duplicate.
+Once the first response removes the pending entry, a second response with the same ID is a duplicate/late response. Never complete the promise a second time. Never create a new pending entry for the same ID just to "catch" duplicates.
 
-### Late response sau timeout
+### Late responses after timeout
 
-Ví dụ:
+Example:
 
 ```text
-t=0s   gửi request 5001, deadline 2s
+t=0s   send request 5001, deadline 2s
 t=2s   timeout → remove pending[5001], fail promise
-t=3s   response 5001 đến → không có pending, đếm late response
+t=3s   response 5001 arrives → no pending entry, increment late response metric
 ```
 
-Nếu client tái sử dụng ID 5001 ngay sau timeout trong cùng connection, response cũ có thể bị ghép nhầm vào request mới. Vì vậy không tái sử dụng ID sớm; sequence 64-bit tăng đơn điệu trong vòng đời Channel là lựa chọn đơn giản. Nếu buộc phải tái sử dụng, cần thêm generation/epoch hoặc drain protocol để phân biệt.
+If the client immediately reuses ID 5001 after timeout on the same connection, the old response could be mis-matched to the new request. Therefore, never reuse IDs prematurely; a monotonically increasing 64-bit sequence over the Channel lifetime is a simple choice. If reuse is unavoidable, add a generation/epoch or a drain protocol to disambiguate.
 
-## 13. Code Netty 4.x: DTO và wire codec
+## 13. Netty 4.x code: DTOs and wire codecs
 
-Phần tiếp theo là một client minh họa có thể đặt trong cùng package. Protocol dùng body:
+The next section demonstrates an illustrative client whose classes can reside in the same package. The protocol uses the body layout:
 
 ```text
 [length: 4 BE][version: 1][type: 1][requestId: 8][payload: UTF-8]
 ```
 
-`RequestEncoder` ghi toàn bộ frame outbound. `ResponseDecoder` nhận body đã được `LengthFieldBasedFrameDecoder` tách ra. Các DTO giữ dữ liệu String immutable nên correlation handler không cần giữ ByteBuf sau khi decode.
+`RequestEncoder` writes the complete outbound frame. `ResponseDecoder` receives the body already split by `LengthFieldBasedFrameDecoder`. Because DTOs hold immutable String data, the correlation handler does not retain ByteBufs after decoding.
 
-### 13.1. DTO
+### 13.1. DTOs
 
 ```java
 final class Request {
@@ -482,7 +482,7 @@ final class Response {
 }
 ```
 
-Các class có thể là nested static classes trong một file demo. Ví dụ rút gọn không dùng Lombok để thấy rõ kiểu dữ liệu và constructor.
+These classes can be nested static classes in a single demo file. The example avoids Lombok so types and constructors remain explicit.
 
 ### 13.2. Request encoder
 
@@ -524,7 +524,7 @@ final class RequestEncoder extends MessageToByteEncoder<Request> {
 }
 ```
 
-Length được tính theo byte UTF-8. `MessageToByteEncoder` nhận `ByteBuf out` do Netty cấp; không tự tạo buffer phụ, gọi `ctx.write()` hoặc release `out` trong `encode`.
+Length is measured in UTF-8 bytes. `MessageToByteEncoder` provides the Netty-allocated `ByteBuf out`; do not allocate an extra buffer, call `ctx.write()`, or release `out` inside `encode`.
 
 ### 13.3. Response decoder
 
@@ -583,20 +583,20 @@ final class ResponseDecoder extends MessageToMessageDecoder<ByteBuf> {
 }
 ```
 
-`ResponseDecoder` nhận body đã được bỏ length-prefix. Base class quản lý release input ByteBuf được chấp nhận. Nếu response có payload nhị phân, nên dùng DTO chứa byte array hoặc kiểu dữ liệu immutable phù hợp thay vì ép sang String.
+`ResponseDecoder` receives the body with the length prefix stripped. The base class manages releasing the accepted input ByteBuf. If a response carries binary payloads, use a DTO holding a byte array or appropriate immutable type rather than forcing it into a String.
 
-## 14. Code Netty 4.x: correlation handler phía client
+## 14. Netty 4.x code: client-side correlation handler
 
-Handler dưới đây sở hữu pending map của một Channel. Các thao tác trên map chỉ chạy trên executor của context:
+The handler below owns a Channel's pending map. All map operations run solely on the context's executor:
 
-- `request(...)` có thể được gọi từ thread bất kỳ;
-- request được đưa về EventLoop;
-- response, timeout, write failure và channelInactive xử lý trên cùng executor;
-- map dùng `HashMap` vì không bị truy cập đồng thời;
-- mỗi entry có promise và timeout task;
-- khi kết thúc, entry được xóa và timeout bị cancel.
+- `request(...)` may be called from any thread;
+- requests are dispatched onto the EventLoop;
+- responses, timeouts, write failures, and `channelInactive` run on the same executor;
+- the map is a `HashMap` because it has no concurrent access;
+- each entry holds a promise and a timeout task;
+- upon completion, the entry is removed and the timeout is canceled.
 
-### 14.1. Cấu trúc pending entry
+### 14.1. Pending entry structure
 
 ```java
 import io.netty.util.concurrent.Promise;
@@ -619,9 +619,9 @@ final class PendingRequest {
 }
 ```
 
-`PendingRequest` không giữ ByteBuf; payload request là String immutable và response decoder phát DTO độc lập. Nếu DTO chứa reference-counted data, phải bổ sung ownership và cleanup tương ứng.
+`PendingRequest` holds no ByteBuf; the request payload is an immutable String and the response decoder emits an independent DTO. If a DTO holds reference-counted data, corresponding ownership and cleanup must be added.
 
-### 14.2. Handler hoàn chỉnh
+### 14.2. Complete handler
 
 ```java
 import io.netty.channel.ChannelFuture;
@@ -644,11 +644,11 @@ public final class ResponseCorrelationHandler
     private static final int MAX_PENDING = 256;
     private final Map<Long, PendingRequest> pendingById = new HashMap<>();
 
-    // Handler được tạo cho một Channel; request() có thể được gọi
-    // từ thread khác nên context được publish qua volatile.
+    // Created per Channel; request() may be called from other threads
+    // so context is published via volatile.
     private volatile ChannelHandlerContext context;
 
-    // Chỉ đọc/ghi trên executor sở hữu handler.
+    // Read/written only on the handler's owning executor.
     private long nextRequestId;
     private long lateOrUnknownResponses;
     private boolean removed;
@@ -733,8 +733,8 @@ public final class ResponseCorrelationHandler
             return;
         }
 
-        // Cancellation chỉ dọn trạng thái local; nó không tự hủy
-        // công việc đã được gửi tới server.
+        // Cancellation cleans local state only; it does not automatically
+        // abort work already sent to the server.
         result.addListener(future -> {
             if (future.isCancelled()) {
                 executeOnOwner(ctx, () -> removePending(id, entry));
@@ -755,8 +755,8 @@ public final class ResponseCorrelationHandler
     }
 
     private long allocateRequestId() {
-        // Không tái sử dụng ID còn pending. Sequence 64-bit dương
-        // gần như không wrap trong vòng đời connection thực tế.
+        // Never reuse a pending ID. Positive 64-bit sequence
+        // practically never wraps within a real connection lifetime.
         for (long attempts = 0;
              attempts <= (long) pendingById.size();
              attempts++) {
@@ -777,14 +777,14 @@ public final class ResponseCorrelationHandler
         PendingRequest entry = pendingById.remove(response.requestId);
 
         if (entry == null) {
-            // Có thể là response đến muộn, duplicate hoặc ID lạ.
+            // May be a late, duplicate, or unknown-ID response.
             lateOrUnknownResponses++;
             return;
         }
 
         entry.cancelTimeout();
-        // Response lỗi protocol vẫn là response hợp lệ ở tầng
-        // correlation; caller kiểm tra response.type để xử lý.
+        // Protocol error responses are still valid at the correlation
+        // layer; the caller inspects response.type to handle them.
         entry.promise.trySuccess(response);
     }
 
@@ -818,8 +818,8 @@ public final class ResponseCorrelationHandler
         try {
             ctx.executor().execute(task);
         } catch (RejectedExecutionException stopping) {
-            // Executor đang shutdown; lifecycle cleanup sẽ failAll
-            // nếu handler còn được gọi tới.
+            // Executor is shutting down; lifecycle cleanup will failAll
+            // if the handler is still invoked.
         }
     }
 
@@ -846,12 +846,12 @@ public final class ResponseCorrelationHandler
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-        // Protocol decode lỗi: đóng connection để tránh tiếp tục
-        // với stream không còn đáng tin cậy.
+        // Protocol decode error: close connection to avoid continuing
+        // on an untrusted stream.
         ctx.close();
     }
 
-    // Chỉ đọc trên executor sở hữu handler; phục vụ metrics/test.
+    // Read only on owning executor; for metrics/tests.
     long lateOrUnknownResponses() {
         return lateOrUnknownResponses;
     }
@@ -862,27 +862,27 @@ public final class ResponseCorrelationHandler
 }
 ```
 
-Handler ở đây là inbound response consumer, còn `ctx.writeAndFlush` dùng pipeline outbound có `RequestEncoder` đứng trước context. Không cần biến correlation handler thành outbound observer chỉ để ghi request.
+Here the handler is an inbound response consumer, while `ctx.writeAndFlush` uses the outbound pipeline with `RequestEncoder` positioned ahead of this context. There is no need to make the correlation handler an outbound observer just to write requests.
 
-### Vì sao map dùng HashMap?
+### Why does the map use HashMap?
 
-`pendingById` chỉ được đọc/ghi trên executor của handler:
+`pendingById` is read and written exclusively on the handler's executor:
 
-- `startRequest` được schedule về executor;
-- `channelRead0` chạy trên executor của pipeline;
-- timer được schedule trên cùng executor;
-- write future listener gắn với Channel cũng được điều phối theo executor;
-- `channelInactive` và `handlerRemoved` chạy trong lifecycle pipeline.
+- `startRequest` is scheduled onto the executor;
+- `channelRead0` executes on the pipeline's executor;
+- timers are scheduled on the same executor;
+- Channel write future listeners are also dispatched on that executor;
+- `channelInactive` and `handlerRemoved` run within the pipeline lifecycle.
 
-Nếu thay đổi thiết kế để đọc map trực tiếp từ nhiều thread, không được tiếp tục dùng HashMap mà không đồng bộ. Nhưng kể cả dùng `ConcurrentHashMap`, vẫn cần xử lý atomic race giữa timeout/response/cancel/close; thread-safe map không tự giải quyết lifecycle.
+If you change the design so multiple threads read the map directly, you cannot continue using `HashMap` unsynchronized. Even with `ConcurrentHashMap`, you still must handle atomic races between timeout, response, cancellation, and close; a thread-safe map alone does not solve lifecycle coordination.
 
-### Một lưu ý về request bị cancel
+### A note on canceled requests
 
-Nếu caller cancel sau khi request đã được ghi, listener xóa entry local và hủy timeout. Server vẫn có thể xử lý request. Response đến sau sẽ được đếm là late/unknown. Muốn server dừng công việc, protocol phải có message cancellation riêng.
+If the caller cancels after the request has already been written, the listener deletes the local entry and cancels the timeout. The server may still process the request. A later response is counted as late/unknown. To make the server abort work, the protocol needs a dedicated cancellation message.
 
-## 15. Pipeline client và cách gọi request
+## 15. Client pipeline and making requests
 
-Pipeline client được thêm theo thứ tự:
+The client pipeline is assembled in order:
 
 ```java
 pipeline.addLast("frameDecoder",
@@ -893,13 +893,13 @@ pipeline.addLast("frameDecoder",
  .addLast("correlation", correlationHandler);
 ```
 
-Inbound đi xuôi:
+Inbound flows forward:
 
 ```text
 TCP bytes → frameDecoder → responseDecoder → correlation
 ```
 
-Outbound từ `ctx.writeAndFlush(new Request(...))` trong `ResponseCorrelationHandler` đi ngược về HEAD, nên nó gặp `requestEncoder` trước:
+Outbound from `ctx.writeAndFlush(new Request(...))` inside `ResponseCorrelationHandler` travels backward toward HEAD, hitting `requestEncoder` first:
 
 ```text
 correlation context
@@ -907,7 +907,7 @@ correlation context
     → transport
 ```
 
-### Ví dụ Bootstrap
+### Bootstrap example
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -966,7 +966,7 @@ public final class CorrelatedClient {
                 channel.close();
             });
 
-            // Chờ Channel đóng trên main thread; không chặn EventLoop.
+            // Wait for Channel close on main thread; never block EventLoop.
             channel.closeFuture().sync();
         } finally {
             group.shutdownGracefully().sync();
@@ -975,11 +975,11 @@ public final class CorrelatedClient {
 }
 ```
 
-Ví dụ giả định server ở `127.0.0.1:9000` hiểu đúng wire protocol và echo lại request ID. `sync()` ở `main` là chờ bootstrap/close trên thread khởi động; không gọi `sync()` bên trong handler hoặc EventLoop callback.
+This example assumes a server at `127.0.0.1:9000` understands the wire protocol and echoes the request ID. Calling `sync()` in `main` waits on the startup thread for bootstrap/close; never call `sync()` inside a handler or EventLoop callback.
 
-## 16. Server phải giữ nguyên request ID khi tạo response
+## 16. The server must preserve the request ID in responses
 
-Phía server nhận request đã decode thành DTO:
+The server receives requests decoded into DTOs:
 
 ```java
 void handleRequest(ChannelHandlerContext ctx, Request request) {
@@ -995,7 +995,7 @@ void handleRequest(ChannelHandlerContext ctx, Request request) {
 }
 ```
 
-Nếu service chạy bất đồng bộ, hãy capture **request ID và dữ liệu DTO cần thiết** trong task, rồi dùng đúng ID khi tạo response:
+If the service runs asynchronously, capture the **request ID and required DTO data** in the task, then reuse that exact ID when creating the response:
 
 ```java
 long requestId = request.requestId;
@@ -1014,88 +1014,88 @@ businessExecutor.execute(() -> {
 });
 ```
 
-Đây là pseudocode: cần bounded executor, rejection/error handling, deadline, cleanup và kiểm tra context/Channel lifecycle. Không giữ ByteBuf inbound trong lambda nếu handler sau callback sẽ auto-release; parse thành DTO hoặc copy/retain theo ownership rõ ràng.
+This is pseudocode: a real implementation needs a bounded executor, rejection/error handling, deadlines, cleanup, and context/Channel lifecycle checks. Never capture an inbound ByteBuf in a lambda if the handler auto-releases after the callback; parse into a DTO or copy/retain with explicit ownership.
 
-Server **không tạo request ID mới** cho response. Nó giữ ID do peer gửi để peer đó tìm đúng pending entry. Nếu server cần gọi RPC tới service khác, request ID của outgoing RPC là một scope khác; có thể lưu mapping giữa incoming request và outgoing future, nhưng không nhầm hai ID.
+The server **never invents a new request ID** for a response. It echoes the peer's ID so the peer can locate the right pending entry. If the server calls another downstream service via RPC, the outgoing RPC's request ID belongs to a separate scope; you can map between the incoming request and the outgoing future, but never confuse the two IDs.
 
-## 17. Timeout, write failure và cleanup trong một bảng
+## 17. Timeout, write failure, and cleanup summary table
 
-| Sự kiện | Pending map | Promise | Timer |
+| Event | Pending map | Promise | Timer |
 | --- | --- | --- | --- |
-| Response thành công | Remove ID | `trySuccess(response)` | Cancel |
-| Response lỗi hợp lệ | Remove ID | `trySuccess(errorResponse)` | Cancel |
-| Timeout | Remove đúng entry | `tryFailure(TimeoutException)` | Task đang chạy/kết thúc |
-| Write thất bại | Remove đúng entry | `tryFailure(cause)` | Cancel |
-| Caller cancel | Remove đúng entry | Đã canceled | Cancel |
-| Channel inactive | Remove tất cả | Fail tất cả | Cancel tất cả |
-| Handler removed | Remove tất cả | Fail tất cả | Cancel tất cả |
-| Response không có pending | Không đổi | Không đổi | Không có |
-| Response duplicate | Không đổi | Không hoàn tất lần hai | Không có |
+| Successful response | Remove ID | `trySuccess(response)` | Cancel |
+| Valid error response | Remove ID | `trySuccess(errorResponse)` | Cancel |
+| Timeout | Remove matching entry | `tryFailure(TimeoutException)` | Task running/finished |
+| Write failure | Remove matching entry | `tryFailure(cause)` | Cancel |
+| Caller cancels | Remove matching entry | Already canceled | Cancel |
+| Channel inactive | Remove all | Fail all | Cancel all |
+| Handler removed | Remove all | Fail all | Cancel all |
+| Response with no pending entry | Unchanged | Unchanged | None |
+| Duplicate response | Unchanged | Not completed twice | None |
 
-### Vì sao phải kiểm tra identity của pending entry?
+### Why verify the identity of the pending entry?
 
-Timer của request A có thể đã được schedule; A timeout, entry bị xóa. Nếu code sai tái sử dụng cùng ID cho request B, callback cũ của A không được phép xóa B. Hàm `failPending(id, expected, cause)` so sánh identity entry hiện tại trước khi remove, tránh callback cũ phá trạng thái mới.
+A timer for request A might already be scheduled; A times out and its entry is removed. If buggy code reuses the same ID for request B, A's stale callback must not delete B. `failPending(id, expected, cause)` compares the current entry's identity before removing, protecting newer state from stale callbacks.
 
-Cách đơn giản hơn vẫn là không tái sử dụng ID trong vòng đời connection; identity check là lớp bảo vệ bổ sung.
+A simpler approach is still not reusing IDs within a connection lifetime; the identity check serves as an additional defense layer.
 
-## 18. Out-of-order, concurrency và giới hạn pending
+## 18. Out-of-order execution, concurrency, and pending limits
 
-Request ID cho phép multiplexing, nhưng **không tự đặt giới hạn tải**. Nếu client gửi một triệu request mà không chờ, pending map và response queue có thể chiếm bộ nhớ rất lớn.
+Request IDs enable multiplexing, but they **do not impose load limits**. If a client sends one million requests without waiting, the pending map and response queues can consume huge amounts of memory.
 
-Các giới hạn cần thiết:
+Necessary bounds:
 
 - `maxPendingRequestsPerChannel`;
-- `maxPendingRequestsPerClient` nếu một client có nhiều Channel;
-- giới hạn tổng pending trên process;
-- timeout và deadline theo loại request;
-- giới hạn kích thước payload và response;
-- bounded executor queue ở server;
-- theo dõi `Channel.isWritable()` và outbound watermarks;
-- reject/backpressure trước khi pending map vượt ngưỡng.
+- `maxPendingRequestsPerClient` if one client opens multiple Channels;
+- total pending limit per process;
+- per-request-type timeouts and deadlines;
+- payload and response size limits;
+- bounded server executor queues;
+- monitoring `Channel.isWritable()` and outbound watermarks;
+- rejecting/applying backpressure before the pending map exceeds its threshold.
 
-Ví dụ chính sách đơn giản: nếu `pendingById.size() >= 256`, trả future fail bằng `TooManyPendingRequestsException` và không ghi request. Trong hệ thống thực tế, có thể xếp hàng request ở producer nhưng queue đó cũng phải bounded.
+A simple policy example: if `pendingById.size() >= 256`, fail the returned future immediately with `TooManyPendingRequestsException` without writing the request. In production systems, requests can be queued at the producer, provided that queue is also bounded.
 
-### In-flight count không giống số bytes pending
+### In-flight count is not the same as pending bytes
 
-256 request mỗi request 20 byte khác 256 request mỗi request 8 MiB. Ngoài số lượng, hãy theo dõi ước lượng bytes pending hoặc quota theo payload/response size.
+256 requests of 20 bytes each differ vastly from 256 requests of 8 MiB each. Beyond request count, track estimated pending bytes or quotas based on payload/response size.
 
-### Khi Channel không writable
+### When the Channel is not writable
 
-`Channel.isWritable()` và `channelWritabilityChanged` báo trạng thái outbound buffer theo watermarks. Có thể tạm ngừng producer gửi thêm request hoặc xếp vào bounded queue. Không dùng nó làm bằng chứng server đã xử lý response; đó là tín hiệu flow control ở phía ghi.
+`Channel.isWritable()` and `channelWritabilityChanged` report outbound buffer pressure relative to watermarks. Producers can pause submitting more requests or buffer them in a bounded queue. Never treat writability as proof that the server processed responses; it is a write-side flow-control signal.
 
-## 19. Request ID, retry và idempotency
+## 19. Request IDs, retries, and idempotency
 
-Một request timeout có thể đã được server thực hiện nhưng response chưa tới client. Client không thể kết luận “server chưa nhận” chỉ từ timeout.
+A timed-out request may have already executed on the server while the response failed to reach the client. A client cannot conclude "the server never received it" solely from a timeout.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: Request ID 7001, transfer 100
-    Note over S: Thực hiện transfer
-    S--xC: Response bị mất do connection lỗi
+    Note over S: Executes transfer
+    S--xC: Response lost due to connection failure
     Note over C: Timeout
     C->>S: Retry
 ```
 
-Nếu retry bằng ID mới, server có thể thực hiện nghiệp vụ lần hai. Nếu retry cùng ID, server chỉ tránh thực hiện lặp khi nó có **deduplication store/idempotency semantics**; chỉ nhìn correlation ID trong pending map không đủ vì map client không tồn tại trên server sau reconnect.
+If retrying with a new ID, the server may execute the business action a second time. If retrying with the same ID, the server avoids duplicate execution only if it maintains a **deduplication store / idempotency semantics**; looking only at a correlation ID in a client pending map is insufficient because client maps do not exist on the server across reconnects.
 
-Thiết kế an toàn cho side effect:
+Safe design for side effects:
 
-- Có idempotency key độc lập với request ID;
-- Server lưu kết quả theo idempotency key và caller/tenant scope;
-- Quy định thời gian lưu deduplication record;
-- Trả kết quả đã lưu khi nhận retry hợp lệ;
-- Kiểm tra authorization trên từng request;
-- Dùng request ID để tương quan response của từng lần gửi, idempotency key để nhận diện cùng thao tác logic.
+- Maintain an idempotency key independent of the request ID;
+- Server stores outcomes keyed by idempotency key and caller/tenant scope;
+- Define retention periods for deduplication records;
+- Return the stored outcome when a valid retry arrives;
+- Verify authorization on every request;
+- Use request IDs to correlate each transmission's response, and idempotency keys to identify the same logical operation.
 
-Với query read-only, retry thường đơn giản hơn nhưng vẫn cần tính tới consistency và tải.
+For read-only queries, retries are usually simpler, though consistency and load impact still apply.
 
-## 20. Streaming và nhiều response cho một request
+## 20. Streaming and multiple responses per request
 
-Một request có thể trả nhiều message: kết quả tìm kiếm theo trang, stream dữ liệu, sự kiện tiến độ hoặc chunks của file. Khi đó mô hình `Map<requestId, Promise<Response>>` một-response không đủ.
+A single request may return multiple messages: paginated search results, data streams, progress events, or file chunks. In this case, a single-response `Map<requestId, Promise<Response>>` model is insufficient.
 
-Có thể định nghĩa:
+You can define:
 
 ```text
 requestId | messageType | sequence | flags | payload
@@ -1104,66 +1104,66 @@ requestId | messageType | sequence | flags | payload
   9001    | CHUNK       |    2     | END   | ...
 ```
 
-Pending entry lúc này chứa subscriber/stream state:
+The pending entry then holds subscriber/stream state:
 
-- Kiểm tra sequence để phát hiện thiếu hoặc trùng chunk;
-- Xử lý backpressure nếu consumer đọc chậm;
-- Giới hạn tổng bytes/chunks buffer;
-- Hủy timeout theo deadline stream;
-- Chỉ remove pending khi nhận `END`, error hoặc cancel;
-- Không để một request ID nhận chunks vô hạn.
+- Check sequence numbers to detect missing or duplicate chunks;
+- Handle backpressure if the consumer reads slowly;
+- Bound total buffered bytes/chunks;
+- Cancel timeout per stream deadline;
+- Remove the pending entry only when receiving `END`, error, or cancellation;
+- Never let a single request ID receive unbounded chunks.
 
-Một cách khác là dùng protocol stream ID và sequence number riêng. Đừng coi mỗi chunk là một response cuối cùng rồi remove pending ngay chunk đầu.
+Another approach uses explicit protocol stream IDs and separate sequence numbers. Never treat each chunk as a terminal response and delete the pending entry on the first chunk.
 
-## 21. Bảo mật và tính toàn vẹn của correlation
+## 21. Security and correlation integrity
 
-Request ID không phải secret và không nên dùng làm bằng chứng xác thực. Kẻ tấn công có thể đoán ID nếu sequence tăng đơn giản. Nếu một peer gửi response có ID trùng pending, correlation handler có thể hoàn tất promise bằng payload giả **nếu peer không được xác thực hoặc kết nối không được bảo vệ đúng cách**.
+Request IDs are not secrets and must not be used as authentication proof. An attacker can predict IDs if a simple sequence increments sequentially. If a peer sends a response matching a pending ID, the correlation handler could complete the promise with a spoofed payload **if the peer is unauthenticated or the connection is not properly secured**.
 
-Biện pháp:
+Safeguards:
 
-- Xác thực peer và dùng TLS khi threat model yêu cầu;
-- Chỉ chấp nhận response trên đúng Channel/session;
-- Validate version, message type, request ID và kích thước frame;
-- Không chấp nhận ID âm/0 nếu protocol quy định ID dương;
-- Không log payload nhạy cảm;
-- Giới hạn số response lạ/duplicate để phát hiện protocol abuse;
-- Không dùng request ID thay cho authorization;
-- Nếu cần chống replay qua reconnect, dùng session epoch/nonce hoặc cơ chế protocol phù hợp.
+- Authenticate peers and use TLS whenever the threat model requires it;
+- Accept responses only on the matching Channel/session;
+- Validate version, message type, request ID, and frame size;
+- Reject negative/zero IDs if the protocol requires positive IDs;
+- Never log sensitive payloads;
+- Rate-limit or cap unknown/duplicate responses to detect protocol abuse;
+- Never substitute request IDs for authorization;
+- If replay protection across reconnects is needed, use session epochs/nonces or appropriate protocol mechanisms.
 
-TLS bảo vệ tính bí mật/toàn vẹn trên đường truyền theo cấu hình chứng chỉ; nó không tự giải quyết replay nghiệp vụ hoặc idempotency.
+TLS protects channel confidentiality and integrity per certificate configuration; it does not by itself solve business-level replay or idempotency.
 
-## 22. TCP, TLS và UDP: correlation vẫn ở tầng ứng dụng
+## 22. TCP, TLS, and UDP: correlation stays at the application layer
 
 ### TCP
 
-TCP cung cấp byte stream có thứ tự, nhưng không cung cấp request/response ID. Correlation nằm trong application protocol. Length-prefix/delimiter chỉ xác định ranh giới frame; request ID xác định frame response thuộc request nào.
+TCP provides an ordered byte stream, not request/response IDs. Correlation lives in the application protocol. Length-prefixes or delimiters identify frame boundaries; request IDs identify which request a response frame belongs to.
 
 ### TLS
 
-`SslHandler` giải mã TLS records trước khi application framing/decoder đọc plaintext. TLS không thay thế request ID. Response sau khi giải mã vẫn phải mang ID để client ghép đúng promise.
+`SslHandler` decrypts TLS records before application framing/decoders read plaintext. TLS does not replace request IDs. Decrypted responses must still carry IDs so the client resolves the right promise.
 
 ### UDP
 
-UDP có ranh giới datagram, nhưng không đảm bảo giao datagram, thứ tự hoặc không trùng. Request ID vẫn hữu ích để ghép response với request, đặc biệt khi có retry. Tuy nhiên protocol UDP còn cần timeout, retransmission, duplicate suppression, sequence, giới hạn datagram và chống amplification. Correlation ID không tự tạo độ tin cậy như TCP.
+UDP preserves datagram boundaries, but does not guarantee datagram delivery, ordering, or deduplication. Request IDs remain useful for matching responses to requests, especially across retries. However, UDP protocols also require timeouts, retransmissions, duplicate suppression, sequence numbers, datagram limits, and amplification protection. Correlation IDs do not magically add TCP-like reliability.
 
-### Kết hợp nhiều Channel
+### Multiple Channels
 
-Một client có thể mở nhiều TCP Channel tới cùng server. Mỗi Channel có pending map riêng và ID sequence riêng; response phải được xử lý trong đúng Channel đã gửi request. Nếu chuyển pending map sang cấp client, key phải bao gồm connection/session identity, không chỉ request ID.
+A client can open multiple TCP Channels to the same server. Each Channel maintains its own pending map and ID sequence; responses must be handled on the same Channel that sent the request. If moving the pending map to the client level, the map key must include connection/session identity, not just request ID.
 
-## 23. Kiểm thử bằng EmbeddedChannel
+## 23. Testing with EmbeddedChannel
 
-`EmbeddedChannel` cho phép kiểm thử codec và handler trong bộ nhớ. Ta cần xác nhận:
+`EmbeddedChannel` allows testing codecs and handlers in memory. You should verify:
 
-- Request encoder ghi đúng request ID;
-- Correlation handler gửi request qua encoder đúng pipeline;
-- Hai request có thể nhận response đảo thứ tự;
-- Timeout/write failure/Channel inactive dọn pending;
-- Response lạ không hoàn tất request khác;
-- Mỗi pending promise chỉ hoàn tất một lần.
+- Request encoder writes the right request ID;
+- Correlation handler sends requests through the encoder in proper pipeline order;
+- Two requests can receive out-of-order responses;
+- Timeouts, write failures, and Channel inactive clean up pending entries;
+- Unknown responses never complete other requests;
+- Every pending promise completes at most once.
 
-### 23.1. Test out-of-order response
+### 23.1. Out-of-order response test
 
-Test cô lập correlation handler không cần codec: request outbound được lấy dưới dạng DTO `Request`, response được đưa trực tiếp vào handler.
+Isolated test of the correlation handler without codecs: outbound requests are read as `Request` DTOs and responses are injected directly into the handler.
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -1194,14 +1194,14 @@ class ResponseCorrelationHandlerTest {
             assertNotNull(request2);
             assertNotEquals(request1.requestId, request2.requestId);
 
-            // Response thứ hai về trước.
+            // Second response arrives first.
             ch.writeInbound(new Response(
                 request2.requestId, Response.TYPE_SUCCESS, "RESULT-2"));
 
             assertTrue(second.isSuccess());
             assertFalse(first.isDone());
 
-            // Response đầu tiên về sau.
+            // First response arrives second.
             ch.writeInbound(new Response(
                 request1.requestId, Response.TYPE_SUCCESS, "RESULT-1"));
 
@@ -1216,9 +1216,9 @@ class ResponseCorrelationHandlerTest {
 }
 ```
 
-Test này chứng minh response được ghép theo ID, không theo thứ tự queue. Timeout dài để không ảnh hưởng test; `finishAndReleaseAll()` đóng channel và handler fail/cleanup pending còn lại nếu test thất bại giữa chừng.
+This test proves responses correlate by ID rather than queue order. The timeout is long so it does not interfere with the test; `finishAndReleaseAll()` closes the channel and fails/cleans remaining pending items if the test aborts early.
 
-### 23.2. Test Channel inactive fail mọi request
+### 23.2. Channel inactive fails all pending requests test
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -1254,7 +1254,7 @@ class CorrelationCloseTest {
 }
 ```
 
-### 23.3. Test pipeline và wire format
+### 23.3. Pipeline and wire format test
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -1305,7 +1305,7 @@ class CorrelatedClientPipelineTest {
                 if (requestWire != null) requestWire.release();
             }
 
-            // Tạo response frame đúng format, rồi chia thành hai mảnh.
+            // Build properly formatted response frame, then split into two pieces.
             ByteBuf response = Unpooled.buffer();
             response.writeInt(14);
             response.writeByte(1);
@@ -1335,96 +1335,95 @@ class CorrelatedClientPipelineTest {
 }
 ```
 
-Test pipeline xác nhận outbound đi qua `RequestEncoder`, inbound đi qua frame decoder và response decoder, rồi correlation handler hoàn tất đúng promise. Hai mảnh response mô phỏng TCP fragmentation; test không mở socket thật.
+The pipeline test confirms outbound passes through `RequestEncoder`, inbound passes through the frame decoder and response decoder, and the correlation handler completes the right promise. Splitting the response into two fragments simulates TCP fragmentation; the test does not open a real socket.
 
-### 23.4. Test response không có pending ID
+### 23.4. Unmatched response ID test
 
-Gửi một `Response` với ID không có trong map. Handler phải tăng counter late/unknown và không hoàn tất bất kỳ promise nào khác. Có thể mở rộng test out-of-order để chèn response lạ giữa hai response hợp lệ.
+Send a `Response` carrying an ID absent from the map. The handler must increment the late/unknown counter and must not complete any other promise. You can extend the out-of-order test by injecting an unknown response between two valid ones.
 
-### Giới hạn của EmbeddedChannel
+### Limitations of EmbeddedChannel
 
-Nó không kiểm chứng TCP kernel, TLS handshake, packet loss, socket partial write, scheduling nhiều thread thật, throughput hoặc backpressure với slow peer. Hãy thêm integration test với client/server TCP thật cho timeout, disconnect, reconnect, response đảo thứ tự và tải nhiều request đồng thời.
+It does not exercise the TCP kernel stack, TLS handshakes, packet loss, partial socket writes, multi-threaded scheduling, throughput, or backpressure against a slow peer. Add integration tests with real TCP client/server connections covering timeouts, disconnects, reconnects, out-of-order responses, and high concurrent request load.
 
-## 24. Các lỗi thường gặp
+## 24. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ghép response theo thứ tự gửi | Response out-of-order hoàn tất nhầm promise | Dùng request ID và pending map |
-| Đăng ký pending sau khi write | Response nhanh có thể đến trước entry | Đưa pending vào map trước write |
-| Server tạo ID mới cho response | Client không tìm thấy pending | Echo đúng request ID |
-| Dùng map global nhưng key chỉ là request ID | Hai Channel có thể trùng ID | Scope map theo Channel hoặc thêm connection key |
-| Không xóa pending khi timeout | Map tăng vô hạn | Remove entry và cancel timer |
-| Timeout xóa entry mới cùng ID | Callback cũ phá request khác | Kiểm tra identity pending entry |
-| Channel đóng nhưng caller vẫn chờ | Promise chỉ fail khi timeout | Fail all trong `channelInactive` |
-| Write failure không dọn pending | Future treo hoặc timer còn chạy | Listener fail và remove đúng entry |
-| Cancel future nhưng tưởng server dừng | Side effect vẫn có thể tiếp tục | Protocol cancel riêng nếu cần |
-| Response đến muộn được ghép vào ID tái sử dụng | Sai kết quả request | Tránh tái sử dụng sớm; dùng epoch nếu cần |
-| Xem response ERROR là write failure | Trộn business error với transport error | Hoàn tất response, caller kiểm tra type |
-| Không giới hạn pending | OOM khi producer nhanh hơn server | In-flight limit, bounded queue, deadline |
-| Dùng request ID làm idempotency key | Retry có thể lặp side effect | Trường idempotency riêng |
-| Tin request ID là secret | Không có xác thực | Auth/TLS/authorization độc lập |
-| Dùng HashMap từ nhiều thread | Race/corruption | Confine map vào EventLoop hoặc đồng bộ đúng |
-| Chặn EventLoop bằng `sync()` | Làm đứng nhiều Channel | Listener/future bất đồng bộ |
-| Không phân biệt streaming response | Remove pending quá sớm | Sequence và END marker |
-| Chỉ test request đơn lẻ | Không phát hiện out-of-order | Test nhiều pending và đảo response |
-| Chỉ test EmbeddedChannel | Bỏ sót network/TLS/flow control | Thêm integration test socket thật |
+| Matching responses by send order | Out-of-order responses complete wrong promise | Use request IDs and a pending map |
+| Registering pending after writing | Fast responses arrive before entry exists | Insert pending into map before writing |
+| Server generating new ID for response | Client fails to find pending entry | Echo exact request ID |
+| Global map keyed solely by request ID | Two Channels can collide on ID | Scope map per Channel or include connection key |
+| Not removing pending on timeout | Map grows unbounded | Remove entry and cancel timer |
+| Timeout deleting newer entry with same ID | Stale callback breaks another request | Verify pending entry identity |
+| Channel closes while callers keep waiting | Promises hang until timeout | Fail all in `channelInactive` |
+| Write failure leaves pending intact | Future hangs or timer keeps running | Listener fails and removes matching entry |
+| Assuming canceling future stops server | Side effects may still run | Dedicated cancellation protocol message if needed |
+| Late response matched to reused ID | Wrong result returned to caller | Avoid premature reuse; use epoch if needed |
+| Treating ERROR response as write failure | Confuses business error with transport error | Complete response; caller checks type |
+| Unbounded pending entries | OOM when producer outpaces server | In-flight limit, bounded queue, deadlines |
+| Using request ID as idempotency key | Retries can repeat side effects | Separate idempotency key field |
+| Treating request ID as secret | Lacks authentication | Independent auth/TLS/authorization |
+| Accessing HashMap from multiple threads | Race/corruption | Confine map to EventLoop or synchronize properly |
+| Blocking EventLoop with `sync()` | Stalls multiple Channels | Asynchronous listeners/futures |
+| Failing to distinguish streaming responses | Removes pending too early | Sequence numbers and END marker |
+| Testing only single requests | Misses out-of-order bugs | Test multiple pending and reordered responses |
+| Testing only with EmbeddedChannel | Misses network/TLS/flow-control bugs | Add real-socket integration tests |
 
-## 25. Bài tập thực hành
+## 25. Practice exercises
 
-### Bài A — Ghép ba response đảo thứ tự
+### Exercise A — Correlate three out-of-order responses
 
-Gửi request ID 101, 102, 103; nhận response 103, 101, 102. Viết test chứng minh mỗi promise nhận đúng payload, không phụ thuộc thứ tự.
+Send request IDs 101, 102, 103; receive responses 103, 101, 102. Write a test proving each promise receives the right payload regardless of arrival order.
 
-### Bài B — Thêm timeout
+### Exercise B — Add timeouts
 
-Thêm timeout 100 ms cho request. Khi timeout, pending entry phải bị remove, promise fail bằng `TimeoutException`. Sau đó gửi response cùng ID và xác nhận nó được xem là late response, không làm sống lại future đã fail.
+Add a 100 ms timeout to requests. On timeout, the pending entry must be removed and the promise failed with `TimeoutException`. Then deliver a response with the same ID and verify it is counted as a late response without reviving the failed future.
 
-### Bài C — Thử write failure
+### Exercise C — Test write failure
 
-Đóng EmbeddedChannel hoặc thêm outbound handler từ chối request trước transport. Xác nhận write future failure làm pending promise fail và timer được cancel.
+Close `EmbeddedChannel` or insert an outbound handler that rejects requests before transport. Verify the write future failure fails the pending promise and cancels the timer.
 
-### Bài D — Request cancellation
+### Exercise D — Request cancellation
 
-Caller cancel future trước khi request task được thực thi và sau khi request đã được ghi. Xác định pending map có được dọn không, server có thể vẫn xử lý trong trường hợp nào và response muộn được xử lý ra sao.
+Caller cancels the future both before the request task executes and after the request has been written. Determine whether the pending map is cleaned up, in which cases the server may still process it, and how late responses are handled.
 
-### Bài E — Bounded in-flight
+### Exercise E — Bounded in-flight
 
-Đặt `maxPendingRequestsPerChannel=128`. Gửi 129 request mà chưa có response. Request thứ 129 phải bị từ chối hoặc được backpressure theo policy; không được tạo pending entry vượt hạn mức.
+Set `maxPendingRequestsPerChannel=128`. Send 129 requests with no responses yet. The 129th request must be rejected or backpressured per policy; no pending entry beyond the limit may be created.
 
-### Bài F — Reconnect và retry
+### Exercise F — Reconnect and retry
 
-Gửi một request có side effect, mô phỏng response bị mất và client reconnect. Thiết kế `requestId`, `connectionEpoch` và `idempotencyKey` sao cho retry không thực hiện nghiệp vụ hai lần.
+Send a side-effecting request, simulate a lost response, and reconnect the client. Design `requestId`, `connectionEpoch`, and `idempotencyKey` so retrying does not execute the business operation twice.
 
-### Bài G — Bidirectional request
+### Exercise G — Bidirectional requests
 
-Mở rộng protocol để server cũng gửi request tới client. Thiết kế namespace ID theo initiator hoặc dùng cặp `(origin, requestId)`. Kiểm thử hai request có cùng số sequence nhưng khác hướng.
+Extend the protocol so the server can also send requests to the client. Design an initiator-scoped ID namespace or use an `(origin, requestId)` pair. Test two requests with the same sequence number traveling in opposite directions.
 
-### Bài H — Streaming response
+### Exercise H — Streaming responses
 
-Một request trả ba chunks. Thêm sequence và cờ END; pending entry chỉ kết thúc sau chunk cuối. Giới hạn bytes buffered khi consumer đọc chậm.
+One request returns three chunks. Add sequence numbers and an END flag; the pending entry finishes only after the final chunk. Bound buffered bytes when the consumer reads slowly.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Vì sao TCP không bảo đảm response hoàn tất theo thứ tự request?
-2. Correlation ID được tạo ở đâu và ai phải giữ nguyên nó?
-3. Vì sao pending map phải được cập nhật trước `writeAndFlush`?
-4. Vì sao pending map theo Channel có thể dùng `HashMap` nếu mọi thao tác chạy trên EventLoop?
-5. Response out-of-order được ghép như thế nào?
-6. Timeout cần xóa những state nào?
-7. Vì sao response đến muộn không được ghép vào request mới có cùng ID?
-8. Write future failure khác response lỗi protocol ở đâu?
-9. Khi Channel inactive, các promise đang chờ cần được xử lý thế nào?
-10. Caller cancel future có dừng server xử lý không?
-11. Request ID khác idempotency key như thế nào?
-12. Khi server cũng chủ động gửi request, cần mở rộng scope ID ra sao?
-13. Một streaming request nên xóa pending lúc nào?
-14. Vì sao giới hạn số pending request quan trọng với backpressure?
-15. Correlation ID có phải secret hoặc cơ chế authorization không?
-16. `EmbeddedChannel` kiểm chứng được những phần nào của correlation và còn thiếu integration test nào?
-17. Vì sao server phải echo ID thay vì tạo một ID response khác?
-18. Nếu retry qua connection mới, cần xem xét connection epoch và idempotency như thế nào?
+1. Why does TCP not guarantee responses finish in request order?
+2. Where is a correlation ID generated and who must preserve it?
+3. Why must the pending map be updated before `writeAndFlush`?
+4. Why can a per-Channel pending map use `HashMap` when all operations run on the EventLoop?
+5. How are out-of-order responses matched?
+6. What state must a timeout clean up?
+7. Why must a late response never match a new request reusing the same ID?
+8. How does a write future failure differ from a protocol error response?
+9. When a Channel becomes inactive, how should waiting promises be handled?
+10. Does canceling a local future stop server processing?
+11. How does a request ID differ from an idempotency key?
+12. When the server can also initiate requests, how must the ID scope expand?
+13. When should a streaming request delete its pending entry?
+14. Why is capping pending requests vital for backpressure?
+15. Is a correlation ID a secret or an authorization mechanism?
+16. Which parts of correlation can `EmbeddedChannel` verify, and which integration tests are still needed?
+17. Why must the server echo the request ID instead of generating a new response ID?
+18. When retrying over a new connection, how must connection epoch and idempotency be handled?
 
-## 26. Ghi nhớ
+## 26. Key takeaways
 
-**Request ID nối một response với đúng request đang chờ, ngay cả khi nhiều request chạy đồng thời và response quay về không theo thứ tự gửi.** Mỗi Channel nên có pending map riêng hoặc một khóa đủ scope; đăng ký entry trước khi write; server giữ nguyên ID; response handler remove đúng entry, cancel timeout và hoàn tất promise. Write failure, timeout, cancel, Channel inactive và handler removal đều phải dọn pending. Response lạ/duplicate/late không được ghép vào request khác. Request ID không thay thế idempotency key, authentication hay application ACK. Muốn multiplexing an toàn, cần giới hạn pending/in-flight, xử lý reconnect và streaming rõ ràng, giữ state trên executor sở hữu Channel, rồi kiểm thử out-of-order, timeout và close bằng `EmbeddedChannel` kết hợp integration test TCP/TLS thật.
-
+**Request IDs link each response to the exact waiting request, even when multiple requests run concurrently and responses return out of send order.** Each Channel should maintain its own pending map or an adequately scoped key; register entries before writing; have the server preserve IDs; have the response handler remove the matching entry, cancel the timeout, and complete the promise. Write failures, timeouts, cancellations, Channel inactive, and handler removal must all clean up pending state. Unknown/duplicate/late responses must never match other requests. Request IDs do not replace idempotency keys, authentication, or application ACKs. Safe multiplexing requires capping pending/in-flight work, handling reconnects and streaming cleanly, confining state to the Channel's owning executor, and testing out-of-order, timeout, and close paths with `EmbeddedChannel` paired with real TCP/TLS integration tests.

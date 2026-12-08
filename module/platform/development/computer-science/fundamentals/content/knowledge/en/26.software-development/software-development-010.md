@@ -1,144 +1,144 @@
-# Tích hợp liên tục, tạo bản phát hành và kiểm tra trước khi đưa vào sử dụng
+# Continuous Integration, Release Packaging, and Pre-Production Checks
 
-Một chương trình chạy đúng trên máy của lập trình viên chưa chắc chạy đúng khi cả nhóm cùng thay đổi mã, trên máy chủ kiểm thử hoặc khi người dùng thực sự truy cập. Để đưa một thay đổi phần mềm đến người dùng một cách có kiểm soát, nhóm phát triển cần một quy trình trả lời được ba câu hỏi:
+A program that runs properly on a developer's machine will not necessarily run properly when the whole team edits code together, on a test server, or when real users access it. To deliver a software change to users in a controlled manner, a development team needs a process that answers three questions:
 
-1. **Mã mới có kết hợp được với phần còn lại của hệ thống không?**
-2. **Ta đang định phát hành chính xác phiên bản nào, được tạo ra từ mã nguồn và phụ thuộc nào?**
-3. **Có đủ bằng chứng để tin rằng phiên bản đó đáp ứng yêu cầu trước khi đưa vào sử dụng không?**
+1. **Does the new code integrate cleanly with the rest of the system?**
+2. **Which exact version are we planning to release, and from which source code and dependencies was it built?**
+3. **Is there sufficient evidence to trust that this version meets requirements before putting it into service?**
 
-**Tích hợp liên tục (Continuous Integration — CI)** giúp phát hiện sớm lỗi khi hợp nhất thay đổi. **Quy trình tạo bản phát hành (release)** giúp tạo và định danh phiên bản có thể chuyển giao. **Kiểm tra trước khi đưa vào sử dụng** xác minh chất lượng, cấu hình, bảo mật, tương thích dữ liệu và khả năng vận hành trên môi trường gần thực tế.
+**Continuous Integration (CI)** helps catch errors early when merging changes. The **release process** builds and identifies a deliverable version. **Pre-production checks** verify quality, configuration, security, data compatibility, and operability in an environment close to production.
 
-Đây là chủ đề nền tảng của phát triển phần mềm trong khoa học máy tính: nó kết nối mã nguồn, thuật toán kiểm thử, đồ thị phụ thuộc, hệ điều hành, mạng, cơ sở dữ liệu và cả hoạt động triển khai hệ thống.
+This is a foundational software development topic in computer science: it connects source code, testing algorithms, dependency graphs, operating systems, networking, databases, and system deployment operations.
 
-## 1. Phân biệt tích hợp, xây dựng, phát hành và triển khai
+## 1. Distinguishing integration, build, release, and deployment
 
-Những thuật ngữ dưới đây thường xuất hiện cùng nhau nhưng biểu thị các hoạt động khác nhau.
+The terms below often appear together yet represent distinct activities.
 
-| Khái niệm | Câu hỏi chính | Kết quả thường thấy |
+| Concept | Key question | Typical outcome |
 | --- | --- | --- |
-| **Integration (tích hợp)** | Thay đổi mới có hoạt động cùng các thay đổi khác? | Mã nguồn chung được kiểm tra liên tục |
-| **Build (xây dựng)** | Từ mã nguồn có tạo được chương trình chạy được? | Tệp biên dịch, gói thư viện, ảnh container |
-| **Test (kiểm thử)** | Hành vi có đáp ứng điều kiện mong đợi? | Kết quả kiểm thử, báo cáo lỗi |
-| **Release (phát hành)** | Phiên bản nào được chuẩn bị, xác nhận và công bố là bản dùng được? | Phiên bản, gói phát hành, ghi chú thay đổi |
-| **Deploy (triển khai)** | Đưa phiên bản đó vào môi trường nào? | Ứng dụng được cài/chạy trong môi trường đích |
-| **Operate (vận hành)** | Sau triển khai, hệ thống có đáp ứng mục tiêu? | Chỉ số, log, cảnh báo, phản hồi sự cố |
+| **Integration** | Do new changes work with other changes? | Shared codebase checked continuously |
+| **Build** | Can a runnable program be produced from source? | Compiled files, library packages, container images |
+| **Test** | Does behavior satisfy expected conditions? | Test results, failure reports |
+| **Release** | Which version is prepared, verified, and published as usable? | Version number, release package, changelog |
+| **Deploy** | Into which environment is that version placed? | Application installed/running in target environment |
+| **Operate** | After deployment, does the system meet objectives? | Metrics, logs, alerts, incident response |
 
-**Phát hành và triển khai không nhất thiết xảy ra cùng lúc.** Một đội có thể phát hành gói thư viện lên kho quản lý gói nhưng chưa có ứng dụng nào sử dụng ngay. Một dịch vụ web có thể được triển khai lên production trước nhưng bật tính năng cho người dùng sau bằng feature flag.
+**Releasing and deploying do not necessarily happen at the same time.** A team can publish a library package to a package registry before any application uses it. A web service can be deployed to production first and have its feature enabled for users later via a feature flag.
 
-### 1.1. CI, Continuous Delivery và Continuous Deployment
+### 1.1. CI, Continuous Delivery, and Continuous Deployment
 
-- **Continuous Integration:** thành viên tích hợp các thay đổi nhỏ thường xuyên vào nhánh chung; mỗi thay đổi được tự động xây dựng và kiểm tra để nhận phản hồi sớm.
-- **Continuous Delivery:** hệ thống duy trì phần mềm ở trạng thái có thể phát hành; quy trình đã tự động hóa phần lớn kiểm tra và chuẩn bị, nhưng việc đưa lên production có thể cần quyết định/phê duyệt của con người.
-- **Continuous Deployment:** mọi thay đổi vượt qua các cổng kiểm tra đã định nghĩa có thể tự động được triển khai đến production, không cần phê duyệt thủ công cho từng lần.
+- **Continuous Integration:** team members integrate small changes frequently into a shared branch; each change is automatically built and checked for early feedback.
+- **Continuous Delivery:** the system keeps software in a releasable state; most verification and preparation steps are automated, though promoting to production may require human decision/approval.
+- **Continuous Deployment:** every change passing defined quality gates can be automatically deployed to production without manual approval for each release.
 
-Continuous Delivery và Continuous Deployment đều dựa nhiều vào CI, nhưng **CI thành công không đồng nghĩa đủ điều kiện triển khai**. Một bản build có thể vượt qua kiểm thử đơn vị nhưng vẫn chứa sai cấu hình, thay đổi schema không tương thích hoặc lỗi chỉ xảy ra với dữ liệu thật.
+Both Continuous Delivery and Continuous Deployment rely heavily on CI, yet **CI success does not automatically mean safe to deploy**. A build can pass unit tests while still containing bad configuration, incompatible schema changes, or bugs triggered only by real data.
 
-### 1.2. Đường đi từ mã nguồn đến người dùng
+### 1.2. Path from source code to users
 
 ```mermaid
 flowchart LR
-    DEV["Lập trình viên"] --> PR["Commit / Pull Request"]
-    PR --> CI["CI: build và kiểm tra"]
-    CI -->|"Đạt"| ART["Artifact có định danh"]
-    CI -->|"Không đạt"| FIX["Sửa và kiểm tra lại"]
+    DEV["Developer"] --> PR["Commit / Pull Request"]
+    PR --> CI["CI: build and checks"]
+    CI -->|"Pass"| ART["Identified artifact"]
+    CI -->|"Fail"| FIX["Fix and re-check"]
     FIX --> PR
-    ART --> STG["Triển khai staging"]
-    STG --> GATE{"Đạt cổng phát hành?"}
-    GATE -->|"Không"| FIX
-    GATE -->|"Có"| REL["Phê duyệt / phát hành"]
-    REL --> PROD["Triển khai production"]
-    PROD --> OBS["Quan sát và xác minh"]
+    ART --> STG["Deploy to staging"]
+    STG --> GATE{"Pass release gates?"}
+    GATE -->|"No"| FIX
+    GATE -->|"Yes"| REL["Approve / release"]
+    REL --> PROD["Deploy to production"]
+    PROD --> OBS["Observe and verify"]
 ```
 
-Sơ đồ là một quy trình tham khảo. Các dự án nhỏ có thể ít giai đoạn hơn; hệ thống tài chính hoặc hạ tầng quan trọng có thể cần nhiều bằng chứng và phê duyệt hơn.
+This diagram is a reference workflow. Small projects may have fewer stages; financial systems or critical infrastructure may require stricter evidence and approvals.
 
-## 2. Vì sao phải tích hợp liên tục?
+## 2. Why practice continuous integration?
 
-Hãy tưởng tượng hai người cùng làm tính năng đặt hàng:
+Imagine two developers working on an ordering feature:
 
-- Người A đổi `calculateTotal(items)` thành `calculateTotal(items, discountPolicy)`.
-- Người B bổ sung API tạo đơn nhưng vẫn gọi `calculateTotal(items)`.
+- Person A changes `calculateTotal(items)` to `calculateTotal(items, discountPolicy)`.
+- Person B adds an order-creation API that still calls `calculateTotal(items)`.
 
-Trên nhánh riêng, cả hai có thể thấy mã chạy ổn theo trạng thái cục bộ. Khi ghép nhánh, API của B có thể gọi sai chữ ký và thất bại. Nếu tích hợp sau nhiều tuần, sẽ khó xác định những thay đổi nào gây lỗi; nếu tích hợp thường xuyên, sự khác biệt nhỏ và phạm vi tìm lỗi hẹp hơn.
+On separate branches, both may see their code working locally. When merging branches, B's API calls the wrong signature and fails. If integrated after several weeks, isolating which changes caused failures is hard; if integrated frequently, diffs are small and the search space for bugs is narrow.
 
-CI giảm thời gian phát hiện lỗi thông qua một vòng phản hồi:
+CI shortens bug detection time through a feedback loop:
 
 ```text
-Thay đổi nhỏ
+Small change
     ↓
-Lưu vào hệ thống quản lý phiên bản
+Saved to version control
     ↓
-Máy CI lấy đúng commit, thiết lập môi trường
+CI machine checks out exact commit, sets up environment
     ↓
-Chạy kiểm tra tự động và lưu kết quả
+Runs automated checks and records results
     ↓
-Đạt → xem xét và tích hợp
-Lỗi  → sửa nhanh khi còn nhớ ngữ cảnh
+Pass → review and integrate
+Fail → fix quickly while context is fresh
 ```
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-1. **Commit nhỏ, thường xuyên:** thay đổi nhỏ giúp kiểm tra và tìm nguyên nhân dễ hơn.
-2. **Tất cả thành viên dùng chung tiêu chuẩn:** CI thực thi các bước đã thống nhất, tránh phụ thuộc vào máy của một cá nhân.
-3. **Nhánh chính luôn có tín hiệu chất lượng rõ ràng:** tránh hợp nhất khi kiểm tra bắt buộc đang thất bại; có thể thiết lập bảo vệ nhánh và required checks.
-4. **Phản hồi nhanh và đáng tin:** một bộ kiểm thử thất thường hoặc quá chậm dễ bị bỏ qua.
-5. **Lỗi kiểm tra phải được xử lý:** không coi màu xanh của pipeline là mục đích nếu các kiểm tra đã bị vô hiệu hóa.
+1. **Small, frequent commits:** small changes are easier to check and troubleshoot.
+2. **Everyone shares the same standard:** CI enforces agreed steps, avoiding reliance on an individual's machine.
+3. **Main branch keeps clear quality signals:** avoid merging while required checks fail; enforce branch protection and required checks.
+4. **Fast and trustworthy feedback:** flaky or overly slow test suites are easily ignored.
+5. **Check failures must be addressed:** never treat a green pipeline as the goal if checks have been disabled.
 
-CI không tự loại bỏ xung đột thiết kế, lỗi hiểu sai yêu cầu hay lỗi bảo mật. Nó chỉ có thể phát hiện những vấn đề mà quy trình đã được trang bị để kiểm tra.
+CI does not automatically eliminate design conflicts, misunderstood requirements, or security flaws. It detects only the problems the pipeline has been equipped to check.
 
-## 3. Pipeline CI gồm những bước gì?
+## 3. What steps belong in a CI pipeline?
 
-Một **pipeline** là chuỗi công việc có đầu vào, đầu ra và điều kiện thành công. Mỗi bước nên để lại kết quả có thể kiểm chứng: mã thoát chương trình, báo cáo, tệp build hoặc nhật ký.
+A **pipeline** is a sequence of jobs with inputs, outputs, and success conditions. Each step should leave verifiable evidence: exit codes, reports, build outputs, or logs.
 
-### 3.1. Các bước cơ bản
+### 3.1. Basic stages
 
-| Giai đoạn | Mục đích | Ví dụ điều kiện thất bại |
+| Stage | Purpose | Example failure condition |
 | --- | --- | --- |
-| Checkout | Lấy mã nguồn tại commit cụ thể | Commit không tải được |
-| Thiết lập môi trường | Chọn runtime, công cụ, phụ thuộc | Sai phiên bản trình biên dịch |
-| Static checks | Kiểm tra cú pháp, kiểu, format, lint | Lỗi kiểu hoặc quy tắc mã |
-| Unit tests | Kiểm tra logic nhỏ, cô lập | Tính tổng tiền sai |
-| Integration tests | Kiểm tra tương tác giữa thành phần | Truy vấn schema không tương thích |
-| Build/package | Biên dịch và đóng gói kết quả | Không tạo được artifact |
-| Security/quality scans | Phát hiện một phần rủi ro phụ thuộc, mã, bí mật | Phát hiện vượt ngưỡng chính sách |
-| Publish artifact | Lưu sản phẩm build có thể truy vết | Thiếu tệp hoặc upload thất bại |
+| Checkout | Fetch source code at specific commit | Commit cannot be fetched |
+| Environment setup | Select runtime, tools, dependencies | Wrong compiler version |
+| Static checks | Verify syntax, types, formatting, linting | Type error or code-style violation |
+| Unit tests | Verify small, isolated logic | Incorrect total calculation |
+| Integration tests | Verify component interactions | Query incompatible with schema |
+| Build/package | Compile and bundle outputs | Unable to create artifact |
+| Security/quality scans | Detect subset of dependency, code, secret risks | Policy threshold exceeded |
+| Publish artifact | Store traceable build output | Missing files or upload failure |
 
-Thứ tự có thể tối ưu: các bước nhanh, ít tốn tài nguyên thường chạy trước; những bước độc lập có thể chạy song song. Tuy nhiên, **đóng gói và công bố artifact** nên chỉ diễn ra sau khi các cổng chất lượng cần thiết đã đạt.
+Order can be optimized: fast, inexpensive checks usually run first; independent steps can run in parallel. However, **packaging and publishing artifacts** should occur only after required quality gates pass.
 
-### 3.2. Pipeline là đồ thị phụ thuộc, không nhất thiết là một danh sách tuyến tính
+### 3.2. A pipeline is a dependency graph, not necessarily a linear list
 
-Giả sử kiểm thử đơn vị và quét phụ thuộc đều cần cài đặt thư viện nhưng không phụ thuộc nhau. Chúng có thể chạy song song, rồi bước phát hành đợi cả hai hoàn tất:
+Suppose unit tests and dependency scanning both need packages installed yet do not depend on each other. They can run in parallel, with the build step waiting for both:
 
 ```mermaid
 flowchart TD
     SRC["Checkout + setup"] --> LINT["Lint / typecheck"]
     SRC --> UNIT["Unit tests"]
     SRC --> SCAN["Dependency scan"]
-    LINT --> GATE{"Các kiểm tra bắt buộc đạt?"}
+    LINT --> GATE{"Required checks pass?"}
     UNIT --> GATE
     SCAN --> GATE
-    GATE -->|"Có"| BUILD["Build và đóng gói"]
-    GATE -->|"Không"| STOP["Chặn quy trình"]
+    GATE -->|"Yes"| BUILD["Build and package"]
+    GATE -->|"No"| STOP["Block workflow"]
 ```
 
-Ở góc nhìn khoa học máy tính, đây là **đồ thị có hướng** của những công việc và quan hệ phụ thuộc. Một bộ điều phối CI chỉ có thể bắt đầu một công việc khi các điều kiện cần trước đó đã thỏa mãn.
+From a computer science viewpoint, this is a **directed graph** of jobs and dependency relations. A CI orchestrator can start a job only once its prerequisite conditions are satisfied.
 
-### 3.3. Đầu vào phải được kiểm soát
+### 3.3. Inputs must be controlled
 
-Cùng một commit có thể cho kết quả khác nhau nếu môi trường không giống nhau. Các nguồn khác biệt bao gồm:
+The same commit can yield different results if environments differ. Sources of variation include:
 
-- Phiên bản ngôn ngữ/runtime và trình biên dịch.
-- Phiên bản thư viện phụ thuộc, kể cả phụ thuộc gián tiếp.
-- Hệ điều hành, kiến trúc CPU và các gói hệ thống.
-- Múi giờ, locale, đồng hồ hệ thống và thứ tự dữ liệu.
-- Biến môi trường, cờ build và cấu hình.
-- Nguồn dữ liệu, kết nối mạng hay dịch vụ ngoài.
+- Language/runtime and compiler versions.
+- Library dependency versions, including transitive dependencies.
+- Operating system, CPU architecture, and system packages.
+- Timezone, locale, system clock, and data ordering.
+- Environment variables, build flags, and configuration.
+- Data sources, network connections, or external services.
 
-Dùng **lockfile** và cài đặt tuân theo lockfile, cố định công cụ quan trọng, mô tả rõ biến cấu hình và hạn chế bước tải tài nguyên không kiểm soát. Những biện pháp này tăng tính lặp lại, nhưng không đảm bảo build có kết quả byte-for-byte giống nhau trong mọi điều kiện. Muốn build thực sự có thể tái tạo, còn phải kiểm soát nguồn phụ thuộc, thời gian đóng gói, đường dẫn, metadata và công cụ.
+Use a **lockfile** and install strictly from it, pin critical tools, document config variables clearly, and restrict uncontrolled network fetches. These measures improve repeatability, though they do not guarantee byte-for-byte identical builds under all conditions. Achieving truly reproducible builds also requires controlling package sources, packaging timestamps, paths, metadata, and tooling.
 
-## 4. Ví dụ: cấu hình CI cho một dự án TypeScript
+## 4. Example: CI configuration for a TypeScript project
 
-Giả sử dự án Node.js dùng TypeScript có `package.json`, `package-lock.json`, kiểm thử với Vitest và công cụ lint. Trong `package.json`, nhóm quy ước các lệnh:
+Suppose a Node.js TypeScript project has `package.json`, `package-lock.json`, Vitest for testing, and a linter. In `package.json`, the team defines commands:
 
 ```json
 {
@@ -151,9 +151,9 @@ Giả sử dự án Node.js dùng TypeScript có `package.json`, `package-lock.j
 }
 ```
 
-Đoạn trên là phần `scripts` minh họa, không phải toàn bộ manifest của dự án. Các gói `eslint`, `typescript` và `vitest` phải thực sự được khai báo trong dự án; `tsconfig.json` cần cấu hình thư mục đầu ra như `dist/` để khớp ví dụ dưới.
+This snippet shows an illustrative `scripts` block, not a complete project manifest. The `eslint`, `typescript`, and `vitest` packages must actually be declared in the project; `tsconfig.json` must configure an output directory such as `dist/` to match the workflow below.
 
-Một workflow tham khảo của GitHub Actions:
+A reference GitHub Actions workflow:
 
 ```yaml
 name: Continuous Integration
@@ -202,106 +202,106 @@ jobs:
           if-no-files-found: error
 ```
 
-Ý nghĩa từng lựa chọn:
+Rationale behind each choice:
 
-- Workflow chạy khi có pull request hoặc push vào `main`. Mỗi lần chạy gắn với một commit cụ thể.
-- `npm ci` cài đặt từ lockfile và thất bại nếu manifest/lockfile không phù hợp; thích hợp cho môi trường CI hơn quy trình cài đặt có thể sửa lockfile.
-- `vitest run` chạy kiểm thử và kết thúc, thay vì vào chế độ theo dõi thay đổi khi lập trình.
-- `upload-artifact` lưu đầu ra build để sử dụng hoặc kiểm tra tiếp. Tệp trong `dist/` **chưa chắc là gói triển khai đầy đủ**, vì có thể còn thiếu runtime dependencies, cấu hình hoặc tài nguyên cần thiết.
-- Quyền `contents: read` minh họa nguyên tắc **ít quyền nhất** cho công việc chỉ cần đọc kho mã.
+- Workflow triggers on pull requests or pushes to `main`. Each run ties to a specific commit.
+- `npm ci` installs from the lockfile and fails if manifest and lockfile mismatch; better suited for CI than install workflows that may rewrite the lockfile.
+- `vitest run` executes tests and exits, rather than entering interactive watch mode.
+- `upload-artifact` saves build outputs for further inspection or use. Files in `dist/` **are not necessarily a complete deployable package**, as runtime dependencies, configuration, or needed assets might still be missing.
+- `contents: read` illustrates the **least privilege** principle for jobs that only need to read the repository.
 
-Ví dụ chỉ dựng pipeline CI, chưa có bước triển khai production. Trong dự án có yêu cầu bảo mật chặt, nên pin phiên bản công cụ phù hợp và các Action bên thứ ba theo **commit SHA đã kiểm tra**, giới hạn quyền của token, quản lý bí mật và thiết kế riêng quy trình xử lý pull request từ nguồn không tin cậy. `ubuntu-latest` và `node-version: "22"` thuận tiện để bắt đầu nhưng có thể trôi phiên bản theo thời gian.
+This example builds only a CI pipeline, without production deployment steps. In projects with strict security requirements, pin tool versions and third-party Actions by **verified commit SHA**, restrict token permissions, manage secrets properly, and design dedicated handling for pull requests from untrusted sources. `ubuntu-latest` and `node-version: "22"` are convenient starting points but can drift over time.
 
-### 4.1. CI cần có tín hiệu thất bại thực sự
+### 4.1. CI needs genuine failure signals
 
-Một pipeline trông như chạy thành công nhưng không đáng tin nếu:
+A pipeline that looks green is untrustworthy if:
 
-- Lệnh kiểm thử chỉ in “PASS” mà không kiểm tra điều gì.
-- Lỗi kiểm thử bị nuốt bởi lệnh luôn trả mã thoát bằng 0.
-- Các kiểm tra quan trọng được gắn cơ chế bỏ qua lỗi.
-- Không có kiểm tra bắt buộc trước khi merge.
-- Bản build đang được kiểm tra không phải mã định đưa đi triển khai.
+- The test command just prints "PASS" without asserting anything.
+- Test failures are swallowed by a command always returning exit code `0`.
+- Critical checks have error-ignoring flags attached.
+- No checks are required before merging.
+- The build being tested is not the code intended for deployment.
 
-Với tiến trình thông thường, **mã thoát khác 0** cho biết bước chạy thất bại. Trình điều phối CI dùng kết quả này để quyết định có tiếp tục hay chặn các bước phụ thuộc.
+For standard processes, a **non-zero exit code** signals step failure. The CI orchestrator uses this outcome to decide whether to continue or block dependent steps.
 
-### 4.2. Không nhất thiết chỉ có một môi trường kiểm thử
+### 4.2. There does not have to be only one test environment
 
-Một số lỗi chỉ xuất hiện trên Windows, Linux hoặc phiên bản runtime khác. Có thể dùng **ma trận (matrix)** để chạy kiểm tra trên nhiều cấu hình, chẳng hạn một thư viện hỗ trợ hai phiên bản Node.js. Ma trận chỉ cần thiết khi những cấu hình ấy thực sự được sản phẩm hỗ trợ; tăng số cấu hình làm tăng thời gian và chi phí kiểm tra.
+Some bugs appear only on Windows, Linux, or specific runtime versions. A **matrix** can run checks across multiple configurations—for example, a library supporting two Node.js versions. Matrices are only necessary when those configurations are genuinely supported by the product; adding configurations increases check time and cost.
 
-## 5. Xây dựng và định danh bản phát hành
+## 5. Building and identifying releases
 
-Sau khi thay đổi vượt qua các cổng CI, nhóm cần biết **chính xác sẽ giao sản phẩm nào**.
+Once changes pass CI gates, the team needs to know **exactly which product build will be delivered**.
 
-### 5.1. Artifact là gì?
+### 5.1. What is an artifact?
 
-**Artifact** là sản phẩm do quá trình build/package tạo ra, ví dụ:
+An **artifact** is an output produced by a build/packaging process, for example:
 
-- Tệp `.jar` của ứng dụng Java.
-- Gói `.tgz` hoặc bộ tệp đã biên dịch của dự án JavaScript.
-- Ảnh container được xác định bằng **digest**.
-- Tệp thực thi của chương trình Go hoặc Rust.
-- Bộ cài đặt ứng dụng di động.
-- Gói thư viện đã xuất bản.
+- A `.jar` file of a Java application.
+- A `.tgz` package or compiled file bundle of a JavaScript project.
+- A container image identified by **digest**.
+- An executable binary of a Go or Rust program.
+- A mobile app installer package.
+- A published library package.
 
-Một artifact hữu ích cho việc phát hành nên có thông tin truy vết: commit mã nguồn, thời điểm quy trình chạy, bộ công cụ hoặc công thức build, kết quả kiểm tra, phiên bản và checksum/digest khi thích hợp.
+A release-ready artifact should carry provenance metadata: source commit, run timestamp, toolchain or build recipe, test results, version, and checksum/digest where appropriate.
 
-**Tên phiên bản và danh tính nội dung không phải cùng một thứ.** Nhãn `v2.4.1` giúp con người hiểu bản phát hành. SHA-256 hoặc digest giúp xác định nội dung byte của artifact. Một nhãn có thể bị gán lại nếu quy trình quản trị cho phép, còn digest thay đổi khi nội dung thay đổi.
+**Version names and content identity are not the same thing.** A label like `v2.4.1` helps humans understand releases. A SHA-256 hash or digest identifies the byte content of an artifact. A label can be reassigned if governance allows, whereas a digest changes whenever content changes.
 
-### 5.2. Quy tắc “build một lần, triển khai nhiều nơi”
+### 5.2. The "build once, deploy many" rule
 
-Thực hành tốt với các ứng dụng có thể đóng gói bất biến:
+Good practice for immutably packaged applications:
 
-1. Tạo artifact từ một commit đã được kiểm tra.
-2. Lưu artifact trong kho có kiểm soát quyền và thời hạn.
-3. Triển khai **cùng artifact** lên staging.
-4. Sau khi đủ điều kiện, triển khai **cùng artifact** lên production; khác nhau chỉ ở cấu hình phù hợp với môi trường.
+1. Create an artifact from a verified commit.
+2. Store the artifact in a repository with access and retention controls.
+3. Deploy the **exact same artifact** to staging.
+4. Once qualified, deploy that **same artifact** to production; only environment-appropriate configuration differs.
 
-Như vậy, kết quả kiểm tra staging và phiên bản production liên hệ với **cùng nội dung chương trình**. Nếu build lại riêng cho production, ta phải xét thêm rủi ro lệch phụ thuộc, công cụ và nguồn dữ liệu.
+That way, staging test results and the production release correspond to the **exact same program contents**. Rebuilding separately for production introduces risks of dependency, tooling, and data-source drift.
 
-Không bao giờ đặt mật khẩu production hoặc khóa bí mật vào artifact. Thông tin nhạy cảm nên được cung cấp ở runtime qua cơ chế quản lý bí mật phù hợp.
+Never embed production passwords or secret keys inside artifacts. Sensitive data should be supplied at runtime via appropriate secret management mechanisms.
 
-### 5.3. Đặt phiên bản và ghi chú thay đổi
+### 5.3. Versioning and release notes
 
-Một cách đặt phiên bản phổ biến là **Semantic Versioning** với mẫu `MAJOR.MINOR.PATCH`:
+A common versioning scheme is **Semantic Versioning** using `MAJOR.MINOR.PATCH`:
 
-| Dạng thay đổi | Ví dụ | Ý nghĩa theo SemVer |
+| Change type | Example | Meaning under SemVer |
 | --- | --- | --- |
-| `2.3.4` → `2.3.5` | Sửa lỗi tương thích ngược | Tăng PATCH |
-| `2.3.4` → `2.4.0` | Bổ sung khả năng tương thích ngược | Tăng MINOR |
-| `2.3.4` → `3.0.0` | Thay đổi không tương thích với API đã công bố | Tăng MAJOR |
+| `2.3.4` → `2.3.5` | Backward-compatible bug fix | Increment `PATCH` |
+| `2.3.4` → `2.4.0` | Backward-compatible new capability | Increment `MINOR` |
+| `2.3.4` → `3.0.0` | Incompatible change to published API | Increment `MAJOR` |
 
-SemVer phù hợp đặc biệt với sản phẩm có **API công khai** được định nghĩa rõ. Không phải hệ thống nào cũng phải dùng SemVer; có thể chọn số build hoặc phiên bản theo ngày nếu phù hợp. SemVer không tự nói rằng bản phát hành hoàn toàn không có lỗi hay mã nguồn phía trong không thay đổi.
+SemVer fits particularly well for products with a clearly defined **public API**. Not every system needs SemVer; build numbers or date-based versions may be chosen if appropriate. SemVer itself does not mean a release is bug-free or that internal source code stayed unchanged.
 
-Một bản phát hành cần thông tin đủ để người khác đánh giá và sử dụng:
+A release needs enough information for others to evaluate and use it:
 
-- Phiên bản, commit nguồn, artifact/digest.
-- Tính năng mới, lỗi được sửa và thay đổi hành vi.
-- Thay đổi không tương thích; cách chuyển đổi dữ liệu/API nếu có.
-- Các yêu cầu môi trường và cấu hình.
-- Những rủi ro đã biết, cách xác minh và phương án khôi phục.
+- Version, source commit, artifact/digest.
+- New features, fixed bugs, and behavior changes.
+- Breaking changes; data/API migration guidance if applicable.
+- Environment and configuration requirements.
+- Known risks, verification methods, and recovery options.
 
-### 5.4. Phân biệt release candidate và bản phát hành chính thức
+### 5.4. Release candidates vs. official releases
 
-Một **release candidate** (ví dụ `2.4.0-rc.1`) là ứng viên cần được xác nhận tiếp trước khi công bố chính thức. Nếu ứng viên có lỗi, nhóm sửa mã, tạo artifact mới và phát hành ứng viên tiếp theo; không âm thầm sửa nội dung bên trong một artifact đã được định danh và phân phối.
+A **release candidate** (e.g., `2.4.0-rc.1`) is a candidate needing further verification before official publication. If a candidate has a bug, the team fixes the code, builds a new artifact, and releases the next candidate; never silently patch the contents inside an already identified and distributed artifact.
 
-## 6. Chiến lược kiểm thử trước khi đưa vào sử dụng
+## 6. Pre-production testing strategy
 
-Không có một phép kiểm tra đơn lẻ chứng minh phần mềm đúng trong mọi trường hợp. Cần phối hợp các lớp kiểm tra vì mỗi lớp tìm được những kiểu vấn đề khác nhau.
+No single check proves software works in every case. Multiple layers of checks must be combined because each catches different classes of issues.
 
-| Loại kiểm tra | Phạm vi thường thấy | Phát hiện tốt | Giới hạn |
+| Check type | Typical scope | Catches well | Limitations |
 | --- | --- | --- | --- |
-| Static analysis / lint / typecheck | Mã nguồn | Lỗi cú pháp, kiểu, mẫu mã dễ sai | Không chứng minh logic nghiệp vụ đúng |
-| Unit test | Hàm, lớp, quy tắc | Công thức sai, điều kiện biên | Có thể bỏ sót lỗi tích hợp |
-| Integration test | Nhiều thành phần, DB, broker | Không tương thích giao diện, SQL sai | Phụ thuộc môi trường, tốn thời gian |
-| API/contract test | Giao tiếp giữa các hệ thống | Thay đổi cấu trúc yêu cầu/phản hồi | Không bao phủ mọi luồng người dùng |
-| End-to-end (E2E) | Hành trình gần thực tế | Lỗi liên kết giao diện, backend, dịch vụ | Chậm và dễ nhạy với môi trường |
-| Performance / load | Tải và tài nguyên | Độ trễ tăng, nghẽn tài nguyên | Kết quả phụ thuộc mô hình tải |
-| Security checks | Mã, phụ thuộc, cấu hình, quyền | Một số lỗ hổng và bí mật bị lộ | Không thay thế đánh giá bảo mật |
-| Smoke test | Chức năng sống còn | Dịch vụ không khởi động, điểm truy cập hỏng | Chỉ bao phủ phần rất nhỏ |
+| Static analysis / lint / typecheck | Source code | Syntax errors, type errors, error-prone patterns | Does not prove business logic is right |
+| Unit test | Functions, classes, rules | Wrong formulas, boundary conditions | Can miss integration bugs |
+| Integration test | Multiple components, DB, broker | Interface mismatches, bad SQL | Environment-dependent, slower |
+| API/contract test | Communication between systems | Request/response structural changes | Does not cover all user flows |
+| End-to-end (E2E) | Near-real journeys | Wiring errors across UI, backend, services | Slow and environment-sensitive |
+| Performance / load | Traffic and resources | Rising latency, resource bottlenecks | Results depend on load model |
+| Security checks | Code, dependencies, config, permissions | Subset of vulnerabilities and exposed secrets | Does not replace security review |
+| Smoke test | Critical functionality | Service fails to start, broken entry points | Covers only a tiny fraction |
 
-### 6.1. Ví dụ kiểm thử chức năng tính tổng tiền
+### 6.1. Example test for calculating order totals
 
-Giả sử đơn hàng có giá tính bằng số nguyên đồng Việt Nam. Hàm sau kiểm tra số lượng và giá; dùng số nguyên an toàn của JavaScript để tránh kết quả số học vượt giới hạn chính xác.
+Suppose an order has prices represented as integer Vietnamese Dong. The function below checks quantities and prices, using JavaScript safe integers to avoid arithmetic results exceeding exact precision bounds.
 
 ```ts
 type Line = { quantity: number; unitPriceVnd: number };
@@ -326,31 +326,31 @@ export function calculateTotal(lines: readonly Line[]): number {
 }
 ```
 
-Kiểm thử bằng Vitest:
+Testing with Vitest:
 
 ```ts
 import { describe, expect, it } from "vitest";
 import { calculateTotal } from "./pricing";
 
 describe("calculateTotal", () => {
-  it("tính đúng tổng nhiều dòng hàng", () => {
+  it("calculates total across multiple line items", () => {
     expect(calculateTotal([
       { quantity: 2, unitPriceVnd: 50_000 },
       { quantity: 1, unitPriceVnd: 30_000 }
     ])).toBe(130_000);
   });
 
-  it("trả 0 với danh sách rỗng", () => {
+  it("returns 0 for an empty list", () => {
     expect(calculateTotal([])).toBe(0);
   });
 
-  it("từ chối số lượng âm", () => {
+  it("rejects negative quantity", () => {
     expect(() => calculateTotal([
       { quantity: -1, unitPriceVnd: 10_000 }
     ])).toThrow("Invalid quantity");
   });
 
-  it("từ chối tổng vượt giới hạn số nguyên an toàn", () => {
+  it("rejects total exceeding safe integer limit", () => {
     expect(() => calculateTotal([
       { quantity: 2, unitPriceVnd: Number.MAX_SAFE_INTEGER }
     ])).toThrow("Amount exceeds safe integer range");
@@ -358,263 +358,262 @@ describe("calculateTotal", () => {
 });
 ```
 
-Các kiểm thử này có ích trong CI vì chạy nhanh, ổn định và không cần cơ sở dữ liệu. Nhưng chúng không chứng minh hệ thống dùng đúng giá bán từ nguồn đáng tin cậy, lưu đơn chính xác hoặc xử lý đồng thời tốt. Những rủi ro đó cần kiểm thử ở các ranh giới tương ứng.
+These tests are useful in CI because they run fast, stay deterministic, and require no database. Yet they do not prove the system fetches true selling prices from a trusted source, persists orders accurately, or handles concurrency well. Those risks must be tested at their respective boundaries.
 
-### 6.2. Kiểm thử tích hợp nên gần hành vi thật
+### 6.2. Integration tests should stay close to real behavior
 
-Với kho đơn hàng dùng PostgreSQL, một kiểm thử tích hợp có thể:
+For an order store backed by PostgreSQL, an integration test can:
 
-1. Khởi tạo schema thử nghiệm từ migration.
-2. Ghi đơn hàng qua API của repository.
-3. Đọc lại đơn, kiểm tra giá trị đã lưu.
-4. Thử ghi mã đơn trùng để xác nhận ràng buộc duy nhất.
-5. Kiểm tra rollback giao dịch khi một bước thất bại.
+1. Initialize the test schema from migrations.
+2. Save an order through the repository API.
+3. Read the order back and verify stored values.
+4. Attempt writing a duplicate order ID to verify the unique constraint.
+5. Verify transaction rollback when a step fails.
 
-Chỉ mock mọi lời gọi cơ sở dữ liệu thì không phát hiện được tên cột sai, kiểu dữ liệu sai, chỉ mục thiếu hoặc hành vi giao dịch không đúng.
+Mocking every database call cannot catch wrong column names, wrong data types, missing indexes, or improper transaction behavior.
 
-### 6.3. Kiểm thử E2E không nên gánh mọi trường hợp
+### 6.3. E2E tests should not carry every scenario
 
-Một luồng E2E cho bán hàng có thể thực hiện: đăng nhập → tìm sản phẩm → thêm vào giỏ → đặt hàng → xem xác nhận. Những tình huống có tính nghiệp vụ phức tạp như chiết khấu 7%, 10% hay giới hạn số lượng thường được kiểm thử nhanh và đầy đủ hơn ở cấp unit/integration.
+An e-commerce E2E flow might perform: log in → find product → add to cart → place order → view confirmation. Complex business permutations such as 7% or 10% discounts or quantity limits are usually tested faster and more thoroughly at the unit/integration level.
 
-Nên đặt phần lớn kiểm thử logic ở tầng thấp, và chọn một tập **luồng người dùng quan trọng** ở tầng cao. Đây là một hướng cân bằng chi phí, không phải quy định cứng về số lượng từng loại kiểm thử.
+Place most logic tests at lower levels, and pick a set of **critical user journeys** at higher levels. This is a cost-balancing heuristic, not a rigid rule on test counts.
 
-## 7. Các cổng kiểm tra trước khi triển khai
+## 7. Pre-deployment quality gates
 
-Một **quality gate** là điều kiện phải thỏa mãn để được chuyển sang giai đoạn tiếp theo. Có thể gắn cổng với commit, artifact hoặc môi trường đích.
+A **quality gate** is a condition that must be satisfied before advancing to the next stage. Gates can attach to commits, artifacts, or target environments.
 
-### 7.1. Cổng mã nguồn
+### 7.1. Source code gates
 
-Trước khi merge hoặc đưa vào nhánh phát hành, thường cần:
+Before merging or entering a release branch, teams typically require:
 
-- Build và các bài kiểm tra bắt buộc thành công.
-- Những thay đổi quan trọng được xem xét mã nguồn.
-- Không có lỗi bảo mật vượt ngưỡng chấp nhận theo chính sách dự án.
-- Các tệp khai báo phụ thuộc, migration và cấu hình được rà soát khi thay đổi.
-- Kết quả kiểm tra gắn với **đúng commit** sắp được merge.
+- Build and required checks pass.
+- Significant changes undergo code review.
+- No security vulnerabilities exceeding policy-accepted thresholds.
+- Dependency manifests, migrations, and config files reviewed when changed.
+- Check results bound to the **exact commit** about to merge.
 
-Nếu pull request thay đổi trong lúc kiểm tra đang chạy, phải tránh dùng kết quả cũ để phê duyệt một commit mới chưa được kiểm tra.
+If a pull request is updated while checks are running, avoid using stale results to approve an unchecked new commit.
 
-### 7.2. Cổng trước production
+### 7.2. Pre-production gates
 
-Kiểm tra nên bao quát môi trường thực thi thực tế:
+Checks should cover the actual execution environment:
 
-| Nhóm kiểm tra | Câu hỏi kiểm chứng |
+| Check group | Verification question |
 | --- | --- |
-| Định danh bản phát hành | Artifact có khớp commit/phiên bản đã duyệt? |
-| Tương thích | Runtime, hệ điều hành, kiến trúc và dịch vụ bên ngoài có đáp ứng? |
-| Cấu hình | Biến môi trường, endpoint, chứng chỉ, quyền và giới hạn có chính xác? |
-| Cơ sở dữ liệu | Migration có an toàn với dữ liệu hiện có và phiên bản ứng dụng đang chạy? |
-| Hiệu năng | Độ trễ, thông lượng, bộ nhớ có đạt mục tiêu với tải dự kiến? |
-| Bảo mật | Không lộ bí mật; quyền truy cập và chính sách bảo vệ được thực thi? |
-| Khả năng quan sát | Log, metric, trace, health check và cảnh báo có hoạt động? |
-| Khôi phục | Có thể dừng phát hành, rollback hoặc roll forward theo phương án xác định? |
+| Release identity | Does the artifact match the approved commit/version? |
+| Compatibility | Do runtime, OS, architecture, and external services match requirements? |
+| Configuration | Are environment variables, endpoints, certificates, permissions, and limits accurate? |
+| Database | Are migrations safe with existing data and currently running app versions? |
+| Performance | Do latency, throughput, and memory meet targets under expected load? |
+| Security | Are secrets unexposed; are access controls and protections enforced? |
+| Observability | Are logs, metrics, traces, health checks, and alerts functioning? |
+| Recovery | Can the rollout be halted, rolled back, or rolled forward per a defined plan? |
 
-Không phải ứng dụng nhỏ nào cũng cần toàn bộ kiểm tra với cùng mức độ. Mức độ kiểm soát nên tăng theo tác động khi xảy ra sự cố, yêu cầu tuân thủ và số người dùng bị ảnh hưởng.
+Not every small application requires every check at the same rigor. Controls should scale with incident impact, compliance demands, and affected user count.
 
-### 7.3. Staging là nơi diễn tập, không phải bằng chứng tuyệt đối
+### 7.3. Staging is a rehearsal ground, not absolute proof
 
-Môi trường **staging** thường mô phỏng production về cách triển khai, cấu hình và các thành phần kết nối. Nó hữu ích để thử:
+A **staging** environment usually mirrors production in deployment method, config, and connected components. It helps test:
 
-- Quy trình áp dụng migration.
-- Khởi động, readiness/health check.
-- Giao tiếp với dịch vụ giả lập hoặc tài khoản thử nghiệm của nhà cung cấp.
-- Những hành trình nghiệp vụ quan trọng.
-- Quy trình dừng phát hành hoặc khôi phục.
+- Migration application procedures.
+- Startup, readiness/health checks.
+- Communication with sandboxed services or provider test accounts.
+- Critical business journeys.
+- Rollout-halt or recovery procedures.
 
-Staging có thể khác production về quy mô, dữ liệu, mạng, chính sách bảo mật hoặc tải. Vì vậy, kiểm thử đạt ở staging làm giảm rủi ro nhưng không thay thế việc theo dõi sau triển khai. **Không sao chép dữ liệu nhạy cảm thực tế sang staging khi chưa có biện pháp bảo vệ phù hợp**; có thể dùng dữ liệu tổng hợp hoặc dữ liệu đã được xử lý theo chính sách.
+Staging can differ from production in scale, data, networking, security policies, or traffic. Passing checks in staging reduces risk without replacing post-deployment monitoring. **Never copy real sensitive data to staging without proper safeguards**; use synthetic data or data sanitized according to policy.
 
-## 8. Những vấn đề đặc biệt trước khi đưa vào sử dụng
+## 8. Special pre-production considerations
 
-### 8.1. Migration cơ sở dữ liệu và tương thích ngược
+### 8.1. Database migrations and backward compatibility
 
-Một thay đổi schema có thể làm ứng dụng cũ đang chạy bị lỗi dù phiên bản mới đã vượt qua CI.
+A schema change can break running old app versions even if the new version passed CI.
 
-Ví dụ: ứng dụng cũ đọc cột `full_name`, phiên bản mới chuyển thành `display_name`. Nếu xóa `full_name` ngay trong bước triển khai, những instance cũ có thể vẫn còn xử lý yêu cầu và truy vấn vào cột đã biến mất.
+Example: the old app reads column `full_name`; the new version switches to `display_name`. Dropping `full_name` immediately during deployment causes older instances still serving requests to fail when querying the missing column.
 
-Một chiến lược an toàn hơn là **expand → migrate → contract**:
+A safer strategy is **expand → migrate → contract**:
 
-1. **Expand:** thêm cột mới hoặc cấu trúc mới nhưng giữ phần cũ đang được sử dụng.
-2. **Migrate:** cập nhật ứng dụng để hỗ trợ quá trình chuyển đổi, thực hiện backfill và kiểm chứng dữ liệu.
-3. **Contract:** chỉ xóa cột hoặc hành vi cũ sau khi không còn phiên bản nào phụ thuộc vào nó, và đã xác nhận dữ liệu chuyển đổi đầy đủ.
+1. **Expand:** add the new column or structure while keeping the old one in use.
+2. **Migrate:** update the app to support the transition, perform backfill, and verify data.
+3. **Contract:** drop the old column or behavior only once no running version depends on it and data migration is verified complete.
 
-Việc chuyển đổi dữ liệu có thể tốn thời gian và gây khóa bảng; cần đánh giá trên quy mô gần thực tế. Rollback mã ứng dụng **không tự đảo ngược migration**, đặc biệt với thao tác xóa hoặc ghi đè dữ liệu.
+Data migration can take time and lock tables; evaluate at near-real scale. Rolling back application code **does not automatically reverse migrations**, especially destructive drops or overwrites.
 
-### 8.2. Bí mật và cấu hình
+### 8.2. Secrets and configuration
 
-- Không commit mật khẩu, token hoặc khóa riêng vào Git hay log build.
-- Tách cấu hình theo môi trường và cấp quyền theo nhu cầu thực tế của từng bước.
-- Không đưa bí mật production vào job xử lý pull request không tin cậy.
-- Quản lý việc xoay vòng và thu hồi bí mật.
-- Không cho phép một cấu hình mặc định nguy hiểm âm thầm chạy production.
+- Never commit passwords, tokens, or private keys into Git or build logs.
+- Separate configuration by environment and grant least privilege per step.
+- Never expose production secrets to jobs handling untrusted pull requests.
+- Manage secret rotation and revocation.
+- Never allow dangerous default configurations to run silently in production.
 
-Sự khác biệt môi trường phải được ghi nhận, vì “chạy được trên máy CI” không đồng nghĩa “có quyền gọi đúng dịch vụ ở production”.
+Environment differences must be recorded, because "runs on the CI runner" does not imply "has permission to call the right production service."
 
-### 8.3. Kiểm tra an toàn chuỗi cung ứng
+### 8.3. Supply-chain security checks
 
-Một bản phát hành phụ thuộc không chỉ vào mã của đội phát triển mà cả thư viện, action CI, công cụ build và nơi lưu artifact. Các biện pháp hữu ích gồm:
+A release depends not just on team-written code, but also libraries, CI actions, build tools, and artifact registries. Useful safeguards include:
 
-- Kiểm soát và cập nhật phụ thuộc có chủ đích, quét lỗ hổng theo mức độ ảnh hưởng.
-- Giới hạn quyền của runner và token CI; chỉ công bố artifact từ nguồn đã tin cậy.
-- Lưu liên hệ giữa commit, kết quả CI và digest của artifact.
-- Kiểm tra checksum/chữ ký hoặc attestation khi mô hình rủi ro yêu cầu.
-- Cung cấp danh mục thành phần phần mềm (**SBOM**) khi cần truy vết phụ thuộc.
+- Controlled, deliberate dependency updates and impact-assessed vulnerability scanning.
+- Limiting CI runner and token permissions; publishing artifacts only from trusted sources.
+- Recording links between commits, CI outcomes, and artifact digests.
+- Checking checksums, signatures, or attestations when the risk model requires.
+- Producing a Software Bill of Materials (**SBOM**) when dependency traceability is needed.
 
-Không có biện pháp đơn lẻ nào bảo đảm tuyệt đối không có mã độc hoặc lỗ hổng. Các lớp bảo vệ giúp giảm khả năng và tác động khi một thành phần bị xâm phạm.
+No single measure guarantees zero malware or vulnerabilities. Defense in depth lowers the likelihood and impact if one component is compromised.
 
-## 9. Chiến lược triển khai và kiểm tra sau triển khai
+## 9. Deployment strategies and post-deployment verification
 
-Ngay cả khi mọi bước trước production đều đạt, vẫn có thể xuất hiện lỗi từ dữ liệu thật, khối lượng truy cập hoặc tương tác bên ngoài.
+Even when all pre-production checks pass, bugs can surface from real data, traffic volume, or external interactions.
 
-### 9.1. Một số chiến lược phát hành
+### 9.1. Release strategies
 
-| Cách triển khai | Nguyên tắc | Đánh đổi |
+| Deployment method | Principle | Trade-off |
 | --- | --- | --- |
-| All-at-once | Thay toàn bộ phiên bản cùng lúc | Đơn giản, nhưng phạm vi ảnh hưởng lớn nếu lỗi |
-| Rolling update | Thay từng nhóm instance | Hạn chế gián đoạn; cần tương thích giữa các phiên bản đồng thời |
-| Blue-green | Chuẩn bị môi trường mới rồi chuyển lưu lượng | Dễ chuyển hướng; chi phí duy trì hai môi trường và bài toán dữ liệu |
-| Canary | Cho một phần nhỏ lưu lượng dùng phiên bản mới | Phát hiện lỗi trước khi mở rộng; cần định tuyến và metric phù hợp |
-| Feature flag | Bật/tắt hành vi cho nhóm người dùng | Giảm phạm vi tác động của tính năng; tăng độ phức tạp quản lý cờ |
+| All-at-once | Replace all instances simultaneously | Simple, but wide blast radius on failure |
+| Rolling update | Replace batches of instances | Limits downtime; requires compatibility between concurrent versions |
+| Blue-green | Prepare new environment, then switch traffic | Easy traffic switch; cost of maintaining two environments and data sync |
+| Canary | Route a small slice of traffic to new version | Catches errors before expanding; needs proper routing and metrics |
+| Feature flag | Toggle behavior for user cohorts | Limits feature blast radius; adds flag management complexity |
 
-**Rollback** là quay lại phiên bản hoặc trạng thái trước đó; **roll forward** là phát hành bản sửa mới. Chọn cách nào phụ thuộc sự cố, dữ liệu đã được thay đổi, yêu cầu tương thích và thời gian khôi phục.
+**Rollback** returns to an earlier version or state; **roll forward** ships a new fix. Which to choose depends on the incident, mutated data, compatibility constraints, and recovery time.
 
-### 9.2. Đặt tiêu chí quan sát sau triển khai
+### 9.2. Defining post-deployment observation criteria
 
-Một hệ thống có thể trả HTTP 200 nhưng vẫn tạo đơn sai tiền. Vì vậy, cần quan sát cả **chỉ số kỹ thuật** và **dấu hiệu nghiệp vụ**.
+A system can return HTTP `200` yet create orders with wrong amounts. Therefore, monitor both **technical metrics** and **business signals**.
 
-| Tín hiệu | Gợi ý kiểm tra |
+| Signal | Suggested check |
 | --- | --- |
-| Health/readiness | Tiến trình có sẵn sàng nhận yêu cầu không? |
-| Tỉ lệ lỗi | 5xx, exception và lỗi nghiệp vụ có tăng? |
-| Độ trễ | p95/p99 có vượt ngưỡng chấp nhận? |
-| Tài nguyên | CPU, RAM, kết nối DB, hàng đợi có bất thường? |
-| Chức năng cốt lõi | Tạo đơn, thanh toán, đăng nhập có đúng? |
-| Dữ liệu | Migration, tác vụ nền, sự kiện có xử lý đủ? |
+| Health/readiness | Is the process ready to serve requests? |
+| Error rate | Are `5xx`, exceptions, or business errors spiking? |
+| Latency | Are p95/p99 exceeding acceptable thresholds? |
+| Resources | Are CPU, RAM, DB connections, or queues abnormal? |
+| Core functionality | Are order creation, payment, and login working properly? |
+| Data | Are migrations, background jobs, and events processing completely? |
 
-Các ngưỡng nên dựa trên mức nền và mục tiêu dịch vụ đã định nghĩa. Không thể áp một con số lỗi hoặc độ trễ cho mọi ứng dụng.
+Thresholds should be anchored in baselines and defined service objectives. One universal error or latency number cannot fit every application.
 
-### 9.3. Phát hành thành công chỉ khi đã kiểm chứng hoạt động
+### 9.3. A release succeeds only after operational verification
 
-Sau triển khai, nên xác nhận:
+After deployment, verify:
 
-1. Hệ thống đang chạy **đúng digest/phiên bản** dự kiến.
-2. Ứng dụng sẵn sàng phục vụ và các bước smoke test đạt.
-3. Các chỉ số quan trọng không suy giảm ngoài ngưỡng cho phép.
-4. Tác vụ nền, migration và liên kết dịch vụ hoạt động bình thường.
-5. Nhóm có thể dừng mở rộng lưu lượng hoặc khôi phục nếu phát hiện bất thường.
+1. The system is running the **expected digest/version**.
+2. The application is ready to serve and smoke tests pass.
+3. Key metrics have not degraded beyond allowed thresholds.
+4. Background jobs, migrations, and service integrations operate normally.
+5. The team can halt traffic expansion or recover if anomalies appear.
 
-Cần xác định ai theo dõi và phản ứng khi có sự cố, kể cả với phát hành tự động.
+Always establish who monitors and responds to incidents, even for automated deployments.
 
-## 10. Tình huống thực tế: bản build xanh nhưng vẫn không thể phát hành
+## 10. Real-world scenario: green build, yet unreleasable
 
-Một đội phát triển tính năng áp dụng mã giảm giá:
+A team develops a discount-code feature:
 
-- CI chạy typecheck, unit test và build đều đạt.
-- Ứng dụng mới dùng cột `discount_code` trong bảng `orders`.
-- Migration tạo cột mới chưa được đưa vào quy trình triển khai.
-- Ở staging, người dùng thử tạo đơn thì truy vấn ghi dữ liệu thất bại.
+- CI runs typechecking, unit tests, and build—all pass.
+- The new app uses a `discount_code` column in the `orders` table.
+- The migration creating the new column was left out of the deployment workflow.
+- On staging, users trying to create orders hit failing write queries.
 
-**Phân tích theo từng ranh giới:**
+**Boundary-by-boundary analysis:**
 
-1. **CI đã làm đúng phần được yêu cầu:** mã biên dịch và các kiểm thử đang có đều thành công.
-2. **Thiếu một loại kiểm tra:** chưa kiểm thử truy vấn với schema được tạo từ migration thực tế.
-3. **Thiếu bước chuẩn bị release:** migration không nằm trong kế hoạch triển khai.
-4. **Cổng staging đã phát hiện sai lệch:** chưa được phép đưa phiên bản đó lên production.
+1. **CI did what it was configured to do:** code compiled and existing tests passed.
+2. **A test type was missing:** queries were not tested against a schema built from real migrations.
+3. **Release preparation lacked a step:** the migration was absent from the deployment plan.
+4. **The staging gate caught the mismatch:** that version must not proceed to production.
 
-**Hướng khắc phục:**
+**Remediation:**
 
-- Thêm kiểm thử tích hợp chạy migration từ trạng thái schema xác định, rồi kiểm tra thao tác ghi đơn.
-- Đặt migration và thứ tự cập nhật ứng dụng vào runbook phát hành.
-- Đánh giá việc phiên bản cũ và mới cùng hoạt động trong giai đoạn chuyển tiếp.
-- Tạo artifact mới từ commit sửa lỗi, chạy lại các cổng cần thiết và kiểm chứng ở staging.
+- Add integration tests running migrations from a defined schema state, then testing order writes.
+- Include migrations and application rollout ordering in the release runbook.
+- Evaluate older and newer versions running concurrently during transition.
+- Build a new artifact from the fix commit, rerun required gates, and verify on staging.
 
-Không nên “chữa cháy” bằng cách sửa thủ công schema production rồi coi pipeline cũ là đã đạt. Làm vậy khó tái lập kết quả và để môi trường lệch khỏi trạng thái được quản lý bằng mã.
+Never "hot-patch" by manually altering the production schema and treating the old pipeline run as sufficient. Doing so undermines reproducibility and drifts the environment away from code-managed state.
 
-## 11. Thiết kế quy trình phát hành mẫu cho một ứng dụng web
+## 11. Sample release workflow for a web application
 
-Giả sử nhóm có API đặt hàng và PostgreSQL. Một quy trình có thể được tổ chức như sau:
+Suppose a team maintains an ordering API and PostgreSQL. A workflow can be organized as follows:
 
-### Giai đoạn A — Khi lập trình viên mở pull request
+### Stage A — When a developer opens a pull request
 
-1. Kiểm tra định dạng, kiểu dữ liệu và lint.
-2. Chạy unit test cho tính giá, xác thực và trạng thái đơn hàng.
-3. Chạy integration test cho repository và migration.
-4. Quét phụ thuộc theo chính sách, xem xét mã nguồn.
-5. Chỉ cho merge nếu required checks gắn với commit hiện tại thành công.
+1. Check formatting, data types, and linting.
+2. Run unit tests for pricing, validation, and order states.
+3. Run integration tests for repositories and migrations.
+4. Scan dependencies per policy and review source code.
+5. Permit merge only if required checks tied to the current commit succeed.
 
-### Giai đoạn B — Sau khi thay đổi vào nhánh chính
+### Stage B — After changes land on the main branch
 
-1. Checkout commit đã tích hợp; dựng artifact triển khai.
-2. Gắn định danh theo phiên bản/commit và ghi nhận digest.
-3. Lưu artifact cùng kết quả kiểm tra và thông tin truy vết.
-4. Không sửa nội dung artifact đã chuẩn bị cho phát hành.
+1. Check out the integrated commit; build the deployable artifact.
+2. Assign a version/commit identifier and record the digest.
+3. Store the artifact alongside check results and provenance metadata.
+4. Do not modify artifact contents once prepared for release.
 
-### Giai đoạn C — Kiểm tra trên staging
+### Stage C — Staging verification
 
-1. Dùng chính artifact sẽ triển khai production.
-2. Chuẩn bị schema và cấu hình staging theo quy trình xác định.
-3. Chạy smoke test, API test và hành trình người dùng trọng yếu.
-4. Xác nhận tương thích giữa ứng dụng, cơ sở dữ liệu và dịch vụ khác.
-5. Kiểm tra log, metric, cảnh báo và kế hoạch khôi phục.
+1. Use the exact artifact bound for production.
+2. Prepare staging schema and configuration via a defined procedure.
+3. Run smoke tests, API tests, and critical user journeys.
+4. Confirm compatibility across the app, database, and external services.
+5. Check logs, metrics, alerts, and recovery plans.
 
-### Giai đoạn D — Đưa vào production
+### Stage D — Promoting to production
 
-1. Xác nhận phiên bản/digest, cấu hình và cổng phát hành đã đạt.
-2. Áp dụng migration tương thích theo kế hoạch.
-3. Dùng rolling update hoặc canary khi cần giảm phạm vi rủi ro.
-4. Kiểm tra readiness, smoke test và chỉ số trong khoảng quan sát.
-5. Mở rộng lưu lượng hoặc dừng/khôi phục dựa trên tiêu chí rõ ràng.
+1. Verify version/digest, config, and release gates are met.
+2. Apply compatible migrations as planned.
+3. Use rolling update or canary when risk reduction is needed.
+4. Check readiness, smoke tests, and metrics during the observation window.
+5. Expand traffic or halt/recover based on clear criteria.
 
-### Giai đoạn E — Ghi nhận và học từ kết quả
+### Stage E — Record and learn from outcomes
 
-Lưu lại phiên bản đã triển khai, thời điểm, người hoặc hệ thống phê duyệt, kết quả và sự cố nếu có. Khi có lỗi, cải tiến kiểm thử hoặc cổng phát hành dựa trên nguyên nhân thực sự, thay vì bổ sung tùy tiện nhiều kiểm tra không liên quan.
+Log deployed version, timestamp, approving person or system, results, and any incidents. When failures happen, improve tests or release gates based on actual root causes rather than piling on unrelated checks arbitrarily.
 
-## 12. Những sai lầm phổ biến
+## 12. Common mistakes
 
-| Sai lầm | Hệ quả | Điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Chỉ chạy kiểm thử ở máy cá nhân | Kết quả phụ thuộc cấu hình từng người | Đưa kiểm tra bắt buộc vào CI |
-| Dùng phụ thuộc không được kiểm soát | Build thay đổi theo thời gian | Dùng lockfile và cố định công cụ cần thiết |
-| Pipeline “xanh” dù không có kiểm thử hữu ích | Tạo cảm giác an toàn giả | Kiểm thử hành vi rủi ro cao; không bỏ qua lỗi |
-| Build lại mỗi lần chuyển môi trường | Staging và production có thể chạy khác nội dung | Tái sử dụng cùng artifact bất biến |
-| Đặt secret vào mã hoặc artifact | Dễ rò rỉ thông tin nhạy cảm | Quản lý bí mật ở môi trường thực thi |
-| Chỉ kiểm thử mock, bỏ qua DB thật | Không phát hiện lỗi schema và transaction | Bổ sung integration test |
-| Xóa cột dữ liệu ngay khi triển khai | Phiên bản cũ bị lỗi, rollback khó | Thiết kế migration tương thích |
-| Cho toàn bộ người dùng nhận bản mới ngay | Phạm vi ảnh hưởng lớn khi phát sinh lỗi | Cân nhắc canary, rolling hoặc feature flag |
-| Không theo dõi sau triển khai | Chậm phát hiện lỗi chỉ xuất hiện với dữ liệu thật | Thiết lập metric, smoke test và người phụ trách |
-| Đòi “100% test coverage” để bảo đảm đúng | Coverage cao vẫn có thể thiếu tình huống quan trọng | Đo chất lượng theo rủi ro, điều kiện biên và hợp đồng |
+| Running tests only on personal machines | Outcomes depend on individual setups | Put required checks in CI |
+| Using uncontrolled dependencies | Builds change over time | Use lockfiles and pin critical tools |
+| "Green" pipeline lacking meaningful tests | Creates false sense of safety | Test high-risk behaviors; do not ignore failures |
+| Rebuilding for each environment | Staging and production may run different contents | Reuse the same immutable artifact |
+| Putting secrets in code or artifacts | Risk of exposing sensitive info | Manage secrets in runtime environments |
+| Testing only with mocks, skipping real DB | Misses schema and transaction bugs | Add integration tests |
+| Dropping data columns immediately at deploy | Older instances error, rollback is hard | Design compatible migrations |
+| Exposing new builds to all users at once | Wide blast radius when errors occur | Consider canary, rolling, or feature flags |
+| Not monitoring post-deployment | Slow to detect real-data bugs | Set up metrics, smoke tests, and owners |
+| Demanding "100% test coverage" as proof of correctness | High coverage can still miss key scenarios | Measure quality by risk, boundaries, and contracts |
 
-## 13. Bài tập vận dụng
+## 13. Applied exercises
 
-**Bài tập 1 — Phân loại hoạt động.** Một nhóm tải mã về, chạy unit test, tạo tệp `app.jar`, gắn nhãn `v1.2.0`, sao chép tệp lên máy chủ và kiểm tra trang chủ. Hãy chỉ ra hoạt động nào thuộc build, kiểm thử, release, deploy và kiểm tra sau deploy.
+**Exercise 1 — Classify activities.** A team pulls code, runs unit tests, builds `app.jar`, tags `v1.2.0`, copies the file to a server, and checks the homepage. Identify which activities belong to build, test, release, deploy, and post-deploy verification.
 
-*Gợi ý:* Tạo `app.jar` là build; chạy unit test là kiểm thử; chuẩn bị phiên bản `v1.2.0` và thông tin phát hành thuộc release; sao chép/cài vào máy chủ thuộc deploy; kiểm tra ứng dụng trên máy chủ là một phần xác minh sau deploy.
+*Hint:* Creating `app.jar` is build; running unit tests is test; preparing version `v1.2.0` and release metadata belongs to release; copying/installing on the server belongs to deploy; checking the app on the server is part of post-deploy verification.
 
-**Bài tập 2 — Tìm lỗ hổng của pipeline.** CI một dự án chỉ chạy `npm run build`, trong khi chức năng tính tiền dùng SQL và có migration. Hãy đề xuất ba bước bổ sung quan trọng nhất và giải thích lỗi nào mỗi bước có thể phát hiện.
+**Exercise 2 — Spot pipeline gaps.** A project's CI runs only `npm run build`, while billing uses SQL and has migrations. Propose the three most important additional steps and explain what bugs each catches.
 
-*Gợi ý:* Unit test công thức và điều kiện biên; integration test với database/migration; smoke test trên staging hoặc môi trường tương đương.
+*Hint:* Unit tests for formulas and boundary conditions; integration tests with database/migrations; smoke tests on staging or an equivalent environment.
 
-**Bài tập 3 — Phân tích phiên bản.** Staging đã kiểm tra artifact A với digest X. Khi triển khai production, đội chạy lại lệnh build và tạo artifact B có digest Y. Vì sao kết quả staging chưa bảo đảm cho B? Cần điều chỉnh quy trình như thế nào?
+**Exercise 3 — Analyze versioning.** Staging verified artifact A with digest X. When deploying to production, the team reran the build command and produced artifact B with digest Y. Why do staging results not guarantee B? How should the workflow be adjusted?
 
-*Gợi ý:* Hai artifact có thể không cùng nội dung do khác phụ thuộc hoặc môi trường. Lưu và tái sử dụng artifact đã kiểm tra; đối chiếu digest tại điểm triển khai.
+*Hint:* The two artifacts may differ in contents due to changed dependencies or environments. Store and reuse the verified artifact; verify digests at deployment time.
 
-**Bài tập 4 — Thiết kế migration.** Bản mới chuyển dữ liệu từ cột `address` sang `shipping_address`, trong khi có nhiều instance ứng dụng cũ đang chạy. Hãy đề xuất thứ tự thay đổi để không làm mất khả năng phục vụ của phiên bản cũ.
+**Exercise 4 — Design a migration.** A new release moves data from column `address` to `shipping_address`, while multiple older app instances remain running. Propose an order of changes that avoids breaking older instances' ability to serve.
 
-*Gợi ý:* Thêm trường mới, hỗ trợ giai đoạn chuyển đổi dữ liệu, backfill và giám sát, rồi mới bỏ trường cũ sau khi mọi thành phần không còn dùng nó.
+*Hint:* Add the new field, support a data transition phase, backfill and monitor, and remove the old field only once nothing depends on it.
 
-**Bài tập 5 — Chọn chiến lược triển khai.** Một API có 100.000 lượt gọi mỗi giờ và cần độ sẵn sàng cao. Một tính năng vừa sửa ảnh hưởng đến logic xử lý đơn. Hãy so sánh triển khai toàn bộ ngay với canary, đề xuất metric để quyết định mở rộng hoặc dừng.
+**Exercise 5 — Choose a deployment strategy.** An API receives 100,000 calls per hour and requires high availability. A recent fix modifies order-processing logic. Compare immediate full deployment with canary deployment, and propose metrics for deciding to expand or halt.
 
-*Gợi ý:* Theo dõi tỉ lệ lỗi, độ trễ, tỉ lệ tạo đơn thành công và lỗi dữ liệu; cân nhắc chi phí định tuyến lưu lượng và tính tương thích khi chạy đồng thời nhiều phiên bản.
+*Hint:* Monitor error rate, latency, successful order creation rate, and data errors; weigh traffic routing costs and multi-version compatibility.
 
-## 14. Tự kiểm tra trước khi kết thúc bài
+## 14. Self-check before concluding the lesson
 
-Hãy thử trả lời các câu sau mà không xem lại nội dung:
+Try answering these questions without reviewing the text:
 
-1. Vì sao “build thành công” chưa đồng nghĩa “an toàn để triển khai”?
-2. Continuous Integration, Continuous Delivery và Continuous Deployment khác nhau ở điểm nào?
-3. Artifact có thể truy vết về commit và digest mang lại lợi ích gì?
-4. Unit test và integration test phát hiện những nhóm lỗi khác nhau ra sao?
-5. Vì sao migration cơ sở dữ liệu cần tính đến phiên bản ứng dụng đang chạy?
-6. Sau triển khai, cần quan sát điều gì để quyết định tiếp tục hoặc khôi phục?
+1. Why does "build succeeded" not automatically mean "safe to deploy"?
+2. How do Continuous Integration, Continuous Delivery, and Continuous Deployment differ?
+3. What benefits come from artifacts traceable back to commits and digests?
+4. How do unit tests and integration tests detect different classes of bugs?
+5. Why must database migrations account for currently running application versions?
+6. After deployment, what should be observed to decide whether to continue or recover?
 
-**Điểm cốt lõi:** CI rút ngắn vòng phản hồi khi tích hợp mã; quy trình tạo bản phát hành giữ cho phiên bản có định danh và có thể truy vết; các cổng kiểm tra trước và sau triển khai giúp biến “chương trình chạy được” thành “hệ thống đủ điều kiện phục vụ người dùng”. Chất lượng phát hành đến từ sự kết hợp giữa kiểm thử đúng rủi ro, kiểm soát môi trường, dữ liệu, phụ thuộc và phản hồi vận hành — không phải từ một biểu tượng pipeline màu xanh.
-
+**Key takeaway:** CI shortens feedback loops during code integration; release packaging keeps versions identified and traceable; pre- and post-deployment gates turn "a runnable program" into "a system qualified to serve users." Release quality comes from combining risk-appropriate testing with control over environments, data, dependencies, and operational feedback—not from a green pipeline icon alone.

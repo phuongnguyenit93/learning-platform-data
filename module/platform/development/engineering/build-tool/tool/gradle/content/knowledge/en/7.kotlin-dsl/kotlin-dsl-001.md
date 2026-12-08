@@ -1,35 +1,35 @@
-# Cú pháp Kotlin cần thiết cho build script .gradle.kts
+# Kotlin Syntax Needed for .gradle.kts Build Scripts
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-**Gradle Kotlin DSL** cho phép viết cấu hình Gradle bằng cú pháp Kotlin trong các tệp như `build.gradle.kts` và `settings.gradle.kts`. Để sử dụng thành thạo, không cần học toàn bộ ngôn ngữ Kotlin trước; nhưng cần hiểu những cấu trúc Kotlin thường xuất hiện trong script và cách chúng tương tác với API Gradle.
+**Gradle Kotlin DSL** lets you write Gradle configuration using Kotlin syntax in files such as `build.gradle.kts` and `settings.gradle.kts`. To use it effectively, you do not need to learn the entire Kotlin language up front; however, you do need to understand the Kotlin constructs that commonly appear in scripts and how they interact with the Gradle API.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Đọc cú pháp `plugins { }`, `repositories { }`, `dependencies { }`, `java { }` và `tasks { }` trong `build.gradle.kts`.
-- Sử dụng hàm, chuỗi, biến `val`/`var`, lambda, generic type và receiver trong một build script.
-- Phân biệt phép gán Kotlin thông thường với việc cấu hình `Property<T>` và `Provider<T>` của Gradle.
-- Đăng ký task bằng `tasks.register(...)`, cấu hình task có sẵn bằng `tasks.named(...)` và khai báo `dependsOn(...)`.
-- Dịch được các mẫu Groovy DSL phổ biến sang Kotlin DSL mà không sao chép nguyên cú pháp.
-- Tạo, chạy và tự kiểm tra một ứng dụng Java 17 có cấu hình `build.gradle.kts` hoàn chỉnh.
+- Read the `plugins { }`, `repositories { }`, `dependencies { }`, `java { }`, and `tasks { }` syntax in `build.gradle.kts`.
+- Use functions, strings, `val`/`var` variables, lambdas, generic types, and receivers in a build script.
+- Distinguish regular Kotlin assignment from configuring Gradle's `Property<T>` and `Provider<T>`.
+- Register tasks with `tasks.register(...)`, configure existing tasks with `tasks.named(...)`, and declare `dependsOn(...)`.
+- Translate common Groovy DSL patterns into Kotlin DSL without copying the syntax verbatim.
+- Create, run, and self-verify a Java 17 application with a complete `build.gradle.kts` configuration.
 
-**Giới hạn phạm vi:** Bài tập trung vào Kotlin dùng để *mô tả build*. Nó không đòi hỏi viết ứng dụng bằng Kotlin, không đi sâu cú pháp nâng cao như coroutines hoặc metaprogramming, cũng không coi script Gradle là chương trình Kotlin `main()` thông thường.
+**Scope limitation:** This lesson focuses on Kotlin used for *build descriptions*. It does not require writing applications in Kotlin, does not dive into advanced syntax such as coroutines or metaprogramming, and does not treat a Gradle script like a regular Kotlin `main()` program.
 
-## 2. Kotlin DSL là gì? Nó chạy ở đâu?
+## 2. What Is Kotlin DSL? Where Does It Run?
 
-Gradle hỗ trợ hai DSL phổ biến:
+Gradle supports two common DSLs:
 
-| Vai trò | Groovy DSL | Kotlin DSL |
+| Role | Groovy DSL | Kotlin DSL |
 | --- | --- | --- |
-| Cấu hình một project | `build.gradle` | `build.gradle.kts` |
-| Cấu hình cấu trúc build | `settings.gradle` | `settings.gradle.kts` |
-| Tập lệnh khởi tạo tùy chọn | `init.gradle` | `init.gradle.kts` |
-| Ngôn ngữ cú pháp | Groovy | Kotlin |
-| API Gradle cốt lõi | Cùng hệ API Gradle | Cùng hệ API Gradle |
+| Configure a single project | `build.gradle` | `build.gradle.kts` |
+| Configure build structure | `settings.gradle` | `settings.gradle.kts` |
+| Optional initialization script | `init.gradle` | `init.gradle.kts` |
+| Syntax language | Groovy | Kotlin |
+| Core Gradle API | Same Gradle API | Same Gradle API |
 
-Đuôi `.kts` là **Kotlin script**. Gradle biên dịch và đánh giá script theo vòng đời build; các đối tượng `Project`, `Settings`, `Task`, `Provider`, `Configuration` đến từ Gradle và các plugin.
+The `.kts` extension stands for **Kotlin script**. Gradle compiles and evaluates the script according to the build lifecycle; objects such as `Project`, `Settings`, `Task`, `Provider`, and `Configuration` come from Gradle and its plugins.
 
-Ví dụ tệp `build.gradle.kts` ngắn:
+Example of a short `build.gradle.kts` file:
 
 ~~~kotlin
 plugins {
@@ -44,23 +44,23 @@ repositories {
 }
 ~~~
 
-Các dòng trên **không biên dịch một file Kotlin của ứng dụng**. Chúng khai báo project, áp dụng Java plugin và cấu hình repository. Bạn hoàn toàn có thể dùng `build.gradle.kts` để build **mã nguồn Java** trong `src/main/java` mà không có file `.kt` nào.
+The lines above **do not compile a Kotlin application source file**. They declare the project, apply the Java plugin, and configure the repository. You can fully use `build.gradle.kts` to build **Java source code** in `src/main/java` without any `.kt` files.
 
-Ngược lại, khi muốn **biên dịch mã nguồn Kotlin**, cần plugin phù hợp, chẳng hạn Kotlin JVM plugin; chỉ đổi tên `build.gradle` sang `build.gradle.kts` không tự thêm khả năng compile Kotlin source.
+Conversely, when you want to **compile Kotlin source code**, you need an appropriate plugin, such as the Kotlin JVM plugin; simply renaming `build.gradle` to `build.gradle.kts` does not automatically add the ability to compile Kotlin sources.
 
-Các file trong cùng multi-project build có thể dùng DSL khác nhau, nhưng nhóm thường chọn một kiểu nhất quán để giảm công sức bảo trì.
+Files within the same multi-project build can use different DSLs, though teams usually choose one consistent style to reduce maintenance effort.
 
-## 3. Kiến thức Kotlin tối thiểu: giá trị, biến, kiểu
+## 3. Minimal Kotlin Knowledge: Values, Variables, Types
 
-### 3.1. `val`, `var` và phép gán `=`
+### 3.1. `val`, `var`, and `=` Assignment
 
-Trong Kotlin:
+In Kotlin:
 
-- `val`: tham chiếu chỉ được gán một lần; ưu tiên dùng cho giá trị không cần gán lại.
-- `var`: biến có thể được gán lại.
-- `=`: phép gán thông thường; trong các Gradle DSL extension, nó cũng thường là cú pháp gán property Kotlin khi API hỗ trợ.
+- `val`: a reference assigned only once; prefer this for values that do not need reassignment.
+- `var`: a variable that can be reassigned.
+- `=`: regular assignment; in Gradle DSL extensions, it is also commonly Kotlin property assignment syntax when supported by the API.
 
-Ví dụ mã Kotlin minh họa (có thể đặt trong một đoạn xử lý script):
+Illustrative Kotlin code example (can be placed in a script processing block):
 
 ~~~kotlin
 val moduleName = "catalog"
@@ -72,19 +72,19 @@ buildMode = "release"
 println("$moduleName, Java $javaVersion, mode=$buildMode")
 ~~~
 
-Dòng được in:
+Printed line:
 
 ~~~text
 catalog, Java 17, mode=release
 ~~~
 
-Kotlin thường tự suy ra kiểu: `val moduleName = "catalog"` là một `String`, `val javaVersion = 17` là `Int`. Khi cần, khai báo kiểu tường minh bằng `:` như `val javaVersion: Int = 17`.
+Kotlin usually infers the type automatically: `val moduleName = "catalog"` is a `String`, and `val javaVersion = 17` is an `Int`. When needed, declare the type explicitly using `:` such as `val javaVersion: Int = 17`.
 
-**Không nhầm `val` với bất biến sâu của đối tượng:** `val items = mutableListOf("app")` cấm gán lại biến `items` sang list khác, nhưng vẫn có thể gọi `items.add("lib")` vì đối tượng là mutable. Trong build scripts, ưu tiên cấu hình bằng API của Gradle hơn là thay đổi tùy tiện các collection dùng nội bộ.
+**Do not confuse `val` with deep object immutability:** `val items = mutableListOf("app")` prevents reassigning the `items` variable to another list, but you can still call `items.add("lib")` because the object itself is mutable. In build scripts, prefer configuring via Gradle APIs rather than arbitrarily mutating internally used collections.
 
-### 3.2. Tên, dấu chấm phẩy, comment
+### 3.2. Names, Semicolons, Comments
 
-Kotlin dùng dấu ngoặc `()` khi gọi hàm có đối số:
+Kotlin uses parentheses `()` when calling functions with arguments:
 
 ~~~kotlin
 println("Build started")
@@ -92,20 +92,20 @@ val names = listOf("app", "library")
 val count = names.size
 ~~~
 
-Dấu chấm phẩy cuối dòng thường **không cần**. Comment:
+Trailing semicolons at the end of lines are usually **not needed**. Comments:
 
 ~~~kotlin
-// Comment một dòng.
+// Single-line comment.
 
 /*
-Comment
-nhiều dòng.
+Multi-line
+comment.
 */
 ~~~
 
-Tên thông thường dùng chữ cái, chữ số và gạch dưới; phân biệt chữ hoa/chữ thường. Kotlin cũng cho phép *backtick identifiers* để dùng tên không hợp lệ như identifier bình thường, ví dụ `val ` (một số DSL plugin dựng sẵn sử dụng tên bao trong backtick); với script mới, nên đặt tên đơn giản và rõ nghĩa.
+Regular names use letters, digits, and underscores; they are case-sensitive. Kotlin also allows *backtick identifiers* to use names that are invalid as normal identifiers, for example `val ` (some built-in plugin DSLs use backtick-enclosed names); for new scripts, use simple and meaningful names.
 
-### 3.3. Chuỗi: dấu nháy đôi là bắt buộc cho String
+### 3.3. Strings: Double Quotes Are Required for String
 
 ~~~kotlin
 val pluginId = "java"
@@ -113,7 +113,7 @@ val version = "1.0.0"
 val firstLetter: Char = 'j'
 ~~~
 
-Trong Kotlin, `"java"` là `String`; `'j'` là `Char`. Viết `'java'` là sai vì char literal chứa nhiều ký tự. Đây là lỗi rất phổ biến khi sao chép cấu hình Groovy sang Kotlin DSL:
+In Kotlin, `"java"` is a `String`; `'j'` is a `Char`. Writing `'java'` is invalid because a char literal contains multiple characters. This is a very common error when copying Groovy configuration into Kotlin DSL:
 
 ~~~groovy
 // Groovy DSL
@@ -127,11 +127,11 @@ plugins { id("java") }
 dependencies { implementation("org.example:tool:1.0") }
 ~~~
 
-Dòng `implementation(...)` chỉ hợp lệ khi plugin đã tạo configuration đó (ví dụ Java plugin) và có repository/dependency thích hợp; đây là minh họa **cú pháp**, không phải ví dụ dự án độc lập với tọa độ `org.example:tool:1.0`.
+The `implementation(...)` line is only valid when a plugin has created that configuration (for example, the Java plugin) and an appropriate repository/dependency exists; this is a **syntax** illustration, not a standalone project example with the `org.example:tool:1.0` coordinates.
 
-### 3.4. String templates: `$name` và `${expression}`
+### 3.4. String Templates: `$name` and `${expression}`
 
-Kotlin cho phép nối thông tin vào chuỗi:
+Kotlin lets you interpolate information into strings:
 
 ~~~kotlin
 val name = "api"
@@ -150,9 +150,9 @@ Uppercase: API
 Count next: 4
 ~~~
 
-Khi chỉ nội suy tên biến đơn giản, dùng `$name`. Khi cần biểu thức, dùng `${...}`. Đừng nhầm với ký hiệu `$` trong cú pháp shell hoặc biến môi trường.
+When interpolating only a simple variable name, use `$name`. When an expression is needed, use `${...}`. Do not confuse this with `$` syntax in shell scripts or environment variables.
 
-Kotlin có raw string ba dấu nháy đôi:
+Kotlin has triple-quoted raw strings:
 
 ~~~kotlin
 val message = """
@@ -170,13 +170,13 @@ First line
 Second line
 ~~~
 
-Raw string hữu ích khi cấu hình văn bản nhiều dòng, nhưng vẫn hỗ trợ string interpolation. Để tạo ký tự dollar thật trong string thông thường, dùng `\$`. Đừng tùy tiện dùng raw string cho đường dẫn hệ thống khi API Gradle đã có `file(...)` và `layout.projectDirectory`.
+Raw strings are useful when configuring multi-line text, yet they still support string interpolation. To produce a literal dollar character in a regular string, use `\$`. Do not arbitrarily use raw strings for filesystem paths when Gradle APIs already provide `file(...)` and `layout.projectDirectory`.
 
-## 4. Gọi hàm, named arguments và generic type
+## 4. Calling Functions, Named Arguments, and Generic Types
 
-### 4.1. Hàm và đối số
+### 4.1. Functions and Arguments
 
-Kotlin gọi hàm bằng ngoặc đơn:
+Kotlin calls functions using parentheses:
 
 ~~~kotlin
 println("Hello")
@@ -184,17 +184,17 @@ val files = files("README.md", "LICENSE")
 val projectPath = project(":library")
 ~~~
 
-Trong `build.gradle.kts`, `files(...)` và `project(...)` là các API Gradle có sẵn trong ngữ cảnh project script; chúng không phải hàm Kotlin độc lập dùng được ở mọi ứng dụng.
+In `build.gradle.kts`, `files(...)` and `project(...)` are Gradle APIs available in the project script context; they are not standalone Kotlin functions usable in any application.
 
-Khi API cung cấp tham số tên, Kotlin có thể dùng **named arguments**:
+When an API provides named parameters, Kotlin can use **named arguments**:
 
 ~~~kotlin
 apply(plugin = "java")
 ~~~
 
-Đây là ví dụ cú pháp hợp lệ để áp dụng plugin trong project script, nhưng trong một build script mới nên ưu tiên `plugins { id("java") }` vì Gradle có thể tạo **type-safe accessors** cho các phần model do plugin đóng góp.
+This is valid syntax for applying a plugin in a project script, but in a new build script you should prefer `plugins { id("java") }` because Gradle can generate **type-safe accessors** for model elements contributed by the plugin.
 
-### 4.2. Hàm tự định nghĩa trong build script
+### 4.2. Custom Functions in a Build Script
 
 ~~~kotlin
 fun artifactName(module: String, version: String): String {
@@ -210,25 +210,25 @@ Stdout:
 app-1.0.jar
 ~~~
 
-`fun` khai báo hàm; `module: String` chỉ ra kiểu tham số và `: String` sau dấu `)` là kiểu trả về. Có thể dùng dạng expression body ngắn hơn:
+`fun` declares a function; `module: String` specifies the parameter type, and `: String` after `)` is the return type. You can use the shorter expression-body form:
 
 ~~~kotlin
 fun artifactName(module: String, version: String) =
     "$module-$version.jar"
 ~~~
 
-Trong build script nhỏ, hàm helper có thể giúp tránh lặp. Với build logic lớn, hãy chuyển thành plugin/convention plugin được quản lý riêng; đừng khiến root `build.gradle.kts` trở thành một thư viện utility dài, khó kiểm thử.
+In small build scripts, helper functions can help avoid repetition. For larger build logic, move it into a separately managed plugin/convention plugin; do not let the root `build.gradle.kts` turn into a long, hard-to-test utility library.
 
-### 4.3. Generic type trong API Gradle
+### 4.3. Generic Types in the Gradle API
 
-Kotlin sử dụng `<T>` biểu diễn kiểu tổng quát:
+Kotlin uses `<T>` to represent generic types:
 
 ~~~kotlin
 val modules: List<String> = listOf("app", "library")
 val count: Int = modules.size
 ~~~
 
-Khi thao tác task, bạn sẽ gặp:
+When working with tasks, you will encounter:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -236,13 +236,13 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-`JavaCompile` là một loại task Gradle. `withType<JavaCompile>()` lọc những task đúng loại; `configureEach` cấu hình lười những task tương ứng khi chúng cần được hiện thực hóa. Tệp build script cần biết kiểu `JavaCompile` (có thể import tường minh `org.gradle.api.tasks.compile.JavaCompile`); và project cần áp dụng plugin tạo task biên dịch nếu muốn có task thực tế để cấu hình.
+`JavaCompile` is a Gradle task type. `withType<JavaCompile>()` filters tasks of that exact type; `configureEach` lazily configures matching tasks when they need to be realized. The build script must know the `JavaCompile` type (you can explicitly import `org.gradle.api.tasks.compile.JavaCompile`); and the project needs to apply a plugin that creates compile tasks if you want actual tasks to configure.
 
-Tương tự, `tasks.named<Test>("test") { ... }` yêu cầu một task tên `test` có kiểu `Test`. Một task chưa tồn tại thì `named` không tự tạo nó; cần plugin hoặc bước đăng ký task trước.
+Similarly, `tasks.named<Test>("test") { ... }` requires a task named `test` of type `Test`. If a task does not exist yet, `named` does not create it automatically; a plugin or task registration step is required first.
 
-## 5. Lambda, trailing lambda và receiver: chìa khóa đọc Gradle DSL
+## 5. Lambdas, Trailing Lambdas, and Receivers: The Key to Reading Gradle DSL
 
-Phần lớn các khối Kotlin DSL là **lời gọi hàm có lambda**. Ví dụ:
+Most Kotlin DSL blocks are **function calls with lambdas**. For example:
 
 ~~~kotlin
 repositories {
@@ -250,14 +250,14 @@ repositories {
 }
 ~~~
 
-Nó là cách viết ngắn gọn của việc truyền lambda cho một API cấu hình repository. Lambda được đặt sau lời gọi hàm khi là tham số cuối (*trailing lambda*). Trong lambda, receiver là đối tượng mà Gradle muốn bạn cấu hình; vì vậy có thể viết `mavenCentral()` hoặc `group = "learning"` mà không luôn phải ghi rõ tên receiver.
+This is a shorthand way of passing a lambda to a repository configuration API. The lambda is placed after the function call when it is the final parameter (*trailing lambda*). Inside the lambda, the receiver is the object Gradle wants you to configure; therefore, you can write `mavenCentral()` or `group = "learning"` without always spelling out the receiver name.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 tasks.register("greet") {
     group = "learning"
-    description = "In thông điệp"
+    description = "Print a message"
 
     doLast {
         println("Hello from task")
@@ -265,16 +265,16 @@ tasks.register("greet") {
 }
 ~~~
 
-Tách ý nghĩa:
+Breaking down the meaning:
 
-1. `tasks.register("greet")` đăng ký task và nhận lambda cấu hình.
-2. Trong lambda cấu hình, `group` và `description` thuộc task đang được cấu hình.
-3. `doLast { ... }` thêm **task action**.
-4. Dòng `println("Hello from task")` trong `doLast` chỉ chạy khi task thật sự được thực thi.
+1. `tasks.register("greet")` registers a task and takes a configuration lambda.
+2. Inside the configuration lambda, `group` and `description` belong to the task being configured.
+3. `doLast { ... }` adds a **task action**.
+4. The `println("Hello from task")` line inside `doLast` only runs when the task is actually executed.
 
-### 5.1. Lambda có tham số rõ ràng
+### 5.1. Lambdas with Explicit Parameters
 
-Với list Kotlin thường dùng:
+With Kotlin lists, you often use:
 
 ~~~kotlin
 val modules = listOf("api", "web")
@@ -290,7 +290,7 @@ Module: api
 Module: web
 ~~~
 
-`module ->` khai báo tham số lambda. Với một tham số, Kotlin có biến ngầm `it`:
+`module ->` declares the lambda parameter. With a single parameter, Kotlin provides the implicit `it` variable:
 
 ~~~kotlin
 listOf("api", "web").forEach {
@@ -298,9 +298,9 @@ listOf("api", "web").forEach {
 }
 ~~~
 
-**Khác biệt cần nhớ:** `forEach { module -> ... }` có *tham số lambda*. Nhiều block Gradle như `tasks.register { ... }` là *lambda có receiver*, cho phép truy cập trực tiếp thuộc tính của đối tượng đang cấu hình. Không thể tùy tiện thay thế mọi block bằng `it` như thể chúng cùng loại.
+**Important distinction to remember:** `forEach { module -> ... }` has a *lambda parameter*. Many Gradle blocks such as `tasks.register { ... }` are *lambdas with a receiver*, allowing direct access to properties of the object being configured. You cannot arbitrarily replace every block with `it` as if they were the same kind.
 
-### 5.2. Ngữ cảnh lồng nhau
+### 5.2. Nested Contexts
 
 ~~~kotlin
 tasks.register("sample") {
@@ -312,11 +312,11 @@ tasks.register("sample") {
 }
 ~~~
 
-Trong block ngoài, `group` là thuộc tính của task. Trong block `doLast`, hành động diễn ra ở execution. Trong `java { toolchain { ... } }`, receiver ở mỗi cấp khác nhau: Java extension rồi Java toolchain spec.
+In the outer block, `group` is a property of the task. Inside the `doLast` block, the action runs at execution time. In `java { toolchain { ... } }`, the receiver at each level differs: the Java extension, then the Java toolchain spec.
 
-Khi gặp lỗi `Unresolved reference`, hãy xem mình đang nằm trong receiver nào và plugin có cung cấp API đó không. Đây thường là vấn đề **ngữ cảnh DSL**, không phải lỗi “Kotlin không hỗ trợ Gradle”.
+When encountering an `Unresolved reference` error, check which receiver you are inside and whether the plugin provides that API. This is usually a **DSL context** issue, not a "Kotlin does not support Gradle" error.
 
-## 6. Mẫu Kotlin DSL cần thuộc cho năm loại cấu hình chính
+## 6. Essential Kotlin DSL Patterns for Five Main Configuration Categories
 
 ### 6.1. `plugins { }`
 
@@ -327,9 +327,9 @@ plugins {
 }
 ~~~
 
-`id("java")` áp dụng Java plugin, `id("application")` áp dụng Application plugin, trong đó Application plugin đã áp dụng các khả năng Java cần thiết. Viết cả hai trong ví dụ này vẫn hợp lệ nhưng thông thường chỉ `id("application")` là đủ.
+`id("java")` applies the Java plugin, and `id("application")` applies the Application plugin, where the Application plugin already applies the necessary Java capabilities. Writing both in this example is valid, though normally `id("application")` alone is enough.
 
-Với plugin bên ngoài, cú pháp thường là:
+For external plugins, the syntax is typically:
 
 ~~~kotlin
 plugins {
@@ -337,9 +337,9 @@ plugins {
 }
 ~~~
 
-Đây là **minh họa ngữ pháp plugin DSL**: plugin ID `some.external.plugin` không được xác nhận là plugin tồn tại. Trong dự án thật, thay bằng ID/version có thực và cấu hình plugin repository thích hợp. Không đưa ví dụ giả này vào build chạy.
+This is a **plugin DSL syntax illustration**: the plugin ID `some.external.plugin` is not verified as an existing plugin. In a real project, replace it with an actual ID/version and configure an appropriate plugin repository. Do not put this dummy example into a runnable build.
 
-Không đặt các dòng mã tùy ý trước block `plugins` của build script. Block này có quy tắc cú pháp và thứ tự riêng để Gradle xử lý plugin resolution và tạo accessors.
+Do not place arbitrary code lines before the `plugins` block of a build script. This block has special syntax and ordering rules so Gradle can handle plugin resolution and generate accessors.
 
 ### 6.2. `repositories { }`
 
@@ -349,9 +349,9 @@ repositories {
 }
 ~~~
 
-Đây là nơi khai báo repository dùng để phân giải **dependencies của project**. Cấu hình repository tìm **plugin** có thể đặt tại `pluginManagement { repositories { ... } }` trong `settings.gradle.kts`; hai phạm vi khác nhau.
+This is where you declare repositories used to resolve **project dependencies**. Configuring repositories for finding **plugins** can be placed in `pluginManagement { repositories { ... } }` inside `settings.gradle.kts`; the two scopes are distinct.
 
-Ví dụ settings:
+Settings example:
 
 ~~~kotlin
 pluginManagement {
@@ -364,7 +364,7 @@ pluginManagement {
 rootProject.name = "sample"
 ~~~
 
-Trong project không dùng plugin bên ngoài, bạn có thể không cần `pluginManagement` tự viết. Chỉ thêm repository thực sự cần, theo chính sách nguồn tin cậy của dự án.
+In a project that does not use external plugins, you may not need to write `pluginManagement` yourself. Only add the repositories actually required, according to your project's trusted source policy.
 
 ### 6.3. `dependencies { }`
 
@@ -375,11 +375,11 @@ dependencies {
 }
 ~~~
 
-Đây là cấu hình dependencies **khi đã áp dụng Java plugin hoặc plugin tạo hai configuration tương ứng**. Tọa độ dạng `group:artifact:version` là chuỗi Kotlin được truyền cho hàm Gradle. Không có dấu nháy đơn và không bỏ cặp ngoặc.
+This configures dependencies **once the Java plugin or a plugin creating those two corresponding configurations has been applied**. Coordinates in the form `group:artifact:version` are Kotlin strings passed to a Gradle function. There are no single quotes, and parentheses are not omitted.
 
-Dự án thực tế cần `repositories { mavenCentral() }` (hoặc repository phù hợp) để tải dependency bên ngoài. `testImplementation` thêm thư viện vào classpath kiểm thử; chỉ khai báo JUnit Jupiter chưa đảm bảo task test được cấu hình chạy JUnit Platform. Phần 10 trình bày ví dụ cấu hình test đầy đủ hơn.
+A real project needs `repositories { mavenCentral() }` (or an appropriate repository) to download external dependencies. `testImplementation` adds the library to the test classpath; declaring JUnit Jupiter alone does not guarantee the test task is configured to run on JUnit Platform. Section 10 presents a more complete test configuration example.
 
-**Project dependency** trong multi-project build:
+**Project dependency** in a multi-project build:
 
 ~~~kotlin
 dependencies {
@@ -387,7 +387,7 @@ dependencies {
 }
 ~~~
 
-`project(":library")` là lời gọi Gradle giải quyết project path; dấu `:` không phải filesystem separator. Phải có `include(":library")` trong settings của build đó.
+`project(":library")` is a Gradle call that resolves a project path; the `:` is not a filesystem separator. There must be an `include(":library")` in that build's settings.
 
 ### 6.4. `java { toolchain { } }`
 
@@ -399,16 +399,16 @@ java {
 }
 ~~~
 
-`languageVersion` là một `Property<JavaLanguageVersion>`, vì vậy gọi `set(...)` với giá trị có kiểu thích hợp. Nó khác `val javaVersion = 17`: một bên cấu hình thuộc tính có cơ chế quản lý giá trị của Gradle, bên kia chỉ là biến Kotlin.
+`languageVersion` is a `Property<JavaLanguageVersion>`, so you call `set(...)` with an appropriately typed value. This differs from `val javaVersion = 17`: one configures a property with Gradle's managed value mechanism, while the other is just a Kotlin variable.
 
-Toolchain là yêu cầu JDK phù hợp để thực hiện tác vụ Java. Nếu máy chưa có JDK 17 và chưa cấu hình cơ chế tự cung cấp, Gradle có thể thông báo không tìm thấy toolchain. **Java toolchain không thay thế sự cần thiết phải dùng bản JDK đủ mới để khởi chạy chính Gradle.**
+A toolchain specifies the matching JDK required to execute Java tasks. If the machine does not yet have JDK 17 and no auto-provisioning mechanism is configured, Gradle may report that no matching toolchain was found. **Java toolchains do not replace the need to use a sufficiently recent JDK to launch Gradle itself.**
 
-### 6.5. `tasks { }` và task action
+### 6.5. `tasks { }` and Task Actions
 
 ~~~kotlin
 tasks.register("hello") {
     group = "learning"
-    description = "Minh họa Kotlin DSL"
+    description = "Kotlin DSL illustration"
 
     doLast {
         println("Hello, Gradle Kotlin DSL!")
@@ -416,19 +416,19 @@ tasks.register("hello") {
 }
 ~~~
 
-Chạy `gradle --quiet hello` từ root sẽ in:
+Running `gradle --quiet hello` from the root prints:
 
 ~~~text
 Hello, Gradle Kotlin DSL!
 ~~~
 
-`group` giúp phân loại task khi liệt kê bằng `gradle tasks`; `description` giúp người dùng hiểu mục tiêu. Task mới được đăng ký trong configuration, còn `doLast` được thực thi khi task cần chạy.
+`group` helps categorize the task when listed with `gradle tasks`; `description` helps users understand its purpose. The new task is registered during configuration, while `doLast` is executed when the task needs to run.
 
-## 7. Phân biệt gán thuộc tính Kotlin với Gradle Property/Provider
+## 7. Distinguishing Kotlin Property Assignment from Gradle Property/Provider
 
-Đây là ranh giới quan trọng nhất sau việc hiểu lambda.
+This is the most important boundary after understanding lambdas.
 
-### 7.1. Gán trực tiếp một thuộc tính thông thường
+### 7.1. Direct Assignment to a Regular Property
 
 ~~~kotlin
 group = "com.example"
@@ -440,11 +440,11 @@ tasks.register("sample") {
 }
 ~~~
 
-Những thuộc tính kiểu `String` thông thường này có thể gán với `=` trong ngữ cảnh DSL tương ứng.
+These regular `String`-typed properties can be assigned with `=` in their corresponding DSL context.
 
-### 7.2. `Property<T>` và `set(...)`
+### 7.2. `Property<T>` and `set(...)`
 
-Nhiều cấu hình hiện đại của Gradle dùng `Property<T>`, `ListProperty<T>`, `DirectoryProperty`, `RegularFileProperty`, v.v.:
+Many modern Gradle configurations use `Property<T>`, `ListProperty<T>`, `DirectoryProperty`, `RegularFileProperty`, etc.:
 
 ~~~kotlin
 application {
@@ -457,11 +457,11 @@ tasks.named<Jar>("jar") {
 }
 ~~~
 
-Ví dụ cần có plugin `application`/`java` để hai extension và task liên quan tồn tại. Những lời gọi `set(...)` cấu hình đối tượng Gradle được quản lý, có thể nhận giá trị hoặc một `Provider` phù hợp.
+The example requires the `application`/`java` plugins so the relevant extensions and tasks exist. These `set(...)` calls configure Gradle-managed objects, which can accept a value or an appropriate `Provider`.
 
-Một số phiên bản Gradle/Kotlin DSL hỗ trợ cú pháp gán lười `property = value` cho Gradle managed properties. Tuy nhiên, **`set(...)` là cách rõ ràng và dễ nhận biết** khi học `Property<T>` và khi đối chiếu API. Không nên suy ra rằng mọi property đều là một `var` Kotlin thông thường.
+Some Gradle/Kotlin DSL versions support lazy assignment syntax `property = value` for Gradle managed properties. However, **`set(...)` is the clearest and most recognizable way** when learning `Property<T>` and when referencing the API. Do not assume that every property is a regular Kotlin `var`.
 
-### 7.3. `Provider<T>`: giữ giá trị có thể tính sau
+### 7.3. `Provider<T>`: Holding a Lazily Computed Value
 
 ~~~kotlin
 val audience = providers.gradleProperty("audience").orElse("team")
@@ -473,35 +473,35 @@ tasks.register("greetAudience") {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 gradle --quiet greetAudience
 gradle --quiet greetAudience -Paudience=Java
 ~~~
 
-Lần lượt, stdout task là:
+Respectively, the task stdout is:
 
 ~~~text
 Hello, team!
 ~~~
 
-và:
+and:
 
 ~~~text
 Hello, Java!
 ~~~
 
-Giải thích:
+Explanation:
 
-- `providers.gradleProperty("audience")` tạo provider đọc thuộc tính Gradle có tên `audience`.
-- `orElse("team")` cung cấp giá trị mặc định khi property không có.
-- `get()` đọc giá trị provider khi action cần nó.
-- `-Paudience=Java` truyền project property từ CLI. Nó **không đồng nghĩa** với biến môi trường hệ điều hành.
+- `providers.gradleProperty("audience")` creates a provider that reads the Gradle property named `audience`.
+- `orElse("team")` provides a default value when the property is absent.
+- `get()` reads the provider's value when the action needs it.
+- `-Paudience=Java` passes a project property from the CLI. It is **not synonymous** with an OS environment variable.
 
-Một `Provider<T>` thường để Gradle theo dõi phụ thuộc giữa các giá trị và hỗ trợ cấu hình lười. Tránh gọi `get()` sớm ngay ở top-level chỉ để in debug, vì việc này có thể ép đánh giá giá trị trước thời điểm cần thiết.
+A `Provider<T>` typically allows Gradle to track dependencies between values and support lazy configuration. Avoid calling `get()` eagerly at the top level just to print debug output, as this can force value evaluation earlier than necessary.
 
-### 7.4. Layout API và xử lý file
+### 7.4. Layout API and File Handling
 
 ~~~kotlin
 val reportFile = layout.buildDirectory.file("reports/summary.txt")
@@ -517,25 +517,25 @@ tasks.register("writeSummary") {
 }
 ~~~
 
-Đoạn này là một **task Gradle** có thể thêm vào `build.gradle.kts`. Chạy:
+This snippet is a **Gradle task** that can be added to `build.gradle.kts`. Run:
 
 ~~~bash
 gradle writeSummary
 ~~~
 
-Nó tạo file `build/reports/summary.txt` chứa chính xác:
+It creates the file `build/reports/summary.txt` containing exactly:
 
 ~~~text
 Build summary
 ~~~
 
-Khác biệt quan trọng: `layout.buildDirectory.file(...)` tạo provider đường dẫn, `outputs.file(...)` khai báo output cho Gradle, còn thao tác ghi file được đặt trong `doLast`. Vì nội dung cố định và output được khai báo, task có thể được đánh dấu up-to-date ở lần chạy sau nếu input/output không thay đổi. Với task thực tế, cần khai báo input thay đổi của mình thay vì chỉ trông vào output.
+Important difference: `layout.buildDirectory.file(...)` creates a path provider, `outputs.file(...)` declares the output to Gradle, and the file-writing operation is placed inside `doLast`. Because the content is fixed and the output is declared, the task can be marked up-to-date on subsequent runs if inputs/outputs have not changed. For real tasks, declare your changing inputs rather than relying solely on outputs.
 
-**Không nên** đưa `file("build/reports/summary.txt").writeText(...)` ngay vào phần top-level của build script. Khi đó file bị viết trong configuration, ngay cả khi bạn chỉ muốn xem danh sách task.
+**Do not** place `file("build/reports/summary.txt").writeText(...)` directly at the top level of the build script. Otherwise, the file gets written during configuration, even when you only want to list tasks.
 
-## 8. Đăng ký, cấu hình và nối quan hệ task bằng Kotlin
+## 8. Registering, Configuring, and Connecting Task Relationships in Kotlin
 
-### 8.1. `register` để tạo task; `named` để cấu hình task đã có
+### 8.1. `register` to Create a Task; `named` to Configure an Existing Task
 
 ~~~kotlin
 val prepare = tasks.register("prepare") {
@@ -553,24 +553,24 @@ tasks.register("deliver") {
 }
 ~~~
 
-Chạy `gradle --quiet deliver`:
+Running `gradle --quiet deliver`:
 
 ~~~text
 Prepare
 Deliver
 ~~~
 
-`prepare` là một `TaskProvider<Task>` do `tasks.register` trả về. `dependsOn(prepare)` dùng provider trực tiếp; không cần `prepare.get()`. `get()` có thể khiến task được hiện thực hóa sớm khi không cần thiết.
+`prepare` is a `TaskProvider<Task>` returned by `tasks.register`. `dependsOn(prepare)` uses the provider directly; `prepare.get()` is not needed. Calling `get()` can cause the task to be realized unnecessarily early.
 
-Để cấu hình task hiện có:
+To configure an existing task:
 
 ~~~kotlin
 tasks.named("deliver") {
-    description = "Chạy prepare rồi deliver"
+    description = "Run prepare then deliver"
 }
 ~~~
 
-`named(...)` tìm task đã được đăng ký; nó không phải lệnh tạo task mới. Với task có kiểu rõ ràng:
+`named(...)` looks up an already-registered task; it does not create a new task. With an explicitly typed task:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -578,9 +578,9 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Đây là một **đoạn bổ sung**, chỉ chạy khi plugin đã tạo task `test`. Nó đòi hỏi kiểu `Test` từ `org.gradle.api.tasks.testing.Test`, được Gradle cung cấp qua API/import tương ứng.
+This is an **additional snippet** that only works when a plugin has already created the `test` task. It requires the `Test` type from `org.gradle.api.tasks.testing.Test`, provided by Gradle via the corresponding API/import.
 
-### 8.2. Tạo task theo kiểu có sẵn
+### 8.2. Creating a Task with a Built-in Type
 
 ~~~kotlin
 tasks.register<Copy>("copyGuides") {
@@ -589,9 +589,9 @@ tasks.register<Copy>("copyGuides") {
 }
 ~~~
 
-`Copy` là task type Gradle. Tác vụ sẽ copy các file từ thư mục `guides` ở project vào thư mục trong `build`. Đây là đoạn minh họa; nếu `guides` chưa tồn tại hoặc không có file, task có thể không có nguồn để copy. Trong trường hợp tập tin đầu vào thực sự là một output của task khác, nên truyền Provider được nối đúng quan hệ thay vì cố đoán thứ tự bằng lệnh.
+`Copy` is a Gradle task type. The task copies files from the `guides` directory in the project into a directory inside `build`. This is an illustrative snippet; if `guides` does not exist or has no files, the task may have no source to copy. In cases where input files are actually outputs of another task, pass the properly wired Provider instead of trying to guess execution order with commands.
 
-### 8.3. Cấu hình tất cả task của một kiểu, theo cách lười
+### 8.3. Configuring All Tasks of a Type Lazily
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -599,15 +599,15 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Cấu hình này áp dụng cho những task biên dịch Java đang tồn tại hoặc được đăng ký sau đó, khi chúng được cấu hình. Cần import `JavaCompile` nếu IDE/Gradle không cung cấp qua implicit imports:
+This configuration applies to Java compile tasks that currently exist or are registered later, when they are configured. Import `JavaCompile` if the IDE/Gradle does not provide it via implicit imports:
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
 ~~~
 
-Cú pháp `<JavaCompile>` là generic Kotlin. Nó chọn **kiểu task**, không phải biểu thức XML hoặc ký hiệu HTML.
+The `<JavaCompile>` syntax is a Kotlin generic. It selects a **task type**, not an XML expression or HTML tag.
 
-### 8.4. `dependsOn` khác `mustRunAfter`
+### 8.4. `dependsOn` vs. `mustRunAfter`
 
 ~~~kotlin
 val checkInputs = tasks.register("checkInputs") {
@@ -620,15 +620,15 @@ tasks.register("releaseBundle") {
 }
 ~~~
 
-`dependsOn` yêu cầu task phụ thuộc. Nếu chỉ viết `mustRunAfter(checkInputs)`, Gradle bảo đảm thứ tự **nếu cả hai task được chọn**, nhưng không tự kéo `checkInputs` vào graph.
+`dependsOn` requires the dependency task. If you only write `mustRunAfter(checkInputs)`, Gradle guarantees the ordering **if both tasks are selected**, but does not pull `checkInputs` into the task graph automatically.
 
-Nếu task tạo file cho task khác, thường cần quan hệ dependency hoặc liên kết input/output có thể suy ra dependency; dùng `mustRunAfter` chỉ để chữa một build phụ thuộc file mà chưa khai báo đúng là dễ gây lỗi.
+If a task generates files for another task, you usually need a dependency relationship or input/output wiring from which Gradle can infer the dependency; using `mustRunAfter` merely to patch a build with undeclared file dependencies is error-prone.
 
-## 9. Ví dụ Java 17 hoàn chỉnh dùng .gradle.kts
+## 9. Complete Java 17 Example Using .gradle.kts
 
-Phần này là dự án **chạy được**; nó minh họa cách Kotlin DSL cấu hình một ứng dụng Java đơn giản. Mã ứng dụng là Java, còn file build là Kotlin DSL.
+This section presents a **runnable** project; it demonstrates how Kotlin DSL configures a simple Java application. The application code is Java, while the build files are Kotlin DSL.
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory Structure
 
 ~~~text
 kotlin-dsl-lab/
@@ -641,11 +641,11 @@ kotlin-dsl-lab/
                 └── Main.java
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Một bản Gradle tương thích và JDK 17 (có thể dùng Gradle Wrapper đã được chuẩn bị).
-- Không cần tải dependency ngoài để chạy mã Java cơ bản vì chỉ dùng Java Standard Library và plugin Gradle có sẵn.
-- Cấu trúc thư mục trùng chính xác với package/class trong các tệp bên dưới.
+- A compatible Gradle version and JDK 17 (you can use a prepared Gradle Wrapper).
+- No external dependencies need to be downloaded to run basic Java code because it only uses the Java Standard Library and built-in Gradle plugins.
+- Directory structure matches the package/class in the files below exactly.
 
 ### 9.2. settings.gradle.kts
 
@@ -653,7 +653,7 @@ Yêu cầu:
 rootProject.name = "kotlin-dsl-lab"
 ~~~
 
-Đây là một Kotlin script với receiver là `Settings` của Gradle, không phải cấu hình một Java class.
+This is a Kotlin script whose receiver is Gradle's `Settings`, not a configuration for a Java class.
 
 ### 9.3. build.gradle.kts
 
@@ -687,7 +687,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.register("helloDsl") {
     group = "learning"
-    description = "Kiểm tra task Kotlin DSL tự tạo"
+    description = "Verify custom Kotlin DSL task"
 
     doLast {
         println("Hello from Kotlin DSL task")
@@ -695,20 +695,20 @@ tasks.register("helloDsl") {
 }
 ~~~
 
-Giải thích từng khối:
+Block-by-block explanation:
 
-1. `import ...JavaCompile` đưa kiểu task vào phạm vi sử dụng.
-2. `plugins { id("application") }` áp dụng plugin tạo các task như `run` và hỗ trợ Java.
-3. `group` và `version` xác định metadata của project/artifact; chúng không phải tọa độ Maven dependency bên ngoài.
-4. `repositories { mavenCentral() }` khai báo nơi lấy dependency khi dự án có thư viện ngoài; ví dụ Java thuần này không cần dependency mạng.
-5. `java { toolchain { ... } }` yêu cầu JDK 17 cho tác vụ Java.
-6. `application { mainClass.set("demo.Main") }` xác định entrypoint. Đây là tên class **đầy đủ**, gồm package.
-7. `tasks.withType<JavaCompile>().configureEach` đặt encoding cho các task biên dịch Java.
-8. `tasks.register("helloDsl")` khai báo một task có action in dòng text.
+1. `import ...JavaCompile` brings the task type into scope.
+2. `plugins { id("application") }` applies the plugin that creates tasks like `run` and provides Java support.
+3. `group` and `version` define project/artifact metadata; they are not external Maven dependency coordinates.
+4. `repositories { mavenCentral() }` declares where to fetch dependencies when the project uses external libraries; this pure Java example does not need network dependencies.
+5. `java { toolchain { ... } }` requests JDK 17 for Java tasks.
+6. `application { mainClass.set("demo.Main") }` specifies the entrypoint. This is the **fully qualified** class name, including package.
+7. `tasks.withType<JavaCompile>().configureEach` sets the encoding for Java compile tasks.
+8. `tasks.register("helloDsl")` declares a task with an action that prints a line of text.
 
-### 9.4. Mã Java
+### 9.4. Java Code
 
-Tệp `src/main/java/demo/Main.java`:
+File `src/main/java/demo/Main.java`:
 
 ~~~java
 package demo;
@@ -723,11 +723,11 @@ public final class Main {
 }
 ~~~
 
-Tên package `demo` và class `Main` ghép thành `demo.Main`, đúng với cấu hình `mainClass`. Đây là file Java độc lập hợp lệ theo Java 17.
+The package name `demo` and class `Main` combine to form `demo.Main`, matching the `mainClass` configuration. This is a valid standalone Java file under Java 17.
 
-### 9.5. Chạy và kiểm tra stdout
+### 9.5. Running and Checking Stdout
 
-Đứng trong thư mục `kotlin-dsl-lab`:
+From inside the `kotlin-dsl-lab` directory:
 
 ~~~bash
 gradle --quiet helloDsl
@@ -735,21 +735,21 @@ gradle --quiet run
 gradle --console=plain build
 ~~~
 
-Output của **lệnh đầu**:
+Output of the **first command**:
 
 ~~~text
 Hello from Kotlin DSL task
 ~~~
 
-Output của **lệnh thứ hai**:
+Output of the **second command**:
 
 ~~~text
 Hello from Java 17 application
 ~~~
 
-Lệnh `gradle build` thực hiện các task build tương ứng và tạo output trong `build/`; log cụ thể phụ thuộc phiên bản Gradle, trạng thái cache và môi trường, nên không có một stdout cố định.
+The `gradle build` command executes the corresponding build tasks and generates output in `build/`; exact logs depend on the Gradle version, cache state, and environment, so there is no single fixed stdout.
 
-Nếu chưa có Gradle Wrapper, sau khi đã cài Gradle tương thích có thể chạy `gradle wrapper` tại root để tạo file wrapper và commit chúng cùng project. Sau đó dùng:
+If you do not have a Gradle Wrapper yet, once a compatible Gradle version is installed you can run `gradle wrapper` at the root to generate the wrapper files and commit them with the project. Then use:
 
 ~~~bash
 # macOS / Linux
@@ -757,34 +757,34 @@ Nếu chưa có Gradle Wrapper, sau khi đã cài Gradle tương thích có th�
 ./gradlew --quiet run
 ./gradlew build
 
-# Windows (PowerShell hoặc Command Prompt)
+# Windows (PowerShell or Command Prompt)
 gradlew.bat --quiet helloDsl
 gradlew.bat --quiet run
 gradlew.bat build
 ~~~
 
-Wrapper giúp mọi người chạy cùng bản Gradle theo cấu hình dự án. Nếu JDK 17 chưa được cài hoặc cơ chế provision toolchain chưa có, `run`/`build` có thể lỗi khi Gradle tìm compiler; đó là vấn đề toolchain, không phải do Kotlin DSL thiếu Java compiler.
+The Wrapper ensures everyone runs the same Gradle version as configured by the project. If JDK 17 is not installed or toolchain provisioning is not available, `run`/`build` may fail when Gradle looks for a compiler; that is a toolchain issue, not Kotlin DSL lacking a Java compiler.
 
-### 9.6. Nếu không muốn dùng Gradle, có thể xác nhận riêng file Java
+### 9.6. Optionally Verifying the Java File Independently Without Gradle
 
-Từ thư mục `kotlin-dsl-lab`, với JDK 17:
+From the `kotlin-dsl-lab` directory, with JDK 17:
 
 ~~~bash
 javac -d out src/main/java/demo/Main.java
 java -cp out demo.Main
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Hello from Java 17 application
 ~~~
 
-Hai lệnh này kiểm tra tính hợp lệ của mã Java; chúng **không kiểm tra cú pháp build.gradle.kts**. Để xác minh Kotlin DSL, vẫn phải gọi một tác vụ Gradle như `gradle help`, `gradle helloDsl` hoặc `gradle build`.
+These two commands verify the validity of the Java code; they **do not check the syntax of build.gradle.kts**. To verify Kotlin DSL, you must still invoke a Gradle task such as `gradle help`, `gradle helloDsl`, or `gradle build`.
 
-## 10. Kotlin DSL khi khai báo kiểm thử Java
+## 10. Kotlin DSL When Declaring Java Tests
 
-Khi dự án cần JUnit 5, hãy cấu hình dependency và test task. Đoạn sau **bổ sung** vào `build.gradle.kts` của project đã áp dụng plugin `application` hoặc `java`:
+When a project needs JUnit 5, configure the dependencies and the test task. The following snippet is **added** to `build.gradle.kts` in a project that has already applied the `application` or `java` plugin:
 
 ~~~kotlin
 dependencies {
@@ -798,14 +798,14 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `testImplementation(platform(...))` dùng JUnit BOM để quản lý phiên bản các thành phần JUnit.
-- `testImplementation("org.junit.jupiter:junit-jupiter")` cung cấp API/engine JUnit Jupiter theo BOM.
-- `testRuntimeOnly("org.junit.platform:junit-platform-launcher")` bổ sung platform launcher vào runtime test (hữu ích với Gradle gần đây).
-- `useJUnitPlatform()` cấu hình task `test` chạy bằng JUnit Platform.
+- `testImplementation(platform(...))` uses the JUnit BOM to manage versions of JUnit components.
+- `testImplementation("org.junit.jupiter:junit-jupiter")` provides the JUnit Jupiter API/engine according to the BOM.
+- `testRuntimeOnly("org.junit.platform:junit-platform-launcher")` adds the platform launcher to the test runtime (useful with recent Gradle versions).
+- `useJUnitPlatform()` configures the `test` task to run using JUnit Platform.
 
-Đoạn này cần `repositories { mavenCentral() }` hoặc repository tương đương và kết nối đến dependency artifact. Nó **không tự tạo test case**; để thực sự có bài test, bạn cần mã ở `src/test/java`. Ví dụ file `src/test/java/demo/MainTest.java`:
+This snippet requires `repositories { mavenCentral() }` or an equivalent repository and access to dependency artifacts. It **does not automatically create test cases**; to actually have tests, you need code in `src/test/java`. Example file `src/test/java/demo/MainTest.java`:
 
 ~~~java
 package demo;
@@ -821,19 +821,19 @@ final class MainTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 gradle --console=plain test
 ~~~
 
-Khi test pass, Gradle kết thúc thành công và có thể tạo report trong `build/reports/tests/test/`. Không đưa ra stdout test cố định vì JUnit/Gradle thường không tự in dòng text cho từng assertion và log khác nhau tùy phiên bản.
+When tests pass, Gradle finishes successfully and may generate reports in `build/reports/tests/test/`. No fixed test stdout is shown because JUnit/Gradle typically does not print a line of text for each assertion and logs vary by version.
 
-**Lưu ý cú pháp:** Kotlin DSL không thay đổi cách viết `@Test`, `assertEquals` hoặc package của Java. Nó chỉ cấu hình cách Gradle biên dịch và chạy tập test đó.
+**Syntax note:** Kotlin DSL does not change how you write `@Test`, `assertEquals`, or Java packages. It only configures how Gradle compiles and runs that test suite.
 
-## 11. Kotlin DSL trong multi-project build
+## 11. Kotlin DSL in Multi-Project Builds
 
-Giả sử cấu trúc:
+Assume the structure:
 
 ~~~text
 workshop/
@@ -882,24 +882,24 @@ application {
 }
 ~~~
 
-Các đoạn trên minh họa đúng cú pháp Kotlin DSL cho cấu trúc và project dependency; **chúng chưa phải chương trình chạy hoàn chỉnh**, vì ví dụ chưa cung cấp các file Java tương ứng với `example.app.Main` và class thư viện.
+These snippets illustrate valid Kotlin DSL syntax for structure and project dependencies; **they are not yet a complete runnable program**, because the example does not yet provide the Java files corresponding to `example.app.Main` and library classes.
 
-Dòng `include(":app", ":library")` nằm trong **settings script** để đăng ký project. Dòng `implementation(project(":library"))` nằm trong **project build script** của `:app` để khai báo sử dụng output của thư viện. Việc có hai thư mục cạnh nhau không tự tạo dependency giữa chúng.
+The line `include(":app", ":library")` sits in the **settings script** to register projects. The line `implementation(project(":library"))` sits in `:app`'s **project build script** to declare consumption of the library's output. Having two sibling directories does not automatically create a dependency between them.
 
-Chạy từ root:
+Run from the root:
 
 ~~~bash
 gradle projects
 gradle :app:tasks
 ~~~
 
-Đường dẫn `:app:tasks` là task path, còn `:app` là project path. Dấu hai chấm không thuộc tên package Java hay đường dẫn thư mục hệ điều hành.
+The path `:app:tasks` is a task path, while `:app` is a project path. Colons do not belong to Java package names or OS directory paths.
 
-## 12. Type-safe accessors: vì sao IDE gợi ý được `implementation`?
+## 12. Type-Safe Accessors: Why Does the IDE Suggest `implementation`?
 
-Kotlin DSL dựa trên kiểu tĩnh. Gradle có cơ chế sinh **type-safe model accessors** cho những phần cấu hình được plugin cung cấp mà Gradle có thể biết ở thời điểm thích hợp.
+Kotlin DSL is based on static typing. Gradle has a mechanism to generate **type-safe model accessors** for plugin-provided configuration elements that Gradle can know about at the appropriate time.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 plugins {
@@ -911,11 +911,11 @@ dependencies {
 }
 ~~~
 
-Nhờ plugin `java` đã được áp dụng trong block `plugins`, Gradle biết configuration `implementation` và cho phép Kotlin DSL gọi như một hàm có kiểu. Tương tự, plugin `application` cung cấp extension `application { ... }`.
+Because the `java` plugin was applied in the `plugins` block, Gradle knows about the `implementation` configuration and allows Kotlin DSL to call it like a typed function. Similarly, the `application` plugin provides the `application { ... }` extension.
 
-**Mốc quan trọng:** Nhiều accessors được xác định ngay sau khi xử lý `plugins { ... }`, trước khi đánh giá thân script. Nếu bạn tạo configuration mới về sau trong thân script, accessor type-safe cho tên mới đó thường **không tự xuất hiện**.
+**Important milestone:** Many accessors are determined right after processing `plugins { ... }`, before evaluating the script body. If you create a new configuration later in the script body, a type-safe accessor for that new name typically **does not appear automatically**.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 plugins {
@@ -929,44 +929,44 @@ dependencies {
 }
 ~~~
 
-Đây là ví dụ cách **truy cập configuration bằng tên string** qua API `add(...)`; tọa độ `org.example:tool:1.0` chỉ để minh họa cú pháp. Không nên viết `reports("org.example:tool:1.0")` rồi mặc định cho rằng accessor sẽ tồn tại khi configuration được tạo sau plugin block.
+This illustrates how to **access a configuration by string name** via the `add(...)` API; the `org.example:tool:1.0` coordinates are only for syntax illustration. You should not write `reports("org.example:tool:1.0")` and assume the accessor will exist when the configuration is created after the plugins block.
 
-Một khác biệt nữa: nếu áp dụng plugin muộn bằng:
+Another difference: if a plugin is applied late using:
 
 ~~~kotlin
 apply(plugin = "java")
 ~~~
 
-thì các accessor dựa trên plugin như `implementation(...)` có thể **không được sinh** trong cùng script. Với build script thông thường, hãy dùng `plugins { id("java") }`. Khi không có type-safe accessor, dùng API theo tên/kiểu, ví dụ `dependencies.add("implementation", "...")` sau khi plugin thực sự đã tạo configuration.
+then plugin-based accessors such as `implementation(...)` may **not be generated** in the same script. For regular build scripts, use `plugins { id("java") }`. When a type-safe accessor is unavailable, use APIs by name/type, such as `dependencies.add("implementation", "...")` after the plugin has actually created the configuration.
 
-**Hệ quả thực tế:** Thông báo `Unresolved reference: implementation`, `Unresolved reference: application` hoặc `Unresolved reference: java` thường liên quan đến plugin, phạm vi script, thời điểm tạo accessors hoặc tên API; đừng vội sửa thành cú pháp Groovy.
+**Practical takeaway:** Messages like `Unresolved reference: implementation`, `Unresolved reference: application`, or `Unresolved reference: java` are usually related to plugins, script scope, accessor generation timing, or API names; do not hastily change them to Groovy syntax.
 
-## 13. Bảng chuyển đổi Groovy DSL sang Kotlin DSL
+## 13. Groovy DSL to Kotlin DSL Conversion Table
 
-Bảng này giả định đoạn code nằm trong đúng loại script và plugin đã áp dụng khi cần.
+This table assumes the code is in the right script type and the required plugin has been applied.
 
-| Ý định | Groovy DSL (`.gradle`) | Kotlin DSL (`.gradle.kts`) |
+| Intent | Groovy DSL (`.gradle`) | Kotlin DSL (`.gradle.kts`) |
 | --- | --- | --- |
-| Áp dụng Java plugin | `id 'java'` | `id("java")` |
-| Đặt group | `group = 'demo'` | `group = "demo"` |
-| In thông báo | `println 'Hello'` | `println("Hello")` |
-| Khai báo dependency | `implementation 'g:a:1.0'` | `implementation("g:a:1.0")` |
-| Dependency project | `implementation project(':library')` | `implementation(project(":library"))` |
-| Khai báo task | `tasks.register('hello') { ... }` | `tasks.register("hello") { ... }` |
-| Config task theo tên | `tasks.named('test') { ... }` | `tasks.named<Test>("test") { ... }` |
-| Tìm task theo type | `tasks.withType(JavaCompile).configureEach { ... }` | `tasks.withType<JavaCompile>().configureEach { ... }` |
-| Tạo string | `'test'` hoặc `"test"` | `"test"` |
-| Đặt mainClass | `mainClass = 'demo.Main'` | `mainClass.set("demo.Main")` |
-| Đặt JDK toolchain | `languageVersion = JavaLanguageVersion.of(17)` | `languageVersion.set(JavaLanguageVersion.of(17))` |
-| Đặt phụ thuộc task | `dependsOn tasks.named('prepare')` | `dependsOn(tasks.named("prepare"))` |
+| Apply Java plugin | `id 'java'` | `id("java")` |
+| Set group | `group = 'demo'` | `group = "demo"` |
+| Print message | `println 'Hello'` | `println("Hello")` |
+| Declare dependency | `implementation 'g:a:1.0'` | `implementation("g:a:1.0")` |
+| Project dependency | `implementation project(':library')` | `implementation(project(":library"))` |
+| Declare task | `tasks.register('hello') { ... }` | `tasks.register("hello") { ... }` |
+| Configure task by name | `tasks.named('test') { ... }` | `tasks.named<Test>("test") { ... }` |
+| Find tasks by type | `tasks.withType(JavaCompile).configureEach { ... }` | `tasks.withType<JavaCompile>().configureEach { ... }` |
+| Create string | `'test'` or `"test"` | `"test"` |
+| Set mainClass | `mainClass = 'demo.Main'` | `mainClass.set("demo.Main")` |
+| Set JDK toolchain | `languageVersion = JavaLanguageVersion.of(17)` | `languageVersion.set(JavaLanguageVersion.of(17))` |
+| Set task dependency | `dependsOn tasks.named('prepare')` | `dependsOn(tasks.named("prepare"))` |
 
-Không sao chép nguyên văn `id 'java'`, `implementation '...'` hay `tasks.register('x')` sang `.gradle.kts`: Kotlin kiểm tra cú pháp và kiểu ngay khi biên dịch script.
+Do not copy `id 'java'`, `implementation '...'`, or `tasks.register('x')` verbatim into `.gradle.kts`: Kotlin checks syntax and types during script compilation.
 
-Lưu ý: tên chính xác của một số DSL property và cú pháp gán có thể khác tùy phiên bản Gradle/plugin. Khi dịch mã của plugin ngoài, cần tra tài liệu **Kotlin DSL của chính plugin đó**, thay vì giả định mọi Groovy closure đều có phương thức Kotlin cùng tên.
+Note: Exact names of some DSL properties and assignment syntax may vary depending on Gradle/plugin version. When translating external plugin code, consult the **Kotlin DSL documentation of that specific plugin**, rather than assuming every Groovy closure has a Kotlin method of the same name.
 
-## 14. Điều kiện `if`, `when` và collection trong build script
+## 14. `if`, `when`, and Collections in Build Scripts
 
-Kotlin cho phép viết điều kiện thông thường:
+Kotlin allows standard conditionals:
 
 ~~~kotlin
 val mode = "debug"
@@ -984,7 +984,7 @@ Stdout:
 Debug mode
 ~~~
 
-Có thể dùng `when`:
+You can use `when`:
 
 ~~~kotlin
 val flavor = "api"
@@ -1003,7 +1003,7 @@ Stdout:
 Backend
 ~~~
 
-Với collection:
+With collections:
 
 ~~~kotlin
 val modules = listOf("app", "library")
@@ -1020,15 +1020,15 @@ app
 true
 ~~~
 
-Các cấu trúc này hữu ích khi build logic thực sự cần quyết định cấu hình. Tuy nhiên, các lệnh `println` nằm ở top-level của `build.gradle.kts` thực thi trong **configuration phase**, kể cả khi bạn chỉ gọi `gradle help`. Không đưa công việc tạo artifact, gọi network hay process tốn thời gian vào những nhánh điều kiện top-level; hãy chuyển công việc sang task action và khai báo inputs/outputs.
+These constructs are useful when build logic genuinely needs to make configuration decisions. However, `println` calls placed at the top level of `build.gradle.kts` execute during the **configuration phase**, even when you only invoke `gradle help`. Do not place artifact creation, network calls, or expensive processes inside top-level conditional branches; move work into task actions and declare inputs/outputs.
 
-Khi điều kiện phụ thuộc property người dùng, ưu tiên `providers.gradleProperty(...)` và mô hình Provider thay vì truy cập thông tin động ngoài kiểm soát để tránh ảnh hưởng configuration cache.
+When conditionals depend on user properties, prefer `providers.gradleProperty(...)` and the Provider model instead of accessing uncontrolled dynamic information, so as not to break the configuration cache.
 
-## 15. Sử dụng import và các kiểu API Gradle
+## 15. Using Imports and Gradle API Types
 
-Kotlin DSL có nhiều implicit imports từ Gradle, nhưng không phải mọi class trong JDK và Gradle plugin đều được tự động import.
+Kotlin DSL includes many implicit imports from Gradle, but not every class in the JDK and Gradle plugins is automatically imported.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -1052,31 +1052,31 @@ tasks.named<Jar>("jar") {
 }
 ~~~
 
-Các import tường minh giúp đọc ví dụ không phụ thuộc vào việc IDE đã gợi ý hay chưa. Ví dụ áp dụng plugin `java` vì plugin này tạo task `test` và `jar`.
+Explicit imports make examples readable without relying on whether an IDE has suggested them yet. The example applies the `java` plugin because this plugin creates the `test` and `jar` tasks.
 
-Đối với dự án nhiều plugin, kiểm tra chính xác class của API plugin và compatibility với Gradle đang dùng. Đừng import class thuộc internal Kotlin DSL API để làm việc mà public Gradle API đã hỗ trợ.
+For projects with many plugins, check the exact plugin API classes and compatibility with the Gradle version in use. Do not import classes from internal Kotlin DSL APIs to do work that public Gradle APIs already support.
 
-## 16. Các lỗi thường gặp trong .gradle.kts và cách sửa
+## 16. Common Errors in .gradle.kts and How to Fix Them
 
-### Lỗi 1: `Too many characters in a character literal`
+### Error 1: `Too many characters in a character literal`
 
-Sai:
+Wrong:
 
 ~~~kotlin
 val name = 'java'
 ~~~
 
-Đúng:
+Right:
 
 ~~~kotlin
 val name = "java"
 ~~~
 
-`'a'` chỉ dành cho một ký tự `Char`; `"java"` mới là `String`. Khi migrate từ Groovy, phần lớn string literal cần chuyển sang dấu nháy đôi.
+`'a'` is only for a single `Char` character; `"java"` is a `String`. When migrating from Groovy, most string literals need to be converted to double quotes.
 
-### Lỗi 2: `Unresolved reference: implementation`
+### Error 2: `Unresolved reference: implementation`
 
-Nếu chỉ có:
+If you only have:
 
 ~~~kotlin
 dependencies {
@@ -1084,7 +1084,7 @@ dependencies {
 }
 ~~~
 
-nhưng chưa áp dụng plugin tạo configuration `implementation`, Gradle Kotlin DSL có thể báo không nhận diện lời gọi. Sửa bằng cách thêm Java plugin trong `plugins`:
+without applying a plugin that creates the `implementation` configuration, Gradle Kotlin DSL may fail to recognize the call. Fix it by adding the Java plugin in `plugins`:
 
 ~~~kotlin
 plugins {
@@ -1092,11 +1092,11 @@ plugins {
 }
 ~~~
 
-Hoặc dùng API `dependencies.add("implementation", "...")` **sau khi configuration tồn tại**. Cũng nên kiểm tra bạn có đang viết trong `settings.gradle.kts` (khác receiver với `build.gradle.kts`) hay không.
+Or use the `dependencies.add("implementation", "...")` API **after the configuration exists**. Also check whether you are writing inside `settings.gradle.kts` (which has a different receiver from `build.gradle.kts`).
 
-### Lỗi 3: `Unresolved reference: java` hoặc `application`
+### Error 3: `Unresolved reference: java` or `application`
 
-Các block extension này do plugin cung cấp. `java { ... }` cần Java plugin hoặc plugin kéo theo Java plugin; `application { ... }` cần Application plugin. Mẫu đúng:
+These extension blocks are provided by plugins. `java { ... }` requires the Java plugin or a plugin that pulls in the Java plugin; `application { ... }` requires the Application plugin. Correct pattern:
 
 ~~~kotlin
 plugins {
@@ -1108,11 +1108,11 @@ application {
 }
 ~~~
 
-Nếu plugin được áp dụng qua `apply(plugin = "...")` trong thân script, type-safe accessors có thể không được sinh; hãy cân nhắc block `plugins` hoặc API cấu hình extension theo kiểu cụ thể.
+If the plugin is applied via `apply(plugin = "...")` in the script body, type-safe accessors may not be generated; consider the `plugins` block or a typed extension configuration API.
 
-### Lỗi 4: `Type mismatch` khi đặt managed property
+### Error 4: `Type mismatch` When Setting a Managed Property
 
-Sai khi truyền sai kiểu:
+Wrong when passing the wrong type:
 
 ~~~kotlin
 java {
@@ -1122,7 +1122,7 @@ java {
 }
 ~~~
 
-Đúng:
+Right:
 
 ~~~kotlin
 java {
@@ -1132,9 +1132,9 @@ java {
 }
 ~~~
 
-`JavaToolchainSpec.languageVersion` mong đợi `JavaLanguageVersion` (hoặc Provider đúng kiểu), không phải `Int` đơn thuần. Kotlin DSL giúp phát hiện kiểu không hợp lệ ngay khi đánh giá/biên dịch script.
+`JavaToolchainSpec.languageVersion` expects a `JavaLanguageVersion` (or a properly typed Provider), not a plain `Int`. Kotlin DSL catches invalid types during script evaluation/compilation.
 
-### Lỗi 5: Tham chiếu task trước khi nó tồn tại
+### Error 5: Referencing a Task Before It Exists
 
 ~~~kotlin
 tasks.named("unknownTask") {
@@ -1142,9 +1142,9 @@ tasks.named("unknownTask") {
 }
 ~~~
 
-`named` không tự sinh task. Hãy kiểm tra plugin nào tạo task, chạy `gradle tasks --all` và đối chiếu tên task. Nếu muốn tạo mới, dùng `tasks.register("unknownTask") { ... }`.
+`named` does not create a task automatically. Check which plugin creates the task, run `gradle tasks --all`, and verify the task name. If you want to create a new one, use `tasks.register("unknownTask") { ... }`.
 
-### Lỗi 6: Không phân biệt cấu hình và thực thi
+### Error 6: Failing to Distinguish Configuration and Execution
 
 ~~~kotlin
 println("This runs during script configuration")
@@ -1156,23 +1156,23 @@ tasks.register("work") {
 }
 ~~~
 
-Chạy `gradle help` có thể in dòng đầu vì script được cấu hình, nhưng không in dòng trong `doLast` của task `work`. Không kết luận rằng task đã chạy chỉ vì một log trong script xuất hiện.
+Running `gradle help` may print the first line because the script is configured, while not printing the line inside `work`'s `doLast`. Do not conclude that a task ran merely because a log statement in the script appeared.
 
-### Lỗi 7: Truy cập `Provider.get()` quá sớm
+### Error 7: Calling `Provider.get()` Too Early
 
-Khi bạn gọi `get()` ngay để tìm giá trị ở thời điểm cấu hình, có thể vô tình ép việc tính toán hoặc phá thiết kế cấu hình lười. Nếu một task cần file từ task khác, hãy truyền provider/đường dẫn cấu hình thay vì tìm file tồn tại bằng cách đọc thủ công ngay lúc build script chạy.
+When you call `get()` immediately to inspect a value at configuration time, you may accidentally force computation or break lazy configuration design. If one task needs a file from another task, pass the provider/configuration path rather than manually probing for file existence while the build script runs.
 
-### Lỗi 8: Đặt `plugins { }` sau mã top-level tùy ý
+### Error 8: Placing `plugins { }` After Arbitrary Top-Level Code
 
-Block plugin có các quy tắc parsing và thứ tự. Thường đặt import tường minh (nếu cần) ở đầu, tiếp theo là `plugins`, rồi mới là `group`, `repositories`, `dependencies`, `tasks`.
+The plugins block has parsing and ordering rules. Typically, place explicit imports (if needed) at the top, followed by `plugins`, and then `group`, `repositories`, `dependencies`, and `tasks`.
 
-### Lỗi 9: Nhầm phiên bản Kotlin DSL với Kotlin JVM plugin
+### Error 9: Confusing the Kotlin DSL Version with the Kotlin JVM Plugin
 
-Kotlin DSL của Gradle sử dụng cơ chế Kotlin được Gradle tích hợp để biên dịch script. Cấu hình một dự án dùng Kotlin source lại đòi hỏi Kotlin JVM/Multiplatform/Android plugin với phiên bản phù hợp. Hai việc này có liên quan nhưng không đồng nhất. Việc build script có đuôi `.gradle.kts` không có nghĩa project đã dùng Kotlin plugin.
+Gradle's Kotlin DSL uses the Kotlin toolchain bundled with Gradle to compile scripts. Configuring a project that uses Kotlin source code requires the Kotlin JVM/Multiplatform/Android plugin with an appropriate version. These two things are related but not identical. Having a `.gradle.kts` build script does not mean the project already uses the Kotlin plugin.
 
-### Lỗi 10: Chép cú pháp plugin Gradle Groovy nguyên xi
+### Error 10: Copying Groovy Gradle Plugin Syntax Verbatim
 
-Plugin bên ngoài có thể hướng dẫn:
+An external plugin's guide might show:
 
 ~~~groovy
 somePlugin {
@@ -1180,20 +1180,20 @@ somePlugin {
 }
 ~~~
 
-Không đảm bảo thay một cách máy móc thành cùng tên block và `option = "enabled"` luôn hợp lệ trong Kotlin DSL. Cần kiểm tra API extension, kiểu property, phương thức `set`, plugin ID và khả năng sinh accessor. Kotlin DSL dùng kiểm tra kiểu tĩnh nên những chỗ Groovy chấp nhận nhờ dynamic dispatch có thể cần API tường minh.
+There is no guarantee that mechanically replacing it with the same block name and `option = "enabled"` is valid in Kotlin DSL. Check the extension API, property types, `set` methods, plugin ID, and accessor generation. Kotlin DSL uses static type checking, so places where Groovy works via dynamic dispatch may require explicit APIs.
 
-## 17. Cách tự xác minh file .gradle.kts
+## 17. How to Self-Verify a .gradle.kts File
 
-Khi đang chỉnh script, làm theo thứ tự thực dụng:
+When editing a script, follow a practical order:
 
-1. **Đúng tên file:** `build.gradle.kts` cho project; `settings.gradle.kts` cho settings.
-2. **Có plugin cần thiết:** `plugins { id("java") }` hoặc `id("application")` trước khi dùng `implementation`, `java`, `application`.
-3. **Đúng cú pháp Kotlin:** chuỗi dùng `"..."`; lời gọi hàm có `(...)`; managed property dùng `set(...)` khi phù hợp.
-4. **Đúng imports/types:** `JavaCompile`, `Test`, `Jar` cần kiểu Gradle tương ứng.
-5. **Chạy lệnh nhẹ để kiểm tra script:** `gradle help` hoặc `gradle tasks`; đây là bước phát hiện lỗi cấu hình, chưa chứng minh Java code compile.
-6. **Chạy task thật:** `gradle run`, `gradle test` hoặc `gradle build` để kiểm tra end-to-end đúng nội dung.
+1. **Correct filename:** `build.gradle.kts` for projects; `settings.gradle.kts` for settings.
+2. **Required plugins:** `plugins { id("java") }` or `id("application")` before using `implementation`, `java`, `application`.
+3. **Correct Kotlin syntax:** strings use `"..."`; function calls have `(...)`; managed properties use `set(...)` where appropriate.
+4. **Correct imports/types:** `JavaCompile`, `Test`, `Jar` require corresponding Gradle types.
+5. **Run a lightweight command to check the script:** `gradle help` or `gradle tasks`; this detects configuration errors, though it does not prove Java code compiles.
+6. **Run real tasks:** `gradle run`, `gradle test`, or `gradle build` to verify proper end-to-end behavior.
 
-Lệnh chẩn đoán:
+Diagnostic commands:
 
 ~~~bash
 gradle --console=plain help
@@ -1202,15 +1202,15 @@ gradle --console=plain build --stacktrace
 gradle --console=plain build --info
 ~~~
 
-Trong repository dùng Wrapper, thay `gradle` bằng `./gradlew` hoặc `gradlew.bat`. Với lỗi syntax Kotlin, lỗi thường hiển thị vị trí dòng/cột trong file `.gradle.kts`; với lỗi plugin/dependency, xem stacktrace và cấu hình repository. Với lỗi Java source, nhìn task `compileJava` và thông báo `javac`.
+In repositories using the Wrapper, replace `gradle` with `./gradlew` or `gradlew.bat`. For Kotlin syntax errors, errors usually display the line/column position in the `.gradle.kts` file; for plugin/dependency errors, inspect the stacktrace and repository configuration. For Java source errors, look at the `compileJava` task and `javac` messages.
 
-Để nhận code completion và type-safe navigation, nên mở dự án bằng IDE có hỗ trợ import Gradle model, chẳng hạn IntelliJ IDEA hoặc Android Studio. Nếu IDE báo lỗi mà CLI vẫn build thành công, đồng bộ lại Gradle project và kiểm tra Gradle JVM/Wrapper đang chọn.
+To get code completion and type-safe navigation, open the project in an IDE that supports importing the Gradle model, such as IntelliJ IDEA or Android Studio. If the IDE reports errors while the CLI still builds successfully, re-sync the Gradle project and check the selected Gradle JVM/Wrapper.
 
-## 18. Bài tập tự kiểm tra có đáp án
+## 18. Self-Check Exercises with Answers
 
-### Bài 1. Chuyển cú pháp Groovy sang Kotlin DSL
+### Exercise 1. Convert Groovy Syntax to Kotlin DSL
 
-Cho Groovy:
+Given Groovy:
 
 ~~~groovy
 plugins {
@@ -1224,9 +1224,9 @@ dependencies {
 }
 ~~~
 
-Hãy chuyển sang Kotlin DSL.
+Convert to Kotlin DSL.
 
-**Đáp án:**
+**Answer:**
 
 ~~~kotlin
 plugins {
@@ -1242,11 +1242,11 @@ dependencies {
 }
 ~~~
 
-Để test được thực thi trên JUnit Platform, còn cần cấu hình task `test` và runtime engine/launcher phù hợp như mục 10.
+For tests to execute on JUnit Platform, you also need to configure the `test` task and appropriate runtime engine/launcher as in Section 10.
 
-### Bài 2. Phát hiện lỗi kiểu
+### Exercise 2. Spot the Type Error
 
-Đoạn sau sai ở đâu?
+Where is the error in the following snippet?
 
 ~~~kotlin
 java {
@@ -1256,9 +1256,9 @@ java {
 }
 ~~~
 
-**Đáp án:** Giá trị `"17"` là `String`, không phải `JavaLanguageVersion`. Dùng `languageVersion.set(JavaLanguageVersion.of(17))` trong một project có Java plugin.
+**Answer:** The value `"17"` is a `String`, not a `JavaLanguageVersion`. Use `languageVersion.set(JavaLanguageVersion.of(17))` in a project with the Java plugin.
 
-### Bài 3. Xác định thời điểm chạy
+### Exercise 3. Determine Execution Timing
 
 ~~~kotlin
 println("A")
@@ -1271,15 +1271,15 @@ tasks.register("demo") {
 }
 ~~~
 
-Chạy `gradle --quiet demo`, thứ tự các dòng do ví dụ in là gì?
+Running `gradle --quiet demo`, what is the order of lines printed by the example?
 
-**Đáp án:** `A`, `B`, `C`. `A` được in khi đánh giá project script; `B` là logic cấu hình task khi task được hiện thực hóa; `C` là task action khi được thực thi. Khi chạy một task không liên quan, `B` có thể không được in nhờ task configuration avoidance và `C` không chạy.
+**Answer:** `A`, `B`, `C`. `A` is printed when evaluating the project script; `B` is task configuration logic when the task is realized; `C` is the task action when executed. When running an unrelated task, `B` may not be printed thanks to task configuration avoidance, and `C` does not run.
 
-### Bài 4. Tạo dependency task
+### Exercise 4. Create a Task Dependency
 
-Bạn có `val check = tasks.register("checkData") { ... }`. Muốn task `publishData` luôn cần `checkData` trước, câu lệnh đúng là gì?
+You have `val check = tasks.register("checkData") { ... }`. To ensure task `publishData` always requires `checkData` first, what is the right statement?
 
-**Đáp án:**
+**Answer:**
 
 ~~~kotlin
 tasks.register("publishData") {
@@ -1290,11 +1290,11 @@ tasks.register("publishData") {
 }
 ~~~
 
-`check` ở đây là `TaskProvider`, không cần `get()`.
+Here `check` is a `TaskProvider`; `get()` is not needed.
 
-### Bài 5. Vì sao `project(":library")` không chạy?
+### Exercise 5. Why Doesn't `project(":library")` Work?
 
-Script `app/build.gradle.kts` có:
+The `app/build.gradle.kts` script has:
 
 ~~~kotlin
 dependencies {
@@ -1302,13 +1302,13 @@ dependencies {
 }
 ~~~
 
-Nhưng `settings.gradle.kts` chỉ có `include(":app")`. Điều gì cần sửa?
+However, `settings.gradle.kts` only has `include(":app")`. What needs to be fixed?
 
-**Đáp án:** Thêm `include(":library")` vào settings và bảo đảm thư mục build của thư viện tồn tại, được cấu hình hợp lệ. `project(":library")` tham chiếu project path, không phải tên thư mục tùy ý có thể tự được tìm thấy.
+**Answer:** Add `include(":library")` to settings and ensure the library's build directory exists and is validly configured. `project(":library")` references a project path, not an arbitrary directory name that can be discovered automatically.
 
-### Bài 6. Điểm khác nhau giữa `val` và `Property<T>`
+### Exercise 6. Difference Between `val` and `Property<T>`
 
-Xét:
+Consider:
 
 ~~~kotlin
 val jdk = 17
@@ -1319,37 +1319,37 @@ java {
 }
 ~~~
 
-Dòng nào khai báo biến Kotlin, dòng nào cấu hình Gradle?
+Which line declares a Kotlin variable, and which line configures Gradle?
 
-**Đáp án:** `val jdk = 17` khai báo giá trị Kotlin kiểu Int, còn `languageVersion.set(...)` đặt giá trị lên managed property của Java toolchain trong Gradle. Cả hai chạy trong phần cấu hình build nhưng phục vụ vai trò khác nhau.
+**Answer:** `val jdk = 17` declares a Kotlin value of type `Int`, while `languageVersion.set(...)` sets a value on a managed property of the Java toolchain in Gradle. Both execute during the build configuration phase, but serve different roles.
 
-## 19. Tờ ghi nhớ nhanh
+## 19. Quick Cheat Sheet
 
-| Thấy trong script | Hãy hiểu |
+| Seen in script | Understand it as |
 | --- | --- |
-| `plugins { id("java") }` | Áp dụng Gradle plugin |
-| `val name = "app"` | Khai báo biến Kotlin chỉ gán một lần |
-| `name: String` | Khai báo kiểu tường minh |
-| `"Hello, $name"` | Nội suy chuỗi Kotlin |
-| `println("...")` | Gọi hàm với dấu ngoặc |
-| `repositories { mavenCentral() }` | Lambda cấu hình repository |
-| `dependencies { implementation("g:a:v") }` | Hàm thêm module dependency đã có configuration |
-| `implementation(project(":library"))` | Thêm dependency tới subproject cùng build |
-| `languageVersion.set(JavaLanguageVersion.of(17))` | Đặt managed property có kiểu phù hợp |
-| `providers.gradleProperty("x")` | Provider đọc Gradle project property |
-| `layout.buildDirectory.file("x")` | Provider trỏ đến output trong build directory |
-| `tasks.register("x") { }` | Đăng ký task mới, trả về TaskProvider |
-| `tasks.named("x") { }` | Cấu hình task đã tồn tại |
-| `tasks.withType<Test>().configureEach { }` | Cấu hình lazy cho task cùng type |
-| `dependsOn(taskProvider)` | Thêm quan hệ phụ thuộc task |
-| `doLast { ... }` | Thêm action chạy trong execution |
+| `plugins { id("java") }` | Apply a Gradle plugin |
+| `val name = "app"` | Declare a single-assignment Kotlin variable |
+| `name: String` | Explicit type declaration |
+| `"Hello, $name"` | Kotlin string interpolation |
+| `println("...")` | Call a function with parentheses |
+| `repositories { mavenCentral() }` | Repository configuration lambda |
+| `dependencies { implementation("g:a:v") }` | Function adding a module dependency to an existing configuration |
+| `implementation(project(":library"))` | Add dependency to a subproject in the same build |
+| `languageVersion.set(JavaLanguageVersion.of(17))` | Set a managed property with the matching type |
+| `providers.gradleProperty("x")` | Provider reading a Gradle project property |
+| `layout.buildDirectory.file("x")` | Provider pointing to an output in the build directory |
+| `tasks.register("x") { }` | Register a new task, returning a TaskProvider |
+| `tasks.named("x") { }` | Configure an existing task |
+| `tasks.withType<Test>().configureEach { }` | Lazily configure tasks of a given type |
+| `dependsOn(taskProvider)` | Add a task dependency relationship |
+| `doLast { ... }` | Add an action that runs during execution |
 
-Nhớ ba nguyên tắc xuyên suốt: **Kotlin DSL là Kotlin thực sự được Gradle chạy trong ngữ cảnh của build; hầu hết block DSL là lời gọi API với lambda; và code cấu hình phải được phân biệt với action tạo output.** Khi nắm ba điểm đó, việc đọc `.gradle.kts` sẽ dễ hơn nhiều và các lỗi gõ sai tên, sai kiểu hoặc đặt sai ngữ cảnh sẽ có cách xử lý rõ ràng.
+Remember three core principles throughout: **Kotlin DSL is real Kotlin executed by Gradle in the build context; most DSL blocks are API calls with lambdas; and configuration code must be distinguished from actions that produce outputs.** Once you grasp these three points, reading `.gradle.kts` becomes much easier, and typos, type mismatches, or context errors will have clear solutions.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle Kotlin DSL Primer](https://docs.gradle.org/current/userguide/kotlin_dsl.html) — cú pháp, type-safe accessors và Provider API.
-- [Gradle Kotlin DSL Reference](https://docs.gradle.org/current/kotlin-dsl/index.html) — API theo kiểu khi viết script.
-- [Gradle: Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts.html) — cấu trúc, script và cấu hình dự án.
+- [Gradle Kotlin DSL Primer](https://docs.gradle.org/current/userguide/kotlin_dsl.html) — syntax, type-safe accessors, and the Provider API.
+- [Gradle Kotlin DSL Reference](https://docs.gradle.org/current/kotlin-dsl/index.html) — typed APIs when writing scripts.
+- [Gradle: Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts.html) — structure, scripts, and project configuration.
 - [Gradle: Avoiding Unnecessary Task Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html) — `register`, `named`, `configureEach`.
-- [Gradle: Working With Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html) — khai báo các loại dependency.
+- [Gradle: Working With Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html) — declaring various dependency types.

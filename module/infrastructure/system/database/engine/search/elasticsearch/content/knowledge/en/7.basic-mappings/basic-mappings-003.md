@@ -1,52 +1,52 @@
-# Kiểu text và keyword: phân tích từ so với giá trị nguyên vẹn
+# `text` and `keyword` Types: Word Analysis vs. Whole Values
 
-## 1. Vì sao cùng là chuỗi nhưng phải chọn hai kiểu mapping?
+## 1. Why Must Two Mapping Types Be Chosen When Both Are Strings?
 
-Trong Elasticsearch, **mapping** mô tả cách một field được diễn giải, lập chỉ mục và truy vấn. Hai field đều chứa chuỗi JSON nhưng có thể phục vụ hai mục đích rất khác:
+In Elasticsearch, **mapping** describes how a field is interpreted, indexed, and queried. Two fields can both contain JSON strings yet serve very different purposes:
 
-- **`text`** dành cho nội dung muốn **tìm kiếm toàn văn**: tiêu đề sản phẩm, mô tả, bài viết, nội dung trao đổi. Giá trị đi qua **analyzer**, thường được tách thành nhiều term có thể tra cứu độc lập.
-- **`keyword`** dành cho chuỗi cần được xem như **một giá trị nguyên vẹn**: mã sản phẩm, nhãn, trạng thái, hostname, ID nghiệp vụ, tên hãng dùng để lọc chính xác, sắp xếp hoặc phân nhóm. Mặc định chuỗi không bị tách thành các từ; nếu cấu hình **normalizer**, một số ký tự có thể được chuẩn hóa nhưng đầu ra vẫn là **một term**.
+- **`text`** is for content intended for **full-text search**: product titles, descriptions, articles, discussions. Values pass through an **analyzer**, typically split into multiple terms that can be looked up independently.
+- **`keyword`** is for strings treated as **a single intact value**: product codes, labels, statuses, hostnames, business IDs, brand names used for exact filtering, sorting, or grouping. By default, the string is not split into words; if a **normalizer** is configured, certain characters may be normalized, yet the output remains **a single term**.
 
-Bài học thuộc chương **Mapping cơ bản** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, nơi người học làm việc với lập chỉ mục document, analyzer, Query DSL, relevance scoring, aggregation, tìm kiếm vector và tối ưu truy vấn. Hiểu đúng `text` và `keyword` giúp tránh những lỗi rất phổ biến: tìm một từ không thấy dù chuỗi có chứa nó, phân nhóm theo từng từ thay vì từng tên hãng, hoặc cố sắp xếp trực tiếp trên field toàn văn.
+This lesson belongs to the **Basic Mappings** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, where learners work with document indexing, analyzers, Query DSL, relevance scoring, aggregations, vector search, and query optimization. Understanding `text` and `keyword` prevents very common errors: searching for a word and getting no match despite its presence, grouping by individual words instead of full brand names, or attempting to sort directly on a full-text field.
 
-**Mục tiêu:**
+**Objectives:**
 
-1. Giải thích được khác biệt giữa **phân tích thành term** và **lưu một term nguyên vẹn**.
-2. Chọn đúng field cho truy vấn `match`, `match_phrase`, `term`, `terms`, `sort` và `terms aggregation`.
-3. Viết mapping **multi-fields** để cùng một chuỗi có bản `text` và bản `keyword`.
-4. Quan sát analyzer, normalizer và hành vi khi khác chữ hoa/chữ thường.
-5. Đọc kết quả thực nghiệm bằng REST API, nhận biết lỗi mapping và biết khi nào cần reindex.
+1. Explain the difference between **analyzing into terms** and **storing one intact term**.
+2. Pick the right field for `match`, `match_phrase`, `term`, `terms`, `sort`, and `terms` aggregation queries.
+3. Write **multi-fields** mappings so a single string has both `text` and `keyword` representations.
+4. Observe analyzers, normalizers, and case-sensitivity behavior.
+5. Read experimental results via the REST API, recognize mapping mistakes, and know when reindexing is required.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick Comparison Table
 
-| Khía cạnh | `text` | `keyword` |
+| Aspect | `text` | `keyword` |
 |---|---|---|
-| Mục đích chính | Tìm nội dung theo từ/cụm từ và relevance | So khớp giá trị, filter, group, sort |
-| Cách lập chỉ mục mặc định | Chạy **analyzer** để tạo nhiều term | Giữ toàn bộ chuỗi như **một term** |
-| Ví dụ giá trị | `Wireless Bluetooth Headphones` | `SP-001`, `SonicPro`, `paid` |
-| Các term minh họa | `wireless`, `bluetooth`, `headphones` với analyzer `standard` | `Wireless Bluetooth Headphones` nếu không có normalizer |
-| Query phù hợp | `match`, `match_phrase`, truy vấn full-text | `term`, `terms`, filter chính xác |
-| Sort/terms aggregation | Thường không dùng trực tiếp; `fielddata` mặc định tắt | Dùng trực tiếp qua `doc_values` trong cấu hình phổ biến |
-| Điểm relevance | Thường là trọng tâm, có thể dùng BM25 | Vẫn có thể có `_score` trong query context; thường dùng trong filter context |
-| Chuẩn hóa chữ hoa/thường | Do analyzer ở lúc index/search | Do **normalizer** nếu được khai báo |
-| Phân tích tiếng Việt | Cần lựa chọn analyzer/tokenizer thích hợp | Phù hợp với mã, nhãn, giá trị nguyên vẹn |
-| Trường có thể đồng thời là cả hai? | Có, nhờ **multi-fields** | Có thể làm subfield của `text` hoặc một `keyword` khác |
+| Primary purpose | Search content by words/phrases and relevance | Match exact values, filter, group, sort |
+| Default indexing behavior | Runs an **analyzer** to produce multiple terms | Keeps entire string as **one term** |
+| Example values | `Wireless Bluetooth Headphones` | `SP-001`, `SonicPro`, `paid` |
+| Illustrative terms | `wireless`, `bluetooth`, `headphones` with `standard` analyzer | `Wireless Bluetooth Headphones` without a normalizer |
+| Suitable queries | `match`, `match_phrase`, full-text queries | `term`, `terms`, exact filters |
+| Sort/terms aggregation | Usually not used directly; `fielddata` disabled by default | Used directly via `doc_values` in standard configs |
+| Relevance score | Usually central, can use BM25 | Can still have `_score` in query context; often used in filter context |
+| Case normalization | Handled by analyzer at index/search time | Handled by **normalizer** if declared |
+| Vietnamese analysis | Requires suitable analyzer/tokenizer choices | Fits codes, labels, intact values |
+| Can one field be both? | Yes, via **multi-fields** | Can be a subfield of `text` or a separate `keyword` |
 
-**Không nên hiểu:** `keyword` là “chuỗi không tìm kiếm được” hoặc `text` là “chuỗi lúc nào cũng mất bản gốc”. Cả hai đều có thể được tìm kiếm; `_source` thông thường vẫn giữ giá trị JSON đã gửi. Khác biệt là **cấu trúc term dùng để tra cứu**, khả năng phân tích và chức năng phù hợp.
+**Do not assume:** that `keyword` is an "unsearchable string" or `text` "always loses the original value." Both can be searched; `_source` normally preserves the submitted JSON value. The difference lies in the **term structure used for lookup**, analysis capabilities, and intended operations.
 
-## 3. `text`: biến nội dung thành các term để tìm kiếm toàn văn
+## 3. `text`: Turning Content Into Terms for Full-Text Search
 
-### 3.1. Analyzer hoạt động ở đâu?
+### 3.1. Where Does the Analyzer Run?
 
-Một analyzer thường có ba nhóm thành phần:
+An analyzer typically has three groups of components:
 
-1. **Character filters** (tùy chọn): xử lý ký tự trước khi tách từ, ví dụ thay một dạng biểu diễn bằng dạng khác.
-2. **Tokenizer**: chia chuỗi thành các token.
-3. **Token filters**: biến đổi hoặc bỏ token, ví dụ lowercase, stem, synonym, stop words.
+1. **Character filters** (optional): preprocess characters before tokenization, e.g., replacing one representation with another.
+2. **Tokenizer**: splits the string into tokens.
+3. **Token filters**: transform or drop tokens, e.g., lowercase, stemming, synonyms, stop words.
 
 ~~~mermaid
 flowchart LR
-    A["Chuỗi: Wireless Bluetooth Headphones"] --> B["Analyzer: standard"]
+    A["String: Wireless Bluetooth Headphones"] --> B["Analyzer: standard"]
     B --> C["Token: wireless"]
     B --> D["Token: bluetooth"]
     B --> E["Token: headphones"]
@@ -55,25 +55,25 @@ flowchart LR
     E --> F
 ~~~
 
-Với analyzer `standard`, ví dụ này tạo các term viết thường:
+With the `standard` analyzer, this example produces lowercase terms:
 
 ~~~text
-Giá trị gốc: "Wireless Bluetooth Headphones"
-Terms:       ["wireless", "bluetooth", "headphones"]
+Original value: "Wireless Bluetooth Headphones"
+Terms:          ["wireless", "bluetooth", "headphones"]
 ~~~
 
-Lucene xây **inverted index** để tra ngược một term tới các document có term đó. Tùy mapping, index còn giữ thông tin như tần suất, vị trí hoặc offset của token; chúng hỗ trợ tính điểm relevance và truy vấn phrase. Vì vậy một truy vấn từ `bluetooth` có thể tìm ra tiêu đề dài hơn chứa từ ấy.
+Lucene builds an **inverted index** to map each term back to documents containing that term. Depending on mapping, the index also stores token frequency, positions, or offsets; these support relevance scoring and phrase queries. Thus, a query for `bluetooth` can match a longer title containing that word.
 
-**Quan trọng:** analyzer không “cắt mất” `_source.title` thành ba trường JSON. `_source.title` vẫn có thể là chuỗi gốc, trong khi cấu trúc inverted index chứa các term đã xử lý.
+**Important:** the analyzer does not "chop up" `_source.title` into three JSON fields. `_source.title` can still hold the original string while the inverted index stores the processed terms.
 
-### 3.2. Index-time và search-time analysis
+### 3.2. Index-Time and Search-Time Analysis
 
-Có hai thời điểm:
+There are two phases:
 
-- **Index-time analysis**: khi ghi document vào field `text`, Elasticsearch tạo term theo analyzer của mapping.
-- **Search-time analysis**: khi dùng query phân tích như `match`, Elasticsearch phân tích câu tìm kiếm trước khi tạo truy vấn.
+- **Index-time analysis**: when writing a document to a `text` field, Elasticsearch generates terms using the mapping's analyzer.
+- **Search-time analysis**: when running an analyzed query like `match`, Elasticsearch analyzes the search query before matching.
 
-Với `standard`:
+With `standard`:
 
 ~~~text
 Index:  "Wireless Bluetooth Headphones"
@@ -82,14 +82,14 @@ Index:  "Wireless Bluetooth Headphones"
 Search: "WIRELESS headphones"
         -> wireless | headphones
 
-match(..., operator="and") -> tìm document chứa cả hai term
+match(..., operator="and") -> finds documents containing both terms
 ~~~
 
-Nếu analyzer lúc ghi và lúc tìm **không tương thích**, truy vấn có thể bỏ lỡ kết quả. Elasticsearch cho phép một số trường hợp dùng `search_analyzer` khác `analyzer`; điều đó phải có lý do rõ ràng, ví dụ cách xử lý synonym ở thời điểm truy vấn.
+If index-time and search-time analyzers are **incompatible**, queries can miss results. Elasticsearch allows certain cases to use a `search_analyzer` different from `analyzer`; there must be a clear justification for this, such as query-time synonym handling.
 
-### 3.3. `match` khác `match_phrase`
+### 3.3. `match` vs. `match_phrase`
 
-Với field `title` kiểu `text`:
+With a `text` field `title`:
 
 ~~~json
 {
@@ -104,7 +104,7 @@ Với field `title` kiểu `text`:
 }
 ~~~
 
-Truy vấn này yêu cầu **cả hai term** xuất hiện trong tiêu đề, nhưng không bắt buộc chúng đứng sát nhau.
+This query requires **both terms** to appear in the title, but does not require them to be adjacent.
 
 ~~~json
 {
@@ -116,25 +116,25 @@ Truy vấn này yêu cầu **cả hai term** xuất hiện trong tiêu đề, nh
 }
 ~~~
 
-Truy vấn phrase quan tâm tới **thứ tự/vị trí của term**, nên thường phù hợp khi người dùng nhập một cụm từ liên tiếp. Hành vi chính xác còn tùy analyzer, token position và tham số `slop`.
+A phrase query cares about **term order/positions**, so it fits when users enter a contiguous phrase. Exact behavior depends on the analyzer, token positions, and the `slop` parameter.
 
-Với truy vấn `match`, `operator` mặc định là **`or`**. Nếu nhập nhiều từ mà không đặt `and` hoặc `minimum_should_match`, document chỉ chứa một phần các term vẫn có thể khớp; đây không nhất thiết là lỗi mapping.
+For `match` queries, the default `operator` is **`or`**. If multiple words are entered without setting `and` or `minimum_should_match`, documents containing only a subset of terms can still match; this is not necessarily a mapping bug.
 
-### 3.4. Tác động lên relevance scoring
+### 3.4. Impact on Relevance Scoring
 
-Truy vấn full-text thường tính `_score` theo cơ chế similarity, phổ biến là **BM25**. Số lần xuất hiện, độ phổ biến của term và chiều dài field có thể ảnh hưởng điểm. Hai document cùng chứa `bluetooth` không nhất thiết có điểm bằng nhau.
+Full-text queries typically compute `_score` using a similarity model, commonly **BM25**. Term frequency, term rarity across documents, and field length all affect the score. Two documents both containing `bluetooth` do not necessarily get equal scores.
 
-Điều này không có nghĩa `keyword` hoàn toàn không có `_score`; truy vấn `term` trong **query context** cũng có thể được tính điểm. Nhưng khi kiểm tra giá trị chính xác như `category=audio`, thường nên đặt điều kiện ở **`bool.filter`** để không làm thay đổi relevance của phần full-text.
+This does not mean `keyword` never gets a `_score`; a `term` query in **query context** can also be scored. However, when checking exact values like `category=audio`, place the condition inside **`bool.filter`** so it does not alter the relevance score of the full-text part.
 
-### 3.5. Analyzer `standard` không phải bộ tách từ tiếng Việt chuyên dụng
+### 3.5. The `standard` Analyzer Is Not a Dedicated Vietnamese Word Segmenter
 
-Với chuỗi “Tai nghe Bluetooth chống ồn”, analyzer `standard` có thể chia theo ranh giới Unicode và lower-case token, nhưng **không tự động hiểu toàn bộ cụm từ ghép tiếng Việt** theo ý nghĩa nghiệp vụ. Hệ thống cần tìm kiếm tiếng Việt tốt nên kiểm tra token thực tế, đánh giá xử lý dấu, synonym, từ ghép, dữ liệu không dấu và các analyzer/plugin phù hợp môi trường.
+For the string "Tai nghe Bluetooth chống ồn", the `standard` analyzer splits on Unicode boundaries and lowercases tokens, but **does not automatically understand all Vietnamese compound phrases** by business meaning. Systems needing strong Vietnamese search should inspect actual tokens and evaluate diacritics handling, synonyms, compound words, accentless input, and environment-appropriate analyzers/plugins.
 
-Lựa chọn analyzer còn ảnh hưởng kích thước inverted index, tốc độ ghi, phrase matching và chất lượng relevance; đây là lý do phải kiểm chứng bằng dữ liệu thật.
+Analyzer selection also affects inverted index size, write speed, phrase matching, and relevance quality—which is why it must be verified against real data.
 
-## 4. `keyword`: giữ giá trị như một đơn vị để đối chiếu
+## 4. `keyword`: Keeping Values as a Single Unit for Matching
 
-Với field `sku` kiểu `keyword`:
+With a `keyword` field `sku`:
 
 ~~~json
 {
@@ -142,7 +142,7 @@ Với field `sku` kiểu `keyword`:
 }
 ~~~
 
-Elasticsearch mặc định lập chỉ mục **toàn bộ `SP-001` như một term**. Nó không tách thành `sp` và `001` để truy vấn full-text. Vì vậy:
+By default, Elasticsearch indexes **the entire `SP-001` as a single term**. It does not split it into `sp` and `001` for full-text queries. Therefore:
 
 ~~~json
 {
@@ -154,9 +154,9 @@ Elasticsearch mặc định lập chỉ mục **toàn bộ `SP-001` như một t
 }
 ~~~
 
-phù hợp để tìm đúng mã sản phẩm.
+is well suited for finding the exact product code.
 
-Ngược lại, cùng field đó:
+Conversely, on that same field:
 
 ~~~json
 {
@@ -168,40 +168,40 @@ Ngược lại, cùng field đó:
 }
 ~~~
 
-thông thường **không khớp** `SP-001`, vì `SP` là chuỗi khác. Nếu cần gợi ý theo tiền tố, phải thiết kế cơ chế phù hợp như `prefix`, n-gram hoặc trường chuyên dụng và đo chi phí; không kỳ vọng `keyword` tự tách từ.
+typically **does not match** `SP-001`, because `SP` is a different string. If prefix suggestions are needed, design an appropriate mechanism such as `prefix`, n-grams, or a dedicated field and measure its cost; do not expect `keyword` to tokenize automatically.
 
-### 4.1. Phân biệt exact match với tìm kiếm toàn văn
+### 4.1. Distinguishing Exact Match From Full-Text Search
 
-Xét các field:
+Consider these fields:
 
-| Giá trị nghiệp vụ | Mapping phù hợp | Vì sao |
+| Business Value | Suitable Mapping | Why |
 |---|---|---|
-| Mã SKU `SP-001` | `keyword` | Phải giữ cả dấu gạch và số 0 |
-| Email định danh | `keyword` | Lọc nguyên giá trị; có thể cần chuẩn hóa chính sách riêng |
-| Mã trạng thái `paid` | `keyword` | Dùng filter, aggregation |
-| Tên thương hiệu để phân nhóm | `keyword` | Không muốn `SonicPro` bị chia thành các từ |
-| Tên sản phẩm để người dùng gõ từ khóa | `text` | Cần tìm từng từ, phrase, relevance |
-| Tên sản phẩm vừa search vừa sort | `text` + `keyword` subfield | Hai cấu trúc truy vấn từ một giá trị |
-| Mô tả dài nhiều câu | `text` | Tìm toàn văn; thường không cần sort theo toàn bộ mô tả |
+| SKU code `SP-001` | `keyword` | Must preserve hyphens and leading zeros |
+| Identifier email | `keyword` | Filter whole value; may need dedicated normalization policy |
+| Status code `paid` | `keyword` | Used for filtering, aggregations |
+| Brand name for grouping | `keyword` | Do not want `SonicPro` split into separate words |
+| Product name for keyword search | `text` | Needs word matching, phrases, relevance |
+| Product name both searched and sorted | `text` + `keyword` subfield | Two query structures from one value |
+| Long multi-sentence description | `text` | Full-text search; usually no need to sort by full description |
 
-Đối với ID nghiệp vụ, `keyword` giữ được `"000123"` khác `"123"`. Dùng kiểu số nguyên cho chuỗi định danh có thể làm mất số 0 đầu và khiến so sánh sai.
+For business IDs, `keyword` keeps `"000123"` distinct from `"123"`. Using an integer type for identifier strings can strip leading zeros and cause wrong matches.
 
-### 4.2. Keyword mặc định phân biệt chữ hoa/chữ thường
+### 4.2. `keyword` Is Case-Sensitive by Default
 
-Nếu index hai document:
+If two documents are indexed:
 
 ~~~json
 {"brand": "SonicPro"}
 {"brand": "sonicpro"}
 ~~~
 
-vào field `brand` kiểu `keyword` **không có normalizer**, thì về mặt term chúng là **hai giá trị khác nhau**. `term brand=SonicPro` và `term brand=sonicpro` có thể trả hai nhóm document khác nhau. Khi aggregation theo `brand`, chúng tạo ra hai bucket riêng.
+into a `keyword` field `brand` **without a normalizer**, at the term level they are **two distinct values**. `term brand=SonicPro` and `term brand=sonicpro` can return two different groups of documents. When aggregating on `brand`, they produce two separate buckets.
 
-Sự khác biệt này thường **đúng và có ích** đối với SKU hoặc mã nhạy cảm với chữ hoa; nhưng có thể không mong muốn với brand hoặc một trường nhập liệu không nhất quán.
+This distinction is often **desirable and useful** for SKUs or case-sensitive codes, though potentially unwanted for brands or inconsistently entered fields.
 
-### 4.3. Normalizer: chuẩn hóa mà vẫn giữ một term
+### 4.3. Normalizer: Standardizing While Keeping One Term
 
-`normalizer` áp dụng lên `keyword`. Khác với analyzer tạo nhiều token, normalizer phải trả về **một token duy nhất**. Một normalizer custom có thể kết hợp:
+A `normalizer` applies to `keyword`. Unlike an analyzer that produces multiple tokens, a normalizer must emit **a single token**. A custom normalizer can combine:
 
 ~~~json
 {
@@ -214,13 +214,13 @@ Sự khác biệt này thường **đúng và có ích** đối với SKU hoặc
 }
 ~~~
 
-Ví dụ `SonicPro` trở thành `sonicpro`; một số ký tự Latin có dấu có thể được chuyển về dạng không dấu nhờ `asciifolding`. Khi query trên `keyword` đã gắn normalizer, Elasticsearch cũng áp dụng chuẩn hóa phù hợp để đối chiếu.
+For example, `SonicPro` becomes `sonicpro`; many accented Latin characters can be folded to ASCII via `asciifolding`. When querying a `keyword` field with a normalizer attached, Elasticsearch also applies matching normalization for lookup.
 
-**Không gắn normalizer vô điều kiện cho mọi keyword.** Với ID, serial number, mã phân biệt hoa/thường hoặc tên pháp lý cần hiển thị đúng, việc chuẩn hóa có thể làm mất sự phân biệt có ý nghĩa. Với tiếng Việt, bỏ dấu có thể khiến những từ khác nghĩa rơi vào cùng giá trị; cần lựa chọn theo nghiệp vụ.
+**Do not attach a normalizer unconditionally to every keyword.** For IDs, serial numbers, case-sensitive codes, or legal names needing exact display/matching, normalization can erase meaningful distinctions. In Vietnamese, stripping diacritics can collapse words with different meanings into the same value; decide based on business requirements.
 
-## 5. Multi-fields: một chuỗi, nhiều cách lập chỉ mục
+## 5. Multi-Fields: One String, Multiple Ways to Index
 
-Trường `title` vừa cần tìm bằng từ khóa vừa cần sắp xếp theo toàn bộ tiêu đề. Thay vì gửi hai field trùng nhau trong document, định nghĩa **multi-fields**:
+The `title` field needs both keyword search and sorting by full title. Instead of sending two duplicate fields in the document, define **multi-fields**:
 
 ~~~json
 {
@@ -241,11 +241,11 @@ Trường `title` vừa cần tìm bằng từ khóa vừa cần sắp xếp the
 }
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Một giá trị _source.title: Wireless Bluetooth Headphones"] --> B["title: text + standard analyzer"]
+    A["Single value _source.title: Wireless Bluetooth Headphones"] --> B["title: text + standard analyzer"]
     A --> C["title.raw: keyword"]
     B --> D["wireless | bluetooth | headphones"]
     C --> E["Wireless Bluetooth Headphones"]
@@ -253,7 +253,7 @@ flowchart TD
     E --> G["term / sort / terms aggregation"]
 ~~~
 
-Với document:
+With the document:
 
 ~~~json
 {
@@ -261,7 +261,7 @@ Với document:
 }
 ~~~
 
-có thể truy vấn:
+you can query:
 
 ~~~json
 {
@@ -273,7 +273,7 @@ có thể truy vấn:
 }
 ~~~
 
-hoặc:
+or:
 
 ~~~json
 {
@@ -285,42 +285,42 @@ hoặc:
 }
 ~~~
 
-**`title.raw` là subfield trong mapping; không phải object `title.raw` mới trong `_source`.** Thông thường GET document vẫn trả `"title": "Wireless Bluetooth Headphones"` một lần. Multi-fields tạo cấu trúc lập chỉ mục bổ sung và có chi phí storage/ingest, nhưng không buộc ứng dụng tự nhân đôi giá trị trong JSON nghiệp vụ.
+**`title.raw` is a subfield in the mapping; it is not a new `title.raw` object inside `_source`.** Normally, getting the document still returns `"title": "Wireless Bluetooth Headphones"` once. Multi-fields create additional indexing structures with storage/ingest overhead, without forcing the application to duplicate values in business JSON.
 
-Tên `raw` chỉ là quy ước. Có thể dùng `title.keyword`, `title.exact` hoặc tên khác do đội kỹ thuật chọn. Không được mặc định mọi field `text` trong mọi index đều có sẵn `.keyword`; hãy kiểm tra mapping thực.
+The name `raw` is merely a convention. You can use `title.keyword`, `title.exact`, or another team convention. Never assume every `text` field in every index automatically has `.keyword`; inspect the actual mapping.
 
-### 5.1. `ignore_above` trên subfield keyword
+### 5.1. `ignore_above` on a Keyword Subfield
 
-Trong ví dụ, `ignore_above: 256` nghĩa là giá trị chuỗi quá dài so với ngưỡng sẽ **không được index vào `title.raw`**. Nó vẫn có thể tồn tại trong `_source.title` và được tìm bằng `title` kiểu `text`.
+In the example, `ignore_above: 256` means string values exceeding the threshold will **not be indexed into `title.raw`**. They can still exist in `_source.title` and be found via the `text` field `title`.
 
-Hệ quả:
+Consequences:
 
-- Term query trên `title.raw` có thể không tìm thấy tiêu đề dài vượt ngưỡng.
-- Sort/aggregation theo `title.raw` có thể coi document đó như **thiếu giá trị subfield**.
-- Không nên nhầm việc keyword bị bỏ qua với việc toàn bộ document bị từ chối hoặc `_source.title` bị cắt ngắn.
+- A `term` query on `title.raw` may not find titles longer than the threshold.
+- Sorting/aggregating on `title.raw` may treat such documents as **missing the subfield value**.
+- Do not confuse skipping the keyword subfield with rejecting the entire document or truncating `_source.title`.
 
-Chọn ngưỡng theo dữ liệu thực tế; với identifier ngắn có thể phù hợp, với tên tài liệu dài cần đánh giá giới hạn và chi phí. Hành vi chi tiết còn tùy kiểu index, phiên bản và thiết lập `_source`.
+Pick thresholds from real data; short thresholds may suit short identifiers, whereas long document names require evaluating limits and costs. Exact behavior also depends on index type, version, and `_source` configuration.
 
-### 5.2. Không dùng `fielddata=true` chỉ để chữa lỗi aggregation
+### 5.2. Do Not Use `fielddata=true` Just to Fix Aggregation Errors
 
-Với `text`, `terms aggregation` và sort trực tiếp thường bị từ chối bởi vì **`fielddata` mặc định tắt**. Có thể bật `fielddata` trong những trường hợp chuyên biệt, nhưng cơ chế này nạp dữ liệu phục vụ truy vấn vào **JVM heap**, có thể gây tăng bộ nhớ và latency. Đặc biệt, aggregation trực tiếp trên `text` có thể phân nhóm theo **token sau phân tích**, không phải nguyên tên sản phẩm.
+On `text`, `terms` aggregations and direct sorting are normally rejected because **`fielddata` is disabled by default**. `fielddata` can be enabled in specialized cases, but it loads query-time data into **JVM heap**, risking higher memory usage and latency. Moreover, aggregating directly on `text` groups by **analyzed tokens**, not by full product names.
 
-Cho nhu cầu phân nhóm và sắp xếp theo toàn bộ chuỗi, ưu tiên:
+For grouping and sorting by whole strings, prefer:
 
 ~~~text
 title       -> text     -> match / match_phrase
 title.raw   -> keyword  -> sort / terms aggregation
 brand       -> keyword  -> exact filter / terms aggregation
-brand.ci    -> keyword + normalizer -> filter/aggregation không phân biệt hoa thường
+brand.ci    -> keyword + normalizer -> case-insensitive filter/aggregation
 ~~~
 
-Trong một số phiên bản Elasticsearch mới, `text` có tùy chọn `doc_values` cho retrieval/ES|QL; điều đó **không biến text thành field sort/aggregation thông thường**. Hãy dựa vào API và phiên bản thực tế.
+In newer Elasticsearch versions, `text` has a `doc_values` option for retrieval/ES|QL; that **does not turn `text` into a standard sort/aggregation field**. Always verify against the actual API and version.
 
-## 6. Thực hành REST API với sản phẩm
+## 6. Hands-On REST API With Products
 
-Bài lab dùng **một index thử nghiệm**, không yêu cầu thay đổi cluster hay xóa dữ liệu ứng dụng. Các ví dụ dùng Bash + `curl`. Với Windows PowerShell, điều chỉnh cú pháp biến môi trường hoặc chạy trong WSL/Git Bash. Trong Elastic Cloud Serverless, những tùy chọn index và quyền quản trị có thể bị giới hạn theo dịch vụ; nguyên tắc `text`/`keyword` vẫn giữ ý nghĩa, nhưng cần kiểm tra API hỗ trợ.
+This lab uses a **test index**, requiring no cluster changes or deletion of application data. Examples use Bash + `curl`. On Windows PowerShell, adapt environment variable syntax or run inside WSL/Git Bash. In Elastic Cloud Serverless, certain index options and admin permissions may be restricted by the service; `text`/`keyword` principles still apply, though supported APIs should be checked.
 
-Chuẩn bị endpoint HTTPS và API key:
+Prepare the HTTPS endpoint and API key:
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -328,9 +328,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_text_keyword_003"
 ~~~
 
-Đây là placeholder. Không commit API key, nhúng key vào code, lưu trong log hay chia sẻ credential thật. Dùng tài khoản chỉ có quyền cần thiết để thao tác index lab.
+These are placeholders. Never commit API keys, embed keys in code, store them in logs, or share real credentials. Use an account with only the permissions needed for the lab index.
 
-### Bước 1. Tạo mapping có `text`, `keyword` và normalizer
+### Step 1. Create Mapping With `text`, `keyword`, and Normalizer
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -378,24 +378,24 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Giải thích mapping:
+Mapping breakdown:
 
-| Field | Kiểu | Vai trò |
+| Field | Type | Role |
 |---|---|---|
-| `title` | `text` với `standard` | Tìm kiếm từ/cụm từ |
-| `title.raw` | `keyword` | Tên nguyên vẹn để sort/filter/aggregation |
-| `brand` | `keyword` mặc định | So khớp tên hãng đúng chữ hoa/thường |
-| `brand.ci` | `keyword` có `lower_ascii` | Chuẩn hóa brand để lọc hoặc phân nhóm |
-| `sku` | `keyword` | Mã SKU nguyên vẹn |
-| `category` | `keyword` | Bộ lọc danh mục |
-| `available` | `boolean` | Bộ lọc tình trạng hàng |
-| `price` | `long` | Khoảng giá, sắp xếp số |
+| `title` | `text` with `standard` | Word/phrase search |
+| `title.raw` | `keyword` | Intact title for sort/filter/aggregation |
+| `brand` | Default `keyword` | Case-sensitive brand matching |
+| `brand.ci` | `keyword` with `lower_ascii` | Normalized brand for filtering or grouping |
+| `sku` | `keyword` | Intact SKU code |
+| `category` | `keyword` | Category filter |
+| `available` | `boolean` | Availability filter |
+| `price` | `long` | Price ranges, numeric sorting |
 
-Lệnh `PUT /{index}` khi index đã tồn tại sẽ không tự thay mapping. Nếu `lab_text_keyword_003` đã tồn tại, kiểm tra chủ sở hữu và chọn tên lab khác; **không xóa một index có sẵn chỉ để chạy lại ví dụ**.
+Running `PUT /{index}` when the index already exists will not automatically replace its mapping. If `lab_text_keyword_003` already exists, check the owner and pick another lab name; **do not delete an existing index just to re-run the example**.
 
-### Bước 2. Dùng Analyze API để nhìn thấy token
+### Step 2. Use the Analyze API to Inspect Tokens
 
-Kiểm tra analyzer `standard` được gán cho field `title`:
+Check the `standard` analyzer assigned to `title`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -408,15 +408,15 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Quan sát mảng `tokens` trong JSON phản hồi. Với `standard`, các giá trị `token` mong đợi:
+Observe the `tokens` array in the JSON response. With `standard`, expected `token` values:
 
 ~~~json
 ["wireless", "bluetooth", "headphones"]
 ~~~
 
-Đây là **danh sách token rút gọn** để học; response thật chứa object với `token`, `start_offset`, `end_offset`, `type` và `position`.
+This is an **abbreviated token list** for learning; the actual response contains objects with `token`, `start_offset`, `end_offset`, `type`, and `position`.
 
-Để thấy cơ chế giữ nguyên cả chuỗi, dùng built-in `keyword` analyzer:
+To see whole-string preservation, use the built-in `keyword` analyzer:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -429,15 +429,15 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả rút gọn chỉ có **một token**:
+The abbreviated result has only **one token**:
 
 ~~~json
 ["Wireless Bluetooth Headphones"]
 ~~~
 
-`keyword` **analyzer** ở ví dụ này là công cụ minh họa việc không tách chuỗi, còn mapping `keyword` thường dùng cơ chế keyword field với `normalizer` tùy chọn.
+The `keyword` **analyzer** in this example is a tool illustrating non-splitting, whereas a `keyword` mapping uses the keyword field mechanism with an optional `normalizer`.
 
-Kiểm tra `normalizer` đã định nghĩa trong settings:
+Test the `normalizer` defined in settings:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -450,15 +450,15 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả rút gọn:
+Abbreviated result:
 
 ~~~json
 ["sonicpro"]
 ~~~
 
-So sánh `standard` **tách từ**, `keyword` analyzer **giữ nguyên chuỗi**, và normalizer `lower_ascii` **chuẩn hóa nhưng vẫn giữ một giá trị**.
+Compare `standard` **splitting words**, `keyword` analyzer **preserving the string**, and normalizer `lower_ascii` **normalizing while keeping one value**.
 
-### Bước 3. Ghi ba document với chữ hoa/thường khác nhau
+### Step 3. Write Three Documents With Different Casing
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -501,7 +501,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Các request cố ý dùng `refresh=false` để tránh ép refresh từng document. Trước khi chạy search, kích hoạt refresh **chỉ cho index lab**:
+These requests intentionally use `refresh=false` to avoid forcing refresh per document. Before running searches, trigger a refresh **only on the lab index**:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -513,9 +513,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Khi cả ba PUT và refresh thành công, `_count` mong đợi là **3**. Nếu khác, kiểm tra response ghi, index name và lỗi mapping trước khi làm tiếp.
+When all three PUTs and the refresh succeed, `_count` is expected to be **3**. If different, check write responses, index name, and mapping errors before proceeding.
 
-### Bước 4. `match` trên text: tìm theo từng term
+### Step 4. `match` on `text`: Searching by Term
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -532,9 +532,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Dù người dùng viết **`BLUETOOTH`** bằng chữ hoa, `standard` analyzer biến truy vấn thành `bluetooth` và đối chiếu term đã được lower-case khi index. Kỳ vọng tìm được **ID 1 và ID 2**. Thứ tự và giá trị `_score` có thể khác nhau; không dựa vào score cụ thể trong một ví dụ nhỏ.
+Even though the user typed **`BLUETOOTH`** in uppercase, the `standard` analyzer lowercases the query to `bluetooth` and matches the lowercased terms indexed earlier. Expect **ID 1 and ID 2**. Ordering and `_score` values may differ; do not depend on specific scores in a small example.
 
-Thử tìm hai term cùng lúc:
+Try matching two terms at once:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -553,9 +553,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng chỉ có **ID 1**, vì ID 3 chứa `headphones` nhưng không chứa `wireless`. Đây là tìm các **term**; không bắt buộc chúng đứng sát nhau.
+Expect only **ID 1**, because ID 3 contains `headphones` but not `wireless`. This matches **terms**; they do not have to be adjacent.
 
-### Bước 5. `term` trên keyword: khớp chuỗi nguyên vẹn
+### Step 5. `term` on `keyword`: Exact Whole-String Matching
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -571,9 +571,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng chỉ có **ID 1**. Chuỗi `"Wireless"` hoặc `"Bluetooth"` đơn lẻ **không khớp** `title.raw` theo `term`, bởi subfield đó lưu toàn bộ tiêu đề dưới dạng một term.
+Expect only **ID 1**. Standalone `"Wireless"` or `"Bluetooth"` **will not match** `title.raw` via `term`, since that subfield stores the entire title as a single term.
 
-Đối chiếu thêm:
+Cross-check further:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -589,11 +589,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng chỉ có **ID 1**. Điều này thể hiện `keyword` phù hợp với ID/mã chính xác.
+Expect only **ID 1**. This demonstrates that `keyword` fits exact IDs/codes.
 
-### Bước 6. Cạm bẫy: `term` trên text và chữ hoa
+### Step 6. Pitfall: `term` on `text` and Uppercase
 
-Thử cố tình sử dụng `term` trên `title`:
+Intentionally try `term` on `title`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -609,9 +609,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng **0 hit** với mapping hiện tại, vì `term` không phân tích truy vấn thành chữ thường trong trường hợp này, trong khi index chứa `bluetooth`.
+Expect **0 hits** with the current mapping, because `term` does not lowercase the query in this case, whereas the index holds `bluetooth`.
 
-Nếu thay bằng `"bluetooth"`:
+If replaced with `"bluetooth"`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -627,13 +627,13 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-thì có thể khớp **ID 1 và ID 2**, vì **`bluetooth` đúng là một term đã được lập chỉ mục**.
+it can match **ID 1 and ID 2**, because **`bluetooth` is indeed an indexed term**.
 
-**Kết luận chính xác:** `term` trên `text` không phải “luôn luôn 0 hit”, nhưng **rất dễ sai** khi ứng dụng truyền câu tự nhiên và kỳ vọng phân tích văn bản. Dùng `match` cho full-text, `term` cho giá trị nguyên vẹn trên `keyword`.
+**Exact conclusion:** `term` on `text` is not "always 0 hits," yet it is **highly error-prone** when applications pass natural-language queries expecting text analysis. Use `match` for full-text and `term` for intact values on `keyword`.
 
-### Bước 7. So sánh aggregation trên keyword và keyword đã normalizer
+### Step 7. Comparing Aggregations on `keyword` vs. Normalized `keyword`
 
-Đếm số sản phẩm theo hãng với `brand` **giữ nguyên chữ hoa/thường**:
+Count products by brand with `brand` **preserving case**:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -653,7 +653,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Các bucket có dạng khái niệm:
+Conceptual buckets:
 
 ~~~json
 [
@@ -663,7 +663,7 @@ Các bucket có dạng khái niệm:
 ]
 ~~~
 
-Với `brand.ci` **có normalizer**:
+With `brand.ci` **having a normalizer**:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -683,7 +683,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Các bucket mong đợi:
+Expected buckets:
 
 ~~~json
 [
@@ -692,9 +692,9 @@ Các bucket mong đợi:
 ]
 ~~~
 
-**Thứ tự bucket** có thể dựa trên số lượng document và quy tắc sắp xếp tie-break của terms aggregation, nên các danh sách JSON trên chỉ minh họa **giá trị và số đếm**, không phải thứ tự bắt buộc. `_source.brand` của ID 1 vẫn là `"SonicPro"` khi dùng cách lưu `_source` thông thường.
+**Bucket ordering** depends on document counts and tie-breaking sort rules of `terms` aggregations, so the JSON lists above illustrate **values and counts**, not mandatory order. `_source.brand` of ID 1 remains `"SonicPro"` under standard `_source` storage.
 
-### Bước 8. Sort theo keyword subfield
+### Step 8. Sorting by Keyword Subfield
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -711,11 +711,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Lệnh sắp xếp theo **toàn bộ giá trị `title.raw`**, không sắp xếp theo độ phù hợp của từng token. Nếu muốn xếp theo **relevance**, không nên chỉ định sort theo `title.raw` rồi kỳ vọng thứ tự `_score` vẫn được ưu tiên. Nếu muốn collation/so sánh không phân biệt hoa thường, thiết kế một subfield `keyword` có normalizer thích hợp.
+This sorts by the **full value of `title.raw`**, not by per-token relevance. If you want **relevance** ranking, do not specify sorting by `title.raw` and still expect `_score` ordering to take priority. For case-insensitive collation/comparison, design a `keyword` subfield with a suitable normalizer.
 
-Thử sort trên `title` trực tiếp thường gặp lỗi `fielddata is disabled` trong cấu hình này. Cách chữa đúng cho bài toán sort theo chuỗi nguyên vẹn là **`title.raw`**, không phải bật fielddata tùy tiện.
+Trying to sort directly on `title` typically produces a `fielddata is disabled` error under this configuration. The right fix for sorting by whole string is **`title.raw`**, not arbitrarily enabling fielddata.
 
-### Bước 9. Kết hợp search text và filter keyword
+### Step 9. Combining `text` Search and `keyword` Filters
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -743,14 +743,14 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Mong đợi:
+Expected:
 
-- **ID 1 và ID 2** khớp `match title=bluetooth`.
-- Điều kiện `category=audio` và `available=true` nằm trong **filter context**, không góp điểm vào `_score` của truy vấn full-text.
-- Aggregation `by_brand` có bucket `sonicpro` với **`doc_count=2`**.
-- Đây là mẫu Query DSL phổ biến của ứng dụng thương mại điện tử: **full-text search + filter chính xác + aggregation theo nhãn**.
+- **ID 1 and ID 2** match `match title=bluetooth`.
+- `category=audio` and `available=true` sit in **filter context**, contributing nothing to the full-text query's `_score`.
+- Aggregation `by_brand` has bucket `sonicpro` with **`doc_count=2`**.
+- This is the classic Query DSL pattern for e-commerce applications: **full-text search + exact filters + label aggregation**.
 
-### Bước 10. Kiểm tra mapping và khả năng của field
+### Step 10. Inspect Mapping and Field Capabilities
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -762,11 +762,11 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-`_field_caps` giúp xem **kiểu field**, `searchable` và `aggregatable` theo khả năng của index/mapping. Khi câu truy vấn bị lỗi, hãy **kiểm tra mapping thật** thay vì mặc định một field là keyword chỉ vì tên nó giống mã hoặc nhãn.
+`_field_caps` inspects **field types**, `searchable`, and `aggregatable` capabilities across the index/mapping. When a query fails, **check the actual mapping** instead of assuming a field is keyword just because its name looks like a code or label.
 
-### Bước 11. Dọn index lab
+### Step 11. Clean Up Lab Index
 
-Khi chắc chắn `lab_text_keyword_003` do bạn tạo và không còn cần dữ liệu:
+Once sure `lab_text_keyword_003` was created by you and its data is no longer needed:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -774,88 +774,88 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-`DELETE /{index}` xóa **toàn bộ index**, không chỉ ba document. Đừng chạy nếu tên index bị đổi sang dữ liệu đang sử dụng.
+`DELETE /{index}` deletes the **entire index**, not just three documents. Do not run it if the index name was changed to data currently in use.
 
-## 7. Diễn giải kết quả: tại sao chọn sai field cho kết quả sai?
+## 7. Interpreting Results: Why Picking the Wrong Field Gives Wrong Answers
 
-Bảng dự kiến cho **đúng ba document** và mapping của lab:
+Expected table for **exactly three documents** and the lab mapping:
 
-| Câu hỏi | Field + Query DSL | Kết quả kỳ vọng |
+| Question | Field + Query DSL | Expected Result |
 |---|---|---|
-| Có tiêu đề chứa từ Bluetooth? | `match title="BLUETOOTH"` | ID 1, 2 |
-| Có cả hai term wireless và headphones? | `match title`, `operator=and` | ID 1 |
-| Tiêu đề nguyên văn bằng "Wireless Bluetooth Headphones"? | `term title.raw` | ID 1 |
-| Tìm mã chính xác SP-001? | `term sku="SP-001"` | ID 1 |
-| Dùng `term title="Bluetooth"`? | Truy vấn term không phân tích hoa/thường | 0 hit |
-| Dùng `term title="bluetooth"`? | Đúng term đã index | ID 1, 2 |
-| Đếm hãng theo giá trị gốc | `terms agg brand` | SonicPro:1; sonicpro:1; Acme:1 |
-| Đếm hãng không phân biệt hoa/thường | `terms agg brand.ci` | sonicpro:2; acme:1 |
-| Sắp xếp theo tiêu đề nguyên văn | `sort title.raw asc` | Thứ tự chuỗi của toàn tiêu đề |
-| Lọc danh mục nhưng vẫn tính relevance theo title | `bool.must match title` + `bool.filter term category` | Hits được lọc; điểm chủ yếu do text query |
+| Title contains Bluetooth? | `match title="BLUETOOTH"` | ID 1, 2 |
+| Contains both terms wireless and headphones? | `match title`, `operator=and` | ID 1 |
+| Exact full title equals "Wireless Bluetooth Headphones"? | `term title.raw` | ID 1 |
+| Find exact code SP-001? | `term sku="SP-001"` | ID 1 |
+| Use `term title="Bluetooth"`? | Unanalyzed term query with uppercase | 0 hits |
+| Use `term title="bluetooth"`? | Matches indexed term | ID 1, 2 |
+| Count brands by original value | `terms agg brand` | SonicPro:1; sonicpro:1; Acme:1 |
+| Count brands case-insensitively | `terms agg brand.ci` | sonicpro:2; acme:1 |
+| Sort by full title | `sort title.raw asc` | String order of full titles |
+| Filter category while scoring title relevance | `bool.must match title` + `bool.filter term category` | Filtered hits; score driven mainly by text query |
 
-Nếu response khác, kiểm tra lần lượt: status các lệnh PUT, `_count`, hoạt động refresh, tên index, mapping, analyzer, danh sách token và filter. Không tự kết luận “Elasticsearch tìm sai” trước khi xác minh field type và query context.
+If the response differs, check in order: PUT statuses, `_count`, refresh activity, index name, mapping, analyzer, token list, and filters. Never conclude "Elasticsearch searched wrong" before verifying field types and query context.
 
-## 8. Những bẫy mapping quan trọng
+## 8. Crucial Mapping Pitfalls
 
-### 8.1. Dynamic mapping không thay thế thiết kế schema
+### 8.1. Dynamic Mapping Does Not Replace Schema Design
 
-Khi không khai báo mapping, Elasticsearch có cơ chế **dynamic mapping** để phát hiện field mới. Trong nhiều cấu hình phổ biến, một chuỗi có thể tạo field `text` kèm subfield `keyword`, nhưng **không nên dựa vào điều này trên mọi phiên bản, index mode và template**.
+When mapping is omitted, Elasticsearch uses **dynamic mapping** to detect new fields. In many common configurations, a string may generate a `text` field with a `keyword` subfield, but **do not rely on this across all versions, index modes, and templates**.
 
-Ví dụ một index có sẵn template khai báo `status` là `text`, nhưng ứng dụng dùng `terms aggregation` trên `status` sẽ gặp lỗi hoặc hành vi không mong muốn. Định nghĩa schema tường minh cho những field nghiệp vụ quan trọng ngay từ đầu.
+For instance, an index with an existing template declaring `status` as `text` will cause errors or unintended behavior if the application runs a `terms` aggregation on `status`. Define explicit schemas for key business fields from the start.
 
-Dynamic mapping cũng có thể dẫn đến **mapping explosion** nếu document liên tục thêm field tên mới; số lượng field lớn ảnh hưởng bộ nhớ, vận hành và quản trị index.
+Dynamic mapping can also lead to **mapping explosion** if documents continuously introduce new field names; large field counts impact memory, operations, and index management.
 
-### 8.2. Không thay đổi tùy ý kiểu `text` thành `keyword` trên field đã có dữ liệu
+### 8.2. Do Not Arbitrarily Change `text` to `keyword` on a Populated Field
 
-Một field đã map thành `text` thường **không thể đổi trực tiếp** thành `keyword` bằng Update Mapping API. Các bước an toàn khi cần thay đổi kiểu chính:
+A field already mapped as `text` generally **cannot be changed directly** to `keyword` via the Update Mapping API. Safe steps when a primary type change is needed:
 
-1. Xác định field cũ, các API/query đang phụ thuộc và mapping mới mong muốn.
-2. Tạo index đích với mapping đúng (bao gồm analyzer/normalizer).
-3. Dùng `_reindex` hoặc pipeline nạp dữ liệu phù hợp.
-4. So sánh số document, chất lượng tìm kiếm, kết quả filter/sort/aggregation.
-5. Chuyển alias hoặc endpoint theo kế hoạch cutover; giữ phương án rollback khi cần.
+1. Identify the old field, dependent APIs/queries, and desired new mapping.
+2. Create a destination index with the right mapping (including analyzers/normalizers).
+3. Use `_reindex` or a suitable ingestion pipeline.
+4. Compare document counts, search quality, and filter/sort/aggregation results.
+5. Switch aliases or endpoints per cutover plan; keep a rollback option if needed.
 
-**Trường hợp nhẹ hơn:** có thể thêm một **multi-field** mới vào mapping của field hiện hữu trong những trường hợp được hỗ trợ. Tuy nhiên **document đã tồn tại không tự có index data cho subfield mới**; cần `_update_by_query` hoặc reindex phù hợp để điền giá trị. Lệnh tạo subfield không tự sửa toàn bộ dữ liệu quá khứ.
+**Lighter-weight case:** you can add a new **multi-field** to an existing field's mapping when supported. However, **existing documents do not automatically receive indexed data for the new subfield**; run `_update_by_query` or reindex as appropriate to populate values. Creating a subfield does not automatically rewrite historical data.
 
-### 8.3. `_source` và term không giống nhau
+### 8.3. `_source` and Terms Are Not the Same
 
-`_source` là biểu diễn document được lưu/khôi phục theo cấu hình index; term là đơn vị tra cứu của Lucene. Việc thấy `"SonicPro"` trong `_source.brand` không có nghĩa chắc chắn `term brand.ci="SonicPro"` sẽ tìm theo đúng chữ hoa hay xuất hiện bucket `SonicPro`; `brand.ci` có normalizer làm thay đổi giá trị index.
+`_source` is the stored/restored document representation per index configuration; a term is Lucene's lookup unit. Seeing `"SonicPro"` in `_source.brand` does not guarantee `term brand.ci="SonicPro"` will match uppercase or yield a `SonicPro` bucket; `brand.ci` has a normalizer altering the indexed value.
 
-Tương tự, không thể nhìn `_source.title` và đoán mọi token. Hãy dùng **`_analyze`** với field analyzer thực tế.
+Similarly, you cannot look at `_source.title` and guess every token. Use **`_analyze`** with the actual field analyzer.
 
-### 8.4. `keyword` không có nghĩa mọi kiểu fuzzy/full-text đều phù hợp
+### 8.4. `keyword` Does Not Suit Every Fuzzy/Full-Text Style
 
-Có những Query DSL như `prefix`, `wildcard` hoặc `regexp` có thể áp dụng cho keyword trong những trường hợp được phép, nhưng hiệu năng và mức độ hỗ trợ phụ thuộc cấu hình. Truy vấn một đoạn bất kỳ trong chuỗi dài, gợi ý gõ từng ký tự hoặc tìm lỗi chính tả **không nên** chỉ giải quyết bằng cách gửi wildcard liên tục tới mọi keyword field.
+Query DSL options like `prefix`, `wildcard`, or `regexp` can apply to keyword in permitted cases, though performance and support depend on configuration. Matching arbitrary substrings in long strings, keystroke suggestions, or typo tolerance **should not** be solved solely by firing wildcards at every keyword field.
 
-Với nhu cầu autocomplete, cân nhắc cấu trúc chuyên dụng như n-gram, `search_as_you_type`, completion suggester hoặc index phụ, sau khi đo theo workload thật.
+For autocomplete requirements, consider dedicated structures like n-grams, `search_as_you_type`, completion suggester, or a secondary index, after benchmarking on a real workload.
 
-### 8.5. `keyword` và bảo mật
+### 8.5. `keyword` and Security
 
-Field `tenant_id` kiểu `keyword` có thể lọc chính xác theo tenant, nhưng **lọc trên Query DSL không thay thế phân quyền**. Ứng dụng phải xác nhận tenant của người gọi, kiểm soát index/role và không cho phép người dùng tự bỏ filter để xem tài liệu của tenant khác.
+A `keyword` field `tenant_id` can filter accurately by tenant, yet **Query DSL filtering does not replace authorization**. Applications must verify the caller's tenant, control index/role access, and never let users drop filters to view another tenant's documents.
 
-## 9. Kiểm tra chất lượng tìm kiếm và hiệu năng
+## 9. Testing Search Quality and Performance
 
-Để so sánh schema trong môi trường thực, xây một tập tài liệu và query mẫu đại diện:
+To compare schemas in a real environment, build a representative sample document set and query suite:
 
-| Phép kiểm | Mục tiêu | Mẫu đo |
+| Check | Goal | Measurement |
 |---|---|---|
-| Search theo từ | `text` trả document liên quan | Precision/recall hoặc đánh giá relevance thủ công |
-| Search theo cụm | `match_phrase` tôn trọng vị trí term | Số hit đúng/sai |
-| Lookup theo mã | `keyword` giữ nguyên ký tự và số 0 | Tỷ lệ exact match |
-| Filter theo category/brand | Không chọn nhầm giá trị | Correctness và latency |
-| Aggregation theo brand | Không vỡ bucket do hoa/thường | Bucket count, doc_count |
-| Sorting theo title | Dùng keyword subfield với thứ tự phù hợp | Kiểm tra thứ tự, giá trị thiếu |
-| Tài nguyên | Chi phí multi-fields | Kích thước index, indexing throughput, heap, query latency |
+| Word search | `text` returns relevant documents | Precision/recall or manual relevance evaluation |
+| Phrase search | `match_phrase` respects term positions | True/false hit counts |
+| Code lookup | `keyword` preserves characters and leading zeros | Exact match accuracy |
+| Category/brand filter | Does not select wrong values | Correctness and latency |
+| Brand aggregation | Does not fragment buckets by casing | Bucket count, `doc_count` |
+| Title sorting | Uses keyword subfield with appropriate order | Check ordering, missing values |
+| Resources | Cost of multi-fields | Index size, indexing throughput, heap, query latency |
 
-Bật thêm subfield `keyword` có thể tăng dung lượng index và công việc ghi. Tuy nhiên đổi lại, sort và terms aggregation được phục vụ đúng cấu trúc. Ngược lại, bật `fielddata` trên text để “chữa tạm” có thể tạo chi phí heap không mong muốn và cho kết quả phân nhóm theo token.
+Enabling an extra `keyword` subfield increases index size and write work. In return, sorting and terms aggregations use proper structures. Conversely, enabling `fielddata` on `text` as a "quick fix" can create unwanted heap pressure and group by individual tokens.
 
-Với hệ thống kết hợp **full-text và vector search**, `text` vẫn dùng cho truy vấn lexical, `keyword` thường dùng filter metadata, còn embedding thường có field `dense_vector` hoặc khả năng vector phù hợp phiên bản. Đừng lưu embedding trong `text` hay `keyword` rồi kỳ vọng tự có khả năng kNN.
+In systems combining **full-text and vector search**, `text` still handles lexical queries, `keyword` typically handles metadata filters, while embeddings use `dense_vector` or version-appropriate vector fields. Do not store embeddings inside `text` or `keyword` expecting automatic kNN capabilities.
 
-## 10. Gợi ý cho Java và Spring Data Elasticsearch
+## 10. Tips for Java and Spring Data Elasticsearch
 
-Khi viết ứng dụng Java/Spring Boot, một lỗi phổ biến là dùng tên field Java để suy đoán mapping Elasticsearch. **Kiểu Java `String` không quyết định field Elasticsearch là `text` hay `keyword`**. Điều này do mapping/index template và cấu hình indexing quyết định.
+When writing Java/Spring Boot applications, a common mistake is guessing the Elasticsearch mapping from Java field types. **Java's `String` type does not decide whether an Elasticsearch field is `text` or `keyword`.** That is determined by mappings/index templates and indexing configuration.
 
-Chẳng hạn một DTO nghiệp vụ có:
+For example, a business DTO has:
 
 ~~~java
 public record ProductDocument(
@@ -868,59 +868,59 @@ public record ProductDocument(
 ) {}
 ~~~
 
-Cả `title`, `brand`, `sku`, `category` đều là `String` ở Java, nhưng chúng có những yêu cầu truy vấn khác nhau. Lớp quản lý index/schema phải thiết lập `title` là text với subfield keyword, còn `brand`, `sku`, `category` là keyword theo quyết định nghiệp vụ.
+`title`, `brand`, `sku`, and `category` are all `String` in Java, yet they have different query requirements. The index/schema management layer must set `title` as `text` with a `keyword` subfield, and `brand`, `sku`, `category` as `keyword` per business decisions.
 
-Khi dùng **Spring Data Elasticsearch**, có thể sử dụng mapping bằng annotation hoặc quản lý mapping tường minh bằng API/schema deployment. Hãy đối chiếu annotation và client API theo **phiên bản Spring Data Elasticsearch thực tế**; trước khi chạy ứng dụng, kiểm tra output của `GET /{index}/_mapping`. Không nên chỉ dựa vào việc code biên dịch thành công để kết luận mapping đúng.
+When using **Spring Data Elasticsearch**, you can define mappings via annotations or manage mappings explicitly via API/schema deployment. Check annotations and client APIs against your **actual Spring Data Elasticsearch version**; before running the app, verify `GET /{index}/_mapping` output. Do not assume the mapping is right just because the code compiles.
 
-Một repository search sản phẩm nên biểu đạt rõ nhu cầu:
+A product search repository should express requirements clearly:
 
 ~~~text
 searchProducts(text, category, brand, page)
   -> match title [text]
   -> term  category [keyword]
-  -> term  brand.ci [keyword đã chuẩn hóa] nếu yêu cầu không phân biệt hoa/thường
-  -> sort  title.raw [keyword] nếu sắp theo tiêu đề
+  -> term  brand.ci [normalized keyword] if case-insensitive requested
+  -> sort  title.raw [keyword] if sorting by title
 ~~~
 
-Phân tách rõ field truy vấn giúp dễ bảo trì khi thay analyzer hoặc thêm bộ lọc mới. Nếu cần migration schema, quản lý index version/alias và kế hoạch reindex riêng khỏi logic controller.
+Separating query fields clearly simplifies maintenance when changing analyzers or adding filters. For schema migrations, keep index versions/aliases and reindex plans separate from controller logic.
 
-## 11. Câu hỏi tự kiểm tra và bài tập
+## 11. Self-Check Questions and Exercises
 
-1. Vì sao chuỗi `Wireless Bluetooth Headphones` tạo được nhiều term trong `text` nhưng chỉ một term trong `keyword` mặc định?
-2. Khác nhau giữa **`analyzer`** và **`normalizer`** là gì? Cho ví dụ nào cần `lowercase` và ví dụ nào tuyệt đối phải giữ nguyên chữ hoa?
-3. Truy vấn `term title="Bluetooth"` trả 0 hit, còn `term title="bluetooth"` trả 2 hit trong lab. Điều này nói gì về index-time analysis và query-time analysis?
-4. Khi muốn vừa tìm sản phẩm theo từ khóa vừa sắp xếp theo tên đầy đủ, bạn sẽ thiết kế mapping `title` như thế nào?
-5. Vì sao `terms aggregation` trực tiếp trên `text` thường không hợp lý, ngay cả khi có thể bật `fielddata`?
-6. Hai document có `brand="SonicPro"` và `brand="sonicpro"`. Bạn sẽ chọn loại field nào để phân thành hai bucket riêng, và loại nào để gộp chung?
-7. Với `title.raw` có `ignore_above:256`, document có title dài hơn ngưỡng còn tìm được trên `title` không? Vì sao aggregation theo `title.raw` có thể thiếu document đó?
-8. Một hệ thống đã có hàng triệu document với field `status` kiểu text; đội ngũ muốn đổi thành keyword. Vì sao chỉ đổi mapping hiện có thường không đủ? Nêu phương án migration.
-9. Hãy viết một Query DSL kết hợp `match title`, `term category`, `range price` và `terms aggregation brand.ci`. Giải thích phần nào đóng góp relevance và phần nào chỉ lọc.
-10. Vì sao việc chọn `keyword` cho `tenant_id` không tự bảo đảm người dùng chỉ xem được dữ liệu của tenant mình?
+1. Why does the string `Wireless Bluetooth Headphones` produce multiple terms in `text` but only one term in a default `keyword`?
+2. What is the difference between an **`analyzer`** and a **`normalizer`**? Give an example needing `lowercase` and an example where uppercase must strictly be preserved.
+3. `term title="Bluetooth"` returned 0 hits, while `term title="bluetooth"` returned 2 hits in the lab. What does this say about index-time vs. query-time analysis?
+4. When you need both keyword search and sorting by full name on products, how would you design the mapping for `title`?
+5. Why is a direct `terms` aggregation on `text` usually unreasonable, even when `fielddata` can be enabled?
+6. Two documents have `brand="SonicPro"` and `brand="sonicpro"`. Which field type would you choose to separate them into two buckets, and which to merge them?
+7. With `title.raw` having `ignore_above:256`, can a document with a title longer than the threshold still be found on `title`? Why might an aggregation on `title.raw` miss that document?
+8. A system already has millions of documents with `status` mapped as `text`; the team wants to switch it to `keyword`. Why is merely modifying the existing mapping usually insufficient? Outline a migration plan.
+9. Write a Query DSL combining `match title`, `term category`, `range price`, and `terms` aggregation on `brand.ci`. Explain which parts contribute to relevance and which only filter.
+10. Why does choosing `keyword` for `tenant_id` not automatically guarantee users only see data from their own tenant?
 
-## 12. Checklist lựa chọn mapping
+## 12. Mapping Selection Checklist
 
-- [ ] Biết field là **nội dung tìm theo từ/cụm** hay **giá trị nghiệp vụ nguyên vẹn**.
-- [ ] Dùng `text` cho full-text; chọn analyzer phù hợp với ngôn ngữ và dữ liệu.
-- [ ] Dùng `keyword` cho mã, nhãn, filter chính xác, terms aggregation và sort.
-- [ ] Dùng **multi-fields** nếu cùng chuỗi cần cả full-text search lẫn exact/sort/aggregation.
-- [ ] Quyết định rõ có hay không **normalizer** cho các field cần chuẩn hóa hoa/thường/dấu.
-- [ ] Kiểm tra `ignore_above` và ảnh hưởng đến các giá trị dài.
-- [ ] Không tùy tiện bật `fielddata` trên text để thay thế keyword subfield.
-- [ ] Kiểm tra `_mapping`, `_analyze`, `_field_caps` và kết quả Query DSL thực tế.
-- [ ] Có chiến lược **reindex/update_by_query** nếu mapping thay đổi trên index đã có document.
-- [ ] Đánh giá dữ liệu tiếng Việt, từ đồng nghĩa, giá trị thiếu và các truy vấn truy cập thực.
-- [ ] Đảm bảo schema được khai báo thống nhất giữa Elasticsearch và ứng dụng Java/Spring Data.
+- [ ] Know whether a field is **content searched by words/phrases** or an **intact business value**.
+- [ ] Use `text` for full-text; choose an analyzer suited to the language and data.
+- [ ] Use `keyword` for codes, labels, exact filters, terms aggregations, and sorting.
+- [ ] Use **multi-fields** if the same string needs both full-text search and exact/sort/aggregation.
+- [ ] Explicitly decide whether or not to attach a **normalizer** for fields needing case/diacritic normalization.
+- [ ] Check `ignore_above` and its impact on long values.
+- [ ] Do not arbitrarily enable `fielddata` on `text` as a substitute for a `keyword` subfield.
+- [ ] Verify `_mapping`, `_analyze`, `_field_caps`, and actual Query DSL results.
+- [ ] Have a **`reindex`/`update_by_query`** strategy if mappings change on a populated index.
+- [ ] Evaluate Vietnamese data, synonyms, missing values, and real access queries.
+- [ ] Ensure schemas are declared consistently between Elasticsearch and the Java/Spring Data app.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Elasticsearch — Text field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/text): text, analyzer, fielddata và các giới hạn sort/aggregation.
-- [Elasticsearch — Keyword type family](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword): các trường keyword, normalizer, `ignore_above` và doc values.
-- [Elasticsearch — Multi-fields](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/multi-fields): dùng một giá trị với nhiều cách index; lưu ý khi thêm subfield vào index đã có dữ liệu.
-- [Elasticsearch — Normalizers](https://www.elastic.co/docs/reference/text-analysis/normalizers): cấu hình chuẩn hóa keyword với một token.
-- [Elasticsearch — Standard analyzer](https://www.elastic.co/docs/reference/text-analysis/analysis-standard-analyzer): tokenizer và lowercase của analyzer mặc định.
-- [Elasticsearch — Analyze API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze): kiểm tra token theo analyzer/normalizer.
-- [Elasticsearch — Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): full-text query, `operator` và analysis.
-- [Elasticsearch — Term query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-term-query): exact term query và cảnh báo đối với field text.
-- [Elasticsearch — Manage mapping](https://www.elastic.co/docs/manage-data/data-store/mapping): thiết kế mapping, giới hạn sửa kiểu field và nguy cơ mapping explosion.
+- [Elasticsearch — Text field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/text): text, analyzers, fielddata, and sort/aggregation limitations.
+- [Elasticsearch — Keyword type family](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword): keyword fields, normalizers, `ignore_above`, and doc values.
+- [Elasticsearch — Multi-fields](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/multi-fields): using one value with multiple indexing methods; notes on adding subfields to populated indices.
+- [Elasticsearch — Normalizers](https://www.elastic.co/docs/reference/text-analysis/normalizers): configuring single-token keyword normalization.
+- [Elasticsearch — Standard analyzer](https://www.elastic.co/docs/reference/text-analysis/analysis-standard-analyzer): tokenizer and lowercase behavior of the default analyzer.
+- [Elasticsearch — Analyze API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze): inspecting tokens by analyzer/normalizer.
+- [Elasticsearch — Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): full-text query, `operator`, and analysis.
+- [Elasticsearch — Term query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-term-query): exact term query and caveats for text fields.
+- [Elasticsearch — Manage mapping](https://www.elastic.co/docs/manage-data/data-store/mapping): mapping design, field-type modification limits, and mapping explosion risks.
 
-**Ghi nhớ:** `text` phân tích chuỗi thành term để tìm kiếm theo nội dung và relevance. `keyword` giữ cả giá trị làm một term để đối chiếu, sắp xếp và phân nhóm; `normalizer` có thể chuẩn hóa nó mà không tách từ. Khi một giá trị cần cả hai hành vi, khai báo **multi-fields**, truy vấn đúng tên field và xác minh bằng `_analyze`, `_mapping` cùng các kết quả search thực tế.
+**Takeaway:** `text` analyzes strings into terms for content search and relevance. `keyword` preserves the whole value as one term for exact matching, sorting, and grouping; a `normalizer` can standardize it without splitting words. When one value requires both behaviors, declare **multi-fields**, query the exact field name, and verify using `_analyze`, `_mapping`, and real search outputs.

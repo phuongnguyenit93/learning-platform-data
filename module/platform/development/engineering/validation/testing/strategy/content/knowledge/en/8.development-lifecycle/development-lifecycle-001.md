@@ -1,415 +1,414 @@
-# Thiết kế hoạt động kiểm thử trong mô hình tuần tự, lặp và gia tăng
+# Designing Testing Activities in Sequential, Iterative, and Incremental Models
 
-Hoạt động kiểm thử cần được thiết kế phù hợp với cách sản phẩm được phát triển. Trong mô hình tuần tự, các giai đoạn thường được tổ chức theo trình tự và có mốc bàn giao rõ ràng. Trong mô hình lặp, nhóm liên tục xem xét và cải thiện giải pháp qua nhiều chu kỳ. Trong mô hình gia tăng, sản phẩm được xây dựng và bàn giao thành các phần có giá trị theo thời gian. Trên thực tế, nhiều nhóm kết hợp các cách tiếp cận này.
+Testing activities need to be designed to fit the way a product is developed. In a sequential model, phases are typically organized in order with clear handover milestones. In an iterative model, the team continuously reviews and improves the solution across multiple cycles. In an incremental model, the product is built and delivered as valuable parts over time. In practice, many teams combine these approaches.
 
-Cách tổ chức phát triển ảnh hưởng đến thời điểm lập kế hoạch kiểm thử, mức độ chi tiết của tài liệu, cách chuẩn bị môi trường, tần suất hồi quy và cách đưa bằng chứng vào quyết định phát hành. Tuy nhiên, mọi mô hình đều cần xác định mục tiêu chất lượng, rủi ro, tiêu chí chấp nhận, trách nhiệm và cách xử lý lỗi. Khác biệt chủ yếu nằm ở nhịp độ, trình tự và cách phản hồi được đưa trở lại quá trình phát triển.
+How development is organized affects when test planning happens, the level of detail in documentation, how environments are prepared, regression frequency, and how evidence is incorporated into release decisions. However, every model still requires defining quality objectives, risks, acceptance criteria, responsibilities, and defect-handling processes. The main differences lie in cadence, sequencing, and how feedback is fed back into the development process.
 
-## 1. Phân biệt mô hình tuần tự, lặp và gia tăng
+## 1. Distinguishing Sequential, Iterative, and Incremental Models
 
-Trước khi thiết kế hoạt động kiểm thử, cần hiểu cách công việc được chia nhỏ và cách nhóm nhận phản hồi.
+Before designing testing activities, it is necessary to understand how work is broken down and how the team receives feedback.
 
-- **Mô hình tuần tự (sequential):** công việc đi qua các giai đoạn tương đối rõ ràng, chẳng hạn phân tích yêu cầu, thiết kế, xây dựng, kiểm thử và triển khai. Một giai đoạn thường hoàn tất một phần đầu ra trước khi giai đoạn tiếp theo bắt đầu.
-- **Mô hình lặp (iterative):** nhóm thực hiện nhiều chu kỳ để làm rõ, thử nghiệm và cải thiện giải pháp. Một vòng lặp có thể xem xét lại thiết kế, cách triển khai hoặc hành vi đã có dựa trên phản hồi.
-- **Mô hình gia tăng (incremental):** sản phẩm được mở rộng qua các phần bổ sung. Mỗi phần có thể cung cấp một nhóm chức năng có giá trị và được tích hợp vào sản phẩm hiện có.
-- **Mô hình lặp và gia tăng:** kết hợp cải tiến qua chu kỳ với việc bổ sung chức năng theo từng phần. Đây là cách tổ chức phổ biến trong các nhóm phát triển linh hoạt.
-- **Mô hình xoắn ốc hoặc theo rủi ro:** mỗi vòng tập trung xác định mục tiêu, phân tích rủi ro, xây dựng hoặc thử nghiệm giải pháp, rồi đánh giá kết quả trước vòng tiếp theo.
+- **Sequential model:** work progresses through relatively distinct phases, such as requirements analysis, design, construction, testing, and deployment. One phase usually completes a set of outputs before the next phase begins.
+- **Iterative model:** the team executes multiple cycles to clarify, experiment with, and improve the solution. An iteration may revisit existing design, implementation, or behavior based on feedback.
+- **Incremental model:** the product is expanded through additional parts. Each part can deliver a valuable set of functionality and is integrated into the existing product.
+- **Iterative and incremental model:** combines cycle-based improvement with adding functionality piece by piece. This is a common organization style in agile development teams.
+- **Spiral or risk-driven model:** each cycle focuses on defining objectives, analyzing risks, building or testing a solution, and evaluating results before the next cycle.
 
-Hai khái niệm lặp và gia tăng không giống nhau. Lặp nhấn mạnh việc xem lại và cải thiện; gia tăng nhấn mạnh việc thêm phần chức năng mới. Một nhóm có thể lặp lại thiết kế một tính năng nhiều lần trước khi đưa nó vào một increment, hoặc bàn giao increment nhỏ rồi tiếp tục cải thiện chúng.
+Iterative and incremental are not the same concept. Iterative emphasizes revisiting and improving; incremental emphasizes adding new functional parts. A team can iterate on a feature's design multiple times before putting it into an increment, or deliver small increments and continue improving them.
 
-| Đặc điểm | Tuần tự | Lặp | Gia tăng |
+| Characteristic | Sequential | Iterative | Incremental |
 |---|---|---|---|
-| Cách tổ chức | Theo giai đoạn và mốc bàn giao | Theo chu kỳ học hỏi và cải thiện | Theo phần chức năng được bổ sung |
-| Yêu cầu | Thường được làm rõ sớm và quản lý thay đổi theo quy trình | Có thể được điều chỉnh qua phản hồi | Được chia thành phạm vi của từng increment |
-| Kiểm thử | Có thể tập trung nhiều ở giai đoạn kiểm thử, nhưng cần chuẩn bị từ sớm | Diễn ra trong mỗi vòng lặp | Diễn ra cho từng phần và toàn bộ sản phẩm tích hợp |
-| Phản hồi | Thường đến tại các mốc rà soát hoặc nghiệm thu | Được thu thập thường xuyên | Được thu thập khi từng increment được tích hợp hoặc bàn giao |
-| Hồi quy | Tập trung vào thay đổi và toàn bộ hệ thống ở các mốc lớn | Chạy lặp lại sau mỗi thay đổi | Bảo vệ chức năng cũ khi thêm chức năng mới |
-| Rủi ro điển hình | Phát hiện muộn nếu kiểm thử bị dồn về cuối | Chu kỳ nhanh nhưng có thể thiếu kiểm soát nếu không duy trì kỷ luật | Tích lũy lỗi tích hợp hoặc nợ kiểm thử giữa các increment |
+| Organization | By phases and handover milestones | By learning and improvement cycles | By added functional parts |
+| Requirements | Usually clarified early and changes are managed via process | Can be adjusted through feedback | Split into the scope of each increment |
+| Testing | May concentrate heavily in the testing phase, but needs early preparation | Occurs in every iteration | Occurs for each part and the integrated product as a whole |
+| Feedback | Usually arrives at review or acceptance milestones | Collected frequently | Collected when each increment is integrated or delivered |
+| Regression | Focuses on changes and the whole system at major milestones | Re-run after each change | Protects existing functionality when adding new functionality |
+| Typical risk | Late discovery if testing is pushed to the end | Fast cycles that may lack control if discipline is not maintained | Accumulation of integration defects or test debt across increments |
 
-Không có mô hình nào tự động bảo đảm chất lượng. Mô hình tuần tự vẫn có thể kiểm thử sớm thông qua rà soát yêu cầu và thiết kế. Nhóm lặp và gia tăng vẫn cần kế hoạch, tiêu chí và bằng chứng; chỉ là các nội dung đó được cập nhật thường xuyên hơn.
+No model automatically guarantees quality. A sequential model can still test early through requirements and design reviews. Iterative and incremental teams still need plans, criteria, and evidence; those artifacts are simply updated more frequently.
 
-## 2. Thiết kế kiểm thử theo vòng đời thay vì đợi đến cuối
+## 2. Designing Testing Across the Lifecycle Instead of Waiting Until the End
 
-Kiểm thử là hoạt động xuyên suốt vòng đời phát triển. Ngay khi nhóm bắt đầu hiểu vấn đề, có thể rà soát yêu cầu và xác định rủi ro. Khi kiến trúc hình thành, nhóm có thể đánh giá khả năng kiểm thử, thiết kế dữ liệu và chuẩn bị môi trường. Khi mã nguồn được xây dựng, các phép kiểm tra tự động và thủ công cung cấp phản hồi. Khi hệ thống được triển khai, giám sát và phản hồi vận hành tiếp tục bổ sung bằng chứng.
+Testing is an activity spanning the entire development lifecycle. As soon as the team starts understanding the problem, it can review requirements and identify risks. As the architecture takes shape, the team can assess testability, design data, and prepare environments. As source code is built, automated and manual checks provide feedback. Once the system is deployed, monitoring and operational feedback continue to add evidence.
 
-Một chuỗi hoạt động tổng quát:
+A general sequence of activities:
 
-1. **Khám phá và phân tích:** hiểu người dùng, mục tiêu, yêu cầu, ràng buộc và rủi ro.
-2. **Thiết kế giải pháp:** rà soát kiến trúc, giao diện, dữ liệu, bảo mật và khả năng kiểm thử.
-3. **Xây dựng:** thực hiện kiểm thử đơn vị, thành phần, phân tích tĩnh và kiểm tra liên tục.
-4. **Tích hợp:** kiểm thử hợp đồng, tích hợp, luồng dữ liệu và hành vi giữa các dịch vụ.
-5. **Xác nhận sản phẩm:** kiểm thử đầu cuối, chấp nhận, phi chức năng và các rủi ro còn lại.
-6. **Phát hành và vận hành:** kiểm tra triển khai, giám sát, xử lý sự cố và thu thập phản hồi.
-7. **Học hỏi và cải tiến:** phân tích lỗi, cập nhật rủi ro, cải thiện yêu cầu, thiết kế và bộ kiểm thử.
+1. **Discovery and analysis:** understand users, goals, requirements, constraints, and risks.
+2. **Solution design:** review architecture, interfaces, data, security, and testability.
+3. **Construction:** perform unit testing, component testing, static analysis, and continuous checks.
+4. **Integration:** test contracts, integration, data flows, and behavior between services.
+5. **Product validation:** perform end-to-end, acceptance, non-functional testing, and assess remaining risks.
+6. **Release and operations:** verify deployment, monitor, handle incidents, and collect feedback.
+7. **Learning and improvement:** analyze defects, update risks, and improve requirements, design, and test suites.
 
-Không nhất thiết mọi hoạt động phải diễn ra theo thứ tự cứng. Một số hoạt động song song hoặc được lặp lại nhiều lần. Ví dụ, nhóm có thể thiết kế test case cho API trong khi hợp đồng API vẫn đang được rà soát; kết quả rà soát sẽ cập nhật test case trước khi triển khai.
+Not every activity must occur in a rigid order. Some activities run in parallel or are repeated multiple times. For example, a team can design API test cases while the API contract is still under review; the review results will update the test cases before implementation.
 
-Nguyên tắc quan trọng là xác định hoạt động nào có thể bắt đầu từ thông tin hiện có, hoạt động nào phụ thuộc đầu ra của bước khác và thời điểm cần có bằng chứng để ra quyết định.
+The key principle is identifying which activities can start from currently available information, which depend on outputs from other steps, and when evidence is needed to make decisions.
 
-## 3. Thiết kế hoạt động kiểm thử trong mô hình tuần tự
+## 3. Designing Testing Activities in a Sequential Model
 
-Trong mô hình tuần tự, các giai đoạn và mốc bàn giao thường được xác định rõ. Điều này tạo điều kiện để lập kế hoạch, phân công và chuẩn bị bộ kiểm thử theo từng giai đoạn. Thách thức lớn là nếu nhóm hiểu kiểm thử chỉ bắt đầu sau khi xây dựng hoàn tất, sai lệch trong yêu cầu hoặc thiết kế có thể được phát hiện quá muộn.
+In a sequential model, phases and handover milestones are typically well defined. This makes it easier to plan, assign responsibilities, and prepare test suites per phase. The major challenge is that if the team assumes testing only starts after construction finishes, discrepancies in requirements or design may be discovered too late.
 
-### 3.1. Rà soát yêu cầu ngay trong giai đoạn phân tích
+### 3.1. Reviewing Requirements During the Analysis Phase
 
-Khi yêu cầu được thu thập, người kiểm thử có thể tham gia rà soát để phát hiện:
+When requirements are gathered, testers can participate in reviews to detect:
 
-- Thuật ngữ mơ hồ hoặc có nhiều cách hiểu.
-- Quy tắc nghiệp vụ thiếu điều kiện, giá trị biên hoặc trạng thái ngoại lệ.
-- Tiêu chí chấp nhận không quan sát hoặc đo lường được.
-- Yêu cầu phi chức năng chưa có ngưỡng.
-- Quyền truy cập, dữ liệu nhạy cảm và yêu cầu tuân thủ chưa được nêu.
-- Phụ thuộc bên ngoài hoặc điều kiện môi trường chưa được xác định.
+- Ambiguous terminology or terms with multiple interpretations.
+- Business rules missing conditions, boundary values, or exception states.
+- Acceptance criteria that cannot be observed or measured.
+- Non-functional requirements lacking thresholds.
+- Unspecified access permissions, sensitive data, and compliance requirements.
+- Unidentified external dependencies or environmental conditions.
 
-Từ yêu cầu, nhóm có thể xây dựng ma trận truy vết sơ bộ: yêu cầu nào cần kiểm thử, ở mức nào, bằng dữ liệu nào và ai xác nhận kết quả. Các điểm chưa rõ cần được đưa vào danh sách câu hỏi hoặc giả định có chủ sở hữu.
+From the requirements, the team can build a preliminary traceability matrix: which requirements need testing, at what level, with what data, and who confirms the results. Unclear points should be logged in an open-questions or assumptions list with assigned owners.
 
-### 3.2. Chuẩn bị kiểm thử song song với thiết kế
+### 3.2. Preparing Testing in Parallel with Design
 
-Khi kiến trúc và thiết kế được phát triển, nhóm kiểm thử có thể:
+While architecture and design are being developed, the testing team can:
 
-- Rà soát luồng dữ liệu và ranh giới tin cậy.
-- Xác định điểm tích hợp và hợp đồng API.
-- Đánh giá khả năng quan sát, ghi log và xử lý lỗi.
-- Lập kế hoạch môi trường, dữ liệu và công cụ.
-- Thiết kế kiểm thử đơn vị, tích hợp, hệ thống và chấp nhận ở mức phù hợp.
-- Xác định điều kiện bắt đầu, kết thúc và tiêu chí phát hành.
+- Review data flows and trust boundaries.
+- Identify integration points and API contracts.
+- Evaluate observability, logging, and error handling.
+- Plan environments, data, and tools.
+- Design unit, integration, system, and acceptance tests at appropriate levels.
+- Define entry conditions, exit conditions, and release criteria.
 
-Mô hình V là một cách thể hiện mối quan hệ giữa hoạt động đặc tả ở phía phát triển và mức kiểm thử tương ứng ở phía xác minh. Ví dụ, yêu cầu nghiệp vụ liên quan đến kiểm thử chấp nhận; thiết kế hệ thống liên quan đến kiểm thử hệ thống; thiết kế kiến trúc và giao diện thành phần liên quan đến kiểm thử tích hợp; thiết kế chi tiết liên quan đến kiểm thử đơn vị.
+The V-model is one way to represent the relationship between specification activities on the development side and corresponding test levels on the verification side. For example, business requirements correspond to acceptance testing; system design corresponds to system testing; architectural and component interface design corresponds to integration testing; detailed design corresponds to unit testing.
 
-Sơ đồ V không có nghĩa mọi bài kiểm thử chỉ được thiết kế sau khi giai đoạn bên trái hoàn tất. Nhóm có thể thiết kế sớm các phép thử từ tài liệu yêu cầu và tinh chỉnh khi thiết kế chi tiết hơn.
+The V-diagram does not mean all tests are designed only after the left-hand phase completes. The team can design tests early from requirements documents and refine them as the design becomes more detailed.
 
 ~~~mermaid
 flowchart LR
-    subgraph DEV["Đặc tả và xây dựng"]
-        A["Yêu cầu nghiệp vụ"]
-        B["Đặc tả hệ thống"]
-        C["Thiết kế kiến trúc"]
-        D["Thiết kế thành phần"]
-        E["Lập trình"]
+    subgraph DEV["Specification and Construction"]
+        A["Business requirements"]
+        B["System specification"]
+        C["Architectural design"]
+        D["Component design"]
+        E["Coding"]
         A --> B --> C --> D --> E
     end
-    subgraph TEST["Xác minh và xác nhận"]
-        F["Kiểm thử đơn vị"]
-        G["Kiểm thử tích hợp"]
-        H["Kiểm thử hệ thống"]
-        I["Kiểm thử chấp nhận"]
+    subgraph TEST["Verification and Validation"]
+        F["Unit testing"]
+        G["Integration testing"]
+        H["System testing"]
+        I["Acceptance testing"]
         E --> F --> G --> H --> I
     end
-    A -. "Tiêu chí chấp nhận" .-> I
-    B -. "Yêu cầu hệ thống" .-> H
-    C -. "Giao diện và kiến trúc" .-> G
-    D -. "Logic thành phần" .-> F
+    A -. "Acceptance criteria" .-> I
+    B -. "System requirements" .-> H
+    C -. "Interfaces and architecture" .-> G
+    D -. "Component logic" .-> F
 ~~~
 
-### 3.3. Thực thi và quản lý mốc kiểm thử
+### 3.3. Executing and Managing Test Milestones
 
-Khi sản phẩm được tích hợp đủ để kiểm thử, nhóm thực hiện theo kế hoạch và lưu bằng chứng theo từng mốc. Kết quả nên liên kết với phiên bản bản dựng, môi trường, dữ liệu và yêu cầu liên quan.
+Once the product is sufficiently integrated for testing, the team executes according to plan and stores evidence by milestone. Results should be linked to the build version, environment, data, and related requirements.
 
-Ở mỗi mốc, cần xác định:
+At each milestone, it is necessary to determine:
 
-- Phạm vi chức năng và phi chức năng được kiểm tra.
-- Điều kiện môi trường và dữ liệu.
-- Các bài kiểm thử bắt buộc đã chạy và kết quả.
-- Lỗi còn mở, mức độ nghiêm trọng và ảnh hưởng.
-- Yêu cầu hoặc rủi ro chưa có bằng chứng.
-- Người chịu trách nhiệm xử lý và thời hạn.
-- Điều kiện để tiếp tục, nghiệm thu hoặc phát hành.
+- Functional and non-functional scope tested.
+- Environmental and data conditions.
+- Mandatory tests executed and their results.
+- Open defects, severity, and impact.
+- Requirements or risks lacking evidence.
+- Owners responsible for resolution and deadlines.
+- Conditions to proceed, accept, or release.
 
-Nếu có thay đổi yêu cầu sau khi thiết kế test case, nhóm phải phân tích tác động đến tài liệu, mã kiểm thử, dữ liệu và kết quả đã có. Không nên xem một test pass trước khi thay đổi là bằng chứng cho yêu cầu mới.
+If requirements change after test cases are designed, the team must analyze the impact on documentation, test code, data, and existing results. A test that passed before the change should not be treated as evidence for the new requirement.
 
-### 3.4. Khi mô hình tuần tự phù hợp
+### 3.4. When the Sequential Model Fits
 
-Cách tiếp cận tuần tự thường hữu ích khi phạm vi tương đối ổn định, có mốc nghiệm thu chính thức, cần hồ sơ truy vết rõ hoặc có quy trình phê duyệt nhiều bên. Với hệ thống có yêu cầu an toàn, hợp đồng hoặc tuân thủ nghiêm ngặt, các mốc kiểm soát và hồ sơ có thể rất quan trọng.
+A sequential approach is often useful when scope is relatively stable, there are formal acceptance milestones, clear traceability records are needed, or multi-party approval processes exist. For systems with strict safety, contractual, or compliance requirements, control gates and formal records can be very important.
 
-Dù vậy, nhóm vẫn nên tìm lỗi sớm qua rà soát và phân tích trước khi xây dựng hoàn tất. Việc dồn mọi hoạt động kiểm thử về cuối làm tăng nguy cơ phát hiện vấn đề lớn khi thời gian sửa và thay đổi đã bị giới hạn.
+Even so, the team should still find defects early through reviews and analysis before construction finishes. Pushing all testing activities to the end increases the risk of discovering major issues when time for fixes and changes is already constrained.
 
-## 4. Thiết kế hoạt động kiểm thử trong mô hình lặp
+## 4. Designing Testing Activities in an Iterative Model
 
-Mô hình lặp tạo ra nhiều chu kỳ để nhóm học hỏi từ kết quả và cải thiện giải pháp. Một vòng lặp có thể tập trung làm rõ yêu cầu, thử nghiệm thiết kế, xây dựng nguyên mẫu hoặc cải thiện một chức năng đã có.
+An iterative model creates multiple cycles for the team to learn from results and improve the solution. An iteration may focus on clarifying requirements, experimenting with design, building a prototype, or improving an existing feature.
 
-Kiểm thử trong mô hình này cần cung cấp phản hồi đủ nhanh để nhóm có thể điều chỉnh ngay trong chu kỳ. Điều đó đòi hỏi các hoạt động kiểm thử phải được chuẩn bị trước, tiêu chí được làm rõ theo từng vòng và kết quả được đưa trở lại quyết định thiết kế.
+Testing in this model must provide fast enough feedback so the team can adjust within the cycle. This requires preparing testing activities upfront, clarifying criteria for each iteration, and feeding results back into design decisions.
 
-### 4.1. Xác định mục tiêu kiểm thử cho từng vòng lặp
+### 4.1. Defining Test Objectives for Each Iteration
 
-Mỗi vòng nên có mục tiêu cụ thể. Ví dụ:
+Each iteration should have specific objectives. For example:
 
-- Xác minh giả thuyết về cách người dùng hoàn thành một nhiệm vụ.
-- So sánh hai cách thiết kế một luồng thao tác.
-- Đánh giá khả năng xử lý dữ liệu lớn.
-- Kiểm tra tính khả thi của một tích hợp.
-- Giảm rủi ro về hiệu năng hoặc bảo mật trước khi đầu tư xây dựng đầy đủ.
+- Verify a hypothesis about how users complete a task.
+- Compare two design approaches for an interaction flow.
+- Evaluate the ability to process large data volumes.
+- Check the feasibility of an integration.
+- Reduce performance or security risks before investing in full construction.
 
-Mục tiêu kiểm thử cần nêu câu hỏi cần trả lời, phương pháp thu thập bằng chứng và điều kiện để quyết định tiếp tục, điều chỉnh hoặc dừng hướng phát triển.
+Test objectives should state the questions to answer, methods for collecting evidence, and conditions for deciding to proceed, adjust, or stop a development direction.
 
-Với nguyên mẫu, có thể dùng kiểm thử thăm dò, đánh giá sử dụng, mô phỏng dữ liệu hoặc thử nghiệm kỹ thuật. Không nên coi một nguyên mẫu chứng minh được tính khả thi giao diện là bằng chứng rằng hệ thống production đã đáp ứng yêu cầu về bảo mật, độ tin cậy hoặc khả năng mở rộng.
+For prototypes, exploratory testing, usability evaluation, data simulation, or technical experiments can be used. A prototype proving UI feasibility should not be treated as evidence that the production system already meets security, reliability, or scalability requirements.
 
-### 4.2. Lập kế hoạch và thực hiện trong mỗi vòng
+### 4.2. Planning and Executing Within Each Iteration
 
-Ở đầu vòng lặp, nhóm xác định thay đổi, rủi ro, tiêu chí chấp nhận và các phép kiểm tra cần có. Trong quá trình xây dựng, người phát triển và kiểm thử phối hợp để viết, chạy và điều chỉnh kiểm thử. Cuối vòng, nhóm đánh giá kết quả, lỗi còn lại và phản hồi từ người dùng hoặc bên liên quan.
+At the start of an iteration, the team identifies changes, risks, acceptance criteria, and required checks. During construction, developers and testers collaborate to write, run, and adjust tests. At the end of the iteration, the team evaluates results, remaining defects, and feedback from users or stakeholders.
 
-Một nhịp làm việc minh họa:
+An illustrative cadence:
 
-| Thời điểm | Hoạt động kiểm thử | Đầu ra |
+| Timing | Testing Activities | Outputs |
 |---|---|---|
-| Trước vòng lặp | Rà soát backlog, rủi ro, tiêu chí chấp nhận và phụ thuộc | Phạm vi kiểm thử và điều kiện hoàn thành |
-| Khi bắt đầu | Chuẩn bị dữ liệu, môi trường, test charter hoặc test case | Sẵn sàng kiểm thử |
-| Trong vòng | Unit test, component test, phân tích tĩnh, kiểm thử tích hợp và thăm dò | Phản hồi nhanh và lỗi được ghi nhận |
-| Trước khi kết thúc | Hồi quy, kiểm thử chấp nhận và kiểm tra rủi ro liên quan | Bằng chứng cho increment hoặc thay đổi |
-| Cuối vòng | Rà soát lỗi, khoảng trống, phản hồi và bài học | Cập nhật backlog, rủi ro và kế hoạch vòng sau |
+| Before iteration | Review backlog, risks, acceptance criteria, and dependencies | Test scope and completion conditions |
+| At start | Prepare data, environment, test charters, or test cases | Testing readiness |
+| During iteration | Unit tests, component tests, static analysis, integration and exploratory testing | Fast feedback and logged defects |
+| Before completion | Regression, acceptance testing, and related risk checks | Evidence for the increment or change |
+| End of iteration | Review defects, gaps, feedback, and lessons learned | Updates to backlog, risks, and next iteration plan |
 
-Các hoạt động không cần chờ đến ngày cuối mới thực hiện. Kiểm thử nên chạy khi có phần chức năng đủ sẵn sàng, để lỗi được phát hiện trong khi người tạo ra thay đổi vẫn hiểu rõ bối cảnh.
+Activities do not need to wait until the final day to run. Testing should execute as soon as a functional piece is ready enough, so defects are found while the person who made the change still has full context.
 
-### 4.3. Duy trì hồi quy qua nhiều vòng
+### 4.3. Maintaining Regression Across Multiple Iterations
 
-Khi nhóm lặp lại thiết kế hoặc mã nguồn, một thay đổi có thể làm hỏng hành vi đã được xác nhận trước đó. Vì vậy, cần duy trì bộ kiểm thử hồi quy có chọn lọc.
+When a team iterates on design or source code, a change can break previously verified behavior. Therefore, a selective regression test suite must be maintained.
 
-Bộ hồi quy thường gồm:
+A regression suite typically includes:
 
-- Kiểm thử đơn vị và thành phần cho quy tắc ổn định.
-- Kiểm thử hợp đồng và tích hợp cho các ranh giới quan trọng.
-- Một số kịch bản đầu cuối đại diện cho luồng người dùng trọng yếu.
-- Kiểm thử bảo mật, hiệu năng hoặc tương thích khi thay đổi tác động đến các thuộc tính đó.
+- Unit and component tests for stable rules.
+- Contract and integration tests for critical boundaries.
+- Selected end-to-end scenarios representing core user flows.
+- Security, performance, or compatibility tests when changes affect those attributes.
 
-Không phải mọi test case đều cần chạy sau mọi thay đổi. Có thể chọn bộ kiểm thử theo phạm vi tác động, phụ thuộc và rủi ro; nhưng trước mốc phát hành cần chạy tập kiểm tra đủ rộng theo tiêu chí đã thống nhất.
+Not every test case needs to run after every change. Test suites can be selected based on impact scope, dependencies, and risk; however, before a release milestone, a sufficiently broad suite must run according to agreed criteria.
 
-### 4.4. Khi mô hình lặp phù hợp
+### 4.4. When the Iterative Model Fits
 
-Mô hình lặp hữu ích khi yêu cầu chưa hoàn toàn rõ, cần thử nghiệm giả thuyết hoặc sản phẩm cần cải thiện qua phản hồi. Nó cũng phù hợp khi rủi ro kỹ thuật cần được khám phá trước khi đầu tư lớn.
+The iterative model is useful when requirements are not yet completely clear, hypotheses need testing, or the product needs improvement through feedback. It also fits when technical risks must be explored before major investment.
 
-Thách thức là nhóm có thể liên tục thay đổi mà không cập nhật tiêu chí, tài liệu hoặc kiểm thử. Cần ghi lại quyết định và lý do thay đổi để kết quả của vòng trước vẫn có thể được hiểu và truy vết.
+The challenge is that teams may keep changing things without updating criteria, documentation, or tests. Decisions and reasons for changes must be recorded so results from earlier iterations remain understandable and traceable.
 
-## 5. Thiết kế hoạt động kiểm thử trong mô hình gia tăng
+## 5. Designing Testing Activities in an Incremental Model
 
-Trong mô hình gia tăng, mỗi increment bổ sung một phần chức năng vào sản phẩm. Mỗi phần cần có chất lượng đủ để tích hợp với các phần hiện có và không phá vỡ hành vi đã bàn giao.
+In an incremental model, each increment adds a piece of functionality to the product. Each piece must be of sufficient quality to integrate with existing parts without breaking already delivered behavior.
 
-Một increment có thể gồm một luồng người dùng hoàn chỉnh hoặc một phần năng lực kỹ thuật. Cần xác định rõ phần nào được xem là hoàn thành, phụ thuộc nào đã sẵn sàng và phần nào chưa được đưa vào phạm vi phát hành.
+An increment may consist of a complete user flow or part of a technical capability. It is important to clearly define what is considered done, which dependencies are ready, and what is not yet included in the release scope.
 
-### 5.1. Xác định tiêu chí cho từng increment
+### 5.1. Defining Criteria for Each Increment
 
-Mỗi increment cần có:
+Each increment needs:
 
-- Mục tiêu và giá trị nghiệp vụ.
-- Phạm vi chức năng được bổ sung.
-- Yêu cầu và tiêu chí chấp nhận.
-- Rủi ro mới và rủi ro bị ảnh hưởng.
-- Phụ thuộc đến thành phần hoặc dịch vụ hiện có.
-- Kiểm thử ở cấp thành phần, tích hợp và người dùng.
-- Tiêu chí hồi quy cho phần sản phẩm đã tồn tại.
-- Bằng chứng và điều kiện chấp nhận.
+- Business objective and value.
+- Scope of added functionality.
+- Requirements and acceptance criteria.
+- New risks and impacted risks.
+- Dependencies on existing components or services.
+- Component-, integration-, and user-level tests.
+- Regression criteria for existing product parts.
+- Evidence and acceptance conditions.
 
-Một increment chỉ hoàn thành khi đáp ứng tiêu chí chất lượng đã thống nhất, chứ không chỉ khi mã nguồn đã được viết hoặc demo được trên máy phát triển.
+An increment is only done when it meets agreed quality criteria, not merely when code has been written or demoed on a developer's machine.
 
-### 5.2. Kiểm thử increment và sản phẩm tích hợp
+### 5.2. Testing the Increment and the Integrated Product
 
-Có hai phạm vi cần được quan tâm:
+Two scopes need attention:
 
-1. **Kiểm thử phần tăng thêm:** xác minh chức năng mới hoạt động đúng với yêu cầu của increment.
-2. **Kiểm thử sản phẩm tích hợp:** xác minh chức năng mới phối hợp đúng với các phần cũ, dữ liệu và dịch vụ liên quan.
+1. **Testing the added part:** verify that new functionality works correctly against the increment's requirements.
+2. **Testing the integrated product:** verify that new functionality collaborates properly with existing parts, data, and related services.
 
-Ví dụ, khi bổ sung chức năng hoàn tiền vào hệ thống thanh toán, nhóm cần kiểm tra quy tắc hoàn tiền, quyền phê duyệt và trạng thái giao dịch mới. Đồng thời phải kiểm tra chức năng này không làm hỏng thanh toán, báo cáo, đối soát hoặc lịch sử giao dịch đã có.
+For example, when adding a refund feature to a payment system, the team must test refund rules, approval permissions, and new transaction states. At the same time, it must verify this feature does not break existing payments, reporting, reconciliation, or transaction history.
 
-### 5.3. Quản lý phụ thuộc và tích hợp thường xuyên
+### 5.3. Managing Dependencies and Frequent Integration
 
-Nếu nhiều nhóm xây dựng các increment riêng, tích hợp muộn có thể làm lộ xung đột giao diện hoặc giả định không tương thích. Nên xác định hợp đồng giữa các thành phần sớm, dùng contract test và tích hợp thường xuyên khi có thể.
+If multiple teams build separate increments, late integration can expose interface conflicts or incompatible assumptions. Component contracts should be defined early, using contract tests and integrating frequently whenever possible.
 
-Một số điểm cần quản lý:
+Several aspects to manage:
 
-- Phiên bản API và chính sách tương thích ngược.
-- Schema và migration dữ liệu.
-- Thứ tự triển khai giữa các dịch vụ.
-- Feature flag và trạng thái tính năng chưa bật.
-- Dữ liệu được tạo bởi phiên bản cũ và mới.
-- Cách rollback hoặc tắt increment khi có sự cố.
+- API versioning and backward compatibility policies.
+- Data schemas and migrations.
+- Deployment ordering across services.
+- Feature flags and disabled feature states.
+- Data created by old and new versions.
+- How to roll back or disable the increment when an incident occurs.
 
-### 5.4. Tránh tích lũy nợ kiểm thử
+### 5.4. Avoiding Test Debt Accumulation
 
-Nếu mỗi increment chỉ kiểm thử chức năng mới mà không duy trì hồi quy, lỗi có thể tích lũy và chỉ xuất hiện khi sản phẩm lớn hơn. Hãy dành thời gian trong mỗi increment để cập nhật test, dữ liệu, môi trường, tài liệu và khả năng quan sát.
+If each increment only tests new functionality without maintaining regression, defects can accumulate and only surface when the product grows larger. Dedicate time in each increment to update tests, data, environments, documentation, and observability.
 
-Có thể theo dõi nợ kiểm thử như các mục chưa được tự động hóa, bài kiểm thử không ổn định, khu vực thiếu dữ liệu, rủi ro chưa có bằng chứng hoặc kiểm tra thủ công lặp lại. Mỗi mục cần mức ưu tiên và người phụ trách.
+Test debt can be tracked as unautomated items, unstable tests, areas lacking data, risks without evidence, or repetitive manual checks. Each item needs a priority and an owner.
 
-## 6. Kết hợp mô hình lặp và gia tăng trong quy trình linh hoạt
+## 6. Combining Iterative and Incremental Models in Agile Workflows
 
-Trong cách phát triển lặp và gia tăng, nhóm thường chia công việc thành các vòng ngắn, mỗi vòng tạo ra một increment có thể kiểm tra và đánh giá. Kiểm thử là trách nhiệm chung của nhóm và diễn ra liên tục trong vòng, không phải một công đoạn bàn giao riêng ở cuối.
+In iterative and incremental development, teams typically split work into short cycles, each producing an increment that can be tested and evaluated. Testing is a shared team responsibility happening continuously throughout the cycle, rather than a separate handover phase at the end.
 
-### 6.1. Làm rõ yêu cầu và tiêu chí chấp nhận
+### 6.1. Clarifying Requirements and Acceptance Criteria
 
-Trước khi bắt đầu một hạng mục, nhóm cần hiểu mục tiêu, quy tắc nghiệp vụ, trường hợp lỗi và điều kiện hoàn thành. Người kiểm thử có thể hỗ trợ đặt câu hỏi để làm rõ tiêu chí, ví dụ:
+Before starting an item, the team must understand the goal, business rules, failure cases, and completion conditions. Testers can help ask questions to clarify criteria, for example:
 
-- Người dùng nào được thực hiện hành động?
-- Dữ liệu đầu vào hợp lệ và không hợp lệ là gì?
-- Trạng thái trước và sau thao tác được xác định ra sao?
-- Khi dịch vụ phụ không sẵn sàng thì hệ thống phản hồi thế nào?
-- Có yêu cầu về hiệu năng, bảo mật hoặc khả năng tiếp cận không?
+- Which users are allowed to perform the action?
+- What constitutes valid and invalid input data?
+- How are pre- and post-operation states defined?
+- When a dependent service is unavailable, how does the system respond?
+- Are there performance, security, or accessibility requirements?
 
-Các ví dụ chấp nhận có thể được chuyển thành kiểm thử tự động hoặc thủ công tùy mức phù hợp. Việc trao đổi sớm giúp nhóm tránh hiểu khác nhau về kết quả cần đạt.
+Acceptance examples can be turned into automated or manual tests at the appropriate level. Early discussion helps the team avoid differing interpretations of expected outcomes.
 
-### 6.2. Tích hợp kiểm thử vào quy trình phát triển hằng ngày
+### 6.2. Integrating Testing into Daily Development Workflows
 
-Một luồng thường gặp:
+A common flow:
 
-- Khi tạo hoặc cập nhật mã nguồn, chạy kiểm tra định dạng, phân tích tĩnh và unit test.
-- Khi mở pull request, chạy bộ kiểm tra nhanh và các kiểm tra phụ thuộc thay đổi.
-- Khi tích hợp, chạy contract test, component test và integration test.
-- Khi increment sẵn sàng, chạy hồi quy liên quan và kiểm thử chấp nhận.
-- Trước phát hành, chạy tập kiểm thử rộng hơn theo rủi ro và tiêu chí phát hành.
+- When creating or updating source code, run formatting checks, static analysis, and unit tests.
+- When opening a pull request, run fast test suites and change-dependent checks.
+- During integration, run contract tests, component tests, and integration tests.
+- When an increment is ready, run relevant regression and acceptance tests.
+- Before release, run a broader test set based on risk and release criteria.
 
-Pipeline cần phản hồi đủ nhanh để không làm gián đoạn công việc. Nếu một phép kiểm tra tốn thời gian, có thể tổ chức chạy theo lịch hoặc trước mốc phát hành, miễn là rủi ro và yêu cầu bằng chứng được quản lý rõ.
+Pipelines must provide fast enough feedback so work is not disrupted. If a check is time-consuming, it can be scheduled or run before a release milestone, provided risks and evidence requirements are clearly managed.
 
-### 6.3. Định nghĩa hoàn thành (Definition of Done)
+### 6.3. Definition of Done (DoD)
 
-Definition of Done (DoD) là thỏa thuận về điều kiện một hạng mục hoặc increment được xem là hoàn thành. DoD có thể bao gồm:
+Definition of Done (DoD) is an agreement on the conditions under which an item or increment is considered complete. DoD may include:
 
-- Tiêu chí chấp nhận đã được đáp ứng.
-- Kiểm thử đơn vị và các kiểm thử phù hợp đã chạy.
-- Kiểm thử tích hợp hoặc hợp đồng liên quan đạt.
-- Lỗi nghiêm trọng đã được xử lý hoặc có quyết định ngoại lệ hợp lệ.
-- Rủi ro còn lại và phần chưa kiểm tra được ghi nhận.
-- Tài liệu, log và khả năng giám sát cần thiết đã cập nhật.
-- Mã nguồn được rà soát và tích hợp theo quy trình.
-- Increment có thể triển khai theo điều kiện của nhóm.
+- Acceptance criteria have been met.
+- Unit tests and appropriate tests have run.
+- Relevant integration or contract tests pass.
+- Critical defects are resolved or have valid exception decisions.
+- Remaining risks and untested parts are documented.
+- Necessary documentation, logs, and monitoring capabilities are updated.
+- Source code is reviewed and integrated according to process.
+- The increment is deployable under the team's conditions.
 
-DoD cần đủ rõ để các thành viên áp dụng nhất quán. Không nên đưa những điều kiện không thể thực hiện hoặc không liên quan đến loại hạng mục. Với thay đổi nhỏ, có thể dùng một tập tiêu chí tương ứng nhưng vẫn giữ các yêu cầu chất lượng bắt buộc.
+DoD must be clear enough for members to apply consistently. Conditions that are impossible to execute or irrelevant to the item type should not be included. For small changes, a corresponding subset of criteria may be used while still preserving mandatory quality requirements.
 
-### 6.4. Definition of Ready và sự sẵn sàng kiểm thử
+### 6.4. Definition of Ready and Test Readiness
 
-Definition of Ready (DoR) thường mô tả điều kiện một hạng mục đủ rõ để nhóm bắt đầu thực hiện. Đây không phải tiêu chuẩn bắt buộc cho mọi nhóm, nhưng có thể giúp tránh nhận công việc còn thiếu thông tin quan trọng.
+Definition of Ready (DoR) typically describes conditions indicating an item is clear enough for the team to begin work. It is not a mandatory standard for every team, but it can help avoid taking on work missing critical information.
 
-Một hạng mục có thể sẵn sàng khi:
+An item may be ready when:
 
-- Mục tiêu và người dùng liên quan đã rõ.
-- Tiêu chí chấp nhận có thể kiểm chứng.
-- Phụ thuộc và giả định quan trọng đã được xác định.
-- Dữ liệu hoặc quyền truy cập cần thiết có phương án chuẩn bị.
-- Rủi ro đáng kể đã được xem xét.
+- The goal and relevant users are clear.
+- Acceptance criteria are verifiable.
+- Important dependencies and assumptions have been identified.
+- Required data or access permissions have a preparation plan.
+- Significant risks have been reviewed.
 
-DoR không có nghĩa mọi chi tiết đều phải biết trước. Các câu hỏi còn mở cần được ghi nhận và có cách xử lý trong vòng lặp.
+DoR does not mean every detail must be known upfront. Remaining open questions should be documented with a plan to resolve them during the cycle.
 
-## 7. Lựa chọn mức kiểm thử và nhịp phản hồi theo mô hình
+## 7. Selecting Test Levels and Feedback Cadence by Model
 
-Mô hình phát triển ảnh hưởng đến nhịp thực hiện, nhưng không quyết định cứng lớp kiểm thử nào phải có. Nhóm nên chọn dựa trên rủi ro và thời điểm có thể thu được bằng chứng.
+The development model influences execution cadence, but does not rigidly dictate which test layers must exist. Teams should choose based on risk and when evidence can be obtained.
 
-| Hoạt động | Tuần tự | Lặp | Gia tăng / lặp-gia tăng |
+| Activity | Sequential | Iterative | Incremental / Iterative-Incremental |
 |---|---|---|---|
-| Rà soát yêu cầu | Trước khi chốt baseline và khi có thay đổi | Mỗi vòng khi giả thuyết hoặc yêu cầu được cập nhật | Mỗi increment và khi thay đổi phạm vi |
-| Rà soát thiết kế | Trước khi triển khai các thành phần chính | Mỗi lần cải tiến kiến trúc hoặc thiết kế | Trước khi thêm thành phần hoặc thay đổi giao diện |
-| Unit test | Trong khi xây dựng và tại mốc tích hợp | Liên tục trong mỗi vòng | Với mọi thay đổi có logic liên quan |
-| Contract / integration test | Tại các mốc tích hợp và trước nghiệm thu | Sau thay đổi phụ thuộc hoặc hợp đồng | Mỗi increment có ranh giới tích hợp bị ảnh hưởng |
-| System / end-to-end | Theo kế hoạch hệ thống và trước phát hành | Trong các vòng phù hợp, thường xuyên hồi quy luồng trọng yếu | Cho increment tích hợp và sản phẩm tổng thể |
-| Kiểm thử chấp nhận | Theo mốc nghiệm thu | Thu thập phản hồi trong các vòng | Theo giá trị và tiêu chí của từng increment |
-| Phi chức năng | Theo kế hoạch, mốc rủi ro và trước phát hành | Khi giả thuyết hoặc thay đổi tác động thuộc tính chất lượng | Khi increment ảnh hưởng tải, bảo mật, dữ liệu hoặc khả năng phục hồi |
-| Hồi quy | Sau thay đổi và tại mốc lớn | Sau thay đổi trong mỗi vòng | Sau từng increment và trước phát hành |
+| Requirements review | Before baseline lock and when changes occur | Every cycle when hypotheses or requirements are updated | Every increment and when scope changes |
+| Design review | Before implementing major components | Every time architecture or design is refined | Before adding components or changing interfaces |
+| Unit tests | During construction and at integration milestones | Continuously in every cycle | For every change with relevant logic |
+| Contract / integration tests | At integration milestones and before acceptance | After dependency or contract changes | Every increment with affected integration boundaries |
+| System / end-to-end | Per system plan and before release | In appropriate cycles, frequently regressing core flows | For integrated increments and the overall product |
+| Acceptance testing | At acceptance milestones | Gathering feedback across cycles | Per each increment's value and criteria |
+| Non-functional | Per plan, risk milestones, and before release | When hypotheses or changes affect quality attributes | When an increment affects load, security, data, or resilience |
+| Regression | After changes and at major milestones | After changes within each cycle | After each increment and before release |
 
-Nhóm có thể điều chỉnh tần suất theo chi phí chạy, mức độ thay đổi và khả năng tự động hóa. Điều quan trọng là không để khoảng cách giữa các lần kiểm tra vượt quá mức rủi ro có thể chấp nhận.
+Teams can adjust frequency based on execution cost, rate of change, and automation capability. The key is not letting intervals between checks exceed acceptable risk levels.
 
-## 8. Quản lý thay đổi, hồi quy và cấu hình qua các vòng đời
+## 8. Managing Change, Regression, and Configuration Across Lifecycles
 
-Khi sản phẩm được phát triển qua nhiều giai đoạn hoặc increment, thay đổi ở một phần có thể ảnh hưởng đến phần khác. Cần quản lý tác động và duy trì khả năng tái tạo kết quả.
+When a product evolves across multiple phases or increments, changes in one part can affect others. Impact must be managed and result reproducibility maintained.
 
-Với mỗi thay đổi, xác định:
+For each change, identify:
 
-- Yêu cầu, thành phần và giao diện bị ảnh hưởng.
-- Dữ liệu và trạng thái có thể thay đổi.
-- Kiểm thử hiện có cần cập nhật hoặc chạy lại.
-- Rủi ro mới và rủi ro cũ bị tác động.
-- Môi trường và phiên bản cần kiểm chứng.
-- Cách triển khai, tương thích ngược và quay lui.
+- Affected requirements, components, and interfaces.
+- Data and states that may change.
+- Existing tests needing updates or re-execution.
+- New risks and impacted existing risks.
+- Environments and versions needing verification.
+- Deployment approach, backward compatibility, and rollback.
 
-Ma trận truy vết có thể nối yêu cầu, rủi ro, thay đổi, test case, kết quả và phiên bản bản dựng. Khi yêu cầu được sửa, nhóm có thể tìm các phép thử liên quan. Khi một test fail, nhóm có thể truy ngược đến yêu cầu hoặc rủi ro mà nó bảo vệ.
+A traceability matrix can link requirements, risks, changes, test cases, results, and build versions. When a requirement is modified, the team can locate related checks. When a test fails, the team can trace back to the requirement or risk it protects.
 
-Cần quản lý phiên bản của dữ liệu kiểm thử, cấu hình môi trường, feature flag và phụ thuộc. Nếu kết quả được tạo trên một cấu hình không được ghi lại, nhóm có thể không tái hiện được lỗi hoặc không chứng minh được kết quả vẫn phù hợp sau thay đổi.
+Versioning of test data, environment configurations, feature flags, and dependencies must be managed. If results were produced under an unrecorded configuration, the team may be unable to reproduce a defect or prove the results remain valid after changes.
 
-## 9. Ví dụ: phát triển nền tảng đặt hàng qua nhiều increment
+## 9. Example: Developing an Ordering Platform Across Multiple Increments
 
-Giả sử một nhóm xây dựng nền tảng đặt hàng trực tuyến theo từng increment:
+Suppose a team builds an online ordering platform increment by increment:
 
-- **Increment 1:** xem danh mục và thêm sản phẩm vào giỏ.
-- **Increment 2:** tạo đơn hàng và tính phí vận chuyển.
-- **Increment 3:** thanh toán và nhận trạng thái giao dịch.
-- **Increment 4:** hủy đơn, hoàn tiền và xem lịch sử.
+- **Increment 1:** browse catalog and add items to cart.
+- **Increment 2:** create order and calculate shipping fees.
+- **Increment 3:** payment and receiving transaction status.
+- **Increment 4:** order cancellation, refunds, and viewing history.
 
-Trong mô hình gia tăng, mỗi increment cần kiểm thử phần mới và hồi quy phần đã có. Khi thêm tính phí vận chuyển, nhóm không chỉ kiểm tra công thức mà còn xác minh giỏ hàng vẫn hoạt động và tổng tiền được truyền đúng sang bước tạo đơn.
+In an incremental model, each increment requires testing the new part and regressing existing parts. When adding shipping fee calculation, the team not only verifies the formula but also confirms the cart still works and the total amount passes accurately to order creation.
 
-Khi thêm thanh toán, nhóm cần kiểm thử hợp đồng với nhà cung cấp, trạng thái giao dịch, retry, callback và quyền truy cập. Đồng thời chạy lại các luồng tạo đơn, tính phí và hiển thị giỏ hàng để phát hiện lỗi tích hợp.
+When adding payment, the team must test provider contracts, transaction states, retries, callbacks, and access permissions. At the same time, it re-runs order creation, fee calculation, and cart display flows to catch integration defects.
 
-Khi thêm hoàn tiền, cần xác minh trạng thái đơn hàng, số tiền được hoàn, quyền phê duyệt, lịch sử giao dịch và đối soát. Các quy tắc của thanh toán trước đó vẫn cần được bảo vệ bằng hồi quy.
+When adding refunds, it must verify order status, refund amount, approval permissions, transaction history, and reconciliation. Earlier payment rules still need regression protection.
 
-Nếu nhóm áp dụng cách lặp, mỗi increment có thể trải qua nhiều vòng: thử nghiệm luồng, nhận phản hồi, điều chỉnh tiêu chí, cải thiện thiết kế và chạy lại kiểm thử. Ví dụ, nhóm có thể phát hiện người dùng không hiểu trạng thái “đang xử lý” sau timeout; vòng tiếp theo sẽ cải thiện nội dung giao diện và kiểm tra lại hành vi retry để bảo đảm không tạo giao dịch trùng.
+If the team applies an iterative approach, each increment can go through multiple cycles: testing flows, receiving feedback, adjusting criteria, improving design, and re-running tests. For example, the team might discover users do not understand the "processing" state after a timeout; the next iteration improves UI messaging and re-tests retry behavior to ensure duplicate transactions are not created.
 
-Ma trận dưới đây minh họa cách phân bổ:
+The matrix below illustrates the allocation:
 
-| Increment | Kiểm thử phần mới | Hồi quy cần thiết | Bằng chứng trước khi chấp nhận |
+| Increment | Testing New Part | Required Regression | Evidence Before Acceptance |
 |---|---|---|---|
-| 1. Danh mục và giỏ hàng | Tìm kiếm, lọc, thêm/xóa sản phẩm, số lượng | Đăng nhập và hiển thị danh mục | Kết quả luồng giỏ hàng và tính đúng số lượng |
-| 2. Tạo đơn | Tính tổng, phí vận chuyển, địa chỉ và xác nhận | Danh mục, giỏ hàng và dữ liệu người dùng | Đơn hàng và tổng tiền được lưu nhất quán |
-| 3. Thanh toán | Contract, callback, retry, idempotency | Tạo đơn, tính phí và trạng thái giỏ hàng | Mã giao dịch, trạng thái đơn và kết quả đối soát |
-| 4. Hủy và hoàn tiền | Quyền, điều kiện hủy, số tiền hoàn và lịch sử | Thanh toán, tạo đơn và báo cáo | Trạng thái, số tiền và lịch sử giao dịch nhất quán |
+| 1. Catalog and cart | Search, filter, add/remove items, quantities | Login and catalog display | Cart flow results and accurate quantity calculation |
+| 2. Order creation | Total calculation, shipping fee, address, and confirmation | Catalog, cart, and user data | Order and total amount persisted consistently |
+| 3. Payment | Contract, callback, retry, idempotency | Order creation, fee calculation, and cart state | Transaction ID, order status, and reconciliation results |
+| 4. Cancellation and refund | Permissions, cancellation conditions, refund amount, and history | Payment, order creation, and reporting | Consistent transaction status, amounts, and history |
 
-Trước mỗi lần phát hành, nhóm vẫn cần đánh giá toàn bộ sản phẩm trong phạm vi rủi ro phù hợp. Việc từng increment được chấp nhận không tự động chứng minh sản phẩm tích hợp cuối cùng đạt yêu cầu.
+Before each release, the team still needs to evaluate the entire product within an appropriate risk scope. Accepting individual increments does not automatically prove the final integrated product meets all requirements.
 
-## 10. Chọn mô hình lai và điều chỉnh theo rủi ro
+## 10. Choosing Hybrid Models and Adjusting by Risk
 
-Nhiều dự án không theo một mô hình thuần túy. Một tổ chức có thể quản lý hợp đồng, kiến trúc và phê duyệt theo mốc tuần tự, trong khi các nhóm kỹ thuật phát triển tính năng theo vòng lặp và increment. Sản phẩm cũng có thể triển khai liên tục nhưng vẫn cần một đợt kiểm thử chấp nhận hoặc phê duyệt chính thức.
+Many projects do not follow a single pure model. An organization might manage contracts, architecture, and approvals using sequential milestones, while engineering teams develop features in iterations and increments. A product may also deploy continuously yet still require a formal acceptance test cycle or sign-off.
 
-Khi kết hợp, cần xác định rõ:
+When combining approaches, clearly define:
 
-- Những quyết định nào được chốt ở cấp chương trình hoặc dự án.
-- Những phần nào được phép thay đổi trong từng vòng.
-- Tiêu chí chất lượng chung và tiêu chí riêng của từng increment.
-- Cách tích hợp kết quả từ các nhóm.
-- Ai chịu trách nhiệm cho kiểm thử xuyên hệ thống.
-- Bằng chứng nào bắt buộc trước mốc nghiệm thu hoặc phát hành.
+- Which decisions are locked at the program or project level.
+- Which parts are allowed to change within each cycle.
+- Shared quality criteria and increment-specific criteria.
+- How results from different teams are integrated.
+- Who owns cross-system testing.
+- What evidence is mandatory before acceptance or release milestones.
 
-Với rủi ro cao, nhóm có thể tăng mức rà soát thiết kế, kiểm thử độc lập, kiểm thử bảo mật và hồ sơ truy vết. Với tính năng ít rủi ro, có thể dùng kiểm tra tự động nhanh và đánh giá theo thay đổi. Quyết định cần dựa trên hậu quả, độ phức tạp và khả năng phát hiện khi vận hành.
+For high risks, the team can increase design reviews, independent testing, security testing, and traceability records. For low-risk features, fast automated checks and change-based evaluations can be used. Decisions should be based on consequences, complexity, and detectability in operations.
 
-## 11. Các sai lầm thường gặp khi thiết kế kiểm thử theo vòng đời
+## 11. Common Pitfalls When Designing Lifecycle Testing
 
-**Dồn kiểm thử về cuối mô hình tuần tự.** Lỗi yêu cầu và kiến trúc được phát hiện khi sửa đổi đã tốn kém. Hãy tham gia rà soát từ giai đoạn đầu và thiết kế kiểm thử song song với đặc tả.
+**Pushing testing to the end of a sequential model.** Requirement and architecture defects are discovered when fixes are already expensive. Participate in reviews from early stages and design tests in parallel with specifications.
 
-**Cho rằng nhóm lặp không cần kế hoạch.** Vòng ngắn vẫn cần mục tiêu, phạm vi, dữ liệu, tiêu chí và trách nhiệm. Cập nhật kế hoạch theo vòng không đồng nghĩa bỏ kế hoạch.
+**Assuming iterative teams do not need plans.** Short cycles still need goals, scope, data, criteria, and responsibilities. Updating plans per cycle does not mean abandoning planning.
 
-**Chỉ kiểm thử chức năng mới trong increment.** Thay đổi có thể ảnh hưởng hành vi cũ. Cần hồi quy theo tác động và rủi ro.
+**Only testing new functionality in an increment.** Changes can affect existing behavior. Perform regression based on impact and risk.
 
-**Tích hợp muộn.** Các thành phần được phát triển riêng có thể không tương thích khi ghép lại. Hãy xác định hợp đồng và tích hợp thường xuyên.
+**Late integration.** Components developed separately may be incompatible when combined. Define contracts and integrate frequently.
 
-**Để nợ kiểm thử tích lũy.** Test không ổn định, thiếu dữ liệu hoặc thiếu kiểm tra ranh giới có thể làm giảm chất lượng qua từng vòng. Cần đưa việc xử lý vào backlog và theo dõi.
+**Letting test debt accumulate.** Unstable tests, missing data, or missing boundary checks can degrade quality over cycles. Put remediation items into the backlog and track them.
 
-**Nhầm demo với nghiệm thu.** Một phần chức năng chạy được trong tình huống trình diễn chưa chứng minh đáp ứng mọi tiêu chí, quyền truy cập, lỗi và điều kiện vận hành.
+**Confusing a demo with acceptance.** A functional piece working in a demonstration scenario does not prove it meets all criteria, access permissions, error paths, and operational conditions.
 
-**Không cập nhật bằng chứng khi yêu cầu thay đổi.** Test pass cho phiên bản yêu cầu cũ không xác nhận phiên bản yêu cầu mới. Cần phân tích tác động và chạy lại phép thử phù hợp.
+**Not updating evidence when requirements change.** Passing tests for an old requirement version do not validate the new requirement version. Perform impact analysis and re-run appropriate checks.
 
-## 12. Checklist thiết kế hoạt động kiểm thử theo vòng đời
+## 12. Checklist for Designing Lifecycle Testing Activities
 
-Trước khi thống nhất cách tiếp cận, hãy kiểm tra:
+Before agreeing on an approach, check:
 
-- Mô hình phát triển thực tế là tuần tự, lặp, gia tăng hay kết hợp?
-- Các giai đoạn, vòng lặp, increment và mốc phát hành đã rõ chưa?
-- Rủi ro và tiêu chí chất lượng được xem xét từ giai đoạn nào?
-- Ai tham gia rà soát yêu cầu, thiết kế, mã nguồn và kết quả?
-- Các phép kiểm thử được thiết kế sớm và cập nhật khi có thay đổi chưa?
-- Mỗi vòng hoặc increment có tiêu chí chấp nhận và điều kiện hoàn thành không?
-- Kiểm thử phần mới có đi kèm hồi quy cho phần bị ảnh hưởng không?
-- Các hợp đồng và phụ thuộc có được kiểm tra trước khi tích hợp muộn không?
-- Dữ liệu, môi trường, cấu hình và phiên bản có thể tái tạo không?
-- Pipeline có cung cấp phản hồi đúng thời điểm và đủ tin cậy không?
-- Rủi ro còn lại, lỗi chưa xử lý và ngoại lệ có người chịu trách nhiệm không?
-- Có bằng chứng phù hợp trước các mốc nghiệm thu và phát hành không?
-- Kết quả vận hành và sự cố có được đưa trở lại vòng phát triển tiếp theo không?
+- Is the actual development model sequential, iterative, incremental, or hybrid?
+- Are phases, iterations, increments, and release milestones clear?
+- At which stage are risks and quality criteria considered?
+- Who participates in reviewing requirements, design, source code, and results?
+- Are tests designed early and updated when changes occur?
+- Does each iteration or increment have acceptance criteria and completion conditions?
+- Is testing of new parts accompanied by regression for affected parts?
+- Are contracts and dependencies checked before late integration?
+- Are data, environments, configurations, and versions reproducible?
+- Does the pipeline provide timely and reliable feedback?
+- Do remaining risks, unresolved defects, and exceptions have owners?
+- Is appropriate evidence available before acceptance and release milestones?
+- Are operational results and incidents fed back into the next development cycle?
 
-Sơ đồ tổng quát sau thể hiện cách kiểm thử được nối với các hoạt động phát triển qua nhiều mô hình:
+The overall diagram below illustrates how testing connects to development activities across models:
 
 ~~~mermaid
 flowchart TD
-    A["Bối cảnh, yêu cầu và rủi ro"] --> B["Lập kế hoạch và tiêu chí kiểm thử"]
-    B --> C["Thiết kế và xây dựng"]
-    C --> D["Kiểm thử sớm ở cấp thành phần"]
-    D --> E["Tích hợp increment"]
-    E --> F["Kiểm thử tích hợp, hệ thống và hồi quy"]
-    F --> G["Đánh giá phản hồi và rủi ro còn lại"]
-    G --> H{"Tiếp tục lặp / thêm increment?"}
-    H -->|Có| B
-    H -->|Không| I["Nghiệm thu và phát hành"]
-    I --> J["Giám sát và phản hồi vận hành"]
+    A["Context, requirements, and risks"] --> B["Test planning and criteria"]
+    B --> C["Design and construction"]
+    C --> D["Early testing at component level"]
+    D --> E["Increment integration"]
+    E --> F["Integration, system, and regression testing"]
+    F --> G["Evaluate feedback and remaining risks"]
+    G --> H{"Continue iterating / add increment?"}
+    H -->|Yes| B
+    H -->|No| I["Acceptance and release"]
+    I --> J["Monitoring and operational feedback"]
     J --> A
 ~~~
 
-Thiết kế kiểm thử theo vòng đời giúp nhóm chọn đúng thời điểm, mức độ và phạm vi xác minh. Mô hình tuần tự cần hoạt động rà soát và chuẩn bị sớm để tránh phát hiện muộn; mô hình lặp cần phản hồi nhanh và cập nhật liên tục; mô hình gia tăng cần kiểm thử phần mới cùng hồi quy cho sản phẩm đã có. Khi mỗi cách tiếp cận đều gắn với rủi ro, tiêu chí và bằng chứng rõ ràng, kiểm thử trở thành một phần của quá trình tạo ra sản phẩm đáng tin cậy từ đầu đến vận hành.
-
+Designing testing along the lifecycle helps teams choose the right timing, depth, and scope of verification. Sequential models need early reviews and preparation to avoid late discovery; iterative models need fast feedback and continuous updates; incremental models need testing of new parts alongside regression for the existing product. When each approach is tied to clear risks, criteria, and evidence, testing becomes part of building a reliable product from start through operations.

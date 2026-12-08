@@ -1,41 +1,41 @@
-# RST_STREAM, GOAWAY và xử lý khi kết nối kết thúc
+# RST_STREAM, GOAWAY, and Handling Connection Termination
 
-> **Chương:** HTTP/2 và mở rộng  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty; hiểu EventLoop, Channel, pipeline handler, codec, TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** HTTP/2 and Extensions  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — build asynchronous network clients/servers with Netty; understand EventLoop, Channel, pipeline handlers, codecs, TCP/UDP; manage ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel, and avoid blocking the EventLoop.
 
-Một TCP connection HTTP/2 có thể phục vụ nhiều request đồng thời trên các **stream** khác nhau. Khi một request bị hủy, timeout hoặc sai protocol, ứng dụng thường muốn kết thúc **stream đó**, chứ không phá hủy mọi request khác đang dùng chung kết nối. Ngược lại, khi server cần bảo trì, deploy hoặc phát hiện lỗi khiến connection không còn đáng tin cậy, phải ngừng tiếp nhận streams mới, cố gắng hoàn tất streams đang chạy rồi đóng kết nối đúng cách.
+One HTTP/2 TCP connection can serve many concurrent requests across different **streams**. When a request is canceled, times out, or violates protocol, the application usually wants to terminate **that stream**, without destroying every other request sharing the connection. Conversely, when a server needs maintenance, deployment, or detects an error leaving connection state untrustworthy, it must stop accepting new streams, let in-flight streams finish if possible, and close the connection cleanly.
 
-HTTP/2 có hai control frames giải quyết hai phạm vi khác nhau:
+HTTP/2 has two control frames addressing these two scopes:
 
-- **`RST_STREAM`:** kết thúc ngay **một stream**, mang mã nguyên nhân; không tự yêu cầu đóng toàn bộ connection.
-- **`GOAWAY`:** thông báo connection **đang hoặc sẽ kết thúc**, không mở thêm streams trên connection đó; trường **`last-stream-id`** nói tới mức stream nào có thể đã được xử lý để client phân loại retry.
+- **`RST_STREAM`:** immediately terminates **one stream**, carrying a reason code; does not by itself require closing the entire connection.
+- **`GOAWAY`:** announces the connection **is ending or will end**, preventing new streams on that connection; the **`last-stream-id`** field indicates up to which stream may have been processed so the client can classify retries.
 
-Ngoài ra, TCP có thể đóng **đột ngột mà không gửi được GOAWAY**; HTTP/2 stream cũng có thể kết thúc **bình thường bằng END_STREAM** mà không cần RST_STREAM. Những trường hợp này có tác động khác nhau tới pending futures, ByteBuf, transaction state, retries và connection pool.
+In addition, TCP can close **abruptly without sending GOAWAY**; HTTP/2 streams can also close **normally via END_STREAM** without RST_STREAM. Each case affects pending futures, ByteBufs, transaction state, retries, and connection pools differently.
 
-Bài này đi sâu vào quy tắc giao thức theo **RFC 9113** và cách xử lý trong **Netty 4.1.x** bằng `Http2FrameCodec`, `Http2MultiplexHandler`, `Http2StreamChannel`, `Http2ResetFrame` và `Http2GoAwayFrame`. Mục tiêu là thực hiện cleanup và retry đúng, không nhầm “socket đã ghi thành công” với “server đã xử lý xong”.
+This lesson examines protocol rules under **RFC 9113** and handling in **Netty 4.1.x** using `Http2FrameCodec`, `Http2MultiplexHandler`, `Http2StreamChannel`, `Http2ResetFrame`, and `Http2GoAwayFrame`. The goal is accurate cleanup and retry logic without confusing "socket write succeeded" with "server finished processing."
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt end-of-stream bình thường, reset một stream, GOAWAY và TCP close.
-2. Xác định lỗi nào thuộc **stream** và lỗi nào phá hủy **connection state**.
-3. Đọc frame format của RST_STREAM (type 0x03) và GOAWAY (type 0x07).
-4. Hiểu các error code quan trọng như `NO_ERROR`, `CANCEL`, `REFUSED_STREAM`, `PROTOCOL_ERROR`, `FLOW_CONTROL_ERROR` và `INTERNAL_ERROR`.
-5. Giải thích RST_STREAM **không rollback nghiệp vụ** đã thực hiện ở server.
-6. Hiểu last-stream-id trong GOAWAY: đã hoặc **có thể đã** được xử lý, không phải số request thành công.
-7. Xác định trường hợp request có thể retry dựa trên GOAWAY hoặc `REFUSED_STREAM` và trường hợp còn mơ hồ.
-8. Phân biệt một GOAWAY đầu tiên để báo drain với GOAWAY cuối thu hẹp last-stream-id.
-9. Không mở streams mới trên connection đã nhận GOAWAY, nhưng vẫn cho phép streams hợp lệ đang chạy hoàn tất.
-10. Giới hạn grace period, per-stream deadline và retry budget.
-11. Xử lý parent/child Channel của Netty mà không đóng nhầm sibling streams.
-12. Dùng `DefaultHttp2ResetFrame` và `DefaultHttp2GoAwayFrame` theo Netty API, không tự đoán last-stream-id outbound.
-13. Quản lý ByteBuf/ReferenceCounted trong DATA và GOAWAY debug data.
-14. Dọn futures/timers khi reset, GOAWAY, TCP close, cancellation hoặc handler removal.
-15. Kiểm thử state machine, retry classification và frame bytes bằng JUnit/EmbeddedChannel.
-16. Nêu những bài kiểm thử integration với nhiều concurrent streams, TLS ALPN và fault injection.
+1. Distinguish normal end-of-stream, single-stream reset, GOAWAY, and TCP close.
+2. Identify which errors belong to a **stream** and which corrupt **connection state**.
+3. Read the wire format of RST_STREAM (type 0x03) and GOAWAY (type 0x07).
+4. Understand key error codes such as `NO_ERROR`, `CANCEL`, `REFUSED_STREAM`, `PROTOCOL_ERROR`, `FLOW_CONTROL_ERROR`, and `INTERNAL_ERROR`.
+5. Explain why RST_STREAM **does not roll back business work** already executed on the server.
+6. Understand `last-stream-id` in GOAWAY: processed or **possibly** processed, not a count of successful requests.
+7. Identify when a request may be retried based on GOAWAY or `REFUSED_STREAM` vs when the outcome is ambiguous.
+8. Distinguish an initial GOAWAY announcing draining from a final GOAWAY narrowing `last-stream-id`.
+9. Avoid opening new streams on a connection that received GOAWAY while letting valid in-flight streams finish.
+10. Bound grace periods, per-stream deadlines, and retry budgets.
+11. Handle Netty parent/child Channels without accidentally closing sibling streams.
+12. Use `DefaultHttp2ResetFrame` and `DefaultHttp2GoAwayFrame` per Netty API without guessing outbound `last-stream-id`.
+13. Manage ByteBuf/ReferenceCounted in DATA and GOAWAY debug data.
+14. Clean up futures/timers on reset, GOAWAY, TCP close, cancellation, or handler removal.
+15. Test state machines, retry classification, and frame bytes with JUnit/EmbeddedChannel.
+16. Specify integration tests involving multiple concurrent streams, TLS ALPN, and fault injection.
 
-## 2. Nhắc lại: connection, stream và frame
+## 2. Recap: Connection, Stream, and Frame
 
 ```text
 TCP/TLS connection (parent SocketChannel)
@@ -45,66 +45,66 @@ TCP/TLS connection (parent SocketChannel)
    └── control: SETTINGS / PING / GOAWAY
 ```
 
-Một **parent Channel** là TCP connection. Nhiều **child Http2StreamChannel** cùng dùng parent và được phân biệt bằng stream ID. RST_STREAM và GOAWAY đều nằm trong HTTP/2 framing layer; TCP không có khái niệm tương ứng.
+One **parent Channel** is the TCP connection. Multiple **child Http2StreamChannels** share the parent and are distinguished by stream ID. RST_STREAM and GOAWAY both live in the HTTP/2 framing layer; TCP has no equivalent concepts.
 
-| Sự kiện | Phạm vi | Ảnh hưởng |
+| Event | Scope | Impact |
 | --- | --- | --- |
-| DATA/HEADERS có `END_STREAM` | Một **hướng** của một stream | Hướng gửi đó kết thúc; hướng nhận có thể vẫn hoạt động |
-| Cả hai hướng có END_STREAM | Một stream | Stream kết thúc bình thường |
-| `RST_STREAM` | Một stream | Kết thúc/reset stream được chỉ định |
-| `GOAWAY` | Toàn HTTP/2 connection | Ngừng mở streams mới, chuẩn bị drain/close |
-| TCP FIN/RST/TLS failure | Parent transport | Tất cả streams trên parent bị tác động |
-| HTTP/2 SETTINGS/PING | Toàn connection | Không phải xác nhận hoàn tất một request |
+| DATA/HEADERS with `END_STREAM` | One **direction** of one stream | That sending half ends; receiving half may stay open |
+| Both directions have END_STREAM | One stream | Stream finishes normally |
+| `RST_STREAM` | One stream | Terminates/resets the specified stream |
+| `GOAWAY` | Entire HTTP/2 connection | Stops opening new streams, prepares drain/close |
+| TCP FIN/RST/TLS failure | Parent transport | All streams on the parent are impacted |
+| HTTP/2 SETTINGS/PING | Entire connection | Not confirmation of a request finishing |
 
-Một request A lỗi không nhất thiết làm request B lỗi. Ngược lại, parent socket đóng thì tất cả child streams còn hoạt động trên parent đều không thể tiếp tục truyền frames.
+One request A failing need not fail request B. Conversely, closing the parent socket leaves every active child stream on that parent unable to transmit frames further.
 
-## 3. Bốn đường kết thúc cần thiết kế riêng
+## 3. Four Termination Paths Requiring Separate Handling
 
 ```mermaid
 flowchart TD
-    X["HTTP/2 stream đang mở"] --> N{"Điều gì xảy ra?"}
-    N --> A["HEADERS/DATA END_STREAM hợp lệ"]
-    N --> B["RST_STREAM stream-level"]
-    N --> C["GOAWAY connection-level"]
-    N --> D["TCP/TLS parent close bất ngờ"]
-    A --> A1["Hoàn tất bình thường khi cả hai hướng kết thúc"]
-    B --> B1["Fail/cancel đúng stream, sibling streams tiếp tục"]
-    C --> C1["Stop new streams, đánh giá last-stream-id, drain"]
-    D --> D1["Fail tất cả streams chưa hoàn tất, phân loại retry"]
+    X["Open HTTP/2 stream"] --> N{"What happened?"}
+    N --> A["Valid HEADERS/DATA END_STREAM"]
+    N --> B["Stream-level RST_STREAM"]
+    N --> C["Connection-level GOAWAY"]
+    N --> D["Unexpected TCP/TLS parent close"]
+    A --> A1["Normal completion when both directions end"]
+    B --> B1["Fail/cancel only that stream; sibling streams continue"]
+    C --> C1["Stop new streams, inspect last-stream-id, drain"]
+    D --> D1["Fail all incomplete streams, classify retries"]
 ```
 
-**Không** viết một `exceptionCaught` chung với `ctx.channel().parent().close()` cho mọi lỗi; hành vi đó biến một lỗi stream thành outage của cả connection.
+**Never** write a generic `exceptionCaught` calling `ctx.channel().parent().close()` for all errors; that turns one stream error into a connection-wide outage.
 
-### END_STREAM là hoàn tất protocol, không phải RST_STREAM
+### END_STREAM Is Normal Protocol Completion, Not RST_STREAM
 
-Một client có thể gửi GET không body bằng `HEADERS(END_STREAM=true)`. Lúc ấy phía client **đã hết request body** nhưng vẫn **chờ response**. Stream ở trạng thái half-closed(local), chưa phải đóng hoàn toàn. Khi server trả response HEADERS/DATA có END_STREAM, client mới biết response stream hoàn tất đúng protocol.
+A client can send a bodyless GET with `HEADERS(END_STREAM=true)`. At that point the client **has no more request body**, yet still **waits for the response**. The stream is `half-closed(local)`, not fully closed. Only when the server returns response HEADERS/DATA with END_STREAM does the client know the response stream finished normally per protocol.
 
-RST_STREAM được dùng khi hủy hoặc báo lỗi trước khi trao đổi có thể hoàn tất bình thường.
+RST_STREAM is used when canceling or reporting an error before the exchange can complete normally.
 
-## 4. Khi nào là stream error, khi nào là connection error?
+## 4. When Is It a Stream Error vs a Connection Error?
 
-Theo RFC 9113, lỗi HTTP/2 được chia thành:
+Under RFC 9113, HTTP/2 errors fall into two categories:
 
-- **Stream error:** vấn đề gắn với một stream, không làm hỏng frame parser/HPACK/connection state của các stream khác.
-- **Connection error:** việc tiếp tục xử lý HTTP/2 trên connection không còn an toàn hoặc còn ý nghĩa, ví dụ framing/HPACK/flow-control state ở cấp connection bị lỗi nghiêm trọng.
+- **Stream error:** an issue bound to a single stream that does not corrupt the frame parser, HPACK, or connection state of other streams.
+- **Connection error:** continuing HTTP/2 processing on the connection is no longer safe or meaningful, such as severe corruption of connection-level framing, HPACK, or flow-control state.
 
-| Ví dụ | Phạm vi thường gặp | Hành động |
+| Example | Typical scope | Action |
 | --- | --- | --- |
-| Caller hủy một request | Stream | RST_STREAM với `CANCEL` khi cần |
-| Server từ chối trước khi xử lý request | Stream | RST_STREAM với `REFUSED_STREAM` nếu bảo đảm chưa xử lý |
-| Một stream gửi dữ liệu sai semantic | Stream hoặc nâng cấp theo policy | Reset stream/HTTP error phù hợp |
-| Một request vượt body quota | Stream | 413 hoặc reset stream, dọn state |
-| HTTP/2 preface sai | Connection | Protocol error, đóng parent |
-| Frame SETTINGS/GOAWAY có stream ID không hợp lệ | Connection | Protocol error, GOAWAY/close theo RFC |
-| HPACK decoder state hỏng | Connection | GOAWAY/close, không dùng tiếp |
-| TCP socket mất | Connection/transport | Fail streams chưa complete trên parent |
-| Deploy hoặc scale down server | Connection lifecycle | GOAWAY `NO_ERROR`, graceful drain |
+| Caller cancels one request | Stream | RST_STREAM with `CANCEL` when needed |
+| Server rejects request before processing | Stream | RST_STREAM with `REFUSED_STREAM` if guaranteed unprocessed |
+| One stream sends semantically invalid data | Stream or escalated per policy | Reset stream / appropriate HTTP error |
+| One request exceeds body quota | Stream | 413 or reset stream, clean up state |
+| Malformed HTTP/2 preface | Connection | Protocol error, close parent |
+| SETTINGS/GOAWAY frame with invalid stream ID | Connection | Protocol error, GOAWAY/close per RFC |
+| Corrupted HPACK decoder state | Connection | GOAWAY/close, do not reuse |
+| Lost TCP socket | Connection/transport | Fail incomplete streams on parent |
+| Server deploy or scale-down | Connection lifecycle | GOAWAY `NO_ERROR`, graceful drain |
 
-RFC cho phép endpoint trong một số tình huống xử lý stream error thành connection error; không có nghĩa business nên **mặc định** đóng toàn bộ parent trước khi thử xử lý từng stream.
+The RFC allows endpoints in certain cases to escalate stream errors to connection errors; that does not mean business code should **by default** close the entire parent before attempting stream-scoped handling.
 
-## 5. Wire format của RST_STREAM
+## 5. Wire Format of RST_STREAM
 
-RST_STREAM có **type = 0x03**, payload đúng **4 byte**, chứa HTTP/2 error code 32-bit. Stream ID trong frame header phải chỉ đúng một stream, **không được bằng 0**.
+RST_STREAM has **type = 0x03**, an exact **4-byte** payload carrying a 32-bit HTTP/2 error code. The Stream ID in the frame header must identify a specific stream and **must not be 0**.
 
 ```text
 +------------------------------+
@@ -117,7 +117,7 @@ RST_STREAM có **type = 0x03**, payload đúng **4 byte**, chứa HTTP/2 error c
 +------------------------------+
 ```
 
-Ví dụ reset stream 3 vì caller cancel:
+Example resetting stream 3 due to caller cancellation:
 
 ```text
 00 00 04       Length = 4
@@ -127,44 +127,44 @@ Ví dụ reset stream 3 vì caller cancel:
 00 00 00 08    Error Code = CANCEL (0x08)
 ```
 
-Tổng cộng **13 bytes**: 9-byte frame header + 4-byte payload. Không thể dùng RST_STREAM cho stream ID 0; nhận frame RST_STREAM có ID 0 là **connection-level PROTOCOL_ERROR**. Nhận RST_STREAM payload khác 4 bytes là **FRAME_SIZE_ERROR** ở cấp connection.
+Total **13 bytes**: 9-byte frame header + 4-byte payload. RST_STREAM cannot use stream ID 0; receiving RST_STREAM with ID 0 is a **connection-level PROTOCOL_ERROR**. Receiving RST_STREAM with a payload length other than 4 bytes is a connection-level **FRAME_SIZE_ERROR**.
 
-### RST_STREAM là kết thúc không thể gửi tiếp trên stream
+### RST_STREAM Means No Further Frames May Be Sent on That Stream
 
-Sau khi phát RST_STREAM, endpoint không được tiếp tục gửi thêm frame thuộc stream đó. Tuy nhiên, có thể vẫn nhận những frames peer **đã đưa vào đường truyền trước khi nhận reset**; implementation phải xử lý hoặc bỏ qua hợp lệ mà không làm hỏng connection state như HPACK/flow control.
+After emitting RST_STREAM, the endpoint must not send any further frames on that stream. However, it may still receive frames the peer **had already placed on the wire before receiving the reset**; the implementation must handle or ignore them cleanly without corrupting connection state like HPACK or flow control.
 
-Đây là lý do “gửi reset rồi lập tức xóa mọi liên hệ với bytes trên wire” có thể sai nếu bạn đang viết một parser/codec cấp thấp.
+This is why "send reset and immediately discard all knowledge of incoming wire bytes" breaks low-level parsers/codecs.
 
-## 6. Các HTTP/2 error codes quan trọng
+## 6. Key HTTP/2 Error Codes
 
-| Code | Hex | Ý nghĩa điển hình | Gợi ý retry |
+| Code | Hex | Typical meaning | Retry hint |
 | --- | --- | --- | --- |
-| `NO_ERROR` | `0x00` | Không có lỗi; dùng cho graceful GOAWAY | Không phải kết quả nghiệp vụ |
-| `PROTOCOL_ERROR` | `0x01` | Vi phạm protocol | Thường sửa lỗi cấu hình/protocol |
-| `INTERNAL_ERROR` | `0x02` | Lỗi nội bộ không dự kiến | Có thể retry theo idempotency/backoff |
-| `FLOW_CONTROL_ERROR` | `0x03` | Vi phạm flow control | Điều tra protocol/flow control |
-| `SETTINGS_TIMEOUT` | `0x04` | SETTINGS không được ACK đúng thời hạn | Lỗi connection/protocol |
-| `STREAM_CLOSED` | `0x05` | Frame không phù hợp trạng thái stream | Điều tra lifecycle |
-| `FRAME_SIZE_ERROR` | `0x06` | Frame size không hợp lệ | Lỗi framing |
-| `REFUSED_STREAM` | `0x07` | Stream bị từ chối **trước khi xử lý** | Có thể replay theo RFC nếu peer tuân thủ |
-| `CANCEL` | `0x08` | Không cần hoặc muốn hủy stream | Không chứng minh request chưa xử lý |
-| `COMPRESSION_ERROR` | `0x09` | HPACK/field compression error | Thường ảnh hưởng connection |
-| `CONNECT_ERROR` | `0x0a` | Lỗi kết nối khi dùng CONNECT-related stream | Theo context |
-| `ENHANCE_YOUR_CALM` | `0x0b` | Peer cho rằng đang dùng quá nhiều tài nguyên | Giảm tải, backoff |
-| `INADEQUATE_SECURITY` | `0x0c` | Security properties không đủ | Sửa TLS/security config |
-| `HTTP_1_1_REQUIRED` | `0x0d` | Peer yêu cầu HTTP/1.1 | Fallback có kiểm soát |
+| `NO_ERROR` | `0x00` | No error; used for graceful GOAWAY | Not a business outcome |
+| `PROTOCOL_ERROR` | `0x01` | Protocol violation | Usually fix configuration/protocol |
+| `INTERNAL_ERROR` | `0x02` | Unexpected internal failure | Retry only per idempotency/backoff |
+| `FLOW_CONTROL_ERROR` | `0x03` | Flow-control violation | Investigate protocol/flow control |
+| `SETTINGS_TIMEOUT` | `0x04` | SETTINGS not ACKed in time | Connection/protocol error |
+| `STREAM_CLOSED` | `0x05` | Frame invalid for stream state | Investigate lifecycle |
+| `FRAME_SIZE_ERROR` | `0x06` | Invalid frame size | Framing error |
+| `REFUSED_STREAM` | `0x07` | Stream refused **prior to processing** | Replayable per RFC if peer complies |
+| `CANCEL` | `0x08` | Stream no longer needed or canceled | Does not prove request unprocessed |
+| `COMPRESSION_ERROR` | `0x09` | HPACK/field compression error | Usually affects connection |
+| `CONNECT_ERROR` | `0x0a` | Connection error on CONNECT-related stream | Context-dependent |
+| `ENHANCE_YOUR_CALM` | `0x0b` | Peer deems resource usage excessive | Shed load, back off |
+| `INADEQUATE_SECURITY` | `0x0c` | Security properties insufficient | Fix TLS/security config |
+| `HTTP_1_1_REQUIRED` | `0x0d` | Peer requires HTTP/1.1 | Controlled fallback |
 
-Đừng biến mọi error code thành “retry ngay”. `CANCEL`, `INTERNAL_ERROR` và TCP close đều có thể xảy ra **sau khi** server đã xử lý một phần hoặc toàn bộ request.
+Never turn every error code into "retry immediately." `CANCEL`, `INTERNAL_ERROR`, and TCP close can all occur **after** the server processed part or all of the request.
 
-### REFUSED_STREAM có contract đặc biệt
+### REFUSED_STREAM Has a Special Contract
 
-RFC 9113 quy định `REFUSED_STREAM` được dùng khi endpoint **chưa xử lý** request trên stream ấy. Nếu bất kỳ bytes/request state nào đã được truyền lên application theo nghĩa có thể gây side effect, server **không được** tuyên bố REFUSED_STREAM.
+RFC 9113 specifies `REFUSED_STREAM` is used when the endpoint **has not processed** the request on that stream. If any bytes/request state were already handed up to the application where side effects could occur, the server **must not** claim `REFUSED_STREAM`.
 
-Đây là tín hiệu mạnh hơn `CANCEL`: retry có thể an toàn ở cấp HTTP exchange, kể cả method không idempotent, **nếu peer tuân thủ protocol**. Vẫn phải kiểm soát retry budget, replayable body và nguy cơ vòng lặp.
+This is a stronger signal than `CANCEL`: HTTP-level retry can be safe even for non-idempotent methods, **provided the peer obeys the protocol**. You still need retry budgets, replayable bodies, and loop protections.
 
-## 7. CANCEL không hoàn tác giao dịch đã xử lý
+## 7. CANCEL Does Not Undo Committed Transactions
 
-Xét POST gây side effect:
+Consider a side-effecting POST:
 
 ```mermaid
 sequenceDiagram
@@ -172,26 +172,26 @@ sequenceDiagram
     participant S as Server
     C->>S: HEADERS stream 5 POST /charge
     C->>S: DATA stream 5 END_STREAM
-    Note over S: Đã ghi transaction vào DB
-    Note over C: Caller hết deadline
+    Note over S: Transaction written to DB
+    Note over C: Caller deadline expired
     C->>S: RST_STREAM stream 5 CANCEL
-    Note over S: Nhận reset quá muộn để rollback
-    S--xC: Response không còn nơi nhận
+    Note over S: Reset arrives too late to roll back
+    S--xC: Response has no receiver left
 ```
 
-Client timeout/`RST_STREAM(CANCEL)` **không phải** bằng chứng server chưa thực hiện việc tính tiền. Nếu retry POST bằng request khác trên connection khác, cần **idempotency key** và deduplication/transaction semantics ở server.
+Client timeout/`RST_STREAM(CANCEL)` **does not prove** the server never executed the charge. If retrying the POST on another stream or connection, the server needs an **idempotency key** and deduplication/transaction semantics.
 
-### Khác nhau giữa ba loại “cancel”
+### Differences Among Three Kinds of "Cancel"
 
-- **Local future.cancel():** caller không còn cần kết quả; có thể chỉ là trạng thái local.
-- **HTTP/2 RST_STREAM(CANCEL):** gửi tín hiệu ở protocol nhằm kết thúc stream; peer có thể đã xử lý.
-- **Business cancellation:** yêu cầu nghiệp vụ dừng/rollback; cần contract riêng và có thể thất bại nếu side effect đã commit.
+- **Local future.cancel():** caller no longer wants the result; may be purely local state.
+- **HTTP/2 RST_STREAM(CANCEL):** protocol signal terminating the stream; peer may already have processed it.
+- **Business cancellation:** domain request to stop/compensate; requires its own contract and may fail if side effects already committed.
 
-Không mặc nhiên đồng nhất ba khái niệm trên.
+Never conflate these three concepts.
 
-## 8. Wire format của GOAWAY
+## 8. Wire Format of GOAWAY
 
-GOAWAY có **type = 0x07**, **stream ID trong HTTP/2 frame header phải bằng 0**, payload tối thiểu **8 byte**:
+GOAWAY has **type = 0x07**, **stream ID in the HTTP/2 frame header must be 0**, and a minimum **8-byte** payload:
 
 ```text
 +----------------------------------+
@@ -206,7 +206,7 @@ GOAWAY có **type = 0x07**, **stream ID trong HTTP/2 frame header phải bằng 
 +----------------------------------+
 ```
 
-Ví dụ GOAWAY thành công bình thường với last-stream-id 3 và không có debug data:
+Example clean GOAWAY with last-stream-id 3 and no debug data:
 
 ```text
 00 00 08       Length = 8
@@ -217,123 +217,123 @@ Ví dụ GOAWAY thành công bình thường với last-stream-id 3 và không c
 00 00 00 00    Error Code = NO_ERROR
 ```
 
-Tổng **17 bytes** = 9 header + 8 payload. `last-stream-id` có 31 bit, không phải một `ChannelId` hay số thứ tự TCP segment.
+Total **17 bytes** = 9 header + 8 payload. `last-stream-id` is 31 bits, not a `ChannelId` or TCP sequence number.
 
-### Phân biệt hai loại stream ID trong GOAWAY
+### Distinguish Two Stream IDs in GOAWAY
 
-- **Frame header Stream Identifier = 0:** GOAWAY luôn tác động đến cả connection.
-- **Payload Last-Stream-ID = N:** mức cao nhất **peer-initiated stream** mà bên gửi GOAWAY **đã hoặc có thể đã xử lý**.
+- **Frame header Stream Identifier = 0:** GOAWAY always applies to the entire connection.
+- **Payload Last-Stream-ID = N:** highest **peer-initiated stream** that the GOAWAY sender **has processed or might have processed**.
 
-Nhầm hai trường này có thể dẫn tới retry sai hoặc ngộ nhận GOAWAY là frame của stream N.
+Confusing these two fields leads to broken retries or mistaking GOAWAY for a frame belonging to stream N.
 
-## 9. Last-stream-id thực sự nói gì?
+## 9. What Does Last-Stream-ID Actually Tell You?
 
-Giả sử client đã mở các streams lẻ 1, 3, 5 và 7. Server gửi:
+Suppose the client opened odd streams 1, 3, 5, and 7. The server sends:
 
 ```text
 GOAWAY(lastStreamId=3, NO_ERROR)
 ```
 
-Suy luận:
+Deductions:
 
-| Stream client đã gửi | So với last ID 3 | Có thể kết luận |
+| Stream client sent | Compared to last ID 3 | Valid conclusion |
 | --- | --- | --- |
-| 1 | `<= 3` | Server **có thể đã xử lý** |
-| 3 | `<= 3` | Server **có thể đã xử lý** |
-| 5 | `> 3` | Server **không xử lý** stream đó theo hợp đồng GOAWAY |
-| 7 | `> 3` | Server **không xử lý** stream đó theo hợp đồng GOAWAY |
+| 1 | `<= 3` | Server **may have processed** |
+| 3 | `<= 3` | Server **may have processed** |
+| 5 | `> 3` | Server **did not process** that stream per GOAWAY contract |
+| 7 | `> 3` | Server **did not process** that stream per GOAWAY contract |
 
-Server có thể đã hoàn tất response stream 1, đang xử lý stream 3 hoặc chưa xử lý nó; last ID chỉ cho biết **giới hạn khả năng xử lý**, không liệt kê thành công hay thất bại.
+The server may have finished stream 1's response, be mid-processing stream 3, or not have started stream 3 yet; last ID gives only the **processing boundary**, not a list of successes or failures.
 
-### Retry logic có thể rút ra
+### Resulting Retry Logic
 
-- Request trên stream ID **lớn hơn** last-stream-id của GOAWAY từ peer có thể được gửi lại trên **connection mới** theo đảm bảo HTTP/2: peer đã gửi GOAWAY không xử lý request đó.
-- Request trên stream ID **nhỏ hơn hoặc bằng** last-stream-id phải coi kết quả chưa rõ nếu chưa có response hoàn chỉnh; chỉ retry theo quy tắc idempotency hoặc có application idempotency key.
-- Request đã nhận đủ response hợp lệ thì **không retry**, bất kể GOAWAY đến sau.
-- Request chưa biết stream ID thực sự đã gán/sent hay chưa cần phân loại bằng bằng chứng từ pipeline/codec, không đoán là “chắc chắn chưa gửi”.
+- Requests on stream IDs **greater than** the peer's GOAWAY last-stream-id can be re-sent on a **new connection** under the HTTP/2 guarantee: the GOAWAY sender did not process them.
+- Requests on stream IDs **less than or equal to** last-stream-id without a complete response have unknown outcomes; retry only per idempotency rules or using an application idempotency key.
+- Requests that already received a valid full response are **never retried**, regardless of a later GOAWAY.
+- Requests where it is unknown whether a stream ID was actually assigned/sent must be classified using evidence from the pipeline/codec rather than guessing "definitely unsent."
 
-### Trường hợp không có GOAWAY
+### When No GOAWAY Arrives
 
-RFC 9113 coi last-stream-id hiệu dụng là **ID cao nhất có thể** nếu connection chết mà không có GOAWAY. Do đó không có tín hiệu nào chứng minh một request in-flight chắc chắn chưa được peer xử lý; phải dựa trên idempotency hoặc chứng cứ đáng tin khác.
+RFC 9113 treats the effective last-stream-id as the **highest possible ID** if a connection dies without GOAWAY. Thus no signal proves an in-flight request went unprocessed; you must rely on idempotency or other trustworthy evidence.
 
-## 10. GOAWAY không đóng socket ngay lập tức
+## 10. GOAWAY Does Not Close the Socket Immediately
 
-GOAWAY cho phép **graceful drain**:
+GOAWAY enables **graceful draining**:
 
 ```text
-t0: Server đang có streams 1,3,5
-t1: Server gửi GOAWAY, ngừng nhận streams mới
-t2: Stream 3 hoàn tất
-t3: Stream 1 hoàn tất
-t4: Stream 5 hoàn tất
-t5: Server đóng TCP connection
+t0: Server has active streams 1,3,5
+t1: Server sends GOAWAY, stops accepting new streams
+t2: Stream 3 completes
+t3: Stream 1 completes
+t4: Stream 5 completes
+t5: Server closes TCP connection
 ```
 
-Client nhận GOAWAY phải ngừng mở **streams mới trên chính connection ấy**, nhưng **không được xem mọi stream hiện tại là lỗi ngay**. Những streams đã được chấp nhận hợp lệ có thể tiếp tục nhận DATA, trailers và END_STREAM trước khi parent đóng.
+A client receiving GOAWAY must stop opening **new streams on that connection**, yet **must not treat all existing streams as immediately failed**. Valid already-accepted streams can continue receiving DATA, trailers, and END_STREAM before the parent closes.
 
-### Hai điều cần phân biệt
+### Two States to Separate
 
-- **Draining:** connection không chấp nhận new work; streams cũ vẫn có deadline và cơ hội hoàn tất.
-- **Closed:** transport bị đóng, mọi stream chưa hoàn tất buộc phải kết thúc ở local.
+- **Draining:** connection accepts no new work; existing streams retain deadlines and a chance to finish.
+- **Closed:** transport is closed; all incomplete streams must terminate locally.
 
-Có thể có một GOAWAY `NO_ERROR` để bảo trì, một GOAWAY lỗi protocol để đóng ngay, hoặc parent socket tự chết mà không còn cơ hội phát GOAWAY.
+There may be a `NO_ERROR` GOAWAY for maintenance, an error GOAWAY to close promptly, or sudden parent socket death with no chance to emit GOAWAY.
 
-## 11. GOAWAY nhiều lần và tính đơn điệu của last-stream-id
+## 11. Multiple GOAWAYs and Monotonicity of Last-Stream-ID
 
-RFC cho phép một endpoint gửi **nhiều GOAWAY** khi điều kiện thay đổi. Last-stream-id của GOAWAY về sau **không được tăng**, vì peer có thể đã quyết định retry các streams nằm ngoài giới hạn trước đó.
+The RFC permits an endpoint to send **multiple GOAWAYs** as conditions evolve. Subsequent GOAWAYs **must not increase** `last-stream-id`, because the peer may already have retried streams above the earlier bound.
 
-Ví dụ:
+Example:
 
 ```text
-GOAWAY #1: last = 2147483647, NO_ERROR  (báo trước shutdown)
-[đợi một khoảng để peers nhận notice]
-GOAWAY #2: last = 9, NO_ERROR           (chốt tập streams có thể xử lý)
+GOAWAY #1: last = 2147483647, NO_ERROR  (advance shutdown notice)
+[wait briefly for peers to notice]
+GOAWAY #2: last = 9, NO_ERROR           (lock in streams possibly processed)
 [drain streams <=9]
 TCP close
 ```
 
-Nếu đã gửi last=9, về sau không được gửi last=15. Điều này có thể khiến peer đã retry streams 11,13,15 trên connection khác trong khi connection cũ lại xử lý chúng, gây side effect trùng.
+After sending `last=9`, you must never later send `last=15`. Doing so could cause the peer to have retried streams 11, 13, 15 on another connection while the old connection still processes them, duplicating side effects.
 
-### Hai pha graceful GOAWAY
+### Two-Phase Graceful GOAWAY
 
-Server có thể gửi GOAWAY đầu tiên với last-stream-id cực đại `2^31-1`, `NO_ERROR` để báo bắt đầu shutdown. Sau một khoảng chờ hợp lý, server gửi GOAWAY tiếp theo với last-stream-id thực tế đã nhận/xử lý, rồi chờ bounded drain.
+A server can send an initial GOAWAY with the maximum last-stream-id `2^31-1` and `NO_ERROR` to signal shutdown start. After a brief settle delay, the server sends a follow-up GOAWAY with the actual highest received/processed stream ID, then waits for bounded draining.
 
-Chú ý: GOAWAY đầu với last cực đại **chưa giúp chứng minh request nào không xử lý**; cần thông báo cuối với giá trị thấp hơn hoặc một bằng chứng khác.
+Note: the initial GOAWAY with max last ID **does not yet prove any request was unprocessed**; you need the follow-up lower value or other proof.
 
-## 12. Kết nối kết thúc bất ngờ: TCP FIN, RST và TLS failure
+## 12. Abrupt Termination: TCP FIN, RST, and TLS Failures
 
-Những sự kiện:
+Events such as:
 
-- Peer process crash hoặc bị `kill -9`;
-- TCP RST hoặc peer đóng đột ngột;
-- Load balancer/NAT cắt socket;
-- TLS close trước khi các streams END_STREAM;
-- Mất đường mạng khiến liveness/idle timer hết;
-- Netty EventLoopGroup shutdown trong lúc còn streams.
+- Peer process crashes or receives `kill -9`;
+- TCP RST or abrupt peer close;
+- Load balancer/NAT drops the socket;
+- TLS close before streams reach END_STREAM;
+- Network drop triggering liveness/idle timers;
+- Netty `EventLoopGroup` shutting down with active streams.
 
-Chúng có cùng hậu quả chung: không thể tiếp tục gửi/nhận HTTP/2 frames trên parent cũ.
+All share the same consequence: no more HTTP/2 frames can be sent or received on the old parent.
 
-### Điều biết được và chưa biết
+### What Is Known and Unknown
 
-Client **biết** connection không còn hoạt động và các response chưa hoàn tất không thể đến trên socket cũ. Client **không biết** server đã nhận bao nhiêu request bytes, đã commit side effect hay đã gửi response nhưng bytes chưa tới caller.
+The client **knows** the connection is dead and incomplete responses cannot arrive on the old socket. The client **does not know** how many request bytes the server read, whether side effects committed, or whether the server sent a response whose bytes never reached the caller.
 
-Ngay cả khi Netty `writeAndFlush(HEADERS/DATA)` thành công, nó **không** chứng minh server đã xử lý request. TCP reliable byte stream không thay application confirmation.
+Even when Netty `writeAndFlush(HEADERS/DATA)` succeeds, that **does not** prove the server processed the request. TCP's reliable byte stream does not replace application confirmation.
 
-### Quy tắc cleanup
+### Cleanup Rules
 
-Khi parent `channelInactive`:
+On parent `channelInactive`:
 
-1. Đánh dấu connection terminal.
-2. Từ chối new stream-open requests.
-3. Fail toàn bộ pending exchanges chưa hoàn tất, dùng cause phân biệt connection lost.
-4. Cancel per-stream timeout, retry/open queue timers.
-5. Dọn retained DATA buffers, response aggregator, worker tasks.
-6. Bàn giao cho retry coordinator chọn policy ở **connection mới**, không “hồi sinh” parent cũ.
-7. Đóng/loại connection trong pool và giảm in-flight counters.
+1. Mark the connection terminal.
+2. Reject new stream-open requests.
+3. Fail all pending incomplete exchanges with a cause distinguishing connection loss.
+4. Cancel per-stream timeouts and retry/open-queue timers.
+5. Clean up retained DATA buffers, response aggregators, and worker tasks.
+6. Hand off to the retry coordinator to execute policy on a **new connection**, never "resurrecting" the dead parent.
+7. Remove/evict the connection from the pool and decrement in-flight counters.
 
-## 13. Quyết định retry là bài toán nhiều chiều
+## 13. Retry Decisions Are Multi-Dimensional
 
-Đừng làm:
+Do not do this:
 
 ```java
 if (goAwayReceived || resetReceived || connectionClosed) {
@@ -341,66 +341,66 @@ if (goAwayReceived || resetReceived || connectionClosed) {
 }
 ```
 
-Phải kiểm tra:
+Check:
 
-- Request đã có response đầy đủ chưa?
-- Stream ID có lớn hơn GOAWAY last-stream-id không?
-- Reset code có phải `REFUSED_STREAM` và server bảo đảm chưa xử lý không?
-- Operation có idempotent hoặc idempotency key không?
-- Request body có thể replay lại từ đầu không?
-- Deadline/attempt budget và quota còn không?
-- Có cần backoff vì `ENHANCE_YOUR_CALM`/overload không?
-- Lỗi security/protocol có tái diễn trên connection mới không?
+- Did the request already receive a full response?
+- Is the stream ID greater than GOAWAY's `last-stream-id`?
+- Was the reset code `REFUSED_STREAM`, guaranteeing no processing occurred?
+- Is the operation idempotent or carrying an idempotency key?
+- Can the request body be replayed from the beginning?
+- Do deadline, attempt budget, and quotas still allow it?
+- Is backoff required for `ENHANCE_YOUR_CALM`/overload?
+- Would a security/protocol error simply recur on a new connection?
 
-### Bảng policy
+### Policy Table
 
-| Sự kiện | Khả năng server đã xử lý | Lựa chọn |
+| Event | Likelihood server processed | Action |
 | --- | --- | --- |
-| Response đủ HEADERS/DATA/END_STREAM | Đã có kết quả | Trả response, không retry |
-| `RST_STREAM(REFUSED_STREAM)` hợp lệ | Peer xác nhận **chưa xử lý** | Có thể retry theo budget |
-| GOAWAY và `streamId > lastStreamId` | Peer xác nhận **chưa xử lý** | Có thể retry trên connection khác |
-| GOAWAY và `streamId <= lastStreamId` | Không biết chắc | Retry nếu idempotent/idempotency |
-| `RST_STREAM(CANCEL)` | Có thể đã xử lý | Không auto retry non-idempotent |
-| `RST_STREAM(INTERNAL_ERROR)` | Có thể đã xử lý | Cân nhắc retry idempotent có backoff |
-| TCP close không GOAWAY | Không biết chắc | Retry theo idempotency, không theo “socket close” |
-| `GOAWAY(NO_ERROR)` | Chỉ là kết thúc connection | Không phải business result |
-| Lỗi certificate/ALPN/PROTOCOL_ERROR lặp | Khả năng lỗi cấu hình | Fail/alert, tránh retry storm |
+| Full response HEADERS/DATA/END_STREAM | Outcome known | Return response, do not retry |
+| Valid `RST_STREAM(REFUSED_STREAM)` | Peer confirms **unprocessed** | May retry within budget |
+| GOAWAY and `streamId > lastStreamId` | Peer confirms **unprocessed** | May retry on another connection |
+| GOAWAY and `streamId <= lastStreamId` | Uncertain | Retry only if idempotent/idempotency key |
+| `RST_STREAM(CANCEL)` | May have processed | Do not auto-retry non-idempotent ops |
+| `RST_STREAM(INTERNAL_ERROR)` | May have processed | Consider idempotent retry with backoff |
+| TCP close without GOAWAY | Uncertain | Retry based on idempotency, not "socket closed" |
+| `GOAWAY(NO_ERROR)` | Connection termination only | Not a business outcome |
+| Repeated cert/ALPN/PROTOCOL_ERROR | Likely config/protocol error | Fail/alert, avoid retry storms |
 
-### “An toàn replay” khác “đảm bảo nghiệp vụ chính xác”
+### "Safe to Replay" Differs from "Guaranteed Business Exactness"
 
-`REFUSED_STREAM` và GOAWAY ID lớn hơn last ID bảo đảm ở **bên phát tín hiệu** rằng request chưa được xử lý. Với side effects qua nhiều hệ thống, người thiết kế vẫn cần xem mô hình proxy, ủy quyền, idempotency và retry qua nhiều network hops; không dùng HTTP/2 stream ID làm idempotency key lâu dài.
+`REFUSED_STREAM` and GOAWAY IDs above `lastStreamId` guarantee at **the signal emitter** that the request was not processed. For side effects spanning multiple systems, architects must still evaluate proxies, delegation, idempotency, and multi-hop retries; never use an HTTP/2 stream ID as a durable idempotency key.
 
-## 14. Idempotency key khác stream ID
+## 14. Idempotency Key Differs from Stream ID
 
-Stream ID chỉ duy nhất trong **một connection HTTP/2** và có thể bắt đầu lại sau reconnect. Một POST logic có thể đi qua hai connection:
+A stream ID is unique only within **one HTTP/2 connection** and restarts after reconnecting. One logical POST can span two connections:
 
 ```text
 Connection A: stream 7, POST /orders, Idempotency-Key: op-abc
-Connection A: socket close, không biết server commit chưa
+Connection A: socket close, unknown whether server committed
 Connection B: stream 1, POST /orders, Idempotency-Key: op-abc
 ```
 
-Để không tạo hai đơn hàng, server cần xử lý `Idempotency-Key` theo caller/tenant scope với cơ chế dedup durable và transaction phù hợp. Không thể dùng stream ID 7 làm khóa global vì client khác/connection khác cũng có stream 7.
+To avoid creating two orders, the server must process `Idempotency-Key` scoped by caller/tenant using durable deduplication and proper transactions. Stream ID 7 cannot serve as a global key because other clients and other connections also have stream 7.
 
-### Dedupe logic phải gắn với business commit
+### Deduplication Logic Must Bind to the Business Commit
 
 ```text
 BEGIN TRANSACTION
   lookup (tenant, idempotencyKey)
-  nếu đã có outcome → trả lại outcome
-  nếu chưa → thực hiện mutation + lưu outcome nguyên tử
+  if outcome already exists → return stored outcome
+  if not → execute mutation + persist outcome atomically
 COMMIT
 ```
 
-Đây là pseudocode về **business semantics**, không phải tính năng tự động của Netty/HTTP2. Phải kiểm soát TTL của khóa, conflict cùng key khác payload, authentication, response caching và crash recovery.
+This is pseudocode for **business semantics**, not an automatic feature of Netty or HTTP/2. You must manage key TTLs, conflicts when the same key carries a different payload, authentication, response caching, and crash recovery.
 
-## 15. Netty 4.x: phân biệt parent và child Channel
+## 15. Netty 4.x: Distinguishing Parent and Child Channels
 
-Pipeline phổ biến với multiplexing:
+Typical multiplexing pipeline:
 
 ```text
 parent SocketChannel (TCP/TLS)
-    ├── SslHandler (nếu HTTPS + ALPN h2)
+    ├── SslHandler (if HTTPS + ALPN h2)
     ├── Http2FrameCodec
     └── Http2MultiplexHandler
           ├── child Http2StreamChannel stream 1 → request handler A
@@ -408,23 +408,23 @@ parent SocketChannel (TCP/TLS)
           └── child Http2StreamChannel stream 5 → request handler C
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `ctx.channel()` trong **stream handler** là child Channel.
-- `ctx.channel().parent()` là parent Channel vật lý.
-- `ctx.close()` ở child xử lý đóng stream; **không phải đóng TCP socket**.
-- `parent.close()` kết thúc connection, ảnh hưởng **tất cả** child streams.
-- `Http2FrameCodec` làm framing/protocol state; `Http2MultiplexHandler` điều phối child streams.
+- `ctx.channel()` inside a **stream handler** is the child Channel.
+- `ctx.channel().parent()` is the physical parent Channel.
+- `ctx.close()` in a child closes the stream; **it does not close the TCP socket**.
+- `parent.close()` terminates the connection, affecting **all** child streams.
+- `Http2FrameCodec` handles framing/protocol state; `Http2MultiplexHandler` coordinates child streams.
 
-### Cẩn thận với trạng thái active
+### Be Careful with Active State
 
-Netty child `Http2StreamChannel` có thể active ngay khi được register vào EventLoop, **trước khi stream HTTP/2 có HEADERS hợp lệ được gửi/nhận**. Không dùng `channel.isActive()` để kết luận một request chắc chắn đã tới peer.
+A Netty child `Http2StreamChannel` can become active upon EventLoop registration, **before valid HTTP/2 HEADERS have been sent/received**. Never use `channel.isActive()` to conclude a request definitely reached the peer.
 
-Một stream chỉ thực sự được mở trên HTTP/2 wire khi HEADERS hợp lệ đầu tiên được xử lý thành công; allocation/open child thành công không phải application delivery confirmation.
+A stream is truly open on the HTTP/2 wire only once its initial valid HEADERS frame has been processed successfully; allocating/opening the child Channel is not application delivery confirmation.
 
-## 16. API Netty cho RST_STREAM
+## 16. Netty API for RST_STREAM
 
-Netty 4.1 cung cấp:
+Netty 4.1 provides:
 
 ```java
 import io.netty.handler.codec.http2.DefaultHttp2ResetFrame;
@@ -433,9 +433,9 @@ import io.netty.handler.codec.http2.Http2Error;
 ctx.writeAndFlush(new DefaultHttp2ResetFrame(Http2Error.CANCEL));
 ```
 
-Đoạn này chạy **bên trong child Http2StreamChannel handler** có `Http2MultiplexHandler` phía parent; Netty gắn frame với stream tương ứng.
+This runs **inside a child Http2StreamChannel handler** with `Http2MultiplexHandler` on the parent; Netty attaches the frame to the corresponding stream.
 
-Các mã thường dùng:
+Common codes:
 
 ```java
 new DefaultHttp2ResetFrame(Http2Error.CANCEL);
@@ -443,17 +443,17 @@ new DefaultHttp2ResetFrame(Http2Error.REFUSED_STREAM);
 new DefaultHttp2ResetFrame(Http2Error.PROTOCOL_ERROR);
 ```
 
-**Chỉ dùng REFUSED_STREAM khi chắc chắn chưa có xử lý request.** Không lấy mã đó làm “lỗi generic giúp client retry nhanh” sau khi server đã gọi business service.
+**Use `REFUSED_STREAM` only when certain no request processing occurred.** Never treat it as a "generic error so the client retries quickly" after the server has already called business services.
 
-### Đóng child cũng có thể phát CANCEL
+### Closing a Child May Also Emit CANCEL
 
-JavaDoc của `Http2MultiplexHandler` ghi rằng đóng một child `Http2StreamChannel` có thể làm Netty gửi `Http2ResetFrame(CANCEL)` nếu cần. Nếu muốn một error code cụ thể, gửi `DefaultHttp2ResetFrame(error)` trực tiếp trên child hoặc theo cơ chế `Http2FrameStreamException` của phiên bản Netty.
+`Http2MultiplexHandler` Javadocs note that closing a child `Http2StreamChannel` can cause Netty to emit `Http2ResetFrame(CANCEL)` when needed. If a specific error code is desired, write `DefaultHttp2ResetFrame(error)` directly on the child or use the `Http2FrameStreamException` mechanism of your Netty version.
 
-Không vừa gửi reset lại vừa close child ở nhiều callback cạnh tranh mà không có guard/lifecycle policy rõ; yêu cầu là **hoàn tất đúng một lần** ở tầng ứng dụng và không tiếp tục ghi DATA sau reset.
+Do not simultaneously send resets and close the child from competing callbacks without clear guards/lifecycle policies; the goal is **exactly-once** application completion with no DATA writes after reset.
 
-## 17. API Netty cho GOAWAY: last-stream-id outbound do codec quản lý
+## 17. Netty API for GOAWAY: Outbound Last-Stream-ID Is Codec-Managed
 
-Một khác biệt quan trọng so với việc tự viết HTTP/2 wire:
+An important distinction compared to hand-rolling HTTP/2 wire bytes:
 
 ```java
 import io.netty.handler.codec.http2.DefaultHttp2GoAwayFrame;
@@ -467,19 +467,19 @@ Http2GoAwayFrame notice =
 parent.writeAndFlush(notice);
 ```
 
-Netty JavaDoc quy định **ứng dụng không tự set trực tiếp last-stream-id của GOAWAY outbound** qua `Http2GoAwayFrame`. Thay vào đó, ứng dụng dùng `setExtraStreamIds(...)`; codec tính last ID phù hợp dựa trên local state/giới hạn. `lastStreamId()` trên object được thiết kế hữu ích cho **GOAWAY inbound** đã được decoder gắn ID; với object outbound mới, giá trị có thể là `-1`.
+Netty Javadocs specify **the application must not directly set `last-stream-id` on an outbound `Http2GoAwayFrame`**. Instead, use `setExtraStreamIds(...)`; the codec computes the proper last ID from local state/bounds. `lastStreamId()` on the frame object is meant for **inbound GOAWAY** populated by the decoder; on a newly created outbound object it may return `-1`.
 
-### Tại sao có extraStreamIds?
+### Why Does extraStreamIds Exist?
 
-Khi thông báo GOAWAY đang bay trên mạng, client có thể đã mở thêm streams trước khi biết connection chuẩn bị đóng. Extra IDs cho phép codec dành một khoảng ID trong tình huống graceful shutdown. Theo Netty API, `setExtraStreamIds(Integer.MAX_VALUE)` là cách được mô tả để hỗ trợ thông báo GOAWAY ban đầu rất rộng cho graceful drain.
+While a GOAWAY notice is in flight on the network, the client may already have opened additional streams before learning the connection is closing. Extra IDs let the codec reserve an ID margin during graceful shutdown. Per Netty's API, `setExtraStreamIds(Integer.MAX_VALUE)` is documented to support a wide initial GOAWAY announcement for graceful draining.
 
-Không dùng `extraStreamIds` như một hạn mức requests nghiệp vụ; nó là tham số *tính last-stream-id* của frame GOAWAY.
+Never treat `extraStreamIds` as a business request quota; it is strictly a parameter for *computing `last-stream-id`* in the GOAWAY frame.
 
-## 18. Code Netty: client xử lý RST_STREAM trong một child stream
+## 18. Netty Code: Client Handling RST_STREAM Inside a Child Stream
 
-Ví dụ **`ClientReplyHandler`** nhận HEADERS/DATA cho một request, fail đúng promise khi reset, giới hạn body trong RAM, dọn khi child đóng và không đóng parent vì stream-level error.
+Example **`ClientReplyHandler`** receiving HEADERS/DATA for one request, failing the right promise on reset, capping body RAM, cleaning up on child close, and never closing the parent for stream-level errors.
 
-**File ví dụ:** `ClientReplyHandler.java`, Netty 4.1.x.
+**Example file:** `ClientReplyHandler.java`, Netty 4.1.x.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -543,7 +543,7 @@ public final class ClientReplyHandler
                 if (code >= 200) {
                     gotFinalHeaders = true;
                     statusCode = code;
-                } // 1xx informational responses không complete.
+                } // 1xx informational responses do not complete.
             }
 
             if (hf.isEndStream()) {
@@ -570,7 +570,7 @@ public final class ClientReplyHandler
                 finish(ctx);
             }
         }
-        // SimpleChannelInboundHandler auto-release inbound DATA.
+        // SimpleChannelInboundHandler auto-releases inbound DATA.
     }
 
     private void finish(ChannelHandlerContext ctx) {
@@ -589,15 +589,15 @@ public final class ClientReplyHandler
         } else {
             reply.trySuccess(body);
         }
-        // END_STREAM không yêu cầu đóng parent.
-        // Child sẽ được Netty đóng/dọn theo stream lifecycle.
+        // END_STREAM does not require closing parent.
+        // Child will be closed/cleaned up by Netty per stream lifecycle.
     }
 
     private void failAndReset(ChannelHandlerContext ctx, String reason) {
         if (finished) return;
         finished = true;
         reply.tryFailure(new IOException(reason));
-        // Ghi reset khi child còn khả dụng, sau đó mới đóng child.
+        // Write reset while child is still usable, then close child.
         ctx.writeAndFlush(
             new DefaultHttp2ResetFrame(Http2Error.CANCEL))
             .addListener((ChannelFutureListener) written -> ctx.close());
@@ -607,7 +607,7 @@ public final class ClientReplyHandler
         if (finished) return;
         finished = true;
         reply.tryFailure(cause);
-        // Đóng đúng child stream; không ctx.channel().parent().close().
+        // Close only child stream; never ctx.channel().parent().close().
         ctx.close();
     }
 
@@ -639,52 +639,52 @@ public final class ClientReplyHandler
 }
 ```
 
-### Điểm chính
+### Key Takeaways
 
-- Mỗi stream có **một instance handler và một Promise**.
-- RST_STREAM chỉ làm promise của child stream thất bại; sibling streams vẫn có thể chạy.
-- Cờ `finished` bảo vệ double completion giữa reset, normal END_STREAM và channelInactive.
-- ByteBuf nhận được chỉ được **copy** trong callback; `SimpleChannelInboundHandler` auto-release.
-- `MAX_BODY_BYTES` chặn một peer gửi body vô hạn và chiếm RAM.
-- Response `:status >= 400` không phải lỗi HTTP/2 framing; ví dụ chọn ánh xạ thành failure của caller theo business API.
-- Với body binary/UTF-8 chunks, ví dụ ghép bytes rồi decode sau END_STREAM, không decode từng DATA frame một cách giả định mỗi frame luôn chứa ký tự UTF-8 trọn vẹn.
+- Each stream has **one handler instance and one Promise**.
+- `RST_STREAM` fails only the child stream's promise; sibling streams keep running.
+- The `finished` flag prevents double completion across reset, normal END_STREAM, and `channelInactive`.
+- Received `ByteBuf` is only **copied** in the callback; `SimpleChannelInboundHandler` auto-releases.
+- `MAX_BODY_BYTES` stops a peer from sending an unbounded body and exhausting RAM.
+- Response `:status >= 400` is not an HTTP/2 framing error; the example maps it to a caller failure per business API.
+- For binary/UTF-8 chunks, the example accumulates bytes and decodes after END_STREAM rather than decoding per DATA frame assuming every frame ends on a complete UTF-8 character.
 
-### Ghi chú về đường lỗi
+### Notes on the Error Path
 
-Đây là **handler dạy học**, không phải thư viện RPC hoàn chỉnh. Nhánh `failAndReset` đã cố ý đánh dấu kết quả terminal, viết `RST_STREAM` khi child còn mở, rồi mới đóng child bằng write listener. Với ứng dụng production cần bổ sung request deadlines, cancellation listener, write-failure handling và chính sách chọn HTTP/2 error code; đừng để một callback khác đóng child trước khi reset được chuyển qua pipeline.
+This is a **teaching handler**, not a complete RPC library. `failAndReset` deliberately marks terminal state, writes `RST_STREAM` while the child is still open, and only then closes the child in the write listener. Production apps should add request deadlines, cancellation listeners, write-failure handling, and error-code selection policies; never let another callback close the child before the reset traverses the pipeline.
 
-## 19. Pattern hủy stream: gửi RST_STREAM trước khi đóng child
+## 19. Stream Cancellation Pattern: Send RST_STREAM Before Closing Child
 
-Khi chủ động reset một stream, **không** đóng child trước khi gọi write reset một cách mù quáng: child đã đóng có thể reject outbound frame. Một pattern rõ hơn:
+When actively resetting a stream, **do not** close the child blindly before calling write reset: an already-closed child can reject the outbound frame. A cleaner pattern:
 
 ```java
 private void abortStream(ChannelHandlerContext ctx,
                          Promise<?> result,
                          Throwable cause,
                          Http2Error error) {
-    // Caller bảo đảm method này chạy trên child EventLoop,
-    // và chỉ được gọi một lần bằng completion guard.
+    // Caller guarantees this runs on the child EventLoop
+    // and is invoked once via a completion guard.
     result.tryFailure(cause);
 
     ctx.writeAndFlush(new DefaultHttp2ResetFrame(error))
        .addListener((ChannelFutureListener) written -> {
-           // Việc đóng child không đồng nghĩa đóng parent.
+           // Closing the child does not mean closing the parent.
            ctx.close();
        });
 }
 ```
 
-Đoạn này là một **helper minh họa**, cần kết hợp state guard trong handler thực tế. Nếu handler đã hoàn tất/child đã inactive thì không gửi lại reset. Với `SimpleChannelInboundHandler`, inbound reference-counted DATA vẫn được auto-release sau callback; không giữ reference để gửi lại.
+This is an **illustrative helper** that must be paired with state guards in real handlers. If the handler already completed or the child is already inactive, do not send another reset. With `SimpleChannelInboundHandler`, inbound reference-counted DATA is still auto-released after the callback; do not keep references to re-send.
 
-### Tránh hai nguồn reset
+### Avoiding Two Sources of Reset
 
-Nếu ứng dụng gọi `ctx.close()` trên child, `Http2MultiplexHandler` có thể tự phát CANCEL khi cần. Nếu đồng thời tự viết RST_STREAM, cần kiểm tra Netty version và trạng thái stream để tránh gửi reset trùng hoặc làm fail write future không cần thiết. Tốt nhất chọn một đường abort thống nhất cho mỗi request.
+If the application calls `ctx.close()` on a child, `Http2MultiplexHandler` may automatically emit `CANCEL` as needed. If you also manually write `RST_STREAM`, check your Netty version and stream state to avoid duplicate resets or failed write futures. Best practice is picking one unified abort path per request.
 
-## 20. Code Netty: stop-new-streams và graceful GOAWAY trên parent
+## 20. Netty Code: Stop-New-Streams and Graceful GOAWAY on the Parent
 
-Một skeleton cho server chủ động drain theo hai giai đoạn:
+A skeleton for two-phase server draining:
 
-**File ví dụ:** `H2GracefulDrain.java`. Đây là logic **trên parent Channel**, không đặt trong mỗi child handler.
+**Example file:** `H2GracefulDrain.java`. This logic belongs **on the parent Channel**, not inside each child handler.
 
 ```java
 import io.netty.channel.Channel;
@@ -708,8 +708,8 @@ public final class H2GracefulDrain {
         Runnable start = () -> {
             if (!parent.isActive()) return;
 
-            // Application phải có gate dừng nhận work mới,
-            // không chờ codec tự điều tiết business queues.
+            // Application must gate new work independently,
+            // rather than relying on the codec to throttle business queues.
             Http2GoAwayFrame initial =
                 new DefaultHttp2GoAwayFrame(Http2Error.NO_ERROR)
                     .setExtraStreamIds(Integer.MAX_VALUE);
@@ -721,8 +721,8 @@ public final class H2GracefulDrain {
                     }
                 });
 
-            // Sau khoảng cho GOAWAY đầu có cơ hội tới client,
-            // GOAWAY tiếp theo dùng last-stream-id do codec tính.
+            // After giving the first GOAWAY a window to reach the client,
+            // the next GOAWAY uses the codec-computed last-stream-id.
             parent.eventLoop().schedule(() -> {
                 if (!parent.isActive()) return;
                 parent.writeAndFlush(
@@ -732,8 +732,8 @@ public final class H2GracefulDrain {
                     });
             }, settleMillis, TimeUnit.MILLISECONDS);
 
-            // Deadline cứng: ứng dụng thực tế nên đóng sớm khi
-            // active streams == 0, không chỉ đợi timer này.
+            // Hard deadline: production apps should close early when
+            // active streams == 0, not solely wait on this timer.
             parent.eventLoop().schedule(
                 parent::close,
                 settleMillis + drainMillis,
@@ -749,34 +749,34 @@ public final class H2GracefulDrain {
 }
 ```
 
-### Đây là skeleton, chưa phải graceful lifecycle manager hoàn chỉnh
+### This Is a Skeleton, Not a Full Graceful Lifecycle Manager
 
-Cần bổ sung trong production:
+Production additions needed:
 
-- Gate cấp service để ngừng nhận new streams **ngay trước** GOAWAY; không nhận business work mới chỉ vì frame đang trên đường;
-- Active stream counter dựa trên request/stream lifecycle, bao gồm response streaming;
-- Close **sớm khi active count = 0** hoặc chờ bounded deadline;
-- Retry/generation token tránh schedule hai lần drain;
-- Cancel shutdown timers nếu parent đóng trước;
-- Xử lý overflow khi cộng settle + drain, caller phải truyền giá trị hợp lý;
-- Xử lý `RejectedExecutionException` nếu EventLoop đang shutdown;
-- Đợi outbound writes cần thiết hoặc fail chúng khi deadline hết;
-- Test GOAWAY thật qua HTTP/2 codec, không tự ấn định last-stream-id trên `DefaultHttp2GoAwayFrame`.
+- Service-level gate stopping new streams **just before** GOAWAY; never admit new business work just because the frame is still on the way;
+- Active stream counter driven by request/stream lifecycle, including response streaming;
+- Early close **when active count = 0** or waiting up to the bounded deadline;
+- Idempotency/generation token preventing scheduling drain twice;
+- Canceling shutdown timers if the parent closes early;
+- Overflow guarding when summing `settle + drain` (callers must pass reasonable values);
+- Handling `RejectedExecutionException` if the EventLoop is shutting down;
+- Awaiting necessary outbound writes or failing them at deadline expiry;
+- Testing real GOAWAY through the HTTP/2 codec without forcing `last-stream-id` on `DefaultHttp2GoAwayFrame`.
 
-**GOAWAY write future success** chỉ chứng minh frame đã được local outbound xử lý theo Netty; không chứng minh peer đã nhận nó hoặc các requests đã drain xong.
+**GOAWAY write future success** proves only that Netty processed the frame locally outbound; it does not prove the peer received it or that requests finished draining.
 
-## 21. Netty: nhận GOAWAY và xử lý thông báo ở đúng cấp
+## 21. Netty: Receiving GOAWAY and Handling Notifications at the Right Layer
 
-`Http2MultiplexHandler` xử lý connection-level frames và thông báo cho child streams về các sự kiện như GOAWAY/RST_STREAM. JavaDoc ghi rằng child có thể nhận thông báo qua **user events**, và connection-level events có thể tiếp tục được propagate qua parent pipeline.
+`Http2MultiplexHandler` processes connection-level frames and notifies child streams of events such as GOAWAY/RST_STREAM. Javadocs state children can receive notifications via **user events**, while connection-level events can continue propagating down the parent pipeline.
 
-Mô hình nên dùng:
+Recommended design:
 
-- Một **connection coordinator** sở hữu cờ `draining`, last-stream-id nhận được, pool membership và open-stream queue.
-- Mỗi **child stream owner** sở hữu request future, stream ID, deadline, response bytes và cancellation.
-- Khi GOAWAY đến, coordinator ngừng mở new streams trên parent và phân loại các request pending theo stream ID.
-- Streams đã được chấp nhận hợp lệ có thể tiếp tục nhận response; không fail hàng loạt chỉ vì GOAWAY thông thường.
+- A **connection coordinator** owns the `draining` flag, received `last-stream-id`, pool membership, and open-stream queue.
+- Each **child stream owner** owns the request future, stream ID, deadline, response bytes, and cancellation.
+- When GOAWAY arrives, the coordinator stops opening new streams on the parent and classifies pending requests by stream ID.
+- Already-accepted valid streams can continue receiving responses; do not fail them en masse on a normal GOAWAY.
 
-### Mẫu handler parent nhận GOAWAY
+### Sample Parent Handler Observing GOAWAY
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -800,15 +800,15 @@ final class ParentGoAwayObserver extends ChannelInboundHandlerAdapter {
 
         Http2GoAwayFrame frame = (Http2GoAwayFrame) msg;
         try {
-            // Inbound frame đã được codec điền last-stream-id.
+            // Inbound frame already has last-stream-id filled by codec.
             coordinator.onGoAway(frame.lastStreamId(),
                                   frame.errorCode());
-            // Không giữ frame.content() sau khi đã release.
+            // Do not retain frame.content() after release.
         } finally {
             ReferenceCountUtil.release(frame);
         }
-        // Đây là terminal consumer GOAWAY; nếu downstream
-        // cũng cần frame, phải forward thay vì release.
+        // Terminal GOAWAY consumer; if downstream also needs the frame,
+        // forward instead of releasing.
     }
 
     @Override
@@ -819,17 +819,17 @@ final class ParentGoAwayObserver extends ChannelInboundHandlerAdapter {
 }
 ```
 
-`GoAwayCoordinator` là **interface/application component tự triển khai**, xem mục 22. Handler phải đứng **sau** codec/multiplex stage ở parent pipeline nơi connection-level GOAWAY được propagate. Cấu hình thật có thể cần bắt `userEventTriggered` tùy nơi gắn listener và Netty version. Không dùng callback ở parent để chạm trực tiếp mutable state của child nếu không điều phối về đúng EventLoop/owner.
+`GoAwayCoordinator` is a **self-implemented application interface/component** (see section 22). The handler must sit **after** the codec/multiplex stage in the parent pipeline where connection-level GOAWAY propagates. Real setups may also need to catch `userEventTriggered` depending on listener placement and Netty version. Never let a parent callback touch mutable child state directly without dispatching to the proper EventLoop/owner.
 
-### Reference counting của GOAWAY
+### Reference Counting of GOAWAY
 
-`Http2GoAwayFrame` là `ByteBufHolder` với `content()` chứa optional debug data. Khi terminal consumer xử lý xong, phải release frame nếu đã nhận ownership. Nếu forward bằng `ctx.fireChannelRead(msg)` thì chuyển ownership downstream, **không release ngay**. Nếu copy debug data để log, dùng giới hạn bytes và loại dữ liệu nhạy cảm.
+`Http2GoAwayFrame` is a `ByteBufHolder` whose `content()` carries optional debug data. When a terminal consumer finishes with it, release the frame if ownership was taken. If forwarding via `ctx.fireChannelRead(msg)`, ownership passes downstream—**do not release right away**. If copying debug data to log, bound byte count and sanitize sensitive content.
 
-## 22. Retry classifier: tách quyết định thuần khỏi Netty callbacks
+## 22. Retry Classifier: Separating Pure Decisions from Netty Callbacks
 
-Thay vì nhúng nhiều nhánh retry vào `channelInactive`, hãy dùng một hàm nhỏ để phân loại tín hiệu. Ví dụ sau là **policy helper độc lập**, không mở socket và không retry trực tiếp.
+Instead of embedding retry branches inside `channelInactive`, extract a small function to classify signals. The example below is a **standalone policy helper** that neither opens sockets nor retries directly.
 
-**File ví dụ:** `H2RetryDecision.java`.
+**Example file:** `H2RetryDecision.java`.
 
 ```java
 public final class H2RetryDecision {
@@ -842,8 +842,8 @@ public final class H2RetryDecision {
         DO_NOT_RETRY
     }
 
-    // Chỉ áp dụng khi GOAWAY inbound từ đúng peer/connection
-    // và streamId đã thật sự được HTTP/2 codec gán.
+    // Apply only when inbound GOAWAY comes from the peer/connection
+    // and streamId was genuinely assigned by the HTTP/2 codec.
     public static Advice fromGoAway(int streamId,
                                     int lastStreamId,
                                     boolean alreadyCompleted,
@@ -890,24 +890,24 @@ public final class H2RetryDecision {
 }
 ```
 
-### Điều kiện phải kiểm tra bên ngoài classifier
+### Conditions That Must Be Checked Outside the Classifier
 
-- `REPLAY_UNPROCESSED` là **đủ điều kiện theo HTTP/2 protocol**, chưa có nghĩa lập tức retry.
-- Kiểm tra request body có replay được không (input stream one-shot thường không).
-- Deadline, retry count, jitter/backoff và rate/queue quotas.
-- Authentication/authorization, target service endpoint và tenant scope.
-- Application idempotency nếu upstream/intermediary semantics đòi hỏi.
-- Nếu future đã canceled, không retry dù classifier trả `REPLAY_UNPROCESSED`.
-- Kết nối mới phải được TLS ALPN/hostname verify phù hợp, không reuse parent đã GOAWAY.
+- `REPLAY_UNPROCESSED` means **eligible per HTTP/2 protocol**, not "retry immediately."
+- Verify whether the request body is replayable (one-shot streaming inputs usually are not).
+- Check deadlines, retry counts, jittered backoff, and rate/queue quotas.
+- Check authentication/authorization, target service endpoint, and tenant scope.
+- Check application idempotency if upstream/intermediary semantics require it.
+- If the caller future was canceled, do not retry even if the classifier returns `REPLAY_UNPROCESSED`.
+- New connections must pass TLS ALPN/hostname verification; never reuse a GOAWAY parent.
 
-## 23. GOAWAY coordinator nên làm những việc gì?
+## 23. What Should a GOAWAY Coordinator Do?
 
-Một connection coordinator có thể giữ state:
+A connection coordinator can track state:
 
 ```text
 ConnectionState {
     phase: READY | DRAINING | CLOSED
-    lastGoAwayStreamId: 2^31 - 1 (ban đầu chưa nhận GOAWAY)
+    lastGoAwayStreamId: 2^31 - 1 (initially before any GOAWAY)
     errorCode: last received
     activeStreams: Map<streamId, StreamExchange>
     pendingOpens: bounded queue
@@ -916,42 +916,42 @@ ConnectionState {
 }
 ```
 
-Khi nhận GOAWAY:
+When GOAWAY arrives:
 
-1. Chuyển `READY → DRAINING`; ngăn new opens trên parent.
-2. Giữ `lastStreamId` **không tăng** giữa nhiều GOAWAY, áp dụng min khi nhận thông báo giảm.
-3. Phân loại streams có ID **lớn hơn** last: request chưa xử lý, có thể retry trên connection mới.
-4. Streams ID **<= last** có thể tiếp tục nhận response nếu parent còn mở; không fail vội.
-5. Không lạm dụng `REFUSED_STREAM`/`GOAWAY` làm loop retry vô hạn.
-6. Quan sát close/timeout và hoàn tất futures đúng một lần.
-7. Theo dõi active streams/drain deadline rồi đóng/discard parent khi thích hợp.
+1. Transition `READY → DRAINING`; block new opens on the parent.
+2. Keep `lastStreamId` **non-increasing** across multiple GOAWAYs, taking the minimum on decreasing updates.
+3. Classify streams with ID **greater than** last: definitely unprocessed, eligible for retry on a new connection.
+4. Streams with ID **<= last** may still receive responses while the parent remains open; do not fail prematurely.
+5. Never abuse `REFUSED_STREAM`/`GOAWAY` into an infinite retry loop.
+6. Monitor close/timeout and complete futures exactly once.
+7. Track active streams/drain deadline, then close/discard the parent when appropriate.
 
-### Race khi stream-open đang pending
+### Race While a Stream Open Is Pending
 
-Client có thể vừa schedule `Http2StreamChannelBootstrap.open()` trong khi GOAWAY đến. Vì child có thể active trước HEADERS thực sự tạo stream ID, coordinator cần:
+The client may schedule `Http2StreamChannelBootstrap.open()` right as GOAWAY arrives. Because a child can become active before HEADERS actually allocates a stream ID, the coordinator should:
 
-- Gate new requests **trước khi submit open**;
-- Recheck `draining` ngay trước HEADERS write;
-- Nếu GOAWAY xảy ra trong khoảng race, để codec/open future phản ánh failure; cleanup child;
-- Phân loại retry theo stream ID **đã xác nhận** khi có thể, không đoán ID cho những HEADERS chưa được gửi;
-- Không mở stream mới trên parent sau khi đã nhận GOAWAY.
+- Gate new requests **before submitting open**;
+- Recheck `draining` right before writing HEADERS;
+- If GOAWAY strikes mid-race, let the codec/open future surface the failure and clean up the child;
+- Classify retries using a **confirmed** stream ID whenever possible, never guessing IDs for unsent HEADERS;
+- Never open new streams on the parent once GOAWAY has been received.
 
-## 24. Hoàn tất đúng một lần: Promise, timeout, reset, close
+## 24. Exactly-Once Completion: Promise, Timeout, Reset, Close
 
-Một request có thể bị nhiều callback tranh nhau:
+A single request can have multiple callbacks racing:
 
 ```text
-t0  gửi HEADERS
-t1  ứng dụng schedule deadline timer
-t2  nhận DATA response
-t3  deadline task đến hạn
-t4  nhận RST_STREAM hoặc GOAWAY
+t0  send HEADERS
+t1  app schedules deadline timer
+t2  receive response DATA
+t3  deadline task fires
+t4  receive RST_STREAM or GOAWAY
 t5  parent channelInactive
 ```
 
-Không muốn promise success/fail hai lần, không muốn retry sau khi caller đã nhận kết quả, không muốn ByteBuf bị release hai lần.
+You must avoid succeeding/failing the promise twice, retrying after the caller already got a result, or releasing a ByteBuf twice.
 
-**Mẫu state machine:**
+**State machine pattern:**
 
 ```text
 NEW → OPENING → WRITING → WAITING_RESPONSE
@@ -969,107 +969,107 @@ Terminal:
   stop touching child channel after release/close
 ```
 
-### EventLoop confinement
+### EventLoop Confinement
 
-Dùng EventLoop của child/parent để serialize state mutations; nếu business worker hoàn tất ở thread khác, gọi `ctx.executor().execute(...)` để cập nhật child state. `ConcurrentHashMap` không tự giải quyết race giữa timeout, response, reset và cancellation; vẫn cần identity/generation guard và cleanup exactly once.
+Use the child/parent EventLoop to serialize state mutations; if a business worker finishes on another thread, call `ctx.executor().execute(...)` to update child state. `ConcurrentHashMap` alone does not prevent races among timeouts, responses, resets, and cancellation; identity/generation guards and exactly-once cleanup are still required.
 
-### Timer cũ không được hủy request mới
+### Old Timers Must Not Cancel New Requests
 
-Nếu retry dùng một stream mới, timer của stream cũ không được xóa state của stream mới. Key pending state bằng **connection identity + stream identity + logical request generation** khi cần, hoặc giữ timer/Promise riêng trên owner child Channel.
+When a retry opens a new stream, an old stream's timer must never erase the new stream's state. Key pending state by **connection identity + stream identity + logical request generation** where needed, or bind each timer/Promise strictly to its owning child Channel.
 
-## 25. GOAWAY và connection pool
+## 25. GOAWAY and Connection Pools
 
-Với HTTP/2, connection pool thường có:
+With HTTP/2, a connection pool typically manages:
 
-- Nhiều **parent connections** tới một origin (theo TLS/ALPN/host policy);
-- Mỗi parent có nhiều **concurrent child streams**;
-- Hạn mức streams/connection từ SETTINGS + capacity policy;
-- Pending request queue có deadline;
-- Connection-level health, GOAWAY/drain state và rebalancing.
+- Multiple **parent connections** to an origin (per TLS/ALPN/host policy);
+- Multiple **concurrent child streams** per parent;
+- Streams/connection limits from SETTINGS + capacity policy;
+- A bounded pending request queue with deadlines;
+- Connection-level health, GOAWAY/drain state, and rebalancing.
 
-Khi một parent nhận GOAWAY:
+When a parent receives GOAWAY:
 
-1. Ngừng chọn parent ấy cho new requests.
-2. Chuyển new requests sang parent khác hoặc tạo connection mới.
-3. Cho streams đang hợp lệ hoàn tất theo bounded drain.
-4. Đóng/discard parent khi không còn streams active hoặc hết deadline.
-5. Không trả parent vào danh sách **healthy ready** chỉ vì TCP socket vẫn active.
+1. Stop selecting that parent for new requests.
+2. Route new requests to another parent or create a new connection.
+3. Let valid in-flight streams finish within a bounded drain.
+4. Close/discard the parent once no active streams remain or the deadline expires.
+5. Never return the parent to the **healthy ready** pool merely because its TCP socket is still active.
 
-### Không nhầm ChannelPool với HTTP/2 stream pool
+### Do Not Confuse ChannelPool with an HTTP/2 Stream Pool
 
-Một `FixedChannelPool` giới hạn số borrowed **Channel** TCP, không tự hiểu `SETTINGS_MAX_CONCURRENT_STREAMS` hay HTTP/2 stream-level concurrency. Pool parent và scheduler stream cần phối hợp; một borrowed parent có thể đang phục vụ nhiều requests. Không `release(parent)` theo từng stream như HTTP/1.1 request đơn lẻ nếu không có ownership contract phù hợp.
+A `FixedChannelPool` caps borrowed TCP **Channels**; it has no built-in understanding of `SETTINGS_MAX_CONCURRENT_STREAMS` or HTTP/2 stream concurrency. The parent pool and stream scheduler must cooperate; a borrowed parent can serve many requests simultaneously. Never call `release(parent)` per stream as if it were an individual HTTP/1.1 request without a matching ownership contract.
 
-## 26. Graceful shutdown cấp service: thứ tự khuyến nghị
+## 26. Service-Level Graceful Shutdown: Recommended Order
 
-Một service nhận HTTP/2 traffic nên dùng trình tự:
+A service handling HTTP/2 traffic should follow this sequence:
 
-1. Chuyển service thành **stopping**: health/readiness gate từ chối nguồn work mới.
-2. Ngừng khởi tạo streams mới từ những producers nội bộ.
-3. Với các parent đang mở, gửi **GOAWAY NO_ERROR** ban đầu để báo drain.
-4. Cho một khoảng settle để peers nhận thông báo, sau đó gửi GOAWAY cuối với last-stream-id có thể xác định.
-5. Cho các streams đã xử lý một **grace period bounded**; áp per-stream deadlines.
-6. Khi active streams = 0, đóng parent sớm; nếu hết deadline, cancel/reset streams còn lại và đóng parent.
-7. Hoàn tất/fail mọi pending Promise, cancel timers và đóng shared resources.
-8. Shutdown EventLoopGroup theo thứ tự ownership (sau khi đóng Channels và xử lý callbacks).
-9. Đóng TLS/resolver/worker pools thuộc service theo lifecycle tương ứng.
-10. Ghi metrics/trace để biết số request hoàn tất, canceled, retried hoặc fail vì server drain.
+1. Transition the service to **stopping**: readiness/health gates reject new external traffic.
+2. Stop internal producers from initiating new streams.
+3. For open parents, send an initial **GOAWAY NO_ERROR** to announce draining.
+4. Wait a settle period for peers to notice, then send a final GOAWAY with the determinable `last-stream-id`.
+5. Grant processed streams a **bounded grace period**, enforcing per-stream deadlines.
+6. When active streams hit 0, close parents early; on deadline expiry, cancel/reset remaining streams and close parents.
+7. Complete/fail all pending Promises, cancel timers, and close shared resources.
+8. Shut down `EventLoopGroup` in ownership order (after closing Channels and draining callbacks).
+9. Shut down service-owned TLS/resolver/worker pools per their lifecycles.
+10. Emit metrics/traces tracking requests completed, canceled, retried, or failed due to server drain.
 
-### Không blocking trên EventLoop
+### Never Block on the EventLoop
 
-`parent.closeFuture().sync()` hay `eventLoopGroup.shutdownGracefully().sync()` có thể hợp lý ở **main/lifecycle thread** khi đã ngừng xử lý; tuyệt đối tránh gọi chúng từ `channelRead0`, `userEventTriggered`, timer callback hoặc bất kỳ EventLoop handler nào.
+`parent.closeFuture().sync()` or `eventLoopGroup.shutdownGracefully().sync()` is fine on the **main/lifecycle thread** after stopping work; never call them from `channelRead0`, `userEventTriggered`, timer callbacks, or any EventLoop handler.
 
-### Không dùng fixed sleep làm một state machine
+### Do Not Use Fixed Sleeps as a State Machine
 
-Ví dụ skeleton dùng timers để minh họa hai pha, nhưng production phải theo dõi active stream count, response completions, acknowledgements về shutdown và điều kiện đóng sớm. Sleep một khoảng bất kỳ rồi đóng socket có thể cắt request chưa xong.
+The skeleton uses timers to illustrate the two phases, yet production must track active stream counts, response completions, shutdown acknowledgments, and early-close conditions. Sleeping an arbitrary duration and closing the socket can sever unfinished requests.
 
-## 27. Phân biệt GOAWAY error với error của request
+## 27. Distinguish GOAWAY Errors from Request Errors
 
-`GOAWAY(NO_ERROR)` nói rằng **connection đang kết thúc bình thường**, không nói response của stream 1 là 200 hay 500. Tương tự:
+`GOAWAY(NO_ERROR)` states that **the connection is ending cleanly**, not whether stream 1 returned 200 or 500. Similarly:
 
-- `RST_STREAM(PROTOCOL_ERROR)` không đồng nghĩa HTTP response `400 Bad Request`;
-- `RST_STREAM(INTERNAL_ERROR)` không đồng nghĩa HTTP response `500 Internal Server Error`;
-- `GOAWAY(ENHANCE_YOUR_CALM)` là tín hiệu HTTP/2 về tài nguyên/overload ở connection, không phải API business response;
-- `HEADERS(:status=404) + END_STREAM` là response HTTP hoàn chỉnh **hợp lệ ở protocol**, dù status là lỗi nghiệp vụ.
+- `RST_STREAM(PROTOCOL_ERROR)` is not HTTP response `400 Bad Request`;
+- `RST_STREAM(INTERNAL_ERROR)` is not HTTP response `500 Internal Server Error`;
+- `GOAWAY(ENHANCE_YOUR_CALM)` is a connection-level HTTP/2 resource/overload signal, not an API business response;
+- `HEADERS(:status=404) + END_STREAM` is a **protocol-valid** complete HTTP response, even though the status indicates a domain error.
 
-Thiết kế error model nên có:
+Your error model should include:
 
 ```java
 enum FailureLayer {
-    HTTP_RESPONSE,       // Có HTTP status hợp lệ.
+    HTTP_RESPONSE,       // Valid HTTP status present.
     STREAM_RESET,        // RST_STREAM + code.
     CONNECTION_GOAWAY,   // GOAWAY + last ID + code.
-    TRANSPORT_CLOSE,     // Không còn socket.
+    TRANSPORT_CLOSE,     // Socket gone.
     TLS_FAILURE,         // TLS/ALPN/verification.
-    LOCAL_TIMEOUT,       // Deadline tại client.
+    LOCAL_TIMEOUT,       // Client-side deadline.
     LOCAL_OVERLOAD       // Queue/stream quota.
 }
 ```
 
-Một exception type duy nhất `IOException("request failed")` cho mọi tầng khiến retry classifier và observability khó chính xác.
+Throwing a single `IOException("request failed")` across all layers obscures retry classification and observability.
 
-## 28. Quy tắc ByteBuf và ReferenceCountUtil khi shutdown
+## 28. ByteBuf and ReferenceCountUtil Rules During Shutdown
 
-Các `Http2DataFrame` thường mang `ByteBuf` và implement `ReferenceCounted`. `Http2GoAwayFrame` cũng là `ByteBufHolder` chứa debug data tùy chọn.
+`Http2DataFrame` typically carries a `ByteBuf` and implements `ReferenceCounted`. `Http2GoAwayFrame` is also a `ByteBufHolder` containing optional debug data.
 
-| Đối tượng | Ai sở hữu khi nào? | Cleanup |
+| Object | Who owns it and when? | Cleanup |
 | --- | --- | --- |
-| Inbound DATA tới `SimpleChannelInboundHandler<Http2StreamFrame>` | Handler tiêu thụ trong callback | Base handler auto-release |
-| Inbound DATA tới `ChannelInboundHandlerAdapter` | App handler/consumer | Explicit release hoặc forward ownership |
-| Outbound DATA đã `writeAndFlush` | Netty outbound pipeline | Không release buffer sau khi chuyển ownership |
-| Retained DATA cho worker async | Worker/application | Release đúng một lần dù timeout/cancel |
-| Inbound GOAWAY debug data | Terminal consumer hoặc downstream | Release frame sau xử lý/forward |
-| Pending aggregated response | Per-stream owner | Clear khi success/reset/close |
-| Pending GOAWAY retry metadata | Connection coordinator | Copy primitive/immutable fields, không giữ frame ByteBuf |
+| Inbound DATA to `SimpleChannelInboundHandler<Http2StreamFrame>` | Handler reading inside callback | Base handler auto-releases |
+| Inbound DATA to `ChannelInboundHandlerAdapter` | App handler/consumer | Explicit release or forward ownership |
+| Outbound DATA passed to `writeAndFlush` | Netty outbound pipeline | Never release buffer after ownership handoff |
+| Retained DATA for async worker | Worker/application | Release once even on timeout/cancel |
+| Inbound GOAWAY debug data | Terminal consumer or downstream | Release frame after processing/forwarding |
+| Pending aggregated response | Per-stream owner | Clear on success/reset/close |
+| Pending GOAWAY retry metadata | Connection coordinator | Copy primitives/immutable fields; never keep frame ByteBuf |
 
-Nếu một worker đang giữ retained slices và parent đóng, chỉ gọi `ctx.close()` không làm các reference ngoài pipeline tự mất. Cần cleanup worker tasks và buffers theo owner. Netty leak detector hỗ trợ phát hiện, nhưng **không** thay thế lifecycle design.
+If a worker holds retained slices when the parent closes, calling `ctx.close()` alone does not free references outside the pipeline. Clean up worker tasks and buffers via their owners. Netty's leak detector helps spot leaks, yet **does not** replace lifecycle design.
 
-### Không log toàn bộ debugData
+### Do Not Log Entire debugData
 
-GOAWAY debug data phục vụ chẩn đoán, không có semantic protocol bắt buộc. Peer có thể cung cấp bytes tùy ý, chứa dữ liệu nhạy cảm hoặc không phải UTF-8. Giới hạn bytes log, sanitize và tránh để remote peer làm tăng log volume vô hạn.
+GOAWAY debug data is purely diagnostic with no mandatory protocol semantics. A peer can send arbitrary bytes, sensitive data, or non-UTF-8 content. Cap logged bytes, sanitize, and prevent remote peers from inflating log volume unboundedly.
 
-## 29. TLS, ALPN và GOAWAY trong HTTPS
+## 29. TLS, ALPN, and GOAWAY in HTTPS
 
-Với `https://` dùng HTTP/2:
+For `https://` using HTTP/2:
 
 ```text
 TCP connect
@@ -1080,52 +1080,52 @@ HTTP/2 preface/SETTINGS
   ↓
 HEADERS/DATA across streams
   ↓
-GOAWAY hoặc RST_STREAM
+GOAWAY or RST_STREAM
   ↓
 TLS/TCP close
 ```
 
-Không gửi HTTP/2 GOAWAY khi TLS handshake chưa thiết lập/ALPN không chọn `h2`; đây không phải frame hợp lệ trên HTTP/1.1 pipeline. Còn TLS close bất ngờ trong lúc HTTP/2 response chưa END_STREAM là **response incomplete**, không thể đánh dấu success chỉ vì TLS đã đóng.
+Never send HTTP/2 GOAWAY if the TLS handshake did not establish or ALPN did not select `h2`; it is not a valid frame on an HTTP/1.1 pipeline. And an abrupt TLS close before an HTTP/2 response receives END_STREAM is an **incomplete response**, never marked successful simply because TLS closed cleanly.
 
-### Session resumption không “cứu” stream cũ
+### Session Resumption Does Not "Rescue" Old Streams
 
-Khi tạo TCP/TLS connection mới, dù TLS session resumption thành công, HTTP/2 stream IDs, HPACK state, flow-control windows và pending requests của connection cũ **không** chuyển sang connection mới. Retry phải tạo streams mới và dùng application correlation/idempotency nếu cần.
+When opening a new TCP/TLS connection, even if TLS session resumption succeeds, the old connection's HTTP/2 stream IDs, HPACK state, flow-control windows, and pending requests **do not** transfer to the new connection. Retries must open fresh streams and rely on application correlation/idempotency if needed.
 
 ### h2c
 
-HTTP/2 prior knowledge trên cleartext TCP cũng dùng GOAWAY/RST_STREAM theo cùng semantic HTTP/2. TLS không bắt buộc để các control frames tồn tại, nhưng **bảo vệ dữ liệu và xác thực peer** phải được giải quyết riêng. Đừng dùng h2c public không có trust boundary phù hợp.
+Cleartext HTTP/2 prior knowledge over TCP also uses GOAWAY/RST_STREAM with the same HTTP/2 semantics. TLS is not required for these control frames to exist, yet **data confidentiality and peer authentication** must be solved separately. Never expose h2c publicly without proper trust boundaries.
 
-## 30. Metrics và logging khi reset/GOAWAY
+## 30. Metrics and Logging for Reset/GOAWAY
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested metric | Meaning |
 | --- | --- |
-| `h2.stream.reset.count{code}` | Số stream resets theo error code |
-| `h2.stream.timeout.count` | Requests timeout theo service/method |
-| `h2.goaway.received{code}` | Số GOAWAY inbound và lý do |
-| `h2.goaway.sent{code}` | Số GOAWAY outbound |
-| `h2.goaway.last_stream_id` | Last ID nhận được theo connection |
-| `h2.connection.drain.duration` | Thời gian từ GOAWAY tới close |
-| `h2.connection.active_streams` | Số stream còn hoạt động |
-| `h2.connection.unexpected_close` | Parent đóng khi vẫn có streams |
-| `h2.request.retry{reason}` | Retry do REFUSED_STREAM/GOAWAY/transport |
-| `h2.request.retry_rejected` | Retry không đủ điều kiện |
-| `h2.pending_stream_open` | Hàng chờ mở streams |
-| `h2.stream.response_bytes` | Content bytes giữ/đã nhận |
-| `h2.connection.outbound_queued_bytes` | Áp lực memory/backpressure |
+| `h2.stream.reset.count{code}` | Stream resets by error code |
+| `h2.stream.timeout.count` | Request timeouts by service/method |
+| `h2.goaway.received{code}` | Inbound GOAWAY count and reason |
+| `h2.goaway.sent{code}` | Outbound GOAWAY count |
+| `h2.goaway.last_stream_id` | Last ID received per connection |
+| `h2.connection.drain.duration` | Time from GOAWAY to close |
+| `h2.connection.active_streams` | Currently active streams |
+| `h2.connection.unexpected_close` | Parent closed with active streams |
+| `h2.request.retry{reason}` | Retries triggered by REFUSED_STREAM/GOAWAY/transport |
+| `h2.request.retry_rejected` | Retries ineligible |
+| `h2.pending_stream_open` | Queue waiting to open streams |
+| `h2.stream.response_bytes` | Response content bytes kept/received |
+| `h2.connection.outbound_queued_bytes` | Memory/backpressure pressure |
 
-Không tạo cardinality cao bằng cách gắn stream ID trực tiếp vào metric labels. Dùng request/stream IDs trong trace/log có sampling, gắn connection-scoped ID để phân biệt nhiều stream 1 trên các connections khác nhau.
+Avoid high cardinality by never attaching raw stream IDs directly as metric labels. Keep request/stream IDs in sampled traces/logs alongside a connection-scoped ID to distinguish stream 1 on different connections.
 
-### Diễn giải chỉ số
+### Interpreting Metrics
 
-- Nhiều `REFUSED_STREAM`: peer quá tải, concurrent stream limit hoặc admission policy.
-- Nhiều `CANCEL`: caller timeout/cancellation, downstream chậm hoặc client đóng request.
-- GOAWAY `NO_ERROR` tăng khi deploy/scale-down: có thể là expected.
-- GOAWAY `PROTOCOL_ERROR` tăng: kiểm tra codec interoperability/HPACK/framing.
-- Unexpected transport closes tăng: điều tra proxy, TLS, idle timeout, network và EventLoop stalls.
+- High `REFUSED_STREAM`: peer overloaded, concurrent stream ceiling, or admission policy.
+- High `CANCEL`: caller timeouts/cancellations, slow downstreams, or clients aborting requests.
+- `GOAWAY NO_ERROR` rising during deploys/scale-downs: often expected.
+- `GOAWAY PROTOCOL_ERROR` rising: check codec interoperability/HPACK/framing.
+- Unexpected transport closes rising: investigate proxies, TLS, idle timeouts, network, and EventLoop stalls.
 
-## 31. EmbeddedChannel: kiểm thử child stream khi RST_STREAM
+## 31. EmbeddedChannel: Testing Child Streams on RST_STREAM
 
-`EmbeddedChannel` có thể inject trực tiếp `Http2StreamFrame` vào handler mà không cần socket. Test này kiểm tra **logic Promise/cleanup**, không thể chứng minh Netty HTTP/2 wire codec đã encode/decode RST_STREAM đúng trên parent.
+`EmbeddedChannel` can inject `Http2StreamFrame` directly into a handler without sockets. This test verifies **Promise/cleanup logic**; it cannot prove the Netty HTTP/2 wire codec encodes/decodes RST_STREAM properly on a parent.
 
 **File:** `ClientReplyHandlerTest.java`, JUnit Jupiter.
 
@@ -1165,7 +1165,7 @@ class ClientReplyHandlerTest {
             assertTrue(resultA.isDone());
             assertFalse(resultA.isSuccess());
             assertFalse(resultB.isDone());
-            assertTrue(b.isActive()); // Sibling logic không bị ảnh hưởng.
+            assertTrue(b.isActive()); // Sibling logic unaffected.
         } finally {
             a.finishAndReleaseAll();
             b.finishAndReleaseAll();
@@ -1186,7 +1186,7 @@ class ClientReplyHandlerTest {
             assertEquals("", result.getNow());
 
             ch.close();
-            assertTrue(result.isSuccess()); // Không đổi result terminal.
+            assertTrue(result.isSuccess()); // Does not alter terminal result.
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -1194,16 +1194,16 @@ class ClientReplyHandlerTest {
 }
 ```
 
-### Test giới hạn gì?
+### What Are the Test's Limits?
 
-- A/B ở đây là **hai EmbeddedChannel độc lập**, chỉ chứng minh handler không chia mutable state.
-- Không có **parent Http2FrameCodec/Http2MultiplexHandler** thật; `b.isActive()` không chứng minh sibling stream vẫn sống trên cùng TCP connection khi hỏng thật.
-- Code trên không chứng minh GOAWAY propagation, HPACK, stream ID, TLS hoặc race giữa cancel và flow control.
-- Cần integration test với **một parent HTTP/2 thực và hai child streams** để xác nhận isolation.
+- A and B here are **two independent EmbeddedChannels**, proving only that the handler does not share mutable state.
+- There is no real **parent Http2FrameCodec/Http2MultiplexHandler**; `b.isActive()` does not prove sibling streams survive a real failure on the same TCP connection.
+- This code does not verify GOAWAY propagation, HPACK, stream IDs, TLS, or cancel-vs-flow-control races.
+- Integration tests with **one real HTTP/2 parent and two child streams** are needed to verify isolation.
 
-## 32. Unit test retry classifier với last-stream-id
+## 32. Unit Testing the Retry Classifier with Last-Stream-ID
 
-**File:** `H2RetryDecisionTest.java`. Đây là test **logic thuần**, không cần socket.
+**File:** `H2RetryDecisionTest.java`. This is a **pure-logic test** needing no sockets.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1260,11 +1260,11 @@ class H2RetryDecisionTest {
 }
 ```
 
-Đối với application có HTTP verbs, `idempotent` phải được xác định theo semantics thực tế và business side effects: `GET` thường safe, `PUT`/`DELETE` có thể idempotent theo HTTP semantics nhưng có caveats về side-effect metadata hoặc backend implementation. Đừng cho phép retry vô hạn chỉ vì có idempotency key.
+For applications using HTTP verbs, `idempotent` must reflect real semantics and business side effects: `GET` is normally safe, while `PUT`/`DELETE` can be idempotent under HTTP semantics yet carry caveats regarding side-effect metadata or backend implementation. Never allow infinite retries merely because an idempotency key exists.
 
-## 33. Test binary RST_STREAM/GOAWAY frame headers
+## 33. Testing Binary RST_STREAM/GOAWAY Frame Headers
 
-Để luyện đọc 9-byte frame header, có thể parse bytes mẫu bằng `ByteBuf`. Đây **không** phải codec HTTP/2 sản xuất và không xử lý full frame state machine.
+To practice reading 9-byte frame headers, sample bytes can be parsed with `ByteBuf`. This is **not** a production HTTP/2 codec and does not handle full frame state machines.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -1321,202 +1321,202 @@ class Http2TerminationFrameHeaderTest {
 }
 ```
 
-Trong TCP, 13-byte RST_STREAM hoặc 17-byte GOAWAY có thể bị chia thành nhiều lần socket read. Decoder `Http2FrameCodec` phải chịu được fragmentation; test parse bytes thủ công chỉ kiểm tra layout, không phải khả năng xử lý split/coalesce.
+Over TCP, a 13-byte RST_STREAM or 17-byte GOAWAY can arrive split across multiple socket reads. The `Http2FrameCodec` decoder handles fragmentation; manual byte-parsing tests check layout only, not split/coalesce resilience.
 
-## 34. Integration test: hai streams trên một parent
+## 34. Integration Tests: Two Streams on One Parent
 
-Test thực với `Http2FrameCodecBuilder` và `Http2MultiplexHandler` nên có các scenario:
+Real tests with `Http2FrameCodecBuilder` and `Http2MultiplexHandler` should cover these scenarios:
 
-| Kịch bản | Input/hành động | Kỳ vọng |
+| Scenario | Input/action | Expected |
 | --- | --- | --- |
-| Client cancel A | RST_STREAM A khi B đang chạy | A fail, B trả response bình thường |
-| Peer reset A | `REFUSED_STREAM` | Retry eligibility theo classifier |
-| Peer reset A sau side effect | `CANCEL` | Không tự retry POST nguy hiểm |
-| Server GOAWAY last=3 | Client có 1,3,5 | 5 được retry theo protocol; 1/3 cần xét |
-| GOAWAY đầu MAX rồi final 3 | Hai thông báo | Không reopen trên parent, cập nhật last ID giảm |
-| Server drain bình thường | Có active streams | Chờ END_STREAM trước TCP close |
-| Parent TCP RST | Nhiều streams pending | Fail all, không tự tin đã chưa xử lý |
-| Response hoàn tất trước GOAWAY | Stream A đã terminal | Không retry A |
-| GOAWAY không có debug data | Data length 0 | Không truy cập ByteBuf đã release |
-| GOAWAY debug data lớn | Peer gửi nhiều bytes | Log bounded, không OOM |
-| TLS ALPN h2 | Certificate hợp lệ | Đúng HTTP/2 pipeline |
-| TLS/ALPN failure | Không chọn h2 | Không gửi GOAWAY HTTP/2 vào HTTP/1.1 |
-| Child DATA đang retained | Cancel/parent close | Release exactly once |
-| Client đang mở stream khi GOAWAY đến | Race | Không leak child/open future |
-| Max concurrent streams | SETTINGS nhỏ | Bounded queue/rejection |
-| Flow-control stall | Không đủ WINDOW_UPDATE | Không unbounded outbound queue |
-| Server restart | GOAWAY rồi reconnect | Stream IDs, HPACK state mới |
-| Timeout per stream | A timeout, B còn chạy | Parent không bị đóng vì A |
-| Deadline shutdown | Có stream không bao giờ hoàn tất | Close parent sau bounded drain |
-| Lỗi HPACK connection | Connection error | GOAWAY/close và fail all |
+| Client cancels A | RST_STREAM A while B runs | A fails, B returns normal response |
+| Peer resets A | `REFUSED_STREAM` | Retry eligibility per classifier |
+| Peer resets A after side effect | `CANCEL` | Does not auto-retry dangerous POST |
+| Server GOAWAY last=3 | Client has 1,3,5 | 5 eligible for protocol retry; 1/3 evaluated carefully |
+| Initial GOAWAY MAX then final 3 | Two notices | No reopening on parent, last ID decreases |
+| Clean server drain | Active streams present | Waits for END_STREAM before TCP close |
+| Parent TCP RST | Many pending streams | Fails all, never assumes unprocessed |
+| Response finished before GOAWAY | Stream A already terminal | Do not retry A |
+| GOAWAY with no debug data | Data length 0 | Never accesses released ByteBuf |
+| GOAWAY with large debug data | Peer sends many bytes | Bounded logging, no OOM |
+| TLS ALPN h2 | Valid certificate | Correct HTTP/2 pipeline |
+| TLS/ALPN failure | h2 not selected | Never sends HTTP/2 GOAWAY onto HTTP/1.1 |
+| Child DATA retained | Cancel/parent close | Released exactly once |
+| Client opening stream as GOAWAY arrives | Race | Leaks neither child nor open future |
+| Max concurrent streams | Small SETTINGS | Bounded queue/rejection |
+| Flow-control stall | Insufficient WINDOW_UPDATE | No unbounded outbound queue |
+| Server restart | GOAWAY then reconnect | Fresh stream IDs and HPACK state |
+| Per-stream timeout | A times out, B still runs | Parent not closed because of A |
+| Shutdown deadline | Stream never finishes | Parent closes after bounded drain |
+| Connection HPACK error | Connection error | GOAWAY/close and fail all |
 
-### Không coi EmbeddedChannel là test toàn giao thức
+### Never Treat EmbeddedChannel as a Full Protocol Test
 
-Một `EmbeddedChannel(new ClientReplyHandler(...))` chỉ test logic per-stream. Muốn xác minh GOAWAY vs RST_STREAM **đúng trên wire**, phải chạy với HTTP/2 codec/peer thực hoặc một fixture kiểm soát binary frames và TCP fragmentation. Cần kiểm tra TLS handshake/ALPN, socket close, load balancer, reconnect và thực thi business retry trong điều kiện mất kết nối.
+An `EmbeddedChannel(new ClientReplyHandler(...))` tests only per-stream logic. To verify GOAWAY vs RST_STREAM **accurately on the wire**, run against a real HTTP/2 codec/peer or a fixture controlling binary frames and TCP fragmentation. Test TLS handshake/ALPN, socket close, load balancers, reconnects, and business retry execution under disconnects.
 
-## 35. Khi nào nên thử lại, khi nào nên dừng?
+## 35. When to Retry, When to Stop?
 
-Một retry policy tốt trả lời đúng từng câu hỏi:
+A solid retry policy answers each question accurately:
 
-1. Request đã complete/cancel chưa?
-2. Đây là stream reset hay connection GOAWAY/close?
-3. Error code là gì và có contract chưa xử lý (`REFUSED_STREAM`) không?
-4. Nếu GOAWAY, stream ID của request có **lớn hơn last-stream-id** không?
-5. Trên connection cũ, request đã được gửi/chấp nhận ở mức nào?
-6. Caller có muốn chờ tiếp không? Deadline còn bao nhiêu?
-7. Request body có phát lại được không (streaming source có thể không)?
-8. HTTP method/business operation có idempotent không?
-9. Có idempotency key bền theo tenant nếu cần không?
-10. Còn retry attempts/connection capacity không?
-11. Có cần backoff/jitter trước khi mở thêm connection không?
-12. Lỗi security/protocol có nên fail fast thay vì retry không?
+1. Has the request already completed or been canceled?
+2. Is this a stream reset or a connection GOAWAY/close?
+3. What is the error code, and does it carry an unprocessed contract (`REFUSED_STREAM`)?
+4. If GOAWAY, is the request's stream ID **greater than last-stream-id**?
+5. On the old connection, how far was the request sent/accepted?
+6. Does the caller still want to wait? How much deadline remains?
+7. Is the request body replayable (streaming sources often are not)?
+8. Is the HTTP method/business operation idempotent?
+9. Is there a durable tenant-scoped idempotency key if required?
+10. Do retry attempts and connection capacity remain?
+11. Is backoff/jitter needed before opening more connections?
+12. Should security/protocol errors fail fast instead of retrying?
 
-### Ví dụ cụ thể
+### Concrete Scenarios
 
-**Tình huống A:** GET /profile trên stream 5; GOAWAY last=3. GET chưa được xử lý bởi peer gửi GOAWAY, nên có thể chuyển sang parent khác nếu request chưa complete và deadline còn.
+**Case A:** GET `/profile` on stream 5; GOAWAY last=3. The GET was unprocessed by the GOAWAY sender, so it can move to another parent if unfinished and within deadline.
 
-**Tình huống B:** POST /orders trên stream 3; GOAWAY last=3, response chưa đủ. Không biết server đã commit chưa; không retry non-idempotent nếu không có dedup key/contract.
+**Case B:** POST `/orders` on stream 3; GOAWAY last=3, incomplete response. Uncertain whether server committed; do not retry non-idempotent operation without a deduplication key/contract.
 
-**Tình huống C:** POST /orders stream 7; server trả `REFUSED_STREAM` trước khi xử lý. Theo protocol có thể retry, nhưng vẫn cần replayable request body, deadline, quota.
+**Case C:** POST `/orders` stream 7; server returns `REFUSED_STREAM` prior to processing. Protocol allows retry, though replayable request body, deadline, and quotas are still needed.
 
-**Tình huống D:** Client gửi RST_STREAM(CANCEL) vì UI rời trang. Server có thể đã chạy xử lý; caller đã cancel thì không tự retry.
+**Case D:** Client sends `RST_STREAM(CANCEL)` because the user navigated away. Server may already have run processing; caller canceled, so do not auto-retry.
 
-**Tình huống E:** Parent bị TCP RST khi stream 1 đang chờ response, không GOAWAY. Không đủ bằng chứng request chưa thực thi; nếu chỉ là GET idempotent thì retry có giới hạn, còn thao tác có side effect cần chính sách riêng.
+**Case E:** Parent receives TCP RST while stream 1 awaits response, with no GOAWAY. Insufficient proof the request did not run; an idempotent GET can undergo bounded retries, whereas side-effecting operations require dedicated policies.
 
-## 36. Sai lầm thường gặp
+## 36. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đóng parent khi một child stream lỗi | Tất cả sibling requests thất bại | Reset/close đúng child |
-| Coi END_STREAM là RST_STREAM | Biến kết thúc bình thường thành failure | Phân biệt normal vs abrupt |
-| Coi GOAWAY là close ngay | Hủy streams còn đang drain | Stop new streams, tiếp tục xử lý hợp lệ |
-| Nhận GOAWAY mà vẫn mở stream trên cùng parent | Protocol error/new requests thất bại | Đánh dấu DRAINING và chuyển parent |
-| Hiểu last-stream-id là số request đã thành công | Retry sai | “Đã hoặc có thể đã xử lý” |
-| Hiểu stream ID trong GOAWAY frame header khác 0 | Sai frame scope | GOAWAY frame header ID luôn 0 |
-| Coi GOAWAY NO_ERROR là business success | False success | Chờ HTTP response/END_STREAM |
-| Coi RST_STREAM CANCEL là chưa xử lý | Side effect bị làm hai lần | Không retry non-idempotent mặc định |
-| Dùng REFUSED_STREAM sau khi đã commit | Peer retry và nhân đôi side effect | Chỉ dùng nếu chắc chắn chưa xử lý |
-| Retry mọi POST sau TCP reset | Duplicate transaction | Idempotency key/transaction |
-| Reuse stream ID sau reconnect làm global key | Nhầm exchanges | Key theo connection/request generation |
-| Cho GOAWAY last ID tăng ở lần gửi tiếp | Phá retry guarantee | Last ID chỉ giữ nguyên/giảm |
-| Tự set outbound GOAWAY lastStreamId bằng field giả | Sai API Netty | `setExtraStreamIds` + codec |
-| Đóng child trước khi ghi RST_STREAM theo code tùy tiện | Reset write fail | Write/close theo một abort path |
-| Gửi reset nhiều lần từ timeout và exception | Race/double cleanup | Guard exactly-once |
-| Sau reset vẫn ghi DATA | Protocol error | Đánh dấu terminal, stop producer |
-| Không cancel per-stream timers | Memory leak/retry sau close | Cancel timers mọi terminal path |
-| Giữ ByteBuf sau SimpleChannelInboundHandler | Use-after-release | Copy hoặc retain/release |
-| Release GOAWAY frame rồi còn đọc debug data | Illegal ref count | Copy primitives/bytes trước release |
-| Quên release inbound GOAWAY terminal consumer | ByteBuf leak | ReferenceCountUtil.release |
-| Dùng GOAWAY để rollback business | Sai contract | Business cancellation/idempotency |
-| CloseFuture sync trong EventLoop | Deadlock hoặc chặn nhiều streams | Listener, asynchronous shutdown |
-| Không giới hạn grace period | Shutdown treo | Bounded drain deadline |
-| Chỉ dùng max parent sockets làm capacity | Một parent có vô số pending | Streams/bytes/queue quotas |
-| Coi write future success là server commit | False delivery assumption | HTTP response/business ACK |
-| Chỉ test một stream | Không phát hiện ảnh hưởng sibling | Integration nhiều streams |
-| Coi EmbeddedChannel child test là wire test | Bỏ sót codec/ALPN issues | Test parent HTTP/2 thật |
-| Retry protocol error vô hạn | Retry storm | Fail fast, điều tra cấu hình |
-| Bỏ qua GOAWAY debugData rate limit | Log injection/memory pressure | Bounded sanitized logging |
+| Closing parent when one child stream errors | All sibling requests fail | Reset/close only the child |
+| Treating END_STREAM as RST_STREAM | Turns normal completion into failure | Distinguish normal vs abrupt |
+| Treating GOAWAY as immediate close | Kills draining streams | Stop new streams, continue valid processing |
+| Opening streams on parent after GOAWAY | Protocol error / new requests fail | Mark DRAINING and switch parent |
+| Interpreting last-stream-id as successful request count | Broken retries | "Processed or possibly processed" |
+| Setting non-zero stream ID in GOAWAY frame header | Wrong frame scope | GOAWAY frame header ID is always 0 |
+| Treating GOAWAY NO_ERROR as business success | False success | Await HTTP response/END_STREAM |
+| Treating RST_STREAM CANCEL as unprocessed | Side effects execute twice | Never auto-retry non-idempotent by default |
+| Sending REFUSED_STREAM after committing | Peer retries and duplicates side effects | Send only if guaranteed unprocessed |
+| Retrying every POST after TCP reset | Duplicate transactions | Idempotency key/transactions |
+| Using stream ID across reconnects as global key | Confuses exchanges | Key by connection/request generation |
+| Increasing GOAWAY last ID on follow-up frames | Breaks retry guarantee | Last ID may only stay same or decrease |
+| Manually setting outbound GOAWAY lastStreamId with dummy field | Wrong Netty API | `setExtraStreamIds` + codec |
+| Closing child before writing RST_STREAM arbitrarily | Reset write fails | Write/close via one unified abort path |
+| Sending multiple resets from timeout and exception | Races/double cleanup | Exactly-once guard |
+| Writing DATA after reset | Protocol error | Mark terminal, stop producer |
+| Not canceling per-stream timers | Memory leaks/post-close retries | Cancel timers on all terminal paths |
+| Retaining ByteBuf past SimpleChannelInboundHandler | Use-after-release | Copy or retain/release |
+| Releasing GOAWAY frame then reading debug data | Illegal ref count | Copy primitives/bytes before release |
+| Forgetting to release inbound GOAWAY in terminal consumer | ByteBuf leak | `ReferenceCountUtil.release` |
+| Using GOAWAY to roll back business work | Wrong contract | Business cancellation/idempotency |
+| Calling `closeFuture.sync()` inside EventLoop | Deadlocks or stalls many streams | Listeners, asynchronous shutdown |
+| Unbounded grace period | Hanging shutdown | Bounded drain deadline |
+| Bounding capacity by max parent sockets only | One parent holds unlimited pending work | Stream/byte/queue quotas |
+| Treating write future success as server commit | False delivery assumption | HTTP response/business ACK |
+| Testing only one stream | Misses sibling interference | Multi-stream integration tests |
+| Treating EmbeddedChannel child test as wire test | Misses codec/ALPN issues | Test real HTTP/2 parent |
+| Retrying protocol errors infinitely | Retry storm | Fail fast, investigate config |
+| Unbounded logging of GOAWAY debugData | Log injection/memory pressure | Bounded sanitized logging |
 
-## 37. Bài tập thực hành
+## 37. Practice Exercises
 
-### Bài A — Xác định phạm vi lỗi
+### Exercise A — Identify Error Scopes
 
-Vẽ parent TCP connection với streams 1,3,5. Thử RST_STREAM(CANCEL) trên stream 3, GOAWAY trên parent, TCP RST parent. Với từng event, ghi streams nào còn có thể hoàn tất và futures nào phải fail.
+Draw a parent TCP connection with streams 1, 3, 5. Apply `RST_STREAM(CANCEL)` on stream 3, `GOAWAY` on parent, and TCP RST on parent. For each event, list which streams can still complete and which futures must fail.
 
-### Bài B — Phân tích bytes RST_STREAM
+### Exercise B — Decode RST_STREAM Bytes
 
-Cho frame:
+Given frame:
 
 ```text
 00 00 04 03 00 00 00 00 05 00 00 00 07
 ```
 
-Xác định type, length, flags, stream ID và error code. Giải thích vì sao `REFUSED_STREAM` khác `CANCEL` khi retry.
+Identify type, length, flags, stream ID, and error code. Explain why `REFUSED_STREAM` differs from `CANCEL` for retries.
 
-### Bài C — Phân tích bytes GOAWAY
+### Exercise C — Decode GOAWAY Bytes
 
-Cho frame:
+Given frame:
 
 ```text
 00 00 08 07 00 00 00 00 00 00 00 00 03 00 00 00 00
 ```
 
-Xác định header stream ID, payload last-stream-id và NO_ERROR; cho biết client streams 1,3,5 nên xử lý khác nhau thế nào.
+Identify header stream ID, payload last-stream-id, and `NO_ERROR`; state how client streams 1, 3, 5 must be handled differently.
 
-### Bài D — Retry và idempotency
+### Exercise D — Retry and Idempotency
 
-Client gửi POST /orders trên stream 3, GOAWAY last=3. Viết chính sách khi có/không có idempotency key. Khi server dùng `REFUSED_STREAM` đúng protocol, giải thích vì sao retry khác.
+Client sends `POST /orders` on stream 3, GOAWAY last=3. Write policies with and without an idempotency key. When the server sends `REFUSED_STREAM` per protocol, explain why retry handling differs.
 
-### Bài E — Bảo toàn sibling stream
+### Exercise E — Preserving Sibling Streams
 
-Dùng Netty parent/child thực, mở 3 streams. Reset stream 3; kiểm tra stream 1 và 5 vẫn nhận response. Đo channelInactive parent để chứng minh không đóng TCP.
+Using a real Netty parent/child setup, open 3 streams. Reset stream 3; verify streams 1 and 5 still receive responses. Check parent `channelInactive` to confirm TCP did not close.
 
-### Bài F — Draining hai pha
+### Exercise F — Two-Phase Draining
 
-Server gửi GOAWAY initial last max, sau 100 ms gửi final GOAWAY last thực tế. Client ngừng new opens ngay sau initial; kiểm tra last ID không tăng và requests ngoài last được chuyển sang connection mới.
+Server sends initial GOAWAY with max last ID, then 100 ms later sends final GOAWAY with actual last ID. Client stops new opens right after the initial frame; verify last ID never increases and requests beyond last move to a new connection.
 
-### Bài G — Parent socket chết
+### Exercise G — Dead Parent Socket
 
-Mở 100 streams có response streaming, đóng TCP parent đột ngột. Xác minh đúng 100 terminal outcomes/futures, không còn timeout tasks, worker references hay retained DATA sau shutdown.
+Open 100 response-streaming streams and abruptly close the parent TCP connection. Verify exactly 100 terminal outcomes/futures, with zero leftover timeout tasks, worker references, or retained DATA after shutdown.
 
-### Bài H — GoAwayRetryPolicy
+### Exercise H — GoAwayRetryPolicy
 
-Bổ sung metrics và retry budget cho `H2RetryDecision`: max attempts=3, overall deadline, backoff+jitter. Khi caller cancel sau lần 1, không được retry dù decision cho phép.
+Add metrics and a retry budget to `H2RetryDecision`: max attempts=3, overall deadline, backoff+jitter. If the caller cancels after attempt 1, do not retry even if the decision permits it.
 
-### Bài I — GOAWAY debug data
+### Exercise I — GOAWAY Debug Data
 
-Nhận GOAWAY chứa debugData 1 MiB. Thiết kế giới hạn log 256 bytes, sanitize, không giữ ByteBuf lâu và không gây tăng memory khi nhiều peers gửi cùng lúc.
+Receive a GOAWAY carrying 1 MiB of debugData. Design a 256-byte log cap, sanitization, prompt ByteBuf release, and memory protection if many peers send it concurrently.
 
-### Bài J — TLS ALPN
+### Exercise J — TLS ALPN
 
-Dựng server HTTPS HTTP/2 và một client chỉ hỗ trợ HTTP/1.1. Xác minh ALPN mismatch được xử lý tại TLS/protocol negotiation, không cố gửi RST_STREAM/GOAWAY trên HTTP/1.1 connection.
+Run an HTTPS HTTP/2 server and an HTTP/1.1-only client. Verify ALPN mismatch is handled at TLS/protocol negotiation rather than trying to emit RST_STREAM/GOAWAY onto an HTTP/1.1 connection.
 
-### Bài K — Shutdown Kubernetes/service deployment
+### Exercise K — Kubernetes/Service Deployment Shutdown
 
-Thiết kế trình tự readiness off → GOAWAY → drain → TCP close → EventLoopGroup shutdown. Tính grace period phù hợp p99 request latency, request deadline và platform termination deadline.
+Design the sequence readiness off → GOAWAY → drain → TCP close → EventLoopGroup shutdown. Size the grace period against p99 request latency, request deadlines, and platform termination deadlines.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. RST_STREAM và GOAWAY khác nhau ở phạm vi nào?
-2. END_STREAM có kết thúc cả hai hướng của stream không?
-3. Khi client gửi RST_STREAM, server chắc chắn chưa xử lý request chứ?
-4. RST_STREAM có wire frame length/payload bao nhiêu?
-5. RST_STREAM có được dùng stream ID 0 không?
-6. REFUSED_STREAM đảm bảo điều gì khác CANCEL?
-7. GOAWAY frame header stream ID phải bằng bao nhiêu?
-8. GOAWAY payload có những trường bắt buộc nào?
-9. Last-stream-id nói “đã xử lý” hay “đã hoặc có thể xử lý”?
-10. Khi nhận GOAWAY last=3, stream 5 có thể retry không?
-11. Khi nhận GOAWAY last=3, stream 3 có chắc an toàn retry POST không?
-12. Nếu connection chết không có GOAWAY, có biết request chưa xử lý không?
-13. Vì sao GOAWAY có thể gửi nhiều lần?
-14. Last-stream-id qua các GOAWAY được phép tăng không?
-15. Ý nghĩa initial GOAWAY last=2^31-1 là gì?
-16. Vì sao không đóng parent ngay khi GOAWAY NO_ERROR đến?
-17. Dùng Netty child `ctx.close()` có đóng TCP parent không?
-18. Child active có bảo đảm HEADERS đã được gửi lên wire không?
-19. Trong Netty, outbound GOAWAY last-stream-id được cấu hình thế nào?
-20. `Http2GoAwayFrame` có cần release debug data không?
-21. Vì sao parent close ảnh hưởng nhiều pending streams?
-22. Vì sao stream ID không thay idempotency key?
-23. Khi request streaming body không replayable, retry cần lưu ý gì?
-24. `writeAndFlush` success có chứng minh server commit không?
-25. Những state/timers nào cần cleanup sau reset/close?
-26. Vì sao event-loop confinement giúp tránh double completion?
-27. Một EmbeddedChannel child test chứng minh điều gì, không chứng minh điều gì?
-28. Vì sao shutdown không nên `sync()` trên EventLoop?
-29. Flow-control queue còn pending có cần xử lý khi GOAWAY không?
-30. Những metrics nào giúp phân biệt overload GOAWAY với network close?
+1. In what scope do RST_STREAM and GOAWAY differ?
+2. Does END_STREAM end both directions of a stream?
+3. When a client sends RST_STREAM, is the server guaranteed not to have processed the request?
+4. What is the wire frame length/payload size of RST_STREAM?
+5. Can RST_STREAM use stream ID 0?
+6. What guarantee does REFUSED_STREAM give that CANCEL does not?
+7. What must the GOAWAY frame header stream ID equal?
+8. Which mandatory fields does a GOAWAY payload contain?
+9. Does last-stream-id mean "definitely processed" or "processed or possibly processed"?
+10. Upon receiving GOAWAY last=3, can stream 5 retry?
+11. Upon receiving GOAWAY last=3, is retrying POST on stream 3 guaranteed safe?
+12. If a connection dies without GOAWAY, do we know a request went unprocessed?
+13. Why might GOAWAY be sent more than once?
+14. Is last-stream-id allowed to increase across successive GOAWAYs?
+15. What is the purpose of an initial GOAWAY with last=`2^31-1`?
+16. Why should the parent not close immediately when GOAWAY NO_ERROR arrives?
+17. Does Netty child `ctx.close()` close the TCP parent?
+18. Does an active child guarantee HEADERS were sent onto the wire?
+19. In Netty, how is outbound GOAWAY last-stream-id configured?
+20. Does `Http2GoAwayFrame` require releasing debug data?
+21. Why does parent close affect multiple pending streams?
+22. Why does a stream ID not replace an idempotency key?
+23. When a request has a non-replayable streaming body, what must retries consider?
+24. Does `writeAndFlush` success prove the server committed?
+25. Which state/timers need cleanup after reset/close?
+26. Why does event-loop confinement help avoid double completion?
+27. What does an EmbeddedChannel child test prove, and what does it fail to prove?
+28. Why should shutdown not call `sync()` on the EventLoop?
+29. Do pending flow-control queues need cleanup on GOAWAY?
+30. Which metrics help distinguish overload GOAWAY from network closes?
 
-## 38. Ghi nhớ
+## 38. Key Takeaways
 
-**RST_STREAM kết thúc một stream, GOAWAY thông báo dừng một connection, TCP/TLS close làm mọi stream trên parent chịu tác động.** Không trộn ba phạm vi này. END_STREAM là cơ chế kết thúc **bình thường theo từng hướng**, không phải lỗi reset.
+**RST_STREAM terminates one stream, GOAWAY signals stopping a connection, and TCP/TLS close affects every stream on the parent.** Never mix these three scopes. END_STREAM is the **normal per-direction** completion mechanism, not a reset error.
 
-**GOAWAY last-stream-id là mốc “đã hoặc có thể đã xử lý”**: request trên stream ID lớn hơn mốc có thể retry theo bảo đảm HTTP/2; ID nhỏ hơn/bằng vẫn có thể đã gây side effect. `REFUSED_STREAM` chỉ dùng khi peer bảo đảm chưa xử lý và có thể replay, trong khi `CANCEL`/mất kết nối không có bảo đảm đó. Không tự retry mọi non-idempotent request; cần idempotency key và retry budget.
+**GOAWAY last-stream-id marks "processed or possibly processed":** requests with stream IDs above that mark may retry under HTTP/2 guarantees; IDs at or below may already have caused side effects. `REFUSED_STREAM` applies only when the peer guarantees non-processing and permits replay, whereas `CANCEL`/disconnects give no such guarantee. Never auto-retry non-idempotent requests; rely on idempotency keys and retry budgets.
 
-Trong Netty 4.1, dùng `DefaultHttp2ResetFrame` trên **child Http2StreamChannel**, `DefaultHttp2GoAwayFrame` trên **parent Channel** với `setExtraStreamIds` khi cần graceful shutdown, và để codec quản lý last-stream-id outbound. Khi parent drain, stop new streams, cho streams hợp lệ hoàn tất trong deadline, fail pending on transport close, cancel timers và release retained ByteBuf. Kiểm thử cả stream-level state machine bằng `EmbeddedChannel` lẫn multiplexing/wire/TLS bằng HTTP/2 integration tests.
+In Netty 4.1, use `DefaultHttp2ResetFrame` on **child Http2StreamChannels**, `DefaultHttp2GoAwayFrame` on the **parent Channel** with `setExtraStreamIds` for graceful shutdown, and let the codec manage outbound `last-stream-id`. While the parent drains, stop new streams, let valid streams finish within deadlines, fail pending streams on transport close, cancel timers, and release retained ByteBufs. Test both the stream-level state machine with `EmbeddedChannel` and multiplexing/wire/TLS via HTTP/2 integration tests.
 
-## 39. Tài liệu tham khảo
+## 39. References
 
 - RFC 9113 — HTTP/2 `5.4 Error Handling`, `6.4 RST_STREAM`, `6.8 GOAWAY`, `8.7 Request Reliability`: https://www.rfc-editor.org/rfc/rfc9113.html
 - Netty 4.1 `Http2MultiplexHandler`: https://netty.io/4.1/api/io/netty/handler/codec/http2/Http2MultiplexHandler.html
@@ -1528,5 +1528,4 @@ Trong Netty 4.1, dùng `DefaultHttp2ResetFrame` trên **child Http2StreamChannel
 - Netty 4.1 `Http2StreamChannelBootstrap`: https://netty.io/4.1/api/io/netty/handler/codec/http2/Http2StreamChannelBootstrap.html
 - Netty 4.1 `Http2ConnectionHandler`: https://netty.io/4.1/api/io/netty/handler/codec/http2/Http2ConnectionHandler.html
 
-Các đoạn code dùng họ API Netty **4.1.x** và được trình bày để học protocol/lifecycle. Khi triển khai thật, phải đối chiếu bản Netty đang chạy, tích hợp retry/idempotency/timeout/stream-quota, kiểm thử GOAWAY trên parent thật và không dùng ví dụ dạy học thay thế QA chuyên môn, security review hoặc kiểm thử triển khai.
-
+Code snippets use the Netty **4.1.x** API family and are presented for learning protocol/lifecycle mechanics. For production deployments, verify against your running Netty version, integrate retries/idempotency/timeouts/stream quotas, test GOAWAY on real parents, and do not substitute teaching examples for dedicated QA, security review, or deployment testing.

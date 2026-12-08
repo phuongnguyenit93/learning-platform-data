@@ -1,223 +1,223 @@
-# Bộ đệm gửi nhận của hệ điều hành
+# Operating System Send and Receive Buffers
 
-> **Chương:** Nền tảng mạng  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu Channel, EventLoop, pipeline/handler, codec, TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** Networking Fundamentals  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients/servers with Netty, understanding Channel, EventLoop, pipelines/handlers, codecs, TCP/UDP; managing ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel testing, and avoiding EventLoop blocking.
 
-Khi triển khai Netty, một câu hỏi thường gặp là: **“Tôi đã gọi `writeAndFlush()` rồi, vì sao client vẫn nhận chậm, và dữ liệu đang nằm ở đâu?”** Để trả lời chính xác, cần phân biệt **bộ đệm socket của hệ điều hành**, **bộ đệm/hàng đợi của Netty** và **bộ đệm của chính ứng dụng**. Chúng liên quan với nhau nhưng thuộc các tầng khác nhau, có cơ chế giới hạn và tín hiệu áp lực khác nhau.
+When implementing Netty, a common question is: **"I already called `writeAndFlush()`, why is the client still receiving slowly, and where is the data sitting?"** To answer accurately, you must distinguish **OS socket buffers**, **Netty buffers/queues**, and **application buffers**. They interact with one another, yet belong to different layers with different limits and pressure signals.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chức năng của **TCP send buffer** và **TCP receive buffer** ở cả hai đầu kết nối.
-2. Theo dõi đường đi của byte từ `ByteBuf` của ứng dụng qua Netty đến bộ đệm kernel, mạng và ứng dụng nhận.
-3. Phân biệt `SO_SNDBUF`, `SO_RCVBUF` với `WRITE_BUFFER_WATER_MARK` và `Channel.isWritable()` trong Netty.
-4. Giải thích vì sao TCP cần **flow control**, **congestion control** và vì sao `writeAndFlush()` thành công chưa có nghĩa bên nhận đã xử lý dữ liệu.
-5. Nhận diện dấu hiệu **slow consumer**, **backpressure** và chọn cách quan sát/tuning có căn cứ.
-6. Nắm giới hạn của mô hình khi chuyển sang UDP, TLS hoặc dùng `EmbeddedChannel` để kiểm thử.
+1. Explain the roles of the **TCP send buffer** and **TCP receive buffer** at both ends of a connection.
+2. Trace the path of bytes from an application `ByteBuf` through Netty to kernel buffers, the network, and the receiving application.
+3. Distinguish `SO_SNDBUF` and `SO_RCVBUF` from Netty's `WRITE_BUFFER_WATER_MARK` and `Channel.isWritable()`.
+4. Explain why TCP needs **flow control** and **congestion control**, and why a successful `writeAndFlush()` does not mean the receiver has processed the data.
+5. Recognize signs of a **slow consumer** and **backpressure**, and choose evidence-based observation/tuning steps.
+6. Understand the limits of this model when moving to UDP, TLS, or `EmbeddedChannel` testing.
 
-## 2. Bộ đệm gửi và nhận nằm ở đâu?
+## 2. Where Do Send and Receive Buffers Live?
 
-Với một kết nối TCP giữa tiến trình A và B, **mỗi phía có bộ đệm gửi và bộ đệm nhận riêng**. Hãy xét A gửi dữ liệu đến B:
+For a TCP connection between processes A and B, **each side has its own send buffer and receive buffer**. Consider A sending data to B:
 
 ```mermaid
 flowchart LR
-    subgraph A["Máy A — bên gửi"]
-        A1["Ứng dụng / Netty ByteBuf"]
+    subgraph A["Machine A — sender"]
+        A1["Application / Netty ByteBuf"]
         A2["Netty outbound queue"]
         A3["Kernel TCP send buffer"]
         A1 --> A2 --> A3
     end
-    A3 --> N["Mạng TCP"]
-    subgraph B["Máy B — bên nhận"]
+    A3 --> N["TCP network"]
+    subgraph B["Machine B — receiver"]
         B1["Kernel TCP receive buffer"]
         B2["Netty inbound ByteBuf"]
-        B3["Pipeline / ứng dụng"]
+        B3["Pipeline / application"]
         B1 --> B2 --> B3
     end
     N --> B1
 ```
 
-Mũi tên trên mô tả **luồng dữ liệu ứng dụng**. TCP còn truyền thông tin xác nhận (ACK), cửa sổ nhận và các thông tin điều khiển theo chiều ngược lại. Nếu B gửi phản hồi cho A, hướng dữ liệu đảo lại: **send buffer của B** → mạng → **receive buffer của A**.
+The arrows above depict the **application data flow**. TCP also transmits acknowledgments (ACKs), receive window updates, and other control signals in the opposite direction. When B replies to A, data flows the other way: **B's send buffer** → network → **A's receive buffer**.
 
-Cần ghi nhớ hai điều:
+Remember two facts:
 
-- TCP là **luồng byte có thứ tự**, không bảo toàn ranh giới giữa những lần gọi `write`, gói mạng, lần gọi `read` hay lần kích hoạt `channelRead`.
-- Bộ đệm socket nằm trong **kernel/hệ điều hành**; `ByteBuf` và hàng đợi outbound của Netty chủ yếu thuộc **bộ nhớ tiến trình/JVM**. Chúng không phải cùng một vùng nhớ.
+- TCP is an **ordered byte stream**; it does not preserve boundaries between `write` calls, network packets, `read` calls, or `channelRead` invocations.
+- Socket buffers live in the **kernel/operating system**; Netty's `ByteBuf` and outbound queue live primarily in **process/JVM memory**. They are not the same memory region.
 
-### Hai loại bộ đệm socket
+### Two Types of Socket Buffers
 
-| Bộ đệm | Nằm ở đâu | Giữ dữ liệu nào | Khi ứng dụng chậm |
+| Buffer | Where it lives | What data it holds | When the application is slow |
 | --- | --- | --- | --- |
-| **Send buffer** (`SO_SNDBUF`) | Kernel của máy gửi, theo socket | Dữ liệu TCP đang chờ gửi và/hoặc cần giữ để phục vụ xác nhận, truyền lại; cách hạch toán tùy hệ điều hành | Không còn đủ chỗ tiếp nhận dữ liệu mới; ghi non-blocking có thể phải chờ khả năng ghi |
-| **Receive buffer** (`SO_RCVBUF`) | Kernel của máy nhận, theo socket | Dữ liệu đã nhận/chờ ứng dụng đọc, cùng phần đệm phục vụ xử lý TCP; chi tiết tùy kernel | Cửa sổ nhận có thể thu hẹp; bên gửi bị hạn chế tốc độ |
+| **Send buffer** (`SO_SNDBUF`) | Sender's kernel, per socket | TCP data waiting to be sent and/or retained for acknowledgment and retransmission; accounting varies by OS | Runs out of room for new data; non-blocking writes may have to wait for writability |
+| **Receive buffer** (`SO_RCVBUF`) | Receiver's kernel, per socket | Data received and awaiting application reads, plus TCP buffering overhead; details vary by kernel | Receive window can shrink; the sender is throttled |
 
-**Không nhầm với bộ đệm NIC:** Card mạng, driver, hàng đợi gói ở kernel và socket buffer là những tầng khác nhau. Bài này tập trung vào TCP socket send/receive buffers mà ứng dụng Netty thường liên hệ qua socket options.
+**Do not confuse with NIC buffers:** Network cards, drivers, kernel packet queues, and socket buffers are distinct layers. This lesson focuses on the TCP socket send/receive buffers that Netty applications interact with via socket options.
 
-### Một ví dụ hai chiều
+### A Bidirectional Example
 
-Client gửi lệnh `GET /items\n` và server trả dữ liệu:
+A client sends `GET /items\n` and the server returns data:
 
-1. Client tạo bytes trong bộ nhớ ứng dụng và gọi ghi.
-2. Kernel client tiếp nhận bytes qua TCP send buffer.
-3. Kernel server nhận và xếp byte vào TCP receive buffer.
-4. Worker EventLoop của server đọc dữ liệu từ socket vào `ByteBuf`, chuyển qua pipeline/decoder.
-5. Handler server tạo phản hồi, đưa dữ liệu vào outbound queue Netty và sau đó kernel send buffer của **server**.
-6. Kernel client nhận phản hồi vào receive buffer của **client**; ứng dụng client đọc và xử lý.
+1. The client builds bytes in application memory and calls write.
+2. The client's kernel accepts the bytes via its TCP send buffer.
+3. The server's kernel receives and places the bytes into its TCP receive buffer.
+4. A server worker EventLoop reads data from the socket into a `ByteBuf` and passes it through the pipeline/decoder.
+5. The server handler builds the response, puts data into Netty's outbound queue, and then into the **server's** kernel send buffer.
+6. The client's kernel receives the response into the **client's** receive buffer; the client application reads and processes it.
 
-Mỗi kết nối TCP thường có các bộ đệm socket tương ứng. Một server giữ 10.000 kết nối không có nghĩa mọi bộ đệm đều đã cấp phát đầy đủ đến kích thước tối đa; mức sử dụng bộ nhớ thực tế phụ thuộc kernel, trạng thái kết nối, kích thước đã điều chỉnh và mức dữ liệu đang tồn đọng.
+Each TCP connection typically has its corresponding socket buffers. A server holding 10,000 connections does not necessarily pre-allocate every buffer to its maximum size; actual memory consumption depends on the kernel, connection state, tuned sizes, and buffered backlog.
 
-## 3. Send buffer: gọi ghi xong thì byte đi đâu?
+## 3. Send Buffer: Where Do Bytes Go After Calling Write?
 
-Giả sử handler Netty gọi:
+Suppose a Netty handler executes:
 
 ```java
 ChannelFuture future = ctx.writeAndFlush(response);
 future.addListener((ChannelFutureListener) f -> {
     if (!f.isSuccess()) {
-        // Ghi log và xử lý lỗi ghi ở đây.
+        // Log and handle write failure here.
         f.cause().printStackTrace();
     }
 });
 ```
 
-Quá trình có thể gồm nhiều giai đoạn:
+The flow can involve several stages:
 
-1. **Netty outbound:** Thông điệp đi qua outbound handlers, có thể được encoder biến thành `ByteBuf`. Netty đưa các bytes đang chờ gửi vào cơ chế outbound buffer/queue của Channel.
-2. **Giao cho kernel:** Transport non-blocking thử ghi dữ liệu vào socket. Kernel có thể tiếp nhận một phần, toàn bộ hoặc tạm thời không nhận thêm; phần chưa ghi phải được Netty duy trì để thử tiếp.
-3. **Truyền qua mạng:** TCP quyết định thời điểm và lượng dữ liệu truyền, phụ thuộc cửa sổ nhận của peer, congestion window, trạng thái mạng và cơ chế điều khiển khác.
-4. **ACK và truyền lại:** Dữ liệu có thể tiếp tục được kernel giữ để bảo đảm giao hàng theo TCP và truyền lại khi cần.
-5. **Ứng dụng nhận:** Sau khi byte vào receive buffer của peer, ứng dụng peer vẫn cần đọc, giải mã và xử lý.
+1. **Netty outbound:** The message traverses outbound handlers and may be encoded into a `ByteBuf`. Netty places the pending bytes into the Channel's outbound buffer/queue.
+2. **Hand-off to kernel:** The non-blocking transport attempts to write data to the socket. The kernel may accept part, all, or temporarily none of it; anything unwritten must be retained by Netty for subsequent attempts.
+3. **Network transmission:** TCP decides when and how much data to transmit based on the peer's receive window, congestion window, network conditions, and control algorithms.
+4. **ACK and retransmission:** Data may remain buffered by the kernel to guarantee TCP delivery and retransmit if needed.
+5. **Receiving application:** Once bytes enter the peer's receive buffer, the peer application still must read, decode, and process them.
 
 ```text
 ctx.writeAndFlush(...)
       │
       ▼
-[Netty outbound bytes còn chờ]
-      │ kernel cho phép ghi
+[Netty pending outbound bytes]
+      │ kernel accepts writes
       ▼
-[TCP send buffer / dữ liệu TCP chưa được ACK]
-      │ truyền các TCP segment
+[TCP send buffer / unACKed TCP data]
+      │ TCP segment transmission
       ▼
-[Đường mạng] → [TCP receive buffer phía nhận]
-                     │ ứng dụng read
-                     ▼
-              [Netty pipeline phía nhận]
+[Network] → [Receiver TCP receive buffer]
+                   │ application read
+                   ▼
+            [Receiver Netty pipeline]
 ```
 
-**Điểm mấu chốt:** `ChannelFuture` thành công của thao tác ghi **không phải** một ACK của giao thức ứng dụng. Thông thường, future hoàn tất khi Netty đã xử lý xong thao tác ghi ở phía transport của mình, không bảo đảm peer đã nhận, đọc hoặc lưu bền vững dữ liệu. Khi cần bảo đảm nghiệp vụ, hãy quy định ACK phản hồi ở tầng ứng dụng (ví dụ có request ID, xác nhận tiếp nhận/xử lý).
+**Crucial point:** A successful `ChannelFuture` for a write operation is **not** an application-protocol ACK. Typically, the future completes once Netty finishes its transport-level write handling—it does not guarantee the peer received, read, or durably persisted the data. When business guarantees are required, define an application-layer reply ACK (e.g., with a request ID confirming receipt/processing).
 
-### `write` và `flush` không giống nhau
+### `write` and `flush` Are Not the Same
 
-- `ctx.write(msg)` chuyển thông điệp qua outbound pipeline và xếp để ghi.
-- `ctx.flush()` yêu cầu đẩy các thông điệp đã xếp ra transport.
-- `ctx.writeAndFlush(msg)` kết hợp hai thao tác.
+- `ctx.write(msg)` passes the message through the outbound pipeline and queues it for writing.
+- `ctx.flush()` requests pushing queued messages out to the transport.
+- `ctx.writeAndFlush(msg)` combines both operations.
 
-`flush` **không ép dữ liệu vượt qua giới hạn tốc độ mạng hoặc cửa sổ TCP**. Nó cũng không đồng nghĩa với “đẩy một gói TCP duy nhất”. Ở tải lớn, flush từng bản ghi nhỏ có thể làm tăng chi phí; gom ghi/flush cần dựa trên mục tiêu độ trễ và thông lượng của giao thức.
+`flush` **does not force data past network bandwidth limits or the TCP window**. Nor does it mean "push a single TCP packet." Under heavy load, flushing every tiny record can add overhead; batching writes/flushes should balance latency and throughput targets.
 
-## 4. Receive buffer: đã vào máy nhận nhưng ứng dụng chưa đọc
+## 4. Receive Buffer: Already on the Receiver Machine, Not Yet Read by the Application
 
-TCP receive buffer cho phép kernel tiếp nhận và sắp xếp dữ liệu ngay cả khi ứng dụng chưa kịp gọi đọc. Netty sau đó nhận thông báo từ transport, đọc dữ liệu sang `ByteBuf` và chuyển vào pipeline.
+The TCP receive buffer allows the kernel to accept and reorder incoming data even before the application calls read. Netty is then notified by the transport, reads bytes into a `ByteBuf`, and forwards it into the pipeline.
 
-Giả sử peer gửi 100 KiB trong thời gian ngắn, nhưng ứng dụng nhận chỉ có thể giải mã/xử lý 10 KiB mỗi khoảng thời gian tương ứng:
+Suppose a peer sends 100 KiB in a short burst, while the receiving application can only decode/process 10 KiB per corresponding interval:
 
-1. Một phần dữ liệu nằm trong receive buffer.
-2. Khi phía nhận không đọc kịp, số byte đang chờ có thể tăng.
-3. Khi không còn đủ chỗ, phía nhận thông báo **TCP receive window** nhỏ dần hoặc bằng 0 cho bên gửi.
-4. Bên gửi phải giới hạn lượng byte đang truyền chưa được phép; các hàng đợi gửi cũng có thể bắt đầu tích tụ.
-5. Khi ứng dụng nhận tiếp tục đọc và cửa sổ mở lại, truyền dữ liệu có thể tiếp tục.
+1. Part of the data sits in the receive buffer.
+2. When the receiver falls behind reading, buffered bytes increase.
+3. When space runs low, the receiver advertises a smaller or zero **TCP receive window** to the sender.
+4. The sender must limit unacknowledged in-flight bytes; send queues may start backing up too.
+5. Once the receiving application resumes reading and the window reopens, transmission can continue.
 
-TCP bảo đảm truyền có thứ tự và có cơ chế điều khiển luồng, nhưng **không tự bảo đảm ứng dụng tiêu thụ nhanh**, không biến `channelRead` thành message hoàn chỉnh và không giải quyết mọi hàng đợi phía ứng dụng.
+TCP guarantees ordered delivery and provides flow control, but **it cannot make the application consume faster**, does not turn `channelRead` into complete messages, and does not solve application-side queue buildup.
 
-### Vì sao một lần `channelRead` không tương đương một lần `write`?
+### Why Doesn't One `channelRead` Equal One `write`?
 
-Các tầng TCP có thể gộp/chia byte theo MSS, cửa sổ, NIC, lịch chạy EventLoop và kích thước vùng nhận. Ví dụ client ghi hai chuỗi `"HELLO"` rồi `"WORLD"`; server có thể đọc:
+TCP layers can merge or split bytes according to MSS, windows, NICs, EventLoop scheduling, and read buffer sizes. For example, a client writes two strings `"HELLO"` and `"WORLD"`; the server may read:
 
-- `"HELLOWORLD"` trong một lần đọc;
-- `"HEL"`, `"LOWO"`, `"RLD"` qua nhiều lần đọc;
-- hoặc cách chia khác nhưng vẫn đúng thứ tự byte.
+- `"HELLOWORLD"` in a single read;
+- `"HEL"`, `"LOWO"`, `"RLD"` across multiple reads;
+- or any other split while preserving byte order.
 
-Vì vậy, giao thức ứng dụng phải có **framing** (ví dụ `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder`) trước khi handler nghiệp vụ diễn giải dữ liệu.
+Therefore, the application protocol must use **framing** (e.g., `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder`) before business handlers interpret the data.
 
-## 5. Buffer của Netty khác buffer socket của kernel ra sao?
+## 5. How Do Netty Buffers Differ from Kernel Socket Buffers?
 
-Đường truyền thực tế có thể có **nhiều nơi chứa dữ liệu**:
+A real data path can have **multiple buffering points**:
 
-| Tầng | Ví dụ | Ai kiểm soát | Tín hiệu/giới hạn đáng chú ý |
+| Layer | Examples | Who controls it | Notable signals / limits |
 | --- | --- | --- | --- |
-| Ứng dụng | Hàng đợi job, cache, các message chưa phát | Logic nghiệp vụ | Số lượng task, độ dài queue, giới hạn bộ nhớ, timeout |
-| Netty outbound | `ChannelOutboundBuffer` và các `ByteBuf` chưa được transport ghi xong | Netty và ứng dụng gửi | `Channel.isWritable()`, `WRITE_BUFFER_WATER_MARK`, lượng byte chờ |
-| Kernel TCP send | Socket send buffer | Hệ điều hành/TCP | `SO_SNDBUF`, trạng thái writable của socket, số byte chưa gửi/chưa ACK |
-| Kernel TCP receive | Socket receive buffer | Hệ điều hành/TCP | `SO_RCVBUF`, TCP advertised receive window, số byte chờ đọc |
-| Netty inbound | `ByteBuf`, bộ đệm tích lũy trong decoder | Netty và handler | Kích thước frame tối đa, `AUTO_READ`, reference counting |
-| Ứng dụng nhận | Message đã giải mã, hàng đợi xử lý | Logic nghiệp vụ | Tốc độ consumer, độ sâu queue, deadline |
+| Application | Job queues, caches, unsent messages | Business logic | Task counts, queue depth, memory limits, timeouts |
+| Netty outbound | `ChannelOutboundBuffer` and `ByteBuf`s not yet written to transport | Netty and sending app | `Channel.isWritable()`, `WRITE_BUFFER_WATER_MARK`, pending byte count |
+| Kernel TCP send | Socket send buffer | OS / TCP | `SO_SNDBUF`, socket writability, unsent/unACKed bytes |
+| Kernel TCP receive | Socket receive buffer | OS / TCP | `SO_RCVBUF`, TCP advertised receive window, bytes waiting to be read |
+| Netty inbound | `ByteBuf`, decoder accumulation buffers | Netty and handlers | Max frame size, `AUTO_READ`, reference counting |
+| Receiving app | Decoded messages, processing queues | Business logic | Consumer speed, queue depth, deadlines |
 
-**`WRITE_BUFFER_WATER_MARK` không phải `SO_SNDBUF`.** Watermark của Netty áp dụng cho số byte pending trong cơ chế outbound của Channel; socket send buffer là không gian kernel. Hai bộ đệm có thể cùng chịu áp lực, nhưng một giá trị `64 KiB` ở Netty không đồng nghĩa kernel chỉ được dùng `64 KiB`.
+**`WRITE_BUFFER_WATER_MARK` is not `SO_SNDBUF`.** Netty's watermark applies to pending bytes in the Channel's outbound mechanism; the socket send buffer is kernel space. Both buffers can experience pressure together, yet setting `64 KiB` in Netty does not mean the kernel is capped at `64 KiB`.
 
-### `isWritable()` phản ánh điều gì?
+### What Does `isWritable()` Reflect?
 
-Netty có hai ngưỡng outbound:
+Netty has two outbound thresholds:
 
-- **High watermark:** Khi số byte pending vượt ngưỡng cao, Channel có thể chuyển sang `isWritable() == false`.
-- **Low watermark:** Khi byte pending giảm xuống dưới ngưỡng thấp, Channel có thể chuyển lại `isWritable() == true`.
+- **High watermark:** When pending bytes exceed the high watermark, the Channel can switch to `isWritable() == false`.
+- **Low watermark:** When pending bytes drop below the low watermark, the Channel can switch back to `isWritable() == true`.
 
-Netty phát sự kiện `channelWritabilityChanged` khi trạng thái thay đổi. Đây là **tín hiệu backpressure để ứng dụng dừng/tiếp tục tạo thêm bytes**, không phải chứng chỉ rằng peer đã nhận dữ liệu hoặc đảm bảo kernel trống. Một Channel có thể tạm thời writable trong khi mạng đang chậm, vì tín hiệu phụ thuộc backlog đã hình thành và cơ chế tính toán của transport.
+Netty fires `channelWritabilityChanged` whenever the state changes. This is a **backpressure signal telling the application to pause/resume producing bytes**, not a certificate that the peer received the data or a guarantee the kernel is empty. A Channel can briefly remain writable while the network is slow, because the signal depends on accumulated backlog and transport mechanics.
 
-Các ngưỡng cao/thấp khác nhau giúp tránh bật/tắt liên tục khi số byte dao động sát một mốc.
+Separate high/low thresholds provide hysteresis to avoid rapid oscillation when pending bytes hover near one number.
 
-## 6. Điều khiển luồng TCP và nghẽn mạng khác nhau ở điểm nào?
+## 6. How Do TCP Flow Control and Congestion Control Differ?
 
-Dữ liệu TCP được gửi chịu ít nhất hai giới hạn quan trọng:
+Sent TCP data is constrained by at least two key limits:
 
-1. **Flow control (điều khiển luồng):** Bên nhận quảng bá **receive window (rwnd)**, phản ánh lượng dữ liệu bên nhận sẵn sàng tiếp nhận. Mục tiêu là không làm tràn phía nhận.
-2. **Congestion control (điều khiển tắc nghẽn):** Bên gửi quản lý **congestion window (cwnd)** theo tín hiệu trạng thái mạng. Mục tiêu là không làm nghẽn đường truyền.
+1. **Flow control:** The receiver advertises a **receive window (rwnd)** indicating how much more data it is ready to accept. Its goal is to avoid overflowing the receiver.
+2. **Congestion control:** The sender maintains a **congestion window (cwnd)** driven by network condition signals. Its goal is to avoid congesting the network path.
 
-Có thể hiểu gần đúng giới hạn dữ liệu đang truyền/chờ ACK tại một thời điểm:
+In-flight/unACKed data at any instant is roughly bounded by:
 
 \[
 \text{In-flight data} \;\lesssim\; \min(\mathrm{rwnd},\ \mathrm{cwnd})
 \]
 
-Đây là mô hình để tư duy, không phải công thức duy nhất quyết định tốc độ ngay lập tức. TCP còn chịu ràng buộc của pacing, RTT, retransmission, tốc độ ứng dụng, bộ đệm và cơ chế cụ thể của hệ điều hành.
+This is a mental model, not the sole formula determining instantaneous throughput. TCP is also shaped by pacing, RTT, retransmissions, application speed, buffers, and OS-specific implementations.
 
-Ví dụ:
+For example:
 
-- **Ứng dụng nhận chậm:** `rwnd` giảm dần, dù đường mạng rất ít lỗi.
-- **Đường mạng nghẽn:** `cwnd` có thể giảm dù ứng dụng nhận còn nhiều chỗ.
-- **Ứng dụng gửi không tạo đủ dữ liệu:** Không đạt thông lượng mong muốn dù `rwnd` và `cwnd` đều đủ lớn.
+- **Slow receiving application:** `rwnd` shrinks even on a lossless network.
+- **Congested network path:** `cwnd` can drop even when the receiving application has plenty of room.
+- **Slow sending application:** Desired throughput is not reached even with large `rwnd` and `cwnd`.
 
-Khi phân tích Netty, hãy tách ba vấn đề: **nghẽn mạng**, **nghẽn phía nhận** và **tồn đọng ở ứng dụng/Netty**.
+When analyzing Netty, separate three issues: **network congestion**, **receiver slowness**, and **backlog inside the application/Netty**.
 
-### RTT, bandwidth-delay product và kích thước cửa sổ
+### RTT, Bandwidth-Delay Product, and Window Size
 
-Giả sử một kết nối có:
+Suppose a connection has:
 
-- Băng thông mục tiêu: `100 Mbit/s`.
+- Target bandwidth: `100 Mbit/s`.
 - RTT: `80 ms`.
 
-Bandwidth-delay product (BDP) xấp xỉ:
+The Bandwidth-Delay Product (BDP) is approximately:
 
 \[
 \mathrm{BDP} = \frac{100 \times 10^6\ \mathrm{bit/s} \times 0.08\ \mathrm{s}}{8}
 = 1{,}000{,}000\ \mathrm{bytes} \approx 0.95\ \mathrm{MiB}.
 \]
 
-Để khai thác liên tục tốc độ này trong điều kiện lý tưởng, hệ thống cần khả năng duy trì khoảng **1 MB dữ liệu trên đường truyền**; các giới hạn TCP, cửa sổ nhận và tài nguyên có liên quan phải cho phép mức đó. **Không suy ra rằng cứ đặt `SO_SNDBUF = SO_RCVBUF = 1 MiB` thì đạt 100 Mbit/s**. TCP autotuning, window scaling, congestion control, tổn thất mạng và tốc độ đọc/ghi ứng dụng đều ảnh hưởng kết quả.
+To sustain this rate continuously under ideal conditions, the system needs to keep roughly **1 MB of data in flight**; TCP limits, receive windows, and related resources must permit that level. **Do not assume setting `SO_SNDBUF = SO_RCVBUF = 1 MiB` automatically yields 100 Mbit/s.** TCP autotuning, window scaling, congestion control, packet loss, and application read/write rates all affect the result.
 
-## 7. Cấu hình socket buffers trong Netty
+## 7. Configuring Socket Buffers in Netty
 
-Ở Netty TCP với NIO transport, các socket options quen thuộc là:
+In Netty TCP with the NIO transport, familiar socket options include:
 
-- `ChannelOption.SO_SNDBUF`: yêu cầu kích thước send buffer của socket.
-- `ChannelOption.SO_RCVBUF`: yêu cầu kích thước receive buffer của socket.
-- `ChannelOption.WRITE_BUFFER_WATER_MARK`: đặt low/high watermark **cho outbound buffer của Netty**, ở tầng ứng dụng.
-- `ChannelOption.AUTO_READ`: quyết định Netty có tự yêu cầu/tiếp tục đọc dữ liệu từ transport hay cần điều khiển thủ công.
+- `ChannelOption.SO_SNDBUF`: requested socket send buffer size.
+- `ChannelOption.SO_RCVBUF`: requested socket receive buffer size.
+- `ChannelOption.WRITE_BUFFER_WATER_MARK`: sets low/high watermarks **for Netty's outbound buffer** at the application layer.
+- `ChannelOption.AUTO_READ`: controls whether Netty automatically requests/continues reading from the transport or requires manual reads.
 
-Đây là hai bộ tham số **khác tầng**. Với TCP server, nên phân biệt `option(...)` dành cho server/listening channel và `childOption(...)` dành cho các SocketChannel mới được chấp nhận.
+These are two **different-layer** parameter sets. For a TCP server, distinguish `option(...)` for the server/listening channel from `childOption(...)` for newly accepted `SocketChannel`s.
 
-### Ví dụ server Netty 4.x: cấu hình và quan sát
+### Netty 4.x Server Example: Configuring and Observing
 
-Mã dưới đây dùng Java và Netty 4.x, tạo TCP line echo server. Mục tiêu chính là minh họa cấu hình buffer và log trạng thái writable; giao thức vẫn dùng framing theo dòng để không nhầm byte stream thành message.
+The code below uses Java and Netty 4.x to create a TCP line echo server. Its primary aim is illustrating buffer options and logging writability; the protocol uses line framing so the byte stream is not mistaken for messages.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -248,10 +248,10 @@ public final class SocketBufferServer {
             ServerBootstrap bootstrap = new ServerBootstrap()
                 .group(boss, workers)
                 .channel(NioServerSocketChannel.class)
-                // Các socket TCP con, mỗi kết nối có bộ đệm riêng:
+                // Accepted TCP child sockets, each connection with its own buffers:
                 .childOption(ChannelOption.SO_SNDBUF, 256 * 1024)
                 .childOption(ChannelOption.SO_RCVBUF, 256 * 1024)
-                // Đây là ngưỡng pending bytes của Netty, không phải kernel:
+                // Netty pending-bytes thresholds, not kernel:
                 .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK,
                     new WriteBufferWaterMark(64 * 1024, 128 * 1024))
                 .childHandler(new ChannelInitializer<SocketChannel>() {
@@ -307,63 +307,63 @@ public final class SocketBufferServer {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `SO_SNDBUF` và `SO_RCVBUF` trên `childOption` được áp dụng cho các socket kết nối đến server; số thực tế kernel sử dụng/công bố có thể khác số yêu cầu.
-2. `WriteBufferWaterMark(64 KiB, 128 KiB)` thiết lập ngưỡng thấp và cao của lượng byte pending **trong Netty**.
-3. `WritabilityLogger` nhận `channelWritabilityChanged`, đọc trạng thái và truyền tiếp event bằng `fireChannelWritabilityChanged()`.
-4. `EchoHandler` đọc chuỗi đã có ranh giới dòng và ghi phản hồi; việc `writeAndFlush` thành công không nói lên client đã xử lý phản hồi.
-5. `bind(...).sync()` và `closeFuture().sync()` ở thread `main`, không nằm trong handler/EventLoop callback. Trong handler không sử dụng `sync()` để chờ I/O.
-6. Ứng dụng chỉ phản hồi những dòng ngắn nên **chưa chắc làm vượt watermark**. Muốn quan sát backpressure, cần tạo tải outbound lớn một cách có kiểm soát và giới hạn, đồng thời làm phía nhận đọc chậm.
+1. `SO_SNDBUF` and `SO_RCVBUF` on `childOption` apply to incoming client sockets; the actual size used or reported by the kernel may differ from the requested value.
+2. `WriteBufferWaterMark(64 KiB, 128 KiB)` sets low and high thresholds for pending bytes **inside Netty**.
+3. `WritabilityLogger` receives `channelWritabilityChanged`, prints the state, and forwards the event with `fireChannelWritabilityChanged()`.
+4. `EchoHandler` reads line-delimited strings and writes replies; a successful `writeAndFlush` does not say whether the client processed the reply.
+5. `bind(...).sync()` and `closeFuture().sync()` run on the `main` thread, not inside a handler/EventLoop callback. Never use `sync()` in handlers to wait for I/O.
+6. Since the app only sends short reply lines, it **will not easily cross the watermark**. To observe backpressure, generate large outbound load in a controlled, bounded way while making the receiver read slowly.
 
-**Lưu ý vận hành:** Không nên ghi log cho từng biến động ở tải sản xuất nếu việc in log làm chặn EventLoop. Dùng telemetry và tổng hợp số liệu với chi phí thấp; tránh gọi `System.out.println` liên tục trong callback ở môi trường tải cao. Đoạn code trên nhằm mục đích quan sát lúc học.
+**Operational note:** Do not log every transition in production if printing logs blocks the EventLoop. Use low-overhead telemetry and aggregated metrics; avoid calling `System.out.println` repeatedly inside high-load callbacks. The snippet above is for learning observation.
 
-### Giá trị `SO_SNDBUF`/`SO_RCVBUF` có tuyệt đối không?
+### Are `SO_SNDBUF`/`SO_RCVBUF` Values Absolute?
 
-Không. Các socket options thường là **giá trị yêu cầu**:
+No. Socket options are generally **requested values**:
 
-- Kernel có thể áp dụng giới hạn tối thiểu/tối đa hoặc cơ chế TCP buffer autotuning.
-- Một số hệ điều hành hạch toán overhead socket khác nhau; trên Linux, giá trị socket buffer đọc lại có thể lớn hơn yêu cầu (thường thấy việc nhân đôi để hạch toán nội bộ).
-- Thay đổi hệ thống như giới hạn bộ nhớ mạng, phiên bản kernel hoặc cấu hình TCP có thể thay đổi kết quả.
-- Cửa sổ nhận được quảng bá trên TCP không nhất thiết bằng nguyên số byte đã đặt trong `SO_RCVBUF`; còn có phần dành cho overhead và thuật toán điều chỉnh.
+- The kernel may enforce min/max bounds or TCP buffer autotuning.
+- Operating systems account for socket overhead differently; on Linux, reading back a socket buffer size often yields a larger value than requested (commonly doubled for internal bookkeeping).
+- System-level network memory limits, kernel versions, or TCP sysctls can change the result.
+- The TCP advertised receive window is not necessarily equal to the raw `SO_RCVBUF` byte count; part is reserved for overhead and tuning algorithms.
 
-Vì vậy, **đọc lại socket option, xem số liệu kernel và đo tải thực tế** trước khi quyết định tăng/giảm buffer. Không có một kích thước tối ưu cho tất cả ứng dụng.
+Therefore, **read back socket options, inspect kernel metrics, and run realistic load tests** before deciding to raise or lower buffers. There is no single optimal buffer size for all applications.
 
-## 8. Backpressure từ kernel lên Netty và nghiệp vụ
+## 8. Backpressure from Kernel to Netty and Business Logic
 
-Hãy tưởng tượng server gửi báo cáo 50 MB, nhưng client chỉ đọc vài KiB mỗi giây. Có thể xảy ra chuỗi nguyên nhân:
+Imagine a server sending a 50 MB report while the client only reads a few KiB per second. The following chain of causes can occur:
 
 ```mermaid
 flowchart TB
-    A["Client đọc dữ liệu chậm"] --> B["TCP receive buffer của client tích tụ"]
-    B --> C["TCP receive window thu nhỏ"]
-    C --> D["Server bị giới hạn lượng TCP có thể gửi"]
-    D --> E["Kernel send buffer của server chịu áp lực"]
-    E --> F["Netty outbound pending bytes tăng"]
-    F --> G["Channel.isWritable() chuyển false"]
-    G --> H["Ứng dụng phải giảm hoặc dừng nguồn tạo dữ liệu"]
-    H --> I["Chờ writable trở lại rồi cấp dữ liệu tiếp"]
+    A["Client reads data slowly"] --> B["Client TCP receive buffer fills up"]
+    B --> C["TCP receive window shrinks"]
+    C --> D["Server throttled on how much TCP can send"]
+    D --> E["Server kernel send buffer experiences pressure"]
+    E --> F["Netty outbound pending bytes grow"]
+    F --> G["Channel.isWritable() turns false"]
+    G --> H["Application must throttle or pause data producer"]
+    H --> I["Wait for writable again, then supply more data"]
 ```
 
-Đây là **một kịch bản thường gặp**, không phải cam kết rằng các tín hiệu sẽ xuất hiện theo cùng một thời điểm trên mọi OS/transport. Quan trọng là **phải thực sự làm chậm producer khi backpressure xuất hiện**.
+This is a **common scenario**, not a promise that signals appear at the exact same instant across all OSes/transports. What matters is **actually slowing the producer when backpressure occurs**.
 
-### Một chiến lược điều tiết hợp lý
+### A Sound Throttling Strategy
 
-Một producer như file streamer, bộ tạo báo cáo hoặc client nhận dữ liệu từ upstream nên:
+A producer such as a file streamer, report generator, or upstream forwarder should:
 
-1. **Chia dữ liệu thành các chunk có giới hạn**, không tạo trước hàng nghìn `ByteBuf` rồi ghi tất cả.
-2. **Kiểm tra `channel.isWritable()` trước khi sản xuất đợt tiếp theo**; khi chuyển sang `false`, tạm dừng nguồn dữ liệu.
-3. **Lắng nghe `channelWritabilityChanged`** để tiếp tục khi Channel writable. Khi tiếp tục, phát theo đợt giới hạn để không giữ EventLoop trong vòng lặp dài.
-4. **Giới hạn cả queue do ứng dụng tự quản lý**. Watermark của Netty không tự giới hạn bất kỳ `Queue` nào khác.
-5. **Xử lý client đóng/ghi thất bại, timeout và hủy tác vụ** để release các buffer còn thuộc quyền sở hữu ứng dụng.
+1. **Chunk data into bounded pieces**, rather than pre-creating thousands of `ByteBuf`s and writing them all at once.
+2. **Check `channel.isWritable()` before producing the next batch**; when it becomes `false`, pause the data source.
+3. **Listen to `channelWritabilityChanged`** to resume when the Channel becomes writable again. Upon resuming, emit bounded batches so you do not monopolize the EventLoop in a long loop.
+4. **Bound any application-managed queues too.** Netty's watermarks do not automatically limit any external `Queue`.
+5. **Handle client disconnects, write failures, timeouts, and cancellations** so buffers still owned by the application are properly released.
 
-Ý tưởng ở dạng mã giả (giả định `producer` hỗ trợ `pause()`/`resumeBoundedBatch()`):
+Pseudocode sketch (assuming `producer` supports `pause()`/`resumeBoundedBatch()`):
 
 ```java
 @Override
 public void channelWritabilityChanged(ChannelHandlerContext ctx) {
     if (ctx.channel().isWritable()) {
-        producer.resumeBoundedBatch(); // Ghi một đợt hữu hạn, rồi nhường EventLoop
+        producer.resumeBoundedBatch(); // Write a bounded batch, then yield EventLoop
     } else {
         producer.pause();
     }
@@ -371,63 +371,63 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx) {
 }
 ```
 
-Khi khởi động producer phải xét trạng thái writable hiện tại, vì không có nghĩa lúc nào cũng có một event chuyển trạng thái ban đầu. Callback khôi phục không được tạo vòng gọi đệ quy không kiểm soát; cần lập lịch đợt tiếp theo phù hợp và giữ giới hạn số byte phát một lần.
+When starting the producer, also inspect the current writability state, because there is not always an initial transition event. Resume callbacks must not create uncontrolled recursive loops; schedule subsequent batches cleanly and bound bytes emitted per turn.
 
-### `AUTO_READ` có giúp giải quyết receive pressure?
+### Does `AUTO_READ` Solve Receive Pressure?
 
-`AUTO_READ` điều khiển Netty có tiếp tục đọc dữ liệu từ transport và đưa vào pipeline hay không. Nếu chủ động đặt `AUTO_READ = false`, byte từ mạng **vẫn có thể tiếp tục tới receive buffer của kernel** cho đến khi cửa sổ TCP hạn chế bên gửi; dữ liệu đã nằm trong pipeline cũng không tự biến mất.
+`AUTO_READ` controls whether Netty continues reading data from the transport into the pipeline. Setting `AUTO_READ = false` **does not stop in-flight network bytes from arriving in the kernel's receive buffer** until TCP's receive window throttles the sender; nor does data already inside the pipeline vanish.
 
-Giảm đọc đôi khi là cách chuyển áp lực từ queue ứng dụng về cơ chế flow control của TCP. Tuy nhiên:
+Pausing reads can sometimes propagate pressure from application queues back into TCP flow control. However:
 
-- Nếu bên nhận đang giữ các tài nguyên cần một thông điệp khác để giải phóng, dừng đọc có thể dẫn đến **bế tắc ở tầng ứng dụng**.
-- Dừng đọc không giải quyết lỗi giữ quá nhiều `ByteBuf` của ứng dụng.
-- Cần có cơ chế bật lại `AUTO_READ` hoặc gọi `channel.read()` khi consumer sẵn sàng.
+- If the receiver holds resources waiting for another message to release them, stopping reads can trigger an **application-level deadlock**.
+- Stopping reads does not fix bugs where the application retains too many `ByteBuf`s.
+- You must have a path to re-enable `AUTO_READ` or call `channel.read()` when the consumer is ready.
 
-Không được bật/tắt `AUTO_READ` hoặc dùng `isWritable()` máy móc mà không hiểu quan hệ request/response của giao thức.
+Never toggle `AUTO_READ` or rely on `isWritable()` mechanically without understanding your protocol's request/response dependencies.
 
-## 9. Quan sát bộ đệm trên máy thật
+## 9. Observing Buffers on Real Machines
 
-Để tìm nguyên nhân của độ trễ, chỉ xem tổng bộ nhớ JVM là chưa đủ. Các tín hiệu cần kết hợp gồm:
+To diagnose latency causes, looking only at total JVM memory is not enough. Combine signals from multiple layers:
 
-| Nguồn đo | Chỉ số | Câu hỏi cần trả lời |
+| Observation source | Metrics | Questions to answer |
 | --- | --- | --- |
-| Ứng dụng Netty | `isWritable()`, `bytesBeforeUnwritable()`, `bytesBeforeWritable()` | Có tích tụ dữ liệu đang chờ gửi trong Netty không? |
-| Ứng dụng Netty | Số message/byte chờ xử lý, thời gian handler, số lượng write thất bại | Producer có tạo quá nhanh hoặc handler bị block không? |
-| Kernel TCP | `Recv-Q`, `Send-Q` của socket | Byte bị chờ đọc ở peer hay chờ xử lý gửi/ACK? |
-| Kernel TCP | RTT, retransmissions, receive window, throughput | Có dấu hiệu RTT cao, mất gói, giới hạn cửa sổ không? |
-| JVM/process | Heap, direct memory, số `ByteBuf`, GC | Có tồn đọng ở Netty hoặc leak/reference counting không? |
-| Client | Tốc độ đọc/parse, queue ứng dụng, thời gian xử lý | Client có đang là slow consumer không? |
+| Netty application | `isWritable()`, `bytesBeforeUnwritable()`, `bytesBeforeWritable()` | Is outbound data piling up inside Netty? |
+| Netty application | Queued messages/bytes, handler duration, write failure count | Is the producer too fast or is a handler blocked? |
+| Kernel TCP | Socket `Recv-Q`, `Send-Q` | Are bytes waiting for the peer to read or awaiting send/ACK? |
+| Kernel TCP | RTT, retransmissions, receive window, throughput | Are there signs of high RTT, packet loss, or window limits? |
+| JVM/process | Heap, direct memory, `ByteBuf` counts, GC | Is there Netty backlog or a reference-counting leak? |
+| Client | Read/parse rate, app queues, processing time | Is the client acting as a slow consumer? |
 
-### Ví dụ quan sát trên Linux
+### Linux Observation Example
 
-Trên Linux có thể dùng công cụ `ss` (nếu được cài trong môi trường):
+On Linux, you can use `ss` (if installed in the environment):
 
 ```bash
 ss -tinm
 ```
 
-Lệnh liệt kê socket TCP và thông tin mở rộng; có thể lọc theo cổng/kết nối tương ứng khi phân tích thực tế. Trong kết quả:
+This command lists TCP sockets with extended information; filter by port or connection in real investigations. In the output:
 
-- `Recv-Q` của TCP socket đã kết nối thường phản ánh dữ liệu kernel đã nhận nhưng ứng dụng chưa lấy ra.
-- `Send-Q` thường phản ánh dữ liệu gửi còn chờ được peer xác nhận; cách trình bày phụ thuộc trạng thái socket và phiên bản công cụ.
-- `-i` hiển thị thông tin TCP nội bộ như RTT, retransmission hoặc tình trạng đường truyền tùy kernel.
-- `-m` hiển thị thông tin bộ nhớ socket khi được hệ thống hỗ trợ.
+- `Recv-Q` on an established TCP socket typically reflects data received by the kernel that the application has not yet read.
+- `Send-Q` typically reflects sent data awaiting peer acknowledgment; exact display depends on socket state and tool version.
+- `-i` displays internal TCP details such as RTT, retransmissions, or path state depending on kernel support.
+- `-m` shows socket memory usage where supported.
 
-**Không đánh đồng `Send-Q` với lượng byte pending của Netty.** Kernel có thể đã nhận byte để gửi trong khi Netty giảm queue; hoặc Netty có byte chưa chuyển hết xuống kernel. Cần xem cả hai phía cùng thời gian.
+**Do not equate `Send-Q` with Netty's pending byte count.** The kernel may have accepted bytes for transmission while Netty's queue shrinks; or Netty may still hold bytes not yet handed to the kernel. Inspect both sides over the same time window.
 
-Trên hệ điều hành khác, công cụ và ý nghĩa trường hiển thị có thể khác. Một phép đo đáng tin cậy phải ghi rõ loại kết nối, chiều dữ liệu, thời điểm, tốc độ đọc/ghi và đặc điểm môi trường.
+On other operating systems, tools and field meanings differ. Any trustworthy measurement must state connection type, data direction, timestamp, read/write rates, and environment details.
 
-### Quy trình chẩn đoán một trường hợp “server gửi chậm”
+### Workflow for Diagnosing a "Slow-Sending Server"
 
-1. Xác nhận **handler có bị block EventLoop** hoặc nghẽn queue ứng dụng hay không.
-2. Quan sát **Netty outbound pending/writability**. Nếu thường xuyên `false`, giảm nguồn phát và kiểm tra backpressure.
-3. Quan sát **send buffer phía server** và **receive buffer phía client**. Nếu phía client đọc chậm, tăng buffer chỉ trì hoãn thời điểm xảy ra áp lực.
-4. Kiểm tra **RTT, retransmission và cửa sổ TCP** để phân biệt mạng nghẽn với consumer chậm.
-5. Tạo tải kiểm chứng có giới hạn, đổi **một biến mỗi lần** (ví dụ batch/flush, watermark, giới hạn producer hoặc socket option), rồi so sánh thông lượng, độ trễ, bộ nhớ và lỗi.
+1. Confirm whether **handlers are blocking the EventLoop** or saturating application queues.
+2. Check **Netty outbound pending bytes and writability**. If frequently `false`, throttle the source and verify backpressure.
+3. Inspect the **server's send buffer** and **client's receive buffer**. If the client reads slowly, enlarging buffers only delays when pressure surfaces.
+4. Check **RTT, retransmissions, and TCP windows** to distinguish network congestion from a slow consumer.
+5. Run bounded reproduction tests changing **one variable at a time** (e.g., batch/flush, watermarks, producer limits, or socket options), then compare throughput, latency, memory, and errors.
 
-### Tính toán ngân sách bộ nhớ
+### Memory Budget Calculation
 
-Một phép tính thô minh họa rủi ro: nếu 10.000 kết nối đều sử dụng 256 KiB dữ liệu ở **mỗi** hướng buffer, tổng lượng dữ liệu có thể tồn đọng đạt:
+A rough calculation illustrates the risk: if 10,000 connections each hold 256 KiB of buffered data in **each** direction, total buffered data reaches:
 
 \[
 10{,}000 \times (256 + 256)\ \mathrm{KiB}
@@ -435,80 +435,79 @@ Một phép tính thô minh họa rủi ro: nếu 10.000 kết nối đều sử
 \approx 4.88\ \mathrm{GiB}.
 \]
 
-Đây **không phải** lời khẳng định kernel sẽ cấp phát ngay 4,88 GiB khi mở kết nối; bộ nhớ thực còn phụ thuộc kernel, autotuning, mức chiếm dụng, overhead và từng transport. Phép tính giúp thấy vì sao tăng buffer hàng loạt trên server nhiều kết nối cần được đo và giới hạn thận trọng.
+This is **not** a claim that the kernel immediately allocates 4.88 GiB upon connection open; real usage depends on the kernel, autotuning, occupancy, overhead, and transport. The math shows why raising buffer sizes across the board on high-connection servers must be measured and bounded carefully.
 
-## 10. UDP, TLS và các lớp buffering bổ sung
+## 10. UDP, TLS, and Extra Buffering Layers
 
-### Với UDP
+### With UDP
 
-UDP có **ranh giới datagram** và không có cơ chế ACK/flow control kiểu TCP. UDP socket vẫn có receive/send buffering (`SO_RCVBUF` và `SO_SNDBUF` có thể áp dụng tùy transport và OS). Khi dữ liệu đến nhanh hơn mức xử lý, datagram có thể **bị drop**; không có advertised TCP receive window để tự giảm tốc độ bên gửi.
+UDP has **datagram boundaries** and no TCP-style ACKs or flow control. UDP sockets still have receive/send buffering (`SO_RCVBUF` and `SO_SNDBUF` can apply depending on transport and OS). When data arrives faster than it is processed, datagrams can **be dropped**; there is no advertised TCP receive window to slow down the sender automatically.
 
-Trong Netty, `DatagramChannel`/`DatagramPacket` phù hợp cho UDP. Nếu cần độ tin cậy hoặc điều tiết lưu lượng, ứng dụng phải thiết kế cơ chế tương ứng. Không áp dụng nguyên vẹn giả định “dữ liệu sẽ chờ rồi gửi lại nhờ TCP” cho UDP.
+In Netty, `DatagramChannel`/`DatagramPacket` fit UDP. If reliability or traffic pacing is needed, the application must implement it. Never apply TCP's "data will wait and retransmit automatically" assumption to UDP.
 
-### Với TLS
+### With TLS
 
-`SslHandler` chuyển dữ liệu application plaintext thành encrypted records và ngược lại. Ngoài buffer ứng dụng, buffer Netty và buffer kernel, TLS có thể cần bộ đệm cho record, handshake và trạng thái giải mã. Vì vậy:
+`SslHandler` converts application plaintext into encrypted records and back. Beyond application buffers, Netty buffers, and kernel buffers, TLS may buffer records, handshake messages, and decryption state. Therefore:
 
-- Số byte ứng dụng ghi **không nhất thiết bằng** số byte thực tế kernel nhận để gửi (do record headers, mã hóa và overhead).
-- Handshake chưa hoàn tất có thể khiến dữ liệu ứng dụng còn chờ tại tầng TLS/Netty.
-- Khi đo tồn đọng, cần xét nơi đặt `SslHandler` và quá trình chuyển đổi dữ liệu trong pipeline.
+- Application bytes written **do not necessarily equal** bytes accepted by the kernel to send (due to record headers, encryption, and overhead).
+- Incomplete handshakes can leave application data queued at the TLS/Netty layer.
+- When measuring backlog, account for where `SslHandler` sits and how data transforms across the pipeline.
 
-Thêm TLS không thay thế yêu cầu backpressure, quản lý `ByteBuf` và tránh block EventLoop.
+Adding TLS does not eliminate the need for backpressure, `ByteBuf` management, or avoiding EventLoop blocking.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Hiểu nhầm | Thực tế | Cách làm phù hợp |
+| Misconception | Reality | Better practice |
 | --- | --- | --- |
-| `writeAndFlush` hoàn tất nghĩa là client xử lý xong | Future ghi không phải application ACK | Thiết kế thông điệp xác nhận ở protocol khi cần |
-| `SO_SNDBUF` và `WRITE_BUFFER_WATER_MARK` là một | Một thuộc kernel, một thuộc outbound Netty | Đo và cấu hình độc lập theo từng tầng |
-| Tăng send/receive buffer luôn tăng tốc | Có thể chỉ tăng độ trễ hàng đợi và bộ nhớ | Dựa vào RTT, BDP, số kết nối và thí nghiệm tải |
-| TCP gửi một lần thì Netty đọc một message | TCP là luồng byte | Dùng framing/codec đúng giao thức |
-| `Channel.isWritable() == true` nghĩa là peer còn chỗ và đã nhận | Đây là tín hiệu khả năng ghi phía Netty | Dùng như backpressure, kết hợp số liệu TCP |
-| Đặt `AUTO_READ = false` thì dữ liệu mạng dừng tức thì | Kernel còn có thể nhận bytes đang trên đường | Thiết kế điều tiết và bật đọc lại rõ ràng |
-| TCP congestion và receiver flow control giống nhau | `cwnd` và `rwnd` bảo vệ hai vấn đề khác nhau | Đo cả tín hiệu mạng và tốc độ consumer |
-| Chỉ cần tăng buffer để xử lý client chậm | Client vẫn chậm; queue chỉ được đẩy sang tầng khác | Pause/resume nguồn dữ liệu, hạn chế queue và timeout |
-| UDP có flow control như TCP | UDP không cung cấp cơ chế đó | Xây dựng pacing, thống kê drop nếu cần |
+| `writeAndFlush` completing means the client finished processing | Write future is not an application ACK | Design protocol-level confirmation messages when needed |
+| `SO_SNDBUF` and `WRITE_BUFFER_WATER_MARK` are the same | One is kernel, one is Netty outbound | Measure and configure each layer independently |
+| Increasing send/receive buffers always boosts speed | May just increase queueing delay and memory usage | Base tuning on RTT, BDP, connection counts, and load tests |
+| One TCP send yields one Netty read message | TCP is a byte stream | Use protocol-appropriate framing/codecs |
+| `Channel.isWritable() == true` means peer has room and received data | It is a Netty-side writability signal | Use for backpressure alongside TCP metrics |
+| Setting `AUTO_READ = false` stops network traffic immediately | Kernel may still receive bytes already in transit | Design throttling and a clear path to re-enable reads |
+| TCP congestion control and receiver flow control are identical | `cwnd` and `rwnd` protect against different problems | Measure both network signals and consumer speed |
+| Just enlarge buffers to handle slow clients | Client stays slow; queues merely move to another layer | Pause/resume data sources, cap queues, and enforce timeouts |
+| UDP has flow control like TCP | UDP provides no such mechanism | Build pacing and drop tracking if needed |
 
-## 12. Thực hành và tự đánh giá
+## 12. Practice and Self-Assessment
 
-### Bài thực hành A — Quan sát khi client đọc chậm
+### Exercise A — Observing a Slow-Reading Client
 
-Sử dụng TCP server Netty ở trên hoặc server có tính năng xuất nhiều dữ liệu. Tạo client thử nghiệm có chủ đích **đọc chậm** và giới hạn tổng lượng dữ liệu phát ra. Ghi nhận qua thời gian:
+Use the Netty TCP server above or a server producing substantial data. Create a test client that intentionally **reads slowly**, with a bounded total output volume. Track over time:
 
-- Trạng thái `isWritable()` và số lần `channelWritabilityChanged`.
-- `Send-Q` phía server và `Recv-Q` phía client (nếu OS hỗ trợ quan sát).
-- Số byte mà ứng dụng server đang xếp chờ phát và tốc độ byte client thực đọc.
-- Độ trễ phản hồi, tổng direct memory/heap và các lỗi ghi.
+- `isWritable()` state and count of `channelWritabilityChanged` events.
+- Server-side `Send-Q` and client-side `Recv-Q` (if observable on your OS).
+- Bytes queued by the server application versus actual client read rate.
+- Response latency, total direct memory/heap, and write errors.
 
-Giải thích vì sao `Send-Q` có thể tăng trong khi `isWritable()` vẫn đúng, và vì sao tăng `SO_SNDBUF` chưa chắc cải thiện thời gian client xử lý.
+Explain why `Send-Q` can rise while `isWritable()` is still true, and why increasing `SO_SNDBUF` rarely improves client processing time.
 
-### Bài thực hành B — So sánh cấu hình
+### Exercise B — Comparing Configurations
 
-Giữ cố định tải và RTT, thử thay đổi **từng tham số**:
+Hold load and RTT steady, changing **one parameter at a time**:
 
-1. Không chỉnh socket buffer (để mặc định kernel).
-2. Yêu cầu `SO_SNDBUF` và `SO_RCVBUF` lớn hơn.
-3. Giữ socket buffer mặc định nhưng thay đổi watermark và batch ghi.
-4. Thêm giới hạn queue của producer.
+1. Leave socket buffers at kernel defaults.
+2. Request larger `SO_SNDBUF` and `SO_RCVBUF`.
+3. Keep default socket buffers, but vary watermarks and write batching.
+4. Add a producer queue limit.
 
-Đo thông lượng, p95/p99 latency, số byte backlog và memory footprint. Kết luận bằng số liệu thực nghiệm; không mặc định cấu hình lớn hơn là tốt hơn.
+Measure throughput, p95/p99 latency, backlog bytes, and memory footprint. Conclude with empirical numbers; never assume larger defaults are better.
 
-### Bài thực hành C — Giới hạn kiểm thử EmbeddedChannel
+### Exercise C — Limits of `EmbeddedChannel` Testing
 
-Viết `EmbeddedChannel` test cho handler/codec ở trong ví dụ để kiểm chứng ranh giới dòng và ownership của `ByteBuf`. Sau đó trả lời: **Vì sao test này không chứng minh `SO_RCVBUF` hoặc `SO_SNDBUF` hoạt động như dự kiến?**
+Write an `EmbeddedChannel` test for the handler/codec in the example to verify line boundaries and `ByteBuf` ownership. Then answer: **Why does this test not prove `SO_RCVBUF` or `SO_SNDBUF` behave as expected?**
 
-Trả lời kỳ vọng: `EmbeddedChannel` là mô hình pipeline trong bộ nhớ, không sở hữu một TCP socket thực với kernel send/receive queues và hành vi TCP/window/ACK thực tế. Muốn xác nhận hành vi socket buffer phải chạy tích hợp với kết nối mạng thật.
+Expected answer: `EmbeddedChannel` is an in-memory pipeline harness without a real TCP socket, kernel send/receive queues, or actual TCP window/ACK behavior. Confirming socket buffer behavior requires integration tests over real network connections.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Trên một kết nối TCP, A gửi dữ liệu tới B. Send buffer và receive buffer liên quan nằm ở máy nào?
-2. Khi application B không đọc, điều gì có thể xảy ra với `rwnd` và tốc độ gửi của A?
-3. `isWritable()` của Netty được thiết kế để bảo vệ phần hàng đợi nào?
-4. Hai kết nối cùng thông lượng mục tiêu nhưng RTT khác nhau có yêu cầu về số byte in-flight như nhau không? Vì sao?
-5. `AUTO_READ` tác động ở tầng nào; dữ liệu đã vào kernel receive buffer có tự bị xóa không?
-6. Nếu kiểm thử qua `EmbeddedChannel` đều PASS, còn những hành vi nào phải kiểm tra ở TCP integration test?
+1. On a TCP connection, A sends data to B. On which machines do the relevant send buffer and receive buffer reside?
+2. When application B stops reading, what can happen to `rwnd` and A's send rate?
+3. Which queue is Netty's `isWritable()` designed to protect?
+4. Do two connections with the same target throughput but different RTTs require the same amount of in-flight bytes? Why?
+5. At which layer does `AUTO_READ` act; is data already inside the kernel receive buffer discarded?
+6. If all `EmbeddedChannel` tests PASS, what behaviors still require real TCP integration tests?
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Bộ đệm gửi/nhận của hệ điều hành** là những vùng đệm TCP theo socket, giúp kernel tiếp nhận, xếp hàng, truyền và cung cấp byte cho ứng dụng. **Netty `ByteBuf` và outbound queue** ở lớp ứng dụng là những cấu trúc khác. Cửa sổ nhận `rwnd`, giới hạn nghẽn `cwnd`, tốc độ consumer và trạng thái `Channel.isWritable()` quyết định áp lực xuất hiện ở đâu. Để xây dựng hệ thống Netty ổn định, phải hiểu đường đi của dữ liệu, kiểm soát các hàng đợi bằng backpressure, quản lý bộ nhớ của `ByteBuf` và đo thực nghiệm trước khi tuning socket buffers.
-
+**OS send/receive buffers** are per-socket TCP buffers used by the kernel to accept, queue, transmit, and deliver bytes to the application. **Netty `ByteBuf`s and outbound queues** are separate application-layer structures. The receive window `rwnd`, congestion limit `cwnd`, consumer speed, and `Channel.isWritable()` determine where pressure builds. Building stable Netty systems requires understanding the full data path, controlling queues with backpressure, managing `ByteBuf` memory accurately, and measuring empirically before tuning socket buffers.

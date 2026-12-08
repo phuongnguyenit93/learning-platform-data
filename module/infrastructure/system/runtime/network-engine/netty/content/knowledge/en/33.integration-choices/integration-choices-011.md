@@ -1,164 +1,164 @@
-# Khi chọn Netty trực tiếp hoặc HTTP client/server cấp cao hơn
+# When to Choose Direct Netty vs. Higher-Level HTTP Clients/Servers
 
-Khi xây dựng một thành phần giao tiếp mạng trong Java, quyết định quan trọng đầu tiên là chọn mức trừu tượng phù hợp với giao thức và trách nhiệm của ứng dụng. Netty cung cấp các khối xây dựng ở mức mạng: event loop, channel, pipeline, codec và buffer. Một HTTP client hoặc server cấp cao hơn thường cung cấp sẵn mô hình request/response, quản lý kết nối, API xử lý nội dung và những quy ước phù hợp với ứng dụng.
+When building a networking component in Java, the first critical decision is choosing the level of abstraction matching the protocol and application responsibilities. Netty provides network-level building blocks: event loops, channels, pipelines, codecs, and buffers. A higher-level HTTP client or server typically provides a built-in request/response model, connection management, content-handling APIs, and application-friendly conventions.
 
-Hai hướng này không phải lúc nào cũng loại trừ nhau. Nhiều thư viện cấp cao sử dụng Netty làm transport ở bên dưới. Chẳng hạn, Reactor Netty cung cấp API HTTP dựa trên Netty; Spring WebFlux có thể dùng Reactor Netty làm máy chủ mặc định khi cấu hình dependency tương ứng; gRPC Java có transport dựa trên Netty. Khi dùng các API đó, ứng dụng làm việc ở mức HTTP hoặc RPC và thường không cần tự quản lý Channel, ByteBuf hay pipeline.
+These two paths are not always mutually exclusive. Many high-level libraries use Netty underneath as their transport. For example, Reactor Netty provides an HTTP API built on Netty; Spring WebFlux can use Reactor Netty as its default server when configured with the corresponding dependency; gRPC Java includes a Netty-based transport. Using those APIs lets applications work at the HTTP or RPC level without manually managing `Channel`, `ByteBuf`, or pipelines.
 
-Vì vậy, câu hỏi thực tế là: ứng dụng cần kiểm soát đến tầng nào, và nhóm phát triển có muốn sở hữu những trách nhiệm ở tầng đó hay không?
+Therefore, the practical question is: down to which layer does the application need control, and is the team ready to own the responsibilities at that layer?
 
-## 1. Phân biệt các mức trừu tượng
+## 1. Distinguishing Levels of Abstraction
 
-Một kết nối mạng có thể được nhìn qua nhiều lớp. Mỗi lớp giải quyết một nhóm vấn đề khác nhau:
+A network connection can be viewed across multiple layers. Each layer addresses a different set of concerns:
 
-| Mức | Trách nhiệm chính | Ví dụ |
+| Level | Primary Responsibility | Examples |
 |---|---|---|
-| Transport và I/O | Mở kết nối, nhận và gửi byte, xử lý socket và sự kiện I/O | TCP, UDP, Java NIO |
-| Networking toolkit | Quản lý channel, event loop, pipeline, codec và buffer | Netty |
-| Protocol client/server | Thực hiện giao thức và cung cấp API phù hợp với giao thức | Java HttpClient, OkHttp, Apache HttpClient, gRPC Java |
-| Application framework | Định tuyến, binding dữ liệu, middleware, dependency injection và tích hợp nghiệp vụ | Spring MVC, Spring WebFlux, Vert.x |
+| Transport and I/O | Opening connections, sending/receiving bytes, managing sockets and I/O events | TCP, UDP, Java NIO |
+| Networking toolkit | Managing channels, event loops, pipelines, codecs, and buffers | Netty |
+| Protocol client/server | Implementing the protocol and exposing protocol-oriented APIs | Java `HttpClient`, OkHttp, Apache HttpClient, gRPC Java |
+| Application framework | Routing, data binding, middleware, dependency injection, and business integration | Spring MVC, Spring WebFlux, Vert.x |
 
-Netty không tự biến một socket thành một REST API hoàn chỉnh. Khi dùng Netty trực tiếp, lập trình viên thường phải ghép các handler và codec để xử lý framing, xác thực thông điệp, trạng thái kết nối và phản hồi. Netty cung cấp công cụ để xây dựng những thành phần này một cách bất đồng bộ.
+Netty does not automatically turn a socket into a complete REST API. When using Netty directly, developers must assemble handlers and codecs to manage framing, message validation, connection state, and responses. Netty provides the tools to build those pieces asynchronously.
 
-Một thư viện HTTP cấp cao thường đã giải quyết nhiều chi tiết của HTTP như phân tích request/response, header, trạng thái, body, kết nối keep-alive và một phần quản lý pool. Framework server còn có thể cung cấp routing, filter, validation và tích hợp với tầng nghiệp vụ. Phạm vi cụ thể phụ thuộc thư viện; timeout, retry, giới hạn body và quản lý pool vẫn cần được cấu hình có chủ đích.
+A higher-level HTTP library already solves many HTTP details such as request/response parsing, headers, status codes, bodies, keep-alive connections, and partial pool management. Server frameworks also add routing, filters, validation, and integration with business layers. Exact coverage varies by library; timeouts, retries, body limits, and pool tuning still require deliberate configuration.
 
-Điểm cần nhớ là API cấp cao không đồng nghĩa với blocking. Java HttpClient có API bất đồng bộ; Spring WebClient và nhiều thư viện khác cũng hỗ trợ mô hình reactive hoặc asynchronous. Ngược lại, dùng Netty không tự động làm cho toàn bộ ứng dụng bất đồng bộ nếu handler gọi JDBC hoặc API blocking ngay trên event loop.
+Keep in mind that high-level APIs do not imply blocking. Java `HttpClient` provides asynchronous APIs; Spring WebClient and many other libraries also support reactive or asynchronous models. Conversely, using Netty does not automatically make an entire application non-blocking if handlers invoke JDBC or blocking APIs directly on the event loop.
 
-## 2. Khi nào nên dùng Netty trực tiếp?
+## 2. When Should You Use Direct Netty?
 
-Netty trực tiếp phù hợp khi yêu cầu của ứng dụng nằm gần tầng transport hoặc protocol và các abstraction HTTP thông thường không biểu đạt đủ yêu cầu.
+Direct Netty fits when application requirements sit close to the transport or protocol layer and standard HTTP abstractions cannot adequately express them.
 
-### 2.1. Giao thức riêng hoặc giao thức không phải HTTP
+### 2.1. Custom Protocols or Non-HTTP Protocols
 
-Hãy cân nhắc Netty khi cần xây dựng hoặc tích hợp:
+Consider Netty when building or integrating:
 
-- Giao thức TCP nhị phân riêng, giao thức thiết bị hoặc giao thức nội bộ có quy tắc framing đặc thù.
-- Server nhận kết nối dài hạn, trao đổi thông điệp liên tục hoặc quản lý nhiều trạng thái theo từng kết nối.
-- UDP cho telemetry, discovery, game hoặc dữ liệu thời gian thực, khi đặc tính mất gói và thứ tự gói được xử lý ở tầng ứng dụng.
-- Proxy, gateway, tunnel hoặc broker cần quan sát và chuyển tiếp dữ liệu ở mức byte hay frame.
-- WebSocket hoặc một giao thức streaming cần pipeline và codec tùy biến sâu.
+- Custom binary TCP protocols, device protocols, or internal protocols with specialized framing rules.
+- Servers handling long-lived connections, continuous message exchange, or rich per-connection state.
+- UDP for telemetry, discovery, gaming, or real-time data where packet loss and ordering are handled at the application layer.
+- Proxies, gateways, tunnels, or brokers that inspect and forward data at the byte or frame level.
+- WebSocket or streaming protocols needing deeply customized pipelines and codecs.
 
-Với TCP, một lần đọc từ socket không tương ứng với một thông điệp ứng dụng. Một thông điệp có thể đến thành nhiều lần đọc, hoặc nhiều thông điệp có thể đến trong cùng một lần đọc. Nếu giao thức dùng độ dài cố định, delimiter hoặc trường độ dài ở header, ứng dụng phải giải mã framing đúng cách. Các decoder của Netty giúp xử lý việc này trong pipeline.
+With TCP, a single socket read does not correspond to a single application message. One message may arrive across multiple reads, or multiple messages may arrive in a single read. If a protocol uses fixed lengths, delimiters, or header length fields, the application must decode framing properly. Netty's decoders help handle this inside the pipeline.
 
-### 2.2. Cần điều khiển pipeline và vòng đời kết nối
+### 2.2. Needing Control Over Pipelines and Connection Lifecycles
 
-Netty cho phép tổ chức các bước xử lý thành ChannelPipeline. Một pipeline có thể gồm TLS handler, decoder, encoder, xác thực giao thức, kiểm tra thông điệp và handler nghiệp vụ. Thứ tự handler quyết định thứ tự xử lý inbound và outbound, vì vậy cần thiết kế và kiểm thử rõ ràng.
+Netty lets you organize processing stages into a `ChannelPipeline`. A pipeline can contain a TLS handler, decoder, encoder, protocol validation, message checks, and business handlers. Handler ordering determines inbound and outbound processing order, so design and test it explicitly.
 
-Netty trực tiếp hữu ích khi cần:
+Direct Netty is useful when you need to:
 
-- Tùy biến codec hoặc thêm một bước xử lý ở giữa luồng dữ liệu.
-- Quản lý trạng thái gắn với từng Channel.
-- Điều chỉnh chiến lược đọc/ghi, giới hạn buffer và phản ứng với tình trạng channel không còn writable.
-- Tích hợp một transport hoặc giao thức đặc thù.
-- Kiểm soát chi tiết việc cấp phát, chia sẻ và giải phóng ByteBuf.
+- Customize codecs or insert processing steps midway through the data stream.
+- Manage state tied to individual `Channel` instances.
+- Tune read/write strategies, buffer limits, and reactions to non-writable channels.
+- Integrate a specialized transport or protocol.
+- Exercise fine-grained control over allocating, sharing, and releasing `ByteBuf`.
 
-### 2.3. Có bằng chứng rằng cần tối ưu ở tầng thấp
+### 2.3. Evidence That Low-Level Optimization Is Needed
 
-Nếu profiling cho thấy chi phí trong transport, sao chép dữ liệu, cấp phát bộ nhớ hoặc xử lý giao thức là nút thắt chính, Netty có thể cung cấp mức kiểm soát cần thiết để cải thiện. Tuy nhiên, chỉ số kết nối đồng thời cao hoặc mong muốn giảm latency chưa đủ để kết luận cần dùng Netty trực tiếp.
+If profiling shows transport overhead, data copying, memory allocation, or protocol parsing is the main bottleneck, Netty provides the control required to optimize. However, high concurrency numbers or a desire for lower latency alone are not enough to justify direct Netty.
 
-Phải đo trên workload gần với thực tế: kích thước và phân bố thông điệp, số kết nối, tỷ lệ đọc/ghi, TLS, tải CPU, áp lực bộ nhớ, độ trễ p95/p99 và hành vi khi downstream chậm. Một HTTP client cấp cao được cấu hình đúng có thể đáp ứng tốt hơn một triển khai Netty tự viết nhưng thiếu pool, timeout hoặc quản lý backpressure.
+Measure on realistic workloads: message size distributions, connection counts, read/write ratios, TLS, CPU load, memory pressure, p95/p99 latency, and behavior when downstream slows down. A properly tuned high-level HTTP client often outperforms a hand-rolled Netty implementation missing proper pooling, timeouts, or backpressure.
 
-### 2.4. Nhóm sẵn sàng sở hữu các chi tiết vận hành
+### 2.4. The Team Is Ready to Own Operational Details
 
-Netty cung cấp primitive, nhưng nhóm ứng dụng phải thiết kế phần lớn hành vi ở phía trên. Những trách nhiệm thường phải tự giải quyết gồm:
+Netty supplies primitives, while the application team designs most behaviors above them. Responsibilities you typically own include:
 
-- Framing, validation, giới hạn kích thước frame và xử lý dữ liệu không hợp lệ.
-- Quản lý trạng thái kết nối, timeout, heartbeat, idle connection và graceful shutdown.
-- Chiến lược reconnect, retry, giới hạn số kết nối và giới hạn hàng đợi.
-- TLS, xác minh chứng thư, cấu hình cipher/protocol và vòng đời chứng thư.
-- Quản lý ByteBuf và reference counting ở mọi nhánh xử lý.
-- Backpressure khi producer gửi nhanh hơn khả năng xử lý hoặc ghi của consumer.
-- Metrics, tracing, log, phân loại lỗi và chẩn đoán sự cố.
+- Framing, validation, frame size limits, and malformed-data handling.
+- Connection state management, timeouts, heartbeats, idle connections, and graceful shutdown.
+- Reconnect strategies, retries, connection caps, and queue bounds.
+- TLS, certificate verification, cipher/protocol settings, and certificate lifecycles.
+- `ByteBuf` management and reference counting across every execution path.
+- Backpressure when producers emit faster than consumers can process or write.
+- Metrics, tracing, logging, error classification, and incident diagnostics.
 
-Nếu nhóm không có nhu cầu thực sự ở tầng này, chi phí xây dựng và duy trì thường lớn hơn lợi ích.
+If the team has no genuine need at this layer, build and maintenance costs usually outweigh the benefits.
 
-## 3. Khi nào nên chọn HTTP client/server cấp cao hơn?
+## 3. When Should You Choose Higher-Level HTTP Clients/Servers?
 
-Với phần lớn ứng dụng trao đổi dữ liệu qua HTTP/JSON hoặc gọi API của hệ thống khác, thư viện HTTP cấp cao là lựa chọn tự nhiên. Nó giúp nhóm tập trung vào hợp đồng API, xác thực, dữ liệu và logic nghiệp vụ.
+For most applications exchanging data over HTTP/JSON or calling external APIs, higher-level HTTP libraries are the natural choice. They let teams focus on API contracts, authentication, data, and business logic.
 
-### 3.1. HTTP client cho lời gọi API thông thường
+### 3.1. HTTP Clients for Standard API Calls
 
-Một số lựa chọn phổ biến:
+Common options:
 
-| Lựa chọn | Phù hợp khi |
+| Choice | When Appropriate |
 |---|---|
-| Java HttpClient | Muốn dùng API chuẩn của JDK hiện đại, hỗ trợ HTTP/1.1 và HTTP/2, có cả send đồng bộ và sendAsync bất đồng bộ |
-| OkHttp | Cần HTTP client gọn, API dễ dùng và khả năng quản lý kết nối phù hợp cho ứng dụng Java/Kotlin |
-| Apache HttpClient 5 | Cần nhiều tùy chọn cấu hình HTTP client, connection manager và tích hợp trong hệ sinh thái Apache |
-| Spring WebClient | Ứng dụng Spring cần API HTTP linh hoạt, hỗ trợ reactive và tích hợp với kiểu dữ liệu của Spring |
+| Java `HttpClient` | Want standard modern JDK API supporting HTTP/1.1 and HTTP/2, with both synchronous `send` and asynchronous `sendAsync` |
+| OkHttp | Need a lightweight HTTP client with ergonomic APIs and connection management suited for Java/Kotlin apps |
+| Apache HttpClient 5 | Need extensive HTTP client configuration, connection managers, and integration with the Apache ecosystem |
+| Spring WebClient | Spring applications needing flexible HTTP APIs with reactive support and Spring data-type integration |
 
-Chọn thư viện theo yêu cầu xác thực, proxy, cookie, HTTP/2, streaming body, connection pooling, timeout, observability và cách tích hợp với framework hiện tại. Không giả định rằng mọi tính năng đều bật sẵn hoặc có hành vi giống nhau giữa các thư viện.
+Choose a library based on authentication, proxy, cookie, HTTP/2, streaming body, connection pooling, timeout, observability, and framework-integration requirements. Never assume every feature is enabled out of the box or behaves identically across libraries.
 
-### 3.2. HTTP server cho API nghiệp vụ
+### 3.2. HTTP Servers for Business APIs
 
-Với REST API thông thường, framework server giúp giảm lượng mã phải tự quản lý:
+For standard REST APIs, server frameworks reduce boilerplate you must own:
 
-- Spring MVC phù hợp với mô hình Servlet phổ biến, controller và xử lý request theo kiểu imperative. Ứng dụng thường chạy trên một Servlet container như Tomcat.
-- Spring WebFlux phù hợp khi cần mô hình reactive/non-blocking và tích hợp với các API reactive. Reactor Netty là một lựa chọn server phổ biến trong cấu hình WebFlux.
-- Vert.x cung cấp mô hình event-driven và API bất đồng bộ cho ứng dụng cần xử lý nhiều kết nối.
+- Spring MVC suits the familiar Servlet model, controllers, and imperative request handling. Applications typically run on Servlet containers like Tomcat.
+- Spring WebFlux suits reactive/non-blocking models and integration with reactive APIs. Reactor Netty is a common server choice in WebFlux setups.
+- Vert.x provides an event-driven model and asynchronous APIs for high-concurrency applications.
 
-Chọn framework theo mô hình lập trình, thư viện phụ thuộc và cách hệ thống xử lý I/O. Nếu phần lớn tầng nghiệp vụ vẫn dùng JDBC blocking, chuyển sang reactive chỉ để có API bất đồng bộ có thể làm tăng độ phức tạp mà không cải thiện thông lượng.
+Pick frameworks based on programming model, library dependencies, and how the system performs I/O. If most of the business tier still uses blocking JDBC, switching to reactive solely for an async API can raise complexity without improving throughput.
 
-### 3.3. Dùng giao thức chuyên biệt qua API cấp cao
+### 3.3. Using Specialized Protocols via High-Level APIs
 
-Nếu hợp đồng hệ thống là RPC với protobuf, deadline và status rõ ràng, hãy cân nhắc gRPC Java. Ứng dụng thường làm việc với stub và service API; transport Netty có thể nằm bên dưới mà không yêu cầu nhóm tự xây dựng pipeline Netty.
+If your system contract is RPC with Protobuf, deadlines, and explicit status codes, consider gRPC Java. Applications work with stubs and service APIs; Netty transport can sit underneath without requiring the team to build Netty pipelines themselves.
 
-Tương tự, nếu yêu cầu là WebSocket ở mức ứng dụng, một framework có hỗ trợ WebSocket có thể đáp ứng đủ. Chỉ đi xuống Netty trực tiếp khi cần tùy biến sâu về transport, codec hoặc vòng đời kết nối.
+Similarly, if requirements call for application-level WebSockets, a framework with WebSocket support often suffices. Drop to direct Netty only when deep customization of transport, codecs, or connection lifecycles is required.
 
-## 4. Bảng lựa chọn theo tình huống
+## 4. Scenario-Based Selection Table
 
-| Tình huống | Hướng khởi đầu nên cân nhắc | Lý do và điểm cần kiểm tra |
+| Scenario | Starting Direction to Consider | Rationale and What to Verify |
 |---|---|---|
-| Gọi REST API từ service Java | Java HttpClient, OkHttp, Apache HttpClient hoặc Spring WebClient | HTTP client đã xử lý giao thức; cấu hình pool, timeout, TLS, body limit và retry |
-| Xây dựng REST API nghiệp vụ | Spring MVC hoặc Spring WebFlux | Có routing và tích hợp tầng ứng dụng; chọn mô hình blocking/reactive theo toàn bộ stack |
-| Giao tiếp RPC bằng protobuf | gRPC Java | API RPC và sinh mã từ schema; kiểm tra deadline, giới hạn message và chiến lược retry |
-| TCP với giao thức nhị phân riêng | Netty trực tiếp | Cần framing, codec, trạng thái kết nối và điều khiển pipeline |
-| UDP hoặc xử lý datagram đặc thù | Netty trực tiếp hoặc thư viện chuyên biệt | Cần hiểu giới hạn datagram, mất gói, thứ tự và cơ chế xử lý ở tầng ứng dụng |
-| WebSocket thông thường | Framework hoặc thư viện WebSocket cấp cao | Đủ abstraction cho session và message; không cần tự quản lý toàn bộ pipeline |
-| Proxy hoặc gateway cần biến đổi frame/byte | Netty trực tiếp hoặc một proxy chuyên dụng | Cần kiểm soát luồng dữ liệu, backpressure, timeout và giới hạn tài nguyên |
-| Chỉ cần tăng số kết nối đồng thời | Đo và tối ưu giải pháp hiện có trước | Concurrency đơn lẻ không chứng minh Netty trực tiếp là cần thiết |
+| Calling REST APIs from a Java service | Java `HttpClient`, OkHttp, Apache HttpClient, or Spring WebClient | HTTP client handles protocol details; configure pools, timeouts, TLS, body limits, and retries |
+| Building business REST APIs | Spring MVC or Spring WebFlux | Provides routing and app-layer integration; match blocking/reactive model across the stack |
+| RPC communication with Protobuf | gRPC Java | Schema-driven codegen and RPC APIs; verify deadlines, message limits, and retry policies |
+| TCP with custom binary protocol | Direct Netty | Requires framing, codecs, connection state, and pipeline control |
+| UDP or specialized datagram handling | Direct Netty or specialized library | Must understand datagram limits, packet loss, ordering, and app-layer handling |
+| Standard WebSockets | High-level WebSocket framework or library | Adequate session/message abstractions; no need to manage the whole pipeline |
+| Proxy or gateway transforming frames/bytes | Direct Netty or dedicated proxy | Requires control over data flow, backpressure, timeouts, and resource bounds |
+| Simply needing higher connection concurrency | Profile and tune the existing solution first | Concurrency count alone does not prove direct Netty is required |
 
-Đây là hướng khởi đầu, không phải quy tắc cứng. Một hệ thống có thể dùng nhiều mức abstraction: HTTP API dùng framework cấp cao, còn một connector TCP riêng dùng Netty.
+These are starting directions, not rigid rules. One system can span multiple abstraction layers: HTTP APIs use a high-level framework, while a custom TCP connector uses Netty.
 
-## 5. Quy trình ra quyết định
+## 5. Decision Workflow
 
-### Bước 1: Chốt giao thức và hợp đồng dữ liệu
+### Step 1: Lock Down Protocol and Data Contracts
 
-Trả lời các câu hỏi:
+Answer these questions:
 
-1. Hệ thống dùng HTTP/1.1, HTTP/2, gRPC, WebSocket, TCP, UDP hay giao thức riêng?
-2. Message có cấu trúc chuẩn hay framing do ứng dụng định nghĩa?
-3. Kết nối ngắn hạn hay dài hạn? Có cần multiplexing, streaming hoặc broadcast không?
-4. Có yêu cầu tương thích với client/server bên ngoài hoặc tiêu chuẩn đã có không?
+1. Does the system use standard HTTP/1.1, HTTP/2, gRPC, WebSockets, TCP, UDP, or a custom protocol?
+2. Do messages use standard formats or application-defined framing?
+3. Are connections short-lived or long-lived? Are multiplexing, streaming, or broadcasting required?
+4. Is compatibility with external clients/servers or existing standards required?
 
-Nếu hợp đồng là HTTP hoặc gRPC tiêu chuẩn, bắt đầu từ API giao thức cấp cao. Nếu cần định nghĩa cách đóng khung byte hoặc điều khiển socket riêng, đánh giá Netty trực tiếp.
+If the contract is standard HTTP or gRPC, start with high-level protocol APIs. If you must define byte framing or custom socket control, evaluate direct Netty.
 
-### Bước 2: Viết rõ yêu cầu phi chức năng
+### Step 2: Specify Non-Functional Requirements
 
-Định lượng số kết nối đồng thời, request/second, thông lượng byte, kích thước message, latency p95/p99, ngân sách CPU/bộ nhớ, thời gian phục hồi và hành vi khi downstream chậm. Ghi rõ yêu cầu TLS, xác thực, proxy, giới hạn payload và thời gian chờ.
+Quantify concurrent connections, requests/second, byte throughput, message sizes, p95/p99 latency, CPU/memory budgets, recovery times, and slow-downstream behavior. Document TLS, authentication, proxy, payload limit, and timeout requirements.
 
-Các con số này giúp xác định vấn đề cần giải quyết. Ví dụ, nếu latency chủ yếu đến từ truy vấn cơ sở dữ liệu, thay HTTP client bằng Netty sẽ không xử lý được nút thắt đó.
+These numbers pinpoint what problem must be solved. For example, if latency comes primarily from database queries, replacing an HTTP client with Netty will not eliminate that bottleneck.
 
-### Bước 3: So sánh phần abstraction đã có với phần phải tự xây
+### Step 3: Compare Out-of-the-Box Abstractions vs. What Must Be Built
 
-Lập danh sách các khả năng bắt buộc: connection pool, timeout kết nối và request, cancellation, retry có điều kiện, TLS, DNS, giới hạn body/frame, streaming, backpressure, metrics, tracing và graceful shutdown. Kiểm tra cách thư viện đáp ứng từng yêu cầu và phần cấu hình còn thiếu.
+List mandatory capabilities: connection pooling, connect/request timeouts, cancellation, conditional retries, TLS, DNS, body/frame limits, streaming, backpressure, metrics, tracing, and graceful shutdown. Check how candidate libraries satisfy each item and what configuration is missing.
 
-Với Netty trực tiếp, đánh giá thêm framing, codec, reference counting, quản lý event loop, giới hạn write buffer và xử lý lỗi protocol. Đây là chi phí thực tế của lựa chọn.
+For direct Netty, also account for framing, codecs, reference counting, event loop management, write buffer limits, and protocol error handling. That is the true cost of choosing it.
 
-### Bước 4: Đánh giá năng lực duy trì
+### Step 4: Assess Maintenance Capability
 
-Xem xét kinh nghiệm của nhóm với asynchronous programming, concurrency, memory management và vận hành production. Cần có người chịu trách nhiệm khi xuất hiện memory leak, event loop bị block, connection churn hoặc backpressure không được xử lý đúng.
+Evaluate team experience with asynchronous programming, concurrency, memory management, and production operations. Someone must own troubleshooting memory leaks, blocked event loops, connection churn, or mishandled backpressure.
 
-Một abstraction cấp cao thường giảm số khái niệm mà phần lớn thành viên phải thao tác mỗi ngày. Netty trực tiếp phù hợp khi quyền kiểm soát bổ sung có giá trị đủ lớn để biện minh cho kỹ năng và quy trình vận hành cần thiết.
+A higher-level abstraction reduces the number of concepts most team members interact with daily. Direct Netty fits when the extra control delivers enough value to justify the required skills and operational practices.
 
-### Bước 5: Làm prototype và benchmark công bằng
+### Step 5: Prototype and Benchmark Fairly
 
-Tạo hai prototype cho cùng hợp đồng và cùng workload nếu hiệu năng là lý do lựa chọn. Dùng cùng payload, TLS, số kết nối, thời gian chạy, giới hạn tài nguyên và cách đo. Đo throughput, latency p50/p95/p99, CPU, heap, direct memory, số lần GC, lỗi timeout và hành vi khi downstream chậm.
+Build two prototypes for the same contract and workload if performance drives the choice. Use identical payloads, TLS settings, connection counts, run durations, resource caps, and measurement methods. Measure throughput, p50/p95/p99 latency, CPU, heap, direct memory, GC activity, timeout errors, and slow-downstream behavior.
 
-Không chỉ benchmark đường đi thành công. Hãy thử payload quá lớn, kết nối bị ngắt, server phản hồi chậm, burst traffic và shutdown khi còn request. Chọn giải pháp đạt yêu cầu với chi phí vận hành và độ phức tạp thấp hơn.
+Do not benchmark only happy paths. Test oversized payloads, dropped connections, slow server responses, burst traffic, and shutdown with in-flight requests. Pick the option meeting requirements with lower operational cost and complexity.
 
-## 6. Ví dụ: gọi HTTP bằng API cấp cao
+## 6. Example: Calling HTTP with a High-Level API
 
-Với một lời gọi HTTP thông thường, Java HttpClient cho phép gửi request bất đồng bộ mà không cần tự tạo Channel hay quản lý ByteBuf:
+For a standard HTTP call, Java `HttpClient` sends requests asynchronously without creating Channels or managing `ByteBuf`:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -189,15 +189,15 @@ responseFuture.thenApply(response -> {
   });
 ~~~
 
-Ví dụ giả định các import, logger và phương thức processResponse đã được khai báo. Java HttpClient có từ JDK 11. Cấu hình HTTP/2 là lựa chọn phiên bản mong muốn; phiên bản thực tế còn phụ thuộc khả năng thương lượng với server. Hãy tái sử dụng một HttpClient phù hợp thay vì tạo client mới cho mỗi request để tận dụng quản lý kết nối.
+This example assumes imports, logger, and `processResponse` are declared. Java `HttpClient` ships since JDK 11. Selecting `HTTP_2` sets the preferred version; actual protocol depends on negotiation with the server. Reuse an `HttpClient` instance rather than creating a new client per request so connection management is leveraged.
 
-connectTimeout giới hạn thời gian thiết lập kết nối; timeout trên HttpRequest giới hạn thời gian cho request. BodyHandlers.ofString đọc toàn bộ body vào bộ nhớ, do đó cần chọn body handler dạng streaming khi xử lý nội dung lớn. Callback hoàn tất future cũng không nên thực hiện tác vụ blocking kéo dài; hãy chuyển công việc blocking sang executor có giới hạn.
+`connectTimeout` limits connection establishment; `timeout` on `HttpRequest` limits request duration. `BodyHandlers.ofString` buffers the entire body in memory, so switch to streaming body handlers for large payloads. Future completion callbacks should likewise avoid long blocking work; offload blocking tasks to a bounded executor.
 
-Ở đây ứng dụng vẫn phải quyết định cách xử lý status code, lỗi, xác thực, retry và timeout nghiệp vụ. Tuy vậy, nó không phải tự phân tích HTTP frame hoặc quản lý reference count của buffer.
+Here the application still decides how to handle status codes, errors, authentication, retries, and business timeouts. Yet it does not manually parse HTTP frames or manage buffer reference counts.
 
-## 7. Ví dụ: TCP server dùng Netty trực tiếp
+## 7. Example: TCP Server Using Direct Netty
 
-Khi giao thức là TCP riêng với message kết thúc bằng newline, Netty cho phép lắp decoder, encoder và handler theo pipeline:
+When the protocol is custom newline-delimited TCP, Netty lets you assemble decoders, encoders, and handlers in a pipeline:
 
 ~~~java
 EventLoopGroup boss = new NioEventLoopGroup(1);
@@ -233,79 +233,79 @@ try {
 }
 ~~~
 
-Đây là ví dụ minh họa; các import và xử lý lỗi ở cấp ứng dụng được lược bỏ. Decoder tách frame theo delimiter nên ứng dụng không giả định mỗi lần socket đọc được đúng một message. Giới hạn 8 KiB giúp chặn frame quá lớn trước khi chuyển thành String. Trong production, cần xác định rõ encoding, quy tắc escape, xác thực message, phản hồi lỗi và chính sách đóng kết nối.
+This is an illustrative snippet; imports and application-level error handling are omitted. The decoder splits frames by delimiter so the app never assumes each socket read yields one message. The 8 KiB cap blocks oversized frames before converting to `String`. In production, define encoding, escaping rules, message validation, error replies, and connection-closing policies explicitly.
 
-Netty tạo một nhóm event loop nhận kết nối và một nhóm xử lý các channel con. Các handler được gọi trên event loop gắn với channel. Vì vậy, channelRead0 phải hoàn tất nhanh và không gọi trực tiếp JDBC, thao tác file blocking hoặc chờ một future bằng cách block. Nếu cần công việc blocking, chuyển nó sang executor có giới hạn rồi đưa kết quả trở lại đúng event loop khi cập nhật channel.
+Netty creates one event loop group to accept connections and another to handle child channels. Handlers execute on the channel's assigned event loop. Therefore, `channelRead0` must complete fast without directly calling JDBC, blocking file operations, or blocking on futures. When blocking work is needed, offload it to a bounded executor and marshal updates back onto the channel's event loop.
 
-Ví dụ này cho thấy quyền kiểm soát của Netty đi kèm trách nhiệm. Ứng dụng phải định nghĩa giao thức, giới hạn tài nguyên, vòng đời server và cách phản ứng khi client gửi dữ liệu chậm hoặc không hợp lệ.
+This example shows how Netty's control comes with responsibility. The application must define the protocol, resource limits, server lifecycle, and reactions when clients send slow or invalid data.
 
-## 8. Các rủi ro cần kiểm soát
+## 8. Risks to Control
 
-### 8.1. Chặn event loop
+### 8.1. Blocking the Event Loop
 
-Một event loop thường phục vụ nhiều channel. Nếu một handler gọi API blocking hoặc thực hiện phép tính kéo dài, các channel khác trên event loop đó cũng bị trì hoãn. Dấu hiệu có thể là latency tăng đột ngột dù CPU tổng thể chưa đạt mức tối đa.
+An event loop usually serves many channels. If a handler invokes a blocking API or runs a prolonged computation, other channels on that event loop are delayed too. A telltale sign is sudden latency spikes while overall CPU remains well below saturation.
 
-Giữ handler ngắn, tránh chờ đồng bộ và dùng executor có giới hạn cho tác vụ blocking. Không tạo một thread mới cho mỗi message như cách khắc phục mặc định; cách đó có thể chuyển vấn đề sang thread exhaustion và context switching.
+Keep handlers short, avoid synchronous waits, and use bounded executors for blocking tasks. Never spawn a new thread per message as a default fix; doing so trades the problem for thread exhaustion and context switching.
 
-### 8.2. Quản lý ByteBuf và reference counting
+### 8.2. `ByteBuf` Management and Reference Counting
 
-ByteBuf có thể dùng bộ nhớ heap hoặc direct và thường được quản lý bằng reference counting. Handler phải tuân theo quy tắc sở hữu: release khi không còn dùng, retain khi chuyển quyền sử dụng sang một luồng xử lý khác cần giữ buffer lâu hơn. Không giữ tham chiếu tới buffer đã được release.
+`ByteBuf` may use heap or direct memory and is commonly managed via reference counting. Handlers must follow ownership rules: release when no longer needed, and retain when handing usage to another flow that holds the buffer longer. Never hold references to released buffers.
 
-SimpleChannelInboundHandler thường tự release message reference-counted sau khi callback kết thúc. Với ChannelInboundHandlerAdapter hoặc khi chuyển message sang nơi khác, cần kiểm tra rõ ai chịu trách nhiệm release. Kiểm thử leak detection trong môi trường phù hợp và quan sát direct memory khi chạy tải.
+`SimpleChannelInboundHandler` automatically releases reference-counted messages once the callback finishes. With `ChannelInboundHandlerAdapter` or when passing messages elsewhere, check explicitly who is responsible for releasing. Test with leak detection in appropriate environments and monitor direct memory under load.
 
-### 8.3. Backpressure và giới hạn bộ nhớ
+### 8.3. Backpressure and Memory Bounds
 
-Nếu tốc độ tạo dữ liệu lớn hơn tốc độ ghi ra socket, hàng đợi outbound có thể tăng và tiêu thụ bộ nhớ. Kiểm tra trạng thái Channel.isWritable(), xử lý sự kiện channelWritabilityChanged và cấu hình write buffer watermarks phù hợp. Ở tầng ứng dụng, cần giới hạn hàng đợi và có chính sách giảm tải, từ chối hoặc tạm dừng đọc.
+When data generation outpaces socket write speed, outbound queues grow and consume memory. Monitor `Channel.isWritable()`, handle `channelWritabilityChanged`, and set appropriate write buffer watermarks. At the application layer, bound queues and apply load shedding, rejection, or read pausing.
 
-Đối với HTTP client cấp cao, cũng cần giới hạn số request đồng thời, kích thước body và số kết nối trong pool. Dùng API bất đồng bộ không có nghĩa là có thể tạo số lượng request không giới hạn.
+Even with high-level HTTP clients, bound concurrent requests, body sizes, and pool connections. Using an async API does not mean you can fire unbounded numbers of concurrent requests.
 
-### 8.4. Retry, timeout và vòng đời kết nối
+### 8.4. Retries, Timeouts, and Connection Lifecycles
 
-Timeout phải phản ánh deadline của nghiệp vụ và được áp dụng ở đúng tầng: DNS, connect, TLS handshake, response hoặc toàn bộ request. Retry chỉ phù hợp khi lỗi có thể phục hồi và thao tác an toàn để thử lại. Với thao tác ghi, cần idempotency key hoặc cơ chế chống thực thi lặp.
+Timeouts must reflect business deadlines and apply at the right layer: DNS, connect, TLS handshake, response, or full request. Retries are only appropriate for recoverable errors and operations safe to retry. For writes, idempotency keys or duplicate-execution guards are necessary.
 
-Với kết nối dài hạn, cần có chính sách idle timeout, heartbeat, phát hiện peer đã ngắt kết nối, reconnect có backoff và jitter, giới hạn reconnect đồng thời và graceful shutdown. Không để các vòng reconnect tạo tải đột biến khi một dependency ngừng hoạt động.
+For long-lived connections, define idle timeouts, heartbeats, dead-peer detection, reconnects with backoff and jitter, concurrent reconnect limits, and graceful shutdown. Prevent reconnect storms from hammering a recovering dependency.
 
-### 8.5. TLS và quan sát hệ thống
+### 8.5. TLS and Observability
 
-TLS cần xác minh chứng thư và hostname đúng cách, quản lý trust store, thời hạn chứng thư và quy trình cập nhật cấu hình. Không tắt xác minh chứng thư để xử lý lỗi môi trường.
+TLS requires proper certificate and hostname verification, trust store management, certificate expiration tracking, and configuration reload procedures. Never disable certificate verification to work around environment issues.
 
-Ở cả hai mức abstraction, cần ghi nhận latency, timeout, số kết nối, pool saturation, lỗi handshake, tỷ lệ response theo status và lượng dữ liệu. Tránh ghi token, dữ liệu cá nhân hoặc toàn bộ payload nhạy cảm vào log. Với Netty trực tiếp, bổ sung metrics về event loop, pending tasks, channel writability và direct memory khi phù hợp.
+At both abstraction levels, track latency, timeouts, connection counts, pool saturation, handshake errors, status response rates, and data volumes. Avoid logging tokens, personal information, or full sensitive payloads. With direct Netty, add metrics for event loops, pending tasks, channel writability, and direct memory where applicable.
 
-## 9. Những lựa chọn dễ gây tốn kém
+## 9. Costly Decisions to Avoid
 
-- Chọn Netty chỉ vì nghe nói nhanh hơn. Nếu chưa đo và xác định bottleneck, nhóm có thể nhận thêm chi phí quản lý protocol mà không cải thiện SLA.
-- Tự viết HTTP server bằng Netty cho một CRUD API thông thường dù framework hiện tại đã đáp ứng yêu cầu. Khi đó nhóm phải tự xây routing, body handling, validation, error mapping và nhiều chính sách vận hành.
-- Dùng WebClient hoặc API reactive nhưng gọi JDBC blocking ngay trên luồng xử lý event loop. Cần chọn stack I/O nhất quán hoặc cô lập tác vụ blocking.
-- Bỏ qua giới hạn frame, body, kết nối và hàng đợi. Một client gửi dữ liệu chậm hoặc payload quá lớn có thể chiếm tài nguyên trong thời gian dài.
-- Retry đồng thời ở nhiều tầng mà không có ngân sách retry chung. Điều này có thể khuếch đại sự cố của dependency.
-- Tạo abstraction nội bộ quá sớm để che Netty nhưng vẫn để mọi thành phần phải hiểu Channel, ByteBuf và lifecycle. Abstraction chỉ có ích khi nó giảm được khái niệm và trách nhiệm mà người dùng API phải nắm.
+- Choosing Netty merely because it is rumored to be faster. Without profiling and identifying bottlenecks, teams take on protocol maintenance overhead without improving SLAs.
+- Writing a custom Netty HTTP server for a standard CRUD API when an existing framework already meets requirements. The team ends up rebuilding routing, body handling, validation, error mapping, and operational policies.
+- Using WebClient or reactive APIs while calling blocking JDBC directly on event loop threads. Align I/O stacks or isolate blocking work.
+- Ignoring frame, body, connection, and queue limits. A slow-sending client or oversized payload can tie up resources indefinitely.
+- Retrying at multiple layers simultaneously without a shared retry budget. This amplifies dependency outages.
+- Building an internal abstraction too early to hide Netty while forcing every component to still understand `Channel`, `ByteBuf`, and lifecycles. Abstractions only help when they reduce the concepts API users must master.
 
-## 10. Sơ đồ quyết định
+## 10. Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Xác định giao thức và yêu cầu"] --> B{"HTTP hoặc gRPC tiêu chuẩn?"}
-    B -- "Có" --> C{"API cấp cao đáp ứng yêu cầu?"}
-    C -- "Có" --> D["Chọn HTTP client/server hoặc gRPC API"]
-    C -- "Không" --> E{"Cần kiểm soát transport, frame hoặc pipeline?"}
-    B -- "Không" --> E
-    E -- "Có" --> F["Đánh giá Netty trực tiếp"]
-    E -- "Không" --> G["Tìm thư viện chuyên biệt phù hợp"]
-    D --> H["Prototype, cấu hình vận hành và đo tải"]
+    A["Identify protocol and requirements"] --> B{"Standard HTTP or gRPC?"}
+    B -- "Yes" --> C{"Do high-level APIs meet requirements?"}
+    C -- "Yes" --> D["Choose HTTP client/server or gRPC API"]
+    C -- "No" --> E{"Need control over transport, frames, or pipeline?"}
+    B -- "No" --> E
+    E -- "Yes" --> F["Evaluate direct Netty"]
+    E -- "No" --> G["Find an appropriate specialized library"]
+    D --> H["Prototype, configure operations, and load-test"]
     F --> H
     G --> H
-    H --> I{"Đạt SLA và vận hành được?"}
-    I -- "Có" --> J["Chốt lựa chọn và tài liệu hóa"]
-    I -- "Không" --> K["Xác định bottleneck và thử lại"]
+    H --> I{"Meets SLA and operable?"}
+    I -- "Yes" --> J["Finalize choice and document"]
+    I -- "No" --> K["Identify bottleneck and iterate"]
     K --> H
 ~~~
 
-Sơ đồ là cách thu hẹp lựa chọn, không thay thế việc kiểm tra yêu cầu cụ thể. Nếu API cấp cao đáp ứng giao thức và SLA, hãy giữ ứng dụng ở mức abstraction đó. Nếu cần điều khiển byte, frame, transport hoặc pipeline, Netty trực tiếp là một lựa chọn đáng đánh giá.
+This flowchart narrows options; it does not replace verifying concrete requirements. If high-level APIs meet protocol and SLA requirements, keep the application at that abstraction level. If byte, frame, transport, or pipeline control is needed, direct Netty is worth evaluating.
 
-## 11. Nguyên tắc lựa chọn
+## 11. Selection Principles
 
-Với lời gọi REST, API nghiệp vụ và giao tiếp HTTP tiêu chuẩn, hãy bắt đầu bằng HTTP client/server cấp cao. Chọn thư viện theo mô hình đồng bộ hay bất đồng bộ, khả năng streaming, pool, TLS, timeout, observability và mức độ phù hợp với framework hiện tại.
+For REST calls, business APIs, and standard HTTP communication, start with high-level HTTP clients/servers. Choose a library based on synchronous vs. asynchronous models, streaming support, pooling, TLS, timeouts, observability, and fit with your existing framework.
 
-Chọn Netty trực tiếp khi sản phẩm thực sự cần giao thức riêng, TCP/UDP, pipeline tùy biến hoặc quyền kiểm soát transport và bộ nhớ ở mức thấp. Trước khi đưa vào production, nhóm phải có thiết kế cho framing, ByteBuf ownership, event loop, backpressure, timeout, TLS, graceful shutdown và metrics.
+Choose direct Netty when the product genuinely needs custom protocols, TCP/UDP, custom pipelines, or low-level transport and memory control. Before shipping to production, the team must have solid designs for framing, `ByteBuf` ownership, event loops, backpressure, timeouts, TLS, graceful shutdown, and metrics.
 
-Đừng xem việc dùng Netty là mục tiêu hiệu năng tự thân. Hãy chọn mức abstraction nhỏ nhất có thể đáp ứng giao thức, SLA và yêu cầu vận hành; dùng benchmark đại diện để chứng minh khi cần đi xuống tầng thấp hơn. Cũng cần nhớ rằng một API cấp cao có thể đang chạy trên Netty bên dưới, nên lựa chọn thường là lựa chọn cách ứng dụng tương tác với networking stack.
+Do not treat using Netty as a performance goal in itself. Pick the smallest abstraction meeting protocol, SLA, and operational needs; use representative benchmarks to justify dropping to a lower layer. Remember too that a high-level API may already run on Netty underneath, so the choice is often how your application interacts with the networking stack.

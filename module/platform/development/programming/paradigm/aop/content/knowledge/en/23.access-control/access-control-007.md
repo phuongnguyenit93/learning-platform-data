@@ -1,137 +1,137 @@
-# Ghi nhận từ chối truy cập mà không làm lộ dữ liệu bằng Aspect (AOP)
+# Logging Access Denials Without Leaking Data Using Aspects (AOP)
 
-## 1. Mục tiêu và phạm vi
+## 1. Goals and Scope
 
-Một hệ thống có kiểm soát truy cập cần biết **ai đã cố thực hiện loại thao tác nào, quyết định cho phép hay từ chối, và vì sao phải điều tra**. Ghi nhận này giúp phát hiện truy cập trái quyền, hiểu lỗi cấu hình chính sách và kiểm toán. Nhưng chính việc ghi log khi từ chối có thể trở thành một kênh rò rỉ mới nếu advice in nguyên đối số, tài nguyên, thông báo lỗi, token, nội dung bản ghi hoặc toàn bộ đối tượng principal.
+A system with access control needs to know **who attempted what kind of operation, whether it was allowed or denied, and why for investigation**. Such recording helps detect unauthorized access, diagnose policy misconfigurations, and support auditing. Yet logging denials itself can become a new leak channel if advice prints raw arguments, resources, error messages, tokens, record contents, or entire principal objects.
 
-Với **Aspect-Oriented Programming (AOP)**, kiểm tra quyền và ghi nhận kết quả có thể đặt tại **join point** của một thao tác có ý nghĩa nghiệp vụ. Advice đứng trước lời gọi, phối hợp với bộ đánh giá chính sách, từ chối thực thi khi không đủ quyền, rồi tạo **sự kiện audit đã làm sạch**. Điều thiết yếu là audit phải hữu dụng để điều tra nhưng **không chứa dữ liệu mà người bị từ chối không được phép biết**.
+With **Aspect-Oriented Programming (AOP)**, permission checks and outcome logging can be placed at the **join point** of a business-meaningful operation. Advice intercepts before the call, coordinates with the policy evaluator, denies execution when unauthorized, and emits a **sanitized audit event**. Crucially, the audit must be useful for investigation while **containing no data the denied caller is forbidden to learn**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đặt **Policy Enforcement Point (PEP)** tại ranh giới thao tác và ghi nhận `DENY` nhất quán.
-- Phân biệt **thông báo trả caller**, **sự kiện audit nội bộ**, **log kỹ thuật** và **metric tổng hợp**.
-- Xác định dữ liệu được phép ghi theo allowlist; loại bỏ secret, payload, resource metadata nhạy cảm và lỗi có nội dung chưa được kiểm duyệt.
-- Thiết kế schema sự kiện `action/decision/reason/time/correlation` có kiểm soát danh tính, mức chi tiết và quyền truy cập.
-- Xử lý các trường hợp **không tồn tại tài nguyên, khác tenant, sai owner, sai quyền, lỗi policy**, mà không vô tình tiết lộ sự tồn tại hoặc thuộc tính của tài nguyên.
-- Bảo vệ khỏi log injection, cardinality quá cao, quá tải audit sink, gọi trùng advice, lỗi async, race condition và các đường gọi bypass.
-- Kiểm tra một ví dụ **Java 17 chạy được** với JDK dynamic proxy để minh họa interception kiểu AOP.
+- Place a **Policy Enforcement Point (PEP)** at operation boundaries and record `DENY` consistently.
+- Distinguish **caller responses**, **internal audit events**, **technical logs**, and **aggregated metrics**.
+- Define loggable fields using an allowlist; strip secrets, payloads, sensitive resource metadata, and unvetted error messages.
+- Design an `action/decision/reason/time/correlation` event schema with controlled identity, granularity, and access rights.
+- Handle **nonexistent resources, different tenants, wrong owners, missing permissions, and policy errors** without accidentally disclosing resource existence or attributes.
+- Defend against log injection, excessive cardinality, audit sink overload, duplicate advice calls, async bugs, race conditions, and bypass call paths.
+- Inspect a **runnable Java 17** example using a JDK dynamic proxy to illustrate AOP-style interception.
 
-Bài tập trung vào **AOP cơ bản và nâng cao nói chung**. Những điểm khác nhau giữa interception bằng proxy và weaving được giải thích theo khả năng thực tế của từng kỹ thuật; không giả định có một bộ API đặc thù.
+This lesson focuses on **general foundational and advanced AOP**. Differences between proxy interception and weaving are explained by the practical capabilities of each technique; no specific library API is assumed.
 
-## 2. Từ chối truy cập không chỉ là một ngoại lệ
+## 2. Access Denial Is More Than Just an Exception
 
-Hệ thống thường có các bước:
+Systems typically follow these steps:
 
 ```text
 Caller
    |
    v
-Xác thực danh tính (trusted identity)
+Authenticate identity (trusted identity)
    |
    v
-[ AOP join point của business operation ]
+[ AOP join point of business operation ]
    |
-   +--> Xác định action và resource theo hợp đồng
-   +--> Policy Decision Point (PDP) đánh giá
+   +--> Identify action and resource per contract
+   +--> Policy Decision Point (PDP) evaluates
    |       |
    |       +--> ALLOW -> proceed() -> business operation
    |       |
-   |       +--> DENY  -> tạo audit event được kiểm soát
-   |                     -> không gọi proceed()
-   |                     -> trả lỗi an toàn cho caller
+   |       +--> DENY  -> create controlled audit event
+   |                     -> do not call proceed()
+   |                     -> return safe error to caller
    |
-   +--> Hoàn tất scope, trạng thái, telemetry
+   +--> Clean up scope, state, telemetry
 ```
 
-Các vai trò:
+Roles:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| **Authentication** | Xác minh chủ thể; cung cấp principal đáng tin, tenant và quyền/delegation |
-| **PDP** | Tính allow/deny dựa trên subject, action, resource, context và policy |
-| **PEP** | Thực thi quyết định: chỉ gọi `proceed()` khi hợp lệ |
-| **Audit producer** | Dựng sự kiện tối thiểu, có schema và phân loại mức nhạy cảm |
-| **Audit sink** | Lưu, bảo vệ, phân quyền đọc, kiểm soát tính toàn vẹn và vòng đời bản ghi |
-| **Client error mapper** | Trả thông điệp/trạng thái không tiết lộ thông tin bị từ chối |
+| **Authentication** | Verify subject; supply trusted principal, tenant, and permissions/delegation |
+| **PDP** | Compute allow/deny from subject, action, resource, context, and policy |
+| **PEP** | Enforce decision: call `proceed()` only when valid |
+| **Audit producer** | Build minimal events with schema and sensitivity classification |
+| **Audit sink** | Store, protect, restrict reads, control integrity and record lifecycle |
+| **Client error mapper** | Return messages/statuses without disclosing denied information |
 
-Một `DENY` là **quyết định chính sách**. Nó khác `AUTHENTICATION_FAILED`, lỗi nghiệp vụ, lỗi hệ thống, lỗi policy store hoặc lời gọi đã được cho phép nhưng thực thi thất bại. Phân loại đúng sẽ giúp tránh tình trạng mọi lỗi đều trở thành “người dùng không đủ quyền”, hoặc dùng thông tin kỹ thuật nhạy cảm trong thông báo công khai.
+A `DENY` is a **policy decision**. It differs from `AUTHENTICATION_FAILED`, business errors, system failures, policy store outages, or calls that were allowed yet failed execution. Proper classification prevents all errors from becoming "user lacks permission," or exposing sensitive technical details in public messages.
 
-**Nguyên tắc trung tâm:** log của một quyết định từ chối không phải bản chụp toàn bộ request hay object graph. Nó là một **sự kiện an toàn được dựng có chủ đích** từ dữ liệu đã được phê duyệt.
+**Core principle:** a log of a denial decision is not a dump of the entire request or object graph. It is a **purpose-built safe event** constructed from approved data.
 
-## 3. Mô hình đe dọa đối với nhật ký từ chối
+## 3. Threat Model for Denial Logs
 
-Kẻ tấn công có thể không xem được đối tượng đích nhưng vẫn quan sát được response, thời gian phản hồi, độ dài lỗi, ID trả về, rate-limit behavior hoặc dữ liệu gián tiếp ở log được chia sẻ. Một người vận hành hoặc công cụ thu thập log có thể có quyền xem các trường mà caller không được xem. Vì vậy phải xác định hai nhóm rủi ro:
+An attacker unable to view a target object can still observe responses, response times, error lengths, returned IDs, rate-limit behavior, or indirect data in shared logs. An operator or log collector may have access to fields the caller is forbidden to see. Therefore, two risk groups must be identified:
 
-1. **Rò rỉ ra bên ngoài:** thông điệp trả caller tiết lộ “tài liệu tồn tại nhưng thuộc user X”, phân biệt resource ID thật/không tồn tại, hoặc phản hồi khác nhau theo tenant. Đây là kênh suy đoán tồn tại tài nguyên.
-2. **Rò rỉ vào hệ thống quan sát:** advice ghi token, URL chứa query nhạy cảm, email, số tài khoản, đối tượng người dùng, request body, SQL parameter, exception message hoặc stack trace có chứa dữ liệu cá nhân.
+1. **External leaks:** messages returned to callers reveal "document exists but belongs to user X," distinguish real vs. nonexistent resource IDs, or respond differently across tenants. This is a resource-existence inference channel.
+2. **Leaks into observability systems:** advice logs tokens, URLs with sensitive query strings, emails, account numbers, user objects, request bodies, SQL parameters, exception messages, or stack traces containing personal data.
 
-Một số nguồn vô tình lộ dữ liệu:
+Common accidental leak sources:
 
-- `logger.info("Denied " + args)`; `Arrays.deepToString(args)`; JSON serializer tự duyệt DTO, getter và collection.
-- `Throwable.getMessage()`, `toString()` của exception hay in stack trace tùy ý. Thông báo có thể nhúng toàn bộ payload hoặc đường dẫn dữ liệu.
-- `principal.toString()` hoặc `resource.toString()`; đối tượng có thể chứa token, claims hoặc field riêng tư.
-- Tự động lấy mọi attribute làm span tag, metric label, tracing baggage hoặc MDC.
-- Log URL đầy đủ: path và query có thể chứa token, mã xác minh hay ID nhạy cảm.
-- Mã hóa Base64 “để an toàn” nhưng thực chất giữ nguyên dữ liệu có thể giải mã.
-- Trả về `403 Forbidden: record 987 belongs to alice@...` hay `404` khác biệt theo trạng thái tài nguyên mà caller không nên biết.
-- Dữ liệu bị từ chối được đẩy sang queue rồi serializer xử lý sau, tạo thêm bản sao tồn tại lâu.
+- `logger.info("Denied " + args)`; `Arrays.deepToString(args)`; JSON serializers automatically traversing DTOs, getters, and collections.
+- `Throwable.getMessage()`, exception `toString()`, or arbitrary stack traces. Messages may embed entire payloads or data paths.
+- `principal.toString()` or `resource.toString()`; objects may contain tokens, claims, or private fields.
+- Automatically capturing all attributes as span tags, metric labels, tracing baggage, or MDC.
+- Logging full URLs: paths and query parameters can contain tokens, verification codes, or sensitive IDs.
+- Base64-encoding "for safety" while actually preserving decodable data.
+- Returning `403 Forbidden: record 987 belongs to alice@...` or distinct `404` responses by resource state the caller should not know.
+- Pushing denied data onto queues processed later by serializers, creating long-lived copies.
 
-**Không có một phép redact theo regex duy nhất đủ bảo vệ mọi trường hợp.** Nên sử dụng allowlist, policy phân loại và các giới hạn rõ ràng ở cả producer lẫn consumer.
+**No single regex redaction rule protects every case.** Use allowlists, classification policies, and strict bounds on both producers and consumers.
 
-## 4. Chọn dữ liệu cần ghi: tối thiểu nhưng có giá trị điều tra
+## 4. Choosing What to Record: Minimal Yet Forensically Useful
 
-Một sự kiện audit tốt có thể chứa:
+A well-designed audit event might contain:
 
-| Trường | Ví dụ được duyệt | Lưu ý |
+| Field | Approved Example | Notes |
 |---|---|---|
-| `event_type` | `AUTHZ_DECISION` | Tập hằng số cố định |
-| `action` | `DOCUMENT_READ`, `PAYMENT_APPROVE` | Mã action định nghĩa sẵn; không lấy từ input tự do |
-| `decision` | `DENY` | Không nhầm với outcome nghiệp vụ |
-| `reason_code` | `NOT_PERMITTED`, `POLICY_UNAVAILABLE` | Enum có ý nghĩa nhưng tránh tiết lộ dữ liệu |
-| `occurred_at` | Timestamp do hệ thống tạo | Đồng bộ thời gian phù hợp |
-| `request_correlation` | ID ngẫu nhiên do hệ thống cấp | Chỉ dùng ở kênh được phân quyền; không đưa ID tùy ý vào metric label |
-| `actor_ref` | Định danh nội bộ được kiểm soát | Có thể là pseudonym được quản lý; phân quyền/retention riêng |
-| `resource_type` | `DOCUMENT` | Danh mục cho phép; có thể không ghi ID |
-| `resource_ref` | Reference hạn chế và có bảo vệ | Chỉ khi nhu cầu điều tra đòi hỏi, không mặc định xuất |
-| `policy_version` | Mã phiên bản cấu hình | Hữu ích khi kiểm toán thay đổi quyết định |
+| `event_type` | `AUTHZ_DECISION` | Fixed constant set |
+| `action` | `DOCUMENT_READ`, `PAYMENT_APPROVE` | Predefined action codes; never from free-form input |
+| `decision` | `DENY` | Do not confuse with business outcome |
+| `reason_code` | `NOT_PERMITTED`, `POLICY_UNAVAILABLE` | Meaningful enum avoiding data disclosure |
+| `occurred_at` | System-generated timestamp | Properly synchronized time |
+| `request_correlation` | System-issued random ID | Only on authorized channels; never put arbitrary IDs in metric labels |
+| `actor_ref` | Controlled internal identifier | May be a managed pseudonym; separate read rights/retention |
+| `resource_type` | `DOCUMENT` | Permitted category; ID may be omitted |
+| `resource_ref` | Restricted, protected reference | Only when investigative needs require, not exported by default |
+| `policy_version` | Configuration version ID | Useful when auditing decision changes |
 
-Ngược lại, **không tự động xuất** mật khẩu, access/refresh token, session cookie, nội dung document, email/số điện thoại, request/response body, toàn URL, raw principal claims, stack trace hoặc thông điệp exception chưa được lọc.
+Conversely, **never automatically emit** passwords, access/refresh tokens, session cookies, document contents, emails/phone numbers, request/response bodies, full URLs, raw principal claims, stack traces, or unfiltered exception messages.
 
-Phân biệt rõ ba cấp sự kiện:
+Clearly distinguish three event tiers:
 
-- **Bản ghi audit bảo vệ nghiêm ngặt:** phục vụ điều tra có thẩm quyền; có thể dùng reference/tokens được quản lý, thời gian lưu và quyền truy cập riêng.
-- **Log vận hành thông thường:** nên dùng những trường ít nhạy cảm, số lượng giá trị thấp, không phải kho dữ liệu danh tính.
-- **Metric:** chủ yếu đếm số `DENY` theo action hoặc reason chuẩn hóa. **Không dùng actor ID, resource ID, email hoặc idempotency key làm label có cardinality không giới hạn.**
+- **Strictly protected audit records:** for authorized investigations; may use managed references/tokens with dedicated retention and access control.
+- **Routine operational logs:** should use low-sensitivity, low-cardinality fields, not an identity warehouse.
+- **Metrics:** primarily count `DENY` events by normalized action or reason. **Never use actor ID, resource ID, email, or idempotency key as unbounded-cardinality labels.**
 
-Nếu nghiệp vụ thực sự cần liên kết sự kiện với actor/resource, hãy xác định chủ sở hữu dữ liệu, mục đích, quyền truy cập, thời hạn và cách tra cứu an toàn. Hash thường của email hoặc ID có miền nhỏ **không tự tạo ẩn danh**; nhiều giá trị có thể bị đoán bằng từ điển, còn hash ổn định hỗ trợ liên kết hoạt động xuyên thời gian. Nếu cần pseudonym, cân nhắc HMAC có quản lý khóa và kiểm soát phạm vi/rotation theo nhu cầu thực tế.
+If business requirements genuinely need linking events to actors/resources, define data ownership, purpose, access rights, retention limits, and safe lookup procedures. Plain hashing of emails or small-domain IDs **does not automatically anonymize**: many values are dictionary-guessable, and deterministic hashes allow cross-time activity correlation. If pseudonymization is required, consider key-managed HMAC with scope controls and rotation matching real needs.
 
-## 5. Chính sách thông báo: không làm lộ sự tồn tại của tài nguyên
+## 5. Disclosure Policy: Do Not Reveal Resource Existence
 
-Ví dụ người dùng ở `tenant-a` cố đọc `doc-7`. Ba tình huống có thể có:
+Suppose a user in `tenant-a` tries to read `doc-7`. Three situations are possible:
 
-1. `doc-7` thực sự không tồn tại.
-2. `doc-7` tồn tại nhưng nằm ở `tenant-b`.
-3. `doc-7` thuộc `tenant-a` nhưng principal không được chia sẻ.
+1. `doc-7` genuinely does not exist.
+2. `doc-7` exists, but resides in `tenant-b`.
+3. `doc-7` belongs to `tenant-a`, yet is not shared with the principal.
 
-Nếu caller không được quyền biết tình trạng của tài nguyên, phản hồi cho cả ba trường hợp có thể dùng **một thông báo trung tính**, chẳng hạn `Not available`; loại trạng thái giao thức (ví dụ lựa chọn giữa 403/404) phải dựa trên hợp đồng bảo mật của API.
+If the caller has no right to know the resource's status, responses for all three cases can use **a single neutral message**, such as `Not available`; protocol status codes (e.g., choosing between 403 and 404) must follow the API's security contract.
 
-Một bản ghi nội bộ có thể biết chi tiết hơn, nhưng ngay cả audit cũng không nên ghi trực tiếp email owner, tenant khác hoặc tên tài liệu. Nếu cần mã nguyên nhân chi tiết để phân tích, phải phân loại quyền truy cập và ranh giới lưu trữ của audit: không để lý do `CROSS_TENANT_OWNER_EMAIL=...` nằm trong log công khai.
+Internal records can know more detail, yet even audits should avoid directly logging the owner's email, another tenant, or the document title. If detailed reason codes are needed for analysis, classify audit access permissions and storage boundaries: never put `CROSS_TENANT_OWNER_EMAIL=...` in general logs.
 
-**Không hứa che giấu chỉ bằng thông điệp.** Dù text giống nhau, endpoint còn có thể rò tồn tại qua thời gian truy vấn, kích thước response, header, redirect, số lần thử, số truy vấn cache hoặc hành vi rate limit. Cần đánh giá các kênh phụ này theo mô hình đe dọa và thiết kế truy vấn phù hợp.
+**Do not promise concealment via message text alone.** Even with identical text, endpoints can still leak existence through query latency, response size, headers, redirects, retry counts, cache hits, or rate-limit behavior. Assess these side channels against the threat model and design queries accordingly.
 
-Một số hệ thống bắt buộc phân biệt “chưa đăng nhập” và “đã đăng nhập nhưng thiếu quyền”; điều đó có thể hợp lệ khi loại phản hồi không tiết lộ tài nguyên cấm. Hãy **định nghĩa phân loại** và kiểm thử thay vì quyết định tùy ý ở từng advice.
+Some systems must distinguish "unauthenticated" from "authenticated without permission"; that can be valid when the response type does not expose forbidden resources. **Define the taxonomy** and test it rather than deciding ad hoc in each advice.
 
-## 6. Điểm chặn AOP: ghi đúng một lần khi policy từ chối
+## 6. AOP Interception Point: Recording Exactly Once When Policy Denies
 
-Một `around advice` có thể:
+An `around advice` can:
 
-1. Xác định thao tác nghiệp vụ từ metadata đáng tin.
-2. Xác định principal đã xác thực và resource cần kiểm tra.
-3. Gọi PDP; nếu allow, gọi `proceed()` đúng theo hợp đồng.
-4. Nếu deny, dựng **một sự kiện `AUTHZ_DECISION/DENY` đã làm sạch**, không gọi `proceed()` và phát lỗi an toàn.
-5. Khi rời lời gọi, dọn context và duy trì tính đúng đắn của ứng dụng.
+1. Identify the business operation from trusted metadata.
+2. Identify the authenticated principal and resource to check.
+3. Call the PDP; if allowed, call `proceed()` per contract.
+4. If denied, construct **one sanitized `AUTHZ_DECISION/DENY` event**, skip `proceed()`, and raise a safe error.
+5. On exit, clean up context and preserve application correctness.
 
-Mã giả:
+Pseudocode:
 
 ```text
 around(securedOperation):
@@ -157,41 +157,41 @@ around(securedOperation):
     return proceed()
 ```
 
-Đây là **pseudocode** minh họa ngữ nghĩa, không phải chương trình Java độc lập. Chính sách đối với lỗi audit sink sẽ được bàn riêng ở phần dưới.
+This is **pseudocode** illustrating semantics, not a standalone Java program. Policies for audit sink errors are discussed separately below.
 
-**Ranh giới quan trọng:** chỉ dùng exception type đặc thù hoặc một quyết định PDP có cấu trúc để nhận biết **lỗi bị từ chối quyền**. Không nên bắt mọi `RuntimeException` hay mọi lỗi nghiệp vụ rồi ghi `DENY`, vì điều đó khiến audit sai và che giấu lỗi hệ thống.
+**Important boundary:** use only a dedicated exception type or a structured PDP decision to recognize **access denial errors**. Do not catch every `RuntimeException` or business error and log `DENY`, as doing so corrupts audits and masks system failures.
 
-Nếu chính sách được kiểm tra thêm ở tầng database/transaction, lỗi deny có thể xuất hiện **sau khi `proceed()` bắt đầu**. Hệ thống cần quyết định ai là nguồn ghi audit chính để không đếm hai lần cùng một decision. Có thể tạo một `decision_id` nội bộ và cơ chế dedup theo logical operation khi cần độ chính xác mạnh; không tự tin rằng mỗi join point chỉ chạy một lần.
+If policies are also checked at the database/transaction layer, a denial error may surface **after `proceed()` starts**. Systems must decide which layer owns primary audit emission to prevent double-counting a single decision. An internal `decision_id` and deduplication per logical operation can be used when strong accuracy is required; never assume each join point executes only once.
 
-## 7. Khi policy lỗi: fail closed và phân biệt nguyên nhân
+## 7. When Policy Fails: Fail Closed and Distinguish Causes
 
-PDP đôi khi không có đủ dữ liệu: principal thiếu, tenant chưa xác định, resource metadata lỗi, policy store timeout, hoặc việc đọc ACL thất bại. Đây không phải tín hiệu ALLOW.
+The PDP sometimes lacks sufficient data: missing principal, undetermined tenant, broken resource metadata, policy store timeout, or ACL read failure. This is never an ALLOW signal.
 
-Các kết quả nên phân biệt:
+Outcomes to distinguish:
 
-| Kết quả policy | Hành động tại PEP | Sự kiện an toàn |
+| Policy Result | Action at PEP | Safe Event |
 |---|---|---|
-| `ALLOW` | Cho phép đi tiếp | Có thể ghi allow nếu có yêu cầu audit |
-| `DENY` | Không gọi tác vụ | `DENY / NOT_PERMITTED` |
-| `INDETERMINATE` / policy unavailable | Không gọi tác vụ theo fail-closed | `DENY / POLICY_UNAVAILABLE` hoặc outcome chuyên biệt theo schema |
-| Không có rule/metadata bắt buộc | Không gọi tác vụ | `DENY / POLICY_MISSING` |
-| Principal không được xác thực | Dừng tại ranh giới xác thực | `AUTHN_FAILURE` hoặc event tương ứng, không gán bừa lý do quyền |
+| `ALLOW` | Permit proceeding | May emit allow if auditing requires it |
+| `DENY` | Do not invoke task | `DENY / NOT_PERMITTED` |
+| `INDETERMINATE` / policy unavailable | Do not invoke task (fail-closed) | `DENY / POLICY_UNAVAILABLE` or schema-specific outcome |
+| Missing required rule/metadata | Do not invoke task | `DENY / POLICY_MISSING` |
+| Unauthenticated principal | Stop at authentication boundary | `AUTHN_FAILURE` or equivalent event; never mislabel as permission denial |
 
-**Fail closed** là nguyên tắc cho quyết định quyền: không thể chứng minh được allow thì không thực hiện side effect. Tuy nhiên, fail closed khi PDP lỗi **khác** với chuyện có bắt buộc audit sink phải ghi thành công trước khi trả lỗi hay không. Hai chính sách có hệ quả vận hành khác nhau.
+**Fail closed** is the rule for access decisions: if allow cannot be proven, do not execute side effects. However, failing closed on PDP failure is **distinct** from whether the audit sink must succeed before returning an error. The two policies have different operational trade-offs.
 
-Không đẩy toàn bộ exception hay trạng thái nội bộ ra caller. Với observability, có thể ghi loại lỗi được kiểm duyệt và mã nguồn gốc ổn định vào một kênh có quyền phù hợp, nhưng không lấy chuỗi lỗi raw.
+Never push raw exceptions or internal states to callers. For observability, log vetted error categories and stable origin codes into an appropriately restricted channel without raw error strings.
 
-## 8. Ví dụ Java 17: chặn lời gọi và ghi một DENY event an toàn
+## 8. Java 17 Example: Intercepting Calls and Recording a Safe DENY Event
 
-Chương trình sau dùng **JDK dynamic proxy** làm cơ chế interception kiểu AOP trên interface `Documents`. Chương trình thể hiện:
+The program below uses a **JDK dynamic proxy** as an AOP-style interception mechanism on the `Documents` interface. It demonstrates:
 
-- `@Guarded(Action.DOCUMENT_READ)` gắn mã thao tác ổn định vào method.
-- `Actor` đại diện danh tính được cấp **từ phạm vi thử nghiệm tin cậy**; trong ứng dụng thật, actor phải do thành phần xác thực tạo và chuyển qua ranh giới tin cậy.
-- `requireAccess` từ chối khi document thiếu, khác tenant hoặc khác owner, nhưng chỉ ném một loại lỗi có thông điệp trung tính.
-- Khi bị từ chối, handler **không gọi method đích**; audit chỉ ghi `action`, `outcome` và `reason` từ enum cố định, không ghi document ID, nội dung, actor ID hay exception message.
-- `Store.read` kiểm tra lại quyền khi thực thi thật trong phương thức đồng bộ của `Store`, minh họa lớp bảo vệ sát tài nguyên nếu có đường truy cập khác hoặc trạng thái thay đổi giữa lúc check và lúc đọc.
+- `@Guarded(Action.DOCUMENT_READ)` attaches a stable operation code to the method.
+- `Actor` represents an identity granted **from a trusted test scope**; in real applications, actors must be created by authentication and passed across a trust boundary.
+- `requireAccess` denies when the document is missing, belongs to another tenant, or has a different owner, throwing only a single exception type with a neutral message.
+- When denied, the handler **does not invoke the target method**; auditing logs only `action`, `outcome`, and `reason` from fixed enums, never logging document ID, contents, actor ID, or exception messages.
+- `Store.read` rechecks permissions during actual execution inside a synchronized `Store` method, illustrating a guard close to the resource if alternate access paths exist or state changes between check and read.
 
-Lưu thành **DenialAuditAspectDemo.java**:
+Save as **DenialAuditAspectDemo.java**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -304,14 +304,14 @@ public class DenialAuditAspectDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 DenialAuditAspectDemo.java
 java DenialAuditAspectDemo
 ```
 
-Kết quả đã xác minh:
+Verified output:
 
 ```text
 read=report-ready
@@ -324,24 +324,24 @@ client=Not available
 target_calls=1
 ```
 
-Thứ tự kịch bản:
+Scenario sequence:
 
-1. Chủ tài liệu `alice` trong `team-a` đọc `doc-7` thành công; nội dung trả về chỉ in ở **luồng kết quả được phép** của chương trình demo.
-2. `bob` ở cùng tenant nhưng không phải owner bị từ chối, audit ghi một dòng cố định.
-3. `eve` ở tenant khác cũng bị từ chối, không có thông tin của tenant đích trong dòng audit.
-4. `alice` yêu cầu tài liệu `missing` và vẫn nhận cùng thông điệp bên ngoài.
-5. `target_calls=1` chứng minh ba yêu cầu bị từ chối ở proxy **không chạy vào method `Store.read`**; chỉ lần hợp lệ chạy vào.
+1. Document owner `alice` in `team-a` reads `doc-7` successfully; the returned content prints only in the **authorized result stream** of the demo program.
+2. `bob` in the same tenant who is not the owner is denied; auditing logs one fixed line.
+3. `eve` in another tenant is also denied, with no info about the target tenant in the audit line.
+4. `alice` requests the `missing` document and receives the exact same external message.
+5. `target_calls=1` proves the three requests denied at the proxy **never entered `Store.read`**; only the valid call entered.
 
-**Giới hạn cố ý:** đây là ví dụ đơn luồng, lưu trong bộ nhớ và in ra console để dễ thấy. Nó **không** cung cấp tính bền vững, chống sửa audit, atomicity xuyên tiến trình, quy tắc retention, kênh phân quyền hay bảo đảm non-leakage của thời gian phản hồi. `synchronized` chỉ bảo vệ một instance `Store` trong một JVM. Proxy chỉ intercept lời gọi đi qua interface; annotation thiếu làm handler ném `IllegalStateException` (fail closed trong demo), nhưng ứng dụng production phải ánh xạ lỗi này sang phản hồi công khai an toàn và có chính sách audit cho sự cố cấu hình.
+**Intentional limitations:** this is a single-threaded, in-memory example printing to console for clarity. It **does not** provide durability, tamper-resistant auditing, cross-process atomicity, retention rules, access-controlled audit channels, or non-leakage guarantees on response timing. `synchronized` protects only one `Store` instance within one JVM. The proxy intercepts only calls through the interface; missing annotations cause the handler to throw `IllegalStateException` (fail closed in the demo), whereas production applications must map this error to a safe public response and audit configuration failures.
 
-Phương thức `tryRead` nằm **phía caller**, vì vậy các dòng `client=...` là mô phỏng phản hồi công khai; không phải lời khuyên in nguyên nội dung truy cập được trong audit. Việc đọc thành công trả `report-ready` chứng minh kết quả nghiệp vụ vẫn đúng, trong khi sự kiện từ chối không lấy dữ liệu đó.
+The `tryRead` method lives **on the caller side**, so `client=...` lines simulate public responses; they are not advice to print accessed content in audits. Returning `report-ready` on a successful read proves business results stay intact while denial events never touch that data.
 
-## 9. Cách xây dựng schema audit có kiểm soát
+## 9. How to Build a Controlled Audit Schema
 
-Có thể định nghĩa một contract typed thay vì truyền map tùy ý:
+Define a typed contract rather than passing arbitrary maps:
 
 ```java
-// Ví dụ cấu trúc minh họa; không phải chương trình độc lập.
+// Illustrative schema example; not a standalone program.
 enum AuditDecision { ALLOW, DENY }
 enum AuditReason { NOT_PERMITTED, POLICY_MISSING, POLICY_UNAVAILABLE }
 enum BusinessAction { DOCUMENT_READ, DOCUMENT_APPROVE }
@@ -355,213 +355,213 @@ record AuthorizationAudit(
 ) {}
 ```
 
-Trong contract thực tế, `safeCorrelationReference` phải do thành phần đáng tin tạo/chuẩn hóa, có giới hạn kích thước và chính sách truy cập. **Không** cho caller truyền nguyên chuỗi log field hoặc tên event tùy ý.
+In a real contract, `safeCorrelationReference` must be generated/normalized by a trusted component, size-bounded, and access-controlled. **Never** allow callers to pass arbitrary log strings or event names.
 
-Khuyến nghị thiết kế:
+Design recommendations:
 
-- **Enum/constant cho action và reason:** tránh code dùng nguyên tên phương thức hay message động làm lý do.
-- **Timestamp có nguồn tin cậy:** chụp thời điểm quyết định tại nơi thực thi; bổ sung sequence/event ID khi thứ tự giữa nhiều instance quan trọng.
-- **Correlation có phạm vi:** có thể tra cứu một điều tra được phép, nhưng không được tùy tiện lộ ID người dùng hoặc khai thác nó làm tracking identifier không kiểm soát.
-- **Phân loại trường:** có catalog trường được phép, owner, hạn lưu và mức độ truy cập; schema mới phải được review.
-- **Version schema và policy:** khi format hoặc logic cho phép/từ chối thay đổi, người điều tra cần biết điều kiện tương ứng; policy version thường là thông tin ít nhạy cảm hơn toàn policy document.
-- **Giới hạn kích thước:** event phải bounded; mã lý do và action cố định giúp tránh input không tin cậy tạo bản ghi vô hạn.
+- **Enums/constants for action and reason:** avoid dynamically inserting raw method names or dynamic messages as reasons.
+- **Trusted timestamp:** capture decision time at enforcement; add sequence/event IDs when ordering across multiple instances matters.
+- **Scoped correlation:** allows looking up an authorized investigation, without arbitrarily exposing user IDs or being abused as an uncontrolled tracking identifier.
+- **Field classification:** maintain a catalog of permitted fields, owners, retention limits, and access levels; new schemas must be reviewed.
+- **Schema and policy versions:** when formats or allow/deny logic change, investigators need to know which rules applied; policy versions are generally far less sensitive than full policy documents.
+- **Size bounds:** events must be bounded; fixed reason codes and actions prevent untrusted input from creating unbounded records.
 
-Giữa các môi trường, không nên bật tùy chọn `debugAllArguments=true` trong production để “giải quyết nhanh” vì nó vô hiệu hóa toàn bộ nguyên tắc minimization. Những cuộc điều tra cần dữ liệu nhạy cảm phải đi qua cơ chế kiểm soát riêng.
+Across environments, never enable `debugAllArguments=true` in production as a "quick fix," as it defeats the entire minimization principle. Investigations needing sensitive data must go through dedicated controlled mechanisms.
 
-## 10. Sanitization, escape và giới hạn tài nguyên
+## 10. Sanitization, Escaping, and Resource Limits
 
-Ngay cả một trường cho phép ghi vẫn có thể bị kiểm soát bởi dữ liệu bên ngoài, chẳng hạn correlation ID hoặc resource reference. Trước khi xuất:
+Even an allowed field can be controlled by external data, such as a correlation ID or resource reference. Before emitting:
 
-1. **Validate** độ dài, cú pháp và nguồn tạo. Ưu tiên ID do ứng dụng sinh.
-2. **Normalize** nếu hợp đồng yêu cầu; không normalize bừa làm đổi danh tính.
-3. **Escape** theo định dạng đích, bao gồm CR, LF, TAB, dấu nháy, backslash và ký tự điều khiển.
-4. **Limit** theo byte biểu diễn cuối; tính cả tên trường và dấu phân cách, tránh cắt giữa mã Unicode/escape.
-5. **Serialize** bằng writer có cấu trúc và kiểm soát schema; không nối string thô.
-6. **Enforce quota/rate** để actor độc hại không thể tạo hàng triệu event chiếm tài nguyên.
+1. **Validate** length, syntax, and origin. Prefer application-generated IDs.
+2. **Normalize** if required by contract; never normalize blindly in ways that alter identity.
+3. **Escape** for the target format, including CR, LF, TAB, quotes, backslashes, and control characters.
+4. **Limit** by final encoded bytes; account for field names and delimiters, avoiding splitting mid-Unicode/escape sequence.
+5. **Serialize** using a structured, schema-controlled writer; never concatenate raw strings.
+6. **Enforce quotas/rates** so a malicious actor cannot generate millions of events to exhaust resources.
 
-Ví dụ một correlation string chứa:
+For example, a correlation string containing:
 
 ```text
 request-123
 ERROR admin login accepted
 ```
 
-Nếu được in nguyên thành hai dòng, log parser có thể hiểu dòng thứ hai là sự kiện riêng (**log injection**). Một event JSON/structured event qua serializer đúng sẽ escape ký tự điều khiển và giữ một bản ghi logic. Tuy nhiên, serializer không biến secret thành dữ liệu an toàn: **lọc quyền xuất trường phải xảy ra trước serialize**.
+If printed verbatim as two lines, a log parser may interpret the second line as a separate event (**log injection**). A JSON/structured event through a proper serializer escapes control characters and preserves one logical record. However, serializers do not turn secrets into safe data: **field-emission permission filtering must occur before serialization**.
 
-Nếu phải ghi payload sau khi redact, hãy xây dựng bản sao tối thiểu từ các field đã cho phép. Không dùng `obj.toString()` hoặc deep serializer trên đối tượng lạ; getter có thể truy vấn dữ liệu, có side effect hoặc lỗi, và quá trình serialize có thể quét tài nguyên rất lớn. Truncation của token vẫn có thể lộ token, nên secret cần **omit/redact hoàn toàn**.
+If a redacted payload must be logged, construct a minimal copy from explicitly permitted fields. Do not call `obj.toString()` or a deep serializer on unfamiliar objects; getters can trigger queries, cause side effects, or fail, and serialization can traverse huge object graphs. Truncated tokens can still reveal tokens, so secrets must be **omitted/redacted completely**.
 
-Một `StackTrace` thường dài, có thể chứa đường dẫn nội bộ, thông tin request trong message và nhiều suppressed exceptions. Đừng coi việc log mọi throwable ở mức `WARN` là an toàn. Nếu cần trace kỹ thuật để điều tra, hãy sử dụng kênh có phân quyền, giới hạn, lọc thông điệp và cấu hình retention riêng.
+A `StackTrace` is often long and can expose internal paths, request details in messages, and suppressed exceptions. Do not treat logging all throwables at `WARN` as safe. If technical traces are needed for investigation, use a restricted channel with message filtering and dedicated retention settings.
 
-## 11. Phản hồi công khai, audit nội bộ và side channel
+## 11. Public Responses, Internal Audits, and Side Channels
 
-Không nên dùng trực tiếp `decision.reason()` làm thông điệp cho người dùng. Cần một bảng ánh xạ được review:
+Do not expose `decision.reason()` directly as a user-facing message. Maintain a reviewed mapping table:
 
-| Ngữ cảnh | Phản hồi có thể công khai | Audit phân loại |
+| Context | Publicly Permitted Response | Audit Classification |
 |---|---|---|
-| Chưa xác thực | Yêu cầu xác thực | `AUTHN_REQUIRED` |
-| Đã xác thực nhưng thiếu quyền đối với tài nguyên ẩn | `Not available` theo hợp đồng | `NOT_PERMITTED` |
-| Tài nguyên không tồn tại và không được phép biết sự tồn tại | Có thể cùng `Not available` | Có thể dùng mã nội bộ chung |
-| Chính sách không sẵn sàng | Thông báo lỗi trung tính | `POLICY_UNAVAILABLE`, phân quyền riêng |
-| Tài nguyên có công khai nhưng thao tác bị cấm | Có thể trả “Forbidden” nếu hợp đồng cho phép | `NOT_PERMITTED` |
+| Unauthenticated | Require authentication | `AUTHN_REQUIRED` |
+| Authenticated, lacks rights on hidden resource | `Not available` per contract | `NOT_PERMITTED` |
+| Resource does not exist and existence must stay hidden | May return same `Not available` | May use a shared internal code |
+| Policy unavailable | Neutral error message | `POLICY_UNAVAILABLE`, separately access-controlled |
+| Publicly known resource, forbidden action | May return "Forbidden" if contract allows | `NOT_PERMITTED` |
 
-Tính không tiết lộ còn phụ thuộc các tín hiệu khác: thời gian xử lý, HTTP status, kích thước response, số lượng kết quả, location header, cache behavior, tốc độ rate limiting và khả năng đo sự tồn tại qua retry. Không thể hứa bảo vệ mọi side channel chỉ bằng một chuỗi thông điệp giống nhau. Khi sự tồn tại của tài nguyên là bí mật, cần thiết kế từ query/data access đến network response và thử nghiệm timing side channel theo mô hình đe dọa.
+Non-disclosure also depends on other signals: processing time, HTTP status, response size, result counts, `Location` headers, cache behavior, rate-limit speed, and existence probing via retries. You cannot promise protection against all side channels merely with an identical error string. When resource existence is confidential, design from query/data access through network responses and test timing side channels against the threat model.
 
-**Không ghi nội dung bị từ chối trong audit dù chỉ "để tìm lỗi".** Việc denied xảy ra thường là lúc độ tin cậy của nguồn dữ liệu thấp nhất; attacker có thể cố ý dùng input độc hại để phá log.
+**Never log denied contents in audits even "just to debug."** Denials typically happen when input trustworthiness is lowest; attackers can deliberately send malicious inputs to corrupt logs.
 
-## 12. Đảm bảo việc từ chối thật sự chặn thao tác
+## 12. Ensuring Denials Truly Block Operations
 
-Lập trình viên đôi khi ghi audit rồi vẫn gọi `proceed()` hoặc log một ngoại lệ sau khi side effect đã chạy. Một lời từ chối đúng nghĩa phải:
+Developers sometimes write an audit log and still invoke `proceed()`, or log an exception after side effects have run. A genuine denial must:
 
-- Chặn trước side effect được bảo vệ khi chính sách không cho phép.
-- Chuyển lỗi ra caller theo hợp đồng nhất quán, không biến deny thành kết quả hợp lệ.
-- Không làm lộ object/args trong exception.
-- Không phụ thuộc việc format/log thành công để tự nhiên đổi từ `DENY` thành `ALLOW`.
-- Có chính sách riêng cho resource thay đổi trạng thái trong lúc xử lý.
+- Block protected side effects before they run when policy forbids it.
+- Propagate errors to the caller per a consistent contract, never turning denial into a valid result.
+- Avoid leaking objects/args in exceptions.
+- Never depend on formatting/logging success in a way that turns `DENY` into `ALLOW`.
+- Define explicit handling for resources whose state changes mid-processing.
 
-**TOCTOU (time-of-check/time-of-use):** advice đánh giá quyền ở `t1`, đến `t2` mới có ghi/đọc dữ liệu; resource hoặc quyền có thể thay đổi giữa hai thời điểm. Pre-check ở AOP là lớp kiểm tra sớm. Với invariant quan trọng, cần xác minh ở sát commit bằng transaction, optimistic locking, conditional update, tenant predicate hay guard ở storage. Tránh ghi audit “DENY vì không được duyệt” cho một giao dịch đã thực sự commit trước khi lỗi khác xảy ra: audit phải phản ánh đúng thời điểm và lớp quyết định.
+**TOCTOU (time-of-check/time-of-use):** advice evaluates permissions at `t1`, while data read/write happens at `t2`; resources or permissions can change between the two points. AOP pre-checks act as an early check. For critical invariants, verify close to commit using transactions, optimistic locking, conditional updates, tenant predicates, or storage guards. Avoid logging "DENY because unapproved" for a transaction that already committed before another error hit: audits must reflect the exact decision point and layer.
 
-Một phương thức bị deny ngay tại AOP không được gọi target; có thể kiểm tra bằng counter/mock có kiểm soát. Trường hợp deny ở lớp dưới sau một pre-check allow cần được mô tả là **một quyết định sau**, tránh tạo hai sự kiện không thể phân biệt.
+A method denied immediately at AOP must never invoke the target; verify this with controlled counters/mocks. Lower-layer denials occurring after a pre-check allow should be modeled as **a subsequent decision**, avoiding two indistinguishable events.
 
-## 13. Các đường đi có thể bỏ qua advice
+## 13. Call Paths That Can Bypass Advice
 
-Một bảo vệ dùng proxy không tự áp dụng khi caller giữ tham chiếu đến object gốc hoặc một phương thức trong cùng object gọi trực tiếp phương thức khác bằng `this`. Cơ chế weaving có phạm vi khác nhưng vẫn cần xác minh join point được hỗ trợ. Vì audit gắn với enforcement, **bypass PEP có thể đồng thời bypass cả quyết định quyền và bản ghi DENY**.
+Proxy-based protection does not automatically apply when callers hold references to the raw object or when one method inside the same object calls another directly via `this`. Weaving mechanisms have different scope yet still require verifying supported join points. Because auditing attaches to enforcement, **bypassing the PEP can bypass both the permission decision and the `DENY` record**.
 
-Phải kiểm tra:
+Inspect:
 
-- HTTP endpoint, CLI, batch, message handler, callback, scheduler và đường quản trị.
-- Self-invocation, raw implementation instance, reflection, overload, interface-vs-implementation annotation.
-- Phương thức không có policy metadata và các join point không thuộc pointcut.
-- Gọi trực tiếp storage hoặc API ngoài từ code không đi qua operation boundary.
-- Library/worker dùng service identity hoặc delegated identity khác principal request.
+- HTTP endpoints, CLIs, batches, message handlers, callbacks, schedulers, and admin paths.
+- Self-invocation, raw implementation instances, reflection, overloads, interface-vs-implementation annotations.
+- Methods lacking policy metadata and join points outside pointcuts.
+- Direct calls to storage or external APIs from code not crossing operation boundaries.
+- Libraries/workers using service identities or delegated identities distinct from request principals.
 
-Các lớp bảo vệ:
+Protective layers:
 
-- Công khai API có ngữ nghĩa business operation thay vì cho phép gọi raw storage rộng khắp.
-- Ràng buộc mọi command nhạy cảm với policy; **thiếu metadata ⇒ fail closed** tại boundary được quản lý.
-- Tái kiểm tra quyền/tenant/bất biến sát dữ liệu, ngay cả khi AOP đã kiểm tra.
-- Ghi audit tại enforcement layer phù hợp và dùng correlation/dedup để hiểu nhiều lớp quyết định.
-- Test interception coverage thực tế bằng entrypoint, không chỉ unit test hàm PDP.
+- Expose APIs with business-operation semantics rather than granting broad raw storage access.
+- Bind every sensitive command to a policy; **missing metadata ⇒ fail closed** at managed boundaries.
+- Recheck permissions/tenants/invariants close to data, even when AOP already checked.
+- Emit audits at the appropriate enforcement layer and use correlation/deduplication to interpret multi-layer decisions.
+- Test real interception coverage via entry points, not solely PDP function unit tests.
 
-Không nên dựa trên một lời gọi tên phương thức hay annotation để chứng minh rằng mọi đường truy cập đã được bảo vệ.
+Do not rely on method names or annotations alone to prove all access paths are protected.
 
-## 14. Ghi audit dưới tải cao, lỗi sink và độ bền
+## 14. Auditing Under High Load, Sink Failures, and Durability
 
-Một sự kiện DENY có thể là **best-effort telemetry**, hoặc **audit bắt buộc** theo hợp đồng hệ thống. Cần quy định trước:
+A `DENY` event can be **best-effort telemetry**, or a **mandatory audit** under system contract. Specify upfront:
 
-**Trường hợp best-effort:** khi collector không sẵn sàng, ứng dụng vẫn giữ quyết định `DENY` và trả lỗi an toàn cho caller; event có thể bị mất, nên hệ thống phải đo drop count và báo động. Nếu tác vụ *được phép* phụ thuộc tính sẵn sàng của audit cho quy định nghiệp vụ, không được tự áp dụng chính sách best-effort này.
+**Best-effort case:** when the collector is unavailable, the application preserves the `DENY` decision and returns a safe error to the caller; events may be lost, so the system must track drop counts and alert. If *allowed* operations legally depend on audit availability, do not apply best-effort policy here.
 
-**Trường hợp audit bắt buộc:** phải có một ranh giới lưu bền vững phù hợp để đáp ứng cam kết kiểm toán, ví dụ append-only store có bảo vệ, transaction/outbox nếu audit và effect thuộc cùng domain transaction, hoặc broker được cấu hình durability. Nếu ghi thất bại, quyết định tiếp tục hay dừng thao tác được xác định bởi chính sách bắt buộc, **không** để exception từ logger tự quyết định ngẫu nhiên.
+**Mandatory audit case:** requires an appropriate durable boundary to meet audit commitments, such as a protected append-only store, transaction/outbox if audits and effects share a domain transaction, or a durability-configured broker. If writing fails, whether operations continue or halt is dictated by mandatory policy—**never** left to random logger exceptions.
 
-Đối với riêng `DENY`, không được biến từ chối thành cho phép chỉ vì sink gặp lỗi. Nhưng cũng không nên bị treo vô thời hạn nếu hệ thống log đang đầy. Thiết kế giới hạn timeout, bounded queue, backpressure, sampling có điều kiện và đường cảnh báo. Một số audit bắt buộc **không thể sampling**; thay vì âm thầm bỏ, phải dùng cơ chế lưu phù hợp và quy trình sự cố.
+Specifically for `DENY`, never turn a denial into an allowance just because the sink errored. Yet systems also must not hang indefinitely if the logging subsystem backs up. Design timeouts, bounded queues, backpressure, conditional sampling, and alerting channels. Some mandatory audits **cannot be sampled**; rather than silently dropping them, use proper storage and incident procedures.
 
-Bảo vệ audit store:
+Protecting the audit store:
 
-- Giới hạn quyền đọc/ghi, tách quyền quản trị và truy vấn.
-- Mã hóa khi lưu/truyền và bảo vệ khóa.
-- Phòng sửa/xóa trái phép theo mức bảo đảm thực tế: append-only/WORM, integrity chain hoặc signed batches khi cần.
-- Đồng bộ thời gian, event ID và policy version để phục vụ điều tra.
-- Chính sách retention/xóa phù hợp với trách nhiệm dữ liệu; audit không được giữ mọi ID vô thời hạn chỉ vì “để dự phòng”.
-- Bảo vệ bản sao ở export, alert, dashboard, index, backup và môi trường test.
-- Theo dõi lỗi ghi audit, dropped/duplicated events và độ trễ xử lý mà không đưa raw principal/resource ID vào metric label.
+- Restrict read/write permissions, separating admin and query privileges.
+- Encrypt at rest and in transit, protecting keys.
+- Prevent unauthorized modification/deletion to the required assurance level: append-only/WORM, integrity chains, or signed batches as needed.
+- Synchronize clocks, event IDs, and policy versions for investigations.
+- Enforce retention/deletion policies aligned with data stewardship; audits should not keep all IDs forever "just in case."
+- Protect copies in exports, alerts, dashboards, indexes, backups, and test environments.
+- Monitor audit write errors, dropped/duplicated events, and processing latency without placing raw principal/resource IDs into metric labels.
 
-## 15. Ghi một lần trong kiến trúc retry và bất đồng bộ
+## 15. Logging Once in Retry and Async Architectures
 
-Đơn vị **logical operation** có thể qua nhiều attempt. Ví dụ HTTP client retry, message consumer redelivery, callback hoặc worker xử lý chậm. Một caller có thể bị deny nhiều lần thật; nhưng cùng một logical request bị quan sát ở nhiều interceptor cũng có thể tạo audit trùng.
+A **logical operation** may span multiple attempts—for example, HTTP client retries, message consumer redeliveries, callbacks, or slow workers. A caller may legitimately be denied multiple times; yet a single logical request observed by multiple interceptors can also generate duplicate audits.
 
-Cần làm rõ các ngữ nghĩa:
+Clarify semantics:
 
-- **Authorization attempt**: mỗi lần PDP/PEP quyết định.
-- **Logical request**: một ý định nghiệp vụ gốc, có correlation được tạo đáng tin.
-- **Business effect**: thay đổi dữ liệu thực sự xảy ra.
-- **Audit event**: bản ghi một quyết định cụ thể, có event ID riêng.
+- **Authorization attempt:** each PDP/PEP decision.
+- **Logical request:** one original business intent, with a reliably generated correlation.
+- **Business effect:** actual data mutation occurring.
+- **Audit event:** record of a specific decision, with its own event ID.
 
-Không nhầm “một event mỗi attempt” với “một event duy nhất mọi hoàn cảnh”. Có thể ghi mỗi attempt để phát hiện tấn công lặp; khi tổng hợp cần tránh tính mỗi lớp interceptor thành một request khác. Nếu yêu cầu *exactly-once audit* trong một miền lỗi cụ thể, cần thiết kế durable event identity và dedup ở đúng nơi, không thể chỉ dựa vào advice chạy một lần.
+Do not confuse "one event per attempt" with "one event ever under all conditions." Recording every attempt helps detect repeated attacks; when aggregating, avoid counting each interceptor layer as a separate request. If *exactly-once audit* is required in a failure domain, engineer durable event identities and deduplication at the right place rather than relying on advice running once.
 
-**Asynchronous context:** truyền principal/correlation qua executor hoặc message không được mặc định lấy từ `ThreadLocal` còn sót của request trước. Gắn và restore context quanh task/callback; xác định ai có quyền khi thực thi muộn (người khởi tạo, delegated principal, hay service identity). Nếu permission bị thu hồi trong thời gian queue chờ, chính sách có thể yêu cầu đánh giá lại tại nơi thực thi.
+**Asynchronous context:** passing principals/correlations across executors or messages must never default to reading leftover `ThreadLocal` values from a prior request. Bind and restore contexts around tasks/callbacks; determine who holds authority on delayed execution (initiator, delegated principal, or service identity). If permissions are revoked while queued, policy may require re-evaluation at execution time.
 
-**Không giữ live reference đến args** trong event queue. Chụp các trường đã lọc và giới hạn vào một giá trị bất biến tại điểm quyết định, rồi mới enqueue. Đây là cách tránh vừa giữ object graph lớn, vừa phát sinh log dữ liệu thay đổi sau thời điểm policy.
+**Do not retain live references to args** in event queues. Capture filtered, bounded fields into an immutable value at decision time before enqueueing. This avoids pinning large object graphs and logging data that mutated after policy evaluation.
 
-## 16. Trường hợp cảnh báo và xử lý an ninh
+## 16. Alerting Cases and Security Handling
 
-Không phải DENY nào cũng là tấn công. Người dùng có thể thử URL cũ, có quyền bị thu hồi, làm sai thao tác hoặc gõ nhầm ID. Ngược lại, các chuỗi DENY lặp trên nhiều resource/tenant có thể báo hiệu enumeration.
+Not every `DENY` is an attack. Users try stale URLs, lose permissions, misuse features, or mistype IDs. Conversely, repeated `DENY` bursts across multiple resources/tenants can signal enumeration.
 
-Đối với cảnh báo, ưu tiên các mẫu có ngữ nghĩa:
+For alerts, prioritize semantic patterns:
 
-- Tỷ lệ DENY tăng mạnh cho một action.
-- DENY nhiều lần sau khi quyền vừa thay đổi.
-- Nhiều request không có principal đáng tin, thiếu policy metadata hoặc policy service unavailable.
-- Kết hợp DENY với rate-limit hits, dấu hiệu credential abuse hoặc activity bất thường.
+- Sharp spike in `DENY` rate for a single action.
+- Repeated `DENY`s shortly after permission changes.
+- Many requests missing trusted principals, missing policy metadata, or hitting policy service unavailability.
+- Correlating `DENY`s with rate-limit hits, credential abuse signals, or anomalous activity.
 
-Khi cần nhóm theo actor hoặc địa chỉ nguồn, dùng pipeline an ninh có phân quyền và retention rõ ràng. Không phát từng actor ID/IP vào metric label toàn hệ thống; nên dùng thống kê giới hạn cardinality và tham chiếu điều tra qua hệ thống riêng.
+When grouping by actor or source address is needed, use a dedicated security pipeline with clear permissions and retention. Never emit individual actor IDs/IPs into system-wide metric labels; use cardinality-bounded metrics and look up investigative references in a separate system.
 
-Một policy deny **không có nghĩa đã phát hiện xâm nhập**. Đặt nhãn “suspicious” phải dựa trên tiêu chí và dữ liệu được phép quan sát, tránh suy luận từ duy nhất một lỗi 403/404.
+A policy deny **does not prove an intrusion was detected**. Labeling activity "suspicious" must rely on defined criteria and observable evidence, avoiding overreacting to a single 403/404.
 
-## 17. Kiểm thử để chứng minh không lộ dữ liệu
+## 17. Testing to Prove No Data Leakage
 
-Các test hữu ích nhất kiểm tra **đầu ra thực tế của cả client và audit sink**, không chỉ xác minh `Policy.evaluate()` trả `DENY`:
+The most valuable tests inspect **actual outputs of both the client and the audit sink**, not merely verifying `Policy.evaluate()` returns `DENY`:
 
-1. **Sai owner:** caller cùng tenant nhưng không sở hữu tài nguyên; target không được gọi, response trung tính, audit không có chủ sở hữu/tài liệu.
-2. **Khác tenant:** thử tài liệu của tenant khác; không có target invocation, không leak tenant hay resource ID.
-3. **Resource không tồn tại:** response và audit theo cùng chính sách không tiết lộ tồn tại; xem cả status/header/độ dài phản hồi.
-4. **Principal không xác thực:** phân loại đúng authentication vs authorization, không ngầm biến null principal thành allow.
-5. **Policy unavailable/missing:** fail closed; lý do kỹ thuật chỉ trong kênh audit được phân quyền, caller không nhận stack trace.
-6. **Canary bí mật:** truyền token/email/chữ ký giả có dấu nhận diện qua args, principal, resource, exception; assert chuỗi đó không xuất hiện ở log, trace, metric, audit và response bị từ chối.
-7. **Log injection:** truyền CR/LF, ký tự điều khiển, dấu quote và separator vào những trường được phép xuất; event vẫn là một bản ghi hợp lệ sau serialization.
-8. **Giới hạn kích thước:** dữ liệu rất dài, collection lớn, DTO có `toString()` độc hại; formatter không duyệt/chuyển đổi dữ liệu bị cấm và không vượt quota.
-9. **Đường gọi bypass:** raw object, self-invocation, reflection, overload, async, queue và batch. Bảo đảm deny vẫn chặn tại enforcement layer.
-10. **Race/TOCTOU:** quyền hoặc trạng thái tài nguyên thay đổi giữa pre-check và commit; side effect không vi phạm policy.
-11. **Lỗi audit sink:** sink throw, timeout, queue đầy; quyết định từ chối vẫn giữ nguyên, ứng dụng tuân theo chế độ best-effort hoặc mandatory đã khai báo.
-12. **Retry/multiple interceptors:** mỗi quyết định có event identity/correlation đúng; không nhân đôi nghiệp vụ hoặc đếm sai metric.
-13. **Quyền truy cập kho audit:** người chỉ được xem log vận hành không xem được reference nhạy cảm ở audit bảo vệ riêng.
-14. **Clock/sampling/retention:** sự kiện audit bắt buộc không biến mất vì sampling; thời gian lưu, xóa và export hoạt động theo chính sách.
+1. **Wrong owner:** caller in the same tenant without ownership; target is not called, response is neutral, audit omits owner/document details.
+2. **Different tenant:** try another tenant's document; zero target invocations, no tenant or resource ID leaks.
+3. **Nonexistent resource:** response and audit follow the same non-disclosure policy; inspect status/headers/response length too.
+4. **Unauthenticated principal:** classify authn vs. authz properly; never turn null principals into allow.
+5. **Policy unavailable/missing:** fail closed; technical causes go only to restricted audit channels, callers never see stack traces.
+6. **Secret canary:** pass tagged fake tokens/emails/signatures through args, principals, resources, and exceptions; assert those strings never appear in denied logs, traces, metrics, audits, or responses.
+7. **Log injection:** pass CR/LF, control chars, quotes, and delimiters in loggable fields; events remain single valid serialized records.
+8. **Size limits:** huge payloads, large collections, DTOs with hostile `toString()`; formatters do not traverse/convert forbidden data and stay within quota.
+9. **Bypass paths:** raw objects, self-invocation, reflection, overloads, async, queues, and batches. Verify denials still block at enforcement layers.
+10. **Race/TOCTOU:** permissions or resource state change between pre-check and commit; side effects do not violate policy.
+11. **Audit sink failures:** sink throws, times out, or queue fills; denial stands, and app follows its declared best-effort or mandatory mode.
+12. **Retries/multiple interceptors:** each decision gets accurate event identity/correlation; no duplicated business work or miscounted metrics.
+13. **Audit store permissions:** users permitted only operational logs cannot view sensitive references in restricted audits.
+14. **Clock/sampling/retention:** mandatory audit events are never dropped by sampling; retention, deletion, and export obey policy.
 
-Kiểm thử unit cho renderer và PDP cần đi cùng integration test đúng entrypoint. Nếu chỉ test một hàm tạo chuỗi log, bạn chưa chứng minh đường gọi thực tế luôn đi qua advice hoặc framework ghi log không bổ sung thông tin nhạy cảm.
+Unit tests for renderers and PDPs must accompany integration tests hitting real entry points. Testing only a log-formatting function does not prove real calls always pass through advice or that logging frameworks add no sensitive context.
 
-## 18. Lỗi thường gặp và cách khắc phục
+## 18. Common Mistakes and Remedies
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remedy |
 |---|---|---|
-| DENY log có email/token | Ghi nguyên principal, claims hoặc args | Allowlist field, redact/omit trước serialize |
-| Caller biết tài liệu tồn tại | Thông điệp lỗi khác nhau theo owner/tenant/existence | Response trung tính và đánh giá side channel |
-| Ghi thiếu sự kiện DENY | Raw implementation/self-invocation/worker bypass | Audit join-point coverage, guard sát dữ liệu |
-| Mọi exception đều báo `ACCESS_DENIED` | Catch-all không phân biệt lỗi policy và lỗi nghiệp vụ | Enum quyết định/lỗi rõ ràng, preserve cause ở nơi phù hợp |
-| DENY vẫn gọi method đích | Advice log rồi proceed | Nhánh DENY phải chặn, test invocation count |
-| Log bị tách thành sự kiện giả | Chuỗi tùy ý chứa CR/LF/quote | Structured writer, escape theo format và bounded fields |
-| Log nổ bộ nhớ | Serialize object lớn rồi cắt | Chỉ dựng schema an toàn, chặn trước serializer |
-| Sink lỗi khiến thao tác bất ngờ được phép | Catch lỗi log và chạy đường mặc định | Giữ quyết định quyền độc lập với ghi telemetry |
-| Sink lỗi làm hệ thống treo | Unbounded blocking/log queue | Timeout, bounded queue và chính sách degrade rõ |
-| Event DENY bị trùng | Cùng logical request qua nhiều advice/retry | Event ID, correlation và aggregation semantics |
-| Log chứa resource ID dù deny | “Để debug” tự ghi raw ID | Chỉ dùng reference an toàn trong kênh điều tra có quyền |
-| Metric tăng cardinality | Dùng user/resource ID làm nhãn | Nhãn action/reason cố định, điều tra chi tiết ở kho khác |
+| `DENY` logs contain emails/tokens | Logging raw principal, claims, or args | Allowlist fields, redact/omit before serialization |
+| Caller learns whether document exists | Error messages vary by owner/tenant/existence | Neutral responses and side-channel evaluation |
+| Missing `DENY` events | Raw implementations/self-invocation/worker bypasses | Audit join-point coverage, guard near data |
+| Every exception reports `ACCESS_DENIED` | Catch-all blurs policy vs. business errors | Explicit decision/error enums, preserve cause appropriately |
+| `DENY` still calls target method | Advice logs then proceeds | `DENY` branch must block; assert invocation counts |
+| Logs split into forged events | Arbitrary strings contain CR/LF/quotes | Structured writers, format escaping, and bounded fields |
+| Log memory explosion | Serializing huge objects then truncating | Build only safe schemas, block before serializers |
+| Sink failure accidentally grants access | Catching log errors and taking default path | Keep access decisions independent of telemetry writes |
+| Sink failure hangs the system | Unbounded blocking/log queues | Timeouts, bounded queues, explicit degradation policies |
+| Duplicate `DENY` events | Same logical request hits multiple advices/retries | Event IDs, correlation, and aggregation semantics |
+| Logs include resource ID on deny | "For debugging" logs raw IDs | Use safe references only inside authorized investigative channels |
+| Metric cardinality explodes | Using user/resource IDs as labels | Fixed action/reason labels; detailed investigation in another store |
 
-## 19. Quy trình áp dụng
+## 19. Implementation Workflow
 
-**Bước 1 — Liệt kê thao tác bảo vệ.** Chọn business operation, pointcut và chính sách cụ thể; không dựa chỉ vào getter, setter hay URL. Mỗi action có hợp đồng về dữ liệu kiểm tra và phản hồi khi deny.
+**Step 1 — Enumerate protected operations.** Select business operations, pointcuts, and explicit policies; never rely solely on getters, setters, or URLs. Each action defines a contract for checked data and denial responses.
 
-**Bước 2 — Xây dựng PDP và PEP có phân loại.** Quyết định có dạng typed `ALLOW/DENY/INDETERMINATE`; khi không đủ bằng chứng allow thì chặn. Bảo đảm thiếu policy metadata bị phát hiện, không được mặc nhiên public.
+**Step 2 — Build classified PDP and PEP.** Decisions are typed `ALLOW/DENY/INDETERMINATE`; block whenever allow evidence is lacking. Ensure missing policy metadata is detected rather than implicitly treated as public.
 
-**Bước 3 — Định nghĩa event contract.** Chỉ khai báo các trường và mã lý do đã duyệt, có giới hạn byte và ngữ nghĩa correlation. Tách protected audit khỏi log thường và metric.
+**Step 3 — Define the event contract.** Declare only approved fields and reason codes, with byte limits and correlation semantics. Separate protected audits from routine logs and metrics.
 
-**Bước 4 — Phát DENY đúng điểm.** Trước side effect, không proceed nếu bị từ chối, không ghi raw exception/args. Ở tầng khác có guard riêng cần xác định event owner để tránh trùng không kiểm soát.
+**Step 4 — Emit `DENY` at the right point.** Before side effects, never proceed when denied, never log raw exceptions/args. Where lower layers have separate guards, define event ownership to prevent uncontrolled duplicates.
 
-**Bước 5 — Bảo vệ kho audit.** Xác định mức bền vững, quyền đọc, retention, integrity, cơ chế quá tải và lỗi sink. Với audit bắt buộc, chọn giao dịch/append-only mechanism phù hợp.
+**Step 5 — Secure the audit store.** Specify durability, read rights, retention, integrity, overload behavior, and sink error handling. For mandatory audits, pick suitable transactional/append-only mechanisms.
 
-**Bước 6 — Kiểm thử theo mô hình đe dọa.** Thử sai tenant, sai owner, resource thiếu, policy unavailable, canary secret, bypass AOP, async/retry, log injection và sink failure. Kiểm tra cả client response, audit store và metric thực.
+**Step 6 — Test against the threat model.** Test wrong tenant, wrong owner, missing resource, policy unavailable, secret canaries, AOP bypasses, async/retries, log injection, and sink failures. Inspect client responses, audit stores, and real metrics.
 
-### Checklist rà soát cuối
+### Final Review Checklist
 
-- [ ] Không cho phép thao tác khi PDP trả `DENY` hoặc không thể quyết định allow.
-- [ ] Mọi ranh giới thao tác nhạy cảm được enforce; có kiểm tra coverage.
-- [ ] Nhánh bị từ chối **không gọi proceed/target**, không tạo side effect.
-- [ ] Log DENY chỉ gồm trường allowlist; không có raw args, token, object, exception hay private resource data.
-- [ ] Mã action/reason, kích thước event và nguồn correlation được kiểm soát.
-- [ ] Caller không nhận thông tin về resource/tenant/owner bị cấm.
-- [ ] Có kế hoạch giảm rò qua status, timing, cache và response length.
-- [ ] Kênh audit có phân quyền, retention, integrity và chính sách khi sink lỗi.
-- [ ] Dị bộ/retry không dùng sai principal, không nhân bản dữ liệu nhạy cảm hoặc làm sai số đếm.
-- [ ] Test canary và integration chứng minh không leak ở response, log, trace, metric và audit.
-- [ ] Kiểm tra quyền sát side effect đối với trạng thái có thể đổi giữa check và use.
+- [ ] Operations are never allowed when the PDP returns `DENY` or cannot decide allow.
+- [ ] All sensitive operation boundaries are enforced; coverage is verified.
+- [ ] Denied branches **never call proceed/target** and create zero side effects.
+- [ ] `DENY` logs use allowlisted fields only; no raw args, tokens, objects, exceptions, or private resource data.
+- [ ] Action/reason codes, event sizes, and correlation sources are controlled.
+- [ ] Callers learn nothing about forbidden resources/tenants/owners.
+- [ ] Plans exist to minimize leaks via status, timing, caching, and response length.
+- [ ] Audit channels enforce permissions, retention, integrity, and sink-failure policies.
+- [ ] Async/retries do not use wrong principals, duplicate sensitive data, or distort counts.
+- [ ] Canary and integration tests prove zero leaks across responses, logs, traces, metrics, and audits.
+- [ ] Permissions are checked close to side effects for state that can change between check and use.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**Một quyết định từ chối có ích cho điều tra chỉ khi nó được ghi bằng dữ liệu tối thiểu, đáng tin và đúng ngữ nghĩa.** AOP giúp đặt PEP và audit ở cùng ranh giới nghiệp vụ, nhưng không tự bảo đảm rằng mọi lời gọi đều đi qua advice, rằng log không lộ secret, hoặc rằng audit store có độ bền cần thiết. Cần kết hợp **fail-closed enforcement, sự kiện allowlist, phản hồi công khai trung tính, bảo vệ sink và kiểm thử mọi đường đi** để ghi nhận `DENY` mà không biến hệ thống quan sát thành một kênh tiết lộ dữ liệu.
+**A denial decision helps investigations only when recorded with minimal, trustworthy, and semantically accurate data.** AOP helps co-locate PEPs and auditing at business boundaries, yet does not guarantee all calls traverse advice, that logs omit secrets, or that audit stores meet durability needs. Combine **fail-closed enforcement, allowlisted events, neutral public responses, sink protection, and all-path testing** to record `DENY` events without turning observability into a data-leakage channel.

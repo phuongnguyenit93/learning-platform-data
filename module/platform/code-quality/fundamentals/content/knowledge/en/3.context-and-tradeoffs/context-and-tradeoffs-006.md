@@ -1,156 +1,156 @@
-# Lựa chọn mức bảo đảm phù hợp với rủi ro
+# Choosing Assurance Levels Commensurate with Risk
 
-> **Chương:** Bối cảnh và đánh đổi  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Context and Trade-Offs  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the properties that determine whether source code is reliable, understandable, and changeable.
 
-Không phải mọi thay đổi mã nguồn đều cần cùng một mức kiểm tra trước khi đưa vào sử dụng. Sửa một câu mô tả trên trang trợ giúp và sửa công thức tính tiền thanh toán có thể chỉ chênh nhau vài dòng mã, nhưng **hậu quả khi xảy ra lỗi** rất khác nhau. Vì thế, quyết định về review, kiểm thử, phân tích bảo mật, thử tải và cách phát hành phải dựa trên rủi ro của thay đổi trong **bối cảnh hệ thống**, thay vì chỉ dựa vào số dòng code hoặc cảm giác rằng mã “đơn giản”.
+Not every source code change needs the exact same level of verification before going live. Editing a sentence on a help page and editing a checkout pricing formula may differ by only a few lines of code, yet the **consequences when an error occurs** are very different. Therefore, decisions about reviews, testing, security analysis, load testing, and release methods must be based on the risk of the change in the **system context**, rather than just line count or a gut feeling that code is “simple”.
 
-Trong học phần này, **mức bảo đảm** là mức độ tin cậy có căn cứ mà nhóm có thể đạt được từ những bằng chứng như kết quả kiểm thử, review, phân tích, giám sát và khả năng phục hồi. Nó **không phải lời cam kết chắc chắn 100% không có lỗi**. Mục tiêu là chọn các biện pháp đủ sức phát hiện hoặc hạn chế những sai hỏng quan trọng nhất, với chi phí và thời gian hợp lý.
+In this module, **assurance level** is the justified degree of confidence a team can achieve from evidence such as test results, reviews, analysis, monitoring, and recoverability. It is **not a 100% guarantee of zero bugs**. The goal is to select measures strong enough to detect or contain the most important failures at a reasonable cost and timeframe.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **rủi ro**, **biện pháp kiểm soát** và **bằng chứng bảo đảm**.
-- Ước lượng rủi ro của một thay đổi dựa trên xác suất sai hỏng, mức độ tác động, phạm vi ảnh hưởng và khả năng khôi phục.
-- Chọn kỹ thuật xác minh phù hợp với loại sai hỏng cần ngăn ngừa.
-- Đặt điều kiện chấp nhận trước phát hành và biết khi nào cần nâng hoặc hạ mức bảo đảm.
+- Distinguish between **risk**, **controls**, and **assurance evidence**.
+- Estimate a change's risk based on failure likelihood, impact severity, blast radius, and recoverability.
+- Select verification techniques suited to the types of failures to be prevented.
+- Set pre-release acceptance criteria and know when to raise or lower assurance levels.
 
-## 1. Vì sao không thể áp dụng một mức kiểm tra cho mọi thay đổi?
+## 1. Why Can't One Verification Level Apply to Every Change?
 
-Xét bốn tình huống trong một hệ thống bán hàng:
+Consider four scenarios in a retail system:
 
-| Thay đổi | Sai hỏng đáng lo | Hậu quả có thể xảy ra | Nhu cầu bảo đảm |
+| Change | Concerning failure | Potential consequence | Assurance need |
 | --- | --- | --- | --- |
-| Chỉnh lỗi chính tả trong phần mô tả sản phẩm | Hiển thị sai hoặc mất định dạng | Chủ yếu ảnh hưởng trải nghiệm đọc | Kiểm tra hiển thị, review phù hợp phạm vi |
-| Thay đổi bộ lọc tìm kiếm | Bỏ sót sản phẩm hợp lệ, phân trang sai | Khách không tìm được hàng; giảm khả năng mua | Kiểm thử điều kiện lọc, dữ liệu biên và tích hợp tìm kiếm |
-| Thay đổi công thức tính tổng tiền | Tính thiếu hoặc thừa tiền | Sai giao dịch, khiếu nại, đối soát khó | Kiểm thử chặt ở ranh giới, đối chiếu nghiệp vụ và đường đi thanh toán |
-| Thay đổi kiểm tra quyền truy cập đơn hàng | Người dùng xem được đơn của người khác | Lộ dữ liệu, vi phạm kỳ vọng bảo mật | Kiểm thử phân quyền âm tính, review bảo mật và giám sát |
+| Fix a typo in product description | Broken display or lost formatting | Mainly affects reading experience | Display check, review proportional to scope |
+| Modify search filter | Missing valid products, broken pagination | Customers cannot find items; lower conversion | Filter condition tests, boundary data, and search integration |
+| Modify total price formula | Undercharging or overcharging | Wrong transactions, disputes, difficult reconciliation | Strict boundary testing, business cross-checks, and payment path |
+| Modify order access-control check | Users see other users' orders | Data leak, violated security expectations | Negative authorization tests, security review, and monitoring |
 
-Bảng trên chỉ là minh họa, **không phải thang phân loại mặc định**. Ví dụ, thay đổi một dòng chữ pháp lý bắt buộc có thể có tác động lớn; sửa bộ lọc trên trang quản trị nội bộ cũng có thể ít rủi ro hơn bộ lọc dùng trong dịch vụ khẩn cấp. Bối cảnh quyết định mức độ nghiêm trọng.
+The table above is illustrative only, **not a default classification scale**. For example, changing a mandatory legal disclaimer can have major impact; fixing a filter on an internal admin page may carry less risk than a filter used in an emergency service. Context determines severity.
 
-Nếu mọi thay đổi đều phải trải qua quy trình nặng nhất, nhóm mất thời gian mà không chắc tăng chất lượng tương ứng. Nếu mọi thay đổi đều chỉ được kiểm tra sơ sài, những lỗi ít gặp nhưng gây tổn thất lớn có thể lọt ra môi trường thật.
+If every change must go through the heaviest process, the team wastes time without necessarily improving quality proportionally. If every change is checked only superficially, rare bugs with severe losses can slip into production.
 
-**Nguyên tắc thực hành:** giữ một nền tảng chất lượng nhất quán, sau đó bổ sung độ sâu kiểm tra theo rủi ro riêng của thay đổi.
+**Practical principle:** maintain a consistent baseline of quality, then add verification depth based on the specific risk of the change.
 
-## 2. Ba khái niệm cần tách bạch
+## 2. Three Concepts to Keep Separate
 
-### 2.1. Rủi ro là khả năng gặp sai hỏng và hậu quả của nó
+### 2.1. Risk Is the Likelihood of Failure and Its Consequences
 
-Một cách suy nghĩ đơn giản:
+A simple way to think about it:
 
 ```text
-Rủi ro ≈ Khả năng xảy ra sai hỏng × Mức độ tác động khi xảy ra
+Risk ≈ Likelihood of failure × Impact severity when it occurs
 ```
 
-Đây là mô hình tư duy, **không phải công thức đủ để tính chính xác rủi ro**. Khi chưa có dữ liệu xác suất đáng tin cậy, nên dùng mức định tính và ghi rõ giả định thay vì gán những con số có vẻ chính xác.
+This is a mental model, **not a formula sufficient to calculate risk precisely**. When reliable probability data is unavailable, use qualitative levels and state assumptions clearly instead of assigning numbers that only look precise.
 
-Khi đánh giá một thay đổi, cần xét:
+When assessing a change, consider:
 
-- **Khả năng sai hỏng:** điều kiện phức tạp, mã mới, vùng mã ít hiểu, phụ thuộc ngoài, mức độ thay đổi dữ liệu hoặc giao thức.
-- **Tác động:** sai tiền, mất dữ liệu, lộ thông tin, gián đoạn dịch vụ, ảnh hưởng an toàn, nghĩa vụ pháp lý hoặc uy tín.
-- **Mức độ phơi nhiễm:** bao nhiêu người, yêu cầu, giao dịch hay hệ thống sẽ đi qua phần mã đó.
-- **Khả năng phát hiện:** lỗi có bị phát hiện sớm bằng kiểm thử, cảnh báo, đối soát, hay chỉ xuất hiện khi khách hàng khiếu nại?
-- **Khả năng phục hồi:** có thể tắt tính năng hoặc hoàn tác không; dữ liệu, giao dịch hay thông tin đã lộ có thể khôi phục được đến đâu?
+- **Likelihood of failure:** complex conditions, new code, poorly understood areas, external dependencies, scale of data or protocol changes.
+- **Impact:** financial errors, data loss, information exposure, service disruption, safety, legal obligations, or reputation.
+- **Exposure:** how many users, requests, transactions, or systems pass through that code.
+- **Detectability:** will bugs be caught early by tests, alerts, or reconciliation, or only surface through customer complaints?
+- **Recoverability:** can the feature be turned off or reverted; to what extent can data, transactions, or leaked information be recovered?
 
-Các yếu tố sau không nhất thiết là những số hạng trong cùng một phép nhân. Chúng giúp **điều chỉnh mức ưu tiên** và xác định loại biện pháp kiểm soát cần thiết.
+These latter factors are not necessarily terms in a single multiplication. They help **adjust priority** and determine the types of controls needed.
 
-### 2.2. Biện pháp kiểm soát là điều nhóm làm để giảm rủi ro
+### 2.2. Controls Are What the Team Does to Reduce Risk
 
-Ví dụ: thêm kiểm thử biên để giảm khả năng lỗi so sánh; kiểm soát phân quyền để ngăn truy cập sai; triển khai theo nhóm nhỏ để giới hạn phạm vi ảnh hưởng; giám sát đối soát để phát hiện sai giao dịch.
+For example: adding boundary tests to reduce comparison bugs; enforcing authorization checks to block unauthorized access; rolling out to a small cohort to limit blast radius; monitoring reconciliations to detect transaction discrepancies.
 
-Một số biện pháp **ngăn lỗi**, một số **phát hiện lỗi**, một số **giảm hậu quả sau khi lỗi xảy ra**. Không nên coi chúng là thay thế hoàn toàn cho nhau.
+Some controls **prevent bugs**, some **detect bugs**, and some **reduce impact after a bug occurs**. They should not be treated as complete substitutes for one another.
 
-### 2.3. Bằng chứng bảo đảm là kết quả kiểm tra được
+### 2.3. Assurance Evidence Is a Verifiable Result
 
-Ví dụ:
+Examples:
 
-- Bộ kiểm thử chứa ca `discount == subtotal` và kết quả chạy trên phiên bản đang xét.
-- Biên bản review chứng minh đã đối chiếu thuật toán với quy tắc tính tiền.
-- Kết quả thử tải trên tải và cấu hình được mô tả cụ thể.
-- Kiểm thử phân quyền xác nhận người dùng A không thể đọc đơn hàng của B.
-- Thông số giám sát, cảnh báo và quy trình phản ứng đã được thực hành.
+- A test suite containing `discount == subtotal` and its execution result on the candidate version.
+- A review record demonstrating the algorithm was cross-checked against pricing rules.
+- Load test results under explicitly described load and configuration.
+- Authorization tests confirming User A cannot read User B's orders.
+- Monitoring, alerting, and response procedures that have been rehearsed.
 
-Các câu như “đã test rồi”, “code nhỏ thôi” hay “người viết rất có kinh nghiệm” **chưa đủ là bằng chứng** nếu không nói rõ đã kiểm tra điều gì, với phiên bản và điều kiện nào.
+Statements like “already tested”, “the code is small”, or “the author is very experienced” **are not sufficient evidence** unless they state what was checked, on which version, and under what conditions.
 
-## 3. Đánh giá rủi ro trước khi chọn kỹ thuật
+## 3. Assessing Risk Before Choosing Techniques
 
-Một quy trình gọn có thể bắt đầu từ **đường đi của lỗi**: điều gì có thể sai, vì sao có thể sai, ai chịu ảnh hưởng và có thể phát hiện/khắc phục bằng cách nào?
+A compact process can start from the **failure path**: what can go wrong, why could it go wrong, who is affected, and how can it be detected or remediated?
 
-### Bước 1: Xác định phạm vi và hành vi mong đợi
+### Step 1: Define Scope and Expected Behavior
 
-Ghi lại phần mã thay đổi, nơi gọi đến nó, dữ liệu đầu vào/đầu ra, tác dụng phụ và những hợp đồng phải giữ. Xác định yêu cầu về tính đúng đắn, bảo mật, hiệu năng, độ tin cậy, khả năng bảo trì và khả năng vận hành có liên quan.
+Record the changed code, its callers, input/output data, side effects, and contracts that must hold. Identify relevant requirements for correctness, security, performance, reliability, maintainability, and operability.
 
-Ví dụ, sửa hàm `calculatePayableVnd()` không chỉ là sửa phép trừ: kết quả có thể được dùng để tạo giao dịch thanh toán, ghi hóa đơn, cấp điểm tích lũy và hoàn tiền.
+For example, modifying `calculatePayableVnd()` is not just modifying a subtraction: the result may be used to create payment transactions, issue invoices, award loyalty points, and process refunds.
 
-### Bước 2: Liệt kê các tình huống sai hỏng có ý nghĩa
+### Step 2: List Meaningful Failure Scenarios
 
-Đừng chỉ hỏi “hàm có chạy không?”. Hãy thử hỏi:
+Do not just ask “does the function run?”. Try asking:
 
-1. Điều kiện biên hoặc đầu vào bất thường nào làm kết quả sai?
-2. Hai yêu cầu đồng thời, thông điệp gửi lại hoặc đối tác bị gián đoạn có tạo hành vi bất ngờ không?
-3. Người dùng sai quyền có thể kích hoạt luồng xử lý này không?
-4. Thất bại có làm thay đổi dữ liệu hoặc phát sinh tác dụng không thể thu hồi không?
-5. Người vận hành biết lỗi xảy ra bằng tín hiệu nào?
+1. Which boundary conditions or unusual inputs produce wrong results?
+2. Do two concurrent requests, retried messages, or a disrupted partner create unexpected behavior?
+3. Can a user with wrong permissions trigger this processing flow?
+4. Does a failure mutate data or produce irreversible side effects?
+5. By what signals will operators know an error occurred?
 
-### Bước 3: Xếp mức rủi ro có giải thích
+### Step 3: Assign Risk Levels with Explanations
 
-Có thể dùng ma trận định tính để hỗ trợ thảo luận:
+A qualitative matrix can support discussion:
 
-| Khả năng xảy ra \ Tác động | Thấp | Trung bình | Cao |
+| Likelihood \ Impact | Low | Medium | High |
 | --- | --- | --- | --- |
-| **Thấp** | Thấp | Thấp hoặc trung bình | Cao cần xem xét kỹ |
-| **Trung bình** | Thấp hoặc trung bình | Trung bình | Cao |
-| **Cao** | Trung bình | Cao | Cao |
+| **Low** | Low | Low or medium | High, needs close scrutiny |
+| **Medium** | Low or medium | Medium | High |
+| **High** | Medium | High | High |
 
-Những ô “cần xem xét” nhắc nhóm rằng một lỗi **hiếm nhưng gây tổn thất nghiêm trọng** vẫn xứng đáng được kiểm tra kỹ. Ma trận là công cụ trao đổi, không tự động quyết định có được phát hành hay không.
+The “needs scrutiny” cells remind the team that a **rare bug causing severe loss** still deserves thorough checking. The matrix is a communication tool; it does not automatically decide whether a release can proceed.
 
-Mỗi đánh giá nên kèm một câu ngắn:
+Each assessment should include a short sentence:
 
-> “Thay đổi quy tắc miễn phí giao hàng có tác động tài chính trung bình, nhiều giao dịch sử dụng, điều kiện dễ sai tại ngưỡng và có thể phát hiện chậm nếu thiếu đối soát; vì vậy ưu tiên kiểm thử biên, tích hợp và theo dõi doanh thu/phí.”
+> “Changing the free-shipping rule has medium financial impact, high transaction volume, easily broken threshold conditions, and slow detection without reconciliation; therefore prioritize boundary tests, integration tests, and revenue/fee monitoring.”
 
-### Bước 4: Xác định rủi ro còn lại
+### Step 4: Identify Residual Risk
 
-Sau khi áp dụng kiểm soát, vẫn có thể tồn tại rủi ro chưa được loại bỏ. Hãy ghi rõ điều chưa kiểm chứng, người có quyền chấp nhận rủi ro đó theo quy trình của nhóm, và kế hoạch theo dõi. Không nên diễn đạt “100% test pass” thành “100% an toàn”.
+After applying controls, uneliminated risk may still remain. State clearly what remains unverified, who has authority to accept that risk under team processes, and the monitoring plan. Do not translate “100% tests pass” into “100% safe”.
 
-## 4. Chọn mức bảo đảm theo rủi ro
+## 4. Selecting Assurance Levels Based on Risk
 
-Có thể chia thành ba **mức tham khảo** để thảo luận. Một tổ chức có thể dùng cách đặt tên hoặc tiêu chí khác; không nên coi bảng dưới là tiêu chuẩn bắt buộc cho mọi dự án.
+Three **reference levels** can be used for discussion. An organization may use different naming or criteria; do not treat the table below as a mandatory standard for all projects.
 
-| Mức | Thay đổi điển hình | Bằng chứng nên ưu tiên | Điều kiện trước phát hành |
+| Level | Typical change | Evidence to prioritize | Pre-release conditions |
 | --- | --- | --- | --- |
-| **Cơ bản** | Thay đổi trình bày ít tác động, dễ hoàn tác | Review phù hợp, kiểm tra hiển thị hoặc kiểm thử nhỏ, các kiểm tra nền tảng của dự án | Hành vi được mong đợi và không có lỗi thấy được trong phạm vi tác động |
-| **Tăng cường** | Logic nghiệp vụ thường xuyên sử dụng, nhiều nhánh hoặc tích hợp | Kiểm thử đơn vị và biên, kiểm thử tích hợp, review quy tắc, kiểm tra hồi quy vùng bị ảnh hưởng | Các kịch bản quan trọng và tích hợp liên quan đạt yêu cầu; lỗi nghiêm trọng đã được xử lý |
-| **Nghiêm ngặt** | Thanh toán, phân quyền, dữ liệu nhạy cảm, dịch vụ quan trọng hoặc khó phục hồi | Chứng minh quy tắc qua ca kiểm thử/đối soát, kiểm thử thất bại và cạnh tranh, review chuyên môn phù hợp, thử tải hoặc phân tích bảo mật khi liên quan, kế hoạch giám sát và ứng phó | Bằng chứng cho các tình huống gây thiệt hại lớn đã được kiểm tra; rủi ro còn lại được đánh giá và chấp nhận có căn cứ |
+| **Basic** | Low-impact presentation changes, easy to revert | Proportional review, visual check or small tests, project baseline checks | Expected behavior works with no visible defects in the affected scope |
+| **Enhanced** | Frequently used business logic, multiple branches, or integrations | Unit and boundary tests, integration tests, rule review, regression checks on affected areas | Critical scenarios and relevant integrations pass; severe defects resolved |
+| **Rigorous** | Payments, authorization, sensitive data, critical services, or hard-to-recover paths | Rule verification via test cases/reconciliation, failure and concurrency testing, appropriate specialist review, load tests or security analysis where relevant, monitoring and response plan | Evidence for high-loss scenarios has been verified; residual risks are evaluated and accepted with justification |
 
-Mức cao **không có nghĩa phải chạy mọi loại công cụ**. Thử tải ít giá trị nếu thay đổi chỉ liên quan đến một kiểm tra quyền truy cập tần suất thấp; kiểm thử phân quyền lại là trọng tâm của trường hợp đó. Mức bảo đảm đúng là **độ sâu và loại bằng chứng khớp với cách hệ thống có thể hỏng**.
+A high level **does not mean running every possible tool**. Load testing adds little value if a change only affects a low-frequency access check; authorization testing is the focus in that case. The right assurance level means **depth and type of evidence match how the system can fail**.
 
-Ngược lại, những kiểm tra nền tảng có giá trị cho toàn dự án (ví dụ biên dịch, kiểm tra định dạng, bộ kiểm thử cốt lõi) thường vẫn chạy cho mọi thay đổi. Phân cấp rủi ro giúp bổ sung kiểm tra thích hợp, không phải lý do để bỏ những bảo vệ cơ bản sẵn có.
+Conversely, baseline checks valuable across the whole project (e.g., compilation, formatting checks, core test suites) typically still run for every change. Risk tiering adds targeted checks; it is not an excuse to drop existing baseline protections.
 
-## 5. Ghép từng rủi ro với kỹ thuật kiểm chứng
+## 5. Matching Each Risk to Verification Techniques
 
-| Rủi ro cần kiểm soát | Kỹ thuật phù hợp | Giới hạn cần hiểu |
+| Risk to control | Appropriate technique | Limits to understand |
 | --- | --- | --- |
-| Sai công thức, sai điều kiện ngưỡng | Unit test, thử nghiệm giá trị biên, so sánh với ví dụ nghiệp vụ độc lập | Chỉ xác minh những trường hợp hoặc thuộc tính đã được mô tả |
-| Thay đổi làm hỏng hành vi cũ | Regression test, kiểm tra luồng người dùng có ảnh hưởng | Bộ kiểm thử cũ có thể thiếu tình huống mới |
-| Sai hợp đồng API, sai kiểu dữ liệu, sai tương tác dịch vụ | Contract test, integration test với cấu hình sát thực tế | Môi trường thử có thể khác thực tế |
-| Thao tác lặp, tranh chấp dữ liệu, lỗi do đồng thời | Kiểm thử gửi lại yêu cầu, concurrency test, kiểm tra tính idempotent và tính toàn vẹn dữ liệu | Thử nghiệm khó bao phủ mọi lịch xen kẽ |
-| Truy cập sai quyền, lộ dữ liệu | Threat modeling gọn, review luồng phân quyền, kiểm thử âm tính, công cụ phân tích thích hợp | Quét tự động không thay thế hiểu mô hình quyền |
-| Chậm, quá tải hoặc dùng tài nguyên quá mức | Benchmark có điều kiện rõ ràng, load/stress test, đo chỉ số latency và tài nguyên | Kết quả phụ thuộc dữ liệu, tải và môi trường |
-| Lỗi chỉ xuất hiện sau phát hành | Rollout từng phần, log/metric có chủ đích, cảnh báo, quy trình khôi phục | Giám sát chủ yếu giúp phát hiện/giảm tác động sau khi lỗi đã xuất hiện |
+| Wrong formula, wrong threshold condition | Unit tests, boundary-value testing, comparison with independent business examples | Only verifies described cases or properties |
+| Change breaks old behavior | Regression tests, checking affected user flows | Existing test suite may lack new scenarios |
+| Wrong API contract, wrong data types, wrong service interaction | Contract tests, integration tests with realistic configuration | Test environment may differ from production |
+| Duplicate actions, data races, concurrency bugs | Request-retry testing, concurrency tests, idempotency and data-integrity checks | Testing struggles to cover every interleaving schedule |
+| Unauthorized access, data leak | Lightweight threat modeling, authorization flow review, negative tests, appropriate analysis tools | Automated scanning does not replace understanding the permission model |
+| Slow, overloaded, or excessive resource use | Benchmarks with clear conditions, load/stress tests, measuring latency and resource metrics | Results depend on data, load, and environment |
+| Bugs appearing only after release | Gradual rollout, purposeful logs/metrics, alerts, recovery procedures | Monitoring mainly helps detect/mitigate after a bug has occurred |
 
-**Kiểm thử, review và giám sát trả lời những câu hỏi khác nhau.** Một bộ unit test xanh không chứng minh hệ thống bảo toàn dữ liệu khi kết nối bị ngắt; một dashboard tốt không chứng minh thuật toán đúng cho giá trị biên.
+**Testing, reviews, and monitoring answer different questions.** A green unit test suite does not prove the system preserves data when a connection drops; a good dashboard does not prove the algorithm is right at boundary values.
 
-## 6. Ví dụ thực hành Java: điều chỉnh độ sâu bảo đảm cho phép tính tiền
+## 6. Java Practical Example: Calibrating Assurance Depth for Payment Calculation
 
-Giả sử một ứng dụng bán hàng tính số tiền khách phải trả theo quy tắc:
+Suppose a retail app computes the amount a customer must pay according to these rules:
 
-- `subtotalVnd` là tổng tiền hàng hợp lệ trước khi áp dụng khoản giảm đang xét.
-- `discountVnd` không âm và không lớn hơn `subtotalVnd`.
-- Kết quả phải bằng `subtotalVnd - discountVnd`, không âm.
-- Các giá trị dùng đơn vị đồng Việt Nam kiểu `long`.
+- `subtotalVnd` is the valid item subtotal before applying the discount under consideration.
+- `discountVnd` is non-negative and not greater than `subtotalVnd`.
+- The result must equal `subtotalVnd - discountVnd`, non-negative.
+- Values use Vietnamese dong in `long`.
 
-Đây là ví dụ minh họa; hệ thống thực tế có thể có thuế, làm tròn, phí vận chuyển, nhiều chương trình khuyến mãi và các quy tắc khác.
+This is an illustrative example; real systems may include taxes, rounding, shipping fees, multiple promotions, and other rules.
 
-### 6.1. Mã rõ ràng là điểm khởi đầu, chưa phải bằng chứng đủ
+### 6.1. Clear Code Is a Starting Point, Not Sufficient Evidence
 
 ```java
 public final class CheckoutPricing {
@@ -166,11 +166,11 @@ public final class CheckoutPricing {
 }
 ```
 
-Hàm ngắn, dễ đọc và thể hiện một phần hợp đồng dữ liệu. Tuy nhiên, vì kết quả có thể quyết định **số tiền thực sự thu từ khách**, đánh giá rủi ro phải xét cả việc hàm này được gọi ở đâu và kết quả được ghi, gửi, hoặc sử dụng lại như thế nào.
+The function is short, readable, and expresses part of the data contract. However, because the result can determine the **actual amount charged to the customer**, risk assessment must also examine where this function is called and how the result is stored, transmitted, or reused.
 
-### 6.2. Chọn bằng chứng sát với quy tắc
+### 6.2. Choosing Evidence Close to the Rules
 
-Với JUnit 5, những ca kiểm thử cơ bản có thể là:
+With JUnit 5, basic test cases might look like:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -205,136 +205,136 @@ class CheckoutPricingTest {
 }
 ```
 
-Các phép thử này bảo vệ một số ranh giới quan trọng, nhưng chưa đủ để đưa ra kết luận “thanh toán an toàn”. Với mọi đầu vào hợp lệ, ta còn có thể kiểm tra các **thuộc tính**:
+These tests protect several important boundaries, yet are not enough to conclude “checkout is safe”. For all valid inputs, we can also check **properties**:
 
 ```text
 0 <= payableVnd <= subtotalVnd
 payableVnd + discountVnd == subtotalVnd
 ```
 
-Vì `0 <= discountVnd <= subtotalVnd <= Long.MAX_VALUE`, phép cộng trong thuộc tính thứ hai không vượt giới hạn `long` nếu các giá trị đúng như hợp đồng ví dụ. Kiểm thử dựa trên thuộc tính có thể bổ sung độ bao phủ cho nhiều giá trị thay vì chỉ một vài ví dụ thủ công.
+Because `0 <= discountVnd <= subtotalVnd <= Long.MAX_VALUE`, the addition in the second property cannot overflow `long` if values obey the example contract. Property-based testing can add coverage across many values instead of only a few manual examples.
 
-### 6.3. Mở rộng bảo đảm theo đường đi giao dịch
+### 6.3. Extending Assurance Along the Transaction Path
 
-Giả sử giá trị trả về được gửi đến cổng thanh toán và lưu vào bảng đơn hàng. Những lỗi quan trọng có thể nằm **ngoài hàm tính tiền**:
+Suppose the returned value is sent to a payment gateway and saved to an orders table. Critical bugs may lie **outside the pricing function**:
 
-| Tình huống | Bằng chứng cần thêm |
+| Scenario | Additional evidence needed |
 | --- | --- |
-| Đơn hàng lưu một số tiền, yêu cầu thu tiền dùng số khác | Kiểm thử tích hợp đối chiếu tổng tiền đơn hàng với yêu cầu thanh toán |
-| Gọi lại yêu cầu sau timeout tạo hai lần thu tiền | Kiểm thử gửi lại yêu cầu và tính idempotent tại luồng thanh toán |
-| Khách sửa `orderId` trong yêu cầu | Kiểm thử phân quyền sở hữu đơn hàng ở điểm truy cập |
-| Dịch vụ khuyến mãi trả kết quả cũ | Kiểm tra hợp đồng dữ liệu, hành vi khi dữ liệu không đồng bộ hoặc dịch vụ lỗi |
-| Lỗi phát hiện sau khi có giao dịch thật | Theo dõi chênh lệch đối soát và quy trình xử lý giao dịch bị ảnh hưởng |
+| Order stores one amount, payment charge uses another | Integration test reconciling order total with payment request |
+| Retrying request after timeout creates two charges | Retry testing and idempotency checks on the payment flow |
+| Customer tampers with `orderId` in request | Order-ownership authorization tests at entry points |
+| Promotion service returns stale result | Data contract checks, behavior when data is out of sync or service fails |
+| Bug discovered after real transactions occur | Discrepancy monitoring in reconciliation and remediation procedures for affected transactions |
 
-Việc “rollback phiên bản” **không tự hoàn tác** tiền đã thu hoặc dữ liệu đã ghi. Với giao dịch khó đảo ngược, nhóm cần xác định cách ngăn tác động tiếp diễn, đối soát và sửa sai cho người dùng.
+“Rolling back a version” **does not automatically reverse** collected money or written data. For hard-to-reverse transactions, the team must define how to stop ongoing impact, reconcile, and make users whole.
 
-### 6.4. Cùng một hàm, yêu cầu bảo đảm có thể khác
+### 6.4. Same Function, Different Assurance Requirements
 
-Nếu hàm được dùng để **hiển thị giá tham khảo trong bản demo không kết nối giao dịch**, tác động của lỗi có thể thấp hơn. Nếu được dùng làm nguồn sự thật để **thu tiền thật ở quy mô lớn**, mức bảo đảm phải cao hơn rõ rệt. Độ phức tạp của đoạn Java không thay đổi, nhưng **bối cảnh sử dụng và hậu quả của lỗi** thay đổi.
+If the function is used to **display an indicative price in a demo unconnected to real transactions**, bug impact may be lower. If used as the source of truth to **collect real money at scale**, the assurance level must be significantly higher. The complexity of the Java snippet has not changed, but the **usage context and failure consequences** have.
 
-## 7. Xác lập điều kiện chấp nhận trước khi phát hành
+## 7. Establishing Pre-Release Acceptance Criteria
 
-Đừng đợi sát ngày phát hành mới quyết định “thế này đã đủ test chưa?”. Từ những rủi ro ưu tiên, nên định nghĩa trước **tiêu chí chấp nhận có thể kiểm tra**.
+Do not wait until right before release to decide “is this enough testing?”. From prioritized risks, define **verifiable acceptance criteria** upfront.
 
-Ví dụ với thay đổi phép tính tiền:
+Example for a pricing calculation change:
 
-1. Có đặc tả nhất quán cho tổng tiền, khoản giảm, đơn vị và điều kiện không hợp lệ.
-2. Kiểm thử các giá trị biên và trường hợp sai dữ liệu đạt kết quả mong đợi trên mã chuẩn bị phát hành.
-3. Luồng từ đơn hàng đến yêu cầu thanh toán qua kiểm thử tích hợp không làm lệch số tiền.
-4. Với đường đi có thể gửi yêu cầu lại, hành vi chống thu trùng được kiểm chứng.
-5. Những người có trách nhiệm đã xem xét các rủi ro còn lại theo cách làm của nhóm.
-6. Có cách nhận biết sai lệch sau phát hành và có người phụ trách phản ứng.
+1. Consistent specification exists for totals, discounts, units, and invalid conditions.
+2. Boundary values and invalid-data tests pass expected outcomes on the release-candidate code.
+3. Flow from order to payment request passes integration testing without amount discrepancies.
+4. For paths allowing retries, duplicate-charge prevention behavior is verified.
+5. Responsible stakeholders have reviewed residual risks per team process.
+6. Post-release discrepancy detection is in place with a designated responder.
 
-Tiêu chí cần **đo được và gắn với hành vi**, thay vì chỉ ghi “coverage trên X%” hoặc “chạy đủ X phút”. Độ phủ mã là một tín hiệu hữu ích, nhưng không chứng minh đã kiểm tra đúng trường hợp có rủi ro cao.
+Criteria need to be **measurable and tied to behavior**, rather than just stating “coverage over X%” or “run for X minutes”. Code coverage is a useful signal, but does not prove high-risk scenarios were checked.
 
-Tương tự, **không có lỗi trong thử tải** chỉ có ý nghĩa trong phạm vi tải, dữ liệu, cấu hình và thời gian đã thử. Luôn ghi điều kiện của bằng chứng để người khác hiểu giới hạn của nó.
+Similarly, **no errors during load testing** is meaningful only within the tested load, data, configuration, and duration. Always record the conditions of evidence so others understand its limits.
 
-## 8. Điều chỉnh mức bảo đảm theo tiến trình phát triển
+## 8. Adjusting Assurance Levels as Development Progresses
 
-Rủi ro không đứng yên. Một thay đổi có thể trở nên đáng lo hơn khi:
+Risk does not stand still. A change can become more concerning when:
 
-- Tính năng được mở cho nhiều khách hàng hoặc xử lý lượng dữ liệu lớn hơn.
-- Luồng xử lý bắt đầu tiếp xúc với dữ liệu nhạy cảm, tiền thật hoặc hệ thống bên ngoài.
-- Một lỗi trước đó bộc lộ trường hợp mà mô hình kiểm thử chưa tính đến.
-- Nhóm mất khả năng quan sát, giảm khả năng khôi phục hoặc thay đổi kiến trúc phụ thuộc.
+- The feature opens to more customers or processes larger data volumes.
+- The flow begins touching sensitive data, real money, or external systems.
+- A prior bug reveals a scenario the test model did not anticipate.
+- The team loses observability, loses recoverability, or changes dependency architecture.
 
-Ngược lại, rủi ro có thể giảm khi nhóm hiểu rõ miền nghiệp vụ hơn, đã xây dựng được kiểm thử hồi quy đáng tin cậy, giới hạn được tác động hoặc bổ sung cơ chế phục hồi. Việc hạ mức kiểm tra riêng cho một thay đổi vẫn phải dựa trên bằng chứng và phạm vi rủi ro thực tế.
+Conversely, risk can decrease when the team understands the domain better, builds reliable regression tests, limits blast radius, or adds recovery mechanisms. Lowering verification depth for a specific change must still rest on evidence and actual risk scope.
 
-Một chu trình thực dụng:
+A pragmatic cycle:
 
 ```mermaid
 flowchart TD
-    A["Mô tả thay đổi và bối cảnh"] --> B["Nhận diện kịch bản sai hỏng"]
-    B --> C["Đánh giá tác động và khả năng xảy ra"]
-    C --> D["Chọn kiểm soát và bằng chứng cần có"]
-    D --> E["Thực hiện review, kiểm thử, kiểm tra liên quan"]
-    E --> F{"Rủi ro còn lại chấp nhận được?"}
-    F -->|Chưa| D
-    F -->|Có| G["Phát hành theo phạm vi phù hợp"]
-    G --> H["Theo dõi, đối soát, học từ sự cố"]
+    A["Describe change and context"] --> B["Identify failure scenarios"]
+    B --> C["Assess impact and likelihood"]
+    C --> D["Select controls and required evidence"]
+    D --> E["Execute review, testing, and related checks"]
+    E --> F{"Is residual risk acceptable?"}
+    F -->|Not yet| D
+    F -->|Yes| G["Release within appropriate scope"]
+    G --> H["Monitor, reconcile, learn from incidents"]
     H --> B
 ```
 
-Khi phát hành theo từng phần, cần nắm rõ điều gì được giới hạn. Chỉ bật tính năng cho 1% người dùng có thể giới hạn phơi nhiễm của lỗi hiển thị, nhưng nếu 1% đó vẫn có giao dịch tiền không thể hoàn tác thì mức bảo đảm trước phát hành vẫn phải đủ nghiêm ngặt.
+When releasing gradually, be clear about what is being limited. Enabling a feature for only 1% of users can limit exposure for a display bug, yet if that 1% still executes irreversible financial transactions, pre-release assurance must still be sufficiently rigorous.
 
-## 9. Những đánh đổi và ngộ nhận thường gặp
+## 9. Common Trade-Offs and Misconceptions
 
-### “Tất cả đều phải có 100% code coverage”
+### “Everything must have 100% code coverage”
 
-Độ phủ cao có thể giúp phát hiện vùng mã chưa được thực thi trong kiểm thử, nhưng không nói lên chất lượng của các khẳng định (*assertion*) hay việc đã kiểm tra đúng luật nghiệp vụ. Nên ưu tiên trường hợp tác động lớn, giá trị biên, tương tác quan trọng và lỗi đã từng xảy ra.
+High coverage can uncover code paths not executed during tests, but says nothing about the quality of *assertions* or whether business rules were properly verified. Prioritize high-impact cases, boundary values, key interactions, and previously seen bugs.
 
-### “Chức năng ít dòng là ít rủi ro”
+### “Small changes mean low risk”
 
-Một dòng đổi dấu `>=` thành `>` ở ngưỡng miễn phí giao hàng có thể ảnh hưởng hàng nghìn đơn. Một thay đổi cấu hình nhỏ có thể mở quyền truy cập trái phép. Độ lớn thay đổi là thông tin tham khảo, không phải đại diện của hậu quả.
+A one-line change from `>=` to `>` on a free-shipping threshold can affect thousands of orders. A small configuration change can open unauthorized access. Change size is reference context, not a proxy for consequences.
 
-### “Đã có kiểm thử tự động thì không cần review”
+### “We have automated tests, so no review is needed”
 
-Kiểm thử tự động giỏi phát hiện hành vi lệch khỏi các trường hợp được mô tả. Review giúp tìm sai sót ngay trong mô tả, nhận diện tác dụng phụ hoặc nguy cơ bảo mật mà người viết test chưa dự liệu. Hai hoạt động bổ trợ nhau.
+Automated tests excel at catching behavior deviating from described cases. Reviews help catch mistakes in the description itself, side effects, or security risks the test author did not anticipate. The two activities complement each other.
 
-### “Hệ thống có thể rollback thì không cần kiểm tra kỹ”
+### “The system can roll back, so thorough checking isn't needed”
 
-Rollback có thể giảm thời gian gián đoạn, nhưng không xóa dữ liệu rò rỉ, không thu hồi mọi thông báo đã gửi và không tự sửa giao dịch sai. Khả năng phục hồi phải được đánh giá theo **loại tác động**, không chỉ theo thao tác triển khai.
+Rollback can shorten downtime, but does not delete leaked data, recall already-sent notifications, or automatically fix wrong transactions. Recoverability must be assessed by **impact type**, not merely by deployment action.
 
-### “Rủi ro cao thì phải dùng càng nhiều công cụ càng tốt”
+### “High risk means using as many tools as possible”
 
-Thêm công cụ không tự tạo ra bằng chứng hữu ích. Nếu lo ngại phân quyền thì phải kiểm tra khả năng truy cập sai; nếu lo ngại số tiền thì phải kiểm tra phép tính, đối soát và luồng thu tiền. Hãy đầu tư vào kiểm soát phù hợp với kịch bản sai hỏng.
+Adding tools does not automatically yield useful evidence. If worried about authorization, test unauthorized access; if worried about amounts, verify calculations, reconciliation, and payment flows. Invest in controls matched to failure scenarios.
 
-### “Một lần đánh giá rủi ro là đủ”
+### “One risk assessment is enough”
 
-Khi bối cảnh, tần suất sử dụng hoặc phụ thuộc thay đổi, bằng chứng cũ có thể không còn đại diện. Cần xem xét lại rủi ro khi có thay đổi đáng kể hoặc khi kết quả vận hành cho thấy giả định ban đầu không còn đúng.
+When context, usage frequency, or dependencies change, old evidence may no longer be representative. Revisit risk upon significant changes or when operational results show initial assumptions no longer hold.
 
-## 10. Bảng câu hỏi dành cho người review
+## 10. Reviewer Question Checklist
 
-| Câu hỏi | Nếu chưa trả lời được |
+| Question | If unanswered |
 | --- | --- |
-| Hành vi nào thay đổi và ở đâu được sử dụng? | Lần theo nơi gọi và dữ liệu liên quan trước khi đánh giá |
-| Sai hỏng nào gây tổn thất lớn nhất? | Viết kịch bản lỗi cụ thể, không chỉ ghi “có bug” |
-| Có trường hợp biên, đầu vào sai hoặc đồng thời nào quan trọng? | Thêm kiểm thử hoặc phân tích đúng trường hợp đó |
-| Cần kiểm tra tính đúng đắn, bảo mật, hiệu năng hay độ tin cậy nào? | Chọn kỹ thuật theo thuộc tính chất lượng bị đe dọa |
-| Bằng chứng hiện có xác minh được điều gì, trên phiên bản nào? | Bổ sung kết quả có thể truy vết; ghi rõ giới hạn |
-| Lỗi lọt ra sẽ được phát hiện và khôi phục thế nào? | Xây dựng tín hiệu giám sát và phương án xử lý phù hợp |
-| Ai có thẩm quyền chấp nhận rủi ro còn lại? | Áp dụng quy trình quyết định của nhóm trước phát hành |
+| Which behavior changes and where is it used? | Trace call sites and related data before evaluating |
+| Which failure causes the greatest loss? | Write concrete failure scenarios, not just “there's a bug” |
+| Are there important boundary, invalid-input, or concurrency cases? | Add tests or analyze those specific cases |
+| Which correctness, security, performance, or reliability checks are needed? | Choose techniques targeting the threatened quality attribute |
+| What does existing evidence verify, and on which version? | Add traceable results; state limits clearly |
+| How will escaped bugs be detected and recovered? | Build monitoring signals and suitable remediation plans |
+| Who has authority to accept residual risk? | Apply team decision process prior to release |
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercise
 
-Một nhóm định đổi điều kiện miễn phí giao hàng từ **tổng tiền sau giảm giá ≥ 500.000 đồng** thành **≥ 600.000 đồng**. Thay đổi chỉ nằm ở một hằng số Java.
+A team plans to change the free-shipping condition from **post-discount total ≥ 500,000 VND** to **≥ 600,000 VND**. The change lies in a single Java constant.
 
-Hãy tự xây dựng kế hoạch bảo đảm cho hai bối cảnh:
+Build an assurance plan for two contexts:
 
-**Bối cảnh A:** chức năng mô phỏng để học viên thực hành, không giao dịch thật.
+**Context A:** a simulated feature for student practice, no real transactions.
 
-**Bối cảnh B:** hệ thống đang xử lý đơn hàng thật, nhiều khách sử dụng mỗi ngày, số tiền giao hàng được gửi đến dịch vụ thanh toán và lưu để đối soát.
+**Context B:** a live system processing real orders, used by many customers daily, with shipping fees sent to a payment service and stored for reconciliation.
 
-Với mỗi bối cảnh, trả lời:
+For each context, answer:
 
-1. Hai kịch bản sai hỏng đáng quan tâm nhất là gì?
-2. Tác động, phạm vi ảnh hưởng và khả năng hoàn tác khác nhau ra sao?
-3. Những ca kiểm thử biên nào cần có? Ít nhất xét **599.999 đồng** và **600.000 đồng**.
-4. Có cần kiểm thử tích hợp, kiểm tra đối soát hoặc theo dõi sau phát hành không? Vì sao?
-5. Điều kiện nào cho phép nhóm kết luận rủi ro còn lại có thể chấp nhận?
+1. What are the two most concerning failure scenarios?
+2. How do impact, blast radius, and reversibility differ?
+3. Which boundary test cases are needed? At minimum examine **599,999 VND** and **600,000 VND**.
+4. Are integration tests, reconciliation checks, or post-release monitoring needed? Why?
+5. What conditions allow the team to conclude residual risk is acceptable?
 
-Gợi ý: việc đổi một hằng số không nhất thiết làm tăng độ khó của code, nhưng trong bối cảnh B, một sai lệch giữa số tiền hiển thị, số tiền thu và dữ liệu đã lưu sẽ có hậu quả đáng kể. Bằng chứng cần bao phủ **đường đi thực tế của dữ liệu**, không chỉ một phép so sánh.
+Hint: changing a constant does not necessarily make the code harder, yet in Context B a mismatch between displayed amount, charged amount, and stored data carries significant consequences. Evidence must cover the **actual data path**, not just a single comparison.
 
-## Ghi nhớ
+## Key Takeaways
 
-Mức bảo đảm phù hợp là **mức độ tin cậy có bằng chứng**, được chọn từ kịch bản sai hỏng và hậu quả trong bối cảnh sử dụng. Hãy xác định rủi ro trước, ghép rủi ro với kiểm soát phù hợp, kiểm tra bằng chứng trên phạm vi liên quan và đánh giá lại khi điều kiện thay đổi. Chất lượng mã không chỉ nằm ở việc mã dễ đọc hay chạy đúng trong vài trường hợp; chất lượng còn phụ thuộc vào khả năng nhận diện và kiểm soát những thất bại đáng lo nhất đối với người dùng và sản phẩm.
+An appropriate assurance level is an **evidence-backed degree of confidence**, chosen from failure scenarios and consequences in the usage context. Identify risks first, pair risks with suitable controls, verify evidence across the relevant scope, and re-evaluate when conditions change. Code quality is not just about readable code or passing a few cases; quality also depends on identifying and controlling the failures that matter most to users and the product.

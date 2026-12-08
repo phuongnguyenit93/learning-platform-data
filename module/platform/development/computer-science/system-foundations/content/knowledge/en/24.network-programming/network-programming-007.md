@@ -1,77 +1,77 @@
-# Bộ đệm gửi, nhận, áp lực ngược và giới hạn dữ liệu đang chờ
+# Send Buffers, Receive Buffers, Backpressure, and Bounding In-Flight Data
 
-Một máy chủ có thể nhận dữ liệu nhanh hơn tốc độ ứng dụng xử lý. Một client có thể tạo request nhanh hơn tốc độ mạng truyền đi. Nếu hệ thống chỉ tiếp tục nhận và xếp dữ liệu vào hàng đợi, bộ nhớ sẽ tăng cho đến khi tiến trình hoặc máy chủ cạn tài nguyên. Nếu hệ thống loại bỏ dữ liệu tùy tiện, kết nối có thể lỗi hoặc ứng dụng mất thông tin. Vì vậy, lập trình mạng cần quản lý **buffer gửi, buffer nhận, hàng đợi ứng dụng và áp lực ngược (backpressure)** như những phần của cùng một thiết kế.
+A server can receive data faster than the application processes it. A client can generate requests faster than the network transmits them. If a system simply keeps accepting and queuing data, memory grows until the process or host runs out of resources. If a system discards data arbitrarily, connections fail or the application loses information. Network programming therefore requires managing **send buffers, receive buffers, application queues, and backpressure** as parts of a single cohesive design.
 
-Khi dùng TCP, kernel duy trì các hàng đợi gửi và nhận cho từng socket. Buffer gửi giữ dữ liệu đang chờ truyền hoặc chờ được xác nhận; buffer nhận giữ byte đã đến nhưng ứng dụng chưa đọc. TCP dùng cửa sổ nhận (receive window) để báo cho phía gửi biết lượng dữ liệu nó có thể nhận thêm. Nếu ứng dụng đọc chậm, buffer nhận đầy dần, cửa sổ nhận thu hẹp và cuối cùng có thể về zero; bên gửi phải giảm hoặc tạm dừng gửi theo cơ chế flow control.
+When using TCP, the kernel maintains send and receive queues for each socket. The send buffer holds data awaiting transmission or acknowledgment; the receive buffer holds bytes that have arrived but have not yet been read by the application. TCP uses a receive window to tell the sender how much additional data it can accept. If the application reads slowly, the receive buffer gradually fills, the receive window shrinks, and eventually it can drop to zero; the sender must slow down or pause sending under flow control.
 
-UDP không có cơ chế flow control và retransmission tích hợp như TCP. Nếu ứng dụng nhận không kịp, datagram có thể bị drop khi hàng đợi socket đầy. Vì vậy, hệ thống UDP cần tự thiết kế pacing, giới hạn queue, cơ chế phản hồi hoặc chính sách bỏ gói phù hợp.
+UDP lacks built-in flow control and retransmission like TCP. If the application cannot keep up with incoming packets, datagrams can be dropped when the socket queue fills up. Thus, UDP systems must design their own pacing, queue limits, feedback mechanisms, or appropriate drop policies.
 
-**Buffer lớn không tự làm mạng nhanh hơn.** Buffer quá nhỏ có thể làm đường truyền không được sử dụng hết; buffer quá lớn có thể giữ dữ liệu chờ quá lâu, tăng latency và tạo bufferbloat. Thiết kế tốt phải giới hạn lượng dữ liệu đang chờ ở cả ứng dụng và kernel, đo throughput cùng tail latency, và tạo backpressure trước khi bộ nhớ tăng không kiểm soát.
+**Larger buffers do not automatically make the network faster.** Buffers that are too small can leave the link underutilized; buffers that are too large can hold queued data too long, increasing latency and creating bufferbloat. Good design bounds pending data across both application and kernel, measures throughput alongside tail latency, and applies backpressure before memory grows out of control.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt buffer trong ứng dụng, thư viện, kernel socket và thiết bị mạng.
-2. Mô tả đường đi của dữ liệu qua TCP send buffer, receive buffer và NIC.
-3. Giải thích ý nghĩa của SO_SNDBUF, SO_RCVBUF và cách Linux báo kích thước buffer.
-4. Phân biệt socket buffer với TCP receive window, congestion window và hàng đợi của ứng dụng.
-5. Giải thích TCP flow control và cách cửa sổ nhận tạo áp lực ngược tới sender.
-6. Phân biệt hành vi buffer và drop của UDP với TCP.
-7. Xử lý partial send/recv, EINTR, EAGAIN và EWOULDBLOCK trên socket non-blocking.
-8. Thiết kế bounded queue, high/low watermarks và chính sách backpressure.
-9. Ước lượng buffer cần thiết bằng bandwidth-delay product (BDP).
-10. Nhận diện bufferbloat và đánh đổi giữa throughput, latency, memory footprint.
-11. Giới hạn dữ liệu đang chờ theo từng kết nối và toàn máy chủ.
-12. Quan sát socket queue, socket memory, TCP/UDP drop và network throughput trên Linux.
-13. Thiết kế benchmark và xử lý sự cố khi sender/receiver không theo kịp nhau.
+1. Distinguish buffers in the application, libraries, kernel sockets, and network devices.
+2. Describe the data path through TCP send buffers, receive buffers, and the NIC.
+3. Explain the meaning of SO_SNDBUF, SO_RCVBUF, and how Linux reports buffer sizes.
+4. Distinguish socket buffers from the TCP receive window, congestion window, and application queues.
+5. Explain TCP flow control and how the receive window exerts backpressure on the sender.
+6. Contrast UDP buffering and drop behavior with TCP.
+7. Handle partial send/recv, EINTR, EAGAIN, and EWOULDBLOCK on non-blocking sockets.
+8. Design bounded queues, high/low watermarks, and backpressure policies.
+9. Estimate required buffering using the bandwidth-delay product (BDP).
+10. Recognize bufferbloat and trade-offs among throughput, latency, and memory footprint.
+11. Bound pending data per connection and server-wide.
+12. Observe socket queues, socket memory, TCP/UDP drops, and network throughput on Linux.
+13. Design benchmarks and troubleshoot when sender and receiver fall out of pace.
 
-## 1. Các tầng buffer trong đường truyền mạng
+## 1. Buffer Layers in the Network Data Path
 
-### 1.1. Buffer của ứng dụng
+### 1.1. Application Buffers
 
-Ứng dụng thường có queue riêng trước khi gửi dữ liệu và sau khi nhận dữ liệu. Ví dụ, một server có thể nhận request từ socket, đưa request vào work queue rồi giao cho worker xử lý.
+Applications often maintain their own queues before sending data and after receiving data. For instance, a server may read requests from a socket, place them in a work queue, and hand them to workers for processing.
 
-Buffer ứng dụng giúp tách tốc độ mạng khỏi tốc độ xử lý nghiệp vụ. Nhưng nếu queue không giới hạn, client có thể tiếp tục đẩy request vào trong khi worker đã quá tải. Khi đó RAM tăng theo số request chờ và latency tăng theo độ dài queue.
+Application buffers decouple network speeds from business-logic speeds. However, if a queue is unbounded, clients can keep pushing requests while workers are already overloaded. RAM then grows with queued requests and latency grows with queue length.
 
-Một queue ứng dụng nên có giới hạn rõ:
+An application queue should have explicit limits:
 
-- Số message tối đa.
-- Tổng số byte tối đa.
-- Kích thước message tối đa.
-- Thời gian chờ tối đa.
-- Giới hạn riêng từng client và giới hạn toàn server.
+- Maximum number of messages.
+- Maximum total bytes.
+- Maximum single message size.
+- Maximum wait time.
+- Per-client limits and a server-wide limit.
 
-Giới hạn theo byte thường quan trọng hơn giới hạn theo số message, vì một message có thể nhỏ vài chục byte hoặc lớn nhiều megabyte.
+Byte-based limits are usually more important than message-count limits, because a single message can range from a few dozen bytes to many megabytes.
 
-### 1.2. Buffer của thư viện và runtime
+### 1.2. Library and Runtime Buffers
 
-Một số thư viện mạng, TLS stack hoặc runtime có buffer riêng. Ví dụ, TLS có thể giữ record đang được mã hóa/giải mã; runtime async có thể giữ task queue hoặc buffer pool.
+Some network libraries, TLS stacks, or runtimes maintain their own buffers. For example, TLS may hold records being encrypted/decrypted; an async runtime may keep task queues or buffer pools.
 
-Các buffer này nằm ngoài socket buffer của kernel. Tăng SO_SNDBUF không làm queue của ứng dụng hoặc TLS tự động tăng theo. Ngược lại, queue ứng dụng lớn có thể tiêu thụ nhiều RAM ngay cả khi socket buffer nhỏ.
+These buffers live outside kernel socket buffers. Increasing SO_SNDBUF does not automatically enlarge application or TLS queues. Conversely, large application queues can consume lots of RAM even when socket buffers are small.
 
-### 1.3. Kernel socket send buffer
+### 1.3. Kernel Socket Send Buffer
 
-Với TCP, dữ liệu gửi qua send()/write() thường được kernel nhận vào bộ đệm gửi của socket. TCP stack quản lý byte chưa được xác nhận, segment hóa dữ liệu, điều khiển truyền lại và phối hợp với congestion control.
+With TCP, data sent via send()/write() is normally accepted by the kernel into the socket's send buffer. The TCP stack manages unacknowledged bytes, segments data, handles retransmissions, and coordinates with congestion control.
 
-Send buffer có thể chứa dữ liệu chưa gửi được vì cửa sổ hoặc congestion window chưa cho phép, dữ liệu đang chờ ACK và các cấu trúc kernel phục vụ quản lý packet. Bộ nhớ kernel tính cho socket còn bao gồm overhead của packet/metadata, không chỉ payload byte.
+The send buffer can hold data not yet transmitted because the receive window or congestion window does not yet allow it, data awaiting ACK, and kernel packet-management structures. Kernel memory accounted to a socket also includes packet/metadata overhead, not merely payload bytes.
 
-### 1.4. Kernel socket receive buffer
+### 1.4. Kernel Socket Receive Buffer
 
-Dữ liệu nhận được kernel giữ trong các hàng đợi socket cho đến khi ứng dụng gọi recv()/read() lấy ra. Với TCP, đây là byte stream đã được sắp thứ tự và kiểm tra theo giao thức. Với UDP, queue giữ các datagram riêng biệt.
+Received data is kept by the kernel in socket queues until the application calls recv()/read() to retrieve it. With TCP, this is an ordered, protocol-checked byte stream. With UDP, the queue holds discrete datagrams.
 
-Nếu ứng dụng không đọc đủ nhanh, receive queue tăng. Khi TCP receive buffer gần đầy, TCP giảm advertised receive window để sender điều chỉnh tốc độ. Với UDP, datagram đến khi queue đầy có thể bị drop.
+If the application does not read fast enough, the receive queue grows. As the TCP receive buffer approaches capacity, TCP shrinks the advertised receive window so the sender slows down. With UDP, datagrams arriving when the queue is full may be dropped.
 
-### 1.5. Buffer và queue ở NIC
+### 1.5. NIC Buffers and Queues
 
-Network interface card (NIC) có receive/transmit descriptor ring và buffer DMA. Driver, NAPI/interrupt processing và kernel network stack cùng quản lý dữ liệu vào/ra.
+A network interface card (NIC) has receive/transmit descriptor rings and DMA buffers. Drivers, NAPI/interrupt processing, and the kernel network stack work together to move incoming and outgoing data.
 
-NIC ring không giống socket buffer. NIC ring đầy có thể gây drop trước khi packet tới socket; socket receive queue đầy gây drop ở tầng socket. Chẩn đoán cần xác định drop xảy ra ở tầng nào.
+NIC rings are not the same as socket buffers. A full NIC ring can cause drops before packets ever reach sockets; a full socket receive queue causes drops at the socket layer. Diagnosis requires identifying which layer dropped packets.
 
-### 1.6. Sơ đồ đường đi dữ liệu
+### 1.6. Data Path Diagram
 
 ~~~text
-Ứng dụng gửi
+Sending application
     │
     ▼
 Application output queue
@@ -101,133 +101,133 @@ Application input queue
 Worker / business logic
 ~~~
 
-Mỗi tầng có giới hạn và cách báo lỗi riêng. Backpressure có hiệu quả khi được truyền ngược từ worker tới application input, rồi tới TCP receive window hoặc giao thức điều khiển phía gửi.
+Each layer has its own limits and error signals. Backpressure works effectively when propagated backward from workers to application input, then to the TCP receive window or sender control protocol.
 
-## 2. TCP send buffer và ý nghĩa của send()
+## 2. TCP Send Buffer and What send() Means
 
-### 2.1. send() không có nghĩa dữ liệu đã tới ứng dụng bên kia
+### 2.1. send() Does Not Mean Data Reached the Peer Application
 
-Khi send(fd, data, length, 0) trả về số byte dương, kết quả thường chỉ cho biết kernel local đã chấp nhận số byte đó để xử lý gửi. Nó không chứng minh:
+When send(fd, data, length, 0) returns a positive byte count, that result usually only indicates that the local kernel accepted that many bytes for transmission processing. It does not prove:
 
-- Dữ liệu đã rời NIC.
-- Dữ liệu đã tới host đích.
-- TCP phía nhận đã ACK.
-- Ứng dụng phía nhận đã gọi recv().
-- Ứng dụng phía nhận đã xử lý hoặc lưu dữ liệu.
+- Data has left the NIC.
+- Data has reached the destination host.
+- Remote TCP has ACKed it.
+- The remote application has called recv().
+- The remote application has processed or persisted the data.
 
-TCP ACK xác nhận dữ liệu đã được TCP stack phía nhận tiếp nhận theo giao thức; ACK cũng không chứng minh ứng dụng đã xử lý message. Nếu cần xác nhận nghiệp vụ, ứng dụng phải có response/ack ở tầng giao thức.
+A TCP ACK confirms that data was received by the peer's TCP stack per the protocol; ACK also does not prove the application processed the message. If business-level confirmation is required, the application needs a protocol-layer response or acknowledgment.
 
-### 2.2. Partial send
+### 2.2. Partial Send
 
-send() có thể trả về ít byte hơn số byte yêu cầu. Điều này bình thường, đặc biệt với socket non-blocking hoặc khi buffer/queue không còn đủ chỗ.
+send() can return fewer bytes than requested. This is normal, particularly on non-blocking sockets or when buffers/queues lack free space.
 
-Ứng dụng phải ghi nhớ offset đã gửi và tiếp tục phần còn lại. Nếu bỏ qua giá trị trả về, phần cuối message có thể bị mất.
+The application must track the sent offset and resume with the remaining bytes. Ignoring the return value can silently drop the tail of a message.
 
-### 2.3. Send buffer đầy
+### 2.3. Send Buffer Full
 
-Với socket blocking, send() có thể chờ cho đến khi có chỗ hoặc điều kiện gửi thay đổi. Với socket non-blocking, thao tác có thể trả -1 và errno là EAGAIN hoặc EWOULDBLOCK.
+With blocking sockets, send() can block until space opens or sending conditions change. With non-blocking sockets, the operation may return -1 with errno set to EAGAIN or EWOULDBLOCK.
 
-Không nên xử lý bằng cách lặp liên tục gọi send khi vẫn chưa có chỗ; cách đó tạo busy loop và tiêu tốn CPU. Hãy chờ socket writable bằng poll, epoll hoặc cơ chế event loop tương ứng.
+Do not handle this by tightly looping send() when no space is available; that creates a busy loop and wastes CPU. Wait until the socket becomes writable via poll, epoll, or the corresponding event-loop mechanism.
 
 ### 2.4. TCP Send-Q
 
-Trong ss, Send-Q của kết nối TCP established thường phản ánh dữ liệu đang chờ được phía bên kia xác nhận theo cách công cụ báo. Nó không đồng nhất với tổng queue ứng dụng và cũng không phải dung lượng tối đa của send buffer.
+In ss, the Send-Q column for an established TCP connection generally reflects data waiting to be acknowledged by the peer as reported by the tool. It is neither identical to total application queues nor the maximum capacity of the send buffer.
 
-Nếu Send-Q tăng kéo dài, có thể sender đang tạo dữ liệu nhanh hơn tốc độ ACK/đường truyền, receiver bị giới hạn cửa sổ, congestion control giảm tốc độ hoặc đường mạng có vấn đề. Cần xem thêm RTT, retransmission, congestion window và ứng dụng có tiếp tục enqueue dữ liệu hay không.
+If Send-Q stays elevated, the sender may be producing data faster than ACK/link rates allow, the receiver may be window-limited, congestion control may be throttling transmission, or the network path may have issues. Inspect RTT, retransmissions, congestion window, and whether the application continues enqueuing data.
 
-### 2.5. TCP giữ thứ tự byte, không giữ ranh giới message
+### 2.5. TCP Preserves Byte Order, Not Message Boundaries
 
-TCP là byte stream. Một lần send không tương ứng một lần recv. Phía nhận có thể nhận một phần message, nhiều message gộp chung hoặc các đoạn byte có kích thước khác nhau.
+TCP is a byte stream. One send does not correspond to one recv. The receiver may get part of a message, multiple messages merged together, or arbitrary byte chunks.
 
-Ứng dụng cần framing như length-prefix, delimiter có escaping hoặc fixed-size record. Parser cũng phải có giới hạn độ dài frame để một peer không thể khai báo message khổng lồ rồi khiến server cấp phát bộ nhớ vô hạn.
+Applications need framing such as length prefixes, delimiters with escaping, or fixed-size records. Parsers must also enforce maximum frame lengths so a peer cannot declare an enormous message and force unbounded memory allocation.
 
-## 3. TCP receive buffer và flow control
+## 3. TCP Receive Buffer and Flow Control
 
 ### 3.1. Receive-Q
 
-Với kết nối TCP established, Recv-Q trong ss thường biểu thị số byte đã nhận nhưng chưa được ứng dụng đọc khỏi socket. Nếu Recv-Q liên tục tăng, ứng dụng có thể đang đọc chậm hoặc bị nghẽn ở tầng xử lý sau khi đọc.
+For an established TCP connection, Recv-Q in ss typically shows the number of bytes received that the application has not yet read from the socket. If Recv-Q grows steadily, the application may be reading slowly or blocked in downstream processing after reading.
 
-Với socket đang LISTEN, Recv-Q có ý nghĩa khác: số kết nối đang chờ accept trong hàng đợi accept đã hoàn tất; Send-Q thường biểu thị giới hạn backlog theo cách ss báo. Đừng dùng cách diễn giải Recv-Q của socket established cho listening socket.
+For a socket in LISTEN state, Recv-Q means something else: the number of connections awaiting accept() in the completed accept queue; Send-Q typically reflects the backlog cap as reported by ss. Do not apply the established-socket interpretation of Recv-Q to listening sockets.
 
-### 3.2. TCP advertised receive window
+### 3.2. TCP Advertised Receive Window
 
-TCP receiver quảng bá receive window (rwnd) để cho sender biết lượng dữ liệu bổ sung mà nó có thể nhận. Khi ứng dụng đọc dữ liệu khỏi socket, chỗ trống trong receive buffer được giải phóng và cửa sổ có thể mở rộng.
+A TCP receiver advertises a receive window (rwnd) to tell the sender how much additional data it can accept. As the application reads data from the socket, space in the receive buffer frees up and the window can open again.
 
 ~~~text
-Ứng dụng đọc chậm
+Application reads slowly
        │
        ▼
-TCP receive buffer tăng dần
+TCP receive buffer fills up
        │
        ▼
-Free space giảm
+Free space shrinks
        │
        ▼
-Advertised receive window thu hẹp
+Advertised receive window narrows
        │
        ▼
-Sender giảm lượng dữ liệu được phép gửi
+Sender reduces allowed in-flight data
 ~~~
 
-Đây là TCP flow control. Nó bảo vệ receiver khỏi bị sender làm tràn buffer.
+This is TCP flow control. It protects the receiver from having its buffer overrun by the sender.
 
-Advertised receive window không đơn giản là giá trị SO_RCVBUF trừ đi Recv-Q. Kernel còn tính overhead của packet, vùng nhớ đã dùng và các quy tắc TCP/window scaling; vì vậy không nên suy ra rwnd chính xác chỉ từ một socket option hoặc một con số queue.
+The advertised receive window is not simply SO_RCVBUF minus Recv-Q. The kernel also accounts for packet overhead, memory already used, and TCP/window-scaling rules; therefore, you cannot deduce exact rwnd from a single socket option or queue figure alone.
 
-### 3.3. Zero window
+### 3.3. Zero Window
 
-Nếu receive buffer không còn chỗ, receiver có thể quảng bá cửa sổ bằng zero. Sender tạm dừng gửi dữ liệu mới và dùng cơ chế persist/zero-window probe để kiểm tra khi nào receiver mở cửa sổ lại.
+If the receive buffer has no space left, the receiver can advertise a window of zero. The sender pauses sending new data and uses persist/zero-window probes to check when the receiver opens the window again.
 
-Zero window là dấu hiệu receiver không thể nhận thêm dữ liệu tại thời điểm đó. Nó không nhất thiết là lỗi mạng; có thể ứng dụng phía nhận đang chậm, bị pause hoặc worker queue đã đầy.
+Zero window signals that the receiver cannot accept more data at that moment. It is not necessarily a network failure; the receiving application may simply be slow, paused, or have a full worker queue.
 
-### 3.4. Receive window khác congestion window
+### 3.4. Receive Window vs. Congestion Window
 
-Hai cửa sổ có vai trò khác nhau:
+These two windows serve different roles:
 
-- **Receive window (rwnd):** giới hạn do receiver quảng bá để bảo vệ buffer nhận.
-- **Congestion window (cwnd):** giới hạn do sender congestion control duy trì để tránh làm quá tải mạng.
+- **Receive window (rwnd):** limit advertised by the receiver to protect the receive buffer.
+- **Congestion window (cwnd):** limit maintained by sender congestion control to avoid overloading the network.
 
-Lượng dữ liệu TCP có thể đưa vào mạng bị ràng buộc bởi cả hai, cùng với dữ liệu chưa được ACK và các giới hạn khác. Tăng receive buffer không loại bỏ giới hạn congestion window; tăng congestion window cũng không cho phép vượt receive window.
+The amount of data TCP can inject into the network is constrained by both, along with unacknowledged data and other limits. Increasing the receive buffer does not lift the congestion window limit; increasing the congestion window does not permit exceeding the receive window.
 
-### 3.5. TCP window scaling
+### 3.5. TCP Window Scaling
 
-Trường window trong TCP header có độ rộng giới hạn. Window scaling extension được thương lượng khi bắt tay để biểu diễn receive window lớn hơn, cần thiết cho đường truyền bandwidth cao và RTT lớn.
+The window field in the basic TCP header has a limited bit width. The window scaling extension is negotiated during the handshake to represent larger receive windows, which are essential on high-bandwidth, high-RTT paths.
 
-Nếu window scaling không được thương lượng, cửa sổ nhận có thể trở thành giới hạn throughput trên đường truyền có BDP lớn. Việc tăng SO_RCVBUF cần đi cùng việc kiểm tra window scaling, autotuning và giới hạn hệ thống.
+If window scaling is not negotiated, the receive window can cap throughput on high-BDP paths. Raising SO_RCVBUF should go hand in hand with checking window scaling, autotuning, and system limits.
 
-## 4. UDP receive queue và giới hạn mất gói
+## 4. UDP Receive Queue and Packet Loss Limits
 
-### 4.1. UDP không có flow control tích hợp
+### 4.1. UDP Has No Built-In Flow Control
 
-UDP gửi datagram độc lập. Sender không biết receiver đã đọc datagram hay chưa trừ khi ứng dụng tự xây dựng phản hồi. UDP không tự giảm tốc độ theo receive buffer của peer như TCP.
+UDP sends independent datagrams. The sender does not know whether the receiver read a datagram unless the application builds explicit feedback. UDP does not automatically slow down based on the peer's receive buffer like TCP.
 
-Nếu datagram tới nhanh hơn tốc độ ứng dụng xử lý, socket receive queue tăng. Khi queue đầy, kernel có thể drop datagram mới hoặc drop theo cơ chế liên quan đến tài nguyên và đường xử lý.
+If datagrams arrive faster than the application processes them, the socket receive queue grows. Once the queue is full, the kernel can drop incoming datagrams or drop according to resource and processing-path policies.
 
-### 4.2. Datagram boundary
+### 4.2. Datagram Boundaries
 
-Khác TCP, UDP bảo toàn ranh giới datagram. Một lần recvfrom()/recvmsg() nhận một datagram; nếu buffer user-space nhỏ hơn datagram, phần còn lại có thể bị cắt bỏ theo semantics API/flag. Ứng dụng cần đặt kích thước buffer đủ cho datagram hợp lệ và kiểm tra MSG_TRUNC khi dùng recvmsg() nếu cần phát hiện truncation.
+Unlike TCP, UDP preserves datagram boundaries. Each recvfrom()/recvmsg() receives one datagram; if the user-space buffer is smaller than the datagram, trailing bytes can be truncated depending on API/flag semantics. Applications should size buffers for valid datagrams and check MSG_TRUNC when using recvmsg() if truncation detection is needed.
 
-### 4.3. SO_RCVBUF với UDP
+### 4.3. SO_RCVBUF with UDP
 
-Tăng receive buffer có thể giúp hấp thụ burst ngắn trong khi worker xử lý. Nhưng nó không làm UDP đáng tin cậy hơn và không giải quyết tình trạng receiver liên tục chậm hơn sender. Nếu tốc độ đến trung bình vẫn cao hơn tốc độ tiêu thụ, queue cuối cùng vẫn đầy.
+Increasing the receive buffer helps absorb short bursts while workers catch up. However, it does not make UDP reliable and does not fix a receiver that is persistently slower than the sender. If the average arrival rate exceeds the consumption rate, the queue will eventually fill.
 
-Cần kết hợp buffer với:
+Combine buffering with:
 
-- Rate limiting hoặc pacing phía gửi.
-- Giới hạn datagram/giây và byte/giây.
-- Worker pool có capacity xác định.
-- Drop policy rõ ràng khi quá tải.
-- Sequence number để phát hiện mất gói.
-- Retransmission hoặc repair ở tầng ứng dụng nếu dữ liệu cần độ tin cậy.
+- Sender-side rate limiting or pacing.
+- Datagram/second and byte/second limits.
+- A worker pool with known capacity.
+- Clear drop policies under overload.
+- Sequence numbers to detect lost packets.
+- Application-layer retransmission or repair if data requires reliability.
 
-### 4.4. UDP drop ở những tầng khác nhau
+### 4.4. UDP Drops at Different Layers
 
-Datagram có thể bị drop ở NIC ring, softnet backlog, firewall, socket receive queue hoặc ứng dụng do buffer không đủ. Tăng SO_RCVBUF chỉ xử lý một số tình huống ở socket receive queue; nó không sửa drop tại NIC hoặc network path.
+Datagrams can be dropped at the NIC ring, softnet backlog, firewall, socket receive queue, or inside the application due to insufficient buffers. Raising SO_RCVBUF only addresses certain socket receive-queue drops; it will not fix drops at the NIC or along the network path.
 
-## 5. SO_SNDBUF và SO_RCVBUF trên Linux
+## 5. SO_SNDBUF and SO_RCVBUF on Linux
 
-### 5.1. Đọc và đặt socket buffer
+### 5.1. Reading and Setting Socket Buffers
 
-Ứng dụng có thể đặt socket option bằng setsockopt() và đọc giá trị hiện tại bằng getsockopt().
+Applications can set socket options via setsockopt() and read current values via getsockopt().
 
 ~~~c
 #include <stdio.h>
@@ -258,7 +258,7 @@ int show_socket_buffers(int fd) {
 }
 ~~~
 
-Đặt giá trị:
+Setting values:
 
 ~~~c
 #include <stdio.h>
@@ -281,66 +281,66 @@ int set_socket_buffers(int fd, int send_size, int recv_size) {
 }
 ~~~
 
-Đây là giá trị yêu cầu, không phải cam kết kernel sẽ cấp đúng số byte payload. Kernel có thể áp dụng giới hạn hệ thống và overhead kế toán.
+These are requested values, not guarantees that the kernel will allocate that exact number of payload bytes. The kernel may enforce system-wide caps and bookkeeping overhead.
 
-### 5.2. Linux báo kích thước đã nhân đôi
+### 5.2. Linux Reports Doubled Sizes
 
-Trên Linux, giá trị đưa vào SO_SNDBUF và SO_RCVBUF được kernel nhân đôi để tính overhead quản lý socket; getsockopt() thường trả về giá trị đã nhân đôi. Do đó, nếu ứng dụng yêu cầu 256 KiB, giá trị đọc lại có thể gần 512 KiB, tùy giới hạn hệ thống.
+On Linux, values passed to SO_SNDBUF and SO_RCVBUF are doubled by the kernel to account for socket bookkeeping overhead; getsockopt() typically returns the doubled value. Thus, if an application requests 256 KiB, the value read back may be close to 512 KiB, subject to system limits.
 
-Đây là chi tiết kế toán của Linux, không phải quy tắc portable cho mọi hệ điều hành. Khi đo, cần phân biệt requested value, reported socket limit và lượng payload thực tế có thể giữ.
+This is a Linux accounting detail, not a portable rule across operating systems. When measuring, distinguish requested value, reported socket limit, and actual payload capacity.
 
-### 5.3. Giới hạn hệ thống
+### 5.3. System Limits
 
-Linux có các tham số ảnh hưởng socket memory, gồm:
+Linux exposes parameters affecting socket memory, including:
 
-- net.core.rmem_max: giới hạn receive buffer được ứng dụng yêu cầu qua socket option.
-- net.core.wmem_max: giới hạn send buffer được ứng dụng yêu cầu qua socket option.
-- net.core.rmem_default và net.core.wmem_default: giá trị mặc định ở một số đường socket.
-- net.ipv4.tcp_rmem: min/default/max cho TCP receive buffer autotuning.
-- net.ipv4.tcp_wmem: min/default/max cho TCP send buffer.
-- net.ipv4.tcp_moderate_rcvbuf: bật/tắt cơ chế tự điều chỉnh TCP receive buffer trên Linux.
+- net.core.rmem_max: upper limit on receive buffer requested by applications via socket options.
+- net.core.wmem_max: upper limit on send buffer requested by applications via socket options.
+- net.core.rmem_default and net.core.wmem_default: default sizes on certain socket paths.
+- net.ipv4.tcp_rmem: min/default/max for TCP receive buffer autotuning.
+- net.ipv4.tcp_wmem: min/default/max for TCP send buffer.
+- net.ipv4.tcp_moderate_rcvbuf: enables/disables TCP receive buffer autotuning on Linux.
 
-Giá trị và semantics có thể thay đổi theo kernel, distribution và cấu hình network namespace. Dùng sysctl để quan sát; không thay đổi tham số toàn máy chỉ để thử một ứng dụng production.
+Values and semantics can vary by kernel, distribution, and network namespace configuration. Use sysctl to inspect; do not change host-wide settings just to test one production application.
 
-### 5.4. Autotuning của TCP
+### 5.4. TCP Autotuning
 
-Linux có thể tự điều chỉnh TCP receive buffer dựa trên điều kiện kết nối và tốc độ dữ liệu. Khi ứng dụng đặt SO_RCVBUF tường minh, cơ chế autotuning receive buffer của socket đó bị vô hiệu hóa theo semantics Linux.
+Linux can dynamically tune TCP receive buffers based on connection conditions and data rates. When an application explicitly sets SO_RCVBUF, receive buffer autotuning for that socket is disabled under Linux semantics.
 
-Điều này có nghĩa một giá trị cố định quá nhỏ có thể ngăn kernel tăng receive buffer cho đường truyền BDP lớn. Trước khi đặt cứng SO_RCVBUF, hãy đo và hiểu lý do cần giới hạn. Với nhiều kết nối, giới hạn theo từng socket có thể ảnh hưởng tổng RAM đáng kể.
+This means a hardcoded value that is too small can prevent the kernel from growing the receive buffer for high-BDP paths. Before hardcoding SO_RCVBUF, measure and verify why a cap is needed. With many connections, per-socket limits can significantly impact total RAM.
 
-### 5.5. Không phải cứ tăng buffer là tốt
+### 5.5. Bigger Buffers Are Not Always Better
 
-Buffer lớn có thể:
+Larger buffers can:
 
-- Hấp thụ burst.
-- Cho phép nhiều dữ liệu outstanding trên đường RTT dài.
-- Giảm việc sender/receiver phải chờ vì queue quá nhỏ.
+- Absorb bursts.
+- Allow more outstanding data over high-RTT paths.
+- Reduce stalls caused by overly small queues.
 
-Nhưng cũng có thể:
+Yet they can also:
 
-- Tăng memory footprint mỗi socket.
-- Che giấu consumer chậm.
-- Tăng queueing latency và bufferbloat.
-- Làm nhiều dữ liệu chưa xử lý tích tụ trước khi hệ thống phản ứng.
-- Tăng thời gian phục hồi sau burst.
+- Increase per-socket memory footprint.
+- Mask slow consumers.
+- Increase queueing latency and bufferbloat.
+- Let large volumes of unprocessed data pile up before the system reacts.
+- Lengthen recovery time after bursts.
 
-Cần đặt giới hạn theo workload, số kết nối đồng thời và ngân sách RAM.
+Set limits based on workload, concurrent connection count, and RAM budget.
 
-## 6. Ước lượng buffer bằng Bandwidth-Delay Product
+## 6. Estimating Buffers with Bandwidth-Delay Product
 
-### 6.1. BDP là gì?
+### 6.1. What Is BDP?
 
-Bandwidth-delay product (BDP) là lượng dữ liệu có thể nằm trên đường truyền trong một vòng RTT khi đường truyền chạy ở tốc độ mục tiêu:
+Bandwidth-delay product (BDP) is the amount of data that can be in flight during one RTT when the link runs at the target rate:
 
 \[
 BDP = Bandwidth \times RTT
 \]
 
-Nếu bandwidth đo bằng bit/giây và RTT bằng giây, kết quả là bit. Chia cho 8 để đổi sang byte.
+If bandwidth is measured in bits/second and RTT in seconds, the result is in bits. Divide by 8 to convert to bytes.
 
-BDP giúp ước lượng lượng dữ liệu outstanding cần thiết để giữ đường truyền bận. Nó không phải con số bắt buộc cho SO_RCVBUF hay SO_SNDBUF, vì còn phụ thuộc TCP window, congestion control, overhead, số luồng và hệ điều hành.
+BDP helps estimate how much outstanding data is needed to keep the pipe full. It is not a mandatory exact setting for SO_RCVBUF or SO_SNDBUF, because TCP windows, congestion control, overhead, stream counts, and OS behavior all play a role.
 
-### 6.2. Ví dụ 1 Gbit/s và RTT 40 ms
+### 6.2. Example: 1 Gbit/s and 40 ms RTT
 
 \[
 BDP = 1,000,000,000 \times 0.04
@@ -351,69 +351,69 @@ BDP = 1,000,000,000 \times 0.04
 40,000,000 / 8 = 5,000,000\ bytes
 \]
 
-Đường truyền cần khoảng 5 MB dữ liệu outstanding để có thể lấp đầy băng thông trong một RTT, theo đơn vị thập phân. Nếu cửa sổ TCP nhỏ hơn đáng kể, throughput có thể bị giới hạn dù link còn dư năng lực.
+The path needs roughly 5 MB of outstanding data to fill the bandwidth over one RTT, in decimal units. If the TCP window is substantially smaller, throughput can be capped even though link capacity remains available.
 
-### 6.3. BDP không phải mục tiêu tăng buffer vô hạn
+### 6.3. BDP Is Not a Target to Grow Buffers Unboundedly
 
-BDP mô tả dữ liệu đang bay trên đường truyền, không nói rằng mọi socket phải có buffer bằng nhiều lần BDP. Nếu có 1.000 kết nối, mỗi socket giữ vài MB, tổng memory budget có thể rất lớn.
+BDP describes data in flight on the link, not a rule that every socket must hold buffers equal to multiples of BDP. With 1,000 connections each holding several MB, total memory demand becomes huge.
 
-Cần xem:
+Consider:
 
-- RTT thực tế và phân phối RTT.
-- Băng thông mục tiêu trên mỗi kết nối và tổng host.
-- Số kết nối đồng thời.
-- Receive window và congestion window.
-- Memory overhead cho packet/metadata.
-- Giới hạn RAM và cgroup.
-- Queue ứng dụng trước/sau socket.
+- Actual RTT and RTT distribution.
+- Target bandwidth per connection and host total.
+- Concurrent connection count.
+- Receive window and congestion window.
+- Memory overhead for packets/metadata.
+- RAM and cgroup limits.
+- Application queues before and after sockets.
 
-### 6.4. Throughput, RTT và cửa sổ
+### 6.4. Throughput, RTT, and Window
 
-Một mô hình đơn giản:
+A simple model:
 
 \[
 Throughput \lesssim \frac{Window}{RTT}
 \]
 
-Trong đó Window là lượng dữ liệu outstanding bị giới hạn bởi cửa sổ nhận, cửa sổ congestion và các ràng buộc khác. Nếu RTT tăng gấp đôi trong khi window không đổi, throughput tối đa theo mô hình này có thể giảm một nửa.
+Here Window is the outstanding data bound by the receive window, congestion window, and other constraints. If RTT doubles while the window stays fixed, maximum throughput under this model can drop by half.
 
-Đây là xấp xỉ để hiểu mối quan hệ, không thay thế congestion-control model hoặc đo thực tế.
+This is an approximation for understanding the relationship, not a substitute for congestion-control models or real measurements.
 
-## 7. Backpressure trong ứng dụng
+## 7. Backpressure in Applications
 
-### 7.1. Backpressure là gì?
+### 7.1. What Is Backpressure?
 
-**Backpressure** là cơ chế khiến producer giảm hoặc dừng tạo dữ liệu khi consumer không còn khả năng nhận thêm. Nó truyền tín hiệu quá tải ngược về phía tạo dữ liệu để giới hạn queue.
+**Backpressure** is the mechanism that causes producers to slow down or stop generating data when consumers can no longer accept more. It propagates overload signals backward toward the data source to bound queues.
 
-Ví dụ server:
+Server example:
 
-1. Socket nhận request.
-2. Parser đưa request vào worker queue.
-3. Worker queue gần đầy.
-4. Server tạm ngừng đọc socket hoặc từ chối request mới.
-5. TCP receive buffer dần đầy và advertised window thu hẹp.
-6. Client TCP giảm tốc hoặc phải chờ.
+1. Socket receives requests.
+2. Parser pushes requests onto a worker queue.
+3. Worker queue nears capacity.
+4. Server pauses reading from the socket or rejects new requests.
+5. TCP receive buffer gradually fills and advertised window shrinks.
+6. Client TCP slows down or must wait.
 
-Backpressure giúp hệ thống giữ bộ nhớ trong giới hạn và làm quá tải biểu hiện thành chờ hoặc từ chối có kiểm soát thay vì OOM.
+Backpressure keeps memory bounded and turns overload into controlled waiting or rejection rather than OOM crashes.
 
-### 7.2. Bounded queue
+### 7.2. Bounded Queues
 
-Một queue nên giới hạn cả số phần tử và số byte. Ví dụ:
+A queue should bound both item count and byte size. For example:
 
-- Tối đa 1.000 message.
-- Tối đa 16 MiB payload.
-- Một message không vượt 256 KiB.
-- Mỗi client có quota riêng.
-- Toàn server có tổng quota.
+- Maximum 1,000 messages.
+- Maximum 16 MiB payload.
+- Single message no larger than 256 KiB.
+- Separate quota per client.
+- Global quota across the whole server.
 
-Các con số chỉ là ví dụ. Cần chọn theo RAM, kích thước message, số worker và SLA.
+These numbers are examples only. Choose limits according to RAM, message size, worker count, and SLAs.
 
-### 7.3. High watermark và low watermark
+### 7.3. High Watermark and Low Watermark
 
-Dùng hai ngưỡng để tránh bật/tắt đọc liên tục:
+Use two thresholds to avoid rapid toggling of reads:
 
-- **High watermark:** khi queue vượt ngưỡng này, tạm dừng nhận thêm dữ liệu hoặc không đọc thêm socket.
-- **Low watermark:** khi queue giảm xuống dưới ngưỡng này, cho phép đọc trở lại.
+- **High watermark:** when the queue exceeds this threshold, pause accepting more data or stop reading from the socket.
+- **Low watermark:** when the queue falls below this threshold, allow reading again.
 
 ~~~text
 Queue bytes
@@ -427,36 +427,36 @@ LOW ├────────────────────────
     └────────────────────────> time
 ~~~
 
-Khoảng giữa high và low tạo hysteresis, tránh dao động liên tục khi queue ở sát một ngưỡng.
+The gap between high and low creates hysteresis, preventing oscillation when the queue hovers near a single threshold.
 
-### 7.4. Backpressure theo từng tầng
+### 7.4. Backpressure Across Layers
 
-- Nếu output queue của ứng dụng đầy, ngừng nhận thêm công việc tạo output.
-- Nếu worker queue đầy, tạm ngừng đọc socket hoặc từ chối request.
-- Nếu socket send buffer đầy, giữ phần dữ liệu chưa gửi trong queue có giới hạn và chờ writable event.
-- Nếu UDP receiver quá tải, giảm tốc sender hoặc drop theo chính sách.
-- Nếu tổng server gần hết memory budget, áp dụng admission control toàn cục.
+- If the application output queue is full, stop accepting new work that produces output.
+- If the worker queue is full, pause socket reads or reject requests.
+- If the socket send buffer is full, hold unsent bytes in a bounded queue and wait for a writable event.
+- If a UDP receiver is overloaded, throttle senders or drop per policy.
+- If total server memory nears budget, enforce global admission control.
 
-Chỉ dừng recv() không đủ nếu ứng dụng vẫn tiếp tục enqueue dữ liệu từ nguồn khác. Backpressure phải nối được producer và consumer thực sự.
+Simply pausing recv() is not enough if the application keeps enqueuing work from other sources. Backpressure must connect the actual producer and consumer.
 
-### 7.5. Drop, reject hay block?
+### 7.5. Drop, Reject, or Block?
 
-| Chính sách | Khi phù hợp | Rủi ro |
+| Policy | When Suitable | Risks |
 | --- | --- | --- |
-| Block producer | Producer có thể chờ và có kiểm soát | Có thể gây deadlock nếu khóa/worker phụ thuộc vòng |
-| Pause socket reads | TCP service có thể dùng flow control | Giữ kết nối lâu, tăng số connection đang mở |
-| Reject request | API có thể trả overload/busy | Client phải retry có backoff |
-| Drop dữ liệu | Dữ liệu telemetry/metrics có thể mất | Mất mẫu, cần đếm drop |
-| Shed load theo ưu tiên | Có request quan trọng và request phụ | Chính sách phức tạp |
-| Persist queue | Cần chịu được restart và burst dài | Thêm I/O, durability và vận hành |
+| Block producer | Producer can wait in a controlled way | Can deadlock if locks/workers form cycles |
+| Pause socket reads | TCP services able to leverage flow control | Keeps connections open longer, raising open connection count |
+| Reject request | APIs able to return overload/busy | Clients must retry with backoff |
+| Drop data | Telemetry/metrics data that can tolerate loss | Sample loss; must count drops |
+| Priority load shedding | Mix of critical and non-critical requests | More complex policy |
+| Persist queue | Must survive restarts and long bursts | Adds I/O, durability, and operational complexity |
 
-Retry phía client cần exponential backoff và jitter. Nếu tất cả client retry cùng lúc, hệ thống có thể gặp retry storm.
+Client-side retries need exponential backoff and jitter. If all clients retry simultaneously, the system can suffer a retry storm.
 
-## 8. Socket non-blocking và xử lý partial I/O
+## 8. Non-Blocking Sockets and Handling Partial I/O
 
-### 8.1. Non-blocking send
+### 8.1. Non-Blocking Send
 
-Với socket non-blocking, send() có thể gửi một phần dữ liệu. Phần còn lại phải được giữ trong application output queue.
+With non-blocking sockets, send() may transmit only part of the data. The remainder must stay in the application output queue.
 
 ~~~c
 #include <errno.h>
@@ -484,40 +484,40 @@ int flush_output_queue(int fd, struct output_queue *q) {
 
         if (n < 0 &&
             (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            /* Giữ phần còn lại; chờ EPOLLOUT rồi thử tiếp. */
+            /* Keep remainder; wait for EPOLLOUT and try again. */
             return 0;
         }
 
-        /* Lỗi kết nối hoặc lỗi gửi khác. */
+        /* Connection error or other send failure. */
         return -1;
     }
 
-    /* Queue rỗng: bỏ đăng ký EPOLLOUT để tránh busy loop. */
+    /* Queue empty: unregister EPOLLOUT to avoid busy loop. */
     return 0;
 }
 ~~~
 
-struct output_queue và các hàm queue_* là giao diện giả định của queue ứng dụng. Điểm quan trọng là chỉ loại khỏi queue số byte send() thực sự chấp nhận. Khi nhận EAGAIN, không xóa phần còn lại và không lặp nóng; chờ socket writable.
+struct output_queue and queue_* represent a conceptual application queue interface. The key point is to remove from the queue only the exact number of bytes send() actually accepted. On EAGAIN, do not discard the remainder and do not hot-loop; wait until the socket is writable.
 
-MSG_NOSIGNAL tránh phát SIGPIPE trên Linux khi peer đóng kết nối; các nền tảng khác có thể dùng cơ chế khác. Ứng dụng vẫn cần xử lý EPIPE hoặc lỗi kết nối.
+MSG_NOSIGNAL suppresses SIGPIPE on Linux when the peer closes the connection; other platforms may use different mechanisms. The application still must handle EPIPE or connection errors.
 
-### 8.2. EPOLLOUT chỉ bật khi cần
+### 8.2. Enable EPOLLOUT Only When Needed
 
-Socket TCP thường writable phần lớn thời gian. Nếu luôn đăng ký EPOLLOUT trong edge-triggered hoặc level-triggered event loop, ứng dụng có thể nhận event liên tục và lãng phí CPU.
+TCP sockets are writable most of the time. Keeping EPOLLOUT constantly registered in an edge-triggered or level-triggered event loop can trigger continuous events and waste CPU.
 
-Một chính sách phổ biến:
+A common policy:
 
-1. Khi output queue chuyển từ rỗng sang có dữ liệu, thử send ngay.
-2. Nếu send hết, không cần EPOLLOUT.
-3. Nếu send trả EAGAIN hoặc còn dữ liệu chưa gửi, bật EPOLLOUT.
-4. Khi queue đã rỗng, tắt EPOLLOUT.
-5. Nếu socket writable lại, tiếp tục drain queue đến khi hết hoặc gặp EAGAIN.
+1. When the output queue transitions from empty to non-empty, try sending immediately.
+2. If everything sends, EPOLLOUT is not needed.
+3. If send returns EAGAIN or unsent data remains, enable EPOLLOUT.
+4. Once the queue empties, disable EPOLLOUT.
+5. When the socket becomes writable again, continue draining the queue until empty or EAGAIN.
 
-Với edge-triggered epoll, cần drain đến EAGAIN trước khi chờ event tiếp theo để không bỏ lỡ dữ liệu sẵn sàng.
+With edge-triggered epoll, drain until EAGAIN before waiting for the next event so ready data is not missed.
 
-### 8.3. Non-blocking receive
+### 8.3. Non-Blocking Receive
 
-Khi đọc TCP, ứng dụng thường đọc lặp cho đến EAGAIN hoặc đến khi bounded queue đạt high watermark.
+When reading TCP, applications usually loop reads until EAGAIN or until the bounded queue hits the high watermark.
 
 ~~~c
 #include <errno.h>
@@ -539,14 +539,14 @@ int read_socket(int fd, struct input_queue *q) {
 
         if (n > 0) {
             if (input_queue_append(q, buffer, (size_t)n) != 0) {
-                /* Không đủ capacity: áp dụng backpressure. */
+                /* Insufficient capacity: apply backpressure. */
                 return -1;
             }
             continue;
         }
 
         if (n == 0) {
-            /* Peer đã đóng chiều gửi một cách có trật tự. */
+            /* Peer closed sending direction cleanly. */
             return 1;
         }
 
@@ -561,102 +561,102 @@ int read_socket(int fd, struct input_queue *q) {
         return -1;
     }
 
-    /* Queue đầy: tạm tắt EPOLLIN, bật lại dưới low watermark. */
+    /* Queue full: temporarily disable EPOLLIN, re-enable below low watermark. */
     return 0;
 }
 ~~~
 
-Queue và parser phải có giới hạn riêng. Nếu parser có thể tạo một object lớn từ byte stream, cần kiểm tra length prefix trước khi cấp phát. Khi queue đạt high watermark, tạm ngừng đọc; khi worker tiêu thụ xuống dưới low watermark, bật EPOLLIN trở lại.
-Trong ví dụ, input_queue_writable_capacity() là helper giả định trả về số byte còn trống trước hard limit của queue. recv() được giới hạn theo capacity đó để không đọc mất dữ liệu từ socket rồi mới phát hiện queue không đủ chỗ. Event loop nên bảo đảm thao tác kiểm tra capacity và append được tuần tự hóa hoặc có reservation tương ứng nếu nhiều thread cùng truy cập queue.
+Both queue and parser must enforce their own limits. If a parser can construct a large object from a byte stream, check the length prefix before allocating. When the queue hits the high watermark, pause reading; once workers drain it below the low watermark, re-enable EPOLLIN.
+In this example, input_queue_writable_capacity() is a conceptual helper returning available space before the queue's hard limit. recv() is bounded by that capacity so data is not read off the socket only to discover the queue cannot hold it. The event loop should ensure capacity checks and appends are serialized or use reservations if multiple threads access the queue.
 
-### 8.4. TCP half-close
+### 8.4. TCP Half-Close
 
-recv() trả 0 nghĩa peer đã đóng chiều gửi (FIN đã được nhận) và không còn byte nào để đọc ở thời điểm đó. Kết nối TCP vẫn có thể cho phép chiều gửi local hoạt động tùy trạng thái; ứng dụng không nên luôn coi recv=0 là toàn bộ hai chiều đã đóng ngay lập tức.
+recv() returning 0 means the peer closed its sending direction (FIN received) and no bytes remain to read at that moment. The TCP connection can still permit local sending depending on state; applications should not always treat recv=0 as an immediate close of both directions.
 
-## 9. UDP và backpressure ở tầng ứng dụng
+## 9. UDP and Application-Layer Backpressure
 
-### 9.1. sendto không bảo đảm giao hàng
+### 9.1. sendto Does Not Guarantee Delivery
 
-sendto() thành công thường chỉ nói datagram đã được kernel local chấp nhận để gửi. UDP không chờ ACK từ peer và không tự truyền lại nếu datagram mất.
+A successful sendto() usually means only that the local kernel accepted the datagram for transmission. UDP does not wait for peer ACKs and does not retransmit lost datagrams.
 
-Nếu send buffer local đầy hoặc tài nguyên không đủ, sendto có thể block hoặc trả lỗi tùy socket mode. Nhưng việc sendto thành công không cho biết receiver có còn chỗ trong queue hay không.
+If the local send buffer is full or resources are insufficient, sendto may block or return an error depending on socket mode. Yet sendto succeeding does not tell you whether the receiver still has room in its queue.
 
-### 9.2. Receive queue đầy
+### 9.2. Full Receive Queue
 
-Khi UDP receive queue đầy, datagram mới có thể bị drop. Sender không tự nhận được tín hiệu flow-control chuẩn như TCP. Nếu cần điều tiết:
+When a UDP receive queue fills up, incoming datagrams can be dropped. The sender receives no standard flow-control signal like TCP provides. When throttling is needed:
 
-- Gửi phản hồi credit/window ở tầng ứng dụng.
-- Dùng rate limit/pacing.
-- Giới hạn burst.
-- Ưu tiên loại message có giá trị cao.
-- Đếm drop và báo trạng thái quá tải.
-- Thiết kế retransmission hoặc repair nếu dữ liệu quan trọng.
+- Send application-layer credit/window feedback.
+- Use rate limits/pacing.
+- Cap burst sizes.
+- Prioritize high-value message types.
+- Count drops and report overload state.
+- Implement application-level retransmission or repair if data is critical.
 
-### 9.3. Phát hiện UDP receive queue overflow
+### 9.3. Detecting UDP Receive Queue Overflow
 
-Linux hỗ trợ ancillary data SO_RXQ_OVFL trên một số socket để cung cấp bộ đếm số packet bị drop tại socket receive queue. Ứng dụng bật socket option và đọc control message từ recvmsg().
+Linux supports ancillary data SO_RXQ_OVFL on certain sockets to provide a counter of packets dropped at the socket receive queue. Applications enable the socket option and read control messages from recvmsg().
 
-Bộ đếm này giúp xác định socket queue drop, nhưng không bao gồm mọi packet mất ở NIC, mạng hoặc tầng khác. Cần kết hợp số liệu interface và kernel.
+This counter helps pinpoint socket-queue drops, though it does not include packets lost at the NIC, network, or other layers. Combine it with interface and kernel statistics.
 
-### 9.4. Không dùng queue vô hạn để che mất gói
+### 9.4. Do Not Use Unbounded Queues to Hide Packet Loss
 
-Một queue lớn có thể trì hoãn drop nhưng không giải quyết tốc độ tiêu thụ thấp hơn tốc độ nhận trong thời gian dài. Với dữ liệu realtime như telemetry, audio hoặc game state, drop dữ liệu cũ để giữ dữ liệu mới đôi khi tốt hơn xử lý backlog đã lỗi thời. Với dữ liệu tài chính hoặc lệnh điều khiển, chính sách drop có thể không chấp nhận được; cần reliable transport hoặc protocol-level acknowledgment.
+A large queue can delay drops but cannot fix consumption lagging behind arrival rates over time. For real-time data such as telemetry, audio, or game state, dropping stale data to keep fresh updates is often better than processing an outdated backlog. For financial transactions or control commands, dropping may be unacceptable; use a reliable transport or protocol-level acknowledgments.
 
-## 10. Bufferbloat và latency do queueing
+## 10. Bufferbloat and Queueing Latency
 
-### 10.1. Bufferbloat là gì?
+### 10.1. What Is Bufferbloat?
 
-**Bufferbloat** xảy ra khi các queue mạng giữ quá nhiều dữ liệu, khiến packet phải chờ lâu trước khi được truyền. Throughput có thể vẫn cao nhưng latency và jitter tăng đáng kể.
+**Bufferbloat** occurs when network queues hold too much data, forcing packets to wait a long time before transmission. Throughput may stay high while latency and jitter climb sharply.
 
-Một đường truyền có buffer nhiều megabyte không nhất thiết nhanh hơn. Nếu queue đã đầy, packet mới phải chờ sau lượng dữ liệu lớn; ứng dụng tương tác có thể thấy độ trễ tăng dù không mất packet.
+A path with megabytes of buffering is not inherently faster. Once queues fill up, new packets sit behind large amounts of queued data; interactive applications experience high delay even with zero packet loss.
 
-### 10.2. Queueing delay
+### 10.2. Queueing Delay
 
-Nếu queue giữ Q byte và link phục vụ với tốc độ R byte/giây, thời gian chờ xấp xỉ:
+If a queue holds Q bytes and the link drains at R bytes/second, waiting time is roughly:
 
 \[
 Queueing\ delay \approx \frac{Q}{R}
 \]
 
-Ví dụ queue 2 MB trên link 10 MB/s có thể tạo khoảng 0,2 giây chờ nếu queue phải được truyền hết trước packet sau. Đây là ước lượng đơn giản, chưa xét scheduling, packet priority và nhiều luồng.
+For instance, a 2 MB queue on a 10 MB/s link can introduce around 0.2 seconds of delay if that queue drains ahead of subsequent packets. This is a simplified estimate ignoring scheduling, packet priorities, and multiple flows.
 
-### 10.3. Nhiều tầng queue cộng dồn
+### 10.3. Cumulative Delays Across Multiple Queue Layers
 
-Một request có thể chờ trong:
+A request may wait across:
 
 - Application output queue.
 - TCP send buffer.
 - qdisc.
 - NIC transmit ring.
-- Queue trên router/modem.
-- Receive queue ở host đích.
+- Router/modem queues.
+- Destination host receive queue.
 - Application worker queue.
 
-Nếu mỗi tầng đều đặt giới hạn rất lớn, tổng queueing delay có thể vượt SLA. Tối ưu cần xác định queue nào đang giữ dữ liệu và tại sao consumer không theo kịp.
+If every layer allows huge limits, total queueing delay can breach SLAs. Tuning requires identifying which queue is holding data and why the consumer cannot keep up.
 
-### 10.4. Biện pháp giảm bufferbloat
+### 10.4. Reducing Bufferbloat
 
-- Đặt bounded queue ở ứng dụng.
-- Giới hạn số byte đang chờ trên mỗi kết nối.
-- Dùng pacing để phân phối dữ liệu đều hơn.
-- Dùng queue management phù hợp ở bottleneck.
-- Tránh enqueue dữ liệu đã lỗi thời.
-- Giữ buffer đủ để hấp thụ burst ngắn nhưng không che giấu quá tải kéo dài.
-- Đo p95/p99 latency cùng throughput.
+- Enforce bounded queues in the application.
+- Limit pending bytes per connection.
+- Use pacing to smooth out transmission.
+- Use appropriate queue management at bottlenecks.
+- Avoid enqueuing stale data.
+- Size buffers to absorb brief bursts without masking sustained overload.
+- Measure p95/p99 latency alongside throughput.
 
-Các thuật toán như FQ-CoDel hoặc CAKE có thể giúp quản lý queue ở một số router/Linux traffic-control setup; lựa chọn phụ thuộc topology và quyền quản trị thiết bị mạng.
+Algorithms such as FQ-CoDel or CAKE can help manage queues in certain router or Linux traffic-control setups; choices depend on topology and administrative control over network devices.
 
-## 11. Giới hạn dữ liệu đang chờ và ngân sách bộ nhớ
+## 11. Bounding Pending Data and Memory Budgets
 
-### 11.1. Giới hạn theo kết nối
+### 11.1. Per-Connection Limits
 
-Một server có 10.000 kết nối, mỗi kết nối giữ tối đa 1 MiB output queue thì ngân sách payload tối đa đã là khoảng 10 GiB, chưa tính object, allocator, kernel socket memory và metadata.
+A server with 10,000 connections, each allowed up to 1 MiB of output queue, already has a maximum payload budget of roughly 10 GiB, before counting objects, allocator overhead, kernel socket memory, and metadata.
 
-Do đó, đặt giới hạn per-connection là chưa đủ. Cần cả giới hạn tổng.
+Per-connection limits alone are therefore insufficient. A global limit is also required.
 
-### 11.2. Giới hạn toàn server
+### 11.2. Server-Wide Limits
 
-Một mô hình ngân sách:
+A memory budget model:
 
 \[
 M_{total} =
@@ -668,27 +668,27 @@ M_{runtime} +
 M_{reserve}
 \]
 
-Mỗi thành phần cần có giới hạn hoặc được ước lượng từ số kết nối đồng thời và kích thước queue tối đa. Cần dành headroom cho kernel, page cache, stack, heap và các workload khác.
+Each component must be bounded or estimated from concurrent connection counts and maximum queue sizes. Leave headroom for the kernel, page cache, stacks, heap, and other workloads.
 
-### 11.3. Admission control
+### 11.3. Admission Control
 
-Khi server gần đạt memory budget, có thể từ chối kết nối hoặc request mới, giảm concurrency, hạ chất lượng dịch vụ hoặc áp dụng quota theo tenant.
+When a server approaches its memory budget, it can reject new connections or requests, reduce concurrency, shed non-essential work, or enforce per-tenant quotas.
 
-Admission control nên được thực hiện trước khi cấp phát buffer lớn. Kiểm tra giới hạn sau khi đã allocate toàn bộ payload thì không bảo vệ được bộ nhớ.
+Admission control must happen before allocating large buffers. Checking limits after allocating the entire payload fails to protect memory.
 
-### 11.4. Giới hạn frame và decompression
+### 11.4. Frame and Decompression Limits
 
-Một TCP peer có thể gửi length prefix rất lớn. Parser cần kiểm tra giới hạn trước khi cấp phát. Nếu payload được nén, kích thước sau giải nén có thể lớn hơn rất nhiều; cần giới hạn decompressed bytes, nesting depth và thời gian xử lý.
+A TCP peer can send an enormous length prefix. Parsers must validate limits before allocating. If payloads are compressed, decompressed sizes can be vastly larger; bound decompressed bytes, nesting depth, and processing time.
 
-### 11.5. Slowloris và slow consumer
+### 11.5. Slowloris and Slow Consumers
 
-- **Slow consumer:** peer đọc dữ liệu rất chậm, làm send queue của server tích tụ.
-- **Slow sender:** peer gửi từng phần nhỏ rất chậm, làm server giữ connection và parser state lâu.
-- **Slowloris:** một kiểu khai thác giữ nhiều kết nối mở bằng cách gửi request không hoàn chỉnh rất chậm.
+- **Slow consumer:** a peer reading data very slowly, causing server send queues to build up.
+- **Slow sender:** a peer sending tiny chunks very slowly, holding server connections and parser state for long periods.
+- **Slowloris:** an exploit pattern keeping many connections open by slowly trickling incomplete requests.
 
-Biện pháp gồm timeout đọc/ghi, giới hạn số kết nối, giới hạn request header/frame, quota per-client, rate limit và bounded queue.
+Mitigations include read/write timeouts, connection limits, header/frame limits, per-client quotas, rate limits, and bounded queues.
 
-## 12. Quan sát socket buffer và queue trên Linux
+## 12. Observing Socket Buffers and Queues on Linux
 
 ### 12.1. ss -tinm
 
@@ -696,15 +696,15 @@ Biện pháp gồm timeout đọc/ghi, giới hạn số kết nối, giới h�
 ss -tinm
 ~~~
 
-Lệnh này hiển thị kết nối TCP, thông tin TCP và socket memory. Tùy phiên bản iproute2/kernel, có thể thấy RTT, retransmission, congestion information và skmem.
+This command displays TCP connections, TCP metrics, and socket memory. Depending on iproute2/kernel version, it can show RTT, retransmissions, congestion info, and skmem.
 
-Với TCP established:
+For established TCP connections:
 
-- Recv-Q thường là byte đã nhận nhưng chưa được ứng dụng đọc.
-- Send-Q thường là byte đang chờ ACK theo cách ss thể hiện.
-- skmem cho biết các trường bộ nhớ socket như lượng đang dùng và giới hạn buffer theo kernel.
+- Recv-Q is typically received bytes not yet read by the application.
+- Send-Q is typically bytes awaiting ACK as reported by ss.
+- skmem shows socket memory fields such as current usage and kernel buffer limits.
 
-Ý nghĩa chính xác của các trường phụ thuộc phiên bản. Dùng ss -h hoặc man page trên máy để kiểm tra format.
+Exact field meanings depend on version. Check ss -h or the local man page to verify the format.
 
 ### 12.2. ss -lnt
 
@@ -712,15 +712,15 @@ Với TCP established:
 ss -lnt
 ~~~
 
-Với listening socket, Recv-Q và Send-Q liên quan tới backlog accept: số kết nối đang chờ accept và giới hạn backlog theo cách công cụ báo. Nếu Recv-Q thường xuyên gần Send-Q, ứng dụng có thể accept không đủ nhanh hoặc bị thiếu worker.
+For listening sockets, Recv-Q and Send-Q relate to the accept backlog: connections awaiting accept() and the enforced backlog limit as reported by the tool. If Recv-Q stays close to Send-Q, the application may not be accepting fast enough or may lack workers.
 
-### 12.3. UDP socket
+### 12.3. UDP Sockets
 
 ~~~sh
 ss -u -a -m
 ~~~
 
-Có thể dùng để xem UDP socket và memory queue. Kết hợp netstat -su hoặc nstat để quan sát lỗi receive buffer và packet drop theo counter kernel.
+Useful for viewing UDP sockets and memory queues. Combine with netstat -su or nstat to watch receive-buffer errors and kernel drop counters.
 
 ### 12.4. /proc/net/sockstat
 
@@ -729,121 +729,121 @@ cat /proc/net/sockstat
 cat /proc/net/sockstat6
 ~~~
 
-Các file này cho số lượng socket và mức sử dụng bộ nhớ mạng ở phạm vi host/network namespace theo kernel. Chúng hữu ích để xem áp lực tổng thể, nhưng không thay thế số liệu từng socket.
+These files report socket counts and network memory usage at the host/network-namespace scope per the kernel. They help assess overall pressure, though they do not replace per-socket statistics.
 
-### 12.5. netstat và nstat
+### 12.5. netstat and nstat
 
 ~~~sh
 netstat -s
 nstat
 ~~~
 
-Có thể quan sát các counter TCP/UDP như retransmission, segment error, receive buffer error, listen overflow hoặc drop. Tên counter và tập metric phụ thuộc kernel. So sánh delta trước/sau workload thay vì chỉ nhìn tổng tích lũy từ lúc boot.
+Useful for inspecting TCP/UDP counters such as retransmissions, segment errors, receive-buffer errors, listen overflows, or drops. Counter names and metrics vary by kernel. Compare deltas before and after a workload rather than looking only at cumulative totals since boot.
 
-### 12.6. sar và ethtool
+### 12.6. sar and ethtool
 
 ~~~sh
 sar -n DEV,TCP,ETCP 1
 ethtool -S eth0
 ~~~
 
-sar giúp xem throughput interface, TCP activity và error theo thời gian nếu sysstat được cài. ethtool -S hiển thị counter riêng của driver/NIC; tên trường khác nhau theo thiết bị. Dùng để phân biệt drop ở NIC với drop ở socket.
+sar shows interface throughput, TCP activity, and errors over time if sysstat is installed. ethtool -S shows driver/NIC-specific counters; field names differ by device. Use this to distinguish NIC drops from socket drops.
 
-### 12.7. Kết hợp số liệu
+### 12.7. Correlating Metrics
 
-Không kết luận socket buffer quá nhỏ chỉ từ một counter. Hãy đối chiếu:
+Never conclude a socket buffer is too small from a single counter. Cross-check:
 
-- Recv-Q/Send-Q theo từng kết nối.
-- Socket memory và buffer limit.
-- TCP RTT, retransmission, zero-window hoặc receive-window.
-- CPU của event loop và worker.
+- Per-connection Recv-Q/Send-Q.
+- Socket memory and buffer limits.
+- TCP RTT, retransmissions, zero-window, or receive window.
+- Event-loop and worker CPU usage.
 - Application queue length/bytes.
-- NIC drop, softnet drop và UDP receive errors.
-- Throughput, p95/p99 latency và số kết nối.
+- NIC drops, softnet drops, and UDP receive errors.
+- Throughput, p95/p99 latency, and connection counts.
 
-## 13. Tình huống chẩn đoán
+## 13. Diagnostic Scenarios
 
-### 13.1. TCP server nhận chậm
+### 13.1. TCP Server Receiving Slowly
 
-Triệu chứng: Recv-Q tăng, latency request tăng, CPU worker cao.
+Symptoms: Recv-Q rising, request latency rising, high worker CPU.
 
-Khả năng:
+Possible causes:
 
-- Worker xử lý request chậm.
-- Queue ứng dụng đầy.
-- Parser hoặc database phía sau bị nghẽn.
-- Event loop đọc socket nhanh nhưng worker queue không tiêu thụ kịp.
+- Workers processing requests slowly.
+- Full application queue.
+- Downstream parser or database bottleneck.
+- Event loop reading sockets quickly while worker queues fail to drain.
 
-Cách xử lý:
+Remediation:
 
-1. Đo queue bytes và processing time theo worker.
-2. Đặt high/low watermark.
-3. Tạm dừng EPOLLIN khi downstream đầy.
-4. Giới hạn request/frame và số kết nối.
-5. Tăng worker chỉ khi downstream có capacity và CPU còn headroom.
+1. Measure queue bytes and per-worker processing time.
+2. Set high/low watermarks.
+3. Pause EPOLLIN when downstream is full.
+4. Bound request/frame sizes and connection counts.
+5. Add workers only if downstream has capacity and CPU has headroom.
 
-### 13.2. TCP sender gửi nhanh hơn đường truyền
+### 13.2. TCP Sender Sending Faster Than the Link
 
-Triệu chứng: application output queue và Send-Q tăng, send() thường trả EAGAIN.
+Symptoms: application output queue and Send-Q climbing, send() frequently returning EAGAIN.
 
-Khả năng:
+Possible causes:
 
-- Sender tạo dữ liệu nhanh hơn network throughput.
-- Receiver quảng bá receive window nhỏ/zero.
-- RTT cao hoặc congestion control hạn chế.
-- Packet loss gây retransmission và giảm congestion window.
+- Sender generating data faster than network throughput.
+- Receiver advertising a small or zero receive window.
+- High RTT or congestion-control limits.
+- Packet loss triggering retransmissions and shrinking the congestion window.
 
-Cách xử lý:
+Remediation:
 
-1. Giới hạn output queue per-connection và toàn server.
-2. Đo RTT, retransmission, cwnd/rwnd nếu công cụ cung cấp.
-3. Pacing hoặc giảm tốc producer.
-4. Loại bỏ dữ liệu đã lỗi thời nếu semantics cho phép.
-5. Không tăng send buffer vô hạn để che giấu bottleneck.
+1. Bound output queues per connection and server-wide.
+2. Measure RTT, retransmissions, and cwnd/rwnd if tools expose them.
+3. Pace or throttle the producer.
+4. Discard stale data if semantics permit.
+5. Do not raise send buffers endlessly to mask a bottleneck.
 
-### 13.3. UDP receive drop
+### 13.3. UDP Receive Drops
 
-Triệu chứng: ứng dụng thiếu datagram, UdpRcvbufErrors tăng hoặc SO_RXQ_OVFL counter tăng.
+Symptoms: missing datagrams in application, rising UdpRcvbufErrors, or rising SO_RXQ_OVFL counters.
 
-Khả năng:
+Possible causes:
 
-- Worker không đọc socket đủ nhanh.
-- Receive buffer quá nhỏ so với burst.
-- NIC/softnet backlog drop trước socket.
-- Sender burst vượt khả năng xử lý.
+- Workers not reading the socket fast enough.
+- Receive buffer too small for bursts.
+- NIC/softnet backlog dropping packets before the socket.
+- Sender bursts exceeding processing capacity.
 
-Cách xử lý:
+Remediation:
 
-1. Xác định counter drop ở socket hay NIC.
-2. Tăng receive buffer có giới hạn nếu vấn đề chỉ là burst ngắn.
-3. Tối ưu batch receive bằng recvmmsg nếu phù hợp.
-4. Điều tiết sender và phân phối worker.
-5. Đếm sequence gap và định nghĩa drop/recovery policy.
+1. Determine whether drop counters increment at the socket or NIC.
+2. Increase the receive buffer within bounds if only short bursts are the issue.
+3. Optimize batch receiving with recvmmsg where suitable.
+4. Throttle senders and scale worker distribution.
+5. Track sequence gaps and define drop/recovery policies.
 
-### 13.4. Throughput tốt nhưng latency xấu
+### 13.4. Good Throughput but Poor Latency
 
-Triệu chứng: MB/s cao, p99 latency tăng, queue dài.
+Symptoms: high MB/s, rising p99 latency, deep queues.
 
-Khả năng:
+Possible causes:
 
-- Buffer quá lớn.
-- Nhiều tầng queue tích tụ.
-- Worker queue không có backpressure.
-- Một số kết nối lớn chiếm tài nguyên của request nhỏ.
+- Oversized buffers.
+- Accumulation across multiple queue layers.
+- Worker queues lacking backpressure.
+- Large transfers starving small requests.
 
-Cách xử lý:
+Remediation:
 
-- Giảm queue limit và batch size.
-- Dùng fair scheduling hoặc quota per-client.
-- Áp dụng high/low watermark.
-- Đo queueing delay ở từng tầng.
-- Ưu tiên deadline hoặc bỏ dữ liệu realtime đã lỗi thời.
+- Shrink queue limits and batch sizes.
+- Apply fair scheduling or per-client quotas.
+- Enforce high/low watermarks.
+- Measure queueing delay at each layer.
+- Prioritize deadlines or discard stale real-time data.
 
-## 14. Kiểm thử và benchmark
+## 14. Testing and Benchmarking
 
 ### 14.1. iperf3
 
-iperf3 có thể đo TCP/UDP throughput giữa hai host:
+iperf3 measures TCP/UDP throughput between two hosts:
 
 ~~~sh
 # Server
@@ -852,167 +852,167 @@ iperf3 -s
 # TCP client
 iperf3 -c 192.0.2.10 -t 30
 
-# UDP client với tốc độ mục tiêu
+# UDP client with target rate
 iperf3 -c 192.0.2.10 -u -b 100M -t 30
 ~~~
 
-Địa chỉ 192.0.2.10 là địa chỉ tài liệu minh họa; thay bằng địa chỉ server trong môi trường thử nghiệm. Với UDP, chọn bitrate và datagram size phù hợp, quan sát loss/jitter; không tăng tốc độ vượt khả năng mạng production.
+192.0.2.10 is a documentation example address; substitute your test server's address. For UDP, pick appropriate bitrates and datagram sizes and watch loss/jitter; do not drive traffic above production network capacity.
 
-### 14.2. Thêm RTT/loss trong môi trường thử nghiệm
+### 14.2. Adding RTT/Loss in a Test Environment
 
-Linux tc netem có thể mô phỏng delay, jitter hoặc loss trên interface thử nghiệm:
+Linux tc netem can emulate delay, jitter, or packet loss on a test interface:
 
 ~~~sh
 sudo tc qdisc add dev eth0 root netem delay 40ms 5ms loss 0.1%
 ~~~
 
-Lệnh có thể ảnh hưởng toàn bộ lưu lượng đi qua interface; chỉ dùng trên máy/lab thử nghiệm có quyền kiểm soát. Xóa cấu hình sau khi test:
+This command affects all traffic traversing the interface; use only on lab/test machines under your control. Remove the rule after testing:
 
 ~~~sh
 sudo tc qdisc del dev eth0 root
 ~~~
 
-### 14.3. Ma trận thử nghiệm
+### 14.3. Test Matrix
 
-Thay đổi từng yếu tố để tìm điểm cân bằng:
+Vary one factor at a time to find the balance point:
 
-| Thử nghiệm | Biến thay đổi | Chỉ số cần theo dõi |
+| Test | Variable Changed | Metrics to Watch |
 | --- | --- | --- |
-| Buffer nhỏ/lớn | SO_SNDBUF/SO_RCVBUF | Throughput, queue, latency, memory |
-| Consumer nhanh/chậm | Worker rate | Recv-Q, backpressure, p99 |
-| RTT thấp/cao | Network delay | BDP, window, throughput |
-| TCP/UDP | Transport | Retransmission, loss, ordering |
-| Queue limit thấp/cao | App queue bytes | Memory, rejection, latency |
-| Một/nhiều client | Concurrency | Fairness, CPU, per-client queue |
-| Burst/steady | Arrival pattern | Drop, queue peak, recovery time |
+| Small/large buffers | SO_SNDBUF/SO_RCVBUF | Throughput, queues, latency, memory |
+| Fast/slow consumer | Worker rate | Recv-Q, backpressure, p99 |
+| Low/high RTT | Network delay | BDP, window, throughput |
+| TCP/UDP | Transport | Retransmissions, loss, ordering |
+| Low/high queue limits | App queue bytes | Memory, rejections, latency |
+| One/many clients | Concurrency | Fairness, CPU, per-client queues |
+| Burst/steady | Arrival pattern | Drops, peak queue, recovery time |
 
-### 14.4. Warm-up và lặp lại
+### 14.4. Warm-Up and Repetition
 
-Chạy nhiều lần, warm-up trước khi đo, ghi rõ kernel, NIC, MTU, congestion control, RTT, socket options và số kết nối. Đo p50/p95/p99 thay vì chỉ trung bình. Một thử nghiệm chỉ đo throughput có thể bỏ sót queueing latency nghiêm trọng.
+Run multiple iterations, warm up before measuring, and record kernel, NIC, MTU, congestion control, RTT, socket options, and connection counts. Measure p50/p95/p99 rather than averages alone. Benchmarks measuring only throughput can miss severe queueing latency.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| send() thành công nghĩa peer đã nhận message | Kernel local chỉ chấp nhận byte; TCP ACK và ứng dụng xử lý là các mốc khác |
-| Một send tương ứng một recv | TCP là byte stream, không giữ ranh giới message |
-| Send-Q là toàn bộ dữ liệu trong app queue | Send-Q chỉ là metric của socket/TCP theo cách ss báo |
-| Receive buffer lớn hơn luôn tốt | Có thể tăng memory và queueing latency |
-| Tăng SO_RCVBUF giúp UDP không mất gói | Chỉ hấp thụ được burst trong giới hạn; UDP vẫn có thể drop |
-| TCP flow control và congestion control là một | rwnd bảo vệ receiver; cwnd bảo vệ mạng |
-| TCP zero window luôn là lỗi mạng | Có thể do ứng dụng nhận chậm hoặc receive queue đầy |
-| Non-blocking send luôn gửi đủ dữ liệu | Có thể partial send hoặc EAGAIN |
-| EPOLLOUT nên bật liên tục | Chỉ bật khi còn dữ liệu chờ gửi để tránh busy loop |
-| Queue vô hạn giúp xử lý burst | Chỉ trì hoãn quá tải và có thể gây OOM |
-| BDP là kích thước buffer bắt buộc | BDP là ước lượng dữ liệu outstanding cần để lấp đầy đường truyền |
-| Linux getsockopt luôn trả đúng giá trị setsockopt đã truyền | Linux thường báo giá trị SO_SNDBUF/SO_RCVBUF đã nhân đôi |
-| Dừng recv() là đủ để backpressure | Producer khác vẫn có thể tiếp tục enqueue; cần nối backpressure xuyên pipeline |
-| UDP mất gói chỉ xảy ra ở mạng | Drop có thể xảy ra ở NIC, kernel backlog hoặc socket receive queue |
+| Successful send() means peer received the message | Only the local kernel accepted bytes; TCP ACK and app processing are later milestones |
+| One send corresponds to one recv | TCP is a byte stream and preserves no message boundaries |
+| Send-Q is all data in app queues | Send-Q is a socket/TCP metric as reported by ss |
+| Larger receive buffers are always better | Can raise memory usage and queueing latency |
+| Raising SO_RCVBUF prevents UDP packet loss | Only absorbs bounded bursts; UDP can still drop packets |
+| TCP flow control and congestion control are the same | rwnd protects the receiver; cwnd protects the network |
+| TCP zero window is always a network error | May stem from a slow receiving app or full receive queue |
+| Non-blocking send always transmits all data | May partial-send or return EAGAIN |
+| EPOLLOUT should always stay enabled | Enable only while unsent data remains to avoid busy loops |
+| Unbounded queues handle bursts well | Merely postpone overload and risk OOM |
+| BDP is the mandatory buffer size | BDP estimates outstanding data needed to fill the pipe |
+| Linux getsockopt always returns the exact value passed to setsockopt | Linux typically reports doubled SO_SNDBUF/SO_RCVBUF values |
+| Stopping recv() alone gives backpressure | Other producers can keep enqueuing; propagate backpressure across the pipeline |
+| UDP packet loss only happens on the network | Drops can happen at the NIC, kernel backlog, or socket receive queue |
 
-## 16. Quy trình thiết kế backpressure
+## 16. Backpressure Design Checklist
 
-1. **Đo tốc độ producer và consumer:** byte/giây, message/giây và processing time.
-2. **Xác định mọi queue:** app input/output, TLS/runtime, socket, NIC và worker.
-3. **Đặt giới hạn byte:** per-message, per-connection, per-client và toàn server.
-4. **Chọn high/low watermark:** xác định khi pause và resume đọc/nhận.
-5. **Xác định chính sách quá tải:** block, pause, reject, drop hoặc persist.
-6. **Xử lý partial I/O:** giữ offset, không bỏ byte chưa gửi và chờ readiness.
-7. **Điều tiết sender:** pacing, rate limit, credit hoặc application ACK nếu cần.
-8. **Theo dõi TCP/UDP riêng:** flow control/retransmission cho TCP; loss/sequence gap cho UDP.
-9. **Đo queueing latency:** không chỉ throughput và CPU.
-10. **Thử tải đồng thời:** nhiều client, burst, slow consumer và RTT cao.
-11. **Kiểm tra phục hồi:** queue phải giảm sau burst, không bị kẹt ở watermark.
-12. **Cảnh báo sớm:** queue bytes, drop, zero-window, send EAGAIN, p99 latency và memory pressure.
+1. **Measure producer and consumer rates:** bytes/second, messages/second, and processing times.
+2. **Identify every queue:** app input/output, TLS/runtime, socket, NIC, and workers.
+3. **Set byte limits:** per-message, per-connection, per-client, and server-wide.
+4. **Pick high/low watermarks:** define when to pause and resume reads/receives.
+5. **Define overload policies:** block, pause, reject, drop, or persist.
+6. **Handle partial I/O:** track offsets, preserve unsent bytes, and wait on readiness.
+7. **Throttle senders:** pacing, rate limits, credits, or app-level ACKs as needed.
+8. **Monitor TCP/UDP distinctly:** flow control/retransmissions for TCP; loss/sequence gaps for UDP.
+9. **Measure queueing latency:** not just throughput and CPU.
+10. **Test concurrent load:** multiple clients, bursts, slow consumers, and high RTT.
+11. **Verify recovery:** queues must drain after bursts without getting stuck at watermarks.
+12. **Alert early:** queue bytes, drops, zero-window, send EAGAIN, p99 latency, and memory pressure.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Bài 1: Ý nghĩa của send()
+### Exercise 1: Meaning of send()
 
-Một server gọi send() và nhận về đủ số byte yêu cầu. Có thể kết luận ứng dụng client đã xử lý dữ liệu chưa?
+A server calls send() and gets back the full requested byte count. Can we conclude the client application processed the data?
 
-**Gợi ý:** Chưa. Điều đó chỉ cho biết kernel local chấp nhận byte; cần ACK tầng ứng dụng nếu muốn biết nghiệp vụ phía client đã xử lý.
+**Hint:** No. That only indicates the local kernel accepted the bytes; an application-layer ACK is required to know the client's business logic processed them.
 
-### Bài 2: Partial send
+### Exercise 2: Partial Send
 
-Socket non-blocking có 10 KiB trong output queue. send() trả về 4 KiB. Ứng dụng phải làm gì với 6 KiB còn lại?
+A non-blocking socket has 10 KiB in its output queue. send() returns 4 KiB. What must the application do with the remaining 6 KiB?
 
-**Gợi ý:** Giữ nguyên phần chưa gửi trong queue, cập nhật offset 4 KiB và tiếp tục khi socket writable.
+**Hint:** Retain the unsent portion in the queue, advance the offset by 4 KiB, and continue when the socket becomes writable.
 
-### Bài 3: Receive-Q tăng
+### Exercise 3: Rising Receive-Q
 
-ss cho thấy Recv-Q của TCP established tăng liên tục. Một nguyên nhân có khả năng là gì?
+ss shows Recv-Q on an established TCP connection climbing steadily. What is one likely cause?
 
-**Gợi ý:** Ứng dụng không đọc socket đủ nhanh hoặc downstream worker đang chậm.
+**Hint:** The application is not reading the socket fast enough or downstream workers are slow.
 
-### Bài 4: Zero window
+### Exercise 4: Zero Window
 
-Receiver quảng bá TCP window bằng zero. Điều này bảo vệ thành phần nào?
+A receiver advertises a TCP window of zero. Which component does this protect?
 
-**Gợi ý:** Bảo vệ receive buffer của receiver khỏi bị sender làm tràn; sender tạm dừng dữ liệu mới và thăm dò khi cửa sổ mở lại.
+**Hint:** Protects the receiver's receive buffer from being overrun by the sender; the sender pauses new data and probes until the window reopens.
 
-### Bài 5: rwnd và cwnd
+### Exercise 5: rwnd vs. cwnd
 
-Đường truyền không mất gói nhưng throughput thấp. Receive window lớn còn congestion window nhỏ. Giới hạn có thể nằm ở đâu?
+A path has zero packet loss yet low throughput. The receive window is large while the congestion window is small. Where may the bottleneck lie?
 
-**Gợi ý:** Congestion control của sender có thể đang giới hạn lượng dữ liệu outstanding; rwnd lớn không loại bỏ giới hạn cwnd.
+**Hint:** Sender congestion control may be limiting outstanding data; a large rwnd does not lift the cwnd limit.
 
-### Bài 6: UDP queue overflow
+### Exercise 6: UDP Queue Overflow
 
-UDP server tăng SO_RCVBUF nhưng vẫn mất datagram khi burst dài. Vì sao?
+A UDP server increases SO_RCVBUF yet still loses datagrams during long bursts. Why?
 
-**Gợi ý:** Buffer chỉ hấp thụ burst hữu hạn; nếu tốc độ đến trung bình vượt tốc độ xử lý, queue vẫn đầy. Drop cũng có thể ở NIC hoặc tầng khác.
+**Hint:** Buffers only absorb finite bursts; if average arrival rate exceeds processing rate, the queue still fills. Drops may also occur at the NIC or another layer.
 
-### Bài 7: Tính BDP
+### Exercise 7: Calculating BDP
 
-Một đường truyền 500 Mbit/s có RTT 80 ms. BDP xấp xỉ bao nhiêu byte?
+A 500 Mbit/s link has an 80 ms RTT. Roughly how many bytes is the BDP?
 
-**Gợi ý:** 500.000.000 × 0,08 / 8 = 5.000.000 byte, khoảng 5 MB thập phân.
+**Hint:** 500,000,000 × 0.08 / 8 = 5,000,000 bytes, about 5 MB decimal.
 
-### Bài 8: Backpressure
+### Exercise 8: Backpressure
 
-Worker queue đã đạt high watermark. Event loop nên làm gì với EPOLLIN của socket TCP?
+The worker queue hits the high watermark. What should the event loop do with EPOLLIN on the TCP socket?
 
-**Gợi ý:** Tạm dừng đọc socket; khi queue xuống dưới low watermark thì bật đọc lại. TCP receive window sẽ dần truyền áp lực ngược tới sender.
+**Hint:** Pause reading the socket; once the queue falls below the low watermark, re-enable reading. The TCP receive window will gradually push backpressure to the sender.
 
-### Bài 9: Bufferbloat
+### Exercise 9: Bufferbloat
 
-Throughput cao nhưng p99 latency tăng mạnh khi queue lớn. Vì sao?
+Throughput is high, yet p99 latency spikes sharply when queues are large. Why?
 
-**Gợi ý:** Packet phải chờ lâu trong các queue; buffer lớn có thể tăng queueing delay dù không mất gói.
+**Hint:** Packets spend too long waiting in queues; oversized buffers raise queueing delay even without packet loss.
 
-### Bài 10: Ngân sách RAM
+### Exercise 10: RAM Budget
 
-Server có 5.000 kết nối, mỗi kết nối được phép giữ tối đa 256 KiB application output queue. Chỉ riêng payload queue tối đa là bao nhiêu?
+A server has 5,000 connections, each allowed up to 256 KiB of application output queue. What is the maximum payload queue memory alone?
 
-**Gợi ý:** 5.000 × 256 KiB = 1.280.000 KiB, khoảng 1,22 GiB. Chưa tính socket buffer, object, TLS và allocator overhead.
+**Hint:** 5,000 × 256 KiB = 1,280,000 KiB, about 1.22 GiB, excluding socket buffers, objects, TLS, and allocator overhead.
 
-## 18. Thuật ngữ cốt lõi
+## 18. Core Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Socket send buffer** | Bộ nhớ kernel giữ dữ liệu socket đang chờ gửi/được xử lý |
-| **Socket receive buffer** | Bộ nhớ kernel giữ dữ liệu đã nhận chờ ứng dụng đọc |
-| **Application queue** | Hàng đợi dữ liệu trong user space |
-| **TCP Send-Q** | Số liệu dữ liệu gửi đang chờ ACK theo cách công cụ ss báo |
-| **TCP Recv-Q** | Byte đã nhận nhưng ứng dụng chưa đọc ở socket established |
-| **Receive window (rwnd)** | Cửa sổ receiver quảng bá để điều tiết sender |
-| **Congestion window (cwnd)** | Cửa sổ sender dùng để kiểm soát tắc nghẽn mạng |
-| **Flow control** | Cơ chế điều tiết tốc độ để bảo vệ receiver |
-| **Congestion control** | Cơ chế điều tiết gửi để tránh làm quá tải mạng |
-| **Zero window** | Receiver thông báo hiện không còn receive window khả dụng |
-| **Window scaling** | TCP extension cho phép biểu diễn cửa sổ nhận lớn |
-| **Partial send** | Một lần send chỉ chấp nhận một phần byte yêu cầu |
-| **Backpressure** | Cơ chế làm producer chậm lại khi consumer quá tải |
-| **Bounded queue** | Queue có giới hạn số phần tử hoặc số byte |
-| **High/low watermark** | Ngưỡng tạm dừng và tiếp tục nhận dữ liệu |
-| **BDP** | Bandwidth-delay product, lượng dữ liệu tương ứng bandwidth nhân RTT |
-| **Bufferbloat** | Latency tăng do queue mạng giữ quá nhiều dữ liệu |
-| **UDP receive drop** | Datagram bị loại khi một tầng nhận không có đủ tài nguyên |
-| **Autotuning** | Kernel tự điều chỉnh kích thước buffer theo điều kiện kết nối |
-| **EAGAIN/EWOULDBLOCK** | Socket non-blocking hiện chưa thể tiến hành thao tác |
-| **EPOLLIN/EPOLLOUT** | Sự kiện socket có thể đọc/có thể ghi trong epoll |
-| **Admission control** | Từ chối hoặc giới hạn công việc mới khi tài nguyên gần cạn |
-| **Slow consumer** | Peer hoặc worker tiêu thụ dữ liệu chậm hơn tốc độ tạo |
-| **Queueing delay** | Thời gian dữ liệu chờ trong hàng đợi trước khi được xử lý/truyền |
+| **Socket send buffer** | Kernel memory holding socket data awaiting transmission/processing |
+| **Socket receive buffer** | Kernel memory holding received data awaiting application reads |
+| **Application queue** | User-space data queue |
+| **TCP Send-Q** | Outbound data metric awaiting ACK as reported by ss |
+| **TCP Recv-Q** | Bytes received but not yet read by app on an established socket |
+| **Receive window (rwnd)** | Window advertised by the receiver to pace the sender |
+| **Congestion window (cwnd)** | Sender-side window limiting in-flight data to avoid network congestion |
+| **Flow control** | Rate-regulation mechanism protecting the receiver |
+| **Congestion control** | Transmission-regulation mechanism avoiding network overload |
+| **Zero window** | Receiver announcement that no receive window space is currently available |
+| **Window scaling** | TCP extension allowing larger advertised receive windows |
+| **Partial send** | A single send call accepting only part of the requested bytes |
+| **Backpressure** | Mechanism slowing producers when consumers are overloaded |
+| **Bounded queue** | Queue capped by item count or byte volume |
+| **High/low watermark** | Thresholds to pause and resume receiving data |
+| **BDP** | Bandwidth-delay product, data volume equal to bandwidth times RTT |
+| **Bufferbloat** | Elevated latency caused by network queues holding excessive data |
+| **UDP receive drop** | Datagrams discarded when a receive layer lacks resources |
+| **Autotuning** | Kernel dynamically adjusting buffer sizes based on connection conditions |
+| **EAGAIN/EWOULDBLOCK** | Non-blocking socket cannot proceed with the operation right now |
+| **EPOLLIN/EPOLLOUT** | Socket readable/writable event flags in epoll |
+| **Admission control** | Rejecting or limiting new work when resources near exhaustion |
+| **Slow consumer** | Peer or worker consuming data slower than it is produced |
+| **Queueing delay** | Time data waits in a queue before being processed or transmitted |
 
-Buffer gửi/nhận chỉ là một phần của toàn bộ pipeline mạng. TCP có flow control để bảo vệ receiver và congestion control để bảo vệ đường truyền; UDP cần ứng dụng tự điều tiết và xác định chính sách khi queue đầy. SO_SNDBUF/SO_RCVBUF điều chỉnh giới hạn socket theo semantics của hệ điều hành, nhưng không thay thế bounded queue và backpressure ở ứng dụng. **Hãy giới hạn dữ liệu đang chờ theo byte ở từng tầng, truyền áp lực ngược tới producer, và đo cả throughput lẫn p95/p99 latency**; mục tiêu là hấp thụ burst ngắn mà không biến quá tải kéo dài thành hàng đợi vô hạn.
+Send/receive buffers are only one part of the overall network pipeline. TCP provides flow control to protect receivers and congestion control to protect the network path; UDP requires applications to pace themselves and define policies when queues fill. SO_SNDBUF/SO_RCVBUF adjust socket limits under OS semantics, but never replace bounded queues and backpressure in the application. **Bound pending data in bytes at every layer, propagate pressure back to producers, and measure both throughput and p95/p99 latency**; the goal is to absorb brief bursts without turning sustained overload into unbounded queues.

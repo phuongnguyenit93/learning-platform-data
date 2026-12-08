@@ -1,80 +1,80 @@
-# Mẫu Page Controller và phạm vi áp dụng
+# Page Controller Pattern and Scope of Applicability
 
-Page Controller là mẫu tổ chức xử lý request trong ứng dụng web: mỗi trang logic hoặc nhóm trang có liên quan được giao cho một Controller chuyên trách. Controller nhận request dành cho trang đó, đọc tham số, gọi nghiệp vụ cần thiết, chuẩn bị dữ liệu trình bày và chọn response phù hợp. Trong MVC, Page Controller đảm nhiệm phần Controller ở ranh giới web; Model vẫn giữ trạng thái và quy tắc nghiệp vụ, còn View chịu trách nhiệm trình bày.
+Page Controller is a pattern for organizing request handling in a web application: each logical page or group of related pages is assigned to a dedicated Controller. The Controller receives requests meant for that page, reads parameters, invokes the necessary business logic, prepares presentation data, and selects an appropriate response. In MVC, the Page Controller handles the Controller role at the web boundary; the Model still holds state and business rules, while the View is responsible for presentation.
 
-Ví dụ, một ứng dụng quản lý công việc có thể có `TaskListController` cho trang danh sách, `TaskDetailsController` cho trang chi tiết và `TaskFormController` cho các thao tác hiển thị/gửi biểu mẫu. Mỗi Controller hiểu các request liên quan đến khu vực giao diện của mình. Khi ứng dụng có nhiều trang với luồng xử lý khác nhau, cách tổ chức này giúp tìm đúng nơi xử lý một request và giới hạn phạm vi thay đổi.
+For example, a task management application might have `TaskListController` for the list page, `TaskDetailsController` for the detail page, and `TaskFormController` for displaying/submitting the form. Each Controller understands requests related to its own UI area. When an application has many pages with distinct workflows, this organization helps locate where a request is handled and limits the scope of changes.
 
-Page Controller phù hợp khi các trang có hành vi tương đối độc lập và ứng dụng chủ yếu render giao diện theo request. Khi số lượng trang, quy tắc dùng chung hoặc luồng nghiệp vụ tăng lên, cần tổ chức các phần dùng chung thành dịch vụ và cân nhắc một điểm điều phối chung để tránh lặp mã.
+Page Controller fits well when pages have relatively independent behavior and the application primarily renders UI per request. As the number of pages, shared rules, or business workflows grows, shared parts should be organized into services and a common dispatch point considered to avoid code duplication.
 
-## Page Controller là gì?
+## What Is a Page Controller?
 
-Trong một ứng dụng web, mỗi request bắt đầu từ một URL và phương thức HTTP, ví dụ `GET /tasks`, `GET /tasks/42` hoặc `POST /tasks`. Page Controller là đối tượng hoặc handler chịu trách nhiệm xử lý request cho một trang logic cụ thể.
+In a web application, each request starts from a URL and an HTTP method, such as `GET /tasks`, `GET /tasks/42`, or `POST /tasks`. A Page Controller is an object or handler responsible for processing requests for a specific logical page.
 
-“Trang” ở đây là một đơn vị giao diện hoặc một nhóm hành động có quan hệ chặt chẽ, không nhất thiết là một tệp HTML duy nhất. Một Page Controller có thể cung cấp nhiều handler cho cùng một khu vực, chẳng hạn hiển thị biểu mẫu và nhận dữ liệu gửi từ biểu mẫu. Ngược lại, một trang có thể có nhiều request khác nhau nhưng vẫn dùng chung Controller nếu chúng thuộc cùng một chức năng và có cùng ngữ cảnh.
+"Page" here refers to a UI unit or a closely related group of actions, not necessarily a single HTML file. A Page Controller can provide multiple handlers for the same area, such as displaying a form and receiving form submissions. Conversely, a page may involve multiple distinct requests yet still share one Controller if they belong to the same feature and share context.
 
-Page Controller thường thực hiện các việc sau:
+A Page Controller typically performs the following tasks:
 
-- nhận request được router ánh xạ đến trang hoặc chức năng phụ trách;
-- đọc path variable, query parameter, header hoặc dữ liệu biểu mẫu;
-- chuyển đổi và kiểm tra dữ liệu ở ranh giới HTTP;
-- lấy danh tính và ngữ cảnh bảo mật từ cơ chế xác thực của ứng dụng;
-- gọi application service hoặc Model để đọc/thay đổi dữ liệu;
-- chuyển kết quả thành dữ liệu dành cho View;
-- chọn template, redirect hoặc response khác;
-- chuyển lỗi đầu vào và lỗi nghiệp vụ thành phản hồi phù hợp.
+- receives requests mapped by the router to the page or feature it owns;
+- reads path variables, query parameters, headers, or form data;
+- converts and validates data at the HTTP boundary;
+- retrieves identity and security context from the application's authentication mechanism;
+- invokes an application service or Model to read/modify data;
+- transforms results into data suited for the View;
+- chooses a template, redirect, or other response;
+- translates input errors and business errors into appropriate responses.
 
-Page Controller là nơi điều phối một request. Nó không nên trở thành nơi chứa mọi quy tắc nghiệp vụ, truy vấn SQL hoặc mã dựng HTML. Những trách nhiệm đó cần nằm ở Model, dịch vụ nghiệp vụ, repository và View tương ứng.
+A Page Controller is where a single request is orchestrated. It should not become the place containing all business rules, SQL queries, or HTML generation code. Those responsibilities belong to the Model, business services, repositories, and Views respectively.
 
-## Cấu trúc Page Controller trong MVC trên web
+## Page Controller Structure in Web MVC
 
-Một luồng web MVC điển hình gồm trình duyệt gửi request, router/dispatcher chọn Page Controller, Controller gọi nghiệp vụ, rồi trả View hoặc response. Page Controller có thể được framework tạo và quản lý; lập trình viên thường chỉ viết lớp Controller và khai báo route.
+A typical web MVC flow involves the browser sending a request, a router/dispatcher selecting a Page Controller, the Controller invoking business logic, and then returning a View or response. Page Controllers can be instantiated and managed by the framework; developers typically only write the Controller class and declare routes.
 
 ```mermaid
 flowchart TD
-    A[Trình duyệt gửi HTTP request] --> B[Router / Dispatcher]
-    B --> C{Trang hoặc chức năng nào?}
-    C -->|Danh sách| D[TaskListController]
-    C -->|Chi tiết| E[TaskDetailsController]
-    C -->|Biểu mẫu| F[TaskFormController]
+    A[Browser sends HTTP request] --> B[Router / Dispatcher]
+    B --> C{Which page or feature?}
+    C -->|List| D[TaskListController]
+    C -->|Details| E[TaskDetailsController]
+    C -->|Form| F[TaskFormController]
     D --> G[Application Service / Model]
     E --> G
     F --> G
-    G --> H[View Model / Kết quả nghiệp vụ]
+    G --> H[View Model / Business result]
     H --> I[View / Response]
-    I --> J[Trình duyệt]
+    I --> J[Browser]
 ```
 
-Sơ đồ thể hiện mỗi trang logic có Controller chuyên trách. Các Controller vẫn có thể sử dụng cùng một dịch vụ nghiệp vụ, repository hoặc thành phần xác thực. Việc chia Controller theo trang không có nghĩa mỗi Controller phải có một bản sao Model hoặc một kết nối cơ sở dữ liệu riêng.
+The diagram shows each logical page having a dedicated Controller. Controllers can still share the same business service, repository, or authentication component. Splitting Controllers by page does not mean each Controller must have its own copy of the Model or its own database connection.
 
-### Page Controller và Front Controller
+### Page Controller and Front Controller
 
-Hai mẫu này thường xuất hiện cùng nhau và giải quyết hai vấn đề khác nhau:
+These two patterns often appear together and solve two different problems:
 
-| Tiêu chí | Page Controller | Front Controller |
+| Criterion | Page Controller | Front Controller |
 |---|---|---|
-| Vai trò | Xử lý request cho một trang hoặc nhóm trang cụ thể | Tiếp nhận tập trung các request của ứng dụng hoặc một phân hệ |
-| Phạm vi | Theo trang/chức năng | Theo điểm vào chung |
-| Công việc chính | Điều phối hành vi riêng của trang | Điều phối xử lý chung như routing, authentication filter, logging hoặc chọn handler |
-| Ví dụ | `TaskDetailsController` | `DispatcherServlet` hoặc một gateway/dispatcher của ứng dụng |
-| Quan hệ | Có thể được Front Controller gọi | Có thể định tuyến đến nhiều Page Controller |
+| Role | Processes requests for a specific page or group of pages | Centrally receives requests for the application or a subsystem |
+| Scope | Per page/feature | Per shared entry point |
+| Primary job | Orchestrates page-specific behavior | Orchestrates shared processing such as routing, authentication filters, logging, or handler selection |
+| Example | `TaskDetailsController` | `DispatcherServlet` or an application gateway/dispatcher |
+| Relationship | Can be invoked by a Front Controller | Can route to many Page Controllers |
 
-Front Controller không thay thế Page Controller. Trong nhiều framework, một servlet hoặc dispatcher chung tiếp nhận request rồi định tuyến đến Controller chuyên trách. Ví dụ, `DispatcherServlet` của Spring MVC là điểm vào tập trung ở tầng framework; các lớp được chú thích `@Controller` hoặc `@RestController` là handler cho những route cụ thể.
+Front Controller does not replace Page Controller. In many frameworks, a shared servlet or dispatcher receives requests and routes them to dedicated Controllers. For instance, Spring MVC's `DispatcherServlet` is the centralized entry point at the framework layer; classes annotated with `@Controller` or `@RestController` act as handlers for specific routes.
 
-### Page Controller và Application Controller
+### Page Controller and Application Controller
 
-Page Controller tập trung vào request của một trang. Application Controller thường điều phối luồng của một ứng dụng hoặc một use case phức hợp, quyết định bước tiếp theo và điều hướng giữa các màn hình. Một ứng dụng đơn giản có thể chỉ cần Page Controller; quy trình nhiều bước như đăng ký, thanh toán hoặc phê duyệt có thể cần một dịch vụ điều phối hoặc workflow riêng. Không nên đưa một workflow lớn vào một Page Controller chỉ vì nó liên quan đến vài trang.
+A Page Controller focuses on requests for one page. An Application Controller typically orchestrates the flow of an application or a complex use case, deciding the next step and navigating between screens. A simple application may only need Page Controllers; multi-step workflows like registration, checkout, or approvals may need a dedicated orchestration service or workflow. Do not put a large workflow inside one Page Controller just because it touches a few pages.
 
-## Ví dụ: chia Controller theo các trang quản lý công việc
+## Example: Splitting Controllers by Task Management Pages
 
-Giả sử ứng dụng có ba trang logic:
+Suppose an application has three logical pages:
 
-- Trang danh sách `/tasks` hỗ trợ tìm kiếm và phân trang.
-- Trang chi tiết `/tasks/{id}` hiển thị một công việc.
-- Trang biểu mẫu `/tasks/new` và request `POST /tasks` tạo công việc.
+- The list page `/tasks` supporting search and pagination.
+- The detail page `/tasks/{id}` displaying one task.
+- The form page `/tasks/new` and `POST /tasks` request creating a task.
 
-Có thể tổ chức thành ba Page Controller. Mỗi Controller tập trung vào một nhóm request và gọi dịch vụ nghiệp vụ dùng chung.
+These can be organized into three Page Controllers. Each Controller focuses on one group of requests and calls shared business services.
 
-### Controller cho trang danh sách
+### Controller for the List Page
 
 ```java
 @Controller
@@ -101,9 +101,9 @@ public class TaskListController {
 }
 ```
 
-`TaskListController` nhận các tham số tìm kiếm và phân trang, lấy danh tính từ `Principal`, gọi dịch vụ truy vấn rồi chọn template `tasks/list`. Trong ứng dụng thực tế, `page` cần được kiểm tra phạm vi và giới hạn số lượng kết quả; dịch vụ cần bảo đảm chỉ trả công việc mà người dùng được phép xem.
+`TaskListController` receives search and pagination parameters, retrieves identity from `Principal`, calls the query service, and selects the `tasks/list` template. In a real application, `page` should be bounds-checked and result counts capped; the service must ensure it only returns tasks the user is allowed to view.
 
-### Controller cho trang chi tiết
+### Controller for the Detail Page
 
 ```java
 @Controller
@@ -129,9 +129,9 @@ public class TaskDetailsController {
 }
 ```
 
-Controller này chỉ xử lý trang chi tiết. Nếu không tìm thấy công việc hoặc người dùng không được phép xem, dịch vụ có thể trả kết quả hoặc exception có kiểu; cơ chế xử lý lỗi chung ánh xạ kết quả đó thành 404 hoặc 403 theo chính sách của ứng dụng.
+This Controller handles only the detail page. If the task is not found or the user lacks permission to view it, the service can return a typed result or exception; the shared error handling mechanism maps that outcome to 404 or 403 per application policy.
 
-### Controller cho biểu mẫu tạo mới
+### Controller for the Create Form
 
 ```java
 @Controller
@@ -167,135 +167,135 @@ public class TaskFormController {
 }
 ```
 
-Controller xử lý cả hai request của cùng một luồng biểu mẫu: GET để hiển thị form và POST để tiếp nhận dữ liệu. Form object giới hạn các trường đầu vào; `@Valid` kiểm tra ràng buộc; `BindingResult` cho phép trả lại trang cùng lỗi. Khi thành công, Controller chuyển hướng về danh sách theo mô hình Post/Redirect/Get.
+This Controller handles both requests of the same form flow: `GET` to display the form and `POST` to accept submitted data. The form object restricts input fields; `@Valid` validates constraints; `BindingResult` enables returning the page with errors. On success, the Controller redirects to the list following the Post/Redirect/Get pattern.
 
-Các đoạn mã là ví dụ minh họa, cần có DTO, service, view và cấu hình Spring tương ứng. Trong dự án, có thể chọn một lớp `TaskController` chứa cả ba handler nếu chúng thuộc một nhóm chức năng nhỏ. Việc tách thành ba lớp ở đây nhằm cho thấy cách tổ chức Page Controller khi từng trang có trách nhiệm riêng.
+These code snippets are illustrative examples and require corresponding DTOs, services, views, and Spring configuration. In a project, you could choose a single `TaskController` class holding all three handlers if they belong to a small feature group. Splitting them into three classes here demonstrates how to organize Page Controllers when each page has distinct responsibilities.
 
-## Phạm vi áp dụng
+## Scope of Applicability
 
-Page Controller thường phù hợp trong những tình huống sau:
+Page Controller generally fits well in the following situations:
 
-### Ứng dụng web render phía máy chủ
+### Server-Side Rendered Web Applications
 
-Khi mỗi request trả về một trang HTML hoàn chỉnh hoặc một phần trang, Page Controller là cách tổ chức trực quan. Mỗi trang có thể có query, form và quy tắc điều hướng riêng. Controller chuẩn bị dữ liệu rồi chọn View tương ứng.
+When each request returns a full HTML page or a page fragment, Page Controller is an intuitive organization. Each page can have its own query, form, and navigation rules. The Controller prepares data and selects the corresponding View.
 
-### Các trang có hành vi khác nhau
+### Pages with Distinct Behavior
 
-Trang danh sách có tìm kiếm và phân trang; trang chi tiết có quyền xem; trang chỉnh sửa có validation; trang xác nhận có thao tác thay đổi trạng thái. Tách Controller theo nhóm trang giúp logic riêng không dồn vào một lớp lớn.
+A list page has search and pagination; a detail page has view permissions; an edit page has validation; a confirmation page has state-changing actions. Splitting Controllers by page group keeps page-specific logic from piling into one large class.
 
-### Ứng dụng nhỏ đến vừa với các use case dễ nhận diện
+### Small to Medium Applications with Recognizable Use Cases
 
-Khi số lượng trang và quy trình còn kiểm soát được, Page Controller giúp định vị code nhanh, dễ onboarding và dễ kiểm thử ở cấp request. Không cần thêm một tầng điều phối phức tạp nếu từng trang chỉ thực hiện vài bước rõ ràng.
+When the number of pages and workflows remains manageable, Page Controller makes code easy to locate, eases onboarding, and simplifies request-level testing. There is no need to add a complex orchestration layer if each page only performs a few clear steps.
 
-### Nhóm phát triển chia theo khu vực chức năng
+### Development Teams Divided by Feature Area
 
-Các nhóm có thể phụ trách từng khu vực như tài khoản, dự án hoặc công việc. Page Controller theo khu vực giúp ranh giới mã dễ nhận biết, miễn là các dịch vụ và Model dùng chung có hợp đồng rõ ràng.
+Teams can own specific areas such as accounts, projects, or tasks. Area-based Page Controllers keep code boundaries clear, provided shared services and Models have explicit contracts.
 
-## Khi nào cần cân nhắc cách tổ chức khác?
+## When to Consider a Different Organization
 
-Page Controller không tự giải quyết mọi vấn đề về điều phối và tái sử dụng. Hãy cân nhắc các cách tổ chức khác hoặc bổ sung lớp dùng chung khi:
+Page Controller does not solve every orchestration and reuse problem on its own. Consider alternative organizations or adding shared layers when:
 
-- **Có nhiều request cần xử lý chung trước khi đến Controller:** authentication, logging, locale, rate limiting và xử lý lỗi có thể được đặt trong middleware, filter hoặc Front Controller.
-- **Nhiều trang lặp cùng một chuỗi nghiệp vụ:** đưa chuỗi đó vào application service hoặc use case dùng chung thay vì sao chép giữa các Page Controller.
-- **Một quy trình trải dài nhiều bước và nhiều trang:** cân nhắc Application Controller, workflow service hoặc state machine để điều phối trạng thái quy trình.
-- **API chủ yếu trả JSON theo tài nguyên:** Resource Controller hoặc nhóm Controller theo resource/aggregate có thể diễn tả hợp đồng API rõ hơn việc xem mỗi endpoint như một trang HTML.
-- **Một Controller có quá nhiều route và nhánh:** tách theo nhóm hành động hoặc use case, nhưng giữ số lớp phù hợp với độ phức tạp thực tế.
-- **Các thao tác cần phản hồi bất đồng bộ hoặc cập nhật một phần giao diện:** Page Controller vẫn có thể cung cấp endpoint, nhưng View phía trình duyệt có thể dùng API endpoint và response DTO thay vì render toàn trang.
+- **Many requests need shared processing before reaching the Controller:** authentication, logging, locale, rate limiting, and error handling can live in middleware, filters, or a Front Controller.
+- **Multiple pages duplicate the same business sequence:** move that sequence into a shared application service or use case instead of copying it across Page Controllers.
+- **A workflow spans many steps and pages:** consider an Application Controller, workflow service, or state machine to coordinate workflow state.
+- **APIs primarily return resource-oriented JSON:** a Resource Controller or Controllers grouped by resource/aggregate can express API contracts more clearly than treating each endpoint like an HTML page.
+- **One Controller has too many routes and branches:** split by action group or use case, while keeping the number of classes proportional to actual complexity.
+- **Operations require asynchronous responses or partial UI updates:** Page Controllers can still serve endpoints, while browser-side Views can use API endpoints and response DTOs instead of full-page renders.
 
-Không có ngưỡng số lượng trang cố định để quyết định chuyển mẫu. Hãy nhìn vào mức độ lặp, số trách nhiệm, sự khác nhau giữa các luồng và chi phí điều phối. Nếu một Controller vẫn ngắn, dễ hiểu và có một mục đích rõ, không cần tách nhỏ chỉ để tăng số lớp.
+There is no fixed page count threshold for switching patterns. Look at duplication levels, number of responsibilities, divergence between flows, and coordination cost. If a Controller remains short, readable, and focused on one purpose, do not split it just to increase class count.
 
-## Page Controller không phải nơi chứa nghiệp vụ
+## Page Controllers Are Not for Business Logic
 
-Một sai lầm thường gặp là để Page Controller xử lý cả dữ liệu HTTP, quy tắc nghiệp vụ và lưu trữ. Ví dụ, một phương thức `create()` có thể đọc form, tự kiểm tra quyền, tự tính hạn mức, chạy SQL, thay đổi trạng thái và dựng HTML. Khi đó, Controller có nhiều lý do để thay đổi và không thể tái sử dụng nghiệp vụ từ API hoặc tác vụ nền.
+A common mistake is letting a Page Controller handle HTTP data, business rules, and persistence altogether. For example, a `create()` method might read the form, check permissions inline, calculate quotas, execute SQL, mutate state, and assemble HTML. That gives the Controller multiple reasons to change and prevents reusing the business logic from an API or background job.
 
-Nên phân chia như sau:
+Responsibilities should be divided as follows:
 
-| Trách nhiệm | Nơi phù hợp |
+| Responsibility | Appropriate Location |
 |---|---|
-| Đọc path/query/form và chuyển đổi kiểu | Page Controller và cơ chế binding |
-| Kiểm tra cấu trúc, định dạng và giới hạn request | Validation ở ranh giới web |
-| Xác định người dùng và kiểm tra quyền | Security layer và chính sách nghiệp vụ khi cần |
-| Quy tắc trạng thái của một đối tượng | Model/entity |
-| Phối hợp nhiều đối tượng và repository | Application service / domain service |
-| Truy vấn và lưu dữ liệu | Repository / tầng hạ tầng |
-| Chọn template và truyền dữ liệu trình bày | Page Controller và View renderer |
-| Định dạng HTML và thông báo trên trang | View |
+| Reading path/query/form values and type conversion | Page Controller and binding mechanism |
+| Checking request structure, format, and limits | Validation at the web boundary |
+| Identifying user and checking permissions | Security layer and business policy where needed |
+| State rules of an object | Model/entity |
+| Coordinating multiple objects and repositories | Application service / domain service |
+| Querying and saving data | Repository / infrastructure layer |
+| Selecting templates and passing presentation data | Page Controller and View renderer |
+| Formatting HTML and on-page messages | View |
 
-Controller có thể kiểm tra một điều kiện đơn giản liên quan trực tiếp đến request, nhưng quyết định nghiệp vụ phải được bảo vệ tại tầng nghiệp vụ để mọi kênh gọi đều tuân theo cùng quy tắc.
+A Controller may check a simple condition tied directly to the request, but business decisions must be enforced at the business layer so every invocation channel follows the same rules.
 
-## Quan hệ với routing và URL
+## Relationship with Routing and URLs
 
-Page Controller được kết nối với request qua cơ chế routing. Một route thường xác định ít nhất:
+A Page Controller is connected to requests through a routing mechanism. A route typically defines at least:
 
-- phương thức HTTP như GET, POST, PUT, PATCH hoặc DELETE;
-- đường dẫn như `/tasks/{id}`;
-- handler chịu trách nhiệm xử lý;
-- cách chuyển đổi path variable và query parameter;
-- kiểu response hoặc View được trả về.
+- the HTTP method such as `GET`, `POST`, `PUT`, `PATCH`, or `DELETE`;
+- the path such as `/tasks/{id}`;
+- the handler responsible for processing;
+- how path variables and query parameters are converted;
+- the type of response or View returned.
 
-Không nên chỉ dựa vào tên trang để xác định hành động. Cùng một URL có thể dùng các phương thức HTTP khác nhau cho đọc và thay đổi dữ liệu. `GET` nên an toàn về mặt trạng thái, còn thao tác thay đổi cần dùng phương thức thích hợp và áp dụng bảo vệ CSRF nếu ứng dụng dùng cookie/session.
+Do not rely solely on page names to determine actions. The same URL can use different HTTP methods for reading and modifying data. `GET` should be safe with respect to state, while state-modifying actions should use appropriate methods and apply CSRF protection if the application uses cookies/sessions.
 
-Ví dụ:
+For example:
 
-| Route | Page Controller/handler | Kết quả |
+| Route | Page Controller/Handler | Result |
 |---|---|---|
-| `GET /tasks` | `TaskListController.list` | View danh sách |
-| `GET /tasks/{id}` | `TaskDetailsController.details` | View chi tiết |
-| `GET /tasks/new` | `TaskFormController.showForm` | View biểu mẫu |
-| `POST /tasks` | `TaskFormController.create` | Lỗi biểu mẫu hoặc redirect |
+| `GET /tasks` | `TaskListController.list` | List View |
+| `GET /tasks/{id}` | `TaskDetailsController.details` | Detail View |
+| `GET /tasks/new` | `TaskFormController.showForm` | Form View |
+| `POST /tasks` | `TaskFormController.create` | Form errors or redirect |
 
-Route cần tránh mơ hồ và cần nhất quán trong tên tham số. Thay đổi URL hoặc phương thức HTTP là thay đổi hợp đồng giữa trình duyệt/client và Page Controller; nên cập nhật liên kết, form, kiểm thử và tài liệu liên quan.
+Routes must avoid ambiguity and maintain consistent parameter naming. Changing a URL or HTTP method changes the contract between the browser/client and the Page Controller; related links, forms, tests, and documentation must be updated accordingly.
 
-## Xử lý lỗi và bảo mật
+## Error Handling and Security
 
-Page Controller là ranh giới web nên cần phối hợp xử lý lỗi và bảo mật:
+Because a Page Controller sits at the web boundary, it must coordinate error handling and security:
 
-- **Lỗi binding và validation:** trả lại form với lỗi gắn đúng trường hoặc response 400 đối với API.
-- **Không tìm thấy:** ánh xạ tài nguyên không tồn tại thành 404 hoặc trang not found.
-- **Chưa xác thực:** chuyển đến trang đăng nhập hoặc trả 401 theo loại ứng dụng.
-- **Không có quyền:** trả 403 hoặc một response phù hợp với chính sách bảo vệ tài nguyên.
-- **Xung đột nghiệp vụ:** hiển thị thông báo hoặc trả 409 khi trạng thái hiện tại không cho phép thao tác.
-- **Lỗi không dự kiến:** xử lý qua cơ chế lỗi chung, ghi log cần thiết và không để lộ stack trace hoặc chi tiết nội bộ.
+- **Binding and validation errors:** return the form with field-bound errors or a `400` response for APIs.
+- **Not found:** map missing resources to `404` or a not-found page.
+- **Unauthenticated:** redirect to the login page or return `401` depending on application type.
+- **Unauthorized:** return `403` or an appropriate response per resource protection policy.
+- **Business conflict:** display a message or return `409` when current state disallows the operation.
+- **Unexpected errors:** handle via a shared error mechanism, log necessary details, and never expose stack traces or internal details.
 
-Ẩn một liên kết hoặc nút trong View không phải là kiểm tra quyền. Người dùng có thể gửi request trực tiếp đến URL. Page Controller hoặc security layer phải bảo đảm request được xác thực và phân quyền phía máy chủ; dịch vụ nghiệp vụ tiếp tục bảo vệ những quy tắc phụ thuộc trạng thái.
+Hiding a link or button in the View is not an authorization check. Users can send requests directly to the URL. The Page Controller or security layer must ensure requests are authenticated and authorized on the server; business services continue enforcing state-dependent rules.
 
-Không bind toàn bộ request trực tiếp vào entity có trường nhạy cảm. Dùng form object hoặc DTO chỉ chứa các trường mà trang được phép gửi, lấy danh tính từ ngữ cảnh đã xác thực và mã hóa dữ liệu đầu ra khi render HTML.
+Do not bind the entire request directly into an entity containing sensitive fields. Use a form object or DTO containing only the fields the page is permitted to submit, derive identity from the authenticated context, and encode output data when rendering HTML.
 
-## Kiểm thử Page Controller
+## Testing Page Controllers
 
-Vì Page Controller xử lý một nhóm request cụ thể, có thể thiết kế kiểm thử tập trung theo route và hành vi:
+Because a Page Controller handles a specific group of requests, tests can focus on routes and behavior:
 
-1. **Kiểm thử định tuyến:** URL và phương thức HTTP được ánh xạ đến đúng handler.
-2. **Kiểm thử dữ liệu đầu vào:** path variable, query parameter và form được bind đúng; dữ liệu sai bị từ chối.
-3. **Kiểm thử điều phối:** Controller gọi đúng dịch vụ với command/query phù hợp.
-4. **Kiểm thử response:** chọn đúng View, redirect, status code và dữ liệu trình bày.
-5. **Kiểm thử quyền:** người chưa đăng nhập hoặc không có quyền không thể gọi hành động bị giới hạn.
-6. **Kiểm thử lỗi:** tài nguyên không tồn tại, validation thất bại và lỗi nghiệp vụ được ánh xạ nhất quán.
+1. **Routing tests:** URL and HTTP method map to the right handler.
+2. **Input data tests:** path variables, query parameters, and forms bind correctly; invalid data is rejected.
+3. **Orchestration tests:** the Controller invokes the right service with the proper command/query.
+4. **Response tests:** the right View, redirect, status code, and presentation data are chosen.
+5. **Authorization tests:** unauthenticated or unauthorized users cannot invoke restricted actions.
+6. **Error tests:** missing resources, validation failures, and business errors are mapped consistently.
 
-Ví dụ với Spring MockMvc, kiểm thử có thể xác minh request tạo công việc hợp lệ chuyển hướng đến danh sách và request có tiêu đề rỗng trả lại form cùng lỗi. Dịch vụ nghiệp vụ nên có kiểm thử riêng để xác minh quy tắc trạng thái, hạn mức và quyền. Không cần kiểm thử lại toàn bộ logic Model trong mọi bài kiểm thử Page Controller.
+For example, with Spring `MockMvc`, a test can verify that a valid task creation request redirects to the list and a request with a blank title returns the form with errors. Business services should have separate tests verifying state rules, quotas, and permissions. There is no need to re-test all Model logic in every Page Controller test.
 
-## Những dấu hiệu thiết kế Page Controller chưa tốt
+## Signs of Poor Page Controller Design
 
-- **Một Controller cho toàn bộ ứng dụng:** lớp có quá nhiều route, phụ thuộc và nhánh xử lý. Hãy chia theo khu vực trang hoặc use case có ý nghĩa.
-- **Mỗi URL có một lớp dù không có khác biệt trách nhiệm:** tạo quá nhiều lớp mỏng và lặp cấu hình. Có thể nhóm các handler liên quan vào một Page Controller.
-- **Lặp nghiệp vụ ở nhiều Page Controller:** đưa quy tắc dùng chung vào Model hoặc dịch vụ nghiệp vụ.
-- **Controller truy cập cơ sở dữ liệu trực tiếp:** chuyển truy vấn qua repository/service để tránh gắn HTTP với persistence.
-- **Controller tạo HTML bằng nối chuỗi:** dùng View/template hoặc response serializer phù hợp.
-- **Controller phụ thuộc vào trạng thái giao diện:** không lưu trạng thái request của người dùng trong field của Controller dùng chung giữa nhiều request; truyền dữ liệu qua tham số hoặc cơ chế session được kiểm soát.
-- **Trộn endpoint API và render trang mà không có quy ước:** tách response model và cách xử lý lỗi theo hợp đồng của từng loại client.
+- **One Controller for the entire application:** the class has too many routes, dependencies, and handling branches. Split by meaningful page area or use case.
+- **One class per URL despite no difference in responsibility:** creates too many thin classes and duplicated configuration. Related handlers can be grouped into one Page Controller.
+- **Duplicated business logic across Page Controllers:** move shared rules into the Model or business services.
+- **Controllers accessing the database directly:** move queries behind repositories/services to avoid coupling HTTP with persistence.
+- **Controllers building HTML via string concatenation:** use appropriate Views/templates or response serializers.
+- **Controllers depending on UI state:** never store per-user request state in Controller fields shared across requests; pass data via parameters or controlled session mechanisms.
+- **Mixing API endpoints and page rendering without a convention:** separate response models and error handling according to each client's contract.
 
-Trong các framework web, Controller thường là singleton hoặc được quản lý theo vòng đời do framework quy định. Vì vậy, không nên giữ dữ liệu riêng của một request trong biến instance có thể bị nhiều request dùng chung. Dữ liệu request cần nằm trong biến cục bộ, tham số handler hoặc đối tượng có phạm vi request phù hợp.
+In web frameworks, Controllers are typically singletons or managed under a framework-defined lifecycle. Therefore, do not hold per-request data in instance variables that may be shared by concurrent requests. Request data belongs in local variables, handler parameters, or appropriately request-scoped objects.
 
-## Cách quyết định có nên dùng Page Controller
+## How to Decide Whether to Use Page Controller
 
-Khi chọn cách tổ chức Controller, hãy xem xét:
+When choosing a Controller organization, consider:
 
-1. Các trang có hành vi và dữ liệu đầu vào khác nhau rõ ràng không?
-2. Có thể nhóm các route theo một khu vực giao diện hoặc use case dễ hiểu không?
-3. Những quy tắc nghiệp vụ dùng chung đã được đặt trong Model/service để các Controller cùng sử dụng chưa?
-4. Framework đã cung cấp Front Controller hoặc router chung để xử lý các mối quan tâm xuyên suốt chưa?
-5. Quy trình có kéo dài qua nhiều trang và cần điều phối trạng thái riêng không?
-6. Client chủ yếu cần HTML theo trang hay API theo tài nguyên?
-7. Mức chia nhỏ hiện tại có giúp định vị và kiểm thử code dễ hơn không?
+1. Do pages have clearly distinct behavior and input data?
+2. Can routes be grouped into understandable UI areas or use cases?
+3. Are shared business rules already placed in Models/services so Controllers can share them?
+4. Does the framework already provide a Front Controller or shared router to handle cross-cutting concerns?
+5. Does a workflow span multiple pages and require dedicated state coordination?
+6. Do clients primarily need page-based HTML or resource-based APIs?
+7. Does the current granularity make code easier to locate and test?
 
-Page Controller là lựa chọn dễ hiểu cho ứng dụng web MVC khi mỗi trang logic có luồng request và response riêng. Nó giúp giới hạn trách nhiệm ở tầng giao tiếp và tạo điểm bắt đầu rõ ràng khi đọc mã. Giá trị của mẫu này phụ thuộc vào việc giữ Controller gọn, dùng chung nghiệp vụ qua các dịch vụ phù hợp và để View cùng Model thực hiện đúng phần việc của mình.
+Page Controller is a straightforward choice for web MVC applications when each logical page has its own request and response flow. It bounds responsibilities at the communication layer and creates a clear starting point when reading code. The value of this pattern depends on keeping Controllers lean, sharing business logic through appropriate services, and letting Views and Models do their own jobs.

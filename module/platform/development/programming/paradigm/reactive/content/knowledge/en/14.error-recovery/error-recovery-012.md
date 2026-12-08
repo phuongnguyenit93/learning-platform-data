@@ -1,14 +1,14 @@
-# Giới hạn và rủi ro của `onErrorContinue` trong Reactor
+# Limitations and Risks of `onErrorContinue` in Reactor
 
-`onErrorContinue` có thể giúp một pipeline Reactor bỏ qua phần tử gây lỗi trong một số toán tử và tiếp tục xử lý các phần tử sau. Cơ chế này hữu ích khi lỗi chỉ thuộc về một phần tử, chẳng hạn một chuỗi không parse được hoặc một bản ghi không hợp lệ. Tuy nhiên, `onErrorContinue` không phải bộ xử lý lỗi tổng quát cho toàn pipeline. Nó chỉ có tác dụng với những toán tử hỗ trợ chiến lược tiếp tục, tác động theo hướng upstream và có thể khiến hành vi của một đoạn pipeline khó nhận ra khi đọc mã.
+`onErrorContinue` can help a Reactor pipeline skip a failing element in certain operators and continue processing subsequent elements. This mechanism is useful when an error belongs solely to one item, such as an unparseable string or an invalid record. However, `onErrorContinue` is not a general-purpose error handler for an entire pipeline. It works only with operators that support continuation strategy, operates upstreamward, and can make the behavior of a pipeline segment hard to spot when reading code.
 
-Chủ đề này thuộc chương **Lỗi và phục hồi** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi quyết định dùng `onErrorContinue`, cần xác định rõ loại lỗi nào được phép bỏ, toán tử nào hỗ trợ, phần tử nào sẽ mất và side effect nào có thể đã xảy ra trước khi lỗi được ném.
+This topic belongs to the **Errors and Recovery** chapter of REACTIVE_PROGRAMMING. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. When deciding to use `onErrorContinue`, determine clearly which error types may be skipped, which operators support it, which items will be lost, and which side effects may already have occurred before the exception was thrown.
 
-## `onErrorContinue` thực sự làm gì?
+## What Does `onErrorContinue` Actually Do?
 
-Trong Reactive Streams, `onError` là tín hiệu kết thúc của một subscription. Khi một Publisher phát `onError`, subscription đó không tiếp tục nhận `onNext`. Tuy nhiên, có một trường hợp khác: một toán tử đang xử lý một phần tử nhận được qua `onNext` và hàm xử lý phần tử đó ném exception. Reactor có cơ chế xử lý lỗi phát sinh trong quá trình xử lý phần tử; một số toán tử có thể tham gia chiến lược tiếp tục, bỏ phần tử lỗi và xử lý phần tử kế tiếp.
+In Reactive Streams, `onError` is a subscription's terminal signal. Once a Publisher emits `onError`, that subscription cannot continue receiving `onNext`. However, another case exists: an operator is processing an item received via `onNext`, and the element-processing function throws an exception. Reactor includes a mechanism for handling errors raised during element processing; certain operators can participate in a continuation strategy, drop the failing element, and move on to the next one.
 
-`onErrorContinue` cấu hình chiến lược này cho các toán tử upstream có hỗ trợ. Ví dụ:
+`onErrorContinue` configures this strategy for supporting upstream operators. Example:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -21,52 +21,52 @@ Flux.just("10", "20", "bad", "40")
     .subscribe(System.out::println);
 ```
 
-Với `map` hỗ trợ chiến lược này, kết quả gồm `10`, `20`, `40`. Phần tử `"bad"` bị bỏ khi `Integer.parseInt` ném `NumberFormatException`. Callback nhận exception và giá trị đầu vào gây lỗi để ứng dụng ghi nhận hoặc đo lường.
+Because `map` supports this strategy, the output consists of `10`, `20`, `40`. The `"bad"` item is skipped when `Integer.parseInt` throws `NumberFormatException`. The callback receives the exception and the offending input value so the application can log or record metrics.
 
-Điểm quan trọng là lỗi được tạo ra trong lúc một operator xử lý một phần tử. `onErrorContinue` không lấy một `onError` terminal đã được nguồn phát rồi biến nó thành một phần tử có thể bỏ qua. Nếu nguồn phát `Flux.error(...)`, hoặc một inner Publisher phát terminal error, lỗi đó vẫn cần được xử lý bằng chiến lược phục hồi phù hợp ở cấp Publisher.
+The key point is that the error occurs while an operator processes an element. `onErrorContinue` does not take a terminal `onError` already emitted by a source and turn it into a skippable item. If the source emits `Flux.error(...)`, or an inner Publisher emits a terminal error, that error still needs an appropriate Publisher-level recovery strategy.
 
-## Vị trí của toán tử quyết định phạm vi tác động
+## Operator Placement Determines the Scope of Effect
 
-`onErrorContinue` có ngữ nghĩa đặc biệt: nó cấu hình hành vi cho các toán tử tương thích ở phía upstream của nó. Nó không cấu hình các toán tử nằm phía downstream.
+`onErrorContinue` has special semantics: it configures behavior for compatible operators located upstream of it. It does not configure operators located downstream.
 
 ```java
-// Hook nằm sau map: có thể cấu hình map ở upstream.
+// Hook placed after map: can configure the upstream map.
 Flux.just("1", "bad", "3")
     .map(Integer::parseInt)
     .onErrorContinue((error, value) -> logSkipped(value, error));
 
-// Hook nằm trước map: không cấu hình map ở downstream.
+// Hook placed before map: does not configure the downstream map.
 Flux.just("1", "bad", "3")
     .onErrorContinue((error, value) -> logSkipped(value, error))
     .map(Integer::parseInt);
 ```
 
-Trong ví dụ thứ hai, `map` nằm sau hook. Nếu `map` ném exception, hook đứng trước nó không xử lý lỗi đó; lỗi kết thúc subscription. Khi đọc một chuỗi operator, hãy lần theo hướng từ nơi phát sinh lỗi ngược về phía nguồn: hook chỉ có thể ảnh hưởng tới những operator hỗ trợ nằm upstream của vị trí đặt hook.
+In the second example, `map` sits after the hook. If `map` throws an exception, the preceding hook does not handle it; the error terminates the subscription. When reading an operator chain, trace backward from where the error arises toward the source: a hook can affect only supporting operators upstream of where the hook is placed.
 
-Vì cơ chế này được truyền qua Context của Reactor, phạm vi thực tế đôi khi rộng hơn một lời gọi `map` nhìn thấy ngay cạnh `onErrorContinue`. Một operator hoặc thư viện được gọi ở upstream có thể chịu ảnh hưởng của chiến lược mà thành phần gọi nó không nhận ra. Đây là lý do mã dùng `onErrorContinue` có thể gây bất ngờ khi pipeline được tái cấu trúc hoặc tái sử dụng trong một ngữ cảnh khác.
+Because this mechanism is propagated through Reactor's Context, its effective scope can occasionally extend wider than a single `map` call right next to `onErrorContinue`. An upstream operator or shared library called upstream may fall under the strategy without the caller realizing it. This is why code using `onErrorContinue` can behave surprisingly when pipelines are refactored or reused in a different context.
 
-## Chỉ một số toán tử hỗ trợ chiến lược tiếp tục
+## Only Certain Operators Support the Continuation Strategy
 
-Không phải mọi operator đều có thể bỏ một phần tử và tiếp tục an toàn. Một số operator Reactor có xử lý lỗi theo từng phần tử, chẳng hạn các operator ánh xạ hoặc lọc tương thích. Các operator khác có thể không hỗ trợ chiến lược này, hoặc lỗi có thể phát sinh ở một nơi không có khái niệm “phần tử hiện tại” để bỏ.
+Not every operator can safely drop an item and keep going. Certain Reactor operators support per-element error handling, such as compatible mapping or filtering operators. Other operators may not support the strategy, or errors may arise where no "current element" exists to skip.
 
-| Nguồn gốc lỗi | `onErrorContinue` có phải lựa chọn phù hợp? | Lý do |
+| Error Origin | Is `onErrorContinue` a Suitable Choice? | Reason |
 |---|---|---|
-| Hàm `map` parse một phần tử và ném `NumberFormatException` | Có thể, nếu operator hỗ trợ và hook nằm downstream của `map` | Có một phần tử cụ thể gây lỗi trong quá trình xử lý `onNext` |
-| Predicate của một operator xử lý phần tử ném exception | Phụ thuộc operator hỗ trợ chiến lược | Cần kiểm tra hợp đồng của operator cụ thể |
-| Publisher nguồn phát `onError` do mất kết nối | Không | Đây là terminal signal từ nguồn, không phải lỗi xử lý một phần tử trong operator |
-| Inner Publisher trong `flatMap` phát `onError` | Thường không nên dùng `onErrorContinue` để xử lý | Inner Publisher đã phát terminal signal; hãy phục hồi inner Publisher đó |
-| Callback cuối trong `subscribe` ném exception | Không | Đây là lỗi ở consumer cuối, không phải lỗi của operator upstream đang chuyển phần tử |
-| Side effect đã xảy ra rồi phần xử lý mới ném exception | Không thể tự hoàn tác | Bỏ phần tử không rollback side effect đã thực hiện |
+| `map` function parsing an element throws `NumberFormatException` | Possibly, if the operator supports it and the hook is downstream of `map` | A specific element caused an error while processing `onNext` |
+| Predicate in an element-processing operator throws an exception | Depends on operator support for the strategy | Check the specific operator's contract |
+| Source Publisher emits `onError` due to connection drop | No | This is a terminal signal from the source, not a per-element operator error |
+| Inner Publisher in `flatMap` emits `onError` | Generally avoid using `onErrorContinue` here | The inner Publisher already emitted a terminal signal; recover that inner Publisher |
+| Final `subscribe` callback throws an exception | No | This fails in the final consumer, not an upstream operator transforming an element |
+| Side effect already occurred before processing threw an exception | Cannot auto-undo | Skipping the element does not roll back already-executed side effects |
 
-Khi cần biết một operator cụ thể có hỗ trợ `onErrorContinue` hay không, hãy kiểm tra tài liệu API và hành vi của phiên bản Reactor trong dự án. Không suy luận rằng một operator hỗ trợ chỉ vì nó nằm trong cùng một pipeline với `map`.
+To know whether a specific operator supports `onErrorContinue`, consult the API documentation and behavior for your project's Reactor version. Never infer support merely because an operator sits in the same pipeline as `map`.
 
-## Rủi ro khi dùng như một cơ chế bắt lỗi chung
+## Risks of Using It as a Generic Error Catcher
 
-### Có thể che giấu lỗi lập trình hoặc lỗi hạ tầng
+### Can Mask Programming or Infrastructure Errors
 
-Nếu dùng callback tổng quát mà không lọc loại lỗi, các exception đáng lẽ phải làm pipeline thất bại cũng có thể bị xử lý như lỗi phần tử. Ví dụ, `NumberFormatException` do dữ liệu sai định dạng có thể được phép bỏ qua; `IllegalStateException` do trạng thái hệ thống sai hoặc lỗi lập trình thường cần được báo lên.
+If you use a broad callback without filtering error types, exceptions that should fail the pipeline can end up treated as skippable element errors. For example, `NumberFormatException` from malformed input may be acceptable to skip; `IllegalStateException` from invalid system state or a bug generally needs to surface.
 
-Có thể giới hạn loại exception được xử lý:
+You can restrict which exception types are handled:
 
 ```java
 Flux.just("10", "bad", "30")
@@ -76,49 +76,49 @@ Flux.just("10", "bad", "30")
     );
 ```
 
-Các lỗi không thuộc `NumberFormatException` không được callback này xử lý theo bộ lọc đã chọn và có thể tiếp tục truyền thành lỗi terminal. Việc giới hạn loại lỗi làm rõ chính sách, nhưng vẫn cần xác nhận operator upstream có hỗ trợ chiến lược tiếp tục.
+Errors outside `NumberFormatException` are not matched by this filtered callback and can continue propagating as terminal errors. Restricting error types clarifies policy, though you must still confirm the upstream operator supports continuation mode.
 
-### Phần tử bị bỏ có thể làm sai tính nhất quán nghiệp vụ
+### Skipped Elements Can Break Business Consistency
 
-Một pipeline có thể hoàn tất bình thường sau khi bỏ một phần tử, nhưng “hoàn tất” không đồng nghĩa dữ liệu đã đầy đủ. Nếu phần tử bị bỏ là một giao dịch, một thay đổi số dư hoặc một sự kiện kiểm soát tồn kho, việc tiếp tục có thể tạo trạng thái sai.
+A pipeline may complete normally after skipping an item, yet "complete" does not mean the data is complete. If the skipped item is a transaction, balance update, or inventory control event, continuing can leave invalid state.
 
-Ví dụ, nếu một bước tính tổng bỏ qua dòng giao dịch sai định dạng, tổng kết quả sẽ không còn đại diện cho toàn bộ dữ liệu đầu vào. Hãy quyết định theo nghiệp vụ xem lỗi dữ liệu có thể loại bỏ, cần đưa vào dead-letter stream, hay phải dừng batch để điều tra.
+For instance, if a summation step skips a malformed transaction line, the total no longer represents the full input dataset. Decide by business rules whether invalid items may be dropped, routed to a dead-letter stream, or must halt the batch for investigation.
 
-### Side effect không được rollback
+### Side Effects Are Not Rolled Back
 
-`onErrorContinue` bỏ phần tử tại operator gây lỗi; nó không hoàn tác những side effect đã xảy ra trước thời điểm exception. Nếu hàm xử lý đã gửi email, ghi một phần dữ liệu hoặc gọi dịch vụ ngoài rồi mới ném lỗi, việc bỏ phần tử có thể để lại trạng thái dở dang.
+`onErrorContinue` drops the element at the failing operator; it does not undo side effects executed prior to the exception. If the handler already sent an email, wrote partial records, or called an external service before throwing, skipping the item can leave partial state behind.
 
 ```java
 Flux<Order> processed = orders
     .map(order -> {
-        auditService.recordAttempt(order); // side effect đã xảy ra
-        validateAndEnrich(order);          // có thể ném exception
+        auditService.recordAttempt(order); // side effect already occurred
+        validateAndEnrich(order);          // may throw exception
         return order;
     })
     .onErrorContinue((error, order) -> logRejected(order, error));
 ```
 
-Nếu `validateAndEnrich` thất bại, lời gọi `recordAttempt` vẫn đã diễn ra. Không nên xem `onErrorContinue` như transaction hoặc cơ chế bù trừ. Hãy tách validation thuần khỏi side effect, dùng transaction ở ranh giới thích hợp hoặc thiết kế thao tác idempotent và có bước bù trừ rõ ràng.
+If `validateAndEnrich` fails, `recordAttempt` still ran. Do not view `onErrorContinue` as a transaction or compensation mechanism. Separate pure validation from side effects, place transactions at proper boundaries, or design idempotent operations with explicit compensation steps.
 
-### Callback xử lý lỗi cũng có thể thất bại
+### The Error-Handling Callback Itself Can Fail
 
-Callback truyền cho `onErrorContinue` nên ngắn, an toàn và không ném exception. Nếu callback ghi log, gửi metric hoặc ghi dead-letter mà chính thao tác đó thất bại, lỗi mới có thể làm thay đổi kết quả pipeline hoặc bị xử lý như lỗi bị drop tùy ngữ cảnh. Không nên giả định lỗi trong callback được tự động bỏ qua an toàn.
+The callback passed to `onErrorContinue` should be short, safe, and non-throwing. If logging, sending metrics, or writing to a dead-letter store fails inside that callback, the new error can alter pipeline outcomes or turn into a dropped error depending on context. Never assume errors inside the callback are safely ignored automatically.
 
-Nếu việc lưu bản ghi lỗi là bắt buộc, hãy thiết kế riêng độ tin cậy của dead-letter path. Chỉ tăng counter có thể không đủ để đáp ứng yêu cầu kiểm toán; ngược lại, gọi một hệ thống lưu trữ blocking trực tiếp trong callback có thể làm chậm thread đang phát tín hiệu.
+If persisting failed records is mandatory, engineer reliability into the dead-letter path itself. Incrementing a counter alone may fail audit requirements; conversely, calling blocking storage directly inside the callback can stall signal-emitting threads.
 
-## `onErrorContinue` không tương đương `onErrorResume`
+## `onErrorContinue` Is Not Equivalent to `onErrorResume`
 
-Hai operator có phạm vi và mục đích khác nhau:
+The two operators differ in scope and purpose:
 
-| Operator | Vai trò | Phạm vi phục hồi |
+| Operator | Role | Recovery Scope |
 |---|---|---|
-| `onErrorContinue` | Cho operator upstream tương thích bỏ phần tử gây lỗi khi xử lý `onNext` và tiếp tục | Một phần tử tại operator hỗ trợ; phạm vi được cấu hình ngược về upstream |
-| `onErrorResume` | Khi Publisher phát lỗi, chuyển sang Publisher dự phòng | Thay thế phần còn lại của Publisher đã lỗi |
-| `onErrorMap` | Chuyển một loại exception thành exception khác | Vẫn là lỗi terminal, chỉ thay đổi loại hoặc ngữ nghĩa exception |
-| `doOnError` | Quan sát lỗi, ghi log hoặc metric | Không phục hồi; lỗi tiếp tục truyền xuống |
-| `onErrorComplete` | Chuyển lỗi thành hoàn tất bình thường | Kết thúc luồng hiện tại, không tiếp tục phần tử nguồn phía sau |
+| `onErrorContinue` | Lets compatible upstream operators skip a failing element during `onNext` processing and continue | Single element at supporting operators; scope propagates backward upstream |
+| `onErrorResume` | Switches to a fallback Publisher when a Publisher emits an error | Replaces the remainder of the failed Publisher |
+| `onErrorMap` | Transforms one exception type into another | Remains a terminal error, only changes exception type or semantics |
+| `doOnError` | Observes errors, logs, or records metrics | Does not recover; error keeps propagating downstream |
+| `onErrorComplete` | Turns an error into normal completion | Ends the current stream without continuing to trailing source items |
 
-Ví dụ `onErrorResume` đặt sau một chuỗi parse không thể tự tiếp tục phần tử sau phần tử lỗi:
+Example showing `onErrorResume` placed after a parsing chain cannot automatically resume after the failed item:
 
 ```java
 Flux.just("10", "bad", "30")
@@ -126,11 +126,11 @@ Flux.just("10", "bad", "30")
     .onErrorResume(NumberFormatException.class, error -> Flux.empty());
 ```
 
-Khi `"bad"` gây lỗi, Publisher upstream đã kết thúc. `onErrorResume` thay phần còn lại bằng Flux rỗng; `"30"` không được xử lý. Nếu muốn phục hồi riêng phần tử, hãy tạo inner Publisher cho mỗi phần tử rồi đặt `onErrorResume` bên trong inner đó.
+Once `"bad"` errors, the upstream Publisher has terminated. `onErrorResume` replaces the rest with an empty Flux; `"30"` is never processed. To recover per element, create an inner Publisher per element and place `onErrorResume` inside that inner Publisher.
 
-## Cách rõ ràng hơn: phục hồi cục bộ trong `flatMap` hoặc `concatMap`
+## Clearer Alternative: Local Recovery in `flatMap` or `concatMap`
 
-Với nhiều tình huống, cách dễ hiểu và an toàn hơn là cô lập công việc của từng phần tử:
+In many cases, a clearer and safer approach is isolating each element's work:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -146,9 +146,9 @@ Flux<Integer> parsed = Flux.just("10", "bad", "30")
     );
 ```
 
-Mỗi phần tử tạo một `Mono` riêng. Nếu parse thành công, Mono phát một số nguyên. Nếu parse thất bại, `onErrorResume` bên trong Mono chuyển lỗi đó thành `Mono.empty()`. `concatMap` tiếp tục đăng ký inner Publisher cho phần tử tiếp theo và giữ thứ tự đầu vào.
+Each element spawns its own `Mono`. If parsing succeeds, the Mono emits an integer. If parsing fails, `onErrorResume` inside the Mono turns that error into `Mono.empty()`. `concatMap` moves on to subscribe to the next element's inner Publisher while preserving input order.
 
-Nếu các phần tử độc lập và có thể xử lý đồng thời, dùng `flatMap` với giới hạn concurrency phù hợp:
+If items are independent and can run concurrently, use `flatMap` with a suitable concurrency bound:
 
 ```java
 Flux<Integer> parsed = Flux.just("10", "bad", "30")
@@ -159,27 +159,27 @@ Flux<Integer> parsed = Flux.just("10", "bad", "30")
     );
 ```
 
-`flatMap` có thể phát kết quả theo thứ tự hoàn tất của inner Publisher thay vì thứ tự đầu vào. Tham số `8` giới hạn số inner Publisher đang được đăng ký đồng thời; hãy chọn giới hạn theo tài nguyên thực tế của công việc. Nếu thứ tự là yêu cầu bắt buộc, ưu tiên `concatMap` hoặc một operator có bảo toàn thứ tự.
+`flatMap` can emit results in inner Publisher completion order rather than input order. The `8` parameter limits how many inner Publishers run concurrently; pick a limit matching the actual resource footprint. If order is mandatory, prefer `concatMap` or an order-preserving operator.
 
-Ưu điểm của phục hồi cục bộ là phạm vi nhìn thấy ngay trong mapper. Người đọc có thể xác định chính xác phần tử nào được thử, loại lỗi nào được xử lý và Publisher dự phòng trả về gì. Cách này cũng tránh cấu hình ngầm các operator upstream khác.
+The benefit of local recovery is that its scope is immediately visible inside the mapper. Readers can see exactly which element is attempted, which error types are handled, and what fallback Publisher is returned. This also avoids implicitly reconfiguring unrelated upstream operators.
 
-## Khi nào vẫn có thể cân nhắc `onErrorContinue`?
+## When Might `onErrorContinue` Still Be Considered?
 
-`onErrorContinue` có thể hữu ích trong một pipeline ngắn, cục bộ, nơi:
+`onErrorContinue` can be useful in a short, localized pipeline where:
 
-- Lỗi phát sinh trong một operator đã xác nhận hỗ trợ chiến lược tiếp tục.
-- Lỗi chỉ liên quan tới phần tử hiện tại, không phải lỗi terminal của nguồn.
-- Chính sách bỏ phần tử được nghiệp vụ chấp nhận.
-- Callback có thể ghi nhận lỗi an toàn và không gây side effect khó kiểm soát.
-- Phạm vi hook được giới hạn, dễ đọc và được kiểm thử.
+- The error arises in an operator verified to support continuation strategy.
+- The error pertains only to the current element, not a terminal source failure.
+- Skipping elements is acceptable under business rules.
+- The callback can record errors safely without hard-to-control side effects.
+- The hook scope is narrow, readable, and tested.
 
-Ngay cả trong trường hợp đó, hãy ghi chú vì sao bỏ phần tử là hợp lệ và vì sao operator được chọn hỗ trợ hành vi này. Nếu pipeline có nhiều operator, nhiều nguồn hoặc được đóng gói thành thư viện dùng lại, phục hồi cục bộ thường dễ bảo trì hơn.
+Even then, document why skipping elements is valid and confirm the chosen operator supports this behavior. When a pipeline grows across many operators, multiple sources, or reusable library modules, local recovery is usually easier to maintain.
 
-## Kiểm thử các giới hạn và hành vi thực tế
+## Testing Actual Limitations and Behavior
 
-Không nên chỉ kiểm tra rằng pipeline hoàn tất. Cần kiểm tra phần tử nào bị bỏ, lỗi nào vẫn truyền xuống và phần tử sau lỗi có được xử lý hay không.
+Do not test only that a pipeline completes. Verify which elements are skipped, which errors still propagate, and whether subsequent elements continue processing.
 
-### Kiểm thử operator hỗ trợ và vị trí hook
+### Testing Supporting Operators and Hook Placement
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -214,9 +214,9 @@ class OnErrorContinueTest {
 }
 ```
 
-Test đầu xác nhận `map` tương thích với chiến lược tiếp tục trong vị trí được cấu hình. Test thứ hai xác nhận hook nằm trước `map` không cấu hình operator downstream. Những test này nên chạy với phiên bản Reactor mà ứng dụng thực sự sử dụng.
+The first test confirms `map` supports continuation strategy in that configuration position. The second test confirms a hook placed before `map` does not configure the downstream operator. Run such tests against the exact Reactor version used in your application.
 
-### Kiểm thử lỗi terminal của nguồn
+### Testing Source Terminal Errors
 
 ```java
 import reactor.core.publisher.Flux;
@@ -233,9 +233,9 @@ StepVerifier.create(sourceFailure)
     .verify();
 ```
 
-Nguồn phát một terminal error. Không có phần tử `onNext` cụ thể nào gây lỗi tại operator để bỏ qua, nên `onErrorContinue` không biến lỗi nguồn thành hoàn tất bình thường.
+The source emits a terminal error. There is no specific `onNext` item failing inside an operator to skip, so `onErrorContinue` does not turn a source failure into normal completion.
 
-### Kiểm thử phục hồi cục bộ
+### Testing Local Recovery
 
 ```java
 import reactor.core.publisher.Flux;
@@ -251,48 +251,48 @@ StepVerifier.create(perElement)
     .verifyComplete();
 ```
 
-Test này xác nhận cách thay thế thường dễ kiểm soát hơn: lỗi được xử lý bên trong Publisher ứng với phần tử lỗi và nguồn ngoài tiếp tục phát các phần tử còn lại.
+This test confirms the generally more controllable alternative: errors are handled inside the Publisher corresponding to the failed element, and the outer source keeps emitting remaining elements.
 
-## Checklist khi review mã dùng `onErrorContinue`
+## Checklist When Reviewing Code Using `onErrorContinue`
 
-Trước khi chấp nhận một pipeline có `onErrorContinue`, hãy trả lời được các câu hỏi sau:
+Before approving a pipeline containing `onErrorContinue`, answer these questions:
 
-1. Exception được ném trong operator nào và khi operator đó xử lý phần tử nào?
-2. Operator đó có hỗ trợ chiến lược tiếp tục trong phiên bản Reactor đang dùng không?
-3. Hook được đặt downstream của operator gây lỗi để cấu hình đúng phạm vi chưa?
-4. Có thể phân biệt lỗi dữ liệu dự kiến với lỗi lập trình hoặc lỗi hạ tầng không?
-5. Phần tử bị bỏ có làm mất dữ liệu hoặc phá vỡ invariant nghiệp vụ không?
-6. Có side effect nào đã xảy ra trước khi exception được ném và cần bù trừ không?
-7. Callback xử lý lỗi có an toàn luồng, không blocking và không ném exception không?
-8. Có metric, log hoặc dead-letter path để biết số phần tử đã bị bỏ không?
-9. Có test cho lỗi phần tử, lỗi terminal của nguồn, vị trí hook và phần tử tiếp theo không?
+1. In which operator is the exception thrown, and while processing which element?
+2. Does that operator support continuation mode in the project's Reactor version?
+3. Is the hook placed downstream of the failing operator to target the right scope?
+4. Can expected data errors be distinguished from programming or infrastructure errors?
+5. Will skipped items lose required data or break business invariants?
+6. Have any side effects already executed before the exception was thrown that require compensation?
+7. Is the error callback thread-safe, non-blocking, and non-throwing?
+8. Are metrics, logs, or dead-letter paths present to track skipped item counts?
+9. Are there tests for element errors, source terminal errors, hook placement, and subsequent items?
 
-Nếu không trả lời rõ được những câu hỏi này, hãy chuyển sang phục hồi cục bộ trong inner Publisher hoặc để lỗi truyền xuống theo đúng chính sách của ứng dụng.
+If any of these cannot be answered clearly, switch to local recovery inside inner Publishers or let errors propagate according to application policy.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-**Coi `onErrorContinue` là catch-all.** Nó không xử lý mọi loại lỗi và không thể biến mọi terminal signal thành phần tử có thể bỏ qua.
+**Treating `onErrorContinue` as a catch-all.** It does not handle every error type and cannot convert terminal signals into skippable elements.
 
-**Đặt hook trước operator gây lỗi.** Hook không cấu hình các operator downstream. Vị trí trong chuỗi quyết định phạm vi tác động.
+**Placing the hook before the failing operator.** Hooks do not configure downstream operators. Chain placement defines the scope of effect.
 
-**Giả định tất cả operator đều hỗ trợ.** Chỉ những operator tương thích mới có thể bỏ phần tử và tiếp tục. Hãy kiểm tra API và kiểm thử với phiên bản Reactor thực tế.
+**Assuming every operator supports it.** Only compatible operators can skip an element and continue. Check API docs and test on your actual Reactor version.
 
-**Dùng hook ở phạm vi rộng.** Chiến lược có thể ảnh hưởng các operator upstream trong một đoạn pipeline hoặc thư viện dùng chung, khiến hành vi khó dự đoán khi tái cấu trúc.
+**Using the hook over a wide scope.** The strategy can affect upstream operators across a pipeline segment or shared library, making refactoring unpredictable.
 
-**Bỏ qua lỗi mà không đánh giá side effect.** Việc bỏ phần tử không rollback lời gọi dịch vụ, ghi dữ liệu hoặc thao tác đã xảy ra trước exception.
+**Skipping errors without evaluating side effects.** Dropping an item does not roll back service calls, writes, or operations executed before the exception.
 
-**Nuốt lỗi hạ tầng như lỗi dữ liệu.** Chỉ xử lý loại exception đã được nghiệp vụ cho phép; lỗi kết nối, timeout hoặc trạng thái hệ thống sai thường cần chiến lược riêng.
+**Swallowing infrastructure errors as data errors.** Handle only business-approved exception types; connection drops, timeouts, or invalid system state usually need separate strategies.
 
-**Không kiểm thử vị trí và loại lỗi.** Một test chỉ xác nhận pipeline hoàn tất không chứng minh các lỗi quan trọng vẫn được truyền xuống đúng cách.
+**Not testing placement and error types.** A test asserting only pipeline completion does not prove critical errors still propagate properly.
 
-## Tự kiểm tra
+## Self-Check
 
-1. `onErrorContinue` xử lý loại lỗi nào và vì sao nó không thể biến một `Flux.error(...)` thành luồng tiếp tục bình thường?
-2. Vì sao hook đặt sau `map` có thể ảnh hưởng `map`, còn hook đặt trước `map` thì không?
-3. Điều gì quyết định một operator có thể tham gia chiến lược `onErrorContinue`?
-4. Những rủi ro nào xuất hiện nếu callback `onErrorContinue` được dùng cho cả lỗi dữ liệu và lỗi hạ tầng?
-5. Vì sao bỏ một phần tử không đồng nghĩa với rollback side effect?
-6. Khi nào phục hồi bằng `onErrorResume` bên trong `flatMap` hoặc `concatMap` dễ kiểm soát hơn?
-7. Cần những test nào để chứng minh hook không nuốt lỗi terminal của nguồn?
+1. What kind of errors does `onErrorContinue` handle, and why cannot it turn `Flux.error(...)` into a normally continuing stream?
+2. Why does a hook placed after `map` affect `map`, whereas a hook placed before `map` does not?
+3. What determines whether an operator can participate in `onErrorContinue`'s strategy?
+4. What risks arise if an `onErrorContinue` callback handles both data errors and infrastructure errors?
+5. Why does skipping an element not equal rolling back side effects?
+6. When is recovery via `onErrorResume` inside `flatMap` or `concatMap` easier to control?
+7. What tests are needed to prove the hook does not swallow source terminal errors?
 
-`onErrorContinue` là công cụ chuyên biệt cho lỗi phát sinh khi operator tương thích xử lý một phần tử. Khi giới hạn đúng phạm vi và kiểm thử rõ ràng, nó có thể hữu ích; nếu cần chính sách phục hồi dễ hiểu, cục bộ và ổn định hơn, hãy đặt `onErrorResume` trong Publisher ứng với từng phần tử.
+`onErrorContinue` is a specialized tool for errors raised while a compatible operator processes a single element. When tightly scoped and explicitly tested, it can be useful; when you need a clearer, localized, and more predictable recovery policy, place `onErrorResume` inside the per-element Publisher.

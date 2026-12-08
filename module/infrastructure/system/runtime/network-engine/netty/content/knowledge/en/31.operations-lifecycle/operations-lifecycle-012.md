@@ -1,82 +1,82 @@
-# Kiểm chứng không còn luồng, buffer và cổng bị giữ sau shutdown
+# Verifying No Stranded Threads, Buffers, or Bound Ports After Shutdown
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, một tiến trình chỉ được xem là dừng sạch khi mọi tài nguyên do ứng dụng sở hữu đã đi đến trạng thái kết thúc có thể kiểm chứng. Đóng socket nghe mới chỉ ngăn kết nối mới; thao tác đó chưa chứng minh các kết nối con, EventLoop, tác vụ đang chạy hay ByteBuf đã được giải phóng.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, a process is only considered cleanly stopped when every application-owned resource has reached a verifiable terminal state. Closing the listening socket only prevents new connections; that operation alone does not prove child connections, EventLoops, running tasks, or ByteBufs have been released.
 
-Bài học này xây dựng cách kiểm tra vòng đời dừng của một dịch vụ Netty TCP. Cùng nguyên tắc đó áp dụng cho client, UDP, transport native như epoll/kqueue và các nhóm executor phụ.
+This lesson builds a verification approach for the stop lifecycle of a Netty TCP service. The same principles apply to clients, UDP, native transports such as epoll/kqueue, and auxiliary executor groups.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định các tài nguyên cần đóng và chủ sở hữu của từng tài nguyên.
-- Tổ chức shutdown theo thứ tự để ngừng nhận việc mới, hoàn tất công việc đang chạy và đóng Channel.
-- Chờ EventLoopGroup kết thúc từ một luồng điều phối bên ngoài.
-- Theo dõi quyền sở hữu ByteBuf và phát hiện nhánh retain/release bị bỏ sót.
-- Viết kiểm thử chứng minh Channel đã đóng, cổng có thể bind lại và các nhóm luồng đã terminate.
+- Identify resources requiring closure and the owner of each resource.
+- Organize shutdown in order to stop accepting new work, finish running work, and close Channels.
+- Wait for EventLoopGroups to terminate from an external coordinating thread.
+- Track ByteBuf ownership and detect missed retain/release branches.
+- Write tests proving Channels are closed, ports can be rebound, and thread groups have terminated.
 
-## 1. Shutdown sạch nghĩa là gì?
+## 1. What Does Clean Shutdown Mean?
 
-Một dịch vụ Netty thường sở hữu nhiều loại tài nguyên có vòng đời khác nhau:
+A Netty service typically owns several resource types with distinct lifecycles:
 
-| Tài nguyên | Dấu hiệu còn bị giữ | Bằng chứng cần thu thập |
+| Resource | Sign Still Held | Evidence to Collect |
 |---|---|---|
-| Server Channel | Vẫn nhận kết nối hoặc socket nghe chưa đóng | Close future hoàn tất, **isOpen()** và **isActive()** đều false |
-| Channel kết nối | Socket con vẫn hoạt động sau khi server ngừng nghe | Đã đóng toàn bộ Channel con được quản lý |
-| EventLoopGroup | Luồng I/O vẫn chạy hoặc executor chưa kết thúc | **terminationFuture()** hoàn tất và **isTerminated()** là true |
-| ByteBuf | Reference count còn lớn hơn 0 do quyền sở hữu bị bỏ quên | Mọi lease do ứng dụng quản lý đã được trả; leak detector không báo rò rỉ |
-| Tác vụ nền và timer | Callback tiếp tục chạy hoặc giữ tham chiếu tới Channel/buffer | Đã ngừng lập lịch, hủy timer và hoàn tất tác vụ đang chạy |
-| Executor do ứng dụng tạo | Worker thread vẫn sống sau khi Netty đã dừng | Executor riêng đã shutdown và termination future hoàn tất |
+| Server Channel | Still accepting connections or listening socket not closed | Close future completed, **isOpen()** and **isActive()** both false |
+| Connection Channel | Child socket still active after server stopped listening | All managed child Channels closed |
+| EventLoopGroup | I/O threads still running or executor not terminated | **terminationFuture()** completed and **isTerminated()** is true |
+| ByteBuf | Reference count remains greater than 0 due to forgotten ownership | All application-managed leases returned; leak detector reports no leaks |
+| Background tasks and timers | Callbacks keep running or hold references to Channels/buffers | Scheduling stopped, timers canceled, and running tasks completed |
+| Application-created executors | Worker threads stay alive after Netty stopped | Private executors shut down and termination futures completed |
 
-Cần phân biệt tài nguyên của Netty với tài nguyên do ứng dụng tạo thêm. **EventLoopGroup** không tự quản lý một **ExecutorService** riêng mà ứng dụng dùng để xử lý nghiệp vụ. Nếu pipeline gửi công việc sang business executor, scheduler hoặc hàng đợi nội bộ, ứng dụng phải dừng và chờ các thành phần đó theo vòng đời riêng.
+Distinguish Netty resources from additional resources created by the application. **EventLoopGroup** does not automatically manage a separate **ExecutorService** used by the application for business logic. If the pipeline offloads work to a business executor, scheduler, or internal queue, the application must stop and await those components under their own lifecycles.
 
-Một lần shutdown có bằng chứng tốt thường thỏa mãn đồng thời các điều kiện sau:
+A well-evidenced shutdown typically satisfies all of these conditions simultaneously:
 
-1. Không còn nhận kết nối hoặc yêu cầu mới.
-2. Các yêu cầu đang xử lý đã hoàn tất hoặc bị kết thúc theo deadline đã định.
-3. Server Channel và mọi Channel con do dịch vụ quản lý đã đóng.
-4. Các tác vụ nền, timer và executor do ứng dụng sở hữu đã dừng.
-5. Các EventLoopGroup đã terminate.
-6. Bộ đếm quyền sở hữu buffer của ứng dụng trở về 0; kiểm tra leak không ghi nhận rò rỉ.
-7. Trong kiểm thử tích hợp, endpoint cũ có thể được bind lại với cùng cấu hình socket phù hợp.
+1. No longer accepts new connections or requests.
+2. In-flight requests have completed or terminated according to configured deadlines.
+3. The Server Channel and all service-managed child Channels are closed.
+4. Background tasks, timers, and application-owned executors have stopped.
+5. EventLoopGroups have terminated.
+6. Application buffer ownership counters return to 0; leak checks report no leaks.
+7. In integration tests, the old endpoint can be rebound with compatible socket configuration.
 
-Không nên dùng một dấu hiệu đơn lẻ để kết luận. Ví dụ, **serverChannel.isOpen() == false** không nói gì về các socket con; tiến trình không còn luồng mang tên **nioEventLoopGroup** cũng không chứng minh ByteBuf đã được release.
+Do not rely on a single signal to conclude cleanliness. For instance, **serverChannel.isOpen() == false** says nothing about child sockets; the absence of threads named **nioEventLoopGroup** does not prove ByteBufs were released.
 
-## 2. Xác định rõ ai sở hữu tài nguyên
+## 2. Clarify Who Owns Each Resource
 
-Trước khi viết mã shutdown, hãy lập danh sách nơi tạo và nơi đóng tài nguyên:
+Before writing shutdown code, list where each resource is created and where it is closed:
 
-- Thành phần khởi tạo **NioEventLoopGroup**, **EpollEventLoopGroup** hoặc **KQueueEventLoopGroup** chịu trách nhiệm gọi **shutdownGracefully()** và chờ kết thúc.
-- Thành phần bind server chịu trách nhiệm đóng Channel nghe.
-- Thành phần tạo kết nối client, datagram hoặc accepted child Channel phải đăng ký chúng vào bộ quản lý Channel của dịch vụ.
-- Thành phần gọi **retain()**, **retainedSlice()** hoặc **readRetainedSlice()** phải xác định rõ nơi gọi **release()** tương ứng.
-- Thành phần tạo scheduler hoặc business executor phải ngừng nhận tác vụ mới, hủy lịch và chờ tác vụ đang chạy.
-- Mọi callback bất đồng bộ phải có quy tắc xử lý khi Channel đã đóng hoặc executor từ chối tác vụ.
+- The component instantiating **NioEventLoopGroup**, **EpollEventLoopGroup**, or **KQueueEventLoopGroup** is responsible for calling **shutdownGracefully()** and awaiting termination.
+- The component binding the server is responsible for closing the listening Channel.
+- Components creating client connections, datagrams, or accepted child Channels must register them with the service's Channel manager.
+- Any component calling **retain()**, **retainedSlice()**, or **readRetainedSlice()** must explicitly define where the matching **release()** is called.
+- Components creating schedulers or business executors must stop accepting new tasks, cancel schedules, and await running tasks.
+- Every asynchronous callback must define handling rules when the Channel is closed or the executor rejects tasks.
 
-Quyền sở hữu ByteBuf đặc biệt quan trọng. Một buffer có reference count ban đầu bằng 1. Mỗi lần tăng quyền sở hữu bằng **retain()** cần có một lần giảm tương ứng bằng **release()**. Các thao tác như **slice()** và **duplicate()** thông thường tạo view dùng chung reference count mà không tăng count; các biến thể **retainedSlice()** và **retainedDuplicate()** thì tăng count.
+ByteBuf ownership is especially critical. A buffer starts with a reference count of 1. Every ownership increment via **retain()** needs a matching decrement via **release()**. Operations like **slice()** and **duplicate()** normally create views sharing the reference count without incrementing it; variants **retainedSlice()** and **retainedDuplicate()** do increment the count.
 
-Một số handler đã có quy tắc giải phóng riêng:
+Several handlers carry specific release conventions:
 
-- **SimpleChannelInboundHandler** tự release message sau khi **channelRead0** kết thúc theo cấu hình mặc định.
-- **ChannelInboundHandlerAdapter** không tự release message. Handler phải release hoặc chuyển giao quyền sở hữu cho handler tiếp theo.
-- Khi gọi **ctx.fireChannelRead(msg)**, handler chuyển quyền xử lý message sang bước kế tiếp. Nếu vẫn muốn dùng message sau khi chuyển tiếp, phải giữ thêm một reference trước đó.
-- Khi chuyển ByteBuf sang tác vụ chạy ở executor khác, tác vụ đó phải giữ reference hợp lệ và release trong **finally**, kể cả khi xử lý phát sinh exception.
+- **SimpleChannelInboundHandler** auto-releases the message after **channelRead0** completes under default configuration.
+- **ChannelInboundHandlerAdapter** does not auto-release messages. The handler must release or transfer ownership to the next handler.
+- Calling **ctx.fireChannelRead(msg)** transfers message-handling ownership to the next step. To keep using the message after forwarding, retain an additional reference beforehand.
+- When passing a ByteBuf to a task running on another executor, that task must hold a valid reference and release it in **finally**, even if processing throws an exception.
 
-## 3. Dừng theo thứ tự có kiểm soát
+## 3. Stop in a Controlled Order
 
-Một quy trình phù hợp cho server thường có các giai đoạn sau:
+A sound sequence for a server typically includes these phases:
 
-1. **Ngừng nhận việc mới.** Đánh dấu instance không còn sẵn sàng nhận traffic, ngừng producer nội bộ và từ chối công việc mới theo chính sách của dịch vụ.
-2. **Đóng Channel nghe.** Khi close future hoàn tất, server không còn nhận kết nối mới qua listener đó.
-3. **Drain công việc đang chạy.** Chờ request, write hoặc tác vụ nghiệp vụ đang thực hiện đến một deadline hữu hạn. Nếu hết deadline, áp dụng chính sách hủy hoặc đóng kết nối đã định trước.
-4. **Hủy timer và tác vụ định kỳ.** Giữ tham chiếu tới các **ScheduledFuture** do ứng dụng tạo để có thể cancel chúng; ngăn callback mới được lên lịch.
-5. **Đóng mọi Channel còn lại.** Đóng cả accepted child Channel, client Channel và DatagramChannel thuộc dịch vụ. Đóng server Channel không tự động thay thế bước quản lý các Channel con.
-6. **Dừng các executor phụ.** Ngừng business executor và scheduler do ứng dụng sở hữu, sau đó chờ chúng kết thúc.
-7. **Dừng EventLoopGroup.** Gọi **shutdownGracefully()** cho các group và chờ termination future hoàn tất.
-8. **Ghi nhận kết quả.** Chỉ báo shutdown hoàn tất khi các điều kiện kiểm chứng đã đạt; nếu timeout, ghi rõ thành phần chưa dừng.
+1. **Stop accepting new work.** Mark the instance not ready for traffic, stop internal producers, and reject new work per service policy.
+2. **Close the listening Channel.** Once the close future completes, the server accepts no new connections via that listener.
+3. **Drain running work.** Wait for in-flight requests, writes, or business tasks up to a finite deadline. If the deadline expires, apply the predefined cancellation or connection-close policy.
+4. **Cancel timers and periodic tasks.** Keep references to application-created **ScheduledFuture**s so they can be canceled; prevent new callbacks from being scheduled.
+5. **Close all remaining Channels.** Close accepted child Channels, client Channels, and DatagramChannels belonging to the service. Closing the server Channel does not replace managing child Channels.
+6. **Stop auxiliary executors.** Stop business executors and schedulers owned by the application, then await their termination.
+7. **Stop EventLoopGroups.** Call **shutdownGracefully()** on groups and await termination futures to complete.
+8. **Record outcome.** Report shutdown complete only once verification conditions pass; on timeout, log explicitly which component failed to stop.
 
-Thứ tự này giúp tránh tình huống một tác vụ mới tiếp tục tạo Channel hoặc gửi công việc vào EventLoop trong lúc group đang shutdown. Các deadline cần hữu hạn để shutdown không treo vô thời hạn.
+This order prevents situations where a new task keeps opening Channels or submitting work to an EventLoop while the group is shutting down. Deadlines must be finite so shutdown never hangs indefinitely.
 
-## 4. Quản lý Channel và chờ EventLoopGroup
+## 4. Managing Channels and Awaiting EventLoopGroups
 
-Có thể dùng **ChannelGroup** để gom listener và các Channel con. Ví dụ dưới đây dùng NIO transport; với epoll hoặc kqueue, thay lớp Channel và EventLoopGroup tương ứng nhưng vẫn giữ nguyên nguyên tắc vòng đời.
+You can use **ChannelGroup** to group the listener and child Channels. The example below uses the NIO transport; for epoll or kqueue, substitute the corresponding Channel and EventLoopGroup classes while preserving the same lifecycle principles.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -98,7 +98,7 @@ final class NettyServer implements AutoCloseable {
     private final EventLoopGroup bossGroup = new NioEventLoopGroup(1);
     private final EventLoopGroup workerGroup = new NioEventLoopGroup();
 
-    // ImmediateEventExecutor không tạo một thread quản lý ChannelGroup riêng.
+    // ImmediateEventExecutor does not spawn a separate ChannelGroup management thread.
     private final ChannelGroup channels =
             new DefaultChannelGroup("service-channels", ImmediateEventExecutor.INSTANCE);
 
@@ -123,22 +123,22 @@ final class NettyServer implements AutoCloseable {
 
     @Override
     public void close() throws InterruptedException {
-        // Gọi close() từ lifecycle thread, tuyệt đối không gọi trên EventLoop.
+        // Call close() from a lifecycle thread, never on an EventLoop.
         try {
             Channel listener = serverChannel;
             if (listener != null) {
                 listener.close().sync();
             }
 
-            // Bao gồm listener và mọi child Channel đã đăng ký.
+            // Includes the listener and all registered child Channels.
             channels.close().await();
         } finally {
-            // Luôn khởi động shutdown của cả hai group, kể cả khi đóng Channel lỗi.
+            // Always initiate shutdown of both groups, even if closing Channels failed.
             workerGroup.shutdownGracefully(0, 10, TimeUnit.SECONDS);
             bossGroup.shutdownGracefully(0, 10, TimeUnit.SECONDS);
         }
 
-        // Chờ từ thread điều phối, không chặn EventLoop đang cần chạy task kết thúc.
+        // Wait from coordinating thread, without blocking EventLoops that must run exit tasks.
         boolean workersDone =
                 workerGroup.terminationFuture().await(12, TimeUnit.SECONDS);
         boolean bossDone =
@@ -147,23 +147,23 @@ final class NettyServer implements AutoCloseable {
         if (!workersDone || !bossDone
                 || !workerGroup.isTerminated()
                 || !bossGroup.isTerminated()) {
-            throw new IllegalStateException("Netty EventLoopGroup chưa terminate đúng hạn");
+            throw new IllegalStateException("Netty EventLoopGroup did not terminate in time");
         }
     }
 }
 ```
 
-Ví dụ tập trung vào việc đóng Channel và EventLoopGroup. Trong dịch vụ thực tế, hãy thực hiện bước ngừng nhận việc, drain request và hủy timer trước đoạn đóng Channel; đồng thời quản lý các executor nghiệp vụ riêng. Nếu server có client Channel hoặc DatagramChannel, hãy đăng ký chúng vào cùng bộ quản lý hoặc vào các nhóm có vòng đời được điều phối tương tự.
+The example focuses on closing Channels and EventLoopGroups. In a real service, execute stopping intake, draining requests, and canceling timers before closing Channels, and manage private business executors separately. If the server owns client Channels or DatagramChannels, register them in the same manager or in groups with similarly coordinated lifecycles.
 
-Tham số **quietPeriod** bằng 0 trong ví dụ giúp quá trình dừng mang tính trực tiếp, phù hợp với minh họa và một số bài kiểm thử. Trong production, có thể chọn quiet period lớn hơn để cho phép các tác vụ cuối cùng được submit trong khoảng yên lặng đã định. **timeout** là giới hạn cho quá trình shutdown của executor; ứng dụng vẫn cần deadline chờ và ghi nhận trường hợp timeout.
+A **quietPeriod** of 0 in the example makes stopping direct, suitable for illustration and certain tests. In production, a non-zero quiet period can be chosen to allow trailing tasks submitted within the configured quiet window to finish. **timeout** bounds the executor shutdown process; the application still needs a wait deadline and must record timeout cases.
 
-Không gọi **sync()**, **await()** hoặc chờ **terminationFuture()** từ chính EventLoop đang bị dừng. Nếu một handler gọi shutdown rồi chặn chờ group, EventLoop có thể không còn cơ hội xử lý các callback cần thiết để hoàn tất việc đóng. Hãy giao yêu cầu shutdown cho lifecycle thread hoặc một thành phần điều phối bên ngoài.
+Never call **sync()**, **await()**, or wait on **terminationFuture()** from the very EventLoop being stopped. If a handler invokes shutdown and blocks awaiting the group, the EventLoop may lose its chance to process callbacks required to finish closing. Delegate shutdown requests to a lifecycle thread or an external coordinating component.
 
-## 5. Kiểm soát vòng đời ByteBuf qua tác vụ bất đồng bộ
+## 5. Controlling ByteBuf Lifecycles Across Async Tasks
 
-Lỗi thường gặp là handler chuyển ByteBuf sang business executor, sau đó Netty release message gốc khi handler kết thúc trong khi tác vụ nghiệp vụ vẫn đang đọc dữ liệu. Cách xử lý là giữ thêm reference cho tác vụ và release reference đó trong mọi đường thoát.
+A common bug occurs when a handler passes a ByteBuf to a business executor, and Netty releases the original message when the handler returns while the business task is still reading data. The fix is retaining an extra reference for the task and releasing that reference on every exit path.
 
-Ví dụ sau dùng **SimpleChannelInboundHandler**, vì vậy message đầu vào sẽ được handler tự release sau khi **channelRead0** kết thúc:
+The example below uses **SimpleChannelInboundHandler**, so the incoming message is auto-released by the handler when **channelRead0** returns:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -182,7 +182,7 @@ final class AsyncBufferHandler extends SimpleChannelInboundHandler<ByteBuf> {
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-        // retainedDuplicate() tạo view và giữ thêm một reference.
+        // retainedDuplicate() creates a view and acquires an extra reference.
         ByteBuf taskBuffer = msg.retainedDuplicate();
 
         try {
@@ -194,53 +194,53 @@ final class AsyncBufferHandler extends SimpleChannelInboundHandler<ByteBuf> {
                 }
             });
         } catch (RejectedExecutionException rejected) {
-            // Executor từ chối task: task không chạy, nên handler phải trả reference.
+            // Executor rejected task: task will not run, so handler must release reference.
             taskBuffer.release();
             throw rejected;
         }
     }
 
     private void process(ByteBuf buffer) {
-        // Đọc dữ liệu đồng bộ trong thời gian task đang giữ reference.
+        // Read data synchronously while the task holds the reference.
     }
 }
 ```
 
-Trong ví dụ này, reference ban đầu thuộc message đầu vào được **SimpleChannelInboundHandler** release khi handler kết thúc. Reference được tạo bởi **retainedDuplicate()** thuộc tác vụ nghiệp vụ và được release trong **finally**. Nếu executor từ chối tác vụ, nhánh **catch** release reference vì lambda sẽ không được thực thi.
+In this example, the original reference belonging to the incoming message is released by **SimpleChannelInboundHandler** when the handler exits. The reference created by **retainedDuplicate()** belongs to the business task and is released in **finally**. If the executor rejects the task, the **catch** branch releases the reference because the lambda will never execute.
 
-Nếu executor có thể ném một loại exception khác trong lúc submit, hãy bảo đảm mọi nhánh submit thất bại đều trả reference. Nếu tác vụ được đưa vào hàng đợi có khả năng bị hủy trước khi chạy, logic hủy cũng phải release buffer. Khi task đã chạy, chỉ task đó mới nên kết thúc lease của nó; tránh release đồng thời từ cả callback hủy và **finally** nếu không có cơ chế ownership chống double-release.
+If the executor can throw other exceptions during submission, ensure every submission-failure branch returns the reference. If a queued task can be canceled before running, cancellation logic must also release the buffer. Once a task has started running, only the task itself should end its lease; avoid releasing concurrently from both a cancellation callback and **finally** without an ownership guard against double-release.
 
-Đối với **ChannelInboundHandlerAdapter**, hãy tự quyết định message được release hay chuyển tiếp. Không sao chép ví dụ trên rồi quên rằng handler loại này không tự release message đầu vào. Một quy tắc ownership rõ ràng ở mỗi ranh giới pipeline giúp việc shutdown có thể kiểm chứng.
+For **ChannelInboundHandlerAdapter**, explicitly decide whether the message is released or forwarded. Do not copy the snippet above while forgetting that this handler type does not auto-release input messages. Clear ownership rules at each pipeline boundary make shutdown verifiable.
 
-## 6. Đo lường buffer và tác vụ còn tồn tại
+## 6. Measuring Remaining Buffers and Tasks
 
-Netty không cung cấp một con số tổng quát đáng tin cậy để hỏi rằng toàn bộ ByteBuf của ứng dụng còn bao nhiêu reference đang bị giữ. Vì vậy, hãy đặt instrumentation tại các điểm ứng dụng cấp phát, retain, chuyển giao và release buffer.
+Netty does not expose a single reliable global counter telling you how many references across all application ByteBufs remain held. Therefore, place instrumentation where the application allocates, retains, transfers, and releases buffers.
 
-Một bộ đếm hữu ích nên đại diện cho **ownership lease** mà ứng dụng chịu trách nhiệm. Khi tạo thêm một reference cho tác vụ hoặc hàng đợi, tăng số lease; khi lease được release hoặc hủy, giảm số lease. Chỉ tăng ở nơi allocate nhưng bỏ qua **retain()** sẽ khiến số liệu thấp hơn thực tế. Ngược lại, giảm bộ đếm ở nhiều nhánh cho cùng một reference sẽ làm số liệu sai hoặc âm.
+A helpful counter represents **ownership leases** the application is responsible for. When acquiring an extra reference for a task or queue, increment lease count; when the lease is released or canceled, decrement lease count. Incrementing only at allocation sites while ignoring **retain()** undercounts reality. Conversely, decrementing across multiple branches for the same reference corrupts or drives the counter negative.
 
-Có thể theo dõi các số liệu sau:
+Track the following metrics:
 
-| Metric | Ý nghĩa | Điều kiện mong đợi khi dừng |
+| Metric | Meaning | Expected Condition When Stopped |
 |---|---|---|
-| **netty_active_channels** | Số Channel còn mở do dịch vụ quản lý | 0 |
-| **netty_inflight_requests** | Request nghiệp vụ đang xử lý | 0 hoặc đã kết thúc theo chính sách timeout |
-| **netty_outstanding_buffer_leases** | Reference lease mà ứng dụng còn trách nhiệm release | 0 |
-| **netty_scheduled_jobs** | Timer hoặc tác vụ định kỳ còn được đăng ký | 0 tác vụ do dịch vụ sở hữu |
-| **netty_eventloop_terminated** | Trạng thái kết thúc của từng EventLoopGroup | Tất cả group đều true |
-| **netty_shutdown_duration_seconds** | Thời gian từ lúc bắt đầu đến lúc xác nhận dừng | Nằm trong ngân sách shutdown |
-| **netty_shutdown_timeouts_total** | Số lần một thành phần không dừng đúng hạn | Không tăng trong vận hành bình thường |
+| **netty_active_channels** | Number of still-open Channels managed by the service | 0 |
+| **netty_inflight_requests** | In-flight business requests | 0 or terminated per timeout policy |
+| **netty_outstanding_buffer_leases** | Reference leases the application still owes a release | 0 |
+| **netty_scheduled_jobs** | Timers or periodic jobs still registered | 0 service-owned jobs |
+| **netty_eventloop_terminated** | Termination status of each EventLoopGroup | True for all groups |
+| **netty_shutdown_duration_seconds** | Elapsed time from start until confirmed stop | Within shutdown budget |
+| **netty_shutdown_timeouts_total** | Count of components failing to stop within deadline | Does not rise during normal operation |
 
-Các bộ đếm nên được cập nhật bằng wrapper hoặc API quản lý ownership thống nhất. Không nên cho nhiều lớp tùy ý gọi **retain()** và **release()** mà không có cách quan sát tương ứng.
+Update counters through wrappers or a unified ownership management API. Avoid letting arbitrary layers call **retain()** and **release()** without corresponding observability.
 
-## 7. Dùng ResourceLeakDetector đúng mục đích
+## 7. Using ResourceLeakDetector Properly
 
-Netty có **ResourceLeakDetector** để tìm các đối tượng reference-counted bị bỏ quên. Khi điều tra trong môi trường kiểm thử, có thể bật mức **PARANOID** bằng tham số JVM:
+Netty includes **ResourceLeakDetector** to find forgotten reference-counted objects. When investigating in test environments, enable **PARANOID** level via a JVM flag:
 
 ```text
 -Dio.netty.leakDetection.level=paranoid
 ```
 
-Hoặc cấu hình trước khi tạo các buffer cần kiểm tra:
+Or configure it before allocating the buffers under test:
 
 ```java
 import io.netty.util.ResourceLeakDetector;
@@ -248,21 +248,21 @@ import io.netty.util.ResourceLeakDetector;
 ResourceLeakDetector.setLevel(ResourceLeakDetector.Level.PARANOID);
 ```
 
-Mức **PARANOID** kiểm tra mọi allocation và tạo overhead đáng kể, vì vậy phù hợp với test hoặc phiên điều tra có kiểm soát hơn là mặc định cho production. Có thể dùng **touch("...")** trên buffer để thêm dấu mốc giúp xác định nơi buffer được chuyển giao.
+**PARANOID** checks every allocation and adds significant overhead, making it suited for tests or controlled investigations rather than production defaults. You can call **touch("...")** on a buffer to attach breadcrumb hints showing where the buffer changed hands.
 
-Leak detector là bằng chứng hỗ trợ, không phải phép chứng minh tức thời rằng mọi buffer đã được release. Việc phát hiện leak phụ thuộc vào vòng đời đối tượng và quá trình garbage collection; một test kết thúc ngay sau **release** hoặc shutdown có thể chưa quan sát được log. Hãy kết hợp leak detector với bộ đếm ownership do ứng dụng quản lý, kiểm tra các nhánh exception/rejection và đọc log sau khi test hoàn tất.
+The leak detector is supporting evidence, not instant proof that all buffers were released. Leak detection relies on object lifetimes and garbage collection; a test exiting right after **release** or shutdown might not yet surface logs. Combine the leak detector with application-managed ownership counters, test exception/rejection paths, and inspect logs after test completion.
 
-Khi thấy leak report, lần theo các điểm retain, retained slice, queue và callback bất đồng bộ. Kiểm tra cả đường chạy thành công lẫn đường lỗi, timeout, hủy task và executor từ chối công việc.
+When a leak report appears, trace retain sites, retained slices, queues, and asynchronous callbacks. Inspect success paths as well as error, timeout, task-cancellation, and executor-rejection paths.
 
-## 8. Kiểm thử shutdown bằng nhiều lớp bằng chứng
+## 8. Verifying Shutdown Across Multiple Layers of Evidence
 
-Không một loại test nào kiểm tra được toàn bộ vòng đời. Hãy chia kiểm thử theo tài nguyên:
+No single test type covers the entire lifecycle. Split tests by resource:
 
-### 8.1. Kiểm thử handler và ByteBuf bằng EmbeddedChannel
+### 8.1. Testing Handlers and ByteBufs with EmbeddedChannel
 
-**EmbeddedChannel** phù hợp để kiểm tra logic pipeline mà không cần mở socket thật. Sau khi gửi message qua handler, test phải đọc hoặc release các message đầu ra còn trong queue và gọi **finishAndReleaseAll()** khi kết thúc.
+**EmbeddedChannel** is ideal for testing pipeline logic without opening real sockets. After sending messages through handlers, tests must read or release remaining outbound messages in the queue and call **finishAndReleaseAll()** at the end.
 
-Ví dụ về thao tác dọn dẹp:
+Cleanup example:
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -274,7 +274,7 @@ EmbeddedChannel channel = new EmbeddedChannel(new YourHandler());
 try {
     channel.writeInbound(Unpooled.wrappedBuffer(new byte[] {1, 2, 3}));
 
-    // Đọc và kiểm tra message đầu ra nếu handler có phát sinh.
+    // Read and verify outbound messages if the handler emitted any.
     Object outbound;
     while ((outbound = channel.readOutbound()) != null) {
         ReferenceCountUtil.release(outbound);
@@ -284,100 +284,99 @@ try {
 }
 ```
 
-Nếu test lấy message từ inbound queue, test cũng phải xác định rõ ai release message đó. Không được giả định **EmbeddedChannel** tự release mọi message mà test đã lấy ra khỏi queue. Có thể dùng **ReferenceCountUtil.release()** để dọn các message reference-counted mà test sở hữu.
+If a test pulls messages from the inbound queue, the test must also explicitly manage releasing them. Never assume **EmbeddedChannel** auto-releases messages that the test itself drained from the queue. Use **ReferenceCountUtil.release()** to clean up reference-counted messages owned by the test.
 
-### 8.2. Kiểm thử EventLoopGroup
+### 8.2. Testing EventLoopGroup
 
-Tạo server bằng group riêng cho test, thực hiện shutdown và chờ **terminationFuture()** với timeout. Sau khi future hoàn tất, kiểm tra **isTerminated()** cho cả boss và worker group. Nếu test có business executor hoặc scheduler riêng, kiểm tra termination của chúng độc lập.
+Create a server with test-dedicated groups, run shutdown, and await **terminationFuture()** with a timeout. After the future completes, assert **isTerminated()** for both boss and worker groups. If the test uses dedicated business executors or schedulers, verify their termination independently.
 
-### 8.3. Kiểm thử Channel và cổng
+### 8.3. Testing Channels and Ports
 
-Trong integration test:
+In integration tests:
 
-1. Bind server vào cổng 0 để hệ điều hành cấp cổng trống.
-2. Lưu địa chỉ thực tế từ **serverChannel.localAddress()**.
-3. Tạo ít nhất một client để server có accepted child Channel.
-4. Gọi quy trình shutdown của dịch vụ.
-5. Xác nhận listener và các Channel con đã đóng.
-6. Tạo một server mới với cấu hình socket tương thích và bind lại cùng địa chỉ.
-7. Đóng server kiểm thử mới và dừng group của nó.
+1. Bind the server to port 0 so the OS allocates a free port.
+2. Save the actual address from **serverChannel.localAddress()**.
+3. Connect at least one client so the server holds an accepted child Channel.
+4. Invoke the service's shutdown procedure.
+5. Confirm the listener and child Channels have closed.
+6. Create a new server with compatible socket configuration and rebind the same address.
+7. Close the new test server and stop its groups.
 
-Bước bind lại cung cấp bằng chứng thực tế rằng listener cũ đã nhả endpoint trong điều kiện của môi trường test. Nếu bind lại thất bại, kiểm tra xem Channel nào còn mở, cấu hình **SO_REUSEADDR** có giống nhau không và hệ điều hành có chính sách socket nào ảnh hưởng đến phép thử hay không.
+The rebind step provides practical proof that the old listener released the endpoint under test environment conditions. If rebinding fails, inspect which Channels remain open, whether **SO_REUSEADDR** settings match, and whether OS socket policies affect the test.
 
-### 8.4. Kiểm thử deadline và lỗi
+### 8.4. Testing Deadlines and Errors
 
-Cần có test cho các tình huống dễ làm shutdown bị kẹt:
+Include tests for scenarios prone to stalling shutdown:
 
-- Một request nghiệp vụ chạy lâu hơn thời gian drain.
-- Executor từ chối task sau khi bắt đầu shutdown.
-- Một timer định kỳ đang chờ chạy.
-- Handler phát sinh exception sau khi đã retain buffer.
-- Một Channel đóng bất thường trong lúc đang ghi.
-- Một tác vụ cố submit công việc mới sau khi hệ thống đã ngừng nhận việc.
+- A business request running longer than drain time.
+- Executor rejecting tasks after shutdown starts.
+- A periodic timer awaiting execution.
+- Handler throwing an exception after retaining a buffer.
+- A Channel closing abnormally mid-write.
+- A task attempting to submit new work after the system stopped accepting work.
 
-Mỗi test cần xác định chính sách kết thúc: chờ, cancel, đóng Channel hay báo timeout. Kiểm tra cả trạng thái cuối cùng và log/metric giải thích nguyên nhân.
+Each test must assert the intended termination policy: wait, cancel, close Channel, or report timeout. Verify both final state and explanatory logs/metrics.
 
-**EmbeddedChannel** không chứng minh được cổng TCP đã nhả hoặc EventLoopGroup thật đã terminate. Ngược lại, integration test bind socket không thay thế được kiểm tra ownership ByteBuf trong từng handler. Kết hợp các lớp test sẽ tạo ra bằng chứng đầy đủ hơn.
+**EmbeddedChannel** cannot prove a TCP port was released or a real EventLoopGroup terminated. Conversely, socket-binding integration tests do not replace per-handler ByteBuf ownership checks. Combining test layers produces complete evidence.
 
-## 9. Quan sát tiến trình khi shutdown trong môi trường thật
+## 9. Observing Shutdown Progress in Real Environments
 
-Ghi một log có cấu trúc tại lúc bắt đầu và kết thúc shutdown. Log nên có mã instance, lý do dừng, thời gian bắt đầu, số Channel đang mở, số request đang chạy, số buffer lease, trạng thái từng EventLoopGroup và thành phần nào timeout. Không ghi nội dung payload hoặc dữ liệu nhạy cảm của kết nối.
+Emit structured logs at shutdown start and completion. Logs should include instance ID, stop reason, start timestamp, open Channel count, running request count, buffer lease count, each EventLoopGroup's status, and any component that timed out. Never log connection payloads or sensitive data.
 
-Nếu group không terminate đúng hạn:
+If a group fails to terminate on time:
 
-- Kiểm tra thread dump để tìm EventLoop đang chạy tác vụ chặn hoặc vòng lặp dài.
-- Kiểm tra handler có gọi thao tác I/O đồng bộ hoặc chờ business executor trên EventLoop hay không.
-- Kiểm tra timer có liên tục submit công việc mới trong thời gian shutdown hay không.
-- Kiểm tra accepted Channel, client Channel và DatagramChannel có được đăng ký vào bộ quản lý vòng đời hay không.
-- Kiểm tra tác vụ nghiệp vụ có giữ ByteBuf hoặc Channel trong queue sau khi executor ngừng nhận task hay không.
+- Take a thread dump to look for EventLoops executing blocking operations or long loops.
+- Check whether handlers perform synchronous I/O or wait on business executors on the EventLoop.
+- Check whether timers keep submitting new work during shutdown.
+- Check whether accepted Channels, client Channels, and DatagramChannels are registered in the lifecycle manager.
+- Check whether business tasks still hold ByteBufs or Channels in queues after the executor stopped accepting tasks.
 
-Tên thread như **nioEventLoopGroup**-* hữu ích khi đọc thread dump, nhưng không nên là assertion duy nhất trong test vì tên thread phụ thuộc transport và cấu hình. Bằng chứng chính vẫn là termination future của đúng group mà ứng dụng tạo và sở hữu.
+Thread names such as **nioEventLoopGroup**-* help when reading thread dumps, but should not be the sole assertion in tests because thread names depend on transport and configuration. Primary proof remains the termination future of the exact group created and owned by the application.
 
-Nếu tiến trình dùng nhiều transport hoặc nhiều server, hãy ghi trạng thái theo từng group. Một group đã terminate không chứng minh group khác, scheduler riêng hoặc executor nghiệp vụ đã dừng.
+If the process uses multiple transports or multiple servers, report status per group. One terminated group does not prove other groups, private schedulers, or business executors have stopped.
 
-## 10. Các lỗi thường gặp và cách khắc phục
+## 10. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đóng server Channel | Accepted child Channel có thể vẫn mở | Quản lý và đóng toàn bộ Channel con |
-| Gọi **shutdownGracefully()** nhưng không chờ | Ứng dụng báo dừng trước khi luồng kết thúc | Chờ **terminationFuture()** với deadline |
-| Chờ termination ngay trên EventLoop | Có thể deadlock hoặc ngăn callback kết thúc chạy | Chuyển việc chờ sang lifecycle thread |
-| Quên cancel timer | Callback tiếp tục giữ tham chiếu hoặc submit task | Lưu **ScheduledFuture**, cancel và chờ tác vụ đang chạy |
-| Retain ByteBuf rồi bỏ quên release | Buffer bị giữ, có thể gây tăng bộ nhớ | Gắn mỗi retain với một ownership lease và release trong mọi nhánh |
-| Executor từ chối task nhưng không release buffer | Reference bị rò rỉ vì task không bao giờ chạy | Release ngay tại nhánh submit thất bại |
-| Chỉ dựa vào leak detector | Có thể bỏ sót leak chưa được quan sát tại thời điểm test | Kết hợp leak detector với ownership counter và test nhánh lỗi |
-| Chỉ kiểm tra số thread của tiến trình | Dễ nhầm thread dùng chung hoặc thread của thành phần khác | Kiểm tra đúng EventLoopGroup và executor do dịch vụ sở hữu |
-| Không đặt deadline shutdown | Một tác vụ lỗi có thể giữ tiến trình dừng vô hạn | Đặt deadline cho drain, close và termination; ghi nhận timeout |
+| Closing only the server Channel | Accepted child Channels may stay open | Track and close all child Channels |
+| Calling **shutdownGracefully()** without waiting | App reports stopped before threads exit | Await **terminationFuture()** with a deadline |
+| Awaiting termination directly on an EventLoop | Can deadlock or block exit callbacks from running | Move waiting to a lifecycle thread |
+| Forgetting to cancel timers | Callbacks keep holding references or submitting tasks | Save **ScheduledFuture**, cancel, and await running tasks |
+| Retaining ByteBuf and forgetting release | Buffers remain pinned, potentially growing memory | Pair every retain with an ownership lease and release on all branches |
+| Executor rejects task without releasing buffer | Reference leaks because task never runs | Release immediately in submission-failure branch |
+| Relying solely on leak detector | May miss leaks not yet observed at test exit time | Combine leak detector with ownership counters and failure-branch tests |
+| Checking only process thread count | Easy to confuse shared threads or threads of other components | Assert on the exact EventLoopGroups and executors owned by the service |
+| Omitting shutdown deadlines | One stuck task keeps process shutdown hanging indefinitely | Set deadlines for drain, close, and termination; record timeouts |
 
-## 11. Quy trình kiểm chứng trước khi phát hành
+## 11. Pre-Release Verification Procedure
 
-Có thể dùng checklist sau trong runbook hoặc kiểm thử triển khai:
+Use the following checklist in runbooks or deployment tests:
 
-- [ ] Readiness đã chuyển sang trạng thái không nhận traffic mới.
-- [ ] Listener Channel đã đóng và close future hoàn tất.
-- [ ] Công việc đang chạy đã drain hoặc kết thúc theo deadline.
-- [ ] Timer và tác vụ định kỳ do dịch vụ sở hữu đã bị hủy.
-- [ ] Mọi Channel con, client Channel và DatagramChannel đã đóng.
-- [ ] Business executor và scheduler riêng đã terminate.
-- [ ] Boss và worker EventLoopGroup đã terminate.
-- [ ] **netty_active_channels** bằng 0.
-- [ ] **netty_outstanding_buffer_leases** bằng 0.
-- [ ] Leak detector không ghi nhận leak trong lần chạy kiểm thử.
-- [ ] Integration test bind lại được endpoint cũ với cấu hình phù hợp.
-- [ ] Log shutdown ghi rõ thời gian, số liệu cuối và mọi timeout.
+- [ ] Readiness switched to not accepting new traffic.
+- [ ] Listener Channel closed and close future completed.
+- [ ] Running work drained or terminated per deadline.
+- [ ] Service-owned timers and periodic tasks canceled.
+- [ ] All child Channels, client Channels, and DatagramChannels closed.
+- [ ] Business executors and private schedulers terminated.
+- [ ] Boss and worker EventLoopGroups terminated.
+- [ ] **netty_active_channels** equals 0.
+- [ ] **netty_outstanding_buffer_leases** equals 0.
+- [ ] Leak detector reported zero leaks during the test run.
+- [ ] Integration test successfully rebound the old endpoint with matching config.
+- [ ] Shutdown logs explicitly record duration, final metrics, and any timeouts.
 
-Nếu một điều kiện không đạt, trạng thái nên là **shutdown_incomplete** hoặc tương đương và kèm tên tài nguyên chưa kết thúc. Không ghi nhận thành công chỉ vì phương thức đóng đã được gọi.
+If any condition fails, status should be **shutdown_incomplete** or equivalent along with the name of the unstopped resource. Never report success merely because close methods were invoked.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Xây dựng một Netty TCP server có một boss group, một worker group, một ChannelGroup quản lý listener và child Channel, cùng một business executor để xử lý message.
+Build a Netty TCP server with one boss group, one worker group, a ChannelGroup managing the listener and child Channels, and a business executor to process messages.
 
-1. Cho server nhận ít nhất một client và gửi một message được xử lý bất đồng bộ.
-2. Dùng **retainedDuplicate()** để chuyển buffer sang business executor; bảo đảm release cả khi xử lý lỗi hoặc executor từ chối task.
-3. Bổ sung cơ chế ngừng nhận request mới và drain request đang chạy với deadline.
-4. Viết hàm shutdown đóng listener, các Channel còn lại, executor riêng và hai EventLoopGroup.
-5. Viết test kiểm tra các Channel đóng, group terminate, số buffer lease bằng 0 và endpoint có thể bind lại.
-6. Bật leak detector ở mức **PARANOID** trong test, cố ý tạo một nhánh thiếu release để quan sát báo cáo, sau đó sửa lỗi và chạy lại.
+1. Have the server accept at least one client and send a message processed asynchronously.
+2. Use **retainedDuplicate()** to pass the buffer to the business executor; guarantee release even when processing fails or the executor rejects tasks.
+3. Add a mechanism to stop accepting new requests and drain running requests with a deadline.
+4. Implement a shutdown method closing the listener, remaining Channels, private executor, and both EventLoopGroups.
+5. Write tests checking that Channels close, groups terminate, buffer lease count equals 0, and the endpoint can be rebound.
+6. Enable the leak detector at **PARANOID** level in tests, intentionally introduce a branch missing release to observe the report, then fix the bug and re-run.
 
-Kết quả cần nộp là mã shutdown, các test chứng minh từng loại tài nguyên đã kết thúc và một log tổng kết chứa trạng thái cuối. Khi có timeout, log phải chỉ ra group, Channel, executor hoặc ownership counter còn tồn tại để người vận hành biết cần điều tra ở đâu.
-
+Deliverables are the shutdown code, tests proving each resource type terminated, and a summary log containing final state. On timeout, logs must pinpoint which group, Channel, executor, or ownership counter remains non-zero so operators know where to investigate.

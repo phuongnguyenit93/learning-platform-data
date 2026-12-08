@@ -1,40 +1,40 @@
-# Quy trình khoanh vùng từ mạng đến ứng dụng
+# Isolation Workflow from Network to Application
 
-Một request tới Apache Tomcat đi qua nhiều thành phần trước khi chạm vào phương thức `doGet`, `doPost` hoặc controller Java: DNS, mạng TCP, TLS, reverse proxy/load balancer, Connector, Mapper, Engine/Host/Context, Filter/Realm, Servlet, JVM và các dependency như database, Redis hoặc message broker. Khi khách hàng chỉ báo “trang web chậm”, “502” hay “thỉnh thoảng mất đăng nhập”, việc thay `maxThreads` hoặc restart Tomcat ngay thường là **một phỏng đoán**, có thể xóa mất bằng chứng và kéo dài sự cố.
+A request to Apache Tomcat traverses multiple components before touching a `doGet`, `doPost`, or Java controller method: DNS, TCP networking, TLS, reverse proxy/load balancer, Connector, Mapper, Engine/Host/Context, Filter/Realm, Servlet, JVM, and dependencies such as databases, Redis, or message brokers. When users only report “the site is slow,” “502,” or “logins drop occasionally,” immediately tweaking `maxThreads` or restarting Tomcat is usually **a guess** that can wipe out evidence and prolong the outage.
 
-Một quy trình troubleshooting hiệu quả phải biến triệu chứng thành **những giả thuyết có thể kiểm chứng**, từng bước tìm **ranh giới đầu tiên nơi request không còn hoạt động đúng**. Điều này vừa xác định phạm vi sự cố nhanh, vừa tránh “sửa” nhầm thành phần.
+An effective troubleshooting workflow turns symptoms into **testable hypotheses**, step by step locating **the first boundary where the request stops behaving properly**. This narrows incident scope quickly and avoids “fixing” the wrong component.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module học kiến trúc và vận hành Apache Tomcat cho ứng dụng Java. Nội dung sử dụng mô hình Tomcat 10.1/Jakarta Servlet 6.0 để mô tả luồng HTTP, tập trung vào lệnh quan sát ít xâm lấn, dấu hiệu phân biệt network với application, cách đọc 502/503/504, session/Context/Filter, JVM/GC/JDBC, sơ đồ quyết định, bài lab có phép và runbook xử lý production.
+This lesson belongs to the **Troubleshooting** chapter of the Apache Tomcat architecture and operations module for Java applications. It uses the Tomcat 10.1 / Jakarta Servlet 6.0 model to describe the HTTP flow, focusing on low-intrusion observation commands, signals distinguishing network from application, interpreting 502/503/504, session/Context/Filter behavior, JVM/GC/JDBC, decision trees, authorized labs, and a production runbook.
 
-> **Nguyên tắc:** Mỗi bước cần có **kết quả quan sát**, **giả thuyết bị loại trừ/được củng cố** và **bước kiểm tra tiếp theo**. “Ping được” không có nghĩa HTTPS hoạt động; “Tomcat process còn sống” không có nghĩa Context sẵn sàng; “HTTP 200 từ health endpoint” không chứng minh request nghiệp vụ hay database đang khỏe.
+> **Rule:** Each step must produce an **observed result**, **eliminated/strengthened hypotheses**, and a **next check**. “Ping succeeds” does not mean HTTPS works; “Tomcat process is alive” does not mean the Context is ready; “HTTP 200 from a health endpoint” does not prove business requests or the database are healthy.
 
-## 1. Mục tiêu khoanh vùng và các giả thuyết
+## 1. Isolation Goals and Hypotheses
 
-Mục đích không phải chạy thật nhiều lệnh, mà là trả lời bốn câu hỏi theo thứ tự:
+The goal is not to run as many commands as possible, but to answer four questions in order:
 
-1. **Ảnh hưởng:** Người dùng nào, endpoint nào, vùng mạng/nền tảng nào, từ lúc nào, tỷ lệ bao nhiêu?
-2. **Ranh giới:** Lỗi xuất hiện trước DNS, ở TCP/TLS, tại LB, Connector, Context, hay sau khi ứng dụng gọi dependency?
-3. **Nguyên nhân có bằng chứng:** Đo đạc/log/timeline nào hỗ trợ, còn giả thuyết thay thế nào?
-4. **Khôi phục an toàn:** Giảm tác động trước, giữ bằng chứng cần thiết, rồi sửa tận gốc và xác minh không tái diễn.
+1. **Impact:** Which users, endpoints, networks/regions, since when, and at what rate?
+2. **Boundary:** Does failure occur before DNS, at TCP/TLS, at the LB, Connector, Context, or after the app calls a dependency?
+3. **Evidence-backed cause:** Which measurements, logs, and timelines support it, and what alternative hypotheses remain?
+4. **Safe recovery:** Mitigate impact first, preserve essential evidence, then fix the root cause and verify non-recurrence.
 
-Một sự cố có thể có **nhiều nguyên nhân tương tác**: DB latency tăng → Servlet threads bận → LB đợi upstream quá lâu → trả 504 → client retry → tải tăng. Quan sát lỗi 504 không đủ để kết luận proxy cấu hình sai.
+An incident can involve **multiple interacting causes**: DB latency climbs → Servlet threads stay busy → LB waits too long on upstream → returns 504 → clients retry → load spikes. Observing 504 alone is never enough to conclude the proxy is misconfigured.
 
-### 1.1. Phân biệt triệu chứng và nguyên nhân
+### 1.1. Distinguishing Symptoms from Causes
 
-| Triệu chứng quan sát | Chưa được kết luận |
+| Observed symptom | What cannot yet be concluded |
 |---|---|
-| DNS lookup báo `NXDOMAIN` | Tomcat có lỗi hay không |
-| `Connection refused` tại upstream | App exception hay thiếu listener |
-| TLS handshake fail | Servlet mapping có đúng không |
-| LB trả 502 | Tomcat chết hay response protocol sai |
-| LB trả 504 | Tomcat xử lý chậm hay mạng đang drop |
-| Tomcat access log ghi 404 | Context path, Servlet mapping hay request bị rewrite |
-| 403 sau login | Authentication, authorization, CSRF, WAF hoặc Valve |
-| 200 nhưng body sai | Cache, session, version drift, app logic hay stale data |
+| DNS lookup returns `NXDOMAIN` | Whether Tomcat has any error |
+| `Connection refused` at upstream | App exception vs. missing listener |
+| TLS handshake fails | Whether Servlet mappings are right |
+| LB returns 502 | Tomcat dead vs. invalid response protocol |
+| LB returns 504 | Tomcat slow vs. network dropping packets |
+| Tomcat access log records 404 | Context path, Servlet mapping, or rewritten request |
+| 403 after login | Authentication, authorization, CSRF, WAF, or Valve |
+| 200 with wrong body | Cache, session, version drift, app logic, or stale data |
 
-**Không đánh đồng HTTP status với root cause.** Status code do lớp nào phát ra là dữ kiện cần xác định trước.
+**Never equate HTTP status with root cause.** Which layer emitted the status code is a fact you must establish first.
 
-## 2. Bản đồ request end-to-end
+## 2. End-to-End Request Map
 
 ~~~mermaid
 flowchart TD
@@ -51,29 +51,29 @@ flowchart TD
     APP --> JVM["JVM / GC / threads / memory"]
 ~~~
 
-Mỗi đoạn có thể tạo lỗi hoặc độ trễ. Một client có thể dùng HTTPS tới LB nhưng LB dùng HTTP hoặc AJP tới Tomcat; vì vậy kiểm tra certificate ở public endpoint không chứng minh mọi hop nội bộ đã đúng.
+Every segment can introduce errors or latency. A client may speak HTTPS to the LB while the LB speaks HTTP or AJP to Tomcat; verifying the public endpoint's certificate does not prove internal hops are right.
 
-### 2.1. Đặt tên ranh giới để tránh nhầm
+### 2.1. Naming Boundaries to Avoid Confusion
 
-| Hop | Kiểm tra | Ví dụ lỗi |
+| Hop | Check | Example failures |
 |---|---|---|
-| Client → DNS | Tên miền có được phân giải tới endpoint mong đợi? | NXDOMAIN, stale record |
-| Client → edge TCP | Có kết nối tới đúng IP/port không? | Timeout, reset/refused |
-| Client → TLS | SNI, certificate, phiên bản TLS, thời gian handshake | Cert expired, wrong virtual host |
-| Edge → LB route | Rule, target group, health, path rewrite | Không có upstream healthy |
-| LB → Tomcat | Listener, firewall, connect/read timeout | 502/504 theo proxy |
+| Client → DNS | Does the domain resolve to the expected endpoint? | NXDOMAIN, stale record |
+| Client → edge TCP | Can it connect to the right IP/port? | Timeout, reset/refused |
+| Client → TLS | SNI, certificate, TLS version, handshake duration | Expired cert, wrong virtual host |
+| Edge → LB route | Rules, target group, health, path rewrite | No healthy upstream |
+| LB → Tomcat | Listener, firewall, connect/read timeouts | Proxy 502/504 |
 | Connector → Context | URI parsing, Host/Context mapping | 400, 404 |
 | Container → Servlet | Valve, Filter, security, lifecycle | 401/403/500 |
 | Servlet → dependency | DB pool, slow SQL, cache/network | 500/timeout |
-| JVM/OS | GC, CPU, RSS, threads, FD/disk/cgroup | Stall, OOM, restart |
+| JVM / OS | GC, CPU, RSS, threads, FD/disk/cgroup | Stall, OOM, restart |
 
-## 3. Những dữ liệu phải thu ngay khi có incident
+## 3. Data to Capture Immediately During an Incident
 
-Trước khi đổi cấu hình hay restart, ghi một **incident snapshot** (nếu hệ thống còn an toàn để quan sát):
+Before changing config or restarting, record an **incident snapshot** (when the system is safe to observe):
 
 ~~~text
 Incident ID: INC-2026-EXAMPLE
-Time window: 14:10-14:25 UTC; ghi rõ timezone
+Time window: 14:10-14:25 UTC; specify timezone clearly
 Public URL / method: GET /shop/orders
 Client vantage: external region A / internal runner B
 Affected users / proportion: ...
@@ -88,55 +88,55 @@ Controls applied: ...
 Current hypothesis / next check: ...
 ~~~
 
-### 3.1. Golden signals và blast radius
+### 3.1. Golden Signals and Blast Radius
 
 - **Traffic:** RPS, active connections, retries.
-- **Errors:** tỷ lệ 4xx/5xx theo route, theo node, theo lớp tạo response.
-- **Latency:** p50/p95/p99 và thời gian từng hop.
-- **Saturation:** Connector threads/connections, JVM CPU/GC, DB pool waiting, disk/FD, queue backlog.
+- **Errors:** 4xx/5xx rates by route, node, and response-generating layer.
+- **Latency:** p50/p95/p99 and per-hop durations.
+- **Saturation:** Connector threads/connections, JVM CPU/GC, DB pool waiters, disk/FD, queue backlog.
 
-So sánh một node lỗi với node khỏe, một route lỗi với route khác, hoặc trước/sau thời điểm deploy. Luôn giữ time range nhất quán giữa hệ thống logs và metrics.
+Compare a failing node with a healthy node, a failing route with another route, or pre-deploy vs. post-deploy behavior. Always keep time ranges consistent across logs and metrics.
 
-### 3.2. Bảo vệ dữ liệu điều tra
+### 3.2. Protecting Investigation Data
 
-Không gửi vào chat/ticket công khai: raw `JSESSIONID`, bearer token, Authorization header, full Cookie, DB password, heap dump chứa PII, access log có query string bí mật. Dùng request ID, node ID và dữ liệu đã ẩn thông tin. Packet capture/thread dump/heap dump phải có quyền và retention rõ.
+Never post into public chat or tickets: raw `JSESSIONID`, bearer tokens, `Authorization` headers, full `Cookie` headers, DB passwords, heap dumps containing PII, or access logs with secret query strings. Use request IDs, node IDs, and sanitized data. Packet captures, thread dumps, and heap dumps must have strict access controls and retention limits.
 
-## 4. Sơ đồ quyết định: tìm lớp hỏng đầu tiên
+## 4. Decision Tree: Finding the First Failing Layer
 
 ~~~mermaid
 flowchart TD
-    A["Request thất bại"] --> B{"DNS trả đúng IP?"}
-    B -- "Không" --> D["DNS / split-horizon / cache"]
-    B -- "Có" --> C{"TCP connect thành công?"}
-    C -- "Không" --> E["Route / firewall / listener / port"]
-    C -- "Có" --> F{"TLS handshake đúng?"}
-    F -- "Không" --> G["SNI / cert / CA / protocol / clock"]
-    F -- "Có" --> H{"LB có healthy upstream?"}
-    H -- "Không" --> I["Health/readiness / target group"]
-    H -- "Có" --> J{"LB -> Tomcat connect/read OK?"}
-    J -- "Không" --> K["Upstream network/Connector/overload"]
-    J -- "Có" --> L{"Tomcat nhận đúng Context/Servlet?"}
-    L -- "Không" --> M["Host / Context / rewrite / mapping"]
-    L -- "Có" --> N{"App và dependency khỏe?"}
-    N -- "Không" --> O["Filter/auth/threads/GC/DB/service"]
-    N -- "Có" --> P["So response/cache/session/client behavior"]
+    A["Request fails"] --> B{"Does DNS return the right IP?"}
+    B -- "No" --> D["DNS / split-horizon / cache"]
+    B -- "Yes" --> C{"Does TCP connect succeed?"}
+    C -- "No" --> E["Route / firewall / listener / port"]
+    C -- "Yes" --> F{"Does TLS handshake succeed?"}
+    F -- "No" --> G["SNI / cert / CA / protocol / clock"]
+    F -- "Yes" --> H{"Does LB have healthy upstreams?"}
+    H -- "No" --> I["Health/readiness / target group"]
+    H -- "Yes" --> J{"Does LB -> Tomcat connect/read succeed?"}
+    J -- "No" --> K["Upstream network/Connector/overload"]
+    J -- "Yes" --> L{"Did Tomcat match right Context/Servlet?"}
+    L -- "No" --> M["Host / Context / rewrite / mapping"]
+    L -- "Yes" --> N{"Are app and dependencies healthy?"}
+    N -- "No" --> O["Filter/auth/threads/GC/DB/service"]
+    N -- "Yes" --> P["Compare response/cache/session/client behavior"]
 ~~~
 
-Đây là **sơ đồ khởi đầu**, không phải luật mọi lỗi chỉ có đúng một lớp. Ví dụ TLS lỗi có thể xảy ra ở hop Client→LB hoặc LB→Tomcat, và một LB có thể trả lỗi nội bộ khi connection chưa từng tới Tomcat.
+This is an **initial triage tree**, not a rule that every outage affects only one layer. For instance, TLS can fail at Client→LB or LB→Tomcat, and an LB can return an internal error when the connection never reached Tomcat.
 
-### 4.1. Quy tắc dừng tìm kiếm
+### 4.1. Stopping Search Early
 
-Khi đã chứng minh:
+Once you prove:
 
-- Client→edge hoạt động từ hai vantage points;
-- LB→Tomcat không connect được tới một target;
-- target còn lại hoạt động;
+- Client→edge works from two vantage points;
+- LB→Tomcat fails to connect to one target;
+- peer targets succeed;
 
-thì điều tra ưu tiên upstream target/network/process, **không** mất thời gian sửa public DNS. Luôn giữ khả năng giả thuyết “có hai sự cố” khi evidence mâu thuẫn.
+prioritize investigating that upstream target, network, or process—do **not** waste time debugging public DNS. Keep open the hypothesis of “two concurrent issues” whenever evidence conflicts.
 
-## 5. Bước 0: tái hiện với request tối thiểu và có timeout
+## 5. Step 0: Reproduce with a Minimal Request and Timeouts
 
-Ví dụ dùng health/readiness endpoint **được phép kiểm tra**, không chứa dữ liệu khách hàng:
+Example using an **authorized health/readiness endpoint** containing no customer data:
 
 ~~~bash
 curl --silent --show-error \
@@ -146,61 +146,61 @@ curl --silent --show-error \
   https://shop-staging.example.test/shop/health/ready
 ~~~
 
-Các thời gian được curl báo là mốc tính từ lúc bắt đầu request, **không phải các duration cộng độc lập**. Tính độ dài từng phase bằng hiệu hai mốc khi thích hợp. Ví dụ `time_connect` bao gồm phần DNS đã xảy ra, `time_appconnect` là mốc hoàn thành TLS.
+Timings printed by `curl` are cumulative timestamps measured from request start, **not independent additive durations**. Subtract consecutive milestones to compute individual phase lengths when needed. For example, `time_connect` includes the DNS lookup portion that already elapsed, and `time_appconnect` is the timestamp when TLS finishes.
 
-### 5.1. Chọn request có tính đại diện
+### 5.1. Choosing a Representative Request
 
-- `GET /health/live` chứng minh process trả lời, không chắc database/Context nghiệp vụ khỏe.
-- `GET /health/ready` có thể bao gồm dependency checks nhưng nên tránh quá nặng.
-- Một request business read-only, dùng dữ liệu thử hợp lệ, có thể chứng minh end-to-end.
-- Không dùng `HEAD` thay `GET` nếu endpoint không hỗ trợ HEAD.
-- Không dùng request POST thay đổi dữ liệu thật để “thử lại” trong incident mà chưa có idempotency/ủy quyền.
+- `GET /health/live` proves the process answers, not that databases or business Contexts are healthy.
+- `GET /health/ready` may check dependencies, though it should avoid expensive checks.
+- A read-only business request using valid test data proves end-to-end health.
+- Do not substitute `HEAD` for `GET` if the endpoint does not support `HEAD`.
+- Never replay mutating `POST` requests in an incident without verified idempotency and authorization.
 
-### 5.2. So sánh ít nhất hai vị trí quan sát
+### 5.2. Comparing At Least Two Vantage Points
 
-Gọi cùng URL, method, credentials giả và time window từ:
+Send the same URL, method, dummy credentials, and time window from:
 
-1. Client outside (đúng public domain).
-2. Một máy nội bộ được phép, đi qua cùng LB.
-3. Nếu có quyền, một vị trí đi trực tiếp tới upstream (bypassing LB) để phân biệt đường đi.
+1. An external client (hitting the public domain).
+2. An authorized internal host traversing the same LB.
+3. If authorized, a vantage directly hitting the upstream (bypassing LB) to isolate the path.
 
-Nếu outside fail nhưng inside qua LB pass, ưu tiên DNS/CDN/edge/network. Nếu trực tiếp upstream fail, lỗi có khả năng gần Tomcat/ứng dụng hơn. Nhưng phải xác minh host header/context/protocol giống nhau, tránh kết quả giả do request khác.
+If external fails while internal-via-LB passes, prioritize DNS/CDN/edge/network. If direct upstream fails, the defect is closer to Tomcat/the app. Always confirm identical `Host` headers, contexts, and protocols to avoid false comparisons.
 
-## 6. Tầng DNS: tên miền được giải quyết thành gì?
+## 6. DNS Layer: What Does the Domain Resolve To?
 
-DNS xác định IP/endpoint mà client sẽ thử kết nối. Một record cũ hoặc split-horizon có thể đưa một nhóm khách tới hạ tầng đã ngừng hoạt động.
+DNS decides which IP/endpoint clients try to reach. Stale records or split-horizon views can send a cohort of users to decommissioned infrastructure.
 
-Các lệnh quan sát (với quyền phù hợp):
+Observation commands (where authorized):
 
 ~~~bash
-# Linux: DNS resolution theo resolver hệ thống.
+# Linux: DNS resolution via system resolver.
 getent ahosts shop-staging.example.test
 
-# Hỏi DNS record và trả lời từ một resolver.
+# Query DNS records from a resolver.
 dig shop-staging.example.test A
 dig shop-staging.example.test AAAA
 dig shop-staging.example.test CNAME
 
-# Nếu cần kiểm tra một resolver được phép cụ thể:
+# To query a specific authorized resolver:
 dig @192.0.2.53 shop-staging.example.test A
 ~~~
 
-Dùng domain/IP **lab hoặc nội bộ được phép**. `192.0.2.0/24` là dải địa chỉ ví dụ cho tài liệu, không phải DNS server thực để gọi ngoài lab.
+Use **authorized lab or internal domains/IPs**. `192.0.2.0/24` is a documentation example range, not a real DNS server to query outside a lab.
 
-### 6.1. Những lỗi thường gặp
+### 6.1. Common DNS Failures
 
-- `NXDOMAIN`: resolver không tìm thấy tên theo view đang dùng.
-- `SERVFAIL`: lỗi resolver hoặc upstream resolution.
-- TTL/cache: client vẫn dùng record cũ.
-- Split-horizon: trong VPN trả IP private, ngoài trả IP public.
-- A và AAAA khác nhau: IPv6 route lỗi trong khi IPv4 khỏe.
-- CNAME đến endpoint đã bị xóa.
-- DNS thay đổi đúng nhưng một node app vẫn cache địa chỉ downstream.
-- Container `/etc/resolv.conf` khác host DNS setup.
+- `NXDOMAIN`: resolver finds no record in the active view.
+- `SERVFAIL`: resolver or upstream resolution failure.
+- TTL/cache: clients cling to stale records.
+- Split-horizon: VPN returns private IPs while external returns public IPs.
+- Divergent A and AAAA records: IPv6 path fails while IPv4 is healthy.
+- Dangling CNAME pointing to a deleted endpoint.
+- DNS updated properly, yet an app node caches downstream addresses.
+- Container `/etc/resolv.conf` differs from host DNS config.
 
-### 6.2. Kiểm chứng DNS khác với TCP
+### 6.2. Proving DNS vs. TCP
 
-`dig` trả đúng IP chỉ có nghĩa tên giải được. Cần tiếp tục kiểm tra đường đến **IP:port** đó. Để so request tới một target IP nhưng giữ Host/SNI, dùng `curl --resolve` trong môi trường có quyền:
+`dig` returning the right IP only means the name resolves. Next test connectivity to that **IP:port**. To target a specific IP while preserving Host/SNI, use `curl --resolve` in an authorized environment:
 
 ~~~bash
 curl --silent --show-error --connect-timeout 3 \
@@ -208,55 +208,55 @@ curl --silent --show-error --connect-timeout 3 \
   https://shop-staging.example.test/shop/health/ready
 ~~~
 
-`--resolve` override DNS **cho lần curl**, nhưng URL hostname vẫn được dùng cho HTTPS SNI và certificate verification. Không kết luận public service an toàn nếu IP test không thuộc deployment được quản lý. Không dùng `-k`/`--insecure` để “bỏ qua lỗi cert” trong test nghiệm thu.
+`--resolve` overrides DNS **for that `curl` call**, while the URL hostname still drives HTTPS SNI and certificate validation. Never declare a public service healthy if the tested IP does not belong to the managed deployment. Never pass `-k`/`--insecure` to “skip cert errors” in acceptance tests.
 
-## 7. Tầng TCP: đường mạng, firewall và listener
+## 7. TCP Layer: Routing, Firewalls, and Listeners
 
-Sau DNS, kiểm tra TCP connect tới đúng IP/port.
+After DNS, verify TCP connectivity to the target IP/port.
 
 ~~~bash
-# Từ client/runner được phép.
+# From an authorized client or runner.
 nc -vz -w 3 192.0.2.44 443
 
-# Trên host Tomcat: socket listener và PID nếu được phép.
+# On the Tomcat host: listening sockets and PIDs where authorized.
 ss -lntp
 
-# Tra đường đi hệ điều hành chọn tới upstream.
+# Inspect the OS-selected route to an upstream.
 ip route get 10.20.0.11
 ~~~
 
-`nc`/`ss`/`ip` là công cụ trên các hệ thống Linux có hỗ trợ; tên flags có thể khác theo distro. Không quét dải IP hay port của bên thứ ba; chỉ kiểm tra endpoint đã được phê duyệt.
+`nc`, `ss`, and `ip` are standard Linux tools where installed; exact flags vary across distros. Never scan third-party IP ranges or ports; test only approved endpoints.
 
-### 7.1. Phân biệt lỗi TCP phổ biến
+### 7.1. Distinguishing Common TCP Failures
 
-| Quan sát | Giả thuyết đầu tiên | Kiểm tra tiếp |
+| Observation | First hypothesis | Next check |
 |---|---|---|
-| `Connection refused` nhanh | Không listener, bind sai IP, firewall reject | `ss -lntp` và logs startup |
-| Connect timeout | Firewall drop, route, ACL, target mất, packet loss | Network path/flow logs |
-| Connect OK, không có HTTP response | TLS mismatch, server quá tải, app không đọc | TLS/Connector/threads |
-| Connection reset | Peer/proxy đóng cưỡng bức, protocol mismatch | Hai phía logs, TCP phase |
-| Chỉ IPv6 fail | AAAA/IPv6 route/NIC/firewall | So A/AAAA và curl `-4`/`-6` |
-| Chỉ một node fail | Node-specific process/firewall/security group | So healthy peer vs unhealthy |
+| Fast `Connection refused` | No listener, wrong bind IP, firewall reject | `ss -lntp` and startup logs |
+| Connect timeout | Firewall drop, routing, ACL, dead target, packet loss | Network path / flow logs |
+| Connect OK, no HTTP response | TLS mismatch, overloaded server, app not reading | TLS / Connector / threads |
+| Connection reset | Peer/proxy forced close, protocol mismatch | Logs on both sides, TCP phase |
+| IPv6-only failure | AAAA/IPv6 route/NIC/firewall | Compare A/AAAA and `curl -4`/`-6` |
+| Single-node failure | Node-specific process/firewall/security group | Compare healthy vs. unhealthy peer |
 
-### 7.2. Listener ở sai interface
+### 7.2. Listener on the Wrong Interface
 
-Nếu Connector bind `127.0.0.1:8080`, load balancer ở máy khác không thể kết nối trực tiếp đến IP riêng của host dù Tomcat process vẫn đang chạy.
+If the Connector binds `127.0.0.1:8080`, a load balancer on another machine cannot connect to the host's private IP even while the Tomcat process keeps running.
 
-Ngược lại bind `0.0.0.0` có thể mở quá rộng nếu firewall không chặn. Kiểm tra `Connector.address` và network policy dựa trên thiết kế; **không tự chuyển sang bind all interfaces chỉ để hết timeout**.
+Conversely, binding `0.0.0.0` can expose too broadly if firewalls do not restrict access. Audit `Connector.address` and network policies by design; **do not blindly switch to binding all interfaces just to stop timeouts**.
 
-## 8. Tầng TLS: SNI, certificate và handshake
+## 8. TLS Layer: SNI, Certificates, and Handshakes
 
-Nếu TCP connect OK nhưng HTTPS fail, xác minh:
+If TCP connects yet HTTPS fails, verify:
 
-- Client dùng đúng SNI hostname.
-- Certificate chưa hết hạn và SAN chứa tên public.
-- Certificate chain/CA trust hợp lệ.
-- TLS version/ciphers/ALPN hai phía tương thích.
-- Đồng hồ host hợp lý.
-- Có proxy TLS termination ở hop nào.
-- LB→upstream TLS có dùng hostname khác public hostname không.
+- The client sends the right SNI hostname.
+- The certificate is unexpired and its SAN includes the public hostname.
+- The certificate chain and CA trust are valid.
+- TLS versions, ciphers, and ALPN match across both sides.
+- Host clocks are accurate.
+- Which hop terminates TLS.
+- Whether LB→upstream TLS uses a different hostname than the public hostname.
 
-Lệnh read-only minh họa:
+Illustrative read-only command:
 
 ~~~bash
 openssl s_client \
@@ -265,106 +265,106 @@ openssl s_client \
   -verify_return_error </dev/null
 ~~~
 
-Lệnh sẽ hiển thị thông tin certificate/handshake; cần hạn chế chia sẻ output nếu có metadata nhạy cảm. `openssl s_client` và `curl` dùng trust store có thể khác; đối chiếu CA/client policy.
+This prints certificate and handshake details; restrict sharing output if it contains sensitive metadata. `openssl s_client` and `curl` may use different trust stores; compare CA and client policies.
 
-### 8.1. Không nhầm public TLS và upstream TLS
+### 8.1. Do Not Confuse Public TLS with Upstream TLS
 
 ~~~mermaid
 flowchart LR
     C["Client HTTPS"] --> LB["LB TLS termination"]
-    LB -->|"HTTP hoặc HTTPS/AJP theo cấu hình"| T["Tomcat Connector"]
+    LB -->|"HTTP or HTTPS/AJP per config"| T["Tomcat Connector"]
 ~~~
 
-- Public TLS fail → chưa thể kết luận Tomcat servlet lỗi.
-- Public TLS pass → không chứng minh upstream TLS LB→Tomcat pass.
-- Nếu proxy yêu cầu SNI/certificate đến backend, kiểm tra riêng hop đó.
-- Spring Boot `server.ssl.*` có thể cấu hình embedded Tomcat; external Tomcat TLS nằm ở Connector/`SSLHostConfig` hoặc edge, không tự đổi từ WAR.
+- Public TLS fails → cannot yet conclude Tomcat servlets failed.
+- Public TLS passes → does not prove LB→Tomcat upstream TLS passes.
+- If the proxy requires SNI or certificates toward the backend, test that hop independently.
+- Spring Boot `server.ssl.*` configures embedded Tomcat; external Tomcat TLS lives in Connector/`SSLHostConfig` or the edge, and is not altered by WAR properties.
 
-### 8.2. Dấu hiệu và biện pháp
+### 8.2. Symptoms and Remedies
 
-| Dấu hiệu | Cần xác minh |
+| Symptom | What to verify |
 |---|---|
-| `certificate verify failed` | CA/chain/SAN, thời hạn, hostname |
-| SNI mismatch | Hostname client, vhost, default cert |
-| `wrong version number` | Gửi TLS tới port HTTP plaintext hoặc ngược lại |
-| Handshake timeout | Network drop, TLS offload saturation, backend unavailable |
-| Redirect loop HTTP↔HTTPS | Proxy forwarding scheme/Host và app redirect |
-| Chỉ một vùng gặp lỗi | Edge POP/cert/config drift hoặc DNS khác |
+| `certificate verify failed` | CA/chain/SAN, validity dates, hostname |
+| SNI mismatch | Client hostname, vhost, default certificate |
+| `wrong version number` | Sending TLS to a plain-HTTP port or vice versa |
+| Handshake timeout | Packet drops, TLS offload saturation, backend down |
+| HTTP↔HTTPS redirect loop | Proxy forwarded scheme/Host vs. app redirects |
+| Failures in one region only | Edge POP/cert/config drift or regional DNS |
 
-Không khắc phục production bằng cách tắt certificate verification; đó chỉ che mất lỗi bảo mật.
+Never resolve production incidents by disabling certificate verification; that merely hides a security failure.
 
-## 9. Load balancer và reverse proxy: ai trả response?
+## 9. Load Balancer and Reverse Proxy: Who Returned the Response?
 
-Nếu client nhận HTTP status, vẫn cần biết status được tạo ở edge, load balancer, Tomcat hay ứng dụng.
+When clients receive an HTTP status, you still must establish whether the edge, load balancer, Tomcat, or application generated it.
 
-Thông tin tối thiểu cần thu:
+Minimum data to collect:
 
-- Target group và danh sách upstream healthy tại thời điểm lỗi.
-- Rule Host/path/priority/route đã chọn.
-- LB access/error log: request ID, upstream address, connection time, response time, origin status.
-- Health check: protocol, path, expected status, timeout/threshold.
-- Proxy connect/read/idle timeout và retry policy.
-- Lượng request, connection reuse, queue và saturation.
-- Response headers/correlation ID không nhạy cảm.
+- Target group and healthy upstream list at failure time.
+- Matched Host/path/priority/routing rule.
+- LB access/error logs: request ID, upstream address, connect time, response time, origin status.
+- Health checks: protocol, path, expected status, timeout/thresholds.
+- Proxy connect/read/idle timeouts and retry policy.
+- Request volume, connection reuse, queueing, and saturation.
+- Non-sensitive response headers and correlation IDs.
 
-### 9.1. So sánh đường qua LB với upstream trực tiếp
+### 9.1. Comparing Via-LB vs. Direct Upstream
 
-Ví dụ lab: public route `/shop/health/ready` tại `https://shop-staging.example.test` được reverse proxy chuyển tới Tomcat private `http://10.20.0.11:8080/shop/health/ready`.
+Lab example: public route `/shop/health/ready` at `https://shop-staging.example.test` proxies to private Tomcat `http://10.20.0.11:8080/shop/health/ready`.
 
 ~~~bash
-# Qua ingress có TLS.
+# Through TLS ingress.
 curl -sS --connect-timeout 3 --max-time 10 \
   -o /dev/null -w 'public=%{http_code} total=%{time_total}\n' \
   https://shop-staging.example.test/shop/health/ready
 
-# Từ một máy nội bộ được phép kết nối trực tiếp Tomcat:
+# From an authorized internal host reaching Tomcat directly:
 curl -sS --connect-timeout 3 --max-time 10 \
   -H 'Host: shop-staging.example.test' \
   -o /dev/null -w 'upstream=%{http_code} total=%{time_total}\n' \
   http://10.20.0.11:8080/shop/health/ready
 ~~~
 
-Chỉ thử trên lab/staging hoặc hệ thống được phép. **Không gửi token sản xuất qua HTTP plaintext** trong phép thử trực tiếp. Và đừng giả định URI nội bộ giống public URI nếu proxy có strip/rewrite prefix.
+Test only in lab/staging or authorized systems. **Never send production tokens over plain HTTP** in direct tests. And do not assume internal URIs equal public URIs if the proxy strips or rewrites prefixes.
 
-### 9.2. Bảng suy luận
+### 9.2. Inference Table
 
-| Qua LB | Đến upstream trực tiếp | Hướng điều tra |
+| Via LB | Direct to upstream | Investigation direction |
 |---|---|---|
-| Fail | Pass, cùng request/context | LB route, health, rewrite, TLS upstream, proxy policy |
-| Fail | Fail | Node/Connector/app/dependency hoặc network chung |
-| Pass | Fail | Có thể đã gọi **node khác**, cache hoặc path khác |
-| Chỉ một target fail | Node đó fail | Deployment/config/node health khác biệt |
-| Chỉ URL public lỗi | URL internal pass | Host routing, forwarded prefix, cert, CDN/WAF |
+| Fail | Pass, same request/context | LB route, health, rewrite, upstream TLS, proxy policy |
+| Fail | Fail | Node/Connector/app/dependency or shared network |
+| Pass | Fail | Likely hit a **different node**, cache, or different path |
+| Only one target fails | That node fails | Node-specific deployment/config/health drift |
+| Only public URL fails | Internal URL passes | Host routing, forwarded prefix, certs, CDN/WAF |
 
-Đây là **bằng chứng định hướng**, không đủ kết luận nếu hai request không thật sự tương đương hoặc test không cùng thời điểm.
+This provides **directional evidence**, not final proof if the two requests were not truly equivalent or were run at different times.
 
-## 10. Đọc 502, 503, 504 đúng ngữ cảnh
+## 10. Reading 502, 503, and 504 in Context
 
-Theo semantics HTTP, 502/503/504 không chỉ định luôn một component duy nhất; proxy và application có thể đều tạo một số status này.
+Under HTTP semantics, 502/503/504 do not uniquely identify one component; both proxies and applications can emit some of these codes.
 
-| Trạng thái | Ý nghĩa khái quát | Giả thuyết thường gặp |
+| Status | General meaning | Common hypotheses |
 |---|---|---|
 | 400 | Bad Request | Request line/header parsing, invalid syntax |
-| 401 | Unauthorized | Cần authentication/credential không hợp lệ |
+| 401 | Unauthorized | Authentication required or invalid credentials |
 | 403 | Forbidden | Authorization/CSRF/WAF/Valve |
-| 404 | Not Found | LB rewrite, Context/Servlet mapping, application route |
-| 408 | Request Timeout | Server đợi request chưa hoàn chỉnh quá lâu |
-| 413 | Content Too Large | Proxy/Tomcat/app body/form/multipart limit |
-| 429 | Too Many Requests | Rate limiting ở edge hoặc app |
+| 404 | Not Found | LB rewrite, Context/Servlet mapping, app route |
+| 408 | Request Timeout | Server waited too long for incomplete request |
+| 413 | Content Too Large | Proxy/Tomcat/app body/form/multipart cap |
+| 429 | Too Many Requests | Rate limiting at edge or app |
 | 500 | Internal Server Error | Servlet/filter/app exception/container error |
-| 502 | Bad Gateway | Proxy nhận upstream response không hợp lệ/connection failure |
-| 503 | Service Unavailable | Overload/maintenance/no healthy target hoặc app chủ động trả |
-| 504 | Gateway Timeout | Proxy không nhận kịp response cần thiết từ upstream |
+| 502 | Bad Gateway | Proxy received invalid upstream response or connection failure |
+| 503 | Service Unavailable | Overload/maintenance/no healthy target or app-returned 503 |
+| 504 | Gateway Timeout | Proxy did not receive timely upstream response |
 
-**Không dùng status một mình để kết luận nguồn lỗi.** Ví dụ Nginx có thể ghi `upstream timed out` tương ứng 504, trong khi Tomcat sau đó vẫn hoàn tất request và ghi 200 ở access log; client đã rời đi.
+**Never conclude the fault source from status alone.** For instance, Nginx can log `upstream timed out` returning 504 while Tomcat finishes moments later and logs 200 in its access log after the client already disconnected.
 
-### 10.1. 499 và các mã không chuẩn
+### 10.1. 499 and Non-Standard Codes
 
-Nginx thường dùng 499 trong log để chỉ client đã đóng kết nối trước khi proxy trả response. **499 không phải HTTP status chuẩn bắt buộc mọi server sử dụng**. Không xem 499 như bằng chứng Tomcat có lỗi chính: client timeout, mạng, browser navigation hoặc app latency đều có thể dẫn tới client disconnect.
+Nginx commonly logs 499 when a client closes the connection before the proxy sends a response. **499 is not a standard HTTP status required across all servers.** Do not treat 499 as primary proof of a Tomcat bug: client timeouts, network drops, browser navigation, or app latency can all cause client disconnects.
 
-### 10.2. Tìm “first bad response”
+### 10.2. Finding the “First Bad Response”
 
-Đối với một request ID/timestamp:
+For a single request ID / timestamp:
 
 ~~~text
 Client saw: 504
@@ -373,11 +373,11 @@ Tomcat access log: 200, 12.4s
 Application trace: SQL took 11.8s
 ~~~
 
-Ở ví dụ minh họa, lỗi 504 là response của LB, nhưng bottleneck bắt đầu ở dependency SQL. Nếu chỉ tăng proxy timeout, request có thể tiếp tục chậm và làm cạn Servlet workers; cần đánh giá root cause và SLO.
+In this illustrative trace, 504 is the LB's response, while the bottleneck began in the SQL dependency. Raising the proxy timeout alone lets slow requests keep piling up and exhaust Servlet workers; evaluate root cause and SLOs instead.
 
-## 11. Host, forwarded headers và path rewrite
+## 11. `Host`, Forwarded Headers, and Path Rewrites
 
-Một reverse proxy thường thay đổi public và internal request:
+Reverse proxies commonly transform public requests into internal ones:
 
 ~~~text
 Public:  https://shop.example.test/api/orders
@@ -385,29 +385,29 @@ Internal: http://10.20.0.11:8080/shop/orders
                   ^ private HTTP hop
 ~~~
 
-Cần xác minh:
+Verify:
 
-- `Host` header mà Tomcat thực sự nhận.
-- Public path được rewrite thế nào.
-- `X-Forwarded-For`, `X-Forwarded-Proto` hoặc `Forwarded` có được proxy sanitize.
-- Context path `/shop` có tồn tại trên node target không.
-- Redirect `Location` trả về public URL hay internal URL.
-- Session cookie `Path`/`Domain`/`Secure` có phù hợp.
+- Which `Host` header Tomcat actually receives.
+- How public paths are rewritten.
+- Whether `X-Forwarded-For`, `X-Forwarded-Proto`, or `Forwarded` are sanitized by the proxy.
+- Whether context path `/shop` exists on the target node.
+- Whether redirect `Location` headers return public or internal URLs.
+- Whether session cookie `Path`/`Domain`/`Secure` attributes match.
 
-### 11.1. RemoteIpValve và trust boundary
+### 11.1. `RemoteIpValve` and Trust Boundaries
 
-Tomcat có `RemoteIpValve` giúp map client IP và scheme từ trusted proxy headers. Nhưng forwarded headers là dữ liệu HTTP có thể bị attacker tạo nếu không bị edge lọc.
+Tomcat provides `RemoteIpValve` to map client IP and scheme from trusted proxy headers. However, forwarded headers are HTTP data that attackers can forge unless stripped at the edge.
 
-- Proxy đầu tiên đáng tin phải loại bỏ/ghi đè những forwarded headers đến từ client không tin cậy.
-- Cấu hình `internalProxies`/`trustedProxies` khớp đường mạng thực.
-- `request.isSecure()` và `getScheme()` phải được kiểm chứng qua public HTTPS.
-- Khi `RemoteIpValve` thay đổi request attributes, `AccessLogValve` cần `requestAttributesEnabled="true"` nếu muốn dùng giá trị forwarded trong access log theo Tomcat docs.
+- The first trusted edge proxy must strip or overwrite forwarded headers arriving from untrusted clients.
+- Configure `internalProxies`/`trustedProxies` to match real network paths.
+- Verify `request.isSecure()` and `getScheme()` through public HTTPS.
+- When `RemoteIpValve` updates request attributes, `AccessLogValve` needs `requestAttributesEnabled="true"` to log the forwarded client IP per Tomcat docs.
 
-### 11.2. Fragment minh họa trên external Tomcat
+### 11.2. Illustrative Fragment on External Tomcat
 
 ~~~xml
-<!-- Cần thay proxy IP policy cho topology thật.
-     Đây không phải server.xml hoàn chỉnh. -->
+<!-- Replace proxy IP policy for your real topology.
+     This is not a complete server.xml. -->
 <Valve className="org.apache.catalina.valves.RemoteIpValve"
        remoteIpHeader="x-forwarded-for"
        protocolHeader="x-forwarded-proto"
@@ -421,21 +421,21 @@ Tomcat có `RemoteIpValve` giúp map client IP và scheme từ trusted proxy hea
        pattern="%t %a %m %U %s %D" />
 ~~~
 
-Chỉ dùng regex nếu các máy `10.20.0.x` thật sự là proxy được phép; không gán trust cho toàn bộ private network. Pattern `%U` (path) tránh vô tình ghi query string qua `%r`/`%q`. `%a` vẫn là personal data trong nhiều quy định, nên phải có retention/access controls.
+Use this regex only if `10.20.0.x` hosts are genuinely authorized proxies; never trust an entire private network blindly. Pattern `%U` (path) avoids accidentally logging query strings via `%r` or `%q`. `%a` still constitutes personal data under many regulations, requiring retention and access controls.
 
-## 12. Tomcat Connector: tiến trình còn sống nhưng HTTP không dùng được
+## 12. Tomcat Connector: Process Alive Yet HTTP Unusable
 
-Khi LB→Tomcat đã tới host, kiểm tra HTTP Connector:
+Once LB→Tomcat traffic reaches the host, inspect the HTTP Connector:
 
-- Tomcat process có còn và đang lắng nghe đúng `address:port`?
-- `server.xml` có đúng `Service/Connector` và protocol?
-- Listener bind sai IP hay port đã bị chiếm?
-- JVM/app có crash/restart sau container startup?
-- HTTP/1.1 ↔ HTTPS ↔ AJP bị cấu hình nhầm?
-- Cổng upstream của LB có cập nhật khi rollout/scale-in không?
-- Request line/header parsing có fail với specific clients?
+- Is the Tomcat process alive and listening on the right `address:port`?
+- Does `server.xml` declare the right `Service/Connector` and protocol?
+- Did the listener bind the wrong IP, or was the port already occupied?
+- Did the JVM or app crash/restart after container startup?
+- Were HTTP/1.1 ↔ HTTPS ↔ AJP protocols mismatched?
+- Were LB upstream ports updated during rollouts or scale-ins?
+- Does request-line/header parsing fail for specific clients?
 
-Ví dụ `server.xml` fragment:
+Example `server.xml` fragment:
 
 ~~~xml
 <Connector port="8080"
@@ -448,31 +448,31 @@ Ví dụ `server.xml` fragment:
            acceptCount="100" />
 ~~~
 
-Các con số minh họa, không phải chuẩn tuning production. Với embedded Spring Boot, Connector do Boot factory sở hữu và có thể được cấu hình bằng `server.tomcat.*`/customizer; với WAR trong external Tomcat, Connector bên ngoài không tự thay theo `application.yml` của WAR.
+Numbers are illustrative, not production tuning defaults. In embedded Spring Boot, Boot's factory owns the Connector, configured via `server.tomcat.*` or customizers; for WARs in external Tomcat, the external Connector ignores `application.yml` inside the WAR.
 
-### 12.1. Các kiểu sai protocol
+### 12.1. Protocol Mismatch Matrix
 
-| LB gửi | Tomcat cổng đang nghe | Biểu hiện |
+| LB sends | Tomcat listening port | Symptom |
 |---|---|---|
-| HTTPS | HTTP plaintext | TLS handshake fail / wrong version |
-| HTTP | HTTPS | Không nhận HTTP response hợp lệ |
-| HTTP | AJP | Proxy failure hoặc phản hồi protocol không đúng |
-| AJP | HTTP | Không giao tiếp được |
-| HTTP đúng nhưng Context path sai | HTTP Connector | 404/redirect sai, không phải TCP error |
+| HTTPS | Plain HTTP | TLS handshake fail / wrong version |
+| HTTP | HTTPS | No valid HTTP response received |
+| HTTP | AJP | Proxy failure or malformed protocol response |
+| AJP | HTTP | Communication fails |
+| Right HTTP, wrong Context path | HTTP Connector | 404/wrong redirect, not a TCP error |
 
-Với AJP, cần quản lý `secretRequired`, bind/internal exposure và proxy configuration đúng theo Tomcat version. **Không công khai AJP Connector** cho client Internet.
+With AJP, enforce `secretRequired`, internal interface binding, and proxy configuration aligned to your Tomcat version. **Never expose an AJP Connector** to Internet clients.
 
-## 13. Phân biệt maxThreads, maxConnections và acceptCount
+## 13. Distinguishing `maxThreads`, `maxConnections`, and `acceptCount`
 
-Ba khái niệm khác nhau:
+Three distinct concepts:
 
-| Thuộc tính | Định nghĩa | Nếu tới giới hạn |
+| Attribute | Definition | When limit is reached |
 |---|---|---|
-| `maxThreads` | Trần request-processing threads do Connector nội bộ quản lý | Requests có thể phải đợi worker |
-| `maxConnections` | Số concurrent connections được Connector quản lý | Không thể tiếp nhận/xử lý vô hạn connections |
-| `acceptCount` | OS listen backlog khi Connector không nhận được thêm connections ngay | New connects có thể đợi/bị từ chối |
-| `Executor.maxThreads` | Pool dùng chung khi Connector tham chiếu Executor | Thay thế limit thread nội bộ Connector |
-| `connectionTimeout` | Thời hạn đợi initial request line sau accept | Không phải deadline business controller |
+| `maxThreads` | Cap on request-processing threads managed internally by the Connector | Requests wait for a worker |
+| `maxConnections` | Concurrent connections managed by the Connector | Cannot accept/process unbounded connections |
+| `acceptCount` | OS listen backlog when the Connector cannot accept more connections immediately | New connects wait or are refused |
+| `Executor.maxThreads` | Shared pool when the Connector references an Executor | Replaces the Connector's internal thread limit |
+| `connectionTimeout` | Deadline to receive initial request line after accept | Not a business controller deadline |
 
 ~~~mermaid
 flowchart LR
@@ -482,52 +482,52 @@ flowchart LR
     TH --> APP["Application / DB"]
 ~~~
 
-Sơ đồ mang tính khái niệm; Tomcat NIO xử lý keep-alive/async có chi tiết khác “một request = một socket = một thread”.
+This diagram is conceptual; Tomcat NIO keep-alive and async processing differ from “one request = one socket = one thread.”
 
-### 13.1. Connector dùng shared Executor
+### 13.1. Connectors Using a Shared Executor
 
-Nếu `Connector.executor` trỏ đến `<Executor>`, nhiều thuộc tính thread pool của Connector **bị bỏ qua**. Tomcat có thể báo `maxThreads=-1` qua JMX trong trường hợp này để biểu thị worker limit đến từ Executor.
+When `Connector.executor` references an `<Executor>`, many thread pool attributes on the Connector **are ignored**. Tomcat may report `maxThreads=-1` via JMX in that setup to signify the worker limit comes from the Executor.
 
-**Đừng tăng `maxThreads` trên Connector rồi tuyên bố đã giải quyết saturation** khi thực tế dùng Executor chung.
+**Never bump `maxThreads` on the Connector and claim saturation is fixed** when the runtime actually uses a shared Executor.
 
-### 13.2. Session, keepalive và connection không đồng nhất
+### 13.2. Sessions, Keep-Alive, and Connections Are Not 1:1
 
-Một keep-alive connection có thể phục vụ nhiều requests, một client có thể mở nhiều connections, còn một Servlet session có thể tồn tại qua nhiều TCP connections. Không dùng `activeConnections` như số người dùng hoặc số session.
+One keep-alive connection can serve many requests, one client can open multiple connections, and one Servlet session can span many TCP connections. Never equate `activeConnections` with active users or active sessions.
 
-## 14. Tomcat HTTP parser và request limits
+## 14. Tomcat HTTP Parser and Request Limits
 
-Connector có thể trả lỗi **trước khi request đến Servlet**:
+The Connector can reject requests **before they ever reach a Servlet**:
 
-- Request line/method/target không hợp lệ.
-- Header quá lớn hoặc số headers vượt giới hạn.
-- Invalid percent-encoding hoặc path characters.
-- Form parameters vượt `maxParameterCount` hoặc form-size constraint.
-- Body đọc dở/connection bị abort.
-- Sai encoding, HTTP method không hỗ trợ ở ứng dụng.
-- Reverse proxy rewrite URL khác Tomcat parser expectations.
+- Invalid request line, method, or target.
+- Oversized headers or header count exceeding limits.
+- Invalid percent-encoding or disallowed path characters.
+- Form parameters exceeding `maxParameterCount` or form-size caps.
+- Truncated body or aborted connection.
+- Charset errors or HTTP methods unsupported by the app.
+- Reverse proxy rewriting URLs contrary to Tomcat parser expectations.
 
-Nếu request không vào access log, **không tự kết luận nó chưa tới Tomcat**: AccessLogValve có thể không ghi một số trường hợp parser failure, có thể bị lọc, hoặc file nằm chỗ khác. Kiểm tra cả Connector/network logs và metrics.
+If a request is absent from access logs, **do not assume it never reached Tomcat**: `AccessLogValve` may skip certain parser failures, be filtered, or log elsewhere. Check Connector and network logs plus metrics too.
 
-### 14.1. Không nhầm connectionTimeout với controller timeout
+### 14.1. Do Not Confuse `connectionTimeout` with Controller Timeout
 
-`connectionTimeout` chủ yếu liên quan việc đọc phần đầu của request sau khi connection được accept. Một SQL query treo 30 giây sau khi Servlet được gọi **không tự bị hủy** chỉ vì `connectionTimeout="5000"`.
+`connectionTimeout` primarily governs reading the initial request data after accepting a connection. A SQL query hanging 30 seconds after the Servlet is invoked **will not automatically abort** just because `connectionTimeout="5000"`.
 
-| Timeout | Lớp |
+| Timeout | Layer |
 |---|---|
 | Client total timeout | HTTP client |
 | LB connect timeout | LB→backend TCP |
-| LB read/upstream timeout | LB đợi backend response |
-| Tomcat connectionTimeout | Phần đầu request/connection |
-| Tomcat keepAliveTimeout | Request tiếp theo trên connection idle |
-| Servlet async timeout | AsyncContext lifecycle |
+| LB read/upstream timeout | LB waiting on backend response |
+| Tomcat `connectionTimeout` | Initial request/connection phase |
+| Tomcat `keepAliveTimeout` | Next request on an idle connection |
+| Servlet async timeout | `AsyncContext` lifecycle |
 | JDBC connect/query/socket timeout | Database driver/pool |
-| Application deadline | Business logic, cancellation |
+| Application deadline | Business logic and cancellation |
 
-Không đặt tất cả timeouts cùng một số mà không hiểu transaction deadline. Một client timeout có thể retry và tạo side effect trùng nếu app thiếu idempotency.
+Never set all timeouts to the exact same number without understanding transaction deadlines. A client timeout can trigger retries and create duplicate side effects if the app lacks idempotency.
 
-## 15. Tầng Mapper: Engine, Host, Context và Servlet
+## 15. Mapper Layer: Engine, Host, Context, and Servlet
 
-Nếu HTTP được Tomcat nhận nhưng trả 404/redirect sai, ưu tiên kiểm tra path mapping:
+If Tomcat accepts HTTP yet returns 404 or wrong redirects, check path mapping first:
 
 ~~~text
 Connector 8080
@@ -545,71 +545,71 @@ Context /shop (WAR)
 Servlet /orders/*
 ~~~
 
-### 15.1. Những nguồn 404 khác nhau
+### 15.1. Different Sources of 404
 
-- LB rewrite `/api/shop/orders` thành `/orders` nhưng app cần `/shop/orders`.
-- `Host` header không khớp `<Host name>`; rơi vào defaultHost/vhost khác.
-- WAR deploy thành `/shop-v2` do tên artifact, không phải `/shop`.
-- Context startup thất bại nên không có webapp phục vụ.
-- Servlet mapping `/orders/*` khác endpoint thực `/order/*`.
-- Filter/security hoặc application cố ý che resource bằng 404.
-- Static resource không có trong WAR; DefaultServlet settings.
-- Parallel deployment có version khác hoặc WAR cũ vẫn đang nhận request.
+- LB rewrites `/api/shop/orders` to `/orders`, while the app expects `/shop/orders`.
+- `Host` header mismatches `<Host name>`, falling through to `defaultHost` or another vhost.
+- WAR deployed as `/shop-v2` due to artifact name rather than `/shop`.
+- Context startup failed so no webapp is mounted.
+- Servlet mapping `/orders/*` differs from called `/order/*`.
+- Filter, security, or app intentionally masks missing/unauthorized resources with 404.
+- Static resource missing from the WAR; `DefaultServlet` settings.
+- Parallel deployment running a different version or stale WAR still receiving traffic.
 
-### 15.2. Kiểm chứng mapping không cần sửa code
+### 15.2. Verifying Mappings Without Code Changes
 
-1. Gửi GET tới health endpoint **cụ thể trong Context**, không chỉ `/`.
-2. Xác định target node trong LB logs.
-3. Kiểm tra Tomcat Context startup logs và deployment status.
-4. Kiểm tra effective Host/defaultHost/Context path.
-5. So response từ public path và internal path đã chuẩn hóa.
-6. Xem `Location` khi có 301/302/307/308.
-7. Nếu dùng annotations/`web.xml`/SCI, xác minh WAR được scan/initialize đúng.
+1. Send `GET` to a health endpoint **inside the target Context**, not just `/`.
+2. Identify the target node in LB logs.
+3. Inspect Tomcat Context startup logs and deployment status.
+4. Check effective `Host`, `defaultHost`, and Context path.
+5. Compare responses from public paths and normalized internal paths.
+6. Inspect `Location` on 301/302/307/308 responses.
+7. If using annotations, `web.xml`, or SCIs, confirm the WAR was scanned and initialized cleanly.
 
-**Tomcat 404 và Spring MVC 404 đều có thể trông giống nhau.** Dùng response owner/log/trace để biết request đã đi tới Servlet/controller hay chưa.
+**A Tomcat 404 and a Spring MVC 404 can look identical.** Use response ownership, logs, and traces to prove whether the request reached the Servlet/controller.
 
-## 16. Tầng Container security: Valves, Filters, Realm và Session
+## 16. Container Security Layer: Valves, Filters, Realms, and Sessions
 
-Nếu request qua Connector/Context nhưng gặp 401/403/login loop:
+If requests pass Connector/Context yet hit 401, 403, or login loops:
 
-- `RemoteIpValve`, access-control Valve hoặc WAF có chặn IP không?
-- Authentication có dùng Tomcat Realm, Spring Security FilterChain hay cả hai?
-- Servlet `<security-constraint>` có yêu cầu role?
-- CSRF token hoặc session ID có hợp lệ?
-- Cookie `Path`, `Domain`, `Secure`, `SameSite` đúng public URL không?
-- Load balancer sticky route có làm request sang node không có session?
-- Login session ID rotation có được LB/cookie xử lý?
-- Timeout/session replication/store có gây invalidation sớm?
+- Is `RemoteIpValve`, an access-control Valve, or a WAF blocking the IP?
+- Does authentication use a Tomcat Realm, Spring Security `FilterChain`, or both?
+- Does a Servlet `<security-constraint>` require a role?
+- Are CSRF tokens or session IDs valid?
+- Do cookie `Path`, `Domain`, `Secure`, and `SameSite` match the public URL?
+- Did load balancer sticky routing send the request to a node without that session?
+- Did login session ID rotation get handled properly by LB and cookies?
+- Do timeouts, session replication, or stores cause premature invalidation?
 
-### 16.1. Ma trận kiểm tra an toàn
+### 16.1. Safe Verification Matrix
 
-| Kịch bản | Hướng suy luận |
+| Scenario | Inference |
 |---|---|
-| Không gửi cookie → 401 | Có thể đúng yêu cầu auth |
-| User có session đúng vẫn 401 | Cookie không được gửi, session expired, node đổi, identity config |
-| GET pass, POST 403 | CSRF/method constraints/security filters |
-| 403 chỉ một IP/network | RemoteCIDR Valve, WAF, allowlist |
-| HTTP hoạt động, HTTPS login loop | Cookie Secure, forwarded scheme, redirects |
-| Chỉ sau failover user logout | Không replicate/shared-store session |
-| Admin/Manager page 403 | Manager restrictions và roles, không bypass |
+| No cookie sent → 401 | Likely normal auth requirement |
+| User with valid session gets 401 | Cookie withheld, session expired, node switched, or identity config |
+| GET passes, POST returns 403 | CSRF, method constraints, or security filters |
+| 403 from one IP/network only | `RemoteCIDRValve`, WAF, or allowlist |
+| HTTP works, HTTPS hits login loop | `Secure` cookie, forwarded scheme, or redirects |
+| Users logged out only on failover | Missing session replication or shared store |
+| Admin/Manager page returns 403 | Manager restrictions and roles—do not bypass |
 
-Không tắt authentication/CSRF hoặc mở Manager để “chẩn đoán nhanh”. Dùng test account và security event đã ẩn PII, kiểm tra cấu hình quyền tại tầng đang chặn.
+Never disable authentication/CSRF or expose Manager just to “diagnose faster.” Use test accounts and PII-redacted security events, auditing rules at the blocking layer.
 
-## 17. Tầng Servlet/ứng dụng: truy dấu request đã vào code chưa?
+## 17. Servlet / Application Layer: Did the Request Reach Code?
 
-Khi đã chứng minh request vượt qua Connector, Host và Filters, cần xác định:
+Once you prove the request passed Connector, Host, and Filters, determine:
 
-1. Nó có tới `Servlet.service`/controller handler không?
-2. Input validation hay authentication middleware có từ chối không?
-3. Exception nào được ném, có handler nào map thành 4xx/5xx?
-4. Có gọi DB/cache/external service không, tổng thời gian bao nhiêu?
-5. Có thread bị block/lock hoặc queue ngoài Servlet workers không?
-6. Response đã commit trước khi exception xảy ra chưa?
-7. Retry logic có làm số downstream calls tăng không?
+1. Did it reach `Servlet.service` or the controller handler?
+2. Did input validation or auth middleware reject it?
+3. What exception was thrown, and did a handler map it to 4xx/5xx?
+4. Did it call DB, cache, or external services, and how long did they take?
+5. Were threads blocked on locks or queued outside Servlet workers?
+6. Had the response already committed before the exception occurred?
+7. Did retry logic amplify downstream calls?
 
-### 17.1. Dùng request ID thay vì session ID
+### 17.1. Use Request IDs Instead of Session IDs
 
-Ví dụ log **đã sanitize**:
+**Sanitized** log example:
 
 ~~~text
 time=2026-11-28T14:12:08Z
@@ -623,108 +623,108 @@ duration_ms=11840
 error_category=db_timeout
 ~~~
 
-Một request ID phải được tạo hoặc chuẩn hóa tại trust boundary; nếu client tự gửi mã tùy ý, không được dùng nó làm credential/quyền truy cập và nên sanitize trước log. Khi correlation context được truyền qua asynchronous executor, cần explicit context propagation; thread-local logging context có thể mất khi đổi thread.
+Request IDs must be generated or normalized at trust boundaries; if clients send arbitrary IDs, never treat them as credentials and sanitize them before logging. When propagation crosses asynchronous executors, pass context explicitly; thread-local logging contexts disappear across thread hops.
 
-### 17.2. Phân biệt lỗi do app và lỗi do container
+### 17.2. Distinguishing App Errors from Container Errors
 
-| Log/trace | Cách diễn giải |
+| Log / trace | Interpretation |
 |---|---|
-| Servlet exception với request ID | Request đã vào app hoặc filter |
-| Filter trả 403 trước Servlet | Không cần debug handler business |
-| Context deployment fail | Endpoint có thể 404/503 dù JVM còn |
-| Application log không có request ID | Có thể chưa tới app **hoặc** chưa instrument đủ |
-| AccessLogValve có status 200 nhưng client 504 | Có thể proxy timeout trước khi Tomcat hoàn tất |
-| DB pool borrow wait tăng | Latency có thể xuất phát từ downstream resource contention |
+| Servlet exception with request ID | Request entered the app or filter |
+| Filter returns 403 before Servlet | No need to debug business handler |
+| Context deployment failure | Endpoint may return 404/503 even while JVM runs |
+| App logs lack request ID | Never reached app **or** instrumentation is incomplete |
+| `AccessLogValve` logs 200 while client gets 504 | Proxy likely timed out before Tomcat finished |
+| DB pool borrow wait climbs | Latency likely stems from downstream resource contention |
 
-Đọc cả **timestamp và node ID**, không dùng log ở một node để giải thích request thực sự được LB gửi tới node khác.
+Inspect both **timestamps and node IDs**; never use logs from one node to explain a request the LB sent to another node.
 
-## 18. Thread dump: nhìn request đang chờ gì?
+## 18. Thread Dumps: Seeing What Requests Are Waiting On
 
-Khi Tomcat trả lời chậm nhưng CPU có thể cao hoặc thấp, thread dump giúp nhận diện:
+When Tomcat responds slowly with either high or low CPU, thread dumps reveal:
 
-- Servlet worker trong JDBC socket read.
-- Thread chờ borrow DB connection pool.
-- Blocking HTTP client call.
+- Servlet workers inside JDBC socket reads.
+- Threads waiting to borrow from a DB connection pool.
+- Blocking HTTP client calls.
 - `synchronized`/lock contention.
-- Thread deadlock (nếu JVM phát hiện).
-- Thread đang chạy CPU-bound handler.
-- Tomcat acceptor/poller threads và executor worker pool.
+- Deadlocks (where detected by the JVM).
+- Threads running CPU-bound handlers.
+- Tomcat acceptor/poller threads and executor worker pools.
 
-### 18.1. Read-only diagnostics khi được phép
+### 18.1. Read-Only Diagnostics Where Authorized
 
 ~~~bash
-# Liệt kê JVM để chọn đúng PID và quyền sở hữu.
+# List JVMs to verify the exact PID and ownership.
 jcmd -l
 
-# Một snapshot thread stack; có thể có overhead và dữ liệu nhạy cảm.
+# Single thread stack snapshot; incurs overhead and may contain sensitive data.
 jcmd <JAVA_PID> Thread.print -l
 ~~~
 
-`<JAVA_PID>` là placeholder, **không copy dấu ngoặc nhọn vào shell như một lệnh chạy thật**. Trên JDK/OS khác, cú pháp và flags có thể thay đổi.
+`<JAVA_PID>` is a placeholder—**never copy angle brackets literally into a shell command**. Syntax and flags vary across JDKs and OSes.
 
-Thu nhiều snapshots cách nhau khoảng ngắn **khi chính sách production cho phép**, so xem threads đứng ở cùng stack/lock hay đang tiến triển. Không kết luận deadlock chỉ vì một thread ở `WAITING`: nhiều thread pool workers idle bình thường.
+Capture multiple snapshots spaced briefly apart **when production policy permits** to see whether threads stay pinned on the same stack/lock or make progress. Never declare a deadlock just because a thread shows `WAITING`: idle thread pool workers wait normally.
 
-### 18.2. Các dấu hiệu diễn giải
+### 18.2. Interpretation Clues
 
-| Dấu hiệu | Giả thuyết | Kiểm chứng bổ sung |
+| Signal | Hypothesis | Further verification |
 |---|---|---|
-| Nhiều threads ở JDBC execute/read | Slow SQL, DB/network | DB waits, query tracing |
-| Pool borrow wait | Hết connections/leak/long transactions | Hikari/JDBC pool metrics |
-| BLOCKED cùng một monitor | Lock contention | Lock owner và code path |
-| CPU 100%, nhiều RUNNABLE ở cùng method | Hot loop/serialization/computation | CPU profiling/JFR trong phạm vi cho phép |
-| Chủ yếu workers WAITING, nhưng client timeout | Có thể lỗi trước app hoặc pool khác | LB/Connector/network/async metrics |
-| Threads tăng không giảm | Thread leak hoặc load/tuning | Thread count history, classloader/lifecycle |
+| Many threads in JDBC execute/read | Slow SQL, DB, or network | DB waits, query tracing |
+| Pool borrow waits | Exhausted connections, leaks, or long transactions | Hikari/JDBC pool metrics |
+| Multiple `BLOCKED` on the same monitor | Lock contention | Lock owner and code path |
+| 100% CPU, many `RUNNABLE` in one method | Hot loop, serialization, heavy compute | Authorized CPU profiling / JFR |
+| Mostly `WAITING` workers while clients time out | Bottleneck upstream of app or on another pool | LB/Connector/network/async metrics |
+| Thread count climbs without dropping | Thread leak or load/tuning | Thread history, classloaders/lifecycle |
 
-**Thread dump có thể chứa tên lớp, query, URLs và PII trong stack/message context**. Lưu ở nơi có quyền, thời hạn retention và chỉ chia sẻ bản đã xử lý.
+**Thread dumps can contain class names, queries, URLs, and PII in stacks/messages.** Store them with access controls and retention limits, sharing only sanitized excerpts.
 
-## 19. JVM: CPU, GC, heap, Metaspace và OOM
+## 19. JVM: CPU, GC, Heap, Metaspace, and OOM
 
-Một Tomcat process còn sống vẫn có thể **ngừng phục vụ hiệu quả** do GC pause, CPU starvation, memory pressure hoặc exhausted native resources.
+An alive Tomcat process can still **stop serving effectively** due to GC pauses, CPU starvation, memory pressure, or exhausted native resources.
 
-Phân biệt các hiện tượng:
+Distinguish these phenomena:
 
-| Hiện tượng | Dấu hiệu | Phép kiểm tra tiếp |
+| Phenomenon | Symptom | Next check |
 |---|---|---|
-| JVM CPU cao liên tục | p99 tăng, process CPU saturation | CPU profiling/JFR theo policy |
-| GC pause dài | Latency spike đồng thời nhiều endpoints | GC logs, pause histogram |
-| Heap đầy, frequent major GC | Throughput giảm, allocation pressure | Heap usage/trend, allocation profiling |
-| `java.lang.OutOfMemoryError: Java heap space` | JVM có thể fail/chậm | Heap configuration, dumps được duyệt |
-| `OutOfMemoryError: Metaspace` | Class metadata/classloader churn | Class count, redeploy history |
-| Container `OOMKilled` | Process bị kernel/cgroup kill, restart | Orchestrator events, RSS/limits |
-| Native/direct memory exhaustion | Heap bình thường nhưng RSS/alloc fail | Direct buffer metrics, NMT nếu bật |
-| Thread exhaustion | Không tạo thread mới/requests kẹt | Thread count, OS process limits |
+| Sustained high JVM CPU | p99 climbs, process CPU saturated | Policy-approved CPU profiling / JFR |
+| Long GC pauses | Simultaneous latency spikes across endpoints | GC logs, pause histogram |
+| Full heap, frequent Major GCs | Throughput drops, allocation pressure | Heap trend, allocation profiling |
+| `java.lang.OutOfMemoryError: Java heap space` | JVM stalls or fails | Heap config, authorized dumps |
+| `OutOfMemoryError: Metaspace` | Class metadata / classloader churn | Class counts, redeploy history |
+| Container `OOMKilled` | Process killed by kernel/cgroup and restarted | Orchestrator events, RSS vs. limits |
+| Native/direct memory exhaustion | Normal heap while RSS or native allocs fail | Direct buffer metrics, NMT if enabled |
+| Thread exhaustion | Cannot spawn threads / requests stall | Thread count, OS process limits |
 
-### 19.1. JVM metrics không thay OS metrics
+### 19.1. JVM Metrics Do Not Replace OS Metrics
 
-- `-Xmx` giới hạn **Java heap** chứ không phải toàn bộ RSS của JVM.
-- Metaspace, direct buffers, code cache, stacks và native memory dùng bộ nhớ ngoài heap.
-- Container memory limit có thể bị vượt dù Java heap chưa chạm `-Xmx`.
-- CPU throttling do cgroup có thể làm heartbeat/health checks chậm mà CPU nhìn từ một metric đơn lẻ có vẻ chưa đầy.
+- `-Xmx` caps **Java heap**, not total JVM RSS.
+- Metaspace, direct buffers, code cache, thread stacks, and native allocations consume off-heap memory.
+- Container memory limits can be exceeded even before Java heap reaches `-Xmx`.
+- Cgroup CPU throttling can delay heartbeats and health checks even when a single CPU metric looks underutilized.
 
-Đừng chỉ “tăng heap” vì thấy 503/timeout. Nếu vấn đề là JDBC pool waiting hoặc proxy routing, tăng `-Xmx` không chữa tận gốc.
+Never blindly “bump the heap” upon seeing 503 or timeouts. If the bottleneck is JDBC pool waiting or proxy routing, raising `-Xmx` solves nothing.
 
-### 19.2. Lệnh chẩn đoán nhẹ trước
+### 19.2. Lightweight Diagnostic Commands First
 
 ~~~bash
-# Chọn đúng JVM PID và kiểm tra được quyền thao tác.
+# Pick the right JVM PID and verify permissions.
 jcmd -l
 
-# Thông tin heap (không phải full heap dump).
+# Heap summary (not a full heap dump).
 jcmd <JAVA_PID> GC.heap_info
 
-# Thông tin runtime/JVM, nếu được phép.
+# Runtime/JVM flags if permitted.
 jcmd <JAVA_PID> VM.flags
 ~~~
 
-`jcmd` có thể tạo overhead, đặc biệt với các lệnh nặng như `GC.class_histogram`, JFR và heap dump. Tránh dump heap của production chỉ vì một request chậm; heap dump có thể gây pause/lấp đầy disk và chứa credentials/PII.
+`jcmd` introduces overhead, especially heavier commands like `GC.class_histogram`, JFR, and heap dumps. Avoid dumping production heaps merely for a slow request; heap dumps pause the JVM, can fill disks, and contain credentials/PII.
 
-### 19.3. Khi nào lấy heap dump?
+### 19.3. When to Take a Heap Dump?
 
-Chỉ khi có giả thuyết memory leak/retained objects, đủ dung lượng an toàn, quyền và incident procedure. Đặt đường dẫn dump được bảo vệ, xác định cách chia sẻ/retention và cleanup. Nếu JVM bị **OOMKilled bởi kernel**, có thể không có Java `OutOfMemoryError` hay dump; xem cgroup/kubernetes events thay vì mặc định tìm HPROF.
+Only when you have a memory-leak/retained-object hypothesis, safe disk space, authorization, and an incident procedure. Write dumps to protected paths with clear sharing, retention, and cleanup rules. If the kernel **OOMKilled** the JVM, there may be no Java `OutOfMemoryError` or dump at all; check cgroup/Kubernetes events rather than hunting for an HPROF file.
 
-## 20. Tầng dependency: DB, cache, queue và external APIs
+## 20. Dependency Layer: DB, Cache, Queues, and External APIs
 
-Khi request đã tới application và thread stack cho thấy đang chờ downstream, hướng điều tra chuyển khỏi Connector.
+Once requests enter the application and thread stacks show downstream waits, shift focus away from the Connector.
 
 ~~~mermaid
 flowchart TD
@@ -740,28 +740,28 @@ flowchart TD
     MQ --> LAT
 ~~~
 
-### 20.1. JDBC: chờ pool khác với slow SQL
+### 20.1. JDBC: Pool Wait vs. Slow SQL
 
-| Dấu hiệu | Giả thuyết | Evidence |
+| Symptom | Hypothesis | Evidence |
 |---|---|---|
-| Connection acquire timeout | Pool hết free connections | active/idle/pending, leak/long txn |
-| Query mất 20s | SQL slow, lock, network DB | DB execution plan, lock waits |
-| DB connect refused | DB endpoint/listener hoặc ACL | DB host/port/network diagnostics |
-| Chỉ một node lỗi DB | Node DNS/route/firewall/credential mismatch | Per-node config/connection test |
-| DB latency tăng sau deploy | Query regression/schema/transaction load | Tracing/query metrics |
-| Pool active luôn max nhưng DB CPU thấp | App giữ connections quá lâu/leak | Thread dumps, transaction boundaries |
+| Connection acquire timeout | Pool out of free connections | Active/idle/pending, leaks/long txns |
+| Query takes 20s | Slow SQL, lock, DB network | DB execution plan, lock waits |
+| DB connect refused | DB endpoint/listener or ACL | DB host/port/network diagnostics |
+| Only one node fails DB | Node DNS/route/firewall/credential mismatch | Per-node config/connection tests |
+| DB latency climbs after deploy | Query regression, schema, or txn load | Tracing / query metrics |
+| Pool active always max, DB CPU low | App holds connections too long / leaks | Thread dumps, transaction boundaries |
 
-**Tomcat maxThreads và JDBC maximumPoolSize khác nhau.** Nếu 200 Servlet workers nhưng chỉ 20 DB connections, app có thể bị queue ở pool dù Tomcat còn nhận request.
+**Tomcat `maxThreads` and JDBC `maximumPoolSize` are different.** With 200 Servlet workers and 20 DB connections, requests queue on the pool even while Tomcat accepts traffic.
 
-### 20.2. Cache và session store
+### 20.2. Caches and Session Stores
 
-Redis/cache timeout có thể khiến login, cart hoặc auth bị chậm/lỗi dù MySQL vẫn khỏe. Cần kiểm tra latency, evictions, TTL, reconnect storms và serialization compatibility. Không xóa cache ở production để “test” mà chưa đánh giá user impact.
+Redis/cache timeouts can slow or break logins, carts, or auth even while MySQL stays healthy. Check latency, evictions, TTLs, reconnect storms, and serialization compatibility. Never flush a production cache to “test” without assessing user impact.
 
-### 20.3. External HTTP calls
+### 20.3. External HTTP Calls
 
-Client HTTP có connect timeout và read/response timeout riêng. Khi các upstream calls cùng bị chậm, phải kiểm tra DNS, TLS, circuit breaker, retries và pool connections ở **chiều Tomcat đi ra**, không chỉ đường client vào.
+HTTP clients have separate connect and read/response timeouts. When outbound calls slow down together, inspect DNS, TLS, circuit breakers, retries, and connection pools on **Tomcat's outbound path**, not solely inbound client traffic.
 
-### 20.4. Retry storm
+### 20.4. Retry Storms
 
 ~~~text
 DB slow -> App waits
@@ -771,45 +771,45 @@ DB slow -> App waits
     -> More 504
 ~~~
 
-Mitigation có thể gồm rate limit, bounded retries với jitter, circuit breaker, load shedding và idempotency. Thay đổi production phải theo incident commander/change protocol; không thêm retry vô hạn.
+Mitigations can include rate limiting, bounded retries with jitter, circuit breakers, load shedding, and idempotency. Production changes must follow incident commander/change protocols; never add unbounded retries.
 
-## 21. OS và container limits: tiến trình khỏe “trên giấy”
+## 21. OS and Container Limits: Healthy “On Paper” Processes
 
-Những chỉ số cần xem ngoài JVM:
+Metrics to check outside the JVM:
 
-- CPU quota/cgroup throttling.
-- RSS, container memory limit và OOM events.
-- Open file descriptors và process/thread limits.
-- Socket state: ESTABLISHED, TIME_WAIT, SYN backlog.
-- Disk usage/inodes và khả năng ghi logs/temp/uploads.
-- Network RX/TX drops, retransmission, connection tracking.
-- DNS resolver/cgroup namespace khác nhau giữa host và container.
-- Node/pod rescheduling, readiness/liveness probes và termination grace period.
+- CPU quota / cgroup throttling.
+- RSS, container memory limits, and OOM events.
+- Open file descriptors and process/thread limits.
+- Socket states: `ESTABLISHED`, `TIME_WAIT`, SYN backlog.
+- Disk usage/inodes and ability to write logs/temp/uploads.
+- Network RX/TX drops, retransmissions, connection tracking.
+- Differing DNS resolvers or cgroup namespaces between host and container.
+- Node/pod rescheduling, readiness/liveness probes, and termination grace periods.
 
-Ví dụ read-only trên Linux lab:
+Read-only examples on a Linux lab:
 
 ~~~bash
-# Quá trình lắng nghe, không giả định PID từ tên file.
+# Listening sockets; never guess PID from filenames.
 ss -lntp
 
-# Dung lượng filesystem và inode.
+# Filesystem space and inodes.
 df -h
 df -i
 
-# File descriptor limits của shell hiện tại,
-# không nhất thiết là limits của JVM service:
+# File descriptor limits of the current shell,
+# not necessarily the limits of the JVM service:
 ulimit -n
 ~~~
 
-`ulimit -n` ở shell người vận hành **không chứng minh** limit JVM chạy bằng systemd/container giống vậy. Cần kiểm tra effective process/service limits theo policy.
+`ulimit -n` in an operator's shell **does not prove** the systemd/container JVM shares that limit. Inspect effective process/service limits per policy.
 
-### 21.1. Một kiểu lỗi khó nhận ra
+### 21.1. Subtle Failures
 
-Tomcat có thể tiếp tục trả `/health/live` nhưng upload requests trả 500 vì thư mục temp đầy. Hoặc access logs không ghi vì `logs/` hết quyền/dung lượng trong khi Servlet vẫn hoạt động. Không kết luận “không có request” chỉ vì log file ngừng tăng.
+Tomcat can keep returning `/health/live` while uploads return 500 because the temp directory is full. Or access logs stop writing because `logs/` ran out of permissions or disk while Servlets keep running. Never conclude “no requests arrived” simply because a log file stopped growing.
 
-### 21.2. Kubernetes/container context
+### 21.2. Kubernetes / Container Context
 
-Lệnh quan sát (chỉ trong namespace được cấp quyền):
+Observation commands (strictly in authorized namespaces):
 
 ~~~bash
 kubectl get pods -n shop-staging -o wide
@@ -817,23 +817,23 @@ kubectl describe pod shop-tomcat-0 -n shop-staging
 kubectl logs shop-tomcat-0 -n shop-staging --since=15m
 ~~~
 
-Đây là ví dụ cho lab/staging, không phải tên Pod có thật. Log có thể chứa PII; chỉ xem/giữ trong phạm vi được phép. Quan sát `RESTARTS`, readiness transitions, image/version, `OOMKilled` và liveness probe failures. Pod Ready không đồng nghĩa database, session replication hoặc ứng dụng nghiệp vụ luôn khỏe.
+These are lab/staging examples, not real Pod names. Logs can contain PII; inspect and store strictly within policy. Watch `RESTARTS`, readiness transitions, image/version, `OOMKilled`, and liveness probe failures. A Ready Pod does not guarantee the database, session replication, or business endpoints are healthy.
 
-## 22. Đọc log Tomcat đúng lớp và đúng thời gian
+## 22. Reading Tomcat Logs by Layer and Time
 
-Tomcat có nhiều nguồn log khác nhau:
+Tomcat writes across multiple distinct log sources:
 
-| Nguồn | Ghi gì? | Giới hạn |
+| Source | What it records | Limitations |
 |---|---|---|
-| `catalina`/JULI lifecycle logs | Khởi động Engine/Host/Context, warnings/errors | Không phải per-request đầy đủ |
-| `localhost`/webapp-related logs | Deployment/lỗi Context theo cấu hình | Có thể không ghi request thành công |
-| `AccessLogValve` | Method/path/status/duration của HTTP requests | Chỉ biết những gì Valve ghi, không đủ root cause |
-| Application logs | Handler/service/business/stack traces | Có thể thiếu requests bị chặn trước app |
-| Proxy/LB logs | Downstream/upstream status/latency/target | Có thể không thấy lỗi bên trong Servlet |
-| JVM GC/JFR diagnostics | Pauses, CPU/alloc/threads | Không gắn request ID tự động |
-| DB/cache logs/metrics | Downstream operation state | Không nhất thiết có trace ID |
+| `catalina`/JULI lifecycle logs | Engine/Host/Context startup, warnings/errors | Not a complete per-request log |
+| `localhost`/webapp logs | Deployment/Context errors per logging config | May omit successful requests |
+| `AccessLogValve` | HTTP request method/path/status/duration | Records only configured fields, rarely root cause |
+| Application logs | Handlers, services, business logic, stack traces | Misses requests blocked before the app |
+| Proxy/LB logs | Downstream/upstream status, latency, target | Cannot see internal Servlet failures |
+| JVM GC/JFR diagnostics | Pauses, CPU/allocs/threads | Not automatically tied to request IDs |
+| DB/cache logs/metrics | Downstream operation state | Do not always carry trace IDs |
 
-### 22.1. AccessLogValve mẫu hạn chế dữ liệu nhạy cảm
+### 22.1. Privacy-Conscious `AccessLogValve` Sample
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -843,33 +843,33 @@ Tomcat có nhiều nguồn log khác nhau:
        pattern="%t %a %m %U %s %D" />
 ~~~
 
-- `%t` thời gian.
-- `%a` client address theo ngữ cảnh Valve/access-log config.
+- `%t` timestamp.
+- `%a` client address per Valve/access-log configuration.
 - `%m` HTTP method.
-- `%U` URL path **không gồm query**.
+- `%U` URL path **without query string**.
 - `%s` response status.
-- `%D` elapsed request processing time (milliseconds theo docs Tomcat 10.1).
+- `%D` elapsed request processing time (milliseconds per Tomcat 10.1 docs).
 
-Không log `%S` (session ID), full request headers/cookies hoặc `%q` khi có thể chứa token/PII. Khi có `RemoteIpValve`, xem `requestAttributesEnabled` trong `AccessLogValve` để chọn đúng client address ở log.
+Never log `%S` (session ID), full headers/cookies, or `%q` when tokens or PII may appear. When using `RemoteIpValve`, check `requestAttributesEnabled` in `AccessLogValve` so logs capture the right client address.
 
-### 22.2. Đọc timeline thay vì tìm một exception “đẹp”
+### 22.2. Reading Timelines Instead of Hunting for One “Pretty” Exception
 
-Ví dụ:
+Example:
 
 ~~~text
 14:00:00 deploy build b72
-14:00:15 DB connection acquisition p99 tăng
-14:00:23 Servlet busy threads đạt ngưỡng
-14:00:28 LB upstream read timeout bắt đầu
-14:00:30 User-facing 504 tăng
-14:01:10 client retries làm traffic tăng thêm
+14:00:15 DB connection acquisition p99 climbs
+14:00:23 Servlet busy threads hit limit
+14:00:28 LB upstream read timeouts begin
+14:00:30 User-facing 504s rise
+14:01:10 client retries amplify traffic
 ~~~
 
-Đây là timeline minh họa. Nếu chỉ xem lỗi Tomcat cuối chuỗi, dễ sửa sai chỗ. Timestamp phải cùng timezone hoặc chuyển về UTC, đồng hồ đồng bộ và hiểu buffering của logs.
+This is an illustrative timeline. Fixing only the final Tomcat error in the chain misses the root layer. Align timestamps to UTC, verify synchronized clocks, and account for log buffering.
 
-## 23. Tracing và đo thời gian từng hop
+## 23. Tracing and Per-Hop Timing
 
-Một request có thể được chia thành:
+A request can be broken down into:
 
 ~~~text
 total_client
@@ -885,42 +885,42 @@ total_client
   └── response serialization/network
 ~~~
 
-Đừng cộng các metric có semantics chồng lấn (ví dụ `curl time_starttransfer` là mốc từ start, không phải riêng upstream time).
+Never sum metrics with overlapping semantics (e.g. `curl time_starttransfer` is an elapsed timestamp from start, not isolated upstream time).
 
-### 23.1. Span và request ID
+### 23.1. Spans and Request IDs
 
-- Dùng W3C Trace Context (traceparent) theo instrumentation đã triển khai.
-- Normalize/sanitize incoming trace IDs; không dùng chúng làm authentication.
-- Gắn node ID, release, route template, status và dependency call category.
-- Không đưa raw user ID/token/session vào span attributes.
-- Với async jobs, cần truyền context giữa threads/processes theo cách được framework hỗ trợ.
+- Use W3C Trace Context (`traceparent`) per deployed instrumentation.
+- Normalize/sanitize incoming trace IDs; never treat them as authentication.
+- Tag node ID, release, route template, status, and dependency call category.
+- Never put raw user IDs, tokens, or sessions into span attributes.
+- Propagate context explicitly across async executors, threads, and processes using framework support.
 
-### 23.2. Phân biệt Queueing với processing
+### 23.2. Separating Queueing from Processing
 
-Một trace chỉ bắt đầu khi vào controller có thể bỏ qua thời gian LB queue, Tomcat backlog hoặc Filter trước handler. Nếu client thấy 12s nhưng app trace chỉ 1s, đừng vội bảo app không vấn đề: cần so edge/upstream/network and clock alignment.
+A trace starting inside the controller misses LB queueing, Tomcat backlog, and pre-handler Filters. If the client sees 12s while the app trace shows 1s, do not immediately declare the app innocent: compare edge, upstream, network, and clock alignment.
 
-## 24. Thử nghiệm phân tách ranh giới bằng phương pháp so sánh
+## 24. Controlled Comparisons to Separate Boundaries
 
-Khi chưa có root cause, chọn ít nhất một cặp đối chứng giữ tối đa các biến còn lại:
+Before finding root cause, choose comparison pairs holding as many variables constant as possible:
 
-| Đối chứng | Giữ nguyên | Khác biệt cần đo |
+| Comparison | Hold constant | Difference measured |
 |---|---|---|
-| Public URL vs approved direct upstream | Method/path/body/Host | LB/rewrite/TLS/upstream hop |
-| Node A vs node B | Release/route | Host-specific config/network/GC |
-| New release vs previous release | Traffic/test fixtures | Regression/dependency/API |
-| HTTP vs HTTPS | Application route | TLS/proxy/scheme headers |
-| IPv4 vs IPv6 | Hostname/endpoint | AAAA/IPv6 routing |
-| Authenticated vs anonymous | Route/method | Session/CSRF/Realm/Filter |
-| Read-only vs write | Dependency | DB locks/transactions/idempotency |
-| Health endpoint vs business endpoint | Public path | App/dependency-specific behavior |
+| Public URL vs. approved direct upstream | Method/path/body/Host | LB/rewrite/TLS/upstream hop |
+| Node A vs. Node B | Release/route | Host-specific config/network/GC |
+| New release vs. prior release | Traffic/test fixtures | Regressions/dependencies/API |
+| HTTP vs. HTTPS | App route | TLS/proxy/scheme headers |
+| IPv4 vs. IPv6 | Hostname/endpoint | AAAA/IPv6 routing |
+| Authenticated vs. anonymous | Route/method | Session/CSRF/Realm/Filter |
+| Read-only vs. write | Dependency | DB locks/transactions/idempotency |
+| Health endpoint vs. business endpoint | Public path | App/dependency behavior |
 
-### 24.1. “Thay một biến” là ưu tiên, không phải quy tắc tuyệt đối
+### 24.1. “Change One Variable” Is a Priority, Not an Absolute Law
 
-Trong production, LB tự cân bằng sang node khác, autoscaler tạo instance mới, cache thay đổi hoặc DB traffic biến động. Ghi rõ thay đổi đồng thời và độ tin cậy của phép so sánh. Tránh tạo nhiều cấu hình test khác nhau trong incident rồi không thể biết thay đổi nào giúp khôi phục.
+In production, LBs rebalance across nodes, autoscalers launch new instances, caches shift, and DB load fluctuates. Document concurrent changes and confidence levels. Avoid spawning multiple ad-hoc config tweaks during an incident so you always know which change restored service.
 
-## 25. Đọc metrics Tomcat qua JMX đúng đối tượng
+## 25. Reading Tomcat JMX Metrics Accurately
 
-Một số ObjectNames thường gặp (phụ thuộc version, Connector, service, domain và Executor):
+Common ObjectNames (varying by version, Connector, service, domain, and Executor):
 
 ~~~text
 Catalina:type=ThreadPool,name="http-nio-8080"
@@ -928,62 +928,62 @@ Catalina:type=GlobalRequestProcessor,name="http-nio-8080"
 Catalina:type=Manager,host=...,context=...
 ~~~
 
-Metrics hữu ích:
+Useful metrics:
 
-- `currentThreadsBusy`, `currentThreadCount` với platform-worker pools.
-- Connection count/`maxConnections` theo Connector/ProtocolHandler.
-- RequestCount, ErrorCount, ProcessingTime (đọc đúng đơn vị).
-- Session active count, create/expire counters.
+- `currentThreadsBusy`, `currentThreadCount` for platform-worker pools.
+- Connection count / `maxConnections` per Connector/ProtocolHandler.
+- `RequestCount`, `ErrorCount`, `ProcessingTime` (check units carefully).
+- Active session count, created/expired counters.
 - Servlet/Context processing errors.
-- JDBC pool metrics bên framework/provider.
-- GC pauses, heap/non-heap, classloading.
-- OS CPU/RSS/FD và LB upstream latencies.
+- Framework/provider JDBC pool metrics.
+- GC pauses, heap/non-heap usage, classloading.
+- OS CPU/RSS/FDs and LB upstream latencies.
 
-Nếu shared Executor hoặc virtual threads, metric Connector `maxThreads` có thể không phản ánh workers thực; cần đọc Executor/runtime thread model. JMX remote phải được bảo vệ bằng authentication, encryption và network ACL; không expose public port chỉ để debug.
+With shared Executors or virtual threads, Connector `maxThreads` may not reflect actual workers; inspect the Executor or runtime thread model. Protect remote JMX with authentication, encryption, and network ACLs; never expose JMX publicly to debug.
 
-### 25.1. Dashboard tối thiểu cho triage
+### 25.1. Minimum Triage Dashboard
 
-| Biểu đồ | Câu hỏi |
+| Chart | Question |
 |---|---|
-| LB 4xx/5xx chia theo target | Lỗi ở tất cả nodes hay một node? |
-| Upstream connect/read latency | Tắc trước HTTP hay khi chờ app? |
-| Tomcat busy threads/connection | Connector saturated? |
-| JVM GC pause/CPU/RSS | JVM đang stall hay OOM? |
-| DB active/idle/waiters | Pool/SQL bottleneck? |
-| Route-level p95/p99 | Endpoint nào bắt đầu chậm? |
-| Deployment/config events | Lỗi trùng mốc thay đổi? |
-| Session/login errors | Cookies/SSO/failover? |
+| LB 4xx/5xx by target | Failing on all nodes or one node? |
+| Upstream connect/read latency | Stalled before HTTP or waiting on app? |
+| Tomcat busy threads/connections | Is the Connector saturated? |
+| JVM GC pause/CPU/RSS | Is the JVM stalling or OOMing? |
+| DB active/idle/waiters | Pool or SQL bottleneck? |
+| Route-level p95/p99 | Which endpoint slowed down? |
+| Deployment/config events | Do errors align with a change? |
+| Session/login errors | Cookies, SSO, or failover? |
 
-## 26. Khi nào rollback, khi nào restart, khi nào tiếp tục chẩn đoán?
+## 26. When to Roll Back, When to Restart, When to Keep Diagnosing
 
-### 26.1. Giảm tác động trước nhưng không mù quáng
+### 26.1. Mitigate Impact Without Flying Blind
 
-Nếu có bằng chứng rõ new release gây 5xx ngay sau rollout, rollback/canary traffic shift có thể giảm lỗi nhanh. Nếu DB primary đang hỏng, rollback app có thể không giúp. Nếu node bị `OOMKilled` lặp lại, restart không giải quyết memory leak và có thể tạo restart storm.
+With strong evidence a new release triggered 5xx right after rollout, rollback or canary traffic shifting can cut errors fast. If the DB primary is down, rolling back the app will not help. If nodes repeatedly `OOMKilled`, restarting will not cure a memory leak and can trigger a restart storm.
 
-Trước một thay đổi lớn:
+Before major interventions:
 
-1. Xác định decision owner/incident commander theo quy trình tổ chức.
-2. Lưu timeline, release/config diff/metrics cần thiết.
-3. Tính blast radius và rollback risk.
-4. Chọn biện pháp giảm tác động có thể đảo ngược: giảm traffic vào bad node, disable feature flag có chứng cứ, hạn chế retries, rollback release.
-5. Thực hiện theo change authority được cấp; đo error/latency sau hành động.
-6. Không xóa logs/dumps hoặc chặn hết monitoring chỉ vì muốn “dọn máy”.
+1. Identify the decision owner/incident commander per organizational policy.
+2. Save timelines, release/config diffs, and key metrics.
+3. Assess blast radius and rollback risk.
+4. Pick reversible mitigations: drain bad nodes, disable evidenced feature flags, cap retries, roll back releases.
+5. Execute under authorized change control; measure error rate and latency afterward.
+6. Never delete logs/dumps or silence monitoring just to “clean up.”
 
-### 26.2. Restart là mitigation, không phải diagnosis
+### 26.2. Restart Is Mitigation, Not Diagnosis
 
-Restart có thể:
+Restarting can:
 
-- Làm mất sessions in-memory.
-- Che mất thread deadlock/queue/leak state.
-- Xóa timing evidence.
-- Gây cold cache/DB connection storm.
-- Làm container health flapping mạnh hơn.
+- Wipe in-memory sessions.
+- Erase thread deadlock, queue, and leak states.
+- Destroy timing evidence.
+- Trigger cold-cache and DB connection storms.
+- Worsen container health flapping.
 
-Nếu cần restart để phục vụ người dùng, ghi nhận quyết định và thu snapshot ít xâm lấn khi còn an toàn, rồi điều tra root cause sau khi ổn định.
+If you must restart to restore users, document the decision, capture low-intrusion snapshots while safe, and finish root-cause analysis after stability returns.
 
-## 27. Case study 1: 502 vì upstream Connection refused
+## 27. Case Study 1: 502 from Upstream `Connection refused`
 
-**Bối cảnh giả định:** Sau deploy, khoảng 25% requests tới `/shop/orders` nhận 502, các request còn lại 200.
+**Assumed context:** Post-deploy, roughly 25% of `/shop/orders` requests return 502 while the rest return 200.
 
 ~~~text
 Public: GET /shop/orders -> 502
@@ -994,28 +994,28 @@ ss -lntp on C: 127.0.0.1:8080 LISTEN
 Tomcat A/B/D: 10.20.0.x:8080 LISTEN
 ~~~
 
-### 27.1. Khoanh vùng
+### 27.1. Isolation
 
-1. DNS public và TLS pass trên cùng vantage.
-2. LB target history cho thấy lỗi chủ yếu node C.
-3. LB→C connect refused: chưa đủ để debug Servlet.
-4. `ss` chứng minh C chỉ bind loopback nên LB ở host khác không kết nối được.
-5. Đây là **Connector address/interface configuration**, không phải business exception.
+1. Public DNS and TLS pass from the same vantage.
+2. LB target history shows failures concentrated on node C.
+3. LB→C connect refused: no reason to debug Servlets yet.
+4. `ss` proves C bound loopback only, blocking an LB on another host.
+5. This is **Connector address/interface configuration**, not a business exception.
 
-### 27.2. Khôi phục và nghiệm thu
+### 27.2. Recovery and Acceptance
 
-- Theo quy trình được duyệt, loại C khỏi traffic trong khi sửa cấu hình bind/firewall phù hợp.
-- Không đơn giản chuyển Connector thành `0.0.0.0` nếu có nguy cơ public exposure; dùng private NIC và ACL.
-- Khởi động lại/áp dụng cấu hình container theo procedure.
-- Xác minh LB→C connect, HTTP Context readiness, một request business read-only.
-- Đưa C trở lại pool theo canary; theo dõi 502/latency/target balance.
-- Bổ sung preflight kiểm tra effective listener address sau deploy.
+- Following approved procedure, drain C from traffic while fixing bind/firewall settings.
+- Do not switch blindly to `0.0.0.0` if that creates public exposure; use private NICs and ACLs.
+- Restart/apply container config per procedure.
+- Verify LB→C connect, HTTP Context readiness, and a read-only business request.
+- Return C to the pool via canary; watch 502s, latency, and target balance.
+- Add post-deploy preflight assertions for effective listener addresses.
 
-**Bài học:** Process đang sống và Connector đang nghe port không chứng minh interface mà LB cần có listener.
+**Lesson:** A live process and listening port do not prove the interface the LB uses has a listener.
 
-## 28. Case study 2: 504 do database pool wait
+## 28. Case Study 2: 504 from Database Pool Waits
 
-**Bối cảnh giả định:** Requests `GET /shop/orders` đột ngột có p99 lớn hơn 10 giây; LB upstream read timeout là 10 giây.
+**Assumed context:** `GET /shop/orders` p99 suddenly jumps past 10 seconds; LB upstream read timeout is 10 seconds.
 
 ~~~text
 LB: status=504 upstream_read_timeout=10s
@@ -1027,30 +1027,30 @@ DB slow query/locks: increased since 14:04
 Deploy event: new query path enabled at 14:03
 ~~~
 
-### 28.1. Suy luận từng tầng
+### 28.1. Layered Reasoning
 
 1. DNS/TCP/TLS pass.
-2. LB connect tới Tomcat thành công; timeout xảy ra khi chờ response.
-3. Tomcat Connector có requests in flight; không phải route 404.
-4. Thread dump nhiều workers đợi pool: có thể tắc ở dependency.
-5. DB metrics có slow queries/locks tương ứng thời điểm.
-6. Feature/release mới trùng timing nên cần kiểm tra query regression; correlation chưa phải causation.
+2. LB connects to Tomcat; timeouts occur waiting for the response.
+3. Tomcat Connector has requests in flight; not a 404 route error.
+4. Thread dumps show workers waiting on the pool: bottleneck sits in a dependency.
+5. DB metrics confirm slow queries/locks matching the timestamp.
+6. New feature timing aligns, warranting query regression review (while remembering correlation ≠ causation).
 
-### 28.2. Giảm tác động
+### 28.2. Mitigation
 
-- Nếu có quyền, rollback/canary-disable query path gây regression sau khi đối chiếu.
-- Giới hạn retries/concurrency để tránh storm theo incident procedure.
-- Tối ưu query/transaction/lock sau khi có execution plan và DB owner review.
-- Tăng `maxThreads` hay LB timeout **không thay thế sửa DB bottleneck**.
-- Kiểm tra idempotency đối với requests đã timeout nhưng backend có thể vẫn hoàn tất.
+- If authorized, roll back or canary-disable the regressing query path after verification.
+- Cap retries/concurrency per incident procedure to prevent storms.
+- Optimize queries, transactions, and locks after execution plan and DB owner review.
+- Raising `maxThreads` or LB timeouts **does not replace fixing the DB bottleneck**.
+- Audit idempotency for timed-out requests that may still have completed on the backend.
 
-### 28.3. Tiêu chí khôi phục
+### 28.3. Recovery Criteria
 
-p99/error rates trở lại mục tiêu; JDBC pending về baseline; requests có deadline hợp lý; không có duplicate writes; query regression test được bổ sung.
+p99 and error rates return to target; JDBC pending returns to baseline; requests enforce sensible deadlines; zero duplicate writes; query regression tests added.
 
-## 29. Case study 3: 503 vì không có upstream healthy
+## 29. Case Study 3: 503 Due to Zero Healthy Upstreams
 
-**Bối cảnh giả định:** LB trả 503 sau rolling deployment. Các Tomcat processes đều có PID, nhưng readiness probe thất bại.
+**Assumed context:** LB returns 503 after a rolling deployment. Tomcat PIDs exist, yet readiness probes fail.
 
 ~~~text
 LB: no healthy targets
@@ -1059,25 +1059,25 @@ Tomcat Context: deployed at /shop
 Working endpoint: /shop/health/ready -> 200
 ~~~
 
-### 29.1. Khoanh vùng
+### 29.1. Isolation
 
-1. Public DNS/TLS pass nên không cần thay certificate.
-2. LB không chọn được target vì health check path không đúng Context.
-3. Direct Tomcat `/shop/health/ready` pass, còn `/health/ready` 404.
-4. Đây là **LB health routing/config** và Context path mismatch, không phải heap/memory leak.
+1. Public DNS/TLS pass, so certificates are fine.
+2. LB rejects targets because the health check path lacks the Context prefix.
+3. Direct Tomcat `/shop/health/ready` passes while `/health/ready` returns 404.
+4. This is **LB health routing/config** and a Context path mismatch, not a heap/memory leak.
 
-### 29.2. Khôi phục
+### 29.2. Recovery
 
-- Sửa health path theo đúng public/internal rewrite và ownership.
-- Giữ readiness semantics đủ mạnh nhưng không biến liveness thành test mọi downstream dependency.
-- Thêm deployment gate kiểm tra Context path trước rollout.
-- Chỉ đưa targets trở lại pool khi ready, monitor 503 và traffic balance.
+- Fix the health path to match public/internal routing and ownership.
+- Keep readiness semantics meaningful without turning liveness into a full downstream sweep.
+- Add deployment gates verifying Context paths prior to rollout.
+- Re-admit targets only when ready; monitor 503s and traffic distribution.
 
-**Cẩn thận:** LB 503 còn có thể do overload/maintenance, và chính ứng dụng cũng có thể trả 503. Không quy mọi 503 về health path.
+**Caution:** LB 503s can also come from overload/maintenance, and apps can return 503 directly. Never blame every 503 on health paths.
 
-## 30. Case study 4: 404 do proxy rewrite sai Context
+## 30. Case Study 4: 404 from Proxy Context Rewrite Bug
 
-**Bối cảnh giả định:**
+**Assumed context:**
 
 ~~~text
 Public request:
@@ -1096,22 +1096,22 @@ Actual upstream:
   /orders
 ~~~
 
-### 30.1. Phép thử có đối chứng
+### 30.1. Controlled Verification
 
-- Public URL trả 404.
-- Direct backend `GET /shop/orders` với Host thích hợp trả 200.
-- Direct backend `GET /orders` trả 404.
-- Tomcat logs cho thấy request vào Host nhưng không chọn `/shop` Context.
+- Public URL returns 404.
+- Direct backend `GET /shop/orders` with the right `Host` returns 200.
+- Direct backend `GET /orders` returns 404.
+- Tomcat logs show the request hit `Host` without selecting `/shop` Context.
 
-Không kết luận Servlet mapping sai khi bằng chứng cho thấy Context prefix đã bị strip.
+Do not blame Servlet mappings when evidence shows the Context prefix was stripped.
 
-### 30.2. Sửa an toàn
+### 30.2. Safe Fix
 
-Chỉnh **một** rule rewrite ở proxy theo change control, test redirect/cookie Path/error route và regression tests cho các endpoints khác. Không sửa toàn bộ WAR Context path chỉ để phù hợp một rewrite rule nếu có nhiều clients phụ thuộc Context cũ.
+Adjust **one** proxy rewrite rule under change control, then test redirects, cookie `Path`s, error routes, and other endpoints. Never change the entire WAR's Context path just to appease one broken rewrite if existing clients rely on the current Context.
 
-## 31. Case study 5: HTTPS login loop do forwarded scheme/cookie
+## 31. Case Study 5: HTTPS Login Loop from Forwarded Scheme/Cookies
 
-**Bối cảnh giả định:** `GET /shop` thành công nhưng login quay vòng 302 giữa HTTP và HTTPS sau khi đổi ingress.
+**Assumed context:** `GET /shop` loads, yet login enters a 302 loop between HTTP and HTTPS after an ingress change.
 
 ~~~text
 Browser public URL: https://shop.example.test/shop
@@ -1122,129 +1122,129 @@ Redirect Location: http://shop.example.test/login
 Session cookie: Secure/Path settings inconsistent
 ~~~
 
-### 31.1. Khoanh vùng
+### 31.1. Isolation
 
-1. Public TLS pass và chính Servlet/app phản hồi.
-2. 302 redirect sai scheme xuất phát từ app/container không biết original HTTPS.
-3. Xác minh trusted proxy headers: `X-Forwarded-Proto` hoặc `Forwarded`.
-4. Kiểm tra `RemoteIpValve`/Spring forwarded headers và trust boundary.
-5. Kiểm tra cookie `Secure`/`SameSite`/`Path` cùng authentication flow.
-6. Test browser thật nếu SSO cross-site liên quan, vì `curl` không enforce SameSite như browser.
+1. Public TLS passes and the Servlet/app itself is responding.
+2. Wrong-scheme 302 redirects occur because the app/container does not know the original scheme was HTTPS.
+3. Verify trusted proxy headers: `X-Forwarded-Proto` or `Forwarded`.
+4. Inspect `RemoteIpValve`/Spring forwarded headers and trust boundaries.
+5. Check cookie `Secure`/`SameSite`/`Path` across the auth flow.
+6. Test in a real browser if cross-site SSO is involved, since `curl` does not enforce `SameSite` like browsers.
 
-Không tin mọi forwarded headers hoặc bỏ cookie Secure để “chữa login loop”. Sửa proxy sanitization và container/framework config theo topology tin cậy.
+Never trust arbitrary forwarded headers or strip `Secure` from cookies to “fix login loops.” Fix proxy sanitization and container/framework settings within the trusted boundary.
 
-## 32. Case study 6: chỉ một số người dùng mất session
+## 32. Case Study 6: Only Some Users Lose Sessions
 
-**Bối cảnh giả định:** Giao diện hoạt động bình thường nhưng 10% users bị yêu cầu login lại khi một Tomcat node restart.
+**Assumed context:** UI works normally overall, yet 10% of users are forced to re-login whenever one Tomcat node restarts.
 
-Cần xem:
+Check:
 
-- Tỷ lệ lỗi có trùng target node/zone?
-- Session lưu RAM local, Tomcat Cluster hay external store?
-- LB sticky route dựa `JSESSIONID.jvmRoute` hay cookie riêng?
-- Session được replicate/đọc trên node mới chưa?
-- Session attributes có Serializable/compatible không?
-- Cookie/path/secure flags có làm browser không gửi lại?
-- Replication channel, Redis/session store, auth framework health?
+- Does the failure rate align with a specific target node or zone?
+- Are sessions stored in local RAM, Tomcat Cluster, or an external store?
+- Does LB sticky routing use `JSESSIONID.jvmRoute` or a separate cookie?
+- Are sessions replicated/readable on the new node?
+- Are session attributes `Serializable` and compatible?
+- Do cookie `Path`/`Secure` flags prevent browsers from sending them?
+- Are the replication channel, Redis/session store, and auth framework healthy?
 
-### 32.1. Test không tiết lộ token
+### 32.1. Testing Without Exposing Tokens
 
-Dùng test account và marker vô hại trong session trên staging, khởi tạo ở node A, chuyển sang B qua quy trình failover được duyệt, assert marker và auth state. **Không ghi raw JSESSIONID** hoặc session contents. Nếu marker không còn nhưng LB đã chuyển request đúng, đây không phải chỉ là lỗi load balancer.
+Using a test account and a harmless session marker in staging, create state on node A, fail over to B via an approved drill, and assert both the marker and auth state. **Never log raw `JSESSIONID`s** or session contents. If the marker disappears even when the LB routed cleanly, the bug is not merely load balancer routing.
 
-### 32.2. Liên hệ khả dụng và tính nhất quán
+### 32.2. Availability vs. Consistency
 
-Sticky session chỉ định tuyến bình thường về một node; session replication/store mới quyết định state tồn tại khi node đổi. Chưa thể tuyên bố RPO=0 nếu chưa kiểm thử cập nhật cuối bị mất đúng vào thời điểm A chết.
+Sticky sessions merely route normal traffic back to one node; replication or an external store determines whether state survives node loss. You cannot claim RPO=0 without testing whether last-second updates are lost right as node A dies.
 
-## 33. Runbook production: triage theo 10 bước
+## 33. Production Runbook: 10-Step Triage
 
-Dưới đây là mẫu quy trình có thể điều chỉnh theo quyền/incident policy của tổ chức.
+Below is a template workflow adaptable to your organization's roles and incident policies.
 
-### Bước 1 — Xác định mức độ khẩn cấp
+### Step 1 — Assess Urgency
 
-- Incident severity, SLO/error budget bị ảnh hưởng, service owner.
-- Pha hiện tại: mới phát hiện hay đang recovery?
-- Có data loss/duplicate writes/security impact không?
-- Ai có quyền thay đổi LB, Tomcat, DB và infrastructure?
+- Incident severity, impacted SLOs/error budgets, service owner.
+- Current phase: newly detected or actively recovering?
+- Any data loss, duplicate writes, or security impact?
+- Who holds authority to modify LB, Tomcat, DB, and infrastructure?
 
-### Bước 2 — Đóng băng hoặc ghi nhận thay đổi liên quan
+### Step 2 — Freeze or Inventory Related Changes
 
-Liệt kê deploy/config/cert/DNS/network/DB schema changes trong time window. Nếu có feature rollout đang diễn ra và gây tăng lỗi, incident owner quyết định pause/rollback theo risk review.
+List deploy, config, certificate, DNS, network, and DB schema changes inside the time window. If a feature rollout is ongoing and elevating errors, the incident owner decides on pause/rollback per risk review.
 
-### Bước 3 — Tạo request tái hiện tối thiểu
+### Step 3 — Build a Minimal Reproducer
 
-Chọn endpoint được phép, method đúng, test account/fixture chuẩn bị sẵn, timeout hữu hạn. Thu public status, timing, request ID, node ID theo privacy rules.
+Pick an authorized endpoint, exact method, prepared test account/fixture, and finite timeouts. Capture public status, timings, request ID, and node ID following privacy rules.
 
-### Bước 4 — Xác minh DNS, TCP, TLS
+### Step 4 — Verify DNS, TCP, and TLS
 
-- DNS A/AAAA/CNAME/TTL và resolver view.
-- TCP connect tới đúng IP/port và listener.
-- TLS SNI/certificate/chain/expiry.
-- Nếu fail, dừng sâu hơn vào Servlet cho request đó.
+- DNS A/AAAA/CNAME/TTL and resolver view.
+- TCP connect to exact IP/port and listener.
+- TLS SNI, certificate, chain, and expiry.
+- If these fail, stop chasing Servlet code for that request.
 
-### Bước 5 — So LB và upstream
+### Step 5 — Compare LB and Upstream
 
-Xác minh target health, route/rewrite, upstream connection/read timeout, 502/503/504 generator. So request tương đương public vs approved direct node.
+Verify target health, routing/rewrites, upstream connect/read timeouts, and who generated 502/503/504. Compare identical requests across public vs. approved direct nodes.
 
-### Bước 6 — Kiểm tra Tomcat Connector/Context
+### Step 6 — Check Tomcat Connector and Context
 
-- Listener/bind/protocol.
+- Listeners, bindings, and protocols.
 - Connections, busy workers/Executor, accept backlog.
 - Context startup/deployment, Host/Servlet mappings.
-- Access log có request không; trường nào được sanitize.
+- Check whether access logs contain the request; keep logged fields sanitized.
 
-### Bước 7 — Kiểm tra Filter/Servlet/JVM
+### Step 7 — Check Filters, Servlets, and JVM
 
-- Authentication/CSRF/cookie/session.
-- Exceptions và application traces.
+- Auth/CSRF/cookies/sessions.
+- Exceptions and application traces.
 - JVM CPU/GC/heap/RSS.
-- Thread dumps/JMX nếu phù hợp và có quyền.
+- Thread dumps/JMX where appropriate and authorized.
 
-### Bước 8 — Kiểm tra downstream
+### Step 8 — Check Downstream Dependencies
 
-DB pool/waits/SQL, cache/Redis/session store, message queue, external HTTP clients, egress DNS/TLS. Xác định component đầu tiên trễ/lỗi với bằng chứng.
+DB pool/waits/SQL, cache/Redis/session stores, message queues, external HTTP clients, and egress DNS/TLS. Identify the first slow/failing dependency with evidence.
 
-### Bước 9 — Mitigation có rollback và đo lại
+### Step 9 — Apply Reversible Mitigation and Re-Measure
 
-Chọn biện pháp ít rủi ro nhất theo quyền: traffic shift, disable canary, rollback, shed load, scale có capacity, fix bad health rule. Đo user-visible error rate, p95/p99, session continuity sau hành động; không coi restart là root cause.
+Pick the lowest-risk authorized action: traffic shift, canary disable, rollback, load shedding, capacity scaling, or fixing broken health checks. Measure user-visible error rates, p95/p99, and session continuity afterward; never treat restarts as root causes.
 
-### Bước 10 — Lưu kết quả và hành động phòng ngừa
+### Step 10 — Document Findings and Prevention
 
-Viết timeline; phân biệt trigger, root cause, contributing factors, impact và detection gaps. Tạo alert, test regression, cải thiện runbook và hạn chế secret exposure trong artifacts.
+Write the timeline; distinguish trigger, root cause, contributing factors, impact, and detection gaps. Add alerts, regression tests, runbook updates, and audit artifacts for secret exposure.
 
 ## 34. Lab 1: DNS → TCP → TLS → HTTP
 
-**Mục tiêu:** phân biệt lỗi DNS, không kết nối được TCP, TLS validation fail và HTTP response error.
+**Goal:** distinguish DNS failure, TCP refusal/timeout, TLS validation failure, and HTTP error responses.
 
-**Phạm vi:** chỉ lab/staging được quản lý. Chuẩn bị một host tên `shop-staging.example.test` được ánh xạ tới hệ thống test do nhóm vận hành sở hữu, có HTTPS health endpoint hợp lệ. Các tên/IP trong bài là placeholders; không yêu cầu chạy lệnh tới chúng ngoài một lab đã provision.
+**Scope:** managed lab/staging only. Prepare `shop-staging.example.test` mapped to a team-owned test system exposing an HTTPS health endpoint. Hostnames/IPs here are placeholders; never run commands against them outside a provisioned lab.
 
-### 34.1. Bước thực hiện
+### 34.1. Steps
 
-1. Ghi expected DNS records và upstream IP.
-2. Chạy `getent ahosts` hoặc `dig`, so với expected records.
-3. Chạy TCP connect probe tới target 443 trong thời hạn ngắn.
-4. Chạy `openssl s_client` với `-servername` và certificate verification.
-5. Chạy `curl` GET có `--connect-timeout`/`--max-time`.
-6. So endpoint public với IP test bằng `--resolve` nhưng giữ URL hostname.
-7. Ghi request method/path, HTTP status, connect/TLS/TTFB timing.
-8. Đổi một yếu tố **trong môi trường lab** (ví dụ DNS test record sai, listener stop, certificate staging cố ý sai) và xem symptom khác nhau.
-9. Khôi phục lab và xác minh health PASS.
+1. Record expected DNS records and upstream IP.
+2. Run `getent ahosts` or `dig` and compare against expected records.
+3. Run a short-timeout TCP connect probe to port 443.
+4. Run `openssl s_client` with `-servername` and certificate verification.
+5. Run `curl` GET with `--connect-timeout` and `--max-time`.
+6. Compare the public endpoint against the test IP via `--resolve` while keeping the URL hostname.
+7. Record method/path, HTTP status, and connect/TLS/TTFB timings.
+8. Fault-inject one factor **in the lab** (wrong test DNS record, stopped listener, intentionally wrong staging cert) and observe differing symptoms.
+9. Restore the lab and confirm health passes.
 
-### 34.2. Bảng kết quả mẫu
+### 34.2. Sample Results Table
 
-| Fault trong lab | Bằng chứng kỳ vọng | Lớp cần điều tra |
+| Lab fault | Expected evidence | Layer to investigate |
 |---|---|---|
-| DNS record không tồn tại | Resolver error, chưa có IP | DNS |
-| Host đúng nhưng không listener | TCP refused | Listener/port |
+| Missing DNS record | Resolver error, no IP returned | DNS |
+| Valid host, no listener | TCP refused | Listener/port |
 | Network policy drop | Connect timeout | Route/ACL/network |
-| Server trả cert sai SNI | TLS verification fail | TLS/SNI/certificate |
-| TLS pass, HTTP 404 | Có response HTTP | Route/Context/application |
-| TLS pass, HTTP 200 | Đường cơ bản tới endpoint hoạt động | Cần test chức năng thật |
+| Server returns wrong-SNI cert | TLS verification fails | TLS/SNI/certificate |
+| TLS passes, HTTP 404 | HTTP response received | Route/Context/application |
+| TLS passes, HTTP 200 | Basic path to endpoint works | Still needs functional checks |
 
-**Bài học:** Không sửa Servlet để chữa một DNS NXDOMAIN hoặc certificate SAN mismatch.
+**Lesson:** Do not edit Servlets to fix a DNS `NXDOMAIN` or certificate SAN mismatch.
 
-## 35. Lab 2: proxy route sai và health check bị 503
+## 35. Lab 2: Broken Proxy Route and 503 Health Check
 
-Topology hai hop:
+Two-hop topology:
 
 ~~~text
 Test client
@@ -1259,33 +1259,33 @@ Tomcat :8080, Context /shop
 GET /shop/health/ready
 ~~~
 
-### 35.1. Kịch bản A — rewrite path
+### 35.1. Scenario A — Path Rewrite
 
-1. Trong reverse proxy lab, tạo rule đưa `/api/orders` thành `/orders`.
-2. Tomcat app thật chạy `/shop/orders`.
-3. GET qua proxy trả 404; GET trực tiếp đúng Context trả 200.
-4. Ghi evidence ở proxy access log, Tomcat AccessLogValve và Context startup logs.
-5. Sửa rewrite thành `/shop/orders`, thử lại.
-6. Kiểm tra thêm redirects và cookies nếu ứng dụng có authentication.
+1. In the lab reverse proxy, add a rule rewriting `/api/orders` to `/orders`.
+2. Tomcat serves `/shop/orders`.
+3. GET via proxy returns 404; direct GET to the right Context returns 200.
+4. Capture evidence from proxy access logs, Tomcat `AccessLogValve`, and Context startup logs.
+5. Fix the rewrite to `/shop/orders` and retest.
+6. Also inspect redirects and cookies if authentication is enabled.
 
-### 35.2. Kịch bản B — health path
+### 35.2. Scenario B — Health Path
 
-1. LB probe nhầm `/health/ready` trong khi app ở `/shop/health/ready`.
-2. Xác nhận LB đánh dấu target unhealthy.
-3. Xác minh direct correct path 200 và wrong path 404.
-4. Thay probe path bằng correct internal URL theo approval.
-5. Đợi LB ghi nhận healthy, assert requests được route.
-6. Viết regression test kiểm tra health path trong deploy contract.
+1. LB probes `/health/ready` by mistake while the app serves `/shop/health/ready`.
+2. Confirm the LB marks targets unhealthy.
+3. Confirm direct correct path returns 200 while wrong path returns 404.
+4. Update the probe path to the right internal URL with approval.
+5. Wait for the LB to mark targets healthy and assert traffic routes properly.
+6. Add a regression test asserting the health path in the deploy contract.
 
-### 35.3. Tiêu chí PASS
+### 35.3. Pass Criteria
 
-- Người học giải thích được tại sao 503 được tạo ở LB, còn 404 được thấy tại upstream probe.
-- Không kết luận DB/GC lỗi khi evidence chỉ tới path mismatch.
-- Không xóa Context hay disable health checks để che lỗi.
+- Explain why 503 came from the LB while 404 appeared at the upstream probe.
+- Avoid blaming DB or GC when evidence shows a path mismatch.
+- Never delete Contexts or disable health checks to hide errors.
 
-## 36. Lab 3: 504 do upstream chậm và nghẽn dependency
+## 36. Lab 3: 504 from Slow Upstream and Dependency Bottleneck
 
-**Mục tiêu:** minh họa end-to-end timeout chain, không cần DB production. Dùng một mock dependency server nội bộ với bounded delay hoặc application lab đã chuẩn bị.
+**Goal:** demonstrate an end-to-end timeout chain without touching production DBs. Use an internal mock dependency with a bounded delay or a prepared lab app.
 
 ### 36.1. Topology
 
@@ -1299,184 +1299,184 @@ Reverse proxy timeout 7s
 Tomcat lab app -> Fake downstream API delay 9s
 ~~~
 
-Timeout values là **giả định để thực hành**, không phải SLO production.
+Timeout numbers are **practice assumptions**, not production SLOs.
 
-### 36.2. Quy trình
+### 36.2. Procedure
 
-1. Bật một endpoint test có thể tạo delay có giới hạn, không dùng token hoặc dữ liệu thật.
-2. Giới hạn concurrency và tổng số requests để tránh DoS.
-3. Gửi một request có client timeout 5 giây.
-4. Ghi client timeout; Tomcat/app có thể vẫn tiếp tục xử lý.
-5. Gửi request khác cho phép client chờ lâu hơn proxy; quan sát proxy có thể trả 504 tại 7 giây.
-6. Trong app logs/tracing, ghi thời gian fake dependency và khi backend hoàn tất.
-7. Thay dependency delay từ 9s xuống 100ms, đo response sau đó.
-8. Thử một giới hạn concurrency nhỏ trong lab và xem queue/p99.
-9. Kết thúc, tắt fault injection endpoint và dọn dữ liệu.
+1. Enable a bounded-delay test endpoint using no real tokens or data.
+2. Cap concurrency and total requests to avoid self-DoS.
+3. Send a request with a 5-second client timeout.
+4. Observe the client timing out while Tomcat/app may continue running.
+5. Send another request allowing the client to wait longer than the proxy; observe the proxy returning 504 at 7 seconds.
+6. Record fake dependency duration and backend completion time in app logs/traces.
+7. Lower dependency delay from 9s to 100ms and re-measure responses.
+8. Test a small lab concurrency cap and watch queueing/p99.
+9. Disable the fault-injection endpoint and clean up afterward.
 
-### 36.3. Tiêu chí PASS
+### 36.3. Pass Criteria
 
-- Phân biệt client timeout, proxy 504 và Tomcat `connectionTimeout`.
-- Không mặc định “proxy 504” nghĩa Connector không accept được TCP.
-- Biết vì sao retry không idempotent làm trầm trọng sự cố.
-- Có timeline cùng timezone từ ít nhất hai lớp.
-- Không tăng vô hạn `maxThreads` hoặc proxy timeout để né nguyên nhân.
+- Distinguish client timeout, proxy 504, and Tomcat `connectionTimeout`.
+- Never assume “proxy 504” means the Connector cannot accept TCP.
+- Explain why non-idempotent retries worsen outages.
+- Produce a timezone-aligned timeline across at least two layers.
+- Avoid raising `maxThreads` or proxy timeouts endlessly to dodge the root cause.
 
-## 37. Lab 4: JVM/Connector health và thread dump
+## 37. Lab 4: JVM/Connector Health and Thread Dumps
 
-**Mục tiêu:** quan sát sự khác biệt giữa workload CPU-bound, blocking dependency và idle workers bằng Tomcat lab, không tác động production.
+**Goal:** observe differences between CPU-bound work, blocking dependencies, and idle workers in a Tomcat lab without impacting production.
 
 ### 37.1. Setup
 
-- Một Tomcat test server có Context `/shop` và một endpoint tạo việc giả có giới hạn.
-- Monitoring JVM CPU/GC, Connector busy threads, requests và latency.
-- Quyền dùng `jcmd` trên test JVM.
-- Không có workload ngoài lab.
+- Test Tomcat server with Context `/shop` and a bounded synthetic-work endpoint.
+- Monitoring for JVM CPU/GC, Connector busy threads, requests, and latency.
+- Permission to run `jcmd` against the test JVM.
+- Zero non-lab traffic.
 
-### 37.2. Quan sát
+### 37.2. Observations
 
-1. Khi idle, ghi `currentThreadsBusy`, thread count, CPU và GC baseline.
-2. Chạy bounded blocking fake downstream calls, ghi pending waits và thread dumps.
-3. Chạy bounded CPU calculation, so CPU với latency/traces.
-4. Nếu có shared Executor, xác định Executor MBean thay vì mặc định Connector `maxThreads`.
-5. Kiểm tra một request với `jcmd Thread.print` trong lab, xác định stack đang chờ hay chạy.
-6. Dừng workload, quan sát metrics trở về baseline.
-7. Xác nhận threads/process/ports được dọn.
+1. While idle, record baseline `currentThreadsBusy`, thread count, CPU, and GC.
+2. Run bounded blocking fake downstream calls; record pending waits and thread dumps.
+3. Run bounded CPU calculations; compare CPU against latencies/traces.
+4. If using a shared Executor, inspect the Executor MBean rather than assuming Connector `maxThreads`.
+5. Capture `jcmd Thread.print` in the lab and identify waiting vs. running stacks.
+6. Stop load and watch metrics return to baseline.
+7. Confirm threads, processes, and ports are cleaned up.
 
-### 37.3. Hỏi đáp tự kiểm
+### 37.3. Self-Check Questions
 
-- Nếu busy threads cao nhưng CPU thấp, những nguyên nhân nào có thể (DB waits, locks, network)?
-- Nếu CPU cao nhưng busy threads thấp, có thể GC, background job hay task khác đang chạy không?
-- Nếu memory RSS vượt container limit nhưng heap chưa đầy, còn thành phần native nào cần xem?
-- Nếu JVM bị OOMKilled, tại sao có thể không xuất hiện Java OOME?
-- Nếu worker pool dùng Executor hoặc virtual threads, vì sao cách diễn giải `maxThreads` thay đổi?
+- If busy threads are high yet CPU is low, what causes fit (DB waits, locks, network)?
+- If CPU is high yet busy threads are low, could GC, background jobs, or another task be running?
+- If RSS exceeds container limits while heap is not full, what native regions must you check?
+- If the JVM is `OOMKilled`, why might no Java OOME appear?
+- If the worker pool uses an Executor or virtual threads, how does interpreting `maxThreads` change?
 
-Không lấy heap dump trên JVM người dùng thật cho bài lab; chỉ dùng dữ liệu giả được phép.
+Never take heap dumps on a live user JVM for a lab exercise; use authorized dummy data only.
 
-## 38. Lab 5: session, authentication và cookie path
+## 38. Lab 5: Sessions, Authentication, and Cookie Paths
 
-**Mục tiêu:** khoanh vùng login loop/403 và mất session giữa proxy/Servlet/Session Manager.
+**Goal:** isolate login loops/403s and session drops across proxy, Servlet, and Session Manager.
 
-### 38.1. Kịch bản test
+### 38.1. Test Scenarios
 
-1. Dùng staging app có `/shop/login` và `/shop/profile`, test account vô hại.
-2. Xác minh authentication response, cookie flags và redirect path qua HTTPS.
-3. Kiểm tra app thấy `getScheme()`/`isSecure()` đúng sau proxy.
-4. Dùng public URL và internal URL với Host/path nhất quán; **không in raw cookie**.
-5. Tạo request GET/POST có CSRF test token theo framework; phân biệt 401 và 403.
-6. Nếu có hai Tomcat nodes, kiểm tra sticky route/session store hoặc replication bằng session marker giả.
-7. Thử planned failover trên lab, xem marker có được giữ.
-8. Khôi phục cấu hình, xóa test accounts/cookies và đóng debug endpoints.
+1. Use a staging app with `/shop/login` and `/shop/profile` plus a harmless test account.
+2. Verify auth responses, cookie flags, and redirect paths over HTTPS.
+3. Verify the app sees accurate `getScheme()`/`isSecure()` behind the proxy.
+4. Test both public and internal URLs with consistent Host/path; **never print raw cookies**.
+5. Send GET/POST requests with test CSRF tokens per framework; separate 401 from 403.
+6. With two Tomcat nodes, verify sticky routing/session store or replication using a synthetic session marker.
+7. Run a planned failover drill in the lab and confirm whether the marker survives.
+8. Restore configs, remove test accounts/cookies, and close debug endpoints.
 
-### 38.2. Kết quả cần ghi
+### 38.2. Results to Record
 
-| Chuyển đổi | Kết quả | Hướng phân tích |
+| Transition | Outcome | Analysis direction |
 |---|---|---|
-| HTTP→HTTPS public | Redirect đúng public host/scheme | Proxy/RemoteIpValve |
-| Login thành công | Session cookie đúng flags | Security/Servlet |
-| Request tiếp theo | Cookie được browser gửi đúng Path | Cookie scope |
-| POST với token invalid | 403 theo policy | CSRF |
-| Node A→B | State đúng theo replication design | Session continuity |
-| Logout | Session invalidated theo contract | App/security |
+| Public HTTP→HTTPS | Redirects to right public host/scheme | Proxy / `RemoteIpValve` |
+| Successful login | Session cookie sets proper flags | Security / Servlet |
+| Next request | Browser sends cookie on right Path | Cookie scope |
+| POST with invalid token | 403 per policy | CSRF |
+| Node A→B | State matches replication design | Session continuity |
+| Logout | Session invalidated per contract | App / security |
 
-Nếu chỉ thử `curl`, cần ghi rõ không kiểm chứng đầy đủ browser SameSite policy. Với cross-site SSO, nên bổ sung browser automation khi có quyền.
+If testing with `curl` alone, note that `curl` does not fully validate browser `SameSite` rules. For cross-site SSO, add authorized browser testing.
 
-## 39. Ma trận tra cứu nhanh: triệu chứng → phép thử tiếp theo
+## 39. Quick Lookup Matrix: Symptom → Next Diagnostic Check
 
-| Triệu chứng ban đầu | Phép thử ít xâm lấn tiếp theo | Không được kết luận vội |
+| Initial symptom | Least-intrusive next check | Do not jump to conclusions |
 |---|---|---|
-| `Could not resolve host` | DNS A/AAAA/CNAME và resolver view | Tomcat sập |
-| `Connection refused` | Kiểm tra listener IP:port và target group | Ứng dụng ném exception |
-| Connect timeout | Network route/ACL, LB target health | Chỉ do DNS |
-| TLS verify error | SNI/SAN/CA/chain/expiry | Bỏ kiểm tra chứng chỉ sẽ an toàn |
-| TLS `wrong version number` | Đúng protocol với port không? | Servlet mapping sai |
-| HTTP 502 | LB upstream connect/response logs | Tomcat chắc chắn đang down |
-| HTTP 503 | Xác định ai tạo 503 và target healthy count | Chỉ do overload |
-| HTTP 504 | So LB read timeout, Tomcat access log và DB trace | Chỉ do proxy quá ngắn |
-| HTTP 404 | Host/Context/Servlet mapping và proxy rewrite | App code không tồn tại |
-| HTTP 400 | Connector parsing/log và request bytes đã sanitize | Ứng dụng validation |
-| HTTP 401 | Credential/session/auth chain | Network bị chặn |
-| HTTP 403 | CSRF/Realm/Filter/WAF/RemoteCIDR | Mở tất cả quyền để test |
-| HTTP 413 | Proxy limit, Tomcat form parsing, multipart | Một property sửa được hết |
-| Login loop | Public scheme, forwarded headers, Cookie Path/SameSite | Chỉ cần tắt Secure cookie |
-| 200 nhưng body sai | Cache/version/session/route-specific behavior | Sự cố đã kết thúc |
-| p99 tăng, CPU thấp | Thread dump, JDBC wait, network latency | Phải tăng CPU |
-| p99 tăng, CPU cao | GC logs, CPU sampling, hot code path | Phải tăng heap |
-| Process restart liên tục | OOMKilled, probes, crash logs | JVM heap OOME chắc chắn |
-| Có PID nhưng port không open | Connector startup/bind errors | App sẵn sàng |
-| App log im lặng | LB/access log/Connector path, logging config | Request chưa tới host |
-| Một pod lỗi | So version/config/port/network/CPU/GC | Phải rollback toàn hệ thống |
-| Sau deploy mất session | Sticky/replication/store/cookie | Proxy route chắc chắn sai |
-| Chỉ POST fail | CSRF/multipart/body limits/idempotency | TCP lỗi |
-| Chỉ IPv6 fail | AAAA/IPv6 route/ACL | Tắt IPv6 tất cả nơi |
-| Chỉ upload fail | Proxy size, temp disk, multipart parser | Business logic không liên quan |
+| `Could not resolve host` | DNS A/AAAA/CNAME and resolver view | Tomcat crashed |
+| `Connection refused` | Inspect listener IP:port and target group | App threw an exception |
+| Connect timeout | Network route/ACL, LB target health | DNS only |
+| TLS verify error | SNI/SAN/CA/chain/expiry | Disabling cert verification is safe |
+| TLS `wrong version number` | Does protocol match the port? | Bad Servlet mapping |
+| HTTP 502 | LB upstream connect/response logs | Tomcat is definitely down |
+| HTTP 503 | Identify 503 emitter and healthy target count | Overload only |
+| HTTP 504 | Compare LB read timeout, Tomcat access log, DB trace | Proxy timeout simply too short |
+| HTTP 404 | Host/Context/Servlet mappings and proxy rewrites | App code missing |
+| HTTP 400 | Connector parser/logs and sanitized request bytes | App validation |
+| HTTP 401 | Credentials/session/auth chain | Network blocked |
+| HTTP 403 | CSRF/Realm/Filter/WAF/`RemoteCIDR` | Open all permissions to test |
+| HTTP 413 | Proxy limits, Tomcat form parsing, multipart | One property fixes everything |
+| Login loop | Public scheme, forwarded headers, Cookie Path/SameSite | Just turn off `Secure` cookie |
+| 200 with wrong body | Cache/version/session/route-specific behavior | Incident is over |
+| p99 climbs, CPU low | Thread dump, JDBC waits, network latency | Need more CPU |
+| p99 climbs, CPU high | GC logs, CPU sampling, hot code paths | Need larger heap |
+| Constant restarts | `OOMKilled`, probes, crash logs | Definitely JVM heap OOME |
+| PID alive, port closed | Connector startup/bind errors | App is ready |
+| Silent app logs | LB/access logs/Connector path, logging config | Request never reached host |
+| Single Pod failing | Compare version/config/port/network/CPU/GC | Roll back the whole cluster |
+| Sessions lost post-deploy | Sticky/replication/store/cookies | Proxy route definitely wrong |
+| Only POST fails | CSRF/multipart/body limits/idempotency | TCP failure |
+| Only IPv6 fails | AAAA/IPv6 routes/ACLs | Turn off IPv6 everywhere |
+| Only uploads fail | Proxy size, temp disk, multipart parser | Business logic uninvolved |
 
-Ma trận dùng để chọn **phép thử tiếp theo**, không thay incident investigation. Nếu có hai symptom xảy ra cùng thời điểm nhưng từ hai request paths, phải liên kết bằng timeline/node ID trước khi gom thành một nguyên nhân.
+Use this matrix to pick the **next check**, not to replace incident investigation. When two symptoms coincide across distinct request paths, correlate timelines and node IDs before assuming a single cause.
 
-## 40. Checklist production trước và trong incident
+## 40. Production Checklist Before and During Incidents
 
-### Chuẩn bị sẵn
+### Pre-Incident Readiness
 
-- [ ] Sơ đồ request path từ client tới database có DNS, TLS termination, LB, Connector, Context và dependencies.
-- [ ] Inventory các Host/Context/Connector/ports, app versions và owners.
-- [ ] Biết health endpoints, readiness vs liveness semantics và LB threshold.
-- [ ] Có correlation request ID đi qua proxy/Tomcat/app và downstream.
-- [ ] Access logs chứa status, route, duration, node ID theo privacy policy.
-- [ ] Có dashboard errors, latency p95/p99, traffic, saturation.
-- [ ] Có metric Connector workers/connections/Executor, JVM CPU/GC/RSS.
-- [ ] Có metric DB pool active/idle/pending, slow queries và cache/session store.
-- [ ] Có policy bảo vệ diagnostics/heap/thread dumps và phân quyền JMX.
-- [ ] Có runbook rollback/canary, health test, session drain và escalation.
-- [ ] Có synthetic test cho public HTTPS, business read-only và authentication.
-- [ ] Có alert khi LB unhealthy targets tăng hoặc Tomcat Context không start.
+- [ ] Request path diagram from client to database covering DNS, TLS termination, LB, Connector, Context, and dependencies.
+- [ ] Inventory of Hosts, Contexts, Connectors/ports, app versions, and owners.
+- [ ] Known health endpoints, readiness vs. liveness semantics, and LB thresholds.
+- [ ] Correlation request IDs flowing across proxy, Tomcat, app, and downstream.
+- [ ] Access logs capturing status, route, duration, and node ID under privacy policy.
+- [ ] Dashboards for errors, p95/p99 latency, traffic, and saturation.
+- [ ] Metrics for Connector workers/connections/Executor and JVM CPU/GC/RSS.
+- [ ] Metrics for DB pool active/idle/pending, slow queries, and cache/session stores.
+- [ ] Security policies governing diagnostics/heap/thread dumps and JMX access.
+- [ ] Runbooks for rollback/canary, health checks, session drain, and escalation.
+- [ ] Synthetic tests for public HTTPS, read-only business flows, and auth.
+- [ ] Alerts when LB unhealthy targets rise or Tomcat Contexts fail to start.
 
-### Khi sự cố diễn ra
+### During an Incident
 
-- [ ] Ghi time window, timezone, user impact, route, request ID, release và node.
-- [ ] Không đoán root cause chỉ từ một HTTP status.
-- [ ] Xác định DNS/TCP/TLS trước khi đi sâu Servlet.
-- [ ] So public route và approved direct upstream với request tương đương.
-- [ ] Xác định response 502/503/504 do lớp nào tạo.
-- [ ] Kiểm tra Listener bind, protocol, health target và proxy rewrite.
-- [ ] Kiểm tra Context/Host/Servlet mapping, Filter/Realm/session.
-- [ ] So app logs với proxy/access logs theo cùng request/timestamp.
-- [ ] Kiểm tra JVM threads/GC/memory chỉ khi evidence chỉ hướng đó.
-- [ ] Kiểm tra dependencies và connection pools nếu threads đang chờ.
-- [ ] Phân biệt client/proxy/Connector/Servlet/DB timeouts.
-- [ ] Không tắt TLS verification, auth/CSRF hoặc công khai AJP/JMX để debug.
-- [ ] Không in cookie, token, raw session ID hoặc confidential request body.
-- [ ] Các lệnh thử nghiệm đều có timeout/phạm vi được phép và tránh production load.
-- [ ] Mitigation được người có thẩm quyền quyết định và có rollback.
-- [ ] Đo user-visible health và error rate sau mỗi thay đổi.
+- [ ] Record time window, timezone, user impact, route, request ID, release, and node.
+- [ ] Never guess root cause from an HTTP status alone.
+- [ ] Verify DNS/TCP/TLS before diving into Servlets.
+- [ ] Compare public routes against approved direct upstreams using equivalent requests.
+- [ ] Determine which layer emitted 502/503/504.
+- [ ] Inspect listener bindings, protocols, health targets, and proxy rewrites.
+- [ ] Inspect Context/Host/Servlet mappings and Filter/Realm/session state.
+- [ ] Correlate app logs with proxy/access logs by request ID and timestamp.
+- [ ] Inspect JVM threads/GC/memory only when evidence points there.
+- [ ] Inspect dependencies and connection pools if threads are waiting.
+- [ ] Distinguish client, proxy, Connector, Servlet, and DB timeouts.
+- [ ] Never disable TLS verification, auth/CSRF, or expose AJP/JMX to debug.
+- [ ] Never print cookies, tokens, raw session IDs, or confidential bodies.
+- [ ] Bound all test commands with timeouts and approved scope to protect production load.
+- [ ] Ensure mitigations are authorized and rollback-ready.
+- [ ] Measure user-visible health and error rates after each change.
 
-### Sau khôi phục
+### Post-Recovery
 
-- [ ] Biết **trigger**, **root cause** và contributing factors với evidence.
-- [ ] Có timeline “last known good → first bad → mitigation → recovered”.
-- [ ] Có test regression cho routing/timeout/Servlet hoặc dependency root cause.
-- [ ] Có kế hoạch bổ sung metrics/traces nếu lần này thiếu bằng chứng.
-- [ ] Rà soát logs/dumps đã lưu với retention/access policy.
-- [ ] Không coi restart hoặc rollback là giải thích root cause.
-- [ ] Cập nhật runbook, ownership và cảnh báo theo bài học thực tế.
+- [ ] Document **trigger**, **root cause**, and contributing factors backed by evidence.
+- [ ] Produce a “last known good → first bad → mitigation → recovered” timeline.
+- [ ] Add regression tests covering the routing, timeout, Servlet, or dependency root cause.
+- [ ] Plan metric/trace additions where evidence was missing.
+- [ ] Audit saved logs/dumps against retention and access policies.
+- [ ] Never treat a restart or rollback as a root-cause explanation.
+- [ ] Update runbooks, ownership, and alerts from real lessons learned.
 
-## 41. Mẫu postmortem và báo cáo khoanh vùng
+## 41. Postmortem and Isolation Report Template
 
 ~~~markdown
 # Incident Review: INC-EXAMPLE
 
-## Tác động
+## Impact
 - Service / SLO:
-- Thời điểm bắt đầu/kết thúc (UTC):
-- Tỷ lệ requests/users bị ảnh hưởng:
+- Start/end timestamps (UTC):
+- Proportion of requests/users affected:
 - Data integrity / security impact:
 
-## Triệu chứng quan sát
+## Observed Symptoms
 - Public status/latency:
 - Affected methods/routes:
 - Affected nodes/regions:
 
-## Bằng chứng theo hop
+## Hop-by-Hop Evidence
 - DNS:
-- TCP and listener:
+- TCP and listeners:
 - TLS:
 - LB route/health and upstream timings:
 - Tomcat Connector/Context:
@@ -1491,13 +1491,13 @@ Ma trận dùng để chọn **phép thử tiếp theo**, không thay incident i
 - Mitigation:
 - Recovery verified:
 
-## Phân tích
+## Analysis
 - Trigger:
 - Root cause:
 - Contributing factors:
 - Hypotheses ruled out:
 
-## Phục hồi và ngăn tái diễn
+## Recovery and Prevention
 - Actions taken / owner:
 - Validation / metric comparison:
 - Regression tests:
@@ -1505,59 +1505,58 @@ Ma trận dùng để chọn **phép thử tiếp theo**, không thay incident i
 - Follow-ups and due dates:
 ~~~
 
-Đừng điền giả số liệu cho một incident thật. Nếu một đoạn chưa có evidence, ghi **“chưa xác minh”** và mô tả phép thử cần làm, không biến giả thuyết thành sự thật.
+Never fabricate numbers in a real incident report. Where evidence is missing, write **“unverified”** and specify the follow-up check rather than presenting hypotheses as facts.
 
-### 41.1. Bằng chứng đủ mạnh là gì?
+### 41.1. What Makes Evidence Strong Enough?
 
-Một nhận định root cause đáng tin thường có:
+A credible root-cause finding normally has:
 
-1. Timeline phù hợp.
-2. Mechanism giải thích được symptom.
-3. Evidence quan sát trực tiếp ở nơi xảy ra lỗi.
-4. Một đối chứng hoặc thay đổi làm symptom biến mất.
-5. Không bỏ qua giả thuyết cạnh tranh quan trọng.
-6. Follow-up test giúp tái hiện hoặc ngăn tái diễn.
+1. A matching timeline.
+2. A mechanism explaining the symptom.
+3. Direct evidence observed at the failing layer.
+4. A control comparison or targeted change making the symptom disappear.
+5. No major competing hypotheses left unaddressed.
+6. A follow-up test reproducing or preventing recurrence.
 
-Ví dụ “502 do Connector chỉ bind loopback” mạnh hơn “502 do Tomcat yếu”, vì `ss`, LB connect error và thay đổi bind có thể được kiểm chứng độc lập.
+For example, “502 caused by Connector binding loopback only” is far stronger than “502 because Tomcat was weak,” because `ss`, LB connect errors, and changing the bind address are independently verifiable.
 
-## 42. Kết quả cần đạt sau bài học
+## 42. Learning Outcomes
 
-Người học có thể:
+Learners can:
 
-1. Vẽ đường request từ DNS/TCP/TLS qua LB, Tomcat Connector/Mapper/Filter/Servlet đến JVM và dependencies.
-2. Tách symptom khỏi root cause và thiết lập time window, request ID, blast radius.
-3. Dùng `dig`, `getent`, `ss`, `curl`, `openssl s_client` một cách ít xâm lấn trên môi trường được phép.
-4. Hiểu `curl` các mốc DNS/TCP/TLS/TTFB/total không phải các duration cộng độc lập.
-5. Phân biệt `Connection refused`, connect timeout, TLS handshake error và HTTP status.
-6. Xác định nơi tạo 400/401/403/404/502/503/504 bằng proxy/access/app logs.
-7. So public URL với approved direct upstream để tìm proxy route/rewrite/health lỗi.
-8. Đọc đúng `maxThreads`, `maxConnections`, `acceptCount`, shared Executor và timeouts.
-9. Tìm Context path/Host/Servlet mapping sai mà không vội sửa business code.
-10. Phân tích login loop, CSRF/Realm/Filter, cookie/session/failover issues.
-11. Biết khi nào lấy thread dump/JMX, cách phân biệt GC/heap/native OOM và DB pool waits.
-12. Kiểm tra cgroup/container, CPU throttling, FD/disk/ports khi process vẫn sống.
-13. Dùng tracing/correlation không ghi secrets và so sánh trước/sau deployment.
-14. Giải thích vì sao rollback/restart là mitigation chứ không tự xác định root cause.
-15. Thực hiện năm lab fault-injection cô lập và viết một runbook/postmortem có evidence.
+1. Trace requests from DNS/TCP/TLS through LB, Tomcat Connector/Mapper/Filter/Servlet to JVM and dependencies.
+2. Separate symptoms from root causes and record time windows, request IDs, and blast radius.
+3. Run `dig`, `getent`, `ss`, `curl`, and `openssl s_client` minimally and safely in authorized environments.
+4. Explain why `curl` DNS/TCP/TLS/TTFB/total outputs are cumulative timestamps rather than additive durations.
+5. Distinguish `Connection refused`, connect timeouts, TLS handshake failures, and HTTP statuses.
+6. Pinpoint where 400/401/403/404/502/503/504 originated using proxy, access, and app logs.
+7. Compare public URLs against approved direct upstreams to spot proxy route/rewrite/health bugs.
+8. Interpret `maxThreads`, `maxConnections`, `acceptCount`, shared Executors, and timeouts accurately.
+9. Locate Context path/Host/Servlet mapping bugs without blindly editing business code.
+10. Analyze login loops, CSRF/Realm/Filter rules, and cookie/session/failover failures.
+11. Know when to take thread dumps/JMX and separate GC/heap/native OOMs from DB pool waits.
+12. Inspect cgroups/containers, CPU throttling, FDs, disks, and ports even when processes stay alive.
+13. Use tracing/correlation without leaking secrets and compare pre/post-deployment metrics.
+14. Explain why rollbacks/restarts are mitigations rather than root-cause diagnoses.
+15. Execute five isolated fault-injection labs and write an evidence-backed runbook/postmortem.
 
-**Kết luận:** Quy trình khoanh vùng từ mạng đến ứng dụng là một chuỗi **phép đo có định hướng**: xác định request thất bại ở đâu, chứng minh hop trước đó đã hoạt động, thu bằng chứng ở hop tiếp theo, liên kết triệu chứng với thay đổi/metrics, khôi phục theo quyền và xác nhận bằng SLO. Khi làm đúng, người vận hành tránh việc tăng `maxThreads`, bỏ TLS verification, restart JVM hay sửa code chỉ dựa vào mã 502/504 mà không có nguyên nhân.
+**Conclusion:** Isolating failures from network to application is a sequence of **targeted measurements**: prove where requests fail, prove prior hops work, collect evidence at the next hop, tie symptoms to changes and metrics, recover with authorization, and validate against SLOs. Done right, operators avoid blindly raising `maxThreads`, disabling TLS verification, restarting JVMs, or patching code solely on seeing 502/504 without knowing why.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 10.1 — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): `maxThreads`, `maxConnections`, `acceptCount`, `connectionTimeout`, `keepAliveTimeout`, request parsing và limits.
-- [Apache Tomcat 10.1 — Valve Component](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): `AccessLogValve`, `RemoteIpValve`, access restrictions, forwarded metadata và log patterns.
-- [Apache Tomcat 10.1 — Executor Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): shared Executor, worker threads và limits.
-- [Apache Tomcat 10.1 — Engine](https://tomcat.apache.org/tomcat-10.1-doc/config/engine.html): Engine/defaultHost và request routing.
-- [Apache Tomcat 10.1 — Host](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): virtual host mapping và deployments.
-- [Apache Tomcat 10.1 — Context](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context path, lifecycle, deployment configuration.
-- [Apache Tomcat 10.1 — SSL/TLS How-To](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html): certificate, TLS Connector và SSLHostConfig.
-- [Apache Tomcat 10.1 — Monitoring and Management](https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html): JMX metrics và runtime diagnostics.
-- [Apache Tomcat 10.1 — Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI, application và container logging.
-- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): Connector exposure, trusted networks và hardening.
-- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): Servlet dispatch, Filters, Sessions và lifecycle.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ý nghĩa các HTTP status codes.
-- [curl manual](https://curl.se/docs/manpage.html): `--resolve`, `--connect-timeout`, `--max-time`, timing fields và TLS options.
-- [OpenSSL s_client documentation](https://docs.openssl.org/3.0/man1/openssl-s_client/): kiểm tra TLS SNI/peer certificate.
-- [JDK 21 — jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): JVM diagnostics, thread dumps, heap information và safety.
-- [Kubernetes — Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): Pod logs, restart reasons, liveness/readiness diagnostics.
-
+- [Apache Tomcat 10.1 — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): `maxThreads`, `maxConnections`, `acceptCount`, `connectionTimeout`, `keepAliveTimeout`, request parsing, and limits.
+- [Apache Tomcat 10.1 — Valve Component](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): `AccessLogValve`, `RemoteIpValve`, access restrictions, forwarded metadata, and log patterns.
+- [Apache Tomcat 10.1 — Executor Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): shared Executor, worker threads, and limits.
+- [Apache Tomcat 10.1 — Engine](https://tomcat.apache.org/tomcat-10.1-doc/config/engine.html): Engine/`defaultHost` and request routing.
+- [Apache Tomcat 10.1 — Host](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): virtual host mapping and deployments.
+- [Apache Tomcat 10.1 — Context](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context path, lifecycle, and deployment config.
+- [Apache Tomcat 10.1 — SSL/TLS How-To](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html): certificates, TLS Connectors, and `SSLHostConfig`.
+- [Apache Tomcat 10.1 — Monitoring and Management](https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html): JMX metrics and runtime diagnostics.
+- [Apache Tomcat 10.1 — Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI, application, and container logging.
+- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): Connector exposure, trusted networks, and hardening.
+- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): Servlet dispatch, Filters, Sessions, and lifecycle.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP status code semantics.
+- [curl manual](https://curl.se/docs/manpage.html): `--resolve`, `--connect-timeout`, `--max-time`, timing fields, and TLS options.
+- [OpenSSL s_client documentation](https://docs.openssl.org/3.0/man1/openssl-s_client/): inspecting TLS SNI/peer certificates.
+- [JDK 21 — jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): JVM diagnostics, thread dumps, heap info, and safety.
+- [Kubernetes — Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): Pod logs, restart reasons, and liveness/readiness diagnostics.

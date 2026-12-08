@@ -1,49 +1,49 @@
-# BM25, tần suất từ, độ hiếm và chuẩn hóa độ dài trường
+# BM25, Term Frequency, Inverse Document Frequency, and Field Length Normalization
 
-## 1. Vì sao hai document cùng khớp lại có thứ hạng khác nhau?
+## 1. Why Do Two Matching Documents Have Different Ranks?
 
-Giả sử người dùng tìm kiếm `"elasticsearch performance"` trong một kho tài liệu kỹ thuật. Có ba bài viết:
+Suppose a user searches for `"elasticsearch performance"` in a technical documentation repository. There are three articles:
 
-- Bài A: tiêu đề “Elasticsearch Performance Tuning”, nội dung tập trung vào tối ưu Elasticsearch.
-- Bài B: tiêu đề “Performance tips”, nội dung chỉ nhắc Elasticsearch một lần.
-- Bài C: tiêu đề “Elasticsearch”, nội dung rất dài và lặp từ performance nhiều lần.
+- Article A: title “Elasticsearch Performance Tuning”, body focused on tuning Elasticsearch.
+- Article B: title “Performance tips”, body mentions Elasticsearch only once.
+- Article C: title “Elasticsearch”, body very long and repeats the word performance many times.
 
-Cả ba document có thể khớp truy vấn, nhưng bài nào nên đứng đầu? Một hệ thống chỉ kiểm tra “có chứa từ khóa hay không” không đủ để xếp hạng tốt. Elasticsearch cần một mô hình tính điểm để đánh giá mức độ liên quan tương đối giữa document và query.
+All three documents may match the query, but which article should rank first? A system that only checks “whether a keyword is present” is not enough to rank well. Elasticsearch needs a scoring model to evaluate the relative relevance between a document and a query.
 
-Mặc định, Elasticsearch sử dụng **Okapi BM25** làm similarity cho các field hỗ trợ scoring. BM25 dựa trên ba tín hiệu chính:
+By default, Elasticsearch uses **Okapi BM25** as the similarity for fields that support scoring. BM25 relies on three primary signals:
 
-1. **Term Frequency (TF):** từ truy vấn xuất hiện bao nhiêu lần trong field của document.
-2. **Inverse Document Frequency (IDF):** từ đó phổ biến hay hiếm trong tập document.
-3. **Field Length Normalization:** tần suất từ được điều chỉnh theo độ dài field, để một từ xuất hiện trong field ngắn có thể có ý nghĩa hơn so với cùng số lần xuất hiện trong field rất dài.
+1. **Term Frequency (TF):** how many times a query term appears in the document field.
+2. **Inverse Document Frequency (IDF):** whether that term is common or rare across the document collection.
+3. **Field Length Normalization:** term frequency is adjusted by field length, so a term appearing in a short field can carry more significance than the same number of occurrences in a very long field.
 
-BM25 là một mô hình thống kê cho **relevance của văn bản**. Nó không hiểu ngữ nghĩa như con người, không tự biết sản phẩm nào bán chạy hơn và cũng không phải xác suất document đúng. Muốn kết hợp tín hiệu nghiệp vụ như độ mới, popularity hoặc chất lượng, cần thiết kế thêm query boost, function score hoặc một bước reranking.
+BM25 is a statistical model for **text relevance**. It does not understand semantics like a human, does not inherently know which product sells better, and is not the probability that a document is correct. To combine business signals such as freshness, popularity, or quality, you need to design additional query boosts, function scores, or a reranking step.
 
-Bài thuộc chương **Điểm và xếp hạng** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Nội dung nối full-text search, analyzer, Query DSL, multi-field scoring, field mapping, shard và đánh giá chất lượng tìm kiếm.
+This lesson belongs to the **Scoring and Ranking** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. Its content connects full-text search, analyzers, Query DSL, multi-field scoring, field mapping, shards, and search quality evaluation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách BM25 kết hợp TF, IDF và độ dài field.
-2. Đọc và diễn giải công thức BM25 cùng các tham số `k1` và `b`.
-3. Hiểu vai trò của norms trong việc lưu thông tin chuẩn hóa độ dài.
-4. Nhận biết ảnh hưởng của analyzer, stop words, synonyms và mapping lên điểm.
-5. Hiểu vì sao điểm có thể khác giữa các shard hoặc replica.
-6. Dùng `_explain`, `profile` và Term Vectors để chẩn đoán scoring.
-7. Điều chỉnh similarity, field boost và tín hiệu nghiệp vụ có kiểm soát.
-8. Xây bộ query đánh giá relevance thay vì chỉ nhìn một vài kết quả.
+1. Explain how BM25 combines TF, IDF, and field length.
+2. Read and interpret the BM25 formula along with the `k1` and `b` parameters.
+3. Understand the role of norms in storing length normalization information.
+4. Recognize the impact of analyzers, stop words, synonyms, and mappings on scores.
+5. Understand why scores can differ across shards or replicas.
+6. Use `_explain`, `profile`, and Term Vectors to diagnose scoring.
+7. Tune similarity, field boosts, and business signals in a controlled manner.
+8. Build a query evaluation set for relevance instead of inspecting only a few results.
 
-## 2. Từ văn bản đến điểm relevance
+## 2. From Text to Relevance Score
 
-Trước khi BM25 tính điểm, Elasticsearch phải phân tích query và document thành token. Với field `text`, analyzer thường gồm character filters, tokenizer và token filters.
+Before BM25 computes scores, Elasticsearch must analyze the query and documents into tokens. For a `text` field, an analyzer typically consists of character filters, a tokenizer, and token filters.
 
-Ví dụ:
+Example:
 
 ```text
 Document:
 "Elasticsearch improves search performance"
 
-Analyzer (minh họa):
+Analyzer (illustrative):
 elasticsearch
 improves
 search
@@ -57,103 +57,103 @@ search
 performance
 ```
 
-Các token query được so với inverted index. BM25 đánh giá từng term phù hợp trong field rồi tổng hợp thành điểm. Vì vậy, thay đổi analyzer có thể làm thay đổi:
+Query tokens are matched against the inverted index. BM25 evaluates each matching term in the field and aggregates them into a score. Therefore, changing the analyzer can change:
 
-- Token nào được index và token nào được tìm.
-- Tần suất term trong một document.
-- Số document chứa term đó.
-- Độ dài field được dùng trong normalization.
-- Số term đóng góp vào score.
+- Which tokens are indexed and which tokens are searched.
+- Term frequency within a document.
+- The number of documents containing that term.
+- The field length used in normalization.
+- The number of terms contributing to the score.
 
-Một ví dụ: nếu analyzer bỏ stop word `the`, từ này không còn đóng góp vào BM25. Nếu synonym filter mở rộng một query thành nhiều term/nhánh, số tín hiệu scoring có thể thay đổi. Nếu dùng stemming, nhiều biến thể từ có thể được chuẩn hóa về cùng một token.
+For example, if an analyzer removes the stop word `the`, that word no longer contributes to BM25. If a synonym filter expands a query into multiple terms/branches, the number of scoring signals can change. If stemming is used, multiple word variants may be normalized into the same token.
 
-**BM25 không chấm điểm trên chuỗi ký tự thô.** Nó chấm điểm các term được tạo ra bởi quá trình phân tích và các query clause mà Query DSL xây dựng.
+**BM25 does not score raw character strings.** It scores the terms produced by analysis and the query clauses constructed by Query DSL.
 
-## 3. Ba thành phần của BM25
+## 3. The Three Components of BM25
 
 ### 3.1. Term Frequency — TF
 
-Term Frequency biểu diễn số lần một term xuất hiện trong field của document. Ký hiệu thường dùng:
+Term Frequency represents how many times a term appears in a document's field. Common notation:
 
 \[
 f(t,d)
 \]
 
-Trong đó:
+Where:
 
-- \(t\): term đang xét.
-- \(d\): document.
-- \(f(t,d)\): số lần term \(t\) xuất hiện trong field của document \(d\).
+- \(t\): the term under consideration.
+- \(d\): the document.
+- \(f(t,d)\): the number of times term \(t\) appears in the field of document \(d\).
 
-Ví dụ, nếu term `elasticsearch` xuất hiện:
+For example, if the term `elasticsearch` appears:
 
-| Document | Số lần xuất hiện |
+| Document | Occurrence Count |
 |---|---:|
 | A | 1 |
 | B | 3 |
 | C | 12 |
 
-Nếu mọi yếu tố khác giống nhau, document có term xuất hiện nhiều hơn thường có tín hiệu liên quan mạnh hơn. Nhưng BM25 **không tăng điểm tuyến tính mãi theo số lần lặp**. Nó dùng TF saturation: những lần xuất hiện đầu tiên có đóng góp lớn hơn các lần lặp tiếp theo.
+All else being equal, a document with more occurrences of the term usually has a stronger relevance signal. However, BM25 **does not increase the score linearly forever with repetition count**. It uses TF saturation: early occurrences contribute more than subsequent repetitions.
 
-Ví dụ trực giác:
+Intuitive example:
 
-- Từ xuất hiện 1 lần: có tín hiệu.
-- Từ tăng từ 1 lên 2 lần: điểm có thể tăng đáng kể.
-- Từ tăng từ 20 lên 21 lần: phần điểm tăng thêm thường nhỏ hơn nhiều.
+- Term appears 1 time: provides a signal.
+- Term increases from 1 to 2 times: the score can increase noticeably.
+- Term increases from 20 to 21 times: the additional score gain is typically much smaller.
 
-Điều này tránh việc một document lặp một từ khóa hàng trăm lần luôn đứng đầu chỉ vì số lần lặp lớn.
+This prevents a document that repeats a keyword hundreds of times from always ranking at the top solely due to high repetition count.
 
 ### 3.2. Inverse Document Frequency — IDF
 
-IDF đo mức độ hiếm của term trong tập document của field. Một từ xuất hiện trong gần như mọi document thường ít phân biệt kết quả; một từ hiếm có thể giúp nhận diện document cụ thể hơn.
+IDF measures how rare a term is across the document collection for the field. A word appearing in nearly every document usually provides little differentiation among results; a rare word can help identify more specific documents.
 
-Ký hiệu:
+Notation:
 
 \[
-N = \text{số document có field}
+N = \text{number of documents containing the field}
 \]
 \[
-df(t) = \text{số document chứa term } t
+df(t) = \text{number of documents containing term } t
 \]
 
-Một dạng IDF được dùng trong BM25 của Lucene/Elasticsearch:
+A form of IDF used in Lucene/Elasticsearch BM25:
 
 \[
 IDF(t)=\ln\left(1+\frac{N-df(t)+0.5}{df(t)+0.5}\right)
 \]
 
-Ví dụ trong kho 10.000 bài viết:
+Example in a corpus of 10,000 articles:
 
-- `search` xuất hiện trong 6.000 bài: khá phổ biến, IDF thấp hơn.
-- `elasticsearch` xuất hiện trong 1.500 bài: phân biệt hơn.
-- `shard-allocation-awareness` xuất hiện trong 12 bài: rất hiếm, IDF cao hơn.
+- `search` appears in 6,000 articles: fairly common, lower IDF.
+- `elasticsearch` appears in 1,500 articles: more selective.
+- `shard-allocation-awareness` appears in 12 articles: very rare, higher IDF.
 
-Nếu một truy vấn chứa cả từ phổ biến và từ hiếm, từ hiếm có thể đóng góp nhiều vào điểm của document khớp nó. Tuy nhiên, **hiếm không đồng nghĩa luôn quan trọng**: một mã lỗi gõ sai chỉ xuất hiện trong một document cũng có IDF cao, nhưng có thể không phải ý định tìm kiếm của người dùng.
+If a query contains both a common word and a rare word, the rare word can contribute heavily to the score of documents matching it. However, **rare does not always mean important**: a typo in an error code appearing in only one document also has high IDF, yet it may not match the user's search intent.
 
 ### 3.3. Field Length Normalization
 
-BM25 điều chỉnh ảnh hưởng của TF dựa trên độ dài field. Ký hiệu:
+BM25 adjusts the impact of TF based on field length. Notation:
 
-- \(dl\): độ dài field của document hiện tại, tính theo token đã index.
-- \(avgdl\): độ dài trung bình của field trong tập document liên quan.
+- \(dl\): field length of the current document, measured in indexed tokens.
+- \(avgdl\): average field length across the relevant document collection.
 
-Nếu một term xuất hiện 3 lần trong tiêu đề 5 token, nó có thể là tín hiệu rất mạnh. Cũng 3 lần đó trong phần mô tả dài 2.000 token có thể kém đặc biệt hơn.
+If a term appears 3 times in a 5-token title, it can be a very strong signal. Those same 3 occurrences in a 2,000-token description may be less distinctive.
 
-Độ dài field không phải số byte JSON hoặc số ký tự trong `_source`. Nó liên quan đến token sau analyzer và thông tin norms được ghi khi lập chỉ mục.
+Field length is not the number of JSON bytes or character count in `_source`. It relates to tokens after analysis and the norms information recorded at index time.
 
-Ví dụ:
+Example:
 
-| Document | Độ dài field | Số lần term | Diễn giải |
+| Document | Field Length | Term Occurrences | Interpretation |
 |---|---:|---:|---|
-| A | 10 token | 2 | Term chiếm tỷ lệ tương đối lớn |
-| B | 500 token | 2 | Term ít nổi bật hơn trong field dài |
-| C | 500 token | 10 | TF cao nhưng vẫn được điều chỉnh theo độ dài |
+| A | 10 tokens | 2 | Term makes up a relatively large proportion |
+| B | 500 tokens | 2 | Term is less prominent in a long field |
+| C | 500 tokens | 10 | High TF, still adjusted by length |
 
-Length normalization giúp tránh thiên vị document dài chỉ vì chúng có nhiều cơ hội chứa term. Nó đặc biệt quan trọng với body/description dài, trong khi field ngắn như title thường có độ dài ít biến động hơn.
+Length normalization prevents favoring long documents simply because they have more opportunities to contain terms. It is especially important for long bodies/descriptions, whereas short fields like titles typically have less length variance.
 
-## 4. Công thức BM25
+## 4. The BM25 Formula
 
-Một cách viết phổ biến cho đóng góp của một query term \(t\) vào document \(d\):
+A common way to write the contribution of a query term \(t\) to document \(d\):
 
 \[
 score(t,d)=IDF(t)\cdot
@@ -161,42 +161,42 @@ score(t,d)=IDF(t)\cdot
 {f(t,d)+k_1\left(1-b+b\frac{dl}{avgdl}\right)}
 \]
 
-Với query có nhiều term, điểm tổng quát có thể xem là tổng đóng góp của các term khớp, có tính đến query/field boost và cấu trúc query:
+For a multi-term query, the overall score can be viewed as the sum of contributions from matching terms, taking query/field boosts and query structure into account:
 
 \[
 score(q,d)\approx \sum_{t\in q\cap d} boost_t\cdot score(t,d)
 \]
 
-Đây là mô hình giải thích để hiểu BM25. Query DSL phức tạp, multi-field query, phrase, Boolean logic, synonym graph, function score hoặc các loại query khác có thể kết hợp điểm theo những quy tắc riêng; không nên xem công thức rút gọn là biểu diễn toàn bộ mọi query.
+This is an explanatory model for understanding BM25. Complex Query DSL, multi-field queries, phrases, Boolean logic, synonym graphs, function scores, or other query types may combine scores according to their own rules; do not treat the simplified formula as representing every possible query.
 
-### 4.1. Ý nghĩa từng biến
+### 4.1. Meaning of Each Variable
 
-| Ký hiệu | Ý nghĩa | Tác động |
+| Symbol | Meaning | Effect |
 |---|---|---|
-| \(f(t,d)\) | Tần suất term trong field của document | Tăng TF thường tăng điểm nhưng có saturation. |
-| \(N\) | Số document có field | Tham gia tính IDF. |
-| \(df(t)\) | Số document chứa term | Càng lớn thì term càng phổ biến, IDF thường thấp. |
-| \(dl\) | Độ dài field của document | Field dài có thể bị chuẩn hóa mạnh hơn. |
-| \(avgdl\) | Độ dài trung bình field | Mốc so sánh độ dài document. |
-| \(k_1\) | Tham số saturation của TF | Điều khiển tốc độ TF tiến tới giới hạn. |
-| \(b\) | Mức độ length normalization | Điều khiển độ ảnh hưởng của \(dl/avgdl\). |
-| \(boost\) | Trọng số từ field/query | Điều chỉnh đóng góp tương đối của query clause. |
+| \(f(t,d)\) | Term frequency in the document's field | Increasing TF generally raises score, with saturation. |
+| \(N\) | Number of documents with the field | Participates in IDF calculation. |
+| \(df(t)\) | Number of documents containing the term | Larger values mean a more common term and generally lower IDF. |
+| \(dl\) | Document field length | Longer fields can be normalized down more strongly. |
+| \(avgdl\) | Average field length | Reference baseline for document length. |
+| \(k_1\) | TF saturation parameter | Controls how quickly TF approaches its limit. |
+| \(b\) | Length normalization strength | Controls the influence of \(dl/avgdl\). |
+| \(boost\) | Weight from field/query | Adjusts the relative contribution of a query clause. |
 
-### 4.2. Hai tham số mặc định quan trọng
+### 4.2. Two Important Default Parameters
 
-Elasticsearch dùng BM25 mặc định với các giá trị phổ biến:
+Elasticsearch uses default BM25 with common values:
 
-| Tham số | Mặc định | Vai trò |
+| Parameter | Default | Role |
 |---|---:|---|
-| `k1` | 1.2 | Điều khiển mức saturation của term frequency. |
-| `b` | 0.75 | Điều khiển mức chuẩn hóa theo độ dài field. |
-| `discount_overlaps` | true | Bỏ qua token overlap có position increment bằng 0 khi tính norm. |
+| `k1` | 1.2 | Controls term frequency saturation level. |
+| `b` | 0.75 | Controls field length normalization strength. |
+| `discount_overlaps` | true | Ignores overlapping tokens with position increment 0 when computing norms. |
 
-Các giá trị này là mặc định của BM25 similarity; index có thể cấu hình similarity khác hoặc tham số khác theo field. Không nên thay đổi chỉ vì thấy một công thức có tham số.
+These values are the defaults of BM25 similarity; an index can configure a different similarity or different parameters per field. Do not change them simply because a formula exposes parameters.
 
-## 5. Hiểu `k1`: term frequency saturation
+## 5. Understanding `k1`: Term Frequency Saturation
 
-Trong công thức, phần TF có dạng:
+In the formula, the TF component has the form:
 
 \[
 TF_{BM25}=
@@ -204,66 +204,66 @@ TF_{BM25}=
 {f+k_1\left(1-b+b\frac{dl}{avgdl}\right)}
 \]
 
-Giữ độ dài field bằng trung bình, phần TF tăng theo số lần xuất hiện nhưng tiến dần đến một giới hạn.
+Holding field length equal to the average, the TF component increases with occurrence count while gradually approaching a limit.
 
-### 5.1. Khi `k1` thấp
+### 5.1. When `k1` Is Low
 
-- TF nhanh chóng bão hòa.
-- Từ xuất hiện thêm nhiều lần không tăng điểm quá nhiều.
-- Hữu ích khi muốn hạn chế document nhồi từ khóa.
+- TF saturates quickly.
+- Additional occurrences of a word do not increase the score by much.
+- Useful when you want to limit keyword-stuffed documents.
 
-Nếu `k1=0`, phần tần suất gần như không còn phân biệt số lần term lặp trong document; term có khớp hay không quan trọng hơn số lần xuất hiện.
+If `k1=0`, the frequency component almost stops differentiating how many times a term repeats in a document; whether the term matches matters more than how many times it appears.
 
-### 5.2. Khi `k1` cao
+### 5.2. When `k1` Is High
 
-- TF tiếp tục tăng có ý nghĩa ở vùng tần suất cao hơn.
-- Document lặp term nhiều có thể nhận thêm điểm đáng kể.
-- Cần kiểm tra nguy cơ keyword stuffing hoặc nội dung lặp.
+- TF continues to grow meaningfully at higher frequency ranges.
+- Documents repeating a term many times can receive noticeably higher scores.
+- Need to watch out for keyword stuffing or repetitive content.
 
-### 5.3. Có nên tùy chỉnh `k1`?
+### 5.3. Should You Customize `k1`?
 
-Chỉ nên thử khi có bằng chứng từ tập truy vấn đánh giá. Nếu tên sản phẩm ngắn, TF thường ít biến động; thay đổi `k1` có thể không tạo lợi ích rõ. Với mô tả dài, saturation có thể ảnh hưởng nhiều hơn nhưng vẫn cần đánh giá relevance.
+Only experiment when you have evidence from an evaluation query set. If product names are short, TF usually varies little; changing `k1` may yield no clear benefit. For long descriptions, saturation can matter more, but relevance evaluation is still required.
 
-Không có một giá trị `k1` tối ưu cho mọi catalog, ngôn ngữ hoặc tập dữ liệu. Hãy thay đổi từng tham số, giữ lại tập truy vấn cố định và so sánh trước/sau.
+There is no single optimal `k1` value for every catalog, language, or dataset. Change one parameter at a time, keep a fixed query set, and compare before and after.
 
-## 6. Hiểu `b`: độ mạnh của length normalization
+## 6. Understanding `b`: Strength of Length Normalization
 
-Trong công thức:
+In the formula:
 
 \[
 1-b+b\frac{dl}{avgdl}
 \]
 
-`b` điều chỉnh mức độ ảnh hưởng của tỷ lệ độ dài field so với trung bình.
+`b` adjusts how strongly the ratio of field length to average length affects scoring.
 
-| Giá trị `b` | Ý nghĩa |
+| `b` Value | Meaning |
 |---:|---|
-| 0 | Không chuẩn hóa theo độ dài field. |
-| 0.75 | Mức chuẩn hóa mặc định của BM25. |
-| 1 | Chuẩn hóa đầy đủ theo tỷ lệ độ dài field trong công thức. |
+| 0 | No field length normalization. |
+| 0.75 | Default BM25 normalization level. |
+| 1 | Full normalization according to the field length ratio in the formula. |
 
-Ví dụ:
+Examples:
 
-- Field có độ dài bằng trung bình: \(dl/avgdl=1\), phần length normalization bằng 1 bất kể `b`.
-- Field dài gấp đôi trung bình: \(dl/avgdl=2\), `b` càng lớn thì độ dài càng làm giảm phần TF.
-- Field ngắn bằng một nửa trung bình: \(dl/avgdl=0.5\), `b` càng lớn thì lợi thế độ ngắn càng rõ.
+- Field length equals the average: \(dl/avgdl=1\), so the length normalization factor equals 1 regardless of `b`.
+- Field is twice the average length: \(dl/avgdl=2\); the larger `b` is, the more length reduces the TF component.
+- Field is half the average length: \(dl/avgdl=0.5\); the larger `b` is, the more pronounced the short-field advantage becomes.
 
-### 6.1. Khi nào cần điều chỉnh `b`?
+### 6.1. When Should You Adjust `b`?
 
-Có thể thử khi:
+You can experiment when:
 
-- Field có độ dài rất khác nhau giữa các document.
-- Nội dung dài thường chứa nhiều từ khóa phụ không quan trọng.
-- Field ngắn như tên sản phẩm có hành vi scoring khác body.
-- Đánh giá relevance cho thấy document ngắn đang được ưu tiên quá mức hoặc document dài bị phạt quá mạnh.
+- A field varies widely in length across documents.
+- Long content often contains many secondary, unimportant keywords.
+- Short fields such as product names behave differently in scoring from body text.
+- Relevance evaluation shows short documents are overly favored or long documents are penalized too heavily.
 
-Không nên mặc định tăng `b` để “ưu tiên title”. Cách đúng thường là tách field và dùng field boost; `b` chỉ kiểm soát độ dài **bên trong một field**, không thay thế trọng số giữa các field.
+Do not increase `b` by default to “prioritize title”. The right approach is usually to separate fields and use field boosts; `b` only controls length **within a single field**, not weights across fields.
 
-## 7. Norms: thông tin chuẩn hóa được lưu khi index
+## 7. Norms: Normalization Metadata Stored at Index Time
 
-BM25 cần thông tin về độ dài field để thực hiện normalization. Elasticsearch/Lucene lưu thông tin này dưới dạng **norms** cho các field hỗ trợ scoring.
+BM25 needs field length information to perform normalization. Elasticsearch/Lucene stores this information as **norms** for fields that support scoring.
 
-Với field `text`, `norms` mặc định được bật. Có thể tắt trong mapping:
+For `text` fields, `norms` is enabled by default. It can be disabled in the mapping:
 
 ```json
 {
@@ -278,27 +278,27 @@ Với field `text`, `norms` mặc định được bật. Có thể tắt trong 
 }
 ```
 
-Khi tắt norms:
+When norms are disabled:
 
-- Không lưu thông tin norm cho field đó.
-- Length normalization không còn được áp dụng như bình thường cho field.
-- Có thể tiết kiệm một phần bộ nhớ/index footprint.
-- Scoring có thể thay đổi vì document dài không còn bị điều chỉnh theo độ dài field như trước.
+- Norm information is not stored for that field.
+- Length normalization is no longer applied normally for the field.
+- Can save some memory/index footprint.
+- Scoring can change because long documents are no longer adjusted by field length as before.
 
-Chỉ nên tắt norms khi đã xác định field không cần length normalization hoặc scoring trên field đó không quan trọng. Không bật/tắt tùy tiện trên title/description đang được dùng để xếp hạng.
+Only disable norms when you have verified that the field does not need length normalization or that scoring on that field is unimportant. Do not toggle them arbitrarily on `title`/`description` fields used for ranking.
 
-Norms là metadata scoring được tạo khi index; không phải thứ có thể tính chính xác lại từ một đoạn `_source` tại thời điểm query. Nếu thay đổi mapping/norms theo cách không hỗ trợ cập nhật trực tiếp, cần thiết kế index mới và reindex.
+Norms are scoring metadata generated at index time; they are not something that can be recomputed accurately from a `_source` snippet at query time. If a mapping/norms change does not support in-place updates, you need to design a new index and reindex.
 
-## 8. BM25 được áp dụng theo từng field
+## 8. BM25 Is Applied Per Field
 
-Similarity được cấu hình theo field. Một field `title` có thể dùng BM25, field `description` cũng dùng BM25 nhưng có thống kê và độ dài riêng. Điều này có nghĩa:
+Similarity is configured per field. A `title` field can use BM25, and a `description` field can also use BM25, but each has its own statistics and lengths. This means:
 
-- \(avgdl\) của title khác \(avgdl\) của description.
-- Term document frequency được tính theo field.
-- Cùng một từ có thể có IDF khác nhau giữa title và description.
-- Score của mỗi field được kết hợp theo loại query.
+- `title` has a different \(avgdl\) from `description`.
+- Term document frequency is computed per field.
+- The same word can have different IDFs between `title` and `description`.
+- Scores from each field are combined according to the query type.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -307,9 +307,9 @@ Ví dụ:
 }
 ```
 
-Nếu query `BM25` khớp ở cả title và description, điểm tổng phụ thuộc query type và boost. Không nên so sánh trực tiếp score của title với score của description như thể chúng là hai thang điểm độc lập nhưng tương đương.
+If the query `BM25` matches in both `title` and `description`, the total score depends on query type and boosts. Do not compare a `title` score directly against a `description` score as if they were two independent yet equivalent scales.
 
-### 8.1. Field boost
+### 8.1. Field Boost
 
 Query:
 
@@ -330,36 +330,36 @@ GET /articles/_search
 }
 ```
 
-`title^4` tăng trọng số của field title. Boost được đưa vào quá trình tính score, không có nghĩa điểm cuối cùng luôn bằng đúng bốn lần. BM25 vẫn tính IDF, TF và norms; query type tiếp tục quyết định cách kết hợp các field.
+`title^4` increases the weight of the `title` field. The boost is factored into score computation; it does not mean the final score is always exactly four times higher. BM25 still computes IDF, TF, and norms; the query type continues to determine how fields are combined.
 
-### 8.2. Best fields và most fields
+### 8.2. Best Fields and Most Fields
 
-- `best_fields` ưu tiên field có score tốt nhất; các field khác có thể đóng góp qua `tie_breaker`.
-- `most_fields` kết hợp điểm từ nhiều field khớp.
-- `cross_fields` xem các field tương thích như các phần của cùng một nội dung; phù hợp khi term có thể nằm ở các field khác nhau.
+- `best_fields` prioritizes the field with the best score; other fields can contribute via `tie_breaker`.
+- `most_fields` combines scores from multiple matching fields.
+- `cross_fields` treats compatible fields as parts of the same content; suitable when query terms may reside across different fields.
 
-Nếu dùng `most_fields` trên nhiều subfield có nội dung gần như trùng nhau, cùng tín hiệu term có thể đóng góp nhiều lần. Điều này có thể làm điểm tăng không như dự kiến. Hãy chọn query type theo cấu trúc dữ liệu, không chỉ theo số field.
+If you use `most_fields` across multiple subfields with nearly identical content, the same term signal may contribute multiple times. This can inflate scores unexpectedly. Choose the query type based on data structure, not merely the number of fields.
 
-## 9. BM25 không phải mô hình hiểu ngữ nghĩa
+## 9. BM25 Is Not a Semantic Understanding Model
 
-BM25 làm tốt việc xếp hạng dựa trên thống kê term, nhưng có giới hạn:
+BM25 performs well at ranking based on term statistics, but it has limitations:
 
-| Trường hợp | Vì sao BM25 có thể chưa đủ | Hướng bổ sung |
+| Case | Why BM25 May Fall Short | Complementary Approach |
 |---|---|---|
-| `laptop` và `máy tính xách tay` | Token khác nhau, không tự biết đồng nghĩa | Synonym rules hoặc semantic search. |
-| Người dùng gõ sai `elastisearch` | Term không trùng token index | Fuzzy query hoặc search-as-you-type phù hợp. |
-| Tài liệu mới cần được ưu tiên | BM25 không tự hiểu thời gian xuất bản | Function score hoặc sort theo freshness. |
-| Sản phẩm bán chạy cần được boost | Popularity không nằm trong công thức BM25 | Field value factor/function score. |
-| Query có ý định khái niệm rộng | TF/IDF chỉ dựa trên term match | Vector/semantic search hoặc hybrid retrieval. |
-| Mã SKU chính xác | Full-text analyzer có thể biến đổi mã | Keyword field và exact term query. |
+| `laptop` and `notebook` | Different tokens; does not inherently know synonyms | Synonym rules or semantic search. |
+| User misspells `elastisearch` | Term does not match indexed tokens | Fuzzy query or appropriate search-as-you-type. |
+| Newer documents should be prioritized | BM25 does not inherently understand publication time | Function score or freshness sorting. |
+| Best-selling products should be boosted | Popularity is not part of the BM25 formula | Field value factor / function score. |
+| Broad conceptual intent queries | TF/IDF relies only on term matching | Vector/semantic search or hybrid retrieval. |
+| Exact SKU codes | Full-text analyzers may transform codes | Keyword field and exact term query. |
 
-Một hệ thống tìm kiếm tốt thường dùng BM25 làm lớp retrieval nhanh, sau đó kết hợp filter, boost hoặc reranking nếu cần.
+A good search system often uses BM25 as a fast retrieval layer, then combines filters, boosts, or reranking as needed.
 
-## 10. Thực hành REST: quan sát BM25 trên bộ dữ liệu nhỏ
+## 10. REST Practice: Observing BM25 on a Small Dataset
 
-Các lệnh sau chạy trong Kibana Dev Tools hoặc REST client trên cluster thử nghiệm. Index `bm25-ranking-lab` được tạo riêng để tránh ảnh hưởng dữ liệu khác. Dùng một primary shard để giảm khác biệt thống kê giữa shard trong bài học. Replica đặt 0 chỉ phù hợp lab một node.
+The following commands run in Kibana Dev Tools or a REST client on a test cluster. A dedicated index `bm25-ranking-lab` is created to avoid affecting other data. A single primary shard is used to minimize statistical differences across shards in the lesson. Setting replicas to 0 is only suitable for a single-node lab.
 
-### Bước 1 — Tạo index với BM25 tường minh
+### Step 1 — Create an Index with Explicit BM25
 
 ```http
 PUT /bm25-ranking-lab
@@ -407,9 +407,9 @@ PUT /bm25-ranking-lab
 }
 ```
 
-`catalog_bm25` là similarity được khai báo trong index settings rồi tham chiếu từ field mapping. Ví dụ khai báo tường minh để người học nhìn thấy `k1` và `b`; nếu không khai báo similarity, BM25 vẫn là mặc định.
+`catalog_bm25` is a similarity declared in index settings and referenced from the field mapping. The example declares it explicitly so learners can see `k1` and `b`; if no similarity is declared, BM25 is still the default.
 
-### Bước 2 — Index document mẫu
+### Step 2 — Index Sample Documents
 
 ```http
 POST /bm25-ranking-lab/_bulk?refresh=wait_for
@@ -423,9 +423,9 @@ POST /bm25-ranking-lab/_bulk?refresh=wait_for
 {"title":"Database backup strategies","description":"Backup and recovery techniques for relational databases","category":"database","popularity":75}
 ```
 
-Bulk body là NDJSON, mỗi action và source là một dòng riêng, không bọc trong JSON array. HTTP request thực tế cần newline cuối. Kiểm tra `errors` và từng `items`; `refresh=wait_for` giúp search thấy document trong lab.
+The bulk body is NDJSON: each action and source is on its own line, not wrapped in a JSON array. Real HTTP requests require a trailing newline. Check `errors` and each item in `items`; `refresh=wait_for` ensures search sees the documents in the lab.
 
-### Bước 3 — Chạy match query
+### Step 3 — Run a Match Query
 
 ```http
 GET /bm25-ranking-lab/_search
@@ -438,18 +438,18 @@ GET /bm25-ranking-lab/_search
 }
 ```
 
-Quan sát:
+Observe:
 
-- Document nào khớp cả hai term?
-- Document nào chứa term nhiều lần?
-- Từ `performance` phổ biến hơn hay hiếm hơn trong tập nhỏ này?
-- Vì sao document có description dài có thể bị length normalization?
+- Which documents match both terms?
+- Which documents contain a term multiple times?
+- Is the word `performance` more common or rarer in this small set?
+- Why can a document with a long `description` undergo length normalization?
 
-Kết quả chính xác phụ thuộc analyzer và thống kê thực tế. Không cố định thứ tự hoặc điểm số trong bài lab vì chỉ cần thay dữ liệu hoặc shard là score có thể thay đổi.
+Exact results depend on the analyzer and actual statistics. Do not hardcode order or score values in the lab because changing data or shards can change scores.
 
-### Bước 4 — Dùng Explain API
+### Step 4 — Use the Explain API
 
-Chọn một document:
+Pick a document:
 
 ```http
 GET /bm25-ranking-lab/_explain/3
@@ -462,18 +462,18 @@ GET /bm25-ranking-lab/_explain/3
 }
 ```
 
-Response `explanation` có thể hiển thị các thành phần:
+The `explanation` response can display components such as:
 
 - Query/field boost.
-- IDF của term.
-- TF sau saturation và length normalization.
-- Tần suất term trong document.
-- Độ dài field và độ dài trung bình.
-- Các phép cộng/kết hợp điểm ở các query clause.
+- Term IDF.
+- TF after saturation and length normalization.
+- Term frequency in the document.
+- Field length and average field length.
+- Sum/combination operations across query clauses.
 
-Không cần ghi nhớ một con số score cụ thể. Mục tiêu là hiểu **term nào và field nào đang kéo document lên hoặc xuống**.
+There is no need to memorize a specific score number. The goal is to understand **which term and which field are pushing a document up or down**.
 
-### Bước 5 — So sánh query boost
+### Step 5 — Compare Query Boost
 
 ```http
 GET /bm25-ranking-lab/_search
@@ -491,9 +491,9 @@ GET /bm25-ranking-lab/_search
 }
 ```
 
-So sánh với query chỉ tìm trên `description`. Nếu title chứa term quan trọng, field boost có thể đưa document đó lên cao. Nhưng kết quả vẫn phụ thuộc IDF, TF và query type.
+Compare with the query searching only on `description`. If `title` contains important terms, field boost can lift that document higher. However, results still depend on IDF, TF, and query type.
 
-### Bước 6 — Profile search khi cần phân tích hiệu năng
+### Step 6 — Profile Search When Performance Analysis Is Needed
 
 ```http
 GET /bm25-ranking-lab/_search
@@ -507,11 +507,11 @@ GET /bm25-ranking-lab/_search
 }
 ```
 
-Profile cung cấp chi tiết thực thi query trên shard. Nó hữu ích để điều tra query tốn thời gian, nhưng tạo overhead và response lớn; không bật mặc định cho tất cả request production.
+Profile provides query execution details per shard. It is useful for investigating slow queries, but it adds overhead and produces large responses; do not enable it by default on all production requests.
 
-## 11. Kiểm tra term statistics với Term Vectors
+## 11. Inspecting Term Statistics with Term Vectors
 
-Term Vectors API có thể cung cấp thông tin về term trong một document:
+The Term Vectors API can provide information about terms in a document:
 
 ```http
 GET /bm25-ranking-lab/_termvectors/3
@@ -524,40 +524,40 @@ GET /bm25-ranking-lab/_termvectors/3
 }
 ```
 
-Thông tin có thể bao gồm:
+Information can include:
 
-- Tần suất term trong document.
-- Vị trí và offset của term nếu được yêu cầu/có thể tính.
-- Document frequency và total term frequency khi bật term statistics.
-- Thống kê field như document count và tổng tần suất.
+- Term frequency within the document.
+- Term positions and offsets if requested/available.
+- Document frequency and total term frequency when term statistics are enabled.
+- Field statistics such as document count and total term frequency.
 
-Term Vectors hữu ích để học và chẩn đoán tokenization. Tuy nhiên, **term/field statistics từ API này chỉ hữu ích như chỉ số tương đối**, không phải thống kê toàn cluster chính xác trong mọi trường hợp: chúng được lấy từ shard chứa document, document đã xóa không được tính theo cùng cách và dữ liệu có thể khác với cách scoring search đang diễn ra. Không dùng Term Vectors như một API báo cáo thống kê tuyệt đối.
+Term Vectors is useful for learning and diagnosing tokenization. However, **term/field statistics from this API are only useful as relative indicators**, not exact cluster-wide statistics in all cases: they are retrieved from the shard holding the document, deleted documents are not accounted for in the same way, and the numbers may differ from how search scoring executes. Do not use Term Vectors as an absolute statistical reporting API.
 
-## 12. Tác động của shard đến BM25 scoring
+## 12. Impact of Shards on BM25 Scoring
 
-Elasticsearch phân phối document trên nhiều primary shard. Mặc định, mỗi shard có thể tính điểm dựa trên thống kê term cục bộ của shard đó trong query phase.
+Elasticsearch distributes documents across multiple primary shards. By default, each shard can compute scores based on its local term statistics during the query phase.
 
-Điều này có thể tạo khác biệt:
+This can create differences:
 
-- Shard A có nhiều document chứa `elasticsearch`.
-- Shard B có ít document chứa từ đó.
-- Cùng một document có nội dung giống nhau nhưng IDF cục bộ có thể khác.
-- Nếu query phân phối tới các shard/replica có thống kê khác nhau, thứ hạng có thể dao động.
+- Shard A has many documents containing `elasticsearch`.
+- Shard B has few documents containing that word.
+- Identical document content can have different local IDFs.
+- If queries hit shards/replicas with different statistics, rankings can fluctuate.
 
-Vấn đề dễ thấy hơn khi:
+The issue is more noticeable when:
 
-- Dataset rất nhỏ nhưng số shard lớn.
-- Dùng custom routing khiến phân bố tenant hoặc loại document không đồng đều.
-- Search trên nhiều index có corpus khác nhau.
-- Các replica có khác biệt thống kê do document đã xóa/chưa merge.
+- The dataset is very small while the shard count is high.
+- Custom routing causes uneven tenant or document-type distribution.
+- Searching across multiple indices with different corpora.
+- Replicas have differing statistics due to deleted/unmerged documents.
 
 ### 12.1. `query_then_fetch`
 
-Đây là kiểu search mặc định. Các shard tính scoring bằng term/document frequency cục bộ. Nó thường nhanh hơn nhưng có thể kém chính xác hơn nếu thống kê giữa shard lệch đáng kể.
+This is the default search type. Shards compute scores using local term/document frequencies. It is usually faster, though less accurate if statistics skew significantly between shards.
 
 ### 12.2. `dfs_query_then_fetch`
 
-Có thể yêu cầu thu thập thống kê term toàn cục trước khi tính điểm:
+You can request global term statistics collection before scoring:
 
 ```http
 GET /bm25-ranking-lab/_search?search_type=dfs_query_then_fetch
@@ -570,23 +570,23 @@ GET /bm25-ranking-lab/_search?search_type=dfs_query_then_fetch
 }
 ```
 
-DFS (Distributed Frequency Search) thu thập thống kê từ các shard liên quan rồi dùng thống kê hợp nhất để tính score. Điều này có thể giúp scoring nhất quán hơn khi dữ liệu phân bố lệch hoặc index nhỏ/nhiều shard.
+DFS (Distributed Frequency Search) collects statistics from relevant shards and uses the combined statistics to compute scores. This can make scoring more consistent when data distribution is skewed or when an index is small with many shards.
 
-Đổi lại, nó thêm một lượt trao đổi tới các shard và có thể làm query chậm hơn. **Không nên bật DFS cho mọi truy vấn chỉ vì muốn score chính xác hơn**; trước hết hãy đo và xác định vấn đề scoring thực sự liên quan đến shard statistics.
+In return, it adds an extra round trip to shards and can slow down queries. **Do not enable DFS on every query just to get more exact scores**; first measure and confirm that the scoring issue truly stems from shard statistics.
 
-### 12.3. Cách xử lý trong thực tế
+### 12.3. Practical Handling
 
-1. Thiết kế số primary shard phù hợp với dung lượng và throughput, tránh tạo quá nhiều shard nhỏ.
-2. Phân phối dữ liệu tương đối đồng đều nếu relevance phụ thuộc thống kê chung.
-3. Kiểm tra custom routing và việc search trên nhiều index.
-4. Thử `dfs_query_then_fetch` trên tập truy vấn có vấn đề, so sánh relevance và latency.
-5. Không dựa vào một con số `_score` cố định giữa các lần index/refresh/merge hoặc giữa các index khác nhau.
+1. Size primary shards appropriately for storage and throughput, avoiding too many small shards.
+2. Distribute data relatively evenly if relevance relies on global statistics.
+3. Review custom routing and cross-index search usage.
+4. Test `dfs_query_then_fetch` on problematic queries and compare relevance and latency.
+5. Do not rely on a fixed `_score` value across index/refresh/merge cycles or across different indices.
 
-## 13. Tùy chỉnh BM25 theo field
+## 13. Customizing BM25 Per Field
 
-Elasticsearch cho phép cấu hình similarity trong index settings và gán cho field qua mapping.
+Elasticsearch allows configuring similarities in index settings and assigning them to fields via mappings.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /catalog-custom-bm25
@@ -620,33 +620,33 @@ PUT /catalog-custom-bm25
 }
 ```
 
-Ví dụ cố ý đặt tham số khác nhau để minh họa similarity theo field:
+The example intentionally sets different parameters to illustrate per-field similarity:
 
-- Title ngắn, độ dài ít biến động: `b` thấp hơn.
-- Body dài, độ dài khác biệt lớn: `b` cao hơn.
-- `k1` điều khiển mức saturation TF riêng cho từng field.
+- Short title with low length variance: lower `b`.
+- Long body with wide length variance: higher `b`.
+- `k1` controls TF saturation independently per field.
 
-Đây không phải bộ giá trị khuyến nghị cho mọi ứng dụng. Phải đánh giá bằng query set và dữ liệu thật.
+This is not a recommended value set for every application. You must evaluate with a real query set and real data.
 
-### 13.1. Khi nào nên đổi similarity?
+### 13.1. When Should You Change Similarity?
 
-Chỉ cân nhắc khi:
+Only consider it when:
 
-- Đã xác minh analyzer/mapping/query đúng.
-- Đã xem explain và biết điểm đến từ TF, IDF hay norms.
-- Có bộ query và nhãn relevance để so sánh.
-- Đã thử field boost, query structure và filter trước.
-- Có thể reindex nếu thay đổi yêu cầu mapping/norms hoặc cách lưu dữ liệu.
+- Analyzer, mapping, and query correctness have been verified.
+- You have inspected explain output and know whether scores come from TF, IDF, or norms.
+- You have a query set and relevance labels for comparison.
+- You have tried field boosts, query structure, and filters first.
+- You can reindex if changes require updating mappings/norms or storage layout.
 
-BM25 mặc định thường đã phù hợp. Các similarity khác như Boolean, DFR, DFI, IB hoặc Language Model có thể dùng trong trường hợp chuyên biệt, nhưng cần hiểu thuật toán và kiểm thử kỹ trước khi thay đổi.
+Default BM25 is usually already suitable. Other similarities such as Boolean, DFR, DFI, IB, or Language Model can be used in specialized cases, but you must understand the algorithm and test thoroughly before switching.
 
-## 14. Kết hợp BM25 với tín hiệu nghiệp vụ
+## 14. Combining BM25 with Business Signals
 
-BM25 đánh giá sự phù hợp của văn bản. Trong tìm kiếm sản phẩm hoặc bài viết, hệ thống có thể cần thêm popularity, freshness, rating hoặc chất lượng.
+BM25 evaluates textual relevance. In product or article search, systems may also need popularity, freshness, rating, or quality.
 
-### 14.1. Function score với popularity
+### 14.1. Function Score with Popularity
 
-Ví dụ:
+Example:
 
 ```http
 GET /bm25-ranking-lab/_search
@@ -671,13 +671,13 @@ GET /bm25-ranking-lab/_search
 }
 ```
 
-`log1p` làm giảm ảnh hưởng của giá trị popularity lớn. `boost_mode` quyết định cách score từ function kết hợp với score BM25; `score_mode` kết hợp nhiều function nếu có. Các tham số phải được điều chỉnh theo thang giá trị thực tế.
+`log1p` dampens the effect of large popularity values. `boost_mode` decides how the function score combines with the BM25 score; `score_mode` combines multiple functions if present. Parameters must be tuned to the actual value scale.
 
-Trong ứng dụng, cần tránh để popularity lấn át relevance: sản phẩm bán chạy nhưng không liên quan không nên luôn đứng trên sản phẩm đúng ý định người dùng.
+In applications, avoid letting popularity overwhelm relevance: a popular yet irrelevant product should not consistently outrank a product matching the user's intent.
 
-### 14.2. Decay function cho freshness
+### 14.2. Decay Functions for Freshness
 
-Có thể giảm điểm dần theo thời gian xuất bản hoặc cập nhật. Các decay function như `gauss`, `exp` và `linear` giúp mô hình hóa mức giảm theo khoảng cách thời gian. Ví dụ:
+Scores can decay gradually based on publication or update time. Decay functions such as `gauss`, `exp`, and `linear` help model decay over time distance. Example:
 
 ```http
 GET /articles/_search
@@ -703,45 +703,45 @@ GET /articles/_search
 }
 ```
 
-Đây là ví dụ về cách kết hợp freshness, không phải cấu hình tối ưu cho mọi loại nội dung. Tài liệu kỹ thuật nền tảng có thể vẫn đúng dù đã cũ; freshness nên được dùng khi nghiệp vụ thật sự coi nội dung mới quan trọng hơn.
+This is an example of how to incorporate freshness, not an optimal configuration for all content types. Foundational technical documentation can remain accurate even when old; freshness should be used when the business genuinely values newer content more.
 
-## 15. Đánh giá relevance một cách có hệ thống
+## 15. Evaluating Relevance Systematically
 
-Điều chỉnh BM25 bằng cách nhìn một query và vài hit đầu là chưa đủ. Cần có một tập query đại diện và đánh giá lặp lại.
+Tuning BM25 by looking at one query and a few top hits is insufficient. You need a representative query set and repeatable evaluation.
 
-### 15.1. Tạo query set
+### 15.1. Creating a Query Set
 
-Ví dụ cho catalog:
+Example for a catalog:
 
-| Query | Document liên quan mong đợi | Tín hiệu cần đánh giá |
+| Query | Expected Relevant Documents | Signals to Evaluate |
 |---|---|---|
-| `elasticsearch` | Tài liệu Elasticsearch nền tảng | IDF, title boost |
-| `bm25 scoring` | Bài về scoring BM25 | TF/IDF và phrase |
-| `search performance` | Tối ưu search | Multi-term match |
-| `shard allocation awareness` | Bài chuyên sâu về shard | IDF của term hiếm |
-| `elasticsearch introduction` | Bài giới thiệu | Title/summary relevance |
+| `elasticsearch` | Foundational Elasticsearch docs | IDF, title boost |
+| `bm25 scoring` | Articles on BM25 scoring | TF/IDF and phrase |
+| `search performance` | Search optimization | Multi-term match |
+| `shard allocation awareness` | Deep dive on shards | Rare term IDF |
+| `elasticsearch introduction` | Introductory article | Title/summary relevance |
 
-Với mỗi query, gán relevance label cho một số document, ví dụ:
+For each query, assign relevance labels to several documents, for example:
 
-- 0: không liên quan.
-- 1: liên quan ít.
-- 2: liên quan.
-- 3: rất liên quan.
+- 0: not relevant.
+- 1: slightly relevant.
+- 2: relevant.
+- 3: highly relevant.
 
-### 15.2. Chỉ số thường dùng
+### 15.2. Common Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Precision@k | Trong top k có bao nhiêu kết quả liên quan? |
-| Recall@k | Trong các kết quả liên quan đã biết, tìm thấy bao nhiêu trong top k? |
-| MRR | Vị trí của kết quả liên quan đầu tiên. |
-| NDCG@k | Chất lượng thứ tự xếp hạng, có xét relevance theo mức độ. |
+| Precision@k | How many relevant results are in the top k? |
+| Recall@k | Out of known relevant results, how many are found in the top k? |
+| MRR | Position of the first relevant result. |
+| NDCG@k | Quality of ranking order, accounting for graded relevance. |
 
-Không nhất thiết phải dùng tất cả chỉ số ngay từ đầu. Chọn chỉ số phản ánh mục tiêu sản phẩm: tìm được tài liệu đúng đầu tiên, tăng chất lượng top 10 hay giảm truy vấn không có kết quả.
+You do not need to use every metric from day one. Choose metrics reflecting product goals: finding the right document first, improving top-10 quality, or reducing zero-result queries.
 
 ### 15.3. Rank Evaluation API
 
-Elasticsearch có Rank Evaluation API để đánh giá một tập truy vấn và các document liên quan đã gán nhãn:
+Elasticsearch provides the Rank Evaluation API to evaluate a set of queries and labeled relevant documents:
 
 ```http
 POST /articles/_rank_eval
@@ -772,39 +772,39 @@ POST /articles/_rank_eval
 }
 ```
 
-ID và rating ở ví dụ là dữ liệu minh họa; cần thay bằng document/query thực tế. Rank Eval giúp so sánh thay đổi query hoặc boost theo một tập đánh giá có nhãn, thay vì chỉ nhìn cảm giác.
+IDs and ratings in the example are illustrative data; replace them with real documents and queries. Rank Eval helps compare query or boost changes against a labeled evaluation set instead of relying on gut feel.
 
-### 15.4. Quy trình tuning có thể lặp lại
+### 15.4. Repeatable Tuning Workflow
 
-1. Lưu bộ query và relevance labels làm baseline.
-2. Kiểm tra mapping/analyzer để bảo đảm query token hóa đúng.
-3. Dùng `_explain` trên document đứng sai vị trí.
-4. Thay một biến mỗi lần: boost, `k1`, `b` hoặc cấu trúc query.
-5. Chạy lại Rank Eval và so sánh chỉ số.
-6. Kiểm tra search latency và tài nguyên cluster.
-7. Đưa thay đổi qua staging/canary trước khi áp dụng rộng.
-8. Lưu cấu hình trước đó để rollback nếu relevance giảm.
+1. Save the query set and relevance labels as a baseline.
+2. Verify mappings/analyzers to ensure queries tokenize properly.
+3. Use `_explain` on misranked documents.
+4. Change one variable at a time: boost, `k1`, `b`, or query structure.
+5. Re-run Rank Eval and compare metrics.
+6. Check search latency and cluster resources.
+7. Roll out changes through staging/canary before broad adoption.
+8. Keep previous configurations so you can roll back if relevance drops.
 
-## 16. Các lỗi thường gặp khi đọc BM25
+## 16. Common Misconceptions When Reading BM25
 
-| Nhận định sai | Thực tế | Cách kiểm tra |
+| Misconception | Reality | How to Verify |
 |---|---|---|
-| Từ xuất hiện nhiều lần luôn đứng đầu | TF có saturation; IDF và độ dài field cũng tác động | Dùng `_explain` xem TF/IDF/norms. |
-| Từ hiếm luôn quan trọng | IDF cao không bảo đảm term đúng ý định | Xem query set và false positives. |
-| Document dài có lợi vì chứa nhiều từ khóa | Length normalization điều chỉnh TF theo độ dài field | So sánh \(dl\), \(avgdl\) và `b`. |
-| `_score` là xác suất relevance | Score là giá trị ranking tương đối, không phải probability | Không diễn giải score như phần trăm. |
-| Boost 4 nghĩa điểm cuối nhân đúng 4 | Boost kết hợp với BM25 và query type | Dùng explain để xem effective boost. |
-| Điểm có thể so sánh giữa mọi query | Query khác nhau có term, IDF và cấu trúc khác | So sánh thứ tự trong cùng use case/query. |
-| Mọi shard phải trả cùng điểm | Thống kê cục bộ và replica có thể khác | Thử DFS và kiểm tra phân bố shard. |
-| Tắt norms chỉ tiết kiệm dung lượng | Nó cũng thay đổi length normalization | Đánh giá relevance trước/sau. |
-| BM25 hiểu từ đồng nghĩa | BM25 dựa trên token khớp | Dùng synonym hoặc semantic search. |
-| Tăng `k1`/`b` luôn cải thiện kết quả | Tuning phụ thuộc corpus và query | Đánh giá offline trước khi rollout. |
+| Words appearing many times always rank first | TF has saturation; IDF and field length also affect score | Use `_explain` to inspect TF/IDF/norms. |
+| Rare words are always important | High IDF does not guarantee the term matches intent | Review query set and false positives. |
+| Long documents benefit because they contain more keywords | Length normalization adjusts TF by field length | Compare \(dl\), \(avgdl\), and `b`. |
+| `_score` is a relevance probability | Score is a relative ranking value, not a probability | Do not interpret score as a percentage. |
+| Boost 4 means final score is multiplied by 4 | Boost combines with BM25 and query type | Use explain to see effective boost. |
+| Scores can be compared across all queries | Different queries have different terms, IDFs, and structures | Compare rankings within the same use case/query. |
+| Every shard must return identical scores | Local statistics and replicas can differ | Try DFS and check shard distribution. |
+| Disabling norms only saves space | It also changes length normalization | Evaluate relevance before/after. |
+| BM25 understands synonyms | BM25 relies on matching tokens | Use synonyms or semantic search. |
+| Raising `k1`/`b` always improves results | Tuning depends on corpus and queries | Evaluate offline before rollout. |
 
-## 17. Tích hợp Java và Spring Data Elasticsearch
+## 17. Java and Spring Data Elasticsearch Integration
 
-### 17.1. Java API Client: đọc score và hit
+### 17.1. Java API Client: Reading Score and Hit
 
-Ví dụ Java API Client:
+Java API Client example:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -838,15 +838,15 @@ public class ArticleSearchService {
 }
 ```
 
-`hit.score()` cho biết score trả về trong search response. Ứng dụng thường chỉ cần dùng score để sắp xếp và hiển thị kết quả; không nên gắn logic nghiệp vụ vào ngưỡng score cố định khi chưa có kiểm chứng.
+`hit.score()` returns the score from the search response. Applications usually only need scores to sort and display results; do not tie business logic to fixed score thresholds without validation.
 
-### 17.2. Explain API khi debug
+### 17.2. Explain API for Debugging
 
-Có thể gọi Explain API qua Java API Client để xem lý do document khớp và điểm được tính. API này nên dùng trong công cụ debug/admin hoặc luồng điều tra, không bật cho tất cả search request của người dùng vì response và chi phí lớn.
+You can call the Explain API via the Java API Client to inspect why a document matched and how its score was computed. This API should be used in debug/admin tools or investigation flows, not enabled on all user search requests due to large responses and overhead.
 
 ### 17.3. Spring Data Elasticsearch
 
-Spring Data Elasticsearch có thể chạy query qua `ElasticsearchOperations` hoặc repository. Ví dụ khái niệm:
+Spring Data Elasticsearch can run queries through `ElasticsearchOperations` or repositories. Conceptual example:
 
 ```java
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
@@ -873,96 +873,96 @@ public class ArticleSearch {
 }
 ```
 
-Ví dụ minh họa cách xây NativeQuery và nhận SearchHits; package/API builder có thể thay đổi theo phiên bản Spring Data Elasticsearch đang dùng. Mapping similarity BM25 được cấu hình trong Elasticsearch index, không phải do repository tự tính.
+The example illustrates building a `NativeQuery` and receiving `SearchHits`; package and builder APIs may vary depending on your Spring Data Elasticsearch version. BM25 similarity mapping is configured on the Elasticsearch index, not computed by the repository itself.
 
-Nếu cần cấu hình custom similarity, hãy tạo index/settings/mapping qua quy trình provisioning có kiểm soát trước khi ứng dụng ghi document. Đừng để nhiều instance ứng dụng tự tạo index cùng lúc với các cấu hình khác nhau.
+If you need custom similarity configuration, create indices/settings/mappings through a controlled provisioning workflow before the application writes documents. Do not let multiple application instances auto-create the index concurrently with differing configurations.
 
-## 18. Checklist khi điều tra hoặc tối ưu ranking
+## 18. Checklist When Investigating or Optimizing Ranking
 
-**Dữ liệu và analyzer**
+**Data and Analyzers**
 
-- Field đang tìm có đúng kiểu `text` hoặc `keyword`?
-- Analyzer lúc index và search có tương thích không?
-- Stop words, stemming, synonym có thay đổi token/term frequency?
-- Field có norms và doc values phù hợp mục đích không?
+- Is the searched field the right type (`text` or `keyword`)?
+- Are index-time and search-time analyzers compatible?
+- Do stop words, stemming, or synonyms alter tokens/term frequencies?
+- Does the field have appropriate norms and doc values for its purpose?
 
-**BM25 và Query DSL**
+**BM25 and Query DSL**
 
-- Term nào có IDF cao/thấp?
-- Term frequency có saturation như kỳ vọng?
-- Field length có chênh lệch lớn?
-- `k1` và `b` có thật sự cần tùy chỉnh?
-- Boost và loại query có làm điểm bị cộng/trùng ngoài ý muốn?
-- Filter có được tách khỏi scoring clause?
+- Which terms have high/low IDF?
+- Does term frequency saturate as expected?
+- Are there large field length differences?
+- Do `k1` and `b` genuinely need customization?
+- Do boosts and query types cause unintended score addition/duplication?
+- Are filters separated from scoring clauses?
 
-**Shard và relevance**
+**Shards and Relevance**
 
-- Có quá nhiều shard nhỏ hoặc phân bố tenant lệch?
-- Replica/index statistics có thể tạo thứ hạng dao động?
-- `dfs_query_then_fetch` có cải thiện vấn đề và chi phí có chấp nhận được?
-- Có bộ query/labels để đo relevance trước và sau?
+- Are there too many small shards or skewed tenant distribution?
+- Could replica/index statistics cause fluctuating rankings?
+- Does `dfs_query_then_fetch` help, and is its cost acceptable?
+- Is there a query/label set to measure relevance before and after?
 
-**Vận hành**
+**Operations**
 
-- Có theo dõi p95/p99 latency và CPU/heap?
-- Có dùng explain/profile có chọn lọc?
-- Có lưu cấu hình similarity và cách rollback?
-- Có benchmark trên dữ liệu đại diện thay vì chỉ lab vài document?
+- Are p95/p99 latency and CPU/heap monitored?
+- Are explain/profile used selectively?
+- Are similarity configurations and rollback procedures saved?
+- Are benchmarks run on representative data rather than a few-document lab?
 
-## 19. Bài tập thực hành và câu hỏi tự kiểm tra
+## 19. Practice Exercises and Self-Check Questions
 
-### Bài tập 1 — Phân tích TF, IDF và length normalization
+### Exercise 1 — Analyzing TF, IDF, and Length Normalization
 
-Trong `bm25-ranking-lab`:
+In `bm25-ranking-lab`:
 
-1. Chạy query `elasticsearch performance` trên field description.
-2. Dùng `_explain` cho document 1 và 3.
-3. Xác định term frequency, IDF, field length và average field length.
-4. Giải thích vì sao document có term lặp nhiều chưa chắc đứng đầu.
+1. Run the query `elasticsearch performance` on the `description` field.
+2. Use `_explain` for documents 1 and 3.
+3. Identify term frequency, IDF, field length, and average field length.
+4. Explain why a document with many term repetitions does not necessarily rank first.
 
-### Bài tập 2 — So sánh `k1` và `b`
+### Exercise 2 — Comparing `k1` and `b`
 
-Tạo hai index với cùng dữ liệu:
+Create two indices with the same data:
 
 - Index A: `k1=1.2`, `b=0.75`.
 - Index B: `k1=0.5`, `b=0.2`.
 
-Chạy cùng một bộ query và so sánh top 10. Giải thích thay đổi nào đến từ TF saturation, thay đổi nào đến từ length normalization.
+Run the same query set and compare the top 10. Explain which changes come from TF saturation and which come from length normalization.
 
-### Bài tập 3 — Field boost
+### Exercise 3 — Field Boost
 
-Tạo query trên `title^4` và `description`. Thử thay boost thành `title^1` và `title^8`. Dùng Explain API để kiểm tra effective boost và thứ hạng.
+Create a query across `title^4` and `description`. Try changing the boost to `title^1` and `title^8`. Use the Explain API to inspect effective boosts and rankings.
 
-### Bài tập 4 — Shard scoring
+### Exercise 4 — Shard Scoring
 
-Tạo một index nhiều shard và phân bố dữ liệu lệch bằng routing. So sánh `query_then_fetch` với `dfs_query_then_fetch`. Đo cả sự khác biệt score và latency.
+Create a multi-shard index and skew data distribution with routing. Compare `query_then_fetch` with `dfs_query_then_fetch`. Measure both score differences and latency.
 
-### Bài tập 5 — Rank evaluation
+### Exercise 5 — Rank Evaluation
 
-Tạo tối thiểu 5 query và gán relevance label cho các document liên quan. Thay đổi một tham số BM25 hoặc boost rồi chạy Rank Eval để so sánh NDCG@10.
+Create at least 5 queries and assign relevance labels to relevant documents. Change one BM25 parameter or boost and run Rank Eval to compare NDCG@10.
 
-### Câu hỏi
+### Questions
 
-1. TF khác document frequency như thế nào?
-2. Vì sao term hiếm có IDF cao hơn?
-3. Vì sao BM25 không tăng điểm tuyến tính theo số lần lặp từ?
-4. \(dl/avgdl\) tác động lên phần TF ra sao?
-5. `k1` và `b` điều khiển hai khía cạnh khác nhau nào?
-6. Tắt norms ảnh hưởng gì đến length normalization?
-7. Vì sao BM25 được cấu hình theo field?
-8. Vì sao điểm `_score` không phải xác suất và không nên so trực tiếp giữa các query khác nhau?
-9. Khi nào `dfs_query_then_fetch` có ích?
-10. Vì sao cần query set và relevance labels trước khi tuning?
+1. How does TF differ from document frequency?
+2. Why do rare terms have higher IDF?
+3. Why does BM25 not increase scores linearly with word repetition count?
+4. How does \(dl/avgdl\) affect the TF component?
+5. Which two different aspects do `k1` and `b` control?
+6. How does disabling norms affect length normalization?
+7. Why is BM25 configured per field?
+8. Why is `_score` not a probability, and why should it not be compared directly across different queries?
+9. When is `dfs_query_then_fetch` useful?
+10. Why do you need a query set and relevance labels before tuning?
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-- [Similarity settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity) — BM25 mặc định, `k1`, `b`, `discount_overlaps` và các similarity khác.
-- [Similarity mapping parameter](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/similarity) — gán similarity cho field `text` hoặc `keyword`.
-- [Text field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/text) — norms, analyzer, search analyzer và các thuộc tính mapping.
-- [Troubleshoot search relevance](https://www.elastic.co/docs/troubleshoot/elasticsearch/troubleshooting-search-relevance) — đọc Explain API, IDF, TF và boost.
-- [Consistent scoring](https://www.elastic.co/docs/solutions/search/full-text/search-relevance/consistent-scoring) — shard statistics và `dfs_query_then_fetch`.
-- [Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile) — profiling query và DFS statistics.
-- [Term Vectors API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-termvectors) — quan sát term frequency và statistics theo document/shard.
-- [Rank Evaluation API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-rank-eval) — đánh giá thứ hạng với tập query và relevance labels.
+- [Similarity settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity) — Default BM25, `k1`, `b`, `discount_overlaps`, and other similarities.
+- [Similarity mapping parameter](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/similarity) — Assigning similarity to `text` or `keyword` fields.
+- [Text field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/text) — Norms, analyzer, search analyzer, and mapping properties.
+- [Troubleshoot search relevance](https://www.elastic.co/docs/troubleshoot/elasticsearch/troubleshooting-search-relevance) — Reading Explain API, IDF, TF, and boosts.
+- [Consistent scoring](https://www.elastic.co/docs/solutions/search/full-text/search-relevance/consistent-scoring) — Shard statistics and `dfs_query_then_fetch`.
+- [Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile) — Profiling queries and DFS statistics.
+- [Term Vectors API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-termvectors) — Inspecting term frequencies and statistics per document/shard.
+- [Rank Evaluation API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-rank-eval) — Evaluating rankings with query sets and relevance labels.
 
-**Ghi nhớ:** BM25 xếp hạng document dựa trên **tần suất term, độ hiếm của term và độ dài field**. `k1` điều khiển mức bão hòa của TF; `b` điều khiển mức chuẩn hóa theo độ dài; norms lưu thông tin cần thiết cho scoring. Điểm `_score` là tín hiệu xếp hạng tương đối, không phải xác suất. Khi kết quả sai thứ tự, hãy kiểm tra analyzer, mapping, TF/IDF/norms và thống kê shard bằng Explain/Profile trước khi tùy chỉnh similarity. Mọi thay đổi cần được đánh giá trên tập truy vấn có relevance labels và đo cả chất lượng lẫn hiệu năng.
+**Key Takeaway:** BM25 ranks documents based on **term frequency, term rarity, and field length**. `k1` controls TF saturation; `b` controls length normalization; norms store the information needed for scoring. `_score` is a relative ranking signal, not a probability. When results are out of order, inspect analyzers, mappings, TF/IDF/norms, and shard statistics with Explain/Profile before customizing similarity. Every change should be evaluated on a labeled query set while measuring both quality and performance.

@@ -1,57 +1,57 @@
-# Gọi tiếp hành vi gốc qua cơ chế proceed hoặc cơ chế tương đương trong around advice
+# Continuing Original Behavior via proceed or Equivalent Mechanisms in Around Advice
 
-> **Mục tiêu:** Nắm được vai trò của `proceed` — hoặc một cơ chế continuation tương đương — trong **around advice** của lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP). Hiểu rõ vì sao gọi `proceed` thường là cách cho phép luồng xử lý được tiếp tục; điểm tiếp tục có thể đi qua các advice khác trước khi tới hành vi nghiệp vụ; và hậu quả khi không gọi, gọi một lần, gọi nhiều lần, truyền đối số khác, thay giá trị trả về hoặc xử lý ngoại lệ.
+> **Goal:** Understand the role of `proceed` — or an equivalent continuation mechanism — in **around advice** in Aspect-Oriented Programming (AOP). Understand why calling `proceed` is usually how execution flow is allowed to continue; how the continuation point may pass through other advice before reaching business behavior; and the consequences of not calling it, calling it once, calling it multiple times, passing different arguments, replacing the return value, or handling exceptions.
 
-## 1. Vấn đề: advice bao quanh phải quyết định có tiếp tục hay không
+## 1. The problem: wrapping advice must decide whether to continue
 
-Trong những loại advice đơn giản, thời điểm chạy thường đã được định nghĩa: chạy trước khi phần gốc bắt đầu, sau khi phần gốc hoàn tất bình thường hoặc khi nó kết thúc bằng ngoại lệ.
+In simpler advice types, execution timing is fixed: run before the original part begins, after the original part completes normally, or when it ends with an exception.
 
-**Around advice** khác ở chỗ nó bao lấy một hoạt động được chọn và có thể **quyết định thời điểm, điều kiện và cách tiếp tục luồng thực thi**. Điều đó cho phép nó thực hiện các chính sách như:
+**Around advice** differs in that it wraps a selected operation and can **decide when, under what conditions, and how execution flow continues**. That allows it to implement policies such as:
 
-- Đo thời gian và quan sát cả trước lẫn sau một lời thực thi.
-- Kiểm tra điều kiện rồi cho phép hoặc từ chối thực hiện hoạt động kế tiếp.
-- Ghi log trước khi gọi, sau khi trả về và khi có lỗi.
-- Gói một ranh giới thực thi trong `try/finally` để dọn ngữ cảnh.
-- Với **những cơ chế cho phép**, điều chỉnh đối số, trả về kết quả thay thế hoặc thực hiện lại phần tiếp tục.
+- Timing and observing both before and after an execution.
+- Checking conditions and then permitting or denying the next operation.
+- Logging before a call, after returning, and on error.
+- Wrapping an execution boundary in `try/finally` to clean up context.
+- With **mechanisms that permit it**, adjusting arguments, returning a replacement result, or re-executing the continuation.
 
-Cơ chế then chốt thường được biểu diễn bằng lời gọi `proceed()`, `next()`, `continuation.invoke()`, `invocation.proceed()` hoặc một giao diện tương đương. Đây là tên **khái niệm**, không phải một cú pháp bắt buộc của mọi AOP.
+The key mechanism is commonly represented by a call to `proceed()`, `next()`, `continuation.invoke()`, `invocation.proceed()`, or an equivalent interface. These are **conceptual** names, not mandatory syntax across all AOP implementations.
 
-Mô hình ngắn:
+Short model:
 
 ~~~text
 Caller
   |
   v
-[ Around advice: trước ]
+[ Around advice: before ]
   |
   | proceed()
   v
-[ Phần thực thi tiếp theo: advice khác và/hoặc phần gốc ]
+[ Next execution part: other advice and/or original part ]
   |
   v
-[ Around advice: sau ]
+[ Around advice: after ]
   |
   v
 Caller
 ~~~
 
-**Chìa khóa:** Trong một chuỗi có nhiều advice, `proceed` thường có nghĩa là **tiếp tục tới mắt xích kế tiếp**, không nhất thiết **gọi thẳng vào phương thức gốc ngay lập tức**.
+**Key takeaway:** In a chain with multiple advice, `proceed` usually means **continuing to the next link**, not necessarily **calling the original method directly and immediately**.
 
-## 2. Xác định đúng continuation trước khi gọi tiếp
+## 2. Identifying the exact continuation before proceeding
 
-**Join point** là vị trí thực thi có thể can thiệp; **pointcut** chọn tập join point; **weaving/interception** quyết định liệu advice có thực sự được nối vào đường gọi hay không. Khi **around advice** đã nhận quyền điều khiển, thao tác **`proceed` (continuation)** chuyển sang phần còn lại của chuỗi advice và cuối cùng có thể tới target. Nó không mặc nhiên gọi trực tiếp target.
+A **join point** is an execution location where interception can occur; a **pointcut** selects a set of join points; **weaving/interception** determines whether advice is actually wired into the call path. Once **around advice** receives control, the **`proceed` (continuation)** operation hands off to the remainder of the advice chain and may eventually reach the target. It does not inherently call the target directly.
 
-Trước khi đọc một lời gọi `proceed`, hãy kiểm tra ba điều độc lập:
+Before reading a `proceed` call, check three independent things:
 
-1. **Điểm thực thi nào được chọn?** Pointcut và cơ chế AOP có thực sự bao phủ lời gọi này không?
-2. **Advice nào nằm bên trong?** Continuation có thể qua một advice khác rồi mới đến nghiệp vụ.
-3. **Lớp hiện tại có gọi tiếp không, và bao nhiêu lần?** Advice bên trong có thể short-circuit, ném lỗi hoặc lặp tiếp nếu cơ chế cho phép.
+1. **Which execution point is selected?** Do the pointcut and AOP mechanism actually cover this call?
+2. **Which advice sits inside?** The continuation may pass through another advice before reaching business logic.
+3. **Does the current layer call proceed, and how many times?** An inner advice may short-circuit, throw an error, or repeat continuation if the mechanism allows.
 
-Một aspect tổ chức pointcut/advice cho concern xuyên suốt; nó không thay đổi các câu hỏi trên. Trong bài này, trọng tâm là **ngữ nghĩa của lời gọi tiếp tục**. Các bài về không gọi, thay đối số, retry và xử lý ngoại lệ sẽ áp dụng cùng ranh giới này vào những hợp đồng riêng.
+An aspect organizes pointcuts/advice for a cross-cutting concern; it does not change these questions. In this lesson, the focus is on **the semantics of calling proceed**. Lessons on not calling it, altering arguments, retry, and exception handling apply this same boundary to their specific contracts.
 
-## 3. Cú pháp khái niệm cơ bản
+## 3. Basic conceptual syntax
 
-Một mẫu around advice có thể được diễn đạt như sau:
+An around advice pattern can be expressed as:
 
 ~~~text
 around selectedJoinPoint:
@@ -61,19 +61,19 @@ around selectedJoinPoint:
     return result
 ~~~
 
-Đây là **pseudocode**, không phải chương trình Java độc lập hay một ngôn ngữ aspect cụ thể.
+This is **pseudocode**, not a standalone Java program or a specific aspect language.
 
-Ý nghĩa:
+Meaning:
 
-1. `before()` chạy khi advice nhận quyền điều khiển.
-2. `proceed()` cho phép hoạt động tiếp theo trong chuỗi can thiệp thực thi.
-3. Nếu phần tiếp theo **trả về bình thường**, biến `result` nhận kết quả.
-4. `after()` chạy sau khi `proceed` trả về bình thường.
-5. `return result` chuyển kết quả trở lại lớp gọi phía ngoài.
+1. `before()` runs when the advice receives control.
+2. `proceed()` allows the next operation in the interception chain to execute.
+3. If the next part **returns normally**, the variable `result` receives the outcome.
+4. `after()` runs after `proceed` returns normally.
+5. `return result` passes the result back to the outer calling layer.
 
-Mẫu này **chưa** ghi nhận đầy đủ nhánh lỗi: nếu `proceed()` ném ngoại lệ, lệnh `after()` nằm tiếp sau nó sẽ bị bỏ qua theo luồng điều khiển thông thường. Muốn xử lý cả hai kiểu thoát cần dùng `try/catch/finally` tương ứng.
+This pattern **does not yet** capture the full error branch: if `proceed()` throws an exception, the `after()` statement immediately following it is skipped under normal control flow. Handling both exit paths requires appropriate `try/catch/finally`.
 
-### 3.1. Mẫu bảo toàn kết quả và ngoại lệ
+### 3.1. Pattern preserving results and exceptions
 
 ~~~text
 around selectedJoinPoint:
@@ -89,18 +89,18 @@ around selectedJoinPoint:
         afterExit()
 ~~~
 
-Mục đích minh họa:
+Illustrative intent:
 
-- Không ngầm nuốt ngoại lệ của phần tiếp theo.
-- Chỉ ghi **success** sau khi phần tiếp theo trả về bình thường.
-- Chỉ ghi **failure** với ngoại lệ thực sự đi ra khỏi ranh giới đó.
-- `afterExit` hướng tới cả hai đường thoát nếu có unwinding phù hợp.
+- Do not silently swallow exceptions from the next part.
+- Record **success** only after the next part returns normally.
+- Record **failure** only for exceptions that actually escape that boundary.
+- `afterExit` targets both exit paths if proper unwinding occurs.
 
-Mẫu trên là **ý tưởng logic**, không khẳng định mọi công cụ hỗ trợ đúng cú pháp hoặc mọi kiểu ngoại lệ có cùng semantics. Advice `afterSuccess`, `afterFailure` hoặc `afterExit` tự phát sinh lỗi cũng có thể thay đổi kết quả cuối. Cần quy định chính sách lỗi rõ.
+The pattern above is a **logical idea**; it does not assert that all tools support this exact syntax or that all exception types share the same semantics. If `afterSuccess`, `afterFailure`, or `afterExit` itself raises an error, that can alter the final outcome. An explicit error policy is needed.
 
-## 4. Proceed là một sự tiếp tục, không chỉ là lời gọi lại cùng tên phương thức
+## 4. Proceed is a continuation, not just a re-call to the same method name
 
-Khi có nhiều around advice, chuỗi có thể trông như sau:
+When multiple around advice exist, the chain may look like this:
 
 ~~~text
 Caller
@@ -115,16 +115,16 @@ Around B
 Original operation
   |
   v
-Around B nhận kết quả
+Around B receives result
   |
   v
-Around A nhận kết quả
+Around A receives result
   |
   v
-Caller nhận kết quả
+Caller receives result
 ~~~
 
-Nếu A ghi “A trước”, B ghi “B trước”, phần gốc in “business”, sau đó B in “B sau”, A in “A sau”, thứ tự dự kiến là:
+If A logs "A before", B logs "B before", the original part prints "business", then B prints "B after", and A prints "A after", the expected order is:
 
 ~~~text
 A before
@@ -134,18 +134,18 @@ B after
 A after
 ~~~
 
-Trong cách lồng này:
+In this nesting:
 
-- `A.proceed()` chuyển quyền cho **B**, chưa chắc vào nghiệp vụ ngay.
-- `B.proceed()` mới đi tiếp đến **phần gốc** nếu không còn advice bao phía trong.
-- Kết quả và ngoại lệ quay ngược lên các lớp bao, giống luồng call stack.
-- Chính sách ordering quyết định ai là lớp ngoài/lớp trong; **không được đoán thứ tự** từ tên aspect hoặc vị trí khai báo nếu cơ chế không quy định như vậy.
+- `A.proceed()` transfers control to **B**, not necessarily straight into business logic.
+- `B.proceed()` then advances to **the original part** if no further inner wrapping advice remain.
+- Results and exceptions unwind back up through the wrapping layers, like a call stack.
+- Ordering policies determine who is the outer/inner layer; **never guess order** from aspect names or declaration positions unless the mechanism specifies so.
 
-Hãy tưởng tượng `proceed` như một “continuation” được trao cho advice: nó đại diện cho phần còn lại của quá trình xử lý mà advice có thể cho phép tiếp tục theo hợp đồng.
+Think of `proceed` as a "continuation" handed to the advice: it represents the remainder of processing that the advice may allow to proceed under contract.
 
-## 5. Ba tình huống cơ bản: không gọi, gọi một lần, gọi nhiều lần
+## 5. Three basic scenarios: zero calls, one call, multiple calls
 
-### 5.1. Không gọi proceed
+### 5.1. Not calling proceed
 
 ~~~text
 around selectedJoinPoint:
@@ -154,18 +154,18 @@ around selectedJoinPoint:
     return proceed()
 ~~~
 
-Nếu điều kiện `forbidden()` đúng và advice trả về ngay, phần tiếp tục không được thực thi **trong mô hình cho phép short-circuit như vậy**.
+If `forbidden()` holds and the advice returns immediately, the continuation is not executed **in models allowing such short-circuiting**.
 
-Hệ quả có thể là:
+Potential consequences:
 
-- Phần nghiệp vụ gốc **không được chạy** ở lượt này.
-- Những advice **nằm bên trong continuation** cũng không chạy.
-- Những advice **nằm bên ngoài** advice hiện tại vẫn có thể thực hiện phần xử lý sau khi nhận kết quả.
-- Caller nhận giá trị thay thế nếu loại join point và hợp đồng cho phép.
+- The original business logic **does not run** on this pass.
+- Advice **lying inside the continuation** also do not run.
+- Advice **lying outside** the current advice can still run their post-processing after receiving the result.
+- The caller receives the replacement value if the join point kind and contract permit.
 
-Cần cực kỳ thận trọng: nếu pointcut quá rộng hoặc logic từ chối sai, advice có thể vô tình bỏ qua những thao tác nghiệp vụ quan trọng. Không phải mọi dạng join point đều cho phép trả về một giá trị tùy ý khi không proceed.
+Extreme caution is warranted: if a pointcut is too broad or rejection logic is wrong, advice may accidentally skip critical business operations. Not every join point kind allows returning an arbitrary value when skipping proceed.
 
-### 5.2. Gọi proceed một lần
+### 5.2. Calling proceed once
 
 ~~~text
 around selectedJoinPoint:
@@ -175,11 +175,11 @@ around selectedJoinPoint:
     return result
 ~~~
 
-Đây là dạng thường gặp nhất để giữ hành vi gốc trong một chính sách quan sát: **một lần tiếp tục**, giữ nguyên giá trị trả về, không chủ ý thay đổi số lần thực thi phần gốc.
+This is the most common form for preserving original behavior under an observational policy: **a single continuation**, returning the result unchanged, without intentionally altering the original execution count.
 
-Tuy nhiên, một lần gọi `proceed` ở lớp ngoài **không bảo đảm** phần gốc chạy đúng một lần: một advice lớp trong có thể bỏ qua, tự ném lỗi hoặc, nếu cơ chế cho phép, tiếp tục nhiều lần. Chỉ khi xác minh toàn chuỗi mới có thể kết luận số lần chạy nghiệp vụ.
+However, a single `proceed` at an outer layer **does not guarantee** the original part runs exactly once: an inner advice may skip it, throw its own error, or—if the mechanism allows—proceed multiple times. Only by verifying the whole chain can you conclude how many times business logic runs.
 
-### 5.3. Gọi proceed nhiều lần
+### 5.3. Calling proceed multiple times
 
 ~~~text
 around selectedJoinPoint:
@@ -188,24 +188,24 @@ around selectedJoinPoint:
     return second
 ~~~
 
-Đây là **pseudocode nêu ý tưởng**, không phải cú pháp hoặc hành vi được bảo đảm cho mọi AOP. Một số cơ chế quanh join point hỗ trợ tiếp tục nhiều lần; một số chỉ cho phép một lần, hoặc có giới hạn nghiêm ngặt tùy loại điểm.
+This is **conceptual pseudocode**, not syntax or guaranteed behavior for every AOP system. Some mechanisms around join points support multiple continuations; some allow only one, or impose strict limits depending on point kind.
 
-Nếu mỗi `proceed` khởi động lại phần còn lại của chuỗi thì phần gốc **có thể chạy nhiều lần**: hai lần ghi dữ liệu, hai lần gửi yêu cầu, hai lần trừ tiền hoặc hai lần phát sự kiện. Retry chỉ hợp lý khi thao tác **idempotent** hoặc có bảo đảm chống trùng phù hợp. Không được xem multiple proceed là cách retry an toàn mặc định.
+If each `proceed` restarts the remainder of the chain, the original part **may run multiple times**: two data writes, two outgoing requests, two debits, or two published events. Retry is only reasonable when the operation is **idempotent** or has proper deduplication guarantees. Multiple proceed must not be treated as a default safe retry mechanism.
 
-## 6. Java 17: tự xây chuỗi around/continuation bằng Java thuần
+## 6. Java 17: building an around/continuation chain in pure Java
 
-Đoạn sau là một **mô hình giáo dục chạy được**. Ta định nghĩa:
+The following is a **runnable educational model**. We define:
 
-- `Invocation`: một đơn vị tiếp tục thực thi.
-- `Around`: một mắt xích nhận continuation tới phần còn lại.
-- `run(...)`: xây dựng chuỗi bằng cách cho advice hiện tại gọi mắt xích kế tiếp; khi hết advice, gọi hàm nghiệp vụ.
-- `trace`: một around advice quan sát trước, sau thành công, ngoại lệ và finally.
-- `audit`: một around advice bên trong.
-- `block`: một around advice trả về thay thế và không gọi tiếp.
+- `Invocation`: a unit of execution continuation.
+- `Around`: a link receiving the continuation to the remaining chain.
+- `run(...)`: constructs the chain by letting the current advice call the next link; when out of advice, it calls the business function.
+- `trace`: an around advice observing before, after-success, exception, and finally.
+- `audit`: an inner around advice.
+- `block`: an around advice returning a replacement without calling next.
 
-**Chương trình không tự weaving vào Java bytecode và không phải cú pháp của bất kỳ thư viện AOP cụ thể nào.** Nó minh họa chính xác mô hình `proceed/next` bằng các hàm Java 17.
+**This program does not weave into Java bytecode and is not the syntax of any specific AOP library.** It accurately illustrates the `proceed/next` model using Java 17 functions.
 
-Lưu file **`ProceedChainDemo.java`**:
+Save the file **`ProceedChainDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -282,14 +282,14 @@ public class ProceedChainDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ProceedChainDemo.java
 java ProceedChainDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 trace before
@@ -312,64 +312,64 @@ trace finally
 caller result DENIED
 ~~~
 
-### 6.1. Đọc lần thành công
+### 6.1. Reading the success pass
 
-Chuỗi `[trace, audit]` được truyền vào `run`.
+The chain `[trace, audit]` is passed into `run`.
 
-1. `trace` in `trace before`.
-2. `trace` gọi `next.proceed()`, nên quyền điều khiển chuyển đến `audit`.
-3. `audit` in `audit before`, rồi gọi tiếp.
-4. Vì không còn advice khác, `run` gọi `original.proceed()`.
-5. Nghiệp vụ in `business success` rồi trả `"OK"`.
-6. `audit` nhận kết quả, in `audit after`, trả nguyên giá trị.
-7. `trace` nhận `"OK"`, in `trace success OK`, sau đó `finally` in `trace finally`.
-8. Caller nhận và in `caller result OK`.
+1. `trace` prints `trace before`.
+2. `trace` calls `next.proceed()`, transferring control to `audit`.
+3. `audit` prints `audit before`, then calls next.
+4. Since no advice remain, `run` calls `original.proceed()`.
+5. Business logic prints `business success` and returns `"OK"`.
+6. `audit` receives the result, prints `audit after`, and returns the value unchanged.
+7. `trace` receives `"OK"`, prints `trace success OK`, then `finally` prints `trace finally`.
+8. The caller receives and prints `caller result OK`.
 
-Dòng `audit after` đứng trước `trace success OK` vì **audit ở trong trace**.
+`audit after` appears before `trace success OK` because **audit sits inside trace**.
 
-### 6.2. Đọc lần thất bại
+### 6.2. Reading the failure pass
 
-`failure` ném `IllegalStateException("boom")`. Advice `audit` không có catch/finally, vì thế dòng `audit after` **không xuất hiện**. Ngoại lệ tiếp tục lên `trace`, `trace` ghi lỗi, ném lại, rồi chạy `finally`. Caller bắt đúng loại ngoại lệ và in `caller caught boom`.
+`failure` throws `IllegalStateException("boom")`. Advice `audit` has no catch/finally, so `audit after` **does not appear**. The exception propagates up to `trace`; `trace` logs the error, rethrows it, and runs `finally`. The caller catches the exact exception type and prints `caller caught boom`.
 
-Từ đó rút ra:
+From this we learn:
 
-- `proceed()` có thể **trả về** hoặc **ném ngoại lệ**.
-- Đoạn lệnh nằm **sau** `proceed` chỉ chạy khi có đường đi tới nó.
-- `finally` hữu ích để xử lý việc rời phạm vi cả bình thường và ngoại lệ.
-- Nếu advice tự ném ngoại lệ mới, lỗi gốc có thể bị thay thế; ví dụ trên không làm như vậy.
+- `proceed()` can either **return** or **throw an exception**.
+- Statements placed **after** `proceed` run only when execution reaches them.
+- `finally` is useful for handling scope exit on both normal and exceptional paths.
+- If an advice throws a new exception itself, the original error may be replaced; the example above avoids doing so.
 
-### 6.3. Đọc trường hợp block
+### 6.3. Reading the block case
 
-Chuỗi cuối `[trace, block, audit]`.
+The final chain is `[trace, block, audit]`.
 
-- `trace` bắt đầu và gọi `next.proceed()`.
-- `block` in `blocked` và trả `"DENIED"` **mà không gọi next**.
-- Vì thế `audit` và `success` **không chạy**.
-- `trace` phía ngoài vẫn nhận một giá trị trả về bình thường `"DENIED"`, in `trace success DENIED` rồi `trace finally`.
+- `trace` starts and calls `next.proceed()`.
+- `block` prints `blocked` and returns `"DENIED"` **without calling next**.
+- Therefore `audit` and `success` **do not run**.
+- The outer `trace` still receives a normal return value `"DENIED"`, prints `trace success DENIED`, and then `trace finally`.
 
-Điểm tinh tế: **“trace success” trong chương trình chỉ có nghĩa continuation trả về bình thường**, không có nghĩa hành vi nghiệp vụ gốc đã chạy hoặc giao dịch nghiệp vụ thành công. Đây là lý do hệ thống quan sát phải phân biệt normal return, short-circuit, trạng thái nghiệp vụ và kết quả thực hiện phần gốc.
+Subtle point: **"trace success" in the program only means the continuation returned normally**, not that the original business behavior ran or that a business transaction succeeded. This is why observability systems must distinguish normal return, short-circuit, business status, and original execution outcomes.
 
-## 7. Không gọi proceed không đồng nghĩa dừng toàn bộ thế giới
+## 7. Not calling proceed does not mean stopping the entire world
 
-Một around advice bỏ qua `proceed` chỉ ảnh hưởng tới **continuation nằm bên trong nó** theo mô hình kết hợp của hệ AOP.
+An around advice skipping `proceed` only affects **the continuation inside it** according to the AOP system's composition model.
 
-Những hành vi sau **có thể vẫn xảy ra**:
+The following behaviors **can still happen**:
 
-- Advice bao ngoài nhận kết quả, xử lý hoặc ghi log.
-- Các hoạt động đã được thực hiện trước khi vào advice hiện tại.
-- Các tác vụ bất đồng bộ đã được gửi đi từ nơi khác.
-- Mã phía caller sau khi nhận giá trị thay thế.
-- Những join point khác không thuộc chuỗi này.
+- Outer wrapping advice receiving the result, processing, or logging it.
+- Operations already executed before entering the current advice.
+- Asynchronous tasks already dispatched elsewhere.
+- Caller-side code after receiving the replacement value.
+- Other join points not belonging to this chain.
 
-Do đó, một điểm bị short-circuit không phải là lệnh “hủy toàn bộ request” trừ khi kết quả và hợp đồng của phần ứng dụng thực sự có nghĩa như vậy.
+Hence, a short-circuited point is not a command to "cancel the entire request" unless the application's result and contract truly mean that.
 
-Nếu dùng short-circuit cho kiểm soát quyền, phải cân nhắc bảo đảm an toàn ở **mọi đường vào** và mọi cơ chế dispatch. Một pointcut có thể bỏ sót join point hoặc một lời gọi đi ngoài weaving, nên không được xem chỉ một advice là bằng chứng đủ cho một chính sách an ninh bắt buộc.
+If using short-circuiting for access control, you must ensure safety across **every entry path** and every dispatch mechanism. A pointcut can miss join points or a call can bypass weaving, so a single advice must not be treated as sufficient proof of a mandatory security policy.
 
-## 8. Khi gọi proceed nhiều lần: demonstration và rủi ro
+## 8. Calling proceed multiple times: demonstration and risks
 
-Để hình dung sự khác biệt giữa một lần và hai lần tiếp tục, dùng chương trình Java 17 thứ hai. Chương trình **tự định nghĩa** continuation có thể gọi nhiều lần; nó không khẳng định rằng tất cả công cụ AOP thực tế đều cho phép làm vậy.
+To visualize the difference between one and two continuations, use the second Java 17 program. The program **defines its own** continuation capable of being called multiple times; it does not assert that all real-world AOP tools permit this.
 
-Lưu file **`RepeatProceedDemo.java`**:
+Save the file **`RepeatProceedDemo.java`**:
 
 ~~~java
 public class RepeatProceedDemo {
@@ -411,14 +411,14 @@ public class RepeatProceedDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac RepeatProceedDemo.java
 java RepeatProceedDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 business invocation 1
@@ -429,49 +429,49 @@ caller=value-2
 count=2
 ~~~
 
-Ở mô hình do chương trình này định nghĩa, mỗi lần `next.proceed()` thực thi lại lambda `operation`. Do đó số lần chạy nghiệp vụ bằng **2** dù caller chỉ gọi `apply(...)` một lần.
+In the model defined by this program, each `next.proceed()` re-executes the `operation` lambda. Thus the number of business runs equals **2** even though the caller only called `apply(...)` once.
 
-**Không áp dụng suy luận này một cách máy móc cho mọi advice runtime.** Một số hệ AOP giới hạn số lần gọi tiếp, có semantics riêng cho constructor và field access, hoặc dùng trạng thái invocation không thể phát lại an toàn. Muốn retry thật, phải nghiên cứu hợp đồng của continuation và tính idempotent của phần nghiệp vụ.
+**Do not apply this reasoning mechanically to every advice runtime.** Some AOP systems restrict continuation call counts, have special semantics for constructors and field accesses, or use invocation state that cannot be safely replayed. For real retries, you must study the continuation contract and the business logic's idempotency.
 
-### 8.1. Repeat có thể lặp cả những advice phía trong
+### 8.1. Repeating can repeat inner advice as well
 
-Nếu continuation bao gồm chuỗi `[audit, business]`, việc gọi nó nhiều lần có thể chạy **cả audit lẫn business nhiều lần**. Tại một ranh giới có nhiều aspect, điều này khiến số bản ghi, số lần đo và số lần nghiệp vụ khác dự đoán ban đầu.
+If the continuation comprises `[audit, business]`, calling it multiple times may run **both audit and business multiple times**. At a boundary with multiple aspects, this makes record counts, measurement counts, and business execution counts differ from initial expectations.
 
-Không chỉ đếm `proceed` của advice ngoài; hãy xét **cây lời gọi continuation hoàn chỉnh**.
+Do not count only the outer advice's `proceed`; examine **the complete continuation call tree**.
 
-## 9. Proceed và nguyên tắc bảo toàn hợp đồng phương thức
+## 9. Proceed and the principle of preserving method contracts
 
-Một around advice dùng cho hoạt động trả kết quả nên cân nhắc những thuộc tính sau:
+An around advice used on an operation returning a result should consider the following properties:
 
-### 9.1. Giá trị trả về
+### 9.1. Return value
 
-Nếu phần gốc trả một `Order`, advice chỉ làm logging thường nên **trả đúng `Order` đó**. Trả `null`, giá trị kiểu khác hoặc một đối tượng thay thế có thể vi phạm API hoặc tạo lỗi ở caller.
+If the original part returns an `Order`, a logging-only advice should normally **return that exact `Order`**. Returning `null`, a value of another type, or a replacement object can violate the API or cause errors in the caller.
 
-Trong mô hình có cho phép biến đổi kết quả, việc biến đổi phải có **chủ đích và hợp đồng rõ**, không phải tác dụng phụ vô tình.
+In models allowing result transformation, transformation must be **intentional with a clear contract**, not an accidental side effect.
 
-### 9.2. Ngoại lệ
+### 9.2. Exceptions
 
-Nếu `proceed` ném một ngoại lệ, advice quan sát thông thường nên ghi nhận rồi **ném lại ngoại lệ phù hợp**. Nuốt lỗi có thể biến một tác vụ thất bại thành bình thường giả; bọc ngoại lệ tùy tiện có thể phá hợp đồng mà caller phụ thuộc.
+If `proceed` throws an exception, a standard observational advice should record it and **rethrow the appropriate exception**. Swallowing the error can turn a failed task into a fake normal state; wrapping arbitrarily can break contracts the caller relies on.
 
-Nếu mục đích là chuyển lỗi sang dạng kết quả có kiểm soát, hãy thiết kế đây như một **chính sách lỗi** rõ ràng, có kiểm thử với các loại ngoại lệ được cho phép.
+If the goal is converting errors into a controlled result form, design this as an explicit **error policy** tested against the permitted exception types.
 
-### 9.3. Số lần gọi
+### 9.3. Invocation count
 
-Một advice đo thời gian bình thường nên tránh gọi `proceed` hai lần. Nếu có retry, phải xét quyền tái thực thi, tác dụng phụ, transaction, timeout và khả năng trùng dữ liệu.
+A standard timing advice should avoid calling `proceed` twice. If retrying, you must account for re-execution permissions, side effects, transactions, timeouts, and duplicate data risks.
 
-### 9.4. Đối số
+### 9.4. Arguments
 
-Nếu cơ chế cho phép gọi continuation với đối số mới, advice cần bảo toàn kiểu, thứ tự, số lượng và bất biến. Không tự cho rằng mọi loại join point đều cho sửa đối số, hay cú pháp `proceed(newArgs)` hoạt động giống nhau trong mọi công cụ.
+If the mechanism allows calling the continuation with new arguments, the advice must preserve types, order, count, and invariants. Do not assume every join point kind allows argument modification, or that `proceed(newArgs)` syntax works identically across tools.
 
-### 9.5. Ngữ cảnh của đối tượng và luồng
+### 9.5. Object and thread context
 
-Đối tượng đích, receiver, caller và ngữ cảnh thread có thể là những thông tin khác nhau. Khi thay điều kiện hoặc đẩy `proceed` sang thread khác, ngữ nghĩa của advice và quan hệ ngữ cảnh có thể đổi. Nếu công cụ không tài liệu hóa việc tiếp tục bất đồng bộ, không được dùng nó như một mặc định.
+Target object, receiver, caller, and thread context can be distinct pieces of information. When altering conditions or moving `proceed` onto another thread, advice semantics and context relationships may change. Unless the tool documents asynchronous continuation, do not rely on it as a default.
 
-## 10. Proceed với tham số thay đổi
+## 10. Proceed with modified parameters
 
-Một số mô hình AOP cho phép around advice **cung cấp lại đối số** khi tiếp tục. Một số chỉ hỗ trợ tiếp tục với đối số gốc hoặc có quy tắc ràng buộc riêng.
+Some AOP models allow around advice to **resupply arguments** upon continuing. Others only support continuing with the original arguments or impose specific binding rules.
 
-Mô tả ý tưởng:
+Conceptual illustration:
 
 ~~~text
 around selectedCall(originalArguments):
@@ -479,23 +479,23 @@ around selectedCall(originalArguments):
     return proceed(checked)
 ~~~
 
-Đây là **pseudocode**, không phải cú pháp thống nhất. Những câu hỏi cần làm rõ:
+This is **pseudocode**, not unified syntax. Questions to clarify:
 
-- Có được đổi **giá trị** đối số không?
-- Có được đổi **số lượng**, **kiểu**, hoặc **đối tượng đích** không?
-- Đối số mới được dùng tại **điểm nào**: call site, execution hay một continuation bao nhiều advice?
-- Nếu có advice khác phía trong, nó quan sát **đối số gốc** hay **đối số đã được thay**?
-- Việc thay đổi có ảnh hưởng tới kiểm tra pointcut động và điều kiện chọn của những advice tiếp theo không?
+- Can argument **values** be changed?
+- Can argument **count**, **types**, or **target object** be changed?
+- At **which point** do the new arguments take effect: call site, execution, or a continuation spanning multiple advice?
+- If another advice sits inside, does it observe **the original arguments** or **the replaced arguments**?
+- Does the change affect dynamic pointcut evaluation and selection conditions of subsequent advice?
 
-Không nên chuẩn hóa/biến đổi dữ liệu bí mật ở một advice “đăng ký vào mọi phương thức” mà không có hợp đồng nghiệp vụ. Sai kiểu hoặc sai ngữ nghĩa có thể tạo lỗi tinh vi.
+You should not secretly normalize/transform data inside an advice "registered on every method" without a business contract. Type or semantic mismatches can introduce subtle bugs.
 
-### 10.1. Phân biệt dữ liệu đọc được với quyền thay đổi dữ liệu
+### 10.1. Distinguishing readable data from modification rights
 
-Một mô hình có khả năng **đọc** đối số tại join point không đồng nghĩa có quyền **thay** đối số khi proceed. Hai khả năng phải được kiểm tra riêng trong tài liệu công cụ.
+A model's ability to **read** arguments at a join point does not imply the right to **replace** arguments upon proceed. Both capabilities must be checked separately in the tool documentation.
 
-## 11. Advice bao quanh và exception flow
+## 11. Around advice and exception flow
 
-Xét mô hình:
+Consider the model:
 
 ~~~text
 around:
@@ -505,7 +505,7 @@ around:
     return result
 ~~~
 
-Nếu `proceed` ném ngoại lệ, lệnh `after()` bị bỏ qua. Để quan sát lỗi:
+If `proceed` throws an exception, `after()` is skipped. To observe errors:
 
 ~~~text
 around:
@@ -521,28 +521,28 @@ around:
         restoreContext()
 ~~~
 
-**Không tự hứa rằng `finally` được gọi trong mọi tai biến tuyệt đối:** nếu tiến trình bị kết thúc cưỡng bức, có lỗi khiến VM không thể unwinding hoặc một hoạt động không bao giờ trả về/throw, không có bảo đảm đó.
+**Do not assume `finally` is guaranteed under every absolute catastrophe:** if the process is forcibly terminated, an error prevents VM unwinding, or an operation never returns/throws, there is no such guarantee.
 
-### 11.1. Ngoại lệ phát sinh trong advice
+### 11.1. Exceptions originating inside advice
 
-Nếu `afterSuccess()` tự ném lỗi, caller có thể nhận lỗi từ advice thay vì kết quả nghiệp vụ bình thường. Nếu `restoreContext()` trong `finally` tự ném lỗi, nó có thể che ngoại lệ gốc đang lan truyền.
+If `afterSuccess()` throws an error itself, the caller may receive an error from the advice instead of the normal business result. If `restoreContext()` in `finally` throws an error itself, it may mask the original propagating exception.
 
-Đối với logging/metrics best-effort, cần chính sách xử lý lỗi để việc quan sát không tùy tiện phá nghiệp vụ. Với những tác vụ cleanup bắt buộc cho tính đúng đắn, không nên đơn giản nuốt mọi lỗi; cần một hợp đồng rõ về ngoại lệ chính và thông tin lỗi phụ.
+For best-effort logging/metrics, an error-handling policy is needed so observation does not arbitrarily break business logic. For cleanup operations mandatory for correctness, you should not simply swallow all errors; you need a clear contract regarding primary exceptions and secondary error details.
 
-### 11.2. Trả về trong finally là một anti-pattern
+### 11.2. Returning inside finally is an anti-pattern
 
-Trong Java, `return` hoặc `throw` xuất phát từ `finally` có thể thay đổi kết quả đang chờ. Mô hình around advice có xử lý cleanup nên tránh trả về giá trị mới bên trong phần dọn dẹp trừ khi có chính sách chuyển đổi kết quả rất rõ.
+In Java, a `return` or `throw` originating from `finally` can override a pending outcome. Around advice models performing cleanup should avoid returning new values inside the cleanup section unless there is a very explicit outcome-conversion policy.
 
-## 12. Advice chaining: ai gọi ai, và thứ tự ra/vào?
+## 12. Advice chaining: who calls whom, and entry/exit order?
 
-Giả sử có ba around advice:
+Suppose there are three around advice:
 
-- **A** đặt ngữ cảnh trace.
-- **B** kiểm tra chính sách truy cập.
-- **C** đo thời gian.
-- **Original** chạy nghiệp vụ.
+- **A** sets trace context.
+- **B** checks access policy.
+- **C** measures timing.
+- **Original** runs business logic.
 
-Một thứ tự lồng có thể là:
+One nesting order could be:
 
 ~~~text
 A.before
@@ -554,7 +554,7 @@ A.before
 A.after
 ~~~
 
-Nhưng với một chính sách “từ chối nếu không có quyền”, nếu **B không gọi proceed**:
+However, with a "deny if unauthorized" policy, if **B does not call proceed**:
 
 ~~~text
 A.before
@@ -563,48 +563,48 @@ A.before
 A.after
 ~~~
 
-Khi đó **C không được chạy**, Original không được chạy, nhưng A vẫn có cơ hội xử lý phần kết thúc nếu A đã chuyển quyền vào B và B trả về bình thường.
+Then **C does not run** and Original does not run, yet A still gets a chance to run its post-processing if A transferred control to B and B returned normally.
 
-### 12.1. Tầm quan trọng của thứ tự
+### 12.1. Importance of ordering
 
-Nếu yêu cầu là “mọi lời từ chối cũng phải được đo thời gian”, phải chọn ranh giới metrics phù hợp — đặt nó ngoài advice có khả năng chặn, hoặc chọn một điểm quan sát khác. Nếu metrics nằm bên trong nhánh bị bỏ qua thì nó không có dữ liệu cho lời từ chối.
+If the requirement is "every denial must also be timed," you must choose an appropriate metrics boundary — placing it outside the advice capable of blocking, or selecting a different observation point. If metrics sit inside the skipped branch, they receive no data for denials.
 
-Nếu yêu cầu là “mọi yêu cầu bị từ chối đều phải có audit”, không thể đặt audit tùy tiện phía trong advice chặn mà vẫn kỳ vọng mọi trường hợp đều xuất hiện audit.
+If the requirement is "every denied request must be audited," you cannot arbitrarily place auditing inside a blocking advice and still expect every case to appear in the audit log.
 
-**Pointcut xác định tập điểm ứng viên**, còn **ordering** quyết định cấu trúc lồng và tính bao phủ thực tế của từng advice trong một chuỗi.
+**Pointcuts determine the set of candidate points**, whereas **ordering** determines the nesting structure and actual coverage of each advice in a chain.
 
-## 13. Không proceed và return thay thế: quyền lực đi cùng ràng buộc
+## 13. Not proceeding and replacement returns: power comes with constraints
 
-Một around advice có thể short-circuit trong một số mô hình. Nhưng việc thay thế hành vi chỉ an toàn khi ý nghĩa được xác định:
+An around advice can short-circuit in some models. However, replacing behavior is only safe when its meaning is well-defined:
 
-- Với **method trả boolean**, `false` có phải từ chối hợp lệ không?
-- Với **method trả object**, `null` có thuộc hợp đồng không?
-- Với **method trả void**, short-circuit có nghĩa không làm nghiệp vụ; caller có được thông báo không?
-- Với **constructor execution**, có thể bỏ phần khởi tạo hay thay đối tượng không? Điều này phụ thuộc cơ chế và các ràng buộc của runtime; không được giả định như một method thông thường.
-- Với **field get/set**, giá trị và tác dụng phụ có thể chịu quy tắc đặc biệt của mô hình.
+- For a **boolean-returning method**, is `false` a valid denial?
+- For an **object-returning method**, is `null` within contract?
+- For a **`void` method**, short-circuiting means not executing business logic; is the caller informed?
+- For **constructor execution**, can initialization be skipped or the object replaced? This depends on the mechanism and runtime constraints; do not assume it works like an ordinary method.
+- For **field get/set**, values and side effects may follow model-specific rules.
 
-Nếu một điểm không cho thay kết quả hoặc không cho bỏ qua hoạt động gốc, một đoạn mô phỏng Java dùng lambda không làm cho thao tác đó hợp lệ trong hệ AOP thật.
+If a point does not allow replacing the result or skipping the original operation, a Java lambda simulation does not make that operation valid in a real AOP system.
 
-### 13.1. Kết quả giả có thể gây hiểu sai
+### 13.1. Fake results can mislead
 
-Giả sử advice không gọi tiếp và trả một `PaymentResult.success()` giả trong khi không thực hiện thanh toán. Caller có thể tin rằng tiền đã được chuyển. Vì vậy, short-circuit thường phải trả một kết quả phản ánh **đúng việc không thực hiện nghiệp vụ**, hoặc ném một lỗi từ chối có hợp đồng, tùy thiết kế.
+Suppose advice does not proceed and returns a fake `PaymentResult.success()` while no payment occurred. The caller may believe money was transferred. Therefore, short-circuiting usually must return a result reflecting **accurately that business logic did not execute**, or throw a contracted denial error, depending on design.
 
-Trong hệ thống có tác vụ gây tác dụng phụ, lựa chọn short-circuit phải được thử ở cả nhánh đồng ý và nhánh từ chối.
+In systems with side-effecting operations, the short-circuit choice must be tested on both allow and deny branches.
 
-## 14. Gọi proceed nhiều lần với retry: điều kiện để có thể làm an toàn
+## 14. Calling proceed multiple times for retry: conditions to do it safely
 
-Retry quanh một join point là một ứng dụng nâng cao thường được nhắc tới. Tuy nhiên:
+Retry around a join point is a commonly cited advanced use case. However:
 
-1. **Công cụ có cho multiple proceed không?** Một số continuation chỉ one-shot.
-2. **Join point nào được retry?** Method execution, method call hay toàn bộ chuỗi bên trong?
-3. **Có tác dụng phụ trước khi lỗi không?** Gửi email, ghi DB, phát message có thể đã xảy ra một phần.
-4. **Hành vi gốc có idempotent không?** Thực thi lại nhiều lần cho cùng đầu vào có an toàn không?
-5. **Có giới hạn số lần và timeout không?** Tránh retry vô hạn.
-6. **Có backoff và phân loại lỗi không?** Không nên retry lỗi dữ liệu không hợp lệ như lỗi mạng tạm thời.
-7. **Có tác động lên transaction, lock và context không?** Một lần retry có thể cần phạm vi giao dịch mới.
-8. **Các advice bên trong có chạy lại không?** Có thể tạo log/audit nhiều lần.
+1. **Does the tool allow multiple proceed?** Some continuations are one-shot only.
+2. **Which join point is retried?** Method execution, method call, or the entire inner chain?
+3. **Were there side effects before the failure?** Sending email, writing to DB, or emitting messages may have partially occurred.
+4. **Is the original behavior idempotent?** Is re-executing multiple times for the same input safe?
+5. **Are there attempt limits and timeouts?** Prevent infinite retries.
+6. **Are there backoff and error classification?** Invalid data errors should not be retried like transient network errors.
+7. **Is there impact on transactions, locks, and context?** Each retry may need a new transaction scope.
+8. **Do inner advice re-run?** They may produce duplicate logs/audits.
 
-Một đoạn pseudocode có kiểm soát:
+Controlled pseudocode:
 
 ~~~text
 around retryableOperation:
@@ -619,11 +619,11 @@ around retryableOperation:
             waitBeforeNextAttempt()
 ~~~
 
-Pseudocode này chỉ có nghĩa nếu cơ chế cho phép continuation lặp lại và hợp đồng nghiệp vụ đáp ứng các điều kiện trên. Không nên xem nó như công thức copy-paste cho mọi hoạt động.
+This pseudocode makes sense only if the mechanism allows repeating the continuation and the business contract satisfies the conditions above. It should not be treated as a copy-paste formula for every operation.
 
-## 15. Proceed trong vòng bao đo thời gian và dọn ngữ cảnh
+## 15. Proceed in a timing and context-cleanup wrapper
 
-Một cách sử dụng phổ biến:
+A common usage pattern:
 
 ~~~text
 around selectedOperation:
@@ -638,220 +638,220 @@ around selectedOperation:
         restore(saved)
 ~~~
 
-Mục đích:
+Purpose:
 
-- Tạo thời điểm bắt đầu ở đúng ranh giới bao.
-- Cho phép phần trong thực thi với ngữ cảnh cần thiết.
-- Dù phần trong trả về hoặc ném lỗi, kết thúc phép đo và phục hồi ngữ cảnh.
-- Trả nguyên kết quả hoặc để ngoại lệ lan truyền nếu phần cleanup không tự phá luồng.
+- Capture the start timestamp at the exact enclosing boundary.
+- Let the inner part execute with the necessary context.
+- Whether the inner part returns or throws, finalize the measurement and restore context.
+- Return the original result or let the exception propagate without cleanup interfering with the flow.
 
-Với Java, `System.nanoTime()` thích hợp để tính **khoảng thời gian**, không dùng trực tiếp để biểu diễn thời điểm lịch.
+In Java, `System.nanoTime()` is suitable for computing **elapsed intervals**, not directly for representing wall-clock timestamps.
 
-### 15.1. Đừng dùng biến toàn cục cho mỗi lời gọi
+### 15.1. Do not use global variables per invocation
 
-Nếu hai thread thực thi cùng method, dùng một biến tĩnh `startTime` có thể làm thời lượng lẫn nhau. Với lời gọi lồng nhau, một `ThreadLocal` duy nhất mà không có cơ chế stack cũng có thể bị ghi đè.
+If two threads execute the same method, sharing a static `startTime` variable can mix durations across threads. With nested calls, a single `ThreadLocal` without a stack structure can also be overwritten.
 
-Tùy công cụ, context của một lần invocation có thể được cung cấp riêng. Nếu tự triển khai wrapper, có thể dùng biến cục bộ của lambda/closure hoặc cấu trúc lưu-phục hồi đúng scope.
+Depending on the tool, per-invocation context may be provided individually. If writing your own wrapper, you can use local variables in a lambda/closure or a properly scoped save-and-restore structure.
 
-### 15.2. Cleanup không đồng nghĩa close mọi tài nguyên nghiệp vụ
+### 15.2. Cleanup does not mean closing every business resource
 
-Aspect chỉ nên thu dọn những gì **nó sở hữu**. Ví dụ, một method `openStream()` trả một stream để caller dùng tiếp; một around advice không nên đóng stream đó ngay khi method trả, trừ khi hợp đồng API đã quy định như vậy.
+An aspect should only clean up what **it owns**. For instance, an `openStream()` method returns a stream for the caller to consume; an around advice should not close that stream immediately when the method returns, unless the API contract specifies so.
 
-Điểm kết thúc của **lời gọi method** và điểm kết thúc **vòng đời tài nguyên** có thể khác nhau.
+The end of a **method call** and the end of a **resource lifecycle** can differ.
 
-## 16. Proceed và giá trị trả về: đồng bộ so với bất đồng bộ
+## 16. Proceed and return values: synchronous versus asynchronous
 
-Với một method đồng bộ:
+For a synchronous method:
 
 ~~~java
 String result = service.calculate();
 ~~~
 
-`proceed` thường tiếp tục cho tới khi phần tiếp theo trả về `String` hoặc ném lỗi, theo semantics công cụ.
+`proceed` typically continues until the next part returns `String` or throws an error, per tool semantics.
 
-Với một method bất đồng bộ:
+For an asynchronous method:
 
 ~~~java
 CompletionStage<String> pending = service.calculateAsync();
 ~~~
 
-Hai dòng trên là **mảnh Java minh họa**, không phải chương trình hoàn chỉnh. Nếu phần gốc trả một `CompletionStage`, việc `proceed` trả về **đối tượng đại diện** không đồng nghĩa tác vụ đã hoàn thành. Around advice sau `proceed` có thể chạy trước khi trạng thái cuối của tác vụ được xác định.
+These two lines are **illustrative Java snippets**, not complete programs. If the original part returns a `CompletionStage`, `proceed` returning **the handle object** does not mean the task has finished. Around advice code after `proceed` can run before the task's final status is determined.
 
-Cần phân biệt:
-
-~~~text
-T0: vào around
-T1: proceed() trả một handle / future
-T2: around trả handle cho caller
-T3: công việc async mới hoàn thành hoặc thất bại
-~~~
-
-Một chính sách cần đo tới **T3** phải có ranh giới quan sát hoàn tất thích hợp, ví dụ một callback an toàn hoặc điểm hoàn tất khác theo kiến trúc. Không tự suy rằng `proceed` chờ mọi tác vụ async.
-
-## 17. Proceed không phải công cụ thay thế kiểm soát giao dịch
-
-Một method có thể thực hiện nhiều thao tác trước khi lỗi:
+Distinguish:
 
 ~~~text
-1. Ghi bản ghi A
-2. Gửi thông điệp B
-3. Ném ngoại lệ
+T0: enter around
+T1: proceed() returns a handle / future
+T2: around returns handle to caller
+T3: async work finally completes or fails
 ~~~
 
-Nếu around advice bắt lỗi và gọi `proceed` lần nữa, bước 1 hoặc 2 có thể bị lặp. Retry không tự rollback những tác dụng phụ đã xảy ra.
+A policy needing measurement through **T3** must use an appropriate completion observation boundary, such as a safe callback or another architectural completion point. Never assume `proceed` waits for all async tasks.
 
-Khi cần tính nguyên tử hoặc nhất quán, phải thiết kế transaction, idempotency key, outbox hoặc cơ chế bù trừ phù hợp **bên trong hợp đồng nghiệp vụ và hạ tầng**. AOP có thể tổ chức điểm can thiệp nhưng không tạo ra giao dịch nguyên tử chỉ bằng tên `proceed`.
+## 17. Proceed is not a replacement for transaction control
 
-Tương tự, nếu around advice chặn không cho thực thi mà caller không biết, dữ liệu nghiệp vụ có thể bị “thành công giả”. Đây là quyết định kiến trúc, không phải chỉ là vấn đề cú pháp.
+A method can perform multiple operations before failing:
 
-## 18. Phân biệt proceed với gọi trực tiếp phương thức gốc bằng reflection
+~~~text
+1. Write record A
+2. Send message B
+3. Throw exception
+~~~
 
-Một mô hình can thiệp có thể cung cấp đối tượng đại diện cho lời gọi gốc. Nhưng hai thao tác sau **không mặc nhiên tương đương**:
+If around advice catches the error and calls `proceed` again, step 1 or 2 may be repeated. Retry does not automatically roll back side effects that already happened.
+
+When atomicity or consistency is needed, you must design transactions, idempotency keys, outboxes, or appropriate compensating mechanisms **within the business and infrastructure contract**. AOP can organize interception points, but does not create atomic transactions merely by having `proceed`.
+
+Similarly, if around advice blocks execution without the caller knowing, business data may end up in a "fake success" state. This is an architectural decision, not merely a syntax issue.
+
+## 18. Distinguishing proceed from calling the original method directly via reflection
+
+An interception model may provide an object representing the original call. Yet the following two operations are **not automatically equivalent**:
 
 ~~~text
 proceed()
 ~~~
 
-và:
+and:
 
 ~~~text
 reflectivelyInvoke(targetMethod, target, originalArgs)
 ~~~
 
-Vì:
+Because:
 
-- `proceed` có thể đi qua **các advice kế tiếp** trong chuỗi.
-- Reflection trực tiếp có thể **bỏ qua** một số advice hoặc đi qua một đường gọi khác.
-- Reflection có quy tắc access, boxing, varargs và exception wrapping riêng.
-- Nếu gọi vào một proxy không đúng cách, một lệnh reflection có thể gây can thiệp lặp hoặc recursion.
-- Các cơ chế weaving ở method call/execution có thể khác cách tiếp tục bằng lời gọi reflection.
+- `proceed` can pass through **subsequent advice** in the chain.
+- Direct reflection may **bypass** some advice or take a different call path.
+- Reflection has its own access, boxing, varargs, and exception-wrapping rules.
+- If invoked improperly on a proxy, a reflection call can cause repeated interception or recursion.
+- Weaving mechanisms at method call/execution may differ from continuing via a reflection call.
 
-Trong ví dụ Java 17 ở phần 6, `next.proceed()` là continuation do mô hình dựng lên. Không nên sửa nó thành việc tự gọi lại method bằng tên mà cho rằng vẫn giữ nguyên thứ tự advice.
+In the Java 17 example in section 6, `next.proceed()` is the continuation built by the model. You should not replace it with calling the method directly by name while assuming advice ordering stays intact.
 
-### 18.1. Nguy cơ đệ quy vô hạn
+### 18.1. Risk of infinite recursion
 
-Nếu advice trên `placeOrder` gọi lại **chính `placeOrder` qua cùng đường can thiệp** thay vì gọi continuation hợp lệ, lời gọi có thể kích hoạt cùng advice lần nữa:
+If advice on `placeOrder` calls **`placeOrder` itself through the same interception path** instead of calling the valid continuation, the call may trigger the same advice again:
 
 ~~~text
 advice → call intercepted method → advice → call intercepted method → ...
 ~~~
 
-Điều đó dễ dẫn tới stack overflow hoặc các tác dụng phụ lặp không mong muốn. Cách đúng là sử dụng cơ chế continuation của framework AOP đang dùng, đúng hợp đồng, thay vì tự mô phỏng bằng cách gọi lại tên method.
+That easily leads to stack overflow or unintended repeated side effects. The right approach is to use the AOP framework's official continuation mechanism according to contract, rather than mimicking it by calling the method by name.
 
-## 19. Pointcut động và tiến trình proceed
+## 19. Dynamic pointcuts and the proceed pipeline
 
-Một pointcut có thể bao gồm điều kiện ngữ cảnh: chỉ nhận lời gọi khi tier = `"VIP"`. Trong một số mô hình, điểm được chọn trước khi around advice nhận quyền điều khiển; sau đó advice tiếp tục theo semantics của công cụ.
+A pointcut can include contextual conditions: matching only when tier = `"VIP"`. In some models, the point is matched before around advice receives control; afterward the advice continues per tool semantics.
 
-Nếu advice được phép thay đổi đối số ở `proceed`, cần kiểm tra:
+If advice is permitted to change arguments in `proceed`, verify:
 
-- Điều kiện pointcut phía ngoài được đánh giá **trước** hay **sau** phép thay?
-- Các pointcut của advice phía trong có nhìn thấy giá trị đã thay không?
-- Có cơ chế dùng binding của đối số gốc hay không?
-- Có thể tái đánh giá điều kiện động cho mỗi lần multiple proceed không?
+- Is the outer pointcut condition evaluated **before** or **after** the replacement?
+- Do inner advice pointcuts see the **replaced values**?
+- Is there a mechanism binding the original arguments?
+- Can dynamic conditions be re-evaluated on each call in multiple proceed?
 
-Không có đáp án chung cho mọi mô hình AOP. **Điều kiện lựa chọn điểm** và **điều kiện của lần tiếp tục** cần được phân biệt về thời điểm và dữ liệu.
+There is no universal answer across all AOP models. **Point selection conditions** and **continuation conditions** must be distinguished in both timing and data.
 
-## 20. Các lỗi phổ biến với proceed
+## 20. Common mistakes with proceed
 
-### 20.1. Quên gọi proceed
+### 20.1. Forgetting to call proceed
 
-Một advice chỉ ghi “before” rồi trả về có thể bỏ qua hành vi nghiệp vụ. Nếu mục tiêu chỉ là đo thời gian, đây thường là lỗi nghiêm trọng.
+An advice that logs "before" and returns can skip business behavior. If the goal is only timing, this is usually a severe bug.
 
-**Khắc phục:** trong trường hợp quan sát thuần, tổ chức `try/finally` và gọi continuation đúng một lần, trừ khi có lý do được tài liệu hóa.
+**Fix:** in purely observational cases, structure `try/finally` and invoke the continuation exactly once, unless there is a documented reason.
 
-### 20.2. Không trả về kết quả từ proceed
+### 20.2. Not returning the result from proceed
 
-Một method có kết quả nhưng advice dùng `proceed()` rồi trả `null` có thể phá hợp đồng hoặc làm caller lỗi.
+A method with a result whose advice calls `proceed()` and then returns `null` can break contracts or cause caller errors.
 
-**Khắc phục:** bảo toàn đúng giá trị trả về hoặc định nghĩa chính sách biến đổi có chủ đích.
+**Fix:** preserve the exact return value or define an intentional transformation policy.
 
-### 20.3. Nuốt ngoại lệ
+### 20.3. Swallowing exceptions
 
-Advice `catch` mọi lỗi và trả một giá trị “thành công” giả khiến caller không biết hoạt động đã thất bại.
+Advice that `catch`es all errors and returns a fake "success" value leaves the caller unaware that the operation failed.
 
-**Khắc phục:** xác định rõ lỗi nào được chuyển đổi, lỗi nào phải ném lại; kiểm thử cả nhánh throw.
+**Fix:** define clearly which errors are translated and which must be rethrown; test the throw branch too.
 
-### 20.4. Gọi proceed hai lần ngoài ý muốn
+### 20.4. Unintentionally calling proceed twice
 
-Ví dụ một advice gọi `proceed` để “lấy dữ liệu”, sau đó gọi lại để “thực thi thật”. Nếu continuation tái chạy phần trong, nghiệp vụ đã bị nhân đôi.
+For example, an advice calls `proceed` to "fetch data," then calls it again to "actually execute." If the continuation re-runs the inner part, business work has been duplicated.
 
-**Khắc phục:** nhớ rằng `proceed` **thực thi**, không phải lời gọi truy vấn metadata.
+**Fix:** remember that `proceed` **executes**, it is not a metadata query call.
 
-### 20.5. Cho rằng một proceed đảm bảo một business execution
+### 20.5. Assuming one proceed guarantees one business execution
 
-Advice phía trong có thể short-circuit hoặc tự retry. Vì vậy một `proceed` ở lớp ngoài không bảo đảm phần gốc được gọi đúng một lần.
+Inner advice can short-circuit or retry themselves. Therefore, one `proceed` at the outer layer does not guarantee the original part runs exactly once.
 
-**Khắc phục:** kiểm thử sự kết hợp toàn chuỗi và số lần thực thi phần gốc.
+**Fix:** test whole-chain composition and the actual execution count of the original part.
 
-### 20.6. Đặt advice quan sát ở phía trong advice chặn
+### 20.6. Placing observational advice inside blocking advice
 
-Nếu advice authorization bên ngoài short-circuit, metrics/audit phía trong không chạy. Đó có thể là lỗi phạm vi đo.
+If an outer authorization advice short-circuits, inner metrics/audit will not run. That may be a measurement-scope bug.
 
-**Khắc phục:** xác định sự kiện cần quan sát (đã yêu cầu, đã được cho phép, đã thực thi hay hoàn tất) rồi đặt ranh giới phù hợp.
+**Fix:** identify the event to observe (requested, authorized, executed, or completed) and place boundaries accordingly.
 
-### 20.7. Tin rằng mọi join point đều có cùng quyền thay thế
+### 20.7. Believing every join point has the same replacement capabilities
 
-Một số hệ AOP cho phép around method execution nhưng không around constructor hoặc loại điểm đặc biệt. Một số cho phép sửa đối số, số khác thì không.
+Some AOP systems allow around on method execution, but not on constructors or special point kinds. Some allow modifying arguments, while others do not.
 
-**Khắc phục:** xác minh loại join point và semantics proceed cụ thể; không suy từ demo lambda.
+**Fix:** verify the specific join point kind and proceed semantics; do not generalize from lambda demos.
 
-### 20.8. Bỏ qua chi phí
+### 20.8. Ignoring overhead
 
-Advice chạy ở điểm tần suất cao có thể làm chi phí tăng do logging, kiểm tra điều kiện, phân bổ đối tượng hay retry.
+Advice running at high-frequency points can increase cost due to logging, condition checks, object allocations, or retries.
 
-**Khắc phục:** thiết kế pointcut chặt, đo chi phí trong điều kiện thật và không thêm tác vụ chậm vào đường nóng nếu không cần.
+**Fix:** design tight pointcuts, measure cost under realistic conditions, and avoid adding slow tasks onto hot paths unnecessarily.
 
-## 21. Viết kiểm thử cho around advice có proceed
+## 21. Writing tests for around advice using proceed
 
-Một bộ kiểm thử đáng tin cần tách **hành vi lựa chọn** và **hành vi tiếp tục**:
+A reliable test suite needs to separate **selection behavior** from **continuation behavior**:
 
-| Tình huống | Kết quả cần kiểm tra |
-|---|---|
-| Pointcut không chọn | Advice không chạy; nghiệp vụ vẫn theo đường bình thường |
-| Around quan sát, phần gốc trả bình thường | Proceed chạy đúng theo thiết kế; kết quả trả về nguyên vẹn |
-| Phần gốc ném ngoại lệ | Advice xử lý theo hợp đồng; caller nhận đúng lỗi hoặc chuyển đổi có chủ đích |
-| Short-circuit | Phần gốc không chạy; kết quả từ chối đúng hợp đồng |
-| Nhiều around lồng nhau | Thứ tự before và after đúng với thứ tự chain |
-| Advice phía trong short-circuit | Advice phía ngoài vẫn có thể thấy normal return; phần trong sau điểm chặn không chạy |
-| Multiple proceed (nếu hỗ trợ) | Số lần phần gốc chạy và tác dụng phụ đúng như yêu cầu |
-| Điều kiện động / ngoại lệ loại trừ | Advice chỉ kích hoạt cho đúng tập điểm |
-| Đường gọi ngoài weaving | Không suy ra độ bao phủ sai khi lời gọi bỏ qua cơ chế can thiệp |
-| Lời gọi đồng thời/lồng nhau | Trạng thái thời gian/ngữ cảnh tách riêng theo invocation |
+| Scenario | Outcome to verify |
+| --- | --- |
+| Pointcut does not match | Advice does not run; business logic follows normal path |
+| Observational around, original returns normally | Proceed runs as designed; return value intact |
+| Original throws exception | Advice handles per contract; caller gets exact error or intentional translation |
+| Short-circuit | Original part does not run; rejection result matches contract |
+| Multiple nested around | Before and after order matches chain order |
+| Inner advice short-circuits | Outer advice can still see normal return; inner parts beyond block do not run |
+| Multiple proceed (if supported) | Original run count and side effects match requirements |
+| Dynamic conditions / exclusions | Advice triggers only for the right point set |
+| Call path outside weaving | Do not infer false coverage when calls bypass interception |
+| Concurrent/nested calls | Timing/context state stays isolated per invocation |
 
-### 21.1. Đo số lần thực thi phần gốc
+### 21.1. Measuring original execution count
 
-Một test nên tăng một bộ đếm **ngay trong nghiệp vụ**, không chỉ đếm số dòng log advice. Nhờ vậy có thể phát hiện tình huống around chạy nhưng phần gốc bị bỏ qua hoặc bị gọi nhiều lần.
+A test should increment a counter **right inside business code**, not merely count advice log lines. This reveals cases where around ran, yet the original part was skipped or called multiple times.
 
-### 21.2. Kiểm thử ngoại lệ từ chính advice
+### 21.2. Testing exceptions thrown by advice itself
 
-Không chỉ kiểm tra khi nghiệp vụ ném lỗi. Cần xét trường hợp logger, serializer, cleanup hoặc advice phía trong ném lỗi để xem exception nào cuối cùng tới caller và có bị che mất lỗi gốc không.
+Do not test only when business logic throws errors. Test cases where the logger, serializer, cleanup, or inner advice throws an error to see which exception ultimately reaches the caller and whether the original error is masked.
 
-### 21.3. Kiểm tra giới hạn runtime
+### 21.3. Checking runtime limits
 
-Nếu công cụ chỉ chặn qua proxy, phải thử cả lời gọi qua proxy và lời gọi trực tiếp đến target. Nếu công cụ weaving mã, phải xác minh phạm vi class/call site được xử lý. Pointcut đúng về logic không đủ chứng minh mọi đường đi đều nhận advice.
+If the tool only intercepts through proxies, test both calls via the proxy and direct calls to the target. If the tool weaves code, verify the scope of processed classes/call sites. A logically correct pointcut is not enough to prove every path receives advice.
 
-## 22. Quy trình thiết kế around advice chuẩn xác
+## 22. Accurate design process for around advice
 
-1. **Định nghĩa mục tiêu:** chỉ quan sát hay có chủ đích chặn/thay đổi/retry?
-2. **Chọn join point:** method call, method execution, constructor hay loại khác? Công cụ có hỗ trợ quanh điểm đó không?
-3. **Định nghĩa pointcut:** những điểm nào được chọn, có ngoại lệ hoặc điều kiện động không?
-4. **Mô tả continuation:** `proceed` chuyển đến đâu; chuỗi có những advice nào và thứ tự nào?
-5. **Xác định số lần tiếp tục:** một, không hoặc nhiều; nếu nhiều, cơ chế có cho phép và nghiệp vụ có an toàn?
-6. **Định nghĩa return/throw contract:** kết quả và ngoại lệ có được bảo toàn không?
-7. **Xác định ngữ cảnh:** đối số/receiver/caller có thể được đọc/thay đổi thế nào?
-8. **Thiết kế cleanup:** dùng `finally` đúng phạm vi và tránh che lỗi gốc.
-9. **Xem xét async:** proceed trả handle hay đợi công việc hoàn tất?
-10. **Đo hiệu năng:** tránh những phép ghi log/đọc trạng thái đắt ở mọi join point.
-11. **Lập ca kiểm thử:** success, throw, short-circuit, nested advice, duplicate invocation, đường ngoài weaving.
-12. **Tài liệu hóa semantics triển khai:** không giả định các tên API giống nhau luôn có cùng hợp đồng.
+1. **Define the goal:** purely observe, or intentionally block/modify/retry?
+2. **Choose join point:** method call, method execution, constructor, or another kind? Does the tool support around at that point?
+3. **Define pointcut:** which points are selected, and are there exclusions or dynamic conditions?
+4. **Describe continuation:** where does `proceed` transfer; which advice are in the chain and in what order?
+5. **Determine continuation count:** one, zero, or multiple; if multiple, does the mechanism permit it and is business logic safe?
+6. **Define return/throw contract:** are results and exceptions preserved?
+7. **Determine context:** how can arguments/receiver/caller be read or modified?
+8. **Design cleanup:** use `finally` with proper scope and avoid masking original errors.
+9. **Consider async:** does proceed return a handle or wait for work completion?
+10. **Measure performance:** avoid expensive logging/state reads at every join point.
+11. **Write test cases:** success, throw, short-circuit, nested advice, duplicate invocation, unwoven paths.
+12. **Document implementation semantics:** never assume similarly named APIs share the exact same contract.
 
-## 23. Bài tập vận dụng
+## 23. Practice exercises
 
-### Bài 1: Đọc thứ tự
+### Exercise 1: Reading order
 
-Cho chuỗi `A → B → business`. Cả A và B đều in “before”, gọi `proceed`, sau đó in “after”. Thứ tự in là gì?
+Given the chain `A → B → business`. Both A and B print "before", call `proceed`, and then print "after". What is the output order?
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 A before
@@ -861,21 +861,21 @@ B after
 A after
 ~~~
 
-### Bài 2: Advice B không gọi tiếp
+### Exercise 2: Advice B does not proceed
 
-Vẫn chuỗi đó, nhưng B trả `"DENIED"` mà không proceed. A vẫn gọi `proceed` để chuyển vào B. Business có chạy không?
+In the same chain, B returns `"DENIED"` without calling proceed. A still calls `proceed` to enter B. Does business run?
 
-**Đáp án:** không. A có thể nhận `"DENIED"` rồi chạy đoạn sau `proceed` của A. Đây là short-circuit ở B, không phải toàn bộ chương trình dừng.
+**Answer:** no. A can receive `"DENIED"` and then run A's post-`proceed` code. This is a short-circuit at B, not the entire program halting.
 
-### Bài 3: Một proceed có chắc nghiệp vụ chạy?
+### Exercise 3: Does one proceed guarantee business runs?
 
-Một advice A gọi `proceed` một lần. B ở phía trong có khả năng retry hoặc chặn. Có chắc nghiệp vụ chạy đúng một lần không?
+Advice A calls `proceed` once. Inner advice B can retry or block. Is business guaranteed to run exactly once?
 
-**Đáp án:** không. A chỉ cam kết chuyển quyền vào continuation một lần. B có thể làm thay đổi số lần thực thi phần sâu hơn nếu mô hình cho phép.
+**Answer:** no. A only commits to handing off to the continuation once. B can alter the execution count of deeper parts if the model allows.
 
-### Bài 4: Ngoại lệ
+### Exercise 4: Exception
 
-Advice có cấu trúc:
+Advice has the structure:
 
 ~~~text
 before()
@@ -884,51 +884,51 @@ after()
 return result
 ~~~
 
-Nếu `proceed` ném ngoại lệ, `after()` có được gọi không?
+If `proceed` throws an exception, is `after()` called?
 
-**Đáp án:** không trên đường đi thông thường. Muốn ghi nhận rời phạm vi bất kể lỗi hay thành công, cần `finally` hoặc cơ chế after/finally tương ứng.
+**Answer:** no on the normal path. To record scope exit regardless of error or success, `finally` or an equivalent after/finally mechanism is required.
 
-### Bài 5: Retry
+### Exercise 5: Retry
 
-Một around advice gọi `proceed()` hai lần khi lần đầu thất bại. Phần gốc trừ tiền trước khi ném ngoại lệ. Đây có an toàn không?
+An around advice calls `proceed()` twice when the first fails. The original part debits money before throwing an exception. Is this safe?
 
-**Đáp án:** không thể kết luận là an toàn. Việc trừ tiền có thể đã xảy ra; lần hai có thể trừ tiếp. Cần idempotency, ranh giới transaction, chính sách retry và xác minh cơ chế cho phép multiple proceed.
+**Answer:** cannot be concluded safe. The debit may already have happened; the second attempt may debit again. You need idempotency, transaction boundaries, a retry policy, and verification that the mechanism permits multiple proceed.
 
-### Bài 6: Ghi thời gian bất đồng bộ
+### Exercise 6: Timing asynchronous code
 
-`proceed()` trả một `CompletionStage` chưa hoàn tất, và advice ghi thời lượng ngay sau đó. Thời lượng ấy đo điều gì?
+`proceed()` returns an incomplete `CompletionStage`, and the advice records duration immediately afterward. What does that duration measure?
 
-**Đáp án:** thời gian tới khi phương thức trả đối tượng đại diện, không tự đo tới khi tác vụ hoàn tất. Muốn thời lượng tác vụ phải quan sát trạng thái hoàn tất ở ranh giới khác.
+**Answer:** time until the method returns the handle object, not automatically until the task completes. To measure task duration, completion status must be observed at a different boundary.
 
-### Bài 7: Gọi lại method bị chặn
+### Exercise 7: Re-calling the intercepted method
 
-Tại sao tự gọi lại `target.interceptedMethod()` trong advice có thể khác `proceed()`?
+Why can calling `target.interceptedMethod()` inside advice differ from `proceed()`?
 
-**Đáp án:** đó là một đường gọi mới, có thể kích hoạt advice lần nữa hoặc bỏ qua chuỗi hiện tại; `proceed` đại diện cho continuation của join point đang được xử lý theo hợp đồng công cụ. Việc tự gọi có thể tạo đệ quy không mong muốn.
+**Answer:** that is a new call path, which might trigger the advice again or bypass the current chain; `proceed` represents the continuation of the join point currently being handled per tool contract. Self-calling can create unintended recursion.
 
-### Bài 8: Đổi giá trị trả về
+### Exercise 8: Changing the return value
 
-Một around advice quan sát dùng:
+An observational around advice uses:
 
 ~~~text
 proceed()
 return null
 ~~~
 
-với phương thức được khai báo trả `String`. Rủi ro là gì?
+on a method declared to return `String`. What is the risk?
 
-**Đáp án:** caller có thể nhận null ngoài hợp đồng; giá trị thật bị đánh mất. Với các mô hình/kiểu khác còn có thể xuất hiện lỗi chuyển kiểu hoặc unboxing. Advice quan sát thường phải trả nguyên kết quả.
+**Answer:** the caller may receive an out-of-contract null; the real value is lost. With other models/types, type-conversion or unboxing errors may also arise. Observational advice should normally return the original result unchanged.
 
-## 24. Checklist ghi nhớ
+## 24. Memory checklist
 
-- Around advice **nắm quyền điều phối** phần tiếp theo của join point được chọn.
-- `proceed` hoặc continuation tương đương **chuyển quyền điều khiển vào phần còn lại của chuỗi**, không nhất thiết gọi thẳng nghiệp vụ ngay lập tức.
-- **Không proceed** có thể short-circuit; **một proceed** không chứng minh original chạy một lần; **nhiều proceed** có thể lặp phần trong khi công cụ hỗ trợ.
-- Cần bảo toàn **return value, exception, số lần thực thi và hợp đồng nghiệp vụ** nếu advice chỉ nhằm quan sát.
-- Kết hợp `try/catch/finally` giúp phân biệt success, error và cleanup; **lỗi do advice sinh ra** cũng có thể thay đổi kết quả.
-- Thứ tự các around advice quyết định lớp nào là **ngoài/trong**, dữ liệu/log nào được nhìn thấy khi advice phía trong short-circuit.
-- Khả năng đổi đối số, bỏ qua phần gốc, chạy lại, can thiệp constructor/field access **phụ thuộc mô hình AOP và semantics của cơ chế**.
-- Một phương thức bất đồng bộ trả future không đồng nghĩa toàn bộ công việc hoàn tất khi `proceed` trả về.
-- Pointcut và weaving vẫn quyết định join point nào thật sự có advice; proceed chỉ có ý nghĩa sau khi around advice đã nhận quyền điều khiển.
+- Around advice **holds control authority** over the next part of the selected join point.
+- `proceed` or an equivalent continuation **transfers control to the remainder of the chain**, not necessarily straight to business logic immediately.
+- **No proceed** can short-circuit; **one proceed** does not prove original ran once; **multiple proceed** can repeat inner parts when supported by the tool.
+- Preserve **return value, exception, execution count, and business contract** if advice is meant only for observation.
+- Combining `try/catch/finally` helps distinguish success, error, and cleanup; **errors raised by advice itself** can also change outcomes.
+- Ordering of around advice determines which layers are **outer/inner** and what data/logs are seen when inner advice short-circuits.
+- Capabilities to alter arguments, skip the original part, retry, or intercept constructors/field accesses **depend on the AOP model and mechanism semantics**.
+- An asynchronous method returning a future does not mean all work finished when `proceed` returned.
+- Pointcuts and weaving still decide which join points actually have advice; proceed only applies after around advice receives control.
 
-**Câu hỏi quan trọng nhất khi đọc một around advice:** “Lời gọi `proceed` này tiếp tục vào những lớp nào, có thể chạy phần gốc bao nhiêu lần, và điều gì xảy ra với kết quả hoặc ngoại lệ khi quyền điều khiển quay trở lại?”
+**The most important question when reading an around advice:** "Which layers does this `proceed` call continue into, how many times might the original part run, and what happens to the result or exception when control returns?"

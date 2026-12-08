@@ -1,28 +1,28 @@
-# Ảnh hưởng của quy tắc bằng nhau và bộ so sánh đến khóa trùng
+# Impact of Equality Rules and Comparators on Duplicate Keys
 
-Một hệ thống có hai mã `"ABC"` và `"abc"`. Chúng là **hai khóa khác nhau** hay **cùng một khóa**? Câu trả lời không chỉ nằm ở cách hai chuỗi được viết, mà còn phụ thuộc **quy tắc xác định tính bằng nhau** của cấu trúc đang lưu chúng. Một hash map phân biệt chữ hoa/chữ thường có thể giữ hai mục; một tree map với bộ so sánh không phân biệt hoa/thường có thể coi chúng là **một khóa**, khiến lần chèn sau không tạo mục mới.
+A system has two codes `"ABC"` and `"abc"`. Are they **two distinct keys** or **the same key**? The answer lies not just in how the two strings are written, but also in the **equality rule** of the structure storing them. A case-sensitive hash map may retain two entries; a tree map with a case-insensitive comparator may treat them as **one key**, causing the second insertion not to create a new entry.
 
-Tương tự, nếu khóa gồm `(mã phòng ban, mã nhân viên)` nhưng bộ so sánh chỉ xét **phòng ban**, hai nhân viên khác nhau trong cùng phòng có thể bị cấu trúc coi là **khóa trùng**. Đây là vấn đề **đúng/sai của mô hình dữ liệu**, chứ không đơn thuần là cách sắp xếp khóa.
+Similarly, if a key consists of `(department code, employee ID)` yet the comparator checks only **department**, two different employees in the same department may be treated by the structure as **duplicate keys**. This is a matter of **data model correctness**, not merely key display order.
 
-Bài thuộc chương **Tập hợp và ánh xạ** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này giải thích chuyên sâu cách **equality, hash và comparator** quyết định ranh giới giữa **khóa mới** và **khóa đã tồn tại**.
+This lesson belongs to the **Sets and Maps** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds a data structures foundation through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; emphasizing invariants, operations, and time/space complexity to select suitable structures. This lesson explains in depth how **equality, hashing, and comparators** define the boundary between a **new key** and an **existing key**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **đồng nhất đối tượng**, **bằng nhau theo giá trị** và **tương đương theo bộ so sánh**.
-2. Phát biểu bất biến khóa duy nhất của set/map dựa trên **quan hệ tương đương cụ thể**, không chỉ dựa trên hình thức của khóa.
-3. Giải thích hợp đồng **`a == b ⇒ hash(a) == hash(b)`** và vì sao hai khóa có cùng hash vẫn có thể khác nhau.
-4. Hiểu vì sao tree map thường xác định hai khóa tương đương khi `!less(a,b) && !less(b,a)`.
-5. Phát hiện comparator sai vì chỉ so một trường, vi phạm tính bắc cầu hoặc phụ thuộc trạng thái thay đổi.
-6. Nhận diện rủi ro khi chuẩn hóa chữ hoa/thường, Unicode, số, khóa ghép và các loại khóa có thể thay đổi.
-7. Lựa chọn quy tắc khóa phù hợp, xử lý bản ghi trùng và kiểm tra những tính chất cần thiết của equality/hash/comparator.
+1. Distinguish **object identity**, **value equality**, and **comparator equivalence**.
+2. State the unique-key invariant of sets/maps based on a **specific equivalence relation**, not merely key surface form.
+3. Explain the contract **`a == b ⇒ hash(a) == hash(b)`** and why two keys with the same hash can still differ.
+4. Understand why tree maps typically treat two keys as equivalent when `!less(a,b) && !less(b,a)`.
+5. Spot broken comparators that inspect only one field, violate transitivity, or depend on mutable state.
+6. Identify risks around case folding, Unicode normalization, numeric types, composite keys, and mutable keys.
+7. Choose appropriate key rules, handle duplicate records, and test required properties of equality/hash/comparators.
 
-## 2. Tính duy nhất phải được hiểu theo một quy tắc
+## 2. Uniqueness Must Be Understood Under a Rule
 
-**Map** ánh xạ một **khóa logic** tới tối đa một **giá trị** tại một thời điểm. **Set** lưu tối đa một đại diện cho mỗi phần tử logic. Từ “logic” rất quan trọng: cấu trúc cần biết **hai biểu thức khóa nào được xem là cùng một khóa**.
+A **Map** maps a **logical key** to at most one **value** at a time. A **Set** stores at most one representative per logical element. The word "logical" is crucial: the structure must know **which two key expressions are regarded as the same key**.
 
-Xét dữ liệu:
+Consider the data:
 
 ```text
 ("ABC", 100)
@@ -30,86 +30,86 @@ Xét dữ liệu:
 ("Abc", 300)
 ```
 
-Nếu so sánh chuỗi có phân biệt chữ hoa/chữ thường, đó là **ba khóa khác nhau**. Nếu áp dụng quy tắc không phân biệt hoa/thường, cả ba có thể thuộc **cùng một nhóm tương đương**, và map thông thường chỉ lưu một mục cho nhóm đó.
+If string comparison is case-sensitive, these are **three distinct keys**. If a case-insensitive rule applies, all three may belong to the **same equivalence class**, and a standard map will store only one entry for that group.
 
-### Quan hệ tương đương
+### Equivalence Relation
 
-Ta ký hiệu `a \sim b` khi hai khóa được xem như cùng khóa. Một **quan hệ tương đương** đúng nghĩa phải thỏa ba tính chất:
+We write `a \sim b` when two keys are treated as the same key. A proper **equivalence relation** must satisfy three properties:
 
-1. **Phản xạ:** `a \sim a`.
-2. **Đối xứng:** nếu `a \sim b` thì `b \sim a`.
-3. **Bắc cầu:** nếu `a \sim b` và `b \sim c` thì `a \sim c`.
+1. **Reflexive:** `a \sim a`.
+2. **Symmetric:** if `a \sim b` then `b \sim a`.
+3. **Transitive:** if `a \sim b` and `b \sim c` then `a \sim c`.
 
-Quan hệ này chia miền khóa thành các **lớp tương đương**. Với map không cho trùng khóa, mỗi lớp tương đương có **tối đa một mục**. Ví dụ, dưới quy tắc bỏ qua chữ hoa/thường, `{"ABC", "abc", "Abc"}` có thể là một lớp.
+This relation partitions the key domain into **equivalence classes**. In a map forbidding duplicate keys, each equivalence class has **at most one entry**. For example, under a case-ignoring rule, `{"ABC", "abc", "Abc"}` can form one class.
 
-Việc chọn quy tắc tương đương **không phải một tiểu tiết của thư viện**. Nó xác định những bản ghi nào có thể cùng tồn tại, bản ghi nào có khả năng ghi đè bản ghi khác, và kết quả của phép tra cứu `get(key)`.
+Choosing the equivalence relation **is not a library minor detail**. It determines which records can coexist, which records can overwrite others, and the outcome of `get(key)` lookups.
 
-> Lưu ý: có những giá trị hoặc quy tắc so sánh đặc biệt, chẳng hạn dấu phẩy động `NaN` hoặc comparator không hợp lệ, không thỏa những giả định toán học thông thường. Khi đó không được tự áp dụng mô hình lớp tương đương mà không kiểm tra hợp đồng của ngôn ngữ và cấu trúc cụ thể.
+> Note: there exist special values or comparison rules, such as floating-point `NaN` or invalid comparators, that violate ordinary mathematical assumptions. In those cases, do not apply the equivalence-class model without checking the contract of the specific language and structure.
 
-## 3. Ba khái niệm dễ bị nhầm
+## 3. Three Easily Confused Concepts
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| **Identity / đồng nhất** | Hai tham chiếu có chỉ cùng một đối tượng không? | `a is b` trong Python |
-| **Equality / bằng nhau** | Hai đối tượng có được phép xem là cùng giá trị/khóa không? | `a == b` hoặc `equals` |
-| **Ordering / thứ tự** | Khóa nào đứng trước khóa nào; hoặc hai khóa có tương đương theo comparator không? | `less(a,b)` hay `compare(a,b)` |
+| **Identity** | Do two references point to the exact same object? | `a is b` in Python |
+| **Equality** | Are two objects permitted to count as the same value/key? | `a == b` or `equals` |
+| **Ordering** | Which key comes before which; or are two keys comparator-equivalent? | `less(a,b)` or `compare(a,b)` |
 
-Hai đối tượng khác nhau trong bộ nhớ có thể bằng nhau theo giá trị. Hai giá trị khác nhau về một số trường có thể vẫn **tương đương theo bộ so sánh** nếu comparator cố ý bỏ qua các trường ấy.
+Two distinct objects in memory may be value-equal. Two values differing in some fields may still be **comparator-equivalent** if the comparator intentionally ignores those fields.
 
-Trong Python:
+In Python:
 
 ```python
 a = "".join(["id", "-007"])
 b = "id-007"
 
-print(a == b)       # True: nội dung bằng nhau.
-# Không nên dựa vào (a is b) để kiểm tra khóa trùng:
-# 'is' là đồng nhất đối tượng, không phải so sánh nội dung.
+print(a == b)       # True: equal content.
+# Do not rely on (a is b) to check duplicate keys:
+# 'is' is object identity, not content comparison.
 
-mapping = {a: "giá trị đầu"}
-mapping[b] = "giá trị sau"
+mapping = {a: "first value"}
+mapping[b] = "second value"
 print(len(mapping))   # 1
-print(mapping[a])     # giá trị sau
+print(mapping[a])     # second value
 ```
 
-Khóa được nhận diện qua **ngữ nghĩa so sánh** do kiểu và map quy định. Không nên dùng địa chỉ bộ nhớ của hai chuỗi để suy luận chúng có phải là hai khóa khác nhau.
+Keys are identified through the **comparison semantics** defined by the type and map. Do not use memory addresses of two strings to infer whether they are two distinct keys.
 
-## 4. Hash map: equality quyết định khóa trùng, hash chọn nơi tìm
+## 4. Hash Maps: Equality Decides Duplicate Keys, Hash Chooses Where to Look
 
-Trong bảng băm, quá trình chèn/tra cứu khái quát thường là:
+In a hash table, insertion/lookup generally proceeds as follows:
 
-1. Tính mã băm `h(k)` của khóa `k`.
-2. Chọn vùng kiểm tra trong bảng theo mã băm và chính sách xử lý va chạm.
-3. So sánh `k` với các khóa ứng viên theo **quy tắc equality**.
-4. Nếu tìm được khóa tương đương, xử lý như một khóa đã tồn tại.
-5. Nếu chưa có khóa tương đương, thêm một mục mới.
+1. Compute the hash code `h(k)` of key `k`.
+2. Select a region to inspect in the table based on hash code and collision policy.
+3. Compare `k` against candidate keys using the **equality rule**.
+4. If an equivalent key is found, handle as an existing key.
+5. If no equivalent key exists, add a new entry.
 
 ```mermaid
 flowchart TD
-    A["Chèn cặp (key, value)"] --> B["Tính hash(key)"]
-    B --> C["Tìm vùng ứng viên"]
-    C --> D{"Có khóa bằng key?"}
-    D -->|"Có"| E["Áp dụng chính sách khóa tồn tại: cập nhật/từ chối"]
-    D -->|"Không"| F["Tạo mục mới"]
-    E --> G["Bảo toàn tính duy nhất"]
+    A["Insert (key, value) pair"] --> B["Compute hash(key)"]
+    B --> C["Locate candidate region"]
+    C --> D{"Key equal to target?"}
+    D -->|"Yes"| E["Apply existing-key policy: update/reject"]
+    D -->|"No"| F["Create new entry"]
+    E --> G["Preserve uniqueness"]
     F --> G
 ```
 
-Hợp đồng cần giữ:
+Contract to maintain:
 
 \[
 \boxed{a \equiv b\ \Longrightarrow\ h(a)=h(b).}
 \]
 
-Nghĩa là **hai khóa được equality xem là bằng nhau phải có hash tương thích**. Nhưng chiều ngược lại là **sai**:
+That means **two keys deemed equal by equality must have compatible hashes**. However, the converse is **false**:
 
 \[
 h(a)=h(b)\ \not\Longrightarrow\ a \equiv b.
 \]
 
-Hai khóa khác nhau có thể va chạm mã băm hoặc rơi cùng bucket. **Va chạm băm không phải khóa trùng**. Bảng băm phải dùng phép so sánh tương đương để quyết định có thể lưu hai mục hay không.
+Two different keys can collide on hash code or land in the same bucket. **A hash collision is not a duplicate key.** A hash table must apply equivalence comparison to decide whether two entries may coexist.
 
-### Ví dụ: tự tạo hash rất dễ va chạm nhưng equality vẫn phân biệt
+### Example: Custom Hash That Collides Heavily Yet Equality Still Distinguishes
 
 ```python
 class ConstantHashKey:
@@ -117,7 +117,7 @@ class ConstantHashKey:
         self.code = code
 
     def __hash__(self):
-        return 1  # Mọi khóa đều cùng hash: cố ý minh họa va chạm.
+        return 1  # Every key shares the same hash: intentional collision demo.
 
     def __eq__(self, other):
         return (
@@ -133,17 +133,17 @@ same_as_first = ConstantHashKey("A")
 index = {first: 10, second: 20}
 index[same_as_first] = 99
 
-print(len(index))      # 2: "A" và "B" là hai khóa khác nhau.
-print(index[first])   # 99: khóa "A" đã được cập nhật.
+print(len(index))      # 2: "A" and "B" are two distinct keys.
+print(index[first])   # 99: key "A" was updated.
 ```
 
-Việc cố ý trả cùng hash làm tăng va chạm và có thể khiến hiệu năng tệ; nó **không** khiến `"A"` và `"B"` trở thành cùng một khóa. Đây là ví dụ học thuật, không phải cách cài hash nên dùng trong sản phẩm.
+Intentionally returning the same hash increases collisions and can ruin performance; it **does not** turn `"A"` and `"B"` into the same key. This is a pedagogical example, not a hash implementation to use in production.
 
-## 5. Python: hợp đồng giữa __eq__ và __hash__
+## 5. Python: Contract Between `__eq__` and `__hash__`
 
-Trong Python, lớp khóa tùy chỉnh có thể định nghĩa `__eq__` để diễn đạt quy tắc bằng nhau và `__hash__` để hỗ trợ dùng đối tượng làm khóa `dict` hoặc phần tử `set`.
+In Python, a custom key class can define `__eq__` to express its equality rule and `__hash__` to support using instances as `dict` keys or `set` elements.
 
-Một ví dụ xem mã không phân biệt chữ hoa/thường:
+An example treating codes case-insensitively:
 
 ```python
 from dataclasses import dataclass
@@ -163,7 +163,7 @@ class CaseInsensitiveCode:
         )
 
     def __hash__(self):
-        # Cùng quy tắc chuẩn hóa như __eq__.
+        # Same normalization rule as __eq__.
         return hash(self.canonical())
 
 
@@ -181,11 +181,11 @@ print(len(prices))          # 2
 print(prices[first])       # 200
 ```
 
-Ở đây, `raw` không thay đổi được qua phép gán thông thường vì `dataclass(frozen=True)`, giúp tránh việc sửa trường dùng để so sánh sau khi khóa đã được chèn. Cả `__eq__` và `__hash__` đều dùng cùng một dạng chuẩn `casefold()`.
+Here, `raw` cannot be mutated via ordinary assignment because of `dataclass(frozen=True)`, preventing modification of comparison fields after the key is inserted. Both `__eq__` and `__hash__` use the exact same canonical form `casefold()`.
 
-**Cảnh báo:** chỉ viết `__eq__` mà không cài hợp đồng hash thích hợp không khiến kiểu tự động trở thành khóa hợp lệ. Trong nhiều trường hợp Python đặt `__hash__ = None` cho lớp tự định nghĩa equality, khiến các đối tượng không hashable. Không nên khôi phục hash dựa trên identity nếu equality lại dựa trên nội dung.
+**Warning:** writing only `__eq__` without implementing a matching hash contract does not make a type automatically a valid key. In many cases Python sets `__hash__ = None` for classes defining custom equality, making instances unhashable. Do not restore identity-based hashing when equality is content-based.
 
-### Sai lầm: equality theo nội dung, hash theo thuộc tính khác
+### Mistake: Content-Based Equality, Different-Attribute Hash
 
 ```python
 class BrokenKey:
@@ -199,21 +199,21 @@ class BrokenKey:
         )
 
     def __hash__(self):
-        return hash(self.text)  # SAI: chưa casefold.
+        return hash(self.text)  # WRONG: missing casefold.
 
 
 a = BrokenKey("ABC")
 b = BrokenKey("abc")
-print(a == b)  # True, nhưng hash(a) và hash(b) không được bảo đảm bằng nhau.
+print(a == b)  # True, yet hash(a) and hash(b) are not guaranteed equal.
 ```
 
-Điểm sai là **vi phạm hợp đồng**, bất kể trong một lần chạy cụ thể hai giá trị hash có vô tình bằng nhau hay không. Khi dùng lớp này làm khóa, bảng băm có thể tra cứu không nhất quán và lưu những mục đáng lẽ phải trùng. Cần sửa `__hash__` để tính từ cùng dạng chuẩn đã dùng trong `__eq__`.
+The bug is **violating the contract**, regardless of whether in a specific run two hashes happen to match. When using this class as a key, hash table lookups can behave inconsistently and store entries that ought to collide as duplicates. Fix `__hash__` to compute from the same canonical form used in `__eq__`.
 
-## 6. Tree map: comparator tạo ra tính tương đương của khóa
+## 6. Tree Maps: The Comparator Creates Key Equivalence
 
-Một **map theo thứ tự (ordered map)** thường được cài bằng cây tìm kiếm cân bằng. Nó phải biết **khóa nào đứng trước khóa nào**, nên sử dụng một **bộ so sánh (comparator)**.
+An **ordered map** is typically implemented using a balanced search tree. It must know **which key precedes which**, so it uses a **comparator**.
 
-Trong ngữ nghĩa của `std::map` C++, bộ so sánh `comp(a,b)` trả `true` khi `a` được xem là đứng trước `b`. Hai khóa được xem là **tương đương theo comparator** khi:
+In C++ `std::map` semantics, comparator `comp(a,b)` returns `true` when `a` is considered strictly before `b`. Two keys are **comparator-equivalent** when:
 
 \[
 \boxed{a \sim_{\text{comp}} b
@@ -221,27 +221,27 @@ Trong ngữ nghĩa của `std::map` C++, bộ so sánh `comp(a,b)` trả `true` 
 \neg comp(a,b)\ \land\ \neg comp(b,a).}
 \]
 
-Điều này **không nhất thiết trùng với `a == b`** của kiểu khóa.
+This **need not match `a == b`** of the key type.
 
-Ví dụ bộ so sánh chỉ xét độ dài chuỗi:
+Example comparator considering only string length:
 
 ```text
-key A = "cat"   (độ dài 3)
-key B = "dog"   (độ dài 3)
+key A = "cat"   (length 3)
+key B = "dog"   (length 3)
 
 comp(A, B) = (3 < 3) = false
 comp(B, A) = (3 < 3) = false
 
-⇒ A và B tương đương theo comparator độ dài.
+⇒ A and B are equivalent under the length comparator.
 ```
 
-Nếu dùng comparator này làm quy tắc nhận diện khóa của một map thông thường, `"cat"` và `"dog"` có thể bị coi là **khóa trùng**, dù nội dung hai chuỗi rõ ràng khác nhau.
+If this comparator serves as the key-identity rule of a standard map, `"cat"` and `"dog"` can be treated as **duplicate keys**, even though the two strings clearly differ in content.
 
-**Comparator của một map không chỉ quyết định cách in ra thứ tự các khóa.** Nó còn tác động đến việc **chèn được khóa mới hay không**. Muốn sắp xếp theo một trường nhưng vẫn phân biệt đầy đủ bản ghi, phải thêm các tiêu chí so sánh tiếp theo để phân biệt khóa theo yêu cầu nghiệp vụ.
+**A map's comparator does more than dictate key print order.** It also affects **whether a new key can be inserted**. To sort by one field while still distinguishing full records, add secondary tie-breaking criteria to distinguish keys per domain rules.
 
-## 7. C++: một comparator bỏ sót ID làm gộp nhầm khóa
+## 7. C++: A Comparator Omitting ID Accidentally Merges Keys
 
-Giả sử khóa gồm `(phòng ban, mã nhân viên)`. Nếu comparator chỉ xét phòng ban, tất cả nhân viên của cùng phòng là tương đương.
+Suppose keys consist of `(department, employee ID)`. If the comparator checks only department, all employees in the same department are equivalent.
 
 ```cpp
 #include <iostream>
@@ -265,14 +265,14 @@ int main() {
     names[{"ENG", 101}] = "An";
     names[{"ENG", 102}] = "Binh";
 
-    std::cout << names.size() << '\n';           // 1, không phải 2.
+    std::cout << names.size() << '\n';           // 1, not 2.
     std::cout << names.begin()->second << '\n'; // Binh.
 }
 ```
 
-**Diễn giải chính xác:** phép gán thứ hai tìm thấy một khóa **tương đương theo comparator** nên cập nhật **giá trị** của mục đã tồn tại. Nó không nhất thiết thay đối tượng khóa đang lưu bằng khóa `{"ENG", 102}`; khi cần biết khóa cụ thể nào được giữ, phải xem hợp đồng API về insert/assignment. `std::map::operator[]` dùng đối tượng khóa đã tồn tại khi tìm được mục tương đương.
+**Exact interpretation:** the second assignment finds an **existing comparator-equivalent key** and therefore updates the **value** of that existing entry. It does not necessarily replace the stored key object with `{"ENG", 102}`; to know which exact key object is retained, check the API contract for insert/assignment. `std::map::operator[]` keeps the existing key object when an equivalent entry is found.
 
-Để phân biệt hai nhân viên, comparator phải xét cả `employee_id` khi `department` bằng nhau:
+To distinguish two employees, the comparator must also check `employee_id` when `department` is equal:
 
 ```cpp
 struct CompareDepartmentAndId {
@@ -285,52 +285,52 @@ struct CompareDepartmentAndId {
     }
 };
 
-// Với comparator này, hai khóa {"ENG",101} và {"ENG",102}
-// không tương đương, nên có thể tồn tại đồng thời trong std::map.
+// With this comparator, {"ENG",101} and {"ENG",102} are not
+// equivalent, so both can coexist in std::map.
 ```
 
-Lựa chọn tiêu chí cuối cùng phụ thuộc **định danh nghiệp vụ thực sự**. Nếu mỗi `employee_id` đã duy nhất toàn hệ thống, dùng riêng ID làm khóa có thể đơn giản hơn. Nếu ID chỉ duy nhất trong một phòng ban, dùng khóa ghép là phù hợp.
+The final criterion depends on **true domain identity**. If each `employee_id` is already globally unique, using ID alone as the key can be simpler. If IDs are unique only within a department, a composite key is appropriate.
 
-## 8. Comparator cần là một quan hệ thứ tự nghiêm ngặt hợp lệ
+## 8. A Comparator Must Be a Valid Strict Weak Ordering
 
-Không phải mọi hàm trả `true/false` đều là comparator đúng cho một cấu trúc tìm kiếm theo thứ tự. Một comparator kiểu `less(a,b)` thường phải đáp ứng **strict weak ordering (thứ tự yếu nghiêm ngặt)**.
+Not every function returning `true/false` is a valid comparator for an ordered search structure. A comparator of the form `less(a,b)` must typically satisfy **strict weak ordering**.
 
-Các tính chất đáng chú ý:
+Key properties:
 
-1. **Phi phản xạ (irreflexive):** `less(a,a) = false`.
-2. **Bắc cầu cho quan hệ nhỏ hơn:** nếu `less(a,b)` và `less(b,c)` thì `less(a,c)`.
-3. **Tính bắc cầu của quan hệ tương đương** do `!less(a,b) && !less(b,a)` sinh ra.
+1. **Irreflexive:** `less(a,a) = false`.
+2. **Transitivity of less-than:** if `less(a,b)` and `less(b,c)` then `less(a,c)`.
+3. **Transitivity of equivalence** induced by `!less(a,b) && !less(b,a)`.
 
-Những tính chất này cho phép cấu trúc cây tổ chức các khóa thành những lớp tương đương có thứ tự một cách nhất quán.
+These properties let a tree structure organize keys consistently into ordered equivalence classes.
 
-### Ví dụ sai: dùng <= thay cho <
+### Wrong Example: Using <= Instead of <
 
 ```cpp
 struct BadCompare {
     bool operator()(int a, int b) const {
-        return a <= b;  // SAI với comparator kiểu strict weak ordering.
+        return a <= b;  // INVALID for strict weak ordering comparator.
     }
 };
 ```
 
-Vì `a <= a` là `true`, tính **phi phản xạ** bị phá. Dùng comparator vi phạm hợp đồng của `std::map`/`std::set` là không hợp lệ; kết quả các phép chèn, tìm và cấu trúc cây không còn được bảo đảm theo đặc tả.
+Because `a <= a` is `true`, **irreflexivity** is broken. Using a comparator violating the contract of `std::map`/`std::set` is invalid; insertion, search, and tree invariants are no longer guaranteed by the specification.
 
-### Ví dụ sai: quan hệ vòng không có tính bắc cầu
+### Wrong Example: Non-Transitive Cycle
 
-Giả sử một comparator cho rằng `A < B`, `B < C` nhưng lại `C < A`. Quan hệ này không thể sắp xếp mọi phần tử trên một trục thứ tự thống nhất. Một cây tìm kiếm dựa vào kết quả so sánh sẽ không có quy tắc điều hướng trái/phải đáng tin cậy.
+Suppose a comparator says `A < B`, `B < C`, yet `C < A`. This relation cannot arrange all elements on a consistent ordered line. A search tree relying on comparison results will have no reliable left/right navigation rule.
 
-### Những lỗi so sánh khác
+### Other Comparison Bugs
 
-- **So bằng hiệu số nguyên:** `return a.id - b.id` trong môi trường số nguyên có thể bị **tràn** hoặc không phù hợp với kiểu giá trị; nên dùng phép so sánh quan hệ hoặc hàm so sánh chuyên dụng.
-- **Phụ thuộc thời gian/ngữ cảnh thay đổi:** cùng hai khóa mà comparator trả kết quả khác theo thời gian có thể làm sai bất biến của cấu trúc.
-- **Comparator chỉ xét trường hiển thị:** vô tình coi các ID khác nhau là cùng khóa nếu tên/nhóm hiển thị trùng nhau.
-- **So sánh các giá trị không có thứ tự toàn phần** (chẳng hạn số dấu phẩy động có `NaN`) bằng phép `<` trực tiếp, mà không thiết kế rõ cách xử lý trường hợp không so sánh được.
+- **Comparing by integer subtraction:** `return a.id - b.id` in fixed-width integer arithmetic can **overflow** or misbehave for value ranges; use relational comparisons or dedicated comparison helpers.
+- **Depending on changing time/context:** the same two keys returning different comparison outcomes over time can corrupt structural invariants.
+- **Comparator inspecting only display fields:** accidentally treats distinct IDs as the same key when display names/groups match.
+- **Comparing partially ordered values directly with `<`** (e.g., floats containing `NaN`) without a clear policy for incomparable cases.
 
-## 9. Java: HashMap và TreeMap có thể cho số khóa khác nhau
+## 9. Java: HashMap and TreeMap Can Yield Different Key Counts
 
-Trong Java, `HashMap` xác định khóa dựa trên hợp đồng `equals`/`hashCode`; `TreeMap` sử dụng **natural ordering** hoặc `Comparator` được cung cấp.
+In Java, `HashMap` identifies keys via the `equals`/`hashCode` contract; `TreeMap` uses **natural ordering** or a supplied `Comparator`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.HashMap;
@@ -355,29 +355,29 @@ public class Demo {
 }
 ```
 
-Không có mâu thuẫn: **hai map dùng hai quan hệ nhận diện khóa khác nhau**. Một string map hash theo `String.equals` phân biệt chữ hoa/thường; tree map ở ví dụ được yêu cầu so sánh không phân biệt chữ hoa/thường.
+There is no contradiction: **the two maps use two different key-identity relations**. A string hash map compares using case-sensitive `String.equals`; the tree map in the example is configured for case-insensitive comparison.
 
-Nếu `Comparator` của `TreeMap` **không nhất quán với `equals`**, map vẫn có thể thực hiện thao tác theo comparator của nó, nhưng các đặc tính liên quan tới **hợp đồng Map tổng quát** khi so với các cấu trúc dùng equality thông thường cần được cân nhắc cẩn thận. Trong API công khai, hãy ghi rõ quan hệ tương đương dùng để nhận diện khóa.
+If a `TreeMap`'s `Comparator` is **inconsistent with `equals`**, the map can still execute operations according to its comparator, yet properties tied to the **general `Map` contract** compared to equality-based structures require careful attention. In public APIs, explicitly document the equivalence relation used to identify keys.
 
-## 10. So sánh theo khóa thực hay so sánh để trình bày?
+## 10. Comparing for Key Identity vs. Comparing for Display?
 
-Một nhầm lẫn rất thường gặp là dùng cùng một tiêu chí cho **thứ tự hiển thị** và **danh tính khóa**.
+A very common mistake is using the same criterion for **display order** and **key identity**.
 
-Ví dụ, ta muốn **hiển thị sản phẩm theo giá tăng dần** nhưng **định danh sản phẩm bằng mã `product_id`**. Nếu dùng **giá** làm comparator duy nhất của một ordered map, hai sản phẩm có cùng giá có thể bị xem là cùng khóa. Đó là một thiết kế sai nếu mã sản phẩm mới là định danh.
+For instance, we want to **display products by ascending price** yet **identify products by `product_id`**. If **price** is used as the sole comparator of an ordered map, two products with the same price will be treated as the same key. That is a broken design when product ID is the true identifier.
 
-Hai giải pháp rõ ràng:
+Two clean solutions:
 
-1. **Map theo ID:** lưu `product_id → Product`, rồi khi hiển thị thì lấy các giá trị và **sort** theo `(price, product_id)`. Thứ tự hiển thị độc lập với equality của khóa.
-2. **Ordered index theo cặp:** nếu cần truy vấn thường xuyên theo giá, xây chỉ mục với khóa `(price, product_id)` để nhiều sản phẩm cùng giá vẫn tồn tại.
+1. **Map by ID:** store `product_id → Product`, and at display time take the values and **sort** by `(price, product_id)`. Display order is independent of key equality.
+2. **Ordered index by pair:** if frequent queries by price are needed, build an index keyed by `(price, product_id)` so multiple products at the same price can coexist.
 
 ```python
 products_by_id = {
-    "P01": {"price": 100, "name": "Bút"},
-    "P02": {"price": 100, "name": "Thước"},
-    "P03": {"price": 80, "name": "Tẩy"},
+    "P01": {"price": 100, "name": "Pen"},
+    "P02": {"price": 100, "name": "Ruler"},
+    "P03": {"price": 80, "name": "Eraser"},
 }
 
-# Dữ liệu nguồn vẫn được định danh bằng ID.
+# Source data remains identified by ID.
 ordered = sorted(
     products_by_id.items(),
     key=lambda pair: (pair[1]["price"], pair[0]),
@@ -387,31 +387,31 @@ print([product_id for product_id, _ in ordered])
 # ['P03', 'P01', 'P02']
 ```
 
-**Sort key** có thể cố ý bỏ qua trường định danh nếu chỉ dùng để sắp một dãy: hai phần tử cùng giá vẫn có thể cùng tồn tại trong danh sách đã sắp. Ngược lại, **comparator của map/set theo thứ tự** tham gia quyết định khóa trùng, nên bỏ qua ID có thể khiến phần tử mới không được thêm.
+A **sort key** can intentionally omit the ID field when simply sorting a sequence: two equal-price elements can still coexist in the sorted list. By contrast, an **ordered map/set comparator** participates in duplicate-key detection, so omitting the ID can prevent new elements from being added.
 
-## 11. Chuẩn hóa chuỗi: mỗi lựa chọn tạo ra một tập khóa khác nhau
+## 11. String Normalization: Each Choice Produces a Different Key Set
 
-Các chuỗi người dùng nhập có thể khác nhau về:
+User-supplied strings can differ in:
 
-- Chữ hoa/chữ thường: `"AbC"` và `"abc"`.
-- Khoảng trắng ở đầu/cuối: `"  ABC  "` và `"ABC"`.
-- Biểu diễn Unicode: `"é"` dạng code point dựng sẵn và `"e"` + dấu sắc tổ hợp.
-- Những ký tự **trông giống** nhưng là ký tự Unicode khác nhau.
+- Letter casing: `"AbC"` and `"abc"`.
+- Leading/trailing whitespace: `"  ABC  "` and `"ABC"`.
+- Unicode representation: precomposed `"é"` code point vs. `"e"` + combining acute accent.
+- Characters that **look identical** yet are different Unicode characters.
 
-Muốn coi hai chuỗi là một khóa, phải định nghĩa **hàm chuẩn hóa khóa** `c(k)` rồi so sánh dạng chuẩn:
+To treat two strings as one key, define a **key normalization function** `c(k)` and compare canonical forms:
 
 \[
 \boxed{a \sim b \iff c(a)=c(b).}
 \]
 
-Ví dụ Python với Unicode:
+Python example with Unicode:
 
 ```python
 import unicodedata
 
 
 def canonical_key(text: str) -> str:
-    # Quy tắc minh họa: chuẩn hóa Unicode NFC và không phân biệt chữ hoa.
+    # Illustrative rule: NFC Unicode normalization and case-insensitivity.
     normalized = unicodedata.normalize("NFC", text)
     folded = normalized.casefold()
     return unicodedata.normalize("NFC", folded)
@@ -420,32 +420,32 @@ def canonical_key(text: str) -> str:
 print(canonical_key("Straße"))     # strasse
 print(canonical_key("STRASSE"))    # strasse
 
-composed = "\u00e9"       # é, một code point.
-decomposed = "e\u0301"    # e + dấu sắc tổ hợp.
+composed = "\u00e9"       # é, single code point.
+decomposed = "e\u0301"    # e + combining acute accent.
 print(composed == decomposed)  # False
 print(canonical_key(composed) == canonical_key(decomposed))  # True
 
 index = {}
-index[canonical_key("Straße")] = "dữ liệu A"
-index[canonical_key("STRASSE")] = "dữ liệu B"
+index[canonical_key("Straße")] = "data A"
+index[canonical_key("STRASSE")] = "data B"
 print(len(index))   # 1
 ```
 
-**Đây chỉ là một chính sách minh họa**, không phải công thức đúng cho mọi mã định danh. `casefold` có thể gộp những chuỗi mà ứng dụng muốn phân biệt. `NFC` không tự giải quyết mọi ký tự dễ nhầm bằng mắt, và quy tắc theo locale hoặc yêu cầu pháp lý/nghiệp vụ có thể khác. Khi xử lý tài khoản, mã giao dịch hoặc dữ liệu nhạy cảm, cần thống nhất **chính sách nhận diện** trước khi áp dụng để tránh khóa được gộp sai hoặc không gộp như mong đợi.
+**This is only an illustrative policy**, not a universal formula for all identifiers. `casefold` may merge strings the application needs to keep separate. `NFC` does not automatically resolve every visually confusable character, and locale-specific or legal/business rules may differ. When handling accounts, transaction IDs, or sensitive data, agree on an **identity policy** beforehand to prevent wrongly merging or failing to merge keys.
 
-### Một bất biến hữu ích cho hàm chuẩn hóa
+### A Useful Invariant for Normalization Functions
 
-Hàm chuẩn hóa nên **ổn định và xác định**: cùng một đầu vào, cùng phiên bản/quy tắc phải cho cùng đầu ra. Lý tưởng có tính **lũy đẳng**:
+A normalization function should be **stable and deterministic**: the same input under the same rule version must yield the same output. Ideally it is **idempotent**:
 
 \[
 c(c(k))=c(k).
 \]
 
-Nhờ đó, chuẩn hóa nhiều lần không tiếp tục thay đổi khóa. Cần kiểm tra điều này khi tự thiết kế pipeline chuẩn hóa nhiều bước, nhất là khi có chuyển đổi Unicode hoặc quy tắc nghiệp vụ phức tạp.
+Thus, normalizing multiple times does not keep changing the key. Verify this when designing multi-step normalization pipelines, especially with Unicode transforms or complex domain rules.
 
-## 12. Khóa số và các ngoại lệ dễ gây ngạc nhiên
+## 12. Numeric Keys and Surprising Edge Cases
 
-### Python: True và 1 là các khóa tương đương
+### Python: True and 1 Are Equivalent Keys
 
 ```python
 data = {True: "boolean"}
@@ -457,22 +457,22 @@ print(len(data))       # 1
 print(data[True])      # integer
 ```
 
-Nếu ứng dụng coi boolean và ID số nguyên là hai miền khóa khác nhau, hãy biểu diễn **kiểu khóa** như một thành phần của khóa ghép:
+If an application treats booleans and integer IDs as two separate key domains, encode the **key type** as part of a composite key:
 
 ```python
 typed = {("bool", True): "boolean", ("int", 1): "integer"}
 print(len(typed))  # 2
 ```
 
-### Số dấu phẩy động: NaN và -0.0
+### Floating-Point Numbers: NaN and -0.0
 
-Các phép toán với số dấu phẩy động có giá trị đặc biệt:
+Operations with floating-point numbers have special values:
 
-- Trong nhiều ngôn ngữ, `NaN == NaN` là **false**, nên không thỏa trực giác `a == a`.
-- `0.0 == -0.0` thường là **true** theo so sánh số học, dù mẫu bit biểu diễn có thể khác.
-- Kết quả khi dùng `NaN` làm khóa khác nhau tùy **ngôn ngữ và cấu trúc**; không nên tự suy từ phép `==` sang mọi cơ chế nhận diện khóa.
+- In many languages, `NaN == NaN` is **false**, violating the intuition `a == a`.
+- `0.0 == -0.0` is usually **true** numerically, even though bit patterns differ.
+- Behavior when using `NaN` as a key varies across **languages and structures**; do not extrapolate from `==` directly to all key-identity mechanisms.
 
-Ví dụ JavaScript `Map` dùng quy tắc **SameValueZero**, trong đó các giá trị `NaN` được xem như cùng khóa và `+0`/`-0` cũng là cùng khóa; hai đối tượng `{}` tạo riêng vẫn là hai khóa khác nhau vì so theo identity:
+For example, JavaScript `Map` uses **SameValueZero**, where `NaN` values are treated as the same key and `+0`/`-0` are also the same key; two separately created `{}` objects remain two distinct keys because they are compared by identity:
 
 ```javascript
 const m = new Map();
@@ -488,41 +488,41 @@ console.log(m.get(NaN)); // "second"
 console.log(m.get(0));   // "minus"
 ```
 
-Vì vậy, khi dữ liệu có `NaN`, số đặc biệt hoặc nhiều kiểu số, **chọn quy tắc và API cụ thể** trước khi thiết kế khóa. Với một ordered map yêu cầu strict weak ordering, không nên thản nhiên dùng so sánh `<` trên toàn bộ miền float có `NaN` mà thiếu chính sách xử lý rõ ràng.
+Therefore, when data includes `NaN`, special floats, or mixed numeric types, **verify specific rules and APIs** before designing keys. With an ordered map requiring strict weak ordering, never casually use `<` across the whole float domain containing `NaN` without an explicit handling policy.
 
-## 13. Khóa ghép: phải so đủ thành phần xác định danh tính
+## 13. Composite Keys: Compare All Identity-Defining Components
 
-Giả sử mã nhân viên `"007"` chỉ duy nhất **trong từng chi nhánh**. Hai bản ghi:
+Suppose employee ID `"007"` is unique only **within each branch**. Two records:
 
 ```text
-("HN", "007")  → Nhân viên A
-("HCM", "007") → Nhân viên B
+("HN", "007")  → Employee A
+("HCM", "007") → Employee B
 ```
 
-Nếu map chỉ dùng `employee_id` làm khóa, chúng bị gộp. Nếu một ordered map dùng comparator chỉ so `employee_id` mà bỏ qua chi nhánh, chúng cũng bị coi là tương đương. Khóa đúng có thể là tuple `(branch, employee_id)`.
+If a map uses only `employee_id` as key, they merge. If an ordered map uses a comparator comparing only `employee_id` and ignoring branch, they are also treated as equivalent. A proper key can be the tuple `(branch, employee_id)`.
 
 ```python
 employees = {
-    ("HN", "007"): "Nhân viên A",
-    ("HCM", "007"): "Nhân viên B",
+    ("HN", "007"): "Employee A",
+    ("HCM", "007"): "Employee B",
 }
 print(len(employees))  # 2
 ```
 
-**Lưu ý về các thành phần khóa:**
+**Notes on key components:**
 
-1. Nếu mã `"007"` và `"7"` là khác nhau, không nên ép cả hai thành số nguyên.
-2. Nếu chi nhánh không phân biệt hoa/thường, chuẩn hóa **chỉ thành phần chi nhánh** theo quy tắc đã chọn.
-3. Nếu dùng comparator, phải so đủ thành phần quyết định tính duy nhất, ví dụ trước hết theo `branch`, sau đó `employee_id`.
-4. Nếu cần đổi một thành phần khóa, thao tác an toàn thường là **xóa khóa cũ và chèn khóa mới**, sau khi kiểm tra khóa mới chưa gây xung đột.
+1. If codes `"007"` and `"7"` are distinct, do not coerce both to integers.
+2. If branches are case-insensitive, normalize **only the branch component** per the chosen rule.
+3. If using a comparator, compare every component determining uniqueness, e.g., `branch` first, then `employee_id`.
+4. If a key component must change, the safe operation is usually **delete old key and insert new key**, after verifying the new key causes no conflict.
 
-Đặc biệt, **khóa được dùng để sắp xếp** có thể khác **khóa định danh bản ghi**. Có thể lưu map chính theo `(branch,id)` và xây chỉ mục phụ theo tên/điểm/độ ưu tiên để đáp ứng các truy vấn khác nhau.
+In particular, **a key used for sorting** can differ from **a record-identifying key**. You can maintain a primary map keyed by `(branch,id)` and build secondary indexes by name/score/priority to serve different queries.
 
-## 14. Thay đổi khóa sau khi chèn có thể làm hỏng cấu trúc
+## 14. Mutating a Key After Insertion Can Corrupt the Structure
 
-Một hash map xác định vị trí ứng viên bằng hash của khóa; một tree map xác định vị trí trong cây bằng comparator. Nếu **thuộc tính tham gia equality/hash hoặc ordering của khóa thay đổi sau khi chèn**, cấu trúc có thể không còn tìm được mục theo cách cũ.
+A hash map locates candidate slots using the key's hash; a tree map locates positions in the tree using the comparator. If **attributes participating in equality/hashing or ordering of a key change after insertion**, the structure may no longer find the entry as expected.
 
-Ví dụ không nên làm:
+Anti-pattern example:
 
 ```python
 class MutableEmployee:
@@ -542,23 +542,23 @@ class MutableEmployee:
 employee = MutableEmployee("E001")
 records = {employee: "An"}
 
-employee.employee_id = "E002"  # Đã đổi hash/equality của khóa.
-# Không dựa vào kết quả tra cứu sau thay đổi này.
+employee.employee_id = "E002"  # Key's hash/equality was mutated.
+# Do not rely on lookup results after this mutation.
 ```
 
-Tương tự, với ordered map, nếu một đối tượng khóa được sửa theo cách làm đổi thứ tự của nó mà không thông qua thao tác cập nhật cấu trúc, bất biến tìm kiếm có thể bị phá.
+Similarly, with an ordered map, if a key object is mutated in a way that alters its ordering without going through structure update operations, the search invariant can break.
 
-**Cách làm an toàn:** dùng khóa bất biến như `str`, `int`, tuple của các thành phần bất biến, hoặc một kiểu giá trị khóa bất biến. Dữ liệu nghiệp vụ thay đổi nên nằm ở **value**. Khi danh tính khóa thực sự thay đổi, thực hiện xóa/reinsert theo API hợp lệ.
+**Safe practice:** use immutable keys such as `str`, `int`, tuples of immutable parts, or an immutable key value type. Mutable business data belongs in the **value**. When key identity truly changes, perform delete/reinsert via valid APIs.
 
-### Trường không tham gia định danh có thể thay đổi
+### Fields Not Participating in Identity Can Change
 
-Không phải mọi thay đổi thuộc tính đều cấm. Ví dụ, đối tượng nhân viên có `employee_id` là khóa bất biến nhưng `display_name` là thuộc tính có thể cập nhật: đổi `display_name` không làm thay đổi `hash/equality` của `employee_id`. Phải phân định rõ **định danh** với **trạng thái**.
+Not every attribute mutation is forbidden. For example, an employee object may have immutable key `employee_id` and updatable `display_name`: changing `display_name` does not alter `hash/equality` of `employee_id`. Clearly separate **identity** from **state**.
 
-## 15. Giá trị của khóa gốc sau khi chèn một khóa tương đương
+## 15. Original Key Value After Inserting an Equivalent Key
 
-Không phải mọi API đều thay cả **key object** lẫn **value** khi gặp khóa tương đương.
+Not all APIs replace both the **key object** and the **value** when encountering an equivalent key.
 
-Ví dụ trong Python:
+Example in Python:
 
 ```python
 d = {"ABC": 1}
@@ -566,28 +566,28 @@ d["ABC"] = 2
 print(d)  # {'ABC': 2}
 ```
 
-Trường hợp này dễ hiểu vì biểu thức khóa hiển thị giống nhau. Nhưng với comparator không phân biệt chữ hoa/thường, hai đối tượng `"ABC"` và `"abc"` có thể được nhận là cùng khóa; thao tác gán thường chỉ **cập nhật giá trị** ở mục hiện có, không bảo đảm đổi dạng trình bày của khóa đã lưu.
+This case is obvious because both key literals look identical. Yet with a case-insensitive comparator, two objects `"ABC"` and `"abc"` may be recognized as the same key; assignment usually only **updates the value** on the existing entry and does not guarantee changing the stored key's display casing.
 
-Điều này rất quan trọng khi ứng dụng lưu:
+This matters greatly when an application stores:
 
-- **Khóa chuẩn để tra cứu:** ví dụ `"abc"`.
-- **Chuỗi gốc người dùng nhập:** ví dụ `"AbC"`.
+- **Canonical lookup key:** e.g., `"abc"`.
+- **Original user-entered string:** e.g., `"AbC"`.
 
-Một thiết kế rõ ràng là **chuẩn hóa khóa tại ranh giới API**, đồng thời lưu chuỗi gốc như một trường **value** nếu cần hiển thị hoặc kiểm toán. Không nên dựa vào chi tiết “lần chèn nào giữ đại diện khóa nào” nếu hợp đồng thư viện không cam kết điều đó.
+A clean design is to **normalize keys at the API boundary**, while storing the original string as a field in **value** if needed for display or auditing. Do not rely on "which insertion retains which key representative" if the library contract does not promise it.
 
-## 16. Các chính sách khi phát hiện khóa tương đương
+## 16. Policies When Equivalent Keys Are Detected
 
-Ngay cả sau khi đã chọn đúng quan hệ tương đương, hệ thống vẫn phải quyết định **làm gì khi gặp khóa đã có**:
+Even after choosing the right equivalence relation, the system must decide **what to do when an existing key is encountered**:
 
-| Chính sách | Hành vi | Khi phù hợp |
+| Policy | Behavior | When appropriate |
 |---|---|---|
-| **Overwrite / upsert** | Cập nhật value của mục đang có | Cập nhật cấu hình, cache, giá trị mới nhất |
-| **Insert only / reject** | Từ chối bản ghi mới khi khóa tương đương đã tồn tại | Mã định danh phải duy nhất, tránh mất dữ liệu |
-| **Keep first** | Giữ bản ghi đầu và bỏ qua bản ghi sau | Dữ liệu có quy tắc ưu tiên rõ ràng |
-| **Aggregate** | Gộp các bản ghi vào một giá trị tập hợp/đếm | Nhóm theo mã, đếm tần suất |
-| **Multimap** | Cho phép nhiều cặp thuộc cùng một nhóm khóa | Một khóa có nhiều giá trị độc lập |
+| **Overwrite / upsert** | Update value of existing entry | Config updates, caches, latest value |
+| **Insert only / reject** | Reject new record when equivalent key exists | Identifiers must be unique, prevent data loss |
+| **Keep first** | Keep first record and discard later ones | Data with clear precedence rules |
+| **Aggregate** | Combine records into a set/count value | Grouping by code, frequency counting |
+| **Multimap** | Allow multiple pairs under the same key group | One key with multiple independent values |
 
-Khi áp dụng **canonicalization**, phải kiểm tra trùng **sau khi chuẩn hóa**:
+When applying **canonicalization**, check duplicates **after normalization**:
 
 ```python
 def build_unique_index(records, normalize):
@@ -598,7 +598,7 @@ def build_unique_index(records, normalize):
         key = normalize(raw_key)
         if key in result:
             raise ValueError(
-                f"Khóa trùng sau chuẩn hóa ở dòng {row_no}: {raw_key!r}"
+                f"Duplicate key after normalization at row {row_no}: {raw_key!r}"
             )
         result[key] = record
 
@@ -611,65 +611,65 @@ records = [
 ]
 
 # build_unique_index(records, str.casefold)
-# ValueError: Khóa trùng sau chuẩn hóa ở dòng 2: 'abc'
+# ValueError: Duplicate key after normalization at row 2: 'abc'
 ```
 
-Trong hệ thống nhiều luồng hoặc cơ sở dữ liệu, phép **kiểm tra rồi chèn** gồm hai bước có thể chịu **race condition**. Nếu tính duy nhất là ràng buộc bắt buộc, cần **chèn nguyên tử** hoặc **ràng buộc unique ở nơi lưu trữ** theo cùng quy tắc so sánh/chuẩn hóa. Một kiểm tra ở tầng ứng dụng không thay thế được bảo đảm đồng thời của tầng lưu trữ.
+In multi-threaded systems or databases, a two-step **check-then-insert** can suffer a **race condition**. If uniqueness is a hard constraint, use **atomic insertion** or **storage-level unique constraints** with the same comparison/normalization rule. An application-level check cannot replace storage-layer concurrency guarantees.
 
-## 17. Equality và comparator ảnh hưởng đến độ phức tạp ra sao?
+## 17. How Do Equality and Comparators Affect Complexity?
 
-Tính duy nhất không chỉ quyết định tính đúng đắn: **chi phí của phép so sánh** còn ảnh hưởng đến thời gian thao tác.
+Uniqueness affects not just correctness: **comparison cost** also impacts operation time.
 
-Giả sử map chứa `n` khóa, mỗi khóa là chuỗi dài tối đa `L` ký tự:
+Suppose a map contains `n` keys, each a string of length up to `L` characters:
 
-| Biểu diễn | Số phép hash/so sánh thường gặp | Chi phí khi xử lý khóa dài |
+| Representation | Typical hash/comparison counts | Cost when processing long keys |
 |---|---|---|
-| Hash map | Kỳ vọng một số hữu hạn thao tác băm và kiểm tra ứng viên nếu tải/hàm băm phù hợp | Tính hash của chuỗi thường là `O(L)`; so sánh khi cần có thể `O(L)` |
-| Cây tìm kiếm cân bằng | `O(\log n)` lần gọi comparator | Nếu mỗi comparator đọc `O(L)` ký tự, tổng có thể `O(L\log n)` |
-| Mảng khóa chưa sắp xếp | Đến `n` lần kiểm tra bằng nhau | Có thể `O(nL)` với khóa dài |
+| Hash map | Expected finite number of hashes and candidate checks under good load/hashing | String hashing is typically `O(L)`; comparison when needed can be `O(L)` |
+| Balanced search tree | `O(\log n)` comparator calls | If each comparator reads `O(L)` chars, total can be `O(L\log n)` |
+| Unsorted key array | Up to `n` equality checks | Can be `O(nL)` for long keys |
 
-Những cận trên này dựa trên mô hình xử lý chuỗi không có cache đặc biệt và mỗi phép so sánh có thể phải đọc gần toàn bộ khóa. Với khóa là số nguyên cố định hoặc ID đã chuẩn hóa có kích thước bị chặn, thường tính mỗi phép so sánh là `O(1)`.
+These bounds assume string processing without special caching where each comparison may read nearly the entire key. For fixed-size integers or bounded-length normalized IDs, each comparison is usually counted as `O(1)`.
 
-**Chuẩn hóa khóa cũng có chi phí.** Nếu mỗi lần `get` phải `casefold`/chuẩn hóa toàn bộ chuỗi, đó có thể là thêm `O(L)` trước thao tác tra cứu. Có thể chuẩn hóa ở biên nhập, lưu dạng chuẩn bất biến và tái sử dụng nó, nhưng cần cân bằng bộ nhớ, cách quản lý phiên bản quy tắc và tính nhất quán.
+**Key normalization also has a cost.** If every `get` must `casefold`/normalize the whole string, that can add `O(L)` prior to lookup. You can normalize at the ingestion boundary, store the immutable canonical form, and reuse it, balancing memory, rule versioning, and consistency.
 
-**Hash collision khác với comparator equivalence:** va chạm băm có thể làm tăng số lần kiểm tra ứng viên, nhưng không được phép làm mất các khóa khác nhau. Comparator cố ý xem hai khóa là tương đương **trực tiếp ảnh hưởng số mục được phép tồn tại**.
+**Hash collision vs. comparator equivalence:** hash collisions can increase candidate checks, yet must never drop distinct keys. A comparator intentionally treating two keys as equivalent **directly affects how many entries may coexist**.
 
-## 18. Các trường hợp đặc biệt cần ghi rõ trong đặc tả
+## 18. Special Cases Requiring Explicit Specification
 
-### Mã người dùng và quy tắc case-insensitive
+### Usernames and Case-Insensitive Rules
 
-Một hệ thống có thể yêu cầu tên người dùng không phân biệt chữ hoa/thường. Khi đó `"Alice"` và `"alice"` phải được nhận là cùng một định danh, nhưng tên hiển thị có thể giữ nguyên chữ hoa ban đầu. Nên lưu **khóa chuẩn** riêng với **tên hiển thị**.
+A system may require usernames to be case-insensitive. Then `"Alice"` and `"alice"` must be recognized as the same identifier, while the display name may preserve original capitalization. Store the **canonical key** separately from the **display name**.
 
-### Email và địa chỉ mạng
+### Emails and Network Addresses
 
-Không nên tự cho rằng **mọi thành phần email** hay mọi định danh trên mạng đều có quy tắc case-insensitive giống nhau. Các thành phần địa chỉ có thể có quy tắc đặc thù; ứng dụng phải chọn chính sách được chấp nhận và nhất quán với bên cung cấp dịch vụ. Chuẩn hóa quá mức có thể gộp sai hai định danh.
+Do not assume **all parts of an email** or all network identifiers share identical case-insensitivity rules. Address components can have specific standards; applications must pick an accepted policy consistent with service providers. Over-normalization can wrongly merge two identities.
 
-### Cơ sở dữ liệu và collation
+### Databases and Collation
 
-Trong cơ sở dữ liệu quan hệ, tính duy nhất của chỉ mục/constraint trên chuỗi có thể chịu ảnh hưởng của **collation**, cách so sánh chữ hoa/thường, dấu và chuẩn hóa. Nếu ứng dụng dùng một quy tắc nhưng database dùng quy tắc khác, dữ liệu có thể:
+In relational databases, uniqueness of string indexes/constraints can be affected by **collation**, case sensitivity, accents, and normalization. If the application uses one rule while the database uses another, data may:
 
-- Được ứng dụng xem là khác nhau nhưng database từ chối vì trùng unique.
-- Được ứng dụng xem là giống nhau nhưng database vẫn lưu hai bản ghi.
+- Be seen as distinct by the application yet rejected by the database as a unique-constraint violation.
+- Be seen as identical by the application yet stored as two rows by the database.
 
-Vì vậy cần kiểm tra **định nghĩa cụ thể của collation và chỉ mục unique**, không suy đoán từ kiểu cột `VARCHAR` hay từ hành vi một ngôn ngữ lập trình.
+Check the **exact definition of the collation and unique index**, rather than guessing from column type `VARCHAR` or a programming language's behavior.
 
-### Đồng bộ nhiều chỉ mục
+### Keeping Multiple Indexes Synchronized
 
-Một hệ thống có thể có map chính theo ID và chỉ mục phụ theo tên chuẩn hóa. Khi tên thay đổi, phải cập nhật chỉ mục phụ mà không làm sai định danh chính. Nếu chỉ mục phụ là **một–nhiều**, map từ tên chuẩn sang `set[ID]` thường phù hợp hơn map chỉ giữ một ID.
+A system may have a primary map by ID and a secondary index by normalized name. When a name changes, update the secondary index without corrupting primary identity. If the secondary index is **one-to-many**, a map from normalized name to `set[ID]` is usually more suitable than keeping a single ID.
 
-## 19. Cách kiểm thử quy tắc khóa
+## 19. How to Test Key Rules
 
-Với một tập giá trị khóa đại diện, có thể kiểm tra những tính chất sau.
+On a representative set of key values, test the following properties.
 
-### Đối với equality và hash
+### For Equality and Hashing
 
-1. Với mọi khóa hợp lệ thông thường `a`, kiểm tra `a == a` theo ngữ nghĩa đã chọn.
-2. Nếu `a == b`, kiểm tra `b == a`.
-3. Nếu `a == b` và `b == c`, kiểm tra `a == c`.
-4. Nếu `a == b`, kiểm tra `hash(a) == hash(b)`.
-5. Kiểm tra khóa không đổi hash/equality khi đang tồn tại trong map.
+1. For every ordinary valid key `a`, verify `a == a` under the chosen semantics.
+2. If `a == b`, verify `b == a`.
+3. If `a == b` and `b == c`, verify `a == c`.
+4. If `a == b`, verify `hash(a) == hash(b)`.
+5. Verify keys do not change hash/equality while inside a map.
 
-Mẫu kiểm tra bằng Python:
+Python test pattern:
 
 ```python
 def check_hash_contract(keys):
@@ -692,16 +692,16 @@ keys = [
 check_hash_contract(keys)
 ```
 
-Đoạn này giả định đang dùng lớp `CaseInsensitiveCode` ở mục 5 và **các khóa thuộc miền giá trị mà equality được kỳ vọng là quan hệ tương đương**. Một tập mẫu hữu hạn không phải chứng minh mọi giá trị đều hợp lệ; khi triển khai thật có thể kết hợp kiểm thử sinh dữ liệu (property-based testing).
+This snippet assumes `CaseInsensitiveCode` from Section 5 and that **keys belong to a domain where equality is expected to be an equivalence relation**. A finite sample does not prove validity across all inputs; in production, combine with property-based testing.
 
-### Đối với comparator strict weak ordering
+### For Strict Weak Ordering Comparators
 
-Với comparator `less`, kiểm tra:
+For comparator `less`, verify:
 
-- `less(a,a)` là `false`.
-- Không thể đồng thời có `less(a,b)` và `less(b,a)`.
-- Nếu `less(a,b)` và `less(b,c)` thì `less(a,c)`.
-- Quan hệ `equiv(a,b) = !less(a,b) && !less(b,a)` phải bắc cầu.
+- `less(a,a)` is `false`.
+- `less(a,b)` and `less(b,a)` cannot both be true.
+- If `less(a,b)` and `less(b,c)` then `less(a,c)`.
+- Equivalence `equiv(a,b) = !less(a,b) && !less(b,a)` must be transitive.
 
 ```python
 def check_ordering(keys, less):
@@ -721,92 +721,84 @@ def check_ordering(keys, less):
 
 check_ordering(
     [("ENG", 1), ("ENG", 2), ("HR", 1)],
-    lambda a, b: a < b,  # Thứ tự từ điển của tuple.
+    lambda a, b: a < b,  # Lexicographical tuple order.
 )
 ```
 
-Hàm test không chứng minh comparator đúng trên toàn miền, nhưng giúp phát hiện một số lỗi phổ biến khi dùng tập khóa sát với nghiệp vụ, nhất là trường hợp giá trị bằng nhau, khóa ghép và các giá trị biên.
+Test functions do not prove correctness over the entire domain, yet help catch common bugs with domain-realistic keys, especially ties, composite keys, and edge values.
 
-## 20. Những ngộ nhận và lỗi thường gặp
+## 20. Common Misconceptions and Mistakes
 
-| Ngộ nhận/lỗi | Vì sao sai? | Hướng xử lý |
+| Misconception/mistake | Why is it wrong? | How to handle |
 |---|---|---|
-| “Khóa khác đối tượng thì chắc chắn khác nhau” | Equality có thể bằng nhau dù identity khác | Dựa vào quan hệ nhận diện khóa của container |
-| “Hash bằng nhau nghĩa là khóa trùng” | Va chạm hash là hiện tượng bình thường | Sau hash phải áp dụng equality |
-| “Chỉ cần `__eq__` đúng, `__hash__` thế nào cũng được” | Hai khóa bằng nhau phải có hash tương thích | Định nghĩa hash theo cùng thông tin chuẩn hóa |
-| “Comparator chỉ ảnh hưởng thứ tự in” | Trong ordered map, comparator còn quyết định equivalence | So đủ các trường định danh |
-| “Dùng `a <= b` là comparator hợp lệ cho `std::map`” | `less(a,a)` thành true, vi phạm strict weak ordering | Dùng quan hệ nhỏ hơn nghiêm ngặt |
-| “Nếu giá hai sản phẩm bằng nhau thì có thể dùng giá làm khóa duy nhất” | Nhiều sản phẩm có cùng giá | Dùng ID, hoặc khóa ghép `(price,id)` cho chỉ mục |
-| “Cứ lower/casefold là an toàn cho mọi ID” | Có miền dữ liệu phân biệt hoa/thường | Đặc tả chính sách theo nghiệp vụ |
-| “Hai chuỗi nhìn giống nhau chắc chắn so bằng nhau” | Unicode và ký tự dễ nhầm có thể khác | Chọn chuẩn hóa và kiểm thử rõ |
-| “Có thể sửa trường dùng để hash sau khi chèn” | Mất tính nhất quán tra cứu | Khóa bất biến; thay bằng xóa/chèn |
-| “Gặp khóa trùng thì luôn nên ghi đè” | Có thể mất bản ghi cần giữ | Chọn upsert/insert-only/aggregate rõ ràng |
-| “Map và database luôn nhận diện khóa theo một quy tắc” | Collation/comparator có thể khác | Đồng bộ hợp đồng các lớp |
-| “Một comparator đúng trên ba ví dụ là đủ” | Lỗi bắc cầu có thể xuất hiện với bộ khóa khác | Kiểm tra tính chất trên nhiều dữ liệu, đặc biệt trường hợp biên |
+| "Different objects are definitely different keys" | Equality can hold despite distinct object identity | Rely on the container's key-identity relation |
+| "Equal hash means duplicate key" | Hash collisions are normal | Apply equality after hashing |
+| "As long as `__eq__` is right, `__hash__` does not matter" | Equal keys must have compatible hashes | Define hash from the same canonical information |
+| "Comparator only affects print order" | In ordered maps, comparator also determines equivalence | Compare all identity-defining fields |
+| "`a <= b` is a valid comparator for `std::map`" | `less(a,a)` becomes true, violating strict weak ordering | Use strict less-than relation |
+| "If two products differ in price, price can be the unique key" | Multiple products can share a price | Use ID, or composite `(price,id)` for an index |
+| "Lower/casefold is always safe for all IDs" | Some domains are case-sensitive | Specify policy per domain |
+| "Two identical-looking strings always compare equal" | Unicode forms and confusable chars may differ | Choose normalization and test explicitly |
+| "Fields used for hashing can be edited after insertion" | Breaks lookup consistency | Immutable keys; update via delete/insert |
+| "Always overwrite on duplicate key" | May lose records that must be preserved | Specify upsert/insert-only/aggregate explicitly |
+| "Map and database always identify keys by the same rule" | Collation/comparator may differ | Align contracts across layers |
+| "A comparator passing three examples is enough" | Transitivity bugs may surface on other key sets | Test properties across diverse inputs and edge cases |
 
-## 21. Bài tập vận dụng
+## 21. Practice Exercises
 
-**Bài 1 — Case-sensitive so với case-insensitive.** Chèn lần lượt `("ABC",1)`, `("abc",2)`, `("AbC",3)` vào hai map: map A phân biệt hoa/thường, map B coi mọi chữ hoa/thường tương đương. Mỗi map có bao nhiêu khóa?
+**Exercise 1 — Case-sensitive vs. case-insensitive.** Insert `("ABC",1)`, `("abc",2)`, `("AbC",3)` into two maps: map A is case-sensitive, map B treats all casing as equivalent. How many keys does each map have?
 
-**Gợi ý:** A có **3 khóa**; B có **1 khóa**. Nếu dùng chính sách upsert, giá trị cuối của nhóm khóa trong B là `3`.
+**Hint:** A has **3 keys**; B has **1 key**. Under an upsert policy, the final value of the key group in B is `3`.
 
-**Bài 2 — Va chạm băm.** Hai khóa `k1` và `k2` có `hash(k1) == hash(k2)` nhưng `k1 != k2`. Có thể lưu cả hai trong hash map không?
+**Exercise 2 — Hash collision.** Two keys `k1` and `k2` have `hash(k1) == hash(k2)` yet `k1 != k2`. Can both be stored in a hash map?
 
-**Gợi ý:** Có, nếu cấu trúc xử lý va chạm đúng và equality phân biệt chúng. Trùng mã hash không phải trùng khóa.
+**Hint:** Yes, provided the structure handles collisions properly and equality distinguishes them. Hash collision is not a duplicate key.
 
-**Bài 3 — Comparator chỉ xét một trường.** Khóa `("ENG",101)` và `("ENG",102)` được đưa vào tree map với comparator chỉ so `department`. Kết quả có mấy mục? Cần sửa comparator ra sao?
+**Exercise 3 — Single-field comparator.** Keys `("ENG",101)` and `("ENG",102)` are inserted into a tree map whose comparator compares only `department`. How many entries result? How should the comparator be fixed?
 
-**Gợi ý:** Hai khóa tương đương, map chỉ có **1 mục**. So tiếp `employee_id` khi phòng ban bằng nhau để phân biệt đầy đủ.
+**Hint:** The two keys are equivalent, so the map has only **1 entry**. Compare `employee_id` next when departments match to distinguish them properly.
 
-**Bài 4 — Comparator sai.** Vì sao `less(a,b) = (a <= b)` vi phạm hợp đồng của một ordered map yêu cầu strict weak ordering?
+**Exercise 4 — Invalid comparator.** Why does `less(a,b) = (a <= b)` violate the contract of an ordered map requiring strict weak ordering?
 
-**Gợi ý:** `less(a,a)` bằng `true`, vi phạm tính phi phản xạ.
+**Hint:** `less(a,a)` evaluates to `true`, violating irreflexivity.
 
-**Bài 5 — Hợp đồng hash/equality.** Một lớp so sánh chuỗi bằng `casefold()` nhưng tính hash từ chuỗi gốc. Vấn đề là gì?
+**Exercise 5 — Hash/equality contract.** A class compares strings using `casefold()` yet computes hash from the raw string. What is the problem?
 
-**Gợi ý:** Hai chuỗi bằng nhau theo equality có thể có hash khác nhau, vi phạm hợp đồng. Hash cũng phải tính từ dạng chuẩn tương ứng.
+**Hint:** Two equality-matching strings can produce different hashes, violating the contract. Hash must likewise be computed from the canonical form.
 
-**Bài 6 — Unicode.** Hai chuỗi `"\u00e9"` và `"e\u0301"` có thể hiển thị giống nhau. Vì sao map so chuỗi trực tiếp có thể giữ hai khóa? Muốn gộp, có thể áp dụng quy tắc nào?
+**Exercise 6 — Unicode.** Two strings `"\u00e9"` and `"e\u0301"` can render identically. Why might a map comparing strings directly retain two keys? What rule can merge them?
 
-**Gợi ý:** Chúng có dãy code point khác nhau. Có thể áp dụng chuẩn hóa Unicode NFC trước khi so sánh nếu đúng chính sách của ứng dụng.
+**Hint:** They have different code-point sequences. Apply Unicode NFC normalization before comparison if appropriate for the application policy.
 
-**Bài 7 — Khóa số.** Vì sao `{True: "a", 1: "b"}` trong Python có một khóa? Muốn phân biệt boolean với số nguyên, cần thay đổi thiết kế gì?
+**Exercise 7 — Numeric keys.** Why does `{True: "a", 1: "b"}` in Python have one key? What design change is needed to distinguish booleans from integers?
 
-**Gợi ý:** `True == 1` và hash tương thích. Dùng khóa có tag loại, như `("bool",True)` và `("int",1)`.
+**Hint:** `True == 1` and compatible hashes. Use type-tagged keys such as `("bool",True)` and `("int",1)`.
 
-**Bài 8 — Sắp xếp và nhận diện khóa.** Một ứng dụng lưu sản phẩm theo ID nhưng hiển thị theo giá. Vì sao không nên dùng comparator chỉ xét giá làm tiêu chí nhận diện khóa của map?
+**Exercise 8 — Sorting vs. key identity.** An application stores products by ID yet displays them by price. Why should you not use a price-only comparator as the key-identity rule of the map?
 
-**Gợi ý:** Hai sản phẩm khác ID có thể cùng giá và bị xem là khóa trùng. Giữ map chính theo ID; khi cần, sắp xếp danh sách kết quả theo giá hoặc xây chỉ mục ghép `(price,id)`.
+**Hint:** Two products with different IDs can have the same price and be conflated as duplicate keys. Keep the primary map by ID; when needed, sort the result list by price or build a composite `(price,id)` index.
 
-**Bài 9 — Dữ liệu nhập trùng sau chuẩn hóa.** Nguồn có hai mã `" Alice "` và `"alice"`. Hệ thống quy định bỏ khoảng trắng ở đầu/cuối và không phân biệt hoa/thường. Khi import, có nên chèn hai bản ghi không?
+**Exercise 9 — Duplicate input after normalization.** A source has two codes `" Alice "` and `"alice"`. The system trims surrounding whitespace and ignores case. On import, should two records be inserted?
 
-**Gợi ý:** Không, vì chúng cùng khóa theo chính sách chuẩn hóa. Cần xử lý rõ: báo trùng, gộp hoặc dùng một bản ghi theo quy tắc được duyệt.
+**Hint:** No, because they are the same key under the normalization policy. Handle explicitly: report duplicate, merge, or keep one record per approved policy.
 
-**Bài 10 — Kiểm tra tính bắc cầu.** Nếu comparator cho `A < B`, `B < C` nhưng `C < A`, tại sao nó không thích hợp để xây cây tìm kiếm?
+**Exercise 10 — Checking transitivity.** If a comparator yields `A < B`, `B < C`, yet `C < A`, why is it unsuitable for building a search tree?
 
-**Gợi ý:** Quan hệ nhỏ hơn không bắc cầu và tạo vòng thứ tự, nên cây không duy trì được quy tắc tra cứu nhất quán.
+**Hint:** The less-than relation is non-transitive and forms an ordering cycle, so a tree cannot maintain a consistent search rule.
 
-## 22. Checklist khi thiết kế quy tắc khóa
+## 22. Key Rule Design Checklist
 
-Trước khi đưa kiểu khóa hoặc bộ so sánh vào set/map, tự hỏi:
+Before putting a key type or comparator into a set/map, ask:
 
-1. **Định danh thực sự là gì?** Chỉ mã, khóa ghép hay một nhóm trường?
-2. **Bằng nhau theo quy tắc nào?** Phân biệt hoa/thường, dấu, kiểu số và Unicode ra sao?
-3. **Hash có tương thích?** Nếu hai khóa được equality xem là bằng nhau, chúng luôn có hash bằng nhau không?
-4. **Comparator có hợp lệ?** Có phi phản xạ, bắc cầu và tạo được quan hệ tương đương bắc cầu không?
-5. **Comparator có so đủ ID?** Có vô tình gộp hai bản ghi chỉ vì cùng tên, cùng giá hoặc cùng nhóm?
-6. **Khóa có bất biến?** Các trường tham gia equality/hash/ordering có thể bị sửa khi đang ở trong container không?
-7. **Kết quả insert trùng khóa là gì?** Ghi đè, giữ cũ, báo lỗi hay gộp nhiều giá trị?
-8. **Có lưu dạng gốc để hiển thị không?** Khi chuẩn hóa, có cần giữ nguyên văn đầu vào?
-9. **Các lớp hệ thống có cùng quy tắc không?** Ứng dụng, cache và cơ sở dữ liệu có tương thích với nhau?
-10. **Đã thử dữ liệu biên?** Trùng ID khác chữ hoa, khóa ghép, `True`/`1`, Unicode tổ hợp, `NaN` và comparator không nhất quán?
-11. **Chi phí so sánh bao nhiêu?** Với khóa dài, chuẩn hóa/băm/so sánh có thể chi phối độ trễ không?
-12. **Có yêu cầu đồng thời?** Bất biến duy nhất có được bảo vệ bằng cơ chế chèn nguyên tử ở nơi lưu trữ không?
+1. **What is the true identity?** A single code, a composite key, or a group of fields?
+2. **Under what equality rule?** How are casing, accents, numeric types, and Unicode handled?
+3. **Is hashing compatible?** If equality deems two keys equal, do they always have equal hashes?
+4. **Is the comparator valid?** Is it irreflexive, transitive, and does it induce transitive equivalence?
+5. **Does the comparator compare all ID fields?** Does it accidentally merge two records merely for sharing a name, price, or group?
+6. **Is the key immutable?** Can fields participating in equality/hashing/ordering change while inside the container?
+7. **What happens on duplicate-key insertion?** Overwrite, keep old, error, or aggregate multiple values?
+8. **Is the original form stored for display?** When normalizing, must the raw input be retained?
 
-## 23. Tổng kết
+## 23. Summary
 
-**Khóa trùng không phải khái niệm tuyệt đối dựa trên hình thức bên ngoài của dữ liệu.** Nó được xác định bởi **quan hệ nhận diện khóa của cấu trúc**. Hash map thường dùng **equality** với hợp đồng hash tương thích; ordered map thường dùng **comparator**, trong đó hai khóa tương đương nếu không khóa nào đứng trước khóa kia theo bộ so sánh. Vì thế, hai khóa khác nhau có thể bị gộp nếu comparator bỏ qua trường định danh quan trọng, còn hai chuỗi nhìn giống nhau có thể vẫn được coi là khác khi quy tắc so sánh không chuẩn hóa chúng.
-
-Các bất biến cần ghi nhớ là: **equality và hash phải thống nhất; comparator phải thỏa thứ tự phù hợp; khóa phải ổn định khi đang được lưu; chính sách xử lý khóa trùng phải rõ ràng**. Chọn đúng quy tắc này giúp map/set tránh ghi đè dữ liệu sai, đồng thời bảo đảm thao tác tìm, thêm, xóa giữ đúng ý nghĩa nghiệp vụ.
-
-Khi xây dựng hệ thống dữ liệu, hãy tách **định danh khóa**, **thứ tự trình bày** và **định dạng hiển thị**. Chính sự phân tách đó giúp khai thác được bảng băm và cây tìm kiếm mà vẫn giữ tính đúng đắn, an toàn và độ phức tạp hợp lý cho từng bài toán.
+**Key uniqueness in sets and maps depends directly on the chosen equality rule, hashing contract, or comparator.** Hash collisions do not create duplicate keys, whereas an overly coarse comparator or aggressive normalization can wrongly merge distinct records. Use immutable keys, verify the `a == b ⇒ hash(a) == hash(b)` and strict weak ordering contracts, separate display sorting from key identity, and align key-matching rules across application code and databases.

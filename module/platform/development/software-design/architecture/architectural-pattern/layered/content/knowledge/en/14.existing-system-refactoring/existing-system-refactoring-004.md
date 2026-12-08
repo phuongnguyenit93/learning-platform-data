@@ -1,18 +1,18 @@
-# Cải tiến hệ thống hiện có
+# Existing System Refactoring
 
-## Chia service ôm quá nhiều trách nhiệm theo hành vi nghiệp vụ
+## Splitting Overloaded Services by Business Behavior
 
-Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — **Học tổ chức phần mềm theo kiến trúc phân tầng** — một service ở tầng ứng dụng có thể lớn dần qua nhiều lần bổ sung tính năng. Ban đầu nó chỉ xử lý một ca sử dụng; sau đó nhóm thêm hủy đơn, hoàn tiền, giao hàng, hóa đơn và thông báo vào cùng class vì các thao tác đều liên quan đến đơn hàng. Kết quả là một service có nhiều lý do thay đổi, nhiều dependency và nhiều nhánh điều kiện khó kiểm soát.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — **Learning Software Organization with Layered Architecture** — an application-layer service can grow steadily as features are added over time. Initially it handles a single use case; later the team adds order cancellation, refunds, shipping, invoicing, and notifications to the same class because all operations relate to orders. The result is a service with many reasons to change, many dependencies, and complex conditional branches that are hard to control.
 
-Cách cải tiến bền vững là chia service theo **hành vi nghiệp vụ**: nhóm những thao tác cùng phục vụ một mục tiêu, cùng chính sách và cùng nhịp thay đổi; tách những hành vi có mục tiêu hoặc điều kiện riêng. Việc chia cần giữ được hành vi hiện tại, ranh giới dữ liệu và transaction, đồng thời có thể triển khai từng bước trong hệ thống đang chạy.
+A sustainable way to improve it is to split the service by **business behavior**: group operations that serve the same goal, share the same policies, and change at the same cadence; separate behaviors that have distinct goals or conditions. The split must preserve existing behavior, data boundaries, and transactions while remaining incrementally deployable in a running system.
 
-Bài học này trình bày cách nhận diện service quá tải, khám phá các nhóm hành vi, thiết kế service mới và chuyển đổi an toàn trong Java/Spring. Mục tiêu không phải tạo nhiều class nhất có thể, mà làm cho mỗi ca sử dụng có điểm vào, trách nhiệm và các cộng tác viên dễ hiểu.
+This lesson explains how to recognize an overloaded service, discover behavior groups, design new services, and migrate safely in Java/Spring. The goal is not to maximize class count, but to give each use case an entry point, responsibility, and collaborators that are easy to understand.
 
-## 1. Nhận diện service đang ôm nhiều hành vi
+## 1. Recognizing a service handling too many behaviors
 
-Một class lớn chưa chắc đã là service quá tải. Hãy xem xét **những lý do khiến nó thay đổi**, các mục tiêu nghiệp vụ nó thực hiện và những chính sách mà nó phải biết.
+A large class is not necessarily an overloaded service. Examine **the reasons it changes**, the business goals it fulfills, and the policies it must know.
 
-Giả sử hệ thống cũ có `OrderService` với các phương thức:
+Suppose a legacy system has an `OrderService` with these methods:
 
 ```java
 @Service
@@ -34,79 +34,79 @@ public class OrderService {
 }
 ```
 
-Service này có thể đang xử lý nhiều hành vi khác nhau:
+This service may be handling several distinct behaviors:
 
-| Hành vi | Mục tiêu nghiệp vụ | Chính sách/cộng tác viên thường liên quan |
+| Behavior | Business goal | Typically involved policies/collaborators |
 | --- | --- | --- |
-| Đặt hàng | Tạo đơn hợp lệ và xác nhận yêu cầu mua | Giá, tồn kho, thanh toán, lưu đơn |
-| Hủy đơn | Chuyển đơn sang trạng thái được phép hủy | Chủ sở hữu, trạng thái, thời hạn, giải phóng tồn kho |
-| Hoàn tiền | Hoàn trả khoản tiền đủ điều kiện | Giao dịch thanh toán, số tiền đã thu, lịch sử hoàn tiền |
-| Giao hàng | Bàn giao đơn cho đơn vị vận chuyển | Đóng gói, địa chỉ, hãng vận chuyển, trạng thái đơn |
-| Đổi địa chỉ | Thay đổi điểm giao khi còn cho phép | Trạng thái vận chuyển, xác minh địa chỉ |
-| Phát hành hóa đơn | Tạo chứng từ theo quy định | Thông tin thuế, mẫu hóa đơn, nhà cung cấp hóa đơn |
+| Place order | Create a valid order and confirm purchase request | Pricing, inventory, payment, saving order |
+| Cancel order | Transition order to a cancellable state | Owner, status, deadline, releasing inventory |
+| Refund | Return an eligible collected amount | Payment transaction, captured amount, refund history |
+| Dispatch | Hand over order to carrier | Packaging, address, carrier, order status |
+| Change address | Update delivery point while still allowed | Shipping status, address verification |
+| Issue invoice | Generate regulatory document | Tax details, invoice template, invoice provider |
 
-Các dấu hiệu cho thấy class cần được xem xét:
+Signals indicating the class deserves scrutiny:
 
-- Phương thức công khai phục vụ các mục tiêu khác nhau và có thể thay đổi độc lập.
-- Mỗi nhóm phương thức cần một tập dependency khác nhau; thay đổi một tích hợp làm class chứa nhiều phần không liên quan phải biên dịch hoặc kiểm thử lại.
-- Có nhiều nhánh theo `action`, `operationType` hoặc trạng thái để quyết định phải chạy quy trình nào.
-- Một thao tác phải biết chính sách của những hành vi khác, dù không cần chúng để hoàn thành mục tiêu của mình.
-- Kiểm thử một ca sử dụng phải dựng nhiều mock và dữ liệu không liên quan.
-- Lỗi hoặc thay đổi ở một hành vi thường xuyên làm ảnh hưởng hành vi khác trong cùng class.
+- Public methods serve different goals and can change independently.
+- Each group of methods needs a different subset of dependencies; changing one integration forces unrelated parts inside the class to recompile or retest.
+- Heavy branching on `action`, `operationType`, or status decides which workflow to run.
+- One operation must know policies belonging to other behaviors even though it does not need them to fulfill its own goal.
+- Testing one use case requires setting up many unrelated mocks and test data.
+- Bugs or changes in one behavior frequently affect other behaviors in the same class.
 
-Đếm số dòng, số phương thức hoặc số dependency chỉ là tín hiệu ban đầu. Một ca sử dụng đặt hàng phức tạp có thể cần nhiều cộng tác viên nhưng vẫn là một trách nhiệm tập trung. Ngược lại, class ngắn vẫn có thể gom hai chính sách không liên quan.
+Counting lines, methods, or dependencies is only an initial signal. A complex order-placement use case may need many collaborators while still being one focused responsibility. Conversely, a short class can bundle two unrelated policies.
 
-## 2. Tìm ranh giới bằng hành vi nghiệp vụ
+## 2. Finding boundaries through business behavior
 
-Đừng bắt đầu bằng việc chuyển từng phương thức sang một class mới. Trước tiên, hãy hiểu người dùng hoặc hệ thống bên ngoài muốn đạt kết quả gì, điều kiện nào phải đúng và dữ liệu nào bị thay đổi.
+Do not start by moving each method into a new class. First understand what users or external systems want to achieve, which conditions must hold, and which data is mutated.
 
-### Lập bản đồ các hành vi hiện có
+### Mapping existing behaviors
 
-Với mỗi phương thức công khai hoặc điểm vào đang được sử dụng, ghi lại:
+For each active public method or entry point, record:
 
-1. **Tác nhân và mục tiêu:** ai yêu cầu thao tác và kết quả nghiệp vụ cần đạt là gì?
-2. **Điều kiện trước:** trạng thái, quyền và dữ liệu nào phải tồn tại?
-3. **Quy tắc quyết định:** chính sách nào quyết định thao tác được phép hay bị từ chối?
-4. **Dữ liệu bị thay đổi:** aggregate, bảng hoặc tài nguyên nào được cập nhật?
-5. **Tác dụng phụ:** có gọi thanh toán, kho hàng, vận chuyển, phát sự kiện hoặc gửi thông báo không?
-6. **Tính nhất quán:** bước nào cần cùng thành công/thất bại trong một transaction, bước nào là quy trình bên ngoài?
-7. **Lý do thay đổi:** thay đổi luật của hành vi này có thường đi cùng các hành vi khác không?
+1. **Actor and goal:** who requests the operation and what business outcome must be achieved?
+2. **Preconditions:** which state, permissions, and data must exist?
+3. **Decision rules:** which policies decide whether the operation is allowed or rejected?
+4. **Mutated data:** which aggregate, table, or resource is updated?
+5. **Side effects:** does it call payment, inventory, shipping, emit events, or send notifications?
+6. **Consistency:** which steps must succeed/fail together in one transaction, and which are external processes?
+7. **Reasons to change:** do rule changes for this behavior usually happen alongside other behaviors?
 
-Ví dụ, `cancel` và `refund` có thể cùng liên quan đến tiền nhưng chưa chắc là cùng một hành vi. Hủy đơn là quyết định về việc đơn còn được phép tiếp tục hay không; hoàn tiền là quyết định và quy trình trả lại một khoản đã thu. Có trường hợp hủy đơn chưa thanh toán không cần hoàn tiền; có trường hợp hoàn tiền một phần mà không hủy đơn. Hai hành vi có thể phối hợp với nhau nhưng vẫn có mục tiêu và chính sách riêng.
+For example, `cancel` and `refund` both relate to money, yet they are not necessarily the same behavior. Cancelling an order decides whether the order may still proceed; refunding decides and executes returning a collected payment. Sometimes an unpaid order is cancelled without a refund; sometimes a partial refund occurs without cancelling the order. Both behaviors may coordinate, yet each retains its own goal and policies.
 
-### Nhóm theo lý do thay đổi và bất biến
+### Grouping by reasons to change and invariants
 
-Những thao tác nên ở gần nhau khi chúng:
+Operations belong near each other when they:
 
-- Cùng phục vụ một mục tiêu nghiệp vụ hoặc một quy trình không thể hiểu riêng lẻ.
-- Cùng bảo vệ một nhóm bất biến và trạng thái.
-- Thường được thay đổi cùng nhau vì cùng một chính sách.
-- Có ranh giới giao dịch và quyền sở hữu dữ liệu tương tự.
+- Serve the same business goal or a workflow that cannot be understood in isolation.
+- Protect the same set of invariants and states.
+- Typically change together due to the same policy.
+- Share similar transaction boundaries and data ownership.
 
-Những thao tác nên được cân nhắc tách khi mục tiêu, chính sách, dependency hoặc nhịp thay đổi khác nhau. Ví dụ `issueInvoice` và `resendInvoice` có thể thuộc cùng một nhóm hóa đơn vì chúng chia sẻ hợp đồng với nhà cung cấp hóa đơn và chính sách chứng từ. `place` và `cancel` có thể là hai ca sử dụng riêng dù cùng thao tác trên `Order`.
+Operations should be considered for splitting when their goals, policies, dependencies, or rates of change differ. For example, `issueInvoice` and `resendInvoice` may belong in the same invoicing group because they share the invoice provider contract and document policy. `place` and `cancel` may be two separate use cases even though both operate on `Order`.
 
-Một bảng phân nhóm ban đầu có thể như sau:
+An initial grouping table might look like this:
 
-| Nhóm service dự kiến | Phương thức từ service cũ | Trách nhiệm chính |
+| Proposed service group | Methods from legacy service | Primary responsibility |
 | --- | --- | --- |
-| `PlaceOrderService` | `place` | Điều phối việc tạo và xác nhận đơn |
-| `CancelOrderService` | `cancel` | Kiểm tra điều kiện và hủy đơn |
-| `RefundOrderService` | `refund` | Điều phối quy trình hoàn tiền |
-| `FulfillOrderService` | `dispatch`, có thể một phần `changeAddress` | Chuẩn bị và bàn giao đơn cho vận chuyển |
-| `InvoiceService` | `issueInvoice`, `resendInvoice` | Phát hành và gửi lại hóa đơn |
+| `PlaceOrderService` | `place` | Orchestrate order creation and confirmation |
+| `CancelOrderService` | `cancel` | Check eligibility and cancel order |
+| `RefundOrderService` | `refund` | Orchestrate refund workflow |
+| `FulfillOrderService` | `dispatch`, possibly part of `changeAddress` | Prepare and hand over order for shipping |
+| `InvoiceService` | `issueInvoice`, `resendInvoice` | Issue and resend invoices |
 
-Đây chỉ là giả thuyết ban đầu. Khi tìm hiểu nghiệp vụ, `changeAddress` có thể thuộc một ca sử dụng độc lập nếu có quy tắc riêng; `dispatch` có thể cần tách bước chuẩn bị và bàn giao nếu chúng có vòng đời khác nhau. Hãy để hành vi và bất biến quyết định ranh giới, không để tên class quyết định trước.
+This is only an initial hypothesis. While investigating the domain, `changeAddress` might belong in an independent use case if it has distinct rules; `dispatch` might need to separate preparation and handover if they have different lifecycles. Let behaviors and invariants decide boundaries—not class names chosen upfront.
 
-## 3. Phân biệt service điều phối với đối tượng miền
+## 3. Distinguishing orchestration services from domain objects
 
-Khi tách một service lớn, không nên chuyển toàn bộ code cũ sang nhiều application service rồi để mỗi service tiếp tục chứa quy tắc nghiệp vụ phức tạp.
+When splitting a large service, do not move all legacy code into multiple application services and leave complex business rules inside each service.
 
-- **Application service** nhận yêu cầu của ca sử dụng, tải dữ liệu cần thiết, gọi domain model hoặc policy, phối hợp port và xác định ranh giới transaction.
-- **Domain model** bảo vệ bất biến và quyết định chuyển trạng thái hợp lệ của đối tượng nghiệp vụ.
-- **Domain service/policy** chứa quy tắc nghiệp vụ có ý nghĩa nhưng không thuộc tự nhiên về một entity cụ thể.
-- **Adapter hạ tầng** thực hiện giao tiếp với JPA, HTTP client, message broker hoặc nhà cung cấp bên ngoài.
+- **Application service** accepts use case requests, loads needed data, invokes domain models or policies, coordinates ports, and defines transaction boundaries.
+- **Domain model** protects invariants and decides valid state transitions of business objects.
+- **Domain service/policy** holds meaningful business rules that do not naturally belong to one specific entity.
+- **Infrastructure adapter** communicates with JPA, HTTP clients, message brokers, or external providers.
 
-Ví dụ, `CancelOrderService` điều phối việc tải đơn và lưu lại; `Order.cancelBy(...)` quyết định đơn có thể hủy hay không. Service không nên tự sửa trường `status` ở nhiều nơi nếu mô hình miền có thể bảo vệ chuyển trạng thái đó.
+For example, `CancelOrderService` orchestrates loading and saving the order; `Order.cancelBy(...)` decides whether the order can be cancelled. Services should not directly mutate the `status` field in multiple places when the domain model can protect that transition.
 
 ```java
 public class Order {
@@ -145,32 +145,32 @@ public class CancelOrderService {
 }
 ```
 
-Đoạn mã minh họa đã lược bỏ constructor và chi tiết mapping. Nếu thời hạn hủy, chính sách theo hạng khách hàng hoặc quy tắc hoàn tiền phức tạp hơn, có thể dùng domain policy/service riêng và gọi nó tường minh từ ca sử dụng.
+This illustrative snippet omits constructors and mapping details. If cancellation deadlines, customer-tier policies, or refund rules are more complex, a dedicated domain policy/service can be introduced and called explicitly from the use case.
 
-## 4. Tách từng bước mà không làm thay đổi hành vi bên ngoài
+## 4. Splitting incrementally without changing external behavior
 
-Trong hệ thống đang hoạt động, các controller, job nền hoặc module khác có thể đang gọi `OrderService`. Đổi ngay tên class hoặc chữ ký public có thể làm nhiều nơi hỏng cùng lúc. Một cách chuyển đổi an toàn là giữ một façade tương thích trong thời gian di chuyển caller.
+In an active system, controllers, background jobs, or other modules may already call `OrderService`. Renaming the class or changing public signatures immediately can break many callers at once. A safe migration strategy is to retain a compatible façade while migrating callers.
 
-### Bước 1: bảo vệ hành vi hiện tại
+### Step 1: Protect current behavior
 
-Trước khi thay đổi, tạo characterization tests (kiểm thử ghi nhận hành vi) cho những luồng đang được sử dụng. Các kiểm thử này mô tả kết quả hiện tại, bao gồm cả trường hợp thành công, lỗi nghiệp vụ và tác dụng phụ quan trọng. Không cần ghi nhận mọi chi tiết triển khai; hãy bảo vệ hợp đồng mà caller đang dựa vào.
+Before making changes, create characterization tests for active flows. These tests describe current outcomes, including success cases, business errors, and important side effects. You do not need to record every implementation detail; protect the contracts callers rely on.
 
-Ví dụ với hủy đơn:
+For example, for order cancellation:
 
-- Đơn ở trạng thái được phép hủy và đúng chủ sở hữu thì chuyển sang `CANCELLED`.
-- Đơn đã giao hoặc không thuộc người yêu cầu thì bị từ chối.
-- Khi hủy thành công, tồn kho được giải phóng theo chính sách hiện tại.
-- Không phát thông báo hủy nếu việc hủy thất bại.
+- An order in a cancellable state owned by the requester transitions to `CANCELLED`.
+- An already shipped order or one not owned by the requester is rejected.
+- On successful cancellation, inventory is released according to current policy.
+- No cancellation notification is emitted if cancellation fails.
 
-Nếu hệ thống cũ có hành vi chưa rõ hoặc lỗi đang được caller phụ thuộc, cần xác định rõ đó là hợp đồng phải giữ hay lỗi cần sửa trong một thay đổi riêng. Tránh vô tình trộn refactor cấu trúc với thay đổi nghiệp vụ lớn.
+If the legacy system has unclear behavior or bugs that callers rely on, explicitly decide whether that is a contract to preserve or a bug to fix in a separate change. Avoid accidentally mixing structural refactoring with major business changes.
 
-### Bước 2: tạo service mới cho một hành vi có ranh giới rõ
+### Step 2: Create a new service for a clearly bounded behavior
 
-Chọn hành vi có phạm vi nhỏ, caller dễ nhận diện và kiểm thử hiện tại đủ bao phủ. Chuyển phần điều phối của hành vi đó sang service mới. Không di chuyển những helper chỉ vì chúng đang nằm cạnh phương thức được tách; hãy xác định helper thuộc hành vi nào hoặc là thành phần dùng chung có hợp đồng ổn định.
+Pick a behavior with a small scope, easily identifiable callers, and sufficient existing test coverage. Move orchestration for that behavior into the new service. Do not move helpers simply because they sit next to the extracted method; determine which behavior each helper belongs to or whether it is a shared component with a stable contract.
 
-### Bước 3: giữ façade cũ và ủy quyền
+### Step 3: Keep the old façade and delegate
 
-Nếu `OrderService` là API đang được nhiều caller sử dụng, giữ các phương thức cũ và ủy quyền sang service mới:
+If `OrderService` is an API used by many callers, keep the old methods and delegate to the new services:
 
 ```java
 @Service
@@ -203,14 +203,14 @@ public class OrderService {
 }
 ```
 
-Façade này giúp caller cũ tiếp tục hoạt động trong khi caller mới có thể phụ thuộc trực tiếp vào service theo hành vi. Mã minh họa chỉ giữ ba phương thức đại diện; khi áp dụng, cần duy trì chữ ký, kiểu trả về, ngoại lệ và các quy tắc tương thích thực tế. `@Deprecated` là tín hiệu để caller chuyển dần, không phải yêu cầu xóa ngay class.
+This façade lets existing callers keep working while new callers depend directly on behavior-focused services. The illustrative code shows only three representative methods; in practice, maintain actual signatures, return types, exceptions, and compatibility rules. `@Deprecated` signals callers to migrate gradually rather than requiring immediate deletion.
 
-### Bước 4: di chuyển caller theo từng đợt
+### Step 4: Migrate callers in batches
 
-Chuyển từng controller, scheduler hoặc consumer sang service mới. Sau mỗi đợt, chạy kiểm thử liên quan và quan sát log/metrics nếu có. Khi không còn caller sử dụng façade, có thể lên kế hoạch loại bỏ nó trong thay đổi riêng sau khi xác nhận không còn tích hợp ngoài nào phụ thuộc.
+Migrate controllers, schedulers, or consumers one batch at a time to the new services. After each batch, run relevant tests and observe logs/metrics if available. Once no callers use the façade, plan its removal in a separate change after confirming no external integration depends on it.
 
 ```text
-Trước:
+Before:
 Controller / Job / Consumer
             |
             v
@@ -218,110 +218,109 @@ Controller / Job / Consumer
        /     |      \
     place  cancel  refund
 
-Trong giai đoạn chuyển đổi:
-Controller / Job / Consumer cũ -> OrderService (façade)
-Controller / Job / Consumer mới -> PlaceOrderService / CancelOrderService / RefundOrderService
-                                      |                |                 |
-                                      +----------------+-----------------+
-                                                       v
-                                         Domain + Repository + Ports
+During transition:
+Legacy Controller / Job / Consumer -> OrderService (façade)
+New Controller / Job / Consumer    -> PlaceOrderService / CancelOrderService / RefundOrderService
+                                         |                |                 |
+                                         +----------------+-----------------+
+                                                          v
+                                            Domain + Repository + Ports
 
-Sau khi chuyển hết caller:
-Controller / Job / Consumer -> các service theo hành vi
+After migrating all callers:
+Controller / Job / Consumer -> behavior-based services
 ```
 
-## 5. Giữ đúng ranh giới transaction và tác dụng phụ
+## 5. Preserving transaction boundaries and side effects
 
-Chia service có thể vô tình thay đổi cách transaction được mở hoặc kết thúc. Trước khi tách, hãy xác định transaction hiện tại bao trùm những thao tác nào, rollback xảy ra khi lỗi nào và có tác dụng phụ nào đã xảy ra trước commit.
+Splitting a service can accidentally alter how transactions open or close. Before splitting, identify which operations the current transaction spans, which errors trigger rollback, and which side effects occur before commit.
 
-Ví dụ, nếu `OrderService.place()` trước đây gọi repository và lưu đơn trong một transaction, service mới cần giữ ranh giới tương đương. Nếu façade có `@Transactional` còn service được gọi có `@Transactional` riêng, cần hiểu propagation và proxy Spring; không mặc định hai annotation tạo ra hai transaction độc lập hoặc tự động nâng isolation.
+For example, if `OrderService.place()` previously called a repository and saved the order within one transaction, the new service must preserve an equivalent boundary. If the façade has `@Transactional` and the delegated service also has `@Transactional`, understand Spring propagation and proxies; do not assume two annotations create two independent transactions or automatically raise isolation.
 
-Không nên đặt transaction quá rộng chỉ vì tất cả hành vi cùng nằm trong một class. Ngược lại, không tách một quy trình cần tính nguyên tử thành nhiều transaction độc lập mà chưa thiết kế cách phục hồi.
+Do not make transactions overly broad just because all behaviors used to sit in one class. Conversely, do not split an atomic workflow into multiple independent transactions without designing recovery mechanisms.
 
-Các lời gọi tới hệ thống ngoài như thanh toán, vận chuyển hoặc gửi email không nằm trong transaction cơ sở dữ liệu thông thường. Nếu một quy trình cần phối hợp nhiều hệ thống, hãy xem xét:
+Calls to external systems such as payment, shipping, or email do not participate in standard database transactions. If a workflow must coordinate multiple systems, consider:
 
-- Ghi trạng thái nội bộ và outbox event trong cùng transaction, rồi worker phát sự kiện sau commit.
-- Dùng idempotency key để xử lý request lặp.
-- Dùng saga hoặc thao tác bù trừ khi quy trình nhiều bước có thể thất bại giữa chừng.
-- Giữ service theo hành vi sở hữu chính sách retry và lỗi phù hợp với use case đó.
+- Writing internal state and an outbox event in the same transaction, then having a worker publish the event after commit.
+- Using idempotency keys to handle duplicate requests.
+- Using sagas or compensating actions when multi-step workflows can fail partway through.
+- Letting the behavior-focused service own retry and error policies suited to that use case.
 
-Khi tách `cancel` và `refund`, cần làm rõ hủy đơn có tự động tạo yêu cầu hoàn tiền hay không. Nếu có, `CancelOrderService` có thể điều phối một quy trình bao gồm yêu cầu hoàn tiền hoặc phát sự kiện cho quy trình hoàn tiền; nhưng không nên lén gọi `RefundOrderService` qua một chuỗi phụ thuộc vòng. Hãy chọn một hướng điều phối rõ ràng và ghi nhận trạng thái trung gian nếu quy trình bất đồng bộ.
+When separating `cancel` and `refund`, clarify whether cancelling an order automatically creates a refund request. If so, `CancelOrderService` may coordinate a workflow that includes requesting a refund or emitting an event for the refund workflow; however, do not secretly invoke `RefundOrderService` through a circular dependency chain. Choose a clear orchestration direction and record intermediate states if the workflow is asynchronous.
 
-## 6. Xử lý logic dùng chung sau khi tách
+## 6. Handling shared logic after splitting
 
-Sau khi chia theo hành vi, có thể xuất hiện code giống nhau. Không nên lập tức gom tất cả vào `CommonOrderService` mới, vì class đó dễ trở thành service quá tải tiếp theo.
+After splitting by behavior, duplicated code may surface. Do not immediately dump everything into a new `CommonOrderService`, because that class easily becomes the next overloaded service.
 
-Hãy phân loại phần dùng chung:
+Classify shared parts instead:
 
-| Loại phần dùng chung | Cách xử lý phù hợp |
+| Kind of shared code | Appropriate treatment |
 | --- | --- |
-| Quy tắc nghiệp vụ chung của `Order` | Đặt trong entity, value object hoặc domain policy có tên rõ |
-| Truy vấn và lưu aggregate | Đặt trong repository/port và adapter dữ liệu |
-| Chuyển đổi dữ liệu | Mapper tại ranh giới sở hữu hai kiểu dữ liệu |
-| Tích hợp kỹ thuật với nhà cung cấp | Adapter riêng triển khai port |
-| Đoạn tiện ích thuần túy, không có chính sách | Helper nhỏ, stateless nếu thực sự giảm lặp và tăng rõ ràng |
-| Một quy trình được nhiều use case gọi | Tách collaborator có mục tiêu và hợp đồng rõ; cân nhắc liệu nó có phải use case riêng hay không |
+| Common `Order` business rules | Place in clearly named entities, value objects, or domain policies |
+| Aggregate querying and saving | Place in repositories/ports and data adapters |
+| Data transformation | Mappers at the boundary owning both data types |
+| Technical provider integration | Dedicated adapter implementing a port |
+| Pure, policy-free utilities | Small, stateless helpers if they genuinely reduce duplication and improve clarity |
+| Workflow invoked by multiple use cases | Extract a collaborator with a clear goal and contract; consider whether it is its own use case |
 
-Ví dụ, nhiều hành vi có thể cần tải `Order` theo ID. Repository là nơi phù hợp để cung cấp thao tác tìm kiếm; không cần tạo `LoadOrderService` chỉ bọc một lệnh `findById` nếu nó không có chính sách hoặc ranh giới độc lập. Tương tự, một hàm định dạng ngày không trở thành application service chỉ vì nhiều service sử dụng.
+For example, many behaviors may need to load an `Order` by ID. The repository is the right place to provide that lookup; do not create a `LoadOrderService` that merely wraps `findById` if it carries no independent policy or boundary. Likewise, a date-formatting function does not become an application service just because multiple services use it.
 
-Nếu nhiều hành vi cùng cần một quy tắc miền, hãy giữ quy tắc ở nơi sở hữu nó để tránh sao chép. Nếu chúng chỉ tình cờ có vài dòng code giống nhau nhưng ngữ nghĩa khác, giữ riêng có thể rõ ràng hơn một abstraction tổng quát.
+If multiple behaviors share a domain rule, keep the rule where it is owned to avoid duplication. If they merely happen to have a few similar lines of code with different semantics, keeping them separate can be clearer than a generic abstraction.
 
-## 7. Kiểm thử sau khi chia service
+## 7. Testing after splitting services
 
-Kiểm thử cần xác nhận hành vi vẫn đúng và ranh giới mới có ý nghĩa:
+Tests must verify that behavior remains intact and that new boundaries are meaningful:
 
-- **Characterization test:** bảo vệ các kết quả và tác dụng phụ quan trọng trước khi refactor.
-- **Unit test cho domain:** xác nhận bất biến và chuyển trạng thái của `Order`, `Money` hoặc policy.
-- **Unit test cho từng application service:** xác nhận service điều phối đúng collaborator, xử lý lỗi và lưu dữ liệu theo hành vi.
-- **Integration test cho adapter:** xác nhận repository, transaction, payment adapter hoặc shipping adapter hoạt động đúng với công nghệ thật.
-- **Contract test cho façade/caller:** xác nhận API cũ vẫn trả kết quả và lỗi tương thích trong giai đoạn di chuyển.
-- **Regression test:** chạy các luồng đặt, hủy, hoàn tiền, giao hàng và hóa đơn liên quan để phát hiện ảnh hưởng chéo.
+- **Characterization tests:** protect key outcomes and side effects before refactoring.
+- **Domain unit tests:** verify invariants and state transitions on `Order`, `Money`, or policies.
+- **Unit tests per application service:** verify each service coordinates the right collaborators, handles errors, and persists data according to its behavior.
+- **Adapter integration tests:** verify repositories, transactions, payment adapters, or shipping adapters work with real technology.
+- **Contract tests for façade/callers:** verify legacy APIs still return compatible results and errors during migration.
+- **Regression tests:** exercise related order placement, cancellation, refund, shipping, and invoicing flows to catch cross-cutting effects.
 
-Đừng chỉ kiểm tra rằng mỗi class mới được gọi. Kiểm thử phải xác nhận kết quả nghiệp vụ: trạng thái đơn, số tiền, tồn kho, sự kiện được phát và hành vi khi một bước thất bại. Nếu thay đổi transaction hoặc tích hợp ngoài, cần có kiểm thử cho commit/rollback, retry và tác dụng phụ trùng lặp.
+Do not check only that each new class was called. Tests must verify business outcomes: order status, amounts, inventory, emitted events, and failure handling when a step breaks. When changing transactions or external integrations, include tests for commit/rollback, retries, and duplicate side effects.
 
-## 8. Những cách tách dễ gây vấn đề
+## 8. Splitting approaches that cause problems
 
-### Tách theo số phương thức
+### Splitting by method count
 
-Chia mỗi phương thức thành một class mà không có trách nhiệm riêng tạo ra nhiều lớp chuyển tiếp. Người đọc phải mở nhiều file để hiểu một hành vi đơn giản, còn dependency vẫn không thay đổi.
+Turning every method into its own class without distinct responsibilities creates pass-through layers. Readers have to open many files to understand a simple behavior, while dependencies remain unchanged.
 
-### Tách theo công nghệ thay vì hành vi
+### Splitting by technology instead of behavior
 
-Tạo `OrderDatabaseService`, `OrderHttpService` và `OrderValidationService` có thể gom code theo công cụ, nhưng không làm rõ ai sở hữu nghiệp vụ đặt, hủy hay hoàn tiền. Công nghệ thường thuộc adapter/hạ tầng; application service nên phản ánh mục tiêu use case.
+Creating `OrderDatabaseService`, `OrderHttpService`, and `OrderValidationService` groups code by tool, but fails to clarify who owns placing, cancelling, or refunding business logic. Technology usually belongs in adapters/infrastructure; application services should reflect use case goals.
 
-### Chia sẻ trạng thái mutable giữa các service
+### Sharing mutable state across services
 
-Không nên chuyển một service lớn thành nhiều service nhỏ nhưng cùng sửa một object trạng thái dùng chung hoặc phụ thuộc vào thứ tự gọi ngầm. Mỗi use case cần nhận đầu vào rõ ràng và tải/kiểm tra trạng thái cần thiết trong transaction phù hợp.
+Do not turn one big service into several small services that mutate a shared state object or depend on an implicit call order. Each use case should accept clear inputs and load/validate needed state within an appropriate transaction.
 
-### Tạo phụ thuộc vòng
+### Creating circular dependencies
 
-Nếu `CancelOrderService` gọi `RefundOrderService` và `RefundOrderService` lại gọi `CancelOrderService`, ranh giới trách nhiệm chưa rõ. Hãy xác định service nào điều phối quy trình cấp cao, hoặc đưa một policy/port chung vào vị trí hợp lý. Không giải quyết bằng cách tiêm lẫn nhau hoặc dùng service locator.
+If `CancelOrderService` calls `RefundOrderService` and `RefundOrderService` calls `CancelOrderService`, responsibility boundaries are unclear. Decide which service orchestrates the higher-level workflow, or move a shared policy/port into an appropriate place. Do not solve this by injecting services into each other or using a service locator.
 
-### Thay đổi nghiệp vụ cùng lúc với refactor
+### Changing business rules at the same time as refactoring
 
-Nếu vừa tách class vừa thay chính sách hoàn tiền, thời hạn hủy và trạng thái giao hàng, khi kiểm thử thất bại sẽ khó xác định nguyên nhân. Ưu tiên một refactor giữ hành vi; thay đổi nghiệp vụ được thực hiện riêng với kiểm thử và review tương ứng, trừ khi sửa một lỗi cần thiết để bảo toàn hợp đồng đã xác định.
+If you split classes while simultaneously changing refund policies, cancellation deadlines, and shipping statuses, failing tests become hard to diagnose. Prefer behavior-preserving refactoring; perform business changes separately with dedicated tests and reviews, unless fixing a bug required to preserve an identified contract.
 
-## 9. Quy trình thực hiện trong hệ thống hiện có
+## 9. Step-by-step workflow in an existing system
 
-Một lộ trình có thể áp dụng theo từng pull request:
+A roadmap that can be applied across pull requests:
 
-1. Chọn service có dấu hiệu quá tải và liệt kê tất cả caller của những hành vi liên quan bằng công cụ tìm kiếm mã nguồn.
-2. Ghi lại mục tiêu, điều kiện, dữ liệu, transaction và tác dụng phụ của từng hành vi.
-3. Viết characterization tests cho các luồng quan trọng và xác định rõ hành vi nào phải giữ.
-4. Lập nhóm theo chính sách và lý do thay đổi; chọn một nhóm nhỏ có ranh giới rõ để tách trước.
-5. Tạo application service mới, chuyển logic điều phối và đưa quy tắc về domain/policy khi phù hợp.
-6. Giữ façade cũ nếu cần, ủy quyền sang service mới để caller hiện tại không bị ảnh hưởng.
-7. Chuyển caller từng bước, chạy regression/integration tests và theo dõi hành vi trong môi trường phù hợp.
-8. Xóa façade hoặc abstraction cũ khi không còn caller và có bằng chứng việc loại bỏ an toàn.
+1. Identify a service showing signs of overload and list all callers of relevant behaviors using code search tools.
+2. Document each behavior's goal, preconditions, data, transactions, and side effects.
+3. Write characterization tests for critical flows and clearly define behaviors to preserve.
+4. Group by policy and reason to change; select one small, well-bounded group to extract first.
+5. Create the new application service, move orchestration logic, and push rules into domain/policies where appropriate.
+6. Keep the old façade if needed, delegating to the new service so existing callers are unaffected.
+7. Migrate callers step by step, run regression/integration tests, and monitor behavior in an appropriate environment.
+8. Remove the legacy façade or abstraction once no callers remain and evidence shows removal is safe.
 
-Sau mỗi bước, hãy xem lại đồ thị phụ thuộc: service mới có phụ thuộc vào tầng trình bày hoặc adapter cụ thể không? Hai service có tạo chu trình không? Một repository hoặc domain policy có bị đặt sai tầng không? Ranh giới mới cần làm cho hướng phụ thuộc và mục tiêu nghiệp vụ dễ đọc hơn.
+After each step, inspect the dependency graph: does the new service depend on the presentation layer or concrete adapters? Do two services form a cycle? Is a repository or domain policy placed in the wrong layer? New boundaries should make dependency direction and business goals easier to read.
 
-## Tự kiểm tra
+## Self-check
 
-1. Vì sao không nên tách một `OrderService` lớn bằng cách chuyển mỗi phương thức sang một class mà chưa phân tích hành vi?
-2. `cancel` và `refund` cùng liên quan đến đơn hàng và tiền. Những câu hỏi nào giúp xác định chúng là hai hành vi riêng?
-3. Characterization test bảo vệ điều gì trong một refactor hệ thống hiện có?
-4. Vì sao giữ façade cũ và ủy quyền sang service mới có thể giúp di chuyển caller an toàn?
-5. Khi tách service, cần kiểm tra lại những khía cạnh nào của transaction và tác dụng phụ bên ngoài?
-6. Nếu hai service mới gọi lẫn nhau, cần xem xét lại ranh giới hoặc hướng điều phối ra sao?
-
+1. Why should you not split a large `OrderService` by moving every method into its own class without analyzing behavior?
+2. `cancel` and `refund` both involve orders and money. Which questions help determine that they are two separate behaviors?
+3. What do characterization tests protect during an existing system refactoring?
+4. Why does keeping an old façade and delegating to new services enable safe caller migration?
+5. When splitting services, which aspects of transactions and external side effects must be re-checked?
+6. If two new services call each other, how should boundaries or orchestration direction be reconsidered?

@@ -1,23 +1,23 @@
-# Đọc thiết kế tổng thể trước khi xét từng dòng
+# Reading the Overall Design Before Inspecting Line by Line
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Rà soát mã** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học cách review một thay đổi theo thứ tự: **hiểu mục đích và ranh giới thiết kế trước, sau đó mới đọc từng dòng để kiểm tra cách hiện thực**.
+In the **Code Review** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we learn to review a change in order: **understand the purpose and design boundaries first, then inspect line by line to check the implementation**.
 
-Module có mục tiêu **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Code review không chỉ phát hiện lỗi cú pháp hoặc tên biến khó đọc. Một thay đổi có thể biên dịch, được format hoàn hảo và vượt qua unit test nhưng vẫn đặt trách nhiệm sai lớp, tạo phụ thuộc ngược, làm lộ dữ liệu hoặc thay đổi hợp đồng ngoài ý muốn.
+The module aims to **understand the attributes that determine whether source code is reliable, understandable, and easy to change**. Code review does not only catch syntax errors or hard-to-read variable names. A change can compile, be perfectly formatted, and pass unit tests yet still place responsibility in the wrong layer, create reversed dependencies, leak data, or unintentionally alter contracts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao nên bắt đầu review bằng **mục tiêu, phạm vi và luồng dữ liệu** thay vì nhận xét ngay dòng đầu tiên trong diff.
-- Xác định **hợp đồng bên sử dụng**, ranh giới giữa các module và vị trí của tác dụng phụ trong thiết kế.
-- Tìm các rủi ro có tác động lớn trước khi đi vào tên biến, format, biểu thức và xử lý trường hợp biên.
-- Đánh giá một pull request Java 17 về **xem trước tổng tiền**, nhận ra sai lệch khi code vô tình giữ hàng hoặc gọi thanh toán.
-- Viết nhận xét review **cụ thể, có lý do và có hành động đề xuất**, phân biệt vấn đề cần chặn với cải tiến tùy chọn.
-- Dùng kiểm thử và công cụ tự động làm bằng chứng, nhưng không coi CI xanh là chứng minh thiết kế hoàn toàn đúng.
+- Explain why a review should start with **goal, scope, and data flow** instead of commenting immediately on the first line of the diff.
+- Identify **consumer contracts**, boundaries between modules, and the placement of side effects in the design.
+- Spot high-impact risks before diving into variable names, formatting, expressions, and edge-case handling.
+- Evaluate a Java 17 pull request for **order total preview**, recognizing mistakes when code accidentally reserves stock or triggers payment.
+- Write review comments that are **specific, reasoned, and actionable**, distinguishing blocking issues from optional improvements.
+- Use tests and automated tools as evidence without treating green CI as proof that the design is completely sound.
 
-## 2. Vì sao bắt đầu ngay từ từng dòng có thể bỏ sót vấn đề lớn?
+## 2. Why Starting Immediately Line-by-Line Can Miss Big Issues
 
-Hãy tưởng tượng một pull request (PR) thêm chức năng **“Xem trước tổng tiền giỏ hàng”**. Người review mở diff, thấy những dòng sau:
+Imagine a pull request (PR) adding a **“Preview cart total”** feature. The reviewer opens the diff and sees these lines:
 
 ```java
 long subtotal = unitPrice * quantity;
@@ -25,111 +25,111 @@ long shipping = subtotal >= 500_000 ? 0 : 30_000;
 long total = subtotal + shipping;
 ```
 
-Họ có thể tập trung ngay vào việc đổi tên `subtotal` thành `subtotalVnd`, thêm `Math.multiplyExact` hoặc đưa `500_000` vào hằng số. Những nhận xét này có thể hữu ích.
+They might immediately focus on renaming `subtotal` to `subtotalVnd`, adding `Math.multiplyExact`, or extracting `500_000` into a constant. Those comments may be helpful.
 
-Nhưng nếu đoạn code nằm trong một controller đồng thời **giữ tồn kho và gửi yêu cầu thu tiền**, vấn đề nghiêm trọng hơn là **chức năng xem trước không còn chỉ đọc**. Sửa tên biến trước có thể tạo cảm giác PR đã được review kỹ trong khi hợp đồng thiết kế bị phá.
+However, if this code sits inside a controller that simultaneously **reserves inventory and sends a payment charge request**, the far more serious issue is that **the preview feature is no longer read-only**. Fixing variable names first can create the illusion that the PR was thoroughly reviewed while the design contract is broken.
 
-Một số câu hỏi ở mức tổng thể nên đến trước:
+Several high-level questions should come first:
 
-1. **PR giải quyết yêu cầu nào?** Xem trước, chốt đơn, hay thanh toán thật?
-2. **Đầu vào/đầu ra được cam kết là gì?** Có yêu cầu về tiền tệ, dữ liệu thiếu, độ mới giá hoặc tình trạng hàng không?
-3. **Tác dụng phụ có được phép không?** Có thay tồn kho, phát sự kiện, gửi email, tạo đơn hay thu tiền không?
-4. **Trách nhiệm nên nằm ở đâu?** HTTP controller, application service, domain policy, adapter database hay composition root?
-5. **Thành phần nào sẽ phải thay đổi nếu giá, phí hoặc hạ tầng đổi?** Chiều phụ thuộc đang làm nhiệm vụ khó hơn hay dễ hơn?
-6. **Bằng chứng nào đã có?** Test hành vi, contract test, integration test, kiểm tra cấu hình và những trường hợp biên?
+1. **Which requirement does the PR solve?** Previewing, finalizing an order, or actual payment?
+2. **What inputs/outputs are promised?** Are there rules for currency, missing data, price freshness, or stock status?
+3. **Are side effects allowed?** Does it modify inventory, emit events, send emails, create orders, or charge money?
+4. **Where should responsibilities reside?** HTTP controller, application service, domain policy, database adapter, or composition root?
+5. **Which components will have to change if prices, fees, or infrastructure change?** Is the dependency direction making changes harder or easier?
+6. **What evidence is already present?** Behavioral tests, contract tests, integration tests, configuration checks, and edge cases?
 
-**Trình tự review là thứ tự ưu tiên suy nghĩ, không phải luật phải đọc tài liệu theo một đường duy nhất.** Đôi khi một dòng code bất thường giúp phát hiện vấn đề thiết kế. Khi đó reviewer nên quay lại kiểm tra mục tiêu và hợp đồng, thay vì chỉ đề nghị chỉnh dòng ấy.
+**Review sequence is a priority order for thinking, not a rule forcing you to read documents along a single path.** Sometimes an unusual line of code reveals a design problem. When that happens, the reviewer should go back and inspect goals and contracts instead of only suggesting an edit to that line.
 
-## 3. Hai mức nhìn bổ sung cho nhau
+## 3. Two Complementary Levels of Inspection
 
-| Mức review | Câu hỏi trọng tâm | Ví dụ vấn đề có thể tìm thấy |
+| Review Level | Core Question | Examples of Issues Found |
 | --- | --- | --- |
-| **Thiết kế / phạm vi thay đổi** | Thay đổi có đúng trách nhiệm, hợp đồng, hướng phụ thuộc và vị trí tác dụng phụ không? | Luồng xem trước gọi cổng thanh toán; domain import lớp HTTP; controller xử lý giao dịch. |
-| **Hiện thực / từng dòng** | Mỗi nhánh và biểu thức có thực hiện đúng thiết kế không? | Điều kiện `>` sai tại ngưỡng; thiếu kiểm tra `null`; tràn số; đóng stream quá sớm. |
+| **Design / change scope** | Does the change match responsibilities, contracts, dependency direction, and side-effect placement? | Preview flow calls payment gateway; domain imports HTTP classes; controller manages transactions. |
+| **Implementation / line-by-line** | Does each branch and expression correctly implement the design? | Wrong `>` at boundary; missing `null` check; integer overflow; closing a stream too early. |
 
-Hai mức không thay thế nhau. Thiết kế hợp lý vẫn có thể chứa một lỗi `off-by-one`; ngược lại, mọi dòng đúng về mặt kỹ thuật vẫn có thể được đặt trong thành phần không nên sở hữu hành vi đó.
+The two levels do not replace each other. A sound design can still contain an `off-by-one` bug; conversely, every line can be technically valid yet live inside a component that should not own that behavior.
 
-Một cách nghĩ hữu ích:
+A helpful framing:
 
-> **Thiết kế trả lời “nên làm việc gì, ở đâu, với trách nhiệm nào”; review từng dòng trả lời “cách làm cụ thể có giữ những điều ấy không”.**
+> **Design answers “what should be done, where, and under whose responsibility”; line-by-line review answers “does the specific implementation keep those promises.”**
 
-### Quy tắc ưu tiên theo tác động
+### Impact-Based Prioritization Rule
 
-Khi thời gian review có hạn, những vấn đề như **sai giao dịch, làm lộ dữ liệu, phá hợp đồng public, mất cập nhật hoặc phụ thuộc ngược khó đảo ngược** thường cần được nêu sớm hơn việc đổi tên biến hoặc sắp xếp import. Không có nghĩa lỗi mức dòng không quan trọng; chỉ là cần tránh để các chi tiết nhỏ che khuất sai lệch có chi phí lớn.
+When review time is limited, issues such as **wrong transactions, data leakage, breaking public contracts, lost updates, or hard-to-reverse inverted dependencies** usually need to be raised earlier than renaming local variables or sorting imports. That does not mean line-level bugs are unimportant; it just avoids letting small details obscure high-cost discrepancies.
 
-## 4. Chuẩn bị trước khi mở diff chi tiết
+## 4. Preparing Before Opening Detailed Diffs
 
-### 4.1. Xác nhận mục đích và phạm vi
+### 4.1. Confirm Purpose and Scope
 
-Đọc mô tả PR, yêu cầu nghiệp vụ, những quyết định thiết kế có liên quan và các test mà tác giả cung cấp. Reviewer cần biết:
+Read the PR description, business requirements, relevant design decisions, and tests provided by the author. The reviewer needs to know:
 
-- Hành vi nào **được thêm, giữ nguyên hoặc cố ý thay đổi**?
-- Những thành phần hoặc API nào **được phép** thay đổi?
-- Có dữ liệu cũ, caller cũ hoặc ràng buộc tương thích nào phải giữ?
-- Điều gì **không nằm trong phạm vi**: ví dụ preview không được tạo đơn hay thanh toán?
-- Có bước migration, cấu hình, bật/tắt tính năng hoặc thay đổi triển khai nào đi kèm?
+- Which behaviors are **added, preserved, or intentionally changed**?
+- Which components or APIs are **allowed** to change?
+- Are there legacy data, existing callers, or compatibility constraints that must be maintained?
+- What is **out of scope**: e.g., preview must not create orders or charge payment?
+- Are migrations, configurations, feature flags, or deployment changes included?
 
-Nếu mô tả không đủ để phân biệt **xem trước** với **chốt đơn**, vấn đề đầu tiên không nhất thiết là yêu cầu tác giả viết thêm comment trong code, mà là **làm rõ hợp đồng và phạm vi PR**.
+If the description cannot distinguish **previewing** from **placing an order**, the first issue is not necessarily asking the author to add code comments, but **clarifying the PR's contract and scope**.
 
-### 4.2. Đọc danh sách tệp thay đổi theo nhóm trách nhiệm
+### 4.2. Reading the Changed File List by Responsibility Group
 
-Trước khi xem mọi hunk, nhận diện những nhóm thường có ý nghĩa:
+Before inspecting every hunk, identify meaningful file groups:
 
-| Nhóm tệp | Điều cần biết ở mức thiết kế |
+| File Group | What to Know at the Design Level |
 | --- | --- |
-| **API/controller/DTO** | Hợp đồng request/response, xác thực, tương thích và dữ liệu được công bố |
-| **Application/use case** | Quy trình, điều phối, transaction và các cổng phụ thuộc |
-| **Domain/policy** | Quy tắc nghiệp vụ, bất biến, mô hình dữ liệu |
-| **Adapter/infrastructure** | Database, HTTP client, file, thông điệp, lỗi hạ tầng |
-| **Build/config/migration** | Thư viện, permission, schema, cấu hình môi trường và khả năng triển khai |
-| **Test** | Kỳ vọng nghiệp vụ và những đường được kiểm chứng |
+| **API/controller/DTO** | Request/response contracts, authentication, compatibility, and exposed data |
+| **Application/use case** | Workflow, orchestration, transactions, and dependency ports |
+| **Domain/policy** | Business rules, invariants, data models |
+| **Adapter/infrastructure** | Database, HTTP clients, files, messages, infrastructure errors |
+| **Build/config/migration** | Libraries, permissions, schema, environment config, and deployability |
+| **Test** | Business expectations and verified paths |
 
-Một PR thêm endpoint nhưng cũng sửa schema, thay timeout thanh toán và thay định dạng sự kiện có thể đã **gộp nhiều loại thay đổi**. Cần hiểu vì sao chúng đi cùng nhau trước khi góp ý về implementation.
+A PR adding an endpoint that also modifies schema, changes payment timeouts, and alters event formats may have **bundled multiple kinds of changes**. Understand why they travel together before commenting on implementation.
 
-### 4.3. Phác sơ đồ đường đi dữ liệu và chiều phụ thuộc
+### 4.3. Sketching a Data-Flow and Dependency-Direction Diagram
 
-Chỉ cần một sơ đồ ngắn để nhận diện ranh giới:
+A short diagram is enough to spot boundaries:
 
 ```mermaid
 flowchart LR
     H["HTTP adapter"] --> U["CheckoutPreviewService"]
-    U --> C["PriceCatalog: cổng đọc giá"]
-    U --> P["ShippingFeePolicy: cổng chính sách"]
+    U --> C["PriceCatalog: price-reading port"]
+    U --> P["ShippingFeePolicy: policy port"]
     D["Database adapter"] --> C
     R["Regional/Standard policy"] --> P
-    B["Bootstrap: lắp ghép"] --> H
+    B["Bootstrap: wiring"] --> H
     B --> D
     B --> R
 ```
 
-Sơ đồ biểu diễn **hướng phụ thuộc ở mức mã** trong thiết kế minh họa. Runtime có thể gọi database adapter thông qua `PriceCatalog`, nhưng mã application không cần biết lớp JDBC cụ thể. Khi review, cần so sánh **sơ đồ dự kiến** với những import, constructor và luồng xử lý trong thay đổi thực tế.
+The diagram shows **code-level dependency direction** in an illustrative design. At runtime, the application may invoke the database adapter via `PriceCatalog`, yet application code does not need to know the concrete JDBC class. During review, compare the **intended diagram** against actual imports, constructors, and execution flows in the change.
 
-Không phải dự án nào cũng cần tách từng lớp hoặc module như sơ đồ. Nếu ứng dụng nhỏ, một lớp dịch vụ thuần có thể phù hợp. Điều quan trọng là **ranh giới trách nhiệm phải rõ và tránh kéo tác dụng phụ vào nơi không được phép**.
+Not every project needs to split every layer or module like the diagram. If the application is small, a plain service class may fit. What matters is that **responsibility boundaries are clear and side effects are kept out of disallowed places**.
 
-## 5. Ví dụ xuyên suốt: PR thêm xem trước tổng tiền
+## 5. Running Example: PR Adding Total Preview
 
-### 5.1. Hợp đồng giả định đã được xác nhận
+### 5.1. Confirmed Hypothetical Contract
 
-Ứng dụng bán hàng cần cung cấp chức năng **tính trước tổng tiền hàng và phí giao hàng**. Phạm vi ví dụ:
+An e-commerce application needs a feature to **pre-calculate merchandise subtotal and shipping fee**. Example scope:
 
-1. Một giỏ có ít nhất một dòng hàng; mỗi dòng chứa `sku` không rỗng và `quantity > 0`.
-2. `PriceCatalog` cung cấp giá đơn vị tính bằng **VND nguyên** và không âm; SKU không tồn tại được báo lỗi theo hợp đồng của catalog.
-3. Tổng tiền hàng là tổng `unitPriceVnd × quantity` của mọi dòng.
-4. Phí giao hàng chuẩn: **dưới 500.000 VND** là **30.000 VND**; **từ 500.000 VND trở lên** là **0 VND**.
-5. Trả `subtotalVnd`, `shippingFeeVnd` và `totalVnd`.
-6. Preview **không giữ tồn kho, không tạo đơn, không thu tiền, không gửi thông báo**.
-7. Đầu vào sai bị từ chối; phép cộng/nhân vượt `long` bị phát hiện thay vì tràn âm thầm.
+1. A cart has at least one line item; each line has a non-blank `sku` and `quantity > 0`.
+2. `PriceCatalog` supplies unit prices in **whole VND** and non-negative; unknown SKUs raise errors per the catalog contract.
+3. Merchandise subtotal is the sum of `unitPriceVnd × quantity` across all lines.
+4. Standard shipping fee: **below 500,000 VND** is **30,000 VND**; **500,000 VND and above** is **0 VND**.
+5. Returns `subtotalVnd`, `shippingFeeVnd`, and `totalVnd`.
+6. Preview **does not reserve inventory, create orders, charge money, or send notifications**.
+7. Invalid inputs are rejected; additions/multiplications overflowing `long` are detected rather than silently wrapping.
 
-Đây là **tình huống học tập giả định**, không phải chính sách của một cửa hàng thực tế. Bài toán chưa giải quyết VAT, voucher, thay đổi giá giữa preview và lúc đặt hàng, tồn kho thực hoặc tính nhất quán phân tán. Một bản preview cũng **không tự là cam kết giữ giá**: nếu cần giữ giá theo thời gian, phải thiết kế hợp đồng và vòng đời riêng.
+This is a **hypothetical learning scenario**, not a real store's policy. The problem does not address VAT, vouchers, price changes between preview and checkout, real inventory, or distributed consistency. A preview is also **not by itself a price-lock guarantee**: if prices must be locked over time, a separate contract and lifecycle must be designed.
 
-### 5.2. Một PR có vấn đề về thiết kế dù công thức có vẻ đơn giản
+### 5.2. A PR with Design Issues Despite a Simple Formula
 
-Giả sử hiện thực mới nằm ngay trong controller/service endpoint và có logic:
+Suppose the new implementation sits directly in an endpoint controller/service with this logic:
 
 ```java
-// Mô tả thiết kế có vấn đề, rút gọn để thấy tác dụng phụ.
-// JdbcPriceCatalog, StockReservation và PaymentGateway là các
-// phụ thuộc giả định; đây không phải đoạn mã độc lập để biên dịch.
+// Illustrates a flawed design, simplified to highlight side effects.
+// JdbcPriceCatalog, StockReservation, and PaymentGateway are hypothetical
+// dependencies; this is not a standalone compilable snippet.
 long previewTotal(String sku, int quantity) {
     long unitPrice = jdbcPriceCatalog.findUnitPriceVnd(sku);
     stockReservation.reserve(sku, quantity);
@@ -140,27 +140,27 @@ long previewTotal(String sku, int quantity) {
 }
 ```
 
-Nếu chỉ đọc từng dòng:
+If reading only line by line:
 
-- Cần đổi phép nhân/cộng sang `Math.multiplyExact` và `Math.addExact`.
-- Nên kiểm tra `quantity > 0` và giá không âm.
-- Có thể đặt tên hằng số và xử lý SKU lạ.
+- Multiplication/addition should use `Math.multiplyExact` and `Math.addExact`.
+- `quantity > 0` and non-negative price should be validated.
+- Constants can be named and unknown SKUs handled.
 
-Nhưng **nhận xét chặn quan trọng hơn** là: phương thức mang tên `previewTotal` lại giữ tồn kho và thu tiền. Nó biến hành động người dùng **xem giá** thành hành động **thay đổi hệ thống**. Không thể sửa lỗi này bằng formatter hay một test kiểm tra con số trả về.
+However, the **more critical blocking comment** is: a method named `previewTotal` reserves stock and charges payment. It turns a user's **price check** into a **system-mutating action**. A formatter or a test checking the returned number cannot fix this defect.
 
-Một mối lo thiết kế khác: việc dùng trực tiếp `JdbcPriceCatalog` trong tầng HTTP/application đưa chi tiết lưu trữ vào luồng nghiệp vụ, làm khó kiểm thử và thay database. Nếu dự án đã có ranh giới port/adapter, cách hiện thực này đang phá hướng phụ thuộc.
+Another design concern: directly using `JdbcPriceCatalog` inside the HTTP/application layer brings storage details into business logic, making testing and changing databases harder. If the project already uses port/adapter boundaries, this implementation breaks dependency direction.
 
-**Đây là hai vấn đề khác nhau:** (1) phạm vi tác dụng phụ sai; (2) cấu trúc phụ thuộc không phù hợp. Reviewer nên nêu riêng, có lý do và hệ quả cụ thể, tránh gom tất cả thành “code chưa sạch”.
+**These are two distinct issues:** (1) wrong side-effect scope; (2) unsuitable dependency structure. Reviewers should raise them separately with concrete reasons and consequences rather than lumping them into “unclean code.”
 
-## 6. Thiết kế được điều chỉnh: mỗi thành phần một trách nhiệm rõ
+## 6. Revised Design: Each Component Has One Clear Responsibility
 
-Một phương án phù hợp cho hợp đồng preview là giữ ba phần:
+A suitable approach for the preview contract keeps three parts:
 
-- **Giá trị request/response:** diễn đạt dữ liệu cần thiết và bất biến.
-- **Cổng đọc giá và cổng tính phí:** application phụ thuộc các hợp đồng nhỏ, không phụ thuộc cụ thể vào JDBC hoặc bảng phí.
-- **CheckoutPreviewService:** tính tổng, kiểm tra kết quả và trả báo giá; không có cổng giữ hàng/thanh toán để sử dụng nhầm.
+- **Request/response value types:** express required data and invariants.
+- **Price-reading and fee-policy ports:** the application depends on small contracts rather than concrete JDBC or fee tables.
+- **CheckoutPreviewService:** computes totals, validates results, and returns the quote; has no stock-reservation or payment ports to misuse by accident.
 
-### 6.1. Các giá trị đầu vào và đầu ra
+### 6.1. Input and Output Value Types
 
 ```java
 // PreviewLine.java (Java 17)
@@ -194,7 +194,7 @@ public record PreviewRequest(List<PreviewLine> lines) {
 }
 ```
 
-`List.copyOf` tạo một danh sách không cho sửa qua API và tách cấu trúc danh sách khỏi nguồn mutable mà caller đưa vào. Vì `PreviewLine` là record chỉ chứa `String` và `int`, các dòng cũng không có trường mutable. Đây là **snapshot giá trị trong phạm vi ví dụ**; không nên suy ra rằng `List.copyOf` luôn sao chép sâu đối với mọi kiểu phần tử.
+`List.copyOf` creates a list that cannot be modified through its API and decouples the list structure from any mutable source passed by the caller. Because `PreviewLine` is a record containing only `String` and `int`, lines also have no mutable fields. This provides a **value snapshot within the scope of the example**; do not infer that `List.copyOf` always deep-copies arbitrary element types.
 
 ```java
 // PreviewQuote.java
@@ -213,16 +213,16 @@ public record PreviewQuote(
 }
 ```
 
-Một reviewer ở mức thiết kế cần hỏi: tại sao trả **ba trường** thay vì chỉ một số? Vì bên dùng có thể cần trình bày minh bạch phần tiền hàng/phí; record giúp bảo vệ ý nghĩa hợp đồng. Nếu API ngoài hệ thống đã có định dạng khác, thay đổi response phải xét **tương thích với caller** thay vì tự ý đổi.
+A design-level reviewer should ask: why return **three fields** instead of a single number? Because consumers may need to display merchandise subtotal and shipping breakdown clearly; the record protects the contract meaning. If an external API already has a different format, changing the response must consider **caller compatibility** instead of altering it unilaterally.
 
-### 6.2. Cổng dữ liệu và chính sách được gọi theo năng lực
+### 6.2. Data and Policy Ports Named by Capability
 
 ```java
 // PriceCatalog.java
 @FunctionalInterface
 public interface PriceCatalog {
-    // SKU hợp lệ đã tồn tại -> giá không âm (VND nguyên).
-    // SKU chưa tồn tại -> IllegalArgumentException theo hợp đồng ví dụ.
+    // Existing valid SKU -> non-negative price (whole VND).
+    // Non-existent SKU -> IllegalArgumentException per example contract.
     long unitPriceVnd(String sku);
 }
 ```
@@ -231,7 +231,7 @@ public interface PriceCatalog {
 // ShippingFeePolicy.java
 @FunctionalInterface
 public interface ShippingFeePolicy {
-    // Phí không âm cho tổng tiền hàng hợp lệ (VND nguyên).
+    // Non-negative fee for a valid subtotal (whole VND).
     long feeVnd(long subtotalVnd);
 }
 ```
@@ -255,9 +255,9 @@ public final class StandardShippingFeePolicy
 }
 ```
 
-Các hợp đồng này thể hiện chính xác những năng lực mà luồng preview cần: **đọc giá** và **tính phí**. Chúng **không chứa** `reserve`, `charge` hoặc `sendEmail`. Giới hạn API phụ thuộc làm rõ chức năng được phép làm gì; tuy nhiên, không thể chỉ dựa vào kiểu interface để chứng minh adapter thực tế tuyệt đối không có tác dụng phụ. Cần kiểm thử tích hợp và review ranh giới I/O.
+These contracts express the exact capabilities the preview flow needs: **reading prices** and **calculating fees**. They **do not contain** `reserve`, `charge`, or `sendEmail`. Restricting dependency APIs clarifies what the feature is permitted to do; however, interface types alone cannot prove that real adapters have zero side effects. Integration testing and I/O boundary review remain necessary.
 
-### 6.3. Service xử lý phần tính toán
+### 6.3. Service Handling the Calculation
 
 ```java
 // CheckoutPreviewService.java
@@ -306,14 +306,14 @@ public final class CheckoutPreviewService {
 }
 ```
 
-Đây là một phép tính **đồng bộ, không tự ghi trạng thái bên ngoài** trong phạm vi mã trình bày. Nó không cần biết **JDBC**, cổng thanh toán hay cách giữ hàng. Nếu một catalog đọc giá từ dịch vụ ngoài, hợp đồng lỗi/timeout và độ mới dữ liệu vẫn cần được xác định tại ranh giới tích hợp.
+This is a **synchronous computation that does not write external state itself** within the presented code. It needs no knowledge of **JDBC**, payment gateways, or inventory locking. If a catalog reads prices from an external service, error/timeout contracts and data freshness still must be specified at the integration boundary.
 
-Mã dùng `Math.multiplyExact`/`Math.addExact` vì sản phẩm tính tiền bằng `long` nguyên và không được âm thầm tràn số. Nếu nghiệp vụ dùng số thập phân hoặc nhiều loại tiền, cần một mô hình tiền tệ phù hợp; không chuyển mọi bài toán tiền tệ sang `double` chỉ để làm phép tính ngắn hơn.
+The code uses `Math.multiplyExact`/`Math.addExact` because the product represents money as whole `long` VND and must not silently overflow. If business logic uses decimals or multiple currencies, use an appropriate monetary model; do not switch all financial calculations to `double` just to shorten arithmetic.
 
-### 6.4. Lắp ghép nằm ngoài logic preview
+### 6.4. Wiring Outside the Preview Logic
 
 ```java
-// ShopApplication.java — chỉ minh họa composition root.
+// ShopApplication.java — illustrates composition root only.
 import java.util.Map;
 import java.util.List;
 
@@ -344,55 +344,55 @@ public final class ShopApplication {
 }
 ```
 
-Ví dụ dùng catalog trong bộ nhớ để dễ hiểu. Trong ứng dụng thật, composition root có thể đưa một adapter đọc giá từ database vào `PriceCatalog`. Mức tách lớp phải **phù hợp quy mô và quyết định kiến trúc đã có**, không phải càng nhiều interface thì càng chất lượng.
+The example uses an in-memory catalog for clarity. In a real application, the composition root can inject a database-backed adapter into `PriceCatalog`. Layer separation should **fit the scale and existing architectural decisions**, rather than equating more interfaces with higher quality.
 
-## 7. Review thiết kế theo luồng dữ liệu và tác dụng phụ
+## 7. Reviewing Design by Data Flow and Side Effects
 
-Trước khi đi qua từng nhánh `if`, người review có thể đi theo một yêu cầu cụ thể:
+Before walking through every `if` branch, the reviewer can trace a concrete request:
 
 ```mermaid
 flowchart TD
-    A["Nhận giỏ hàng"] --> B{"Đầu vào hợp lệ?"}
-    B -->|Không| C["Trả lỗi dữ liệu"]
-    B -->|Có| D["Đọc giá theo SKU qua PriceCatalog"]
-    D --> E["Tính từng dòng, cộng subtotal"]
-    E --> F["ShippingFeePolicy tính phí"]
-    F --> G["Tính và trả PreviewQuote"]
-    G --> H["Không giữ hàng, không thu tiền"]
+    A["Receive cart"] --> B{"Valid input?"}
+    B -->|No| C["Return data error"]
+    B -->|Yes| D["Read unit price by SKU via PriceCatalog"]
+    D --> E["Compute line totals, sum subtotal"]
+    E --> F["ShippingFeePolicy calculates fee"]
+    F --> G["Compute and return PreviewQuote"]
+    G --> H["No stock reservation, no payment charge"]
 ```
 
-Đặt các câu hỏi thiết kế tại từng ranh giới:
+Ask design questions at each boundary:
 
-| Ranh giới | Câu hỏi trước khi đọc từng dòng | Rủi ro nếu bỏ qua |
+| Boundary | Question Before Line-by-Line Inspection | Risk If Skipped |
 | --- | --- | --- |
-| Caller → request | SKU, số lượng và dữ liệu nguồn có được xác thực? | Dữ liệu âm/rỗng, kết quả sai hoặc lỗi khó hiểu |
-| Request → application | Preview có ý nghĩa chỉ đọc và có giới hạn phạm vi không? | Tạo tác dụng phụ ngoài ý muốn |
-| Application → catalog | Giá có đơn vị tiền và hợp đồng SKU không tồn tại rõ không? | Sai giá, lỗi không được xử lý, rò rỉ loại persistence |
-| Application → policy | Ai sở hữu ngưỡng miễn phí và thay đổi chính sách? | Quy tắc phí bị sao chép ở nhiều nơi |
-| Service → quote | Tràn số, tổng đúng và bất biến được bảo vệ không? | Số tiền sai nhưng vẫn tạo response hợp lệ |
-| Application → infrastructure | Có phụ thuộc lớp DB/HTTP cụ thể không? | Khó thay hạ tầng, khó kiểm thử độc lập |
-| Toàn luồng → môi trường | Có log, metric, timeout hoặc dữ liệu nhạy cảm cần xử lý không? | Khó quan sát lỗi hoặc lộ thông tin |
+| Caller → request | Are SKU, quantity, and source data validated? | Negative/empty data, wrong results, or confusing errors |
+| Request → application | Is preview semantically read-only with bounded scope? | Unintended side effects |
+| Application → catalog | Are price currency units and missing-SKU contracts clear? | Wrong prices, unhandled errors, leaked persistence types |
+| Application → policy | Who owns the free-shipping threshold and policy changes? | Fee rules duplicated across multiple places |
+| Service → quote | Are overflow, correct sums, and invariants protected? | Wrong money yet valid-looking response returned |
+| Application → infrastructure | Does it depend on concrete DB/HTTP classes? | Hard to swap infrastructure, hard to test independently |
+| Whole flow → environment | Are logs, metrics, timeouts, or sensitive data handled? | Poor observability on errors or data leakage |
 
-Một review tổng thể không cần tự thiết kế lại cả hệ thống. Mục tiêu là **kiểm chứng thay đổi phù hợp với hợp đồng và ranh giới đã được nhóm chấp thuận**. Nếu thấy một quyết định mới (ví dụ caching giá trong preview), reviewer nên yêu cầu làm rõ tính nhất quán và bằng chứng, thay vì tự áp một mô hình kiến trúc khác không có lý do.
+An overall review does not mean redesigning the entire system yourself. The goal is to **verify the change fits contracts and boundaries already agreed upon by the team**. If a new decision appears (e.g., caching prices during preview), the reviewer should ask for consistency rules and evidence rather than imposing a different architecture without reason.
 
-## 8. Khi thiết kế đã rõ, mới rà kỹ các dòng dễ sai
+## 8. Once Design Is Clear, Thoroughly Check Error-Prone Lines
 
-Sau khi đồng ý rằng `CheckoutPreviewService` là nơi thích hợp cho phép tính, có thể kiểm tra chi tiết:
+After agreeing that `CheckoutPreviewService` is the right place for the calculation, inspect details:
 
-1. `PreviewLine` từ chối SKU rỗng và `quantity <= 0`; `PreviewRequest` không nhận list rỗng hay phần tử `null`.
-2. `List.copyOf` bảo vệ cấu trúc request khỏi việc caller sửa danh sách sau khi tạo.
-3. `PriceCatalog` không trả giá âm; quy tắc SKU không tồn tại phải có cách xử lý rõ.
-4. `Math.multiplyExact` bảo vệ phép nhân giá × số lượng; `Math.addExact` bảo vệ tổng nhiều dòng và cộng phí.
-5. Điều kiện miễn phí dùng **`>= 500_000`**, không phải `> 500_000`.
-6. `PreviewQuote` không cho tạo kết quả tự mâu thuẫn giữa các trường.
-7. Không có thao tác `reserve`, `charge`, gửi thông báo hoặc ghi đơn trong đường đi của preview.
-8. Các phụ thuộc được lắp tại ranh giới phù hợp, không tạo object database cụ thể trong service.
+1. `PreviewLine` rejects blank SKUs and `quantity <= 0`; `PreviewRequest` rejects empty lists and `null` elements.
+2. `List.copyOf` protects the request structure from caller list mutation after creation.
+3. `PriceCatalog` does not return negative prices; missing-SKU behavior has explicit handling.
+4. `Math.multiplyExact` guards price × quantity; `Math.addExact` guards multi-line summation and fee addition.
+5. The free-shipping check uses **`>= 500_000`**, not `> 500_000`.
+6. `PreviewQuote` prevents creating self-contradictory fields.
+7. No `reserve`, `charge`, notification, or order-write calls exist on the preview path.
+8. Dependencies are wired at the proper boundary, without instantiating concrete database objects inside the service.
 
-**Đừng làm ngược thứ tự ưu tiên:** bổ sung kiểm tra tràn số là cần thiết, nhưng nó không sửa được việc một preview vô tình thu tiền. Hai tầng review bổ sung nhau và có thể dẫn đến **hai loại nhận xét** khác nhau.
+**Do not invert priorities:** adding overflow checks is necessary, but it does not fix a preview that accidentally charges money. The two review levels complement each other and can produce **two different kinds of comments**.
 
-## 9. Kiểm thử Java 17/JUnit 5 như bằng chứng hỗ trợ review
+## 9. Java 17/JUnit 5 Testing as Supporting Review Evidence
 
-Các test dưới đây đặt kỳ vọng theo **hợp đồng**, không phụ thuộc vào tên helper hay việc service có dùng stream, vòng lặp hoặc một cấu trúc trung gian nào.
+The tests below assert expectations based on the **contract**, independent of helper names or whether the service uses streams, loops, or intermediate structures.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -490,194 +490,194 @@ class CheckoutPreviewServiceTest {
 }
 ```
 
-**Test này hỗ trợ điều gì?** Nó kiểm tra phép tính, ngưỡng 500.000 VND, phản ứng với đầu vào sai, giá âm và tràn số. Các ca không cần biết phương thức private hay database nào được dùng.
+**What do these tests support?** They check arithmetic, the 500,000 VND boundary, reactions to invalid inputs, negative prices, and overflow. Cases do not need to know private methods or which database is used.
 
-**Test chưa chứng minh điều gì?** Nó không tự xác nhận adapter database đọc đúng dữ liệu, hệ thống HTTP trả mã lỗi đúng, quyền truy cập đã được kiểm soát hay môi trường chạy không tạo tác dụng phụ. Để bảo vệ yêu cầu **preview chỉ đọc**, cần review đường gọi thực tế và, khi có backend thật, kiểm thử tích hợp xác nhận **không có thay đổi tồn kho/đơn hàng/thanh toán**. CI xanh chỉ là bằng chứng cho các trường hợp đã kiểm tra.
+**What do these tests not yet prove?** They do not confirm that the database adapter reads data accurately, that HTTP returns proper status codes, that access control is enforced, or that the runtime environment introduces no side effects. To protect the **read-only preview** requirement, review real call paths and, when a real backend exists, run integration tests verifying **no mutations to inventory/orders/payments**. Green CI is only evidence for the cases actually checked.
 
-### Kiểm thử theo “đường quan trọng”
+### Testing Along the “Critical Path”
 
-Với cùng PR, nên phân lớp bằng chứng:
+Within the same PR, evidence should be layered:
 
-| Mức | Ví dụ điều kiểm chứng | Giới hạn |
+| Level | Example Verification | Limitation |
 | --- | --- | --- |
-| **Unit test** | Số tiền đúng, xử lý biên và lỗi, policy trả phí đúng | Không kiểm tra adapter và cấu hình thật |
-| **Architecture/dependency test** | Application không import `JdbcPriceCatalog` hay payment adapter | Không phát hiện tất cả quan hệ động hoặc tác dụng phụ |
-| **Integration test** | Endpoint dùng catalog thật, phản hồi đúng; không mutate tồn kho | Phụ thuộc môi trường test và phạm vi dữ liệu |
-| **Contract test** | JSON, mã lỗi, kiểu dữ liệu tiền phù hợp với caller | Không chứng minh toàn bộ hành vi nghiệp vụ |
-| **Quan sát vận hành** | Lỗi đọc giá, độ trễ và tải catalog sau triển khai | Chỉ phản ánh tình huống đã xảy ra và được quan sát |
+| **Unit test** | Correct amounts, boundary and error handling, correct policy fees | Does not test real adapters or configuration |
+| **Architecture/dependency test** | Application does not import `JdbcPriceCatalog` or payment adapters | Does not detect every dynamic relationship or side effect |
+| **Integration test** | Endpoint uses real catalog, returns right response; does not mutate stock | Depends on test environment and data scope |
+| **Contract test** | JSON, error codes, money types match caller expectations | Does not prove entire business behavior |
+| **Operational observation** | Price-lookup errors, latency, and catalog load after deploy | Reflects only scenarios that occurred and were observed |
 
-Không nhất thiết phải bổ sung tất cả loại test cho mọi thay đổi nhỏ. Hãy chọn bằng chứng theo **rủi ro của chức năng và những ranh giới thực sự được chỉnh sửa**.
+Not every type of test needs to be added for every small change. Choose evidence based on **the feature's risk and which boundaries were actually edited**.
 
-## 10. Nhận xét review nên nêu vấn đề thiết kế như thế nào?
+## 10. How Should Review Comments Present Design Issues?
 
-Nhận xét tốt thường có bốn phần:
+A good comment usually has four parts:
 
-1. **Vị trí hoặc hành vi được quan sát** trong PR.
-2. **Hợp đồng hoặc nguyên tắc đã được thống nhất** mà nó ảnh hưởng.
-3. **Hệ quả cụ thể** nếu giữ nguyên.
-4. **Hướng hành động hoặc câu hỏi có thể trả lời** để tiến tới giải pháp.
+1. **Observed location or behavior** in the PR.
+2. **Agreed contract or principle** that it affects.
+3. **Concrete consequence** if left unchanged.
+4. **Actionable direction or answerable question** to move toward a solution.
 
-Ví dụ những cách góp ý phù hợp:
+Examples of effective feedback:
 
-| Nhận xét mơ hồ | Nhận xét có thể hành động |
+| Vague Comment | Actionable Comment |
 | --- | --- |
-| “Code này sai kiến trúc.” | “`previewTotal` gọi `stockReservation.reserve` dù API này chỉ xem trước. Nếu người dùng mở trang nhiều lần, tồn kho có thể bị giữ ngoài ý muốn. Có thể bỏ thao tác ghi khỏi luồng preview và giữ nó ở use case đặt hàng không?” |
-| “Đừng dùng JDBC ở đây.” | “`CheckoutPreviewService` import `JdbcPriceCatalog`, trong khi application đang cần năng lực đọc giá. Có thể phụ thuộc `PriceCatalog` và lắp adapter ở composition root để không kéo chi tiết DB vào use case không?” |
-| “Thiếu test.” | “Chưa thấy ca đúng ngưỡng 500.000 VND và đường giá âm/tràn số. Có thể bổ sung kiểm thử theo hợp đồng ở hai phía ngưỡng và phép tính lớn không?” |
-| “Cách này không sạch.” | “Policy miễn phí vận chuyển đang lặp ở controller và service. Nếu ngưỡng đổi, hai nơi dễ lệch nhau. Nên xác định một nơi sở hữu quy tắc phí và để caller dùng kết quả.” |
+| “This code has bad architecture.” | “`previewTotal` calls `stockReservation.reserve` even though this API is preview-only. If a user refreshes the page multiple times, stock could be reserved unintentionally. Can we remove write operations from the preview flow and keep them in the order-placement use case?” |
+| “Don't use JDBC here.” | “`CheckoutPreviewService` imports `JdbcPriceCatalog`, whereas the application needs the price-reading capability. Could we depend on `PriceCatalog` and wire the adapter in the composition root so DB details don't leak into the use case?” |
+| “Missing tests.” | “I don't see a case right at the 500,000 VND threshold or negative-price/overflow paths. Can we add contract tests on both sides of the threshold and large-number arithmetic?” |
+| “This approach isn't clean.” | “The free-shipping policy is duplicated in both the controller and the service. If the threshold changes, the two places can drift. We should assign a single owner for fee rules and have callers use its result.” |
 
-Không nhất thiết phải dùng chính xác bốn câu mỗi khi review. Một nhận xét ngắn nhưng nêu đúng **rủi ro và yêu cầu cụ thể** thường tốt hơn một đoạn dài về nguyên tắc chung không gắn với code.
+You do not need exactly four sentences in every review comment. A short comment stating the **exact risk and concrete requirement** is usually better than a long paragraph about general principles disconnected from the code.
 
-### Phân loại mức độ
+### Severity Classification
 
-- **Cần xử lý trước khi merge:** sai hợp đồng, tác dụng phụ không được phép, mất dữ liệu, vấn đề bảo mật hoặc lệch trách nhiệm có tác động đáng kể.
-- **Nên sửa trong PR nếu chi phí hợp lý:** trùng logic, đặt tên mơ hồ ảnh hưởng hiểu biết, thiếu test ở đường quan trọng.
-- **Đề xuất tùy chọn:** cách đặt tên khác tương đương, sở thích style không được dự án quy định, hoặc ý tưởng tối ưu chưa có bằng chứng.
+- **Must resolve before merge:** contract violation, disallowed side effects, data loss, security flaw, or responsibility mismatch with major impact.
+- **Should fix in this PR if cost is reasonable:** duplicated logic, ambiguous naming harming comprehension, missing tests on important paths.
+- **Optional suggestion:** equivalent alternative naming, style preference not mandated by the project, or optimization ideas lacking evidence.
 
-Các mức này phải được hiểu theo rủi ro thực tế và chính sách nhóm. **Không dùng mức “blocker” cho sở thích cá nhân**. Nếu phát hiện rủi ro có thể ảnh hưởng dữ liệu khách hàng hoặc tiền, phải mô tả cụ thể đường xảy ra thay vì chỉ gắn nhãn nghiêm trọng.
+These levels must be interpreted by real risk and team policy. **Do not use “blocker” for personal preferences.** If a risk could impact customer data or money, describe the specific failure path rather than just slapping on a severe label.
 
-## 11. Những lỗi review thường gặp
+## 11. Common Review Mistakes
 
-**Chỉ nhận xét style trước khi hiểu luồng chính.** Reviewer bỏ nhiều thời gian tranh luận tên biến nhưng không nhận ra endpoint đọc đã trở thành endpoint ghi.
+**Commenting only on style before understanding the main flow.** Reviewers spend lots of time debating variable names while missing that a read endpoint became a write endpoint.
 
-**Áp một mẫu kiến trúc cho mọi quy mô.** Một script thuần nhỏ có thể không cần nhiều interface; một luồng thanh toán thực có ranh giới phức tạp hơn. Cần xét trách nhiệm và chi phí thay đổi, không áp khuôn máy móc.
+**Applying one architectural pattern to every scale.** A small pure script may not need multiple interfaces; a real payment flow has more complex boundaries. Weigh responsibilities and change costs rather than applying templates mechanically.
 
-**Đánh đồng số import với chất lượng.** Composition root có thể biết nhiều adapter vì nhiệm vụ của nó là lắp ghép. Vấn đề là import **đúng hay sai chiều**, không phải lúc nào fan-out cao cũng xấu.
+**Equating import count with quality.** A composition root may know many adapters because its job is wiring. What matters is whether imports point in the **right or wrong direction**, not whether fan-out is always bad.
 
-**Tin CI xanh như chứng minh đủ.** Test có thể chưa kiểm tra tác dụng phụ, giao dịch, đồng thời hoặc tương thích. Reviewer vẫn phải đọc hợp đồng và phạm vi test.
+**Trusting green CI as sufficient proof.** Tests might omit side effects, transactions, concurrency, or compatibility. Reviewers must still read contracts and test scope.
 
-**Yêu cầu thêm abstraction mà không nêu lý do.** Tạo interface cho mọi lớp có thể làm code dài hơn. Nên hỏi có **ranh giới biến động hoặc phụ thuộc** nào thật sự cần cô lập.
+**Demanding extra abstractions without stating why.** Creating an interface for every class can bloat code. Ask whether there is a **volatile boundary or dependency** that genuinely needs isolation.
 
-**Đưa ra nhận xét không đủ ngữ cảnh.** “Sửa cái này” không giúp tác giả hiểu vì sao; cần nối vấn đề với hành vi, bên dùng hoặc khả năng bảo trì.
+**Giving comments without enough context.** “Fix this” does not help the author understand why; connect the issue to behavior, consumers, or maintainability.
 
-**Lẫn lộn thay đổi thiết kế với thay đổi tính năng.** Một PR nói “refactor” nhưng âm thầm đổi ngưỡng miễn phí là thay đổi hành vi. Cần yêu cầu đặc tả/test cho hợp đồng mới.
+**Confusing design changes with feature changes.** A PR labeled “refactor” that quietly alters the free-shipping threshold is a behavior change. Ask for specifications and tests for the new contract.
 
-**Bắt tác giả sửa mọi thứ không liên quan.** Khi phát hiện nợ kỹ thuật có sẵn ngoài phạm vi, hãy xác định nó có chặn việc triển khai an toàn không; nếu không, có thể lập công việc riêng thay vì làm PR phình to.
+**Forcing authors to fix everything unrelated.** When spotting pre-existing technical debt out of scope, assess whether it blocks safe deployment; if not, file a separate task rather than bloating the PR.
 
-**Review bằng suy đoán thay vì bằng chứng.** Không khẳng định một đường xử lý gây lỗi nếu chưa truy vết được; dùng câu hỏi và nêu giả thuyết có kiểm chứng khi còn thiếu ngữ cảnh.
+**Reviewing by guesswork instead of evidence.** Do not claim a code path fails without tracing it; use questions and state testable hypotheses when context is missing.
 
-## 12. Quy trình review theo các lượt đọc
+## 12. Multi-Pass Review Workflow
 
-Một PR vừa phải có thể được review qua bốn lượt. Các lượt không nhất thiết yêu cầu mở lại mọi file; mục tiêu là giữ **sự chú ý vào đúng loại rủi ro**.
+A moderately sized PR can be reviewed in four passes. These passes do not require reopening every file; the goal is keeping **attention focused on the right kind of risk**.
 
-### Lượt 1 — Hiểu vấn đề và kết quả cần đạt
+### Pass 1 — Understand the Problem and Expected Outcome
 
-Đọc mô tả PR, đặc tả, dữ liệu đầu vào/đầu ra và các đường dùng chính. Xác nhận phần nào **thêm mới**, phần nào **đổi hành vi** và phần nào chỉ **tái cấu trúc**.
+Read the PR description, specs, input/output data, and primary call paths. Confirm which parts are **newly added**, which **change behavior**, and which only **restructure**.
 
-**Đầu ra của lượt này:** có thể tóm tắt bằng một hoặc hai câu “PR thêm preview chỉ đọc, trả ba khoản tiền; không được tạo đơn, giữ hàng hoặc thu tiền”.
+**Output of this pass:** able to summarize in one or two sentences, e.g., “PR adds a read-only preview returning three amounts; must not create orders, hold stock, or charge payment.”
 
-### Lượt 2 — Xem ranh giới, mô hình và luồng dữ liệu
+### Pass 2 — Inspect Boundaries, Models, and Data Flow
 
-Đọc danh sách file thay đổi, API mới, constructor, dependency, transaction và tác dụng phụ. Lập sơ đồ đường đi khi thay đổi liên quan nhiều tầng; xác định **nguồn sự thật** của dữ liệu và chính sách.
+Read the changed file list, new APIs, constructors, dependencies, transactions, and side effects. Sketch a flow diagram when changes span multiple layers; identify the **source of truth** for data and policies.
 
-**Đầu ra:** biết trách nhiệm nào nằm ở application, domain, adapter và nơi lắp ghép; phát hiện rủi ro kiến trúc trước khi tranh luận chi tiết.
+**Output:** know which responsibilities live in application, domain, adapter, and wiring; spot architectural risks before debating details.
 
-### Lượt 3 — Kiểm tra hiện thực và trường hợp biên
+### Pass 3 — Check Implementation and Edge Cases
 
-Đọc các nhánh, số học, validation, xử lý `null`, dữ liệu lỗi, log, quyền truy cập, đồng thời và tài nguyên theo hợp đồng cụ thể. Chỉ đề xuất thay đổi khi chúng có tác động đến tính đúng đắn, khả năng hiểu hoặc chi phí bảo trì.
+Read branches, arithmetic, validation, `null` handling, error data, logging, access control, concurrency, and resources against the specific contract. Suggest edits only when they impact correctness, understandability, or maintenance cost.
 
-**Đầu ra:** danh sách lỗi/hạng mục rõ ràng theo mức độ, với vị trí và cách kiểm chứng.
+**Output:** a clear list of defects/items prioritized by severity, with locations and verification methods.
 
-### Lượt 4 — Đối chiếu test và kết luận
+### Pass 4 — Verify Tests and Conclude
 
-Kiểm tra các test có phản ánh **hành vi mong muốn** hay chỉ lặp lại hiện thực; xem dữ liệu biên, đường lỗi, tích hợp, migration, cấu hình và tài liệu. Cân nhắc rủi ro còn lại, nêu rõ điều kiện để PR có thể merge.
+Check whether tests reflect **desired behavior** or merely mirror the implementation; review boundary data, error paths, integrations, migrations, configs, and docs. Weigh residual risks and state clear merge conditions.
 
-**Đầu ra:** quyết định review có căn cứ và các nhận xét tác giả có thể hành động, không chỉ một danh sách chỉnh format.
+**Output:** a grounded review decision and actionable comments for the author, not just a list of formatting tweaks.
 
 ```mermaid
 flowchart TD
-    A["Mục tiêu và hợp đồng"] --> B["Ranh giới và luồng dữ liệu"]
-    B --> C{"Có sai lệch thiết kế quan trọng?"}
-    C -->|Có| D["Nêu rủi ro và thống nhất hướng sửa"]
+    A["Goal and contract"] --> B["Boundaries and data flow"]
+    B --> C{"Major design discrepancy?"}
+    C -->|Yes| D["State risk and agree on fix direction"]
     D --> B
-    C -->|Không| E["Kiểm tra từng dòng và ca biên"]
-    E --> F["Đối chiếu test và tích hợp"]
-    F --> G["Kết luận, ghi phần chưa được kiểm chứng"]
+    C -->|No| E["Check line-by-line and boundary cases"]
+    E --> F["Verify tests and integrations"]
+    F --> G["Conclude, note unverified areas"]
 ```
 
-**Thời gian là một ràng buộc thực tế.** Với PR lớn, reviewer có thể ưu tiên đường có nguy cơ lớn và yêu cầu chia nhỏ thay đổi nếu không thể đánh giá an toàn trong một lần. Việc “đã lướt qua mọi dòng” không có nghĩa đã hiểu thiết kế.
+**Time is a real constraint.** For large PRs, reviewers can prioritize high-risk paths and request splitting changes if they cannot be safely evaluated in one sitting. Having “skimmed every line” does not mean you understood the design.
 
-## 13. Một số câu hỏi dùng được ngay khi review Java
+## 13. Questions Ready to Use When Reviewing Java
 
-### Hợp đồng và dữ liệu
+### Contracts and Data
 
-- API này có được bên dùng gọi như một phép **đọc**, nhưng lại thực hiện **ghi** không?
-- Đơn vị `VND`, múi giờ, cách làm tròn và quy tắc giá trị biên đã được ghi rõ chưa?
-- Kiểu trả về có làm lộ lớp `JpaEntity`, exception hạ tầng hoặc cấu trúc có thể thay đổi bên trong không?
-- Dữ liệu mutable có bị chia sẻ qua các lớp mà không có quyền sở hữu rõ ràng không?
+- Is this API called by consumers as a **read**, yet performs a **write**?
+- Are `VND` units, timezones, rounding rules, and boundary conditions explicitly stated?
+- Do return types expose `JpaEntity` classes, infrastructure exceptions, or mutable internal structures?
+- Is mutable data shared across layers without clear ownership?
 
-### Trách nhiệm và phụ thuộc
+### Responsibilities and Dependencies
 
-- Một controller có đang chứa chính sách nghiệp vụ hoặc điều phối transaction phức tạp?
-- Một domain/application service có tự tạo adapter cụ thể thay vì dùng hợp đồng cần thiết?
-- Có một quy tắc trùng ở nhiều nơi hoặc một thành phần bị sửa vì nhiều lý do độc lập?
-- Có chu trình mới giữa package/module hoặc đường import ngược so với kiến trúc được chấp thuận không?
+- Does a controller hold business policies or complex transaction orchestration?
+- Does a domain/application service instantiate concrete adapters instead of using required contracts?
+- Is a single rule duplicated in multiple places, or is one component edited for multiple independent reasons?
+- Are there new package/module cycles or imports pointing opposite to the agreed architecture?
 
-### Tác dụng phụ và lỗi
+### Side Effects and Errors
 
-- Nếu request được gọi lại sau timeout, có thể tạo **thao tác trùng** không?
-- Khi có lỗi giữa chừng, có phần dữ liệu nào đã được ghi/đặt giữ/thu tiền không?
-- Tài nguyên do caller đưa vào có bị đóng quá sớm hoặc bị giữ lại qua lời gọi đồng bộ không?
-- Exception, mã lỗi và log có đủ ngữ cảnh để xử lý nhưng không làm lộ dữ liệu nhạy cảm không?
+- If a request is retried after a timeout, could it produce **duplicate operations**?
+- When an error happens mid-way, has any data already been written, reserved, or charged?
+- Are caller-provided resources closed too early or held across synchronous calls?
+- Do exceptions, error codes, and logs provide enough context for troubleshooting without exposing sensitive data?
 
-### Bằng chứng và khả năng thay đổi
+### Evidence and Changeability
 
-- Test có kiểm tra **điều bên dùng trông đợi** hay chỉ kiểm tra rằng helper được gọi?
-- Có ca tại điểm biên, dữ liệu rỗng, số lớn, lỗi phụ thuộc và các nhánh quan trọng không?
-- Cấu hình build, quyền truy cập, migration hoặc contract ngoài hệ thống đã được xét chưa?
-- Nếu yêu cầu mới xuất hiện, nhóm phải sửa một nơi có trách nhiệm hay nhiều caller đang biết cấu trúc nội bộ?
+- Do tests check **what consumers expect**, or only check that a helper was called?
+- Are there cases at boundaries, empty inputs, large numbers, dependency failures, and key branches?
+- Have build config, permissions, migrations, or external contracts been considered?
+- If a new requirement arrives, does the team edit one responsible place or many callers that know internal structures?
 
-Không phải mọi câu hỏi đều áp dụng cho mọi PR. Hãy chọn theo **loại thay đổi và mức rủi ro**, thay vì biến checklist thành thủ tục hình thức.
+Not every question applies to every PR. Select them according to **change type and risk level**, instead of turning checklists into a formality.
 
-## 14. Bài tập: review một PR trước khi xem từng dòng
+## 14. Exercise: Reviewing a PR Before Looking Line by Line
 
-### Tình huống A — “API chỉ xem trước”
+### Scenario A — “Preview-Only API”
 
-PR thêm endpoint `GET /checkout/preview`. Service trả đúng số tiền trong unit test nhưng gọi `inventory.reserve` trước khi trả kết quả. Tác giả cho rằng đó là cách “đảm bảo khách sẽ mua được hàng”.
+A PR adds `GET /checkout/preview`. The service returns the right amounts in unit tests but calls `inventory.reserve` before returning the result. The author argues this “ensures the customer will be able to buy the item.”
 
-**Hỏi:** Vấn đề thiết kế cần nêu đầu tiên là gì? Nếu sản phẩm thật sự cần tính năng giữ hàng, cần làm rõ hợp đồng và luồng nghiệp vụ nào?
+**Question:** What design issue should be raised first? If the product genuinely needs a stock-reservation feature, which contract and business flow must be clarified?
 
-**Gợi ý:** Việc giữ hàng là tác dụng phụ, không phù hợp với API xem trước chỉ đọc đã được xác nhận. Nếu cần reservation, nên thiết kế **use case riêng** với thời hạn giữ, idempotency, hủy/hoàn trả, đồng thời và quản lý trạng thái. Không nên giấu khả năng này trong một endpoint preview chỉ vì test tổng tiền xanh.
+**Hint:** Reserving stock is a side effect incompatible with a confirmed read-only preview API. If reservation is needed, design a **separate use case** with reservation expiration, idempotency, cancellation/release, concurrency, and state management. Do not hide this capability inside a preview endpoint just because total-amount tests are green.
 
-### Tình huống B — “Đổi tên và tách phương thức”
+### Scenario B — “Renaming and Extracting Methods”
 
-PR đổi tên lớp, tách helper và chuyển vài hàm private. Kết quả công khai giữ nguyên, nhưng test cũ đỏ vì assert `calculateShippingFeeVnd` được gọi đúng một lần.
+A PR renames a class, extracts helpers, and moves a few private methods. Public outputs stay identical, but an old test fails because it asserts `calculateShippingFeeVnd` was invoked exactly once.
 
-**Hỏi:** Đây có thể là lỗi test bám triển khai hay không? Reviewer nên dựa vào điều gì để quyết định sửa test?
+**Question:** Could this be a test coupled to implementation? What should the reviewer rely on when deciding whether to update the test?
 
-**Gợi ý:** Nếu số lần gọi helper private **không thuộc hợp đồng**, test có thể quá bám cấu trúc. Hãy bảo vệ đầu ra, trường hợp biên, lỗi và tác dụng phụ quan trọng; không tự đổi assertion chỉ để làm pipeline xanh nếu chưa xác minh hành vi.
+**Hint:** If the call count of a private helper is **not part of the contract**, the test may be overly tied to structure. Protect outputs, boundary cases, errors, and important side effects; do not change assertions just to make the pipeline green without verifying behavior.
 
-### Tình huống C — “Tối ưu tra giá”
+### Scenario C — “Optimizing Price Lookups”
 
-PR thêm cache vào adapter đọc giá. Unit test tính tổng vẫn xanh, nhưng không có tài liệu về mức giá cũ được chấp nhận hay cách vô hiệu hóa cache.
+A PR adds a cache to the price-reading adapter. Unit tests calculating totals remain green, yet there is no documentation on acceptable price staleness or cache invalidation.
 
-**Hỏi:** Những câu hỏi ở mức thiết kế nào cần được giải quyết trước khi review vòng lặp hay map được dùng để cache?
+**Question:** Which design-level questions must be resolved before reviewing the loop or map used for caching?
 
-**Gợi ý:** Cần xác định giá preview được phép cũ bao lâu, nguồn sự thật, hành vi khi cache miss/hỏng, nhất quán giữa instance, cách cập nhật cache và số liệu chứng minh nhu cầu. Chọn `HashMap` hay `ConcurrentHashMap` ở mã mới chưa giải quyết hết các câu hỏi đó.
+**Hint:** Determine how stale preview prices are allowed to be, the source of truth, behavior on cache miss/corruption, consistency across instances, cache update mechanisms, and metrics proving the need. Choosing `HashMap` vs. `ConcurrentHashMap` in new code does not resolve those questions.
 
-### Tình huống D — “Sửa một dòng là đủ?”
+### Scenario D — “Is Fixing One Line Enough?”
 
-Service tính tiền có phép toán `long total = subtotal + fee;`. Reviewer yêu cầu đổi sang `Math.addExact`, nhưng service còn bỏ qua lỗi từ adapter rồi trả báo giá `0` như một kết quả hợp lệ.
+A pricing service has `long total = subtotal + fee;`. The reviewer asks to switch to `Math.addExact`, yet the service also ignores errors from the adapter and returns a `0` quote as a valid result.
 
-**Hỏi:** Vì sao nhận xét chỉ về `Math.addExact` chưa đủ? Cần xét thêm hợp đồng nào?
+**Question:** Why is commenting only on `Math.addExact` insufficient? What additional contract needs examining?
 
-**Gợi ý:** Ngoài tràn số, cần xác định **lỗi đọc giá/phí** phải được biểu diễn thế nào. Đổi lỗi thành giá `0` có thể tạo thành công giả, khiến caller xử lý sai. Review thiết kế đi trước giúp tìm được cả **ý nghĩa đường lỗi**, không chỉ tính đúng của phép cộng.
+**Hint:** Beyond overflow, clarify how **price/fee lookup failures** must be represented. Turning an error into a `0` price can create a false success, causing callers to act incorrectly. Reviewing design first uncovers the **meaning of error paths**, not just the correctness of an addition.
 
-## 15. Checklist ngắn cho một lượt review hiệu quả
+## 15. Short Checklist for an Effective Review Pass
 
-1. **Hiểu mục tiêu:** tôi có thể nói rõ PR thêm/sửa hành vi gì và điều gì nằm ngoài phạm vi không?
-2. **Xem thiết kế:** đã xác định đường đi dữ liệu, trách nhiệm từng thành phần và nguồn sự thật chưa?
-3. **Bảo vệ hợp đồng:** đầu vào, đầu ra, lỗi, tương thích và tác dụng phụ có khớp yêu cầu không?
-4. **Kiểm tra phụ thuộc:** có lớp/module mới import sai tầng hoặc phụ thuộc trực tiếp công nghệ cần được che giấu không?
-5. **Xét thất bại:** nếu một bước lỗi, retry, timeout hoặc chạy đồng thời thì trạng thái có còn đúng không?
-6. **Đọc từng dòng:** validation, ranh giới, số học, điều kiện, null, vòng đời tài nguyên và an toàn dữ liệu đã được kiểm tra chưa?
-7. **Đối chiếu test:** bài test có xác minh hành vi quan trọng, điểm biên và đường lỗi không? Có cần integration/contract test không?
-8. **Phân biệt mức độ:** đâu là vấn đề phải sửa trước merge, đâu là cải thiện nên làm, đâu là tùy chọn?
-9. **Nhận xét có cơ sở:** mỗi góp ý quan trọng có vị trí, rủi ro và hướng xử lý rõ không?
-10. **Kết luận đúng phạm vi:** tôi biết điều nào đã được kiểm chứng và điều nào còn cần xác minh không?
+1. **Understand the goal:** can I state clearly what behavior the PR adds/modifies and what is out of scope?
+2. **Check the design:** have data flow, per-component responsibilities, and sources of truth been identified?
+3. **Protect contracts:** do inputs, outputs, errors, compatibility, and side effects match requirements?
+4. **Check dependencies:** do new classes/modules import the wrong layer or depend directly on technology that should be hidden?
+5. **Consider failures:** if a step fails, retries, times out, or runs concurrently, does state remain valid?
+6. **Read line by line:** have validation, boundaries, arithmetic, conditions, nulls, resource lifecycles, and data safety been checked?
+7. **Check tests:** do tests verify key behaviors, boundaries, and error paths? Are integration/contract tests needed?
+8. **Distinguish severity:** what must be fixed before merge, what should be improved, and what is optional?
+9. **Ground comments:** does each key comment clearly state location, risk, and direction?
+10. **Scope conclusions properly:** do I know what has been verified and what still needs verification?
 
-Mục tiêu không phải làm review dài hơn mà là **đưa sự chú ý đến quyết định ảnh hưởng lớn trước**, sau đó mới kiểm tra sự chính xác của từng phần hiện thực.
+The aim is not to make reviews longer, but to **focus attention on high-impact decisions first**, and then verify the accuracy of each part of the implementation.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Đọc thiết kế tổng thể trước khi xét từng dòng** giúp code review phát hiện các vấn đề mà formatter, linter hoặc một số unit test khó nhìn thấy: **đặt sai trách nhiệm, phụ thuộc sai chiều, hợp đồng không rõ, tác dụng phụ ngoài phạm vi và khả năng thay đổi bị thu hẹp**. Bắt đầu từ mục tiêu PR, luồng dữ liệu, ranh giới và những gì bên dùng có quyền trông đợi; tiếp theo kiểm tra từng nhánh, biểu thức và test. Đưa ra nhận xét dựa trên **rủi ro có thể giải thích và hành động cụ thể**, không chỉ sở thích cá nhân. Khi review theo hai mức bổ sung nhau, nhóm có cơ hội tạo ra mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi hơn**.
+**Reading the overall design before inspecting line by line** helps code review catch defects that formatters, linters, or unit tests struggle to see: **misplaced responsibilities, inverted dependencies, unclear contracts, out-of-scope side effects, and reduced changeability**. Start from the PR goal, data flow, boundaries, and what consumers have a right to expect; then inspect individual branches, expressions, and tests. Give feedback grounded in **explainable risks and concrete actions**, not personal taste. When reviewing at these two complementary levels, the team has a real chance to build source code that is **more reliable, understandable, and easier to change**.

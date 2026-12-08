@@ -1,23 +1,23 @@
-# ZREM và các lệnh xóa theo khoảng trong Redis Sorted Set
+# ZREM and Range Removal Commands in Redis Sorted Set
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Redis Sorted Set (ZSET)** lưu các **member duy nhất**, mỗi member gắn với một **score dạng số thực**. Redis duy trì thứ tự theo score tăng dần; khi các member có cùng score, thứ tự được phân định theo giá trị member dưới dạng byte. Nhờ đó Sorted Set phù hợp với bảng xếp hạng, thống kê điểm, danh sách ưu tiên và tập dữ liệu có mốc thời gian.
+**Redis Sorted Set (ZSET)** stores **unique members**, each paired with a floating-point **score**. Redis maintains ascending order by score; when members share the same score, order is resolved lexicographically by the member's byte value. This makes Sorted Set suitable for leaderboards, score statistics, priority lists, and timestamped datasets.
 
-Trong chương **Sorted Set** của module Redis, ngoài việc thêm và truy vấn dữ liệu, ứng dụng cần biết cách **loại bỏ member đã hết hiệu lực**. Có bốn lệnh quan trọng:
+In the **Sorted Set** chapter of the Redis module, beyond adding and querying data, applications need to **remove obsolete members**. Four commands are essential:
 
-- `ZREM`: xóa chính xác một hoặc nhiều member theo **định danh**.
-- `ZREMRANGEBYRANK`: xóa các member nằm trong **khoảng thứ hạng**.
-- `ZREMRANGEBYSCORE`: xóa các member có **score trong khoảng cho trước**.
-- `ZREMRANGEBYLEX`: xóa các member có **giá trị member trong khoảng từ điển**, chủ yếu khi tất cả member có cùng score.
+- `ZREM`: remove one or more exact members by **identifier**.
+- `ZREMRANGEBYRANK`: remove members within a **rank range**.
+- `ZREMRANGEBYSCORE`: remove members whose **score falls in a given range**.
+- `ZREMRANGEBYLEX`: remove members whose **member values fall in a lexicographical range**, primarily when all members share the same score.
 
-Mục tiêu của bài là hiểu đúng ý nghĩa của từng khoảng, đếm số member thực sự bị xóa, xử lý giới hạn âm/dương, nhận biết ảnh hưởng tới TTL và tính nguyên tử, đồng thời triển khai quy trình dọn dữ liệu phù hợp trong ứng dụng Java.
+The goal of this lesson is to understand each range's semantics, count actually removed members, handle negative/positive bounds, recognize TTL and atomicity effects, and implement appropriate cleanup workflows in Java applications.
 
-> Các lệnh trong bài **xóa dữ liệu**. Hãy thử trên key có prefix `demo:zset:` trước khi sử dụng trên cache hoặc bảng xếp hạng thật.
+> The commands in this lesson **delete data**. Test them on keys prefixed with `demo:zset:` before running against real caches or leaderboards.
 
-## 2. Ôn lại cách Redis sắp xếp Sorted Set
+## 2. Reviewing How Redis Orders a Sorted Set
 
-Khởi tạo tập điểm thử nghiệm:
+Initialize a practice score set:
 
 ```redis
 ZADD demo:zset:players 10 alice 20 bob 30 carol 40 dave 50 emma
@@ -26,7 +26,7 @@ ZCARD demo:zset:players
 TYPE demo:zset:players
 ```
 
-Tập đang có năm member. Quan sát theo score tăng dần:
+The set has five members. Viewed in ascending score order:
 
 ```text
 Key: demo:zset:players                   Redis type: zset
@@ -35,57 +35,57 @@ Rank:      0          1          2          3          4
 Member:  alice       bob       carol       dave       emma
 Score:      10         20         30         40         50
 
-Rank âm:   -5         -4         -3         -2         -1
+Neg rank:  -5         -4         -3         -2         -1
             |                                        |
-          thấp nhất                              cao nhất
+          lowest                                  highest
 ```
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| **Member** | `bob` | Định danh duy nhất trong ZSET |
-| **Score** | `20` | Giá trị dùng để xếp thứ tự |
-| **Rank** | `1` | Vị trí theo score tăng dần, bắt đầu từ 0 |
-| **Lexicographical order** | `alice` đứng trước `bob` khi cùng score | Quy tắc sắp xếp member theo byte khi score bằng nhau |
-| **Cardinality** | `ZCARD key = 5` | Tổng số member của ZSET |
+| **Member** | `bob` | Unique identifier within the ZSET |
+| **Score** | `20` | Numeric value used for sorting |
+| **Rank** | `1` | 0-based position in ascending score order |
+| **Lexicographical order** | `alice` comes before `bob` on equal scores | Byte-level member comparison rule when scores tie |
+| **Cardinality** | `ZCARD key = 5` | Total number of members in the ZSET |
 
-Ví dụ `ZADD` trả về số member mới được thêm, còn `ZCARD` trả về số member hiện có. `ZRANGE key 0 -1 WITHSCORES` cho danh sách theo score tăng dần; chỉ số `-1` là phần tử cuối cùng. Nếu muốn nhìn từ cao xuống thấp, có thể dùng `ZRANGE key 0 -1 REV WITHSCORES` trên phiên bản Redis hỗ trợ cú pháp `REV`, hoặc `ZREVRANGE` trên các phiên bản tương ứng.
+For example, `ZADD` returns the number of newly added members, while `ZCARD` returns the current member count. `ZRANGE key 0 -1 WITHSCORES` lists entries in ascending score order; `-1` denotes the last element. To view from highest to lowest, use `ZRANGE key 0 -1 REV WITHSCORES` on Redis versions supporting `REV`, or `ZREVRANGE` on corresponding versions.
 
-**Rank là vị trí biến động**, không phải ID cố định. Khi một member bị xóa, các member phía sau có thể được đánh số rank lại. Score của member còn lại không tự thay đổi chỉ vì rank thay đổi.
+**Rank is a dynamic position**, not a fixed ID. When a member is removed, subsequent members are renumbered. Remaining members' scores do not change just because their ranks shifted.
 
-## 3. Bảng so sánh các lệnh xóa
+## 3. Comparison Table of Removal Commands
 
-| Lệnh | Cú pháp | Tiêu chí chọn member để xóa | Trả về |
+| Command | Syntax | Selection Criterion | Return Value |
 | --- | --- | --- | --- |
-| `ZREM` | `ZREM key member [member ...]` | Tên member cụ thể | Số member thực sự bị xóa |
-| `ZREMRANGEBYRANK` | `ZREMRANGEBYRANK key start stop` | Vị trí rank tăng dần, **bao gồm hai đầu** | Số member thực sự bị xóa |
-| `ZREMRANGEBYSCORE` | `ZREMRANGEBYSCORE key min max` | Score trong khoảng, mặc định **bao gồm hai đầu** | Số member thực sự bị xóa |
-| `ZREMRANGEBYLEX` | `ZREMRANGEBYLEX key min max` | Giá trị member trong khoảng từ điển được mô tả bằng cú pháp đặc biệt | Số member thực sự bị xóa |
+| `ZREM` | `ZREM key member [member ...]` | Specific member names | Number of members actually removed |
+| `ZREMRANGEBYRANK` | `ZREMRANGEBYRANK key start stop` | Ascending rank positions, **both ends inclusive** | Number of members actually removed |
+| `ZREMRANGEBYSCORE` | `ZREMRANGEBYSCORE key min max` | Scores in range, **both ends inclusive** by default | Number of members actually removed |
+| `ZREMRANGEBYLEX` | `ZREMRANGEBYLEX key min max` | Member values in lexicographical range using special bound syntax | Number of members actually removed |
 
-Độ phức tạp danh nghĩa:
+Nominal time complexity:
 
-- `ZREM`: **O(M log N)** với N là số member trong ZSET, M là số member được yêu cầu xóa.
-- `ZREMRANGEBYRANK`, `ZREMRANGEBYSCORE`, `ZREMRANGEBYLEX`: thường **O(log N + M)** với M là số member thực sự bị xóa.
+- `ZREM`: **O(M log N)** where N is the number of members in the ZSET and M is the number of requested removals.
+- `ZREMRANGEBYRANK`, `ZREMRANGEBYSCORE`, `ZREMRANGEBYLEX`: typically **O(log N + M)** where M is the number of members actually removed.
 
-Đây là mô tả độ phức tạp thuật toán; việc xóa hàng trăm nghìn member trong một lệnh vẫn có thể tạo độ trễ đáng kể. Redis thực thi mỗi lệnh với tính nguyên tử ở phạm vi thao tác, nên một lệnh xóa theo khoảng rất lớn còn có thể chiếm thời gian xử lý của server.
+These are algorithmic complexity descriptions; deleting hundreds of thousands of members in one command can still introduce significant latency. Redis executes each command atomically within its operation scope, so a huge range deletion can tie up server processing time.
 
-## 4. ZREM: xóa theo chính xác member
+## 4. ZREM: Removing Exact Members
 
-### 4.1. Cú pháp
+### 4.1. Syntax
 
 ```redis
 ZREM key member [member ...]
 ```
 
-`ZREM` loại bỏ các member có tên trùng với đối số trong Sorted Set đang lưu tại `key`:
+`ZREM` removes members matching the given arguments from the Sorted Set stored at `key`:
 
-- Member tồn tại → bị xóa, được tính vào kết quả.
-- Member không tồn tại → bỏ qua, không tính là đã xóa.
-- Key không tồn tại → kết quả `0`.
-- Key tồn tại nhưng kiểu dữ liệu khác ZSET → lỗi `WRONGTYPE`.
+- Member exists → removed, counted in the return value.
+- Member does not exist → ignored, not counted as removed.
+- Key does not exist → returns `0`.
+- Key exists with a non-ZSET type → `WRONGTYPE` error.
 
-Ví dụ:
+Example:
 
 ```redis
 DEL demo:zset:zrem
@@ -95,21 +95,21 @@ ZRANGE demo:zset:zrem 0 -1 WITHSCORES
 ZCARD demo:zset:zrem
 ```
 
-`ZREM` trả `1`: chỉ `bob` thực sự tồn tại và bị xóa; `ghost` không có trong tập. Sau lệnh, tập còn `alice`, `carol`, `dave` với score cũ tương ứng là 10, 30, 40. `ZCARD` là `3`.
+`ZREM` returns `1`: only `bob` existed and was removed; `ghost` was absent. Afterward, `alice`, `carol`, and `dave` remain with their original scores 10, 30, and 40. `ZCARD` is `3`.
 
-### 4.2. Xóa nhiều member trong một lệnh
+### 4.2. Removing Multiple Members in One Command
 
 ```redis
 ZREM demo:zset:zrem alice dave
 ```
 
-Lệnh có thể trả `2` nếu cả hai member vẫn tồn tại. Redis xử lý toàn bộ yêu cầu trong một lệnh; so với việc gửi từng `ZREM`, số lần đi mạng có thể ít hơn.
+The command returns `2` if both members were still present. Redis handles the entire request in one command, saving network round trips compared to sending separate `ZREM` calls.
 
-**Giá trị trả về là số member đã xóa**, không phải số tên đối số được truyền. Truyền tên không tồn tại không làm lệnh thất bại. Nếu yêu cầu xóa một member cụ thể và kết quả là `0`, đây thường là kết quả hợp lệ của một thao tác xóa lặp lại.
+**The return value is the count of removed members**, not the number of arguments passed. Passing non-existent names does not make the command fail. When deleting a specific member returns `0`, it is often simply a valid result of an idempotent/repeated deletion.
 
-### 4.3. ZREM theo member, không theo score
+### 4.3. ZREM Operates by Member, Not by Score
 
-Ví dụ cùng score:
+Example with tied scores:
 
 ```redis
 DEL demo:zset:zrem:ties
@@ -118,36 +118,36 @@ ZREM demo:zset:zrem:ties bob
 ZRANGE demo:zset:zrem:ties 0 -1 WITHSCORES
 ```
 
-`ZREM ... bob` chỉ xóa `bob`. Nó **không xóa** các member khác cũng có score 100. Đây là khác biệt lớn so với `ZREMRANGEBYSCORE key 100 100`, vốn sẽ chọn toàn bộ các member đang có score 100.
+`ZREM ... bob` removes only `bob`. It **does not remove** other members that also have score 100. This is a major difference from `ZREMRANGEBYSCORE key 100 100`, which removes every member with score 100.
 
-### 4.4. Ứng dụng thích hợp
+### 4.4. Appropriate Use Cases
 
-Sử dụng `ZREM` khi đã biết **định danh đối tượng cần xóa**:
+Use `ZREM` when you already know the **identifier of the item to remove**:
 
-- Một sản phẩm bị ngừng bán cần rời khỏi danh sách đề xuất theo điểm.
-- Một user đã rút khỏi bảng xếp hạng và không còn đủ điều kiện tham gia.
-- Một job bị hủy cần bị loại khỏi tập lên lịch bằng thời điểm thực thi.
-- Một session ID không còn hiệu lực cần được xóa khỏi tập index theo thời gian.
+- A discontinued product leaving a scored recommendation list.
+- A user withdrawing from a leaderboard and no longer eligible.
+- A canceled job removed from a scheduled-execution set.
+- An invalidated session ID removed from a time-indexed set.
 
-Nếu nghiệp vụ cần biết member có phải của tenant hiện tại hoặc quyền của request có hợp lệ không, kiểm tra ở lớp ứng dụng hoặc cơ chế bảo mật phù hợp trước khi thực thi `ZREM`. Bản thân lệnh chỉ biết key và member.
+If business logic must verify that a member belongs to the current tenant or that the caller is authorized, enforce those checks in the application or security layer before calling `ZREM`. The command itself knows only key and member.
 
-## 5. ZREMRANGEBYRANK: xóa theo khoảng vị trí
+## 5. ZREMRANGEBYRANK: Removing by Rank Range
 
-### 5.1. Cú pháp và rank được đánh số thế nào?
+### 5.1. Syntax and How Ranks Are Numbered
 
 ```redis
 ZREMRANGEBYRANK key start stop
 ```
 
-Thứ hạng được tính theo **score tăng dần**:
+Ranks are indexed in **ascending score order**:
 
-- Rank `0` là member có score thấp nhất.
-- Rank `1` là member thứ hai từ thấp lên.
-- Rank `-1` là member cuối cùng, thường có score cao nhất.
-- Rank `-2` là member áp cuối.
-- **Khoảng gồm cả `start` và `stop`**.
+- Rank `0` is the member with the lowest score.
+- Rank `1` is the second lowest.
+- Rank `-1` is the last member, typically the highest score.
+- Rank `-2` is the second-to-last member.
+- **The range includes both `start` and `stop`**.
 
-Ví dụ:
+Example:
 
 ```redis
 DEL demo:zset:rank
@@ -156,11 +156,11 @@ ZREMRANGEBYRANK demo:zset:rank 0 1
 ZRANGE demo:zset:rank 0 -1 WITHSCORES
 ```
 
-`ZREMRANGEBYRANK ... 0 1` xóa hai member rank 0 và 1 là `alice` và `bob`. Lệnh trả `2`; tập còn `carol`, `dave`, `emma`, với rank mới là 0, 1, 2.
+`ZREMRANGEBYRANK ... 0 1` removes the two members at ranks 0 and 1, namely `alice` and `bob`. It returns `2`; `carol`, `dave`, and `emma` remain with new ranks 0, 1, and 2.
 
-### 5.2. Chỉ số âm
+### 5.2. Negative Indices
 
-Chỉ số âm hữu ích khi muốn thao tác theo vị trí tính từ cuối danh sách:
+Negative indices are convenient for trimming from the tail of the ordering:
 
 ```redis
 DEL demo:zset:rank:negative
@@ -169,48 +169,48 @@ ZREMRANGEBYRANK demo:zset:rank:negative -2 -1
 ZRANGE demo:zset:rank:negative 0 -1 WITHSCORES
 ```
 
-Hai rank cuối là `dave` và `emma`, vì vậy kết quả xóa là `2` và tập còn `alice`, `bob`, `carol`.
+The last two ranks are `dave` and `emma`, so the deletion count is `2` and `alice`, `bob`, `carol` remain.
 
-Một số khoảng dễ nhớ:
+Handy ranges to remember:
 
-| Khoảng rank | Ý nghĩa |
+| Rank Range | Meaning |
 | --- | --- |
-| `0 0` | Chỉ member có rank thấp nhất |
-| `0 2` | Ba member rank 0, 1 và 2 |
-| `-1 -1` | Member ở cuối (rank cao nhất) |
-| `-3 -1` | Ba member ở cuối nếu đủ số lượng |
-| `0 -1` | Toàn bộ Sorted Set |
-| `0 -101` | Xóa phần score thấp để **giữ lại tối đa 100 member cao nhất** |
+| `0 0` | Only the lowest-ranked member |
+| `0 2` | Three members at ranks 0, 1, and 2 |
+| `-1 -1` | The final member (highest rank) |
+| `-3 -1` | The last three members if at least three exist |
+| `0 -1` | The entire Sorted Set |
+| `0 -101` | Remove lowest scores to **retain at most the top 100 highest members** |
 
-Với `0 -101`, nếu tập có không quá 100 member thì không có gì bị xóa; nếu có 130 member, xóa 30 member đầu và giữ 100 member cuối. Việc tính rank được thực hiện theo trạng thái của Sorted Set tại thời điểm lệnh chạy.
+With `0 -101`, if the set has 100 or fewer members, nothing is removed; if it has 130 members, the first 30 are removed and the top 100 remain. Rank evaluation uses the Sorted Set state at execution time.
 
-### 5.3. Ví dụ giới hạn bảng xếp hạng top 100
+### 5.3. Example: Capping a Leaderboard at Top 100
 
-Nếu một ZSET chứa điểm người dùng, ứng dụng muốn giữ 100 member có score cao nhất:
+If a ZSET holds user scores and the application wants to keep only the 100 highest-scoring members:
 
 ```redis
 ZREMRANGEBYRANK prod:shop:ranking:weekly:2026w48 0 -101
 ```
 
-Đây là thao tác cắt bỏ những member có **score thấp nhất**. Khi có cùng score ở ranh giới top 100, thứ tự từ điển của member sẽ được dùng để phá thế hòa; vì thế nhóm “top 100 theo score” có thể loại một số user đang đồng điểm. Nếu nghiệp vụ yêu cầu **giữ tất cả người đồng hạng** hoặc dùng luật phụ riêng, cần thiết kế cách xác định ranh giới thay vì chỉ cắt theo rank.
+This trims members with the **lowest scores**. When scores tie right at the top-100 boundary, member lexicographical order breaks the tie; thus "top 100 by rank" may drop some users tied at the cutoff score. If business rules require **keeping everyone tied at the boundary** or applying a secondary rule, determine the cutoff explicitly instead of slicing solely by rank.
 
-Nếu ứng dụng vừa cập nhật điểm vừa cắt top 100 bằng **hai lệnh riêng**, client khác có thể xen vào giữa. Khi yêu cầu trạng thái sau mỗi cập nhật luôn đáp ứng giới hạn, có thể gộp `ZADD` và `ZREMRANGEBYRANK` vào Lua script hoặc một transaction phù hợp; xem phần về tính nguyên tử ở dưới.
+If the application updates a score and trims to top 100 using **two separate commands**, another client can interleave between them. When the limit must hold immediately after every update, combine `ZADD` and `ZREMRANGEBYRANK` in a Lua script or appropriate transaction; see the atomicity section below.
 
-### 5.4. Trường hợp rank vượt phạm vi
+### 5.4. Out-of-Range Ranks
 
-Redis xử lý các giới hạn vượt ngoài số lượng phần tử theo ý nghĩa khoảng hiện có. Nếu `start` lớn hơn vị trí cuối hoặc khoảng không chứa rank hợp lệ, lệnh trả `0`. Không tạo key mới và không báo lỗi chỉ vì rank nằm ngoài danh sách.
+Redis resolves out-of-bounds indices against the existing element count. If `start` exceeds the last index or the range contains no valid ranks, the command returns `0`. It neither creates a new key nor throws an error simply because ranks are out of bounds.
 
-**Cẩn thận:** rank là **vị trí**. Khi xóa các member rank thấp nhất, rank của member còn lại được đánh lại. Nếu ứng dụng đọc `ZRANK` rồi chờ một thời gian mới xóa theo rank, dữ liệu giữa hai thời điểm có thể đã thay đổi.
+**Caution:** rank is a **position**. Deleting the lowest-ranked members renumbers remaining members. If an application reads `ZRANK`, waits, and then deletes by rank, concurrent updates may have shifted the members.
 
-## 6. ZREMRANGEBYSCORE: xóa theo khoảng điểm
+## 6. ZREMRANGEBYSCORE: Removing by Score Range
 
-### 6.1. Cú pháp
+### 6.1. Syntax
 
 ```redis
 ZREMRANGEBYSCORE key min max
 ```
 
-Lệnh chọn những member có score nằm trong khoảng từ `min` đến `max`. **Mặc định hai đầu đều được bao gồm**:
+The command selects members whose score lies between `min` and `max`. **By default, both ends are inclusive**:
 
 ```redis
 DEL demo:zset:score
@@ -219,11 +219,11 @@ ZREMRANGEBYSCORE demo:zset:score 20 40
 ZRANGE demo:zset:score 0 -1 WITHSCORES
 ```
 
-Ba member `bob` (20), `carol` (30), `dave` (40) bị xóa. Lệnh trả `3`; tập còn `alice` và `emma`.
+Three members—`bob` (20), `carol` (30), and `dave` (40)—are removed. The command returns `3`; `alice` and `emma` remain.
 
-### 6.2. Cận mở với dấu ngoặc tròn
+### 6.2. Exclusive Bounds with Parentheses
 
-Đặt `(` trước một cận để **loại trừ** đúng giá trị score ở cận đó:
+Place `(` before a bound to **exclude** that exact boundary score:
 
 ```redis
 DEL demo:zset:score:exclusive
@@ -232,26 +232,26 @@ ZREMRANGEBYSCORE demo:zset:score:exclusive (20 40
 ZRANGE demo:zset:score:exclusive 0 -1 WITHSCORES
 ```
 
-Khoảng `(20 40` có nghĩa **20 < score ≤ 40**. Vì vậy `carol` và `dave` bị xóa; `bob` ở score 20 còn lại, `alice` và `emma` cũng còn lại. Lệnh trả `2`.
+The range `(20 40` means **20 < score ≤ 40**. Hence `carol` and `dave` are removed; `bob` at score 20 stays, along with `alice` and `emma`. The command returns `2`.
 
-Các mẫu thường gặp:
+Common patterns:
 
-| Cận điểm | Nghĩa |
+| Score Bounds | Meaning |
 | --- | --- |
 | `10 20` | \(10 \le s \le 20\) |
 | `(10 20` | \(10 < s \le 20\) |
 | `10 (20` | \(10 \le s < 20\) |
 | `(10 (20` | \(10 < s < 20\) |
-| `-inf 20` | Mọi score nhỏ hơn hoặc bằng 20 |
-| `-inf (20` | Mọi score **nhỏ hơn** 20 |
-| `30 +inf` | Mọi score lớn hơn hoặc bằng 30 |
-| `-inf +inf` | Tất cả các member |
+| `-inf 20` | All scores less than or equal to 20 |
+| `-inf (20` | All scores **strictly less than** 20 |
+| `30 +inf` | All scores greater than or equal to 30 |
+| `-inf +inf` | All members |
 
-Trong bảng, `s` là score hiện có. `-inf` và `+inf` là các cận không giới hạn mà Redis hiểu trong cú pháp khoảng điểm. Nếu `min` lớn hơn `max` thì không có member nào thuộc khoảng và lệnh thường trả `0`.
+In the table, `s` is an existing score. `-inf` and `+inf` are unbounded endpoints understood by Redis score-range syntax. If `min` is greater than `max`, no members match and the command typically returns `0`.
 
-### 6.3. Xóa dữ liệu quá hạn dựa trên timestamp score
+### 6.3. Removing Expired Data Using Timestamp Scores
 
-Một cách dùng Sorted Set là lưu **thời điểm hết hiệu lực** dưới dạng score (Unix timestamp). Ví dụ:
+A common Sorted Set pattern stores **expiration timestamps** as scores (Unix timestamps). For example:
 
 ```redis
 DEL demo:zset:deadlines
@@ -260,11 +260,11 @@ ZREMRANGEBYSCORE demo:zset:deadlines -inf 2500
 ZRANGE demo:zset:deadlines 0 -1 WITHSCORES
 ```
 
-Trong ví dụ quy ước score là mốc thời gian minh họa, lệnh dọn mọi member có score **≤ 2500**, tức `task-A` và `task-B`; tập còn `task-C` và `task-D`.
+Using illustrative numeric timestamps, the command purges all members with score **≤ 2500**, namely `task-A` and `task-B`; `task-C` and `task-D` remain.
 
-Đối với dữ liệu thật, ứng dụng phải thống nhất timestamp **tính bằng giây hoặc mili giây**, và dùng thời điểm hiện tại từ nguồn phù hợp. Khi tính deadline theo múi giờ địa phương, cần chuyển sang Unix timestamp chính xác trước khi ghi score.
+For real data, the application must standardize **seconds or milliseconds** and obtain the current timestamp from a consistent clock source. When deadlines originate in local time zones, convert them accurately to Unix timestamps before writing scores.
 
-Ví dụ logic trong ứng dụng:
+Application logic example:
 
 ```text
 score(member) = expiresAtEpochMillis
@@ -272,43 +272,43 @@ threshold     = currentEpochMillis
 remove score <= threshold
 ```
 
-Đây là thao tác **xóa index** các member quá hạn khỏi Sorted Set. Nó **không tự xóa các key Redis riêng lẻ** lưu nội dung tương ứng của member. Nếu một member là ID trỏ đến key cache khác, cần có quy trình dọn dữ liệu đi kèm và xử lý cạnh tranh giữa worker.
+This operation **removes expired members from the Sorted Set index**. It **does not automatically delete separate Redis keys** holding each member's payload. If a member ID points to another cache key, implement companion cleanup and handle worker contention.
 
-### 6.4. Khác biệt giữa xóa theo rank và score
+### 6.4. Difference Between Removing by Rank and by Score
 
-Hai lệnh có thể cho kết quả rất khác:
+The two commands can behave very differently:
 
-- `ZREMRANGEBYRANK key 0 9` xóa tối đa 10 member đứng đầu theo **vị trí**, dù score của chúng là bao nhiêu.
-- `ZREMRANGEBYSCORE key -inf 10` xóa **mọi member có score ≤ 10**, có thể là 0, 1 hoặc hàng nghìn member.
+- `ZREMRANGEBYRANK key 0 9` removes up to 10 leading members by **position**, regardless of their scores.
+- `ZREMRANGEBYSCORE key -inf 10` removes **every member with score ≤ 10**, whether that is 0, 1, or thousands of members.
 
-Chọn **rank** khi mục tiêu là giữ top K hoặc bỏ đúng một số vị trí. Chọn **score** khi mục tiêu là một ngưỡng điểm, mốc thời gian hoặc mức ưu tiên cố định.
+Choose **rank** when the goal is keeping top K or dropping a fixed number of positions. Choose **score** when the goal is a score threshold, timestamp cutoff, or priority cutoff.
 
-## 7. ZREMRANGEBYLEX: xóa theo khoảng từ điển
+## 7. ZREMRANGEBYLEX: Removing by Lexicographical Range
 
-### 7.1. Khi nào lexicographical range có ý nghĩa?
+### 7.1. When Is a Lexicographical Range Meaningful?
 
-`ZREMRANGEBYLEX` xóa member dựa trên thứ tự **so sánh member theo byte**, thường dùng khi **tất cả member của ZSET có cùng score**. Khi điểm bằng nhau, Sorted Set xếp theo thứ tự từ điển (lexicographical order), nhờ đó một khoảng member có ý nghĩa rõ ràng.
+`ZREMRANGEBYLEX` deletes members based on **byte-wise member comparison**, typically used when **all members of the ZSET have the same score**. When scores are equal, the Sorted Set sorts lexicographically, giving a member range clear meaning.
 
-> Nếu các member có **score khác nhau**, không nên áp dụng `ZREMRANGEBYLEX` như thể Redis sẽ bỏ qua score rồi quét theo từ điển toàn cục. Kết quả với score không đồng nhất không có ngữ nghĩa lex-range đáng tin cậy theo hợp đồng lệnh. Hãy chuẩn hóa score bằng nhau hoặc dùng cách thiết kế khác.
+> If members have **varying scores**, do not run `ZREMRANGEBYLEX` expecting Redis to ignore scores and scan globally in dictionary order. Results with non-uniform scores lack reliable lex-range semantics under the command contract. Normalize scores to be equal or use a different design.
 
-### 7.2. Cú pháp và quy tắc cận
+### 7.2. Syntax and Bound Rules
 
 ```redis
 ZREMRANGEBYLEX key min max
 ```
 
-Khác `ZREMRANGEBYSCORE`, cận lex phải dùng các ký hiệu:
+Unlike `ZREMRANGEBYSCORE`, lex bounds must use these markers:
 
-| Cú pháp cận | Ý nghĩa |
+| Bound Syntax | Meaning |
 | --- | --- |
-| `[value` | Bao gồm đúng member `value` ở cận |
-| `(value` | Không bao gồm đúng member `value` ở cận |
-| `-` | Cận dưới không giới hạn |
-| `+` | Cận trên không giới hạn |
+| `[value` | Inclusive of exact member `value` at the bound |
+| `(value` | Exclusive of exact member `value` at the bound |
+| `-` | Unbounded lower end |
+| `+` | Unbounded upper end |
 
-Hai cận của khoảng thông thường phải bắt đầu bằng `[` hoặc `(` (ngoại trừ `-` và `+`). Dấu `[` ở đây là **ký hiệu của Redis**, không phải ký tự thuộc member. Không được diễn giải `[beta` thành tên member có thêm dấu ngoặc vuông.
+Specific bounds must generally start with `[` or `(` (except `-` and `+`). Here `[` is a **Redis syntax marker**, not part of the member string. Never interpret `[beta` as a member name containing a literal bracket.
 
-### 7.3. Ví dụ xóa khoảng tên
+### 7.3. Example: Removing a Range of Names
 
 ```redis
 DEL demo:zset:lex
@@ -318,9 +318,9 @@ ZREMRANGEBYLEX demo:zset:lex [beta [charlie
 ZRANGE demo:zset:lex 0 -1
 ```
 
-Tất cả member có score `0`. Lệnh xóa theo lex từ `beta` đến `charlie`, **bao gồm cả hai đầu**; các member bị xóa là `beta`, `bravo` và `charlie`. Kết quả `3`; tập còn `alpha` và `delta`.
+All members have score `0`. The command deletes lexicographically from `beta` to `charlie`, **inclusive at both ends**; removed members are `beta`, `bravo`, and `charlie`. Return value is `3`; `alpha` and `delta` remain.
 
-Ví dụ cận mở:
+Exclusive-bound example:
 
 ```redis
 DEL demo:zset:lex:exclusive
@@ -329,11 +329,11 @@ ZREMRANGEBYLEX demo:zset:lex:exclusive (beta [charlie
 ZRANGE demo:zset:lex:exclusive 0 -1
 ```
 
-Khoảng này **không bao gồm `beta`**, nhưng bao gồm `bravo` và `charlie`. Lệnh trả `2`, tập còn `alpha`, `beta` và `delta`.
+This range **excludes `beta`**, while including `bravo` and `charlie`. The command returns `2`, leaving `alpha`, `beta`, and `delta`.
 
-### 7.4. Ví dụ xóa theo tiền tố
+### 7.4. Example: Removing by Prefix
 
-Một ví dụ dễ hiểu là các member cùng score `0` và bắt đầu bằng chữ thường `a`:
+A clear example has members with score `0` starting with lowercase `a`:
 
 ```redis
 DEL demo:zset:lex:prefix
@@ -342,31 +342,31 @@ ZREMRANGEBYLEX demo:zset:lex:prefix [a (b
 ZRANGE demo:zset:lex:prefix 0 -1
 ```
 
-Với dữ liệu ASCII chữ thường này, khoảng `[a (b` chọn những member đứng từ `a` (bao gồm) đến trước `b`; do vậy `apple` và `apricot` bị xóa. Các member `banana` và `blueberry` còn lại.
+For this lowercase ASCII data, `[a (b` selects members from `a` (inclusive) up to before `b`; hence `apple` and `apricot` are deleted, while `banana` and `blueberry` remain.
 
-Kỹ thuật theo tiền tố phải được thiết kế dựa trên **thứ tự byte**, tính phân biệt chữ hoa/chữ thường và encoding. Nó không tự hiểu ngôn ngữ tự nhiên, dấu tiếng Việt hay quy tắc so sánh từ điển theo locale. Nếu có identifier chứa ký tự Unicode hoặc nhị phân, cần xác định rõ cách mã hóa và giới hạn cận trước khi triển khai.
+Prefix techniques must account for **byte order**, case sensitivity, and encoding. Redis does not understand natural languages, Vietnamese diacritics, or locale collation rules. When identifiers contain Unicode or binary data, specify encoding and bound limits clearly before deploying.
 
-### 7.5. So sánh lex và score
+### 7.5. Comparing Lex and Score
 
-`ZREMRANGEBYLEX` kiểm tra **giá trị member** ở một khoảng byte, với tiền đề score phù hợp; `ZREMRANGEBYSCORE` kiểm tra **giá trị score**. Ví dụ hai member cùng tên bắt đầu bằng `a` nhưng có score khác nhau không tạo ra một khu vực lex độc lập để xóa một cách trực quan.
+`ZREMRANGEBYLEX` evaluates **member values** within a byte range, assuming uniform scores; `ZREMRANGEBYSCORE` evaluates **score values**. Two members starting with `a` that have different scores do not form an intuitive contiguous lex region for deletion.
 
-Nếu muốn tra cứu/xóa bằng prefix của member và đồng thời xếp hạng bằng score khác nhau, có thể cần một **index riêng** phục vụ truy vấn lex, hoặc chọn kiểu cấu trúc phù hợp hơn. Tránh ép một Sorted Set vừa làm bảng điểm vừa làm index lex mà không xác định thứ tự của nó.
+If you need prefix-based lookup/deletion alongside score ranking, maintain a **separate index** for lex queries or choose a more suitable structure. Avoid forcing one Sorted Set to act as both a scoreboard and a lex index without well-defined ordering.
 
-## 8. Giá trị trả về và trường hợp biên
+## 8. Return Values and Edge Cases
 
-Cả bốn lệnh xóa đều trả về **số member bị xóa thực tế**. Kết quả `0` không nhất thiết là lỗi: có thể key không tồn tại, member được yêu cầu đã bị xóa, hoặc khoảng không chứa member nào.
+All four deletion commands return the **number of members actually removed**. Returning `0` is not necessarily an error: the key may not exist, the target members may already be gone, or the range matched nothing.
 
-| Trạng thái đầu vào | `ZREM` | Xóa theo rank/score/lex |
+| Input State | `ZREM` | Removal by Rank/Score/Lex |
 | --- | --- | --- |
-| Key không tồn tại | Trả `0` | Trả `0` |
-| Key ZSET tồn tại nhưng member/khoảng không khớp | Trả `0` | Trả `0` |
-| Có một số member khớp | Xóa member được gọi, trả số xóa | Xóa member trong khoảng, trả số xóa |
-| Xóa hết member của ZSET | Key ZSET bị xóa | Key ZSET bị xóa |
-| Key tồn tại nhưng là `string`/`hash`/`list` | Báo `WRONGTYPE` | Báo `WRONGTYPE` |
+| Key does not exist | Returns `0` | Returns `0` |
+| ZSET exists, no matching members/range | Returns `0` | Returns `0` |
+| Some members match | Deletes listed members, returns count | Deletes members in range, returns count |
+| All members of ZSET deleted | ZSET key is deleted | ZSET key is deleted |
+| Key exists as `string`/`hash`/`list` | `WRONGTYPE` error | `WRONGTYPE` error |
 
-Đối với rank và score, **cận đầu/cuối** phải có cú pháp hợp lệ; cận không hợp lệ gây lỗi chứ không đơn giản trả `0`. Đối với lex, thiếu `[`/`(` ở cận cụ thể hoặc dùng cận sai cú pháp cũng gây lỗi.
+For rank and score ranges, **start/stop bounds** must have valid syntax; invalid bounds raise errors rather than returning `0`. For lex ranges, omitting `[`/`(` on explicit bounds or passing malformed bounds also returns an error.
 
-### 8.1. Xóa member cuối cùng
+### 8.1. Removing the Last Member
 
 ```redis
 DEL demo:zset:last
@@ -377,11 +377,11 @@ EXISTS demo:zset:last
 TYPE demo:zset:last
 ```
 
-Sau `ZREM`, key ZSET không còn member nên **biến mất**; `ZCARD` trả `0`, `EXISTS` trả `0` và `TYPE` trả `none`. Redis không giữ một Sorted Set rỗng như một key độc lập.
+After `ZREM`, the ZSET has no remaining members so the **key disappears**; `ZCARD` returns `0`, `EXISTS` returns `0`, and `TYPE` returns `none`. Redis does not keep an empty Sorted Set as a standalone key.
 
-### 8.2. Tên member khác với rank hoặc score
+### 8.2. Member Names Differ from Ranks or Scores
 
-Ví dụ:
+Example:
 
 ```redis
 DEL demo:zset:identity
@@ -390,11 +390,11 @@ ZREM demo:zset:identity 100
 ZRANGE demo:zset:identity 0 -1 WITHSCORES
 ```
 
-`ZREM ... 100` xóa **member có tên chuỗi `"100"`**, chứ không xóa mọi member với score 100. Cách đặt tên số và score số có thể giống nhau về hình thức nhưng là hai trường thông tin khác nhau.
+`ZREM ... 100` removes the **member named `"100"`**, not every member with score 100. Numeric member names and numeric scores may look alike yet represent completely separate fields.
 
-## 9. Tác động tới TTL và vòng đời Sorted Set
+## 9. Impact on TTL and Sorted Set Lifecycle
 
-TTL thông thường áp dụng cho **cả key ZSET**. Các lệnh `ZREM` và `ZREMRANGE...` chỉ xóa member; chúng không tự gán TTL hay gia hạn key:
+Standard TTL applies to the **entire ZSET key**. `ZREM` and `ZREMRANGE...` only delete members; they never set or extend a key's TTL:
 
 ```redis
 DEL demo:zset:ttl
@@ -407,7 +407,7 @@ ZREMRANGEBYSCORE demo:zset:ttl -inf 10
 TTL demo:zset:ttl
 ```
 
-Khi ZSET vẫn còn `carol`, TTL vẫn tồn tại và tiếp tục giảm theo thời gian. Nếu xóa `carol` nữa:
+While `carol` remains in the ZSET, the TTL persists and keeps counting down. If `carol` is also removed:
 
 ```redis
 ZREM demo:zset:ttl carol
@@ -417,59 +417,59 @@ ZADD demo:zset:ttl 40 dave
 TTL demo:zset:ttl
 ```
 
-`EXISTS` sau khi xóa phần tử cuối trả `0` và `TTL` trả `-2`. Sau `ZADD` tạo lại key, nếu chưa đặt expiration thì `TTL` trả `-1`; **TTL cũ không được khôi phục**.
+`EXISTS` after removing the last element returns `0` and `TTL` returns `-2`. After `ZADD` recreates the key, without setting a new expiration `TTL` returns `-1`; **the old TTL is not restored**.
 
-Không nhầm hai cơ chế:
+Do not confuse the two mechanisms:
 
-- **TTL key:** Redis tự làm key hết hạn theo thời điểm gắn với key.
-- **Dọn member theo score:** ứng dụng chủ động gọi `ZREMRANGEBYSCORE` theo mốc số do mình chọn.
+- **Key TTL:** Redis automatically expires the entire key at its deadline.
+- **Score-based member cleanup:** the application actively invokes `ZREMRANGEBYSCORE` at a chosen numeric threshold.
 
-Một ZSET dùng làm index timestamp có thể không đặt TTL trên cả key để giữ các member còn hiệu lực lâu dài. Trái lại, nếu key đại diện cho một bảng xếp hạng theo tuần, ứng dụng có thể gắn TTL để tự xóa toàn bộ bảng khi tuần đó không còn cần thiết. Hai cách giải quyết vòng đời ở **cấp khác nhau**.
+A ZSET used as a timestamp index may omit key-level TTL so valid members stay indefinitely. Conversely, if a key holds a weekly leaderboard, attaching a key TTL can auto-delete the entire board once that week is no longer needed. These two lifecycle tools operate at **different levels**.
 
-## 10. Tính nguyên tử và cập nhật đồng thời
+## 10. Atomicity and Concurrent Updates
 
-### 10.1. Một lệnh xóa là nguyên tử
+### 10.1. Single Removal Commands Are Atomic
 
-Mỗi lệnh `ZREM` hoặc `ZREMRANGE...` là một thao tác Redis đơn lẻ. Khi `ZREMRANGEBYRANK` xóa các rank từ 0 đến 9, Redis xác định và xóa trong quá trình thực thi lệnh đó, không cho phép một lệnh Redis khác xen giữa từng thao tác xóa bên trong cùng lệnh.
+Each `ZREM` or `ZREMRANGE...` command is a single Redis operation. When `ZREMRANGEBYRANK` deletes ranks 0 through 9, Redis identifies and removes them within that command's execution without letting another Redis command interleave inside it.
 
-Tuy nhiên, chuỗi **đọc rồi quyết định xóa** không nguyên tử:
+However, a **read-then-decide-delete** sequence is not atomic:
 
 ```text
-Client A: ZRANGE board 0 9  -> lấy 10 member thấp nhất
+Client A: ZRANGE board 0 9  -> gets 10 lowest members
 Client B: ZADD board 999 user-X
 Client A: ZREMRANGEBYRANK board 0 9
 ```
 
-Lệnh xóa cuối đánh giá rank trên **trạng thái mới**, có thể khác danh sách Client A đã đọc. Nếu mục đích chỉ là “xóa 10 rank thấp nhất ở thời điểm thực thi”, cứ gọi `ZREMRANGEBYRANK` trực tiếp. Nếu mục đích là “xóa đúng những ID vừa đọc”, phải xác định cơ chế phù hợp với cạnh tranh giữa các client.
+The final deletion evaluates ranks against the **new state**, which may differ from the list Client A read. If the goal is "delete the 10 lowest ranks as of execution time", call `ZREMRANGEBYRANK` directly. If the goal is "delete the exact IDs just read", use a concurrency-safe mechanism.
 
-### 10.2. Ghi điểm và giữ top K trong một thao tác nguyên tử
+### 10.2. Updating Score and Keeping Top K Atomically
 
-Nếu một bảng xếp hạng chỉ được chứa tối đa 100 member có score cao nhất sau mỗi lần cập nhật, có thể sử dụng Lua script:
+If a leaderboard must keep at most the top 100 highest-scoring members after each update, you can use a Lua script:
 
 ```lua
 -- KEYS[1] : sorted-set key
--- ARGV[1] : score moi
+-- ARGV[1] : new score
 -- ARGV[2] : member
--- Redis Cluster: script nay truy cap mot key, khong co cross-slot.
+-- Redis Cluster: this script accesses one key, no cross-slot.
 
 redis.call('ZADD', KEYS[1], ARGV[1], ARGV[2])
 local removed = redis.call('ZREMRANGEBYRANK', KEYS[1], 0, -101)
 return removed
 ```
 
-Đoạn script thực hiện cập nhật score và cắt bỏ các member thấp nhất **như một thao tác nguyên tử**, vì Redis thực thi script trên server. Khi ZSET đã có dưới 100 member, lệnh cắt trả 0. Nếu member được thêm vào có điểm quá thấp, nó có thể bị loại ngay; do vậy `ZADD` thành công không chứng minh rằng member sẽ còn nằm trong top 100 sau script.
+The script updates the score and trims the lowest-scoring members **as one atomic operation**, since Redis executes the script on the server. When the ZSET has under 100 members, the trim returns 0. If the added member's score is too low, it may be trimmed immediately; thus a successful `ZADD` inside the script does not prove the member stays in the top 100 afterward.
 
-**Cần lưu ý:** Lua script chạy trong Redis và có thể chặn các lệnh khác trong lúc thực thi; không nên biến một lần cập nhật bảng xếp hạng thành thao tác quá lớn. Việc chạy script trên Cluster phải tuân thủ quy tắc khai báo key; với script minh họa trên chỉ có một `KEYS[1]`.
+**Note:** Lua scripts run inside Redis and block other commands while executing; never turn a leaderboard update into a massive operation. Running scripts on Cluster must follow key-declaration rules; the script above touches only `KEYS[1]`.
 
-### 10.3. Không tự đồng bộ với database hoặc sự kiện
+### 10.3. No Automatic Sync with Databases or Events
 
-Giả sử ứng dụng gọi `ZREM` để xóa ID đơn hàng rồi mới xóa bản ghi trong database. Nếu chương trình lỗi ở bước database, trạng thái có thể lệch nhau. Redis không cung cấp transaction phân tán tự động với hệ lưu trữ bên ngoài. Cần xác định nguồn sự thật, chiến lược retry/idempotency và cơ chế đồng bộ theo yêu cầu nghiệp vụ.
+Suppose an application calls `ZREM` to remove an order ID and then deletes the database record. If the program fails at the database step, state diverges. Redis does not provide automatic distributed transactions with external stores. Define your source of truth, retry/idempotency strategy, and sync mechanism per business needs.
 
-Nếu member đang được một consumer xử lý, xóa nó khỏi ZSET chỉ có nghĩa là **loại khỏi index**, không tự hủy được công việc đã bắt đầu ở service khác.
+If a member is currently being processed by a consumer, deleting it from the ZSET only **removes it from the index**; it does not cancel work already in progress in another service.
 
-## 11. Sử dụng với Java/Jedis
+## 11. Using with Java/Jedis
 
-Jedis là một Redis client phổ biến cho Java. Đoạn ví dụ dưới đây sử dụng Redis tại `localhost:6379` dành cho môi trường thực hành; dự án cần cấu hình dependency Jedis, xác thực, TLS và kết nối phù hợp khi dùng thật.
+Jedis is a popular Redis client for Java. The example below connects to Redis at `localhost:6379` for a practice environment; real projects must configure compatible Jedis dependencies, authentication, TLS, and connection pooling.
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -482,7 +482,7 @@ public class RedisSortedSetRemovalDemo {
         String byLex    = "demo:zset:java:lex";
 
         try (Jedis jedis = new Jedis("localhost", 6379)) {
-            // Chuan bi key minh hoa, de co the chay lai.
+            // Prepare demo keys so the run is repeatable.
             jedis.del(byMember, byRank, byScore, byLex);
 
             jedis.zadd(byMember, 10.0, "alice");
@@ -503,7 +503,7 @@ public class RedisSortedSetRemovalDemo {
             long scoreRemoved = jedis.zremrangeByScore(byScore, 10.0, 20.0);
             System.out.println("ZREMRANGEBYSCORE = " + scoreRemoved); // 2
 
-            // Lex-range co y nghia ro rang khi tat ca score bang nhau.
+            // Lex-range has clear semantics when all scores are equal.
             jedis.zadd(byLex, 0.0, "alpha");
             jedis.zadd(byLex, 0.0, "beta");
             jedis.zadd(byLex, 0.0, "bravo");
@@ -520,15 +520,15 @@ public class RedisSortedSetRemovalDemo {
 }
 ```
 
-Các phương thức Jedis và overload có thể khác theo phiên bản thư viện; cần đối chiếu API của phiên bản đang sử dụng trước khi đưa code vào dự án. Ví dụ dùng cận điểm số thực Java `double` để minh họa, còn khi thao tác với `-inf`, `+inf` hoặc cận mở `(score` phải dùng overload/kiểu đối số hỗ trợ cú pháp Redis tương ứng.
+Jedis methods and overloads can vary across library versions; verify the API of your pinned version before deploying code. This example uses Java `double` score bounds for illustration; when passing `-inf`, `+inf`, or exclusive `(score` bounds, use overloads/argument types supporting Redis's string range syntax.
 
-### 11.1. Dùng giá trị trả về đúng mục đích
+### 11.1. Using Return Values Properly
 
-`ZREM` và các lệnh `ZREMRANGE...` đều trả số member thực sự bị loại. Nếu một API “xóa user khỏi ranking” trả về 0, có thể member đã vắng mặt hoặc tác vụ xóa lặp lại; không nên tự coi 0 là lỗi hệ thống. Ngược lại, lỗi kết nối hoặc `WRONGTYPE` là lỗi khác và phải được xử lý riêng.
+`ZREM` and `ZREMRANGE...` all return the count of members actually removed. If an API "removes a user from ranking" and returns 0, the member may already be absent or the delete call was retried; do not treat 0 as a system error. By contrast, connection failures or `WRONGTYPE` are real errors and must be handled separately.
 
-### 11.2. Giữ tầng Java độc lập với cú pháp tên key
+### 11.2. Keeping the Java Layer Independent of Raw Key Syntax
 
-Đặt tên key theo môi trường và domain, ví dụ:
+Name keys by environment and domain, such as:
 
 ```text
 prod:shop:ranking:weekly:2026w48
@@ -536,29 +536,29 @@ prod:shop:catalog:products:by-score
 prod:shop:scheduler:jobs:by-deadline
 ```
 
-Hàm tạo key dùng chung giúp giảm rủi ro một service xóa nhầm Sorted Set của service khác. Redis ACL và quyền ứng dụng vẫn phải kiểm soát quyền thực thi các lệnh ghi/xóa; tên namespace không tự là ranh giới bảo mật.
+Shared key-builder helpers reduce the risk of one service deleting another service's Sorted Set by mistake. Redis ACLs and application permissions still enforce write/delete rights; naming conventions alone are not a security boundary.
 
-## 12. Redis Cluster, hiệu năng và cách dọn dữ liệu
+## 12. Redis Cluster, Performance, and Cleanup Patterns
 
-### 12.1. Một ZSET là một key
+### 12.1. One ZSET Is One Key
 
-Trong Redis Cluster, một Sorted Set nằm trên **một hash slot**. Bốn lệnh trong bài đều chỉ truy cập một key, vì vậy không gặp yêu cầu cùng slot của thao tác đa key. Tuy nhiên, một key bảng xếp hạng có hàng triệu member và tần suất cập nhật/xóa cao có thể thành **hot key** ở một shard.
+In Redis Cluster, one Sorted Set sits in **one hash slot**. All four commands in this lesson touch only one key, so they do not run into multi-key same-slot constraints. However, a leaderboard key with millions of members and heavy update/delete traffic can become a **hot key** on one shard.
 
-Nếu chia bảng xếp hạng theo tuần, khu vực hoặc tenant thành nhiều key, ứng dụng sẽ có thêm bài toán tổng hợp kết quả. Redis không tự phân tán member của một key ZSET ra nhiều slot.
+Partitioning a leaderboard by week, region, or tenant across multiple keys introduces result-aggregation work in the application. Redis does not automatically distribute members of a single ZSET key across slots.
 
-### 12.2. Xóa lượng lớn trong một lệnh
+### 12.2. Deleting Large Volumes in One Command
 
-Ví dụ:
+Example:
 
 ```redis
 ZREMRANGEBYSCORE prod:shop:scheduler:jobs:by-deadline -inf +inf
 ```
 
-Cú pháp này xóa **toàn bộ member** của một ZSET nếu key tồn tại. Dù hợp lệ, không nên chạy trên production chỉ để dọn ngẫu nhiên. Xóa khối lượng lớn cần đo độ trễ và chọn cửa sổ/batch hợp lý. Nếu thật sự muốn bỏ cả key, `DEL` hoặc `UNLINK` có thể phù hợp hơn tùy mục tiêu và chính sách vận hành; chúng có phạm vi xóa **toàn bộ key**, không chọn member theo khoảng.
+This syntax removes **all members** of a ZSET if the key exists. While valid, avoid running it indiscriminately in production. Bulk deletions require latency measurement and sensible batch/window sizing. If you truly want to discard the entire key, `DEL` or `UNLINK` may be preferable depending on operational policy; those drop the **whole key** rather than filtering members by range.
 
-Khi cần giữ top 100, `ZREMRANGEBYRANK key 0 -101` thường đơn giản hơn lấy toàn bộ thành viên về Java rồi xóa từng member. Khi cần dọn đến deadline, `ZREMRANGEBYSCORE key -inf threshold` phù hợp hơn duyệt từng member với `ZRANGE` rồi gọi `ZREM`.
+When keeping the top 100, `ZREMRANGEBYRANK key 0 -101` is normally simpler than pulling all members into Java and deleting one by one. When cleaning up to a deadline, `ZREMRANGEBYSCORE key -inf threshold` is preferable to iterating members with `ZRANGE` and calling `ZREM`.
 
-### 12.3. Theo dõi trước và sau khi dọn
+### 12.3. Inspecting Before and After Cleanup
 
 ```redis
 TYPE demo:zset:players
@@ -567,32 +567,32 @@ ZRANGE demo:zset:players 0 9 WITHSCORES
 TTL demo:zset:players
 ```
 
-`TYPE` xác nhận kiểu, `ZCARD` đếm member, `ZRANGE` giới hạn 10 member ở đầu để quan sát và `TTL` kiểm tra vòng đời của key. Trên tập dữ liệu lớn, không nên gọi `ZRANGE key 0 -1` liên tục trong request chỉ để đếm phần tử; dùng `ZCARD`.
+`TYPE` confirms type, `ZCARD` counts members, `ZRANGE` limits inspection to the first 10 members, and `TTL` checks key lifecycle. On large datasets, never call `ZRANGE key 0 -1` in requests just to count elements; use `ZCARD`.
 
-Đối với quy trình xóa theo khoảng, cần theo dõi số member đã xóa, cardinality còn lại và độ trễ thao tác. Tránh log toàn bộ nội dung nhạy cảm của member chỉ để phục vụ thống kê.
+For range-deletion jobs, monitor removed counts, remaining cardinality, and operation latency. Avoid logging full sensitive member contents solely for statistics.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `ZREM key 100` để xóa mọi score 100 | Chỉ xóa member tên `"100"` | Dùng `ZREMRANGEBYSCORE key 100 100` khi muốn xóa theo score |
-| Nghĩ `ZREMRANGEBYRANK 0 9` xóa 9 member | Khoảng gồm cả hai đầu nên có thể xóa 10 | Tính `stop - start + 1` khi rank hợp lệ |
-| Nhầm rank 0 là score cao nhất | Xóa nhầm người dẫn đầu hoặc nhóm cần giữ | Nhớ rank mặc định tăng dần theo score |
-| Dùng `ZREMRANGEBYRANK key 0 -1` như “giữ top 1” | Xóa **toàn bộ** ZSET | Đọc kỹ chỉ số âm; dùng `0 -101` nếu giữ top 100 |
-| Dùng khoảng score `20 40` nhưng nghĩ loại trừ cận | Xóa cả score 20 và 40 | Dùng `(20` / `(40` khi muốn cận mở |
-| Truyền timestamp milliseconds vào logic đang dùng seconds | Xóa quá nhiều hoặc quá ít member | Đặt tên biến có đơn vị và thống nhất score |
-| Dùng `ZREMRANGEBYLEX` trên score không đồng nhất | Kết quả không theo một thứ tự lex thuần | Giữ cùng score hoặc dùng index khác |
-| Dùng cận lex `beta` thay vì `[beta` | Cú pháp cận không hợp lệ | Dùng `[`/`(` hoặc `-`/`+` |
-| Tin rằng xóa hết member vẫn còn key rỗng | Key biến mất, TTL mất | Thiết kế tái tạo key và đặt expiration phù hợp |
-| Gọi `ZRANGE` rồi xóa theo rank với giả định không đổi | Member có thể bị thêm/xóa giữa hai lệnh | Thực thi thao tác phù hợp bằng một lệnh/script |
-| Xóa một dải lớn ngay trên server đang tải cao | Độ trễ tăng do thao tác tốn CPU | Chọn cách dọn theo batch/ngưỡng và quan sát độ trễ |
-| Nghĩ xóa member index cũng xóa payload ở key khác | Dữ liệu thực có thể vẫn còn | Có quy trình đồng bộ index và nguồn sự thật |
+| Calling `ZREM key 100` to delete all score-100 members | Deletes only the member named `"100"` | Use `ZREMRANGEBYSCORE key 100 100` to delete by score |
+| Thinking `ZREMRANGEBYRANK 0 9` deletes 9 members | Both ends are inclusive, so up to 10 are deleted | Compute `stop - start + 1` for valid ranks |
+| Confusing rank 0 with the highest score | Deletes top leaders or items meant to stay | Remember default ranks ascend by score |
+| Calling `ZREMRANGEBYRANK key 0 -1` thinking "keep top 1" | Deletes the **entire** ZSET | Verify negative indices; use `0 -101` to keep top 100 |
+| Passing `20 40` thinking bounds are exclusive | Deletes scores 20 and 40 too | Use `(20` / `(40` for open bounds |
+| Passing millisecond timestamp to logic expecting seconds | Deletes far too many or too few members | Include units in variable names and standardize scores |
+| Running `ZREMRANGEBYLEX` with varying scores | Results do not follow pure lexicographical order | Keep uniform scores or use a separate index |
+| Passing lex bound `beta` instead of `[beta` | Invalid bound syntax error | Always use `[`/`(` or `-`/`+` |
+| Expecting an empty key to remain after deleting all members | Key vanishes, TTL is lost | Design key recreation and re-apply expiration |
+| Running `ZRANGE` then deleting by rank assuming no changes | Members may be added/deleted between commands | Execute atomically in one command or script |
+| Deleting huge ranges during peak server load | Latency spike from CPU-heavy command | Batch deletions by threshold and monitor latency |
+| Assuming deleting an index member deletes payloads in other keys | Actual payload data remains orphaned | Synchronize index cleanup with source data |
 
-## 14. Bài thực hành có kết quả kỳ vọng
+## 14. Practice Exercises with Expected Results
 
-Chỉ sử dụng Redis dành cho học tập. Các lệnh minh họa cố ý `DEL` key có prefix `demo:zset:lab:` để mỗi bài có trạng thái đầu vào rõ ràng.
+Use only a Redis instance dedicated to learning. Illustrative commands intentionally `DEL` keys prefixed with `demo:zset:lab:` to start from a predictable state.
 
-### Bài 1: ZREM chỉ xóa member được chỉ định
+### Exercise 1: ZREM Deletes Only Specified Members
 
 ```redis
 DEL demo:zset:lab:members
@@ -602,9 +602,9 @@ ZRANGE demo:zset:lab:members 0 -1 WITHSCORES
 ZCARD demo:zset:lab:members
 ```
 
-**Kỳ vọng:** `ZREM` trả `1`; các member còn lại là `A(10)` và `C(30)`; `ZCARD = 2`.
+**Expected:** `ZREM` returns `1`; remaining members are `A(10)` and `C(30)`; `ZCARD = 2`.
 
-### Bài 2: Xóa theo rank
+### Exercise 2: Removal by Rank
 
 ```redis
 DEL demo:zset:lab:rank
@@ -613,9 +613,9 @@ ZREMRANGEBYRANK demo:zset:lab:rank 0 1
 ZRANGE demo:zset:lab:rank 0 -1 WITHSCORES
 ```
 
-**Kỳ vọng:** xóa `A` và `B`, trả `2`; còn `C(30), D(40), E(50)`.
+**Expected:** deletes `A` and `B`, returns `2`; `C(30), D(40), E(50)` remain.
 
-### Bài 3: Rank âm
+### Exercise 3: Negative Ranks
 
 ```redis
 DEL demo:zset:lab:rank-negative
@@ -624,9 +624,9 @@ ZREMRANGEBYRANK demo:zset:lab:rank-negative -2 -1
 ZRANGE demo:zset:lab:rank-negative 0 -1 WITHSCORES
 ```
 
-**Kỳ vọng:** xóa `D` và `E`, còn `A`, `B` và `C`.
+**Expected:** deletes `D` and `E`; `A`, `B`, and `C` remain.
 
-### Bài 4: Score bao gồm và loại trừ cận
+### Exercise 4: Inclusive and Exclusive Score Bounds
 
 ```redis
 DEL demo:zset:lab:score-in demo:zset:lab:score-ex
@@ -638,9 +638,9 @@ ZRANGE demo:zset:lab:score-in 0 -1 WITHSCORES
 ZRANGE demo:zset:lab:score-ex 0 -1 WITHSCORES
 ```
 
-**Kỳ vọng:** khoảng đóng xóa ba member `B, C, D`, trả `3`; khoảng mở ở cả hai đầu chỉ xóa `C`, trả `1`.
+**Expected:** closed range deletes three members `B, C, D` and returns `3`; open range at both ends deletes only `C` and returns `1`.
 
-### Bài 5: Xóa theo lex khi score bằng nhau
+### Exercise 5: Removal by Lex When Scores Are Equal
 
 ```redis
 DEL demo:zset:lab:lex
@@ -649,9 +649,9 @@ ZREMRANGEBYLEX demo:zset:lab:lex [beta [charlie
 ZRANGE demo:zset:lab:lex 0 -1
 ```
 
-**Kỳ vọng:** xóa `beta`, `bravo`, `charlie`, trả `3`; còn `alpha` và `delta`.
+**Expected:** deletes `beta`, `bravo`, `charlie`, returns `3`; `alpha` and `delta` remain.
 
-### Bài 6: TTL khi xóa member cuối
+### Exercise 6: TTL When Deleting the Last Member
 
 ```redis
 DEL demo:zset:lab:ttl
@@ -664,9 +664,9 @@ ZADD demo:zset:lab:ttl 2 new
 TTL demo:zset:lab:ttl
 ```
 
-**Kỳ vọng:** `ZREM` trả `1`; sau đó `EXISTS = 0` và `TTL = -2`; sau `ZADD` tạo lại key, `TTL = -1` vì chưa đặt TTL mới.
+**Expected:** `ZREM` returns `1`; then `EXISTS = 0` and `TTL = -2`; after `ZADD` recreates the key, `TTL = -1` because no new TTL was set.
 
-### Bài 7: Xóa khi key chưa tồn tại và key sai kiểu
+### Exercise 7: Deletion on Missing Key and Wrong-Type Key
 
 ```redis
 DEL demo:zset:lab:missing demo:zset:lab:wrong
@@ -676,58 +676,58 @@ SET demo:zset:lab:wrong "plain-string"
 ZREMRANGEBYSCORE demo:zset:lab:wrong 0 100
 ```
 
-**Kỳ vọng:** hai lệnh xóa đầu trả `0`; lệnh xóa theo score trên key String báo lỗi `WRONGTYPE`.
+**Expected:** the first two deletion commands return `0`; deleting by score on the String key returns a `WRONGTYPE` error.
 
-## 15. Bài tập tình huống: giữ top 100 và dọn job quá hạn
+## 15. Case Study: Keeping Top 100 and Purging Expired Jobs
 
-Một dịch vụ `shop` có hai Sorted Set:
+A `shop` service maintains two Sorted Sets:
 
-1. `prod:shop:ranking:weekly:2026w48` lưu điểm người dùng để hiển thị bảng xếp hạng 100 người có điểm cao nhất.
-2. `prod:shop:scheduler:jobs:by-deadline` lưu member là job ID và score là deadline dạng Unix timestamp theo mili giây.
+1. `prod:shop:ranking:weekly:2026w48` storing user scores to display the top 100 highest-scoring users.
+2. `prod:shop:scheduler:jobs:by-deadline` storing job IDs as members and deadlines as millisecond Unix timestamps in scores.
 
-Yêu cầu:
+Requirements:
 
-- Sau mỗi lần ghi điểm, ranking không được vượt 100 member.
-- Một tác vụ dọn chỉ loại các job đã đến hạn, tức `deadline ≤ nowEpochMillis`.
-- Không nhầm thao tác “xóa khỏi index” với “đã xử lý job thành công”.
+- After every score write, the ranking must not exceed 100 members.
+- A cleanup task purges only due jobs, i.e., `deadline ≤ nowEpochMillis`.
+- Never confuse "removing from index" with "job processed successfully".
 
-**Gợi ý triển khai:**
+**Implementation hint:**
 
 ```redis
 ZREMRANGEBYRANK prod:shop:ranking:weekly:2026w48 0 -101
 ```
 
-Lệnh giữ tối đa 100 member score cao nhất. Để bảo đảm “cập nhật điểm rồi cắt” không có khoảng trống tranh chấp, dùng Lua/transaction thích hợp như đã giải thích.
+This keeps at most the 100 highest-scoring members. To guarantee "update score then trim" has no race window, use Lua or an appropriate transaction as explained above.
 
-Với job quá hạn, ứng dụng tính biến `nowEpochMillis` ở tầng Java và truyền vào lệnh:
+For expired jobs, the application computes `nowEpochMillis` in Java and passes it into the command:
 
 ```text
 ZREMRANGEBYSCORE prod:shop:scheduler:jobs:by-deadline -inf <nowEpochMillis>
 ```
 
-Đây là **mẫu cú pháp giải thích**, phải thay `<nowEpochMillis>` bằng số nguyên thực tế trước khi gửi đến Redis CLI. Lệnh này xóa các ID khỏi Sorted Set, không trả danh sách ID đã xóa. Nếu cần **lấy job để xử lý rồi xác nhận**, không dùng trực tiếp lệnh xóa theo khoảng để thay thế quy trình dispatch; phải có cách ghi nhận danh sách được nhận, trạng thái đang xử lý và retry. Có thể cân nhắc Redis Streams hoặc một cơ chế queue có ack khi cần bảo đảm xử lý tin cậy.
+This is an **illustrative syntax template**; replace `<nowEpochMillis>` with an actual integer before sending to Redis CLI. This command removes IDs from the Sorted Set without returning the deleted IDs. If you need to **claim jobs for execution and acknowledge completion**, do not replace a dispatch workflow with range deletion; track claimed items, in-flight states, and retries. Consider Redis Streams or an acknowledgment-capable queue when reliable processing guarantees are required.
 
-### Các câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Nếu muốn xóa thành viên `u42` khỏi ranking, bạn chọn `ZREM` hay `ZREMRANGEBYSCORE`?
-2. Vì sao `ZREMRANGEBYRANK key 0 9` có thể xóa 10 member?
-3. Muốn giữ lại 100 score cao nhất, vì sao dùng `0 -101` thay vì `-100 -1`?
-4. Khi dùng `ZREMRANGEBYSCORE key -inf (30`, member có score đúng bằng 30 có bị xóa không?
-5. Vì sao `ZREMRANGEBYLEX` nên được dùng với một ZSET mà các member có cùng score?
-6. Vì sao xóa các member cuối cùng làm mất TTL và khiến key không còn tồn tại?
-7. Vì sao thao tác xóa index timestamp không đồng nghĩa job đã chạy thành công?
+1. To remove member `u42` from a ranking, do you choose `ZREM` or `ZREMRANGEBYSCORE`?
+2. Why can `ZREMRANGEBYRANK key 0 9` delete 10 members?
+3. To keep the 100 highest scores, why use `0 -101` instead of `-100 -1`?
+4. When calling `ZREMRANGEBYSCORE key -inf (30`, is a member with score exactly 30 deleted?
+5. Why should `ZREMRANGEBYLEX` be used with a ZSET whose members all share the same score?
+6. Why does deleting the last member erase the TTL and make the key disappear?
+7. Why does deleting from a timestamp index not prove that a job ran successfully?
 
-## 16. Checklist trước khi sử dụng trên production
+## 16. Pre-Production Checklist
 
-1. **Đã chọn đúng tiêu chí xóa?** Member, rank, score và lex có ý nghĩa khác nhau; chọn theo yêu cầu nghiệp vụ thực tế.
-2. **Đã hiểu cận?** Rank gồm hai đầu; score mặc định gồm hai đầu nhưng `(` tạo cận mở; lex dùng `[`/`(`.
-3. **Đã kiểm tra quy tắc sắp xếp?** Rank mặc định đi từ score thấp nhất; đồng điểm có thứ tự member theo byte.
-4. **Đã thống nhất đơn vị score?** Nếu score là timestamp, chọn rõ seconds hay milliseconds.
-5. **Có dữ liệu đồng thời?** Không coi hai lệnh đọc rồi xóa là nguyên tử; cân nhắc một lệnh/script/transaction phù hợp.
-6. **Có thể xóa nhầm nhiều member?** Đo cardinality và giám sát ảnh hưởng khi dùng khoảng `-inf +inf` hoặc rank rộng.
-7. **Có yêu cầu giữ người đồng điểm?** Xác định cách xử lý tie trước khi cắt top K.
-8. **TTL có còn hợp lệ?** Xóa hết member làm key biến mất; tạo lại không thừa hưởng TTL cũ.
-9. **Dữ liệu nguồn ở đâu?** Xóa member khỏi index không tự xóa payload ở key khác hay bản ghi database.
-10. **Vận hành và quyền truy cập:** Dùng prefix rõ ràng, kiểm soát quyền xóa, đo độ trễ và tránh thao tác nặng trên hot key.
+1. **Right deletion criterion chosen?** Member, rank, score, and lex mean different things; match actual business needs.
+2. **Bounds understood?** Rank is inclusive at both ends; score is inclusive by default with `(` for open bounds; lex requires `[`/`(`.
+3. **Sort direction verified?** Default ranks ascend from lowest score; ties order members by bytes.
+4. **Score units standardized?** For timestamp scores, clearly choose seconds vs. milliseconds.
+5. **Concurrent writers present?** Never assume separate read-then-delete calls are atomic; use a single command/script/transaction as needed.
+6. **Risk of deleting too many members?** Measure cardinality and monitor impact when using `-inf +inf` or wide rank ranges.
+7. **Tied scores at cutoffs considered?** Define tie handling before trimming top K.
+8. **TTL still valid?** Deleting all members removes the key; recreating it does not preserve old TTLs.
+9. **Where is the source data?** Removing an index member does not delete payloads in other keys or database rows.
+10. **Operations and access control:** Use clear prefixes, restrict delete permissions, measure latency, and avoid heavy operations on hot keys.
 
-**Ghi nhớ:** `ZREM` xóa theo **member**, `ZREMRANGEBYRANK` xóa theo **vị trí**, `ZREMRANGEBYSCORE` xóa theo **giá trị score**, còn `ZREMRANGEBYLEX` xóa theo **khoảng giá trị member** khi thứ tự lex có ý nghĩa. Nắm rõ cận, hướng sắp xếp, tính nguyên tử và vòng đời của key giúp sử dụng Redis Sorted Set đúng cho ranking, dữ liệu theo deadline và các tác vụ dọn dẹp trong ứng dụng Java.
+**Key takeaway:** `ZREM` deletes by **member**, `ZREMRANGEBYRANK` deletes by **position**, `ZREMRANGEBYSCORE` deletes by **score value**, and `ZREMRANGEBYLEX` deletes by **member value range** when lexicographical order is meaningful. Knowing bounds, sort direction, atomicity, and key lifecycle enables safe use of Redis Sorted Sets for rankings, deadline tracking, and cleanup jobs in Java applications.

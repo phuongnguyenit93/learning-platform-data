@@ -1,30 +1,30 @@
-# Hàng đợi thông điệp lỗi và thao tác xử lý lại
+# Dead-Letter Queues and Replay Operations
 
-Một thông điệp có thể liên tục thất bại dù worker và Redis vẫn hoạt động bình thường: payload sai schema, một bản ghi nghiệp vụ chưa tồn tại, quyền truy cập downstream thay đổi hoặc một lỗi phần mềm chỉ xuất hiện với dữ liệu cụ thể. Nếu cứ thử lại không giới hạn, hệ thống tiêu tốn tài nguyên và che khuất tiến độ của các thông điệp hợp lệ. Nếu xác nhận rồi bỏ qua, hệ thống đánh mất trách nhiệm xử lý.
+A message can fail repeatedly even when workers and Redis are healthy: malformed schema payload, a missing business record, changed downstream permissions, or a software bug triggered only by specific data. Retrying indefinitely wastes resources and hides progress of valid messages. Acknowledging and dropping it abandons processing responsibility.
 
-Hàng đợi thông điệp lỗi, thường gọi là dead-letter queue hoặc DLQ, là nơi nhận các trường hợp không thể hoàn tất theo chính sách xử lý thông thường. Với Redis, có thể dùng một Stream riêng làm DLQ. Giá trị của DLQ nằm ở cả quy trình phân loại, lưu bằng chứng, sửa nguyên nhân, phát lại có kiểm soát và xác nhận kết quả; chỉ tạo thêm một khóa Stream là chưa đủ.
+A dead-letter queue, commonly called DLQ, receives cases that cannot complete under normal processing policy. With Redis, a dedicated Stream can serve as a DLQ. A DLQ's value lies in the full workflow of triage, evidence retention, fixing root causes, controlled replay, and outcome verification; simply creating an extra Stream key is not enough.
 
-## 1. Phân biệt retry, DLQ và replay
+## 1. Distinguishing Retry, DLQ, and Replay
 
-Ba thao tác có mục đích khác nhau:
+Three operations serve different purposes:
 
-| Thao tác | Mục đích | Khi phù hợp |
+| Operation | Purpose | When Appropriate |
 |---|---|---|
-| Retry tự động | Thử lại cùng công việc khi lỗi có khả năng tự hết | Timeout tạm thời, giới hạn tốc độ, downstream gián đoạn ngắn |
-| Chuyển sang DLQ | Tách trường hợp cần xử lý khác khỏi đường thông thường | Payload không hợp lệ, vượt giới hạn retry, lỗi cần điều tra |
-| Replay hoặc redrive | Đưa công việc đã giữ lại vào đường xử lý được chỉ định | Sau khi sửa lỗi, bổ sung dữ liệu hoặc khôi phục downstream |
+| Automatic retry | Re-attempt the same job when failure is likely self-healing | Transient timeouts, rate limits, brief downstream outages |
+| Move to DLQ | Separate cases needing different handling from the normal path | Invalid payload, retry limit exceeded, errors needing investigation |
+| Replay or redrive | Reintroduce retained work into a designated processing path | After fixing bugs, supplying missing data, or recovering downstream |
 
-DLQ không đồng nghĩa thông điệp vô giá trị và cũng không phải bằng chứng hệ thống đã hoàn tất nghiệp vụ. Nó cho biết trách nhiệm đã chuyển sang một quy trình khác.
+DLQ does not mean a message is worthless, nor is it proof the business completed it. It indicates responsibility has shifted to another process.
 
-Ví dụ, dịch vụ hóa đơn xử lý `OrderPaid`. Nếu cơ sở dữ liệu tạm thời không truy cập được, retry có giãn cách thường hợp lý. Nếu payload thiếu `orderId`, retry ngay cùng payload gần như chắc chắn thất bại. Nếu phiên bản consumer hiện tại đọc sai một trường hợp thuế đặc biệt, thông điệp cần được giữ lại tới khi có bản sửa và có thể phát lại.
+For instance, the invoice service processes `OrderPaid`. If the database is temporarily unreachable, backoff retries are usually appropriate. If the payload lacks `orderId`, immediate retries with the same payload will almost certainly fail. If the current consumer version misreads a special tax case, the message must be retained until a fix is ready and replayable.
 
-Các lệnh Streams không tự cung cấp toàn bộ chính sách DLQ, bộ đếm retry nghiệp vụ, lịch retry có giãn cách và vòng replay. Ứng dụng phải thiết kế những phần đó.
+Stream commands do not inherently provide full DLQ policy, business retry counters, backoff schedules, or replay loops. The application must design those parts.
 
-## 2. Chọn phạm vi DLQ theo bên chịu trách nhiệm
+## 2. Scoping the DLQ by Responsible Party
 
-Giả sử luồng đơn hàng có hai consumer group: `invoice-v1` và `analytics-v1`. Một bản ghi có thể thành công ở phân tích nhưng thất bại ở hóa đơn.
+Suppose the order stream has two consumer groups: `invoice-v1` and `analytics-v1`. A record may succeed in analytics yet fail in invoicing.
 
-Vì lỗi thuộc một bước xử lý cụ thể, DLQ cần giữ được danh tính handler hoặc group liên quan. Một quy ước khóa theo phân vùng và handler:
+Because failures belong to a specific processing step, the DLQ must retain the associated handler or group identity. A key convention by partition and handler:
 
 ```text
 msg:{prod|commerce|orders|p07}:stream
@@ -32,114 +32,114 @@ msg:{prod|commerce|orders|p07}:dlq:invoice-v1
 msg:{prod|commerce|orders|p07}:replay:invoice-v1
 ```
 
-Các khóa cùng hash tag `prod|commerce|orders|p07` nằm cùng hash slot trong Redis Cluster. Điều này hỗ trợ các thao tác phối hợp nhiều khóa bằng transaction hoặc Lua trong phạm vi phân vùng.
+Keys sharing hash tag `prod|commerce|orders|p07` land in the same hash slot in Redis Cluster. This supports multi-key coordination via transactions or Lua within the partition scope.
 
-Không dùng chung một hash tag cho mọi phân vùng chỉ để thuận tiện thao tác. Khi đó các khóa cùng slot và tải sẽ bị gom vào một nơi. Khác hash tag cũng không bảo đảm khác node; cần kiểm tra phân bố slot và tải thực tế.
+Do not share one hash tag across all partitions solely for convenience. Doing so forces all keys into one slot and concentrates load in one place. Different hash tags also do not guarantee different nodes; inspect actual slot and load distribution.
 
-Có thể chọn một DLQ dùng chung nếu lưu đầy đủ topic, phân vùng, handler và quyền sở hữu. Đổi lại, việc phân quyền, retention, tìm kiếm và điều phối replay trở nên phức tạp hơn. Một DLQ cho mỗi thông điệp hoặc mỗi lỗi riêng lẻ lại gây bùng nổ số khóa. Quyết định nên dựa trên số pipeline, nhu cầu tách vận hành và khối lượng lỗi dự kiến.
+A shared DLQ can be used if it stores full topic, partition, handler, and ownership metadata. In return, access control, retention, search, and replay coordination grow more complex. Creating one DLQ per message or individual error causes key explosion. Decide based on pipeline count, operational isolation needs, and expected failure volume.
 
-## 3. Envelope của bản ghi lỗi
+## 3. Envelope of a Failed Record
 
-Chỉ lưu payload và chuỗi ngoại lệ thường không đủ để phục hồi đúng. Một bản ghi lỗi nên có các nhóm thông tin sau:
+Storing only payload and exception string is usually insufficient for proper recovery. A failure record should include these groups of metadata:
 
-| Nhóm | Trường minh họa | Mục đích |
+| Group | Example Fields | Purpose |
 |---|---|---|
-| Danh tính nghiệp vụ | `eventId`, `eventType`, `schemaVersion` | Nhận ra cùng sự kiện và chọn decoder |
-| Nguồn | `sourceStream`, `sourceMessageId`, `sourceGroup` | Truy lại lần giao nhận gây lỗi |
-| Danh tính lỗi | `failureId`, `rootFailureId` | Chống trùng bản ghi lỗi và nối các lần replay |
-| Xử lý | `handlerName`, `handlerVersion`, `attemptCount` | Biết ai xử lý và đã thử ra sao |
-| Thời gian | `firstFailedAt`, `lastFailedAt` | Tính tuổi lỗi và giới hạn thời gian retry |
-| Nguyên nhân | `errorCode`, `errorCategory`, `errorSummary` | Phân loại và tìm kiếm |
-| Dữ liệu | `payload`, `payloadRef`, `payloadHash` | Phục hồi nội dung và kiểm tra tính toàn vẹn |
-| Điều phối | `routingKey`, `partitionVersion`, `correlationId` | Đưa lại đúng đường và nối với yêu cầu nghiệp vụ |
+| Business identity | `eventId`, `eventType`, `schemaVersion` | Recognize the same event and choose decoder |
+| Source | `sourceStream`, `sourceMessageId`, `sourceGroup` | Trace the failing delivery |
+| Failure identity | `failureId`, `rootFailureId` | Deduplicate failure records and link replay attempts |
+| Processing | `handlerName`, `handlerVersion`, `attemptCount` | Know who processed and how it was retried |
+| Timestamps | `firstFailedAt`, `lastFailedAt` | Track error age and retry time bounds |
+| Cause | `errorCode`, `errorCategory`, `errorSummary` | Classify and search |
+| Data | `payload`, `payloadRef`, `payloadHash` | Recover content and verify integrity |
+| Routing | `routingKey`, `partitionVersion`, `correlationId` | Route back properly and link to business request |
 
-Không nhất thiết mọi trường đều nằm trực tiếp trong Redis. Với payload lớn, có thể lưu tham chiếu tới kho dữ liệu bền vững. Thời hạn giữ và quyền truy cập kho đó phải đủ cho cả vòng đời DLQ; một URL hết hạn sau vài phút không phải phương án lưu payload để điều tra trong nhiều ngày.
+Not every field must reside directly inside Redis. For large payloads, store a reference to a durable store. That store's retention and access rights must span the entire DLQ lifecycle; a URL expiring in minutes is not viable for multi-day investigations.
 
-Cần phân biệt các ID:
+Distinguish these IDs:
 
-- `eventId` xác định một sự kiện nghiệp vụ bất biến qua retry và replay.
-- `sourceMessageId` xác định một bản ghi tại một Stream nguồn; hai lần `XADD *` có thể tạo hai ID cho cùng event ID.
-- `failureId` xác định một lần chuyển trách nhiệm lỗi, có thể được suy ra ổn định từ Stream nguồn, group và message ID nguồn.
-- `replayOperationId` xác định một yêu cầu phát lại; retry cùng yêu cầu phải giữ ID này.
-- `rootFailureId` nối các lần thất bại sau replay về cùng một vụ việc để tránh mất dấu vòng lặp.
+- `eventId` identifies an immutable business event across retries and replays.
+- `sourceMessageId` identifies a record in a source Stream; two `XADD *` calls can create two IDs for the same event ID.
+- `failureId` identifies a failure handoff, which can be derived deterministically from source Stream, group, and source message ID.
+- `replayOperationId` identifies a replay request; retries of the same request must keep this ID.
+- `rootFailureId` links post-replay failures back to the same incident so loops do not lose history.
 
-Thông báo lỗi cần đủ để chẩn đoán nhưng không chứa token, mật khẩu hoặc dữ liệu cá nhân ngoài nhu cầu xử lý. Không sao chép nguyên stack trace và mọi header HTTP vào DLQ theo mặc định. Có thể lưu mã lỗi, bản tóm tắt đã lọc và liên kết tới hệ thống log có quyền truy cập phù hợp.
+Error messages must suffice for diagnosis without exposing tokens, passwords, or unnecessary personal data. Do not copy raw stack traces and all HTTP headers into the DLQ by default. Store error codes, scrubbed summaries, and links to appropriately secured log systems.
 
-## 4. Chính sách quyết định khi nào chuyển lỗi
+## 4. Policy Deciding When to Route to Failure
 
-Một chính sách nên xét loại lỗi, số lần thử và tuổi công việc. Không nên chỉ dùng một con số retry cho mọi tình huống.
+Policy should weigh error type, attempt count, and job age. Do not rely on a single retry count for every scenario.
 
-| Loại lỗi | Cách xử lý thường phù hợp | Điều cần tránh |
+| Error Type | Typical Suitable Handling | What to Avoid |
 |---|---|---|
-| Kết nối downstream gián đoạn | Retry có backoff, giới hạn tổng thời gian | Retry dồn dập trên mọi worker |
-| Downstream trả giới hạn tốc độ | Tôn trọng khoảng chờ và giảm tốc độ | Coi là payload hỏng rồi đẩy hàng loạt vào DLQ |
-| Schema không hỗ trợ | Giữ lại để nâng cấp hoặc chuyển đúng handler | Parse lại liên tục cùng dữ liệu |
-| Thiếu trường bắt buộc | DLQ với nguyên nhân rõ | Xác nhận và bỏ qua không lưu bằng chứng |
-| Thiếu dữ liệu phụ thuộc có thể đến muộn | Retry có giới hạn hoặc chờ điều kiện nghiệp vụ | Kết luận hỏng ngay khi hệ thống có tính nhất quán cuối |
-| Kết quả gọi API chưa rõ vì timeout | Đối soát theo ID ổn định | Thử lại tác dụng phụ nguy hiểm một cách mù quáng |
-| Lỗi phần mềm có tính xác định | DLQ và sửa consumer | Cho retry vô hạn giữ nóng CPU |
+| Intermittent downstream connection | Backoff retries, total time limit | Burst retrying across all workers |
+| Downstream returns rate limit | Respect wait window and throttle | Treating as bad payload and dumping en masse to DLQ |
+| Unsupported schema | Retain for upgrade or route to right handler | Repeatedly re-parsing the same data |
+| Missing required field | DLQ with explicit reason | Acknowledging and dropping without evidence |
+| Missing dependency data that may arrive late | Bounded retries or wait for business condition | Declaring corrupt immediately under eventual consistency |
+| Ambiguous API outcome due to timeout | Reconcile by stable ID | Blindly retrying dangerous side effects |
+| Deterministic software bug | DLQ and fix consumer | Infinite retries keeping CPU hot |
 
-Một chính sách minh họa có thể là tối đa 8 lần xử lý trong 6 giờ, với backoff tăng dần và jitter. Đây là ví dụ để làm rõ các chiều của chính sách, không phải giá trị phù hợp cho mọi nghiệp vụ.
+An illustrative policy could be up to 8 processing attempts within 6 hours, with exponential backoff and jitter. This example clarifies policy dimensions, not a universal fit for every domain.
 
 ```text
 cap = min(maxDelay, baseDelay * 2^(attempt - 1))
 delay = random(0, cap)
 ```
 
-Giới hạn số mũ để tránh tràn số. Lưu thời điểm thử tiếp theo nếu lịch phải sống qua lần khởi động lại. Không giữ hàng nghìn thread Java ngủ để chờ retry dài.
+Cap exponents to avoid integer overflow. Persist next-attempt timestamps if schedules must survive restarts. Never keep thousands of Java threads sleeping for long retry waits.
 
-Redis Streams không có trường thời gian làm thông điệp tự ẩn tới `nextAttemptAt`. Nếu cần retry theo lịch, có thể dùng Sorted Set lưu thời điểm đến hạn và một bộ lập lịch chuyển công việc trở lại đường xử lý. Cơ chế lấy việc đến hạn, chuyển giao, chống lặp và phục hồi bộ lập lịch vẫn phải được thiết kế; một lệnh `ZREM` trước khi gửi thành công có thể làm mất công việc.
+Redis Streams has no visibility field hiding a message until `nextAttemptAt`. For scheduled retries, a Sorted Set can store due timestamps alongside a scheduler moving jobs back onto the processing path. Fetching due work, handoff, deduplication, and scheduler recovery still require design; calling `ZREM` before successful dispatch can lose work.
 
-Số lần delivery trong thông tin pending hữu ích để quan sát, nhưng không luôn bằng số lần ứng dụng đã gọi downstream. Các lần đọc lại, claim, xử lý một phần và retry nội bộ có thể khác nhau. Nếu chính sách cần số lần thực thi nghiệp vụ chính xác, hãy duy trì bộ đếm có định nghĩa rõ ràng.
+Pending delivery counts help observability, yet do not always equal actual downstream calls by the application. Re-reads, claims, partial processing, and internal retries differ. If policy needs exact business execution counts, maintain a clearly defined counter.
 
-## 5. Chuyển sang DLQ mà không đánh mất bản gốc
+## 5. Moving to DLQ Without Losing the Original
 
-Thông điệp đang thất bại thường nằm trong Pending Entries List của group nguồn. Chỉ nên xác nhận nguồn sau khi DLQ hoặc nơi tiếp nhận khác đã giữ đủ thông tin để tiếp tục chịu trách nhiệm.
+Failing messages typically sit in the source group's Pending Entries List. Acknowledge the source only after the DLQ or next receiver holds enough information to assume responsibility.
 
-Thứ tự cơ bản:
+Basic order:
 
 ```text
-1. Xác định thông điệp đủ điều kiện chuyển lỗi.
-2. Tạo failureId ổn định và envelope lỗi.
-3. Ghi bản lỗi vào DLQ, kiểm tra kết quả.
-4. XACK message ID nguồn trong đúng group nguồn.
+1. Determine message qualifies for failure transfer.
+2. Generate stable failureId and failure envelope.
+3. Write failure record to DLQ, verify result.
+4. XACK source message ID in the exact source group.
 ```
 
-Ví dụ bằng `redis-cli`:
+Example using `redis-cli`:
 
 ```redis
 XADD msg:{prod|commerce|orders|p07}:dlq:invoice-v1 * failureId fail-p07-invoice-1795900000000-0 eventId evt-order-815-paid-1 sourceStream msg:{prod|commerce|orders|p07}:stream sourceMessageId 1795900000000-0 sourceGroup invoice-v1 errorCode UNSUPPORTED_SCHEMA schemaVersion 4 attemptCount 1
 ```
 
-Sau khi ghi thành công và đã giữ đầy đủ payload hoặc tham chiếu bền vững:
+After writing succeeds and full payload or durable reference is persisted:
 
 ```redis
 XACK msg:{prod|commerce|orders|p07}:stream invoice-v1 1795900000000-0
 ```
 
-Các ID và field ở đây là minh họa; khi thực hiện phải dùng thông điệp thực tế. Không bỏ payload chỉ vì ví dụ lệnh đã lược bớt để dễ đọc.
+IDs and fields here are illustrative; in real code use actual message fields. Do not omit payload just because example commands abbreviate for readability.
 
-### 5.1. Cửa sổ lỗi giữa hai lệnh
+### 5.1. Failure Window Between the Two Commands
 
-Nếu ghi DLQ thành công rồi tiến trình chết trước `XACK`, bản gốc còn pending. Lần phục hồi có thể ghi thêm một mục DLQ cho cùng lỗi. Vì vậy, phía quản lý DLQ phải nhận ra các mục có cùng `failureId`, hoặc tầng chuyển lỗi phải có cơ chế chống ghi trùng đáng tin cậy.
+If writing to the DLQ succeeds and the process dies before `XACK`, the original stays pending. Recovery may write another DLQ entry for the same failure. Therefore, DLQ management must recognize entries sharing `failureId`, or the transfer layer must provide reliable duplicate prevention.
 
-Nếu `XADD` bị timeout, kết quả chưa rõ. Không xác nhận bản gốc chỉ vì đã gửi lệnh. Có thể tra trạng thái theo failure ID hoặc retry bằng cùng failure ID và chấp nhận khả năng có bản ghi vật lý trùng nhưng chỉ một vụ việc logic.
+If `XADD` times out, the outcome is ambiguous. Do not acknowledge the original merely because the command was sent. Query status by failure ID or retry with the same failure ID while accepting potential duplicate physical records representing one logical incident.
 
-Nếu xác nhận trước rồi ghi DLQ, tiến trình chết ở giữa có thể làm bản gốc không còn pending và DLQ chưa có dữ liệu. Đây là thứ tự cần tránh.
+If you acknowledge first and then write to the DLQ, crashing in between leaves the original no longer pending and the DLQ empty. Avoid that order.
 
-### 5.2. Transaction hoặc Lua không thay thế việc xử lý lỗi
+### 5.2. Transactions or Lua Do Not Replace Error Handling
 
-Các khóa cùng slot cho phép phối hợp ghi DLQ và xác nhận nguồn trong transaction hoặc script Redis. Điều đó giúp tránh client khác quan sát một phần quá trình trong lúc thao tác đang chạy.
+Keys in the same slot allow coordinating DLQ writes and source acks in a Redis transaction or script. This prevents other clients from observing partial progress mid-operation.
 
-Tuy nhiên, Redis không cung cấp rollback tổng quát cho những lệnh ghi đã chạy trước một lỗi runtime. Trong `MULTI/EXEC`, một lệnh lỗi lúc thực thi không tự hủy tác dụng của mọi lệnh còn lại. Ví dụ, nếu ghi DLQ lỗi vì sai kiểu khóa mà ứng dụng vẫn xác nhận nguồn, công việc có thể bị bỏ sót.
+However, Redis provides no general rollback for writes executed before a runtime error. In `MULTI/EXEC`, one command failing at execution does not undo the remaining commands. For example, if the DLQ write fails due to wrong key type while the application still acknowledges the source, work can be missed.
 
-Một thiết kế dùng Lua cần kiểm tra đầu vào, kiểu dữ liệu, group, trạng thái nguồn và các điều kiện liên quan trước khi thay đổi. Một thiết kế dùng transaction phải kiểm tra từng kết quả, không chỉ kiểm tra rằng `EXEC` đã trả lời. Cả hai vẫn cần xử lý timeout chưa rõ kết quả, replication, persistence và khả năng nhận lại cùng yêu cầu.
+A Lua design must validate inputs, key types, group, source state, and preconditions before mutating. A transaction design must inspect every command result, not merely whether `EXEC` replied. Both must still handle ambiguous timeouts, replication, persistence, and duplicate request deliveries.
 
-Đối với Redis Cluster, không thể tùy ý gom Stream nguồn và DLQ ở hai slot khác nhau vào cùng một transaction hoặc script. Nếu chủ đích đặt DLQ ở nơi khác để tách tải hoặc tăng mức lưu bền, cần cơ chế chuyển giao có retry và chống lặp qua ranh giới đó.
+For Redis Cluster, you cannot arbitrarily combine a source Stream and DLQ in two different slots into one transaction or script. If intentionally placing the DLQ elsewhere to isolate load or raise durability, implement a handoff across that boundary with retries and deduplication.
 
-## 6. Ranh giới xử lý trong ứng dụng Java
+## 6. Processing Boundaries in a Java Application
 
-Giả mã dưới đây minh họa thứ tự chuyển lỗi. `appendFailure` chỉ trả về thành công khi đã nhận kết quả ghi; nếu kết quả chưa rõ, nó phải báo trạng thái phù hợp để tầng điều phối retry hoặc đối soát.
+The pseudocode below illustrates failure transfer ordering. `appendFailure` returns success only upon write confirmation; on ambiguous results, it must report an appropriate status for orchestration retries or reconciliation.
 
 ```java
 void moveToDlq(StreamMessage message, FailureReason reason) {
@@ -154,23 +154,23 @@ void moveToDlq(StreamMessage message, FailureReason reason) {
         throw new TransferNotConfirmedException(failure.failureId());
     }
 
-    // Đến đây DLQ đã nhận trách nhiệm theo cam kết của publisher.
-    // Nếu ack lỗi, nguồn có thể được phục hồi và chuyển lỗi lần nữa.
+    // By this point the DLQ holds responsibility per publisher contract.
+    // If ack fails, the source may be recovered and routed to failure again.
     redis.ack(message.streamKey(), "invoice-v1", message.id());
 }
 ```
 
-Publisher và hệ quản lý DLQ phải giải quyết bản ghi trùng theo failure ID nếu dùng cách chuyển ít nhất một lần. Không biến `receipt.confirmed()` thành một biến được đặt ngay sau khi đưa lệnh vào hàng đợi trong bộ nhớ.
+The publisher and DLQ manager must resolve duplicates by failure ID under at-least-once transfer. Never turn `receipt.confirmed()` into a flag set right after placing the command into an in-memory queue.
 
-Cũng không đặt `ack` trong `finally`, vì ghi DLQ có thể thất bại. Khi dùng `CompletableFuture`, nối bước xác nhận với future ghi đã hoàn tất thành công, không với thời điểm future vừa được tạo.
+Also do not place `ack` in `finally`, as DLQ writing can fail. When using `CompletableFuture`, chain acknowledgement onto successful write completion, not onto future creation.
 
-Nếu handler đã commit một phần tác dụng phụ trước khi quyết định chuyển lỗi, envelope cần ghi được trạng thái có thể có đó. Replay phải có idempotency hoặc đối soát. DLQ không rollback một hóa đơn, email hay lệnh chuyển tiền đã được thực hiện.
+If the handler already committed partial side effects before deciding to route to failure, the envelope must capture that potential state. Replay must enforce idempotency or reconciliation. A DLQ does not roll back an already issued invoice, sent email, or executed transfer.
 
-## 7. Tách dữ liệu bất biến khỏi trạng thái điều tra
+## 7. Separate Immutable Data from Investigation State
 
-Một Stream phù hợp để giữ nhật ký bản ghi lỗi. Nhưng trạng thái hiện tại của một vụ việc thường thay đổi: mới phát hiện, đã phân loại, được phê duyệt replay, đang chạy, thành công hoặc tiếp tục lỗi.
+A Stream works well as a log of failure records. However, an incident's current status changes over time: newly detected, triaged, replay approved, running, succeeded, or failed again.
 
-Có thể dùng Hash Redis hoặc một cơ sở dữ liệu vận hành để lưu trạng thái theo `failureId`, trong khi giữ bản gốc của lỗi làm bằng chứng. Ví dụ:
+Use a Redis Hash or an operational database to store state by `failureId`, keeping the original failure record as immutable evidence. Example:
 
 ```text
 NEW
@@ -180,7 +180,7 @@ NEW
   -> SUCCEEDED
 ```
 
-Các nhánh khác có thể là:
+Other branches can include:
 
 ```text
 TRIAGED -> IGNORED_WITH_REASON
@@ -188,43 +188,43 @@ REPLAY_DISPATCHED -> FAILED_AGAIN
 REPLAY_DISPATCHED -> OUTCOME_UNKNOWN
 ```
 
-`REPLAY_DISPATCHED` chỉ nói công việc đã được gửi tới đường xử lý. Nó không đồng nghĩa tác dụng phụ đã thành công. `OUTCOME_UNKNOWN` hữu ích khi không thể kết luận sau timeout hoặc thiếu phản hồi; không ép mọi tình huống vào thành công hoặc thất bại chắc chắn.
+`REPLAY_DISPATCHED` only states the job was sent to the processing path. It does not mean the side effect succeeded. `OUTCOME_UNKNOWN` helps when timeouts or missing responses prevent certainty; avoid forcing every case into definite success or definite failure.
 
-Các chuyển trạng thái nên kiểm tra phiên bản hoặc trạng thái mong đợi để hai người hoặc hai worker không đồng thời tạo các lệnh replay ngoài ý muốn. Có thể dùng compare-and-set trong cơ sở dữ liệu, Lua hoặc `WATCH` phù hợp với nơi lưu trạng thái.
+State transitions should check versions or expected state so two operators or two workers do not concurrently emit unintended replay commands. Use compare-and-set in the database, Lua, or `WATCH` matching the state store.
 
-Nếu thêm consumer group cho DLQ để chia việc điều tra, `XACK` của group đó chỉ kết thúc pending của group DLQ. Nó không tự chứng minh replay đã thành công và không xóa bản ghi lỗi. Nhóm điều tra, nhóm xử lý chính và nhóm replay là các phạm vi khác nhau.
+If adding a consumer group on the DLQ to share triage work, `XACK` in that group only closes the DLQ group's pending entry. It does not prove replay succeeded and does not delete the failure record. Triage groups, main processing groups, and replay groups are distinct scopes.
 
-## 8. Chọn đường replay theo phạm vi tác động
+## 8. Choosing the Replay Path by Impact Scope
 
-Có ba hướng thường gặp:
+Three common approaches:
 
-| Đường replay | Ưu điểm | Điều cần kiểm soát |
+| Replay Path | Advantage | What Must Be Controlled |
 |---|---|---|
-| Ghi lại vào Stream nguồn | Dùng lại hạ tầng xử lý thông thường | Mọi group theo dõi nguồn có thể nhận sự kiện mới |
-| Ghi vào Stream replay của riêng handler | Giới hạn bên nhận, dễ đặt hạn mức | Cần vòng đọc và chính sách vận hành riêng |
-| Tạo job sửa chữa trong hệ thống bền vững khác | Phù hợp tác vụ đối soát hoặc sửa dữ liệu đặc biệt | Cần theo dõi chuyển giao và kết quả xuyên hệ thống |
+| Write back to source Stream | Reuses standard processing infrastructure | Every group following the source may receive the new event |
+| Write to handler-specific replay Stream | Limits recipients, easy to rate-limit | Requires separate read loop and operational policy |
+| Create repair job in another durable system | Fits reconciliation or special data fixes | Requires cross-system handoff and outcome tracking |
 
-Nếu chỉ dịch vụ hóa đơn cần xử lý lại, ghi vào Stream nguồn có thể khiến cả phân tích và thông báo nhận lại sự kiện. Chỉ chọn hướng này khi các handler liên quan chấp nhận replay và có idempotency phù hợp.
+If only the invoice service needs reprocessing, writing to the source Stream may cause analytics and notifications to re-receive the event. Pick that path only when all affected handlers tolerate replay and implement suitable idempotency.
 
-Một Stream replay riêng có thể là:
+A dedicated replay Stream can be:
 
 ```text
 msg:{prod|commerce|orders|p07}:replay:invoice-v1
 ```
 
-Tạo group phục vụ replay:
+Create a group serving replay:
 
 ```redis
 XGROUP CREATE msg:{prod|commerce|orders|p07}:replay:invoice-v1 invoice-replay-v1 0 MKSTREAM
 ```
 
-Điểm bắt đầu `0` cho phép đọc phần dữ liệu đang giữ trong Stream. Dùng `$` khi đã có job replay trong Stream có thể bỏ qua các job trước thời điểm tạo group.
+Starting point `0` reads retained data in the Stream. Using `$` when replay jobs already exist in the Stream can skip jobs created before the group.
 
-Group replay có thể mang tên khác, nhưng danh tính idempotency của nghiệp vụ cần được giữ đúng. Nếu handler chính chống lặp theo `(invoice-v1, eventId)`, đường replay không nên tự đổi thành `(invoice-replay-v1, eventId)` chỉ vì tên consumer group thay đổi. Việc đổi namespace như vậy có thể khiến tác dụng phụ đã hoàn tất được áp dụng lại.
+The replay group may carry a different name, yet business idempotency identity must remain accurate. If the primary handler deduplicates by `(invoice-v1, eventId)`, the replay path must not switch to `(invoice-replay-v1, eventId)` just because the consumer group name changed. Changing namespaces like that can reapply completed side effects.
 
-## 9. Giữ nguyên sự kiện và phân biệt yêu cầu sửa dữ liệu
+## 9. Preserve Original Events and Distinguish Corrective Requests
 
-Replay cùng một sự kiện nên giữ nguyên event ID và nội dung nghiệp vụ ban đầu. Các metadata vận hành mới có thể gồm:
+Replaying the same event should keep the original event ID and business content. New operational metadata can include:
 
 ```text
 replayOperationId
@@ -234,126 +234,126 @@ replayReason
 replayAttempt
 ```
 
-Nếu cần sửa payload do producer đã phát sai, không âm thầm thay đổi nội dung nhưng giữ cùng danh tính bất biến. Cần một quy tắc riêng: tạo sự kiện sửa lỗi mới có ID mới và liên kết tới sự kiện gốc, hoặc thực hiện một quy trình sửa dữ liệu được audit với hợp đồng rõ ràng.
+If payload fixes are required because the producer emitted bad data, do not silently alter content while keeping the same immutable identity. Use a separate rule: emit a new corrective event with a new ID linked to the original event, or run an audited data-fix workflow with an explicit contract.
 
-Sự kiện sửa lỗi và replay có thể đòi hỏi logic nghiệp vụ khác nhau. Ví dụ, phát lại `OrderPaid` cũ để tạo hóa đơn bị thiếu khác với phát một sự kiện điều chỉnh số tiền sau khi hóa đơn đã tồn tại.
+Corrective events and replays may require different business logic. For example, replaying an old `OrderPaid` to create a missing invoice differs from emitting an amount-adjustment event after an invoice already exists.
 
-Nếu nghiệp vụ đã thay đổi từ thời điểm sự kiện gốc, cũng cần xác định replay dùng luật hiện tại hay luật tại thời điểm xảy ra. Việc đưa payload cũ vào bản consumer mới mà không kiểm tra ngữ nghĩa có thể tạo kết quả khác mong đợi dù không có lỗi kỹ thuật.
+If business rules changed since the original event, determine whether replay applies current rules or rules from occurrence time. Feeding old payloads into a new consumer without semantic checks can produce unexpected results without technical errors.
 
-## 10. Quy trình replay một vụ việc
+## 10. Workflow for Replaying an Incident
 
-Một quy trình có thể thực hiện theo các bước sau:
+A workflow can follow these steps:
 
-1. **Xác định phạm vi.** Chọn failure ID hoặc tập lỗi có cùng nguyên nhân; tránh chọn mọi mục chỉ vì chúng cùng mã lỗi chung.
-2. **Kiểm tra điều kiện.** Payload còn truy cập được, schema được hỗ trợ, nguyên nhân đã sửa, downstream sẵn sàng và dấu idempotency còn ý nghĩa.
-3. **Kiểm tra tác dụng phụ trước đó.** Tra event ID, trạng thái nghiệp vụ hoặc ID yêu cầu ở hệ thống đích để biết công việc có thể đã hoàn tất một phần hay toàn bộ.
-4. **Ghi yêu cầu replay bền vững.** Có replay operation ID, người hoặc hệ thống yêu cầu, lý do, đường đích và hạn mức.
-5. **Phát thử một tập nhỏ.** Quan sát kết quả nghiệp vụ, không chỉ quan sát Redis nhận lệnh ghi.
-6. **Mở rộng có giới hạn.** Tăng tốc độ trong phạm vi downstream và không để replay làm nghẽn lưu lượng mới.
-7. **Đối soát kết quả.** Gắn thành công, thất bại lại hoặc chưa rõ kết quả về đúng operation ID và failure ID.
-8. **Đóng vụ việc có bằng chứng.** Giữ lịch sử theo retention và audit đã quy định.
+1. **Define scope.** Select a failure ID or set of failures sharing the same root cause; avoid selecting everything merely sharing a generic error code.
+2. **Verify preconditions.** Payload remains accessible, schema supported, root cause fixed, downstream ready, and deduplication markers still valid.
+3. **Check prior side effects.** Query event ID, business state, or request ID in target systems to see whether work partially or fully completed.
+4. **Persist replay request.** Record replay operation ID, requesting user or system, reason, target path, and rate limit.
+5. **Canary a small batch.** Observe business outcomes, not just Redis write acceptance.
+6. **Scale within bounds.** Increase speed within downstream limits without starving live traffic.
+7. **Reconcile outcomes.** Tie success, repeated failure, or unknown outcome back to the exact operation ID and failure ID.
+8. **Close incident with evidence.** Retain history per defined retention and audit policies.
 
-Một replay operation ID được giữ nguyên khi công cụ vận hành retry cùng yêu cầu do mất kết nối. Nếu mỗi lần bấm thử lại tạo ID mới, hệ thống khó phân biệt một thao tác bị gửi lặp với một đợt replay chủ động mới.
+A replay operation ID stays stable when the operational tool retries the same request after a network drop. Minting a new ID on every click makes it hard to distinguish a retried operation from an intentional new replay batch.
 
-Không đánh dấu `SUCCEEDED` ngay sau `XADD` vào Stream replay. Khi đó mới biết Redis đã nhận bản ghi theo cam kết của kết nối, chưa biết handler đã commit kết quả. Có thể nhận kết quả qua một bản ghi trạng thái bền vững, event kết quả hoặc tra dấu đã xử lý trong cơ sở dữ liệu nghiệp vụ.
+Do not mark `SUCCEEDED` immediately after `XADD` to the replay Stream. At that point you only know Redis accepted the record per connection guarantees, not that the handler committed the result. Obtain outcomes via a durable status record, result event, or querying processed markers in the business database.
 
-## 11. Replay và thứ tự theo thực thể
+## 11. Replay and Per-Entity Ordering
 
-Một sự kiện cũ đưa từ DLQ trở lại có thể đến sau nhiều sự kiện mới. Cùng routing key đưa chúng vào cùng phân vùng không tự đưa sự kiện cũ về vị trí lịch sử ban đầu.
+An old event brought back from the DLQ can arrive after many newer events. Sharing a routing key puts them in the same partition without restoring the old event to its original historical position.
 
-Ví dụ:
-
-```text
-OrderCreated phiên bản 1: thành công
-OrderPaid phiên bản 2: vào DLQ
-OrderCancelled phiên bản 3: đã được xử lý
-Sau đó replay OrderPaid phiên bản 2
-```
-
-Nếu consumer áp dụng mọi sự kiện không kiểm tra trạng thái, replay có thể đưa đơn hàng về trạng thái sai hoặc tạo tác dụng phụ không còn hợp lệ.
-
-Các chiến lược có thể gồm:
-
-- Kiểm tra phiên bản aggregate và từ chối cập nhật cũ đã bị thay thế.
-- Tạm dừng hoặc giữ các sự kiện kế tiếp của cùng thực thể khi có khoảng trống bắt buộc phải lấp.
-- Dựng lại trạng thái từ nguồn sự thật rồi phát một hành động sửa chữa có chủ đích.
-- Xử lý bù nếu tác dụng phụ đã xảy ra và nghiệp vụ hỗ trợ bù.
-
-Chọn chiến lược theo ngữ nghĩa nghiệp vụ. Không mặc định replay bản ghi cũ luôn là cách khôi phục đúng.
-
-## 12. Giới hạn tải và ngăn vòng lặp lỗi
-
-Replay hàng triệu bản ghi vào hệ thống vừa phục hồi có thể gây sự cố lần nữa. Cần giới hạn ít nhất số bản ghi mỗi giây, số tác vụ đồng thời và số lượng replay chưa có kết quả.
-
-Có thể dành một phần năng lực cho lưu lượng mới và một phần cho replay. Nếu cùng dùng một downstream, theo dõi độ trễ, lỗi và giới hạn của downstream để điều chỉnh tốc độ. `COUNT` khi đọc Stream chỉ giới hạn batch đọc, không tự giới hạn concurrency của thread pool.
-
-Cần theo dõi chuỗi lỗi:
+Example:
 
 ```text
-lỗi gốc -> replay lần 1 -> lỗi lại -> replay lần 2 -> ...
+OrderCreated version 1: succeeded
+OrderPaid version 2: moved to DLQ
+OrderCancelled version 3: already processed
+Later replay OrderPaid version 2
 ```
 
-Giữ `rootFailureId`, số lần replay tổng cộng và lý do mỗi lần thử. Sau một giới hạn hoặc khi nguyên nhân chưa thay đổi, chuyển sang can thiệp thay vì tự đẩy đi đẩy lại vô hạn.
+If the consumer applies every event without state checks, replay can regress order status or create invalid side effects.
 
-Không tạo một event ID nghiệp vụ mới ở mỗi vòng để vượt dấu chống lặp. Làm vậy có thể khiến cùng tác dụng phụ được thực hiện nhiều lần và làm mất khả năng truy nguyên.
+Possible strategies include:
 
-Nếu lỗi có tính diện rộng như toàn bộ downstream mất kết nối, nên giảm hoặc dừng nhận thêm theo khả năng phục hồi và retention đã thiết kế. Đẩy mọi thông điệp vào DLQ ngay lập tức có thể biến một gián đoạn ngắn thành chiến dịch replay khổng lồ.
+- Check aggregate version and reject stale updates already superseded.
+- Pause or hold subsequent events for the same entity when a mandatory gap must be filled.
+- Rebuild state from the source of truth and issue a deliberate corrective action.
+- Run compensation if the side effect already occurred and the business supports compensation.
 
-## 13. Retention, bộ nhớ và mức bền vững của DLQ
+Choose strategy by business semantics. Never assume replaying old records is always the right recovery.
 
-DLQ thường có tuổi dữ liệu dài hơn đường xử lý thông thường, vì cần thời gian điều tra và sửa phần mềm. Chính sách giữ phải dựa trên thời gian phản hồi vận hành, yêu cầu replay và dữ liệu mà nghiệp vụ còn cho phép xử lý.
+## 12. Rate Limiting and Preventing Error Loops
 
-Ước lượng dung lượng payload tối thiểu:
+Replaying millions of records into a newly recovered system can trigger another outage. Limit at least records per second, concurrent tasks, and in-flight unconfirmed replays.
+
+Reserve part of capacity for live traffic and part for replay. When sharing a downstream, monitor downstream latency, errors, and limits to tune speed. `COUNT` on Stream reads only bounds fetch batches, not thread-pool concurrency.
+
+Track the failure chain:
 
 ```text
-số bản lỗi mỗi giây × thời gian giữ tính bằng giây × kích thước payload trung bình
+root error -> replay 1 -> failed again -> replay 2 -> ...
 ```
 
-Cần cộng overhead của Stream, metadata, group, chỉ mục vận hành và bản sao. Trong một sự cố diện rộng, tỷ lệ lỗi có thể tăng gấp nhiều lần ngày thường; chỉ tính theo tỷ lệ lỗi trung bình dễ làm thiếu bộ nhớ.
+Preserve `rootFailureId`, total replay count, and reason per attempt. After a threshold or when root cause has not changed, escalate to manual intervention instead of bouncing endlessly.
 
-Không đặt TTL ngắn cho khóa DLQ đang giữ vụ việc chưa giải quyết. Khi khóa hết hạn, cả dữ liệu và các group liên quan đều mất. `MAXLEN` cũng có thể trim các bản ghi chưa được xử lý xong. Cần tránh dùng độ dài tối đa như cam kết rằng dữ liệu chưa giải quyết luôn được giữ.
+Never mint a new business event ID on each round to bypass deduplication markers. Doing so can repeat side effects and destroy traceability.
 
-Nếu DLQ chỉ nằm trong Redis, mức bền vững của nó phụ thuộc persistence, replication, failover và chính sách bộ nhớ của Redis. Ghi được vào DLQ không tự đồng nghĩa đã lưu trên một kho bất biến lâu dài. Với yêu cầu lưu lịch sử cao hơn, có thể cần sao lưu hoặc lưu bằng chứng lỗi ở một nguồn bền vững khác.
+For widespread failures such as total downstream disconnect, throttle or pause intake per designed recovery capacity and retention. Dumping all messages into the DLQ immediately can turn a brief outage into a massive replay campaign.
 
-Streams dùng làm công việc quan trọng cũng cần tránh eviction ngoài ý muốn khi dùng chung Redis với cache. Nếu chọn `noeviction`, phải xử lý lỗi ghi do hết bộ nhớ: chuyển DLQ thất bại không được kéo theo xác nhận nguồn.
+## 13. Retention, Memory, and Durability of the DLQ
 
-Bản ghi đã giải quyết có thể được dọn hoặc chuyển kho lưu trữ theo chính sách. Đừng xóa ngay mọi dấu vết sau replay vì kết quả bị báo sai, khiếu nại hoặc nhu cầu đối soát có thể xuất hiện muộn hơn.
+DLQs typically have longer data lifetimes than normal processing paths because investigation and software fixes take time. Retention policies must reflect operational response times, replay needs, and business-permitted processing windows.
 
-## 14. Quan sát cả đầu vào lỗi và kết quả sửa
+Minimum payload capacity estimate:
 
-Các chỉ số vận hành nên gồm:
+```text
+failed records per second × retention duration in seconds × average payload size
+```
 
-| Chỉ số | Điều cần biết |
+Add Stream overhead, metadata, groups, operational indexes, and replicas. During a major outage, error rates can surge many times above normal; sizing by average failure rate risks running out of memory.
+
+Never set a short TTL on a DLQ key holding unresolved incidents. Upon expiration, both data and associated groups vanish. `MAXLEN` can also trim unresolved records. Avoid treating max length as a guarantee that unresolved data is always preserved.
+
+If the DLQ lives solely in Redis, its durability depends on Redis persistence, replication, failover, and memory policy. Writing to the DLQ does not mean storage in a long-term immutable archive. Higher history requirements may warrant archiving or storing failure evidence in another durable store.
+
+Streams carrying critical work must also avoid unintended eviction when sharing Redis with cache. Under `noeviction`, handle out-of-memory write errors: failed DLQ transfers must never trigger source acknowledgement.
+
+Resolved records can be purged or archived per policy. Do not delete all traces immediately after replay, as misreported outcomes, disputes, or reconciliation needs may emerge later.
+
+## 14. Observe Both Error Intake and Fix Outcomes
+
+Operational metrics should cover:
+
+| Metric | What to Know |
 |---|---|
-| Tốc độ phát sinh lỗi theo handler và mã lỗi | Có lỗi mới hoặc sự cố diện rộng không |
-| Số vụ việc chưa giải quyết và tuổi lớn nhất | Trách nhiệm có bị bỏ quên không |
-| Tỷ lệ ghi DLQ thất bại | Đường chuyển giao lỗi có đang hỏng không |
-| Bản ghi trùng theo failure ID | Retry chuyển lỗi hoặc thiếu chống lặp có tăng không |
-| Số replay đang chờ, đang chạy và chưa rõ kết quả | Năng lực thực thi có theo kịp điều phối không |
-| Tỷ lệ thành công sau replay | Bản sửa có giải quyết nguyên nhân không |
-| Tỷ lệ thất bại lại theo root failure | Có vòng lặp hoặc phân loại sai không |
-| Độ trễ và lỗi của lưu lượng mới | Replay có ảnh hưởng dịch vụ chính không |
-| Payload thiếu hoặc tham chiếu hết hạn | Dữ liệu cần phục hồi còn dùng được không |
+| Error rate by handler and error code | Is there a new bug or widespread incident? |
+| Open incident count and max age | Is responsibility being neglected? |
+| DLQ write failure rate | Is the error handoff path broken? |
+| Duplicate entries by failure ID | Are transfer retries or missing deduplication rising? |
+| Pending, running, and unknown-outcome replays | Is execution keeping up with coordination? |
+| Post-replay success rate | Did the fix solve the root cause? |
+| Re-failure rate by root failure | Are there loops or misclassifications? |
+| Live traffic latency and errors | Is replay impacting primary service? |
+| Missing payloads or expired references | Is recovery data still usable? |
 
-Độ dài Stream DLQ không luôn là số vụ việc đang mở. Một Stream có thể chứa bản ghi trùng, lịch sử đã xử lý hoặc nhiều lần thất bại của cùng một vụ việc. Trạng thái điều tra bền vững mới trả lời được còn bao nhiêu trách nhiệm chưa hoàn tất.
+DLQ Stream length does not always equal open incidents. A Stream can hold duplicates, resolved history, or multiple failures of one incident. Durable investigation state answers how much unresolved responsibility remains.
 
-Một vụ việc nên tìm được theo event ID, failure ID, replay operation ID và ID nghiệp vụ. Quan hệ giữa chúng giúp phân biệt lỗi lặp của một thông điệp với nhiều sự kiện độc lập cùng mắc lỗi.
+An incident should be searchable by event ID, failure ID, replay operation ID, and business ID. Links among them distinguish repeated failures of one message from many independent failing events.
 
-Quyền phát lại cần tương ứng với tác dụng phụ có thể xảy ra. Công cụ vận hành nên ghi ai yêu cầu, phạm vi, lý do, bản consumer xử lý và kết quả. Với thao tác có ảnh hưởng lớn, quy trình kiểm soát phải là yêu cầu nghiệp vụ được định nghĩa sẵn thay vì một lệnh tùy ý sửa payload rồi phát lại.
+Replay permissions must match potential side effects. Operational tooling should log who requested it, scope, reason, consumer version executing it, and outcome. For high-impact actions, controlled workflows must be predefined business procedures rather than ad-hoc commands editing payloads and replaying at will.
 
-## 15. Các tình huống kiểm tra quy trình DLQ
+## 15. Scenarios to Test the DLQ Workflow
 
-Có thể dùng những tình huống sau để kiểm chứng thiết kế trước vận hành:
+Use these scenarios to verify design before production:
 
-1. Ghi DLQ thành công rồi dừng tiến trình trước `XACK`: hệ thống nhận ra bản lỗi logic trùng và không làm mất trách nhiệm.
-2. Làm mất phản hồi ghi DLQ: bản gốc không bị xác nhận chỉ vì publisher đã gửi yêu cầu.
-3. Cho khóa DLQ sai kiểu dữ liệu hoặc từ chối ghi: lỗi được quan sát, nguồn còn đường phục hồi.
-4. Hai operator gửi lại cùng replay operation ID: không tạo hai yêu cầu logic ngoài ý muốn.
-5. Replay một sự kiện đã commit trước đó: idempotency của handler ngăn lặp tác dụng phụ.
-6. Replay một sự kiện cũ sau trạng thái mới: quy tắc phiên bản hoặc đối soát cho kết quả nghiệp vụ đúng.
-7. Phát lại vào Stream nguồn có nhiều group: mọi bên bị ảnh hưởng đều xử lý lặp đúng theo hợp đồng.
-8. Payload tham chiếu đã hết hạn: hệ thống báo thiếu dữ liệu, không đánh dấu thành công giả.
-9. Replay tiếp tục gặp cùng lỗi: root failure và giới hạn vòng lặp ngăn chạy vô hạn.
-10. Downstream bắt đầu chậm khi tăng tốc replay: bộ điều phối giảm tải trước khi ảnh hưởng nghiêm trọng tới lưu lượng mới.
+1. Write to DLQ succeeds, then stop process before `XACK`: system detects the logical duplicate failure and preserves responsibility.
+2. Drop DLQ write response: original is not acknowledged merely because the publisher sent the request.
+3. Give the DLQ key the wrong data type or reject writes: error is observed and source retains a recovery path.
+4. Two operators resubmit the same replay operation ID: no two unintended logical requests are created.
+5. Replay a previously committed event: handler idempotency prevents duplicate side effects.
+6. Replay an old event after newer state: versioning or reconciliation yields the correct business result.
+7. Replay into a source Stream with multiple groups: all affected parties handle duplicates per contract.
+8. Referenced payload expired: system reports missing data rather than faking success.
+9. Replay hits the same failure: root failure tracking and loop limits stop infinite runs.
+10. Downstream slows as replay accelerates: coordinator sheds load before severely impacting live traffic.
 
-Một DLQ có ích là một đường xử lý có chủ sở hữu, dữ liệu đủ để phục hồi, chuyển giao không bỏ sót và kết quả replay có thể kiểm chứng. Khi các phần đó được thiết kế cùng Redis Streams, idempotency và chính sách giữ dữ liệu, thông điệp lỗi trở thành công việc được quản lý thay vì một kho dữ liệu bị quên.
+A useful DLQ is a managed processing path with clear ownership, sufficient recovery data, lossless handoffs, and verifiable replay outcomes. When those pieces are designed alongside Redis Streams, idempotency, and retention policy, failed messages become managed work rather than a forgotten graveyard of data.

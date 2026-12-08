@@ -1,57 +1,57 @@
-# Consumable configuration và resolvable configuration trong Gradle
+# Consumable Configuration and Resolvable Configuration in Gradle
 
-## 1. Đặt đúng câu hỏi: project đang cần “nhận” hay “cung cấp” artifact?
+## 1. Ask the Right Question: Does the Project Need to "Receive" or "Provide" Artifacts?
 
-Một `Configuration` của Gradle không đơn giản là một danh sách JAR. Nó là một phần của **mô hình quản lý dependency và variant**, giúp Gradle biết:
+A Gradle `Configuration` is not simply a list of JARs. It is part of the **dependency and variant management model**, telling Gradle:
 
-- **Khai báo dependency nào** mà project muốn sử dụng?
-- **Giải quyết dependency thành file/artifact cụ thể** cho compile, runtime hoặc một task?
-- **Công bố artifact/variant nào** để project khác lựa chọn khi phụ thuộc vào project này?
+- **Which dependencies** does the project want to use?
+- **How to resolve dependencies into concrete files/artifacts** for compile, runtime, or a task?
+- **Which artifacts/variants to publish** so other projects can select them when depending on this project?
 
-Hai vai trò của đề bài là:
+The two roles in the title are:
 
-- **Resolvable configuration**: phía *consumer*; Gradle có quyền **resolve** dependency graph thành một tập file/artifact phù hợp với nhu cầu của consumer.
-- **Consumable configuration**: phía *producer*; project **công bố một variant**, thường kèm artifact, metadata, dependencies, attributes và capability, cho project khác lựa chọn.
+- **Resolvable configuration**: the *consumer* side; Gradle is allowed to **resolve** the dependency graph into a set of files/artifacts matching the consumer's requirements.
+- **Consumable configuration**: the *producer* side; the project **publishes a variant**, typically with artifacts, metadata, dependencies, attributes, and capabilities, for other projects to select.
 
-Trong Gradle hiện đại còn có một vai trò thiết yếu thứ ba:
+In modern Gradle there is also an essential third role:
 
-- **Declarable configuration** (*dependency scope*): là **bucket để khai báo dependency** nhưng bản thân không trực tiếp resolve hay công bố variant. Ví dụ `implementation`, `api` (với `java-library`), `testImplementation`.
+- **Declarable configuration** (*dependency scope*): a **bucket for declaring dependencies** that does not itself directly resolve or publish variants. Examples include `implementation`, `api` (with `java-library`), and `testImplementation`.
 
-**Tư duy đúng:** **declarable → resolvable → consumable variant của project/module phụ thuộc**. Bên consumer chọn variant mà bên producer chào bán theo attributes/capabilities, chứ không nhất thiết chọn theo *tên configuration* giống nhau.
+**The right mental model:** **declarable → resolvable → consumable variant of the target project/module**. The consumer selects a variant offered by the producer based on attributes/capabilities, rather than necessarily matching by identical *configuration names*.
 
-Ví dụ `:app` khai báo `implementation(project(":lib"))`: Gradle dùng `compileClasspath` hoặc `runtimeClasspath` của `:app` để resolve. Bên `:lib`, plugin `java-library` có thể công bố `apiElements` và `runtimeElements`. Gradle sẽ chọn variant thích hợp qua thuộc tính, không yêu cầu `:app` gọi `configurations.getByName("runtimeElements").resolve()` trên project khác.
+For example, `:app` declares `implementation(project(":lib"))`: Gradle uses `:app`'s `compileClasspath` or `runtimeClasspath` to resolve. On `:lib`, the `java-library` plugin can publish `apiElements` and `runtimeElements`. Gradle selects the appropriate variant via attributes without requiring `:app` to call `configurations.getByName("runtimeElements").resolve()` on the other project.
 
-## 2. Ba vai trò configuration và các flags tương ứng
+## 2. Three Configuration Roles and Their Corresponding Flags
 
-Các thuộc tính cốt lõi của `Configuration`:
+Core properties of `Configuration`:
 
-- `canBeDeclared`: có được dùng làm nơi **khai báo dependency** hay không?
-- `canBeResolved`: có được **resolve dependency graph** thành files/artifacts không?
-- `canBeConsumed`: có được **công bố/tiêu thụ bởi project khác** như một outgoing variant không?
+- `canBeDeclared`: can it be used as a place to **declare dependencies**?
+- `canBeResolved`: can it **resolve a dependency graph** into files/artifacts?
+- `canBeConsumed`: can it be **published/consumed by other projects** as an outgoing variant?
 
-| Vai trò | `canBeDeclared` | `canBeResolved` | `canBeConsumed` | Ví dụ |
+| Role | `canBeDeclared` | `canBeResolved` | `canBeConsumed` | Example |
 | --- | --- | --- | --- | --- |
 | Declarable / dependency scope | `true` | `false` | `false` | `implementation`, `testImplementation` |
 | Resolvable / consumer | `false` | `true` | `false` | `compileClasspath`, `runtimeClasspath` |
 | Consumable / producer | `false` | `false` | `true` | `apiElements`, `runtimeElements` |
-| Mixed roles kiểu cũ | Có thể nhiều cờ `true` | Có thể nhiều cờ `true` | Có thể nhiều cờ `true` | Tránh thiết kế mới dạng này |
+| Legacy mixed roles | Multiple flags may be `true` | Multiple flags may be `true` | Multiple flags may be `true` | Avoid this pattern in new designs |
 
-Cơ chế cũ của Gradle từng cho phép configuration đa vai trò, nhưng **best practice hiện nay là một configuration giữ một vai trò rõ ràng**. Điều này giúp tránh resolve nhầm nơi, công bố nhầm classpath nội bộ hoặc tạo ambiguous variant.
+Older Gradle mechanisms allowed multi-role configurations, but **today's best practice is one clear role per configuration**. This prevents resolving in the wrong place, accidentally exposing internal classpaths, or creating ambiguous variants.
 
-### Đọc cú pháp trong Groovy và Kotlin
+### Reading syntax in Groovy and Kotlin
 
-**Kotlin DSL — các thuộc tính trên Configuration đã có:**
+**Kotlin DSL — properties on an existing Configuration:**
 
 ```kotlin
 configurations.named("runtimeClasspath") {
-    // Kotlin DSL property từ các Java boolean getters:
+    // Kotlin DSL property backed by Java boolean getters:
     isCanBeResolved = true
     isCanBeConsumed = false
     isCanBeDeclared = false
 }
 ```
 
-**Groovy DSL — cùng ý nghĩa:**
+**Groovy DSL — same meaning:**
 
 ```groovy
 configurations.named('runtimeClasspath') {
@@ -61,44 +61,44 @@ configurations.named('runtimeClasspath') {
 }
 ```
 
-Các đoạn này **chỉ minh họa tên property** của một configuration có vai trò đã xác lập. **Không cần và không nên sửa cờ của configuration do Java plugin tạo** trong build bình thường. Hãy dùng API factory tương ứng khi bạn tự tạo configuration mới.
+These snippets **only illustrate property names** of a configuration whose role is already established. **You do not need and should not modify the flags of configurations created by the Java plugin** in normal builds. Use the corresponding factory APIs when creating new configurations yourself.
 
-Một số API/cờ đã thay đổi theo đời Gradle; hãy đối chiếu phiên bản **Gradle Wrapper** của dự án khi dùng cú pháp mới.
+Some APIs/flags have changed across Gradle versions; check your project's **Gradle Wrapper** version when using newer syntax.
 
-## 3. Configuration không phải repository, task hay bản thân artifact
+## 3. A Configuration Is Not a Repository, Task, or the Artifact Itself
 
-| Đối tượng | Vai trò |
+| Object | Role |
 | --- | --- |
-| `Configuration` | Gom dependency/attributes/variants và quy định vai trò khai báo, resolve hoặc công bố. |
-| `Dependency` | Một quan hệ “tôi cần module/project/file này”, ví dụ `project(":lib")` hoặc `org.example:tool:1.0`. |
-| `Repository` | Nguồn Gradle tìm metadata và file của external modules, ví dụ Maven Central. |
-| `Task` | Thực hiện công việc như compile, đóng JAR hoặc sinh ZIP. |
-| `Outgoing artifact` | File do producer cung cấp cùng một consumable variant. |
-| `Attribute` | Thuộc tính mô tả nhu cầu/khả năng của variant, như `org.gradle.usage=java-runtime`. |
-| `Capability` | Danh tính chức năng/thành phần mà variant cung cấp, dùng để chọn hoặc giải quyết các nhà cung cấp cạnh tranh. |
+| `Configuration` | Groups dependencies/attributes/variants and defines whether the role is declaring, resolving, or publishing. |
+| `Dependency` | A relationship stating "I need this module/project/file", e.g., `project(":lib")` or `org.example:tool:1.0`. |
+| `Repository` | Source where Gradle finds metadata and files of external modules, e.g., Maven Central. |
+| `Task` | Performs work such as compiling, packaging a JAR, or generating a ZIP. |
+| `Outgoing artifact` | File provided by a producer alongside a consumable variant. |
+| `Attribute` | Property describing a variant's need/capability, such as `org.gradle.usage=java-runtime`. |
+| `Capability` | Functional/component identity provided by a variant, used to select features or resolve competing providers. |
 
-Một **resolvable configuration** tự nó không tải file cho đến khi một thao tác cần resolution xảy ra. Một **consumable configuration** không có nghĩa Gradle lập tức upload JAR lên Maven: nó chỉ công bố outgoing variant cho hệ thống dependency resolution; việc **publish ra repository ngoài** cần plugin/cấu hình phát hành phù hợp.
+A **resolvable configuration** does not itself download files until an operation requiring resolution occurs. A **consumable configuration** does not mean Gradle immediately uploads a JAR to Maven: it only publishes an outgoing variant to the dependency resolution system; **publishing to an external repository** requires appropriate publishing plugins and configuration.
 
-## 4. Dùng Java plugin để thấy ba vai trò trong thực tế
+## 4. Using the Java Plugin to See the Three Roles in Practice
 
-Plugin `java-library` tạo sẵn mô hình tương đối đầy đủ, nên hầu hết dự án Java **không cần tự tạo** `apiElements`, `runtimeElements` hay `compileClasspath`.
+The `java-library` plugin creates a fairly complete model out of the box, so most Java projects **do not need to manually create** `apiElements`, `runtimeElements`, or `compileClasspath`.
 
-| Configuration của Java/Java Library | Vai trò | Ý nghĩa chính |
+| Java / Java Library Configuration | Role | Main meaning |
 | --- | --- | --- |
-| `api` (java-library) | Declarable | Thư viện cần cho public API được công bố tới consumer khi thích hợp. |
-| `implementation` | Declarable | Thư viện dùng trong implementation nội bộ. |
-| `runtimeOnly` | Declarable | Phần phụ thuộc chỉ cần lúc chạy. |
-| `testImplementation` | Declarable | Phần phụ thuộc cho test code. |
-| `compileClasspath` | Resolvable | Tập artifact Gradle cần cho biên dịch Java. |
-| `runtimeClasspath` | Resolvable | Tập artifact cần tại runtime. |
-| `testCompileClasspath` | Resolvable | Classpath biên dịch test. |
-| `testRuntimeClasspath` | Resolvable | Classpath chạy test. |
-| `apiElements` (java-library) | Consumable | Variant API mà consumer có thể dùng để compile. |
-| `runtimeElements` | Consumable | Variant runtime mà consumer có thể dùng khi chạy. |
+| `api` (java-library) | Declarable | Libraries needed for the public API exposed to consumers when appropriate. |
+| `implementation` | Declarable | Libraries used in internal implementation. |
+| `runtimeOnly` | Declarable | Dependencies needed only at runtime. |
+| `testImplementation` | Declarable | Dependencies for test code. |
+| `compileClasspath` | Resolvable | Set of artifacts Gradle needs for Java compilation. |
+| `runtimeClasspath` | Resolvable | Set of artifacts needed at runtime. |
+| `testCompileClasspath` | Resolvable | Test compile classpath. |
+| `testRuntimeClasspath` | Resolvable | Test runtime classpath. |
+| `apiElements` (java-library) | Consumable | API variant that consumers can use to compile against. |
+| `runtimeElements` | Consumable | Runtime variant that consumers can use at execution time. |
 
-Đừng hiểu “`runtimeElements` chứa mọi file mà project tự dùng ở runtime”. Nó là **outgoing variant** thuộc project producer. Phía project cần chạy mã dùng `runtimeClasspath` của **chính mình** để giải quyết dependencies và nhận variant tương thích từ producer.
+Do not think "`runtimeElements` contains every file the project itself uses at runtime." It is an **outgoing variant** belonging to the producer project. The project that needs to run code uses **its own** `runtimeClasspath` to resolve dependencies and receive compatible variants from producers.
 
-### 4.1. Hình dung hai phía
+### 4.1. Visualizing both sides
 
 ```text
 Project :app (consumer)                     Project :lib (producer)
@@ -113,51 +113,51 @@ Project :app (consumer)                     Project :lib (producer)
 │   Java compiler        │                │ runtimeElements          │
 │                        │  --select----> │      [consumable]        │
 │  runtimeClasspath      │   attributes   │                          │
-│     [resolvable]        │                │ outputs của :lib         │
+│     [resolvable]        │                │ outputs of :lib          │
 └─────────────────────────┘                └──────────────────────────┘
 ```
 
-Đây là mô hình giải thích. Trong Gradle thực tế có thể có **secondary variants** như thư mục class thay vì JAR, variant bổ sung do plugin tạo, và nhiều bước metadata/attribute matching. Không nên khẳng định mỗi lần compile đều bắt buộc tạo file `lib.jar`.
+This is an explanatory model. In real Gradle builds there can be **secondary variants** such as a classes directory instead of a JAR, additional plugin-created variants, and multiple metadata/attribute matching steps. Do not assert that every compile always requires producing `lib.jar`.
 
-## 5. Làm thế nào resolvable configuration chọn consumable variant?
+## 5. How Does a Resolvable Configuration Select a Consumable Variant?
 
-Gradle áp dụng **variant-aware dependency resolution**. Một *consumer* có những attributes yêu cầu, còn mỗi *producer variant* công bố một tập attributes/capabilities. Gradle tìm những variant **tương thích**, sau đó dùng các quy tắc lựa chọn/disambiguation khi có nhiều ứng viên.
+Gradle applies **variant-aware dependency resolution**. A *consumer* has requested attributes, while each *producer variant* publishes a set of attributes/capabilities. Gradle finds **compatible** variants and then applies selection/disambiguation rules when multiple candidates exist.
 
-Các attributes của hệ sinh thái JVM thường gặp:
+Common JVM ecosystem attributes:
 
-| Attribute | Giá trị ví dụ | Ý nghĩa |
+| Attribute | Example values | Meaning |
 | --- | --- | --- |
-| `org.gradle.usage` | `java-api`, `java-runtime` | Consumer cần API cho compile hay runtime. |
-| `org.gradle.category` | `library`, `documentation`, `platform` | Loại thành phần. |
-| `org.gradle.libraryelements` | `jar`, `classes` | Hình thức artifact thư viện. |
-| `org.gradle.dependency.bundling` | `external`, `embedded` | Cách các dependency được đóng gói/sử dụng. |
-| `org.gradle.jvm.version` | `17` | Mức Java compatibility của variant. |
-| Custom attribute | `com.example.artifact.kind=report` | Phân biệt artifact chuyên biệt do team quy định. |
+| `org.gradle.usage` | `java-api`, `java-runtime` | Whether the consumer needs the API for compile or runtime. |
+| `org.gradle.category` | `library`, `documentation`, `platform` | Component category. |
+| `org.gradle.libraryelements` | `jar`, `classes` | Form of the library artifact. |
+| `org.gradle.dependency.bundling` | `external`, `embedded` | How dependencies are packaged/used. |
+| `org.gradle.jvm.version` | `17` | Java compatibility level of the variant. |
+| Custom attribute | `com.example.artifact.kind=report` | Distinguishes specialized artifacts defined by a team. |
 
-**Hai điểm cần tránh nhầm:**
+**Two common misconceptions to avoid:**
 
-1. **Tên configuration không phải quy tắc matching chính.** `runtimeClasspath` ở consumer không nhất thiết khớp “theo tên” với `runtimeElements`. Gradle chọn theo attributes/capability và quy tắc của ecosystem.
-2. **Thuộc tính không chỉ so sánh chuỗi tuyệt đối.** Một số thuộc tính có quy tắc tương thích và ưu tiên, chẳng hạn các semantics của `Usage` trong hệ sinh thái Java. Đối với custom attribute kiểu String chưa định nghĩa rules, có thể coi một giá trị khác là không tương thích; muốn fallback phải khai báo rule phù hợp.
+1. **Configuration names are not the primary matching rule.** `runtimeClasspath` on the consumer does not match "by name" with `runtimeElements`. Gradle selects by attributes/capabilities and ecosystem rules.
+2. **Attribute matching is not just exact string equality.** Some attributes have compatibility and preference rules, such as `Usage` semantics in the Java ecosystem. For a custom String attribute without defined rules, a different value is treated as incompatible; to allow fallbacks, declare appropriate rules.
 
-Với một module có hai variant `apiElements` và `runtimeElements`, compile thường yêu cầu `java-api` còn runtime yêu cầu `java-runtime`. Gradle dùng metadata của producer và yêu cầu của consumer để chọn.
+With a module offering `apiElements` and `runtimeElements`, compilation typically requests `java-api` while runtime requests `java-runtime`. Gradle uses producer metadata and consumer requirements to choose.
 
-### 5.1. Capability khác attribute
+### 5.1. Capability differs from attribute
 
-Attribute mô tả *đặc tính variant*, còn capability giúp biểu diễn *chức năng được cung cấp*. Một module thường có default capability dựa trên group/name/version. Variant cũng có thể khai báo capability thêm để biểu diễn tính năng, hoặc tránh chọn đồng thời hai implementation cạnh tranh.
+Attributes describe *variant characteristics*, whereas capabilities express the *feature/functionality provided*. A module usually has a default capability based on group/name/version. A variant can also declare additional capabilities to represent features or prevent two competing implementations from being selected simultaneously.
 
-**Không phải mỗi consumable configuration có một capability độc lập tự động.** Các variant cùng component thường chia sẻ default capability. Nếu có nhiều outgoing variant cùng attributes và capabilities, Gradle có thể không phân biệt được. Hãy thiết kế variant riêng có attributes có ý nghĩa, hoặc capability riêng khi chức năng thực sự khác.
+**Not every consumable configuration automatically gets an independent capability.** Variants of the same component typically share the default capability. If multiple outgoing variants share identical attributes and capabilities, Gradle may be unable to distinguish them. Design distinct variants with meaningful attributes, or separate capabilities when the functionality truly differs.
 
-## 6. Tạo configuration theo vai trò bằng factory API
+## 6. Creating Role-Specific Configurations with Factory APIs
 
-Trong những phiên bản Gradle mới, `ConfigurationContainer` có các factory theo vai trò:
+In recent Gradle versions, `ConfigurationContainer` provides role-specific factories:
 
-- `configurations.dependencyScope("...")` tạo **declarable** configuration.
-- `configurations.resolvable("...")` tạo **resolvable** configuration.
-- `configurations.consumable("...")` tạo **consumable** configuration.
+- `configurations.dependencyScope("...")` creates a **declarable** configuration.
+- `configurations.resolvable("...")` creates a **resolvable** configuration.
+- `configurations.consumable("...")` creates a **consumable** configuration.
 
-Các factory này được tài liệu Gradle ghi là **incubating APIs** tại thời điểm viết, nên phải kiểm tra version Wrapper trước khi sử dụng trong build/plugin cần hỗ trợ nhiều phiên bản.
+These factories are documented by Gradle as **incubating APIs** at the time of writing, so check your Wrapper version before using them in builds/plugins that need to support multiple versions.
 
-**Kotlin DSL — minh họa một bộ configuration tùy biến:**
+**Kotlin DSL — illustrating a custom set of configurations:**
 
 ```kotlin
 val reportDependencies =
@@ -183,29 +183,29 @@ def reportFiles = configurations.resolvable('reportFiles') {
 configurations.consumable('reportElements')
 ```
 
-Ở đây cả ba tên thuộc project hiện tại và **chỉ biểu diễn role**, chưa đủ để một quy trình share file hoạt động. Một resolvable configuration cần dependencies/attributes phù hợp; một consumable configuration cần **attributes và outgoing artifact** phù hợp. Phần thực hành bên dưới sẽ bổ sung đủ các thành phần.
+Here all three names belong to the current project and **only express roles**; they are not yet enough for a file-sharing workflow to operate. A resolvable configuration needs appropriate dependencies/attributes; a consumable configuration needs **attributes and outgoing artifacts**. The hands-on section below adds all remaining parts.
 
-### 6.1. Vì sao dùng extendsFrom?
+### 6.1. Why use extendsFrom?
 
-`extendsFrom` làm một configuration **thừa hưởng dependency declarations** và một số thông tin của configuration được kế thừa. Trong ví dụ:
+`extendsFrom` makes one configuration **inherit dependency declarations** and some information from the extended configuration. In the example:
 
 ```text
 reportDependencies (declarable)
        |
-       | extendsFrom — đọc từ góc nhìn reportFiles
+       | extendsFrom — read from reportFiles's perspective
        v
 reportFiles (resolvable)
        |
-       +-- resolve thành các artifacts/files
+       +-- resolve into artifacts/files
 ```
 
-`extendsFrom` không làm hai configuration thành **cùng một** và **không tự sao chép attribute yêu cầu** của consumer. Nó cũng không thay thế việc công bố artifact ở producer. Bạn phải định nghĩa nhiệm vụ/ràng buộc rõ ràng cho từng phía.
+`extendsFrom` does not merge the two configurations into **the same object**, nor does it **automatically copy requested attributes** of the consumer. Neither does it replace publishing artifacts on the producer. You must define responsibilities and constraints clearly on each side.
 
-Một sai lầm thường gặp là gọi `reportDependencies.resolve()`: đây là declarable configuration, không có vai trò resolve. Hãy dùng resolvable configuration `reportFiles` sau khi nó đã kế thừa dependency declarations.
+A common mistake is calling `reportDependencies.resolve()`: it is a declarable configuration without the resolve role. Use the resolvable configuration `reportFiles` after it has inherited the dependency declarations.
 
-### 6.2. Dùng API cũ khi cần tương thích
+### 6.2. Using older APIs when compatibility is needed
 
-Với Gradle version không có factory theo vai trò, có thể đăng ký configuration rồi **chỉ rõ các cờ**, ví dụ:
+For Gradle versions without role-based factories, you can register a configuration and **explicitly set its flags**, for example:
 
 **Kotlin:**
 
@@ -227,15 +227,15 @@ def reportFiles = configurations.register('reportFiles') {
 }
 ```
 
-Các đoạn trên là ví dụ **định nghĩa role**, chưa đủ để resolve một project dependency. Phải cấu hình dependencies, attributes, và producer variants như những phần kế tiếp.
+These snippets only **define the role** and are not enough to resolve a project dependency. You must configure dependencies, attributes, and producer variants as shown in the next sections.
 
-**Không dùng `configurations.create("runtimeElements")` khi plugin `java-library` đã tạo configuration cùng tên.** Đừng tự đăng ký trùng; dùng `configurations.named("runtimeElements")` để cấu hình thêm nếu thật sự cần.
+**Do not call `configurations.create("runtimeElements")` when the `java-library` plugin has already created a configuration with that name.** Do not register duplicates; use `configurations.named("runtimeElements")` to configure it further if truly needed.
 
-## 7. Ví dụ đầy đủ thứ nhất: Java 17 library và application
+## 7. First Complete Example: Java 17 Library and Application
 
-Ví dụ này minh họa Gradle tự tạo các configuration tiêu chuẩn. Nó chạy bằng core plugins, không cần Maven Central hay dependency ngoài.
+This example demonstrates standard configurations created automatically by Gradle. It runs using core plugins without Maven Central or external dependencies.
 
-### 7.1. Cấu trúc
+### 7.1. Structure
 
 ```text
 java-variants-lab/
@@ -321,9 +321,9 @@ public final class Main {
 }
 ```
 
-### 7.2. Chạy và đối chiếu
+### 7.2. Run and verify
 
-Dùng Gradle Wrapper của project và JDK/toolchain tương thích Java 17. Nếu project mới chưa có Wrapper nhưng đã cài Gradle, chạy `gradle wrapper` ở root một lần để tạo Wrapper.
+Use the project's Gradle Wrapper and a compatible Java 17 JDK/toolchain. If a new project has no Wrapper yet but Gradle is installed, run `gradle wrapper` at the root once to generate the Wrapper.
 
 ```bash
 ./gradlew :lib:outgoingVariants --variant apiElements
@@ -334,33 +334,33 @@ Dùng Gradle Wrapper của project và JDK/toolchain tương thích Java 17. N�
 ./gradlew -q :app:run
 ```
 
-Windows dùng `gradlew.bat`. Với `:app:run`, **stdout của chương trình Java**:
+On Windows, use `gradlew.bat`. For `:app:run`, **the Java program's stdout** is:
 
 ```text
 Hello from lib
 ```
 
-### 7.3. Từng lệnh chứng minh điều gì?
+### 7.3. What does each command prove?
 
-- `:lib:outgoingVariants --variant apiElements` cho thấy **variant API** mà `:lib` cung cấp, gồm các attributes như `org.gradle.usage=java-api`, capabilities và artifacts.
-- `:lib:outgoingVariants --variant runtimeElements` cho thấy **variant runtime** của producer. Attributes thường bao gồm `java-runtime` và mức JVM compatibility.
-- `:app:resolvableConfigurations --configuration compileClasspath` cho thấy **resolvable configuration** của app và attributes yêu cầu.
-- `:app:resolvableConfigurations --configuration runtimeClasspath` làm tương tự cho runtime.
-- `:app:dependencies --configuration runtimeClasspath` cho biết dependency graph, trong đó `:lib` là project dependency.
-- `:app:run` thực thi ứng dụng; Gradle chọn artifact/variant phù hợp và đảm bảo task producer cần thiết được chạy.
+- `:lib:outgoingVariants --variant apiElements` shows the **API variant** provided by `:lib`, including attributes like `org.gradle.usage=java-api`, capabilities, and artifacts.
+- `:lib:outgoingVariants --variant runtimeElements` shows the producer's **runtime variant**. Attributes typically include `java-runtime` and JVM compatibility level.
+- `:app:resolvableConfigurations --configuration compileClasspath` shows the app's **resolvable configuration** and requested attributes.
+- `:app:resolvableConfigurations --configuration runtimeClasspath` does the same for runtime.
+- `:app:dependencies --configuration runtimeClasspath` shows the dependency graph, where `:lib` is a project dependency.
+- `:app:run` executes the application; Gradle selects the appropriate artifact/variant and ensures required producer tasks run.
 
-**Không cần tự gọi `:lib:jar` trong build script của app**: project dependency và variant model giúp Gradle nối các producer tasks phù hợp. Ở một số trường hợp compile có thể tiêu thụ **classes directory secondary variant** thay vì JAR; điều này không làm thay đổi vai trò `apiElements` như một outgoing variant.
+**There is no need to invoke `:lib:jar` directly from the app's build script**: the project dependency and variant model let Gradle wire the appropriate producer tasks. In some cases compilation may consume the **classes directory secondary variant** instead of the JAR; this does not change `apiElements`'s role as an outgoing variant.
 
-### 7.4. Phiên bản Groovy DSL tương đương
+### 7.4. Equivalent Groovy DSL version
 
-Thay file settings bằng `settings.gradle`:
+Replace the settings file with `settings.gradle`:
 
 ```groovy
 rootProject.name = 'java-variants-lab'
 include 'lib', 'app'
 ```
 
-Thay `lib/build.gradle.kts` bằng `lib/build.gradle`:
+Replace `lib/build.gradle.kts` with `lib/build.gradle`:
 
 ```groovy
 plugins {
@@ -374,7 +374,7 @@ java {
 }
 ```
 
-Thay `app/build.gradle.kts` bằng `app/build.gradle`:
+Replace `app/build.gradle.kts` with `app/build.gradle`:
 
 ```groovy
 plugins {
@@ -396,20 +396,20 @@ dependencies {
 }
 ```
 
-Hai file Java **giữ nguyên**. Chỉ dùng một phiên bản Gradle DSL cho từng build script trong bài tập, không ghép hai khối `plugins` của Groovy và Kotlin vào cùng file.
+The two Java files **stay unchanged**. Use only one Gradle DSL flavor per build script in the exercise; do not mix Groovy and Kotlin `plugins` blocks in the same file.
 
-## 8. Ví dụ đầy đủ thứ hai: custom consumable ZIP → resolvable configuration
+## 8. Second Complete Example: Custom Consumable ZIP → Resolvable Configuration
 
-Phần này cho thấy **tự tạo** một artifact variant, thay vì dùng mô hình Java plugin có sẵn.
+This section shows how to **create your own** artifact variant instead of using the built-in Java plugin model.
 
-Bài tập có hai project:
+The exercise has two projects:
 
-- `:producer` cung cấp một file ZIP chứa `report.txt` trên **consumable configuration** `reportElements`.
-- `:consumer` khai báo project dependency vào **declarable** `reportDependencies`, rồi resolve bằng **resolvable** `reportFiles` và đọc ZIP.
+- `:producer` provides a ZIP file containing `report.txt` on the **consumable configuration** `reportElements`.
+- `:consumer` declares a project dependency in the **declarable** `reportDependencies`, then resolves it via the **resolvable** `reportFiles` and reads the ZIP.
 
-Để chọn đúng variant, cả producer và consumer dùng một custom attribute `com.example.artifact.kind` có giá trị `report`. Vì chỉ có một consumable configuration trong producer demo, quy tắc matching khá đơn giản. Đây là ví dụ thực hành trên Gradle hiện đại có hỗ trợ factory `dependencyScope`, `resolvable`, `consumable`.
+To select the right variant, both producer and consumer use a custom attribute `com.example.artifact.kind` with value `report`. Since the demo producer has only one consumable configuration, matching rules are straightforward. This is a hands-on example on modern Gradle supporting the `dependencyScope`, `resolvable`, and `consumable` factories.
 
-### 8.1. Cấu trúc và file nguồn
+### 8.1. Structure and source files
 
 ```text
 roles-lab/
@@ -421,7 +421,7 @@ roles-lab/
     └── build.gradle.kts
 ```
 
-`producer/report.txt` chứa đúng một dòng:
+`producer/report.txt` contains a single line:
 
 ```text
 REPORT_OK
@@ -434,7 +434,7 @@ rootProject.name = "roles-lab"
 include(":producer", ":consumer")
 ```
 
-### 8.2. Producer Kotlin DSL — đăng ký task và công bố variant
+### 8.2. Producer Kotlin DSL — register task and publish variant
 
 `producer/build.gradle.kts`:
 
@@ -445,35 +445,35 @@ import org.gradle.api.tasks.bundling.Zip
 val reportKind =
     Attribute.of("com.example.artifact.kind", String::class.java)
 
-// Task tạo ZIP từ report.txt thuộc chính project producer.
+// Task creating a ZIP from report.txt belonging to the producer project itself.
 val reportBundle = tasks.register<Zip>("reportBundle") {
     archiveFileName.set("report.zip")
     destinationDirectory.set(layout.buildDirectory.dir("bundles"))
     from(layout.projectDirectory.file("report.txt"))
 }
 
-// Outgoing variant cho project khác sử dụng.
+// Outgoing variant for other projects to consume.
 configurations.consumable("reportElements") {
     attributes {
         attribute(reportKind, "report")
     }
 }
 
-// Gắn artifact của task Zip vào consumable configuration.
+// Attach the Zip task's artifact to the consumable configuration.
 artifacts {
     add("reportElements", reportBundle)
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `reportBundle` là `TaskProvider<Zip>`. Nó tạo `build/bundles/report.zip` khi được yêu cầu.
-2. `configurations.consumable("reportElements")` công bố một variant, không dùng để resolve file ở chính producer.
-3. `attribute(reportKind, "report")` cho biết variant đại diện cho loại artifact `report`.
-4. `artifacts.add("reportElements", reportBundle)` gắn output của task Zip vào outgoing variant, để Gradle biết task sản xuất artifact khi consumer cần nó. Đây không phải lệnh publish lên Maven Central.
-5. Vì không áp dụng `java-library` trong project producer của demo, nó không phát sinh thêm các variant Java như `apiElements` và `runtimeElements` gây khó phân biệt cho bài tập.
+1. `reportBundle` is a `TaskProvider<Zip>`. It produces `build/bundles/report.zip` when requested.
+2. `configurations.consumable("reportElements")` publishes a variant, not used to resolve files in the producer itself.
+3. `attribute(reportKind, "report")` indicates the variant represents artifact kind `report`.
+4. `artifacts.add("reportElements", reportBundle)` attaches the Zip task output to the outgoing variant so Gradle knows which task produces the artifact when a consumer needs it. This is not a command to publish to Maven Central.
+5. Because `java-library` is not applied in this demo producer project, it does not generate extra Java variants like `apiElements` and `runtimeElements` that could obscure the exercise.
 
-### 8.3. Consumer Kotlin DSL — khai báo và resolve
+### 8.3. Consumer Kotlin DSL — declare and resolve
 
 `consumer/build.gradle.kts`:
 
@@ -484,11 +484,11 @@ import java.util.zip.ZipFile
 val reportKind =
     Attribute.of("com.example.artifact.kind", String::class.java)
 
-// Nơi chỉ khai báo dependency.
+// Place solely for declaring dependencies.
 val reportDependencies =
     configurations.dependencyScope("reportDependencies")
 
-// Nơi thật sự resolve dependency thành file.
+// Place that actually resolves dependencies into files.
 val reportFiles = configurations.resolvable("reportFiles") {
     extendsFrom(reportDependencies.get())
 
@@ -497,13 +497,13 @@ val reportFiles = configurations.resolvable("reportFiles") {
     }
 }
 
-// Project dependency nằm ở dependency scope; không add trực tiếp vào
-// outgoing configuration của producer.
+// Project dependency goes into the dependency scope; do not add directly
+// to the producer's outgoing configuration.
 dependencies {
     add("reportDependencies", project(":producer"))
 }
 
-// Chỉ đọc ZIP ở execution time sau khi Gradle resolve artifacts.
+// Read the ZIP only at execution time after Gradle resolves artifacts.
 tasks.register("showReport") {
     val incoming = reportFiles.get()
     inputs.files(incoming)
@@ -523,19 +523,19 @@ tasks.register("showReport") {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `reportDependencies` đóng vai trò **declarable**: tập hợp project dependency `:producer`.
-2. `reportFiles` đóng vai trò **resolvable**; `extendsFrom(reportDependencies.get())` khiến nó nhận dependency declarations từ bucket.
-3. `reportFiles` yêu cầu attribute `com.example.artifact.kind=report`. Gradle chọn outgoing variant của `:producer` có attribute tương thích.
-4. `inputs.files(incoming)` khai báo file đầu vào cho task và giữ thông tin dependency gắn với outgoing artifact. Gradle nhận biết task `:producer:reportBundle` cần chạy trước khi consumer dùng ZIP.
-5. `ZipFile` là API JDK. Đoạn thực thi đọc mục `report.txt` từ ZIP và in nội dung; không phụ thuộc thư viện Java tải từ mạng.
+1. `reportDependencies` acts as **declarable**: collects the `:producer` project dependency.
+2. `reportFiles` acts as **resolvable**; `extendsFrom(reportDependencies.get())` causes it to receive dependency declarations from the bucket.
+3. `reportFiles` requests attribute `com.example.artifact.kind=report`. Gradle selects the `:producer` outgoing variant with a matching attribute.
+4. `inputs.files(incoming)` declares task input files and preserves dependency tracking tied to the outgoing artifact. Gradle recognizes that `:producer:reportBundle` must run before the consumer reads the ZIP.
+5. `ZipFile` is a JDK API. The execution block reads `report.txt` from the ZIP and prints its content without needing any Java libraries downloaded from the network.
 
-**Lưu ý về configuration cache:** ví dụ dùng `doLast` đơn giản để minh họa quy trình, chưa phải custom task type chuẩn hóa cho dự án production. Với build lớn cần configuration cache và build cache nghiêm ngặt, nên tạo task class có `@InputFile`, `RegularFileProperty`, `@TaskAction` rồi nối input từ output/provider của producer.
+**Note on configuration cache:** the example uses a simple `doLast` to illustrate the flow, rather than a standardized custom task type for production builds. For large builds requiring strict configuration cache and build cache compatibility, create a task class with `@InputFile`, `RegularFileProperty`, and `@TaskAction`, then wire inputs from the producer's outputs/providers.
 
-### 8.4. Chạy và kết quả
+### 8.4. Run and output
 
-Từ `roles-lab` có Wrapper:
+From `roles-lab` with the Wrapper:
 
 ```bash
 ./gradlew :producer:outgoingVariants --variant reportElements
@@ -544,19 +544,19 @@ Từ `roles-lab` có Wrapper:
 ./gradlew -q :consumer:showReport
 ```
 
-Stdout từ action `showReport`:
+Stdout from the `showReport` action:
 
 ```text
 Report: REPORT_OK
 ```
 
-Artifact được ghi ở `producer/build/bundles/report.zip` theo mặc định. Một consumer **không cần tự biết đường dẫn** đó trong build script: nó yêu cầu project `:producer` và variant `report`; Gradle dùng artifact metadata của producer.
+The artifact is written to `producer/build/bundles/report.zip` by default. A consumer **does not need to hardcode that path** in its build script: it requests project `:producer` and variant `report`; Gradle uses the producer's artifact metadata.
 
-Có thể xác nhận nội dung ZIP bằng một chương trình unzip ngoài nếu muốn, nhưng bài học không phụ thuộc hệ điều hành có sẵn lệnh `unzip`.
+You can inspect the ZIP contents with an external unzip program if desired, though the lesson does not depend on the OS having an `unzip` command.
 
-### 8.5. Tương đương Groovy DSL
+### 8.5. Equivalent Groovy DSL
 
-Dùng **`settings.gradle`** (thay thế settings Kotlin):
+Use **`settings.gradle`** (replacing Kotlin settings):
 
 ```groovy
 rootProject.name = 'roles-lab'
@@ -631,61 +631,61 @@ tasks.register('showReport') {
 }
 ```
 
-File `report.txt` không đổi. Kết quả tác vụ Groovy cũng là `Report: REPORT_OK`. Hãy dùng **một** cặp settings/build script theo DSL đã chọn để tránh xung đột khi thực hành.
+`report.txt` remains unchanged. The Groovy task output is also `Report: REPORT_OK`. Use **one** pair of settings/build scripts matching your chosen DSL to avoid conflicts during practice.
 
-## 9. Producer có thể công bố nhiều variants
+## 9. A Producer Can Publish Multiple Variants
 
-Trong thư viện Java, `apiElements` và `runtimeElements` là ví dụ có sẵn về nhiều variants của cùng một component. Một project tùy biến cũng có thể cung cấp:
+In a Java library, `apiElements` and `runtimeElements` are built-in examples of multiple variants of the same component. A custom project can also provide:
 
-- ZIP chứa báo cáo dạng thô.
-- ZIP báo cáo đã chuẩn hóa.
-- JAR dành cho runtime Java 17.
-- Một variant có tính năng bổ sung và capability riêng.
+- A ZIP containing raw reports.
+- A ZIP of normalized reports.
+- A JAR targeting Java 17 runtime.
+- A variant with an additional feature and separate capability.
 
-Mỗi consumable configuration cần được thiết kế với **attributes khác biệt có ý nghĩa**, và khi thích hợp **capabilities** để consumer có thể chọn đúng sản phẩm. Không đăng ký hai consumable variants cùng attribute set và capability mà không có cách phân biệt; Gradle có thể báo lỗi/ambiguous matching.
+Each consumable configuration should be designed with **meaningfully distinct attributes**, and where appropriate **capabilities**, so consumers can select the right product. Do not register two consumable variants with the exact same attribute set and capability without a way to distinguish them; Gradle can report errors or ambiguous matching.
 
-**Không lạm dụng “thêm một configuration = thêm một variant có thể tìm thấy”.** Nếu chưa gắn artifact hoặc metadata/attributes phù hợp, consumer có thể không có artifact hữu ích để lấy, hoặc không tìm được matching variant.
+**Do not fall into thinking "adding a configuration = adding a discoverable variant."** Without attached artifacts or proper metadata/attributes, consumers may have no useful artifact to retrieve or may fail to find a matching variant.
 
-### 9.1. Thay đổi thử attribute để quan sát lỗi
+### 9.1. Experiment by changing an attribute to observe the error
 
-Trong ví dụ `roles-lab`, nếu bạn chỉ đổi consumer:
+In `roles-lab`, if you change only the consumer:
 
 ```kotlin
-// Trong consumer/reportFiles attributes (thay cho "report"):
+// In consumer/reportFiles attributes (replacing "report"):
 attribute(reportKind, "something-else")
 ```
 
-nhưng producer vẫn công bố `"report"`, việc resolve `reportFiles` sẽ không tìm được outgoing variant khớp theo custom attribute như dự kiến. Bạn có thể thấy thông báo kiểu **No matching variant of project :producer** hoặc mô tả attributes không tương thích. Đây là bài thử lỗi, **không phải cấu hình đúng**. Hãy đổi về `"report"` sau khi quan sát.
+while the producer still publishes `"report"`, resolving `reportFiles` will fail to find an outgoing variant matching the custom attribute as expected. You will see a message like **No matching variant of project :producer** or a description of incompatible attributes. This is an error experiment, **not a valid configuration**. Change it back to `"report"` after observing.
 
-### 9.2. Không dùng targetConfiguration như thiết kế mặc định
+### 9.2. Do not use targetConfiguration as a default design
 
-Trong build cũ có thể thấy ý định ép consumer chọn configuration theo tên, ví dụ target configuration của dependency. Cách đó đi ngược tinh thần variant-aware matching và dễ làm mất compatibility rules/metadata. Với custom artifacts, ưu tiên khai báo attributes/capability có ý nghĩa hai phía thay vì buộc consumer biết tên một configuration nội bộ.
+Older builds sometimes tried forcing the consumer to select a configuration by name, such as setting a dependency's target configuration. That goes against variant-aware matching and easily loses compatibility rules and metadata. For custom artifacts, prefer declaring meaningful attributes/capabilities on both sides rather than forcing consumers to know internal configuration names.
 
-## 10. Consumable không đồng nghĩa “tải được như FileCollection”
+## 10. Consumable Does Not Mean "Loadable Like a FileCollection"
 
-Sai lầm thường gặp là muốn lấy artifact của chính project bằng cách gọi `files`/`resolve` trên consumable configuration:
+A common mistake is trying to obtain the project's own artifacts by calling `files` or `resolve` on a consumable configuration:
 
 ```kotlin
-// Mã minh họa lỗi về vai trò; không chạy:
+// Code illustrating a role error; do not run:
 val outgoing = configurations.named("reportElements").get()
-val files = outgoing.resolve() // reportElements không resolvable
+val files = outgoing.resolve() // reportElements is not resolvable
 ```
 
-`reportElements` dùng để công bố artifact; muốn kiểm tra nó, xem `outgoingVariants` hoặc `outgoing.artifacts`. Nếu muốn task cùng project dùng file đã tạo, thông thường hãy truyền **output property/TaskProvider của task producer** thay vì bắt một consumable configuration tự resolve.
+`reportElements` exists to publish artifacts; to inspect it, use `outgoingVariants` or `outgoing.artifacts`. If a task in the same project needs the generated file, usually pass the **producer task's output property / TaskProvider** instead of forcing a consumable configuration to resolve itself.
 
-Ngược lại:
+Conversely:
 
 ```kotlin
-// Mã minh họa lỗi về vai trò; không chạy:
+// Code illustrating a role error; do not run:
 val incoming = configurations.named("reportFiles").get()
-incoming.outgoing.artifact("output.zip") // Không nên dùng resolvable làm outgoing variant.
+incoming.outgoing.artifact("output.zip") // Do not use a resolvable config as an outgoing variant.
 ```
 
-`reportFiles` tồn tại để nhận dependency graph và resolution. Nếu muốn cung cấp output cho project khác, hãy tạo **một consumable configuration riêng**.
+`reportFiles` exists to receive a dependency graph and resolve it. If you want to provide an output to other projects, create **a separate consumable configuration**.
 
-## 11. Declarable cũng không nên resolve trực tiếp
+## 11. Declarable Should Not Be Resolved Directly Either
 
-Ví dụ Java:
+Java example:
 
 ```kotlin
 dependencies {
@@ -693,158 +693,158 @@ dependencies {
 }
 ```
 
-Ở đây `implementation` chỉ là bucket khai báo. Nếu bạn cố gọi:
+Here `implementation` is solely a declaration bucket. If you try calling:
 
 ```kotlin
-// Không phải cách đúng; chỉ minh họa lỗi:
+// Incorrect approach; only illustrates the error:
 val files = configurations.getByName("implementation").resolve()
 ```
 
-Gradle sẽ phản đối vì `implementation` được thiết kế **không resolvable**. Để lấy classpath, xem `compileClasspath` hoặc `runtimeClasspath` của project. Việc `implementation` không resolvable **không có nghĩa** Java plugin “không dùng dependency”: các resolvable configurations đã được nối `extendsFrom` để tập hợp dependency.
+Gradle will reject it because `implementation` is designed to be **non-resolvable**. To get a classpath, inspect the project's `compileClasspath` or `runtimeClasspath`. That `implementation` is not resolvable **does not mean** the Java plugin "ignores the dependency": the resolvable configurations already extend it via `extendsFrom` to collect dependencies.
 
-`dependencies { implementation(...) }` và `configurations { implementation { ... } }` cũng có ý nghĩa khác nhau: một bên **khai báo dependency** vào configuration, bên kia **cấu hình chính đối tượng Configuration**.
+`dependencies { implementation(...) }` and `configurations { implementation { ... } }` also mean different things: one **declares dependencies** into the configuration, while the other **configures the Configuration object itself**.
 
-## 12. Thời điểm resolution và ảnh hưởng đến hiệu năng
+## 12. Resolution Timing and Performance Impact
 
-Khi build script chạy giai đoạn configuration, nên tránh **resolve toàn bộ classpath ngay lập tức** chỉ để kiểm tra một filename:
+When build scripts execute during the configuration phase, avoid **resolving an entire classpath eagerly** just to check a filename:
 
 ```kotlin
-// Không khuyến nghị ở cấp build script:
+// Not recommended at top level of a build script:
 val jars = configurations.getByName("runtimeClasspath").files
 ```
 
-Truy cập `files` có thể kích hoạt dependency resolution ngay trong giai đoạn cấu hình. Điều này khiến Gradle phải tải metadata/artifact quá sớm, tăng thời gian cấu hình và có thể ảnh hưởng configuration cache.
+Accessing `.files` can trigger dependency resolution right during configuration. This forces Gradle to download metadata/artifacts prematurely, increases configuration time, and can break configuration cache compatibility.
 
-Thực hành tốt hơn:
+Better practices:
 
-- Giữ `TaskProvider` và `Configuration`/`FileCollection` như giá trị cấu hình cho task.
-- Khai báo input/output chính xác; Gradle resolve khi task cần.
-- Với custom task production, dùng `ConfigurableFileCollection`, `@Classpath` hoặc `@InputFiles`, và provider/task wiring thay vì `.files` ở cấp script.
-- Không làm `configurations.all { ... }` chỉ để áp cùng thay đổi; dùng `configurations.configureEach { ... }` hoặc `configurations.named("...")`.
-- Không lạm dụng `getByName` để ép hiện thực hóa mọi configuration khi chỉ cần đăng ký configuration action.
+- Keep `TaskProvider` and `Configuration`/`FileCollection` as configuration values passed to tasks.
+- Declare inputs/outputs accurately; Gradle resolves when the task actually needs them.
+- For production custom tasks, use `ConfigurableFileCollection`, `@Classpath` or `@InputFiles`, and provider/task wiring instead of `.files` at script level.
+- Avoid `configurations.all { ... }` just to apply uniform changes; use `configurations.configureEach { ... }` or `configurations.named("...")`.
+- Avoid overusing `getByName` to force realization of every configuration when registering a configuration action suffices.
 
-**Phân biệt hai mức lazy:** *configuration realization* là tạo/cấu hình đối tượng Configuration; *dependency resolution* là tính graph/đọc metadata, thường tốn mạng và có thể tải artifacts. Một `Configuration` đã được realized chưa chắc đã resolve dependency.
+**Distinguish two levels of laziness:** *configuration realization* creates/configures the Configuration object; *dependency resolution* computes the graph and reads metadata, often involving network calls and artifact downloads. A `Configuration` that has been realized has not necessarily resolved its dependencies.
 
-## 13. Repository và dependency graph: cái gì có và cái gì không?
+## 13. Repositories and the Dependency Graph: What Is Needed and What Is Not?
 
-Một resolvable configuration có thể chứa:
+A resolvable configuration can contain:
 
-- External module dependencies như `"org.apache.commons:commons-lang3:3.17.0"`, cần repository thích hợp.
-- Project dependency như `project(":producer")`, dùng outgoing variants của project đó.
-- Local file dependency, dùng FileCollection, không đi qua Maven repository theo nghĩa module resolution.
+- External module dependencies like `"org.apache.commons:commons-lang3:3.17.0"`, which require an appropriate repository.
+- Project dependencies like `project(":producer")`, which use that project's outgoing variants.
+- Local file dependencies, using FileCollection, which do not go through a Maven repository in the sense of module resolution.
 
-**Consumable configuration của project không tự cần Maven repository để một project khác trong cùng build chọn variant.** Với bài `roles-lab`, project dependency và ZIP đều ở local build; không cần `mavenCentral()`.
+**A project's consumable configuration does not itself require a Maven repository for another project in the same build to select its variant.** In `roles-lab`, both the project dependency and the ZIP are in the local build; no `mavenCentral()` is needed.
 
-Ngược lại, nếu khai báo external module trong declarable scope, một resolvable configuration kế thừa scope đó sẽ cần kho chứa module khi Gradle thực hiện resolution. **Plugin repositories** phục vụ một nhu cầu khác, không tự bổ sung kho cho external module dependencies.
+Conversely, if you declare an external module in a declarable scope, a resolvable configuration extending that scope will require a module repository when Gradle performs resolution. **Plugin repositories** serve a different purpose and do not automatically supply repositories for external module dependencies.
 
-## 14. Công cụ chẩn đoán configuration và variant
+## 14. Diagnostic Tools for Configurations and Variants
 
-Các task báo cáo hữu ích trong Gradle:
+Useful reporting tasks in Gradle:
 
 ```bash
-# Danh sách variant mà project producer công bố:
+# List variants published by the producer project:
 ./gradlew :producer:outgoingVariants
 ./gradlew :producer:outgoingVariants --variant reportElements
 
-# Danh sách resolvable configurations ở consumer:
+# List resolvable configurations on the consumer:
 ./gradlew :consumer:resolvableConfigurations
 ./gradlew :consumer:resolvableConfigurations --configuration reportFiles
 
-# Dependency graph trên resolvable configuration:
+# Dependency graph on a resolvable configuration:
 ./gradlew :consumer:dependencies --configuration reportFiles
 
-# Với Java app/lib:
+# For Java app/lib:
 ./gradlew :lib:outgoingVariants --variant apiElements
 ./gradlew :lib:outgoingVariants --variant runtimeElements
 ./gradlew :app:resolvableConfigurations --configuration runtimeClasspath
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ```
 
-Chạy nhóm lệnh phù hợp với **bài tập tương ứng**: project `producer/consumer` thuộc `roles-lab`; project `lib/app` thuộc `java-variants-lab`. Không yêu cầu cả bốn project cùng tồn tại trong một build.
+Run the commands matching the **corresponding exercise**: `producer/consumer` belong to `roles-lab`; `lib/app` belong to `java-variants-lab`. All four projects do not need to exist together in one build.
 
-### 14.1. Đọc output outgoingVariants
+### 14.1. Reading outgoingVariants output
 
-Báo cáo có thể hiện các mục:
+The report can show:
 
-- **Variant name**: ví dụ `runtimeElements` hoặc `reportElements`.
-- **Capabilities**: default capability và capability thêm nếu có.
-- **Attributes**: nhu cầu mà variant đáp ứng, như `org.gradle.usage`.
-- **Artifacts**: JAR/ZIP hoặc đường dẫn output được công bố.
-- **Secondary variants**: các hình thức artifact phụ mà Gradle cũng có thể chọn.
+- **Variant name**: e.g., `runtimeElements` or `reportElements`.
+- **Capabilities**: default capability and any additional capabilities.
+- **Attributes**: requirements satisfied by the variant, such as `org.gradle.usage`.
+- **Artifacts**: JAR/ZIP or published output paths.
+- **Secondary variants**: auxiliary artifact forms Gradle can also select.
 
-Nếu custom configuration không có attributes, Gradle có thể đánh dấu nó không phù hợp với variant-aware selection. Hãy khai báo ít nhất một attribute có ý nghĩa thay vì dựa vào lựa chọn “theo tên” kiểu cũ.
+If a custom configuration has no attributes, Gradle may mark it as unsuitable for variant-aware selection. Declare at least one meaningful attribute instead of relying on legacy selection "by name."
 
-### 14.2. Đọc output resolvableConfigurations
+### 14.2. Reading resolvableConfigurations output
 
-Báo cáo có thể cho biết:
+The report can show:
 
-- Tên configuration được resolve (`compileClasspath`, `reportFiles`...).
-- Attributes mà consumer yêu cầu.
+- Name of the resolvable configuration (`compileClasspath`, `reportFiles`, etc.).
+- Attributes requested by the consumer.
 - Parent/inherited configurations (`extendsFrom`).
-- Description hoặc thông tin variant selection liên quan.
+- Description or related variant selection details.
 
-Không cần kỳ vọng một đoạn stdout cố định cho các lệnh báo cáo: cách trình bày phụ thuộc Gradle version và plugin. **Output chạy thực của hai ví dụ Java/ZIP** mới được đưa ra chính xác ở mục tương ứng.
+Do not expect identical fixed stdout across reporting commands: formatting depends on Gradle and plugin versions. Only **the actual run outputs of the two Java/ZIP examples** are given verbatim in their respective sections.
 
-### 14.3. Dùng dependencyInsight khi có xung đột
+### 14.3. Using dependencyInsight on conflicts
 
-Với Java build có external module:
+For a Java build with external modules:
 
 ```bash
 ./gradlew :app:dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Lệnh này chỉ hữu ích khi project `:app` thật sự có module `commons-lang3` trong configuration đang xét; với bài Java nhỏ ở mục 7 (chỉ có project dependency `:lib`), lệnh có thể không tìm thấy dependency đó. Trong dự án thực, thay bằng tên module cần điều tra.
+This command is only useful when project `:app` actually has module `commons-lang3` in the inspected configuration; in the small Java exercise in section 7 (which only has project dependency `:lib`), the command will not find that dependency. In real projects, substitute the module name being investigated.
 
-## 15. Các lỗi phổ biến khi thiết kế cấu hình
+## 15. Common Configuration Design Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra và sửa |
+| Symptom | Common cause | How to check and fix |
 | --- | --- | --- |
-| `Resolving dependency configuration 'implementation' is not allowed` | Cố resolve configuration declarable. | Dùng `compileClasspath`/`runtimeClasspath` hoặc tự tạo resolvable configuration nối `extendsFrom`. |
-| `Resolving dependency configuration 'reportElements' is not allowed` | Cố resolve consumable configuration. | Đây là outgoing variant; dùng `outgoingVariants` để xem, consumer dùng resolvable config. |
-| Consumer báo **No matching variant** | Attributes/capabilities không tương thích, không có consumable variant hoặc artifact phù hợp. | So sánh `outgoingVariants` của producer với `resolvableConfigurations` của consumer. |
-| **Cannot choose between variants** | Có nhiều variants cùng đáp ứng mà thiếu tiêu chí phân biệt. | Bổ sung thuộc tính/capabilities mang ý nghĩa thật; tránh duplicate variants. |
-| Consumer thấy variant nhưng không có file | Quên `artifacts.add(...)` hoặc artifact provider cấu hình sai. | Kiểm tra phần Artifacts trong `outgoingVariants` và output producer task. |
-| Task consumer đọc ZIP trước khi nó được tạo | Chỉ ghép đường dẫn file thủ công, không có task dependency. | Công bố artifact từ TaskProvider hoặc nối output Provider, khai báo input của task. |
-| `Could not find ...` external module | Thiếu repository/module/version hoặc lỗi mạng. | Kiểm tra `repositories`, tọa độ, `dependencies` và credential. |
-| `No matching variant ... JVM version` | Producer xây Java target không tương thích với JVM consumer. | Chỉnh Java toolchain/target đúng policy hoặc chọn variant phù hợp. |
-| Gọi `dependencyScope(...)` bị lỗi cú pháp | Gradle Wrapper quá cũ không có factory tương ứng. | Xem version và dùng `configurations.register` + flags hợp lệ nếu cần. |
-| `Cannot add a configuration with name ...` | Trùng tên configuration do plugin tự tạo. | Dùng `configurations.named(...)` cho configuration đã có; không tạo lần hai. |
-| `implementation(project(":lib"))` nhưng compile không tìm class | Project path/Java source sai, variant không tương thích hoặc dependency khai sai scope. | Kiểm tra settings, `:lib:outgoingVariants`, compileClasspath và source path. |
-| Mã build chậm do tải artifacts ở configuration | Truy cập `.files`/`resolve()` quá sớm. | Chuyển sang lazy task input/Provider và hạn chế eager resolution. |
+| `Resolving dependency configuration 'implementation' is not allowed` | Tried to resolve a declarable configuration. | Use `compileClasspath`/`runtimeClasspath` or create a resolvable configuration with `extendsFrom`. |
+| `Resolving dependency configuration 'reportElements' is not allowed` | Tried to resolve a consumable configuration. | This is an outgoing variant; use `outgoingVariants` to inspect it, and a resolvable config on the consumer. |
+| Consumer reports **No matching variant** | Incompatible attributes/capabilities, or no consumable variant/suitable artifact. | Compare producer `outgoingVariants` with consumer `resolvableConfigurations`. |
+| **Cannot choose between variants** | Multiple variants match without a distinguishing criterion. | Add meaningful attributes/capabilities; avoid duplicate variants. |
+| Consumer sees variant but gets no file | Forgot `artifacts.add(...)` or misconfigured artifact provider. | Check the Artifacts section in `outgoingVariants` and producer task outputs. |
+| Consumer task reads ZIP before it is created | Wired file path manually without task dependency. | Publish artifact from TaskProvider or wire output Provider, and declare task input. |
+| `Could not find ...` external module | Missing repository/module/version or network error. | Check `repositories`, coordinates, `dependencies`, and credentials. |
+| `No matching variant ... JVM version` | Producer builds a Java target incompatible with the consumer's JVM. | Adjust Java toolchain/target per policy or select a compatible variant. |
+| Calling `dependencyScope(...)` causes syntax error | Gradle Wrapper too old to support the factory. | Check version and use `configurations.register` + appropriate flags if needed. |
+| `Cannot add a configuration with name ...` | Name collides with a configuration created by a plugin. | Use `configurations.named(...)` for existing configurations; do not create twice. |
+| `implementation(project(":lib"))` compiles fail to find class | Wrong project path/Java source, incompatible variant, or wrong dependency scope. | Check settings, `:lib:outgoingVariants`, compileClasspath, and source paths. |
+| Build is slow due to downloading artifacts at configuration | Accessing `.files`/`resolve()` too early. | Switch to lazy task inputs/Providers and avoid eager resolution. |
 
-## 16. Quy trình thiết kế một custom variant đúng
+## 16. Workflow for Designing a Custom Variant Properly
 
-1. **Xác định artifact producer tạo ra:** JAR, ZIP, report JSON, schema hoặc tài nguyên nào?
-2. **Đăng ký task producer** bằng `tasks.register` với output được quản lý rõ ràng.
-3. **Tạo consumable configuration** bằng `configurations.consumable("...")`, chọn attributes/capabilities đại diện đúng artifact.
-4. **Gắn outgoing artifact** thông qua task provider hoặc output được model hóa đúng, để giữ thông tin task dependency.
-5. **Ở consumer, tạo declarable scope** qua `configurations.dependencyScope("...")`; khai báo dependency bằng `add("scopeName", project(":producer"))` hoặc API tương ứng.
-6. **Tạo resolvable configuration** qua `configurations.resolvable("...")`, `extendsFrom` declarable scope và cấu hình attributes tương thích.
-7. **Dùng configuration trong task input**; không resolve file ở configuration time nếu không thật cần.
-8. **Chạy các báo cáo** `outgoingVariants`, `resolvableConfigurations` và `dependencies`; rồi chạy task thực tế.
-9. **Thử âm bản** bằng cách đổi một attribute để quan sát lỗi matching, sau đó hoàn nguyên.
-10. **Kiểm tra yêu cầu của build production:** cache/configuration cache, metadata publish, credentials, test variant compatibility, Java version và policy của tổ chức.
+1. **Identify the artifact the producer creates:** JAR, ZIP, JSON report, schema, or what resource?
+2. **Register the producer task** with `tasks.register` and clearly managed outputs.
+3. **Create a consumable configuration** using `configurations.consumable("...")`, choosing attributes/capabilities that accurately represent the artifact.
+4. **Attach the outgoing artifact** via a task provider or properly modeled output to preserve task dependency tracking.
+5. **On the consumer, create a declarable scope** via `configurations.dependencyScope("...")`; declare dependencies with `add("scopeName", project(":producer"))` or the appropriate API.
+6. **Create a resolvable configuration** via `configurations.resolvable("...")`, calling `extendsFrom` on the declarable scope and configuring compatible attributes.
+7. **Pass the configuration as a task input**; avoid resolving files at configuration time unless truly necessary.
+8. **Run the reports** `outgoingVariants`, `resolvableConfigurations`, and `dependencies`, then execute the actual task.
+9. **Run a negative test** by changing an attribute to observe the matching failure, then revert it.
+10. **Verify production build requirements:** build/configuration cache, published metadata, credentials, variant compatibility tests, Java version, and organizational policy.
 
-## 17. Tổng kết nhanh
+## 17. Quick Summary
 
-| Câu hỏi | Trả lời |
+| Question | Answer |
 | --- | --- |
-| Muốn **khai báo** thư viện? | Declarable/dependency scope, ví dụ `implementation`. |
-| Muốn **lấy classpath/tập artifacts**? | Resolvable configuration, ví dụ `runtimeClasspath`. |
-| Muốn **cho project khác tiêu thụ artifact**? | Consumable configuration, ví dụ `runtimeElements` hoặc custom `reportElements`. |
-| “Tên trùng nhau” có khiến Gradle chọn đúng artifact? | Không. Variant-aware selection chủ yếu dựa vào attributes/capabilities/rules, không chỉ tên. |
-| `extendsFrom` có tạo artifact không? | Không. Nó truyền dependency declarations; artifact do producer cung cấp. |
-| `consumable` có tự upload artifact lên Maven không? | Không. Publish ra repository ngoài là quy trình khác. |
-| Có nên dùng cùng một configuration vừa resolve vừa consume? | Không cho thiết kế mới; tách vai trò rõ ràng. |
-| Cách quan sát? | `outgoingVariants`, `resolvableConfigurations`, `dependencies`, và chạy task thực tế. |
+| Want to **declare** a library dependency? | Declarable/dependency scope, e.g., `implementation`. |
+| Want to **obtain a classpath/artifact set**? | Resolvable configuration, e.g., `runtimeClasspath`. |
+| Want to **let other projects consume an artifact**? | Consumable configuration, e.g., `runtimeElements` or custom `reportElements`. |
+| Do "matching names" make Gradle select the right artifact? | No. Variant-aware selection relies primarily on attributes/capabilities/rules, not just names. |
+| Does `extendsFrom` create artifacts? | No. It forwards dependency declarations; artifacts are supplied by producers. |
+| Does `consumable` automatically upload artifacts to Maven? | No. Publishing to external repositories is a separate process. |
+| Should the same configuration both resolve and be consumed? | Not in new designs; keep roles cleanly separated. |
+| How to inspect? | `outgoingVariants`, `resolvableConfigurations`, `dependencies`, and running the actual tasks. |
 
-**Cốt lõi:** `consumable` thuộc phía **cung cấp variant**, `resolvable` thuộc phía **lựa chọn và lấy artifact**, còn `declarable` thuộc phía **tập hợp dependency requests**. Khi ba vai trò tách bạch và attributes được thiết kế rõ ràng, Gradle có thể chọn đúng sản phẩm giữa các project, nối task producer/consumer và giải thích lỗi variant bằng các báo cáo có sẵn.
+**Core takeaway:** `consumable` belongs to the **variant-providing** side, `resolvable` belongs to the **selecting and artifact-fetching** side, and `declarable` belongs to **collecting dependency requests**. When the three roles are cleanly separated and attributes are designed clearly, Gradle can choose the right product across projects, wire producer/consumer tasks, and explain variant errors with built-in reports.
 
-### Tài liệu chính thức của Gradle
+### Official Gradle Documentation
 
-- [Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html) — ba vai trò, flags và API `dependencyScope`/`resolvable`/`consumable`.
-- [Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html) — matching, khả năng tương thích và xem variants.
-- [Variants and Attributes](https://docs.gradle.org/current/userguide/variant_attributes.html) — những attributes tiêu chuẩn và custom schema.
-- [How to Share Artifacts Between Projects](https://docs.gradle.org/current/userguide/how_to_share_outputs_between_projects.html) — producer/consumer, outgoing artifact, attributes và project dependency.
-- [Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html) — thiết kế configuration có attributes, tránh trộn vai trò.
-- [Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html) — `api`/`implementation`, `apiElements`/`runtimeElements` trong JVM.
+- [Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html) — three roles, flags, and `dependencyScope`/`resolvable`/`consumable` APIs.
+- [Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html) — matching, compatibility, and viewing variants.
+- [Variants and Attributes](https://docs.gradle.org/current/userguide/variant_attributes.html) — standard attributes and custom schemas.
+- [How to Share Artifacts Between Projects](https://docs.gradle.org/current/userguide/how_to_share_outputs_between_projects.html) — producer/consumer, outgoing artifacts, attributes, and project dependencies.
+- [Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html) — designing configurations with attributes and avoiding mixed roles.
+- [Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html) — `api`/`implementation`, `apiElements`/`runtimeElements` in the JVM.

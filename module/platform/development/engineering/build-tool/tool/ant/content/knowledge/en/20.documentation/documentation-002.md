@@ -1,41 +1,41 @@
-# Cấu hình nguồn, classpath, encoding và liên kết Javadoc trong Apache Ant
+# Configuring Source, Classpath, Encoding, and Javadoc Links in Apache Ant
 
-Apache Ant có task `javadoc` để tạo tài liệu API từ comment Javadoc trong mã nguồn Java. Một lần tạo tài liệu thành công cần tìm đúng source package, phân giải các kiểu dữ liệu mà source tham chiếu, đọc file `.java` bằng đúng encoding và tạo liên kết đến API bên ngoài. Nếu một trong các phần này cấu hình sai, tài liệu có thể thiếu package, báo không tìm thấy class, hiển thị sai tiếng Việt hoặc chứa liên kết không hoạt động.
+Apache Ant provides the `javadoc` task to generate API documentation from Javadoc comments in Java source code. A successful documentation build needs to locate the right source packages, resolve the data types referenced by the source, read `.java` files with the correct encoding, and create links to external APIs. If any of these parts is misconfigured, the documentation may miss packages, report missing classes, display Vietnamese characters improperly, or contain broken links.
 
-Bốn phần cấu hình cần phân biệt là:
+Four configuration areas to distinguish are:
 
-- `sourcepath`: nơi chứa mã nguồn Java cần tạo tài liệu.
-- `classpath`: nơi chứa class và thư viện mà source tham chiếu đến.
-- `encoding`, `docencoding`, `charset`: cách đọc source và cách ghi HTML Javadoc.
-- `link` hoặc `linkoffline`: liên kết đến tài liệu API được tạo ở nơi khác, ví dụ Java SE API.
+- `sourcepath`: where the Java source code to document resides.
+- `classpath`: where the classes and libraries referenced by the source reside.
+- `encoding`, `docencoding`, `charset`: how sources are read and how Javadoc HTML is written.
+- `link` or `linkoffline`: links to API documentation generated elsewhere, such as the Java SE API.
 
-Task `javadoc` chỉ tạo tài liệu; nó không biên dịch source thành `.class`. Trong buildfile, thường chạy `compile` trước để có class output và dependency, rồi chạy `javadoc` với sourcepath và classpath tương ứng.
+The `javadoc` task only generates documentation; it does not compile sources into `.class` files. In a buildfile, `compile` is typically run first to produce class outputs and dependencies, followed by `javadoc` with the corresponding `sourcepath` and `classpath`.
 
-## 1. Javadoc lấy thông tin từ đâu?
+## 1. Where Does Javadoc Get Its Information?
 
-Javadoc đọc source Java và các comment dạng `/** ... */` gắn với package, class, constructor, method hoặc field. Nó phân tích khai báo và kiểu dữ liệu để tạo trang HTML cho API.
+Javadoc reads Java sources and `/** ... */` comments attached to packages, classes, constructors, methods, or fields. It parses declarations and data types to generate HTML pages for the API.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.inventory;
 
 /**
- * Quản lý số lượng hàng trong kho.
+ * Manages item quantities in the warehouse.
  *
- * <p>Lớp này cung cấp các thao tác đọc và cập nhật tồn kho.</p>
+ * <p>This class provides operations to read and update inventory levels.</p>
  *
  * @since 1.0
  */
 public class InventoryService {
 
     /**
-     * Tính tổng số lượng sau khi nhập thêm hàng.
+     * Calculates the total quantity after receiving additional stock.
      *
-     * @param current số lượng hiện tại
-     * @param incoming số lượng nhập thêm
-     * @return tổng số lượng sau khi nhập
-     * @throws IllegalArgumentException nếu một trong hai số lượng âm
+     * @param current current quantity
+     * @param incoming incoming quantity
+     * @return total quantity after receiving stock
+     * @throws IllegalArgumentException if either quantity is negative
      */
     public int receive(int current, int incoming) {
         if (current < 0 || incoming < 0) {
@@ -46,11 +46,11 @@ public class InventoryService {
 }
 ```
 
-Javadoc lấy mô tả từ comment và thông tin cấu trúc từ source. Các tag như `@param`, `@return`, `@throws`, `@since`, `@deprecated` và inline tag `{@link ...}` giúp tài liệu có ngữ nghĩa và điều hướng rõ ràng.
+Javadoc takes descriptions from comments and structural information from source declarations. Tags such as `@param`, `@return`, `@throws`, `@since`, `@deprecated`, and inline tags like `{@link ...}` give the documentation clear semantics and navigation.
 
-## 2. Chọn source bằng `sourcepath` và package
+## 2. Selecting Sources with `sourcepath` and Packages
 
-`sourcepath` chỉ định một hoặc nhiều thư mục gốc chứa cây package Java. Nếu package là `com.example.inventory`, file thường nằm dưới:
+`sourcepath` specifies one or more root directories containing the Java package tree. If the package is `com.example.inventory`, the file typically resides under:
 
 ```text
 src/main/java/
@@ -60,7 +60,7 @@ src/main/java/
             └── InventoryService.java
 ```
 
-Trong Ant, có thể khai báo `sourcepath` và danh sách package bằng thuộc tính `packagenames`:
+In Ant, you can declare `sourcepath` and the list of packages using the `packagenames` attribute:
 
 ```xml
 <javadoc sourcepath="src/main/java"
@@ -68,20 +68,20 @@ Trong Ant, có thể khai báo `sourcepath` và danh sách package bằng thuộ
          packagenames="com.example.inventory,com.example.catalog"/>
 ```
 
-- `sourcepath` là thư mục gốc của cây source.
-- `packagenames` là danh sách package cần tạo tài liệu, phân cách bằng dấu phẩy.
-- `destdir` là thư mục nhận HTML được sinh ra.
+- `sourcepath` is the root directory of the source tree.
+- `packagenames` is a comma-separated list of packages to document.
+- `destdir` is the directory that receives the generated HTML.
 
-Đường dẫn package phải khớp với cấu trúc thư mục và khai báo `package` trong source. Nếu source nằm ở `src/main/java` nhưng `sourcepath` lại trỏ thẳng vào `src/main/java/com/example`, Javadoc có thể không tìm thấy package theo tên đầy đủ như mong đợi.
+The package path must match the directory structure and the `package` declaration in the source. If the source resides at `src/main/java` but `sourcepath` points directly to `src/main/java/com/example`, Javadoc may fail to find packages by their expected full names.
 
-### Chỉ định package hoặc file nguồn
+### Specifying Packages or Source Files
 
-Có hai cách chọn đầu vào thường gặp:
+There are two common ways to select inputs:
 
-1. Dùng `sourcepath` cùng `packagenames` khi muốn tài liệu hóa một hoặc nhiều package.
-2. Dùng danh sách `sourcefiles` khi muốn chỉ định trực tiếp các file Java cụ thể.
+1. Use `sourcepath` together with `packagenames` when documenting one or more packages.
+2. Use a `sourcefiles` list when explicitly specifying individual Java files.
 
-Ví dụ chọn package:
+Example selecting packages:
 
 ```xml
 <javadoc sourcepath="${src.main.java}"
@@ -89,18 +89,18 @@ Ví dụ chọn package:
          packagenames="com.example.api,com.example.model"/>
 ```
 
-Ví dụ chọn một số file nguồn:
+Example selecting specific source files:
 
 ```xml
 <javadoc destdir="${javadoc.dir}"
          sourcefiles="src/main/java/com/example/api/InventoryService.java,src/main/java/com/example/api/ProductService.java"/>
 ```
 
-Không nên cấu hình cả `packagenames` và `sourcefiles` nếu không có chủ đích rõ ràng về phạm vi tài liệu. Với dự án lớn, chọn package thường dễ bảo trì hơn vì thêm class mới trong package không đòi hỏi sửa danh sách từng file.
+Avoid configuring both `packagenames` and `sourcefiles` unless you have a clear intention regarding documentation scope. For larger projects, selecting packages is usually easier to maintain because adding new classes to a package does not require editing a per-file list.
 
-### Loại trừ package
+### Excluding Packages
 
-Có thể loại các package nội bộ khỏi tài liệu công khai bằng thuộc tính `excludepackagenames`:
+You can exclude internal packages from public documentation using the `excludepackagenames` attribute:
 
 ```xml
 <javadoc sourcepath="${src.main.java}"
@@ -109,26 +109,26 @@ Có thể loại các package nội bộ khỏi tài liệu công khai bằng th
          excludepackagenames="com.example.internal,com.example.generated"/>
 ```
 
-Đảm bảo pattern package bao phủ đúng các package cần tạo tài liệu. Nếu dự án cần kiểm soát chính xác theo cây thư mục, có thể dùng nested `packageset` với include/exclude thay cho danh sách rộng.
+Ensure package patterns accurately cover the packages you intend to document. If the project requires fine-grained control over the directory tree, you can use a nested `packageset` with include/exclude rules instead of a broad list.
 
-## 3. Phân biệt `sourcepath` và `classpath`
+## 3. Distinguishing `sourcepath` and `classpath`
 
-Hai thuộc tính này thường bị nhầm lẫn nhưng có trách nhiệm khác nhau:
+These two attributes are often confused, yet they serve distinct responsibilities:
 
-| Thuộc tính | Chứa gì? | Mục đích |
+| Attribute | Contents | Purpose |
 |---|---|---|
-| `sourcepath` | Thư mục gốc của file `.java` | Tìm source package và các source liên quan |
-| `classpath` | Thư mục `.class` và file JAR | Phân giải kiểu dữ liệu mà source tham chiếu |
-| `bootclasspath` | Class thư viện nền tảng khi dùng JDK cũ | Thay đổi tập class nền tảng trong các môi trường Java cũ; không phải cấu hình thường dùng cho JDK hiện đại |
+| `sourcepath` | Root directories of `.java` files | Locates source packages and related sources |
+| `classpath` | `.class` directories and JAR files | Resolves data types referenced by the source |
+| `bootclasspath` | Platform library classes on older JDKs | Replaces platform classes in legacy Java environments; not a typical setting for modern JDKs |
 
-Ví dụ source có khai báo:
+Suppose a source file declares:
 
 ```java
 import com.example.shared.Money;
 import org.apache.commons.lang3.StringUtils;
 ```
 
-Javadoc cần tìm được `Money` và `StringUtils` để phân tích API và tạo liên kết kiểu dữ liệu. Nếu `Money` đã được biên dịch vào `build/classes/main` và `StringUtils` nằm trong JAR của Commons Lang, hãy đưa cả hai vào classpath.
+Javadoc needs to locate `Money` and `StringUtils` to analyze the API and build type links. If `Money` has been compiled into `build/classes/main` and `StringUtils` is in the Commons Lang JAR, include both on the classpath.
 
 ```xml
 <path id="api.classpath">
@@ -143,11 +143,11 @@ Javadoc cần tìm được `Money` và `StringUtils` để phân tích API và 
 </javadoc>
 ```
 
-`sourcepath` vẫn cần trỏ đến source cần tài liệu hóa; classpath không thay thế sourcepath. Ngược lại, sourcepath không tự chứa các JAR bên ngoài mà source đang import.
+`sourcepath` still needs to point to the sources being documented; `classpath` does not replace `sourcepath`. Conversely, `sourcepath` does not automatically include external JARs imported by the source code.
 
-### Tái sử dụng classpath từ bước compile
+### Reusing the Classpath from the Compile Step
 
-Để tránh Javadoc dùng một tập dependency khác với `javac`, hãy khai báo một path dùng chung:
+To keep Javadoc from using a different dependency set than `javac`, declare a shared path:
 
 ```xml
 <path id="main.compile.classpath">
@@ -176,19 +176,19 @@ Javadoc cần tìm được `Money` và `StringUtils` để phân tích API và 
 </target>
 ```
 
-Ở đây, Javadoc thấy class output đã biên dịch và cùng thư viện ngoài mà compile sử dụng. Nếu source tham chiếu một module khác được cung cấp dưới dạng JAR, JAR đó phải có trên classpath. Nếu dự án dùng module path của Java Platform Module System, cần xem xét cấu hình tương ứng của Javadoc/JDK thay vì giả định classpath truyền thống luôn đủ.
+Here, Javadoc sees both the compiled class outputs and the same external libraries used by compilation. If the source references another module provided as a JAR, that JAR must be on the classpath. If the project uses the Java Platform Module System's module path, review the corresponding Javadoc/JDK configuration rather than assuming the traditional classpath is always sufficient.
 
-## 4. Cấu hình encoding cho source và HTML đầu ra
+## 4. Configuring Encoding for Source and Output HTML
 
-Với dự án có comment tiếng Việt, hãy khai báo encoding rõ ràng. Task `javadoc` có ba thuộc tính liên quan:
+For projects containing Vietnamese comments, declare encoding explicitly. The `javadoc` task has three related attributes:
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 |---|---|
-| `encoding` | Charset dùng để đọc file source Java |
-| `docencoding` | Charset dùng để ghi các file HTML được tạo |
-| `charset` | Charset được ghi trong metadata HTML để trình duyệt giải mã nội dung |
+| `encoding` | Charset used to read Java source files |
+| `docencoding` | Charset used to write generated HTML files |
+| `charset` | Charset declared in HTML metadata for browser decoding |
 
-Ví dụ:
+Example:
 
 ```xml
 <javadoc sourcepath="src/main/java"
@@ -199,22 +199,22 @@ Ví dụ:
          charset="UTF-8"/>
 ```
 
-Ba thuộc tính này giải quyết các giai đoạn khác nhau. Nếu source Java được lưu bằng UTF-8, `encoding` phải là UTF-8 để Javadoc đọc comment đúng. `docencoding` điều khiển byte HTML đầu ra. `charset` giúp trình duyệt hiểu đúng encoding của HTML.
+These three attributes handle different stages. If Java source files are saved in UTF-8, `encoding` must be UTF-8 for Javadoc to read comments accurately. `docencoding` controls the output HTML bytes. `charset` helps browsers interpret the HTML encoding correctly.
 
-Buildfile `build.xml` cũng cần được lưu đúng encoding với khai báo XML tương ứng:
+The `build.xml` buildfile itself should also be saved with the matching encoding and XML declaration:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="api-docs" default="javadoc">
-    <property name="javadoc.title" value="Tài liệu API ứng dụng"/>
+    <property name="javadoc.title" value="Application API Documentation"/>
 </project>
 ```
 
-Không sửa riêng `charset` thành UTF-8 nếu byte HTML vẫn được ghi bằng charset khác. Metadata và byte thực tế phải nhất quán.
+Do not change only `charset` to UTF-8 if the HTML bytes are still written with a different charset. Metadata and actual bytes must match.
 
-### Dấu tiếng Việt trong Javadoc comment
+### Vietnamese Diacritics in Javadoc Comments
 
-Ví dụ comment:
+Example comment:
 
 ```java
 /**
@@ -226,15 +226,15 @@ Ví dụ comment:
 Customer findCustomer(String customerId);
 ```
 
-Nếu source được lưu UTF-8 và task dùng `encoding="UTF-8"`, các ký tự như `khách hàng`, `mã` và `không tìm thấy` sẽ được đọc đúng. Khi output dùng UTF-8 và HTML khai báo UTF-8, trình duyệt hiển thị đúng nội dung.
+If the source is saved in UTF-8 and the task uses `encoding="UTF-8"`, characters such as `khách hàng`, `mã`, and `không tìm thấy` are read properly. When output uses UTF-8 and the HTML declares UTF-8, browsers render the content cleanly.
 
-Nếu Javadoc hiển thị mojibake, kiểm tra byte file source, `encoding`, `docencoding`, `charset` và trình duyệt. Không nhầm lỗi font terminal với lỗi encoding của HTML.
+If Javadoc exhibits mojibake, inspect the source file bytes, `encoding`, `docencoding`, `charset`, and browser settings. Do not confuse terminal font issues with HTML encoding issues.
 
-## 5. Liên kết đến Javadoc bên ngoài bằng `link`
+## 5. Linking to External Javadoc with `link`
 
-API của dự án thường tham chiếu kiểu từ JDK hoặc thư viện khác. Nếu muốn tên kiểu dữ liệu trong tài liệu trở thành liên kết đến Javadoc tương ứng, dùng nested element `<link>`.
+A project's API often references types from the JDK or other libraries. To turn type names in the documentation into links to their corresponding Javadoc, use the nested `<link>` element.
 
-Ví dụ liên kết đến Java SE 17 API:
+Example linking to the Java SE 17 API:
 
 ```xml
 <javadoc sourcepath="${src.main.java}"
@@ -247,17 +247,17 @@ Ví dụ liên kết đến Java SE 17 API:
 </javadoc>
 ```
 
-`href` là URL gốc của bộ Javadoc bên ngoài. Javadoc dùng danh sách package do tài liệu bên ngoài công bố (ví dụ `element-list` trên JDK hiện đại) để tạo liên kết tới class/package tương ứng.
+`href` is the root URL of the external Javadoc set. Javadoc reads the package list published by the external documentation (such as `element-list` on modern JDKs) to build links to the respective classes and packages.
 
-Liên kết chỉ hoạt động đúng khi URL trỏ đến đúng phiên bản tài liệu và tài liệu bên ngoài có metadata package list phù hợp. Nếu project biên dịch với Java 17, liên kết tới Java SE 17 API giúp người đọc xem đúng API mà source đang hướng tới. Nếu source hỗ trợ nhiều phiên bản JDK, chọn tài liệu tham chiếu theo chính sách tương thích của dự án.
+Links only work properly when the URL points to the matching documentation version and the external documentation exposes compatible package list metadata. If the project compiles against Java 17, linking to the Java SE 17 API ensures readers see the exact API the source targets. If the source supports multiple JDK versions, choose the reference documentation according to the project's compatibility policy.
 
-`link` thường cần truy cập URL khi Javadoc tạo tài liệu để đọc danh sách package. Build offline hoặc mạng bị giới hạn có thể làm bước này thất bại.
+`link` generally requires network access to the URL when Javadoc generates docs in order to read the package list. Offline builds or restricted networks may cause this step to fail.
 
-## 6. Liên kết offline bằng `linkoffline`
+## 6. Offline Linking with `linkoffline`
 
-Khi môi trường build không có Internet, có thể dùng `linkoffline`. Cách này cung cấp URL tài liệu đích và vị trí cục bộ của file danh sách package mà Javadoc cần để tạo liên kết.
+When the build environment has no Internet access, you can use `linkoffline`. This provides the target documentation URL alongside the local path to the package list file Javadoc needs to construct links.
 
-Ví dụ, giả sử đã lưu file `element-list` của Java SE 17 vào `tools/javadoc/java-se-17/element-list`:
+For example, suppose you have saved the Java SE 17 `element-list` file at `tools/javadoc/java-se-17/element-list`:
 
 ```xml
 <javadoc sourcepath="${src.main.java}"
@@ -272,19 +272,19 @@ Ví dụ, giả sử đã lưu file `element-list` của Java SE 17 vào `tools/
 </javadoc>
 ```
 
-Ở đây:
+Here:
 
-- `href` vẫn là URL mà liên kết trong HTML sẽ trỏ đến.
-- `packagelistLoc` là vị trí local của file danh sách package/element list được dùng để ánh xạ tên package và class.
-- Javadoc không cần tải danh sách package từ mạng trong lúc tạo tài liệu.
+- `href` remains the URL that links inside the HTML will point to.
+- `packagelistLoc` is the local path to the package list / element list file used to map package and class names.
+- Javadoc does not need to fetch the package list over the network during documentation generation.
 
-`linkoffline` không tải toàn bộ Javadoc bên ngoài về local. Nó chỉ cung cấp dữ liệu package list để tạo URL liên kết; người đọc vẫn cần truy cập URL `href` khi mở liên kết. Nếu muốn tài liệu bên ngoài cũng có thể xem offline, cần lưu trữ riêng bộ HTML Javadoc và liên kết tới vị trí nội bộ phù hợp.
+`linkoffline` does not download the entire external Javadoc locally. It only supplies the package list metadata to generate link URLs; readers still need access to the `href` URL when opening links. If external documentation must also be viewable offline, store the HTML Javadoc set separately and link to an appropriate internal location.
 
-Với JDK cũ, danh sách có thể tên `package-list`; với JDK mới thường là `element-list`. Hãy dùng file tương ứng với bộ tài liệu đích và phiên bản Javadoc đang sử dụng.
+On older JDKs, the list may be named `package-list`; on newer JDKs, it is typically `element-list`. Use the file matching the target documentation set and Javadoc version in use.
 
-## 7. Liên kết Javadoc của thư viện bên ngoài
+## 7. Linking External Library Javadocs
 
-Ngoài JDK, có thể tạo liên kết tới Javadoc của thư viện như Apache Commons Lang hoặc một thư viện nội bộ. Ví dụ:
+Beyond the JDK, you can create links to Javadocs of libraries such as Apache Commons Lang or an internal library. Example:
 
 ```xml
 <javadoc sourcepath="${src.main.java}"
@@ -298,13 +298,13 @@ Ngoài JDK, có thể tạo liên kết tới Javadoc của thư viện như Apa
 </javadoc>
 ```
 
-Đường dẫn Javadoc bên ngoài thay đổi theo phiên bản thư viện. Hãy liên kết đến đúng phiên bản dependency được sử dụng, hoặc dùng một URL ổn định do nhóm quản lý. Nếu liên kết sai phiên bản, tài liệu có thể trỏ đến API không tồn tại hoặc chữ ký khác với code đang dùng.
+External Javadoc paths vary by library version. Link to the exact dependency version being used, or use a stable URL managed by the team. Linking to the wrong version can send readers to nonexistent APIs or signatures that differ from the code in use.
 
-Đối với thư viện nội bộ, nhóm có thể publish Javadoc lên site tài liệu chung và dùng `<link>` trỏ đến URL đó. Nếu build không truy cập được site khi tạo tài liệu, lưu package list phù hợp và dùng `linkoffline`.
+For internal libraries, teams can publish Javadocs to a shared documentation site and point `<link>` to that URL. If builds cannot reach that site during doc generation, save the appropriate package list and use `linkoffline`.
 
-## 8. Tổ chức nội dung tài liệu
+## 8. Organizing Documentation Content
 
-Ngoài source, classpath và link, task `javadoc` có thể điều khiển phạm vi API và thông tin hiển thị trên trang:
+In addition to sources, classpath, and links, the `javadoc` task controls API scope and information displayed on the pages:
 
 ```xml
 <javadoc sourcepath="${src.main.java}"
@@ -322,19 +322,19 @@ Ngoài source, classpath và link, task `javadoc` có thể điều khiển ph�
          failonerror="true"/>
 ```
 
-- `access` xác định mức thành viên được đưa vào tài liệu, ví dụ `public`, `protected`, `package` hoặc `private`.
-- `author` và `version` cho phép đưa tag `@author` và `@version` vào tài liệu.
-- `use` tạo trang tham chiếu cách sử dụng API.
-- `windowtitle` và `doctitle` đặt tiêu đề cửa sổ và tiêu đề chính của bộ tài liệu.
-- `failonerror` yêu cầu Ant dừng build khi Javadoc trả lỗi.
+- `access` determines the member visibility level included in the documentation, such as `public`, `protected`, `package`, or `private`.
+- `author` and `version` allow `@author` and `@version` tags to appear in the documentation.
+- `use` generates API usage cross-reference pages.
+- `windowtitle` and `doctitle` set the window title and main title of the documentation set.
+- `failonerror` instructs Ant to stop the build if Javadoc returns an error.
 
-Đối với thư viện public, `access="protected"` thường phù hợp vì nó bao gồm API public/protected mà consumer có thể kế thừa hoặc gọi. Nếu muốn tài liệu cả thành viên package/private cho mục đích nội bộ, hãy cân nhắc mức truy cập cao hơn và tránh công bố tài liệu nội bộ ra ngoài.
+For public libraries, `access="protected"` is typically appropriate because it covers the public/protected API that consumers can call or subclass. If you want to document package/private members for internal purposes, consider a broader access level and avoid publishing internal documentation externally.
 
-Có thể nhóm package trên trang overview bằng nested element `group`, giúp bộ tài liệu lớn dễ điều hướng. Hãy chọn nhóm theo miền chức năng, ví dụ API công khai, model và integration.
+You can group packages on the overview page using the nested `group` element, making large documentation sets easier to navigate. Choose groups by functional domain, such as public API, model, and integration.
 
-## 9. Kiểm tra chất lượng comment với DocLint
+## 9. Checking Comment Quality with DocLint
 
-Javadoc có thể kiểm tra một số lỗi trong comment và tag. Với JDK hỗ trợ DocLint, có thể bật kiểm tra bằng tham số `-Xdoclint:all`:
+Javadoc can check for certain errors in comments and tags. On JDKs supporting DocLint, enable checks with the `-Xdoclint:all` parameter:
 
 ```xml
 <javadoc sourcepath="${src.main.java}"
@@ -347,39 +347,39 @@ Javadoc có thể kiểm tra một số lỗi trong comment và tag. Với JDK h
          additionalparam="-Xdoclint:all"/>
 ```
 
-DocLint giúp phát hiện một số vấn đề như HTML/Javadoc tag không hợp lệ, thiếu nội dung ở các vị trí được kiểm tra và tham chiếu sai. Tùy JDK, tập kiểm tra và mức cảnh báo có thể khác nhau. Không nên tắt toàn bộ kiểm tra chỉ để build qua; hãy sửa comment hoặc cấu hình mức kiểm tra có chủ đích.
+DocLint helps catch issues such as invalid HTML/Javadoc tags, missing content in checked locations, and broken references. Depending on the JDK, the check set and warning severity may vary. Do not disable all checks merely to pass the build; fix comments or configure check levels intentionally.
 
-Các tag nên dùng đúng ngữ nghĩa:
+Tags should be used with proper semantics:
 
-| Tag | Dùng cho |
+| Tag | Used For |
 |---|---|
-| `@param` | Mô tả tham số của method/constructor hoặc type parameter |
-| `@return` | Mô tả giá trị trả về của method |
-| `@throws` / `@exception` | Mô tả exception có thể được ném |
-| `@since` | Phiên bản API được thêm vào |
-| `@deprecated` | API đã lỗi thời; nên nêu lựa chọn thay thế |
-| `{@link ...}` | Tạo liên kết đến class, method hoặc thành viên khác |
-| `{@code ...}` | Hiển thị đoạn code inline mà không diễn giải HTML |
-| `{@literal ...}` | Hiển thị văn bản literal mà không diễn giải HTML |
+| `@param` | Describing a method/constructor parameter or type parameter |
+| `@return` | Describing a method's return value |
+| `@throws` / `@exception` | Describing exceptions that may be thrown |
+| `@since` | Version in which the API was added |
+| `@deprecated` | Obsolete API; should state an alternative |
+| `{@link ...}` | Linking to another class, method, or member |
+| `{@code ...}` | Displaying inline code without HTML interpretation |
+| `{@literal ...}` | Displaying literal text without HTML interpretation |
 
-Ví dụ:
+Example:
 
 ```java
 /**
- * Chuyển một mã sản phẩm thành dạng chuẩn.
+ * Normalizes a product code into standard form.
  *
- * @param rawCode mã đầu vào; không được {@code null}
- * @return mã đã chuẩn hóa
- * @throws IllegalArgumentException nếu mã rỗng
+ * @param rawCode input code; must not be {@code null}
+ * @return normalized code
+ * @throws IllegalArgumentException if the code is empty
  * @see java.util.Locale
  * @since 2.0
  */
 String normalize(String rawCode);
 ```
 
-## 10. Ví dụ buildfile hoàn chỉnh
+## 10. Complete Buildfile Example
 
-Giả sử dự án có cấu trúc:
+Suppose the project has the following structure:
 
 ```text
 project/
@@ -392,7 +392,7 @@ project/
     └── element-list
 ```
 
-Buildfile tạo Javadoc cho hai package, đọc source UTF-8, phân giải class bằng compile classpath và liên kết offline tới Java SE 17 API:
+A buildfile that generates Javadoc for two packages, reads UTF-8 sources, resolves classes using the compile classpath, and links offline to the Java SE 17 API:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -449,83 +449,82 @@ Buildfile tạo Javadoc cho hai package, đọc source UTF-8, phân giải class
 </project>
 ```
 
-Trong ví dụ này, target `compile` bảo đảm class output có sẵn. Target `javadoc` sử dụng sourcepath để tìm source package và classpath để phân giải các kiểu mà source tham chiếu. Ba thuộc tính encoding bảo đảm comment tiếng Việt được đọc và HTML được ghi đúng UTF-8. `linkoffline` sử dụng `element-list` local để tạo liên kết tới Java SE 17 mà không cần tải package list trong lúc build.
+In this example, the `compile` target ensures class outputs are available. The `javadoc` target uses `sourcepath` to locate source packages and `classpath` to resolve types referenced by the source. The three encoding attributes ensure Vietnamese comments are read and HTML is written in UTF-8. `linkoffline` uses the local `element-list` to generate links to Java SE 17 without needing to download the package list during the build.
 
-Chạy:
+Run:
 
 ```bash
 ant javadoc
 ```
 
-Bộ tài liệu được tạo dưới `build/docs/api`. Trang bắt đầu thường là `index.html`; mở trang này trong trình duyệt để kiểm tra package, class, nội dung tiếng Việt và liên kết bên ngoài.
+The documentation set is generated under `build/docs/api`. The entry page is typically `index.html`; open it in a browser to inspect packages, classes, Vietnamese content, and external links.
 
-## 11. Tạo Javadoc trong CI và build offline
+## 11. Generating Javadoc in CI and Offline Builds
 
-Để tài liệu có thể tạo ổn định trên máy lập trình viên và CI:
+To generate documentation reliably on developer machines and in CI:
 
-- Giữ cùng sourcepath và package selection trong mọi môi trường.
-- Dùng classpath được chia sẻ với compile để tránh thiếu kiểu dữ liệu.
-- Khai báo `encoding`, `docencoding` và `charset` tường minh.
-- Pin URL tài liệu bên ngoài theo phiên bản dependency hoặc JDK.
-- Dùng `linkoffline` và lưu package list tương ứng nếu build phải chạy không có Internet.
-- Lưu thư mục Javadoc như một artifact riêng trong CI; không đưa tài liệu API vào JAR runtime trừ khi dự án có yêu cầu rõ ràng.
-- Bật DocLint hoặc kiểm tra comment trong pipeline để lỗi tài liệu được phát hiện sớm.
-- Chỉ publish tài liệu sau khi task Javadoc hoàn tất thành công.
+- Keep the same `sourcepath` and package selection across all environments.
+- Use a classpath shared with compilation to prevent missing data types.
+- Declare `encoding`, `docencoding`, and `charset` explicitly.
+- Pin external documentation URLs to the dependency or JDK version.
+- Use `linkoffline` and store the corresponding package list if builds must run without Internet access.
+- Save the Javadoc directory as a separate CI artifact; do not bundle API docs into the runtime JAR unless the project explicitly requires it.
+- Enable DocLint or comment checks in the pipeline so documentation errors are caught early.
+- Publish documentation only after the Javadoc task completes successfully.
 
-`linkoffline` chỉ làm cho bước phân giải package list độc lập với mạng. Các hyperlink trong HTML vẫn trỏ đến URL khai báo ở `href`; người đọc cần có mạng hoặc một bản Javadoc được host nội bộ để mở chúng.
+`linkoffline` only makes the package-list resolution step network-independent. Hyperlinks in the generated HTML still point to the URL declared in `href`; readers still need network access or an internally hosted Javadoc copy to follow them.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không tìm thấy package | `sourcepath` trỏ sai thư mục gốc hoặc tên package sai | Trỏ đến source root và kiểm tra khai báo `package` |
-| Javadoc báo không tìm thấy class được import | Thiếu class output hoặc JAR trên classpath | Thêm `build/classes` và dependency tương ứng vào nested `classpath` |
-| Tài liệu thiếu package mới | Danh sách `packagenames` chưa cập nhật hoặc pattern không bao phủ package | Mở rộng package selection hoặc dùng `packageset` có include phù hợp |
-| Comment tiếng Việt bị lỗi dấu | `encoding` không khớp source hoặc HTML output/meta không thống nhất | Dùng UTF-8 nhất quán cho source, `docencoding` và `charset` |
-| Liên kết tới JDK API không được tạo | URL sai, package list không truy cập được hoặc sai phiên bản | Kiểm tra URL và dùng `linkoffline` với element-list/package-list tương ứng |
-| Build offline thất bại ở bước link | `<link>` cần tải package list từ URL | Lưu package list local và chuyển sang `<linkoffline>` |
-| Javadoc thất bại vì comment/tag | DocLint phát hiện HTML hoặc tag sai | Sửa comment và dùng tag theo đúng ngữ nghĩa |
-| Trang HTML hiển thị thiếu kiểu liên kết | Dependency Javadoc bên ngoài chưa được khai báo link | Thêm `<link>` hoặc `<linkoffline>` cho thư viện tương ứng |
-| Javadoc chứa API nội bộ không mong muốn | `access` quá rộng hoặc package selection bao gồm package nội bộ | Giới hạn `access`, loại package nội bộ hoặc dùng package set cụ thể |
+| Package not found | `sourcepath` points to the wrong root directory or package name is incorrect | Point to the source root and check `package` declarations |
+| Javadoc reports imported class not found | Missing class output or JAR on the classpath | Add `build/classes` and corresponding dependencies to nested `classpath` |
+| Documentation missing a new package | `packagenames` list is outdated or pattern does not match the package | Expand package selection or use `packageset` with appropriate includes |
+| Corrupted Vietnamese diacritics in comments | `encoding` does not match source or HTML output/meta are inconsistent | Use UTF-8 consistently for source, `docencoding`, and `charset` |
+| Links to JDK API not generated | Wrong URL, unreachable package list, or version mismatch | Check the URL and use `linkoffline` with the matching `element-list`/`package-list` |
+| Offline build fails at the link step | `<link>` tries to fetch the package list from a URL | Save the package list locally and switch to `<linkoffline>` |
+| Javadoc fails due to comments/tags | DocLint detected invalid HTML or tags | Fix comments and use tags with proper semantics |
+| HTML pages show unlinked types | External Javadoc for dependency has not been declared via a link | Add `<link>` or `<linkoffline>` for the respective library |
+| Javadoc includes unwanted internal APIs | `access` is too permissive or package selection includes internal packages | Restrict `access`, exclude internal packages, or use a specific package set |
 
-Khi debug, kiểm tra theo thứ tự: sourcepath và package selection; classpath; encoding của source; encoding của HTML; cuối cùng là link ngoài và DocLint. Cách này giúp xác định đúng lớp cấu hình gây lỗi.
+When debugging, inspect in order: `sourcepath` and package selection; `classpath`; source encoding; HTML encoding; and finally external links and DocLint. This helps pinpoint the exact configuration layer causing the issue.
 
-## 13. Quy tắc tổ chức buildfile
+## 13. Buildfile Organization Rules
 
-- Dùng `sourcepath` cho thư mục gốc source Java và `packagenames`/`packageset` để chọn phạm vi API.
-- Dùng `classpath` cho class đã biên dịch và thư viện mà source tham chiếu; không dùng classpath thay cho sourcepath.
-- Tái sử dụng cùng dependency path giữa `javac` và `javadoc` để tránh khác biệt khi phân giải kiểu.
-- Đặt `encoding`, `docencoding` và `charset` tường minh, thường là UTF-8 cho dự án mới.
-- Liên kết tới Javadoc đúng phiên bản của JDK và dependency.
-- Dùng `linkoffline` với package list local khi build cần độc lập khỏi mạng.
-- Giữ tài liệu API trong output directory riêng như `build/docs/api`.
-- Dùng `access` và package selection để tránh công bố API nội bộ.
-- Bật DocLint và `failonerror` theo chính sách CI của dự án.
-- Viết comment có mô tả, `@param`, `@return`, `@throws` và `@since` phù hợp.
+- Use `sourcepath` for Java source root directories and `packagenames`/`packageset` to choose API scope.
+- Use `classpath` for compiled classes and libraries referenced by the source; do not use `classpath` in place of `sourcepath`.
+- Reuse the same dependency path between `javac` and `javadoc` to avoid discrepancies in type resolution.
+- Set `encoding`, `docencoding`, and `charset` explicitly, typically UTF-8 for modern projects.
+- Link to Javadoc matching the exact JDK and dependency versions.
+- Use `linkoffline` with local package lists when builds must remain network-independent.
+- Keep API documentation in a dedicated output directory such as `build/docs/api`.
+- Use `access` and package selection to avoid exposing internal APIs.
+- Enable DocLint and `failonerror` per the project's CI policy.
+- Write comments with appropriate descriptions, `@param`, `@return`, `@throws`, and `@since` tags.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1.** `sourcepath` và `classpath` khác nhau thế nào?
+**Exercise 1.** How do `sourcepath` and `classpath` differ?
 
-**Đáp án:** `sourcepath` chỉ nơi Javadoc tìm source `.java`; `classpath` chỉ nơi tìm class và JAR mà source tham chiếu.
+**Answer:** `sourcepath` tells Javadoc where to find `.java` sources; `classpath` tells it where to find classes and JARs referenced by those sources.
 
-**Bài 2.** Muốn đọc comment tiếng Việt trong source UTF-8 và tạo HTML UTF-8, nên cấu hình các thuộc tính nào?
+**Exercise 2.** Which attributes should be configured to read Vietnamese comments in UTF-8 sources and produce UTF-8 HTML?
 
-**Đáp án:** Dùng `encoding="UTF-8"`, `docencoding="UTF-8"` và `charset="UTF-8"`.
+**Answer:** Use `encoding="UTF-8"`, `docencoding="UTF-8"`, and `charset="UTF-8"`.
 
-**Bài 3.** `link` và `linkoffline` khác nhau ở điểm nào?
+**Exercise 3.** How do `link` and `linkoffline` differ?
 
-**Đáp án:** `link` lấy package list từ tài liệu ở URL; `linkoffline` nhận URL đích và vị trí package list/element list đã có sẵn tại local.
+**Answer:** `link` retrieves the package list from documentation at the URL; `linkoffline` takes the target URL and the local path to an already available package list / element list.
 
-**Bài 4.** Nếu source import `org.apache.commons.lang3.StringUtils`, cần làm gì để Javadoc phân giải kiểu?
+**Exercise 4.** If source code imports `org.apache.commons.lang3.StringUtils`, what must be done for Javadoc to resolve the type?
 
-**Đáp án:** Đưa JAR Commons Lang tương ứng vào classpath của task `javadoc`.
+**Answer:** Include the corresponding Commons Lang JAR on the `javadoc` task's classpath.
 
-**Bài 5.** Vì sao Javadoc có thể tạo HTML thành công nhưng hyperlink đến Java API không hoạt động?
+**Exercise 5.** Why might Javadoc generate HTML successfully while hyperlinks to the Java API fail to work?
 
-**Đáp án:** URL link có thể sai phiên bản, package list không khớp hoặc tài liệu đích không còn được host ở URL đó. Kiểm tra URL và metadata package list.
+**Answer:** The link URL may have the wrong version, the package list may not match, or the target documentation may no longer be hosted at that URL. Check the URL and package list metadata.
 
-## Kết luận
+## Conclusion
 
-Task `javadoc` trong Apache Ant tạo tài liệu API từ source Java. `sourcepath` và package selection xác định source cần xử lý; `classpath` giúp phân giải class và dependency; `encoding`, `docencoding` và `charset` giữ nội dung tiếng Việt chính xác; `link` và `linkoffline` tạo liên kết tới Javadoc bên ngoài. Khi dùng chung dependency path với bước compile, khóa phiên bản tài liệu tham chiếu và cấu hình encoding rõ ràng, tài liệu API có thể được tạo nhất quán trên máy phát triển và CI.
-
+The `javadoc` task in Apache Ant generates API documentation from Java sources. `sourcepath` and package selection determine which sources are processed; `classpath` resolves classes and dependencies; `encoding`, `docencoding`, and `charset` preserve Vietnamese (and non-ASCII) content accurately; and `link` and `linkoffline` build links to external Javadocs. By sharing dependency paths with the compile step, pinning reference documentation versions, and configuring encoding explicitly, API documentation can be generated consistently on developer machines and in CI.

@@ -1,33 +1,33 @@
-# Context path, tên tệp WAR và quy tắc đặt phiên bản
+# Context Path, WAR Filename, and Versioning Rules
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích Context đại diện cho một web application trong một virtual Host của Tomcat.
-- Xác định context path từ tên WAR hoặc thư mục được triển khai tự động.
-- Đặt tên WAR cho ứng dụng ở root context, context thông thường và context có nhiều cấp.
-- Phân biệt context path, context name, context version và tên artifact của Maven.
-- Hiểu quy tắc ##version của Tomcat và cơ chế parallel deployment.
-- Giải thích cách Tomcat chọn phiên bản ứng dụng theo session hiện tại.
-- Cấu hình Context descriptor và docBase đúng vị trí, tránh triển khai trùng ứng dụng.
-- Thiết kế quy tắc đặt tên artifact và phiên bản có thể dự đoán, hỗ trợ rollback và nâng cấp.
-- Xử lý lỗi ứng dụng chạy sai URL, trùng context path, sai tên WAR hoặc chọn nhầm phiên bản.
+- Explain how a Context represents a web application inside a Tomcat virtual Host.
+- Determine the context path from an automatically deployed WAR or directory name.
+- Name WAR files for the root context, standard contexts, and multi-level contexts.
+- Distinguish context path, context name, context version, and Maven artifact name.
+- Understand Tomcat's `##version` rule and parallel deployment mechanism.
+- Explain how Tomcat selects an application version based on the current session.
+- Configure Context descriptors and `docBase` in the proper locations, avoiding duplicate deployments.
+- Design predictable artifact and version naming conventions supporting rollback and upgrades.
+- Troubleshoot applications running at wrong URLs, duplicate context paths, wrong WAR names, or wrong version selection.
 
-## 2. Context và context path là gì?
+## 2. What are Context and context path?
 
-Trong Tomcat, Context đại diện cho một web application được chạy bên trong một virtual Host. Mỗi Context có document root, classloader, session manager, cấu hình riêng và tập Servlet mapping của ứng dụng.
+In Tomcat, a Context represents a web application running inside a virtual Host. Each Context has its own document root, classloader, session manager, configuration, and set of Servlet mappings.
 
-Context path là phần đầu của request URI dùng để chọn web application. Ví dụ, nếu ứng dụng được gắn context path /shop, request:
+The context path is the leading portion of the request URI used to select the web application. For example, if an application is mounted at context path `/shop`, the request:
 
 ~~~http
 GET /shop/orders/123 HTTP/1.1
 Host: example.com
 ~~~
 
-được Catalina chuyển tới Context /shop. Sau đó, các quy tắc Servlet mapping bên trong Context mới chọn Servlet xử lý /orders/123.
+is dispatched by Catalina to the `/shop` Context. Afterward, Servlet mapping rules inside the Context select the Servlet handling `/orders/123`.
 
-Một Host có thể chứa nhiều Context:
+A Host can contain multiple Contexts:
 
 ~~~text
 Engine
@@ -38,48 +38,48 @@ Engine
     └── Context: /api
 ~~~
 
-Tomcat chọn Context bằng cách tìm context path phù hợp dài nhất với request URI. Vì vậy, nếu có /shop và /shop/admin, request /shop/admin/users được chuyển đến Context /shop/admin.
+Tomcat selects a Context by finding the longest matching context path for the request URI. Thus, if `/shop` and `/shop/admin` both exist, a request for `/shop/admin/users` goes to Context `/shop/admin`.
 
-Context path được xác định riêng trong từng Host. Hai virtual Host khác nhau có thể cùng có Context /shop, vì hostname đã phân biệt chúng. Trong cùng một Host, các Context thông thường cần có context name duy nhất; trường hợp cùng context path nhưng khác context version được xử lý bằng parallel deployment.
+Context paths are scoped per Host. Two different virtual Hosts can both have Context `/shop`, because the hostname differentiates them. Within the same Host, normal Contexts need unique context names; cases sharing the same context path with different context versions are handled via parallel deployment.
 
 ### 2.1. Root context
 
-Root context là ứng dụng mặc định của một Host. Context path của nó là chuỗi rỗng, không phải ký tự /.
+The root context is the default application of a Host. Its context path is an empty string, not the `/` character.
 
-| Thuộc tính | Giá trị của root context |
+| Property | Value for root context |
 |---|---|
-| Context path | Chuỗi rỗng "" |
-| URL gốc | / |
-| Tên ứng dụng tự triển khai | ROOT |
-| Tên WAR | ROOT.war |
-| request.getContextPath() | "" |
+| Context path | Empty string `""` |
+| Root URL | `/` |
+| Auto-deployed app name | `ROOT` |
+| WAR name | `ROOT.war` |
+| `request.getContextPath()` | `""` |
 
-Ví dụ, khi ứng dụng được triển khai từ ROOT.war, URL https://example.com/ đi vào ứng dụng đó. Nếu triển khai shop.war, URL tương ứng là https://example.com/shop/.
+For example, when an application is deployed from `ROOT.war`, the URL `https://example.com/` routes to that application. If `shop.war` is deployed, its corresponding URL is `https://example.com/shop/`.
 
-Không đặt tên root.war nếu mục tiêu là root context. Quy ước của Tomcat yêu cầu tên ROOT viết hoa.
+Do not name the file `root.war` if you want the root context. Tomcat conventions require uppercase `ROOT`.
 
-## 3. Tên WAR quyết định context path khi tự triển khai
+## 3. WAR filename determines context path during auto-deployment
 
-Khi Host thực hiện deployOnStartup hoặc autoDeploy, Tomcat suy ra context path và context version từ tên file WAR, tên thư mục ứng dụng hoặc tên Context descriptor.
+When a Host runs `deployOnStartup` or `autoDeploy`, Tomcat derives the context path and context version from the WAR filename, application directory name, or Context descriptor filename.
 
-Với một WAR không có context version:
+For a WAR without a context version:
 
-- Bỏ phần mở rộng .war để lấy base file name.
-- Nếu tên là ROOT, context path là chuỗi rỗng.
-- Nếu tên thông thường, context path là tên đó với dấu / đứng đầu.
-- Dấu # trong base file name biểu diễn dấu / trong context path.
+- Strip the `.war` extension to get the base filename.
+- If the name is `ROOT`, the context path is an empty string.
+- For ordinary names, the context path is that name with a leading `/`.
+- A `#` in the base filename represents a `/` in the context path.
 
-Ví dụ:
+Example:
 
-| Tên file trong appBase | Context path | Context version |
+| Filename in appBase | Context path | Context version |
 |---|---|---|
-| ROOT.war | "" (root) | Không có |
-| shop.war | /shop | Không có |
-| admin.war | /admin | Không có |
-| foo#bar.war | /foo/bar | Không có |
-| company#portal.war | /company/portal | Không có |
+| `ROOT.war` | `""` (root) | None |
+| `shop.war` | `/shop` | None |
+| `admin.war` | `/admin` | None |
+| `foo#bar.war` | `/foo/bar` | None |
+| `company#portal.war` | `/company/portal` | None |
 
-Tên thư mục ứng dụng đã giải nén được áp dụng cùng quy tắc:
+Unpacked application directory names follow the same rules:
 
 ~~~text
 webapps/
@@ -89,125 +89,125 @@ webapps/
 └── company#portal/
 ~~~
 
-Tomcat có thể triển khai các thư mục này như các web application tương ứng. Khi vừa có WAR vừa có thư mục đã giải nén cùng tên, quy trình startup có thể dùng thời gian sửa đổi để quyết định có giải nén lại từ WAR hay không; vì vậy cần quản lý artifact và thư mục triển khai theo một quy trình nhất quán.
+Tomcat can deploy these directories as the corresponding web applications. When both a WAR and an unpacked directory of the same name exist, startup may use modification times to decide whether to re-unpack from the WAR; therefore, manage artifacts and deployment directories through a consistent workflow.
 
-### 3.1. Dấu # trong tên file
+### 3.1. The `#` character in filenames
 
-Dấu # có ý nghĩa đặc biệt trong tên base file của Tomcat: nó đại diện cho dấu / của context path.
+`#` has special meaning in Tomcat base filenames: it represents `/` in the context path.
 
 ~~~text
-Tên WAR:       sales#report.war
+WAR name:      sales#report.war
 Context path:  /sales/report
 URL:           https://example.com/sales/report/
 ~~~
 
-Đây là quy tắc tên file trên filesystem, không phải cách viết URL. Trong URL, dấu # thường bắt đầu fragment của trình duyệt; không thay dấu / bằng # khi người dùng truy cập ứng dụng.
+This is a filesystem naming rule, not how URLs are written. In URLs, `#` normally starts a browser fragment; do not replace `/` with `#` when users access the application.
 
-### 3.2. Tên WAR chứa phiên bản Maven không tự động là parallel deployment
+### 3.2. Maven-versioned WAR names are not automatically parallel deployments
 
-Một lỗi đặt tên phổ biến là dùng tên artifact có version như:
+A common naming mistake is using a versioned artifact filename like:
 
 ~~~text
 shop-1.2.3.war
 ~~~
 
-Khi Tomcat tự triển khai file này trong appBase, context path sẽ là:
+When Tomcat auto-deploys this file in `appBase`, the context path becomes:
 
 ~~~text
 /shop-1.2.3
 ~~~
 
-Tomcat không tự hiểu dấu gạch nối và chuỗi 1.2.3 là version của ứng dụng. Để triển khai nhiều phiên bản tại cùng context path /shop, quy ước dành riêng của Tomcat là:
+Tomcat does not automatically treat the hyphen and `1.2.3` as an application version. To deploy multiple versions at the same `/shop` context path, Tomcat's dedicated convention is:
 
 ~~~text
 shop##1.2.3.war
 ~~~
 
-Khi đó:
+Then:
 
-- Context path là /shop.
-- Context version là chuỗi 1.2.3.
-- Context name nội bộ là /shop##1.2.3.
+- The context path is `/shop`.
+- The context version is the string `1.2.3`.
+- The internal context name is `/shop##1.2.3`.
 
-Hãy phân biệt tên artifact dùng trong Maven/repository với tên triển khai mà Tomcat dùng để xác định context.
+Distinguish between the artifact name used in Maven/repositories and the deployment name Tomcat uses to determine the context.
 
-## 4. Quy tắc tên Context descriptor
+## 4. Context descriptor naming rules
 
-Tomcat cũng có thể tạo Context từ một file cấu hình XML. Tên file descriptor tuân theo quy tắc tương tự tên WAR:
+Tomcat can also create a Context from an XML configuration file. Descriptor filenames follow rules similar to WAR filenames:
 
 | Context descriptor | Context path |
 |---|---|
-| ROOT.xml | "" (root) |
-| shop.xml | /shop |
-| foo#bar.xml | /foo/bar |
-| shop##1.2.3.xml | /shop, version 1.2.3 |
-| foo#bar##1.2.3.xml | /foo/bar, version 1.2.3 |
-| ROOT##1.2.3.xml | "" (root), version 1.2.3 |
+| `ROOT.xml` | `""` (root) |
+| `shop.xml` | `/shop` |
+| `foo#bar.xml` | `/foo/bar` |
+| `shop##1.2.3.xml` | `/shop`, version `1.2.3` |
+| `foo#bar##1.2.3.xml` | `/foo/bar`, version `1.2.3` |
+| `ROOT##1.2.3.xml` | `""` (root), version `1.2.3` |
 
-Vị trí thường dùng cho Context descriptor riêng là:
+The standard location for standalone Context descriptors is:
 
 ~~~text
 $CATALINA_BASE/conf/[engine-name]/[host-name]/
 ~~~
 
-Ví dụ với Engine Catalina và Host localhost:
+Example with Engine `Catalina` and Host `localhost`:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/shop.xml
 ~~~
 
-Nội dung file có thể khai báo docBase và các cấu hình Context:
+File contents can declare `docBase` and Context settings:
 
 ~~~xml
 <Context
     docBase="/srv/tomcat-apps/shop.war"
     reloadable="false">
-    <!-- Resource, Valve hoặc cấu hình riêng của ứng dụng -->
+    <!-- Resource, Valve, or application-specific configuration -->
 </Context>
 ~~~
 
-Trong ví dụ này, tên shop.xml xác định context path /shop; docBase xác định vị trí WAR được triển khai. Đường dẫn docBase có thể là đường dẫn tuyệt đối hoặc đường dẫn tương đối với appBase của Host.
+In this example, the name `shop.xml` determines context path `/shop`; `docBase` specifies the deployed WAR location. The `docBase` path can be absolute or relative to the Host's `appBase`.
 
-### 4.1. META-INF/context.xml không quyết định context path trong auto deployment
+### 4.1. META-INF/context.xml does not decide context path in auto-deployment
 
-WAR có thể chứa:
+A WAR can contain:
 
 ~~~text
 META-INF/context.xml
 ~~~
 
-File này dùng để đóng gói cấu hình Tomcat riêng cho ứng dụng, chẳng hạn Resource hoặc Valve. Khi Host tự triển khai WAR từ appBase bằng autoDeploy hoặc deployOnStartup, context path được suy ra từ tên WAR. Không dựa vào thuộc tính path trong META-INF/context.xml để đổi tên URL.
+This file packages Tomcat-specific configuration for the application, such as a `Resource` or `Valve`. When a Host auto-deploys a WAR from `appBase` via `autoDeploy` or `deployOnStartup`, the context path is derived from the WAR filename. Do not rely on a `path` attribute inside `META-INF/context.xml` to change the URL name.
 
-Ví dụ, WAR tên shop.war vẫn được tự triển khai thành /shop, dù file META-INF/context.xml có khai báo một giá trị path khác. Vì vậy, không đặt thuộc tính path trong Context descriptor nhúng để cố thay đổi context path của WAR tự triển khai.
+For instance, a WAR named `shop.war` is still auto-deployed to `/shop`, even if `META-INF/context.xml` declares a different `path` value. Therefore, do not set the `path` attribute in an embedded Context descriptor to try to override the context path of an auto-deployed WAR.
 
-### 4.2. Tránh triển khai trùng khi dùng docBase
+### 4.2. Avoiding duplicate deployment when using docBase
 
-Nếu Context descriptor bên ngoài trỏ tới một WAR hoặc thư mục nằm trong appBase, trong khi Host vẫn bật autoDeploy hoặc deployOnStartup, Tomcat có thể phát hiện cùng artifact như một ứng dụng độc lập và tạo ra tình huống triển khai trùng.
+If an external Context descriptor points to a WAR or directory located inside `appBase` while the Host has `autoDeploy` or `deployOnStartup` enabled, Tomcat may also detect that artifact as a standalone application and create a duplicate deployment.
 
-Khi context path cần khác tên file WAR, có hai hướng cấu hình được tài liệu Tomcat nêu:
+When the context path must differ from the WAR filename, Tomcat documentation notes two configuration approaches:
 
-1. Tắt autoDeploy và deployOnStartup, sau đó khai báo Context tường minh trong server.xml.
-2. Đặt WAR/thư mục ở ngoài appBase và dùng Context descriptor bên ngoài có docBase trỏ tới artifact đó.
+1. Disable `autoDeploy` and `deployOnStartup`, then declare the Context explicitly in `server.xml`.
+2. Place the WAR/directory outside `appBase` and use an external Context descriptor whose `docBase` points to that artifact.
 
-Trong vận hành thông thường, nên ưu tiên cách dùng tên WAR khớp context path để quy trình tự triển khai dễ dự đoán. Không khai báo <Context> trực tiếp trong server.xml nếu không có lý do đặc biệt; thay đổi Context khi đó gắn chặt với cấu hình server chính và có thể cần restart Tomcat.
+In normal operations, prefer matching the WAR name to the context path so auto-deployment remains predictable. Avoid declaring `<Context>` directly in `server.xml` without a special reason; Context changes then become tightly coupled to the main server config and may require restarting Tomcat.
 
-## 5. Context path và các thuộc tính Servlet
+## 5. Context path and Servlet properties
 
-Trong Servlet, có thể lấy context path của request bằng:
+Inside a Servlet, you can retrieve the request's context path using:
 
 ~~~java
 String contextPath = request.getContextPath();
 ~~~
 
-Một số giá trị:
+Sample values:
 
-| URL được gọi | request.getContextPath() |
+| Requested URL | `request.getContextPath()` |
 |---|---|
-| /shop/orders/123 | /shop |
-| /admin/users | /admin |
-| /orders/123 trong root application | "" |
+| `/shop/orders/123` | `/shop` |
+| `/admin/users` | `/admin` |
+| `/orders/123` in root application | `""` |
 
-Các API liên quan:
+Related APIs:
 
 ~~~java
 String contextPath = request.getContextPath();
@@ -216,33 +216,33 @@ String servletPath = request.getServletPath();
 String pathInfo = request.getPathInfo();
 ~~~
 
-- getContextPath() trả context path của web application, không gồm servlet path.
-- getRequestURI() trả URI của request.
-- getServletPath() trả phần path được ánh xạ tới Servlet.
-- getPathInfo() trả phần path bổ sung nếu mapping và request có phần đó.
+- `getContextPath()` returns the web application's context path, excluding the servlet path.
+- `getRequestURI()` returns the request URI.
+- `getServletPath()` returns the path portion mapped to the Servlet.
+- `getPathInfo()` returns the extra path portion if the mapping and request include one.
 
-Không nối cố định /shop vào URL trong JSP hoặc Java. Hãy lấy context path từ request hoặc ServletContext để ứng dụng có thể được triển khai ở root context hoặc dưới một path khác.
+Do not hardcode `/shop` into URLs inside JSPs or Java code. Read the context path from the request or `ServletContext` so the application can be deployed at the root context or under another path.
 
-Ví dụ tạo URL trong JSP:
+Example building a URL in JSP:
 
 ~~~jsp
-<a href="${pageContext.request.contextPath}/orders">Đơn hàng</a>
+<a href="${pageContext.request.contextPath}/orders">Orders</a>
 ~~~
 
-Ví dụ tạo URL trong Servlet:
+Example building a URL in a Servlet:
 
 ~~~java
 String ordersUrl = request.getContextPath() + "/orders";
 response.sendRedirect(response.encodeRedirectURL(ordersUrl));
 ~~~
 
-encodeRedirectURL() cho phép container áp dụng cơ chế viết lại URL session nếu cần, ví dụ khi client không hỗ trợ cookie và ứng dụng dùng URL rewriting.
+`encodeRedirectURL()` lets the container apply session URL rewriting if needed, such as when the client does not support cookies and the application uses URL rewriting.
 
-## 6. Context version và parallel deployment
+## 6. Context version and parallel deployment
 
-Tomcat hỗ trợ triển khai nhiều phiên bản của cùng một web application tại cùng context path. Tính năng này gọi là parallel deployment.
+Tomcat supports deploying multiple versions of the same web application at the same context path. This feature is called parallel deployment.
 
-Ví dụ, trong appBase có:
+For example, in `appBase`:
 
 ~~~text
 webapps/
@@ -251,59 +251,59 @@ webapps/
 └── shop##003.war
 ~~~
 
-Cả ba artifact đều có context path /shop, nhưng có context version lần lượt là 001, 002 và 003.
+All three artifacts share context path `/shop`, but have context versions `001`, `002`, and `003` respectively.
 
-Quy tắc này cũng áp dụng cho context nhiều cấp và root context:
+This rule also applies to multi-level contexts and the root context:
 
-| Tên WAR | Context path | Context version |
+| WAR name | Context path | Context version |
 |---|---|---|
-| foo#bar##42.war | /foo/bar | 42 |
-| ROOT##42.war | "" (root) | 42 |
+| `foo#bar##42.war` | `/foo/bar` | `42` |
+| `ROOT##42.war` | `""` (root) | `42` |
 
-Tomcat có thể chạy đồng thời nhiều phiên bản. Điều này hỗ trợ phát hành phiên bản mới trong khi các session đang hoạt động ở phiên bản cũ vẫn tiếp tục được phục vụ.
+Tomcat can run multiple versions simultaneously. This supports releasing a new version while active sessions on older versions continue to be served.
 
-### 6.1. Cách Tomcat chọn phiên bản cho request
+### 6.1. How Tomcat selects a version for a request
 
-Quy tắc chọn Context version dựa trên session:
+Rules for selecting a Context version based on session:
 
-1. Nếu request không có thông tin session, Tomcat chọn phiên bản mới nhất.
-2. Nếu request có thông tin session, Tomcat kiểm tra Session Manager của từng phiên bản để tìm session tương ứng.
-3. Nếu tìm thấy session trong một phiên bản cũ, request được chuyển tới phiên bản đó.
-4. Nếu có session nhưng không phiên bản nào còn session tương ứng, request được chuyển tới phiên bản mới nhất.
+1. If the request has no session information, Tomcat picks the latest version.
+2. If the request has session information, Tomcat checks each version's Session Manager to find the matching session.
+3. If the session is found in an older version, the request is routed to that version.
+4. If session information is present but no version holds that session, the request is routed to the latest version.
 
 ~~~mermaid
 flowchart TD
-    A[Request tới /shop] --> B{Có session ID?}
-    B -->|Không| C[Chọn context version mới nhất]
-    B -->|Có| D[Tìm session trong từng version]
-    D --> E{Có session khớp?}
-    E -->|Có| F[Chọn version sở hữu session]
-    E -->|Không| C
-    C --> G[Xử lý request]
+    A[Request to /shop] --> B{Has session ID?}
+    B -->|No| C[Select latest context version]
+    B -->|Yes| D[Search session across versions]
+    D --> E{Matching session found?}
+    E -->|Yes| F[Select version owning session]
+    E -->|No| C
+    C --> G[Process request]
     F --> G
 ~~~
 
-Ví dụ:
+Example:
 
-- Người dùng mới truy cập /shop sau khi shop##003.war đã được triển khai sẽ vào version 003.
-- Người dùng đã có session trong version 002 tiếp tục được phục vụ bởi version 002.
-- Khi session cũ hết hạn hoặc không còn được tìm thấy, request tiếp theo sẽ được chuyển tới version mới nhất.
+- A new user visiting `/shop` after `shop##003.war` is deployed enters version `003`.
+- A user with an existing session in version `002` continues being served by version `002`.
+- Once the old session expires or can no longer be found, the next request goes to the latest version.
 
-Điều này giảm gián đoạn đối với người dùng đang có session. Nó không tự động chuyển trạng thái session hoặc dữ liệu đang xử lý từ code cũ sang code mới. Ứng dụng vẫn phải thiết kế session tương thích, thời gian timeout hợp lý và xử lý dữ liệu bền vững ở database/queue.
+This reduces disruption for users with active sessions. It does not automatically migrate session state or in-flight work from old code to new code. Applications must still ensure compatible sessions, reasonable timeouts, and durable data handling in databases/queues.
 
-### 6.2. Quy tắc đặt context version
+### 6.2. Context version naming rules
 
-Phần version sau ## được Tomcat xem là một chuỗi (String). Tomcat so sánh chuỗi để xác định thứ tự version; nó không phân tích semantic version hoặc số nguyên theo cách của Maven.
+The version portion after `##` is treated by Tomcat as a String. Tomcat uses string comparison to determine version order; it does not parse semantic versions or integers like Maven does.
 
-Ví dụ thứ tự chuỗi:
+Example of string ordering:
 
 ~~~text
-shop.war          -> version rỗng
+shop.war          -> empty version
 shop##11.war      -> version "11"
 shop##2.war       -> version "2"
 ~~~
 
-Theo so sánh chuỗi, version rỗng đứng trước "11", và "11" đứng trước "2". Vì vậy, nếu dùng version thuần số, hãy thêm số 0 ở đầu:
+In lexicographical comparison, the empty version precedes `"11"`, and `"11"` precedes `"2"`. Therefore, if using purely numeric versions, zero-pad them at the front:
 
 ~~~text
 shop##0002.war
@@ -311,7 +311,7 @@ shop##0011.war
 shop##0012.war
 ~~~
 
-Nếu dùng ngày giờ, định dạng cố định từ lớn đến nhỏ như yyyyMMdd-HHmmss giúp thứ tự chuỗi trùng với thứ tự thời gian:
+If using timestamps, a fixed big-endian format such as `yyyyMMdd-HHmmss` ensures string order matches chronological order:
 
 ~~~text
 shop##20261128-090000.war
@@ -319,50 +319,50 @@ shop##20261128-103000.war
 shop##20261129-080000.war
 ~~~
 
-Chọn một quy tắc duy nhất cho toàn bộ pipeline. Không trộn số không padding, semantic version và timestamp tùy ý vì thứ tự latest có thể khác kỳ vọng của nhóm phát hành.
+Choose a single convention across the entire pipeline. Do not mix unpadded numbers, semantic versions, and timestamps arbitrarily, or the "latest" ordering may diverge from what the release team expects.
 
-### 6.3. Version rỗng và version có tên
+### 6.3. Empty version vs. named version
 
-Artifact shop.war có context version rỗng. Khi triển khai song song với shop##0001.war, shop##0002.war, version rỗng được xem là phiên bản cũ hơn các version có tên.
+An artifact named `shop.war` has an empty context version. When deployed in parallel with `shop##0001.war` and `shop##0002.war`, the empty version is considered older than named versions.
 
-Nếu bắt đầu sử dụng parallel deployment, nên áp dụng quy ước ##version nhất quán cho tất cả bản phát hành mới. Tránh để một artifact không version tồn tại lâu trong appBase vì nó có thể làm quy trình rollout khó hiểu.
+Once adopting parallel deployment, apply the `##version` convention consistently to all new releases. Avoid leaving an unversioned artifact in `appBase` long-term, as it can make rollout behavior confusing.
 
-### 6.4. Xác định version đang chạy trong ứng dụng
+### 6.4. Checking the running version from inside the application
 
-Tomcat cung cấp Context attribute riêng:
+Tomcat provides a specific `ServletContext` attribute:
 
 ~~~java
 String webappVersion = (String) request.getServletContext()
         .getAttribute("org.apache.catalina.webappVersion");
 ~~~
 
-Giá trị này phản ánh context version do Tomcat sử dụng. Nó hữu ích để đưa vào health endpoint, log hoặc response header nội bộ khi cần xác minh request đang chạy ở phiên bản nào.
+This value reflects the context version used by Tomcat. It is useful in health endpoints, logs, or internal response headers when verifying which version processed a request.
 
-Đây là thuộc tính riêng của Tomcat, không phải API chuẩn của Jakarta Servlet. Nếu ứng dụng cần chạy trên nhiều Servlet container, nên cung cấp thêm application build version riêng trong metadata của ứng dụng.
+This is a Tomcat-specific attribute, not a standard Jakarta Servlet API. If the application must run across multiple Servlet containers, also expose a separate application build version in application metadata.
 
-## 7. Phân biệt các loại version
+## 7. Distinguishing version types
 
-Trong quy trình build và deploy, có thể tồn tại nhiều loại version:
+In a build and deploy workflow, several types of versions may exist:
 
-| Loại version | Ví dụ | Dùng để làm gì? |
+| Version type | Example | What is it used for? |
 |---|---|---|
-| Maven project version | 1.2.3 trong pom.xml | Quản lý artifact trong build và repository |
-| WAR file name | shop-1.2.3.war | Tên file artifact; khi auto deploy, phần tên này ảnh hưởng context path |
-| Tomcat context version | shop##00123.war | Phân biệt các phiên bản chạy song song tại cùng context path |
-| Git commit/build ID | a1b2c3d hoặc build number | Truy vết source code tạo artifact |
-| Application version | 1.2.3+build.45 | Hiển thị phiên bản nghiệp vụ/build trong log hoặc health endpoint |
+| Maven project version | `1.2.3` in `pom.xml` | Managing artifacts in builds and repositories |
+| WAR filename | `shop-1.2.3.war` | Artifact filename; during auto-deploy, this name affects the context path |
+| Tomcat context version | `shop##00123.war` | Distinguishing parallel versions running at the same context path |
+| Git commit/build ID | `a1b2c3d` or build number | Tracing back to the source code that produced the artifact |
+| Application version | `1.2.3+build.45` | Displaying business/build version in logs or health endpoints |
 
-Các giá trị này có thể liên hệ với nhau nhưng không tự động đồng nhất. Ví dụ, artifact Maven shop-app:1.2.3 có thể được đóng gói và đổi tên thành shop##20261128-001.war khi triển khai parallel deployment. Context path vẫn là /shop, còn application version vẫn có thể là 1.2.3.
+These values may relate to each other without being identical. For example, Maven artifact `shop-app:1.2.3` can be packaged and renamed to `shop##20261128-001.war` during parallel deployment. The context path remains `/shop`, while the application version remains `1.2.3`.
 
-## 8. Đặt tên artifact với Maven
+## 8. Naming artifacts with Maven
 
-Maven mặc định thường tạo tên WAR theo dạng:
+By default, Maven typically generates WAR names in the form:
 
 ~~~text
 artifactId-version.war
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~xml
 <groupId>com.example</groupId>
@@ -371,13 +371,13 @@ Ví dụ:
 <packaging>war</packaging>
 ~~~
 
-Artifact có thể được tạo thành:
+The artifact may be generated as:
 
 ~~~text
 target/shop-1.2.3.war
 ~~~
 
-Nếu đưa nguyên file này vào appBase để Tomcat tự triển khai, context path sẽ là /shop-1.2.3. Nếu mục tiêu là context path ổn định /shop, có thể cấu hình finalName:
+If placed as-is into `appBase` for Tomcat auto-deployment, the context path becomes `/shop-1.2.3`. If a stable `/shop` context path is desired, configure `finalName`:
 
 ~~~xml
 <build>
@@ -385,29 +385,29 @@ Nếu đưa nguyên file này vào appBase để Tomcat tự triển khai, conte
 </build>
 ~~~
 
-Khi đó artifact đầu ra là target/shop.war.
+The output artifact is then `target/shop.war`.
 
-Nếu cần parallel deployment, pipeline có thể đổi tên artifact đã build thành:
+If parallel deployment is needed, the pipeline can rename the built artifact to:
 
 ~~~text
 shop##20261128-001.war
 ~~~
 
-Việc đổi tên triển khai không làm thay đổi Maven coordinates của artifact trong repository. Hãy lưu checksum và metadata build để truy ngược WAR triển khai về đúng artifact nguồn.
+Renaming for deployment does not alter the artifact's Maven coordinates in the repository. Record checksums and build metadata to trace the deployed WAR back to the exact source artifact.
 
-## 9. Cấu hình Host ảnh hưởng quá trình deploy
+## 9. Host settings affecting deployment
 
-Các thuộc tính Host quan trọng:
+Important Host attributes:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| appBase | Thư mục chứa WAR và thư mục web application để Host tự triển khai |
-| deployOnStartup | Triển khai ứng dụng từ appBase khi Tomcat khởi động |
-| autoDeploy | Theo dõi và triển khai/thay đổi ứng dụng khi Tomcat đang chạy |
-| unpackWARs | Có giải nén WAR thành thư mục ứng dụng hay không |
-| undeployOldVersions | Cho phép loại bỏ các phiên bản cũ của parallel deployment khi không còn được sử dụng theo quy tắc của Host |
+| `appBase` | Directory containing WARs and web application directories for auto-deployment by the Host |
+| `deployOnStartup` | Deploys applications from `appBase` when Tomcat starts |
+| `autoDeploy` | Monitors and deploys/updates applications while Tomcat is running |
+| `unpackWARs` | Whether to unpack WARs into application directories |
+| `undeployOldVersions` | Allows removing unused older versions of parallel deployments per Host rules |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Host
@@ -416,25 +416,25 @@ Ví dụ:
     deployOnStartup="true"
     autoDeploy="true"
     unpackWARs="true">
-    <!-- Valve và cấu hình Host -->
+    <!-- Valves and Host configuration -->
 </Host>
 ~~~
 
-Với cấu hình này, WAR trong webapps được triển khai khi Tomcat khởi động và Host có thể theo dõi thay đổi khi đang chạy. Khi triển khai một WAR mới, Tomcat có thể giải nén WAR và cập nhật thư mục ứng dụng tương ứng.
+With this configuration, WARs in `webapps` are deployed at Tomcat startup and the Host can monitor runtime changes. When deploying a new WAR, Tomcat can unpack the WAR and update the corresponding application directory.
 
-Trong production, hãy quyết định rõ ai chịu trách nhiệm deploy: pipeline, Tomcat autoDeploy hay công cụ quản trị. Nếu pipeline đã kiểm soát thời điểm phát hành và restart, có thể chọn cấu hình Host phù hợp để tránh một lần copy file chưa hoàn tất bị nhận diện là bản deploy mới.
+In production, explicitly decide who owns deployment: the pipeline, Tomcat `autoDeploy`, or an administrative tool. When the pipeline already controls release timing and restarts, choose Host settings that prevent partial file copies from being detected as new deployments.
 
-### 9.1. Không sửa trực tiếp thư mục đã giải nén khi WAR là nguồn triển khai
+### 9.1. Do not edit unpacked directories directly when the WAR is the deployment source
 
-Nếu unpackWARs=true và có shop.war, thư mục shop/ thường là bản giải nén của WAR. Khi WAR mới hơn thư mục, Tomcat có thể xóa thư mục cũ và giải nén lại từ WAR.
+If `unpackWARs=true` and `shop.war` is present, `shop/` is normally the unpacked copy of the WAR. When the WAR is newer than the directory, Tomcat can delete the old directory and re-unpack from the WAR.
 
-Do đó, không sửa file trực tiếp trong thư mục đã giải nén rồi xem đó là bản phát hành bền vững. Hãy sửa source, build WAR mới và triển khai artifact. Nếu cần quản lý ứng dụng dạng exploded directory, hãy thiết kế quy trình riêng và không để một WAR khác cùng tên ghi đè nó.
+Therefore, do not edit files directly in the unpacked directory and treat it as a durable release. Edit the source, build a new WAR, and deploy the artifact. If you need to manage the application as an exploded directory, establish a dedicated workflow and ensure no WAR of the same name overwrites it.
 
-## 10. Ví dụ triển khai theo từng trường hợp
+## 10. Deployment examples by scenario
 
-### 10.1. Một ứng dụng với URL ổn định
+### 10.1. An application with a stable URL
 
-Mục tiêu: triển khai shop tại /shop.
+Goal: deploy `shop` at `/shop`.
 
 Build WAR:
 
@@ -442,60 +442,60 @@ Build WAR:
 shop.war
 ~~~
 
-Đặt vào:
+Place in:
 
 ~~~text
 $CATALINA_BASE/webapps/shop.war
 ~~~
 
-Kết quả:
+Result:
 
-- Context path: /shop.
-- URL: https://example.com/shop/.
-- Context version: rỗng.
+- Context path: `/shop`.
+- URL: `https://example.com/shop/`.
+- Context version: empty.
 
-### 10.2. Ứng dụng tại root domain
+### 10.2. Application at the root domain
 
-Mục tiêu: ứng dụng chính phục vụ https://example.com/.
+Goal: main application serving `https://example.com/`.
 
-Tên WAR:
+WAR name:
 
 ~~~text
 ROOT.war
 ~~~
 
-Đặt vào appBase của Host. Context path là chuỗi rỗng, nên request / được xử lý bởi ứng dụng này.
+Place in the Host's `appBase`. The context path is the empty string, so requests to `/` are handled by this application.
 
-### 10.3. Context path nhiều cấp
+### 10.3. Multi-level context path
 
-Mục tiêu: triển khai ứng dụng tại /company/portal.
+Goal: deploy an application at `/company/portal`.
 
-Tên WAR:
+WAR name:
 
 ~~~text
 company#portal.war
 ~~~
 
-Tomcat diễn giải dấu # trong base file name thành dấu / của context path. Không đặt file là company/portal.war trong appBase nếu muốn biểu diễn context path theo quy tắc tên file của Tomcat.
+Tomcat interprets `#` in the base filename as `/` in the context path. Do not place the file as `company/portal.war` inside `appBase` if you want to express the context path via Tomcat filename conventions.
 
-### 10.4. Triển khai song song hai phiên bản
+### 10.4. Deploying two versions in parallel
 
-Mục tiêu: giữ session của bản cũ và chuyển người dùng mới sang bản mới tại /shop.
+Goal: preserve sessions of the old version while routing new users to the new version at `/shop`.
 
-Đặt hai WAR:
+Place two WARs:
 
 ~~~text
 shop##20261128-001.war
 shop##20261128-002.war
 ~~~
 
-Tomcat chọn version 20261128-002 cho request mới không có session; session còn hiệu lực thuộc version cũ vẫn có thể tiếp tục được xử lý ở version 20261128-001.
+Tomcat selects version `20261128-002` for new requests without a session; active sessions belonging to the old version can continue being handled by version `20261128-001`.
 
-Sau khi rollout hoàn tất, theo dõi session cũ và cấu hình undeployOldVersions theo chính sách vận hành. Không xóa WAR hoặc thư mục version cũ bằng tay khi Context đó vẫn còn phục vụ session.
+After rollout completes, monitor old sessions and configure `undeployOldVersions` according to operational policy. Do not manually delete the old version's WAR or directory while that Context is still serving sessions.
 
-## 11. Kiểm tra context path và version từ ứng dụng
+## 11. Inspecting context path and version from the application
 
-Có thể thêm endpoint health nội bộ để hiển thị context path và version:
+You can add an internal health endpoint to display the context path and version:
 
 ~~~java
 import jakarta.servlet.ServletContext;
@@ -524,51 +524,51 @@ public class DeploymentInfoServlet extends HttpServlet {
 }
 ~~~
 
-Endpoint này giúp xác minh tên WAR được diễn giải đúng và request đang vào version nào. Không công khai thông tin build chi tiết, commit nội bộ hoặc đường dẫn filesystem ra endpoint public nếu không có nhu cầu.
+This endpoint helps verify that the WAR filename was interpreted properly and which version requests reach. Do not expose detailed build metadata, internal commits, or filesystem paths on public endpoints unnecessarily.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Truy cập /shop nhưng nhận 404 | WAR được đặt tên khác hoặc nằm sai appBase | Kiểm tra tên WAR, Host appBase và log deploy |
-| Ứng dụng xuất hiện ở /shop-1.2.3 | Dùng tên shop-1.2.3.war và Tomcat xem toàn bộ base name là context path | Đổi tên thành shop.war hoặc shop##1.2.3.war theo mục tiêu |
-| Ứng dụng chạy ở root ngoài dự kiến | WAR hoặc thư mục tên ROOT | Kiểm tra artifact trong appBase và Context descriptor |
-| Context nhiều cấp không hoạt động | Dùng dấu / hoặc tên file không theo quy tắc # | Dùng foo#bar.war cho /foo/bar |
-| Tomcat chọn nhầm version mới nhất | Version string được so sánh theo thứ tự từ điển | Kiểm tra padding hoặc chuẩn hóa timestamp/version |
-| Người dùng cũ vẫn chạy code cũ sau deploy | Session của họ vẫn được tìm thấy ở Context version cũ | Kiểm tra session, cookie và parallel deployment |
-| Người dùng mới vào bản cũ | Version suffix không có thứ tự chuỗi như mong đợi hoặc artifact mới chưa deploy | Kiểm tra tên file, log Host và version endpoint |
-| Context descriptor bị triển khai hai lần | WAR trong appBase đồng thời được tham chiếu bởi Context descriptor khác tên | Kiểm tra appBase, docBase, autoDeploy và deployOnStartup |
-| Thuộc tính path trong META-INF/context.xml không đổi URL | Tên WAR quyết định context path trong auto deployment | Đổi tên WAR hoặc dùng cơ chế Context descriptor phù hợp |
-| WAR mới không được cập nhật | autoDeploy tắt, deployOnStartup chỉ chạy lúc startup hoặc file chưa được nhận diện | Kiểm tra Host settings, thời gian file và log deploy |
-| Thư mục exploded bị ghi đè | WAR cùng tên mới hơn thư mục đã giải nén | Triển khai từ WAR hoặc quản lý exploded directory riêng |
-| Context descriptor báo docBase không tồn tại | Đường dẫn sai, service user không đọc được hoặc docBase tương đối với appBase khác dự kiến | Kiểm tra đường dẫn, quyền filesystem và Host appBase |
+| Visiting `/shop` returns 404 | WAR named differently or placed in wrong `appBase` | Check WAR name, Host `appBase`, and deploy logs |
+| App appears at `/shop-1.2.3` | Used `shop-1.2.3.war` and Tomcat treated entire base name as context path | Rename to `shop.war` or `shop##1.2.3.war` per goal |
+| App runs at root unexpectedly | WAR or directory named `ROOT` | Check artifacts in `appBase` and Context descriptors |
+| Multi-level context does not work | Used `/` or filename not following `#` rule | Use `foo#bar.war` for `/foo/bar` |
+| Tomcat picks the wrong latest version | Version string is compared lexicographically | Check zero-padding or standardized timestamp/version format |
+| Existing users still run old code after deploy | Their session is still found in the old Context version | Check sessions, cookies, and parallel deployment |
+| New users land on old version | Version suffix lacks expected string ordering or new artifact failed to deploy | Check filename, Host logs, and version endpoint |
+| Context descriptor deployed twice | WAR in `appBase` is also referenced by a differently named Context descriptor | Check `appBase`, `docBase`, `autoDeploy`, and `deployOnStartup` |
+| `path` attribute in `META-INF/context.xml` did not change URL | WAR name determines context path in auto-deployment | Rename WAR or use appropriate Context descriptor setup |
+| New WAR is not updated | `autoDeploy` off, `deployOnStartup` only runs at startup, or file undetected | Check Host settings, file timestamps, and deploy logs |
+| Exploded directory gets overwritten | WAR of the same name is newer than unpacked directory | Deploy from WAR or manage exploded directory separately |
+| Context descriptor reports missing `docBase` | Wrong path, unreadable by service user, or relative to unexpected `appBase` | Check path, filesystem permissions, and Host `appBase` |
 
-Khi điều tra, ghi lại tên WAR chính xác, context path kỳ vọng, Host, appBase, docBase, autoDeploy, deployOnStartup, context version và session cookie. Chỉ nhìn URL hoặc tên artifact Maven là chưa đủ để kết luận Tomcat đã triển khai đúng Context.
+When investigating, record the exact WAR name, expected context path, Host, `appBase`, `docBase`, `autoDeploy`, `deployOnStartup`, context version, and session cookies. Looking solely at the URL or Maven artifact name is insufficient to conclude Tomcat deployed the right Context.
 
-## 13. Quy trình đặt tên và phát hành khuyến nghị
+## 13. Recommended naming and release workflow
 
-1. Chọn context path ổn định theo sản phẩm, ví dụ /shop, /admin hoặc root.
-2. Chọn tên WAR khớp context path: shop.war, admin.war hoặc ROOT.war.
-3. Giữ Maven version trong metadata/artifact repository; không để hậu tố version thông thường vô tình thay đổi context path.
-4. Nếu cần parallel deployment, thêm ## và một context version có thứ tự chuỗi ổn định.
-5. Với version số, dùng zero-padding; với timestamp, dùng định dạng cố định như yyyyMMdd-HHmmss.
-6. Gắn checksum và build metadata để truy nguyên artifact đã deploy.
-7. Đưa artifact vào đúng appBase hoặc dùng Context descriptor có docBase rõ ràng.
-8. Tránh triển khai trùng giữa appBase và Context descriptor.
-9. Xác minh context path và context version bằng log hoặc endpoint nội bộ sau deploy.
-10. Theo dõi session cũ trước khi undeploy phiên bản trước.
-11. Giữ artifact trước đó và quy trình rollback đã được thử nghiệm.
-12. Đồng bộ quy tắc tên WAR giữa môi trường development, staging và production.
+1. Choose a stable context path aligned with the product, such as `/shop`, `/admin`, or root.
+2. Choose a WAR name matching the context path: `shop.war`, `admin.war`, or `ROOT.war`.
+3. Keep the Maven version in metadata/artifact repositories; avoid letting ordinary version suffixes accidentally alter the context path.
+4. If parallel deployment is needed, append `##` and a context version with stable lexicographical ordering.
+5. For numeric versions, use zero-padding; for timestamps, use a fixed format such as `yyyyMMdd-HHmmss`.
+6. Attach checksums and build metadata to trace the deployed artifact.
+7. Place the artifact in the right `appBase` or use a Context descriptor with an explicit `docBase`.
+8. Avoid duplicate deployment between `appBase` and Context descriptors.
+9. Verify context path and context version via logs or an internal endpoint after deployment.
+10. Monitor old sessions before undeploying the prior version.
+11. Retain the previous artifact and a tested rollback procedure.
+12. Standardize WAR naming rules across development, staging, and production environments.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Trong Tomcat, tên WAR và tên Context descriptor có thể quyết định context path khi Host tự triển khai. ROOT.war đại diện root context; dấu # biểu diễn dấu / trong context path nhiều cấp. Tên artifact như shop-1.2.3.war không tự mang ý nghĩa version của Tomcat và sẽ tạo context path /shop-1.2.3.
+In Tomcat, WAR filenames and Context descriptor filenames can determine the context path during Host auto-deployment. `ROOT.war` represents the root context; `#` represents `/` in multi-level context paths. Artifact names like `shop-1.2.3.war` do not automatically carry Tomcat version semantics and create the `/shop-1.2.3` context path.
 
-Parallel deployment dùng hậu tố ##version để triển khai nhiều phiên bản tại cùng context path. Tomcat so sánh version như chuỗi, chọn phiên bản mới nhất cho request không có session và tiếp tục định tuyến session cũ tới version còn giữ session tương ứng. Vì vậy, quy tắc đặt version cần ổn định, có padding hoặc timestamp chuẩn hóa.
+Parallel deployment uses the `##version` suffix to deploy multiple versions at the same context path. Tomcat compares versions as strings, picks the latest version for requests without sessions, and continues routing existing sessions to the version still holding those sessions. Therefore, version naming rules must be consistent, using padding or standardized timestamps.
 
-Hãy tách bạch Maven artifact version, Tomcat context version và context path. Khi triển khai, xác minh tên WAR, Host appBase, Context descriptor và docBase cùng nhau. Một quy ước tên nhất quán giúp URL không đổi qua các lần phát hành, hỗ trợ rollout có session và làm rollback dễ kiểm soát.
+Keep Maven artifact versions, Tomcat context versions, and context paths distinct. When deploying, verify the WAR name, Host `appBase`, Context descriptor, and `docBase` together. A consistent naming convention keeps URLs unchanged across releases, supports session-preserving rollouts, and makes rollbacks controllable.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official references
 
 - Apache Tomcat 10.1 - The Context Container: https://tomcat.apache.org/tomcat-10.1-doc/config/context
 - Apache Tomcat 10.1 - Tomcat Web Application Deployment: https://tomcat.apache.org/tomcat-10.1-doc/deployer-howto.html

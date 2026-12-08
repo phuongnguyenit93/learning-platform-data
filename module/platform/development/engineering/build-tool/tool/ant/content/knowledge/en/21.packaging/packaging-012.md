@@ -1,10 +1,10 @@
-# Kiểm tra sản phẩm đóng gói bằng một lần chạy thử độc lập
+# Verifying Packaged Artifacts with a Standalone Test Run
 
-Sau khi Ant tạo JAR hoặc thư mục phân phối, cần kiểm tra chính sản phẩm đã đóng gói bằng cách chạy nó trong một tiến trình riêng. Mục tiêu là xác nhận artifact có thể khởi động và thực hiện được một chức năng đại diện khi được sử dụng theo cách gần với người dùng hoặc môi trường triển khai.
+After Ant produces a JAR or distribution directory, you should verify the packaged artifact itself by executing it in a separate process. The goal is to confirm the artifact can start up and perform a representative function when invoked in a manner close to end users or the deployment environment.
 
-Một lần chạy thử độc lập khác với việc chạy test trên các lớp trong `build/classes`. Nó phải sử dụng JAR hoặc distribution đã tạo, cùng manifest và runtime dependency được phân phối. Nên chạy trong một working directory riêng, với dữ liệu đầu vào thử nghiệm được chuẩn bị rõ ràng, rồi kiểm tra exit code và kết quả đầu ra.
+A standalone test run differs from running tests against classes in `build/classes`. It must execute the built JAR or distribution, together with its manifest and distributed runtime dependencies. Run it in a dedicated working directory with clearly prepared test inputs, then inspect the exit code and output results.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~text
 Compile + process resources
@@ -13,69 +13,69 @@ Compile + process resources
       Package JAR/distribution
              |
              v
-       Chuẩn bị test workspace
+       Prepare test workspace
              |
              v
-  Khởi chạy artifact trong JVM riêng
+  Launch artifact in separate JVM
              |
              v
-  Ghi nhận exit code / stdout / stderr
+  Capture exit code / stdout / stderr
              |
              v
-  Kiểm tra kết quả chức năng đại diện
+  Verify representative functional output
              |
        +-----+-----+
        |           |
-      Đạt        Không đạt
+      Pass        Fail
        |           |
        v           v
-  Cho phép bước  Dừng pipeline và giữ report
-  tiếp theo
+  Allow next    Halt pipeline and keep report
+  step
 ~~~
 
-## 1. Vì sao cần chạy thử artifact đã đóng gói?
+## 1. Why Test the Packaged Artifact?
 
-Unit test thường chạy trên classpath do build tạo ra. Chúng rất hữu ích để kiểm tra từng lớp và logic nội bộ, nhưng không tự chứng minh rằng JAR cuối cùng có đầy đủ nội dung và có thể chạy độc lập.
+Unit tests typically run against a build-constructed classpath. They are great for verifying individual classes and internal logic, but they do not prove the final JAR contains everything needed to run independently.
 
-Một lần chạy thử sau đóng gói có thể phát hiện các lỗi mà unit test chưa bao phủ:
+A post-packaging test run can catch defects unit tests miss:
 
-- Manifest thiếu `Main-Class` hoặc khai báo sai tên lớp.
-- Resource không được đưa vào JAR hoặc nằm sai đường dẫn.
-- Dependency runtime không được copy vào distribution.
-- Manifest `Class-Path` tham chiếu sai tên hoặc sai vị trí JAR.
-- Ứng dụng vô tình phụ thuộc vào file có trên máy phát triển nhưng không nằm trong artifact.
-- Code sử dụng đường dẫn tương đối theo working directory nhưng hoạt động sai khi chạy từ thư mục khác.
-- Bytecode hoặc thư viện không tương thích với JDK mục tiêu.
-- Cấu hình khởi động, tham số dòng lệnh hoặc quyền truy cập file chưa đúng.
+- Manifest missing `Main-Class` or declaring the wrong class name.
+- Resources missing from the JAR or placed at the wrong path.
+- Runtime dependencies not copied into the distribution.
+- Manifest `Class-Path` referencing wrong JAR names or locations.
+- Application inadvertently relying on files present on the developer machine but missing from the artifact.
+- Code resolving relative paths against the working directory that breaks when launched from another directory.
+- Bytecode or libraries incompatible with the target JDK.
+- Incorrect startup configuration, command-line arguments, or file permissions.
 
-Vì vậy, một lần chạy thử độc lập là smoke test ở cấp artifact: nó kiểm tra đường đi tối thiểu từ file phân phối tới một kết quả có thể quan sát.
+Thus, a standalone test run serves as an artifact-level smoke test: it exercises the minimal end-to-end path from the distribution files to an observable result.
 
-## 2. Thế nào là một lần chạy thử độc lập?
+## 2. What Defines a Standalone Test Run?
 
-Một lần chạy thử có tính độc lập nên đáp ứng các điều kiện sau:
+A genuinely standalone test run should satisfy these conditions:
 
-1. Artifact đã được tạo bởi target package.
-2. Tiến trình kiểm thử chạy riêng, không dùng chung JVM với Ant.
-3. Lệnh chạy trỏ tới JAR hoặc thư mục phân phối thực tế.
-4. Runtime classpath đến từ artifact và dependency được phân phối, không lấy ngầm từ `build/classes`.
-5. Working directory được chỉ định rõ và tách khỏi thư mục source.
-6. Input thử nghiệm được chuẩn bị riêng, có kết quả mong đợi cụ thể.
-7. Ant ghi nhận exit code, stdout/stderr và kiểm tra output.
-8. Nếu kiểm tra không đạt, target smoke test làm build thất bại.
+1. The artifact was produced by the package target.
+2. The test process runs independently without sharing a JVM with Ant.
+3. The launch command points to the actual JAR or distribution directory.
+4. The runtime classpath comes from the artifact and distributed dependencies, not implicitly from `build/classes`.
+5. The working directory is explicitly set and separated from source directories.
+6. Test inputs are prepared separately with concrete expected outputs.
+7. Ant captures the exit code, stdout/stderr, and verifies the output.
+8. If verification fails, the smoke-test target fails the build.
 
-Ví dụ, với executable JAR, lệnh chạy nên tương đương:
+For example, with an executable JAR, the launch command should mirror:
 
 ~~~bash
 java -jar dist/application.jar --input input.txt --output result.txt
 ~~~
 
-Lệnh này sử dụng `Main-Class` và manifest `Class-Path` của JAR. Không thêm `build/classes` vào classpath vì điều đó có thể che giấu việc JAR thiếu class hoặc resource.
+This command relies on the JAR's `Main-Class` and manifest `Class-Path`. Do not add `build/classes` to the classpath, as doing so can mask missing classes or resources inside the JAR.
 
-Nếu ứng dụng không phải executable JAR, có thể chạy entry point bằng classpath của distribution, nhưng classpath đó phải được tạo từ các file thực sự được phân phối. Mục đích vẫn là kiểm tra artifact như một sản phẩm hoàn chỉnh.
+If the application is not an executable JAR, invoke its entry point using the distribution classpath built strictly from actually distributed files. The objective remains testing the artifact as a complete deliverable.
 
-## 3. Chuẩn bị distribution trước khi chạy
+## 3. Preparing the Distribution Before Running
 
-Giả sử ứng dụng có cấu trúc:
+Suppose the application has this layout:
 
 ~~~text
 project/
@@ -96,7 +96,7 @@ project/
         └── runtime-library.jar
 ~~~
 
-Target package cần tạo JAR, copy runtime dependency và đặt manifest phù hợp. Ví dụ:
+The package target should create the JAR, copy runtime dependencies, and set an appropriate manifest. Example:
 
 ~~~xml
 <property name="classes.dir" location="build/classes"/>
@@ -125,15 +125,15 @@ Target package cần tạo JAR, copy runtime dependency và đặt manifest phù
 </target>
 ~~~
 
-Ví dụ giả định `runtime-library.jar` là dependency duy nhất và đã được đặt trong `lib/runtime`. Nếu có nhiều dependency, manifest `Class-Path` phải liệt kê đúng các JAR được copy sang distribution. Với dự án có dependency resolver, nên tạo cả classpath compile và danh sách runtime từ cùng kết quả resolve để tránh hai danh sách bị lệch.
+The example assumes `runtime-library.jar` is the sole dependency and sits in `lib/runtime`. If there are multiple dependencies, manifest `Class-Path` must list the exact JARs copied into the distribution. In projects using a dependency resolver, derive both the compile classpath and runtime list from the same resolution result so the two lists never drift.
 
-Nếu ứng dụng không có dependency ngoài, có thể bỏ target `copy-runtime-libs` và thuộc tính `Class-Path`. Nếu ứng dụng dùng một cấu trúc phân phối khác, smoke test phải chạy theo đúng cấu trúc mà người dùng sẽ nhận.
+If the application has no external dependencies, omit `copy-runtime-libs` and `Class-Path`. If the application uses a different distribution layout, the smoke test must run against the exact layout end users receive.
 
-## 4. Tạo target smoke test bằng task `<java>`
+## 4. Creating a Smoke Test Target with `<java>`
 
-Task `<java>` của Ant có thể khởi chạy một Java class hoặc executable JAR. Để kiểm tra artifact trong một JVM riêng, đặt `fork="true"`. Với JAR có `Main-Class`, dùng thuộc tính `jar`.
+Ant's `<java>` task can launch a Java class or executable JAR. To test the artifact in a separate JVM, set `fork="true"`. For JARs with `Main-Class`, use the `jar` attribute.
 
-Ví dụ dưới đây giả định ứng dụng nhận `--input` và `--output`, đọc `input.txt`, ghi kết quả vào `result.txt` và trả exit code 0 khi thành công:
+The example below assumes the application accepts `--input` and `--output`, reads `input.txt`, writes output to `result.txt`, and returns exit code 0 on success:
 
 ~~~xml
 <property name="smoke.work.dir" location="build/smoke/work"/>
@@ -141,17 +141,17 @@ Ví dụ dưới đây giả định ứng dụng nhận `--input` và `--output
 <property name="app.jar" location="dist/application-1.0.0.jar"/>
 
 <target name="smoke-test" depends="package">
-    <!-- Mỗi lần chạy bắt đầu với workspace và report sạch. -->
+    <!-- Start each run with clean workspace and report directories. -->
     <delete dir="${smoke.work.dir}"/>
     <delete dir="${smoke.report.dir}"/>
     <mkdir dir="${smoke.work.dir}"/>
     <mkdir dir="${smoke.report.dir}"/>
 
-    <!-- Chuẩn bị fixture đầu vào. -->
+    <!-- Stage input fixture. -->
     <copy file="src/smoke/input.txt"
           tofile="${smoke.work.dir}/input.txt"/>
 
-    <!-- Chạy chính JAR đã đóng gói trong JVM riêng. -->
+    <!-- Run the packaged JAR itself in a separate JVM. -->
     <java jar="${app.jar}"
           fork="true"
           dir="${smoke.work.dir}"
@@ -166,21 +166,21 @@ Ví dụ dưới đây giả định ứng dụng nhận `--input` và `--output
         <arg value="result.txt"/>
     </java>
 
-    <!-- Kiểm tra exit code của tiến trình. -->
+    <!-- Check process exit code. -->
     <condition property="smoke.exit.ok">
         <equals arg1="${smoke.exit}" arg2="0"/>
     </condition>
     <fail unless="smoke.exit.ok"
           message="Packaged application failed; exit code=${smoke.exit}. See smoke reports."/>
 
-    <!-- Kiểm tra file kết quả mà ứng dụng phải tạo. -->
+    <!-- Check that expected output file was created by the application. -->
     <available file="${smoke.work.dir}/result.txt"
                type="file"
                property="smoke.result.exists"/>
     <fail unless="smoke.result.exists"
           message="Smoke test did not create result.txt"/>
 
-    <!-- Kiểm tra nội dung đầu ra có dấu hiệu thành công mong đợi. -->
+    <!-- Check that output contents contain the expected success marker. -->
     <loadfile property="smoke.result"
               srcFile="${smoke.work.dir}/result.txt"/>
     <condition property="smoke.result.ok">
@@ -192,27 +192,27 @@ Ví dụ dưới đây giả định ứng dụng nhận `--input` và `--output
 </target>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `fork="true"` khởi chạy ứng dụng trong tiến trình JVM riêng.
-- `jar` trỏ thẳng tới artifact đã đóng gói.
-- `dir` đặt working directory của ứng dụng thành `build/smoke/work`.
-- `resultproperty` nhận exit code của tiến trình.
-- `failonerror="false"` cho phép Ant tiếp tục tới bước kiểm tra exit code và đưa ra thông báo riêng.
-- `output` và `error` lưu stdout/stderr để điều tra khi thất bại.
-- `timeout` giới hạn thời gian chạy để smoke test không treo vô hạn.
-- `<available>` xác nhận file kết quả tồn tại.
-- `<loadfile>` và `<contains>` xác nhận nội dung đầu ra có dấu hiệu mong đợi.
+- `fork="true"` launches the application in a separate JVM process.
+- `jar` points directly to the packaged artifact.
+- `dir` sets the application's working directory to `build/smoke/work`.
+- `resultproperty` captures the process exit code.
+- `failonerror="false"` lets Ant proceed to inspect the exit code and emit a custom message.
+- `output` and `error` capture stdout/stderr for failure diagnostics.
+- `timeout` bounds execution time so a hung smoke test cannot block indefinitely.
+- `<available>` verifies the output file exists.
+- `<loadfile>` and `<contains>` verify the output contains the expected marker.
 
-Hãy thay `EXPECTED_RESULT` bằng một chuỗi ổn định mà ứng dụng thực sự tạo ra. Smoke test nên kiểm tra một kết quả có ý nghĩa, không chỉ kiểm tra tiến trình đã khởi động.
+Replace `EXPECTED_RESULT` with a stable string actually produced by the application. A smoke test should verify a meaningful outcome, not merely that the process launched.
 
-Task `<java>` fork sẽ sử dụng Java executable phù hợp với môi trường Ant. Nếu cần kiểm tra bằng một JDK khác với JVM đang chạy Ant, có thể chỉ định executable qua thuộc tính `jvm` của task và bảo đảm JDK đó được cài trên agent.
+A forked `<java>` task uses the Java executable matching Ant's environment by default. To test against a different JDK than the one running Ant, specify the executable via the task's `jvm` attribute and ensure that JDK is installed on the agent.
 
-## 5. Vì sao phải dùng working directory riêng?
+## 5. Why Use a Dedicated Working Directory?
 
-Một ứng dụng có thể đọc hoặc ghi file theo đường dẫn tương đối. Nếu smoke test chạy từ thư mục gốc repository, nó có thể vô tình đọc file cấu hình hoặc dữ liệu có sẵn trên máy phát triển. Điều này làm kết quả khác với khi người dùng chạy distribution.
+An application may read or write files via relative paths. If a smoke test runs from the repository root, it might inadvertently pick up local config files or data present on the developer machine, yielding results different from when users run the distribution.
 
-Đặt `dir` cho task `<java>` giúp mô phỏng môi trường chạy tách biệt:
+Setting `dir` on `<java>` simulates an isolated execution environment:
 
 ~~~text
 project/
@@ -229,15 +229,15 @@ project/
     └── lib/
 ~~~
 
-Trong ví dụ, ứng dụng chỉ nhìn thấy working directory smoke và distribution theo các đường dẫn được cung cấp. Nó không được chạy từ `build/classes` và không dựa vào thư mục source.
+Here, the application sees only the smoke working directory and the distribution via the provided paths. It does not execute out of `build/classes` and does not depend on source folders.
 
-Nên xóa workspace smoke cũ trước mỗi lượt chạy. Nếu không, file kết quả còn sót từ lần trước có thể làm test mới tưởng rằng ứng dụng đã tạo output thành công. Dữ liệu fixture đầu vào cũng nên được copy từ một vị trí cố định để mỗi lần chạy có cùng nội dung.
+Clean the old smoke workspace before every run. Otherwise, leftover output files from a previous run could trick a new test into thinking the application succeeded. Input fixtures should also be copied from a fixed location so every run gets identical inputs.
 
-## 6. Kiểm tra resource bên trong artifact
+## 6. Verifying Resources Inside the Artifact
 
-Một lần chạy độc lập nên thực sự sử dụng resource được đóng gói. Ví dụ, ứng dụng có thể đọc `/app.properties` từ classpath để lấy cấu hình mặc định.
+A standalone run should actually exercise packaged resources. For example, the application might read `/app.properties` from the classpath for default settings.
 
-Mã Java:
+Java code:
 
 ~~~java
 import java.io.InputStream;
@@ -259,9 +259,9 @@ public final class Main {
 }
 ~~~
 
-Nếu resource không có trong JAR hoặc nằm sai đường dẫn, ứng dụng sẽ thất bại khi chạy. Đây chính là loại lỗi mà chạy class từ `build/classes` có thể che giấu nếu resource vẫn còn trong thư mục output nhưng bị bỏ quên khi đóng gói.
+If the resource is missing from the JAR or at the wrong path, the application fails at runtime. This is precisely the kind of defect that running classes from `build/classes` can hide if the resource exists in the compiler output folder yet was omitted during packaging.
 
-Có thể bổ sung assertion kiểm tra stdout:
+You can add an assertion checking stdout:
 
 ~~~xml
 <loadfile property="smoke.stdout"
@@ -274,16 +274,16 @@ Có thể bổ sung assertion kiểm tra stdout:
       message="Packaged resource was not loaded as expected"/>
 ~~~
 
-Nếu stdout lớn hoặc có dữ liệu biến đổi, hãy kiểm tra một marker ổn định hoặc để ứng dụng ghi một kết quả có cấu trúc vào file riêng. Không nên so sánh toàn bộ log nếu timestamp, đường dẫn hoặc thông tin môi trường thay đổi giữa các lần chạy.
+If stdout is large or contains variable data, assert a stable marker or have the application write structured output to a dedicated file. Avoid full-log comparisons if timestamps, paths, or host info vary across runs.
 
-## 7. Kiểm tra dependency runtime của distribution
+## 7. Verifying Runtime Dependencies of the Distribution
 
-Một JAR có thể có `Main-Class` nhưng vẫn không chạy được nếu dependency bên ngoài không có mặt. Có hai cách phân phối phổ biến:
+A JAR may declare `Main-Class` and still fail to run if external dependencies are missing. There are two common distribution approaches:
 
-1. Copy các JAR runtime vào thư mục bên cạnh application JAR và khai báo manifest `Class-Path`.
-2. Tạo một archive gộp dependency (fat/uber JAR) bằng quy trình đóng gói được thiết kế cho mục tiêu đó.
+1. Copy runtime JARs into a folder alongside the application JAR and declare manifest `Class-Path`.
+2. Build a dependency-bundled archive (fat/uber JAR) using a packaging workflow designed for that purpose.
 
-Với cách thứ nhất:
+With the first approach:
 
 ~~~text
 dist/
@@ -293,45 +293,45 @@ dist/
     └── json-core.jar
 ~~~
 
-Manifest của application JAR phải tham chiếu đúng các file, ví dụ:
+The application JAR's manifest must reference those exact files, e.g.:
 
 ~~~text
 Class-Path: lib/logging-api.jar lib/json-core.jar
 ~~~
 
-Smoke test chạy bằng `java -jar dist/application.jar` sẽ kiểm tra việc launcher đọc manifest và tìm các dependency. Nếu thiếu một JAR hoặc tên trong `Class-Path` sai, ứng dụng có thể thất bại khi tải class.
+Running the smoke test with `java -jar dist/application.jar` tests whether the launcher reads the manifest and locates the dependencies. If a JAR is missing or a name in `Class-Path` is wrong, the application fails when loading classes.
 
-Nếu test dùng `classpath` của Ant gồm `build/classes` và toàn bộ thư viện trong `lib`, nó có thể chạy thành công dù distribution bị thiếu JAR. Vì vậy, khi mục tiêu là kiểm tra sản phẩm đóng gói, hãy chạy JAR theo manifest hoặc classpath distribution đã cài đặt, không mượn classpath nội bộ của build.
+If a test uses an Ant `classpath` combining `build/classes` and every library in `lib`, it might pass even when the distribution is missing a JAR. Therefore, when testing packaged deliverables, run the JAR strictly via its manifest or the installed distribution classpath—never borrow internal build classpaths.
 
-## 8. Kiểm tra cấu trúc JAR trước hoặc sau lần chạy
+## 8. Inspecting JAR Structure Before or After Running
 
-Có thể dùng công cụ `jar` của JDK để liệt kê entry:
+You can use the JDK `jar` tool to list entries:
 
 ~~~bash
 jar tf dist/application.jar
 ~~~
 
-Kiểm tra tối thiểu:
+Minimal checks:
 
-- Lớp entry point có mặt ở đường dẫn đúng, ví dụ `com/example/Main.class`.
-- Resource cần thiết có mặt ở đúng đường dẫn.
-- Manifest tồn tại tại `META-INF/MANIFEST.MF`.
-- Không có class test, log, file tạm hoặc secret ngoài ý muốn.
+- Entry-point class resides at the expected path, e.g., `com/example/Main.class`.
+- Required resources appear at expected paths.
+- Manifest exists at `META-INF/MANIFEST.MF`.
+- No test classes, logs, temp files, or unintended secrets are included.
 
-Để xem manifest, có thể dùng:
+To inspect the manifest, run:
 
 ~~~bash
 jar xf dist/application.jar META-INF/MANIFEST.MF
 cat META-INF/MANIFEST.MF
 ~~~
 
-Kiểm tra archive là bước hỗ trợ. Lần chạy thử vẫn cần thiết vì chỉ chạy mới xác nhận launcher, class loading, resource loading và hành vi tối thiểu của chương trình trong runtime.
+Inspecting the archive is a supporting step. Running the artifact remains essential because only execution verifies the launcher, class loading, resource loading, and minimal runtime behavior.
 
-## 9. Kiểm tra JAR thư viện không có `Main-Class`
+## 9. Verifying Library JARs Without `Main-Class`
 
-Không phải mọi JAR đều là ứng dụng có thể chạy bằng `java -jar`. Một JAR thư viện thường không có `Main-Class`; mục tiêu của nó là được một ứng dụng khác sử dụng.
+Not every JAR is an application executable via `java -jar`. A library JAR typically omits `Main-Class`; its purpose is to be consumed by another application.
 
-Với thư viện, có thể tạo một smoke-test consumer nhỏ trong source test hoặc một thư mục riêng. Consumer được biên dịch với classpath chỉ gồm JAR đã đóng gói và dependency phân phối:
+For a library, build a small smoke-test consumer inside test sources or a dedicated directory. Compile the consumer using a classpath consisting solely of the packaged JAR and distributed dependencies:
 
 ~~~text
 build/smoke/
@@ -342,7 +342,7 @@ build/smoke/
     └── library-under-test.jar
 ~~~
 
-Ví dụ consumer:
+Example consumer:
 
 ~~~java
 import com.example.library.PublicApi;
@@ -358,7 +358,7 @@ public class LibrarySmoke {
 }
 ~~~
 
-Target Ant có thể compile consumer và chạy nó bằng classpath gồm JAR trong distribution:
+An Ant target can compile the consumer and run it with a classpath referencing the distribution JARs:
 
 ~~~xml
 <target name="smoke-library" depends="package">
@@ -388,28 +388,28 @@ Target Ant có thể compile consumer và chạy nó bằng classpath gồm JAR 
 </target>
 ~~~
 
-Trong trường hợp này, consumer class là chương trình kiểm tra; thư viện được nạp từ JAR đóng gói trong `dist`, không lấy class production trực tiếp từ `build/classes`. Nếu mục tiêu là kiểm tra API công khai và dependency runtime, hãy giữ classpath consumer đúng với cách người dùng sẽ sử dụng thư viện.
+In this case, the consumer class serves as the test driver; the library is loaded from the packaged JAR in `dist`, not directly from production classes in `build/classes`. When testing public APIs and runtime dependencies, keep the consumer classpath identical to how users consume the library.
 
-## 10. Kiểm soát kết quả bằng exit code và output
+## 10. Checking Results via Exit Code and Output
 
-Một smoke test đáng tin cậy nên có nhiều tín hiệu kết quả:
+A reliable smoke test checks multiple outcome signals:
 
-| Tín hiệu | Điều cần xác nhận |
+| Signal | What to Confirm |
 |---|---|
-| Tiến trình khởi chạy | JVM tìm được executable JAR hoặc entry point |
-| Exit code | 0 nếu thao tác thử nghiệm thành công theo hợp đồng CLI |
-| Stdout/stderr | Có log phục vụ điều tra, không chứa lỗi bất ngờ |
-| File hoặc response đầu ra | Chức năng đại diện tạo kết quả thực tế |
-| Nội dung kết quả | Output khớp marker hoặc giá trị mong đợi |
-| Thời gian chạy | Hoàn thành trong giới hạn timeout |
+| Process startup | JVM locates the executable JAR or entry point |
+| Exit code | 0 when the test operation succeeds per CLI contract |
+| Stdout/stderr | Diagnostic logs present, free of unexpected errors |
+| Output file or response | Representative action produced real output |
+| Result content | Output matches expected marker or value |
+| Execution time | Completes within timeout limit |
 
-Không nên chỉ kiểm tra rằng process không bị crash ngay lập tức. Ứng dụng có thể trả exit code 0 nhưng không thực hiện chức năng mong đợi; do đó cần kiểm tra thêm output. Ngược lại, nếu CLI được thiết kế để trả mã khác 0 cho một trường hợp nghiệp vụ hợp lệ, smoke test phải dùng tình huống có hợp đồng exit code rõ ràng.
+Do not merely check that the process did not crash immediately. An application may exit with 0 without performing the expected work; hence output verification is essential. Conversely, if a CLI is designed to return non-zero for a valid business condition, the smoke test must use a scenario with an explicit exit-code contract.
 
-Với ứng dụng server, một lần chạy thử có thể cần khởi động server trong tiến trình riêng, chờ cổng hoặc endpoint sẵn sàng, gửi một request và kiểm tra response trước khi dừng server. Không nên chỉ dựa vào việc process vẫn đang chạy vì server có thể bị treo hoặc không bind được cổng. Hãy dùng một cổng thử nghiệm được cấp riêng và cơ chế dọn tiến trình sau test để tránh làm rò rỉ process trên CI agent.
+For server applications, a smoke run may need to launch the server in a separate process, wait for a port or endpoint to become ready, send a request, and verify the response before shutting down the server. Do not rely solely on the process staying alive, since a server may hang or fail to bind a port. Use an isolated test port and explicit process cleanup after the test to avoid leaking processes on CI agents.
 
-## 11. Gắn smoke test vào luồng build
+## 11. Integrating the Smoke Test into the Build Flow
 
-Sau khi target `smoke-test` hoạt động độc lập, có thể nối nó vào target verify/package validation:
+Once the `smoke-test` target works independently, wire it into package validation/verify targets:
 
 ~~~xml
 <target name="verify-package" depends="smoke-test"/>
@@ -419,70 +419,70 @@ Sau khi target `smoke-test` hoạt động độc lập, có thể nối nó và
 </target>
 ~~~
 
-Pipeline CI có thể gọi:
+The CI pipeline can invoke:
 
 ~~~bash
 ant clean release-ready
 ~~~
 
-Dependency graph đảm bảo compile, package và smoke test hoàn tất trước khi target `release-ready` được thực hiện. Nếu smoke test thất bại, Ant dừng target phụ thuộc và CI nhận trạng thái lỗi.
+The dependency graph ensures compilation, packaging, and smoke testing complete before `release-ready` runs. If the smoke test fails, Ant stops dependent targets and CI reports failure.
 
-Có thể tách target `package` khỏi `smoke-test` để người phát triển vẫn tạo được JAR nhanh khi cần. Target phát hành hoặc CI chính thức nên gọi target tổng hợp có smoke test để artifact được kiểm tra trước khi publish.
+You can keep `package` separate from `smoke-test` so developers can build a JAR quickly when needed. Official release or CI targets should invoke the composite target with smoke testing so artifacts are verified before publishing.
 
-Một nguyên tắc hữu ích là tạo artifact một lần, kiểm tra chính artifact đó, rồi chuyển cùng artifact sang bước publish/deploy. Tránh build lại một JAR khác sau khi smoke test thành công vì kết quả mới chưa được kiểm tra.
+A sound rule is to build the artifact once, test that exact artifact, and promote the same artifact to publish/deploy. Avoid rebuilding another JAR after a passing smoke test, as the newly rebuilt output would go untested.
 
-## 12. Chạy thử trong môi trường gần với production
+## 12. Testing in a Production-Like Environment
 
-Một lần chạy độc lập sẽ có giá trị hơn khi môi trường thử nghiệm gần với môi trường đích:
+A standalone test run yields greater value when the test environment resembles the target environment:
 
-- Dùng JDK/runtime được hỗ trợ.
-- Dùng đúng cấu trúc thư mục phân phối.
-- Cung cấp biến môi trường và system property cần thiết.
-- Dùng cấu hình thử nghiệm thay vì cấu hình production có secret.
-- Cấp quyền file/network tối thiểu cần thiết.
-- Không dựa vào file nằm ngoài distribution trừ những dependency môi trường đã được quy định.
-- Ghi lại phiên bản artifact, JDK và cấu hình test trong log.
+- Use a supported JDK/runtime.
+- Use the exact distribution directory layout.
+- Provide required environment variables and system properties.
+- Use test configuration instead of production configuration with secrets.
+- Grant minimal required file/network permissions.
+- Do not depend on files outside the distribution unless explicitly specified as environmental dependencies.
+- Log the artifact version, JDK, and test configuration.
 
-Nếu ứng dụng hỗ trợ nhiều phiên bản Java, có thể chạy cùng artifact trên từng runtime được hỗ trợ. Điều này khác với biên dịch lại cho từng JDK: mục tiêu là xác nhận một artifact cụ thể hoạt động trên các runtime tương ứng với chính sách phát hành.
+If the application supports multiple Java versions, you can run the same artifact across each supported runtime. This differs from recompiling per JDK: the goal is to verify one specific artifact operates across runtimes covered by your release policy.
 
-Đối với cấu hình production, không dùng credential hoặc endpoint thật trong smoke test. Hãy dùng fixture, sandbox hoặc dịch vụ thử nghiệm có kiểm soát để test không gây tác động tới hệ thống đang vận hành.
+For production settings, never use real credentials or live endpoints in smoke tests. Use fixtures, sandboxes, or controlled test services so testing cannot impact live systems.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `no main manifest attribute` | JAR không có `Main-Class` | Kiểm tra nested `<manifest>` hoặc file manifest đầu vào |
-| `Could not find or load main class` | Sai tên Main-Class hoặc thiếu entry class | So sánh manifest với entry trong `jar tf` |
-| `NoClassDefFoundError` | Dependency runtime thiếu hoặc manifest Class-Path sai | Kiểm tra `dist/lib` và đường dẫn trong manifest |
-| Resource không tìm thấy | Resource không được đóng gói hoặc sai đường dẫn | Kiểm tra entry trong JAR và cách gọi resource API |
-| Chạy local được nhưng smoke test thất bại | Local đang dùng file/classpath ngoài distribution | Chạy đúng JAR trong working directory riêng và kiểm tra dependency |
-| Exit code khác 0 | Ứng dụng trả lỗi hoặc thiếu cấu hình/input | Đọc stderr/stdout và kiểm tra fixture, tham số, môi trường |
-| Exit code 0 nhưng output sai | Chỉ kiểm tra process status, chưa kiểm tra kết quả nghiệp vụ | Thêm assertion trên file/response/marker đầu ra |
-| Test đọc nhầm file cũ | Workspace không được dọn trước lần chạy | Xóa và tạo lại smoke workspace trước khi copy fixture |
-| Test treo | Ứng dụng chờ input hoặc server không dừng | Đặt timeout và xác định điều kiện kết thúc rõ ràng |
-| Build agent giữ process sau test | Ứng dụng được khởi chạy kiểu background/spawn | Dùng tiến trình đồng bộ hoặc cơ chế cleanup process rõ ràng |
-| Artifact chạy sai phiên bản Java | Runtime smoke test khác Java target | Chạy bằng JDK/runtime mục tiêu và ghi nhận version |
-| Report không có khi thất bại | Thư mục report chưa tồn tại hoặc tiến trình không ghi output | Tạo thư mục trước, lưu stdout/stderr và giữ artifact CI |
+| `no main manifest attribute` | JAR lacks `Main-Class` | Check nested `<manifest>` or input manifest file |
+| `Could not find or load main class` | Wrong `Main-Class` name or missing class entry | Compare manifest against `jar tf` entries |
+| `NoClassDefFoundError` | Missing runtime dependency or wrong manifest `Class-Path` | Check `dist/lib` and manifest paths |
+| Resource not found | Resource omitted from package or wrong path | Check entries in JAR and resource API calls |
+| Works locally but smoke test fails | Local run used files/classpath outside distribution | Run the exact JAR in a separate working directory and check dependencies |
+| Non-zero exit code | Application returned error or lacked config/input | Inspect stderr/stdout and check fixtures, args, and environment |
+| Exit code 0 but wrong output | Only checked process status, not functional output | Add assertions on output file/response/marker |
+| Test reads stale file | Workspace not cleaned before run | Delete and recreate smoke workspace before copying fixtures |
+| Test hangs | Application waits for input or server does not exit | Configure timeout and define clear termination criteria |
+| Build agent retains process after test | Application spawned background process | Use synchronous process execution or explicit process cleanup |
+| Artifact fails on Java version | Smoke-test runtime differs from target Java | Run with target JDK/runtime and log version |
+| No report on failure | Report directory missing or process wrote no output | Create directory beforehand, capture stdout/stderr, and archive CI artifacts |
 
-Khi thất bại, kiểm tra theo thứ tự: file JAR có tồn tại, manifest có đúng, dependency có đủ, process có khởi chạy, exit code là gì, log báo lỗi nào và output có được tạo đúng không. Không nên bỏ qua failure chỉ để pipeline tiếp tục.
+On failure, check in order: does the JAR exist, is the manifest right, are dependencies present, did the process launch, what is the exit code, what errors appear in logs, and was expected output generated. Never ignore failures just to let the pipeline proceed.
 
-## 14. Quy trình thực hiện một lần chạy thử độc lập
+## 14. Procedure for Performing a Standalone Test Run
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. Chạy clean build và tạo JAR/distribution.
-2. Kiểm tra nhanh archive và manifest.
-3. Tạo working directory riêng cho smoke test.
-4. Copy input fixture và cấu hình thử nghiệm vào workspace.
-5. Khởi chạy artifact bằng JVM riêng theo cách người dùng sẽ chạy.
-6. Đặt timeout và lưu stdout/stderr.
-7. Kiểm tra exit code.
-8. Kiểm tra output tồn tại và có nội dung mong đợi.
-9. Lưu log/report làm artifact của CI.
-10. Chỉ cho phép publish/deploy khi smoke test đạt.
+1. Run a clean build and produce the JAR/distribution.
+2. Perform a quick check of the archive and manifest.
+3. Create an isolated working directory for the smoke test.
+4. Copy input fixtures and test configuration into the workspace.
+5. Launch the artifact in a separate JVM the way end users run it.
+6. Configure a timeout and capture stdout/stderr.
+7. Verify the exit code.
+8. Verify output exists and contains expected contents.
+9. Archive logs/reports as CI artifacts.
+10. Allow publish/deploy only when the smoke test passes.
 
-Smoke test nên nhỏ, ổn định và chạy nhanh. Chọn một đường đi đại diện quan trọng của sản phẩm, ví dụ đọc cấu hình, xử lý một input mẫu và tạo output. Những kiểm tra sâu hơn thuộc về unit test, integration test hoặc acceptance test; không cần biến smoke test thành một bộ kiểm thử dài và khó duy trì.
+Smoke tests should be small, deterministic, and fast. Pick one critical representative path of the product—for instance, reading config, processing sample input, and writing output. Deeper checks belong in unit tests, integration tests, or acceptance tests; avoid turning a smoke test into a slow, hard-to-maintain test suite.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra sản phẩm đóng gói bằng một lần chạy thử độc lập nghĩa là chạy JAR hoặc distribution đã tạo trong một tiến trình JVM riêng, với working directory và input được kiểm soát, rồi xác nhận exit code cùng kết quả thực tế. Với executable JAR, Ant `<java jar="..." fork="true">` có thể mô phỏng lệnh `java -jar`; với JAR thư viện, có thể biên dịch và chạy một consumer nhỏ chỉ sử dụng artifact trong distribution. Hãy tránh dùng `build/classes` làm runtime classpath, kiểm tra dependency và resource từ chính gói phân phối, lưu log/report, đặt timeout và nối smoke test vào cổng trước publish/deploy để phát hiện lỗi đóng gói sớm.
+Verifying a packaged artifact with a standalone test run means executing the built JAR or distribution in a separate JVM process with a controlled working directory and inputs, then asserting both exit code and real output. For executable JARs, Ant's `<java jar="..." fork="true">` simulates `java -jar`; for library JARs, compile and run a small consumer using only the distribution artifacts. Avoid using `build/classes` as the runtime classpath, verify dependencies and resources from the actual distribution bundle, capture logs/reports, enforce a timeout, and wire the smoke test into the gate before publish/deploy to catch packaging defects early.

@@ -1,80 +1,80 @@
-# Đọc yêu cầu thực tế và giải thích lựa chọn toán tử, vòng đời, giới hạn tải
+# Reading Real Requirements and Explaining Operator Choices, Lifecycle, and Load Limits
 
-Một pipeline reactive tốt bắt đầu từ yêu cầu nghiệp vụ và vận hành. Cùng một nguồn `Flux`, ta có thể chọn `concatMap`, `flatMap` hoặc `flatMapSequential`; mỗi lựa chọn tạo ra hành vi khác nhau về thứ tự, concurrency, bộ nhớ và cancellation. Nếu chỉ chọn operator theo thói quen, hệ thống có thể xử lý sai thứ tự, giữ quá nhiều request đồng thời hoặc tiếp tục công việc sau khi client đã ngắt kết nối.
+A good reactive pipeline starts from business and operational requirements. Given the same `Flux` source, we might choose `concatMap`, `flatMap`, or `flatMapSequential`; each choice produces different behavior for ordering, concurrency, memory, and cancellation. Choosing an operator out of habit can cause out-of-order processing, excessive concurrent requests, or continued work after a client disconnects.
 
-Bài thực hành này đặt bạn vào vai trò thiết kế một dịch vụ nhập dữ liệu đơn hàng. Bạn sẽ đọc yêu cầu, chuyển chúng thành hợp đồng có thể kiểm tra, chọn operator, xác định ranh giới transaction, mô tả lifecycle của subscription và đặt giới hạn tải. Sau đó, bạn dùng `StepVerifier` để kiểm chứng các quyết định đó.
+This exercise places you in the role of designing an order-import service. You will read requirements, translate them into testable contracts, select operators, define transaction boundaries, describe subscription lifecycles, and set load limits. Then you will verify those decisions using `StepVerifier`.
 
-## 1. Đề bài: dịch vụ nhập đơn hàng dạng streaming
+## 1. Problem Statement: Streaming Order-Import Service
 
-Một đối tác gửi một luồng bản ghi đơn hàng đến WebFlux endpoint. Mỗi bản ghi cần được kiểm tra, tra cứu thông tin sản phẩm từ một dịch vụ HTTP và lưu vào database bằng R2DBC. Endpoint trả về một luồng `ImportResult` tương ứng với từng bản ghi.
+A partner sends a stream of order rows to a WebFlux endpoint. Each row must be validated, enriched by looking up product details from an HTTP service, and persisted to a database using R2DBC. The endpoint returns a stream of `ImportResult` items corresponding to each row.
 
-Đội sản phẩm và vận hành đưa ra các yêu cầu sau:
+The product and operations teams specify the following requirements:
 
-| Nhóm | Yêu cầu |
+| Category | Requirement |
 | --- | --- |
-| Đầu vào | Đọc bản ghi theo luồng; một job tối đa 20.000 bản ghi và request body tối đa 10 MB |
-| Cardinality | Mỗi bản ghi tạo đúng một kết quả: `SAVED`, `REJECTED` hoặc `LOOKUP_TIMEOUT` |
-| Thứ tự | Kết quả trả về phải theo thứ tự bản ghi đầu vào |
-| I/O đồng thời | Tối đa 8 lần tra cứu sản phẩm đang hoạt động trong một job |
-| Thời gian | Mỗi lần tra cứu sản phẩm có timeout 2 giây |
-| Validation | Bản ghi sai dữ liệu bị từ chối và không gọi dịch vụ sản phẩm |
-| Database | Mỗi bản ghi hợp lệ được lưu trong transaction reactive riêng |
-| Lỗi hạ tầng | Lỗi database hoặc lỗi dịch vụ không được phân loại là timeout phải kết thúc job và truyền lỗi cho caller |
-| Consumer chậm | Không gom toàn bộ 20.000 kết quả vào một List; tôn trọng demand của downstream |
-| Cancellation | Khi client hủy subscription, ngừng nhận bản ghi mới, hủy I/O còn hoạt động nếu adapter hỗ trợ và giải phóng tài nguyên |
-| Khả năng chạy lại | Job có thể được tiếp tục hoặc gửi lại an toàn; không tạo bản ghi trùng khi một request trước có kết quả không rõ ràng |
+| Input | Read rows as a stream; one job has at most 20,000 rows and a maximum request body of 10 MB |
+| Cardinality | Each row produces exactly one result: `SAVED`, `REJECTED`, or `LOOKUP_TIMEOUT` |
+| Ordering | Returned results must follow the input row order |
+| Concurrent I/O | At most 8 active product lookups per job |
+| Timing | Each product lookup has a 2-second timeout |
+| Validation | Invalid rows are rejected without calling the product service |
+| Database | Each valid row is saved in its own reactive transaction |
+| Infrastructure errors | Database errors or HTTP service errors not classified as timeouts must fail the job and propagate to the caller |
+| Slow consumer | Do not collect all 20,000 results into a `List`; respect downstream demand |
+| Cancellation | When the client cancels the subscription, stop accepting new rows, cancel active I/O if supported by adapters, and release resources |
+| Re-runnability | A job can be resumed or safely resubmitted; do not create duplicate records when an earlier request had an ambiguous outcome |
 
-Đây là hợp đồng trực tiếp của bài. Không được tự bỏ yêu cầu giữ thứ tự hoặc đổi lỗi hạ tầng thành kết quả thành công chỉ để pipeline tiếp tục.
+This is the direct contract for the exercise. Do not drop the ordering requirement or turn infrastructure errors into success results merely to keep the pipeline running.
 
-Mỗi bản ghi có một kết quả khi được xử lý đến một nhánh nghiệp vụ. Nếu lỗi hạ tầng làm job kết thúc, stream có thể chỉ phát kết quả của phần đã xử lý rồi kết thúc bằng `onError`; không tạo kết quả giả cho các bản ghi chưa chạy.
+Each row yields one result when it reaches a business branch. If an infrastructure error terminates the job, the stream may emit results only for the processed portion and then terminate with `onError`; do not fabricate dummy results for unprocessed rows.
 
-## 2. Chuyển yêu cầu thành quyết định kỹ thuật
+## 2. Translating Requirements into Technical Decisions
 
-Trước khi viết code, điền bảng quyết định sau. Cột cuối là lý do cần giải thích trong phần nộp bài:
+Before writing code, complete the decision table below. The final column explains the rationale to include in your submission:
 
-| Câu hỏi | Quyết định cần đưa ra |
+| Question | Decision to make |
 | --- | --- |
-| Một bản ghi tạo bao nhiêu kết quả? | Chọn `Mono<ImportResult>` hay `Flux<ImportResult>` cho hàm xử lý một bản ghi |
-| Một job tạo bao nhiêu kết quả? | Chọn kiểu trả về của pipeline tổng |
-| Làm sao giữ thứ tự khi I/O hoàn tất không cùng tốc độ? | Chọn giữa `concatMap`, `flatMap` và `flatMapSequential` |
-| Giới hạn số lần gọi HTTP đồng thời ở đâu? | Chọn concurrency và prefetch phù hợp |
-| Timeout được áp dụng cho phần nào? | Chỉ tra cứu HTTP hay cả toàn bộ job |
-| Lỗi nào trở thành kết quả nghiệp vụ? | Phân biệt validation, timeout và lỗi hạ tầng |
-| Transaction bao quanh phần nào? | Chọn ranh giới bắt đầu/kết thúc transaction |
-| Client hủy thì điều gì xảy ra? | Mô tả cancellation, I/O đang chạy và bản ghi đã commit |
-| Giới hạn tải toàn hệ thống ra sao? | Phân biệt giới hạn mỗi job với bulkhead/rate limit toàn ứng dụng |
+| How many results does one row produce? | Choose `Mono<ImportResult>` or `Flux<ImportResult>` for the per-row processing function |
+| How many results does one job produce? | Choose the return type of the overall pipeline |
+| How is order preserved when I/O finishes at different speeds? | Choose among `concatMap`, `flatMap`, and `flatMapSequential` |
+| Where is concurrent HTTP call volume bounded? | Choose appropriate concurrency and prefetch settings |
+| What scope does the timeout cover? | Only the HTTP lookup or the entire job |
+| Which errors become business results? | Distinguish validation, timeout, and infrastructure errors |
+| What does the transaction wrap? | Choose transaction start/end boundaries |
+| What happens when the client cancels? | Describe cancellation, in-flight I/O, and already-committed records |
+| How is system-wide load bounded? | Distinguish per-job limits from application-wide bulkheads/rate limits |
 
-Ghi rõ giả định của bạn. Ví dụ, `ImportResult` là một giá trị cho mỗi bản ghi, kể cả khi bản ghi bị từ chối; do đó publisher xử lý một bản ghi phải phát đúng một kết quả trong các trường hợp nghiệp vụ dự kiến.
+State your assumptions explicitly. For example, `ImportResult` is one value per row even when rejected; thus the per-row publisher must emit exactly one result across expected business cases.
 
-## 3. Xác định cardinality và kiểu trả về
+## 3. Determining Cardinality and Return Types
 
-Một bản ghi đầu vào được xử lý thành một kết quả:
+One input row is processed into one result:
 
 ~~~java
 Mono<ImportResult> processOne(ImportRow row);
 ~~~
 
-Toàn bộ job có thể chứa nhiều bản ghi nên trả về:
+An entire job may contain many rows and therefore returns:
 
 ~~~java
 Flux<ImportResult> importRows(Flux<ImportRow> rows);
 ~~~
 
-`Mono` phù hợp với một lần xử lý bản ghi vì nó phát tối đa một kết quả. `Flux` phù hợp với toàn bộ job vì nó phát lần lượt nhiều kết quả. Không dùng `collectList()` ở cuối pipeline để chuyển toàn bộ job thành `Mono<List<ImportResult>>`: cách đó buộc ứng dụng giữ mọi kết quả đến khi job hoàn tất và không phù hợp với consumer chậm.
+`Mono` fits per-row processing because it emits at most one result. `Flux` fits the entire job because it emits multiple results sequentially over time. Do not call `collectList()` at the end of the pipeline to turn the whole job into `Mono<List<ImportResult>>`: doing so forces the application to hold every result until the job finishes and breaks slow-consumer streaming.
 
-Một bản ghi sai validation vẫn cần một `ImportResult` có trạng thái `REJECTED`, thay vì `Mono.empty()`. Nếu trả empty, consumer không thể phân biệt bản ghi bị từ chối với bản ghi không tồn tại trong luồng.
+A row failing validation still needs an `ImportResult` with status `REJECTED`, rather than `Mono.empty()`. Returning empty prevents consumers from distinguishing a rejected row from a row missing in the stream.
 
-## 4. Chọn operator cho thứ tự và concurrency
+## 4. Choosing Operators for Ordering and Concurrency
 
-Ba lựa chọn phổ biến có semantics khác nhau:
+Three common options have different semantics:
 
-| Operator | Concurrency | Thứ tự đầu ra | Phù hợp khi |
+| Operator | Concurrency | Output order | Best suited when |
 | --- | --- | --- | --- |
-| `concatMap` | Một publisher con tại một thời điểm | Giữ thứ tự nguồn | Cần xử lý tuần tự hoặc thao tác phụ thuộc nhau |
-| `flatMap` | Có thể xử lý đồng thời theo giới hạn cấu hình | Theo thứ tự publisher con phát kết quả | Thứ tự không quan trọng và cần throughput |
-| `flatMapSequential` | Subscribe publisher con đồng thời theo giới hạn | Giữ thứ tự nguồn | Cần concurrency nhưng response phải theo thứ tự đầu vào |
+| `concatMap` | One inner publisher at a time | Preserves source order | Sequential processing or dependent operations are required |
+| `flatMap` | Can run concurrently up to configured limit | Order in which inner publishers emit results | Order does not matter and throughput is prioritized |
+| `flatMapSequential` | Subscribes to inner publishers concurrently up to limit | Preserves source order | Concurrency is needed while responses must follow input order |
 
-Với đề bài này, mỗi bản ghi được xử lý độc lập, nhưng kết quả phải theo thứ tự nguồn. Chỉ dùng `flatMapSequential` cho toàn bộ job có thể giữ nhiều kết quả đã hoàn tất phía sau một bản ghi chậm. Để giới hạn cả lượng dữ liệu chờ, chia nguồn thành các trang tối đa 64 bản ghi, xử lý một trang tại một thời điểm, rồi chạy tối đa 8 bản ghi đồng thời bên trong trang:
+For this problem, rows are processed independently, yet results must match source order. Using `flatMapSequential` across the entire job alone could buffer many completed results behind a single slow row. To also bound buffered items, divide the source into pages of up to 64 rows, process one page at a time, and run up to 8 rows concurrently within each page:
 
 ~~~java
 import java.time.Duration;
@@ -100,15 +100,15 @@ Flux<ImportResult> importRows(Flux<ImportRow> rows) {
 }
 ~~~
 
-`bufferTimeout` tạo trang có tối đa 64 bản ghi và flush sau 100 ms nếu trang chưa đầy. `concatMap(..., 1)` chỉ xử lý một trang tại một thời điểm và đặt prefetch của trang ở mức 1. Bên trong trang, `flatMapSequential` chạy tối đa 8 bản ghi đồng thời, giữ thứ tự và dùng prefetch 1 cho mỗi inner publisher. Mỗi `processOne` trả về `Mono` có tối đa một kết quả.
+`bufferTimeout` creates pages of up to 64 rows and flushes after 100 ms if a page is not yet full. `concatMap(..., 1)` processes one page at a time and sets page prefetch to 1. Inside a page, `flatMapSequential` runs up to 8 rows concurrently, preserves ordering, and uses prefetch 1 for each inner publisher. Each `processOne` returns a `Mono` with at most one result.
 
-`flatMapSequential` có thể phải đệm kết quả của bản ghi hoàn tất sớm nếu một bản ghi trước đó còn chậm. Ví dụ, bản ghi thứ 2 đến thứ 8 đã xử lý xong nhưng bản ghi đầu tiên vẫn đang tra cứu; các kết quả sau phải chờ để giữ thứ tự. Trang tối đa 64 bản ghi đặt giới hạn cho lượng kết quả có thể chờ trong trang hiện tại; `concatMap` không chuyển sang trang tiếp theo cho đến khi trang hiện tại hoàn tất.
+`flatMapSequential` may buffer results of rows that complete early while an earlier row is still slow. For example, rows 2 through 8 finish while row 1 is still performing its lookup; later results must wait to preserve order. A maximum page size of 64 caps how many results can wait inside the current page; `concatMap` does not advance to the next page until the current page finishes.
 
-Nếu sản phẩm bỏ yêu cầu giữ thứ tự, có thể cân nhắc `flatMap(processOne, 8, 1)` trong từng trang để phát kết quả ngay khi hoàn tất. Nếu các thao tác phải chạy lần lượt, thay inner operator bằng `concatMap`. Hãy giải thích sự đánh đổi, không chỉ ghi tên operator.
+If product requirements drop ordering, you could consider `flatMap(processOne, 8, 1)` within each page to emit results immediately on completion. If operations had to execute strictly one by one, replace the inner operator with `concatMap`. Explain trade-offs rather than merely naming an operator.
 
-## 5. Mô hình dữ liệu và dependency
+## 5. Data Model and Dependencies
 
-Các kiểu dữ liệu dưới đây đủ để xây dựng service:
+The types below suffice to build the service:
 
 ~~~java
 import java.math.BigDecimal;
@@ -156,18 +156,18 @@ interface ImportValidator {
 record ValidationResult(boolean valid, String reason) {}
 ~~~
 
-`ImportValidator` cần thực hiện validation thuần và nhanh. Không đặt thao tác blocking hoặc truy cập mạng trong hàm này. `CatalogClient` và `ImportRepository` phải trả về publisher reactive, không gọi `block()` bên trong adapter.
+`ImportValidator` must perform pure, fast validation. Do not place blocking calls or network access inside it. `CatalogClient` and `ImportRepository` must return reactive publishers and never call `block()` inside adapters.
 
-## 6. Xây dựng processOne với lỗi được phân loại
+## 6. Building processOne with Classified Errors
 
-Quy tắc nghiệp vụ của đề:
+Business rules of the specification:
 
-- Validation không đạt: phát `REJECTED`, không gọi HTTP hoặc database.
-- Tra cứu sản phẩm timeout: phát `LOOKUP_TIMEOUT`.
-- Tra cứu thành công: lưu database trong transaction riêng rồi phát `SAVED`.
-- Lỗi HTTP khác timeout hoặc lỗi database: truyền lỗi ra ngoài để job thất bại.
+- Validation failure: emit `REJECTED`, without calling HTTP or the database.
+- Product lookup timeout: emit `LOOKUP_TIMEOUT`.
+- Lookup succeeds: save to the database in its own transaction, then emit `SAVED`.
+- Non-timeout HTTP errors or database errors: propagate outward so the job fails.
 
-Có thể biểu diễn kết quả tra cứu bằng một kiểu riêng:
+You can represent the lookup outcome with a dedicated type:
 
 ~~~java
 sealed interface LookupOutcome
@@ -178,7 +178,7 @@ record ProductFound(Product product) implements LookupOutcome {}
 record ProductLookupTimedOut() implements LookupOutcome {}
 ~~~
 
-Service xử lý một bản ghi:
+Service processing a single row:
 
 ~~~java
 import java.time.Duration;
@@ -256,15 +256,15 @@ class ImportService {
 }
 ~~~
 
-Điểm cần chú ý là `timeout` và phục hồi timeout chỉ bao quanh publisher tra cứu sản phẩm. Lỗi database không bị biến thành `LOOKUP_TIMEOUT`. Transaction chỉ bao quanh thao tác lưu database; ứng dụng không giữ connection hoặc transaction database trong lúc chờ HTTP.
+Note that `timeout` and timeout recovery wrap only the product-lookup publisher. Database errors are not converted into `LOOKUP_TIMEOUT`. The transaction wraps only the database save operation; the application does not hold a database connection or transaction while waiting on HTTP.
 
-Trong đề này, `CatalogClient` phải phát đúng một `Product` hoặc một lỗi có kiểu rõ ràng; không complete rỗng. Nếu adapter thực tế có thể trả empty khi không tìm thấy SKU, hãy bổ sung nhánh nghiệp vụ như `PRODUCT_NOT_FOUND` (hoặc ánh xạ sang `REJECTED`) trước khi đưa vào pipeline, để không làm mất kết quả của bản ghi đó. Không được âm thầm xem empty là `SAVED`.
+In this specification, `CatalogClient` must emit one `Product` or a typed error; it must not complete empty. If a real adapter might return empty when a SKU is missing, add a business branch such as `PRODUCT_NOT_FOUND` (or map to `REJECTED`) before entering the save step so that row's result is never lost. Never silently treat empty as `SAVED`.
 
-Trong code thực tế, nếu `validator.validate` có thể ném exception, hãy quyết định rõ đó là lỗi dữ liệu cần chuyển thành `REJECTED` hay lỗi lập trình cần làm job thất bại. Không dùng một `onErrorResume` chung cho mọi exception.
+In production code, if `validator.validate` can throw an exception, explicitly decide whether that is a data error to map to `REJECTED` or a programming bug that should fail the job. Do not use a catch-all `onErrorResume` for all exceptions.
 
-## 7. Xây dựng pipeline của job
+## 7. Building the Job Pipeline
 
-Thêm pipeline tổng:
+Add the overall pipeline:
 
 ~~~java
 import java.time.Duration;
@@ -291,62 +291,62 @@ Flux<ImportResult> importRows(Flux<ImportRow> rows) {
 }
 ~~~
 
-Pipeline không subscribe nội bộ. Controller hoặc thành phần điều phối sở hữu subscription và trả `Flux<ImportResult>` cho WebFlux. Nhờ vậy, lifecycle của công việc gắn với consumer thực tế; cancellation có thể truyền ngược vào nguồn và các inner publisher.
+The pipeline does not subscribe internally. The controller or orchestrating component owns the subscription and returns `Flux<ImportResult>` to WebFlux. Thus, job lifecycle remains tied to the real consumer; cancellation propagates back to the source and inner publishers.
 
-Không gọi `subscribe()` trong `importRows`. Nếu service tự subscribe rồi trả về một publisher khác, ứng dụng sẽ có hai lifecycle độc lập: caller có thể nhận response trước khi xử lý xong, lỗi bị tách khỏi request và cancellation từ client không còn kiểm soát được công việc.
+Do not call `subscribe()` inside `importRows`. If the service subscribes internally and returns another publisher, the application creates two decoupled lifecycles: the caller might receive a response before processing completes, errors detach from the request, and client cancellation no longer controls the work.
 
-## 8. Đặt giới hạn tải ở đúng tầng
+## 8. Placing Load Limits at the Right Layers
 
-Một giới hạn concurrency cho mỗi job không đồng nghĩa giới hạn toàn ứng dụng. Nếu có 50 job cùng lúc và mỗi job cho phép 8 lookup, hệ thống có thể tạo đến 400 request HTTP đồng thời.
+A per-job concurrency limit is not an application-wide limit. If 50 jobs run simultaneously and each allows 8 lookups, the system can generate up to 400 concurrent HTTP requests.
 
-| Tầng | Giới hạn đề xuất | Mục đích |
+| Layer | Recommended limit | Purpose |
 | --- | --- | --- |
-| Ingress | Body tối đa 10 MB | Ngăn request quá lớn trước khi parse |
-| Parser | Tối đa 20.000 dòng mỗi job | Bảo vệ CPU, bộ nhớ và thời gian xử lý |
-| Pipeline mỗi job | Trang 64 bản ghi; `concatMap(..., 1)` và `flatMapSequential(..., 8, 1)` bên trong trang | Tối đa 8 bản ghi đang xử lý đồng thời; kết quả chờ bị giới hạn trong trang hiện tại |
-| HTTP client | Connection pool có giới hạn | Giới hạn socket và connection đang mở |
-| Toàn ứng dụng | Bulkhead/semaphore hoặc admission control | Giới hạn tổng job và request đồng thời |
-| Downstream service | Rate limiter theo quota | Giới hạn request mỗi giây, khác với concurrency |
-| Database | Connection pool và transaction ngắn | Tránh giữ connection quá lâu |
+| Ingress | Max 10 MB body | Reject oversized requests before parsing |
+| Parser | Max 20,000 rows per job | Protect CPU, memory, and processing time |
+| Per-job pipeline | 64-row pages; `concatMap(..., 1)` and `flatMapSequential(..., 8, 1)` within pages | At most 8 concurrent rows; waiting results bounded within current page |
+| HTTP client | Bounded connection pool | Cap open sockets and connections |
+| Application-wide | Bulkhead/semaphore or admission control | Cap total concurrent jobs and requests |
+| Downstream service | Rate limiter matching quota | Limit requests per second, distinct from concurrency |
+| Database | Connection pool and short transactions | Avoid holding connections too long |
 
-Không dùng `take(20_000)` như cách xác thực giới hạn đầu vào: `take` sẽ complete sau 20.000 phần tử và có thể âm thầm bỏ phần dư. Parser hoặc tầng ingress phải phát lỗi rõ ràng nếu request vượt giới hạn. Với file lớn, parser cần phát từng dòng theo demand và không giữ toàn bộ file trong bộ nhớ.
+Do not use `take(20_000)` to enforce input limits: `take` completes after 20,000 elements and would silently truncate excess rows. The parser or ingress layer must emit an explicit error if the request exceeds the limit. For large files, the parser should emit rows incrementally on demand rather than loading the entire file into memory.
 
-`limitRate(n)` có thể điều tiết request được truyền lên upstream theo từng đợt, nhưng không phải giới hạn tổng số bản ghi, không thay thế parser limit, không thay connection pool và không thay rate limiter. Chỉ thêm nó khi cần kiểm soát request window của nguồn và đã hiểu tương tác với operator kế tiếp. Trong thiết kế trang ở trên, kích thước trang, prefetch của `concatMap` và concurrency nội trang đã thể hiện các giới hạn chính; không thêm `limitRate` chỉ để lặp lại cùng một giới hạn.
+`limitRate(n)` can throttle upstream requests into batches, but it does not bound total row count, replace parser limits, replace connection pools, or act as a rate limiter. Add it only when you need to shape the source's request window and understand how it interacts with the next operator. In the paged design above, page size, `concatMap` prefetch, and in-page concurrency already express the primary limits; do not add `limitRate` merely to duplicate the same cap.
 
-## 9. Transaction và vòng đời của từng bản ghi
+## 9. Transactions and Per-Row Lifecycle
 
-Đề bài chọn transaction riêng cho mỗi bản ghi hợp lệ. Kết quả là:
+The specification chooses a separate transaction per valid row. Consequently:
 
-- Bản ghi đã lưu thành công có transaction đã commit.
-- Bản ghi tiếp theo có transaction riêng.
-- Nếu một bản ghi sau đó thất bại, các bản ghi đã commit trước đó vẫn tồn tại.
-- Nếu cancellation xảy ra trong khi đang lưu, reactive transaction manager xử lý cancellation theo semantics rollback và cleanup.
+- A successfully saved row has a committed transaction.
+- The next row gets its own transaction.
+- If a later row fails, previously committed rows remain persisted.
+- If cancellation occurs during a save, the reactive transaction manager handles cancellation according to rollback and cleanup semantics.
 
-Không bọc toàn bộ `Flux<ImportRow>` trong một transaction kéo dài hàng phút. Cách đó có thể giữ connection, lock và snapshot lâu, đồng thời làm rollback toàn bộ job trở nên tốn kém.
+Do not wrap an entire `Flux<ImportRow>` inside a single multi-minute transaction. Doing so holds connections, locks, and snapshots for too long and makes full-job rollback expensive.
 
-Nếu nghiệp vụ yêu cầu all-or-nothing cho toàn bộ file, cần đánh giá lại kiến trúc: giới hạn kích thước file, staging table, trạng thái job và bước publish/commit cuối. Đừng giả định một transaction database lớn là lựa chọn phù hợp cho một stream không giới hạn.
+If business rules require all-or-nothing across an entire file, re-evaluate the architecture: bound file size, use staging tables, track job state, and perform a final publish/commit step. Do not assume one giant database transaction is appropriate for an unbounded stream.
 
-Cancellation cũng không thể hoàn tác những transaction đã commit. Nếu job cần tiếp tục sau khi client ngắt kết nối, hãy chuyển ownership của job sang một worker bền vững, lưu tiến độ và cung cấp API truy vấn trạng thái. Một request streaming thông thường không tự trở thành durable background job.
+Cancellation also cannot undo already-committed transactions. If a job must continue after a client disconnects, transfer job ownership to a durable worker, persist progress, and expose a status query API. A regular streaming request does not automatically become a durable background job.
 
-## 10. Phân biệt lỗi nghiệp vụ, timeout và lỗi hạ tầng
+## 10. Distinguishing Business Errors, Timeouts, and Infrastructure Errors
 
-Chọn đúng nơi phục hồi lỗi:
+Place error recovery at the right spot:
 
-| Trường hợp | Hành vi mong đợi | Lý do |
+| Case | Expected behavior | Reason |
 | --- | --- | --- |
-| Dòng thiếu SKU hoặc quantity không hợp lệ | Phát `REJECTED` | Lỗi dữ liệu thuộc riêng bản ghi |
-| Product lookup quá 2 giây | Phát `LOOKUP_TIMEOUT` | Có trạng thái kết quả được định nghĩa trong hợp đồng |
-| HTTP 5xx hoặc lỗi kết nối không phải timeout | Kết thúc job bằng lỗi | Hạ tầng đang không đáng tin cậy; không giả vờ là kết quả nghiệp vụ |
-| Database save thất bại | Rollback transaction của bản ghi và kết thúc job | Không phát `SAVED` khi chưa commit |
-| Client hủy | Propagate cancellation và cleanup | Caller không còn nhận kết quả |
+| Row missing SKU or invalid quantity | Emit `REJECTED` | Data error belonging to that row alone |
+| Product lookup exceeds 2 seconds | Emit `LOOKUP_TIMEOUT` | Result state defined in the contract |
+| HTTP 5xx or non-timeout connection error | Terminate job with error | Infrastructure is unreliable; do not disguise as a business outcome |
+| Database save fails | Roll back row transaction and terminate job | Never emit `SAVED` without commit |
+| Client cancels | Propagate cancellation and clean up | Caller is no longer receiving results |
 
-Không đặt `onErrorResume(error -> Mono.empty())` ở cuối toàn bộ pipeline. Điều đó có thể biến lỗi database hoặc lỗi lập trình thành completion bình thường, khiến caller không biết job đã dừng giữa chừng.
+Do not put `onErrorResume(error -> Mono.empty())` at the end of the entire pipeline. Doing so can turn database errors or programming bugs into normal completion, leaving the caller unaware the job stopped midway.
 
-Nếu cần retry lookup hoặc save, chỉ retry lỗi tạm thời đã phân loại, giới hạn số lần và dùng backoff. Lệnh save phải idempotent theo `jobId + rowNumber` hoặc khóa nghiệp vụ tương đương. Khi timeout xảy ra, client có thể đã hoàn tất thao tác ở server nhưng response chưa về; retry không có idempotency có thể tạo bản ghi trùng.
+If lookups or saves require retries, retry only classified transient errors with bounded attempts and backoff. Save operations must be idempotent by `jobId + rowNumber` or an equivalent business key. When a timeout occurs, the server may have completed the operation while the response was lost; retrying without idempotency risks duplicate records.
 
-## 11. Cancellation và cleanup
+## 11. Cancellation and Cleanup
 
-Vòng đời một job streaming:
+Lifecycle of a streaming job:
 
 ~~~mermaid
 stateDiagram-v2
@@ -362,16 +362,16 @@ stateDiagram-v2
     Cleanup --> [*]
 ~~~
 
-Khi downstream hủy:
+When downstream cancels:
 
-1. Cancellation được truyền ngược qua các operator.
-2. Nguồn được yêu cầu dừng phát dữ liệu.
-3. Các inner publisher đang hoạt động nhận cancellation.
-4. HTTP client hoặc database driver cố gắng hủy I/O nếu hỗ trợ.
-5. Transaction đang hoạt động được reactive transaction manager xử lý rollback/cleanup theo cấu hình.
-6. Các transaction đã commit trước đó vẫn giữ dữ liệu.
+1. Cancellation propagates upstream across operators.
+2. The source is instructed to stop emitting data.
+3. Active inner publishers receive cancellation.
+4. HTTP clients or database drivers attempt to cancel in-flight I/O if supported.
+5. In-flight transactions are rolled back/cleaned up by the reactive transaction manager per configuration.
+6. Previously committed transactions retain their data.
 
-Có thể quan sát tín hiệu kết thúc để ghi metric:
+You can observe termination signals to record metrics:
 
 ~~~java
 return rows
@@ -386,13 +386,13 @@ return rows
     );
 ~~~
 
-Callback `doFinally` chạy cho complete, error hoặc cancel. Callback này nên ngắn và không blocking; nó không phải nơi để thực hiện cleanup bất đồng bộ cần chờ hoàn tất. Nếu cần quản lý tài nguyên bất đồng bộ có cleanup publisher, xem xét `usingWhen`.
+The `doFinally` callback runs on complete, error, or cancel. Keep this callback short and non-blocking; it is not the place for asynchronous cleanup that must be awaited. When managing an asynchronous resource requiring a cleanup publisher, consider `usingWhen`.
 
-Không giả định `cancel()` bảo đảm server HTTP từ xa đã ngừng xử lý. Với request đã gửi, server có thể đã ghi dữ liệu. Idempotency và khả năng đối soát vẫn cần thiết.
+Do not assume `cancel()` guarantees the remote HTTP server has stopped processing. For an already-sent request, the server may have already written data. Idempotency and reconciliation remain necessary.
 
-## 12. Kiểm thử thứ tự và concurrency bằng StepVerifier
+## 12. Testing Ordering and Concurrency with StepVerifier
 
-Test thứ tự phải tạo các publisher con hoàn tất khác thời điểm. Ví dụ, bản ghi đầu chậm 300 ms, các bản ghi sau chỉ mất 50 ms:
+Ordering tests must create inner publishers that finish at different times. For instance, the first row takes 300 ms while subsequent rows take only 50 ms:
 
 ~~~java
 import java.time.Duration;
@@ -428,9 +428,9 @@ class OrderingTest {
 }
 ~~~
 
-Nếu đổi sang `flatMap`, kết quả có thể là `2, 3, 1`, vì các publisher con được phát theo thứ tự hoàn tất. Test phải phản ánh hợp đồng đã chọn, không dựa vào một thứ tự ngẫu nhiên của scheduler thật.
+If switched to `flatMap`, the output could be `2, 3, 1`, since inner publishers emit in completion order. Tests must reflect the chosen contract rather than relying on an accidental real-scheduler ordering.
 
-Test concurrency:
+Concurrency test:
 
 ~~~java
 import java.time.Duration;
@@ -481,11 +481,11 @@ class ConcurrencyTest {
 }
 ~~~
 
-Test này xác minh giới hạn concurrency bằng bộ đếm đang hoạt động. Với virtual time, các timer hoàn tất mà không cần `Thread.sleep`. Khi kiểm thử service thật, thay các client bằng stub trả publisher có thời gian điều khiển được; integration test riêng xác minh connection pool và driver.
+This test verifies the concurrency cap via an active counter. With virtual time, timers complete without `Thread.sleep`. When testing the real service, replace clients with stubs returning timing-controlled publishers; separate integration tests verify connection pools and drivers.
 
-### Kiểm tra nhánh timeout
+### Testing the Timeout Branch
 
-Lookup timeout phải được chuyển thành một kết quả nghiệp vụ, trong khi các lỗi khác vẫn đi ra ngoài:
+Lookup timeouts must become a business result, while other errors propagate out:
 
 ~~~java
 import java.util.concurrent.TimeoutException;
@@ -504,11 +504,11 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Đây là phần lookup trong `processOne` được tách ra để kiểm thử. Bổ sung một test khác với `Mono.error(new IllegalStateException("catalog unavailable"))` để xác minh lỗi hạ tầng không bị chuyển thành `ProductLookupTimedOut`.
+This isolates the lookup portion of `processOne` for testing. Add another test with `Mono.error(new IllegalStateException("catalog unavailable"))` to verify infrastructure errors are not converted into `ProductLookupTimedOut`.
 
-### Kiểm tra validation không gọi I/O
+### Testing That Validation Does Not Call I/O
 
-Với một dòng có quantity không hợp lệ, xác minh service phát `REJECTED` và không gọi catalog hoặc repository. Nếu dùng Mockito, thiết lập validator trả về `new ValidationResult(false, "quantity must be positive")`, sau đó:
+For a row with an invalid quantity, verify the service emits `REJECTED` without calling the catalog or repository. With Mockito, stub the validator to return `new ValidationResult(false, "quantity must be positive")`, then:
 
 ~~~java
 StepVerifier.create(service.processOne(invalidRow))
@@ -521,11 +521,11 @@ StepVerifier.create(service.processOne(invalidRow))
 verifyNoInteractions(catalogClient, repository);
 ~~~
 
-Test này bảo đảm validation dừng nhánh xử lý trước mọi I/O.
+This test guarantees validation stops processing before any I/O occurs.
 
-## 13. Kiểm thử demand và cancellation
+## 13. Testing Demand and Cancellation
 
-Một consumer chậm có thể chỉ request một kết quả mỗi lần. `StepVerifier` cho phép điều khiển demand:
+A slow consumer may request only one result at a time. `StepVerifier` allows controlling demand:
 
 ~~~java
 StepVerifier.create(importService.importRows(rows), 0)
@@ -538,7 +538,7 @@ StepVerifier.create(importService.importRows(rows), 0)
     .verify();
 ~~~
 
-Test trên xác minh consumer nhận kết quả theo từng request và chủ động hủy sau hai kết quả. Nếu muốn xác minh cancellation đến client, dùng fake client có `doOnCancel` hoặc publisher kiểm soát được:
+The test verifies the consumer receives results one request at a time and cancels after two results. To verify cancellation reaches the client, use a fake client with `doOnCancel` or a controllable publisher:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -549,48 +549,48 @@ Mono<Product> lookup = Mono.<Product>never()
     .doOnCancel(cancelledLookups::incrementAndGet);
 ~~~
 
-Sau khi hủy subscription chứa lookup, kiểm tra counter tăng. Với HTTP client hoặc R2DBC driver thật, cần integration test để xác minh adapter chuyển cancellation đến I/O như mong đợi.
+After cancelling the subscription containing the lookup, verify the counter increments. With real HTTP clients or R2DBC drivers, integration tests are needed to verify adapters propagate cancellation to I/O as expected.
 
-## 14. Bài nộp và tiêu chí đánh giá
+## 14. Submission and Evaluation Criteria
 
-Hoàn thành các đầu việc sau:
+Complete the following items:
 
-1. **Requirement map:** điền bảng ở mục 2 với lựa chọn và lý do cho từng yêu cầu.
-2. **Operator decision:** giải thích vì sao chọn `flatMapSequential` với concurrency 8 và prefetch 1; nêu điều gì thay đổi nếu dùng `concatMap` hoặc `flatMap`.
-3. **Pipeline:** triển khai `processOne` và `importRows` theo hợp đồng cardinality và lỗi.
-4. **Lifecycle:** mô tả complete, error và cancellation; chỉ rõ transaction nào commit, transaction nào rollback.
-5. **Load limits:** nêu giới hạn ở ingress, parser, mỗi job, toàn ứng dụng, HTTP client và database.
-6. **Tests:** viết test cho thứ tự, concurrency, timeout, validation rejection, demand và cancellation.
-7. **Recovery:** giải thích cách tiếp tục job sau lỗi hoặc client disconnect mà không tạo dữ liệu trùng.
+1. **Requirement map:** fill out the table in Section 2 with choices and justifications for every requirement.
+2. **Operator decision:** explain why `flatMapSequential` with concurrency 8 and prefetch 1 was chosen; state what changes if `concatMap` or `flatMap` is used instead.
+3. **Pipeline:** implement `processOne` and `importRows` matching the cardinality and error contracts.
+4. **Lifecycle:** describe complete, error, and cancellation; specify which transactions commit and which roll back.
+5. **Load limits:** state limits at ingress, parser, per-job, application-wide, HTTP client, and database layers.
+6. **Tests:** write tests for ordering, concurrency, timeout, validation rejection, demand, and cancellation.
+7. **Recovery:** explain how to resume a job after failure or client disconnect without creating duplicate records.
 
-Tiêu chí đạt:
+Passing criteria:
 
-- Mỗi bản ghi tạo đúng một `ImportResult` cho các kết quả nghiệp vụ đã định nghĩa.
-- Kết quả phát theo thứ tự đầu vào.
-- Không vượt quá 8 lookup đồng thời trong một job.
-- Validation rejection không gọi HTTP hoặc database.
-- Timeout lookup tạo `LOOKUP_TIMEOUT`; lỗi hạ tầng vẫn được truyền ra ngoài.
-- Transaction chỉ bao quanh thao tác database của một bản ghi hợp lệ.
-- Không gom toàn bộ job vào một collection trong bộ nhớ.
-- Cancellation truyền đến publisher nguồn và inner publisher; giới hạn của adapter được nêu rõ.
-- Các giới hạn per-job và global được phân biệt.
-- Test dùng `StepVerifier` và virtual time cho timer; không dùng `Thread.sleep`.
+- Each row produces exactly one `ImportResult` for defined business outcomes.
+- Results are emitted in input order.
+- Concurrent lookups per job never exceed 8.
+- Validation rejections make zero HTTP or database calls.
+- Lookup timeouts produce `LOOKUP_TIMEOUT`; infrastructure errors propagate outward.
+- Transactions wrap only the database save of a valid row.
+- The entire job is never collected into an in-memory collection.
+- Cancellation propagates to the source and inner publishers; adapter limitations are documented.
+- Per-job and global limits are clearly distinguished.
+- Tests use `StepVerifier` and virtual time for timers; no `Thread.sleep`.
 
-## 15. Các lỗi thiết kế cần tránh
+## 15. Design Pitfalls to Avoid
 
-- **Chọn `flatMap` dù yêu cầu giữ thứ tự:** kết quả có thể phát theo thứ tự hoàn tất.
-- **Chọn `concatMap` cho mọi trường hợp:** có thể giảm throughput không cần thiết khi các thao tác độc lập.
-- **Dùng `flatMapSequential` không giới hạn:** concurrency lớn có thể gây áp lực lên HTTP client và database.
-- **Gom toàn bộ job bằng `collectList()`:** bộ nhớ tăng theo kích thước đầu vào.
-- **Dùng `take(20_000)` để kiểm tra giới hạn:** dữ liệu vượt mức có thể bị cắt mà không báo lỗi.
-- **Bọc HTTP lookup trong transaction database:** giữ connection và transaction trong lúc chờ network.
-- **Nuốt mọi lỗi bằng `onErrorResume`:** caller không biết job đã thất bại giữa chừng.
-- **Retry thao tác ghi không idempotent:** có thể tạo bản ghi trùng khi response trước bị mất.
-- **Cho rằng cancellation rollback mọi dữ liệu:** các transaction đã commit không thể tự động bị hoàn tác.
-- **Chỉ giới hạn concurrency mỗi job:** nhiều job đồng thời vẫn có thể vượt năng lực toàn hệ thống.
-- **Nhầm concurrency với rate limit:** giới hạn số request đang chạy không đồng nghĩa giới hạn số request mỗi giây.
-- **Giả định cancel luôn dừng remote server:** adapter và hệ thống đích có thể đã tiếp nhận thao tác.
+- **Choosing `flatMap` when ordering is required:** results can emit in completion order.
+- **Choosing `concatMap` everywhere:** unnecessarily hurts throughput when operations are independent.
+- **Using unbounded `flatMapSequential`:** high concurrency can overwhelm the HTTP client and database.
+- **Collecting the whole job with `collectList()`:** memory grows with input size.
+- **Using `take(20_000)` for limit enforcement:** excess rows are silently truncated without error.
+- **Wrapping HTTP lookups inside database transactions:** holds connections and transactions during network waits.
+- **Swallowing all errors with `onErrorResume`:** callers never learn the job failed midway.
+- **Retrying non-idempotent writes:** risks duplicate records when an earlier response was lost.
+- **Assuming cancellation rolls back all data:** already-committed transactions cannot be automatically undone.
+- **Limiting only per-job concurrency:** multiple concurrent jobs can still exceed total system capacity.
+- **Confusing concurrency with rate limits:** capping in-flight requests is not the same as capping requests per second.
+- **Assuming cancel always stops the remote server:** adapters and target systems may already have accepted the work.
 
-## 16. Kết luận thực hành
+## 16. Exercise Conclusion
 
-Hãy đọc yêu cầu trước khi chọn operator. Cardinality quyết định `Mono` hay `Flux`; thứ tự và concurrency quyết định `concatMap`, `flatMap` hay `flatMapSequential`; timeout và error recovery phải đặt đúng ranh giới; transaction cần ngắn và gắn với thao tác database; cancellation phải được truyền qua subscription; load limit phải tồn tại ở cả cấp job lẫn cấp toàn ứng dụng. Khi mỗi quyết định được viết thành một hợp đồng có thể kiểm thử, pipeline reactive sẽ dễ giải thích, dễ vận hành và ít bất ngờ khi nguồn nhanh hơn consumer hoặc khi request kết thúc giữa chừng.
+Read requirements before picking operators. Cardinality determines `Mono` vs. `Flux`; ordering and concurrency determine `concatMap`, `flatMap`, or `flatMapSequential`; timeouts and error recovery must sit at the proper boundaries; transactions should remain short and scoped to database writes; cancellation must propagate through subscriptions; load limits must exist at both per-job and application-wide levels. When each decision is written as a testable contract, reactive pipelines become easier to explain, operate, and keep predictable when sources outpace consumers or requests terminate mid-flight.

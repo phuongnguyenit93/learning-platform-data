@@ -1,65 +1,65 @@
-# Phân biệt mở rộng theo chiều dọc và chiều ngang trong Microservices
+# Distinguishing Vertical and Horizontal Scaling in Microservices
 
-Trong kiến trúc Microservices, một dịch vụ đang chạy ổn định ở 100 request/giây có thể bắt đầu tăng độ trễ khi lưu lượng tăng lên 500 request/giây. Khi đó, câu hỏi đầu tiên thường là: **nên cấp thêm CPU/RAM cho mỗi instance hay tạo thêm instance để chia tải?** Hai hướng giải quyết tương ứng với **mở rộng theo chiều dọc (vertical scaling)** và **mở rộng theo chiều ngang (horizontal scaling)**.
+In a Microservices architecture, a service running steadily at 100 requests/second may start experiencing increased latency when traffic rises to 500 requests/second. At that point, the first question is usually: **should we allocate more CPU/RAM to each instance, or create more instances to distribute the load?** These two approaches correspond to **vertical scaling** and **horizontal scaling**.
 
-Cả hai đều có thể nâng năng lực hệ thống, nhưng cách chúng tác động đến phần mềm, hạ tầng, độ sẵn sàng, chi phí và dữ liệu rất khác nhau. Một dịch vụ HTTP không giữ trạng thái có thể dễ dàng được nhân bản; một database ghi duy nhất hoặc một worker giữ lock cục bộ thì không thể tăng số bản sao mà bỏ qua tính nhất quán.
+Both can increase system capacity, but their effects on software, infrastructure, availability, cost, and data differ significantly. A stateless HTTP service can easily be replicated; a single-writer database or a worker holding local locks cannot simply increase replica counts while ignoring consistency.
 
-Bài học này thuộc nhóm **Khả năng mở rộng** trong kiến trúc Microservices. Nội dung tập trung vào cách phân biệt, đo lường và lựa chọn chiến lược mở rộng, cùng các tình huống triển khai thường gặp với ứng dụng Java/Spring Boot và Kubernetes.
+This lesson belongs to the **Scalability** group in Microservices architecture. The content focuses on how to distinguish, measure, and choose a scaling strategy, along with common deployment scenarios using Java/Spring Boot applications and Kubernetes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích scaling up/down và scaling out/in bằng những ví dụ cụ thể.
-- So sánh giới hạn tài nguyên, độ sẵn sàng, thông lượng, độ trễ, chi phí và độ phức tạp của hai hướng.
-- Nhận ra vì sao nhân bản instance không mặc nhiên giúp hệ thống xử lý nhanh hơn.
-- Phân tích các nút nghẽn CPU, memory, connection pool, database, hàng đợi và giới hạn bên thứ ba.
-- Hiểu các điều kiện để một Microservice hỗ trợ horizontal scaling: stateless, routing, session, idempotency, state ownership.
-- Tính gần đúng số replica theo throughput đo được và dự phòng công suất.
-- Biết vai trò của Kubernetes HPA, Cluster Autoscaler/node autoscaling, VPA và các metric theo nhu cầu.
-- Lập kế hoạch load test, xác minh khả năng scale và xử lý scale-in một cách an toàn.
+- Explain scaling up/down and scaling out/in with concrete examples.
+- Compare resource limits, availability, throughput, latency, cost, and complexity of both approaches.
+- Recognize why replicating instances does not automatically make a system process requests faster.
+- Analyze bottlenecks across CPU, memory, connection pools, databases, queues, and third-party limits.
+- Understand the conditions for a Microservice to support horizontal scaling: statelessness, routing, sessions, idempotency, and state ownership.
+- Approximate the required replica count from measured throughput and capacity headroom.
+- Understand the roles of Kubernetes HPA, Cluster Autoscaler/node autoscaling, VPA, and demand-based metrics.
+- Plan load tests, verify scaling capability, and handle scale-in safely.
 
-## 2. Khái niệm cơ bản
+## 2. Core Concepts
 
-### 2.1. Mở rộng theo chiều dọc — Vertical scaling
+### 2.1. Vertical Scaling
 
-**Vertical scaling** là tăng hoặc giảm tài nguyên dành cho **một đơn vị xử lý**: nâng CPU, RAM, giới hạn I/O, dung lượng/hiệu năng đĩa hoặc cấp VM có cấu hình mạnh hơn.
+**Vertical scaling** is increasing or decreasing resources allocated to **a single processing unit**: upgrading CPU, RAM, I/O limits, disk capacity/performance, or provisioning a more powerful VM configuration.
 
 ~~~text
-TRƯỚC (scale up)
+BEFORE (scale up)
 +-----------------------+
 | Order Service: Pod A  |
 | 1 vCPU, 2 GiB RAM     |
 +-----------------------+
 
-SAU
+AFTER
 +-----------------------+
 | Order Service: Pod A  |
 | 4 vCPU, 8 GiB RAM     |
 +-----------------------+
 ~~~
 
-Tên thường gặp:
+Common terms:
 
-- **Scale up:** tăng tài nguyên cho một instance.
-- **Scale down:** giảm tài nguyên cho một instance.
+- **Scale up:** increase resources for an instance.
+- **Scale down:** decrease resources for an instance.
 
-Trong môi trường máy ảo, scale up có thể cần thay đổi instance type và khởi động lại. Với Kubernetes, thay đổi resource requests/limits thường dẫn đến việc thay Pod bằng Pod có cấu hình mới; tính năng resize tại chỗ phụ thuộc phiên bản Kubernetes, cấu hình cluster và khả năng hỗ trợ của runtime. Không mặc định mọi thay đổi CPU/RAM đều diễn ra không gián đoạn.
+In virtual machine environments, scaling up may require changing the instance type and restarting. With Kubernetes, changing resource requests/limits typically results in replacing the Pod with a Pod using the new configuration; in-place resizing depends on the Kubernetes version, cluster configuration, and runtime support. Do not assume all CPU/RAM changes happen without disruption.
 
-**Ví dụ:** PostgreSQL thiếu RAM để giữ working set trong cache. Nâng RAM của database server có thể giảm đọc đĩa và cải thiện độ trễ truy vấn khi nguyên nhân thật sự là memory pressure.
+**Example:** PostgreSQL lacks RAM to keep its working set in cache. Increasing the database server's RAM can reduce disk reads and improve query latency when the actual cause is memory pressure.
 
-### 2.2. Mở rộng theo chiều ngang — Horizontal scaling
+### 2.2. Horizontal Scaling
 
-**Horizontal scaling** là tăng hoặc giảm **số đơn vị xử lý** phục vụ cùng một workload: thêm Pod/VM/service instance, worker, consumer hoặc một phân vùng xử lý độc lập.
+**Horizontal scaling** is increasing or decreasing **the number of processing units** serving the same workload: adding Pods/VMs/service instances, workers, consumers, or independent processing partitions.
 
 ~~~text
-TRƯỚC (scale out)
+BEFORE (scale out)
              +---------------------+
 Request ---> | Order Service: A    |
              | 1 vCPU, 2 GiB RAM   |
              +---------------------+
 
-SAU
+AFTER
              +-----------------------+
 Request ---> | Load Balancer         |
              +-----------+-----------+
@@ -73,151 +73,151 @@ Request ---> | Load Balancer         |
         +--------+  +--------+   +--------+
 ~~~
 
-Tên thường gặp:
+Common terms:
 
-- **Scale out:** thêm instance.
-- **Scale in:** bớt instance.
+- **Scale out:** add instances.
+- **Scale in:** remove instances.
 
-Một service có 3 Pod không đương nhiên đạt gấp 3 lần throughput của 1 Pod. Năng lực thực tế còn phụ thuộc load balancing, database, cache, network, contention, cold start và giới hạn các dependency.
+A service with 3 Pods does not automatically achieve 3 times the throughput of 1 Pod. Actual capacity also depends on load balancing, databases, caches, networking, contention, cold starts, and dependency limits.
 
-### 2.3. Scaling khác tối ưu hóa
+### 2.3. Scaling Differs from Optimization
 
-Scaling tăng tài nguyên hoặc đơn vị xử lý. **Optimization** cải thiện hiệu quả sử dụng tài nguyên hiện có: sửa truy vấn, giảm số lời gọi mạng, thêm cache đúng chỗ, batch I/O, loại bỏ lock không cần thiết, tối ưu thuật toán hoặc giảm payload. Một service thiếu index khiến mỗi request scan hàng triệu row có thể vẫn chậm dù thêm rất nhiều Pod.
+Scaling adds resources or processing units. **Optimization** improves the efficiency of using existing resources: fixing queries, reducing network calls, adding caching in the right place, batching I/O, removing unnecessary locks, optimizing algorithms, or reducing payload size. A service missing an index where every request scans millions of rows may remain slow even if many Pods are added.
 
-Thực tế thường kết hợp cả hai: đo nút nghẽn → tối ưu những lãng phí rõ ràng → xác định ngưỡng tải của mỗi instance → thiết kế cách mở rộng an toàn.
+In practice, both are usually combined: measure the bottleneck → optimize obvious waste → determine each instance's load threshold → design a safe scaling approach.
 
-## 3. So sánh nhanh hai hình thức
+## 3. Quick Comparison of the Two Approaches
 
-| Tiêu chí | Vertical scaling | Horizontal scaling |
+| Criterion | Vertical scaling | Horizontal scaling |
 |---|---|---|
-| Thao tác chính | Tăng CPU/RAM/I/O cho instance | Tăng số instance/partition |
-| Đơn vị được thay đổi | Kích thước một máy/Pod | Số máy/Pod/worker |
-| Độ phức tạp ứng dụng | Thường thấp hơn nếu workload không đổi | Cần xử lý routing, state, concurrency |
-| Giới hạn | Trần cấu hình host/VM, phần mềm và chi phí | Trần của dependency, dữ liệu và điều phối |
-| Sẵn sàng | Một instance lớn vẫn có thể là điểm lỗi đơn | Nhiều instance có thể tăng khả năng chịu lỗi nếu đặt độc lập |
-| Ảnh hưởng triển khai | Có thể cần restart/migrate | Có thể tăng bản sao không gián đoạn nếu readiness và shutdown đúng |
-| Scale khi tải biến động | Thường chậm hơn, tùy hạ tầng | Hợp với autoscaling dựa trên metric |
-| Đặc tính chi phí | Máy lớn đôi khi đắt hơn theo bậc | Có chi phí instance, load balancer, network |
-| Dữ liệu có trạng thái | Có thể đơn giản hơn trong ngắn hạn | Phải thiết kế consistency, partition, replication |
-| Phù hợp điển hình | Single-node database, memory-bound workload | Stateless API, worker độc lập, consumer theo partition |
+| Primary action | Increase CPU/RAM/I/O for an instance | Increase number of instances/partitions |
+| Unit changed | Size of one machine/Pod | Number of machines/Pods/workers |
+| Application complexity | Often lower if workload is unchanged | Must handle routing, state, concurrency |
+| Limits | Host/VM configuration ceiling, software, and cost | Dependency, data, and coordination ceilings |
+| Availability | A single large instance can still be a single point of failure | Multiple instances can improve fault tolerance if placed independently |
+| Deployment impact | May require restart/migration | Can add replicas without disruption if readiness and shutdown are proper |
+| Scaling under fluctuating load | Usually slower, depending on infrastructure | Well-suited to metric-based autoscaling |
+| Cost characteristics | Larger machines can be more expensive in tiers | Incurs instance, load balancer, and network costs |
+| Stateful data | Can be simpler in the short term | Must design consistency, partitioning, replication |
+| Typical fit | Single-node databases, memory-bound workloads | Stateless APIs, independent workers, partition-based consumers |
 
-Không nên áp dụng một dòng của bảng như quy luật tuyệt đối. Ví dụ tăng CPU limit không giúp nếu ứng dụng chỉ dùng được một core vì lock hoặc thuật toán tuần tự. Ngược lại, nhân bản read replica database có thể hữu ích dù database là thành phần stateful, miễn kiến trúc đọc/ghi được thiết kế phù hợp.
+Do not apply a single row of the table as an absolute rule. For example, increasing the CPU limit does not help if the application can only use one core due to a lock or sequential algorithm. Conversely, replicating read-replica databases can be useful even though a database is a stateful component, provided the read/write architecture is designed appropriately.
 
-## 4. Phân biệt Scale Up với Scale Out qua các ví dụ
+## 4. Distinguishing Scale Up from Scale Out Through Examples
 
-### 4.1. API xử lý request độc lập
+### 4.1. Independent Request-Processing API
 
-Order API là một dịch vụ Java/Spring Boot, đọc dữ liệu qua database và trả về JSON. Giả sử CPU xử lý JSON/logic cao, request độc lập và instance không giữ session cục bộ.
+Order API is a Java/Spring Boot service that reads data from a database and returns JSON. Suppose CPU usage for JSON/logic processing is high, requests are independent, and instances do not keep local sessions.
 
-- Vertical: đổi từ 1 vCPU/2 GiB lên 4 vCPU/8 GiB cho mỗi Pod.
-- Horizontal: giữ 1 vCPU/2 GiB nhưng tăng từ 2 Pod lên 8 Pod.
-- Hybrid: tăng nhẹ cấu hình mỗi Pod để tránh GC/CPU throttling rồi tăng số Pod theo tải.
+- Vertical: change from 1 vCPU/2 GiB to 4 vCPU/8 GiB per Pod.
+- Horizontal: keep 1 vCPU/2 GiB but increase from 2 Pods to 8 Pods.
+- Hybrid: slightly increase each Pod's resources to avoid GC/CPU throttling, then scale Pod count based on load.
 
-Điểm cần đo: throughput đạt SLO, p95/p99 latency, CPU, bộ nhớ, số connection và hiệu suất load balancing.
+Metrics to measure: throughput meeting SLO, p95/p99 latency, CPU, memory, connection count, and load balancing effectiveness.
 
-### 4.2. Database ghi
+### 4.2. Write Database
 
-Một PostgreSQL primary xử lý ghi có shared state. Thêm Pod PostgreSQL giống hệt nhau không làm các instance đó tự động trở thành một database ghi thống nhất.
+A PostgreSQL primary handling writes has shared state. Adding identical PostgreSQL Pods does not make those instances automatically become a unified write database.
 
-- Vertical: tăng CPU, RAM, IOPS cho primary nếu áp lực nằm ở tài nguyên máy.
-- Horizontal cho đọc: thêm read replica và định tuyến read-only query phù hợp, lưu ý replication lag.
-- Horizontal cho ghi: partition/shard hoặc kiến trúc distributed database, cần xử lý phân phối khóa, transaction và consistency.
-- Optimization: thêm index, sửa truy vấn, batch writes, partition table, cải thiện connection pooling.
+- Vertical: increase CPU, RAM, and IOPS for the primary if pressure is on machine resources.
+- Horizontal for reads: add read replicas and route read-only queries appropriately, noting replication lag.
+- Horizontal for writes: partition/shard or use a distributed database architecture, handling key distribution, transactions, and consistency.
+- Optimization: add indexes, fix queries, batch writes, partition tables, improve connection pooling.
 
-Database thường là nút thắt quyết định hiệu quả scale của tầng API. Nếu mọi Pod mới đều tăng số connection đến primary, bottleneck có thể tệ hơn.
+The database is often the bottleneck determining the scaling effectiveness of the API tier. If every new Pod increases the number of connections to the primary, the bottleneck can worsen.
 
-### 4.3. Worker xử lý message
+### 4.3. Message-Processing Worker
 
-Một consumer xử lý email giả lập hoặc task tạo thumbnail từ queue:
+A consumer processing simulated emails or thumbnail-generation tasks from a queue:
 
-- Vertical: thêm CPU/RAM cho worker nếu tác vụ nặng hoặc chạy song song trong một process.
-- Horizontal: thêm worker nếu mỗi message độc lập và queue hỗ trợ phân phối.
-- Với Kafka, số consumer có thể xử lý song song hiệu quả trong một consumer group bị giới hạn bởi **số partition được gán** cho group. Có 20 consumer mà chỉ 6 partition thì không có 20 consumer cùng được gán partition để xử lý trên topic đó.
-- Với task có side effect, thêm worker cần idempotency, retry, dead-letter và giới hạn đồng thời.
+- Vertical: add CPU/RAM to the worker if tasks are heavy or run concurrently within one process.
+- Horizontal: add workers if each message is independent and the queue supports distribution.
+- With Kafka, the number of consumers that can effectively process in parallel within one consumer group is bounded by **the number of partitions assigned** to the group. Having 20 consumers with only 6 partitions does not mean 20 consumers are assigned partitions to process on that topic simultaneously.
+- For tasks with side effects, adding workers requires idempotency, retries, dead-letter handling, and concurrency limits.
 
-### 4.4. Dịch vụ có session cục bộ
+### 4.4. Service with Local Session
 
-Một hệ thống WebSocket hoặc ứng dụng lưu giỏ hàng trong RAM của process hiện tại có thể chạy với 1 instance nhưng không an toàn khi thêm nhiều replica.
+A WebSocket system or an application storing shopping carts in the current process's RAM may work with 1 instance, but is unsafe when adding multiple replicas.
 
-Để scale out phải xem cách định tuyến kết nối, session affinity, shared session store, sự kiện khi một instance bị xóa và khả năng kết nối lại. **Sticky session** giảm một số triệu chứng nhưng vẫn cần giải pháp chuyển trạng thái và phục hồi khi Pod chết.
+To scale out, you must examine connection routing, session affinity, shared session stores, events when an instance is removed, and reconnection capability. **Sticky sessions** mitigate some symptoms, but still require state transfer and recovery solutions when a Pod dies.
 
-## 5. Vì sao Vertical Scaling không tăng vô hạn?
+## 5. Why Cannot Vertical Scaling Grow Infinitely?
 
-### 5.1. Giới hạn vật lý và loại máy
+### 5.1. Physical and Machine-Type Limits
 
-Máy/VM có cấu hình lớn nhất, dung lượng RAM, băng thông và IOPS giới hạn. Trong cloud, mức cấu hình cao hơn thường tăng chi phí theo nấc, đôi khi cần downtime hoặc migration.
+Machines/VMs have maximum available configurations, with bounded RAM, bandwidth, and IOPS. In the cloud, higher tiers often increase cost in steps and sometimes require downtime or migration.
 
-### 5.2. Giới hạn phần mềm
+### 5.2. Software Limits
 
-Một chương trình bị tuần tự hóa bởi một lock chính không dùng hết 64 core. Một connection pool chỉ cho phép 10 kết nối đang hoạt động có thể khiến CPU còn trống nhưng request vẫn chờ. Một service phụ thuộc vào API bên thứ ba giới hạn 100 request/giây cũng không vượt được hạn mức đó chỉ bằng CPU.
+A program serialized by a central lock cannot utilize 64 cores. A connection pool allowing only 10 active connections can leave CPU idle while requests wait. A service depending on a third-party API capped at 100 requests/second cannot exceed that limit with CPU alone.
 
-**Định luật Amdahl** mô tả giới hạn tăng tốc khi chỉ một phần công việc được song song hóa. Nếu tỷ lệ tuần tự là s, tốc độ tăng tối đa với N đơn vị song song lý tưởng được xấp xỉ:
+**Amdahl's Law** describes the speedup limit when only part of the work can be parallelized. If the serial fraction is s, the maximum speedup with N ideal parallel units is approximated by:
 
 ~~~text
 Speedup(N) = 1 / [s + (1-s)/N]
 ~~~
 
-Ví dụ 20% thời gian không thể song song hóa, khi N rất lớn, tốc độ tăng tối đa theo mô hình này tiến về 5 lần. Đây là mô hình trực giác, không thay thế benchmark; với request độc lập, cách chia tải và nguồn gốc phần tuần tự khác so với tăng core bên trong một request.
+For example, if 20% of the time cannot be parallelized, as N becomes very large, the maximum speedup under this model approaches 5x. This is an intuitive model, not a replacement for benchmarks; for independent requests, load distribution and the source of serial portions differ from adding cores within a single request.
 
-### 5.3. Rủi ro điểm lỗi đơn
+### 5.3. Single Point of Failure Risk
 
-Nếu chỉ chạy một instance lớn, nó vẫn có thể dừng do lỗi process, OS, host hoặc vùng hạ tầng. Vertical scaling tự nó không đảm bảo high availability. Có thể dùng nhiều instance lớn, multi-AZ và cơ chế failover nếu hệ thống cần khả năng chịu lỗi.
+If running only a single large instance, it can still go down due to process, OS, host, or infrastructure zone failures. Vertical scaling alone does not guarantee high availability. Multiple large instances, multi-AZ deployments, and failover mechanisms can be used if the system needs fault tolerance.
 
-## 6. Vì sao Horizontal Scaling cũng có trần?
+## 6. Why Does Horizontal Scaling Also Have a Ceiling?
 
-Nhân bản dịch vụ chỉ hữu ích khi phần lớn công việc có thể **phân phối độc lập** và hệ thống chia sẻ còn đủ năng lực.
+Replicating a service only helps when most of the work can be **distributed independently** and shared systems still have sufficient capacity.
 
-Các nút thắt thường gặp:
+Common bottlenecks:
 
-1. **Database primary:** tất cả API Pod ghi vào một primary có write capacity giới hạn.
-2. **Connection pool tổng:** mỗi Pod 30 connection × 20 Pod = 600 connection; database có thể quá tải dù mỗi Pod còn rảnh.
-3. **Cache hot key:** nhiều Pod cùng truy cập/ghi một key khiến cache node hoặc lock bị nghẽn.
-4. **Downstream rate limit:** nhà cung cấp thanh toán giới hạn request, thêm Pod chỉ khiến nhiều 429 hơn.
-5. **Partition count:** worker Kafka không thể mở rộng consumer group vượt quá số partition hoạt động hiệu quả.
-6. **Distributed lock:** mọi request phải giữ một lock phân tán, mức song song thực tế thấp.
-7. **Network và load balancer:** băng thông, connection tracking, NAT, service mesh sidecar là giới hạn khác.
-8. **Queue/backlog không do thiếu worker:** lỗi poison message hoặc dependency bị ngắt không được giải quyết bằng scale out.
-9. **Tài nguyên node:** HPA yêu cầu thêm Pod nhưng cluster không có CPU/RAM để schedule.
-10. **Dữ liệu có trạng thái:** fan-out request có thể đọc trạng thái khác nhau giữa replica.
+1. **Database primary:** all API Pods write to a single primary with limited write capacity.
+2. **Total connection pool:** 30 connections per Pod × 20 Pods = 600 connections; the database may overload even while each Pod is still idle.
+3. **Cache hot key:** many Pods read/write the same key, overloading a cache node or lock.
+4. **Downstream rate limit:** a payment provider limits requests; adding Pods only produces more 429s.
+5. **Partition count:** Kafka workers cannot scale a consumer group effectively beyond the number of partitions.
+6. **Distributed lock:** every request must hold a distributed lock, keeping effective parallelism low.
+7. **Network and load balancer:** bandwidth, connection tracking, NAT, and service mesh sidecars are additional limits.
+8. **Queue/backlog not caused by worker shortage:** poison message errors or a broken dependency are not solved by scaling out.
+9. **Node resources:** HPA requests more Pods, but the cluster lacks CPU/RAM to schedule them.
+10. **Stateful data:** fan-out requests may read different states across replicas.
 
-Do đó, phát biểu “thêm replica sẽ tuyến tính tăng công suất” chỉ đúng xấp xỉ khi một tập điều kiện đo được còn được đáp ứng.
+Therefore, the statement "adding replicas scales capacity linearly" is only approximately true while a measurable set of conditions remains satisfied.
 
-## 7. Scale up hay scale out ảnh hưởng độ trễ ra sao?
+## 7. How Do Scale Up and Scale Out Affect Latency?
 
-### 7.1. Throughput và latency
+### 7.1. Throughput and Latency
 
-- **Throughput:** số công việc hoàn thành mỗi giây, ví dụ request/giây hoặc message/giây.
-- **Latency:** thời gian từ lúc nhận đến lúc trả kết quả, thường quan tâm p95/p99.
-- **Concurrency:** số request đang được xử lý hoặc đang chờ đồng thời.
-- **Utilization:** tỷ lệ tài nguyên đang sử dụng theo một mẫu đo cụ thể.
+- **Throughput:** work completed per second, e.g., requests/second or messages/second.
+- **Latency:** time from receiving to returning a result, typically focusing on p95/p99.
+- **Concurrency:** number of requests currently being processed or waiting simultaneously.
+- **Utilization:** proportion of a resource in use according to a specific measurement sample.
 
-Ở mức tải thấp, một Pod có thể trả 20 ms. Khi tải đến sát năng lực, request bắt đầu xếp hàng và p95 tăng mạnh; không cần CPU đạt chính xác 100% mới có queueing.
+At low load, a Pod might respond in 20 ms. As load approaches capacity, requests begin queuing and p95 rises sharply; CPU does not need to hit exactly 100% for queueing to occur.
 
-Vertical scaling có thể rút ngắn phần compute của request CPU-bound hoặc tăng số request xử lý song song nhờ thêm core. Horizontal scaling có thể chia số request cho nhiều Pod và giảm queue tại mỗi Pod. Nếu độ trễ chủ yếu là chờ database hoặc downstream bị nghẽn, cả hai có thể không giúp.
+Vertical scaling can shorten the compute portion of CPU-bound requests or increase concurrent request processing via more cores. Horizontal scaling can distribute requests across more Pods and reduce per-Pod queuing. If latency is mainly spent waiting on a saturated database or downstream service, neither may help.
 
 ### 7.2. Little's Law
 
-Trong hệ thống ổn định, quan hệ trung bình:
+In a stable system, the average relationship is:
 
 ~~~text
 L = λ × W
 
-L : số request/công việc trung bình trong hệ thống
-λ : tốc độ hoàn thành trung bình (công việc/giây)
-W : thời gian trung bình một công việc ở trong hệ thống (giây)
+L : average number of requests/work items in the system
+λ : average completion rate (items/second)
+W : average time an item spends in the system (seconds)
 ~~~
 
-Nếu hệ thống hoàn tất 200 request/giây và mỗi request mất trung bình 0,1 giây từ đầu đến cuối, số request đồng thời trung bình trong hệ thống xấp xỉ 20.
+If the system completes 200 requests/second and each request takes an average of 0.1 seconds end-to-end, the average number of concurrent requests in the system is approximately 20.
 
-Điều này **không trực tiếp cho biết phải có 20 thread hay 20 Pod**. Cần biết request dùng bao nhiêu CPU, bao nhiêu thời gian chờ, concurrency limit, mức phân phối tải và các dependency. Little's Law giúp kiểm tra tương quan giữa throughput, latency và số công việc tồn đọng.
+This **does not directly tell you that you need 20 threads or 20 Pods**. You need to know how much CPU a request uses, how much time is spent waiting, concurrency limits, load distribution, and dependencies. Little's Law helps validate the correlation between throughput, latency, and in-flight work.
 
-### 7.3. Quan sát điểm bão hòa
+### 7.3. Observing the Saturation Point
 
-Benchmark nên tạo đường cong throughput–latency khi tăng tải, thay vì chỉ nhìn “maximum RPS”. Giữ một SLO, chẳng hạn p95 latency dưới 200 ms và error rate dưới 0,5%. Công suất sử dụng để sizing là **throughput duy trì khi còn đạt SLO**, không phải đỉnh RPS lúc đã đầy timeout.
+Benchmarks should produce a throughput–latency curve as load increases, rather than only looking at "maximum RPS". Keep an SLO, such as p95 latency below 200 ms and error rate below 0.5%. The capacity used for sizing is **sustainable throughput while still meeting SLO**, not peak RPS when timeouts are rampant.
 
-## 8. Tính gần đúng số replica cần thiết
+## 8. Approximating Required Replica Count
 
-Giả sử bài load test chứng minh một Pod Order Service xử lý ổn định **80 request/giây** khi vẫn đạt SLO. Dự báo peak 240 request/giây; muốn vận hành ở tối đa 75% của năng lực đo được để dự phòng.
+Suppose a load test proves one Order Service Pod handles **80 requests/second** steadily while meeting SLO. Peak forecast is 240 requests/second; we want to operate at at most 75% of measured capacity for headroom.
 
 ~~~text
 Replica_required
@@ -228,28 +228,28 @@ Replica_required
   = 4 Pods
 ~~~
 
-Giả định này hữu ích để ước lượng ban đầu, nhưng cần xác minh:
+This assumption is useful for an initial estimate, but must be verified:
 
-- Năng lực đo được dựa trên cùng workload, tỷ lệ endpoint và kích thước payload chưa?
-- Hệ thống có đạt SLO khi chạy **4 Pod cùng lúc** không?
-- Database và downstream có chịu được 240 request/giây tổng không?
-- Pod có phân bố qua node/zone để chống lỗi không?
-- Trong lúc rolling deployment hoặc mất một Pod, công suất còn đủ không?
-- Autoscaler có thời gian tạo Pod mới ngắn hơn thời gian tăng tải không?
+- Was the measured capacity based on the same workload, endpoint mix, and payload sizes?
+- Does the system meet SLO when running **4 Pods simultaneously**?
+- Can the database and downstream services withstand 240 requests/second total?
+- Are Pods distributed across nodes/zones for fault tolerance?
+- During a rolling deployment or loss of one Pod, is remaining capacity still sufficient?
+- Is the autoscaler's time to spin up new Pods shorter than the traffic ramp-up time?
 
-Nếu cần tiếp tục đáp ứng 240 RPS khi mất một trong bốn Pod, chỉ còn 3 × 80 × 0,75 = 180 RPS theo giả định; cần tăng số Pod, điều chỉnh ngân sách tải hoặc chiến lược dự phòng. Không coi con số 4 là kết luận HA khi chưa đánh giá khả năng mất replica.
+If you must continue serving 240 RPS when one of the four Pods is lost, only 3 × 80 × 0.75 = 180 RPS remains under the assumption; you need to increase Pod count, adjust the load budget, or refine the redundancy strategy. Do not treat the number 4 as an HA conclusion without evaluating replica loss.
 
-### 8.1. Capacity planning với nhiều endpoint
+### 8.1. Capacity Planning with Multiple Endpoints
 
-Một request GET /catalog nhẹ có thể mất 5 ms CPU, còn POST /checkout có thể mất 50 ms CPU và nhiều truy vấn. Tổng RPS không phản ánh chính xác nhu cầu nếu cơ cấu request thay đổi.
+A lightweight GET /catalog request may take 5 ms of CPU, while POST /checkout may take 50 ms of CPU and multiple queries. Total RPS does not accurately reflect demand if the request mix changes.
 
-Nên load test theo *workload mix*: tỷ lệ endpoint, payload, tenant, cache hit/miss, thời gian gọi bên thứ ba và pattern burst. Sizing của một Pod phải dựa trên workload đại diện, và bổ sung stress test cho luồng nặng.
+Load test according to the *workload mix*: endpoint ratios, payloads, tenants, cache hit/miss rates, third-party call durations, and burst patterns. Single-Pod sizing must be based on a representative workload, supplemented by stress tests for heavy flows.
 
-## 9. Stateless là điều kiện hỗ trợ Scale Out dễ hơn
+## 9. Statelessness Makes Scale Out Easier
 
-**Stateless service** theo nghĩa thực dụng là một instance có thể xử lý request hợp lệ mà không cần dữ liệu phiên làm việc độc quyền nằm trong RAM của instance khác. Dữ liệu nghiệp vụ lâu dài vẫn nằm trong database/cache/object storage hoặc các hệ thống được chia sẻ hợp lệ.
+A **stateless service** in practical terms means an instance can process a valid request without needing exclusive session data stored in another instance's RAM. Durable business data still resides in databases/caches/object storage or properly shared systems.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~java
 @RestController
@@ -263,22 +263,22 @@ class CartController {
 }
 ~~~
 
-Nếu các Pod lưu cart độc lập, request tiếp theo của cùng user đến Pod khác sẽ không thấy giỏ hàng trước đó. Map thread-safe chỉ giải quyết chia sẻ giữa thread trong một JVM, **không chia sẻ dữ liệu giữa Pod**.
+If Pods store carts independently, a subsequent request from the same user reaching another Pod will not see the previous cart. A thread-safe Map only solves sharing between threads within one JVM, **not data sharing across Pods**.
 
-Phương án phù hợp hơn là dùng repository/kho lưu trữ được thiết kế cho state cần chia sẻ; service instance xử lý request rồi đọc/ghi state qua interface đó. Cần thiết kế transaction, concurrency và thời hạn giữ giỏ hàng phù hợp.
+A better approach is using a repository/store designed for shared state; the service instance processes the request and reads/writes state through that interface. Transactions, concurrency, and cart retention TTL must be designed appropriately.
 
-### 9.1. Những trạng thái dễ bị quên
+### 9.1. Easily Forgotten State
 
-- Session/token không nên phụ thuộc vào một Pod cụ thể nếu cần tự do chuyển request.
-- Local in-memory cache phải có cơ chế invalidation/TTL, không là nguồn sự thật duy nhất.
-- Scheduler chạy trong mỗi Pod có thể kích hoạt job N lần nếu không dùng distributed lock hoặc kiến trúc scheduler/worker phù hợp.
-- Upload lớn đang xử lý phải có cơ chế resumable hoặc lưu tạm bên ngoài khi Pod bị terminate.
-- WebSocket/gRPC stream dài cần xử lý kết nối lại và graceful shutdown khi scale-in.
-- Unique ID và idempotency key phải được thiết kế toàn hệ thống; counter trong memory từng Pod không đủ.
+- Sessions/tokens should not depend on a specific Pod if requests must be freely routable.
+- Local in-memory caches must have invalidation/TTL mechanisms and must not be the single source of truth.
+- Schedulers running in every Pod may trigger jobs N times unless using distributed locks or an appropriate scheduler/worker architecture.
+- In-progress large uploads must support resumability or external temporary storage when a Pod is terminated.
+- Long-lived WebSocket/gRPC streams must handle reconnection and graceful shutdown during scale-in.
+- Unique IDs and idempotency keys must be designed system-wide; in-memory counters per Pod are insufficient.
 
-## 10. Load Balancer và Service Discovery khi Scale Out
+## 10. Load Balancer and Service Discovery During Scale Out
 
-Khi số instance thay đổi, client cần một cơ chế chọn instance sống và đủ điều kiện nhận request:
+When instance counts change, clients need a mechanism to select live instances eligible to receive requests:
 
 ~~~text
 Client
@@ -288,23 +288,23 @@ API Gateway / Load Balancer
   |
   +--> Service A, Pod 1 (READY)
   +--> Service A, Pod 2 (READY)
-  +--> Service A, Pod 3 (NOT READY: không nhận traffic)
+  +--> Service A, Pod 3 (NOT READY: receives no traffic)
 ~~~
 
-Cần phân biệt:
+Distinguish between:
 
-- **Liveness:** tiến trình còn hoạt động đủ để không cần restart?
-- **Readiness:** instance đã khởi tạo xong và có thể phục vụ request?
-- **Startup:** ứng dụng cần thêm thời gian khởi động ban đầu?
-- **Graceful termination:** Pod ngừng nhận request mới, hoàn tất tác vụ đang chạy hoặc hủy an toàn trước khi thoát.
+- **Liveness:** is the process still functioning well enough not to need a restart?
+- **Readiness:** has the instance finished initializing and can it serve requests?
+- **Startup:** does the application need extra time for initial startup?
+- **Graceful termination:** the Pod stops accepting new requests, finishes in-flight tasks or cancels safely before exiting.
 
-Nếu không dùng readiness, autoscaler có thể thêm nhiều Pod nhưng load balancer đưa traffic đến khi ứng dụng chưa load xong cấu hình, chưa warm cache hoặc chưa thiết lập kết nối database. Khi scale-in, xóa Pod ngay giữa transaction/stream có thể gây lỗi.
+Without readiness, an autoscaler may add many Pods while the load balancer sends traffic before the app finishes loading config, warming caches, or establishing database connections. During scale-in, killing a Pod mid-transaction/stream can cause errors.
 
-Việc dùng load balancer không đồng nghĩa mọi request được phân phối hoàn hảo: long-lived connection, HTTP/2 multiplexing, session affinity và hash routing có thể tạo tải lệch giữa các Pod.
+Using a load balancer does not mean requests are distributed perfectly: long-lived connections, HTTP/2 multiplexing, session affinity, and hash routing can create uneven load across Pods.
 
-## 11. Vertical scaling trong Kubernetes
+## 11. Vertical Scaling in Kubernetes
 
-Mỗi container có thể khai báo **resource requests** và **limits**:
+Each container can declare **resource requests** and **limits**:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -333,30 +333,30 @@ spec:
               memory: "1Gi"
 ~~~
 
-Đây là ví dụ triển khai, image cần thay bằng artifact thật. Ý nghĩa:
+This is a deployment example; the image must be replaced with an actual artifact. Meaning:
 
-- **CPU request 500m:** scheduler dùng mức này để đặt Pod lên node và làm mẫu số cho HPA CPU utilization.
-- **CPU limit 1:** container có thể bị CPU throttling khi vượt mức giới hạn được áp đặt.
-- **Memory request 512Mi:** mức yêu cầu dùng cho scheduling và chính sách quản lý tài nguyên.
-- **Memory limit 1Gi:** vượt giới hạn có thể khiến container bị OOM kill.
+- **CPU request 500m:** the scheduler uses this level to place the Pod on a node and as the denominator for HPA CPU utilization.
+- **CPU limit 1:** the container can be CPU-throttled when exceeding the enforced limit.
+- **Memory request 512Mi:** requested level used for scheduling and resource management policies.
+- **Memory limit 1Gi:** exceeding the limit can cause the container to be OOM-killed.
 
-Tăng requests/limits của mỗi Pod là một cách thay đổi tài nguyên theo chiều dọc. Nhưng tăng CPU limit từ 1 lên 2 không giúp khi node không có capacity, và nâng memory chỉ để tránh OOM có thể che rò rỉ bộ nhớ nếu không điều tra nguyên nhân.
+Increasing each Pod's requests/limits is one way to change resources vertically. However, raising the CPU limit from 1 to 2 does not help if nodes lack capacity, and raising memory just to avoid OOM may mask a memory leak if the root cause is not investigated.
 
-### 11.1. CPU request, CPU limit và JVM
+### 11.1. CPU Request, CPU Limit, and the JVM
 
-Trong Java, giới hạn bộ nhớ container cần xét cả Java heap, metaspace, thread stacks, native/direct buffers và overhead khác. Đặt -Xmx bằng toàn bộ memory limit có thể không chừa chỗ cho phần bộ nhớ ngoài heap. Kiểm tra bản JDK và cơ chế container awareness đang sử dụng, quan sát RSS, GC, heap usage, container OOM events.
+In Java, container memory limits must account for Java heap, metaspace, thread stacks, native/direct buffers, and other overhead. Setting -Xmx equal to the entire memory limit may leave no room for off-heap memory. Check the JDK version and container awareness mechanism in use, and monitor RSS, GC, heap usage, and container OOM events.
 
-Nếu p99 tăng do GC pressure, cần biết tăng RAM có cải thiện đáng kể hay không; nếu p99 tăng do connection pool chờ lâu, tăng heap không giải quyết gốc rễ.
+If p99 rises due to GC pressure, determine whether adding RAM significantly helps; if p99 rises due to long connection pool waits, increasing heap will not fix the root cause.
 
 ### 11.2. VPA — Vertical Pod Autoscaler
 
-Vertical Pod Autoscaler có thể khuyến nghị hoặc điều chỉnh cấu hình CPU/RAM dựa trên quan sát usage tùy chế độ triển khai. Một số chế độ thay Pod để cập nhật resource; hỗ trợ thay tại chỗ tùy phiên bản và cấu hình cluster.
+Vertical Pod Autoscaler can recommend or adjust CPU/RAM settings based on observed usage depending on its deployment mode. Some modes recreate Pods to update resources; in-place updates depend on Kubernetes version and cluster configuration.
 
-VPA phù hợp với workload khó xác định requests hoặc có nhu cầu tài nguyên thay đổi theo thời gian, nhưng cần cân nhắc disruptions. Nếu HPA và VPA đồng thời điều khiển dựa trên cùng CPU utilization/requests, chúng có thể gây tương tác khó dự đoán. Phải thiết kế phạm vi metric và controller rõ ràng trước khi bật cả hai.
+VPA suits workloads whose requests are hard to determine or whose resource needs change over time, though disruptions must be considered. If HPA and VPA simultaneously control based on the same CPU utilization/requests, they can interact unpredictably. Define clear metric scopes and controllers before enabling both.
 
-## 12. Horizontal scaling trong Kubernetes với HPA
+## 12. Horizontal Scaling in Kubernetes with HPA
 
-**Horizontal Pod Autoscaler (HPA)** điều chỉnh số replica của workload mục tiêu theo metric. Ví dụ HPA dựa trên CPU utilization:
+**Horizontal Pod Autoscaler (HPA)** adjusts the replica count of a target workload based on metrics. Example HPA based on CPU utilization:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -388,39 +388,39 @@ spec:
       stabilizationWindowSeconds: 300
 ~~~
 
-Ví dụ minh họa, cần metrics pipeline và quyền cluster phù hợp. Với target 60%, CPU utilization được so với **CPU requests** của container; không có request phù hợp thì metric utilization có thể không dùng được như mong muốn.
+This is an illustrative example requiring a metrics pipeline and appropriate cluster permissions. With a 60% target, CPU utilization is measured against container **CPU requests**; without suitable requests, utilization metrics may not behave as intended.
 
-Nếu một Pod có CPU request 500m, mức CPU tương ứng với target 60% là xấp xỉ 300m trung bình theo mẫu đo. Đây **không phải** cam kết Pod luôn dùng dưới 300m, cũng không bảo đảm SLO ở mọi workload.
+If a Pod has a 500m CPU request, a 60% target corresponds to roughly 300m average CPU usage per Pod over the sampling window. This is **not** a guarantee that the Pod always stays below 300m, nor does it guarantee SLO for every workload.
 
-HPA có thể tính số replica mong muốn gần theo quan hệ:
+HPA can compute desired replicas approximately via the relationship:
 
 ~~~text
 DesiredReplicas
   ≈ ceil(CurrentReplicas × CurrentMetric / DesiredMetric)
 ~~~
 
-Thuật toán HPA thực tế còn xử lý tolerance, metric thiếu, Pod chưa sẵn sàng, stabilization và các policy scale; không nên mô phỏng scheduler bằng một công thức duy nhất.
+The actual HPA algorithm also handles tolerance, missing metrics, unready Pods, stabilization, and scaling policies; do not model the controller with a single formula.
 
-### 12.1. HPA scale Pod, không tự tạo node
+### 12.1. HPA Scales Pods, Not Nodes
 
-Nếu HPA muốn 12 Pod nhưng các node chỉ có tài nguyên cho 8 Pod, một số Pod sẽ Pending. **Node/Cluster Autoscaler** (hoặc giải pháp node provisioning tương đương) cần tạo thêm node; node mới cũng cần thời gian khởi tạo. HPA, scheduler và node autoscaling là các tầng điều khiển khác nhau.
+If HPA wants 12 Pods but nodes only have resources for 8 Pods, some Pods will stay Pending. **Node/Cluster Autoscaler** (or an equivalent node provisioning solution) must add nodes; new nodes also take time to initialize. HPA, the scheduler, and node autoscaling are distinct control layers.
 
-### 12.2. CPU có phải metric đúng?
+### 12.2. Is CPU the Right Metric?
 
-Với dịch vụ CPU-bound, CPU utilization có thể phản ánh nhu cầu. Nhưng các workload sau cần metric khác:
+For CPU-bound services, CPU utilization may reflect demand. However, the following workloads need different metrics:
 
-- API chờ database I/O: CPU thấp dù p95 latency cao.
-- Queue worker: cần xem backlog, tốc độ xử lý và tuổi message.
-- Gateway giữ nhiều connection dài: cần metric active connections/concurrency.
-- HTTP service bị rate limit downstream: CPU không phản ánh khả năng tăng throughput.
+- APIs waiting on database I/O: low CPU despite high p95 latency.
+- Queue workers: need backlog, processing rate, and message age.
+- Gateways holding many long-lived connections: need active connections/concurrency metrics.
+- HTTP services hitting downstream rate limits: CPU does not reflect ability to increase throughput.
 
-HPA có thể dùng custom/external metric qua adapter. KEDA thường được dùng để scale worker/event-driven workload theo tín hiệu hàng đợi hoặc nguồn sự kiện; ngưỡng và giới hạn vẫn cần phù hợp công suất dependency.
+HPA can use custom/external metrics via adapters. KEDA is often used to scale worker/event-driven workloads on queue or event-source signals; thresholds and limits must still match dependency capacity.
 
-## 13. Autoscaling theo hàng đợi và backlog
+## 13. Autoscaling on Queues and Backlogs
 
-Giả sử một worker xử lý ổn định 10 message/giây. Queue đang có 3.000 message, yêu cầu xử lý lượng backlog này trong 60 giây nếu không có thêm message mới.
+Suppose a worker steadily processes 10 messages/second. The queue currently has 3,000 messages, requiring this backlog to be cleared in 60 seconds assuming no new messages arrive.
 
-Ước lượng số worker thuần lý thuyết:
+Purely theoretical worker estimate:
 
 ~~~text
 Required throughput = 3,000 / 60 = 50 msg/s
@@ -428,42 +428,42 @@ Worker capacity     = 10 msg/s
 Workers             = ceil(50 / 10) = 5
 ~~~
 
-Nhưng nếu có thêm 20 msg/giây liên tục trong 60 giây, hệ thống cần tổng năng lực khoảng 70 msg/giây để vừa xử lý backlog vừa giữ pace với incoming traffic: cần ít nhất 7 worker theo mô hình lý tưởng. Phải có headroom cho retry, phân phối tải và dependency latency.
+However, if 20 new msg/second arrive continuously over those 60 seconds, the system needs about 70 msg/second total capacity to both clear the backlog and keep pace with incoming traffic: at least 7 workers under the ideal model. Headroom is required for retries, load distribution, and dependency latency.
 
-Cần theo dõi:
+Signals to monitor:
 
-- **Queue depth:** số message chờ xử lý.
-- **Oldest message age:** message lâu nhất chờ bao lâu; đôi khi phản ánh SLO rõ hơn depth.
-- **Arrival rate:** message mới/giây.
-- **Service rate:** message hoàn tất/giây của mỗi worker.
-- **Failure/retry/dead-letter:** có tăng do downstream lỗi không.
+- **Queue depth:** number of messages waiting to be processed.
+- **Oldest message age:** how long the oldest message has been waiting; often reflects SLO more clearly than depth.
+- **Arrival rate:** new messages/second.
+- **Service rate:** completed messages/second per worker.
+- **Failure/retry/dead-letter:** whether failures are rising due to downstream errors.
 
-Nếu consumer Kafka trong một group chỉ có 4 partition, tăng 8 Pod consumer không làm 8 Pod đều có partition làm việc. Nếu downstream giới hạn 30 request/giây, scale lên 20 worker có thể làm rate limit trở nên nghiêm trọng hơn.
+If a Kafka consumer group only has 4 partitions, scaling to 8 consumer Pods will not give all 8 Pods partitions to work on. If downstream limits traffic to 30 requests/second, scaling up to 20 workers can worsen rate limiting.
 
-### 13.1. Scale-to-zero
+### 13.1. Scale-to-Zero
 
-Một số event-driven worker có thể giảm replica về 0 khi không có việc và được kích hoạt khi có event. Điều này có lợi về chi phí, nhưng có độ trễ khởi động, cần bảo đảm trigger không bị mất và cần phân biệt workload chịu được cold start với workload có latency SLO nghiêm ngặt. API đồng bộ quan trọng thường không thích hợp với scale-to-zero nếu request phải đáp ứng nhanh.
+Some event-driven workers can scale replicas down to 0 when idle and trigger when events arrive. This saves cost, but introduces startup latency, requires ensuring triggers are not lost, and requires distinguishing workloads that tolerate cold starts from those with strict latency SLOs. Critical synchronous APIs are usually unsuitable for scale-to-zero if requests must respond quickly.
 
-## 14. Dữ liệu và tính nhất quán khi scale out
+## 14. Data and Consistency During Scale Out
 
-Horizontal scaling làm tăng concurrency, do đó những giả định trước đây “chỉ có một process ghi” có thể không còn đúng.
+Horizontal scaling increases concurrency, so prior assumptions that "only one process writes" may no longer hold.
 
-### 14.1. Race condition
+### 14.1. Race Conditions
 
-Hai instance cùng xử lý một lệnh cập nhật tồn kho:
+Two instances simultaneously process an inventory update:
 
 ~~~text
-Stock hiện tại = 1
+Current stock = 1
 
-Pod A đọc stock = 1
-Pod B đọc stock = 1
-Pod A trừ còn 0
-Pod B trừ còn 0
+Pod A reads stock = 1
+Pod B reads stock = 1
+Pod A decrements to 0
+Pod B decrements to 0
 
-=> Cả hai lệnh có thể cùng cho rằng đặt được hàng
+=> Both orders may believe the item was reserved
 ~~~
 
-Chỉ thêm Pod không tạo ra tính đúng đắn. Cần dùng transaction/locking hoặc optimistic concurrency có kiểm tra version; có thể dùng atomic update có điều kiện ở database:
+Simply adding Pods does not produce correctness. Use transactions/locking or optimistic concurrency with version checks; conditional atomic updates in the database can be used:
 
 ~~~sql
 UPDATE inventory
@@ -471,21 +471,21 @@ SET quantity = quantity - 1
 WHERE sku = 'SKU-01' AND quantity >= 1;
 ~~~
 
-Sau lệnh này, application phải kiểm tra số row bị cập nhật để quyết định đặt hàng thành công hay hết hàng. Trường hợp có nhiều thao tác xuyên dịch vụ cần cơ chế phù hợp như saga, idempotency, outbox hoặc compensation; không thể mặc nhiên dựa vào một transaction database cục bộ.
+After this statement, the application must check the updated row count to decide whether the order succeeded or is out of stock. When multiple operations span services, appropriate mechanisms such as saga, idempotency, outbox, or compensation are needed; you cannot implicitly rely on a single local database transaction.
 
 ### 14.2. Idempotency
 
-Khi retry hoặc thay đổi Pod, cùng một request có thể được xử lý nhiều lần. Các thao tác có side effect cần idempotency key hoặc cơ chế deduplication có phạm vi dữ liệu phù hợp. Lưu trạng thái deduplication trong memory của từng Pod sẽ không bảo vệ được toàn hệ thống.
+During retries or Pod changes, the same request may be processed multiple times. Operations with side effects need an idempotency key or deduplication mechanism with an appropriate data scope. Storing deduplication state in each Pod's memory will not protect the entire system.
 
-### 14.3. Cache và session
+### 14.3. Cache and Session
 
-Local cache trên từng Pod có thể giúp đọc nhanh nhưng thường là bản sao; cần TTL, invalidation và phương án cập nhật. Shared cache giảm sai khác giữa Pod nhưng có thể trở thành nút thắt và tạo hot key. Session nên được mô hình hóa rõ với token phù hợp hoặc session store có HA nếu có nhu cầu lưu trạng thái server-side.
+Local caches on each Pod can speed up reads but are typically copies; they require TTL, invalidation, and update strategies. Shared caches reduce divergence across Pods but can become bottlenecks and create hot keys. Sessions should be explicitly modeled with appropriate tokens or a highly available session store if server-side state is needed.
 
-## 15. Scale Out cho database khác Scale Out cho API
+## 15. Scaling Out Databases vs. Scaling Out APIs
 
-API không trạng thái được nhân bản tương đối dễ vì request có thể đi đến nhiều bản sao. Database chịu trách nhiệm duy trì một tập dữ liệu nhất quán và thường có ràng buộc ghi chặt hơn.
+Stateless APIs replicate relatively easily because requests can go to multiple copies. Databases are responsible for maintaining a consistent dataset and usually have stricter write constraints.
 
-### 15.1. Read replica
+### 15.1. Read Replicas
 
 ~~~text
                 +------------------+
@@ -500,90 +500,90 @@ Read ---> | Replica1 | | Replica2 | <--- Read
           +----------+ +----------+
 ~~~
 
-Read replica giúp phân phối khối lượng đọc nếu ứng dụng biết request nào chấp nhận dữ liệu trễ. Các truy vấn đòi hỏi đọc ngay sau khi ghi (*read-your-writes*) có thể cần truy cập primary hoặc một cơ chế nhất quán phù hợp.
+Read replicas help distribute read load if the application knows which requests tolerate stale data. Queries requiring immediate reads after writes (*read-your-writes*) may need to hit the primary or use an appropriate consistency mechanism.
 
 ### 15.2. Sharding
 
-Sharding chia dữ liệu theo shard key như tenantId hoặc customerId để phân phối cả lưu trữ và ghi. Đổi lại:
+Sharding splits data by a shard key such as tenantId or customerId to distribute both storage and writes. In return:
 
-- Cần chọn shard key cân bằng; hot tenant có thể làm một shard quá tải.
-- Cross-shard transaction/query phức tạp hơn.
-- Rebalancing dữ liệu có thể tốn tài nguyên.
-- Backup, restore, migration và observability phải theo từng shard.
+- A balanced shard key must be chosen; a hot tenant can overload a shard.
+- Cross-shard transactions/queries are more complex.
+- Rebalancing data can be resource-intensive.
+- Backup, restore, migration, and observability must operate per shard.
 
-Không nên shard sớm chỉ vì API có nhiều Pod. Chỉ cân nhắc khi có bằng chứng cấu hình database, read replica và tối ưu truy vấn không đáp ứng được nhu cầu.
+Do not shard prematurely just because the API has many Pods. Only consider it when there is evidence that database tuning, read replicas, and query optimization cannot meet demand.
 
-### 15.3. Connection budget
+### 15.3. Connection Budget
 
-Giả sử mỗi Pod có pool tối đa 30 connection. Từ 3 Pod tăng lên 20 Pod làm tổng connection tiềm năng từ 90 lên 600. Nếu database không hỗ trợ số kết nối như vậy, hệ thống có thể tăng lỗi "too many connections". Cần đặt pool size theo tổng ngân sách, xem xét connection pooling tập trung và giám sát active/idle/waiting connections.
+Suppose each Pod has a max pool of 30 connections. Scaling from 3 Pods to 20 Pods raises total potential connections from 90 to 600. If the database cannot support that many connections, the system may suffer increased "too many connections" errors. Set pool sizes according to a total budget, consider centralized connection pooling, and monitor active/idle/waiting connections.
 
-## 16. Độ sẵn sàng và khả năng chịu lỗi
+## 16. Availability and Fault Tolerance
 
-Horizontal scaling có thể tăng high availability khi các replica đặt trên failure domain độc lập. Ba Pod trên cùng một node không bảo vệ trước việc node đó ngừng hoạt động. Tương tự, ba Pod trong cùng một availability zone không nhất thiết chịu được sự cố toàn zone.
+Horizontal scaling can improve high availability when replicas are placed across independent failure domains. Three Pods on the same node do not protect against that node going down. Similarly, three Pods in the same availability zone do not necessarily survive a zone-wide outage.
 
-Biện pháp thường gặp:
+Common measures:
 
-- Chạy tối thiểu nhiều replica cho dịch vụ quan trọng.
-- Sử dụng topology spread constraints hoặc pod anti-affinity phù hợp.
-- Đặt PodDisruptionBudget để giới hạn số Pod tự nguyện bị gián đoạn cùng lúc.
-- Cấu hình readiness, startup, liveness đúng đặc tính ứng dụng.
-- Graceful shutdown và connection draining để giảm lỗi khi scale-in.
-- Kiểm tra downstream cũng có phương án HA, không chỉ tier API.
+- Run multiple minimum replicas for critical services.
+- Use topology spread constraints or pod anti-affinity appropriately.
+- Configure a PodDisruptionBudget to limit voluntary simultaneous Pod disruptions.
+- Configure readiness, startup, and liveness probes to match application characteristics.
+- Implement graceful shutdown and connection draining to reduce errors during scale-in.
+- Verify that downstream services also have HA plans, not just the API tier.
 
-Vertical scaling kết hợp HA vẫn khả thi khi dùng nhiều VM lớn, replication/failover hoặc managed database. Vì vậy, **vertical và horizontal không đối lập tuyệt đối**; chúng giải quyết các chiều tài nguyên và cấu trúc khác nhau.
+Vertical scaling combined with HA remains feasible when using multiple large VMs, replication/failover, or managed databases. Thus, **vertical and horizontal scaling are not absolute opposites**; they address different resource and structural dimensions.
 
-## 17. Chi phí: không chỉ số CPU/RAM được cấp
+## 17. Cost: More Than Just Provisioned CPU/RAM
 
-Để so sánh chi phí, cần tính *total cost per useful work*:
+To compare costs, calculate *total cost per useful work*:
 
 ~~~text
-Chi phí vận hành
+Operating cost
 = Compute + Memory + Storage + Network + Managed services
   + Load balancer + Observability + Operational overhead
 ~~~
 
-Một VM 8 vCPU có thể rẻ hoặc đắt hơn tám VM 1 vCPU tùy giá cloud, disk, network, cam kết mua và chi phí vận hành. Horizontal scaling tạo thêm network traffic, sidecar, log streams, connection pool và tải lên dependency. Vertical scaling có thể giảm overhead của nhiều instance nhưng gặp trần loại máy và tốn tiền khi tải thấp.
+One 8-vCPU VM may be cheaper or more expensive than eight 1-vCPU VMs depending on cloud pricing, disk, network, purchase commitments, and operational costs. Horizontal scaling adds network traffic, sidecars, log streams, connection pools, and load on dependencies. Vertical scaling can reduce multi-instance overhead, but hits machine-type ceilings and wastes money during low load.
 
-### 17.1. Ví dụ tính minh họa
+### 17.1. Illustrative Calculation Example
 
-Giả sử hai cách đều đã chứng minh đạt cùng SLO và cùng công suất:
+Suppose both approaches have been proven to meet the same SLO and capacity:
 
-| Phương án | Cấu hình | Tổng CPU | Tổng RAM | Đặc điểm |
+| Approach | Configuration | Total CPU | Total RAM | Characteristics |
 |---|---|---|---|---|
-| Vertical | 2 Pod × 4 vCPU/8 GiB | 8 vCPU | 16 GiB | Ít Pod, mỗi Pod lớn |
-| Horizontal | 8 Pod × 1 vCPU/2 GiB | 8 vCPU | 16 GiB | Nhiều Pod, linh hoạt chia tải |
+| Vertical | 2 Pods × 4 vCPU/8 GiB | 8 vCPU | 16 GiB | Fewer Pods, each Pod larger |
+| Horizontal | 8 Pods × 1 vCPU/2 GiB | 8 vCPU | 16 GiB | More Pods, flexible load distribution |
 
-Cùng tổng CPU/RAM không có nghĩa throughput, latency hay giá tiền bằng nhau. Pod lớn có thể đạt cache locality tốt hơn; Pod nhỏ có thể chịu overhead lớn hơn hoặc dễ rải qua node. Benchmark và bảng giá thực tế mới là bằng chứng.
+The same total CPU/RAM does not mean equal throughput, latency, or price. Larger Pods may achieve better cache locality; smaller Pods may incur higher overhead or spread more easily across nodes. Actual benchmarks and pricing tables are the evidence.
 
-### 17.2. Quy tắc chi phí
+### 17.2. Cost Rules
 
-- Xác định mức sử dụng tối thiểu và peak; tránh cấp phát theo peak 24/7 nếu tải biến động mạnh.
-- Chọn minReplicas để đáp ứng HA/cold start, maxReplicas để khống chế chi phí và bảo vệ downstream.
-- Tính cả logging, tracing, egress và database connections khi tăng replica.
-- Với burst khó dự báo, cần headroom và khả năng cấp node đủ nhanh.
-- Với tải ổn định, một mức tài nguyên cố định phù hợp có thể đơn giản và rẻ hơn autoscaling phức tạp.
+- Identify minimum and peak usage; avoid provisioning for peak 24/7 if traffic fluctuates heavily.
+- Choose minReplicas for HA/cold start and maxReplicas to cap costs and protect downstream services.
+- Include logging, tracing, egress, and database connections when increasing replicas.
+- For unpredictable bursts, maintain headroom and sufficiently fast node provisioning.
+- For steady loads, an appropriate fixed resource allocation can be simpler and cheaper than complex autoscaling.
 
-## 18. Khi nào ưu tiên từng chiến lược?
+## 18. When to Prioritize Each Strategy?
 
-### 18.1. Thường ưu tiên vertical khi
+### 18.1. Usually Prioritize Vertical When
 
-- Workload khó phân phối và đã xác định đang thiếu CPU/RAM/I/O trên một instance.
-- Database primary, in-memory index hoặc tác vụ cần working set lớn chạy tốt hơn trên máy mạnh.
-- Tăng cấu hình không vượt trần hạ tầng và chi phí hợp lý.
-- Phần mềm hiện tại khó chạy nhiều instance, cần giải pháp ngắn hạn trong khi thiết kế lại.
-- Đã có HA độc lập; không tạo điểm lỗi đơn chỉ vì scale up.
+- The workload is hard to distribute and an instance is confirmed to be constrained by CPU/RAM/I/O.
+- A database primary, in-memory index, or task needing a large working set runs better on a stronger machine.
+- Upgrading specs does not hit infrastructure ceilings and costs are reasonable.
+- Existing software cannot easily run multiple instances, needing a short-term fix during redesign.
+- Independent HA is already in place; scaling up does not create a single point of failure.
 
-### 18.2. Thường ưu tiên horizontal khi
+### 18.2. Usually Prioritize Horizontal When
 
-- Request/task tương đối độc lập, dữ liệu chia sẻ được quản lý bên ngoài.
-- Cần chịu tải tăng/giảm theo giờ, chiến dịch hoặc mùa vụ.
-- Cần duy trì khả năng phục vụ khi một instance/node lỗi.
-- Thời gian provision replica ngắn và load balancing hoạt động tốt.
-- Dependency có đủ công suất hoặc cũng có chiến lược mở rộng tương ứng.
+- Requests/tasks are relatively independent, and shared data is managed externally.
+- The system must handle load rising/falling by hour, campaign, or season.
+- Service availability must be maintained when an instance/node fails.
+- Replica provisioning time is short and load balancing works well.
+- Dependencies have enough capacity or corresponding scaling strategies.
 
-### 18.3. Kết hợp cả hai
+### 18.3. Combining Both
 
-Một thiết kế phổ biến:
+A common design:
 
 ~~~text
                  +----------------------+
@@ -605,196 +605,196 @@ Users ---------->| Gateway / LB         |
                       Read replicas
 ~~~
 
-API scale out vì request độc lập; database primary được tune CPU/RAM/I/O, kèm read replica cho khối lượng đọc. Điều này không tự bảo đảm hệ thống vô hạn năng lực, nhưng thường phản ánh đúng đặc tính từng tầng.
+APIs scale out because requests are independent; the database primary is tuned for CPU/RAM/I/O, accompanied by read replicas for read volume. This does not automatically guarantee infinite capacity, but usually reflects each tier's characteristics accurately.
 
-## 19. Thực hành quan sát trước khi quyết định scale
+## 19. Observability Practices Before Deciding to Scale
 
-Một dashboard tối thiểu cho Microservice nên có:
+A minimal Microservice dashboard should include:
 
-| Nhóm | Metric | Ý nghĩa |
+| Group | Metrics | Meaning |
 |---|---|---|
-| Golden signals | Rate, error, duration, saturation | Nhu cầu và trải nghiệm thực tế |
-| CPU | CPU usage, throttling, request/limit | CPU có là bottleneck không? |
-| Memory | Working set/RSS, GC, OOM, heap | Có memory pressure hoặc leak không? |
-| Server | Active requests, threads, queue, connection pools | Request chờ ở đâu? |
-| Database | QPS, latency, locks, IOPS, pool wait | Nút thắt shared persistence |
-| Messaging | Backlog, age, consumer lag, retry | Cần worker hay sửa dependency? |
-| Pod/Node | Pending Pods, node utilization, restarts | HPA có thực sự scale được không? |
-| Business | Orders completed, payments approved | Thêm resource có cải thiện outcome không? |
+| Golden signals | Rate, error, duration, saturation | Demand and actual user experience |
+| CPU | CPU usage, throttling, request/limit | Is CPU the bottleneck? |
+| Memory | Working set/RSS, GC, OOM, heap | Is there memory pressure or a leak? |
+| Server | Active requests, threads, queue, connection pools | Where are requests waiting? |
+| Database | QPS, latency, locks, IOPS, pool wait | Shared persistence bottleneck |
+| Messaging | Backlog, age, consumer lag, retry | Need more workers or fix a dependency? |
+| Pod/Node | Pending Pods, node utilization, restarts | Can HPA actually scale? |
+| Business | Orders completed, payments approved | Does adding resources improve outcomes? |
 
-### 19.1. Phân tích một tình huống
+### 19.1. Analyzing a Scenario
 
-Triệu chứng: p95 của Checkout API tăng từ 100 ms lên 1.200 ms khi RPS tăng. CPU chỉ 35%; JVM heap ổn định. Pool database dùng hết 30 connection, thời gian chờ connection tăng, query trên bảng order bị lock.
+Symptom: Checkout API p95 increases from 100 ms to 1,200 ms as RPS increases. CPU is only 35%; JVM heap is stable. The database pool exhausts all 30 connections, connection wait time rises, and queries on the order table are locked.
 
-Kết luận thực dụng: ưu tiên phân tích truy vấn/transaction và pool/database trước khi scale out API. Thêm Pod có thể tăng tổng connection và lock contention. Vertical scale CPU của API ít có khả năng giải quyết.
+Practical conclusion: prioritize analyzing queries/transactions and pools/databases before scaling out the API. Adding Pods can increase total connections and lock contention. Vertically scaling API CPU is unlikely to solve it.
 
-Nếu thay vào đó CPU bị throttling liên tục, database latency ổn và throughput mỗi Pod tăng khi thêm CPU, vertical scale hoặc scale out đều có thể cải thiện; cần so sánh bằng benchmark và chi phí.
+If instead CPU is continuously throttled, database latency is stable, and per-Pod throughput increases when adding CPU, either vertical scaling or scaling out may help; compare via benchmarks and cost.
 
-## 20. Load test để kiểm chứng hướng scale
+## 20. Load Testing to Verify Scaling Direction
 
-Chọn các phép đo có cùng môi trường và workload mix:
+Choose measurements with the same environment and workload mix:
 
-1. **Baseline:** đo một Pod với cấu hình hiện tại ở các mức tải.
-2. **Vertical experiment:** giữ số Pod, tăng CPU/RAM theo từng mức.
-3. **Horizontal experiment:** giữ cấu hình Pod, tăng replica theo từng mức.
-4. **Hybrid experiment:** thử một số kết hợp có giá trị thực tế.
-5. **Failure experiment:** xóa một Pod/node hoặc làm một dependency chậm để kiểm tra hệ thống còn đạt yêu cầu gì.
-6. **Scale-in experiment:** giảm replica khi đang có request/queue để đánh giá graceful shutdown và số công việc thất lạc.
+1. **Baseline:** measure one Pod with its current config across load levels.
+2. **Vertical experiment:** keep Pod count fixed, step up CPU/RAM.
+3. **Horizontal experiment:** keep Pod config fixed, step up replicas.
+4. **Hybrid experiment:** test several practical combinations.
+5. **Failure experiment:** delete a Pod/node or slow down a dependency to verify what requirements the system still meets.
+6. **Scale-in experiment:** reduce replicas during active requests/queues to evaluate graceful shutdown and lost work.
 
-Giữ các điều kiện càng đồng nhất càng tốt: code/image digest, database size, cache warm-up, loại request, network, chính sách logging và thời gian đo. Ghi rõ mức tải tại đó SLO không còn đạt.
+Keep conditions as uniform as possible: code/image digest, database size, cache warm-up, request types, network, logging policy, and measurement duration. Record the load level at which SLO is no longer met.
 
-### 20.1. Ví dụ kế hoạch thử nghiệm
+### 20.1. Example Experiment Plan
 
-| Case | Pod | CPU mỗi Pod | Tổng CPU | Mục tiêu |
+| Case | Pods | CPU per Pod | Total CPU | Goal |
 |---|---:|---:|---:|---|
-| Baseline | 2 | 1 vCPU | 2 vCPU | Năng lực hiện tại |
-| Vertical A | 2 | 2 vCPU | 4 vCPU | Lợi ích khi nâng core |
-| Vertical B | 2 | 4 vCPU | 8 vCPU | Kiểm tra giới hạn scale up |
-| Horizontal A | 4 | 1 vCPU | 4 vCPU | Hiệu quả nhân bản |
-| Horizontal B | 8 | 1 vCPU | 8 vCPU | Độ tuyến tính và dependency |
-| Hybrid | 4 | 2 vCPU | 8 vCPU | Tối ưu latency/chi phí |
+| Baseline | 2 | 1 vCPU | 2 vCPU | Current capacity |
+| Vertical A | 2 | 2 vCPU | 4 vCPU | Benefit of adding cores |
+| Vertical B | 2 | 4 vCPU | 8 vCPU | Check scale-up limits |
+| Horizontal A | 4 | 1 vCPU | 4 vCPU | Replication efficiency |
+| Horizontal B | 8 | 1 vCPU | 8 vCPU | Linearity and dependencies |
+| Hybrid | 4 | 2 vCPU | 8 vCPU | Latency/cost optimization |
 
-Không điền kết quả giả vào bảng. Sau mỗi case, lưu throughput thực tế, latency p50/p95/p99, error, CPU throttling, memory, DB latency và tổng chi phí tương ứng.
+Do not fill fake results into the table. After each case, record actual throughput, p50/p95/p99 latency, errors, CPU throttling, memory, DB latency, and corresponding total cost.
 
-### 20.2. Tránh lỗi đo
+### 20.2. Avoiding Measurement Errors
 
-- Không so sánh case có cache lạnh với case cache nóng mà không ghi chú.
-- Không dùng số RPS máy phát tải muốn gửi thay cho RPS hệ thống thực sự hoàn tất.
-- Nếu máy tạo tải đã bão hòa CPU/network, kết quả đo về hệ thống có thể sai.
-- Không bỏ qua timeout và response 5xx khi tính throughput thành công.
-- Nên có thời gian warm-up và giai đoạn đo ổn định, đặc biệt với JIT JVM.
-- Các test có side effect cần dữ liệu riêng và cleanup; không phá dữ liệu môi trường chia sẻ.
+- Do not compare cold-cache cases with warm-cache cases without noting it.
+- Do not use the load generator's target RPS instead of the RPS the system actually completes.
+- If the load generator itself saturates CPU/network, system measurement results may be invalid.
+- Do not ignore timeouts and 5xx responses when computing successful throughput.
+- Include warm-up and steady-state measurement phases, especially with JVM JIT.
+- Tests with side effects need isolated data and cleanup; do not corrupt shared environment data.
 
-## 21. Scale-In không đơn giản là xóa Pod
+## 21. Scale-In Is Not Simply Deleting Pods
 
-Khi autoscaler giảm replica, hệ thống phải tránh làm mất công việc đang diễn ra.
+When the autoscaler reduces replicas, the system must avoid losing in-progress work.
 
-Đối với HTTP API:
+For HTTP APIs:
 
-- Đưa Pod ra khỏi danh sách ready trước khi ngừng phục vụ.
-- Cho các request đang xử lý thời gian kết thúc trong giới hạn.
-- Cấu hình terminationGracePeriodSeconds theo thời lượng request, kết nối và logic shutdown.
-- Đảm bảo client có retry an toàn cho thao tác idempotent hoặc có idempotency key.
+- Remove the Pod from the ready list before stopping service.
+- Give in-flight requests bounded time to finish.
+- Configure terminationGracePeriodSeconds based on request duration, connections, and shutdown logic.
+- Ensure clients safely retry idempotent operations or supply idempotency keys.
 
-Đối với worker:
+For workers:
 
-- Ngừng nhận message mới.
-- Hoàn thành task hoặc ghi checkpoint/offset phù hợp trước khi thoát.
-- Không commit offset trước khi side effect thực sự được đảm bảo nếu điều đó làm mất message.
-- Tính đến at-least-once delivery và khả năng xử lý trùng khi worker được khởi động lại.
+- Stop accepting new messages.
+- Finish the task or record an appropriate checkpoint/offset before exiting.
+- Do not commit offsets before side effects are guaranteed if doing so would lose messages.
+- Account for at-least-once delivery and duplicate handling when workers restart.
 
-Đối với WebSocket/stream:
+For WebSockets/streams:
 
-- Cho client tín hiệu reconnect/drain khi có thể.
-- Tránh cắt phiên dài đột ngột nếu ứng dụng có cam kết hoàn tất.
+- Signal clients to reconnect/drain when possible.
+- Avoid abruptly cutting long sessions if the application guarantees completion.
 
-HPA thường giảm replica khi metric giảm; một metric thấp tại thời điểm đo không có nghĩa mọi tác vụ nền đã kết thúc. Cần đo active jobs, in-flight requests và backlog phù hợp.
+HPA typically scales down replicas when metrics drop; a low metric at measurement time does not mean all background tasks have ended. Measure active jobs, in-flight requests, and backlog appropriately.
 
-## 22. Autoscaling có thể gây dao động
+## 22. Autoscaling Can Cause Oscillation
 
-Nếu tải thay đổi nhanh, hệ thống có thể liên tục tăng và giảm replica (*flapping*):
+If load changes rapidly, the system may repeatedly add and remove replicas (*flapping*):
 
 ~~~text
-Load tăng -> HPA scale out -> Pod warming
-Load giảm -> HPA scale in -> Pod terminating
-Load lại tăng -> Pod thiếu -> latency spike -> scale out ...
+Load rises -> HPA scales out -> Pods warming
+Load drops -> HPA scales in  -> Pods terminating
+Load rises again -> Insufficient Pods -> latency spike -> scale out ...
 ~~~
 
-Để giảm dao động:
+To reduce oscillation:
 
-- Chọn stabilization window và chính sách scaleDown phù hợp.
-- Dùng metric phản ánh nhu cầu thật nhưng không quá nhiễu.
-- Đảm bảo startup/readiness của Pod chính xác và đo thời gian cold start.
-- Đặt minReplicas đủ cho tải nền và HA, maxReplicas hợp với khả năng database.
-- Cân nhắc dự báo theo lịch/sự kiện nếu tải theo giờ hoặc chiến dịch có thể đoán được.
-- Quan sát cùng lúc autoscaling ở Pod và node để tránh tình trạng Pod Pending kéo dài.
+- Choose appropriate stabilization windows and scaleDown policies.
+- Use metrics that reflect real demand without excessive noise.
+- Ensure Pod startup/readiness is accurate and measure cold start times.
+- Set minReplicas high enough for baseline load and HA, and maxReplicas within database capacity.
+- Consider schedule/event-based forecasting if hourly or campaign loads are predictable.
+- Monitor Pod and node autoscaling together to avoid prolonged Pending Pods.
 
-Autoscaling là một vòng điều khiển có độ trễ; nó không thể phản ứng tức thì với mọi spike. Cần dự phòng công suất và công cụ bảo vệ tải như backpressure, queue, rate limiting hoặc load shedding có chủ đích.
+Autoscaling is a control loop with delay; it cannot react instantaneously to every spike. Maintain capacity headroom and load-protection tools such as backpressure, queues, rate limiting, or intentional load shedding.
 
-## 23. Scale và Resilience phải đi cùng nhau
+## 23. Scale and Resilience Must Go Together
 
-Một hệ thống có thể scale out mạnh nhưng giảm reliability vì tạo nhiều retry đồng thời khi dependency lỗi. Ví dụ 50 Pod cùng retry 3 lần vào Payment Service có thể biến 1.000 request ban đầu thành nhiều nghìn lần gọi gây nghẽn thêm.
+A system can scale out aggressively yet lose reliability by generating massive concurrent retries when a dependency fails. For example, 50 Pods each retrying 3 times against Payment Service can turn 1,000 initial requests into many thousands of calls causing further congestion.
 
-Các cơ chế cần phối hợp:
+Mechanisms that must work together:
 
-- **Timeout:** giới hạn thời gian chờ để tránh giữ tài nguyên vô hạn.
-- **Bounded retry + jitter:** giảm retry storm; chỉ retry khi an toàn.
-- **Circuit breaker:** ngăn tiếp tục gây áp lực lên dependency đang lỗi.
-- **Bulkhead:** cô lập nhóm tài nguyên để lỗi một chức năng không làm nghẽn toàn bộ.
-- **Backpressure:** cho producer biết consumer không theo kịp.
-- **Rate limit:** đặt giới hạn tại entry point hoặc dependency có hạn mức.
-- **Idempotency:** tránh duplicate side effect khi retry hoặc thay đổi replica.
+- **Timeouts:** bound wait times to avoid holding resources indefinitely.
+- **Bounded retry + jitter:** reduce retry storms; only retry when safe.
+- **Circuit breakers:** stop adding pressure to a failing dependency.
+- **Bulkheads:** isolate resource pools so one failing feature does not stall the entire service.
+- **Backpressure:** signal producers when consumers cannot keep up.
+- **Rate limits:** enforce caps at entry points or quota-limited dependencies.
+- **Idempotency:** prevent duplicate side effects during retries or replica changes.
 
-Thêm replica nên được nhìn như tăng **khả năng xử lý có kiểm soát**, không phải giấy phép gửi lưu lượng vô hạn xuống các hệ thống phụ thuộc.
+Adding replicas should be viewed as increasing **controlled processing capacity**, not a license to send unlimited traffic to dependent systems.
 
-## 24. Tình huống thiết kế: tăng lưu lượng gấp năm lần
+## 24. Design Scenario: Fivefold Traffic Surge
 
-**Bài toán:** Một hệ thống đặt hàng dùng 2 Pod Order Service, mỗi Pod 1 vCPU/2 GiB, PostgreSQL primary và Redis. Khi flash sale, tải tăng gấp năm. p95 latency vượt SLO, CPU API 90%, database CPU 40%, database pool wait thấp; Redis hit rate ổn định.
+**Problem:** An ordering system runs 2 Order Service Pods, each 1 vCPU/2 GiB, with a PostgreSQL primary and Redis. During a flash sale, load increases fivefold. p95 latency breaches SLO, API CPU is 90%, database CPU is 40%, database pool wait is low, and Redis hit rate is stable.
 
-Cách tiếp cận:
+Approach:
 
-1. Xác nhận metric đo đúng thời điểm peak và lỗi không chủ yếu xuất phát từ downstream.
-2. Benchmark một Pod để xác định throughput đạt SLO.
-3. Thử tăng CPU mỗi Pod lên 2 vCPU; đo mức cải thiện và tác động memory/GC.
-4. Thử tăng số Pod lên 4, 6, 8 với CPU 1 vCPU; đo throughput, p95, DB connection và network.
-5. Nếu scale out hiệu quả, thiết kế HPA với target metric phù hợp, minReplicas bảo đảm HA, maxReplicas trong ngân sách DB.
-6. Kích hoạt node autoscaling nếu cần; kiểm tra Pod có thực sự schedule được.
-7. Thử xóa Pod khi tải cao, xác nhận readiness/drain và tính đúng đắn của request.
-8. Quyết định cấu hình theo thông lượng đạt SLO, tính chịu lỗi, chi phí và khả năng phản ứng trước spike.
+1. Confirm metrics were captured at peak and errors are not primarily downstream.
+2. Benchmark one Pod to determine SLO-compliant throughput.
+3. Test increasing CPU per Pod to 2 vCPU; measure improvement and memory/GC impact.
+4. Test increasing Pods to 4, 6, 8 at 1 vCPU; measure throughput, p95, DB connections, and network.
+5. If scaling out is effective, configure HPA with an appropriate target metric, minReplicas ensuring HA, and maxReplicas within DB budget.
+6. Enable node autoscaling if needed; verify Pods can actually be scheduled.
+7. Test deleting a Pod under high load to verify readiness/draining and request correctness.
+8. Decide configuration based on SLO-compliant throughput, fault tolerance, cost, and spike responsiveness.
 
-Nếu load test cho thấy throughput gần như không tăng khi thêm Pod vì database bắt đầu nghẽn, thay đổi kết luận: cần mở rộng/tối ưu database hoặc giảm tải ghi đồng bộ trước. **Chiến lược scale phải theo nút nghẽn quan sát được, không theo thói quen của nhóm.**
+If load tests show throughput barely rises when adding Pods because the database starts bottlenecking, change the conclusion: scale/optimize the database or reduce synchronous write load first. **Scaling strategies must follow observed bottlenecks, not team habits.**
 
-## 25. Câu hỏi thường gặp
+## 25. Frequently Asked Questions
 
-### 25.1. Microservices có bắt buộc horizontal scaling không?
+### 25.1. Do Microservices Require Horizontal Scaling?
 
-Không. Một Microservice có thể chạy một instance khi tải nhỏ hoặc khi workload có state khó nhân bản. Tuy nhiên, khả năng tách dịch vụ giúp mỗi service có thể được scale độc lập nếu kiến trúc và vận hành hỗ trợ.
+No. A Microservice can run as a single instance when load is small or when stateful workloads are hard to replicate. However, separating services allows each service to be scaled independently if architecture and operations support it.
 
-### 25.2. Horizontal scaling luôn rẻ hơn vertical scaling?
+### 25.2. Is Horizontal Scaling Always Cheaper Than Vertical Scaling?
 
-Không. Giá trị phụ thuộc kích thước máy, mức sử dụng, chi phí node, network, sidecar, log, load balancer và cách autoscaling tận dụng giờ thấp điểm. Cần cùng benchmark và SLO trước khi so sánh.
+No. Cost-effectiveness depends on machine sizes, utilization, node costs, networking, sidecars, logs, load balancers, and how autoscaling utilizes off-peak hours. Use matching benchmarks and SLOs before comparing.
 
-### 25.3. Tăng số Pod có giảm latency của một request đơn lẻ?
+### 25.3. Does Increasing Pod Count Reduce Single-Request Latency?
 
-Không nhất thiết. Nếu độ trễ chính là thời gian chờ của một downstream không thay đổi, thêm Pod không làm request đó nhanh hơn. Horizontal scaling chủ yếu giúp chia tải/concurrency, giảm chờ hàng đợi ở tầng đang bão hòa. Vertical scaling có thể giảm thời gian xử lý CPU-bound nếu ứng dụng sử dụng được tài nguyên tăng thêm.
+Not necessarily. If latency is mainly waiting on an unchanged downstream service, adding Pods does not make that individual request faster. Horizontal scaling mainly distributes load/concurrency, reducing queue wait at a saturated tier. Vertical scaling can reduce CPU-bound processing time if the app can utilize the added resources.
 
-### 25.4. Kubernetes HPA và Cluster Autoscaler có giống nhau?
+### 25.4. Are Kubernetes HPA and Cluster Autoscaler the Same?
 
-Không. HPA điều chỉnh số replica workload; Cluster/Node Autoscaler tạo hoặc giảm node để đủ chỗ chạy các Pod. Một hệ thống thường cần cả hai khi tải biến động vượt mức capacity của node sẵn có.
+No. HPA adjusts workload replica counts; Cluster/Node Autoscaler adds or removes nodes to provide room for Pods. A system often needs both when load fluctuates beyond available node capacity.
 
-### 25.5. HPA dựa trên CPU có đủ cho worker Kafka?
+### 25.5. Is CPU-Based HPA Enough for Kafka Workers?
 
-Thường không. Backlog, consumer lag, tuổi message, throughput và số partition phản ánh nhu cầu xử lý tốt hơn. CPU vẫn hữu ích để phát hiện bão hòa nhưng phải kết hợp đặc tính của nguồn sự kiện và downstream.
+Usually no. Backlog, consumer lag, message age, throughput, and partition count reflect processing demand better. CPU remains useful to detect saturation, but must be combined with event-source and downstream characteristics.
 
-### 25.6. Có nên scale database trước hay API trước?
+### 25.6. Should We Scale the Database First or the API First?
 
-Cần xem metric. Nếu API CPU bão hòa và DB còn dư công suất, scale API thường hợp lý. Nếu DB đang nghẽn query/locks/IO, thêm API replica có thể làm lỗi nặng hơn. Không có thứ tự cố định cho mọi hệ thống.
+Check metrics. If API CPU is saturated and the DB has spare capacity, scaling the API usually makes sense. If the DB is bottlenecked on queries/locks/IO, adding API replicas can worsen errors. There is no fixed order for every system.
 
-### 25.7. Có thể dùng HPA và VPA cùng một workload?
+### 25.7. Can HPA and VPA Be Used on the Same Workload?
 
-Có những cấu hình phối hợp hợp lệ nhưng cần tránh hai bộ điều khiển ảnh hưởng lẫn nhau trên cùng tín hiệu CPU/requests. Phải xem phiên bản, chế độ VPA và cách HPA lấy metric, rồi thử trên môi trường an toàn trước.
+Valid coordinated configurations exist, but you must prevent both controllers from interfering on the same CPU/requests signal. Review versions, VPA modes, and how HPA reads metrics, then test in a safe environment first.
 
-### 25.8. Tại sao p95 tăng dù CPU mới chỉ 50%?
+### 25.8. Why Does p95 Rise Even Though CPU Is Only 50%?
 
-CPU là trung bình theo thời gian và có thể che tải lệch, nghẽn ở một thread, GC pause, connection pool, locks, database, mạng hoặc một Pod nhận quá nhiều request. Phân tích trace, queue và metric theo Pod/endpoint.
+CPU is a time-averaged metric and can hide skewed load, single-thread contention, GC pauses, connection pools, locks, database slowness, networking, or one Pod receiving too many requests. Analyze traces, queues, and per-Pod/endpoint metrics.
 
-## 26. Bài tập thực hành
+## 26. Practical Exercises
 
-### Bài tập A — Chọn hướng scale
+### Exercise A — Choosing a Scaling Direction
 
-Cho các tình huống:
+Given the scenarios:
 
-1. API stateless CPU 95%, database còn dư công suất, tải tăng theo giờ.
-2. PostgreSQL primary có cache miss cao và đọc đĩa là nút nghẽn.
-3. Kafka consumer group có 4 partition, hiện đã có 4 consumer và backlog vẫn tăng.
-4. 10 Pod đều timeout khi gọi cổng thanh toán bị giới hạn 100 request/giây.
-5. Ứng dụng lưu session trong RAM của mỗi Pod, chạy một instance tốt nhưng nhân bản thì user mất session.
+1. Stateless API at 95% CPU, database has spare capacity, traffic increases hourly.
+2. PostgreSQL primary has high cache misses and disk reads are the bottleneck.
+3. Kafka consumer group has 4 partitions, currently has 4 consumers, and backlog continues growing.
+4. All 10 Pods time out calling a payment gateway capped at 100 requests/second.
+5. Application stores sessions in each Pod's RAM; one instance works fine, but replicating drops user sessions.
 
-Với mỗi tình huống, hãy ghi: bottleneck, hướng scale dự kiến, rủi ro và phép đo cần có để xác nhận. Gợi ý: không phải bài nào cũng giải được bằng thêm CPU hoặc Pod; có trường hợp phải thay đổi thiết kế dữ liệu, partition, rate limit hoặc session ownership.
+For each scenario, note: the bottleneck, expected scaling direction, risks, and measurements needed to confirm. Hint: not every problem is solved by adding CPU or Pods; some require changing data design, partitions, rate limits, or session ownership.
 
-### Bài tập B — Tính replica
+### Exercise B — Calculating Replicas
 
-Một Pod đáp ứng ổn định 120 request/giây ở SLO p95 dưới 150 ms. Dự kiến peak 540 request/giây. Nhóm đặt tải mục tiêu tối đa 75% công suất mỗi Pod.
+One Pod steadily handles 120 requests/second at an SLO of p95 under 150 ms. Forecast peak is 540 requests/second. The team sets a max target load of 75% capacity per Pod.
 
 ~~~text
 Required pods = ceil(540 / (120 × 0.75))
@@ -802,42 +802,42 @@ Required pods = ceil(540 / (120 × 0.75))
               = 6 Pods
 ~~~
 
-Tiếp tục tự kiểm tra: nếu một Pod ngừng hoạt động, 5 Pod còn lại có đáp ứng 540 RPS ở target 75% không? Không: 5 × 120 × 0,75 = 450 RPS. Cần xác định số replica hoặc giải pháp dự phòng để đạt yêu cầu chống mất một Pod, và xác nhận qua load test.
+Self-check further: if one Pod stops working, can the remaining 5 Pods handle 540 RPS at the 75% target? No: 5 × 120 × 0.75 = 450 RPS. Determine the replica count or redundancy strategy needed to survive single-Pod loss, and verify via load testing.
 
-### Bài tập C — Đo trên môi trường tạm thời
+### Exercise C — Measuring in a Temporary Environment
 
-Dựng một API demo có endpoint CPU-bound và một endpoint gọi database. Thử lần lượt:
+Build a demo API with one CPU-bound endpoint and one database-calling endpoint. Test sequentially:
 
 - 1 Pod × 1 vCPU.
 - 1 Pod × 2 vCPU.
-- 2 Pod × 1 vCPU.
-- 4 Pod × 1 vCPU.
+- 2 Pods × 1 vCPU.
+- 4 Pods × 1 vCPU.
 
-Đo rate, p95/p99, error, CPU throttling và database wait. So sánh tại **cùng mức tải** rồi tại **giới hạn tải còn đạt SLO**. Giải thích vì sao endpoint CPU-bound và DB-bound có thể phản ứng khác nhau khi scale.
+Measure rate, p95/p99, errors, CPU throttling, and database wait. Compare at **the same load level** and then at **the maximum SLO-compliant load limit**. Explain why CPU-bound and DB-bound endpoints may respond differently when scaled.
 
-## 27. Checklist quyết định Scaling cho một Microservice
+## 27. Scaling Decision Checklist for a Microservice
 
-- [ ] Đã xác định SLO và peak workload đại diện, không chỉ đếm RPS.
-- [ ] Có baseline throughput, latency, error và tài nguyên theo từng Pod.
-- [ ] Đã tìm bottleneck chính: CPU, memory, thread, database, broker, network hay downstream.
-- [ ] Đã thử tối ưu rõ ràng trước khi cấp tài nguyên lớn hơn.
-- [ ] Nếu scale out, instance có xử lý request độc lập và không giữ state độc quyền cục bộ.
-- [ ] Đã kiểm tra session, cache, scheduler, concurrency và idempotency giữa các Pod.
-- [ ] Đã tính tổng connection pool, rate limit và sức chịu tải của dependency.
-- [ ] HPA dùng metric phù hợp, có requests/metrics pipeline, min/max replica và stabilization.
-- [ ] Cluster có đủ node capacity hoặc có autoscaling node đáng tin cậy.
-- [ ] Readiness, graceful shutdown và scale-in không làm mất công việc đang chạy.
-- [ ] Pod được phân bố trên failure domains phù hợp với mục tiêu HA.
-- [ ] Benchmark đã so sánh vertical/horizontal/hybrid trong cùng điều kiện.
-- [ ] Kết quả scale cải thiện throughput **khi vẫn đạt SLO**, không chỉ làm tăng CPU tổng.
-- [ ] Chi phí bao gồm node, network, load balancer, monitoring và downstream.
-- [ ] Có kịch bản mất một instance/node và kế hoạch bảo vệ tải khi autoscaling phản ứng chậm.
-- [ ] Có cảnh báo khi replica đạt max, Pod Pending, queue backlog tăng hoặc dependency bão hòa.
+- [ ] Defined SLOs and representative peak workloads, not just RPS counts.
+- [ ] Captured baseline throughput, latency, errors, and resources per Pod.
+- [ ] Identified primary bottleneck: CPU, memory, threads, database, broker, network, or downstream.
+- [ ] Attempted obvious optimizations before provisioning larger resources.
+- [ ] If scaling out, instances handle requests independently and hold no exclusive local state.
+- [ ] Verified sessions, caches, schedulers, concurrency, and idempotency across Pods.
+- [ ] Calculated total connection pools, rate limits, and dependency capacity.
+- [ ] HPA uses an appropriate metric, with requests/metrics pipeline, min/max replicas, and stabilization.
+- [ ] Cluster has sufficient node capacity or reliable node autoscaling.
+- [ ] Readiness, graceful shutdown, and scale-in do not drop in-flight work.
+- [ ] Pods are distributed across failure domains matching HA goals.
+- [ ] Benchmarks compared vertical/horizontal/hybrid under identical conditions.
+- [ ] Scaling improves throughput **while still meeting SLO**, not just increasing total CPU.
+- [ ] Costs include nodes, network, load balancers, monitoring, and downstream services.
+- [ ] Accounted for single-instance/node loss and load protection when autoscaling reacts slowly.
+- [ ] Alerts exist for max replicas reached, Pending Pods, growing queue backlog, or dependency saturation.
 
-## 28. Kết luận
+## 28. Conclusion
 
-**Mở rộng theo chiều dọc** tăng tài nguyên cho một instance; **mở rộng theo chiều ngang** tăng số instance để phân chia công việc. Vertical scaling có lợi khi một tiến trình cần thêm RAM/CPU/I/O và việc phân phối chưa cần thiết hoặc khó thực hiện. Horizontal scaling đặc biệt phù hợp với API stateless và worker độc lập, đồng thời hỗ trợ điều chỉnh công suất và tăng khả năng chịu lỗi khi các replica được triển khai đúng cách.
+**Vertical scaling** increases resources for one instance; **horizontal scaling** increases the number of instances to divide work. Vertical scaling is advantageous when a process needs more RAM/CPU/I/O and distribution is unnecessary or hard to implement. Horizontal scaling is particularly suited to stateless APIs and independent workers, while also supporting capacity adjustment and fault tolerance when replicas are properly deployed.
 
-Trong Microservices, quyết định scale phải xuất phát từ **mức tải, giới hạn dịch vụ phụ thuộc, tính đúng đắn của dữ liệu và SLO**. Một API có 20 replica vẫn có thể nghẽn vì database; một database rất lớn vẫn có thể gây downtime nếu chỉ có một điểm lỗi; và một autoscaler được cấu hình đẹp vẫn không giúp nếu Pod không sẵn sàng hoặc queue bị nghẽn bởi poison message.
+In Microservices, scaling decisions must stem from **load levels, dependency limits, data correctness, and SLOs**. An API with 20 replicas can still bottleneck on the database; a very large database can still cause downtime if it is a single point of failure; and a well-configured autoscaler will not help if Pods are not ready or queues are blocked by poison messages.
 
-Cách tiếp cận thực dụng là **đo → xác định nút thắt → lựa chọn vertical/horizontal/hybrid → load test → kiểm tra scale-in/khả năng chịu lỗi → theo dõi sau triển khai**. Khi hiểu rõ điểm mạnh và giới hạn của từng hướng, nhóm có thể mở rộng dịch vụ theo nhu cầu thực tế mà vẫn kiểm soát độ trễ, độ tin cậy và chi phí.
+The practical approach is **measure → identify bottleneck → choose vertical/horizontal/hybrid → load test → verify scale-in/fault tolerance → monitor post-deployment**. By understanding the strengths and limits of each direction, teams can scale services to real demand while keeping latency, reliability, and cost under control.

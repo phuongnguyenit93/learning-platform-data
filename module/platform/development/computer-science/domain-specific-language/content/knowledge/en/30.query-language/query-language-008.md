@@ -1,14 +1,14 @@
-# Tối ưu hóa truy vấn
+# Query Optimization
 
-## Tối ưu hóa truy vấn trong DSL là gì?
+## What Is Query Optimization in a DSL?
 
-Một ngôn ngữ chuyên miền dùng để truy vấn (query DSL) cho phép người dùng mô tả dữ liệu cần đọc, điều kiện lọc, phép kết hợp, nhóm, sắp xếp và giới hạn kết quả bằng cú pháp phù hợp với miền ứng dụng. DSL có thể trông giống SQL, biểu thức hướng đối tượng, API builder, truy vấn đồ thị hoặc một ngôn ngữ khai báo riêng.
+A Domain-Specific Language for querying (query DSL) lets users describe data to read, filter conditions, joins, grouping, sorting, and result limits using syntax tailored to the application domain. The DSL may resemble SQL, object-oriented expressions, builder APIs, graph queries, or a custom declarative language.
 
-Người dùng thường mô tả **muốn nhận kết quả nào**, còn hệ thống quyết định **thực hiện truy vấn bằng cách nào**. Cùng một truy vấn logic có thể được thực thi theo nhiều cách: quét toàn bộ dữ liệu, dùng index, đổi thứ tự join, đẩy bộ lọc xuống nguồn dữ liệu, dùng cache hoặc phân phối công việc cho nhiều node.
+Users typically specify **what result they want**, while the system decides **how to execute the query**. The same logical query can execute in many ways: scanning all data, using an index, reordering joins, pushing filters down to the data source, reading from a cache, or distributing work across nodes.
 
-**Tối ưu hóa truy vấn (query optimization)** là quá trình biến đổi một truy vấn thành kế hoạch thực thi có chi phí phù hợp mà vẫn giữ nguyên ngữ nghĩa theo hợp đồng của DSL. Optimizer phân tích cấu trúc và metadata của truy vấn, tạo một hoặc nhiều phương án thực hiện, ước lượng chi phí rồi chọn kế hoạch dự kiến hiệu quả nhất.
+**Query optimization** is the process of transforming a query into a cost-effective execution plan while preserving semantics under the DSL's contract. The optimizer analyzes query structure and metadata, generates one or more execution plans, estimates costs, and selects the plan expected to be most efficient.
 
-Ví dụ, người dùng viết:
+For example, a user writes:
 
 ~~~text
 FROM Orders
@@ -19,26 +19,26 @@ ORDER BY createdAt DESC
 LIMIT 20
 ~~~
 
-Một cách thực thi đơn giản là đọc mọi order, lọc từng record, lấy ba trường, sắp xếp toàn bộ kết quả rồi lấy 20 dòng cuối. Nếu có index phù hợp trên customerId và status, hệ thống có thể tìm một tập record nhỏ hơn ngay từ đầu. Nếu index hỗ trợ thứ tự createdAt, engine có thể đọc các record theo thứ tự cần thiết và dừng sau 20 kết quả phù hợp.
+A naive execution reads every order, filters each record, extracts three fields, sorts all matches, and returns the first 20 rows. With a suitable index on `customerId` and `status`, the system locates a much smaller set upfront. If the index also supports `createdAt` ordering, the engine can read rows in order and stop after 20 matches.
 
-Hai cách có thể trả cùng kết quả nhưng chi phí I/O, CPU và bộ nhớ rất khác nhau.
+Both approaches return identical results, yet their I/O, CPU, and memory costs differ dramatically.
 
-Tối ưu hóa đặc biệt quan trọng khi:
+Optimization is especially critical when:
 
-- Dữ liệu lớn hơn nhiều so với bộ nhớ.
-- Truy vấn kết hợp nhiều nguồn hoặc nhiều bảng.
-- DSL hỗ trợ join, aggregate, sort, subquery hoặc graph traversal.
-- Người dùng không kiểm soát trực tiếp kế hoạch thực thi.
-- Truy vấn được tạo tự động bởi ứng dụng.
-- Cùng một DSL cần chạy trên nhiều backend.
-- Workload có độ biến động lớn về số lượng dữ liệu và phân bố giá trị.
-- Hệ thống cần giới hạn latency, memory hoặc chi phí tài nguyên.
+- Data far exceeds available memory.
+- Queries combine multiple sources or tables.
+- The DSL supports joins, aggregates, sorting, subqueries, or graph traversals.
+- Users do not directly control execution plans.
+- Queries are generated dynamically by applications.
+- The same DSL targets multiple backends.
+- Workloads vary widely in data volume and value distributions.
+- The system must bound latency, memory, or resource cost.
 
-Một optimizer tốt không chỉ làm truy vấn nhanh hơn. Nó còn phải giữ tính xác định, xử lý kiểu và null đúng, tôn trọng quyền truy cập, đưa ra kế hoạch có thể giải thích và tránh tiêu tốn quá nhiều thời gian để tự tối ưu.
+A good optimizer does more than make queries fast. It must also preserve determinism, handle types and nulls properly, respect access permissions, produce explainable plans, and avoid spending excessive time optimizing.
 
-## Phân biệt query optimization với parsing và execution
+## Distinguishing Query Optimization from Parsing and Execution
 
-Một pipeline truy vấn thường gồm nhiều giai đoạn:
+A query pipeline typically spans multiple stages:
 
 ~~~text
 Query DSL source
@@ -71,25 +71,25 @@ Execution
 Result
 ~~~
 
-Mỗi giai đoạn có trách nhiệm riêng:
+Each stage has a distinct responsibility:
 
-| Giai đoạn | Trách nhiệm |
+| Stage | Responsibility |
 |---|---|
-| Parsing | Kiểm tra cú pháp và tạo cấu trúc truy vấn |
-| Semantic analysis | Resolve tên, kiểu, quyền và quan hệ dữ liệu |
-| Logical planning | Biểu diễn ý nghĩa truy vấn bằng operator |
-| Logical optimization | Biến đổi plan nhưng giữ semantics |
-| Physical planning | Chọn thuật toán và cách truy cập dữ liệu |
-| Physical optimization | Chọn thứ tự, parallelism, memory strategy và runtime option |
-| Execution | Thực hiện operator và tạo kết quả |
+| Parsing | Validate syntax and build query structure |
+| Semantic analysis | Resolve names, types, permissions, and data relationships |
+| Logical planning | Express query intent using operators |
+| Logical optimization | Transform plans while preserving semantics |
+| Physical planning | Pick algorithms and data access paths |
+| Physical optimization | Choose ordering, parallelism, memory strategies, and runtime options |
+| Execution | Run operators and produce results |
 
-Parser không nên cố quyết định dùng index nào chỉ dựa trên token. Tại thời điểm parse, hệ thống có thể chưa biết schema, statistics, index, partition hoặc capability của backend.
+The parser should not try to pick indexes from tokens alone. At parse time, schemas, statistics, indexes, partitions, and backend capabilities may not yet be known.
 
-Ngược lại, executor không nên phải diễn giải lại cú pháp DSL. Nó nên nhận physical plan đã được kiểm tra và có đầy đủ thông tin cần thiết.
+Conversely, the executor should not re-interpret DSL syntax. It should receive a validated physical plan containing all required execution details.
 
-### Tối ưu hóa không đồng nghĩa với viết lại cú pháp
+### Optimization Is Not Rewriting Source Syntax
 
-Hai truy vấn có thể khác cách viết nhưng tạo cùng logical plan. Ví dụ, một DSL có thể hỗ trợ cả filter trước select và select trước filter:
+Two queries can differ syntactically yet yield the same logical plan. For instance, a DSL might support both filter-before-select and select-before-filter:
 
 ~~~text
 FROM Orders
@@ -103,19 +103,19 @@ SELECT id, total
 FILTER status = "PAID"
 ~~~
 
-Nếu grammar cho phép và semantics tương đương, compiler có thể chuẩn hóa cả hai thành cùng logical plan. Optimizer hoạt động trên mô hình đó, không cần chỉnh sửa source text.
+When grammar allows it and semantics match, the compiler can canonicalize both into the same logical plan. The optimizer operates on that model without modifying source text.
 
-### Tối ưu hóa không bảo đảm truy vấn luôn nhanh
+### Optimization Does Not Guarantee Every Query Is Fast
 
-Optimizer chọn kế hoạch dựa trên thông tin sẵn có và mô hình chi phí. Statistics có thể lỗi thời, dữ liệu có thể lệch phân bố hoặc backend có thể có độ trễ bất thường. Một plan tốt theo ước lượng vẫn có thể chạy kém trên dữ liệu thực tế.
+The optimizer chooses plans based on available metadata and a cost model. Statistics can be stale, data can be skewed, or backends can experience unexpected latency. A plan that looks optimal on paper can still underperform on real data.
 
-Vì vậy, cần kết hợp optimizer với explain plan, runtime metrics, profiling và cơ chế cập nhật statistics.
+Thus, pair optimizers with explain plans, runtime metrics, profiling, and statistics refresh mechanisms.
 
-## Logical query plan
+## Logical Query Plans
 
-Logical plan mô tả truy vấn bằng các phép toán có ý nghĩa, không gắn với cách lưu trữ hoặc thuật toán cụ thể.
+A logical plan describes a query using meaningful operators decoupled from storage formats or concrete algorithms.
 
-Ví dụ truy vấn:
+Example query:
 
 ~~~text
 FROM Orders
@@ -125,7 +125,7 @@ GROUP BY customerId
 HAVING SUM(total) > 1000000
 ~~~
 
-Có thể được biểu diễn bằng cây logical plan:
+Can be represented as a logical plan tree:
 
 ~~~text
 Filter (SUM(total) > 1000000)
@@ -139,31 +139,31 @@ Filter (status = "PAID")
 Scan (Orders)
 ~~~
 
-Tùy mô hình, Project có thể nằm trước hoặc sau Aggregate; điều quan trọng là mỗi operator có schema đầu vào/đầu ra và semantics được định nghĩa rõ.
+Depending on the model, `Project` may sit before or after `Aggregate`; what matters is that each operator has clearly defined input/output schemas and semantics.
 
-### Các logical operator phổ biến
+### Common Logical Operators
 
-- Scan: đọc một nguồn dữ liệu.
-- Filter: giữ các record thỏa predicate.
-- Project: chọn hoặc tính toán các cột.
-- Join: kết hợp hai input theo điều kiện.
-- Aggregate: tính toán theo nhóm.
-- Sort: sắp xếp theo biểu thức.
-- Limit: giới hạn số kết quả.
-- Distinct: loại bản ghi trùng theo semantics.
-- Union: kết hợp các tập kết quả.
-- Window: tính toán trên cửa sổ hàng.
-- Unnest: mở rộng collection hoặc nested field.
-- Apply: đánh giá biểu thức phụ thuộc vào từng record.
-- Exchange: ranh giới phân phối dữ liệu trong hệ thống nhiều node.
+- `Scan`: read a data source.
+- `Filter`: retain records matching a predicate.
+- `Project`: select or compute columns.
+- `Join`: combine two inputs by condition.
+- `Aggregate`: compute per-group aggregations.
+- `Sort`: order by expressions.
+- `Limit`: bound result counts.
+- `Distinct`: deduplicate records per semantics.
+- `Union`: combine result sets.
+- `Window`: compute over row windows.
+- `Unnest`: expand collections or nested fields.
+- `Apply`: evaluate expressions per record.
+- `Exchange`: data distribution boundary across nodes.
 
-Logical operator cần mô tả đủ thông tin để chứng minh các phép rewrite hợp lệ. Ví dụ, Filter phải biết predicate có thể trả về true, false hay unknown; Sort phải biết collation và null ordering; Aggregate phải biết hàm có associative hay không.
+Logical operators must carry enough detail to prove rewrites valid. For example, `Filter` must know whether predicates can return true, false, or unknown; `Sort` must know collation and null ordering; `Aggregate` must know whether functions are associative.
 
-### Schema của từng node
+### Per-Node Schemas
 
-Mỗi node nên có output schema gồm tên hoặc ID cột, kiểu, nullability, lineage và metadata liên quan.
+Each node should carry an output schema listing column names or IDs, types, nullability, lineage, and relevant metadata.
 
-Ví dụ:
+Example:
 
 ~~~text
 Project
@@ -174,27 +174,27 @@ Project
     total: Decimal
 ~~~
 
-Schema giúp optimizer loại cột không cần thiết, kiểm tra kiểu join, phát hiện cast và tránh truy cập dữ liệu không được yêu cầu.
+Schemas enable the optimizer to prune unused columns, verify join types, insert casts, and avoid reading unrequested data.
 
-### Logical plan chuẩn hóa
+### Normalizing Logical Plans
 
-Trước khi tối ưu, compiler thường chuẩn hóa các biểu thức:
+Before optimizing, the compiler typically normalizes expressions:
 
-- Resolve identifier thành symbol hoặc column ID.
-- Chuyển toán tử cú pháp thành operator chuẩn.
-- Chèn cast ngầm theo type system nếu semantics cho phép.
-- Gắn collation, timezone hoặc unit.
-- Chuẩn hóa alias và scope.
-- Biểu diễn subquery thành node rõ ràng.
-- Đưa predicate về dạng dễ phân tích.
+- Resolve identifiers to symbols or column IDs.
+- Lower syntactic operators to canonical operators.
+- Insert implicit casts allowed by the type system.
+- Attach collation, timezone, or unit metadata.
+- Normalize aliases and scopes.
+- Represent subqueries as explicit nodes.
+- Convert predicates into analysis-friendly forms.
 
-Chuẩn hóa nên giữ source location và mapping để diagnostics, explain và debug có thể truy ngược về DSL gốc.
+Normalization should preserve source locations and mappings so diagnostics, explain output, and debugging trace back to the original DSL.
 
-## Physical query plan
+## Physical Query Plans
 
-Physical plan mô tả cách thực thi cụ thể trên storage engine hoặc backend. Một logical Join có thể được triển khai bằng hash join, merge join hoặc nested-loop join. Một logical Scan có thể là full table scan, index scan, partition scan hoặc remote scan.
+A physical plan describes concrete execution on a storage engine or backend. A logical `Join` might become a hash join, merge join, or nested-loop join. A logical `Scan` might become a full table scan, index scan, partition scan, or remote scan.
 
-Ví dụ:
+Example:
 
 ~~~text
 Logical:
@@ -207,21 +207,21 @@ Physical:
     Probe: Index Range Scan Orders
 ~~~
 
-Physical plan phụ thuộc vào:
+Physical plans depend on:
 
-- Loại storage engine.
-- Index và partition hiện có.
-- Statistics và cardinality estimates.
-- Khả năng đọc song song.
-- Kích thước dữ liệu và giới hạn memory.
-- Network và chi phí remote call.
-- Capability của backend.
-- Yêu cầu ordering hoặc consistency.
+- Storage engine types.
+- Available indexes and partitions.
+- Statistics and cardinality estimates.
+- Parallel read capabilities.
+- Data sizes and memory limits.
+- Network and remote call costs.
+- Backend capabilities.
+- Ordering or consistency requirements.
 - Runtime configuration.
 
-### Một logical plan có nhiều physical plan
+### Multiple Physical Plans per Logical Plan
 
-Optimizer có thể tạo nhiều ứng viên:
+The optimizer can generate multiple candidates:
 
 | Logical operation | Physical alternatives |
 |---|---|
@@ -233,30 +233,30 @@ Optimizer có thể tạo nhiều ứng viên:
 | Distinct | Hash distinct, sort distinct |
 | Union | Concatenate, merge union, distributed union |
 
-Việc chọn thuật toán cần xem cả chi phí khởi tạo và chi phí theo số record. Index scan không phải lúc nào cũng nhanh hơn full scan; nếu truy vấn đọc phần lớn bảng, sequential scan có thể hiệu quả hơn.
+Algorithm choice balances startup cost against per-record cost. Index scans are not always faster than full scans; when a query reads most of a table, sequential scanning can be cheaper.
 
-### Physical properties
+### Physical Properties
 
-Physical operator có thể cung cấp hoặc yêu cầu các thuộc tính như:
+Physical operators can provide or require properties such as:
 
-- Ordering: dữ liệu đã được sắp xếp theo key nào.
-- Distribution: dữ liệu được partition hoặc hash theo key nào.
-- Partitioning: dữ liệu nằm trên node hoặc shard nào.
-- Uniqueness: một key có duy nhất không.
-- Boundedness: stream có giới hạn hay không.
-- Materialization: kết quả đã được lưu trung gian chưa.
+- Ordering: which keys the stream is sorted by.
+- Distribution: how data is partitioned or hashed.
+- Partitioning: which nodes or shards hold the data.
+- Uniqueness: whether a key is unique.
+- Boundedness: whether a stream is finite.
+- Materialization: whether intermediate results are persisted.
 
-Optimizer có thể tận dụng physical property đã có để tránh sort, exchange hoặc materialization không cần thiết.
+The optimizer can exploit existing physical properties to skip redundant sorts, exchanges, or materializations.
 
-## Rule-based và cost-based optimization
+## Rule-Based vs. Cost-Based Optimization
 
-Hai hướng tiếp cận chính là tối ưu theo quy tắc và tối ưu theo chi phí. Hệ thống thực tế thường kết hợp chúng.
+The two primary approaches are rule-based and cost-based optimization. Production systems usually combine both.
 
-### Rule-based optimization
+### Rule-Based Optimization
 
-Rule-based optimizer áp dụng một tập phép biến đổi được xác định trước. Mỗi rule nhận một pattern của plan và thay bằng một pattern tương đương.
+A rule-based optimizer applies a predefined set of transformations. Each rule matches a plan pattern and replaces it with an equivalent pattern.
 
-Ví dụ:
+Example:
 
 ~~~text
 Filter(p, Filter(q, X))
@@ -265,7 +265,7 @@ Filter(p, Filter(q, X))
 Filter(p AND q, X)
 ~~~
 
-Hoặc đẩy Filter qua Project nếu có thể ánh xạ predicate an toàn:
+Or pushing `Filter` below `Project` when the predicate maps safely:
 
 ~~~text
 Filter(p, Project(a, b, X))
@@ -274,39 +274,39 @@ Filter(p, Project(a, b, X))
 Project(a, b, Filter(rewrite(p), X))
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Dễ giải thích.
-- Không phụ thuộc nhiều vào statistics.
-- Kết quả có thể xác định.
-- Phù hợp các rewrite có lợi ích rõ.
-- Dễ kiểm thử từng rule.
+- Easy to explain.
+- Does not rely heavily on statistics.
+- Deterministic outcomes.
+- Ideal for clearly beneficial rewrites.
+- Easy to unit test per rule.
 
-Hạn chế:
+Limitations:
 
-- Không luôn chọn được thuật toán tốt nhất.
-- Không biết kích thước dữ liệu thực tế.
-- Thứ tự áp dụng rule có thể ảnh hưởng kết quả.
-- Một số rewrite chỉ có lợi trong một số workload.
+- Does not always pick the best physical algorithm.
+- Lacks visibility into actual data sizes.
+- Rule application order can affect results.
+- Some rewrites help only under certain workloads.
 
-Rule-based thường phù hợp cho normalization và các phép rewrite mang tính đại số, trước khi cost-based planner lựa chọn physical plan.
+Rule-based optimization works well for normalization and algebraic rewrites before the cost-based planner picks physical plans.
 
-### Cost-based optimization
+### Cost-Based Optimization
 
-Cost-based optimizer ước lượng chi phí của các plan ứng viên rồi chọn plan có cost thấp nhất theo mô hình.
+A cost-based optimizer estimates the cost of candidate plans and chooses the plan with the lowest modeled cost.
 
-Chi phí có thể gồm:
+Cost factors may include:
 
-- Số lần đọc page hoặc record.
-- CPU để đánh giá predicate và expression.
-- Memory cho hash table, sort và intermediate result.
-- Network transfer giữa node.
-- Disk spill khi vượt memory.
-- Số remote round trip.
+- Pages or records read.
+- CPU cost for predicates and expressions.
+- Memory for hash tables, sorts, and intermediate results.
+- Network transfers across nodes.
+- Disk spills when exceeding memory.
+- Remote round trips.
 - Startup latency.
-- Chi phí serialization/deserialization.
+- Serialization/deserialization overhead.
 
-Một cost model đơn giản:
+A simple cost model:
 
 ~~~text
 TotalCost =
@@ -319,30 +319,30 @@ TotalCost =
   + SpillCost
 ~~~
 
-Đây là mô hình khái niệm. Engine thực tế cần hiệu chỉnh trọng số theo storage, runtime, workload và mục tiêu latency/throughput.
+This is conceptual. Real engines calibrate weights to storage, runtime, workload, and latency vs. throughput goals.
 
-Cost-based optimization có thể chọn plan tốt hơn khi có statistics, nhưng kết quả phụ thuộc chất lượng estimates. Nếu cardinality estimate sai nhiều, plan được chọn có thể rất tệ.
+Cost-based optimization chooses superior plans when statistics are good, yet quality depends heavily on estimates. Large cardinality estimation errors can yield terrible plans.
 
-### Kết hợp hai phương pháp
+### Combining Both Approaches
 
-Một pipeline phổ biến:
+A typical pipeline:
 
-1. Chuẩn hóa logical plan.
-2. Áp dụng các rewrite an toàn, có lợi ích rõ.
-3. Sinh các physical alternative.
-4. Ước lượng cardinality và cost.
-5. Chọn plan tốt nhất.
-6. Áp dụng physical refinement như parallelism hoặc memory strategy.
+1. Normalize the logical plan.
+2. Apply safe, clearly beneficial rewrites.
+3. Generate physical alternatives.
+4. Estimate cardinalities and costs.
+5. Pick the lowest-cost plan.
+6. Apply physical refinements such as parallelism or memory strategies.
 
-Không cần dùng cost search cho mọi rewrite. Một số rule chỉ làm plan gọn hơn và có thể được áp dụng trực tiếp.
+Not every rewrite needs cost-based search. Straightforward simplifications can be applied directly.
 
-## Các phép rewrite logic phổ biến
+## Common Logical Rewrites
 
-Logical rewrite biến đổi cây truy vấn mà không phụ thuộc vào thuật toán storage cụ thể. Mỗi rewrite phải bảo toàn kết quả theo semantics của DSL.
+Logical rewrites transform the query tree independently of concrete storage algorithms. Every rewrite must preserve results under DSL semantics.
 
-### Predicate pushdown
+### Predicate Pushdown
 
-Predicate pushdown đưa điều kiện lọc gần nguồn dữ liệu nhất có thể:
+Predicate pushdown moves filter conditions as close to the data source as possible:
 
 ~~~text
 Before:
@@ -358,13 +358,13 @@ Project
 Scan(Orders, pushedPredicate = status = "PAID")
 ~~~
 
-Nếu storage engine có thể lọc dữ liệu ngay khi đọc, ít record phải đi qua các operator phía trên. Điều này giảm I/O, memory và network.
+If the storage engine filters while scanning, fewer records flow up to parent operators, reducing I/O, memory, and network usage.
 
-Predicate không phải lúc nào cũng pushdown được. Điều kiện có thể chứa function chỉ chạy ở application, function không deterministic, cast không được backend hỗ trợ hoặc semantics null khác nhau.
+Not all predicates can be pushed down. Conditions may invoke application-only functions, non-deterministic functions, backend-unsupported casts, or differing null semantics.
 
-### Projection pushdown
+### Projection Pushdown
 
-Projection pushdown chỉ đọc những cột cần thiết:
+Projection pushdown reads only required columns:
 
 ~~~text
 Before:
@@ -376,60 +376,60 @@ After:
 Scan Orders(id, total)
 ~~~
 
-Đọc ít cột hơn có thể giảm page I/O, network transfer và memory, đặc biệt với columnar storage hoặc record có field lớn.
+Reading fewer columns lowers page I/O, network transfer, and memory—especially in columnar storage or wide-record schemas.
 
-Optimizer cần giữ các cột phụ phục vụ filter, join, group, order và expression, kể cả khi chúng không xuất hiện trong output cuối.
+The optimizer must still retain auxiliary columns referenced in filters, joins, grouping, ordering, or expressions even if omitted from final output.
 
-### Constant folding
+### Constant Folding
 
-Biểu thức chỉ chứa hằng số có thể được tính trước:
+Expressions involving only constants can be precomputed:
 
 ~~~text
 WHERE order.total > (100 * 10)
 ~~~
 
-có thể trở thành:
+becomes:
 
 ~~~text
 WHERE order.total > 1000
 ~~~
 
-Constant folding giảm công việc lúc chạy. Tuy nhiên, cần tôn trọng overflow, precision, timezone, error semantics và function có side effect. Không được tính trước một biểu thức mà ngôn ngữ định nghĩa chỉ được đánh giá khi nhánh tương ứng được thực thi.
+Constant folding reduces runtime work. However, it must respect overflow, precision, timezones, error semantics, and side-effecting functions. Never pre-evaluate an expression whose language semantics require evaluation only when its branch executes.
 
-### Constant propagation
+### Constant Propagation
 
-Nếu một predicate đã xác định giá trị của biểu thức, optimizer có thể dùng thông tin đó ở phần sau.
+If a predicate fixes an expression's value, the optimizer can propagate that knowledge downstream.
 
-Ví dụ:
+Example:
 
 ~~~text
 WHERE status = "PAID"
   AND status = "PENDING"
 ~~~
 
-Nếu equality và collation semantics cho thấy hai điều kiện mâu thuẫn, plan có thể trở thành EmptyResult. Cần thận trọng với nullable field, collation không phân biệt hoa thường hoặc phép so sánh có ba giá trị.
+When equality and collation semantics prove the two conditions contradict, the plan can collapse to `EmptyResult`. Be cautious with nullable fields, case-insensitive collations, or three-valued comparisons.
 
-### Simplification predicate
+### Predicate Simplification
 
-Một số biểu thức có thể được rút gọn:
+Expressions can be simplified:
 
 ~~~text
 WHERE isActive = true AND region = "APAC"
 ~~~
 
-có thể bỏ phép so sánh với true nếu semantics boolean và null cho phép. Các quy tắc như p AND TRUE = p chỉ hợp lệ khi mô hình logic của DSL bảo đảm điều đó.
+can drop `= true` when Boolean and null semantics permit. Rules like `p AND TRUE = p` hold only when the DSL's logic model guarantees them.
 
-### Join elimination
+### Join Elimination
 
-Nếu một join không đóng góp cột, predicate hoặc tính chất uniqueness cần thiết, có thể loại bỏ nó. Ví dụ, join đến bảng lookup chỉ để xác nhận tồn tại có thể được thay bằng semi-join hoặc bỏ đi nếu foreign key và constraint chứng minh kết quả không đổi.
+If a join contributes no needed columns, predicates, or uniqueness properties, it may be removed. For instance, joining a lookup table solely to verify existence can become a semi-join or be eliminated when foreign-key constraints prove the outcome unchanged.
 
-Không được loại bỏ join chỉ vì không lấy cột của bảng bên kia. Join có thể làm thay đổi số hàng khi quan hệ là one-to-many hoặc khi điều kiện lọc phụ thuộc bảng đó.
+Never drop a join solely because no columns from the other table are projected. A join can multiply rows in one-to-many relationships or filter rows via matching conditions.
 
-### Subquery decorrelation
+### Subquery Decorrelation
 
-Một correlated subquery có thể được chuyển thành join hoặc aggregate để tránh chạy lại subquery cho từng hàng.
+A correlated subquery can be rewritten into a join or aggregate to avoid re-running the subquery per row.
 
-Ví dụ:
+Example:
 
 ~~~text
 SELECT customer.id
@@ -441,7 +441,7 @@ WHERE EXISTS (
 )
 ~~~
 
-Có thể được chuyển thành semi-join:
+Can become a semi-join:
 
 ~~~text
 SemiJoin(
@@ -451,62 +451,62 @@ SemiJoin(
 )
 ~~~
 
-Decorrelate cần bảo toàn duplicate, null và semantics của EXISTS/IN. Không phải subquery nào cũng có thể chuyển đổi đơn giản.
+Decorrelation must preserve duplicates, nulls, and `EXISTS`/`IN` semantics. Not every subquery decorrelates trivially.
 
-### Limit pushdown
+### Limit Pushdown
 
-Nếu semantics cho phép, LIMIT có thể được đẩy xuống gần nguồn hoặc vào sort/index operator để giảm dữ liệu cần xử lý.
+When semantics permit, `LIMIT` can be pushed closer to sources or into sort/index operators to reduce processed data.
 
-Tuy nhiên, không được đẩy LIMIT qua operator có thể thay đổi thứ tự hoặc số hàng theo cách làm kết quả khác. Ví dụ, LIMIT trước ORDER BY thường không tương đương LIMIT sau ORDER BY.
+However, never push `LIMIT` past an operator that changes ordering or row counts in ways that alter results. For example, `LIMIT` before `ORDER BY` is not equivalent to `LIMIT` after `ORDER BY`.
 
-### Aggregate pushdown
+### Aggregate Pushdown
 
-Nếu nguồn dữ liệu hỗ trợ aggregate, engine có thể đẩy SUM, COUNT hoặc GROUP BY xuống storage/backend để giảm dữ liệu truyền về. Với distributed aggregation, có thể tính partial aggregate tại từng partition rồi merge kết quả.
+If a data source supports aggregation, the engine can push `SUM`, `COUNT`, or `GROUP BY` to storage/backend layers to shrink transferred data. In distributed aggregation, partial aggregates run per partition before merging.
 
-Cần biết hàm aggregate có thể kết hợp chính xác hay không. SUM và COUNT thường có thể dùng partial aggregation; median hoặc percentile có thể cần state lớn hoặc thuật toán xấp xỉ.
+Verify whether aggregate functions are accurately decomposable. `SUM` and `COUNT` support partial aggregation cleanly; `median` or percentiles may require large state or approximation algorithms.
 
-## Tối ưu hóa join
+## Join Optimization
 
-Join thường là phần tốn kém nhất trong truy vấn phân tích dữ liệu vì số hàng trung gian có thể tăng rất nhanh.
+Joins are often the costliest part of analytical queries because intermediate row counts can grow rapidly.
 
-### Join order
+### Join Order
 
-Với nhiều bảng, thứ tự join ảnh hưởng mạnh đến cardinality trung gian.
+Across multiple tables, join order heavily dictates intermediate cardinality.
 
-Ví dụ:
+Example:
 
 ~~~text
 A JOIN B JOIN C
 ~~~
 
-Có thể được thực hiện:
+Can execute as:
 
 ~~~text
 (A JOIN B) JOIN C
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 A JOIN (B JOIN C)
 ~~~
 
-Nếu A và B tạo ra tập trung gian rất lớn trong khi B và C có điều kiện lọc mạnh, thứ tự thứ hai có thể rẻ hơn.
+If `A` and `B` produce a massive intermediate set while `B` and `C` have a selective filter, the second order can be far cheaper.
 
-Optimizer dùng statistics để ước lượng kích thước từng bước và tìm join order tốt. Với N bảng, số thứ tự kết hợp có thể tăng theo cấp số nhân hoặc giai thừa tùy không gian tìm kiếm và ràng buộc.
+The optimizer uses statistics to estimate step sizes and pick a good join order. For $N$ tables, candidate combinations grow exponentially or factorially depending on the search space and constraints.
 
-### Cardinality của join
+### Join Cardinality
 
-Số hàng đầu ra phụ thuộc:
-- Số hàng mỗi input.
-- Số giá trị distinct của join key.
-- Phân bố key.
-- Null và duplicate.
+Output row count depends on:
+- Input row counts.
+- Number of distinct values (NDV) on join keys.
+- Key distributions.
+- Nulls and duplicates.
 - Join type.
-- Predicate bổ sung.
-- Constraint như primary key và foreign key.
+- Additional predicates.
+- Constraints such as primary and foreign keys.
 
-Ước lượng đơn giản cho equi-join có thể dùng số distinct value:
+A basic heuristic for equi-joins uses distinct value counts:
 
 ~~~text
 EstimatedJoinRows ≈
@@ -514,186 +514,186 @@ EstimatedJoinRows ≈
   / max(NDV(A.key), NDV(B.key))
 ~~~
 
-Đây chỉ là heuristic. Nó giả định phân bố tương đối đồng đều và độc lập; dữ liệu skew hoặc correlation giữa các cột có thể khiến estimate sai.
+This is only a heuristic. It assumes roughly uniform distributions and independence; skewed data or correlated columns can skew estimates badly.
 
-### Nested-loop join
+### Nested-Loop Join
 
-Nested-loop join duyệt một input và tìm hàng phù hợp trong input còn lại. Nó phù hợp khi một phía rất nhỏ hoặc có index lookup hiệu quả.
+Nested-loop join iterates one input and searches for matching rows in the other. It fits when one side is very small or supports fast index lookups.
 
-Chi phí có thể tăng mạnh nếu phải quét toàn bộ inner input cho từng row outer. Index nested-loop join giảm chi phí khi inner key có index.
+Costs spike if the engine scans the entire inner input for every outer row. Index nested-loop joins cut costs when the inner key is indexed.
 
-### Hash join
+### Hash Join
 
-Hash join xây hash table từ một input, sau đó probe bằng input còn lại. Nó thường phù hợp với equi-join khi một phía có kích thước vừa đủ để giữ trong memory.
+Hash join builds a hash table from one input and probes it with the other. It fits equi-joins well when one side fits comfortably in memory.
 
-Cần chọn build side hợp lý, thường là phía nhỏ hơn theo ước lượng. Nếu hash table vượt memory, engine có thể partition và spill ra disk, làm chi phí tăng đáng kể.
+Pick the build side carefully—typically the smaller estimated input. If the hash table exceeds memory, the engine partitions and spills to disk, driving costs up sharply.
 
-### Merge join
+### Merge Join
 
-Merge join cần hai input được sắp xếp theo join key. Nó duyệt hai dãy theo thứ tự để tìm cặp phù hợp. Nếu dữ liệu đã có ordering phù hợp, merge join có thể hiệu quả; nếu phải sort cả hai input, tổng chi phí cần được so sánh với hash join.
+Merge join requires both inputs sorted by join key and scans both streams in lockstep. When inputs already share the required ordering, merge join can be very fast; when both inputs require sorting, compare total cost against hash join.
 
-### Semi-join và anti-join
+### Semi-Join and Anti-Join
 
-Semi-join chỉ cần biết có ít nhất một hàng khớp; anti-join tìm hàng không có đối tác phù hợp. Chúng phù hợp với EXISTS, NOT EXISTS hoặc một số dạng IN.
+Semi-joins check only whether at least one matching row exists; anti-joins find rows with zero matching partners. They fit `EXISTS`, `NOT EXISTS`, and certain `IN` forms.
 
-Dùng semi-join thay cho join thông thường có thể tránh tạo duplicate không cần thiết. Nhưng NOT IN có semantics khác NOT EXISTS khi subquery chứa NULL; optimizer phải giữ đúng semantics của DSL.
+Using semi-joins instead of plain joins avoids unintended duplicate rows. However, `NOT IN` differs from `NOT EXISTS` when subqueries can yield `NULL`; the optimizer must uphold exact DSL semantics.
 
-## Statistics và cardinality estimation
+## Statistics and Cardinality Estimation
 
-Cost-based optimizer cần ước lượng số hàng, số giá trị distinct, phân bố và kích thước dữ liệu.
+Cost-based optimizers rely on estimates of row counts, distinct values, distributions, and data sizes.
 
-### Table statistics
+### Table Statistics
 
-Các thông tin phổ biến:
+Common statistics include:
 
 - Row count.
-- Page count hoặc byte size.
+- Page count or byte size.
 - Average row width.
-- Number of distinct values.
+- Number of distinct values (NDV).
 - Null fraction.
-- Minimum và maximum.
-- Histogram phân bố giá trị.
-- Correlation giữa các cột.
+- Minimum and maximum values.
+- Value distribution histograms.
+- Cross-column correlation.
 - Index selectivity.
 
-Statistics có thể được thu thập khi nạp dữ liệu, qua analyze command hoặc cập nhật định kỳ.
+Statistics can be gathered during ingestion, via analyze commands, or on periodic schedules.
 
-### Column statistics
+### Column Statistics
 
-Giả sử cột status có 100 triệu record nhưng chỉ ba giá trị. Predicate status = "PAID" có thể chọn phần lớn dữ liệu nếu PAID chiếm 90%, hoặc chỉ một phần nhỏ nếu chiếm 2%.
+Suppose `status` across 100 million records has only three values. `status = "PAID"` might match 90% of data if `PAID` dominates, or 2% if rare.
 
-Chỉ biết NDV bằng 3 không đủ để ước lượng selectivity chính xác. Histogram hoặc most-common-values statistics có thể giúp.
+Knowing only `NDV = 3` is insufficient for accurate selectivity estimates. Histograms or most-common-value lists improve accuracy.
 
-### Correlation giữa predicate
+### Correlation Between Predicates
 
-Giả sử country và currency có quan hệ gần như xác định. Nếu optimizer giả định độc lập, xác suất country = VN AND currency = VND có thể bị ước lượng sai.
+Suppose `country` and `currency` are nearly functionally dependent. If the optimizer assumes independence, the selectivity of `country = VN AND currency = VND` will be underestimated.
 
-Extended statistics hoặc multi-column histogram có thể cải thiện estimate. Tuy nhiên, thu thập và lưu statistics phức tạp hơn, cần cân nhắc chi phí.
+Extended statistics or multi-column histograms improve estimates, at the cost of higher collection and storage overhead.
 
-### Statistics lỗi thời
+### Stale Statistics
 
-Dữ liệu thay đổi theo thời gian. Row count và histogram cũ có thể dẫn đến plan không còn phù hợp.
+Data evolves over time. Outdated row counts and histograms can steer the planner toward poor plans.
 
-Hệ thống có thể:
-- Refresh theo lịch.
-- Refresh sau khi dữ liệu thay đổi vượt ngưỡng.
-- Dùng adaptive statistics.
-- Ghi nhận statistics age.
-- Cảnh báo khi estimate và actual row count chênh lệch lớn.
+Systems can:
+- Refresh on a schedule.
+- Refresh once mutations exceed a threshold.
+- Use adaptive statistics.
+- Track statistics age.
+- Alert when estimated and actual row counts diverge sharply.
 
-### Ước lượng sai và hậu quả
+### Estimation Errors and Consequences
 
-Một estimate sai ở đầu cây có thể lan truyền đến nhiều operator. Optimizer có thể chọn nested loop cho một input lớn hoặc hash join quá lớn so với memory.
+An early estimation error propagates up the plan tree. The optimizer might pick a nested loop over a huge input or build an oversized hash table that spills.
 
-Explain Analyze nên hiển thị estimated rows và actual rows để tìm điểm lệch đầu tiên trong plan.
+`Explain Analyze` should display both estimated and actual rows to pinpoint the first operator where estimates diverged.
 
-## Index và access path selection
+## Indexes and Access Path Selection
 
-Index là cấu trúc phụ giúp tìm dữ liệu mà không phải quét toàn bộ nguồn. Optimizer quyết định có dùng index hay không dựa trên selectivity, cost, ordering và coverage.
+An index is an auxiliary structure enabling lookups without scanning the entire source. The optimizer decides whether to use an index based on selectivity, cost, ordering, and column coverage.
 
-### B-tree index
+### B-Tree Indexes
 
-B-tree phù hợp với equality và range predicate trên key được index, ví dụ:
+B-trees fit equality and range predicates on indexed keys, such as:
 
 ~~~text
 WHERE createdAt >= DATE("2026-01-01")
   AND createdAt < DATE("2027-01-01")
 ~~~
 
-Composite index có thứ tự cột. Index trên (customerId, createdAt) có thể hỗ trợ truy vấn lọc customerId và sắp xếp createdAt, nhưng không nhất thiết hiệu quả cho truy vấn chỉ lọc createdAt nếu key prefix không phù hợp.
+Composite indexes are column-ordered. An index on `(customerId, createdAt)` supports filtering by `customerId` and sorting by `createdAt`, but may not efficiently serve queries filtering solely on `createdAt` if the leading key prefix is absent.
 
-### Hash index
+### Hash Indexes
 
-Hash index có thể phù hợp với equality lookup, nhưng thường không hỗ trợ range scan hoặc ordering như B-tree. Khả năng thực tế phụ thuộc storage engine.
+Hash indexes excel at equality lookups, though they typically do not support range scans or ordering like B-trees. Exact capabilities depend on the storage engine.
 
-### Covering index
+### Covering Indexes
 
-Một covering index chứa đủ key và field cần đọc, giúp truy vấn không phải truy cập row storage cho từng kết quả.
+A covering index stores both keys and all queried fields, letting the engine answer queries without fetching base table rows.
 
-Ví dụ truy vấn lấy customerId, createdAt, total và lọc theo status có thể được phục vụ bởi index phù hợp nếu các field cần thiết đều có trong index.
+For instance, a query reading `customerId`, `createdAt`, and `total` while filtering on `status` can be satisfied directly from a suitable covering index if it includes those columns.
 
-### Bitmap và specialized index
+### Bitmap and Specialized Indexes
 
-Bitmap index có thể hiệu quả cho cột có cardinality thấp trong một số hệ thống phân tích. Full-text, spatial, inverted hoặc vector index hỗ trợ loại predicate đặc thù. Optimizer cần biết capability và cost model của từng loại.
+Bitmap indexes can accelerate low-cardinality columns in analytical engines. Full-text, spatial, inverted, and vector indexes serve specialized predicates. The optimizer needs each index type's capabilities and cost model.
 
-### Index không phải luôn tốt hơn scan
+### Indexes Are Not Always Better Than Scans
 
-Nếu predicate chọn 70% bảng, index lookup có thể tạo nhiều random I/O hơn full scan. Nếu bảng nhỏ, full scan có thể rẻ hơn chi phí mở index. Optimizer cần so sánh các access path dựa trên data size và storage characteristics.
+If a predicate selects 70% of a table, index lookups can incur more random I/O than a sequential scan. On tiny tables, full scans can be cheaper than traversing index pages. The optimizer must weigh access paths using data size and storage characteristics.
 
-### Partition pruning
+### Partition Pruning
 
-Nếu dữ liệu partition theo ngày và truy vấn có filter ngày rõ, optimizer có thể loại bỏ partition không liên quan:
+If data is partitioned by date and a query includes a clear date filter, the optimizer can skip irrelevant partitions:
 
 ~~~text
 WHERE createdAt >= "2026-10-01"
   AND createdAt < "2026-11-01"
 ~~~
 
-Partition pruning giảm lượng dữ liệu đọc. Predicate cần đủ rõ và có thể được chuyển thành điều kiện trên partition key. Function hoặc cast không phù hợp quanh key có thể cản trở pruning.
+Partition pruning shrinks data read. Predicates must be clean enough to translate into bounds on partition keys; functions or incompatible casts around keys can block pruning.
 
-## Predicate ordering và evaluation
+## Predicate Ordering and Evaluation
 
-Một số hệ thống thực thi nhiều điều kiện theo thứ tự. Nếu một predicate rẻ và chọn lọc cao, đánh giá nó sớm có thể giảm số record phải đi qua predicate đắt.
+Some engines evaluate multiple conditions sequentially. Evaluating cheap, highly selective predicates early reduces records passed to expensive predicates.
 
-Ví dụ:
+Example:
 
 ~~~text
 WHERE status = "PAID"
   AND expensiveRiskScore(customerId) > 0.8
 ~~~
 
-Nếu status loại bỏ phần lớn record, engine có thể đánh giá expensiveRiskScore trên tập nhỏ hơn. Tuy nhiên, đổi thứ tự chỉ hợp lệ khi expression không có side effect và semantics của lỗi/short-circuit cho phép.
+If `status` eliminates most rows, `expensiveRiskScore` runs far less often. However, reordering is valid only when expressions lack side effects and error/short-circuit semantics allow it.
 
-### Predicate selectivity
+### Predicate Selectivity
 
-Selectivity là tỷ lệ hàng vượt qua điều kiện. Predicate có selectivity 0.01 giữ khoảng 1% dữ liệu; predicate có selectivity 0.9 giữ khoảng 90%.
+Selectivity is the fraction of rows passing a filter. A predicate with selectivity `0.01` retains ~1% of data; one with `0.9` retains ~90%.
 
-Optimizer có thể ưu tiên predicate rẻ, có selectivity cao, nhưng chi phí function và khả năng pushdown cũng cần được xét. Không nên chỉ sắp xếp theo selectivity nếu việc đánh giá predicate có thể gây lỗi hoặc tác dụng phụ.
+The optimizer can prioritize cheap, selective predicates while weighing function cost and pushdown eligibility. Never reorder purely by selectivity if predicate evaluation can trigger errors or side effects.
 
-### Short-circuit semantics
+### Short-Circuit Semantics
 
-Nếu DSL quy định AND dùng short-circuit, vế phải có thể không được đánh giá khi vế trái false. Reordering hai vế có thể thay đổi exception hoặc side effect.
+If the DSL specifies short-circuiting for `AND`, the right operand may not execute when the left operand is false. Swapping them can alter exceptions or side effects.
 
-Nếu DSL định nghĩa biểu thức truy vấn là pure và không quan sát thứ tự evaluation, optimizer có nhiều tự do hơn. Tính purity cần được xác định bởi language semantics, không suy ra từ tên function.
+If the DSL defines query expressions as pure with unspecified evaluation order, the optimizer has wider latitude. Purity must be grounded in language semantics, not guessed from function names.
 
-### Three-valued logic
+### Three-Valued Logic
 
-Trong SQL-like DSL, predicate có thể trả về TRUE, FALSE hoặc UNKNOWN khi có NULL. Các luật Boolean hai giá trị không phải lúc nào cũng áp dụng trực tiếp.
+In SQL-like DSLs, predicates can evaluate to `TRUE`, `FALSE`, or `UNKNOWN` when `NULL` appears. Two-valued Boolean identities do not always apply directly.
 
-Ví dụ:
+Example:
 
 ~~~text
 NULL = 5
 ~~~
 
-có thể cho UNKNOWN. Filter thường chỉ giữ TRUE, nhưng NOT, IN, BETWEEN và join condition cần tuân theo cùng mô hình logic.
+may yield `UNKNOWN`. Filters usually keep only `TRUE`, and `NOT`, `IN`, `BETWEEN`, and join conditions must obey the same logic model.
 
-Optimizer phải dùng truth table phù hợp để rewrite. Không thể tùy tiện biến NOT IN thành anti-join nếu có khả năng NULL làm kết quả khác.
+Optimizers must use matching truth tables for rewrites. Never turn `NOT IN` blindly into an anti-join when `NULL` values can alter outcomes.
 
-## Tối ưu hóa projection, sorting và aggregation
+## Optimizing Projection, Sorting, and Aggregation
 
-Ngoài filter và join, các operator tiêu tốn dữ liệu trung gian lớn cũng cần được tối ưu.
+Beyond filters and joins, operators handling large intermediate sets also need optimization.
 
-### Projection pruning
+### Projection Pruning
 
-Optimizer loại bỏ cột không cần thiết khỏi các node phía dưới. Một cột vẫn phải được giữ nếu dùng trong predicate, join key, grouping, ordering hoặc expression được tính sau đó.
+The optimizer removes unneeded columns from lower plan nodes, retaining columns used in predicates, join keys, grouping, sorting, or downstream expressions.
 
-### Top-N optimization
+### Top-N Optimization
 
-Truy vấn:
+The query:
 
 ~~~text
 ORDER BY total DESC
 LIMIT 10
 ~~~
 
-không nhất thiết phải sort toàn bộ hàng. Engine có thể dùng top-N heap giữ 10 phần tử tốt nhất, giảm bộ nhớ từ O(N) xuống gần O(K) với K là limit, dù vẫn cần đọc các candidate liên quan.
+does not always need to sort every row. The engine can maintain a top-N heap of 10 elements, reducing memory from $O(N)$ to roughly $O(K)$ where $K$ is the limit, though candidate rows must still be read.
 
-Nếu có index theo total, engine có thể đọc theo thứ tự và dừng sớm khi đủ kết quả, tùy predicate và consistency.
+With an index on `total`, the engine can scan in order and stop early once enough rows match, subject to predicates and consistency.
 
-### Partial aggregation
+### Partial Aggregation
 
-Trong hệ thống phân tán, mỗi partition có thể tính partial sum/count rồi gửi state nhỏ hơn để merge:
+In distributed systems, each partition can compute partial sums or counts and send compact states for merging:
 
 ~~~text
 Partition 1 -> Partial Aggregate --\
@@ -701,19 +701,19 @@ Partition 2 -> Partial Aggregate ---+--> Final Aggregate
 Partition 3 -> Partial Aggregate --/
 ~~~
 
-Cách này giảm dữ liệu truyền qua network. Cần bảo đảm aggregate state có thể kết hợp và kết quả giữ precision theo semantics.
+This shrinks network traffic. Aggregate states must be associative/mergeable and preserve precision per semantics.
 
-### Streaming aggregation
+### Streaming Aggregation
 
-Nếu input đã được sắp xếp theo group key, engine có thể tính aggregate theo từng nhóm mà không cần hash table lớn. Nếu không có ordering, hash aggregate có thể phù hợp hơn nhưng cần memory hoặc spill strategy.
+If inputs arrive sorted by grouping keys, the engine can aggregate group by group without building a large hash table. Without ordering, hash aggregation is generally preferred, backed by memory budgets or disk spill strategies.
 
 ### DISTINCT
 
-DISTINCT có thể dùng hash set hoặc sort-based deduplication. Nếu input đã unique theo constraint hoặc key, optimizer có thể loại bỏ DISTINCT khi chứng minh được điều đó.
+`DISTINCT` can use hash sets or sort-based deduplication. When constraints or keys guarantee uniqueness, the optimizer can eliminate `DISTINCT` altogether.
 
-## Subquery, CTE và materialization
+## Subqueries, CTEs, and Materialization
 
-DSL truy vấn có thể hỗ trợ subquery hoặc common table expression (CTE) để tổ chức logic.
+Query DSLs may support subqueries or common table expressions (CTEs) for structuring logic.
 
 ~~~text
 WITH paidOrders AS (
@@ -725,33 +725,33 @@ WHERE total > 100000
 SELECT id, total
 ~~~
 
-Optimizer có thể inline CTE vào plan hoặc materialize kết quả trung gian.
+The optimizer can inline CTEs into the plan or materialize intermediate results.
 
 ### Inlining
 
-Inlining thay reference đến CTE bằng plan của CTE. Nó có thể cho phép predicate pushdown và join reorder qua ranh giới CTE.
+Inlining substitutes CTE references with the CTE's plan, enabling predicate pushdown and join reordering across CTE boundaries.
 
-Nhược điểm là nếu CTE được dùng nhiều lần, inlining có thể lặp công việc hoặc làm plan phình lớn.
+The downside is that if a CTE is referenced multiple times, inlining can duplicate computation or bloat the plan.
 
 ### Materialization
 
-Materialization tính CTE một lần và lưu kết quả tạm để nhiều consumer dùng lại. Nó hữu ích khi CTE đắt và được tham chiếu nhiều lần, nhưng tạo chi phí ghi/đọc intermediate data và có thể ngăn một số rewrite.
+Materialization computes the CTE once and caches intermediate output for multiple consumers. It helps when the CTE is expensive and reused often, at the cost of intermediate writes/reads and blocking certain cross-boundary rewrites.
 
-### Materialization boundary
+### Materialization Boundaries
 
-Một DSL có thể cung cấp hint hoặc keyword để yêu cầu materialization. Cần quy định đây là bắt buộc hay chỉ là gợi ý. Nếu user yêu cầu materialize để bảo đảm snapshot hoặc semantics, optimizer phải tôn trọng hợp đồng đó.
+A DSL can offer hints or keywords requesting materialization. Specify whether this is a hint or a hard contract. If users rely on materialization for snapshot isolation or semantics, the optimizer must honor that contract.
 
-### Recursive query
+### Recursive Queries
 
-Recursive CTE hoặc graph traversal có thể tạo lượng dữ liệu lớn. Optimizer cần xem termination condition, maximum depth, duplicate handling và cycle detection. Không được rewrite làm thay đổi thứ tự hoặc semantics của recursion nếu DSL quy định rõ.
+Recursive CTEs or graph traversals can generate vast volumes of data. Optimizers must enforce termination conditions, maximum depth, duplicate handling, and cycle detection. Never rewrite recursion in ways that alter ordering or traversal semantics when specified by the DSL.
 
-## Tối ưu hóa cho backend và nguồn dữ liệu khác nhau
+## Optimizing Across Diverse Backends and Data Sources
 
-Một query DSL có thể chạy trên relational database, document store, search engine, data lake hoặc API. Mỗi backend hỗ trợ operator và cost khác nhau.
+A query DSL may target relational databases, document stores, search engines, data lakes, or APIs, each with unique operators and cost profiles.
 
-### Capability-aware planning
+### Capability-Aware Planning
 
-Backend có thể công bố capability:
+Backends can advertise capabilities:
 
 ~~~text
 BackendCapabilities
@@ -765,30 +765,30 @@ BackendCapabilities
   maxInListSize
 ~~~
 
-Optimizer chỉ push operator khi backend hỗ trợ semantics tương đương. Nếu backend không hỗ trợ một function, phần đó có thể được thực thi ở application layer sau khi dữ liệu được đọc về.
+The optimizer pushes an operator down only when the backend supports matching semantics. Unsupported functions can run in the application layer after fetching data.
 
-### Remote query pushdown
+### Remote Query Pushdown
 
-Đẩy filter, projection hoặc aggregate đến nguồn remote có thể giảm network transfer. Nhưng remote backend có thể dùng collation, timezone, null semantics hoặc decimal behavior khác DSL.
+Pushing filters, projections, or aggregates to remote sources cuts network traffic. However, remote backends may differ in collation, timezones, null semantics, or decimal precision.
 
-Cần có compatibility mapping cho operator và kiểu dữ liệu. Nếu semantics không tương đương, optimizer phải giữ operator ở local layer hoặc dùng adapter để chuẩn hóa.
+Maintain compatibility mappings for operators and types. When semantics diverge, keep the operator local or use an adapter to normalize behavior.
 
-### Federated query
+### Federated Queries
 
-Khi join nhiều nguồn, cost model cần xem:
-- Chi phí truy cập từng nguồn.
-- Network latency và bandwidth.
-- Khả năng pushdown.
-- Kích thước dữ liệu sau filter.
-- Nơi đặt dữ liệu.
-- Quyền và credential theo nguồn.
-- Consistency giữa các nguồn.
+When joining across sources, cost models must account for:
+- Per-source access cost.
+- Network latency and bandwidth.
+- Pushdown capabilities.
+- Post-filter data sizes.
+- Data placement.
+- Per-source permissions and credentials.
+- Cross-source consistency.
 
-Có thể chọn đưa tập nhỏ từ nguồn A sang nguồn B để join, hoặc lấy dữ liệu về coordinator. Lựa chọn phụ thuộc dữ liệu và capability thực tế.
+The engine might ship a small set from source A to source B for joining, or pull data to a coordinator, depending on actual sizes and capabilities.
 
-### Backend-specific optimizer
+### Backend-Specific Optimizers
 
-Một kiến trúc tốt có thể có logical optimizer dùng chung và physical planner riêng cho từng backend:
+A clean architecture shares a logical optimizer while delegating physical planning per backend:
 
 ~~~text
 Query DSL
@@ -803,11 +803,11 @@ Shared Logical Rewrites
    +--> In-memory Engine Planner
 ~~~
 
-Cách này giữ semantics chung trong logical layer nhưng cho phép mỗi backend dùng access path và thuật toán phù hợp.
+This keeps shared semantics in the logical layer while letting each backend pick optimal access paths and algorithms.
 
-## Parameterization và prepared query
+## Parameterization and Prepared Queries
 
-Nhiều truy vấn được thực hiện lặp lại với các giá trị khác nhau:
+Many queries run repeatedly with varying inputs:
 
 ~~~text
 FROM Orders
@@ -816,75 +816,75 @@ WHERE customerId = :customerId
 SELECT id, total
 ~~~
 
-Parameterization tách cấu trúc truy vấn khỏi dữ liệu cụ thể. Nó giúp tái sử dụng plan, giảm chi phí parse/plan và tránh nối chuỗi tạo query không an toàn.
+Parameterization separates query structure from concrete values, enabling plan reuse, lowering parse/plan overhead, and preventing unsafe string concatenation.
 
-### Prepared plan
+### Prepared Plans
 
-Một prepared query có thể được parse và optimize một lần, sau đó bind parameter ở mỗi lần thực thi. Tuy nhiên, parameter value có thể ảnh hưởng selectivity và plan tốt nhất.
+A prepared query can be parsed and optimized once, then executed repeatedly with bound parameters. However, parameter values can dramatically alter selectivity and optimal plans.
 
-Nếu customerId thường có rất ít hàng nhưng một số customer có hàng triệu order, cùng một generic plan có thể không phù hợp cho mọi giá trị.
+If most customers have few orders while one customer has millions, a single generic plan may not fit all values.
 
-### Parameter-sensitive planning
+### Parameter-Sensitive Planning
 
-Một số engine dùng parameter-sensitive plan, adaptive plan hoặc re-optimization khi giá trị parameter làm thay đổi cardinality đáng kể.
+Some engines use parameter-sensitive plans, adaptive plans, or re-optimization when parameter values swing cardinality heavily.
 
-Cần cân bằng chi phí tối ưu lại với lợi ích runtime. Không nên cache plan chỉ theo query text nếu schema, statistics, role, backend hoặc parameter class có ảnh hưởng.
+Balance re-optimization cost against runtime savings. Never cache plans solely by query text if schemas, statistics, roles, backends, or parameter classes affect plan validity.
 
-### Query parameter và injection
+### Query Parameters and Injection
 
-Giá trị người dùng nên được bind như parameter, không ghép vào source DSL bằng string concatenation. Với các phần cấu trúc như tên cột hoặc sort direction, cần resolve qua schema và allowlist vì chúng thường không thể bind như literal value.
+User values should always bind as parameters rather than concatenating into DSL source. Structural elements such as column names or sort directions must resolve through schemas and allowlists because they typically cannot bind as value literals.
 
-## Plan cache và result cache
+## Plan Caches and Result Caches
 
-Cache có thể được dùng ở nhiều tầng, nhưng cần phân biệt nội dung được cache và điều kiện hợp lệ.
+Caching can operate at multiple layers, provided cached artifacts and invalidation conditions are clearly separated.
 
-### Parse cache
+### Parse Cache
 
-Lưu AST hoặc normalized query model cho query text giống nhau. Cache key cần bao gồm language version, grammar version và các tùy chọn parse có ảnh hưởng.
+Stores ASTs or normalized query models for identical query texts. Cache keys must include language version, grammar version, and relevant parse options.
 
-### Plan cache
+### Plan Cache
 
-Lưu logical hoặc physical plan. Key có thể cần bao gồm:
+Stores logical or physical plans. Keys may need to include:
 - Normalized query shape.
 - Schema version.
-- Statistics epoch hoặc plan invalidation version.
+- Statistics epoch or plan invalidation version.
 - Backend capabilities.
-- Security context hoặc role nếu ảnh hưởng đến plan.
-- Parameter type và parameter-sensitive class.
-- Session options có tác động đến semantics.
+- Security context or role if plan-dependent.
+- Parameter types and parameter-sensitive classes.
+- Session options affecting semantics.
 
-Khi index, schema hoặc statistics thay đổi, plan có thể cần invalidation hoặc revalidation.
+When indexes, schemas, or statistics change, cached plans require invalidation or revalidation.
 
-### Result cache
+### Result Cache
 
-Lưu kết quả truy vấn. Cache result khó hơn vì dữ liệu nguồn có thể thay đổi, quyền người dùng khác nhau và truy vấn có thể chứa function phụ thuộc thời gian.
+Stores query outputs. Result caching is trickier because source data changes, user permissions vary, and queries may invoke time-dependent functions.
 
-Cần xác định:
+Define:
 - TTL.
-- Data version hoặc invalidation event.
-- Security partition.
-- Parameter key.
-- Determinism của function.
-- Kích thước tối đa.
-- Hành vi khi cache stale.
+- Data version or invalidation events.
+- Security partitioning.
+- Parameter keys.
+- Function determinism.
+- Maximum cache size.
+- Stale-cache behavior.
 
-Không nên dùng result cache cho query chứa current time, random function hoặc dữ liệu nhạy cảm nếu không có semantics và policy rõ.
+Do not cache results for queries involving current time, randomness, or sensitive data without explicit semantics and policies.
 
-### Cache stampede
+### Cache Stampedes
 
-Nhiều request cùng miss một key có thể đồng thời thực hiện cùng truy vấn đắt. Có thể dùng single-flight, request coalescing hoặc lock có giới hạn. Cần tránh một request giữ lock quá lâu làm nghẽn các request khác.
+Multiple concurrent requests missing the same key can simultaneously run the same expensive query. Use single-flight execution, request coalescing, or bounded locking—ensuring one slow request does not hold locks long enough to starve others.
 
-## Tối ưu hóa truy vấn phân tán
+## Distributed Query Optimization
 
-Trong hệ thống phân tán, chi phí network, data movement và synchronization có thể lớn hơn CPU tại một node.
+In distributed systems, network cost, data movement, and synchronization often outweigh single-node CPU time.
 
-### Data locality
+### Data Locality
 
-Ưu tiên thực hiện filter và aggregate gần nơi dữ liệu được lưu để giảm lượng truyền đi. Một query coordinator có thể chọn node thực thi dựa trên partition locality.
+Execute filters and aggregates close to where data resides to cut data movement. A query coordinator can schedule execution based on partition locality.
 
-### Exchange và shuffle
+### Exchange and Shuffle
 
-Một số operator cần dữ liệu có cùng key nằm trên cùng partition. Ví dụ distributed hash join hoặc group by có thể yêu cầu shuffle.
+Operators requiring matching keys on the same partition—such as distributed hash joins or `group by`—trigger shuffles:
 
 ~~~text
 Input partitions
@@ -899,79 +899,79 @@ Network exchange
 Local join on each worker
 ~~~
 
-Shuffle có thể chiếm nhiều network và disk I/O. Optimizer cần ước lượng bytes truyền, skew và số partition.
+Shuffling consumes heavy network bandwidth and disk I/O. The optimizer must estimate transferred bytes, skew, and partition counts.
 
-### Broadcast join
+### Broadcast Joins
 
-Nếu một phía rất nhỏ, engine có thể broadcast nó đến mọi worker thay vì shuffle cả hai phía. Cần giới hạn kích thước broadcast để tránh nhân bản dữ liệu lớn vào mọi node.
+When one side is very small, the engine can broadcast it to every worker instead of shuffling both sides. Cap broadcast size to avoid replicating large datasets across every node.
 
-### Data skew
+### Data Skew
 
-Một số key có thể xuất hiện nhiều hơn hẳn phần còn lại. Hash partition theo key khi đó tạo một partition quá lớn, gây straggler.
+Certain keys can occur far more frequently than others, creating oversized hash partitions and straggler workers.
 
-Có thể dùng skew detection, salting, adaptive repartition hoặc xử lý riêng hot key. Những kỹ thuật này cần giữ đúng kết quả và không tạo duplicate ngoài ý muốn.
+Techniques include skew detection, salting, adaptive repartitioning, and special hot-key handling—while preserving exact results without accidental duplicates.
 
-### Adaptive query execution
+### Adaptive Query Execution
 
-Một số engine có thể quan sát cardinality thực tế khi chạy và điều chỉnh plan giữa chừng, ví dụ đổi join strategy hoặc số partition.
+Some engines monitor actual cardinalities mid-flight and adjust plans dynamically, switching join strategies or partition counts.
 
-Adaptive execution có thể xử lý estimate sai, nhưng làm tăng độ phức tạp của runtime. Explain Analyze cần cho thấy plan ban đầu và các thay đổi thực tế để người vận hành hiểu kết quả.
+Adaptive execution mitigates bad estimates at the cost of runtime complexity. `Explain Analyze` must report both initial plans and runtime adjustments so operators can interpret behavior.
 
-## Giữ nguyên semantics khi tối ưu
+## Preserving Semantics During Optimization
 
-Một rewrite chỉ hợp lệ nếu giữ hành vi theo semantics của DSL. Tương đương đại số không đủ nếu ngôn ngữ có side effect, lỗi quan sát được hoặc quy tắc evaluation đặc biệt.
+A rewrite is valid only if it preserves DSL semantics. Pure algebraic equivalence does not suffice when a language has side effects, observable errors, or special evaluation rules.
 
-### Null và three-valued logic
+### Nulls and Three-Valued Logic
 
-Các phép so sánh với NULL có thể trả về UNKNOWN. Filter thường chỉ giữ TRUE. Rewrite của NOT, IN, NOT IN, equality và outer join phải giữ đúng logic này.
+Comparisons with `NULL` can return `UNKNOWN`. Filters usually retain only `TRUE`. Rewrites involving `NOT`, `IN`, `NOT IN`, equality, and outer joins must uphold this logic.
 
-Ví dụ, NOT IN với tập chứa NULL có thể khác NOT EXISTS. Optimizer cần mô hình hóa semantics thay vì thay pattern theo cú pháp đơn thuần.
+For example, `NOT IN` over a set containing `NULL` differs from `NOT EXISTS`. The optimizer must model semantics explicitly instead of blindly swapping syntactic patterns.
 
-### Duplicate và bag semantics
+### Duplicates and Bag Semantics
 
-Một số DSL dùng set semantics, loại duplicate mặc định; số khác dùng bag semantics, giữ số lần xuất hiện. Join, union, distinct elimination và aggregation có thể khác kết quả tùy semantics.
+Some DSLs use set semantics, stripping duplicates by default; others use bag semantics, preserving multiplicities. Joins, unions, distinct elimination, and aggregations behave differently depending on the model.
 
-Không được loại DISTINCT nếu chưa chứng minh input unique. Không được đổi UNION ALL thành UNION vì nó làm mất duplicate.
+Never drop `DISTINCT` unless input uniqueness is proven. Never rewrite `UNION ALL` to `UNION`, as doing so removes duplicates.
 
 ### Ordering
 
-Quan hệ dữ liệu thường không có thứ tự mặc định. Nếu DSL chỉ bảo đảm ordering khi có ORDER BY, optimizer có thể thay đổi thứ tự nội bộ trước đó. Nhưng khi LIMIT, OFFSET hoặc window function liên quan đến thứ tự, cần bảo toàn đúng ordering contract.
+Datasets usually have no default order. If the DSL guarantees ordering only with `ORDER BY`, the optimizer can reorder internal steps beforehand. However, when `LIMIT`, `OFFSET`, or window functions rely on order, the ordering contract must be preserved.
 
-Không được đẩy LIMIT qua một operator nếu thứ tự kết quả có thể thay đổi.
+Never push `LIMIT` past an operator that can alter result order.
 
-### Volatile và side-effecting functions
+### Volatile and Side-Effecting Functions
 
-Function như random(), currentTimestamp(), sequenceNext() hoặc function gọi service ngoài có thể cho kết quả khác nhau giữa các lần đánh giá.
+Functions like `random()`, `currentTimestamp()`, `sequenceNext()`, or external service calls can return different results across evaluations.
 
-Optimizer không được tự ý:
-- Tính function volatile một lần thay vì nhiều lần.
-- Đánh giá expression sớm hơn.
-- Đổi thứ tự evaluation nếu có side effect.
-- Loại bỏ expression chỉ vì kết quả không được project ra nếu nó có side effect hoặc có thể ném lỗi theo semantics.
+The optimizer must not arbitrarily:
+- Evaluate a volatile function once instead of per row.
+- Hoist expressions to evaluate earlier.
+- Reorder evaluation when side effects exist.
+- Prune an unprojected expression if its semantics require side effects or error checks.
 
-Function nên có metadata như deterministic, immutable, stable, volatile, pure hoặc side-effecting để optimizer biết phép rewrite nào hợp lệ.
+Functions should carry metadata (`deterministic`, `immutable`, `stable`, `volatile`, `pure`, `side-effecting`) so the optimizer knows which rewrites are legal.
 
-### Error semantics và cast
+### Error Semantics and Casts
 
-Cast có thể thất bại với dữ liệu không hợp lệ. Đẩy cast qua filter hoặc đổi thứ tự có thể làm lỗi xuất hiện ở thời điểm khác hoặc trên nhiều record hơn.
+Casts can fail on invalid data. Pushing a cast below a filter or reordering it can surface errors earlier or on rows that would otherwise have been filtered out.
 
-Một DSL có thể hỗ trợ safe cast trả về null hoặc Result type để rewrite dễ dự đoán hơn. Dù vậy, semantics phải được định nghĩa rõ.
+A DSL can offer safe casts returning null or `Result` types to make rewrites more predictable. Regardless, error semantics must be explicit.
 
-### Timezone, collation và numeric precision
+### Timezones, Collation, and Numeric Precision
 
-So sánh string có thể phụ thuộc collation. Timestamp có thể phụ thuộc timezone. Decimal có precision và scale; floating-point có sai số và tính không kết hợp của phép cộng.
+String comparisons depend on collation; timestamps depend on timezones; `Decimal` carries precision and scale; floating-point math has rounding error and non-associativity.
 
-Optimizer không nên áp dụng luật đại số chính xác cho floating-point nếu điều đó thay đổi kết quả quan sát được và DSL yêu cầu giữ thứ tự tính toán.
+Optimizers should not apply exact algebraic rewrites to floating-point arithmetic if doing so changes observable output and the DSL requires preserving evaluation order.
 
-### Security và row-level filtering
+### Security and Row-Level Filtering
 
-Một query có thể bị giới hạn bởi row-level security, tenant scope hoặc permission filter. Optimizer chỉ được di chuyển predicate nếu bảo toàn ranh giới bảo mật và không làm lộ dữ liệu qua timing, error hoặc intermediate result.
+Queries may be constrained by row-level security, tenant scopes, or permission filters. Optimizers may relocate predicates only when security boundaries remain intact and data cannot leak via timing, error channels, or intermediate results.
 
-Policy filter cần được biểu diễn trong plan như một phần semantics, không phải một điều kiện tùy chọn có thể bị loại bỏ.
+Policy filters must be modeled in the plan as mandatory semantics rather than optional predicates that can be pruned.
 
-## Query hints và kiểm soát của người dùng
+## Query Hints and User Control
 
-Một số DSL cho phép người dùng gợi ý optimizer:
+Some DSLs let users guide the optimizer with hints:
 
 ~~~text
 FROM Orders
@@ -980,41 +980,41 @@ WHERE customerId = 42
 SELECT id, total
 ~~~
 
-Hint có thể yêu cầu:
-- Index cụ thể.
-- Join strategy.
+Hints can request:
+- Specific indexes.
+- Join strategies.
 - Join order.
 - Parallelism.
 - Materialization.
-- Memory budget.
-- Backend hoặc execution mode.
+- Memory budgets.
+- Backends or execution modes.
 
-### Hint là gợi ý hay ràng buộc?
+### Advisory Hints vs. Hard Constraints
 
-Cần phân biệt advisory hint và hard constraint.
+Distinguish advisory hints from hard constraints:
 
-- Advisory hint: optimizer có thể bỏ qua nếu không phù hợp.
-- Hard constraint: hệ thống phải tuân thủ hoặc báo lỗi nếu không thể.
+- Advisory hints: the optimizer may ignore them if inappropriate.
+- Hard constraints: the system must obey them or fail with an error.
 
-Nếu optimizer âm thầm bỏ qua hint, explain cần cho biết lý do. Nếu hard constraint làm plan không thể thực thi, cần diagnostic rõ.
+When the optimizer ignores a hint, explain output should state why. When a hard constraint renders a plan unexecutable, emit a clear diagnostic.
 
-### Không để hint thay thế cost model
+### Do Not Let Hints Replace the Cost Model
 
-Hint có thể giúp điều tra hoặc xử lý workload đặc biệt, nhưng nếu người dùng phải thêm hint cho mọi truy vấn, optimizer hoặc statistics có thể chưa tốt.
+Hints help investigate or tune edge-case workloads, but if users need hints on every query, the optimizer or statistics likely have flaws.
 
-Nên thu thập plan và runtime evidence, cải thiện cost model hoặc schema/index trước khi biến hint thành cấu hình lâu dài.
+Collect plans and runtime evidence to improve the cost model, schemas, or indexes rather than baking hints into permanent configurations.
 
-### Hint và portability
+### Hints and Portability
 
-Hint thường gắn với backend. Nếu query DSL hỗ trợ nhiều backend, cần namespace hint hoặc capability check để tránh một hint có nghĩa khác trên engine khác.
+Hints are frequently backend-specific. If a query DSL supports multiple backends, namespace hints or check capabilities so a hint never changes meaning unexpectedly across engines.
 
-## Explain plan và phân tích hiệu năng
+## Explain Plans and Performance Analysis
 
-Người dùng và developer cần biết optimizer đã chọn plan nào và vì sao.
+Users and developers need visibility into which plan the optimizer chose and why.
 
 ### EXPLAIN
 
-EXPLAIN hiển thị plan trước khi thực thi:
+`EXPLAIN` shows the plan prior to execution:
 
 ~~~text
 EXPLAIN
@@ -1026,7 +1026,7 @@ ORDER BY createdAt DESC
 LIMIT 20
 ~~~
 
-Output minh họa:
+Illustrative output:
 
 ~~~text
 Limit 20
@@ -1037,21 +1037,21 @@ Index Scan idx_orders_customer_created
   Order: createdAt DESC
 ~~~
 
-EXPLAIN nên cho biết:
+`EXPLAIN` should display:
 - Logical plan.
 - Physical plan.
-- Access path.
-- Join strategy và join order.
+- Access paths.
+- Join strategies and join order.
 - Estimated rows.
 - Estimated cost.
-- Predicate được pushdown.
-- Sort hoặc exchange.
-- Cache hoặc materialization.
-- Warning về estimate hoặc unsupported operator.
+- Pushed-down predicates.
+- Sorts or exchanges.
+- Caching or materialization.
+- Warnings about estimates or unsupported operators.
 
 ### EXPLAIN ANALYZE
 
-EXPLAIN ANALYZE thực thi truy vấn và bổ sung số liệu thực tế:
+`EXPLAIN ANALYZE` executes the query and attaches actual runtime metrics:
 
 ~~~text
 Index Scan
@@ -1062,76 +1062,76 @@ Index Scan
   buffers read: 24
 ~~~
 
-Cần cảnh báo rằng EXPLAIN ANALYZE thực sự chạy query. Với query có side effect, mutation hoặc chi phí cao, cần cơ chế read-only, transaction rollback hoặc confirmation phù hợp.
+Warn users that `EXPLAIN ANALYZE` actually executes the query. For queries with side effects, mutations, or high cost, enforce read-only modes, transaction rollbacks, or confirmations.
 
-### Estimated và actual
+### Estimated vs. Actual
 
-So sánh estimated rows với actual rows giúp phát hiện sai số cardinality. Nên tìm node đầu tiên có chênh lệch lớn, vì lỗi estimate ở đó có thể lan truyền xuống các node cha.
+Comparing estimated rows against actual rows exposes cardinality errors. Locate the first operator with a large discrepancy, since estimation errors propagate upward to parent nodes.
 
-### Plan visualization
+### Plan Visualization
 
-Editor có thể hiển thị plan dưới dạng cây hoặc graph, cho phép chọn node để xem:
+Editors can render plans as trees or graphs, letting users inspect each node for:
 - Operator type.
-- Input/output schema.
-- Estimated/actual rows.
-- Time và memory.
-- Predicate.
-- Source location của query DSL.
-- Index hoặc partition được sử dụng.
+- Input/output schemas.
+- Estimated vs. actual rows.
+- Timing and memory.
+- Predicates.
+- Source location in the DSL query.
+- Indexes or partitions used.
 
-Mapping từ plan node về source span giúp người dùng biết phần DSL nào tạo ra operator đắt.
+Mapping plan nodes back to source spans shows users which DSL constructs produced expensive operators.
 
-### Plan fingerprint
+### Plan Fingerprints
 
-Một fingerprint ổn định có thể dùng để nhóm truy vấn có cùng cấu trúc plan, so sánh phiên bản hoặc phát hiện plan regression. Không nên dùng raw query text chứa literal nhạy cảm làm định danh telemetry nếu có thể chuẩn hóa thành query shape.
+A stable fingerprint groups queries sharing the same plan structure, tracks versions, and detects plan regressions. Avoid using raw query text containing sensitive literals as telemetry identifiers when normalized query shapes work instead.
 
-## Instrumentation và runtime feedback
+## Instrumentation and Runtime Feedback
 
-Optimizer cần dữ liệu thực thi để kiểm chứng cost model.
+Optimizers need execution telemetry to validate their cost models.
 
-Các số liệu runtime có thể gồm:
+Runtime metrics may include:
 
-- Actual rows theo operator.
+- Actual rows per operator.
 - Input/output bytes.
 - CPU time.
 - Wall-clock duration.
-- Memory peak.
+- Peak memory.
 - Disk spill bytes.
-- Buffer/cache hit.
+- Buffer/cache hits.
 - Network bytes.
-- Number of loops.
-- Rows filtered.
+- Loop counts.
+- Filtered rows.
 - Remote calls.
-- Cancellation và timeout.
+- Cancellations and timeouts.
 
-Một operator Filter có thể ghi input rows và output rows để suy ra selectivity thực tế. Join có thể ghi build rows, probe rows và output rows. Sort có thể ghi số phần tử, memory peak và spill count.
+A `Filter` operator can record input and output rows to measure actual selectivity. A `Join` can record build rows, probe rows, and output rows. A `Sort` can record element counts, peak memory, and spill counts.
 
-### Không làm runtime instrumentation quá đắt
+### Keep Instrumentation Overhead Low
 
-Đếm từng record hoặc tạo trace span cho từng operator invocation có thể tạo overhead đáng kể. Có thể dùng counters theo batch, sampling hoặc profile mode.
+Counting every record or opening trace spans per operator call can add substantial overhead. Use batched counters, sampling, or explicit profiling modes.
 
-### Feedback vào optimizer
+### Feeding Back into the Optimizer
 
-Một số hệ thống dùng runtime feedback để cập nhật statistics hoặc chọn plan cho lần chạy sau. Cần tránh overfit từ một execution bất thường. Feedback nên có version, workload class và kiểm soát outlier.
+Some systems feed runtime metrics back to refresh statistics or refine subsequent plans. Guard against overfitting to outlier runs by tagging feedback with versions, workload classes, and outlier controls.
 
-### Query regression
+### Query Regressions
 
-Có thể lưu baseline cho query quan trọng:
+Store baselines for critical queries:
 - Plan fingerprint.
 - p50/p95 duration.
 - Rows scanned.
 - Memory.
-- Spill.
+- Spills.
 - Result cardinality.
 - Backend version.
 
-Khi plan thay đổi hoặc latency vượt ngưỡng, hệ thống có thể cảnh báo. So sánh cần cùng workload và dữ liệu tương đương.
+Alert when plans shift or latency exceeds thresholds, comparing under matching workloads and data profiles.
 
-## Tối ưu hóa trong DSL truy vấn hướng đối tượng và API builder
+## Optimization in Object-Oriented Query DSLs and Builder APIs
 
-Không phải query DSL nào cũng dùng cú pháp văn bản. Một số DSL được xây bằng method chain hoặc object expression.
+Not every query DSL uses text syntax. Some are constructed via method chaining or object expressions.
 
-Ví dụ:
+Example:
 
 ~~~java
 query.from(Orders.class)
@@ -1140,34 +1140,34 @@ query.from(Orders.class)
      .select(o -> tuple(o.getId(), o.getTotal()));
 ~~~
 
-Các API call tạo expression tree hoặc query model. Optimizer có thể áp dụng cùng logical rewrites sau khi expression được chuyển thành canonical plan.
+API calls build an expression tree or query model. The optimizer can run identical logical rewrites once expressions are lowered into a canonical plan.
 
-### Expression tree thay vì thực thi ngay
+### Expression Trees Instead of Immediate Execution
 
-Nếu mỗi method lập tức truy cập database, hệ thống khó tối ưu toàn truy vấn vì không có cái nhìn tổng thể. Một query builder thường lưu expression trước, rồi compile thành plan khi execute.
+If every method immediately queries the database, the system lacks global visibility to optimize the full query. Query builders typically assemble expression trees first and compile plans at execution time.
 
-### Lambda translation
+### Lambda Translation
 
-Nếu DSL nhận lambda, chỉ những expression có thể phân tích tĩnh mới được chuyển thành query operator. Một lambda chứa I/O, mutable state hoặc gọi function tùy ý có thể không dịch được.
+When a DSL accepts lambdas, only statically analyzable expressions can translate into backend query operators. Lambdas containing I/O, mutable state, or arbitrary function calls may not translate.
 
-Cần phân biệt:
-- Biểu thức được translate sang backend.
-- Biểu thức được evaluate tại application.
-- Biểu thức không được hỗ trợ.
+Distinguish:
+- Expressions translated to the backend.
+- Expressions evaluated in the application.
+- Unsupported expressions.
 
-Không nên âm thầm chuyển một phần predicate về client nếu điều đó làm đọc quá nhiều dữ liệu hoặc thay đổi semantics.
+Never silently fall back to evaluating predicates on the client if doing so fetches huge volumes of data or alters semantics.
 
-### Reuse và parameterization
+### Reuse and Parameterization
 
-Query builder có thể tạo query shape ổn định với parameter. Điều này hỗ trợ prepared plan và tránh tạo nhiều plan chỉ vì literal khác nhau.
+Query builders can produce stable query shapes with parameters, supporting prepared plans without generating separate plans per literal value.
 
-## Query optimization cho streaming và event data
+## Query Optimization for Streaming and Event Data
 
-Một số DSL truy vấn xử lý stream hoặc event liên tục thay vì bảng tĩnh. Các phép tối ưu cần xét thời gian và trạng thái.
+Some query DSLs operate on continuous event streams rather than static tables. Optimizations must account for time and state.
 
 ### Windowing
 
-Window operator gom event theo thời gian hoặc số lượng:
+Window operators group events by time or count:
 
 ~~~text
 FROM PaymentEvents
@@ -1176,12 +1176,12 @@ GROUP BY merchantId
 SELECT merchantId, COUNT(*)
 ~~~
 
-Optimizer cần hiểu event time, processing time, watermark, lateness và window boundary. Đổi thứ tự window với filter hoặc aggregate có thể làm thay đổi kết quả nếu predicate phụ thuộc thời gian hoặc event bị đến muộn.
+The optimizer must understand event time, processing time, watermarks, lateness, and window boundaries. Reordering windows past filters or aggregates can alter results when predicates depend on time or late events occur.
 
-### State size
+### State Size
 
-Join hai stream hoặc aggregate theo key có thể giữ state lâu. Cost model cần xem:
-- Tốc độ event.
+Stream-to-stream joins or keyed aggregations can retain state for long periods. Cost models must consider:
+- Event ingestion rate.
 - Window size.
 - Key cardinality.
 - Retention period.
@@ -1189,19 +1189,19 @@ Join hai stream hoặc aggregate theo key có thể giữ state lâu. Cost model
 - Checkpoint frequency.
 - Late event handling.
 
-### Filter pushdown và event-time predicate
+### Filter Pushdown and Event-Time Predicates
 
-Filter theo event-time có thể giúp loại event sớm, nhưng phải giữ semantics của watermark và late arrival. Predicate theo processing time có thể không tương đương khi replay.
+Filtering on event time can discard events early, provided watermark and late-arrival semantics remain intact. Processing-time predicates may not behave identically during replay.
 
 ### Backpressure
 
-Plan streaming cần kiểm soát tốc độ producer và consumer. Metrics queue, buffer, lag và backpressure giúp phát hiện operator downstream không theo kịp.
+Streaming plans must regulate producer and consumer rates. Queue depths, buffers, lag, and backpressure metrics reveal downstream operators falling behind.
 
-## Tối ưu hóa truy vấn đồ thị
+## Optimizing Graph Queries
 
-Một graph query DSL có thể biểu diễn node, edge, path và traversal.
+A graph query DSL expresses nodes, edges, paths, and traversals.
 
-Ví dụ:
+Example:
 
 ~~~text
 MATCH (customer:Customer)-[:PLACED]->(order:Order)
@@ -1209,34 +1209,34 @@ WHERE customer.region = "APAC"
 RETURN customer.id, order.total
 ~~~
 
-Optimizer có thể:
-- Bắt đầu traversal từ tập node có predicate chọn lọc.
-- Dùng index trên label hoặc property.
-- Chọn hướng traversal phù hợp.
-- Đẩy filter xuống node scan.
-- Giới hạn độ sâu path khi semantics cho phép.
-- Tránh mở rộng path không cần thiết.
-- Chọn strategy cho variable-length traversal.
+The optimizer can:
+- Start traversals from the most selective predicate node set.
+- Use indexes on labels or properties.
+- Pick optimal traversal direction.
+- Push filters down to node scans.
+- Bound path depth when semantics allow.
+- Avoid expanding unnecessary paths.
+- Choose strategies for variable-length traversals.
 
-### Cardinality graph
+### Graph Cardinality
 
-Chi phí traversal phụ thuộc degree distribution. Một node có degree rất lớn có thể tạo bùng nổ số path. Average degree có thể che giấu hub node; optimizer có thể cần histogram hoặc statistics theo label/property.
+Traversal cost depends on degree distributions. A single high-degree hub node can trigger a path explosion. Average degree hides hub skew; the optimizer may need per-label or per-property histograms and statistics.
 
-### Path semantics
+### Path Semantics
 
-Một số DSL phân biệt walk, trail và simple path; có thể cho phép lặp node hoặc edge. Optimizer phải giữ đúng semantics khi loại duplicate hoặc đổi traversal order.
+Some DSLs distinguish walks, trails, and simple paths, permitting or forbidding repeated nodes or edges. Optimizers must preserve exact semantics when pruning duplicates or reordering traversals.
 
-### Early termination
+### Early Termination
 
-Nếu query chỉ cần EXISTS hoặc LIMIT nhỏ, engine có thể dừng traversal sớm khi tìm đủ kết quả, miễn là ordering và path semantics không yêu cầu duyệt toàn bộ graph.
+If a query needs only `EXISTS` or a small `LIMIT`, the engine can halt traversal once enough matches are found, provided ordering and path semantics do not require scanning the full graph.
 
-## Tối ưu hóa truy vấn an toàn và có kiểm soát tài nguyên
+## Safe and Resource-Controlled Optimization
 
-Một query DSL có thể nhận truy vấn từ người dùng hoặc hệ thống bên ngoài. Optimizer và executor cần hỗ trợ giới hạn tài nguyên.
+A query DSL may accept queries from users or external systems. The optimizer and executor must enforce resource limits.
 
-### Query budget
+### Query Budgets
 
-Có thể đặt giới hạn:
+Limits can cover:
 - Maximum execution time.
 - Maximum rows scanned.
 - Maximum memory.
@@ -1246,145 +1246,145 @@ Có thể đặt giới hạn:
 - Maximum remote calls.
 - Maximum concurrent queries.
 
-Budget có thể được kiểm tra ở planner và runtime. Cost estimate có thể từ chối query quá đắt trước khi chạy, nhưng runtime guard vẫn cần thiết vì estimates không hoàn hảo.
+Budgets can be enforced at plan time and runtime. Cost estimates can reject overly expensive queries upfront, while runtime guards catch inaccuracies in estimates.
 
-### Query complexity limits
+### Query Complexity Limits
 
-Parser hoặc semantic analyzer có thể giới hạn độ sâu expression, số subquery, số join và kích thước literal để tránh plan explosion hoặc resource exhaustion.
+The parser or semantic analyzer can cap expression depth, subquery count, join count, and literal sizes to prevent plan explosion or resource exhaustion.
 
 ### Cancellation
 
-Client có thể hủy request. Executor cần truyền cancellation token xuống scan, join, sort, remote connector và background task. Một operator không kiểm tra cancellation có thể tiếp tục tiêu tốn CPU sau khi kết quả không còn cần thiết.
+Clients may cancel requests. The executor must propagate cancellation tokens into scans, joins, sorts, remote connectors, and background tasks. Operators ignoring cancellation continue wasting CPU long after results are discarded.
 
-### Tenant isolation và authorization
+### Tenant Isolation and Authorization
 
-Optimizer không được loại bỏ row-level filter hoặc tenant predicate bắt buộc. Plan cache cũng cần phân vùng theo security context nếu plan phụ thuộc quyền.
+The optimizer must never strip mandatory row-level filters or tenant predicates. Plan caches must also be partitioned by security context when plans depend on permissions.
 
-### Resource governance
+### Resource Governance
 
-Scheduler có thể giới hạn concurrency, memory reservation và queue theo tenant hoặc workload class. Một query lớn không nên chiếm hết tài nguyên làm các thao tác tương tác nhỏ bị chậm.
+Schedulers can enforce concurrency limits, memory reservations, and queues per tenant or workload class so massive analytical queries do not starve small interactive requests.
 
-## Kiểm thử optimizer và tính tương đương
+## Testing Optimizers and Equivalence
 
-Optimizer thay đổi cấu trúc thực thi, vì vậy kiểm thử cần xác nhận kết quả không đổi và plan được cải thiện trong workload mục tiêu.
+Because optimizers alter execution structures, tests must verify that results never change while target workload plans improve.
 
-### Unit test cho từng rewrite
+### Unit Tests per Rewrite Rule
 
-Mỗi rule nên có:
+Each rule should test:
 - Input logical plan.
 - Expected transformed plan.
-- Điều kiện áp dụng.
-- Trường hợp không được áp dụng.
-- Semantics liên quan như null, duplicate và ordering.
+- Applicability preconditions.
+- Negative cases where the rule must not fire.
+- Semantic corner cases such as nulls, duplicates, and ordering.
 
-### Result equivalence test
+### Result Equivalence Tests
 
-Chạy query gốc và query đã tối ưu trên cùng dataset rồi so sánh kết quả theo semantics của DSL. Cần so sánh cả duplicate và ordering nếu chúng được bảo đảm.
+Run both original and optimized queries against the same dataset and compare outputs under DSL semantics, checking duplicates and ordering where guaranteed.
 
-### Differential testing
+### Differential Testing
 
-Có thể chạy cùng truy vấn trên interpreter/reference engine và optimized backend. Khác biệt kết quả giúp phát hiện rewrite không bảo toàn semantics hoặc backend mapping sai.
+Run the same query on a reference interpreter and on the optimized backend. Discrepancies expose non-equivalent rewrites or faulty backend mappings.
 
-### Property-based testing
+### Property-Based Testing
 
-Sinh các biểu thức và dataset ngẫu nhiên, rồi kiểm tra:
-- Rewrite giữ kết quả.
-- Plan luôn có schema hợp lệ.
-- Predicate pushdown không thay đổi null behavior.
-- Join reorder giữ duplicate semantics.
-- Constant folding tương đương evaluation runtime.
-- Limit/order rewrite giữ kết quả theo contract.
+Generate random expressions and datasets and verify:
+- Rewrites preserve output.
+- Plans always carry valid schemas.
+- Predicate pushdown preserves null behavior.
+- Join reordering preserves duplicate semantics.
+- Constant folding matches runtime evaluation.
+- Limit/order rewrites honor contracts.
 
-### Performance regression test
+### Performance Regression Tests
 
-Benchmark cần có workload đại diện:
-- Table nhỏ và lớn.
-- Predicate chọn lọc cao và thấp.
-- Join key skew.
-- Index có và không có.
-- Cold cache và warm cache.
-- Statistics chính xác và lỗi thời.
-- Nhiều mức concurrency.
-- Query có sort, aggregate, subquery.
+Benchmarks should cover representative workloads:
+- Small and large tables.
+- High- and low-selectivity predicates.
+- Skewed join keys.
+- Indexed and unindexed paths.
+- Cold and warm caches.
+- Accurate and stale statistics.
+- Varying concurrency levels.
+- Queries with sorts, aggregates, and subqueries.
 
-Không chỉ đo thời gian. Cần theo dõi rows scanned, memory, spill, network và plan shape để hiểu vì sao thay đổi nhanh hoặc chậm hơn.
+Measure more than wall-clock time: inspect rows scanned, memory, spills, network bytes, and plan shapes to understand why performance improved or regressed.
 
-### Golden plan test
+### Golden Plan Tests
 
-Một số hệ thống lưu plan mong đợi cho query quan trọng. Golden plan hữu ích để phát hiện thay đổi optimizer ngoài dự kiến, nhưng không nên yêu cầu plan vật lý giống hệt giữa mọi backend hoặc version. Test có thể kiểm tra thuộc tính như index được dùng, không có full scan không mong muốn hoặc join strategy nằm trong tập cho phép.
+Some teams store expected plans for critical queries. Golden plans catch unexpected optimizer shifts, though tests should avoid over-constraining exact physical plans across backends or versions—checking key properties such as index usage, absence of unwanted full scans, or allowed join strategies.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Pitfalls
 
-### Tối ưu ngay trên AST cú pháp
+### Optimizing Directly on the Syntactic AST
 
-AST phản ánh grammar, không nhất thiết là mô hình tốt cho optimizer. Hãy resolve tên và kiểu rồi chuyển sang logical plan có operator rõ.
+The AST mirrors grammar, not necessarily an ideal model for optimization. Resolve names and types first, then lower to a logical plan with clean operators.
 
-### Gộp logical và physical plan
+### Mixing Logical and Physical Plans
 
-Nếu logical node chứa trực tiếp index name hoặc hash join, optimizer khó tái sử dụng semantics cho backend khác. Nên tách ý nghĩa truy vấn khỏi cách thực thi.
+Embedding index names or hash joins directly in logical nodes hinders reusing semantics across backends. Separate query meaning from execution mechanics.
 
-### Dựa vào statistics không đáng tin
+### Trusting Unreliable Statistics
 
-Statistics lỗi thời hoặc thiếu thông tin có thể khiến cost model chọn plan sai. Cần theo dõi estimated/actual cardinality và cơ chế refresh.
+Stale or missing statistics mislead the cost model into poor plans. Monitor estimated vs. actual cardinalities and maintain refresh mechanisms.
 
-### Giả định index luôn nhanh hơn scan
+### Assuming Indexes Always Beat Scans
 
-Index có thể tốn random I/O và không hiệu quả khi predicate chọn phần lớn bảng. So sánh access path bằng cost model.
+Indexes incur random I/O and perform poorly when predicates match large fractions of a table. Compare access paths with a cost model.
 
-### Reorder expression có side effect
+### Reordering Expressions with Side Effects
 
-Đổi thứ tự predicate hoặc tính constant trước có thể làm thay đổi exception, volatile value hoặc side effect. Function metadata và semantics phải điều khiển rewrite.
+Reordering predicates or precomputing constants can alter exceptions, volatile outputs, or side effects. Function metadata and language semantics must gate rewrites.
 
-### Bỏ qua null và duplicate
+### Ignoring Nulls and Duplicates
 
-Nhiều rewrite đại số chỉ đúng dưới giả định set semantics hoặc hai-valued logic. Query DSL cần định nghĩa rõ bag/set semantics và three-valued logic.
+Many algebraic rewrites hold only under set semantics or two-valued logic. A query DSL must explicitly define bag/set semantics and three-valued logic.
 
-### Pushdown không kiểm tra capability
+### Pushing Down Without Checking Capabilities
 
-Backend có thể dùng collation, timezone hoặc numeric behavior khác. Chỉ push operator khi semantics tương đương.
+Backends may differ on collation, timezones, or numeric arithmetic. Push operators only when semantics match.
 
-### Không có EXPLAIN hữu ích
+### Lacking Helpful EXPLAIN Output
 
-Nếu plan không giải thích access path, estimates, join strategy và predicate pushdown, người dùng khó hiểu optimizer. Cần explain và actual runtime metrics.
+If plans omit access paths, estimates, join strategies, and pushed predicates, users cannot diagnose optimizer behavior. Provide `EXPLAIN` and actual runtime metrics.
 
-### Cache plan thiếu dependency
+### Caching Plans Without Dependencies
 
-Plan có thể lỗi thời khi schema, index, statistics, backend capability hoặc security context thay đổi. Cache key và invalidation cần bao phủ các dependency đó.
+Plans go stale when schemas, indexes, statistics, backend capabilities, or security contexts change. Cache keys and invalidations must capture every dependency.
 
-### Tối ưu quá mức
+### Over-Optimizing
 
-Search không gian plan quá rộng có thể làm planning time lớn hơn execution time. Cần giới hạn search, memoization, heuristic pruning và timeout cho optimizer.
+Exploring an overly broad plan search space can take longer than running the query. Bound search via memoization, heuristic pruning, and optimizer timeouts.
 
-### Không có resource guard
+### Lacking Runtime Resource Guards
 
-Cost estimate không chính xác tuyệt đối. Runtime vẫn cần timeout, memory limit, cancellation và scan budget.
+Cost estimates are imperfect. Runtimes still need timeouts, memory limits, cancellation, and scan budgets.
 
-## Quy trình xây dựng và cải thiện query optimizer
+## Process for Building and Improving a Query Optimizer
 
-Một quy trình thực tế có thể đi theo các bước:
+A practical workflow follows these steps:
 
-1. **Đặc tả semantics DSL:** xác định null, duplicate, ordering, error, function purity, type, timezone và security.
-2. **Xây canonical logical plan:** biểu diễn scan, filter, project, join, aggregate, sort, limit và subquery.
-3. **Gắn schema và metadata:** column identity, type, nullability, source location, constraints và lineage.
-4. **Triển khai rule-based rewrites:** constant folding, predicate/projection pushdown, simplification và decorrelation an toàn.
-5. **Xây physical operator catalog:** access path, join algorithm, aggregate, sort và exchange.
-6. **Thu thập statistics:** row count, NDV, histogram, null fraction, width và skew.
-7. **Xây cost model:** CPU, I/O, memory, network, spill và startup cost.
-8. **Chọn physical plan:** sinh candidate, ước lượng cardinality và tìm plan trong giới hạn.
-9. **Tích hợp backend capability:** pushdown và mapping chỉ khi semantics tương đương.
-10. **Thêm EXPLAIN và EXPLAIN ANALYZE:** hiển thị estimated/actual, operator, cost và source mapping.
-11. **Đo runtime feedback:** latency, rows, memory, spill, cache và network.
-12. **Kiểm thử correctness:** rewrite tests, differential, property-based và edge cases.
-13. **Benchmark workload:** đại diện dữ liệu nhỏ/lớn, skew, cache và concurrency.
-14. **Theo dõi regression:** plan fingerprint, SLO, query budget và version.
-15. **Cải thiện có bằng chứng:** sửa statistics, cost model, index hoặc operator dựa trên bottleneck đã đo.
+1. **Specify DSL semantics:** define nulls, duplicates, ordering, errors, function purity, types, timezones, and security.
+2. **Build canonical logical plans:** model scan, filter, project, join, aggregate, sort, limit, and subqueries.
+3. **Attach schemas and metadata:** column identities, types, nullability, source locations, constraints, and lineage.
+4. **Implement rule-based rewrites:** safe constant folding, predicate/projection pushdown, simplification, and decorrelation.
+5. **Build a physical operator catalog:** access paths, join algorithms, aggregates, sorts, and exchanges.
+6. **Collect statistics:** row counts, NDV, histograms, null fractions, widths, and skew.
+7. **Design the cost model:** CPU, I/O, memory, network, spill, and startup costs.
+8. **Select physical plans:** generate candidates, estimate cardinalities, and pick plans within budgets.
+9. **Integrate backend capabilities:** pushdown and translate only when semantics are equivalent.
+10. **Add EXPLAIN and EXPLAIN ANALYZE:** display estimates/actuals, operators, costs, and source mappings.
+11. **Capture runtime feedback:** latency, rows, memory, spills, cache hits, and network metrics.
+12. **Test correctness:** rewrite tests, differential testing, property-based tests, and edge cases.
+13. **Benchmark workloads:** cover small/large data, skew, caches, and concurrency.
+14. **Monitor regressions:** track plan fingerprints, SLOs, query budgets, and versions.
+15. **Iterate on evidence:** refine statistics, cost models, indexes, or operators based on measured bottlenecks.
 
-Một optimizer nên có cơ chế tắt hoặc giới hạn một nhóm rewrite khi điều tra lỗi, nhưng việc đó cần được kiểm soát theo cấu hình và có thể tái lập. Mọi quyết định optimizer quan trọng nên có dấu vết trong explain plan.
+An optimizer should allow disabling or scoping groups of rewrites during bug investigations under controlled, reproducible configuration. Every major optimizer decision should leave a trace in explain plans.
 
-## Kết luận
+## Conclusion
 
-Tối ưu hóa truy vấn biến logical query plan thành cách thực thi hiệu quả hơn mà vẫn giữ nguyên semantics của DSL. Quá trình thường gồm chuẩn hóa truy vấn, áp dụng logical rewrite, ước lượng cardinality, lựa chọn access path và join strategy, rồi tạo physical plan phù hợp với backend.
+Query optimization turns a logical query plan into a more efficient execution strategy while preserving the DSL's semantics. It typically comprises query canonicalization, logical rewrites, cardinality estimation, access-path and join-strategy selection, and backend-specific physical planning.
 
-Các kỹ thuật như predicate pushdown, projection pruning, constant folding, join reordering, index selection, partition pruning, aggregate pushdown, top-N và subquery decorrelation có thể giảm đáng kể lượng dữ liệu và công việc phải thực hiện. Hiệu quả của chúng phụ thuộc vào statistics, physical properties, capability của backend và chất lượng cost model.
+Techniques such as predicate pushdown, projection pruning, constant folding, join reordering, index selection, partition pruning, aggregate pushdown, top-N optimization, and subquery decorrelation dramatically reduce data read and computation. Their effectiveness relies on accurate statistics, physical properties, backend capabilities, and sound cost models.
 
-Optimizer phải bảo toàn null logic, duplicate, ordering, function volatility, error semantics, precision, timezone và security policy. EXPLAIN, EXPLAIN ANALYZE, runtime metrics, query budget và kiểm thử tương đương giúp người dùng hiểu kế hoạch và giúp nhóm phát hiện regression. Khi logical semantics được đặc tả rõ, physical planner được tách biệt và quyết định tối ưu dựa trên dữ liệu thực tế, DSL truy vấn có thể cung cấp hiệu năng tốt mà vẫn giữ trải nghiệm khai báo dễ hiểu và ổn định.
+Optimizers must preserve null logic, duplicates, ordering, function volatility, error semantics, numeric precision, timezones, and security policies. `EXPLAIN`, `EXPLAIN ANALYZE`, runtime metrics, query budgets, and equivalence testing give users plan transparency and help teams catch regressions. When logical semantics are rigorously defined, physical planning is cleanly separated, and optimization choices rely on empirical metrics, a query DSL delivers strong performance alongside a clear, stable declarative experience.

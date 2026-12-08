@@ -1,63 +1,63 @@
-# Kiểm thử script, giao dịch và lỗi từng lệnh
+# Testing Scripts, Transactions, and Per-Command Errors
 
-Một lời gọi Lua hoặc `EXEC` trả về không đồng nghĩa mọi bước nghiệp vụ đều thành công. Một exception cũng không đồng nghĩa Redis chưa thay đổi dữ liệu. Để kiểm thử đúng, cần quan sát cả kết quả từng lệnh, trạng thái sau thực thi và hành vi của ứng dụng khi kết quả chưa rõ.
+A Lua call or `EXEC` returning does not mean every business step succeeded. An exception also does not mean Redis left data untouched. To test properly, you must observe individual command results, post-execution state, and application behavior when outcomes are unknown.
 
-Bài học thiết kế các tình huống cho Lua, `MULTI/EXEC`, `WATCH` và pipeline từ ứng dụng Java. Trọng tâm là những cửa sổ lỗi dễ bị một mock hoặc một assertion tổng quát che khuất: queue thất bại, runtime sai kiểu, xung đột cạnh tranh, mất script cache và mất phản hồi sau khi ghi.
+This lesson designs test scenarios for Lua, `MULTI/EXEC`, `WATCH`, and pipelines from a Java application. The focus is on failure windows easily hidden by mocks or coarse assertions: queuing errors, runtime type errors, concurrent conflicts, script cache loss, and responses lost after writes.
 
-Ví dụ Java lấy Java 17, Jedis 5.1, JUnit Jupiter và Testcontainers 1.19 làm mốc API. Phiên bản Redis dùng trong ví dụ được chỉ định cụ thể; khi áp dụng, cần dùng tập phiên bản và cấu hình mà dự án phải hỗ trợ.
+The Java examples use Java 17, Jedis 5.1, JUnit Jupiter, and Testcontainers 1.19 as API baselines. The Redis version used in examples is explicitly specified; when applying these patterns, use the exact versions and configurations your project must support.
 
-## 1. Bắt đầu bằng hợp đồng kết quả
+## 1. Start with an Outcome Contract
 
-Trước khi viết test, nên phân biệt các kết quả ở tầng ứng dụng:
+Before writing tests, distinguish outcomes at the application layer:
 
-| Kết quả | Ý nghĩa | Ví dụ |
+| Outcome | Meaning | Example |
 |---|---|---|
-| Thành công | Thao tác đã đạt điều kiện được cam kết | Đã giữ được hai đơn vị hàng |
-| Từ chối nghiệp vụ | Không thực hiện vì điều kiện dữ liệu | Không đủ tồn kho |
-| Xung đột | Dữ liệu đã thay đổi, cần đọc lại nếu muốn thử tiếp | WATCH làm EXEC bị hủy |
-| Lỗi đã biết | Có phản hồi lỗi cần phân tích theo từng bước | WRONGTYPE trong transaction |
-| Chưa rõ kết quả | Không nhận được đủ thông tin để kết luận | Timeout sau khi gửi một script ghi |
+| Success | Operation met committed conditions | Reserved two units of stock |
+| Business rejection | Not executed due to data condition | Insufficient inventory |
+| Conflict | Data changed; re-read before retrying if desired | `WATCH` caused `EXEC` to abort |
+| Known error | Error reply requiring step-by-step analysis | `WRONGTYPE` inside a transaction |
+| Unknown outcome | Insufficient information to conclude | Timeout after sending a mutating script |
 
-Nếu API ứng dụng gộp tất cả thành `false`, caller có thể retry một thao tác đã thành công hoặc bỏ qua một lỗi cần điều tra. Test nên bảo vệ cách phân loại này.
+If the application API collapses all of these into `false`, callers may retry an operation that already succeeded or ignore an error that needs investigation. Tests should protect that classification.
 
-Với một lỗi đã biết, vẫn phải kiểm tra những bước trước đó có thay đổi trạng thái không. Redis không có rollback tổng quát cho mọi transaction hoặc script bị lỗi runtime.
+Even on a known error, you must inspect whether earlier steps mutated state. Redis provides no general rollback for transactions or scripts that hit runtime errors.
 
-## 2. Pipeline, transaction và script cần assertion khác nhau
+## 2. Pipelines, Transactions, and Scripts Need Distinct Assertions
 
-| Cơ chế | Điều cần kiểm tra |
+| Mechanism | What to Verify |
 |---|---|
-| Pipeline | Mỗi phản hồi, lệnh nào đã chạy và cách xử lý khi mất một phần kết quả |
-| MULTI/EXEC | Lỗi lúc queue, lỗi lúc EXEC, từng phản hồi và trạng thái cuối |
-| WATCH + MULTI/EXEC | Thứ tự cạnh tranh, kết quả hủy và retry đọc dữ liệu mới |
-| Lua | Đầu vào, nhánh nghiệp vụ, kiểu trả về, tác động và lỗi giữa các bước |
+| Pipeline | Each reply, which commands ran, and handling when partial results are lost |
+| `MULTI`/`EXEC` | Queuing errors, `EXEC` errors, individual replies, and final state |
+| `WATCH` + `MULTI`/`EXEC` | Contention ordering, abort behavior, and retries re-reading fresh data |
+| Lua | Inputs, business branches, return types, side effects, and mid-script errors |
 
-Pipeline giảm thời gian chờ mạng nhưng không tạo một nhóm lệnh nguyên tử. Transaction thực thi tập lệnh mà client khác không xen vào giữa phần EXEC, nhưng không rollback mọi ghi nếu một lệnh lỗi runtime. Lua thực thi nguyên tử đối với các client khác trong lúc script chạy, nhưng những ghi đã thực hiện trước một lỗi cũng không tự được hoàn tác.
+Pipelining reduces network wait time without creating an atomic command group. A transaction executes its queued commands without other clients interleaving during `EXEC`, yet does not roll back prior writes if one command errors at runtime. Lua executes atomically with respect to other clients while running, yet writes executed before an error are likewise not automatically undone.
 
-Không dùng cùng một kỳ vọng “hoặc tất cả, hoặc không gì thay đổi” cho cả ba cơ chế.
+Do not apply the same "all or nothing" expectation across all three mechanisms.
 
-## 3. Dùng Redis thật cho ngữ nghĩa lệnh
+## 3. Use Real Redis for Command Semantics
 
-Unit test có thể kiểm tra ứng dụng đã chọn đúng script, truyền đúng key và không retry một lỗi bị cấm. Nó không thay thế được test Redis thực thi script hoặc transaction.
+Unit tests can verify the application picked the right script, passed the right keys, and skipped retrying a forbidden error. They cannot replace tests where Redis executes the script or transaction.
 
-Nên kiểm thử ít nhất:
+Verify at least:
 
-- Script chạy qua đúng client và serializer dùng trong ứng dụng.
-- Key có đúng kiểu dữ liệu và trạng thái ban đầu.
-- Kết quả trả về được ánh xạ sang Java theo hợp đồng.
-- Lỗi từng lệnh không bị coi là một lỗi toàn nhóm đã rollback.
-- Trạng thái sau lỗi khớp với tác động thật.
-- Workflow dùng connection riêng cho trạng thái WATCH/MULTI.
+- Scripts run through the exact client and serializers used by the application.
+- Keys have the expected data types and initial state.
+- Return values decode to Java according to contract.
+- Per-command errors are not assumed to roll back the entire group.
+- State after errors matches actual side effects.
+- Workflows dedicate separate connections for `WATCH`/`MULTI` state.
 
-Mỗi test cần namespace hoặc ID riêng. Không dùng `SCRIPT FLUSH`, `FLUSHDB` hay thay ACL trên một Redis dùng chung ngoài phạm vi test được kiểm soát.
+Each test needs its own namespace or ID. Never run `SCRIPT FLUSH`, `FLUSHDB`, or ACL changes on a shared Redis outside controlled test scope.
 
-## 4. Ví dụ script giữ tồn kho có miền dữ liệu giới hạn
+## 4. Example Bounded-Range Inventory Reservation Script
 
-Giả sử key là Redis String chứa số nguyên không âm, tối đa một triệu. Yêu cầu giữ từ 1 tới 1.000 đơn vị mỗi lần. Hợp đồng kết quả:
+Suppose a key is a Redis String holding a non-negative integer up to one million. Requests reserve between 1 and 1,000 units at a time. Outcome contract:
 
 ```text
-{1, số_còn_lại}: giữ hàng thành công
-{0, số_còn_lại}: không đủ hàng hoặc key chưa có
-error reply: đối số hoặc dữ liệu không hợp lệ
+{1, remaining}: reservation succeeded
+{0, remaining}: insufficient stock or key missing
+error reply: invalid arguments or state
 ```
 
 Script:
@@ -93,32 +93,32 @@ local remaining = redis.call(
 return {1, remaining}
 ```
 
-Giới hạn số nhỏ giúp tránh dùng số Lua cho những miền số nguyên lớn mà độ chính xác cần được xem xét riêng. Writer của key phải lưu số nguyên theo biểu diễn mà Redis `DECRBY` chấp nhận; việc `tonumber` đọc được một chuỗi không chứng minh mọi biểu diễn số đều hợp lệ cho lệnh đó.
+Keeping numbers small avoids relying on Lua numbers across large integer domains where precision requires separate care. Key writers must store integers in a representation accepted by Redis `DECRBY`; `tonumber` parsing a string does not prove every numeric format is valid for that command.
 
-Ví dụ chỉ giải quyết giữ tồn kho trong Redis. Nó chưa có operation ID chống lặp và không tự phối hợp nguyên tử với một cơ sở dữ liệu đơn hàng bên ngoài. Gọi cùng yêu cầu hai lần có thể trừ hai lần nếu còn đủ hàng.
+The example only handles inventory reservation inside Redis. It has no deduplicating operation ID and does not coordinate atomically with an external order database. Sending the same request twice can decrement stock twice if enough stock remains.
 
-## 5. Ma trận dữ liệu cho script
+## 5. Data Matrix for the Script
 
-| Trạng thái đầu | Quantity | Kết quả dự kiến | Trạng thái cuối |
+| Initial State | Quantity | Expected Result | Final State |
 |---|---|---|---|
 | Stock 5 | 2 | `{1, 3}` | Stock 3 |
 | Stock 2 | 2 | `{1, 0}` | Stock 0 |
-| Stock 1 | 2 | `{0, 1}` | Không đổi |
-| Key chưa có | 2 | `{0, 0}` | Không tự tạo key |
-| Stock 5 | 0 | INVALID_QUANTITY | Không đổi |
-| Stock 5 | Số âm hoặc phân số | INVALID_QUANTITY | Không đổi |
-| Stock 5 | Chuỗi không phải số | INVALID_QUANTITY | Không đổi |
-| Stock chứa văn bản | 2 | INVALID_STOCK | Không đổi |
-| Key là Hash | 2 | WRONGTYPE khi GET | Hash không bị script chuyển kiểu |
-| Stock có TTL hợp lệ | 2 | Thành công nếu đủ | TTL còn theo hành vi DECRBY, không tự bị xóa |
+| Stock 1 | 2 | `{0, 1}` | Unchanged |
+| Key missing | 2 | `{0, 0}` | Key not created |
+| Stock 5 | 0 | `INVALID_QUANTITY` | Unchanged |
+| Stock 5 | Negative or fractional | `INVALID_QUANTITY` | Unchanged |
+| Stock 5 | Non-numeric string | `INVALID_QUANTITY` | Unchanged |
+| Stock holds text | 2 | `INVALID_STOCK` | Unchanged |
+| Key is a Hash | 2 | `WRONGTYPE` on `GET` | Hash type unchanged |
+| Stock has valid TTL | 2 | Succeeds if sufficient | TTL preserved per `DECRBY` semantics |
 
-Nên có cả giá trị biên và giá trị ngoài miền. Một test stock 5, quantity 2 không kiểm tra được thiếu hàng, dữ liệu sai hoặc lỗi serializer argument.
+Include both boundary values and out-of-range inputs. Testing only stock 5, quantity 2 misses shortages, corrupt data, and argument serializer bugs.
 
-Nếu quantity được truyền dưới dạng một JSON String có dấu nháy thay vì chuỗi số mong đợi, script có thể từ chối. Test qua đúng đường Spring hoặc client giúp phát hiện kiểu lỗi đó.
+If `quantity` is serialized as a quoted JSON String instead of the expected numeric string, the script can reject it. Testing through the real Spring or client path exposes such bugs.
 
-## 6. Ví dụ kiểm thử Java với máy chủ thật
+## 6. Java Test Example Against a Real Server
 
-Đoạn mã dưới đây dùng một Redis container riêng cho lớp test. Các dependency JUnit, Testcontainers và Jedis cần được khai báo theo quản lý phiên bản của dự án.
+The code below uses a dedicated Redis container for the test class. JUnit, Testcontainers, and Jedis dependencies should be declared per your project's version management.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -177,11 +177,11 @@ class RedisOperationTest {
 }
 ```
 
-Test không chỉ kiểm tra `JedisDataException`. Nó chứng minh lệnh `SET` khác đã chạy và Hash write không làm biến đổi String ban đầu. Phản hồi lỗi của lệnh được kiểm tra qua `Response` tương ứng, không bị gộp thành giả định transaction đã rollback.
+The test does not stop at `JedisDataException`. It proves the other `SET` command ran and the Hash write did not mutate the original String. The failed command's error reply is inspected via its corresponding `Response`, rather than being collapsed into an assumption that the transaction rolled back.
 
-Chi tiết thư viện bộc lộ lỗi có thể khác giữa API hoặc phiên bản. Khi đổi client, test phải quan sát đúng kết quả từng lệnh và giữ cùng kỳ vọng về trạng thái Redis, thay vì chỉ thay tên ngoại lệ.
+How libraries surface errors can differ across APIs or versions. When switching clients, tests must inspect each command's actual outcome and maintain identical assertions on Redis state rather than just swapping exception names.
 
-Để kiểm tra script giữ kho, đưa nội dung Lua thành một text block `RESERVE_SCRIPT` trong lớp test rồi thêm một test theo cùng mô hình kết nối:
+To test the inventory reservation script, store the Lua text in a `RESERVE_SCRIPT` text block inside the test class and add a test following the same connection pattern:
 
 ```java
 String stockKey = "test:stock:" + UUID.randomUUID();
@@ -209,11 +209,11 @@ try (Jedis jedis = connect()) {
 }
 ```
 
-`RESERVE_SCRIPT` là script đã trình bày, không phải một mock. Kết quả Lua integer được kiểm tra theo kiểu reply của Jedis trong mốc ví dụ. Nếu ứng dụng dùng serializer hoặc framework khác, cần thêm test đi qua chính đường đó.
+`RESERVE_SCRIPT` is the real script shown earlier, not a mock. Lua integer returns are asserted according to Jedis's reply types in this baseline example. If the application uses another serializer or framework, add tests exercising that exact path.
 
-## 7. Lỗi lúc queue khác lỗi runtime trong EXEC
+## 7. Queue-Time Errors Differ from Runtime Errors During EXEC
 
-Một lỗi cú pháp có thể xuất hiện trước khi transaction thực thi:
+A syntax or arity error can occur before the transaction executes:
 
 ```redis
 MULTI
@@ -222,217 +222,217 @@ SET test:queue:marker completed
 EXEC
 ```
 
-Lệnh `SET` đầu thiếu value. Đây là một ví dụ giao thức thô để tạo lỗi lúc queue, không phải cú pháp Java client thông thường. Redis ghi nhận lỗi transaction và `EXEC` có thể trả `EXECABORT`; các lệnh được queue không được áp dụng theo cách của transaction hợp lệ.
+The first `SET` lacks a value. This is a raw protocol example to trigger a queue-time error, rather than standard Java client syntax. Redis records the transaction error and `EXEC` can return `EXECABORT`; queued commands are not applied as in a valid transaction.
 
-Test cần kiểm tra:
+Tests must verify:
 
-- Lỗi xuất hiện ở giai đoạn queue.
-- `EXEC` không được diễn giải thành thành công.
-- Marker không được tạo bởi transaction đó.
-- Connection không bị để lại ở trạng thái transaction ngoài ý muốn.
+- The error occurred during the queuing stage.
+- `EXEC` is not interpreted as a success.
+- The marker was not created by that transaction.
+- The connection is not left stuck in an unexpected transaction state.
 
-Ngược lại, `HSET` lên String có cú pháp hợp lệ nên có thể queue được và chỉ lỗi khi thực thi. Khi đó các lệnh khác trong EXEC vẫn có thể chạy, như test Java ở trên.
+By contrast, `HSET` on a String has valid syntax, so it queues cleanly and only fails at execution time. In that case, other commands in `EXEC` still execute, as demonstrated in the Java test above.
 
-Không dùng một nhánh catch chung để kết luận cả hai trường hợp đều “không có gì thay đổi”.
+Never use a single shared `catch` branch to conclude that both cases "left everything unchanged".
 
-## 8. WATCH phải được thử bằng hai connection có điều phối
+## 8. WATCH Must Be Tested with Two Coordinated Connections
 
-Một test WATCH cần chủ động đặt cạnh tranh vào đúng cửa sổ:
+A `WATCH` test must deliberately place contention inside the right window:
 
 ```text
 A: WATCH stockKey
-A: GET stockKey -> đọc 5
+A: GET stockKey -> reads 5
 B: SET stockKey 4
 A: MULTI
 A: SET stockKey 3
-A: EXEC -> bị hủy vì key đã thay đổi
+A: EXEC -> aborted because key changed
 ```
 
-Các assertion quan trọng:
+Key assertions:
 
-1. EXEC bị hủy theo kiểu kết quả của client; với API Jedis tương ứng thường là `null`.
-2. Giá trị vẫn là 4 từ B, không phải 3 từ A.
-3. Nhánh retry đọc lại giá trị 4 thay vì dùng lại 5.
-4. Số retry hoặc deadline được giới hạn.
+1. `EXEC` aborts per the client's result type; in the corresponding Jedis API this is typically `null`.
+2. Value remains `4` from B, not `3` from A.
+3. The retry branch re-reads `4` instead of reusing `5`.
+4. Retry count or deadline is bounded.
 
-Dùng hai connection khác nhau. Một connection chia sẻ không mô phỏng hai workflow cạnh tranh độc lập và còn có thể trộn trạng thái WATCH/MULTI.
+Use two distinct connections. One shared connection does not model two independent competing workflows and can even intermix `WATCH`/`MULTI` state.
 
-Nếu chạy nhiều thread, dùng latch hoặc barrier để điều phối. Không dựa vào `Thread.sleep(10)` rồi hy vọng B luôn ghi giữa GET và EXEC.
+Across multiple threads, coordinate with latches or barriers. Never rely on `Thread.sleep(10)` hoping B always writes between `GET` and `EXEC`.
 
-Cũng cần kiểm tra nhánh từ bỏ trước MULTI có bỏ WATCH và nhánh từ bỏ sau MULTI có DISCARD theo giao thức. Connection trả về pool phải sẵn sàng cho người mượn tiếp theo. Nếu trạng thái hoặc kết nối đã không rõ, dùng cơ chế loại tài nguyên của client thay vì trả nó như tài nguyên sạch.
+Also verify that aborting before `MULTI` clears watches (`UNWATCH`) and aborting after `MULTI` issues `DISCARD` per protocol. Connections returned to a pool must be clean for the next borrower. If state or connection health is uncertain, invalidate/evict the resource using the client's mechanism rather than returning it as clean.
 
-## 9. Kiểm tra lỗi từng lệnh trong pipeline
+## 9. Checking Per-Command Errors in Pipelines
 
-Một pipeline có thể gồm:
+A pipeline might contain:
 
 ```text
 SET A text
-HSET A field value       -> sai kiểu
+HSET A field value       -> wrong type
 SET B completed
 ```
 
-Không có cam kết rollback toàn batch. Test nên kiểm tra A vẫn là String, lỗi HSET được quan sát và B có thể đã được ghi.
+There is no batch-wide rollback guarantee. Tests should verify A remains a String, the `HSET` error is observed, and B may have been written.
 
-Với API dùng các placeholder như `Response`, không chỉ gọi `sync()` rồi bỏ qua mọi response. Một lỗi có thể chỉ được thấy khi đọc kết quả của lệnh cụ thể theo hành vi client.
+With APIs using placeholders such as `Response`, do not just call `sync()` and ignore individual responses. An error might only surface when reading the specific command's result depending on client behavior.
 
-Nếu wrapper ứng dụng trả một kết quả tổng hợp, nên giữ được tương quan:
+If an application wrapper returns an aggregated result, preserve the correlation:
 
 ```text
-commandId -> thành công / lỗi rõ ràng / chưa rõ kết quả
+commandId -> succeeded / explicit error / unknown outcome
 ```
 
-Một cờ `batchSucceeded` không đủ để quyết định retry những lệnh ghi không idempotent. Mất phản hồi giữa pipeline khác với một lệnh có phản hồi WRONGTYPE rõ ràng.
+A single `batchSucceeded` flag is insufficient to decide whether to retry non-idempotent writes. Losing a reply mid-pipeline differs from receiving an explicit `WRONGTYPE` error reply.
 
-## 10. Script lỗi sau khi ghi không tự rollback
+## 10. Scripts That Fail After Writing Do Not Roll Back
 
-Một script cố tình sai để kiểm tra hiểu biết về ngữ nghĩa:
+An intentionally flawed script to verify understanding of semantics:
 
 ```lua
 redis.call('INCR', KEYS[1])
 return redis.call('HSET', KEYS[1], 'field', 'value')
 ```
 
-Nếu key chưa tồn tại, `INCR` tạo String số 1, rồi `HSET` lỗi WRONGTYPE. Sau lỗi, key có thể vẫn chứa 1. Script là fixture lỗi trong môi trường test, không phải implementation nghiệp vụ nên dùng.
+If the key did not exist, `INCR` creates a String `"1"`, and then `HSET` fails with `WRONGTYPE`. After the error, the key still holds `"1"`. This script is a fault-demonstration fixture in a test environment, not a business implementation to use.
 
-Test cần xác minh cả error reply và giá trị 1 còn lại. Nếu chỉ assert rằng `eval` ném exception, một thay đổi trong wrapper có thể tiếp tục che tác dụng phụ đã có.
+Tests must verify both the error reply and the remaining `"1"` value. Asserting only that `eval` threw an exception allows wrapper changes to continue hiding partial side effects.
 
-Bài học áp dụng cho script thật:
+Lessons for real scripts:
 
-- Kiểm tra đối số trước khi ghi.
-- Kiểm tra kiểu dữ liệu và điều kiện nghiệp vụ ở thời điểm thích hợp.
-- Sắp xếp thao tác để giảm khả năng lỗi sau ghi.
-- Không giả định mọi lỗi runtime đều được phát hiện trước bước đầu tiên.
-- Thiết kế phục hồi nếu vẫn có thể xảy ra một phần thay đổi.
+- Validate arguments before mutating state.
+- Validate data types and business preconditions at the right time.
+- Order operations to minimize failure likelihood after writes.
+- Never assume all runtime errors are caught before the first step.
+- Design recovery if partial mutations can still happen.
 
-Ngay cả `redis.pcall` cũng không biến script thành transaction có rollback. Nó cho script bắt một lỗi lệnh và tiếp tục theo logic được viết; những thay đổi trước đó vẫn cần được xử lý rõ.
+Even `redis.pcall` does not turn a script into a rollback-capable transaction. It allows the script to catch a command error and proceed per its logic; any earlier mutations still need explicit handling.
 
-## 11. Kiểm tra nguyên tử bằng bất biến, không chỉ bằng một lần chạy
+## 11. Verifying Atomicity via Invariants Rather Than a Single Run
 
-Với script giữ kho, có thể đặt stock bằng 100 và phát 160 yêu cầu giữ một đơn vị, mỗi tác vụ dùng connection hợp lệ theo mô hình client.
+For the inventory reservation script, set stock to 100 and dispatch 160 requests reserving one unit each, with each task using a valid connection per the client's model.
 
-Nếu mọi lời gọi hoàn tất với kết quả rõ ràng và không có retry ngoài thiết kế, các bất biến mong đợi là:
+If all calls complete with explicit outcomes and no out-of-design retries, expected invariants are:
 
 ```text
-100 yêu cầu thành công
-60 yêu cầu bị từ chối vì thiếu hàng
-stock cuối bằng 0
-không có stock âm
+100 requests succeed
+60 requests are rejected for insufficient stock
+final stock equals 0
+no negative stock
 ```
 
-Test nên đếm reply thành công, reply từ chối và lỗi kỹ thuật riêng. Không gộp mọi exception vào nhóm “không đủ hàng”, vì khi đó một lỗi kết nối có thể làm test trông đúng.
+Tests should count success replies, rejection replies, and technical errors separately. Never lump all exceptions into "insufficient stock", or connection errors could make the test appear to pass.
 
-Tránh deadlock ở chính test: nếu executor chỉ có 8 thread, không bắt 160 tác vụ cùng chờ một barrier đòi đủ 160 người trước khi chạy tiếp. Có thể dùng một cổng bắt đầu do thread điều phối mở sau khi nộp tác vụ, rồi chờ từng kết quả với deadline.
+Avoid deadlocking the test itself: if an executor has only 8 threads, never make 160 tasks wait on a barrier demanding all 160 arrive before proceeding. Use a starting gate opened by the coordinator thread after submitting tasks, then collect each result with a deadline.
 
-Đây là kiểm tra một bất biến trong phạm vi một Redis và một implementation. Nó không chứng minh nguyên tử xuyên nhiều shard hoặc với cơ sở dữ liệu bên ngoài.
+This verifies an invariant within a single Redis and a single implementation. It does not prove atomicity across multiple shards or with an external database.
 
-## 12. TTL và phiên bản dữ liệu phải nằm trong assertion
+## 12. TTL and Data Versioning Belong in Assertions
 
-Một thay đổi script có thể giữ đúng số stock nhưng vô tình làm mất TTL nếu chuyển sang một lệnh ghi có ngữ nghĩa khác.
+A script change might preserve the stock count while accidentally dropping TTL if it switches to a write command with different semantics.
 
-Nếu hợp đồng yêu cầu giữ mốc hết hạn:
+If the contract requires preserving expiration:
 
-1. Tạo key với TTL đủ dài cho test và dữ liệu ban đầu.
-2. Đọc TTL còn lại làm bằng chứng trước thao tác.
-3. Gọi script.
-4. Xác minh value đúng và TTL vẫn tồn tại theo giới hạn hợp lý.
-5. Không yêu cầu hai lần PTTL bằng nhau chính xác vì thời gian đã trôi.
+1. Create the key with initial data and a TTL long enough for the test.
+2. Read remaining TTL as pre-operation evidence.
+3. Execute the script.
+4. Verify the value is right and TTL remains within reasonable bounds.
+5. Do not demand exact `PTTL` equality between before and after because time elapsed.
 
-Nếu hợp đồng yêu cầu gia hạn TTL, cần kiểm tra sự gia hạn theo một cửa sổ cho phép. Hai mục tiêu này khác nhau, không dùng cùng một assertion “TTL dương” để kết luận tất cả đã đúng.
+If the contract requires extending TTL, verify the extension within an allowed window. These are two distinct goals; never use a single "positive TTL" assertion to conclude both are right.
 
-Với một dấu operation ID chống lặp, TTL của dấu cũng là một phần hợp đồng. Test cần kiểm tra lần gọi lại trong cửa sổ không áp dụng tác dụng phụ lần hai và nêu rõ hành vi sau khi dấu hết hạn. Không dùng TTL ngắn trong test rồi suy ra mọi replay lâu ngày vẫn được chống lặp.
+For deduplicating operation-ID markers, the marker's TTL is also part of the contract. Tests must confirm repeated calls within the window do not apply side effects twice, and state clearly what happens once the marker expires. Never test with a short TTL and extrapolate that long-lived replays are also deduplicated.
 
-## 13. EVALSHA, NOSCRIPT và script cache
+## 13. EVALSHA, NOSCRIPT, and Script Caching
 
-Một bộ test script cache nên có:
+A script-cache test suite should include:
 
 ```text
-SCRIPT LOAD -> nhận SHA
-EVALSHA SHA -> thành công
-xóa script cache trong server test được sở hữu
+SCRIPT LOAD -> receive SHA
+EVALSHA SHA -> succeeds
+flush script cache in an owned test server
 EVALSHA SHA -> NOSCRIPT
-wrapper fallback -> chạy đúng script và trả kết quả
+wrapper fallback -> runs exact script and returns result
 ```
 
-Chỉ dùng thao tác xóa cache script trong Redis test thuộc quyền kiểm soát của bộ test. Nó ảnh hưởng phạm vi server, không chỉ một key của test.
+Only flush the script cache on a test Redis fully controlled by the suite. It affects server-wide state, not just a single test key.
 
-Fallback chỉ nên áp dụng cho `NOSCRIPT` theo hợp đồng. Nếu wrapper bắt cả timeout rồi EVAL lại một script đã có thể ghi thành công, nó có thể áp dụng tác dụng phụ hai lần.
+Fallback should apply strictly to `NOSCRIPT` per contract. If a wrapper catches timeouts as well and re-runs `EVAL` on a mutating script that may already have run, it can apply side effects twice.
 
-Trong Cluster, script cache gắn với node. Một test nạp script ở một node không chứng minh node khác hoặc node vừa nhận slot đã có script. Cần kiểm tra định tuyến và fallback trên topology nếu ứng dụng dựa vào điều đó.
+In Cluster, script caches are per-node. A test loading a script on one node does not prove other nodes or nodes that just received migrated slots have it. Test routing and fallback across the topology if the application relies on it.
 
-Nếu EVALSHA nằm trong pipeline, các lệnh khác có thể đã chạy dù một phần tử báo NOSCRIPT. Test phải bảo đảm wrapper không gửi lại cả pipeline chứa các thao tác không idempotent chỉ để sửa riêng lỗi thiếu script.
+If `EVALSHA` is part of a pipeline, other commands may already have executed even if one element returned `NOSCRIPT`. Tests must ensure wrappers do not replay the entire pipeline of non-idempotent writes just to recover from a missing script.
 
-## 14. Timeout không phải tín hiệu hủy hay rollback
+## 14. Timeouts Are Neither Cancellation Nor Rollback Signals
 
-Một timeline cần kiểm tra:
+A timeline to test:
 
 ```text
-Java gửi yêu cầu ghi
-Redis thực thi thành công
-Phản hồi bị mất
-Java timeout
-Ứng dụng quyết định có retry hay không
+Java sends write request
+Redis executes successfully
+Response is lost
+Java times out
+Application decides whether to retry
 ```
 
-Client timeout không tự dừng script đã được thực thi và không tự rollback EXEC. Test có thể cần proxy hoặc cơ chế điều khiển kết nối để tạo đúng cửa sổ, đồng thời có bằng chứng trạng thái server trước và sau.
+Client timeouts neither abort an already-executing script nor roll back `EXEC`. Tests may require a proxy or connection-control mechanism to hit the exact window, plus independent server-state evidence before and after.
 
-Đừng dùng một lần dừng container ngẫu nhiên rồi kết luận đã thử chính xác “phản hồi mất sau commit”. Tùy thời điểm, lệnh có thể chưa tới server, đang chạy hoặc đã hoàn tất.
+Do not randomly stop a container and claim you accurately tested "lost response after commit". Depending on timing, the command might not have arrived, might be mid-execution, or might have finished.
 
-Nếu thao tác có operation ID, kiểm tra hai lượt cùng ID dẫn tới một tác dụng phụ nghiệp vụ theo thiết kế. Nếu chưa có cơ chế đó, test nên làm lộ nguy cơ ghi lặp và API nên giữ trạng thái chưa rõ thay vì báo chắc chắn chưa thực thi.
+If the operation carries an operation ID, verify two calls with the same ID produce one business side effect per design. Without such a mechanism, tests should expose the duplicate-write risk and the API must preserve an unknown outcome instead of claiming it definitely did not execute.
 
-Các công cụ hủy script hoặc connection cũng có điều kiện riêng. Không thiết kế quy trình test dựa vào giả định rằng đóng socket hoặc timeout Java sẽ hoàn tác một script đang ghi.
+Tools for killing scripts or connections also have their own constraints. Never design tests around an assumption that closing a socket or hitting a Java timeout will undo a mutating script.
 
-## 15. ACL, Cluster và điều kiện môi trường
+## 15. ACLs, Cluster, and Environmental Conditions
 
-Một Redis standalone không xác thực có thể chạy mọi ví dụ nhưng chưa kiểm tra quyền thật.
+An unauthenticated standalone Redis can run every example without testing real permissions.
 
-Khi ACL là một phần yêu cầu, cần test quyền thực thi script/transaction và các lệnh con cần dùng. Không coi việc có quyền gọi một API cấp ngoài là bằng chứng mọi thao tác bên trong được phép. Sau lỗi quyền cũng cần kiểm tra trạng thái, thay vì mặc định lỗi đó tương đương rollback toàn bộ.
+When ACLs are required, test execution permission for the script/transaction as well as every subcommand used inside. Never treat permission to call an outer API as proof that all internal operations are permitted. Also verify state after permission errors instead of assuming a permission error acts like a full rollback.
 
-Với Cluster:
+For Cluster:
 
-- Key của một script hoặc transaction nhiều khóa phải đáp ứng điều kiện cùng slot theo thao tác.
-- Hash tag có thể giữ các key liên quan cùng slot nhưng cũng tập trung tải.
-- Redirect hoặc chuyển slot có thể ảnh hưởng kết nối và script cache.
-- Pipeline nhiều node, nếu client hỗ trợ, không tạo transaction toàn cục.
+- Keys of a multi-key script or transaction must satisfy same-slot requirements per operation.
+- Hash tags keep related keys in the same slot but also concentrate load.
+- Redirects or slot migrations can affect connections and script caches.
+- Multi-node pipelines, where supported by a client, do not create a global transaction.
 
-Một test nên tạo cả trường hợp key được đặt đúng slot và trường hợp vi phạm để xác minh ứng dụng phân loại CROSSSLOT hoặc lỗi topology phù hợp. Đừng che lỗi mô hình key bằng retry vô hạn.
+Tests should cover both valid same-slot key placement and violations to verify the application classifies `CROSSSLOT` or topology errors properly. Never mask key-model flaws with infinite retries.
 
-Persistence, replication và failover là những chiều khác. Test script thành công không tự chứng minh các ghi gần nhất sống sót qua mọi sự cố máy chủ; điều đó cần cấu hình và bài kiểm tra riêng theo cam kết dữ liệu.
+Persistence, replication, and failover are separate dimensions. Passing script tests does not prove recent writes survive every server failure; that requires dedicated configurations and tests aligned with data guarantees.
 
-## 16. Giữ bằng chứng đủ để điều tra test lỗi
+## 16. Preserve Enough Evidence to Investigate Failures
 
-Một test thất bại nên cho biết:
+A failing test should report:
 
-| Bằng chứng | Mục đích |
+| Evidence | Purpose |
 |---|---|
-| Phiên bản server/client và cấu hình cần thiết | Phân biệt thay đổi môi trường với thay đổi logic |
-| Tên test và operation ID thử nghiệm | Nối các bước của cùng một trường hợp |
-| Key test không nhạy cảm | Xem đúng trạng thái, tránh nhầm dữ liệu test khác |
-| Giai đoạn lỗi | Queue, EXEC, script, giải mã hay chờ phản hồi |
-| Reply từng lệnh | Phân biệt lỗi một phần với kết quả toàn nhóm |
-| Trạng thái Redis sau thao tác | Chứng minh tác dụng phụ thực tế |
-| Số lần thử và thời gian chờ | Phát hiện retry ngoài dự tính hoặc test treo |
+| Server/client versions and relevant config | Distinguish environment drift from logic changes |
+| Test name and test operation ID | Correlate steps of the same run |
+| Non-sensitive test keys | Inspect exact state without mixing other tests' data |
+| Failure stage | Queue, `EXEC`, script, decoding, or awaiting reply |
+| Per-command replies | Distinguish partial errors from group outcomes |
+| Post-operation Redis state | Prove actual side effects |
+| Attempt count and wait duration | Spot unintended retries or hung tests |
 
-Không chỉ assert message ngoại lệ nguyên văn nếu nội dung đó thay đổi không ảnh hưởng hợp đồng. Có thể kiểm tra loại lỗi hoặc mã có ý nghĩa, rồi ưu tiên assertion về trạng thái và kết quả nghiệp vụ.
+Do not assert verbatim exception messages if wording changes do not affect the contract. You can check error types or meaningful codes while prioritizing assertions on state and business outcomes.
 
-Ngược lại, đừng bỏ assertion lỗi chỉ vì trạng thái cuối có vẻ đúng. Một wrapper có thể đang nuốt lỗi rồi trả thành công giả, khiến caller xử lý sai trong các tình huống khác.
+Conversely, never drop error assertions just because final state looks right. A wrapper might be swallowing errors and returning false success, misleading callers in other scenarios.
 
-## 17. Ma trận kiểm chứng trước khi triển khai
+## 17. Pre-Deployment Verification Matrix
 
-Một tập tình huống tối thiểu có thể gồm:
+A minimal scenario set can include:
 
-1. Lua thành công, thiếu điều kiện nghiệp vụ và đầu vào ngoài miền.
-2. Key không tồn tại, sai kiểu hoặc chứa dữ liệu không hợp lệ.
-3. Script lỗi trước ghi và script fixture lỗi sau một ghi.
-4. Transaction lỗi lúc queue và lỗi lúc thực thi.
-5. Một lệnh transaction lỗi nhưng lệnh khác đã thành công.
-6. WATCH xung đột, retry đọc lại dữ liệu và giới hạn retry.
-7. DISCARD/UNWATCH và khả năng tái sử dụng connection sau đường lỗi.
-8. Pipeline có một response lỗi và những response khác thành công.
-9. EVALSHA gặp NOSCRIPT và fallback đúng phạm vi.
-10. TTL được giữ hoặc gia hạn đúng hợp đồng.
-11. Nhiều lời gọi đồng thời giữ được bất biến dữ liệu.
-12. Timeout hoặc mất phản hồi không bị diễn giải thành chắc chắn chưa ghi.
-13. Operation ID chống áp dụng lặp trong cửa sổ đã cam kết.
-14. Key nhiều slot, ACL và topology được kiểm tra theo môi trường cần hỗ trợ.
+1. Lua success, unmet business condition, and out-of-range inputs.
+2. Missing keys, wrong types, or invalid stored data.
+3. Scripts failing before writes and fixture scripts failing after a write.
+4. Transactions failing at queue time and failing at execution time.
+5. One transaction command failing while another succeeds.
+6. `WATCH` conflicts, re-reading retries, and retry limits.
+7. `DISCARD`/`UNWATCH` and connection reusability along error paths.
+8. Pipelines with one failing response and other succeeding responses.
+9. `EVALSHA` hitting `NOSCRIPT` and falling back within proper scope.
+10. TTL preservation or extension per contract.
+11. Concurrent invocations preserving data invariants.
+12. Timeouts or lost responses not being interpreted as "definitely not written".
+13. Operation IDs preventing duplicate application within the committed window.
+14. Multi-slot keys, ACLs, and topology tested for supported environments.
 
-Test script và transaction tốt luôn nối phản hồi với trạng thái sau thực thi. Khi tách được lỗi từng giai đoạn và giữ rõ trường hợp kết quả chưa biết, ứng dụng Java có thể quyết định retry, từ chối, đối soát hoặc phục hồi theo bằng chứng thay vì dựa vào một exception chung.
+Good script and transaction tests always pair replies with post-execution state. By separating stage-specific errors and preserving unknown outcomes, Java applications can decide whether to retry, reject, reconcile, or recover using evidence instead of reacting to a generic exception.

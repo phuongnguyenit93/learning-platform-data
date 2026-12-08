@@ -1,16 +1,16 @@
-# Content-Type và extension không đủ tin cậy
+# Content-Type and Extension Are Not Trustworthy
 
-Khi nhận file qua API, server thường nhìn thấy tên file, phần mở rộng và header `Content-Type` do client gửi. Những giá trị này chỉ là metadata khai báo; người gửi có thể tự sửa chúng. Một file thực thi có thể được đặt tên thành `.jpg`, một file HTML có thể khai báo `image/png`, hoặc nội dung thực tế có thể không khớp với cả tên lẫn MIME type.
+When receiving files through an API, the server usually sees the filename, extension, and `Content-Type` header sent by the client. These values are merely declared metadata; the sender can alter them freely. An executable file can be named `.jpg`, an HTML file can claim `image/png`, or the actual content may match neither the filename nor the MIME type.
 
-Vì vậy, không được quyết định file an toàn chỉ dựa trên extension hoặc `Content-Type`. API upload cần kiểm tra nhiều lớp: allowlist loại file theo nghiệp vụ, kích thước và số lượng, chữ ký định dạng (magic bytes), cấu trúc bằng parser phù hợp, chính sách malware scanning/CDR, tenant/object authorization và cách lưu trữ/phục vụ file. Mỗi lớp giải quyết một nhóm rủi ro khác nhau; không có một phép kiểm tra MIME nào chứng minh file hoàn toàn an toàn.
+Therefore, file safety must never be decided based solely on extension or `Content-Type`. Upload APIs require multi-layered checks: business-aligned file type allowlists, size and count limits, format signatures (magic bytes), structural validation using an appropriate parser, malware scanning/CDR policies, tenant/object authorization, and secure storage/serving practices. Each layer addresses a distinct class of risk; no single MIME check proves a file is completely safe.
 
-Trong API Security, file upload là một đường đưa dữ liệu không tin cậy vào hệ thống. File có thể được tải xuống, xem trước, parse, giải nén, OCR, index hoặc chuyển tiếp tới service khác. Một file chỉ gây hại khi được mở hoặc xử lý cũng có thể tiêu hao CPU/RAM, khai thác parser hoặc làm lộ dữ liệu tenant khác. Do đó, validation phải gắn với toàn bộ vòng đời của file, từ lúc nhận đến lúc xóa.
+In API Security, file upload is an ingress path for untrusted data into the system. Uploaded files may be downloaded, previewed, parsed, extracted, OCR'd, indexed, or forwarded to other services. A file that only causes harm when opened or processed can still exhaust CPU/RAM, exploit a parser, or leak another tenant's data. Validation must therefore be tied to the entire file lifecycle, from ingestion to deletion.
 
-## 1. Vì sao extension và Content-Type có thể bị giả mạo?
+## 1. Why Can Extensions and `Content-Type` Be Spoofed?
 
-Extension là phần tên sau dấu chấm, ví dụ `.png`, `.pdf` hoặc `.docx`. Nó không phải bằng chứng về định dạng thực tế. Người dùng có thể đổi tên bất kỳ bytes nào thành `invoice.pdf` mà không cần chuyển đổi nội dung.
+An extension is the suffix after the dot, such as `.png`, `.pdf`, or `.docx`. It is not proof of the actual format. A user can rename arbitrary bytes to `invoice.pdf` without converting the content.
 
-`Content-Type` trong multipart thường nằm ở header của từng part:
+In multipart requests, `Content-Type` typically appears in each part's headers:
 
 ```http
 Content-Disposition: form-data; name="file"; filename="avatar.png"
@@ -19,155 +19,155 @@ Content-Type: image/png
 ...file bytes...
 ```
 
-Client kiểm soát `filename` và thường kiểm soát cả `Content-Type`. Header `Content-Type` của toàn request chỉ mô tả định dạng request body (ví dụ `multipart/form-data`), còn part-level `Content-Type` là metadata về từng file. Cả hai đều không xác thực nội dung file.
+The client controls `filename` and usually controls `Content-Type` as well. The top-level request `Content-Type` header only describes the request body format (for example `multipart/form-data`), whereas the part-level `Content-Type` is metadata for each file. Neither validates the file content.
 
-Các trường hợp có thể xảy ra:
+Cases that can occur:
 
-- File executable được đổi tên thành `photo.jpg`.
-- File HTML/JavaScript khai báo `image/png`.
-- File PDF hợp lệ có extension `.txt` hoặc ngược lại.
-- File có nhiều phần mở rộng như `report.pdf.exe`.
-- File polyglot có thể được diễn giải theo nhiều định dạng bởi các parser khác nhau.
-- File nén chứa nội dung nguy hiểm hoặc dữ liệu giải nén vượt xa kích thước upload.
-- File ảnh có header hợp lệ nhưng phần dữ liệu phía sau bị lỗi hoặc được tạo để khai thác parser.
+- An executable file renamed to `photo.jpg`.
+- An HTML/JavaScript file declared as `image/png`.
+- A valid PDF file with a `.txt` extension, or vice versa.
+- A file with multiple extensions such as `report.pdf.exe`.
+- A polyglot file that can be interpreted as multiple formats by different parsers.
+- A compressed archive containing dangerous content or expanding far beyond the upload size.
+- An image file with a valid header whose trailing data is malformed or crafted to exploit a parser.
 
-Vì vậy, `MultipartFile.getContentType()`, `getOriginalFilename()` và phần mở rộng chỉ là tín hiệu đầu vào để đối chiếu; không phải căn cứ duy nhất để cho phép lưu hoặc phục vụ file.
+Accordingly, `MultipartFile.getContentType()`, `getOriginalFilename()`, and the file extension are merely input signals for cross-checking; they are not sufficient grounds to store or serve a file.
 
-## 2. Rủi ro khi tin metadata file
+## 2. Risks of Trusting File Metadata
 
-| Rủi ro | Ví dụ | Hậu quả có thể xảy ra |
+| Risk | Example | Potential Impact |
 |---|---|---|
-| MIME spoofing | Nội dung HTML khai báo `image/png` | Trình duyệt hoặc downstream parser xử lý sai giả định |
-| Extension spoofing | Executable đổi tên thành `.jpg` | File nguy hiểm lọt qua allowlist dựa trên đuôi |
-| Stored XSS | Upload HTML/SVG rồi phục vụ cùng origin với ứng dụng | Script chạy trong browser của người tải |
-| Parser exploit | File ảnh/PDF/Office được chế tạo khai thác lỗi parser | RCE, crash hoặc đọc dữ liệu trong tiến trình xử lý |
-| Archive bomb | File nén nhỏ bung ra dữ liệu rất lớn hoặc nhiều entry | Cạn CPU, memory, disk hoặc worker |
-| Path traversal | Filename chứa `../` hoặc đường dẫn tuyệt đối | Ghi đè file hoặc ghi ra ngoài thư mục dự kiến nếu dùng filename làm path |
-| Zip Slip | Entry trong archive chứa đường dẫn thoát khỏi thư mục giải nén | Ghi file ngoài staging directory |
-| Data leakage | File được lưu dưới URL công khai hoặc object key đoán được | Người không có quyền tải dữ liệu |
-| Cross-tenant access | Object ID hợp lệ nhưng thiếu tenant check | User tenant A đọc/xóa file tenant B |
-| Resource exhaustion | Upload nhiều file lớn hoặc nhiều part | Cạn băng thông, disk, memory và connection |
+| MIME spoofing | HTML content declared as `image/png` | Browser or downstream parser acts on false assumptions |
+| Extension spoofing | Executable renamed to `.jpg` | Dangerous file bypasses extension-based allowlists |
+| Stored XSS | Uploading HTML/SVG and serving it on the same origin as the app | Script executes in the downloading user's browser |
+| Parser exploit | Crafted image/PDF/Office file exploiting parser bugs | RCE, crash, or reading memory/data inside the worker process |
+| Archive bomb | Small compressed file expanding into huge data or many entries | Exhausts CPU, memory, disk, or workers |
+| Path traversal | Filename containing `../` or an absolute path | Overwrites files or writes outside intended directory if filename is used as path |
+| Zip Slip | Archive entry containing paths escaping the extraction directory | Writes files outside the staging directory |
+| Data leakage | File stored under a public URL or predictable object key | Unauthorized parties download data |
+| Cross-tenant access | Valid object ID without tenant verification | Tenant A user reads/deletes Tenant B's file |
+| Resource exhaustion | Uploading many large files or many parts | Exhausts bandwidth, disk, memory, and connections |
 
-Một file vượt qua kiểm tra extension/MIME vẫn có thể chứa dữ liệu độc hại hoặc kích hoạt lỗi ở phần mềm xử lý. Validation định dạng là một lớp giảm rủi ro, không phải malware detection tuyệt đối.
+A file that passes extension/MIME checks can still contain malicious payloads or trigger flaws in processing software. Format validation is a risk-reduction layer, not complete malware detection.
 
-## 3. Xây dựng allowlist theo nghiệp vụ
+## 3. Building a Business-Driven Allowlist
 
-Không nên cho phép mọi định dạng rồi cố gắng chặn từng định dạng nguy hiểm. Hãy xác định rõ chức năng cần loại file nào và từ chối phần còn lại.
+Do not allow all formats and try to blocklist dangerous ones individually. Explicitly define which file types each feature requires and reject everything else.
 
-Ví dụ:
+Examples:
 
-| Chức năng | Định dạng có thể cho phép | Định dạng nên cân nhắc từ chối |
+| Feature | Formats to Consider Allowing | Formats to Consider Rejecting |
 |---|---|---|
-| Avatar người dùng | JPEG, PNG, WebP | SVG, HTML, executable, archive |
-| Tài liệu hóa đơn | PDF | HTML, script, executable, archive không cần thiết |
-| Import dữ liệu | CSV hoặc XLSX theo schema | Macro-enabled Office nếu không có nhu cầu |
-| Tệp đính kèm hỗ trợ | PDF, JPEG, PNG, TXT theo policy | HTML, SVG, executable, file nén không cần thiết |
-| Video | Container/codec đã hỗ trợ rõ ràng | Định dạng không được parser/transcoder kiểm soát |
+| User avatar | JPEG, PNG, WebP | SVG, HTML, executables, archives |
+| Invoice document | PDF | HTML, scripts, executables, unnecessary archives |
+| Data import | CSV or XLSX matching schema | Macro-enabled Office formats if unneeded |
+| Support attachments | PDF, JPEG, PNG, TXT per policy | HTML, SVG, executables, unnecessary compressed files |
+| Video | Explicitly supported containers/codecs | Formats not controlled by parser/transcoder |
 
-Allowlist cần được xác định cho từng endpoint và mục đích. Không dùng một allowlist rộng cho mọi chức năng. Ví dụ endpoint avatar không cần chấp nhận PDF hoặc ZIP.
+Allowlists should be defined per endpoint and purpose. Do not share one broad allowlist across all features. For example, an avatar endpoint does not need to accept PDF or ZIP files.
 
-Nếu sản phẩm cần SVG, HTML, Office hoặc archive, phải có quy trình xử lý riêng vì các định dạng này có thể chứa script, macro, external reference, embedded object hoặc nhiều file con. Có thể chuyển đổi sang định dạng raster/PDF an toàn hơn, dùng Content Disarm and Reconstruction (CDR), hoặc chỉ cho tải xuống dạng attachment từ origin tách biệt.
+If the product requires SVG, HTML, Office documents, or archives, dedicated handling is mandatory because these formats can contain scripts, macros, external references, embedded objects, or nested files. Consider converting to safer raster/PDF formats, applying Content Disarm and Reconstruction (CDR), or allowing downloads only as attachments from an isolated origin.
 
-## 4. Kiểm tra extension nhưng không tin extension
+## 4. Checking Extensions Without Trusting Them
 
-Extension có thể dùng để kiểm tra tính nhất quán và chọn policy, nhưng không thể xác nhận nội dung. Khi kiểm tra:
+Extensions can be used for consistency checks and policy selection, but cannot confirm file contents. When checking:
 
-- Chuẩn hóa extension theo quy tắc rõ ràng và so sánh không phân biệt hoa/thường.
-- Chỉ chấp nhận extension nằm trong allowlist của endpoint.
-- Từ chối tên không có extension nếu nghiệp vụ yêu cầu định dạng xác định.
-- Xử lý tên nhiều dấu chấm theo policy; không chỉ lấy chuỗi sau dấu chấm cuối rồi tin nó.
-- Không cho phép extension kép mơ hồ như `.jpg.exe`.
-- Không dùng filename gốc làm đường dẫn lưu trữ.
-- Không cố “sửa” extension bằng cách đổi tên file rồi coi nội dung đã an toàn.
+- Normalize extensions using clear rules and compare case-insensitively.
+- Accept only extensions present on the endpoint's allowlist.
+- Reject filenames without extensions if the business flow requires a specific format.
+- Handle multi-dot filenames according to policy; do not just extract the substring after the last dot and trust it.
+- Disallow ambiguous double extensions such as `.jpg.exe`.
+- Never use the original filename as a storage path.
+- Do not attempt to "fix" an extension by renaming the file and assuming the content is safe.
 
-Ví dụ `invoice.pdf.exe` không được chấp nhận chỉ vì filename có chứa `.pdf`. Nếu policy chỉ cho PDF, extension cuối và định dạng nội dung phải khớp PDF; tốt hơn là lưu object bằng ID do server tạo và giữ filename gốc như metadata đã làm sạch để hiển thị.
+For example, `invoice.pdf.exe` must not be accepted merely because the filename contains `.pdf`. If the policy allows only PDF, both the final extension and the content format must match PDF; better yet, store objects under server-generated IDs and retain the original filename only as sanitized display metadata.
 
-## 5. Kiểm tra magic bytes và file signature
+## 5. Checking Magic Bytes and File Signatures
 
-Nhiều định dạng có byte signature ở đầu file, thường gọi là magic bytes hoặc file signature. Ví dụ một số định dạng phổ biến:
+Many formats have byte signatures at the start of the file, commonly called magic bytes or file signatures. Examples of common formats:
 
-| Định dạng | Dấu hiệu bytes thường gặp | Lưu ý |
+| Format | Common Byte Signature | Notes |
 |---|---|---|
-| PNG | `89 50 4E 47 0D 0A 1A 0A` | Cần parse cấu trúc PNG, không chỉ so 8 bytes đầu |
-| JPEG | Thường bắt đầu `FF D8 FF` | Có nhiều marker/segment; cần decoder kiểm tra đầy đủ |
-| PDF | Thường có `%PDF-` ở đầu | Header không chứng minh cấu trúc PDF an toàn |
-| ZIP | `50 4B 03 04` hoặc biến thể ZIP hợp lệ | DOCX/XLSX/JAR cũng là container ZIP; cần kiểm tra nội dung archive |
-| GIF | `GIF87a` hoặc `GIF89a` | Vẫn cần decoder và giới hạn dimension/frame |
-| WebP | `RIFF....WEBP` | Kiểm tra RIFF length và cấu trúc chunk |
+| PNG | `89 50 4E 47 0D 0A 1A 0A` | Must parse PNG structure, not just check the first 8 bytes |
+| JPEG | Typically starts with `FF D8 FF` | Contains multiple markers/segments; requires full decoder validation |
+| PDF | Typically starts with `%PDF-` | Header alone does not prove a safe PDF structure |
+| ZIP | `50 4B 03 04` or valid ZIP variants | DOCX/XLSX/JAR are also ZIP containers; inspect archive contents |
+| GIF | `GIF87a` or `GIF89a` | Still requires a decoder and dimension/frame limits |
+| WebP | `RIFF....WEBP` | Verify RIFF length and chunk structure |
 
-Magic bytes hữu ích để phát hiện metadata khai báo không khớp nội dung. Tuy nhiên:
+Magic bytes are useful for detecting mismatches between declared metadata and actual contents. However:
 
-- Một số định dạng có nhiều biến thể signature hoặc container phức tạp.
-- File polyglot có thể có signature hợp lệ nhưng được parser khác diễn giải theo cách khác.
-- Header có thể hợp lệ nhưng phần còn lại bị lỗi hoặc độc hại.
-- File nén và Office cần kiểm tra cấu trúc bên trong.
-- Không tự viết parser phức tạp cho định dạng nhị phân nếu có thư viện được duy trì tốt.
+- Some formats have multiple signature variants or complex containers.
+- Polyglot files can carry a valid signature while being interpreted differently by another parser.
+- Headers may be valid while the remainder of the file is corrupt or malicious.
+- Compressed files and Office documents require inspecting internal structure.
+- Do not write custom complex binary parsers when well-maintained libraries exist.
 
-Hãy dùng signature detection như một bước trong pipeline. Sau đó, parser/decoder phù hợp phải đọc được cấu trúc và áp dụng giới hạn tài nguyên. Nếu MIME detector trả về `application/octet-stream` hoặc không xác định, đừng tự suy ra file an toàn; từ chối hoặc chuyển sang quy trình kiểm tra riêng theo nghiệp vụ.
+Use signature detection as one step in the pipeline. Afterward, an appropriate parser/decoder must read the structure and enforce resource limits. If the MIME detector returns `application/octet-stream` or unknown, do not assume the file is safe; reject it or route it to a dedicated business review flow.
 
-## 6. So khớp nhiều tín hiệu: extension, MIME và parser
+## 6. Cross-Checking Multiple Signals: Extension, MIME, and Parser
 
-Một quyết định upload có thể dựa trên các tín hiệu độc lập:
+An upload decision can combine independent signals:
 
-1. Extension nằm trong allowlist của endpoint.
-2. MIME detector phía server nhận diện định dạng dựa trên nội dung.
-3. Magic bytes phù hợp với định dạng mong đợi.
-4. Parser/decoder đọc được file và xác nhận cấu trúc cơ bản.
-5. Policy malware scan/CDR đạt yêu cầu.
-6. Kích thước, số lượng, dimension, archive expansion và thời gian parse nằm trong giới hạn.
+1. Extension is on the endpoint's allowlist.
+2. Server-side MIME detector identifies the format from contents.
+3. Magic bytes match the expected format.
+4. Parser/decoder reads the file and validates its basic structure.
+5. Malware scan/CDR policies pass.
+6. Size, counts, dimensions, archive expansion, and parse time remain within limits.
 
-Ví dụ với avatar PNG:
+Example for a PNG avatar:
 
 ```text
-Endpoint policy: avatar chỉ cho PNG/JPEG/WebP
+Endpoint policy: avatar allows PNG/JPEG/WebP only
 Filename extension: .png
 Client Content-Type: image/png
 Server detector: image/png
-PNG signature: hợp lệ
-Image decoder: decode thành công trong giới hạn pixel/frame
+PNG signature: valid
+Image decoder: decoded successfully within pixel/frame limits
 Malware/policy scan: PASS
-=> Có thể chuyển file sang trạng thái AVAILABLE
+=> File may transition to AVAILABLE state
 ```
 
-Nếu client khai `image/png` nhưng detector nhận `text/html`, từ chối. Nếu extension `.png` nhưng parser không đọc được, từ chối hoặc cách ly theo policy; không chỉ đổi tên. Nếu các tín hiệu mâu thuẫn, không chọn tín hiệu thuận tiện nhất để cho phép.
+If the client claims `image/png` while the detector sees `text/html`, reject it. If the extension is `.png` but the parser cannot read it, reject or quarantine according to policy; do not merely rename it. When signals conflict, do not pick the most convenient signal to allow the file.
 
-Không phải mọi định dạng đều có một MIME hoặc signature duy nhất. Với định dạng phức tạp, định nghĩa rõ parser/version và policy chấp nhận. Tránh tự suy ra `Content-Type` từ extension rồi xem kết quả đó là kiểm tra độc lập.
+Not every format has a single unique MIME type or signature. For complex formats, clearly define accepted parsers/versions and policies. Avoid deriving `Content-Type` from the extension and then treating that derived value as an independent verification.
 
-## 7. Dùng MIME detector phía server một cách an toàn
+## 7. Using Server-Side MIME Detectors Safely
 
-Thư viện như Apache Tika có thể nhận diện loại nội dung từ bytes và metadata. Ví dụ khái niệm:
+Libraries like Apache Tika can detect content types from bytes and metadata. Conceptual example:
 
 ```java
 Tika tika = new Tika();
 String detectedType = tika.detect(inputStream, safeFilename);
 ```
 
-Không coi kết quả detector là bằng chứng cuối cùng. Detector có thể dựa trên magic bytes, heuristic hoặc parser; file polyglot và định dạng phức tạp vẫn cần policy riêng. Đặt giới hạn kích thước, thời gian và memory khi nhận diện; cập nhật thư viện để nhận bản vá bảo mật.
+Do not treat the detector's result as final proof. Detectors may rely on magic bytes, heuristics, or parsers; polyglot files and complex formats still require dedicated policies. Set size, time, and memory limits during detection; keep libraries updated with security patches.
 
-Không truyền URL do client cung cấp cho detector hoặc parser để thư viện tự tải nội dung. Việc đó có thể tạo SSRF. Chỉ phân tích bytes đã được nhận vào vùng quarantine hoặc nguồn lưu trữ do server kiểm soát.
+Never pass client-supplied URLs to a detector or parser so the library fetches content itself. That can introduce SSRF. Analyze only bytes already received into server-controlled quarantine or storage.
 
-Khi cần MIME để phục vụ download, lấy giá trị từ kết quả xác minh server-side và allowlist. Không trả lại nguyên `Content-Type` do client khai báo.
+When serving downloads, take the MIME type from server-side verification and the allowlist. Never echo back the raw `Content-Type` declared by the client.
 
-## 8. Kiểm tra cấu trúc bằng parser phù hợp
+## 8. Structural Validation with Appropriate Parsers
 
-Magic bytes chỉ kiểm tra một dấu hiệu ban đầu. Parser chuyên biệt giúp xác minh cấu trúc định dạng sâu hơn và có thể phát hiện file bị cắt, malformed hoặc có đặc điểm vượt policy.
+Magic bytes check only an initial marker. Specialized parsers verify deeper format structure and can catch truncated, malformed, or policy-violating files.
 
-Ví dụ:
+Examples:
 
-- **Ảnh:** decode bằng thư viện ảnh; kiểm tra width, height, tổng pixel, số frame, color profile và metadata; cân nhắc re-encode thành ảnh raster chuẩn.
-- **PDF:** parse trong process/container cô lập; kiểm tra cấu trúc, object count, kích thước và tính năng active content theo policy; cân nhắc CDR.
-- **Office:** kiểm tra ZIP entries, macro/VBA, embedded object, external relationship và kích thước giải nén; chỉ cho phép định dạng cần thiết.
-- **CSV:** giới hạn số dòng/cột và độ dài cell; khi export lại, xử lý CSV formula injection cho giá trị bắt đầu bằng `=`, `+`, `-` hoặc `@` theo policy consumer.
-- **Audio/video:** giới hạn duration, codec, resolution, frame rate và số track; chạy transcoder trong môi trường cô lập.
-- **Archive:** kiểm tra entry count, đường dẫn, nested archive, compression ratio và tổng kích thước sau giải nén.
+- **Images:** decode using an imaging library; verify width, height, total pixels, frame count, color profile, and metadata; consider re-encoding into a standard raster image.
+- **PDF:** parse in an isolated process/container; verify structure, object count, size, and active-content features per policy; consider CDR.
+- **Office:** inspect ZIP entries, macros/VBA, embedded objects, external relationships, and decompressed size; allow only required formats.
+- **CSV:** limit row/column counts and cell lengths; when re-exporting, handle CSV formula injection for values starting with `=`, `+`, `-`, or `@` per consumer policy.
+- **Audio/video:** limit duration, codec, resolution, frame rate, and track count; run transcoders in an isolated environment.
+- **Archives:** inspect entry counts, paths, nested archives, compression ratios, and total decompressed size.
 
-Parser là bề mặt tấn công. Nên dùng phiên bản thư viện được cập nhật, chạy với quyền tối thiểu, giới hạn CPU/RAM/time và không cho parser truy cập network hoặc filesystem tùy ý.
+Parsers are an attack surface. Use updated library versions, run with least privilege, cap CPU/RAM/time, and block parsers from arbitrary network or filesystem access.
 
-## 9. Không dùng filename gốc làm đường dẫn lưu trữ
+## 9. Never Use Original Filenames as Storage Paths
 
-`getOriginalFilename()` là dữ liệu do client kiểm soát. Filename có thể chứa path traversal, ký tự điều khiển, Unicode khó nhìn, dấu phân cách khác hệ điều hành hoặc tên gây nhầm lẫn.
+`getOriginalFilename()` is client-controlled data. Filenames may contain path traversal sequences, control characters, deceptive Unicode, cross-OS separators, or confusing names.
 
-Ví dụ nguy hiểm:
+Dangerous examples:
 
 ```text
 ../../../../var/www/html/shell.jsp
@@ -176,23 +176,23 @@ report.pdf.exe
 invoice\u0000.pdf
 ```
 
-Không nối filename trực tiếp vào filesystem path:
+Never concatenate the filename directly into a filesystem path:
 
 ```java
-// Không an toàn
+// Unsafe
 Path destination = uploadDir.resolve(file.getOriginalFilename());
 ```
 
-Thay vào đó:
+Instead:
 
-- Tạo object ID hoặc storage key ngẫu nhiên phía server.
-- Lưu file trong vùng staging/quarantine riêng, không nằm trong webroot.
-- Lưu original filename đã làm sạch như metadata hiển thị, không dùng làm path.
-- Chuẩn hóa Unicode/control characters và giới hạn chiều dài filename.
-- Không cho phép filename quyết định bucket, tenant, directory hoặc quyền truy cập.
-- Khi giải nén archive, chuẩn hóa từng entry và bảo đảm path sau resolve vẫn nằm trong thư mục đích.
+- Generate a random object ID or storage key on the server.
+- Store files in a dedicated staging/quarantine area outside the web root.
+- Store the sanitized original filename only as display metadata, never as a path.
+- Normalize Unicode/control characters and bound filename length.
+- Never let the filename determine the bucket, tenant, directory, or access permissions.
+- When extracting archives, normalize each entry and ensure the resolved path stays inside the target directory.
 
-Ví dụ:
+Example:
 
 ```java
 String objectId = UUID.randomUUID().toString();
@@ -203,85 +203,85 @@ if (!destination.startsWith(quarantineRoot.normalize())) {
 }
 ```
 
-Trong thực tế, `quarantineRoot` phải là path đã được cấu hình tin cậy và kiểm soát symlink/race condition phù hợp. Với object storage, dùng key do server tạo và bucket private; không dùng filename client làm object key.
+In practice, `quarantineRoot` must be a trusted configured path with proper symlink and race-condition controls. For object storage, use server-generated keys and private buckets; never use the client filename as the object key.
 
-## 10. Giới hạn kích thước, số lượng và tài nguyên multipart
+## 10. Limiting Multipart Size, Counts, and Resources
 
-Multipart upload có thể tiêu hao tài nguyên trước khi nội dung được validate. Cần đặt giới hạn ở nhiều lớp:
+Multipart uploads can consume resources before contents are validated. Apply limits across multiple layers:
 
-- Tổng request body size.
-- Kích thước từng file/part.
-- Số lượng part và số file trong một request.
-- Kích thước field text và header multipart.
-- Thời gian upload và tốc độ tối thiểu nếu hạ tầng hỗ trợ.
-- Disk quota của temporary directory và vùng quarantine.
-- Số upload đồng thời theo user/tenant/IP/API key.
-- Tổng dung lượng tenant được phép lưu.
-- Giới hạn parser, antivirus và CDR sau upload.
+- Total request body size.
+- Individual file/part size.
+- Part count and file count per request.
+- Text field size and multipart header size.
+- Upload duration and minimum transfer rate if supported by infrastructure.
+- Disk quotas for the temporary directory and quarantine area.
+- Concurrent uploads per user/tenant/IP/API key.
+- Total storage allowed per tenant.
+- Post-upload limits for parsers, antivirus, and CDR.
 
-Giới hạn ở application có thể quá muộn nếu reverse proxy đã buffer toàn bộ request. Hãy cấu hình đồng bộ tại CDN/load balancer/API gateway, web server, servlet container và Spring application. Tránh cấu hình gateway cho phép payload rất lớn trong khi ứng dụng chỉ có memory/disk nhỏ.
+Application-level limits may fire too late if a reverse proxy buffers the entire request first. Align configurations across CDN/load balancer/API gateway, web server, servlet container, and Spring application. Avoid letting the gateway accept huge payloads while the application has tight memory/disk budgets.
 
-Không đọc toàn bộ file vào `byte[]` chỉ để kiểm tra MIME nếu file có thể lớn. Dùng streaming hoặc temporary file có quota, tính hash khi stream và dừng ngay khi vượt giới hạn. Đảm bảo temporary file được xóa khi request bị hủy hoặc validation thất bại.
+Do not read an entire file into a `byte[]` just to check its MIME type if files can be large. Use streaming or quota-bounded temporary files, compute hashes while streaming, and abort immediately upon exceeding limits. Ensure temporary files are deleted when requests abort or validation fails.
 
-## 11. Archive bomb, nested archive và Zip Slip
+## 11. Archive Bombs, Nested Archives, and Zip Slip
 
-File ZIP có thể rất nhỏ nhưng giải nén ra dữ liệu lớn, chứa hàng trăm nghìn entry hoặc nhiều tầng archive. Giới hạn kích thước upload không đủ để bảo vệ tài nguyên giải nén.
+A ZIP file can be tiny on upload yet expand into massive data, hundreds of thousands of entries, or deeply nested archives. Upload size limits alone do not protect extraction resources.
 
-Khi xử lý archive, cần giới hạn:
+When processing archives, enforce limits on:
 
-- Tổng số entry.
-- Tổng uncompressed bytes.
-- Kích thước tối đa mỗi entry.
-- Compression ratio theo policy.
-- Độ sâu nested archive.
-- Thời gian CPU và thời gian giải nén.
-- Đường dẫn entry sau khi normalize.
-- Symlink, absolute path và path traversal entry.
+- Total entry count.
+- Total uncompressed bytes.
+- Maximum size per entry.
+- Compression ratio per policy.
+- Nested archive depth.
+- CPU time and extraction duration.
+- Entry paths after normalization.
+- Symlinks, absolute paths, and path traversal entries.
 
-Zip Slip xảy ra khi tên entry như `../../outside.txt` được dùng trực tiếp để tạo file bên ngoài thư mục giải nén. Mỗi entry phải được resolve và kiểm tra nằm bên trong destination root trước khi ghi. Không tin path trong archive chỉ vì archive có chữ ký ZIP hợp lệ.
+Zip Slip occurs when an entry name like `../../outside.txt` is used directly to write files outside the extraction directory. Each entry must be resolved and verified to remain within the destination root before writing. Never trust paths inside an archive simply because the file has a valid ZIP signature.
 
-Nếu sản phẩm không cần nhận archive, từ chối ZIP/TAR/7z sẽ giảm đáng kể độ phức tạp. Nếu cần, xử lý trong worker/container cô lập, không mount thư mục nhạy cảm và không cấp network access.
+If the product does not need to accept archives, rejecting ZIP/TAR/7z significantly reduces complexity. If required, process them in an isolated worker/container without sensitive mounts or network access.
 
-## 12. SVG, HTML và nội dung có thể thực thi
+## 12. SVG, HTML, and Executable Content
 
-Một số định dạng nhìn giống tài liệu/ảnh nhưng có thể chứa nội dung chủ động:
+Some formats look like documents or images yet can carry active content:
 
-- SVG có thể chứa script, event handler, external reference hoặc nội dung nhúng tùy cách phục vụ và browser.
-- HTML có thể chạy JavaScript và tải tài nguyên bên ngoài.
-- PDF có thể chứa action, embedded file hoặc nội dung active tùy viewer.
-- Office có thể chứa macro, embedded object và external relationship.
+- SVG can contain scripts, event handlers, external references, or embedded content depending on how it is served and browser behavior.
+- HTML can execute JavaScript and load external resources.
+- PDF can contain actions, embedded files, or active content depending on the viewer.
+- Office files can contain macros, embedded objects, and external relationships.
 
-Nếu chức năng chỉ cần ảnh hiển thị, ưu tiên JPEG/PNG/WebP và decode/re-encode sang định dạng raster đã hỗ trợ. Nếu cần SVG, sanitize bằng parser chuyên dụng và phục vụ từ origin tách biệt với ứng dụng; không chỉ đổi extension thành `.png`.
+If a feature only needs display images, prefer JPEG/PNG/WebP and decode/re-encode to supported raster formats. If SVG is required, sanitize it with a specialized parser and serve it from an origin isolated from the application; never just rename its extension to `.png`.
 
-Với file có thể thực thi trong browser:
+For content executable in browsers:
 
-- Lưu trên domain riêng không chia sẻ cookie với ứng dụng chính.
-- Phục vụ `Content-Disposition: attachment` nếu không cần inline.
-- Gửi `X-Content-Type-Options: nosniff`.
-- Không tin MIME do client khai báo; dùng MIME đã xác minh.
-- Cân nhắc CSP sandbox hoặc cơ chế viewer cô lập khi phải hiển thị.
-- Không cho file upload trở thành nội dung cùng origin có quyền đọc session/token của ứng dụng.
+- Host on a separate domain that shares no cookies with the main application.
+- Serve with `Content-Disposition: attachment` if inline display is unnecessary.
+- Send `X-Content-Type-Options: nosniff`.
+- Never trust client-declared MIME types; use verified MIME types.
+- Consider CSP sandboxing or isolated viewer mechanisms when rendering is required.
+- Never allow uploaded files to become same-origin content capable of reading application sessions/tokens.
 
-## 13. Malware scanning và Content Disarm and Reconstruction
+## 13. Malware Scanning and Content Disarm and Reconstruction
 
-Với file được tải lên từ người dùng hoặc đối tác, antivirus/malware scanner có thể là một lớp kiểm soát bổ sung. Pipeline có thể gồm:
+For files uploaded by users or partners, an antivirus/malware scanner provides an additional control layer. A pipeline may include:
 
-1. Nhận file và lưu vào quarantine private.
-2. Tính hash và ghi metadata upload.
-3. Kiểm tra extension/MIME/signature/parser theo allowlist.
-4. Gửi file tới scanner trong môi trường cô lập.
-5. Nếu cần, chạy CDR để tái tạo tài liệu bỏ active content hoặc thành phần không được phép.
-6. Xác minh output sau CDR bằng parser và policy lần nữa.
-7. Chỉ promote file sang trạng thái `AVAILABLE` khi toàn bộ kiểm tra đạt.
-8. Nếu lỗi, timeout hoặc kết quả không xác định, giữ `QUARANTINED` hoặc từ chối; không tự động coi là sạch.
+1. Receive the file and store it in private quarantine.
+2. Compute its hash and record upload metadata.
+3. Verify extension/MIME/signature/parser against the allowlist.
+4. Submit the file to the scanner in an isolated environment.
+5. Where appropriate, run CDR to reconstruct documents without active content or disallowed components.
+6. Re-verify CDR output using parsers and policies.
+7. Promote the file to `AVAILABLE` only when all checks pass.
+8. On error, timeout, or inconclusive results, keep `QUARANTINED` or reject; never treat errors as clean.
 
-Scanner không bảo đảm phát hiện mọi malware. File sạch ở thời điểm upload cũng có thể bị khai thác bởi parser lỗi thời khi được mở sau này. Cần cập nhật scanner/parser, sandbox, quyền tối thiểu và monitoring.
+Scanners do not guarantee detection of all malware. A file clean at upload time can also exploit an outdated parser when opened later. Keep scanners/parsers updated, sandboxed, least-privileged, and monitored.
 
-CDR có thể thay đổi nội dung/định dạng và làm mất một số tính năng tài liệu. Hãy thông báo rõ cho người dùng, lưu hash nguồn/output và kiểm tra output trước khi công bố. Không ghi đè bản gốc trong quarantine bằng output chưa được xác minh.
+CDR can alter document contents/formatting and strip certain document features. Inform users clearly, retain hashes of both source and output, and validate output before publishing. Never silently overwrite the quarantined original with unverified output.
 
-## 14. Thiết kế trạng thái upload
+## 14. Designing Upload States
 
-Không nên làm file có thể tải ngay khi request multipart vừa hoàn tất. Một state machine đơn giản:
+Files should not become downloadable immediately when the multipart request completes. A simple state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -298,13 +298,13 @@ stateDiagram-v2
     REJECTED --> DELETED: cleanup
 ```
 
-API có thể trả `202 Accepted` cùng file ID và trạng thái `QUARANTINED` khi kiểm tra bất đồng bộ. Endpoint download phải từ chối mọi file chưa ở trạng thái `AVAILABLE`. Không để client đoán file ID và tải file của tenant khác; mỗi lần đọc/tải cần object authorization.
+The API can return `202 Accepted` with the file ID and `QUARANTINED` status during asynchronous inspection. Download endpoints must reject any file not in the `AVAILABLE` state. Prevent clients from guessing file IDs to download another tenant's files; every read/download requires object authorization.
 
-Trạng thái scanner timeout hoặc unavailable không phải `CLEAN`. Hãy retry có giới hạn hoặc yêu cầu xử lý thủ công, giữ file ở quarantine và cảnh báo nếu backlog tăng.
+A scanner timeout or unavailable status is not `CLEAN`. Retry within bounds or require manual handling, keep the file quarantined, and alert if backlogs grow.
 
-## 15. Ví dụ Spring Boot multipart configuration
+## 15. Spring Boot Multipart Configuration Example
 
-Spring Boot cho phép giới hạn kích thước multipart request và từng file:
+Spring Boot provides configuration to cap multipart request and per-file sizes:
 
 ```yaml
 spring:
@@ -316,9 +316,9 @@ spring:
       location: /var/app/upload-tmp
 ```
 
-Các giá trị trên chỉ minh họa. Thư mục temporary phải có quota, quyền filesystem tối thiểu, không nằm trong webroot và được dọn dẹp an toàn. Giới hạn cần thống nhất với proxy/gateway phía trước.
+These values are illustrative. The temporary directory must have quotas, minimal filesystem permissions, lie outside the web root, and be cleaned up safely. Align limits with upstream proxies/gateways.
 
-Controller nên kiểm tra authorization và giới hạn trước khi chuyển file vào quarantine:
+The controller should check authorization and limits before moving files into quarantine:
 
 ```java
 @RestController
@@ -342,7 +342,7 @@ class FileUploadController {
 }
 ```
 
-Service cần thực hiện kiểm tra thật, không tin MIME/filename của part:
+The service must enforce real checks rather than trusting the part's MIME/filename:
 
 ```java
 UploadAccepted accept(
@@ -372,13 +372,13 @@ UploadAccepted accept(
 }
 ```
 
-Đây là ví dụ khung. `quarantineStorage.store` phải stream và tự dừng khi vượt giới hạn, tính hash, ghi private object với key do server tạo và xử lý cleanup khi lỗi. `filenamePolicy` chỉ tạo tên hiển thị an toàn; không dùng tên đó làm storage key. `extensionPolicy` là bước sàng lọc ban đầu; worker vẫn phải phát hiện MIME, kiểm tra signature, parse và scan.
+This is a skeleton example. `quarantineStorage.store` must stream and abort when exceeding limits, compute a hash, write a private object under a server-generated key, and clean up on errors. `filenamePolicy` produces only a safe display name; never use that name as a storage key. `extensionPolicy` is an initial screen; workers must still detect MIME, verify signatures, parse, and scan.
 
-Trong triển khai thật, cần xử lý exception từ `getInputStream()`, giới hạn tổng request ở proxy/container, kiểm tra quota tenant, chống upload trùng theo idempotency policy và ghi metadata trong transaction/outbox phù hợp. Nếu upload trực tiếp tới object storage bằng pre-signed URL, chỉ cấp quyền PUT cho một object key quarantine cụ thể, TTL ngắn, giới hạn content length/checksum nếu provider hỗ trợ và không cho object trở nên public trước khi scan.
+In real deployments, handle exceptions from `getInputStream()`, enforce total request limits at the proxy/container, check tenant quotas, prevent duplicate uploads per idempotency policy, and record metadata using appropriate transactions/outbox patterns. For direct object storage uploads via pre-signed URLs, grant `PUT` permission only for a specific quarantine object key, use short TTLs, enforce content-length/checksum constraints where supported, and never expose the object publicly before scanning.
 
-## 16. Kiểm tra nội dung trong worker
+## 16. Worker Content Inspection
 
-Worker validation có thể thực hiện các bước độc lập:
+A validation worker can execute independent checks:
 
 ```java
 void validateAndScan(QuarantinedFile file) {
@@ -394,25 +394,25 @@ void validateAndScan(QuarantinedFile file) {
 }
 ```
 
-Pseudocode trên không phải triển khai parser/scanner đầy đủ. Với file lớn, detector/parser cần stream hoặc đọc từ private object storage trong sandbox. Worker phải xác minh tenant, file ID, trạng thái hiện tại và hash trước khi promote. Không nhận object key hoặc tenant ID tùy ý từ queue message mà không đối chiếu job record đáng tin cậy.
+The pseudocode above is not a complete parser/scanner implementation. For large files, the detector/parser must stream or read from private object storage inside a sandbox. The worker must verify tenant, file ID, current status, and hash before promoting. Never accept arbitrary object keys or tenant IDs from queue messages without cross-checking a trusted job record.
 
-Trước khi promote, kiểm tra file trong storage vẫn có cùng hash với file đã scan. Điều này tránh tình huống file bị thay thế giữa lúc scan và lúc publish (*time-of-check to time-of-use*). Có thể dùng immutable object/version ID hoặc copy sang object key mới sau khi scan đạt.
+Before promotion, verify that the stored file still has the same hash that was scanned. This prevents the file from being replaced between scanning and publishing (*time-of-check to time-of-use*). Use immutable object/version IDs or copy to a new object key after scanning passes.
 
-## 17. Download cũng cần bảo vệ
+## 17. Downloads Also Require Protection
 
-Validation upload không thay thế authorization lúc download. Mỗi lần tải cần:
+Upload validation does not replace download authorization. Every download requires:
 
-- Xác thực caller và kiểm tra quyền trên file/object.
-- Kiểm tra file thuộc tenant hiện tại và trạng thái `AVAILABLE`.
-- Không dùng object ID đoán được làm bằng chứng quyền.
-- Chọn `Content-Type` từ kết quả xác minh server-side.
-- Dùng `Content-Disposition: attachment` khi không cần inline.
-- Gửi `X-Content-Type-Options: nosniff`.
-- Đặt cache policy phù hợp, thường là private/no-store cho file nhạy cảm.
-- Kiểm soát signed URL bằng scope hẹp, TTL ngắn và audit.
-- Không để response chứa filename/header có CRLF hoặc ký tự điều khiển.
+- Authenticating the caller and checking permissions on the file/object.
+- Verifying the file belongs to the current tenant and is `AVAILABLE`.
+- Not treating guessable or unguessable object IDs as proof of authorization.
+- Selecting `Content-Type` from server-side verification results.
+- Using `Content-Disposition: attachment` when inline display is unneeded.
+- Sending `X-Content-Type-Options: nosniff`.
+- Setting appropriate cache policies, typically `private, no-store` for sensitive files.
+- Restricting signed URLs with narrow scopes, short TTLs, and auditing.
+- Ensuring responses never include filenames/headers with CRLF or control characters.
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -422,88 +422,88 @@ X-Content-Type-Options: nosniff
 Cache-Control: private, no-store
 ```
 
-Nếu cần inline preview, ưu tiên viewer cô lập hoặc origin riêng. Không phục vụ HTML/SVG chưa được sanitize cùng origin với ứng dụng chứa session cookie. Tên file trong `Content-Disposition` cần được encode/sanitize theo chuẩn HTTP, không nối trực tiếp chuỗi do client gửi.
+If inline preview is required, prefer an isolated viewer or separate origin. Never serve unsanitized HTML/SVG from an origin that holds session cookies. Filenames in `Content-Disposition` must be encoded/sanitized per HTTP standards rather than concatenated directly from client input.
 
-## 18. Tenant isolation và metadata file
+## 18. Tenant Isolation and File Metadata
 
-File là object có quyền sở hữu và vòng đời riêng. Metadata nên lưu tenant, owner, purpose, verified type, size, hash, scan status, storage key do server tạo và retention. Không lấy tenant từ filename, form field hoặc object key do client gửi.
+Files are objects with distinct ownership and lifecycles. Metadata should record tenant, owner, purpose, verified type, size, hash, scan status, server-generated storage key, and retention. Never take tenant from filenames, form fields, or client-supplied object keys.
 
-Các quy tắc:
+Rules:
 
-- Storage bucket/prefix private; không bật public access mặc định.
-- Object key ngẫu nhiên và không suy ra từ tenant name hoặc filename.
-- Mọi truy vấn file đều có tenant filter và object authorization.
-- Queue job, scanner và download worker kiểm tra tenant/file relationship.
-- Cache key có tenant/security context; không dùng file ID đơn lẻ nếu response phụ thuộc quyền.
-- Khi tenant bị offboard, xử lý file quarantine, available, export và backup theo retention policy.
-- Signed URL chỉ được cấp sau authorization và không sống lâu hơn chính sách thu hồi mong muốn.
+- Storage buckets/prefixes must be private; never enable public access by default.
+- Object keys must be random and not derived from tenant names or filenames.
+- Every file query must enforce tenant filtering and object authorization.
+- Queue jobs, scanners, and download workers must verify tenant/file relationships.
+- Cache keys must include tenant/security context; never key solely by file ID when responses depend on permissions.
+- When a tenant is offboarded, process quarantined, available, exported, and backed-up files per retention policy.
+- Signed URLs may be issued only after authorization and must not outlive desired revocation bounds.
 
-Một file được upload bởi Alice không tự động được chia sẻ với mọi người trong tenant của Alice. Quyền đọc có thể phụ thuộc owner, project, ticket hoặc explicit grant.
+A file uploaded by Alice is not automatically shared with everyone in Alice's tenant. Read access may depend on owner, project, ticket, or explicit grants.
 
-## 19. Kiểm thử file upload security
+## 19. Testing File Upload Security
 
-Test cần xác minh metadata giả mạo, nội dung malformed, resource limit, storage isolation và download behavior.
+Tests must verify spoofed metadata, malformed content, resource limits, storage isolation, and download behavior.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Expected Outcome to Verify |
 |---|---|
-| PNG hợp lệ, extension/MIME/signature khớp | Được nhận và chuyển AVAILABLE sau parser/scan |
-| Executable đổi tên `.jpg`, khai `image/jpeg` | Bị từ chối bởi signature/parser/policy |
-| HTML khai `image/png` | Bị từ chối; không được phục vụ inline |
-| Extension không nằm trong allowlist | Từ chối trước khi lưu/publish |
-| MIME header bị giả mạo | Quyết định dựa trên detector/parser phía server |
-| Magic bytes đúng nhưng cấu trúc malformed | Parser validation thất bại; không AVAILABLE |
-| File polyglot hoặc SVG có active content | Bị từ chối, sanitize/CDR hoặc phục vụ trong isolation theo policy |
-| File vượt max size/request size | Bị từ chối; không để temporary/quarantine file mồ côi |
-| Quá nhiều multipart part | Bị từ chối theo giới hạn server/proxy |
-| ZIP bomb/nested archive quá sâu | Worker dừng theo uncompressed size/entry/depth/time limit |
-| Zip Slip entry `../` | Không ghi ra ngoài staging root |
-| Filename có path, CRLF, null/control hoặc Unicode bất thường | Không ảnh hưởng storage path/header/log |
-| Scanner timeout/unavailable | File vẫn QUARANTINED; không được download |
-| Malware scanner báo infected | File REJECTED/cách ly; không promote |
-| File bị thay đổi sau scan | Hash/version mismatch ngăn promote hoặc download |
-| User tenant A đoán file ID của tenant B | Bị từ chối bởi object/tenant authorization |
-| File chưa scan được gọi download | Bị từ chối |
-| Download file HTML/SVG/PDF | Header MIME, disposition, nosniff và origin policy đúng |
-| Upload bị hủy giữa chừng | Temporary file và quota được giải phóng |
-| Concurrent upload vượt quota | Reservation/quota xử lý nguyên tử; không vượt giới hạn |
+| Valid PNG with matching extension/MIME/signature | Accepted and transitions to `AVAILABLE` after parser/scan |
+| Executable renamed `.jpg`, declared `image/jpeg` | Rejected by signature/parser/policy |
+| HTML declared `image/png` | Rejected; never served inline |
+| Extension not on allowlist | Rejected before storing/publishing |
+| Spoofed MIME header | Decision made using server-side detector/parser |
+| Valid magic bytes with malformed structure | Parser validation fails; does not become `AVAILABLE` |
+| Polyglot file or SVG with active content | Rejected, sanitized/CDR, or served in isolation per policy |
+| File exceeding max size/request size | Rejected; no orphaned temporary/quarantine files left behind |
+| Excessive multipart parts | Rejected per server/proxy limits |
+| ZIP bomb / deeply nested archive | Worker stops on uncompressed size/entry/depth/time limits |
+| Zip Slip `../` entry | Does not write outside staging root |
+| Filename with paths, CRLF, null/control, or unusual Unicode | Does not affect storage path/headers/logs |
+| Scanner timeout/unavailable | File remains `QUARANTINED`; cannot be downloaded |
+| Malware scanner reports infected | File `REJECTED`/isolated; not promoted |
+| File modified after scan | Hash/version mismatch blocks promotion or download |
+| Tenant A user guesses Tenant B file ID | Rejected by object/tenant authorization |
+| Download called on unscanned file | Rejected |
+| Download of HTML/SVG/PDF | MIME, disposition, `nosniff`, and origin policy headers correct |
+| Upload aborted mid-stream | Temporary files and quota are released |
+| Concurrent uploads exceeding quota | Atomic reservation/quota handling; limits not exceeded |
 
-Có thể dùng file kiểm thử vô hại theo chuẩn EICAR trong môi trường scanner test nếu công cụ hỗ trợ; không dùng malware thật. Test cần chạy qua reverse proxy, multipart parser, application, quarantine storage, scanner worker và download API để kiểm tra giới hạn ở toàn pipeline.
+Standard harmless EICAR test files may be used in scanner test environments if supported by tooling; never use real malware. Tests should run across reverse proxy, multipart parser, application, quarantine storage, scanner worker, and download API to verify limits end-to-end.
 
-## 20. Logging và monitoring
+## 20. Logging and Monitoring
 
-Ghi metadata cần thiết để điều tra mà không lưu file hoặc payload nhạy cảm vào log:
+Record necessary investigative metadata without storing files or sensitive payloads in logs:
 
-- Upload ID/file ID, tenant reference và principal reference.
-- Kích thước, hash, extension khai báo và MIME được phát hiện.
-- Kết quả signature/parser/scan/CDR và policy version.
-- Thời gian xử lý, scanner queue age, retry và trạng thái quarantine.
-- Số upload bị từ chối theo reason code.
-- Dung lượng quarantine/available, disk pressure và worker saturation.
-- Download authorization decision và object reference an toàn.
+- Upload ID/file ID, tenant reference, and principal reference.
+- Size, hash, declared extension, and detected MIME.
+- Signature/parser/scan/CDR outcomes and policy version.
+- Processing duration, scanner queue age, retries, and quarantine state.
+- Rejected uploads grouped by reason code.
+- Quarantine/available capacity, disk pressure, and worker saturation.
+- Download authorization decisions and safe object references.
 
-Không log raw file bytes, secret, signed URL đầy đủ, filename chưa làm sạch hoặc payload có dữ liệu cá nhân không cần thiết. Hash file có thể là dữ liệu nhạy cảm trong một số tình huống (ví dụ xác định file đã biết); giới hạn quyền truy cập và retention phù hợp.
+Do not log raw file bytes, secrets, full signed URLs, unsanitized filenames, or payloads with unnecessary personal data. File hashes can be sensitive in some contexts (such as identifying known files); apply appropriate access controls and retention.
 
-Alert khi upload lớn bất thường, tỷ lệ MIME mismatch tăng, scanner backlog kéo dài, quarantine storage gần đầy, parser timeout tăng, nhiều request thử extension không cho phép hoặc có pattern truy cập file chéo tenant.
+Alert on unusually large uploads, spikes in MIME mismatches, prolonged scanner backlogs, near-full quarantine storage, rising parser timeouts, repeated attempts with disallowed extensions, or cross-tenant file access patterns.
 
-## 21. Checklist triển khai
+## 21. Implementation Checklist
 
-- [ ] Mỗi endpoint có allowlist file theo mục đích nghiệp vụ.
-- [ ] Không tin `Content-Type`, extension, filename hoặc form field do client gửi.
-- [ ] So khớp extension, MIME detector, magic bytes và parser theo định dạng.
-- [ ] Có policy riêng cho SVG, HTML, PDF, Office, archive và định dạng active content.
-- [ ] Filename chỉ là metadata hiển thị; storage key do server tạo.
-- [ ] Upload vào private quarantine ngoài webroot trước khi scan/publish.
-- [ ] Giới hạn request/file/part count, timeout, concurrency, disk, quota và parser resource.
-- [ ] Archive có giới hạn entry, expansion size, compression ratio, nesting và Zip Slip defense.
-- [ ] Malware scan/CDR chạy trong môi trường cô lập; scanner lỗi không được coi là sạch.
-- [ ] Hash/version được kiểm tra để ngăn file thay đổi giữa scan và promote.
-- [ ] File chỉ ở trạng thái AVAILABLE sau khi toàn bộ policy đạt.
-- [ ] Download kiểm tra authentication, object/tenant authorization và file state.
-- [ ] Download dùng MIME đã xác minh, Content-Disposition phù hợp và `nosniff`.
-- [ ] Cache, signed URL, bucket và tenant offboarding có policy rõ.
-- [ ] Có test MIME spoofing, malformed/polyglot, oversized, archive bomb, path traversal và cross-tenant access.
-- [ ] Monitoring không ghi raw file hoặc credential; có alert cho scanner/quarantine/resource pressure.
+- [ ] Each endpoint enforces a business-purpose file allowlist.
+- [ ] Client-supplied `Content-Type`, extension, filename, and form fields are never trusted.
+- [ ] Extension, MIME detector, magic bytes, and parser checks are cross-verified by format.
+- [ ] Dedicated policies exist for SVG, HTML, PDF, Office, archives, and active content.
+- [ ] Filenames are display metadata only; storage keys are server-generated.
+- [ ] Uploads land in private quarantine outside the web root prior to scanning/publishing.
+- [ ] Request/file/part counts, timeouts, concurrency, disk, quotas, and parser resources are bounded.
+- [ ] Archives enforce entry count, expansion size, compression ratio, nesting depth, and Zip Slip defenses.
+- [ ] Malware scan/CDR run in isolated environments; scanner errors are never treated as clean.
+- [ ] Hashes/versions are verified to prevent file modification between scan and promotion.
+- [ ] Files reach `AVAILABLE` only after all policies pass.
+- [ ] Downloads enforce authentication, object/tenant authorization, and file state checks.
+- [ ] Downloads use verified MIME types, appropriate `Content-Disposition`, and `nosniff`.
+- [ ] Clear policies exist for caching, signed URLs, buckets, and tenant offboarding.
+- [ ] Tests cover MIME spoofing, malformed/polyglot files, oversized uploads, archive bombs, path traversal, and cross-tenant access.
+- [ ] Monitoring excludes raw files and credentials, and alerts on scanner/quarantine/resource pressure.
 
-## Kết luận
+## Conclusion
 
-Extension và `Content-Type` là metadata do client khai báo nên không thể chứng minh định dạng hay độ an toàn của file. API upload cần allowlist theo nghiệp vụ, kiểm tra signature/magic bytes, phát hiện MIME phía server, parse cấu trúc trong giới hạn tài nguyên và dùng malware scanning/CDR khi phù hợp. File nên được lưu vào quarantine private bằng object key do server tạo, chỉ chuyển sang `AVAILABLE` sau khi toàn bộ kiểm tra đạt. Download tiếp tục phải kiểm tra quyền trên object và tenant, dùng MIME đã xác minh cùng header an toàn. Khi validation, storage, scanner, authorization và monitoring được thiết kế như một pipeline thống nhất, file multipart không còn là đường đưa dữ liệu không tin cậy thẳng vào hệ thống.
+Extensions and `Content-Type` headers are client-declared metadata and cannot prove a file's format or safety. Upload APIs require business allowlists, signature/magic-byte verification, server-side MIME detection, resource-bounded structural parsing, and malware scanning/CDR where appropriate. Files should be stored in private quarantine under server-generated object keys and transition to `AVAILABLE` only after all checks succeed. Downloads must continue enforcing object and tenant authorization using verified MIME types and safe headers. When validation, storage, scanning, authorization, and monitoring operate as a unified pipeline, multipart files cease to be an unverified ingress vector into the system.

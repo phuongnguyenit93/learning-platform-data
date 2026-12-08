@@ -1,55 +1,55 @@
-# Hỗ trợ người dùng
+# User Support
 
-Trong vòng đời của một sản phẩm sử dụng ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), hỗ trợ người dùng là hoạt động giúp người dùng cài đặt, học, áp dụng, vận hành và nâng cấp sản phẩm một cách hiệu quả. Hỗ trợ không chỉ bắt đầu khi có ticket lỗi. Nó bắt đầu từ lúc người dùng tìm hiểu sản phẩm, tiếp tục trong onboarding, phát triển mô hình, tích hợp, triển khai, vận hành và kết thúc khi sản phẩm hoặc một phiên bản được ngừng hỗ trợ.
+In the lifecycle of a product using a Domain-Specific Language (DSL), user support encompasses activities that help users install, learn, adopt, operate, and upgrade the product effectively. Support does not start only when a bug ticket arrives. It begins when users first explore the product, continues through onboarding, model authoring, integration, deployment, and operations, and concludes when the product or a version reaches end-of-support.
 
-Một nền tảng DSL có thể có nhiều nhóm người dùng: người viết DSL, kiến trúc sư mô hình, lập trình viên tích hợp, quản trị viên, nhóm vận hành, plugin author và người dùng nghiệp vụ. Mỗi nhóm gặp vấn đề khác nhau. Người viết DSL cần giải thích syntax và diagnostics; quản trị viên cần hướng dẫn cấu hình, phân quyền và backup; đội vận hành cần thông tin sự cố, log và quy trình khôi phục; plugin author cần contract và compatibility guide.
+A DSL platform can serve diverse user groups: DSL authors, model architects, integration developers, administrators, operations teams, plugin authors, and business users. Each group faces different challenges. DSL authors need syntax and diagnostic explanations; administrators need setup, access control, and backup guidance; operations teams need incident details, logs, and recovery procedures; plugin authors need API contracts and compatibility guides.
 
-**Hỗ trợ người dùng (user support)** là hệ thống quy trình, tài liệu, công cụ, kênh giao tiếp và trách nhiệm giúp người dùng giải quyết vấn đề trong suốt vòng đời sản phẩm. Một chương trình hỗ trợ tốt giảm thời gian tìm nguyên nhân, giúp người dùng tự xử lý các vấn đề phổ biến, chuyển đúng vấn đề đến nhóm chịu trách nhiệm và biến phản hồi thực tế thành cải tiến sản phẩm.
+**User support** is the system of processes, documentation, tools, communication channels, and responsibilities that help users resolve issues throughout the product lifecycle. A well-run support program shortens root-cause investigation, empowers users to self-serve common issues, routes cases to the right owners, and turns real-world feedback into product improvements.
 
-## 1. Vai trò của hỗ trợ trong vòng đời sản phẩm
+## 1. Role of support in the product lifecycle
 
-Hỗ trợ cần được thiết kế cùng sản phẩm thay vì chỉ bổ sung sau khi phát hành.
+Support must be designed alongside the product rather than bolted on after release.
 
-Các giai đoạn chính:
+Key stages:
 
-1. **Discovery:** giúp người dùng hiểu sản phẩm phù hợp với nhu cầu nào.
-2. **Evaluation:** cung cấp ví dụ, sandbox, tài liệu kiến trúc và hướng dẫn thử nghiệm.
-3. **Onboarding:** hỗ trợ cài đặt, cấu hình, tạo project đầu tiên và học cú pháp.
-4. **Adoption:** giúp nhóm áp dụng DSL vào workflow thực tế.
-5. **Integration:** hỗ trợ API, database, plugin, CI/CD và hệ thống ngoài.
-6. **Production operation:** hỗ trợ giám sát, chẩn đoán, incident và phục hồi.
-7. **Upgrade/migration:** giúp chuyển version, schema và artifact.
-8. **Renewal/optimization:** thu thập feedback và tối ưu cách sử dụng.
-9. **Deprecation/end of life:** thông báo, hỗ trợ chuyển đổi và lưu trữ dữ liệu.
+1. **Discovery:** help users see which needs the product fits.
+2. **Evaluation:** provide examples, sandboxes, architecture docs, and trial guides.
+3. **Onboarding:** assist with installation, setup, first projects, and syntax learning.
+4. **Adoption:** help teams apply the DSL to real workflows.
+5. **Integration:** support APIs, databases, plugins, CI/CD, and external systems.
+6. **Production operation:** assist with monitoring, diagnostics, incidents, and recovery.
+7. **Upgrade/migration:** assist with transitioning versions, schemas, and artifacts.
+8. **Renewal/optimization:** gather feedback and optimize usage patterns.
+9. **Deprecation/end of life:** announce timelines, aid transitions, and archive data.
 
-Mỗi giai đoạn cần loại hỗ trợ và tài liệu khác nhau. Người mới cần quickstart và ví dụ nhỏ; người vận hành cần runbook, log format, backup/restore và escalation path.
+Each stage requires distinct support styles and documentation. Beginners need quickstarts and concise examples; operators need runbooks, log formats, backup/restore steps, and escalation paths.
 
-## 2. Xác định nhóm người dùng và nhu cầu
+## 2. Identifying user groups and needs
 
-Không nên thiết kế một kênh hoặc một tài liệu cho mọi đối tượng.
+Do not design a single channel or document for every audience.
 
-| Nhóm | Nhu cầu thường gặp | Hình thức hỗ trợ |
+| Group | Common Needs | Support Formats |
 |---|---|---|
 | DSL author | Syntax, type errors, examples, formatter | Language reference, IDE help, diagnostics |
-| Model architect | Module boundaries, dependencies, versioning | Design guide, architecture review |
-| Application developer | API, generated code, runtime integration | API docs, SDK examples, integration guide |
-| Plugin author | Extension API, lifecycle, compatibility | Plugin guide, sample plugin, contract tests |
-| Administrator | Installation, access, configuration | Admin guide, setup checklist |
-| Operator/SRE | Monitoring, incidents, recovery | Runbook, dashboards, escalation |
-| Business user | Workflow meaning and outcomes | User guide, domain glossary, training |
+| Model architect | Module boundaries, dependencies, versioning | Design guides, architecture reviews |
+| Application developer | APIs, generated code, runtime integration | API docs, SDK examples, integration guides |
+| Plugin author | Extension APIs, lifecycle, compatibility | Plugin guides, sample plugins, contract tests |
+| Administrator | Installation, access, configuration | Admin guides, setup checklists |
+| Operator/SRE | Monitoring, incidents, recovery | Runbooks, dashboards, escalation |
+| Business user | Workflow meaning and outcomes | User guides, domain glossaries, training |
 
-Cần xác định ai là người mở ticket, ai có thể cung cấp log, ai được phép chia sẻ model source và ai có quyền thay đổi production. Việc phân vai giúp support không yêu cầu người dùng cung cấp thông tin vượt quá quyền hoặc khả năng của họ.
+Identify who opens tickets, who can supply logs, who is permitted to share model source, and who holds production change rights. Role separation prevents support from asking users for details beyond their access or role.
 
-## 3. Mô hình hỗ trợ nhiều tầng
+## 3. Multi-tier support model
 
-Một mô hình phổ biến chia hỗ trợ thành nhiều tầng:
+A common model divides support into multiple tiers:
 
-- **Self-service:** tài liệu, FAQ, tutorial, examples, knowledge base và diagnostics trong sản phẩm.
-- **First-line support:** tiếp nhận, phân loại, xác nhận thông tin và xử lý vấn đề phổ biến.
-- **Technical support:** phân tích DSL, configuration, API, build và runtime.
-- **Engineering escalation:** xử lý bug trong compiler, runtime, plugin API hoặc platform.
-- **Product/domain escalation:** giải thích semantics, policy hoặc quyết định thiết kế sản phẩm.
-- **Incident management:** điều phối sự cố ảnh hưởng nhiều người dùng hoặc production.
+- **Self-service:** documentation, FAQs, tutorials, examples, knowledge bases, and in-product diagnostics.
+- **First-line support:** intake, triage, verifying context, and resolving common issues.
+- **Technical support:** analyzing DSL code, configurations, APIs, builds, and runtimes.
+- **Engineering escalation:** fixing defects in the compiler, runtime, plugin APIs, or platform.
+- **Product/domain escalation:** clarifying semantics, policies, or product design decisions.
+- **Incident management:** coordinating outages affecting multiple users or production systems.
 
 ~~~mermaid
 flowchart TD
@@ -70,50 +70,50 @@ flowchart TD
     M --> D
 ~~~
 
-Tầng đầu tiên không cần giải quyết mọi vấn đề. Nhiệm vụ của nó là xác định vấn đề, thu thập thông tin cần thiết, cung cấp hướng dẫn đã được xác nhận và chuyển tiếp đúng nhóm khi cần.
+The first line does not need to solve every problem. Its role is identifying the issue, gathering essential details, providing verified guidance, and escalating accurately when needed.
 
-## 4. Kênh hỗ trợ
+## 4. Support channels
 
-Các kênh thường gặp:
+Common channels include:
 
-- Help center hoặc knowledge base.
+- Help center or knowledge base.
 - Issue tracker.
 - Email support.
 - In-app feedback.
-- Community forum.
-- Chat hoặc live support.
-- Office hours và technical workshop.
-- Incident status page.
-- Customer success hoặc account channel.
-- Internal support portal cho đội vận hành.
+- Community forums.
+- Chat or live support.
+- Office hours and technical workshops.
+- Incident status pages.
+- Customer success or account channels.
+- Internal support portals for operations teams.
 
-Mỗi kênh cần có mục đích và kỳ vọng phản hồi rõ. Ví dụ, community forum phù hợp câu hỏi và chia sẻ kinh nghiệm; incident channel phù hợp cập nhật sự cố; issue tracker phù hợp theo dõi bug có reproduction steps.
+Each channel needs a clear purpose and response expectation. For example, community forums suit general questions and shared tips; incident channels suit outage updates; issue trackers suit reproducible bugs.
 
-Không nên để người dùng phải đăng cùng một vấn đề ở nhiều nơi. Ticket hoặc case ID nên là tham chiếu chính, các trao đổi liên quan được liên kết vào đó.
+Avoid forcing users to post the same issue in multiple places. A ticket or case ID should act as the primary reference, with related discussions linked to it.
 
-## 5. Phạm vi và cam kết hỗ trợ
+## 5. Support scope and commitments
 
-Một chương trình hỗ trợ cần công bố:
-- Sản phẩm và version được hỗ trợ.
-- Các loại câu hỏi được tiếp nhận.
-- Kênh và giờ làm việc.
-- Ngôn ngữ hỗ trợ.
-- Thời gian phản hồi mục tiêu.
-- Cách phân loại severity.
-- Thông tin cần cung cấp khi mở case.
-- Quy tắc bảo mật và xử lý dữ liệu.
-- Điều kiện escalation.
-- Chính sách support cho plugin hoặc integration bên thứ ba.
+A support program should publish:
+- Supported products and versions.
+- Types of inquiries accepted.
+- Channels and operating hours.
+- Supported languages.
+- Target response times.
+- Severity classification rules.
+- Required information when opening a case.
+- Security and data handling policies.
+- Escalation criteria.
+- Support policy for third-party plugins or integrations.
 
-Cần phân biệt response time với resolution time. Response time là thời gian đến khi người dùng nhận phản hồi đầu tiên có ý nghĩa. Resolution time là thời gian đến khi vấn đề được giải quyết hoặc có phương án chấp nhận được. Một bug phức tạp có thể mất nhiều ngày để sửa dù support đã phản hồi nhanh.
+Distinguish response time from resolution time. Response time is the delay until the user receives an initial meaningful reply. Resolution time is how long until the problem is fixed or an acceptable workaround is reached. A complex compiler bug may take days to fix even after a fast initial reply.
 
-Service Level Agreement (SLA) là cam kết chính thức nếu tổ chức có cung cấp. Service Level Objective (SLO) là mục tiêu vận hành nội bộ. Không nên gọi mọi mục tiêu nội bộ là SLA nếu chưa có cam kết tương ứng.
+A Service Level Agreement (SLA) is a formal contractual commitment if offered by the organization. A Service Level Objective (SLO) is an internal operational target. Never label internal targets as SLAs without formal commitments backing them.
 
-## 6. Phân loại yêu cầu hỗ trợ
+## 6. Classifying support requests
 
-Một taxonomy rõ giúp route case đúng nhóm và phân tích xu hướng.
+A clear taxonomy routes cases accurately and supports trend analysis.
 
-Ví dụ category:
+Example categories:
 - Getting started/onboarding.
 - Syntax and language usage.
 - Type checking and diagnostics.
@@ -121,149 +121,149 @@ Ví dụ category:
 - Code generation.
 - Runtime behavior.
 - API and data integration.
-- Plugin and extension.
+- Plugins and extensions.
 - Build and deployment.
 - Performance and scalability.
 - Security and access.
 - Versioning and migration.
-- Incident/outage.
-- Documentation or feature request.
+- Incidents/outages.
+- Documentation or feature requests.
 
-Có thể tách loại yêu cầu:
-- Question: cần giải thích.
-- How-to: cần hướng dẫn thao tác.
-- Configuration issue: cấu hình sai hoặc thiếu.
-- Defect: behavior không đúng contract.
-- Compatibility issue: version không tương thích.
-- Incident: gián đoạn hoặc suy giảm dịch vụ.
-- Feature request: yêu cầu khả năng mới.
-- Documentation gap: tài liệu thiếu hoặc gây hiểu nhầm.
+Request types can be separated into:
+- Question: needs explanation.
+- How-to: needs procedural guidance.
+- Configuration issue: wrong or missing setup.
+- Defect: behavior violating contracts.
+- Compatibility issue: version mismatch.
+- Incident: service outage or degradation.
+- Feature request: demand for new capability.
+- Documentation gap: missing or misleading docs.
 
-Phân loại không nên quá phức tạp. Nếu support phải chọn giữa hàng trăm category gần giống nhau, dữ liệu thống kê sẽ thiếu nhất quán.
+Keep classification practical. If agents must pick among hundreds of overlapping categories, reporting data becomes inconsistent.
 
-## 7. Severity và priority
+## 7. Severity and priority
 
-Severity mô tả mức ảnh hưởng của vấn đề; priority mô tả thứ tự xử lý theo nhu cầu kinh doanh và nguồn lực.
+Severity describes impact magnitude; priority dictates handling order based on business needs and capacity.
 
-Một ví dụ severity:
+Severity example:
 
-| Mức | Mô tả | Ví dụ |
+| Level | Description | Example |
 |---|---|---|
-| Critical | Production ngừng hoạt động hoặc dữ liệu có nguy cơ nghiêm trọng | Runtime không xử lý được mọi request |
-| High | Chức năng chính bị hỏng, không có workaround hợp lý | Compiler tạo artifact sai cho module quan trọng |
-| Medium | Một nhóm chức năng bị ảnh hưởng, có workaround | Plugin không nạp trong một cấu hình cụ thể |
-| Low | Tác động nhỏ hoặc câu hỏi sử dụng | Tài liệu thiếu ví dụ cho một option |
+| Critical | Production down or severe data risk | Runtime fails to process all requests |
+| High | Core functionality broken, no reasonable workaround | Compiler emits invalid artifacts for critical module |
+| Medium | Subset of features impacted, workaround exists | Plugin fails to load under a specific config |
+| Low | Minor impact or usage question | Docs missing example for an option |
 
-Priority có thể chịu ảnh hưởng bởi:
-- Số người dùng bị ảnh hưởng.
-- Mức độ quan trọng của workflow.
-- Có workaround hay không.
-- Rủi ro dữ liệu hoặc bảo mật.
-- Deadline hoặc cam kết khách hàng.
-- Tần suất tái diễn.
-- Mức độ lan rộng của lỗi.
+Priority can depend on:
+- Number of affected users.
+- Criticality of the workflow.
+- Availability of workarounds.
+- Data or security risks.
+- Deadlines or customer commitments.
+- Recurrence frequency.
+- Blast radius of the defect.
 
-Không nên phân loại chỉ dựa vào ngôn từ của ticket. Cần xác minh impact, scope và production status.
+Do not classify solely by the tone or phrasing of a ticket. Verify impact, scope, and production status objectively.
 
-## 8. Quy trình tiếp nhận case
+## 8. Case intake process
 
-Một quy trình tiếp nhận có thể gồm:
+An intake workflow may include:
 
-1. Tạo case ID.
-2. Xác nhận người gửi và môi trường liên quan.
-3. Ghi phiên bản sản phẩm, DSL, runtime và plugin.
-4. Phân loại category và severity.
-5. Tóm tắt triệu chứng bằng ngôn ngữ trung lập.
-6. Xác định thời điểm bắt đầu và tần suất.
-7. Thu thập reproduction steps hoặc diagnostics.
-8. Xác định workaround hiện có.
-9. Chỉ định owner.
-10. Thông báo bước tiếp theo và thời điểm cập nhật.
+1. Create a case ID.
+2. Confirm reporter and relevant environment.
+3. Record product, DSL, runtime, and plugin versions.
+4. Classify category and severity.
+5. Summarize symptoms in neutral terms.
+6. Determine onset time and frequency.
+7. Gather reproduction steps or diagnostics.
+8. Identify existing workarounds.
+9. Assign an owner.
+10. Communicate next steps and next update time.
 
-Một ticket tốt giúp người xử lý tiếp tục mà không phải hỏi lại những thông tin đã có. Tuy nhiên, không nên yêu cầu mọi thông tin trong mọi trường hợp. Với câu hỏi tài liệu đơn giản, một đoạn source nhỏ và version có thể là đủ.
+A well-structured ticket lets engineers start immediately without re-asking for basic facts. Still, avoid requiring exhaustive fields for trivial cases—a short snippet and version suffice for simple doc questions.
 
-## 9. Thông tin cần thu thập cho vấn đề DSL
+## 9. Information to gather for DSL issues
 
-Khi người dùng báo lỗi DSL, thông tin hữu ích có thể gồm:
+When users report a DSL problem, useful context includes:
 
 - DSL language version.
-- Compiler hoặc parser version.
+- Compiler or parser version.
 - Runtime version.
-- IDE/workbench và extension version.
-- OS và architecture nếu liên quan.
-- Project/module structure ở mức cần thiết.
-- Source snippet tối thiểu tái hiện lỗi.
-- Input data đã được làm sạch.
-- Diagnostic code và source location.
+- IDE/workbench and extension versions.
+- OS and architecture if relevant.
+- Project/module layout as needed.
+- Minimal source snippet reproducing the issue.
+- Sanitized input data.
+- Diagnostic codes and source locations.
 - Expected behavior.
 - Actual behavior.
-- Các bước thực hiện.
-- Lần cuối hoạt động đúng.
-- Thay đổi gần nhất.
-- Build command hoặc execution context.
-- Plugin và dependency liên quan.
+- Exact steps taken.
+- Last time it worked properly.
+- Most recent changes.
+- Build command or execution context.
+- Involved plugins and dependencies.
 
-Không phải mọi case cần full repository. Hãy ưu tiên minimal reproduction: phần source, config và input nhỏ nhất vẫn tái hiện lỗi.
+Not every case requires the full repository. Prioritize a minimal reproduction: the smallest source, config, and input that still triggers the bug.
 
-## 10. Diagnostic bundle và khả năng tự chẩn đoán
+## 10. Diagnostic bundles and self-diagnosis
 
-Một DSL workbench có thể tạo diagnostic bundle để người dùng gửi cho support.
+A DSL workbench can generate a diagnostic bundle for users to share with support.
 
-Bundle có thể chứa:
+A bundle may contain:
 - Product/version information.
 - Environment summary.
 - Sanitized configuration.
 - Compiler/runtime diagnostics.
-- Relevant log excerpt.
+- Relevant log excerpts.
 - Plugin inventory.
 - Dependency resolution summary.
-- Build task report.
+- Build task reports.
 - Model statistics.
 - Correlation IDs.
-- Reproduction command.
+- Reproduction commands.
 
-Bundle cần được xem trước khi gửi để người dùng biết nội dung nào được thu thập. Không nên tự động đính kèm source code, secret, token, database URL có password hoặc dữ liệu cá nhân.
+Users must be able to preview bundles before sending so they see exactly what is collected. Never silently attach proprietary source code, secrets, tokens, database URLs with passwords, or personal data.
 
-Một diagnostic bundle tốt có schema version và timestamp. Support tool cần biết bundle được tạo bởi version nào để parse đúng.
+Good diagnostic bundles include a schema version and timestamp so support tools parse them reliably across versions.
 
-## 11. Privacy và bảo vệ dữ liệu
+## 11. Privacy and data protection
 
-Support thường cần thông tin kỹ thuật nhưng không nhất thiết cần dữ liệu thật. Cần áp dụng data minimization.
+Support requires technical details, not necessarily live data. Apply data minimization.
 
-Nguyên tắc:
-- Thu thập ít dữ liệu nhất đủ để chẩn đoán.
-- Redact token, password, API key và private key.
-- Không yêu cầu production database dump nếu không cần.
-- Dùng synthetic hoặc masked sample.
-- Mã hóa dữ liệu khi truyền và lưu.
-- Giới hạn người có quyền truy cập case attachment.
-- Đặt retention và deletion policy.
-- Không dùng dữ liệu support cho mục đích khác nếu chưa có căn cứ và thông báo phù hợp.
-- Ghi audit khi truy cập dữ liệu nhạy cảm.
+Principles:
+- Collect the minimum data required to diagnose.
+- Redact tokens, passwords, API keys, and private keys.
+- Avoid requesting production database dumps unless essential.
+- Use synthetic or masked samples.
+- Encrypt data in transit and at rest.
+- Restrict access to case attachments.
+- Set retention and deletion policies.
+- Do not repurpose support data without valid grounds and notice.
+- Audit access to sensitive case data.
 
-Ví dụ, một error log có thể chứa Authorization header hoặc connection string. Diagnostic exporter nên có redaction rules trước khi tạo bundle, đồng thời cho phép người dùng review.
+For instance, an error log might hold an `Authorization` header or connection string. Diagnostic exporters should apply redaction rules prior to packaging while still letting users inspect the output.
 
-## 12. Hướng dẫn tái hiện lỗi (reproduction)
+## 12. Bug reproduction guidance
 
-Reproduction là cách tạo lại triệu chứng theo các bước xác định. Nó giúp phân biệt:
-- Bug trong sản phẩm.
-- Cấu hình sai.
-- Source không hợp lệ.
-- Version mismatch.
-- External dependency failure.
-- Race condition hoặc dữ liệu không ổn định.
+A reproduction recreates symptoms deterministically. It distinguishes:
+- Product defects.
+- Misconfigurations.
+- Invalid source code.
+- Version mismatches.
+- External dependency failures.
+- Race conditions or unstable data.
 
-Một reproduction report nên có:
+A reproduction report should contain:
 1. Preconditions.
-2. Environment/version.
-3. Input hoặc source fixture.
-4. Exact steps/command.
+2. Environment/versions.
+3. Input or source fixtures.
+4. Exact steps/commands.
 5. Expected result.
 6. Actual result.
 7. Frequency.
-8. Relevant log/diagnostic.
+8. Relevant logs/diagnostics.
 
-Ví dụ:
+Example:
 
 ~~~text
 Precondition:
@@ -287,45 +287,45 @@ Frequency:
   100% with the fixture.
 ~~~
 
-Reproduction cần đủ nhỏ để chạy nhanh và không chứa dữ liệu nhạy cảm.
+Reproductions should be compact enough to run quickly and stripped of sensitive data.
 
-## 13. Triage và phân tích nguyên nhân
+## 13. Triage and root cause analysis
 
-Triage là quá trình xác định loại vấn đề, impact, owner và hướng xử lý.
+Triage determines issue category, impact, owner, and resolution path.
 
-Một flow có thể:
-- Xác nhận có tái hiện được không.
-- Kiểm tra version có nằm trong support matrix không.
-- So sánh với behavior đã công bố.
-- Kiểm tra known issue và release note.
-- Xác định layer gây lỗi.
-- Đánh giá workaround.
-- Chuyển engineering nếu có dấu hiệu defect.
-- Cập nhật severity khi có thêm evidence.
+A triage flow may:
+- Confirm reproducibility.
+- Check whether versions appear in the support matrix.
+- Compare against documented behavior.
+- Check known issues and release notes.
+- Isolate the failing layer.
+- Evaluate workarounds.
+- Escalate to engineering if a defect is suspected.
+- Adjust severity as new evidence emerges.
 
-Không nên kết luận “user error” chỉ vì support không tái hiện được. Có thể environment, plugin hoặc data khác nhau. Ghi rõ điều đã thử và thông tin còn thiếu.
+Never dismiss a case as "user error" just because support cannot reproduce it initially. Environments, plugins, or data may differ. Document what was tried and what context is missing.
 
-Root cause analysis (RCA) nên phân biệt symptom, trigger, root cause và contributing factors. Ví dụ symptom là endpoint trả 500; trigger là request có optional field null; root cause là generator tạo validator sai; contributing factor là test fixture không có null case.
+Root cause analysis (RCA) should separate symptom, trigger, root cause, and contributing factors. For example, the symptom is an endpoint returning 500; the trigger is a request with a null optional field; the root cause is the generator emitting an incorrect validator; the contributing factor is test fixtures omitting null cases.
 
-## 14. Escalation sang engineering
+## 14. Engineering escalation
 
-Escalation cần có context đủ để engineering bắt đầu điều tra.
+Escalations need sufficient context for engineering to start investigating promptly.
 
-Một handoff tốt gồm:
-- Case ID và severity.
+A solid handoff includes:
+- Case ID and severity.
 - User impact.
-- Affected version/environment.
+- Affected versions/environments.
 - Minimal reproduction.
-- Expected vs actual.
-- Logs/diagnostics đã redacted.
-- Các bước đã thử.
-- Workaround.
-- Hypothesis nếu có, được ghi rõ là giả thuyết.
-- Owner support và communication owner.
+- Expected vs. actual outcomes.
+- Redacted logs/diagnostics.
+- Steps already attempted.
+- Available workarounds.
+- Hypotheses, explicitly marked as hypotheses.
+- Support owner and communication owner.
 
-Không nên chuyển một ticket chỉ với câu “không hoạt động”. Support nên gom evidence, nhưng không cần chứng minh root cause trước khi escalation nếu impact nghiêm trọng.
+Never escalate a ticket reading merely "it doesn't work." Support should gather evidence, though proving the root cause is unnecessary before escalating critical-impact cases.
 
-Engineering có thể trả về:
+Engineering may respond with:
 - Confirmed defect.
 - Configuration guidance.
 - Unsupported scenario.
@@ -333,382 +333,382 @@ Engineering có thể trả về:
 - Need more evidence.
 - Fix planned.
 - Fixed in version X.
-- Won't fix với lý do sản phẩm.
+- Won't fix with product rationale.
 
-Support cần chuyển câu trả lời kỹ thuật thành hướng dẫn phù hợp với người dùng.
+Support translates technical engineering findings back into clear, user-appropriate guidance.
 
-## 15. Workaround và resolution
+## 15. Workarounds and resolution
 
-Workaround giúp khôi phục công việc trong khi chưa có fix đầy đủ. Một workaround cần:
-- Nêu rõ version và điều kiện áp dụng.
-- Giải thích trade-off hoặc giới hạn.
-- Có bước rollback nếu thay đổi cấu hình.
-- Không làm mất dữ liệu.
-- Không bỏ qua security control.
-- Có thời hạn xem xét lại nếu chỉ là giải pháp tạm.
+Workarounds unblock users while waiting for a permanent fix. Every workaround must:
+- Specify applicable versions and conditions.
+- Explain trade-offs or limitations.
+- Include rollback steps if configuration changes.
+- Avoid data loss.
+- Never bypass security controls.
+- Carry a review deadline if intended as temporary.
 
-Resolution có thể là:
-- Hướng dẫn sử dụng đúng.
-- Cấu hình được sửa.
-- Migration được chạy.
-- Patch hoặc release mới.
-- Plugin được nâng cấp.
-- Dữ liệu được khôi phục.
-- External service được khắc phục.
-- Feature request được đưa vào roadmap.
+Resolutions may take the form of:
+- Usage guidance.
+- Corrected configuration.
+- Executed migration.
+- New patch or release.
+- Upgraded plugin.
+- Restored data.
+- External service recovery.
+- Feature request added to roadmap.
 
-Một case chỉ nên đóng khi người dùng đã xác nhận hoặc có quy trình closure rõ. Nếu người dùng không phản hồi, có thể đóng sau thời gian thông báo và cho phép reopen theo policy.
+Cases should close only after user confirmation or per a clear closure policy. If a user stops responding, close after notice and allow reopening per policy.
 
-## 16. Documentation như một phần của support
+## 16. Documentation as part of support
 
-Knowledge base nên bao phủ câu hỏi phổ biến và các lỗi đã biết.
+Knowledge bases should cover common questions and known defects.
 
-Các loại nội dung:
-- Quickstart.
-- Concept guide.
-- Language reference.
-- API reference.
-- Tutorial.
-- Example project.
-- Troubleshooting.
-- FAQ.
-- Migration guide.
+Content types:
+- Quickstarts.
+- Concept guides.
+- Language references.
+- API references.
+- Tutorials.
+- Example projects.
+- Troubleshooting guides.
+- FAQs.
+- Migration guides.
 - Release notes.
 - Known issues.
-- Security advisory.
-- Admin/operator guide.
-- Plugin developer guide.
+- Security advisories.
+- Admin/operator guides.
+- Plugin developer guides.
 
-Tài liệu cần có:
+Documentation needs:
 - Product/version applicability.
 - Preconditions.
-- Steps rõ ràng.
-- Expected result.
+- Clear steps.
+- Expected outcomes.
 - Common failure modes.
-- Links tới khái niệm liên quan.
-- Owner và ngày review.
+- Links to related concepts.
+- Owner and review date.
 
-Một bài hướng dẫn không còn đúng với version hiện tại có thể gây nhiều ticket hơn là không có tài liệu. Cần version hóa tài liệu hoặc đánh dấu nội dung cũ.
+An article outdated for the current version can generate more tickets than having no article at all. Version documentation or flag legacy instructions clearly.
 
-## 17. In-product help và diagnostics
+## 17. In-product help and diagnostics
 
-Hỗ trợ hiệu quả khi sản phẩm giúp người dùng hiểu lỗi ngay tại nơi xảy ra.
+Support works best when the product explains errors right where they occur.
 
-Ví dụ:
-- Diagnostic có code và source span.
-- Hover giải thích type hoặc function.
-- Quick fix cho import hoặc syntax phổ biến.
-- Link từ error code đến troubleshooting guide.
-- Build report chỉ ra task và dependency thất bại.
-- Plugin manager hiển thị lý do plugin không tương thích.
-- Migration tool báo construct chưa hỗ trợ và vị trí source.
-- Runtime trace gắn với rule ID/version.
+Examples:
+- Diagnostics with error codes and source spans.
+- Hover tooltips explaining types or functions.
+- Quick fixes for common imports or syntax errors.
+- Links from error codes directly to troubleshooting guides.
+- Build reports pinpointing failing tasks and dependencies.
+- Plugin managers explaining why a plugin is incompatible.
+- Migration tools highlighting unsupported constructs and source locations.
+- Runtime traces tagged with rule IDs/versions.
 
-Thông báo nên nói:
-- Điều gì xảy ra.
-- Vị trí hoặc thành phần liên quan.
-- Vì sao có thể xảy ra.
-- Người dùng có thể làm gì tiếp theo.
-- Mã tham chiếu để support tra cứu.
+Messages should state:
+- What happened.
+- Affected location or component.
+- Possible causes.
+- Next steps the user can take.
+- Reference codes for support lookup.
 
-Không nên đưa stack trace nội bộ hoặc chi tiết implementation vào thông báo người dùng thông thường. Có thể cung cấp technical detail trong diagnostic view có kiểm soát.
+Avoid dumping internal stack traces or implementation details in everyday user messages. Expose deep technical diagnostics in a controlled diagnostic view.
 
-## 18. Onboarding và đào tạo
+## 18. Onboarding and training
 
-Onboarding tốt giảm ticket lặp lại và tăng adoption.
+Strong onboarding lowers repeat tickets and accelerates adoption.
 
-Một hành trình có thể:
-1. Kiểm tra yêu cầu môi trường.
-2. Cài CLI/IDE/plugin.
-3. Tạo project mẫu.
-4. Viết DSL đầu tiên.
-5. Parse, validate và generate.
-6. Chạy test hoặc runtime.
-7. Tích hợp với ứng dụng mẫu.
-8. Tạo build pipeline.
-9. Học versioning và migration.
-10. Triển khai vào môi trường thử nghiệm.
+A journey may include:
+1. Checking environment prerequisites.
+2. Installing CLI/IDE/plugins.
+3. Scaffolding a sample project.
+4. Writing the first DSL file.
+5. Parsing, validating, and generating.
+6. Running tests or runtime execution.
+7. Integrating with a sample app.
+8. Setting up a build pipeline.
+9. Learning versioning and migrations.
+10. Deploying to a test environment.
 
-Nên có learning path theo vai trò:
+Provide role-based learning paths:
 - DSL author.
 - Application developer.
 - Administrator.
 - Plugin author.
 - Operator.
 
-Tutorial nên có checkpoint và output mong đợi để người học biết mình đã hoàn thành bước. Sample project cần được kiểm tra với version mà tài liệu công bố.
+Tutorials need checkpoints and expected outputs so learners verify progress. Sample projects must be verified against the documented versions.
 
-## 19. Hỗ trợ khi tích hợp
+## 19. Integration support
 
-Integration support thường phức tạp vì liên quan nhiều hệ thống.
+Integration support is often complex because multiple systems interact.
 
-Cần tài liệu:
-- API contract.
+Required documentation:
+- API contracts.
 - Authentication/authorization.
 - Network requirements.
 - Database compatibility.
-- Plugin API.
-- Event schema.
+- Plugin APIs.
+- Event schemas.
 - Build and deployment.
-- Timeout/retry.
+- Timeouts/retries.
 - Error mapping.
 - Observability.
-- Version support matrix.
+- Version support matrices.
 
-Khi tích hợp không hoạt động, cần xác định boundary:
-- DSL source có compile không?
-- Generated artifact có đúng không?
-- Host có load artifact không?
-- Network request có đến service không?
-- Authentication thành công không?
-- Schema có tương thích không?
-- Database transaction có commit không?
+When integrations fail, isolate the failing boundary:
+- Does the DSL source compile?
+- Is the generated artifact valid?
+- Does the host load the artifact?
+- Do network requests reach the service?
+- Does authentication succeed?
+- Are schemas compatible?
+- Do database transactions commit?
 
-Một sequence diagram hoặc request trace thường hữu ích hơn việc đọc log của một service riêng lẻ.
+A sequence diagram or distributed request trace often proves far more helpful than reading isolated single-service logs.
 
-## 20. Hỗ trợ vận hành và production incident
+## 20. Operations support and production incidents
 
-Production support cần runbook cho:
-- Service unavailable.
+Production support needs runbooks for:
+- Service unavailability.
 - High latency.
-- Error rate tăng.
-- Queue backlog.
+- Rising error rates.
+- Queue backlogs.
 - Database connection exhaustion.
-- Plugin load failure.
+- Plugin load failures.
 - Build cache corruption.
-- Generated artifact mismatch.
-- Data migration failure.
+- Generated artifact mismatches.
+- Data migration failures.
 - Resource exhaustion.
 
-Incident process thường gồm:
-1. Detect và xác nhận impact.
-2. Assign incident commander hoặc owner.
-3. Phân loại severity.
-4. Giảm tác động bằng mitigation.
-5. Cập nhật trạng thái cho người dùng.
-6. Khôi phục service.
-7. Xác minh dữ liệu và behavior.
-8. Theo dõi sau khôi phục.
-9. Viết post-incident review.
-10. Theo dõi action items.
+An incident workflow typically follows:
+1. Detect and confirm impact.
+2. Assign an incident commander or owner.
+3. Classify severity.
+4. Reduce impact via mitigations.
+5. Update users on status.
+6. Restore service.
+7. Verify data and behavior.
+8. Monitor post-recovery.
+9. Write a post-incident review.
+10. Track action items.
 
-Trong incident, communication cần rõ ràng và có nhịp cập nhật. Nếu chưa biết root cause, nói rõ điều đã xác nhận, impact hiện tại và thời điểm cập nhật tiếp theo; không suy đoán như thể đó là sự thật.
+During incidents, communicate clearly on a predictable cadence. If the root cause is not yet confirmed, report verified facts, current impact, and the next update time—never present speculation as fact.
 
-## 21. Status page và thông báo sự cố
+## 21. Status pages and incident notices
 
-Status page có thể hiển thị trạng thái của:
-- DSL registry/package repository.
-- License/authentication service.
-- Build cache.
-- Hosted runtime.
-- Documentation portal.
-- Plugin marketplace.
-- Deployment service.
+Status pages can display health for:
+- DSL registry/package repositories.
+- License/authentication services.
+- Build caches.
+- Hosted runtimes.
+- Documentation portals.
+- Plugin marketplaces.
+- Deployment services.
 
-Thông báo nên có:
-- Component bị ảnh hưởng.
+Notices should include:
+- Affected components.
 - Start time.
 - User impact.
-- Workaround nếu có.
+- Workarounds if available.
 - Current status.
 - Next update time.
-- Resolution time khi đã khôi phục.
+- Resolution time once restored.
 
-Không nên công bố thông tin bảo mật hoặc dữ liệu khách hàng trong status update. Một sự cố đã kết thúc vẫn cần postmortem phù hợp nếu impact đáng kể.
+Never expose security vulnerabilities or customer data in status updates. Significant resolved incidents still warrant a thorough postmortem.
 
-## 22. Hỗ trợ versioning và migration
+## 22. Versioning and migration support
 
-Người dùng có thể cần nâng DSL compiler, runtime, plugin, schema hoặc project model. Support cần:
-- Support matrix.
+Users may need to upgrade the DSL compiler, runtime, plugins, schemas, or project models. Support requires:
+- Support matrices.
 - Release notes.
-- Breaking change list.
-- Migration guide.
-- Compatibility checker.
-- Automated migration tool.
+- Breaking change lists.
+- Migration guides.
+- Compatibility checkers.
+- Automated migration tools.
 - Backup/restore instructions.
-- Known issue và workaround.
-- Rollback plan.
+- Known issues and workarounds.
+- Rollback plans.
 - End-of-support dates.
 
-Trước khi upgrade:
-1. Xác định version hiện tại.
-2. Kiểm tra target version được hỗ trợ.
-3. Backup source, configuration và dữ liệu.
-4. Chạy compatibility scan.
-5. Thử migration trên copy.
-6. Chạy test suite.
-7. Deploy theo môi trường.
-8. Theo dõi output và error.
-9. Giữ rollback option trong thời gian phù hợp.
+Before upgrading:
+1. Identify current versions.
+2. Verify target versions are supported.
+3. Back up source, configs, and data.
+4. Run compatibility scans.
+5. Dry-run migrations on a copy.
+6. Execute test suites.
+7. Deploy environment by environment.
+8. Monitor outputs and errors.
+9. Retain rollback options for an appropriate window.
 
-Support không nên hướng dẫn người dùng bỏ qua migration warning nếu chưa hiểu tác động. Một migration có thể thay đổi data hoặc behavior, không chỉ syntax.
+Support must never advise users to ignore migration warnings without understanding the impact. Migrations can alter data or runtime behavior, not just syntax.
 
-## 23. Release notes và known issues
+## 23. Release notes and known issues
 
-Release notes giúp người dùng hiểu:
-- Tính năng mới.
-- Behavior thay đổi.
-- Bug được sửa.
-- Deprecation.
+Release notes help users understand:
+- New features.
+- Behavioral changes.
+- Fixed bugs.
+- Deprecations.
 - Breaking changes.
-- Migration requirement.
+- Migration requirements.
 - Plugin/runtime compatibility.
 - Security fixes.
 - Known issues.
 
-Known issue nên ghi:
-- Triệu chứng.
+Known issues should record:
+- Symptoms.
 - Affected versions.
-- Điều kiện xảy ra.
+- Triggering conditions.
 - Impact.
-- Workaround.
-- Planned fix hoặc status nếu được công bố.
+- Workarounds.
+- Planned fix or public status.
 
-Một known issue rõ ràng có thể giúp người dùng tự nhận diện và tránh mở nhiều ticket giống nhau.
+Well-documented known issues empower users to self-diagnose and avoid filing duplicate tickets.
 
-## 24. Deprecation và end of life
+## 24. Deprecation and end of life
 
-Một version không thể được hỗ trợ vô thời hạn. End-of-life (EOL) cần có quy trình công bố và migration.
+Versions cannot be supported indefinitely. End-of-life (EOL) requires clear announcements and migration pathways.
 
-Thông tin cần:
-- Version hoặc feature bị deprecate.
-- Ngày thông báo.
-- Ngày ngừng nhận bug fix.
-- Ngày kết thúc security support.
-- Ngày EOL.
-- Version thay thế.
+Required details:
+- Deprecated versions or features.
+- Announcement date.
+- End of bug fixes date.
+- End of security support date.
+- EOL date.
+- Replacement version.
 - Migration guide.
-- Các trường hợp ngoại lệ nếu có.
-- Cách truy cập tài liệu cũ.
+- Exceptions if any.
+- How to access legacy documentation.
 
-Deprecation nên đi trước removal đủ lâu để người dùng có thời gian chuyển đổi. Tooling có thể cảnh báo construct deprecated và chỉ rõ replacement.
+Deprecations must lead removals by enough time for transitions. Tooling can warn on deprecated constructs and point to replacements.
 
-Không nên xóa documentation hoặc artifact ngay khi EOL nếu người dùng còn cần tái hiện build hoặc quyết định lịch sử. Có thể lưu archive read-only theo policy.
+Do not immediately delete documentation or artifacts upon EOL if users still need to reproduce historical builds or decisions. Maintain read-only archives per policy.
 
-## 25. Feedback loop và product improvement
+## 25. Feedback loops and product improvement
 
-Support là nguồn dữ liệu về trải nghiệm thực tế. Ticket có thể cho thấy:
-- Một diagnostic khó hiểu.
-- Một API thiếu khả năng.
-- Tutorial có bước sai.
-- Migration tool không bao phủ construct phổ biến.
-- Plugin contract khó sử dụng.
-- Performance không đáp ứng workload.
-- Một behavior không phù hợp domain.
+Support provides direct telemetry into real-world UX. Tickets can expose:
+- Confusing diagnostics.
+- Missing API capabilities.
+- Broken tutorial steps.
+- Migration tools missing common constructs.
+- Ergonomic pain in plugin contracts.
+- Performance failing real workloads.
+- Semantics misaligning with the domain.
 
-Feedback cần được tổng hợp và phân loại:
-- Defect.
-- Documentation gap.
+Feedback should be aggregated and classified into:
+- Defects.
+- Documentation gaps.
 - UX friction.
-- Feature request.
-- Product limitation.
-- Training need.
+- Feature requests.
+- Product limitations.
+- Training needs.
 
-Không nên xem số ticket đơn lẻ là thước đo chất lượng. Một tính năng được dùng nhiều có thể có nhiều ticket vì mức độ adoption cao. Cần xem tỷ lệ theo user/usage, mức độ nghiêm trọng và xu hướng theo version.
+Never judge quality by raw ticket volume alone. Heavily adopted features naturally accumulate more tickets. Normalize rates by user/usage volume, severity, and version trends.
 
 ## 26. Knowledge management
 
-Khi một case được giải quyết, tri thức hữu ích nên được chuyển thành:
-- FAQ.
-- Troubleshooting article.
-- Known issue.
-- Runbook update.
-- Example project.
-- Diagnostic improvement.
-- Regression test.
-- Release note.
-- Migration note.
+Once a case is resolved, capture reusable insights into:
+- FAQs.
+- Troubleshooting articles.
+- Known issues.
+- Runbook updates.
+- Example projects.
+- Diagnostic improvements.
+- Regression tests.
+- Release notes.
+- Migration notes.
 
-Không phải mọi ticket đều cần bài viết mới. Nhưng những vấn đề lặp lại hoặc có workaround đáng chú ý nên được lưu lại.
+Not every ticket warrants a new article, yet recurring questions and notable workarounds should be documented.
 
-Knowledge base cần owner, review date, version applicability và quy trình cập nhật khi product behavior thay đổi. Tránh copy nội dung không kiểm soát ở nhiều nơi vì các bản sao có thể mâu thuẫn.
+Knowledge bases need owners, review dates, version applicability, and processes to update when behavior changes. Avoid uncontrolled copy-pasting across articles, which creates contradictions.
 
-## 27. Hỗ trợ plugin và ecosystem bên thứ ba
+## 27. Third-party plugin and ecosystem support
 
-Một DSL platform có thể phụ thuộc plugin do vendor hoặc community phát triển. Support boundary cần rõ:
-- Plugin core hay third-party?
-- Version có nằm trong support matrix không?
-- Ai chịu trách nhiệm code plugin?
-- Host API có tương thích không?
-- Plugin có được ký/xác minh không?
-- Có reproduction không dùng plugin để isolate issue không?
+A DSL platform may rely on vendor or community plugins. Clarify support boundaries:
+- Is the plugin core or third-party?
+- Is the version in the support matrix?
+- Who owns the plugin code?
+- Is the host API compatible?
+- Is the plugin signed/verified?
+- Is there a plugin-free reproduction isolating the core?
 
-Một quy trình hữu ích:
-1. Ghi plugin ID/version và host version.
-2. Kiểm tra compatibility matrix.
-3. Reproduce với plugin tối thiểu.
-4. Thử tắt plugin để xác định phạm vi.
-5. Kiểm tra log lifecycle và extension registration.
-6. Chuyển vendor/plugin maintainer khi phù hợp.
-7. Ghi rõ ranh giới trách nhiệm và workaround.
+A helpful triage sequence:
+1. Record plugin ID/version and host version.
+2. Check the compatibility matrix.
+3. Reproduce with minimal plugins.
+4. Test disabling the plugin to isolate scope.
+5. Inspect lifecycle and extension registration logs.
+6. Route to the vendor/plugin maintainer if appropriate.
+7. Clarify ownership boundaries and workarounds.
 
-Không nên yêu cầu người dùng gỡ plugin production nếu chưa đánh giá tác động và có phương án an toàn.
+Never instruct users to uninstall production plugins without assessing impact and ensuring a safe fallback.
 
-## 28. Hỗ trợ accessibility và localization
+## 28. Accessibility and localization support
 
-Tài liệu và kênh hỗ trợ cần dễ tiếp cận:
-- Hướng dẫn có cấu trúc và heading rõ.
-- Code sample có thể sao chép.
-- Không chỉ dùng màu để biểu thị lỗi.
-- Diagnostics có text và code.
-- UI hỗ trợ keyboard và screen reader.
-- Hình ảnh có mô tả.
-- Message có thể dịch.
-- Date/time và number format được ghi rõ.
-- Tài liệu có ngôn ngữ phù hợp với nhóm người dùng.
+Documentation and support channels must remain accessible:
+- Structured guides with clear headings.
+- Copyable code samples.
+- Never rely on color alone to indicate errors.
+- Diagnostics with clear text and codes.
+- Keyboard and screen-reader friendly UIs.
+- Descriptive alt text for images.
+- Localizable messages.
+- Explicit date/time and number formats.
+- Documentation written in language suited to the target audience.
 
-Localization không nên thay đổi error code hoặc identifier. Mã lỗi cần ổn định để client và support tool xử lý; message có thể được dịch theo locale.
+Localization must never alter error codes or identifiers. Codes remain stable for clients and tooling, while messages translate by locale.
 
-## 29. Metrics cho hoạt động hỗ trợ
+## 29. Metrics for support operations
 
-Một số metric hữu ích:
+Useful metrics include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| First response time | Thời gian phản hồi đầu tiên |
-| Time to resolution | Thời gian đến khi giải quyết |
-| Reopen rate | Tỷ lệ case mở lại |
-| Escalation rate | Tỷ lệ chuyển engineering |
-| Backlog age | Tuổi của case chưa xử lý |
-| Self-service success | Tỷ lệ người dùng tự giải quyết |
-| Repeat issue rate | Tỷ lệ vấn đề lặp lại |
-| CSAT | Mức hài lòng sau hỗ trợ |
-| Documentation helpfulness | Mức hữu ích của tài liệu |
-| Incident recurrence | Sự cố lặp lại |
-| Version distribution | Tỷ lệ người dùng theo version |
-| Migration completion | Tỷ lệ hoàn thành nâng cấp |
+| First response time | Time until initial meaningful response |
+| Time to resolution | Time until case resolved |
+| Reopen rate | Percentage of closed cases reopened |
+| Escalation rate | Percentage escalated to engineering |
+| Backlog age | Age of unresolved open cases |
+| Self-service success | Rate of users resolving issues independently |
+| Repeat issue rate | Rate of recurring defects/questions |
+| CSAT | Post-support user satisfaction |
+| Documentation helpfulness | Perceived usefulness of docs |
+| Incident recurrence | Recurring operational incidents |
+| Version distribution | Breakdown of users across versions |
+| Migration completion | Percentage completing upgrades |
 
-Metrics cần được phân đoạn theo category, severity, product version và user group. Không nên tối ưu first response bằng cách gửi phản hồi chung chung nhưng không giúp người dùng tiến triển.
+Segment metrics by category, severity, product version, and user group. Never game first-response time by sending automated or generic replies that do not help the user progress.
 
-## 30. Customer communication và expectation management
+## 30. Customer communication and expectation management
 
-Mỗi case nên có owner giao tiếp. Người dùng cần biết:
-- Ai đang xử lý.
-- Vấn đề đã được xác nhận đến đâu.
-- Thông tin nào còn thiếu.
-- Có workaround không.
-- Bước tiếp theo là gì.
-- Khi nào sẽ có cập nhật tiếp theo.
+Each case needs a communication owner. Users need to know:
+- Who is handling the case.
+- How far the issue has been confirmed.
+- What details are missing.
+- Whether a workaround exists.
+- What the next step is.
+- When the next update will arrive.
 
-Nếu chưa có resolution, vẫn có thể cập nhật tiến độ và những gì đã kiểm tra. Tránh hứa ngày fix khi engineering chưa xác nhận. Phân biệt target date, estimate và committed date.
+Even without a final resolution, share investigation progress and checks already completed. Avoid promising fix dates before engineering confirms them. Distinguish target dates, estimates, and committed dates.
 
-Khi fix được phát hành, thông báo version, release note và bước người dùng cần thực hiện. Một bug fix không tự động áp dụng nếu user chưa nâng cấp hoặc chưa chạy migration.
+When a fix ships, share the version, release note, and required user steps. A fix does not take effect automatically if the user has not upgraded or run migrations.
 
-## 31. Support runbook
+## 31. Support runbooks
 
-Runbook là hướng dẫn thao tác cho một loại vấn đề hoặc quy trình vận hành. Một runbook nên có:
-- Trigger hoặc triệu chứng.
-- Scope và impact.
+A runbook provides step-by-step operational procedures for an issue type or task. It should include:
+- Triggers or symptoms.
+- Scope and impact.
 - Preconditions/permissions.
-- Các bước chẩn đoán.
-- Cách thu thập log.
-- Workaround được xác nhận.
-- Điều kiện escalation.
+- Diagnostic steps.
+- Log collection steps.
+- Verified workarounds.
+- Escalation conditions.
 - Recovery/rollback.
-- Verification sau xử lý.
-- Owner và ngày review.
+- Post-action verification.
+- Owner and review date.
 
-Ví dụ runbook cho plugin không load:
+Example runbook for a plugin failing to load:
 
 ~~~text
 Symptom:
@@ -725,128 +725,128 @@ Steps:
   8. Escalate with sanitized diagnostic bundle if unresolved.
 ~~~
 
-Runbook cần được thử nghiệm định kỳ. Một hướng dẫn chưa từng được thực hiện trong môi trường thật có thể thiếu bước hoặc chứa lệnh nguy hiểm.
+Runbooks must be tested periodically. Untested instructions often skip steps or contain unsafe commands.
 
 ## 32. Supportability by design
 
-Một sản phẩm dễ hỗ trợ cần có khả năng chẩn đoán ngay từ thiết kế:
+A supportable product builds diagnostic capabilities directly into its architecture:
 
 - Stable error codes.
 - Correlation IDs.
 - Structured logs.
 - Version and provenance metadata.
-- Diagnostics có source span.
+- Diagnostics with source spans.
 - Health/readiness endpoints.
-- Plugin status và dependency report.
-- Build task outcome.
-- Trace xuyên service.
-- Export diagnostic bundle.
+- Plugin status and dependency reports.
+- Build task outcomes.
+- Cross-service tracing.
+- Diagnostic bundle exports.
 - Safe configuration inspection.
-- Clear support matrix.
+- Clear support matrices.
 
-Mỗi component nên trả lỗi có context đủ để xác định boundary, nhưng không tiết lộ secret. Logs cần có mức độ và retention phù hợp.
+Every component should return errors carrying enough context to locate boundaries without leaking secrets. Logs require sensible verbosity and retention.
 
-Supportability cũng cần test. Có thể kiểm tra rằng error response chứa code, log chứa correlation ID và diagnostic bundle không chứa token.
+Supportability must also be tested. Verify that error responses include codes, logs contain correlation IDs, and diagnostic bundles omit tokens.
 
-## 33. Hỗ trợ khi người dùng không thể tái hiện lỗi
+## 33. Supporting users when bugs cannot be reproduced
 
-Một số lỗi chỉ xuất hiện trên production, dữ liệu lớn hoặc thời điểm cụ thể. Khi không tái hiện được:
-- Ghi lại thời điểm, version và correlation ID.
-- Thu thập sanitized trace.
-- So sánh config và dependency.
-- Kiểm tra resource/latency metrics.
-- Tìm thay đổi gần thời điểm xảy ra.
-- Kiểm tra concurrency và ordering.
-- Xác định có thể tạo reproduction an toàn không.
-- Đưa instrumentation bổ sung nếu cần.
-- Theo dõi tái diễn.
+Some failures appear only in production, on large datasets, or under specific timing. When un-reproducible:
+- Record timestamps, versions, and correlation IDs.
+- Collect sanitized traces.
+- Compare configurations and dependencies.
+- Inspect resource/latency metrics.
+- Identify changes occurring near onset.
+- Check concurrency and ordering assumptions.
+- Assess whether a safe synthetic reproduction can be built.
+- Add targeted instrumentation if needed.
+- Monitor for recurrence.
 
-Không nên yêu cầu user bật debug logging rộng trên production mà không đánh giá dung lượng, performance và dữ liệu nhạy cảm. Có thể bật sampling hoặc targeted diagnostic trong thời gian ngắn.
+Never instruct users to enable broad debug logging in production without evaluating storage, performance, and sensitive data risks. Prefer short-lived sampling or targeted diagnostics.
 
-## 34. Hỗ trợ theo mức độ trưởng thành của tổ chức
+## 34. Scaling support with organizational maturity
 
-Một nhóm nhỏ có thể bắt đầu với:
-- Một support channel.
-- Issue template.
+A small team can begin with:
+- One support channel.
+- Issue templates.
 - Version/environment fields.
-- FAQ và quickstart.
-- Severity đơn giản.
-- Owner rõ.
+- FAQs and quickstarts.
+- Simple severity tiers.
+- Clear ownership.
 - Release notes.
-- Một số runbook quan trọng.
+- Key runbooks.
 
-Khi sản phẩm lớn hơn, có thể bổ sung:
+As the product matures, add:
 - Support tiers.
-- SLA/SLO.
-- Case management.
-- Knowledge base có version.
-- Incident commander rotation.
-- Plugin/vendor escalation.
+- SLAs/SLOs.
+- Formal case management.
+- Versioned knowledge bases.
+- Incident commander rotations.
+- Plugin/vendor escalations.
 - Customer health metrics.
 - Self-service diagnostics.
 - Support analytics.
-- Formal EOL policy.
+- Formal EOL policies.
 
-Không nên triển khai quy trình nặng hơn nhu cầu. Quy trình cần giúp giải quyết vấn đề, không tạo thêm nhiều bước nhập liệu mà không có giá trị.
+Never impose process heavier than needed. Processes exist to resolve problems, not add empty form fields.
 
-## 35. Ví dụ: xử lý một case DSL end-to-end
+## 35. Example: handling an end-to-end DSL case
 
-Người dùng báo rằng sau khi nâng compiler, generated API trả 500 khi field optional bị null.
+A user reports that after upgrading the compiler, a generated API returns HTTP 500 when an optional field is null.
 
-Quy trình hỗ trợ:
+Support workflow:
 
-1. Tạo case và ghi compiler/runtime/plugin versions.
-2. Xác định endpoint và request sample đã được làm sạch.
-3. Thu diagnostic code và correlation ID.
-4. Kiểm tra release notes về null semantics.
-5. Tạo minimal DSL fixture và request.
-6. Reproduce trên version cũ và mới.
-7. Xác định generator tạo validator mới có behavior khác.
-8. Đánh giá impact và workaround.
-9. Escalate engineering với reproduction và semantic diff.
-10. Engineering cung cấp patch hoặc workaround đã xác nhận.
-11. Support thông báo version fix và hướng dẫn upgrade.
-12. Người dùng chạy regression test và xác nhận.
-13. Case được đóng; knowledge base và regression fixture được cập nhật.
+1. Create a case and record compiler/runtime/plugin versions.
+2. Identify the endpoint and obtain a sanitized request sample.
+3. Collect the diagnostic code and correlation ID.
+4. Check release notes for null semantic changes.
+5. Construct a minimal DSL fixture and request.
+6. Reproduce on both old and new versions.
+7. Identify that the generator emits a new validator with altered behavior.
+8. Evaluate impact and workarounds.
+9. Escalate to engineering with the reproduction and semantic diff.
+10. Engineering supplies a patch or verified workaround.
+11. Support shares the fixed version and upgrade instructions.
+12. User runs regression tests and confirms resolution.
+13. Close the case; update the knowledge base and regression fixtures.
 
-Luồng này vừa giải quyết case, vừa bổ sung test để lỗi không quay lại.
+This workflow resolves the immediate case while adding tests so the regression cannot recur.
 
-## 36. Quy trình vận hành chương trình hỗ trợ
+## 36. Operating a support program
 
-Có thể tổ chức theo chu kỳ:
+Organize operations around this cycle:
 
-1. **Define support scope:** xác định product/version và nhóm người dùng.
-2. **Publish channels:** công bố kênh, giờ làm việc và cam kết.
-3. **Prepare knowledge:** quickstart, reference, troubleshooting và migration guide.
-4. **Instrument product:** error code, logs, traces và diagnostic bundle.
-5. **Receive and classify:** tạo case, category, severity và owner.
-6. **Triage and reproduce:** xác định impact và minimal reproduction.
-7. **Resolve or escalate:** dùng runbook, workaround hoặc engineering handoff.
-8. **Communicate:** cập nhật trạng thái và bước tiếp theo.
-9. **Verify:** xác nhận resolution trong môi trường người dùng.
-10. **Close and learn:** ghi knowledge, regression test và product feedback.
-11. **Review metrics:** tìm vấn đề lặp lại và bottleneck support.
-12. **Improve lifecycle:** cập nhật tài liệu, diagnostics, migration và release process.
+1. **Define support scope:** clarify supported products/versions and user groups.
+2. **Publish channels:** advertise channels, hours, and response commitments.
+3. **Prepare knowledge:** quickstarts, references, troubleshooting, and migration guides.
+4. **Instrument the product:** error codes, logs, traces, and diagnostic bundles.
+5. **Receive and classify:** log cases, categories, severities, and owners.
+6. **Triage and reproduce:** confirm impact and minimal reproductions.
+7. **Resolve or escalate:** apply runbooks, workarounds, or engineering handoffs.
+8. **Communicate:** provide status updates and next steps.
+9. **Verify:** confirm resolution in the user's environment.
+10. **Close and learn:** capture knowledge, regression tests, and product feedback.
+11. **Review metrics:** identify repeat issues and support bottlenecks.
+12. **Improve lifecycle:** refine documentation, diagnostics, migrations, and release processes.
 
-## 37. Nguyên tắc thiết kế
+## 37. Design principles
 
-- **Thiết kế hỗ trợ cho từng vai trò:** DSL author, developer, administrator và operator có nhu cầu khác nhau.
-- **Bắt đầu từ self-service:** tài liệu, examples và diagnostics cần dễ tìm, dễ dùng.
-- **Công bố support scope:** version, channel, giờ làm việc và kỳ vọng phản hồi phải rõ.
-- **Phân loại severity theo impact:** không dựa vào cách người gửi diễn đạt.
-- **Thu thập minimal reproduction:** chỉ lấy dữ liệu cần thiết để chẩn đoán.
-- **Bảo vệ privacy:** redaction, access control và retention phải được thiết kế ngay từ đầu.
-- **Giữ case có owner:** người dùng cần biết ai đang điều phối và khi nào được cập nhật.
-- **Escalate có context:** version, reproduction, expected/actual và diagnostics giúp engineering bắt đầu nhanh.
-- **Runbook phải được kiểm chứng:** hướng dẫn thao tác cần an toàn và cập nhật.
-- **Tách workaround khỏi fix:** nêu rõ giới hạn và kế hoạch loại bỏ giải pháp tạm.
-- **Gắn tài liệu với version:** hướng dẫn cũ phải được đánh dấu và có migration path.
-- **Hỗ trợ upgrade có chuẩn bị:** compatibility scan, backup, test và rollback cần được hướng dẫn.
-- **Không replay side effect khi chẩn đoán:** test và shadow evaluation phải cô lập hành động thật.
-- **Biến case thành tri thức:** ticket lặp lại cần tạo documentation, diagnostics hoặc regression test.
-- **Đo chất lượng toàn diện:** response time, resolution, reopen, self-service và user satisfaction cùng có ý nghĩa.
-- **Giao tiếp trung thực:** phân biệt điều đã xác nhận, giả thuyết, workaround và thời điểm cập nhật.
-- **Chuẩn bị EOL từ sớm:** người dùng cần thời gian chuyển version và truy cập tài liệu lịch sử.
-- **Xem supportability là tính năng:** stable diagnostics, provenance và correlation IDs giảm thời gian xử lý.
+- **Design support by role:** DSL authors, developers, administrators, and operators have distinct needs.
+- **Start with self-service:** docs, examples, and diagnostics must be easy to discover and apply.
+- **Publish support scope:** versions, channels, hours, and response expectations must be explicit.
+- **Classify severity by impact:** never base it purely on the reporter's wording.
+- **Collect minimal reproductions:** gather only the data required to diagnose.
+- **Protect privacy:** design redaction, access controls, and retention from the start.
+- **Keep every case owned:** users must know who is coordinating and when updates arrive.
+- **Escalate with context:** versions, reproductions, expected/actuals, and diagnostics accelerate engineering.
+- **Verify runbooks:** operational instructions must be tested and safe.
+- **Separate workarounds from fixes:** specify limits and removal plans for temporary measures.
+- **Tie docs to versions:** legacy guides must be labeled and provide migration paths.
+- **Prepare upgrades thoroughly:** guide users through compatibility scans, backups, tests, and rollbacks.
+- **Isolate side effects during diagnosis:** tests and shadow runs must never trigger live external actions.
+- **Turn cases into institutional knowledge:** repeat tickets should yield docs, improved diagnostics, or regression tests.
+- **Measure quality holistically:** response time, resolution, reopen rates, self-service, and satisfaction all matter.
+- **Communicate honestly:** distinguish verified facts, hypotheses, workarounds, and update schedules.
+- **Plan EOL early:** give users ample time to migrate and retain access to historical docs.
+- **Treat supportability as a feature:** stable diagnostics, provenance, and correlation IDs shorten resolution times.
 
-Hỗ trợ người dùng là một phần của chất lượng sản phẩm DSL trong toàn bộ vòng đời. Khi người dùng có tài liệu theo version, diagnostics có thể hành động, kênh hỗ trợ rõ, quy trình triage và escalation nhất quán, dữ liệu được bảo vệ và feedback được chuyển thành cải tiến, họ có thể sử dụng và nâng cấp hệ thống với ít gián đoạn hơn.
+User support is an integral aspect of DSL product quality throughout its lifecycle. When users have versioned documentation, actionable diagnostics, clear channels, consistent triage and escalation, protected data, and feedback driving improvements, they can adopt and upgrade the system with minimal disruption.

@@ -1,108 +1,108 @@
-# Dương tính giả, âm tính giả và giả thiết phân tích
+# False Positives, False Negatives, and Analysis Assumptions
 
-Công cụ kiểm tra tự động có thể phát hiện một câu lệnh nguy hiểm trong vài giây, nhưng cũng có thể cảnh báo một đoạn mã vốn đã an toàn hoặc bỏ sót một lỗi chỉ xuất hiện trong môi trường thực tế. Nếu nhóm xem mọi cảnh báo là lỗi chắc chắn, thời gian review bị tiêu tốn và nhiều người sẽ tìm cách tắt quy tắc. Nếu nhóm xem báo cáo “xanh” là bằng chứng tuyệt đối rằng mã không có lỗi, những rủi ro quan trọng có thể không được kiểm tra thêm.
+An automated checking tool can catch a dangerous statement in seconds, yet it can also warn about safe code or miss a bug that only appears in production. If a team treats every warning as a guaranteed bug, review time is wasted and developers start turning rules off. If a team treats a "green" report as absolute proof that code is bug-free, critical risks may go untested.
 
-Bài học thuộc chương **Kiểm tra tự động** của **CODE_QUALITY_FUNDAMENTALS**. Theo mục tiêu module, kiểm tra tự động cần góp phần làm mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Trọng tâm ở đây là phân biệt **dương tính giả**, **âm tính giả**, **giới hạn và giả thiết của phép phân tích**, rồi dùng bằng chứng để quyết định cách xử lý kết quả một cách nhất quán.
+This lesson belongs to the **Automated Checks** chapter of **CODE_QUALITY_FUNDAMENTALS**. Per the module's goal, automated checks should help make source code **reliable, understandable, and easy to change**. The focus here is distinguishing **false positives**, **false negatives**, and **analysis limits and assumptions**, then using evidence to handle results consistently.
 
-## 1. Công cụ đang trả lời câu hỏi nào?
+## 1. Which question is the tool answering?
 
-Trước khi đánh giá kết quả, cần hiểu loại kiểm tra được sử dụng.
+Before judging results, understand the type of check being used.
 
-| Nhóm kiểm tra | Thông tin công cụ có thể quan sát | Ví dụ phát hiện | Điều không tự chứng minh |
+| Check category | Information tool can observe | Example findings | What it does not prove on its own |
 | --- | --- | --- | --- |
-| **Formatter / style checker** | Văn bản, cú pháp hoặc cấu trúc mã theo quy tắc | Sai thụt lề, tên không tuân quy ước | Thuật toán và nghiệp vụ đúng |
-| **Static analysis** | Mã nguồn/bytecode, kiểu, luồng dữ liệu và quy tắc có sẵn | Dereference có thể null, tài nguyên có thể chưa đóng | Mọi đường chạy, mọi cấu hình và dữ liệu thật đều an toàn |
-| **SAST** | Cấu trúc và luồng dữ liệu liên quan đến bảo mật | Đầu vào không đáng tin có thể đi đến thao tác nhạy cảm | Một cảnh báo chắc chắn khai thác được trong production |
-| **Architecture check** | Phụ thuộc class/package/module trong phạm vi được quét | Chu kỳ package, chiều phụ thuộc sai | Ranh giới nghiệp vụ luôn hợp lý |
-| **Unit / integration tests** | Hành vi thực thi với input và môi trường đã chọn | Sai kết quả ở ngưỡng, lỗi khi kết nối DB giả lập | Mọi dữ liệu và mọi trạng thái đều đã được thử |
-| **Coverage** | Phần mã/nhánh đã được thực thi theo cách đo | Dòng chưa được test chạy qua | Các dòng đã chạy cho kết quả đúng |
-| **Performance test / benchmark** | Thời gian và tài nguyên với workload định nghĩa | p95 tăng, allocation lớn | Cùng kết quả sẽ xuất hiện trên mọi máy và mức tải |
+| **Formatter / style checker** | Text, syntax, or code layout per rules | Wrong indentation, non-conforming names | Algorithm and business logic are right |
+| **Static analysis** | Source/bytecode, types, data flow, preset rules | Possible null dereference, potentially unclosed resource | Every runtime path, config, and real input is safe |
+| **SAST** | Security-related structures and data flows | Untrusted input may reach sensitive operations | A warning is definitely exploitable in production |
+| **Architecture check** | Class/package/module dependencies in scanned scope | Package cycles, forbidden dependency direction | Business boundaries are always sensible |
+| **Unit / integration tests** | Execution behavior with chosen inputs and environment | Wrong threshold result, error connecting to mock DB | Every input and every state has been tried |
+| **Coverage** | Code/branches executed per measurement method | Lines not executed by tests | Executed lines produced right outputs |
+| **Performance test / benchmark** | Time and resources under defined workload | Higher p95, large allocations | Identical results across all machines and loads |
 
-Một công cụ formatter có thể xác định khá rõ một vi phạm định dạng theo cấu hình. Nhưng một công cụ SAST phân tích đường đi phức tạp có thể phải **xấp xỉ** hành vi của chương trình. Vì thế, “đúng hay sai” phải được đánh giá **theo mục tiêu, phạm vi và quy tắc cụ thể**, không theo tên công cụ.
+A formatter can reliably identify layout violations against its configuration. By contrast, a SAST tool analyzing complex execution paths must **approximate** program behavior. Thus, "right or wrong" must be evaluated **against the specific goal, scope, and rule**, not the tool's brand name.
 
-Một lời cảnh báo kiểu “possible null dereference” nghĩa là công cụ cho rằng tồn tại **khả năng** theo mô hình của nó; không nhất thiết nó đã xác nhận một lần chạy sẽ ném `NullPointerException`.
+A warning such as "possible null dereference" means the tool sees a **possibility** under its model; it does not necessarily confirm a given execution will throw `NullPointerException`.
 
-## 2. Dương tính giả và âm tính giả là gì?
+## 2. What are false positives and false negatives?
 
-Để dùng chính xác hai thuật ngữ này, cần định nghĩa **điều kiện đúng (ground truth)** và **phạm vi quy tắc**.
+Using these two terms accurately requires defining **ground truth** and **rule scope**.
 
-- **Dương tính (positive):** công cụ đánh dấu đoạn mã hoặc hành vi là vi phạm theo quy tắc đang xét.
-- **Âm tính (negative):** công cụ không đánh dấu.
-- **Dương tính giả (false positive, FP):** công cụ cảnh báo, nhưng sau khi kiểm chứng có đủ căn cứ rằng **điều kiện vi phạm mà quy tắc định tìm không tồn tại** ở trường hợp ấy.
-- **Âm tính giả (false negative, FN):** điều kiện vi phạm **tồn tại và thuộc phạm vi công cụ được kỳ vọng phát hiện**, nhưng công cụ không cảnh báo.
+- **Positive:** the tool flags a code snippet or behavior as violating the rule under evaluation.
+- **Negative:** the tool does not flag it.
+- **False positive (FP):** the tool warns, yet after verification there is sufficient ground that **the violation condition the rule seeks does not exist** in that case.
+- **False negative (FN):** a violation condition **exists and falls within the scope the tool is expected to detect**, yet the tool does not warn.
 
-Ví dụ, giả sử quy tắc muốn phát hiện một đầu vào không đáng tin được ghép thành **cú pháp SQL**, nhưng trong mã cụ thể chỉ có tên cột được chọn từ danh sách cố định phía server, còn dữ liệu người dùng được bind bằng tham số. Nếu công cụ vẫn khẳng định có đường dữ liệu người dùng đi vào cú pháp SQL, kết quả có thể là FP **sau khi xác minh toàn bộ đường đi**.
+For example, suppose a rule seeks untrusted inputs concatenated into **SQL syntax**, yet in the actual code column names are picked from a fixed server-side allowlist while user data is bound via parameters. If the tool still claims user data enters SQL syntax, the finding may be an FP **after verifying the full path**.
 
-Ngược lại, nếu code có lỗi phân quyền đối tượng thật nhưng bộ quét chỉ biết tìm API SQL nguy hiểm và không hề hỗ trợ kiểm tra logic quyền, đó là **khoảng trống phạm vi**, không nhất thiết là FN của *quy tắc SQL*. Đặt tên đúng giúp nhóm bổ sung đúng loại kiểm tra thay vì đòi một quy tắc làm công việc ngoài thiết kế.
+Conversely, if code has a genuine object-level authorization bug while the active scanner only checks dangerous SQL APIs and does not support permission-logic checks, that is a **scope gap**, not necessarily an FN of the *SQL rule*. Naming this accurately helps the team add the right check type instead of demanding one rule do work outside its design.
 
-### 2.1. Ma trận kết quả
+### 2.1. Result matrix
 
-| Tình trạng thực tế trong phạm vi đánh giá | Công cụ cảnh báo | Công cụ không cảnh báo |
+| Actual state within evaluated scope | Tool warns | Tool does not warn |
 | --- | --- | --- |
-| Có vi phạm theo quy tắc | **TP — True Positive** | **FN — False Negative** |
-| Không có vi phạm theo quy tắc | **FP — False Positive** | **TN — True Negative** |
+| Violation exists per rule | **TP — True Positive** | **FN — False Negative** |
+| No violation exists per rule | **FP — False Positive** | **TN — True Negative** |
 
-Giả sử review một cảnh báo và thấy “không thể khai thác được trên môi trường hiện tại”. **Không nên vội gọi FP**. Có thể quy tắc đang kiểm tra một mẫu mã nguy hiểm thật, nhưng kiểm soát bên ngoài làm giảm khả năng khai thác. Khi ấy, phát hiện có thể vẫn đúng về **mẫu mã**, còn mức **rủi ro triển khai** thấp hơn. Đây là hai kết luận khác nhau.
+Suppose during review you find a warning "cannot be exploited in the current environment." **Do not rush to label it FP.** The rule may accurately flag a dangerous code pattern while external controls lower exploitability. In that case, the finding can still be true regarding the **code pattern**, while **deployment risk** is lower. Those are two separate conclusions.
 
-Tương tự, “không có bằng chứng lỗi” không đồng nghĩa “đã chứng minh không có lỗi”. Khi chưa xác minh, dùng trạng thái **cần điều tra / chưa kết luận** thay vì ép vào FP hoặc TP.
+Similarly, "no evidence of bug" does not mean "proven bug-free." Until verified, use **needs investigation / inconclusive** rather than forcing a finding into FP or TP.
 
-### 2.2. Độ chính xác và khả năng phát hiện
+### 2.2. Precision and detection capability
 
-Với bộ dữ liệu đã có nhãn kiểm chứng phù hợp, một số thước đo là:
+On a suitably verified labeled dataset, common metrics are:
 
-- **Precision (độ chính xác của các cảnh báo):** `TP / (TP + FP)` — trong số cảnh báo, bao nhiêu phần đúng.
-- **Recall / sensitivity (khả năng phát hiện):** `TP / (TP + FN)` — trong số vi phạm thật thuộc phạm vi, công cụ tìm được bao nhiêu.
-- **False positive rate:** `FP / (FP + TN)` — trong số trường hợp thực tế không vi phạm, bao nhiêu trường hợp bị báo nhầm.
-- **False negative rate:** `FN / (TP + FN)` — trong số vi phạm thật, bao nhiêu trường hợp bị bỏ sót.
+- **Precision:** `TP / (TP + FP)` — of all warnings emitted, how many are valid.
+- **Recall / sensitivity:** `TP / (TP + FN)` — of all real in-scope violations, how many the tool caught.
+- **False positive rate:** `FP / (FP + TN)` — of all truly non-violating cases, how many were falsely flagged.
+- **False negative rate:** `FN / (TP + FN)` — of all real violations, how many were missed.
 
-Ví dụ **giả định**: trong một tập 1.000 trường hợp đã được xác minh theo cùng quy tắc, có 20 vi phạm thật; công cụ phát hiện đúng 15, bỏ sót 5 và báo nhầm 49 trường hợp không vi phạm. Khi đó:
+**Hypothetical** example: in a set of 1,000 cases verified under the same rule, there are 20 true violations; the tool catches 15, misses 5, and falsely flags 49 clean cases. Then:
 
-| Chỉ số | Giá trị minh họa |
+| Metric | Illustrative value |
 | --- | ---: |
 | TP | 15 |
 | FN | 5 |
 | FP | 49 |
 | TN | 931 |
-| Precision | `15 / 64 ≈ 23,4%` |
+| Precision | `15 / 64 ≈ 23.4%` |
 | Recall | `15 / 20 = 75%` |
 | False positive rate | `49 / 980 = 5%` |
 
-Dù tỷ lệ cảnh báo nhầm trên các trường hợp an toàn chỉ 5%, số cảnh báo đúng vẫn có thể là tỷ lệ nhỏ khi **vi phạm thật hiếm**. Đây là một lý do không nên đánh giá công cụ chỉ bằng số cảnh báo hay tỷ lệ FP không kèm mẫu số.
+Even with a 5% false positive rate across safe cases, true positives can remain a small fraction of alerts when **real violations are rare**. That is one reason not to evaluate tools solely by alert counts or FP rates without denominators.
 
-**Giới hạn thực tế:** trong một repository bình thường, nhóm thường chỉ review **các cảnh báo được đưa ra**. Khi chưa biết những lỗi bị bỏ sót, không thể suy ra recall hoặc false negative rate từ số cảnh báo đơn thuần. Cần bộ mẫu đã gắn nhãn, kiểm thử bổ sung, review độc lập hoặc dữ liệu lỗi thực tế để đánh giá phần bị bỏ sót.
+**Practical limit:** in a normal repository, teams mostly review **emitted warnings**. Without knowing missed defects, you cannot deduce recall or false negative rates from alert counts alone. Assessing missed issues requires labeled benchmarks, complementary tests, independent reviews, or real defect data.
 
-## 3. Vì sao công cụ phải dựa trên giả thiết?
+## 3. Why must tools rely on assumptions?
 
-Chương trình hiện đại có thể gọi thư viện, chạy nhiều luồng, dùng reflection, truy vấn cơ sở dữ liệu, đọc cấu hình ở runtime và giao tiếp với hệ thống bên ngoài. Để phân tích trong thời gian chấp nhận được, công cụ thường dùng **mô hình đơn giản hóa**.
+Modern programs invoke libraries, run multiple threads, use reflection, query databases, read runtime config, and talk to external systems. To analyze within acceptable time, tools rely on **simplified models**.
 
-Những giả thiết hoặc giới hạn thường gặp:
+Common assumptions or limits:
 
-| Giả thiết / giới hạn | Công cụ có thể làm gì | Nguy cơ liên quan |
+| Assumption / limit | What the tool can do | Related risk |
 | --- | --- | --- |
-| **Biết được tập hàm gọi** | Dựng call graph từ mã/bytecode thấy được | Reflection, plugin nạp động hoặc callback có thể làm bỏ sót đường gọi |
-| **Mô hình thư viện đầy đủ** | Dự đoán hàm thư viện xử lý dữ liệu ra sao | Thư viện bên thứ ba hoặc wrapper riêng có thể bị mô hình hóa thiếu |
-| **Phân biệt dữ liệu đáng tin và không đáng tin** | Theo dấu input từ source đến sink | Nhầm dữ liệu an toàn thành nguy hiểm hoặc không theo được input gián tiếp |
-| **Biết hiệu lực của bước làm sạch/kiểm tra** | Công nhận một sanitizer hoặc guard | Không nhận ra cơ chế hợp lệ gây FP; công nhận nhầm cơ chế yếu gây FN |
-| **Theo dõi trạng thái liên thủ tục** | Suy luận qua nhiều phương thức | Giới hạn độ sâu, độ nhạy theo ngữ cảnh và alias có thể làm mất thông tin |
-| **Mô hình được môi trường runtime** | Phân tích theo những cấu hình đã biết | Feature flag, quyền, schema hoặc profile khác có thể đổi hành vi |
-| **Mô hình được đồng thời** | Xét truy cập biến và thứ tự có thể xảy ra | Race condition, deadlock và lỗi chỉ xuất hiện dưới tải có thể bị bỏ sót |
-| **Giả thiết về tính khả thi đường đi** | Ước lượng điều kiện nhánh | Báo đường thực tế bất khả thi hoặc bỏ qua tổ hợp hiếm |
-| **Phạm vi source scan đầy đủ** | Kiểm tra những tệp thuộc cấu hình | Tệp sinh tự động, module loại trừ hoặc artifact ngoài phạm vi có thể bị bỏ qua |
-| **Hợp đồng nghiệp vụ đã được mã hóa** | Đánh giá theo các rule đã biết | Công cụ không tự biết một người chỉ được xem đơn của mình |
+| **Known call set** | Build a call graph from visible source/bytecode | Reflection, dynamic plugins, or callbacks can hide call paths |
+| **Complete library models** | Predict how library calls process data | Third-party libraries or custom wrappers may lack models |
+| **Distinguishing trusted vs. untrusted data** | Trace input from source to sink | Mistaking safe data for tainted or losing indirect input flows |
+| **Recognizing sanitizer/guard effectiveness** | Credit a sanitizer or guard | Missing valid defenses causes FPs; crediting weak guards causes FNs |
+| **Interprocedural state tracking** | Reason across multiple methods | Depth limits, context sensitivity, and aliasing can drop state |
+| **Modeling runtime environment** | Analyze against known configuration | Feature flags, permissions, schemas, or profiles alter behavior |
+| **Modeling concurrency** | Inspect variable accesses and possible orderings | Race conditions, deadlocks, and load-only bugs may be missed |
+| **Path feasibility assumptions** | Approximate branch conditions | Warning on infeasible paths or skipping rare combinations |
+| **Full source scan scope** | Inspect files included in config | Generated files, excluded modules, or out-of-scope artifacts get skipped |
+| **Encoded business contracts** | Evaluate against known rules | Tools do not automatically know users may only view their own orders |
 
-Cùng một đoạn mã có thể tạo kết quả khác nhau nếu **phiên bản analyzer, quy tắc, cấu hình, phạm vi hoặc dependency model** thay đổi. Vì thế, hai báo cáo không nên được so sánh theo số lượng thô mà không ghi những khác biệt này.
+The exact same code snippet can produce different results if **analyzer version, rules, config, scope, or dependency models** change. Therefore, two reports should never be compared by raw counts without noting these differences.
 
-### 3.1. Không phải giả thiết nào cũng sai
+### 3.1. Not every assumption is wrong
 
-Giả thiết phân tích là cách **quản lý chi phí và độ chính xác**. Một linter đặt quy tắc “tên hằng số dạng UPPER_SNAKE_CASE” có thể kiểm tra rất nhanh và nhất quán. Điều nó cần là dự án **đồng ý** quy ước đó, không phải dự đoán mọi hành vi runtime.
+Analysis assumptions are how tools **trade off cost and precision**. A linter enforcing "`UPPER_SNAKE_CASE` constants" runs fast and consistently. It only needs the project to **agree** on that convention, not predict runtime behavior.
 
-Một SAST có thể cố tình ưu tiên phát hiện nhiều đường nghi ngờ để tránh bỏ sót lỗ hổng quan trọng, chấp nhận nhiều FP hơn. Một analyzer khác có thể chỉ cảnh báo khi có bằng chứng rất mạnh, giảm FP nhưng tăng khả năng bỏ sót. Lựa chọn phù hợp phụ thuộc **mục đích kiểm tra và chi phí sai sót**.
+A SAST tool may deliberately favor broad detection to avoid missing critical vulnerabilities, accepting higher FPs. Another analyzer may warn only on strong proof, lowering FPs at the cost of higher FNs. The right choice depends on **check purpose and error cost**.
 
-## 4. Ví dụ Java: cảnh báo SQL động nhưng đường dữ liệu đã được kiểm soát
+## 4. Java example: dynamic SQL warning where data flow is controlled
 
-Giả sử API lấy danh sách hóa đơn và cho phép người dùng chọn thứ tự sắp xếp theo **ngày tạo** hoặc **số tiền**. Tên cột SQL không thể được bind bằng dấu `?` như giá trị thông thường, nên một phần câu truy vấn phải chọn từ các đoạn cú pháp cố định.
+Suppose an invoice listing API lets users sort by **creation date** or **total amount**. SQL column names cannot be bound with `?` like ordinary values, so part of the query selects from fixed syntax fragments.
 
-### 4.1. Phiên bản có kiểm soát rõ ràng
+### 4.1. Explicitly controlled version
 
 ~~~java
 import java.sql.Connection;
@@ -135,7 +135,7 @@ final class InvoiceReader {
             throw new IllegalArgumentException("missing input");
         }
 
-        // Chỉ chọn từ các tên cột cố định trong mã nguồn.
+        // Select only from fixed column names defined in source code.
         String sql = "SELECT id FROM invoices "
                 + "WHERE owner_id = ? ORDER BY "
                 + sort.sqlColumn();
@@ -156,20 +156,20 @@ final class InvoiceReader {
 }
 ~~~
 
-Một quy tắc đơn giản chỉ tìm **chuỗi SQL được nối với một biểu thức** có thể cảnh báo đoạn này. Nhưng khi kiểm tra cụ thể:
+A naive rule looking merely for **a SQL string concatenated with an expression** may warn here. Upon inspection:
 
-- `sort` là một giá trị `InvoiceSort`, không phải một đoạn SQL bất kỳ do client đưa vào.
-- `sqlColumn()` chỉ trả một trong hai hằng số đã khai báo trong enum.
-- `ownerId` được truyền dưới dạng **giá trị được bind** bằng `PreparedStatement`.
-- Không có dữ liệu đầu vào tự do được chèn vào cú pháp truy vấn theo đường đang xét.
+- `sort` is an `InvoiceSort` enum value, not an arbitrary SQL fragment from the client.
+- `sqlColumn()` only returns one of two constants declared in the enum.
+- `ownerId` is passed as a **bound parameter** via `PreparedStatement`.
+- No free-form input enters query syntax along the examined path.
 
-Đối với **quy tắc phát hiện SQL injection từ giá trị người dùng**, cảnh báo vì `sort.sqlColumn()` có thể là FP sau khi xác minh đường đi và các giả thiết tương ứng. Nhưng nếu quy tắc được đặt tên là **“không cho phép bất kỳ SQL string concatenation nào”**, đoạn này có thể là **vi phạm quy ước thật**, dù không có đường injection theo mô hình đã kiểm tra. Kết quả phụ thuộc vào **điều quy tắc thực sự tuyên bố**.
+For a **rule detecting SQL injection from user values**, warning on `sort.sqlColumn()` may be an FP after verifying the full path and its assumptions. Yet if the rule is **"disallow any SQL string concatenation,"** this snippet is a **real convention violation**, even without an injection path in the checked model. Outcomes depend on **what the rule actually claims**.
 
-Ngoài ra, ví dụ tập trung vào kiểm soát cú pháp SQL. Nó không tự chứng minh `ownerId` đáng tin, người gọi có quyền truy cập các bản ghi tương ứng hay truy vấn đáp ứng yêu cầu phân quyền. `ownerId` phải đến từ ngữ cảnh xác thực và chính sách truy cập có hiệu lực trong hệ thống thật.
+Additionally, this example focuses on SQL syntax control. It does not prove `ownerId` is trustworthy, that the caller is authorized to read those records, or that authorization policies hold. `ownerId` must come from authenticated context and active access controls in a real system.
 
-### 4.2. Biến enum thành chuỗi ở ranh giới đúng cách
+### 4.2. Converting strings to enums safely at the boundary
 
-Tầng API có thể nhận `sortBy` dạng chuỗi. Không nên đưa chuỗi đó thẳng vào SQL; cần ánh xạ sang lựa chọn được phép:
+The API layer may accept `sortBy` as a string. Never pass that string straight to SQL; map it to an allowed choice:
 
 ~~~java
 final class SortParser {
@@ -187,9 +187,9 @@ final class SortParser {
 }
 ~~~
 
-Các trường hợp bị từ chối không được “lách” bằng việc đưa nguyên chuỗi vào phần `ORDER BY`. Một refactor thay parser bằng truyền chuỗi tự do có thể khiến giả thiết an toàn không còn đúng, dù phương thức truy vấn vẫn trông giống như trước.
+Rejected values must never "fall back" to passing raw strings into `ORDER BY`. Refactoring away the parser in favor of passing free-form strings breaks the safety assumption, even if the query method looks similar.
 
-### 4.3. Test giúp xác nhận giả thiết, nhưng không thay hết review
+### 4.3. Tests verify assumptions, yet do not replace full review
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -224,94 +224,94 @@ class SortParserTest {
 }
 ~~~
 
-Test chứng minh một số ca parser hoạt động như hợp đồng đã chọn. Để bảo vệ ranh giới, có thể còn cần **integration test** với database, kiểm tra ánh xạ quyền và giới hạn dữ liệu. Nếu test chỉ gọi parser, nó chưa chứng minh truy vấn SQL được thực thi an toàn trong toàn hệ thống.
+Tests prove several parser cases honor the chosen contract. Protecting boundaries may also require **integration tests** with the database checking permission mapping and data limits. Testing only the parser does not prove the SQL query executes safely across the whole system.
 
-## 5. Ví dụ Java: âm tính giả do không hiểu quy tắc nghiệp vụ
+## 5. Java example: false negative from missing business-rule understanding
 
-Một công cụ có thể nhận ra truy vấn SQL đã parameterize và báo “không có SQL injection”. Nhưng endpoint vẫn có thể sai về **phân quyền theo đối tượng**.
+A tool can see a parameterized SQL query and report "no SQL injection." Yet the endpoint can still fail on **object-level authorization**.
 
-Ví dụ một phương thức tìm đơn hàng theo ID:
+Consider finding an order by ID:
 
 ~~~java
 String sql = "SELECT id, owner_id, total_vnd "
         + "FROM orders WHERE id = ?";
 ~~~
 
-Câu SQL không ghép đầu vào vào cú pháp; đó là tín hiệu tốt cho một loại rủi ro. Nhưng nếu mọi người dùng đã đăng nhập có thể thay đổi `orderId` và nhận thông tin của người khác, hệ thống có thể vi phạm chính sách quyền dù không có cảnh báo injection.
+The SQL avoids concatenating input into syntax; that is a good signal for one risk class. Yet if any authenticated user can change `orderId` and retrieve someone else's data, the system violates access policy despite zero injection warnings.
 
-Để phòng vệ, phần ứng dụng phải thực thi chính sách truy cập thực tế. Trong tình huống đơn giản “mỗi khách chỉ xem đơn của mình”, có thể giới hạn tại truy vấn:
+To defend, the application must enforce actual access policies. In a simple "each customer sees only their own orders" rule, queries can restrict ownership:
 
 ~~~java
 String sql = "SELECT id, owner_id, total_vnd "
         + "FROM orders WHERE id = ? AND owner_id = ?";
 ~~~
 
-Trong đó `ownerId` phải được lấy từ danh tính đã xác thực ở server. Quy tắc thật có thể phức tạp hơn, ví dụ chia sẻ quyền, quyền quản trị, tenant và trạng thái đơn.
+Here `ownerId` must come from the server-authenticated identity. Real rules may be richer, involving shared access, admin roles, tenants, and order states.
 
-Nếu công cụ **được cấu hình và được tuyên bố hỗ trợ kiểm tra phân quyền theo đối tượng** nhưng không phát hiện thiếu kiểm tra quyền trong tình huống này, kết quả là FN theo mục tiêu ấy. Nếu công cụ chỉ kiểm tra SQL injection, đây là **lỗ hổng ngoài phạm vi**, không phải lỗi đếm của rule injection. Phân biệt như vậy giúp nhóm không ngộ nhận một báo cáo “0 cảnh báo” là bằng chứng bảo mật tổng thể.
+If a tool **is configured and claims to check object-level authorization** yet misses the missing permission check here, that is an FN against that goal. If the tool only checks SQL injection, this is an **out-of-scope vulnerability**, not an accounting error by the injection rule. Making this distinction stops teams from mistaking "0 warnings" for complete security proof.
 
-### 5.1. Test kiểm tra hành vi bị từ chối
+### 5.1. Tests verifying denied behavior
 
-Một test nghiệp vụ đáng tin phải có ít nhất hai danh tính và hai đối tượng sở hữu khác nhau:
+A trustworthy business authorization test requires at least two identities and two distinct owned objects:
 
 ~~~java
 @Test
 void userCannotReadAnotherUsersOrder() {
-    // Arrange: Alice và Bob có những đơn hàng khác nhau.
-    // Act: Alice thử truy cập orderId thuộc Bob.
-    // Assert: kết quả phải từ chối hoặc không lộ dữ liệu của Bob.
+    // Arrange: Alice and Bob own separate orders.
+    // Act: Alice attempts to access Bob's orderId.
+    // Assert: access must be denied or Bob's data never exposed.
 }
 ~~~
 
-Đây là **khung kiểm thử**, không phải test JUnit hoàn chỉnh: để chạy thực tế cần mô hình dữ liệu, ứng dụng và cách xác thực cụ thể. Điều quan trọng là test phải xác định **kết quả bảo mật mong đợi**, thay vì chỉ chứng minh endpoint trả HTTP 200 khi đăng nhập hợp lệ.
+This is a **test skeleton**, not a complete runnable JUnit test: running it requires real data models, app wiring, and authentication setup. What matters is asserting **expected security denial**, rather than only verifying HTTP 200 for a valid login.
 
-## 6. Dương tính giả không đồng nghĩa “cảnh báo khó chịu”
+## 6. False positive does not mean "annoying warning"
 
-Có ít nhất bốn trạng thái dễ bị gộp nhầm:
+At least four states are commonly conflated:
 
-| Trường hợp | Kết luận nên dùng | Vì sao |
+| Case | Label to use | Why |
 | --- | --- | --- |
-| Analyzer hiểu sai đường dữ liệu, điều kiện vi phạm không tồn tại | **False positive** nếu bằng chứng đủ mạnh | Quy tắc báo sai trong tình huống được phân tích |
-| Quy tắc tìm đúng mẫu nguy hiểm nhưng hệ thống hiện ít phơi lộ | **Finding đúng, rủi ro có thể thấp** | Mẫu vẫn tồn tại, chỉ bối cảnh giảm khả năng/tác động |
-| Kết quả có thể đúng nhưng thiếu dữ kiện về runtime hoặc quyền | **Needs investigation** | Chưa đủ căn cứ kết luận |
-| Có điểm yếu thật nhưng được chấp nhận trong phạm vi có kiểm soát | **Accepted risk / exception** theo quy trình | Chấp nhận rủi ro không làm điều kiện vi phạm biến mất |
-| Quy tắc không phù hợp với convention được nhóm chọn | **Cần thay đổi cấu hình hoặc scope** | Không phải code tự động sai theo mọi hệ quy ước |
+| Analyzer misreads data flow; violation condition does not exist | **False positive** if evidence is strong | Rule reported wrongly on the analyzed case |
+| Rule spots a genuinely risky pattern, yet exposure is currently low | **Valid finding, potentially low risk** | Pattern exists; context lowers likelihood/impact |
+| Finding may be valid, yet runtime/permission details are missing | **Needs investigation** | Insufficient grounds to conclude |
+| Real weakness accepted within controlled bounds | **Accepted risk / exception** per process | Accepting risk does not make the condition vanish |
+| Rule clashes with team-chosen conventions | **Needs config or scope change** | Code is not inherently wrong under all conventions |
 
-Ví dụ một cảnh báo “hàm dài hơn 50 dòng” có thể **đúng theo rule** dù nhóm cho rằng hàm đó rõ ràng và chưa đáng refactor. Không nên ghi FP nếu công cụ đã đếm đúng. Nên đánh giá quy tắc, phạm vi, mức ưu tiên hoặc ghi ngoại lệ có căn cứ.
+For instance, a warning "method exceeds 50 lines" can be **accurate per the rule** even if the team considers the method clear and not worth splitting. Never mark FP when the tool counted accurately. Evaluate the rule, scope, priority, or record a justified exception.
 
-Ở chiều ngược lại, nếu một analyzer liên tục bỏ qua biến thể code nguy hiểm trong phạm vi đã tuyên bố, không thể tuyên bố “đã an toàn” chỉ nhờ tổng số cảnh báo thấp.
+Conversely, if an analyzer repeatedly misses dangerous code variants within its claimed scope, low warning counts cannot support claiming "we are safe."
 
-## 7. Âm tính giả có thể đến từ đâu?
+## 7. Where can false negatives come from?
 
-### 7.1. Vùng mã không được quét
+### 7.1. Unscanned code regions
 
-Ví dụ cấu hình scan loại trừ một module nội bộ, source sinh tự động, đường dẫn chứa mã tích hợp hoặc thư viện chưa được phân tích. Nếu lỗi nằm ở nơi không được quét, kết quả “0 lỗi” chỉ đúng cho **phạm vi đã thực sự quét**.
+Suppose scan config excludes an internal module, generated sources, integration glue paths, or unanalyzed libraries. If a bug sits in unscanned regions, "0 errors" holds only for the **actually scanned scope**.
 
-Cần ghi rõ:
+Document explicitly:
 
-- Commit và nhánh được phân tích.
-- Các module, tệp và loại artifact được đưa vào.
-- Những loại mã hoặc thư viện bị loại trừ.
-- Bộ quy tắc đang bật và những rule bị tắt.
-- Phiên bản công cụ, ngôn ngữ và build configuration.
+- Commit and branch analyzed.
+- Included modules, files, and artifact types.
+- Excluded code or library classes.
+- Enabled rule set and disabled rules.
+- Tool, language, and build configuration versions.
 
-Không chạy được một rule vì thiếu classpath hoặc build lỗi cũng khác với việc rule đã chạy đầy đủ và không phát hiện lỗi.
+A rule failing to run due to missing classpath or build failure also differs from running completely and finding zero issues.
 
-### 7.2. Đường gọi qua reflection hoặc cấu hình động
+### 7.2. Call paths via reflection or dynamic configuration
 
-Java có thể chọn implementation qua reflection, `ServiceLoader`, dependency injection, plugin hoặc tên class từ cấu hình. Một phân tích chỉ dựng call graph từ các lời gọi tĩnh có thể không thấy một đường chạy được kích hoạt ở runtime.
+Java can select implementations via reflection, `ServiceLoader`, dependency injection, plugins, or config-driven class names. Analysis building call graphs solely from static calls can miss paths activated at runtime.
 
-Đây là lý do cần kết hợp **test tích hợp, kiểm tra cấu hình và quan sát runtime** cho những ranh giới quan trọng.
+That is why **integration tests, config checks, and runtime observability** are needed at key boundaries.
 
-### 7.3. Hợp đồng thư viện bị mô hình hóa thiếu
+### 7.3. Incomplete library contract modeling
 
-Một analyzer theo luồng dữ liệu cần biết hàm nào trả dữ liệu không đáng tin, hàm nào làm sạch, hàm nào gửi dữ liệu tới sink. Nếu một wrapper nội bộ được xử lý như hàm “không biết”, kết quả có thể thận trọng đến mức báo nhầm hoặc lạc quan đến mức bỏ sót đường nguy hiểm.
+A data-flow analyzer must know which functions return untrusted data, which sanitize it, and which send it to sinks. If an internal wrapper is treated as an "unknown" function, analysis can turn overly conservative (false warnings) or overly optimistic (missed dangerous flows).
 
-Khi thêm thư viện hoặc wrapper mới, cần kiểm tra khả năng mô hình hóa của công cụ và các rule tương ứng; đừng mặc định danh sách nhận diện là bất biến.
+When adding new libraries or wrappers, review tool modeling capabilities and corresponding rules; never assume recognition lists are static.
 
-### 7.4. Lỗi phụ thuộc trạng thái và đồng thời
+### 7.4. State- and concurrency-dependent bugs
 
-Một đoạn mã có thể an toàn khi chạy từng request nhưng sai khi hai thread cùng cập nhật field mutable:
+Code can be safe per single request yet break when two threads update a mutable field:
 
 ~~~java
 final class SharedRequestHandler {
@@ -319,36 +319,36 @@ final class SharedRequestHandler {
 
     String handle(String requestId) {
         currentRequestId = requestId;
-        // Trong lúc xử lý, một thread khác có thể ghi lại field.
+        // During processing, another thread can overwrite the field.
         return currentRequestId;
     }
 }
 ~~~
 
-Một static analyzer không có mô hình thread interleaving hoặc không biết object được chia sẻ theo scope nào có thể không cảnh báo. Unit test tuần tự cũng có thể qua. Việc kiểm tra quyền sở hữu state, thực thi đồng thời và review cấu hình lifecycle của framework mới tạo được bằng chứng bổ sung.
+A static analyzer without thread-interleaving models or framework lifecycle scope knowledge may stay silent. Sequential unit tests pass too. Verifying state ownership, concurrent execution, and framework lifecycle configuration supplies the missing evidence.
 
-Cách sửa thường là dùng **biến cục bộ/đầu vào của từng lần gọi**, không phải chỉ thêm `volatile` vào một field dùng chung.
+The fix is usually **local variables / per-call parameters**, not merely slapping `volatile` on a shared field.
 
-### 7.5. Lỗi phụ thuộc ngữ nghĩa nghiệp vụ
+### 7.5. Business-semantics-dependent bugs
 
-Quy tắc “khách VIP được miễn phí vận chuyển” nằm trong đặc tả sản phẩm; một linter Java không tự biết điều đó. Lỗi tính phí có thể vượt qua mọi rule tĩnh và xuất hiện trong test biên.
+The rule "VIP customers receive free shipping" resides in product specs; a Java linter cannot infer it. Pricing bugs pass every static rule and surface in boundary tests.
 
-Không nên gọi đây là FN của một linter định dạng, nhưng phải xem nó là **khoảng trống bằng chứng của quy trình chất lượng nếu chỉ dùng linter**.
+Do not call that an FN of a formatting linter, yet treat it as an **evidence gap in the quality workflow if relying only on linters**.
 
-## 8. Một bài test xanh cũng có thể tạo cảm giác âm tính giả
+## 8. Even a passing test can create a false-negative illusion
 
-Trong kiểm thử động, việc “không phát hiện lỗi” phụ thuộc **test case, oracle và môi trường**. Ví dụ:
+In dynamic testing, "no error found" depends on **test cases, oracles, and environment**. Example:
 
 ~~~java
 final class ShippingPolicy {
     static long feeVnd(long subtotalVnd) {
-        // Sai nếu đặc tả là "từ 500_000 VND trở lên miễn phí".
+        // Wrong if spec says "free from 500,000 VND and up".
         return subtotalVnd > 500_000L ? 0L : 30_000L;
     }
 }
 ~~~
 
-Một test:
+A test:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -364,9 +364,9 @@ class ShippingPolicyIncompleteTest {
 }
 ~~~
 
-Test vẫn qua dù chương trình sai ở **đúng 500.000 VND**. Nếu quy trình tự động được kỳ vọng phát hiện hồi quy tại ngưỡng nhưng không có dữ liệu ở ngưỡng đó, đây là một ví dụ về **bỏ sót lỗi bởi bộ kiểm thử**, chứ không phải khẳng định rule static nào đã sai.
+The test still passes even though the code is wrong at **exactly 500,000 VND**. If automated checks are expected to catch threshold regressions yet lack exact-threshold inputs, this illustrates a **bug missed by the test suite**, not a flaw in any static rule.
 
-Test bổ sung:
+An added test:
 
 ~~~java
 @Test
@@ -375,312 +375,312 @@ void waivesShippingAtExactThreshold() {
 }
 ~~~
 
-sẽ thất bại với phiên bản có lỗi. Dựa vào đặc tả, sửa dấu `>` thành `>=` rồi chạy lại bộ test liên quan.
+will fail on the buggy version. Guided by the specification, fix `>` to `>=` and rerun the relevant suite.
 
-### 8.1. Coverage cao vẫn có thể bỏ lọt lỗi
+### 8.1. High coverage can still miss bugs
 
-Cả hướng “có phí” và “miễn phí” đều đã được thực thi ở hai input 400.000 và 600.000. Một báo cáo coverage có thể hiển thị đã đi qua các nhánh của biểu thức điều kiện, nhưng **chưa kiểm chứng ranh giới số học**.
+Both the "fee" and "free" paths executed on inputs 400,000 and 600,000. Coverage reports show all conditional branches executed, yet **arithmetic boundary correctness was never tested**.
 
-Coverage giúp tìm mã chưa chạy, không đo trực tiếp chất lượng oracle hoặc các tình huống nghiệp vụ đã xét.
+Coverage locates unexecuted code; it does not directly measure oracle quality or business scenario completeness.
 
-### 8.2. Mutation testing giúp kiểm tra sức phát hiện
+### 8.2. Mutation testing helps evaluate detection power
 
-Mutation testing có thể cố ý đổi `>=` thành `>`, hoặc thay đổi hằng số rồi xem test có thất bại không. Nếu bộ test chỉ có dữ liệu cách xa ngưỡng, mutant có thể sống sót dù các dòng mã đều được chạy.
+Mutation testing deliberately flips `>=` to `>`, or alters constants, and checks whether tests fail. When tests only check inputs far from boundaries, mutants survive despite full line execution.
 
-Mutation score là một tín hiệu bổ sung, không phải phép chứng minh tuyệt đối: mutant tương đương, phạm vi biến đổi, kiểm thử flaky và cấu hình công cụ đều ảnh hưởng báo cáo.
+Mutation score is a complementary signal, not absolute proof: equivalent mutants, mutation operators, flaky tests, and tool configuration all shape the report.
 
-## 9. Trade-off giữa phát hiện rộng và cảnh báo chính xác
+## 9. Trade-off between broad detection and precise alerting
 
-Khi chỉnh một rule, nhóm thường phải cân nhắc:
+When tuning a rule, teams often balance:
 
-- **Ưu tiên recall:** cố phát hiện càng nhiều trường hợp đáng ngờ càng tốt; có thể tạo thêm cảnh báo cần triage.
-- **Ưu tiên precision:** chỉ cảnh báo khi đủ căn cứ mạnh; giảm nhiễu nhưng có thể bỏ qua biến thể phức tạp.
+- **Prioritize recall:** try to catch as many suspicious cases as possible; may generate more alerts requiring triage.
+- **Prioritize precision:** warn only with strong proof; reduces noise but may miss complex variants.
 
-Không phải mọi thay đổi ngưỡng đều dẫn tới đánh đổi tuyến tính. Một mô hình luồng dữ liệu tốt hơn hoặc cấu hình chính xác hơn có thể **đồng thời giảm FP và FN**. Vì thế, trước khi tắt rule, cần tìm xem có thể sửa mô hình nguồn/sink, ngữ cảnh hoặc khả năng hiểu framework không.
+Not every threshold tweak is a strict zero-sum trade-off. Better data-flow models or tighter config can **lower both FPs and FNs simultaneously**. Before disabling a rule, check whether source/sink models, context, or framework awareness can be improved.
 
-### 9.1. Chi phí của FP
+### 9.1. Cost of false positives
 
-- Tốn thời gian review và điều tra.
-- Gây mệt mỏi vì cảnh báo, làm các vấn đề thật bị chìm.
-- Thúc đẩy việc tắt rule hoặc suppress hàng loạt.
-- Khiến nhóm ngại áp dụng kiểm tra tự động vào CI.
+- Wastes review and investigation time.
+- Triggers alert fatigue, burying real defects.
+- Pushes teams to disable rules or suppress en masse.
+- Makes teams reluctant to enforce automated checks in CI.
 
-### 9.2. Chi phí của FN
+### 9.2. Cost of false negatives
 
-- Tạo niềm tin sai rằng code không có vấn đề.
-- Để lọt lỗi nghiêm trọng đến production.
-- Khiến quá trình khắc phục muộn tốn kém hơn.
-- Làm khó xác định loại test/review còn thiếu.
+- Breeds false confidence that code has no issues.
+- Lets severe defects reach production.
+- Increases late remediation costs.
+- Obscures which tests or reviews are missing.
 
-Với **formatting**, FP phiền phức thường có tác động chi phí cộng tác; với **kiểm tra quyền truy cập hoặc mất dữ liệu**, FN có thể có hậu quả cao. Do đó, ngưỡng và quy tắc xử lý cần gắn với **rủi ro của từng nhóm vấn đề**, không dùng một chính sách chặn build cho mọi cảnh báo.
+For **formatting**, annoying FPs mostly affect collaboration friction; for **access control or data loss**, FNs carry severe impact. Therefore, thresholds and handling policies should match the **risk of each issue class**, rather than applying one build-blocking policy uniformly.
 
-## 10. Quy trình triage một cảnh báo tự động
+## 10. Workflow for triaging an automated warning
 
-Một cảnh báo tốt cần được xử lý bằng **bằng chứng và trạng thái rõ ràng**, không chỉ bằng cảm giác người review.
+Good warnings deserve handling via **evidence and clear status**, not reviewer gut feeling.
 
-### Bước 1 — Đọc đúng quy tắc và phạm vi
+### Step 1 — Read the exact rule and scope
 
-Ghi rõ tool/analyzer version, rule ID, thông báo, source line, commit, module và phạm vi quét. Xác định công cụ đang tìm **vi phạm quy ước**, **khả năng xảy ra lỗi runtime** hay **đường dữ liệu bảo mật**.
+Record tool/analyzer version, rule ID, message, source line, commit, module, and scan scope. Identify whether the tool checks a **convention violation**, **potential runtime error**, or **security data flow**.
 
-### Bước 2 — Xem mã trong bối cảnh
+### Step 2 — Inspect code in context
 
-Đọc các hàm gọi trước/sau, điều kiện bảo vệ, luồng dữ liệu và kiểu dữ liệu. Với cảnh báo bảo mật, xác định source, propagation, sink và kiểm soát có hiệu lực. Với cảnh báo tài nguyên, xem vòng đời đối tượng, `try-with-resources` và tình huống ngoại lệ.
+Read callers/callees, guard conditions, data flow, and data types. For security alerts, trace source, propagation, sink, and active controls. For resource alerts, check object lifecycles, `try-with-resources`, and exception paths.
 
-### Bước 3 — Xác minh điều kiện báo lỗi có thật không
+### Step 3 — Verify whether the flagged condition is real
 
-Có thể dùng:
+Use:
 
-- Đọc code và hợp đồng thư viện.
-- Viết test với dữ liệu đại diện hoặc giá trị biên.
-- Kiểm tra cấu hình runtime và quyền.
-- Dùng integration/contract test cho API, database và framework.
-- Tái hiện trong môi trường được phép nếu cần xác minh lỗi bảo mật.
+- Code inspection and library contracts.
+- Tests with representative or boundary inputs.
+- Runtime configuration and permission checks.
+- Integration/contract tests for APIs, databases, and frameworks.
+- Safe reproduction in authorized test environments for security checks.
 
-Không yêu cầu thử khai thác trên production khi đã có đủ căn cứ từ kiểm tra an toàn.
+Never require exploiting production when safe test verification provides sufficient grounds.
 
-### Bước 4 — Phân loại theo bằng chứng
+### Step 4 — Classify by evidence
 
-| Trạng thái | Khi dùng | Hành động |
+| Status | When to use | Action |
 | --- | --- | --- |
-| **Confirmed issue / TP** | Điều kiện vi phạm được xác nhận | Sửa nguyên nhân, test hồi quy, kiểm tra triển khai |
-| **False positive / FP** | Có bằng chứng quy tắc báo sai trường hợp cụ thể | Ghi lý do, điều chỉnh model/rule hoặc suppress có phạm vi |
-| **Needs investigation** | Chưa rõ đường đi hay kiểm soát | Gán người phụ trách, lập kế hoạch kiểm chứng |
-| **Out of scope** | Trường hợp không thuộc rule hoặc phạm vi công cụ | Ghi giới hạn, bổ sung loại kiểm tra phù hợp nếu cần |
-| **Accepted risk** | Vấn đề thật nhưng có quyết định chấp nhận có thẩm quyền | Lý do, thời hạn, biện pháp bù trừ, điều kiện rà soát |
-| **Fixed / verified** | Đã sửa và có bằng chứng kiểm chứng | Liên kết test, PR và trạng thái triển khai |
+| **Confirmed issue / TP** | Violation condition is confirmed | Fix root cause, add regression test, verify deployment |
+| **False positive / FP** | Evidence shows rule misreported this specific case | Document rationale, tune model/rule, or narrowly suppress |
+| **Needs investigation** | Path or mitigating controls remain unclear | Assign owner, plan verification |
+| **Out of scope** | Case falls outside rule or tool scope | Record limit, add appropriate check type if needed |
+| **Accepted risk** | Real issue accepted via authorized decision | Rationale, expiration date, compensating controls, review trigger |
+| **Fixed / verified** | Fixed with verification evidence | Link test, PR, and deployment status |
 
-Đừng đánh dấu FP chỉ để làm bảng điều khiển “sạch”. Cũng đừng ghi “fixed” nếu mới sửa nguồn mã nhưng một phiên bản cũ vẫn còn chạy trong môi trường ảnh hưởng.
+Never mark FP just to clean up dashboards. Nor mark "fixed" if source changed while an unpatched version still runs in an affected environment.
 
-### Bước 5 — Chọn điểm xử lý phù hợp
+### Step 5 — Pick the right remediation lever
 
-- **Sửa code** nếu cảnh báo đúng và code có thể cải thiện.
-- **Sửa cấu hình analyzer** nếu rule đang áp dụng sai phạm vi hoặc thiếu mô hình.
-- **Thêm test** nếu trường hợp bị bỏ sót do thiếu dữ liệu hoặc oracle.
-- **Cập nhật quy ước** nếu rule mâu thuẫn với quyết định có căn cứ của nhóm.
-- **Suppress cục bộ** khi đã kiểm chứng và có lý do rõ ràng.
-- **Đánh giá lại rủi ro** khi phát hiện phụ thuộc runtime, dữ liệu hoặc quyền mới.
+- **Fix code** when the warning is valid and code can improve.
+- **Adjust analyzer config** when a rule hits the wrong scope or lacks a model.
+- **Add tests** when cases slipped through due to missing inputs or oracles.
+- **Update conventions** when a rule conflicts with a justified team decision.
+- **Suppress locally** when verified and clearly justified.
+- **Re-evaluate risk** when new runtime dependencies, inputs, or permissions appear.
 
-### Bước 6 — Theo dõi sau thay đổi
+### Step 6 — Monitor after changes
 
-Một thay đổi từ analyzer version mới có thể tăng hoặc giảm số cảnh báo mà không có một dòng code nào đổi. Nên phân biệt **drift của công cụ** với **thay đổi chất lượng code**; kiểm tra một tập cảnh báo đại diện khi nâng cấp lớn.
+A new analyzer version can raise or drop alert counts without a single code edit. Separate **tool drift** from **code-quality change**; spot-check representative warnings on major upgrades.
 
-## 11. Suppression và ngoại lệ: ghi đủ lý do, không che vấn đề
+## 11. Suppressions and exceptions: document rationale, never hide problems
 
-Một annotation hoặc comment tắt rule có thể cần thiết, nhưng là **quyết định được kiểm soát**. Ví dụ sau chỉ minh họa cấu trúc, không khẳng định rule ID này có trong công cụ đang dùng:
+An annotation or comment silencing a rule may be necessary, yet it is a **controlled decision**. The example below illustrates structure only and does not claim this rule ID exists in your tool:
 
 ~~~java
-// Ví dụ ý tưởng, không phải annotation áp dụng cho mọi analyzer.
-// Suppress rule XYZ ở đúng vị trí đã được kiểm chứng.
-// Lý do: sortColumn chỉ đến từ enum allowlist.
-// Tham chiếu: quyết định SEC-012; rà soát khi thay cách parse sortBy.
+// Conceptual example, not a universal annotation across all analyzers.
+// Suppress rule XYZ at the exact verified location.
+// Reason: sortColumn comes strictly from an allowlist enum.
+// Reference: decision SEC-012; review if sortBy parsing changes.
 ~~~
 
-Một suppression có chất lượng cần ghi:
+A high-quality suppression records:
 
-1. Rule nào và tại vị trí nào đang được tắt?
-2. Vì sao cảnh báo là FP hoặc vì sao ngoại lệ được chấp nhận?
-3. Bằng chứng hoặc test nào hỗ trợ kết luận?
-4. Ai chịu trách nhiệm rà soát?
-5. Điều kiện nào làm lý do không còn đúng?
+1. Which rule and exact location are suppressed?
+2. Why is the alert an FP or why is the exception accepted?
+3. What evidence or tests back the conclusion?
+4. Who owns reviewing it?
+5. What condition invalidates the rationale?
 
-**Không nên** tắt toàn bộ SAST hoặc loại cả module khỏi phân tích chỉ để loại bỏ vài cảnh báo khó hiểu. Cũng không nên coi việc thêm `@SuppressWarnings` là bằng chứng mã đã an toàn: annotation chỉ điều chỉnh báo cáo, không thay đổi hành vi ứng dụng.
+**Never** turn off all of SAST or exclude an entire module just to silence a few confusing warnings. Nor treat adding `@SuppressWarnings` as proof code is safe: annotations alter reporting, not runtime behavior.
 
-Với rủi ro thật, quy trình **risk acceptance** thường phải tách khỏi **false-positive disposition**. Một sai sót được chấp nhận trong giới hạn thời gian vẫn là sai sót cần theo dõi.
+For real risks, separate **risk acceptance** workflows from **false-positive disposition**. A time-bound accepted flaw remains an active risk to monitor.
 
-## 12. Ngăn âm tính giả bằng cách kết hợp nhiều lớp bằng chứng
+## 12. Preventing false negatives by combining multiple evidence layers
 
-Không có một công cụ tự động nào bảo đảm tìm hết mọi lỗi. Các loại kiểm tra nên **bổ sung nhau**:
+No single automated tool guarantees catching every defect. Check types should **complement one another**:
 
 ~~~mermaid
 flowchart TD
-    A[Quy tắc và giả thiết chất lượng] --> B[Static analysis / SAST]
-    A --> C[Unit và property tests]
+    A[Quality rules and assumptions] --> B[Static analysis / SAST]
+    A --> C[Unit and property tests]
     A --> D[Contract / integration tests]
-    A --> E[Review kiến trúc và nghiệp vụ]
-    B --> F[Tổng hợp bằng chứng và giới hạn]
+    A --> E[Architecture and business review]
+    B --> F[Synthesize evidence and limits]
     C --> F
     D --> F
     E --> F
-    F --> G{Đủ căn cứ theo mức rủi ro?}
-    G -- Có --> H[Quyết định phát hành có điều kiện]
-    G -- Chưa --> I[Bổ sung kiểm tra mục tiêu]
+    F --> G{Sufficient evidence for risk level?}
+    G -- Yes --> H[Conditional release decision]
+    G -- No --> I[Add targeted checks]
     I --> F
 ~~~
 
-Ví dụ:
+Examples:
 
-- **Formatter và style rule:** tạo định dạng nhất quán, nhưng không thay test nghiệp vụ.
-- **Static analysis:** phát hiện một số mô hình sai phổ biến, nhưng không thay kiểm thử runtime.
-- **Test đúng biên:** xác minh quy tắc tính phí, nhưng không chứng minh truy vấn SQL hoặc chứng chỉ TLS đúng.
-- **Integration test:** kiểm chứng kết nối và hợp đồng, nhưng không tự bảo đảm quyền cho mọi vai trò và tenant.
-- **Review bảo mật:** tìm các trường hợp công cụ không biết ngữ nghĩa nghiệp vụ.
-- **Quan sát vận hành:** giúp phát hiện vấn đề chỉ xảy ra dưới tải hoặc cấu hình cụ thể, nhưng không thay phòng ngừa trước phát hành.
+- **Formatter and style rules:** establish consistent formatting, yet do not replace business tests.
+- **Static analysis:** spots common anti-patterns, yet does not replace runtime tests.
+- **Exact-boundary tests:** verify fee formulas, yet do not prove SQL queries or TLS certificates are right.
+- **Integration tests:** verify connectivity and contracts, yet do not guarantee permissions across every role and tenant.
+- **Security review:** catches flaws where tools lack business semantics.
+- **Operational observability:** surfaces issues appearing only under specific load or config, yet does not replace pre-release prevention.
 
-Sự đa dạng này tạo **bằng chứng độc lập hơn**, giảm nguy cơ tất cả các bước đều mắc cùng một giả thiết sai. Dù vậy, nhiều công cụ cùng báo “xanh” chưa chắc độc lập nếu chúng sử dụng cùng một mock, cùng cấu hình thiếu dữ liệu hoặc cùng bỏ qua một module.
+This diversity builds **more independent evidence**, reducing the risk that all steps share the same flawed assumption. Even so, multiple tools all reporting "green" are not independent if they share the same mock, incomplete config, or excluded module.
 
-## 13. Cải thiện rule dựa trên kết quả thực tế
+## 13. Tuning rules from real-world outcomes
 
-Một công cụ chỉ trở nên đáng tin trong dự án khi được **hiệu chỉnh theo công nghệ, quy ước và lỗi thực tế**.
+A tool becomes trustworthy in a project only when **calibrated against its stack, conventions, and real bugs**.
 
-### 13.1. Tạo bộ ví dụ dương và âm đã kiểm chứng
+### 13.1. Build verified positive and negative fixture sets
 
-Nên duy trì những ví dụ nhỏ:
+Maintain small fixtures:
 
-- **Positive case:** mã thật sự vi phạm quy tắc, rule cần cảnh báo.
-- **Negative case:** mã an toàn hoặc tuân quy tắc, rule không được cảnh báo.
-- **Boundary case:** mẫu gần giống nhưng có khác biệt làm thay đổi kết luận.
-- **Regression case:** lỗi hoặc FP từng gặp ở dự án.
+- **Positive cases:** code genuinely violating the rule; the rule must warn.
+- **Negative cases:** safe or compliant code; the rule must not warn.
+- **Boundary cases:** near-miss patterns where subtle differences flip the conclusion.
+- **Regression cases:** historical bugs or FPs seen in the project.
 
-Ví dụ với SQL động:
+Example with dynamic SQL:
 
-| Trường hợp | Mong muốn của rule injection |
+| Case | Expected injection-rule behavior |
 | --- | --- |
-| Chuỗi đầu vào tự do được nối vào điều kiện SQL | Cảnh báo khi đường dữ liệu được hỗ trợ |
-| Giá trị đầu vào được bind vào `PreparedStatement` | Không cảnh báo ở phần giá trị đã bind đúng |
-| Tên cột chọn từ enum chứa hằng số phía server | Không kết luận injection chỉ vì có concatenation |
-| Tên cột nhận nguyên văn từ request | Cảnh báo hoặc yêu cầu review theo mức mô hình hóa |
-| Đường gọi qua reflection không được phân tích | Ghi nhận giới hạn, bổ sung kiểm thử nếu có rủi ro |
+| Free-form input string concatenated into SQL condition | Warn when data flow is supported |
+| Input value bound into `PreparedStatement` | Do not warn on properly bound value |
+| Column name selected from server-side constant enum | Do not conclude injection merely due to concatenation |
+| Column name taken verbatim from request | Warn or require review per modeling depth |
+| Unanalyzed reflection call path | Document limit, add tests if risky |
 
-Các test này chỉ đáng tin khi **expected được review độc lập**, không lấy nguyên từ kết quả analyzer đang thử.
+These tests are trustworthy only when **expected outcomes are reviewed independently**, not copied from the analyzer's current output.
 
-### 13.2. Kiểm tra tác dụng của việc đổi cấu hình
+### 13.2. Verify impact of configuration edits
 
-Khi bật hoặc tắt rule, đổi ngưỡng hoặc nâng analyzer:
+When enabling/disabling rules, adjusting thresholds, or upgrading analyzers:
 
-1. Ghi cấu hình trước/sau và mục đích thay đổi.
-2. Chạy trên cùng tập code hoặc tập ví dụ đã gắn nhãn.
-3. So sánh TP, FP và những trường hợp từng bị bỏ sót **nếu có nhãn đủ tin cậy**.
-4. Kiểm tra công cụ có quét đủ module và phân tích thành công không.
-5. Đánh giá thời gian chạy, số cảnh báo phải triage và mức ưu tiên.
-6. Quyết định chính sách CI: chặn lỗi mới có căn cứ, cảnh báo có điều kiện hoặc chỉ báo cáo.
-7. Lưu giả thiết và mốc xem lại.
+1. Record before/after configuration and edit intent.
+2. Run against the same codebase or labeled fixture suite.
+3. Compare TP, FP, and previously missed cases **where reliable labels exist**.
+4. Verify the tool scans all target modules and completes without errors.
+5. Evaluate runtime, triage load, and prioritization impact.
+6. Set CI policy: block confirmed new bugs, warn conditionally, or report only.
+7. Store assumptions and review milestones.
 
-Không nên tối ưu số lượng cảnh báo về 0 bằng cách loại bỏ module hoặc tắt hầu hết quy tắc. **Số cảnh báo ít đi không tự chứng minh độ tin cậy tăng.**
+Never optimize warning counts down to zero by dropping modules or disabling most rules. **Fewer warnings do not automatically mean higher reliability.**
 
-### 13.3. Đừng chỉ đếm tổng số finding
+### 13.3. Never count raw findings alone
 
-Một báo cáo có 100 finding có thể gồm 90 vấn đề định dạng, 8 điểm cần review và 2 lỗi nghiêm trọng. Báo cáo khác có 3 finding nhưng cả 3 đều ảnh hưởng đến dữ liệu khách hàng. So sánh “100 tệ hơn 3” là vô nghĩa nếu không xét loại lỗi, mức ảnh hưởng, phạm vi và bằng chứng.
+A report with 100 findings might have 90 formatting issues, 8 review items, and 2 critical defects. Another report has 3 findings, all exposing customer records. Comparing "100 is worse than 3" is meaningless without flaw type, impact, scope, and evidence.
 
-Để theo dõi hiệu quả quy trình, có thể xem:
+To track process effectiveness, look at:
 
-- Thời gian trung vị từ cảnh báo đến kết luận có căn cứ.
-- Tỷ lệ cảnh báo được xác nhận/FP trong **mẫu đã review** và mức độ đại diện của mẫu.
-- Số lỗi nghiêm trọng phát hiện sau release nhưng đáng lẽ thuộc phạm vi rule/test.
-- Tỷ lệ rule quan trọng có positive và negative regression cases.
-- Số suppression còn hiệu lực nhưng quá hạn rà soát.
-- Chênh lệch phạm vi scan giữa các phiên bản hoặc môi trường.
+- Median time from alert to evidence-backed conclusion.
+- Confirmed vs. FP rate in **reviewed samples** and how representative the sample is.
+- Severe bugs escaping to production that fell within rule/test scope.
+- Share of key rules backed by positive and negative regression fixtures.
+- Active suppressions past their review deadline.
+- Scan-scope drift across versions or environments.
 
-Không gộp mọi tiêu chí vào một điểm “code quality” rồi suy ra chính xác hệ thống có bao nhiêu rủi ro.
+Never collapse all criteria into one "code quality" score and deduce exact system risk from it.
 
-## 14. Ghi giả thiết phân tích để người sau hiểu kết quả
+## 14. Document analysis assumptions so future readers understand results
 
-Khi một quyết định phụ thuộc nhiều vào kết quả công cụ, nên ghi rõ **báo cáo có thể và không thể chứng minh điều gì**.
+When decisions lean heavily on tool output, document **what reports can and cannot prove**.
 
 ~~~markdown
-### CHECK-009 — <tên quy tắc hoặc nhóm kiểm tra>
-- Mục tiêu: <loại vi phạm cần tìm>
-- Tool/analyzer và phiên bản:
-- Commit, module, artifact và phạm vi scan:
-- Cấu hình, rule IDs và những phần bị loại:
-- Giả thiết về call graph, thư viện, input, runtime:
-- Có hỗ trợ reflection/concurrency/framework không?
-- Bằng chứng positive case:
-- Bằng chứng negative case:
-- Các FP đã xác minh và lý do:
-- Các FN hoặc khoảng trống phạm vi đã biết:
-- Rủi ro nếu bỏ sót một vi phạm:
-- Chính sách CI/review khi có finding:
-- Người phụ trách và điều kiện xem lại:
+### CHECK-009 — <rule or check group name>
+- Goal: <violation class sought>
+- Tool/analyzer and version:
+- Commit, module, artifact, and scan scope:
+- Config, rule IDs, and excluded parts:
+- Assumptions on call graph, libraries, inputs, runtime:
+- Does it support reflection/concurrency/frameworks?
+- Positive-case evidence:
+- Negative-case evidence:
+- Verified FPs and rationale:
+- Known FNs or scope gaps:
+- Risk if a violation slips through:
+- CI/review policy when a finding appears:
+- Owner and review conditions:
 ~~~
 
-Ví dụ một nhóm dùng analyzer để phát hiện vi phạm về `null` có thể ghi: “Chúng tôi áp dụng rule cho mã Java nằm trong ba module chính. Một số đường phản chiếu của framework chưa được analyzer theo dõi. Vì vậy, báo cáo không có cảnh báo `null` không thay integration tests với payload thiếu hoặc kiểm tra hợp đồng trên controller.”
+For example, a team using an analyzer for `null` violations might note: "We enforce this rule on Java code in the three core modules. Certain framework reflection paths are not traced by the analyzer. Therefore, zero `null` warnings do not replace integration tests with missing payloads or controller contract checks."
 
-Điều này giúp người đọc **không diễn giải quá mức một báo cáo xanh**, đồng thời biết loại kiểm tra nào phải bổ sung nếu framework hoặc cấu trúc dự án thay đổi.
+This keeps readers from **over-interpreting a green report** while clarifying which checks to add if frameworks or project layouts change.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common misunderstandings
 
-**“Có cảnh báo nghĩa là chắc chắn có bug.”** Không. Cần đọc rule, kiểm tra điều kiện và kết luận theo bằng chứng. Nhưng một cảnh báo chưa được xác minh cũng không thể tùy ý bỏ qua.
+**"A warning means there is definitely a bug."** No. Read the rule, check conditions, and conclude by evidence. Still, an unverified warning cannot be ignored casually either.
 
-**“Dương tính giả nghĩa là đoạn mã không có bất kỳ rủi ro nào.”** Sai. FP chỉ nói cảnh báo sai đối với một điều kiện cụ thể; vẫn có thể tồn tại vấn đề khác hoặc rủi ro đổi khi bối cảnh thay đổi.
+**"False positive means the code carries zero risk."** Wrong. FP only says the warning missed on one specific condition; other bugs may still exist or risks shift as context changes.
 
-**“Không có cảnh báo nghĩa là không có lỗi.”** Sai. Công cụ chỉ kiểm tra những trường hợp nó được thiết kế và cấu hình để kiểm tra.
+**"No warnings mean zero bugs."** Wrong. Tools only check scenarios they are designed and configured to inspect.
 
-**“Tắt rule gây nhiều cảnh báo sẽ tăng chất lượng báo cáo.”** Chỉ số có thể đẹp hơn nhưng khả năng phát hiện có thể giảm. Cần phân loại nguyên nhân FP và điều chỉnh có kiểm chứng.
+**"Disabling noisy rules improves report quality."** Metrics look cleaner while detection power drops. Diagnose FP root causes and tune with verification.
 
-**“Có test và coverage 100% thì không còn FN.”** Không đúng. Dữ liệu biên, oracle yếu, tác dụng phụ ngoài phạm vi hoặc cấu hình khác vẫn có thể che lỗi.
+**"Tests and 100% coverage mean zero FNs."** Not true. Boundary inputs, weak oracles, out-of-scope side effects, or environment drift can still hide bugs.
 
-**“Bất kỳ cảnh báo nào bị chấp nhận đều là FP.”** Không. Một vấn đề thật có thể được chấp nhận rủi ro trong điều kiện giới hạn, nhưng phải giữ trạng thái và trách nhiệm tương ứng.
+**"Any accepted warning is an FP."** No. A real issue can be accepted as risk under bounded conditions, yet keeps its status and ownership.
 
-**“Số cảnh báo giảm sau nâng cấp tức là mã tốt hơn.”** Có thể do analyzer đổi logic, phạm vi scan thay đổi hoặc rule bị tắt. Chỉ so sánh có ý nghĩa khi giữ rõ bối cảnh.
+**"Warning drop after upgrade means code improved."** It may reflect changed analyzer logic, shifted scan scope, or disabled rules. Compare only with consistent context.
 
-**“FP và FN có thể được đo chính xác chỉ bằng việc review các finding.”** Không. Review finding giúp ước tính precision trên mẫu; muốn ước tính recall/FN cần biết hoặc lấy mẫu cả những trường hợp không được cảnh báo.
+**"FPs and FNs can be measured accurately just by reviewing findings."** No. Reviewing findings estimates sample precision; estimating recall/FN requires knowing or sampling unflagged cases too.
 
-**“Một công cụ chuyên bảo mật có thể kiểm tra mọi quy tắc nghiệp vụ.”** Không. Các chính sách như chủ sở hữu đơn hàng hoặc giới hạn tiền phụ thuộc ngữ nghĩa và hợp đồng của hệ thống.
+**"A security tool can check all business rules."** No. Policies like order ownership or monetary caps depend on system semantics and contracts.
 
-**“Không biết code đang chạy thì cứ suppress.”** Sai. Thiếu thông tin phải được ghi là **chưa xác minh**, có người phụ trách làm rõ.
+**"Unsure what code runs? Just suppress."** Wrong. Missing knowledge must be marked **unverified** with an owner to clarify.
 
-## 16. Bài tập vận dụng
+## 16. Practice exercises
 
-### Tình huống A — SAST báo SQL injection
+### Case A — SAST reports SQL injection
 
-Công cụ cảnh báo một câu SQL nối chuỗi. Review cho thấy phần được nối là tên cột lấy từ `enum` cố định, còn giá trị input được bind bằng `PreparedStatement`.
+The tool flags a string-concatenated SQL query. Review shows the concatenated part is a column name from a fixed `enum`, while input values bind via `PreparedStatement`.
 
-**Câu hỏi:** nên kết luận ra sao?
+**Question:** what should you conclude?
 
-**Gợi ý:** đọc mục tiêu rule. Nếu rule tìm dữ liệu không đáng tin đi vào cú pháp SQL thì cần xác minh toàn bộ đường đi; khi không tồn tại, có thể kết luận FP cho cảnh báo đó. Nếu rule cấm mọi dạng SQL nối chuỗi, đây có thể là vi phạm quy ước thật. Dù kết luận nào, vẫn cần kiểm tra quyền truy cập dữ liệu riêng biệt.
+**Hint:** read the rule's goal. If it seeks untrusted data entering SQL syntax, verify the whole path; if none exists, you may conclude FP for that warning. If the rule forbids all SQL string concatenation, it is a real convention violation. Either way, verify data access permissions separately.
 
-### Tình huống B — Báo cáo “0 cảnh báo” nhưng có bug phân quyền
+### Case B — "0 warnings" report yet authorization bug exists
 
-Endpoint dùng ORM an toàn nhưng cho phép người dùng đọc bản ghi của tenant khác. Bộ quét đang bật chỉ có rule injection và mật khẩu hard-coded.
+An endpoint uses a safe ORM yet lets users read records of other tenants. Active scanners only enable injection and hardcoded-password rules.
 
-**Câu hỏi:** đây có phải FN của rule injection?
+**Question:** is this an FN of the injection rule?
 
-**Gợi ý:** không. Đây là khoảng trống kiểm tra phân quyền ngoài phạm vi rule injection. Cần bổ sung review/test quyền theo đối tượng, hoặc rule phù hợp nếu công cụ hỗ trợ. Không dùng “0 cảnh báo” như bằng chứng an toàn tổng thể.
+**Hint:** no. This is an authorization-check gap outside the injection rule's scope. Add object-level permission reviews/tests, or matching rules if supported. Never use "0 warnings" as overall safety proof.
 
-### Tình huống C — Rule nullability báo nhầm
+### Case C — Nullability rule warns erroneously
 
-Một analyzer cảnh báo giá trị có thể `null`. Code đã kiểm tra và trả về sớm, nhưng bước bảo vệ nằm trong một helper mà công cụ không hiểu.
+An analyzer warns a value may be `null`. Code already checks and returns early, yet the guard sits inside a helper the tool does not understand.
 
-**Câu hỏi:** cần làm gì trước khi suppress?
+**Question:** what must be done before suppressing?
 
-**Gợi ý:** xác minh helper thực sự chặn mọi đường `null` liên quan, xem contract và test biên. Nếu đúng là FP, có thể cải thiện annotation/mô hình analyzer hoặc suppress hẹp, kèm bằng chứng. Không chỉ nhìn thấy tên hàm `validate` rồi mặc định an toàn.
+**Hint:** verify the helper genuinely blocks every relevant `null` path, check contracts and boundary tests. If truly an FP, improve analyzer annotations/models or apply a narrow suppression with evidence. Never assume safety solely from a method named `validate`.
 
-### Tình huống D — Cùng code, số cảnh báo giảm một nửa
+### Case D — Same code, warnings drop by half
 
-Sau khi nâng phiên bản analyzer, số cảnh báo giảm từ 200 còn 100. Không có thay đổi mã nguồn.
+After upgrading an analyzer, warnings drop from 200 to 100 with zero source changes.
 
-**Câu hỏi:** có thể tuyên bố chất lượng tăng 50%?
+**Question:** can you claim quality improved 50%?
 
-**Gợi ý:** không. So sánh cấu hình, phạm vi quét, rule IDs, cách tính và log phân tích. Một số FP có thể được sửa, nhưng cũng có thể một phần rule không còn chạy. Cần kiểm tra mẫu báo cáo và các lỗi đã biết trước khi kết luận.
+**Hint:** no. Compare configs, scan scopes, rule IDs, counting methods, and analysis logs. Some FPs may have been fixed, yet some rules may no longer run. Inspect sample findings and known defects before concluding.
 
-### Tình huống E — Test xanh dù tính phí sai
+### Case E — Test passes despite wrong fee calculation
 
-Quy tắc miễn phí từ 500.000 VND trở lên; code dùng `>`. Test chỉ chạy 400.000 và 600.000 và báo branch coverage cao.
+Policy grants free shipping from 500,000 VND and up; code uses `>`. Tests only run 400,000 and 600,000 and report high branch coverage.
 
-**Câu hỏi:** lỗi bị bỏ sót do đâu?
+**Question:** why was the bug missed?
 
-**Gợi ý:** dữ liệu không kích hoạt trường hợp biên, dù các nhánh chính đã được thực thi. Thêm ca đúng 500.000 với oracle từ đặc tả, xem test thất bại rồi mới sửa và kiểm tra hồi quy.
+**Hint:** test inputs did not trigger the boundary case even though both main branches ran. Add a 500,000 case backed by the specification oracle, watch it fail, then fix and regression-test.
 
-### Tình huống F — Dùng suppress cho lỗi có tác động thật
+### Case F — Using suppress on a real-impact issue
 
-Một static check xác nhận luồng code ghi token vào log. Nhóm nói log chỉ lưu nội bộ nên đánh dấu FP.
+A static check confirms a code path logs tokens. The team says logs are internal only and marks it FP.
 
-**Câu hỏi:** kết luận đó đã đúng chưa?
+**Question:** is that conclusion right?
 
-**Gợi ý:** nếu token thực sự được ghi, phát hiện có thể đúng; mức phơi lộ của log chỉ ảnh hưởng rủi ro và biện pháp kiểm soát. Nên ngừng ghi bí mật và kiểm tra quyền lưu trữ/log retention, thay vì dùng nhãn FP để đóng vấn đề.
+**Hint:** if tokens are actually logged, the finding is valid; internal log exposure only affects risk and controls. Stop logging secrets and audit log access/retention, rather than using FP to close the issue.
 
-## 17. Checklist khi nhận hoặc vận hành kết quả kiểm tra tự động
+## 17. Checklist when receiving or operating automated check results
 
-- **Mục tiêu:** công cụ đang tìm loại vi phạm nào, thuộc rule và phạm vi gì?
-- **Nhãn đúng:** đã phân biệt TP, FP, FN, ngoài phạm vi và chưa xác minh chưa?
-- **Giả thiết:** công cụ biết được call graph, source/sink, thư viện, runtime và ranh giới nghiệp vụ ở mức nào?
-- **Phạm vi:** module, tệp, build artifact và rule có thực sự được phân tích không?
-- **Bằng chứng:** đã xem đường dữ liệu, điều kiện, hợp đồng và hành vi cụ thể chưa?
-- **Tính đúng:** nếu rule liên quan nghiệp vụ, test có oracle và trường hợp biên phù hợp không?
-- **Rủi ro:** hậu quả nếu cảnh báo đúng hoặc nếu lỗi bị bỏ sót là gì?
-- **Suppression:** có lý do, phạm vi hẹp, chủ sở hữu và mốc xem lại?
-- **Độ tin cậy số liệu:** precision/recall được tính trên mẫu có nhãn đủ tin cậy hay chỉ suy từ báo cáo?
-- **Theo thời gian:** khi nâng công cụ hoặc thay cấu hình, đã kiểm tra lại phạm vi và bộ ví dụ gắn nhãn?
-- **Hành động:** có sửa nguyên nhân, thêm test hoặc bổ sung công cụ cho khoảng trống đã phát hiện?
+- **Goal:** which violation class is the tool seeking, under what rule and scope?
+- **Accurate labels:** did we distinguish TP, FP, FN, out-of-scope, and unverified?
+- **Assumptions:** how well does the tool model call graphs, sources/sinks, libraries, runtime, and business boundaries?
+- **Scope:** were target modules, files, build artifacts, and rules actually analyzed?
+- **Evidence:** did we inspect data flow, conditions, contracts, and concrete behavior?
+- **Correctness:** for business rules, do tests have proper oracles and boundaries?
+- **Risk:** what are the consequences if a warning is true or a defect is missed?
+- **Suppression:** are there rationale, narrow scope, owner, and review triggers?
+- **Metric reliability:** are precision/recall computed on reliably labeled samples or guessed solely from reports?
+- **Over time:** when upgrading tools or editing configs, were scope and labeled fixtures re-checked?
+- **Action:** did we fix root causes, add tests, or add tools for discovered gaps?
 
-**Dương tính giả, âm tính giả và giả thiết phân tích** là những khái niệm giúp nhóm nhìn đúng giá trị của kiểm tra tự động. Một cảnh báo là lời mời kiểm chứng, còn báo cáo không có cảnh báo là kết luận có phạm vi. Khi hiểu công cụ giả định điều gì, ghi lại bằng chứng và kết hợp đúng loại kiểm thử, nhóm sẽ sử dụng kiểm tra tự động để **phát hiện lỗi thật, giảm nhiễu và duy trì mã đáng tin cậy, dễ hiểu, dễ thay đổi** — đúng mục tiêu của **CODE_QUALITY_FUNDAMENTALS**.
+**False positives, false negatives, and analysis assumptions** help teams judge the true value of automated checks. A warning is an invitation to verify, while a zero-warning report is a scoped conclusion. When you understand what tools assume, record evidence, and pair the right test layers, automated checks help **catch real defects, cut noise, and keep code reliable, understandable, and easy to change**—fulfilling the goal of **CODE_QUALITY_FUNDAMENTALS**.

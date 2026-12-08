@@ -1,16 +1,16 @@
-# Gửi nhận thông điệp đồng bộ và bất đồng bộ
+# Synchronous and Asynchronous Message Sending and Receiving
 
-Apache Tomcat không chỉ xử lý HTTP request/response theo mô hình Servlet, mà còn cung cấp WebSocket để client và server duy trì một kết nối hai chiều. Sau khi WebSocket handshake thành công, server có thể chủ động gửi thông báo cho browser, ứng dụng Java khác hoặc thiết bị kết nối mà không chờ một HTTP request mới.
+Apache Tomcat not only processes HTTP request/response pairs under the Servlet model, but also provides WebSocket so clients and servers can maintain a bidirectional connection. After a successful WebSocket handshake, the server can proactively push notifications to browsers, other Java applications, or connected devices without waiting for a new HTTP request.
 
-Khi lập trình WebSocket trên Tomcat, có hai cách **gửi** quan trọng: `RemoteEndpoint.Basic` đồng bộ và `RemoteEndpoint.Async` bất đồng bộ. Trong khi đó, việc **nhận** dữ liệu thường diễn ra theo sự kiện, thông qua `@OnMessage` hoặc `MessageHandler`. Hiểu sai điểm hoàn tất của một lần gửi, thứ tự thông điệp hay trách nhiệm quản lý hàng đợi có thể dẫn tới treo thread, thất thoát event, `IllegalStateException` và tăng heap khi gặp client chậm.
+When programming WebSocket on Tomcat, there are two important ways to **send**: synchronous `RemoteEndpoint.Basic` and asynchronous `RemoteEndpoint.Async`. Meanwhile, **receiving** data typically happens in an event-driven fashion, via `@OnMessage` or `MessageHandler`. Misunderstanding the completion point of a send, message ordering, or queue management responsibilities can lead to blocked threads, lost events, `IllegalStateException`, and heap growth when encountering slow clients.
 
-Bài này giải thích WebSocket message, thread/callback model, hai API gửi, nhận text/binary, fragmentation, Future/SendHandler, thứ tự và concurrency, backpressure, timeout, lifecycle, JavaScript client và các tình huống production. Ví dụ sử dụng namespace `jakarta.websocket.*` của Tomcat 11; cần đối chiếu WebSocket API/JDK tương ứng với runtime thực tế.
+This lesson explains WebSocket messages, the thread/callback model, both send APIs, receiving text/binary, fragmentation, Future/SendHandler, ordering and concurrency, backpressure, timeouts, lifecycle, JavaScript clients, and production scenarios. Examples use Tomcat 11's `jakarta.websocket.*` namespace; cross-check the WebSocket API/JDK corresponding to your actual runtime.
 
-## 1. WebSocket trong Apache Tomcat
+## 1. WebSocket in Apache Tomcat
 
-### 1.1. Kết nối WebSocket bắt đầu bằng handshake
+### 1.1. A WebSocket connection begins with a handshake
 
-Với HTTP/1.1, một client có thể gửi request nâng cấp giao thức:
+With HTTP/1.1, a client can send a protocol upgrade request:
 
 ~~~http
 GET /shop/ws/echo HTTP/1.1
@@ -21,7 +21,7 @@ Sec-WebSocket-Version: 13
 Sec-WebSocket-Key: <client-generated-key>
 ~~~
 
-Nếu Tomcat chấp nhận, phản hồi minh họa:
+If Tomcat accepts, illustrative response:
 
 ~~~http
 HTTP/1.1 101 Switching Protocols
@@ -30,13 +30,13 @@ Upgrade: websocket
 Sec-WebSocket-Accept: <derived-value>
 ~~~
 
-Từ thời điểm đó, dữ liệu được chuyển qua WebSocket frames và messages chứ không phải từng cặp HTTP request/response độc lập trên cùng kết nối.
+From that point on, data is transported via WebSocket frames and messages rather than independent HTTP request/response pairs over the same connection.
 
-Đây là ví dụ cho HTTP/1.1. WebSocket qua HTTP/2 có cơ chế thiết lập khác khi hạ tầng hỗ trợ, vì vậy không nên mặc định mọi WebSocket handshake đều có status 101.
+This is an HTTP/1.1 example. WebSocket over HTTP/2 has a different setup mechanism when supported by the infrastructure, so do not assume every WebSocket handshake produces status 101.
 
-### 1.2. URL WebSocket và context path
+### 1.2. WebSocket URL and context path
 
-Endpoint trong một WAR có thể khai báo:
+An endpoint in a WAR can be declared as:
 
 ~~~java
 @ServerEndpoint("/ws/echo")
@@ -45,102 +45,102 @@ public class EchoEndpoint {
 }
 ~~~
 
-Nếu WAR triển khai ở context path `/shop`, client có thể dùng:
+If the WAR is deployed at context path `/shop`, clients can use:
 
 ~~~text
 ws://localhost:8080/shop/ws/echo
 wss://example.com/shop/ws/echo
 ~~~
 
-`ws://` không cung cấp TLS, còn `wss://` vận chuyển qua TLS. Trong production xử lý người dùng thật, nên dùng `wss://` và xác minh authentication, Origin và quyền gọi API.
+`ws://` does not provide TLS, whereas `wss://` runs over TLS. In production serving real users, use `wss://` and verify authentication, Origin, and API authorization.
 
-### 1.3. Session, frame và message khác nhau
+### 1.3. Session, frame, and message differ
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| WebSocket Session | Cuộc hội thoại hai chiều, biểu diễn qua `jakarta.websocket.Session` |
-| RemoteEndpoint | Đối tượng đại diện cho phía bên kia của kết nối để gửi dữ liệu |
-| Frame | Đơn vị đóng khung của WebSocket protocol |
-| Message | Một đơn vị logic text/binary, có thể gồm nhiều frame |
-| Control frame | Ping, Pong và Close theo quy tắc riêng |
-| MessageHandler | Callback ứng dụng được gọi khi dữ liệu đến |
-| Endpoint instance | Đối tượng xử lý kết nối của ứng dụng |
+| WebSocket Session | Bidirectional conversation, represented via `jakarta.websocket.Session` |
+| RemoteEndpoint | Object representing the far end of the connection for sending data |
+| Frame | Framing unit of the WebSocket protocol |
+| Message | A logical text/binary unit, which may span multiple frames |
+| Control frame | Ping, Pong, and Close following specific rules |
+| MessageHandler | Application callback invoked when data arrives |
+| Endpoint instance | Application object handling the connection |
 
-TCP/TLS kết nối có thứ tự byte, nhưng **thứ tự mà nhiều tác vụ nghiệp vụ cùng sản xuất event** không tự biến thành thứ tự commit database hoặc timestamp. Ứng dụng phải tự xác định và duy trì business ordering khi cần.
+A TCP/TLS connection preserves byte order, but **the order in which multiple business tasks concurrently produce events** does not automatically turn into database commit order or timestamps. The application must define and preserve business ordering when needed.
 
-### 1.4. Tomcat cung cấp runtime; ứng dụng chịu trách nhiệm protocol nghiệp vụ
+### 1.4. Tomcat provides the runtime; the application owns the business protocol
 
-Tomcat đảm nhiệm WebSocket transport, lifecycle, đọc/ghi frame, gọi callback và quản lý tài nguyên kết nối. Tomcat không tự hiểu các trường `orderId`, `tenantId`, `messageId` của một message JSON và cũng không tự quyết định event nào cần lưu để replay sau reconnect.
+Tomcat handles WebSocket transport, lifecycle, frame reading/writing, callback invocation, and connection resource management. Tomcat does not automatically understand fields like `orderId`, `tenantId`, or `messageId` in a JSON message, nor does it decide which events must be stored for replay after reconnect.
 
-Một hệ thống chat, dashboard hoặc notification cần xác định riêng: schema, authentication, authorization, ACK, retry, quota và observability.
+A chat, dashboard, or notification system must separately define: schema, authentication, authorization, ACK, retry, quotas, and observability.
 
-## 2. Khác biệt đồng bộ và bất đồng bộ khi gửi
+## 2. Synchronous vs. asynchronous differences when sending
 
-### 2.1. RemoteEndpoint.Basic: đồng bộ
+### 2.1. RemoteEndpoint.Basic: synchronous
 
 ~~~java
 session.getBasicRemote().sendText("hello");
 ~~~
 
-`BasicRemote.sendText(String)` đợi đến khi dữ liệu được ghi vào **underlying connection** hoặc có lỗi. Thread gọi có thể bị chặn bởi client chậm, network congestion hoặc hệ thống buffering.
+`BasicRemote.sendText(String)` waits until the data is written to the **underlying connection** or an error occurs. The calling thread can be blocked by a slow client, network congestion, or system buffering.
 
-**Đã ghi xong không đồng nghĩa client đã xử lý nội dung.** Một ứng dụng phía nhận có thể chưa parse được JSON, chưa lưu database hoặc chưa gửi business acknowledgment.
+**Finished writing does not mean the client has processed the content.** A receiving application may not have parsed the JSON, saved to the database, or sent a business acknowledgment yet.
 
-### 2.2. RemoteEndpoint.Async: bất đồng bộ
+### 2.2. RemoteEndpoint.Async: asynchronous
 
 ~~~java
 Future<Void> pending = session.getAsyncRemote()
         .sendText("hello");
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 session.getAsyncRemote().sendText("hello", result -> {
     if (result.isOK()) {
-        // Gửi đã hoàn tất theo WebSocket API.
+        // Send completed per the WebSocket API.
     } else {
         Throwable failure = result.getException();
-        // Ghi metric và xử lý lỗi.
+        // Record metric and handle error.
     }
 });
 ~~~
 
-Async bắt đầu gửi rồi **trả quyền điều khiển về trước khi truyền hoàn tất**. Kết quả được theo dõi qua `Future` hoặc `SendHandler`/`SendResult`. Callback có thể chạy ở thread khác so với thread đã gọi send.
+Async initiates the send and then **returns control before transmission completes**. The outcome is tracked via `Future` or `SendHandler`/`SendResult`. The callback may run on a different thread from the thread that called send.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison table
 
-| Câu hỏi | Basic | Async |
+| Question | Basic | Async |
 |---|---|---|
-| Lấy qua Session | `getBasicRemote()` | `getAsyncRemote()` |
-| Phương thức gửi text | `sendText(String)` | `sendText(String)` hoặc callback overload |
-| Thread gọi bị giữ đến khi gửi xong? | Có đối với send whole message thông thường | Không |
-| Theo dõi lỗi | `IOException`, runtime exceptions | `Future`/`SendResult` và một số lỗi ngay lúc gọi |
-| Hỗ trợ gửi nhiều phần | `sendText(part, isLast)`, stream/writer | API chuẩn tập trung gửi whole message |
-| Phù hợp | Echo/đoạn xử lý đơn giản, có timeout | Fan-out, push notification, slow consumers |
-| Bảo đảm client đã xử lý? | Không | Không |
-| Tự xử lý queue/backpressure? | Không | Không |
+| Obtained via Session | `getBasicRemote()` | `getAsyncRemote()` |
+| Text send method | `sendText(String)` | `sendText(String)` or callback overload |
+| Calling thread held until send finishes? | Yes for standard whole-message send | No |
+| Error tracking | `IOException`, runtime exceptions | `Future`/`SendResult` and certain immediate call-time errors |
+| Multi-part sending support | `sendText(part, isLast)`, stream/writer | Standard API focuses on whole-message sending |
+| Best suited for | Simple echo/handlers with timeouts | Fan-out, push notifications, slow consumers |
+| Guarantees client processed it? | No | No |
+| Handles queue/backpressure automatically? | No | No |
 
-Bất đồng bộ không tự động nhanh hơn về băng thông. Nó chủ yếu giúp **không giữ thread gọi trong lúc đợi network write**. Nếu producer nhanh hơn client, queue vẫn có thể phình.
+Asynchronous sending is not automatically faster in bandwidth. Its main benefit is **not holding the calling thread while waiting on network writes**. If the producer is faster than the client, queues can still grow.
 
-### 2.4. Gửi và nhận bất đồng bộ là hai khái niệm
+### 2.4. Asynchronous sending and receiving are two separate concepts
 
-WebSocket server nhận dữ liệu qua callback `@OnMessage` theo sự kiện. Callback này có thể thực hiện code đồng bộ, làm công việc nặng hoặc chuyển dữ liệu sang executor khác.
+A WebSocket server receives data via the event-driven `@OnMessage` callback. This callback may execute synchronous code, perform heavy work, or hand data off to another executor.
 
-Không có phương thức chuẩn `session.receiveText()` tương ứng với `sendText()` trong Jakarta WebSocket API. Nếu muốn consumer khác nhận message, ứng dụng tự thiết kế bounded queue hoặc reactive pipeline.
+There is no standard `session.receiveText()` method mirroring `sendText()` in the Jakarta WebSocket API. If another consumer should receive messages, the application designs its own bounded queue or reactive pipeline.
 
-## 3. Vòng đời WebSocket endpoint
+## 3. WebSocket endpoint lifecycle
 
-### 3.1. Các annotation
+### 3.1. Annotations
 
-| Annotation | Khi nào container gọi? |
+| Annotation | When does the container invoke it? |
 |---|---|
-| `@OnOpen` | Kết nối WebSocket được chấp nhận và Session được tạo |
-| `@OnMessage` | Một text/binary/Pong message hoặc một phần message đến |
-| `@OnError` | Có lỗi được container báo cho endpoint |
-| `@OnClose` | WebSocket Session đóng |
+| `@OnOpen` | WebSocket connection accepted and Session created |
+| `@OnMessage` | A text/binary/Pong message or partial message arrives |
+| `@OnError` | Container reports an error to the endpoint |
+| `@OnClose` | WebSocket Session closes |
 
-Ví dụ skeleton:
+Skeleton example:
 
 ~~~java
 package com.example.websocket;
@@ -157,84 +157,84 @@ public class EventsEndpoint {
 
     @OnOpen
     public void onOpen(Session session) {
-        // Khởi tạo state theo kết nối.
+        // Initialize per-connection state.
     }
 
     @OnMessage
     public void onText(String text, Session session) {
-        // Một message từ peer đã đến.
+        // A message from the peer has arrived.
     }
 
     @OnError
     public void onError(Session session, Throwable cause) {
-        // Ghi lỗi theo policy và dọn state phù hợp.
+        // Log error per policy and clean up appropriate state.
     }
 
     @OnClose
     public void onClose(Session session) {
-        // Loại Session khỏi registry, dọn subscriptions.
+        // Remove Session from registry, clean up subscriptions.
     }
 }
 ~~~
 
-Tomcat thường tạo endpoint instance riêng theo WebSocket connection. Điều này **không làm static fields, singleton service hoặc shared queue trở nên thread-safe**. Không giữ Session trong một static map mà quên xóa khi đóng.
+Tomcat normally creates a separate endpoint instance per WebSocket connection. This **does not make static fields, singleton services, or shared queues thread-safe**. Never store a Session in a static map and forget to remove it on close.
 
-### 3.2. WebSocket Session không phải HttpSession
+### 3.2. WebSocket Session is not HttpSession
 
-`jakarta.websocket.Session` là cuộc hội thoại WebSocket đang mở, khác với `jakarta.servlet.http.HttpSession` dùng cho HTTP session/cookie `JSESSIONID`. Đóng WebSocket không nhất thiết invalidate HttpSession, và logout cần được phản ánh vào authorization của WebSocket đang mở theo chính sách của ứng dụng.
+`jakarta.websocket.Session` is an open WebSocket conversation, distinct from `jakarta.servlet.http.HttpSession` used for HTTP sessions/the `JSESSIONID` cookie. Closing a WebSocket does not necessarily invalidate HttpSession, and logout must be reflected in the authorization of open WebSockets per application policy.
 
-### 3.3. Sử dụng RemoteEndpoint
+### 3.3. Using RemoteEndpoint
 
 ~~~java
 RemoteEndpoint.Basic basic = session.getBasicRemote();
 RemoteEndpoint.Async async = session.getAsyncRemote();
 ~~~
 
-Cả hai cùng gửi tới **một peer trên cùng WebSocket Session**. Không phải hai connection độc lập. Việc kiểm tra `session.isOpen()` không loại bỏ race condition: kết nối có thể đóng ngay sau kiểm tra, vì vậy vẫn phải xử lý lỗi gửi.
+Both send to **the same peer on the same WebSocket Session**. They are not two independent connections. Checking `session.isOpen()` does not eliminate race conditions: the connection can close right after the check, so send failures must still be handled.
 
-## 4. Nhận text, binary và Pong
+## 4. Receiving text, binary, and Pong
 
-### 4.1. Nhận text nguyên thông điệp
+### 4.1. Receiving whole text messages
 
 ~~~java
 @OnMessage
 public void onText(String text, Session session) {
-    // Kiểm tra schema/quyền theo ứng dụng.
+    // Validate schema/permissions per application.
     int chars = text.length();
 }
 ~~~
 
-Tomcat gọi phương thức khi whole text message đã sẵn sàng. Nếu handler thực hiện database query lâu hoặc chờ HTTP service khác, container callback thread có thể bị chiếm giữ và làm giảm throughput.
+Tomcat calls the method once the whole text message is ready. If the handler runs a slow database query or waits on another HTTP service, the container callback thread can be tied up, reducing throughput.
 
-Không log raw `text` nếu nó có thể chứa token/PII. Thay vào đó, log message type, length, correlation ID đã được kiểm tra.
+Do not log raw `text` if it may contain tokens/PII. Instead, log validated message type, length, and correlation ID.
 
-### 4.2. Nhận binary qua ByteBuffer
+### 4.2. Receiving binary via ByteBuffer
 
 ~~~java
 @OnMessage
 public void onBinary(ByteBuffer bytes, Session session) {
     int size = bytes.remaining();
-    // Validate size, nội dung và authorization trước khi xử lý.
+    // Validate size, content, and authorization before processing.
 }
 ~~~
 
-`remaining()` phản ánh byte còn lại từ position đến limit; `capacity()` không phải kích thước payload. Nếu chuyển sang worker để xử lý sau, cần nắm ownership/lifecycle của buffer; lựa chọn an toàn thường là copy bytes có giới hạn và quản lý bộ nhớ rõ ràng.
+`remaining()` reflects the readable bytes from position to limit; `capacity()` is not the payload size. If handing off to a worker for later processing, understand buffer ownership/lifecycle; the safe option is typically copying bounded bytes with explicit memory management.
 
-### 4.3. Nhận Pong
+### 4.3. Receiving Pong
 
 ~~~java
 @OnMessage
 public void onPong(PongMessage pong) {
     ByteBuffer data = pong.getApplicationData();
-    // Cập nhật heartbeat metrics nếu cần.
+    // Update heartbeat metrics if needed.
 }
 ~~~
 
-`PongMessage` là protocol control message, không phải ACK cho business event. Browser WebSocket API không có public `sendPing` để JavaScript tự tạo protocol Ping; browser stack xử lý Ping/Pong ở tầng giao thức.
+`PongMessage` is a protocol control message, not an ACK for a business event. The browser WebSocket API has no public `sendPing` for JavaScript to manually generate protocol Pings; the browser stack handles Ping/Pong at the protocol layer.
 
-### 4.4. @OnMessage có thể trả reply tường minh hoặc ngầm
+### 4.4. @OnMessage can return a reply explicitly or implicitly
 
-Một handler có thể trả `String` để container gửi response:
+A handler can return a `String` for the container to send as a response:
 
 ~~~java
 @OnMessage
@@ -243,9 +243,9 @@ public String echo(String text) {
 }
 ~~~
 
-Cách này gọn cho demo. Nếu cần kiểm soát completion/error, concurrency, timeout hoặc outbound queue, nên gửi tường minh qua Basic/Async.
+This is concise for demos. If you need control over completion/errors, concurrency, timeouts, or outbound queues, send explicitly via Basic/Async.
 
-## 5. Ví dụ đồng bộ: Basic echo endpoint
+## 5. Synchronous example: Basic echo endpoint
 
 ~~~java
 package com.example.websocket;
@@ -296,36 +296,36 @@ public class BasicEchoEndpoint {
 }
 ~~~
 
-### 5.1. Timeline của BasicRemote
+### 5.1. BasicRemote timeline
 
 ~~~text
-Tomcat nhận text message
+Tomcat receives text message
        |
        v
-gọi BasicEchoEndpoint.onText()
+calls BasicEchoEndpoint.onText()
        |
        v
 getBasicRemote().sendText("echo: ...")
        |
-       |  thread chờ kết thúc thao tác ghi
+       |  thread waits for write operation to finish
        v
-sendText trả về hoặc ném lỗi
+sendText returns or throws error
        |
        v
-@OnMessage kết thúc
+@OnMessage finishes
 ~~~
 
-Nếu client đọc chậm hoặc network nghẽn, thread có thể bị giữ lâu. Không broadcast hàng nghìn messages đến nhiều slow clients bằng vòng lặp Basic trên callback thread.
+If the client reads slowly or the network is congested, the thread can be held for a long time. Never broadcast thousands of messages to many slow clients using a Basic loop on a callback thread.
 
-### 5.2. Giới hạn ví dụ
+### 5.2. Limitations of the example
 
-Hạn mức `message.length()` là số ký tự Java, không phải giới hạn byte frame của container hay quota toàn ứng dụng. Ví dụ chưa có authentication, authorization hoặc validation schema. Production phải bổ sung những lớp này và kiểm soát memory/connection count.
+The `message.length()` cap is a Java character count, not a container frame byte limit or application-wide quota. The example lacks authentication, authorization, or schema validation. Production must add those layers and control memory/connection counts.
 
-### 5.3. Xử lý lỗi
+### 5.3. Error handling
 
-`sendText` có thể ném `IOException` khi lỗi ghi. Khi hai thao tác gửi chồng lên nhau, API có thể phát sinh `IllegalStateException`. `@OnError` giúp nhận một số lỗi do container báo, nhưng ứng dụng vẫn phải quản lý cleanup, error metrics và lifecycle.
+`sendText` can throw `IOException` on write errors. When two send operations overlap, the API can raise `IllegalStateException`. `@OnError` receives certain container-reported errors, but the application must still manage cleanup, error metrics, and lifecycle.
 
-## 6. Ví dụ bất đồng bộ: Async echo endpoint
+## 6. Asynchronous example: Async echo endpoint
 
 ~~~java
 package com.example.websocket;
@@ -378,7 +378,7 @@ public class AsyncEchoEndpoint {
 }
 ~~~
 
-### 6.1. SendHandler có thể chạy trên thread khác
+### 6.1. SendHandler can run on a different thread
 
 ~~~mermaid
 sequenceDiagram
@@ -392,61 +392,61 @@ sequenceDiagram
     W-->>T: SendHandler(SendResult)
 ~~~
 
-Callback `SendHandler` không có bảo đảm chạy trên thread đã gọi gửi. Đừng truy cập `HashMap`, request-scoped context hoặc MDC thread-local mà không xử lý thread-safety và context propagation.
+The `SendHandler` callback is not guaranteed to run on the thread that initiated the send. Do not access a `HashMap`, request-scoped context, or thread-local MDC without handling thread-safety and context propagation.
 
-### 6.2. SendResult không phải business ACK
+### 6.2. SendResult is not a business ACK
 
-`result.isOK()` nói thao tác gửi hoàn tất theo WebSocket API. Nó **không** chứng minh peer đã parse/lưu message. Để biết client đã xử lý, cần message ACK ở tầng ứng dụng với correlation ID.
+`result.isOK()` states that the send operation completed per the WebSocket API. It does **not** prove the peer parsed/persisted the message. To know the client processed it, you need an application-layer ACK message with a correlation ID.
 
-### 6.3. Ví dụ chưa giải quyết concurrent sends
+### 6.3. The example does not yet solve concurrent sends
 
-Nếu nhiều `@OnMessage` hoặc background jobs cùng gửi qua một `Session`, các lời gọi async có thể chồng khi message trước chưa hoàn tất. Code echo ở trên dùng để học API; production cần cơ chế quản lý **một outbound sender theo session**, hàng đợi có giới hạn và xử lý overflow.
+If multiple `@OnMessage` calls or background jobs concurrently send over one `Session`, async calls can overlap before the previous message completes. The echo code above is for learning the API; production needs a mechanism managing **one outbound sender per session**, a bounded queue, and overflow handling.
 
-## 7. Future<Void> và SendHandler
+## 7. Future<Void> and SendHandler
 
-### 7.1. Future trả về từ AsyncRemote
+### 7.1. Future returned by AsyncRemote
 
 ~~~java
 Future<Void> pending =
         session.getAsyncRemote().sendText("status-updated");
 ~~~
 
-Thread được phép chờ có thể kiểm tra kết quả:
+A thread permitted to wait can check the outcome:
 
 ~~~java
 try {
     pending.get(3, TimeUnit.SECONDS);
 } catch (TimeoutException e) {
-    // Chỉ biết thread đã chờ quá hạn.
+    // Only know that the thread waited past its deadline.
 } catch (ExecutionException e) {
-    // Lỗi gửi nằm ở e.getCause().
+    // Send error is in e.getCause().
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
 }
 ~~~
 
-Các import gồm `java.util.concurrent.Future`, `TimeUnit`, `TimeoutException`, `ExecutionException` và `InterruptedException`.
+Imports include `java.util.concurrent.Future`, `TimeUnit`, `TimeoutException`, `ExecutionException`, and `InterruptedException`.
 
-**Không gọi `Future.get()` ngay trong `@OnMessage` chỉ để đợi gửi xong** nếu mục tiêu là không block callback thread.
+**Do not call `Future.get()` right inside `@OnMessage` just to wait for the send to finish** if the goal is to avoid blocking the callback thread.
 
-### 7.2. Future.get timeout khác send timeout
+### 7.2. Future.get timeout differs from send timeout
 
-- `future.get(3, SECONDS)` chỉ giới hạn thời gian **thread hiện tại chờ Future**.
-- `session.getAsyncRemote().setSendTimeout(5000)` giới hạn thời gian implementation cố gửi message.
+- `future.get(3, SECONDS)` only limits how long **the current thread waits on the Future**.
+- `session.getAsyncRemote().setSendTimeout(5000)` limits how long the implementation tries to send the message.
 
-Hết thời gian chờ `get` không chứng minh message đã thất bại hoặc chưa tới peer. Không retry vô điều kiện khi business message có thể đã được client xử lý.
+A `get` timeout expiring does not prove the message failed or did not reach the peer. Do not retry unconditionally when the business message may already have been processed by the client.
 
-### 7.3. Khi nào dùng callback?
+### 7.3. When to use callbacks?
 
-Callback hợp với pipeline nhiều sự kiện: sau khi gửi xong, cập nhật metric, dọn resource hoặc lên lịch message kế tiếp. Keep callback ngắn, không chạy network call lâu hay query blocking.
+Callbacks fit multi-event pipelines: once sending finishes, update metrics, clean up resources, or schedule the next message. Keep callbacks short; do not run long network calls or blocking queries.
 
-### 7.4. Khi nào dùng Future?
+### 7.4. When to use Future?
 
-Future phù hợp khi một worker chuyên dụng cần biết kết quả trong thời hạn xác định. Không tạo Future rồi bỏ qua vĩnh viễn khi hệ thống bắt buộc phải giám sát lỗi gửi.
+Future fits when a dedicated worker needs to know the result within a fixed deadline. Do not create a Future and ignore it forever when the system is required to monitor send failures.
 
-## 8. Text, binary và đối tượng tùy chỉnh
+## 8. Text, binary, and custom objects
 
-### 8.1. Gửi text
+### 8.1. Sending text
 
 ~~~java
 session.getBasicRemote().sendText("hello");
@@ -458,9 +458,9 @@ session.getAsyncRemote().sendText("hello", result -> {
 });
 ~~~
 
-WebSocket text dùng UTF-8 ở tầng protocol. Nếu payload là JSON, phải validate schema, size, loại action và quyền truy cập; text hợp lệ không có nghĩa hành động được cho phép.
+WebSocket text uses UTF-8 at the protocol layer. If the payload is JSON, validate schema, size, action type, and access rights; valid text does not mean the action is permitted.
 
-### 8.2. Gửi binary
+### 8.2. Sending binary
 
 ~~~java
 byte[] bytes = new byte[] {1, 2, 3, 4};
@@ -478,11 +478,11 @@ session.getAsyncRemote().sendBinary(buffer, result -> {
 });
 ~~~
 
-Khi gửi binary bất đồng bộ, **không sửa hoặc tái sử dụng ByteBuffer cho tác vụ khác trước khi send hoàn tất**. Jakarta WebSocket API cảnh báo position/limit và trạng thái buffer khi gửi lỗi; với dữ liệu mutable, nên tạo snapshot hoặc quản lý buffer ownership rõ ràng.
+When sending binary asynchronously, **do not modify or reuse the ByteBuffer for other tasks before the send finishes**. The Jakarta WebSocket API warns about position/limit and buffer state on send errors; for mutable data, create a snapshot or manage buffer ownership explicitly.
 
-### 8.3. Gửi object qua Encoder
+### 8.3. Sending objects via Encoder
 
-Jakarta WebSocket hỗ trợ `sendObject` nếu có encoder phù hợp. Ví dụ chỉ encode một số nguyên:
+Jakarta WebSocket supports `sendObject` if an appropriate encoder exists. Example encoding only an integer:
 
 ~~~java
 package com.example.websocket;
@@ -534,15 +534,15 @@ public class CounterEndpoint {
 }
 ~~~
 
-Ví dụ đơn giản an toàn vì dữ liệu encode là số nguyên. Khi tạo JSON từ text tùy ý, phải dùng serializer có escaping đúng, không ghép chuỗi không kiểm soát.
+The simple example is safe because the encoded data is an integer. When building JSON from arbitrary text, use a serializer with proper escaping, never unchecked string concatenation.
 
-### 8.4. Decoder ở chiều nhận
+### 8.4. Decoder on the receiving side
 
-Có thể dùng `Decoder.Text<T>` hoặc `Decoder.Binary<T>` để ánh xạ message thành object, hoặc parse JSON trong `@OnMessage(String)`. Decoder không tự thực hiện authorization. Payload hợp lệ có thể yêu cầu thao tác nguy hiểm mà client không có quyền.
+You can use `Decoder.Text<T>` or `Decoder.Binary<T>` to map messages to objects, or parse JSON inside `@OnMessage(String)`. A decoder does not perform authorization automatically. A valid payload can request a dangerous operation the client is unauthorized to perform.
 
-## 9. Gửi và nhận từng phần
+## 9. Partial sending and receiving
 
-### 9.1. Gửi fragmented text message
+### 9.1. Sending fragmented text messages
 
 ~~~java
 RemoteEndpoint.Basic basic = session.getBasicRemote();
@@ -552,13 +552,13 @@ basic.sendText("part-2", false);
 basic.sendText("part-3", true);
 ~~~
 
-Ba lời gọi trên gửi các phần của **một logical text message**, không phải ba message độc lập. `isLast=true` đánh dấu phần cuối.
+The three calls above send parts of **one logical text message**, not three independent messages. `isLast=true` marks the final part.
 
-### 9.2. Không interleave message khác khi chưa xong
+### 9.2. Do not interleave other messages before finishing
 
-Sau khi gửi fragment đầu với `isLast=false`, không được bắt đầu text/binary message khác trên cùng session trước khi hoàn tất message đang dở. Jakarta WebSocket API ghi rõ ràng buộc này.
+After sending the first fragment with `isLast=false`, do not start another text/binary message on the same session before finishing the in-progress message. The Jakarta WebSocket API states this constraint explicitly.
 
-### 9.3. Nhận partial message
+### 9.3. Receiving partial messages
 
 ~~~java
 @ServerEndpoint("/ws/partial")
@@ -568,35 +568,35 @@ public class PartialTextEndpoint {
     public void onPart(String part,
                        boolean last,
                        Session session) {
-        // Xử lý từng phần theo giới hạn ứng dụng.
-        // last=true nghĩa là phần cuối của logical message.
+        // Process each part within application limits.
+        // last=true means the final part of the logical message.
     }
 }
 ~~~
 
-Một handler có tham số boolean có thể nhận partial messages. Không đăng ký whole-handler và partial-handler cạnh tranh cho cùng một loại message trên cùng endpoint.
+A handler with a boolean parameter can receive partial messages. Do not register competing whole-handlers and partial-handlers for the same message type on the same endpoint.
 
-### 9.4. Writer và OutputStream
+### 9.4. Writer and OutputStream
 
-`RemoteEndpoint.Basic` còn cung cấp:
+`RemoteEndpoint.Basic` also provides:
 
-- `getSendWriter()` cho một text message dạng stream.
-- `getSendStream()` cho một binary message dạng stream.
+- `getSendWriter()` for streaming a text message.
+- `getSendStream()` for streaming a binary message.
 
-Đóng writer/stream đúng cách để kết thúc message. Không để các worker khác bắt đầu message mới khi writer/stream còn đang ghi dở.
+Close the writer/stream properly to finish the message. Do not let other workers start a new message while a writer/stream is still mid-write.
 
-### 9.5. Fragmentation không phải giải pháp miễn phí
+### 9.5. Fragmentation is not free
 
-Fragmentation cho phép xử lý theo phần, nhưng cần giới hạn tổng bytes, thời gian, số fragments và buffer. Slow consumer hoặc một peer gửi mãi không kết thúc message vẫn có thể tạo áp lực tài nguyên.
-## 10. Whole message, receive buffer và giới hạn kích thước
+Fragmentation allows incremental processing, yet still requires limits on total bytes, duration, fragment count, and buffers. A slow consumer or a peer that keeps sending without ever finishing a message can still create resource pressure.
+## 10. Whole messages, receive buffers, and size limits
 
-### 10.1. Whole-handler cần tích lũy message
+### 10.1. Whole-handlers must accumulate messages
 
-Khi endpoint sử dụng `@OnMessage(String)` hoặc `MessageHandler.Whole<String>`, implementation phải có khả năng tích lũy một message hoàn chỉnh trước khi gọi application handler.
+When an endpoint uses `@OnMessage(String)` or `MessageHandler.Whole<String>`, the implementation must be able to accumulate a complete message before calling the application handler.
 
-Tomcat 11 WebSocket How-To cho biết mức buffer mặc định **8192 byte** cho text và binary messages cần được giao dưới dạng whole message (khi ứng dụng không định nghĩa partial handler tương ứng). Không nên mặc định một WebSocket message được phép lớn vô hạn.
+The Tomcat 11 WebSocket How-To notes a default buffer size of **8192 bytes** for text and binary messages that must be delivered as whole messages (when the application does not define a corresponding partial handler). Never assume a WebSocket message is allowed to grow without bound.
 
-### 10.2. Cấu hình theo WebSocket Session
+### 10.2. Configuring per WebSocket Session
 
 ~~~java
 @OnOpen
@@ -606,11 +606,11 @@ public void open(Session session) {
 }
 ~~~
 
-Các giá trị giới hạn **receive message buffer**, không phải outgoing queue. Nếu không thể chứa message nhận theo policy, container có thể đóng kết nối bằng close code `TOO_BIG` (1009).
+These values limit the **receive message buffer**, not the outgoing queue. If an incoming message cannot fit per policy, the container may close the connection with close code `TOO_BIG` (1009).
 
-### 10.3. Tomcat-specific configuration theo webapp
+### 10.3. Tomcat-specific configuration per webapp
 
-Ví dụ trong `WEB-INF/web.xml`:
+Example in `WEB-INF/web.xml`:
 
 ~~~xml
 <context-param>
@@ -624,64 +624,64 @@ Ví dụ trong `WEB-INF/web.xml`:
 </context-param>
 ~~~
 
-Đây là các tham số cấu hình servlet context, không phải thuộc tính của Connector. Chỉ thêm vào đúng cấu trúc `web.xml` hiện có và kiểm tra với đúng Tomcat version.
+These are servlet context configuration parameters, not Connector attributes. Add them only within the existing `web.xml` structure and verify against your exact Tomcat version.
 
-### 10.4. Vì sao không nên tăng buffer không giới hạn?
+### 10.4. Why not increase buffers indefinitely?
 
-Giả sử 10.000 kết nối mỗi kết nối có thể cần buffer hàng trăm KiB: tổng áp lực heap có thể rất lớn, chưa tính WebSocket session state, outbound queues và ứng dụng.
+Suppose 10,000 connections each might need hundreds of KiB of buffer: total heap pressure can be enormous, not counting WebSocket session state, outbound queues, and the application itself.
 
-Khi message bị đóng vì quá lớn, hãy xác định:
+When messages get closed for being too large, determine:
 
-1. Payload thực sự cần bao nhiêu byte?
-2. Có thể chia thành các business records nhỏ hơn không?
-3. Partial handler có phù hợp không?
-4. Có giới hạn tổng byte, số phần và thời gian không?
-5. Số lượng kết nối đồng thời là bao nhiêu?
-6. Client có cần file upload qua HTTP thay vì WebSocket không?
+1. How many bytes does the payload genuinely need?
+2. Can it be split into smaller business records?
+3. Would a partial handler fit?
+4. Are there limits on total bytes, part count, and duration?
+5. How many concurrent connections exist?
+6. Should the client upload files over HTTP instead of WebSocket?
 
-Không dùng WebSocket làm nơi nhận file không giới hạn chỉ vì nó là kết nối dài.
+Do not use WebSocket as an unbounded file-receiving channel just because it is a long-lived connection.
 
-## 11. Concurrent sends và thứ tự message
+## 11. Concurrent sends and message ordering
 
-### 11.1. Một Session chỉ có một kết nối gửi
+### 11.1. One Session has only one sending connection
 
-Giả sử hai workers cùng gọi:
+Suppose two workers concurrently call:
 
 ~~~text
 Worker A: basic.sendText("event-101")
 Worker B: basic.sendText("event-102")
 ~~~
 
-Nếu hai lần gửi chồng lên nhau, `RemoteEndpoint.Basic` có thể ném `IllegalStateException` vì connection đang bận gửi. Khi dùng Async, vẫn phải cẩn thận với nhiều send operations in-flight và thứ tự event.
+If two sends overlap, `RemoteEndpoint.Basic` may throw `IllegalStateException` because the connection is busy sending. When using Async, you must still be careful with multiple in-flight send operations and event ordering.
 
-**Basic và Async cùng dùng một kết nối**, không phải hai đường ghi độc lập. Không nên để một thread dùng Basic và thread khác dùng Async trên cùng Session mà thiếu một bộ điều phối duy nhất.
+**Basic and Async share the same connection**, not two independent write paths. Do not let one thread use Basic and another thread use Async on the same Session without a single coordinator.
 
-### 11.2. Thứ tự trên wire không đồng nghĩa thứ tự nghiệp vụ
+### 11.2. Order on the wire does not mean business order
 
-WebSocket bảo toàn thứ tự frames/messages của một kết nối đã được gửi đúng protocol. Nhưng nếu events được tạo từ nhiều producers khác nhau, ứng dụng có thể đưa event được commit sau vào sender trước event được commit trước.
+WebSocket preserves the order of frames/messages on a connection once properly submitted per protocol. However, if events are produced by multiple distinct producers, the application may submit a later-committed event to the sender before an earlier-committed one.
 
 ~~~text
-DB commit event 101 ---> worker A bận xử lý
-DB commit event 102 ---> worker B đưa vào queue trước
+DB commits event 101 ---> worker A busy processing
+DB commits event 102 ---> worker B enqueues first
                            |
                            v
-Client nhận 102 rồi 101
+Client receives 102 then 101
 ~~~
 
-Đây là lỗi **business event ordering**, không phải TCP tự đảo thứ tự byte. Cần sequence number, single ordered producer hoặc per-session queue dựa trên thứ tự đã được xác nhận.
+This is a **business event ordering** bug, not TCP reordering bytes by itself. You need sequence numbers, a single ordered producer, or a per-session queue driven by confirmed ordering.
 
-### 11.3. Quy tắc một outbound owner cho mỗi Session
+### 11.3. One outbound owner per Session rule
 
-Mô hình dễ kiểm soát:
+A controllable model:
 
-- Mỗi WebSocket Session có một thành phần quản lý gửi.
-- Các producer chỉ đưa event đã kiểm tra vào thành phần đó.
-- Chỉ có **một send in-flight** tại một thời điểm nếu cần thứ tự rõ ràng.
-- Gửi message tiếp theo sau khi nhận completion của message hiện tại.
-- Khi fail/timeout/close, áp dụng một error/cleanup policy.
-- Không cho queue tăng không giới hạn.
+- Each WebSocket Session has one component managing sends.
+- Producers only submit validated events to that component.
+- There is only **one send in-flight** at a time when strict ordering is needed.
+- Send the next message after receiving completion of the current message.
+- On failure/timeout/close, apply an error/cleanup policy.
+- Never allow the queue to grow without limit.
 
-### 11.4. Sơ đồ per-session queue
+### 11.4. Per-session queue diagram
 
 ~~~mermaid
 flowchart LR
@@ -694,9 +694,9 @@ flowchart LR
     H -->|Failed| E[Mark failed and cleanup]
 ~~~
 
-**AsyncRemote không tự bảo đảm một queue của ứng dụng có giới hạn**; sender phải có thiết kế backpressure riêng.
+**AsyncRemote does not automatically ensure an application queue is bounded**; the sender must have its own backpressure design.
 
-### 11.5. Pseudocode cho serial sender
+### 11.5. Pseudocode for a serial sender
 
 ~~~text
 offer(message):
@@ -724,26 +724,26 @@ scheduleNext():
     )
 ~~~
 
-Đây là **pseudocode**, không phải code chạy nguyên bản. Khi cài đặt Java thật, cần khóa hoặc primitive thread-safe bảo vệ state, xử lý callback có thể đến từ thread khác, tránh callback recursion không giới hạn, có bounded executor và xử lý cả trường hợp lời gọi `sendText` ném exception **ngay trước khi đăng ký callback**.
+This is **pseudocode**, not runnable production code. In a real Java implementation, use locks or thread-safe primitives to protect state, handle callbacks that may arrive on another thread, avoid unbounded callback recursion, use a bounded executor, and handle the case where `sendText` throws an exception **right before registering the callback**.
 
-### 11.6. Khi queue đầy thì làm gì?
+### 11.6. What to do when the queue is full?
 
-| Chính sách | Phù hợp |
+| Policy | Suitable for |
 |---|---|
-| Drop các sample cũ | Telemetry không yêu cầu tất cả điểm |
-| Coalesce trạng thái mới nhất | Live dashboard, presence state |
-| Reject producer sớm | Backpressure API nghiệp vụ |
-| Close slow consumer | Feed realtime có SLA rõ |
-| Ghi sang durable broker | Business events bắt buộc không mất |
-| Giảm tần suất cập nhật | Tương tác UI hoặc event stream có thể sampling |
+| Drop oldest samples | Telemetry that does not require every point |
+| Coalesce latest state | Live dashboards, presence state |
+| Reject producer early | Business API backpressure |
+| Close slow consumer | Real-time feeds with strict SLAs |
+| Write to durable broker | Business events that must not be lost |
+| Throttle update frequency | UI interactions or sampleable event streams |
 
-Không để mỗi kết nối tạo một unbounded queue; hàng nghìn client chậm có thể làm JVM cạn heap.
+Never let every connection create an unbounded queue; thousands of slow clients can exhaust JVM heap.
 
-## 12. Timeout của Basic, Async, idle và proxy
+## 12. Timeouts for Basic, Async, idle, and proxies
 
 ### 12.1. Tomcat blocking send timeout
 
-Tomcat 11 WebSocket How-To mô tả thời gian chờ gửi đồng bộ mặc định là **20.000 ms**, tức 20 giây. Có thể chỉnh trên WebSocket Session:
+The Tomcat 11 WebSocket How-To describes the default synchronous send timeout as **20,000 ms**, i.e., 20 seconds. It can be tuned per WebSocket Session:
 
 ~~~java
 session.getUserProperties().put(
@@ -751,9 +751,9 @@ session.getUserProperties().put(
     Long.valueOf(5000));
 ~~~
 
-Giá trị phải là `Long` và đơn vị milliseconds. `-1` là giá trị timeout vô hạn cho property riêng này của Tomcat.
+The value must be `Long` in milliseconds. `-1` means an infinite timeout for this Tomcat-specific property.
 
-Không dùng infinite timeout trên một luồng phục vụ quan trọng mà chưa có giám sát/kiểm soát; client chậm có thể khiến thread bị giữ lâu.
+Do not use an infinite timeout on a critical serving thread without monitoring/controls; slow clients can hold threads indefinitely.
 
 ### 12.2. Async send timeout
 
@@ -761,7 +761,7 @@ Không dùng infinite timeout trên một luồng phục vụ quan trọng mà c
 session.getAsyncRemote().setSendTimeout(5000);
 ~~~
 
-`RemoteEndpoint.Async.setSendTimeout(long)` nhận milliseconds. Theo API, giá trị không dương có nghĩa không giới hạn; timeout mặc định phụ thuộc `WebSocketContainer.getDefaultAsyncSendTimeout()`, **không nên tự suy bằng blocking timeout 20 giây**.
+`RemoteEndpoint.Async.setSendTimeout(long)` takes milliseconds. Per the API, non-positive values mean unlimited; the default timeout depends on `WebSocketContainer.getDefaultAsyncSendTimeout()`, and **should not be assumed to equal the 20-second blocking timeout**.
 
 ### 12.3. Future.get timeout
 
@@ -769,9 +769,9 @@ session.getAsyncRemote().setSendTimeout(5000);
 future.get(3, TimeUnit.SECONDS);
 ~~~
 
-Lệnh này chỉ giới hạn thời gian **thread gọi chờ Future**. Nó không thiết lập timeout của WebSocket sender và không chứng minh message chưa tới client nếu xuất hiện `TimeoutException`.
+This call only limits how long **the calling thread waits on the Future**. It does not configure the WebSocket sender's timeout and does not prove the message failed to reach the client if `TimeoutException` occurs.
 
-Không retry nghiệp vụ không giới hạn dựa riêng vào timeout chờ kết quả. Dùng idempotency/ACK theo message ID khi cần.
+Do not perform unbounded business retries based solely on waiting-for-result timeouts. Use idempotency/ACK by message ID when needed.
 
 ### 12.4. Idle timeout
 
@@ -779,65 +779,66 @@ Không retry nghiệp vụ không giới hạn dựa riêng vào timeout chờ k
 session.setMaxIdleTimeout(60_000);
 ~~~
 
-WebSocket session idle timeout khác thời gian gửi một message. Tomcat còn có user properties riêng:
+WebSocket session idle timeout differs from single-message send time. Tomcat also provides specific user properties:
 
 ~~~text
 org.apache.tomcat.websocket.READ_IDLE_TIMEOUT_MS
 org.apache.tomcat.websocket.WRITE_IDLE_TIMEOUT_MS
 ~~~
 
-Chúng cho phép timeout dựa trên hoạt động nhận/gửi. Cần phối hợp với `Session.setMaxIdleTimeout`, WebSocket ping/pong và idle timeout của reverse proxy/load balancer.
+They allow timeouts based on receive/send activity. Coordinate them with `Session.setMaxIdleTimeout`, WebSocket ping/pong, and reverse proxy/load balancer idle timeouts.
 
-### 12.5. Lỗi timeout vẫn cần cleanup
+### 12.5. Timeout errors still require cleanup
 
-Khi timeout hoặc send failure:
+On timeout or send failure:
 
-1. Ghi metric và một error category vừa đủ.
-2. Đánh dấu session không còn khỏe nếu policy yêu cầu.
-3. Ngừng lấy thêm messages vào sender.
-4. Dọn hàng đợi và subscription.
-5. Đóng session nếu chưa đóng.
-6. Để client reconnect theo backoff và authentication mới.
-7. Với event quan trọng, xử lý retry qua durable store có idempotency.
+1. Record metrics and a minimal error category.
+2. Mark the session unhealthy if policy requires.
+3. Stop accepting more messages into the sender.
+4. Clear the queue and subscriptions.
+5. Close the session if not already closed.
+6. Let the client reconnect with backoff and fresh authentication.
 
-Không để `Future`, `SendHandler` hoặc event queue giữ reference tới Session đã đóng vô thời hạn.
+7. For critical events, handle retries via a durable store with idempotency.
 
-## 13. Backpressure ở chiều nhận và chiều gửi
+Never let `Future`, `SendHandler`, or an event queue hold references to a closed Session indefinitely.
 
-### 13.1. Outbound: server nhanh, client chậm
+## 13. Backpressure on receive and send sides
+
+### 13.1. Outbound: fast server, slow client
 
 ~~~text
 Business events -> AsyncRemote -> Slow client
                          |
                          v
-                  Pending data tăng
+                  Pending data grows
 ~~~
 
-Async giúp thread gọi không chờ I/O, nhưng không khiến mạng nhanh hơn. Nếu tiếp tục enqueue 100 messages/giây cho client chỉ xử lý 10 messages/giây, backlog có thể tăng liên tục.
+Async keeps the calling thread from waiting on I/O, but does not make the network faster. If you keep enqueuing 100 messages/second for a client that only handles 10 messages/second, the backlog can grow continuously.
 
-Giới hạn cả **số message** và **tổng byte** đang chờ. Khi vượt ngưỡng, coalesce/drop/reject/close theo chính sách.
+Limit both **message count** and **total bytes** pending. When exceeded, coalesce/drop/reject/close per policy.
 
-### 13.2. Inbound: client nhanh, worker chậm
+### 13.2. Inbound: fast client, slow worker
 
 ~~~text
 Client spam -> Tomcat @OnMessage -> Unbounded executor queue
                                           |
                                           v
-                                       Heap tăng
+                                       Heap grows
 ~~~
 
-Không đưa mọi message vào một unbounded work queue. Cần:
+Do not push every message into an unbounded work queue. Enforce:
 
-- Giới hạn incoming message bytes.
-- Giới hạn message rate theo identity/IP.
-- Bounded worker queue hoặc credit-based flow control.
-- Timeout xử lý downstream.
-- Bảo vệ database/service phụ thuộc.
-- Từ chối hoặc đóng kết nối vi phạm chính sách.
+- Limits on incoming message bytes.
+- Message rate limits per identity/IP.
+- Bounded worker queues or credit-based flow control.
+- Downstream processing timeouts.
+- Protection for dependent databases/services.
+- Rejecting or closing policy-violating connections.
 
-### 13.3. Không chờ trong @OnMessage vô hạn
+### 13.3. Never wait indefinitely in @OnMessage
 
-Ví dụ không nên làm:
+Example not to do:
 
 ~~~java
 @OnMessage
@@ -848,7 +849,7 @@ public void onText(String text) throws InterruptedException {
 }
 ~~~
 
-Vòng lặp giữ callback thread và khiến hệ thống không thể mở rộng. Tốt hơn: handoff vào executor đã giới hạn, có trạng thái overload và làm rõ điều kiện reject.
+This loop ties up the callback thread and prevents the system from scaling. Better: hand off to a bounded executor with an overload state and clear rejection conditions.
 
 ### 13.4. Browser bufferedAmount
 
@@ -859,36 +860,36 @@ if (socket.readyState === WebSocket.OPEN &&
 }
 ~~~
 
-`bufferedAmount` là số byte đang được queue cho việc gửi của WebSocket phía browser, **không phải số byte đã được peer nhận**. Nếu giá trị tăng lâu, giảm tốc, coalesce hoặc đóng theo policy.
+`bufferedAmount` is the number of bytes queued for WebSocket sending on the browser side, **not the number of bytes received by the peer**. If the value remains elevated for long, throttle down, coalesce, or close per policy.
 
 ### 13.5. Application-level flow control
 
-Ứng dụng có thể quy định một cửa sổ N events chưa được ACK:
+An application can specify a window of N unacknowledged events:
 
 ~~~text
-Server gửi event 1..N
-Client xử lý và ACK
-Server nhận ACK, cấp thêm credit
-Server gửi tiếp
+Server sends events 1..N
+Client processes and ACKs
+Server receives ACK, grants more credit
+Server sends next batch
 ~~~
 
-Đây là logic nghiệp vụ ứng dụng, không tự có bởi `getAsyncRemote()`. ACK phải gắn với authenticated identity và message ID hợp lệ.
+This is application business logic, not automatically provided by `getAsyncRemote()`. ACKs must be bound to an authenticated identity and valid message IDs.
 
-## 14. Send completion khác business acknowledgement
+## 14. Send completion differs from business acknowledgement
 
-### 14.1. Ba cấp hoàn tất
+### 14.1. Three completion levels
 
-| Cấp | Điều đã xảy ra | Cách quan sát |
+| Level | What happened | How observed |
 |---|---|---|
-| Accepted | Event đã vào queue của ứng dụng | Queue metric |
-| Sent | Gửi hoàn tất theo WebSocket remote endpoint | Basic return, Async Future/SendHandler |
-| Processed | Peer đã áp dụng nghiệp vụ | ACK riêng của peer, business state |
+| Accepted | Event entered application queue | Queue metric |
+| Sent | Send completed per WebSocket remote endpoint | Basic return, Async Future/SendHandler |
+| Processed | Peer applied business logic | Peer's explicit ACK, business state |
 
-Một `SendHandler` thành công **không có nghĩa client đã lưu message vào database**. Nếu cần mức 3, hãy thiết kế ACK và có storage bền vững.
+A successful `SendHandler` **does not mean the client saved the message to a database**. If level 3 is required, design ACKs and durable storage.
 
-### 14.2. Message ID và ACK
+### 14.2. Message ID and ACK
 
-Ví dụ event:
+Example event:
 
 ~~~json
 {
@@ -899,7 +900,7 @@ Ví dụ event:
 }
 ~~~
 
-Peer xử lý xong có thể gửi:
+Once processed, the peer can send:
 
 ~~~json
 {
@@ -908,25 +909,25 @@ Peer xử lý xong có thể gửi:
 }
 ~~~
 
-Server phải xác minh client nào được quyền ACK message, ngăn ACK giả hoặc ACK lặp gây sai state.
+The server must verify which client is authorized to ACK the message, preventing spoofed or duplicate ACKs from corrupting state.
 
-### 14.3. Reconnect không tự replay
+### 14.3. Reconnect does not automatically replay
 
-Khi WebSocket connection đóng rồi client nối lại, giao thức không tự replay business messages đã gửi trước đó. Với hệ thống quan trọng:
+When a WebSocket connection closes and the client reconnects, the protocol does not automatically replay previously sent business messages. For critical systems:
 
-- Message có sequence hoặc offset.
-- Client giữ last acknowledged ID.
-- Server dùng durable store/broker.
-- Client reconnect kèm resume cursor đã xác thực.
-- Message processing idempotent.
+- Messages carry a sequence or offset.
+- Client retains the last acknowledged ID.
+- Server uses a durable store/broker.
+- Client reconnects with an authenticated resume cursor.
+- Message processing is idempotent.
 
-Một static map chứa `Session` trong JVM không thay thế storage bền vững khi Tomcat restart.
+A static map holding `Session` in the JVM does not replace durable storage when Tomcat restarts.
 
-### 14.4. Ordering và deduplication
+### 14.4. Ordering and deduplication
 
-Nếu message 101 được gửi, server timeout trước khi nhận ACK, gửi lại có thể khiến client thấy hai bản. Client hoặc server phải deduplicate theo message ID; nếu nhiều producers, event sequencing cần được định nghĩa rõ.
+If message 101 is sent and the server times out before receiving ACK, resending may cause the client to see two copies. Client or server must deduplicate by message ID; with multiple producers, event sequencing must be clearly defined.
 
-## 15. Ping/Pong, Close và lifecycle
+## 15. Ping/Pong, Close, and lifecycle
 
 ### 15.1. Ping/Pong protocol
 
@@ -935,11 +936,11 @@ session.getBasicRemote().sendPing(
         ByteBuffer.wrap(new byte[] {1, 2, 3}));
 ~~~
 
-WebSocket control frames Ping/Pong giới hạn payload **125 byte** theo RFC 6455. Không dùng protocol Ping để chở JSON business event lớn.
+WebSocket Ping/Pong control frames are limited to **125 bytes** of payload per RFC 6455. Do not use protocol Ping to carry large JSON business events.
 
-Pong ở tầng protocol không chứng minh business handler của client đang hoạt động; nó chủ yếu cho biết WebSocket stack vẫn phản hồi trong điều kiện thích hợp.
+Protocol-level Pong does not prove the client's business handler is working; it mainly shows the WebSocket stack still responds under prevailing conditions.
 
-### 15.2. Đóng WebSocket Session
+### 15.2. Closing WebSocket Session
 
 ~~~java
 session.close(new CloseReason(
@@ -947,9 +948,9 @@ session.close(new CloseReason(
         "Normal shutdown"));
 ~~~
 
-Close code thường gặp:
+Common close codes:
 
-| Code | Ý nghĩa |
+| Code | Meaning |
 |---|---|
 | 1000 | Normal closure |
 | 1001 | Going away |
@@ -958,76 +959,76 @@ Close code thường gặp:
 | 1009 | Message too big |
 | 1011 | Server unexpected condition |
 
-Không gửi stack trace hoặc dữ liệu nhạy cảm trong close reason. Close reason có giới hạn độ dài khi mã hóa UTF-8.
+Do not send stack traces or sensitive data in close reasons. Close reasons have a length limit when UTF-8 encoded.
 
-### 15.3. Cleanup sau close
+### 15.3. Cleanup after close
 
-Khi `@OnClose` xảy ra:
+When `@OnClose` runs:
 
-- Loại Session khỏi registry.
-- Dọn subscriptions và timers.
-- Loại pending messages khỏi outbound queue.
-- Hủy/cập nhật state của callback/future liên quan.
-- Giải phóng per-session buffers.
-- Ghi close reason category và metrics cần thiết.
+- Remove Session from registries.
+- Clean up subscriptions and timers.
+- Purge pending messages from the outbound queue.
+- Cancel/update state of related callbacks/futures.
+- Release per-session buffers.
+- Record close reason category and required metrics.
 
-`session.isOpen()` có thể trả false sau khi close; lời gọi send vẫn có thể thất bại ngay cả khi trước đó `isOpen()` là true vì race. Hãy xử lý failure thay vì chỉ kiểm tra boolean.
+`session.isOpen()` may return false after close; send calls can still fail even if `isOpen()` was previously true due to races. Handle failures rather than relying only on boolean checks.
 
 ### 15.4. Tomcat close timeouts
 
-Tomcat 11 cung cấp các session user properties:
+Tomcat 11 provides session user properties:
 
 ~~~text
 org.apache.tomcat.websocket.SESSION_CLOSE_TIMEOUT
 org.apache.tomcat.websocket.ABNORMAL_SESSION_CLOSE_SEND_TIMEOUT
 ~~~
 
-Theo WebSocket How-To, chúng có defaults tương ứng **30.000 ms** khi đợi peer close và **50 ms** cho thao tác ghi abnormal-close message. Chúng **không** phải idle timeout hoặc `AsyncRemote` send timeout.
+Per the WebSocket How-To, their defaults are **30,000 ms** waiting for peer close and **50 ms** for writing an abnormal-close message, respectively. They are **not** idle timeouts or `AsyncRemote` send timeouts.
 
-## 16. Security và authentication cho WebSocket messages
+## 16. Security and authentication for WebSocket messages
 
-### 16.1. Dùng wss và kiểm tra Origin
+### 16.1. Use wss and validate Origin
 
-Trong production, sử dụng `wss://` để bảo vệ dữ liệu trên đường truyền. Browser có thể gửi `Origin` trong handshake; cần origin allowlist/policy phù hợp và authentication hợp lệ.
+In production, use `wss://` to protect data in transit. Browsers can send `Origin` during handshake; enforce an appropriate origin allowlist/policy and valid authentication.
 
-CORS của HTTP `fetch` không tự trở thành một policy ngăn mọi WebSocket connection. Đặc biệt với cookie-based session, phải xem xét **Cross-Site WebSocket Hijacking** nếu website lạ mở socket bằng cookie browser tự gửi.
+HTTP `fetch` CORS does not automatically become a policy blocking all WebSocket connections. Especially with cookie-based sessions, consider **Cross-Site WebSocket Hijacking** if an unfamiliar website opens a socket using cookies automatically sent by the browser.
 
-### 16.2. Authentication tại handshake, authorization ở mỗi message
+### 16.2. Authentication at handshake, authorization on every message
 
-Dù connection đã được chấp nhận, mọi message nghiệp vụ vẫn cần kiểm tra người dùng/service được phép làm action nào trên resource nào. Không dựa vào dữ liệu `userId` do client tự gửi trong JSON để cấp quyền.
+Even after a connection is accepted, every business message must verify which actions the user/service is allowed to perform on which resources. Do not trust a `userId` sent by the client in JSON to grant permissions.
 
-Nếu user logout, role bị thu hồi hoặc session hết hạn, ứng dụng cần đóng WebSocket hoặc ngừng chấp nhận các message không còn quyền, tùy threat model.
+If the user logs out, roles are revoked, or the session expires, the application should close the WebSocket or stop accepting unauthorized messages, depending on the threat model.
 
-### 16.3. Không để untrusted input điều khiển queue vô hạn
+### 16.3. Do not let untrusted input drive unbounded queues
 
-Kiểm soát:
+Controls:
 
 - Maximum text/binary message bytes.
-- Rate limit theo user/tenant/IP.
-- Tần suất tạo subscriptions.
-- Work queue và outbound queue limits.
-- Schema validation và quota.
+- Rate limits per user/tenant/IP.
+- Subscription creation rate limits.
+- Work queue and outbound queue limits.
+- Schema validation and quotas.
 - Slow consumer policy.
-- Audit event types và rejected actions.
+- Auditing of event types and rejected actions.
 
-### 16.4. Không log raw payload hoặc token
+### 16.4. Do not log raw payloads or tokens
 
-Không đưa bearer token vào URL query string WebSocket; nó có thể xuất hiện trong access logs và monitoring. Không log toàn bộ message body có PII, session secret hoặc financial data. Ưu tiên log message type, ID, authenticated principal và length phù hợp với policy.
-## 17. WebSocket client trong trình duyệt
+Never put bearer tokens into the WebSocket URL query string; they can appear in access logs and monitoring. Never log full message bodies containing PII, session secrets, or financial data. Prefer logging message type, ID, authenticated principal, and length per policy.
+## 17. WebSocket client in the browser
 
-### 17.1. Gửi và nhận bằng JavaScript
+### 17.1. Sending and receiving with JavaScript
 
-Ví dụ HTML độc lập để kiểm tra endpoint đã deploy tại `/shop/ws/async-echo` trên localhost:
+Standalone HTML example to test an endpoint deployed at `/shop/ws/async-echo` on localhost:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <title>WebSocket echo test</title>
 </head>
 <body>
-  <button id="send">Gửi</button>
+  <button id="send">Send</button>
   <pre id="events"></pre>
 
   <script>
@@ -1070,24 +1071,24 @@ Ví dụ HTML độc lập để kiểm tra endpoint đã deploy tại `/shop/ws
 </html>
 ~~~
 
-Trong ví dụ, `ws.send(...)` **không đợi Tomcat đã nhận hoặc xử lý**. Browser thường chỉ đưa message vào outgoing buffer. Muốn xác nhận nghiệp vụ, client phải nhận reply/ACK có correlation ID.
+In the example, `ws.send(...)` **does not wait for Tomcat to receive or process**. The browser normally only puts the message into its outgoing buffer. For business confirmation, the client must receive a reply/ACK with a correlation ID.
 
-Dùng `textContent` thay `innerHTML` khi hiển thị dữ liệu do peer gửi để tránh diễn giải text không tin cậy như HTML. `ws://` chỉ phù hợp cho localhost/lab; môi trường công khai nên dùng `wss://`.
+Use `textContent` instead of `innerHTML` when displaying peer-sent data to avoid interpreting untrusted text as HTML. `ws://` is only appropriate for localhost/labs; public environments should use `wss://`.
 
-### 17.2. Trạng thái kết nối
+### 17.2. Connection states
 
-JavaScript WebSocket có:
+JavaScript WebSocket has:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `WebSocket.CONNECTING` | Đang thiết lập kết nối |
-| `WebSocket.OPEN` | Đã mở; có thể gửi |
-| `WebSocket.CLOSING` | Đang close handshake |
-| `WebSocket.CLOSED` | Đã đóng hoặc kết nối thất bại |
+| `WebSocket.CONNECTING` | Establishing connection |
+| `WebSocket.OPEN` | Open; can send |
+| `WebSocket.CLOSING` | Close handshake in progress |
+| `WebSocket.CLOSED` | Closed or connection failed |
 
-Chỉ gọi `send` khi `readyState === WebSocket.OPEN`, nhưng trạng thái vẫn có thể thay đổi ngay sau đó. Trong code production cần catch failure và quản lý retry/reconnect.
+Only call `send` when `readyState === WebSocket.OPEN`, though state can still change immediately afterward. In production code, catch failures and manage retry/reconnect.
 
-### 17.3. Nhận binary phía browser
+### 17.3. Receiving binary in the browser
 
 ~~~javascript
 ws.binaryType = "arraybuffer";
@@ -1100,14 +1101,14 @@ ws.onmessage = (event) => {
 
   if (event.data instanceof ArrayBuffer) {
     const bytes = new Uint8Array(event.data);
-    // Kiểm tra kích thước và format trước khi parse.
+    // Validate size and format before parsing.
   }
 };
 ~~~
 
-Không dùng binary payload như lệnh thao tác file hoặc code chỉ vì dữ liệu tới từ WebSocket đã kết nối. Vẫn phải validate format và quyền sử dụng.
+Do not treat binary payloads as file operations or executable commands just because data came over an already-connected WebSocket. Format and usage permissions must still be validated.
 
-### 17.4. bufferedAmount và slow consumer phía browser
+### 17.4. bufferedAmount and browser-side slow consumer
 
 ~~~javascript
 if (ws.readyState === WebSocket.OPEN &&
@@ -1117,17 +1118,17 @@ if (ws.readyState === WebSocket.OPEN &&
     sequence: 42
   }));
 } else {
-  // Drop, coalesce hoặc retry theo application policy.
+  // Drop, coalesce, or retry per application policy.
 }
 ~~~
 
-`bufferedAmount` chỉ là số byte browser đã xếp hàng để gửi mà chưa được truyền xong theo WebSocket API, không phải phép đo chính xác client/server đã xử lý nghiệp vụ.
+`bufferedAmount` is only the number of bytes queued by the browser for sending that have not yet finished transmitting per the WebSocket API, not an accurate measure of whether the client/server finished business processing.
 
-## 18. Java WebSocket client dùng Jakarta API
+## 18. Java WebSocket client using the Jakarta API
 
 ### 18.1. ClientEndpoint
 
-Một Java program có thể dùng `WebSocketContainer` của một Jakarta WebSocket client implementation:
+A Java program can use `WebSocketContainer` from a Jakarta WebSocket client implementation:
 
 ~~~java
 package com.example.websocket;
@@ -1151,7 +1152,7 @@ public class EchoClient {
 }
 ~~~
 
-### 18.2. Mở, gửi và chờ phản hồi có hạn
+### 18.2. Opening, sending, and bounded waiting for reply
 
 ~~~java
 package com.example.websocket;
@@ -1190,211 +1191,207 @@ public final class EchoClientMain {
 }
 ~~~
 
-Đoạn code tách hai vấn đề: BasicRemote gửi đồng bộ và `CountDownLatch` đợi **reply ứng dụng**. Đây là hai điểm hoàn tất khác nhau. Một ứng dụng thật cần correlation ID vì các reply có thể đến theo thứ tự khác kỳ vọng.
+The snippet separates two concerns: BasicRemote sends synchronously, and `CountDownLatch` awaits the **application reply**. These are two distinct completion points. A real application needs correlation IDs because replies may arrive in an unexpected order.
 
-`ContainerProvider.getWebSocketContainer()` cần WebSocket client implementation có mặt trên classpath, không chỉ API compile dependency. Với client kết nối `wss://`, phải xác minh TLS certificate và hostname.
+`ContainerProvider.getWebSocketContainer()` requires a WebSocket client implementation on the classpath, not just the compile API dependency. For clients connecting over `wss://`, TLS certificates and hostnames must be verified.
 
-### 18.3. Client connection timeout khác send timeout
+### 18.3. Client connection timeout differs from send timeout
 
-Tomcat WebSocket client có các property trong `ClientEndpointConfig.userProperties` cho timeout lúc thiết lập kết nối, ví dụ `org.apache.tomcat.websocket.IO_TIMEOUT_MS`. Đây không phải thời gian gửi một message sau khi WebSocket đã mở.
+Tomcat's WebSocket client has properties in `ClientEndpointConfig.userProperties` for connection-setup timeouts, such as `org.apache.tomcat.websocket.IO_TIMEOUT_MS`. This is not the send duration of a message after WebSocket has opened.
 
-Không gom connect timeout, async-send timeout, idle timeout và application ACK timeout thành một cấu hình duy nhất.
+Do not conflate connect timeout, async-send timeout, idle timeout, and application ACK timeout into one single configuration.
 
-## 19. Chọn Basic hay Async theo workload
+## 19. Choosing Basic vs. Async by workload
 
-### 19.1. Echo và request/reply đơn giản
+### 19.1. Simple echo and request/reply
 
-Với ít kết nối, message nhỏ và logic đơn giản, `BasicRemote` dễ đọc. Vẫn cần blocking send timeout và xử lý `IOException`, đặc biệt khi peer đóng.
+With few connections, small messages, and simple logic, `BasicRemote` is readable. You still need a blocking send timeout and `IOException` handling, especially when the peer closes.
 
-### 19.2. Broadcast hàng nghìn client
+### 19.2. Broadcasting to thousands of clients
 
-Không nên dùng một container callback thread rồi duyệt danh sách clients, gọi `BasicRemote.sendText` cho từng người: client chậm có thể giữ thread và làm các client khác chờ.
+Do not use a container callback thread to loop through a list of clients calling `BasicRemote.sendText` for each: a slow client can hold the thread and stall everyone else.
 
-Async với per-session serial sender và bounded queue thường phù hợp hơn. Tuy nhiên, một broadcast 10 KiB tới 10.000 kết nối vẫn có chi phí network/buffer lớn; cần đo CPU, heap và egress.
+Async with a per-session serial sender and bounded queue is usually more suitable. Still, a 10 KiB broadcast to 10,000 connections carries significant network/buffer cost; measure CPU, heap, and egress.
 
-### 19.3. Live dashboard hoặc telemetry
+### 19.3. Live dashboards or telemetry
 
-Nếu chỉ cần trạng thái mới nhất, có thể **coalesce** hoặc drop những cập nhật quá cũ khi queue đầy. Gửi tất cả sample với độ ưu tiên ngang nhau không nhất thiết đem lại trải nghiệm tốt hơn.
+If only the latest state is needed, you can **coalesce** or drop stale updates when the queue is full. Sending every sample with equal priority does not necessarily produce a better experience.
 
-### 19.4. Chat, đơn hàng và sự kiện quan trọng
+### 19.4. Chat, orders, and critical events
 
-Các trường hợp này có thể cần:
+These cases may require:
 
 - Message ID/sequence.
-- Authorization theo người nhận.
-- Durable broker hoặc database.
+- Per-recipient authorization.
+- Durable broker or database.
 - Business acknowledgment.
 - Idempotent handling.
-- Replay/resume sau reconnect.
+- Replay/resume after reconnect.
 
-Basic/Async chỉ quyết định cách vận chuyển byte; không tự cung cấp exactly-once processing hoặc khôi phục sau restart.
+Basic/Async only governs how bytes are transported; neither automatically provides exactly-once processing or restart recovery.
 
-### 19.5. Bảng lựa chọn
+### 19.5. Selection table
 
-| Tình huống | Cách tiếp cận |
+| Scenario | Approach |
 |---|---|
-| Demo echo, message ngắn | Basic |
-| Fan-out nhiều client có tốc độ khác nhau | Async + bounded per-session queue |
-| Message rất lớn | Partial/streaming có quota |
-| Client gửi quá nhanh | Rate limits + bounded workers |
-| Notification quan trọng | Async + durable event store/ACK |
-| Dashboard ưu tiên dữ liệu mới nhất | Coalesce updates |
-| Yêu cầu thứ tự nghiệp vụ | Sequence IDs + ordered producer/queue |
+| Echo demo, short messages | Basic |
+| Fan-out to many clients with varying speeds | Async + bounded per-session queue |
+| Very large messages | Partial/streaming with quotas |
+| Client sending too fast | Rate limits + bounded workers |
+| Critical notifications | Async + durable event store/ACK |
+| Dashboard prioritizing latest data | Coalesce updates |
+| Business ordering requirements | Sequence IDs + ordered producer/queue |
 
-## 20. Quan sát hiệu năng và lỗi
+## 20. Observing performance and errors
 
-### 20.1. Metric cần có
+### 20.1. Essential metrics
 
-| Metric | Câu hỏi |
+| Metric | Question |
 |---|---|
-| Active WebSocket connections | Có bao nhiêu kết nối đang sống? |
-| Accepted/rejected handshakes | Có lỗi auth, Origin hoặc routing không? |
-| Messages received/sent | Tốc độ message là bao nhiêu? |
-| Bytes received/sent | Băng thông và payload có vượt dự kiến không? |
-| Send completion latency | Peer có đang nhận chậm không? |
-| Async send failures/timeouts | Có bao nhiêu lỗi ghi? |
-| Outbound queue depth/bytes | Backpressure có xảy ra không? |
-| Dropped/coalesced events | Policy overload tác động bao nhiêu dữ liệu? |
-| Receive TOO_BIG violations | Client có gửi payload vượt giới hạn không? |
-| Close code distribution | Kết nối đóng do bình thường, protocol hay server failure? |
-| Reconnect attempts | Proxy, network hoặc server có bất ổn không? |
-| Application ACK latency | Peer thực sự xử lý nghiệp vụ mất bao lâu? |
-| Heap/GC/thread pool utilization | Tài nguyên Tomcat còn an toàn không? |
+| Active WebSocket connections | How many connections are alive? |
+| Accepted/rejected handshakes | Are there auth, Origin, or routing errors? |
+| Messages received/sent | What is the message rate? |
+| Bytes received/sent | Are bandwidth and payloads exceeding expectations? |
+| Send completion latency | Are peers receiving slowly? |
+| Async send failures/timeouts | How many write errors occur? |
+| Outbound queue depth/bytes | Is backpressure happening? |
+| Dropped/coalesced events | How much data is affected by overload policies? |
+| Receive TOO_BIG violations | Are clients sending oversized payloads? |
+| Close code distribution | Are connections closing normally, via protocol, or server failure? |
+| Reconnect attempts | Are proxies, networks, or servers unstable? |
+| Application ACK latency | How long does peer business processing actually take? |
+| Heap/GC/thread pool utilization | Are Tomcat resources still safe? |
 
-Không log nguyên text/binary payload để có metric. Log session/client ID được pseudonymize phù hợp, message ID và type đã được kiểm tra, length, duration và error category.
+Never log raw text/binary payloads to gather metrics. Log appropriately pseudonymized session/client IDs, validated message ID and type, length, duration, and error category.
 
-### 20.2. Đừng dùng HTTP access log để giải thích mọi lỗi
+### 20.2. Do not use HTTP access logs to explain every error
 
-Nếu opening handshake thất bại, có thể thấy HTTP 401, 403, 400, 404 hoặc lỗi proxy. Sau khi handshake thành công, mỗi WebSocket message không tạo một HTTP access log entry như HTTP request mới.
+If the opening handshake fails, you may see HTTP 401, 403, 400, 404, or a proxy error. Once the handshake succeeds, each WebSocket message does not create a new HTTP access log entry like a fresh HTTP request.
 
-Phải kết hợp log handshake, close code, WebSocket send callback errors, endpoint logs và application ACK metrics.
+Combine handshake logs, close codes, WebSocket send callback errors, endpoint logs, and application ACK metrics.
 
-### 20.3. Những lỗi thường gặp
+### 20.3. Common errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely cause | Resolution direction |
 |---|---|---|
-| `IllegalStateException` khi send | Nhiều send operations chồng trên cùng Session | One outbound owner/per-session serial queue |
-| Basic send bị kẹt | Slow consumer hoặc network nghẽn | Blocking timeout, không gửi trên critical thread |
-| Async callback thất bại | Connection đóng, timeout hoặc network lỗi | Kiểm tra `SendResult.getException()`, cleanup |
-| `Future.get` timeout nhưng peer vẫn có event | Chỉ hết thời gian thread chờ | Phân biệt get timeout và send timeout |
-| `@OnMessage` không được gọi | Endpoint/URL sai, handshake fail, handler signature | Kiểm tra context path, handshake và deployment |
-| Text lớn bị close 1009 | Receive buffer không đủ | Giới hạn payload, partial handler hoặc buffer phù hợp |
-| Event sai thứ tự nghiệp vụ | Producers/queues không bảo toàn commit order | Sequence IDs, ordered producer |
-| Memory tăng khi client chậm | Outbound queues không giới hạn | Bounded queue, overflow policy |
-| Thread tăng khi broadcast | Basic send tuần tự/blocking | Async + bounded executor |
-| Binary bị sai dữ liệu | Tái sử dụng ByteBuffer trước completion | Snapshot/ownership |
-| Client reconnect mất message | WebSocket không replay | Durable event store, ACK và resume cursor |
-| Idle connection bị cắt | Proxy/LB hoặc Tomcat idle timeout | Heartbeat, read/write idle settings |
-| Socket còn trong singleton sau close | Thiếu cleanup | `@OnClose` loại registry/timers |
-| Send success nhưng client chưa xử lý | Không có business ACK | Application ACK và idempotency |
-| Browser kết nối bị từ chối | Origin/auth/TLS/WSS config | Kiểm tra handshake và security policy |
-| Proxy trả 502 | Upstream không hỗ trợ/không route WebSocket | Kiểm tra proxy timeout và WebSocket config |
+| `IllegalStateException` on send | Overlapping send operations on the same Session | One outbound owner/per-session serial queue |
+| Basic send stuck | Slow consumer or congested network | Blocking timeout; avoid sending on critical threads |
+| Async callback failed | Connection closed, timeout, or network error | Check `SendResult.getException()`, cleanup |
+| `Future.get` timeout yet peer got the event | Only thread wait deadline expired | Distinguish get timeout from send timeout |
+| `@OnMessage` not invoked | Wrong endpoint/URL, failed handshake, handler signature | Verify context path, handshake, and deployment |
+| Large text closed with 1009 | Receive buffer insufficient | Cap payload, partial handler, or adjust buffer |
+| Events in wrong business order | Producers/queues did not preserve commit order | Sequence IDs, ordered producer |
+| Memory grows with slow clients | Unbounded outbound queues | Bounded queue, overflow policy |
+| Threads spike during broadcast | Sequential/blocking Basic sends | Async + bounded executor |
+| Corrupted binary data | Reusing ByteBuffer before completion | Snapshot/ownership |
+| Client loses messages on reconnect | WebSocket does not replay | Durable event store, ACK, and resume cursor |
+| Idle connection severed | Proxy/LB or Tomcat idle timeout | Heartbeats, read/write idle settings |
+| Socket stays in singleton after close | Missing cleanup | `@OnClose` removes from registry/timers |
+| Send succeeds yet client didn't process | Missing business ACK | Application ACK and idempotency |
+| Browser connection rejected | Origin/auth/TLS/WSS config | Check handshake and security policy |
+| Proxy returns 502 | Upstream does not support/route WebSocket | Check proxy timeouts and WebSocket config |
 
-### 20.4. Kiểm tra handshake trước khi debug message
+### 20.4. Check the handshake before debugging messages
 
-Với HTTP/1.1, status `101` cho biết Upgrade thành công, nhưng chưa chứng minh endpoint có thể gửi/nhận mọi message. `404` thường liên quan URL/context, `401/403` liên quan auth/policy, `400` có thể do handshake không hợp lệ, `502/504` có thể từ reverse proxy.
+With HTTP/1.1, status `101` shows the Upgrade succeeded, not that the endpoint can send/receive every message. `404` typically points to URL/context, `401/403` to auth/policy, `400` possibly to an invalid handshake, and `502/504` possibly to the reverse proxy.
 
-Sau handshake, dựa vào close code, send errors, queue metrics và application logs, không chỉ HTTP status.
+After the handshake, rely on close codes, send errors, queue metrics, and application logs, not just HTTP status.
 
-## 21. Bài thực hành
+## 21. Lab exercises
 
-### 21.1. Bài 1: Basic và Async echo
+### 21.1. Lab 1: Basic and Async echo
 
-1. Deploy WAR với `BasicEchoEndpoint` và `AsyncEchoEndpoint`.
-2. Mở URL đúng context path từ browser test.
-3. Gửi message ngắn, nhận echo, đo send completion.
-4. Quan sát Basic chờ hoàn tất ghi còn Async callback báo sau.
-5. Thử gửi nhiều messages liên tiếp và xem khi có lỗi.
-6. Không kết luận callback OK nghĩa là browser đã xử lý.
+1. Deploy a WAR with `BasicEchoEndpoint` and `AsyncEchoEndpoint`.
+2. Open the exact context-path URL from a test browser.
+3. Send a short message, receive the echo, measure send completion.
+4. Observe Basic waiting for write completion while Async reports later via callback.
+5. Try sending multiple messages consecutively and observe when errors occur.
+6. Do not conclude callback OK means the browser processed it.
 
-### 21.2. Bài 2: Binary và fragmented messages
+### 21.2. Lab 2: Binary and fragmented messages
 
-1. Thêm endpoint nhận `ByteBuffer` và kiểm tra `remaining()`.
-2. Gửi binary có kích thước nhỏ, so sánh bytes.
-3. Tạo message lớn hơn default receive buffer của Tomcat.
-4. Quan sát close code hoặc error.
-5. Chuyển sang partial handler hoặc chỉnh buffer có giới hạn.
-6. Dùng `BasicRemote.sendText(part, isLast)` gửi một message theo ba phần và xác minh chỉ có **một logical message**.
+1. Add an endpoint receiving `ByteBuffer` and inspect `remaining()`.
+2. Send small binary payloads, compare byte counts.
+3. Construct a message larger than Tomcat's default receive buffer.
+4. Observe the close code or error.
+5. Switch to a partial handler or configure bounded buffers.
+6. Use `BasicRemote.sendText(part, isLast)` to send one message in three parts and verify only **one logical message** arrives.
 
-### 21.3. Bài 3: Concurrent sends
+### 21.3. Lab 3: Concurrent sends
 
-1. Tạo hai workers cùng gửi đến một Session.
-2. Ghi lại lỗi/race/thứ tự thực tế, không giả định send song song an toàn.
-3. Chuyển sang one outbound owner/per-session queue.
-4. Đặt giới hạn queue bằng cả số event và bytes.
-5. Thử overflow và ghi nhận chính sách xử lý.
-6. Đóng connection khi còn pending sends rồi xác minh cleanup.
+1. Have two workers send concurrently to the same Session.
+2. Record actual errors/races/ordering; never assume parallel sends are safe.
+3. Switch to one outbound owner/per-session queue.
+4. Bound the queue by both event count and bytes.
+5. Trigger overflow and observe the handling policy.
+6. Close the connection while sends are pending and verify cleanup.
 
-### 21.4. Bài 4: Slow client và timeout
+### 21.4. Lab 4: Slow clients and timeouts
 
-1. Giảm tốc kết nối trong môi trường staging/lab.
-2. Đo Basic send latency và số threads bị chờ.
-3. Đặt `BLOCKING_SEND_TIMEOUT` trong Session.
-4. Đặt `AsyncRemote.setSendTimeout` riêng.
-5. So sánh với `Future.get(timeout)`, chứng minh chúng không giống nhau.
-6. Giám sát queue depth và xử lý slow consumer.
-7. Test idle timeout của Tomcat lẫn proxy/LB.
+1. Throttle the connection in staging/lab.
+2. Measure Basic send latency and blocked thread count.
+3. Set `BLOCKING_SEND_TIMEOUT` on the Session.
+4. Set `AsyncRemote.setSendTimeout` separately.
+5. Compare with `Future.get(timeout)`, proving they are not the same.
+6. Monitor queue depth and handle the slow consumer.
+7. Test both Tomcat and proxy/LB idle timeouts.
 
-### 21.5. Bài 5: Business acknowledgment
+### 21.5. Lab 5: Business acknowledgment
 
-1. Tạo event có message ID.
-2. Client gửi ACK sau khi xử lý hoàn tất.
-3. Server kiểm tra ACK thuộc authenticated client.
-4. Mô phỏng mất kết nối trước và sau ACK.
-5. Thiết kế replay từ durable store.
-6. Gửi lại cùng ID và chứng minh xử lý idempotent.
+1. Create events carrying message IDs.
+2. Client sends ACK after completing processing.
+3. Server verifies the ACK belongs to an authenticated client.
+4. Simulate disconnects before and after ACK.
+5. Design replay from a durable store.
+6. Resend the same ID and demonstrate idempotent processing.
 
-### 21.6. Tiêu chí hoàn thành bài thực hành
+### 21.6. Lab completion criteria
 
-Người học phải phân biệt được **send completion, receive callback và business ACK**, giải thích nguyên nhân concurrent-send lỗi, chứng minh receive buffer và queue có giới hạn, đọc được timeout/close code, và xử lý reconnect mà không nhân đôi sự kiện quan trọng.
+Learners must distinguish **send completion, receive callback, and business ACK**, explain why concurrent sends fail, prove receive buffers and queues are bounded, interpret timeouts/close codes, and handle reconnects without duplicating critical events.
 
-## 22. Checklist production
+## 22. Production checklist
 
-Trước khi đưa WebSocket vào vận hành:
+Before putting WebSocket into operation:
 
-1. Đúng WebSocket API và Tomcat runtime; tránh đóng gói API xung đột vào WAR.
-2. URL `ws/wss`, context path và proxy hỗ trợ WebSocket chính xác.
-3. Dùng TLS/hostname validation, Origin policy và authentication phù hợp.
-4. Authorization từng message/action/resource, không chỉ lúc handshake.
-5. Có schema validation và giới hạn text/binary size.
-6. Bảo vệ `@OnMessage` khỏi blocking work và flood.
-7. Có rate limit theo user/tenant/client và quota connection.
-8. Chọn Basic/Async theo đặc điểm tải thực tế.
-9. Basic có timeout rõ ràng và không dùng trong vòng broadcast chặn lâu.
-10. Async có callback/Future được giám sát khi cần.
-11. Không gọi `Future.get` ngay trong callback để giả bất đồng bộ.
-12. Phân biệt send timeout, Future wait timeout, idle timeout và proxy timeout.
-13. Có một outbound sender/queue theo Session khi nhiều producer cùng gửi.
-14. Queue bị giới hạn số message và bytes; có overflow policy.
-15. Không chỉnh `ByteBuffer` trước khi async send hoàn tất.
-16. Không interleave message khi dùng fragmented sends.
-17. Có heartbeat/cleanup cho connection chết hoặc hết hạn.
-18. Dọn Session registry, timers, subscriptions và pending work tại close.
-19. Business event quan trọng có ID, ACK, retry/replay và idempotency.
-20. Có metric connections, send latency, failures, queue depth và close codes.
-21. Thử tải với slow consumers, concurrent sends, reconnect và server restart.
-22. Đã đo heap, threads, GC, network egress và proxy connection limits.
-23. Không log raw sensitive payload, tokens, cookie hoặc credential.
-24. Có runbook rollback khi message protocol hoặc deployment thay đổi.
+1. Matching WebSocket API and Tomcat runtime; avoid packaging conflicting APIs inside the WAR.
+2. Correct `ws/wss` URLs, context paths, and proxy WebSocket support.
+3. Appropriate TLS/hostname validation, Origin policy, and authentication.
+4. Per-message/action/resource authorization, not just at handshake.
+5. Schema validation and text/binary size limits.
+6. Protect `@OnMessage` from blocking work and floods.
+7. Per-user/tenant/client rate limits and connection quotas.
+8. Choose Basic/Async according to real load characteristics.
+9. Basic has an explicit timeout and is never used in long-blocking broadcast loops.
+10. Async has callbacks/Futures monitored as needed.
+11. Never call `Future.get` immediately in a callback to fake asynchronicity.
+12. Distinguish send timeout, Future wait timeout, idle timeout, and proxy timeout.
+13. One outbound sender/queue per Session when multiple producers send.
+14. Queues are bounded by message count and bytes; overflow policy defined.
+15. Never mutate `ByteBuffer` before async send completes.
+16. Never interleave messages during fragmented sends.
+17. Heartbeat/cleanup exists for dead or expired connections.
+18. Clean up Session registries, timers, subscriptions, and pending work on close.
+19. Critical business events have IDs, ACKs, retry/replay, and idempotency.
+20. Metrics exist for connections, send latency, failures, queue depth, and close codes.
+21. Load-tested with slow consumers, concurrent sends, reconnects, and server restarts.
+22. Measured heap, threads, GC, network egress, and proxy connection limits.
+23. Never log raw sensitive payloads, tokens, cookies, or credentials.
+24. Have a rollback runbook when message protocols or deployments change.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Đồng bộ** qua `RemoteEndpoint.Basic` nghĩa là lời gọi gửi chờ đến khi thao tác ghi vào kết nối hoàn tất theo WebSocket API. **Bất đồng bộ** qua `RemoteEndpoint.Async` trả về sớm và báo kết quả qua `Future` hoặc `SendHandler`; callback có thể chạy trên thread khác. Cả hai đều **không tự bảo đảm peer đã xử lý nội dung**, vì vậy hệ thống quan trọng cần ACK nghiệp vụ, message ID, durable replay và idempotency.
+**Synchronous** sending via `RemoteEndpoint.Basic` means the send call waits until writing to the connection completes per the WebSocket API. **Asynchronous** sending via `RemoteEndpoint.Async` returns early and reports the outcome via `Future` or `SendHandler`; callbacks may execute on a different thread. Neither **automatically guarantees the peer processed the content**, so critical systems require business ACKs, message IDs, durable replay, and idempotency.
 
-**Nhận WebSocket** trên Tomcat diễn ra theo callback `@OnMessage` hoặc `MessageHandler.Whole/Partial`. Whole-handler có thể cần buffer cả message, trong khi partial/streaming cho phép xử lý từng phần theo giới hạn đã thiết kế. Fragmented send tạo các phần của **một message**, không phải nhiều messages riêng.
+**WebSocket receiving** on Tomcat happens through `@OnMessage` callbacks or `MessageHandler.Whole/Partial`. Whole-handlers may need to buffer an entire message, whereas partial/streaming lets you process incrementally under designed limits. Fragmented sends produce parts of **one message**, not multiple separate messages.
 
-Để vận hành ở quy mô lớn, việc chọn API chỉ là một bước. Các yếu tố quyết định tính ổn định gồm **concurrent-send coordination, per-session bounded queues, backpressure, timeout, lifecycle cleanup, authentication/authorization và observability**. Thiết kế rõ ràng các điều kiện này trước khi mở rộng WebSocket cho hàng nghìn kết nối.
+To operate at scale, choosing an API is only one step. The factors determining stability include **concurrent-send coordination, per-session bounded queues, backpressure, timeouts, lifecycle cleanup, authentication/authorization, and observability**. Design these conditions explicitly before scaling WebSocket to thousands of connections.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 11.0.29 – WebSocket How-To](https://tomcat.apache.org/tomcat-11.0-doc/web-socket-howto.html): triển khai WebSocket, blocking send timeout, read/write idle, close timeout và buffer defaults.
-- [Apache Tomcat 11 – RemoteEndpoint.Basic Javadoc](https://tomcat.apache.org/tomcat-11.0-doc/websocketapi/jakarta/websocket/RemoteEndpoint.Basic.html): synchronous sends, partial sends và writer/stream.
-- [Apache Tomcat 11 – RemoteEndpoint.Async Javadoc](https://tomcat.apache.org/tomcat-11.0-doc/websocketapi/jakarta/websocket/RemoteEndpoint.Async.html): Future, SendHandler, send timeout và async sends.
-- [Apache Tomcat 11 – Session Javadoc](https://tomcat.apache.org/tomcat-11.0-doc/websocketapi/jakarta/websocket/Session.html): remote endpoints, receive buffer và Session lifecycle.
-- [Jakarta WebSocket Specification](https://jakarta.ee/specifications/websocket/): chuẩn Jakarta WebSocket, endpoints, message handlers, encoders/decoders.
-- [RFC 6455 – The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455): frames, messages, fragmentation, Ping/Pong và Close.
-- [MDN – WebSocket Web API](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket): WebSocket JavaScript, readyState, bufferedAmount, onmessage và send.
-
-
-
-
+- [Apache Tomcat 11.0.29 – WebSocket How-To](https://tomcat.apache.org/tomcat-11.0-doc/web-socket-howto.html): WebSocket deployment, blocking send timeout, read/write idle, close timeout, and buffer defaults.
+- [Apache Tomcat 11 – RemoteEndpoint.Basic Javadoc](https://tomcat.apache.org/tomcat-11.0-doc/websocketapi/jakarta/websocket/RemoteEndpoint.Basic.html): synchronous sends, partial sends, and writer/stream.
+- [Apache Tomcat 11 – RemoteEndpoint.Async Javadoc](https://tomcat.apache.org/tomcat-11.0-doc/websocketapi/jakarta/websocket/RemoteEndpoint.Async.html): Future, SendHandler, send timeout, and async sends.
+- [Apache Tomcat 11 – Session Javadoc](https://tomcat.apache.org/tomcat-11.0-doc/websocketapi/jakarta/websocket/Session.html): remote endpoints, receive buffers, and Session lifecycle.
+- [Jakarta WebSocket Specification](https://jakarta.ee/specifications/websocket/): Jakarta WebSocket standard, endpoints, message handlers, encoders/decoders.
+- [RFC 6455 – The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455): frames, messages, fragmentation, Ping/Pong, and Close.
+- [MDN – WebSocket Web API](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket): JavaScript WebSocket, readyState, bufferedAmount, onmessage, and send.

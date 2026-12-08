@@ -1,12 +1,12 @@
-# Phân quyền thao tác
+# Operation Authorization
 
-## 1. Phân quyền thao tác trong DSL là gì?
+## 1. What Is Operation Authorization in a DSL?
 
-Một DSL (*Domain-Specific Language*) có thể mô tả những thao tác ảnh hưởng đến dữ liệu, quy trình hoặc hệ thống bên ngoài: đọc hồ sơ, cập nhật đơn hàng, phê duyệt giao dịch, chạy workflow, gọi service, tạo tài nguyên hoặc xóa cấu hình. Không phải mọi người dùng hay thành phần runtime đều được phép thực hiện mọi thao tác đó.
+A DSL (*Domain-Specific Language*) can describe operations that affect data, processes, or external systems: reading records, updating orders, approving transactions, running workflows, calling services, creating resources, or deleting configurations. Not every user or runtime component should be permitted to perform all of those operations.
 
-**Phân quyền thao tác (*operation authorization*)** là cơ chế xác định một chủ thể có được phép thực hiện một hành động cụ thể trên một tài nguyên cụ thể trong một ngữ cảnh cụ thể hay không.
+**Operation authorization** is the mechanism that determines whether a subject is permitted to perform a specific action on a specific resource in a specific context.
 
-Ví dụ, trong DSL quản lý đơn hàng:
+For example, in an order management DSL:
 
 ~~~text
 operation "approveOrder" on Order {
@@ -15,68 +15,68 @@ operation "approveOrder" on Order {
 }
 ~~~
 
-Một policy có thể cho phép nhân viên thuộc nhóm quản lý đơn hàng phê duyệt đơn trong phạm vi chi nhánh của họ, nhưng không cho phép họ phê duyệt đơn thuộc chi nhánh khác.
+A policy might allow employees in the order management team to approve orders within their own branch, while forbidding them from approving orders belonging to other branches.
 
-Phân quyền cần trả lời các câu hỏi:
-- Ai đang yêu cầu thao tác?
-- Chủ thể đang đại diện cho người dùng, service hay hệ thống nào?
-- Thao tác cụ thể là đọc, tạo, sửa, xóa, thực thi hay một hành động miền?
-- Tài nguyên nào bị tác động?
-- Tài nguyên thuộc tenant, tổ chức hoặc chủ sở hữu nào?
-- Trạng thái và thuộc tính hiện tại của tài nguyên có cho phép thao tác không?
-- Chủ thể có quyền trong phạm vi nào và trong khoảng thời gian nào?
-- Quyền đến từ role, attribute, relationship hay capability nào?
-- Nếu quyền bị từ chối, lý do và cách xử lý là gì?
+Authorization must answer these questions:
+- Who is requesting the operation?
+- Which user, service, or system does the subject represent?
+- Is the specific action read, create, update, delete, execute, or a domain action?
+- Which resource is affected?
+- Which tenant, organization, or owner does the resource belong to?
+- Do the resource's current state and attributes permit the operation?
+- Within what scope and time window does the subject hold permission?
+- Which role, attribute, relationship, or capability grants the permission?
+- If permission is denied, what is the reason and how should it be handled?
 
-Phân quyền là một phần của bảo mật DSL, nhưng quyết định cuối cùng thường cần được thực thi bởi runtime hoặc host application. Một dòng policy trong source không tự bảo vệ tài nguyên nếu các đường truy cập khác có thể bỏ qua policy đó.
+Authorization is part of DSL security, yet the final decision usually must be enforced by the runtime or host application. A policy line in source does not protect a resource on its own if other access paths can bypass that policy.
 
-## 2. Phân biệt authentication, authorization và access control
+## 2. Distinguishing Authentication, Authorization, and Access Control
 
-Ba khái niệm có liên quan nhưng không đồng nghĩa.
+These three concepts are related but not synonymous.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication | Chủ thể là ai? | Xác minh session hoặc access token |
-| Authorization | Chủ thể được phép làm gì? | User có quyền approve order này không? |
-| Access control | Cơ chế thực thi và quản lý quyền | Policy engine chặn request không được phép |
+| Authentication | Who is the subject? | Verifying a session or access token |
+| Authorization | What is the subject allowed to do? | Does the user have permission to approve this order? |
+| Access control | Enforcement and management mechanisms | Policy engine blocking unauthorized requests |
 
-Authentication xác lập danh tính hoặc principal. Authorization đánh giá quyền của principal đối với action và resource. Access control bao gồm policy, enforcement point, permission store, audit và các biện pháp bảo đảm mọi đường truy cập đều được kiểm tra.
+Authentication establishes an identity or principal. Authorization evaluates the principal's permissions against an action and resource. Access control encompasses policies, enforcement points, permission stores, auditing, and measures ensuring all access paths are checked.
 
-Một token hợp lệ chỉ chứng minh danh tính hoặc quyền hạn được token đại diện; nó không tự động có nghĩa người giữ token được đọc mọi tài nguyên trong hệ thống.
+A valid token only proves identity or the authority represented by the token; it does not automatically mean the token holder can read every resource in the system.
 
-### 2.1. Identity không đồng nghĩa với permission
+### 2.1. Identity Is Not Permission
 
-Ví dụ một người dùng đã đăng nhập và có principal ID là user-42. Điều đó không tự động cấp quyền:
-- Đọc tất cả khách hàng.
-- Xóa đơn hàng.
-- Chỉnh sửa policy.
-- Thực thi operation quản trị.
-- Truy cập dữ liệu của tenant khác.
+For instance, a logged-in user has principal ID `user-42`. That does not automatically grant permission to:
+- Read all customers.
+- Delete orders.
+- Edit policies.
+- Execute administrative operations.
+- Access another tenant's data.
 
-Quyền phải được xác định từ policy và context phù hợp.
+Permissions must be determined from appropriate policies and context.
 
-### 2.2. Authorization không phải UI hiding
+### 2.2. Authorization Is Not UI Hiding
 
-Ẩn nút Delete trong giao diện chỉ cải thiện trải nghiệm. Client có thể gọi API trực tiếp hoặc sửa request. Server/runtime phải kiểm tra quyền tại điểm thực thi.
+Hiding a Delete button in the UI only improves user experience. A client can call the API directly or tamper with requests. The server/runtime must check permissions at the execution point.
 
-### 2.3. Policy declaration không thay thế enforcement
+### 2.3. Policy Declaration Does Not Replace Enforcement
 
-DSL có thể khai báo permission, role và policy. Nhưng nếu handler hoặc data access layer không kiểm tra quyết định, người dùng có thể đi đường khác để thực hiện cùng thao tác.
+A DSL may declare permissions, roles, and policies. However, if handlers or the data access layer do not check the decision, users can take another path to perform the same operation.
 
-## 3. Mô hình quyết định: Principal, Action, Resource và Context
+## 3. Decision Model: Principal, Action, Resource, and Context
 
-Một quyết định authorization thường được xây dựng từ bốn nhóm dữ liệu:
+An authorization decision is typically built from four groups of data:
 
 ~~~text
 Authorization Request
     |
-    +-- Principal: ai yêu cầu?
+    +-- Principal: who is requesting?
     |
-    +-- Action: muốn làm gì?
+    +-- Action: what do they want to do?
     |
-    +-- Resource: tác động lên đối tượng nào?
+    +-- Resource: which object is affected?
     |
-    +-- Context: trong điều kiện nào?
+    +-- Context: under what conditions?
              |
              v
         Policy Evaluation
@@ -87,51 +87,51 @@ Authorization Request
 
 ### 3.1. Principal
 
-Principal là danh tính được hệ thống dùng để đánh giá quyền. Principal có thể là:
-- Người dùng cuối.
-- Nhóm hoặc tổ chức.
-- Service account.
-- Workload identity.
-- Job hoặc scheduler.
-- System principal cho thao tác nội bộ.
-- Delegated principal đại diện một chủ thể khác.
+A principal is the identity used by the system to evaluate permissions. A principal can be:
+- An end user.
+- A group or organization.
+- A service account.
+- A workload identity.
+- A job or scheduler.
+- A system principal for internal operations.
+- A delegated principal acting on behalf of another subject.
 
-Principal nên có ID ổn định và issuer/trust domain rõ ràng. Không nên chỉ dùng display name hoặc email làm identity key vì các giá trị đó có thể đổi.
+Principals should have stable IDs and an explicit issuer/trust domain. Display names or emails should not be used as sole identity keys because they can change.
 
 ### 3.2. Action
 
-Action mô tả thao tác được yêu cầu. Các action tổng quát thường gặp:
-- read.
-- create.
-- update.
-- delete.
-- execute.
-- approve.
-- publish.
-- export.
-- administer.
+Action describes the requested operation. Common generic actions include:
+- `read`.
+- `create`.
+- `update`.
+- `delete`.
+- `execute`.
+- `approve`.
+- `publish`.
+- `export`.
+- `administer`.
 
-DSL có thể định nghĩa action theo miền như `orders.approve`, `payment.refund` hoặc `workflow.cancel`. Action cần có semantics rõ, tránh tên chung chung như manage nếu nó gộp nhiều quyền khác nhau.
+A DSL can define domain actions such as `orders.approve`, `payment.refund`, or `workflow.cancel`. Actions need clear semantics; avoid vague names like `manage` if they bundle disparate privileges.
 
 ### 3.3. Resource
 
-Resource là đối tượng chịu tác động:
-- Một record.
-- Một file hoặc module.
-- Một workflow instance.
-- Một API endpoint.
-- Một configuration key.
-- Một tenant.
-- Một nhóm tài nguyên.
-- Một operation được định nghĩa trong DSL.
+A resource is the target object affected by the operation:
+- A record.
+- A file or module.
+- A workflow instance.
+- An API endpoint.
+- A configuration key.
+- A tenant.
+- A resource group.
+- An operation defined in the DSL.
 
-Resource cần identity ổn định và loại tài nguyên. Policy cần phân biệt tài nguyên cụ thể với resource type hoặc collection.
+Resources need stable identities and resource types. Policies must distinguish specific resource instances from resource types or collections.
 
 ### 3.4. Context
 
-Context chứa dữ liệu bổ sung cho quyết định:
+Context holds supplemental decision data:
 - Tenant ID.
-- Organization hoặc department.
+- Organization or department.
 - Resource owner.
 - Resource status.
 - Request time.
@@ -144,11 +144,11 @@ Context chứa dữ liệu bổ sung cho quyết định:
 - Request origin.
 - Transaction risk.
 
-Context phải đến từ nguồn đáng tin cậy. Không được tin giá trị tenantId hoặc role do client tự gửi nếu server chưa xác minh.
+Context must come from trusted sources. Never trust client-submitted `tenantId` or `role` values unless verified by the server.
 
-### 3.5. Authorization tuple
+### 3.5. Authorization Tuple
 
-Có thể biểu diễn request bằng tuple:
+A request can be represented as a tuple:
 
 ~~~text
 principal = user:42
@@ -161,20 +161,20 @@ context   = {
 }
 ~~~
 
-Policy engine đánh giá tuple này và trả decision cùng metadata giải thích.
+The policy engine evaluates this tuple and returns a decision along with explanatory metadata.
 
-## 4. Permission, role, policy và scope
+## 4. Permission, Role, Policy, and Scope
 
-Các khái niệm thường bị dùng lẫn lộn:
+These terms are often conflated:
 
-- **Permission:** quyền thực hiện một action trên một loại hoặc instance resource.
-- **Role:** tập hợp permission được gán cho principal hoặc group.
-- **Policy:** quy tắc quyết định khi principal yêu cầu action trên resource trong context.
-- **Scope:** giới hạn phạm vi mà permission hoặc role có hiệu lực.
-- **Entitlement:** quyền lợi hoặc khả năng được cấp cho một principal theo một nguồn quản lý.
-- **Capability:** bằng chứng hoặc reference mang quyền thực hiện một thao tác cụ thể.
+- **Permission:** the right to perform an action on a resource type or instance.
+- **Role:** a collection of permissions assigned to a principal or group.
+- **Policy:** a rule deciding whether a principal requesting an action on a resource in a context is allowed.
+- **Scope:** the boundary within which a permission or role takes effect.
+- **Entitlement:** an entitlement or capability granted to a principal by an authoritative management source.
+- **Capability:** a token or reference carrying authority to perform a specific operation.
 
-Ví dụ:
+Example:
 
 ~~~text
 permission "orders.read"
@@ -190,32 +190,32 @@ role "OrderApprover" {
 }
 ~~~
 
-Role giúp quản lý tập quyền theo trách nhiệm. Policy có thể thêm điều kiện theo resource hoặc context. Một role OrderApprover không nhất thiết được phê duyệt mọi đơn hàng trên mọi tenant.
+Roles organize permissions by responsibility. Policies can add conditions based on resources or context. An `OrderApprover` role does not necessarily permit approving every order across all tenants.
 
-### 4.1. Permission granularity
+### 4.1. Permission Granularity
 
-Permission quá rộng như `orders.manage` có thể cấp nhiều quyền hơn nhu cầu. Permission quá nhỏ lại khó quản trị.
+Overly broad permissions like `orders.manage` can grant more access than needed. Overly granular permissions are hard to administer.
 
-Nên thiết kế theo action có ý nghĩa nghiệp vụ và tách riêng các hành động có rủi ro khác nhau. Ví dụ read, approve, refund và delete thường không nên gộp thành một permission.
+Design around business-meaningful actions and separate operations with different risk profiles. For example, `read`, `approve`, `refund`, and `delete` should rarely be merged into one permission.
 
 ### 4.2. Scope
 
-Một permission có thể giới hạn:
-- Toàn hệ thống.
-- Một tenant.
-- Một organization.
-- Một project.
-- Một resource collection.
-- Một resource cụ thể.
-- Một môi trường như staging hoặc production.
+A permission can be scoped to:
+- The entire system.
+- A tenant.
+- An organization.
+- A project.
+- A resource collection.
+- A specific resource.
+- An environment such as staging or production.
 
-Scope phải được kiểm tra ở server/runtime. Việc chỉ gắn scope trong giao diện không đủ bảo vệ tài nguyên.
+Scope must be checked on the server/runtime. Enforcing scope only in the UI is insufficient to protect resources.
 
 ## 5. Role-Based Access Control (RBAC)
 
-RBAC cấp quyền thông qua role. Principal được gán một hoặc nhiều role; mỗi role chứa permission.
+RBAC grants permissions through roles. Principals are assigned one or more roles; each role contains permissions.
 
-Mô hình cơ bản:
+Basic model:
 
 ~~~text
 User ---- assigned role ----> Role
@@ -227,7 +227,7 @@ User ---- assigned role ----> Role
                            Resource actions
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 role "OrderReader" {
@@ -249,55 +249,55 @@ assign role "OrderManager" to user:42
 within tenant:acme
 ~~~
 
-### 5.1. Role assignment
+### 5.1. Role Assignment
 
-Một role assignment nên có:
-- Principal hoặc group.
+A role assignment should record:
+- Principal or group.
 - Role ID.
 - Scope.
-- Thời điểm bắt đầu.
-- Thời điểm hết hạn.
-- Người hoặc hệ thống cấp.
-- Lý do cấp.
-- Trạng thái assignment.
+- Start time.
+- Expiration time.
+- Granting user or system.
+- Grant reason.
+- Assignment status.
 
-Role có thể được cấp trực tiếp hoặc thông qua group membership. Cần xác định cách xử lý khi principal rời group hoặc assignment hết hạn.
+Roles can be granted directly or via group membership. Define how permissions are handled when a principal leaves a group or an assignment expires.
 
-### 5.2. Role hierarchy
+### 5.2. Role Hierarchy
 
-Một số hệ thống hỗ trợ role kế thừa:
+Some systems support role inheritance:
 
 ~~~text
 role "OrderManager" inherits "OrderOperator"
 role "OrderOperator" inherits "OrderReader"
 ~~~
 
-Khi đó OrderManager nhận permission của các role cha theo quy tắc inheritance.
+Here, `OrderManager` inherits permissions from parent roles according to inheritance rules.
 
-Cần phát hiện vòng lặp trong role hierarchy và quy định liệu inheritance có truyền scope, expiry và deny rules hay không.
+Detect cycles in role hierarchies and specify whether inheritance propagates scope, expiry, and deny rules.
 
-### 5.3. Separation of duties
+### 5.3. Separation of Duties
 
-Một số thao tác yêu cầu người tạo và người phê duyệt phải khác nhau. Đây là separation of duties.
+Some operations require the creator and approver to be different people. This is separation of duties.
 
-Ví dụ:
-- Người tạo payment không được tự approve payment đó.
-- Người deploy policy không được tự approve thay đổi production.
-- Người yêu cầu hoàn tiền không được tự phê duyệt refund vượt hạn mức.
+For example:
+- The person creating a payment cannot approve that same payment.
+- The person deploying a policy cannot self-approve production changes.
+- The person requesting a refund cannot self-approve refunds above a threshold.
 
-Điều kiện này cần dựa trên actor identity và audit context, không chỉ role.
+This condition must rely on actor identity and audit context, not solely on roles.
 
-### 5.4. Ưu điểm và giới hạn
+### 5.4. Advantages and Limitations
 
-RBAC dễ hiểu, dễ audit và phù hợp tổ chức có trách nhiệm ổn định. Tuy nhiên, số lượng role có thể tăng nhanh nếu phải biểu diễn mọi tổ hợp tenant, resource ownership, thời gian và thuộc tính.
+RBAC is easy to understand, easy to audit, and suited to organizations with stable responsibilities. However, role counts can explode if every combination of tenant, resource ownership, time, and attributes must be encoded as roles.
 
-Khi quyền phụ thuộc nhiều vào resource context, có thể kết hợp RBAC với ABAC hoặc relationship-based policy.
+When permissions depend heavily on resource context, combine RBAC with ABAC or relationship-based policies.
 
 ## 6. Attribute-Based Access Control (ABAC)
 
-ABAC quyết định quyền dựa trên thuộc tính của principal, resource, action và environment.
+ABAC decides permissions based on attributes of the principal, resource, action, and environment.
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
 policy "approve-own-branch-orders" {
@@ -309,50 +309,50 @@ policy "approve-own-branch-orders" {
 }
 ~~~
 
-Một policy ABAC có thể kiểm tra:
-- Principal thuộc department nào.
-- Resource có owner là ai.
-- Amount có vượt ngưỡng không.
-- Tài nguyên đang ở trạng thái nào.
-- Request được gửi trong thời gian nào.
-- Thiết bị có đạt security posture không.
+An ABAC policy can check:
+- Which department the principal belongs to.
+- Who owns the resource.
+- Whether the amount exceeds a threshold.
+- What state the resource is in.
+- During what hours the request is sent.
+- Whether the device meets security posture.
 
-### 6.1. Subject attributes
+### 6.1. Subject Attributes
 
-Thuộc tính chủ thể có thể gồm role, department, tenant, clearance level hoặc employment status.
+Subject attributes may include role, department, tenant, clearance level, or employment status.
 
-### 6.2. Resource attributes
+### 6.2. Resource Attributes
 
-Thuộc tính tài nguyên có thể gồm ownerId, classification, tenantId, status, region hoặc sensitivity.
+Resource attributes may include `ownerId`, classification, `tenantId`, status, region, or sensitivity.
 
-### 6.3. Action attributes
+### 6.3. Action Attributes
 
-Action có thể có risk level, required assurance, side-effect category hoặc approval requirement.
+Actions may carry risk level, required assurance, side-effect category, or approval requirements.
 
-### 6.4. Environment attributes
+### 6.4. Environment Attributes
 
-Environment có thể gồm time, network zone, deployment environment, device state hoặc incident mode.
+Environment may include time, network zone, deployment environment, device state, or incident mode.
 
-### 6.5. Attribute trust
+### 6.5. Attribute Trust
 
-Không phải mọi attribute đều đáng tin như nhau. Cần ghi nguồn và thời điểm xác minh. Ví dụ branchId lấy từ directory service đáng tin cậy hơn branchId do request body tự gửi.
+Not all attributes are equally trustworthy. Record source and verification time. For example, a `branchId` fetched from a directory service is more trustworthy than a `branchId` sent in the request body.
 
-### 6.6. Ưu điểm và giới hạn
+### 6.6. Advantages and Limitations
 
-ABAC biểu đạt được điều kiện chi tiết mà không cần tạo role cho mọi trường hợp. Đổi lại, policy có thể phức tạp và khó dự đoán nếu attribute schema, source và evaluation semantics không rõ.
+ABAC expresses fine-grained conditions without creating roles for every scenario. Conversely, policies can become complex and hard to predict if attribute schemas, sources, and evaluation semantics are unclear.
 
 ## 7. Relationship-Based Access Control (ReBAC)
 
-ReBAC quyết định quyền dựa trên quan hệ giữa principal và resource.
+ReBAC decides permissions based on relationships between principals and resources.
 
-Ví dụ:
-- User là owner của document.
-- User là member của project.
-- User là manager của employee.
-- Team được gán vào workspace.
-- Organization sở hữu repository.
+For example:
+- User is `owner` of a document.
+- User is `member` of a project.
+- User is `manager` of an employee.
+- Team is assigned to a workspace.
+- Organization owns a repository.
 
-Một quan hệ có thể được mô tả:
+Relationships can be modeled:
 
 ~~~text
 relation "owner" from User to Document
@@ -366,41 +366,41 @@ policy "project-document-read" {
 }
 ~~~
 
-### 7.1. Quan hệ trực tiếp và gián tiếp
+### 7.1. Direct and Indirect Relationships
 
-User có thể không trực tiếp được gán quyền trên document nhưng là member của project chứa document. Policy có thể kế thừa quyền qua graph quan hệ.
+A user may not be directly assigned permissions on a document, yet be a member of the project containing the document. Policies can inherit permissions across the relationship graph.
 
-### 7.2. Relationship graph
+### 7.2. Relationship Graph
 
-Một graph có thể gồm:
+A graph may include:
 - Principal nodes.
 - Group/team nodes.
 - Resource nodes.
 - Relation edges.
 - Parent/child relations.
 
-Policy engine truy vấn graph để xác định principal có đường quan hệ hợp lệ đến resource hay không.
+The policy engine queries the graph to determine whether a valid relationship path exists from the principal to the resource.
 
-### 7.3. Cycle và inheritance
+### 7.3. Cycles and Inheritance
 
-Quan hệ có thể lồng nhau hoặc có cycle. Hệ thống cần quy định traversal, depth limit, cycle detection và cách cache kết quả.
+Relationships can be nested or cyclic. The system must define traversal rules, depth limits, cycle detection, and result caching.
 
-### 7.4. Khi nào dùng ReBAC?
+### 7.4. When to Use ReBAC
 
-ReBAC phù hợp với:
+ReBAC fits well for:
 - Document sharing.
 - Project/workspace membership.
-- Organization hierarchy.
+- Organizational hierarchies.
 - Team-owned resources.
 - Collaborative systems.
 
-Nó có thể kết hợp với RBAC: role xác định action, relationship xác định resource scope.
+It can be combined with RBAC: roles define actions, while relationships define resource scope.
 
 ## 8. Capability-Based Access Control
 
-Capability là một quyền được biểu diễn bằng token, handle hoặc object reference có khả năng cấp phép một thao tác cụ thể.
+A capability is an authority represented by a token, handle, or object reference capable of authorizing a specific operation.
 
-Ví dụ một service nhận capability chỉ cho phép đọc một artifact:
+For example, a service receives a capability granting read-only access to one artifact:
 
 ~~~text
 capability "artifact-reader" {
@@ -410,35 +410,35 @@ capability "artifact-reader" {
 }
 ~~~
 
-Capability có thể được truyền cho một thành phần thay vì để thành phần đó tra cứu toàn bộ role của người dùng.
+Capabilities can be passed to a component instead of letting that component look up all of the user's roles.
 
-### 8.1. Least authority
+### 8.1. Least Authority
 
-Capability nên cấp đúng quyền cần thiết, trên đúng resource và trong khoảng thời gian ngắn nhất cần thiết.
+A capability should grant only the necessary permissions, on the exact resource, for the shortest required duration.
 
 ### 8.2. Delegation
 
-Một capability có thể được delegate nếu policy cho phép. Delegation không nên làm tăng quyền so với capability gốc. Cần giới hạn depth, expiry và khả năng further delegation.
+A capability can be delegated if policy allows. Delegation must not amplify permissions beyond the original capability. Limit depth, expiry, and whether further delegation is permitted.
 
 ### 8.3. Revocation
 
-Capability dạng bearer token có thể khó thu hồi trước expiry nếu không có revocation list hoặc online validation. Có thể dùng short-lived token, reference token hoặc revocation registry tùy yêu cầu.
+Bearer-style capabilities can be difficult to revoke before expiry without revocation lists or online validation. Use short-lived tokens, reference tokens, or revocation registries depending on requirements.
 
-### 8.4. Capability không thay thế identity
+### 8.4. Capabilities Do Not Replace Identity
 
-Capability chứng minh quyền được cấp cho thao tác/resource cụ thể. Hệ thống vẫn có thể cần xác minh người hoặc service sử dụng capability để audit và áp dụng context bổ sung.
+A capability proves authority granted for a specific operation/resource. The system may still need to verify the user or service exercising the capability for auditing and additional context checks.
 
-## 9. Kết hợp RBAC, ABAC và ReBAC
+## 9. Combining RBAC, ABAC, and ReBAC
 
-Một hệ thống thực tế có thể dùng nhiều mô hình cùng lúc.
+Real-world systems often use multiple models simultaneously.
 
-Ví dụ:
-- RBAC xác định user có role OrderApprover.
-- ReBAC xác định user là member của branch sở hữu order.
-- ABAC kiểm tra order đang PENDING và amount dưới hạn mức của user.
-- Context kiểm tra request đến từ môi trường được phép.
+For example:
+- RBAC determines the user holds the `OrderApprover` role.
+- ReBAC determines the user is a member of the branch owning the order.
+- ABAC checks that the order is `PENDING` and the amount is within the user's limit.
+- Context checks that the request originates from an allowed environment.
 
-Một policy tổng hợp:
+A combined policy:
 
 ~~~text
 policy "approve-order" {
@@ -450,67 +450,67 @@ policy "approve-order" {
 }
 ~~~
 
-Cần định nghĩa rõ thứ tự hoặc cách kết hợp. Một điều kiện permit từ RBAC không nên vô tình bỏ qua deny từ ABAC hoặc resource boundary.
+Order and combination semantics must be clearly defined. A `permit` from RBAC must not inadvertently bypass a `deny` from ABAC or a resource boundary.
 
-## 10. Policy evaluation và decision semantics
+## 10. Policy Evaluation and Decision Semantics
 
-Policy engine thường trả một trong các kết quả:
+A policy engine typically returns one of these outcomes:
 
-| Decision | Ý nghĩa |
+| Decision | Meaning |
 |---|---|
-| Permit | Thao tác được phép |
-| Deny | Thao tác bị từ chối |
-| NotApplicable | Không policy nào áp dụng |
-| Indeterminate | Không thể đưa ra kết quả đáng tin cậy |
+| Permit | The operation is permitted |
+| Deny | The operation is denied |
+| NotApplicable | No policy applies |
+| Indeterminate | A reliable decision cannot be produced |
 
-Một số hệ thống gộp NotApplicable và Deny ở lớp API, nhưng vẫn nên phân biệt nội bộ để diagnostics rõ hơn.
+Some systems collapse `NotApplicable` and `Deny` at the API layer, but should still distinguish them internally for clearer diagnostics.
 
-### 10.1. Default deny
+### 10.1. Default Deny
 
-Nếu không có policy nào cho phép, mặc định phải từ chối. Đây là nguyên tắc fail-safe.
+If no policy permits the request, the default must be deny. This is the fail-safe principle.
 
-Không nên mặc định cho phép chỉ vì policy chưa được tải hoặc không tìm thấy resource attribute.
+Never permit by default simply because policies failed to load or a resource attribute was not found.
 
-### 10.2. Deny overrides
+### 10.2. Deny Overrides
 
-Một chính sách phổ biến là deny-overrides: nếu có policy áp dụng và đưa ra deny, kết quả tổng hợp là deny ngay cả khi policy khác permit.
+A common combining algorithm is `deny-overrides`: if any applicable policy returns `Deny`, the combined decision is `Deny` even if another policy returns `Permit`.
 
-### 10.3. Permit overrides
+### 10.3. Permit Overrides
 
-Permit-overrides cho phép một permit thắng deny khác theo semantics đã định nghĩa. Chỉ dùng khi business/security model cho phép rõ ràng.
+`Permit-overrides` lets a `Permit` win over another `Deny` according to defined semantics. Use only when the business/security model explicitly warrants it.
 
-### 10.4. First applicable
+### 10.4. First Applicable
 
-First-applicable chọn kết quả từ policy đầu tiên áp dụng. Thứ tự policy trở thành một phần semantics và phải được version, test và review.
+`First-applicable` picks the outcome of the first policy that applies. Policy ordering becomes part of semantics and must be versioned, tested, and reviewed.
 
 ### 10.5. Indeterminate
 
-Indeterminate có thể xảy ra khi:
-- Attribute provider lỗi.
-- Policy không thể evaluate.
-- Resource không resolve được.
-- Context thiếu dữ liệu bắt buộc.
-- Timeout hoặc policy version không sẵn sàng.
+`Indeterminate` can occur when:
+- An attribute provider fails.
+- A policy cannot be evaluated.
+- A resource cannot be resolved.
+- Context lacks required data.
+- A timeout occurs or a policy version is unavailable.
 
-Đối với thao tác nhạy cảm, Indeterminate nên được xử lý như deny. Không được chuyển lỗi kỹ thuật thành permit.
+For sensitive operations, `Indeterminate` must be treated as `Deny`. Never convert a technical error into a `Permit`.
 
-### 10.6. Obligations và advice
+### 10.6. Obligations and Advice
 
-Một decision có thể kèm obligation:
-- Redact một số field.
-- Ghi audit event.
-- Yêu cầu MFA step-up.
-- Áp dụng watermark.
-- Giới hạn export.
-- Thông báo cho data owner.
+A decision may include obligations:
+- Redact certain fields.
+- Write an audit event.
+- Require MFA step-up.
+- Apply a watermark.
+- Restrict exports.
+- Notify the data owner.
 
-Obligation bắt buộc phải được thực hiện trước hoặc trong thao tác được phép. Nếu obligation không thể thực hiện, enforcement point cần từ chối hoặc xử lý theo policy fail-safe.
+Obligations must be fulfilled before or during the permitted operation. If an obligation cannot be fulfilled, the enforcement point must deny or handle it per fail-safe policy.
 
-## 11. Cấu trúc policy DSL
+## 11. Structure of a Policy DSL
 
-Policy DSL cần đủ biểu đạt nhưng vẫn dễ đọc và có thể kiểm tra tĩnh.
+A policy DSL must be expressive enough yet readable and statically checkable.
 
-Một ví dụ minh họa:
+An illustrative example:
 
 ~~~text
 policy "read-customer" {
@@ -527,51 +527,51 @@ policy "read-customer" {
 }
 ~~~
 
-### 11.1. Policy metadata
+### 11.1. Policy Metadata
 
-Một policy nên có:
+A policy should have:
 - Stable policy ID.
-- Name và description.
+- Name and description.
 - Effect.
 - Actions.
-- Resource types hoặc resource selector.
+- Resource types or resource selectors.
 - Condition.
 - Scope.
 - Version.
 - Owner.
 - Validity interval.
-- Priority hoặc combining metadata nếu có.
+- Priority or combining metadata if applicable.
 - Audit metadata.
 
-### 11.2. Typed attributes
+### 11.2. Typed Attributes
 
-Attribute cần có type như String, Boolean, Integer, DateTime hoặc ResourceReference. Type checking giúp phát hiện so sánh không hợp lệ trước runtime.
+Attributes need types such as `String`, `Boolean`, `Integer`, `DateTime`, or `ResourceReference`. Type checking helps catch invalid comparisons before runtime.
 
-### 11.3. Null và missing attributes
+### 11.3. Null and Missing Attributes
 
-DSL cần phân biệt:
-- Attribute không tồn tại.
-- Attribute có giá trị null.
-- Attribute provider không trả lời.
-- Attribute không được phép đọc.
+The DSL must distinguish:
+- Attribute does not exist.
+- Attribute value is `null`.
+- Attribute provider did not respond.
+- Attribute is not permitted to be read.
 
-Không nên coi missing attribute là true hoặc tự chuyển thành empty string. Semantics cần rõ và an toàn.
+Do not treat a missing attribute as `true` or silently coerce it to an empty string. Semantics must be explicit and safe.
 
-### 11.4. Pure policy expressions
+### 11.4. Pure Policy Expressions
 
-Policy expression nên là biểu thức thuần, không có side effect. Policy engine không nên gửi email, ghi database hoặc gọi operation thay đổi trạng thái trong lúc quyết định quyền.
+Policy expressions should be pure expressions without side effects. The policy engine should not send emails, write to databases, or invoke state-changing operations while evaluating permissions.
 
-Nếu cần obligation, enforcement point thực hiện nó sau khi nhận decision.
+If obligations are needed, the enforcement point executes them after receiving the decision.
 
-### 11.5. Không dùng dynamic eval tùy ý
+### 11.5. Avoid Arbitrary Dynamic `eval`
 
-Không nên cho policy gọi arbitrary host methods, reflection hoặc script không giới hạn. Chỉ expose một tập function được kiểm soát, typed và có resource budget.
+Policies must not call arbitrary host methods, reflection, or unrestricted scripts. Expose only a controlled, typed, resource-budgeted set of functions.
 
-## 12. Phân quyền theo trạng thái và workflow
+## 12. State-Based and Workflow Authorization
 
-Quyền có thể thay đổi theo lifecycle của resource.
+Permissions can change across a resource's lifecycle.
 
-Ví dụ đơn hàng:
+Order example:
 
 ~~~text
 state DRAFT {
@@ -593,84 +593,84 @@ state CANCELLED {
 }
 ~~~
 
-Đây là cú pháp minh họa. Runtime phải kiểm tra trạng thái hiện tại ngay trước thao tác.
+This syntax is illustrative. The runtime must check the current state immediately before the operation.
 
-### 12.1. State-based permission
+### 12.1. State-Based Permissions
 
-Một user có thể được phép sửa resource ở trạng thái DRAFT nhưng chỉ được đọc khi đã APPROVED. Policy cần kết hợp role và state.
+A user may be permitted to edit a resource in `DRAFT` state, yet only read it once `APPROVED`. Policies must combine role and state.
 
-### 12.2. Transition authorization
+### 12.2. Transition Authorization
 
-Không chỉ kiểm tra quyền truy cập state; cần kiểm tra quyền thực hiện transition:
-- submit.
-- approve.
-- reject.
-- cancel.
-- reopen.
+Do not check only state access; verify permission to perform transitions:
+- `submit`.
+- `approve`.
+- `reject`.
+- `cancel`.
+- `reopen`.
 
-Transition có thể có precondition và permission riêng.
+Transitions may have their own preconditions and permissions.
 
-### 12.3. Time-of-check/time-of-use
+### 12.3. Time-of-Check/Time-of-Use
 
-Nếu quyền được kiểm tra khi hiển thị nút nhưng resource đổi trạng thái trước khi request được gửi, quyết định cũ không còn hợp lệ. Enforcement point cần kiểm tra lại trong transaction hoặc ngay trước commit.
+If permission was checked when rendering a button, yet the resource changed state before the request arrived, the old decision is no longer valid. The enforcement point must re-check within the transaction or right before commit.
 
-### 12.4. Approval workflow
+### 12.4. Approval Workflows
 
-Thao tác nhạy cảm có thể yêu cầu nhiều bước:
-- Người yêu cầu tạo request.
-- Manager approve.
-- Security officer approve nếu vượt ngưỡng.
-- Runtime mới thực hiện action.
+Sensitive operations may require multiple steps:
+- Requester creates request.
+- Manager approves.
+- Security officer approves if over threshold.
+- Only then does the runtime execute the action.
 
-Authorization và approval workflow có liên quan nhưng không đồng nghĩa. Có quyền gửi yêu cầu không có nghĩa đã có quyền thực hiện hành động cuối cùng.
+Authorization and approval workflows are related but not synonymous. Having permission to submit a request does not mean having permission to execute the final action.
 
-## 13. Phân quyền ở nhiều mức tài nguyên
+## 13. Multi-Level Resource Authorization
 
-Một DSL có thể cần kiểm soát quyền ở nhiều granularity.
+A DSL may need to enforce permissions at multiple granularities.
 
-### 13.1. API/operation-level
+### 13.1. API/Operation Level
 
-Cho phép hoặc từ chối gọi một operation như `orders.create` hoặc `payments.refund`.
+Permit or deny invoking an operation such as `orders.create` or `payments.refund`.
 
-### 13.2. Resource-level
+### 13.2. Resource Level
 
-Cùng operation có thể được phép với resource thuộc user nhưng bị từ chối với resource của người khác.
+The same operation may be permitted on a resource owned by the user while denied on someone else's resource.
 
-### 13.3. Field-level
+### 13.3. Field Level
 
-Principal có thể đọc customer name nhưng không được đọc national ID hoặc payment token. Với update, principal có thể sửa address nhưng không sửa riskScore.
+A principal can read customer name but not national ID or payment token. On update, a principal can modify address but not `riskScore`.
 
-Field-level policy có thể:
-- Ẩn field.
-- Redact field.
-- Từ chối toàn request nếu field bị cấm.
-- Bỏ qua field bị cấm theo policy rõ ràng.
+Field-level policies can:
+- Hide fields.
+- Redact fields.
+- Reject the entire request if forbidden fields are present.
+- Ignore forbidden fields according to an explicit policy.
 
-Không nên âm thầm bỏ qua field nhạy cảm nếu client cần biết update không được áp dụng.
+Do not silently ignore sensitive fields if the client needs to know the update was not applied.
 
-### 13.4. Row-level và collection-level
+### 13.4. Row Level and Collection Level
 
-Khi truy vấn danh sách, policy cần lọc từng resource hoặc chuyển điều kiện thành query an toàn ở data layer. Chỉ kiểm tra quyền trên endpoint không bảo đảm từng row được phép trả về.
+When querying lists, policies must filter individual records or translate conditions into safe queries at the data layer. Checking permission only on the endpoint does not ensure every returned row is authorized.
 
-### 13.5. Property access trong DSL
+### 13.5. Property Access in DSLs
 
-Nếu DSL cho phép expression đọc object property, runtime cần enforce field visibility. Nếu không, người dùng có thể truy cập dữ liệu nhạy cảm qua expression, template hoặc log action dù API chính đã che field.
+If a DSL lets expressions read object properties, the runtime must enforce field visibility. Otherwise, users could access sensitive data via expressions, templates, or log actions even though the main API masks the field.
 
-## 14. Phân quyền thao tác bên trong DSL runtime
+## 14. Operation Authorization Inside the DSL Runtime
 
-DSL có thể cung cấp built-in operations hoặc extension functions như:
-- readFile.
-- writeFile.
-- callService.
-- publishEvent.
-- executeQuery.
-- sendNotification.
-- modifyResource.
-- invokePlugin.
+A DSL may provide built-in operations or extension functions such as:
+- `readFile`.
+- `writeFile`.
+- `callService`.
+- `publishEvent`.
+- `executeQuery`.
+- `sendNotification`.
+- `modifyResource`.
+- `invokePlugin`.
 
-Mỗi operation có thể tạo side effect hoặc truy cập tài nguyên. Runtime cần một capability registry hoặc operation registry mô tả quyền cần thiết.
+Each operation can cause side effects or access resources. The runtime needs a capability registry or operation registry describing required permissions.
 
-Ví dụ:
+Example:
 
 ~~~text
 operation "publishEvent" {
@@ -680,48 +680,48 @@ operation "publishEvent" {
 }
 ~~~
 
-### 14.1. Operation registry
+### 14.1. Operation Registry
 
-Registry nên chứa:
+The registry should contain:
 - Operation ID.
 - Input/output schema.
 - Required permission/capability.
 - Resource types.
 - Side-effect classification.
-- Timeout và resource budget.
+- Timeout and resource budget.
 - Allowed environments.
 - Audit requirement.
 - Implementation binding.
 
-### 14.2. Least privilege cho built-ins
+### 14.2. Least Privilege for Built-ins
 
-Không nên cấp cho mọi DSL program quyền filesystem, network hoặc database mặc định. Chỉ cấp capability cần thiết cho operation được phép.
+Never grant filesystem, network, or database permissions to every DSL program by default. Grant only capabilities required for allowed operations.
 
-### 14.3. Plugin operations
+### 14.3. Plugin Operations
 
-Plugin hoặc extension có thể thêm operation mới. Việc cài plugin không nên tự động cấp quyền cho mọi DSL program. Host application phải kiểm soát:
-- Plugin identity và trust.
+Plugins or extensions may add new operations. Installing a plugin should not automatically grant permissions to all DSL programs. The host application must control:
+- Plugin identity and trust.
 - Operation permissions.
 - Resource scope.
-- User consent hoặc administrator approval khi cần.
-- Version và revocation.
-- Audit.
+- User consent or administrator approval when needed.
+- Versioning and revocation.
+- Auditing.
 
-### 14.4. Sandbox
+### 14.4. Sandboxing
 
-Sandbox giới hạn khả năng của DSL runtime. Có thể áp dụng:
-- Không truy cập filesystem ngoài vùng cho phép.
-- Network allowlist.
-- Không gọi process execution tùy ý.
+Sandboxing limits what the DSL runtime can do. Apply:
+- No filesystem access outside permitted areas.
+- Network allowlists.
+- No arbitrary process execution.
 - Memory/CPU/time limits.
-- Không reflection hoặc native code.
-- Capability-based API thay vì quyền hệ điều hành rộng.
+- No reflection or native code.
+- Capability-based APIs instead of broad OS privileges.
 
-Authorization ở cấp DSL không thay thế sandbox ở cấp process/OS.
+DSL-level authorization does not replace process/OS-level sandboxing.
 
-## 15. Policy enforcement architecture
+## 15. Policy Enforcement Architecture
 
-Một kiến trúc phổ biến tách decision khỏi enforcement.
+A common architecture separates decision from enforcement.
 
 ~~~text
 Client / DSL Runtime
@@ -750,7 +750,7 @@ Resource / Operation Handler
 
 ### 15.1. Policy Enforcement Point (PEP)
 
-PEP nằm ở nơi thao tác được thực hiện:
+The PEP sits where operations are performed:
 - API gateway.
 - Service handler.
 - DSL operation dispatcher.
@@ -758,128 +758,128 @@ PEP nằm ở nơi thao tác được thực hiện:
 - File/resource service.
 - Workflow transition handler.
 
-PEP phải kiểm tra mọi đường truy cập có thể tác động đến tài nguyên.
+The PEP must guard every access path that can affect protected resources.
 
 ### 15.2. Policy Decision Point (PDP)
 
-PDP evaluate policy và trả decision. Nó nên độc lập với UI và không tự thực hiện operation được yêu cầu.
+The PDP evaluates policies and returns decisions. It should be independent of the UI and must not execute the requested operation itself.
 
 ### 15.3. Policy Administration Point (PAP)
 
-PAP quản lý tạo, sửa, review, publish và rollback policy. Người có quyền chạy operation không mặc nhiên có quyền sửa policy.
+The PAP manages creating, editing, reviewing, publishing, and rolling back policies. Someone permitted to execute an operation does not automatically have permission to edit policies.
 
 ### 15.4. Policy Information Point (PIP)
 
-PIP cung cấp attribute và relationship data cho PDP, ví dụ directory, tenant registry, resource metadata hoặc device posture provider.
+The PIP supplies attributes and relationship data to the PDP, such as directory, tenant registry, resource metadata, or device posture providers.
 
-PIP cần xác thực nguồn dữ liệu, freshness và lỗi truy cập.
+The PIP must verify data source authenticity, freshness, and access errors.
 
-### 15.5. Complete mediation
+### 15.5. Complete Mediation
 
-Mọi thao tác truy cập tài nguyên được bảo vệ phải qua enforcement point. Nếu một handler nội bộ hoặc plugin có thể gọi thẳng data store mà không kiểm tra quyền, hệ thống có đường bypass.
+Every access to a protected resource must go through an enforcement point. If an internal handler or plugin can call the data store directly without checking permissions, the system has a bypass path.
 
-## 16. Deny-by-default và fail-safe behavior
+## 16. Deny-by-Default and Fail-Safe Behavior
 
-Một hệ thống bảo mật nên mặc định từ chối khi không có bằng chứng cho phép.
+A secure system must deny by default when proof of permission is absent.
 
-Các trường hợp cần fail-safe:
-- Policy store không truy cập được.
+Cases requiring fail-safe handling:
+- Policy store unreachable.
 - Attribute provider timeout.
-- Relationship graph chưa sẵn sàng.
-- Principal không xác thực được.
-- Resource ownership không xác định.
-- Policy version không hợp lệ.
-- Decision cache không đáng tin.
-- Obligation bắt buộc không thực hiện được.
+- Relationship graph unavailable.
+- Principal unauthenticated.
+- Resource ownership undetermined.
+- Invalid policy version.
+- Untrusted decision cache.
+- Required obligation unfulfillable.
 
-### 16.1. Fail closed
+### 16.1. Fail Closed
 
-Fail closed nghĩa là lỗi khi đánh giá quyền không được biến thành permit. Với một số thao tác ít rủi ro, hệ thống có thể có degraded mode được thiết kế riêng, nhưng phải được policy và risk owner phê duyệt rõ ràng.
+Fail closed means authorization evaluation failures must never turn into `Permit`. For certain low-risk operations, a specially designed degraded mode may exist, but it must be explicitly approved by policy and risk owners.
 
-### 16.2. NotApplicable không phải Permit
+### 16.2. `NotApplicable` Is Not `Permit`
 
-Không policy nào áp dụng không có nghĩa request được phép. Nếu combining algorithm không trả permit rõ ràng, default deny phải được áp dụng.
+No applicable policy does not mean the request is allowed. If the combining algorithm does not return an explicit `Permit`, default deny must apply.
 
-### 16.3. Availability và security
+### 16.3. Availability and Security
 
-PDP là dependency quan trọng. Cần thiết kế cache, redundancy và timeout để vừa giữ availability vừa không mở đường bypass khi PDP lỗi.
+The PDP is a critical dependency. Design caching, redundancy, and timeouts to preserve availability without opening bypass paths when the PDP fails.
 
-## 17. Delegation, impersonation và service identity
+## 17. Delegation, Impersonation, and Service Identity
 
 ### 17.1. Delegation
 
-Một principal có thể ủy quyền một số thao tác cho principal khác. Delegation cần xác định:
-- Ai ủy quyền?
-- Ai nhận quyền?
-- Action nào được ủy quyền?
+A principal may delegate certain operations to another principal. Delegation must specify:
+- Who delegates?
+- Who receives authority?
+- Which actions are delegated?
 - Resource scope.
-- Thời hạn.
-- Có được ủy quyền tiếp không?
-- Cách thu hồi.
+- Expiration.
+- Whether sub-delegation is allowed.
+- Revocation mechanism.
 
-Quyền được delegate không nên vượt quyền mà delegator đang có.
+Delegated permissions must not exceed what the delegator currently holds.
 
 ### 17.2. Impersonation
 
-Impersonation cho phép service thực hiện thao tác trong danh nghĩa user. Phải lưu cả:
-- Actor thực tế là service.
-- Subject được impersonate.
-- Lý do.
-- Approval hoặc ticket.
-- Scope và expiry.
+Impersonation allows a service to perform an operation in a user's name. Record both:
+- The actual actor (the service).
+- The impersonated subject.
+- Reason.
+- Approval or ticket.
+- Scope and expiry.
 
-Không nên thay thế actor identity bằng user identity vì sẽ làm mất dấu nguồn thực hiện thao tác.
+Never replace the actor identity with the user identity, as that erases who actually performed the operation.
 
-### 17.3. On-behalf-of
+### 17.3. On-Behalf-Of
 
-Một service có thể gọi service khác thay mặt user. Token exchange hoặc delegated credential cần giữ chain of delegation và audience đúng.
+A service may call another service on behalf of a user. Token exchange or delegated credentials must preserve the delegation chain and target the correct audience.
 
-### 17.4. Service-to-service authorization
+### 17.4. Service-to-Service Authorization
 
-Service account cần quyền riêng theo workload identity. Không nên dùng chung một admin credential cho mọi service.
+Service accounts need distinct permissions tied to workload identity. Avoid sharing a single admin credential across all services.
 
-### 17.5. Background jobs
+### 17.5. Background Jobs
 
-Job chạy sau khi user gửi request cần quyết định:
-- Quyền được snapshot tại thời điểm enqueue hay kiểm tra lại lúc execute?
-- Nếu role bị thu hồi trong lúc chờ, job có được tiếp tục không?
-- Job chạy dưới user identity, service identity hay delegated context?
-- Ai chịu trách nhiệm audit?
+Jobs running after a user submits a request must decide:
+- Are permissions snapshotted at enqueue time or re-checked at execution time?
+- If a role is revoked while queued, may the job continue?
+- Does the job run under user identity, service identity, or delegated context?
+- Who is accountable in audit logs?
 
-Với thao tác nhạy cảm, thường cần kiểm tra lại quyền và trạng thái resource khi thực thi.
+For sensitive operations, re-checking permissions and resource state at execution time is usually necessary.
 
-## 18. Multi-tenancy và isolation
+## 18. Multi-Tenancy and Isolation
 
-Trong hệ thống multi-tenant, tenant boundary là một phần của authorization.
+In multi-tenant systems, tenant boundaries are part of authorization.
 
-Policy cần kiểm tra tenant của principal và resource:
+Policies must check the tenant of both principal and resource:
 
 ~~~text
 permit read Document when
     principal.tenantId == resource.tenantId
 ~~~
 
-### 18.1. Tenant context
+### 18.1. Tenant Context
 
-Tenant context phải được xác định từ authentication/session hoặc trusted routing metadata. Không tin tenant ID chỉ vì client đưa vào query hoặc request body.
+Tenant context must be derived from authentication/session or trusted routing metadata. Never trust a tenant ID solely because the client placed it in a query or request body.
 
-### 18.2. Cross-tenant operations
+### 18.2. Cross-Tenant Operations
 
-Thao tác cross-tenant như support access hoặc global administration cần permission đặc biệt, scope hẹp, thời hạn và audit đầy đủ.
+Cross-tenant operations such as support access or global administration require special permissions, narrow scope, expiration, and complete auditing.
 
-### 18.3. Data isolation
+### 18.3. Data Isolation
 
-Authorization cần kết hợp với data isolation ở storage layer. Một query thiếu tenant predicate có thể làm lộ dữ liệu ngay cả khi endpoint policy đã kiểm tra tenant ở một bước khác.
+Authorization must be paired with storage-layer data isolation. A query missing a tenant predicate can leak data even if the endpoint policy checked the tenant in another step.
 
-### 18.4. Cache isolation
+### 18.4. Cache Isolation
 
-Decision cache phải bao gồm tenant, principal, resource, action, policy version và các attribute ảnh hưởng quyết định. Không được dùng cache key quá rộng khiến permit của tenant này áp dụng sang tenant khác.
+Decision caches must include tenant, principal, resource, action, policy version, and decision-affecting attributes. Never use overly broad cache keys that apply one tenant's permit to another tenant.
 
-## 19. Policy versioning và lifecycle
+## 19. Policy Versioning and Lifecycle
 
-Policy là logic bảo mật nên cần được quản lý như code quan trọng.
+Policies are security logic and must be managed like critical code.
 
-Lifecycle có thể gồm:
+Lifecycle stages may include:
 
 ~~~text
 Draft
@@ -902,75 +902,75 @@ Monitor
   +----> Rollback
 ~~~
 
-### 19.1. Immutable policy version
+### 19.1. Immutable Policy Versions
 
-Mỗi lần publish nên tạo version bất biến. Execution cần ghi policy version được dùng để có thể giải thích và tái lập quyết định.
+Each publish should create an immutable version. Executions must record the policy version used so decisions can be explained and reproduced.
 
-### 19.2. Policy change review
+### 19.2. Policy Change Reviews
 
-Thay đổi role, permission, condition hoặc combining algorithm có thể mở rộng quyền. Nên review:
-- Ai được cấp thêm quyền?
-- Resource scope có rộng hơn không?
-- Có tạo conflict với deny policy không?
-- Có ảnh hưởng tenant khác không?
-- Có làm mất separation of duties không?
+Changes to roles, permissions, conditions, or combining algorithms can broaden access. Review:
+- Who receives additional permissions?
+- Has resource scope widened?
+- Does it conflict with deny policies?
+- Does it affect other tenants?
+- Does it break separation of duties?
 
-### 19.3. Simulation và dry run
+### 19.3. Simulation and Dry Run
 
-Có thể chạy policy mới trên tập request mẫu hoặc log đã redacted để so sánh decision trước/sau mà chưa áp dụng. Kết quả simulation cần phân biệt rõ với decision thực tế.
+New policies can be run against sample requests or redacted logs to compare before/after decisions prior to enforcement. Simulation results must be clearly separated from live decisions.
 
 ### 19.4. Rollback
 
-Rollback policy cần tạo revision mới tham chiếu version đã biết là an toàn, đồng thời audit ai yêu cầu và ai phê duyệt. Không xóa lịch sử policy gây sự cố.
+Rolling back a policy should create a new revision referencing a known-safe version while auditing who requested and approved it. Never delete history of the policy that caused an incident.
 
-### 19.5. Emergency access
+### 19.5. Emergency Access
 
-Break-glass access cần:
-- Permission rất hẹp.
-- Expiry ngắn.
-- MFA hoặc approval bổ sung.
-- Lý do bắt buộc.
-- Audit và alert.
-- Review sau khi sử dụng.
+Break-glass access requires:
+- Very narrow permissions.
+- Short expiry.
+- MFA or additional approval.
+- Mandatory reason.
+- Auditing and alerts.
+- Post-use review.
 
-Không nên tạo một role admin vĩnh viễn dùng cho mọi trường hợp khẩn cấp.
+Never create a permanent admin role used for every emergency.
 
-## 20. Caching và thu hồi quyền
+## 20. Caching and Permission Revocation
 
-Authorization decision có thể được cache để giảm latency, nhưng cache có thể giữ permit sau khi quyền đã bị thu hồi.
+Authorization decisions can be cached to reduce latency, yet caches can preserve a `Permit` after permissions have been revoked.
 
-### 20.1. Cache key
+### 20.1. Cache Keys
 
-Cache key cần bao gồm các thành phần ảnh hưởng quyết định:
+Cache keys must include all factors affecting the decision:
 - Principal ID.
 - Action.
 - Resource ID/type.
 - Tenant.
 - Policy version.
-- Relevant attribute version.
-- Context dimensions như environment hoặc time window.
+- Relevant attribute versions.
+- Context dimensions such as environment or time window.
 
 ### 20.2. TTL
 
-TTL ngắn giảm thời gian stale nhưng tăng tải lên PDP. TTL phải phù hợp mức rủi ro và tốc độ thay đổi quyền.
+Short TTLs reduce staleness windows while increasing load on the PDP. TTL must match risk level and permission change frequency.
 
 ### 20.3. Invalidation
 
-Khi role assignment, resource ownership hoặc policy đổi, cần invalidation theo principal/resource/policy dependency. Pub/sub invalidation có thể hỗ trợ nhưng cần xử lý message bị mất hoặc trễ.
+When role assignments, resource ownership, or policies change, invalidate entries by principal/resource/policy dependencies. Pub/sub invalidation helps, but missed or delayed messages must be handled.
 
-### 20.4. Revocation-sensitive operations
+### 20.4. Revocation-Sensitive Operations
 
-Đối với thao tác như payment, delete hoặc admin action, có thể cần re-check trực tiếp trước commit thay vì chỉ tin decision cache.
+For operations like payments, deletions, or admin actions, re-checking directly before commit may be needed instead of trusting a decision cache alone.
 
-### 20.5. Time-based policies
+### 20.5. Time-Based Policies
 
-Nếu policy phụ thuộc giờ làm việc hoặc expiry, cache entry không được sống quá thời điểm điều kiện thay đổi. Cache expiration cần xét policy boundary tiếp theo.
+If a policy depends on working hours or expiration, cache entries must not outlive the next condition boundary. Cache expiration must account for the upcoming policy boundary.
 
-## 21. Audit và giải thích quyết định
+## 21. Auditing and Decision Explanation
 
-Một authorization decision quan trọng nên có audit record.
+Important authorization decisions should produce an audit record.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -986,208 +986,208 @@ Ví dụ:
 }
 ~~~
 
-### 21.1. Decision explanation
+### 21.1. Decision Explanations
 
-Explanation có thể nêu:
-- Policy nào áp dụng.
-- Điều kiện nào đúng/sai.
-- Role hoặc relationship nào được xét.
-- Attribute nào thiếu hoặc không hợp lệ.
-- Combining algorithm nào tạo kết quả cuối.
-- Obligation nào cần thực hiện.
+An explanation can state:
+- Which policies applied.
+- Which conditions evaluated true/false.
+- Which roles or relationships were evaluated.
+- Which attributes were missing or invalid.
+- Which combining algorithm produced the final decision.
+- Which obligations must be executed.
 
-### 21.2. Không log quá nhiều dữ liệu
+### 21.2. Do Not Over-Log Data
 
-Audit cần đủ để điều tra nhưng không nên ghi password, token, secret hoặc toàn bộ request body nhạy cảm. Có thể lưu ID, reason code và reference đến record được bảo vệ.
+Audits must be sufficient for investigation without logging passwords, tokens, secrets, or sensitive full request bodies. Store IDs, reason codes, and references to protected records.
 
-### 21.3. Tamper resistance
+### 21.3. Tamper Resistance
 
-Audit store nên có access control chặt, retention policy và integrity protection. Người có quyền sửa policy không nên có thể xóa dấu vết decision của chính mình.
+The audit store needs strict access controls, retention policies, and integrity protection. Users authorized to edit policies must not be able to delete traces of their own decisions.
 
 ### 21.4. Correlation
 
-Decision ID có thể liên kết với request ID, workflow instance, transaction ID và execution trace. Nhờ đó có thể truy ngược từ sự kiện nghiệp vụ đến quyết định authorization.
+Decision IDs can be linked to request IDs, workflow instances, transaction IDs, and execution traces. This allows tracing back from a business event to the authorization decision.
 
-## 22. Error handling và trải nghiệm người dùng
+## 22. Error Handling and User Experience
 
-Khi bị từ chối, API hoặc DSL runtime cần trả kết quả nhất quán.
+When access is denied, the API or DSL runtime must return consistent results.
 
-Các response có thể phân biệt:
-- Unauthenticated: chưa xác thực hoặc credential không hợp lệ.
-- Forbidden: đã xác thực nhưng không được phép.
-- Not found: tài nguyên không tồn tại hoặc bị ẩn theo policy.
-- Conflict: trạng thái tài nguyên không cho phép thao tác.
-- Indeterminate: không thể đánh giá quyền do dependency lỗi.
+Responses may distinguish:
+- Unauthenticated: not authenticated or invalid credentials.
+- Forbidden: authenticated but not permitted.
+- Not found: resource does not exist or is hidden by policy.
+- Conflict: resource state does not allow the operation.
+- Indeterminate: unable to evaluate permissions due to dependency failure.
 
-Không nên tiết lộ policy nội bộ, tên role nhạy cảm hoặc attribute của người khác trong error message.
+Never expose internal policies, sensitive role names, or other people's attributes in error messages.
 
-### 22.1. Reason codes
+### 22.1. Reason Codes
 
-Có thể dùng code ổn định như:
-- PERMISSION_MISSING.
-- RESOURCE_SCOPE_MISMATCH.
-- TENANT_MISMATCH.
-- RESOURCE_STATE_NOT_ALLOWED.
-- POLICY_EVALUATION_FAILED.
-- OBLIGATION_NOT_SATISFIED.
-- AUTHENTICATION_REQUIRED.
+Stable codes can be used, such as:
+- `PERMISSION_MISSING`.
+- `RESOURCE_SCOPE_MISMATCH`.
+- `TENANT_MISMATCH`.
+- `RESOURCE_STATE_NOT_ALLOWED`.
+- `POLICY_EVALUATION_FAILED`.
+- `OBLIGATION_NOT_SATISFIED`.
+- `AUTHENTICATION_REQUIRED`.
 
-Message hiển thị cho user có thể đơn giản hơn explanation dành cho administrator.
+Messages shown to end users can be simpler than explanations intended for administrators.
 
-### 22.2. Không tiết lộ resource existence
+### 22.2. Do Not Leak Resource Existence
 
-Trong một số hệ thống, trả 403 sẽ tiết lộ rằng resource tồn tại. Policy có thể trả 404 để che sự tồn tại. Đây phải là lựa chọn có chủ đích và nhất quán, không phải hành vi ngẫu nhiên.
+In some systems, returning `403` reveals that a resource exists. Policy may return `404` to conceal existence. This must be an intentional, consistent choice rather than accidental behavior.
 
-### 22.3. Retry
+### 22.3. Retries
 
-Nếu decision bị từ chối do thiếu quyền, retry ngay thường không có ích. Nếu Indeterminate do timeout, client có thể retry theo policy. Cần phân biệt hai trường hợp.
+If a decision is denied due to missing permissions, immediate retries usually will not succeed. If `Indeterminate` due to a timeout, clients may retry per policy. Distinguish the two cases.
 
-## 23. Bảo vệ policy engine và policy language
+## 23. Protecting the Policy Engine and Policy Language
 
-Policy engine xử lý logic bảo mật, vì vậy bản thân nó cũng là bề mặt tấn công.
+The policy engine executes security logic, making it an attack surface itself.
 
-Các nguyên tắc:
-- Policy syntax có grammar rõ.
-- Static type checking cho attribute và operator.
-- Không arbitrary code execution.
-- Không reflection không kiểm soát.
-- Không network/file I/O trực tiếp trong expression.
-- Giới hạn evaluation time và recursion.
-- Giới hạn graph traversal depth.
-- Giới hạn số lượng policy và expression complexity.
-- Escape và validate external input.
-- Version policy và dependency.
-- Không cho principal tự sửa attribute đáng tin cậy.
-- Kiểm tra policy compiler/runtime compatibility.
+Principles:
+- Policy syntax has a clear grammar.
+- Static type checking for attributes and operators.
+- No arbitrary code execution.
+- No uncontrolled reflection.
+- No direct network/file I/O inside expressions.
+- Limits on evaluation time and recursion.
+- Limits on graph traversal depth.
+- Limits on policy count and expression complexity.
+- Escape and validate external inputs.
+- Version policies and dependencies.
+- Never let principals modify trusted attributes themselves.
+- Verify policy compiler/runtime compatibility.
 
-### 23.1. Policy injection
+### 23.1. Policy Injection
 
-Không nối chuỗi input người dùng vào policy source. Dùng typed parameters hoặc AST construction để tránh injection.
+Never concatenate user input strings into policy source. Use typed parameters or AST construction to prevent injection.
 
-### 23.2. Confused deputy
+### 23.2. Confused Deputy
 
-Một service có quyền rộng có thể bị lừa thực hiện thao tác thay mặt user không có quyền. PEP cần truyền principal/actor context đúng và policy phải xét cả delegator lẫn service identity khi cần.
+A service with broad permissions can be tricked into performing an action on behalf of an unprivileged user. The PEP must pass accurate principal/actor context, and policies must inspect both delegator and service identity when required.
 
 ### 23.3. TOCTOU
 
-Quyền có thể thay đổi giữa lúc check và lúc thao tác. Với update nhạy cảm, nên kiểm tra trong cùng transaction hoặc ràng buộc commit với version của resource/policy.
+Permissions can change between check time and operation time. For sensitive updates, check within the same transaction or bind the commit to the resource/policy version.
 
-### 23.4. Policy denial of service
+### 23.4. Policy Denial of Service
 
-Policy expression hoặc relationship graph quá phức tạp có thể làm PDP tốn CPU và memory. Cần timeout, complexity budget, bounded traversal và cancellation.
+Overly complex policy expressions or relationship graphs can consume PDP CPU and memory. Enforce timeouts, complexity budgets, bounded traversal, and cancellation.
 
-## 24. Kiểm thử phân quyền
+## 24. Authorization Testing
 
-### 24.1. Unit tests cho policy
+### 24.1. Policy Unit Tests
 
-Mỗi policy cần test:
-- Principal có role hợp lệ.
-- Principal thiếu role.
-- Resource thuộc cùng tenant.
-- Resource thuộc tenant khác.
-- Attribute boundary.
-- Resource ở trạng thái cho phép và không cho phép.
-- Context thiếu hoặc sai.
+Each policy must be tested for:
+- Principal holding a valid role.
+- Principal missing the role.
+- Resource in the same tenant.
+- Resource in a different tenant.
+- Attribute boundaries.
+- Resources in allowed and disallowed states.
+- Missing or invalid context.
 
-### 24.2. Role matrix tests
+### 24.2. Role Matrix Tests
 
-Tạo ma trận role/action/resource:
+Create a role/action/resource matrix:
 
 | Role | Read | Update | Approve | Delete |
 |---|---:|---:|---:|---:|
 | Viewer | Permit | Deny | Deny | Deny |
 | Operator | Permit | Permit | Deny | Deny |
 | Approver | Permit | Deny | Permit | Deny |
-| Administrator | Permit | Permit | Permit | Permit theo scope |
+| Administrator | Permit | Permit | Permit | Scoped Permit |
 
-Ma trận chỉ là ví dụ; cần kiểm tra thêm resource scope và tenant.
+This matrix is illustrative; also test resource scope and tenant isolation.
 
-### 24.3. Negative tests
+### 24.3. Negative Tests
 
-Negative tests quan trọng không kém positive tests:
-- User không thuộc tenant.
-- User bị thu hồi role.
-- Token hết hạn.
-- Resource owner thay đổi.
-- Policy store lỗi.
+Negative tests are just as important as positive tests:
+- User not belonging to the tenant.
+- User with revoked role.
+- Expired token.
+- Changed resource owner.
+- Policy store failure.
 - Attribute provider timeout.
-- Context do client giả mạo.
-- Capability hết hạn hoặc bị thu hồi.
+- Client-spoofed context.
+- Expired or revoked capability.
 
-### 24.4. Integration tests
+### 24.4. Integration Tests
 
-Kiểm tra PEP ở từng đường truy cập:
-- API endpoint.
-- DSL operation dispatcher.
-- Background job.
-- Plugin call.
+Verify PEPs across every access path:
+- API endpoints.
+- DSL operation dispatchers.
+- Background jobs.
+- Plugin calls.
 - Direct data access.
-- Admin console.
-- Batch execution.
+- Admin consoles.
+- Batch executions.
 
-Một policy unit test đúng không chứng minh mọi route đều enforce policy.
+Passing policy unit tests does not prove every route enforces policy.
 
-### 24.5. Property-based tests
+### 24.5. Property-Based Tests
 
-Có thể kiểm tra các invariant:
-- Không principal nào truy cập tenant khác nếu không có cross-tenant permission.
-- Deny policy không bị permit policy ghi đè khi dùng deny-overrides.
-- Quyền hết hạn không được cache quá thời điểm hết hạn.
-- Delegation không mở rộng quyền.
-- Resource state không hợp lệ luôn chặn transition tương ứng.
+Invariants to test:
+- No principal accesses another tenant without cross-tenant permission.
+- Deny policies are never overridden by permit policies under `deny-overrides`.
+- Expired permissions are never cached past expiration.
+- Delegation never widens permissions.
+- Invalid resource states always block corresponding transitions.
 
-### 24.6. Policy regression tests
+### 24.6. Policy Regression Tests
 
-Khi policy thay đổi, chạy lại corpus request đại diện và so sánh decision trước/sau. Những thay đổi quyền bất ngờ cần được review.
+When policies change, re-run a representative corpus of requests and compare before/after decisions. Unexpected permission changes must be reviewed.
 
-### 24.7. Penetration và bypass tests
+### 24.7. Penetration and Bypass Tests
 
-Thử gọi trực tiếp handler, sửa resource ID, đổi tenant, bỏ qua UI, gọi plugin hoặc sử dụng endpoint phụ để tìm đường bypass enforcement.
+Attempt direct handler calls, resource ID tampering, tenant switching, UI bypassing, plugin invocations, or secondary endpoints to uncover enforcement bypass paths.
 
-## 25. Hiệu năng và khả năng mở rộng
+## 25. Performance and Scalability
 
-Authorization thường nằm trên đường request chính, vì vậy latency và throughput rất quan trọng.
+Authorization frequently sits on the critical request path, making latency and throughput crucial.
 
-Các điểm cần cân nhắc:
-- Cache policy đã compile.
-- Cache decision theo context đầy đủ.
-- Batch attribute lookup.
-- Batch relationship query.
-- Index resource ownership và membership.
-- Giới hạn graph traversal.
-- Tránh gọi network tuần tự cho từng attribute.
-- Hỗ trợ cancellation và deadline.
-- Đo PDP latency p50/p95/p99.
-- Theo dõi cache hit/miss và Indeterminate rate.
+Considerations:
+- Cache compiled policies.
+- Cache decisions keyed by full context.
+- Batch attribute lookups.
+- Batch relationship queries.
+- Index resource ownership and memberships.
+- Bound graph traversals.
+- Avoid sequential network calls per attribute.
+- Support cancellation and deadlines.
+- Measure PDP latency p50/p95/p99.
+- Monitor cache hit/miss ratios and `Indeterminate` rates.
 
-### 25.1. Decision caching và correctness
+### 25.1. Decision Caching and Correctness
 
-Cache không được bỏ qua policy version, tenant hoặc resource identity. Nếu thiếu một dimension, permit của request này có thể bị tái sử dụng sai cho request khác.
+Caches must not omit policy version, tenant, or resource identity. If a dimension is missing, a permit from one request can be wrongly reused for another request.
 
-### 25.2. Batch authorization
+### 25.2. Batch Authorization
 
-Một API trả danh sách tài nguyên có thể cần kiểm tra quyền cho nhiều item. Batch API giảm round trips nhưng cần bảo đảm mỗi resource được kiểm tra độc lập và kết quả không làm lộ item ngoài quyền.
+An API returning a list of resources may need permission checks across many items. Batch APIs reduce round trips, yet must verify each resource independently and ensure results do not leak unauthorized items.
 
-### 25.3. Attribute fetching
+### 25.3. Attribute Fetching
 
-PIP có thể truy vấn nhiều nguồn. Có thể song song hóa các lookup độc lập, nhưng cần timeout, fallback semantics và nguồn authoritative rõ ràng.
+The PIP may query multiple sources. Independent lookups can be parallelized, but timeouts, fallback semantics, and authoritative sources must be clear.
 
 ### 25.4. Observability
 
-Metric hữu ích:
-- authorization_decisions_total theo decision/reason class.
-- policy_evaluation_duration.
-- policy_evaluation_errors.
-- decision_cache_hit_ratio.
-- attribute_lookup_duration.
-- relationship_query_duration.
-- obligation_failures.
+Useful metrics:
+- `authorization_decisions_total` by decision/reason class.
+- `policy_evaluation_duration`.
+- `policy_evaluation_errors`.
+- `decision_cache_hit_ratio`.
+- `attribute_lookup_duration`.
+- `relationship_query_duration`.
+- `obligation_failures`.
 
-Không nên dùng raw user ID hoặc resource ID làm metric label vì cardinality cao. Chi tiết theo request nên nằm trong audit/trace có kiểm soát.
+Avoid using raw user IDs or resource IDs as metric labels due to high cardinality. Per-request details belong in controlled audits/traces.
 
-## 26. Kiến trúc tổng thể cho phân quyền thao tác
+## 26. Overall Architecture for Operation Authorization
 
-Một kiến trúc khái niệm:
+A conceptual architecture:
 
 ~~~text
 DSL Source / Operation Definitions
@@ -1225,33 +1225,33 @@ Request ---> PEP ---> PDP
            Audit / Trace
 ~~~
 
-### 26.1. Policy compiler
+### 26.1. Policy Compiler
 
-Compiler kiểm tra syntax, type, references, role hierarchy và policy consistency. Có thể tạo executable policy representation đã được giới hạn.
+The compiler validates syntax, types, references, role hierarchies, and policy consistency. It can produce a restricted executable policy representation.
 
-### 26.2. Policy store
+### 26.2. Policy Store
 
-Lưu policy versions, status, owner, approval và deployment metadata.
+Stores policy versions, statuses, owners, approvals, and deployment metadata.
 
-### 26.3. Authorization service
+### 26.3. Authorization Service
 
-PDP evaluate decision và có thể trả obligations. PEP enforce decision trước khi gọi handler.
+The PDP evaluates decisions and may return obligations. The PEP enforces decisions before invoking handlers.
 
-### 26.4. Operation dispatcher
+### 26.4. Operation Dispatcher
 
-Dispatcher chỉ gọi operation sau khi authorization thành công. Operation handler không nên tin một boolean do client gửi.
+The dispatcher invokes an operation only after authorization succeeds. Operation handlers should never trust a client-supplied boolean.
 
-### 26.5. Resource service
+### 26.5. Resource Service
 
-Data access layer cần bảo đảm resource scope và tenant filter được áp dụng ngay cả khi operation được gọi từ nhiều entry points.
+The data access layer ensures resource scope and tenant filters are applied even when operations are invoked from multiple entry points.
 
-### 26.6. Audit pipeline
+### 26.6. Audit Pipeline
 
-Audit ghi decision, policy version, actor, action, resource và correlation ID theo retention/access policy.
+Auditing records decisions, policy versions, actors, actions, resources, and correlation IDs according to retention/access policies.
 
-## 27. Ví dụ end-to-end: phê duyệt đơn hàng
+## 27. End-to-End Example: Approving an Order
 
-Giả sử DSL định nghĩa:
+Suppose a DSL defines:
 
 ~~~text
 permission "orders.read"
@@ -1283,87 +1283,86 @@ operation "approveOrder" {
 
 ### 27.1. Request
 
-User 42 yêu cầu approve order ORD-100. Context xác thực cho biết:
-- User 42 có role OrderApprover.
-- User thuộc tenant ACME.
-- User thuộc branch NORTH.
-- Order thuộc tenant ACME.
-- Order thuộc branch NORTH.
-- Order đang PENDING.
-- User không phải người tạo order.
+User 42 requests to approve order `ORD-100`. Authenticated context indicates:
+- User 42 has role `OrderApprover`.
+- User belongs to tenant `ACME`.
+- User belongs to branch `NORTH`.
+- Order belongs to tenant `ACME`.
+- Order belongs to branch `NORTH`.
+- Order is `PENDING`.
+- User is not the order creator.
 
 ### 27.2. Decision
 
-Tất cả điều kiện permit đều đúng. PDP trả Permit. PEP cho phép operation dispatcher gọi OrderService.approve.
+All permit conditions evaluate true. The PDP returns `Permit`. The PEP allows the operation dispatcher to call `OrderService.approve`.
 
-### 27.3. Request bị từ chối
+### 27.3. Denied Request
 
-Nếu order thuộc branch SOUTH, policy trả Deny vì branch mismatch. PEP không gọi handler.
+If the order belongs to branch `SOUTH`, the policy returns `Deny` due to branch mismatch. The PEP does not invoke the handler.
 
-### 27.4. Kiểm tra lại trước commit
+### 27.4. Re-Checking Before Commit
 
-Nếu order chuyển sang APPROVED sau khi PDP đánh giá nhưng trước khi cập nhật, handler cần kiểm tra version/state trong transaction. Không được approve lần hai chỉ vì decision trước đó là Permit.
+If the order transitions to `APPROVED` after the PDP evaluates yet before the update occurs, the handler must verify version/state within the transaction. Never approve twice simply because an earlier decision was `Permit`.
 
 ### 27.5. Audit
 
-Audit event nên ghi:
-- Actor user 42.
-- Action orders.approve.
-- Resource order ORD-100.
-- Decision và reason code.
+The audit event should record:
+- Actor `user 42`.
+- Action `orders.approve`.
+- Resource `order ORD-100`.
+- Decision and reason code.
 - Policy version.
 - Resource version.
 - Request/correlation ID.
 - Operation result.
 
-Không ghi toàn bộ token hoặc dữ liệu nhạy cảm của order.
+Do not log full tokens or sensitive order data.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-1. **Chỉ ẩn nút trên UI:** API hoặc runtime vẫn có thể bị gọi trực tiếp.
-2. **Nhầm authentication với authorization:** user đã đăng nhập bị coi là có mọi quyền.
-3. **Permission quá rộng:** một quyền manage gộp read, update, delete và approve.
-4. **Không kiểm tra resource scope:** role hợp lệ nhưng truy cập nhầm tài nguyên.
-5. **Tin attribute từ client:** tenant, owner hoặc role bị giả mạo.
-6. **Không default deny:** policy không match lại được cho phép.
-7. **Fail open khi PDP lỗi:** sự cố hạ tầng trở thành bypass.
-8. **Chỉ kiểm tra ở API gateway:** internal handler hoặc plugin có thể bypass.
-9. **Không phân biệt actor và subject:** audit mất dấu service impersonation.
-10. **Cache decision thiếu context:** permit bị tái sử dụng sai tenant/resource.
-11. **Không re-check khi commit:** TOCTOU làm thao tác vượt trạng thái hiện tại.
-12. **Không thu hồi capability:** token cũ tiếp tục có quyền ngoài ý muốn.
-13. **Role hierarchy không kiểm tra cycle:** permission inheritance sai hoặc vô hạn.
-14. **Policy có side effect:** quyết định quyền làm thay đổi hệ thống trước khi enforcement.
-15. **Không version policy:** không giải thích được quyết định trong quá khứ.
-16. **Audit chứa secret:** log bảo mật trở thành nguồn rò rỉ dữ liệu.
-17. **Không test negative path:** chỉ chứng minh user hợp lệ được phép.
-18. **Bỏ qua background jobs:** job chạy sau khi quyền user đã bị thu hồi.
+1. **Only hiding UI buttons:** APIs or runtimes can still be called directly.
+2. **Confusing authentication with authorization:** logged-in users are treated as having all permissions.
+3. **Overly broad permissions:** a single `manage` permission combines read, update, delete, and approve.
+4. **Skipping resource scope checks:** valid role accesses the wrong resource.
+5. **Trusting client attributes:** tenant, owner, or role gets spoofed.
+6. **Missing default deny:** unmatched policies result in access allowed.
+7. **Fail-open on PDP failure:** infrastructure outages become authorization bypasses.
+8. **Checking only at the API gateway:** internal handlers or plugins can bypass checks.
+9. **Not distinguishing actor and subject:** audits lose track of service impersonation.
+10. **Decision caches lacking context:** permits are reused across wrong tenants/resources.
+11. **Skipping re-checks at commit:** TOCTOU lets operations violate current state.
+12. **Failing to revoke capabilities:** old tokens keep unintended permissions.
+13. **Role hierarchies without cycle checks:** permission inheritance becomes incorrect or infinite.
+14. **Policies with side effects:** authorization decisions mutate the system prior to enforcement.
+15. **Unversioned policies:** historical decisions cannot be explained.
+16. **Secrets in audit logs:** security logs become a data leakage source.
+17. **Skipping negative path tests:** only proving legitimate users are permitted.
+18. **Ignoring background jobs:** jobs run after user permissions have been revoked.
 
-## 29. Quy trình triển khai phân quyền thao tác
+## 29. Process for Implementing Operation Authorization
 
-Một quy trình triển khai có thể gồm:
+An implementation process may follow these steps:
 
-1. **Liệt kê operations:** xác định action, resource type và side effects của từng operation.
-2. **Xác định principal model:** user, group, service, workload và delegated identity.
-3. **Thiết kế permission catalog:** dùng action rõ nghĩa và mức granularity phù hợp.
-4. **Chọn access-control models:** RBAC, ABAC, ReBAC, capability hoặc kết hợp.
-5. **Định nghĩa resource scopes:** tenant, owner, organization, project và instance.
-6. **Thiết kế policy language:** typed attributes, pure expressions, default deny và combining semantics.
-7. **Xác định enforcement points:** API, DSL dispatcher, data layer, plugin và background job.
-8. **Xây PEP/PDP/PAP/PIP:** tách quyết định, thực thi, quản trị và attribute lookup.
-9. **Bảo đảm fail-safe:** xử lý timeout, missing attributes, stale policy và Indeterminate.
-10. **Thiết kế delegation và service identity:** giữ actor chain, scope và expiry.
-11. **Tích hợp workflow state:** kiểm tra transition và re-check trước commit.
-12. **Xây audit/explanation:** reason codes, policy version, correlation và tamper resistance.
-13. **Quản lý policy lifecycle:** review, simulation, publish, monitor và rollback.
-14. **Thiết kế cache/revocation:** cache key đầy đủ, TTL và invalidation.
-15. **Kiểm thử:** positive, negative, tenant isolation, bypass, concurrency và policy regression.
-16. **Đo vận hành:** latency, error rate, cache hit, attribute lookup và audit completeness.
-17. **Triển khai theo phạm vi nhỏ:** quan sát decision trước, enforce có kiểm soát, rồi mở rộng theo resource/action.
+1. **Inventory operations:** identify actions, resource types, and side effects of each operation.
+2. **Define the principal model:** users, groups, services, workloads, and delegated identities.
+3. **Design the permission catalog:** use meaningful actions and appropriate granularity.
+4. **Select access-control models:** RBAC, ABAC, ReBAC, capabilities, or combinations.
+5. **Define resource scopes:** tenant, owner, organization, project, and instance.
+6. **Design the policy language:** typed attributes, pure expressions, default deny, and combining semantics.
+7. **Identify enforcement points:** APIs, DSL dispatchers, data layers, plugins, and background jobs.
+8. **Build PEP/PDP/PAP/PIP:** separate decisions, enforcement, administration, and attribute lookups.
+9. **Ensure fail-safe behavior:** handle timeouts, missing attributes, stale policies, and `Indeterminate`.
+10. **Design delegation and service identity:** preserve actor chains, scope, and expiry.
+11. **Integrate workflow states:** check transitions and re-check before commit.
+12. **Build auditing/explanation:** reason codes, policy versions, correlation, and tamper resistance.
+13. **Manage policy lifecycle:** review, simulate, publish, monitor, and rollback.
+14. **Design caching/revocation:** complete cache keys, TTLs, and invalidation.
+15. **Test thoroughly:** positive, negative, tenant isolation, bypass, concurrency, and policy regression tests.
+16. **Instrument operations:** latency, error rates, cache hits, attribute lookups, and audit completeness.
+17. **Roll out incrementally:** observe decisions first, enforce under control, then expand across resources/actions.
 
-## 30. Kết luận
+## 30. Conclusion
 
-Phân quyền thao tác trong DSL xác định chủ thể nào được thực hiện hành động nào trên tài nguyên nào trong một ngữ cảnh cụ thể. Một mô hình đáng tin cậy cần principal identity, action và resource rõ ràng, context đáng tin cậy, policy semantics xác định và enforcement tại mọi đường truy cập.
+Operation authorization in a DSL determines which subject can perform which action on which resource in a given context. A reliable model requires clear principal identity, actions, and resources, trusted context, deterministic policy semantics, and enforcement across every access path.
 
-RBAC phù hợp để quản lý quyền theo vai trò; ABAC biểu đạt điều kiện theo thuộc tính; ReBAC kiểm tra quan hệ; capability cấp quyền hẹp cho một thao tác hoặc tài nguyên. Các mô hình có thể kết hợp, nhưng phải có default deny, fail-safe behavior, scope và combining rules rõ ràng. Policy cần được version, review, audit và kiểm thử cả đường được phép lẫn đường bị từ chối. Khi authorization được thực thi ở runtime, data layer và DSL operation dispatcher, hệ thống có thể bảo vệ dữ liệu và hành động một cách nhất quán.
-
+RBAC fits role-based permission management; ABAC expresses attribute-based conditions; ReBAC checks relationships; capabilities grant narrow authority for an operation or resource. Models can be combined, provided default deny, fail-safe behavior, scoping, and combining rules are explicit. Policies must be versioned, reviewed, audited, and tested across both permitted and denied paths. When authorization is enforced across the runtime, data layer, and DSL operation dispatcher, the system can protect data and actions consistently.

@@ -1,84 +1,84 @@
-# Ngăn gửi lặp và phân biệt với kiểm soát thao tác lũy đẳng
+# Preventing Duplicate Submissions and Distinguishing from Idempotent Operation Control
 
-Hãy tưởng tượng người dùng đặt một đơn hàng trên trang web. Họ nhấn **Đặt hàng**, nhưng trang chưa phản hồi ngay nên nhấn thêm lần nữa. Trình duyệt có thể gửi hai request `POST`; nếu máy chủ xử lý cả hai như hai yêu cầu độc lập, hệ thống có thể tạo hai đơn hàng. Một tình huống khác là máy chủ đã tạo đơn hàng nhưng response bị mất trên đường truyền. Người dùng, SDK hoặc client có thể gửi lại request, và máy chủ có thể tạo thêm một đơn hàng nữa.
+Imagine a user placing an order on a website. They click **Place Order**, yet the page does not respond immediately, so they click again. The browser may send two `POST` requests; if the server treats both as independent requests, the system may create two orders. Another scenario is that the server already created the order, yet the response was lost in transit. The user, SDK, or client may retry the request, and the server may create yet another order.
 
-Hai tình huống này liên quan đến cùng một vấn đề nhưng cần các lớp giải quyết khác nhau. Giao diện có thể **ngăn người dùng gửi lặp ngoài ý muốn** bằng cách khóa nút sau lần gửi đầu. Máy chủ có thể **bảo đảm một thao tác lặp lại không tạo thêm hiệu ứng** bằng cách thiết kế hành động lũy đẳng hoặc dùng khóa idempotency. Hai cơ chế hỗ trợ nhau, nhưng không thay thế nhau.
+These two scenarios relate to the same problem but require different layers of defense. The UI can **prevent unintended duplicate user submissions** by disabling the button after the first click. The server can **ensure a repeated operation produces no extra effect** by designing idempotent actions or using idempotency keys. These two mechanisms complement each other, but neither replaces the other.
 
-Trong MVC, View quản lý phản hồi tương tác; Controller tiếp nhận request và kiểm tra hợp đồng; Service điều phối hành động; Model bảo vệ quy tắc nghiệp vụ; Repository và cơ sở dữ liệu giúp bảo đảm tính nhất quán khi nhiều request đến đồng thời. Bài học này phân biệt các trách nhiệm đó và hướng dẫn chọn giải pháp phù hợp cho biểu mẫu HTML và API.
+In MVC, the View manages interaction feedback; the Controller receives requests and validates the contract; the Service orchestrates the action; the Model guards business rules; the Repository and database help ensure consistency under concurrent requests. This lesson separates those responsibilities and guides you in choosing the right solution for HTML forms and APIs.
 
-## 1. Hai khái niệm cần phân biệt
+## 1. Two Concepts to Distinguish
 
-### Ngăn gửi lặp ở giao diện
+### Duplicate Submission Prevention in the UI
 
-Ngăn gửi lặp (duplicate submission prevention) là cách hạn chế một thao tác bị gửi nhiều lần do người dùng nhấn nút liên tiếp, nhấn Enter nhiều lần hoặc tương tác trong lúc request trước chưa hoàn tất.
+Duplicate submission prevention limits an action from being submitted multiple times due to rapid clicks, repeated Enter presses, or interaction while a prior request is still in flight.
 
-Ví dụ, sau khi người dùng gửi form, View chuyển nút sang trạng thái **Đang gửi...** và vô hiệu hóa nút. Điều này cải thiện trải nghiệm, tránh thao tác lặp vô ý và cho người dùng biết ứng dụng đang xử lý.
+For example, once the user submits a form, the View transitions the button to a **Submitting...** state and disables it. This improves UX, prevents accidental repeated clicks, and signals that the application is processing.
 
-Đây là biện pháp ở phía client. Nó không ngăn được mọi request trùng lặp: người dùng có thể mở nhiều tab, gửi request bằng công cụ khác, trình duyệt hoặc proxy có thể retry, hay một request có thể được gửi lại sau khi mất response.
+This is a client-side measure. It cannot stop all duplicate requests: users can open multiple tabs, send requests with other tools, browsers or proxies may retry, or a request may be resent after a lost response.
 
-### Tính lũy đẳng của thao tác
+### Idempotency of an Operation
 
-Một thao tác có tính **idempotent** khi thực hiện cùng một yêu cầu nhiều lần tạo ra hiệu lực nghiệp vụ tương đương với thực hiện một lần. Có thể biểu diễn đơn giản bằng trạng thái:
+An operation is **idempotent** when executing the same request multiple times produces the same business effect as executing it once. It can be expressed simply in terms of state:
 
 \[
 f(f(s)) = f(s)
 \]
 
-Trong đó `s` là trạng thái ban đầu và `f` là thao tác. Sau lần đầu, các lần lặp không làm thay đổi hiệu lực cuối cùng của thao tác đó.
+Where `s` is the initial state and `f` is the operation. After the first execution, subsequent repetitions do not further alter the final effect of that operation.
 
-Ví dụ, đặt trạng thái yêu thích của một tài nguyên thành `true` là lũy đẳng: gọi nhiều lần vẫn cho kết quả yêu thích. Ngược lại, thao tác **đảo trạng thái yêu thích** không lũy đẳng: gọi lần đầu bật, lần thứ hai lại tắt.
+For example, setting a resource's favorite status to `true` is idempotent: calling it repeatedly still leaves it favorited. Conversely, **toggling** favorite status is not idempotent: the first call turns it on, and the second turns it off.
 
-Tính lũy đẳng nói về hiệu lực của thao tác. Nó không bắt buộc mọi response phải giống hệt nhau. Ví dụ, request `DELETE` đầu tiên có thể trả `204`, request tiếp theo có thể trả `404`, nhưng hiệu lực cuối cùng vẫn là tài nguyên đã bị xóa.
+Idempotency refers to the effect of the operation. It does not require every response to be identical. For instance, the first `DELETE` request may return `204`, and a subsequent one may return `404`, yet the final effect remains that the resource is deleted.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Tiêu chí | Ngăn gửi lặp | Tính lũy đẳng |
+| Criterion | Duplicate Submission Prevention | Idempotency |
 |---|---|---|
-| Mục tiêu | Hạn chế người dùng kích hoạt nhiều lần | Bảo đảm request lặp không tạo thêm hiệu lực nghiệp vụ |
-| Vị trí chính | View hoặc client controller | Hợp đồng API, Service, Model và tầng lưu trữ |
-| Cách làm | Khóa nút, trạng thái pending, chống submit lần hai | Thiết kế hành động lũy đẳng hoặc dùng idempotency key |
-| Có chống được retry từ mạng hay client khác? | Không bảo đảm | Có, nếu server triển khai đúng cơ chế |
-| Có cần khi nào? | Form hoặc thao tác dễ bị kích hoạt liên tiếp | Thao tác mà gửi lại có thể tạo bản ghi, thanh toán hoặc side effect trùng |
+| Goal | Limit the user from triggering an action multiple times | Ensure repeated requests create no additional business effect |
+| Primary location | View or client controller | API contract, Service, Model, and storage layer |
+| Approach | Disabling button, pending state, blocking second submit | Designing idempotent actions or using an idempotency key |
+| Stops network retries or other clients? | Not guaranteed | Yes, if the server implements the mechanism properly |
+| When needed? | Forms or actions prone to rapid repeated triggers | Operations where resending could create duplicate records, payments, or side effects |
 
-Một giao diện tốt nên ngăn gửi lặp để người dùng dễ thao tác. Một hệ thống đáng tin cậy còn phải xử lý request lặp ở phía server, đặc biệt với thao tác tạo đơn hàng, đặt chỗ, thanh toán hoặc phát hành lệnh có tác động bên ngoài.
+A good UI should prevent duplicate submissions for usability. A reliable system must also handle repeated requests on the server, especially for order creation, bookings, payments, or commands with external side effects.
 
-## 2. Request có thể bị gửi lặp từ đâu?
+## 2. Where Can Duplicate Requests Come From?
 
-Không phải mọi request trùng đều xuất phát từ việc người dùng nhấn nút hai lần.
+Not all duplicate requests come from a user clicking a button twice.
 
-- **Double click:** người dùng nhấn liên tiếp vì không thấy phản hồi ngay.
-- **Nhấn Enter nhiều lần:** form nhận nhiều sự kiện submit.
-- **Nhiều tab:** cùng một biểu mẫu được mở ở nhiều tab và gửi gần như đồng thời.
-- **Refresh hoặc quay lại:** trình duyệt hỏi gửi lại form hoặc người dùng lặp lại thao tác.
-- **Timeout:** client không nhận được response và không biết máy chủ đã xử lý hay chưa.
-- **Retry tự động:** SDK, gateway hoặc proxy được cấu hình retry; job worker cũng có thể gửi lại thông điệp sau lỗi tạm thời.
-- **Thông điệp được giao lại:** hệ thống message có thể giao cùng một sự kiện nhiều lần.
-- **Request đồng thời:** hai request giống nhau đến server trước khi request đầu tiên kịp lưu kết quả.
+- **Double click:** the user clicks repeatedly when immediate feedback is absent.
+- **Repeated Enter presses:** the form receives multiple submit events.
+- **Multiple tabs:** the same form is open in multiple tabs and submitted nearly simultaneously.
+- **Refresh or Back navigation:** the browser prompts to resubmit the form or the user repeats the action.
+- **Timeout:** the client receives no response and cannot tell whether the server processed the request.
+- **Automatic retries:** SDKs, gateways, or proxies configured to retry; job workers may also redeliver messages after transient errors.
+- **Message redelivery:** messaging systems may deliver the same event multiple times.
+- **Concurrent requests:** two identical requests arrive at the server before the first finishes persisting its result.
 
-Vì vậy, chỉ kiểm tra một biến `isSubmitting` trong JavaScript không thể bảo đảm dữ liệu không bị tạo trùng. Biến đó chỉ tồn tại trong một instance giao diện và không phối hợp được giữa các tab, thiết bị hoặc tiến trình server.
+Therefore, merely checking an `isSubmitting` variable in JavaScript cannot guarantee data will not be duplicated. That variable exists only within one UI instance and cannot coordinate across tabs, devices, or server processes.
 
-## 3. Trách nhiệm của từng lớp MVC
+## 3. Responsibilities of Each MVC Layer
 
-Mỗi lớp xử lý một phần khác nhau của vấn đề:
+Each layer addresses a different part of the problem:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| View | Hiển thị trạng thái đang gửi, vô hiệu hóa điều khiển và báo kết quả |
-| Client Controller | Chặn sự kiện submit lặp trong cùng màn hình, quản lý request đang chờ |
-| Web Controller | Nhận request, xác thực dữ liệu, danh tính và chuyển yêu cầu đến ca sử dụng |
-| Application Service | Áp dụng chính sách idempotency, điều phối transaction và nghiệp vụ |
-| Domain Model | Bảo vệ quy tắc trạng thái, ví dụ một đơn hàng không thể được xác nhận hai lần theo hai hiệu lực khác nhau |
-| Repository / Database | Lưu dấu vết khóa idempotency, áp dụng unique constraint và bảo vệ cập nhật đồng thời |
-| Tích hợp ngoài | Dùng khóa idempotency hoặc cơ chế chống trùng của nhà cung cấp khi gọi dịch vụ bên ngoài |
+| View | Display submitting state, disable controls, and report outcomes |
+| Client Controller | Block repeated submit events within the same screen, manage in-flight requests |
+| Web Controller | Receive requests, validate data and identity, and forward commands to use cases |
+| Application Service | Enforce idempotency policies, coordinate transactions and business logic |
+| Domain Model | Guard state rules, e.g., an order cannot be confirmed twice with distinct effects |
+| Repository / Database | Persist idempotency key records, enforce unique constraints, and protect concurrent updates |
+| External integrations | Pass idempotency keys or deduplication mechanisms to external providers |
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> V[View: khóa nút / trạng thái pending]
-    V --> C[Controller phía client]
+    U[User] --> V[View: disable button / pending state]
+    V --> C[Client-side Controller]
     C -->|HTTP request| W[Web Controller]
     W --> S[Application Service]
-    S --> I[Kiểm tra idempotency]
-    I --> M[Model / quy tắc nghiệp vụ]
+    S --> I[Idempotency check]
+    I --> M[Model / business rules]
     M --> R[Repository / Database]
     R --> S
     S --> W
@@ -86,21 +86,21 @@ flowchart LR
     C --> V
 ```
 
-Không nên dồn toàn bộ cơ chế vào View hoặc Controller. View cải thiện tương tác; Service và tầng lưu trữ xử lý các tình huống request trùng thực sự có thể xảy ra trong môi trường phân tán.
+Do not push the entire mechanism into the View or Controller. The View improves interaction; the Service and storage layer handle real duplicate requests that arise in distributed environments.
 
-## 4. Ngăn gửi lặp trong biểu mẫu HTML
+## 4. Preventing Duplicate Submissions in HTML Forms
 
-Với form HTML thông thường, có thể lắng nghe sự kiện `submit`. Khi form được gửi hợp lệ lần đầu, đánh dấu đang gửi và khóa nút. Sự kiện submit bao phủ cả nhấn nút lẫn nhấn Enter trong form.
+For standard HTML forms, listen to the `submit` event. When the form is validly submitted for the first time, mark it as submitting and disable the button. The `submit` event covers both button clicks and pressing Enter inside the form.
 
 ```html
 <form id="create-order-form" method="post" action="/orders">
     <input type="hidden" name="productId" value="42">
-    <label for="quantity">Số lượng</label>
+    <label for="quantity">Quantity</label>
     <input id="quantity" name="quantity" type="number" min="1" value="2">
-    <label for="customer-note">Ghi chú</label>
+    <label for="customer-note">Note</label>
     <textarea id="customer-note" name="note"></textarea>
 
-    <button type="submit" data-submit-button>Đặt hàng</button>
+    <button type="submit" data-submit-button>Place Order</button>
 </form>
 
 <script>
@@ -116,22 +116,22 @@ Với form HTML thông thường, có thể lắng nghe sự kiện `submit`. Kh
 
         submitting = true;
         submitButton.disabled = true;
-        submitButton.textContent = "Đang gửi...";
+        submitButton.textContent = "Submitting...";
     });
 </script>
 ```
 
-Trình duyệt vẫn thực hiện lần submit đầu tiên theo cơ chế HTML bình thường. Nếu một submit tiếp theo xảy ra trong cùng instance trang, handler ngăn request thứ hai. Kiểm tra hợp lệ HTML xảy ra trước sự kiện submit, nên form không hợp lệ sẽ không bị khóa bởi đoạn mã này.
+The browser still performs the first submission using standard HTML behavior. If a subsequent submit happens within the same page instance, the handler blocks the second request. HTML constraint validation runs before the `submit` event, so invalid forms are not locked by this snippet.
 
-Đây là biện pháp trải nghiệm, không phải bảo đảm phía server. Nếu trang bị tải lại, mở tab khác hoặc request được gửi trực tiếp, biến `submitting` không có tác dụng. Với form có JavaScript xử lý lỗi mà không tải lại trang, cần mở khóa nút khi request thất bại để người dùng có thể sửa hoặc thử lại.
+This is a UX measure, not a server-side guarantee. If the page is reloaded, another tab is opened, or requests are sent directly, the `submitting` variable has no effect. For forms where JavaScript handles errors without reloading the page, re-enable the button when the request fails so the user can edit or retry.
 
-### Khi dùng fetch hoặc AJAX
+### When Using Fetch or AJAX
 
-Nếu client tự gửi request, có thể dùng một cờ pending để chặn submit đồng thời và dùng `finally` để dọn trạng thái:
+When the client sends requests manually, use a pending flag to block concurrent submissions and `finally` to clean up state:
 
 ```javascript
 let submitting = false;
-// Giữ nguyên khóa này khi retry cùng một đơn hàng và cùng payload.
+// Keep this key unchanged when retrying the same order with the same payload.
 let currentAttemptKey = crypto.randomUUID();
 
 async function submitOrder(form) {
@@ -161,13 +161,13 @@ async function submitOrder(form) {
         });
 
         if (!response.ok) {
-            throw new Error("Không thể gửi đơn hàng.");
+            throw new Error("Could not submit order.");
         }
 
         const result = await response.json();
         succeeded = true;
         showOrderCreated(result);
-        setSubmitButtonLabel("Đã đặt hàng");
+        setSubmitButtonLabel("Order Placed");
     } catch (error) {
         showError(error.message);
     } finally {
@@ -180,80 +180,80 @@ async function submitOrder(form) {
 }
 ```
 
-Đoạn mã minh họa luồng client; các hàm `setSubmitButtonDisabled`, `showSubmittingState`, `showOrderCreated`, `setSubmitButtonLabel` và `showError` là helper giao diện cần được ứng dụng định nghĩa. Ví dụ AJAX chuyển dữ liệu form thành JSON và gọi endpoint API `/api/orders`; form HTML gửi trực tiếp vẫn có thể dùng endpoint `/orders` riêng. Ứng dụng thực tế cần gửi CSRF token theo cơ chế đang dùng và xử lý response lỗi có cấu trúc. Khi thành công, nút tiếp tục bị khóa cho đến khi giao diện bắt đầu một đơn hàng mới. Khi thất bại hoặc timeout, client có thể thử lại với cùng khóa và cùng payload. Nếu người dùng sửa dữ liệu để tạo một ý định khác, cần tạo khóa mới theo chính sách của API. `finally` dọn trạng thái pending khi thao tác chưa thành công, nhưng nó không cho biết server đã thực hiện thao tác hay chưa.
+This snippet illustrates the client flow; `setSubmitButtonDisabled`, `showSubmittingState`, `showOrderCreated`, `setSubmitButtonLabel`, and `showError` are UI helpers the application defines. The AJAX example converts form data to JSON and calls the `/api/orders` API endpoint; direct HTML form submissions can still use a separate `/orders` endpoint. Real applications must send CSRF tokens according to their security setup and handle structured error responses. On success, the button stays disabled until the UI begins a new order. On failure or timeout, the client can retry with the same key and same payload. If the user edits data to form a different intent, generate a new key per the API policy. `finally` clears the pending state when an operation has not succeeded, though it does not tell you whether the server executed the operation.
 
-### Khóa nút không được làm mất khả năng truy cập
+### Disabling Buttons Without Breaking Accessibility
 
-- Dùng phần tử `button` thực sự và thuộc tính `disabled` khi thao tác đang chạy.
-- Hiển thị trạng thái bằng văn bản như “Đang gửi...” thay vì chỉ đổi màu.
-- Dùng vùng `role="status"` hoặc thông báo phù hợp để công nghệ hỗ trợ nhận biết tiến trình.
-- Không khóa các trường cần thiết trước khi trình duyệt thu thập dữ liệu form theo cách làm mất dữ liệu.
-- Khi request thất bại và người dùng có thể thử lại, khôi phục nút và giữ dữ liệu đã nhập.
+- Use an actual `<button>` element and the `disabled` attribute while processing.
+- Communicate status via text such as "Submitting..." rather than color alone.
+- Use a `role="status"` region or appropriate announcement so assistive technologies recognize progress.
+- Do not disable required form inputs before the browser collects form data in a way that drops fields.
+- When a request fails and the user can retry, restore the button and keep entered data.
 
-## 5. Post/Redirect/Get giúp gì và không giải quyết điều gì?
+## 5. What Post/Redirect/Get Helps With—and What It Does Not Solve
 
-Với ứng dụng kết xuất HTML, mẫu **Post/Redirect/Get (PRG)** thường được dùng sau khi xử lý form thành công:
+In HTML-rendering applications, the **Post/Redirect/Get (PRG)** pattern is commonly used after processing a form successfully:
 
-1. Trình duyệt gửi `POST /orders`.
-2. Server tạo đơn hàng thành công.
-3. Server trả redirect, thường dùng `303 See Other` để yêu cầu trình duyệt gửi `GET` đến trang kết quả.
-4. Trình duyệt gửi `GET /orders/123` và hiển thị đơn hàng.
+1. Browser sends `POST /orders`.
+2. Server creates the order successfully.
+3. Server returns a redirect, often `303 See Other`, instructing the browser to `GET` the result page.
+4. Browser sends `GET /orders/123` and displays the order.
 
-Sau khi redirect, người dùng refresh trang kết quả sẽ tải lại `GET`, không gửi lại form `POST` vừa thực hiện. PRG giảm nguy cơ gửi lại form do refresh.
+After redirecting, refreshing the result page reloads the `GET` rather than resubmitting the previous `POST` form. PRG reduces duplicate submissions caused by page refreshes.
 
-PRG không ngăn được hai lần nhấn trước khi redirect được nhận, hai tab gửi cùng form hoặc client retry sau khi mất response. Nếu request `POST` thứ nhất đã tạo đơn hàng nhưng response redirect bị mất, client có thể gửi lại `POST` và tạo đơn hàng thứ hai. Vì vậy, PRG và idempotency giải quyết hai lớp vấn đề khác nhau.
+PRG does not prevent two clicks before the redirect arrives, two tabs submitting the same form, or client retries after a lost response. If the first `POST` created an order yet the redirect response was lost, the client may resend `POST` and create a second order. Hence, PRG and idempotency solve two different layers of the problem.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant C as Controller
     participant S as Service
     participant DB as Database
 
-    U->>B: Gửi form
+    U->>B: Submit form
     B->>C: POST /orders
     C->>S: createOrder(command)
-    S->>DB: Tạo đơn hàng
+    S->>DB: Create order
     DB-->>S: orderId = 123
-    S-->>C: Kết quả tạo thành công
+    S-->>C: Creation succeeded
     C-->>B: 303 Location: /orders/123
     B->>C: GET /orders/123
     C-->>B: 200 HTML
-    B-->>U: Hiển thị đơn hàng
+    B-->>U: Display order
 ```
 
-## 6. Hiểu tính idempotent trong HTTP
+## 6. Understanding Idempotency in HTTP
 
-HTTP định nghĩa một số method có ngữ nghĩa idempotent. Theo ngữ nghĩa giao thức, gửi cùng một request một lần hay nhiều lần có cùng hiệu lực dự kiến trên server.
+HTTP defines idempotent semantics for certain methods. By protocol semantics, sending the same request once or multiple times has the same intended server-side effect.
 
-| Method | Ngữ nghĩa thường dùng | Ví dụ |
+| Method | Typical Semantics | Example |
 |---|---|---|
-| `GET` | Safe và idempotent; dùng để đọc | `GET /orders/123` |
-| `PUT` | Idempotent; đặt biểu diễn tài nguyên theo nội dung gửi | `PUT /users/7/preferences` với `emailNotifications: true` |
-| `DELETE` | Idempotent; yêu cầu tài nguyên ở trạng thái đã xóa | `DELETE /orders/123` |
-| `POST` | Không mặc nhiên idempotent; thường tạo tài nguyên hoặc thực hiện command | `POST /orders` |
-| `PATCH` | Tùy semantics của patch; không mặc nhiên idempotent | Tăng số lượng thêm 1 không idempotent; đặt mô tả thành một giá trị cố định có thể idempotent |
+| `GET` | Safe and idempotent; used for reads | `GET /orders/123` |
+| `PUT` | Idempotent; sets resource representation to submitted content | `PUT /users/7/preferences` with `emailNotifications: true` |
+| `DELETE` | Idempotent; ensures resource is in deleted state | `DELETE /orders/123` |
+| `POST` | Not inherently idempotent; typically creates resources or executes commands | `POST /orders` |
+| `PATCH` | Depends on patch semantics; not inherently idempotent | Incrementing quantity by 1 is non-idempotent; setting description to a fixed value can be idempotent |
 
-Điểm quan trọng là **idempotency thuộc ngữ nghĩa hành động**, không chỉ do tên HTTP method quyết định. Một endpoint `POST /tasks/42/complete` có thể được thiết kế để gọi lại vẫn giữ công việc ở trạng thái hoàn thành và không phát sinh hiệu ứng phụ lần nữa. Ngược lại, một endpoint `PUT` được cài đặt sai, mỗi lần gọi lại đều gửi email mới, có thể không có hiệu lực tổng thể lũy đẳng.
+Crucially, **idempotency belongs to action semantics**, not merely the HTTP method name. A `POST /tasks/42/complete` endpoint can be designed so repeated calls keep the task completed without triggering side effects again. Conversely, a poorly implemented `PUT` endpoint that sends a new email on every call fails to achieve an overall idempotent effect.
 
-`GET` phải không được dùng để tạo thay đổi nghiệp vụ. Việc đọc có thể ghi log hoặc cập nhật telemetry nội bộ, nhưng không được khiến một request đọc tài nguyên vô tình đặt hàng, thanh toán hay thay đổi trạng thái nghiệp vụ.
+`GET` must never cause business state mutations. Reading may write logs or update internal telemetry, but a read request must never accidentally place an order, charge a payment, or alter business state.
 
-## 7. Thiết kế hành động lũy đẳng ngay từ nghiệp vụ
+## 7. Designing Idempotent Actions from Business Semantics
 
-Khi có thể, hãy thiết kế command theo hướng **đặt trạng thái mong muốn** thay vì **đảo trạng thái** hoặc **tăng thêm hiệu lực**.
+Whenever possible, design commands around **setting a target state** rather than **toggling state** or **incrementing effects**.
 
-Ví dụ với mục yêu thích:
+Example with favorites:
 
-| Thiết kế | Request lặp | Có lũy đẳng không? |
+| Design | Repeated Requests | Idempotent? |
 |---|---|---|
-| `POST /favorites/toggle` | Bật rồi tắt | Không |
-| `PUT /favorites/42` với ý nghĩa đặt là yêu thích | Luôn ở trạng thái yêu thích | Có |
-| `DELETE /favorites/42` với ý nghĩa bỏ yêu thích | Luôn ở trạng thái không yêu thích | Có |
+| `POST /favorites/toggle` | Turns on then off | No |
+| `PUT /favorites/42` meaning mark as favorite | Always remains favorited | Yes |
+| `DELETE /favorites/42` meaning remove favorite | Always remains unfavorited | Yes |
 
-Với công việc, command `completeTask(42)` có thể được thiết kế để nếu công việc đã hoàn thành thì trả lại kết quả hiện tại mà không thay đổi trạng thái lần nữa. Tuy nhiên, cần kiểm tra cả side effect như phát sự kiện, gửi email hoặc tạo lịch sử. Nếu mỗi lần gọi lại đều phát thông báo “công việc đã hoàn thành”, trạng thái có thể không đổi nhưng hiệu ứng tổng thể vẫn bị lặp.
+For tasks, `completeTask(42)` can be designed so that if the task is already completed, it returns the current result without changing state again. However, check side effects such as publishing events, sending emails, or creating history entries. If every repeated call emits a "task completed" notification, state may stay unchanged while overall side effects repeat.
 
-Ví dụ logic nghiệp vụ minh họa:
+Illustrative business logic:
 
 ```java
 public CompletionResult complete(Instant completedAt) {
@@ -271,13 +271,13 @@ public CompletionResult complete(Instant completedAt) {
 }
 ```
 
-Service chỉ phát sự kiện hoàn thành khi kết quả cho biết chuyển trạng thái thực sự vừa diễn ra. Nếu thao tác được retry sau khi commit, lần gọi sau không phát lại sự kiện nghiệp vụ. Trong hệ thống có nhiều tiến trình hoặc side effect, cần bảo đảm việc lưu trạng thái và ghi nhận sự kiện nhất quán, ví dụ bằng transactional outbox.
+The Service emits a completion event only when the result indicates a state transition actually just occurred. If the operation is retried after committing, the later call does not re-emit the business event. In systems with multiple processes or side effects, ensure state persistence and event recording stay consistent, for example via a transactional outbox.
 
-## 8. Idempotency key cho request có thể được retry
+## 8. Idempotency Keys for Retryable Requests
 
-Với hành động `POST` tạo tài nguyên hoặc gây tác động không nên lặp, client có thể gửi một **idempotency key**. Đây là mã duy nhất đại diện cho một ý định thao tác cụ thể.
+For `POST` actions that create resources or cause non-repeatable effects, clients can send an **idempotency key**—a unique identifier representing one specific operational intent.
 
-Ví dụ:
+Example:
 
 ```http
 POST /api/orders
@@ -290,54 +290,54 @@ Content-Type: application/json
 }
 ```
 
-Nếu client không nhận được response và cần thử lại cùng thao tác, nó gửi lại cùng `Idempotency-Key` và cùng dữ liệu. Server nhận ra đây là cùng một ý định và trả kết quả đã ghi nhận thay vì tạo thêm đơn hàng.
+If the client receives no response and must retry the same operation, it resends the same `Idempotency-Key` and payload. The server recognizes the same intent and returns the recorded result instead of creating another order.
 
-Nếu người dùng chủ động tạo một đơn hàng mới, client phải tạo khóa mới. Không dùng lại một khóa cố định cho mọi thao tác hoặc tạo khóa mới ở mỗi lần retry.
+If the user intentionally creates a brand-new order, the client must generate a new key. Never reuse one fixed key for all operations or generate a fresh key on every retry.
 
-Idempotency key nhận diện **cùng một ý định khi client gửi lại cùng khóa**. Nó không tự nhận ra hai request có khóa khác nhau nhưng tình cờ mang cùng payload là cùng một ý định. Nếu nghiệp vụ cấm tạo hai đặt chỗ cho cùng một người và cùng một suất, cần thêm ràng buộc duy nhất theo khóa nghiệp vụ, chẳng hạn `UNIQUE(user_id, event_slot_id)`. Tương tự, nếu nhiều tab phải cùng đại diện cho một thao tác đang chờ, ứng dụng cần chia sẻ khóa của thao tác đó hoặc dựa vào bất biến nghiệp vụ ở server.
+An idempotency key identifies **the same intent when the client resends the same key**. It does not automatically detect that two requests with different keys yet identical payloads represent the same intent. If business rules forbid two bookings for the same person and time slot, add a business-key unique constraint such as `UNIQUE(user_id, event_slot_id)`. Likewise, if multiple tabs must represent a single pending operation, the app must share that operation's key or rely on server-side business invariants.
 
-### Vòng đời của khóa
+### Lifecycle of a Key
 
-1. Client tạo khóa khi người dùng bắt đầu một ý định mới, thường bằng UUID đủ khó đoán.
-2. Client giữ khóa cùng dữ liệu thao tác trong suốt thời gian chờ kết quả.
-3. Server nhận khóa, xác định phạm vi và kiểm tra request đã được xử lý chưa.
-4. Nếu chưa có, server ghi nhận quyền xử lý khóa và thực hiện nghiệp vụ.
-5. Server lưu kết quả cuối cùng gắn với khóa.
-6. Nếu request cùng khóa được gửi lại, server trả kết quả đã lưu hoặc phản hồi trạng thái đang xử lý theo hợp đồng.
-7. Khi thao tác mới được bắt đầu, client dùng khóa mới.
+1. The client generates a key when the user starts a new intent, typically a sufficiently unpredictable UUID.
+2. The client keeps the key alongside the operation payload while awaiting the result.
+3. The server receives the key, determines its scope, and checks whether the request was already processed.
+4. If absent, the server claims the key and executes the business logic.
+5. The server saves the final result bound to the key.
+6. If a request with the same key arrives again, the server returns the stored result or a "processing" response per contract.
+7. When a new operation starts, the client uses a new key.
 
-Nếu giao diện cho phép khôi phục thao tác sau khi refresh hoặc mở lại trang, cần lưu khóa cùng bản nháp của chính thao tác đó, chẳng hạn trong session state hoặc draft phía server. Chỉ xóa khóa khi biết thao tác đã hoàn tất hoặc người dùng bắt đầu một ý định mới. Không dùng lại khóa của bản nháp cũ cho một đơn hàng khác.
+If the UI supports resuming an operation after a refresh or page reopen, store the key with that specific operation's draft—for example in session state or a server-side draft. Clear the key only once the operation finishes or the user starts a new intent. Never reuse an old draft's key for a different order.
 
-### Phạm vi của khóa
+### Scope of a Key
 
-Khóa nên được định danh trong một phạm vi đủ rõ, thường gồm:
+Keys should be scoped unambiguously, typically by:
 
-- Người dùng hoặc tenant đã xác thực.
-- Hành động hoặc endpoint, có thể kèm HTTP method.
-- Giá trị idempotency key do client gửi.
+- Authenticated user or tenant.
+- Action or endpoint, optionally including HTTP method.
+- Idempotency key value sent by the client.
 
-Không nên chỉ tra cứu một chuỗi khóa toàn cục mà không giới hạn người dùng và hành động. Phạm vi giúp tránh va chạm giữa các client và ngăn một người dùng nhận lại kết quả của người khác.
+Do not look up a key string globally without scoping by user and action. Scoping prevents collisions across clients and prevents one user from replaying another user's results.
 
-## 9. Quy tắc server khi nhận request trùng khóa
+## 9. Server Rules When Receiving Duplicate Keys
 
-Server cần định nghĩa rõ cách phản hồi cho các trường hợp sau:
+The server must define clear responses for each case:
 
-| Trường hợp | Cách xử lý thường dùng |
+| Case | Typical Handling |
 |---|---|
-| Khóa chưa tồn tại | Ghi nhận khóa và xử lý thao tác |
-| Cùng khóa, cùng nội dung, thao tác đã hoàn tất | Trả lại status, body và các header kết quả quan trọng đã lưu |
-| Cùng khóa, cùng nội dung, thao tác đang chạy | Chờ kết quả hoặc trả trạng thái “đang xử lý” theo hợp đồng |
-| Cùng khóa nhưng nội dung request khác | Từ chối, thường bằng `409 Conflict` |
-| Khóa hết thời hạn lưu | Xử lý theo chính sách hết hạn đã công bố; không giả định khóa cũ luôn còn hiệu lực |
-| Request không được xác thực hoặc không có quyền | Từ chối theo chính sách bảo mật; không tiết lộ dữ liệu của khóa thuộc người khác |
+| Key does not exist yet | Record key and process operation |
+| Same key, same payload, operation completed | Replay saved status, body, and key response headers |
+| Same key, same payload, operation in flight | Wait for completion or return an "in progress" response per contract |
+| Same key but different request payload | Reject, typically with `409 Conflict` |
+| Key retention expired | Handle per published expiration policy; do not assume old keys live forever |
+| Request unauthenticated or unauthorized | Reject per security policy; never leak data of another user's key |
 
-Để phát hiện cùng khóa nhưng khác nội dung, server có thể lưu **request fingerprint**: dấu vân tay được tính từ method, endpoint và biểu diễn dữ liệu đã chuẩn hóa. Không nên hash trực tiếp JSON thô nếu thứ tự field hoặc cách biểu diễn tương đương có thể khác nhau; hãy dùng dạng chuẩn hóa hoặc command đã parse.
+To detect same key with differing payload, the server can store a **request fingerprint** computed from method, endpoint, and normalized data representation. Do not hash raw JSON directly if field ordering or equivalent formatting may differ; hash a canonicalized representation or parsed command.
 
-Nếu client gửi lại cùng khóa với payload khác, không được âm thầm trả kết quả cũ hoặc thực hiện payload mới. Hãy trả lỗi xung đột để client nhận ra đã sử dụng sai khóa.
+If a client resends the same key with a different payload, never silently return the old result or execute the new payload. Return a conflict error so the client realizes it misused the key.
 
-## 10. Lưu idempotency record an toàn khi có request đồng thời
+## 10. Safely Storing Idempotency Records Under Concurrency
 
-Một cách triển khai phổ biến là lưu bản ghi idempotency trong cơ sở dữ liệu. Bảng minh họa:
+A common implementation stores idempotency records in the database. Illustrative table:
 
 ```sql
 CREATE TABLE idempotency_record (
@@ -355,37 +355,37 @@ CREATE TABLE idempotency_record (
 );
 ```
 
-Đây là DDL minh họa; kiểu dữ liệu JSON, cú pháp timestamp, độ dài cột và chiến lược khóa cần điều chỉnh theo hệ quản trị cơ sở dữ liệu. Khóa chính hoặc unique constraint là thiết yếu để hai request đồng thời không cùng chiếm một khóa.
+This is illustrative DDL; JSON types, timestamp syntax, column lengths, and locking strategies should fit your database engine. A primary key or unique constraint is essential so two concurrent requests cannot both claim the same key.
 
-Một quy trình xử lý khái quát:
+General processing flow:
 
-1. Xác thực người dùng, kiểm tra quyền và xác thực cấu trúc request.
-2. Tạo fingerprint từ command đã chuẩn hóa.
-3. Thử chèn bản ghi với khóa và trạng thái `IN_PROGRESS` bằng thao tác có unique constraint.
-4. Nếu chèn thành công, tiến hành nghiệp vụ trong transaction phù hợp.
-5. Lưu thay đổi nghiệp vụ và kết quả idempotency thành `COMPLETED` trong cùng transaction khi cả hai cùng nằm trong một cơ sở dữ liệu.
-6. Nếu chèn thất bại vì khóa đã tồn tại, đọc bản ghi hiện tại và so sánh fingerprint.
-7. Nếu fingerprint khác, trả xung đột. Nếu cùng và đã hoàn tất, trả kết quả đã lưu. Nếu đang xử lý, chờ hoặc trả trạng thái đang xử lý theo hợp đồng.
+1. Authenticate user, check permissions, and validate request structure.
+2. Compute fingerprint from normalized command.
+3. Attempt to insert a record with the key and `IN_PROGRESS` state using an operation guarded by a unique constraint.
+4. If insertion succeeds, run business logic inside an appropriate transaction.
+5. Save business changes and update the idempotency record to `COMPLETED` in the same transaction when both live in the same database.
+6. If insertion fails because the key already exists, read the existing record and compare fingerprints.
+7. If fingerprints differ, return a conflict error. If identical and completed, return the stored result. If still in progress, wait or return an in-progress status per contract.
 
-Không nên chỉ làm theo kiểu “kiểm tra khóa chưa tồn tại rồi mới insert” mà không có unique constraint hoặc cơ chế đồng bộ. Hai request có thể cùng kiểm tra thấy chưa tồn tại rồi cùng thực hiện nghiệp vụ. Việc chiếm khóa phải nguyên tử.
+Do not implement a naive "check key absent then insert" without a unique constraint or synchronization. Two requests can both observe absence and both execute the business logic. Claiming the key must be atomic.
 
-Unique constraint trên idempotency key ngăn hai request dùng **cùng khóa** cùng thực hiện. Nó không thay thế unique constraint cho quy tắc nghiệp vụ. Nếu hai request có hai khóa khác nhau nhưng vi phạm cùng một điều kiện miền, Service và cơ sở dữ liệu vẫn phải bảo vệ điều kiện đó bằng kiểm tra hoặc ràng buộc riêng.
+A unique constraint on the idempotency key prevents two requests with the **same key** from executing together. It does not replace unique constraints for business rules. If two requests have different keys yet violate the same domain condition, the Service and database must still guard that condition with separate checks or constraints.
 
-Khi bản ghi khóa và thay đổi nghiệp vụ nằm trong cùng một transaction, request cạnh tranh thường phải chờ transaction đầu commit hoặc rollback; sau đó nó đọc được kết quả hoàn tất hoặc có thể giành quyền xử lý. Nếu muốn commit riêng trạng thái `IN_PROGRESS` để request thứ hai đọc được và trả ngay thông báo đang xử lý, cần thêm lease/timeout và cơ chế phục hồi bản ghi bị bỏ dở khi tiến trình dừng. Không để một bản ghi `IN_PROGRESS` tồn tại vô thời hạn.
+When the key record and business changes share the same transaction, competing requests typically wait for the first transaction to commit or roll back; afterward, they read the completed result or take over processing. If you commit `IN_PROGRESS` separately so a second request can immediately read it and return an in-progress status, add a lease/timeout and recovery mechanism for abandoned records if a process crashes. Never leave an `IN_PROGRESS` record stuck indefinitely.
 
-### Lưu kết quả nào?
+### Which Result Data to Store?
 
-Tùy hợp đồng, server có thể lưu status, body và một số header có ý nghĩa như `Location`. Không nhất thiết lưu mọi header của HTTP response. Tránh lưu hoặc phát lại header nhạy cảm, cookie, token, header theo từng request hoặc dữ liệu cá nhân không cần thiết. Một phương án khác là lưu ID của tài nguyên được tạo rồi dựng lại response từ tài nguyên đó.
+Depending on the contract, the server can store status, body, and meaningful headers such as `Location`. It is unnecessary to store every HTTP response header. Avoid storing or replaying sensitive headers, cookies, tokens, per-request headers, or unneeded personal data. Another option is storing the created resource ID and reconstructing the response from that resource.
 
-### Xử lý lỗi và transaction
+### Error Handling and Transactions
 
-Hợp đồng cần quy định kết quả nào được ghi nhớ. Ví dụ, lỗi validation trước khi thực hiện nghiệp vụ thường có thể trả ngay và cho phép client sửa dữ liệu. Lỗi tạm thời trước khi transaction commit có thể rollback cả bản ghi khóa để request cùng khóa được thử lại. Khi thao tác đã commit nhưng response bị mất, bản ghi hoàn tất phải còn để lần retry nhận lại kết quả cũ.
+The contract should specify which outcomes are remembered. For instance, validation errors before business execution can usually be returned immediately so the client can fix input. Transient failures before transaction commit can roll back the key record too so retries with the same key are allowed. Once committed but with a lost response, the completed record must remain so retries receive the prior result.
 
-Không có một chính sách duy nhất phù hợp mọi hệ thống. Điều quan trọng là trạng thái khóa và hiệu lực nghiệp vụ phải được lưu nhất quán, kể cả khi request đồng thời hoặc server dừng giữa chừng.
+No single policy fits every system. What matters is that key state and business effects remain consistent even under concurrent requests or mid-flight crashes.
 
-## 11. Ví dụ điều phối idempotency trong Spring MVC
+## 11. Example Orchestrating Idempotency in Spring MVC
 
-Controller nhận khóa từ header rồi chuyển đến Service. `IdempotentCommandExecutor` dưới đây là một abstraction do ứng dụng tự xây dựng; Spring MVC không tự cung cấp một annotation idempotency phổ quát.
+The Controller reads the key from the header and passes it to the Service. `IdempotentResult` below is an application-defined abstraction; Spring MVC does not ship a universal idempotency annotation out of the box.
 
 ```java
 @RestController
@@ -413,75 +413,75 @@ public class OrderController {
 }
 ```
 
-Service hoặc một thành phần chuyên trách sẽ thực hiện các bước chiếm khóa, so fingerprint, xử lý transaction và phát lại kết quả. Controller không nên tự kiểm tra một map trong bộ nhớ để quyết định khóa đã dùng hay chưa, vì map đó không chia sẻ giữa nhiều instance server và mất dữ liệu khi tiến trình khởi động lại.
+The Service or a dedicated component handles key claiming, fingerprint comparison, transaction management, and result replay. The Controller should never check an in-memory map to decide whether a key was used, as such maps are not shared across server instances and disappear on restart.
 
-Khi triển khai, cần quyết định cách xử lý khóa thiếu hoặc sai định dạng, cách biểu diễn trạng thái đang chạy, thời hạn lưu, status khi cùng khóa nhưng payload khác và các response nào được lưu để phát lại.
+During implementation, decide how to handle missing or malformed keys, how to represent in-progress states, retention duration, status code when same key has a different payload, and which responses are cached for replay.
 
-## 12. Khi thao tác có side effect bên ngoài
+## 12. When Operations Have External Side Effects
 
-Một transaction cơ sở dữ liệu không thể tự bảo đảm một dịch vụ bên ngoài chỉ được gọi đúng một lần. Ví dụ, Service tạo đơn hàng trong database rồi gọi cổng thanh toán. Nếu cổng thanh toán đã thu tiền nhưng response bị mất, ứng dụng có thể retry và yêu cầu thu tiền lần nữa.
+A database transaction alone cannot guarantee an external service is called only once. For example, a Service creates an order in the database and calls a payment gateway. If the gateway charges the card yet the response is lost, the app might retry and attempt another charge.
 
-Với tích hợp bên ngoài:
+For external integrations:
 
-- Nếu nhà cung cấp hỗ trợ idempotency key, truyền khóa ổn định của cùng một ý định sang nhà cung cấp.
-- Lưu trạng thái yêu cầu và mã giao dịch bên ngoài để có thể đối soát.
-- Dùng transactional outbox khi cần ghi thay đổi nghiệp vụ và sự kiện phát đi trong cùng transaction.
-- Consumer xử lý message nên có cơ chế deduplicate theo event ID hoặc khóa nghiệp vụ.
-- Thiết kế luồng retry, timeout và reconciliation cho trường hợp không xác định được nhà cung cấp đã thực hiện hay chưa.
+- If the provider supports idempotency keys, forward a stable key tied to that intent.
+- Persist request states and external transaction IDs for reconciliation.
+- Use a transactional outbox when writing business changes and outgoing events in the same transaction.
+- Message consumers should deduplicate by event ID or business key.
+- Design retry, timeout, and reconciliation flows for cases where it is uncertain whether the provider executed the call.
 
-Không nên khẳng định hệ thống phân tán có thể bảo đảm “exactly once” chỉ bằng một lần gọi hàm hoặc một transaction cục bộ. Thực tế thường kết hợp giao nhận có thể lặp, lưu dấu vết xử lý, idempotency và đối soát để đạt hiệu lực nghiệp vụ mong muốn.
+Do not claim a distributed system guarantees "exactly once" solely from a single method call or local transaction. Real systems combine at-least-once delivery, processing logs, idempotency, and reconciliation to achieve the desired business effect.
 
-## 13. Phân biệt idempotency key với các loại mã khác
+## 13. Distinguishing Idempotency Keys from Other Identifiers
 
-Các loại mã có hình thức giống nhau nhưng mục đích khác nhau:
+Several identifiers look similar yet serve different purposes:
 
-| Loại mã | Mục đích | Có chống thao tác lặp không? |
+| Identifier Type | Purpose | Prevents Repeated Effects? |
 |---|---|---|
-| Idempotency key | Nhận diện cùng một ý định thao tác để phát lại kết quả | Có, nếu server thực thi đúng |
-| Request ID | Nhận diện một lần gửi request cụ thể để log và tracing | Không tự động |
-| Correlation ID | Liên kết nhiều request hoặc service trong cùng luồng nghiệp vụ | Không tự động |
-| CSRF token | Chứng minh request thay đổi trạng thái đến từ ngữ cảnh hợp lệ của người dùng | Không |
-| Resource ID | Định danh tài nguyên đã tồn tại hoặc được tạo | Không tự động |
-| Version / ETag | Phát hiện dữ liệu đã thay đổi kể từ lần đọc | Ngăn ghi đè cũ, không tự nó deduplicate cùng một ý định |
+| Idempotency key | Identifies the same operational intent to replay results | Yes, when properly enforced by the server |
+| Request ID | Identifies one specific request transmission for logs and tracing | Not automatically |
+| Correlation ID | Links multiple requests or services within a business flow | Not automatically |
+| CSRF token | Proves a state-changing request originates from a valid user context | No |
+| Resource ID | Identifies an existing or newly created resource | Not automatically |
+| Version / ETag | Detects whether data changed since it was read | Prevents stale overwrites; does not itself deduplicate an intent |
 
-Một idempotency key không phải thông tin xác thực và không thay thế kiểm tra quyền. Server vẫn phải xác thực người gửi, kiểm tra quyền với tài nguyên và bảo vệ endpoint khỏi CSRF nếu ứng dụng dùng cookie phiên.
+An idempotency key is not an authentication credential and does not replace authorization. The server must still authenticate the caller, check resource permissions, and protect endpoints against CSRF when using session cookies.
 
-## 14. Thời hạn lưu khóa và dữ liệu nhạy cảm
+## 14. Key Retention Lifetimes and Sensitive Data
 
-Idempotency record cần được lưu đủ lâu để bao phủ khoảng thời gian client có thể retry hợp lệ. Thời hạn phụ thuộc loại thao tác, đặc điểm mạng và cam kết của API. Nếu xóa khóa quá sớm, một request retry muộn có thể tạo hiệu lực mới. Nếu lưu vô thời hạn, bảng sẽ tăng không giới hạn và có thể chứa response nhạy cảm quá lâu.
+Idempotency records must be retained long enough to cover the window during which clients can legitimately retry. Retention depends on operation type, network characteristics, and API SLAs. Deleting keys too early lets late retries produce new side effects. Keeping them forever grows the table unboundedly and retains sensitive responses too long.
 
-Khi thiết kế thời hạn:
+When designing retention:
 
-- Công bố khoảng thời gian khóa được bảo đảm có hiệu lực.
-- Dùng tác vụ dọn dẹp bản ghi hết hạn theo chính sách.
-- Giữ unique constraint trong suốt thời hạn bảo vệ.
-- Không tái sử dụng khóa cũ cho một ý định mới.
-- Hạn chế dữ liệu response lưu lại; mã hóa hoặc kiểm soát truy cập nếu chứa dữ liệu nhạy cảm.
-- Ghi log trạng thái và số lần replay nhưng không ghi toàn bộ payload nhạy cảm.
+- Publish the guaranteed validity window for keys.
+- Run scheduled cleanup jobs for expired records per policy.
+- Keep the unique constraint active throughout the protection window.
+- Never reuse an old key for a new intent.
+- Minimize stored response data; encrypt or restrict access if sensitive data is stored.
+- Log key states and replay counts without logging full sensitive payloads.
 
-Nếu cùng khóa đã hết hạn, API cần quy định rõ server có coi đó là thao tác mới hay từ chối vì khóa hết hạn. Client không nên dựa vào hành vi không được tài liệu hóa.
+If a key has expired, the API must explicitly specify whether the server treats it as a new operation or rejects it as expired. Clients should never rely on undocumented behavior.
 
-## 15. Kiểm thử ngăn gửi lặp và idempotency
+## 15. Testing Duplicate Submission Prevention and Idempotency
 
-Kiểm thử cần xác nhận cả trải nghiệm client và hiệu lực nghiệp vụ phía server.
+Tests must verify both client UX and server-side business effects.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Expected Outcome |
 |---|---|
-| Nhấn nút hai lần nhanh trong cùng form | Client chỉ phát một request trong luồng tương tác thông thường |
-| Nhấn Enter liên tiếp | Guard xử lý submit event, không chỉ click event |
-| Hai tab gửi cùng ý định với cùng khóa | Server chỉ tạo một hiệu lực nghiệp vụ |
-| Hai request đồng thời cùng khóa | Unique constraint hoặc cơ chế chiếm khóa nguyên tử ngăn xử lý kép |
-| Retry cùng khóa và cùng payload sau khi hoàn tất | Server trả lại kết quả đã lưu |
-| Cùng khóa nhưng payload khác | Server trả lỗi xung đột |
-| Khóa khác nhau cho hai ý định mới | Hai thao tác được xử lý độc lập theo quy tắc nghiệp vụ |
-| Timeout sau khi server commit | Retry cùng khóa không tạo thêm tài nguyên hoặc side effect |
-| Lỗi trước khi commit | Trạng thái khóa và chính sách retry đúng như hợp đồng |
-| Khóa hết hạn | Hành vi tuân theo chính sách hết hạn đã công bố |
-| Người dùng không có quyền | Không được truy cập hoặc phát lại kết quả của người khác |
+| Rapid double click on the same form | Client issues only one request during normal interaction |
+| Repeated Enter key presses | Guard handles `submit` event, not just `click` event |
+| Two tabs submit the same intent with the same key | Server creates only one business effect |
+| Two concurrent requests with the same key | Unique constraint or atomic claim prevents double execution |
+| Retry with same key and same payload after completion | Server replays stored result |
+| Same key with different payload | Server returns conflict error |
+| Different keys for two new intents | Both operations process independently per business rules |
+| Timeout after server commit | Retrying with same key creates no extra resource or side effect |
+| Failure prior to commit | Key state and retry behavior match contract |
+| Expired key | Behavior follows published expiration policy |
+| Unauthorized user | Cannot access or replay another user's key result |
 
-### Kiểm thử Controller với MockMvc
+### Testing the Controller with `MockMvc`
 
-Có thể kiểm tra header idempotency được yêu cầu và truyền đúng xuống Service:
+Verify that the idempotency header is required and forwarded to the Service:
 
 ```java
 mockMvc.perform(post("/api/orders")
@@ -494,57 +494,57 @@ mockMvc.perform(post("/api/orders")
     .andExpect(header().exists("Location"));
 ```
 
-Đây chỉ là kiểm thử ranh giới Controller. Cơ chế chống trùng cần kiểm thử tích hợp với kho idempotency thực tế, đặc biệt cho hai request đồng thời và tình huống server dừng sau khi commit.
+This tests only the Controller boundary. Deduplication requires integration tests against real idempotency storage, especially for concurrent requests and crashes right after commit.
 
-### Kiểm thử nghiệp vụ
+### Testing Business Logic
 
-Với hành động tự nhiên lũy đẳng như hoàn thành công việc, gọi command hai lần phải giữ cùng trạng thái cuối và không phát hai sự kiện hoàn thành. Với hành động được bảo vệ bằng idempotency key, hai request cùng khóa phải tham chiếu cùng một kết quả đã tạo.
+For naturally idempotent actions such as completing a task, calling the command twice must leave the same final state and emit no duplicate completion event. For actions guarded by idempotency keys, two requests sharing a key must reference the exact same created outcome.
 
-## 16. Lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ disable nút ở frontend | Request từ tab khác hoặc retry vẫn có thể tạo trùng | Bổ sung bảo vệ ở Service và tầng lưu trữ |
-| Chỉ dùng PRG | Hai POST có thể đến trước redirect hoặc retry sau timeout | Dùng idempotency khi hành động cần bảo vệ |
-| Tạo khóa mới cho mỗi lần retry | Server coi mỗi lần gửi là một ý định mới | Giữ nguyên khóa cho cùng ý định |
-| Dùng một khóa cố định cho mọi lần tạo | Các thao tác mới bị coi là thao tác cũ | Sinh khóa mới cho từng ý định mới |
-| Kiểm tra khóa bằng truy vấn rồi insert không nguyên tử | Hai request đồng thời có thể cùng vượt qua kiểm tra | Dùng unique constraint và thao tác chiếm khóa nguyên tử |
-| Chỉ lưu khóa trong bộ nhớ một instance | Mất dấu vết khi restart hoặc request đến instance khác | Lưu bền vững trong kho dùng chung |
-| Cùng khóa nhưng không so payload | Client có thể vô tình nhận kết quả của nội dung khác | Lưu fingerprint và trả xung đột khi khác |
-| Cho rằng hai request có payload giống nhau tự động là một ý định | Hai khóa khác nhau vẫn có thể tạo hai hiệu lực | Bảo vệ bất biến nghiệp vụ bằng unique constraint hoặc khóa miền phù hợp |
-| Chỉ deduplicate database nhưng gửi email mỗi lần | Side effect bên ngoài vẫn bị lặp | Dùng outbox, event ID và idempotency ở downstream |
-| Coi idempotency key là token bảo mật | Bỏ qua xác thực hoặc kiểm tra quyền | Xác thực và authorize độc lập |
-| Không quy định thời hạn lưu | Retry muộn có hành vi khó đoán hoặc dữ liệu tăng mãi | Công bố TTL và dọn dẹp có kiểm soát |
+| Disabling button only on frontend | Requests from other tabs or retries still create duplicates | Add server-side Service and storage protection |
+| Using only PRG | Two POSTs can arrive before redirect, or retries after timeout | Add idempotency when actions require protection |
+| Generating a new key on each retry | Server treats each retry as a new intent | Keep the same key across retries of one intent |
+| Reusing one fixed key across creations | New operations get treated as old ones | Generate a new key per new intent |
+| Non-atomic check-then-insert for keys | Concurrent requests both pass the check | Use a unique constraint and atomic key claiming |
+| Storing keys in single-instance memory | Lost on restart or misses requests hitting another instance | Store durably in a shared store |
+| Reusing key without comparing payload | Client accidentally gets a response for different content | Store fingerprint and reject mismatches with conflict |
+| Assuming identical payloads automatically mean one intent | Different keys still produce two effects | Enforce domain invariants via unique constraints or business keys |
+| Deduplicating database writes yet sending emails every time | External side effects still repeat | Use outbox, event IDs, and downstream idempotency |
+| Treating idempotency key as a security token | Bypasses authentication or permission checks | Authenticate and authorize independently |
+| Leaving retention unbounded or unspecified | Unpredictable late retries or unbounded storage growth | Publish TTL and clean up cleanly |
 
-## 17. Chọn giải pháp theo loại hành động
+## 17. Choosing a Solution by Action Type
 
-Không phải thao tác nào cũng cần idempotency key. Có thể dùng hướng dẫn sau:
+Not every operation requires an idempotency key. Use the following guide:
 
-| Loại hành động | Giải pháp thường phù hợp |
+| Action Type | Typically Suitable Solution |
 |---|---|
-| Tìm kiếm hoặc đọc dữ liệu | Dùng `GET`; không tạo side effect nghiệp vụ |
-| Đặt một thuộc tính về giá trị cụ thể | Thiết kế semantics `PUT` hoặc command lũy đẳng |
-| Xóa tài nguyên | Thiết kế `DELETE` có hiệu lực lặp an toàn; xác định response khi tài nguyên đã mất |
-| Tạo tài nguyên thông thường | Ngăn submit lặp ở UI; cân nhắc idempotency key nếu retry có thể tạo dữ liệu trùng |
-| Thanh toán, đặt chỗ, phát hành lệnh | Idempotency key bền vững, transaction/unique constraint và cơ chế đối soát |
-| Gửi email hoặc phát sự kiện | Deduplicate theo event ID, transactional outbox hoặc cơ chế idempotency của dịch vụ nhận |
-| Chuyển trạng thái nghiệp vụ | Thiết kế command theo trạng thái đích và bảo vệ transition trong Model |
+| Searching or reading data | Use `GET`; produce no business side effects |
+| Setting a property to a specific value | Design `PUT` semantics or idempotent command |
+| Deleting a resource | Design safe repeatable `DELETE`; define response when already gone |
+| Standard resource creation | Prevent duplicate UI submits; consider idempotency key if retries can duplicate data |
+| Payments, bookings, issuing commands | Durable idempotency key, transactions/unique constraints, and reconciliation |
+| Sending emails or publishing events | Deduplicate by event ID, transactional outbox, or receiver idempotency |
+| Business state transitions | Design commands around target state and guard transitions in Model |
 
-Một số hành động có thể dùng đồng thời cả ba lớp: View ngăn nhấn lặp, API nhận idempotency key để xử lý retry, còn Model bảo đảm trạng thái cuối hợp lệ. Cách kết hợp phụ thuộc tác động của hành động và mức độ rủi ro khi thực hiện nhiều lần.
+Some actions combine all three layers: the View prevents double clicks, the API accepts an idempotency key for retries, and the Model ensures valid final state. The exact mix depends on the action's impact and the risk of repeated execution.
 
-## 18. Quy trình triển khai cho một form hoặc endpoint
+## 18. Implementation Workflow for a Form or Endpoint
 
-Khi xây dựng thao tác có khả năng bị gửi lặp, hãy lần lượt xác định:
+When building an operation vulnerable to duplicate submissions, verify in order:
 
-1. Người dùng có thể kích hoạt thao tác nhiều lần bằng cách nào?
-2. Nếu cùng request được thực hiện hai lần, hiệu lực nghiệp vụ có thay đổi lần nữa không?
-3. Có thể thiết kế hành động theo trạng thái đích để nó tự nhiên lũy đẳng không?
-4. View cần trạng thái pending, khóa nút và cách khôi phục khi lỗi như thế nào?
-5. PRG có phù hợp với form HTML không?
-6. Client cần idempotency key cho thao tác nào và giữ khóa qua các lần retry ra sao?
-7. Server định phạm vi khóa, fingerprint, trạng thái đang chạy, kết quả replay và thời hạn lưu như thế nào?
-8. Cơ sở dữ liệu bảo vệ việc chiếm khóa đồng thời bằng unique constraint hoặc transaction ra sao?
-9. Các side effect bên ngoài được chống trùng và đối soát như thế nào?
-10. Kiểm thử có bao gồm double click, retry, request đồng thời, timeout và lỗi sau commit không?
+1. How might users trigger the action multiple times?
+2. If the same request executes twice, would the business effect change again?
+3. Can the action be designed around a target state to be naturally idempotent?
+4. What pending state, button locking, and error recovery does the View need?
+5. Does PRG fit the HTML form?
+6. Which operations require an idempotency key from clients, and how is it retained across retries?
+7. How does the server define key scope, fingerprint, in-progress state, replay result, and retention?
+8. How does the database guard concurrent key claims via unique constraints or transactions?
+9. How are external side effects deduplicated and reconciled?
+10. Do tests cover double clicks, retries, concurrent requests, timeouts, and post-commit failures?
 
-Ngăn gửi lặp giúp giao diện phản hồi rõ ràng và giảm thao tác vô ý. Tính lũy đẳng bảo vệ hiệu lực nghiệp vụ khi cùng một yêu cầu được thực hiện nhiều lần. PRG giúp tránh gửi lại form khi refresh trang kết quả; idempotency key giúp server nhận diện cùng một ý định qua nhiều request; Model và cơ sở dữ liệu bảo vệ trạng thái và tính nhất quán. Phân biệt đúng các lớp này giúp ứng dụng MVC xử lý an toàn cả thao tác thông thường lẫn các tình huống retry và đồng thời trong môi trường thực tế.
+Preventing duplicate submissions gives clear UI feedback and cuts accidental repeats. Idempotency protects business effects when the same request runs multiple times. PRG prevents form resubmission when refreshing result pages; idempotency keys let servers recognize one intent across requests; Models and databases protect state and consistency. Separating these layers enables MVC applications to safely handle both everyday interactions and real-world retries and concurrency.

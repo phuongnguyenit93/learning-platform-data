@@ -1,70 +1,70 @@
-# Readiness, liveness và thứ tự chuyển lưu lượng
+# Readiness, Liveness, and Traffic-Drain Ordering
 
-Một dịch vụ Netty có thể đã mở cổng TCP nhưng vẫn chưa sẵn sàng xử lý yêu cầu. Nó cũng có thể tạm thời không nhận thêm lưu lượng trong lúc triển khai phiên bản mới, nhưng tiến trình vẫn khỏe và cần tiếp tục phục vụ các kết nối đang hoạt động. Vì vậy, vận hành dịch vụ cần phân biệt trạng thái sẵn sàng nhận việc, trạng thái sống của tiến trình và trạng thái đang rút khỏi hệ thống.
+A Netty service may already have an open TCP port yet still not be ready to process requests. It may also temporarily stop accepting additional traffic during a new deployment while the process remains healthy and must keep serving active connections. Therefore, service operations must distinguish readiness to accept work, process liveness, and draining from the system.
 
-Trong phạm vi RUNTIME_NETWORK_ENGINE_NETTY, bài học áp dụng cho client/server bất đồng bộ dùng EventLoop, Channel, pipeline handler và codec trên TCP/UDP. Điều kiện readiness cần tính đến cấu hình transport, TLS context và pipeline đã dựng; quá trình drain cần phối hợp với backpressure và kết nối dài. Các handler vẫn phải tuân thủ quyền sở hữu ByteBuf và reference counting khi request hoàn tất hoặc channel đóng. Quyết định vòng đời không được làm nghẽn EventLoop.
+Within the scope of RUNTIME_NETWORK_ENGINE_NETTY, this lesson applies to asynchronous clients/servers using EventLoops, Channels, pipeline handlers, and codecs over TCP/UDP. Readiness conditions must account for transport configuration, TLS contexts, and constructed pipelines; draining must coordinate with backpressure and long-lived connections. Handlers must still respect ByteBuf ownership and reference counting when requests complete or channels close. Lifecycle decisions must never stall the EventLoop.
 
-Bài học này trình bày cách thiết kế readiness, liveness và startup probe; cách phối hợp với load balancer hoặc Kubernetes; và thứ tự chuyển lưu lượng khi khởi động, triển khai hoặc dừng một Netty server. Mục tiêu là tránh gửi yêu cầu đến instance chưa sẵn sàng, tránh khởi động lại instance chỉ vì một phụ thuộc tạm thời gặp sự cố, đồng thời hạn chế lỗi trong thời gian drain.
+This lesson covers designing readiness, liveness, and startup probes; coordinating with load balancers or Kubernetes; and ordering traffic transitions when starting, deploying, or stopping a Netty server. The goal is to avoid sending requests to unready instances, avoid restarting instances merely due to a transient dependency failure, and minimize errors during drain.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt readiness, liveness và startup theo hành động mà bộ điều phối thực hiện.
-- Xác định các điều kiện thực tế để một Netty server được xem là sẵn sàng.
-- Thiết kế health endpoint rẻ, ổn định và không chặn EventLoop.
-- Giải thích vì sao cần rút instance khỏi endpoint routing trước khi đóng listener.
-- Tổ chức graceful shutdown để yêu cầu đang chạy có thời gian hoàn tất.
-- Kiểm thử các chuyển trạng thái và quan sát được quá trình drain.
+- Distinguish readiness, liveness, and startup by the action the orchestrator takes.
+- Define practical conditions for a Netty server to be considered ready.
+- Design cheap, stable health endpoints that do not block the EventLoop.
+- Explain why an instance must be removed from endpoint routing before closing its listener.
+- Organize graceful shutdown so running requests have time to complete.
+- Test state transitions and observe the drain process.
 
-## 1. Ba trạng thái phục vụ ba quyết định khác nhau
+## 1. Three States Serving Three Different Decisions
 
-Readiness, liveness và startup thường được biểu diễn bằng các health probe. Chúng có thể cùng trả về HTTP status, nhưng ý nghĩa và hậu quả khi thất bại khác nhau.
+Readiness, liveness, and startup are commonly exposed via health probes. They may all return HTTP status codes, yet their meanings and failure consequences differ.
 
-| Probe | Câu hỏi cần trả lời | Khi thất bại |
+| Probe | Question Answered | On Failure |
 |---|---|---|
-| Readiness | Instance có thể nhận thêm yêu cầu mới ngay lúc này không? | Bộ điều phối ngừng đưa lưu lượng mới đến instance; tiến trình vẫn chạy |
-| Liveness | Tiến trình còn khả năng tiến triển và tự phục hồi không? | Bộ điều phối có thể khởi động lại container hoặc tiến trình |
-| Startup | Quá trình khởi tạo ban đầu đã hoàn tất chưa? | Liveness và readiness chưa được đánh giá; nếu startup thất bại quá ngưỡng thì instance bị khởi động lại |
+| Readiness | Can the instance accept new requests right now? | Orchestrator stops routing new traffic to the instance; process keeps running |
+| Liveness | Can the process still make progress and self-recover? | Orchestrator may restart the container or process |
+| Startup | Has initial startup completed? | Liveness and readiness are not evaluated yet; if startup fails past threshold, instance is restarted |
 
-Có thể xem ba probe là ba quyết định vận hành:
+Think of the three probes as three operational decisions:
 
-- **Startup** bảo vệ thời gian khởi tạo. Một ứng dụng cần tải cấu hình, dựng pipeline, nạp chứng thư TLS hoặc làm nóng cache có thể cần nhiều thời gian trước khi nhận yêu cầu.
-- **Readiness** điều khiển phân phối lưu lượng. Instance chưa sẵn sàng hoặc đang drain phải rời khỏi tập endpoint nhận lưu lượng mới.
-- **Liveness** phát hiện tình trạng tiến trình bị treo hoặc không còn khả năng phục vụ do lỗi nội bộ không thể tự hồi phục.
+- **Startup** protects initialization time. An application loading configuration, building pipelines, loading TLS certificates, or warming caches may need extra time before serving requests.
+- **Readiness** controls traffic distribution. An unready or draining instance must leave the pool of endpoints receiving new traffic.
+- **Liveness** detects hung processes or inability to serve due to unrecoverable internal errors.
 
-Một lỗi ở probe có thể gây tác động lớn. Nếu readiness luôn trả về thành công, load balancer có thể gửi yêu cầu đến server chưa bind cổng hoặc chưa nạp cấu hình. Nếu liveness phụ thuộc trực tiếp vào cơ sở dữ liệu dùng chung, một sự cố cơ sở dữ liệu có thể khiến mọi replica đồng loạt khởi động lại, dù tiến trình và EventLoop vẫn hoạt động.
+A misconfigured probe can have wide impact. If readiness always returns success, load balancers may route requests to a server that has not bound its port or loaded config. If liveness directly queries a shared database, a database outage can trigger simultaneous restarts of every replica even though the processes and EventLoops are still healthy.
 
-Không nên gộp cả ba ý nghĩa vào một endpoint duy nhất chỉ vì cách triển khai thuận tiện.
+Do not merge all three semantics into a single endpoint merely for implementation convenience.
 
-## 2. Xác định readiness cho dịch vụ Netty
+## 2. Defining Readiness for a Netty Service
 
-Với Netty, việc gọi bind() thành công chỉ chứng minh socket lắng nghe đã được tạo. Nó không chứng minh ứng dụng có thể xử lý đúng một yêu cầu nghiệp vụ.
+With Netty, a successful `bind()` call only proves the listening socket was created. It does not prove the application can process a business request properly.
 
-Một instance thường chỉ nên chuyển sang ready khi các điều kiện cần thiết đã hoàn tất:
+An instance should usually transition to ready only once essential conditions are met:
 
-1. Cấu hình bắt buộc đã được đọc và xác thực.
-2. Các tài nguyên nền tảng đã khởi tạo, bao gồm EventLoopGroup, bộ giải mã, bộ mã hóa và handler.
-3. Listener đã bind thành công trên địa chỉ và cổng dự kiến.
-4. Các thành phần cục bộ cần cho xử lý yêu cầu đã sẵn sàng, chẳng hạn routing table, registry hoặc cache bắt buộc.
-5. Các phụ thuộc bắt buộc theo chính sách phục vụ đã ở trạng thái có thể dùng, hoặc ứng dụng đã có phương án suy giảm được chấp nhận.
-6. Instance chưa bước vào trạng thái draining và chưa vượt ngưỡng quá tải khiến nó không thể nhận thêm việc.
+1. Required configuration has been read and validated.
+2. Foundational resources are initialized, including EventLoopGroups, decoders, encoders, and handlers.
+3. The listener has successfully bound to the expected address and port.
+4. Local components needed for request handling are ready, such as routing tables, registries, or mandatory caches.
+5. Mandatory dependencies per service policy are usable, or the application has an acceptable degradation fallback.
+6. The instance has not entered draining state and has not crossed overload thresholds preventing additional work.
 
-Không phải phụ thuộc nào cũng phải được kiểm tra đồng bộ trong mỗi lần probe. Một health endpoint gọi cơ sở dữ liệu, broker và mọi dịch vụ bên ngoài mỗi vài giây có thể tạo thêm tải đúng lúc hệ thống đang gặp sự cố. Thay vào đó, ứng dụng nên duy trì trạng thái phụ thuộc từ các lần kiểm tra nền, health signal hoặc circuit breaker, rồi để readiness đọc trạng thái đã được cập nhật.
+Not every dependency must be probed synchronously on every health check. A health endpoint calling databases, brokers, and external services every few seconds can add load right when the system is already degraded. Instead, maintain dependency state from background checks, health signals, or circuit breakers, and let readiness read that updated state.
 
-Cần quyết định rõ phụ thuộc nào thực sự bắt buộc. Ví dụ, nếu dịch vụ có thể tiếp tục xử lý yêu cầu đọc khi hệ thống gửi email bị lỗi, lỗi email không nhất thiết làm readiness của toàn instance thất bại. Nếu mọi yêu cầu đều cần một kho dữ liệu đang mất kết nối, readiness có thể chuyển sang false để ngừng nhận thêm việc. Dù lựa chọn nào, liveness vẫn nên phản ánh sức khỏe nội tại của tiến trình, không phải tình trạng của mọi dịch vụ bên ngoài.
+Decide clearly which dependencies are truly mandatory. For example, if the service can still handle read requests while the email system is down, an email outage need not fail overall instance readiness. If every request requires a disconnected datastore, readiness may flip to false to stop taking more work. Either way, liveness should still reflect the internal health of the process, not the state of every external service.
 
-### Trạng thái nên được biểu diễn tường minh
+### State Should Be Represented Explicitly
 
-Một mô hình trạng thái đơn giản có thể gồm:
+A simple state model can include:
 
-- **STARTING**: đang khởi tạo, chưa nhận lưu lượng.
-- **READY**: đã đáp ứng điều kiện nhận yêu cầu mới.
-- **NOT_READY**: tạm thời không nhận thêm yêu cầu mới.
-- **DRAINING**: đang rút khỏi hệ thống và chờ yêu cầu hiện tại kết thúc.
-- **STOPPED**: đã đóng tài nguyên phục vụ.
+- **STARTING**: initializing, not yet receiving traffic.
+- **READY**: meets conditions to accept new requests.
+- **NOT_READY**: temporarily not accepting additional new requests.
+- **DRAINING**: withdrawing from the system and waiting for current requests to finish.
+- **STOPPED**: serving resources closed.
 
-Chuyển trạng thái cần có thứ tự và có thể quan sát được:
+State transitions must be ordered and observable:
 
 ~~~text
 STARTING -> READY -> NOT_READY -> READY
@@ -73,9 +73,9 @@ STARTING -> READY -> NOT_READY -> READY
                  DRAINING -> STOPPED
 ~~~
 
-NOT_READY có thể là trạng thái tạm thời, ví dụ khi cache bắt buộc đang khởi tạo lại. DRAINING thường là chuyển trạng thái một chiều trong vòng đời của một lần dừng instance. Không tự động đưa instance từ DRAINING về READY, vì listener và các tài nguyên có thể đã bắt đầu đóng.
+NOT_READY can be temporary, such as while a mandatory cache rebuilds. DRAINING is normally a one-way transition within a single instance-stop lifecycle. Do not automatically move an instance from DRAINING back to READY, as listeners and resources may already have begun closing.
 
-Trong Java, một cờ nguyên tử có thể công bố trạng thái cho health handler và handler nghiệp vụ:
+In Java, an atomic reference can publish state to health handlers and business handlers:
 
 ~~~java
 enum ServiceState {
@@ -94,13 +94,13 @@ boolean isReady() {
 }
 ~~~
 
-Trong hệ thống thực tế, trạng thái readiness có thể được tính từ nhiều tín hiệu. Hãy cập nhật chúng tại các điểm chuyển vòng đời rõ ràng, thay vì để mỗi health request tự thực hiện một chuỗi thao tác I/O.
+In real systems, readiness may be computed from multiple signals. Update them at explicit lifecycle transition points rather than having every health request run a chain of I/O operations.
 
-## 3. Thiết kế health endpoint không làm nghẽn EventLoop
+## 3. Designing Health Endpoints Without Blocking the EventLoop
 
-Netty xử lý I/O bằng các EventLoop. Một handler chạy trên EventLoop không nên chờ cơ sở dữ liệu, gọi HTTP đồng bộ, đọc file lớn hoặc thực hiện phép tính kéo dài. Health endpoint cũng phải tuân thủ nguyên tắc đó.
+Netty processes I/O using EventLoops. A handler running on an EventLoop must not wait on a database, make synchronous HTTP calls, read large files, or perform long computations. Health endpoints must follow the same rule.
 
-Một health handler phù hợp thường chỉ đọc trạng thái trong bộ nhớ và trả kết quả:
+A suitable health handler usually just reads in-memory state and writes the response:
 
 ~~~java
 final class ReadinessHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
@@ -132,29 +132,29 @@ final class ReadinessHandler extends SimpleChannelInboundHandler<FullHttpRequest
 }
 ~~~
 
-Đây là phần minh họa cho cách trả kết quả dựa trên trạng thái cục bộ. Trong ứng dụng có nhiều route, cần kiểm tra method và path, quản lý keep-alive, giới hạn kích thước request và dùng đúng chính sách ghi response của server.
+This illustrates returning a result based on local state. In applications with multiple routes, check method and path, manage keep-alive, bound request size, and follow the server's response-writing policy.
 
-Một số nguyên tắc thiết kế:
+Design guidelines:
 
-- Readiness và liveness nên có đường xử lý riêng để mỗi endpoint thể hiện đúng ý nghĩa.
-- Probe nên có thời gian phản hồi ngắn, không thực hiện truy vấn sâu đến toàn bộ hệ thống phụ thuộc.
-- Không để health handler chạy cùng một hàng đợi tác vụ có thể bị chiếm hết bởi công việc nghiệp vụ dài.
-- Nếu dùng cổng quản trị riêng, vẫn cần một tín hiệu cho biết các EventLoop phục vụ nghiệp vụ còn tiến triển. Cổng quản trị phản hồi được không đồng nghĩa server nghiệp vụ không bị treo.
-- Trạng thái quá tải cần có ngưỡng và chính sách rõ ràng. Nếu readiness dao động theo từng đợt tải ngắn, endpoint routing có thể liên tục thêm và loại instance, làm hệ thống mất ổn định.
+- Readiness and liveness should have separate handling paths so each endpoint expresses its exact meaning.
+- Probes should respond quickly without deep queries across all downstream dependencies.
+- Do not run health handlers on a task queue that can be saturated by long business jobs.
+- If using a separate management port, still maintain a signal showing business EventLoops are making progress. A responsive admin port does not prove the business server is not hung.
+- Overload states need clear thresholds and hysteresis. If readiness flaps on brief load spikes, endpoint routing may continuously add and remove the instance, destabilizing the system.
 
-Một cách phát hiện EventLoop bị kẹt là lên lịch tác vụ heartbeat trên từng nhóm EventLoop và ghi nhận thời điểm tác vụ thực sự chạy. Liveness có thể dựa vào độ trễ heartbeat cùng các dấu hiệu nội bộ khác. Cần đặt ngưỡng đủ rộng để tránh khởi động lại do một đợt GC hoặc tải tăng ngắn hạn.
+One way to detect stuck EventLoops is scheduling heartbeat tasks on each EventLoop group and recording when tasks actually execute. Liveness can factor in heartbeat delay alongside other internal signals. Set thresholds wide enough to avoid restarts triggered by a GC pause or brief traffic burst.
 
-Health probe nên trả trạng thái nhanh và ổn định. Các chẩn đoán sâu như kiểm tra từng dependency, số kết nối, độ trễ EventLoop và dung lượng hàng đợi phù hợp hơn với metrics hoặc endpoint diagnostics được bảo vệ.
+Health probes should return fast, stable statuses. Deep diagnostics such as per-dependency checks, connection counts, EventLoop latency, and queue depths belong in metrics or protected diagnostic endpoints.
 
-## 4. Phối hợp readiness với load balancer và Kubernetes
+## 4. Coordinating Readiness with Load Balancers and Kubernetes
 
-Khi readiness chuyển từ thành công sang thất bại, bộ điều phối thường cần thời gian để cập nhật danh sách endpoint và truyền thay đổi đến các lớp routing. Vì vậy, thay đổi cờ trong tiến trình không đồng nghĩa mọi load balancer đã ngừng gửi lưu lượng ngay lập tức.
+When readiness flips from success to failure, orchestrators generally need time to update endpoint lists and propagate changes to routing layers. Therefore, changing an in-process flag does not mean every load balancer stops sending traffic instantaneously.
 
-Trong Kubernetes, readiness probe thất bại làm Pod không còn được xem là endpoint sẵn sàng của Service. Điều này ngăn các kết nối mới được phân phối qua Service sau khi thay đổi endpoint đã lan truyền. Nó không tự đóng những kết nối TCP đã được thiết lập trước đó. Kết nối keep-alive, WebSocket hoặc HTTP/2 có thể tiếp tục tồn tại nếu ứng dụng và các lớp proxy cho phép.
+In Kubernetes, failing readiness marks the Pod no longer a ready endpoint for the Service. This stops new connections from being routed through the Service once endpoint updates propagate. It does not automatically close previously established TCP connections. Keep-alive, WebSocket, or HTTP/2 connections can persist if the application and proxy layers allow them.
 
-Startup probe hữu ích khi thời gian khởi tạo dài hoặc thay đổi theo môi trường. Khi startup probe được cấu hình, Kubernetes trì hoãn việc thực hiện liveness và readiness cho đến khi startup probe thành công. Hãy đặt ngưỡng startup dựa trên thời gian khởi tạo có thể xảy ra trong điều kiện triển khai thực tế.
+Startup probes are helpful when initialization takes a long time or varies by environment. When a startup probe is configured, Kubernetes delays liveness and readiness checks until the startup probe succeeds. Set startup thresholds based on initialization times observed in realistic deployment conditions.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ~~~yaml
 startupProbe:
@@ -182,15 +182,15 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-Các con số trên chỉ là điểm bắt đầu. Cần điều chỉnh theo thời gian khởi tạo, thời gian lan truyền endpoint, tải, timeout và mục tiêu phục hồi của hệ thống. Probe quá nhạy có thể tạo dao động; probe quá chậm có thể kéo dài thời gian phát hiện lỗi.
+These numbers are starting points only. Tune them to startup times, endpoint propagation times, load, timeouts, and recovery targets. Overly sensitive probes cause flapping; overly slow probes delay fault detection.
 
-Khi triển khai, hãy tính cả thời gian deregistration của load balancer, service mesh hoặc ingress controller. Nếu có sidecar proxy, thứ tự kết thúc của proxy và ứng dụng cũng cần được phối hợp. Một khoảng chờ cố định trong preStop có thể hỗ trợ quá trình lan truyền, nhưng không thay thế việc đo và cấu hình thời gian drain phù hợp.
+During deployment, account for deregistration times of load balancers, service meshes, or ingress controllers. If a sidecar proxy is present, termination order between proxy and application must also be coordinated. A fixed wait in `preStop` can assist propagation, but does not replace measuring and configuring proper drain times.
 
-## 5. Thứ tự chuyển lưu lượng khi dừng một instance
+## 5. Traffic-Transition Order When Stopping an Instance
 
-Đây là phần quan trọng nhất của graceful shutdown. Mục tiêu là ngừng nhận việc mới, cho phép công việc hiện tại hoàn tất trong giới hạn thời gian, rồi mới đóng tài nguyên Netty.
+This is the most critical part of graceful shutdown. The goal is to stop accepting new work, allow current work to complete within a time limit, and only then close Netty resources.
 
-Trình tự tham khảo:
+Reference sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -199,64 +199,64 @@ sequenceDiagram
     participant LB as Load balancer
     participant C as Existing clients
 
-    O->>S: Gửi tín hiệu dừng
-    S->>S: Chuyển readiness sang false
-    S-->>LB: Health probe báo NOT_READY
-    LB->>LB: Cập nhật endpoint và ngừng route kết nối mới
-    S->>S: Chờ thời gian lan truyền
-    S->>S: Đóng ServerChannel
-    C->>S: Hoàn tất request trên kết nối hiện tại
-    S->>S: Chờ in-flight đến hết hạn drain
-    S->>S: Đóng các child Channel còn lại
+    O->>S: Send stop signal
+    S->>S: Set readiness to false
+    S-->>LB: Health probe reports NOT_READY
+    LB->>LB: Update endpoints and stop routing new connections
+    S->>S: Wait propagation window
+    S->>S: Close ServerChannel
+    C->>S: Finish requests on existing connections
+    S->>S: Wait in-flight until drain deadline
+    S->>S: Close remaining child Channels
     S->>S: Shutdown EventLoopGroup
-    S-->>O: Hoàn tất dừng
+    S-->>O: Shutdown complete
 ~~~
 
-### Bước 1: Chuyển readiness sang false
+### Step 1: Switch Readiness to False
 
-Ngay khi nhận tín hiệu dừng, chuyển trạng thái sang DRAINING hoặc đặt cờ readiness thành false. Health endpoint phải phản ánh thay đổi này ngay cả khi listener nghiệp vụ vẫn đang mở.
+Immediately upon receiving the stop signal, transition state to DRAINING or set the readiness flag to false. The health endpoint must reflect this change even while the business listener remains open.
 
-Thao tác này báo cho bộ điều phối bắt đầu loại instance khỏi endpoint routing. Đây là tín hiệu mở đầu cho drain, không phải bước đóng socket.
+This signals the orchestrator to begin removing the instance from endpoint routing. It is the opening signal for drain, not the socket-closing step.
 
-### Bước 2: Chờ thay đổi routing lan truyền
+### Step 2: Wait for Routing Changes to Propagate
 
-Chờ đủ thời gian để Service, ingress, load balancer hoặc service mesh cập nhật endpoint. Khoảng chờ phải dựa trên cơ chế của hạ tầng và được cấu hình theo môi trường.
+Wait long enough for Service, ingress, load balancer, or service mesh to update endpoints. The duration must reflect infrastructure mechanics and be configured per environment.
 
-Trong thời gian này, listener vẫn có thể nhận kết nối đến từ các thành phần chưa cập nhật. Ứng dụng nên kiểm tra cờ draining tại tầng admission để hạn chế nhận thêm yêu cầu nghiệp vụ trên những kết nối đang tồn tại.
+During this window, the listener may still receive connections from components that have not yet updated. The application should check the draining flag at the admission layer to limit accepting further business work on existing connections.
 
-### Bước 3: Ngừng nhận kết nối mới
+### Step 3: Stop Accepting New Connections
 
-Sau khi endpoint đã được rút khỏi routing, đóng ServerChannel đang lắng nghe:
+Once the endpoint is removed from routing, close the listening ServerChannel:
 
 ~~~java
 ChannelFuture closeListener = serverChannel.close();
 ~~~
 
-Đóng server listener ngừng nhận kết nối TCP mới qua socket đó. Các child channel đã được chấp nhận trước đó là những channel riêng; chúng không tự động biến mất chỉ vì listener đóng. Đây là điều kiện cần để tiếp tục drain các kết nối hiện có.
+Closing the server listener stops accepting new TCP connections on that socket. Previously accepted child channels are separate channels; they do not disappear automatically just because the listener closed. This is a prerequisite for draining existing connections cleanly.
 
-### Bước 4: Ngừng nhận yêu cầu mới trên kết nối còn mở
+### Step 4: Stop Accepting New Requests on Still-Open Connections
 
-Đóng listener chưa đủ đối với giao thức có kết nối dài. Một client có thể gửi request tiếp theo qua keep-alive connection, hoặc tiếp tục stream trên HTTP/2 hay WebSocket.
+Closing the listener is not enough for protocols with persistent connections. A client may send the next request over a keep-alive connection, or open another stream on HTTP/2 or WebSocket.
 
-Tầng ứng dụng nên kiểm tra trạng thái draining trước khi nhận công việc mới. Tùy giao thức, ứng dụng có thể:
+The application layer should check draining state before accepting new work. Depending on the protocol, the application can:
 
-- Trả lỗi có thể retry cho request mới và đóng kết nối theo chính sách.
-- Gửi HTTP/2 GOAWAY để báo client không mở thêm stream mới trên connection đó.
-- Gửi thông điệp close handshake cho WebSocket.
-- Phát tín hiệu drain theo giao thức riêng đối với TCP lâu dài.
-- Giữ các request đã được chấp nhận tiếp tục chạy đến khi hoàn tất hoặc hết hạn.
+- Return a retryable error for new requests and close the connection per policy.
+- Send HTTP/2 GOAWAY to tell the client not to open new streams on that connection.
+- Send a WebSocket close handshake message.
+- Emit a protocol-specific drain signal for long-lived custom TCP connections.
+- Let already-accepted requests keep running until completion or expiration.
 
-Không nên trả một phản hồi thành công giả cho công việc chưa được thực hiện. Với thao tác có side effect, retry cần có idempotency key hoặc cơ chế chống thực thi trùng.
+Do not return a fake success response for unexecuted work. For operations with side effects, retries require idempotency keys or deduplication mechanisms.
 
-### Bước 5: Chờ yêu cầu đang xử lý hoàn tất
+### Step 5: Wait for In-Flight Requests to Complete
 
-Theo dõi số request đang xử lý, số stream hoạt động hoặc số tác vụ nghiệp vụ còn gắn với instance. Chờ đến khi bộ đếm về 0 hoặc đạt deadline drain.
+Track in-flight requests, active streams, or business tasks bound to the instance. Wait until the counter reaches 0 or the drain deadline expires.
 
-Đặt giới hạn thời gian rõ ràng. Một kết nối WebSocket có thể sống hàng giờ; nếu chờ tất cả kết nối đóng tự nhiên, quá trình triển khai có thể không bao giờ kết thúc. Khi hết hạn, đóng các kết nối còn lại và để client kết nối lại tới instance khác.
+Set a clear time bound. A WebSocket connection can stay open for hours; waiting for every connection to close naturally can prevent deployments from ever finishing. On expiration, close remaining connections and let clients reconnect to another instance.
 
-### Bước 6: Đóng child channel và tài nguyên Netty
+### Step 6: Close Child Channels and Netty Resources
 
-Sau thời gian drain, đóng các child channel còn hoạt động, sau đó mới shutdown EventLoopGroup:
+After the drain window, close active child channels, and only then shut down EventLoopGroups:
 
 ~~~java
 childChannels.close().awaitUninterruptibly();
@@ -265,13 +265,13 @@ Future<?> bossShutdown = bossGroup.shutdownGracefully();
 Future<?> workerShutdown = workerGroup.shutdownGracefully();
 ~~~
 
-Các thao tác chờ hoàn tất phải chạy trên lifecycle/control thread, không chạy bên trong EventLoop đang cần thực hiện các tác vụ đóng channel. Không gọi sync() hoặc chờ một Future trên chính EventLoop có trách nhiệm hoàn thành Future đó.
+Blocking waits for completion must run on a lifecycle/control thread, never inside an EventLoop that needs to perform the channel-closing tasks. Never call sync() or await a Future on the very EventLoop responsible for completing that Future.
 
-Nếu shutdown vượt quá deadline của orchestrator, cần có bước force-close cuối cùng. Thời gian drain tối đa của ứng dụng phải nhỏ hơn thời gian kết thúc Pod/container mà hạ tầng cấp, đồng thời chừa thời gian cho việc đóng tài nguyên và ghi log cuối.
+If shutdown exceeds the orchestrator's deadline, include a final force-close step. The application's maximum drain time must be shorter than the Pod/container grace period granted by the infrastructure, leaving room to close resources and flush final logs.
 
-## 6. Ví dụ tổ chức lifecycle trong Netty
+## 6. Example of Organizing Lifecycle in Netty
 
-Đoạn mã sau minh họa các thành phần cần phối hợp. Đây là khung triển khai; phần đếm request đang xử lý, health route và lịch chờ deregistration cần được nối với giao thức và hạ tầng thực tế của ứng dụng.
+The snippet below illustrates the components requiring coordination. This is an implementation skeleton; counting in-flight requests, health routes, and deregistration waits must be wired to the application's actual protocol and infrastructure.
 
 ~~~java
 final class NettyLifecycle {
@@ -334,7 +334,7 @@ final class NettyLifecycle {
 }
 ~~~
 
-Trong ChannelInitializer, đăng ký mỗi child channel sau khi channel được tạo:
+In ChannelInitializer, register each child channel once created:
 
 ~~~java
 @Override
@@ -348,9 +348,9 @@ protected void initChannel(SocketChannel channel) {
 }
 ~~~
 
-Khi khởi động, chỉ gọi markReadyAfterStartup sau khi listener bind thành công và các bước warm-up cần thiết đã hoàn tất. Trong ứng dụng bất đồng bộ, có thể kết hợp các ChannelFuture và CompletionStage để xác định thời điểm này mà không chặn EventLoop.
+During startup, call markReadyAfterStartup only after listener binding succeeds and necessary warm-up steps finish. In asynchronous applications, ChannelFutures and CompletionStages can be combined to determine this moment without blocking the EventLoop.
 
-Khi dừng, một lifecycle executor hoặc shutdown coordinator riêng thực hiện thứ tự sau:
+When stopping, a dedicated lifecycle executor or shutdown coordinator runs the following sequence:
 
 ~~~text
 beginDraining();
@@ -370,82 +370,82 @@ shutdownEventLoops();
 awaitEventLoopTerminationUntil(shutdownDeadline);
 ~~~
 
-Các hàm await... là điểm tích hợp với bộ điều phối và bộ đếm in-flight của ứng dụng. Chúng phải có deadline, xử lý interruption và chạy ngoài EventLoop. Không dùng Thread.sleep, chờ Future hoặc thao tác I/O đồng bộ trong handler Netty.
+The await... functions are integration points with the application's coordinator and in-flight tracker. They must enforce deadlines, handle interruption, and run off the EventLoop. Never use Thread.sleep, blocking Future waits, or synchronous I/O inside a Netty handler.
 
-Cần làm cho quá trình dừng có tính idempotent. Nhiều nguồn có thể cùng kích hoạt shutdown, chẳng hạn tín hiệu hệ điều hành, lệnh quản trị hoặc lỗi nghiêm trọng. Chỉ một lần chuyển trạng thái được phép khởi chạy quy trình drain; những lần gọi tiếp theo nên nhận lại cùng kết quả shutdown đang diễn ra.
+Make stopping idempotent. Multiple sources can trigger shutdown, such as OS signals, admin commands, or fatal errors. Only one state transition may initiate the drain workflow; subsequent calls should observe the same in-progress shutdown outcome.
 
-## 7. Các lỗi thiết kế thường gặp
+## 7. Common Design Mistakes
 
-| Cách làm | Hậu quả | Cách xử lý |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Readiness luôn trả thành công sau khi process start | Traffic đến instance chưa bind hoặc chưa warm-up xong | Chỉ ready khi các điều kiện phục vụ đã đạt |
-| Liveness kiểm tra trực tiếp mọi dependency | Sự cố dependency gây restart hàng loạt | Giữ liveness tập trung vào tiến trình và khả năng tiến triển nội bộ |
-| Đóng listener ngay khi nhận SIGTERM | Routing chưa cập nhật có thể tiếp tục gửi kết nối đến instance | Hạ readiness, chờ deregistration, rồi đóng listener |
-| Shutdown EventLoop trước khi drain | Request và callback đang chạy bị gián đoạn | Hoàn tất drain và đóng channel trước khi shutdown EventLoop |
-| Chờ mọi connection tự đóng vô hạn | Deployment hoặc scale-in bị treo | Dùng deadline và chính sách đóng kết nối dài hạn |
-| Health handler chờ DB hoặc HTTP đồng bộ | EventLoop bị chặn, probe timeout và tạo thêm lỗi | Đọc trạng thái đã được cập nhật bất đồng bộ |
-| Chỉ đóng ServerChannel | Child channel vẫn còn mở và giữ tài nguyên | Theo dõi child channel bằng ChannelGroup hoặc registry tương đương |
-| Readiness dao động theo tải tức thời | Endpoint routing liên tục thay đổi | Dùng ngưỡng, hysteresis và thời gian ổn định trước khi đổi trạng thái |
+| Readiness always returns success right after process start | Traffic hits an instance before binding or warm-up finishes | Report ready only when serving conditions are satisfied |
+| Liveness checks every dependency directly | Dependency outage triggers fleet-wide restarts | Keep liveness focused on process and internal progress |
+| Closing listener immediately upon SIGTERM | Stale routing may keep sending connections to the instance | Drop readiness, wait for deregistration, then close listener |
+| Shutting down EventLoops before draining | Running requests and callbacks are interrupted | Finish drain and close channels before shutting down EventLoops |
+| Waiting forever for all connections to close on their own | Deployments or scale-in hang | Enforce deadlines and policies for closing long-lived connections |
+| Health handler blocks on DB or synchronous HTTP | EventLoop stalls, probes time out, compounding failures | Read state updated asynchronously |
+| Closing only ServerChannel | Child channels remain open holding resources | Track child channels with ChannelGroup or equivalent registry |
+| Readiness flaps with instantaneous load | Endpoint routing churns continuously | Use thresholds, hysteresis, and stabilization windows before switching state |
 
-Một lỗi đáng chú ý là đánh đồng “không nhận request mới” với “không còn request nào đang chạy”. Hai điều kiện này khác nhau. Readiness điều khiển routing; bộ đếm in-flight và trạng thái drain điều khiển thời điểm tài nguyên có thể đóng an toàn.
+A notable pitfall is equating "not accepting new requests" with "no requests still running." Those two conditions are distinct. Readiness controls routing; the in-flight counter and drain state control when resources can be safely closed.
 
-## 8. Kiểm thử vòng đời và thứ tự chuyển lưu lượng
+## 8. Testing Lifecycle and Traffic Transition Order
 
-Không chỉ kiểm tra health endpoint trả đúng status. Cần kiểm thử tác động của từng chuyển trạng thái lên kết nối và yêu cầu.
+Do not test only that health endpoints return the right status codes. Test the impact of each state transition on connections and requests.
 
-Một kịch bản tích hợp có thể thực hiện như sau:
+An integration scenario can proceed as follows:
 
-1. Khởi động Netty server và xác nhận startup probe thành công.
-2. Xác nhận readiness chuyển sang thành công sau khi listener bind và warm-up hoàn tất.
-3. Mở một kết nối keep-alive, gửi request đang xử lý chậm và giữ request đó chưa hoàn tất.
-4. Kích hoạt draining; xác nhận readiness thất bại ngay.
-5. Xác nhận load balancer hoặc test router ngừng chọn instance cho kết nối mới sau thời gian cập nhật.
-6. Xác nhận listener ngừng nhận kết nối mới sau bước deregistration.
-7. Xác nhận request đã được chấp nhận vẫn hoàn tất trong giới hạn drain.
-8. Xác nhận các kết nối còn lại bị đóng khi deadline hết.
-9. Xác nhận child channel và EventLoopGroup kết thúc, không còn thread hoặc socket bị rò rỉ.
+1. Start the Netty server and confirm the startup probe succeeds.
+2. Confirm readiness flips to success after listener bind and warm-up complete.
+3. Open a keep-alive connection, send a slow-processing request, and hold it incomplete.
+4. Trigger draining; confirm readiness fails immediately.
+5. Confirm the load balancer or test router stops selecting the instance for new connections after the update window.
+6. Confirm the listener stops accepting new connections after the deregistration step.
+7. Confirm the already-accepted request completes within the drain window.
+8. Confirm remaining connections close when the deadline expires.
+9. Confirm child channels and EventLoopGroups terminate with no leaked threads or sockets.
 
-Nên có thêm các trường hợp lỗi:
+Also include failure scenarios:
 
-- Listener bind thất bại: instance không bao giờ trở thành ready.
-- Warm-up thất bại: readiness giữ false; liveness không tự động thất bại nếu tiến trình vẫn khỏe.
-- Một dependency không bắt buộc bị lỗi: readiness vẫn phản ánh đúng khả năng phục vụ theo chính sách.
-- EventLoop bị chặn: heartbeat trễ và hệ thống phát hiện được tình trạng mất tiến triển.
-- Shutdown được gọi nhiều lần: chỉ có một quy trình drain thực sự chạy.
-- Drain hết deadline: server đóng phần còn lại và báo rõ số request hoặc channel bị buộc kết thúc.
+- Listener bind fails: the instance never becomes ready.
+- Warm-up fails: readiness stays false; liveness does not automatically fail if the process remains healthy.
+- An optional dependency fails: readiness still reflects serving capability per policy.
+- EventLoop is blocked: heartbeat delays and the system detects loss of progress.
+- Shutdown called multiple times: only one drain procedure actually runs.
+- Drain hits deadline: server closes remaining connections and explicitly reports forced-terminated requests or channels.
 
-Với handler thuần logic, có thể dùng EmbeddedChannel để kiểm tra cách handler phản hồi khi trạng thái chuyển từ ready sang draining. Với hành vi bind socket, đóng listener và nhiều kết nối đồng thời, cần integration test sử dụng channel thật hoặc môi trường test gần với triển khai.
+For pure handler logic, EmbeddedChannel can verify how handlers respond when state switches from ready to draining. For socket binding, listener closing, and concurrent connections, integration tests using real channels or a deployment-like test environment are needed.
 
-## 9. Quan sát quá trình drain trong production
+## 9. Observing Drain in Production
 
-Các metrics và log nên giúp trả lời ba câu hỏi: instance đã rút khỏi routing chưa, còn bao nhiêu công việc đang chạy, và bước đóng tài nguyên có hoàn tất đúng hạn không.
+Metrics and logs should answer three questions: has the instance left routing, how much work is still running, and did resource closure finish on time.
 
-Nên theo dõi tối thiểu:
+Monitor at a minimum:
 
-- Trạng thái lifecycle hiện tại và thời điểm chuyển trạng thái.
-- Readiness probe success/failure và thời gian từ lúc false đến khi endpoint bị loại.
-- Số child channel đang mở, phân biệt theo giao thức nếu cần.
-- Số request, stream hoặc tác vụ đang in-flight.
-- Thời gian drain thực tế và số lần drain vượt deadline.
-- Số request mới bị từ chối trong giai đoạn draining.
-- Số channel bị đóng cưỡng bức và nguyên nhân đóng.
-- Thời gian shutdown của từng EventLoopGroup.
+- Current lifecycle state and transition timestamps.
+- Readiness probe success/failure and elapsed time from false until endpoint removal.
+- Open child channel count, broken down by protocol if needed.
+- In-flight requests, streams, or tasks count.
+- Actual drain duration and count of drains exceeding the deadline.
+- New requests rejected during draining.
+- Channels force-closed and close reasons.
+- Shutdown duration of each EventLoopGroup.
 
-Log chuyển trạng thái nên có instance ID, lý do dừng, deadline và số lượng công việc còn lại. Tránh ghi dữ liệu nhạy cảm hoặc nội dung request vào log health. Khi có cảnh báo, phân biệt rõ lỗi readiness, lỗi liveness và shutdown drain timeout vì chúng cần cách xử lý khác nhau.
+State transition logs should include instance ID, stop reason, deadline, and remaining work counts. Avoid logging sensitive data or request contents in health logs. On alerts, distinguish readiness failures, liveness failures, and shutdown drain timeouts because they require different responses.
 
-## 10. Checklist trước khi triển khai
+## 10. Pre-Deployment Checklist
 
-- [ ] Startup chỉ thành công sau khi khởi tạo và bind listener hoàn tất.
-- [ ] Readiness phản ánh khả năng nhận thêm workload theo chính sách đã chọn.
-- [ ] Liveness phát hiện được tình trạng tiến trình hoặc EventLoop mất khả năng tiến triển.
-- [ ] Health endpoint không thực hiện I/O đồng bộ hoặc truy vấn sâu trên EventLoop.
-- [ ] Readiness chuyển false trước khi listener bị đóng.
-- [ ] Có thời gian cho load balancer, ingress hoặc service mesh cập nhật endpoint.
-- [ ] Ứng dụng ngừng nhận request mới trên cả các kết nối đã tồn tại.
-- [ ] Request đang chạy có deadline drain và chính sách xử lý khi hết hạn.
-- [ ] Child channel được theo dõi và đóng trước khi EventLoopGroup kết thúc.
-- [ ] Shutdown chạy ngoài EventLoop, có tính idempotent và có deadline.
-- [ ] Thời gian drain nằm trong giới hạn termination grace period của môi trường.
-- [ ] Metrics và log đủ để xác định instance đã rút khỏi routing và dừng hoàn tất hay chưa.
+- [ ] Startup succeeds only after initialization and listener binding complete.
+- [ ] Readiness reflects capacity to accept additional workload per chosen policy.
+- [ ] Liveness detects process or EventLoop loss of progress.
+- [ ] Health endpoints perform no synchronous I/O or deep dependency queries on the EventLoop.
+- [ ] Readiness transitions to false before the listener closes.
+- [ ] Time is allowed for load balancers, ingress, or service mesh to update endpoints.
+- [ ] Application stops accepting new requests even over existing connections.
+- [ ] In-flight requests have a drain deadline and expiration handling policy.
+- [ ] Child channels are tracked and closed before EventLoopGroups terminate.
+- [ ] Shutdown runs off-EventLoop, is idempotent, and enforces a deadline.
+- [ ] Drain duration fits within the environment's termination grace period.
+- [ ] Metrics and logs suffice to confirm whether the instance exited routing and stopped completely.
 
-Readiness, liveness và shutdown là các phần của cùng một vòng đời phục vụ. Readiness kiểm soát thời điểm instance nhận thêm việc; liveness bảo vệ tiến trình khỏi trạng thái không thể tiến triển; drain bảo đảm instance rời khỏi hệ thống theo thứ tự. Khi phối hợp đúng ba phần này, một dịch vụ Netty có thể khởi động, triển khai và dừng mà giảm đáng kể lỗi kết nối cũng như request bị bỏ dở.
+Readiness, liveness, and shutdown are parts of a single serving lifecycle. Readiness controls when an instance takes on more work; liveness protects the process from unrecoverable stalls; drain ensures the instance leaves the system in order. When these three parts work together properly, a Netty service can start, deploy, and stop while greatly reducing connection errors and abandoned requests.

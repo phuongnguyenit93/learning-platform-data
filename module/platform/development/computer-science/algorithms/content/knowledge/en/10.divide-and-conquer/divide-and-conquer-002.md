@@ -1,99 +1,99 @@
-# Điều kiện cơ sở và bảo đảm kích thước giảm
+# Base Cases and Ensuring Size Reduction
 
-Trong **chia để trị (divide and conquer)**, một bài toán lớn được chia thành các bài toán con, giải chúng rồi kết hợp kết quả. Để cách làm này là một thuật toán hữu hạn và đúng, hai câu hỏi cần được trả lời trước khi viết lời gọi đệ quy:
+In **divide and conquer**, a large problem is split into subproblems, each is solved, and the results are combined. For this approach to be a finite and correct algorithm, two questions must be answered before writing any recursive call:
 
-1. **Khi nào dừng?** Đây là **điều kiện cơ sở (base case)** và hành động trả kết quả trực tiếp.
-2. **Vì sao mỗi lời gọi tiếp theo tiến gần tới điều kiện cơ sở?** Đây là **bảo đảm kích thước giảm** theo một thước đo rõ ràng.
+1. **When does it stop?** This is the **base case** and the action that returns a result directly.
+2. **Why does every subsequent call move closer to the base case?** This is the **size-reduction guarantee** measured by a clear metric.
 
-Nếu chỉ có base case nhưng một nhánh vẫn nhận lại đúng bài toán ban đầu, chương trình có thể đệ quy vô hạn và gây StackOverflowError. Nếu kích thước giảm nhưng không có cách xử lý trường hợp nhỏ nhất hoặc biên rỗng, chương trình vẫn có thể truy cập sai chỉ số hoặc tính sai kết quả.
+If you have a base case but one branch still receives the original problem unchanged, the program can recurse infinitely and throw a `StackOverflowError`. If the size shrinks but you lack handling for the smallest case or empty boundary, the program can still access invalid indices or compute the wrong result.
 
-Bài học thuộc nhóm **Chia để trị** của Computer Science Algorithms. Ta sẽ dùng đoạn mảng **nửa mở [lo, hi)**, merge sort và phép tìm giá trị lớn nhất làm ví dụ, rồi mở rộng lập luận sang tìm kiếm nhị phân, Quicksort và các bài toán chia để trị khác.
+This lesson belongs to the **Divide and Conquer** group of Computer Science Algorithms. We will use **half-open array ranges `[lo, hi)`**, merge sort, and finding the maximum value as examples, then extend the reasoning to binary search, Quicksort, and other divide-and-conquer problems.
 
-## 1. Phân biệt dừng, đúng đắn và hiệu năng
+## 1. Distinguishing Termination, Correctness, and Complexity
 
-Ba thuộc tính thường bị nhầm lẫn:
+Three properties are often confused:
 
-- **Dừng (termination):** lời gọi cuối cùng sẽ trả về, không gọi đệ quy mãi.
-- **Đúng đắn (correctness):** giá trị trả về hoặc mảng sau khi sửa thỏa đặc tả, kể cả khi đầu vào rỗng hoặc có phần tử trùng.
-- **Hiệu năng (complexity):** tổng số phép toán và lượng bộ nhớ/stack được dùng.
+- **Termination:** calls eventually return instead of recursing forever.
+- **Correctness:** the return value or mutated array satisfies the specification, even when the input is empty or contains duplicates.
+- **Complexity:** the total number of operations and the amount of memory/stack used.
 
-Một thuật toán giảm kích thước đi 1 mỗi lần **có thể dừng** nhưng vẫn có độ sâu O(n). Một thuật toán giảm kích thước còn khoảng một nửa thường có độ sâu O(log n), nhưng thời gian tổng cộng còn phụ thuộc **số bài toán con** và chi phí kết hợp. Do đó chứng minh “có giảm kích thước” mới đủ cho một phần của lập luận, không tự chứng minh thời gian O(log n).
+An algorithm that reduces size by 1 each step **may terminate** yet still have `O(n)` recursion depth. An algorithm that halves the size typically has `O(log n)` depth, yet total time still depends on the **number of subproblems** and the combine cost. Thus, proving "size decreases" is only part of the argument—it does not automatically prove `O(log n)` time.
 
-Khuôn suy nghĩ đúng là: **đặc tả miền đầu vào → base case → thước đo tiến độ → phép chia → chứng minh giảm nghiêm ngặt → bước kết hợp → chứng minh bằng quy nạp → kiểm thử**.
+The right mental framework is: **input domain specification → base case → progress metric → division → strict reduction proof → combine step → proof by induction → testing**.
 
-## 2. Chọn một thước đo không âm để chứng minh tiến độ
+## 2. Choosing a Non-Negative Metric to Prove Progress
 
-Giả sử hàm làm việc trên một đoạn mảng **[lo, hi)**, gồm những vị trí i thỏa lo ≤ i < hi. Ta yêu cầu **0 ≤ lo ≤ hi ≤ a.length**, đặt:
+Suppose a function operates on an array range **`[lo, hi)`**, consisting of positions `i` satisfying `lo ≤ i < hi`. Requiring **`0 ≤ lo ≤ hi ≤ a.length`**, define:
 
 ~~~text
 m = hi - lo
 ~~~
 
-Vì các biên hợp lệ, m là số nguyên **không âm**. Thước đo m gọi là *variant* hoặc *ranking function* khi dùng để chứng minh dừng.
+Because the bounds are valid, `m` is a **non-negative** integer. This metric `m` is called a *variant* or *ranking function* when used to prove termination.
 
-Để chứng minh quá trình đệ quy hữu hạn, mỗi lời gọi trên bài toán chưa chạm base case phải chỉ gọi các bài toán con có thước đo **nhỏ hơn nghiêm ngặt** so với m của cha, và các phép tính tại mỗi nút cũng phải hữu hạn.
+To prove recursion is finite, every call not yet at a base case must only invoke subproblems with a metric **strictly smaller** than the parent's `m`, and the work performed at each node must also be finite.
 
-Cụ thể, nếu m ≥ 2, chọn:
+Specifically, when `m ≥ 2`, choose:
 
 ~~~text
 mid = lo + (hi - lo) / 2
-trái  = [lo, mid)
-phải  = [mid, hi)
+left  = [lo, mid)
+right = [mid, hi)
 ~~~
 
-Phép chia số nguyên làm tròn xuống. Ta có **lo < mid < hi** với m ≥ 2, nên:
+Integer division rounds down. We have **`lo < mid < hi`** whenever `m ≥ 2`, so:
 
-- Độ dài trái = mid − lo = floor(m/2), thuộc [1, m−1].
-- Độ dài phải = hi − mid = ceil(m/2), thuộc [1, m−1].
-- Hai đoạn không chồng lặp và hợp lại đúng đoạn cha.
+- Left length = `mid − lo = floor(m/2)`, lying in `[1, m − 1]`.
+- Right length = `hi − mid = ceil(m/2)`, lying in `[1, m − 1]`.
+- The two ranges do not overlap and their union equals the parent range.
 
-Vì không tồn tại dãy giảm vô hạn của số nguyên không âm, mọi đường đi đệ quy cuối cùng phải tới một đoạn có m bằng 0 hoặc 1. Lập luận này gọi là **tính có thứ tự tốt (well-foundedness)** của thước đo đệ quy.
+Because no infinite strictly decreasing sequence of non-negative integers exists, every recursive path must eventually reach a range with `m` equal to `0` or `1`. This reasoning is known as **well-foundedness** of the recursion metric.
 
-**Cần chú ý:** “trung bình kích thước giảm” không đủ cho chứng minh dừng. Ta phải biết **từng lời gọi đệ quy thực sự** giảm thước đo. Khi một thuật toán dùng nhiều thông số, có thể phải dùng thước đo phức hợp hoặc một cặp thứ tự từ điển, nhưng nguyên tắc vẫn là tiến độ nghiêm ngặt.
+**Note:** "average size reduction" is not enough for a termination proof. You must know that **every individual recursive call** reduces the metric. When an algorithm uses multiple parameters, you may need a composite metric or a lexicographic pair, though the principle of strict progress remains the same.
 
-## 3. Base case phải bám sát đặc tả, không chỉ là một dòng if
+## 3. Base Cases Must Match the Specification, Not Just Be an Arbitrary `if`
 
-Với đoạn [lo, hi), m = hi − lo có ba tình huống cần phân biệt:
+For the range `[lo, hi)`, `m = hi − lo` has three cases to distinguish:
 
-| Trường hợp | Số phần tử | Ý nghĩa đối với từng bài toán |
+| Case | Element Count | Meaning Across Problems |
 | --- | ---: | --- |
-| **m = 0** | 0 | Sắp xếp đoạn rỗng: đã xong; tính tổng: thường trả 0; lấy max: thường không có kết quả hợp lệ |
-| **m = 1** | 1 | Sắp xếp: đã xong; tổng: trả phần tử; max: trả chính phần tử đó |
-| **m ≥ 2** | Ít nhất 2 | Có thể chia thành hai đoạn con không rỗng và đều nhỏ hơn đoạn cha |
+| **`m = 0`** | 0 | Sorting an empty range: already done; sum: usually returns 0; max: usually has no valid result |
+| **`m = 1`** | 1 | Sorting: already done; sum: returns the element; max: returns that element |
+| **`m ≥ 2`** | At least 2 | Can be split into two non-empty subranges, both smaller than the parent |
 
-Vì vậy base case **không giống nhau cho mọi bài toán**:
+Therefore, the base case **is not identical across all problems**:
 
-- Với merge sort, đoạn rỗng và đoạn một phần tử đều đã sắp xếp: dùng **if (m <= 1) return**.
-- Với tổng đoạn, 0 là phần tử đơn vị của phép cộng, nên trường hợp rỗng có thể trả 0 nếu đặc tả cho phép.
-- Với giá trị lớn nhất của đoạn, không thể trả 0 cho mảng rỗng: chẳng hạn [-5, -2] có max = -2, không phải 0. Cần từ chối mảng rỗng hoặc định nghĩa một kiểu kết quả đặc biệt.
-- Với hàm đệ quy tìm max trong ví dụ Java, hàm công khai **chặn n = 0** bằng IllegalArgumentException; do đó hàm nội bộ chỉ nhận m ≥ 1 và base case hợp lệ là **m = 1**.
+- For merge sort, empty ranges and single-element ranges are already sorted: use **`if (m <= 1) return`**.
+- For range sum, `0` is the additive identity, so an empty range can return `0` if the specification allows it.
+- For range maximum, you cannot return `0` for an empty array: for example, `[-5, -2]` has max `= -2`, not `0`. You must reject empty arrays or define a special result type.
+- In the recursive max Java example, the public method **rejects `n = 0`** with an `IllegalArgumentException`; thus the internal helper only receives `m ≥ 1`, making **`m = 1`** a valid base case.
 
-Điều kiện cơ sở còn phải **trả về đúng kiểu và đúng giá trị**, không chỉ tránh lỗi stack. Dừng sớm bằng một giá trị sai vẫn làm thuật toán sai.
+The base case must also **return the right type and right value**, not merely prevent stack overflow. Stopping early with a wrong value still makes the algorithm wrong.
 
-## 4. Quy tắc chia đoạn nửa mở không bỏ sót, không xử lý hai lần
+## 4. Half-Open Splitting Rules: No Skips, No Double Processing
 
-Khi dùng [lo, hi), các điểm chia phải tuân theo một quy ước nhất quán:
+When using `[lo, hi)`, split points must follow one consistent convention:
 
 ~~~text
 solve(lo, hi):
     m = hi - lo
-    nếu m <= 1:
-        trả kết quả cơ sở phù hợp
+    if m <= 1:
+        return appropriate base result
     mid = lo + m / 2
     leftResult  = solve(lo, mid)
     rightResult = solve(mid, hi)
-    trả combine(leftResult, rightResult)
+    return combine(leftResult, rightResult)
 ~~~
 
-Đoạn trái gồm lo..mid−1, đoạn phải gồm mid..hi−1. Hai đoạn **kề nhau, không giao nhau** và phủ đủ m phần tử của đoạn cha.
+The left range covers `lo..mid − 1`, and the right range covers `mid..hi − 1`. The two ranges are **adjacent, disjoint**, and cover all `m` elements of the parent range.
 
-Công thức mid = lo + (hi − lo)/2 còn tránh tính tổng lo + hi quá lớn trong những tình huống chỉ số có giới hạn kiểu int. Trong Java, các chỉ số hợp lệ của mảng không âm và hi ≥ lo, nên phép trừ hi − lo có ý nghĩa trực tiếp.
+The formula `mid = lo + (hi − lo) / 2` also avoids computing a large `lo + hi` sum in situations bounded by `int` indices. In Java, valid array indices are non-negative and `hi ≥ lo`, so `hi − lo` is directly meaningful.
 
-**Ví dụ m = 5:** [0, 5) chia thành [0, 2) có 2 phần tử và [2, 5) có 3 phần tử; tiếp tục [0, 2) thành [0, 1), [1, 2), còn [2, 5) thành [2, 3), [3, 5). Nhánh [3, 5) chia thành [3, 4), [4, 5). Mọi lá đều có một phần tử, và mỗi vị trí 0..4 thuộc đúng một lá.
+**Example with `m = 5`:** `[0, 5)` splits into `[0, 2)` with 2 elements and `[2, 5)` with 3 elements; next `[0, 2)` splits into `[0, 1)` and `[1, 2)`, while `[2, 5)` splits into `[2, 3)` and `[3, 5)`. The `[3, 5)` branch splits into `[3, 4)` and `[4, 5)`. Every leaf has one element, and each position `0..4` belongs to exactly one leaf.
 
-## 5. Cây lời gọi và bằng chứng kích thước giảm
+## 5. Call Tree and Proof of Size Reduction
 
-Với năm phần tử, cây phân chia có thể biểu diễn:
+For five elements, the splitting tree can be drawn as:
 
 ~~~text
 [0, 5)  m=5
@@ -107,48 +107,48 @@ Với năm phần tử, cây phân chia có thể biểu diễn:
         └── [4, 5)  m=1  -> base
 ~~~
 
-Ở từng cạnh cha → con, giá trị m giảm: từ 5 xuống 2 hoặc 3; từ 3 xuống 1 hoặc 2; từ 2 xuống 1. Không có con nào nhận lại đoạn bằng kích thước cha.
+Along every parent → child edge, `m` decreases: from 5 to 2 or 3; from 3 to 1 or 2; from 2 to 1. No child ever receives a range of the same size as its parent.
 
-Ta cần chứng minh điều này **với mọi m ≥ 2**, không chỉ m = 5. Đó là lý do công thức floor(m/2) và ceil(m/2) quan trọng hơn một hình vẽ cụ thể.
+We must prove this **for all `m ≥ 2`**, not just `m = 5`. That is why the `floor(m/2)` and `ceil(m/2)` formulas matter more than a specific diagram.
 
-Dù hai lời gọi con đều được thực hiện, chương trình thực thi chúng lần lượt; trên một stack tại một thời điểm chỉ tồn tại **một chuỗi tổ tiên**. Điều này giải thích vì sao bộ nhớ call stack thường tỉ lệ với **độ sâu cây**, không phải tổng số nút.
+Even though both child calls execute, the program runs them sequentially; on a single call stack at any moment, only **one ancestor chain** exists. This explains why call stack memory generally scales with **tree depth**, not total node count.
 
-## 6. Merge sort: base case và bước kết hợp
+## 6. Merge Sort: Base Case and Combine Step
 
-Merge sort chia đoạn [lo, hi) thành hai nửa, sắp xếp mỗi nửa rồi **trộn** hai nửa đã có thứ tự thành một đoạn có thứ tự.
+Merge sort splits `[lo, hi)` into two halves, sorts each half, and **merges** the two sorted halves into one sorted range.
 
-**Hợp đồng:** với mảng int bất kỳ không null, kết quả cuối cùng nằm ngay trong mảng đầu vào, được sắp xếp không giảm và bảo toàn số lần xuất hiện của từng giá trị. Đoạn rỗng và đoạn một phần tử đã thỏa hợp đồng.
+**Contract:** for any non-null `int` array, the final result resides in the input array itself, sorted in non-decreasing order while preserving the multiplicity of every value. Empty and single-element ranges already satisfy the contract.
 
-**Cấu trúc:**
+**Structure:**
 
-1. Nếu hi − lo ≤ 1, return.
-2. Tính mid nằm trong đoạn và bảo đảm **lo < mid < hi**.
-3. Sắp xếp [lo, mid) và [mid, hi) bằng đệ quy.
-4. Trộn hai đoạn đã sắp vào buffer, sao chép kết quả về [lo, hi).
+1. If `hi − lo ≤ 1`, return.
+2. Compute `mid` inside the range ensuring **`lo < mid < hi`**.
+3. Recursively sort `[lo, mid)` and `[mid, hi)`.
+4. Merge the two sorted ranges into a buffer and copy the result back into `[lo, hi)`.
 
-Bất biến khi trộn: các phần tử đã ghi trong buffer từ lo tới write−1 là những phần tử nhỏ nhất đã lấy ra từ hai nửa theo thứ tự không giảm; hai con trỏ left và right chỉ tiến về phía trước. Khi một nửa hết, phần còn lại của nửa kia vốn đã được sắp xếp nên chỉ cần chép tiếp.
+Merge invariant: the elements written to the buffer from `lo` to `write − 1` are the smallest elements taken from the two halves in non-decreasing order; both `left` and `right` pointers only move forward. When one half finishes, the remainder of the other half is already sorted and simply copied over.
 
-Trong đoạn mã, khi hai giá trị bằng nhau, phép so sánh **a[left] <= a[right]** ưu tiên phần tử của nửa trái. Nếu mở rộng mẫu này sang bản ghi có khóa và giữ nguyên thao tác sao chép bản ghi, đó là nguyên tắc giúp **merge ổn định**. Với int thuần túy, hai giá trị bằng nhau không mang danh tính riêng để quan sát tính ổn định.
+In the code, when two values are equal, **`a[left] <= a[right]`** favors the left half's element. Extending this pattern to keyed records while keeping record copying intact is the principle behind **stable merging**. For primitive `int` values, two equal integers have no distinct identity to observe stability.
 
-## 7. Tìm maximum bằng chia để trị: cùng phép chia nhưng khác base case
+## 7. Divide-and-Conquer Maximum: Same Split, Different Base Case
 
-Bài toán tìm max minh họa rằng cách chia có thể giống merge sort, còn đặc tả và trường hợp cơ sở khác hẳn.
+Finding the maximum illustrates that the split can match merge sort while the specification and base case differ completely.
 
-- **Tiền điều kiện:** mảng khác null và không rỗng.
-- **Base case:** m = 1, trả a[lo].
-- **Bước chia:** với m ≥ 2, chia [lo, hi) thành hai đoạn con không rỗng.
-- **Bước kết hợp:** trả Math.max(leftMax, rightMax).
-- **Tác động phụ:** không thay đổi mảng.
+- **Precondition:** array is non-null and non-empty.
+- **Base case:** `m = 1`, return `a[lo]`.
+- **Divide step:** for `m ≥ 2`, split `[lo, hi)` into two non-empty subranges.
+- **Combine step:** return `Math.max(leftMax, rightMax)`.
+- **Side effects:** leaves the array unchanged.
 
-Với a = [7, −2, 7, 3, 0], max của nửa trái là 7, max của nửa phải cũng là 7, nên kết quả là 7. Đối với đoạn rỗng, không có phần tử làm chứng cho giá trị lớn nhất, vì vậy API minh họa **ném IllegalArgumentException** thay vì tự giả định max = 0.
+For `a = [7, −2, 7, 3, 0]`, the left half's max is 7 and the right half's max is also 7, giving 7. For an empty range, there is no witness element for the maximum value, so the demo API **throws `IllegalArgumentException`** instead of assuming max `= 0`.
 
-Điều đáng học không nằm ở việc “thêm một base case”, mà là **chọn base case phù hợp với phép kết hợp**. Tổng có giá trị đơn vị 0 cho đoạn rỗng; max trên các số nguyên không có giá trị đơn vị hữu hạn trong kiểu int nếu muốn mọi đầu vào hợp lệ và không dùng một kết quả đặc biệt.
+The key takeaway is not "add one more base case", but **choose a base case compatible with the combine operation**. Sum has an identity element `0` for empty ranges; maximum over integers has no finite identity in `int` if all inputs are valid and no special result wrapper is used.
 
-## 8. Java 17+: hai ví dụ có thể chạy độc lập
+## 8. Java 17+: Two Standalone Runnable Examples
 
-Chương trình sau bao gồm **mergeSort** và **maxDivideConquer**, cùng một chuẩn đoạn nửa mở, nhưng có base case khác nhau. Các phương thức công khai bảo vệ đầu vào null; max còn bảo vệ mảng rỗng. Merge sort cấp một buffer chung với kích thước n rồi tái sử dụng trong tất cả lời gọi, tránh cấp một mảng mới ở từng mức đệ quy.
+The following program includes **`mergeSort`** and **`maxDivideConquer`**, sharing the same half-open range convention while using different base cases. Public methods guard against `null` inputs; max also guards against empty arrays. Merge sort allocates a single shared buffer of size `n` and reuses it across all calls, avoiding allocating a new array at every recursion level.
 
-Lưu đầy đủ đoạn mã sau thành **DivideConquerTermination.java**:
+Save the complete code below as **`DivideConquerTermination.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -305,14 +305,14 @@ public final class DivideConquerTermination {
 }
 ~~~
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ~~~bash
 javac DivideConquerTermination.java
 java DivideConquerTermination
 ~~~
 
-Đầu ra chính xác của chương trình:
+Exact program output:
 
 ~~~text
 max = 7
@@ -324,7 +324,7 @@ Verified 1093 generated arrays: PASS
 Additional edge cases: PASS
 ~~~
 
-Dòng **Verified 1093 generated arrays: PASS** được tạo bởi bộ kiểm thử sinh mọi dãy độ dài từ 0 tới 6 trên tập giá trị {-2, 0, 2}. Số dãy được thử là:
+The line **`Verified 1093 generated arrays: PASS`** comes from the test harness generating every sequence of length 0 to 6 over the value set `{-2, 0, 2}`. The number of arrays tested is:
 
 ~~~text
 3^0 + 3^1 + 3^2 + 3^3 + 3^4 + 3^5 + 3^6
@@ -332,121 +332,121 @@ Dòng **Verified 1093 generated arrays: PASS** được tạo bởi bộ kiểm 
 = 1093.
 ~~~
 
-Ở mỗi dãy, merge sort được đối chiếu với Arrays.sort trên bản sao; khi dãy không rỗng, max chia để trị được đối chiếu với phép tìm max tuyến tính. Sau đó chương trình còn thử các mảng tăng dần, giảm dần và chứa Integer.MIN_VALUE/Integer.MAX_VALUE. Kết quả PASS thể hiện phạm vi kiểm thử cụ thể, **không thay thế chứng minh đúng đắn cho mọi mảng**.
+For each sequence, merge sort is compared against `Arrays.sort` on a copy; when non-empty, divide-and-conquer max is compared against linear max. Then the program tests ascending arrays, descending arrays, and arrays containing `Integer.MIN_VALUE`/`Integer.MAX_VALUE`. Passing indicates coverage of this specific test suite and **does not replace a correctness proof for all arrays**.
 
-## 9. Chứng minh thuật toán dừng bằng thước đo m
+## 9. Proving Termination Using Metric `m`
 
-Với merge sort, bất biến miền đầu vào là 0 ≤ lo ≤ hi ≤ n. Thước đo **m = hi − lo** là số nguyên không âm.
+For merge sort, the input domain invariant is `0 ≤ lo ≤ hi ≤ n`. The metric **`m = hi − lo`** is a non-negative integer.
 
-- **m = 0 hoặc m = 1:** chương trình trả ngay, không gọi đệ quy.
-- **m ≥ 2:** mid = lo + floor(m/2), hai lời gọi có kích thước floor(m/2) và ceil(m/2), đều thuộc khoảng [1, m−1].
-- Lời gọi thực hiện một số hữu hạn thao tác để chia, gọi con và trộn; hai vòng while của merge đều tăng con trỏ hoặc write trong phạm vi hữu hạn.
+- **`m = 0` or `m = 1`:** the function returns immediately with no recursive call.
+- **`m ≥ 2`:** `mid = lo + floor(m/2)`, so the two calls have sizes `floor(m/2)` and `ceil(m/2)`, both in `[1, m − 1]`.
+- Each call executes a finite number of operations to split, recurse, and merge; both `while` loops in `merge` advance pointers or `write` within finite bounds.
 
-Do mỗi đường đi đệ quy mang một dãy m giảm nghiêm ngặt tới 1, các lời gọi kết thúc. Không có chu trình nào có thể trở lại cùng đoạn cha.
+Since every recursive path carries a strictly decreasing sequence of `m` down to `1`, all calls terminate. No cycle can ever return to the same parent range.
 
-Với maxDivideConquer, phương thức công khai chỉ chuyển vào hàm nội bộ khi n ≥ 1. Do đó **m = 1** là base case đạt được và đủ; khi m ≥ 2, hai con đều có m nhỏ hơn và ít nhất là 1. Toàn bộ đệ quy dừng.
+For `maxDivideConquer`, the public method only enters the helper when `n ≥ 1`. Hence **`m = 1`** is both reachable and sufficient as the base case; when `m ≥ 2`, both children have strictly smaller `m` and are at least `1`. The entire recursion terminates.
 
-**Chứng minh dừng chỉ là một phần:** vẫn cần chứng minh các đoạn con phủ đúng dữ liệu, phép kết hợp đúng, và mảng/ràng buộc đầu vào được xử lý theo đặc tả.
+**Proving termination is only half the job:** you must still prove that the subranges cover the data properly, the combine step is valid, and input constraints are handled according to specification.
 
-## 10. Chứng minh kết quả đúng bằng quy nạp theo kích thước
+## 10. Proving Correctness by Induction on Size
 
-**Merge sort:** giả sử mọi đoạn ngắn hơn m đều được sắp xếp đúng và giữ nguyên đa tập phần tử.
+**Merge sort:** assume every range shorter than `m` is sorted correctly and preserves its multiset of elements.
 
-- Nếu m ≤ 1 thì đoạn đã không giảm và đa tập được giữ nguyên.
-- Nếu m ≥ 2, hai đoạn con đều ngắn hơn m nên theo giả thiết quy nạp chúng được sắp xếp và bảo toàn dữ liệu.
-- Thao tác merge luôn chọn phần tử nhỏ hơn (hoặc phần tử nửa trái khi bằng nhau) trong hai phần tử đầu chưa lấy, do đó mảng kết quả không giảm; mỗi phần tử của hai nửa được lấy đúng một lần. Kết quả của đoạn cha vừa có thứ tự vừa bảo toàn đa tập.
+- If `m ≤ 1`, the range is already non-decreasing and its multiset is preserved.
+- If `m ≥ 2`, both subranges are shorter than `m`, so by the inductive hypothesis they are sorted and preserve their elements.
+- The `merge` step always picks the smaller of the two front unconsumed elements (or the left element on ties), so the output is non-decreasing; every element from both halves is taken exactly once. Thus the parent range is both sorted and multiset-preserving.
 
-**Max chia để trị:** với m = 1, kết quả a[lo] chính là max của đoạn. Với m ≥ 2, max của hợp hai đoạn rời nhau bằng **max(max của nửa trái, max của nửa phải)**; nhờ giả thiết quy nạp, hai lời gọi con trả đúng max của từng nửa, nên Math.max kết hợp cho kết quả đúng của toàn đoạn.
+**Divide-and-conquer max:** for `m = 1`, `a[lo]` is the maximum of the range. For `m ≥ 2`, the max of the union of two disjoint ranges equals **`max(max of left half, max of right half)`**; by the inductive hypothesis, both subcalls return the true max of their halves, so `Math.max` produces the true max of the entire range.
 
-Ở cả hai bài toán, phép chia thỏa điều kiện giảm kích thước đóng **hai vai trò**: bảo đảm đệ quy dừng và cho phép dùng giả thiết quy nạp đối với từng bài toán con.
+In both problems, a split satisfying size reduction plays **two roles**: guaranteeing termination and enabling the inductive hypothesis on each subproblem.
 
-## 11. Độ phức tạp: giảm kích thước không đồng nghĩa O(log n) thời gian
+## 11. Complexity: Size Reduction Does Not Mean `O(log n)` Time
 
-Trong mỗi mức của merge sort, tổng số phần tử tham gia các lượt merge là O(n). Vì khoảng được chia gần nửa và có O(log n) mức, ta có:
+At each level of merge sort, the total number of elements participating in merges is `O(n)`. Since the range is roughly halved and there are `O(log n)` levels, we have:
 
 ~~~text
 T(n) = T(floor(n/2)) + T(ceil(n/2)) + O(n), n >= 2
 T(0) = O(1), T(1) = O(1)
-=> T(n) = O(n log n) cho n >= 2.
+=> T(n) = O(n log n) for n >= 2.
 ~~~
 
-- **Thời gian merge sort:** O(n log n) khi n ≥ 2.
-- **Bộ nhớ phụ merge sort:** O(n) cho buffer; thêm O(log n) call stack với phép chia cân đối, nên tổng vẫn là O(n).
-- **Thời gian tìm max chia để trị:** O(n), vì mỗi phần tử là một lá và phép kết hợp max trên từng nút tốn O(1).
-- **Bộ nhớ phụ tìm max:** O(log n) stack với chia gần đôi, không cần buffer cỡ n.
+- **Merge sort time:** `O(n log n)` for `n ≥ 2`.
+- **Merge sort auxiliary space:** `O(n)` for the buffer, plus `O(log n)` call stack from balanced splitting, so total auxiliary space remains `O(n)`.
+- **Divide-and-conquer max time:** `O(n)`, since each element becomes a leaf and combining max at each node takes `O(1)`.
+- **Divide-and-conquer max auxiliary space:** `O(log n)` stack from near-halving, without an `O(n)` buffer.
 
-Nếu một thuật toán chỉ gọi **một** nhánh cỡ n/2 ở mỗi bước và mỗi bước dùng O(1) công việc, thời gian có thể O(log n) như tìm nhị phân. Nếu gọi **hai** nhánh cỡ n/2 với công việc kết hợp O(n), thời gian là O(n log n) như merge sort. Nếu giảm mỗi lần từ n xuống n−1 rồi làm O(n) công việc, thời gian có thể là O(n²), dù vẫn dừng.
+If an algorithm calls only **one** branch of size `n/2` per step with `O(1)` work, runtime can be `O(log n)`, like binary search. If it calls **two** branches of size `n/2` with `O(n)` combine work, runtime is `O(n log n)`, like merge sort. If it reduces `n` to `n − 1` each step and does `O(n)` work, runtime can be `O(n²)`, even though it still terminates.
 
-Khi mô tả độ phức tạp phải phân biệt rõ **độ sâu đệ quy**, **tổng số nút** và **công việc mỗi nút**. Một cây chia đôi không biến mọi thuật toán trên cây đó thành thuật toán O(log n).
+When describing complexity, clearly separate **recursion depth**, **total node count**, and **work per node**. A binary splitting tree does not turn every algorithm on that tree into an `O(log n)` algorithm.
 
-## 12. Các lỗi phổ biến làm đệ quy không dừng hoặc cho kết quả sai
+## 12. Common Mistakes That Cause Infinite Recursion or Wrong Results
 
-| Lỗi | Ví dụ / nguyên nhân | Sửa bằng lập luận gì? |
+| Mistake | Example / Cause | How to Fix by Reasoning? |
 | --- | --- | --- |
-| Base case chỉ xét m = 1 | Gọi sort trên đoạn rỗng có m = 0, mid = lo; một nhánh lại là đoạn rỗng | Với sort, dùng m ≤ 1 |
-| Chia đoạn nhưng con không nhỏ hơn cha | Với m = 2 và mid = lo+1, gọi lại [lo, mid+1) tức chính [lo, hi) | Chứng minh m(con) < m(cha) cho mọi nhánh |
-| Trộn quy ước khoảng | Một hàm dùng [lo, hi), hàm con dùng [lo, hi] | Ghi rõ biên bao gồm và biên loại trừ |
-| Bỏ sót hoặc xử lý trùng vị trí | Dùng [lo, mid) và [mid+1, hi) làm mất phần tử tại mid | Chứng minh hai đoạn con rời nhau và hợp lại đúng đoạn cha |
-| Base case sai giá trị | Trả 0 cho max trên đoạn rỗng hoặc mọi đoạn đơn | Lấy điều kiện cơ sở từ đặc tả và phép kết hợp |
-| Không có giới hạn biên | Truy cập a[mid] khi m = 0 | Kiểm tra m và chỉ số trước khi truy cập |
-| Chỉ kiểm tra một nhánh giảm | Một lời gọi nhỏ hơn nhưng lời gọi kia nhận lại đoạn gốc | Xét **tất cả** lời gọi con |
-| Thuật toán dừng nhưng quá sâu | Giảm n thành n−1 tới hàng triệu lần | Ước lượng stack, cân bằng chia hoặc dùng vòng lặp |
-| Sai bước kết hợp | Hai nửa đã sort nhưng nối thẳng thay vì merge | Chứng minh hậu điều kiện của combine |
-| Tràn chỉ số | Tính mid từ lo+hi khi giới hạn kiểu số nguyên | Dùng lo + (hi−lo)/2 |
+| Base case only checks `m = 1` | Calling sort on empty range has `m = 0`, `mid = lo`; a branch stays empty | For sort, use `m ≤ 1` |
+| Splitting does not shrink child | With `m = 2` and `mid = lo + 1`, calling `[lo, mid + 1)` repeats `[lo, hi)` | Prove `m(child) < m(parent)` for every branch |
+| Mixing interval conventions | One function uses `[lo, hi)`, helper uses `[lo, hi]` | Document inclusive vs. exclusive bounds explicitly |
+| Skipping or duplicating an index | Using `[lo, mid)` and `[mid + 1, hi)` drops `mid` | Prove the two subranges are disjoint and cover the parent |
+| Wrong base case value | Returning `0` for max on empty or single-element ranges | Derive base case from the specification and combine operator |
+| Missing bounds guard | Accessing `a[mid]` when `m = 0` | Check `m` and indices before reading |
+| Checking size reduction on only one branch | One call shrinks while the other gets the original range | Inspect **all** recursive calls |
+| Terminates but too deep | Reducing `n` to `n − 1` millions of times | Estimate stack depth, balance splits, or use a loop |
+| Wrong combine step | Concatenating two sorted halves instead of merging | Prove the combine postcondition |
+| Index overflow | Computing `mid` from `lo + hi` near integer limits | Use `lo + (hi − lo) / 2` |
 
-**Phản ví dụ nhỏ rất có giá trị:** với m = 2, nếu chia sai thành [lo, mid+1) và [mid, hi), nhánh trái dài 2 bằng chính cha. Chỉ một trường hợp hai phần tử đã đủ lộ lỗi dừng; không cần mảng rất lớn.
+**Small counterexamples are valuable:** with `m = 2`, if you mistakenly split into `[lo, mid + 1)` and `[mid, hi)`, the left branch has length 2, equal to the parent. Just a two-element array suffices to expose a termination bug; you do not need huge arrays.
 
-## 13. Áp dụng sang tìm kiếm nhị phân và Quicksort
+## 13. Applying These Ideas to Binary Search and Quicksort
 
-**Tìm kiếm nhị phân:** sau khi kiểm tra phần tử giữa, ta chỉ tiếp tục xét một nửa không thể loại bỏ. Tùy biến thể, khoảng có thể là [lo, mid) hoặc [mid+1, hi); nhưng khoảng mới phải nhỏ hơn khoảng cũ. Base case và đầu ra khác nhau giữa “tìm một phần tử bằng target” và “tìm vị trí cận dưới”. Không thể chép nguyên các phép cập nhật mà không xác định bất biến.
+**Binary search:** after inspecting the middle element, you continue on only the one half that cannot be eliminated. Depending on the variant, the new range may be `[lo, mid)` or `[mid + 1, hi)`, but it must be strictly smaller than the old range. Base cases and outputs differ between "find an element equal to target" and "find the lower-bound position". You cannot copy update formulas blindly without stating the invariant.
 
-**Quicksort với Lomuto:** partition đưa pivot tới một chỉ số cố định p, sau đó xử lý hai đoạn không chứa p: [lo, p−1] và [p+1, hi] nếu dùng khoảng đóng. Với n ≥ 2, hai đoạn có ít hơn n phần tử.
+**Quicksort with Lomuto:** partitioning places the pivot at a fixed index `p`, then recurses on two ranges excluding `p`: `[lo, p − 1]` and `[p + 1, hi]` with closed intervals. For `n ≥ 2`, both ranges have fewer than `n` elements.
 
-**Quicksort với Hoare:** partition thường trả về **biên j**, không phải vị trí cuối của pivot. Phải dùng hai đoạn phù hợp với quy ước Hoare, chẳng hạn [lo, j] và [j+1, hi] khi dùng khoảng đóng, đồng thời bảo đảm partition không trả về một biên làm nhánh nào giữ nguyên cả đoạn. Không được máy móc thay Hoare bằng quy tắc đệ quy Lomuto.
+**Quicksort with Hoare:** partitioning typically returns a **boundary index `j`**, not the pivot's final resting spot. You must use ranges compatible with Hoare's convention—for example `[lo, j]` and `[j + 1, hi]` with closed intervals—while ensuring partitioning cannot return a boundary that leaves either branch equal to the whole range. Never mechanically swap Hoare's partition into Lomuto's recursion bounds.
 
-**Lũy thừa nhanh:** nếu số mũ không âm e, base case e = 0 trả 1, còn bước đệ quy trên floor(e/2) làm giảm số mũ với mọi e ≥ 1. Chi phí kết hợp cần xử lý e chẵn/lẻ. Đây là ví dụ chia để trị trên **một số nguyên**, không phải đoạn mảng, nhưng thước đo giảm là e vẫn chứng minh được tính dừng.
+**Fast exponentiation:** for a non-negative exponent `e`, the base case `e = 0` returns `1`, and recursing on `floor(e/2)` strictly reduces the exponent for every `e ≥ 1`. The combine step must handle even and odd `e`. This is divide and conquer over **an integer**, not an array slice, yet the shrinking metric `e` still proves termination.
 
-**Quy tắc chung:** mỗi biến thể phải có **thước đo tiến độ và điều kiện cơ sở tương thích** với cấu trúc bài toán của chính nó.
+**General rule:** every variant must have a **progress metric and base case compatible** with its own problem structure.
 
-## 14. Bộ trường hợp biên nên kiểm thử
+## 14. Edge Cases Worth Testing
 
-| Đầu vào / tình huống | Merge sort | Tìm max chia để trị |
+| Input / Scenario | Merge sort | Divide-and-conquer max |
 | --- | --- | --- |
-| Mảng rỗng [] | Trả mảng rỗng | IllegalArgumentException |
-| Một phần tử [−8] | Giữ [−8] | −8 |
-| Hai phần tử [3, 1] | [1, 3] | 3 |
-| Độ dài lẻ [7, −2, 7, 3, 0] | [−2, 0, 3, 7, 7] | 7 |
-| Giá trị bằng nhau [2, 2, 2] | Giữ ba phần tử 2 | 2 |
-| Đã tăng [1, 2, 3] | Giữ thứ tự | 3 |
-| Đã giảm [3, 2, 1] | [1, 2, 3] | 3 |
-| Có số âm [−5, −2, −7] | [−7, −5, −2] | −2 |
-| Biên int [MIN_VALUE, MAX_VALUE] | [MIN_VALUE, MAX_VALUE] | MAX_VALUE |
-| null | IllegalArgumentException | IllegalArgumentException |
+| Empty array `[]` | Returns empty array | `IllegalArgumentException` |
+| Single element `[−8]` | Keeps `[−8]` | `−8` |
+| Two elements `[3, 1]` | `[1, 3]` | `3` |
+| Odd length `[7, −2, 7, 3, 0]` | `[−2, 0, 3, 7, 7]` | `7` |
+| Equal values `[2, 2, 2]` | Keeps all three `2`s | `2` |
+| Already ascending `[1, 2, 3]` | Preserves order | `3` |
+| Already descending `[3, 2, 1]` | `[1, 2, 3]` | `3` |
+| Negative numbers `[−5, −2, −7]` | `[−7, −5, −2]` | `−2` |
+| `int` extremes `[MIN_VALUE, MAX_VALUE]` | `[MIN_VALUE, MAX_VALUE]` | `MAX_VALUE` |
+| `null` | `IllegalArgumentException` | `IllegalArgumentException` |
 
-Kiểm thử cần quan sát **cả kết quả lẫn tình trạng dừng**. Dù lời gọi nhỏ có thể khiến lỗi stack xảy ra ngay, với một số lỗi giảm kích thước quá chậm, bộ kiểm thử nhỏ vẫn qua. Vì vậy cần bổ sung chứng minh kích thước giảm và kiểm tra ranh giới theo công thức, không chỉ chạy vài mảng.
+Testing should observe **both correctness and termination**. While some bugs fail immediately with stack overflow even on small calls, bugs where size shrinks too slowly may still pass small tests. Therefore, pair tests with a size-reduction proof and formulaic boundary checks rather than running just a few arrays.
 
-Khi gặp StackOverflowError, đừng mặc nhiên tăng giới hạn stack hoặc thêm một if tùy ý. Hãy hỏi: thước đo có giảm theo **mọi nhánh** không; base case có thể đạt đến không; chương trình có vô tình gọi lại đúng đoạn ban đầu không?
+When encountering a `StackOverflowError`, do not blindly raise the stack limit or insert an arbitrary `if`. Ask: does the metric shrink across **every branch**; is the base case reachable; could the code accidentally recurse on the exact same original range?
 
-## 15. Checklist thiết kế và bài tập vận dụng
+## 15. Design Checklist and Practice Exercises
 
-Trước khi viết một hàm chia để trị:
+Before writing a divide-and-conquer function:
 
-1. **Chốt hợp đồng:** dữ liệu nào hợp lệ, kết quả là gì, xử lý rỗng và null thế nào?
-2. **Định nghĩa bài toán con:** ví dụ solve(a, lo, hi) tác động trên [lo, hi), không phải một khoảng chưa được mô tả.
-3. **Chọn thước đo tiến độ:** độ dài hi−lo, số đỉnh chưa xử lý, kích thước cây, số mũ hoặc biến không âm tương ứng.
-4. **Viết điều kiện cơ sở:** xác định chính xác miền nhỏ nhất và giá trị trả về đúng đặc tả.
-5. **Chứng minh chia:** mỗi con thuộc miền hợp lệ; không mất phần tử hay tính phần tử hai lần nếu bài toán đòi phân hoạch.
-6. **Chứng minh giảm nghiêm ngặt:** với từng con, thước đo phải nhỏ hơn cha; đừng chỉ xét ví dụ chung chung.
-7. **Chứng minh combine:** nếu mọi con đúng thì kết quả cha đúng.
-8. **Phân tích chi phí:** số nhánh, kích thước từng nhánh, công việc kết hợp, độ sâu và bộ nhớ tạm.
-9. **Kiểm thử:** rỗng, đơn, hai phần tử, độ dài chẵn/lẻ, số âm, trùng, biên kiểu và các trường hợp tiền điều kiện sai.
+1. **Lock down the contract:** what inputs are valid, what is the output, and how are empty and `null` inputs handled?
+2. **Define the subproblem:** e.g., `solve(a, lo, hi)` operates on `[lo, hi)`, not an unspecified slice.
+3. **Choose a progress metric:** length `hi − lo`, unprocessed vertices, tree size, exponent, or an appropriate non-negative variable.
+4. **Write the base case:** specify the exact smallest domain and specification-compliant return value.
+5. **Prove the split:** every child lies within a valid domain; no elements are dropped or double-counted if partitioning is required.
+6. **Prove strict reduction:** for every child, the metric must be strictly smaller than the parent's; do not rely on vague examples.
+7. **Prove the combine step:** if all subcalls are correct, the parent result is correct.
+8. **Analyze cost:** number of branches, size of each branch, combine work, recursion depth, and scratch space.
+9. **Test:** empty, single, two elements, even/odd lengths, negatives, duplicates, type extremes, and invalid preconditions.
 
-**Bài tập 1 — Tổng đoạn:** hiện thực sum(a, lo, hi) trên [lo, hi). Đặt base case m = 0 trả 0 và m = 1 trả a[lo]; chia tại mid khi m ≥ 2, lấy tổng hai kết quả. Chứng minh tổng các đoạn con bằng tổng đoạn cha và thước đo giảm.
+**Exercise 1 — Range sum:** implement `sum(a, lo, hi)` on `[lo, hi)`. Set base cases `m = 0` returning `0` and `m = 1` returning `a[lo]`; split at `mid` when `m ≥ 2` and sum the two results. Prove the subranges sum to the parent range and the metric strictly decreases.
 
-**Bài tập 2 — Sửa lỗi đệ quy:** giả sử hàm sort trên [lo, hi) khi m ≥ 2 gọi sort(lo, mid+1) và sort(mid, hi). Với m = 2, hãy lập cây lời gọi và chứng minh nhánh nào có thể không giảm kích thước. Sửa bằng hai đoạn [lo, mid), [mid, hi).
+**Exercise 2 — Fix a broken recursion:** suppose `sort` on `[lo, hi)` when `m ≥ 2` calls `sort(lo, mid + 1)` and `sort(mid, hi)`. For `m = 2`, draw the call tree and prove which branch fails to shrink. Fix it using `[lo, mid)` and `[mid, hi)`.
 
-**Bài tập 3 — Đếm độ sâu:** với mảng n = 17, ghi độ dài lớn nhất của từng mức đệ quy khi chia gần đôi cho tới m = 1. Dựa trên dãy này, giải thích vì sao độ sâu tăng theo log n dù tổng số lời gọi có thể tăng theo n.
+**Exercise 3 — Depth counting:** for an array of `n = 17`, list the maximum length at each recursion level when halving down to `m = 1`. Using that sequence, explain why depth grows as `log n` even though total calls can grow as `n`.
 
-**Câu hỏi tổng kết:** Khi nào base case m ≤ 1 là đúng nhưng base case m = 1 là không đủ? Tại sao việc chia thành hai phần luôn **có tên gọi “chia đôi”** vẫn không bảo đảm hai con nhỏ hơn cha? Vì sao chứng minh dừng không đồng nghĩa với chứng minh hiệu năng tốt?
+**Summary questions:** When is `m ≤ 1` right as a base case while `m = 1` is insufficient? Why does splitting into two parts labeled "halving" still fail to guarantee both children are smaller than the parent? Why does a termination proof not imply good runtime performance?
 
-**Kết luận:** trong chia để trị, một lời gọi đệ quy chỉ hợp lệ khi có lý do rõ ràng để tin rằng nó sẽ tiến gần trường hợp cơ sở. **Điều kiện cơ sở đúng + thước đo giảm nghiêm ngặt trên mọi nhánh + phép kết hợp đúng** là nền tảng để thiết kế thuật toán hữu hạn, kiểm chứng được và có thể phân tích chi phí.
+**Conclusion:** in divide and conquer, a recursive call is valid only when there is clear justification that it moves closer to a base case. **A sound base case + strict metric reduction on every branch + a correct combine step** form the foundation for designing algorithms that are finite, verifiable, and analyzable.

@@ -1,31 +1,31 @@
-# Multi Match với `best_fields`, `most_fields` và `cross_fields` trong Elasticsearch
+# Multi Match with `best_fields`, `most_fields`, and `cross_fields` in Elasticsearch
 
-Một khách hàng tìm **“wireless noise cancelling headphones”**. Thông tin sản phẩm có thể nằm ở tiêu đề, mô tả và tên danh mục. Một khách hàng khác tìm **“Will Smith”**, trong khi document lưu `Will` ở trường `first_name` và `Smith` ở `last_name`. Cả hai đều là tìm kiếm nhiều từ trên nhiều trường, nhưng cách kết hợp kết quả phù hợp không giống nhau.
+A customer searches for **"wireless noise cancelling headphones"**. Product details may reside in the title, description, and category name. Another customer searches for **"Will Smith"**, while the document stores `Will` in `first_name` and `Smith` in `last_name`. Both are multi-word searches across multiple fields, yet the right way to combine results differs.
 
-Elasticsearch cung cấp truy vấn **`multi_match`** để tìm một chuỗi trên nhiều trường. Ba kiểu thường gặp là **`best_fields`**, **`most_fields`** và **`cross_fields`**. Điểm khác biệt cốt lõi nằm ở cách chúng kết hợp điều kiện và điểm số:
+Elasticsearch provides the **`multi_match`** query to search a single string across multiple fields. Three common types are **`best_fields`**, **`most_fields`**, and **`cross_fields`**. The core difference lies in how they combine conditions and scores:
 
-- `best_fields` hỏi: *Trường nào khớp tốt nhất với truy vấn?*
-- `most_fields` hỏi: *Có bao nhiêu biểu diễn/trường cùng khớp và tổng tín hiệu của chúng là bao nhiêu?*
-- `cross_fields` hỏi: *Các từ trong truy vấn có thể phân bố trên nhiều trường như những phần của cùng một thực thể hay không?*
+- `best_fields` asks: *Which single field matches the query best?*
+- `most_fields` asks: *How many representations/fields match together, and what is their combined signal?*
+- `cross_fields` asks: *Can the query words be distributed across multiple fields as parts of the same entity?*
 
-Bài học thuộc chương **Tìm kiếm toàn văn** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào lựa chọn đúng kiểu `multi_match`, hiểu cách tính điểm và đánh giá kết quả bằng dữ liệu thực tế.
+This lesson belongs to the **Full-Text Search** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside hands-on shard management, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. The focus here is choosing the right `multi_match` type, understanding scoring, and evaluating results against real data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `multi_match` và mối quan hệ của nó với `match` trên từng trường.
-2. Phân biệt **field-centric** của `best_fields`/`most_fields` với **term-centric** của `cross_fields`.
-3. Mô tả `best_fields` dùng logic gần với `dis_max` và tác động của `tie_breaker`.
-4. Giải thích vì sao `most_fields` cộng tín hiệu từ nhiều field, phù hợp với multi-fields của cùng một nội dung.
-5. Dùng `cross_fields` khi các từ của một tên hoặc thực thể được chia qua nhiều trường, với analyzer tương thích.
-6. Hiểu tác động của `fields`, field boost, `operator`, `minimum_should_match` và analyzer.
-7. Tránh những lỗi như dùng `best_fields` + `operator: and` cho các trường thành phần tên, hoặc dùng `most_fields` trên những trường mang ý nghĩa không tương đương.
-8. Đo chất lượng tìm kiếm bằng tập query, expected hits, relevance, latency và `_explain`/Profile API.
+1. Explain the role of `multi_match` and its relationship to single-field `match` queries.
+2. Distinguish the **field-centric** approach of `best_fields`/`most_fields` from the **term-centric** approach of `cross_fields`.
+3. Describe how `best_fields` uses `dis_max`-like logic and the effect of `tie_breaker`.
+4. Explain why `most_fields` sums signals from multiple fields, fitting multi-fields of the same content.
+5. Use `cross_fields` when words of a name or entity are split across multiple fields with compatible analyzers.
+6. Understand the effects of `fields`, field boosts, `operator`, `minimum_should_match`, and analyzers.
+7. Avoid mistakes such as using `best_fields` + `operator: and` for split name fields, or `most_fields` across fields with non-equivalent meanings.
+8. Measure search quality using a query suite, expected hits, relevance metrics, latency, and `_explain`/Profile API.
 
-## 2. `multi_match` là gì?
+## 2. What Is `multi_match`?
 
-`multi_match` là một full-text query cho phép chạy cùng một nội dung tìm kiếm trên **nhiều trường**. Về khái niệm, truy vấn:
+`multi_match` is a full-text query that runs the same search text across **multiple fields**. Conceptually, the query:
 
 ```http
 GET /products/_search
@@ -39,15 +39,15 @@ GET /products/_search
 }
 ```
 
-có thể được hiểu như nhiều truy vấn `match` được tạo cho từng trường, sau đó kết hợp theo kiểu `type` đã chọn. Điều quan trọng là **cách kết hợp**: một kiểu ưu tiên trường tốt nhất, kiểu khác cộng điểm các biểu diễn, còn kiểu thứ ba cho phép từ khóa được phân bố giữa các trường.
+can be understood as multiple `match` queries created for each field, then combined according to the chosen `type`. What matters is **how they are combined**: one type prioritizes the best field, another sums scores across representations, and a third allows keywords to span across fields.
 
-### 2.1. Cấu trúc cơ bản
+### 2.1. Basic Structure
 
 ```json
 {
   "query": {
     "multi_match": {
-      "query": "nội dung tìm kiếm",
+      "query": "search text",
       "type": "best_fields",
       "fields": [
         "title^3",
@@ -60,24 +60,24 @@ có thể được hiểu như nhiều truy vấn `match` được tạo cho t�
 }
 ```
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `query` | Chuỗi văn bản người dùng muốn tìm |
-| `fields` | Danh sách trường được tìm; có thể gắn boost như `title^3` |
-| `type` | Chọn chiến lược kết hợp, ví dụ `best_fields`, `most_fields` hoặc `cross_fields` |
-| `operator` | Điều kiện OR/AND giữa các term theo ngữ nghĩa của kiểu query |
-| `minimum_should_match` | Ngưỡng số/tỷ lệ term cần khớp, với phạm vi áp dụng phụ thuộc kiểu query |
-| `tie_breaker` | Điều chỉnh mức đóng góp của các field ngoài field tốt nhất trong những kiểu dùng dis_max |
-| `analyzer` | Có thể chỉ định analyzer dùng cho truy vấn thay vì chỉ dựa vào cấu hình field |
-| `boost` | Tăng/giảm đóng góp điểm số của toàn query |
+| `query` | The text string the user wants to search for |
+| `fields` | List of fields to search; boosts like `title^3` can be attached |
+| `type` | Chooses the combination strategy, e.g., `best_fields`, `most_fields`, or `cross_fields` |
+| `operator` | OR/AND condition between terms according to the query type's semantics |
+| `minimum_should_match` | Threshold count/percentage of terms to match, with scope depending on query type |
+| `tie_breaker` | Adjusts contribution from fields other than the highest-scoring one in dis_max-based types |
+| `analyzer` | Can specify the analyzer used for the query instead of relying solely on field configuration |
+| `boost` | Scales the score contribution of the entire query |
 
-Không phải mọi thuộc tính đều có cùng ý nghĩa với mọi `type`. Đặc biệt, `operator` và `minimum_should_match` có thể tạo ra kết quả khác biệt lớn giữa kiểu field-centric và term-centric.
+Not every property has the same meaning across all `type`s. In particular, `operator` and `minimum_should_match` can produce drastically different results between field-centric and term-centric modes.
 
-### 2.2. Field-centric và term-centric
+### 2.2. Field-Centric vs. Term-Centric
 
-Đây là cách phân biệt dễ nhớ nhất:
+This is the easiest way to remember the distinction:
 
-**Field-centric:** mỗi trường nhận truy vấn, áp dụng điều kiện lên các term trong trường đó, rồi mới kết hợp điểm/kết quả của các trường.
+**Field-centric:** each field receives the query, applies conditions to terms within that field, and then scores/results across fields are combined.
 
 ```text
 query: "Will Smith"
@@ -86,42 +86,42 @@ query: "Will Smith"
        |
        +--> match(last_name, "Will Smith")
        |
-       +--> kết hợp các kết quả theo type
+       +--> combine results according to type
 ```
 
-**Term-centric:** mỗi term được tìm trên tập trường đã chọn, rồi kết hợp điều kiện theo từng term.
+**Term-centric:** each term is searched across the selected set of fields, and then conditions are combined per term.
 
 ```text
 query: "Will Smith"
        |
-       +--> term "Will" khớp first_name hoặc last_name
+       +--> term "Will" matches first_name or last_name
        |
-       +--> term "Smith" khớp first_name hoặc last_name
+       +--> term "Smith" matches first_name or last_name
        |
-       +--> kết hợp các term theo operator
+       +--> combine terms according to operator
 ```
 
-`best_fields` và `most_fields` thuộc nhóm field-centric. `cross_fields` được thiết kế theo hướng term-centric để xử lý trường hợp một thực thể bị chia thành nhiều field.
+`best_fields` and `most_fields` belong to the field-centric group. `cross_fields` is designed around a term-centric approach to handle cases where a single entity is split across multiple fields.
 
-## 3. So sánh ba kiểu
+## 3. Comparing the Three Types
 
-| Kiểu | Cách kết hợp | Tình huống phù hợp | Rủi ro chính |
+| Type | Combination Method | Suitable Scenarios | Main Risk |
 |---|---|---|---|
-| `best_fields` | Ưu tiên điểm của field khớp tốt nhất; có thể cộng một phần field khác qua `tie_breaker` | Một trường thường chứa phần lớn nội dung liên quan, ví dụ tiêu đề hoặc mô tả | `operator: and` có thể đòi mọi term nằm trong cùng một field |
-| `most_fields` | Cộng điểm từ nhiều field khớp | Nhiều biểu diễn của cùng nội dung, ví dụ text gốc, stemmed, folded | Trùng tín hiệu có thể làm score tăng và lệch ranking |
-| `cross_fields` | Kết hợp term qua nhiều field như một tập trường | Tên người, địa chỉ hoặc thực thể được chia thành các field thành phần | Cần analyzer tương thích; nhóm analyzer khác nhau có thể được xử lý riêng |
+| `best_fields` | Prioritizes the best-matching field's score; can add a portion of other fields via `tie_breaker` | One field typically contains most relevant content, e.g., title or description | `operator: and` can require all terms to reside in the same field |
+| `most_fields` | Sums scores from multiple matching fields | Multiple representations of the same content, e.g., original, stemmed, folded text | Overlapping signals can inflate scores and skew ranking |
+| `cross_fields` | Combines terms across multiple fields as a single field group | Person names, addresses, or entities split into component fields | Needs compatible analyzers; differing analyzer groups may be handled separately |
 
-### 3.1. Ví dụ chọn nhanh
+### 3.1. Quick Selection Examples
 
-- Tìm sản phẩm: từ khóa thường nằm nhiều nhất ở `title` hoặc `description` → bắt đầu với `best_fields`.
-- Tìm cùng một tiêu đề qua các analyzer khác nhau như `title`, `title.english`, `title.folded` → cân nhắc `most_fields`.
-- Tìm người có `first_name = Will` và `last_name = Smith` bằng query `"Will Smith"` → cân nhắc `cross_fields`.
+- Product search: keywords usually appear most densely in `title` or `description` → start with `best_fields`.
+- Searching the same title across different analyzers like `title`, `title.english`, `title.folded` → consider `most_fields`.
+- Finding a person with `first_name = Will` and `last_name = Smith` using query `"Will Smith"` → consider `cross_fields`.
 
-Không chọn kiểu chỉ dựa trên tên gọi. Hãy kiểm tra cách dữ liệu thực tế được chia field, analyzer và điều kiện truy vấn.
+Do not choose a type solely by name. Inspect how real data is split across fields, analyzers, and query conditions.
 
-## 4. Chuẩn bị index thực hành
+## 4. Preparing the Practice Index
 
-Ta tạo một index có cả trường thành phần tên và multi-fields của tiêu đề để dùng xuyên suốt các ví dụ. Các lệnh dành cho **Kibana Dev Tools/Elasticsearch Console** trên cluster dev/test.
+We create an index containing both split name fields and multi-fields on the title to use throughout the examples. Commands are for **Kibana Dev Tools/Elasticsearch Console** on a dev/test cluster.
 
 ### 4.1. Mapping
 
@@ -177,11 +177,11 @@ PUT /multimatch_demo
 }
 ```
 
-Các field `first_name`, `middle_name`, `last_name` đều dùng analyzer `standard`. Điều này quan trọng khi thử `cross_fields`: các trường cần được nhóm và kết hợp như một tập từ tương thích.
+The fields `first_name`, `middle_name`, and `last_name` all use the `standard` analyzer. This matters when testing `cross_fields`: the fields need to be grouped and combined as a compatible set of terms.
 
-`title` là trường text chính. `title.english` là biểu diễn phụ dùng English analyzer (có thể stemming/stopword theo cấu hình dựng sẵn), còn `title.folded` là biểu diễn lowercase + ASCII folding. Các subfield nhận cùng giá trị nguồn `title` nhưng tạo term khác nhau trong inverted index.
+`title` is the primary text field. `title.english` is a secondary representation using the English analyzer (applying built-in stemming/stopwords), while `title.folded` applies lowercase + ASCII folding. These subfields ingest the same source `title` value yet store different terms in the inverted index.
 
-### 4.2. Thêm document người
+### 4.2. Adding Person Documents
 
 ```http
 PUT /multimatch_demo/_doc/person-1
@@ -224,9 +224,9 @@ PUT /multimatch_demo/_doc/person-3
 }
 ```
 
-Document person-1 có `Will` và `Smith` ở hai field khác nhau. Person-2 có `Will` ở `first_name` và `Smith` trong `title`, còn person-3 có `Mary Smith` ở `first_name` và `Brown` ở `last_name`. Dữ liệu này giúp phân biệt việc tìm từ phân bố trong **các trường tên** với việc tình cờ có từ ở một trường không liên quan.
+Document `person-1` has `Will` and `Smith` in two separate fields. `person-2` has `Will` in `first_name` and `Smith` in `title`, while `person-3` has `Mary Smith` in `first_name` and `Brown` in `last_name`. This dataset helps distinguish searching words distributed across **name fields** from accidentally matching a word in an unrelated field.
 
-### 4.3. Thêm document sản phẩm
+### 4.3. Adding Product Documents
 
 ```http
 PUT /multimatch_demo/_doc/product-1
@@ -268,13 +268,13 @@ PUT /multimatch_demo/_doc/product-3
 POST /multimatch_demo/_refresh
 ```
 
-Trong ứng dụng thật, thường không cần đưa trường người và sản phẩm vào cùng index; chúng được đặt cạnh nhau ở đây để minh họa. Với hệ thống thực tế, nên tách index theo mapping, vòng đời và nhu cầu truy vấn nếu hai loại document có schema khác biệt đáng kể.
+In real applications, you usually do not mix person and product fields in the same index; they are placed side by side here for illustration. In production systems, separate indexes by mapping, lifecycle, and query needs when document types have significantly different schemas.
 
-## 5. `best_fields`: ưu tiên trường khớp tốt nhất
+## 5. `best_fields`: Prioritizing the Best-Matching Field
 
-`best_fields` là kiểu mặc định của `multi_match` nếu không chỉ định `type`. Về logic, nó tạo một `match` cho từng field và kết hợp bằng cơ chế gần với `dis_max` (*disjunction max*).
+`best_fields` is the default `multi_match` type if `type` is omitted. Logically, it creates a `match` query for each field and combines them via a mechanism similar to `dis_max` (*disjunction max*).
 
-### 5.1. Cú pháp và ví dụ
+### 5.1. Syntax and Example
 
 ```http
 GET /multimatch_demo/_search
@@ -294,44 +294,44 @@ GET /multimatch_demo/_search
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `title^4` làm tín hiệu khớp ở tiêu đề quan trọng hơn.
-- `description^1.5` vẫn có thể đóng góp, nhưng thấp hơn.
-- `operator: or` cho phép match một phần các term theo logic của từng field.
-- `tie_breaker: 0.1` cho phép những field khác ngoài field có score cao nhất đóng góp một phần nhỏ.
+- `title^4` makes title matches carry more weight.
+- `description^1.5` can still contribute, at a lower weight.
+- `operator: or` allows partial term matching per field's logic.
+- `tie_breaker: 0.1` allows fields other than the highest-scoring field to contribute a small fraction.
 
-### 5.2. DisMax và `tie_breaker`
+### 5.2. DisMax and `tie_breaker`
 
-Với cách diễn giải đơn giản, nếu một document khớp nhiều field có điểm lần lượt `S1`, `S2`, `S3` và `S1` là lớn nhất, điểm kết hợp gần với:
+Under a simplified interpretation, if a document matches multiple fields with scores `S1`, `S2`, `S3` where `S1` is the highest, the combined score is roughly:
 
 \[
 Score \approx S_1 + tie\_breaker \times (S_2 + S_3)
 \]
 
-Đây là công thức trực quan để hiểu vai trò của `tie_breaker`; điểm thực tế còn chịu ảnh hưởng field boost, query rewrite và các chi tiết scoring của Elasticsearch/Lucene.
+This is an intuitive formula for understanding the role of `tie_breaker`; actual scores still depend on field boosts, query rewrites, and Elasticsearch/Lucene scoring internals.
 
-- `tie_breaker = 0`: chủ yếu lấy điểm cao nhất; các field còn lại không cộng thêm theo thành phần tie breaker.
-- `tie_breaker > 0`: các field khác cùng khớp có thể bổ sung điểm.
-- `tie_breaker = 1`: các điểm của các nhánh được cộng theo cách gần với tổng, dù vẫn cần nhớ query rewrite và cấu trúc score.
+- `tie_breaker = 0`: primarily takes the highest score; other fields do not add a tie-breaker component.
+- `tie_breaker > 0`: other matching fields supplement the score.
+- `tie_breaker = 1`: branch scores are combined roughly as a sum, though query rewrites and scoring structure still apply.
 
-Không tăng `tie_breaker` chỉ để “nhiều kết quả hơn”. Nó tác động **xếp hạng**, không làm thay đổi trực tiếp điều kiện match của từng nhánh.
+Do not increase `tie_breaker` just to "get more results". It affects **ranking**, not directly the match conditions of individual branches.
 
-### 5.3. Vì sao phù hợp với tiêu đề và mô tả?
+### 5.3. Why Does This Fit Titles and Descriptions?
 
-Trong tìm sản phẩm, một tài liệu có thể khớp mạnh ở tiêu đề nhưng mô tả không chứa đủ mọi từ; một tài liệu khác có thể chứa nhiều từ trong mô tả. `best_fields` cho phép ưu tiên trường thể hiện nội dung chính xác nhất, ví dụ tiêu đề.
+In product search, one document may match strongly in the title even if the description lacks all the words, while another document might contain many words scattered in the description. `best_fields` lets you prioritize the field expressing the core content most accurately, such as the title.
 
-Nếu query là `"wireless noise cancelling headphones"`:
+For the query `"wireless noise cancelling headphones"`:
 
-- product-1 có gần như toàn bộ nội dung ngay trong title.
-- product-2 có “Wireless Headphones” trong title và các từ còn lại trong description.
-- product-3 có “Noise Cancelling” trong title và “wireless” trong description.
+- `product-1` has nearly the entire phrase right in `title`.
+- `product-2` has "Wireless Headphones" in `title` and the remaining words in `description`.
+- `product-3` has "Noise Cancelling" in `title` and "wireless" in `description`.
 
-Điểm số cụ thể phụ thuộc corpus và analyzer. Hãy dùng query trên để quan sát, không giả định product-1 luôn đứng đầu ở mọi dataset nếu mapping, boost hoặc term statistics khác.
+Exact scores depend on the corpus and analyzer. Run the query above to observe behavior rather than assuming `product-1` always ranks first on every dataset if mappings, boosts, or term statistics differ.
 
-### 5.4. Pitfall với `operator: and`
+### 5.4. Pitfall with `operator: and`
 
-Xét:
+Consider:
 
 ```http
 GET /multimatch_demo/_search
@@ -350,15 +350,15 @@ GET /multimatch_demo/_search
 }
 ```
 
-Với `best_fields`, mỗi field nhận một query match riêng. `operator: and` yêu cầu các term của query khớp trong **cùng field** đó. Person-1 có `Will` ở `first_name` và `Smith` ở `last_name`; không field nào riêng lẻ chứa cả hai, nên document có thể không khớp như người dùng mong đợi.
+With `best_fields`, each field receives a separate `match` query. `operator: and` requires the query terms to match within **that same field**. `person-1` has `Will` in `first_name` and `Smith` in `last_name`; neither field alone contains both, so the document fails to match as users might expect.
 
-Đây không phải lỗi dữ liệu; đó là ngữ nghĩa field-centric của kiểu query. Nếu yêu cầu là ghép các trường thành phần tên, hãy xem `cross_fields`.
+This is not a data bug; it is the field-centric semantics of this query type. If the goal is matching across split name component fields, look at `cross_fields`.
 
-## 6. `most_fields`: cộng tín hiệu từ nhiều biểu diễn
+## 6. `most_fields`: Summing Signals from Multiple Representations
 
-`most_fields` cũng tạo query trên từng field, nhưng kết hợp điểm theo kiểu cộng tín hiệu của các field khớp. Nó hữu ích khi **các field chứa những biểu diễn khác nhau của cùng một nội dung**.
+`most_fields` also builds per-field queries, but combines scores by summing signals across matching fields. It is useful when **fields contain different representations of the same content**.
 
-Ví dụ `title` là văn bản gốc, `title.english` có stemming/stopword, `title.folded` bỏ dấu để tăng khả năng tìm:
+For example, `title` holds original text, `title.english` has stemming/stopwords, and `title.folded` removes diacritics to aid recall:
 
 ```http
 GET /multimatch_demo/_search
@@ -378,33 +378,33 @@ GET /multimatch_demo/_search
 }
 ```
 
-### 6.1. Vì sao cộng điểm có ích?
+### 6.1. Why Is Summing Scores Helpful?
 
-Một document có thể:
+A document can:
 
-- Khớp tốt ở field gốc với đúng cách viết.
-- Khớp ở field đã stemming dù query dùng biến thể từ khác.
-- Khớp ở field folded khi người dùng nhập khác dấu.
+- Match well on the original field with exact spelling.
+- Match on the stemmed field even if the query uses another word form.
+- Match on the folded field when users omit or alter diacritics.
 
-Nếu các nhánh này đại diện cho **những tín hiệu bổ sung có ý nghĩa**, tổng điểm có thể phản ánh mức độ phù hợp toàn diện hơn một field đơn lẻ.
+When these branches represent **meaningful complementary signals**, the summed score can reflect overall relevance better than a single field alone.
 
-### 6.2. Vì sao không dùng `most_fields` cho mọi trường?
+### 6.2. Why Not Use `most_fields` for Every Field?
 
-Giả sử truy vấn trên `first_name`, `last_name` và `description` với `most_fields`. Nếu cùng từ xuất hiện ở nhiều nơi không liên quan, score được cộng có thể làm tài liệu tăng hạng dù người dùng muốn một thực thể tên chính xác. Các trường không cùng ý nghĩa hoặc không phải biểu diễn của cùng nội dung không nên được cộng điểm một cách tùy tiện.
+Suppose you query `first_name`, `last_name`, and `description` using `most_fields`. If the same word appears in multiple unrelated places, summed scores can boost a document even when the user wanted a specific person entity. Fields without shared semantics or that do not represent the same underlying content should not have their scores arbitrarily summed.
 
-`most_fields` cũng không tự bảo đảm một document khớp **tất cả** các term. Với `operator: or`, mỗi nhánh có thể chỉ match một phần. Nếu cần điều kiện nhiều term, hãy thiết kế `operator`/`minimum_should_match` theo ý định và hiểu chúng được áp dụng theo từng field trong kiểu field-centric.
+`most_fields` also does not guarantee a document matches **all** terms. With `operator: or`, each branch can match only partially. If a multi-term condition is needed, design `operator`/`minimum_should_match` intentionally and remember they apply per field in field-centric modes.
 
-### 6.3. Multi-fields không phải các document khác nhau
+### 6.3. Multi-Fields Are Not Separate Documents
 
-`title` và `title.english` thường là các subfield của **cùng một giá trị `_source.title`**. Khi dùng `most_fields`, Elasticsearch tìm trên các trường đó trong cùng document; nó không tạo một hit cho mỗi subfield. Điểm số của các nhánh được kết hợp vào score của document.
+`title` and `title.english` are typically subfields of **the same `_source.title` value**. When using `most_fields`, Elasticsearch searches across those fields within the same document; it does not emit one hit per subfield. Branch scores are combined into the document's score.
 
-Các multi-fields có thể tăng chi phí indexing và dung lượng vì mỗi analyzer tạo cấu trúc term riêng. Chỉ thêm subfield nếu có query pattern cụ thể và có thể đo lợi ích.
+Multi-fields increase indexing cost and storage because each analyzer builds its own term structures. Only add subfields if there is a concrete query pattern and measurable benefit.
 
-## 7. `cross_fields`: kết hợp term trên nhiều trường thành phần
+## 7. `cross_fields`: Combining Terms Across Component Fields
 
-`cross_fields` dành cho tình huống các từ trong query có thể nằm ở **những field khác nhau của cùng document**, như `first_name`, `middle_name` và `last_name`. Nó dùng cách kết hợp term-centric, và với các field có cùng analyzer, Elasticsearch có thể kết hợp thống kê term (blended term frequencies) để chúng hoạt động gần như một nhóm trường.
+`cross_fields` is meant for scenarios where query words may reside in **different fields of the same document**, such as `first_name`, `middle_name`, and `last_name`. It uses a term-centric approach, and for fields sharing the same analyzer, Elasticsearch can blend term statistics (blended term frequencies) so they behave almost like a single field group.
 
-### 7.1. Ví dụ tìm người
+### 7.1. Person Search Example
 
 ```http
 GET /multimatch_demo/_search
@@ -424,30 +424,30 @@ GET /multimatch_demo/_search
 }
 ```
 
-Với `operator: and`, mỗi term cần khớp trong **ít nhất một field của nhóm**:
+With `operator: and`, each term must match in **at least one field of the group**:
 
-- `Will` có thể khớp `first_name`.
-- `Smith` có thể khớp `last_name`.
+- `Will` can match `first_name`.
+- `Smith` can match `last_name`.
 
-Person-1 vì vậy có thể khớp dù không có trường đơn nào chứa nguyên chuỗi “Will Smith”. Đây là khác biệt quan trọng với ví dụ `best_fields` + AND ở phần trước.
+`person-1` can therefore match even though no single field contains the full string "Will Smith". This is the key contrast with the earlier `best_fields` + AND example.
 
-### 7.2. Blended term statistics giúp điều gì?
+### 7.2. How Do Blended Term Statistics Help?
 
-Nếu dùng từng field riêng lẻ, term `Will` ở `first_name` và term `Smith` ở `last_name` có thể có thống kê tần suất khác nhau do mỗi field chỉ chứa một phần dữ liệu. `cross_fields` nhóm các field có analyzer tương thích và kết hợp thống kê term để scoring bớt bị méo bởi việc chia schema thành nhiều trường.
+If evaluated per individual field, `Will` in `first_name` and `Smith` in `last_name` may have skewed frequency statistics because each field holds only part of the data. `cross_fields` groups fields with compatible analyzers and blends term statistics so scoring is less distorted by splitting the schema across multiple fields.
 
-Đây không phải phép nối dữ liệu như SQL JOIN. Nó không ghép document khác nhau, không tìm term trên index khác và không tạo quan hệ cha/con. Tất cả field được tìm vẫn thuộc **cùng document** đang được truy vấn.
+This is not a data join like a SQL JOIN. It does not merge different documents, search across other indexes, or establish parent/child relationships. All searched fields still belong to the **same document** being queried.
 
-### 7.3. Điều kiện analyzer tương thích
+### 7.3. Compatible Analyzer Requirement
 
-`cross_fields` hoạt động hiệu quả nhất khi các field được nhóm dùng cùng analyzer. Nếu một số field dùng analyzer khác, Elasticsearch xử lý chúng thành các nhóm analyzer riêng; truy vấn không còn là một tập field hợp nhất duy nhất như mong đợi. Điều này có thể thay đổi ngữ nghĩa của `operator`, scoring và kết quả.
+`cross_fields` works best when the grouped fields share the same analyzer. If some fields use a different analyzer, Elasticsearch splits them into separate analyzer groups; the query is no longer a single unified field set as expected. This can alter the semantics of `operator`, scoring, and results.
 
-Kiểm tra mapping:
+Check the mapping:
 
 ```http
 GET /multimatch_demo/_mapping
 ```
 
-Kiểm tra analyzer thực tế:
+Test the actual analyzers:
 
 ```http
 POST /multimatch_demo/_analyze
@@ -463,11 +463,11 @@ POST /multimatch_demo/_analyze
 }
 ```
 
-Nếu các trường tên cần kết hợp như một nhóm, nên thiết kế analyzer thống nhất ngay từ mapping. Không dựa vào việc chúng đều có kiểu `text` rồi mặc định analyzer chắc chắn giống nhau.
+If name fields need to combine as a group, design a uniform analyzer right in the mapping. Do not rely solely on them all having type `text` and assume their analyzers are guaranteed to match.
 
-### 7.4. Dùng `minimum_should_match`
+### 7.4. Using `minimum_should_match`
 
-Ví dụ:
+Example:
 
 ```http
 GET /multimatch_demo/_search
@@ -488,35 +488,35 @@ GET /multimatch_demo/_search
 }
 ```
 
-Query này cho phép ít nhất hai term được đáp ứng trong nhóm trường theo semantics term-centric. Nếu dùng `operator: and`, mọi term phải được thỏa; `minimum_should_match` thường không còn là cách nới điều kiện theo ý muốn trong cùng cách đó. Hãy chọn một chính sách rõ ràng và test với tên có middle name, tên nhiều token trong một field và từ trùng lặp.
+This query allows at least two terms to be satisfied across the field group under term-centric semantics. If using `operator: and`, all terms must be satisfied; `minimum_should_match` is no longer a way to relax the condition in the same manner. Choose a clear policy and test with middle names, multi-token names within one field, and repeated words.
 
-## 8. Phân tích sâu `operator` và `minimum_should_match`
+## 8. Deep Dive into `operator` and `minimum_should_match`
 
-Hai tham số này thường là nguồn gây hiểu nhầm nhất.
+These two parameters are the most frequent source of confusion.
 
-### 8.1. Với `best_fields` và `most_fields`
+### 8.1. With `best_fields` and `most_fields`
 
-Đây là kiểu field-centric. Với query `"Will Smith"` và `operator: and`, điều kiện AND được áp dụng bên trong từng truy vấn match của từng field. Kết quả không tự ghép `Will` từ field này và `Smith` từ field khác.
+These are field-centric types. For query `"Will Smith"` and `operator: and`, the AND condition is enforced inside each individual field's match query. Results do not automatically combine `Will` from one field and `Smith` from another.
 
-Với `minimum_should_match`, ngưỡng được áp dụng trong từng field query. Ví dụ query có ba term và `minimum_should_match: 2` có thể yêu cầu ít nhất hai term xuất hiện trong cùng field để nhánh đó match.
+With `minimum_should_match`, the threshold applies inside each field query. For instance, a three-term query with `minimum_should_match: 2` may require at least two terms to appear in the same field for that branch to match.
 
-### 8.2. Với `cross_fields`
+### 8.2. With `cross_fields`
 
-Đây là kiểu term-centric. Điều kiện được xét trên nhóm field tương thích: một term có thể được đáp ứng ở field này, term khác ở field kia. Đây là lý do `operator: and` phù hợp với các trường thành phần.
+This is a term-centric type. Conditions are evaluated across the compatible field group: one term can be satisfied in one field, another term in another field. This is why `operator: and` works well for component fields.
 
-### 8.3. Bảng minh họa
+### 8.3. Illustrative Table
 
 | Document | first_name | last_name | Query `Will Smith` + AND field-centric | Query `Will Smith` + AND cross-fields |
 |---|---|---|---|---|
-| person-1 | `Will` | `Smith` | Không khớp vì mỗi field thiếu một term | Khớp vì hai term phân bố qua nhóm field |
-| person-2 | `Will` | `Jones` | Không khớp | Không khớp nếu Smith không có trong nhóm tên |
-| person-3 | `Mary Smith` | `Brown` | Không khớp vì field first_name thiếu Will và last_name thiếu cả hai | Không khớp vì Will không có trong nhóm |
+| person-1 | `Will` | `Smith` | Does not match because each field misses one term | Matches because the two terms are distributed across the field group |
+| person-2 | `Will` | `Jones` | Does not match | Does not match if Smith is absent from the name group |
+| person-3 | `Mary Smith` | `Brown` | Does not match because `first_name` lacks Will and `last_name` lacks both | Does not match because Will is absent from the group |
 
-Bảng minh họa giả định analyzer tạo token như mong đợi và chỉ xét hai field tên. Khi dữ liệu thực tế có dấu câu, tên kép, alias hoặc từ lặp, cần mở rộng test.
+The illustrative table assumes analyzers produce expected tokens and considers only the two name fields. When real data includes punctuation, compound names, aliases, or duplicate words, expand your test cases.
 
-## 9. Field boost và cách thiết kế `fields`
+## 9. Field Boosts and Designing `fields`
 
-Field boost là cách biểu đạt tầm quan trọng tương đối của một field:
+Field boosting expresses the relative importance of a field:
 
 ```http
 GET /multimatch_demo/_search
@@ -535,11 +535,11 @@ GET /multimatch_demo/_search
 }
 ```
 
-`title^5` làm điểm của nhánh title được nhân hệ số boost theo quy tắc query scoring. Boost không phải xác suất và không có nghĩa title quan trọng gấp chính xác năm lần trong mọi tình huống. Nó là tham số ranking cần tune bằng dữ liệu đánh giá.
+`title^5` multiplies the title branch's score by the boost factor according to query scoring rules. Boost is not a probability and does not mean title is strictly five times as important in every scenario. It is a ranking parameter to tune with evaluation data.
 
-### 9.1. Chọn field rõ ràng
+### 9.1. Choose Fields Explicitly
 
-Ưu tiên danh sách field cụ thể:
+Prefer an explicit field list:
 
 ```json
 {
@@ -552,11 +552,11 @@ GET /multimatch_demo/_search
 }
 ```
 
-Wildcard field pattern có thể thuận tiện khi schema có nhiều field, nhưng có rủi ro mở rộng thành nhiều field ngoài dự kiến khi mapping thay đổi. Trong production, kiểm soát danh sách field và kiểm tra field caps/mapping trước khi thêm pattern rộng.
+Wildcard field patterns can be convenient when a schema has many fields, but carry the risk of expanding to unintended fields as mappings evolve. In production, control the field list and inspect field caps/mappings before adding broad patterns.
 
-### 9.2. Boost không thay thế filter
+### 9.2. Boosts Do Not Replace Filters
 
-Nếu sản phẩm phải thuộc category `headphones`, hãy dùng `filter`:
+If products must belong to category `headphones`, use `filter`:
 
 ```http
 GET /multimatch_demo/_search
@@ -584,31 +584,31 @@ GET /multimatch_demo/_search
 }
 ```
 
-Boost chỉ điều chỉnh điểm xếp hạng của các document đã match. Nó không loại bỏ những document sai category; filter mới là điều kiện giới hạn kết quả.
+Boost only adjusts the ranking scores of matching documents. It does not eliminate documents from the wrong category; filters are what restrict the result set.
 
-## 10. Chọn analyzer và xử lý khác biệt giữa field
+## 10. Choosing Analyzers and Handling Differences Between Fields
 
-`multi_match` dùng quá trình phân tích query tương ứng với field/analyzer được cấu hình. Nếu các field có analyzer khác nhau, cùng một query string có thể tạo ra các term khác nhau.
+`multi_match` applies query analysis corresponding to the configured field/analyzer. If fields use different analyzers, the same query string can yield different terms.
 
-Ví dụ:
+Example:
 
-- `title` dùng standard analyzer: tách từ và lowercase.
-- `title.english` dùng English analyzer: có thể loại stopword và stemming.
-- `title.folded` dùng analyzer lowercase + asciifolding.
+- `title` uses standard analyzer: tokenizes and lowercases.
+- `title.english` uses English analyzer: may strip stopwords and apply stemming.
+- `title.folded` uses lowercase + asciifolding analyzer.
 
-Với `most_fields`, điều này thường là chủ đích: cùng nội dung được biểu diễn theo nhiều cách để truy vấn có thể khớp linh hoạt. Với `cross_fields`, analyzer khác nhau có thể tạo thành các nhóm riêng, làm thay đổi cách kết hợp term.
+With `most_fields`, this is usually intentional: the same content is represented in multiple ways so queries can match flexibly. With `cross_fields`, differing analyzers can form separate groups, altering how terms are combined.
 
-### 10.1. Không đưa field exact vào nhóm full-text tùy tiện
+### 10.1. Do Not Arbitrarily Include Exact Fields in Full-Text Groups
 
-Trường `sku` kiểu `keyword` phù hợp với exact lookup. Không nên thêm `sku` vào `multi_match` tìm tự nhiên chỉ vì muốn query một lần trên mọi field; analyzer keyword có ngữ nghĩa khác, mã có dấu gạch nối hoặc chữ số có thể tạo kết quả không mong muốn.
+A `keyword` field like `sku` is suited for exact lookups. Avoid adding `sku` to a natural-language `multi_match` just to query every field in one go; keyword analyzers have different semantics, and hyphenated codes or numbers can produce unexpected matches.
 
-Tương tự, field giá, ngày, boolean và geo không phải nội dung full-text. Dùng `bool.filter`, `range`, `term` hoặc truy vấn chuyên biệt tương ứng.
+Similarly, price, date, boolean, and geo fields are not full-text content. Use `bool.filter`, `range`, `term`, or corresponding specialized queries.
 
-### 10.2. Nested field cần nested query
+### 10.2. Nested Fields Require a Nested Query
 
-`multi_match` không tự vượt qua ranh giới nested object như thể chúng là field cấp cha. Nếu các trường cần tìm nằm trong một object mapping `nested`, hãy đặt `multi_match` bên trong `nested query` với đúng `path`.
+`multi_match` does not automatically cross nested object boundaries as if they were top-level fields. If the target fields sit inside a `nested`-mapped object, wrap `multi_match` inside a `nested query` with the proper `path`.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```http
 GET /products/_search
@@ -631,23 +631,23 @@ GET /products/_search
 }
 ```
 
-Đây là ví dụ minh họa cú pháp lồng query. Cần bảo đảm mapping `offers` là `nested` và field thực tế tồn tại. Nếu `offers` là object thường, không thể dùng nested query như trên.
+This example illustrates nested query syntax. Ensure `offers` is mapped as `nested` and the fields actually exist. If `offers` is a regular object, a nested query cannot be used as shown above.
 
-## 11. `cross_fields` không phải JOIN và không hợp với mọi schema
+## 11. `cross_fields` Is Not a JOIN and Does Not Fit Every Schema
 
-Một số hiểu nhầm cần tránh:
+Misconceptions to avoid:
 
-1. `cross_fields` chỉ tìm trên các field của **cùng document**; không kết hợp từ document A với document B.
-2. Nó không nối hai index, không thay thế SQL JOIN và không xử lý quan hệ cha/con.
-3. Nó không tự nhận biết trường nào là first name, last name hoặc địa chỉ; người thiết kế phải chọn field có ngữ nghĩa phù hợp.
-4. Nó không tự chuẩn hóa dữ liệu thiếu nhất quán. Nếu `first_name` có cả họ tên đầy đủ, `last_name` cũng lặp lại tên, kết quả có thể tăng tín hiệu không mong muốn.
-5. Các field dùng analyzer khác nhau có thể thành các nhóm riêng; không mặc định mọi field được gộp chung.
+1. `cross_fields` only searches across fields of the **same document**; it never combines document A with document B.
+2. It does not join two indexes, replace SQL JOINs, or handle parent/child relations.
+3. It does not automatically infer which field is first name, last name, or address; the designer must pick semantically appropriate fields.
+4. It does not automatically normalize inconsistent data. If `first_name` contains the full name and `last_name` repeats the surname, results may receive unwanted signal boosts.
+5. Fields using different analyzers may be placed in separate groups; do not assume all fields are automatically merged.
 
-Nếu một người có nhiều tên hiển thị hoặc alias, cân nhắc một field tổng hợp `full_name` được xây dựng có kiểm soát, bên cạnh các field thành phần. Có thể dùng `best_fields` trên `full_name` và `cross_fields` trên các field thành phần, sau đó kết hợp hai nhánh trong `bool.should` với boost đã đánh giá.
+If a person has multiple display names or aliases, consider a controlled composite `full_name` field alongside component fields. You can use `best_fields` on `full_name` and `cross_fields` on component fields, then combine both branches in `bool.should` with evaluated boosts.
 
-## 12. Kết hợp nhiều chiến lược trong một truy vấn
+## 12. Combining Multiple Strategies in a Single Query
 
-Một ứng dụng có thể cần vừa tìm tên đầy đủ vừa cho phép người dùng gõ các phần tên:
+An application may need to match full names while also letting users type name parts:
 
 ```http
 GET /multimatch_demo/_search
@@ -683,13 +683,13 @@ GET /multimatch_demo/_search
 }
 ```
 
-Ví dụ này giả định mapping có `display_name`; index lab ở phần trước chưa khai báo field đó. Trong một index thực tế, cần bổ sung mapping trước khi index dữ liệu. Nhánh đầu ưu tiên tên hiển thị nguyên cụm; nhánh sau cho phép term phân bố qua các field tên.
+This example assumes the mapping includes `display_name`; an earlier lab index might omit it if not declared. In a real index, update the mapping before indexing data. The first branch prioritizes the full display name; the second allows terms to distribute across name fields.
 
-`minimum_should_match: 1` ở cấp bool yêu cầu ít nhất một nhánh should khớp. Nó khác với `minimum_should_match` đặt bên trong từng `multi_match`, nơi điều khiển số term trong truy vấn của nhánh.
+`minimum_should_match: 1` at the bool level requires at least one `should` branch to match. It differs from `minimum_should_match` inside each `multi_match`, which governs term counts within that branch's query.
 
-## 13. Đọc điểm số bằng `_explain`
+## 13. Inspecting Scores with `_explain`
 
-Đừng chỉ xem thứ tự kết quả rồi đoán vì sao một document đứng đầu. Dùng `explain` để quan sát cách query tạo điểm cho một document cụ thể:
+Do not just look at result ordering and guess why a document ranked first. Use `explain` to observe how the query computes the score for a specific document:
 
 ```http
 GET /multimatch_demo/_explain/product-1
@@ -708,63 +708,63 @@ GET /multimatch_demo/_explain/product-1
 }
 ```
 
-Đọc response theo thứ tự:
+Read the response in order:
 
-1. `matched` cho biết document có khớp query hay không.
-2. `value` và `description` của các node explain cho biết thành phần điểm.
-3. Xác định field/term nào tạo đóng góp chính.
-4. Kiểm tra boost và tie breaker đã áp dụng đúng chưa.
-5. So sánh với một document khác để thấy tại sao thứ hạng khác nhau.
+1. `matched` indicates whether the document matched the query.
+2. `value` and `description` of explain nodes show the score components.
+3. Identify which field/term makes the primary contribution.
+4. Verify boosts and tie breaker were applied as expected.
+5. Compare against another document to see why rankings differ.
 
-`_explain` có thể tạo response dài và thêm chi phí; dùng trên một số ID trong môi trường test hoặc chẩn đoán, không bật cho mọi hit ở đường nóng.
+`_explain` can produce lengthy responses and extra overhead; use it on selected IDs in test or diagnostic environments rather than enabling it for every hit on the hot path.
 
-## 14. Đánh giá relevance: không chọn kiểu chỉ bằng cảm giác
+## 14. Evaluating Relevance: Don't Pick Types by Gut Feeling
 
-Hãy tạo một tập query có kỳ vọng:
+Build a query set with expectations:
 
-| Query | Kiểu cần thử | Câu hỏi đánh giá |
+| Query | Type to Test | Evaluation Question |
 |---|---|---|
-| `wireless noise cancelling headphones` | best_fields | Tiêu đề khớp mạnh có được ưu tiên? |
-| `wireless headphones` | most_fields | Các biến thể analyzer có bổ sung tín hiệu hữu ích? |
-| `Will Smith` | cross_fields | Term có thể phân bố đúng qua first/last name? |
-| `Will Jones` | cross_fields | Hệ thống có tránh ghép nhầm người? |
-| `noise cancelling` | best_fields / most_fields | Cụm trong title hay description nên đứng trước? |
-| `wireless` | cả ba trong bối cảnh phù hợp | Có quá nhiều kết quả và ranking có ổn định? |
+| `wireless noise cancelling headphones` | best_fields | Are strong title matches prioritized? |
+| `wireless headphones` | most_fields | Do analyzer variants add useful signal? |
+| `Will Smith` | cross_fields | Can terms distribute properly across first/last name? |
+| `Will Jones` | cross_fields | Does the system avoid mismatching people? |
+| `noise cancelling` | best_fields / most_fields | Should title or description matches rank higher? |
+| `wireless` | all three in context | Are there too many results and is ranking stable? |
 
-### 14.1. Các chỉ số nên theo dõi
+### 14.1. Metrics to Track
 
-- **Precision@K:** trong top K kết quả, có bao nhiêu kết quả liên quan.
-- **Recall@K:** trong các kết quả liên quan đã biết, có bao nhiêu xuất hiện trong top K.
-- **MRR:** vị trí của kết quả liên quan đầu tiên.
-- **nDCG@K:** đánh giá thứ hạng khi relevance có nhiều mức.
-- **Latency p50/p95/p99:** thời gian query trong điều kiện tải đại diện.
-- **Index size và indexing throughput:** chi phí thêm multi-fields/analyzer.
+- **Precision@K:** among the top K results, how many are relevant.
+- **Recall@K:** among known relevant results, how many appear in the top K.
+- **MRR:** position of the first relevant result.
+- **nDCG@K:** evaluates ranking when relevance has multiple grades.
+- **Latency p50/p95/p99:** query execution time under representative load.
+- **Index size and indexing throughput:** overhead of adding multi-fields/analyzers.
 
-### 14.2. Benchmark công bằng
+### 14.2. Fair Benchmarking
 
-1. Dùng cùng một corpus, cùng mapping và cùng tập query khi so sánh kiểu query.
-2. Chọn relevance judgments trước khi xem kết quả để tránh điều chỉnh theo cảm tính.
-3. Ghi lại cấu hình `fields`, boost, operator, minimum_should_match, analyzer và tie_breaker.
-4. Đo nhiều lần sau warm-up và ở tải đại diện.
-5. Kiểm tra query dễ, query khó, query không có kết quả và query có nhiều từ.
-6. Không so sánh score tuyệt đối giữa corpus khác nhau như thể chúng là xác suất.
+1. Use the same corpus, mapping, and query set when comparing query types.
+2. Define relevance judgments before viewing results to avoid biased tuning.
+3. Record exact configurations for `fields`, boosts, operator, minimum_should_match, analyzer, and tie_breaker.
+4. Measure repeatedly after warm-up under representative load.
+5. Test easy queries, hard queries, zero-result queries, and multi-word queries.
+6. Do not compare absolute scores across different corpora as if they were probabilities.
 
-## 15. Hiệu năng và giới hạn vận hành
+## 15. Performance and Operational Limits
 
-Mỗi field trong `fields` có thể tạo thêm query clause. Nếu ứng dụng dùng wildcard rộng trên nhiều field hoặc tạo hàng trăm subfield, query có thể tăng chi phí rewrite, scoring và merge. Các yếu tố cần theo dõi:
+Every field in `fields` can generate additional query clauses. If an application uses broad wildcards over many fields or creates hundreds of subfields, query rewrite, scoring, and merge costs can grow. Factors to monitor:
 
-| Yếu tố | Ảnh hưởng |
+| Factor | Impact |
 |---|---|
-| Số lượng field | Nhiều nhánh match hơn, nhiều công việc query hơn |
-| Analyzer khác nhau | Có thể tạo nhiều nhóm phân tích, đặc biệt đáng lưu ý với cross_fields |
-| Field boost | Thay đổi ranking; không tự giảm số clause |
-| `most_fields` | Cộng nhiều tín hiệu; có thể tốn scoring hơn khi nhiều subfield |
-| `cross_fields` | Cần nhóm analyzer tương thích và blended statistics |
-| Document dài | Ảnh hưởng term frequency, field length và scoring |
-| Nested | Cần query trong đúng nested scope; có thêm chi phí so với field cấp cha |
-| Wildcard field list | Có thể mở rộng bất ngờ khi mapping phát triển |
+| Field count | More match branches, more query work |
+| Different analyzers | Can create multiple analysis groups, especially important for cross_fields |
+| Field boost | Changes ranking; does not reduce clause count |
+| `most_fields` | Sums multiple signals; can cost more in scoring with many subfields |
+| `cross_fields` | Requires compatible analyzer groups and blended statistics |
+| Long documents | Affects term frequency, field length, and scoring |
+| Nested | Must query within proper nested scope; adds overhead compared to parent fields |
+| Wildcard field lists | Can unexpectedly expand as mappings grow |
 
-Profile API trong môi trường test:
+Profile API in a test environment:
 
 ```http
 GET /multimatch_demo/_search
@@ -785,37 +785,37 @@ GET /multimatch_demo/_search
 }
 ```
 
-Profile giúp thấy query được thực thi như thế nào theo shard và thành phần nào tiêu tốn thời gian. Nó có overhead và không đại diện hoàn toàn cho latency của request production; dùng để phân tích, sau đó benchmark bình thường.
+Profile reveals how the query executes per shard and which components consume time. It incurs overhead and does not fully represent production request latency; use it for analysis, then run normal benchmarks.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-**Lỗi 1 — Dùng `best_fields` cho tên chia nhiều field với `operator: and`.** Mỗi field bị yêu cầu chứa đủ term; dùng `cross_fields` nếu term được phép nằm ở các field tên khác nhau.
+**Mistake 1 — Using `best_fields` for split name fields with `operator: and`.** Each field is forced to contain every term; use `cross_fields` if terms are allowed to sit in different name fields.
 
-**Lỗi 2 — Dùng `most_fields` cho các trường khác ngữ nghĩa.** Điểm được cộng từ nhiều field có thể tạo ranking sai; chỉ dùng khi các field là những biểu diễn liên quan của cùng nội dung hoặc tín hiệu có chủ đích.
+**Mistake 2 — Using `most_fields` on fields with different semantics.** Summing scores across unrelated fields can distort ranking; use it only when fields are related representations of the same content or intentional signals.
 
-**Lỗi 3 — Nghĩ `cross_fields` là JOIN.** Nó không kết hợp document khác nhau hoặc index khác nhau.
+**Mistake 3 — Thinking `cross_fields` is a JOIN.** It does not combine different documents or different indexes.
 
-**Lỗi 4 — Không kiểm tra analyzer.** Các field cùng kiểu `text` vẫn có thể dùng analyzer khác nhau, dẫn tới cross_fields bị chia nhóm.
+**Mistake 4 — Failing to check analyzers.** Fields of type `text` can still use different analyzers, causing `cross_fields` to split into groups.
 
-**Lỗi 5 — Nghĩ `tie_breaker` làm query match rộng hơn.** Nó điều chỉnh đóng góp điểm từ field phụ; điều kiện match đến từ các nhánh query.
+**Mistake 5 — Thinking `tie_breaker` makes queries match more broadly.** It adjusts score contributions from secondary fields; matching conditions come from the query branches.
 
-**Lỗi 6 — Tăng boost quá cao.** Boost là tham số ranking, cần đánh giá với corpus thật; không phải trọng số nghiệp vụ có ý nghĩa tuyệt đối.
+**Mistake 6 — Setting boosts too high.** Boost is a ranking parameter to evaluate on real corpora; it is not an absolute business weight.
 
-**Lỗi 7 — Nhầm `minimum_should_match` cấp bool với cấp multi_match.** Một cái yêu cầu số nhánh should; cái kia điều khiển số term trong query nhánh theo semantics của type.
+**Mistake 7 — Confusing bool-level `minimum_should_match` with multi_match-level.** One requires a count of `should` branches; the other controls term counts inside branch queries according to the type's semantics.
 
-**Lỗi 8 — Đưa keyword, date, number vào multi_match text.** Dùng query phù hợp kiểu dữ liệu và kết hợp qua bool/filter.
+**Mistake 8 — Putting keyword, date, or numeric fields into text `multi_match`.** Use queries suited to each data type and combine them via `bool`/`filter`.
 
-**Lỗi 9 — Dùng quá nhiều wildcard fields.** Mapping thay đổi có thể khiến truy vấn tự động tìm thêm field ngoài dự kiến.
+**Mistake 9 — Overusing wildcard fields.** Mapping changes can cause queries to search unintended fields.
 
-**Lỗi 10 — Chỉ kiểm tra một query thành công.** Một kiểu query có thể tốt cho tên người nhưng không tốt cho tiêu đề/mô tả; cần bộ query đại diện.
+**Mistake 10 — Testing only one successful query.** A query type suited to person names may perform poorly for titles/descriptions; test a representative query suite.
 
-**Lỗi 11 — So sánh score giữa index khác corpus.** BM25 và term statistics thay đổi theo corpus, shard và nội dung.
+**Mistake 11 — Comparing scores across indexes with different corpora.** BM25 and term statistics vary with corpus, shards, and content.
 
-**Lỗi 12 — Không dùng Explain/Profile khi kết quả bất ngờ.** Thứ tự hits không tự giải thích được field nào đã đóng góp điểm.
+**Mistake 12 — Not using Explain/Profile when results look surprising.** Hit order alone does not reveal which fields contributed to the score.
 
-## 17. Java API Client và Spring Data Elasticsearch
+## 17. Java API Client and Spring Data Elasticsearch
 
-Ở tầng ứng dụng, có thể tạo `multi_match` qua Elasticsearch Java API Client. Ví dụ minh họa dòng client 8.x:
+At the application layer, `multi_match` can be built via the Elasticsearch Java API Client. Illustrative 8.x client example:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -847,93 +847,93 @@ public class ProductSearchService {
 }
 ```
 
-`ProductDocument` là DTO do ứng dụng định nghĩa theo cấu trúc `_source`. Ví dụ tập trung vào cách cấu hình query; cần đối chiếu enum/package và builder với đúng phiên bản Java API Client trong dự án.
+`ProductDocument` is an application-defined DTO matching `_source`. The example focuses on query configuration; verify enums, packages, and builders against your project's exact Java API Client version.
 
-### 17.1. Chọn type theo use case
+### 17.1. Choosing Type by Use Case
 
-- Service tìm sản phẩm có thể dùng `best_fields` với title boost cao hơn description.
-- Service tìm theo tên người có thể dùng `cross_fields` trên first/middle/last name nếu mapping/analyzer tương thích.
-- Service tìm tiêu đề qua các analyzer khác nhau có thể dùng `most_fields`.
+- Product search services can use `best_fields` with title boosted higher than description.
+- Person-name search services can use `cross_fields` on first/middle/last name if mappings/analyzers are compatible.
+- Services searching titles across multiple analyzers can use `most_fields`.
 
-Với Spring Data Elasticsearch, có thể tạo native query hoặc query builder phù hợp phiên bản thư viện để gửi cấu trúc `multi_match`. Không nên buộc logic nghiệp vụ vào một type cố định cho mọi màn hình; mỗi use case nên có query và test relevance tương ứng.
+With Spring Data Elasticsearch, build native queries or use version-appropriate query builders to send the `multi_match` structure. Do not force business logic into one fixed type across every screen; each use case should have its own query and relevance tests.
 
-### 17.2. Kiểm soát đầu vào và field list
+### 17.2. Controlling Inputs and Field Lists
 
-- Giới hạn độ dài query và số lượng field được tìm.
-- Dùng danh sách field do ứng dụng quản lý, không nhận field name tùy ý từ client.
-- Không nối trực tiếp đầu vào không tin cậy vào `query_string` khi không cần cú pháp query đặc biệt.
-- Tách điều kiện quyền/tenant/status vào filter có kiểm soát.
-- Ghi log cấu hình query và latency cần thiết để đánh giá, nhưng không lưu nội dung nhạy cảm trái chính sách.
+- Limit query length and the number of searched fields.
+- Use application-managed field lists; never accept arbitrary field names from clients.
+- Do not concatenate untrusted input directly into `query_string` when special query syntax is unnecessary.
+- Separate authorization/tenant/status conditions into controlled filters.
+- Log query configuration and latency needed for evaluation, without storing sensitive content contrary to policy.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 — So sánh `best_fields` và `cross_fields`
+### Exercise 1 — Comparing `best_fields` and `cross_fields`
 
-Chạy query `"Will Smith"` trên `first_name` và `last_name` với `best_fields + operator: and`, sau đó chạy `cross_fields + operator: and`. Ghi các document khớp và giải thích khác biệt.
+Run the query `"Will Smith"` on `first_name` and `last_name` with `best_fields + operator: and`, then run `cross_fields + operator: and`. Record which documents match and explain the difference.
 
-**Kết quả mong đợi:** hiểu term-centric cho phép các term phân bố qua nhóm field.
+**Expected outcome:** understand that term-centric matching allows terms to distribute across a field group.
 
-### Bài 2 — Thử `tie_breaker`
+### Exercise 2 — Experimenting with `tie_breaker`
 
-Chạy query sản phẩm với `best_fields` ở các giá trị `tie_breaker = 0`, `0.1` và `0.5`. Quan sát document khớp nhiều field có thay đổi thứ hạng ra sao.
+Run product queries with `best_fields` at `tie_breaker = 0`, `0.1`, and `0.5`. Observe how documents matching multiple fields change rank.
 
-**Kết quả mong đợi:** giải thích tie breaker ảnh hưởng điểm, không phải điều kiện match.
+**Expected outcome:** explain that tie_breaker affects scoring, not match conditions.
 
-### Bài 3 — So sánh `most_fields` với multi-fields
+### Exercise 3 — Comparing `most_fields` with Multi-Fields
 
-Dùng `title`, `title.english` và `title.folded`. Chạy query có biến thể từ hoặc khác dấu, so sánh top hits khi chỉ dùng title với khi dùng most_fields.
+Use `title`, `title.english`, and `title.folded`. Run queries with word variants or different diacritics, comparing top hits using only `title` versus using `most_fields`.
 
-**Kết quả mong đợi:** xác định tín hiệu bổ sung nào hữu ích và khi nào điểm bị cộng quá mức.
+**Expected outcome:** identify which complementary signals help and when scores get over-summed.
 
-### Bài 4 — `minimum_should_match`
+### Exercise 4 — `minimum_should_match`
 
-Tạo query ba term trên ba field tên; thử `operator: or` kết hợp `minimum_should_match: 2` với best_fields và cross_fields.
+Construct a three-term query across three name fields; test `operator: or` combined with `minimum_should_match: 2` under `best_fields` and `cross_fields`.
 
-**Kết quả mong đợi:** giải thích phạm vi áp dụng của ngưỡng trong hai chiến lược.
+**Expected outcome:** explain the scope of the threshold under both strategies.
 
-### Bài 5 — Analyzer groups
+### Exercise 5 — Analyzer Groups
 
-Thay analyzer của `last_name` trong một index test mới, sau đó chạy `cross_fields`. Quan sát cách kết quả thay đổi; khôi phục mapping dùng chung analyzer và so sánh.
+Change the analyzer of `last_name` in a new test index, then run `cross_fields`. Observe how results change; restore a shared analyzer mapping and compare.
 
-**Kết quả mong đợi:** hiểu cross_fields hoạt động tốt nhất khi các field có analyzer tương thích.
+**Expected outcome:** understand that `cross_fields` works best when fields share compatible analyzers.
 
-### Bài 6 — Đánh giá ranking
+### Exercise 6 — Ranking Evaluation
 
-Chuẩn bị ít nhất 20 query và relevance judgments cho tìm sản phẩm. So sánh ba kiểu query, các boost và tie breaker. Tính Precision@5 hoặc MRR, đo p95 latency.
+Prepare at least 20 queries and relevance judgments for product search. Compare the three query types, various boosts, and tie breakers. Compute Precision@5 or MRR, and measure p95 latency.
 
-**Kết quả mong đợi:** chọn chiến lược theo chất lượng và hiệu năng có thể đo lường.
+**Expected outcome:** choose a strategy backed by measurable quality and performance metrics.
 
-### Bài 7 — Xây dựng service Java
+### Exercise 7 — Building a Java Service
 
-Viết một phương thức tìm sản phẩm với `best_fields` và một phương thức tìm người với `cross_fields`. Thêm giới hạn input, filter theo category và test response.
+Write one method for product search using `best_fields` and one method for person search using `cross_fields`. Add input limits, category filtering, and response tests.
 
-**Kết quả mong đợi:** tách query theo mục đích nghiệp vụ và không để client điều khiển tùy ý field list.
+**Expected outcome:** separate queries by business intent without letting clients control the field list arbitrarily.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. `multi_match` giải quyết nhu cầu gì mà `match` đơn trường không đáp ứng trực tiếp?
-2. Ba kiểu `best_fields`, `most_fields` và `cross_fields` khác nhau ở đơn vị kết hợp nào?
-3. Vì sao `best_fields` được xem là field-centric?
-4. `dis_max` kết hợp điểm từ các field như thế nào?
-5. `tie_breaker` thay đổi score hay điều kiện match?
-6. Khi nào `most_fields` phù hợp với multi-fields?
-7. Vì sao không nên cộng điểm tùy tiện giữa title, SKU và description?
-8. Tại sao `best_fields + operator: and` có thể không tìm được người có first/last name ở hai field?
-9. `cross_fields` xử lý các term phân bố qua field ra sao?
-10. Blended term statistics có ý nghĩa gì?
-11. Điều gì xảy ra khi field trong cross_fields dùng analyzer khác nhau?
-12. `operator` và `minimum_should_match` có phạm vi áp dụng giống nhau ở mọi type không?
-13. `bool.minimum_should_match` khác `multi_match.minimum_should_match` thế nào?
-14. Tại sao `cross_fields` không phải SQL JOIN?
-15. Vì sao keyword/date/number thường không nên đưa vào full-text multi_match?
-16. Khi nào nên dùng `nested query` chứa `multi_match`?
-17. Field boost có ý nghĩa xác suất hay chỉ là hệ số ranking?
-18. `_explain` và Profile API giúp chẩn đoán vấn đề gì?
-19. Những chỉ số nào có thể dùng để so sánh relevance và hiệu năng?
-20. Vì sao nên có query riêng cho tìm sản phẩm, tên người và tiêu đề đa analyzer?
+1. What need does `multi_match` solve that single-field `match` does not address directly?
+2. At what unit of combination do `best_fields`, `most_fields`, and `cross_fields` differ?
+3. Why is `best_fields` considered field-centric?
+4. How does `dis_max` combine scores from multiple fields?
+5. Does `tie_breaker` change the score or the match condition?
+6. When is `most_fields` appropriate for multi-fields?
+7. Why should scores not be summed arbitrarily across title, SKU, and description?
+8. Why can `best_fields + operator: and` fail to find a person whose first and last names are in two separate fields?
+9. How does `cross_fields` handle terms distributed across fields?
+10. What is the purpose of blended term statistics?
+11. What happens when fields in `cross_fields` use different analyzers?
+12. Do `operator` and `minimum_should_match` share the exact same scope across all types?
+13. How does `bool.minimum_should_match` differ from `multi_match.minimum_should_match`?
+14. Why is `cross_fields` not a SQL JOIN?
+15. Why should keyword/date/number fields usually be excluded from full-text `multi_match`?
+16. When should a `nested query` wrapping `multi_match` be used?
+17. Does field boost carry probabilistic meaning or is it just a ranking coefficient?
+18. What problems do `_explain` and Profile API help diagnose?
+19. Which metrics can be used to compare relevance and performance?
+20. Why should separate queries exist for product search, person names, and multi-analyzer titles?
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-Hãy chọn `multi_match.type` theo cách dữ liệu được tổ chức: **`best_fields`** khi một field nên chứa phần lớn tín hiệu và cần ưu tiên field tốt nhất; **`most_fields`** khi nhiều field là những biểu diễn bổ sung của cùng nội dung và điểm cần được cộng; **`cross_fields`** khi các term có thể nằm ở những field thành phần của cùng một thực thể. Field boost, `operator`, `minimum_should_match` và analyzer quyết định kết quả thực tế, vì vậy cần được kiểm thử cùng nhau.
+Choose `multi_match.type` according to how your data is structured: **`best_fields`** when one field should hold most of the signal and you want to prioritize the best field; **`most_fields`** when multiple fields are complementary representations of the same content whose scores should be summed; **`cross_fields`** when terms can span component fields of the same entity. Field boosts, `operator`, `minimum_should_match`, and analyzers collectively determine actual results, so they must be tested together.
 
-Trong module Elasticsearch, `multi_match` là một phần của Query DSL và relevance scoring. Khi kết hợp với mapping, analyzer, nested data, filter, aggregation và Java/Spring Data Elasticsearch, hãy bắt đầu từ mẫu truy vấn người dùng, chọn đúng field, đo chất lượng kết quả và theo dõi chi phí trên corpus đại diện. **Không có một type tốt nhất cho mọi truy vấn; type đúng là type phản ánh đúng cấu trúc dữ liệu và ý định tìm kiếm.**
+In the Elasticsearch module, `multi_match` is part of Query DSL and relevance scoring. When combining it with mappings, analyzers, nested data, filters, aggregations, and Java/Spring Data Elasticsearch, start from user query patterns, pick the right fields, measure result quality, and monitor costs on a representative corpus. **There is no single best type for every query; the right type is the one that faithfully reflects your data structure and search intent.**

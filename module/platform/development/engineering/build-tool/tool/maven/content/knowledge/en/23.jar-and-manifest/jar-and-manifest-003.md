@@ -1,13 +1,13 @@
-# Maven Archiver và cấu hình manifest cho JAR
+# Maven Archiver and Configuring the Manifest for a JAR
 
-> **Build Tool Maven · JAR và manifest**  
-> Bài thực hành: **Java 17, Maven 3.x, Maven JAR Plugin 3.5.1, Maven Dependency Plugin 3.11.0**. Hướng dẫn này phân biệt **Maven Archiver (thư viện đóng gói)** với **plugin tạo JAR**, cho thấy cách cấu hình `Main-Class`, `Class-Path`, thông tin implementation và các manifest entries tùy chỉnh.
+> **Build Tool Maven · JAR and Manifest**  
+> Hands-on lab: **Java 17, Maven 3.x, Maven JAR Plugin 3.5.1, Maven Dependency Plugin 3.11.0**. This guide distinguishes **Maven Archiver (the packaging library)** from **the JAR-creating plugin**, showing how to configure `Main-Class`, `Class-Path`, implementation info, and custom manifest entries.
 
-## 1. Vì sao manifest quan trọng?
+## 1. Why Does the Manifest Matter?
 
-Một file **JAR** thực chất là một archive theo định dạng ZIP, chứa `.class`, resources và metadata. Tệp **`META-INF/MANIFEST.MF`** bên trong JAR là nơi khai báo một số thuộc tính mà Java launcher, class loader và các công cụ liên quan có thể đọc.
+A **JAR** file is essentially a ZIP-formatted archive containing `.class` files, resources, and metadata. The **`META-INF/MANIFEST.MF`** file inside the JAR is where attributes readable by the Java launcher, class loader, and related tools can be declared.
 
-Ví dụ một manifest:
+Example manifest:
 
 ```text
 Manifest-Version: 1.0
@@ -18,34 +18,34 @@ Implementation-Version: 1.0.0
 Build-Channel: training
 ```
 
-Đây là **các dòng quan trọng minh họa**, không phải lời hứa về thứ tự tất cả attributes do Maven tạo. Một manifest thực tế có thể có thêm `Created-By`, `Build-Jdk-Spec` hoặc thuộc tính khác tùy phiên bản Maven Archiver; dòng dài còn có thể bị ngắt theo chuẩn JAR.
+These are **illustrative key lines**, not a promise regarding the ordering of all attributes Maven generates. An actual manifest may also include `Created-By`, `Build-Jdk-Spec`, or other attributes depending on the Maven Archiver version; long lines may also be wrapped per the JAR specification.
 
-Ý nghĩa của các mục:
+Meaning of each entry:
 
-- **`Manifest-Version`**: phiên bản định dạng manifest, thông thường là `1.0`.
-- **`Main-Class`**: tên đầy đủ của class chứa entry point phù hợp để chạy bằng `java -jar`.
-- **`Class-Path`**: danh sách đường dẫn/URL **tương đối với vị trí JAR** tới các thư viện ngoài cần thêm vào classpath.
-- **`Implementation-Title`**, **`Implementation-Version`**: metadata về implementation được đọc qua Java Package API.
-- **`Build-Channel`**: thuộc tính **tùy chỉnh**, chỉ có ý nghĩa nếu ứng dụng/tool của bạn chủ động đọc nó.
+- **`Manifest-Version`**: manifest format version, normally `1.0`.
+- **`Main-Class`**: fully qualified name of the class containing the entry point suitable for running via `java -jar`.
+- **`Class-Path`**: list of paths/URLs **relative to the JAR's location** pointing to external libraries to add to the classpath.
+- **`Implementation-Title`**, **`Implementation-Version`**: implementation metadata readable via the Java Package API.
+- **`Build-Channel`**: a **custom** attribute, meaningful only if your application or tooling actively reads it.
 
-**Điều manifest không làm:** nó không tự biên dịch Java code, không tự tải thư viện Maven lúc người dùng chạy `java -jar`, không tự sao chép dependencies vào JAR và không biến một JAR thường thành **fat/uber JAR**.
+**What the manifest does not do:** it does not compile Java code, does not download Maven libraries when users run `java -jar`, does not copy dependencies into the JAR, and does not turn an ordinary JAR into a **fat/uber JAR**.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-1. Phân biệt đúng Maven Archiver và Maven JAR Plugin.
-2. Hiểu cấu trúc file `META-INF/MANIFEST.MF`, main section và named sections.
-3. Tạo POM Java 17 có cấu hình `<archive><manifest>...`.
-4. Build và chạy JAR bằng `java -jar` với thư viện bên ngoài nằm ở `lib/`.
-5. Xác minh `Main-Class`, `Class-Path`, `Implementation-Version`, custom manifest entry bằng Java `JarFile`.
-6. Biết khi nào dùng `addClasspath`, `classpathPrefix`, `manifestEntries`, `manifestSections`, `manifestFile` và `addDefaultImplementationEntries`.
-7. Phân biệt skinny/thin JAR với fat JAR; tránh classpath không hoạt động khi deploy.
-8. Chẩn đoán `no main manifest attribute`, `ClassNotFoundException`, thiếu JAR runtime và manifest sai cú pháp.
+1. Properly distinguish Maven Archiver from the Maven JAR Plugin.
+2. Understand the structure of `META-INF/MANIFEST.MF`, the main section, and named sections.
+3. Create a Java 17 POM configured with `<archive><manifest>...`.
+4. Build and run a JAR via `java -jar` with external libraries in `lib/`.
+5. Verify `Main-Class`, `Class-Path`, `Implementation-Version`, and custom manifest entries using Java's `JarFile`.
+6. Know when to use `addClasspath`, `classpathPrefix`, `manifestEntries`, `manifestSections`, `manifestFile`, and `addDefaultImplementationEntries`.
+7. Distinguish skinny/thin JARs from fat JARs; avoid broken classpaths upon deployment.
+8. Diagnose `no main manifest attribute`, `ClassNotFoundException`, missing runtime JARs, and malformed manifests.
 
-## 2. Maven Archiver có phải một Maven plugin không?
+## 2. Is Maven Archiver a Maven Plugin?
 
-**Không theo cách sử dụng thông thường.** **Maven Archiver** là một **thành phần thư viện dùng chung** (*shared component*) được các packaging plugins dùng để tạo các archive và metadata liên quan. Người sử dụng POM thường **không gọi một goal `archiver:...`** để tạo JAR.
+**Not in standard usage.** **Maven Archiver** is a **shared library component** (*shared component*) used by packaging plugins to build archives and related metadata. POM authors normally **do not invoke an `archiver:...` goal** to create a JAR.
 
-Với project `<packaging>jar</packaging>`, cơ chế quen thuộc là:
+With a `<packaging>jar</packaging>` project, the standard mechanism is:
 
 ```text
 pom.xml
@@ -54,21 +54,21 @@ pom.xml
    v
 maven-jar-plugin
    |
-   |  jar:jar trong phase package
+   |  jar:jar in the package phase
    v
 Maven Archiver / archive configuration
    |
-   +--> thu thập class files & resources
+   +--> collects class files & resources
    |
-   +--> tạo META-INF/MANIFEST.MF
+   +--> generates META-INF/MANIFEST.MF
    |
-   +--> thêm META-INF/maven/... nếu được cấu hình
+   +--> adds META-INF/maven/... if configured
    |
    v
 target/<artifactId>-<version>.jar
 ```
 
-Vì thế phần cấu hình Archiver nằm **dưới Maven JAR Plugin**:
+Therefore, Archiver configuration sits **under the Maven JAR Plugin**:
 
 ```xml
 <plugin>
@@ -85,33 +85,33 @@ Vì thế phần cấu hình Archiver nằm **dưới Maven JAR Plugin**:
 </plugin>
 ```
 
-Đây là **fragment POM** để hiểu cấu trúc, chưa phải một `pom.xml` hoàn chỉnh.
+This is a **POM fragment** to illustrate structure, not a complete `pom.xml`.
 
-### 2.1. Ba lớp trách nhiệm
+### 2.1. Three Layers of Responsibility
 
-| Thành phần | Trách nhiệm chính | Không nên hiểu nhầm |
+| Component | Primary Responsibility | What Not to Confuse |
 | --- | --- | --- |
-| Maven core/lifecycle | Quyết định phase và plugin goal nào chạy | Không tự biết class `main` của ứng dụng |
-| Maven JAR Plugin | Goal `jar:jar`, đóng gói output thành JAR | Không tự tạo executable fat JAR |
-| Maven Archiver | Cấu hình metadata manifest và nội dung archive dùng chung | Không phải dependency manager lúc ứng dụng chạy |
-| Maven Dependency Plugin | Có thể sao chép các dependency JAR ra thư mục `lib/` | Không tự sửa manifest nếu chưa cấu hình thêm |
-| JVM `java -jar` | Đọc `Main-Class` và manifest classpath để khởi chạy | Không đọc POM rồi tải thư viện từ Maven Central |
+| Maven core/lifecycle | Decides which phase and plugin goals run | Does not automatically know the application's `main` class |
+| Maven JAR Plugin | `jar:jar` goal, packages output into a JAR | Does not automatically build an executable fat JAR |
+| Maven Archiver | Shared manifest metadata and archive content configuration | Not a runtime dependency manager |
+| Maven Dependency Plugin | Can copy dependency JARs to a `lib/` directory | Does not modify the manifest unless additionally configured |
+| JVM `java -jar` | Reads `Main-Class` and manifest classpath to launch | Does not read the POM to download libraries from Maven Central |
 
-**Maven JAR Plugin 3.5.1** là bản ổn định trong nhánh 3.x của tài liệu Apache Maven; có một nhánh plugin 4.x dành cho Maven 4 với ràng buộc khác. Bài này chọn bản 3.5.1 để nhất quán với **Maven 3.x**.
+**Maven JAR Plugin 3.5.1** is a stable release in the 3.x branch of Apache Maven documentation; there is a 4.x plugin branch for Maven 4 with different requirements. This lesson uses version 3.5.1 for consistency with **Maven 3.x**.
 
-### 2.2. Goal `jar:jar` chạy khi nào?
+### 2.2. When Does the `jar:jar` Goal Run?
 
-Trong packaging `jar`, Maven có **default binding** để chạy `maven-jar-plugin:jar` ở phase `package`.
+In `jar` packaging, Maven has a **default binding** to run `maven-jar-plugin:jar` in the `package` phase.
 
 ```bash
 mvn clean package
 ```
 
-Lệnh này đi qua compile/test và các phases trước đó rồi đóng JAR. Không phải một lời gọi Maven Archiver độc lập. Nếu POM chỉ có `<packaging>pom</packaging>`, mặc định Maven không tạo một application JAR ở phase package; cần module JAR riêng hoặc explicit plugin configuration thích hợp.
+This command runs through compile/test and preceding phases before packaging the JAR. It is not a standalone Maven Archiver invocation. If a POM only has `<packaging>pom</packaging>`, Maven does not build an application JAR at the package phase by default; a separate JAR module or appropriate explicit plugin configuration is required.
 
-## 3. Cấu trúc chuẩn của JAR và manifest
+## 3. Standard Structure of a JAR and Manifest
 
-Một JAR của project mẫu sau khi package có thể có:
+The JAR of our sample project after packaging might look like:
 
 ```text
 archiver-manifest-demo-1.0.0.jar
@@ -128,11 +128,11 @@ archiver-manifest-demo-1.0.0.jar
         └── ManifestReader.class
 ```
 
-Với Maven Archiver, `addMavenDescriptor` thông thường mặc định bật, nên Maven có thể thêm **POM descriptor** và `pom.properties` tại `META-INF/maven/<groupId>/<artifactId>/`. Hai file ấy là **metadata khác** với `MANIFEST.MF`; đừng tìm `Implementation-Version` trong POM descriptor rồi kết luận đó là key manifest.
+With Maven Archiver, `addMavenDescriptor` is typically enabled by default, so Maven may add the **POM descriptor** and `pom.properties` at `META-INF/maven/<groupId>/<artifactId>/`. Those two files are **separate metadata** from `MANIFEST.MF`; do not look for `Implementation-Version` in the POM descriptor and conclude it is a manifest key.
 
-### 3.1. Main section
+### 3.1. Main Section
 
-Phần đầu manifest chứa các cặp:
+The top of the manifest contains pairs such as:
 
 ```text
 Manifest-Version: 1.0
@@ -140,11 +140,11 @@ Main-Class: org.example.Main
 Implementation-Version: 1.0.0
 ```
 
-Các thuộc tính trong main section liên quan JAR/ứng dụng nói chung và có thể làm mặc định cho package entries khi Java định nghĩa package từ JAR.
+Attributes in the main section pertain to the JAR/application as a whole and can serve as defaults for package entries when Java defines a package from the JAR.
 
-### 3.2. Named sections
+### 3.2. Named Sections
 
-Sau một **dòng trống**, manifest có thể chứa sections dành cho package/path/file cụ thể:
+After a **blank line**, the manifest can contain sections for specific packages/paths/files:
 
 ```text
 Manifest-Version: 1.0
@@ -154,30 +154,30 @@ Name: org/example/
 X-Doc-State: reviewed
 ```
 
-Đây chỉ là **minh họa cú pháp**, không phải giá trị mặc định Maven tạo. `Name` xác định section áp dụng cho đường dẫn nào. Java JAR Specification có quy tắc về main attributes và per-entry attributes; không nên trộn `Name:` vào phần main section.
+This is a **syntax illustration**, not default values generated by Maven. `Name` identifies which path the section applies to. The Java JAR Specification defines rules for main attributes and per-entry attributes; do not mix `Name:` into the main section.
 
-### 3.3. Định dạng vật lý khác với cách bạn nhìn trong terminal
+### 3.3. Physical Format Differs from Terminal Display
 
-Theo Java JAR File Specification:
+Per the Java JAR File Specification:
 
-- Manifest là các **header name/value** với dấu `:` theo sau bởi một dấu cách.
-- Header names có quy tắc ký tự (chữ, số, dấu gạch nối, `_`) và **không phân biệt chữ hoa/thường** khi tra cứu theo specification.
-- **Một dòng vật lý không được dài quá 72 bytes UTF-8**; header dài phải tiếp tục ở dòng mới với **một dấu cách đầu dòng**.
-- Sections ngăn nhau bằng **dòng trống**; thứ tự thông thường của các main attributes ngoài `Manifest-Version` không mang ý nghĩa ưu tiên.
-- Không nên tự viết manifest theo cách bỏ newline cuối, làm sai continuation hoặc thêm cùng key nhiều lần trong một section.
+- A manifest consists of **header name/value** pairs separated by `:` followed by a single space.
+- Header names have character rules (letters, digits, hyphens, `_`) and are **case-insensitive** on lookup per the specification.
+- **No physical line may exceed 72 UTF-8 bytes**; long headers must continue on a new line starting with **a single leading space**.
+- Sections are separated by **blank lines**; the order of main attributes other than `Manifest-Version` carries no precedence meaning.
+- Avoid hand-crafting manifests in ways that omit the trailing newline, break continuations, or duplicate keys within the same section.
 
-Ví dụ một `Class-Path` quá dài có thể xuất hiện ở file vật lý như:
+For example, a long `Class-Path` may appear in the physical file as:
 
 ```text
 Class-Path: lib/first-library.jar lib/second-library.jar lib/third-l
  ibrary.jar
 ```
 
-Đây là **ví dụ về cơ chế tiếp dòng**; đừng dùng thao tác chia chuỗi thủ công như trên trong code production. Maven Archiver/Java JAR tool quản lý quy tắc này. Khi đọc manifest bằng `java.util.jar.Manifest`, Java sẽ trả về **giá trị logic được ghép lại**, tránh nhầm phần văn bản thụt đầu dòng là tên một artifact khác.
+This is an **example of line continuation**; do not manually split strings like this in production code. Maven Archiver and the Java `jar` tool manage this rule. When reading a manifest via `java.util.jar.Manifest`, Java returns the **reassembled logical value**, preventing the indented fragment from being mistaken for another artifact's name.
 
-## 4. Cấu hình chính trong `<archive>`
+## 4. Core Configuration Inside `<archive>`
 
-Dưới `<configuration><archive>` của một packaging plugin dùng Maven Archiver, các nhóm thường gặp:
+Under `<configuration><archive>` of a packaging plugin that uses Maven Archiver, common groups include:
 
 ```xml
 <archive>
@@ -194,15 +194,15 @@ Dưới `<configuration><archive>` của một packaging plugin dùng Maven Arch
 </archive>
 ```
 
-**Quy tắc vị trí quan trọng:**
+**Important nesting rules:**
 
-- `<archive>` là con của `<configuration>` **trong plugin**.
-- `<manifest>` chứa các option chuẩn như `mainClass`, `addClasspath`, `classpathPrefix`.
-- `<manifestEntries>` là **anh em của `<manifest>`**, không phải con của `<manifest>`.
-- `<manifestSections>` cũng nằm dưới `<archive>`, dùng khi cần named sections.
-- `<manifestFile>` (nếu dùng) cũng nằm dưới `<archive>` để cung cấp manifest có sẵn.
+- `<archive>` is a child of `<configuration>` **inside the plugin**.
+- `<manifest>` holds standard options like `mainClass`, `addClasspath`, `classpathPrefix`.
+- `<manifestEntries>` is a **sibling of `<manifest>`**, not a child of `<manifest>`.
+- `<manifestSections>` also goes under `<archive>`, used when named sections are needed.
+- `<manifestFile>` (if used) also goes under `<archive>` to supply a pre-existing manifest.
 
-### 4.1. `mainClass`: điểm vào của `java -jar`
+### 4.1. `mainClass`: Entry Point for `java -jar`
 
 ```xml
 <manifest>
@@ -210,37 +210,37 @@ Dưới `<configuration><archive>` của một packaging plugin dùng Maven Arch
 </manifest>
 ```
 
-Tạo main manifest attribute:
+Creates the main manifest attribute:
 
 ```text
 Main-Class: org.example.Main
 ```
 
-Tên phải là **fully qualified binary class name**, không có đuôi `.java` hay `.class`; class đó cần nằm trong archive/classpath hợp lệ và có entry point thích hợp.
+The name must be a **fully qualified binary class name**, without `.java` or `.class` extensions; that class must reside in a valid archive/classpath and provide a suitable entry point.
 
-Đối với project Java truyền thống:
+For traditional Java projects:
 
 ```java
 public static void main(String[] args)
 ```
 
-là entry point dễ hiểu. Đặt `mainClass` không tự tạo phương thức `main` nếu source không có.
+is the straightforward entry point. Setting `mainClass` does not generate a `main` method if the source lacks one.
 
-Nếu JAR chưa có `Main-Class` đúng và bạn chạy:
+If a JAR lacks a proper `Main-Class` and you run:
 
 ```bash
 java -jar target/app.jar
 ```
 
-có thể nhận lỗi:
+you may receive an error:
 
 ```text
 no main manifest attribute, in target/app.jar
 ```
 
-Nguyên nhân chính thường là **manifest không có entry point**, không phải do Maven Compiler Plugin không hỗ trợ Java 17.
+The root cause is usually **missing entry point in the manifest**, not lack of Java 17 support in the Maven Compiler Plugin.
 
-### 4.2. `addClasspath`: sinh `Class-Path` từ project dependencies
+### 4.2. `addClasspath`: Generating `Class-Path` from Project Dependencies
 
 ```xml
 <manifest>
@@ -248,11 +248,11 @@ Nguyên nhân chính thường là **manifest không có entry point**, không p
 </manifest>
 ```
 
-Cấu hình này cho Maven Archiver tạo `Class-Path` dựa trên các dependency artifacts thích hợp với classpath build/runtime. Nó **chỉ ghi tên/đường dẫn vào manifest**; không tự **copy JAR** và không **gộp `.class`** của thư viện ngoài vào archive.
+This tells Maven Archiver to generate `Class-Path` from dependency artifacts relevant to the build/runtime classpath. It **only writes names/paths into the manifest**; it does not **copy JARs** and does not **merge external `.class` files** into the archive.
 
-Mặc định của `addClasspath` trong Maven Archiver reference là `false`. Vì vậy nếu muốn JAR chạy theo các thư viện ngoài được đóng cùng distribution, bạn phải chủ động quyết định cần manifest Class-Path hay không.
+By default in the Maven Archiver reference, `addClasspath` is `false`. So if you want the JAR to run against external libraries shipped in a distribution, explicitly decide whether a manifest `Class-Path` is needed.
 
-### 4.3. `classpathPrefix`: đặt đường dẫn tương đối
+### 4.3. `classpathPrefix`: Setting a Relative Path Prefix
 
 ```xml
 <manifest>
@@ -261,13 +261,13 @@ Mặc định của `addClasspath` trong Maven Archiver reference là `false`. V
 </manifest>
 ```
 
-Khi thư viện runtime có tên `commons-lang3-3.14.0.jar`, kết quả thích hợp có thể là:
+When a runtime library is named `commons-lang3-3.14.0.jar`, the resulting entry can be:
 
 ```text
 Class-Path: lib/commons-lang3-3.14.0.jar
 ```
 
-Tệp này phải **thực sự có** tại thư mục `lib/` **cùng cấp với JAR chính** trong bố cục triển khai của ví dụ:
+This file must **actually exist** in a `lib/` directory **alongside the main JAR** in the example's deployment layout:
 
 ```text
 release/
@@ -276,7 +276,7 @@ release/
     └── commons-lang3-3.14.0.jar
 ```
 
-`classpathPrefix` **không tạo thư mục**, không tải thư viện từ Maven Central khi chạy và không tìm JAR bằng tọa độ GAV. Một `Class-Path` chỉ đúng nếu đường dẫn được khai báo **khớp bố cục distribution thực tế**.
+`classpathPrefix` **does not create directories**, does not download libraries from Maven Central at runtime, and does not resolve JARs by GAV coordinates. A `Class-Path` only works if the declared paths **match the actual distribution layout**.
 
 ### 4.4. `addDefaultImplementationEntries`
 
@@ -286,23 +286,23 @@ release/
 </manifest>
 ```
 
-Yêu cầu Maven Archiver thêm metadata implementation từ project. Các keys thường gặp:
+Instructs Maven Archiver to add implementation metadata from the project. Common keys:
 
 ```text
 Implementation-Title: Archiver Manifest Demo
 Implementation-Version: 1.0.0
 ```
 
-Nếu POM có organization metadata phù hợp, có thể xuất hiện `Implementation-Vendor`. **Đừng mặc định `Implementation-Vendor` luôn có** nếu POM thiếu thông tin organization.
+If the POM has suitable organization metadata, `Implementation-Vendor` may also appear. **Do not assume `Implementation-Vendor` is always present** if the POM lacks organization details.
 
-Trong Java, có thể đọc:
+In Java, you can read:
 
 ```java
 Package info = Main.class.getPackage();
 System.out.println(info.getImplementationVersion());
 ```
 
-Khi `Main` được load từ một JAR có implementation attributes tương ứng, giá trị có thể là version từ manifest. Khi chạy trực tiếp từ `target/classes` mà **không load từ JAR**, thông tin package manifest có thể là `null`. Đây không phải lỗi Maven build; đó là khác biệt **nguồn class được load**.
+When `Main` is loaded from a JAR with matching implementation attributes, the value can be the version from the manifest. When run directly from `target/classes` **without loading from a JAR**, package manifest info may be `null`. This is not a Maven build error; it is a difference in **where the class was loaded from**.
 
 ### 4.5. `addDefaultSpecificationEntries`
 
@@ -312,9 +312,9 @@ Khi `Main` được load từ một JAR có implementation attributes tương �
 </manifest>
 ```
 
-Tùy project metadata, Archiver có thể thêm `Specification-Title`, `Specification-Version`, `Specification-Vendor`. Chúng là **thông tin specification**, khác với `Implementation-*` mô tả version cụ thể của artifact. Không dùng chúng để tự tính semantic version hoặc chứng minh binary compatibility.
+Depending on project metadata, Archiver can add `Specification-Title`, `Specification-Version`, and `Specification-Vendor`. These represent **specification metadata**, distinct from `Implementation-*` which describes the specific artifact version. Do not use them to infer semantic versioning or prove binary compatibility.
 
-### 4.6. `manifestEntries`: thuộc tính tùy chỉnh
+### 4.6. `manifestEntries`: Custom Attributes
 
 ```xml
 <manifestEntries>
@@ -323,20 +323,20 @@ Tùy project metadata, Archiver có thể thêm `Specification-Title`, `Specific
 </manifestEntries>
 ```
 
-Kết quả logic mong muốn:
+Expected logical output:
 
 ```text
 Build-Channel: training
 Build-Label: archiver-manifest-demo
 ```
 
-Giá trị có thể là literal hoặc biểu thức Maven được nội suy. **Không lấy bí mật** như API key, access token, mật khẩu, internal endpoints hoặc thông tin nhận dạng cá nhân đưa vào manifest: bất kỳ người nhận JAR nào cũng có thể đọc chúng.
+Values can be literals or interpolated Maven expressions. **Never place secrets** like API keys, access tokens, passwords, internal endpoints, or personally identifiable information into the manifest: anyone receiving the JAR can read them.
 
-Nếu chưa cấu hình property hoặc project metadata được tham chiếu bằng `${...}`, cần xác minh kết quả thực tế; không cho rằng một biến POM chưa định nghĩa sẽ luôn tạo entry có giá trị hợp lệ.
+If a property or project metadata referenced via `${...}` is unconfigured, verify the actual output; do not assume an undefined POM variable will always yield a valid entry value.
 
-### 4.7. `manifestSections`: metadata theo entry/package
+### 4.7. `manifestSections`: Per-Entry/Package Metadata
 
-Ví dụ fragment:
+Fragment example:
 
 ```xml
 <manifestSections>
@@ -349,30 +349,30 @@ Ví dụ fragment:
 </manifestSections>
 ```
 
-Đặt trong `<archive>`, không đặt dưới `<manifest>`. Nó tạo một named section có `Name: org/example/` và `X-Doc-State: reviewed`.
+Place inside `<archive>`, not under `<manifest>`. It creates a named section with `Name: org/example/` and `X-Doc-State: reviewed`.
 
-**Lưu ý:** `Sealed: true` trong manifest sections/main section có ý nghĩa **package sealing** và có thể gây `SecurityException` nếu classes cùng package được load từ nhiều JAR khác nhau. Không bật `Sealed` chỉ để thử custom attribute; cần hiểu tác động tới class loading và thư viện đang sử dụng.
+**Note:** `Sealed: true` in manifest sections or the main section enables **package sealing** and can cause a `SecurityException` if classes in the same package are loaded from multiple different JARs. Do not enable `Sealed` just to test custom attributes; understand its impact on class loading and the libraries in use.
 
-## 5. Ví dụ chạy được: Java 17 + JAR + thư viện `lib/`
+## 5. Runnable Example: Java 17 + JAR + `lib/` Library
 
-Bài thực hành sử dụng:
+This lab uses:
 
-- Java source `Main.java` và `ManifestReader.java`.
-- Một runtime dependency thật: `org.apache.commons:commons-lang3:3.14.0`.
-- **Maven JAR Plugin 3.5.1** để tạo `Main-Class`, `Class-Path`, implementation info và custom entries.
-- **Maven Dependency Plugin 3.11.0** với goal `copy-dependencies` để sao chép runtime JAR vào `target/lib` **trước package**.
-- Maven Compiler Plugin 3.14.1 target Java 17.
+- Java sources `Main.java` and `ManifestReader.java`.
+- A real runtime dependency: `org.apache.commons:commons-lang3:3.14.0`.
+- **Maven JAR Plugin 3.5.1** to generate `Main-Class`, `Class-Path`, implementation info, and custom entries.
+- **Maven Dependency Plugin 3.11.0** with the `copy-dependencies` goal to copy runtime JARs into `target/lib` **before packaging**.
+- Maven Compiler Plugin 3.14.1 targeting Java 17.
 
-**Mục tiêu:** chạy được:
+**Goal:** run:
 
 ```bash
 mvn clean package
 java -jar target/archiver-manifest-demo-1.0.0.jar
 ```
 
-mà không phải gõ thủ công classpath ngoài, miễn là **JAR chính và thư mục `lib` đi cùng nhau**.
+without manually typing an external classpath, provided **the main JAR and the `lib` directory travel together**.
 
-### 5.1. Cấu trúc project
+### 5.1. Project Structure
 
 ```text
 archiver-manifest-demo/
@@ -386,7 +386,7 @@ archiver-manifest-demo/
                     └── ManifestReader.java
 ```
 
-Sau build sẽ có thêm:
+After building, you will also see:
 
 ```text
 target/
@@ -397,9 +397,9 @@ target/
     └── org/example/...
 ```
 
-Mã nguồn và directory layout nhất quán với package `org.example`. Có thể cần Internet hoặc mirror hợp lệ để Maven tải plugins/dependencies lần đầu.
+Source code and directory layout match the `org.example` package. Internet access or a valid mirror may be needed on the first run for Maven to download plugins/dependencies.
 
-### 5.2. `pom.xml` đầy đủ
+### 5.2. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -480,21 +480,21 @@ Mã nguồn và directory layout nhất quán với package `org.example`. Có t
 </project>
 ```
 
-**Đây là một POM hoàn chỉnh**, không phải fragment. Những điểm cần đọc:
+**This is a complete POM**, not a fragment. Key points to note:
 
-1. `maven.compiler.release=17` chọn Java 17.
-2. `commons-lang3` là dependency **thật** của code, không chỉ một dependencyManagement entry.
-3. Maven Dependency Plugin `copy-dependencies` được bind vào **`prepare-package`** và chỉ copy dependencies thuộc runtime classpath (gồm compile dependencies).
-4. Maven JAR Plugin được bind vào **`package`** theo lifecycle của packaging `jar`.
-5. `addClasspath=true` sinh manifest Class-Path từ dependencies, `classpathPrefix=lib/` khớp thư mục copy.
-6. `mainClass=org.example.Main` là entry point của executable JAR.
-7. `addDefaultImplementationEntries=true` thêm Implementation metadata từ POM.
-8. `manifestEntries` cung cấp hai custom keys.
-9. `project.build.outputTimestamp` cố định timestamp archive entries để **hỗ trợ build tái lập**; nó không cam kết mọi byte của artifact đều giống nhau khi toolchain/dependencies/môi trường khác nhau.
+1. `maven.compiler.release=17` targets Java 17.
+2. `commons-lang3` is a **real** code dependency, not just a `dependencyManagement` entry.
+3. Maven Dependency Plugin `copy-dependencies` is bound to **`prepare-package`** and copies only dependencies on the runtime classpath (which includes `compile` dependencies).
+4. Maven JAR Plugin is bound to **`package`** per the `jar` packaging lifecycle.
+5. `addClasspath=true` generates manifest `Class-Path` from dependencies; `classpathPrefix=lib/` matches the copy directory.
+6. `mainClass=org.example.Main` is the executable JAR entry point.
+7. `addDefaultImplementationEntries=true` adds Implementation metadata from the POM.
+8. `manifestEntries` supplies two custom keys.
+9. `project.build.outputTimestamp` fixes archive entry timestamps to **support reproducible builds**; it does not promise every artifact byte stays identical across different toolchains/dependencies/environments.
 
-**Tại sao cần một plugin copy phụ thuộc?** `addClasspath` chỉ viết đường dẫn, không thực hiện file copy. `copy-dependencies` mới tạo bố cục `target/lib/...` mà Java launcher có thể tìm được.
+**Why do we need a dependency-copying plugin?** `addClasspath` only writes paths; it does not perform file copying. `copy-dependencies` creates the `target/lib/...` layout that the Java launcher can locate.
 
-**Tại sao không dùng `includeScope=test`?** Bài này chỉ cần runtime dependencies. Theo tài liệu Maven Dependency Plugin, `includeScope=runtime` chọn runtime và compile dependencies; `test` sẽ lấy rộng hơn, có thể đưa JUnit/Mockito không cần thiết vào distribution.
+**Why not use `includeScope=test`?** This exercise only needs runtime dependencies. Per Maven Dependency Plugin documentation, `includeScope=runtime` selects runtime and compile dependencies; `test` selects more broadly and could pull JUnit/Mockito unnecessarily into the distribution.
 
 ### 5.3. `src/main/java/org/example/Main.java`
 
@@ -518,16 +518,16 @@ public final class Main {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `StringUtils` từ `commons-lang3` chứng minh ứng dụng thật sự cần thư viện ngoài lúc chạy.
-- `capitalize("maven")` tạo `"Maven"`; output không phụ thuộc OS, time zone hoặc locale.
-- Java Package API đọc implementation info từ manifest khi class được load từ **JAR tương ứng**.
-- Hai dòng metadata có thể là `null` nếu bạn chạy Main trực tiếp từ `target/classes` thay vì từ packaged JAR có manifest; vì vậy trong bài, hãy kiểm chứng bằng `java -jar`.
+- `StringUtils` from `commons-lang3` proves the application genuinely needs an external library at runtime.
+- `capitalize("maven")` produces `"Maven"`; the output is independent of OS, time zone, or locale.
+- The Java Package API reads implementation info from the manifest when the class is loaded from **the corresponding JAR**.
+- Both metadata lines may be `null` if you run `Main` directly from `target/classes` rather than from the packaged JAR with its manifest; therefore, in this lesson, verify via `java -jar`.
 
 ### 5.4. `src/main/java/org/example/ManifestReader.java`
 
-Tạo một class đọc `META-INF/MANIFEST.MF` bằng **Java API**, tránh phải giải nén JAR hoặc tự phân tích line wrapping:
+Create a class that reads `META-INF/MANIFEST.MF` using the **Java API**, avoiding manual JAR extraction or line-wrapping parsing:
 
 ```java
 package org.example;
@@ -568,13 +568,13 @@ public final class ManifestReader {
 }
 ```
 
-Đây là một Java 17 class **biên dịch độc lập** chỉ dùng Java standard library. `JarFile` tự parse chuẩn manifest; nó giúp bạn lấy các giá trị đã được **nối continuation lines** thay vì phải tự xử lý cú pháp `MANIFEST.MF`.
+This is a **standalone-compilable** Java 17 class using only the Java standard library. `JarFile` parses the manifest standard automatically; it gives you values with **continuation lines already joined**, rather than forcing you to parse `MANIFEST.MF` syntax by hand.
 
-**Vì sao reader là class riêng?** `Main` kiểm tra executable JAR và dependency runtime. `ManifestReader` kiểm tra các manifest attributes, không phụ thuộc vào code startup.
+**Why is the reader a separate class?** `Main` verifies the executable JAR and runtime dependency. `ManifestReader` verifies manifest attributes without depending on startup code.
 
-### 5.5. Build sạch
+### 5.5. Clean Build
 
-Đứng trong thư mục `archiver-manifest-demo`:
+From inside `archiver-manifest-demo`:
 
 ```bash
 java -version
@@ -583,22 +583,22 @@ mvn -version
 mvn clean package
 ```
 
-Kỳ vọng:
+Expectations:
 
-- `compiler:compile` tạo `Main.class` và `ManifestReader.class`.
-- Plugin copy-dependencies đưa JAR `commons-lang3-3.14.0.jar` vào `target/lib`.
-- `jar:jar` tạo `target/archiver-manifest-demo-1.0.0.jar` và manifest có cấu hình.
-- Build thành công nếu Maven resolve được dependencies/plugins và source Java đúng.
+- `compiler:compile` produces `Main.class` and `ManifestReader.class`.
+- The `copy-dependencies` plugin places `commons-lang3-3.14.0.jar` into `target/lib`.
+- `jar:jar` produces `target/archiver-manifest-demo-1.0.0.jar` with the configured manifest.
+- The build succeeds if Maven resolves dependencies/plugins and Java sources are valid.
 
-Các plugin khác như Surefire có thể tham gia lifecycle theo default bindings; ví dụ không chứa test sources nên không có unit tests cần chạy. Không đánh đồng build thành công với việc một test suite nào đó đã PASS.
+Other plugins such as Surefire may participate in the lifecycle per default bindings; since the example has no test sources, no unit tests run. Do not equate a successful build with a test suite having passed.
 
-### 5.6. Chạy bằng `java -jar`
+### 5.6. Running with `java -jar`
 
 ```bash
 java -jar target/archiver-manifest-demo-1.0.0.jar
 ```
 
-**Stdout chính xác của chương trình mẫu** khi JAR được đóng gói và thư viện ở đúng đường dẫn:
+**Exact stdout of the sample program** when the JAR is packaged and the library is at the right path:
 
 ```text
 Hello, Maven Archiver!
@@ -606,25 +606,25 @@ Implementation-Title=Archiver Manifest Demo
 Implementation-Version=1.0.0
 ```
 
-Điều kiện để kết quả chính xác:
+Conditions for accurate output:
 
-1. Java launcher đọc được `Main-Class: org.example.Main`.
-2. `target/lib/commons-lang3-3.14.0.jar` tồn tại cạnh JAR theo classpath prefix.
-3. `Main.class` đã nằm trong JAR.
-4. Implementation entries được Archiver sinh theo POM như đã cấu hình.
-5. Không có cấu hình môi trường đặc biệt thay đổi class loading.
+1. The Java launcher reads `Main-Class: org.example.Main`.
+2. `target/lib/commons-lang3-3.14.0.jar` exists next to the JAR per the classpath prefix.
+3. `Main.class` is inside the JAR.
+4. Implementation entries are generated by Archiver from the POM as configured.
+5. No special environment configuration alters class loading.
 
-**Không được tự kết luận** vì `java -cp target/classes org.example.Main` thất bại hoặc metadata `null` thì JAR sai: lệnh ấy không tự thêm JAR Commons và không đọc manifest của archive theo cách của `java -jar`.
+**Do not conclude** the JAR is wrong just because `java -cp target/classes org.example.Main` fails or prints `null` metadata: that command neither includes the Commons JAR nor reads the archive manifest the way `java -jar` does.
 
-### 5.7. Đọc manifest bằng Java
+### 5.7. Reading the Manifest with Java
 
-Chạy:
+Run:
 
 ```bash
 java -cp target/classes org.example.ManifestReader target/archiver-manifest-demo-1.0.0.jar
 ```
 
-**Stdout chính xác mong đợi** cho POM/demo:
+**Exact expected stdout** for the POM/demo:
 
 ```text
 Main-Class=org.example.Main
@@ -635,17 +635,17 @@ Build-Channel=training
 Build-Label=archiver-manifest-demo
 ```
 
-Đây là **logical values** được Java `JarFile` đọc. File manifest vật lý có thể sắp key theo thứ tự khác, có thêm default entries hoặc ngắt dòng nếu cần; đó không ảnh hưởng các giá trị mà code reader in.
+These are **logical values** read by Java `JarFile`. The physical manifest file may order keys differently, include extra default entries, or wrap lines as needed; none of that affects the values printed by the reader code.
 
-### 5.8. Xem entries của JAR
+### 5.8. Viewing JAR Entries
 
-Dùng công cụ `jar` đi kèm JDK:
+Use the `jar` tool bundled with the JDK:
 
 ```bash
 jar tf target/archiver-manifest-demo-1.0.0.jar
 ```
 
-Tìm các entries:
+Look for the entries:
 
 ```text
 META-INF/MANIFEST.MF
@@ -655,82 +655,82 @@ META-INF/maven/org.example/archiver-manifest-demo/pom.xml
 META-INF/maven/org.example/archiver-manifest-demo/pom.properties
 ```
 
-Thứ tự trong output có thể khác. Theo Maven Archiver mặc định, POM descriptor và `pom.properties` thường được thêm khi `addMavenDescriptor=true`.
+Output order may vary. By Maven Archiver defaults, the POM descriptor and `pom.properties` are normally added when `addMavenDescriptor=true`.
 
-**Điểm rất quan trọng:** `commons-lang3-3.14.0.jar` **không** xuất hiện bên trong thin JAR ở ví dụ này; nó ở **`target/lib` bên ngoài**. Nếu dùng `jar tf` không thấy thư viện ngoài, đây là hành vi đúng của Maven JAR Plugin mặc định.
+**Crucial point:** `commons-lang3-3.14.0.jar` **does not** appear inside the thin JAR in this example; it resides in **external `target/lib`**. If `jar tf` does not show external libraries, that is the expected default behavior of the Maven JAR Plugin.
 
-### 5.9. Thử di chuyển JAR mà không mang `lib`
+### 5.9. Trying to Move the JAR Without Bringing `lib`
 
-Nếu chỉ copy file:
+If you copy only the file:
 
 ```text
 archiver-manifest-demo-1.0.0.jar
 ```
 
-sang một thư mục mới mà **không mang theo**:
+to a new directory **without bringing**:
 
 ```text
 lib/commons-lang3-3.14.0.jar
 ```
 
-thì khi chạy Java có thể báo lỗi tương tự:
+running Java may produce an error similar to:
 
 ```text
 java.lang.NoClassDefFoundError:
 org/apache/commons/lang3/StringUtils
 ```
 
-Đây là **dạng triệu chứng**, không phải lời hứa từng dòng stacktrace. File manifest vẫn có `Class-Path`, nhưng đường dẫn tương đối dẫn tới vị trí **không có thư viện**.
+This is an **illustrative symptom**, not a verbatim stacktrace guarantee. The manifest still has `Class-Path`, yet the relative path points to a location **with no library**.
 
-Cách khắc phục: phát hành cả JAR chính và thư mục `lib/` theo đúng layout, hoặc chọn cơ chế packaging **fat JAR** khi cần một file duy nhất.
+Fix: distribute both the main JAR and the `lib/` directory in the proper layout, or choose a **fat JAR** packaging mechanism when a single file is required.
 
-## 6. Thin JAR không phải fat JAR
+## 6. Thin JAR Is Not a Fat JAR
 
-Ba hình thức phân phối phổ biến:
+Three common distribution formats:
 
-| Hình thức | Nội dung JAR chính | Cách chạy | Khi nào phù hợp |
+| Format | Main JAR Contents | How to Run | When Appropriate |
 | --- | --- | --- | --- |
-| **Thin JAR** | App classes/resources, manifest, không gộp deps | `java -jar` + manifest Class-Path hoặc classpath ngoài | Có bố cục `app.jar` và `lib/*.jar` trong distribution |
-| **Uber/Fat JAR** | Classes/resources của app **và** thư viện được gộp | Thường `java -jar single.jar` sau cấu hình plugin phù hợp | Muốn deploy một artifact; cần xử lý resource merge, service files, signatures |
-| **Framework executable JAR** | Layout riêng theo framework | Launcher/repackage riêng | Ví dụ hệ sinh thái Spring Boot; không giống Maven JAR Plugin mặc định |
+| **Thin JAR** | App classes/resources, manifest, no bundled deps | `java -jar` + manifest `Class-Path` or external classpath | Distribution uses an `app.jar` and `lib/*.jar` layout |
+| **Uber/Fat JAR** | App classes/resources **and** merged libraries | Usually `java -jar single.jar` after suitable plugin setup | Want to deploy one artifact; requires handling resource merges, service files, signatures |
+| **Framework executable JAR** | Framework-specific layout | Dedicated launcher/repackager | E.g., Spring Boot ecosystem; differs from default Maven JAR Plugin |
 
-**Maven Archiver tự nó không tạo fat JAR.** `<addClasspath>true</addClasspath>` chỉ sinh một **danh sách đường dẫn**. Nếu cần gộp dependencies, xem Maven Shade Plugin, Maven Assembly Plugin hoặc framework packaging plugin; các plugin ấy có cấu hình manifest, resource transformers và tradeoffs riêng.
+**Maven Archiver by itself does not create fat JARs.** `<addClasspath>true</addClasspath>` only emits a **list of paths**. If dependencies must be merged, look at the Maven Shade Plugin, Maven Assembly Plugin, or framework packaging plugins; those plugins have their own manifest configuration, resource transformers, and tradeoffs.
 
-### 6.1. Câu hỏi thường gặp: Vì sao `jar tf` không thấy Commons Lang?
+### 6.1. FAQ: Why Doesn't `jar tf` Show Commons Lang?
 
-Vì ví dụ dùng **thin JAR**. File Commons Lang là một JAR riêng nằm cạnh application JAR. JVM dùng `Class-Path` manifest để tìm nó lúc runtime. Đây là cách đóng gói hợp lệ, không phải dấu hiệu build thiếu một bước.
+Because this example uses a **thin JAR**. The Commons Lang file is a separate JAR sitting alongside the application JAR. The JVM uses manifest `Class-Path` to locate it at runtime. This is valid packaging, not a sign of a missing build step.
 
-### 6.2. Nếu muốn dùng `java -cp` thay vì manifest
+### 6.2. If You Want to Use `java -cp` Instead of the Manifest
 
-Bạn có thể không khai báo `Main-Class`, rồi chạy chương trình bằng một command cung cấp classpath đầy đủ. Ví dụ Linux/macOS:
+You can omit `Main-Class` and launch the program with a command supplying the full classpath. For example on Linux/macOS:
 
 ```bash
 java -cp "target/archiver-manifest-demo-1.0.0.jar:target/lib/*" org.example.Main
 ```
 
-Trên Windows PowerShell/cmd:
+On Windows PowerShell/cmd:
 
 ```powershell
 java -cp "target/archiver-manifest-demo-1.0.0.jar;target/lib/*" org.example.Main
 ```
 
-Đây là cách chọn class bằng Java CLI; `*` trong `target/lib/*` là Java classpath wildcard với thư viện JAR, **khác** cú pháp `Class-Path` trong manifest. Với **`java -jar`**, Java launcher đọc `Main-Class` và **không áp dụng `-cp` do người dùng truyền theo cách thông thường**; dùng manifest hoặc phương thức packaging riêng.
+This selects the class via the Java CLI; `*` in `target/lib/*` is a Java classpath wildcard for library JARs, **different** from `Class-Path` syntax in a manifest. With **`java -jar`**, the Java launcher reads `Main-Class` and **ignores user-supplied `-cp` in the usual manner**; use the manifest or a dedicated packaging approach.
 
-Trong ví dụ chính, dùng `java -jar` để kiểm chứng `Main-Class`/`Class-Path` là trực quan nhất.
+In the main example, using `java -jar` is the clearest way to verify `Main-Class`/`Class-Path`.
 
-### 6.3. Manifest Class-Path không hiểu Maven coordinates
+### 6.3. Manifest Class-Path Does Not Understand Maven Coordinates
 
-Không viết:
+Do not write:
 
 ```text
 Class-Path: org.apache.commons:commons-lang3:3.14.0
 ```
 
-và mong JVM tự tìm artifact từ `~/.m2/repository`. `Class-Path` yêu cầu URLs/path entries hợp lệ **tương đối với JAR**, không phải cú pháp dependency POM. Dữ liệu `groupId`, `artifactId`, `version` là thông tin Maven resolution trong **build time**; Java runtime không phải Maven dependency resolver.
+and expect the JVM to fetch the artifact from `~/.m2/repository`. `Class-Path` requires valid URLs/path entries **relative to the JAR**, not POM dependency syntax. `groupId`, `artifactId`, and `version` are **build-time** Maven resolution data; the Java runtime is not a Maven dependency resolver.
 
-## 7. `manifestFile`: cung cấp manifest viết sẵn
+## 7. `manifestFile`: Supplying a Pre-Written Manifest
 
-Maven Archiver cho phép dùng:
+Maven Archiver allows:
 
 ```xml
 <archive>
@@ -738,9 +738,9 @@ Maven Archiver cho phép dùng:
 </archive>
 ```
 
-Đây là **fragment**. File được tham chiếu phải tồn tại, có cú pháp manifest hợp lệ, và không gây xung đột ngoài chủ đích với các thuộc tính Archiver tự tạo.
+This is a **fragment**. The referenced file must exist, have valid manifest syntax, and not unintentionally conflict with Archiver-generated attributes.
 
-Ví dụ file nguồn:
+Example source file:
 
 ```text
 Manifest-Version: 1.0
@@ -749,27 +749,27 @@ Build-Channel: training
 
 ```
 
-File thực cần tuân thủ newline/line wrapping/sections theo Java JAR Specification. **Đừng tự đoán precedence** khi bạn đồng thời chỉ định `manifestFile`, `<manifest><mainClass>` và `<manifestEntries>` có cùng key: hành vi merge của plugin/Archiver có quy tắc và phiên bản cụ thể; tốt nhất chọn **một nguồn chân lý** cho mỗi attribute rồi đọc manifest sau build.
+The actual file must obey newline, line-wrapping, and section rules per the Java JAR Specification. **Do not guess precedence** if you simultaneously specify `manifestFile`, `<manifest><mainClass>`, and `<manifestEntries>` with overlapping keys: plugin/Archiver merge behavior depends on rules and versions; it is best to pick **a single source of truth** per attribute and inspect the manifest after building.
 
-Trong phần lớn project Maven, **cấu hình XML dưới `<archive>` đủ đơn giản và dễ nội suy từ POM**, nên không cần viết manifest thủ công. `manifestFile` hữu ích nếu có yêu cầu chuẩn hóa manifest riêng hoặc nhập metadata phát sinh từ bước build khác.
+In most Maven projects, **XML configuration under `<archive>` is simple enough and interpolates easily from the POM**, making a hand-written manifest unnecessary. `manifestFile` is useful when custom manifest standardization is required or metadata is imported from another build step.
 
-### 7.1. Không đặt MANIFEST.MF tùy tiện rồi mong Maven dùng
+### 7.1. Do Not Drop a MANIFEST.MF Arbitrarily and Expect Maven to Use It
 
-Chỉ tạo:
+Merely creating:
 
 ```text
 src/main/resources/META-INF/MANIFEST.MF
 ```
 
-chưa chắc là cách phù hợp để **điều khiển** manifest output của Maven JAR Plugin. Cách được tài liệu hỗ trợ rõ ràng là **`<archive>` configuration** hoặc `<manifestFile>` có đường dẫn chính xác. Nếu project đã có resource manifest do plugin khác tạo, cần xác định plugin nào thắng và file thực cuối cùng.
+is not a reliable way to **control** the Maven JAR Plugin's manifest output. The clearly documented approach is **`<archive>` configuration** or `<manifestFile>` with an explicit path. If a project already has a resource manifest generated by another plugin, determine which plugin wins and inspect the final file.
 
-### 7.2. Vì sao cần một nguồn chân lý?
+### 7.2. Why You Need a Single Source of Truth
 
-Nếu POM có `mainClass=org.example.Main` nhưng manifest file lại có `Main-Class: org.example.OtherMain`, bạn đã tạo cấu hình mâu thuẫn. Hậu quả phụ thuộc merge behavior và có thể khó debug khi đổi plugin version. Nên để `Main-Class` chỉ được quản lý ở một nơi, build sạch và kiểm tra bằng `JarFile`/`jar xf`.
+If the POM has `mainClass=org.example.Main` while a manifest file has `Main-Class: org.example.OtherMain`, you have introduced a conflicting configuration. The outcome depends on merge behavior and can be hard to debug across plugin upgrades. Keep `Main-Class` managed in one place, run a clean build, and verify with `JarFile`/`jar xf`.
 
-## 8. Thuộc tính implementation/specification và Java Package API
+## 8. Implementation/Specification Attributes and the Java Package API
 
-Các entries thuộc nhóm metadata package:
+Entries in the package metadata group:
 
 ```text
 Specification-Title: ...
@@ -780,7 +780,7 @@ Implementation-Version: ...
 Implementation-Vendor: ...
 ```
 
-Trong POM có thể bật:
+In the POM you can enable:
 
 ```xml
 <manifest>
@@ -789,7 +789,7 @@ Trong POM có thể bật:
 </manifest>
 ```
 
-**Không phải tất cả keys đều được tạo có giá trị nếu project không có metadata tương ứng.** `Implementation-Title` thường lấy `project.name`, `Implementation-Version` lấy `project.version`. `Vendor` thường cần thông tin tổ chức. Maven Archiver reference và version plugin là nguồn chính xác để kiểm chứng.
+**Not all keys will be populated if the project lacks the corresponding metadata.** `Implementation-Title` typically uses `project.name`; `Implementation-Version` uses `project.version`. `Vendor` usually requires organization information. The Maven Archiver reference and plugin version are the authoritative sources for verification.
 
 Java Package API:
 
@@ -800,25 +800,25 @@ String version = p.getImplementationVersion();
 String spec = p.getSpecificationVersion();
 ```
 
-Ba dòng trên là **fragment**; dùng trong một method sau khi `Main` đã được load.
+These lines are a **fragment** to be used inside a method after `Main` has been loaded.
 
-**Cảnh báo về class loaders:** metadata package đến từ quá trình định nghĩa package bằng class loader. Nếu nhiều JAR chứa cùng package hoặc class được load qua công cụ/framework khác, metadata lấy được có thể khác dự đoán. Đừng dùng `Package.getImplementationVersion()` làm cơ chế bảo mật để chứng minh artifact có nguồn gốc đáng tin.
+**Class loader warning:** package metadata comes from how the class loader defines the package. If multiple JARs share the same package or classes are loaded through another tool/framework, the retrieved metadata may differ from expectations. Never use `Package.getImplementationVersion()` as a security mechanism to prove an artifact comes from a trusted source.
 
-### 8.1. POM version và manifest version không phải lúc nào cũng giống nhau
+### 8.1. POM Version and Manifest Version Do Not Always Match
 
-Nếu bạn tự ghi `Implementation-Version` qua custom `manifestEntries`, dùng `manifestFile` hoặc packaging plugin có transformers, nó có thể **khác** `project.version`. Muốn đồng bộ, dùng một nguồn nội suy từ POM và xác minh output. Đừng giữ chuỗi version hardcoded ở cả ba nơi rồi quên cập nhật.
+If you manually set `Implementation-Version` via custom `manifestEntries`, use `manifestFile`, or use packaging plugins with transformers, it can **differ** from `project.version`. To stay synchronized, use a single source interpolated from the POM and verify the output. Do not hardcode the version string in three places and forget to update one.
 
-## 9. `Class-Path` nâng cao: layout và snapshot
+## 9. Advanced `Class-Path`: Layout and Snapshots
 
-Maven Archiver hỗ trợ:
+Maven Archiver supports:
 
-- `classpathLayoutType=simple`: thông dụng, tên JAR.
-- `classpathLayoutType=repository`: layout giống cây Maven repository.
-- `classpathLayoutType=custom`: dùng expression trong `customClasspathLayout`.
-- `classpathPrefix`: tiền tố cho các entries.
-- `useUniqueVersions`: cách biểu diễn versions timestamped SNAPSHOT trong classpath khi phù hợp.
+- `classpathLayoutType=simple`: common, JAR filenames.
+- `classpathLayoutType=repository`: layout mirroring the Maven repository tree.
+- `classpathLayoutType=custom`: uses an expression in `customClasspathLayout`.
+- `classpathPrefix`: prefix prepended to entries.
+- `useUniqueVersions`: controls how timestamped SNAPSHOT versions appear in the classpath when applicable.
 
-Ví dụ **fragment**:
+**Fragment** example:
 
 ```xml
 <manifest>
@@ -828,49 +828,49 @@ Ví dụ **fragment**:
 </manifest>
 ```
 
-Với layout `simple`, đường dẫn như:
+With the `simple` layout, a path like:
 
 ```text
 Class-Path: lib/commons-lang3-3.14.0.jar
 ```
 
-vừa gọn vừa phù hợp distribution kiểu `lib/`.
+is concise and fits a `lib/` distribution nicely.
 
-### 9.1. Repository layout có nghĩa gì?
+### 9.1. What Does Repository Layout Mean?
 
-Nếu chọn `repository`, manifest entries có thể dùng cấu trúc thư mục giống Maven cache:
+If `repository` is selected, manifest entries may use a directory structure resembling the Maven cache:
 
 ```text
 lib/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar
 ```
 
-Đây là **minh họa ý tưởng layout**; đường dẫn thực tế còn phụ thuộc artifact và options. **Bạn phải copy dependencies theo cùng layout**. Nếu dùng `copy-dependencies` mặc định copy tất cả JAR vào một `lib/` phẳng nhưng manifest lại dùng repository layout, app sẽ không tìm thấy thư viện.
+This is a **conceptual layout illustration**; actual paths depend on the artifact and options. **You must copy dependencies using the same layout.** If default `copy-dependencies` copies all JARs into a flat `lib/` directory while the manifest uses `repository` layout, the application will not find the libraries.
 
-Đừng đổi `classpathLayoutType` nếu không đồng thời thiết kế lại distribution layout.
+Do not change `classpathLayoutType` without redesigning the distribution layout to match.
 
-### 9.2. Custom layout cần expression phù hợp
+### 9.2. Custom Layout Requires a Matching Expression
 
-Đặt:
+Setting:
 
 ```xml
 <classpathLayoutType>custom</classpathLayoutType>
 ```
 
-mà không có `customClasspathLayout` là cấu hình **chưa đầy đủ**. Maven Archiver yêu cầu layout expression cho custom. Đây chỉ là ví dụ cấu trúc, không phải cấu hình để copy chạy. Nếu không thật sự cần biến thể artifact path, nên giữ `simple` để tránh các sai lệch tên file.
+without `customClasspathLayout` is an **incomplete** configuration. Maven Archiver requires a layout expression for `custom`. This is only a structural example, not a copy-paste runnable config. Unless you genuinely need custom artifact path variants, keep `simple` to avoid filename mismatches.
 
-### 9.3. Snapshot cần chú ý `useUniqueVersions`
+### 9.3. Snapshots Require Attention to `useUniqueVersions`
 
-Maven có thể phát hành snapshot dưới timestamp/buildnumber, ví dụ một artifact logical `1.0-SNAPSHOT` nhưng repository lưu version timestamped. `useUniqueVersions` ảnh hưởng tên snapshot JAR trong manifest classpath theo resolver/Archiver config.
+Maven can publish snapshots with timestamps/build numbers—for instance, a logical `1.0-SNAPSHOT` artifact stored in the repository under a timestamped version. `useUniqueVersions` affects snapshot JAR filenames in the manifest classpath depending on resolver/Archiver config.
 
-Khi phát hành thin JAR từ snapshot dependencies, cần đảm bảo **tên thực tế đã copy** khớp chính xác tên manifest ghi. Nếu manifest dùng timestamped snapshot mà bước copy đặt tên generic `-SNAPSHOT.jar`, runtime có thể báo thiếu class. Tránh dùng snapshots cho bản release nếu không có lý do rõ và quy trình pin/đóng gói nhất quán.
+When releasing a thin JAR with snapshot dependencies, make sure **the actual copied filename** matches the manifest entry exactly. If the manifest uses a timestamped snapshot while the copy step writes a generic `-SNAPSHOT.jar`, the runtime may report missing classes. Avoid using snapshots in releases unless there is a clear reason and a consistent pinning/packaging process.
 
-## 10. `Automatic-Module-Name` và `Multi-Release`
+## 10. `Automatic-Module-Name` and `Multi-Release`
 
-Hai manifest attributes này liên quan hệ thống module Java, nhưng **không giống `Main-Class`**.
+These two manifest attributes relate to the Java module system, yet are **not the same as `Main-Class`**.
 
 ### 10.1. Automatic-Module-Name
 
-Một non-modular JAR muốn có tên module ổn định khi đặt trên module path có thể khai báo:
+A non-modular JAR wanting a stable module name when placed on the module path can declare:
 
 ```xml
 <manifestEntries>
@@ -878,32 +878,32 @@ Một non-modular JAR muốn có tên module ổn định khi đặt trên modul
 </manifestEntries>
 ```
 
-Đây là **fragment**, không nằm trong demo chính. Nó gắn tên automatic module khi JAR không có explicit module descriptor. Nếu JAR có `module-info.class`, descriptor module thực tế quan trọng hơn manifest entry ở ngữ cảnh module path.
+This is a **fragment**, not included in the main demo. It assigns an automatic module name when the JAR lacks an explicit module descriptor. If the JAR contains `module-info.class`, the actual module descriptor takes precedence over the manifest entry on the module path.
 
-`Automatic-Module-Name` **không** tự tạo `module-info.java` và không làm JAR “module hóa hoàn toàn”. Cũng không phải entry point để `java -jar` chạy.
+`Automatic-Module-Name` **does not** generate `module-info.java` and does not make the JAR “fully modularized”. Nor is it an entry point for running `java -jar`.
 
 ### 10.2. Multi-Release
 
-Java JAR Specification hỗ trợ:
+The Java JAR Specification supports:
 
 ```text
 Multi-Release: true
 ```
 
-khi archive có các class phiên bản khác nhau dưới:
+when the archive holds version-specific classes under:
 
 ```text
 META-INF/versions/9/
 META-INF/versions/17/
 ```
 
-Nhưng **chỉ thêm header `Multi-Release: true` không tự biên dịch/copy các class variant**. Phải có build process tạo đúng bytecode/versioned entries và bảo đảm các quy tắc public API/module compatibility.
+However, **adding the `Multi-Release: true` header alone does not compile/copy class variants**. A build process must produce the proper bytecode/versioned entries and maintain public API/module compatibility rules.
 
-Trong nhiều ứng dụng Java 17 thông thường, **không cần multi-release JAR**. Bật nó vô căn cứ có thể làm class-loading behavior khó dự đoán, đặc biệt khi tests không chạy trên nhiều JDK versions.
+In many standard Java 17 applications, **a multi-release JAR is unnecessary**. Enabling it without reason can make class-loading behavior harder to predict, especially when tests do not run on multiple JDK versions.
 
-## 11. Reproducible builds: manifest và timestamps
+## 11. Reproducible Builds: Manifest and Timestamps
 
-Một JAR có thể thay đổi bytes giữa hai build dù source không đổi, bởi timestamps và metadata môi trường. Maven JAR Plugin hỗ trợ property:
+A JAR's bytes can change between two builds even when source code is unchanged, due to timestamps and environment metadata. The Maven JAR Plugin supports the property:
 
 ```xml
 <properties>
@@ -911,19 +911,19 @@ Một JAR có thể thay đổi bytes giữa hai build dù source không đổi,
 </properties>
 ```
 
-Tham số `outputTimestamp` của JAR Plugin sử dụng `${project.build.outputTimestamp}` để quy định timestamp cho các entries trong archive. Đây là **một bước quan trọng** để hỗ trợ reproducible builds.
+The JAR Plugin's `outputTimestamp` parameter uses `${project.build.outputTimestamp}` to set the timestamp on archive entries. This is **an important step** toward reproducible builds.
 
-Tuy nhiên, nó **không đủ** nếu:
+However, it is **not sufficient** if:
 
-- Build plugin hoặc dependency versions thay đổi.
-- Annotation processors/codegen chèn thời gian hiện tại.
-- Custom manifest entries có `${user.name}`, hostname, absolute paths hoặc current timestamp.
-- Có artifacts nằm ngoài version control, snapshots biến động hoặc build toolchain khác.
-- Thư viện được copy/đóng gói từ repository không đáng tin hay khác bản.
+- Build plugin or dependency versions change.
+- Annotation processors/code generators insert the current time.
+- Custom manifest entries include `${user.name}`, hostname, absolute paths, or current timestamps.
+- Artifacts exist outside version control, snapshots shift, or the build toolchain differs.
+- Libraries are copied/packaged from untrusted or altered repositories.
 
-### 11.1. Tránh đưa thông tin máy developer vào manifest
+### 11.1. Avoid Putting Developer Machine Details in the Manifest
 
-Không khuyến nghị:
+Not recommended:
 
 ```xml
 <manifestEntries>
@@ -931,69 +931,69 @@ Không khuyến nghị:
 </manifestEntries>
 ```
 
-nếu mục tiêu là artifact tái lập và hạn chế lộ tên tài khoản local. Đây là một **phản ví dụ**. Tương tự, tránh nhúng đường dẫn home, tokens hoặc hostname vào custom entries.
+if the goal is reproducible artifacts and avoiding leaking local account names. This is an **anti-pattern**. Similarly, avoid embedding home paths, tokens, or hostnames in custom entries.
 
-Các entries đáng dùng hơn: project version, artifactId, build channel không nhạy cảm, commit ID do CI **có quy trình kiểm soát rõ**. Nếu commit hash được nhúng, phải hiểu đó là thay đổi có chủ đích làm artifact khác khi commit khác.
+Better entries: project version, `artifactId`, a non-sensitive build channel, or a CI-injected commit ID **under a well-defined controlled process**. If a commit hash is embedded, understand that this intentionally makes artifacts differ across commits.
 
-### 11.2. So sánh hash sau hai clean builds
+### 11.2. Comparing Hashes After Two Clean Builds
 
-Một cách kiểm chứng nguyên lý:
+A way to verify the principle:
 
 ```bash
 mvn clean package
 ```
 
-Tính SHA-256 của `target/archiver-manifest-demo-1.0.0.jar`, lưu giá trị, rồi chạy lại với **cùng môi trường/inputs/toolchain**. Trên Linux:
+Compute the SHA-256 of `target/archiver-manifest-demo-1.0.0.jar`, record the value, then run it again with **the same environment/inputs/toolchain**. On Linux:
 
 ```bash
 sha256sum target/archiver-manifest-demo-1.0.0.jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath ".\target\archiver-manifest-demo-1.0.0.jar"
 ```
 
-Nếu khác hash, cần điều tra entries/manifest/ZIP metadata, không vội kết luận plugin bị lỗi. Một `outputTimestamp` cố định giúp một phần, chứ không cam kết mọi plugin đều tạo outputs deterministic.
+If hashes differ, inspect the entries/manifest/ZIP metadata rather than immediately blaming a plugin bug. A fixed `outputTimestamp` helps in part, but does not promise all plugins produce deterministic outputs.
 
-## 12. Manifest và JAR signing
+## 12. Manifest and JAR Signing
 
-`META-INF/MANIFEST.MF` cũng liên quan tới **signed JARs**: các `*.SF`, `*.RSA`, `*.DSA`, `*.EC` và per-entry digests có vai trò trong quá trình `jarsigner` ký/xác minh archive.
+`META-INF/MANIFEST.MF` also plays a role in **signed JARs**: `*.SF`, `*.RSA`, `*.DSA`, `*.EC`, and per-entry digests are part of `jarsigner` signing and verification.
 
-**Thay đổi manifest hoặc nội dung archive sau khi ký có thể làm chữ ký không còn hợp lệ.** Nếu cần ký JAR trong pipeline:
+**Modifying the manifest or archive contents after signing can invalidate the signature.** If JAR signing is required in a pipeline:
 
-1. Hoàn tất compile/package, bao gồm manifest entries.
-2. Kiểm tra chính xác file output.
-3. Ký bằng công cụ/quy trình hợp lệ.
-4. Không sửa manifest hoặc archive sau khi ký.
-5. Xác minh chữ ký bằng tool thích hợp trong CI/release process.
+1. Finish compiling and packaging, including manifest entries.
+2. Verify the exact output file.
+3. Sign using a valid tool/process.
+4. Do not alter the manifest or archive after signing.
+5. Verify the signature with the proper tool in CI/release workflows.
 
-Đừng lẫn:
+Do not confuse:
 
-- `Implementation-Version`: **metadata**, không phải chữ ký.
-- `Build-Channel`: custom string, không chứng minh provenance.
-- `Class-Path`: URL search paths, không chứng minh thư viện được xác thực.
-- `META-INF/*.SF` và signature block: một phần cơ chế JAR signing.
+- `Implementation-Version`: **metadata**, not a signature.
+- `Build-Channel`: custom string, does not prove provenance.
+- `Class-Path`: URL search paths, does not prove libraries are verified.
+- `META-INF/*.SF` and signature blocks: part of the JAR signing mechanism.
 
-Nếu app thực sự cần bảo đảm supply-chain, kết hợp chính sách artifact repositories, checksum/signatures và CI provenance; manifest version string **không phải** bằng chứng bảo mật.
+If an application requires supply-chain assurance, combine artifact repository policies, checksums/signatures, and CI provenance; a manifest version string is **not** security proof.
 
-## 13. Maven module, parent và pluginManagement
+## 13. Maven Modules, Parent, and pluginManagement
 
-Trong multi-module reactor:
+In a multi-module reactor:
 
 ```text
 workspace/
 ├── pom.xml          (parent/aggregator, packaging=pom)
 ├── api/pom.xml      (jar)
-└── cli/pom.xml      (jar, có Main-Class)
+└── cli/pom.xml      (jar, has Main-Class)
 ```
 
-Không nên đặt `mainClass=org.example.cli.Main` trong `<build><plugins>` của parent nếu mọi child JAR kế thừa cấu hình và `api` không có main class đó. Hệ quả: JAR API có thể mang Main-Class sai dù bản thân nó không phải executable application.
+Do not put `mainClass=org.example.cli.Main` in `<build><plugins>` of the parent if all child JARs inherit that configuration and `api` has no such main class. Result: the API JAR could carry an invalid `Main-Class` even though it is not an executable application.
 
-### 13.1. Quản lý version chung ở parent
+### 13.1. Managing Shared Versions in the Parent
 
-Parent có thể quản lý plugin version:
+The parent can manage the plugin version:
 
 ```xml
 <build>
@@ -1009,11 +1009,11 @@ Parent có thể quản lý plugin version:
 </build>
 ```
 
-Đây là **fragment**. Child cần cấu hình `archive` phù hợp với nhiệm vụ riêng. `pluginManagement` không tự ép mọi goal tùy ý chạy; song Maven JAR Plugin vẫn có default lifecycle binding cho packaging JAR, và settings/version quản lý có thể áp dụng khi plugin được sử dụng.
+This is a **fragment**. Children configure `<archive>` to match their specific roles. `pluginManagement` does not force arbitrary goals to run; however, the Maven JAR Plugin still has a default lifecycle binding for `jar` packaging, so managed settings/versions can apply when the plugin is used.
 
-### 13.2. Application module khai báo mainClass riêng
+### 13.2. Application Module Declares Its Own mainClass
 
-Trong `cli/pom.xml`:
+In `cli/pom.xml`:
 
 ```xml
 <build>
@@ -1033,43 +1033,43 @@ Trong `cli/pom.xml`:
 </build>
 ```
 
-Đây là fragment minh họa. `api` module chỉ cần JAR library bình thường, không có Main-Class nếu không có mục tiêu executable.
+This is an illustrative fragment. The `api` module needs only a normal library JAR, with no `Main-Class` unless it is meant to be executable.
 
-### 13.3. `modules` không tự tạo fat JAR tổng hợp
+### 13.3. `modules` Does Not Automatically Build an Aggregated Fat JAR
 
-Aggregator POM liệt kê `<modules>` không tự gộp tất cả child JARs thành một JAR. Mỗi module có packaging/goal riêng. Muốn CLI application phân phối cùng `api` JAR, cần tạo dependency đúng và chọn **distribution layout** hoặc fat JAR strategy. Đừng nhầm **Maven reactor aggregation** với **archive aggregation**.
+An aggregator POM listing `<modules>` does not merge all child JARs into a single JAR. Each module has its own packaging/goals. To distribute a CLI application alongside the `api` JAR, declare proper dependencies and select a **distribution layout** or fat JAR strategy. Do not confuse **Maven reactor aggregation** with **archive aggregation**.
 
-## 14. Chẩn đoán lỗi thực tế
+## 14. Practical Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `no main manifest attribute` | Không có Main-Class | Kiểm tra `<archive><manifest><mainClass>` và JAR cuối |
-| `Could not find or load main class` | Ghi sai FQCN hoặc class không được đóng gói | `jar tf`, kiểm tra package và Main-Class |
-| `NoClassDefFoundError` khi `java -jar` | Runtime JAR ngoài không ở đường dẫn Class-Path | Đối chiếu `target/lib` và manifest |
-| `java -cp ...` chạy nhưng `java -jar` lỗi | Hai cách chọn classpath khác nhau | Kiểm tra manifest Main-Class/Class-Path |
-| `jar tf` không thấy Commons Lang | Thin JAR không gộp dependency | Đây là mặc định; copy lib hoặc chọn Shade |
-| `Class-Path` có đường dẫn `lib/...` nhưng copy ở `target/dependency` | `classpathPrefix` lệch outputDirectory | Đồng bộ bố cục distribution |
-| Có `Implementation-Version` nhưng Java in `null` | Class được load từ `target/classes`/classloader khác | Chạy `java -jar`, xem JAR được load thực tế |
-| Implementation entries vắng mặt | Chưa bật addDefaultImplementationEntries/thiếu metadata | Kiểm tra option và effective POM |
-| Custom entry không có | Sai chỗ `<manifestEntries>` hoặc biến chưa nội suy | Kiểm tra XML nesting và `JarFile` output |
-| `Main-Class` sai khi child build | Parent plugin config bị kế thừa | Đặt config ở module ứng dụng |
-| `java -jar` không thấy `Class-Path` wildcard | Manifest không dùng Java CLI wildcard như classpath shell | Khai báo path tới JAR thật, không `lib/*` |
-| JAR chạy trên máy dev, lỗi trên server | Máy dev có classpath ngoài, server thiếu lib | Đóng gói đủ distribution và test trong clean environment |
-| Dùng repository layout nhưng thư viện ở lib/ phẳng | Manifest và copy layout không khớp | Dùng simple layout hoặc copy theo repository layout |
-| Snapshot dependency runtime không tìm thấy | Manifest sử dụng tên timestamped khác file copy | Kiểm tra useUniqueVersions & output filenames |
-| Tự thêm `Multi-Release: true` nhưng không thấy versioned classes | Header không tự tạo multi-release variants | Cấu hình compiler/packaging cho versioned entries |
-| `jar xf` hiện dòng Class-Path bị bẻ | Chuẩn giới hạn 72 bytes mỗi dòng | Dùng `JarFile` để đọc logical attribute |
-| Sau khi sửa manifest, chữ ký JAR lỗi | Signed JAR bị thay đổi nội dung | Build final rồi mới ký, verify |
-| `mvn compile` không thấy JAR mới | Phase package chưa chạy | Dùng `mvn clean package` |
-| POM hợp lệ nhưng `java -jar` báo JAR not found | Sai working directory hoặc artifact name/version | Kiểm tra `target/` và `artifactId/version` |
-| Java 17 code không chạy trên Java 11 | Bytecode/runtime mismatch | Kiểm tra `maven.compiler.release` và JVM runtime |
-| Manifest chứa secrets | Đưa token/user info vào manifestEntries | Gỡ khỏi POM, rotate secrets, review artifact |
-| Hai lần build khác SHA dù outputTimestamp cố định | Còn sources/plugin/env không deterministic | So sánh archive entries, codegen, metadata |
-| `Class-Path` dùng Maven GAV | JVM không resolve GAV | Thay bằng relative URL và copy JAR |
+| `no main manifest attribute` | Missing `Main-Class` | Check `<archive><manifest><mainClass>` and final JAR |
+| `Could not find or load main class` | Typo in FQCN or class not packaged | `jar tf`, verify package and `Main-Class` |
+| `NoClassDefFoundError` on `java -jar` | External runtime JAR missing from `Class-Path` location | Compare `target/lib` and manifest |
+| `java -cp ...` works yet `java -jar` fails | Two different classpath mechanisms | Check manifest `Main-Class`/`Class-Path` |
+| `jar tf` lacks Commons Lang | Thin JAR does not bundle dependencies | Expected by default; copy `lib` or choose Shade |
+| `Class-Path` has `lib/...` yet copies are in `target/dependency` | `classpathPrefix` mismatches `outputDirectory` | Align distribution layout |
+| `Implementation-Version` exists yet Java prints `null` | Class loaded from `target/classes`/another classloader | Run `java -jar`, check which JAR actually loaded |
+| Implementation entries missing | `addDefaultImplementationEntries` off or missing metadata | Check option and effective POM |
+| Custom entry missing | Wrong nesting for `<manifestEntries>` or uninterpolated var | Check XML nesting and `JarFile` output |
+| Wrong `Main-Class` in child build | Parent plugin config inherited | Put config in the application module |
+| `java -jar` ignores `Class-Path` wildcard | Manifest does not use Java CLI shell-style wildcards | List paths to real JARs, not `lib/*` |
+| JAR runs on dev machine, fails on server | Dev machine has extra classpath, server lacks `lib` | Package full distribution and test in a clean environment |
+| Repository layout used yet libs are in flat `lib/` | Manifest and copy layout mismatch | Use `simple` layout or copy using repository layout |
+| Snapshot runtime dependency not found | Manifest uses timestamped name differing from copied file | Check `useUniqueVersions` and output filenames |
+| Added `Multi-Release: true` yet no versioned classes appear | Header does not generate multi-release variants | Configure compiler/packaging for versioned entries |
+| `jar xf` shows `Class-Path` line wrapped | 72-byte-per-line limit in spec | Use `JarFile` to read logical attribute |
+| Editing manifest breaks JAR signature | Signed JAR contents were modified | Finalize build before signing, then verify |
+| `mvn compile` shows no new JAR | `package` phase has not run | Run `mvn clean package` |
+| Valid POM yet `java -jar` says JAR not found | Wrong working directory or artifact name/version | Check `target/` and `artifactId/version` |
+| Java 17 code fails on Java 11 | Bytecode/runtime mismatch | Check `maven.compiler.release` and JVM runtime |
+| Manifest contains secrets | Token/user info put in `manifestEntries` | Remove from POM, rotate secrets, review artifacts |
+| Two builds have different SHA despite fixed `outputTimestamp` | Remaining non-deterministic sources/plugins/env | Compare archive entries, codegen, metadata |
+| `Class-Path` uses Maven GAV | JVM does not resolve GAVs | Replace with relative URLs and copy JARs |
 
-### 14.1. Quy trình debug tối thiểu
+### 14.1. Minimal Debugging Workflow
 
-Chạy từ root module:
+Run from the root module:
 
 ```bash
 mvn -version
@@ -1080,103 +1080,103 @@ java -cp target/classes org.example.ManifestReader target/archiver-manifest-demo
 java -jar target/archiver-manifest-demo-1.0.0.jar
 ```
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. **Project POM/plugin version thực sự**: JAR Plugin được khai báo đúng? Parent/profile có override không?
-2. **File thật sự**: `target/...jar` đúng GAV, build hiện tại hay file cũ?
-3. **Archive content**: có `Main.class`, `META-INF/MANIFEST.MF`?
-4. **Manifest logical values**: đúng Main-Class, Class-Path, Implementation-Version, custom entries?
-5. **External distribution**: đúng `target/lib/...`?
-6. **JDK runtime**: Java có đọc được classfile format và load dependencies?
-7. **CI deploy**: có mang cả JAR và thư viện ngoài khi publish?
+1. **Actual project POM/plugin version**: Is the JAR Plugin properly declared? Does a parent/profile override it?
+2. **Actual file**: Does `target/...jar` match the GAV, and is it from the current build rather than stale?
+3. **Archive contents**: Are `Main.class` and `META-INF/MANIFEST.MF` present?
+4. **Logical manifest values**: Are `Main-Class`, `Class-Path`, `Implementation-Version`, and custom entries correct?
+5. **External distribution**: Is `target/lib/...` right?
+6. **JDK runtime**: Can Java read the classfile format and load dependencies?
+7. **CI deploy**: Are both the JAR and external libraries shipped on publish?
 
-Lệnh `mvn -X clean package` có thể giúp khi cần chi tiết về plugin execution/Archiver configuration. Nhưng debug logs có thể chứa URLs nội bộ, môi trường hoặc thông tin nhạy cảm; không đăng lên issue công khai nếu chưa lọc.
+`mvn -X clean package` can help when details about plugin execution or Archiver configuration are needed. However, debug logs may contain internal URLs, environment values, or sensitive details; never post them publicly without redacting.
 
-### 14.2. Lỗi thiếu class khác lỗi thiếu Main-Class
+### 14.2. Missing Class Errors Differ from Missing Main-Class Errors
 
-`no main manifest attribute` xảy ra **trước** khi chương trình chạy: Java launcher không biết class entry point. `NoClassDefFoundError` từ `StringUtils` xảy ra **sau** khi entry point được tìm nhưng lúc runtime thiếu Commons Lang. Vì vậy hai lỗi cần hai cách sửa khác nhau; thêm Main-Class không tự sửa thư viện bị thiếu.
+`no main manifest attribute` occurs **before** the program runs: the Java launcher does not know the entry point class. `NoClassDefFoundError` for `StringUtils` occurs **after** the entry point is found, when Commons Lang is missing at runtime. Therefore, the two errors require different fixes; adding `Main-Class` does not fix missing libraries.
 
-### 14.3. Một build thành công chưa chứng minh deploy đúng
+### 14.3. A Successful Build Does Not Prove Deployment Is Correct
 
-Maven có thể compile với dependency đã tải trong local repository, còn server runtime không có JAR ấy. Vì thế bài thực hành dùng `target/lib` và `Class-Path` tương ứng, rồi yêu cầu chạy chính JAR đã package. Trong CI, nên kiểm tra ứng dụng trong **layout phân phối giống production**, không chỉ gọi `mvn package` rồi dừng.
+Maven can compile using dependencies cached in the local repository, whereas a runtime server lacks that JAR. That is why this lab uses `target/lib` and a matching `Class-Path`, then runs the packaged JAR itself. In CI, verify the application in a **production-like distribution layout**, rather than running `mvn package` and stopping.
 
-## 15. Các câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Maven Archiver có phải goal Maven mà ta phải chạy trực tiếp để đóng JAR?  
-**Đáp án:** Không. Nó là thư viện packaging dùng bởi các plugin như Maven JAR Plugin; `jar:jar` mới là goal đóng gói.
+**Q1.** Is Maven Archiver a Maven goal we run directly to package a JAR?  
+**Answer:** No. It is a packaging library used by plugins such as the Maven JAR Plugin; `jar:jar` is the packaging goal.
 
-**Câu 2.** Cấu hình Main-Class đặt ở vị trí nào trong POM?  
-**Đáp án:** Dưới `<build><plugins><plugin>` của JAR Plugin, trong `<configuration><archive><manifest><mainClass>`.
+**Q2.** Where in the POM is `Main-Class` configured?  
+**Answer:** Under `<build><plugins><plugin>` of the JAR Plugin, inside `<configuration><archive><manifest><mainClass>`.
 
-**Câu 3.** `Main-Class` có chứa đuôi `.class` không?  
-**Đáp án:** Không; ghi fully qualified class name, ví dụ `org.example.Main`.
+**Q3.** Does `Main-Class` include the `.class` suffix?  
+**Answer:** No; write the fully qualified class name, e.g., `org.example.Main`.
 
-**Câu 4.** `addClasspath=true` có tự copy `commons-lang3` vào JAR không?  
-**Đáp án:** Không. Nó tạo `Class-Path` manifest; cần copy JAR ra đường dẫn tương ứng hoặc dùng fat JAR plugin.
+**Q4.** Does `addClasspath=true` copy `commons-lang3` into the JAR?  
+**Answer:** No. It generates manifest `Class-Path`; you must copy JARs to the matching paths or use a fat JAR plugin.
 
-**Câu 5.** Vì sao `classpathPrefix=lib/` cần bố cục `app.jar` cạnh `lib/`?  
-**Đáp án:** Manifest Class-Path được giải quyết **tương đối với vị trí JAR**; path phải tồn tại tại runtime.
+**Q5.** Why does `classpathPrefix=lib/` require `app.jar` next to `lib/`?  
+**Answer:** Manifest `Class-Path` resolves **relative to the JAR's location**; the path must exist at runtime.
 
-**Câu 6.** `manifestEntries` nên đặt dưới `<manifest>` hay dưới `<archive>`?  
-**Đáp án:** Dưới `<archive>`, cùng cấp với `<manifest>`.
+**Q6.** Should `manifestEntries` go under `<manifest>` or under `<archive>`?  
+**Answer:** Under `<archive>`, at the same level as `<manifest>`.
 
-**Câu 7.** Có thể đọc `Implementation-Version` từ Java thế nào?  
-**Đáp án:** `Main.class.getPackage().getImplementationVersion()` khi class được load từ JAR với manifest metadata phù hợp.
+**Q7.** How can `Implementation-Version` be read from Java?  
+**Answer:** `Main.class.getPackage().getImplementationVersion()` when the class is loaded from a JAR with appropriate manifest metadata.
 
-**Câu 8.** Tại sao chạy Main bằng `java -cp target/classes` có thể trả `Implementation-Version=null`?  
-**Đáp án:** Vì class được load từ classes directory, không phải JAR archive với manifest.
+**Q8.** Why can running `Main` via `java -cp target/classes` return `Implementation-Version=null`?  
+**Answer:** Because the class is loaded from a classes directory, not a JAR archive with a manifest.
 
-**Câu 9.** `manifestSections` giải quyết loại nhu cầu gì?  
-**Đáp án:** Tạo named sections cho path/package/file cụ thể, phân biệt với main attributes toàn JAR.
+**Q9.** What need does `manifestSections` address?  
+**Answer:** Creating named sections for specific paths/packages/files, distinct from JAR-wide main attributes.
 
-**Câu 10.** Nếu ghi `Class-Path: lib/*` có giống wildcard trong `java -cp "lib/*"` không?  
-**Đáp án:** Không. Manifest Class-Path liệt kê các URLs tương đối đến JARs/directories; không sử dụng Java CLI wildcard theo cùng cách.
+**Q10.** Is writing `Class-Path: lib/*` the same as the wildcard in `java -cp "lib/*"`?  
+**Answer:** No. Manifest `Class-Path` lists relative URLs to JARs/directories; it does not support Java CLI wildcards the same way.
 
-**Câu 11.** Tại sao `jar tf` không hiển thị JAR phụ thuộc trong JAR chính?  
-**Đáp án:** Vì Maven JAR Plugin tạo thin JAR; các dependencies được copy ra thư mục ngoài.
+**Q11.** Why doesn't `jar tf` show dependency JARs inside the main JAR?  
+**Answer:** Because the Maven JAR Plugin creates a thin JAR; dependencies are copied to an external directory.
 
-**Câu 12.** `manifestFile` có thể kết hợp với `<mainClass>` và custom entries như thế nào?  
-**Đáp án:** Có cơ chế merge theo Archiver/plugin; tránh key trùng và đọc JAR output để kiểm chứng, không đoán precedence.
+**Q12.** How can `manifestFile` combine with `<mainClass>` and custom entries?  
+**Answer:** Archiver/the plugin has merge rules; avoid duplicate keys and inspect the output JAR to verify rather than guessing precedence.
 
-**Câu 13.** `project.build.outputTimestamp` hỗ trợ điều gì?  
-**Đáp án:** Cố định timestamp archive entries cho reproducibility; không tự bảo đảm mọi tool/dependency tạo byte-identical artifacts.
+**Q13.** What does `project.build.outputTimestamp` help with?  
+**Answer:** Fixing archive entry timestamps for reproducibility; it does not guarantee every tool/dependency yields byte-identical artifacts.
 
-**Câu 14.** `Automatic-Module-Name` có tự tạo `module-info.class` không?  
-**Đáp án:** Không. Nó hỗ trợ tên automatic module cho non-modular JAR trong module-path context.
+**Q14.** Does `Automatic-Module-Name` generate `module-info.class`?  
+**Answer:** No. It supplies an automatic module name for a non-modular JAR in a module-path context.
 
-**Câu 15.** `Multi-Release: true` có tự sinh classes ở `META-INF/versions/17` không?  
-**Đáp án:** Không; build phải tạo đúng versioned entries.
+**Q15.** Does `Multi-Release: true` generate classes under `META-INF/versions/17`?  
+**Answer:** No; the build must create the proper versioned entries.
 
-**Câu 16.** Thay manifest sau khi ký JAR có rủi ro gì?  
-**Đáp án:** Có thể làm chữ ký không còn hợp lệ; nên ký sau khi hoàn thiện archive.
+**Q16.** What is the risk of editing the manifest after signing a JAR?  
+**Answer:** It can invalidate the signature; sign only after finalizing the archive.
 
-**Câu 17.** Parent POM có `Main-Class` cho module CLI; module API cũng kế thừa có vấn đề gì?  
-**Đáp án:** Có thể gắn entry point không tồn tại vào API JAR; nên cấu hình ở module executable.
+**Q17.** A parent POM sets `Main-Class` for a CLI module; what happens if an API module inherits it too?  
+**Answer:** It can attach a non-existent entry point to the API JAR; configure it only on the executable module.
 
-## 16. Checklist trước khi phát hành JAR
+## 16. Pre-Release JAR Checklist
 
-- [ ] Đã ghim Maven JAR Plugin version phù hợp với Maven/JDK.
-- [ ] Hiểu Maven Archiver là **thư viện** hỗ trợ plugin, không phải goal tạo artifact trực tiếp.
-- [ ] Đã chọn `Main-Class` là tên package/class chính xác.
-- [ ] Class entry point có trong JAR output và tương thích runtime.
-- [ ] Nếu có dependencies ngoài, quyết định rõ thin JAR + `lib` hay fat JAR.
-- [ ] Nếu dùng `addClasspath`, `classpathPrefix` khớp đường dẫn dependency thực tế.
-- [ ] Bước copy dependency chạy đủ sớm và chỉ đóng gói runtime jars cần thiết.
-- [ ] Không để generated manifest `Class-Path` trỏ tới GAV hoặc cache riêng máy.
-- [ ] Đã dùng `manifestEntries` đúng vị trí, tránh key trùng và không nhúng secrets.
-- [ ] Nếu muốn implementation metadata, đã bật `addDefaultImplementationEntries`.
-- [ ] Đã kiểm tra main section và sections theo nhu cầu, không nhầm `manifestSections`.
-- [ ] Không copy `MANIFEST.MF` thủ công trái với cấu hình Archiver mà không kiểm chứng kết quả.
-- [ ] Đã dùng `jar tf` để kiểm tra archive entries.
-- [ ] Đã đọc `META-INF/MANIFEST.MF` bằng Java `JarFile` hoặc công cụ phù hợp.
-- [ ] Đã chạy `java -jar` từ layout thực tế để xác nhận runtime classpath.
-- [ ] Nếu dùng SNAPSHOT, tên dependency JAR trong manifest và output copy khớp nhau.
-- [ ] Nếu cần reproducible build, đã kiểm soát timestamps và metadata môi trường.
-- [ ] Nếu cần JAR signing, thực hiện **sau khi hoàn tất manifest**, rồi verify chữ ký.
-- [ ] Trong multi-module, chỉ cấu hình Main-Class ở module cần executable JAR.
-- [ ] CI không báo release thành công chỉ dựa vào `mvn package`; phải kiểm tra artifact phân phối.
+- [ ] Pinned a Maven JAR Plugin version compatible with Maven/JDK.
+- [ ] Understood Maven Archiver is a supporting **library** for plugins, not a direct artifact-building goal.
+- [ ] Selected the exact package/class name for `Main-Class`.
+- [ ] Confirmed the entry point class is inside the output JAR and runtime-compatible.
+- [ ] If external dependencies exist, clearly decided between thin JAR + `lib` or fat JAR.
+- [ ] If using `addClasspath`, confirmed `classpathPrefix` matches actual dependency paths.
+- [ ] Confirmed the dependency-copy step runs early enough and copies only required runtime JARs.
+- [ ] Avoided generated manifest `Class-Path` pointing to GAVs or local machine caches.
+- [ ] Placed `manifestEntries` in the right spot, avoided duplicate keys, and embedded no secrets.
+- [ ] Enabled `addDefaultImplementationEntries` if implementation metadata is desired.
+- [ ] Checked main section and sections as needed, without confusing `manifestSections`.
+- [ ] Avoided manually copying `MANIFEST.MF` against Archiver settings without verifying the result.
+- [ ] Used `jar tf` to inspect archive entries.
+- [ ] Read `META-INF/MANIFEST.MF` using Java `JarFile` or an appropriate tool.
+- [ ] Executed `java -jar` from the actual layout to verify the runtime classpath.
+- [ ] If using SNAPSHOTs, confirmed dependency JAR names in the manifest match copied output filenames.
+- [ ] If reproducible builds are needed, controlled timestamps and environment metadata.
+- [ ] If JAR signing is needed, signed **after finalizing the manifest**, then verified the signature.
+- [ ] In multi-module builds, configured `Main-Class` only on modules requiring executable JARs.
+- [ ] Confirmed CI does not report release success solely from `mvn package`; verifies the distributed artifact.
 
-## 17. Tài liệu chính thức
+## 17. Official Documentation
 
 1. [Apache Maven JAR Plugin — Plugin Overview](https://maven.apache.org/plugins/maven-jar-plugin/)
 2. [Apache Maven JAR Plugin — jar:jar](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html)
@@ -1191,4 +1191,4 @@ Maven có thể compile với dependency đã tải trong local repository, còn
 11. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 12. [Apache Maven — Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)
 
-**Ghi nhớ cuối bài:** Maven Archiver giúp các packaging plugins **tạo và cấu hình manifest**, nhưng một executable JAR đúng cần **Main-Class hợp lệ, classes đã đóng gói, dependency runtime thực sự tồn tại ở classpath phù hợp**. `Class-Path` là thông tin đường dẫn, không phải cơ chế tự tải/gộp JAR. Luôn kiểm tra cả **manifest logic lẫn bố cục phân phối và kết quả `java -jar`**.
+**Final takeaway:** Maven Archiver helps packaging plugins **generate and configure manifests**, yet a working executable JAR needs a **valid `Main-Class`, packaged classes, and runtime dependencies actually present on a matching classpath**. `Class-Path` is path metadata, not a mechanism to download or bundle JARs. Always verify **logical manifest values, distribution layout, and `java -jar` execution results**.

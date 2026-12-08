@@ -1,95 +1,95 @@
-# Nhận diện mẫu và tái sử dụng cách giải cho những bài toán tương tự
+# Pattern Recognition and Reusing Solutions for Similar Problems
 
-Trong tư duy tính toán, **nhận diện mẫu** (*pattern recognition*) là khả năng phát hiện những điểm chung có ý nghĩa giữa nhiều bài toán, bộ dữ liệu hoặc chuỗi thao tác. Khi điểm chung đó đủ rõ, ta có thể **tái sử dụng một cách giải đã hiểu** thay vì xây dựng lại mọi thứ từ đầu. Điều cần tái sử dụng là *cấu trúc logic của lời giải*, không nhất thiết là cùng một đoạn mã hay một lời giải giống hệt về chi tiết.
+In computational thinking, **pattern recognition** is the ability to spot meaningful commonalities across multiple problems, datasets, or sequences of operations. When that commonality is clear enough, we can **reuse a well-understood solution** instead of building everything from scratch. What gets reused is the *logical structure of the solution*, not necessarily the exact same code or an identical solution down to every detail.
 
-Ví dụ, một hệ thống học tập muốn đếm số lượt truy cập của từng bài học; một cửa hàng muốn đếm số đơn hàng theo trạng thái; một máy chủ muốn đếm lỗi theo mã phản hồi HTTP. Ba nghiệp vụ khác nhau, nhưng đều chứa cùng mẫu: **duyệt từng bản ghi → lấy khóa phân nhóm → tăng bộ đếm tương ứng**. Nhận ra mẫu này giúp ta dùng chung cách tư duy, cấu trúc dữ liệu và phép kiểm thử.
+For example, a learning platform wants to count visits per lesson; a store wants to count orders by status; a server wants to count errors by HTTP status code. Three different business domains, yet all share the same pattern: **iterate over each record → extract a grouping key → increment the corresponding counter**. Recognizing this pattern lets us share the same mental model, data structures, and tests.
 
-Bài học thuộc chương **Tư duy tính toán** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Khả năng nhận diện mẫu kết nối tư duy tính toán với biểu diễn dữ liệu, logic, thuật toán, cấu trúc dữ liệu, độ phức tạp; đồng thời giúp giải thích vì sao một số cách giải xuất hiện lặp lại trong ứng dụng, hệ điều hành, mạng và cơ sở dữ liệu.
+This lesson belongs to the **Computational Thinking** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** course. Pattern recognition connects computational thinking to data representation, logic, algorithms, data structures, and complexity; it also helps explain why certain solutions recur across applications, operating systems, networks, and databases.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt sự giống nhau ở bề mặt với sự tương đồng về **cấu trúc bài toán**.
-- Mô tả một mẫu bằng đầu vào, đầu ra, quan hệ cần duy trì, điều kiện áp dụng và độ phức tạp.
-- Ánh xạ bài toán mới về mẫu quen thuộc như **đếm theo khóa**, **tìm kiếm trên điều kiện đơn điệu** hoặc **duyệt đồ thị**.
-- Tái sử dụng lời giải dưới dạng thuật toán, hàm, cấu trúc dữ liệu hoặc quy trình kiểm thử, đồng thời chỉ ra phần cần điều chỉnh.
-- Tìm phản ví dụ để phát hiện trường hợp việc áp dụng một mẫu là sai.
+- Distinguish surface similarity from similarity in **problem structure**.
+- Describe a pattern by its inputs, outputs, invariants to maintain, applicability conditions, and complexity.
+- Map a new problem onto familiar patterns such as **counting by key**, **searching on a monotonic condition**, or **graph traversal**.
+- Reuse solutions in the form of algorithms, functions, data structures, or testing procedures, while identifying which parts need adjustment.
+- Find counterexamples to detect cases where applying a pattern would be wrong.
 
-## 2. Mẫu trong bài toán là gì?
+## 2. What Is a Pattern in a Problem?
 
-Một **mẫu** là một cấu trúc, quan hệ hoặc quy luật lặp lại đủ ổn định để có thể dự đoán, xử lý hoặc giải quyết theo cùng một nguyên lý.
+A **pattern** is a recurring structure, relationship, or regularity that is stable enough to be predicted, processed, or solved using the same underlying principle.
 
-Có thể nhận diện mẫu ở nhiều mức:
+Patterns can be recognized at multiple levels:
 
-| Mức quan sát | Câu hỏi nhận diện | Ví dụ |
+| Observation Level | Recognition Question | Example |
 |---|---|---|
-| Mẫu dữ liệu | Những bản ghi có chung hình dạng hoặc thuộc tính nào? | Log mạng cùng gồm thời điểm, mã trạng thái, địa chỉ nguồn. |
-| Mẫu thao tác | Những bước nào lặp lại với từng phần tử? | Đọc bản ghi, trích khóa, cập nhật tổng. |
-| Mẫu quan hệ | Các đối tượng liên hệ với nhau theo cấu trúc gì? | Trạm mạng và đường kết nối tạo thành đồ thị. |
-| Mẫu điều kiện | Có quy luật nào giúp loại bỏ nhiều khả năng? | Nếu một mức sức chứa đã đủ, mọi mức lớn hơn cũng đủ. |
+| Data pattern | Which records share a shape or attributes? | Network logs all contain timestamp, status code, and source address. |
+| Operation pattern | Which steps repeat for each element? | Read record, extract key, update total. |
+| Relationship pattern | How are objects connected structurally? | Network nodes and links form a graph. |
+| Condition pattern | Is there a rule that eliminates many possibilities at once? | If one capacity level suffices, every larger capacity also suffices. |
 
-**Giống bề mặt chưa đủ để dùng chung giải thuật.** Hai bài toán đều có “danh sách số” nhưng một bài toán cần tìm giá trị lớn nhất, bài khác cần tìm tổng đoạn liên tiếp lớn nhất. Chúng dùng chung kiểu dữ liệu đầu vào, nhưng mục tiêu, trạng thái trung gian và cách giải có thể khác hẳn.
+**Surface similarity is not enough to share an algorithm.** Two problems may both involve a “list of numbers,” yet one asks for the maximum value while the other asks for the maximum contiguous subarray sum. They share the input data type, but their goals, intermediate states, and solution strategies can be completely different.
 
-Ngược lại, tên miền nghiệp vụ khác nhau vẫn có thể dùng chung một mẫu:
+Conversely, different business domains can still share the same pattern:
 
-- Tìm số lần một từ xuất hiện trong văn bản.
-- Tìm số lượng sản phẩm thuộc mỗi danh mục.
-- Tìm số lần mỗi mã lỗi xuất hiện trong nhật ký hệ thống.
+- Finding how many times each word appears in a document.
+- Finding how many products belong to each category.
+- Finding how many times each error code appears in system logs.
 
-Chúng đều là bài toán **tính tần suất theo khóa**.
+All of them are **frequency-by-key counting** problems.
 
-### 2.1. Dấu hiệu nhận diện mẫu có ích
+### 2.1. Signs of a useful pattern match
 
-Một điểm chung thường đáng xem xét khi:
+A commonality is usually worth considering when:
 
-1. Có thể mô tả bằng cùng **kiểu đầu vào và yêu cầu đầu ra** sau khi bỏ chi tiết nghiệp vụ.
-2. Cùng một **bất biến** hoặc quy tắc cập nhật làm cho lời giải đúng.
-3. Các **giả định quan trọng** giống nhau, chẳng hạn dữ liệu đã sắp xếp, trọng số không âm hoặc quan hệ kết nối không có hướng.
-4. Cách giải có **chi phí tính toán** chấp nhận được ở cả hai ngữ cảnh.
+1. It can be described with the same **input types and output requirements** after stripping away business-specific details.
+2. The same **invariant** or update rule makes the solution correct.
+3. The **key assumptions** match, such as sorted data, non-negative weights, or undirected connections.
+4. The solution has an acceptable **computational cost** in both contexts.
 
-*Bất biến* (*invariant*) là tính chất được duy trì trong quá trình chạy thuật toán. Chẳng hạn, khi đếm sự kiện, sau khi xử lý một tiền tố dữ liệu, bộ đếm của mỗi khóa phải bằng số lần khóa đó xuất hiện trong tiền tố ấy. Đây là lý do logic quan trọng hơn sự giống nhau về tên biến hay màn hình giao diện.
+An *invariant* is a property maintained throughout the execution of an algorithm. For example, when counting events, after processing a prefix of the data, the counter for each key must equal the number of times that key appeared in that prefix. That is why logic matters far more than matching variable names or UI screens.
 
-## 3. Từ bài toán cụ thể đến một mẫu có thể tái sử dụng
+## 3. From a Concrete Problem to a Reusable Pattern
 
-Một cách làm thực dụng là viết lại mỗi bài toán theo cùng khung:
+A pragmatic approach is to rewrite each problem using the same frame:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 |---|---|
-| Đầu vào | Có những đối tượng nào? Chúng đã được sắp xếp hay có thể thiếu, trùng lặp? |
-| Đầu ra | Cần trả về số lượng, danh sách, quyết định đúng/sai hay phương án tối ưu? |
-| Quan hệ cốt lõi | Cần đếm, so sánh, gom nhóm, tìm đường hay chọn phương án? |
-| Ràng buộc | Giới hạn số phần tử, miền giá trị, bộ nhớ, thời gian, thứ tự xử lý là gì? |
-| Bất biến/điều kiện đúng | Trong suốt quá trình giải, tính chất nào phải luôn đúng? |
-| Trường hợp biên | Điều gì xảy ra khi rỗng, trùng, chỉ có một phần tử, dữ liệu rất lớn? |
+| Input | What objects are present? Are they sorted, or can they be missing or duplicated? |
+| Output | Should we return a count, a list, a boolean decision, or an optimal choice? |
+| Core relationship | Do we need to count, compare, group, find a path, or choose an option? |
+| Constraints | What are the limits on element count, value range, memory, time, and processing order? |
+| Invariant / correctness condition | Throughout the solution, what property must always hold? |
+| Edge cases | What happens on empty input, duplicates, a single element, or very large data? |
 
-Lấy ví dụ:
+Take an example:
 
-> “Đếm số lỗi theo mã HTTP trong một ngày.”
+> “Count errors by HTTP code in a day.”
 
-Có thể trừu tượng hóa thành:
+This can be abstracted to:
 
-> “Với một dãy bản ghi, trích từ mỗi bản ghi một khóa và tính số lần xuất hiện của từng khóa.”
+> “Given a sequence of records, extract a key from each record and compute the frequency of each key.”
 
-Khi thay “mã HTTP” bằng “loại bài học” hoặc “trạng thái đơn hàng”, **mẫu giữ nguyên**, chỉ thay cách trích khóa và ý nghĩa kết quả. Quá trình chuyển từ mô tả cụ thể sang cấu trúc chung này là **trừu tượng hóa**; nhận ra rằng nhiều tình huống chia sẻ cấu trúc đó là **nhận diện mẫu**. Hai kỹ năng bổ trợ nhau nhưng không đồng nghĩa.
+When “HTTP code” is replaced by “lesson type” or “order status,” **the pattern remains intact**—only the key extractor and the meaning of the result change. Moving from a specific description to this general structure is **abstraction**; recognizing that multiple situations share that structure is **pattern recognition**. The two skills complement each other, though they are not identical.
 
-## 4. Ví dụ 1: Tái sử dụng mẫu đếm theo khóa
+## 4. Example 1: Reusing the Count-by-Key Pattern
 
-### 4.1. Giải một bài toán cụ thể
+### 4.1. Solving a concrete problem
 
-Giả sử đầu vào là các loại sự kiện của nền tảng học tập:
+Suppose the input consists of event types from a learning platform:
 
 ```text
 ["view", "complete", "view", "start", "view", "complete"]
 ```
 
-Đầu ra mong muốn:
+Desired output:
 
 ```text
 {"view": 3, "complete": 2, "start": 1}
 ```
 
-Cách giải dễ hiểu là duyệt dãy một lần, dùng một bảng ánh xạ (*dictionary/hash map*) từ khóa sự kiện đến số lần xuất hiện:
+A straightforward solution iterates over the sequence once using a map (*dictionary/hash map*) from event key to occurrence count:
 
 ```python
 def dem_theo_loai(su_kien: list[str]) -> dict[str, int]:
@@ -106,13 +106,13 @@ print(dem_theo_loai(du_lieu))
 # {'view': 3, 'complete': 2, 'start': 1}
 ```
 
-Sau khi xử lý `i` phần tử đầu tiên, `dem[k]` chính là số lần khóa `k` xuất hiện trong `i` phần tử đó. Mỗi vòng lặp chỉ làm tăng đúng một bộ đếm, vì thế bất biến tiếp tục được bảo toàn. Khi duyệt xong, kết quả chính là tần suất của toàn bộ dữ liệu.
+After processing the first `i` elements, `dem[k]` equals the number of times key `k` appeared in those `i` elements. Each loop iteration increments exactly one counter, preserving the invariant. When the loop finishes, the result gives the frequencies for the entire dataset.
 
-Với `n` bản ghi và `k` khóa phân biệt, thời gian **trung bình** là `O(n)` khi các thao tác tra cứu/cập nhật bảng băm có chi phí trung bình `O(1)`; bộ nhớ phụ là `O(k)`. Đây không phải bảo đảm `O(1)` cho mọi thao tác và mọi trường hợp băm.
+With `n` records and `k` distinct keys, the **average** time is `O(n)` when hash-table lookups and updates take `O(1)` average time; auxiliary memory is `O(k)`. This is not an `O(1)` guarantee for every individual operation across all hashing scenarios.
 
-### 4.2. Từ giải pháp riêng sang công cụ tái sử dụng
+### 4.2. From a specific solution to a reusable tool
 
-Bước tiếp theo là đưa quy tắc **trích khóa** thành tham số của hàm:
+The next step is turning the **key extraction** rule into a function parameter:
 
 ```python
 from collections.abc import Callable, Iterable
@@ -144,50 +144,50 @@ print(dem_theo_khoa(don_hang, lambda don: don["status"]))
 # {'new': 2, 'paid': 1}
 ```
 
-Nhờ tách phần ổn định và phần thay đổi, hàm có thể dùng cho nhiều loại bản ghi. **Điều kiện áp dụng:** giá trị do `lay_khoa` trả về phải dùng được làm khóa từ điển (kiểu *hashable*, ví dụ chuỗi, số hoặc tuple chứa các phần tử hashable).
+By separating the stable part from the variable part, the function works for many record types. **Applicability condition:** the value returned by `lay_khoa` must be usable as a dictionary key (*hashable*, such as a string, number, or tuple of hashable elements).
 
-Không nên tổng quát hóa quá sớm. Nếu chỉ có một trường hợp sử dụng, hàm đơn giản có thể dễ hiểu hơn. Khi gặp nhiều tình huống thực sự cùng một mẫu, việc trừu tượng hóa mới giảm trùng lặp một cách có cơ sở.
+Do not generalize prematurely. If there is only one use case, a simple function may be easier to read. When multiple situations genuinely share a pattern, abstraction reduces duplication on solid grounds.
 
-### 4.3. Những trường hợp “gần giống” nhưng cần sửa lời giải
+### 4.3. “Almost identical” cases that require modifying the solution
 
-- **Đếm số người dùng duy nhất:** không thể chỉ tăng bộ đếm cho mọi sự kiện; cần xác định khóa định danh người dùng và cơ chế loại trùng, thường là tập hợp (*set*).
-- **Đếm theo cửa sổ 5 phút:** phải đưa thời gian vào phép phân nhóm hoặc duy trì trạng thái của cửa sổ.
-- **Đếm trên dữ liệu quá lớn để lưu trong RAM:** có thể cần xử lý theo luồng, chia nhóm hoặc đẩy phép tổng hợp xuống cơ sở dữ liệu.
-- **Nhiều tiến trình cập nhật cùng một bộ đếm:** cần giải quyết truy cập đồng thời; tính đúng đắn của thuật toán đơn luồng không tự bảo đảm tính đúng đắn khi nhiều luồng cập nhật trạng thái chung.
+- **Counting unique users:** you cannot simply increment a counter for every event; you must identify the user key and use a deduplication mechanism, typically a *set*.
+- **Counting in 5-minute windows:** time must be incorporated into the grouping key or window state must be maintained.
+- **Counting on data too large for RAM:** you may need streaming, partitioning, or pushing aggregation down to the database.
+- **Multiple processes updating the same counter:** concurrent access must be handled; single-threaded algorithmic correctness does not automatically guarantee correctness when multiple threads update shared state.
 
-Điểm quyết định là: **mẫu “đếm theo khóa” vẫn hữu ích, nhưng không được bỏ qua những ràng buộc đã đổi**.
+The key point: **the “count by key” pattern remains useful, but changed constraints must not be ignored**.
 
-## 5. Ví dụ 2: Nhận diện điều kiện đơn điệu để tìm đáp án tối ưu
+## 5. Example 2: Recognizing Monotonicity to Find an Optimal Answer
 
-Mẫu không chỉ nằm ở thao tác lặp mà còn có thể nằm trong **quan hệ đúng/sai của các phương án**.
+Patterns do not lie only in loops—they can also lie in the **true/false relationship across candidate answers**.
 
-### 5.1. Bài toán giao hàng
+### 5.1. The package delivery problem
 
-Có các kiện hàng với trọng lượng theo thứ tự:
+There are packages with weights in order:
 
 ```text
 [3, 2, 2, 4, 1, 4]
 ```
 
-Mỗi ngày xe chở một nhóm **liên tiếp** các kiện hàng; không đổi thứ tự. Hãy tìm **sức chứa nhỏ nhất** để chuyển hết hàng trong **không quá 3 ngày**.
+Each day, a truck carries a **contiguous** group of packages; the order cannot be changed. Find the **minimum capacity** needed to ship all packages in **at most 3 days**.
 
-Đây là bài toán tối ưu giá trị nhỏ nhất. Thử từng mức sức chứa là khả thi về mặt ý tưởng nhưng tốn thời gian nếu miền giá trị rộng.
+This is a minimum-value optimization problem. Testing every capacity sequentially works conceptually, but takes too long when the value range is wide.
 
-Hãy đổi góc nhìn: với mức sức chứa `C` đã cho, ta có thể kiểm tra *liệu chuyển xong trong không quá 3 ngày hay không*. Gọi phép kiểm tra đó là `du_suc_chua(C)`.
+Shift perspective: given a capacity `C`, we can check *whether all packages can be shipped in at most 3 days*. Call that check `du_suc_chua(C)`.
 
-Nếu `C` đủ sức chở hết trong 3 ngày, thì mọi mức `C' ≥ C` cũng đủ. Tính chất “một khi đúng thì các giá trị lớn hơn đều đúng” gọi là **tính đơn điệu của điều kiện khả thi**.
+If capacity `C` suffices within 3 days, then any capacity `C' ≥ C` also suffices. The property “once true, all larger values are also true” is called **monotonicity of the feasibility condition**.
 
-Do đó dải sức chứa có dạng:
+Thus the capacity range looks like:
 
 ```text
-Không đủ | Không đủ | ... | Không đủ | Đủ | Đủ | Đủ | ...
-                                            ^
-                                   Ngưỡng nhỏ nhất
+Not enough | Not enough | ... | Not enough | Enough | Enough | Enough | ...
+                                               ^
+                                       Minimum threshold
 ```
 
-Đó chính là dấu hiệu của mẫu **tìm kiếm nhị phân trên đáp án** (*binary search on the answer*).
+That is the signature of the **binary search on the answer** pattern.
 
-### 5.2. Triển khai
+### 5.2. Implementation
 
 ```python
 def so_ngay_can(trong_luong: list[int], suc_chua: int) -> int:
@@ -196,7 +196,7 @@ def so_ngay_can(trong_luong: list[int], suc_chua: int) -> int:
 
     for kien in trong_luong:
         if kien > suc_chua:
-            raise ValueError("Sức chứa không thể nhỏ hơn trọng lượng một kiện")
+            raise ValueError("Capacity cannot be smaller than a single package weight")
 
         if tai_hien_tai + kien <= suc_chua:
             tai_hien_tai += kien
@@ -209,9 +209,9 @@ def so_ngay_can(trong_luong: list[int], suc_chua: int) -> int:
 
 def suc_chua_nho_nhat(trong_luong: list[int], gioi_han_ngay: int) -> int:
     if not trong_luong or gioi_han_ngay < 1:
-        raise ValueError("Cần có kiện hàng và số ngày hợp lệ")
+        raise ValueError("Need packages and a valid day limit")
     if any(kien < 0 for kien in trong_luong):
-        raise ValueError("Trọng lượng phải không âm")
+        raise ValueError("Weights must be non-negative")
 
     trai = max(trong_luong)
     phai = sum(trong_luong)
@@ -231,36 +231,36 @@ print(suc_chua_nho_nhat([3, 2, 2, 4, 1, 4], 3))
 # 6
 ```
 
-- **Cận dưới:** sức chứa phải ít nhất bằng kiện nặng nhất.
-- **Cận trên:** tổng trọng lượng luôn đủ để chở tất cả trong một ngày.
-- **Phép kiểm tra:** tham lam chất các kiện liên tiếp cho đến khi kiện kế tiếp vượt sức chứa, rồi chuyển sang ngày mới. Với các trọng lượng không âm, cách này dùng ít ngày nhất cho mức sức chứa đã cố định.
-- **Bất biến của tìm kiếm:** ngưỡng khả thi nhỏ nhất luôn nằm trong đoạn [`trai`, `phai`]. Nếu `giua` đủ, giữ nửa trái; nếu không đủ, bỏ cả các giá trị không lớn hơn `giua`.
+- **Lower bound:** capacity must be at least the weight of the heaviest package.
+- **Upper bound:** total weight is always enough to carry everything in one day.
+- **Feasibility check:** greedily load consecutive packages until the next package exceeds capacity, then move to a new day. With non-negative weights, this uses the fewest days for a fixed capacity.
+- **Search invariant:** the smallest feasible threshold always lies in `[trai, phai]`. If `giua` is enough, keep the left half; if not, discard all values less than or equal to `giua`.
 
-Kết quả là `6`: có thể chia thành `[3, 2]`, `[2, 4]` và `[1, 4]`. Với sức chứa `5`, cần ít nhất 4 ngày.
+The result is `6`: packages can be split into `[3, 2]`, `[2, 4]`, and `[1, 4]`. With capacity `5`, at least 4 days are needed.
 
-Với `n` kiện hàng, mỗi lần kiểm tra tốn `O(n)`; số lần kiểm tra tăng theo logarit kích thước khoảng giá trị. Tổng thời gian là `O(n log(S − M + 2))`, với `S` là tổng trọng lượng và `M` là trọng lượng lớn nhất; biểu thức này cũng bao gồm trường hợp khoảng tìm kiếm chỉ có một giá trị. Bộ nhớ phụ cho quá trình kiểm tra/tìm kiếm là `O(1)`, ngoài dữ liệu đầu vào.
+With `n` packages, each check takes `O(n)`; the number of checks grows logarithmically with the size of the search range. Total time is `O(n log(S − M + 2))`, where `S` is total weight and `M` is maximum weight; this expression also covers the case where the search range has only a single value. Extra memory for checking/searching is `O(1)` beyond input data.
 
-### 5.3. Cách nhận ra mẫu trong một bài toán khác
+### 5.3. Recognizing the pattern in another problem
 
-Giả sử một dịch vụ cần xác định **số máy chủ nhỏ nhất** để xử lý lưu lượng không vượt quá thời gian mục tiêu. Có thể xuất hiện cùng mẫu nếu ta xây dựng được điều kiện:
+Suppose a service needs to determine the **minimum number of servers** to handle traffic within a target latency. The same pattern may appear if we can formulate the condition:
 
-> “Với `k` máy chủ, hệ thống có đáp ứng thời gian mục tiêu không?”
+> “With `k` servers, does the system meet the target latency?”
 
-Để tái sử dụng tìm kiếm nhị phân, phải **chứng minh hoặc thiết lập được** rằng khi `k` máy chủ đáp ứng mục tiêu thì `k + 1` máy chủ cũng đáp ứng, trong mô hình đang xét. Trong hệ thống thực tế, việc thêm máy chủ đôi khi gây chi phí phối hợp hoặc tắc nghẽn mới; do đó tính đơn điệu không thể mặc nhiên suy ra từ ví dụ giao hàng.
+To reuse binary search, we must **prove or establish** that when `k` servers meet the target, `k + 1` servers also meet it under the model being analyzed. In real systems, adding servers can sometimes introduce coordination overhead or new bottlenecks; therefore monotonicity cannot simply be assumed from the delivery example.
 
-**Bài học:** đừng tìm kiếm nhị phân chỉ vì đầu ra là một con số. Hãy nhận diện và kiểm chứng quy luật đơn điệu trước.
+**Lesson:** do not reach for binary search just because the output is a number. Identify and verify the monotonic rule first.
 
-## 6. Ví dụ 3: Cùng cấu trúc đồ thị, khác tên đối tượng
+## 6. Example 3: Same Graph Structure, Different Object Names
 
-Xét ba tình huống:
+Consider three scenarios:
 
-1. Tìm số bước ít nhất từ phòng học A đến phòng học B qua các cửa.
-2. Tìm số lần chuyển tiếp ít nhất để gói tin đi từ bộ định tuyến nguồn đến đích.
-3. Tìm số mối quan hệ trung gian ít nhất giữa hai người trong một mạng kết nối.
+1. Find the fewest steps from classroom A to classroom B through doors.
+2. Find the fewest hops for a packet to travel from a source router to a destination router.
+3. Find the fewest intermediate connections between two people in a network.
 
-Nếu mô hình hóa đối tượng thành **đỉnh** và quan hệ đi được thành **cạnh**, cả ba bài toán đều có thể quy về **đường đi ngắn nhất tính theo số cạnh** trên đồ thị không trọng số.
+If objects are modeled as **vertices** and navigable connections as **edges**, all three problems reduce to **shortest path by number of edges** on an unweighted graph.
 
-Trong điều kiện đó, **duyệt theo chiều rộng (BFS)** là một mẫu giải phù hợp:
+Under those conditions, **breadth-first search (BFS)** is an appropriate solution pattern:
 
 ```python
 from collections import deque
@@ -285,51 +285,51 @@ def so_buoc_ngan_nhat(do_thi: dict[str, list[str]],
     return None
 ```
 
-BFS xét các đỉnh ở khoảng cách 0, rồi 1, rồi 2 cạnh, v.v. Vì vậy, khi đến đích lần đầu, số bước thu được là nhỏ nhất trong đồ thị không trọng số. Thời gian là `O(V + E)` và bộ nhớ là `O(V)` với danh sách kề, trong đó `V` là số đỉnh và `E` là số cạnh.
+BFS explores vertices at distance 0, then 1, then 2 edges, and so on. Therefore, the first time it reaches the destination, the step count obtained is minimal in an unweighted graph. Time is `O(V + E)` and memory is `O(V)` with an adjacency list, where `V` is the number of vertices and `E` is the number of edges.
 
-**Điều kiện cần xem lại:** nếu mỗi đường kết nối có độ trễ khác nhau và mục tiêu là tổng độ trễ nhỏ nhất, đếm số cạnh không còn tương đương với tối ưu chi phí. Với trọng số không âm, có thể cần Dijkstra thay cho BFS; với trọng số âm, lại cần xem xét phương pháp khác và điều kiện chu trình âm. Ta vẫn nhận ra mẫu “đường đi ngắn nhất”, nhưng lựa chọn thuật toán phải dựa trên thuộc tính cạnh.
+**Condition to revisit:** if each link has a different latency and the goal is minimum total latency, counting edges is no longer equivalent to optimizing cost. With non-negative weights, Dijkstra may be needed instead of BFS; with negative weights, other methods and negative-cycle conditions must be considered. We still recognize the “shortest path” pattern, but algorithm selection must follow edge properties.
 
-## 7. Một số mẫu thuật toán thường gặp
+## 7. Common Algorithmic Patterns
 
-Bảng dưới đây là **gợi ý để đặt giả thuyết**, không phải công thức tự động quyết định lời giải.
+The table below provides **hypotheses to consider**, not an automatic formula that dictates the solution.
 
-| Dấu hiệu trong đề bài | Mẫu có thể phù hợp | Điều kiện phải kiểm tra |
+| Clue in the Problem Statement | Potentially Suitable Pattern | Conditions to Check |
 |---|---|---|
-| Cần thống kê theo loại hoặc tìm bản ghi trùng khóa | Bảng băm / tập hợp | Định nghĩa khóa, quy tắc bằng nhau, chi phí bộ nhớ |
-| Cần tìm trên dữ liệu đã sắp xếp | Tìm kiếm nhị phân | Thứ tự đã bảo đảm, cách xử lý phần tử trùng |
-| Cần tìm ngưỡng đầu tiên thỏa một điều kiện | Tìm kiếm nhị phân trên đáp án | Điều kiện đúng/sai **đơn điệu** |
-| Cần xét những đoạn liên tiếp khi mở rộng/thu hẹp | Cửa sổ trượt (*sliding window*) | Đại lượng có cập nhật được khi dịch biên? Có cần giả định số không âm? |
-| Cần phối hợp hai đầu dãy | Hai con trỏ (*two pointers*) | Dữ liệu đã sắp xếp hoặc có quy luật loại trừ lựa chọn? |
-| Cần tìm ít bước nhất giữa các trạng thái | BFS | Mỗi chuyển tiếp có cùng chi phí? |
-| Cần khám phá tất cả thành phần liên thông | DFS hoặc BFS | Định nghĩa cạnh, hướng kết nối, cách đánh dấu đã thăm |
-| Bài toán tối ưu có nhiều bài toán con trùng lặp | Quy hoạch động | Xác định đúng trạng thái, chuyển trạng thái và tính chất bài toán con |
-| Dữ liệu có cấu trúc cha–con phân cấp | Duyệt cây / đệ quy | Trường hợp cơ sở, độ sâu, nguy cơ lặp vô hạn khi có chu trình |
+| Need to group statistics by category or detect duplicate keys | Hash table / set | Key definition, equality rule, memory cost |
+| Need to search in sorted data | Binary search | Ordering guaranteed, how duplicates are handled |
+| Need to find the first threshold satisfying a condition | Binary search on the answer | True/false condition is **monotonic** |
+| Need to inspect contiguous segments while expanding/shrinking | *Sliding window* | Can the metric update as bounds move? Are non-negative numbers assumed? |
+| Need to coordinate both ends of a sequence | *Two pointers* | Is data sorted or is there a rule eliminating choices? |
+| Need the fewest steps between states | BFS | Does every transition have equal cost? |
+| Need to explore all connected components | DFS or BFS | Edge definition, directionality, visited tracking |
+| Optimization problem with overlapping subproblems | Dynamic programming | Correct state, transitions, and subproblem structure |
+| Data has a hierarchical parent–child structure | Tree traversal / recursion | Base case, depth, risk of infinite loops if cycles exist |
 
-Một cách giải có thể kết hợp nhiều mẫu. Chẳng hạn, phân tích nhật ký truy cập có thể **gom nhóm theo người dùng**, **sắp xếp theo thời gian**, rồi dùng **hai con trỏ** để tính số lần truy cập trong một khoảng thời gian di động. Việc phân rã thành các phần nhỏ giúp nhận diện từng mẫu và kết hợp có chủ đích.
+One solution can combine multiple patterns. For instance, access-log analysis can **group by user**, **sort by time**, and then use **two pointers** to count accesses within a moving time window. Decomposing into smaller parts makes it easier to identify individual patterns and combine them deliberately.
 
-## 8. Tái sử dụng cách giải trong hệ thống thực tế
+## 8. Reusing Solutions in Real Systems
 
-Nhận diện mẫu cũng hữu ích bên ngoài các bài tập thuật toán.
+Pattern recognition is also valuable outside algorithmic exercises.
 
-### 8.1. Hệ điều hành: nhiều việc chờ được phục vụ
+### 8.1. Operating systems: many tasks waiting to be served
 
-Một số tác vụ như xử lý yêu cầu, lập lịch công việc hoặc điều phối hàng đợi đều có điểm chung là các **đơn vị công việc** đang chờ tài nguyên. Ta có thể bắt đầu với mẫu hàng đợi:
+Tasks such as request handling, job scheduling, or queue dispatching all share **units of work** waiting for resources. We can start from a queue pattern:
 
-- Công việc mới được thêm vào một cấu trúc chờ.
-- Bộ điều phối chọn công việc theo một chính sách.
-- Công việc được xử lý và trạng thái được cập nhật.
+- New work is added to a waiting structure.
+- A scheduler picks work according to a policy.
+- The work is processed and state is updated.
 
-Tuy nhiên, FIFO, hàng đợi ưu tiên và lập lịch chia thời gian không tương đương. Mẫu chung giúp nhận ra **cấu trúc trạng thái**, còn mục tiêu như công bằng, độ trễ hay ưu tiên quyết định chính sách cụ thể.
+However, FIFO, priority queues, and time-slicing schedulers are not equivalent. The shared pattern identifies the **state structure**, while goals such as fairness, latency, or priority determine the specific policy.
 
-### 8.2. Mạng: nhận diện trạng thái và xử lý lại có kiểm soát
+### 8.2. Networks: recognizing state and controlled retries
 
-Khi gửi thông điệp qua mạng, có thể gặp mẫu **gửi yêu cầu → chờ xác nhận → xử lý hết hạn → thử lại**. Mẫu này liên quan đến timeout và retry.
+When sending messages over a network, we encounter the pattern **send request → wait for acknowledgment → handle timeout → retry**. This pattern involves timeouts and retries.
 
-Nhưng “thử lại” không bảo đảm tác vụ chỉ được thực hiện một lần. Nếu bên nhận đã xử lý nhưng phản hồi bị mất, phía gửi có thể lặp yêu cầu. Muốn tái sử dụng mẫu an toàn trong nghiệp vụ như thanh toán hoặc tạo đơn, có thể cần **khóa idempotency** và quy tắc nhận diện yêu cầu trùng.
+However, “retrying” does not guarantee an action executes only once. If the receiver already processed the request but the response was lost, the sender may repeat the request. To reuse the pattern safely in operations like payments or order creation, **idempotency keys** and duplicate-request detection rules may be needed.
 
-### 8.3. Cơ sở dữ liệu: lọc, nhóm, tổng hợp
+### 8.3. Databases: filter, group, aggregate
 
-Mẫu đếm theo khóa ở phần 4 có thể được thực hiện bằng câu truy vấn:
+The count-by-key pattern from Section 4 can be expressed as a query:
 
 ```sql
 SELECT status, COUNT(*) AS so_luong
@@ -337,119 +337,119 @@ FROM orders
 GROUP BY status;
 ```
 
-Về mục tiêu logic, đây vẫn là nhóm bản ghi theo `status` và đếm mỗi nhóm. Nhưng cơ sở dữ liệu có các chi tiết cần xét như giá trị `NULL`, chỉ mục, kích thước bảng và kế hoạch thực thi. Tái sử dụng **ý tưởng** không có nghĩa chi phí hoặc kết quả biên sẽ giống hoàn toàn với một từ điển trong chương trình.
+Logically, this is still grouping records by `status` and counting each group. Yet databases bring details to examine such as `NULL` values, indexes, table size, and execution plans. Reusing the **idea** does not mean cost or edge behavior will match an in-memory dictionary identically.
 
-Ba ngữ cảnh này cho thấy cùng một tư duy: tìm phần ổn định của cấu trúc xử lý, rồi lựa chọn cơ chế phù hợp với ràng buộc của hệ thống.
+These three contexts illustrate the same mindset: find the stable part of the processing structure, then choose mechanisms matching system constraints.
 
-## 9. Quy trình nhận diện và tái sử dụng mẫu
+## 9. A Workflow for Recognizing and Reusing Patterns
 
-Khi gặp một bài toán mới, hãy thực hiện lần lượt:
+When facing a new problem, go step by step:
 
-1. **Xác định mục tiêu chính xác.** Viết rõ đầu vào, đầu ra và tiêu chí đúng. “Nhanh nhất” có thể là ít bước, ít thời gian hay ít tài nguyên; những mục tiêu này khác nhau.
-2. **Tạo vài ví dụ nhỏ.** Bao gồm trường hợp điển hình và trường hợp biên: rỗng, trùng lặp, đã sắp xếp, lệch thứ tự hoặc giá trị lớn.
-3. **Tìm hành động hoặc quan hệ lặp lại.** Có phải đang đếm theo khóa, thu hẹp một khoảng, duyệt các kết nối hay ghi nhớ kết quả bài toán con?
-4. **Phát biểu mẫu theo dạng trừu tượng.** Ví dụ: “Tìm giá trị nguyên nhỏ nhất làm cho hàm điều kiện đơn điệu chuyển sang đúng.”
-5. **Đối chiếu các giả định.** Kiểm tra thứ tự, miền giá trị, trọng số, tính đơn điệu, giới hạn bộ nhớ và môi trường đồng thời.
-6. **Giải thích vì sao cách giải đúng.** Dùng bất biến, lập luận phản chứng hoặc phân tích trường hợp. Nếu không giải thích được, chưa nên tái sử dụng mù quáng.
-7. **Điều chỉnh phần đặc thù.** Có thể thay bộ trích khóa, cách sinh hàng xóm, điều kiện hợp lệ hoặc cách khôi phục kết quả, trong khi giữ phần lõi.
-8. **Kiểm thử bằng phản ví dụ.** Tìm đầu vào làm giả định bị phá vỡ; so sánh với lời giải đơn giản trên bộ dữ liệu nhỏ khi có thể.
-9. **Đánh giá chi phí.** Xem `n`, miền giá trị và bộ nhớ có khiến giải pháp phù hợp hay không; đo thực tế khi cần.
+1. **Define the exact goal.** Write down inputs, outputs, and correctness criteria. “Fastest” could mean fewest steps, least time, or least resources; these goals differ.
+2. **Create a few small examples.** Include typical cases and edge cases: empty, duplicate, sorted, out of order, or large values.
+3. **Look for repeated actions or relationships.** Are we counting by key, narrowing an interval, traversing connections, or caching subproblem results?
+4. **State the pattern abstractly.** For example: “Find the smallest integer where a monotonic predicate switches to true.”
+5. **Check assumptions.** Verify order, value domain, weights, monotonicity, memory limits, and concurrency environment.
+6. **Explain why the solution works.** Use invariants, proof by contradiction, or case analysis. If you cannot explain it, do not reuse blindly.
+7. **Adapt the specific parts.** You may swap the key extractor, neighbor generator, validity check, or result reconstruction while keeping the core intact.
+8. **Test with counterexamples.** Search for inputs that break assumptions; compare against a simple brute-force solution on small datasets when possible.
+9. **Evaluate cost.** Check whether `n`, value range, and memory make the solution viable; benchmark when needed.
 
-Có thể mô tả quy trình bằng một chuỗi quyết định:
+The workflow can be illustrated as a decision chain:
 
 ```text
-Bài toán mới
+New problem
     ↓
-Mô tả đầu vào / đầu ra / ràng buộc
+Describe inputs / outputs / constraints
     ↓
-Nhận ra cấu trúc giống bài toán đã biết?
-    ├─ Chưa → Phân rã, thử ví dụ nhỏ, tìm quan hệ lặp lại
-    └─ Có
+Recognize a structure like a known problem?
+    ├─ Not yet → Decompose, try small examples, look for recurring relationships
+    └─ Yes
          ↓
-    Các giả định cốt lõi còn đúng?
-         ├─ Không → Điều chỉnh mẫu hoặc chọn thuật toán khác
-         └─ Có
+    Do the core assumptions still hold?
+         ├─ No → Adapt the pattern or choose a different algorithm
+         └─ Yes
               ↓
-         Áp dụng + kiểm chứng tính đúng đắn
+         Apply + verify correctness
               ↓
-         Kiểm thử biên + đánh giá độ phức tạp
+         Test edge cases + evaluate complexity
 ```
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-**1. Nhầm cùng dữ liệu với cùng mục tiêu.** Cùng một mảng số có thể chứa bài toán tìm kiếm, xếp hạng, tối ưu hay đếm; tên kiểu dữ liệu không quyết định thuật toán.
+**1. Confusing same data with same goal.** The same array of numbers can host a search, ranking, optimization, or counting problem; the data type name does not decide the algorithm.
 
-**2. Áp dụng mẫu mà không kiểm tra điều kiện.** Hai con trỏ dựa trên thứ tự có thể sai nếu dãy chưa sắp xếp. BFS có thể tìm ít cạnh nhất nhưng không tìm tổng chi phí nhỏ nhất trên đồ thị có trọng số khác nhau.
+**2. Applying a pattern without checking conditions.** Two pointers relying on order will fail on an unsorted sequence. BFS finds the fewest edges, not the minimum total cost on a graph with varying edge weights.
 
-**3. Phát hiện mẫu từ quá ít ví dụ.** Một quy luật đúng với 3 trường hợp đầu chưa chắc đúng với mọi dữ liệu. Cần chủ động tìm trường hợp phản bác giả thuyết.
+**3. Inferring a pattern from too few examples.** A rule that holds for the first 3 cases may not hold for all inputs. Actively look for inputs that refute your hypothesis.
 
-**4. Trừu tượng hóa mất thông tin cần thiết.** Nếu chỉ giữ “mã người dùng” mà bỏ thời gian, ta không thể phân biệt một lần đăng nhập hợp lệ và hai lượt trong hai phiên khác nhau nếu nghiệp vụ cần điều đó.
+**4. Abstracting away necessary information.** Keeping only “user ID” while dropping timestamps makes it impossible to distinguish one valid login from two sessions at different times if the domain requires it.
 
-**5. Tái sử dụng mã nhưng quên điều kiện hệ thống.** Dữ liệu liên tục, phân tán hoặc cập nhật đồng thời có thể làm thay đổi tính đúng đắn, yêu cầu đồng bộ và chi phí lưu trữ.
+**5. Reusing code while forgetting system conditions.** Streaming, distributed, or concurrently updated data can alter correctness, synchronization needs, and storage costs.
 
-**6. Tối ưu trước khi biết bài toán thực sự cần gì.** Một lời giải trực tiếp `O(n²)` đôi khi đủ cho vài chục phần tử và dễ xác minh; một giải pháp phức tạp hơn chỉ đáng chọn khi giới hạn đầu vào hoặc yêu cầu vận hành thực sự đòi hỏi.
+**6. Optimizing before knowing what the problem actually needs.** A direct `O(n²)` solution is sometimes enough for a few dozen elements and easy to verify; a more complex solution is only worth choosing when input limits or operational requirements truly demand it.
 
-## 11. Bài luyện tập tự kiểm tra
+## 11. Self-Check Practice Exercises
 
-### Bài 1 — Thống kê lượt xem
+### Exercise 1 — View statistics
 
-Một dịch vụ lưu các bản ghi `(user_id, lesson_id, time)`. Hãy thống kê **số người dùng phân biệt** của từng bài học.
+A service stores records `(user_id, lesson_id, time)`. Count the **number of distinct users** for each lesson.
 
-**Câu hỏi:** Có thể dùng nguyên hàm `dem_theo_khoa` ở phần 4 không? Cần thay đổi gì?
+**Question:** Can you use `dem_theo_khoa` from Section 4 unchanged? What must change?
 
 <details>
-<summary>Gợi ý và hướng giải</summary>
+<summary>Hints and solution approach</summary>
 
-Không thể chỉ đếm mọi bản ghi, vì một người dùng có thể xem cùng bài nhiều lần. Với mỗi `lesson_id`, duy trì một tập hợp các `user_id` đã thấy, sau đó lấy kích thước tập hợp. Mẫu vẫn là gom theo khóa, nhưng phép tổng hợp của từng nhóm chuyển từ “tăng bộ đếm” sang “thêm vào tập hợp”. Với bảng băm và tập hợp, thời gian trung bình tuyến tính theo số bản ghi, bộ nhớ phụ phụ thuộc số cặp người dùng–bài học phân biệt.
+You cannot just count every record, because a single user can view the same lesson multiple times. For each `lesson_id`, maintain a set of seen `user_id` values, then take the set size. The pattern is still grouping by key, but the per-group aggregation changes from “increment counter” to “add to set.” With hash maps and sets, average time is linear in the number of records, and extra memory depends on the number of distinct user–lesson pairs.
 
 </details>
 
-### Bài 2 — Chọn cấu trúc duyệt
+### Exercise 2 — Choosing a traversal structure
 
-Có sơ đồ các phòng, mỗi cánh cửa đi qua tốn một bước. Cần tìm ít bước nhất từ phòng A đến B. Sau đó đề bài đổi: mỗi cửa có thời gian đi qua khác nhau nhưng không âm.
+There is a map of rooms where passing through each door takes one step. We need the fewest steps from room A to room B. Later the problem changes: each door has a different, non-negative traversal time.
 
-**Câu hỏi:** Phần nào của mẫu giữ nguyên, phần nào phải đổi?
+**Question:** Which part of the pattern stays the same, and which part must change?
 
 <details>
-<summary>Gợi ý và hướng giải</summary>
+<summary>Hints and solution approach</summary>
 
-Cả hai đều mô hình được bằng đồ thị với phòng là đỉnh và cửa là cạnh. Trường hợp số bước tối thiểu phù hợp với BFS trên đồ thị không trọng số. Khi cần thời gian tối thiểu với chi phí cạnh không âm, vẫn là bài toán đường đi ngắn nhất nhưng thường sử dụng Dijkstra. Phải đổi cách chọn đỉnh tiếp theo và cập nhật chi phí.
+Both can be modeled as graphs with rooms as vertices and doors as edges. The minimum-steps case suits BFS on an unweighted graph. When minimizing total time with non-negative edge costs, it is still a shortest-path problem, but typically uses Dijkstra. You must change how the next vertex is selected and how costs are updated.
 
 </details>
 
-### Bài 3 — Nhận diện tính đơn điệu
+### Exercise 3 — Recognizing monotonicity
 
-Với một dãy số nguyên dương và một ngưỡng `T`, cần tìm độ dài nhỏ nhất của đoạn liên tiếp có tổng ít nhất `T`.
+Given a sequence of positive integers and a threshold `T`, find the minimum length of a contiguous subarray whose sum is at least `T`.
 
-**Câu hỏi:** Nên cân nhắc mẫu nào? Vì sao tính “nguyên dương” quan trọng?
+**Question:** Which pattern should be considered? Why does “positive integers” matter?
 
 <details>
-<summary>Gợi ý và hướng giải</summary>
+<summary>Hints and solution approach</summary>
 
-Cửa sổ trượt với hai con trỏ là một lựa chọn phù hợp. Khi mở rộng biên phải, tổng không giảm; khi thu hẹp biên trái, tổng không tăng. Nhờ vậy có thể duy trì cửa sổ và tìm đáp án trong thời gian `O(n)`. Nếu cho phép số âm, tính chất này không còn, nên cách co/giãn cửa sổ đơn giản có thể bỏ sót đáp án; cần xem xét phương pháp khác.
+A sliding window with two pointers is a good candidate. Expanding the right boundary does not decrease the sum; shrinking the left boundary does not increase it. This allows maintaining the window and finding the answer in `O(n)` time. If negative numbers are allowed, this property breaks, so simple window expansion/contraction can miss the answer; other methods must be considered.
 
 </details>
 
-### Bài 4 — Tìm phản ví dụ
+### Exercise 4 — Finding a counterexample
 
-Một nhóm đề xuất dùng tìm kiếm nhị phân để tìm “số nhân viên tối ưu” vì “càng nhiều người thì công việc chắc chắn luôn hoàn tất nhanh hơn”.
+A team proposes using binary search to find the “optimal number of employees” because “more people always finish the work faster.”
 
-**Câu hỏi:** Kết luận đó đã đủ cơ sở chưa?
+**Question:** Is that conclusion well-founded?
 
 <details>
-<summary>Gợi ý và hướng giải</summary>
+<summary>Hints and solution approach</summary>
 
-Chưa. Cần xác định chính xác hàm mục tiêu, miền giá trị và điều kiện khả thi. Trong một mô hình phân chia công việc lý tưởng, số nhân viên nhiều hơn có thể không làm xấu đi thời gian. Nhưng chi phí phối hợp, giới hạn tài nguyên hoặc xung đột truy cập có thể khiến thời gian thực tế không đơn điệu. Chỉ áp dụng tìm kiếm nhị phân khi đã chứng minh điều kiện cần tìm có dạng đơn điệu trong mô hình đang sử dụng.
+Not yet. You must precisely define the objective function, value domain, and feasibility condition. In an idealized work-splitting model, more employees might never worsen completion time. However, coordination overhead, resource limits, or access contention can make actual time non-monotonic. Apply binary search only after proving the condition is monotonic in the model being used.
 
 </details>
 
-## 12. Ghi nhớ cốt lõi
+## 12. Core Takeaways
 
-Nhận diện mẫu tốt không dừng ở câu “bài này trông giống bài kia”. Nó trả lời được bốn câu hỏi:
+Good pattern recognition does not stop at “this problem looks like that one.” It answers four questions:
 
-1. **Giống ở đâu?** — Cấu trúc dữ liệu, thao tác, quan hệ hay điều kiện nào đang lặp lại?
-2. **Vì sao dùng lại được?** — Bất biến và giả định nào làm cách giải cũ vẫn đúng?
-3. **Phải thay gì?** — Khóa dữ liệu, quy tắc cập nhật, cấu trúc lưu trữ, điều kiện dừng hay môi trường thực thi?
-4. **Kiểm chứng thế nào?** — Có phản ví dụ, trường hợp biên, lập luận đúng đắn và giới hạn hiệu năng nào?
+1. **Where is it similar?** — Which data structure, operation, relationship, or condition is repeating?
+2. **Why is it reusable?** — Which invariants and assumptions keep the old solution valid?
+3. **What must change?** — Data key, update rule, storage structure, stopping condition, or execution environment?
+4. **How do we verify it?** — What counterexamples, edge cases, correctness arguments, and performance limits apply?
 
-Khi trả lời rõ bốn câu hỏi ấy, bạn sẽ dần hình thành một **kho mẫu giải quyết vấn đề**: mỗi bài toán mới giúp hiểu sâu hơn các mẫu cũ, đồng thời bổ sung những điều kiện và ngoại lệ chưa từng gặp. Đây là cầu nối quan trọng từ tư duy tính toán sang thiết kế thuật toán và xây dựng phần mềm thực tế.
+When you answer these four questions clearly, you gradually build a **problem-solving pattern library**: each new problem deepens your grasp of old patterns while adding conditions and exceptions you had not encountered before. This is an important bridge from computational thinking to algorithm design and real-world software engineering.

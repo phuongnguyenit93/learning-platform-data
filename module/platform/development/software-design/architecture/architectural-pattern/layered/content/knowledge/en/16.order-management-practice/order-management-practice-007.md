@@ -1,37 +1,37 @@
-# Thiết kế chống gửi yêu cầu lặp và thông báo sau giao dịch
+# Designing Idempotency Against Duplicate Requests and Post-Transaction Notifications
 
-*Chương: Thực hành hệ thống đơn hàng*
+*Chapter: Order Management Practice*
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, có mục tiêu **Học tổ chức phần mềm theo kiến trúc phân tầng**. Trong một hệ thống đơn hàng, client có thể gửi lại yêu cầu vì timeout, mất kết nối, người dùng nhấn nút nhiều lần hoặc proxy tự retry. Nếu mỗi lần nhận request đều tạo đơn hàng mới và gửi thông báo mới, một ý định mua hàng có thể tạo ra nhiều tác dụng phụ.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, aimed at **Learning to organize software using a layered architecture**. In an order system, clients may resend requests due to timeouts, dropped connections, users double-clicking buttons, or proxy retries. If every received request creates a new order and sends a new notification, a single purchase intent can produce multiple side effects.
 
-Thiết kế cần giải quyết hai vấn đề liên quan nhưng khác nhau:
+The design must solve two related yet distinct problems:
 
-- **Chống xử lý lặp:** cùng một ý định nghiệp vụ được gửi lại nhiều lần nhưng chỉ tạo ra một kết quả nghiệp vụ.
-- **Thông báo sau giao dịch:** email, webhook hoặc message chỉ được phát sau khi thay đổi dữ liệu đã commit, đồng thời có cơ chế phục hồi nếu ứng dụng dừng giữa chừng.
+- **Duplicate-processing protection:** the same business intent sent multiple times produces only a single business outcome.
+- **Post-transaction notifications:** emails, webhooks, or messages are dispatched only after data changes have committed, with recovery if the application stops mid-way.
 
-Trong kiến trúc phân tầng, controller nhận hợp đồng HTTP; application service điều phối ca sử dụng; mô hình nghiệp vụ bảo vệ quy tắc đơn hàng; repository và outbox adapter lưu trạng thái. Việc chống lặp và phát thông báo cần được thiết kế xuyên các ranh giới này, với database làm nơi bảo vệ tính duy nhất và transaction làm ranh giới nhất quán cục bộ.
+In a layered architecture, the controller accepts the HTTP contract; the application service orchestrates the use case; the domain model enforces order rules; and repository and outbox adapters persist state. Deduplication and notification delivery must be designed across these boundaries, using the database to enforce uniqueness and transactions as the local consistency boundary.
 
-## 1. Vì sao request có thể được gửi nhiều lần?
+## 1. Why can a request be sent multiple times?
 
-HTTP request và response đi qua mạng không tạo thành một giao dịch nguyên tử giữa client và server. Server có thể đã xử lý và commit đơn hàng, nhưng response bị mất trên đường về. Client chỉ thấy timeout nên không biết đơn hàng đã được tạo hay chưa.
+An HTTP request and response over a network do not form an atomic transaction between client and server. The server may process and commit an order while the response gets lost on the way back. The client sees only a timeout and cannot tell whether the order was created.
 
-Các tình huống phổ biến:
+Common scenarios:
 
-- Người dùng nhấn nút “Đặt hàng” hai lần vì giao diện phản hồi chậm.
-- Ứng dụng di động gửi lại request khi chuyển từ Wi-Fi sang mạng di động.
-- API gateway hoặc HTTP client retry khi gặp lỗi kết nối tạm thời.
-- Server commit thành công nhưng kết nối bị đóng trước khi client nhận response.
-- Worker xử lý message lại vì broker giao message ít nhất một lần hoặc consumer không kịp xác nhận.
+- A user clicks the "Place Order" button twice because the UI responds slowly.
+- A mobile app resends a request while switching from Wi-Fi to cellular data.
+- An API gateway or HTTP client retries on transient connection errors.
+- The server commits successfully, but the connection drops before the client receives the response.
+- A worker reprocesses a message because the broker delivers at-least-once or the consumer fails to acknowledge in time.
 
-Không phải mọi request giống nhau đều là request trùng. Hai lần đặt cùng một sản phẩm có thể là hai ý định mua hàng khác nhau. Hệ thống cần một định danh cho **ý định cụ thể** để phân biệt retry của cùng thao tác với một thao tác mới.
+Not every identical request is a duplicate. Placing two orders for the same product can represent two separate purchase intents. The system needs an identifier for a **specific intent** to distinguish retries of the same operation from a new operation.
 
-## 2. Idempotency là gì?
+## 2. What is idempotency?
 
-Một thao tác có tính idempotent khi thực hiện lặp lại với cùng ý định và cùng dữ liệu không làm thay đổi kết quả nghiệp vụ sau lần đầu. Ví dụ, yêu cầu “đặt đơn với khóa K” khi được gửi lại nhiều lần chỉ nên tạo một đơn hàng và trả lại kết quả của lần xử lý đầu tiên.
+An operation is idempotent when repeating it with the same intent and same data does not alter the business outcome after the first execution. For instance, a request to "place an order with key K" sent multiple times should create only one order and return the outcome of the first execution.
 
-Idempotency không có nghĩa mọi request có payload giống nhau đều phải gộp thành một. Hai đơn hàng giống hệt nhau có thể là hai giao dịch hợp lệ. Vì vậy, API ghi dữ liệu thường dùng **Idempotency-Key** do client tạo cho một ý định cụ thể.
+Idempotency does not mean every request with an identical payload must be collapsed into one. Two identical orders can be two valid transactions. Therefore, write APIs commonly use a client-generated **Idempotency-Key** representing a specific intent.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /api/orders
@@ -39,46 +39,46 @@ Idempotency-Key: 8d1b2f4c-...
 Content-Type: application/json
 ~~~
 
-Client phải giữ nguyên key khi retry cùng thao tác. Khi người dùng bắt đầu một ý định đặt hàng mới, client tạo key mới. Nếu client tạo key mới cho mỗi lần retry, server không thể nhận ra các request đó thuộc cùng một ý định.
+The client must reuse the same key when retrying the same operation. When the user initiates a new order intent, the client generates a new key. If the client generates a fresh key on every retry, the server cannot recognize that those requests belong to the same intent.
 
-Idempotency key nên có phạm vi rõ, thường gắn với:
+Idempotency keys should have an explicit scope, typically tied to:
 
-- Người dùng hoặc tenant đã xác thực.
-- Tên thao tác/API hoặc loại nghiệp vụ.
-- Giá trị key do client cung cấp.
+- The authenticated user or tenant.
+- The operation/API name or business action type.
+- The key value supplied by the client.
 
-Không nên dùng key toàn cục mà không có phạm vi, vì hai client khác nhau có thể vô tình chọn cùng giá trị.
+Do not use an unscoped global key, because two different clients might accidentally pick the same value.
 
-## 3. Phân biệt idempotency key với kiểm tra trùng dữ liệu
+## 3. Distinguish idempotency keys from duplicate-data checks
 
-Hai cơ chế này bảo vệ hai ý nghĩa khác nhau:
+These mechanisms protect different invariants:
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question answered | Example |
 |---|---|---|
-| Idempotency key | Đây có phải retry của cùng một ý định đã gửi trước đó không? | Client gửi lại request tạo đơn với cùng key |
-| Ràng buộc nghiệp vụ duy nhất | Dữ liệu này có được phép tồn tại nhiều lần không? | Một mã đơn hàng hoặc mã tham chiếu thanh toán chỉ được dùng một lần |
-| Debounce ở giao diện | Có thể hạn chế thao tác nhấn lặp trong một khoảng thời gian không? | Vô hiệu hóa nút trong lúc gửi request |
+| Idempotency key | Is this a retry of the same previously submitted intent? | Client resends order creation request with the same key |
+| Unique business constraint | Is this data allowed to exist multiple times? | An order number or payment reference may be used only once |
+| UI debounce | Can repeated clicks within a short window be throttled? | Disabling the submit button while a request is in flight |
 
-Debounce giúp cải thiện trải nghiệm, nhưng không bảo vệ server trước retry từ mạng hoặc request đồng thời. Kiểm tra “đã có đơn giống payload chưa” cũng không thay thế idempotency key vì hai ý định khác nhau có thể có dữ liệu giống nhau.
+Debouncing improves UX, yet it does not protect the server against network retries or concurrent requests. Checking "does an order with a similar payload already exist?" also cannot replace an idempotency key, because two separate intents can have identical payloads.
 
-Nên kết hợp các lớp bảo vệ phù hợp: giao diện tránh thao tác vô ý, API nhận idempotency key, database đặt unique constraint cho key trong phạm vi của nó, và nghiệp vụ có constraint riêng cho các định danh phải duy nhất.
+Combine appropriate layers of protection: UI prevents accidental clicks, API accepts an idempotency key, database enforces a unique constraint on the scoped key, and domain rules enforce separate constraints on identifiers that must be unique.
 
-## 4. Lưu idempotency record một cách bền vững
+## 4. Persist idempotency records durably
 
-Một bảng idempotency có thể lưu:
+An idempotency table can store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `caller_id` hoặc `tenant_id` | Phạm vi của caller đã xác thực |
-| `operation` | Phân biệt thao tác, ví dụ `CREATE_ORDER` |
-| `idempotency_key` | Khóa do client gửi |
-| `request_hash` | Dấu vân tay của dữ liệu yêu cầu đã chuẩn hóa |
-| `state` | `IN_PROGRESS`, `COMPLETED` hoặc trạng thái xử lý cần thiết |
-| `response_status` | HTTP status của kết quả đã hoàn tất |
-| `response_body` | Kết quả có thể phát lại cho retry |
-| `created_at`, `expires_at` | Thời điểm tạo và thời hạn lưu |
+| `caller_id` or `tenant_id` | Authenticated caller scope |
+| `operation` | Distinguish operations, e.g., `CREATE_ORDER` |
+| `idempotency_key` | Client-supplied key |
+| `request_hash` | Fingerprint of normalized request data |
+| `state` | `IN_PROGRESS`, `COMPLETED`, or required processing state |
+| `response_status` | HTTP status of the completed outcome |
+| `response_body` | Result replayable on retries |
+| `created_at`, `expires_at` | Creation timestamp and retention expiry |
 
-Database cần bảo vệ tính duy nhất bằng ràng buộc:
+The database must enforce uniqueness via a constraint:
 
 ~~~sql
 create table idempotency_record (
@@ -97,13 +97,13 @@ create table idempotency_record (
 );
 ~~~
 
-Ràng buộc unique ở database là lớp bảo vệ cuối cùng trước hai request đến đồng thời. Một đoạn code kiểu “đọc xem key đã tồn tại chưa, nếu chưa thì insert” mà không có unique constraint vẫn có race condition: cả hai request có thể cùng đọc thấy chưa tồn tại rồi cùng tạo đơn.
+A database unique constraint is the final safeguard against two concurrent requests arriving simultaneously. A "check if key exists, then insert if absent" pattern without a unique constraint still suffers from a race condition: both requests can read that the key does not exist and both create orders.
 
-`request_hash` giúp phát hiện việc dùng lại một key cho payload khác. Hash nên được tính từ command đã chuẩn hóa theo quy tắc API, không nên hash trực tiếp chuỗi JSON thô nếu thứ tự field, khoảng trắng hoặc cách biểu diễn tương đương có thể khác nhau. Có thể dùng SHA-256 trên biểu diễn canonical của dữ liệu có ý nghĩa đối với thao tác.
+`request_hash` detects key reuse with a different payload. The hash should be computed from a command normalized per API rules, rather than hashing raw JSON strings directly where field order, whitespace, or equivalent representations may vary. You can use SHA-256 over a canonical representation of the operation's meaningful data.
 
-## 5. Luồng xử lý request có idempotency
+## 5. Processing flow for an idempotent request
 
-Một luồng đồng bộ điển hình:
+A typical synchronous flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -115,56 +115,56 @@ sequenceDiagram
     C->>API: POST + Idempotency-Key K
     API->>A: command + caller + K
     A->>DB: INSERT idempotency record (unique)
-    A->>DB: Tạo Order + ghi Outbox
-    A->>DB: Lưu response vào idempotency record
+    A->>DB: Create Order + write Outbox
+    A->>DB: Save response into idempotency record
     A->>DB: COMMIT
-    DB-->>A: Commit thành công
-    A-->>API: Kết quả đã lưu
+    DB-->>A: Commit succeeded
+    A-->>API: Saved result
     API-->>C: Response
 
-    C->>API: Retry cùng key K
+    C->>API: Retry with same key K
     API->>A: command + caller + K
-    A->>DB: Đọc record theo phạm vi và key
-    DB-->>A: COMPLETED + response đã lưu
-    A-->>API: Phát lại kết quả
-    API-->>C: Cùng kết quả nghiệp vụ
+    A->>DB: Read record by scope and key
+    DB-->>A: COMPLETED + saved response
+    A-->>API: Replay result
+    API-->>C: Same business result
 ~~~
 
-Các bước quan trọng:
+Key steps:
 
-1. Xác thực caller và kiểm tra request ở tầng trình bày.
-2. Xác định phạm vi key từ caller, operation và header.
-3. Tính fingerprint từ command đã chuẩn hóa.
-4. Thử tạo idempotency record với unique constraint.
-5. Trong cùng transaction, thực hiện thay đổi nghiệp vụ, ghi outbox và lưu kết quả phản hồi.
-6. Commit tất cả thay đổi local cùng nhau.
-7. Nếu request lặp đến sau, đọc record và phát lại kết quả đã lưu thay vì thực hiện lại ca sử dụng.
+1. Authenticate caller and validate the request in the presentation layer.
+2. Derive key scope from caller, operation, and header.
+3. Compute a fingerprint from the normalized command.
+4. Attempt to insert the idempotency record protected by the unique constraint.
+5. In the same transaction, apply business changes, write the outbox record, and store the response payload.
+6. Commit all local changes together.
+7. When a duplicate request arrives later, read the record and replay the stored result instead of re-executing the use case.
 
-Với luồng đồng bộ ngắn, có thể tạo record, xử lý nghiệp vụ và đánh dấu `COMPLETED` trong cùng transaction. Record chưa commit không hiển thị cho transaction khác. Request đồng thời dùng cùng key có thể phải chờ unique index hoặc nhận lỗi xung đột sau khi transaction đầu commit. Nếu transaction đầu rollback, request còn lại có thể trở thành request thực hiện thao tác.
+For short synchronous flows, the record can be created, business work performed, and marked `COMPLETED` in a single transaction. Uncommitted records are not visible to other transactions. A concurrent request using the same key may wait on the unique index or receive a conflict error after the first transaction commits. If the first transaction rolls back, the other request can proceed as the request that executes the operation.
 
-Vì record và đơn hàng được commit cùng nhau, không tồn tại trạng thái “đã đánh dấu hoàn tất nhưng đơn hàng chưa được tạo” trong cùng database transaction, miễn là mọi thao tác đó thực sự dùng chung transaction manager và database.
+Because the record and the order commit together, there is no state where "marked completed while order was never created" within the same database transaction, provided all those operations genuinely share the same transaction manager and database.
 
-## 6. Xử lý cùng key nhưng payload khác
+## 6. Handling the same key with a different payload
 
-Cùng một key phải đại diện cho cùng một ý định và cùng dữ liệu có ý nghĩa. Nếu key K đã được dùng để đặt đơn với 2 sản phẩm, một request khác dùng lại K nhưng gửi 5 sản phẩm cần bị từ chối.
+The same key must represent the same intent and the same meaningful data. If key K was used to place an order with 2 items, another request reusing K with 5 items must be rejected.
 
-Quy tắc xử lý thường là:
+Typical handling rules:
 
-| Trạng thái record | Fingerprint | Hành vi |
+| Record state | Fingerprint | Behavior |
 |---|---|---|
-| Chưa có | Bất kỳ hợp lệ | Tiếp nhận xử lý mới |
-| `COMPLETED` | Trùng | Phát lại status/body đã lưu |
-| `COMPLETED` | Khác | Từ chối, thường dùng `409 Conflict` |
-| `IN_PROGRESS` | Trùng | Trả trạng thái đang xử lý, hoặc hướng dẫn polling/retry |
-| `IN_PROGRESS` | Khác | Từ chối vì key đang gắn với request khác |
+| Not found | Any valid | Accept new processing |
+| `COMPLETED` | Match | Replay stored status/body |
+| `COMPLETED` | Mismatch | Reject, typically with `409 Conflict` |
+| `IN_PROGRESS` | Match | Return in-progress status, or polling/retry guidance |
+| `IN_PROGRESS` | Mismatch | Reject because key is bound to a different request |
 
-Không nên chỉ trả lại response cũ khi payload mới khác fingerprint. Điều đó có thể khiến client tưởng yêu cầu mới đã được xử lý trong khi server thực chất đang trả kết quả của một thao tác khác.
+Never return the old response when a new payload has a different fingerprint. Doing so can trick the client into believing the new request was processed while the server actually returned the result of a different operation.
 
-Nếu API lưu response để phát lại, cần xác định những phần nào thuộc hợp đồng ổn định: HTTP status, body và các header quan trọng như `Location`. Không nhất thiết lưu mọi header truyền tải. Không lưu token, thông tin xác thực hoặc dữ liệu nhạy cảm vào response record nếu không cần thiết; áp dụng chính sách mã hóa, quyền truy cập và thời hạn lưu phù hợp.
+When the API stores responses for replay, decide which parts belong to the stable contract: HTTP status, body, and key headers such as `Location`. You do not necessarily need to store every transport header. Avoid storing tokens, credentials, or sensitive data inside response records if unnecessary; apply appropriate encryption, access control, and retention policies.
 
-## 7. Java/Spring: đặt ranh giới transaction đúng
+## 7. Java/Spring: placing transaction boundaries correctly
 
-Controller chỉ nhận key và chuyển request thành command:
+The controller simply reads the key and turns the request into a command:
 
 ~~~java
 @RestController
@@ -193,7 +193,7 @@ public class OrderController {
 }
 ~~~
 
-Facade không mở transaction. Nó gọi một bean khác có phương thức transaction để exception từ commit có thể được xử lý sau khi proxy kết thúc transaction:
+The facade does not open a transaction. It calls another bean with a transactional method so commit-time exceptions can be handled after the proxy finishes the transaction:
 
 ~~~java
 @Service
@@ -231,7 +231,7 @@ public class PlaceOrderFacade {
 
     private boolean isIdempotencyKeyConstraint(
             DataIntegrityViolationException exception) {
-        // Kiểm tra đúng tên unique constraint của database/driver.
+        // Check exact unique constraint name of the database/driver.
         return ConstraintErrors.isNamed(
                 exception,
                 "uk_idempotency_scope_key"
@@ -240,9 +240,9 @@ public class PlaceOrderFacade {
 }
 ~~~
 
-`ConstraintErrors` là helper minh họa, cần triển khai theo database và driver của dự án. Chỉ chuyển lỗi của đúng unique constraint idempotency thành luồng replay; không được coi mọi `DataIntegrityViolationException` là request trùng vì lỗi đó có thể là vi phạm constraint nghiệp vụ khác.
+`ConstraintErrors` is an illustrative helper that must be implemented for your project's database and driver. Only route violations of the exact idempotency unique constraint to the replay flow; do not treat every `DataIntegrityViolationException` as a duplicate request, since it could reflect a different business constraint violation.
 
-Bean thực hiện transaction:
+The bean executing the transaction:
 
 ~~~java
 @Service
@@ -296,49 +296,49 @@ public class PlaceOrderTransaction {
 }
 ~~~
 
-Đây là cấu trúc minh họa; repository cần thực hiện insert idempotency record và lưu response đúng cách. Với JPA, lỗi unique constraint có thể chỉ xuất hiện khi flush hoặc commit. Vì vậy facade phải bao quanh lời gọi qua Spring proxy và xử lý lỗi sau khi transaction bean kết thúc. Không nên bắt lỗi unique rồi tiếp tục sử dụng transaction đã bị đánh dấu rollback-only.
+This is an illustrative structure; the repository must insert the idempotency record and persist the response properly. With JPA, unique constraint errors may surface only at flush or commit. Thus, the facade must wrap the call across the Spring proxy and handle the error after the transaction bean finishes. Do not catch the unique error and continue using a transaction already marked rollback-only.
 
-`IdempotencyReader.replayOrReject` đọc record trong một transaction/read operation mới, so sánh fingerprint và trả kết quả đã lưu hoặc lỗi xung đột. Nếu request đồng thời đang chờ transaction đầu commit, reader có thể chưa thấy record ngay; cần retry đọc có giới hạn hoặc trả trạng thái đang xử lý tùy thiết kế. Với hệ quản trị và isolation level cụ thể, cần kiểm tra hành vi khi unique conflict và commit cạnh tranh bằng integration test.
+`IdempotencyReader.replayOrReject` reads the record in a new transaction/read operation, compares fingerprints, and returns the saved result or throws a conflict error. If a concurrent request is waiting for the first transaction to commit, the reader may not see the record immediately; perform bounded read retries or return an in-progress status depending on design. Verify behavior under unique conflicts and concurrent commits for your specific DBMS and isolation level via integration tests.
 
-## 8. Khi xử lý kéo dài: trạng thái IN_PROGRESS và lease
+## 8. When processing takes longer: IN_PROGRESS state and leases
 
-Với thao tác chỉ gồm database local và hoàn tất nhanh, một transaction duy nhất có thể tạo record và hoàn tất record cùng lúc. Nhưng nếu quy trình kéo dài qua nhiều bước hoặc gọi hệ thống ngoài, không nên giữ transaction mở trong suốt quy trình.
+For short operations touching only a local database, a single transaction can create and complete the record at once. However, if a workflow spans multiple steps or calls external systems, do not hold a database transaction open throughout the entire process.
 
-Khi đó có thể dùng hai giai đoạn:
+In that case, use a two-phase approach:
 
-1. Transaction ngắn tạo record `IN_PROGRESS`, lưu fingerprint và thông tin công việc cần xử lý; commit.
-2. Worker nhận việc, thực hiện từng bước bằng transaction ngắn và cập nhật record thành `COMPLETED` khi đã có kết quả.
+1. A short transaction creates an `IN_PROGRESS` record, storing the fingerprint and work payload; commit.
+2. A worker picks up the job, performs each step in short transactions, and updates the record to `COMPLETED` once a result is available.
 
-Request lặp với cùng key và fingerprint trong lúc xử lý có thể nhận `202 Accepted` cùng URL tra cứu trạng thái, hoặc `409 Conflict`/`Retry-After` theo hợp đồng API. Key cùng fingerprint không được khởi chạy một công việc thứ hai.
+Duplicate requests with the same key and fingerprint while processing is underway can receive `202 Accepted` with a status lookup URL, or `409 Conflict`/`Retry-After` per API contract. A key with a matching fingerprint must not launch a second concurrent job.
 
-Nếu worker chết giữa chừng, cần lease hoặc cơ chế claim có thời hạn để worker khác có thể tiếp tục sau khi lease hết hạn. Lease nên có owner/token và thời điểm hết hạn; worker cũ cần kiểm tra quyền sở hữu trước khi ghi kết quả để tránh một worker cũ thức dậy và ghi đè tiến trình mới. Việc xử lý phải idempotent ở từng bước có tác dụng phụ.
+If a worker crashes mid-way, a lease or time-bounded claim mechanism is needed so another worker can resume after the lease expires. A lease should carry an owner/token and an expiration timestamp; an old worker must verify ownership before writing results to prevent a stalled worker from waking up and overwriting newer progress. Processing must be idempotent at every step with side effects.
 
-Không nên để record `IN_PROGRESS` tồn tại vô hạn. Cần có timeout, số lần thử, trạng thái thất bại có thể phục hồi, và công cụ vận hành để tra cứu hoặc xử lý thủ công.
+Do not let `IN_PROGRESS` records remain indefinitely. Include timeouts, retry limits, recoverable failure states, and operational tooling to inspect or resolve stuck records manually.
 
-## 9. Vì sao thông báo phải gắn với kết quả commit?
+## 9. Why must notifications be tied to commit outcomes?
 
-Giả sử ứng dụng tạo đơn hàng rồi gửi email xác nhận trước khi transaction database commit. Email có thể đến khách hàng dù transaction sau đó rollback vì lỗi lưu trữ. Người nhận được thông báo về một đơn hàng không tồn tại.
+Suppose the application creates an order and sends a confirmation email before the database transaction commits. The email can reach the customer even if the transaction later rolls back due to a storage error. The recipient receives notification for an order that does not exist.
 
-Nếu gửi email sau commit bằng một lời gọi trực tiếp, một rủi ro khác xuất hiện: database commit thành công, nhưng dịch vụ email không phản hồi hoặc process dừng trước khi gửi. Đơn hàng tồn tại nhưng thông báo chưa được gửi.
+If an email is sent after commit via a direct synchronous call, another risk emerges: the database commits successfully, yet the email service fails to respond or the process crashes before sending. The order exists, but the notification was never sent.
 
-Có thể phân biệt:
+Compare the flow:
 
 ~~~mermaid
 flowchart TD
-    A["Application Service"] --> B["Transaction database"]
-    B --> C["Lưu Order"]
-    B --> D["Lưu ý định phát sự kiện"]
+    A["Application Service"] --> B["Database transaction"]
+    B --> C["Save Order"]
+    B --> D["Save intent to emit event"]
     C --> E["COMMIT"]
     D --> E
-    E --> F["Xử lý sau commit"]
+    E --> F["Post-commit processing"]
     F --> G["Email / Webhook / Message Broker"]
 ~~~
 
-Điểm quan trọng là dữ liệu nghiệp vụ và ý định phát thông báo cần được ghi nhận nhất quán. Cách thực hiện phụ thuộc mức độ tin cậy cần có.
+The key point is that business data and notification intent must be recorded consistently. Implementation depends on the required level of reliability.
 
-## 10. AFTER_COMMIT event: phù hợp cho việc best-effort
+## 10. AFTER_COMMIT events: suited for best-effort tasks
 
-Spring hỗ trợ `@TransactionalEventListener` để lắng nghe event ở giai đoạn transaction cụ thể:
+Spring supports `@TransactionalEventListener` to listen to events at a specific transaction phase:
 
 ~~~java
 @Component
@@ -359,17 +359,17 @@ public class OrderNotificationListener {
 }
 ~~~
 
-Listener `AFTER_COMMIT` chỉ được gọi sau khi transaction đã commit. Nếu transaction rollback, listener không được thực hiện theo luồng thông thường. Điều này tránh gửi thông báo trước khi dữ liệu nghiệp vụ được xác nhận.
+An `AFTER_COMMIT` listener runs only after the transaction has committed. If the transaction rolls back, the listener does not run under normal flow. This prevents sending notifications before business data is confirmed.
 
-Tuy nhiên, event in-process không phải hàng đợi bền vững. Nếu process dừng sau commit nhưng trước khi listener chạy, event có thể mất. Nếu lời gọi email thất bại, transaction đã commit nên không thể rollback đơn hàng chỉ bằng cách ném exception từ listener. Nếu listener chạy đồng bộ, lỗi có thể làm request trả lỗi dù đơn hàng đã được commit; client retry khi đó cần idempotency key để không tạo đơn thứ hai.
+However, in-process events are not a durable queue. If the process stops after commit before the listener runs, the event can be lost. If the email call fails, the transaction has already committed so the order cannot be rolled back simply by throwing an exception from the listener. If the listener runs synchronously, a failure can cause the request to return an error even though the order was committed; client retries then rely on the idempotency key to avoid creating a second order.
 
-Có thể dùng `@Async` cho listener để không chặn request, nhưng việc chạy bất đồng bộ trong bộ nhớ vẫn không bảo đảm phục hồi sau khi process dừng. `AFTER_COMMIT` phù hợp với công việc best-effort hoặc có thể tái tạo, chẳng hạn làm mới cache không quan trọng. Với thông báo bắt buộc phải được gửi hoặc cần retry bền vững, nên cân nhắc Outbox.
+You can annotate the listener with `@Async` to avoid blocking the request, yet in-memory async execution still does not guarantee recovery after a process restart. `AFTER_COMMIT` suits best-effort or reproducible tasks such as non-critical cache invalidation. For required notifications or durable retries, consider an Outbox.
 
-## 11. Transactional Outbox cho thông báo bền vững
+## 11. Transactional Outbox for durable notifications
 
-Transactional Outbox ghi thay đổi nghiệp vụ và bản ghi sự kiện vào cùng database transaction. Một worker riêng đọc outbox và gửi thông báo sau commit.
+Transactional Outbox writes business changes and an event record in the same database transaction. A separate worker reads the outbox and sends notifications after commit.
 
-Ví dụ, transaction tạo đơn lưu cả đơn hàng và event:
+For example, the order creation transaction saves both the order and the event:
 
 ~~~java
 @Transactional
@@ -389,19 +389,19 @@ public PlaceOrderResponse createOrder(CreateOrderCommand command) {
 }
 ~~~
 
-Nếu transaction rollback, cả đơn hàng và outbox record đều rollback. Nếu commit, cả hai cùng tồn tại. Worker có thể gửi thông báo sau đó, kể cả khi ứng dụng web đã kết thúc request.
+If the transaction rolls back, both the order and the outbox record roll back. If it commits, both exist together. A worker can dispatch the notification afterward, even after the web application has finished handling the request.
 
-Một bản ghi outbox thường có:
+An outbox record typically includes:
 
-- `event_id`: định danh duy nhất, ổn định.
-- `event_type`: loại sự kiện nghiệp vụ.
-- `aggregate_id`: định danh đơn hàng hoặc đối tượng liên quan.
-- `payload`: dữ liệu cần cho consumer.
-- `created_at`: thời điểm ghi sự kiện.
-- `status`, `attempt_count`, `next_attempt_at`: trạng thái và lịch retry.
-- `locked_until` hoặc thông tin claim: hỗ trợ nhiều worker xử lý song song.
+- `event_id`: unique, stable identifier.
+- `event_type`: business event type.
+- `aggregate_id`: identifier of the order or related object.
+- `payload`: data required by consumers.
+- `created_at`: timestamp when the event was recorded.
+- `status`, `attempt_count`, `next_attempt_at`: status and retry schedule.
+- `locked_until` or claim metadata: supports multiple workers processing concurrently.
 
-Luồng publisher:
+Publisher flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -409,41 +409,41 @@ sequenceDiagram
     participant DB as Database
     participant N as Notification Provider
 
-    W->>DB: Claim batch trong transaction ngắn
-    DB-->>W: Danh sách event + lease
-    Note over W,DB: Commit transaction claim
-    W->>N: Gửi thông báo (ngoài transaction)
-    N-->>W: Thành công
-    W->>DB: Đánh dấu SENT trong transaction mới
+    W->>DB: Claim batch in short transaction
+    DB-->>W: Event list + lease
+    Note over W,DB: Commit claim transaction
+    W->>N: Send notification (outside transaction)
+    N-->>W: Success
+    W->>DB: Mark SENT in a new transaction
     DB-->>W: Commit
 ~~~
 
-Không nên giữ transaction database mở trong lúc chờ email provider hoặc message broker. Worker nên claim một lô bằng transaction ngắn, commit, gọi mạng bên ngoài transaction, rồi cập nhật kết quả bằng transaction mới. Với nhiều worker, có thể dùng row locking như `FOR UPDATE SKIP LOCKED` nếu database hỗ trợ, hoặc cơ chế claim/lease tương đương.
+Do not hold a database transaction open while waiting on an email provider or message broker. The worker should claim a batch in a short transaction, commit, execute the network call outside any transaction, and then update the result in a new transaction. With multiple workers, use row locking such as `FOR UPDATE SKIP LOCKED` if supported by the database, or an equivalent claim/lease mechanism.
 
-## 12. Outbox không tạo ra exactly-once delivery
+## 12. Outbox does not produce exactly-once delivery
 
-Có một cửa sổ lỗi không thể loại bỏ chỉ bằng outbox:
+There is a failure window that an outbox alone cannot eliminate:
 
-1. Worker gửi email thành công.
-2. Email provider đã nhận yêu cầu.
-3. Worker bị dừng trước khi đánh dấu outbox là `SENT`.
-4. Lease hết hạn, worker khác gửi lại cùng event.
+1. The worker sends the email successfully.
+2. The email provider receives the request.
+3. The worker crashes before marking the outbox record as `SENT`.
+4. The lease expires, and another worker resends the same event.
 
-Kết quả là provider có thể nhận hai lần. Vì vậy, outbox thường cung cấp **at-least-once delivery**: event đã lưu sẽ được thử gửi cho đến khi hoàn tất theo chính sách, nhưng một event có thể được gửi nhiều lần.
+As a result, the provider can receive the request twice. Therefore, an outbox typically provides **at-least-once delivery**: persisted events will be retried until completed per policy, meaning an event can be delivered more than once.
 
-Cần thiết kế consumer và provider theo hướng idempotent:
+Design consumers and providers to be idempotent:
 
-- Dùng `event_id` làm khóa idempotency nếu provider hỗ trợ.
-- Consumer lưu các event đã xử lý với unique constraint trên `event_id`.
-- Ghi nhận kết quả xử lý và thay đổi dữ liệu consumer trong cùng transaction local.
-- Với email provider không hỗ trợ idempotency, lưu notification ledger và đối soát trạng thái gửi; vẫn phải thừa nhận có cửa sổ không chắc chắn nếu provider đã gửi nhưng response bị mất.
-- Có retry với exponential backoff, giới hạn số lần thử và dead-letter/manual review cho lỗi kéo dài.
+- Pass `event_id` as an idempotency key if supported by the provider.
+- Consumers record processed events with a unique constraint on `event_id`.
+- Record processing outcome and consumer data changes within the same local transaction.
+- For email providers lacking idempotency support, maintain a notification ledger and reconcile delivery status; acknowledge that an uncertainty window still exists if the provider sent the message but the response was lost.
+- Apply retries with exponential backoff, attempt limits, and dead-letter/manual review for persistent failures.
 
-Không nên tuyên bố hệ thống gửi email “đúng một lần” chỉ vì có outbox hoặc consumer deduplication. Có thể đạt xử lý hiệu quả một lần ở phạm vi database consumer, nhưng tác dụng phụ ở hệ thống bên ngoài vẫn phụ thuộc hợp đồng và khả năng idempotency của provider.
+Do not claim a system sends emails "exactly once" solely because it has an outbox or consumer deduplication. You can achieve effectively-once processing within a consumer's database, while external side effects remain subject to provider contracts and idempotency support.
 
-## 13. Kết hợp idempotency và outbox để chống gửi trùng
+## 13. Combine idempotency and outbox to prevent duplicate delivery
 
-Idempotency bảo vệ thao tác tạo đơn khỏi request lặp. Outbox bảo vệ ý định thông báo khỏi bị mất giữa commit và gửi. Hai cơ chế nên được nối trong cùng transaction tạo đơn:
+Idempotency protects order creation from duplicate requests. Outbox protects notification intent from being lost between commit and dispatch. Both mechanisms should be joined in the same order creation transaction:
 
 ~~~mermaid
 flowchart TD
@@ -462,66 +462,65 @@ flowchart TD
     J --> K["Notification provider"]
 ~~~
 
-Nếu client retry cùng key, server phát lại response và không tạo order hoặc outbox event mới. Nếu publisher retry event vì không chắc lần gửi trước đã thành công, `event_id` giúp consumer hoặc provider nhận diện cùng một thông báo.
+If the client retries with the same key, the server replays the response without creating a new order or a new outbox event. If the publisher retries an event because it is uncertain whether the previous dispatch succeeded, `event_id` enables the consumer or provider to recognize the same notification.
 
-Cần bảo đảm idempotency record, order và outbox nằm trong cùng transaction manager/database. Nếu lưu idempotency record ở một database khác, hoặc phát event trước commit mà không có cơ chế bền vững, tính nguyên tử cục bộ này không còn được bảo đảm.
+Ensure the idempotency record, order, and outbox share the same transaction manager/database. If idempotency records live in a separate database, or if events are emitted before commit without durability, this local atomicity is no longer guaranteed.
 
-## 14. Xử lý lỗi và retry có chủ đích
+## 14. Handle errors and retries intentionally
 
-Không phải mọi lỗi đều nên retry theo cùng cách:
+Not every error should be retried the same way:
 
-| Tình huống | Cách xử lý gợi ý |
+| Situation | Suggested handling |
 |---|---|
-| Request sai dữ liệu | Trả lỗi validation; không tạo tác dụng phụ |
-| Cùng key, cùng fingerprint, đã hoàn tất | Phát lại kết quả đã lưu |
-| Cùng key, payload khác | Trả lỗi xung đột theo hợp đồng |
-| Cùng key đang xử lý | Trả trạng thái đang xử lý hoặc hướng dẫn retry/poll |
-| Database rollback trước commit | Không có kết quả thành công; client có thể retry cùng key |
-| Timeout khi gọi provider | Kết quả có thể chưa xác định; tra cứu/retry cùng idempotency key |
-| Provider tạm thời không khả dụng | Retry có backoff và giới hạn |
-| Lỗi vĩnh viễn hoặc payload không hợp lệ | Đánh dấu cần xử lý, không retry vô hạn |
+| Invalid request data | Return validation error; create no side effects |
+| Same key, same fingerprint, already completed | Replay stored result |
+| Same key, different payload | Return conflict error per contract |
+| Same key currently in progress | Return in-progress status or retry/poll guidance |
+| Database rollback before commit | No successful result; client may retry with same key |
+| Timeout calling provider | Outcome may be undetermined; query/retry with same idempotency key |
+| Provider temporarily unavailable | Retry with backoff and cap |
+| Permanent error or invalid payload | Flag for intervention; do not retry infinitely |
 
-Retry cần có giới hạn, backoff và jitter để tránh nhiều worker cùng tạo tải đột biến lên một dịch vụ đang gặp sự cố. Các lỗi không thể tự phục hồi cần dead-letter hoặc hàng đợi xử lý thủ công. Log và metric nên có `orderId`, idempotency key đã được che/mã hóa phù hợp, `eventId`, số lần thử và correlation ID để truy vết toàn luồng.
+Retries need caps, backoff, and jitter to avoid multiple workers hammering a struggling service simultaneously. Unrecoverable failures require a dead-letter queue or manual handling queue. Logs and metrics should include `orderId`, an appropriately masked/hashed idempotency key, `eventId`, attempt count, and correlation ID for end-to-end tracing.
 
-## 15. Kiểm thử các tình huống cạnh tranh và lỗi giữa chừng
+## 15. Test concurrency and mid-flight failures
 
-Unit test có thể kiểm tra quy tắc fingerprint và xử lý trạng thái, nhưng cần integration test với database thật hoặc môi trường tương đương để xác minh unique constraint và transaction.
+Unit tests can check fingerprint rules and state handling, yet integration tests against a real database or equivalent engine are required to verify unique constraints and transactions.
 
-Các tình huống nên có:
+Recommended scenarios:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Gửi cùng key hai lần tuần tự | Chỉ một order và một outbox event; response được phát lại |
-| Gửi cùng key đồng thời | Unique constraint ngăn hai transaction tạo hai đơn |
-| Cùng key nhưng payload khác | Request thứ hai bị từ chối |
-| Transaction tạo đơn rollback | Không có order, idempotency completion hoặc outbox event đã commit |
-| Commit thành công nhưng client timeout | Retry cùng key nhận lại kết quả đã lưu |
-| Publisher gửi thành công rồi dừng trước khi đánh dấu SENT | Event có thể được gửi lại; consumer/provider xử lý idempotent |
-| Provider tạm ngừng | Outbox còn lại và được retry theo lịch |
-| Key hết hạn | Hành vi tái sử dụng key tuân theo chính sách retention đã công bố |
+| Send same key twice sequentially | Only one order and one outbox event; response is replayed |
+| Send same key concurrently | Unique constraint prevents two transactions from creating two orders |
+| Same key with different payload | Second request is rejected |
+| Order creation transaction rolls back | No committed order, idempotency completion, or outbox event |
+| Commit succeeds but client times out | Retry with same key returns stored result |
+| Publisher sends successfully then crashes before marking SENT | Event may be resent; consumer/provider handles idempotently |
+| Provider temporarily down | Outbox remains and is retried on schedule |
+| Key expires | Key reuse behavior follows published retention policy |
 
-Khi kiểm thử cạnh tranh, dùng hai transaction hoặc hai request thực sự chạy song song. Một test tuần tự không chứng minh được unique constraint hoạt động đúng trong race condition. Cần xác minh đúng tên constraint được nhận diện để không nhầm lỗi dữ liệu khác thành idempotency conflict.
+When testing concurrency, run two transactions or two requests genuinely in parallel. A sequential test does not prove the unique constraint holds under race conditions. Verify that the exact constraint name is recognized so unrelated data integrity errors are not mistaken for idempotency conflicts.
 
-Cũng cần kiểm tra các tình huống rollback và commit thực tế. Test chỉ mock repository có thể xác nhận facade gọi một phương thức, nhưng không xác nhận transaction boundary, unique index hoặc outbox cùng commit.
+Also test real commit and rollback behavior. Tests that merely mock repositories can verify that a facade invokes a method, but they do not verify transaction boundaries, unique indexes, or outbox co-commits.
 
-## 16. Checklist thiết kế cho API đặt hàng
+## 16. Design checklist for an order placement API
 
-Trước khi phát hành API có tác dụng phụ, hãy rà soát:
+Before releasing an API with side effects, review:
 
-- [ ] Client tạo key ổn định cho một ý định và giữ nguyên key khi retry.
-- [ ] Key được giới hạn theo caller/tenant và operation.
-- [ ] Server chuẩn hóa request và so sánh fingerprint khi key đã tồn tại.
-- [ ] Database có unique constraint cho phạm vi key.
-- [ ] Record idempotency, dữ liệu nghiệp vụ và outbox được commit cùng nhau khi dùng chung database.
-- [ ] Response đã hoàn tất có thể được phát lại nhất quán.
-- [ ] Request đang xử lý có trạng thái, timeout và chính sách polling/retry rõ.
-- [ ] Key có thời hạn lưu phù hợp với thời gian retry và đối soát.
-- [ ] Không gọi email/webhook/message broker trong transaction database.
-- [ ] Thông báo quan trọng dùng outbox hoặc cơ chế durable tương đương.
-- [ ] Publisher có claim/lease, retry, backoff và quan sát lỗi.
-- [ ] Consumer/provider có cơ chế idempotency hoặc deduplication phù hợp.
-- [ ] Không tuyên bố exactly-once cho tác dụng phụ bên ngoài khi chưa có bảo đảm từ provider.
-- [ ] Integration test bao phủ request đồng thời, rollback, timeout và publisher crash.
+- [ ] Client generates a stable key per intent and preserves it across retries.
+- [ ] Key is scoped by caller/tenant and operation.
+- [ ] Server normalizes requests and compares fingerprints when a key already exists.
+- [ ] Database enforces a unique constraint on the scoped key.
+- [ ] Idempotency record, business data, and outbox commit together when sharing a database.
+- [ ] Completed responses can be replayed consistently.
+- [ ] In-progress requests have clear status, timeouts, and polling/retry policies.
+- [ ] Keys have a retention period matching retry and reconciliation windows.
+- [ ] No email/webhook/message broker calls occur inside database transactions.
+- [ ] Critical notifications use an outbox or an equivalent durable mechanism.
+- [ ] Publisher has claim/lease, retry, backoff, and error observability.
+- [ ] Consumers/providers have appropriate idempotency or deduplication mechanisms.
+- [ ] No exactly-once claims are made for external side effects lacking provider guarantees.
+- [ ] Integration tests cover concurrent requests, rollbacks, timeouts, and publisher crashes.
 
-Một thiết kế tốt phân biệt rõ ba điều: client có thể gửi lại cùng ý định; database transaction chỉ bảo đảm tính nguyên tử trong phạm vi resource được quản lý; và thông báo qua mạng cần cơ chế giao nhận, retry, deduplication riêng. Khi idempotency record, đơn hàng và outbox được ghi cùng transaction, ứng dụng có thể trả kết quả ổn định cho request lặp và tiếp tục gửi thông báo sau commit mà không giữ transaction mở trong lúc chờ mạng.
-
+A sound design clearly separates three facts: clients may resend the same intent; database transactions guarantee atomicity only within managed resources; and network notifications need dedicated delivery, retry, and deduplication mechanisms. When the idempotency record, order, and outbox are written in the same transaction, the application can return consistent results for duplicate requests and continue dispatching notifications after commit without holding transactions open across network waits.

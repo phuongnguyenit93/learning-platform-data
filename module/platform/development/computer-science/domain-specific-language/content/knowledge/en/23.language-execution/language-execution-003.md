@@ -1,14 +1,14 @@
-# Biến và phạm vi chạy
+# Variables and Runtime Scope
 
-Khi một DSL được thực thi, các biểu thức và câu lệnh cần một nơi để đọc, lưu và cập nhật giá trị. Biến cung cấp tên để chương trình tham chiếu đến giá trị; phạm vi chạy (runtime scope) xác định tên nào có thể được nhìn thấy tại một vị trí và giá trị đó tồn tại trong bao lâu. Hai khái niệm này là nền tảng của cách interpreter hoặc mã đích được sinh quản lý trạng thái trong quá trình thực thi DSL.
+When a DSL is executed, expressions and statements need a place to read, store, and update values. Variables provide names for programs to reference values; runtime scope determines which names are visible at a given location and how long those values exist. These two concepts form the foundation of how an interpreter or generated target code manages state during DSL execution.
 
-Ví dụ, một rule có thể dùng biến `order`, một biến cục bộ `discount` và một giá trị cấu hình `minimumTotal`. `order` có thể đến từ context của rule engine, `discount` chỉ tồn tại trong lần đánh giá hiện tại, còn `minimumTotal` có thể được khai báo ở cấp module. Nếu không xác định rõ nguồn gốc, phạm vi và vòng đời của các giá trị, cùng một tên có thể bị hiểu khác nhau giữa các lần chạy hoặc giữa các thành phần của chương trình.
+For example, a rule might use the variable `order`, a local variable `discount`, and a configuration value `minimumTotal`. `order` may come from the rule engine's context, `discount` exists only during the current evaluation, and `minimumTotal` may be declared at the module level. Without clearly defining the origin, scope, and lifetime of values, the same name can be interpreted differently across runs or across parts of a program.
 
-## 1. Biến trong DSL là gì?
+## 1. What is a Variable in a DSL?
 
-Biến là một binding (liên kết) giữa một tên và một giá trị hoặc một vị trí lưu trữ có thể chứa giá trị. Khi biểu thức tham chiếu tên biến, runtime tìm binding tương ứng trong môi trường hiện tại rồi lấy giá trị theo quy tắc của DSL.
+A variable is a binding between a name and a value or a storage location that can hold a value. When an expression references a variable name, the runtime looks up the corresponding binding in the current environment and retrieves the value according to the DSL's rules.
 
-Ví dụ:
+Example:
 
 ```text
 let quantity = 3
@@ -16,22 +16,22 @@ let unitPrice = Money(120_000, VND)
 let total = quantity * unitPrice
 ```
 
-Trong ví dụ này, `quantity`, `unitPrice` và `total` là các tên được liên kết với giá trị. Runtime cần biết kiểu và giá trị của từng binding để đánh giá biểu thức tiếp theo.
+In this example, `quantity`, `unitPrice`, and `total` are names bound to values. The runtime needs to know the type and value of each binding to evaluate subsequent expressions.
 
-Biến trong DSL có thể đại diện cho:
+Variables in a DSL can represent:
 
-- Giá trị tạm thời được tính trong một biểu thức hoặc block.
-- Tham số truyền vào hàm, rule hoặc workflow.
-- Dữ liệu của đối tượng miền như `order` hoặc `customer`.
-- Cấu hình hoặc hằng số ở cấp module.
-- Kết quả của một bước trước trong quy trình.
-- Trạng thái được lưu giữa nhiều lần thực thi nếu DSL hỗ trợ persistence.
+- Temporary values computed inside an expression or block.
+- Parameters passed into a function, rule, or workflow.
+- Data of domain objects such as `order` or `customer`.
+- Module-level configuration or constants.
+- The result of a previous step in a process.
+- State persisted across multiple executions if the DSL supports persistence.
 
-### 1.1. Tên biến và binding
+### 1.1. Variable Names and Bindings
 
-Tên là cách chương trình gọi đến một binding. Binding còn có thể chứa thông tin kiểu, quyền đọc/ghi, phạm vi, vị trí khai báo và thời điểm khởi tạo.
+A name is how a program refers to a binding. A binding can also hold type information, read/write permissions, scope, declaration location, and initialization status.
 
-Có thể mô hình hóa đơn giản:
+This can be modeled simply:
 
 ```text
 Binding
@@ -42,26 +42,26 @@ Binding
 └── declaration: source span
 ```
 
-Đây là mô hình khái niệm. Runtime thực tế có thể lưu binding trong map, slot của stack frame, object, register hoặc cấu trúc khác.
+This is a conceptual model. An actual runtime may store bindings in a map, stack frame slot, object, register, or another structure.
 
-### 1.2. Biến khác với thuộc tính
+### 1.2. Variables Differ from Properties
 
-Biến cục bộ như `discount` thường được khai báo trong một block hoặc hàm. Thuộc tính như `order.total` thuộc về một đối tượng miền. Việc đọc/ghi thuộc tính có thể tuân theo quyền, validation, lazy loading hoặc tác dụng phụ khác với biến cục bộ.
+A local variable like `discount` is typically declared inside a block or function. A property like `order.total` belongs to a domain object. Reading and writing properties may follow permissions, validation, lazy loading, or side effects different from local variables.
 
-Ví dụ:
+Example:
 
 ```text
 let discount = Money(0, VND)
 order.discount = discount
 ```
 
-`discount` là binding cục bộ; `order.discount` là thuộc tính của đối tượng `order`. Hai vị trí có thể chứa giá trị cùng kiểu nhưng có vòng đời và quy tắc cập nhật khác nhau.
+`discount` is a local binding; `order.discount` is a property of the `order` object. The two locations can hold values of the same type yet have different lifetimes and update rules.
 
-## 2. Phạm vi chạy là gì?
+## 2. What is Runtime Scope?
 
-Phạm vi (scope) là vùng chương trình trong đó một tên có thể được tham chiếu và được phân giải đến một binding cụ thể. Phạm vi chạy là cách runtime áp dụng các quy tắc đó trong lúc đánh giá chương trình.
+Scope is the region of a program in which a name can be referenced and resolved to a specific binding. Runtime scope is how the runtime enforces those rules during program evaluation.
 
-Ví dụ:
+Example:
 
 ```text
 let threshold = 100
@@ -75,33 +75,33 @@ rule checkOrder {
 }
 ```
 
-`threshold` được khai báo ở phạm vi bên ngoài rule nên có thể được dùng trong rule nếu DSL cho phép rule nhìn thấy scope đó. `eligible` thuộc phạm vi của rule. `message` chỉ tồn tại trong block `if` và không thể được tham chiếu sau khi block kết thúc.
+`threshold` is declared outside the rule, so it can be used inside the rule if the DSL allows rules to see that scope. `eligible` belongs to the rule's scope. `message` exists only inside the `if` block and cannot be referenced after the block ends.
 
-Phạm vi giúp:
+Scope helps:
 
-- Giới hạn nơi một tên có thể được sử dụng.
-- Tránh xung đột giữa các tên giống nhau ở những vùng khác nhau.
-- Xác định cách tra cứu biến khi có nhiều khai báo cùng tên.
-- Quản lý vòng đời và thời điểm giải phóng dữ liệu.
-- Cô lập dữ liệu giữa các lần gọi hàm, rule hoặc workflow.
-- Hỗ trợ kiểm tra kiểu và phân tích ngữ nghĩa.
+- Restrict where a name can be used.
+- Avoid collisions between identical names in different regions.
+- Determine how variables are looked up when multiple declarations share a name.
+- Manage lifetimes and when data is released.
+- Isolate data between calls to functions, rules, or workflows.
+- Support type checking and semantic analysis.
 
-### 2.1. Scope không chỉ là vị trí văn bản
+### 2.1. Scope Is Not Merely Textual Position
 
-Trong nhiều ngôn ngữ, scope được xác định từ cấu trúc mã nguồn (lexical scope). Runtime xây dựng môi trường tương ứng khi thực thi. Một số ngôn ngữ khác có dynamic scope, trong đó việc tìm tên phụ thuộc chuỗi lời gọi đang hoạt động. DSL cần công bố rõ mô hình nào được sử dụng.
+In many languages, scope is determined from source code structure (lexical scope). The runtime builds the corresponding environment during execution. Some other languages have dynamic scope, where name lookup depends on the active call chain. The DSL must explicitly state which model is used.
 
-### 2.2. Scope và lifetime là hai khái niệm liên quan nhưng khác nhau
+### 2.2. Scope and Lifetime Are Related but Distinct Concepts
 
-Scope quyết định nơi tên có thể được nhìn thấy. Lifetime quyết định giá trị hoặc binding tồn tại trong khoảng thời gian nào. Một closure có thể giữ binding sau khi hàm khai báo đã kết thúc; khi đó vùng nhìn thấy theo cấu trúc chương trình và thời gian tồn tại vật lý không trùng nhau.
+Scope decides where a name can be seen. Lifetime decides how long a value or binding exists. A closure can retain a binding after the declaring function has returned; in that case, visibility in program structure and physical existence duration do not coincide.
 
-## 3. Environment và store trong runtime
+## 3. Environment and Store at Runtime
 
-Interpreter thường dùng hai khái niệm để mô tả trạng thái:
+Interpreters often use two concepts to describe state:
 
-- **Environment (môi trường):** ánh xạ tên hoặc symbol đến binding.
-- **Store (kho trạng thái):** ánh xạ vị trí lưu trữ đến giá trị hiện tại.
+- **Environment:** maps names or symbols to bindings.
+- **Store:** maps storage locations to current values.
 
-Ví dụ, environment có thể nói tên `quantity` trỏ đến vị trí `L1`; store lưu tại `L1` giá trị `3`.
+For example, the environment might state that `quantity` points to location `L1`; the store holds the value `3` at `L1`.
 
 ```text
 Environment E
@@ -113,11 +113,11 @@ Store S
 └── L2 -> Money(360000, VND)
 ```
 
-Việc tách environment và store giúp mô tả biến mutable: binding vẫn trỏ đến cùng vị trí, nhưng giá trị trong store có thể thay đổi khi thực hiện phép gán.
+Separating environment and store helps describe mutable variables: the binding still points to the same location, while the value in the store can change when an assignment is executed.
 
-### 3.1. Environment lồng nhau
+### 3.1. Nested Environments
 
-Một môi trường có thể trỏ đến môi trường cha:
+An environment can point to a parent environment:
 
 ```text
 Block Environment
@@ -128,38 +128,38 @@ Block Environment
                   └── parent -> Module Environment
 ```
 
-Khi tìm tên `order` trong block, runtime kiểm tra block hiện tại trước. Nếu không tìm thấy, nó đi lên môi trường cha cho đến khi tìm được binding hoặc hết chuỗi môi trường.
+When looking up `order` inside the block, the runtime checks the current block first. If not found, it walks up to parent environments until it finds the binding or reaches the end of the environment chain.
 
-### 3.2. Environment và symbol table
+### 3.2. Environment and Symbol Table
 
-Symbol table thường là cấu trúc của compiler dùng để lưu thông tin khai báo và phân giải tên. Runtime environment lưu binding thực tế trong một lần chạy. Hai cấu trúc có thể liên kết với nhau qua symbol ID, nhưng không nhất thiết là cùng một đối tượng.
+A symbol table is typically a compiler structure used to store declaration info and resolve names. The runtime environment stores actual bindings during a run. The two structures can be linked by symbol ID, though they are not necessarily the same object.
 
-Compiler có thể gán mỗi biến một symbol ID và slot index. Runtime dùng slot index để truy cập nhanh thay vì tìm chuỗi tên trong map mỗi lần.
+The compiler can assign each variable a symbol ID and slot index. The runtime uses the slot index for fast access instead of looking up string names in a map every time.
 
-## 4. Các loại phạm vi thường gặp
+## 4. Common Scope Kinds
 
-Một DSL có thể có nhiều cấp scope. Tên gọi và ranh giới cụ thể tùy thiết kế, nhưng các cấp thường gặp gồm:
+A DSL may have multiple scope levels. Exact names and boundaries depend on the design, but common levels include:
 
-| Loại scope | Ví dụ | Phạm vi sử dụng |
+| Scope Kind | Example | Usage Scope |
 |---|---|---|
-| Global/project | Hằng số hoặc khai báo chung của dự án | Nhiều module theo chính sách truy cập |
-| Module | Khai báo trong một module | Các tệp hoặc thành phần thuộc module |
-| Rule/workflow | Context và biến của một rule/workflow | Trong lần đánh giá hoặc thực thi cấu trúc đó |
-| Function | Tham số và biến cục bộ | Trong lần gọi hàm |
-| Block | Biến khai báo trong `{ ... }` | Trong block và các block con |
-| Expression/local binding | Biến tạm hoặc binding trong biểu thức | Trong vùng biểu thức được định nghĩa |
+| Global/project | Project-wide constants or declarations | Multiple modules per access policy |
+| Module | Declarations within a module | Files or components belonging to the module |
+| Rule/workflow | Context and variables of a rule/workflow | Within that construct's evaluation or execution |
+| Function | Parameters and local variables | Within a function invocation |
+| Block | Variables declared inside `{ ... }` | Within the block and nested child blocks |
+| Expression/local binding | Temporary variable or binding inside an expression | Within the expression region where defined |
 
-### 4.1. Global scope
+### 4.1. Global Scope
 
-Global scope chứa các tên được chia sẻ ở cấp chương trình hoặc runtime. Ví dụ, DSL có thể cung cấp hằng số `VND`, hàm `now()` hoặc dịch vụ `logger` ở phạm vi toàn cục.
+Global scope contains names shared at the program or runtime level. For instance, a DSL might provide the constant `VND`, the function `now()`, or the `logger` service globally.
 
-Global scope cần được kiểm soát vì binding toàn cục có thể tạo phụ thuộc ẩn và gây khó khăn cho test. Những giá trị phụ thuộc môi trường như thời gian hiện tại hoặc cấu hình nên được truyền qua execution context nếu cần tính tái lập.
+Global scope must be controlled because global bindings can create hidden dependencies and complicate testing. Environment-dependent values such as current time or configuration should be passed via the execution context if reproducibility is required.
 
-### 4.2. Module scope
+### 4.2. Module Scope
 
-Module scope chứa các khai báo thuộc module, chẳng hạn entity, function, constant hoặc rule được export. Quy tắc import/export quyết định module khác có thể truy cập tên nào.
+Module scope contains declarations belonging to a module, such as entities, functions, constants, or exported rules. Import/export rules decide which names other modules can access.
 
-Ví dụ:
+Example:
 
 ```text
 module sales
@@ -170,11 +170,11 @@ export function calculateTotal(order: Order): Money {
 }
 ```
 
-`minimumOrder` có thể chỉ dùng nội bộ module; `calculateTotal` được export. Phạm vi module và quyền truy cập cần được phân biệt: một tên có thể nằm trong module nhưng không được module khác nhìn thấy.
+`minimumOrder` may be module-internal; `calculateTotal` is exported. Module scope and access permissions must be distinguished: a name can exist in a module without being visible to other modules.
 
-### 4.3. Function scope
+### 4.3. Function Scope
 
-Mỗi lần gọi hàm thường tạo một activation record hoặc stack frame chứa tham số, biến cục bộ, địa chỉ quay về và dữ liệu thực thi cần thiết.
+Each function call typically creates an activation record or stack frame holding parameters, local variables, return address, and needed execution data.
 
 ```text
 function calculateDiscount(order: Order): Money {
@@ -184,11 +184,11 @@ function calculateDiscount(order: Order): Money {
 }
 ```
 
-`order`, `rate` và `discount` thuộc phạm vi của lần gọi hàm. Nếu hàm được gọi nhiều lần, mỗi lần gọi có binding cục bộ riêng, trừ khi DSL quy định biến static hoặc trạng thái dùng chung.
+`order`, `rate`, and `discount` belong to the scope of that function call. If the function is called multiple times, each invocation has its own local bindings, unless the DSL specifies static variables or shared state.
 
-### 4.4. Block scope
+### 4.4. Block Scope
 
-Block scope giới hạn biến trong một khối lệnh:
+Block scope restricts variables to a block of statements:
 
 ```text
 if order.isPaid {
@@ -196,16 +196,16 @@ if order.isPaid {
     notify(statusMessage)
 }
 
-// statusMessage không còn nhìn thấy ở đây
+// statusMessage is no longer visible here
 ```
 
-Khi block kết thúc, binding cục bộ không còn được phân giải từ code phía sau. Nếu không có closure hoặc tham chiếu giữ lại, runtime có thể giải phóng dữ liệu tương ứng.
+When the block exits, local bindings are no longer resolvable from subsequent code. If no closures or retained references exist, the runtime can reclaim the corresponding data.
 
-### 4.5. Rule và workflow scope
+### 4.5. Rule and Workflow Scope
 
-Với DSL nghiệp vụ, rule hoặc workflow có thể tạo scope riêng chứa đối tượng hiện tại, biến kết quả, trạng thái bước và thông tin thực thi.
+For business DSLs, a rule or workflow can create its own scope holding the current object, result variables, step state, and execution info.
 
-Ví dụ:
+Example:
 
 ```text
 rule highValueOrder {
@@ -216,17 +216,17 @@ rule highValueOrder {
 }
 ```
 
-`context` có thể được cung cấp bởi rule engine; `order` và `isHighValue` là biến của lần đánh giá rule. Cần xác định chúng có được giữ lại giữa các lần đánh giá hay được tạo mới mỗi lần.
+`context` may be provided by the rule engine; `order` and `isHighValue` are variables of the rule evaluation. It must be defined whether they are retained across evaluations or created fresh each time.
 
-## 5. Lexical scope và dynamic scope
+## 5. Lexical Scope and Dynamic Scope
 
-Có hai mô hình tra cứu tên quan trọng.
+There are two important name-lookup models.
 
-### 5.1. Lexical (static) scope
+### 5.1. Lexical (Static) Scope
 
-Lexical scope xác định binding dựa trên vị trí khai báo trong mã nguồn. Một hàm nhìn thấy các biến trong scope bao quanh nơi hàm được định nghĩa, không phụ thuộc hàm được gọi từ đâu.
+Lexical scope determines bindings based on declaration position in source code. A function sees variables in the enclosing scope where the function was defined, regardless of where the function is called from.
 
-Ví dụ:
+Example:
 
 ```text
 let rate = 0.1
@@ -241,37 +241,37 @@ function processOrder() {
 }
 ```
 
-Với lexical scope, `calculate` sử dụng `rate` ở nơi nó được định nghĩa, nên kết quả là `10`, không phải `20`. Biến `rate` cục bộ trong `processOrder` không thay đổi binding mà `calculate` tham chiếu.
+With lexical scope, `calculate` uses `rate` from where it was defined, so the result is `10`, not `20`. The local variable `rate` inside `processOrder` does not alter the binding `calculate` references.
 
-Ưu điểm của lexical scope là hành vi dễ dự đoán, dễ phân tích tĩnh và phù hợp với closure.
+The advantages of lexical scope are predictable behavior, easier static analysis, and compatibility with closures.
 
-### 5.2. Dynamic scope
+### 5.2. Dynamic Scope
 
-Dynamic scope tìm tên theo chuỗi lời gọi đang hoạt động. Trong ví dụ trên, khi `calculate` được gọi từ `processOrder`, nó có thể nhìn thấy `rate` trong caller và cho kết quả `20` nếu quy tắc dynamic scope được áp dụng.
+Dynamic scope looks up names along the active call chain. In the example above, when `calculate` is called from `processOrder`, it could see the caller's `rate` and return `20` if dynamic scoping rules apply.
 
-Dynamic scope có thể tiện cho một số context tạm thời, nhưng làm hành vi phụ thuộc đường gọi. Cùng một hàm có thể cho kết quả khác khi được gọi từ nơi khác dù mã định nghĩa hàm không đổi.
+Dynamic scope can be convenient for some temporary contexts, but makes behavior depend on the call path. The same function can return different results when called from different places even though its definition did not change.
 
-### 5.3. DSL nên công bố mô hình nào?
+### 5.3. Which Model Should a DSL Declare?
 
-Đối với phần lớn DSL hiện đại, lexical scope thường dễ hiểu và dễ kiểm tra hơn. Dynamic scope đôi khi được mô phỏng có chủ đích thông qua context object hoặc execution context thay vì thay đổi quy tắc phân giải tên của toàn ngôn ngữ.
+For most modern DSLs, lexical scope is easier to understand and verify. Dynamic scope is sometimes simulated intentionally via context objects or execution contexts instead of changing name resolution rules for the entire language.
 
-Ví dụ, thay vì để `currentUser` được tìm động từ caller, DSL có thể truyền `context.currentUser` rõ ràng. Điều này làm phụ thuộc dễ thấy và hỗ trợ kiểm thử.
+For example, instead of dynamically resolving `currentUser` from the caller, the DSL can pass `context.currentUser` explicitly. This makes dependencies visible and supports testing.
 
-## 6. Quy tắc tra cứu tên
+## 6. Name Lookup Rules
 
-Với lexical scope, một quy tắc phổ biến là tìm từ scope gần nhất ra ngoài:
+With lexical scope, a common rule is searching from the innermost scope outward:
 
-1. Scope của biểu thức hoặc block hiện tại.
-2. Scope của block hoặc hàm bao quanh.
-3. Scope của rule/workflow.
-4. Scope module.
-5. Scope global hoặc các binding mặc định được công bố.
+1. Scope of the current expression or block.
+2. Scope of the enclosing block or function.
+3. Scope of the rule/workflow.
+4. Module scope.
+5. Global scope or published default bindings.
 
-Đây là một ví dụ; DSL cần xác định thứ tự cụ thể, nhất là khi có import, alias hoặc nhiều namespace.
+This is an example; the DSL needs to specify the exact order, especially when imports, aliases, or multiple namespaces exist.
 
-### 6.1. Tra cứu qua chuỗi môi trường
+### 6.1. Lookup Through an Environment Chain
 
-Mã giả:
+Pseudocode:
 
 ```text
 lookup(name, environment):
@@ -283,21 +283,21 @@ lookup(name, environment):
     raise UnknownName(name)
 ```
 
-Trong compiler đã phân giải tên trước khi chạy, runtime có thể không cần tra cứu theo chuỗi văn bản. AST node có thể chứa symbol ID hoặc slot index. Tuy vậy, mô hình môi trường lồng nhau vẫn hữu ích để hiểu semantics.
+In a compiler that resolves names before execution, the runtime may not need to look up strings. AST nodes can store symbol IDs or slot indices. Nonetheless, the nested environment model remains useful for understanding semantics.
 
-### 6.2. Tên chưa được khai báo
+### 6.2. Undeclared Names
 
-Nếu không tìm thấy tên trong bất kỳ scope hợp lệ nào, compiler có thể báo lỗi tĩnh. Với tên được tạo động hoặc dữ liệu runtime, lỗi có thể xuất hiện khi thực thi. DSL cần xác định tên nào có thể phân giải tĩnh và tên nào được phép tra cứu động.
+If a name is not found in any valid scope, the compiler can report a static error. For dynamically constructed names or runtime data, errors may surface during execution. The DSL needs to define which names can be statically resolved and which are allowed dynamic lookup.
 
-### 6.3. Import và scope module
+### 6.3. Imports and Module Scope
 
-Import có thể đưa tên vào scope module hiện tại hoặc cho phép truy cập qua qualified name. Nếu hai module export cùng một tên, DSL cần quy tắc alias hoặc báo ambiguity. Runtime không nên tự chọn binding theo thứ tự nạp module.
+Imports can bring names into the current module scope or allow access via qualified names. If two modules export the same name, the DSL needs alias rules or must report ambiguity. The runtime should not pick a binding based on module load order.
 
-## 7. Shadowing: che khuất tên
+## 7. Shadowing: Hiding Names
 
-Shadowing xảy ra khi một binding trong scope bên trong có cùng tên với binding ở scope bên ngoài. Khi đó, quy tắc tra cứu thường chọn binding gần nhất.
+Shadowing occurs when a binding in an inner scope has the same name as a binding in an outer scope. In that case, lookup rules typically select the nearest binding.
 
-Ví dụ:
+Example:
 
 ```text
 let status = "new"
@@ -310,67 +310,67 @@ if order.isPaid {
 log(status)
 ```
 
-Trong block `if`, `status` tham chiếu biến cục bộ có giá trị `"paid"`. Sau block, `status` tham chiếu binding bên ngoài có giá trị `"new"`.
+Inside the `if` block, `status` refers to the local variable with value `"paid"`. After the block, `status` refers to the outer binding with value `"new"`.
 
-### 7.1. Shadowing có luôn được phép không?
+### 7.1. Is Shadowing Always Allowed?
 
-Có DSL cho phép shadowing để tạo tên cục bộ ngắn gọn; DSL khác cấm khai báo trùng trong scope lồng nhau để giảm nhầm lẫn.
+Some DSLs allow shadowing for concise local names; other DSLs forbid duplicate declarations in nested scopes to reduce confusion.
 
-Nếu cho phép, compiler và IDE nên hiển thị binding mà mỗi tham chiếu trỏ đến. Nếu cấm, diagnostic nên chỉ vị trí khai báo bị che khuất và khai báo mới.
+If allowed, the compiler and IDE should show which binding each reference points to. If forbidden, diagnostics should point to both the shadowed declaration and the new declaration.
 
-### 7.2. Shadowing khác với assignment
+### 7.2. Shadowing Differs from Assignment
 
-Khai báo mới trong scope con tạo binding khác. Assignment cập nhật binding đã được phân giải.
+A new declaration in a child scope creates a distinct binding. Assignment updates an already resolved binding.
 
 ```text
 let count = 1
 
 if enabled {
-    let count = 10  // binding mới, shadow binding ngoài
+    let count = 10  // new binding, shadows outer binding
     count = count + 1
 }
 
-count = count + 1   // cập nhật binding bên ngoài
+count = count + 1   // updates outer binding
 ```
 
-Không nên nhầm `let count = 10` với `count = 10`; một câu tạo binding, câu còn lại cập nhật binding đã tồn tại theo quy tắc DSL.
+`let count = 10` should not be confused with `count = 10`; one creates a binding, while the other updates an existing binding according to DSL rules.
 
-## 8. Khai báo, khởi tạo và assignment
+## 8. Declaration, Initialization, and Assignment
 
-Vòng đời của biến thường bắt đầu từ khai báo, tiếp theo là khởi tạo và có thể có các lần gán mới.
+A variable's lifecycle typically begins with declaration, followed by initialization, and optionally new assignments.
 
-### 8.1. Khai báo
+### 8.1. Declaration
 
-Khai báo tạo tên và binding trong một scope:
+Declaration creates a name and binding in a scope:
 
 ```text
 let quantity: Integer
 ```
 
-### 8.2. Khởi tạo
+### 8.2. Initialization
 
-Khởi tạo gán giá trị ban đầu:
+Initialization assigns the initial value:
 
 ```text
 let quantity: Integer = 3
 ```
 
-DSL cần quy định có cho phép biến chưa khởi tạo không. Nếu có, đọc biến trước khi khởi tạo phải bị từ chối hoặc trả về một trạng thái rõ ràng; không nên trả về giá trị rác.
+The DSL must specify whether uninitialized variables are allowed. If allowed, reading a variable before initialization must be rejected or return an explicit state; it should not return garbage values.
 
 ### 8.3. Assignment
 
-Assignment cập nhật giá trị của binding mutable:
+Assignment updates the value of a mutable binding:
 
 ```text
 var quantity = 3
 quantity = quantity + 1
 ```
 
-Compiler cần xác nhận biến có thể ghi và giá trị mới tương thích với kiểu. Nếu DSL dùng biến immutable, assignment sau khởi tạo sẽ là lỗi.
+The compiler must confirm the variable is writable and the new value is type-compatible. If the DSL uses immutable variables, assignment after initialization is an error.
 
-### 8.4. Khởi tạo một lần và gán nhiều lần
+### 8.4. Initialize Once vs. Reassign Multiple Times
 
-Có thể phân biệt `let` (binding không thể gán lại) với `var` (binding có thể gán lại). Đây là quy ước thường gặp nhưng DSL có thể dùng từ khóa khác hoặc chính sách khác.
+One can distinguish `let` (non-reassignable binding) from `var` (reassignable binding). This is a common convention, though a DSL may use different keywords or policies.
 
 ```text
 let currency = VND
@@ -378,46 +378,46 @@ var total = Money(0, currency)
 total = total + order.total
 ```
 
-`currency` không đổi binding; `total` được cập nhật nhiều lần. Việc giá trị bên trong một object có thể mutable hay không là vấn đề riêng với khả năng gán lại biến.
+`currency` does not change its binding; `total` is updated multiple times. Whether values inside an object are mutable is a separate question from whether a variable can be reassigned.
 
-## 9. Mutable và immutable bindings
+## 9. Mutable and Immutable Bindings
 
-Biến mutable cho phép thay đổi giá trị được lưu tại binding; biến immutable không cho phép gán lại sau khi khởi tạo.
+Mutable variables allow changing the value stored at the binding; immutable variables disallow reassignment after initialization.
 
-| Đặc điểm | Immutable | Mutable |
+| Characteristic | Immutable | Mutable |
 |---|---|---|
-| Gán lại binding | Không | Có |
-| Dễ suy luận luồng dữ liệu | Thường dễ hơn | Cần theo dõi các lần cập nhật |
-| Dùng trong closure | Dễ xác định giá trị | Cần quy định capture và đồng bộ |
-| Dùng trong xử lý song song | Ít nguy cơ race do gán lại | Cần kiểm soát chia sẻ |
-| Ví dụ | `let threshold = 100` | `var attempts = 0` |
+| Reassign binding | No | Yes |
+| Data-flow reasoning | Generally easier | Requires tracking updates |
+| Use in closures | Value easily determined | Requires capture and synchronization rules |
+| Use in parallel processing | Low risk of reassignment races | Requires sharing controls |
+| Example | `let threshold = 100` | `var attempts = 0` |
 
-### 9.1. Immutable binding không có nghĩa object bất biến
+### 9.1. An Immutable Binding Does Not Mean an Immutable Object
 
-Ví dụ:
+Example:
 
 ```text
 let order = loadOrder()
 order.status = PAID
 ```
 
-`order` có thể không được gán lại sang một object khác, nhưng object mà nó tham chiếu vẫn có thể thay đổi thuộc tính. DSL cần phân biệt immutable reference với immutable value.
+`order` cannot be reassigned to another object, yet the object it references may still have its properties mutated. The DSL must distinguish an immutable reference from an immutable value.
 
-### 9.2. Lợi ích của immutability
+### 9.2. Benefits of Immutability
 
-Binding bất biến giảm số trạng thái có thể xảy ra, giúp đọc code, tối ưu và chạy song song dễ hơn. Với rule engine, việc dùng biến tạm immutable có thể giúp mỗi lần đánh giá rule có kết quả nhất quán hơn.
+Immutable bindings reduce possible states, making code easier to read, optimize, and parallelize. For rule engines, using immutable temporary variables helps each rule evaluation produce more consistent results.
 
-### 9.3. Kiểm soát mutation
+### 9.3. Controlling Mutation
 
-Nếu DSL cho phép mutation, cần xác định thay đổi có tác động ngay lên đối tượng chia sẻ hay chỉ tạo một phiên bản mới. Với dữ liệu miền, assignment có thể được chuyển thành command hoặc event thay vì sửa object trực tiếp.
+If the DSL permits mutation, it must define whether changes immediately affect shared objects or create a new version. For domain data, assignments can be translated into commands or events rather than mutating objects directly.
 
-## 10. Lifetime và storage của biến
+## 10. Variable Lifetime and Storage
 
-Lifetime là khoảng thời gian binding hoặc giá trị còn tồn tại. Lifetime có thể ngắn hơn, bằng hoặc dài hơn scope nhìn thấy tên.
+Lifetime is the duration for which a binding or value remains in existence. Lifetime can be shorter than, equal to, or longer than the scope where the name is visible.
 
-### 10.1. Biến cục bộ trong lần gọi
+### 10.1. Local Variables During a Call
 
-Biến cục bộ thông thường được tạo khi hàm hoặc block bắt đầu và hết hiệu lực khi phạm vi tương ứng kết thúc.
+Ordinary local variables are created when a function or block starts and expire when the corresponding scope ends.
 
 ```text
 function calculate(order) {
@@ -426,11 +426,11 @@ function calculate(order) {
 }
 ```
 
-Khi hàm trả về, binding `total` không còn được dùng từ code gọi. Runtime có thể thu hồi slot stack frame nếu không còn closure hoặc tham chiếu giữ lại.
+When the function returns, the binding `total` can no longer be used by calling code. The runtime can reclaim the stack frame slot if no closures or retained references exist.
 
-### 10.2. Stack frame
+### 10.2. Stack Frames
 
-Mỗi lần gọi hàm có thể tạo stack frame chứa tham số và biến cục bộ:
+Each function call can create a stack frame holding parameters and local variables:
 
 ```text
 Call stack
@@ -446,25 +446,25 @@ Call stack
 └─────────────────────────────┘
 ```
 
-Khi `calculateDiscount` kết thúc, frame của nó được bỏ khỏi call stack. Stack là một cách triển khai phổ biến, không phải yêu cầu của semantics DSL.
+When `calculateDiscount` finishes, its frame is removed from the call stack. A stack is a common implementation strategy, not a requirement of DSL semantics.
 
-### 10.3. Heap và object được chia sẻ
+### 10.3. Heap and Shared Objects
 
-Object có thể được cấp phát trên heap và được nhiều binding tham chiếu. Lifetime của object phụ thuộc còn tham chiếu hay cơ chế quản lý bộ nhớ, không chỉ phụ thuộc scope của một biến.
+Objects can be allocated on the heap and referenced by multiple bindings. An object's lifetime depends on remaining references or memory management mechanisms, not merely the scope of a single variable.
 
-### 10.4. Module-level và global lifetime
+### 10.4. Module-Level and Global Lifetimes
 
-Binding ở cấp module hoặc global có thể tồn tại suốt vòng đời chương trình hoặc runtime. Nếu chúng mutable, trạng thái có thể rò rỉ giữa các lần chạy rule hoặc request. Cần xác định rõ có reset hay không và ai được phép cập nhật.
+Module-level or global bindings can live for the lifetime of the program or runtime. If they are mutable, state can leak across rule runs or requests. It must be defined clearly whether they reset and who is allowed to update them.
 
-### 10.5. Persistent state
+### 10.5. Persistent State
 
-Một workflow chạy lâu có thể cần lưu biến qua nhiều lần kích hoạt hoặc qua restart. Khi đó biến không còn là local runtime variable thông thường mà là trạng thái persistent, cần schema, versioning, serialization và quy tắc migration.
+A long-running workflow may need to preserve variables across multiple activations or restarts. In that case, variables are no longer ordinary local runtime variables but persistent state, requiring schemas, versioning, serialization, and migration rules.
 
-## 11. Closure và biến được capture
+## 11. Closures and Captured Variables
 
-Closure là một hàm hoặc biểu thức có thể sử dụng các biến từ scope nơi nó được định nghĩa, ngay cả khi scope đó đã kết thúc.
+A closure is a function or expression that can use variables from the scope where it was defined, even after that scope has ended.
 
-Ví dụ:
+Example:
 
 ```text
 function makeThresholdChecker(minimum) {
@@ -476,16 +476,16 @@ function makeThresholdChecker(minimum) {
 let isLargeOrder = makeThresholdChecker(Money(500_000, VND))
 ```
 
-Hàm bên trong sử dụng `minimum`, dù `makeThresholdChecker` đã trả về. Runtime phải giữ binding được capture đủ lâu để closure tiếp tục hoạt động.
+The inner function uses `minimum`, even though `makeThresholdChecker` has already returned. The runtime must keep the captured binding alive long enough for the closure to continue functioning.
 
-### 11.1. Capture theo giá trị và theo tham chiếu
+### 11.1. Capture by Value vs. by Reference
 
-Có hai cách khái niệm thường gặp:
+Two common conceptual approaches exist:
 
-- **Capture by value:** closure giữ một bản sao hoặc giá trị tại thời điểm tạo closure.
-- **Capture by reference:** closure giữ liên kết đến binding gốc, nên có thể quan sát các thay đổi sau đó.
+- **Capture by value:** the closure holds a copy or the value at closure creation time.
+- **Capture by reference:** the closure holds a link to the original binding, so it can observe subsequent changes.
 
-Ví dụ:
+Example:
 
 ```text
 var rate = 0.1
@@ -493,21 +493,21 @@ let calculate = () => amount * rate
 rate = 0.2
 ```
 
-Nếu capture by reference, lời gọi sau đó có thể dùng `0.2`. Nếu capture by value tại thời điểm tạo, nó có thể dùng `0.1`. DSL cần quy định hành vi này.
+If captured by reference, a subsequent call can use `0.2`. If captured by value at creation time, it can use `0.1`. The DSL must specify this behavior.
 
-### 11.2. Capture và lifetime
+### 11.2. Capture and Lifetime
 
-Khi closure giữ binding từ scope bên ngoài, runtime không thể giải phóng binding đó chỉ vì hàm tạo closure đã kết thúc. Có thể cần heap-allocate environment hoặc dùng closure object chứa các giá trị capture.
+When a closure retains a binding from an outer scope, the runtime cannot free that binding just because the closure-creating function has finished. It may need to heap-allocate the environment or use a closure object holding captured values.
 
-### 11.3. Capture mutable và concurrency
+### 11.3. Mutable Capture and Concurrency
 
-Nếu nhiều closure hoặc luồng cùng truy cập binding mutable, có thể phát sinh race condition. DSL cần quy định đồng bộ, isolation hoặc hạn chế capture mutable trong môi trường song song.
+If multiple closures or threads access a mutable binding simultaneously, race conditions can occur. The DSL must specify synchronization, isolation, or restrict mutable capture in concurrent environments.
 
-## 12. Biến trong rule engine
+## 12. Variables in Rule Engines
 
-Rule engine thường đánh giá cùng một rule trên nhiều đối tượng hoặc nhiều lần khi dữ liệu thay đổi. Scope của biến cần được xác định theo từng lần đánh giá.
+Rule engines often evaluate the same rule over many objects or multiple times when data changes. Variable scope needs to be defined per evaluation.
 
-Ví dụ:
+Example:
 
 ```text
 rule reviewLargeOrder {
@@ -520,29 +520,29 @@ rule reviewLargeOrder {
 }
 ```
 
-Các câu hỏi semantics:
+Semantic questions:
 
-- `currentOrder` được tạo mới cho mỗi lần đánh giá hay được giữ lại?
-- `limit` là snapshot của context lúc bắt đầu hay đọc lại khi dùng?
-- `shouldReview` có được cache không?
-- Nếu cùng rule chạy song song trên hai order, binding có bị chia sẻ không?
-- Action có thể cập nhật binding cục bộ hoặc chỉ được phép cập nhật trạng thái miền?
+- Is `currentOrder` created fresh for each evaluation or retained?
+- Is `limit` a snapshot of the context at the start or re-read upon use?
+- Is `shouldReview` cached?
+- If the same rule runs concurrently on two orders, are bindings shared?
+- Can an action update local bindings or only domain state?
 
-Một thiết kế dễ dự đoán thường tạo environment riêng cho mỗi lần đánh giá rule, chứa context và các biến local. Những binding global hoặc module được chia sẻ cần có chính sách rõ ràng.
+A predictable design typically creates a dedicated environment per rule evaluation containing the context and local variables. Shared global or module bindings require an explicit policy.
 
-### 12.1. Fact và context
+### 12.1. Facts and Context
 
-Trong một rule engine, dữ liệu đầu vào có thể được gọi là facts, context hoặc variables. Cần phân biệt dữ liệu do engine cung cấp với biến do DSL khai báo. Dữ liệu context có thể chỉ đọc; biến cục bộ có thể được gán theo quy tắc khác.
+In a rule engine, input data may be called facts, context, or variables. Engine-supplied data must be distinguished from DSL-declared variables. Context data may be read-only; local variables may be assigned according to different rules.
 
-### 12.2. Nhiều rule và chia sẻ trạng thái
+### 12.2. Multiple Rules and Shared State
 
-Nếu nhiều rule cùng truy cập một object, thứ tự thực thi có thể ảnh hưởng giá trị quan sát được. Engine cần xác định rule chạy tuần tự, theo ưu tiên hay song song; mutation được commit ngay hay gom lại; và cách xử lý xung đột.
+If multiple rules access the same object, execution order can affect observed values. The engine needs to define whether rules run sequentially, by priority, or in parallel; whether mutations commit immediately or are batched; and how conflicts are resolved.
 
-## 13. Biến trong workflow và thực thi kéo dài
+## 13. Variables in Workflows and Long-Running Executions
 
-Workflow thường có nhiều bước, có thể tạm dừng chờ sự kiện rồi tiếp tục sau. Vì vậy, scope và lifetime của biến cần gắn với vòng đời workflow.
+Workflows often have multiple steps, can suspend waiting for events, and resume later. Therefore, variable scope and lifetime must be tied to the workflow lifecycle.
 
-Ví dụ:
+Example:
 
 ```text
 workflow fulfillOrder(orderId) {
@@ -554,25 +554,25 @@ workflow fulfillOrder(orderId) {
 }
 ```
 
-Nếu workflow tạm dừng tại `waitForConfirmation`, các giá trị cần dùng ở bước sau có thể phải được lưu lại. Runtime có thể serialize workflow state thay vì giữ nguyên stack frame trong bộ nhớ.
+If the workflow suspends at `waitForConfirmation`, values needed in later steps may have to be saved. The runtime can serialize workflow state rather than keeping raw stack frames in memory.
 
-### 13.1. Local variables và workflow state
+### 13.1. Local Variables and Workflow State
 
-Biến local chỉ tồn tại trong lần thực thi đồng bộ thông thường. Workflow state được lưu bền vững qua thời gian, có thể qua nhiều worker hoặc lần khởi động runtime.
+Local variables exist only during normal synchronous execution. Workflow state is durably persisted over time, potentially across multiple workers or runtime restarts.
 
-Không phải mọi local variable đều cần serialize. Compiler hoặc workflow engine có thể phân tích biến nào còn được dùng sau điểm suspension và chỉ lưu các biến đó.
+Not every local variable needs serialization. The compiler or workflow engine can analyze which variables remain used after suspension points and persist only those variables.
 
-### 13.2. Versioning state
+### 13.2. State Versioning
 
-Khi workflow definition thay đổi trong lúc workflow cũ đang chạy, dữ liệu đã lưu có thể không còn khớp cấu trúc mới. Cần version state, migration hoặc chính sách tiếp tục bằng phiên bản definition ban đầu.
+When a workflow definition changes while an old workflow is running, saved data may no longer match the new structure. State versioning, migration, or a policy to continue under the original definition version is required.
 
-### 13.3. Isolation giữa các workflow instance
+### 13.3. Isolation Between Workflow Instances
 
-Mỗi instance thường cần environment riêng. Nếu biến của một instance bị chia sẻ với instance khác, dữ liệu khách hàng hoặc trạng thái xử lý có thể rò rỉ. Đây là ràng buộc cả về semantics lẫn bảo mật.
+Each instance typically needs its own environment. If one instance's variables are shared with another instance, customer data or processing state can leak. This is both a semantic and a security constraint.
 
-## 14. Execution context và biến được cung cấp sẵn
+## 14. Execution Context and Pre-Supplied Variables
 
-Runtime có thể cung cấp một execution context chứa thông tin môi trường:
+The runtime can provide an execution context containing environment information:
 
 ```text
 ExecutionContext
@@ -586,11 +586,11 @@ ExecutionContext
 └── input data
 ```
 
-DSL có thể truy cập các thành phần này qua tên được định nghĩa hoặc qua đối tượng `context`. Cần xác định thành phần nào có sẵn, có thể ghi hay không, và có được truy cập ở mọi loại scope không.
+The DSL can access these components via defined names or via a `context` object. It must be defined which components are available, whether they are writable, and whether they are accessible across all scope kinds.
 
-### 14.1. Truyền context tường minh
+### 14.1. Passing Context Explicitly
 
-Việc truyền context như tham số giúp dependencies dễ thấy:
+Passing context as a parameter makes dependencies visible:
 
 ```text
 function evaluateOrder(context: ExecutionContext, order: Order) {
@@ -598,23 +598,23 @@ function evaluateOrder(context: ExecutionContext, order: Order) {
 }
 ```
 
-Cách này thuận tiện cho unit test vì có thể tạo context giả với clock, user và dữ liệu cụ thể.
+This is convenient for unit testing because a fake context can be constructed with a specific clock, user, and data.
 
-### 14.2. Context không nên trở thành global mutable bag
+### 14.2. Context Should Not Become a Global Mutable Bag
 
-Nếu mọi thành phần đều đọc và ghi tùy ý vào một context toàn cục, phụ thuộc trở nên khó truy vết và các lần thực thi có thể ảnh hưởng lẫn nhau. Nên phân biệt dữ liệu chỉ đọc, dịch vụ có tác dụng phụ và trạng thái cục bộ.
+If every component arbitrarily reads and writes to a global context, dependencies become hard to trace and executions can interfere with each other. Read-only data, side-effecting services, and local state should be separated.
 
-### 14.3. Clock và tính tái lập
+### 14.3. Clock and Reproducibility
 
-Nếu DSL cung cấp `now()`, cùng một chương trình có thể cho kết quả khác ở những thời điểm khác nhau. Có thể đưa clock vào context để test có thể cố định thời gian và để workflow xác định thời điểm đánh giá.
+If the DSL provides `now()`, the same program can yield different results at different times. The clock can be placed into the context so tests can fix time and workflows can determine the evaluation timestamp.
 
-## 15. Phạm vi và concurrency
+## 15. Scope and Concurrency
 
-Khi DSL cho phép chạy rule, task hoặc expression song song, biến mutable trở thành vấn đề quan trọng.
+When a DSL allows rules, tasks, or expressions to run in parallel, mutable variables become an important issue.
 
-### 15.1. Race condition
+### 15.1. Race Conditions
 
-Hai luồng có thể cùng đọc và cập nhật một biến:
+Two threads can simultaneously read and update a variable:
 
 ```text
 var counter = 0
@@ -625,47 +625,47 @@ parallel {
 }
 ```
 
-Nếu hai lần đọc/ghi không được đồng bộ, kết quả có thể không phải `2`. DSL cần xác định biến nào được chia sẻ, phép cập nhật có atomic không và cơ chế đồng bộ nào được hỗ trợ.
+If the two read/writes are not synchronized, the result may not be `2`. The DSL must specify which variables are shared, whether updates are atomic, and what synchronization mechanisms are supported.
 
-### 15.2. Thread-local hoặc task-local scope
+### 15.2. Thread-Local or Task-Local Scope
 
-Một số runtime tạo context riêng cho mỗi thread, task hoặc workflow instance. Điều này giúp tránh chia sẻ binding cục bộ, nhưng không tự bảo đảm object được tham chiếu là immutable hoặc không chia sẻ.
+Some runtimes create a dedicated context per thread, task, or workflow instance. This avoids sharing local bindings, but does not automatically guarantee that referenced objects are immutable or unshared.
 
-### 15.3. Isolation model
+### 15.3. Isolation Models
 
-Các lựa chọn thiết kế có thể gồm:
+Design choices can include:
 
-- Chỉ cho phép biến local immutable trong nhánh chạy song song.
-- Copy dữ liệu đầu vào cho mỗi task.
-- Dùng message passing thay vì chia sẻ mutable state.
-- Dùng lock hoặc atomic operations cho binding chia sẻ.
-- Gộp kết quả của các task theo một phép merge được định nghĩa.
+- Allowing only immutable local variables in parallel branches.
+- Copying input data for each task.
+- Using message passing instead of shared mutable state.
+- Using locks or atomic operations for shared bindings.
+- Combining task results via a defined merge operation.
 
-Không nên để kết quả phụ thuộc lịch scheduler nếu DSL không công bố semantics nondeterministic.
+Results should not depend on scheduler timing unless the DSL declares nondeterministic semantics.
 
-## 16. Phạm vi và bảo mật
+## 16. Scope and Security
 
-Scope không chỉ giúp tổ chức tên; nó còn góp phần kiểm soát dữ liệu và quyền truy cập.
+Scope does more than organize names; it also helps control data and access rights.
 
-### 16.1. Least privilege
+### 16.1. Least Privilege
 
-Một rule chỉ nên nhìn thấy dữ liệu và dịch vụ cần thiết cho nhiệm vụ. Không nên đưa mọi biến global, secret hoặc service nhạy cảm vào mọi environment.
+A rule should only see the data and services needed for its task. Not all global variables, secrets, or sensitive services should be exposed in every environment.
 
-### 16.2. Secret và credential
+### 16.2. Secrets and Credentials
 
-Credential có thể được cung cấp qua secret store hoặc capability riêng, thay vì biến global có thể in ra log. Diagnostic và debug view cần tránh hiển thị giá trị bí mật.
+Credentials can be provided via a secret store or dedicated capabilities rather than global variables that might be printed in logs. Diagnostics and debug views must avoid displaying secret values.
 
-### 16.3. Tenant isolation
+### 16.3. Tenant Isolation
 
-Trong hệ thống multi-tenant, context và store phải bảo đảm binding của tenant này không thể được truy cập từ tenant khác. Scope riêng là một phần của thiết kế, nhưng cần kết hợp kiểm tra quyền ở runtime.
+In multi-tenant systems, the context and store must ensure one tenant's bindings cannot be accessed by another tenant. Separate scopes are part of the design, but must be paired with runtime permission checks.
 
-### 16.4. Shadowing tên nhạy cảm
+### 16.4. Shadowing Sensitive Names
 
-Cho phép biến cục bộ shadow tên như `currentUser` hoặc `permissions` có thể gây nhầm lẫn. DSL có thể cấm shadowing một số tên context đặc biệt hoặc yêu cầu qualified access để giữ nguồn gốc rõ ràng.
+Allowing local variables to shadow names like `currentUser` or `permissions` can cause confusion. The DSL can forbid shadowing certain special context names or require qualified access to keep provenance clear.
 
-## 17. Ví dụ triển khai environment đơn giản
+## 17. Simple Environment Implementation Example
 
-Một interpreter nhỏ có thể mô hình hóa environment như map tên đến binding và có con trỏ đến parent:
+A small interpreter can model the environment as a map from names to bindings with a pointer to a parent:
 
 ```text
 Environment:
@@ -692,22 +692,22 @@ assign(name, value):
     raise UnknownVariable(name)
 ```
 
-`define` tạo binding trong environment hiện tại. `lookup` tìm từ trong ra ngoài. `assign` cập nhật binding gần nhất đã tồn tại. Một DSL có thể chọn semantics khác, chẳng hạn cấm assignment xuyên scope hoặc yêu cầu khai báo mutable rõ ràng.
+`define` creates a binding in the current environment. `lookup` searches from inside out. `assign` updates the nearest existing binding. A DSL may choose different semantics, such as forbidding cross-scope assignment or requiring explicit mutable declarations.
 
-### 17.1. Tạo scope con
+### 17.1. Creating a Child Scope
 
-Khi bước vào block:
+When entering a block:
 
 ```text
 blockEnvironment = Environment(parent = currentEnvironment)
 execute(block.statements, blockEnvironment)
 ```
 
-Khi block kết thúc, runtime khôi phục environment trước đó. Nếu closure giữ lại block environment, nó có thể tiếp tục tồn tại sau khi block kết thúc.
+When the block finishes, the runtime restores the previous environment. If a closure retains the block environment, it can continue existing after the block ends.
 
-### 17.2. Activation record cho hàm
+### 17.2. Activation Record for Functions
 
-Khi gọi hàm, runtime có thể tạo environment mới chứa tham số và biến local, với parent là lexical environment đã capture khi hàm được định nghĩa.
+When calling a function, the runtime can create a new environment holding parameters and local variables, whose parent is the lexical environment captured when the function was defined.
 
 ```text
 callEnvironment = Environment(parent = function.closureEnvironment)
@@ -715,121 +715,121 @@ bind parameters into callEnvironment
 execute function body in callEnvironment
 ```
 
-Cách này mô phỏng lexical scope và closure. Một runtime tối ưu có thể dùng slot index hoặc frame layout thay vì map.
+This models lexical scope and closures. An optimized runtime may use slot indices or frame layouts instead of maps.
 
-## 18. Biến trong generated code
+## 18. Variables in Generated Code
 
-Nếu DSL được biên dịch sang target language, backend phải ánh xạ biến và scope của DSL sang cơ chế tương ứng của target.
+If the DSL compiles to a target language, the backend must map DSL variables and scopes to corresponding target mechanisms.
 
-### 18.1. Name mangling
+### 18.1. Name Mangling
 
-Tên DSL có thể trùng keyword hoặc tên biến tạm do compiler tạo. Backend cần đổi tên để tránh xung đột nhưng vẫn giữ mapping về symbol nguồn.
+DSL names may collide with keywords or compiler-generated temporary names. The backend needs to rename them to avoid conflicts while preserving mappings back to source symbols.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 let class = "priority"
 ```
 
-Nếu `class` là keyword của Java, backend có thể sinh `class_` hoặc một tên nội bộ duy nhất. Source map/debug metadata cần giữ liên kết với tên DSL `class`.
+If `class` is a Java keyword, the backend can emit `class_` or a unique internal name. Source maps/debug metadata must preserve the link to the DSL name `class`.
 
-### 18.2. Scope mapping
+### 18.2. Scope Mapping
 
-Block DSL có thể ánh xạ sang block `{}` của target, function local hoặc object environment. Nếu target không có cùng semantics, backend phải sinh wrapper hoặc helper để mô phỏng.
+DSL blocks can map to target `{}` blocks, function locals, or environment objects. If the target lacks identical semantics, the backend must generate wrappers or helpers to emulate them.
 
-### 18.3. Closure conversion
+### 18.3. Closure Conversion
 
-Nếu target không hỗ trợ closure theo đúng cách DSL cần, compiler có thể chuyển closure thành object chứa code và các giá trị capture. Việc capture by value hay by reference phải giữ đúng semantics nguồn.
+If the target does not support closures with the exact semantics the DSL needs, the compiler can convert closures into objects holding code and captured values. Capture by value vs. capture by reference must preserve source semantics.
 
-### 18.4. Persistent workflow variables
+### 18.4. Persistent Workflow Variables
 
-Biến cần sống qua điểm suspension có thể được chuyển thành field trong state object thay vì local variable trên stack. Backend phải chỉ serialize các giá trị cần thiết và bảo đảm type/version tương thích.
+Variables that must survive suspension points can be transformed into fields on a state object instead of local variables on the stack. The backend must serialize only necessary values and ensure type/version compatibility.
 
-## 19. Diagnostic liên quan đến biến và scope
+## 19. Diagnostics Related to Variables and Scope
 
-Các lỗi phổ biến cần được báo ở đúng vị trí:
+Common errors must be reported at the exact location:
 
-- Tên biến chưa được khai báo.
-- Biến được dùng trước khi khởi tạo.
-- Assignment vào binding immutable.
-- Tên bị shadowing trái quy tắc.
-- Biến không còn trong scope.
-- Closure capture một biến không hợp lệ.
-- Giá trị được chia sẻ ngoài phạm vi được phép.
-- Biến workflow không thể serialize.
-- Truy cập biến context không có quyền.
+- Undeclared variable name.
+- Variable used before initialization.
+- Assignment to an immutable binding.
+- Disallowed name shadowing.
+- Variable out of scope.
+- Closure capturing an invalid variable.
+- Value shared beyond allowed scope.
+- Non-serializable workflow variable.
+- Unauthorized context variable access.
 
-Ví dụ:
+Example:
 
 ```text
 Unknown variable "discount".
 The variable is declared inside the previous if-block and is not visible here.
 ```
 
-Hoặc:
+Or:
 
 ```text
 Cannot assign to immutable binding "currency".
 Declared with "let" at rules/pricing.dsl:4:5.
 ```
 
-Diagnostic nên cung cấp vị trí khai báo liên quan, scope hiện tại và gợi ý khai báo hoặc truyền giá trị phù hợp.
+Diagnostics should provide the relevant declaration site, current scope, and suggestions for declaring or passing the value appropriately.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common Design Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Không định nghĩa thứ tự tra cứu tên | Cùng tên có thể trỏ đến binding khác nhau | Công bố scope chain và quy tắc resolution |
-| Nhầm khai báo với assignment | Biến bị tạo mới hoặc cập nhật ngoài ý muốn | Dùng cú pháp và semantics riêng cho define/assign |
-| Không tách scope của mỗi lần gọi | Các lần gọi dùng chung biến local | Tạo activation environment riêng |
-| Cho phép global mutable không kiểm soát | Trạng thái rò rỉ giữa request hoặc rule | Hạn chế global state và dùng context tường minh |
-| Không quy định shadowing | Tên cục bộ che khuất dữ liệu quan trọng | Cho phép có điều kiện hoặc cấm shadowing |
-| Không định nghĩa closure capture | Kết quả thay đổi khó dự đoán sau khi hàm ngoài kết thúc | Quy định capture by value/reference |
-| Coi scope và lifetime là một | Closure hoặc workflow mất dữ liệu cần thiết | Định nghĩa riêng visibility và lifetime |
-| Chia sẻ mutable state trong parallel block | Race condition và kết quả không xác định | Isolation, immutability hoặc synchronization |
-| Dùng context như global bag | Phụ thuộc ẩn và khó test | Truyền context có cấu trúc, quyền rõ |
-| Không version persistent state | Workflow cũ không tương thích definition mới | Schema versioning và migration |
+| Not defining name lookup order | Same name may point to different bindings | Publish scope chain and resolution rules |
+| Confusing declaration with assignment | Variables unintentionally created or updated | Use distinct syntax and semantics for define/assign |
+| Not separating scope per call | Calls share local variables | Create separate activation environments |
+| Allowing uncontrolled global mutables | State leaks across requests or rules | Restrict global state and use explicit contexts |
+| Not specifying shadowing | Local names hide critical data | Allow conditionally or forbid shadowing |
+| Not defining closure capture | Unpredictable changes after outer function exits | Specify capture by value/reference |
+| Treating scope and lifetime as identical | Closures or workflows lose needed data | Define visibility and lifetime separately |
+| Sharing mutable state in parallel blocks | Race conditions and nondeterministic results | Isolation, immutability, or synchronization |
+| Using context as a global bag | Hidden dependencies and hard testing | Pass structured contexts with clear permissions |
+| Not versioning persistent state | Old workflows incompatible with new definitions | Schema versioning and migration |
 
-## 21. Kiểm thử biến và phạm vi chạy
+## 21. Testing Variables and Runtime Scope
 
-Kiểm thử cần xác nhận cả phân giải tên tĩnh và hành vi runtime:
+Testing must verify both static name resolution and runtime behavior:
 
-1. Biến trong cùng block được đọc đúng.
-2. Biến block con không nhìn thấy sau khi block kết thúc.
-3. Scope lồng nhau tra cứu binding gần nhất.
-4. Shadowing tạo binding riêng và không làm thay đổi binding ngoài.
-5. Assignment cập nhật đúng binding đã phân giải.
-6. Immutable binding từ chối assignment.
-7. Mỗi lần gọi hàm có local environment riêng.
-8. Closure giữ binding theo capture semantics đã định nghĩa.
-9. Rule chạy song song không làm rò dữ liệu giữa các lần đánh giá.
-10. Workflow lưu/khôi phục đúng biến qua điểm suspension.
-11. Context không cho phép truy cập dữ liệu ngoài quyền.
-12. Diagnostic trỏ đúng vị trí khai báo và tham chiếu.
+1. Variables in the same block are read accurately.
+2. Child block variables are not visible after the block ends.
+3. Nested scopes resolve the nearest binding.
+4. Shadowing creates a distinct binding without modifying outer bindings.
+5. Assignment updates the exact resolved binding.
+6. Immutable bindings reject assignment.
+7. Each function call has its own local environment.
+8. Closures retain bindings per defined capture semantics.
+9. Rules running in parallel do not leak data across evaluations.
+10. Workflows save/restore variables accurately across suspension points.
+11. Contexts disallow accessing unauthorized data.
+12. Diagnostics point to exact declaration and reference locations.
 
-Với DSL có interpreter và compiler backend, nên chạy cùng bộ test scope trên cả hai cách thực thi để xác nhận semantics nhất quán.
+For DSLs with both an interpreter and a compiler backend, the same scope test suite should run against both execution modes to confirm consistent semantics.
 
-## 22. Nguyên tắc thiết kế biến và scope cho DSL
+## 22. Design Principles for Variables and Scope in DSLs
 
-Khi thiết kế runtime, có thể áp dụng các nguyên tắc sau:
+When designing a runtime, the following principles can be applied:
 
-1. **Định nghĩa binding rõ ràng.** Phân biệt tên, giá trị, vị trí lưu trữ, kiểu và khả năng mutable.
-2. **Công bố scope chain.** Nêu thứ tự tra cứu từ block đến module và global.
-3. **Chọn lexical hoặc dynamic scope có chủ đích.** Không để hành vi tìm tên phụ thuộc implementation.
-4. **Tách scope và lifetime.** Xác định riêng thời gian nhìn thấy tên và thời gian dữ liệu còn tồn tại.
-5. **Phân biệt khai báo và assignment.** Quy định `let`, `var` hoặc cú pháp tương đương.
-6. **Kiểm soát shadowing.** Cho biết tên nào được che khuất và cách truy cập binding ngoài.
-7. **Định nghĩa closure capture.** Chọn capture by value/reference và xử lý lifetime.
-8. **Cô lập từng lần thực thi.** Rule, function và workflow instance cần environment phù hợp.
-9. **Hạn chế mutable shared state.** Xác định isolation và concurrency semantics.
-10. **Truyền context tường minh.** Làm rõ dữ liệu, clock, quyền và dịch vụ runtime.
-11. **Bảo vệ dữ liệu nhạy cảm.** Áp dụng least privilege và tenant isolation.
-12. **Kiểm thử cả interpreter lẫn generated target.** Cùng một chương trình phải có semantics scope tương đương.
+1. **Define bindings clearly.** Distinguish name, value, storage location, type, and mutability.
+2. **Publish the scope chain.** State lookup order from blocks to modules and globals.
+3. **Choose lexical or dynamic scope intentionally.** Do not let name lookup depend on implementation accidents.
+4. **Separate scope and lifetime.** Specify name visibility duration separately from data existence duration.
+5. **Distinguish declaration and assignment.** Specify `let`, `var`, or equivalent syntax.
+6. **Control shadowing.** State which names can be shadowed and how to access outer bindings.
+7. **Define closure capture.** Choose capture by value/reference and handle lifetimes.
+8. **Isolate each execution.** Rules, functions, and workflow instances need appropriate environments.
+9. **Limit mutable shared state.** Specify isolation and concurrency semantics.
+10. **Pass context explicitly.** Clarify data, clock, permissions, and runtime services.
+11. **Protect sensitive data.** Apply least privilege and tenant isolation.
+12. **Test both interpreter and generated targets.** The same program must share equivalent scope semantics.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Biến là binding giữa tên và giá trị hoặc vị trí lưu trữ; phạm vi chạy xác định nơi tên có thể được phân giải trong quá trình thực thi. Runtime thường sử dụng environment để tra cứu binding và store để quản lý giá trị, với các scope lồng nhau cho block, function, rule, module và global.
+A variable is a binding between a name and a value or storage location; runtime scope defines where a name can be resolved during execution. Runtimes typically use an environment to look up bindings and a store to manage values, with nested scopes for blocks, functions, rules, modules, and globals.
 
-Thiết kế DSL cần xác định rõ lexical hay dynamic scope, thứ tự tra cứu tên, shadowing, khai báo và assignment, mutability, lifetime và closure capture. Với rule engine và workflow, cần thêm quy tắc cô lập mỗi lần thực thi, lưu trạng thái qua suspension, xử lý concurrency và bảo vệ dữ liệu trong context.
+DSL design must clearly define lexical vs. dynamic scope, name lookup order, shadowing, declaration and assignment, mutability, lifetime, and closure capture. For rule engines and workflows, additional rules are needed for isolating each evaluation, persisting state across suspension, handling concurrency, and protecting data in the context.
 
-Khi các quy tắc này được đặc tả nhất quán, interpreter và code generator có thể quản lý biến theo cùng một semantics. Người viết DSL cũng dễ dự đoán tên nào đang được dùng, giá trị tồn tại bao lâu và thay đổi ở một phạm vi có ảnh hưởng đến phần còn lại của chương trình hay không.
+When these rules are consistently specified, interpreters and code generators can manage variables with identical semantics. DSL authors can also readily predict which name is in use, how long values live, and whether a change in one scope affects the rest of the program.

@@ -1,59 +1,59 @@
-# Phân tầng đóng: chỉ sử dụng tầng liền kề theo quy tắc đã chọn
+# Closed Layering: Using Only Adjacent Layers According to Chosen Rules
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, có mục tiêu giúp người học tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Ranh giới và quy tắc phân tầng**, ta xem xét một quy tắc cụ thể: một tầng chỉ được sử dụng API của tầng liền kề theo hướng phụ thuộc đã quy định. Quy tắc đó thường được gọi là *phân tầng đóng* (*closed layering*).
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, which aims to help learners organize software using layered architecture. In the **Layer Boundaries and Rules** chapter, we examine a specific rule: a layer may only use the API of an adjacent layer following the prescribed dependency direction. That rule is commonly called *closed layering*.
 
-## 1. Phân tầng đóng có nghĩa gì?
+## 1. What Does Closed Layering Mean?
 
-Một kiến trúc phân tầng chia mã nguồn thành các nhóm có trách nhiệm khác nhau. Chẳng hạn, tầng trình bày tiếp nhận HTTP, tầng ứng dụng điều phối ca sử dụng, tầng miền thực hiện quy tắc nghiệp vụ, còn tầng truy cập dữ liệu giao tiếp với cơ sở dữ liệu.
+A layered architecture divides source code into groups with different responsibilities. For instance, the presentation layer receives HTTP requests, the application layer orchestrates use cases, the domain layer enforces business rules, and the data access layer communicates with the database.
 
-Trong mô hình phân tầng đóng, một tầng chỉ được gọi hoặc phụ thuộc trực tiếp vào tầng kế tiếp được cho phép. Tầng ở trên không được bỏ qua tầng trung gian để gọi thẳng một tầng thấp hơn. Nếu thứ tự được chọn là `Presentation → Application → Domain → Data Access`, một yêu cầu từ HTTP phải đi qua API ứng dụng trước khi đến phần nghiệp vụ; phần trình bày không tự truy vấn kho dữ liệu.
+In a closed layering model, a layer may only call or depend directly on the next permitted layer. An upper layer cannot skip an intermediate layer to call a lower layer directly. If the chosen order is `Presentation → Application → Domain → Data Access`, an HTTP request must go through the application API before reaching business logic; presentation does not query the data store on its own.
 
-Điểm quan trọng là phải viết rõ **thế nào là liền kề và chiều phụ thuộc nào được phép**. Tên package, số tầng hoặc vị trí thư mục tự chúng không tạo ra quy tắc. Hai dự án đều có package `controller`, `service`, `repository` nhưng có thể đang áp dụng hai chính sách phụ thuộc khác nhau.
+The key point is to explicitly write down **what counts as adjacent and which dependency directions are allowed**. Package names, layer counts, or folder locations do not create rules by themselves. Two projects may both have `controller`, `service`, and `repository` packages while applying two completely different dependency policies.
 
-Phân tầng đóng thường được đối chiếu với phân tầng mở (*open layering*). Ở mô hình mở, một tầng có thể được phép bỏ qua tầng trung gian để sử dụng một tầng thấp hơn. Ví dụ, controller có thể gọi repository trực tiếp. Cách đó có thể giảm một số lớp chuyển tiếp, nhưng cũng cho phép nhiều điểm trong ứng dụng truy cập dữ liệu và dễ làm quy tắc nghiệp vụ bị phân tán. Không mô hình nào tự động phù hợp với mọi hệ thống; điều cần thiết là chọn và thực thi một chính sách nhất quán.
+Closed layering is often contrasted with *open layering*. In an open model, a layer may be allowed to bypass an intermediate layer to use a lower one. For instance, a controller might call a repository directly. That can reduce some forwarding layers, but it also allows multiple places in the application to access data directly and makes business rules prone to scattering. Neither model automatically fits every system; what matters is choosing and enforcing a consistent policy.
 
-## 2. Chọn ranh giới và chiều phụ thuộc
+## 2. Choosing Boundaries and Dependency Direction
 
-Để minh họa, ta chọn bốn nhóm trách nhiệm cho một ứng dụng quản lý đơn hàng:
+To illustrate, let us select four responsibility groups for an order management application:
 
-| Nhóm | Trách nhiệm | API trực tiếp được phép sử dụng |
+| Group | Responsibility | Direct APIs Permitted to Use |
 |---|---|---|
-| Presentation | Nhận HTTP, kiểm tra định dạng đầu vào, chuyển đổi request/response | API của Application |
-| Application | Điều phối ca sử dụng, quản lý ranh giới giao dịch, phối hợp các bước | API của Domain |
-| Domain | Mô hình hóa khái niệm và bất biến nghiệp vụ | Các kiểu miền và cổng (port) do Domain sở hữu |
-| Infrastructure / Data Access | Hiện thực cổng, ánh xạ dữ liệu và giao tiếp với JPA, SQL hoặc dịch vụ ngoài | Cổng của Domain và thư viện hạ tầng cần thiết |
+| Presentation | Receive HTTP requests, validate input format, convert requests/responses | Application APIs |
+| Application | Orchestrate use cases, manage transaction boundaries, coordinate steps | Domain APIs |
+| Domain | Model business concepts and invariants | Domain types and ports owned by Domain |
+| Infrastructure / Data Access | Implement ports, map data, and interact with JPA, SQL, or external services | Domain ports and required infrastructure libraries |
 
-Trong ví dụ này, `OrderRepository` là một cổng do Domain khai báo; adapter trong Infrastructure hiện thực cổng đó. Vì vậy, đồ thị phụ thuộc mã nguồn được chọn là:
+In this example, `OrderRepository` is a port declared by Domain; an adapter in Infrastructure implements that port. Therefore, the chosen source-code dependency graph is:
 
 ```mermaid
 flowchart TD
     P[Presentation] --> A[Application]
-    A --> D[Domain API: mô hình và repository port]
-    I[Infrastructure: adapter JPA] -. hiện thực .-> D
-    I --> DB[(Cơ sở dữ liệu)]
+    A --> D[Domain API: models and repository port]
+    I[Infrastructure: JPA adapter] -. implements .-> D
+    I --> DB[(Database)]
 ```
 
-Các mũi tên liền biểu thị mã nguồn sử dụng API của nhóm đích. Mũi tên nét đứt biểu thị adapter phụ thuộc vào hợp đồng mà nó hiện thực. Với chính sách này:
+Solid arrows denote source code using the target group's API. The dashed arrow denotes the adapter depending on the contract it implements. Under this policy:
 
-- Presentation được phép gọi Application, nhưng không import trực tiếp kiểu Domain hoặc adapter Infrastructure.
-- Application được phép dùng API Domain, bao gồm cổng repository, nhưng không phụ thuộc vào lớp JPA cụ thể.
-- Domain không phụ thuộc vào Spring MVC, Spring Data, JPA hoặc package Infrastructure.
-- Infrastructure được phép phụ thuộc vào cổng Domain để hiện thực nó và được phép dùng thư viện lưu trữ.
+- Presentation is allowed to call Application, but must not directly import Domain types or Infrastructure adapters.
+- Application is allowed to use Domain APIs, including the repository port, but does not depend on concrete JPA classes.
+- Domain does not depend on Spring MVC, Spring Data, JPA, or Infrastructure packages.
+- Infrastructure is allowed to depend on the Domain port to implement it and may use persistence libraries.
 
-Đây là một cách tổ chức có sử dụng đảo ngược phụ thuộc ở ranh giới lưu trữ. Hợp đồng `OrderRepository` thuộc Domain; lớp `JpaOrderRepositoryAdapter` thuộc Infrastructure. Khi chạy, Spring tiêm adapter vào nơi cần `OrderRepository`. Do đó Application chỉ biết hợp đồng miền, dù lời gọi phương thức được thực thi bởi đối tượng adapter. Cần phân biệt phụ thuộc kiểu trong mã nguồn với đối tượng thực thi được tiêm lúc chạy.
+This organization uses dependency inversion at the storage boundary. The `OrderRepository` contract belongs to Domain; `JpaOrderRepositoryAdapter` belongs to Infrastructure. At runtime, Spring injects the adapter wherever `OrderRepository` is needed. Consequently, Application only knows the domain contract even though method calls are executed by the adapter object. Be sure to distinguish compile-time type dependencies in source code from the executing object injected at runtime.
 
-Một dự án khác có thể đặt hợp đồng repository ở Application hoặc chọn kiểu phân tầng truyền thống với chiều phụ thuộc khác. Khi đó phải điều chỉnh bảng quy tắc và kiểm tra tương ứng. Không nên vừa tuyên bố một tầng chỉ được dùng tầng liền kề, vừa âm thầm cho phép import các lớp ở xa hơn.
+Another project might place the repository contract in Application or choose a traditional layering style with a different dependency direction. In that case, adjust the rule table and checks accordingly. Do not declare that a layer can only use adjacent layers while quietly allowing imports of more distant classes.
 
-## 3. Luồng xử lý trong ứng dụng Java/Spring
+## 3. Processing Flow in a Java/Spring Application
 
-Giả sử khách hàng gửi `POST /orders` để tạo đơn hàng. Luồng xử lý có thể diễn ra như sau:
+Suppose a client sends `POST /orders` to create an order. The processing flow can proceed as follows:
 
-1. `OrderController` nhận request, kiểm tra cấu trúc dữ liệu HTTP và tạo command cho ca sử dụng.
-2. `PlaceOrderUseCase` điều phối thao tác, mở ranh giới giao dịch và gọi API Domain.
-3. Mô hình `Order` kiểm tra các bất biến như đơn hàng phải có ít nhất một dòng hàng và số lượng phải hợp lệ.
-4. Use case gọi cổng `OrderRepository` được khai báo trong Domain.
-5. Spring đã cung cấp `JpaOrderRepositoryAdapter` làm implementation của cổng. Adapter chuyển đổi mô hình miền sang entity lưu trữ và gọi Spring Data JPA.
-6. Spring Data JPA thực hiện thao tác với cơ sở dữ liệu; kết quả được chuyển ngược qua các lớp theo hợp đồng đã chọn.
+1. `OrderController` receives the request, validates HTTP data structure, and creates a use case command.
+2. `PlaceOrderUseCase` orchestrates the operation, opens a transaction boundary, and calls the Domain API.
+3. The `Order` model checks invariants such as requiring at least one line item and valid quantities.
+4. The use case calls the `OrderRepository` port declared in Domain.
+5. Spring supplies `JpaOrderRepositoryAdapter` as the port implementation. The adapter converts the domain model into a persistence entity and calls Spring Data JPA.
+6. Spring Data JPA performs the database operation; the result flows back through the layers according to the chosen contracts.
 
 ```mermaid
 sequenceDiagram
@@ -66,21 +66,21 @@ sequenceDiagram
     C->>P: POST /orders
     P->>A: handle(command)
     A->>D: Order.place(...)
-    D-->>A: Order hợp lệ
-    A->>I: orders.save(order) qua interface
-    Note over A,I: Spring inject adapter; Application chỉ phụ thuộc OrderRepository của Domain
-    I->>DB: Lưu entity qua Spring Data JPA
-    DB-->>I: Kết quả lưu
-    I-->>A: Hoàn tất
+    D-->>A: Valid Order
+    A->>I: orders.save(order) via interface
+    Note over A,I: Spring injects adapter; Application only depends on Domain's OrderRepository
+    I->>DB: Save entity via Spring Data JPA
+    DB-->>I: Save result
+    I-->>A: Done
     A-->>P: OrderId
     P-->>C: HTTP response
 ```
 
-Sơ đồ trình tự mô tả đối tượng thực thi khi chương trình chạy. Ở mã nguồn, `PlaceOrderUseCase` chỉ tham chiếu `OrderRepository`; nó không cần biết `JpaOrderRepositoryAdapter` hay `EntityManager`. Đây là ranh giới quan trọng giúp thay cách lưu trữ mà không buộc tầng ứng dụng đổi theo.
+The sequence diagram describes executing objects at runtime. In source code, `PlaceOrderUseCase` only references `OrderRepository`; it does not need to know about `JpaOrderRepositoryAdapter` or `EntityManager`. This is an important boundary that lets you swap persistence mechanisms without forcing the application layer to change.
 
-### Hợp đồng miền và adapter lưu trữ
+### Domain Contract and Storage Adapter
 
-Một cổng đơn giản có thể được khai báo trong package Domain:
+A simple port can be declared in the Domain package:
 
 ```java
 package com.example.orders.domain;
@@ -90,7 +90,7 @@ public interface OrderRepository {
 }
 ```
 
-Use case điều phối thao tác và dựa vào hợp đồng đó:
+The use case coordinates the operation and relies on that contract:
 
 ```java
 package com.example.orders.application;
@@ -117,9 +117,9 @@ public class PlaceOrderUseCase {
 }
 ```
 
-`Order.place(...)` chịu trách nhiệm bảo vệ bất biến của đơn hàng. Use case quyết định thứ tự các bước và ranh giới giao dịch. Cổng repository mô tả khả năng lưu một đơn hàng mà không để Domain hoặc Application phụ thuộc vào chi tiết JPA.
+`Order.place(...)` is responsible for protecting order invariants. The use case decides the order of steps and transaction boundaries. The repository port describes the capability to save an order without making Domain or Application depend on JPA details.
 
-Adapter thuộc Infrastructure có thể hiện thực cổng như sau:
+An adapter in Infrastructure can implement the port as follows:
 
 ```java
 package com.example.orders.infrastructure.persistence;
@@ -147,33 +147,33 @@ class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-`SpringDataOrderJpaRepository` làm việc với entity lưu trữ; `OrderMapper` chuyển đổi giữa entity và mô hình miền. Những kiểu này nằm trong Infrastructure. Nhờ constructor injection, Spring tìm bean hiện thực `OrderRepository` và cung cấp cho `PlaceOrderUseCase` khi khởi tạo ứng dụng.
+`SpringDataOrderJpaRepository` works with persistence entities; `OrderMapper` converts between entities and the domain model. These types live in Infrastructure. Thanks to constructor injection, Spring finds the bean implementing `OrderRepository` and provides it to `PlaceOrderUseCase` at application startup.
 
-Ví dụ trên minh họa ranh giới, không phải một cấu trúc package bắt buộc. Một hệ thống có thể cần nhiều cổng, nhiều adapter hoặc cách ánh xạ khác. Hãy giữ nguyên nguyên tắc: lớp gọi chỉ biết API được phép ở ranh giới của nó.
+The example above illustrates boundaries, not a mandatory package structure. A system may need multiple ports, multiple adapters, or a different mapping approach. Keep the core principle intact: a calling class only knows the permitted API at its boundary.
 
-## 4. Nhận diện việc bỏ qua tầng
+## 4. Spotting Layer-Skipping Violations
 
-Các ví dụ sau vi phạm chính sách đã chọn:
+The following examples violate the chosen policy:
 
 ```java
 @RestController
 class OrderController {
-    // Vi phạm: Presentation biết trực tiếp Spring Data / Infrastructure.
+    // Violation: Presentation directly knows Spring Data / Infrastructure.
     private final SpringDataOrderJpaRepository repository;
 }
 ```
 
-Controller khi đó có thể tự truy vấn hoặc ghi dữ liệu, khiến quy tắc nghiệp vụ, xử lý lỗi và giao dịch có nguy cơ bị phân tán giữa nhiều endpoint. Một vi phạm khác là Application import trực tiếp `JpaOrderRepositoryAdapter`; điều này buộc ca sử dụng biết cách lưu trữ cụ thể và làm việc thay adapter trở nên khó hơn.
+The controller could then query or write data itself, risking scattering business rules, error handling, and transactions across multiple endpoints. Another violation is Application importing `JpaOrderRepositoryAdapter` directly; this forces the use case to know the concrete persistence mechanism and makes swapping adapters harder.
 
-Domain cũng không nên import `OrderController`, DTO HTTP, `JpaRepository` hay entity chỉ dành cho ORM. Nếu mô hình miền phụ thuộc vào các kiểu đó, thay đổi giao thức hoặc công nghệ lưu trữ có thể lan vào quy tắc nghiệp vụ.
+Domain should also not import `OrderController`, HTTP DTOs, `JpaRepository`, or ORM-only entities. If the domain model depends on such types, protocol or storage technology changes can leak into business rules.
 
-Không phải mọi lời gọi qua một interface đều tự động đúng. Cần kiểm tra interface đó thuộc ranh giới nào, ai sở hữu hợp đồng và implementation nằm ở đâu. Đặt một interface trong package `application` nhưng khai báo phương thức chứa `EntityManager` vẫn làm rò rỉ chi tiết hạ tầng.
+Not every call through an interface is automatically valid. Check which boundary the interface belongs to, who owns the contract, and where the implementation lives. Placing an interface in the `application` package while declaring a method containing `EntityManager` still leaks infrastructure details.
 
-## 5. Thực thi quy tắc bằng cấu trúc và kiểm tra kiến trúc
+## 5. Enforcing Rules Through Structure and Architecture Tests
 
-Quy tắc phân tầng cần được thể hiện ở cấu trúc mã nguồn và được kiểm tra tự động. Với ứng dụng nhỏ, package riêng và quy ước review có thể đủ lúc đầu. Khi hệ thống lớn lên, có thể dùng module Gradle/Maven, Java Platform Module System hoặc ArchUnit để ngăn phụ thuộc trái phép.
+Layering rules should be reflected in source code structure and verified automatically. For a small application, separate packages and code review conventions may suffice initially. As the system grows, Gradle/Maven modules, the Java Platform Module System, or ArchUnit can be used to prevent unauthorized dependencies.
 
-Ví dụ dưới đây minh họa một số điều cấm bằng ArchUnit; tên package cần khớp với dự án thực tế:
+The example below illustrates several prohibitions using ArchUnit; package names should match the actual project:
 
 ```java
 @AnalyzeClasses(packages = "com.example.orders")
@@ -201,42 +201,42 @@ class LayerRulesTest {
 }
 ```
 
-Các quy tắc này kiểm tra phụ thuộc mà ArchUnit nhận diện được trong bytecode. Chúng không thay thế kiểm thử hành vi hoặc việc kiểm tra cấu hình tiêm phụ thuộc lúc chạy. Nếu dự án có ngoại lệ được chấp thuận, hãy biểu diễn ngoại lệ thành quy tắc cụ thể, giới hạn phạm vi và ghi rõ lý do để nó không trở thành lối đi tùy tiện.
+These rules inspect dependencies that ArchUnit detects in bytecode. They do not replace behavioral tests or checking runtime dependency injection configuration. If a project has an approved exception, express the exception as a specific rule, limit its scope, and document the reason so it does not become an arbitrary shortcut.
 
-Nên kết hợp kiểm tra kiến trúc với các loại kiểm thử phù hợp:
+Combine architecture checks with appropriate types of tests:
 
-- **Unit test cho Domain:** kiểm tra bất biến của `Order` bằng JUnit, không cần Spring hay cơ sở dữ liệu.
-- **Unit test cho Application:** truyền một fake hoặc mock `OrderRepository` để xác minh use case gọi đúng thao tác và xử lý kết quả phù hợp.
-- **Integration test cho Infrastructure:** kiểm tra adapter ánh xạ và lưu/đọc dữ liệu với cơ sở dữ liệu thử nghiệm.
-- **Test cho Presentation:** xác minh endpoint chuyển request thành command, gọi đúng use case và tạo HTTP response phù hợp.
-- **Architecture test:** kiểm tra các package hoặc module không tạo phụ thuộc vượt qua ranh giới đã định.
+- **Domain unit tests:** verify `Order` invariants with JUnit, without Spring or a database.
+- **Application unit tests:** pass a fake or mock `OrderRepository` to verify the use case calls the right operations and handles outcomes appropriately.
+- **Infrastructure integration tests:** verify the adapter maps and saves/reads data against a test database.
+- **Presentation tests:** verify endpoints translate requests into commands, call the right use case, and produce appropriate HTTP responses.
+- **Architecture tests:** verify packages or modules do not create dependencies crossing defined boundaries.
 
-Những kiểm thử này trả lời các câu hỏi khác nhau: nghiệp vụ có đúng không, luồng ứng dụng có đúng không, adapter có giao tiếp đúng với hệ thống ngoài không và mã nguồn có tuân thủ chính sách phân tầng không.
+These tests answer different questions: is the business logic right, is the application flow right, does the adapter communicate properly with external systems, and does the codebase comply with the layering policy?
 
-## 6. Lợi ích và chi phí của phân tầng đóng
+## 6. Benefits and Costs of Closed Layering
 
-Phân tầng đóng giúp đường đi của yêu cầu dễ dự đoán. Controller không thể tự ý truy cập cơ sở dữ liệu; các ca sử dụng có một điểm điều phối; chi tiết lưu trữ được giữ sau adapter. Khi thay đổi giao thức HTTP hoặc công nghệ persistence, phạm vi ảnh hưởng thường nhỏ hơn nếu các hợp đồng được thiết kế ổn định.
+Closed layering makes request paths predictable. Controllers cannot access the database directly; use cases have a single orchestration point; storage details stay behind adapters. When changing HTTP protocols or persistence technologies, the blast radius is usually smaller if contracts are designed to be stable.
 
-Quy tắc này cũng giúp kiểm thử và review dễ hơn. Người đọc có thể xác định một lớp được phép biết những API nào, còn architecture test có thể phát hiện sớm một import sai tầng trước khi nó lan rộng.
+This rule also makes testing and reviewing easier. Readers can tell which APIs a class is allowed to know, and architecture tests can catch a wrong-layer import early before it spreads.
 
-Đổi lại, phân tầng đóng có thể tạo thêm interface, adapter và lời gọi chuyển tiếp. Một thao tác đọc đơn giản có thể phải đi qua nhiều lớp; nếu các lớp chỉ chuyển tiếp dữ liệu mà không bảo vệ trách nhiệm nào, cấu trúc trở nên nặng nề. Việc đặt sai hợp đồng cũng có thể khiến tầng nghiệp vụ phụ thuộc vào khái niệm lưu trữ hoặc khiến tầng ứng dụng khó điều phối các ca sử dụng.
+In return, closed layering can introduce extra interfaces, adapters, and forwarding calls. A simple read operation may have to traverse several classes; if classes merely forward data without protecting any responsibility, the structure becomes heavy. Misplacing contracts can also make the domain layer depend on storage concepts or make it harder for the application layer to coordinate use cases.
 
-Vì vậy, không cần tạo một interface cho mọi lớp hoặc ép mọi ứng dụng dùng cùng số tầng. Hãy đặt ranh giới ở nơi có lý do rõ ràng: thay đổi độc lập, quy tắc nghiệp vụ cần được bảo vệ, công nghệ ngoài cần được cô lập hoặc nhiều adapter cần cùng hiện thực một hợp đồng. Với hệ thống nhỏ, một số trách nhiệm có thể nằm trong cùng module nhưng vẫn được tách bằng API và quy ước phụ thuộc.
+Therefore, there is no need to create an interface for every class or force every application to use the same number of layers. Place boundaries where there is a clear reason: independent change, business rules needing protection, external technology needing isolation, or multiple adapters implementing the same contract. In a small system, several responsibilities can live in the same module while still being separated by APIs and dependency conventions.
 
-Phân tầng cũng là ranh giới logic trong mã nguồn, không nhất thiết là các tiến trình hay máy chủ riêng. Một ứng dụng Spring Boot có thể chạy trong một JVM, triển khai thành một artifact duy nhất, nhưng vẫn có các tầng Presentation, Application, Domain và Infrastructure. Tách thành nhiều deployment tier là quyết định triển khai khác, có thêm chi phí mạng, vận hành và độ trễ.
+Layers are also logical boundaries in source code, not necessarily separate processes or servers. A Spring Boot application can run inside a single JVM and deploy as one artifact while still maintaining Presentation, Application, Domain, and Infrastructure layers. Splitting into multiple deployment tiers is a separate deployment decision that introduces network, operational, and latency costs.
 
-## 7. Cách quyết định và rà soát quy tắc
+## 7. How to Decide and Review Rules
 
-Khi áp dụng phân tầng đóng cho một module, hãy trả lời lần lượt:
+When applying closed layering to a module, answer these questions in order:
 
-1. Những trách nhiệm nào được tách thành tầng hoặc module? Tên gọi phải phản ánh trách nhiệm thực tế.
-2. Với từng tầng, API của tầng liền kề nào được phép sử dụng? Có chiều phụ thuộc ngược nào được cho phép, chẳng hạn adapter hiện thực port không?
-3. Tầng nào sở hữu hợp đồng? Hợp đồng có chứa kiểu của framework hoặc chi tiết lưu trữ không?
-4. Có đường gọi nào bỏ qua API được chọn, ví dụ controller truy cập repository hoặc application import adapter JPA không?
-5. Quy tắc nào có thể kiểm tra bằng module boundary hoặc architecture test, và ngoại lệ nào cần được ghi nhận?
+1. Which responsibilities are separated into layers or modules? Names must reflect actual responsibilities.
+2. For each layer, which adjacent layer's API is it allowed to use? Are any inverted dependencies allowed, such as an adapter implementing a port?
+3. Which layer owns the contract? Does the contract contain framework types or storage details?
+4. Are there call paths bypassing the chosen APIs, such as a controller accessing a repository or application importing a JPA adapter?
+5. Which rules can be verified with module boundaries or architecture tests, and which exceptions need to be documented?
 
-Một quy tắc tốt đủ cụ thể để một thành viên khác có thể xác định một import là hợp lệ hay không. Nếu hai người đọc cùng một sơ đồ mà đưa ra hai kết luận khác nhau về việc một tầng có được gọi tầng khác hay không, ranh giới hoặc chiều phụ thuộc vẫn cần được làm rõ.
+A good rule is specific enough that another team member can determine whether an import is valid. If two people look at the same diagram and reach two different conclusions about whether one layer can call another, the boundary or dependency direction still needs clarification.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-Phân tầng đóng giới hạn việc sử dụng giữa các tầng vào những API liền kề đã được cho phép. Giá trị của nó nằm ở đường phụ thuộc có thể giải thích và kiểm tra được: tầng trình bày chuyển yêu cầu cho ứng dụng, ứng dụng điều phối qua API miền, còn adapter hạ tầng hiện thực các cổng cần thiết. Hãy định nghĩa rõ chiều phụ thuộc, phân biệt hợp đồng mã nguồn với đối tượng được tiêm lúc chạy, rồi bảo vệ quy tắc bằng cấu trúc module và kiểm tra kiến trúc. Số tầng và cách đặt port là lựa chọn thiết kế theo bối cảnh, không phải công thức bắt buộc cho mọi hệ thống.
+Closed layering restricts usage between layers to permitted adjacent APIs. Its value lies in an explainable and verifiable dependency path: presentation forwards requests to application, application orchestrates through domain APIs, and infrastructure adapters implement required ports. Define dependency directions clearly, distinguish source-code contracts from runtime-injected objects, and protect the rules with module structure and architecture checks. Layer count and port placement are contextual design choices, not a rigid formula for every system.

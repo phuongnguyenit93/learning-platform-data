@@ -1,364 +1,364 @@
-# Đọc hóa đơn và phân biệt chi phí tài nguyên với truyền dữ liệu
+# Reading Bills and Distinguishing Resource Costs from Data Transfer
 
-> **Chương:** Quản lý chi phí  
-> **Module:** `CLOUD_PROVIDERS_ALIBABA` — tìm hiểu triển khai và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, phân quyền RAM, VPC, ECS, OSS và cơ sở dữ liệu tới container, serverless, tích hợp sự kiện; thực hành thiết kế hạ tầng an toàn, mở rộng được, có giám sát và kiểm soát chi phí.  
-> **Phạm vi:** Đọc và giải thích hóa đơn Alibaba Cloud trong **Expenses and Costs**, tách phí tài nguyên khỏi phí truyền dữ liệu, phân tích billable items của ECS, EIP, CDT, NAT Gateway, ALB, OSS và các dịch vụ phụ trợ; thực hiện đối soát, truy tìm thay đổi chi phí và lập kế hoạch tối ưu. Giá trị tiền, số lượng và ID trong bài đều **giả lập**, không phải bảng giá hay hóa đơn của tài khoản thật.
+> **Chapter:** Cost Management  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA` — learning to deploy and operate applications on Alibaba Cloud, from accounts, RAM permissions, VPC, ECS, OSS, and databases to containers, serverless, and event integration; practicing designing secure, scalable infrastructure with monitoring and cost control.  
+> **Scope:** Reading and interpreting Alibaba Cloud bills in **Expenses and Costs**, separating resource charges from data transfer charges, analyzing billable items for ECS, EIP, CDT, NAT Gateway, ALB, OSS, and supporting services; performing reconciliation, tracing cost changes, and building optimization plans. Monetary values, quantities, and IDs in this lesson are **synthetic**, not pricing or bills from a real account.
 
-Một ứng dụng thương mại điện tử chạy ổn định có thể vẫn tạo hóa đơn vượt dự toán. Kỹ sư thấy "đã mua ECS Subscription một năm" nhưng hóa đơn hàng tháng tiếp tục xuất hiện tiền **Internet data transfer**, **snapshot storage**, **EIP**, **ALB capacity** hoặc **OSS requests**. Nếu chỉ nhìn tổng số tiền và tên sản phẩm, đội rất dễ nhầm "Alibaba Cloud tính phí máy hai lần". Ngược lại, nếu chỉ tối ưu CPU/RAM mà bỏ qua egress, chi phí vẫn tăng theo lượng người dùng tải hình ảnh, hóa đơn PDF hoặc traffic liên vùng.
+A stably running e-commerce application can still generate bills exceeding budget. Engineers see "already purchased a one-year ECS Subscription," yet monthly bills continue showing charges for **Internet data transfer**, **snapshot storage**, **EIP**, **ALB capacity**, or **OSS requests**. Looking only at total amounts and product names makes it easy to mistakenly think "Alibaba Cloud is double-charging for the server." Conversely, optimizing only CPU/RAM while ignoring egress lets costs climb as users download images, PDF invoices, or inter-region traffic grows.
 
-Nguyên tắc của bài: **Không suy ra phí từ tên tài nguyên; phải đọc billable item, billing method, usage quantity, đơn vị, billing period, resource ID và cấu trúc chiết khấu.** Một resource có thể phát sinh nhiều loại phí, và cùng một luồng request có thể đi qua nhiều dịch vụ, mỗi dịch vụ thu **những thành phần khác nhau**.
+Lesson principle: **Never infer charges from a resource name; read the billable item, billing method, usage quantity, unit, billing period, resource ID, and discount structure.** One resource can incur multiple charge types, and a single request path can traverse multiple services, each billing **different components**.
 
-## 1. Mục tiêu học tập và tình huống
+## 1. Learning Objectives and Scenario
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **monthly bill**, **billing details**, **split bill**, **cost details/amortized costs** và **invoice**, hiểu trường hợp nào dùng để thanh toán hay phân bổ chi phí nội bộ.
-2. Đọc các trường account, region, product, billable item, resource ID, billing method, consumption time, quantity, unit, list price, discounts, amount payable.
-3. Tách **resource capacity/instance fee**, **storage**, **request/operation**, **network processing**, **public Internet traffic**, **inter-region traffic** và **cross-service traffic**.
-4. Giải thích sự khác biệt giữa **subscription**, **pay-as-you-go**, **pay-by-bandwidth**, **pay-by-data-transfer**, resource plans và savings plans.
-5. Nhận diện những loại chi phí thường gây bất ngờ: ECS data disks/snapshots, EIP, NAT Gateway CU, ALB LCU, OSS Internet outbound, OSS CDN-origin và replication, CDT.
-6. Lần theo chi phí từ billable item đến resource, cấu hình mạng, dashboard lưu lượng và thay đổi ứng dụng, tránh kết luận vội "hóa đơn bị tính trùng".
-7. Đối soát một mẫu hóa đơn giả lập và đề xuất hành động tối ưu có chủ sở hữu, kiểm tra kết quả và guardrails.
+1. Distinguish **monthly bill**, **billing details**, **split bill**, **cost details/amortized costs**, and **invoice**, and know when to use each for payment versus internal cost allocation.
+2. Read fields for account, region, product, billable item, resource ID, billing method, consumption time, quantity, unit, list price, discounts, and amount payable.
+3. Separate **resource capacity/instance fees**, **storage**, **requests/operations**, **network processing**, **public Internet traffic**, **inter-region traffic**, and **cross-service traffic**.
+4. Explain the differences among **subscription**, **pay-as-you-go**, **pay-by-bandwidth**, **pay-by-data-transfer**, resource plans, and savings plans.
+5. Identify common surprise charges: ECS data disks/snapshots, EIP, NAT Gateway CU, ALB LCU, OSS Internet outbound, OSS CDN-origin and replication, and CDT.
+6. Trace costs from the billable item to the resource, network configuration, traffic dashboards, and application changes, avoiding hasty conclusions of "duplicate billing."
+7. Reconcile a sample synthetic bill and propose optimization actions with owners, result verification, and guardrails.
 
-**Tình huống:** Ứng dụng Java `orders-api` trên ECS/ACK được phân phối qua ALB, lưu hóa đơn và ảnh sản phẩm trên OSS, tải package qua NAT Gateway, truy cập RDS trong VPC và đồng bộ dữ liệu tới một region khác. Tháng này tổng tiền tăng 40%. Đội cần xác định tăng do **thêm tài nguyên/cấu hình cố định**, do **traffic/request thực tế**, hay do **resource plan hết hạn/không còn khấu trừ**.
+**Scenario:** A Java application `orders-api` on ECS/ACK is served through an ALB, stores invoices and product images in OSS, downloads packages through a NAT Gateway, accesses RDS inside a VPC, and replicates data to another region. This month's total bill rose 40%. The team must determine whether the increase came from **added resources/fixed configurations**, **actual traffic/request growth**, or **expired/non-deducting resource plans**.
 
-## 2. Ngôn ngữ của một hóa đơn cloud
+## 2. The Language of a Cloud Bill
 
-### 2.1. Năm tầng thông tin
+### 2.1. Five Information Layers
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Account và kỳ** | Ai bị tính phí? Trong khoảng thời gian nào? | Account production, billing month 11/2026 |
-| **Product/service** | Dịch vụ Alibaba Cloud nào lập dòng phí? | ECS, OSS, EIP, NAT Gateway, ALB, CDT |
-| **Billable item** | Thực sự thu tiền cho việc gì? | ECS instance specification, disk capacity, Internet outbound GB, ALB LCU |
-| **Resource/usage** | Resource nào, ở region nào, tiêu thụ bao nhiêu, đơn vị gì? | Một instance `i-...` chạy 720 instance-hours; một EIP có 200 GB outbound |
-| **Settlement** | Phí trước giảm giá, khấu trừ, coupon, thuế, số phải trả? | List price, discount, resource-plan deduction, payable |
+| **Account and period** | Who is billed? Over what time range? | Production account, billing month 11/2026 |
+| **Product/service** | Which Alibaba Cloud service generated the line item? | ECS, OSS, EIP, NAT Gateway, ALB, CDT |
+| **Billable item** | What is actually being charged? | ECS instance specification, disk capacity, Internet outbound GB, ALB LCU |
+| **Resource/usage** | Which resource, in which region, how much consumed, in what unit? | Instance `i-...` ran 720 instance-hours; an EIP had 200 GB outbound |
+| **Settlement** | Pre-discount charge, deductions, coupons, tax, payable amount? | List price, discount, resource-plan deduction, payable |
 
-**Product ≠ Billable item.** Một ECS instance có thể có CPU/RAM, hệ điều hành/image, system disk, data disk, public bandwidth, snapshot và chi phí phụ trợ khác. Không có quy tắc "mỗi ECS chỉ xuất hiện một dòng phí".
+**Product ≠ Billable item.** One ECS instance can have CPU/RAM, OS/image, system disk, data disk, public bandwidth, snapshots, and auxiliary charges. There is no rule that "each ECS appears as only one bill line."
 
-**Resource ID ≠ business service.** Một service `orders-api` có thể dùng nhiều instance, ALB, NAT, OSS và RDS. Muốn tính tổng tiền service cần ánh xạ **nhiều dòng hóa đơn** tới owner/cost center, không chỉ lọc theo tên `orders-api`.
+**Resource ID ≠ business service.** One `orders-api` service can use multiple instances, ALB, NAT, OSS, and RDS. Calculating total service cost requires mapping **multiple bill lines** to an owner/cost center, not just filtering by the name `orders-api`.
 
-### 2.2. Những thuật ngữ cần tách bạch
+### 2.2. Terms to Keep Distinct
 
-| Thuật ngữ | Ý nghĩa | Dễ nhầm với |
+| Term | Meaning | Easily Confused With |
 | --- | --- | --- |
-| **Billing month** | Tháng hóa đơn được tập hợp/theo kỳ thanh toán | Thời điểm chính xác traffic xảy ra |
-| **Consumption time / billing period** | Thời gian phát sinh sử dụng hoặc kỳ ghi nhận sản phẩm | Ngày hóa đơn hoàn tất |
-| **Billing method** | Cách thanh toán subscription/pay-as-you-go | Kiểu tính mạng pay-by-bandwidth/pay-by-data-transfer |
-| **Usage quantity** | Lượng tài nguyên/traffic/request trong đơn vị cụ thể | Lượng dữ liệu của ứng dụng ở log không cùng định nghĩa |
-| **Unit price / price unit** | Giá cho mỗi đơn vị tính phí trong phạm vi vùng/mức tier | Số tiền cuối cùng sau khuyến mại |
-| **List price / pretax amount** | Thành phần giá trước khấu trừ (theo field của report) | Amount payable |
-| **Discount / coupon / resource-plan deduction** | Các loại điều chỉnh giá, khấu trừ | Độ giảm của lượng sử dụng thực |
-| **Payable amount** | Số tiền phải trả sau các điều chỉnh tương ứng | Giá niêm yết, số tiền đã thanh toán |
-| **Amortized cost** | Phân bổ khoản trả trước lên thời gian/resource sử dụng | Dòng tiền đã trả trong tháng |
-| **Split bill / cost allocation** | Phân bổ chi phí cho team/project/resource nhỏ hơn | Hóa đơn pháp lý để đối soát thanh toán |
+| **Billing month** | The invoice month in which charges are aggregated/settled | Exact timestamp when traffic occurred |
+| **Consumption time / billing period** | Time usage occurred or the product's metering window | Invoice finalization date |
+| **Billing method** | Payment model: subscription/pay-as-you-go | Network metering modes: pay-by-bandwidth/pay-by-data-transfer |
+| **Usage quantity** | Volume of resource/traffic/requests in a specific unit | Application log volume using a different definition |
+| **Unit price / price unit** | Price per billing unit within a region/tier | Final amount after promotions |
+| **List price / pretax amount** | Price component before deductions (per report fields) | Amount payable |
+| **Discount / coupon / resource-plan deduction** | Price adjustments and deductions | Reduction in actual usage volume |
+| **Payable amount** | Net amount due after applicable adjustments | List price, cash already paid |
+| **Amortized cost** | Spreading prepaid spend across usage periods/resources | Cash flow paid during the month |
+| **Split bill / cost allocation** | Allocating costs to smaller teams/projects/resources | Legal invoice for payment reconciliation |
 
-Các nhãn trường khác nhau giữa phiên bản **Bill Details (Legacy)** và **Bill Details (New)**. Đừng dựa vào tên cột của một screenshot cũ. Hãy xác nhận version console/báo cáo, đơn vị, cách tính và quy tắc làm tròn khi xuất CSV.
+Field labels differ between **Bill Details (Legacy)** and **Bill Details (New)**. Do not rely on column names from an old screenshot. Verify the console/report version, units, calculation rules, and rounding rules when exporting CSVs.
 
-### 2.3. Subscription và pay-as-you-go
+### 2.3. Subscription and Pay-as-you-go
 
-- **Subscription:** Trả trước cho gói được mua trong thời hạn; khoản mua mới/gia hạn xuất hiện trong kỳ thanh toán tương ứng. Không có nghĩa mọi resource đi kèm đều được trả trước.
-- **Pay-as-you-go:** Dùng trước, tính theo lượng thực tế, chu kỳ có thể là giờ/ngày/tháng tùy sản phẩm. Khi dừng hoặc xóa resource, cần xem **thời điểm dừng tính phí** và các khoản còn lưu (disk, snapshot, backup, EIP).
-- **Mixed billing:** Một instance có thể subscription, nhưng EIP pay-as-you-go, snapshot storage trả theo dung lượng và external bandwidth/traffic phát sinh ngoài gói vẫn tính riêng.
-- **Savings plan/resource plan:** Mua cam kết/định mức để khấu trừ loại usage đủ điều kiện. Hết hạn, hết quota hoặc usage không thuộc phạm vi sẽ phát sinh pay-as-you-go. Khi so sánh cost qua tháng phải xét **coverage và utilization** của các plan.
+- **Subscription:** Prepaid for a purchased package over a term; new purchases/renewals appear in the corresponding billing period. Does not mean all accompanying resources are prepaid.
+- **Pay-as-you-go:** Use first, billed by actual consumption on an hourly/daily/monthly cycle depending on the product. When stopping or deleting a resource, check **when billing stops** and what retained items remain (disks, snapshots, backups, EIPs).
+- **Mixed billing:** An instance may be subscription while its EIP is pay-as-you-go, snapshot storage bills by capacity, and external bandwidth/traffic outside the package bills separately.
+- **Savings plan/resource plan:** Purchasing a commitment/quota to offset eligible usage. Expiry, quota exhaustion, or out-of-scope usage triggers pay-as-you-go charges. When comparing costs across months, examine plan **coverage and utilization**.
 
-**Ví dụ:** Đã mua một ECS instance theo subscription 12 tháng, nhưng nếu public IPv4 bandwidth được đặt **pay-by-data-transfer**, phần outbound Internet vẫn có thể tạo dòng phí theo sử dụng. Tương tự disk, snapshot, EIP hoặc NAT không nhất thiết nằm trong khoản subscription của compute.
+**Example:** You purchased a 12-month subscription ECS instance, but if its public IPv4 bandwidth is set to **pay-by-data-transfer**, outbound Internet traffic still generates usage-based line items. Likewise, disks, snapshots, EIPs, or NATs are not automatically included in compute subscriptions.
 
-### 2.4. Bill hiện tại có thể chưa phải số quyết toán cuối
+### 2.4. Current Bills May Not Be Final Settlement Numbers
 
-Tài liệu **Expenses and Costs – View and analyze bills** cập nhật tháng 10/2026 cho biết:
+Documentation **Expenses and Costs – View and analyze bills** (updated October 2026) notes:
 
-- Monthly bill và Billing Details tổng hợp chính thức được tạo theo lịch vào đầu tháng sau; với phiên bản được tài liệu này mô tả, mốc là **12:00 ngày 3 (UTC+8)** tháng kế tiếp cho các loại báo cáo đó và **12:00 ngày 4 (UTC+8)** cho split bill.
-- Phí pay-as-you-go có thể xuất hiện **trễ vài phút đến vài giờ** theo sản phẩm, và báo cáo tháng hiện tại chưa chắc là số cuối.
-- Một số trang tài liệu/version cũ có mốc sinh báo cáo khác, do đó phải **kiểm tra trang báo cáo và phiên bản giao diện đang dùng** khi chốt đối soát.
-- Mốc thời gian của bill được trình bày theo **UTC+8 (Beijing Time)**, còn log/monitoring ứng dụng có thể dùng UTC hoặc `Asia/Ho_Chi_Minh` (UTC+7). Phải chuyển múi giờ trước khi ghép với sự kiện deployment.
+- Official monthly bills and aggregated Billing Details are generated on a schedule early the next month; for the version described in that document, the cutoff is **12:00 on day 3 (UTC+8)** of the following month for those reports and **12:00 on day 4 (UTC+8)** for split bills.
+- Pay-as-you-go charges can appear with a **delay of minutes to hours** depending on the product, and current-month reports may not reflect final totals.
+- Older documentation/console versions may have different report generation times, so always **check the report page and UI version in use** when finalizing reconciliation.
+- Bill timestamps are presented in **UTC+8 (Beijing Time)**, whereas application logs/monitoring may use UTC or `Asia/Ho_Chi_Minh` (UTC+7). Convert time zones before correlating with deployment events.
 
-Ví dụ traffic tăng lúc **23:30 ngày 28/11 giờ Việt Nam** có thể hiển thị là **00:30 ngày 29/11 UTC+8** trong bộ lọc billing. Tìm sai ngày sẽ dễ kết luận không có liên hệ giữa deployment và chi phí.
+For example, a traffic spike at **23:30 on November 28 Vietnam time** appears as **00:30 on November 29 UTC+8** in billing filters. Filtering the wrong date can falsely suggest no link between a deployment and the cost spike.
 
-## 3. Đi đến đúng màn hình Alibaba Cloud Expenses and Costs
+## 3. Navigating to the Right Alibaba Cloud Expenses and Costs Screens
 
-### 3.1. Bill Overview, Bill Details, Split Bill và Cost Details
+### 3.1. Bill Overview, Bill Details, Split Bill, and Cost Details
 
-| Màn hình | Mục đích đúng | Không nên dùng để |
+| Screen | Right Purpose | Should Not Be Used To |
 | --- | --- | --- |
-| **Bill Overview / Monthly Bill** | Xem tổng phí, phải trả, theo account, product, billing month, status thanh toán | Kết luận nguyên nhân một request/network path |
-| **Bill Details** | Xem product, billable item, usage, thời điểm, đơn vị, region, instance/resource ID, discount | Phân bổ mọi dòng chi phí tới team khi không có tags/owner |
-| **Split Bill** | Phân bổ chi phí theo resource/subresource, tag, resource group, cost center tùy hỗ trợ | Làm căn cứ duy nhất cho thanh toán chính thức |
-| **Cost Details** | Phân tích chi phí từng cloud resource và amortization ở phiên bản mới được bật | Chuyển thành số hóa đơn để hạch toán khi chức năng nói rõ chỉ dành phân tích |
-| **Cost Analysis/Cost Center** | Xem xu hướng, phân nhóm spending, lập budget và showback | Tự chứng minh traffic bên dưới một khoản egress |
-| **Product Usage/Monitoring** | Xem bytes, băng thông, request, CPU và event logs | Thay thế cột payable, khấu trừ và unit price trên hóa đơn |
+| **Bill Overview / Monthly Bill** | View total spend, payable amount, by account, product, billing month, payment status | Diagnose the root cause of a specific request/network path |
+| **Bill Details** | View product, billable item, usage, timestamp, unit, region, instance/resource ID, discount | Allocate every cost line to teams when tags/owners are missing |
+| **Split Bill** | Allocate costs by resource/subresource, tag, resource group, cost center as supported | Serve as the sole basis for official payment settlement |
+| **Cost Details** | Analyze per-cloud-resource costs and amortization where the new version is enabled | Replace official invoice figures for accounting when marked analytical-only |
+| **Cost Analysis/Cost Center** | View trends, group spending, set budgets, and produce showback | Independently prove underlying traffic behind an egress charge |
+| **Product Usage/Monitoring** | View bytes, bandwidth, requests, CPU, and event logs | Replace payable, deduction, and unit price columns on the bill |
 
-**Quan trọng cho 2026:** Alibaba Cloud đang triển khai **Bill Details phiên bản mới theo từng nhóm tài khoản**; màn hình và lịch sử có thể không giống nhau. Một số mục như **Cost Details** chỉ có sau khi account được nâng cấp và không tự có dữ liệu lịch sử trước ngày nâng cấp. Không yêu cầu người học tìm một menu chưa được kích hoạt như thể tài khoản nào cũng có.
+**Important for 2026:** Alibaba Cloud is rolling out the **new Bill Details version in batches across account groups**; screens and histories may differ. Some features like **Cost Details** only appear after an account is upgraded and do not automatically contain historical data prior to the upgrade date. Do not require learners to find a menu that is not enabled on every account.
 
-### 3.2. Quy trình 10 bước đọc một dòng phí
+### 3.2. 10-Step Workflow for Reading a Charge Line
 
-1. Vào Alibaba Cloud console → **Expenses and Costs → Bills → Bill Details** (hoặc giao diện tương đương).
-2. Chọn account/currency và **billing month**, ghi lại ngày phân tích và phiên bản báo cáo.
-3. Chuyển từ tổng tháng sang **daily details** hoặc **billing period** theo độ phân giải được hỗ trợ để xem khi nào chi phí tăng.
-4. Lọc **product** (ECS, OSS, EIP/CDT, NAT, ALB...), nhưng giữ cả **các sản phẩm liên quan** để không bỏ mất network charges.
-5. Bật cột **billable item/product detail**, **billing method**, **billing item/resource ID**, **region**, **usage**, **unit**, **unit price**, **list price** và **payable** phù hợp phiên bản.
-6. Đọc đơn vị lượng: **instance-hour**, **GB-month**, **GB**, **requests**, **capacity units**, **Mbps-hours** hoặc đơn vị sản phẩm xác định. Không gộp số lượng khác đơn vị.
-7. Kiểm tra **discount, resource plan/savings plan, coupon và adjustments**, rồi xác định số phải trả thực tế theo quy tắc report.
-8. Mở resource ID trong dịch vụ sở hữu; lấy billing model, instance state, associated EIP, load balancer, bucket hoặc disk.
-9. Đối chiếu CloudMonitor/SLS/Access logs/ACR/OSS/CDT metrics theo **cùng thời gian, cùng region và cùng resource** để điều tra usage tăng.
-10. Xuất file **CSV từ Bill Details** và lưu bộ lọc, phiên bản hóa đơn, nguồn/đơn vị, người đối soát; nếu cần chia team, xem thêm Split Bill/Cost Allocation Tags.
+1. Open the Alibaba Cloud console → **Expenses and Costs → Bills → Bill Details** (or equivalent view).
+2. Select account/currency and **billing month**, recording the analysis date and report version.
+3. Switch from monthly summary to **daily details** or **billing period** at supported granularity to see when costs increased.
+4. Filter by **product** (ECS, OSS, EIP/CDT, NAT, ALB...), keeping **related products** so network charges are not missed.
+5. Enable columns for **billable item/product detail**, **billing method**, **billing item/resource ID**, **region**, **usage**, **unit**, **unit price**, **list price**, and **payable** appropriate to your version.
+6. Read usage units: **instance-hour**, **GB-month**, **GB**, **requests**, **capacity units**, **Mbps-hours**, or product-specific units. Never sum quantities across different units.
+7. Inspect **discounts, resource plans/savings plans, coupons, and adjustments**, then determine actual payable per report rules.
+8. Open the resource ID in its owning service; check billing model, instance state, associated EIP, load balancer, bucket, or disk.
+9. Cross-reference CloudMonitor/SLS/Access logs/ACR/OSS/CDT metrics for the **same time window, region, and resource** to investigate usage growth.
+10. Export **CSV from Bill Details** and save filters, bill version, source/units, and reviewer; for team splits, also check Split Bill/Cost Allocation Tags.
 
-Với Bill Details phiên bản mới, theo tài liệu Alibaba Cloud, cột **Resource Group** không còn được đặt trực tiếp trong Bill Details; thông tin phân bổ theo Resource Group được lấy ở **Split Bill**. Nếu chỉ tìm Resource Group trong Bill Details và không thấy, đó có thể là khác biệt báo cáo, không phải resource group bị xóa.
+In the new Bill Details, per Alibaba Cloud documentation, the **Resource Group** column is no longer placed directly in Bill Details; Resource Group allocation data is retrieved from **Split Bill**. Not finding Resource Group in Bill Details can simply be a report layout change, not a deleted resource group.
 
-### 3.3. Quyền đọc hóa đơn
+### 3.3. Permissions to Read Bills
 
-Một RAM user không tự động có quyền xem dữ liệu billing. Theo tài liệu Expenses and Costs, có thể dùng chính sách **`AliyunBSSReadOnlyAccess`** cho trường hợp đọc hóa đơn; với doanh nghiệp nên giới hạn theo vai trò và phạm vi thông tin tài chính được phép. Người đọc hóa đơn **không** cần quyền thay đổi ECS/EIP/NAT hoặc xóa resource.
+A RAM user does not automatically have permission to view billing data. Per Expenses and Costs documentation, **`AliyunBSSReadOnlyAccess`** can be used for read-only billing access; in enterprises, scope permissions by role and permitted financial data. Bill readers do **not** need permissions to modify ECS/EIP/NAT or delete resources.
 
-Lưu ý dữ liệu billing có thể chứa account/resource identifiers và thông tin thương mại; hạn chế chia sẻ CSV công khai. Khi dạy/lab, dùng dữ liệu giả hoặc báo cáo đã ẩn định danh, không đưa số thẻ, invoice number, account IDs thật vào bài.
+Note that billing data may contain account/resource identifiers and commercial terms; restrict public sharing of CSVs. In teaching/labs, use synthetic data or anonymized reports—never include real card numbers, invoice numbers, or real account IDs.
 
-## 4. Phân biệt các nhóm chi phí trước khi phân tích
+## 4. Classifying Cost Groups Before Analysis
 
-### 4.1. Một taxonomy thực dụng
+### 4.1. A Practical Taxonomy
 
-| Nhóm chi phí | Đơn vị thường gặp | Cơ chế phát sinh | Ví dụ |
+| Cost Group | Common Units | How It Arises | Examples |
 | --- | --- | --- | --- |
-| **Compute capacity** | instance-hour, vCPU/memory-hour, subscription term | Resource được tạo/cấp phát hoặc sử dụng theo mô hình sản phẩm | ECS instance specification, ACK/SAE compute |
-| **Block/file/object storage** | GB-month, GB-hour, số GB phiên bản | Dung lượng và thời gian giữ | ESSD, NAS, OSS Standard, ECS snapshot |
-| **Operations/request** | API request, PUT/GET, operations | Số request, loại thao tác | OSS requests, DB requests theo sản phẩm |
-| **Network service capacity** | giờ instance, LCU, CU, connection/processed bytes | Phí để duy trì hoặc xử lý traffic trong gateway/load balancer | ALB instance+LCU, NAT instance+CU |
-| **Public Internet data transfer** | GB outbound hoặc Mbps theo gói | Byte đi ra Internet hoặc băng thông cấp phát | ECS static IP, EIP, OSS Internet outbound, CDN |
-| **Inter-region transfer** | GB giữa các region | Chuyển dữ liệu giữa region qua sản phẩm tính phí | CDT/CEN/peering, OSS replication |
-| **Value-added services** | theo loại dịch vụ | Tăng tốc, xử lý ảnh, log, antivirus, backup | OSS Transfer Acceleration/image processing, Cloud Backup |
-| **Commitment/discounts** | số tiền/định mức khấu trừ | Giảm/bao phí nếu đủ điều kiện, không làm mất usage | Savings plans, resource plans, coupons |
+| **Compute capacity** | instance-hour, vCPU/memory-hour, subscription term | Resources created/provisioned or consumed per product model | ECS instance specification, ACK/SAE compute |
+| **Block/file/object storage** | GB-month, GB-hour, versioned GB | Capacity and retention duration | ESSD, NAS, OSS Standard, ECS snapshots |
+| **Operations/requests** | API requests, PUT/GET, operations | Request count and operation type | OSS requests, DB requests per product |
+| **Network service capacity** | instance-hour, LCU, CU, connections/processed bytes | Fees to maintain or process traffic in gateways/load balancers | ALB instance+LCU, NAT instance+CU |
+| **Public Internet data transfer** | Outbound GB or provisioned Mbps | Bytes leaving to the Internet or allocated bandwidth | ECS static IP, EIP, OSS Internet outbound, CDN |
+| **Inter-region transfer** | GB across regions | Moving data between regions via billable products | CDT/CEN/peering, OSS replication |
+| **Value-added services** | By service type | Acceleration, image processing, logs, antivirus, backup | OSS Transfer Acceleration/image processing, Cloud Backup |
+| **Commitments/discounts** | Monetary/quota deductions | Offset/discount eligible charges; does not eliminate usage | Savings plans, resource plans, coupons |
 
-**Ba lỗi phổ biến:**
+**Three common mistakes:**
 
-1. Thấy `ECS` rồi tưởng **tất cả** là CPU/RAM. System disk/data disk, image, snapshot hoặc Internet bandwidth có dòng riêng.
-2. Thấy `OSS` rồi tưởng tất cả là dung lượng lưu trữ. OSS cũng tính **GET/PUT**, outbound Internet, CDN back-to-origin, replication và tính năng tăng cường theo cách riêng.
-3. Thấy `ALB` hoặc `NAT` rồi coi tất cả là tiền Internet. ALB/NAT có **phí dịch vụ xử lý**; phí EIP/CDT có thể hiện dưới sản phẩm khác.
+1. Seeing `ECS` and assuming **everything** is CPU/RAM. System/data disks, images, snapshots, or Internet bandwidth have separate lines.
+2. Seeing `OSS` and assuming everything is storage capacity. OSS also bills **GET/PUT**, Internet outbound, CDN back-to-origin, replication, and value-added features separately.
+3. Seeing `ALB` or `NAT` and treating all charges as Internet bandwidth. ALB/NAT have **service processing fees**; EIP/CDT charges may appear under different products.
 
-### 4.2. Resource fee và transfer fee có thể cùng tồn tại
+### 4.2. Resource Fees and Transfer Fees Can Coexist
 
-Một đường request ví dụ:
+An example request path:
 
 ~~~mermaid
 flowchart LR
-    User["Khách hàng Internet"] --> EIP["EIP / public network"]
+    User["Internet Client"] --> EIP["EIP / public network"]
     EIP --> ALB["ALB"]
     ALB --> API["ECS / ACK: orders-api"]
-    API --> RDS["RDS trong VPC"]
+    API --> RDS["RDS in VPC"]
     API --> OSS["OSS bucket"]
     API --> NAT["NAT Gateway / EIP"]
-    NAT --> Partner["API đối tác Internet"]
-    OSS --> CDN["CDN edge, nếu bật"]
+    NAT --> Partner["Internet Partner API"]
+    OSS --> CDN["CDN edge, if enabled"]
     CDN --> User
 ~~~
 
-Bản đồ là **sơ đồ kiến trúc minh họa**, không phải claim mọi đường nối đều đồng thời được tính phí. Cần xác định **luồng dữ liệu thật** theo endpoint, listener, target group, route table, NAT SNAT, OSS Internet/internal endpoint và cấu hình CDT.
+This diagram is an **illustrative architecture map**, not a claim that every link is billed simultaneously. You must determine the **actual data flow** via endpoints, listeners, target groups, route tables, NAT SNAT, OSS Internet/internal endpoints, and CDT configuration.
 
-Ví dụ với public ALB, có thể thấy **ALB instance fee**, **LCU fee** và **Internet transfer fee qua EIP**. Cùng lượng traffic tạo hai loại chi phí vì chúng đại diện hai dịch vụ khác nhau, **không** phải hai lần tính cùng một "GB Internet" ở hai sản phẩm. Để phát hiện tính trùng thật, phải kiểm tra **metric metering và định nghĩa billable item**, không chỉ cộng số GB từ các dashboard khác nhau.
+For example, with a public ALB, you may see an **ALB instance fee**, an **LCU fee**, and an **Internet transfer fee via EIP**. The same traffic volume triggers two cost types because they represent two distinct services, **not** double-billing of the same "Internet GB" across two products. To verify true double-billing, check **metering definitions and billable item specs**, rather than simply summing GB numbers from different dashboards.
 
-## 5. Phí ECS: instance, disks, snapshot và public bandwidth
+## 5. ECS Charges: Instance, Disks, Snapshots, and Public Bandwidth
 
-Theo tài liệu Alibaba Cloud ECS Billing Overview và Public Network Bandwidth Billing:
+Per Alibaba Cloud ECS Billing Overview and Public Network Bandwidth Billing documentation:
 
-| Thành phần | Lý do phát sinh | Cần đọc trên bill |
+| Component | Cause | What to Read on the Bill |
 | --- | --- | --- |
-| **Instance specification** | CPU/memory/instance type được cấp theo subscription hoặc pay-as-you-go | Instance ID, type, payment mode, billed duration |
-| **System/data cloud disks** | Dung lượng và/hoặc hiệu năng disk theo loại | Disk ID, disk type, GB, PL/burst/IOPS nếu tính thêm |
-| **Image/software** | OS hoặc marketplace license có phí | Image/license billable item và purchase model |
-| **Public bandwidth** | Static public IPv4 outbound hoặc bandwidth cam kết | Pay-by-traffic vs pay-by-bandwidth, usage GB hoặc Mbps/time |
-| **Snapshots** | Dung lượng snapshot được giữ theo thời gian | Snapshot/region, storage amount, retention |
-| **Attached networking** | EIP, NAT, load balancer độc lập | Dòng phí ở sản phẩm EIP/NAT/ALB tương ứng |
+| **Instance specification** | Provisioned CPU/memory/instance type under subscription or pay-as-you-go | Instance ID, type, payment mode, billed duration |
+| **System/data cloud disks** | Disk capacity and/or performance by tier | Disk ID, disk type, GB, PL/burst/IOPS if billed extra |
+| **Image/software** | Paid OS or marketplace licenses | Image/license billable item and purchase model |
+| **Public bandwidth** | Static public IPv4 outbound or committed bandwidth | Pay-by-traffic vs. pay-by-bandwidth, usage GB or Mbps/time |
+| **Snapshots** | Retained snapshot storage over time | Snapshot/region, storage amount, retention |
+| **Attached networking** | Independent EIP, NAT, load balancers | Line items under corresponding EIP/NAT/ALB products |
 
-**Một instance subscription vẫn có thể bị tính phí theo sử dụng.** Ví dụ automatic snapshot storage, ESSD AutoPL capacity/provisioned performance/burst, attached pay-as-you-go EIP hoặc static public IP pay-by-traffic.
+**A subscription instance can still incur usage-based charges.** Examples include automatic snapshot storage, ESSD AutoPL capacity/provisioned performance/burst, attached pay-as-you-go EIPs, or pay-by-traffic static public IPs.
 
-### 5.1. Public IPv4 của ECS: trả theo bandwidth hay traffic?
+### 5.1. ECS Public IPv4: Pay-by-Bandwidth or Pay-by-Traffic?
 
-- **Pay-by-bandwidth:** Phí dựa trên **mức băng thông được cấp và thời gian sử dụng**, không phải số GB truyền thực tế. Mô hình này vẫn có thể tạo phí khi traffic thấp.
-- **Pay-by-traffic / pay-by-data-transfer:** Phí dựa trên **lượng outbound Internet** thực tế, còn **peak bandwidth** cấu hình là giới hạn tốc độ/peak cho phép, không phải số GB đã dùng; peak không bảo đảm băng thông ổn định.
-- Với **static public IPv4 gắn trực tiếp ECS**, tài liệu ECS công bố **inbound Internet data transfer miễn phí** và phí tính outbound theo cơ chế tương ứng. Đây là **quy tắc của đường static public IPv4**, không nên suy ra mọi network product đều giống hệt.
-- Nếu ECS truy cập Internet qua **EIP, NAT Gateway hoặc IPv6**, xem **billing rules của chính sản phẩm đó**. Tránh áp nhãn "ECS static IP" cho một EIP/IPv6 hoặc NAT.
+- **Pay-by-bandwidth:** Billed on **provisioned bandwidth capacity and duration**, not actual GB transferred. This model still bills when traffic is low.
+- **Pay-by-traffic / pay-by-data-transfer:** Billed on actual **outbound Internet data volume**, while configured **peak bandwidth** is only the speed cap allowed, not billed GB; peak does not guarantee dedicated bandwidth.
+- For a **static public IPv4 directly attached to ECS**, ECS documentation states **inbound Internet data transfer is free** and outbound is billed per the chosen method. That is the **rule for static public IPv4 paths**—do not extrapolate identically to every network product.
+- If ECS accesses the Internet via **EIP, NAT Gateway, or IPv6**, check the **billing rules of that specific product**. Avoid applying the "ECS static IP" label to an EIP/IPv6 or NAT.
 
-**Ví dụ:** Một instance đã trả trước compute nhưng chạy endpoint tải file tạo 200 GB egress qua static public IP pay-by-traffic. Hóa đơn có thể có một khoản compute được ghi vào tháng mua và khoản traffic trong tháng dùng. Không phải ECS đang tính lại vCPU.
+**Example:** An instance has prepaid compute but serves a file-download endpoint generating 200 GB of egress via a pay-by-traffic static public IP. The bill may show the compute purchase in the purchase month and the traffic charge in the usage month. ECS is not re-billing vCPU.
 
-### 5.2. Snapshot không tự biến mất khi instance dừng
+### 5.2. Snapshots Do Not Disappear When an Instance Stops
 
-Một máy ECS bị stop có thể giảm/khác phí compute theo instance type và setting, nhưng **cloud disk, snapshot và những network resources còn giữ** vẫn có thể phát sinh phí. Giải quyết bill phải nhìn trạng thái từng resource: disk, EIP, public bandwidth, snapshot, custom image, data transfer, chứ không chỉ nút Stop trong ECS console.
+Stopping an ECS instance may change/reduce compute fees depending on instance type and stop mode, but **retained cloud disks, snapshots, and networking resources** can still incur charges. Resolving bills requires inspecting each resource's state: disks, EIP, public bandwidth, snapshots, custom images, and data transfer—not just the Stop button in the ECS console.
 
-### 5.3. Gợi ý điều tra "ECS tăng phí"
+### 5.3. Checklist for Investigating "ECS Cost Increase"
 
-1. Filter ECS product và instance ID theo bill month/day.
-2. Nhìn **instance-hour** tăng hay **disk/IOPS/snapshot GB** tăng?
-3. Kiểm tra event resize instance, thêm ESSD, bật snapshot policy và tạo custom image.
-4. Nếu tăng network, xác định đang dùng **static public IP hay EIP/NAT**, vì billable item có thể nằm sản phẩm khác.
-5. Đối chiếu deployment change, số ECS nodes tăng do autoscaling, image pull và network egress từ request log.
-6. Không xóa instance chỉ vì hóa đơn: cần xem owner, RDS dependency, business SLO và backup/retention.
+1. Filter ECS product and instance ID by billing month/day.
+2. Check whether **instance-hours** increased or **disk/IOPS/snapshot GB** increased.
+3. Check for instance resize events, added ESSDs, enabled snapshot policies, and custom image creation.
+4. If networking rose, verify whether **static public IP or EIP/NAT** is used, since the billable item may sit under another product.
+5. Cross-check deployment changes, ECS node increases from autoscaling, image pulls, and network egress from request logs.
+6. Never delete an instance solely because of a bill: check owner, RDS dependencies, business SLOs, and backups/retention.
 
-## 6. EIP và CDT: đếm byte Internet đúng sản phẩm
+## 6. EIP and CDT: Counting Internet Bytes Under the Right Product
 
-### 6.1. EIP có thể có nhiều dòng phí
+### 6.1. EIP Can Have Multiple Billing Lines
 
-**Elastic IP Address (EIP)** là public IP có thể gắn với tài nguyên được hỗ trợ. Billing tùy payment/bandwidth method:
+An **Elastic IP Address (EIP)** provides a public IP attachable to supported resources. Billing depends on payment/bandwidth method:
 
-| Kiểu | Khoản thường phát sinh | Lưu ý |
+| Mode | Typical Charges | Notes |
 | --- | --- | --- |
-| EIP pay-as-you-go, **pay-by-data-transfer** | Outbound Internet GB và phí EIP configuration/retention nếu áp dụng | Inbound miễn phí theo quy tắc EIP; băng thông peak không phải tiền GB |
-| EIP pay-as-you-go, **pay-by-bandwidth** | Bandwidth capacity fee theo thời gian và phí EIP config nếu áp dụng | Phí không tỷ lệ tuyến tính với GB thực tế |
-| EIP subscription, pay-by-bandwidth | Khoản trả trước theo gói/term | Cần kiểm tra add-on và các sản phẩm kết nối |
+| EIP pay-as-you-go, **pay-by-data-transfer** | Outbound Internet GB and EIP configuration/retention fee if applicable | Inbound free per EIP rules; peak bandwidth is not GB pricing |
+| EIP pay-as-you-go, **pay-by-bandwidth** | Bandwidth capacity fee over time and EIP config fee if applicable | Cost is not linearly proportional to actual GB |
+| EIP subscription, pay-by-bandwidth | Prepaid package/term charge | Check add-ons and connected products |
 
-Không thấy số tiền EIP data transfer ở bill EIP **không chứng minh transfer miễn phí**: tùy account đã nâng cấp, phí có thể được ghi trên **CDT**. Cũng không xem EIP fee đã bao gồm ALB/NAT service processing.
+Not seeing EIP data transfer charges on the EIP bill **does not prove transfer is free**: depending on account upgrade status, transfer charges may be recorded under **CDT**. Also do not assume EIP fees include ALB/NAT service processing.
 
-### 6.2. Cloud Data Transfer (CDT) là gì?
+### 6.2. What Is Cloud Data Transfer (CDT)?
 
-**Cloud Data Transfer (CDT)** là dịch vụ **thống nhất billing** cho data transfer của các sản phẩm đủ điều kiện. Theo tài liệu CDT cập nhật tháng 9/2026:
+**Cloud Data Transfer (CDT)** is a service that **unifies billing** for data transfer across eligible products. Per CDT documentation updated September 2026:
 
-- CDT tính phí **pay-as-you-go** cho Internet transfer và **inter-region transfer** của các sản phẩm được hỗ trợ.
-- Internet traffic của một số sản phẩm được **gộp theo region** để tính giá theo tiers; inter-region transfer được tính theo quy tắc riêng, **không** áp dụng Internet tier.
-- Có sản phẩm tính **outbound traffic**, có sản phẩm tính **hướng có lượng lớn hơn (dominant direction)**. Không được dùng một công thức chung cho toàn bộ CDT.
-- CDT **chỉ xử lý billing data transfer**; cấu hình băng thông, instance và throttling vẫn nằm trong console của ECS/EIP/CEN/GA...
-- Việc dịch vụ cụ thể có dùng CDT hay chưa tùy trạng thái **upgrade/enablement** và lộ trình hỗ trợ của sản phẩm. Không giả định bật một service trong CDT thì mọi resource và mọi loại băng thông tự đổi ngay.
-- Với tính năng Internet transfer, tài liệu CDT 2026 có nói tới **quota miễn phí theo khu vực** và pricing tiers; các quy tắc có điều kiện, do đó phải kiểm tra trạng thái CDT/region, usage và billable item trước khi áp quota vào dự toán.
+- CDT bills **pay-as-you-go** for Internet transfer and **inter-region transfer** of supported products.
+- Internet traffic across certain products is **aggregated by region** for tiered pricing; inter-region transfer follows separate rules and does **not** use Internet tiers.
+- Some products meter **outbound traffic**, while others meter the **dominant direction**. Never apply one universal formula to all CDT charges.
+- CDT **only handles data transfer billing**; bandwidth configuration, instances, and throttling remain in the ECS/EIP/CEN/GA consoles.
+- Whether a specific service uses CDT depends on **upgrade/enablement** status and product support roadmap. Do not assume enabling one service in CDT automatically switches all resources and bandwidth modes.
+- For Internet transfer, 2026 CDT documentation mentions **regional free quotas** and pricing tiers; these rules have conditions, so verify CDT/region status, usage, and billable items before factoring free quotas into budgets.
 
-**Đặc biệt:** Một bill sau khi nâng cấp CDT có thể chuyển từ product `EIP` hoặc `ECS outbound` sang product `CDT` cho cùng **loại truyền dữ liệu**, trong khi phí EIP configuration hoặc ALB instance vẫn xuất hiện ở sản phẩm gốc. Không so sánh "EIP tháng này giảm" mà bỏ qua CDT tăng; phải cộng đúng **network cost group**.
+**Key point:** After upgrading to CDT, bills can shift from product `EIP` or `ECS outbound` to product `CDT` for the same **transfer type**, while EIP configuration or ALB instance fees stay under their original products. Never celebrate "EIP dropped this month" while ignoring a CDT increase; always sum the full **network cost group**.
 
-### 6.3. Inbound và outbound: luôn đứng từ phía tài nguyên được tính
+### 6.3. Inbound vs. Outbound: Always Take the Perspective of the Billed Resource
 
-| Luồng | Góc nhìn | Nhận định |
+| Flow | Perspective | Assessment |
 | --- | --- | --- |
-| Người dùng upload file lên server ECS public IPv4 | **Inbound tới ECS** | Static ECS public IPv4 inbound thường không bị tính theo Internet GB, nhưng có phí dịch vụ khác |
-| Người dùng download 2 GB từ ECS public IPv4 | **Outbound từ ECS** | Có thể bị tính theo bandwidth/traffic method |
-| Ứng dụng ECS gọi API đối tác qua EIP/NAT | Request outbound và response inbound qua gateway | Kiểm tra EIP/CDT/NAT metering; không tự dùng tổng byte hai chiều làm Internet outbound |
-| Client download file từ OSS Internet endpoint | **Outbound từ OSS ra Internet** | Có thể có OSS Internet outbound fee và OSS request fee |
-| CEN chuyển dữ liệu từ region A sang B | **Inter-region** | Kiểm tra CDT/CEN billing và hướng dữ liệu được tính |
+| User uploads file to ECS public IPv4 | **Inbound to ECS** | Static ECS public IPv4 inbound is typically not billed per Internet GB, though other service fees may apply |
+| User downloads 2 GB from ECS public IPv4 | **Outbound from ECS** | May be billed per bandwidth/traffic method |
+| ECS app calls partner API via EIP/NAT | Outbound request and inbound response through gateway | Check EIP/CDT/NAT metering; do not assume bidirectional byte sum equals Internet outbound |
+| Client downloads file from OSS Internet endpoint | **Outbound from OSS to Internet** | May incur OSS Internet outbound fee and OSS request fee |
+| CEN transfers data from Region A to B | **Inter-region** | Check CDT/CEN billing and which traffic direction is metered |
 
-**Không lấy RX+TX của NIC rồi nhân một giá Internet GB**. Hệ điều hành có thể đếm private VPC traffic, loopback, retry, retransmission hoặc traffic cả hai chiều, trong khi billing chỉ áp dụng một hướng/điểm đo/đơn vị theo sản phẩm. Phải chọn metric tương ứng với billable item.
+**Never take NIC RX+TX and multiply by an Internet GB rate.** The OS counts private VPC traffic, loopback, retries, retransmissions, and both directions, whereas billing applies to specific directions/metering points/units per product. Match the metric to the exact billable item.
 
-## 7. NAT Gateway và ALB: phí xử lý không phải phí Internet
+## 7. NAT Gateway and ALB: Processing Fees Are Not Internet Transfer Fees
 
-### 7.1. NAT Gateway có hai lớp dịch vụ và mạng
+### 7.1. NAT Gateway Has Both Service and Network Layers
 
-Với **Internet NAT Gateway**, theo tài liệu cập nhật tháng 10/2026:
+For **Internet NAT Gateway**, per documentation updated October 2026:
 
-1. **Instance fee:** phí duy trì NAT Gateway theo giờ.
-2. **Capacity Unit (CU) fee:** phí xử lý traffic qua NAT, theo cách đo CU của sản phẩm.
-3. **EIP/data transfer fee:** nếu NAT ra Internet bằng EIP, phần Internet outbound được tính theo EIP/CDT/bandwidth method.
+1. **Instance fee:** hourly fee for maintaining the NAT Gateway.
+2. **Capacity Unit (CU) fee:** traffic processing fee through NAT, per the product's CU metering.
+3. **EIP/data transfer fee:** if NAT accesses the Internet via EIP, Internet outbound is billed per the EIP/CDT/bandwidth method.
 
-Do đó một workload ECS gọi API đối tác qua NAT có thể làm tăng **NAT CU** và **EIP/CDT outbound**. Đó là hai lớp giá khác nhau. Phí NAT instance có thể xuất hiện ngay cả khi không có lượng traffic lớn; CU tăng khi dữ liệu được xử lý tăng.
+Thus, an ECS workload calling partner APIs through NAT can increase both **NAT CU** and **EIP/CDT outbound**. These are two separate pricing layers. NAT instance fees appear even with low traffic; CU rises as processed data volume increases.
 
-Tài liệu NAT Gateway hiện hành nêu việc tính **CU theo lượng traffic xử lý** từ cuối tháng 9/2025; khi xem hóa đơn cũ hơn, cần đối chiếu quy tắc từng giai đoạn. Không dùng số kết nối mới/concurrent connections theo quy tắc cũ để giải thích CU hiện tại mà không kiểm tra kỳ.
+Current NAT Gateway docs specify **CU billing based on processed traffic** effective late September 2025; when reviewing older bills, verify the rules in force for each period. Do not use old new-connection/concurrent-connection CU rules to explain current CU without checking dates.
 
-**Đừng gộp tất cả bytes NAT thành Internet outbound:** NAT gateway có thể xử lý cả hướng đi và về, trong khi phí Internet của EIP/CDT thường xét hướng outbound. Hai phần có điểm đo khác nhau.
+**Do not equate all NAT bytes with Internet outbound:** NAT gateways can meter bidirectional traffic processed, whereas EIP/CDT Internet transfer typically bills outbound. Their metering points differ.
 
 ### 7.2. Application Load Balancer (ALB)
 
-Với ALB public:
+For a public ALB:
 
-| Thành phần | Cơ chế | Phân tích |
+| Component | Mechanism | Analysis |
 | --- | --- | --- |
-| **ALB instance fee** | Phí tồn tại instance theo giờ | Tăng khi tạo thêm ALB hoặc duy trì lâu hơn |
-| **ALB LCU fee** | Load Balancer Capacity Unit phản ánh một số chỉ tiêu load | Tăng theo connection/request/bytes/rules theo cách định nghĩa của sản phẩm |
-| **Internet data transfer** | Public ALB thông qua EIP | Có thể nằm trên EIP/CDT, không nằm trong ALB LCU fee |
+| **ALB instance fee** | Hourly instance existence fee | Increases when adding ALBs or running them longer |
+| **ALB LCU fee** | Load Balancer Capacity Unit reflecting multiple load dimensions | Increases with connections/requests/bytes/rules per product definition |
+| **Internet data transfer** | Public ALB via EIP | May sit under EIP/CDT, not inside the ALB LCU fee |
 
-**ALB nội bộ** cũng có instance/LCU fee nhưng không phát sinh public ALB Internet egress theo đường này. Chuyển một ALB public sang private có thể thay phí network, nhưng cần xem kiến trúc truy cập và không làm gián đoạn khách hàng.
+An **internal ALB** also incurs instance/LCU fees without generating public ALB Internet egress along that path. Switching a public ALB to private changes network fees, but requires architectural review to avoid disrupting clients.
 
-Một số hệ thống có WAF/CDN hoặc nhiều ALB server groups. Không cộng cùng một byte traffic từ ALB LCU và EIP như hai lần phí GB: LCU là **đơn vị capacity processing**, còn EIP/CDT là **Internet transfer**. Cả hai có thể được tính do cùng request nhưng theo billable items khác nhau.
+Some architectures include WAF/CDN or multiple ALB server groups. Do not add the same traffic bytes from ALB LCU and EIP as double GB billing: LCU is a **capacity processing unit**, whereas EIP/CDT is **Internet transfer**. Both can be billed for the same request as distinct billable items.
 
-### 7.3. Bảng đối chiếu traffic path
+### 7.3. Traffic Path Reference Table
 
-| Đường truyền thực tế | Dòng phí cần tìm | Điểm thường gây hiểu lầm |
+| Actual Traffic Path | Bill Lines to Check | Common Misconceptions |
 | --- | --- | --- |
-| Internet → public ALB → ECS/ACK → trả response | ALB instance/LCU + EIP/CDT outbound | ECS backend không nhất thiết tự có một khoản outbound public IP cho cùng response |
-| ECS → NAT → Internet API | NAT instance/CU + EIP/CDT | NAT CU không phải toàn bộ chi phí Internet GB |
-| Client → OSS Internet endpoint | OSS request + OSS Internet outbound | Không tự đưa phí này sang ECS public bandwidth |
-| Cloud service → OSS internal endpoint cùng phạm vi hỗ trợ | OSS requests/storage, kiểm tra network đặc thù | Internal transfer có thể miễn phí trong quy tắc OSS, request vẫn tính |
-| Region A → Region B qua CEN/peering | CEN/CDT inter-region transfer + tài nguyên kết nối liên quan | Không đồng nhất với Internet outbound |
-| OSS origin → CDN edge → người dùng | OSS origin-to-CDN + CDN delivery/requests theo sản phẩm | Hai chặng truyền dữ liệu và dịch vụ khác nhau |
+| Internet → public ALB → ECS/ACK → response | ALB instance/LCU + EIP/CDT outbound | Backend ECS does not automatically incur its own public IP outbound fee for the same response |
+| ECS → NAT → Internet API | NAT instance/CU + EIP/CDT | NAT CU is not the entire Internet GB cost |
+| Client → OSS Internet endpoint | OSS requests + OSS Internet outbound | Do not attribute this fee to ECS public bandwidth |
+| Cloud service → OSS internal endpoint in supported scope | OSS requests/storage; check specific network rules | Internal transfer may be free under OSS rules, while requests still bill |
+| Region A → Region B via CEN/peering | CEN/CDT inter-region transfer + related link resources | Not identical to Internet outbound |
+| OSS origin → CDN edge → user | OSS origin-to-CDN + CDN delivery/requests per product | Two separate transfer hops and services |
 
-## 8. OSS: lưu trữ, request, outbound và replication
+## 8. OSS: Storage, Requests, Outbound, and Replication
 
-Tài liệu **Object Storage Service Billing Overview** cập nhật tháng 9/2026 phân biệt các loại billable items cơ bản và gia tăng. Không thể dự đoán bill OSS từ dung lượng bucket đơn thuần.
+The **Object Storage Service Billing Overview** updated September 2026 distinguishes basic and value-added billable items. You cannot predict an OSS bill from bucket capacity alone.
 
-### 8.1. Bốn nhóm phí quan trọng
+### 8.1. Four Core Fee Groups
 
-| Nhóm | Ví dụ loại usage | Ý nghĩa |
+| Group | Usage Examples | Meaning |
 | --- | --- | --- |
-| **Storage** | GB-month lưu object theo storage class và retention | Dữ liệu vẫn tạo phí dù không có download |
-| **Request** | PUT, GET, LIST và thao tác khác, quy tắc theo class/API | Nhiều request file nhỏ có thể tạo phí dù tổng GB nhỏ |
-| **Traffic** | Internet outbound GB; origin-to-CDN; cross-region replication | Chi phí di chuyển bytes qua các đường được tính |
-| **Value-added** | Transfer Acceleration, image processing, lifecycle hoặc chức năng khác | Các khoản phụ tùy tính năng bật |
+| **Storage** | GB-month storing objects by storage class and retention | Data still costs money even with zero downloads |
+| **Request** | PUT, GET, LIST, and other operations by class/API | Millions of small-file requests can cost significantly despite low total GB |
+| **Traffic** | Internet outbound GB; origin-to-CDN; cross-region replication | Cost of moving bytes across metered paths |
+| **Value-added** | Transfer Acceleration, image processing, lifecycle, or other features | Add-on fees when features are enabled |
 
-Dùng đúng **storage class** để so sánh Standard/Infrequent Access/Archive/Cold Archive: class ít truy cập có thể có phí retrieval, minimum storage duration hoặc điều kiện riêng. Không chỉ nhìn giá GB-month thấp rồi kết luận tổng phí giảm.
+Use the exact **storage class** when comparing Standard/Infrequent Access/Archive/Cold Archive: colder classes can carry retrieval fees, minimum storage durations, or specific conditions. Never assume a lower GB-month rate guarantees a lower total bill.
 
-### 8.2. Internet endpoint và internal endpoint
+### 8.2. Internet Endpoints vs. Internal Endpoints
 
-- Truy cập/download OSS qua **Internet endpoint** thường có **Internet outbound traffic fee** đối với byte đi ra Internet; request tương ứng cũng có thể tính phí.
-- Theo tài liệu **OSS traffic fees**, outbound qua **internal endpoint** trong phạm vi nội bộ được hỗ trợ **không bị tính Internet outbound traffic fee của OSS**, nhưng lưu trữ và request vẫn có thể tính phí.
-- Endpoint phải đúng **region và phạm vi mạng được hỗ trợ**. Một ECS/ACK trong VPC không tự bảo đảm SDK đang dùng internal endpoint; kiểm tra endpoint thực tế, DNS, NAT và logs.
-- OSS **CDN origin traffic** là chặng CDN edge lấy dữ liệu từ OSS, có thể có khoản phí riêng ngoài CDN delivery tới khách hàng.
-- **Cross-region replication** có thể có phí transfer cộng storage và request tại đích; không nhầm với traffic nội vùng miễn phí.
+- Accessing/downloading OSS via an **Internet endpoint** typically incurs an **Internet outbound traffic fee** for bytes leaving to the Internet; corresponding requests may also be billed.
+- Per **OSS traffic fees** docs, outbound via an **internal endpoint** within supported internal scope **does not incur OSS Internet outbound traffic fees**, though storage and requests can still bill.
+- The endpoint must match the **region and supported network scope**. Running ECS/ACK inside a VPC does not guarantee the SDK is using the internal endpoint; inspect actual endpoint configs, DNS, NAT, and logs.
+- OSS **CDN origin traffic** covers CDN edges fetching data from OSS, which can carry its own fee separate from CDN delivery to end users.
+- **Cross-region replication** can incur transfer fees plus destination storage and requests; do not confuse it with free intra-region traffic.
 
-**Ví dụ:** Một batch job Java ở ECS tải 1.000 file từ OSS. Nếu SDK dùng Internet endpoint, có thể tạo OSS Internet outbound dù workload đều nằm Alibaba Cloud. Chuyển sang internal endpoint đúng region có thể giảm **phí Internet outbound trên đường đó**, nhưng phải kiểm tra yêu cầu security/VPC connectivity, không hứa giảm toàn bộ phí OSS hay chi phí NAT khác.
+**Example:** A Java batch job on ECS downloads 1,000 files from OSS. If the SDK uses the Internet endpoint, it can trigger OSS Internet outbound even though both workloads are on Alibaba Cloud. Switching to the same-region internal endpoint can eliminate **Internet outbound fees on that path**, provided security/VPC connectivity checks pass, though it does not guarantee eliminating all OSS or unrelated NAT fees.
 
-### 8.3. Vì sao OSS storage giảm nhưng hóa đơn OSS vẫn tăng?
+### 8.3. Why Can the OSS Bill Rise Even When OSS Storage Shrinks?
 
-- Khách hàng download nhiều PDF/hình ảnh hơn → **Outbound Internet GB tăng**.
-- Một crawler hoặc ứng dụng lỗi lặp GET/LIST → **Request count tăng**.
-- Bật image processing hoặc Transfer Acceleration → **Value-added items xuất hiện**.
-- Kích hoạt cross-region replication → **Replication traffic** và storage ở region đích tăng.
-- Data lifecycle chuyển sang Infrequent Access/Archive nhưng retrieval nhiều → phí retrieval/độ trễ phát sinh.
-- Bật CDN nhưng cache hit ratio thấp → CDN phải fetch origin nhiều, tăng origin traffic/request.
+- Customers download more PDFs/images → **Outbound Internet GB rises**.
+- A crawler or buggy retry loop sends repeated GET/LIST calls → **Request count rises**.
+- Image processing or Transfer Acceleration was enabled → **Value-added items appear**.
+- Cross-region replication was turned on → **Replication traffic** and destination storage rise.
+- Lifecycle transitioned objects to Infrequent Access/Archive, followed by heavy reads → retrieval fees/latency arise.
+- CDN is enabled with a low cache hit ratio → CDN fetches origin frequently, driving up origin traffic/requests.
 
-Cần xem **billable item và usage quantity** để phân biệt. Tổng dung lượng bucket không đủ để giải thích mọi nguyên nhân.
+Always inspect **billable item and usage quantity** to tell them apart. Total bucket GB alone cannot explain every driver.
 
-## 9. Đọc một hóa đơn giả lập từ đầu đến cuối
+## 9. Reading a Synthetic Bill End-to-End
 
-Để thấy vì sao "tổng tiền tăng" không thể giải thích bằng một cột CPU, xem ví dụ sau. Tất cả đơn giá, số lượng và giá trị tính bằng **USD chỉ nhằm học phép đối soát**; không phản ánh giá Alibaba Cloud của bất kỳ region nào, không bao gồm tax, discount và không áp dụng miễn phí CDT.
+To see why "total spend increased" cannot be explained by a single CPU column, inspect this example. All prices, quantities, and USD amounts are **purely for learning reconciliation**; they do not reflect Alibaba Cloud pricing in any region, exclude taxes and discounts, and exclude CDT free quotas.
 
-### 9.1. Bill Details tổng hợp theo billable item
+### 9.1. Aggregated Bill Details by Billable Item
 
-| Dòng | Product/billable item | Usage | Đơn giá **giả lập** | Thành tiền (USD) | Nhóm diễn giải |
+| Line | Product/Billable Item | Usage | **Synthetic** Unit Price | Amount (USD) | Interpretation Group |
 | ---: | --- | ---: | ---: | ---: | --- |
-| 1 | ECS instance capacity | 1.440 instance-hour | 0,08 USD/giờ | 115,20 | Compute |
-| 2 | ECS cloud disks | 200 GB-month | 0,10 USD/GB-month | 20,00 | Storage |
-| 3 | ECS snapshots | 60 GB-month | 0,05 USD/GB-month | 3,00 | Backup storage |
-| 4 | ALB instance | 720 instance-hour | 0,01 USD/giờ | 7,20 | Network service |
-| 5 | ALB capacity units | 120 LCU-hour | 0,04 USD/LCU-hour | 4,80 | Processing |
-| 6 | NAT Gateway instance | 720 instance-hour | 0,02 USD/giờ | 14,40 | Network service |
-| 7 | NAT Gateway capacity units | 500 CU | 0,02 USD/CU | 10,00 | Processing |
-| 8 | EIP/CDT Internet outbound | 300 GB | 0,08 USD/GB | 24,00 | **Data transfer** |
-| 9 | OSS storage | 500 GB-month | 0,02 USD/GB-month | 10,00 | Storage |
-| 10 | OSS API requests | 3.000.000 requests | 0,0004 USD/1.000 requests | 1,20 | Operations |
-| 11 | OSS Internet outbound | 100 GB | 0,08 USD/GB | 8,00 | **Data transfer** |
-| 12 | Inter-region transfer | 50 GB | 0,04 USD/GB | 2,00 | **Data transfer** |
-| | **Tổng giả lập trước giảm giá** | | | **219,80** | |
+| 1 | ECS instance capacity | 1,440 instance-hour | USD 0.08/hour | 115.20 | Compute |
+| 2 | ECS cloud disks | 200 GB-month | USD 0.10/GB-month | 20.00 | Storage |
+| 3 | ECS snapshots | 60 GB-month | USD 0.05/GB-month | 3.00 | Backup storage |
+| 4 | ALB instance | 720 instance-hour | USD 0.01/hour | 7.20 | Network service |
+| 5 | ALB capacity units | 120 LCU-hour | USD 0.04/LCU-hour | 4.80 | Processing |
+| 6 | NAT Gateway instance | 720 instance-hour | USD 0.02/hour | 14.40 | Network service |
+| 7 | NAT Gateway capacity units | 500 CU | USD 0.02/CU | 10.00 | Processing |
+| 8 | EIP/CDT Internet outbound | 300 GB | USD 0.08/GB | 24.00 | **Data transfer** |
+| 9 | OSS storage | 500 GB-month | USD 0.02/GB-month | 10.00 | Storage |
+| 10 | OSS API requests | 3,000,000 requests | USD 0.0004/1,000 requests | 1.20 | Operations |
+| 11 | OSS Internet outbound | 100 GB | USD 0.08/GB | 8.00 | **Data transfer** |
+| 12 | Inter-region transfer | 50 GB | USD 0.04/GB | 2.00 | **Data transfer** |
+| | **Synthetic Pre-Discount Total** | | | **219.80** | |
 
-**Giải thích phạm vi không trùng lặp của mẫu:**
+**Non-overlapping scope explanation of the sample:**
 
-- Dòng 8 là traffic Internet qua **EIP/CDT**, ví dụ phần phản hồi từ ALB và các cuộc gọi Internet qua NAT. Không giả định 300 GB lại bị thu thêm một phí public egress ECS cho đúng cùng network path.
-- Dòng 11 là **OSS Internet outbound trực tiếp** từ OSS theo đường download riêng, không nằm trong 300 GB ở dòng 8. Nếu một luồng thực tế được proxy qua ECS/ALB, phải xác định từng chặng và billable item thật.
-- Dòng 12 là dữ liệu qua một **kết nối inter-region có tính phí**, không phải chặng OSS Internet download ở dòng 11.
-- Lượng `CU` và `LCU-hour` ở bảng là **đơn vị đo giả lập** nhằm luyện phân loại; cách làm tròn, điểm đo và công thức chính thức của NAT/ALB có quy tắc riêng.
-- Thực tế nhiều báo cáo có nhiều dòng trên cùng resource, tiered pricing, tier usage, discounts và taxes; bảng này cố tình đơn giản để học.
+- Line 8 is Internet traffic via **EIP/CDT**, such as ALB responses and Internet calls via NAT. Do not assume the same 300 GB is also charged an extra ECS public egress fee on that same path.
+- Line 11 is **direct OSS Internet outbound** along a separate download path, not part of Line 8's 300 GB. If a real flow is proxied through ECS/ALB, identify each hop and real billable item.
+- Line 12 is data over a **billable inter-region link**, not Line 11's OSS Internet download hop.
+- `CU` and `LCU-hour` values here are **synthetic units** for classification practice; official NAT/ALB rounding, metering points, and formulas follow specific rules.
+- Real reports often have multiple lines per resource, tiered pricing, tier usage, discounts, and taxes; this table is intentionally simplified for learning.
 
-### 9.2. Phân nhóm lại để tránh nhầm "network service" và "network transfer"
+### 9.2. Regrouping to Avoid Confusing "Network Service" with "Network Transfer"
 
-| Nhóm phân bổ | Các dòng | Tổng USD |
+| Allocation Group | Lines | Total USD |
 | --- | --- | ---: |
-| **Compute** | 1 | 115,20 |
-| **Storage, kể cả backup** | 2, 3, 9 | 33,00 |
-| **Network service & processing** | 4, 5, 6, 7 | 36,40 |
-| **Network/data transfer** | 8, 11, 12 | 34,00 |
-| **Operations/request** | 10 | 1,20 |
-| **Tổng** | 1–12 | **219,80** |
+| **Compute** | 1 | 115.20 |
+| **Storage, including backup** | 2, 3, 9 | 33.00 |
+| **Network service & processing** | 4, 5, 6, 7 | 36.40 |
+| **Network/data transfer** | 8, 11, 12 | 34.00 |
+| **Operations/requests** | 10 | 1.20 |
+| **Total** | 1–12 | **219.80** |
 
-Dù các mục **ALB LCU** và **NAT CU** biến động khi traffic tăng, chúng vẫn là **phí processing/service capacity**, không nên cộng thẳng vào "GB Internet outbound". Nếu câu hỏi là "chi phí nào tăng theo traffic", có thể nhìn thêm nhóm processing. Nếu câu hỏi là "Internet egress bill là bao nhiêu", chỉ lấy đúng các dòng data transfer thuộc đường Internet được tính.
+Even though **ALB LCU** and **NAT CU** fluctuate with traffic, they remain **processing/service capacity fees** and should not be summed directly into "Internet outbound GB." If the question is "which costs scale with traffic," include the processing group. If the question is "what is the Internet egress bill," count only the data transfer lines for billable Internet paths.
 
-Cách đọc này giúp trả lời hai câu hỏi khác nhau:
+This reading answers two distinct questions:
 
-- **Chi phí tài nguyên/công suất:** Phải trả bao nhiêu để cấp phát compute, disk, ALB, NAT và các capacity units?
-- **Chi phí truyền dữ liệu:** Phải trả bao nhiêu cho bytes di chuyển qua Internet/giữa vùng theo network billing rule?
+- **Resource/capacity cost:** How much is paid to provision compute, disks, ALB, NAT, and capacity units?
+- **Data transfer cost:** How much is paid for bytes moved over the Internet/between regions per network billing rules?
 
-Không dùng thuật ngữ "network cost" mà không định nghĩa nó bao gồm **data transfer only** hay **data transfer + network service/processing**.
+Never use the term "network cost" without defining whether it means **data transfer only** or **data transfer + network service/processing**.
 
-### 9.3. Công thức đối soát một dòng
+### 9.3. Formula for Reconciling a Line Item
 
-Với đơn giá phẳng và chưa có discount:
+Assuming flat unit pricing and no discounts yet:
 
 ~~~text
 raw_charge = billed_usage_quantity * price_per_billing_unit
@@ -370,17 +370,17 @@ payable = raw_charge
           + adjustments_or_taxes_where_applicable
 ~~~
 
-Công thức là **minh họa nguyên tắc**, không được dùng để tự tính thuế/discount như công thức chính thức của mọi sản phẩm. Trên báo cáo thực, tier, làm tròn, khấu trừ, coupon và thứ tự settlement phải lấy **đúng field trong report** và tài liệu billing phiên bản đó. Với subscription, số tiền mua một kỳ có thể được ghi vào tháng thanh toán, còn chi phí phân bổ để quản trị được spread ra các tháng sử dụng.
+This formula **illustrates the principle** and must not be used to manually compute taxes/discounts as an official formula for every product. On real reports, tiers, rounding, deductions, coupons, and settlement order must be read from **the exact report fields** and that billing version's documentation. For subscriptions, a term purchase may be booked in the payment month while management cost allocation spreads it across usage months.
 
-Ví dụ dòng OSS requests:
+Example OSS requests line:
 
 ~~~text
-3.000.000 requests / 1.000 requests * 0,0004 USD = 1,20 USD
+3,000,000 requests / 1,000 requests * 0.0004 USD = 1.20 USD
 ~~~
 
-Đơn vị quan trọng: 0,0004 USD **cho 1.000 requests**, không phải cho 1 request. Nếu đọc nhầm, kết quả sẽ sai 1.000 lần.
+Units matter: USD 0.0004 **per 1,000 requests**, not per 1 request. Misreading the unit creates a 1,000× error.
 
-### 9.4. CSV đầu vào luyện phân tích
+### 9.4. Sample Input CSV for Analysis Practice
 
 ~~~csv
 billing_month,product,billable_item,resource_alias,quantity,unit,unit_price_usd,amount_usd,cost_category
@@ -398,42 +398,42 @@ billing_month,product,billable_item,resource_alias,quantity,unit,unit_price_usd,
 2026-11,CDT,inter-region,orders-replication-link,50,GB,0.04,2.00,data-transfer
 ~~~
 
-Đây là **CSV tự tạo**, không phải mẫu export chính thức của Alibaba Cloud. Tên các cột/alias do bài học đặt. Dòng request trong CSV ghi **USD/request** là `0.0000004` (tương đương 0,0004 USD/1.000 requests ở bảng). Khi dùng Bill Details export thật, giữ **đơn vị nguyên bản và mã billable item**; chỉ chuyển đổi để phân tích sau khi đã lưu raw data.
+This is a **self-constructed CSV**, not an official Alibaba Cloud export template. Column names and aliases were created for this lesson. The CSV request line records **USD/request** as `0.0000004` (equivalent to USD 0.0004/1,000 requests in the table). With real Bill Details exports, preserve **native units and billable item codes**; convert units for analysis only after archiving the raw data.
 
-## 10. Đối soát hóa đơn thật: dữ liệu, khóa và các bẫy
+## 10. Reconciling Real Bills: Data, Keys, and Pitfalls
 
-### 10.1. Dữ liệu tối thiểu cần xuất
+### 10.1. Minimum Data to Export
 
-Một quy trình đối soát tốt lưu:
+A sound reconciliation process saves:
 
 - **Billing identity:** account, bill month, charge/consumption time, product, billable item code, currency.
-- **Resource identity:** resource/instance ID, region, resource group/tag và service owner khi được hỗ trợ.
-- **Metering:** usage quantity, unit, duration/period, tier hoặc metering method.
+- **Resource identity:** resource/instance ID, region, resource group/tags, and service owner where supported.
+- **Metering:** usage quantity, unit, duration/period, tier, or metering method.
 - **Pricing/settlement:** list price, discount, coupon/resource plan/savings plan deduction, payable amount.
-- **Traceability:** export time, report version (Legacy/New), filters, file checksum hoặc identifier.
-- **Ownership:** application/service, environment, cost center, change/incident ID khi phân tích nguyên nhân.
+- **Traceability:** export time, report version (Legacy/New), filters, file checksum or identifier.
+- **Ownership:** application/service, environment, cost center, change/incident ID during root-cause analysis.
 
-Khi trích xuất CSV mới, không nên gộp chỉ theo **resource ID**: một resource có nhiều billable items và nhiều vùng/chu kỳ/đơn vị. Khóa phân tích có thể gồm `billing_month + account + product + billable_item + region + resource_id + billing_period + pricing/discount attributes`, nhưng một số reports có nhiều lines/tier ngay cả trong nhóm này. **Giữ line ID hoặc các trường đầy đủ mà nhà cung cấp xuất ra** để không xóa nhầm dòng hợp lệ.
+When processing exported CSVs, never aggregate solely by **resource ID**: one resource can have multiple billable items, regions, periods, and units. An analysis key might combine `billing_month + account + product + billable_item + region + resource_id + billing_period + pricing/discount attributes`, yet some reports contain multiple lines/tiers even within that group. **Preserve the provider's line ID or full exported fields** so valid lines are never dropped mistakenly.
 
-### 10.2. Một quy trình 3 lớp kiểm tra
+### 10.2. A 3-Layer Verification Process
 
-**Lớp 1 — Finance / settlement:** Tổng amount payable theo tháng của Bill Overview có khớp với kỳ hóa đơn cuối? Có tax/discount/credit, subscription order, prepaid card và refund nào không? Split Bill không dùng làm số thanh toán chính thức.
+**Layer 1 — Finance / settlement:** Does the monthly payable total in Bill Overview match the final invoice? Are there taxes/discounts/credits, subscription orders, prepaid cards, or refunds? Split Bill is not used as official payment figures.
 
-**Lớp 2 — Bill Details:** Tổng số các dòng đúng account/period/currency/report version có khớp với tầng 1, sau khi xét adjustments? Có product nào bị bỏ sót do bộ lọc? Có khác biệt do báo cáo chưa final?
+**Layer 2 — Bill Details:** Does the sum of lines for the exact account/period/currency/report version match Layer 1 after accounting for adjustments? Was any product omitted by filters? Is there a variance because the report is not yet finalized?
 
-**Lớp 3 — Resource usage:** Các dòng usage lớn có bằng chứng từ resource config, CloudMonitor, OSS/CDT/ALB/NAT metrics và application logs? Nếu không khớp, giải thích sự khác nhau giữa **metering definition**, sampling, time zone, late billing, tiers và resource-plan deductions trước khi kết luận có sai sót của nhà cung cấp.
+**Layer 3 — Resource usage:** Do major usage lines have corroborating evidence from resource configs, CloudMonitor, OSS/CDT/ALB/NAT metrics, and application logs? If they disagree, reconcile differences in **metering definitions**, sampling, time zones, late billing, tiers, and resource-plan deductions before claiming a provider billing error.
 
-### 10.3. Phân biệt account phí và account sở hữu resource
+### 10.3. Distinguishing Billing Account from Resource-Owning Account
 
-Trong mô hình tổ chức nhiều account, có **resource purchase account**, financial management account, linked account và cost center. Chọn sai account hoặc chỉ export một account con có thể bỏ phí nằm ở account quản lý tài chính hay sản phẩm được mua tập trung. Hãy xác định **consolidated billing scope** trước khi nói "tổng chi phí toàn tổ chức".
+In multi-account organizations, there are **resource purchase accounts**, financial management accounts, linked accounts, and cost centers. Picking the wrong account or exporting only one child account misses charges booked at the financial management account or centrally purchased products. Determine the **consolidated billing scope** before stating "total organization cost."
 
-Với Cloud Data Transfer, một dòng CDT có thể có cơ chế phân bổ nguồn khác với dòng resource gốc; kiểm tra resource ID/tags và split bill theo tính năng, không tự gán toàn bộ CDT vào "team network" vì tên product không phải tên service hưởng lợi.
+For Cloud Data Transfer, a CDT line may allocate source attribution differently from the underlying resource line; inspect resource IDs/tags and split bills per feature rather than dumping all CDT onto "the network team," because a product name is not the benefiting service's name.
 
-## 11. Tìm nguyên nhân chi phí tăng theo phương pháp có kiểm chứng
+## 11. Finding Root Causes of Cost Increases with Verifiable Methods
 
-### 11.1. Phân rã chênh lệch
+### 11.1. Variance Decomposition
 
-Tổng thay đổi so với kỳ trước nên xét ít nhất:
+Total change compared to the prior period should consider at least:
 
 ~~~text
 delta_cost = effect_of_usage_change
@@ -443,9 +443,9 @@ delta_cost = effect_of_usage_change
            + effect_of_accounting_adjustments
 ~~~
 
-Đây là decomposition phục vụ điều tra, không phải công thức kế toán chuẩn cho mọi dòng. Khi quantity và price cùng thay đổi, phải thống nhất cách phân bổ phần tương tác; không gán cùng tăng phí cho cả hai nguồn rồi cộng hai lần.
+This decomposition guides investigation rather than serving as a universal accounting formula for every line. When both quantity and price change, establish a consistent rule for attributing the interaction term; do not assign the same increase to both drivers and double-count it.
 
-Một công thức minh họa có thể áp dụng cho hai kỳ giá phẳng:
+An illustrative formula applicable to two flat-rate periods:
 
 ~~~text
 previous_cost = previous_usage * previous_effective_unit_rate
@@ -456,97 +456,97 @@ rate_effect   = current_usage * (current_effective_unit_rate - previous_effectiv
 delta_cost    = usage_effect + rate_effect
 ~~~
 
-Chỉ dùng sau khi hai kỳ có **cùng đơn vị, billable item, region, loại usage và currency**. Nếu một kỳ có tiered pricing/CDT/resource-plan và kỳ kia không có, hãy mô tả thay đổi policy/coverage riêng.
+Apply this only when both periods share the **exact same unit, billable item, region, usage type, and currency**. If one period involves tiered pricing/CDT/resource plans and the other does not, document the policy/coverage change separately.
 
-### 11.2. Quy trình điều tra tăng 40%
+### 11.2. Workflow for Investigating a 40% Increase
 
-1. **Chốt baseline:** Tháng trước cùng số ngày hay normalize theo ngày? Chỉ so kỳ đã final với kỳ đã final khi cần số chính thức.
-2. **Tách theo product và item:** Compute vs disk/snapshot vs request/transfer vs network processing.
-3. **Sắp xếp delta USD**, không chỉ delta %. Một item tăng từ 0,10 lên 0,30 USD là +200% nhưng ít tác động hơn item tăng 300 USD.
-4. **Khoanh thời gian:** Ngày/giờ đầu tiên usage hoặc phí thay đổi; chuyển UTC+8 với logs theo đúng offset.
-5. **Map resource:** Resource ID → app/owner/region/tag/resource group; cả EIP, NAT, ALB, bucket và cross-region connection.
-6. **Giải thích usage:** Autoscaling, users downloads, retry storm, crawler, cache miss, backup replication, image pull, log export, malware/DDoS?
-7. **Giải thích đơn giá/coverage:** Hết resource plan, hết free quota, thay pricing tier, thay billing method, thay region hoặc image/license.
-8. **Đối chiếu thay đổi:** Git deployment, ROS/Terraform, ActionTrail, change ticket, traffic routing và CloudMonitor metrics.
-9. **Đề xuất hành động cụ thể:** Giảm retries, caching, endpoint internal, right-size, CDN cache policy, resource plans — kèm kiểm tra hậu quả chức năng/bảo mật.
-10. **Xác minh sau thay đổi:** Usage giảm đúng meter và phí thực tế về mức dự kiến trong các billing cycles tiếp theo, không tuyên bố "đã tiết kiệm" chỉ vì resource console đổi.
+1. **Lock the baseline:** Same number of days as last month, or normalized per day? Compare finalized periods to finalized periods for official numbers.
+2. **Split by product and item:** Compute vs. disk/snapshot vs. request/transfer vs. network processing.
+3. **Sort by USD delta**, not just % delta. An item rising from USD 0.10 to USD 0.30 is +200% but matters far less than an item rising USD 300.
+4. **Isolate the time window:** First day/hour usage or charges changed; convert UTC+8 to log time zones using the exact offset.
+5. **Map resources:** Resource ID → app/owner/region/tag/resource group; include EIP, NAT, ALB, buckets, and cross-region links.
+6. **Explain usage:** Autoscaling, user downloads, retry storms, crawlers, cache misses, backup replication, image pulls, log exports, malware/DDoS?
+7. **Explain unit rate/coverage:** Exhausted resource plan, exhausted free quota, pricing tier shift, billing method change, region change, or image/license change.
+8. **Correlate changes:** Git deployments, ROS/Terraform, ActionTrail, change tickets, traffic routing, and CloudMonitor metrics.
+9. **Propose specific actions:** Reduce retries, cache, use internal endpoints, rightsize, adjust CDN cache policies, buy resource plans—checking functional and security impacts.
+10. **Verify post-change:** Confirm metered usage drops and actual charges return to expected levels in subsequent billing cycles; never claim "savings achieved" solely because console settings changed.
 
-### 11.3. Các giả thuyết cần kiểm định
+### 11.3. Hypotheses to Test
 
-| Quan sát hóa đơn | Giả thuyết | Dữ liệu đối chiếu |
+| Bill Observation | Hypothesis | Corroborating Data |
 | --- | --- | --- |
-| ECS instance-hour tăng | Autoscaler thêm node/instance hoặc thời gian chạy lâu hơn | ECS instance list, ACK node pools, scaling events |
-| EBS/ESSD phí tăng | Disk mới hoặc provisioned performance/IOPS/burst | Cloud disk configs, performance metrics, change ticket |
-| ECS snapshot GB tăng | Policy tạo nhiều điểm, retention dài hơn | Snapshot history, backup plan và size |
-| CDT/EIP outbound tăng | User downloads, API egress, image pulls, retry loop | EIP/CDT traffic, ALB logs, app traces, NAT logs nếu có |
-| NAT CU tăng, EIP outbound không tăng tương ứng | Tăng traffic xử lý nội bộ/hai chiều hoặc path thay đổi | NAT metrics và hướng traffic thực |
-| ALB LCU tăng | Connections/requests/processed bytes/rules tăng | ALB metrics, traffic, listener config |
-| OSS request fee tăng nhưng Internet GB ổn | Nhiều GET/LIST nhỏ, crawler hoặc retry | OSS access logs, SDK retries, CDN cache hit ratio |
-| OSS Internet outbound tăng | SDK dùng Internet endpoint hoặc người dùng download nhiều | OSS endpoint access logs, object downloads |
-| Inter-region cost tăng | Backup/replication, batch copy hoặc CEN traffic | Replication tasks, route, transfer logs |
-| Payable tăng nhưng raw usage ổn | Discount hết, resource plan hết/không khớp, coupon hết | Deduction/coverage/discount fields |
-| Phí hiện ở CDT, EIP network fee giảm | Billing chuyển đường sang CDT | CDT upgrade status và Bill Details ở cả hai product |
-| Dừng ECS mà tiền chưa về 0 | Disk/EIP/snapshot/NAT vẫn tồn tại | Resource inventory, billing item, attached resources |
+| ECS instance-hours rose | Autoscaler added nodes/instances or runtime extended | ECS instance list, ACK node pools, scaling events |
+| EBS/ESSD charges rose | New disks or provisioned performance/IOPS/burst | Cloud disk configs, performance metrics, change tickets |
+| ECS snapshot GB rose | Policy creates more points or longer retention | Snapshot history, backup plans, and sizes |
+| CDT/EIP outbound rose | User downloads, API egress, image pulls, retry loop | EIP/CDT traffic, ALB logs, app traces, NAT logs if available |
+| NAT CU rose while EIP outbound did not match | Higher internal/bidirectional traffic or path changed | NAT metrics and actual traffic directions |
+| ALB LCU rose | Connections/requests/processed bytes/rules increased | ALB metrics, traffic, listener configs |
+| OSS request fees rose while Internet GB stayed flat | Many small GET/LIST calls, crawler, or retries | OSS access logs, SDK retries, CDN cache hit ratio |
+| OSS Internet outbound rose | SDK uses Internet endpoint or heavy user downloads | OSS endpoint access logs, object downloads |
+| Inter-region cost rose | Backup/replication, batch copy, or CEN traffic | Replication tasks, routes, transfer logs |
+| Payable rose while raw usage stayed flat | Discount expired, resource plan exhausted/mismatched, coupon expired | Deduction/coverage/discount fields |
+| Fees appear under CDT while EIP network fees dropped | Billing path transitioned to CDT | CDT upgrade status and Bill Details in both products |
+| ECS stopped yet spend did not reach 0 | Disks/EIP/snapshots/NAT still exist | Resource inventory, billing items, attached resources |
 
-### 11.4. Khi nào nghi ngờ abuse/security incident?
+### 11.4. When to Suspect Abuse or a Security Incident
 
-Tăng outbound đột ngột có thể do traffic hợp lệ, campaign marketing, backup hoặc bot; cũng có thể do DDoS, compromised credential, data exfiltration, API lạm dụng. Nếu tăng bất thường:
+A sudden outbound spike may stem from legitimate traffic, a marketing campaign, backups, or bots; it could also indicate DDoS, compromised credentials, data exfiltration, or API abuse. On anomalous increases:
 
-- Tìm nguồn request từ WAF/ALB/OSS logs, destination egress và thời điểm.
-- Kiểm tra RAM/ActionTrail changes, Security Center alerts và exposure của object/bucket.
-- **Không tự kết luận tài khoản bị tấn công** từ hóa đơn đơn độc; đối chiếu evidence.
-- Nếu có căn cứ, kích hoạt Incident Response: kiểm soát traffic/credential, giữ log và điều chỉnh budget alarm cùng on-call.
+- Trace request sources via WAF/ALB/OSS logs, egress destinations, and timestamps.
+- Check RAM/ActionTrail changes, Security Center alerts, and object/bucket exposure.
+- **Never conclude the account was breached** from the bill alone; verify evidence.
+- If substantiated, trigger Incident Response: contain traffic/credentials, preserve logs, and coordinate budget alarms with on-call.
 
-## 12. Phân bổ chi phí theo team và ứng dụng
+## 12. Allocating Costs by Team and Application
 
-### 12.1. Cần một quy ước ownership
+### 12.1. Establishing an Ownership Convention
 
-Gợi ý tags:
+Suggested tags:
 
-| Tag | Ví dụ | Mục đích |
+| Tag | Example | Purpose |
 | --- | --- | --- |
-| `environment` | `production` | Tách prod/staging/dev |
-| `application` | `orders-api` | Phân nhóm ứng dụng |
-| `owner_team` | `commerce-platform` | Team nhận cảnh báo và quyết định tối ưu |
+| `environment` | `production` | Separate prod/staging/dev |
+| `application` | `orders-api` | Group by application |
+| `owner_team` | `commerce-platform` | Team receiving alerts and optimization decisions |
 | `cost_center` | `commerce-ops` | Chargeback/showback |
-| `business_service` | `order-processing` | Liên kết nghiệp vụ |
-| `managed_by` | `ros` hoặc `terraform` | Biết đường thay đổi hợp lệ |
-| `criticality` | `tier-1` | Tránh tự xóa resource quan trọng |
+| `business_service` | `order-processing` | Business linkage |
+| `managed_by` | `ros` or `terraform` | Identify valid change path |
+| `criticality` | `tier-1` | Prevent accidental deletion of critical resources |
 
-Đây là quy ước nội bộ, không phải tag bắt buộc của Alibaba Cloud. Không phải mọi loại resource có khả năng gắn tags hoặc phân bổ theo tags trong billing. Có thể cần phương án allocation riêng cho các khoản dùng chung như NAT, ALB, CEN, CDN hay backup vault.
+This is an internal convention, not a mandatory Alibaba Cloud tag set. Not every resource type supports tagging or tag-based billing allocation. Separate allocation methods may be needed for shared items like NAT, ALB, CEN, CDN, or backup vaults.
 
-### 12.2. Cost allocation tags và Split Bill
+### 12.2. Cost Allocation Tags and Split Bill
 
-Trên **Expenses and Costs → Cost Allocation → Cost Allocation Tags**, có thể bật những tag keys phù hợp để dùng khi xem và tách chi phí. Theo tài liệu **Cost Allocation Tags** cập nhật 2026, việc bật tag không hồi tố toàn bộ báo cáo cũ; dữ liệu có độ trễ và những sản phẩm dùng **split bill** có cách cập nhật riêng.
+In **Expenses and Costs → Cost Allocation → Cost Allocation Tags**, you can enable eligible tag keys for viewing and splitting costs. Per 2026 **Cost Allocation Tags** documentation, enabling a tag does not retroactively update all historical reports; data has latency, and **split bill** products have their own update behaviors.
 
-**Quy trình:**
+**Workflow:**
 
-1. Định nghĩa tag keys/values cùng team finance, platform và service owner.
-2. Áp tags theo IaC, service catalog và quyền quản trị phù hợp, hạn chế giá trị sai.
-3. Bật cost allocation tags trong phần billing khi chức năng hỗ trợ.
-4. Bật **Split Bill** nếu chưa bật, chờ dữ liệu phát sinh theo tài liệu.
-5. Kiểm tra tỷ lệ **unallocated costs** và các sản phẩm không hỗ trợ phân bổ tự động.
-6. Với phí dùng chung, khai báo quy tắc nội bộ: theo lượng GB, request, số workload, cost center hoặc tỷ lệ kinh doanh, ghi rõ cách tính.
-7. Review các phân bổ xung đột mỗi tháng; không cho rằng resource tag luôn thể hiện chủ sở hữu chi phí đúng.
+1. Define tag keys/values jointly with finance, platform, and service owners.
+2. Apply tags via IaC, service catalogs, and governance permissions, restricting invalid values.
+3. Enable cost allocation tags in billing where supported.
+4. Enable **Split Bill** if not yet enabled, and wait for data generation per documentation.
+5. Audit the share of **unallocated costs** and products lacking automatic allocation.
+6. For shared costs, declare internal rules: by GB, requests, workload count, cost center, or business ratio, with documented math.
+7. Review conflicting allocations monthly; do not assume a resource tag always reflects the true cost owner.
 
-**Split Bill không thay thế Bill Overview để thanh toán.** Dữ liệu phân bổ phục vụ quản trị nội bộ; khi tổng không khớp do timing hoặc version, cần chờ kỳ final và kiểm tra nguồn dữ liệu.
+**Split Bill does not replace Bill Overview for payment.** Allocation data supports internal governance; if totals diverge due to timing or versions, wait for finalization and check data sources.
 
-### 12.3. Chi phí chung và công bằng phân bổ
+### 12.3. Shared Costs and Fair Allocation
 
-Ví dụ cùng một NAT Gateway phục vụ ba ứng dụng:
+Suppose one NAT Gateway serves three applications:
 
-- Ứng dụng A sử dụng 70% traffic xử lý, B 20%, C 10% theo log/metric đủ tin cậy.
-- Có thể phân bổ **NAT CU** theo processed traffic share, còn NAT instance fee phân bổ theo budget ownership/ưu tiên business.
-- **EIP/CDT outbound** nên phân bổ theo Internet egress attributable nếu có dữ liệu; không dùng tỷ lệ NAT CU một cách máy móc nếu direction và metering khác nhau.
-- Nếu không đo đủ chính xác, báo **shared/unallocated** và kèm mức tin cậy; đừng bịa số liệu để ép tổng bằng 100%.
+- App A accounts for 70% of processed traffic, B for 20%, and C for 10% per reliable logs/metrics.
+- **NAT CU** can be split by processed traffic share, while the NAT instance fee splits by budget ownership/business priority.
+- **EIP/CDT outbound** should be split by attributable Internet egress where measured; do not mechanically reuse NAT CU ratios if direction and metering differ.
+- If accurate measurement is unavailable, report **shared/unallocated** with confidence levels; never fabricate numbers to force a 100% split.
 
-Một service xử lý request nhỏ nhưng có dữ liệu cá nhân có thể yêu cầu multi-AZ/bảo mật/backup và do đó có cost floor cao. Chi phí "đắt" chưa phải "lãng phí" nếu nó phục vụ SLO/compliance.
+A low-request service holding personal data may require multi-AZ/security/backups and thus carry a high cost floor. "Expensive" does not mean "wasteful" when it sustains SLOs or compliance.
 
-## 13. Dự báo, ngân sách và kiểm soát đột biến chi phí
+## 13. Forecasting, Budgeting, and Controlling Cost Spikes
 
-### 13.1. Đơn vị dự báo phù hợp
+### 13.1. Choosing the Right Forecasting Units
 
-Thay vì dự báo chỉ bằng tổng tháng trước, phân tích theo workload drivers:
+Instead of forecasting solely from last month's total, model by workload drivers:
 
 ~~~text
 monthly_compute_cost ≈ instance_hours * instance_effective_rate
@@ -558,92 +558,92 @@ monthly_transfer_cost ≈ billable_outbound_GB * effective_transfer_rate
 monthly_request_cost ≈ billable_request_units * applicable_request_rate
 ~~~
 
-Các công thức chỉ minh họa với unit pricing đơn giản; usage có thể nằm trong tier, resource plan hay có minimum duration. Với ALB/NAT/ACK và dịch vụ serverless, còn cần phần **service processing capacity và per-operation costs**.
+These formulas illustrate simple unit pricing; usage may involve tiers, resource plans, or minimum durations. For ALB/NAT/ACK and serverless services, also include **service processing capacity and per-operation costs**.
 
-**Ví dụ workload forecasting:** Nếu lượng hóa đơn PDF tải từ OSS tăng gấp hai nhưng tổng GB lưu trên bucket giữ nguyên, dự báo **Internet outbound** có thể tăng mạnh, còn **storage** không nhất thiết tăng gấp đôi. Nếu mỗi request nhỏ làm tăng GET count nhưng tổng byte giữ nguyên, chi phí **requests** thay đổi mà traffic fee ít biến động.
+**Workload forecasting example:** If PDF invoice downloads from OSS double while total stored GB stays constant, **Internet outbound** forecasts can rise sharply while **storage** does not necessarily double. If small requests increase GET counts while total bytes stay flat, **request** fees change while transfer fees barely move.
 
-### 13.2. Giám sát chủ động
+### 13.2. Proactive Monitoring
 
-- Đặt ngân sách theo **account/project/application** và theo **network transfer** riêng cho workload biến động.
-- Sử dụng tính năng Budget/Cost Alerts của Alibaba Cloud nếu account hỗ trợ, cộng với CloudMonitor/SLS/ARMS cho workload indicators.
-- Tạo alert theo **USD delta/ngày**, theo **usage GB/hour**, và theo **các dòng có thể bị lạm dụng**.
-- Đặt mốc cảnh báo trước khi hết resource plan/quota hoặc tới ngưỡng điều kiện billing.
-- Khi báo phí gần real time, hiển thị **data freshness** và độ trễ của billing.
-- Liên kết cảnh báo với owner/incident runbook, không tự xóa production resources khi budget vượt.
+- Set budgets by **account/project/application** and separately for **network transfer** on variable workloads.
+- Use Alibaba Cloud Budget/Cost Alerts where supported, combined with CloudMonitor/SLS/ARMS for workload indicators.
+- Alert on **daily USD delta**, **usage GB/hour**, and **abusable line items**.
+- Set alerts prior to resource plan/quota exhaustion or billing tier thresholds.
+- When reporting near-real-time estimates, display **data freshness** and billing latency.
+- Link alerts to owners and incident runbooks; never auto-delete production resources when budgets are exceeded.
 
-Một cảnh báo `outbound GB +200%` không đủ để tắt Internet của ứng dụng; cần phân biệt nhu cầu kinh doanh hợp lệ, deployment rollout, API đối tác và traffic bất thường.
+An `outbound GB +200%` alert is not sufficient reason to cut an application's Internet access; distinguish legitimate business demand, deployment rollouts, partner APIs, and anomalous traffic.
 
-## 14. Tối ưu chi phí mà không làm hỏng dịch vụ
+## 14. Optimizing Costs Without Breaking the Service
 
-### 14.1. Hành động theo đúng loại phí
+### 14.1. Matching Actions to Cost Categories
 
-| Nhóm phí | Phương án tối ưu có điều kiện | Kiểm tra bắt buộc |
+| Cost Group | Conditional Optimization Option | Mandatory Checks |
 | --- | --- | --- |
-| Compute | Right-size instance, autoscaling, reserved/commitments khi sử dụng ổn định | CPU/memory p95, latency, HA capacity |
-| Disk/snapshot | Xóa disk bỏ không đã xác minh, retention hợp lý, tối ưu storage class | Backup/RPO/RTO, dữ liệu cần giữ, owner approval |
-| EIP/CDT egress | Giảm payload, compress, cache, tránh gọi Internet endpoint không cần thiết | Endpoint đúng, bảo mật, latency và routing |
-| NAT CU | Giảm request/retry/bytes thừa, chọn đường kết nối private khi phù hợp | Quota, NAT logs, path egress và service connectivity |
-| ALB LCU | Tối ưu request/connection reuse, đúng architecture, cache/CDN ở tầng phù hợp | SLO, WAF, listener rules, độ sẵn sàng |
-| OSS storage | Lifecycle và storage class đúng tần suất truy cập | Retrieval fee, minimum storage duration, retention/legal hold |
-| OSS requests | Batch hợp lý, cache index/metadata, giảm polling/GET/LIST lặp | Consistency, invalidation, latency và correctness |
-| OSS Internet outbound | CDN/cache hiệu quả, internal endpoint cho ECS phù hợp, nén dữ liệu | Cache hit, origin cost, bảo mật, tổng chi phí CDN |
-| Inter-region | Chỉ đồng bộ dữ liệu cần thiết, nén/batch/có delta sync | RPO/RTO, compliance, disaster recovery |
-| Resource plans | Chọn loại plan bao đúng billable items và region | Coverage/utilization, expiry, overage, lock-in |
-| Idle test resources | TTL, cleanup có phê duyệt, owner tags | Không xóa backup/DR hoặc môi trường còn dependency |
+| Compute | Rightsize instances, autoscaling, reservations/commitments for steady usage | CPU/memory p95, latency, HA capacity |
+| Disk/snapshot | Delete verified unused disks, tune retention, optimize storage class | Backups/RPO/RTO, required data retention, owner approval |
+| EIP/CDT egress | Shrink payloads, compress, cache, avoid unnecessary Internet endpoints | Correct endpoint, security, latency, and routing |
+| NAT CU | Cut wasted requests/retries/bytes, use private links where appropriate | Quotas, NAT logs, egress paths, and service connectivity |
+| ALB LCU | Optimize request/connection reuse, architecture, edge/CDN caching | SLO, WAF, listener rules, availability |
+| OSS storage | Lifecycle and storage classes matching access frequency | Retrieval fees, minimum storage duration, retention/legal hold |
+| OSS requests | Sensible batching, index/metadata caching, cut repetitive GET/LIST polling | Consistency, invalidation, latency, and correctness |
+| OSS Internet outbound | Effective CDN/caching, internal endpoints for eligible ECS, compression | Cache hit, origin cost, security, total CDN cost |
+| Inter-region | Sync only needed data, compress/batch/delta sync | RPO/RTO, compliance, disaster recovery |
+| Resource plans | Select plans covering exact billable items and regions | Coverage/utilization, expiry, overage, lock-in |
+| Idle test resources | TTLs, approved cleanup, owner tags | Never delete backups/DR or environments with active dependencies |
 
-**Tối ưu phải có giả thuyết và phép đo.** Ví dụ chuyển ứng dụng sang OSS internal endpoint có thể loại bớt OSS outbound Internet trên đường nội bộ được hỗ trợ, nhưng nếu request/replication/storage vẫn là nguồn phí lớn, tổng bill không giảm như kỳ vọng. Sau thay đổi phải kiểm tra đúng dòng billable item của kỳ tiếp theo.
+**Optimizations require hypotheses and measurement.** For example, switching an app to an OSS internal endpoint can remove OSS Internet outbound on supported internal paths, yet if requests/replication/storage dominate the bill, total spend may not drop as hoped. After any change, inspect the exact billable item lines in subsequent cycles.
 
-### 14.2. Không chuyển chi phí từ dòng này sang dòng khác rồi báo "tiết kiệm"
+### 14.2. Never Shift Cost to Another Line and Call It "Savings"
 
-Một thay đổi có thể làm:
+A change might cause:
 
-- OSS Internet egress giảm, nhưng CDN egress và CDN cache refresh tăng.
-- ECS public network phí giảm, nhưng NAT instance/CU và EIP phí tăng.
-- Subscription phí trong tháng mua tăng, nhưng **amortized cost trên mỗi giờ sử dụng** giảm.
-- RDS backup/storage phí tăng, nhưng rủi ro mất dữ liệu giảm và RTO đáp ứng SLO.
-- Số instance giảm nhưng latency/error rate tăng do thiếu capacity.
+- OSS Internet egress to drop, while CDN egress and CDN cache refreshes rise.
+- ECS public network fees to drop, while NAT instance/CU and EIP fees rise.
+- Subscription cash outlay in the purchase month to rise, while **amortized cost per usage hour** drops.
+- RDS backup/storage fees to rise, while data-loss risk drops and RTO meets SLO.
+- Instance count to drop while latency/error rates rise due to insufficient capacity.
 
-Vì vậy báo cáo tối ưu cần so **total cost of ownership (TCO)** trong cùng phạm vi và **điều kiện chất lượng** của ứng dụng. Một "tiết kiệm 15 USD egress" không phải net saving nếu phát sinh thêm 20 USD phí khác cùng luồng.
+Optimization reports must compare **total cost of ownership (TCO)** within the same scope alongside application **quality metrics**. A "USD 15 egress saving" is not a net saving if it adds USD 20 elsewhere in the same flow.
 
-## 15. Bài thực hành: đọc hóa đơn giả và xác định nguyên nhân
+## 15. Lab Exercise: Reading a Synthetic Bill and Identifying Root Causes
 
-**Đề bài:** Bạn là kỹ sư platform nhận thông tin "hóa đơn commerce-prod tăng mạnh trong tháng 11/2026". Dùng bảng/CSV giả ở mục 9 và một tập dữ liệu thay đổi bổ sung, phân nhóm phí, tìm network data transfer, nhận diện chi phí dịch vụ và đề xuất cách kiểm chứng. Không sử dụng thông tin thanh toán thật của tổ chức.
+**Prompt:** You are a platform engineer notified that "the `commerce-prod` bill rose sharply in November 2026." Using the synthetic table/CSV in Section 9 and an additional delta dataset, categorize charges, isolate network data transfer, identify service-processing costs, and propose verification steps. Do not use real organizational billing data.
 
-### 15.1. Bộ tình huống
+### 15.1. Scenario Dataset
 
-Giả sử so với tháng trước:
+Assume compared to the prior month:
 
-| Dòng | Tháng trước (USD) | Tháng này (USD) | Tín hiệu giả định |
+| Line | Prior Month (USD) | Current Month (USD) | Hypothetical Signal |
 | --- | ---: | ---: | --- |
-| ECS instance capacity | 115,20 | 115,20 | Số instance và thời gian giữ nguyên |
-| ECS disks + snapshots | 21,00 | 23,00 | Có thêm snapshot |
-| ALB instance + LCU | 10,00 | 12,00 | Traffic tăng nhẹ |
-| NAT instance + CU | 17,40 | 24,40 | Batch job bắt đầu gọi external API |
-| EIP/CDT Internet outbound | 12,00 | 24,00 | Traffic Internet tăng gấp đôi |
-| OSS storage + requests | 10,20 | 11,20 | Storage ổn, request tăng |
-| OSS Internet outbound | 4,00 | 8,00 | File download tăng |
-| Inter-region traffic | 1,00 | 2,00 | Replication tăng |
-| **Tổng** | **190,80** | **219,80** | **Tăng 29,00 USD** |
+| ECS instance capacity | 115.20 | 115.20 | Instance count and hours unchanged |
+| ECS disks + snapshots | 21.00 | 23.00 | Additional snapshots created |
+| ALB instance + LCU | 10.00 | 12.00 | Slight traffic increase |
+| NAT instance + CU | 17.40 | 24.40 | Batch job began calling external API |
+| EIP/CDT Internet outbound | 12.00 | 24.00 | Internet traffic doubled |
+| OSS storage + requests | 10.20 | 11.20 | Storage steady, requests increased |
+| OSS Internet outbound | 4.00 | 8.00 | File downloads increased |
+| Inter-region traffic | 1.00 | 2.00 | Replication increased |
+| **Total** | **190.80** | **219.80** | **Increased USD 29.00** |
 
-Các số là **giả lập**, không phải mức tăng 40% của tình huống giới thiệu. Trong tập dữ liệu này, chênh lệch là **29,00 USD** trên tổng trước 190,80 USD. Người học phải diễn giải cả **số tiền** và **nguyên nhân**, tránh chỉ báo "CDT tăng 100%" mà không xét item khác.
+These numbers are **synthetic** and do not match the introductory scenario's 40% increase. In this dataset, the delta is **USD 29.00** on a prior total of USD 190.80. Learners must explain both **dollar impact** and **causes**, avoiding reporting only "CDT jumped 100%" while ignoring other items.
 
-### 15.2. Nhiệm vụ
+### 15.2. Tasks
 
-1. Phân loại từng dòng vào compute, storage, network service/processing, data transfer, operations.
-2. Tính **tổng phí truyền dữ liệu** ở bảng mục 9 (chỉ các mục EIP/CDT, OSS outbound, inter-region) và tỷ lệ so với tổng.
-3. Giải thích vì sao dòng ALB LCU và NAT CU **không** nên cộng vào số GB Internet transfer.
-4. Từ bảng so tháng, xếp hạng ba thành phần tăng phí theo **USD delta**, không chỉ theo %.
-5. Đề xuất đường kiểm tra cho từng item tăng: filter Bill Details nào, metrics/log nào, resource ID/region nào?
-6. Phân biệt trường hợp **EIP chuyển billing qua CDT** với trường hợp outbound Internet thực sự tăng.
-7. Thiết kế một báo cáo biến động theo thời gian **sử dụng** và convert UTC+8 sang timezone log.
-8. Tạo kế hoạch giảm một khoản phí mà không làm xấu p95 latency, availability và bảo mật.
-9. Chỉ ra ít nhất hai nguyên nhân "total payable tăng" nhưng lượng bytes truyền thực tế **không** tăng.
-10. Lập runbook khi egress tăng bất thường có thể là do bot, retry storm hay sự cố an ninh.
+1. Classify each line into compute, storage, network service/processing, data transfer, or operations.
+2. Calculate **total data transfer cost** from Section 9's table (EIP/CDT, OSS outbound, inter-region only) and its share of the total.
+3. Explain why ALB LCU and NAT CU **should not** be added to Internet transfer GB.
+4. From the month-over-month table, rank the top three cost-increasing items by **USD delta**, not just %.
+5. Propose an investigation path for each rising item: which Bill Details filters, metrics/logs, and resource IDs/regions?
+6. Distinguish **EIP billing migrating to CDT** from an actual rise in outbound Internet traffic.
+7. Design a time-series **usage** variance report and convert UTC+8 to log time zones.
+8. Create a plan to reduce one charge without hurting p95 latency, availability, or security.
+9. Identify at least two reasons "total payable increases" even when actual transferred bytes **did not** increase.
+10. Draft a runbook for anomalous egress caused by bots, retry storms, or security incidents.
 
-### 15.3. Một mẫu kết quả điều tra
+### 15.3. Sample Investigation Output
 
 ~~~yaml
-# YAML nội bộ của bài tập, không phải Alibaba Cloud billing API.
+# Internal exercise YAML, not an Alibaba Cloud billing API.
 investigation_id: COST-202611-ORDERS
 billing_scope:
   account_alias: commerce-prod
@@ -673,63 +673,63 @@ success_measure: "lower billable outbound GB with unchanged business SLO"
 risk: "do not block legitimate customer downloads"
 ~~~
 
-Một giả thuyết `suspected_change` chưa được xem là root cause. Chỉ đóng investigation khi số liệu usage, traffic route và thời điểm thay đổi phù hợp nhau; nếu hóa đơn chưa final, ghi đó là **preliminary finding**.
+A `suspected_change` hypothesis is not yet a confirmed root cause. Close the investigation only when usage metrics, traffic paths, and change timestamps align; if the bill is not finalized, mark it as a **preliminary finding**.
 
-### 15.4. Tiêu chí nghiệm thu
+### 15.4. Acceptance Criteria
 
-- Phân biệt được **billable item, usage quantity, billing unit, pricing method và payable**.
-- Đọc đúng dòng phí tài nguyên, xử lý mạng và data transfer; không cộng hai lần cùng khoản.
-- Tính đúng tổng hóa đơn 219,80 USD và nhóm transfer 34,00 USD theo dữ liệu giả.
-- Đưa ra bảng delta, các giả thuyết có thể kiểm tra và link nguồn chứng cứ.
-- Nêu rõ phạm vi báo cáo/version, account, region, currency, timezone và trạng thái final.
-- Phân biệt được Subscription/Pay-as-you-go, pay-by-bandwidth/pay-by-traffic, resource plan và CDT.
-- Có ít nhất một phương án tối ưu kèm owner, kiểm soát bảo mật/khả dụng và tiêu chí chứng minh savings.
-- Bài làm không sử dụng dữ liệu account, resource ID, invoice hay credential thật.
+- Distinguish **billable item, usage quantity, billing unit, pricing method, and payable**.
+- Accurately read resource, network processing, and data transfer lines without double-counting.
+- Correctly calculate the synthetic USD 219.80 bill total and USD 34.00 transfer group.
+- Provide a delta table, testable hypotheses, and links to corroborating evidence sources.
+- State report scope/version, account, region, currency, time zone, and finalization status.
+- Distinguish Subscription/Pay-as-you-go, pay-by-bandwidth/pay-by-traffic, resource plans, and CDT.
+- Include at least one optimization with owner, security/availability controls, and savings verification criteria.
+- Exclude real account data, resource IDs, invoices, or credentials.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-1. **Coi tổng chi phí ECS chỉ là tiền máy:** Bỏ qua disk, snapshot, image, public bandwidth.
-2. **Cho rằng subscription bao toàn bộ chi phí mạng:** Outbound, EIP/NAT/ALB hoặc add-on vẫn có thể phát sinh.
-3. **Không đọc billable item:** Cùng tên product có nhiều loại usage và mức giá.
-4. **Cộng GB của các dashboard khác nhau:** Cùng traffic có thể được đếm ở nhiều lớp nhưng bill chỉ tính theo quy tắc cụ thể.
-5. **Đánh đồng LCU/CU với Internet outbound GB:** Dịch vụ xử lý và truyền dữ liệu có cách đo khác nhau.
-6. **Không biết CDT đã thay biller của transfer:** Nhìn EIP giảm trong khi CDT tăng rồi báo sai.
-7. **Áp quy tắc outbound cho mọi sản phẩm CDT:** Một số loại transfer tính dominant direction.
-8. **Lấy peak bandwidth làm dung lượng đã dùng:** Mbps là tốc độ, GB là khối lượng.
-9. **Dùng RX+TX OS để tính Internet fee:** Có private traffic, retries và điểm đo khác.
-10. **Coi OSS chỉ tính storage:** Quên request, outbound, origin-to-CDN, cross-region replication, retrieval.
-11. **Nghĩ internal endpoint miễn phí toàn bộ OSS:** Request/storage vẫn có thể tính.
-12. **Cho rằng tài nguyên đã stop không còn chi phí:** Disks, snapshots, EIP, backups, NAT có thể vẫn giữ phí.
-13. **So hóa đơn hiện tại chưa final với hóa đơn cuối tháng trước mà không ghi chú:** Dễ có kết luận sai.
-14. **Bỏ qua timezone UTC+8 của billing:** Đối chiếu deployment theo ngày sai.
-15. **Gộp subscription cash outflow với pay-as-you-go usage không amortize:** So sánh lệch mùa mua/gia hạn.
-16. **Lấy Split Bill làm hóa đơn thanh toán chính thức:** Nó phục vụ phân bổ nội bộ và có độ trễ.
-17. **Lọc resource group trên Bill Details mới và kết luận không có dữ liệu:** Mục resource group có thể nằm ở Split Bill.
-18. **Gán toàn bộ phí shared NAT/CDT cho một team:** Không phản ánh đúng bên hưởng lợi.
-19. **Bỏ qua resource plan hết quota/hết hạn:** Usage ổn định nhưng payable tăng.
-20. **Tối ưu chỉ một dòng bill mà làm TCO tăng hoặc giảm SLO:** CDN, NAT, traffic tiers và processing fees có liên hệ.
-21. **Không lưu nguồn dữ liệu và bộ lọc:** Không thể lặp lại phép đối soát trong tháng sau.
-22. **Kết luận data exfiltration chỉ từ egress tăng:** Phải có bằng chứng log, audit và điều tra.
+1. **Treating total ECS cost as VM compute only:** Ignoring disks, snapshots, images, and public bandwidth.
+2. **Assuming subscriptions include all network fees:** Outbound, EIP/NAT/ALB, or add-ons can still bill.
+3. **Ignoring the billable item:** The same product name covers multiple usage types and unit prices.
+4. **Summing GB across different dashboards:** The same traffic is counted across layers, while billing follows specific rules.
+5. **Equating LCU/CU with Internet outbound GB:** Processing services and data transfer are metered differently.
+6. **Missing that CDT became the transfer biller:** Seeing EIP drop while CDT rises and misreporting.
+7. **Applying outbound-only rules to all CDT products:** Some transfers meter dominant direction.
+8. **Reading peak bandwidth as transferred volume:** Mbps is speed; GB is volume.
+9. **Using OS RX+TX to estimate Internet fees:** Includes private traffic, retries, and different metering points.
+10. **Assuming OSS only bills storage:** Forgetting requests, outbound, origin-to-CDN, cross-region replication, and retrieval.
+11. **Thinking internal endpoints make all OSS usage free:** Requests and storage can still bill.
+12. **Assuming stopped resources cost nothing:** Disks, snapshots, EIPs, backups, and NATs can keep billing.
+13. **Comparing an unfinalized current bill with last month's finalized bill without noting it:** Leads to false conclusions.
+14. **Ignoring the UTC+8 billing time zone:** Misaligns deployment dates.
+15. **Mixing subscription cash outflows with unamortized pay-as-you-go usage:** Distorts comparisons during purchase/renewal months.
+16. **Treating Split Bill as the official payment invoice:** It serves internal allocation and has latency.
+17. **Filtering resource group in new Bill Details and concluding data is missing:** Resource group may live in Split Bill.
+18. **Charging all shared NAT/CDT fees to one team:** Fails to reflect actual beneficiaries.
+19. **Overlooking exhausted/expired resource plans:** Steady usage causes payable charges to jump.
+20. **Optimizing a single bill line while raising TCO or hurting SLOs:** CDN, NAT, traffic tiers, and processing fees interact.
+21. **Failing to record data sources and filters:** Makes next month's reconciliation irreproducible.
+22. **Concluding data exfiltration solely from higher egress:** Requires log, audit, and investigative evidence.
 
-## 17. Tài liệu Alibaba Cloud tham khảo
+## 17. Alibaba Cloud Reference Documentation
 
-Các tài liệu sau được đối chiếu trong thời điểm biên soạn; giá và quy tắc có thể khác theo region, billing version, payment method, edition và thời điểm:
+The documents below were checked at authoring time; pricing and rules vary by region, billing version, payment method, edition, and time:
 
-- [Expenses and Costs — View and analyze bills](https://www.alibabacloud.com/help/en/user-center/bill-view): Monthly Bill, Bill Details, Split Bill, phiên bản mới và độ trễ hóa đơn.
-- [Expenses and Costs — Billing overview](https://www.alibabacloud.com/help/en/user-center/product-overview/quickly-understand-alibaba-cloud-billing): cách đọc hóa đơn, thống kê theo sản phẩm/tài nguyên.
-- [Expenses and Costs — New bill fields](https://www.alibabacloud.com/help/en/user-center/v2-version-bill-field-description): billable items, usage, discounts và thay đổi fields.
-- [Expenses and Costs — Split bill details](https://www.alibabacloud.com/help/en/user-center/splitting-bill): phân bổ theo resource/tag và mục đích sử dụng nội bộ.
-- [Expenses and Costs — Cost Details](https://www.alibabacloud.com/help/en/user-center/cost-breakdown): amortization/resource-level cost ở phiên bản mới.
-- [Expenses and Costs — Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label): cách bật tags và độ trễ của dữ liệu.
-- [Expenses and Costs — Amortized cost](https://www.alibabacloud.com/help/en/user-center/amortized-cost): phân bổ khoản trả trước qua thời gian.
-- [ECS — Billing overview](https://www.alibabacloud.com/help/en/ecs/billing-overview): instance, disks, snapshots, image và public bandwidth.
-- [ECS — Public bandwidth billing](https://www.alibabacloud.com/help/en/ecs/public-bandwidth): static public IPv4 và pay-by-bandwidth/pay-by-traffic.
-- [ECS — View billing details](https://www.alibabacloud.com/help/en/ecs/view-billing-details): những khoản pay-as-you-go dù ECS subscription.
-- [EIP — Billing](https://www.alibabacloud.com/help/en/eip/billing-overview): EIP data transfer, bandwidth và configuration fee.
-- [CDT — Billing overview](https://www.alibabacloud.com/help/en/cdt/billing-1): pay-as-you-go, hướng metering và nhóm sản phẩm được hỗ trợ.
-- [CDT — What is Cloud Data Transfer](https://www.alibabacloud.com/help/en/cdt/product-overview/what-is-cdt/): gộp phí Internet, phân biệt nâng cấp dịch vụ và quy tắc theo vùng.
-- [CDT — Inter-region data transfer](https://www.alibabacloud.com/help/en/cdt/inter-region-data-transfers): các đường CEN/peering/GA và billing giữa vùng.
-- [NAT Gateway — Billing](https://www.alibabacloud.com/help/en/nat-gateway/nat-gateway-billing): instance fee, CU fee và EIP riêng.
-- [ALB — Billing rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-billing-rules): ALB instance fee, LCU và EIP Internet transfer.
-- [OSS — Billing overview](https://www.alibabacloud.com/help/en/oss/billing-overview): storage, request, Internet transfer và value-added items.
-- [OSS — Traffic fees](https://www.alibabacloud.com/help/en/oss/traffic-fees): Internet/internal network, CDN-origin và cross-region replication.
+- [Expenses and Costs — View and analyze bills](https://www.alibabacloud.com/help/en/user-center/bill-view): Monthly Bill, Bill Details, Split Bill, new versions, and bill latency.
+- [Expenses and Costs — Billing overview](https://www.alibabacloud.com/help/en/user-center/product-overview/quickly-understand-alibaba-cloud-billing): how to read bills and aggregate by product/resource.
+- [Expenses and Costs — New bill fields](https://www.alibabacloud.com/help/en/user-center/v2-version-bill-field-description): billable items, usage, discounts, and field changes.
+- [Expenses and Costs — Split bill details](https://www.alibabacloud.com/help/en/user-center/splitting-bill): allocation by resource/tag and internal allocation purpose.
+- [Expenses and Costs — Cost Details](https://www.alibabacloud.com/help/en/user-center/cost-breakdown): amortization/resource-level cost in the new version.
+- [Expenses and Costs — Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label): enabling tags and data latency.
+- [Expenses and Costs — Amortized cost](https://www.alibabacloud.com/help/en/user-center/amortized-cost): spreading upfront payments over time.
+- [ECS — Billing overview](https://www.alibabacloud.com/help/en/ecs/billing-overview): instances, disks, snapshots, images, and public bandwidth.
+- [ECS — Public bandwidth billing](https://www.alibabacloud.com/help/en/ecs/public-bandwidth): static public IPv4 and pay-by-bandwidth/pay-by-traffic.
+- [ECS — View billing details](https://www.alibabacloud.com/help/en/ecs/view-billing-details): pay-as-you-go items even on subscription ECS.
+- [EIP — Billing](https://www.alibabacloud.com/help/en/eip/billing-overview): EIP data transfer, bandwidth, and configuration fees.
+- [CDT — Billing overview](https://www.alibabacloud.com/help/en/cdt/billing-1): pay-as-you-go, metering direction, and supported product groups.
+- [CDT — What is Cloud Data Transfer](https://www.alibabacloud.com/help/en/cdt/product-overview/what-is-cdt/): aggregating Internet fees, service upgrade distinctions, and regional rules.
+- [CDT — Inter-region data transfer](https://www.alibabacloud.com/help/en/cdt/inter-region-data-transfers): CEN/peering/GA paths and inter-region billing.
+- [NAT Gateway — Billing](https://www.alibabacloud.com/help/en/nat-gateway/nat-gateway-billing): instance fee, CU fee, and separate EIP.
+- [ALB — Billing rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-billing-rules): ALB instance fee, LCU, and EIP Internet transfer.
+- [OSS — Billing overview](https://www.alibabacloud.com/help/en/oss/billing-overview): storage, requests, Internet transfer, and value-added items.
+- [OSS — Traffic fees](https://www.alibabacloud.com/help/en/oss/traffic-fees): Internet/internal network, CDN-origin, and cross-region replication.

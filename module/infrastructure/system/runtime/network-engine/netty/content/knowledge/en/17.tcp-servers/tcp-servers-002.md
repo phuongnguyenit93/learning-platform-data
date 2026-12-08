@@ -1,33 +1,33 @@
-# Pipeline riêng cho mỗi kết nối được chấp nhận
+# Dedicated Pipeline per Accepted Connection
 
-## 1. Vì sao mỗi TCP connection cần pipeline riêng?
+## 1. Why Does Each TCP Connection Need Its Own Pipeline?
 
-Một Netty TCP server thường mở một listening socket để nhận kết nối từ nhiều client. Mỗi kết nối được chấp nhận tạo ra một **child Channel** có trạng thái, luồng request, timeout, codec và lifecycle riêng.
+A Netty TCP server typically opens one listening socket to accept connections from many clients. Each accepted connection creates a **child Channel** with its own state, request stream, timeouts, codec, and lifecycle.
 
-Ví dụ server phục vụ ba client cùng lúc:
+For example, a server serving three clients simultaneously:
 
-- Client A đang gửi request DATA và chờ response.
-- Client B đang gửi PING.
-- Client C đã kết nối nhưng chưa gửi dữ liệu, cần idle timeout.
+- Client A is sending a DATA request and awaiting a response.
+- Client B is sending PING.
+- Client C has connected but has not sent data yet, requiring an idle timeout.
 
-Ba client không nên chia sẻ một biến mutable như `currentRequest`, một decoder đang tích lũy byte hoặc một handler lưu session của từng connection. Mỗi child Channel có **ChannelPipeline riêng**, được khởi tạo khi connection được chấp nhận. Các handler có thể được tạo riêng cho từng Channel; một số handler stateless và thread-safe có thể được chia sẻ có chủ đích.
+The three clients must not share a mutable variable like `currentRequest`, a decoder accumulating bytes, or a handler storing per-connection session state. Each child Channel has its own **ChannelPipeline**, initialized when the connection is accepted. Handlers can be instantiated separately per Channel; some stateless and thread-safe handlers can be intentionally shared.
 
-Bài học **“Pipeline riêng cho mỗi kết nối được chấp nhận”** thuộc chương **TCP server** của module **RUNTIME_NETWORK_ENGINE_NETTY**. Module tập trung xây dựng client/server mạng bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, `ChannelPipeline`, handler, codec, transport TCP/UDP, quản lý `ByteBuf`/reference counting, backpressure, TLS và kiểm thử `EmbeddedChannel`.
+The lesson **"Dedicated Pipeline per Accepted Connection"** belongs to the **TCP server** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module. The module focuses on building asynchronous network clients/servers with Netty, understanding `EventLoop`, `Channel`, `ChannelPipeline`, handlers, codecs, TCP/UDP transports, managing `ByteBuf`/reference counting, backpressure, TLS, and `EmbeddedChannel` testing.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt listening Channel (parent) với accepted connection Channel (child).
-- Dùng `ServerBootstrap.childHandler()` và `ChannelInitializer` để cài pipeline cho từng kết nối.
-- Hiểu pipeline inbound/outbound và thứ tự handler.
-- Quyết định handler nào phải tạo riêng, handler nào có thể chia sẻ bằng `@Sharable`.
-- Lưu session/connection state đúng Channel và dọn dẹp theo lifecycle.
-- Hiểu EventLoop xử lý nhiều Channel, tránh race condition khi offload.
-- Tích hợp TLS, framing, encoder/decoder và business handler.
-- Áp dụng backpressure, timeout, graceful shutdown và kiểm thử pipeline isolation.
+- Distinguish the listening Channel (parent) from an accepted connection Channel (child).
+- Use `ServerBootstrap.childHandler()` and `ChannelInitializer` to install a pipeline per connection.
+- Understand inbound/outbound pipelines and handler ordering.
+- Decide which handlers must be instantiated per Channel and which can be shared using `@Sharable`.
+- Store session/connection state on the right Channel and clean up according to lifecycle.
+- Understand how an EventLoop handles multiple Channels and avoid race conditions when offloading.
+- Integrate TLS, framing, encoder/decoder, and business handlers.
+- Apply backpressure, timeouts, graceful shutdown, and test pipeline isolation.
 
-## 2. Parent Channel và child Channel trong Netty server
+## 2. Parent Channel and Child Channel in a Netty Server
 
-### 2.1. Một listening socket nhận nhiều kết nối
+### 2.1. One Listening Socket Accepts Many Connections
 
 ```mermaid
 flowchart TD
@@ -42,44 +42,44 @@ flowchart TD
     C --> PC["Pipeline C<br/>decoder C → handler C"]
 ```
 
-Server có một parent Channel đại diện cho listening socket. Khi OS báo có kết nối mới, Netty accept socket đó và tạo child Channel. Mỗi child Channel đại diện cho một kết nối TCP cụ thể và có:
+The server has one parent Channel representing the listening socket. When the OS signals a new connection, Netty accepts that socket and creates a child Channel. Each child Channel represents a specific TCP connection and has:
 
-- `ChannelPipeline` riêng.
-- `ChannelConfig` riêng, bao gồm các child options.
-- `Channel` lifecycle riêng: active, inactive, close.
-- `EventLoop` được gán để xử lý I/O và callback.
-- Buffer/cumulation của decoder và trạng thái connection riêng.
-- Remote/local address riêng.
+- Its own `ChannelPipeline`.
+- Its own `ChannelConfig`, including child options.
+- Its own `Channel` lifecycle: active, inactive, close.
+- An assigned `EventLoop` to process I/O and callbacks.
+- Its own decoder buffer/cumulation and connection state.
+- Its own remote/local addresses.
 
-Một server có thể có hàng nghìn child Channels nhưng không tạo một Java thread cho từng connection. Nhiều child Channels thường được đăng ký trên cùng một EventLoop trong worker group.
+A server can have thousands of child Channels without creating a Java thread for each connection. Multiple child Channels are typically registered on the same EventLoop in the worker group.
 
-### 2.2. `handler()` và `childHandler()` khác nhau
+### 2.2. `handler()` and `childHandler()` Are Different
 
-`ServerBootstrap` cung cấp hai điểm cấu hình dễ nhầm:
+`ServerBootstrap` provides two easily confused configuration points:
 
-| API | Áp dụng cho | Dùng khi |
+| API | Applies to | Use when |
 | --- | --- | --- |
-| `handler(...)` | Parent listening Channel. | Quan sát/điều khiển server socket, accept lifecycle hoặc logging phía server. |
-| `childHandler(...)` | Mỗi child Channel được accept. | Cài TLS, codec, idle handler, authentication và business pipeline của client. |
-| `option(...)` | Parent Channel options. | Ví dụ `SO_BACKLOG` cho accept queue. |
-| `childOption(...)` | Child Channel options. | Ví dụ `TCP_NODELAY`, `SO_KEEPALIVE`, write watermark. |
+| `handler(...)` | Parent listening Channel. | Observing/controlling the server socket, accept lifecycle, or server-side logging. |
+| `childHandler(...)` | Each accepted child Channel. | Installing TLS, codecs, idle handlers, authentication, and the client business pipeline. |
+| `option(...)` | Parent Channel options. | E.g., `SO_BACKLOG` for the accept queue. |
+| `childOption(...)` | Child Channel options. | E.g., `TCP_NODELAY`, `SO_KEEPALIVE`, write watermark. |
 
-Không đặt application decoder vào parent pipeline rồi kỳ vọng nó xử lý byte của mọi client. Application bytes đi trên các child Channels. Parent chủ yếu nhận sự kiện accept và quản lý listening socket.
+Do not put an application decoder into the parent pipeline and expect it to process bytes from all clients. Application bytes travel on child Channels. The parent mainly receives accept events and manages the listening socket.
 
-### 2.3. Boss group và worker group
+### 2.3. Boss Group and Worker Group
 
-Một server NIO thường có hai nhóm EventLoop:
+A NIO server typically has two EventLoop groups:
 
-- **Boss EventLoopGroup:** nhận/accept kết nối trên parent listening Channel.
-- **Worker EventLoopGroup:** đăng ký và xử lý I/O cho accepted child Channels.
+- **Boss EventLoopGroup:** receives/accepts connections on the parent listening Channel.
+- **Worker EventLoopGroup:** registers and handles I/O for accepted child Channels.
 
-Boss group thường có ít thread hơn worker group. Worker group không phải thread-per-connection; một worker EventLoop có thể phục vụ nhiều Channel. Số thread tối ưu phụ thuộc CPU, workload, blocking behavior và transport.
+The boss group usually has fewer threads than the worker group. The worker group is not thread-per-connection; a single worker EventLoop can serve many Channels. Optimal thread count depends on CPU, workload, blocking behavior, and transport.
 
-## 3. `childHandler` và ChannelInitializer
+## 3. `childHandler` and ChannelInitializer
 
-### 3.1. ChannelInitializer là điểm lắp pipeline cho mỗi child
+### 3.1. ChannelInitializer Is the Pipeline Assembly Point for Each Child
 
-`ChannelInitializer<SocketChannel>` được truyền vào `ServerBootstrap.childHandler(...)`. Khi một child Channel được đăng ký, Netty gọi `initChannel(ch)` để cài các handler cần thiết vào pipeline của child đó.
+`ChannelInitializer<SocketChannel>` is passed to `ServerBootstrap.childHandler(...)`. When a child Channel is registered, Netty invokes `initChannel(ch)` to install the required handlers into that child's pipeline.
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -95,13 +95,13 @@ public final class TcpChildInitializer
 }
 ```
 
-`ChannelInitializer` có thể được gắn vào bootstrap và dùng để khởi tạo nhiều child Channels. Nó là cơ chế bootstrap dùng chung; **những handler có state theo connection nên được tạo mới trong mỗi lần initChannel**.
+`ChannelInitializer` can be attached to the bootstrap and used to initialize many child Channels. It is a shared bootstrap mechanism; **handlers with per-connection state should be newly created inside each `initChannel` call**.
 
-Có thể dùng cùng một instance `ChannelInitializer` cho bootstrap vì initializer được thiết kế để khởi tạo từng Channel một lần. Quy tắc đó không áp dụng cho mọi handler trong pipeline: handler thường phải có instance riêng trừ khi được thiết kế thread-safe và đánh dấu `@Sharable`.
+The same `ChannelInitializer` instance can be used on the bootstrap because the initializer is designed to initialize each Channel once. That rule does not apply to every handler in the pipeline: handlers generally must have separate instances unless designed to be thread-safe and annotated with `@Sharable`.
 
-### 3.2. Pipeline được tạo tự động cùng Channel
+### 3.2. Pipeline Is Created Automatically with the Channel
 
-Không cần tự `new ChannelPipeline()` hoặc lưu một pipeline global. Mỗi Channel sở hữu pipeline của nó; gọi `ch.pipeline()` lấy pipeline tương ứng với Channel đó.
+There is no need to `new ChannelPipeline()` manually or store a global pipeline. Each Channel owns its pipeline; calling `ch.pipeline()` retrieves the pipeline belonging to that Channel.
 
 ```mermaid
 sequenceDiagram
@@ -111,27 +111,27 @@ sequenceDiagram
     participant P as Child ChannelPipeline
     participant H as ConnectionHandler
 
-    OS->>S: Có kết nối mới
+    OS->>S: New connection arrives
     S->>S: accept socket
-    S->>I: Khởi tạo accepted child Channel
+    S->>I: Initialize accepted child Channel
     I->>P: initChannel(child)
     I->>P: addLast(handler instances)
-    P->>H: Đăng ký handler
-    Note over P,H: Channel có pipeline và state riêng
+    P->>H: Register handler
+    Note over P,H: Channel has its own pipeline and state
     P->>H: channelActive / channelRead
 ```
 
-Initializer chạy một lần cho mỗi Channel mà nó khởi tạo; Netty quản lý việc hoàn tất initialization và loại initializer khỏi pipeline sau khi setup. Handler được thêm vào pipeline sẽ nhận lifecycle và I/O events theo thứ tự của pipeline.
+The initializer runs once for each Channel it initializes; Netty manages completing initialization and removing the initializer from the pipeline after setup. Handlers added to the pipeline receive lifecycle and I/O events in pipeline order.
 
-### 3.3. Không khởi tạo pipeline cho từng request
+### 3.3. Do Not Initialize the Pipeline per Request
 
-Một TCP connection có thể gửi hàng nghìn request trước khi đóng. Pipeline thường được cài **một lần cho vòng đời connection**, không tạo lại cho mỗi request. Mỗi request là một message đi qua các handler hiện có.
+A TCP connection can send thousands of requests before closing. The pipeline is typically installed **once for the lifetime of the connection**, not recreated for each request. Each request is a message flowing through the existing handlers.
 
-Nếu protocol yêu cầu đổi trạng thái sau authentication, có thể thêm/bỏ handler có chủ đích bằng `pipeline.addAfter()`, `pipeline.remove()` hoặc thay đổi state; cần đảm bảo thao tác đúng EventLoop và không tạo nhiều bản handler không cần thiết.
+If the protocol requires changing state after authentication, handlers can be purposefully added/removed using `pipeline.addAfter()`, `pipeline.remove()`, or state transitions; ensure mutations happen on the right EventLoop and avoid creating duplicate handler copies unnecessarily.
 
-## 4. Cài đặt TCP server với parent và child pipeline
+## 4. Implementing a TCP Server with Parent and Child Pipelines
 
-### 4.1. Bootstrap hoàn chỉnh ở mức cơ bản
+### 4.1. Basic Complete Bootstrap
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -166,7 +166,7 @@ public final class TcpServer {
             ChannelFuture bindFuture = bootstrap.bind(port).sync();
             Channel serverChannel = bindFuture.channel();
 
-            // Chờ server socket đóng trên main thread.
+            // Wait for server socket closure on the main thread.
             serverChannel.closeFuture().sync();
         } finally {
             bossGroup.shutdownGracefully();
@@ -176,11 +176,11 @@ public final class TcpServer {
 }
 ```
 
-Các lời gọi `sync()` ở đây chạy trên main thread điều phối server. Không gọi `sync()` hoặc `await()` từ chính EventLoop đang xử lý Channel, vì có thể block thread I/O và gây deadlock.
+The `sync()` calls here run on the main thread coordinating the server. Do not call `sync()` or `await()` from the EventLoop handling the Channel itself, as it can block the I/O thread and cause deadlock.
 
-`SO_BACKLOG` là option của parent listening socket. `TCP_NODELAY`, `SO_KEEPALIVE` và write watermark là ví dụ child options; giá trị cụ thể cần dựa trên workload và OS.
+`SO_BACKLOG` is a parent listening socket option. `TCP_NODELAY`, `SO_KEEPALIVE`, and write watermark are example child options; specific values should be based on workload and OS.
 
-### 4.2. Child initializer tạo handler mới
+### 4.2. Child Initializer Creating Fresh Handlers
 
 ```java
 import io.netty.channel.ChannelPipeline;
@@ -205,7 +205,7 @@ public final class TcpChildInitializer
         p.addLast("lengthPrepender", new LengthFieldPrepender(4));
         p.addLast("messageEncoder", new ResponseEncoder());
 
-        // Stateful connection handler: tạo instance mới cho child này.
+        // Stateful connection handler: create a new instance for this child.
         p.addLast("connection", createConnectionHandler());
         p.addLast("protocolErrors", new ProtocolErrorHandler());
     }
@@ -216,29 +216,29 @@ public final class TcpChildInitializer
 }
 ```
 
-Đây là pipeline minh họa. `RequestFrameDecoder`, `RequestDecoder`, `ResponseEncoder` và `ConnectionHandler` là các class protocol/application do dự án cung cấp; cần đảm bảo frame decoder có giới hạn kích thước và encoder tương ứng đúng wire format. `LengthFieldPrepender(4)` được đặt trước `ResponseEncoder` trong pipeline để outbound traversal từ `ConnectionHandler` đi qua encoder trước, rồi mới prepend length.
+This is an illustrative pipeline. `RequestFrameDecoder`, `RequestDecoder`, `ResponseEncoder`, and `ConnectionHandler` are project-provided protocol/application classes; ensure the frame decoder enforces size limits and the encoder matches the exact wire format. `LengthFieldPrepender(4)` is placed before `ResponseEncoder` in the pipeline so outbound traversal from `ConnectionHandler` passes through the encoder first, and then prepends the length.
 
-### 4.3. Child pipeline có thể tùy biến theo cấu hình
+### 4.3. Child Pipelines Can Be Customized per Configuration
 
-Nếu server hỗ trợ nhiều protocol/profile, initializer có thể chọn pipeline theo listener hoặc cấu hình đã biết. Không nên tin một byte do peer gửi để tự ý bật handler nguy hiểm hoặc thay đổi security policy. Việc chọn protocol cần có negotiation rõ ràng, giới hạn timeout và không để parser ở trạng thái mơ hồ.
+If the server supports multiple protocols/profiles, the initializer can select a pipeline based on the listener or known configuration. Do not trust a single peer-sent byte to arbitrarily enable dangerous handlers or alter security policies. Protocol selection needs explicit negotiation, timeout bounds, and must never leave the parser in an ambiguous state.
 
-## 5. Inbound và outbound đi theo hai chiều khác nhau
+## 5. Inbound and Outbound Flow in Opposite Directions
 
-### 5.1. Inbound events: HEAD đến TAIL
+### 5.1. Inbound Events: HEAD to TAIL
 
-Khi child Channel nhận bytes:
+When a child Channel receives bytes:
 
-1. Transport đọc bytes vào buffer.
-2. Các inbound handlers lần lượt nhận sự kiện từ HEAD về TAIL.
-3. Frame decoder tích lũy và phát frame hoàn chỉnh.
-4. Message decoder tạo object domain.
-5. Business handler xử lý message.
+1. Transport reads bytes into a buffer.
+2. Inbound handlers receive events sequentially from HEAD to TAIL.
+3. The frame decoder accumulates and emits complete frames.
+4. The message decoder produces domain objects.
+5. The business handler processes the message.
 
-Một inbound handler muốn chuyển message cho handler kế tiếp gọi `ctx.fireChannelRead(msg)`. Nếu handler consume message, nó phải tuân thủ ownership của loại handler đang dùng.
+An inbound handler wanting to pass the message to the next handler calls `ctx.fireChannelRead(msg)`. If a handler consumes the message, it must follow the ownership rules of the handler base class used.
 
-### 5.2. Outbound operations: đi ngược về HEAD
+### 5.2. Outbound Operations: Flow Backward Toward HEAD
 
-Khi business handler gọi `ctx.writeAndFlush(response)`, outbound traversal bắt đầu từ context đó và đi về HEAD. Với pipeline:
+When the business handler calls `ctx.writeAndFlush(response)`, outbound traversal starts from that context and moves toward HEAD. Given the pipeline:
 
 ```text
 HEAD
@@ -249,21 +249,21 @@ HEAD
 TAIL
 ```
 
-Outbound từ `ConnectionHandler` đi theo thứ tự:
+Outbound from `ConnectionHandler` flows in order:
 
-1. `ResponseEncoder`: object response → ByteBuf.
-2. `LengthFieldPrepender`: thêm length header.
-3. `SslHandler`: mã hóa plaintext thành TLS records.
-4. Transport ghi bytes.
+1. `ResponseEncoder`: response object → ByteBuf.
+2. `LengthFieldPrepender`: adds the length header.
+3. `SslHandler`: encrypts plaintext into TLS records.
+4. Transport writes bytes.
 
-Nếu thêm các handler outbound sai vị trí, write có thể bypass encoder hoặc TLS. Inbound handlers và outbound handlers có thể cùng tồn tại trong một pipeline; mỗi loại chỉ xử lý chiều event tương ứng.
+If outbound handlers are added in the wrong position, writes can bypass the encoder or TLS. Inbound handlers and outbound handlers can coexist in one pipeline; each type only processes events in its corresponding direction.
 
-### 5.3. `ctx.write()` và `channel.write()` có điểm bắt đầu khác nhau
+### 5.3. `ctx.write()` and `channel.write()` Have Different Starting Points
 
-- `ctx.writeAndFlush(msg)` bắt đầu outbound từ context hiện tại, đi về các handler phía HEAD.
-- `channel.writeAndFlush(msg)` bắt đầu từ tail của pipeline, đi ngược về HEAD.
+- `ctx.writeAndFlush(msg)` starts outbound traversal from the current context, moving toward handlers on the HEAD side.
+- `channel.writeAndFlush(msg)` starts from the tail of the pipeline, moving backward toward HEAD.
 
-Vì vậy một encoder đặt trước business handler có thể được `ctx.writeAndFlush()` gọi từ business handler đi qua. Với `channel.writeAndFlush()`, toàn pipeline outbound được duyệt từ tail. Hãy vẽ chiều traversal và test pipeline order thay vì dựa vào tên handler.
+Therefore, an encoder placed before the business handler is traversed when `ctx.writeAndFlush()` is called from the business handler. With `channel.writeAndFlush()`, the entire outbound pipeline is traversed from the tail. Draw the traversal direction and test pipeline order rather than relying on handler names.
 
 ```mermaid
 flowchart LR
@@ -275,11 +275,11 @@ flowchart LR
     end
 ```
 
-## 6. Handler nào phải tạo mới, handler nào có thể chia sẻ?
+## 6. Which Handlers Must Be Created Fresh, Which Can Be Shared?
 
-### 6.1. Handler có state theo connection phải có instance riêng
+### 6.1. Handlers with Per-Connection State Must Have Separate Instances
 
-Ví dụ handler giữ số request của connection:
+For example, a handler keeping a connection's request count:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -305,25 +305,25 @@ public final class ConnectionHandler
 }
 ```
 
-`requestsSeen` là mutable state của một connection. Nếu dùng cùng instance `ConnectionHandler` cho nhiều child Channels, các kết nối sẽ ghi vào cùng biến; chúng có thể chạy đồng thời trên nhiều EventLoop threads và tạo race condition. Cách đúng là `new ConnectionHandler()` trong `initChannel()`.
+`requestsSeen` is mutable state of a single connection. If the same `ConnectionHandler` instance is used across multiple child Channels, connections will write to the same variable; they can execute concurrently on multiple EventLoop threads and cause a race condition. The right approach is `new ConnectionHandler()` inside `initChannel()`.
 
-### 6.2. Vì sao thêm lại cùng non-sharable handler gây lỗi?
+### 6.2. Why Re-adding the Same Non-Sharable Handler Throws an Error
 
-Netty handler mặc định không được chia sẻ giữa các pipeline. Nếu cùng một instance non-sharable đã được thêm vào pipeline A rồi lại thêm vào pipeline B, Netty thường ném `ChannelPipelineException`. Quy tắc này ngăn một handler có state nội bộ bị gắn đồng thời vào nhiều Channel.
+Netty handlers by default cannot be shared across pipelines. If the same non-sharable instance has already been added to pipeline A and is then added to pipeline B, Netty typically throws `ChannelPipelineException`. This rule prevents a handler with internal state from being attached simultaneously to multiple Channels.
 
-Không chữa lỗi bằng cách tự đặt cờ hoặc bỏ qua exception. Hãy tạo instance riêng cho mỗi Channel hoặc chỉ chia sẻ handler khi nó thật sự an toàn.
+Do not work around the error by adding custom flags or swallowing exceptions. Create a separate instance per Channel or only share a handler when it is genuinely safe.
 
-### 6.3. `@Sharable` dành cho handler stateless/thread-safe
+### 6.3. `@Sharable` Is for Stateless/Thread-Safe Handlers
 
-Một handler có thể được đánh dấu `@ChannelHandler.Sharable` khi cùng instance được thiết kế để thêm vào nhiều pipeline. Điều kiện thực tế:
+A handler can be annotated with `@ChannelHandler.Sharable` when the same instance is designed to be added to multiple pipelines. Practical conditions:
 
-- Không giữ mutable state riêng cho từng connection trong field.
-- Nếu có counters dùng chung, dùng atomic/concurrent primitive phù hợp.
-- Không lưu `ChannelHandlerContext` cuối cùng vào một field dùng chung.
-- Không giữ inbound `ByteBuf` qua callback mà không chuyển ownership đúng.
-- Các dependency được chia sẻ cũng phải thread-safe.
+- Holds no per-connection mutable state in fields.
+- If shared counters exist, uses appropriate atomic/concurrent primitives.
+- Does not store the latest `ChannelHandlerContext` in a shared field.
+- Does not retain inbound `ByteBuf` across callbacks without proper ownership transfer.
+- Shared dependencies must also be thread-safe.
 
-Ví dụ metrics handler stateless:
+Example of a stateless metrics handler:
 
 ```java
 import io.netty.channel.ChannelHandler;
@@ -349,17 +349,17 @@ public final class SharedMetricsHandler
 }
 ```
 
-Một instance như vậy có thể được chia sẻ nếu không thêm state per-channel vào field. `LongAdder` phù hợp cho counter contention cao; nó không tạo transaction hoặc snapshot chính xác tức thời giữa nhiều updates.
+Such an instance can be shared as long as no per-channel state is added to fields. `LongAdder` suits high-contention counters; it does not provide transactions or an exact instantaneous snapshot across multiple updates.
 
-### 6.4. Đừng gắn `@Sharable` để né tạo object
+### 6.4. Do Not Add `@Sharable` Just to Avoid Object Allocation
 
-Annotation không làm handler tự thread-safe, không serialize callbacks và không tạo state riêng. Nó chỉ tuyên bố rằng instance có thể được dùng chung. Nếu handler giữ decoder state, pending request map riêng, timeout riêng hoặc buffer reference riêng, phải đánh giá lại thiết kế trước khi chia sẻ.
+The annotation does not automatically make a handler thread-safe, serialize callbacks, or isolate state. It only declares that the instance may be shared. If a handler holds decoder state, its own pending request map, per-connection timeouts, or buffer references, re-evaluate the design before sharing.
 
-## 7. State riêng cho từng connection
+## 7. Dedicated State per Connection
 
-### 7.1. Dùng Channel attribute cho state gắn với Channel
+### 7.1. Use Channel Attributes for State Tied to a Channel
 
-Một lựa chọn là `AttributeKey`:
+One option is `AttributeKey`:
 
 ```java
 import io.netty.util.AttributeKey;
@@ -372,7 +372,7 @@ public final class ConnectionAttributes {
 }
 ```
 
-Trong initializer:
+In the initializer:
 
 ```java
 @Override
@@ -384,7 +384,7 @@ protected void initChannel(SocketChannel ch) {
 }
 ```
 
-Trong handler:
+In the handler:
 
 ```java
 @Override
@@ -397,45 +397,45 @@ public void channelActive(ChannelHandlerContext ctx) throws Exception {
 }
 ```
 
-Attribute thuộc Channel nên A và B có giá trị riêng. `AttributeKey` là định danh dùng chung; **giá trị state** mới là object được tạo cho từng child.
+Attributes belong to the Channel so A and B have separate values. `AttributeKey` is the shared identifier; the **state value** is the object created per child.
 
-### 7.2. Field trong handler hay Channel attribute?
+### 7.2. Handler Fields or Channel Attributes?
 
-| Cách lưu | Khi phù hợp | Lưu ý |
+| Storage approach | When appropriate | Notes |
 | --- | --- | --- |
-| Field trong handler instance riêng | Handler sở hữu state và lifecycle của state. | Handler phải được tạo mới cho mỗi child. |
-| Channel attribute | State cần truy cập từ nhiều handlers hoặc từ code có Channel. | Dùng key tĩnh; quản lý cleanup rõ. |
-| External session store | State cần chia sẻ giữa nhiều services/replicas hoặc tồn tại sau disconnect. | Cần TTL, consistency, ownership và bảo mật. |
-| Static mutable map theo Channel ID | Chỉ khi có lý do rõ ràng và lifecycle/eviction chắc chắn. | Dễ leak, race và stale entry; ưu tiên Channel attribute khi state chỉ thuộc connection. |
+| Field in a per-Channel handler instance | The handler owns the state and its lifecycle. | Handler must be created fresh for each child. |
+| Channel attribute | State needs to be accessed by multiple handlers or code holding the Channel. | Use static keys; manage cleanup explicitly. |
+| External session store | State needs to be shared across services/replicas or survive disconnects. | Requires TTL, consistency, ownership, and security. |
+| Static mutable map keyed by Channel ID | Only with clear justification and solid lifecycle/eviction. | Prone to leaks, races, and stale entries; prefer Channel attributes for connection-only state. |
 
-Không lưu mọi thứ vào attribute chỉ vì có thể. State nhỏ, gắn với một handler và không cần truy cập nơi khác có thể nằm ngay trong field của handler instance riêng.
+Do not store everything in attributes just because you can. Small state tied to a single handler and not needed elsewhere can live directly in a field of a per-Channel handler instance.
 
-### 7.3. Không lưu ByteBuf lâu dài như session state
+### 7.3. Do Not Store ByteBuf Long-Term as Session State
 
-Nếu state cần giữ payload giữa các callback, copy sang domain data hoặc retain ByteBuf với cleanup path rõ. Một Channel attribute giữ ByteBuf không tự release khi Channel đóng. Hãy dọn reference ở `channelInactive()`/`handlerRemoved()` và khi timeout/cancel.
+If state needs to hold a payload across callbacks, copy it into domain data or retain the ByteBuf with an explicit cleanup path. A Channel attribute holding a ByteBuf does not automatically release when the Channel closes. Clean up references in `channelInactive()`/`handlerRemoved()` and on timeout/cancel.
 
-## 8. Lifecycle của child Channel và handler
+## 8. Child Channel and Handler Lifecycle
 
-### 8.1. Các event quan trọng
+### 8.1. Important Events
 
-| Event/callback | Ý nghĩa | Việc thường làm |
+| Event/callback | Meaning | Typical action |
 | --- | --- | --- |
-| `handlerAdded()` | Handler được thêm vào pipeline. | Khởi tạo tài nguyên handler cần thiết. |
-| `channelRegistered()` | Channel được đăng ký với EventLoop. | Chuyển event nếu override. |
-| `channelActive()` | Connection đã active. | Khởi tạo session, bắt đầu handshake/ready state. |
-| `channelRead()` / `channelRead0()` | Có message inbound. | Parse/dispatch nhanh, không block. |
-| `channelReadComplete()` | Một batch read hoàn tất. | Có thể flush/điều phối read policy. |
-| `channelWritabilityChanged()` | Trạng thái writable thay đổi. | Pause/resume producer. |
-| `userEventTriggered()` | User-defined event, ví dụ idle event. | Xử lý timeout/heartbeat. |
-| `channelInactive()` | Connection không còn active. | Cleanup session, pending tasks/references. |
-| `handlerRemoved()` | Handler rời pipeline. | Dọn tài nguyên handler-owned. |
-| `exceptionCaught()` | Exception đi qua pipeline. | Log có kiểm soát, fail request hoặc close. |
+| `handlerAdded()` | Handler is added to the pipeline. | Initialize resources needed by the handler. |
+| `channelRegistered()` | Channel is registered with an EventLoop. | Forward event if overridden. |
+| `channelActive()` | Connection is active. | Initialize session, start handshake/ready state. |
+| `channelRead()` / `channelRead0()` | Inbound message arrives. | Parse/dispatch quickly, do not block. |
+| `channelReadComplete()` | A read batch finishes. | Can flush/coordinate read policy. |
+| `channelWritabilityChanged()` | Writable status changed. | Pause/resume producer. |
+| `userEventTriggered()` | User-defined event, e.g., idle event. | Handle timeout/heartbeat. |
+| `channelInactive()` | Connection is no longer active. | Clean up session, pending tasks/references. |
+| `handlerRemoved()` | Handler leaves the pipeline. | Clean up handler-owned resources. |
+| `exceptionCaught()` | Exception travels through the pipeline. | Controlled logging, fail requests, or close. |
 
-Một handler override event cần gọi `ctx.fire...()` nếu muốn chuyển tiếp cho handlers tiếp theo. Không gọi tiếp có thể cố ý consume event, nhưng phải là quyết định rõ ràng.
+A handler overriding an event must call `ctx.fire...()` if it wants to forward it to subsequent handlers. Omitting forwarding can intentionally consume the event, but must be an explicit decision.
 
-### 8.2. Cleanup nên idempotent
+### 8.2. Cleanup Should Be Idempotent
 
-Connection có thể đóng do peer disconnect, idle timeout, TLS failure, protocol error hoặc server shutdown. Nhiều nhánh có thể cạnh tranh hoàn tất cleanup. Hãy thiết kế cleanup idempotent:
+A connection can close due to peer disconnect, idle timeout, TLS failure, protocol error, or server shutdown. Multiple branches may race to finish cleanup. Design cleanup to be idempotent:
 
 ```java
 @Override
@@ -457,43 +457,43 @@ private void cleanupConnectionState(Channel channel) {
 }
 ```
 
-`closeOnce()` cần được thiết kế để không giải phóng cùng một tài nguyên hai lần. Nếu worker thread có thể đồng thời hoàn tất request, dùng concurrency primitive/state transition phù hợp hoặc đưa cleanup về EventLoop của Channel.
+`closeOnce()` must be designed so it never frees the same resource twice. If a worker thread may concurrently complete a request, use appropriate concurrency primitives/state transitions or dispatch cleanup back to the Channel's EventLoop.
 
-### 8.3. Cancel timer và task
+### 8.3. Cancel Timers and Tasks
 
-Nếu connection có heartbeat schedule hoặc request deadline, hãy giữ handle của scheduled future trong state và cancel khi close. Worker tasks cần timeout/cancellation policy; một callback tới sau `channelInactive()` phải kiểm tra Channel còn active và request còn hợp lệ trước khi write.
+If a connection has a scheduled heartbeat or request deadline, keep the scheduled future handle in the state and cancel it on close. Worker tasks need a timeout/cancellation policy; a callback arriving after `channelInactive()` must check that the Channel is still active and the request is still valid before writing.
 
-Không giữ Channel/ConnectionState trong global map vô hạn sau disconnect. Nếu cần metrics lịch sử, chuyển dữ liệu cần thiết sang aggregate counters rồi xóa session state.
-# Pipeline riêng cho mỗi kết nối được chấp nhận
+Do not keep Channels/ConnectionStates in a global map indefinitely after disconnect. If historical metrics are needed, move the necessary data into aggregate counters and delete the session state.
+# Dedicated Pipeline per Accepted Connection
 
-## 1. Vì sao mỗi TCP connection cần pipeline riêng?
+## 1. Why Does Each TCP Connection Need Its Own Pipeline?
 
-Một Netty TCP server thường mở một listening socket để nhận kết nối từ nhiều client. Mỗi kết nối được chấp nhận tạo ra một **child Channel** có trạng thái, luồng request, timeout, codec và lifecycle riêng.
+A Netty TCP server typically opens one listening socket to accept connections from many clients. Each accepted connection creates a **child Channel** with its own state, request stream, timeouts, codec, and lifecycle.
 
-Ví dụ server phục vụ ba client cùng lúc:
+For example, a server serving three clients simultaneously:
 
-- Client A đang gửi request DATA và chờ response.
-- Client B đang gửi PING.
-- Client C đã kết nối nhưng chưa gửi dữ liệu, cần idle timeout.
+- Client A is sending a DATA request and awaiting a response.
+- Client B is sending PING.
+- Client C has connected but has not sent data yet, requiring an idle timeout.
 
-Ba client không nên chia sẻ một biến mutable như `currentRequest`, một decoder đang tích lũy byte hoặc một handler lưu session của từng connection. Mỗi child Channel có **ChannelPipeline riêng**, được khởi tạo khi connection được chấp nhận. Các handler có thể được tạo riêng cho từng Channel; một số handler stateless và thread-safe có thể được chia sẻ có chủ đích.
+The three clients must not share a mutable variable like `currentRequest`, a decoder accumulating bytes, or a handler storing per-connection session state. Each child Channel has its own **ChannelPipeline**, initialized when the connection is accepted. Handlers can be instantiated separately per Channel; some stateless and thread-safe handlers can be intentionally shared.
 
-Bài học **“Pipeline riêng cho mỗi kết nối được chấp nhận”** thuộc chương **TCP server** của module **RUNTIME_NETWORK_ENGINE_NETTY**. Module tập trung xây dựng client/server mạng bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, `ChannelPipeline`, handler, codec, transport TCP/UDP, quản lý `ByteBuf`/reference counting, backpressure, TLS và kiểm thử `EmbeddedChannel`.
+The lesson **"Dedicated Pipeline per Accepted Connection"** belongs to the **TCP server** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module. The module focuses on building asynchronous network clients/servers with Netty, understanding `EventLoop`, `Channel`, `ChannelPipeline`, handlers, codecs, TCP/UDP transports, managing `ByteBuf`/reference counting, backpressure, TLS, and `EmbeddedChannel` testing.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt listening Channel (parent) với accepted connection Channel (child).
-- Dùng `ServerBootstrap.childHandler()` và `ChannelInitializer` để cài pipeline cho từng kết nối.
-- Hiểu pipeline inbound/outbound và thứ tự handler.
-- Quyết định handler nào phải tạo riêng, handler nào có thể chia sẻ bằng `@Sharable`.
-- Lưu session/connection state đúng Channel và dọn dẹp theo lifecycle.
-- Hiểu EventLoop xử lý nhiều Channel, tránh race condition khi offload.
-- Tích hợp TLS, framing, encoder/decoder và business handler.
-- Áp dụng backpressure, timeout, graceful shutdown và kiểm thử pipeline isolation.
+- Distinguish the listening Channel (parent) from an accepted connection Channel (child).
+- Use `ServerBootstrap.childHandler()` and `ChannelInitializer` to install a pipeline per connection.
+- Understand inbound/outbound pipelines and handler ordering.
+- Decide which handlers must be instantiated per Channel and which can be shared using `@Sharable`.
+- Store session/connection state on the right Channel and clean up according to lifecycle.
+- Understand how an EventLoop handles multiple Channels and avoid race conditions when offloading.
+- Integrate TLS, framing, encoder/decoder, and business handlers.
+- Apply backpressure, timeouts, graceful shutdown, and test pipeline isolation.
 
-## 2. Parent Channel và child Channel trong Netty server
+## 2. Parent Channel and Child Channel in a Netty Server
 
-### 2.1. Một listening socket nhận nhiều kết nối
+### 2.1. One Listening Socket Accepts Many Connections
 
 ```mermaid
 flowchart TD
@@ -508,44 +508,44 @@ flowchart TD
     C --> PC["Pipeline C<br/>decoder C → handler C"]
 ```
 
-Server có một parent Channel đại diện cho listening socket. Khi OS báo có kết nối mới, Netty accept socket đó và tạo child Channel. Mỗi child Channel đại diện cho một kết nối TCP cụ thể và có:
+The server has one parent Channel representing the listening socket. When the OS signals a new connection, Netty accepts that socket and creates a child Channel. Each child Channel represents a specific TCP connection and has:
 
-- `ChannelPipeline` riêng.
-- `ChannelConfig` riêng, bao gồm các child options.
-- `Channel` lifecycle riêng: active, inactive, close.
-- `EventLoop` được gán để xử lý I/O và callback.
-- Buffer/cumulation của decoder và trạng thái connection riêng.
-- Remote/local address riêng.
+- Its own `ChannelPipeline`.
+- Its own `ChannelConfig`, including child options.
+- Its own `Channel` lifecycle: active, inactive, close.
+- An assigned `EventLoop` to process I/O and callbacks.
+- Its own decoder buffer/cumulation and connection state.
+- Its own remote/local addresses.
 
-Một server có thể có hàng nghìn child Channels nhưng không tạo một Java thread cho từng connection. Nhiều child Channels thường được đăng ký trên cùng một EventLoop trong worker group.
+A server can have thousands of child Channels without creating a Java thread for each connection. Multiple child Channels are typically registered on the same EventLoop in the worker group.
 
-### 2.2. `handler()` và `childHandler()` khác nhau
+### 2.2. `handler()` and `childHandler()` Are Different
 
-`ServerBootstrap` cung cấp hai điểm cấu hình dễ nhầm:
+`ServerBootstrap` provides two easily confused configuration points:
 
-| API | Áp dụng cho | Dùng khi |
+| API | Applies to | Use when |
 | --- | --- | --- |
-| `handler(...)` | Parent listening Channel. | Quan sát/điều khiển server socket, accept lifecycle hoặc logging phía server. |
-| `childHandler(...)` | Mỗi child Channel được accept. | Cài TLS, codec, idle handler, authentication và business pipeline của client. |
-| `option(...)` | Parent Channel options. | Ví dụ `SO_BACKLOG` cho accept queue. |
-| `childOption(...)` | Child Channel options. | Ví dụ `TCP_NODELAY`, `SO_KEEPALIVE`, write watermark. |
+| `handler(...)` | Parent listening Channel. | Observing/controlling the server socket, accept lifecycle, or server-side logging. |
+| `childHandler(...)` | Each accepted child Channel. | Installing TLS, codecs, idle handlers, authentication, and the client business pipeline. |
+| `option(...)` | Parent Channel options. | E.g., `SO_BACKLOG` for the accept queue. |
+| `childOption(...)` | Child Channel options. | E.g., `TCP_NODELAY`, `SO_KEEPALIVE`, write watermark. |
 
-Không đặt application decoder vào parent pipeline rồi kỳ vọng nó xử lý byte của mọi client. Application bytes đi trên các child Channels. Parent chủ yếu nhận sự kiện accept và quản lý listening socket.
+Do not put an application decoder into the parent pipeline and expect it to process bytes from all clients. Application bytes travel on child Channels. The parent mainly receives accept events and manages the listening socket.
 
-### 2.3. Boss group và worker group
+### 2.3. Boss Group and Worker Group
 
-Một server NIO thường có hai nhóm EventLoop:
+A NIO server typically has two EventLoop groups:
 
-- **Boss EventLoopGroup:** nhận/accept kết nối trên parent listening Channel.
-- **Worker EventLoopGroup:** đăng ký và xử lý I/O cho accepted child Channels.
+- **Boss EventLoopGroup:** receives/accepts connections on the parent listening Channel.
+- **Worker EventLoopGroup:** registers and handles I/O for accepted child Channels.
 
-Boss group thường có ít thread hơn worker group. Worker group không phải thread-per-connection; một worker EventLoop có thể phục vụ nhiều Channel. Số thread tối ưu phụ thuộc CPU, workload, blocking behavior và transport.
+The boss group usually has fewer threads than the worker group. The worker group is not thread-per-connection; a single worker EventLoop can serve many Channels. Optimal thread count depends on CPU, workload, blocking behavior, and transport.
 
-## 3. `childHandler` và ChannelInitializer
+## 3. `childHandler` and ChannelInitializer
 
-### 3.1. ChannelInitializer là điểm lắp pipeline cho mỗi child
+### 3.1. ChannelInitializer Is the Pipeline Assembly Point for Each Child
 
-`ChannelInitializer<SocketChannel>` được truyền vào `ServerBootstrap.childHandler(...)`. Khi một child Channel được đăng ký, Netty gọi `initChannel(ch)` để cài các handler cần thiết vào pipeline của child đó.
+`ChannelInitializer<SocketChannel>` is passed to `ServerBootstrap.childHandler(...)`. When a child Channel is registered, Netty invokes `initChannel(ch)` to install the required handlers into that child's pipeline.
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -561,11 +561,11 @@ public final class TcpChildInitializer
 }
 ```
 
-`ChannelInitializer` có thể được gắn vào bootstrap và dùng để khởi tạo nhiều child Channels. Nó là cơ chế bootstrap dùng chung; **những handler có state theo connection nên được tạo mới trong mỗi lần initChannel**.
+`ChannelInitializer` can be attached to the bootstrap and used to initialize many child Channels. It is a shared bootstrap mechanism; **handlers with per-connection state should be newly created inside each `initChannel` call**.
 
-### 3.2. Pipeline được tạo tự động cùng Channel
+### 3.2. Pipeline Is Created Automatically with the Channel
 
-Không cần tự `new ChannelPipeline()` hoặc lưu một pipeline global. Mỗi Channel sở hữu pipeline của nó; gọi `ch.pipeline()` lấy pipeline tương ứng với Channel đó.
+There is no need to `new ChannelPipeline()` manually or store a global pipeline. Each Channel owns its pipeline; calling `ch.pipeline()` retrieves the pipeline belonging to that Channel.
 
 ```mermaid
 sequenceDiagram
@@ -575,27 +575,27 @@ sequenceDiagram
     participant P as Child ChannelPipeline
     participant H as ConnectionHandler
 
-    OS->>S: Có kết nối mới
+    OS->>S: New connection arrives
     S->>S: accept socket
-    S->>I: Khởi tạo accepted child Channel
+    S->>I: Initialize accepted child Channel
     I->>P: initChannel(child)
     I->>P: addLast(handler instances)
-    P->>H: Đăng ký handler
-    Note over P,H: Channel có pipeline và state riêng
+    P->>H: Register handler
+    Note over P,H: Channel has its own pipeline and state
     P->>H: channelActive / channelRead
 ```
 
-Initializer chạy một lần cho mỗi Channel mà nó khởi tạo; Netty quản lý việc hoàn tất initialization và loại initializer khỏi pipeline sau khi setup. Handler được thêm vào pipeline sẽ nhận lifecycle và I/O events theo thứ tự của pipeline.
+The initializer runs once for each Channel it initializes; Netty manages completing initialization and removing the initializer from the pipeline after setup. Handlers added to the pipeline receive lifecycle and I/O events in pipeline order.
 
-### 3.3. Không khởi tạo pipeline cho từng request
+### 3.3. Do Not Initialize the Pipeline per Request
 
-Một TCP connection có thể gửi hàng nghìn request trước khi đóng. Pipeline thường được cài **một lần cho vòng đời connection**, không tạo lại cho mỗi request. Mỗi request là một message đi qua các handler hiện có.
+A TCP connection can send thousands of requests before closing. The pipeline is typically installed **once for the lifetime of the connection**, not recreated for each request. Each request is a message flowing through the existing handlers.
 
-Nếu protocol yêu cầu đổi trạng thái sau authentication, có thể thêm/bỏ handler có chủ đích bằng `pipeline.addAfter()`, `pipeline.remove()` hoặc thay đổi state; cần đảm bảo thao tác đúng EventLoop và không tạo nhiều bản handler không cần thiết.
+If the protocol requires changing state after authentication, handlers can be purposefully added/removed using `pipeline.addAfter()`, `pipeline.remove()`, or state transitions; ensure mutations happen on the right EventLoop and avoid creating duplicate handler copies unnecessarily.
 
-## 4. Cài đặt TCP server với parent và child pipeline
+## 4. Implementing a TCP Server with Parent and Child Pipelines
 
-### 4.1. Bootstrap hoàn chỉnh ở mức cơ bản
+### 4.1. Basic Complete Bootstrap
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -630,7 +630,7 @@ public final class TcpServer {
             ChannelFuture bindFuture = bootstrap.bind(port).sync();
             Channel serverChannel = bindFuture.channel();
 
-            // Chờ server socket đóng trên main thread.
+            // Wait for server socket closure on the main thread.
             serverChannel.closeFuture().sync();
         } finally {
             bossGroup.shutdownGracefully();
@@ -640,11 +640,11 @@ public final class TcpServer {
 }
 ```
 
-Các lời gọi `sync()` ở đây chạy trên main thread điều phối server. Không gọi `sync()` hoặc `await()` từ chính EventLoop đang xử lý Channel, vì có thể block thread I/O và gây deadlock.
+The `sync()` calls here run on the main thread coordinating the server. Do not call `sync()` or `await()` from the EventLoop handling the Channel itself, as it can block the I/O thread and cause deadlock.
 
-`SO_BACKLOG` là option của parent listening socket. `TCP_NODELAY`, `SO_KEEPALIVE` và write watermark là ví dụ child options; giá trị cụ thể cần dựa trên workload và OS.
+`SO_BACKLOG` is a parent listening socket option. `TCP_NODELAY`, `SO_KEEPALIVE`, and write watermark are example child options; specific values should be based on workload and OS.
 
-### 4.2. Child initializer tạo handler mới
+### 4.2. Child Initializer Creating Fresh Handlers
 
 ```java
 import io.netty.channel.ChannelPipeline;
@@ -669,36 +669,36 @@ public final class TcpChildInitializer
         p.addLast("lengthPrepender", new LengthFieldPrepender(4));
         p.addLast("messageEncoder", new ResponseEncoder());
 
-        // Stateful connection handler: tạo instance mới cho child này.
+        // Stateful connection handler: create a new instance for this child.
         p.addLast("connection", new ConnectionHandler());
         p.addLast("protocolErrors", new ProtocolErrorHandler());
     }
 }
 ```
 
-Đây là pipeline minh họa. `RequestFrameDecoder`, `RequestDecoder`, `ResponseEncoder` và `ConnectionHandler` là các class protocol/application do dự án cung cấp; cần đảm bảo frame decoder có giới hạn kích thước và encoder tương ứng đúng wire format. `LengthFieldPrepender(4)` được đặt trước `ResponseEncoder` trong pipeline để outbound traversal từ `ConnectionHandler` đi qua encoder trước, rồi mới prepend length.
+This is an illustrative pipeline. `RequestFrameDecoder`, `RequestDecoder`, `ResponseEncoder`, and `ConnectionHandler` are project-provided protocol/application classes; ensure the frame decoder enforces size limits and the encoder matches the exact wire format. `LengthFieldPrepender(4)` is placed before `ResponseEncoder` in the pipeline so outbound traversal from `ConnectionHandler` passes through the encoder first, and then prepends the length.
 
-### 4.3. Child pipeline có thể tùy biến theo cấu hình
+### 4.3. Child Pipelines Can Be Customized per Configuration
 
-Nếu server hỗ trợ nhiều protocol/profile, initializer có thể chọn pipeline theo listener hoặc cấu hình đã biết. Không nên tin một byte do peer gửi để tự ý bật handler nguy hiểm hoặc thay đổi security policy. Việc chọn protocol cần có negotiation rõ ràng, giới hạn timeout và không để parser ở trạng thái mơ hồ.
+If the server supports multiple protocols/profiles, the initializer can select a pipeline based on the listener or known configuration. Do not trust a single peer-sent byte to arbitrarily enable dangerous handlers or alter security policies. Protocol selection needs explicit negotiation, timeout bounds, and must never leave the parser in an ambiguous state.
 
-## 5. Inbound và outbound đi theo hai chiều khác nhau
+## 5. Inbound and Outbound Flow in Opposite Directions
 
-### 5.1. Inbound events: HEAD đến TAIL
+### 5.1. Inbound Events: HEAD to TAIL
 
-Khi child Channel nhận bytes:
+When a child Channel receives bytes:
 
-1. Transport đọc bytes vào buffer.
-2. Các inbound handlers lần lượt nhận sự kiện từ HEAD về TAIL.
-3. Frame decoder tích lũy và phát frame hoàn chỉnh.
-4. Message decoder tạo object domain.
-5. Business handler xử lý message.
+1. Transport reads bytes into a buffer.
+2. Inbound handlers receive events sequentially from HEAD to TAIL.
+3. The frame decoder accumulates and emits complete frames.
+4. The message decoder produces domain objects.
+5. The business handler processes the message.
 
-Một inbound handler muốn chuyển message cho handler kế tiếp gọi `ctx.fireChannelRead(msg)`. Nếu handler consume message, nó phải tuân thủ ownership của loại handler đang dùng.
+An inbound handler wanting to pass the message to the next handler calls `ctx.fireChannelRead(msg)`. If a handler consumes the message, it must follow the ownership rules of the handler base class used.
 
-### 5.2. Outbound operations: đi ngược về HEAD
+### 5.2. Outbound Operations: Flow Backward Toward HEAD
 
-Khi business handler gọi `ctx.writeAndFlush(response)`, outbound traversal bắt đầu từ context đó và đi về HEAD. Với pipeline:
+When the business handler calls `ctx.writeAndFlush(response)`, outbound traversal starts from that context and moves toward HEAD. Given the pipeline:
 
 ```text
 HEAD
@@ -709,21 +709,21 @@ HEAD
 TAIL
 ```
 
-Outbound từ `ConnectionHandler` đi theo thứ tự:
+Outbound from `ConnectionHandler` flows in order:
 
-1. `ResponseEncoder`: object response → ByteBuf.
-2. `LengthFieldPrepender`: thêm length header.
-3. `SslHandler`: mã hóa plaintext thành TLS records.
-4. Transport ghi bytes.
+1. `ResponseEncoder`: response object → ByteBuf.
+2. `LengthFieldPrepender`: adds the length header.
+3. `SslHandler`: encrypts plaintext into TLS records.
+4. Transport writes bytes.
 
-Nếu thêm các handler outbound sai vị trí, write có thể bypass encoder hoặc TLS. Inbound handlers và outbound handlers có thể cùng tồn tại trong một pipeline; mỗi loại chỉ xử lý chiều event tương ứng.
+If outbound handlers are added in the wrong position, writes can bypass the encoder or TLS. Inbound handlers and outbound handlers can coexist in one pipeline; each type only processes events in its corresponding direction.
 
-### 5.3. `ctx.write()` và `channel.write()` có điểm bắt đầu khác nhau
+### 5.3. `ctx.write()` and `channel.write()` Have Different Starting Points
 
-- `ctx.writeAndFlush(msg)` bắt đầu outbound từ context hiện tại, đi về các handler phía HEAD.
-- `channel.writeAndFlush(msg)` bắt đầu từ tail của pipeline, đi ngược về HEAD.
+- `ctx.writeAndFlush(msg)` starts outbound traversal from the current context, moving toward handlers on the HEAD side.
+- `channel.writeAndFlush(msg)` starts from the tail of the pipeline, moving backward toward HEAD.
 
-Vì vậy một encoder đặt trước business handler có thể được `ctx.writeAndFlush()` gọi từ business handler đi qua. Với `channel.writeAndFlush()`, toàn pipeline outbound được duyệt từ tail. Hãy vẽ chiều traversal và test pipeline order thay vì dựa vào tên handler.
+Therefore, an encoder placed before the business handler is traversed when `ctx.writeAndFlush()` is called from the business handler. With `channel.writeAndFlush()`, the entire outbound pipeline is traversed from the tail. Draw the traversal direction and test pipeline order rather than relying on handler names.
 
 ```mermaid
 flowchart LR
@@ -735,11 +735,11 @@ flowchart LR
     end
 ```
 
-## 6. Handler nào phải tạo mới, handler nào có thể chia sẻ?
+## 6. Which Handlers Must Be Created Fresh, Which Can Be Shared?
 
-### 6.1. Handler có state theo connection phải có instance riêng
+### 6.1. Handlers with Per-Connection State Must Have Separate Instances
 
-Ví dụ handler giữ số request của connection:
+For example, a handler keeping a connection's request count:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -765,25 +765,25 @@ public final class ConnectionHandler
 }
 ```
 
-`requestsSeen` là mutable state của một connection. Nếu dùng cùng instance `ConnectionHandler` cho nhiều child Channels, các kết nối sẽ ghi vào cùng biến; chúng có thể chạy đồng thời trên nhiều EventLoop threads và tạo race condition. Cách đúng là `new ConnectionHandler()` trong `initChannel()`.
+`requestsSeen` is mutable state of a single connection. If the same `ConnectionHandler` instance is used across multiple child Channels, connections will write to the same variable; they can execute concurrently on multiple EventLoop threads and cause a race condition. The right approach is `new ConnectionHandler()` inside `initChannel()`.
 
-### 6.2. Vì sao thêm lại cùng non-sharable handler gây lỗi?
+### 6.2. Why Re-adding the Same Non-Sharable Handler Throws an Error
 
-Netty handler mặc định không được chia sẻ giữa các pipeline. Nếu cùng một instance non-sharable đã được thêm vào pipeline A rồi lại thêm vào pipeline B, Netty thường ném `ChannelPipelineException`. Quy tắc này ngăn một handler có state nội bộ bị gắn đồng thời vào nhiều Channel.
+Netty handlers by default cannot be shared across pipelines. If the same non-sharable instance has already been added to pipeline A and is then added to pipeline B, Netty typically throws `ChannelPipelineException`. This rule prevents a handler with internal state from being attached simultaneously to multiple Channels.
 
-Không chữa lỗi bằng cách tự đặt cờ hoặc bỏ qua exception. Hãy tạo instance riêng cho mỗi Channel hoặc chỉ chia sẻ handler khi nó thật sự an toàn.
+Do not work around the error by adding custom flags or swallowing exceptions. Create a separate instance per Channel or only share a handler when it is genuinely safe.
 
-### 6.3. `@Sharable` dành cho handler stateless/thread-safe
+### 6.3. `@Sharable` Is for Stateless/Thread-Safe Handlers
 
-Một handler có thể được đánh dấu `@ChannelHandler.Sharable` khi cùng instance được thiết kế để thêm vào nhiều pipeline. Điều kiện thực tế:
+A handler can be annotated with `@ChannelHandler.Sharable` when the same instance is designed to be added to multiple pipelines. Practical conditions:
 
-- Không giữ mutable state riêng cho từng connection trong field.
-- Nếu có counters dùng chung, dùng atomic/concurrent primitive phù hợp.
-- Không lưu `ChannelHandlerContext` cuối cùng vào một field dùng chung.
-- Không giữ inbound `ByteBuf` qua callback mà không chuyển ownership đúng.
-- Các dependency được chia sẻ cũng phải thread-safe.
+- Holds no per-connection mutable state in fields.
+- If shared counters exist, uses appropriate atomic/concurrent primitives.
+- Does not store the latest `ChannelHandlerContext` in a shared field.
+- Does not retain inbound `ByteBuf` across callbacks without proper ownership transfer.
+- Shared dependencies must also be thread-safe.
 
-Ví dụ metrics handler stateless:
+Example of a stateless metrics handler:
 
 ```java
 import io.netty.channel.ChannelHandler;
@@ -809,17 +809,17 @@ public final class SharedMetricsHandler
 }
 ```
 
-Một instance như vậy có thể được chia sẻ nếu không thêm state per-channel vào field. `LongAdder` phù hợp cho counter contention cao; nó không tạo transaction hoặc snapshot chính xác tức thời giữa nhiều updates.
+Such an instance can be shared as long as no per-channel state is added to fields. `LongAdder` suits high-contention counters; it does not provide transactions or an exact instantaneous snapshot across multiple updates.
 
-### 6.4. Đừng gắn `@Sharable` để né tạo object
+### 6.4. Do Not Add `@Sharable` Just to Avoid Object Allocation
 
-Annotation không làm handler tự thread-safe, không serialize callbacks và không tạo state riêng. Nó chỉ tuyên bố rằng instance có thể được dùng chung. Nếu handler giữ decoder state, pending request map riêng, timeout riêng hoặc buffer reference riêng, phải đánh giá lại thiết kế trước khi chia sẻ.
+The annotation does not automatically make a handler thread-safe, serialize callbacks, or isolate state. It only declares that the instance may be shared. If a handler holds decoder state, its own pending request map, per-connection timeouts, or buffer references, re-evaluate the design before sharing.
 
-## 7. State riêng cho từng connection
+## 7. Dedicated State per Connection
 
-### 7.1. Dùng Channel attribute cho state gắn với Channel
+### 7.1. Use Channel Attributes for State Tied to a Channel
 
-Một lựa chọn là `AttributeKey`:
+One option is `AttributeKey`:
 
 ```java
 import io.netty.util.AttributeKey;
@@ -832,7 +832,7 @@ public final class ConnectionAttributes {
 }
 ```
 
-Trong initializer:
+In the initializer:
 
 ```java
 @Override
@@ -844,7 +844,7 @@ protected void initChannel(SocketChannel ch) {
 }
 ```
 
-Trong handler:
+In the handler:
 
 ```java
 @Override
@@ -857,45 +857,45 @@ public void channelActive(ChannelHandlerContext ctx) throws Exception {
 }
 ```
 
-Attribute thuộc Channel nên A và B có giá trị riêng. `AttributeKey` là định danh dùng chung; **giá trị state** mới là object được tạo cho từng child.
+Attributes belong to the Channel so A and B have separate values. `AttributeKey` is the shared identifier; the **state value** is the object created per child.
 
-### 7.2. Field trong handler hay Channel attribute?
+### 7.2. Handler Fields or Channel Attributes?
 
-| Cách lưu | Khi phù hợp | Lưu ý |
+| Storage approach | When appropriate | Notes |
 | --- | --- | --- |
-| Field trong handler instance riêng | Handler sở hữu state và lifecycle của state. | Handler phải được tạo mới cho mỗi child. |
-| Channel attribute | State cần truy cập từ nhiều handlers hoặc từ code có Channel. | Dùng key tĩnh; quản lý cleanup rõ. |
-| External session store | State cần chia sẻ giữa nhiều services/replicas hoặc tồn tại sau disconnect. | Cần TTL, consistency, ownership và bảo mật. |
-| Static mutable map theo Channel ID | Chỉ khi có lý do rõ ràng và lifecycle/eviction chắc chắn. | Dễ leak, race và stale entry; ưu tiên Channel attribute khi state chỉ thuộc connection. |
+| Field in a per-Channel handler instance | The handler owns the state and its lifecycle. | Handler must be created fresh for each child. |
+| Channel attribute | State needs to be accessed by multiple handlers or code holding the Channel. | Use static keys; manage cleanup explicitly. |
+| External session store | State needs to be shared across services/replicas or survive disconnects. | Requires TTL, consistency, ownership, and security. |
+| Static mutable map keyed by Channel ID | Only with clear justification and solid lifecycle/eviction. | Prone to leaks, races, and stale entries; prefer Channel attributes for connection-only state. |
 
-Không lưu mọi thứ vào attribute chỉ vì có thể. State nhỏ, gắn với một handler và không cần truy cập nơi khác có thể nằm ngay trong field của handler instance riêng.
+Do not store everything in attributes just because you can. Small state tied to a single handler and not needed elsewhere can live directly in a field of a per-Channel handler instance.
 
-### 7.3. Không lưu ByteBuf lâu dài như session state
+### 7.3. Do Not Store ByteBuf Long-Term as Session State
 
-Nếu state cần giữ payload giữa các callback, copy sang domain data hoặc retain ByteBuf với cleanup path rõ. Một Channel attribute giữ ByteBuf không tự release khi Channel đóng. Hãy dọn reference ở `channelInactive()`/`handlerRemoved()` và khi timeout/cancel.
+If state needs to hold a payload across callbacks, copy it into domain data or retain the ByteBuf with an explicit cleanup path. A Channel attribute holding a ByteBuf does not automatically release when the Channel closes. Clean up references in `channelInactive()`/`handlerRemoved()` and on timeout/cancel.
 
-## 8. Lifecycle của child Channel và handler
+## 8. Child Channel and Handler Lifecycle
 
-### 8.1. Các event quan trọng
+### 8.1. Important Events
 
-| Event/callback | Ý nghĩa | Việc thường làm |
+| Event/callback | Meaning | Typical action |
 | --- | --- | --- |
-| `handlerAdded()` | Handler được thêm vào pipeline. | Khởi tạo tài nguyên handler cần thiết. |
-| `channelRegistered()` | Channel được đăng ký với EventLoop. | Chuyển event nếu override. |
-| `channelActive()` | Connection đã active. | Khởi tạo session, bắt đầu handshake/ready state. |
-| `channelRead()` / `channelRead0()` | Có message inbound. | Parse/dispatch nhanh, không block. |
-| `channelReadComplete()` | Một batch read hoàn tất. | Có thể flush/điều phối read policy. |
-| `channelWritabilityChanged()` | Trạng thái writable thay đổi. | Pause/resume producer. |
-| `userEventTriggered()` | User-defined event, ví dụ idle event. | Xử lý timeout/heartbeat. |
-| `channelInactive()` | Connection không còn active. | Cleanup session, pending tasks/references. |
-| `handlerRemoved()` | Handler rời pipeline. | Dọn tài nguyên handler-owned. |
-| `exceptionCaught()` | Exception đi qua pipeline. | Log có kiểm soát, fail request hoặc close. |
+| `handlerAdded()` | Handler is added to the pipeline. | Initialize resources needed by the handler. |
+| `channelRegistered()` | Channel is registered with an EventLoop. | Forward event if overridden. |
+| `channelActive()` | Connection is active. | Initialize session, start handshake/ready state. |
+| `channelRead()` / `channelRead0()` | Inbound message arrives. | Parse/dispatch quickly, do not block. |
+| `channelReadComplete()` | A read batch finishes. | Can flush/coordinate read policy. |
+| `channelWritabilityChanged()` | Writable status changed. | Pause/resume producer. |
+| `userEventTriggered()` | User-defined event, e.g., idle event. | Handle timeout/heartbeat. |
+| `channelInactive()` | Connection is no longer active. | Clean up session, pending tasks/references. |
+| `handlerRemoved()` | Handler leaves the pipeline. | Clean up handler-owned resources. |
+| `exceptionCaught()` | Exception travels through the pipeline. | Controlled logging, fail requests, or close. |
 
-Một handler override event cần gọi `ctx.fire...()` nếu muốn chuyển tiếp cho handlers tiếp theo. Không gọi tiếp có thể cố ý consume event, nhưng phải là quyết định rõ ràng.
+A handler overriding an event must call `ctx.fire...()` if it wants to forward it to subsequent handlers. Omitting forwarding can intentionally consume the event, but must be an explicit decision.
 
-### 8.2. Cleanup nên idempotent
+### 8.2. Cleanup Should Be Idempotent
 
-Connection có thể đóng do peer disconnect, idle timeout, TLS failure, protocol error hoặc server shutdown. Nhiều nhánh có thể cạnh tranh hoàn tất cleanup. Hãy thiết kế cleanup idempotent:
+A connection can close due to peer disconnect, idle timeout, TLS failure, protocol error, or server shutdown. Multiple branches may race to finish cleanup. Design cleanup to be idempotent:
 
 ```java
 @Override
@@ -917,31 +917,31 @@ private void cleanupConnectionState(Channel channel) {
 }
 ```
 
-`closeOnce()` cần được thiết kế để không giải phóng cùng một tài nguyên hai lần. Nếu worker thread có thể đồng thời hoàn tất request, dùng concurrency primitive/state transition phù hợp hoặc đưa cleanup về EventLoop của Channel.
+`closeOnce()` must be designed so it never frees the same resource twice. If a worker thread may concurrently complete a request, use appropriate concurrency primitives/state transitions or dispatch cleanup back to the Channel's EventLoop.
 
-### 8.3. Cancel timer và task
+### 8.3. Cancel Timers and Tasks
 
-Nếu connection có heartbeat schedule hoặc request deadline, hãy giữ handle của scheduled future trong state và cancel khi close. Worker tasks cần timeout/cancellation policy; một callback tới sau `channelInactive()` phải kiểm tra Channel còn active và request còn hợp lệ trước khi write.
+If a connection has a scheduled heartbeat or request deadline, keep the scheduled future handle in the state and cancel it on close. Worker tasks need a timeout/cancellation policy; a callback arriving after `channelInactive()` must check that the Channel is still active and the request is still valid before writing.
 
-Không giữ Channel/ConnectionState trong global map vô hạn sau disconnect. Nếu cần metrics lịch sử, chuyển dữ liệu cần thiết sang aggregate counters rồi xóa session state.
+Do not keep Channels/ConnectionStates in a global map indefinitely after disconnect. If historical metrics are needed, move the necessary data into aggregate counters and delete the session state.
 
-## 9. EventLoop, thread-safety và chia sẻ handler
+## 9. EventLoop, Thread-Safety, and Sharing Handlers
 
-### 9.1. Một Channel thường được gắn với một EventLoop
+### 9.1. One Channel Is Typically Bound to One EventLoop
 
-Khi child Channel được đăng ký, Netty chọn một EventLoop trong worker group. Các I/O events và handler callbacks của Channel thường được thực thi tuần tự trên EventLoop đó. Vì vậy state mutable thuộc riêng Channel có thể được cập nhật tuần tự nếu mọi truy cập đều diễn ra trên đúng EventLoop.
+When a child Channel is registered, Netty selects an EventLoop from the worker group. I/O events and handler callbacks of the Channel are typically executed sequentially on that EventLoop. Therefore, mutable state belonging solely to the Channel can be updated sequentially if all accesses occur on the right EventLoop.
 
-Điều này **không** có nghĩa mọi Channel dùng cùng thread. Channel A và Channel B có thể nằm trên hai EventLoop threads khác nhau.
+This does **not** mean every Channel uses the same thread. Channel A and Channel B can reside on two different EventLoop threads.
 
-### 9.2. Shared handler có thể nhận callback đồng thời
+### 9.2. Shared Handlers Can Receive Concurrent Callbacks
 
-Nếu một `@Sharable` handler instance được thêm vào nhiều Channel, callback của Channel A và B có thể chạy đồng thời trên các EventLoop khác nhau. Do đó field dùng chung phải thread-safe hoặc immutable.
+If a `@Sharable` handler instance is added to multiple Channels, callbacks for Channel A and B can run concurrently on different EventLoops. Hence, shared fields must be thread-safe or immutable.
 
-Ngược lại, một handler per-channel không cần synchronize mọi field nếu tất cả truy cập state chỉ diễn ra trên EventLoop của Channel đó. Nếu offload sang worker thread hoặc truy cập từ management thread, giả định này không còn đúng.
+Conversely, a per-channel handler does not need to synchronize every field if all state accesses happen solely on that Channel's EventLoop. If offloading to worker threads or accessing from a management thread, this assumption no longer holds.
 
-### 9.3. Offload blocking work
+### 9.3. Offload Blocking Work
 
-Không chạy JDBC/HTTP blocking, file I/O chậm, lock chờ lâu hoặc `Future.get()` trong EventLoop. Chuyển sang bounded executor và quay về EventLoop khi cần cập nhật connection state/write:
+Do not run blocking JDBC/HTTP, slow file I/O, long lock waits, or `Future.get()` in the EventLoop. Offload to a bounded executor and return to the EventLoop when updating connection state/writing:
 
 ```java
 @Override
@@ -965,43 +965,43 @@ protected void channelRead0(
                     }
                 });
             } catch (java.util.concurrent.RejectedExecutionException shuttingDown) {
-                // EventLoop đang shutdown; bỏ kết quả theo policy.
+                // EventLoop is shutting down; drop the result per policy.
             }
         });
     } catch (java.util.concurrent.RejectedExecutionException overloaded) {
-        ctx.close(); // Ví dụ overload policy đơn giản.
+        ctx.close(); // Simple overload policy example.
     }
 }
 ```
 
-Đây là snippet minh họa: `businessExecutor` phải bounded, `blockingService` do ứng dụng cung cấp, request phải immutable hoặc được copy an toàn, và cần xử lý deadline/cancellation. Không retain inbound ByteBuf để worker dùng nếu chưa xác định ownership; nếu request đã được decode thành immutable POJO thì dễ offload hơn.
+This is an illustrative snippet: `businessExecutor` must be bounded, `blockingService` is provided by the application, `request` must be immutable or safely copied, and deadlines/cancellation must be handled. Do not retain an inbound ByteBuf for worker use without defined ownership; if the request is already decoded into an immutable POJO, offloading is simpler.
 
-### 9.4. Dùng EventExecutorGroup có chủ đích
+### 9.4. Use EventExecutorGroup Deliberately
 
-Netty cho phép gắn handler với một `EventExecutorGroup` khi thêm vào pipeline. Cơ chế này có thể chuyển callback của handler sang executor khác, nhưng không tự biến code thành an toàn:
+Netty allows binding a handler to an `EventExecutorGroup` when adding it to the pipeline. This mechanism can move the handler's callbacks onto another executor, but does not automatically make code safe:
 
-- Một executor có thể được chọn cho handler theo Channel; cần hiểu semantics của version đang dùng.
-- Thứ tự callback và tương tác với các handler khác phải được kiểm tra.
-- Handler dùng chung giữa nhiều Channel vẫn phải xử lý concurrency theo contract.
-- Executor cần giới hạn tài nguyên và có shutdown policy.
-- Blocking công việc nặng vẫn cần bounded worker pool; không chuyển vô hạn tasks sang một executor không giới hạn.
+- An executor may be chosen per Channel for the handler; understand the semantics of the version in use.
+- Callback ordering and interactions with other handlers must be verified.
+- A handler shared across multiple Channels must still handle concurrency per contract.
+- The executor needs resource limits and a shutdown policy.
+- Heavy blocking work still needs a bounded worker pool; do not hand unbounded tasks to an unbounded executor.
 
-Offload là quyết định kiến trúc; chỉ thêm executor vào pipeline không giải quyết ownership của ByteBuf, timeout hoặc backpressure.
+Offloading is an architectural decision; merely adding an executor to the pipeline does not solve ByteBuf ownership, timeouts, or backpressure.
 
-## 10. TLS và codec trong child pipeline
+## 10. TLS and Codecs in Child Pipelines
 
-### 10.1. Tạo SslHandler riêng cho mỗi Channel
+### 10.1. Create a Separate SslHandler for Each Channel
 
-`SslContext` thường được xây dựng/cấu hình một lần và có thể được chia sẻ theo contract của Netty. Tuy nhiên, mỗi connection cần một `SslHandler` riêng, tạo từ context:
+`SslContext` is usually built/configured once and can be shared per Netty's contract. However, each connection needs its own `SslHandler`, created from the context:
 
 ```java
 SslHandler sslHandler = sslContext.newHandler(ch.alloc());
 ch.pipeline().addLast("tls", sslHandler);
 ```
 
-Không tạo một `SslHandler` rồi gắn vào nhiều child pipelines. TLS handler có handshake/session state gắn với connection.
+Do not create a single `SslHandler` and attach it to multiple child pipelines. The TLS handler holds handshake/session state tied to the connection.
 
-### 10.2. Pipeline TCP+TLS điển hình
+### 10.2. Typical TCP+TLS Pipeline
 
 ```java
 ChannelPipeline p = ch.pipeline();
@@ -1016,29 +1016,29 @@ p.addLast("connection", new ConnectionHandler());
 p.addLast("errors", new ProtocolErrorHandler());
 ```
 
-Inbound: TLS decrypt → idle/frame/message decoder → business handler. Outbound từ connection handler: response encoder → length prepender → TLS encrypt → socket. Tên class codec ở đây đại diện cho implementation của ứng dụng.
+Inbound: TLS decrypt → idle/frame/message decoder → business handler. Outbound from connection handler: response encoder → length prepender → TLS encrypt → socket. Codec class names here represent application implementations.
 
-### 10.3. Handshake và application readiness
+### 10.3. Handshake and Application Readiness
 
-Child Channel có thể active trước khi TLS handshake hoàn tất. Nếu protocol chỉ cho phép business messages sau handshake, hãy theo dõi `sslHandler.handshakeFuture()` và trạng thái authentication. Xử lý handshake timeout/failure, certificate/hostname validation ở client và không coi `channelActive()` đơn thuần là đã xác thực peer.
+A child Channel can become active before the TLS handshake finishes. If the protocol only permits business messages after the handshake, track `sslHandler.handshakeFuture()` and authentication state. Handle handshake timeout/failure, client-side certificate/hostname validation, and do not treat `channelActive()` alone as peer authentication.
 
-### 10.4. Pipeline có thể thêm handler theo giai đoạn
+### 10.4. Pipelines Can Add Handlers in Stages
 
-Một số server chỉ bật application decoder sau khi hoàn tất protocol negotiation hoặc authentication. Có thể thay đổi pipeline theo state, nhưng cần:
+Some servers only enable application decoders after completing protocol negotiation or authentication. Pipelines can be mutated based on state, provided you:
 
-- Chỉ thực hiện mutation pipeline trên EventLoop của Channel.
-- Định nghĩa byte nào thuộc negotiation và byte nào thuộc application protocol.
-- Không bỏ qua bytes đang chờ trong decoder cumulation.
-- Tránh thêm decoder hai lần hoặc để handler cũ giữ reference/session.
-- Có timeout nếu peer không hoàn tất negotiation.
+- Only mutate the pipeline on the Channel's EventLoop.
+- Define which bytes belong to negotiation and which belong to the application protocol.
+- Do not discard bytes already waiting in decoder cumulation.
+- Avoid adding decoders twice or leaving old handlers holding references/sessions.
+- Have a timeout if the peer does not finish negotiation.
 
-Không thay pipeline tùy tiện từ worker thread trong lúc inbound events đang chạy.
+Do not arbitrarily mutate the pipeline from a worker thread while inbound events are flowing.
 
-## 11. Backpressure và read control theo từng child Channel
+## 11. Backpressure and Read Control per Child Channel
 
-### 11.1. Write watermark áp dụng trên child Channel
+### 11.1. Write Watermarks Apply per Child Channel
 
-Mỗi child có outbound buffer và trạng thái writable riêng. Có thể cấu hình watermark qua `childOption` hoặc ChannelConfig phù hợp. Khi `channelWritabilityChanged()` báo non-writable, producer của **connection đó** cần giảm tốc, tạm dừng hoặc giới hạn response generation.
+Each child has its own outbound buffer and writable state. Watermarks can be configured via `childOption` or the appropriate ChannelConfig. When `channelWritabilityChanged()` reports non-writable, the producer for **that connection** needs to slow down, pause, or bound response generation.
 
 ```java
 @Override
@@ -1053,13 +1053,13 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx)
 }
 ```
 
-`pauseResponsesFor()` và `resumeResponsesFor()` là policy ứng dụng. Watermark là tín hiệu dựa trên pending outbound bytes, không phải hard cap tổng heap/direct memory; code vẫn có thể ghi tiếp nếu bỏ qua trạng thái này.
+`pauseResponsesFor()` and `resumeResponsesFor()` are application policy. Watermarks are signals based on pending outbound bytes, not a hard cap on total heap/direct memory; code can still write further if it ignores this state.
 
-### 11.2. AUTO_READ và bounded queues
+### 11.2. AUTO_READ and Bounded Queues
 
-Khi worker queue của một connection vượt ngưỡng, server có thể tạm gọi `channel.config().setAutoRead(false)` rồi bật lại bằng `channel.config().setAutoRead(true)` khi backlog giảm. Thực hiện thay đổi trên EventLoop của Channel và đảm bảo có đường resume; tắt đọc mà không có điều kiện bật lại sẽ treo connection.
+When a connection's worker queue exceeds a threshold, the server can temporarily call `channel.config().setAutoRead(false)` and re-enable via `channel.config().setAutoRead(true)` when backlog subsides. Perform changes on the Channel's EventLoop and ensure a resume path exists; turning off reading without a condition to re-enable it will stall the connection.
 
-Ví dụ minh họa khi queue drain:
+Illustrative example when the queue drains:
 
 ```java
 ctx.executor().execute(() -> {
@@ -1069,30 +1069,30 @@ ctx.executor().execute(() -> {
 });
 ```
 
-`connectionQueueBelowLowWatermark` là policy ứng dụng; cần tránh bật đọc lại khi global quota hoặc queue toàn server vẫn quá tải.
+`connectionQueueBelowLowWatermark` is application policy; avoid re-enabling reads when global quotas or server-wide queues are still overloaded.
 
-Một thiết kế đơn giản:
+A straightforward design:
 
-- Giới hạn request in-flight theo Channel và toàn server.
-- Dùng bounded executor queue.
-- Từ chối hoặc close khi quá tải theo policy.
-- Giới hạn frame size và thời gian nhận frame.
-- Giảm/tạm dừng response khi child Channel non-writable.
-- Thu hồi session state khi close.
+- Limit in-flight requests per Channel and server-wide.
+- Use a bounded executor queue.
+- Reject or close on overload per policy.
+- Bound frame size and frame reception time.
+- Slow/pause responses when the child Channel is non-writable.
+- Reclaim session state on close.
 
-### 11.3. Không dùng một client chậm làm nghẽn mọi connection
+### 11.3. Do Not Let One Slow Client Stall Every Connection
 
-Mỗi child pipeline giúp theo dõi trạng thái writable/queue/timeout riêng. Nếu một global queue không giới hạn nhận request từ mọi child, một client chậm vẫn có thể làm cạn memory toàn server. Cần cả quota per-connection lẫn quota toàn process.
+Each child pipeline helps track separate writable/queue/timeout states. If an unbounded global queue accepts requests from all children, one slow client can still exhaust server-wide memory. Both per-connection quotas and process-wide quotas are needed.
 
-### 11.4. Không block EventLoop để chờ writable
+### 11.4. Do Not Block the EventLoop Waiting for Writability
 
-Không dùng `Thread.sleep()`, `Future.get()` hoặc `ChannelFuture.sync()` trong handler để chờ outbound buffer giảm. Khi Channel non-writable, hãy pause producer và tiếp tục khi nhận writability event hoặc khi queue-drain callback báo có capacity. Busy-wait trên EventLoop làm mọi Channel dùng thread đó bị trì hoãn.
+Do not use `Thread.sleep()`, `Future.get()`, or `ChannelFuture.sync()` inside a handler to wait for the outbound buffer to shrink. When a Channel is non-writable, pause the producer and resume upon receiving the writability event or when a queue-drain callback signals available capacity. Busy-waiting on an EventLoop delays every Channel sharing that thread.
 
-## 12. Lỗi, close và graceful shutdown
+## 12. Errors, Close, and Graceful Shutdown
 
-### 12.1. Exception policy ở pipeline
+### 12.1. Pipeline Exception Policy
 
-Một handler có thể bắt lỗi protocol và đóng child Channel:
+A handler can catch protocol errors and close the child Channel:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -1104,21 +1104,21 @@ public final class ProtocolErrorHandler
     @Override
     public void exceptionCaught(
             ChannelHandlerContext ctx, Throwable cause) {
-        // Log có giới hạn, không ghi payload nhạy cảm.
+        // Controlled logging, do not log sensitive payloads.
         ctx.close();
     }
 }
 ```
 
-Trong hệ thống thực, có thể phân loại lỗi TLS, malformed frame, authentication và business exception. Không gửi stack trace nội bộ hoặc payload không tin cậy trực tiếp cho peer. Nếu handler đã xử lý exception, không cần forward tiếp; nếu chưa xử lý, có thể gọi `ctx.fireExceptionCaught(cause)`.
+In a real system, errors can be categorized into TLS, malformed frames, authentication, and business exceptions. Do not send internal stack traces or untrusted payloads directly to the peer. If a handler has handled the exception, do not forward it; if unhandled, call `ctx.fireExceptionCaught(cause)`.
 
-### 12.2. Close một child không đóng server listener
+### 12.2. Closing One Child Does Not Close the Server Listener
 
-`childChannel.close()` chỉ đóng connection tương ứng. Parent listening Channel vẫn tiếp tục accept các client mới. Đóng parent Channel sẽ dừng accept; các child hiện hữu có thể vẫn cần được drain/close theo shutdown policy.
+`childChannel.close()` only closes the corresponding connection. The parent listening Channel continues accepting new clients. Closing the parent Channel stops accepting; existing children may still need to be drained/closed per shutdown policy.
 
-### 12.3. Quản lý tập child Channels
+### 12.3. Managing the Set of Child Channels
 
-Nếu cần drain/close toàn bộ connections, có thể dùng `ChannelGroup` để theo dõi child Channels:
+If all connections need to be drained/closed, `ChannelGroup` can be used to track child Channels:
 
 ```java
 import io.netty.channel.Channel;
@@ -1133,35 +1133,35 @@ public void onChildAccepted(Channel child) {
     children.add(child);
 }
 
-// Khi server shutdown:
+// During server shutdown:
 public void closeChildren() {
     children.close();
 }
 ```
 
-Đây là ví dụ khái niệm; cần đưa `children.add(child)` vào đúng lifecycle của child và phối hợp với việc loại Channel đã đóng. ChannelGroup giữ references tới Channel cho mục đích quản lý, nên không thay thế cleanup connection state và không nên dùng như một kho session vô hạn.
+This is a conceptual example; integrate `children.add(child)` into the child's proper lifecycle and coordinate with removing closed Channels. ChannelGroup holds references to Channels for management purposes, so it does not replace connection state cleanup and should not be used as an unbounded session store.
 
-### 12.4. Graceful shutdown
+### 12.4. Graceful Shutdown
 
-Một trình tự thường dùng:
+A typical sequence:
 
-1. Ngừng accept kết nối mới bằng cách đóng parent listening Channel.
-2. Theo dõi các child Channels đang hoạt động bằng `ChannelGroup` nếu cần quản lý tập trung.
-3. Cho request in-flight hoàn tất trong deadline.
-4. Từ chối công việc mới, cancel timer và dọn state/reference.
-5. Đóng các child Channels còn lại.
-6. Gọi `shutdownGracefully()` cho boss/worker groups và business executor.
-7. Quan sát close futures và log các request bị timeout.
+1. Stop accepting new connections by closing the parent listening Channel.
+2. Track active child Channels via `ChannelGroup` if centralized management is needed.
+3. Allow in-flight requests to complete within a deadline.
+4. Reject new work, cancel timers, and clean up state/references.
+5. Close remaining child Channels.
+6. Call `shutdownGracefully()` on boss/worker groups and the business executor.
+7. Observe close futures and log timed-out requests.
 
-Không block EventLoop trong lúc chờ drain. Shutdown orchestration nên chạy trên thread điều phối; các thao tác Channel được schedule đúng executor.
+Do not block an EventLoop while waiting to drain. Shutdown orchestration should run on a coordinating thread; Channel operations are scheduled onto the proper executors.
 
-## 13. Kiểm thử pipeline isolation bằng EmbeddedChannel
+## 13. Testing Pipeline Isolation with EmbeddedChannel
 
-`EmbeddedChannel` cho phép kiểm tra handler instances, state và thứ tự event mà không cần mở socket thật. Các ví dụ dùng JUnit 5 và Netty 4.1.x; class ứng dụng như `ConnectionHandler`/`ConnectionState` là các kiểu minh họa được định nghĩa trong module.
+`EmbeddedChannel` allows verifying handler instances, state, and event ordering without opening real sockets. Examples use JUnit 5 and Netty 4.1.x; application classes like `ConnectionHandler`/`ConnectionState` are illustrative types defined in the module.
 
-### 13.1. Test 1 — mỗi Channel nhận một handler instance riêng
+### 13.1. Test 1 — Each Channel Receives Its Own Handler Instance
 
-Test dùng cùng factory tạo handler với child initializer để chứng minh mỗi Channel nhận object riêng:
+The test uses the same handler factory as the child initializer to prove each Channel gets a separate object:
 
 ```java
 import io.netty.channel.Channel;
@@ -1207,9 +1207,9 @@ class ChildPipelineIsolationTest {
 }
 ```
 
-Nếu test cho thấy cùng instance, factory/initializer đang chia sẻ stateful handler sai cách.
+If the test shows the same instance, the factory/initializer is improperly sharing a stateful handler.
 
-### 13.2. Test 2 — Channel attributes độc lập
+### 13.2. Test 2 — Independent Channel Attributes
 
 ```java
 import io.netty.channel.Channel;
@@ -1242,9 +1242,9 @@ class ConnectionAttributeTest {
 }
 ```
 
-Key được chia sẻ, nhưng mỗi Channel giữ value riêng. Không dùng cùng một mutable `ConnectionState` object làm value cho tất cả Channels.
+The key is shared, but each Channel holds its own value. Do not use the same mutable `ConnectionState` object as the value for all Channels.
 
-### 13.3. Test 3 — inbound HEAD-to-TAIL, outbound TAIL-to-HEAD
+### 13.3. Test 3 — Inbound HEAD-to-TAIL, Outbound TAIL-to-HEAD
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -1314,13 +1314,13 @@ class PipelineDirectionTest {
 }
 ```
 
-Inbound chạy theo thứ tự add handler; outbound bắt đầu từ TAIL và đi ngược lại. Đây là lý do vị trí encoder/TLS cần được kiểm tra bằng test.
+Inbound runs in the order handlers were added; outbound starts from TAIL and travels backward. This is why encoder/TLS placement should be verified with tests.
 
-### 13.4. Test 4 — đóng Channel kích hoạt cleanup
+### 13.4. Test 4 — Closing Channel Triggers Cleanup
 
-Tạo handler có cờ `closed` hoặc `AtomicBoolean` và override `channelInactive()`. Đóng EmbeddedChannel rồi assert cleanup được gọi đúng một lần. Nếu cleanup có thể được gọi từ nhiều đường như timeout và disconnect, hãy test idempotency thay vì chỉ test callback đơn lẻ.
+Create a handler with a `closed` flag or `AtomicBoolean` and override `channelInactive()`. Close the EmbeddedChannel and assert cleanup is invoked exactly once. If cleanup can be triggered from multiple paths such as timeout and disconnect, test idempotency rather than only testing a single callback.
 
-Ví dụ kiểm tra callback cleanup:
+Example testing the cleanup callback:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -1356,72 +1356,72 @@ class ChannelCleanupTest {
 }
 ```
 
-### 13.5. Giới hạn của EmbeddedChannel
+### 13.5. Limitations of EmbeddedChannel
 
-EmbeddedChannel không mô phỏng accept socket, kernel TCP, handshake TLS thật, packet loss hoặc network congestion. Dùng nó để test pipeline structure, handler ordering, state isolation và reference counting. Dùng loopback/integration/load tests để kiểm tra bootstrap, nhiều client đồng thời, TLS, timeout và backpressure thực.
+EmbeddedChannel does not simulate socket acceptance, kernel TCP, real TLS handshakes, packet loss, or network congestion. Use it to test pipeline structure, handler ordering, state isolation, and reference counting. Use loopback/integration/load tests to verify bootstrap, multiple concurrent clients, TLS, timeouts, and real backpressure.
 
-## 14. Các lỗi thường gặp khi tạo pipeline cho TCP server
+## 14. Common Pitfalls When Creating TCP Server Pipelines
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Client kết nối được nhưng không nhận message decode | Đặt codec trong `handler()` của parent. | Dùng `childHandler()` cho accepted Channels. |
-| Client A thấy state của client B | Dùng chung stateful handler hoặc static mutable field. | Tạo handler/state mới mỗi child. |
-| `ChannelPipelineException` khi accept client thứ hai | Thêm cùng non-sharable handler instance vào pipeline khác. | Tạo instance mới hoặc chứng minh handler sharable. |
-| Counter shared handler bị sai | Handler `@Sharable` nhưng mutable field không thread-safe. | Atomic/concurrent primitive hoặc per-channel state. |
-| Outbound message không được encode | Encoder nằm sai phía so với context write hoặc thiếu encoder. | Kiểm tra outbound traversal từ context về HEAD. |
-| TLS không mã hóa response | Outbound write bypass `SslHandler`. | Đặt TLS trên đường outbound bắt buộc. |
-| Một connection idle làm leak timer/state | Không cancel scheduled tasks khi inactive. | Cleanup ở `channelInactive()`/`handlerRemoved()`. |
-| EventLoop bị block khi gọi DB | Blocking code chạy trong handler. | Offload bounded executor. |
-| Một client chậm làm cạn memory toàn server | Queue global/per-channel không giới hạn. | Watermark, bounded queue, quotas, timeout. |
-| Đóng child làm server ngừng accept | Nhầm child close với parent close. | Quản lý parent và child lifecycle riêng. |
-| Server shutdown treo | Chờ future trên EventLoop hoặc không drain/cancel task. | Điều phối shutdown từ thread ngoài EventLoop. |
+| Clients can connect but do not receive decoded messages | Codec placed in parent `handler()`. | Use `childHandler()` for accepted Channels. |
+| Client A sees Client B's state | Shared stateful handler or static mutable field. | Create fresh handler/state per child. |
+| `ChannelPipelineException` when accepting second client | Adding the same non-sharable handler instance to another pipeline. | Create a new instance or prove handler is sharable. |
+| Shared handler counter is wrong | `@Sharable` handler has non-thread-safe mutable fields. | Atomic/concurrent primitives or per-channel state. |
+| Outbound message is not encoded | Encoder sits on the wrong side relative to write context, or missing encoder. | Check outbound traversal from context toward HEAD. |
+| TLS does not encrypt response | Outbound write bypasses `SslHandler`. | Place TLS on the mandatory outbound path. |
+| Idle connection leaks timers/state | Not canceling scheduled tasks on inactive. | Clean up in `channelInactive()`/`handlerRemoved()`. |
+| EventLoop blocked during DB call | Blocking code runs in handler. | Offload to a bounded executor. |
+| One slow client exhausts server memory | Unbounded global/per-channel queues. | Watermarks, bounded queues, quotas, timeouts. |
+| Closing child stops server from accepting | Confusing child close with parent close. | Manage parent and child lifecycles separately. |
+| Server shutdown hangs | Waiting on future inside EventLoop or failing to drain/cancel tasks. | Coordinate shutdown from a thread outside the EventLoop. |
 
-## 15. Bài thực hành và câu hỏi tự kiểm tra
+## 15. Practical Exercises and Self-Check Questions
 
-### 15.1. Bài tập A — bootstrap nhiều client
+### 15.1. Exercise A — Multi-Client Bootstrap
 
-Viết TCP server dùng boss/worker groups, `NioServerSocketChannel`, parent `SO_BACKLOG` và child `TCP_NODELAY`. Dùng `childHandler(new ChannelInitializer<SocketChannel>...)` để mỗi connection có idle handler, frame decoder, message decoder/encoder và business handler riêng.
+Write a TCP server using boss/worker groups, `NioServerSocketChannel`, parent `SO_BACKLOG`, and child `TCP_NODELAY`. Use `childHandler(new ChannelInitializer<SocketChannel>...)` so each connection gets its own idle handler, frame decoder, message decoder/encoder, and business handler.
 
-### 15.2. Bài tập B — chứng minh pipeline isolation
+### 15.2. Exercise B — Proving Pipeline Isolation
 
-Mở ít nhất ba `EmbeddedChannel` hoặc ba TCP clients. Mỗi connection có state riêng: request count, authenticated user và last activity. Gửi xen kẽ message từ các clients và xác minh không có state bị trộn.
+Open at least three `EmbeddedChannel`s or three TCP clients. Give each connection its own state: request count, authenticated user, and last activity. Interleave messages from the clients and verify no state is mixed.
 
-### 15.3. Bài tập C — phân loại sharable handler
+### 15.3. Exercise C — Classifying Sharable Handlers
 
-Viết hai handlers: một metrics handler stateless dùng `@Sharable`, một connection handler có mutable counter. Chứng minh metrics handler có thể chia sẻ an toàn và connection handler phải tạo mới. Thử cố tình thêm cùng non-sharable instance vào hai pipeline để quan sát lỗi trong test cô lập.
+Write two handlers: a stateless metrics handler using `@Sharable`, and a connection handler with a mutable counter. Prove the metrics handler can be safely shared and the connection handler must be instantiated fresh. Deliberately try adding the same non-sharable instance to two pipelines to observe the error in an isolated test.
 
-### 15.4. Bài tập D — kiểm tra chiều pipeline
+### 15.4. Exercise D — Checking Pipeline Direction
 
-Dùng `EmbeddedChannel` ghi lại thứ tự inbound/outbound. Đặt encoder, length prepender và TLS mock/stub theo thứ tự; xác minh response từ business handler đi qua đúng encoder rồi mới tới TLS/transport.
+Use `EmbeddedChannel` to record inbound/outbound order. Place an encoder, length prepender, and TLS mock/stub in order; verify responses from the business handler pass through the right encoder before reaching TLS/transport.
 
-### 15.5. Bài tập E — backpressure per connection
+### 15.5. Exercise E — Per-Connection Backpressure
 
-Tạo hai client: A đọc response nhanh, B đọc chậm. Quan sát `isWritable()`, pending outbound bytes và queue riêng. Xác minh server giảm tốc hoặc giới hạn response của B mà không làm state/queue của A bị ảnh hưởng.
+Create two clients: A reads responses fast, B reads slowly. Observe `isWritable()`, pending outbound bytes, and separate queues. Verify the server slows down or bounds B's responses without affecting A's state/queue.
 
-### 15.6. Câu hỏi tự kiểm tra
+### 15.6. Self-Check Questions
 
-1. Parent listening Channel khác accepted child Channel ở trách nhiệm nào?
-2. `ServerBootstrap.handler()` và `childHandler()` áp dụng cho Channel nào?
-3. Vì sao application codec thường nằm trong child pipeline?
-4. `ChannelInitializer.initChannel()` được gọi khi nào và cho đối tượng nào?
-5. Mỗi child Channel có pipeline riêng hay dùng chung pipeline server?
-6. Vì sao Netty không tạo một thread riêng cho mỗi TCP connection?
-7. Handler nào cần instance riêng cho từng connection?
-8. Điều kiện nào cho phép một handler được đánh dấu `@Sharable`?
-9. Vì sao một shared handler có thể được gọi đồng thời từ nhiều EventLoop threads?
-10. `Channel AttributeKey` được chia sẻ như thế nào và value thuộc về đâu?
-11. Khi nào nên dùng field của handler thay vì Channel attribute?
-12. Những lifecycle events nào cần cleanup connection state?
-13. Vì sao cleanup phải idempotent?
-14. Inbound events và outbound writes đi theo hướng nào?
-15. `ctx.writeAndFlush()` khác `channel.writeAndFlush()` ở điểm bắt đầu nào?
-16. Vì sao `SslHandler` phải nằm đúng trên outbound path?
-17. Khi nào nên offload business work khỏi EventLoop?
-18. Vì sao bounded executor queue quan trọng cho nhiều child Channels?
-19. `WriteBufferWaterMark` có tự ngăn mọi write vượt ngưỡng không?
-20. Tắt `AUTO_READ` cần có điều kiện resume nào?
-21. Đóng child Channel có đóng parent listening Channel không?
-22. Graceful shutdown cần xử lý những child connections và worker tasks nào?
-23. EmbeddedChannel kiểm chứng được pipeline isolation nào và không kiểm chứng được điều gì của socket thật?
+1. How do the responsibilities of the parent listening Channel differ from accepted child Channels?
+2. Which Channels do `ServerBootstrap.handler()` and `childHandler()` apply to?
+3. Why do application codecs typically live in the child pipeline?
+4. When and for which object is `ChannelInitializer.initChannel()` called?
+5. Does each child Channel have its own pipeline or share a server-wide pipeline?
+6. Why does Netty not create a dedicated thread per TCP connection?
+7. Which handlers require a separate instance for each connection?
+8. What conditions allow a handler to be annotated with `@Sharable`?
+9. Why can a shared handler be invoked concurrently from multiple EventLoop threads?
+10. How is `Channel AttributeKey` shared, and where do the values belong?
+11. When should handler fields be used instead of Channel attributes?
+12. Which lifecycle events require cleaning up connection state?
+13. Why must cleanup be idempotent?
+14. In which directions do inbound events and outbound writes travel?
+15. Where do `ctx.writeAndFlush()` and `channel.writeAndFlush()` differ in starting point?
+16. Why must `SslHandler` be positioned properly on the outbound path?
+17. When should business work be offloaded off the EventLoop?
+18. Why are bounded executor queues important for multiple child Channels?
+19. Does `WriteBufferWaterMark` automatically prevent all writes exceeding the threshold?
+20. What resume condition is required when disabling `AUTO_READ`?
+21. Does closing a child Channel close the parent listening Channel?
+22. Which child connections and worker tasks must graceful shutdown handle?
+23. What pipeline isolation aspects can `EmbeddedChannel` verify, and what aspects of real sockets can it not verify?
 
-**Kết luận:** `ServerBootstrap.childHandler()` và `ChannelInitializer` là điểm khởi đầu để tạo **pipeline riêng cho từng accepted child Channel**. Mỗi connection có handler/state/lifecycle của nó; chỉ chia sẻ handler khi instance thực sự stateless hoặc thread-safe và được đánh dấu `@Sharable` đúng cách. Hiểu parent/child, chiều inbound/outbound, EventLoop, cleanup, TLS và backpressure giúp một TCP server phục vụ nhiều clients đồng thời mà không trộn trạng thái hoặc làm nghẽn toàn bộ hệ thống.
+**Conclusion:** `ServerBootstrap.childHandler()` and `ChannelInitializer` are the starting points for creating a **dedicated pipeline for each accepted child Channel**. Each connection has its own handlers/state/lifecycle; only share a handler when the instance is genuinely stateless or thread-safe and properly annotated with `@Sharable`. Understanding parent/child, inbound/outbound directions, EventLoop, cleanup, TLS, and backpressure enables a TCP server to serve many concurrent clients without mixing state or stalling the entire system.

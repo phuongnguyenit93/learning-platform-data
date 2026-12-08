@@ -1,146 +1,146 @@
-# Chargeback amount reconciliation — Đối soát số tiền chargeback
+# Chargeback amount reconciliation
 
-Một hồ sơ tranh chấp ghi 1.000.000 VND không đồng nghĩa tài khoản bên bán vừa bị trừ đúng 1.000.000 VND. Có thể một phần đã được refund, khoản tiền mới đang bị giữ, phí được ghi ở giao dịch riêng hoặc một phần tiền đã được trả lại sau khi tranh chấp kết thúc.
+A dispute record showing 1,000,000 VND does not automatically mean the merchant account was just debited 1,000,000 VND. Part of it may have been refunded, funds may be on hold, fees may be booked in a separate transaction, or part of the funds may have been recovered after the dispute concluded.
 
-Trong chương **Chargeback Rules**, đối soát số tiền chargeback là quá trình liên kết hồ sơ tranh chấp với giao dịch gốc, các biến động tài chính thực tế và quy tắc kỳ vọng. Mục tiêu bảo mật logic là không để thông báo lặp, trạng thái đến sai thứ tự, sai phạm vi tài khoản hoặc phép tính bù trừ sai tạo ra khoản mất tiền không được giải thích hay quyền hoàn tiền không hợp lệ.
+In the **Chargeback Rules** chapter, chargeback amount reconciliation is the process of linking dispute records to the original transaction, actual financial movements, and expected rules. The logic-security goal is to prevent duplicate notifications, out-of-order statuses, wrong account scopes, or flawed netting calculations from causing unexplained financial loss or invalid refund authority.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt số tiền bị tranh chấp với số tiền đã bị ghi giảm, khoản giữ tiền và phí.
-- Liên kết biến động chargeback với đúng payment/capture, account, tenant và tiền tệ.
-- Đối soát refund và chargeback mà không bỏ qua dòng tiền thật hoặc trừ cùng một hiệu ứng hai lần.
-- Thiết kế xử lý idempotent, transaction và phiên bản dữ liệu cho webhook, báo cáo và job đối soát.
-- Kiểm thử tình huống dữ liệu trùng, thiếu, đến muộn, đảo thứ tự hoặc bị gán sai đối tượng.
+- Distinguish disputed amount from debited principal, holds, and fees.
+- Link chargeback movements to the exact payment/capture, account, tenant, and currency.
+- Reconcile refunds and chargebacks without dropping real cash flows or deducting the same effect twice.
+- Design idempotent processing, transactions, and data versioning for webhooks, reports, and reconciliation jobs.
+- Test duplicate, missing, late, out-of-order, or misattributed data scenarios.
 
-Bài dùng các biến động tài chính đã được chuẩn hóa ở phía máy chủ. Ví dụ số tiền VND giả định cấu hình không có phần lẻ. Tên trạng thái, cơ chế giữ tiền, phí và cách ghi nhận hoàn trả phụ thuộc hợp đồng tích hợp; các ví dụ không phải quy tắc chung của mọi nhà cung cấp.
+This lesson uses server-normalized financial movements. VND amount examples assume a zero-decimal configuration. Status names, hold mechanisms, fees, and recovery booking depend on the integration contract; the examples are not universal rules across all providers.
 
-Các công thức là mô hình đối soát trong ứng dụng, không thay thế chính sách kế toán hoặc điều kiện xử lý tranh chấp của tổ chức.
+The formulas represent an in-application reconciliation model and do not replace an organization's accounting policies or dispute terms.
 
-## 2. Ba góc nhìn không được nhập làm một
+## 2. Three perspectives that must not be merged into one
 
-### 2.1. Hồ sơ tranh chấp
+### 2.1. Dispute case
 
-Một hồ sơ có thể chứa:
+A case record may contain:
 
-- Payment hoặc capture bị tranh chấp.
-- Số tiền và tiền tệ khách đang tranh chấp.
-- Lý do, giai đoạn, trạng thái và các mốc xử lý.
-- Tài liệu hoặc bằng chứng cần cung cấp.
+- The disputed payment or capture.
+- The amount and currency the customer is disputing.
+- Reason, stage, status, and handling milestones.
+- Documents or evidence to provide.
 
-Đây là góc nhìn về yêu cầu và tiến trình tranh chấp. Số tiền trên hồ sơ có thể thay đổi theo giai đoạn hoặc do cập nhật dữ liệu; nó không tự là một dòng tiền mới.
+This is the view of the dispute claim and workflow progress. The amount on the case may change across stages or data updates; it is not by itself a new money movement.
 
-### 2.2. Biến động tài chính
+### 2.2. Financial movements
 
-Nhà cung cấp có thể ghi riêng:
+A provider may record separately:
 
-- Khoản ghi giảm tiền gốc do chargeback.
-- Khoản ghi tăng để hoàn trả hoặc điều chỉnh tiền gốc.
-- Phí chargeback.
-- Khoản hoàn phí nếu có.
-- Khoản giữ hoặc giải phóng tiền thuộc cơ chế số dư của tích hợp.
+- Principal debit caused by the chargeback.
+- Credit to recover or adjust principal.
+- Chargeback fee.
+- Fee refund, if applicable.
+- Balance holds or releases belonging to the integration's reserve mechanism.
 
-Đối soát tiền thực tế cần dựa trên những biến động có định danh và ý nghĩa rõ ràng. Không lấy mỗi lần hồ sơ đổi trạng thái làm một lần ghi giảm tiền.
+Reconciling actual funds must rely on movements with explicit identifiers and semantics. Never treat every case status change as a money debit.
 
-### 2.3. Số dư và payout
+### 2.3. Balances and payouts
 
-Số dư provider hoặc payout còn có capture, refund, phí xử lý, chuyển khoản, dự trữ và các điều chỉnh khác. Tổng payout thấp hơn doanh thu không tự chứng minh phần thiếu là chargeback.
+A provider balance or payout also includes captures, refunds, processing fees, transfers, reserves, and other adjustments. A total payout lower than revenue does not prove the difference is a chargeback.
 
-Cần đối chiếu theo cùng account, loại số dư, tiền tệ và thời điểm chốt dữ liệu. Một bảng báo cáo về tiền khả dụng không thể được so trực tiếp với bảng chứa cả khoản đang chờ mà không giải thích cách chuyển giữa các nhóm.
+Compare within the exact same account, balance type, currency, and data cutoff. An available-balance report cannot be compared directly against a table holding pending items without explaining transitions between buckets.
 
-| Dữ liệu | Trả lời câu hỏi | Không nên suy ra trực tiếp |
+| Data | Question answered | Do not infer directly |
 | --- | --- | --- |
-| Disputed amount | Khách hoặc hồ sơ đang tranh chấp bao nhiêu? | Đã bị trừ đúng bấy nhiêu tiền |
-| Principal debit | Tiền gốc đã được ghi giảm bao nhiêu? | Phí hoặc khoản giữ đã được bao gồm |
-| Principal recovery | Tiền gốc đã được ghi tăng trở lại bao nhiêu? | Mọi phí cũng được trả lại |
-| Hold/reserve | Phần tiền nào bị hạn chế sử dụng? | Đã có thêm một khoản mất tiền độc lập |
-| Fee debit/credit | Phí thực tế bị thu hoặc hoàn là bao nhiêu? | Bằng số tiền tranh chấp |
-| Case status | Quy trình đang ở giai đoạn nào? | Mọi biến động tài chính tương ứng đã được ghi sổ |
+| Disputed amount | How much is the customer or case disputing? | That exact amount was already deducted |
+| Principal debit | How much principal has been debited? | That fees or holds are included |
+| Principal recovery | How much principal has been credited back? | That all fees were also returned |
+| Hold/reserve | Which portion of funds has restricted use? | That an independent extra loss occurred |
+| Fee debit/credit | How much fee was actually charged or refunded? | That it equals the disputed amount |
+| Case status | What stage is the workflow in? | That all corresponding financial movements are posted |
 
-## 3. Ví dụ xuyên suốt: refund, chargeback và phí
+## 3. Running example: refund, chargeback, and fee
 
-Giả sử giao dịch gốc đã capture 1.000.000 VND và đã refund 200.000 VND. Sau đó xuất hiện hồ sơ tranh chấp có số tiền hiển thị là 1.000.000 VND.
+Suppose the original transaction captured 1,000,000 VND and already refunded 200,000 VND. Later, a dispute record appears displaying an amount of 1,000,000 VND.
 
-Trong ví dụ này, dữ liệu có thẩm quyền từ tích hợp xác nhận:
+In this example, authoritative integration data confirms:
 
-| Biến động | Số tiền | Tác động |
+| Movement | Amount | Impact |
 | --- | ---: | --- |
-| Capture gốc | 1.000.000 VND | Ghi tăng theo mô hình dòng tiền của ví dụ |
-| Refund đã thực hiện | 200.000 VND | Ghi giảm riêng |
-| Chargeback principal debit | 800.000 VND | Ghi giảm tiền gốc sau khi tích hợp đã xét refund |
-| Chargeback fee | 50.000 VND | Ghi giảm phí riêng |
-| Principal recovery sau kết quả có lợi | 800.000 VND | Ghi tăng lại tiền gốc |
-| Fee recovery | 0 VND | Phí không được hoàn trong chính sách ví dụ |
+| Original capture | 1,000,000 VND | Credit under the example's cash-flow model |
+| Executed refund | 200,000 VND | Separate debit |
+| Chargeback principal debit | 800,000 VND | Principal debit after integration accounted for refund |
+| Chargeback fee | 50,000 VND | Separate fee debit |
+| Principal recovery after favorable outcome | 800,000 VND | Principal credit back |
+| Fee recovery | 0 VND | Fee not refunded under example policy |
 
-Tác động ròng riêng chargeback:
-
-```text
-principalNetDebit = 800.000 - 800.000 = 0 VND
-feeNetDebit       = 50.000 - 0        = 50.000 VND
-chargebackNetDebit                    = 50.000 VND
-```
-
-Nếu chỉ xét các biến động đã liệt kê và bỏ qua những phí hoặc chuyển tiền khác:
+Net chargeback impact alone:
 
 ```text
-1.000.000 - 200.000 - 800.000 - 50.000 + 800.000
-= 750.000 VND
+principalNetDebit = 800,000 - 800,000 = 0 VND
+feeNetDebit       = 50,000 - 0        = 50,000 VND
+chargebackNetDebit                    = 50,000 VND
 ```
 
-Hai lỗi thường gặp:
+Considering only the listed movements and ignoring other fees or payouts:
 
-1. Dùng disputed amount 1.000.000 thay principal debit thực tế 800.000, làm đối soát thiếu thêm 200.000.
-2. Khi hồ sơ được đánh dấu có lợi cho bên bán, tự hoàn cả phí 50.000 dù không có bằng chứng phí được trả lại.
+```text
+1,000,000 - 200,000 - 800,000 - 50,000 + 800,000
+= 750,000 VND
+```
 
-Một tích hợp khác có thể ghi giảm 1.000.000 rồi ghi tăng điều chỉnh 200.000 ở biến động riêng. Khi đó phải giữ cả hai biến động thực tế và liên kết khoản điều chỉnh, không sửa lịch sử thành một debit 800.000 mà làm mất dấu vết.
+Two common errors:
 
-## 4. Ranh giới tin cậy và liên kết đối tượng
+1. Using the 1,000,000 disputed amount instead of the actual 800,000 principal debit, creating an artificial 200,000 shortfall in reconciliation.
+2. Automatically crediting back the 50,000 fee when the case is marked favorable, despite lacking evidence the fee was returned.
 
-### 4.1. Dữ liệu do ai quyết định?
+Another integration might debit 1,000,000 and then credit a 200,000 adjustment in a separate movement. In that case, preserve both real movements and link the adjustment rather than rewriting history into an 800,000 debit that erases the trail.
 
-| Dữ liệu | Nguồn có thẩm quyền |
+## 4. Trust boundaries and object linkage
+
+### 4.1. Who decides which data?
+
+| Data | Authoritative source |
 | --- | --- |
-| Tenant và quyền người thao tác | Ngữ cảnh xác thực cùng chính sách ứng dụng |
-| Payment/capture gốc | Liên kết thanh toán nội bộ đã xác lập |
-| Provider account và môi trường | Cấu hình tích hợp và bản ghi giao dịch |
-| Hồ sơ tranh chấp | Thông báo hoặc API provider đã được xác minh |
-| Biến động tiền đã ghi nhận | Nguồn giao dịch tài chính/báo cáo có thẩm quyền theo tích hợp |
-| Kỳ vọng phí, hoàn phí và thời điểm | Cấu hình chính sách có phiên bản cùng dữ kiện nguồn |
-| Quyết định sửa sai hoặc hoàn thêm | Lệnh nghiệp vụ với quyền và phê duyệt phù hợp |
+| Tenant and operator permissions | Authentication context and application policy |
+| Original payment/capture | Established internal payment binding |
+| Provider account and environment | Integration config and transaction record |
+| Dispute case | Verified provider notification or API |
+| Recorded money movements | Authoritative financial transactions/reports per integration |
+| Expected fees, fee refunds, and timing | Versioned policy config and source facts |
+| Decisions to fix mismatches or issue extra refunds | Business command with proper authority and approval |
 
-Một request từ giao diện không được tự đặt `reconciled = true`, tự khai khoản tiền đã được trả lại hoặc sửa merchant account để làm cho số khớp.
+A UI request must never set `reconciled = true`, self-declare returned funds, or switch merchant accounts to make numbers match.
 
-### 4.2. Khóa đối chiếu phải đủ phạm vi
+### 4.2. Reconciliation keys must carry sufficient scope
 
-Liên kết khái niệm:
+Conceptual linkage:
 
 ```text
 provider + providerAccount + environment
     → payment/capture reference
-    → dispute reference và giai đoạn liên quan
+    → dispute reference and relevant stage
     → financial posting reference
-    → payment/capture nội bộ
-    → tenant, order và phân bổ liên quan
+    → internal payment/capture
+    → tenant, order, and related allocations
 ```
 
-Không nối dữ liệu chỉ bằng số tiền và ngày gần nhau. Hai đơn có thể cùng thanh toán 1.000.000 VND trong một ngày. ID giống nhau giữa hai account hoặc môi trường cũng không nhất thiết là cùng đối tượng.
+Never link data solely by amount and nearby dates. Two orders can easily pay 1,000,000 VND on the same day. Identical IDs across two accounts or environments also do not necessarily refer to the same object.
 
-Tenant có thể không xuất hiện trong bản ghi provider; nó cần được suy ra từ liên kết server-side. Metadata tùy ý do client đã cung cấp trước đó không tự trở thành bằng chứng chỉ vì xuất hiện trong webhook được ký.
+Tenant may not appear in provider records; it must be derived from server-side bindings. Arbitrary metadata previously supplied by a client does not become trustworthy proof merely because it echoes inside a signed webhook.
 
-Với nền tảng nhiều account kết nối, cần phân biệt account phát sinh biến động, bên chịu phí và tenant được phân bổ chi phí. Không mặc định tất cả phí ở tài khoản nền tảng đều thuộc tenant có một order ID trùng metadata.
+In multi-account platforms, distinguish the account where the movement occurred, the fee-bearing party, and the tenant allocated the cost. Never assume all fees on a platform account belong to a tenant whose order ID matches metadata.
 
-### 4.3. Không biến URL trong payload thành nguồn xác nhận
+### 4.3. Do not turn payload URLs into confirmation sources
 
-Tra cứu bổ sung cần dùng endpoint, account và thông tin xác thực từ cấu hình tin cậy. Reference dùng để tra cứu phải được kiểm tra trong phạm vi thích hợp.
+Supplemental lookups must use endpoints, accounts, and credentials from trusted config. References used in lookups must be checked within the appropriate scope.
 
-Không gọi một URL tùy ý trong file nhập hoặc payload để “xác minh số tiền”. Không cho người dùng tải CSV rồi coi mọi dòng trong đó là biến động tài chính có thẩm quyền.
+Never call an arbitrary URL inside an uploaded file or payload to "verify the amount." Never let users upload a CSV and treat every row as an authoritative financial movement.
 
-## 5. Chuẩn hóa biến động trước khi đối soát
+## 5. Normalize movements before reconciling
 
-### 5.1. Tách loại biến động và quy ước dấu
+### 5.1. Separate movement types and sign conventions
 
-Một mô hình chuẩn hóa có thể dùng các loại:
+A normalized model can use types:
 
 ```text
 PRINCIPAL_DEBIT
@@ -151,27 +151,27 @@ HOLD_PLACED
 HOLD_RELEASED
 ```
 
-Với bốn loại đầu, lưu số tiền không âm và dùng loại biến động để xác định hướng tác động. Hoặc hệ thống có thể dùng số có dấu; điều quan trọng là quy ước phải nhất quán ở adapter, kho dữ liệu và công thức đối soát.
+For the first four types, store non-negative amounts and use the movement type to indicate direction. Alternatively, the system can use signed numbers; what matters is consistency across adapters, data stores, and reconciliation formulas.
 
-Không vừa lưu debit âm vừa trừ nó lần nữa trong phép tính. Không gộp phí vào principal ở một nguồn rồi cộng phí riêng từ nguồn khác.
+Never store a debit as negative and then subtract it again in calculations. Never fold fees into principal from one source while adding fees separately from another.
 
-### 5.2. Hold khác debit
+### 5.2. Holds differ from debits
 
-Một khoản bị giữ có thể làm giảm tiền khả dụng nhưng chưa tương đương một khoản chargeback đã ghi giảm theo mô hình tài chính đã chọn.
+A held amount may reduce available funds yet is not equivalent to a posted chargeback debit under the chosen financial model.
 
-Nếu hold sau đó chuyển thành debit, hệ thống cần mô hình cách giải phóng hoặc chuyển nhóm tương ứng. Không cộng hold và debit của cùng chuyển đổi như hai khoản mất tiền độc lập.
+If a hold later converts into a debit, the system must model the corresponding release or bucket transition. Never sum the hold and the debit of the same transition as two independent losses.
 
-Nếu nhà cung cấp biểu diễn hold bằng giao dịch sổ số dư, cần chuẩn hóa theo đúng loại tài khoản/số dư và liên kết chuyển đổi. Việc loại hold khỏi công thức tác động tiền gốc không có nghĩa được bỏ qua ảnh hưởng của hold lên thanh khoản.
+If a provider represents holds via balance ledger transactions, normalize them by exact account/balance bucket and transition links. Excluding holds from the principal-impact formula does not mean ignoring hold effects on liquidity.
 
-### 5.3. Snapshot lũy kế khác phát sinh
+### 5.3. Cumulative snapshots differ from incremental postings
 
-Một webhook có thể cho biết “tổng tiền đã bị trừ đến hiện tại là 800.000”. Hai event cùng chứa con số này không phải hai debit 800.000.
+A webhook may report "total debited so far is 800,000." Two events containing this number are not two 800,000 debits.
 
-Nếu nguồn là snapshot, cần cập nhật projection có phiên bản hoặc suy ra thay đổi theo hợp đồng dữ liệu. Nếu nguồn là posting, cần định danh posting ổn định. Không trộn hai mô hình bằng phép cộng tất cả amount nhận được.
+If the source is a snapshot, update a versioned projection or derive deltas per the data contract. If the source is a posting, use stable posting identifiers. Never mix both models by summing every received amount.
 
-### 5.4. Mỗi biến động phải có dấu vết nguồn
+### 5.4. Every movement must retain its source trail
 
-Một bản ghi chuẩn hóa nên giữ:
+A normalized record should retain:
 
 ```text
 provider, provider_account_id, environment
@@ -179,16 +179,16 @@ source_financial_reference, source_component_reference
 dispute_reference, payment_or_capture_reference
 component_type, amount_minor, currency
 posting_state, effective_at, observed_at
-source_version hoặc dữ kiện phục vụ kiểm tra thay đổi
+source_version or fields supporting change detection
 ```
 
-Nếu một giao dịch nguồn được tách thành principal và fee, mỗi phần chuẩn hóa cần định danh thành phần và phép kiểm tra tổng. Không hạch toán vừa toàn bộ giao dịch nguồn vừa từng phần của nó.
+If one source transaction splits into principal and fee, each normalized piece needs its component identifier and a sum check. Never book both the whole source transaction and each of its parts.
 
-## 6. Các bất biến và công thức đối soát
+## 6. Reconciliation invariants and formulas
 
-### 6.1. Bảo toàn biến động đã xác nhận
+### 6.1. Conservation of confirmed movements
 
-Với cùng phạm vi account, tiền tệ và tập posting đã chốt:
+Within the same account, currency, and finalized posting set:
 
 ```text
 principalNetDebit =
@@ -200,22 +200,22 @@ feeNetDebit =
 chargebackNetDebit = principalNetDebit + feeNetDebit
 ```
 
-Khoản giữ được theo dõi riêng. Công thức không cộng các tiền tệ khác nhau.
+Holds are tracked separately. Formulas never add across different currencies.
 
-Giá trị ròng trong một kỳ có thể âm nếu kỳ đó chỉ có khoản trả lại cho debit của kỳ trước. Không ép kết quả về 0 để làm báo cáo “hợp lệ”; cần giữ phạm vi thời gian và liên kết lịch sử.
+Net value in a period can be negative if that period contains only recoveries for a prior period's debits. Never clamp results to 0 to make reports look "valid"; preserve time boundaries and historical links.
 
-### 6.2. Một posting không được áp dụng nhiều lần
+### 6.2. A posting must never apply multiple times
 
 ```text
-Cùng định danh biến động nguồn và thành phần
-    → cùng một hiệu ứng chuẩn hóa có thẩm quyền
+Same source movement and component identity
+    → same authoritative normalized effect
 ```
 
-Event ID không đủ làm khóa vì một posting có thể được thông báo qua webhook, API và file đối soát. Ngược lại, hai posting ID thực sự khác nhau không được gộp chỉ vì số tiền giống nhau.
+Event ID alone is insufficient as a key because one posting may arrive via webhook, API, and reconciliation file. Conversely, two genuinely distinct posting IDs must not be merged merely because amounts match.
 
-Nếu cùng định danh của một posting đã chốt xuất hiện với amount hoặc currency khác, cần kiểm tra theo hợp đồng nguồn. Không silently upsert làm mất lịch sử. Nguồn cho phép điều chỉnh phải được mô hình bằng version hoặc posting điều chỉnh có liên kết thích hợp.
+If the same finalized posting identity arrives with a different amount or currency, inspect per the source contract. Never silently upsert in a way that erases history. Sources permitting adjustments must be modeled using versions or linked adjustment postings.
 
-### 6.3. Kỳ vọng khác thực tế
+### 6.3. Expected vs. actual
 
 ```text
 difference(component, currency) =
@@ -223,130 +223,130 @@ difference(component, currency) =
   - expectedPosted(component, currency)
 ```
 
-Kỳ vọng cần có căn cứ: trạng thái/giai đoạn, phần refund đã được xét, chính sách phí, dữ liệu account và cut-off của lần đối soát. “Mong muốn số dư không âm” không phải căn cứ để sửa actual.
+Expectations must be grounded in status/stage, accounted refunds, fee policy, account data, and reconciliation cutoff. "Wanting a non-negative balance" is not grounds to alter actuals.
 
-Phải so cả các thành phần gross. Hai debit và hai recovery bị ghi thừa cùng một lượng có thể làm số ròng vẫn bằng 0 nhưng vẫn là sai lệch cần phát hiện.
+Compare gross components as well. Two duplicate debits and two duplicate recoveries of equal size yield a zero net difference yet remain discrepancies to catch.
 
-### 6.4. Không áp một trần sai lên mọi khoản chargeback
+### 6.4. Do not impose an invalid ceiling across all chargebacks
 
-Tổng gồm principal và fee có thể lớn hơn số tiền capture. Chênh lệch quy đổi cũng có thể làm số theo tiền tệ settlement khác kỳ vọng đơn giản.
+Principal plus fees can exceed the capture amount. FX conversion differences can also make settlement-currency figures differ from naive expectations.
 
-Bất biến về phân bổ hoặc giới hạn tiền gốc phải được định nghĩa đúng theo mô hình. Không dùng `chargebackTotal <= captured` làm lý do từ chối lưu một biến động có thật.
+Principal allocation or cap invariants must be defined accurately per model. Never use `chargebackTotal <= captured` as a reason to reject saving a real movement.
 
-Nếu dữ liệu thực tế vượt điều dự kiến, ghi nhận trung thực và mở exception. Bảo vệ bất biến không đồng nghĩa xóa bằng chứng để số liệu khớp.
+If actual data exceeds expectations, record it faithfully and open an exception. Enforcing invariants never means deleting evidence to force numbers to match.
 
-## 7. Refund và chargeback: đối chiếu giao nhau, không trừ máy móc
+## 7. Refunds and chargebacks: reconcile overlaps, don't subtract mechanically
 
-### 7.1. Cùng một phần hàng có thể xuất hiện ở cả hai quy trình
+### 7.1. The same item portion can appear in both workflows
 
-Khách có thể được refund một phần rồi tiếp tục tranh chấp giao dịch gốc. Hệ thống cần biết:
+A customer may receive a partial refund and still dispute the original transaction. The system needs to know:
 
-- Refund nào đã thực sự thành công.
-- Nó liên quan phần giá trị nào của giao dịch.
-- Nhà cung cấp đã xét refund đó trong principal debit chưa.
-- Có posting điều chỉnh hoặc recovery riêng hay chưa.
+- Which refunds actually succeeded.
+- Which transaction value segment they relate to.
+- Whether the provider already accounted for that refund in the principal debit.
+- Whether a separate adjustment or recovery posting exists.
 
-Không chỉ tính:
+Never blindly compute:
 
 ```text
 remaining = captured - refunded - disputedAmount
 ```
 
-`disputedAmount` có thể chỉ là giá trị hồ sơ, không phải debit thực tế. Ngược lại, nếu refund và chargeback đều đã thật sự làm tiền ra ngoài, không được tự bỏ một khoản vì chúng “có vẻ cùng mục đích”.
+`disputedAmount` may be only a case value, not an actual debit. Conversely, if both refund and chargeback actually moved funds outward, never drop one merely because they "seem for the same purpose."
 
-### 7.2. Tách thực tế dòng tiền khỏi phần cần được sửa
+### 7.2. Separate cash reality from what needs correction
 
-Giả sử đã refund 200.000 VND, sau đó tài khoản vẫn bị debit chargeback 1.000.000 VND. Nếu cả hai biến động đều có thật, hệ thống phải ghi nhận cả hai.
+Suppose 200,000 VND was refunded, and later the account is still debited 1,000,000 VND for the chargeback. If both movements are real, the system must record both.
 
-Nếu chính sách và bằng chứng cho thấy khoản refund cần được xét để điều chỉnh tranh chấp, có thể kỳ vọng một khoản correction 200.000 VND. Khi correction chưa được ghi nhận, đó là khoản cần theo dõi, không phải tiền đã trở lại.
+If policy and evidence show the refund should adjust the dispute, a 200,000 VND correction may be expected. Until that correction posts, it is a receivable to track, not returned money.
 
-Khi correction xuất hiện, liên kết nó với debit/case thích hợp. Không sửa debit từ 1.000.000 thành 800.000 rồi vẫn giữ correction 200.000, vì sẽ làm giảm tác động hai lần.
+When the correction arrives, link it to the appropriate debit/case. Never edit the debit from 1,000,000 to 800,000 while also keeping the 200,000 correction, which would reduce the impact twice.
 
-### 7.3. Khả năng refund cần được kiểm tra lại
+### 7.3. Refund eligibility must be re-checked
 
-Một luồng refund mới có thể cần bị chặn hoặc đưa vào xem xét khi giao dịch đang bị tranh chấp, tùy chính sách. Không để một job thấy khách chưa nhận “refund thành công” rồi tự gửi thêm tiền trong khi đã có chargeback.
+A new refund path may need blocking or review while a transaction is disputed, depending on policy. Never let a job see the customer hasn't received a "successful refund" yet and send extra money while a chargeback exists.
 
-Khóa local trên capture giúp phối hợp các lệnh nội bộ, nhưng không ngăn được sự kiện tài chính bên ngoài phát sinh đồng thời. Cần xử lý kết quả đến muộn và đối soát những hiệu ứng đã thật sự xảy ra, thay vì hứa rằng transaction nội bộ loại bỏ được mọi chồng lấn.
+Local locks on the capture coordinate internal commands, yet cannot stop concurrent external financial events. Handle late outcomes and reconcile effects that actually occurred rather than promising local transactions eliminate all overlaps.
 
-## 8. State machine tranh chấp và trạng thái đối soát
+## 8. Dispute state machine and reconciliation state
 
-### 8.1. Kết quả hồ sơ không phải bằng chứng posting
+### 8.1. Case outcomes are not posting evidence
 
-Có thể tách hai chiều trạng thái:
+Two state dimensions can be separated:
 
 ```text
 Dispute workflow:
-  đang mở / đang xử lý / có kết quả / có giai đoạn tiếp theo
+  open / in progress / outcome recorded / follow-up stage
 
 Financial reconciliation:
-  chưa đủ dữ liệu / đang chờ posting / khớp / có sai lệch
+  insufficient data / awaiting posting / matched / discrepancy
 ```
 
-Tên cụ thể phải phản ánh tích hợp. Không mặc định mọi hồ sơ đã đóng đều không thể có giai đoạn tiếp theo hoặc biến động đến muộn.
+Specific names must reflect the integration. Never assume closed cases can never have follow-up stages or late movements.
 
-| Quan sát | Điều không được tự động làm |
+| Observation | What must not happen automatically |
 | --- | --- |
-| Hồ sơ được mở | Ghi thêm debit nếu chưa có bằng chứng tài chính tương ứng |
-| Tiền bị giữ | Cộng như một khoản principal debit độc lập |
-| Kết quả có lợi cho bên bán | Tự tạo recovery hoặc hoàn phí chưa xảy ra |
-| Kết quả bất lợi cho bên bán | Trừ lại principal đã bị debit trước đó |
-| Hồ sơ đóng | Đánh dấu đối soát xong khi còn thiếu posting |
-| Hồ sơ chuyển giai đoạn | Tạo thêm hiệu ứng tiền chỉ từ trạng thái giai đoạn |
+| Case opened | Recording a debit without corresponding financial evidence |
+| Funds held | Adding as an independent principal debit |
+| Favorable outcome | Auto-creating unoccurred recoveries or fee refunds |
+| Unfavorable outcome | Deducting previously debited principal a second time |
+| Case closed | Marking reconciliation done while postings are missing |
+| Case changes stage | Creating money effects purely from stage state |
 
-Một trạng thái có thể làm thay đổi kỳ vọng: ví dụ sau kết quả có lợi, hệ thống theo dõi recovery dự kiến theo hợp đồng. Nó không thay thế actual posting.
+A status can change expectations: for example, after a favorable outcome, the system tracks an expected recovery per contract. It does not replace an actual posting.
 
-### 8.2. Trạng thái đối soát có thể mở lại
+### 8.2. Reconciliation state can reopen
 
 ```mermaid
 stateDiagram-v2
     [*] --> COLLECTING
-    COLLECTING --> WAITING_POSTING: Có kỳ vọng nhưng chưa đủ posting
-    COLLECTING --> MATCHED: Dữ liệu đầy đủ và khớp
-    COLLECTING --> EXCEPTION: Có chênh lệch cần giải thích
-    WAITING_POSTING --> MATCHED: Nhận đủ posting phù hợp
-    WAITING_POSTING --> EXCEPTION: Không còn giải thích được theo chính sách
-    EXCEPTION --> MATCHED: Có bằng chứng hoặc điều chỉnh hợp lệ
-    MATCHED --> COLLECTING: Có dữ liệu mới hoặc correction
+    COLLECTING --> WAITING_POSTING: Expectation exists but postings incomplete
+    COLLECTING --> MATCHED: Data complete and aligned
+    COLLECTING --> EXCEPTION: Discrepancy requires explanation
+    WAITING_POSTING --> MATCHED: Expected postings received
+    WAITING_POSTING --> EXCEPTION: No longer explainable per policy
+    EXCEPTION --> MATCHED: Valid evidence or adjustment arrived
+    MATCHED --> COLLECTING: New data or correction arrived
 ```
 
-MATCHED chỉ có nghĩa dữ liệu đã khớp trong phạm vi, version và cut-off của một lần kiểm tra. Không được dùng trạng thái đó để bỏ qua vĩnh viễn webhook mới.
+`MATCHED` means only that data matched within the scope, version, and cutoff of a given check. Never use that status to permanently ignore new webhooks.
 
-Lịch sử lần đối soát cũ vẫn được giữ. Kết quả mới tham chiếu dữ kiện và chính sách mới thay vì ghi đè làm mất căn cứ của kết luận trước.
+History of prior reconciliation runs stays intact. New results reference new facts and policies rather than overwriting and erasing the basis of prior conclusions.
 
-## 9. Luồng nhập liệu và đối soát an toàn
+## 9. Safe ingestion and reconciliation pipeline
 
-### 9.1. Các bước xử lý khái niệm
+### 9.1. Conceptual processing steps
 
 ```text
-1. Xác minh nguồn webhook, API hoặc báo cáo nhập.
-2. Lưu observation/inbox bền vững với ngữ cảnh account và môi trường.
-3. Chuẩn hóa loại dữ liệu: snapshot, posting, hold hoặc trạng thái hồ sơ.
-4. Phân giải payment/capture và dispute theo liên kết có thẩm quyền.
-5. Xác định canonical identity của biến động tài chính.
-6. Trong transaction:
-   - kiểm tra bản ghi đã tồn tại và nội dung có tương thích không;
-   - ghi actual posting chưa được áp dụng;
-   - cập nhật phân bổ/projection có phiên bản;
-   - đánh dấu observation được xử lý và ghi outbox nếu cần.
-7. Tạo reconciliation run với phạm vi và cut-off rõ ràng.
-8. Tính kỳ vọng bằng dữ kiện cùng phiên bản chính sách.
-9. So sánh từng thành phần và tiền tệ; phân loại chênh lệch.
-10. Lưu kết quả, dữ kiện tham chiếu và hành động cần xử lý.
+1. Verify webhook, API, or imported report source.
+2. Persist durable observation/inbox with account and environment context.
+3. Normalize data type: snapshot, posting, hold, or case status.
+4. Resolve payment/capture and dispute via authoritative bindings.
+5. Determine canonical identity of the financial movement.
+6. Inside a transaction:
+   - verify existing records and payload compatibility;
+   - write unapplied actual posting;
+   - update versioned allocations/projections;
+   - mark observation processed and write outbox if needed.
+7. Create a reconciliation run with explicit scope and cutoff.
+8. Compute expectations using facts under the same policy version.
+9. Compare each component and currency; classify discrepancies.
+10. Save outcomes, referenced facts, and required follow-up actions.
 ```
 
-Không thực hiện cuộc gọi mạng dài trong transaction đang giữ khóa. Sau khi lấy dữ liệu bên ngoài, cần đọc lại các đối tượng nội bộ thích hợp dưới cơ chế kiểm soát đồng thời trước khi áp dụng.
+Never perform long network calls inside lock-holding transactions. After fetching external data, re-read appropriate internal objects under concurrency control before applying.
 
-### 9.2. Hợp nhất nguồn mà không nhân đôi posting
+### 9.2. Merging sources without duplicating postings
 
-Cùng một balance transaction có thể xuất hiện trong webhook, API và báo cáo. Mỗi nguồn có ID observation riêng nhưng cần trỏ về cùng posting chuẩn hóa khi xác định được cùng hiệu ứng.
+The same balance transaction can appear in webhooks, APIs, and reports. Each source gets its own observation ID, yet must point to the same normalized posting once identified as the same effect.
 
-Nếu webhook chỉ có trạng thái hồ sơ mà chưa có định danh tài chính đủ rõ, có thể lưu nó như observation để tra cứu tiếp. Không vội ghi một debit giả theo event ID rồi nhập thêm debit thật từ báo cáo.
+If a webhook carries only case state without clear financial identifiers, store it as an observation for further lookup. Never rush to write a fake debit keyed on event ID and then import the real debit from a report.
 
-Không dùng “cùng số tiền, cùng ngày” làm thuật toán gộp tự động. Những trường hợp chưa đủ định danh cần được cách ly hoặc ghép bằng quy tắc có bằng chứng, kèm khả năng kiểm toán.
+Never use "same amount, same day" as an auto-merge algorithm. Cases lacking sufficient identifiers should be quarantined or matched by evidenced rules with auditability.
 
-### 9.3. Ràng buộc chống trùng
+### 9.3. Deduplication constraints
 
-Ví dụ chỉ mục, giả định các thành phần định danh bắt buộc đều không null:
+Example index, assuming required identity components are non-null:
 
 ```sql
 CREATE UNIQUE INDEX uq_chargeback_source_component
@@ -359,74 +359,74 @@ ON normalized_chargeback_postings (
 );
 ```
 
-Khi có xung đột, ứng dụng phải kiểm tra nội dung. Nếu cùng posting và cùng dữ liệu, đó có thể là delivery lặp. Nếu amount hoặc currency khác, không chỉ bỏ qua bằng ON CONFLICT DO NOTHING rồi coi là đã khớp.
+On conflict, the application must inspect the payload. Same posting and same data indicates a duplicate delivery. Different amount or currency must not simply be ignored via `ON CONFLICT DO NOTHING` and treated as matched.
 
-Nếu nguồn cho phép version mới sửa dữ liệu, phải xử lý theo quy tắc version/correction của nguồn. Với posting đã xác định là bất biến, thay đổi nội dung là exception cần điều tra.
+If the source allows new versions to revise data, handle via source version/correction rules. For postings defined as immutable, payload changes are exceptions requiring investigation.
 
-### 9.4. Phân bổ một biến động cho nhiều đối tượng
+### 9.4. Allocating one movement across multiple objects
 
-Một posting có thể chứa giá trị gộp cần phân bổ cho nhiều case hoặc order. Khi đó:
-
-```text
-Tổng amount đã phân bổ <= amount của posting
-
-Nếu đã đánh dấu phân bổ hoàn tất:
-  tổng amount đã phân bổ == amount của posting
-```
-
-Cần transaction hoặc cập nhật có điều kiện trên posting/phạm vi phân bổ chung để tránh hai worker cùng dùng toàn bộ số tiền.
-
-Không gán nguyên posting 800.000 VND cho hai case rồi để mỗi case đều báo đã đối soát đủ 800.000. Các phần phân bổ phải có định danh và dấu vết, vẫn truy được về posting nguồn duy nhất.
-
-### 9.5. Đủ số tiền chưa chắc đủ dữ liệu
-
-Một lần import bị ngắt giữa các trang vẫn có thể tình cờ cho tổng ròng bằng kỳ vọng. Không được đánh dấu hoàn tất chỉ dựa vào tổng.
-
-Reconciliation run cần biết các trang hoặc file đã được đọc đủ, account nào đã được bao phủ, phiên bản báo cáo, trạng thái pending/posted và mốc chốt dữ liệu. Nếu nguồn chưa đầy đủ, kết quả phải phản ánh giới hạn đó.
-
-## 10. Tiền tệ, tỷ giá và cut-off
-
-### 10.1. Đối soát theo từng tiền tệ
-
-Giao dịch mua có thể mang tiền tệ A, còn phí hoặc settlement mang tiền tệ B. Số tiền tranh chấp theo tiền tệ giao dịch không được cộng thẳng vào khoản debit theo tiền tệ settlement.
-
-Lưu ít nhất những thông tin thực sự có trong hợp đồng dữ liệu:
-
-- Số tiền và tiền tệ gốc.
-- Số tiền và tiền tệ ghi vào tài khoản.
-- Dữ liệu chuyển đổi hoặc reference tỷ giá nếu có.
-- Vai trò của từng số tiền: claim, principal, fee hay settlement.
-- Thời điểm và định danh biến động nguồn.
-
-Nếu chưa có cách nối hai loại tiền theo dữ liệu có thẩm quyền, giữ trạng thái cần đối soát thay vì lấy tỷ giá hiện tại để ép khớp.
-
-### 10.2. Recovery có thể không cùng giá trị quy đổi ban đầu
-
-Debit và recovery xảy ra vào hai thời điểm có thể có cách chuyển đổi khác nhau theo tích hợp. Chênh lệch theo tiền tệ settlement có thể là chênh lệch chuyển đổi cần giải thích, không tự là phí chargeback hoặc principal chưa trả đủ.
-
-Không sửa amount lịch sử bằng tỷ giá mới. Không gộp mọi chênh lệch FX vào fee để làm bảng khớp nếu nguồn không hỗ trợ cách diễn giải đó.
-
-### 10.3. Thời gian có nhiều ý nghĩa
-
-Cần phân biệt:
+One posting may contain an aggregate value requiring allocation across multiple cases or orders. Then:
 
 ```text
-thời điểm nghiệp vụ xảy ra
-thời điểm posting có hiệu lực
-thời điểm nhà cung cấp ghi nhận
-thời điểm ứng dụng quan sát
-cut-off của reconciliation run
+Sum of allocated amounts <= posting amount
+
+If marked fully allocated:
+  sum of allocated amounts == posting amount
 ```
 
-Một recovery được nhận hôm nay nhưng có hiệu lực ở kỳ trước cần được xử lý theo chính sách kỳ dữ liệu, kèm dấu vết. Không chỉ dùng thời điểm nhận webhook làm thời điểm tài chính.
+Transactions or conditional updates on the shared posting/allocation scope are needed so two workers cannot both spend the full amount.
 
-Không hardcode “thắng hôm nay thì tiền phải về trong một ngày” nếu tích hợp không quy định như vậy. Khi còn trong khoảng chờ hợp lệ, ghi nhận pending expectation; khi không thể giải thích, mở exception theo chính sách đã cấu hình.
+Never assign the entire 800,000 VND posting to two cases and let each case report 800,000 fully reconciled. Allocations must carry identifiers and trails tracing back to the single source posting.
 
-Nếu cho phép sai số làm tròn, nó phải được định nghĩa theo loại phép tính và đơn vị tiền. Không cho người dùng gửi tolerance tùy ý hoặc dùng tỷ lệ rộng để che một khoản trừ thêm.
+### 9.5. Matching amounts does not guarantee complete data
 
-## 11. Ví dụ Java: tổng hợp biến động đã chuẩn hóa
+An import interrupted mid-pagination can accidentally net out to the expected total. Never mark completion based on totals alone.
 
-Đoạn mã sau tổng hợp bốn thành phần tiền đã ghi nhận cho một tiền tệ. Input phải là posting đã được xác minh, phân loại và chọn đúng phạm vi; không gồm hold, snapshot lũy kế hoặc event chỉ thông báo trạng thái.
+A reconciliation run must track whether all pages or files were read, which accounts were covered, report version, pending/posted status, and data cutoff. If sources are incomplete, results must reflect that limitation.
+
+## 10. Currencies, FX rates, and cutoffs
+
+### 10.1. Reconcile per currency
+
+A purchase may be in currency A while fees or settlement are in currency B. Disputed amounts in transaction currency must never be summed straight into debits in settlement currency.
+
+Store at least the facts genuinely present in the data contract:
+
+- Original amount and currency.
+- Account-posted amount and currency.
+- Conversion data or FX rate reference if provided.
+- Role of each amount: claim, principal, fee, or settlement.
+- Source movement timestamp and identifier.
+
+If authoritative data lacks a bridge between two currencies, keep a needs-reconciliation state rather than grabbing today's FX rate to force a match.
+
+### 10.2. Recoveries may differ in converted value from initial debits
+
+Debits and recoveries occur at different times and may convert differently per the integration. A difference in settlement currency may be an FX conversion variance to explain, not automatically a chargeback fee or unpaid principal.
+
+Never rewrite historical amounts with current FX rates. Never dump all FX variances into fees just to balance a table unless the source supports that interpretation.
+
+### 10.3. Time has multiple meanings
+
+Distinguish:
+
+```text
+when the business event occurred
+when the posting took effect
+when the provider recorded it
+when the application observed it
+cutoff of the reconciliation run
+```
+
+A recovery received today but effective in the prior period must follow period-accounting policy with an audit trail. Never treat webhook receipt time alone as financial effective time.
+
+Never hardcode "won today means funds arrive within one day" unless specified by the integration. Within valid waiting windows, record a pending expectation; when unexplainable, open an exception per configured policy.
+
+If rounding tolerance is allowed, define it by calculation type and currency unit. Never let users supply arbitrary tolerances or use wide percentages to hide an extra deduction.
+
+## 11. Java example: aggregating normalized movements
+
+The code below aggregates four recorded money components for a single currency. Inputs must be verified, classified, properly scoped postings; excluding holds, cumulative snapshots, or status-only events.
 
 ```java
 import java.util.HashSet;
@@ -520,92 +520,92 @@ public final class ChargebackAmounts {
 }
 ```
 
-Các giới hạn cần hiểu:
+Limitations to understand:
 
-- `normalizedKey` phải bao phủ scope nguồn và thành phần, không chỉ dùng event ID hoặc amount.
-- Hàm chủ động báo lỗi nếu input lặp; pipeline nhập liệu phải xử lý duplicate và nội dung mâu thuẫn trước đó.
-- Hai posting có định danh khác nhau vẫn được cộng, dù cùng amount. Nếu một posting là bất thường, phát hiện bằng đối soát với kỳ vọng, không tự xóa nó.
-- Gross principal và fee được giữ riêng; không chỉ xuất ra tổng ròng.
-- Giá trị ròng có thể âm trong một kỳ chỉ có recovery. Code không ép về 0.
-- `Math.*Exact` phát hiện tràn kiểu số; giới hạn nghiệp vụ, độ đầy đủ dữ liệu và quyền truy cập vẫn cần kiểm tra riêng.
+- `normalizedKey` must encompass source scope and component, not just event ID or amount.
+- The function throws on duplicate inputs; the ingestion pipeline must resolve duplicates and conflicting payloads earlier.
+- Two postings with distinct identifiers are both summed, even with identical amounts. If one is anomalous, catch it via expectation reconciliation rather than deleting it.
+- Gross principal and fees stay separate; do not output only the net sum.
+- Net values can be negative in a recovery-only period. The code does not clamp to 0.
+- `Math.*Exact` catches arithmetic overflow; business limits, data completeness, and access permissions still need separate checks.
 
-Đây là phép tổng hợp thuần, chưa kết luận MATCHED. Muốn kết luận cần so với kỳ vọng có nguồn, kiểm tra cut-off, phân bổ và dữ liệu còn đang chờ.
+This is pure aggregation, not a `MATCHED` conclusion. Concluding requires comparing against sourced expectations, checking cutoffs, allocations, and pending data.
 
-## 12. Phân loại chênh lệch trước khi quyết định sửa
+## 12. Classify discrepancies before deciding fixes
 
-Một khoản difference không tự cho biết nguyên nhân. Có thể phân loại:
+A difference alone does not explain its cause. You can classify:
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Category | Example | Direction |
 | --- | --- | --- |
-| Chưa đủ dữ liệu | Thiếu trang báo cáo hoặc posting chưa được lấy | Hoàn thiện dữ liệu, giữ kết quả chưa đầy đủ |
-| Lệch thời điểm | Recovery đã dự kiến nhưng chưa posted | Theo dõi expectation và cut-off phù hợp |
-| Sai liên kết | Debit đúng nhưng bị gán nhầm capture/account | Sửa phân bổ có kiểm soát, giữ posting nguồn |
-| Trùng observation | Webhook và file nói cùng balance transaction | Liên kết về cùng posting chuẩn hóa |
-| Trùng thực tế tài chính | Hai debit ID khác nhau cùng được ghi nhận ngoài dự kiến | Lưu cả hai, điều tra và theo dõi correction |
-| Refund chưa được xét | Principal debit khác kỳ vọng vì refund giao nhau | Đối chiếu quan hệ và dữ kiện provider |
-| Sai chính sách phí | Kỳ vọng phí được hoàn nhưng thực tế không có | Kiểm tra phiên bản chính sách, không tự sinh tiền |
-| Sai tiền tệ hoặc FX | So số tiền gốc với số settlement | Đối soát theo currency và dữ kiện chuyển đổi |
-| Nội dung nguồn mâu thuẫn | Cùng posting đã chốt nhưng amount thay đổi | Cách ly, tra cứu và xác định correction/version |
-| Thiếu quyền hoặc dữ liệu giả | Người dùng nhập số recovery không có nguồn | Không áp dụng như actual, lưu dấu vết phù hợp |
+| Insufficient data | Missing report page or unfetched postings | Complete data, keep incomplete status |
+| Timing lag | Recovery expected but not yet posted | Track expectation and appropriate cutoff |
+| Mislinkage | Valid debit linked to wrong capture/account | Fix allocation under control, keep source posting |
+| Duplicate observation | Webhook and file describe same balance transaction | Link to one normalized posting |
+| Financial duplicate | Two distinct unexpected debit IDs recorded | Keep both, investigate, and track correction |
+| Unaccounted refund | Principal debit differs from expected due to overlapping refund | Cross-check links and provider facts |
+| Fee policy mismatch | Fee refund expected but absent | Check policy version; never fabricate money |
+| Currency or FX mismatch | Comparing original amount against settlement figure | Reconcile by currency and conversion facts |
+| Conflicting source content | Same finalized posting changes amount | Quarantine, query, and determine correction/version |
+| Missing authority or fake data | User enters recovery figure lacking source | Do not apply as actual; preserve audit trail |
 
-### 12.1. Tổng ròng bằng nhau vẫn có thể sai
+### 12.1. Equal net totals can still be wrong
 
-Giả sử kỳ vọng:
-
-```text
-Principal debit:       800.000
-Principal recovery:    800.000
-Fee debit:              50.000
-Fee recovery:                0
-Net debit:              50.000 VND
-```
-
-Thực tế lại là:
+Suppose expected is:
 
 ```text
-Principal debit:     1.600.000
-Principal recovery:  1.600.000
-Fee debit:              50.000
+Principal debit:       800,000
+Principal recovery:    800,000
+Fee debit:              50,000
 Fee recovery:                0
-Net debit:              50.000 VND
+Net debit:              50,000 VND
 ```
 
-Chỉ so net sẽ báo khớp dù gross movement gấp đôi. Điều này có thể phản ánh dữ liệu nhập trùng hoặc những biến động có thật cần giải thích.
+While actual is:
 
-Cần so từng component, posting count/identity và liên kết nghiệp vụ. Số lượng posting khác nhau không tự là lỗi nếu có các phần hợp lệ; nó là dấu hiệu cần xét cùng dữ liệu nguồn.
+```text
+Principal debit:     1,600,000
+Principal recovery:  1,600,000
+Fee debit:              50,000
+Fee recovery:                0
+Net debit:              50,000 VND
+```
 
-### 12.2. Một payment có thể có nhiều case hoặc giai đoạn
+Comparing net alone reports a match despite doubled gross movement. This could reflect duplicate imports or real movements needing explanation.
 
-Không dùng UNIQUE chỉ theo payment/capture ID để bảo đảm “chỉ một chargeback”. Mô hình có thể cần nhiều hồ sơ hoặc nhiều giai đoạn liên quan cùng giao dịch theo tích hợp.
+Compare each component, posting count/identity, and business links. Different posting counts are not automatically errors if valid parts exist; they are a signal to inspect alongside source data.
 
-Quan hệ case, cycle/giai đoạn và financial posting phải rõ. Một thông báo trạng thái giai đoạn mới không tự là debit mới, nhưng posting mới có thật cũng không được bỏ chỉ vì payment đã từng có chargeback.
+### 12.2. One payment may have multiple cases or stages
 
-### 12.3. Không sửa actual để khớp kỳ vọng
+Never place `UNIQUE` on payment/capture ID alone to enforce "one chargeback only." The model may need multiple cases or stages for the same transaction per integration.
 
-Nếu actual debit là 900.000 VND mà expected là 800.000 VND, không được cập nhật actual xuống 800.000 để đóng exception.
+Case, cycle/stage, and financial posting links must be clear. A new stage status notification is not automatically a new debit, yet a genuine new posting must never be dropped just because the payment already had an older case.
 
-Có thể kỳ vọng sai, phân bổ sai hoặc ngoài hệ thống đã trừ thêm. Mỗi nguyên nhân có cách xử lý riêng. Sửa projection hay expectation cần version và căn cứ; ghi nhận một correction tài chính cần bằng chứng tương ứng.
+### 12.3. Never edit actuals to match expectations
 
-## 13. Quyền sửa sai và hành động tiếp theo
+If actual debit is 900,000 VND while expected is 800,000 VND, never update actual down to 800,000 to close the exception.
 
-### 13.1. Quyền xem khác quyền điều chỉnh
+Either expectation is wrong, allocation is wrong, or an external extra deduction occurred. Each cause has its own handling. Editing projections or expectations requires versioning and grounds; recording a financial correction requires matching evidence.
 
-Có thể tách quyền:
+## 13. Authority to fix discrepancies and take follow-up action
 
-- Xem case và dữ liệu trong tenant được phép.
-- Nhập hoặc kích hoạt lấy dữ liệu từ nguồn đã cấu hình.
-- Đề xuất sửa liên kết hoặc phân bổ.
-- Duyệt điều chỉnh theo chính sách.
-- Thực hiện lệnh tài chính hoặc giao tiếp với nhà cung cấp.
-- Đánh dấu kết quả kiểm tra, kèm lý do và bằng chứng.
+### 13.1. View permission differs from adjustment permission
 
-Người có quyền đọc báo cáo không mặc nhiên được thay số tiền hoặc merchant account. Người có quyền xử lý dispute không mặc nhiên được refund thêm cho khách.
+Separate permissions for:
 
-Mọi đường ghi, gồm trang quản trị, batch, tác vụ nền và script vận hành, cần giữ cùng ranh giới về nguồn dữ liệu và bất biến.
+- Viewing cases and data in authorized tenants.
+- Importing or triggering fetches from configured sources.
+- Proposing link or allocation fixes.
+- Approving adjustments per policy.
+- Executing financial commands or communicating with providers.
+- Marking check outcomes with reason and evidence.
 
-### 13.2. Lệnh giải quyết exception phải cụ thể
+Someone allowed to read reports cannot automatically change amounts or merchant accounts. Someone handling disputes cannot automatically refund customers extra money.
 
-Một hợp đồng lệnh có thể nhận:
+All write paths—including admin UIs, batches, background jobs, and ops scripts—must preserve the same data-source boundaries and invariants.
+
+### 13.2. Exception resolution commands must be specific
+
+A command contract can accept:
 
 ```http
 POST /reconciliation-exceptions/ex_701/resolutions
@@ -615,124 +615,124 @@ Content-Type: application/json
   "expectedExceptionVersion": 6,
   "resolutionType": "LINK_VERIFIED_POSTING",
   "postingId": "posting_901",
-  "reason": "Bổ sung liên kết từ bản ghi đã được xác minh"
+  "reason": "Added link from verified record"
 }
 ```
 
-Backend kiểm tra quyền, trạng thái, tenant, phiên bản, số tiền chưa phân bổ và tính phù hợp của posting. Client chỉ đề xuất cách giải quyết; không tự xác nhận posting có thẩm quyền.
+The backend checks authorization, status, tenant, version, unallocated amount, and posting suitability. The client only proposes a resolution; it does not certify a posting as authoritative.
 
-Nếu chỉ chấp nhận một chênh lệch theo chính sách mà không có tiền trở lại, trạng thái phải thể hiện đó là chênh lệch được chấp nhận hoặc đã giải thích. Không đặt nhãn “đã recover” khi không có recovery.
+If accepting a discrepancy under policy without funds returning, the status must state it was an accepted or explained variance. Never label it "recovered" when no recovery occurred.
 
-### 13.3. Đối soát không tự cấp quyền chuyển tiền
+### 13.3. Reconciliation does not grant money-transfer authority
 
-Một difference 200.000 VND không đủ để tự tạo refund 200.000 VND. Có thể khách đã nhận phần đó qua chargeback hoặc refund trước.
+A 200,000 VND difference is not sufficient to auto-issue a 200,000 VND refund. The customer may already have received that portion via chargeback or an earlier refund.
 
-Nếu cần yêu cầu điều chỉnh từ provider, phải tạo một operation có định danh ổn định, quyền thực hiện và cơ chế chống lặp. Retry job đối soát không được gửi yêu cầu tài chính mới mỗi lần chạy.
+If requesting an adjustment from the provider, create an operation with a stable identifier, execution authority, and anti-duplication. Retrying a reconciliation job must not send a new financial request on every run.
 
-Outbox giúp lưu ý định cùng transaction local; consumer và nơi nhận vẫn cần nhận diện cùng operation. Dữ liệu ngoài hệ thống không tự trở thành một phần của transaction cơ sở dữ liệu.
+An outbox stores intent within the local transaction; consumers and receivers still must recognize the same operation. External data never becomes part of a local database transaction.
 
-Tương tự, trạng thái MATCHED không tự mở lại đơn đã hủy, cấp lại hàng hoặc tạo khoản nợ mới cho khách. Những quyết định này thuộc quy trình nghiệp vụ riêng.
+Likewise, `MATCHED` status does not auto-reopen canceled orders, re-ship items, or create new customer debt. Those decisions belong to separate business workflows.
 
-## 14. Kiểm thử tình huống tấn công logic
+## 14. Testing logic attack scenarios
 
-Kiểm thử cần quan sát actual posting, phân bổ, expectation, kết quả reconciliation và các hành động tiếp theo.
+Tests must inspect actual postings, allocations, expectations, reconciliation results, and follow-up actions.
 
-| Tình huống | Bất biến cần kiểm tra |
+| Scenario | Invariant to verify |
 | --- | --- |
-| Gửi hai lần cùng webhook chargeback | Không ghi hai actual posting cho cùng hiệu ứng |
-| Webhook và báo cáo cùng chứa một balance transaction | Hai observation liên kết một posting chuẩn hóa |
-| Hai posting ID khác nhau cùng amount | Không tự gộp; cả hai được đối soát theo căn cứ |
-| Cùng posting ID đã chốt nhưng currency/amount khác | Không âm thầm bỏ qua hoặc ghi đè, tạo xử lý mâu thuẫn |
-| Client sửa tenant, account hoặc payment reference | Không gán dữ liệu sang đối tượng ngoài phạm vi |
-| Dữ liệu TEST được đưa vào luồng LIVE | Không ảnh hưởng nghĩa vụ hoặc báo cáo production |
-| File do người dùng cung cấp tự khai recovery | Không trở thành actual có thẩm quyền chỉ vì đúng định dạng |
-| Event mở hồ sơ chứa disputed amount | Không tự coi là principal debit đã posted |
-| Hold chuyển sang debit | Không tính hai lần cùng chuyển đổi |
-| Case được đánh dấu có lợi nhưng chưa có recovery | Giữ expectation chờ, không sinh credit giả |
-| Case bất lợi sau khi principal đã bị trừ | Không trừ lần nữa chỉ do trạng thái |
-| Refund đã được provider xét trong debit | Không trừ lại phần refund khỏi chargeback debit |
-| Refund và debit đều thực sự xảy ra | Lưu cả hai, không xóa một khoản để làm khớp |
-| Correction refund đến muộn | Liên kết correction và mở lại kết quả cần cập nhật |
-| Debit và recovery trùng nhau làm net vẫn khớp | So gross và identity phát hiện bất thường |
-| Fee không được hoàn dù principal đã trả lại | Không tự sinh fee recovery |
-| Fee bằng tiền tệ settlement khác principal | Không cộng trực tiếp hai loại tiền |
-| Recovery có giá trị quy đổi khác debit | Giữ dữ liệu lịch sử, phân loại chênh lệch theo nguồn |
-| Import dừng giữa các trang nhưng tổng tình cờ khớp | Không đánh dấu run hoàn tất khi độ bao phủ chưa đủ |
-| Hai worker cùng nhập hoặc phân bổ một posting | Một hiệu ứng, tổng phân bổ không vượt amount |
-| Lỗi sau khi ghi posting nhưng trước khi cập nhật projection | Transaction local rollback hoặc khôi phục idempotent theo mô hình |
-| Event cũ đến sau MATCHED | Không bị bỏ qua; kết quả mới có version và dữ kiện thích hợp |
-| Một payment có nhiều case/giai đoạn hợp lệ | Không làm mất posting chỉ vì payment đã có hồ sơ cũ |
-| Job chạy lại cùng exception | Không tạo lặp yêu cầu điều chỉnh hoặc refund |
-| Người có quyền xem cố đóng exception bằng sửa amount | Quyền theo loại lệnh và dữ liệu được thực thi |
+| Same chargeback webhook delivered twice | No two actual postings written for one effect |
+| Webhook and report contain same balance transaction | Two observations link to one normalized posting |
+| Two different posting IDs with same amount | Not auto-merged; both reconciled with evidence |
+| Same finalized posting ID with different currency/amount | Not silently skipped or overwritten; triggers conflict handling |
+| Client edits tenant, account, or payment reference | Data not bound to out-of-scope objects |
+| TEST data injected into LIVE flow | Production obligations and reports untouched |
+| User-supplied file claims a recovery | Does not become authoritative actual merely by valid format |
+| Case-open event contains disputed amount | Not auto-treated as posted principal debit |
+| Hold converts into debit | Same transition not counted twice |
+| Case marked favorable without recovery yet | Pending expectation kept; no fake credit created |
+| Unfavorable case after principal already debited | Not debited again solely from status |
+| Provider already netted refund into debit | Refund not subtracted again from chargeback debit |
+| Both refund and debit genuinely occurred | Both stored; neither deleted to force match |
+| Late refund correction arrives | Correction linked and affected result reopened |
+| Duplicate debit and recovery keep net matched | Gross and identity checks catch anomaly |
+| Fee unrefunded despite principal returned | Fee recovery not auto-invented |
+| Fee in settlement currency differs from principal | Two currencies not summed directly |
+| Recovery FX conversion differs from debit | Historical data preserved; variance classified by source |
+| Import stops mid-pagination while totals happen to match | Run not marked complete with insufficient coverage |
+| Two workers import or allocate one posting concurrently | Single effect; total allocated does not exceed amount |
+| Failure after writing posting before updating projection | Local transaction rolls back or idempotently recovers per model |
+| Stale event arrives after MATCHED | Not ignored; new result versioned with proper facts |
+| One payment has multiple valid cases or stages | Postings not dropped merely because payment had an old case |
+| Job reruns on same exception | No duplicate adjustment or refund requests created |
+| Read-only user tries closing exception by editing amount | Authorization enforced per command type and data |
 
-Để kiểm thử cạnh tranh, đặt điểm đồng bộ để hai luồng cùng tới bước ghi posting hoặc phân bổ. Sau khi kết thúc, kiểm tra dữ liệu đã commit, không chỉ mã HTTP hoặc log.
+To test concurrency, place synchronization points so two threads reach the posting write or allocation step together. Afterward, inspect committed data, not just HTTP codes or logs.
 
-Một chuỗi kiểm thử có thể là:
+A full test sequence might be:
 
 ```text
 capture
-→ refund một phần
-→ mở dispute
+→ partial refund
+→ dispute opened
 → hold
 → principal debit
-→ báo cáo chứa lại debit đó
-→ có kết quả có lợi
-→ recovery đến muộn
-→ fee vẫn còn
-→ webhook cũ được phát lại
+→ report repeats that debit
+→ favorable outcome
+→ late recovery
+→ fee remains
+→ old webhook replayed
 ```
 
-Kết quả phải giải thích được từng thành phần và không tự gộp hold, disputed amount, debit hay refund thành các khoản đồng nghĩa.
+Results must account for each component and never collapse holds, disputed amounts, debits, and refunds into synonyms.
 
-Kiểm thử số học nên bao gồm giá trị lớn, phép cộng có thể tràn, số tiền ròng âm của một kỳ chỉ có recovery và phân bổ làm tròn. Không dùng số thực dấu phẩy động để kiểm tra “gần bằng” thay cho quy tắc đơn vị tiền đã định nghĩa.
+Arithmetic tests should include large values, potential overflows, negative net amounts in recovery-only periods, and rounding allocations. Never use floating-point "approximately equal" checks in place of defined currency-unit rules.
 
-## 15. Đối chiếu cấp case và cấp tài khoản
+## 15. Case-level vs. account-level cross-checking
 
-Đối soát từng case có thể đúng nhưng tổng account vẫn lệch do thiếu posting chưa được gán. Ngược lại, tổng account khớp không chứng minh mọi case được phân bổ đúng: hai case có thể bị hoán đổi cùng số tiền.
+Per-case reconciliation may pass while account totals still drift due to unassigned postings. Conversely, matching account totals do not prove every case was allocated accurately: two cases could be swapped with identical amounts.
 
-Cần hai lớp kiểm tra bổ sung:
+Two complementary checks are required:
 
-1. Theo case/capture: các component, refund giao nhau, expectation và liên kết.
-2. Theo account/tiền tệ/nhóm số dư: tất cả biến động trong kỳ và phần chưa phân bổ.
+1. By case/capture: components, overlapping refunds, expectations, and linkages.
+2. By account/currency/balance bucket: all movements in the period plus unallocated items.
 
-Trong một sổ số dư nhất quán, công thức khái niệm là:
+In a consistent balance ledger, the conceptual formula is:
 
 ```text
 closingBalance =
     openingBalance + sum(allPostedSignedMovements)
 ```
 
-Phải dùng cùng account, currency, nhóm số dư và cut-off. `allPostedSignedMovements` gồm mọi loại biến động thuộc sổ đó, không chỉ chargeback. Payout hoặc chuyển nội bộ đã có trong tập biến động không được cộng/trừ thêm lần nữa từ báo cáo tổng hợp.
+Use the exact same account, currency, balance bucket, and cutoff. `allPostedSignedMovements` covers all movement types in that ledger, not just chargebacks. Payouts or internal transfers already inside the movement set must not be added/subtracted again from summary reports.
 
-Không so net payout trực tiếp với tổng gross chargeback. Cần đi qua các thành phần và báo cáo có cùng ngữ nghĩa.
+Never compare net payout directly against gross chargeback totals. Walk through components and reports sharing identical semantics.
 
-Dấu vết của một reconciliation run nên gồm:
+Traces of a reconciliation run should include:
 
-- Provider account, môi trường, tiền tệ và phạm vi case.
-- Cut-off, phiên bản nguồn, tình trạng đã lấy đủ dữ liệu.
-- Danh sách hoặc tập tham chiếu posting được sử dụng.
-- Phiên bản chính sách kỳ vọng và dữ kiện refund liên quan.
-- Tổng gross từng component, tổng ròng và chênh lệch.
-- Khoản chưa phân bổ, đang chờ hoặc được chấp nhận có lý do.
-- Người hoặc tác vụ tạo, duyệt và giải quyết exception.
+- Provider account, environment, currency, and case scope.
+- Cutoff, source version, and data-completeness status.
+- List or reference set of postings used.
+- Expected policy version and related refund facts.
+- Gross totals per component, net totals, and discrepancies.
+- Unallocated, pending, or reasoned-accepted items.
+- User or task that created, approved, and resolved exceptions.
 
-Log không nên chứa token truy cập, tài liệu tranh chấp nhạy cảm hoặc thông tin cá nhân không cần thiết. Bằng chứng nguồn cần được bảo vệ phù hợp với quyền truy cập và chính sách lưu giữ.
+Logs must not contain access tokens, sensitive dispute documents, or unnecessary personal data. Source evidence must be protected in line with access rights and retention policies.
 
-Cảnh báo hữu ích gồm posting chưa gán kéo dài, cùng source identity có nội dung mâu thuẫn, projection khác tổng actual hoặc case đã kết thúc nhưng kỳ vọng tài chính chưa được giải thích. Cảnh báo không tự cho phép bút toán sửa số hay thao tác chuyển tiền.
+Useful alerts include long-unassigned postings, conflicting payloads for the same source identity, projections diverging from actual totals, or closed cases with unexplained financial expectations. Alerts never grant automatic authority for adjusting entries or money transfers.
 
-## 16. Tự kiểm tra thiết kế
+## 16. Design self-check
 
-Trước khi coi chargeback đã đối soát xong, cần trả lời:
+Before considering a chargeback reconciled, answer:
 
-1. Con số đang so là disputed amount, hold, principal, fee hay số settlement?
-2. Actual posting lấy từ nguồn nào và đã liên kết đúng account, môi trường, payment/capture chưa?
-3. Cùng một biến động xuất hiện qua nhiều nguồn được hợp nhất bằng định danh nào?
-4. Refund đã được provider xét trong debit hay còn cần một correction riêng?
-5. Gross từng component có khớp không, ngoài tổng ròng?
-6. Tiền tệ và dữ kiện chuyển đổi có được giữ riêng, đúng lịch sử không?
-7. Kỳ dữ liệu có đầy đủ và dùng cùng cut-off không?
-8. Kết quả case đang làm thay đổi kỳ vọng hay đã có bằng chứng tiền thật?
-9. Ai được sửa liên kết, chấp nhận chênh lệch hoặc tạo yêu cầu tài chính tiếp theo?
-10. Khi có posting mới hoặc correction đến muộn, kết quả cũ được cập nhật và kiểm toán ra sao?
+1. Is the compared number disputed amount, hold, principal, fee, or settlement amount?
+2. Which source provided the actual posting, and is it bound to the right account, environment, and payment/capture?
+3. Which identifier consolidates the same movement appearing across multiple sources?
+4. Did the provider already account for refunds in the debit, or is a separate correction expected?
+5. Do gross amounts per component match, beyond net totals?
+6. Are currencies and conversion facts stored separately and historically accurately?
+7. Is the data period complete and evaluated at the same cutoff?
+8. Did the case outcome merely update expectations, or does real money evidence exist?
+9. Who may edit links, accept variances, or issue follow-up financial requests?
+10. When new postings or late corrections arrive, how are prior results updated and audited?
 
-Đối soát chargeback đáng tin cậy phải giải thích được số tiền, nguồn và quan hệ của từng biến động. Khi hồ sơ tranh chấp, dòng tiền thực tế và kỳ vọng nghiệp vụ được giữ tách biệt nhưng liên kết chặt chẽ, callback lặp, dữ liệu trễ hoặc phép bù trừ sai sẽ không âm thầm biến thành khoản mất tiền hay quyền hoàn tiền ngoài chính sách.
+Trustworthy chargeback reconciliation must account for the amount, source, and relationships of every movement. When dispute cases, actual cash flows, and business expectations are kept distinct yet tightly linked, duplicate callbacks, delayed data, or flawed netting will not silently turn into lost funds or unauthorized refunds.

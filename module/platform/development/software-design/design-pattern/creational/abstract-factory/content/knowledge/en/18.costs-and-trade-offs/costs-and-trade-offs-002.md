@@ -1,76 +1,76 @@
-# Ước lượng số interface, lớp và factory tăng theo ma trận sản phẩm
+# Estimating How Interfaces, Classes, and Factories Grow with the Product Matrix
 
-## Mục tiêu
+## Objectives
 
-Trong **Abstract Factory** (mẫu thiết kế khởi tạo), mỗi *concrete factory* thường cung cấp một **họ sản phẩm tương thích**; các phương thức của factory trả về *abstract product* thay vì phụ thuộc vào lớp cụ thể. Cách tổ chức này giúp thay cả họ sản phẩm bằng cách đổi factory, nhưng cũng tạo ra chi phí về số kiểu dữ liệu, số lớp triển khai và công bảo trì.
+In **Abstract Factory** (a creational design pattern), each *concrete factory* typically provides a **compatible product family**; the factory's methods return *abstract products* instead of depending on concrete classes. This organization allows swapping an entire product family by changing the factory, yet it also introduces costs in terms of the number of data types, implementation classes, and maintenance effort.
 
-Bài học thuộc chương **Chi phí và đánh đổi**, tập trung vào việc **ước lượng độ lớn cấu trúc Abstract Factory từ ma trận sản phẩm**. Sau bài này, bạn có thể:
+This lesson belongs to the **Costs and Trade-offs** chapter and focuses on **estimating the structural size of Abstract Factory from the product matrix**. After this lesson, you will be able to:
 
-- Phân biệt **loại sản phẩm** (*product type*) và **họ sản phẩm** (*product family*).
-- Lập ma trận loại sản phẩm × họ sản phẩm để đếm số product interface, concrete product và concrete factory.
-- Tính phần tăng thêm khi thêm một loại sản phẩm hoặc một họ mới, từ đó dự đoán chi phí thay đổi.
-- Biết giới hạn của công thức và nhận diện khi có thể tái sử dụng implementation để giảm số lớp.
+- Distinguish between **product type** and **product family**.
+- Build a product types × product families matrix to count product interfaces, concrete products, and concrete factories.
+- Calculate the incremental growth when adding a new product type or a new family, thereby forecasting change costs.
+- Understand the limits of the formula and recognize when implementation reuse can reduce the number of classes.
 
-## 1. Ma trận sản phẩm: hai chiều phải đếm riêng
+## 1. The product matrix: two dimensions to count separately
 
-Giả sử thư viện giao diện hỗ trợ **ba họ**: Light, Dark, High Contrast. Mỗi họ phải có **bốn loại sản phẩm**: Button, Checkbox, TextField và Dialog.
+Suppose a UI library supports **three families**: Light, Dark, and High Contrast. Each family must have **four product types**: Button, Checkbox, TextField, and Dialog.
 
-| Loại sản phẩm ↓ / Họ → | Light | Dark | High Contrast |
+| Product type ↓ / Family → | Light | Dark | High Contrast |
 |---|---|---|---|
 | Button | `LightButton` | `DarkButton` | `HighContrastButton` |
 | Checkbox | `LightCheckbox` | `DarkCheckbox` | `HighContrastCheckbox` |
 | TextField | `LightTextField` | `DarkTextField` | `HighContrastTextField` |
 | Dialog | `LightDialog` | `DarkDialog` | `HighContrastDialog` |
 
-Trong ma trận:
+In the matrix:
 
-- Một **cột** đại diện cho một **họ sản phẩm**. Ví dụ `DarkUiFactory` tạo bốn sản phẩm Dark.
-- Một **hàng** đại diện cho một **loại sản phẩm** mà client cần sử dụng qua interface. Ví dụ `Button` có ba implementation tương ứng ba họ.
-- Một **ô** thường đại diện cho một **concrete product**; ví dụ ô (Dialog, Dark) là `DarkDialog`.
+- A **column** represents a **product family**. For example, `DarkUiFactory` creates the four Dark products.
+- A **row** represents a **product type** that the client uses through an interface. For example, `Button` has three implementations corresponding to the three families.
+- A **cell** typically represents a **concrete product**; for example, the cell (Dialog, Dark) is `DarkDialog`.
 
-Gọi:
+Let:
 
-- \(F\) = số **họ sản phẩm** (*families*), tương đương số concrete factory trong cách triển khai chuẩn.
-- \(P\) = số **loại sản phẩm** (*product types*) mà abstract factory hỗ trợ.
-- \(N\) = số **ô có implementation riêng** trong ma trận.
+- \(F\) = number of **product families**, equivalent to the number of concrete factories in the standard implementation.
+- \(P\) = number of **product types** supported by the abstract factory.
+- \(N\) = number of **cells with separate implementations** in the matrix.
 
-Với ma trận **đầy đủ**, mọi họ đều hỗ trợ mọi loại sản phẩm, nên:
+For a **complete** matrix, every family supports every product type, so:
 
 \[
 N = F \times P
 \]
 
-Ví dụ trên có \(F=3\), \(P=4\) và \(N=3\times4=12\) concrete product.
+The example above has \(F=3\), \(P=4\), and \(N=3\times4=12\) concrete products.
 
-### Giả định đằng sau phép đếm
+### Assumptions behind the count
 
-Công thức chuẩn dưới đây giả định:
+The standard formula below assumes:
 
-1. Có **một abstract factory interface** cho toàn bộ họ sản phẩm.
-2. Mỗi loại sản phẩm có **một product interface** riêng.
-3. Mỗi họ được triển khai bằng **một concrete factory class**.
-4. Mỗi ô ma trận có **một concrete product class** riêng.
-5. Chỉ đếm các kiểu tham gia trực tiếp vào pattern; **chưa** đếm client, dependency injection configuration, helper, adapter, lớp cơ sở, enum, test, tài nguyên tĩnh hoặc mã generated.
+1. There is **one abstract factory interface** for the entire product family set.
+2. Each product type has **one separate product interface**.
+3. Each family is implemented by **one concrete factory class**.
+4. Each matrix cell has **one separate concrete product class**.
+5. Only types directly participating in the pattern are counted; clients, dependency injection configuration, helpers, adapters, base classes, enums, tests, static resources, and generated code are **not** counted yet.
 
-Đây là **mô hình ước lượng cấu trúc chuẩn**, không phải quy tắc bắt buộc của Java hay giới hạn trên tuyệt đối: một concrete factory có thể dùng lại một product class ở nhiều họ, hoặc một sản phẩm có thể cần nhiều lớp nội bộ.
+This is a **standard structural estimation model**, not a mandatory Java rule or an absolute upper bound: one concrete factory may reuse a product class across multiple families, or a single product may require multiple internal classes.
 
-## 2. Công thức đếm interface, lớp và factory
+## 2. Formulas for counting interfaces, classes, and factories
 
-Với ma trận đầy đủ và các giả định trên:
+With a complete matrix and the assumptions above:
 
-| Hạng mục | Công thức | Vì sao? |
+| Item | Formula | Why? |
 |---|---:|---|
-| Abstract factory interface | \(1\) | Một contract chung, ví dụ `UiFactory` |
-| Product interfaces | \(P\) | Một contract cho mỗi loại sản phẩm |
-| **Tổng interface** | **\(I=P+1\)** | \(P\) product interface + một factory interface |
-| Concrete factories | \(F\) | Một factory triển khai mỗi họ |
-| Concrete products | \(F\times P\) | Một lớp triển khai cho mỗi ô của ma trận |
-| **Tổng concrete classes** | **\(C=F+FP=F(P+1)\)** | Factory classes + product classes |
-| **Tổng kiểu tham gia pattern** | **\(T=I+C=(F+1)(P+1)\)** | Tổng interface và concrete class |
+| Abstract factory interface | \(1\) | One shared contract, e.g. `UiFactory` |
+| Product interfaces | \(P\) | One contract per product type |
+| **Total interfaces** | **\(I=P+1\)** | \(P\) product interfaces + one factory interface |
+| Concrete factories | \(F\) | One factory implementing each family |
+| Concrete products | \(F\times P\) | One implementation class per matrix cell |
+| **Total concrete classes** | **\(C=F+FP=F(P+1)\)** | Factory classes + product classes |
+| **Total pattern-participating types** | **\(T=I+C=(F+1)(P+1)\)** | Sum of interfaces and concrete classes |
 
-Lưu ý: “**số factory**” dễ gây nhầm. Bảng này có **1 abstract factory interface** và **\(F\) concrete factory classes**. Nếu đếm mọi *kiểu* factory, sẽ là \(F+1\); **đừng cộng thêm 1 lần nữa** khi tính tổng \(T\).
+Note: "**number of factories**" can easily cause confusion. This table has **1 abstract factory interface** and **\(F\) concrete factory classes**. If you count every factory *type*, it is \(F+1\); **do not add 1 a second time** when computing the total \(T\).
 
-### Tính cụ thể với 3 họ × 4 loại
+### Concrete calculation for 3 families × 4 types
 
 \[
 \begin{aligned}
@@ -81,13 +81,13 @@ T &= 5+3+12 = 20
 \end{aligned}
 \]
 
-Vậy cách triển khai tiêu chuẩn cần **5 interface**, **3 concrete factory** và **12 concrete product class**, tức **20 kiểu** liên quan trực tiếp tới pattern.
+Thus, the standard implementation requires **5 interfaces**, **3 concrete factories**, and **12 concrete product classes**, totaling **20 types** directly involved in the pattern.
 
-Bốn product interface là `Button`, `Checkbox`, `TextField`, `Dialog`. Interface thứ năm là `UiFactory`. Ba concrete factory lần lượt là `LightUiFactory`, `DarkUiFactory` và `HighContrastUiFactory`.
+The four product interfaces are `Button`, `Checkbox`, `TextField`, and `Dialog`. The fifth interface is `UiFactory`. The three concrete factories are `LightUiFactory`, `DarkUiFactory`, and `HighContrastUiFactory`.
 
-### Bảng so sánh quy mô
+### Scale comparison table
 
-| Số họ \(F\) | Số loại \(P\) | Product interface | Abstract factory interface | Concrete factory | Concrete product | Tổng kiểu \(T\) |
+| Families \(F\) | Types \(P\) | Product interfaces | Abstract factory interface | Concrete factories | Concrete products | Total types \(T\) |
 |---:|---:|---:|---:|---:|---:|---:|
 | 2 | 2 | 2 | 1 | 2 | 4 | **9** |
 | 3 | 4 | 4 | 1 | 3 | 12 | **20** |
@@ -95,22 +95,22 @@ Bốn product interface là `Button`, `Checkbox`, `TextField`, `Dialog`. Interfa
 | 5 | 8 | 8 | 1 | 5 | 40 | **54** |
 | 10 | 10 | 10 | 1 | 10 | 100 | **121** |
 
-Ở quy mô lớn, thành phần tăng mạnh nhất là số concrete product \(FP\). Do vậy độ tăng cấu trúc thường được mô tả là **\(O(FP)\)** đối với hai chiều thay đổi đồng thời. Đây là **tích hai chiều**, không phải tăng theo cấp số nhân \(2^F\) hay \(2^P\).
+At large scale, the fastest-growing component is the number of concrete products \(FP\). Therefore, structural growth is often described as **\(O(FP)\)** when both dimensions change simultaneously. This is a **two-dimensional product**, not exponential growth like \(2^F\) or \(2^P\).
 
-Nếu giữ cố định \(P\) và chỉ tăng số họ, số kiểu tăng **tuyến tính theo \(F\)**. Tương tự, khi giữ cố định \(F\), số kiểu tăng tuyến tính theo \(P\).
+If \(P\) is held constant and only the number of families increases, the number of types grows **linearly with \(F\)**. Similarly, when \(F\) is held constant, the number of types grows linearly with \(P\).
 
-## 3. Minh họa bằng một Abstract Factory nhỏ trong Java
+## 3. Illustration with a small Abstract Factory in Java
 
-Xét ma trận **2 họ × 2 loại**:
+Consider a **2 families × 2 types** matrix:
 
-| Loại sản phẩm | Light | Dark |
+| Product type | Light | Dark |
 |---|---|---|
 | Button | `LightButton` | `DarkButton` |
 | Checkbox | `LightCheckbox` | `DarkCheckbox` |
 
-Theo công thức, ta cần **3 interface** (`Button`, `Checkbox`, `UiFactory`), **2 concrete factory** và **4 concrete product**, tổng cộng **9 kiểu của pattern**.
+According to the formula, we need **3 interfaces** (`Button`, `Checkbox`, `UiFactory`), **2 concrete factories**, and **4 concrete products**, for a total of **9 pattern types**.
 
-Đoạn Java 17+ sau minh họa đúng cấu trúc đó (có thêm lớp `Demo` là mã client và **không** tính vào 9 kiểu):
+The following Java 17+ snippet illustrates this exact structure (including a `Demo` class as client code, which is **not** counted among the 9 types):
 
 ```java
 // Abstract products: 2 interfaces
@@ -128,7 +128,7 @@ interface UiFactory {
     Checkbox createCheckbox(boolean checked);
 }
 
-// 4 concrete products = 2 họ × 2 loại
+// 4 concrete products = 2 families × 2 types
 record LightButton(String label) implements Button {
     @Override
     public String render() {
@@ -157,7 +157,7 @@ record DarkCheckbox(boolean checked) implements Checkbox {
     }
 }
 
-// 2 concrete factories = 2 họ
+// 2 concrete factories = 2 families
 final class LightUiFactory implements UiFactory {
     @Override
     public Button createButton(String label) {
@@ -182,7 +182,7 @@ final class DarkUiFactory implements UiFactory {
     }
 }
 
-// Client, không tính trong số kiểu của pattern.
+// Client, not counted in the pattern type count.
 public class Demo {
     static void draw(UiFactory factory) {
         System.out.println(factory.createButton("Save").render());
@@ -196,7 +196,7 @@ public class Demo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Light button: Save
@@ -205,65 +205,65 @@ Dark button: Save
 Dark checkbox: true
 ```
 
-Các phương thức của `UiFactory` trả về product interface (`Button`, `Checkbox`), vì vậy client sử dụng chung phương thức `draw` cho hai họ. Mỗi concrete factory chịu trách nhiệm tạo **đủ hai loại sản phẩm của đúng họ**.
+The methods of `UiFactory` return product interfaces (`Button`, `Checkbox`), so the client shares the same `draw` method across both families. Each concrete factory is responsible for creating **both product types of the right family**.
 
-**Điểm đánh đổi:** để client không phụ thuộc vào Light/Dark, ta định nghĩa nhiều kiểu hơn so với việc viết thẳng `new LightButton(...)`. Chi phí này có ý nghĩa khi hệ thống thực sự cần thay đổi **cả họ sản phẩm** và duy trì sự tương thích giữa chúng.
+**Trade-off:** to keep the client independent of Light/Dark, we define more types than writing `new LightButton(...)` directly. This cost is worthwhile when the system genuinely needs to swap **an entire product family** and maintain compatibility among its members.
 
-## 4. Khi thêm họ sản phẩm và khi thêm loại sản phẩm
+## 4. Adding a product family vs. adding a product type
 
-Hai hướng mở rộng tạo ra **chi phí khác nhau**. Dùng công thức:
+The two extension axes incur **different costs**. Using the formula:
 
 \[
 T(F,P)=(F+1)(P+1)
 \]
 
-### Trường hợp A — Thêm một họ mới
+### Case A — Adding a new family
 
-Giữ nguyên \(P\), tăng từ \(F\) lên \(F+1\):
+Keep \(P\) constant, increase from \(F\) to \(F+1\):
 
 \[
 \begin{aligned}
-\Delta T_{\text{thêm họ}}
+\Delta T_{\text{add family}}
 &=T(F+1,P)-T(F,P)\\
 &=(F+2)(P+1)-(F+1)(P+1)\\
 &=\boxed{P+1}
 \end{aligned}
 \]
 
-Phần việc trực tiếp trong mô hình chuẩn:
+Direct work in the standard model:
 
-- **Thêm 1 concrete factory** để tạo họ mới.
-- **Thêm \(P\) concrete product class**: một implementation cho mỗi loại sản phẩm hiện có.
-- **Không cần sửa abstract factory interface** hay các product interface nếu mọi contract vẫn phù hợp.
+- **Add 1 concrete factory** to create the new family.
+- **Add \(P\) concrete product classes**: one implementation for each existing product type.
+- **No need to modify the abstract factory interface** or the product interfaces if all contracts still fit.
 
-Ví dụ từ **3 họ × 4 loại**, thêm họ Solarized cần **1 SolarizedUiFactory + 4 concrete products**, tăng từ 20 lên **25 kiểu**. Client phụ thuộc `UiFactory` thường không cần đổi logic sử dụng; phần composition root cần biết cách chọn họ mới.
+For example, starting from **3 families × 4 types**, adding the Solarized family requires **1 SolarizedUiFactory + 4 concrete products**, increasing from 20 to **25 types**. Clients depending on `UiFactory` typically do not need to change their usage logic; the composition root needs to know how to select the new family.
 
-### Trường hợp B — Thêm một loại sản phẩm mới
+### Case B — Adding a new product type
 
-Giữ nguyên \(F\), tăng từ \(P\) lên \(P+1\):
+Keep \(F\) constant, increase from \(P\) to \(P+1\):
 
 \[
 \begin{aligned}
-\Delta T_{\text{thêm loại}}
+\Delta T_{\text{add type}}
 &=T(F,P+1)-T(F,P)\\
 &=(F+1)(P+2)-(F+1)(P+1)\\
 &=\boxed{F+1}
 \end{aligned}
 \]
 
-Phần việc trực tiếp:
+Direct work:
 
-- **Thêm 1 product interface** cho loại mới.
-- **Thêm \(F\) concrete product class**, một lớp cho mỗi họ.
-- **Thêm một phương thức tạo sản phẩm vào abstract factory interface**, rồi cập nhật **tất cả \(F\) concrete factory** để triển khai phương thức đó.
+- **Add 1 product interface** for the new type.
+- **Add \(F\) concrete product classes**, one class for each family.
+- **Add a product creation method to the abstract factory interface**, and then update **all \(F\) concrete factories** to implement that method.
 
-Ví dụ từ **3 họ × 4 loại**, thêm `Slider` đòi hỏi `Slider` interface, `LightSlider`, `DarkSlider`, `HighContrastSlider`, cùng `createSlider()` ở `UiFactory` và cả ba concrete factory. Số **kiểu** tăng từ 20 lên **24**, nhưng số **file/lớp phải sửa** có thể lớn hơn con số \(F+1=4\), vì các factory hiện hữu đều cần được cập nhật.
+For example, starting from **3 families × 4 types**, adding `Slider` requires the `Slider` interface, `LightSlider`, `DarkSlider`, `HighContrastSlider`, along with `createSlider()` on `UiFactory` and all three concrete factories. The number of **types** increases from 20 to **24**, yet the number of **files/classes that must be modified** can be larger than \(F+1=4\), because all existing factories must be updated.
 
-> **Phân biệt số kiểu được thêm với số nơi cần chỉnh sửa:** \(\Delta T\) chỉ đếm kiểu **mới**. Nó không đo mọi sửa đổi method, test, cấu hình dependency injection, tài liệu API, ví dụ code hay release tương thích.
+> **Distinguish added types from places that need editing:** \(\Delta T\) only counts **new** types. It does not measure all method edits, tests, dependency injection configurations, API documentation, code examples, or compatibility releases.
 
-### Thêm đồng thời nhiều họ và nhiều loại
+### Adding multiple families and multiple types simultaneously
 
-Nếu thêm \(a\) họ và \(b\) loại sản phẩm:
+If you add \(a\) families and \(b\) product types:
 
 \[
 \begin{aligned}
@@ -273,182 +273,181 @@ Nếu thêm \(a\) họ và \(b\) loại sản phẩm:
 \end{aligned}
 \]
 
-Hạng tử \(ab\) là các **ô giao nhau mới** giữa họ mới và loại sản phẩm mới; không được bỏ sót khi lập kế hoạch.
+The \(ab\) term represents the **new intersecting cells** between the new families and the new product types; do not overlook it during planning.
 
-Ví dụ \(F=3\), \(P=4\), thêm 2 họ và 1 loại:
+For example, with \(F=3\), \(P=4\), adding 2 families and 1 type:
 
 \[
 \Delta T=2(4+1)+1(3+1)+2(1)=16
 \]
 
-Tổng mới là \(20+16=36\), đúng với \(T(5,5)=6\times6=36\).
+The new total is \(20+16=36\), matching \(T(5,5)=6\times6=36\).
 
-## 5. Chi phí thiết kế thực tế lớn hơn số lượng lớp
+## 5. Actual design cost is greater than the class count
 
-Số lớp là **tín hiệu** về độ phức tạp, nhưng không phải thước đo trực tiếp số giờ phát triển. Hai lớp có thể khác nhau rất nhiều về độ khó, mã nguồn và tích hợp.
+Class count is a **signal** of complexity, not a direct measure of development hours. Two classes can differ dramatically in difficulty, source code size, and integration effort.
 
-| Loại chi phí | Liên hệ với ma trận | Điều cần ước lượng thêm |
+| Cost category | Relation to the matrix | Additional things to estimate |
 |---|---|---|
-| Khởi tạo cấu trúc | Thường có \(P+1\) interface, \(F\) factory, \(FP\) concrete product | Công thiết kế contract, đặt tên, tổ chức package |
-| Triển khai sản phẩm | Có tối đa một implementation riêng cho mỗi ô theo mô hình chuẩn | Độ phức tạp hành vi, xử lý trạng thái, phụ thuộc SDK |
-| Mở rộng thêm họ | Thường tăng \(P+1\) kiểu | Tạo đủ sản phẩm, kiểm tra họ sản phẩm nhất quán |
-| Mở rộng thêm loại | Thường tăng \(F+1\) kiểu mới | Sửa interface factory và **mọi concrete factory**, tương thích API |
-| Kiểm thử contract | Cần kiểm tra các loại sản phẩm ở từng họ | Số ca cơ bản tối thiểu tăng theo \(FP\); kiểm thử tương tác có thể nhiều hơn |
-| Bảo trì dài hạn | Càng nhiều ô, càng nhiều nơi có thể phát sinh lỗi | Sửa lỗi đa biến thể, review, tài liệu, quy ước sử dụng |
+| Structural setup | Typically \(P+1\) interfaces, \(F\) factories, \(FP\) concrete products | Contract design, naming, package organization |
+| Product implementation | At most one separate implementation per cell in the standard model | Behavioral complexity, state handling, SDK dependencies |
+| Extending with a family | Typically increases by \(P+1\) types | Implementing all products, verifying family consistency |
+| Extending with a type | Typically increases by \(F+1\) new types | Modifying the factory interface and **every concrete factory**, API compatibility |
+| Contract testing | Must verify product types in each family | Minimum baseline cases grow with \(FP\); interaction tests may be higher |
+| Long-term maintenance | More cells mean more places where bugs can arise | Multi-variant bug fixes, reviews, documentation, usage conventions |
 
-Để ước lượng công việc sát thực tế, có thể chia thành:
-
-\[
-E_{\text{ước lượng}}
-\approx E_{\text{thiết kế interface}}
-+ E_{\text{triển khai các ô}}
-+ E_{\text{triển khai factory}}
-+ E_{\text{kiểm thử}}
-+ E_{\text{tích hợp}}
-\]
-
-Đây là **khung phân rã công việc**, không phải công thức thời gian cố định. Trong dự án thực, công triển khai từng ô có thể rất khác nhau; một button màu khác chỉ cần vài cấu hình, trong khi một dialog phụ thuộc bộ thư viện UI khác có thể tốn nhiều công tích hợp.
-
-### Kiểm thử tăng như thế nào?
-
-Với ma trận đầy đủ, ít nhất nên có những ca kiểm tra rằng **mỗi concrete factory cung cấp đúng product interface và đúng họ sản phẩm** cho từng loại. Số lượt xác minh tối thiểu theo ô là \(F\times P\). Nếu còn cần kiểm thử tương tác giữa các sản phẩm trong một họ (ví dụ Dialog chứa Button và Checkbox), số tình huống có thể tăng nhanh hơn và phụ thuộc vào quan hệ thực tế giữa chúng.
-
-Kiểm thử client với `UiFactory` giả (*fake*) có thể giảm công lặp lại cho logic client; nó **không thay thế** kiểm thử tính tương thích của từng họ trong concrete factory.
-
-## 6. Trường hợp ma trận không đầy đủ hoặc tái sử dụng implementation
-
-Công thức \(FP\) giả định **mỗi ô được triển khai bởi một lớp riêng**. Có ít nhất ba tình huống làm kết quả khác đi.
-
-### A. Hai họ dùng chung cùng một implementation
-
-Nếu `LightCheckbox` và `HighContrastCheckbox` thật sự có cùng hành vi và không mang trạng thái/theme riêng, hai concrete factory có thể trả về **cùng một lớp** `BasicCheckbox` triển khai `Checkbox`.
-
-Khi đó, dù ma trận logic vẫn có đủ \(FP\) **ô chức năng**, số **concrete product class khác nhau** có thể **nhỏ hơn \(FP\)**. Nếu \(U\) là số lớp product implementation phân biệt, phép đếm chính xác hơn là:
+To estimate work realistically, effort can be broken down as:
 
 \[
-T_{\text{thực tế}}=(P+1)+F+U
+E_{\text{estimate}}
+\approx E_{\text{interface design}}
++ E_{\text{cell implementation}}
++ E_{\text{factory implementation}}
++ E_{\text{testing}}
++ E_{\text{integration}}
 \]
 
-với giả định vẫn có một abstract factory interface và \(F\) concrete factory class.
+This is a **work-breakdown framework**, not a fixed time formula. In real projects, the effort to implement each cell can vary widely; a differently colored button might need only a bit of configuration, whereas a dialog depending on a different UI library could require substantial integration work.
 
-**Cẩn thận:** chia sẻ implementation chỉ hợp lý khi nó thực sự đáp ứng contract của từng họ. Không nên dùng lại một lớp có nhãn Light cố định cho họ Dark chỉ để giảm đếm lớp.
+### How does testing grow?
 
-### B. Ma trận khuyết sản phẩm
+For a complete matrix, at a minimum there should be tests verifying that **each concrete factory provides the right product interfaces and the right product family** for each type. The minimum number of per-cell verifications is \(F\times P\). If you also need to test interactions among products within a family (for example, Dialog containing Button and Checkbox), the number of scenarios can grow faster and depends on the actual relationships among them.
 
-Ví dụ một họ Console không có `Dialog`. Khi ấy ma trận không còn \(F\times P\) ô được hỗ trợ. Nếu \(K\) là số ô được hiện thực và mỗi ô tương ứng một lớp, số product class là \(K\), nên:
+Testing the client with a *fake* `UiFactory` can reduce duplication for client logic; it **does not replace** compatibility testing for each family inside the concrete factories.
+
+## 6. Incomplete matrices or implementation reuse
+
+The \(FP\) formula assumes **each cell is implemented by a dedicated class**. At least three situations produce a different result.
+
+### A. Two families share the same implementation
+
+If `LightCheckbox` and `HighContrastCheckbox` truly have identical behavior and carry no separate state/theme, both concrete factories can return **the same class** `BasicCheckbox` implementing `Checkbox`.
+
+In that case, even though the logical matrix still has \(FP\) **functional cells**, the number of **distinct concrete product classes** can be **less than \(FP\)**. If \(U\) is the number of distinct product implementation classes, a more accurate count is:
+
+\[
+T_{\text{actual}}=(P+1)+F+U
+\]
+
+assuming there is still one abstract factory interface and \(F\) concrete factory classes.
+
+**Caution:** sharing an implementation is only valid when it genuinely satisfies each family's contract. Do not reuse a class with a hardcoded Light label for the Dark family merely to reduce the class count.
+
+### B. Matrix with missing products
+
+For example, a Console family has no `Dialog`. Then the matrix no longer has \(F\times P\) supported cells. If \(K\) is the number of implemented cells and each cell corresponds to one class, the number of product classes is \(K\), so:
 
 \[
 T=(P+1)+F+K
 \]
 
-Nhưng cần giải quyết **vấn đề contract**: nếu `UiFactory` vẫn bắt mọi concrete factory cung cấp `createDialog()`, nhà phát triển không nên lặng lẽ trả `null` hay ném `UnsupportedOperationException` để che một ô không tồn tại mà client tưởng được hỗ trợ.
+However, **the contract problem** must be addressed: if `UiFactory` still forces every concrete factory to provide `createDialog()`, developers should not silently return `null` or throw `UnsupportedOperationException` to hide a nonexistent cell that clients expect to be supported.
 
-Những lựa chọn thiết kế cần cân nhắc:
+Design options to consider:
 
-- Chia factory interface thành các **nhóm khả năng** có ý nghĩa, để client chỉ yêu cầu những sản phẩm mà họ đó cam kết cung cấp.
-- Tách họ Console ra một abstraction khác nếu sản phẩm của nó không thuộc cùng bộ hợp đồng.
-- Chỉ dùng kết quả thể hiện tính tùy chọn khi **tính tùy chọn được thiết kế rõ** và mọi client biết xử lý.
+- Split the factory interface into meaningful **capability groups** so clients only request products that the family commits to providing.
+- Separate the Console family into a different abstraction if its products do not belong to the same contract set.
+- Only use an optional-style return when **optionality is explicitly designed** and every client knows how to handle it.
 
-Ma trận thiếu ô có thể là dấu hiệu các họ được gom chung chưa thật sự đồng nhất.
+A matrix with missing cells can be a sign that the grouped families are not truly homogeneous.
 
-### C. Dùng chung phần dựng sản phẩm
+### C. Sharing product construction logic
 
-Thay vì tạo một lớp độc lập dài hàng trăm dòng cho từng ô, có thể tái sử dụng **design token, thành phần cấu hình, delegate, strategy hoặc composition**. Ví dụ `ThemedButton` nhận một `ThemeTokens` bất biến, còn concrete factory truyền cấu hình Light/Dark.
+Instead of creating a standalone class hundreds of lines long for every cell, you can reuse **design tokens, configuration components, delegates, strategies, or composition**. For example, `ThemedButton` takes an immutable `ThemeTokens`, while concrete factories pass in Light/Dark configurations.
 
-Điều này giảm lặp mã nguồn, thậm chí giảm số lớp concrete product, nhưng mở ra đánh đổi mới: tăng phụ thuộc vào cấu hình và nguy cơ kết hợp nhầm token giữa các họ. Cần quyết định dựa trên **mức độ thay đổi hành vi thực tế**, không chỉ nhằm làm số lớp nhỏ hơn.
+This reduces source code duplication and even lowers the number of concrete product classes, yet introduces a new trade-off: increased reliance on configuration and the risk of mixing tokens across families. Decisions should be based on **how much actual behavior varies**, not solely on minimizing class count.
 
-## 7. Đọc ma trận để ra quyết định kiến trúc
+## 7. Reading the matrix to make architectural decisions
 
-Một số dấu hiệu cho thấy Abstract Factory đem lại lợi ích đáng kể:
+Several signs indicate that Abstract Factory delivers substantial value:
 
-- Có **nhiều họ** sản phẩm và client cần thay **trọn bộ** mà không sửa logic sử dụng.
-- Các sản phẩm trong một họ có **ràng buộc tương thích** rõ (giao diện cùng theme, connector cùng nhà cung cấp, driver cùng nền tảng).
-- Các loại sản phẩm tương đối **ổn định**, trong khi **họ mới** thường được thêm vào: thêm họ thường không buộc sửa factory interface.
+- There are **multiple product families** and clients need to swap **the entire suite** without modifying usage logic.
+- Products within a family have clear **compatibility constraints** (same-theme UI, same-vendor connectors, same-platform drivers).
+- Product types are relatively **stable**, while **new families** are frequently added: adding a family usually does not force changes to the factory interface.
 
-Ngược lại, hãy cân nhắc giải pháp đơn giản hơn nếu:
+Conversely, consider a simpler solution if:
 
-- Chỉ có một họ, ít loại sản phẩm và không có nhu cầu thay họ.
-- Sản phẩm hầu như chỉ khác dữ liệu cấu hình, không khác hành vi; một implementation tham số hóa có thể dễ bảo trì hơn.
-- Hệ thống liên tục thêm **loại sản phẩm mới** trong khi có rất nhiều concrete factory: mỗi lần bổ sung đều chạm đến mọi factory.
-- Có quá nhiều ô không hợp lệ hoặc không được hỗ trợ: có thể đang ép các nhóm sản phẩm khác bản chất vào cùng một contract.
+- There is only one family, few product types, and no need to swap families.
+- Products differ almost exclusively in configuration data rather than behavior; a parameterized implementation may be easier to maintain.
+- The system continuously adds **new product types** while having many concrete factories: every addition touches every factory.
+- Too many cells are invalid or unsupported: fundamentally different product groups may have been forced into a single contract.
 
-**Không có ngưỡng cố định** như “trên 20 lớp thì không nên dùng Abstract Factory”. Cần so sánh chi phí tạo cấu trúc với lợi ích thay thế họ sản phẩm, mức cô lập phụ thuộc và chi phí kiểm thử.
+**There is no fixed threshold** such as "above 20 classes, do not use Abstract Factory." You must weigh structural creation cost against the benefits of replacing product families, dependency isolation, and testing cost.
 
-### Minh họa hướng thay đổi
+### Visualizing change directions
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu: F họ, P loại sản phẩm"] --> B{"Thay đổi theo chiều nào?"}
-    B -->|"Thêm một họ"| C["Thêm 1 concrete factory + P concrete products"]
-    B -->|"Thêm một loại"| D["Thêm 1 product interface + F concrete products"]
-    D --> E["Sửa abstract factory và F concrete factories"]
-    C --> G["Kiểm thử họ mới tạo đủ các loại sản phẩm"]
-    E --> H["Kiểm thử contract mới trên tất cả các họ"]
+    A["Start: F families, P product types"] --> B{"Which dimension changes?"}
+    B -->|"Add a family"| C["Add 1 concrete factory + P concrete products"]
+    B -->|"Add a type"| D["Add 1 product interface + F concrete products"]
+    D --> E["Modify abstract factory and F concrete factories"]
+    C --> G["Test that new family creates all product types"]
+    E --> H["Test new contract across all families"]
 ```
 
-Về mặt tổng số **kiểu mới**, thêm họ tốn \(P+1\), thêm loại tốn \(F+1\). Nhưng về **mức ảnh hưởng API**, thêm loại thường khó hơn vì phải sửa contract chung mà mọi concrete factory triển khai; thêm họ chủ yếu là bổ sung implementation nếu interface đang ổn định.
+In terms of total **new types**, adding a family costs \(P+1\) and adding a type costs \(F+1\). However, in terms of **API impact**, adding a type is usually harder because it modifies the shared contract implemented by every concrete factory; adding a family is primarily adding new implementations if the interface is stable.
 
-## 8. Ví dụ ước lượng cho một dự án thực tế
+## 8. Estimation example for a real project
 
-Giả sử ứng dụng báo cáo hỗ trợ ba nhà cung cấp xuất dữ liệu: PDF, HTML và Excel. Mỗi nhà cung cấp/họ phải cung cấp ba loại thành phần tương thích: `ReportWriter`, `ChartRenderer` và `TableRenderer`.
+Suppose a reporting application supports three export providers: PDF, HTML, and Excel. Each provider/family must supply three compatible component types: `ReportWriter`, `ChartRenderer`, and `TableRenderer`.
 
-Dùng ma trận đầy đủ:
+Using a complete matrix:
 
-- \(F=3\) họ.
-- \(P=3\) loại.
-- \(I=4\) interface: một `ExportFactory` và ba product interface.
-- \(C_{\text{factory}}=3\) concrete factory.
-- \(C_{\text{product}}=9\) concrete product.
-- Tổng \(T=4+3+9=\mathbf{16}\) kiểu.
+- \(F=3\) families.
+- \(P=3\) types.
+- \(I=4\) interfaces: one `ExportFactory` and three product interfaces.
+- \(C_{\text{factory}}=3\) concrete factories.
+- \(C_{\text{product}}=9\) concrete products.
+- Total \(T=4+3+9=\mathbf{16}\) types.
 
-Nếu thêm một loại `FooterRenderer`: tổng mới \(T(3,4)=4\times5=20\), tăng **4 kiểu mới**, đồng thời phải sửa `ExportFactory` và cả ba concrete factory.
+If a `FooterRenderer` type is added: the new total is \(T(3,4)=4\times5=20\), adding **4 new types**, while requiring edits to `ExportFactory` and all three concrete factories.
 
-Nếu thêm một họ Markdown thay vào đó: tổng mới \(T(4,3)=5\times4=20\), cũng tăng **4 kiểu**, nhưng thường không cần sửa contract của các factory hiện có.
+If a Markdown family is added instead: the new total is \(T(4,3)=5\times4=20\), also adding **4 types**, yet typically without modifying the contract of existing factories.
 
-**Điểm cần xác minh trước khi áp dụng:** trong ví dụ này “PDF/HTML/Excel” có thực sự là **họ sản phẩm tương thích** không? Nếu mỗi định dạng chỉ cần **một writer duy nhất** và không có nhiều loại sản phẩm phối hợp, một factory đơn giản hoặc một strategy theo định dạng có thể phù hợp hơn. Abstract Factory chỉ đáng dùng khi tổ chức **một họ gồm nhiều sản phẩm liên quan** tạo ra giá trị thiết kế thật.
+**Point to verify before applying:** in this example, are "PDF/HTML/Excel" truly **compatible product families**? If each format only needs **a single writer** and there are not multiple coordinating product types, a simple factory or a format-based strategy may fit better. Abstract Factory is only worthwhile when organizing **a family of multiple related products** creates real design value.
 
-## 9. Bài tập tự tính và checklist
+## 9. Self-calculation exercises and checklist
 
-### Bài tập 1 — Đếm số kiểu
+### Exercise 1 — Counting types
 
-Một hệ thống có **4 họ sản phẩm** và **6 loại sản phẩm**. Giả sử đầy đủ và mỗi ô có một class riêng. Hỏi có bao nhiêu interface, concrete factory, concrete product và tổng kiểu?
+A system has **4 product families** and **6 product types**. Assume the matrix is complete and each cell has a separate class. How many interfaces, concrete factories, concrete products, and total types are there?
 
 <details>
-<summary>Đáp án và cách tính</summary>
+<summary>Answer and calculation</summary>
 
-- \(I=P+1=6+1=7\) interface.
+- \(I=P+1=6+1=7\) interfaces.
 - \(C_{\text{factory}}=F=4\).
 - \(C_{\text{product}}=F P=4\times6=24\).
-- \(T=7+4+24=\mathbf{35}\) kiểu.
+- \(T=7+4+24=\mathbf{35}\) types.
 
 </details>
 
-### Bài tập 2 — Dự báo thay đổi
+### Exercise 2 — Forecasting changes
 
-Từ hệ thống 4 họ × 6 loại ở trên, cần thêm **2 họ** và **1 loại**. Hỏi có bao nhiêu kiểu mới?
+From the 4 families × 6 types system above, **2 families** and **1 type** need to be added. How many new types will there be?
 
 <details>
-<summary>Đáp án và cách tính</summary>
+<summary>Answer and calculation</summary>
 
-Áp dụng \(a=2\), \(b=1\):
+Applying \(a=2\), \(b=1\):
 
 \[
 \Delta T=2(6+1)+1(4+1)+2\times1=14+5+2=\mathbf{21}
 \]
 
-Tổng mới: \(35+21=\mathbf{56}\) kiểu, tương đương \(T(6,7)=7\times8=56\).
+New total: \(35+21=\mathbf{56}\) types, matching \(T(6,7)=7\times8=56\).
 
 </details>
 
-### Checklist khi ước lượng
+### Estimation checklist
 
-1. **Xác định \(F\):** có bao nhiêu họ sản phẩm thực sự cần thay đồng bộ?
-2. **Xác định \(P\):** có bao nhiêu loại sản phẩm được client yêu cầu qua product interface?
-3. **Vẽ ma trận:** ô nào cần implementation riêng, ô nào dùng chung, ô nào không hợp lệ?
-4. **Chọn mô hình đếm:** dùng \(FP\) cho ma trận đầy đủ có lớp riêng từng ô; dùng số lớp product phân biệt \(U\) nếu tái sử dụng.
-5. **Tách thêm mới và chỉnh sửa:** khi thêm loại, tính cả công thay đổi factory interface và mọi concrete factory hiện hữu.
-6. **Ước lượng công kiểm thử/tích hợp:** đặc biệt kiểm tra tính tương thích giữa các sản phẩm của cùng một họ.
-7. **Đánh giá lợi ích:** cấu trúc này có giúp client đổi cả họ sản phẩm một cách rõ ràng, ổn định hay không?
+1. **Identify \(F\):** how many product families actually need to be swapped synchronously?
+2. **Identify \(P\):** how many product types does the client require via product interfaces?
+3. **Draw the matrix:** which cells need separate implementations, which are shared, and which are invalid?
+4. **Pick the counting model:** use \(FP\) for a complete matrix with dedicated classes per cell; use distinct product classes \(U\) when reusing implementations.
+5. **Separate additions from modifications:** when adding a type, include the effort of updating the factory interface and all existing concrete factories.
+6. **Estimate testing/integration effort:** especially verifying compatibility among products in the same family.
+7. **Evaluate benefits:** does this structure let clients swap an entire product family clearly and stably?
 
-**Ghi nhớ:** với \(F\) họ, \(P\) loại sản phẩm, một abstract factory interface và một concrete class cho mỗi ô, mô hình chuẩn có **\(P+1\) interface**, **\(F\) concrete factory**, **\(FP\) concrete product**; tổng **\((F+1)(P+1)\) kiểu**. Phần tăng **\(P+1\)** khi thêm họ và **\(F+1\)** khi thêm loại là cơ sở để dự báo chi phí, còn quyết định thiết kế cuối cùng phải xét cả sự ổn định của interface, mức trùng lặp triển khai và nhu cầu nhất quán của các họ sản phẩm.
-
+**Takeaway:** with \(F\) families, \(P\) product types, one abstract factory interface, and one concrete class per cell, the standard model has **\(P+1\) interfaces**, **\(F\) concrete factories**, and **\(FP\) concrete products**, totaling **\((F+1)(P+1)\) types**. The increments of **\(P+1\)** when adding a family and **\(F+1\)** when adding a type serve as a basis for forecasting cost, while the final design decision must also consider interface stability, implementation duplication, and the consistency requirements of the product families.

@@ -1,26 +1,26 @@
-# Tài nguyên được đặt tên bằng handle, bộ mô tả tệp và định danh
+# Naming Resources with Handles, File Descriptors, and Identifiers
 
-Hệ điều hành quản lý nhiều loại tài nguyên: tệp, thư mục, socket mạng, pipe, tiến trình, luồng, thiết bị và đối tượng đồng bộ. Ứng dụng cần một cách chỉ ra tài nguyên đang muốn sử dụng, yêu cầu thao tác trên tài nguyên đó và báo cho hệ điều hành khi không còn cần nữa.
+Operating systems manage many kinds of resources: files, directories, network sockets, pipes, processes, threads, devices, and synchronization objects. Applications need a way to designate the resource they want to use, request operations on that resource, and tell the operating system when it is no longer needed.
 
-Ba khái niệm thường gặp là **name (tên)**, **identifier (định danh)** và **handle (tay cầm/tham chiếu quản lý)**. Tên giúp tìm tài nguyên trong một namespace; định danh dùng để phân biệt hoặc tra cứu một đối tượng; handle là giá trị mà tiến trình giữ để tham chiếu tới một tài nguyên đã được hệ điều hành mở hoặc cấp quyền sử dụng. Trên Unix/Linux, file descriptor là một loại handle; trên Windows, ứng dụng thường làm việc với kiểu `HANDLE`.
+Three common concepts are **name**, **identifier**, and **handle**. A name helps locate a resource within a namespace; an identifier distinguishes or looks up an object; a handle is a value held by a process to reference a resource already opened or authorized by the operating system. On Unix/Linux, a file descriptor is a type of handle; on Windows, applications commonly work with the `HANDLE` type.
 
-Các khái niệm này liên quan nhưng không đồng nghĩa. Một đường dẫn như `/var/log/app.log` là tên được phân giải qua hệ thống tệp. PID `4200` là định danh tiến trình tại một thời điểm. File descriptor `3` là một mục trong bảng descriptor của tiến trình hiện tại, trỏ tới một đối tượng kernel đang mở. Hiểu đúng sự khác biệt giúp tránh lỗi dùng nhầm tài nguyên, rò rỉ handle, lỗi đồng bộ và lỗ hổng bảo mật.
+These concepts are related but not synonymous. A path like `/var/log/app.log` is a name resolved through the file system. PID `4200` is a process identifier at a point in time. File descriptor `3` is an entry in the current process's descriptor table pointing to an open kernel object. Understanding the differences helps prevent using the wrong resource, handle leaks, synchronization bugs, and security vulnerabilities.
 
-## 1. Name, identifier và handle khác nhau thế nào?
+## 1. How Do Name, Identifier, and Handle Differ?
 
-| Khái niệm | Mục đích | Ví dụ | Đặc điểm |
+| Concept | Purpose | Examples | Characteristics |
 | --- | --- | --- | --- |
-| Name (tên) | Tìm tài nguyên thông qua namespace hoặc quy tắc phân giải | `/home/mai/report.txt`, tên pipe `\\.\pipe\orders` | Có thể đổi tên, có alias hoặc phụ thuộc namespace hiện tại. |
-| Identifier (định danh) | Nhận diện hoặc tra cứu một đối tượng | PID, UID, GID, inode number, socket port | Thường là số hoặc chuỗi; không nhất thiết giữ tài nguyên sống hay cấp quyền thao tác. |
-| Handle | Tham chiếu tới tài nguyên đã được mở/cấp cho tiến trình | POSIX file descriptor `3`, Windows `HANDLE` | Được hệ điều hành quản lý; thường có vòng đời và quyền truy cập gắn với nó. |
+| Name | Locate a resource through a namespace or resolution rules | `/home/mai/report.txt`, pipe name `\\.\pipe\orders` | Can be renamed, aliased, or dependent on the current namespace. |
+| Identifier | Identify or look up an object | PID, UID, GID, inode number, socket port | Usually a number or string; does not necessarily keep the resource alive or grant operation rights. |
+| Handle | Reference a resource opened/granted to a process | POSIX file descriptor `3`, Windows `HANDLE` | Managed by the OS; typically has a lifetime and access permissions attached to it. |
 
-Ví dụ với một tệp:
+Example with a file:
 
-1. Ứng dụng gọi `open("/data/report.txt", ...)` bằng tên đường dẫn.
-2. Kernel phân giải tên qua các thư mục và tìm đối tượng tệp.
-3. Kernel kiểm tra quyền, tạo hoặc tham chiếu trạng thái mở và trả về file descriptor.
-4. Ứng dụng dùng descriptor đó với `read()`, `write()` hoặc `fstat()` mà không cần phân giải lại đường dẫn ở mỗi thao tác.
-5. Khi hoàn tất, ứng dụng gọi `close()` để giải phóng descriptor.
+1. The application calls `open("/data/report.txt", ...)` using a pathname.
+2. The kernel resolves the name across directories and finds the file object.
+3. The kernel checks permissions, creates or references open state, and returns a file descriptor.
+4. The application uses that descriptor with `read()`, `write()`, or `fstat()` without re-resolving the path on each operation.
+5. When finished, the application calls `close()` to release the descriptor.
 
 ```mermaid
 flowchart LR
@@ -31,70 +31,70 @@ flowchart LR
     H --> A[read / write / ioctl / close]
 ```
 
-Tên thường được dùng lúc mở tài nguyên; handle được dùng trong suốt thời gian thao tác. Tài nguyên có thể tiếp tục được tham chiếu bằng handle ngay cả khi tên ban đầu thay đổi hoặc bị xóa, tùy semantics của hệ điều hành.
+Names are typically used when opening a resource; handles are used throughout subsequent operations. Depending on OS semantics, a resource can continue to be referenced by its handle even if the original name changes or is deleted.
 
-## 2. Namespace và phân giải tên
+## 2. Namespaces and Name Resolution
 
-**Namespace** là phạm vi trong đó tên được diễn giải. Một đường dẫn tệp không tự chứa toàn bộ danh tính của đối tượng; kernel phải phân giải từng thành phần dựa trên namespace và thư mục hiện hành hoặc thư mục gốc của tiến trình.
+A **namespace** is the scope within which a name is interpreted. A file path does not carry the full identity of an object on its own; the kernel must resolve each component relative to the process's namespace and current working directory or root directory.
 
-Với đường dẫn POSIX:
+For POSIX paths:
 
-- Đường dẫn tuyệt đối bắt đầu bằng `/` và được phân giải từ root directory của tiến trình.
-- Đường dẫn tương đối được phân giải từ current working directory hoặc một directory file descriptor khi dùng API như `openat()`.
-- Mỗi thành phần thư mục được tra cứu qua directory entry.
-- Symbolic link có thể chuyển việc phân giải sang một đường dẫn khác.
+- Absolute paths start with `/` and are resolved from the process's root directory.
+- Relative paths are resolved from the current working directory or a directory file descriptor when using APIs like `openat()`.
+- Each directory component is looked up via a directory entry.
+- Symbolic links can redirect resolution to another path.
 
-Hai đường dẫn khác nhau có thể dẫn tới cùng một đối tượng, ví dụ qua hard link hoặc symbolic link. Một đường dẫn cũng có thể trỏ tới đối tượng khác sau khi file bị thay thế hoặc tên được đổi.
+Two different paths can lead to the same object, for instance through hard links or symbolic links. One path can also point to a different object after a file is replaced or renamed.
 
-Trong Linux, mount namespace có thể làm cùng một đường dẫn hiển thị các cây hệ thống tệp khác nhau cho các tiến trình khác nhau. Container thường dùng namespace để cô lập góc nhìn về filesystem, PID, network và các tài nguyên khác. Vì vậy, tên đường dẫn chỉ có ý nghĩa trong namespace mà tiến trình đang sử dụng.
+On Linux, mount namespaces can cause the same path to display different filesystem trees to different processes. Containers commonly use namespaces to isolate views of the filesystem, PIDs, network, and other resources. Therefore, a pathname only has meaning within the namespace a process is using.
 
-## 3. Định danh không phải handle
+## 3. Identifiers Are Not Handles
 
-Identifier giúp gọi tên một đối tượng, nhưng thường không giữ tham chiếu sống tới đối tượng đó và không tự cấp quyền thao tác.
+An identifier names an object, yet typically does not hold a live reference to that object and does not by itself grant permission to act on it.
 
-Ví dụ:
+Examples:
 
-- **PID:** định danh tiến trình trong một PID namespace. PID có thể được tái sử dụng sau khi tiến trình kết thúc.
-- **UID/GID:** định danh user và group dùng trong kiểm tra quyền; chúng không phải handle tới phiên đăng nhập hay đối tượng user đang hoạt động.
-- **Inode number:** định danh inode trong phạm vi filesystem; số inode có thể được tái sử dụng sau khi đối tượng cũ bị giải phóng.
-- **Port number:** một thành phần của địa chỉ endpoint mạng; chỉ biết port không đồng nghĩa có quyền truy cập socket đang lắng nghe.
-- **File descriptor:** khác với các identifier trên, nó là một handle cục bộ trong bảng descriptor của tiến trình.
+- **PID:** process identifier within a PID namespace. A PID can be reused after the process terminates.
+- **UID/GID:** user and group identifiers used in permission checks; they are not handles to a login session or active user object.
+- **Inode number:** inode identifier within a filesystem's scope; inode numbers can be reused after an old object is freed.
+- **Port number:** a component of a network endpoint address; knowing a port does not grant permission to access a listening socket.
+- **File descriptor:** unlike the identifiers above, it is a local handle in the process's descriptor table.
 
-### Rủi ro identifier bị tái sử dụng
+### Risk of Identifier Reuse
 
-Giả sử một chương trình lưu PID `4200` để gửi tín hiệu sau vài phút. Tiến trình có PID 4200 có thể đã kết thúc; hệ điều hành có thể cấp lại PID đó cho tiến trình khác. Nếu chương trình chỉ dựa vào số PID cũ, nó có thể tác động nhầm tiến trình mới.
+Suppose a program stores PID `4200` to send it a signal several minutes later. The process with PID 4200 may have exited; the operating system may have reassigned that PID to a different process. If the program relies solely on the old PID number, it could act on the wrong process.
 
-Đây là lỗi **identifier reuse**. Cách xử lý là dùng một cơ chế tham chiếu có vòng đời ổn định hơn nếu hệ điều hành cung cấp, hoặc xác minh danh tính và trạng thái tại thời điểm thao tác.
+This is an **identifier reuse** bug. The remedy is to use a reference mechanism with a more stable lifetime if the OS provides one, or verify identity and state at the moment of the operation.
 
-Trên Linux hiện đại, `pidfd_open()` có thể mở một file descriptor tham chiếu tới một tiến trình cụ thể. PIDFD không biến PID thành giá trị không bao giờ đổi; nó cung cấp handle tới đối tượng tiến trình để tránh nhầm lẫn do PID được tái sử dụng trong các thao tác tiếp theo. Có thể dùng `poll()` để theo dõi tiến trình kết thúc và API phù hợp như `pidfd_send_signal()` để gửi tín hiệu qua handle.
+On modern Linux, `pidfd_open()` can open a file descriptor referencing a specific process. A PIDFD does not make a PID immutable forever; it provides a handle to the process object to avoid confusion from PID reuse in subsequent operations. You can use `poll()` to watch for process exit and matching APIs like `pidfd_send_signal()` to send signals via the handle.
 
-## 4. File descriptor trên Unix/Linux
+## 4. File Descriptors on Unix/Linux
 
-**File descriptor (FD)** là một số nguyên không âm do kernel cấp cho tiến trình khi mở tệp hoặc tạo một số loại đối tượng I/O. Tiến trình dùng số đó trong các system call như `read()`, `write()`, `fstat()`, `fcntl()` và `close()`.
+A **file descriptor (FD)** is a non-negative integer assigned by the kernel to a process when opening a file or creating certain I/O objects. The process passes that number in system calls like `read()`, `write()`, `fstat()`, `fcntl()`, and `close()`.
 
-Ba descriptor chuẩn thường có sẵn khi chương trình bắt đầu:
+Three standard descriptors are normally present when a program starts:
 
-| FD | Tên quy ước | Mục đích thường dùng |
+| FD | Conventional name | Common purpose |
 | ---: | --- | --- |
-| `0` | Standard input (`stdin`) | Nhận dữ liệu đầu vào. |
-| `1` | Standard output (`stdout`) | Ghi kết quả thông thường. |
-| `2` | Standard error (`stderr`) | Ghi thông báo lỗi/chẩn đoán. |
+| `0` | Standard input (`stdin`) | Reads input data. |
+| `1` | Standard output (`stdout`) | Writes standard output. |
+| `2` | Standard error (`stderr`) | Writes error/diagnostic messages. |
 
-Các descriptor mới thường được cấp từ số nhỏ nhất đang còn trống trong bảng của tiến trình. Vì vậy, FD `3` không có ý nghĩa toàn cục; FD `3` của process A và FD `3` của process B có thể trỏ tới hai tài nguyên hoàn toàn khác nhau.
+New descriptors are typically allocated from the lowest unused number in the process's table. Consequently, FD `3` has no global meaning; FD `3` in process A and FD `3` in process B can refer to two completely different resources.
 
-File descriptor cũng không chỉ đại diện cho tệp thông thường. Trên Unix/Linux, FD có thể tham chiếu:
+File descriptors also do not represent regular files alone. On Unix/Linux, an FD can refer to:
 
-- Regular file hoặc directory.
-- Pipe hoặc FIFO.
-- TCP/UDP socket.
-- Terminal hoặc thiết bị.
-- Eventfd, timerfd, signalfd, epoll instance và các đối tượng kernel khác.
+- A regular file or directory.
+- A pipe or FIFO.
+- A TCP/UDP socket.
+- A terminal or device.
+- An eventfd, timerfd, signalfd, epoll instance, or other kernel objects.
 
-Đây là một phần của triết lý Unix: nhiều loại tài nguyên có thể được thao tác qua giao diện I/O dựa trên descriptor, dù từng loại vẫn có system call hoặc ioctl riêng.
+This is part of the Unix philosophy: many resource types can be operated on through a descriptor-based I/O interface, even though each type still has its own specific system calls or ioctls.
 
-## 5. Ba lớp đối tượng phía sau file descriptor
+## 5. Three Object Layers Behind a File Descriptor
 
-Để hiểu chính xác FD, cần phân biệt descriptor trong tiến trình, open file description trong kernel và đối tượng hệ thống tệp.
+To understand FDs accurately, distinguish the descriptor in the process, the open file description in the kernel, and the underlying filesystem object.
 
 ```mermaid
 flowchart TD
@@ -109,31 +109,31 @@ flowchart TD
     OFD --> OBJ[Underlying kernel object / inode]
 ```
 
-### File descriptor table
+### File Descriptor Table
 
-Mỗi tiến trình có một bảng descriptor về mặt logic. Bảng ánh xạ số FD sang entry kernel tương ứng. Entry có các descriptor flags, ví dụ `FD_CLOEXEC`.
+Each process logically has a descriptor table. The table maps FD numbers to corresponding kernel entries. Each entry carries descriptor flags, such as `FD_CLOEXEC`.
 
-Các thread trong cùng tiến trình thông thường chia sẻ bảng FD. Trong Linux, các thread tạo theo mô hình chia sẻ file table có thể cùng nhìn thấy thao tác mở/đóng descriptor của nhau. Vì vậy, thao tác `close()` ở một thread có thể ảnh hưởng thread khác đang dùng cùng số FD nếu chương trình không đồng bộ.
+Threads within the same process normally share the FD table. On Linux, threads created under the shared-file-table model all observe each other's descriptor open and close operations. Therefore, a `close()` in one thread can affect another thread using the same FD number if the program is not synchronized.
 
-### Open file description
+### Open File Description
 
-Khi `open()` thành công, kernel tạo một **open file description** (trên Linux gắn với đối tượng `struct file`) hoặc tham chiếu tới trạng thái mở tương ứng. Nó lưu trạng thái dùng chung cho lần mở, chẳng hạn:
+When `open()` succeeds, the kernel creates an **open file description** (tied to `struct file` on Linux) or references the corresponding open state. It holds shared state for that open instance, such as:
 
-- File offset hiện tại.
-- File status flags như `O_APPEND` hoặc `O_NONBLOCK`.
-- Tham chiếu tới đối tượng file/socket/pipe cụ thể.
+- Current file offset.
+- File status flags such as `O_APPEND` or `O_NONBLOCK`.
+- Reference to the specific file/socket/pipe object.
 
-Nhiều FD có thể trỏ tới cùng một open file description, ví dụ sau `dup()` hoặc `fork()`.
+Multiple FDs can point to the same open file description, for instance after `dup()` or `fork()`.
 
-### Đối tượng nền tảng
+### Underlying Object
 
-Với regular file, open file description tham chiếu tới đối tượng trong filesystem, thường được biểu diễn qua inode và các cấu trúc kernel liên quan. Với socket hoặc pipe, đối tượng nền tảng có cấu trúc và trạng thái khác. Không phải mọi FD đều có inode thông thường.
+For regular files, the open file description refers to a filesystem object, typically represented via an inode and related kernel structures. For sockets or pipes, the underlying object has different structures and state. Not every FD has a regular inode.
 
-## 6. File name, directory entry và inode
+## 6. File Names, Directory Entries, and Inodes
 
-Trong filesystem kiểu Unix, tên tệp nằm trong directory entry. Directory entry liên kết tên trong thư mục với inode hoặc đối tượng tương ứng. Inode chứa metadata như loại tệp, owner, mode, kích thước và các tham chiếu tới dữ liệu.
+In Unix-style filesystems, filenames live in directory entries. A directory entry links a name in a directory to an inode or equivalent object. The inode stores metadata such as file type, owner, mode, size, and pointers to data.
 
-Một inode có thể có nhiều hard link, tức nhiều tên directory entry cùng tham chiếu một inode. Vì vậy, tên không phải danh tính duy nhất của nội dung tệp.
+An inode can have multiple hard links—meaning multiple directory entry names referencing the same inode. Thus, a filename is not the unique identity of file contents.
 
 ```mermaid
 flowchart LR
@@ -142,17 +142,17 @@ flowchart LR
     I --> DATA[File data blocks]
 ```
 
-Hai tên trong ví dụ có thể là hai hard link tới cùng một inode. Sửa nội dung qua một tên sẽ thay đổi dữ liệu nhìn thấy qua tên còn lại. Xóa một tên bằng `unlink()` chỉ loại bỏ directory entry đó; inode và dữ liệu chỉ được giải phóng khi không còn hard link và không còn tham chiếu mở cần giữ đối tượng.
+The two names in the example may be two hard links to the same inode. Editing contents through one name changes the data visible through the other name. Removing one name with `unlink()` only deletes that directory entry; the inode and its data are only freed when no hard links remain and no open references still hold the object.
 
-### FD tiếp tục dùng được sau rename hoặc unlink
+### FDs Remain Usable After Rename or Unlink
 
-Trên POSIX, nếu một tiến trình đã mở tệp rồi tên tệp bị đổi hoặc bị unlink, FD đang mở vẫn tham chiếu tới đối tượng đã mở. Tiến trình có thể tiếp tục đọc/ghi qua FD theo quyền và trạng thái mở còn hiệu lực, dù không còn đường dẫn ban đầu để mở lại.
+On POSIX, if a process has opened a file and the filename is later renamed or unlinked, the open FD still references the opened object. The process can continue reading/writing through the FD according to its active permissions and open state, even though the original path can no longer be reopened.
 
-Điều này rất hữu ích cho log rotation: daemon có thể tiếp tục ghi vào inode cũ qua FD đã mở cho tới khi đóng nó, trong khi tên log được tạo lại để các lần mở sau nhận inode mới. Công cụ quản trị thường cần yêu cầu tiến trình reopen log nếu muốn chuyển sang tệp mới.
+This is very useful for log rotation: a daemon can continue writing to the old inode through its open FD until closing it, while the log path is recreated so subsequent opens receive a new inode. Administrative tools often need to signal the process to reopen its logs to switch to the new file.
 
-## 7. Mở và sử dụng file descriptor
+## 7. Opening and Using a File Descriptor
 
-Ví dụ C tối giản:
+Minimal C example:
 
 ```c
 #include <fcntl.h>
@@ -175,7 +175,7 @@ int main(void)
         return 1;
     }
 
-    /* Xử lý n byte dữ liệu đã đọc. */
+    /* Process the n bytes read. */
     (void)n;
 
     if (close(fd) == -1) {
@@ -186,77 +186,77 @@ int main(void)
 }
 ```
 
-Các system call chính:
+Key system calls:
 
-- `open()` hoặc `openat()` phân giải tên và tạo FD.
-- `read()` đọc dữ liệu từ tài nguyên được FD tham chiếu.
-- `write()` ghi dữ liệu.
-- `lseek()` thay đổi file offset của open file description nếu tài nguyên hỗ trợ seek.
-- `fstat()` lấy metadata của đối tượng đang mở mà không cần phân giải lại pathname.
-- `fcntl()` đọc hoặc thay đổi một số descriptor/status flags và thực hiện thao tác quản lý FD.
-- `close()` đóng descriptor trong bảng của tiến trình.
+- `open()` or `openat()` resolves a name and creates an FD.
+- `read()` reads data from the resource referenced by the FD.
+- `write()` writes data.
+- `lseek()` changes the file offset of the open file description if the resource supports seeking.
+- `fstat()` retrieves metadata of the open object without re-resolving the pathname.
+- `fcntl()` gets or sets certain descriptor/status flags and performs FD management operations.
+- `close()` closes the descriptor in the process's table.
 
-Trong chương trình thực tế, `read()` và `write()` có thể xử lý ít byte hơn số yêu cầu, bị gián đoạn bởi signal (`EINTR`) hoặc trả lỗi. Ứng dụng cần vòng lặp đọc/ghi phù hợp thay vì giả định một lần gọi luôn hoàn tất toàn bộ dữ liệu.
+In real programs, `read()` and `write()` can transfer fewer bytes than requested, be interrupted by a signal (`EINTR`), or return an error. Applications need proper read/write loops rather than assuming a single call always completes all data.
 
-## 8. Descriptor flags và file status flags
+## 8. Descriptor Flags and File Status Flags
 
-POSIX phân biệt **file descriptor flags** với **file status flags**.
+POSIX distinguishes **file descriptor flags** from **file status flags**.
 
-| Loại | Ví dụ | Gắn với |
+| Type | Examples | Attached to |
 | --- | --- | --- |
-| Descriptor flag | `FD_CLOEXEC` | Một mục FD cụ thể trong bảng descriptor. |
-| File status flag | `O_APPEND`, `O_NONBLOCK` | Open file description được các FD có thể chia sẻ. |
+| Descriptor flag | `FD_CLOEXEC` | A specific FD entry in the descriptor table. |
+| File status flag | `O_APPEND`, `O_NONBLOCK` | The open file description that multiple FDs may share. |
 
-`fcntl(fd, F_GETFD)` và `fcntl(fd, F_SETFD, ...)` làm việc với descriptor flags. `fcntl(fd, F_GETFL)` và `fcntl(fd, F_SETFL, ...)` làm việc với file status flags.
+`fcntl(fd, F_GETFD)` and `fcntl(fd, F_SETFD, ...)` operate on descriptor flags. `fcntl(fd, F_GETFL)` and `fcntl(fd, F_SETFL, ...)` operate on file status flags.
 
-Nếu hai FD được tạo bằng `dup()` và trỏ tới cùng open file description, thay đổi status flag dùng chung có thể được quan sát qua cả hai FD. Nhưng `FD_CLOEXEC` là thuộc tính riêng của từng descriptor.
+If two FDs are created with `dup()` and point to the same open file description, changing a shared status flag is visible through both FDs. However, `FD_CLOEXEC` is a per-descriptor property.
 
-### Close-on-exec
+### Close-on-Exec
 
-Khi tiến trình gọi `exec()`, chương trình mới thay thế image của tiến trình. Theo mặc định, các FD đang mở được giữ lại qua exec, trừ những FD có `FD_CLOEXEC`.
+When a process calls `exec()`, the new program replaces the process image. By default, open FDs are preserved across exec, except those marked with `FD_CLOEXEC`.
 
-Nếu ứng dụng quên đóng FD không cần thiết trước exec, tiến trình con có thể vô tình giữ file, socket hoặc pipe mở. Điều này gây rò rỉ tài nguyên, làm pipe không nhận EOF hoặc khiến socket không đóng khi ứng dụng mong đợi.
+If an application forgets to close unnecessary FDs before exec, the child process can inadvertently keep files, sockets, or pipes open. This leaks resources, prevents pipes from receiving EOF, or keeps sockets open longer than expected.
 
-Có thể đặt close-on-exec khi mở:
+Close-on-exec can be set at open time:
 
 ```c
 int fd = open("secret.txt", O_RDONLY | O_CLOEXEC);
 ```
 
-Đặt `O_CLOEXEC` ngay trong `open()` thường an toàn hơn mở trước rồi mới gọi `fcntl()` để đặt `FD_CLOEXEC`, đặc biệt trong chương trình đa luồng có thể đồng thời tạo tiến trình con. Cờ được đặt nguyên tử cùng thao tác mở nên giảm cửa sổ race.
+Setting `O_CLOEXEC` directly in `open()` is generally safer than opening first and calling `fcntl()` afterward to set `FD_CLOEXEC`, especially in multithreaded programs that may spawn child processes concurrently. The flag is applied atomically with the open operation, narrowing the race window.
 
-Các API tạo FD khác có biến thể close-on-exec, ví dụ `pipe2(O_CLOEXEC)`, `socket(..., SOCK_CLOEXEC)` và `accept4(..., SOCK_CLOEXEC)` trên Linux.
+Other FD-creating APIs offer close-on-exec variants, such as `pipe2(O_CLOEXEC)`, `socket(..., SOCK_CLOEXEC)`, and `accept4(..., SOCK_CLOEXEC)` on Linux.
 
-## 9. dup và chia sẻ trạng thái mở
+## 9. dup and Sharing Open State
 
-`dup(oldfd)` tạo một descriptor mới tham chiếu cùng open file description với descriptor cũ. Hai FD có số khác nhau nhưng chia sẻ file offset và file status flags.
+`dup(oldfd)` creates a new descriptor referring to the same open file description as the old descriptor. The two FDs have different numbers yet share the file offset and file status flags.
 
 ```c
 int fd1 = open("data.bin", O_RDONLY);
 int fd2 = dup(fd1);
 ```
 
-Nếu `read(fd1, buffer, 10)` đọc 10 byte, một lần `read(fd2, ...)` tiếp theo thường bắt đầu từ offset mới sau 10 byte, vì hai FD dùng chung open file description.
+If `read(fd1, buffer, 10)` reads 10 bytes, a subsequent `read(fd2, ...)` typically starts at the new offset after those 10 bytes because both FDs share the open file description.
 
-Ngược lại, hai lần gọi `open()` độc lập cho cùng pathname thường tạo hai open file description riêng, mỗi lần có file offset riêng, dù chúng tham chiếu cùng inode.
+Conversely, two independent `open()` calls on the same pathname normally create two separate open file descriptions, each with its own file offset, even though they reference the same inode.
 
-### dup2 và chuyển hướng I/O
+### dup2 and I/O Redirection
 
-`dup2(oldfd, newfd)` làm cho `newfd` tham chiếu cùng open file description với `oldfd`. Nếu `newfd` đang mở, nó được đóng trong thao tác thay thế theo semantics của `dup2()`. Việc thay thế được thực hiện nguyên tử đối với thao tác dup2, tránh khoảng trống giữa close và dup trong trường hợp nhiều thread hoặc signal handler.
+`dup2(oldfd, newfd)` makes `newfd` refer to the same open file description as `oldfd`. If `newfd` is currently open, it is closed as part of the replacement per `dup2()` semantics. The replacement is performed atomically with respect to `dup2`, avoiding a gap between close and dup in the presence of multiple threads or signal handlers.
 
-Shell dùng ý tưởng này để chuyển hướng output:
+Shells use this idea for output redirection:
 
 ```text
 command > output.txt
 ```
 
-Ở mức khái niệm, shell mở `output.txt`, sắp xếp descriptor để FD 1 trỏ tới file mới, rồi thực thi chương trình. Chương trình ghi vào standard output nhưng dữ liệu đi tới tệp.
+Conceptually, the shell opens `output.txt`, arranges descriptors so FD 1 points to the new file, and executes the program. The program writes to standard output, yet the bytes go to the file.
 
-Không nên tự mô phỏng `dup2()` bằng `close(newfd); dup(oldfd);` trong chương trình đa luồng vì một FD khác có thể được cấp vào khoảng giữa hai thao tác.
+Never emulate `dup2()` using `close(newfd); dup(oldfd);` in multithreaded programs because another FD could be allocated into that slot between the two calls.
 
-## 10. fork, exec và vòng đời descriptor
+## 10. fork, exec, and Descriptor Lifetimes
 
-Khi `fork()` tạo tiến trình con, child nhận các descriptor tương ứng với descriptor của parent. Các descriptor trong hai tiến trình tham chiếu cùng open file descriptions; do đó file offset và một số trạng thái mở được chia sẻ.
+When `fork()` creates a child process, the child receives descriptors matching the parent's descriptors. Descriptors in both processes refer to the same open file descriptions; consequently, file offsets and certain open state are shared.
 
 ```mermaid
 flowchart TD
@@ -266,52 +266,52 @@ flowchart TD
     O --> F[Underlying file]
 ```
 
-Sau `fork()`:
+After `fork()`:
 
-- Parent và child có descriptor table riêng về mặt tiến trình.
-- Các entry tương ứng giữ tham chiếu tới cùng open file description.
-- `read()` ở parent có thể làm thay đổi offset mà child quan sát qua FD tương ứng, và ngược lại.
-- `close()` ở một tiến trình chỉ đóng descriptor của tiến trình đó; open file description còn tồn tại khi vẫn có tham chiếu khác.
+- Parent and child have separate per-process descriptor tables.
+- Corresponding entries hold references to the same open file descriptions.
+- A `read()` in the parent can advance the offset observed by the child through its corresponding FD, and vice versa.
+- A `close()` in one process only closes that process's descriptor; the open file description stays alive while other references remain.
 
-Sau `exec()`:
+After `exec()`:
 
-- Image chương trình được thay thế.
-- FD không có `FD_CLOEXEC` vẫn được giữ lại.
-- FD có close-on-exec được đóng tự động.
+- The program image is replaced.
+- FDs without `FD_CLOEXEC` remain open.
+- FDs with close-on-exec are closed automatically.
 
-Mô hình này hỗ trợ shell pipeline và chương trình cha tạo worker, nhưng cần đóng các đầu pipe không dùng ở cả parent và child. Nếu một tiến trình giữ thừa đầu ghi pipe, đầu đọc có thể không nhận EOF dù writer thực sự đã hoàn tất.
+This model powers shell pipelines and worker-spawning parents, but requires closing unused pipe ends in both parent and child. If one process keeps an extra write-end open, the reader may never receive EOF even after the real writer finishes.
 
-## 11. File descriptor và C stdio FILE*
+## 11. File Descriptors vs. C stdio FILE*
 
-Trong C, `FILE *` là đối tượng stream của thư viện chuẩn, thường có buffer ở user space. File descriptor là số nguyên do kernel quản lý.
+In C, `FILE *` is a standard library stream object, usually with a user-space buffer. A file descriptor is an integer managed by the kernel.
 
-| Khái niệm | Ví dụ | Lớp quản lý |
+| Concept | Example | Managing layer |
 | --- | --- | --- |
-| File descriptor | `int fd = open(...)` | Kernel interface qua system call. |
-| C stream | `FILE *fp = fopen(...)` | C standard library, thường bọc một FD trên Unix. |
+| File descriptor | `int fd = open(...)` | Kernel interface via system calls. |
+| C stream | `FILE *fp = fopen(...)` | C standard library, typically wrapping an FD on Unix. |
 
-Các hàm liên quan:
+Related functions:
 
-- `fopen()` mở stream theo giao diện stdio.
-- `fread()` và `fwrite()` đọc/ghi qua buffer của stream.
-- `fclose()` đóng stream và thường đóng FD nền tảng.
-- `fileno(fp)` lấy FD của stream trên hệ POSIX.
-- `fdopen(fd, mode)` tạo stream bọc một FD hiện có; stream nhận quyền quản lý FD đó và `fclose()` sẽ đóng nó.
+- `fopen()` opens a stream using the stdio interface.
+- `fread()` and `fwrite()` read/write through the stream's buffer.
+- `fclose()` closes the stream and usually closes the underlying FD.
+- `fileno(fp)` retrieves the stream's FD on POSIX systems.
+- `fdopen(fd, mode)` creates a stream wrapping an existing FD; the stream assumes ownership of that FD and `fclose()` will close it.
 
-Không nên đồng thời dùng stdio và system call `read()`/`write()` trên cùng open file description mà không quản lý đồng bộ và buffering. Buffer của stdio có thể khiến thứ tự đọc/ghi quan sát được khác dự kiến.
+Do not mix stdio operations and raw `read()`/`write()` system calls on the same open file description without managing synchronization and buffering. Stdio buffering can make the observed read/write order differ from expectations.
 
-## 12. Handle trên Windows
+## 12. Handles on Windows
 
-Windows cung cấp nhiều API dùng kiểu **`HANDLE`** để tham chiếu tới đối tượng kernel. Ví dụ:
+Windows provides many APIs using the **`HANDLE`** type to reference kernel objects. Examples:
 
-- `CreateFile()` mở tệp, thiết bị hoặc một số endpoint I/O và trả về handle.
-- `ReadFile()` và `WriteFile()` thao tác với handle phù hợp.
-- `CreateProcess()` có thể trả process handle và thread handle.
-- `CreateEvent()` tạo event object và trả handle.
-- `CreateMutex()` tạo mutex object và trả handle.
-- `CloseHandle()` đóng một handle hợp lệ thuộc nhóm API quản lý bằng hàm này.
+- `CreateFile()` opens a file, device, or certain I/O endpoints and returns a handle.
+- `ReadFile()` and `WriteFile()` operate on compatible handles.
+- `CreateProcess()` can return a process handle and a thread handle.
+- `CreateEvent()` creates an event object and returns a handle.
+- `CreateMutex()` creates a mutex object and returns a handle.
+- `CloseHandle()` closes a valid handle belonging to the API family managed by this function.
 
-Ví dụ mở và đóng tệp:
+Example opening and closing a file:
 
 ```c
 #include <windows.h>
@@ -350,118 +350,118 @@ int main(void)
 }
 ```
 
-`CreateFileW()` trả `INVALID_HANDLE_VALUE` khi thất bại, không phải `NULL`. Không phải mọi API Windows đều dùng cùng một giá trị lỗi; phải kiểm tra theo hợp đồng của API cụ thể.
+`CreateFileW()` returns `INVALID_HANDLE_VALUE` on failure, not `NULL`. Not every Windows API uses the same failure sentinel; always check the contract of the specific API.
 
-## 13. Windows handle table, kernel object và access rights
+## 13. Windows Handle Table, Kernel Objects, and Access Rights
 
-Một giá trị `HANDLE` là giá trị opaque đối với ứng dụng. Nó được Windows diễn giải qua handle table của tiến trình để tìm đối tượng kernel và quyền truy cập gắn với handle.
+A `HANDLE` value is opaque to applications. Windows interprets it through the process's handle table to locate the kernel object and the access rights associated with that handle.
 
-Khi mở hoặc tạo đối tượng, ứng dụng yêu cầu các quyền phù hợp. Ví dụ, một handle tệp có thể được mở với `GENERIC_READ`, `GENERIC_WRITE` hoặc quyền cụ thể hơn. Một process handle có các quyền như query thông tin hoặc terminate process; việc có PID không tự động cấp các quyền này.
+When opening or creating an object, the application requests appropriate permissions. For example, a file handle may be opened with `GENERIC_READ`, `GENERIC_WRITE`, or more granular rights. A process handle carries rights such as querying info or terminating the process; merely knowing a PID does not grant these rights.
 
-Kernel object có thể được tham chiếu bởi nhiều handle. Khi handle được đóng, tham chiếu tương ứng được giải phóng; đối tượng được hệ thống thu hồi khi không còn tham chiếu và các điều kiện vòng đời khác đã kết thúc.
+A kernel object can be referenced by multiple handles. When a handle is closed, its corresponding reference is released; the system reclaims the object once no references remain and other lifecycle conditions end.
 
-`DuplicateHandle()` có thể tạo handle mới tham chiếu cùng đối tượng kernel, có thể điều chỉnh quyền theo API và quy tắc bảo mật. Một handle cũng có thể được kế thừa qua `CreateProcess()` nếu được cấu hình cho phép. Vì vậy, cần quản lý rõ handle nào được truyền cho tiến trình con.
+`DuplicateHandle()` can create a new handle referencing the same kernel object, potentially adjusting access rights per API and security rules. A handle can also be inherited across `CreateProcess()` if configured to allow inheritance. Therefore, explicitly manage which handles are passed to child processes.
 
-Windows cũng có named kernel objects như named event hoặc named mutex. Tên giúp các tiến trình tìm cùng đối tượng trong namespace phù hợp; sau khi mở, mỗi tiến trình nhận handle riêng để thao tác.
+Windows also has named kernel objects such as named events or named mutexes. Names allow processes to look up the same object in the appropriate namespace; once opened, each process receives its own handle to operate on it.
 
-## 14. So sánh POSIX file descriptor và Windows HANDLE
+## 14. Comparing POSIX File Descriptors and Windows HANDLEs
 
-| Khía cạnh | POSIX/Unix file descriptor | Windows HANDLE |
+| Aspect | POSIX/Unix file descriptor | Windows HANDLE |
 | --- | --- | --- |
-| Kiểu giá trị | Số nguyên không âm | Kiểu opaque do API định nghĩa |
-| Phạm vi | Bảng descriptor của tiến trình | Handle table của tiến trình |
-| Tài nguyên | Tệp, socket, pipe, thiết bị và nhiều đối tượng I/O | Tệp, process, thread, event, mutex, pipe và kernel objects khác |
-| Tạo/mở | `open()`, `socket()`, `pipe()`... | `CreateFile()`, `CreateEvent()`, `CreateProcess()`... |
-| Đóng | `close(fd)` | `CloseHandle(handle)` với loại handle tương ứng |
-| Nhân bản/truyền | `dup()`, `fork()`, Unix domain socket `SCM_RIGHTS` | `DuplicateHandle()`, handle inheritance |
-| Close-on-exec/inherit | `FD_CLOEXEC` | Inherit flag và danh sách handle được kế thừa khi tạo process |
-| Trạng thái chia sẻ | Nhiều FD có thể chia sẻ open file description | Nhiều handle có thể tham chiếu cùng kernel object; semantics phụ thuộc object/API |
+| Value type | Non-negative integer | Opaque API-defined type |
+| Scope | Process descriptor table | Process handle table |
+| Resources | Files, sockets, pipes, devices, and many I/O objects | Files, processes, threads, events, mutexes, pipes, and other kernel objects |
+| Creation/opening | `open()`, `socket()`, `pipe()`, etc. | `CreateFile()`, `CreateEvent()`, `CreateProcess()`, etc. |
+| Closing | `close(fd)` | `CloseHandle(handle)` for matching handle types |
+| Duplication/transfer | `dup()`, `fork()`, Unix domain socket `SCM_RIGHTS` | `DuplicateHandle()`, handle inheritance |
+| Close-on-exec/inherit | `FD_CLOEXEC` | Inherit flag and inherited handle list at process creation |
+| Shared state | Multiple FDs can share an open file description | Multiple handles can reference the same kernel object; semantics depend on object/API |
 
-Hai hệ điều hành khác nhau về API và mô hình nội bộ, nhưng ý tưởng chung giống nhau: tiến trình giữ một giá trị handle do kernel quản lý để thao tác với tài nguyên đã mở.
+The two operating systems differ in APIs and internal models, yet share the core idea: a process holds a kernel-managed handle value to operate on an open resource.
 
-## 15. Chuyển handle giữa các tiến trình
+## 15. Passing Handles Between Processes
 
-Một tiến trình có thể cần trao tài nguyên đã mở cho tiến trình khác. Truyền handle thường an toàn và hiệu quả hơn truyền tên rồi yêu cầu tiến trình nhận tự mở lại, đặc biệt khi tài nguyên không có tên hoặc namespace không giống nhau.
+One process may need to hand an already-open resource to another process. Passing a handle is often safer and more efficient than passing a name and asking the receiving process to reopen it, especially when the resource has no name or namespaces differ.
 
-### POSIX: truyền FD qua Unix domain socket
+### POSIX: Passing FDs via Unix Domain Sockets
 
-Trên Linux/Unix, Unix domain socket hỗ trợ gửi descriptor qua ancillary data với `SCM_RIGHTS`. Bên nhận nhận được FD mới trong bảng descriptor của mình, tham chiếu tới cùng open file description hoặc đối tượng được truyền theo semantics của hệ thống.
+On Linux/Unix, Unix domain sockets support sending descriptors via ancillary data with `SCM_RIGHTS`. The receiver gets a new FD in its own descriptor table pointing to the same open file description or transferred object per system semantics.
 
-Các trường hợp sử dụng:
+Use cases:
 
-- Process supervisor mở log/config rồi truyền FD cho worker.
-- Server mở socket lắng nghe rồi chuyển socket cho worker process.
-- Một tiến trình đặc quyền mở tệp, sau đó truyền FD đã mở cho tiến trình ít quyền hơn.
+- A supervisor process opens logs/config and passes FDs to workers.
+- A server opens a listening socket and passes the socket to a worker process.
+- A privileged process opens a file, then passes the open FD to a less-privileged process.
 
-Truyền FD không đồng nghĩa gửi một số nguyên qua TCP. Descriptor là tham chiếu kernel cần được chuyển bằng cơ chế IPC được hệ điều hành hỗ trợ; gửi chuỗi `"3"` cho tiến trình khác không làm FD 3 của tiến trình gửi trở thành FD 3 của tiến trình nhận.
+Passing an FD is not the same as sending an integer over TCP. A descriptor is a kernel reference that must be transferred through an OS-supported IPC mechanism; sending the string `"3"` to another process does not make the sender's FD 3 refer to the same resource as FD 3 in the receiver.
 
-### Windows: DuplicateHandle và inheritance
+### Windows: DuplicateHandle and Inheritance
 
-Windows hỗ trợ `DuplicateHandle()` để tạo handle tham chiếu đối tượng trong tiến trình đích. Khi tạo process, ứng dụng cũng có thể cấu hình handle inheritance cho các handle được phép kế thừa.
+Windows supports `DuplicateHandle()` to create a handle referencing an object in a target process. When creating a process, an application can also configure handle inheritance for handles marked inheritable.
 
-Trước khi truyền handle, cần xác định:
+Before passing a handle, determine:
 
-- Tiến trình nhận có cần quyền nào trên đối tượng?
-- Handle có được phép kế thừa hoặc duplicate không?
-- Ai chịu trách nhiệm đóng handle sau khi dùng?
-- Có cần giới hạn quyền để tránh cấp quá mức không?
+- Which rights on the object does the receiving process need?
+- Should the handle be allowed to be inherited or duplicated?
+- Who is responsible for closing the handle after use?
+- Should rights be restricted to avoid over-privileging?
 
-## 16. Handle như một tham chiếu có quyền
+## 16. Handles as Authorized References
 
-Handle thường mang nhiều ý nghĩa hơn một identifier thuần túy. Nó tham chiếu tới đối tượng đã được mở và có thể gắn với quyền truy cập đã được kernel kiểm tra lúc mở hoặc tạo.
+A handle often carries more meaning than a pure identifier. It references an already-open object and can be bound to access permissions checked by the kernel at open or creation time.
 
-Ví dụ, nếu một dịch vụ mở tệp với quyền chỉ đọc và truyền FD cho worker, worker có thể đọc qua FD mà không cần có quyền phân giải lại pathname ban đầu. Đây là một dạng **capability-like reference**: sở hữu handle cho phép thao tác trong phạm vi quyền gắn với handle.
+For example, if a service opens a file read-only and passes the FD to a worker, the worker can read via the FD without needing permission to resolve the original pathname. This is a form of **capability-like reference**: holding the handle permits operations within the scope of permissions bound to that handle.
 
-Tuy nhiên, không nên đồng nhất mọi handle với capability security hoàn chỉnh. Quyền có thể còn phụ thuộc credentials, namespace, kiểm tra bổ sung của kernel và chính sách bảo mật. Một số handle chỉ là tham chiếu tới đối tượng; một số API cho phép yêu cầu quyền rộng hơn khi mở.
+However, not every handle should be equated with full capability-based security. Access checks may still involve credentials, namespaces, additional kernel checks, and security policies. Some handles are merely object references; some APIs allow requesting broader rights upon opening.
 
-### Quyền được kiểm tra khi mở
+### Permissions Checked at Open Time
 
-Với tệp POSIX, kernel kiểm tra quyền khi mở pathname và tạo FD. Sau đó FD đại diện cho trạng thái mở với access mode đã chọn, chẳng hạn `O_RDONLY` hoặc `O_RDWR`. Nếu tên bị đổi hoặc xóa, FD vẫn có thể dùng theo trạng thái mở.
+For POSIX files, the kernel checks permissions when resolving the pathname and creating the FD. Afterward, the FD represents an open state with the chosen access mode, such as `O_RDONLY` or `O_RDWR`. Even if the filename is renamed or deleted, the FD remains usable under that open state.
 
-Điều này có hệ quả bảo mật: một tiến trình có thể truyền FD cho tiến trình khác để trao quyền truy cập đã mở. Vì vậy, kiểm soát IPC và quyền truyền handle cũng quan trọng như kiểm soát quyền trên pathname.
+This has security implications: a process can pass an FD to another process to delegate already-opened access. Controlling IPC and handle-passing permissions is therefore just as important as controlling pathname permissions.
 
-## 17. Race condition do đóng và tái sử dụng descriptor
+## 17. Race Conditions from Closing and Reusing Descriptors
 
-FD là số nguyên có thể được tái sử dụng sau khi đóng. Ví dụ:
+FDs are integers that can be reused once closed. For example:
 
-1. Thread A đang giữ FD `7` cho socket.
-2. Thread B gọi `close(7)`.
-3. Một thao tác `open()` khác cấp lại số `7` cho tệp mới.
-4. Thread A tiếp tục gọi `write(7, ...)` và vô tình ghi vào tệp mới thay vì socket cũ.
+1. Thread A holds FD `7` for a socket.
+2. Thread B calls `close(7)`.
+3. Another `open()` call reallocates number `7` to a new file.
+4. Thread A calls `write(7, ...)` and accidentally writes to the new file instead of the old socket.
 
-Đây là một dạng **stale descriptor race**. Nguyên nhân là chương trình dùng lại một số FD sau khi quyền sở hữu/lifetime đã thay đổi.
+This is a form of **stale descriptor race**. The cause is reusing an FD number after ownership/lifetime has changed.
 
-Biện pháp:
+Mitigations:
 
-- Xác định rõ thread hoặc thành phần nào sở hữu FD.
-- Đồng bộ việc đóng với mọi thao tác đang dùng FD.
-- Không lưu FD lâu hơn vòng đời tài nguyên.
-- Dùng cấu trúc quản lý tài nguyên có ownership rõ ràng.
-- Tránh đóng FD từ thread khác khi không có giao thức đồng bộ.
+- Clearly define which thread or component owns an FD.
+- Synchronize closing with all operations currently using the FD.
+- Do not cache FDs beyond the resource's lifetime.
+- Use resource-management structures with explicit ownership.
+- Avoid closing an FD from another thread without a synchronization protocol.
 
-Trên Linux, khi `close()` báo lỗi, descriptor thường đã được giải phóng sớm trong quá trình gọi. Không nên lặp lại `close(fd)` một cách mù quáng sau lỗi vì số FD có thể đã được cấp lại cho tài nguyên khác. Cách xử lý lỗi close cần tuân theo semantics của hệ điều hành và ứng dụng.
+On Linux, when `close()` returns an error, the descriptor has usually already been freed early in the call. Never blindly retry `close(fd)` after an error because the FD number may have already been reallocated to a different resource. Error handling for close must match OS and application semantics.
 
-## 18. Resource leak và quản lý vòng đời
+## 18. Resource Leaks and Lifecycle Management
 
-Mỗi handle mở thường tiêu thụ tài nguyên kernel: một descriptor table entry, tham chiếu object, socket state, pipe buffer hoặc tài nguyên liên quan. Nếu ứng dụng mở liên tục mà không đóng, nó có thể gặp:
+Every open handle typically consumes kernel resources: a descriptor table entry, object reference, socket state, pipe buffer, or related kernel memory. If an application keeps opening without closing, it may encounter:
 
-- `EMFILE`: tiến trình vượt giới hạn số file descriptor.
-- `ENFILE`: hệ thống vượt giới hạn file table toàn cục trên một số Unix.
-- Cạn socket hoặc connection pool.
-- Pipe không phát EOF vì còn FD đầu ghi bị giữ.
-- Tệp không được giải phóng sau unlink vì còn open reference.
-- Kernel object hoặc bộ nhớ không được thu hồi đúng lúc.
+- `EMFILE`: process exceeds its file descriptor limit.
+- `ENFILE`: system exceeds the global file table limit on some Unix systems.
+- Exhausted sockets or connection pools.
+- Pipes failing to deliver EOF because a write-end FD remains open.
+- Unlinked files not releasing storage space because an open reference remains.
+- Kernel objects or memory not being reclaimed on time.
 
-### Nguyên tắc quản lý
+### Management Principles
 
-1. Đóng handle trên mọi đường thoát, kể cả lỗi.
-2. Dùng RAII trong C++ hoặc wrapper có destructor để đóng tự động.
-3. Trong C, gom cleanup path hoặc dùng helper để tránh bỏ sót `close()`.
-4. Đặt close-on-exec cho FD không cần truyền qua exec.
-5. Không nhân bản handle nếu không cần; nếu duplicate, xác định ai đóng bản nào.
-6. Theo dõi số lượng FD/handle đang mở bằng công cụ hệ điều hành.
+1. Close handles on every exit path, including error paths.
+2. Use RAII in C++ or wrappers with destructors for automatic closing.
+3. In C, consolidate cleanup paths or use helpers to avoid missing `close()`.
+4. Set close-on-exec on FDs that should not cross exec.
+5. Do not duplicate handles unnecessarily; when duplicating, define who closes which copy.
+6. Monitor open FD/handle counts using OS tools.
 
-Ví dụ kiểm tra FD trên Linux:
+Example FD inspection on Linux:
 
 ```bash
 ls -l /proc/<pid>/fd
@@ -469,13 +469,13 @@ cat /proc/<pid>/limits
 ulimit -n
 ```
 
-`/proc/<pid>/fd` hiển thị các descriptor của tiến trình và đích mà chúng tham chiếu, nếu quyền truy cập cho phép. `ulimit -n` cho biết giới hạn FD của shell hiện tại, không nhất thiết là giới hạn của mọi tiến trình.
+`/proc/<pid>/fd` lists a process's descriptors and their targets, permissions permitting. `ulimit -n` shows the current shell's FD limit, not necessarily the limit of every process.
 
-## 19. openat và directory FD: thao tác tương đối với thư mục đã mở
+## 19. openat and Directory FDs: Operating Relative to an Open Directory
 
-`openat(dirfd, path, flags, ...)` cho phép phân giải đường dẫn tương đối từ một directory FD thay vì phụ thuộc current working directory. Điều này hữu ích cho chương trình quản lý cây thư mục hoặc xử lý tên do người dùng cung cấp.
+`openat(dirfd, path, flags, ...)` resolves relative paths from a directory FD rather than relying on the current working directory. This helps programs managing directory trees or handling user-supplied filenames.
 
-Ví dụ:
+Example:
 
 ```c
 int dirfd = open("/srv/data", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -492,19 +492,19 @@ close(filefd);
 close(dirfd);
 ```
 
-Directory FD giữ tham chiếu tới thư mục đã mở. Nếu current working directory thay đổi hoặc tên thư mục bị rename, chương trình vẫn có thể thao tác tương đối với directory FD đó.
+A directory FD holds a reference to the opened directory. Even if the current working directory changes or the directory is renamed, the program can still operate relative to that directory FD.
 
-### Giảm rủi ro path traversal và TOCTOU
+### Reducing Path Traversal and TOCTOU Risks
 
-Nếu chương trình kiểm tra một pathname rồi mở lại pathname sau đó, đối tượng tại đường dẫn có thể bị thay thế giữa hai thao tác. Đây là dạng **time-of-check to time-of-use (TOCTOU)**.
+If a program checks a pathname and then reopens that pathname later, the object at the path could be swapped between the two operations. This is a **time-of-check to time-of-use (TOCTOU)** vulnerability.
 
-Các API dựa trên directory FD như `openat()` giúp neo việc phân giải vào thư mục đã mở. Trên Linux, `openat2()` cung cấp thêm resolve flags như giới hạn không đi ra ngoài directory tree hoặc không theo symlink theo các chính sách cụ thể. Cần chọn flag đúng với mục tiêu bảo mật; chỉ dùng `openat()` không tự động loại bỏ mọi path traversal.
+Directory-FD APIs like `openat()` anchor resolution to an already-open directory. On Linux, `openat2()` adds resolve flags such as restricting traversal outside the directory tree or disallowing symlinks under specific policies. Choose flags carefully for your security goal; using `openat()` alone does not automatically eliminate all path traversal.
 
-## 20. Định danh tiến trình và pidfd
+## 20. Process Identifiers and pidfd
 
-PID là identifier thuận tiện cho lệnh quản trị như `ps`, `kill` hoặc theo dõi tiến trình. Nhưng PID có thể được tái sử dụng, và kiểm tra PID rồi thao tác sau đó có thể tạo race.
+A PID is a convenient identifier for administrative commands such as `ps`, `kill`, or process monitoring. However, PIDs can be reused, and checking a PID before acting on it later can introduce races.
 
-Linux cung cấp pidfd để giữ một tham chiếu tới tiến trình cụ thể:
+Linux provides pidfd to hold a reference to a specific process:
 
 ```c
 int pfd = pidfd_open(pid, 0);
@@ -512,91 +512,91 @@ if (pfd == -1) {
     /* handle error */
 }
 
-/* Có thể poll pfd để biết tiến trình kết thúc. */
+/* Can poll pfd to detect when the process exits. */
 close(pfd);
 ```
 
-Ví dụ chỉ minh họa ý tưởng; cần kiểm tra hỗ trợ kernel, quyền và lỗi cụ thể. Pidfd có thể dùng với poll/epoll để theo dõi vòng đời tiến trình và với API tương ứng để gửi tín hiệu. Khi giữ pidfd, ứng dụng có tham chiếu ổn định tới tiến trình được mở, tránh nhầm một tiến trình mới chỉ vì PID số cũ được tái sử dụng.
+This example only illustrates the concept; check kernel support, permissions, and specific errors. A pidfd works with poll/epoll to monitor process lifetime and with corresponding APIs to send signals. Holding a pidfd gives the application a stable reference to the opened process, avoiding hitting a new process merely because an old PID number was reused.
 
-PID vẫn hữu ích để hiển thị và tra cứu ban đầu; pidfd cung cấp một handle có vòng đời rõ hơn cho thao tác cần an toàn trước PID reuse.
+PIDs remain useful for display and initial lookup; pidfds provide a handle with clearer lifetime guarantees for operations needing protection against PID reuse.
 
-## 21. Các lỗi thường gặp khi dùng handle và descriptor
+## 21. Common Mistakes When Using Handles and Descriptors
 
-- **Dùng FD của tiến trình khác:** số FD chỉ có ý nghĩa trong bảng descriptor của tiến trình sở hữu nó; cần IPC chuyển descriptor đúng cách.
-- **Quên close:** gây resource leak, giữ socket/pipe mở hoặc giữ tệp đã unlink.
-- **Đóng quá sớm:** thread khác có thể đang dùng descriptor; cần đồng bộ lifetime.
-- **Dùng lại FD cũ:** số FD có thể được tái sử dụng cho tài nguyên khác sau close.
-- **Quên CLOEXEC:** child process có thể vô tình kế thừa socket, pipe hoặc tệp nhạy cảm.
-- **Nhầm `dup()` với mở độc lập:** hai FD từ `dup()` chia sẻ open file description và file offset.
-- **Nhầm inode number với tên tệp:** nhiều tên có thể trỏ cùng inode; inode number cũng có thể được tái sử dụng.
-- **Nhầm PID với handle:** PID là identifier có thể tái sử dụng; pidfd hoặc process handle giữ tham chiếu ổn định hơn.
-- **Nhầm C `FILE *` với FD:** stream có buffer user-space và vòng đời riêng; `fclose()` thường đóng FD nền tảng.
-- **Không kiểm tra giá trị lỗi đúng API:** `open()` trả `-1`; `CreateFileW()` trả `INVALID_HANDLE_VALUE`; các API Windows khác có thể dùng `NULL` hoặc mã lỗi riêng.
+- **Using another process's FD:** an FD number only has meaning within the owning process's descriptor table; use proper IPC to pass descriptors.
+- **Forgetting close:** causes resource leaks, keeps sockets/pipes open, or holds unlinked files alive.
+- **Closing too early:** another thread may still be using the descriptor; synchronize lifetimes.
+- **Reusing a stale FD:** the FD number may be reassigned to another resource after close.
+- **Forgetting CLOEXEC:** child processes may unintentionally inherit sensitive sockets, pipes, or files.
+- **Confusing `dup()` with independent opens:** two FDs from `dup()` share an open file description and file offset.
+- **Confusing inode numbers with filenames:** multiple names can point to the same inode; inode numbers can also be reused.
+- **Confusing PIDs with handles:** a PID is a reusable identifier; pidfds or process handles provide more stable references.
+- **Confusing C `FILE *` with FDs:** streams have user-space buffers and separate lifecycles; `fclose()` usually closes the underlying FD.
+- **Checking the wrong API error sentinel:** `open()` returns `-1`; `CreateFileW()` returns `INVALID_HANDLE_VALUE`; other Windows APIs may use `NULL` or distinct error codes.
 
-## 22. Quy trình chẩn đoán sự cố handle
+## 22. Troubleshooting Process for Handle Issues
 
-Khi chương trình báo lỗi I/O, cạn descriptor hoặc giữ tài nguyên không được giải phóng, có thể kiểm tra theo thứ tự:
+When a program reports I/O errors, exhausts descriptors, or fails to release resources, check in this order:
 
-1. Xác định process/thread sở hữu tài nguyên và namespace đang dùng.
-2. Ghi nhận handle/FD được cấp từ API nào và giá trị lỗi theo hợp đồng API.
-3. Xác định đối tượng nền tảng qua `fstat()`, `/proc/<pid>/fd`, công cụ hệ điều hành hoặc API tương ứng.
-4. Kiểm tra handle có bị duplicate, inherit qua fork/exec hoặc truyền qua IPC không.
-5. Kiểm tra `FD_CLOEXEC`, handle inheritance và quyền truy cập được cấp.
-6. Tìm mọi đường code có thể đóng handle; xác minh không có thread nào dùng sau close.
-7. Theo dõi số handle mở theo thời gian để tìm leak.
-8. Kiểm tra giới hạn per-process và system-wide.
-9. Với lỗi PID reuse, cân nhắc pidfd hoặc process handle thay vì lưu PID lâu dài.
-10. Với lỗi path race, cân nhắc directory FD và API phân giải đường dẫn có ràng buộc.
+1. Identify the process/thread owning the resource and the active namespace.
+2. Note which API issued the handle/FD and check error values per the API contract.
+3. Inspect the underlying object via `fstat()`, `/proc/<pid>/fd`, OS tools, or matching APIs.
+4. Check whether the handle was duplicated, inherited across fork/exec, or passed over IPC.
+5. Check `FD_CLOEXEC`, handle inheritance settings, and granted access rights.
+6. Audit every code path that can close the handle; verify no thread uses it after close.
+7. Track open handle counts over time to spot leaks.
+8. Check per-process and system-wide limits.
+9. For PID reuse bugs, consider pidfd or process handles instead of storing raw PIDs long-term.
+10. For path races, consider directory FDs and constrained path-resolution APIs.
 
-Không nên chỉ tăng giới hạn FD để che resource leak. Cần tìm nơi không đóng, duplicate không cần thiết hoặc giữ tham chiếu lâu hơn dự kiến.
+Do not merely raise FD limits to mask a resource leak. Find where handles are not closed, duplicated needlessly, or retained longer than expected.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-Check Exercises
 
-### Bài 1: Name hay handle?
+### Exercise 1: Name or Handle?
 
-Ứng dụng có chuỗi `/data/report.txt` và số nguyên `5` trả về từ `open()`. Giá trị nào là tên, giá trị nào là file descriptor?
+An application has the string `/data/report.txt` and the integer `5` returned from `open()`. Which value is a name, and which is a file descriptor?
 
-**Lời giải:** `/data/report.txt` là pathname; `5` là file descriptor trong bảng của tiến trình hiện tại.
+**Solution:** `/data/report.txt` is a pathname; `5` is a file descriptor in the current process's table.
 
-### Bài 2: Hai FD sau dup
+### Exercise 2: Two FDs After dup
 
-Ứng dụng gọi `fd2 = dup(fd1)`, rồi đọc 10 byte qua `fd1`. Lần đọc tiếp theo qua `fd2` bắt đầu ở đâu?
+An application calls `fd2 = dup(fd1)` and then reads 10 bytes via `fd1`. Where does the next read via `fd2` start?
 
-**Lời giải:** Thường bắt đầu sau 10 byte vừa đọc vì hai FD chia sẻ cùng open file description và file offset.
+**Solution:** It normally starts right after those 10 bytes because both FDs share the same open file description and file offset.
 
-### Bài 3: Hai lần open
+### Exercise 3: Two Open Calls
 
-Hai lần `open()` độc lập cùng pathname có nhất thiết chia sẻ file offset không?
+Do two independent `open()` calls on the same pathname necessarily share a file offset?
 
-**Lời giải:** Không. Mỗi lần mở thường tạo open file description riêng, nên offset độc lập dù có thể cùng tham chiếu một inode.
+**Solution:** No. Each open typically creates its own open file description, so offsets are independent even when referencing the same inode.
 
-### Bài 4: fork và pipe EOF
+### Exercise 4: fork and Pipe EOF
 
-Parent tạo pipe rồi fork child. Child đã đóng đầu ghi nhưng parent quên đóng bản đầu ghi của mình. Vì sao reader có thể không nhận EOF?
+A parent creates a pipe and forks a child. The child closes the write end, but the parent forgets to close its own copy of the write end. Why might the reader not receive EOF?
 
-**Lời giải:** EOF chỉ xuất hiện khi mọi tham chiếu tới đầu ghi pipe đã đóng. Parent vẫn giữ đầu ghi nên kernel chưa báo EOF cho reader.
+**Solution:** EOF only occurs once every reference to the pipe's write end is closed. Because the parent still holds the write end open, the kernel does not signal EOF to the reader.
 
-### Bài 5: PID reuse
+### Exercise 5: PID Reuse
 
-Một dịch vụ lưu PID của worker rồi gửi tín hiệu sau một khoảng thời gian dài. Rủi ro là gì?
+A service stores a worker's PID and sends it a signal after a long interval. What is the risk?
 
-**Lời giải:** Worker cũ có thể đã kết thúc và PID được cấp lại cho tiến trình khác. Dùng pidfd hoặc handle tiến trình phù hợp giúp giữ tham chiếu ổn định hơn.
+**Solution:** The old worker may have terminated and its PID may have been reassigned to another process. Using a pidfd or appropriate process handle provides a more stable reference.
 
-### Bài 6: Close-on-exec
+### Exercise 6: Close-on-Exec
 
-Một server mở socket lắng nghe rồi tạo worker bằng `exec()`. Nếu socket không có `FD_CLOEXEC`, điều gì có thể xảy ra?
+A server opens a listening socket and spawns a worker using `exec()`. If the socket lacks `FD_CLOEXEC`, what can happen?
 
-**Lời giải:** Worker có thể kế thừa socket ngoài ý muốn, giữ tài nguyên mở và làm thay đổi vòng đời socket. Dùng `SOCK_CLOEXEC` hoặc đặt close-on-exec nguyên tử khi tạo FD nếu worker không cần socket đó.
+**Solution:** The worker can inherit the socket unintentionally, keeping the resource open and altering the socket's lifecycle. Use `SOCK_CLOEXEC` or set close-on-exec atomically upon creating the FD if the worker does not need it.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Name được phân giải qua namespace; identifier dùng để phân biệt/tra cứu; handle là tham chiếu do hệ điều hành quản lý tới tài nguyên đã mở.
-- POSIX file descriptor là số nguyên cục bộ trong bảng của tiến trình; cùng một số ở hai tiến trình không nhất thiết chỉ cùng tài nguyên.
-- File descriptor table entry, open file description và đối tượng nền tảng là các lớp khác nhau.
-- `dup()` và `fork()` có thể tạo nhiều FD cùng tham chiếu open file description; file offset và file status flags được chia sẻ.
-- Hai lần `open()` độc lập thường có open file description và file offset riêng, dù cùng pathname/inode.
-- `FD_CLOEXEC` ngăn descriptor được giữ qua `exec()`; dùng `O_CLOEXEC` hoặc biến thể tương ứng để tránh race khi tạo FD.
-- Windows dùng `HANDLE` opaque, handle table và access rights; phải đóng bằng API đúng loại như `CloseHandle()`.
-- PID, inode number và các identifier khác có thể được tái sử dụng; pidfd là ví dụ handle giúp tham chiếu tiến trình ổn định hơn.
-- Handle có thể được duplicate hoặc truyền giữa tiến trình; truyền handle cũng là truyền khả năng truy cập nên cần giới hạn quyền.
-- Quản lý ownership và lifetime rõ ràng để tránh stale handle, double close, descriptor reuse và resource leak.
+- Names are resolved via namespaces; identifiers distinguish/look up objects; handles are OS-managed references to open resources.
+- A POSIX file descriptor is an integer local to a process's table; the same number in two processes does not necessarily point to the same resource.
+- File descriptor table entries, open file descriptions, and underlying objects are distinct layers.
+- `dup()` and `fork()` can produce multiple FDs referring to the same open file description; file offsets and file status flags are shared.
+- Two independent `open()` calls normally have separate open file descriptions and file offsets, even for the same pathname/inode.
+- `FD_CLOEXEC` prevents descriptors from surviving `exec()`; use `O_CLOEXEC` or equivalent flags to avoid races when creating FDs.
+- Windows uses opaque `HANDLE` values, handle tables, and access rights; close them with the matching API such as `CloseHandle()`.
+- PIDs, inode numbers, and other identifiers can be reused; pidfd is an example handle providing a more stable process reference.
+- Handles can be duplicated or passed between processes; passing a handle also transfers access capability, so restrict permissions appropriately.
+- Manage ownership and lifetimes explicitly to avoid stale handles, double closes, descriptor reuse races, and resource leaks.

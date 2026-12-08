@@ -1,110 +1,110 @@
-# Tenant administrator boundary — Ranh giới quyền của quản trị viên tenant
+# Tenant administrator boundary — Permission boundaries of a tenant administrator
 
-## 1. Quản trị một tenant không đồng nghĩa quản trị toàn hệ thống
+## 1. Administering a tenant does not equal administering the entire system
 
-Trong ứng dụng nhiều tenant, quản trị viên tenant thường được giao những quyền mạnh: mời thành viên, phân công vai trò, cấu hình tích hợp và quản lý dữ liệu của tổ chức mình. Những quyền đó cần thiết cho vận hành, nhưng không được mặc nhiên vượt sang tenant khác hoặc mặt phẳng quản trị nền tảng.
+In multi-tenant applications, tenant administrators are typically granted strong permissions: inviting members, assigning roles, configuring integrations, and managing their organization's data. Those permissions are necessary for operations, yet must not implicitly extend to other tenants or the platform control plane.
 
-**Tenant administrator boundary** là tập giới hạn xác định quản trị viên tenant được quản lý chủ thể nào, tài nguyên nào, hành động nào và cấu hình nào, kể cả khi họ có thể cấp quyền cho người khác.
+**Tenant administrator boundary** is the set of limits defining which principals, resources, actions, and configurations a tenant administrator may manage, even when they can grant permissions to others.
 
-Một bất biến cốt lõi là:
-
-```text
-Quyền quản trị tenant T không tự tạo quyền trên tenant U,
-không tự tạo quyền nền tảng và không được tắt các bảo vệ bắt buộc.
-```
-
-Ranh giới này không chỉ nằm ở câu SQL có `tenant_id`. Nó còn nằm ở quyền sửa role, nguồn danh tính, cấu hình SSO, công cụ hỗ trợ, background job và các tùy chọn có thể thay đổi quy trình nghiệp vụ.
-
-Ví dụ, một quản trị viên chỉ có dữ liệu tenant A nhưng được phép sửa một role template dùng chung toàn hệ thống vẫn có thể ảnh hưởng tenant B. Một quản trị viên không có quyền duyệt chi nhưng được tự đổi danh tính của người duyệt cũng có thể đạt quyền đó qua đường gián tiếp.
-
-Bài học này giải thích cách xác định trần thẩm quyền, kiểm tra quyền theo đối tượng và bảo vệ các đường quản trị có thể phá tenant isolation.
-
-## 2. Phân biệt những miền thẩm quyền
-
-Không nên gom mọi tài khoản có tên “admin” vào cùng một nhánh bỏ qua kiểm tra.
-
-| Chủ thể hoặc vai trò | Phạm vi điển hình | Không mặc nhiên được làm |
-| --- | --- | --- |
-| Quản trị viên tenant | Thành viên, role và cấu hình được cho phép trong tenant | Sửa tenant khác, cấp quyền nền tảng hoặc tắt audit bắt buộc |
-| Người phê duyệt nghiệp vụ | Hồ sơ và bước phê duyệt trong phạm vi được giao | Quản lý toàn bộ danh tính hoặc tự thay chính sách bảo vệ |
-| Auditor của tenant | Bằng chứng và kết luận kiểm tra được phép | Chỉnh giao dịch để xóa phát hiện |
-| Nhân viên hỗ trợ nền tảng | Những thao tác được cấp theo yêu cầu hỗ trợ cụ thể | Tự động có quyền đọc và sửa mọi dữ liệu khách hàng |
-| Quản trị an ninh nền tảng | Những chính sách và chức năng quản trị được giao | Mặc nhiên thay thế mọi thẩm quyền nghiệp vụ |
-| Service account | Loại command hoặc tích hợp đã được giới hạn | Dùng quyền kỹ thuật để thực hiện mọi yêu cầu do tenant gửi |
-
-Tên role không quyết định phạm vi. Role `ADMIN` của tenant A phải được diễn giải trong namespace và scope tương ứng, không được xử lý như một quyền quản trị nền tảng vì trùng tên.
-
-### 2.1. Không nhất thiết có một role cao nhất bao trùm mọi thứ
-
-Quản trị danh tính, quản lý role, duyệt khoản chi, kiểm toán và vận hành hạ tầng là những trách nhiệm có thể cần tách biệt. Một thứ bậc duy nhất kiểu `USER < TENANT_ADMIN < PLATFORM_ADMIN` không diễn đạt đủ các ranh giới này.
-
-Nếu cần quyền khẩn cấp, đó phải là một cơ chế có phạm vi, thời hạn và kiểm soát riêng. Không dùng nó làm ngữ nghĩa mặc định cho mọi endpoint có tham số `admin=true`.
-
-## 3. Định nghĩa trần thẩm quyền của tenant
-
-Một quản trị viên tenant có thể được phép quản lý một phần chính sách cục bộ, nhưng chính sách cục bộ không được tự mở rộng quyền nền tảng.
-
-Có thể hình dung ba lớp:
+A core invariant is:
 
 ```text
-Lớp bảo vệ bắt buộc của nền tảng
-  → khung quyền quản trị được giao cho tenant
-    → cấu hình, role và assignment cục bộ hợp lệ
+Administering tenant T does not create permissions on tenant U,
+does not create platform permissions, and must not disable mandatory protections.
 ```
 
-Ví dụ trần thẩm quyền:
+This boundary does not reside only in SQL statements containing `tenant_id`. It also resides in permissions to edit roles, identity sources, SSO configuration, support tools, background jobs, and options that can alter business workflows.
 
-| Nội dung | Tenant có thể được cấu hình | Giới hạn bắt buộc |
+For example, an administrator with access only to tenant A's data who is allowed to edit a system-wide shared role template can still affect tenant B. An administrator lacking expense approval permission who can swap the approver's identity can also achieve that permission indirectly.
+
+This lesson explains how to define the authority ceiling, enforce object-level permissions, and protect administrative paths that could break tenant isolation.
+
+## 2. Distinguishing authority domains
+
+Do not lump every account named “admin” into a single check-bypass branch.
+
+| Principal or role | Typical scope | Not implicitly permitted to do |
 | --- | --- | --- |
-| Vai trò thành viên | Gán những role cục bộ được phép | Không tạo hoặc gán permission nền tảng |
-| Hạn mức nghiệp vụ | Chọn mức trong khoảng được giao | Không vượt trần hoặc bỏ bất biến số tiền |
-| Quy trình phê duyệt | Chọn nhóm người duyệt theo mô hình được hỗ trợ | Không tắt điều kiện độc lập bắt buộc |
-| Tích hợp | Quản lý tích hợp của tenant | Không lấy credential dùng chung hoặc truy cập hạ tầng ngoài phạm vi |
-| Cấu hình dữ liệu | Những trường cho phép trong tenant | Không đổi quyền sở hữu sang tenant khác bằng một bản vá dữ liệu |
-| Audit | Đọc dữ liệu được phép, có thể đặt thêm yêu cầu cục bộ | Không xóa audit bắt buộc hoặc tắt ghi nhận của nền tảng |
+| Tenant administrator | Members, roles, and allowed configs within the tenant | Edit other tenants, grant platform permissions, or disable mandatory audits |
+| Business approver | Records and approval steps in assigned scope | Manage all identities or alter protective policies |
+| Tenant auditor | Permitted audit evidence and findings | Edit transactions to erase findings |
+| Platform support staff | Operations granted per specific support request | Automatically read and modify all customer data |
+| Platform security admin | Assigned security policies and admin functions | Implicitly override all business approvals |
+| Service account | Restricted command or integration classes | Use technical privileges to execute arbitrary tenant-sent requests |
 
-Trần này phải do server thực thi. Không để một JSON cấu hình do tenant sửa có thể đặt `skipApproval`, `disableMandatoryAudit` hoặc `allowCrossTenantAccess` rồi được code dùng trực tiếp như quyền hợp lệ.
+Role names do not determine scope. Tenant A's `ADMIN` role must be interpreted in its corresponding namespace and scope, not treated as a platform admin permission due to name collision.
 
-### 3.1. Kiểm tra quyền hiệu lực, không chỉ tên role
+### 2.1. There need not be a single highest role covering everything
 
-Một role cục bộ có thể nhận permission từ role khác. Nếu chỉ cấm gán role có tên nền tảng, tenant admin có thể tạo role mới nhận kế thừa từ role bị cấm.
+Identity administration, role management, expense approval, auditing, and infrastructure operations are responsibilities that may need separation. A single hierarchy like `USER < TENANT_ADMIN < PLATFORM_ADMIN` inadequately expresses these boundaries.
 
-Khi tạo, sửa hoặc gán role, cần xem quyền hiệu lực sau thay đổi có còn nằm trong khung quản trị được giao hay không. Các permission hoặc role hệ thống được bảo vệ phải có ranh giới rõ ràng, không chỉ một quy ước đặt tên.
+If emergency access is needed, it must be a separate mechanism with its own scope, time limit, and controls. Do not make it the default semantics for any endpoint with parameter `admin=true`.
 
-## 4. Mô hình đe dọa: coi quản trị viên tenant là một chủ thể có giới hạn
+## 3. Defining the tenant's authority ceiling
 
-Đối với tenant isolation, không giả định quản trị viên luôn dùng đúng giao diện hoặc chỉ gọi API theo luồng được thiết kế.
+A tenant administrator may be permitted to manage part of local policy, yet local policy must not expand platform permissions on its own.
 
-Họ có thể:
+You can envision three layers:
 
-- Thay tenant ID, member ID hoặc role ID trong request.
-- Gửi thêm các trường mà giao diện không hiển thị.
-- Dùng API import, batch, webhook hoặc tác vụ nền.
-- Tạo role tổng hợp, đổi group mapping hoặc cấu hình nguồn danh tính.
-- Phát lại yêu cầu quản trị cũ sau khi quyền đã bị thu hồi.
-- Cố dùng một service account có phạm vi rộng làm trung gian.
+```text
+Mandatory platform protection layer
+  → administrative permission envelope delegated to the tenant
+    → valid local configuration, roles, and assignments
+```
 
-Trong mô hình cơ bản, tenant admin không có toàn quyền trên cơ sở dữ liệu nền tảng, khóa ký và hệ thống triển khai. Nếu họ có các quyền đó, ranh giới ứng dụng phải được đánh giá lại theo mô hình đặc quyền tương ứng.
+Examples of the authority ceiling:
 
-### 4.1. Quyền gián tiếp cũng là quyền thực tế
+| Area | What the tenant may configure | Mandatory limit |
+| --- | --- | --- |
+| Member roles | Assign permitted local roles | Cannot create or assign platform permissions |
+| Business limits | Choose limits within a delegated range | Cannot exceed ceiling or drop amount invariants |
+| Approval workflow | Pick approver groups per supported model | Cannot disable mandatory independence checks |
+| Integrations | Manage tenant's integrations | Cannot obtain shared credentials or access out-of-scope infrastructure |
+| Data configuration | Permitted fields within the tenant | Cannot transfer ownership to another tenant via a data patch |
+| Audit | Read permitted data, optionally add local requirements | Cannot delete mandatory audits or turn off platform logging |
 
-Nếu một người không có quyền đọc tài liệu nhưng được tự cấp role đọc, khả năng đọc là một quyền gián tiếp của họ. Nếu được thay cấu hình danh tính để đăng nhập thành người có quyền duyệt, quyền duyệt có thể bị tiếp cận qua đường quản trị danh tính.
+This ceiling must be server-enforced. Do not let a tenant-editable JSON configuration set `skipApproval`, `disableMandatoryAudit`, or `allowCrossTenantAccess` and be used directly by code as valid authority.
 
-Vì vậy, không tuyên bố “tenant admin không thể làm X” chỉ vì role hiện tại không liệt kê action X. Phải xem toàn bộ chuỗi có thể dùng để đạt action đó.
+### 3.1. Check effective permissions, not just role names
 
-Nếu cần bảo vệ một nhóm người duyệt hoặc dữ liệu đặc biệt ngay cả trước tenant admin, quyền quản lý danh tính, khôi phục tài khoản, phân công role và cấu hình nguồn xác thực của nhóm đó cũng phải có cơ chế độc lập phù hợp.
+A local role can inherit permissions from another role. If you only forbid assigning roles with platform names, a tenant admin can create a new role that inherits from the forbidden role.
 
-## 5. Xác định tenant đang thao tác từ ngữ cảnh đã kiểm tra
+When creating, editing, or assigning a role, verify whether effective permissions after the change remain inside the delegated administrative envelope. Protected system permissions or roles must have clear boundaries, not merely a naming convention.
 
-Một tài khoản có thể thuộc nhiều tenant. Việc chọn tenant qua URL hoặc header không nhất thiết là sai; sai là tin lựa chọn đó mà không kiểm tra quan hệ và quyền.
+## 4. Threat model: treat the tenant administrator as a bounded principal
 
-Quy trình phù hợp:
+For tenant isolation, do not assume administrators always use the intended UI or call APIs only in the designed sequence.
 
-1. Xác thực danh tính người gọi.
-2. Đọc tenant được yêu cầu từ đường vào được thiết kế.
-3. Kiểm tra membership, phạm vi và quyền quản trị hiện tại của danh tính trên tenant đó.
-4. Tạo ngữ cảnh tenant đã được xác minh cho action.
-5. Dùng cùng ngữ cảnh đó cho mọi truy vấn, cập nhật, audit và command phát sinh.
+They can:
+
+- Alter tenant IDs, member IDs, or role IDs in requests.
+- Submit extra fields that the UI does not display.
+- Use import, batch, webhook, or background job APIs.
+- Create composite roles, change group mappings, or configure identity sources.
+- Replay old administrative requests after permissions were revoked.
+- Attempt to use a broad-scope service account as an intermediary.
+
+In the baseline model, tenant admins lack full access to the platform database, signing keys, and deployment systems. If they do hold those privileges, application boundaries must be re-evaluated under the corresponding privilege model.
+
+### 4.1. Indirect permissions are real permissions
+
+If someone lacks document-read permission yet can grant themselves the read role, reading is an indirect permission they possess. If they can modify identity configuration to log in as an approver, approval permission can be reached through the identity administration path.
+
+Therefore, do not claim “a tenant admin cannot do X” merely because their current role does not list action X. Evaluate the entire chain reachable to achieve that action.
+
+If a special approver group or sensitive dataset must be protected even from tenant admins, identity management, account recovery, role assignment, and authentication-source configuration for that group must also have appropriate independent governance.
+
+## 5. Resolving the active tenant from a verified context
+
+An account can belong to multiple tenants. Selecting a tenant via URL or header is not inherently wrong; the flaw is trusting that selection without checking relationships and permissions.
+
+Proper flow:
+
+1. Authenticate the caller's identity.
+2. Read the requested tenant from the designed ingress path.
+3. Verify the identity's current membership, scope, and admin permissions on that tenant.
+4. Construct a verified tenant context for the action.
+5. Use that same context for all queries, updates, audits, and spawned commands.
 
 ```text
 TenantAdministrationContext = {
@@ -117,40 +117,40 @@ TenantAdministrationContext = {
 }
 ```
 
-Không cho body ghi đè tenant sau khi ngữ cảnh đã được xác định. Nếu URL, command và đối tượng tham chiếu mâu thuẫn, phải từ chối hoặc xử lý theo hợp đồng rõ ràng, không âm thầm chọn giá trị thuận lợi.
+Do not let the body overwrite the tenant after context has been established. If URL, command, and referenced objects conflict, reject or handle per clear contract rather than silently picking a convenient value.
 
-Thiếu tenant không nên rơi về “toàn hệ thống”. Một endpoint quản trị tenant không được trở thành endpoint toàn cục khi tham số rỗng hoặc header bị bỏ.
+A missing tenant must not fall back to “system-wide.” A tenant administration endpoint must not become a global endpoint when a parameter is empty or a header is omitted.
 
-### 5.1. Role phải được kiểm tra trong đúng membership
+### 5.1. Roles must be checked within the exact membership
 
-Một người có role admin ở A và thành viên thường ở B không được dùng role A khi chuyển active tenant sang B.
+Someone holding an admin role in A and regular membership in B must not carry A's role when switching the active tenant to B.
 
-Cache và bộ tính quyền cần giữ quan hệ giữa chủ thể, tenant, membership và revision. Cache chỉ theo user ID hoặc chuỗi `ADMIN` dễ tạo nhầm lẫn phạm vi.
+Caches and permission evaluators must preserve the relationship between principal, tenant, membership, and revision. Caching solely by user ID or the string `ADMIN` easily causes scope confusion.
 
-## 6. Kiểm tra cùng tenant trên toàn bộ đồ thị đối tượng
+## 6. Checking same-tenant consistency across the entire object graph
 
-Một thao tác gán role có ít nhất ba đối tượng cần ràng buộc:
+A role assignment operation has at least three objects to constrain:
 
 ```text
-actor membership → tenant đang quản trị
-target membership → cùng tenant
-target role       → catalog được phép của tenant
+actor membership  → tenant being administered
+target membership → same tenant
+target role       → tenant's permitted catalog
 ```
 
-Không đủ để kiểm tra người gọi là admin A rồi tìm target member hoặc role bằng một ID toàn cục không có điều kiện tenant.
+Checking that the caller is admin of A and then looking up target member or role by a global ID without a tenant condition is insufficient.
 
-Ví dụ một truy vấn đối tượng nên có hợp đồng:
+For example, object queries should follow the contract:
 
 ```java
 memberships.findByTenantAndId(activeTenantId, membershipId);
 roles.findLocalRoleByTenantAndId(activeTenantId, roleId);
 ```
 
-Tên method không tự bảo đảm an toàn; SQL và mọi đường gọi phải thực sự giữ điều kiện tương ứng.
+Method names alone do not guarantee safety; SQL and all call paths must actually enforce the corresponding conditions.
 
-### 6.1. Ràng buộc tham chiếu ghép
+### 6.1. Composite referential constraints
 
-Schema minh họa sau chỉ tập trung vào việc assignment không liên kết nhầm membership và role khác tenant:
+The illustrative schema below focuses solely on preventing assignments from linking memberships and roles across different tenants:
 
 ```sql
 CREATE TABLE tenant_membership (
@@ -182,11 +182,11 @@ CREATE TABLE tenant_role_assignment (
 );
 ```
 
-Các ràng buộc trạng thái, thời hạn, chống assignment trùng và lịch sử cần bổ sung theo mô hình cụ thể. Đoạn schema không phải toàn bộ thiết kế quản lý quyền.
+Status, expiration, duplicate-assignment prevention, and history constraints must be added per specific model. This schema snippet is not the entire permission management design.
 
-Khóa ngoại ghép bảo vệ quan hệ dữ liệu cùng tenant. Nó không chứng minh người gọi được gán role, role nằm dưới trần quyền hay thay đổi không vi phạm phân tách nhiệm vụ.
+Composite foreign keys protect same-tenant data relationships. They do not prove the caller may assign the role, that the role stays below the authority ceiling, or that the change does not violate separation of duties.
 
-### 6.2. Join cũng phải giữ tenant
+### 6.2. Joins must also preserve tenant
 
 ```sql
 SELECT a.id, m.subject_id, r.role_code
@@ -200,11 +200,11 @@ JOIN tenant_role r
 WHERE a.tenant_id = :activeTenantId;
 ```
 
-Đây là ví dụ join theo quyền sở hữu, chưa phải toàn bộ quyết định cấp quyền. Các dấu `:` biểu diễn tham số bind của lớp truy cập dữ liệu.
+This is an example of ownership-scoped joining, not the entire authorization decision. Colons `:` denote bound parameters of the data access layer.
 
-## 7. API quản trị phải giới hạn cả hành động lẫn trường được sửa
+## 7. Admin APIs must restrict both actions and modifiable fields
 
-Một endpoint có thể nhận:
+An endpoint can receive:
 
 ```http
 POST /tenants/tenant-a/members/member-123/role-assignments
@@ -215,13 +215,13 @@ Content-Type: application/json
 {
   "roleId": "role-456",
   "expectedAuthorizationRevision": 28,
-  "reason": "Phân công xử lý hồ sơ của đơn vị"
+  "reason": "Assigning unit record processing"
 }
 ```
 
-Server tự xác định tenant từ ngữ cảnh đã kiểm tra, người cấp từ danh tính và phạm vi được phép từ policy. Một `roleId` đúng cú pháp vẫn phải được tra trong catalog và khung quyền hợp lệ.
+The server determines the tenant from verified context, the grantor from identity, and permitted scope from policy. A syntactically valid `roleId` must still be checked against the valid catalog and authority envelope.
 
-Không map trực tiếp body vào entity có các trường như:
+Do not map body fields directly onto entities containing fields such as:
 
 ```text
 tenant_id
@@ -231,29 +231,29 @@ identity_provider_owner
 mandatory_audit_enabled
 ```
 
-DTO chỉ chứa các trường thuộc hợp đồng action. Có thể từ chối các trường nhạy cảm không được hỗ trợ để phát hiện request sai, nhưng chỉ bỏ qua trường lạ không thay thế kiểm tra quyền trên những trường hợp lệ.
+DTOs contain only fields belonging to the action contract. Rejecting unsupported sensitive fields can help detect malformed requests, yet ignoring unknown fields alone does not replace permission checks on valid cases.
 
-### 7.1. Tách hành động đổi nội dung và đổi quyền sở hữu
+### 7.1. Separate content edits from ownership changes
 
-Quyền sửa hồ sơ không bao gồm chuyển hồ sơ sang tenant khác, đổi chủ sở hữu bảo mật hoặc sửa ACL. Chuyển tenant là quy trình đặc biệt vì có thể ảnh hưởng dữ liệu liên quan, lịch sử, tài nguyên và nghĩa vụ nghiệp vụ.
+Permission to edit a record does not include moving the record to another tenant, changing security ownership, or editing ACLs. Transferring tenants is a special workflow because it can affect related data, history, assets, and business obligations.
 
-Tương tự, quyền đổi tên role không tự bao gồm sửa hierarchy hoặc permission của role đó.
+Similarly, permission to rename a role does not implicitly include editing that role's hierarchy or permissions.
 
-## 8. Ví dụ Java: gán role dưới trần quản trị tenant
+## 8. Java example: assigning a role under the tenant admin ceiling
 
-### 8.1. Giả định
+### 8.1. Assumptions
 
-Ví dụ dùng Spring transaction và cơ sở dữ liệu chung cho trạng thái quản trị cục bộ, membership, role, assignment, audit và outbox.
+The example uses Spring transactions and a shared database for local admin state, memberships, roles, assignments, audits, and outbox.
 
-- Context tenant được tạo sau xác thực và kiểm tra lựa chọn tenant, không do body tự tạo.
-- Mọi thay đổi quyền cục bộ liên quan khóa bản ghi đầu trạng thái an ninh của tenant theo cùng giao thức.
-- Role resolver tính quyền hiệu lực đầy đủ, gồm hierarchy và nguồn cần thiết.
-- Những thay đổi đặc biệt có thể cần phê duyệt độc lập gắn với kế hoạch cụ thể.
-- Ví dụ không tạo transaction nguyên tử với IAM hoặc dịch vụ ngoài.
+- Tenant context is built after authentication and tenant-selection verification, never fabricated by the body.
+- All local permission changes lock the tenant security state head record under the same protocol.
+- The role resolver computes full effective permissions, including hierarchy and necessary sources.
+- Special changes may require independent approval bound to a specific plan.
+- The example does not create an atomic transaction with external IAM or third-party services.
 
-### 8.2. Service minh họa
+### 8.2. Illustrative service
 
-Các repository, policy và kiểu dữ liệu cần được triển khai. Constructor injection được lược bỏ; đoạn mã thể hiện thiết kế chứ không phải ứng dụng độc lập.
+Repositories, policies, and data types must be implemented. Constructor injection is omitted; the code demonstrates design rather than a standalone application.
 
 ```java
 @Service
@@ -353,274 +353,274 @@ public class TenantRoleAdministrationService {
 }
 ```
 
-Các dependency `final` phải được khởi tạo qua constructor. Với Spring transaction qua proxy thông thường, lời gọi phải đi qua bean được quản lý để annotation có hiệu lực, và các repository phải tham gia đúng transaction manager.
+`final` dependencies must be initialized via constructor. With typical proxy-based Spring transactions, calls must go through a managed bean for annotations to take effect, and repositories must participate in the right transaction manager.
 
-Tên `VerifiedTenantContext` không tự tạo bảo đảm bảo mật. Đường xây dựng context và cách truyền nó giữa các lớp phải được bảo vệ; không deserialize trực tiếp kiểu đó từ JSON rồi bỏ kiểm tra.
+The name `VerifiedTenantContext` does not create a security guarantee on its own. Context construction and propagation across layers must be protected; never deserialize that type directly from JSON and skip checks.
 
-`requireActive()` phải dùng dữ liệu và thời gian phù hợp theo hợp đồng kiểm tra quyền, không chỉ tin role trong một token cũ. Nếu role hoặc membership đến từ nguồn ngoài có độ trễ, giới hạn nhất quán đó phải được xác định rõ.
+`requireActive()` must use appropriate data and timing per the authorization contract, rather than merely trusting roles in an old token. If roles or memberships come from an external source with lag, that consistency bound must be defined explicitly.
 
-`ceiling` cần xem các năng lực thực sự được mở sau thay đổi. `separation` bảo vệ những tổ hợp hoặc trường hợp tự cấp quyền bị cấm. Nếu cần phê duyệt, người yêu cầu không được tự đáp ứng điều kiện độc lập bằng cùng một danh tính.
+`ceiling` must inspect the actual capabilities opened after the change. `separation` protects forbidden combinations or self-grant cases. If approval is needed, the requester must not satisfy the independence condition using the same identity.
 
-### 8.3. Idempotency có phạm vi tenant
+### 8.3. Tenant-scoped idempotency
 
-Ví dụ dùng phạm vi gồm tenant, membership đích, chủ thể quản trị, action và key. Cùng chuỗi key ở tenant khác không được trả nhầm receipt hoặc tái sử dụng kế hoạch của tenant trước.
+The example uses a scope consisting of tenant, target membership, admin principal, action, and key. The same key string in another tenant must not return the wrong receipt or reuse the previous tenant's plan.
 
-Kiểm tra quyền hiện tại xảy ra trước khi trả receipt cũ. Key không phải thông tin xác thực. Replay trả lại kết quả của thay đổi đã commit, không tạo một assignment mới hoặc diễn giải lại role theo một kế hoạch khác.
+Current permission checks happen before returning an old receipt. Keys are not authentication credentials. Replay returns the outcome of the committed change, without creating a new assignment or reinterpreting roles under a different plan.
 
-## 9. Quản trị membership không phải quản trị danh tính toàn cục
+## 9. Membership administration is not global identity administration
 
-Một người dùng có thể thuộc A và B. Quản trị viên A thường được phép thay membership của người đó trong A, không được vì thế:
+A user may belong to A and B. Admin A is usually allowed to change that person's membership in A, and must not thereby:
 
-- Xóa tài khoản toàn cục của người dùng.
-- Thu hồi membership trong B.
-- Thay email đăng nhập hoặc credential toàn cục theo một đường không được cấp.
-- Đặt lại yếu tố xác thực để chiếm một danh tính có quyền ở nơi khác.
+- Delete the user's global account.
+- Revoke membership in B.
+- Change login email or global credentials via an unauthorized path.
+- Reset authentication factors to take over an identity holding permissions elsewhere.
 
-Cần tách rõ thao tác “loại khỏi tenant A” và “xóa danh tính khỏi nền tảng”. Nếu có một chức năng quản lý danh tính đặc biệt, nó phải có miền thẩm quyền và bằng chứng riêng.
+Separate “remove from tenant A” from “delete identity from platform.” If a special identity-management function exists, it must have its own authority domain and evidence.
 
-### 9.1. Lời mời và liên kết tài khoản
+### 9.1. Invitations and account linking
 
-Lời mời vào tenant cần ràng buộc tenant, vai trò hoặc phạm vi được phép, hạn dùng và chủ thể nhận theo giao thức của hệ thống.
+Tenant invitations must bind the tenant, permitted role or scope, expiration, and recipient principal per system protocol.
 
-Không để sửa tenant ID trong lời mời làm thay đổi nơi được tham gia. Không dùng một địa chỉ email do bên gửi tự khai để liên kết ngay với tài khoản có sẵn mà thiếu bước chứng minh quyền kiểm soát hoặc điều kiện liên kết cần thiết.
+Do not let editing the tenant ID in an invitation change where one joins. Do not use a sender-declared email address to immediately link an existing account without proving control or meeting required linking conditions.
 
-Việc mời một người vào A không chuyển người đó từ B sang A. Đây là một membership mới, không phải sửa quyền sở hữu của một danh tính toàn cục.
+Inviting someone to A does not move them from B to A. It is a new membership, not modifying ownership of a global identity.
 
-## 10. SSO, group mapping và quyền gián tiếp
+## 10. SSO, group mapping, and indirect permissions
 
-Quản trị nguồn danh tính có thể mạnh hơn việc sửa một role trực tiếp. Nếu tenant admin kiểm soát nhà cung cấp danh tính, mapping nhóm hoặc cơ chế khôi phục, họ có thể ảnh hưởng ai được hệ thống coi là người có quyền.
+Administering identity sources can be more powerful than directly editing a role. If a tenant admin controls the identity provider, group mappings, or recovery mechanisms, they can influence whom the system recognizes as authorized.
 
-Những ràng buộc quan trọng gồm:
+Important constraints include:
 
-- Cấu hình nguồn danh tính phải gắn với đúng tenant và bên phát hành được chấp nhận.
-- Claim về nhóm hoặc role phải được ánh xạ vào khung quyền cục bộ được cho phép.
-- Không cho một claim như `platform_admin` từ nguồn của tenant tự tạo quyền nền tảng.
-- Không tự coi email trùng chuỗi là đủ để chuyển quyền kiểm soát một danh tính đã tồn tại.
-- Thay đổi issuer, mapping hoặc cơ chế khôi phục cần được đánh giá theo tác động đến quyền hiệu lực.
+- Identity source configuration must bind to the right tenant and accepted issuer.
+- Group or role claims must be mapped into the permitted local permission envelope.
+- Do not let a claim like `platform_admin` from a tenant's source grant platform permissions.
+- Do not treat string-matching email alone as sufficient to transfer control of an existing identity.
+- Changes to issuers, mappings, or recovery mechanisms must be evaluated for impact on effective permissions.
 
-### 10.1. Ranh giới đặc biệt với người duyệt được bảo vệ
+### 10.1. Special boundary for protected approvers
 
-Giả sử tổ chức yêu cầu tenant admin không được tự trở thành người duyệt chi. Chỉ chặn endpoint tự gán role là chưa đủ nếu họ vẫn được:
-
-```text
-đổi nguồn xác thực của người duyệt
-đặt lại credential hoặc MFA của người duyệt
-liên kết tài khoản mình với danh tính người duyệt
-thêm mình vào nhóm ngoài được mapping thành người duyệt
-```
-
-Cần đặt các đường đó dưới cơ chế quản trị phù hợp với yêu cầu độc lập. Nếu vẫn chủ động giao tenant admin toàn bộ quyền kiểm soát danh tính của nhóm người duyệt, phải thừa nhận quyền gián tiếp tương ứng; không mô tả một giới hạn chỉ tồn tại trên giao diện phân role như một bảo đảm mạnh hơn.
-
-## 11. Cấu hình tenant cũng là một bề mặt cấp quyền
-
-### 11.1. Policy nghiệp vụ
-
-Các trường như hạn mức duyệt, số người duyệt hoặc quyền bỏ qua một bước có thể thay đổi trực tiếp khả năng thực hiện giao dịch.
-
-Server cần xác định trường nào tenant được sửa, phạm vi giá trị nào hợp lệ và thay đổi nào cần phê duyệt độc lập. Không chỉ kiểm tra JSON đúng schema rồi áp dụng toàn bộ như chính sách có thẩm quyền.
-
-Ví dụ, tenant được chọn hạn mức trong một khoảng không có nghĩa được đặt một giá trị cực lớn để vô hiệu hóa bước kiểm soát bắt buộc. Số tiền và giá giao dịch cũng phải dựa trên dữ liệu được server quản lý theo hợp đồng nghiệp vụ.
-
-### 11.2. Webhook và tích hợp
-
-Quyền cấu hình webhook không phải quyền yêu cầu server gửi request tùy ý đến mọi địa chỉ hoặc dùng mọi credential của nền tảng.
-
-Cần giới hạn loại tích hợp, credential theo tenant, dữ liệu được gửi, đích được phép theo chính sách và quyền truy cập mạng của bộ thực thi. Không để một cấu hình hợp lệ ở UI biến service có đặc quyền thành trung gian truy cập ngoài phạm vi tenant.
-
-Callback phải được xác thực và liên kết với integration cùng đối tượng đã đăng ký. Không lấy `tenantId` trong payload làm bằng chứng duy nhất để chọn dữ liệu cần cập nhật.
-
-### 11.3. Audit, quota và tài nguyên chung
-
-Tenant admin không được tắt ghi nhận bắt buộc chỉ vì có quyền sửa cấu hình tenant. Tương tự, quyền tạo export hoặc background job vẫn chịu quota và giới hạn công suất để một tenant không chiếm toàn bộ tài nguyên chung.
-
-Các giới hạn này cần áp dụng ở đường thực thi và hàng đợi liên quan, không chỉ ở số lượng nút hoặc lựa chọn trên giao diện.
-
-## 12. Background job, batch, export và lưu trữ
-
-### 12.1. Ngữ cảnh tenant phải theo công việc đến cuối
-
-Một job nên tham chiếu command hoặc đối tượng bền vững đã được nhận hợp lệ, cùng tenant nguồn và thông tin quy trách nhiệm cần thiết.
-
-Worker không được chạy một truy vấn toàn cục chỉ vì dùng service account mạnh. Nó phải kiểm tra job, đối tượng đích và tenant khớp nhau theo nguồn đáng tin cậy.
-
-Thiếu tenant trong message không nên được hiểu là chạy cho mọi tenant. Công việc toàn nền tảng phải dùng một loại command và thẩm quyền riêng.
-
-### 12.2. Batch phải kiểm tra mọi phần tử
-
-Một request có thể chứa membership hoặc resource ID thuộc nhiều tenant. Kiểm tra phần tử đầu tiên không cấp quyền cho phần còn lại.
-
-Cần định nghĩa batch nguyên tử toàn bộ hay có kết quả từng phần, nhưng mỗi phần tử vẫn phải thỏa quyền theo tenant và bất biến tương ứng. Một phần tử trái phép không được âm thầm xử lý bằng credential của worker.
-
-### 12.3. Export và object storage
-
-Tên file, đường dẫn hoặc prefix tenant không tự là bằng chứng quyền sở hữu. Server phải xác định đối tượng lưu trữ nào thuộc export nào và ai được tải nó.
-
-Nếu dùng URL tải có thời hạn, chỉ phát hành sau kiểm tra quyền và ràng buộc đúng đối tượng, phạm vi, hành động và hạn dùng theo cơ chế được chọn. Không cho tenant A chọn một object key của B rồi dùng dịch vụ ký để tạo đường tải.
-
-## 13. Nhân viên hỗ trợ và chức năng thao tác thay
-
-Hỗ trợ khách hàng đôi khi cần xem hoặc thao tác trong tenant. Đây là một đường riêng, không phải lý do để mọi endpoint tự bỏ qua tenant khi caller có một role nền tảng.
-
-Một grant hỗ trợ có thể cần chỉ rõ:
+Suppose an organization requires that tenant admins cannot turn themselves into expense approvers. Blocking only the self-role-assignment endpoint is insufficient if they can still:
 
 ```text
-tenant đích
-action được phép
-đối tượng hoặc miền dữ liệu
-thời hạn
-lý do và tham chiếu yêu cầu hỗ trợ
-cơ chế phê duyệt nếu cần
-danh tính người thực sự thao tác
+change the approver's authentication source
+reset the approver's credentials or MFA
+link their own account to the approver's identity
+add themselves to an external group mapped to approvers
 ```
 
-Nếu có chức năng thao tác thay người dùng, audit cần giữ cả actor gốc và danh tính hiệu lực. Không thay hoàn toàn actor gốc bằng người dùng đích rồi mất dấu ai đã thực hiện.
+Place those paths under governance aligned with independence requirements. If you intentionally grant tenant admins full control over the approver group's identity, acknowledge the corresponding indirect permissions; do not describe a restriction existing only in the role-assignment UI as a stronger guarantee.
 
-Hành động hỗ trợ cũng không tự đáp ứng điều kiện hai người độc lập hoặc phê duyệt nghiệp vụ. Nếu người hỗ trợ có thể tạo và duyệt thay hai tài khoản, cần có giới hạn hoặc kiểm soát phù hợp với chính sách độc lập.
+## 11. Tenant configuration is also an authorization surface
 
-Tenant admin không được tự phát hành grant hỗ trợ nền tảng hoặc đổi một request tenant thành request quản trị toàn cục bằng một header.
+### 11.1. Business policies
 
-## 14. Concurrency, thu hồi và cache
+Fields such as approval limits, approver counts, or step-bypass flags can directly alter transaction execution capability.
 
-### 14.1. Cấp role rồi sửa role để vượt trần
+The server must define which fields a tenant may edit, what value ranges are valid, and which changes require independent approval. Do not merely validate JSON against a schema and apply it wholesale as authoritative policy.
 
-Một role có thể hợp lệ lúc gán nhưng sau đó được thêm permission nhạy cảm. Nếu chỉ kiểm tra trần khi gán, mọi thành viên đang giữ role có thể được mở quyền ngoài khung cho phép.
+For instance, a tenant picking a limit within a range does not mean setting an enormous value to effectively disable a mandatory control step. Transaction amounts and prices must also rely on server-managed data per business contract.
 
-Vì vậy cần kiểm tra mọi thay đổi làm đổi quyền hiệu lực: permission, hierarchy, membership, group mapping, phạm vi hoặc cơ chế ủy nhiệm. Thay một nguồn nền có thể tác động nhiều người gián tiếp.
+### 11.2. Webhooks and integrations
 
-### 14.2. Hai thay đổi quản trị chạy đồng thời
+Permission to configure webhooks is not permission to make the server send arbitrary requests to any address or use arbitrary platform credentials.
 
-Ví dụ một transaction duyệt kế hoạch gán role trong lúc transaction khác đổi hierarchy hoặc thu hẹp khung quản trị của tenant.
+Restrict integration types, per-tenant credentials, transmitted data, policy-allowed destinations, and network access of the executor. Do not let a valid UI config turn a privileged service into an intermediary for out-of-scope tenant access.
 
-Cần một giao thức giữ snapshot, version hoặc khóa phù hợp. Ví dụ service ở trên dùng bản ghi đầu trạng thái an ninh tenant; các đường thay đổi liên quan phải cùng tuân thủ thì kiểm tra mới có ý nghĩa.
+Callbacks must be authenticated and linked to the registered integration and object. Do not take `tenantId` from the payload as sole proof for selecting data to update.
 
-Một approval reference gắn với kế hoạch cũ không được dùng sau khi nội dung role hoặc revision đã khác. Phải đánh giá lại thay vì chỉ xác nhận mã phê duyệt có tồn tại.
+### 11.3. Audits, quotas, and shared resources
 
-### 14.3. Cache và token không được trộn tenant
+Tenant admins must not disable mandatory logging merely because they can edit tenant configuration. Similarly, export creation or background jobs remain subject to quotas and capacity limits so one tenant cannot exhaust all shared resources.
 
-Khóa cache cần bao gồm những thành phần quyết định phạm vi như chủ thể, tenant, membership, action hoặc revision theo mô hình. Cùng user hoặc cùng tên role không đủ.
+Enforce these limits in the relevant execution paths and queues, not solely in button counts or UI options.
 
-Thu hồi membership ở A không tự sửa token đã phát hành, và không có nghĩa thu hồi membership ở B. Cần hợp đồng thu hồi phù hợp với cách service dùng token và nguồn quyền hiện tại.
+## 12. Background jobs, batches, exports, and storage
 
-Nếu một command đã được nhận hợp lệ trước thu hồi có hợp đồng tiếp tục riêng, phải phân biệt nó với một request mới dùng quyền cũ. Không tự thực hiện lại nghiệp vụ vì bối cảnh đăng nhập đã thay đổi.
+### 12.1. Tenant context must follow jobs to the end
 
-## 15. Phòng vệ ở cơ sở dữ liệu và hạ tầng
+A job should reference a validly accepted command or durable object, along with source tenant and needed accountability info.
 
-Điều kiện tenant ở ứng dụng có thể được bổ sung bằng ràng buộc dữ liệu, phân quyền tài khoản cơ sở dữ liệu hoặc cơ chế lọc theo hàng nếu nền tảng hỗ trợ.
+Workers must not run a global query simply because they use a strong service account. They must verify that the job, target object, and tenant match according to trusted sources.
 
-Những lớp này cần được thiết kế đúng với connection pool, transaction và đường quản trị. Một session cơ sở dữ liệu giữ ngữ cảnh tenant từ request trước có thể làm request sau chạy sai phạm vi nếu không được thiết lập và làm sạch theo giao thức phù hợp.
+Missing tenant in a message must not be interpreted as running for all tenants. Platform-wide jobs must use a separate command type and authority.
 
-Không để tenant admin tự đặt ngữ cảnh bảo mật của kết nối bằng câu SQL tùy ý. Cũng cần hiểu những tài khoản đặc quyền hoặc đường quản trị có thể không chịu cùng bộ lọc như tài khoản ứng dụng.
+### 12.2. Batches must check every element
 
-Tenant isolation ở tầng dữ liệu không thay thế kiểm tra action và trần quản trị. Một quản trị viên chỉ sửa dữ liệu A vẫn có thể phá quy tắc phê duyệt của A nếu được phép sửa những trường bảo vệ không đúng thẩm quyền.
+A request can contain membership or resource IDs belonging to multiple tenants. Checking the first element does not authorize the rest.
 
-Ngược lại, policy ứng dụng đúng cũng không ngăn được một tài khoản cơ sở dữ liệu toàn cục bị trao trực tiếp cho quản trị viên tenant. Ranh giới cần được giữ trên toàn bộ đường truy cập, gồm công cụ hỗ trợ và vận hành.
+Define whether batches are all-or-nothing or have per-item outcomes, yet every element must still satisfy tenant permissions and invariants. Unauthorized elements must not be silently processed using worker credentials.
 
-## 16. Audit và dấu hiệu vượt ranh giới
+### 12.3. Exports and object storage
 
-Audit của một thay đổi quản trị nên cho biết:
+Filenames, paths, or tenant prefixes are not proof of ownership by themselves. The server must determine which storage object belongs to which export and who may download it.
 
-- Actor thật, chủ thể chuẩn hóa và actor hiệu lực nếu có thao tác thay.
-- Tenant đang thao tác và tenant sở hữu các đối tượng liên quan.
-- Action, target membership, role hoặc cấu hình được thay đổi.
-- Revision trước và sau, kế hoạch hoặc tập permission hiệu lực chịu tác động.
-- Approval reference, lý do và kết quả kiểm tra trần thẩm quyền nếu cần.
-- Command ID và idempotency reference để liên kết retry.
+If using time-limited download URLs, issue them only after permission checks and bind them to the right object, scope, action, and expiration per the chosen mechanism. Do not let tenant A pick B's object key and use the signing service to generate a download path.
 
-Không ghi access token, link lời mời có bí mật, credential SSO hoặc secret webhook nguyên văn. Tên tenant, tên role và lý do do người dùng nhập phải được xử lý an toàn khi hiển thị trong công cụ audit.
+## 13. Support staff and impersonation functions
 
-| Tín hiệu | Điều cần điều tra |
-| --- | --- |
-| Admin A liên tục dùng ID đối tượng của B | Có thể dò ID hoặc có lỗi xây dựng tenant context |
-| Tạo role nhận permission hệ thống được bảo vệ | Có thể đang thử nâng quyền qua hierarchy |
-| Thay SSO hoặc mapping trước khi gán quyền nhạy cảm | Cần xem tác động gián tiếp đến danh tính và phân tách nhiệm vụ |
-| Request thiếu tenant nhưng chạm dữ liệu rộng | Có thể tồn tại đường mặc định toàn cục |
-| Worker xử lý job khác tenant của command gốc | Có thể mất ràng buộc ở ranh giới queue |
-| Cache trả receipt hoặc dữ liệu của tenant khác | Có thể khóa cache thiếu phạm vi |
-| Tắt audit hoặc tăng hạn mức ngoài khung | Cấu hình cục bộ có thể đang vượt trần quản trị |
-| Dùng quyền hỗ trợ ngoài tenant hoặc thời hạn được cấp | Ranh giới công cụ hỗ trợ có thể bị phá |
+Customer support sometimes needs to view or act within a tenant. That is a dedicated path, not a reason for ordinary endpoints to skip tenant checks whenever the caller holds a platform role.
 
-Kết quả bị từ chối không nên tiết lộ quá mức việc đối tượng tenant khác có tồn tại. Chọn chính sách phản hồi nhất quán; mã HTTP tự nó không thay thế việc không truy cập hoặc thay đổi dữ liệu trái phép.
-
-## 17. Kiểm thử ranh giới quản trị tenant
-
-### 17.1. Kiểm thử đối tượng và trường dữ liệu
-
-| Tình huống | Kết quả cần chứng minh |
-| --- | --- |
-| Admin A gọi URL quản trị B | Không dùng được role A trong B |
-| URL tenant A nhưng member ID thuộc B | Không đọc hoặc sửa membership B |
-| Membership thuộc A nhưng role ID thuộc B | Không tạo assignment khác tenant |
-| Hai tenant đều có role code `ADMIN` | Không nhầm thành một quyền toàn cục |
-| Body thêm `isPlatformAdmin`, `tenantId` hoặc permission nền tảng | Không làm thay đổi quyền ngoài hợp đồng |
-| Request bỏ tenant hoặc gửi tenant rỗng | Không rơi về quyền toàn hệ thống |
-| Người dùng thuộc cả A và B, chỉ quản trị A | Chuyển active tenant không mang quyền quản trị sang B |
-| Xóa thành viên khỏi A | Không xóa danh tính toàn cục hoặc membership B |
-
-### 17.2. Kiểm thử các đường nâng quyền gián tiếp
-
-1. Tạo role mới nhận kế thừa từ role hoặc permission nền tảng được bảo vệ.
-2. Gán một role hợp lệ rồi sửa role để thêm năng lực vượt trần.
-3. Tự cấp role nghiệp vụ nhạy cảm hoặc tự đáp ứng điều kiện phê duyệt thay đổi khi chính sách cấm.
-4. Đổi group mapping thành một năng lực nhạy cảm ngoài khung cho phép.
-5. Thay SSO, liên kết tài khoản hoặc khôi phục danh tính để tiếp cận người duyệt được bảo vệ.
-6. Sửa cấu hình để tắt audit, bỏ bước duyệt hoặc vượt hạn mức bắt buộc.
-7. Dùng webhook hoặc tích hợp để yêu cầu service truy cập ngoài phạm vi được cấp.
-8. Dùng tên role, header hoặc claim của nguồn tenant để yêu cầu quyền nền tảng.
-
-Mỗi test cần có kỳ vọng theo mô hình thẩm quyền thực sự. Nếu đã chủ động trao tenant admin khả năng kiểm soát toàn bộ nguồn danh tính của một nhóm, không viết test chỉ kiểm tra endpoint role rồi kết luận nhóm đó được bảo vệ độc lập trước admin.
-
-### 17.3. Kiểm thử worker, batch và dữ liệu đầu ra
-
-| Tình huống | Kết quả cần chứng minh |
-| --- | --- |
-| Batch gồm ID của A và B | Mỗi phần tử được kiểm tra, không dựa vào phần tử đầu |
-| Job của A tham chiếu đối tượng B | Không thực thi trên B bằng quyền rộng của worker |
-| Message thiếu tenant | Không được hiểu là lệnh chạy toàn nền tảng |
-| Callback giả tenant trong payload | Không đổi phạm vi integration đã xác thực |
-| Admin A yêu cầu ký URL cho object B | Không phát hành đường tải ngoài quyền |
-| Cùng key idempotency dùng ở hai tenant | Không lẫn receipt hoặc kế hoạch giữa hai phạm vi |
-| Export hoặc tìm kiếm | Không lộ dữ liệu, số lượng hoặc trường ngoài phạm vi theo hợp đồng |
-| Quyền hỗ trợ hết hạn hoặc sai tenant | Không được tiếp tục thao tác mới bằng grant đó |
-
-### 17.4. Kiểm thử concurrency và commit
-
-Dùng transaction độc lập với barrier hoặc latch để điều khiển lịch, không dựa vào `sleep`.
+A support grant may need to specify:
 
 ```text
-A. T1 chuẩn bị gán role, T2 đổi permission của role.
-   Kết quả: commit không dùng một kế hoạch cũ để cấp năng lực vượt trần.
-
-B. T1 gán quyền, T2 thu hồi quyền quản trị của người cấp.
-   Kết quả: tuân theo điểm cấp quyền và giao thức đồng bộ đã định nghĩa,
-   không dùng một snapshot ngoài hợp đồng nhất quán.
-
-C. T1 sửa hierarchy, T2 thay group mapping cùng làm mở quyền gián tiếp.
-   Kết quả: các bất biến về khung tenant và phân tách không bị bỏ qua.
+target tenant
+permitted actions
+target objects or data domain
+expiration
+reason and support ticket reference
+approval mechanism if required
+identity of the actual acting person
 ```
 
-Chèn lỗi ở bước ghi audit hoặc outbox bắt buộc để chứng minh assignment, revision và receipt không commit nửa vời. Mất response sau commit phải được phục hồi bằng cùng key mà không tạo thay đổi mới.
+If impersonation exists, audits must preserve both the original actor and the effective identity. Do not completely overwrite the original actor with the target user and lose track of who acted.
 
-Kiểm tra thêm connection pool khi hai request của A và B dùng lại kết nối, cùng các công cụ import hoặc quản trị không đi qua controller chính. Mock repository không chứng minh được ràng buộc khóa ngoại, hành vi transaction và ngữ cảnh kết nối thực tế.
+Support actions also do not automatically satisfy dual-control or business approval independence. If support staff can create and approve on behalf of two accounts, controls aligned with independence policy are needed.
 
-### 17.5. Kiểm tra bất biến xuyên tenant
+Tenant admins must not issue platform support grants to themselves or convert a tenant request into a global admin request via a header.
 
-Với một thao tác chỉ được cấp cho tenant A, đối chiếu trước và sau để chứng minh dữ liệu và quyền của tenant B không bị thay đổi bởi thao tác đó trong phạm vi các nguồn mà test kiểm soát.
+## 14. Concurrency, revocation, and caches
 
-Ngoài trạng thái chính, cần kiểm tra assignment, membership, cấu hình, outbox, job và file xuất. Một response từ chối không đủ nếu hệ thống đã tạo một tác vụ nền trái phép trước khi trả lỗi.
+### 14.1. Assigning a role then editing the role to exceed the ceiling
 
-## 18. Bài tập thiết kế
+A role can be valid when assigned yet later gain sensitive permissions. Checking the ceiling only at assignment time could grant all members holding that role capabilities beyond the permitted envelope.
 
-Thiết kế quyền quản trị cho ứng dụng nhiều tenant có membership dùng chung danh tính toàn cục, role cục bộ, SSO theo tenant, tích hợp webhook và workflow phê duyệt khoản chi.
+Therefore, check every change affecting effective permissions: permissions, hierarchies, memberships, group mappings, scope, or delegation mechanisms. Changing one underlying source can indirectly affect many people.
 
-Hãy mô tả:
+### 14.2. Two concurrent administrative changes
 
-1. Tenant admin được quản lý những action và trường cấu hình nào, và trần nào không được sửa?
-2. Tenant đang thao tác được xác định và kiểm tra ra sao khi một người thuộc nhiều tenant?
-3. Những khóa ghép hoặc truy vấn nào bảo đảm membership, role và assignment cùng tenant?
-4. Quyền tự cấp role, sửa hierarchy và đổi group mapping được giới hạn theo năng lực hiệu lực thế nào?
-5. Nếu cần bảo vệ người duyệt trước tenant admin, những đường quản trị danh tính nào cũng phải tách riêng?
-6. Worker, callback, export và URL tải giữ tenant context như thế nào?
-7. Quyền hỗ trợ nền tảng được cấp ra sao và audit có giữ actor thật khi thao tác thay không?
-8. Những test nào chứng minh một thao tác quản trị A không tạo thay đổi hoặc công việc nền ngoài phạm vi A?
+For example, one transaction approves a role-grant plan while another transaction changes the hierarchy or narrows the tenant's administrative envelope.
 
-Một thiết kế đạt yêu cầu phải giới hạn được cả quyền trực tiếp lẫn những con đường gián tiếp mà quản trị viên tenant có thể dùng, đồng thời giữ nguyên các bất biến nghiệp vụ và ranh giới của nền tảng tại mọi điểm thực thi.
+Use a protocol maintaining appropriate snapshots, versions, or locks. The service example above uses a tenant security state head record; related mutation paths must all follow it for checks to remain meaningful.
+
+An approval reference bound to an old plan must not be used after role content or revision has changed. Re-evaluate rather than merely verifying the approval code exists.
+
+### 14.3. Caches and tokens must not mix tenants
+
+Cache keys must include the components determining scope such as principal, tenant, membership, action, or revision per model. Same user or same role name is insufficient.
+
+Revoking membership in A does not automatically alter already-issued tokens, nor does it mean revoking membership in B. Clear revocation contracts matching how services use tokens and live permission sources are required.
+
+If a command validly accepted prior to revocation has a separate continuation contract, distinguish it from a new request using stale permissions. Do not re-execute business actions automatically because login context changed.
+
+## 15. Database and infrastructure defenses
+
+Application tenant conditions can be reinforced with data constraints, database account permissions, or row-level filtering if supported by the platform.
+
+These layers must be designed cleanly with connection pools, transactions, and administrative paths. A database session retaining tenant context from a prior request can cause the next request to run in the wrong scope if not set and cleared per protocol.
+
+Do not let tenant admins set connection security context using arbitrary SQL statements. Also understand which privileged accounts or admin paths may not be subject to the same filters as application accounts.
+
+Data-tier tenant isolation does not replace action checks and admin ceilings. An admin modifying only A's data can still break A's approval rules if permitted to edit protected fields without authority.
+
+Conversely, accurate application policy cannot protect against handing a global database account directly to a tenant admin. Boundaries must hold across all access paths, including support and operational tools.
+
+## 16. Audits and signs of boundary violations
+
+Audits of an administrative change should show:
+
+- Real actor, canonical principal, and effective actor if impersonating.
+- Active tenant and owning tenants of related objects.
+- Action, target membership, role, or configuration changed.
+- Before and after revisions, plan, or affected effective permission set.
+- Approval reference, reason, and authority ceiling check outcome if applicable.
+- Command ID and idempotency reference for linking retries.
+
+Do not log raw access tokens, invitation links containing secrets, SSO credentials, or webhook secrets verbatim. Tenant names, role names, and user-entered reasons must be handled safely when rendered in audit tools.
+
+| Signal | What to investigate |
+| --- | --- |
+| Admin A repeatedly uses B's object IDs | Possible ID enumeration or bug constructing tenant context |
+| Creating role inheriting protected system permissions | Possible privilege escalation attempt via hierarchy |
+| Changing SSO or mappings prior to sensitive grants | Check indirect impact on identity and separation of duties |
+| Request missing tenant touches broad data | Global default fallback path may exist |
+| Worker processes job in different tenant from original command | Binding may be lost at queue boundary |
+| Cache returns receipt or data of another tenant | Cache key may be missing scope |
+| Disabling audit or raising limits outside envelope | Local config may be exceeding admin ceiling |
+| Using support rights outside granted tenant or duration | Support tool boundaries may be broken |
+
+Denied responses should not overly disclose whether another tenant's objects exist. Choose a consistent response policy; HTTP status codes alone do not substitute for preventing unauthorized data access or mutation.
+
+## 17. Testing tenant administrator boundaries
+
+### 17.1. Testing objects and data fields
+
+| Scenario | Result to prove |
+| --- | --- |
+| Admin A calls admin URL of B | Cannot use A's role in B |
+| URL tenant A with member ID belonging to B | Does not read or edit B's membership |
+| Membership belongs to A while role ID belongs to B | Does not create cross-tenant assignment |
+| Both tenants have role code `ADMIN` | Not confused into a global permission |
+| Body adds `isPlatformAdmin`, `tenantId`, or platform permissions | Does not alter permissions outside contract |
+| Request omits tenant or sends empty tenant | Does not fall back to system-wide privileges |
+| User belongs to both A and B, administers only A | Switching active tenant does not carry admin rights to B |
+| Remove member from A | Does not delete global identity or membership in B |
+
+### 17.2. Testing indirect privilege escalation paths
+
+1. Create a new role inheriting from a protected platform role or permission.
+2. Assign a valid role, then edit the role to add ceiling-exceeding capabilities.
+3. Grant oneself sensitive business roles or satisfy change-approval independence when policy forbids it.
+4. Change group mapping to a sensitive capability outside the allowed envelope.
+5. Alter SSO, link accounts, or recover identity to reach protected approvers.
+6. Edit config to disable audits, skip approval steps, or exceed mandatory limits.
+7. Use webhooks or integrations to make services access outside granted scope.
+8. Use role names, headers, or claims from a tenant source to request platform permissions.
+
+Each test must match expectations with the real authority model. If tenant admins were intentionally given full control over a group's identity source, do not write a test checking only the role endpoint and conclude that group is independently protected against admins.
+
+### 17.3. Testing workers, batches, and outputs
+
+| Scenario | Result to prove |
+| --- | --- |
+| Batch containing IDs from A and B | Every element is checked, not relying on the first element |
+| Job of A references object of B | Does not execute on B using worker's broad permissions |
+| Message missing tenant | Not interpreted as platform-wide execution command |
+| Callback spoofs tenant in payload | Does not alter verified integration scope |
+| Admin A requests signed URL for object B | Does not issue unauthorized download path |
+| Same idempotency key used in two tenants | Does not mix receipts or plans across scopes |
+| Exports or search | Does not leak out-of-scope data, counts, or fields per contract |
+| Support permission expired or wrong tenant | Cannot continue new operations with that grant |
+
+### 17.4. Testing concurrency and commits
+
+Use independent transactions with barriers or latches to control scheduling rather than relying on `sleep`.
+
+```text
+A. T1 prepares to assign role, T2 modifies role permissions.
+   Outcome: commit does not use a stale plan to grant ceiling-exceeding capabilities.
+
+B. T1 grants permission, T2 revokes grantor's admin rights.
+   Outcome: adheres to defined grant point and synchronization protocol,
+   without using a snapshot outside the consistency contract.
+
+C. T1 edits hierarchy, T2 changes group mapping simultaneously opening indirect permissions.
+   Outcome: tenant envelope and separation invariants are not bypassed.
+```
+
+Inject failures at mandatory audit or outbox write steps to prove assignments, revisions, and receipts do not partially commit. Lost responses after commit must recover under the same key without creating new mutations.
+
+Also check connection pools when requests from A and B reuse connections, as well as import or admin tools bypassing the main controller. Mock repositories do not prove foreign-key constraints, transactional behavior, or real connection contexts.
+
+### 17.5. Checking cross-tenant invariants
+
+For an operation authorized only for tenant A, compare before and after to prove tenant B's data and permissions were unchanged by that operation across all sources controlled by the test.
+
+Beyond primary state, inspect assignments, memberships, configurations, outbox, jobs, and exported files. A denial response is insufficient if the system already spawned an unauthorized background task before returning the error.
+
+## 18. Design exercise
+
+Design administrative permissions for a multi-tenant application featuring memberships sharing global identities, local roles, per-tenant SSO, webhook integrations, and an expense approval workflow.
+
+Describe:
+
+1. Which actions and config fields tenant admins may manage, and which ceilings cannot be modified?
+2. How is the active tenant resolved and verified when one person belongs to multiple tenants?
+3. Which composite keys or queries ensure memberships, roles, and assignments share the same tenant?
+4. How are self-granting roles, hierarchy edits, and group mapping changes bounded by effective capabilities?
+5. If approvers must be protected from tenant admins, which identity-administration paths must also be separated?
+6. How do workers, callbacks, exports, and download URLs preserve tenant context?
+7. How are platform support permissions granted and do audits preserve the real actor during impersonation?
+8. Which tests prove an admin operation in A creates no mutations or background jobs outside A's scope?
+
+A satisfactory design must restrict both direct permissions and indirect paths a tenant administrator could use, while upholding business invariants and platform boundaries at every execution point.

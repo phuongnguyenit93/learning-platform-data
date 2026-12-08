@@ -1,375 +1,375 @@
-# Khảo sát kỹ thuật bằng spike và nguyên mẫu có mục đích
+# Technical Investigation Using Purposeful Spikes and Prototypes
 
-## 1. Khi chưa biết đủ để thiết kế, nhóm nên làm gì?
+## 1. When You Don't Know Enough to Design, What Should the Team Do?
 
-Một nhóm phát triển nền tảng học trực tuyến muốn cho phép người học xem video trên điện thoại, tiếp tục trên máy tính và không mất tiến độ khi mạng chập chờn. Ý tưởng mang lại giá trị rõ ràng, nhưng Developers chưa biết:
+A team developing an online learning platform wants to let learners watch video on their phone, continue on their laptop, and avoid losing progress on unstable networks. The idea offers clear value, yet Developers do not yet know:
 
-- Có thể đồng bộ tiến độ giữa nhiều thiết bị mà không ghi đè dữ liệu mới bằng dữ liệu cũ không?
-- Nếu người học xem ngoại tuyến, điều gì xảy ra khi thiết bị kết nối trở lại?
-- API hiện tại chịu được tần suất cập nhật tiến độ tới mức nào?
-- Có cần cơ chế xử lý sự kiện phức tạp, hay cập nhật có điều kiện trong cơ sở dữ liệu hiện tại là đủ?
-- Dữ liệu tiến độ có được phép gửi tới một dịch vụ bên ngoài hay phải giữ trong hệ thống?
+- Can progress be synced across multiple devices without overwriting newer data with stale data?
+- If a learner watches offline, what happens when the device reconnects?
+- How high a frequency of progress updates can the current API handle?
+- Is a complex event-processing mechanism required, or are conditional updates in the existing database sufficient?
+- Is progress data allowed to be sent to an external service, or must it stay within the system?
 
-Nếu nhóm chọn ngay một kiến trúc lớn, họ có thể đầu tư nhiều tuần trước khi phát hiện giả định sai. Nếu nhóm chỉ tranh luận trong các cuộc họp, họ cũng không nhận được bằng chứng mới để quyết định.
+If the team picks a large architecture immediately, they might invest weeks before discovering a flawed assumption. If the team only debates in meetings, they still lack new evidence to decide.
 
-**Spike kỹ thuật** và **nguyên mẫu (prototype) có mục đích** là hai cách chủ động giảm bất định bằng việc học trong phạm vi nhỏ. Chúng giúp nhóm đặt câu hỏi rõ, thực hiện thử nghiệm có giới hạn, thu thập bằng chứng và lựa chọn bước tiếp theo trước khi đầu tư lớn.
+**Technical spikes** and **purposeful prototypes** are two proactive ways to reduce uncertainty through small-scale learning. They help the team ask clear questions, run bounded experiments, gather evidence, and choose the next step before making a large investment.
 
-Trong chương **Thiết kế tiến hóa** của module **AGILE_DEVELOPMENT**, điều này kết nối trực tiếp với việc:
+In the **Evolutionary Design** chapter of the **AGILE_DEVELOPMENT** module, this connects directly to:
 
-- Ưu tiên giá trị trong **Product Backlog**.
-- Giao phần mềm **tăng dần** thay vì dự đoán mọi chi tiết ngay từ đầu.
-- Nhận phản hồi sớm để **thích ứng** thiết kế và kế hoạch.
-- Dùng các thực hành **Scrum, Kanban, XP** và đo lường dòng công việc để tổ chức học hỏi.
-- Cải thiện kỹ thuật liên tục mà không bỏ qua **chất lượng và an toàn**.
+- Prioritizing value in the **Product Backlog**.
+- Delivering software **incrementally** instead of predicting every detail from the start.
+- Getting early feedback to **adapt** design and plans.
+- Using **Scrum, Kanban, XP** practices and workflow measurement to organize learning.
+- Continuously improving engineering without compromising **quality and safety**.
 
-**Ý chính:** Mục đích của spike hoặc prototype không phải chứng minh nhóm đã viết được bao nhiêu mã, mà là **biến một điều chưa biết quan trọng thành hiểu biết có thể hành động**.
+**Key takeaway:** The purpose of a spike or prototype is not to prove how much code the team wrote, but to **turn a critical unknown into actionable understanding**.
 
-## 2. Từ thiết kế định trước đến thiết kế tiến hóa
+## 2. From Predefined Design to Evolutionary Design
 
-**Thiết kế tiến hóa (evolutionary design)** là cách phát triển cấu trúc phần mềm theo hiểu biết tích lũy qua những lát cắt nhỏ, kiểm thử, tích hợp và phản hồi thực tế. Nhóm vẫn thiết kế có chủ đích, nhưng không giả định rằng tất cả nhu cầu và ràng buộc đều được hiểu đầy đủ ngay lúc đầu.
+**Evolutionary design** is an approach where software structure develops alongside understanding accumulated through small slices, testing, integration, and real-world feedback. The team still designs intentionally, yet does not assume all needs and constraints are fully understood at the beginning.
 
-Ví dụ, thay vì ngay lập tức thiết kế một nền tảng xử lý sự kiện để đồng bộ tiến độ học cho mọi tương lai có thể tưởng tượng, nhóm có thể:
+For instance, instead of immediately designing an event-processing platform to sync learning progress for every imaginable future, the team can:
 
-1. Làm rõ quy tắc nghiệp vụ của phiên bản đầu: lưu vị trí xem gần nhất, không làm mất tiến độ đã xác nhận.
-2. Kiểm tra xem API và cơ sở dữ liệu hiện tại có đáp ứng khả năng cập nhật đồng thời không.
-3. Tạo một lát cắt nhỏ để người học lưu và xem lại tiến độ.
-4. Nhận phản hồi sử dụng, quan sát lỗi và tải thực tế.
-5. Chỉ mở rộng thiết kế khi có rủi ro hoặc nhu cầu có bằng chứng.
+1. Clarify business rules for the first version: save the latest viewing position without losing confirmed progress.
+2. Check whether the current API and database handle concurrent updates safely.
+3. Build a small slice allowing learners to save and revisit progress.
+4. Collect usage feedback and observe real errors and load.
+5. Expand the design only when evidenced risks or needs emerge.
 
-| Thiết kế cố định quá sớm | Thiết kế tiến hóa có kỷ luật |
+| Prematurely Fixed Design | Disciplined Evolutionary Design |
 | --- | --- |
-| Chốt công nghệ dựa trên dự đoán xa | Khảo sát rủi ro quan trọng, chọn phương án vừa đủ |
-| Xây cả hệ thống trước khi tích hợp | Kiểm chứng lát cắt xuyên hệ thống sớm |
-| Phát hiện yêu cầu sai sau nhiều tuần | Dùng phản hồi để cập nhật thiết kế theo từng bước |
-| Đổi hướng bằng một lần viết lại lớn | Refactor có kiểm thử và thay đổi nhỏ |
-| Coi mọi thay đổi là thất bại kế hoạch | Xem thay đổi có căn cứ là cơ hội cải thiện kết quả |
+| Locks in technology based on distant predictions | Investigates key risks and selects a good-enough option |
+| Builds the entire system before integrating | Validates an end-to-end slice early |
+| Discovers wrong requirements after many weeks | Uses feedback to update design incrementally |
+| Changes direction via a massive rewrite | Uses test-backed refactoring and small changes |
+| Treats every change as a planning failure | Treats evidence-based change as an opportunity to improve results |
 
-Thiết kế tiến hóa **không phải** “cứ viết mã trước rồi nghĩ sau”. Những quyết định khó đảo ngược liên quan dữ liệu, bảo mật, pháp lý và kiến trúc lõi vẫn cần khảo sát, phê duyệt hoặc thiết kế sớm ở mức phù hợp.
+Evolutionary design is **not** "code first, think later." Hard-to-reverse decisions involving data, security, legal compliance, and core architecture still need appropriate investigation, approval, or upfront design.
 
-### 2.1. Học hỏi và thực hiện là hai loại kết quả khác nhau
+### 2.1. Learning and Building Are Two Different Outcomes
 
-Một spike có thể kết thúc với kết luận: “Giải pháp A không an toàn khi hai thiết bị ghi đồng thời; đề xuất B”. Đây là **kết quả học hỏi có ích**, dù chưa có tính năng sẵn sàng cho người dùng.
+A spike might end with the conclusion: "Option A is unsafe when two devices write concurrently; recommend B." This is a **useful learning outcome**, even without a user-ready feature.
 
-Một Increment hoàn tất lại cần đáp ứng **Definition of Done** và có thể sử dụng được trong bối cảnh sản phẩm. Không được đánh dấu một đoạn mã thử nghiệm thiếu kiểm chứng là Increment chỉ để tăng số hạng mục Done.
+A completed Increment, however, must meet the **Definition of Done** and be usable in the product context. Never mark unverified experimental code as an Increment merely to inflate Done item counts.
 
-### 2.2. Khi nào chưa cần spike?
+### 2.2. When Is a Spike Not Needed Yet?
 
-Không phải mọi nhiệm vụ đều mơ hồ tới mức cần khảo sát riêng. Nếu nhóm đã hiểu cách sửa lỗi hiển thị một nhãn, tác động nhỏ, dễ đảo ngược và có kiểm thử bảo vệ, **thực hiện trực tiếp** thường nhanh hơn mở một công việc “nghiên cứu” hình thức.
+Not every task is ambiguous enough to warrant a separate investigation. If the team already knows how to fix a label display bug—with small impact, easy reversibility, and protective tests—**direct implementation** is usually faster than opening a formal "research" item.
 
-Nên dùng spike khi **bất định có khả năng làm thay đổi lựa chọn thiết kế, phạm vi hoặc mức rủi ro** và thử nghiệm giới hạn có thể mang lại bằng chứng đáng giá.
+Use a spike when **uncertainty can alter the design choice, scope, or risk level** and a bounded experiment can yield valuable evidence.
 
-## 3. Spike, prototype, PoC, walking skeleton và MVP khác nhau thế nào?
+## 3. How Spike, Prototype, PoC, Walking Skeleton, and MVP Differ
 
-Các thuật ngữ thường bị dùng lẫn nhau. Phân biệt theo **câu hỏi cần trả lời** và **đối tượng được kiểm chứng** sẽ hữu ích hơn tranh luận tên gọi.
+These terms are often used interchangeably. Distinguishing them by **the question being answered** and **what is being verified** is more useful than arguing over labels.
 
-| Hình thức | Mục đích nổi bật | Ví dụ nền tảng học | Kết quả chính |
+| Form | Primary purpose | Learning platform example | Main outcome |
 | --- | --- | --- | --- |
-| **Spike kỹ thuật** | Giảm bất định về khả thi, giải pháp hoặc rủi ro kỹ thuật trong thời gian giới hạn | Thử hai cách xử lý tiến độ cập nhật đồng thời | Bằng chứng, giới hạn, quyết định/khuyến nghị |
-| **Prototype** | Biểu diễn một ý tưởng đủ cụ thể để kiểm tra giả thuyết | Giao diện mô phỏng “tiếp tục học” trên điện thoại | Phản hồi về hành vi, tương tác hoặc kỹ thuật |
-| **Proof of Concept (PoC)** | Kiểm tra một ý tưởng có thực hiện được về nguyên lý không | Kết nối sandbox với dịch vụ chuyển mã video | Bằng chứng khả thi tối thiểu, chưa đủ production |
-| **Walking skeleton** | Khung mỏng đi xuyên các thành phần hệ thống | UI → API → lưu dữ liệu → đọc lại tiến độ cơ bản | Kiểm chứng khả năng kết nối và đường triển khai |
-| **MVP — Minimum Viable Product** | Phiên bản sản phẩm đủ giá trị để kiểm tra giả định thị trường/sử dụng | Người học thực sự tiếp tục khóa đang học với phạm vi giới hạn | Sản phẩm có thể dùng và phản hồi thực tế |
-| **Increment** | Phần sản phẩm có thể sử dụng, đáp ứng DoD của sản phẩm | Chức năng lưu/khôi phục tiến độ đã kiểm thử và tích hợp | Giá trị sản phẩm hoàn tất theo chuẩn chất lượng |
+| **Technical spike** | Reduce uncertainty about feasibility, solutions, or technical risk within a timebox | Test two ways of handling concurrent progress updates | Evidence, limitations, decision/recommendation |
+| **Prototype** | Represent an idea concretely enough to test a hypothesis | Interactive mockup of "continue learning" on mobile | Behavioral, interaction, or technical feedback |
+| **Proof of Concept (PoC)** | Check whether an idea is feasible in principle | Connect sandbox to a video transcoding service | Minimal feasibility proof, not production-ready |
+| **Walking skeleton** | Thin frame cutting across all system components | UI → API → data storage → basic progress read-back | Verifies connectivity and deployment pipeline |
+| **MVP — Minimum Viable Product** | Product version valuable enough to test market/usage assumptions | Learners genuinely resume an active course within bounded scope | Usable product and real-world feedback |
+| **Increment** | Usable piece of product meeting the product's DoD | Tested and integrated progress save/restore capability | Completed product value meeting quality standards |
 
-Một PoC có thể được thực hiện **trong một spike**, và prototype có thể là công cụ để thực hiện spike. Đây **không phải các loại công việc loại trừ lẫn nhau**.
+A PoC can be executed **inside a spike**, and a prototype can be the vehicle for conducting a spike. These are **not mutually exclusive categories of work**.
 
-### 3.1. Spike là câu hỏi và phương pháp học, không phải một loại mã
+### 3.1. A Spike Is a Question and Learning Method, Not a Type of Code
 
-Ví dụ:
+Example:
 
-> “Trong điều kiện hai thiết bị cùng cập nhật tiến độ, giải pháp dùng phiên bản bản ghi có thể ngăn việc cập nhật cũ ghi đè cập nhật mới không?”
+> "Under conditions where two devices update progress simultaneously, can a version-checked record prevent stale updates from overwriting newer data?"
 
-Spike có thể tạo một ứng dụng thử, bộ kiểm thử đồng thời, bản ghi kết quả và quyết định. Mã chỉ là **phương tiện kiểm tra giả thuyết**.
+A spike may produce a test app, a concurrency test suite, result logs, and a decision. Code is only the **medium for testing the hypothesis**.
 
-### 3.2. Prototype là mô hình kiểm chứng ý tưởng
+### 3.2. A Prototype Is a Model to Test an Idea
 
-Prototype có thể là bản phác giấy, màn hình tương tác, một API giả lập hoặc một triển khai kỹ thuật giới hạn. Nó có thể giúp hỏi:
+A prototype can be a paper sketch, an interactive screen, a mocked API, or a bounded technical implementation. It can help ask:
 
-- Người học có hiểu trạng thái “Đã đồng bộ” không?
-- Người dùng sẽ làm gì khi hai thiết bị có tiến độ khác nhau?
-- Cách hiển thị xung đột có gây hoang mang không?
-- Luồng kỹ thuật có hoạt động trong một môi trường thử được kiểm soát?
+- Do learners understand the "Synced" status?
+- What will users do when two devices hold different progress?
+- Does the conflict message cause confusion?
+- Does the technical flow work in a controlled test environment?
 
-Một bản prototype không nhất thiết phải có chức năng đầy đủ. **Đừng dùng phản hồi từ một giao diện giả lập để khẳng định API thật đã an toàn hoặc có thể chịu tải.**
+A prototype does not have to be fully functional. **Never use feedback from a mocked UI to claim the real API is safe or can handle production load.**
 
-### 3.3. Tránh gọi mọi bản mẫu là MVP
+### 3.3. Avoid Calling Every Mockup an MVP
 
-MVP cần đủ giá trị và điều kiện sử dụng để học từ một giả thuyết sản phẩm. Một mockup không lưu dữ liệu vẫn có thể là prototype hữu ích, nhưng chưa phải sản phẩm cho người học sử dụng thật. Ngược lại, một lát cắt có ít tính năng nhưng đã đạt DoD và phục vụ nhu cầu thực có thể phù hợp để thử MVP.
+An MVP requires sufficient value and usability conditions to learn from a product hypothesis. A non-persisting mockup can still be a useful prototype, yet it is not a product for real learners. Conversely, a slice with few features that meets DoD and serves a real need may fit an MVP test.
 
-## 4. Tìm đúng bất định trước khi thiết kế khảo sát
+## 4. Find the Right Uncertainty Before Designing the Investigation
 
-Một câu hỏi như “Nên chọn Kafka hay database hiện tại?” đã **định khung quá sớm theo công nghệ**. Trước hết cần hỏi hệ thống phải đạt điều gì, điều gì chưa biết và sai lầm sẽ gây hậu quả nào.
+A question like "Should we pick Kafka or our current database?" already **frames the problem around technology too early**. First ask what the system must achieve, what is unknown, and what consequences a mistake would bring.
 
-| Nhóm bất định | Câu hỏi quan trọng | Bằng chứng có thể thu thập |
+| Uncertainty category | Key question | Evidence that can be collected |
 | --- | --- | --- |
-| **Nghiệp vụ và giá trị** | Người học mong hệ thống khôi phục tiến độ nào? | User interview, ví dụ chấp nhận, usability test |
-| **Tính đúng đắn** | Hai yêu cầu cập nhật cùng lúc có làm mất dữ liệu không? | Kiểm thử đồng thời, bất biến dữ liệu |
-| **Hiệu năng** | Độ trễ ở mức tải cần thiết có chấp nhận được không? | Benchmark trên môi trường và dữ liệu đại diện |
-| **Tính sẵn sàng** | Khi mất mạng hoặc dịch vụ lỗi, có thể phục hồi thế nào? | Thử lỗi có kiểm soát, quan sát và phương án khôi phục |
-| **Khả năng tích hợp** | API hiện có có phù hợp cách đọc/ghi mới? | Contract test, walking skeleton |
-| **Khả năng vận hành** | Nhóm có chẩn đoán sự cố dễ dàng không? | Thử log/metrics/tracing và quy trình xử lý |
-| **Bảo mật và quyền dữ liệu** | Dữ liệu học tập có được chuyển cho nhà cung cấp ngoài không? | Rà soát với người có thẩm quyền |
-| **Chi phí thay đổi** | Nếu phương án sai, thay thế có khó không? | Phân tích phụ thuộc, spike kiến trúc giới hạn |
+| **Business and value** | Which progress state do learners expect restored? | User interviews, acceptance examples, usability tests |
+| **Correctness** | Do two simultaneous update requests lose data? | Concurrency tests, data invariants |
+| **Performance** | Is latency at the required load acceptable? | Benchmarks in a representative environment and dataset |
+| **Availability** | When network drops or a service fails, how does recovery work? | Controlled fault injection, monitoring, and recovery paths |
+| **Integrability** | Does the existing API suit the new read/write patterns? | Contract tests, walking skeleton |
+| **Operability** | Can the team diagnose incidents easily? | Trial logs/metrics/tracing and incident runbooks |
+| **Security and data rights** | Is learning data permitted to be sent to external providers? | Review with authorized stakeholders |
+| **Cost of change** | If the option proves wrong, how hard is replacement? | Dependency analysis, bounded architectural spike |
 
-### 4.1. Ưu tiên khảo sát theo rủi ro, không theo độ hấp dẫn công nghệ
+### 4.1. Prioritize Investigations by Risk, Not Technology Appeal
 
-Một bảng thảo luận đơn giản:
+A simple discussion table:
 
-| Bất định | Khả năng giả định sai | Hậu quả nếu sai | Khả năng học nhanh | Ưu tiên |
+| Uncertainty | Likelihood assumption is wrong | Consequence if wrong | Ability to learn fast | Priority |
 | --- | --- | --- | --- | --- |
-| Cập nhật tiến độ đồng thời | Chưa rõ | Có thể mất dữ liệu người học | Có thể tạo test mô phỏng | **Cao** |
-| Thư viện hiệu ứng nút mới | Thấp | Có thể đổi dễ dàng | Thử giao diện nhỏ | Thấp |
-| Quyền dùng dữ liệu trong dịch vụ ngoài | Chưa rõ | Rủi ro pháp lý/bảo mật lớn | Có thể rà soát sớm | **Rất cao** |
-| Độ trễ ở tải dự kiến | Chưa rõ | Trải nghiệm học kém | Có thể đo benchmark | Cao |
+| Concurrent progress updates | Unclear | Possible loss of learner data | Can build simulation tests | **High** |
+| New button animation library | Low | Easy to swap out | Small UI trial | Low |
+| Data rights in external service | Unclear | Major legal/security risk | Can review early | **Very high** |
+| Latency under projected load | Unclear | Poor learning experience | Can benchmark | High |
 
-Đây là **đánh giá định tính minh họa**, không phải điểm số chuẩn hóa của Lean hay Scrum. Nếu một ràng buộc bắt buộc bị vi phạm, phương án có thể phải loại bỏ ngay chứ không chờ xếp hạng.
+This is an **illustrative qualitative assessment**, not a standardized Lean or Scrum score. If a mandatory constraint is violated, an option may have to be rejected immediately rather than ranked.
 
-### 4.2. Chọn câu hỏi đủ hẹp
+### 4.2. Pick Narrow Questions
 
-**Quá rộng:** “Nghiên cứu kiến trúc đồng bộ.”
+**Too broad:** "Research sync architecture."
 
-**Cụ thể hơn:** “Với hai thiết bị cập nhật cùng một bản ghi tiến độ trong vòng một giây, cách kiểm tra phiên bản có phát hiện và ngăn ghi đè dữ liệu mới bằng bản ghi cũ không?”
+**More specific:** "When two devices update the same progress record within one second, does version checking detect and prevent stale records from overwriting newer data?"
 
-**Cụ thể hơn nữa:** “Trên cơ sở dữ liệu mục tiêu, cập nhật có điều kiện theo version có được thực thi nguyên tử khi có hai yêu cầu cạnh tranh không?”
+**Even more specific:** "On the target database, is conditional update by version executed atomically when two competing requests arrive?"
 
-Câu hỏi hẹp giúp thiết kế thử nghiệm nhanh, biết dữ liệu nào cần thu và biết khi nào đủ để dừng.
+Narrow questions make experiments quick to design, clarify what data to collect, and make stopping criteria obvious.
 
-## 5. Viết một Spike Charter trước khi thử
+## 5. Write a Spike Charter Before Experimenting
 
-**Spike Charter** là thỏa thuận ngắn về mục đích, giới hạn và đầu ra của một khảo sát kỹ thuật. Đây là **mẫu quản lý tự chọn**, không phải artifact hoặc quy tắc bắt buộc trong Scrum Guide.
+A **Spike Charter** is a brief agreement on the purpose, bounds, and output of a technical investigation. It is an **optional management template**, not a mandatory Scrum Guide artifact or rule.
 
-### 5.1. Mẫu đầy đủ nhưng gọn
+### 5.1. Complete Yet Concise Template
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 | --- | --- |
-| **Quyết định cần hỗ trợ** | Nhóm sắp phải chọn hoặc loại phương án nào? |
-| **Giả định/bất định** | Điều gì chưa biết và có thể làm quyết định đổi? |
-| **Câu hỏi kiểm chứng** | Câu hỏi có thể trả lời bằng bằng chứng nào? |
-| **Các phương án** | Những lựa chọn nào sẽ được so sánh? |
-| **Môi trường và dữ liệu** | Thử ở đâu, dùng dữ liệu nào, ranh giới tin cậy? |
-| **Phương pháp** | Prototype, benchmark, test tích hợp, tài liệu kỹ thuật, phỏng vấn? |
-| **Timebox** | Giới hạn thời gian/công sức và thời điểm xem lại |
-| **Tiêu chí kết luận** | Dấu hiệu chấp nhận, loại bỏ hoặc cần kiểm tra tiếp |
-| **Guardrails** | An toàn, riêng tư, bảo mật, hiệu năng hoặc ràng buộc không thể đánh đổi |
-| **Đầu ra** | Bản ghi bằng chứng, quyết định và việc tiếp theo |
-| **Người liên quan** | Ai thực hiện, ai xác nhận nghiệp vụ và ai phê duyệt ràng buộc? |
+| **Decision supported** | Which option is the team about to select or eliminate? |
+| **Assumptions/uncertainties** | What is unknown that could change the decision? |
+| **Verification question** | What question can be answered with evidence? |
+| **Options** | Which alternatives will be compared? |
+| **Environment and data** | Where to test, what data to use, trust boundaries? |
+| **Method** | Prototype, benchmark, integration test, technical docs, interviews? |
+| **Timebox** | Time/effort cap and review point |
+| **Conclusion criteria** | Signs to accept, reject, or investigate further |
+| **Guardrails** | Safety, privacy, security, performance, or non-negotiable constraints |
+| **Output** | Record of evidence, decision, and next actions |
+| **People involved** | Who executes, who confirms business rules, and who approves constraints? |
 
-### 5.2. Ví dụ Spike Charter cho đồng bộ tiến độ
+### 5.2. Spike Charter Example for Progress Sync
 
-> **Câu hỏi:** Bản ghi có trường version và phép cập nhật có điều kiện có ngăn mất dữ liệu khi hai thiết bị ghi đồng thời không?  
-> **Giả thuyết:** Với thao tác compare-and-set được cơ sở dữ liệu hỗ trợ nguyên tử, một yêu cầu dùng version cũ sẽ bị từ chối thay vì ghi đè im lặng.  
-> **Thử nghiệm:** Tạo dịch vụ nhỏ và kiểm thử nhiều yêu cầu ghi cạnh tranh trên môi trường thử được cấu hình giống cơ sở dữ liệu mục tiêu.  
-> **Timebox:** Hai ngày làm việc, trong đó có thời gian ghi kết quả và trao đổi quyết định.  
-> **Bằng chứng:** Không có cập nhật im lặng ghi đè dữ liệu mới trong những tình huống đã kiểm tra; lỗi xung đột được trả về rõ; đo thời gian phản hồi ở tải thử đã định nghĩa.  
-> **Giới hạn:** Chỉ thử một loại dữ liệu, một cấu hình và một số mức tải. Chưa chứng minh khả năng hoạt động của toàn hệ thống production.  
-> **Kết thúc:** Đề xuất chọn, loại hoặc cần khảo sát thêm, cùng rủi ro và bước tiếp theo.
+> **Question:** Does a record with a version field and conditional update prevent data loss when two devices write concurrently?  
+> **Hypothesis:** With an atomic compare-and-set operation supported by the database, a request using a stale version is rejected rather than silently overwriting.  
+> **Experiment:** Build a minimal service and test multiple competing writes in a test environment configured like the target database.  
+> **Timebox:** Two working days, including documenting results and discussing the decision.  
+> **Evidence:** No silent overwrites of newer data in tested scenarios; conflict errors returned clearly; response times measured at defined test load.  
+> **Limits:** Tests only one data type, one configuration, and selected load levels. Does not prove full production readiness.  
+> **Exit:** Recommend selecting, rejecting, or investigating further, along with risks and next steps.
 
-**Không nên** đặt tiêu chí “làm được demo thì chọn ngay kiến trúc” vì một demo thành công chưa đủ kiểm chứng tình huống biên, an toàn dữ liệu và vận hành.
+**Never** set the criterion "if we can demo it, pick the architecture immediately," because a successful demo does not sufficiently test edge cases, data safety, and operations.
 
-### 5.3. Timebox là giới hạn học hỏi, không phải lý do bỏ qua bằng chứng
+### 5.3. Timebox Caps Learning Effort, Not Evidence Requirements
 
-Hết timebox, nhóm có thể:
+When the timebox expires, the team can:
 
-1. **Kết luận đủ:** Có bằng chứng để chọn hoặc loại phương án.
-2. **Kết luận chưa đủ:** Biết rõ điều nào vẫn chưa được chứng minh, cần khảo sát nào tiếp theo.
-3. **Thay đổi câu hỏi:** Giả thuyết ban đầu không còn đúng hoặc không còn quan trọng.
-4. **Dừng:** Chi phí khảo sát tiếp lớn hơn giá trị thông tin có thể nhận.
+1. **Conclude sufficiently:** evidence exists to choose or eliminate an option.
+2. **Conclude insufficiently:** know clearly what remains unproven and what investigation is needed next.
+3. **Change the question:** the initial hypothesis is no longer true or no longer matters.
+4. **Stop:** the cost of further investigation exceeds the value of information gained.
 
-Nếu chưa đủ bằng chứng mà rủi ro nghiêm trọng vẫn tồn tại, **không được gọi phương án là an toàn chỉ vì đã hết hai ngày**. Cần báo cáo khoảng trống, điều chỉnh quyết định hoặc nâng mức kiểm chứng phù hợp.
+If evidence is still insufficient while serious risks remain, **never declare the option safe just because two days have elapsed**. Report the gap, adjust the decision, or raise verification rigor accordingly.
 
-## 6. Đặt giả thuyết có thể bác bỏ và đo đúng thứ cần biết
+## 6. Form Falsifiable Hypotheses and Measure What Matters
 
-Một giả thuyết kỹ thuật hữu ích cần có **bối cảnh, kết quả mong đợi, điều kiện thử và dấu hiệu có thể làm nó sai**.
+A useful technical hypothesis needs **context, expected outcome, test conditions, and signals that could disprove it**.
 
-### 6.1. Từ khẩu hiệu sang giả thuyết
+### 6.1. From Slogans to Hypotheses
 
-| Câu mơ hồ | Giả thuyết có thể kiểm tra |
+| Vague statement | Testable hypothesis |
 | --- | --- |
-| “Cơ sở dữ liệu này nhanh.” | “Với 100 yêu cầu ghi/giây trên dữ liệu thử X, p95 độ trễ cập nhật của cấu hình Y nằm dưới ngưỡng mục tiêu Z do nhóm xác định.” |
-| “Cơ chế version chống mất dữ liệu.” | “Hai yêu cầu cập nhật cùng version không thể cùng ghi thành công vào một bản ghi theo thao tác nguyên tử đã chọn.” |
-| “Prototype này dễ dùng.” | “Người học mục tiêu có thể nhận ra tiến độ nào đang được giữ khi hai thiết bị có thông tin khác nhau trong nhiệm vụ thử đã định nghĩa.” |
-| “Dịch vụ ngoài ổn định.” | “Trong các kiểu lỗi mô phỏng đã xác định, hệ thống xử lý timeout/reties theo chính sách, không báo thành công giả và có thể quan sát sự cố.” |
+| "This database is fast." | "At 100 writes/sec on test dataset X, p95 update latency for configuration Y stays below the team-defined target threshold Z." |
+| "Versioning prevents data loss." | "Two update requests carrying the same version cannot both succeed on the same record under the chosen atomic operation." |
+| "This prototype is easy to use." | "Target learners can identify which progress is being retained when two devices hold conflicting data during defined test tasks." |
+| "The external service is reliable." | "Under defined simulated fault modes, the system handles timeouts/retries per policy without false success reports and surfaces observability signals." |
 
-Không nên tự đặt mức “p95 dưới 200 ms” như tiêu chuẩn chung cho mọi sản phẩm. **Ngưỡng phải xuất phát từ nhu cầu và bối cảnh**, gồm môi trường triển khai, tải, yêu cầu người dùng, mức độ an toàn và chi phí.
+Do not adopt "p95 under 200 ms" blindly as a universal standard for every product. **Thresholds must come from needs and context**, including deployment environment, load, user expectations, safety levels, and cost.
 
-### 6.2. Thiết lập ba loại tiêu chí
+### 6.2. Establish Three Types of Criteria
 
-- **Success criteria — Tiêu chí đạt:** Điều quan sát nào đủ để hỗ trợ phương án, ví dụ “không có hai giao dịch cùng ghi thành công trên version cũ trong test cạnh tranh”.
-- **Failure/stop criteria — Tiêu chí loại hoặc dừng:** Điều gì khiến phương án không phù hợp, ví dụ thiếu cơ chế khôi phục sau ghi lỗi hoặc không đạt nghĩa vụ quyền dữ liệu.
-- **Guardrails — Rào chắn:** Những điều không được vi phạm để lấy dữ liệu thử, chẳng hạn không dùng dữ liệu cá nhân thật ở môi trường chưa được phê duyệt.
+- **Success criteria:** What observations suffice to support the option, e.g., "zero pairs of concurrent transactions both succeed on a stale version in contention tests."
+- **Failure/stop criteria:** What disqualifies an option, e.g., missing recovery after failed writes or failing data-rights obligations.
+- **Guardrails:** Rules that cannot be violated to gather test data, such as no real personal data in unapproved environments.
 
-Không xác định các tiêu chí trước sẽ dễ dẫn tới **đổi mục tiêu sau khi thấy kết quả**, chỉ giữ những số liệu có lợi cho phương án được ưa thích.
+Failing to define criteria beforehand leads to **moving the goalposts after seeing results**, keeping only metrics favorable to a preferred option.
 
-### 6.3. Chọn phép đo hợp lệ
+### 6.3. Choose Valid Measurements
 
-**Latency:** ghi rõ điểm bắt đầu/kết thúc phép đo, đơn vị, cách tính p95 và tải.
+**Latency:** specify measurement start/end points, units, p95 calculation method, and load.
 
-**Correctness:** xác định bất biến cần giữ, ví dụ không có hai bản ghi tiến độ hợp lệ xung đột bị ghi đè âm thầm.
+**Correctness:** define invariants to preserve, e.g., no conflicting valid progress updates are silently overwritten.
 
-**Reliability:** nêu loại lỗi được tạo trong thử nghiệm và cách xác minh phục hồi.
+**Reliability:** state injected fault types and how recovery is verified.
 
-**Usability:** định nghĩa nhiệm vụ, đối tượng thử, điều quan sát và hạn chế mẫu; đừng suy từ một vài lượt dùng rằng toàn bộ người học sẽ có cùng kết quả.
+**Usability:** define tasks, test participants, observations, and sample limits; do not extrapolate from a handful of trials that all learners will behave identically.
 
-**Operational complexity:** đo thời gian khôi phục, các bước triển khai hoặc số phụ thuộc thật thay vì chỉ cảm giác “giải pháp A đơn giản hơn”.
+**Operational complexity:** measure recovery time, deployment steps, or real dependency counts rather than relying on a hunch that "Option A feels simpler."
 
-## 7. Timebox, điểm quyết định và chi phí giữ lựa chọn
+## 7. Timeboxes, Decision Points, and the Cost of Keeping Options Open
 
-Spike hữu ích khi nó **có tác động tới một quyết định sẽ đến**. Nếu chưa biết tới khi nào phải chốt, khảo sát có thể kéo dài không giới hạn.
+A spike is useful when it **informs an upcoming decision**. Without knowing when a decision must lock in, investigations can drag on indefinitely.
 
-### 7.1. Đi ngược từ mốc giá trị
+### 7.1. Work Backwards from Value Milestones
 
-Giả sử một chương trình học bắt đầu sau **sáu tuần**. Với một phương án đồng bộ tiến độ cụ thể, sau khi chọn kiến trúc cần:
+Suppose a course program launches in **six weeks**. For a given progress-sync option, once architecture is selected, the team needs:
 
-| Hoạt động sau khi chốt phương án | Thời lượng giả định |
+| Activity after locking the option | Assumed duration |
 | --- | ---: |
-| Thực hiện lát cắt sản phẩm và tích hợp | 2 tuần |
-| Kiểm thử đồng thời, quyền dữ liệu và lỗi mạng | 1 tuần |
-| Kiểm tra vận hành và phát hành theo quy trình | 1 tuần |
-| **Tổng thời gian cần bảo vệ theo giả định** | **4 tuần** |
+| Implement product slices and integrate | 2 weeks |
+| Test concurrency, data permissions, and network failures | 1 week |
+| Operational checks and process-compliant release | 1 week |
+| **Total protected time under assumptions** | **4 weeks** |
 
-Nếu các khoảng này cần nối tiếp và không thể rút ngắn, thời điểm chốt **muộn nhất theo phép tính giản lược** là:
-
-\[
-6\ \text{tuần}-4\ \text{tuần}=2\ \text{tuần từ khi bắt đầu}
-\]
-
-Điều này không có nghĩa nhóm **nên** đợi hết hai tuần mới quyết định. Nếu có bằng chứng đủ sau ba ngày, hoặc cần dự phòng thêm vì rủi ro cao, nhóm nên quyết định sớm hơn. Nếu chờ thêm khiến bỏ lỡ nghĩa vụ bắt buộc, không còn là “trì hoãn có trách nhiệm”.
-
-### 7.2. Giá trị thông tin và chi phí trì hoãn
-
-Một spike có giá trị khi bằng chứng mới **có khả năng thay đổi quyết định** và tránh chi phí sai lầm đáng kể. Nhưng thử nghiệm cũng tiêu tốn năng lực, môi trường và thời gian.
-
-Giả sử **số liệu minh họa**:
-
-- Nếu chọn ngay một giải pháp khó đảo ngược, chi phí làm lại khi sai là **15 người-ngày**.
-- Nhóm tạm giả định xác suất chọn sai là **25%**.
-- Một spike hai ngày có thể kiểm tra rủi ro quan trọng, nhưng chưa chắc loại bỏ hết bất định.
-
-Tổn thất làm lại kỳ vọng theo mô hình giản lược:
+If these intervals must run sequentially and cannot be compressed, the **latest decision point under this simplified calculation** is:
 
 \[
-0{,}25\times15=3{,}75\ \text{người-ngày}
+6\ \text{weeks}-4\ \text{weeks}=2\ \text{weeks from start}
 \]
 
-So với hai người-ngày khảo sát, việc thử **có thể đáng cân nhắc**. Tuy nhiên, **25% là giả định để tập suy nghĩ**, không phải xác suất đã đo; cần đánh giá spike có thật sự giảm rủi ro đó, thêm chi phí trì hoãn và hậu quả không thể định lượng đơn giản.
+This does not mean the team **should** wait the full two weeks before deciding. If sufficient evidence arrives in three days, or extra buffer is needed due to high risk, decide earlier. Waiting so long that mandatory obligations are missed is no longer "responsible deferral."
 
-**Không được áp dụng phép tính này như công thức tự động cho quyết định liên quan an toàn dữ liệu hoặc nghĩa vụ pháp lý.** Những ràng buộc bắt buộc không thể bị bỏ qua chỉ vì “xác suất kỳ vọng có vẻ thấp”.
+### 7.2. Value of Information vs. Cost of Delay
 
-## 8. Chọn giữa spike, prototype và lát cắt thực sự
+A spike is valuable when new evidence **can change the decision** and avoid significant rework costs. Yet experimenting also consumes capacity, environments, and time.
 
-Không phải câu hỏi nào cũng cần cùng một công cụ. Một luồng chọn:
+Suppose **illustrative figures**:
+
+- Picking a hard-to-reverse solution immediately carries a rework cost of **15 person-days** if wrong.
+- The team tentatively assumes a **25%** probability of picking wrong.
+- A two-day spike can test key risks, though it may not eliminate all uncertainty.
+
+Expected rework loss in this simplified model:
+
+\[
+0{,}25\times15=3{,}75\ \text{person-days}
+\]
+
+Compared to two person-days of investigation, running the experiment **may be worth considering**. However, **25% is a thought-exercise assumption**, not a measured probability; evaluate whether the spike truly reduces that risk, add cost of delay, and weigh consequences that cannot be neatly quantified.
+
+**Never apply this calculation as an automated formula for data safety or legal obligations.** Mandatory constraints cannot be ignored merely because "expected probability looks low."
+
+## 8. Choosing Between a Spike, a Prototype, and a Real Slice
+
+Not every question calls for the same tool. One selection flow:
 
 ~~~mermaid
 flowchart TD
-    A["Có vấn đề hoặc quyết định mới"] --> B{"Bất định nào có thể đổi lựa chọn?"}
-    B -->|"Tính đúng, tích hợp, tải, vận hành"| C["Spike kỹ thuật / PoC giới hạn"]
-    B -->|"Người dùng hiểu, thao tác, trải nghiệm"| D["Prototype và thử nghiệm sử dụng"]
-    B -->|"Đã hiểu đủ, thay đổi nhỏ, dễ đảo ngược"| E["Lát cắt sản phẩm có thể dùng"]
-    C --> F["Đọc bằng chứng, rủi ro và giới hạn"]
+    A["New problem or decision arises"] --> B{"Which uncertainty could change the choice?"}
+    B -->|"Correctness, integration, load, ops"| C["Technical spike / bounded PoC"]
+    B -->|"User comprehension, interaction, UX"| D["Prototype and usability testing"]
+    B -->|"Understood enough, small, easy to reverse"| E["Usable product slice"]
+    C --> F["Review evidence, risks, and limits"]
     D --> F
-    E --> G["Kiểm chứng DoD và phản hồi thực tế"]
-    F --> H{"Đủ để quyết định?"}
-    H -->|"Chưa"| I["Sửa câu hỏi hoặc khảo sát bổ sung có giới hạn"]
+    E --> G["Verify DoD and real-world feedback"]
+    F --> H{"Enough to decide?"}
+    H -->|"No"| I["Refine question or run bounded follow-up investigation"]
     I --> B
-    H -->|"Có"| E
-    G --> J["Học thêm và điều chỉnh thiết kế"]
+    H -->|"Yes"| E
+    G --> J["Learn more and adjust design"]
     J --> A
 ~~~
 
-### 8.1. Một ví dụ lựa chọn
+### 8.1. A Selection Example
 
-| Câu hỏi | Cách làm phù hợp | Điều không đủ |
+| Question | Appropriate approach | What is insufficient |
 | --- | --- | --- |
-| “Người học có hiểu nút ‘Tiếp tục từ đây’ không?” | Prototype giao diện + usability test | Benchmark backend |
-| “Có chống được cập nhật đồng thời vào bản ghi tiến độ không?” | Spike với test cạnh tranh và dữ liệu thử | Demo UI chạy trơn tru |
-| “API hiện tại có trả được tiến độ đã lưu?” | Walking skeleton và integration test | Chỉ đọc tài liệu thiết kế |
-| “Nhóm đã biết cách lưu tiến độ đơn thiết bị, cần triển khai phần đầu.” | Lát cắt giá trị nhỏ đáp ứng DoD | Mở spike chỉ vì muốn ghi có nghiên cứu |
-| “Có được dùng dịch vụ ngoài để xử lý tiến độ học không?” | Rà soát quyền dữ liệu, chính sách và phương án kỹ thuật | Một PoC chạy thành công với dữ liệu nhạy cảm |
+| "Will learners understand the 'Resume from here' button?" | UI prototype + usability test | Backend benchmark |
+| "Can concurrent updates to a progress record be prevented?" | Spike with contention tests and test data | Smooth UI demo |
+| "Can the existing API return saved progress?" | Walking skeleton and integration tests | Reading design docs only |
+| "The team knows how to save single-device progress and needs the first part." | Small value slice meeting DoD | Opening a spike just to log research activity |
+| "Are we allowed to use an external service for learning progress?" | Data rights, policy, and technical review | A PoC running successfully with sensitive data |
 
-### 8.2. Nhiều loại bằng chứng có thể cần phối hợp
+### 8.2. Multiple Types of Evidence May Need Combining
 
-Một prototype trải nghiệm giúp làm rõ người học muốn thấy gì khi mạng mất. Một spike kỹ thuật giúp biết có thể giữ tính nhất quán ra sao. Chỉ khi kết hợp cả hai, nhóm mới có cơ sở thiết kế lát cắt phù hợp.
+An experience prototype clarifies what learners want to see when connectivity drops. A technical spike reveals how consistency can be maintained. Only by combining both does the team have grounds to design the right slice.
 
-Đừng bắt một thí nghiệm duy nhất trả lời **mọi** câu hỏi. Hãy chọn thử nghiệm nhỏ cho **bất định có tác động lớn nhất**, rồi cập nhật câu hỏi tiếp theo.
+Do not force a single experiment to answer **every** question. Pick a small test for **the highest-impact uncertainty**, then update the next question.
 
-## 9. Mã spike: bỏ đi hay phát triển tiếp?
+## 9. Spike Code: Throw Away or Evolve?
 
-Có hai chiến lược thường gặp, và lựa chọn phải có chủ đích:
+Two common strategies exist, and the choice must be deliberate:
 
-| Chiến lược | Bản chất | Khi phù hợp | Rủi ro |
+| Strategy | Nature | When appropriate | Risk |
 | --- | --- | --- | --- |
-| **Throwaway spike/prototype** | Mã chỉ để học, dự kiến không đưa vào production | Thử nhiều thư viện, cách đồng bộ, đường lỗi hoặc cấu trúc chưa rõ | Áp lực thời hạn khiến mã thử bị dùng thật mà không nâng chất lượng |
-| **Evolutionary prototype** | Bắt đầu bằng lát cắt nhỏ có chủ đích phát triển tới sản phẩm | Khi môi trường/kiến trúc được hiểu đủ và có chiến lược chất lượng từ đầu | Dễ tích lũy lối tắt nếu “để sau sửa” không được thực hiện |
+| **Throwaway spike/prototype** | Code purely for learning, not intended for production | Trying multiple libraries, sync methods, error paths, or unclear structures | Deadline pressure pushes experimental code into production without raising quality |
+| **Evolutionary prototype** | Starting with a small slice intentionally grown into the product | When environment/architecture is understood enough and quality strategy exists from day one | Accumulates shortcuts if "fix later" never happens |
 
-**Spike không bắt buộc phải luôn bỏ toàn bộ mã**, nhưng cần phân biệt **kết quả học hỏi** với **mức sẵn sàng sử dụng** của bất kỳ đoạn mã nào.
+**A spike does not mandate deleting every line of code**, yet you must separate **learning outcomes** from the **production readiness** of any code snippet.
 
-### 9.1. Khi nào nên bỏ mã thử?
+### 9.1. When Should Experimental Code Be Discarded?
 
-Nên cân nhắc bỏ mã khi:
+Consider discarding code when it:
 
-- Được viết trong sandbox với dữ liệu giả và cố tình bỏ qua kiểm soát chất lượng sản phẩm.
-- Dùng thư viện hoặc phiên bản chưa được phê duyệt.
-- Chứa cấu hình tạm thời, secret thử hoặc xử lý lỗi giả lập.
-- Kiến trúc chỉ phục vụ quan sát một giả thuyết và không đại diện nhu cầu thật.
-- Không có bộ kiểm thử, khả năng vận hành và xem xét bảo mật phù hợp.
+- Was written in a sandbox with fake data and intentionally skipped product quality controls.
+- Uses unapproved libraries or versions.
+- Contains temporary configurations, test secrets, or simulated error handling.
+- Has an architecture built solely to observe one hypothesis and does not reflect real needs.
+- Lacks proper test suites, operability, and security review.
 
-**Giữ lại kết quả học hỏi**: tập dữ liệu hợp lệ, test tái hiện, biểu đồ, giả định, quyết định và lý do loại phương án. Bỏ mã không đồng nghĩa bỏ tri thức.
+**Preserve the learning outputs**: valid datasets, reproduction tests, charts, assumptions, decisions, and reasons for rejecting alternatives. Discarding code does not mean discarding knowledge.
 
-### 9.2. Khi có ý định dùng tiếp mã prototype
+### 9.2. When Intending to Keep Prototype Code
 
-Đừng tự động đổi nhãn “prototype hoàn tất” thành “feature Done”. Cần:
+Do not automatically relabel "prototype complete" as "feature Done." You must:
 
-1. Xem lại yêu cầu nghiệp vụ và tiêu chí chấp nhận.
-2. Bổ sung thiết kế lỗi, giao dịch, phân quyền và vận hành phù hợp.
-3. Làm sạch cấu hình tạm, mã mô phỏng, dữ liệu thử và phụ thuộc chưa được phê duyệt.
-4. Thực hiện code review, kiểm thử đơn vị/tích hợp/hành vi theo rủi ro.
-5. Đáp ứng **Definition of Done** và các nghĩa vụ tổ chức.
-6. Phát hành theo chính sách, quan sát và có kế hoạch khôi phục khi cần.
+1. Review business requirements and acceptance criteria.
+2. Add proper error handling, transactions, authorization, and operational design.
+3. Clean up temporary configurations, mock code, test data, and unapproved dependencies.
+4. Perform code review and risk-based unit/integration/behavioral testing.
+5. Meet the **Definition of Done** and organizational obligations.
+6. Release per policy, observe, and maintain recovery plans when needed.
 
-**Mã đã chứng minh ý tưởng có thể làm được** chưa chắc là mã có thể chịu tải, phục hồi, bảo vệ dữ liệu hoặc vận hành bền vững.
+**Code proving an idea works in principle** is rarely code ready to bear real load, recover gracefully, protect data, or operate sustainably.
 
-### 9.3. Prototype mỏng, bài toán lớn
+### 9.3. Thin Prototype, Big Problem
 
-Một prototype UI có thể được làm trong vài giờ, nhưng hệ thống thật cần xử lý quyền tài khoản, dữ liệu học tập, trạng thái offline, đồng bộ và lỗi mạng. Không nên suy số giờ làm prototype thành ước lượng sản xuất bằng một hệ số tùy tiện.
+A UI prototype might take a few hours, yet the real system must handle account permissions, learning records, offline states, sync, and network errors. Never scale prototype hours by an arbitrary multiplier to estimate production work.
 
-Prototype cho biết **điều gì có thể cần thiết** hoặc **có thể xảy ra**; ước lượng triển khai vẫn cần phạm vi thật, DoD, phụ thuộc, khả năng vận hành và mức bất định còn lại.
+Prototypes show **what may be needed** or **what might happen**; implementation estimates still require real scope, DoD, dependencies, operability, and remaining uncertainty.
 
-## 10. Ví dụ xuyên suốt: khảo sát đồng bộ tiến độ học
+## 10. End-to-End Example: Investigating Learning Progress Sync
 
-### 10.1. Bối cảnh sản phẩm
+### 10.1. Product Context
 
-Người học đang xem khóa “Java nhập môn” trên điện thoại ở phút 18, sau đó mở trên laptop. Họ muốn tiếp tục gần vị trí đã xem. Khi điện thoại ngoại tuyến, nó có thể gửi cập nhật muộn; nếu hệ thống ghi đè không có kiểm tra, tiến độ mới trên laptop có thể bị thay bằng tiến độ cũ.
+A learner watches the "Intro to Java" course on their phone up to minute 18, then opens it on their laptop. They want to resume near where they stopped. When the phone goes offline, it may send a late update; if the system overwrites unchecked, newer laptop progress could be replaced by older progress.
 
-**Giá trị người dùng cần bảo vệ:**
+**User values to protect:**
 
-- Vị trí xem được lưu và khôi phục có ý nghĩa.
-- Dữ liệu của người học khác không bị truy cập hoặc ghi nhầm.
-- Lỗi đồng bộ được thông báo hoặc xử lý theo quy tắc đã thống nhất, không báo thành công giả.
-- Nếu hệ thống xử lý đồng thời, không im lặng làm mất cập nhật mới hợp lệ.
+- Viewing position is saved and restored meaningfully.
+- Other learners' data cannot be accessed or overwritten by mistake.
+- Sync failures are communicated or handled by agreed rules without false success messages.
+- Under concurrent handling, newer valid updates are not silently lost.
 
-**Chưa quyết định:** Cách xử lý xung đột khi cập nhật tiến độ ở nhiều thiết bị.
+**Undecided:** How to resolve conflicts when progress is updated across multiple devices.
 
-### 10.2. Các phương án ban đầu
+### 10.2. Initial Options
 
-| Phương án | Ý tưởng | Lợi ích có thể có | Rủi ro cần khảo sát |
+| Option | Idea | Potential benefits | Risks needing investigation |
 | --- | --- | --- | --- |
-| **A — Cập nhật vị trí cuối cùng nhận được** | Ghi đè trường vị trí theo thứ tự tới server | Đơn giản | Có thể ghi đè tiến độ mới bằng cập nhật đến muộn |
-| **B — Cập nhật có điều kiện theo version** | Chỉ ghi khi version hiện tại khớp version client đã đọc | Có thể phát hiện xung đột | Client cần xử lý từ chối và hợp nhất theo nghiệp vụ |
-| **C — Lưu sự kiện xem và tính tiến độ** | Ghi sự kiện theo dòng, tính trạng thái từ các sự kiện hợp lệ | Có thể giữ lịch sử và xử lý phức tạp | Chi phí vận hành, thứ tự sự kiện, quyền dữ liệu và độ phức tạp |
+| **A — Last write wins by arrival** | Overwrite position field in arrival order at the server | Simple | Late updates can overwrite newer progress |
+| **B — Version-conditional update** | Write only when current version matches the version read by the client | Detects conflicts | Client must handle rejections and merge per business rules |
+| **C — Store viewing events and compute progress** | Append events to a stream, derive state from valid events | Preserves history and supports complex logic | Operational cost, event ordering, data rights, and complexity |
 
-**Lưu ý quan trọng:** “Vị trí lớn nhất” không phải lúc nào là kết quả đúng. Người học có thể chủ động xem lại phần trước; hệ thống có thể cần lưu **vị trí tiếp tục gần nhất** và **mức hoàn thành đã xác nhận** như hai khái niệm riêng. Quy tắc giải quyết xung đột phải được làm rõ với Product Owner và người hiểu trải nghiệm học, không do thuật toán tự quyết thay nghiệp vụ.
+**Important note:** "Highest timestamp/position" is not always the right answer. A learner might intentionally rewatch an earlier section; the system may need to store **latest resume position** and **confirmed completion level** as two separate concepts. Conflict resolution rules must be clarified with the Product Owner and learning experience experts—never invented unilaterally by an algorithm.
 
-### 10.3. Spike được chọn
+### 10.3. The Chosen Spike
 
-Nhóm quyết định bắt đầu với **B**, vì có thể thử rẻ trong cơ sở dữ liệu đang sử dụng. Spike không nhằm chứng minh B là lựa chọn tốt nhất vĩnh viễn, mà nhằm kiểm tra **cập nhật có điều kiện có ngăn ghi đè im lặng trong một tình huống cạnh tranh quan trọng không**.
+The team decides to start with **B**, since it can be tested cheaply in the existing database. The spike is not meant to prove B is permanently best, but to check **whether conditional updates prevent silent overwrites in a key contention scenario**.
 
-**Giả thuyết:** Nếu hai yêu cầu cùng mang version 7, thao tác cập nhật nguyên tử theo version chỉ cho phép một yêu cầu thành công và tăng version thành 8; yêu cầu còn lại nhận trạng thái xung đột, không ghi đè.
+**Hypothesis:** If two requests both carry version 7, an atomic version-checked update lets only one succeed and increment version to 8; the other receives a conflict status without overwriting.
 
-**Điều chưa giải quyết trong spike này:** Client sẽ chọn trạng thái nào sau khi nhận xung đột, quy tắc offline kéo dài, quyền dữ liệu và trải nghiệm thông báo. Chúng cần các giả thuyết hoặc PBI tiếp theo.
+**Left unresolved in this spike:** Which state the client chooses after conflict, prolonged offline rules, data permissions, and notification UX. Those belong to follow-up hypotheses or PBIs.
 
-### 10.4. Mô hình dữ liệu tối thiểu
+### 10.4. Minimal Data Model
 
-Một bản ghi tiến độ thử có thể chứa:
+An experimental progress record might look like:
 
 ~~~json
 {
@@ -381,14 +381,14 @@ Một bản ghi tiến độ thử có thể chứa:
 }
 ~~~
 
-Đây là **dữ liệu giả**, không phải API có thể dùng trực tiếp hoặc schema production. Không lưu định danh/tiến độ cá nhân thật vào một sandbox chưa được kiểm soát.
+This is **dummy data**, not a production-ready API or schema. Never put real personal identifiers or real learner progress into an uncontrolled sandbox.
 
-### 10.5. Pseudocode cập nhật có điều kiện
+### 10.5. Conditional Update Pseudocode
 
-**Giả mã SQL** dưới đây minh họa nguyên lý. Cú pháp, kiểu trường, giao dịch, cách xác định hàng bị ảnh hưởng và tính nguyên tử phải được kiểm tra trên **cơ sở dữ liệu mục tiêu**:
+The **SQL pseudocode** below illustrates the principle. Exact syntax, column types, transactions, affected-row semantics, and atomicity must be verified on the **target database**:
 
 ~~~sql
--- Ví dụ ý tưởng optimistic concurrency control.
+-- Example of optimistic concurrency control concept.
 UPDATE learning_progress
 SET position_seconds = :new_position,
     version = version + 1
@@ -397,589 +397,589 @@ WHERE learner_id = :learner_id
   AND lesson_id = :lesson_id
   AND version = :expected_version;
 
--- 1 hàng được cập nhật: thành công trong điều kiện đã kiểm tra.
--- 0 hàng được cập nhật: có thể là xung đột version,
--- không tìm thấy bản ghi hoặc không phù hợp điều kiện.
--- Cần phân biệt và xử lý theo nghiệp vụ + phân quyền.
+-- 1 row updated: succeeded under checked conditions.
+-- 0 rows updated: could be a version conflict,
+-- missing record, or unmatched criteria.
+-- Must distinguish and handle per business + authorization rules.
 ~~~
 
-**Không dùng số hàng bị cập nhật để thay thế kiểm tra quyền truy cập.** Hệ thống thật cần xác thực người học, bảo vệ phạm vi dữ liệu, phân biệt không có bản ghi với version sai và xử lý lỗi giao dịch.
+**Never use affected row count as a substitute for authorization checks.** A real system must authenticate the learner, enforce data scope, distinguish missing records from wrong versions, and handle transaction errors.
 
-### 10.6. Kịch bản kiểm tra xung đột
+### 10.6. Conflict Test Scenario
 
 ~~~text
-Trạng thái đầu:
+Initial state:
   server.version = 7
-  server.position = 1080 giây
+  server.position = 1080 seconds
 
-Thiết bị A đọc version 7.
-Thiết bị B cũng đọc version 7.
+Device A reads version 7.
+Device B also reads version 7.
 
-A gửi cập nhật vị trí 1200 giây, expectedVersion=7.
-B gửi cập nhật vị trí 1100 giây, expectedVersion=7.
+A sends position update 1200 seconds, expectedVersion=7.
+B sends position update 1100 seconds, expectedVersion=7.
 
-Kỳ vọng của spike:
-  Chỉ một cập nhật được ghi thành công từ version 7 lên 8.
-  Cập nhật còn lại không âm thầm ghi đè dữ liệu.
-  API trả dấu hiệu xung đột rõ để client xử lý.
+Spike expectations:
+  Only one update succeeds, advancing version 7 to 8.
+  The remaining update does not silently overwrite data.
+  API returns a clear conflict signal for the client to handle.
 
-Chưa được kết luận:
-  Vị trí cuối cùng nào là đúng với trải nghiệm người dùng?
-  Làm thế nào đồng bộ ngoại tuyến kéo dài?
-  Độ trễ và độ tin cậy ở quy mô production thế nào?
+Not yet concluded:
+  Which final position is best for user experience?
+  How to handle prolonged offline sync?
+  What are production-scale latency and reliability?
 ~~~
 
-Nếu kiểm thử chỉ chạy A trước rồi B sau một cách tuần tự, chưa chắc tái hiện được **cạnh tranh thực**. Cần thiết kế yêu cầu đồng thời hoặc cơ chế điều khiển lịch trình đủ để kiểm tra bất biến.
+If tests simply run A first and B sequentially afterward, they may fail to reproduce **real contention**. Design concurrent requests or schedule controls capable of testing the invariant.
 
-## 11. Thiết kế thí nghiệm công bằng và tái lập được
+## 11. Designing Fair and Reproducible Experiments
 
-Một spike có kết quả “chạy được trên laptop tôi” rất khó dùng cho quyết định kiến trúc. Nhóm nên ghi rõ:
+A spike result of "worked on my laptop" is hard to use for architectural decisions. The team should record:
 
-- **Revision mã** và cấu hình thư viện.
-- **Phiên bản cơ sở dữ liệu** và chính sách cô lập giao dịch.
-- **Số lượng và loại yêu cầu**: tuần tự, cạnh tranh, có retry, mạng mất.
-- **Dữ liệu thử**: khởi tạo ra sao và có dọn sạch giữa các lượt không.
-- **Môi trường**: cấu hình máy, kết nối, giới hạn tài nguyên.
-- **Cách đo**: công cụ, thời điểm bắt đầu/kết thúc, cách tính phân vị.
-- **Số lượt lặp**: điều gì được quan sát, điều gì chưa được thử.
-- **Hành vi lỗi**: timeout, dữ liệu không hợp lệ, từ chối quyền truy cập.
+- **Code revision** and library configurations.
+- **Database version** and transaction isolation policy.
+- **Request counts and types**: sequential, concurrent, retries, dropped network.
+- **Test data**: how initialized and whether cleaned between runs.
+- **Environment**: machine specs, connections, resource limits.
+- **Measurement method**: tools, start/stop timestamps, percentile calculation.
+- **Run counts**: what was observed and what was not tested.
+- **Error behaviors**: timeouts, invalid data, permission denials.
 
-### 11.1. Bộ kịch bản tham khảo
+### 11.1. Reference Scenario Set
 
-| Kịch bản | Mục đích | Bằng chứng cần ghi |
+| Scenario | Purpose | Evidence to record |
 | --- | --- | --- |
-| Ghi đơn từ một thiết bị | Baseline đúng hành vi | Giá trị và version sau ghi |
-| Hai yêu cầu cùng expectedVersion | Kiểm tra lost update | Có đúng một cập nhật thành công không? |
-| Retry cùng yêu cầu | Quan sát xử lý lặp | Có tạo kết quả sai hoặc trạng thái khó giải thích? |
-| Một yêu cầu tới trễ | Quan sát cập nhật version cũ | Có phát hiện xung đột không? |
-| Client mất mạng giữa chừng | Xác định cách phát hiện kết quả chưa chắc chắn | Có báo thành công giả không? |
-| Truy cập progress của người khác | Kiểm tra ranh giới phân quyền | Yêu cầu có bị từ chối đúng không? |
-| Tăng tải có kiểm soát | Xác định điểm nghẽn ban đầu | Độ trễ, lỗi, tài nguyên trong môi trường thử |
-| Cơ sở dữ liệu mất kết nối | Thử khả năng phục hồi | Lỗi có quan sát và xử lý phù hợp? |
+| Single write from one device | Correct behavior baseline | Value and version after write |
+| Two requests with same expectedVersion | Check lost updates | Did strictly one update succeed? |
+| Retry of identical request | Observe duplicate handling | Did it produce wrong results or confusing states? |
+| Late-arriving request | Observe stale-version update | Was conflict detected? |
+| Client disconnects mid-flight | Verify handling of uncertain outcomes | Was a false success reported? |
+| Accessing another person's progress | Check authorization boundary | Was the request properly rejected? |
+| Controlled load ramp | Identify initial bottlenecks | Latency, errors, resources in test environment |
+| Database connection loss | Test recovery behavior | Were errors observable and handled cleanly? |
 
-Đối với spike có timebox, **không nhất thiết thực hiện toàn bộ kịch bản**; chọn những kịch bản quyết định phương án. Những rủi ro còn lại phải được ghi rõ và xử lý ở bước phù hợp trước khi sản phẩm được coi là Done.
+For a timeboxed spike, **not all scenarios must run**; select those that decide the option. Remaining risks must be documented and addressed at the proper step before the product is marked Done.
 
-### 11.2. Tránh kết luận từ benchmark không tương đồng
+### 11.2. Avoid Drawing Conclusions from Non-Comparable Benchmarks
 
-Một phương án chạy nhanh trên dữ liệu 100 bản ghi không thể tự chứng minh nó đáp ứng hệ thống có hàng triệu bản ghi. Tương tự, thử trên cơ sở dữ liệu ở máy phát triển không cho biết độ trễ mạng hoặc tình huống cụm máy production.
+An option that runs fast on 100 rows cannot prove it handles millions of rows. Similarly, testing on a local development database does not show network latency or production cluster behavior.
 
-Nếu một kết quả chỉ đúng trong sandbox, hãy viết **“đã quan sát trong sandbox”**, không viết **“sẵn sàng chịu tải production”**.
+If a result holds only in a sandbox, write **"observed in sandbox,"** not **"ready for production load."**
 
-### 11.3. Mẫu báo cáo thử nghiệm
+### 11.3. Experiment Report Template
 
 ~~~text
-Mã spike: SPIKE-PROGRESS-01
-Câu hỏi: Cập nhật theo version có chặn lost update?
-Môi trường: Database thử, dữ liệu giả, revision được ghi rõ
-Kịch bản: Hai yêu cầu cạnh tranh cùng expectedVersion
-Kết quả: Mô tả lần chạy, trạng thái, số hàng cập nhật và lỗi
-Giới hạn: Chưa kiểm chứng toàn bộ tương tác offline hoặc tải thật
-Phương án: Giữ thử B / loại A / cần thêm bằng chứng về C
-Việc tiếp theo: Xác nhận quy tắc xử lý xung đột với Product Owner
-Người xem lại: Developers, người hiểu nghiệp vụ, chuyên gia dữ liệu
+Spike ID: SPIKE-PROGRESS-01
+Question: Does version-checked update prevent lost updates?
+Environment: Test database, synthetic data, revision documented
+Scenario: Two competing requests with the same expectedVersion
+Results: Description of runs, statuses, updated row counts, and errors
+Limits: Has not verified full offline interactions or real load
+Option: Keep testing B / drop A / need more evidence on C
+Next step: Confirm conflict resolution rules with Product Owner
+Reviewers: Developers, domain expert, data specialist
 ~~~
 
-Báo cáo không cần dài, nhưng phải đủ để người khác **hiểu phương pháp, lặp lại kiểm tra và không diễn giải quá mức kết quả**.
+Reports do not need to be long, yet must enable others to **understand the method, repeat the check, and avoid over-interpreting results**.
 
-## 12. Đọc kết quả thử nghiệm mà không tự tạo sự chắc chắn giả
+## 12. Reading Test Results Without Manufacturing False Certainty
 
-Giả sử nhóm chạy thử ba phương án trong **một sandbox** và thu được dữ liệu **giả định phục vụ bài học**:
+Suppose the team trials all three options in **a sandbox** and gathers **hypothetical illustrative data**:
 
-| Tiêu chí quan sát | A — Ghi cuối | B — Có version | C — Sự kiện |
+| Observation criterion | A — Last write | B — Versioned | C — Event-based |
 | --- | --- | --- | --- |
-| Có ngăn ghi đè im lặng khi hai yêu cầu dùng trạng thái cũ? | **Không** trong kịch bản đã thử | **Có** trong kịch bản đã thử | Phụ thuộc cách tái dựng/xử lý sự kiện |
-| p95 độ trễ ghi ở tải thử đã chọn | 24 ms | 31 ms | 47 ms |
-| Công sức thử nghiệm ban đầu | Thấp | Trung bình | Cao |
-| Rủi ro còn lại | Mất cập nhật | Cần quy tắc giải quyết xung đột | Thứ tự sự kiện, vận hành phức tạp |
-| Kết luận trong phạm vi spike | Loại cho yêu cầu không mất cập nhật | Đề nghị khảo sát bước tiếp theo | Chưa có lý do đủ để triển khai sâu |
+| Prevents silent overwrite when two requests use stale state? | **No** in tested scenario | **Yes** in tested scenario | Depends on event replay/handling logic |
+| p95 write latency at chosen test load | 24 ms | 31 ms | 47 ms |
+| Initial experimentation effort | Low | Medium | High |
+| Remaining risk | Lost updates | Needs conflict resolution rules | Event ordering, operational complexity |
+| Conclusion within spike scope | Rejected for no-lost-update requirement | Recommended for next-slice investigation | Insufficient reason yet for deep rollout |
 
-Các số **24, 31, 47 ms chỉ là dữ liệu minh họa**, không phải benchmark đã được thực thi hoặc cam kết hiệu năng thực. Nếu báo cáo thực tế muốn dùng p95, cần nêu định nghĩa phép đo, cỡ mẫu, phân bố tải, cách chọn phân vị và độ biến động.
+The numbers **24, 31, 47 ms are purely illustrative data**, not executed benchmarks or real performance guarantees. When a real report cites p95, state measurement definitions, sample sizes, load distributions, percentile methods, and variance.
 
-### 12.1. Quyết định phù hợp với bằng chứng
+### 12.1. Evidence-Appropriate Decision
 
-Nhóm có thể kết luận:
+The team can conclude:
 
-> “Ở kịch bản ghi cạnh tranh đã kiểm chứng, phương án A cho phép ghi đè im lặng nên không phù hợp với yêu cầu giữ dữ liệu. Phương án B phát hiện được xung đột trên cơ sở dữ liệu đã thử, với chi phí triển khai có vẻ phù hợp hơn C. Đề nghị dùng B cho lát cắt tiếp theo, đồng thời làm rõ quy tắc xử lý xung đột ở phía client và thử khả năng phục hồi, tải thực tế trước khi phát hành.”
+> "In the verified contention scenario, option A permits silent overwrites and fails the data preservation requirement. Option B detects conflicts on the tested database, with lower initial implementation cost than C. Recommend using B for the next slice while clarifying client-side conflict handling rules and testing recovery and real load before release."
 
-Đây là quyết định **có điều kiện và có giới hạn**, tốt hơn hai cách cực đoan:
+This is a **conditional and bounded** decision, better than either extreme:
 
-- “B chạy nhanh nên chắc chắn là kiến trúc tốt nhất mãi mãi.”
-- “Chưa biết mọi tình huống tương lai nên không thể bắt đầu xây gì cả.”
+- "B ran fast, so it is definitely the best architecture forever."
+- "We don't know every future scenario yet, so we can't build anything at all."
 
-### 12.2. Một thử nghiệm thất bại có thể thành công về học hỏi
+### 12.2. A Failed Experiment Can Succeed at Learning
 
-Nếu B không thể bảo đảm cập nhật nguyên tử trong điều kiện hạ tầng hiện có, đó không phải “spike thất bại vô ích”. Nhóm vừa loại một giả định sai trước khi đưa vào sản phẩm và có thể khảo sát C hoặc điều chỉnh phạm vi.
+If B fails to guarantee atomic updates under existing infrastructure, it is not a "wasted failed spike." The team just eliminated a flawed assumption before shipping to production and can investigate C or adjust scope.
 
-Tuy nhiên, nếu spike không có câu hỏi, không ghi kết quả, không đưa ra quyết định và vẫn kéo dài, **việc đó khó được coi là học hỏi có giá trị**.
+However, if a spike lacks a question, records no findings, makes no decision, and simply drags on, **it can hardly be considered valuable learning**.
 
-## 13. Từ spike tới quyết định thiết kế và backlog
+## 13. From Spike to Design Decisions and Backlog
 
-Kết thúc spike không đồng nghĩa bắt đầu viết lại tất cả thiết kế. Hãy chuyển kết quả thành một quyết định nhỏ, có lý do và một hoặc vài lát cắt tiếp theo.
+Finishing a spike does not mean rewriting the entire design. Turn the outcome into one small, reasoned decision and one or more next slices.
 
-### 13.1. Architecture Decision Record (ADR) ngắn
+### 13.1. Short Architecture Decision Record (ADR)
 
-**ADR** là một cách ghi lại quyết định kiến trúc và bối cảnh. Nó hữu ích nhưng **không phải tạo tác bắt buộc của Scrum**.
+An **ADR** is a way to record an architectural decision and its context. It is helpful yet **not a mandatory Scrum artifact**.
 
 ~~~text
-ADR: Xử lý cập nhật tiến độ từ nhiều thiết bị
-Trạng thái: Chọn thử cho lát cắt đầu, có điều kiện xem lại
-Bối cảnh:
-  Người học có thể ghi tiến độ từ nhiều thiết bị.
-  Không được để cập nhật cũ ghi đè im lặng thông tin mới.
-Các lựa chọn:
-  A. Ghi cuối
-  B. Kiểm tra version
-  C. Lưu sự kiện
-Quyết định:
-  Ưu tiên B cho lát cắt đầu vì phát hiện xung đột trong thử nghiệm.
-Lý do:
-  Phù hợp cơ sở dữ liệu đang có; độ phức tạp ban đầu thấp hơn C.
-Điều kiện:
-  Phải kiểm thử tích hợp, dữ liệu, bảo mật và quy tắc client khi xung đột.
-Hệ quả:
-  Client cần xử lý phản hồi conflict và yêu cầu tải lại/đồng bộ.
-Điểm xem lại:
-  Khi nhu cầu offline hoặc tải vận hành vượt giả định ban đầu.
+ADR: Handling progress updates from multiple devices
+Status: Selected for first slice trial, subject to review conditions
+Context:
+  Learners may save progress from multiple devices.
+  Stale updates must not silently overwrite newer data.
+Options:
+  A. Last write wins
+  B. Version check
+  C. Event log
+Decision:
+  Prefer B for the first slice since it detected conflicts in testing.
+Rationale:
+  Fits the existing database; lower initial complexity than C.
+Conditions:
+  Must verify integration, data, security, and client conflict rules.
+Consequences:
+  Client must handle conflict responses and trigger reload/sync.
+Review point:
+  When offline needs or operational load exceed initial assumptions.
 ~~~
 
-Không cần một tài liệu thiết kế dài hàng trăm trang để ra quyết định có căn cứ. Nhưng một ghi chú đủ rõ giúp thành viên mới hiểu **vì sao** phương án được chọn và điều kiện nào có thể khiến quyết định thay đổi.
+You do not need a hundred-page design doc to make an informed decision. A concise note helps newcomers understand **why** an option was chosen and what conditions might change it.
 
-### 13.2. Những Product Backlog Item tiếp theo
+### 13.2. Next Product Backlog Items
 
-| PBI hoặc hoạt động | Giá trị / mục tiêu | Điều kiện hoàn tất được xem xét |
+| PBI or activity | Value / goal | Completion conditions to consider |
 | --- | --- | --- |
-| Lưu và đọc tiến độ từ một thiết bị | Người học tiếp tục tại vị trí hợp lệ | Behavior test, phân quyền, dữ liệu đúng, DoD |
-| Phát hiện cập nhật version cũ | Không ghi đè dữ liệu mới một cách im lặng | Integration/concurrency test theo giả định đã xác nhận |
-| Hiển thị trạng thái đồng bộ | Người học hiểu tiến độ đã lưu hay chưa | Acceptance criteria và thử nghiệm khả năng sử dụng |
-| Xử lý mất mạng/đồng bộ trở lại | Trải nghiệm phù hợp khi offline | Quy tắc nghiệp vụ, kiểm thử lỗi, DoD |
-| Quan sát lỗi đồng bộ | Nhóm phát hiện vấn đề sau phát hành | Logs/metrics phù hợp và bảo vệ quyền dữ liệu |
-| Cập nhật ADR sau kết quả thực tế | Giữ thiết kế có thể tiến hóa | Quyết định và điều kiện xem lại được cập nhật |
+| Save and read progress from one device | Learner resumes at a valid position | Behavior tests, authorization, accurate data, DoD |
+| Detect stale-version updates | No silent overwrites of newer data | Integration/concurrency tests per confirmed assumptions |
+| Display sync status | Learner knows whether progress is saved | Acceptance criteria and usability tests |
+| Handle network drop/resync | Appropriate experience when offline | Business rules, error testing, DoD |
+| Observe sync errors | Team detects post-release issues | Appropriate logs/metrics with data privacy protection |
+| Update ADR after real results | Keep design evolvable | Decisions and review conditions updated |
 
-Các hạng mục có thể được chia nhỏ thêm theo **lát cắt giá trị**. Đừng biến backlog thành danh sách mọi tầng kỹ thuật được xây riêng mà chưa tạo được Increment dùng được.
+Items can be sliced further into **value slices**. Never turn the backlog into a list of technical layers built separately without creating a usable Increment.
 
-## 14. Prototype giao diện cho tình huống xung đột
+## 14. UI Prototypes for Conflict Scenarios
 
-Một spike backend có thể chỉ ra rằng xung đột được phát hiện, nhưng **người học cần thấy điều gì khi xung đột xảy ra** vẫn là câu hỏi thiết kế trải nghiệm.
+A backend spike may prove conflicts are detected, yet **what learners should see when a conflict happens** remains an experience design question.
 
-Nhóm có thể tạo hai prototype nhỏ:
+The team can create two small prototypes:
 
-- **P1 — Tự chọn vị trí mới nhất từ server**, kèm thông báo ngắn rằng tiến độ thiết bị này chưa được đồng bộ.
-- **P2 — Hiển thị hai lựa chọn “Tiếp tục từ vị trí trên thiết bị này” và “Tiếp tục từ vị trí đã đồng bộ”**, có thông tin giải thích.
+- **P1 — Automatically pick the newest server position**, with a brief note that this device's progress was out of sync.
+- **P2 — Present two choices: "Continue from this device's position" and "Continue from synced position,"** with explanatory details.
 
-Không nên dùng nội dung chính xác trên như quy tắc sản phẩm bắt buộc; đó là **hai giả thuyết trải nghiệm cần kiểm chứng**.
+Do not treat the exact wording above as mandatory product rules; they are **two experience hypotheses to test**.
 
-### 14.1. Mẫu bài thử khả năng sử dụng
+### 14.1. Usability Test Prompt Example
 
-**Nhiệm vụ:** Người học xem tới phút 18 trên điện thoại rồi tiếp tục tới phút 25 trên laptop. Điện thoại kết nối mạng lại và giao diện thông báo về tiến độ.
+**Task:** The learner watches up to minute 18 on a phone, then continues to minute 25 on a laptop. The phone regains connectivity and the UI notifies them about progress.
 
-**Câu hỏi cần quan sát:**
+**Questions to observe:**
 
-1. Người học có hiểu rằng hai thiết bị có trạng thái khác nhau không?
-2. Người học có dự đoán chính xác điều gì sẽ xảy ra khi chọn một phương án?
-3. Người học có thể tiếp tục học mà không sợ mất kết quả không?
-4. Có từ ngữ hoặc biểu tượng nào gây hiểu nhầm?
-5. Phương án có đáp ứng yêu cầu khả năng tiếp cận cần thiết không?
+1. Does the learner understand that the two devices held different states?
+2. Does the learner accurately predict what happens when selecting an option?
+3. Can the learner resume studying without worrying about losing work?
+4. Do any words or icons cause confusion?
+5. Does the option meet required accessibility criteria?
 
-**Tín hiệu thu thập:** Tỷ lệ hoàn thành nhiệm vụ theo tiêu chí đã định, số lần nhầm, thời gian thao tác, phản hồi định tính, những lỗi có hệ quả lớn.
+**Signals collected:** Task completion rate per defined criteria, error counts, interaction time, qualitative feedback, high-consequence mistakes.
 
-### 14.2. Không được lạm dụng kết quả mẫu nhỏ
+### 14.2. Do Not Over-Interpret Small Sample Results
 
-Giả sử năm người dùng thử P1, ba người hiểu đúng; năm người khác thử P2, bốn người hiểu đúng. **3/5 và 4/5 chỉ là tỷ lệ quan sát trong nhóm thử nhỏ**, chưa đủ để kết luận P2 tốt hơn cho toàn bộ người học hoặc có ý nghĩa thống kê.
+Suppose five users test P1 and three understand it correctly; five others test P2 and four understand it. **3/5 and 4/5 are merely observed ratios in a small trial**, insufficient to conclude P2 is better for all learners or statistically significant.
 
-Hơn nữa, nếu hai nhóm khác kinh nghiệm và không được phân bổ ngẫu nhiên, không thể khẳng định chính prototype gây ra khác biệt. Bằng chứng này có thể giúp nhận diện vấn đề và **quyết định nên thử tiếp điều gì**, không phải lời bảo đảm về outcome dài hạn.
+Moreover, if the two groups had different experience levels and were not randomly assigned, you cannot claim the prototype alone caused the difference. This evidence helps surface problems and **decide what to test next**, not guarantee long-term outcomes.
 
-### 14.3. Mã prototype không mặc định đạt chất lượng sản phẩm
+### 14.3. Prototype Code Does Not Default to Production Quality
 
-Bản mẫu có thể mô phỏng thành công/thất bại mà không thực sự ghi dữ liệu. Khi chuyển sang Increment thật, phải kiểm tra:
+A mockup may simulate success/failure without actually persisting data. When moving to a real Increment, verify:
 
-- Giao diện không báo thành công nếu server chưa xác nhận phù hợp.
-- Hành vi khi gửi lại yêu cầu, mất mạng và xung đột.
-- Quyền truy cập dữ liệu tiến độ theo tài khoản.
-- Khả năng tiếp cận và các điều kiện chất lượng khác.
-- Dữ liệu và trạng thái được phục hồi đúng sau các lỗi đã xác định.
+- The UI never claims success until the server appropriately confirms.
+- Behavior during retries, network drops, and conflicts.
+- Per-account access rights for progress data.
+- Accessibility and other quality attributes.
+- Proper state and data recovery after defined failures.
 
-**Khả năng sử dụng tốt trong prototype** và **tính đúng kỹ thuật trong spike** đều cần thiết ở những rủi ro tương ứng, nhưng không thay thế lẫn nhau.
+**Good usability in a prototype** and **technical correctness in a spike** address distinct risks and do not substitute for one another.
 
-## 15. Kiểm thử và tích hợp cho thiết kế tiến hóa
+## 15. Testing and Integration for Evolutionary Design
 
-Spike giảm bất định ban đầu. Sau khi chọn phương án, **kiểm thử và tích hợp liên tục** giúp nhóm tiếp tục thay đổi mà không mất những hành vi đã được xác nhận.
+Spikes reduce initial uncertainty. Once an option is chosen, **testing and continuous integration** let the team keep evolving without breaking confirmed behaviors.
 
-### 15.1. Lưới kiểm thử theo rủi ro
+### 15.1. Risk-Based Testing Grid
 
-| Tầng | Điều cần bảo vệ | Ví dụ |
+| Layer | What to protect | Example |
 | --- | --- | --- |
-| **Unit test** | Quy tắc lựa chọn trạng thái hoặc xác định conflict | Dùng version cũ trả kết quả không được ghi đè |
-| **Component test** | Logic dịch vụ với các phụ thuộc được kiểm soát | Phân biệt record không tồn tại và conflict |
-| **Contract test** | Hợp đồng client–API | Trạng thái xung đột được biểu diễn nhất quán |
-| **Integration/concurrency test** | Giao dịch và cơ sở dữ liệu thật trong môi trường thử | Hai request cạnh tranh không cùng ghi thành công trên version cũ |
-| **End-to-end test** | Luồng người học quan trọng | Mất mạng, tải lại, khôi phục vị trí |
-| **Security/privacy review** | Ranh giới dữ liệu và quyền truy cập | Người dùng A không xem/sửa tiến độ B |
-| **Operational test** | Khả năng quan sát và phục hồi | Khi DB không sẵn, có lỗi rõ và không báo lưu giả |
+| **Unit test** | State selection rules or conflict detection | Stale version returns result prohibiting overwrite |
+| **Component test** | Service logic with controlled dependencies | Distinguishes missing record from conflict |
+| **Contract test** | Client–API contract | Conflict status is represented consistently |
+| **Integration/concurrency test** | Real transactions and database in test environment | Two competing requests cannot both write using stale version |
+| **End-to-end test** | Key learner journeys | Network drop, reload, restore position |
+| **Security/privacy review** | Data boundaries and access control | User A cannot view/modify B's progress |
+| **Operational test** | Observability and recovery | When DB is unavailable, clear error returned and no fake save reported |
 
-Không bắt buộc mọi PBI phải có đúng số lượng kiểm thử mỗi loại. **Chọn kiểm thử theo rủi ro cần kiểm chứng** và tiêu chuẩn DoD áp dụng, không theo chỉ tiêu làm đẹp coverage.
+Not every PBI requires a fixed quota of every test type. **Select tests based on risks to verify** and applicable DoD standards, not vanity coverage targets.
 
-### 15.2. Gherkin cho lát cắt đã được chốt quy tắc
+### 15.2. Gherkin for a Slice with Confirmed Rules
 
 ~~~gherkin
-Tính năng: Đồng bộ tiến độ học
+Feature: Sync learning progress
 
-  Tình huống: Lưu tiến độ khi không có xung đột
-    Cho trước người học đã đăng nhập
-    Và đã đọc bản ghi tiến độ với version hiện tại
-    Khi người học gửi vị trí mới kèm version tương ứng
-    Thì hệ thống ghi tiến độ theo quy tắc đã thống nhất
-    Và trả về version mới sau khi lưu thành công
+  Scenario: Save progress without conflict
+    Given the learner is logged in
+    And has read the progress record at the current version
+    When the learner submits a new position with the matching version
+    Then the system saves progress per the agreed rule
+    And returns the new version upon successful save
 
-  Tình huống: Cập nhật từ dữ liệu đã cũ
-    Cho trước người học đã đọc tiến độ ở version 7
-    Và một thiết bị khác đã cập nhật bản ghi lên version 8
-    Khi thiết bị đầu tiên gửi cập nhật dựa trên version 7
-    Thì hệ thống không âm thầm ghi đè dữ liệu version 8
-    Và phản hồi xung đột để client xử lý theo chính sách sản phẩm
+  Scenario: Update using stale data
+    Given the learner read progress at version 7
+    And another device updated the record to version 8
+    When the first device submits an update based on version 7
+    Then the system does not silently overwrite version 8 data
+    And responds with a conflict for the client to handle per product policy
 
-  Tình huống: Không được sửa tiến độ của tài khoản khác
-    Cho trước người học A đã đăng nhập
-    Và bản ghi tiến độ thuộc tài khoản B
-    Khi A cố gửi yêu cầu sửa tiến độ thuộc B
-    Thì hệ thống từ chối thao tác theo chính sách phân quyền
-    Và không thay đổi tiến độ của B
+  Scenario: Prohibit modifying another account's progress
+    Given learner A is logged in
+    And a progress record belongs to account B
+    When A attempts to send an update request for B's progress
+    Then the system denies the action per authorization policy
+    And leaves B's progress unchanged
 
-  Tình huống: Lưu thất bại
-    Cho trước dịch vụ không thể xác nhận đã ghi tiến độ
-    Khi người học gửi cập nhật
-    Thì hệ thống không báo chắc chắn lưu thành công
-    Và giao diện thể hiện trạng thái chưa xác nhận phù hợp
+  Scenario: Save failure
+    Given the service cannot confirm progress was saved
+    When the learner submits an update
+    Then the system does not falsely report a confirmed save
+    And the UI displays an appropriate unconfirmed status
 ~~~
 
-Đây là **kịch bản hành vi minh họa**, muốn tự động thực thi cần mã bước, dữ liệu và môi trường kiểm thử. Nhóm phải làm rõ thêm quy tắc vị trí khi người học chủ động xem lại và hành vi retry trước khi dùng trong sản phẩm thật.
+These are **illustrative behavior scenarios**; automating them requires step code, test data, and test environments. The team must further clarify position rules when a learner intentionally rewatches and retry behavior before production use.
 
-### 15.3. Refactoring sau spike
+### 15.3. Refactoring After a Spike
 
-Giả sử nhóm phát hiện nhiều dịch vụ đang cùng tự quản lý version theo cách khác nhau. Một refactor có kiểm thử có thể đưa quy tắc về ranh giới rõ, giảm việc sửa lặp và nguy cơ lệch hợp đồng.
+Suppose the team discovers multiple services managing version checks inconsistently. Test-backed refactoring can consolidate the rule behind a clear boundary, cutting duplicate edits and contract drift risks.
 
-**Refactoring** là cải thiện cấu trúc bên trong mà không chủ định đổi hành vi đã được xác định. Nếu nhóm đồng thời thay cả quy tắc xung đột, đó còn là **thay đổi hành vi** cần acceptance criteria và kiểm thử riêng.
+**Refactoring** improves internal structure without intentionally altering established behavior. If the team also alters conflict rules at the same time, that is a **behavior change** requiring separate acceptance criteria and tests.
 
-### 15.4. CI giúp phát hiện thay đổi mới phá kết quả cũ
+### 15.4. CI Catches New Changes That Break Old Outcomes
 
-Trong thiết kế tiến hóa, mỗi quyết định và lát cắt có thể thay đổi tiếp. CI đáng tin giúp biết:
+In evolutionary design, every decision and slice can keep changing. Reliable CI helps reveal:
 
-- API có còn tương thích với client?
-- Migration có còn chạy với dữ liệu đại diện?
-- Bất biến chống ghi đè có còn được bảo vệ?
-- Một tối ưu hiệu năng có phá tính đúng đắn?
+- Is the API still compatible with clients?
+- Do migrations still run on representative data?
+- Is the no-overwrite invariant still protected?
+- Did a performance optimization break correctness?
 
-Không nên giữ nhánh thử nghiệm nhiều tuần rồi hợp nhất một lần ở cuối Sprint. Tích hợp nhỏ và thường xuyên giúp phản hồi đến trước khi vấn đề lan rộng.
+Do not keep experimental branches isolated for weeks and merge once at Sprint end. Small, frequent integrations surface issues before they spread.
 
-## 16. An toàn, bảo mật và quyền dữ liệu trong thí nghiệm
+## 16. Safety, Security, and Data Rights in Experiments
 
-“Chỉ là prototype” **không phải lý do miễn tuân thủ**. Một khảo sát có thể gây rủi ro thật nếu dùng tài khoản production, secret, dữ liệu người học hoặc dịch vụ bên ngoài.
+"It's just a prototype" is **not an exemption from compliance**. An investigation can cause real harm if it touches production accounts, secrets, learner data, or external services.
 
-### 16.1. Guardrails tối thiểu
+### 16.1. Minimum Guardrails
 
-- Ưu tiên **dữ liệu giả/tổng hợp** hoặc dữ liệu đã được cho phép và xử lý đúng chính sách.
-- Không đưa secret hay token thật vào repository, ảnh chụp, report hoặc log.
-- Tách môi trường thử khỏi dữ liệu production khi rủi ro đòi hỏi.
-- Chỉ cấp quyền tối thiểu cho runner, dịch vụ và người thực hiện.
-- Không thử tác động hủy dữ liệu thật nếu chưa có phê duyệt và phương án phục hồi.
-- Kiểm tra yêu cầu về quyền riêng tư, lưu giữ và chuyển dữ liệu trước khi gọi nhà cung cấp ngoài.
-- Nêu rõ phạm vi thí nghiệm và cách dừng hoặc khôi phục nếu có lỗi.
+- Prefer **synthetic/dummy data** or data authorized and sanitized per policy.
+- Never commit real secrets or tokens to repositories, screenshots, reports, or logs.
+- Isolate test environments from production data when risk warrants.
+- Grant least privilege to runners, services, and experimenters.
+- Never run destructive tests against real data without approval and recovery plans.
+- Check privacy, retention, and data-transfer rules before calling external providers.
+- State experiment bounds and how to stop or recover on error.
 
-### 16.2. Hai trường hợp không thể “thử rồi tính”
+### 16.2. Two Cases Where You Cannot "Try First, Ask Later"
 
-**Trường hợp A — Dữ liệu cá nhân:** Một dịch vụ gợi ý bên ngoài muốn nhận lịch sử học. Dù API hoạt động tốt, nhóm không thể xem đó là phương án hợp lệ trước khi xử lý quyền dữ liệu và phê duyệt phù hợp.
+**Case A — Personal data:** An external recommendation service wants learning history. Even if the API works smoothly, the team cannot treat it as a valid option before resolving data rights and approvals.
 
-**Trường hợp B — Thanh toán:** Một prototype cập nhật thanh toán không được dùng tiền thật trên người dùng nếu thiếu kiểm soát giao dịch, phân quyền, kiểm tra và cơ chế khôi phục cần thiết.
+**Case B — Payments:** A payment-updating prototype must not process real user money without required transaction controls, authorization, verification, and recovery mechanisms.
 
-Spike có thể chứng minh tính khả thi **trong điều kiện an toàn được cho phép**. Một quyết định phát hành đòi hỏi chuẩn cao hơn.
+A spike can prove feasibility **within safe, permitted conditions**. A release decision demands higher rigor.
 
-### 16.3. Ranh giới kỹ thuật và ranh giới quyết định
+### 16.3. Technical Boundaries vs. Decision Authority
 
-Developers có thể tự đề xuất cách đo, môi trường test và phương án triển khai trong phạm vi chuyên môn. Nhưng quyết định **phạm vi giá trị sản phẩm** cần cộng tác với Product Owner; yêu cầu **pháp lý, bảo mật, hợp đồng hoặc dữ liệu** phải được người có thẩm quyền tương ứng xem xét.
+Developers can propose measurement methods, test environments, and implementation options within their technical domain. Decisions on **product value scope** require collaborating with the Product Owner; **legal, security, contractual, or data** requirements must be reviewed by relevant authorities.
 
-Tự quản không đồng nghĩa tự quyết bỏ các ràng buộc bắt buộc.
+Self-management does not mean unilaterally bypassing mandatory constraints.
 
-## 17. Tổ chức spike và prototype trong Scrum
+## 17. Organizing Spikes and Prototypes in Scrum
 
-Scrum xác định accountabilities, events, artifacts và commitments; **không bắt buộc một artifact có tên “spike”**, không yêu cầu mọi PBI là user story và không ấn định timebox riêng cho nghiên cứu kỹ thuật.
+Scrum defines accountabilities, events, artifacts, and commitments; it **does not mandate an artifact named "spike,"** does not require every PBI to be a user story, and sets no dedicated timebox for technical research.
 
-Tuy vậy, một Scrum Team có thể đưa **công việc học hỏi có giá trị** vào Product Backlog nếu nó cần thiết để tiến tới Product Goal hoặc giảm rủi ro của một Increment sắp tới.
+However, a Scrum Team can place **valuable learning work** in the Product Backlog when needed to advance toward the Product Goal or reduce risk for an upcoming Increment.
 
-### 17.1. Product Owner và Developers cộng tác ra sao?
+### 17.1. How the Product Owner and Developers Collaborate
 
-| Câu hỏi | Trách nhiệm phù hợp |
+| Question | Appropriate responsibility |
 | --- | --- |
-| Tại sao cần khảo sát? Nó hỗ trợ giá trị hoặc mục tiêu nào? | Product Owner và Developers làm rõ cùng nhau |
-| Điều gì chưa biết về kỹ thuật? | Developers chỉ ra giả định và rủi ro |
-| Phương pháp spike nên làm như thế nào? | Developers tự chọn cách thực hiện phù hợp |
-| Bao nhiêu năng lực nên dành cho khảo sát? | Scrum Team trao đổi theo mục tiêu, ưu tiên và năng lực thực |
-| Phát hiện mới có làm thay đổi phạm vi không? | Developers trao đổi với Product Owner để làm rõ/thương lượng |
-| Mã thử nghiệm đã trở thành Increment chưa? | Đối chiếu Definition of Done và điều kiện có thể sử dụng |
+| Why investigate? What value or goal does it support? | Product Owner and Developers clarify together |
+| What is technically unknown? | Developers identify assumptions and risks |
+| How should the spike be executed? | Developers choose the suitable technical method |
+| How much capacity should go into investigation? | Scrum Team discusses based on goals, priorities, and actual capacity |
+| Do new findings alter scope? | Developers align/negotiate with Product Owner |
+| Has experimental code become an Increment? | Measure against Definition of Done and usability conditions |
 
-### 17.2. Spike có thể thuộc một Sprint không?
+### 17.2. Can a Spike Belong to a Sprint?
 
-Có, nếu được lựa chọn và tổ chức hợp lý để hỗ trợ mục tiêu Sprint. Ví dụ, một Sprint Goal có thể tập trung **giảm rủi ro một cách kiểm chứng được** cho luồng đồng bộ tiến độ, thay vì bắt buộc giao toàn bộ tính năng cuối cùng.
+Yes, if selected and structured sensibly to support the Sprint Goal. For example, a Sprint Goal might focus on **verifiably reducing risk** for the progress sync flow rather than shipping the entire final feature.
 
-Tuy nhiên:
+However:
 
-- **Sprint Goal** vẫn là commitment giúp Scrum Team tập trung.
-- **Developers** lập và cập nhật Sprint Backlog.
-- **Definition of Done** áp dụng khi khẳng định có một Increment hoàn tất.
-- Kết quả spike như báo cáo hoặc prototype nội bộ **không tự động trở thành Increment**.
-- Trong Sprint, không được giảm chất lượng hoặc thay đổi gây nguy hiểm cho Sprint Goal; phạm vi được làm rõ hoặc thương lượng với Product Owner khi học thêm.
+- The **Sprint Goal** remains the commitment focusing the Scrum Team.
+- **Developers** create and update the Sprint Backlog.
+- The **Definition of Done** applies whenever claiming a finished Increment.
+- Spike outputs like reports or internal prototypes **do not automatically become an Increment**.
+- During a Sprint, quality cannot be lowered and changes must not endanger the Sprint Goal; scope is clarified or renegotiated with the Product Owner as learning emerges.
 
-Một bản ghi nghiên cứu có thể đạt **tiêu chí hoàn tất riêng cho hoạt động học hỏi**; điều đó **khác** với tuyên bố chức năng sản phẩm đã Done.
+A research note may have its **own completion criteria for learning**; that is **different** from declaring a product feature Done.
 
-### 17.3. Sử dụng các Scrum Events
+### 17.3. Using the Scrum Events
 
-| Sự kiện | Vai trò đối với khảo sát |
+| Event | Role in investigation |
 | --- | --- |
-| **Sprint Planning** | Xác định rủi ro cần giải quyết, mục tiêu, năng lực và kế hoạch học hỏi |
-| **Daily Scrum** | Developers kiểm tra tiến độ hướng Sprint Goal, trở ngại và điều chỉnh kế hoạch spike |
-| **Sprint Review** | Kiểm tra kết quả và thông tin đã học cùng stakeholder, điều chỉnh Product Backlog |
-| **Sprint Retrospective** | Xem cách spike được timebox, chất lượng bằng chứng và việc chuyển thành quyết định |
+| **Sprint Planning** | Identify risks to resolve, goals, capacity, and learning plan |
+| **Daily Scrum** | Developers inspect progress toward Sprint Goal, surface impediments, and adapt spike plan |
+| **Sprint Review** | Inspect outcomes and learned facts with stakeholders; adapt Product Backlog |
+| **Sprint Retrospective** | Examine how spikes were timeboxed, evidence quality, and conversion into decisions |
 
-**Daily Scrum không phải buổi trình bày báo cáo nghiên cứu cho quản lý**; nó giúp Developers điều chỉnh kế hoạch nhằm đạt Sprint Goal.
+**The Daily Scrum is not a research status report to management**; it helps Developers adapt their plan toward the Sprint Goal.
 
-## 18. Kanban, XP và Lean giúp khảo sát có dòng chảy tốt hơn
+## 18. Kanban, XP, and Lean Improve Investigation Flow
 
-### 18.1. Kanban: làm rõ việc đang học và giới hạn WIP
+### 18.1. Kanban: Making Learning Work Visible and Limiting WIP
 
-Nếu cả nhóm mở mười spike nhưng không có quyết định nào, công việc nghiên cứu cũng có thể trở thành **WIP bị tồn đọng**.
+If a team opens ten spikes without reaching any decisions, research work itself becomes **stuck WIP**.
 
-Một bảng công việc nhỏ:
+A small workflow board:
 
 ~~~text
-Chờ chọn         Đang khảo sát          Chờ kết luận          Đã quyết định
+To Select        Investigating          Awaiting Conclusion   Decided
 --------------- ---------------------- --------------------- -----------------
-Tải khi offline  Version/concurrency    API bên thứ ba         Quy tắc login
-UI xung đột      Migration dữ liệu
+Offline load     Version/concurrency    Third-party API       Login rules
+Conflict UI      Data migration
 ~~~
 
-Nhóm có thể đặt chính sách:
+Team policies could include:
 
-1. Mỗi spike có câu hỏi và timebox rõ.
-2. Chưa hoàn tất kết luận hoặc chưa biết bước tiếp theo thì không coi là Done.
-3. Không mở thêm quá nhiều spike khi người có quyền quyết định chưa thể xem kết quả cũ.
-4. Theo dõi **work item age** của việc khảo sát, đặc biệt khi chờ môi trường hoặc phê duyệt.
-5. Ghi **throughput** của công việc đã tạo quyết định nếu nó thật sự giúp cải thiện luồng, nhưng đừng tối ưu số spike đóng bằng cách chia giả tạo.
+1. Every spike has a clear question and timebox.
+2. Without a conclusion or clear next step, it is not considered Done.
+3. Do not start excessive new spikes while decision-makers have not reviewed earlier results.
+4. Track **work item age** of investigations, especially when waiting on environments or approvals.
+5. Track **throughput** of decision-producing items if it genuinely helps flow, without gaming spike counts through artificial splitting.
 
-Một spike tồn 15 ngày chỉ để chờ người phê duyệt dữ liệu có thể cho thấy **nút nghẽn quyết định**, không phải thiếu nỗ lực của người lập trình.
+A spike sitting for 15 days waiting for data approval points to a **decision bottleneck**, not developer laziness.
 
-### 18.2. XP: dùng spike để học, sau đó thiết kế đơn giản và refactor
+### 18.2. XP: Use Spikes to Learn, Then Keep Design Simple and Refactor
 
-Trong Extreme Programming, spike là kỹ thuật hữu ích khi nhóm gặp điều chưa biết đáng kể. Sau khi học:
+In Extreme Programming, spikes are useful when facing major unknowns. After learning:
 
-- Chọn thiết kế **đơn giản vừa đủ** theo bằng chứng.
-- Viết kiểm thử cho hành vi cần giữ.
-- Tích hợp các thay đổi nhỏ bằng **Continuous Integration**.
-- Dùng **refactoring** để cải thiện cấu trúc khi hiểu biết tăng.
-- Phát hành phần tăng dần nhỏ khi đạt chất lượng.
-- Có thể dùng pair programming để cùng làm rõ rủi ro và chia sẻ hiểu biết.
+- Pick a **just-simple-enough** design based on evidence.
+- Write tests for behaviors that must hold.
+- Integrate small changes via **Continuous Integration**.
+- Use **refactoring** to improve structure as understanding grows.
+- Release small increments when quality is met.
+- Consider pair programming to clarify risks together and share knowledge.
 
-Spike không thay thế kỷ luật kỹ thuật. Nếu mã khảo sát làm lộ lựa chọn hợp lý nhưng sau đó nhóm phát triển không có kiểm thử, CI hoặc thiết kế dễ đổi, khả năng thích ứng vẫn có thể giảm.
+Spikes do not replace engineering discipline. If experimental code highlights a sound option yet subsequent development lacks tests, CI, or adaptable design, agility still erodes.
 
-### 18.3. Lean: tối ưu học hỏi trên mỗi đơn vị chi phí
+### 18.3. Lean: Optimize Learning per Unit Cost
 
-Lean khuyến khích **amplify learning** và **defer commitment responsibly**: thu thập thông tin có ý nghĩa trước những quyết định đắt đỏ, giữ phương án mở khi giá trị còn lớn, rồi chốt đúng lúc.
+Lean encourages **amplify learning** and **defer commitment responsibly**: gather meaningful information ahead of costly decisions, keep options open while option value stays high, and lock in at the right moment.
 
-Một prototype được xây chỉ để gây ấn tượng trong buổi demo, không dẫn tới quyết định, có thể là **lãng phí**. Một thử nghiệm nhỏ giúp loại một kiến trúc sai có thể tạo giá trị lớn dù không tạo thêm màn hình sản phẩm.
+A prototype built solely to impress in a demo without informing a decision can be **waste**. A small experiment that rules out a flawed architecture can create huge value even without adding a single product screen.
 
-| Cách tiếp cận | Đóng góp thực tế | Giới hạn cần nhớ |
+| Approach | Practical contribution | Limitations to remember |
 | --- | --- | --- |
-| **Thiết kế tiến hóa** | Phát triển thiết kế theo bằng chứng mới | Không được tránh mọi quyết định kiến trúc |
-| **Scrum** | Mục tiêu, trách nhiệm, kiểm tra/thích ứng theo nhịp | Không định nghĩa spike như một event bắt buộc |
-| **Kanban** | Nhìn WIP, tuổi việc và nút nghẽn khảo sát | Nhiều ticket Done không chứng minh học hỏi có ích |
-| **XP** | Spike, TDD, CI, refactor, simple design | Mã spike chưa tự đạt tiêu chuẩn sản phẩm |
-| **Lean** | Chọn bất định đáng học, tránh cam kết sai | Trì hoãn có chi phí và phải có điểm dừng |
+| **Evolutionary design** | Evolves design from new evidence | Must not avoid all architectural decisions |
+| **Scrum** | Goals, accountability, cadence of inspection/adaptation | Does not define spike as a mandatory event |
+| **Kanban** | Exposes WIP, item age, and investigation bottlenecks | Many Done tickets do not prove useful learning |
+| **XP** | Spikes, TDD, CI, refactoring, simple design | Spike code does not automatically meet product standards |
+| **Lean** | Targets high-value uncertainties, avoids premature commitment | Deferral has a cost and needs a stopping point |
 
-## 19. Đo kết quả spike bằng khả năng ra quyết định
+## 19. Measuring Spike Results by Decision Quality
 
-**Không nên dùng số dòng mã prototype làm thước đo thành công.** Cũng không nên thưởng cho số lượng spike vì dễ dẫn tới nghiên cứu hình thức.
+**Never use prototype lines of code as a success metric.** Neither should you reward high spike counts, which breeds performative research.
 
-### 19.1. Những tín hiệu đáng theo dõi
+### 19.1. Signals Worth Tracking
 
-| Tín hiệu | Câu hỏi | Điểm cần cảnh giác |
+| Signal | Question | Caution |
 | --- | --- | --- |
-| **Từ câu hỏi đến quyết định** | Mất bao lâu để có bằng chứng đủ hành động? | Nhanh nhưng kết luận thiếu căn cứ không tốt |
-| **Rủi ro được loại bỏ/làm rõ** | Bất định quan trọng nào đã giảm? | “Đã tìm hiểu” không đồng nghĩa có kết quả kiểm chứng |
-| **Tỷ lệ spike có quyết định tiếp theo** | Khảo sát có dẫn tới chọn, loại hoặc thử tiếp có lý do? | Đừng ép mọi spike phải chọn một giải pháp ngay |
-| **Work item age của spike** | Khảo sát bị chặn hoặc tồn lâu ở đâu? | Tuổi cao có thể do chờ phê duyệt |
-| **Chi phí khảo sát** | Nhóm dùng bao nhiêu năng lực và môi trường? | Rẻ nhưng không trả lời đúng câu hỏi có thể lãng phí |
-| **Làm lại tránh được** | Có bằng chứng rằng khảo sát giúp tránh thiết kế sai? | Không dễ xác định phản thực tế; tránh bịa số tiết kiệm |
-| **Lỗi về sau tại ranh giới đã khảo sát** | Có rủi ro nào spike bỏ sót? | Một lỗi không tự chứng minh mọi khảo sát trước vô ích |
-| **Outcome người dùng** | Giải pháp đã chọn có tạo kết quả mong muốn? | Cần quan sát sau khi giao thực tế |
+| **Question to decision time** | How long until actionable evidence arrives? | Fast yet unfounded conclusions are harmful |
+| **Risks eliminated/clarified** | Which major uncertainties shrank? | "Looked into it" is not verified evidence |
+| **Rate of spikes yielding next decisions** | Did investigations clearly select, reject, or refine follow-ups? | Do not force every spike to pick a winner immediately |
+| **Spike work item age** | Where are investigations blocked or lingering? | High age may reflect approval delays |
+| **Investigation cost** | How much capacity and environment time was spent? | Cheap yet off-target experiments still waste effort |
+| **Avoided rework** | Is there evidence the spike prevented a wrong design? | Counterfactuals are hard to measure; never invent savings numbers |
+| **Later bugs at investigated boundaries** | Did the spike miss critical risks? | One bug does not prove all prior spikes useless |
+| **User outcomes** | Did the chosen solution produce desired results? | Must be observed after real delivery |
 
-### 19.2. Đánh giá quyết định bằng giả định và khả năng xem lại
+### 19.2. Evaluating Decisions by Assumptions and Revisitability
 
-Một quyết định tốt không nhất thiết cho kết quả hoàn hảo trong mọi hoàn cảnh tương lai. Nó cần:
+A sound decision does not guarantee perfection under all future conditions. It must:
 
-- Được đưa ra với **bằng chứng tốt nhất hợp lý tại thời điểm đó**.
-- Nêu rõ **giả định và giới hạn**.
-- Không vi phạm điều kiện bắt buộc.
-- Chỉ ra **tín hiệu nào sẽ kích hoạt xem lại**.
-- Cho phép thực hiện bước tiếp theo mà không làm hệ thống phức tạp vô ích.
+- Be made with the **best reasonable evidence available at the time**.
+- State **assumptions and limits** explicitly.
+- Violate no mandatory constraints.
+- Specify **signals that trigger re-evaluation**.
+- Enable the next step without adding pointless complexity.
 
-Đừng đánh giá spike chỉ theo việc “sau đó chẳng bao giờ phải sửa thiết kế”. Sản phẩm và bối cảnh thay đổi; mục tiêu của thiết kế tiến hóa là **đổi hướng có kiểm soát**, không phải đoán đúng mọi tương lai.
+Do not judge a spike solely on "we never had to change the design afterward." Products and contexts shift; evolutionary design aims for **controlled course changes**, not predicting the entire future.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Pitfalls
 
-**1. “Spike” chỉ là đổi tên một task chưa ước lượng được.** Nếu không có câu hỏi, timebox, bằng chứng và kết luận, nó dễ trở thành công việc mơ hồ.
+**1. "Spike" is just a renamed unestimated task.** Without a clear question, timebox, evidence, and conclusion, it turns into vague busywork.
 
-**2. Nghiên cứu mọi công nghệ trước khi chọn bất kỳ hướng nào.** Không phải mọi bất định có tác động lớn; cần ưu tiên quyết định quan trọng và điểm cam kết.
+**2. Researching every technology before picking any direction.** Not every uncertainty carries major impact; prioritize key decisions and commitment points.
 
-**3. Chỉ hỏi “có chạy được không?”.** Một PoC thành công chưa trả lời độ an toàn, chi phí vận hành, hiệu năng hoặc tính đúng đắn khi tải thực.
+**3. Asking only "does it run?".** A working PoC does not answer safety, operational cost, performance, or correctness under real load.
 
-**4. Không đặt điều kiện dừng.** Nhóm có thể mở rộng spike mãi, không chuyển thành quyết định.
+**4. Having no stopping criteria.** The team expands the spike endlessly without converting findings into a decision.
 
-**5. Hết timebox là tuyên bố phương án an toàn.** Timebox giới hạn chi phí khảo sát, không làm biến mất rủi ro chưa được chứng minh.
+**5. Declaring an option safe simply because the timebox ended.** A timebox caps investigation cost; it does not eliminate unproven risks.
 
-**6. Viết prototype như production nhưng không có kế hoạch dùng tiếp.** Chi phí xây và bảo trì vượt giá trị học hỏi.
+**6. Writing a prototype to production polish with no plan to reuse it.** Build and maintenance cost exceeds learning value.
 
-**7. Đẩy mã throwaway vào production vì “đã demo thành công”.** Mã thử thiếu kiểm thử, review, bảo mật và vận hành có thể gây hậu quả thật.
+**7. Pushing throwaway code to production because "the demo worked."** Experimental code lacking tests, reviews, security, and operations causes real incidents.
 
-**8. Xóa mọi kết quả sau khi bỏ mã thử.** Nên giữ bằng chứng, kịch bản tái hiện và lý do quyết định.
+**8. Deleting all findings when discarding experimental code.** Keep evidence, reproduction scenarios, and rejection rationales.
 
-**9. Chỉ thử happy path.** Rủi ro thường nằm ở đồng thời, dữ liệu cũ, quyền truy cập, timeout hoặc điều kiện biên.
+**9. Testing only the happy path.** Risks usually hide in concurrency, legacy data, permissions, timeouts, or boundary conditions.
 
-**10. Benchmark thiếu mô tả môi trường rồi suy ra khả năng production.** Số đo chỉ có nghĩa theo cấu hình, dữ liệu và tải đã thử.
+**10. Benchmarking without environment context and extrapolating to production.** Measurements apply only to the tested setup, data, and load.
 
-**11. Dùng dữ liệu người dùng thật trong sandbox không được phê duyệt.** Thử nghiệm kỹ thuật không miễn nghĩa vụ bảo mật và quyền riêng tư.
+**11. Using real user data in an unapproved sandbox.** Technical experiments do not exempt security and privacy obligations.
 
-**12. Bảo “người dùng thích prototype” là chứng minh kiến trúc tốt.** Trải nghiệm và khả thi kỹ thuật cần bằng chứng phù hợp khác nhau.
+**12. Claiming "users liked the prototype" proves sound architecture.** Usability and technical feasibility require different forms of evidence.
 
-**13. Coi mỗi ý tưởng là một MVP.** Prototype, PoC, sản phẩm dùng được và Increment có chuẩn chất lượng khác nhau.
+**13. Treating every mockup as an MVP.** Prototypes, PoCs, usable products, and Increments carry distinct quality bars.
 
-**14. Không ghi kết luận và lý do loại phương án.** Sau vài Sprint, nhóm lặp lại cùng tranh luận hoặc tái tạo thử nghiệm.
+**14. Failing to record conclusions and rejected options.** Within a few Sprints, the team repeats the same debates or re-runs identical tests.
 
-**15. Giữ mọi phương án sống vô hạn.** Phương án mở tiêu tốn thời gian và độ phức tạp; cần thu hẹp khi có bằng chứng.
+**15. Keeping every option alive indefinitely.** Open options consume time and add complexity; narrow down as evidence arrives.
 
-**16. Chọn kiến trúc khó đảo ngược bằng ý kiến người có chức vụ cao nhất.** Cần xem rủi ro, dữ liệu, chuyên môn và thẩm quyền phù hợp.
+**16. Choosing hard-to-reverse architecture by the highest-ranking person's opinion.** Weigh risks, data, expertise, and appropriate decision authority.
 
-**17. Ép spike phải tạo Increment ngay.** Kết quả học hỏi có ích khác với chức năng sản phẩm đạt DoD; không được làm mờ hai khái niệm.
+**17. Forcing spikes to produce immediate Increments.** Useful learning differs from DoD-compliant product functionality; never blur the two.
 
-**18. Dùng spike để né Sprint Goal hoặc lén thêm phạm vi.** Công việc nghiên cứu trong Scrum cần hỗ trợ mục tiêu và trao đổi với Product Owner khi phạm vi ảnh hưởng.
+**18. Using spikes to dodge the Sprint Goal or sneak in scope.** Research in Scrum must support goals and involve the Product Owner when scope shifts.
 
-**19. Chỉ đo số spike hoàn tất.** Mục đích là nâng chất lượng quyết định và khả năng giao giá trị, không phải tăng số ticket.
+**19. Measuring only completed spike counts.** The objective is better decisions and value delivery, not ticket counts.
 
-**20. Không có bước kiểm thử/tích hợp sau quyết định.** Spike giúp chọn hướng, còn CI, test, refactor và DoD mới giúp biến hướng thành phần mềm đáng tin.
+**20. Skipping testing/integration steps after deciding.** Spikes pick direction; CI, tests, refactoring, and DoD turn direction into trustworthy software.
 
-**21. Coi thiết kế tiến hóa là không cần kiến trúc.** Những ràng buộc an toàn, dữ liệu và quyết định khó đảo ngược cần được thiết kế có trách nhiệm.
+**21. Treating evolutionary design as needing no architecture.** Safety, data constraints, and hard-to-reverse decisions demand responsible design.
 
-**22. Tự ý xử lý quy tắc sản phẩm khi thử kỹ thuật.** Developers cần làm rõ nhu cầu và cách giải quyết xung đột với Product Owner hoặc người có thẩm quyền, không biến giả định thử thành nghiệp vụ thật.
+**22. Unilaterally inventing product rules during technical trials.** Developers must clarify needs and conflict rules with the Product Owner or authorized stakeholders rather than hardcoding experimental guesses as business policy.
 
-## 21. Bài tập tình huống: chọn cách đồng bộ khi có hạn giao
+## 21. Case Exercise: Choosing a Sync Approach Under a Delivery Deadline
 
-Một nhóm phát triển nền tảng học trực tuyến có **sáu tuần** trước khi mở khóa học mới. Product Owner muốn người học tiếp tục bài học trên hai thiết bị. Developers đưa ra ba phương án:
+An online learning platform team has **six weeks** before a new course launches. The Product Owner wants learners to resume lessons across two devices. Developers propose three options:
 
-| Phương án | Tính chất | Điều cần kiểm chứng |
+| Option | Nature | What needs verification |
 | --- | --- | --- |
-| **A — Ghi vị trí cuối nhận được** | Đơn giản, triển khai nhanh | Có làm mất tiến độ khi cập nhật cũ tới muộn? |
-| **B — Kiểm tra version** | Phát hiện cập nhật dựa trên trạng thái cũ | Có nguyên tử trong DB hiện tại; UX xử lý conflict ra sao? |
-| **C — Lưu sự kiện** | Hỗ trợ lịch sử phong phú hơn nhưng phức tạp | Thứ tự, lưu trữ, vận hành và chi phí có chấp nhận được? |
+| **A — Save last received position** | Simple, fast to build | Does it lose progress when stale updates arrive late? |
+| **B — Version check** | Detects updates based on stale state | Is it atomic in the current DB; how should UI handle conflicts? |
+| **C — Event log** | Richer history, higher complexity | Are ordering, storage, operations, and cost acceptable? |
 
-Một thử nghiệm bước đầu **giả định** cho thấy A có ghi đè im lặng khi hai yêu cầu cùng tới; B không ghi đè nhưng client chưa biết xử lý xung đột; C chưa được thử vì chi phí khảo sát cao. Sau khi chốt một phương án, nhóm cần ít nhất **bốn tuần** để triển khai, kiểm thử và phát hành theo các điều kiện hiện có.
+A preliminary **hypothetical** trial suggests A silently overwrites when two requests arrive together; B avoids overwrites yet clients do not know how to resolve conflicts; C remains untested due to high investigation cost. After locking in one option, the team needs at least **four weeks** to implement, test, and release under current conditions.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao việc A hoạt động với một thiết bị **không đủ** để chọn cho bài toán hai thiết bị?
-2. Hãy viết câu hỏi và giả thuyết cụ thể của một spike cho phương án B.
-3. Chọn **ba kịch bản kiểm thử** quan trọng, gồm ít nhất một trường hợp lỗi.
-4. Với hạn sáu tuần và bốn tuần thực hiện sau quyết định, điểm quyết định muộn nhất theo phép tính đơn giản là khi nào? Cần lưu ý gì?
-5. Prototype nào giúp kiểm tra **trải nghiệm xử lý xung đột**, không chỉ thuật toán?
-6. Nếu spike B dùng dữ liệu giả và bỏ qua phân quyền, có thể merge nguyên mã đó thành feature Done không?
-7. Nếu B pass kiểm tra cạnh tranh trong sandbox, được phép kết luận những gì và chưa được kết luận gì?
-8. Hãy viết một ADR tối giản và hai PBI tiếp theo từ kết quả spike.
-9. Khi môi trường thử nghiệm không sẵn sàng, nhóm nên xử lý tình trạng blocked của spike ra sao?
-10. Tại Sprint Review, nên trình bày kết quả khảo sát thế nào để không gây nhầm với Increment đã hoàn tất?
+1. Why is A working on one device **insufficient** for the two-device problem?
+2. Write a concrete spike question and hypothesis for option B.
+3. Choose **three key test scenarios**, including at least one failure case.
+4. With a six-week deadline and four weeks of post-decision work, when is the latest decision point under simple math? What caveats apply?
+5. What prototype tests **conflict-handling UX**, not just the algorithm?
+6. If spike B uses fake data and skips authorization, can that exact code be merged as a Done feature?
+7. If B passes contention tests in a sandbox, what may be concluded and what remains unproven?
+8. Write a minimal ADR and two follow-up PBIs from the spike results.
+9. When the test environment is unavailable, how should the team handle the blocked spike?
+10. At Sprint Review, how should investigation findings be presented so stakeholders do not mistake them for a finished Increment?
 
-### Gợi ý lời giải
+### Suggested Solutions
 
-**Câu 1:** A chỉ chứng minh chức năng ghi tuần tự; tình huống cập nhật đồng thời hoặc đến muộn có thể khiến trạng thái mới bị ghi đè. Đây là bất định về **tính đúng đắn**, có hậu quả trực tiếp tới người học.
+**Question 1:** A only proves sequential writes; concurrent or late-arriving updates can overwrite newer state. This is a **correctness** uncertainty with direct impact on learners.
 
-**Câu 2:**
+**Question 2:**
 
-> “Với hai yêu cầu cùng expectedVersion trên cơ sở dữ liệu mục tiêu, thao tác cập nhật nguyên tử theo version có bảo đảm chỉ một yêu cầu thành công và yêu cầu còn lại báo conflict mà không ghi đè không?”
+> "Given two requests carrying the same expectedVersion against the target database, does an atomic version-checked update guarantee strictly one succeeds while the other reports conflict without overwriting?"
 
-Giả thuyết có thể bị bác bỏ nếu hai yêu cầu cùng ghi thành công hoặc dữ liệu sai sau cạnh tranh.
+The hypothesis is disproven if both requests succeed or post-contention data is corrupted.
 
-**Câu 3:** (1) Ghi bình thường đúng version; (2) hai request cùng version, chỉ một thành công; (3) client gửi version cũ sau khi mất mạng hoặc yêu cầu không có quyền, hệ thống từ chối phù hợp và không thay đổi dữ liệu của người khác.
+**Question 3:** (1) Normal write with matching version; (2) two requests with same version, strictly one succeeds; (3) client sends stale version after offline period or unauthorized request—system rejects appropriately and leaves others' data untouched.
 
-**Câu 4:** \(6-4=2\) tuần từ đầu kế hoạch. Đây chỉ là **mốc chốt muộn nhất theo các giả định thời gian đơn giản**, không phải mốc phải đợi. Rủi ro, sự phụ thuộc, tính song song và yêu cầu dự phòng có thể khiến phải chốt sớm hơn.
+**Question 4:** \(6-4=2\) weeks from plan start. This is only the **latest decision point under simplified timing assumptions**, not a target date to wait for. Risks, dependencies, parallelism, and buffers may force deciding earlier.
 
-**Câu 5:** Thử hai màn hình/luồng thông báo khi điện thoại và laptop khác tiến độ: tự dùng vị trí server với giải thích hoặc cho người học chọn có hướng dẫn. Quan sát người dùng có hiểu lựa chọn và hậu quả không; không suy từ UI prototype rằng API đã an toàn.
+**Question 5:** Test two notification screens/flows when phone and laptop diverge: auto-applying server position with explanation vs. guided learner choice. Observe whether users grasp choices and consequences; do not infer API safety from a UI prototype.
 
-**Câu 6:** Không. Cần kiểm tra quyền tài khoản, hành vi lỗi, kiểm thử tích hợp, review, tiêu chuẩn DoD và các điều kiện vận hành. Mã thử có thể được dùng làm điểm tham khảo hoặc phát triển tiếp sau khi nâng chất lượng, nhưng **không tự là Increment**.
+**Question 6:** No. Account authorization, error handling, integration tests, reviews, DoD standards, and operational checks are required. Experimental code can serve as reference or be hardened to production quality, yet **is not automatically an Increment**.
 
-**Câu 7:** Có thể nói B **đã ngăn ghi đè im lặng trong những kịch bản và môi trường đã thử**. Chưa được khẳng định mọi trường hợp offline, tải production, quyền dữ liệu, khả năng phục hồi hoặc trải nghiệm đã đạt.
+**Question 7:** You may state B **prevented silent overwrites in the tested scenarios and environment**. You cannot claim all offline cases, production load, data permissions, recovery, or UX are verified.
 
-**Câu 8:** ADR ngắn ghi bối cảnh, A/B/C, bằng chứng, quyết định chọn thử B, hệ quả client phải xử lý conflict và điều kiện xem lại. Hai PBI ví dụ: (i) lưu/đọc tiến độ với version và bảo vệ phân quyền theo DoD; (ii) hiển thị/giải quyết trạng thái xung đột sau khi có quy tắc nghiệp vụ được xác nhận.
+**Question 8:** Short ADR recording context, A/B/C, evidence, decision to trial B, consequence that clients must handle conflicts, and review triggers. Two example PBIs: (i) save/read versioned progress with DoD authorization checks; (ii) display/resolve conflict state once business rules are confirmed.
 
-**Câu 9:** Minh bạch lý do blocked, người có quyền hỗ trợ, thời điểm kiểm tra lại và tác động tới điểm quyết định. Đừng tự ghi “spike Done” khi chưa có bằng chứng; có thể đổi phương pháp thử hoặc xem lại ưu tiên với Product Owner.
+**Question 9:** Make the blocker reason, assisting owner, next check-in, and decision-point impact transparent. Never mark a spike "Done" without evidence; switch test methods or revisit priorities with the Product Owner.
 
-**Câu 10:** Trình bày **câu hỏi, kết quả thử, giới hạn, phương án đề xuất và quyết định cần nhận**. Nếu mới có báo cáo khảo sát hoặc prototype nội bộ, nói rõ **chưa phải Increment có thể dùng và đạt DoD**. Nếu có phần Increment thật, trình bày riêng phần đó.
+**Question 10:** Present **questions, test findings, limits, proposed option, and decisions needed**. If only a report or internal prototype exists, state clearly it is **not yet a usable DoD Increment**. Present any real Increment separately.
 
-### Bài tập mở rộng: tự thiết kế spike cho lựa chọn công nghệ
+### Extended Exercise: Design Your Own Spike for a Technology Choice
 
-Đề bài: Hệ thống muốn gửi thông báo khi người học hoàn tất một bài kiểm tra. Nhóm chưa biết nên dùng hàng đợi sự kiện hay gọi dịch vụ đồng bộ.
+Prompt: The system wants to send notifications when learners finish a quiz. The team does not know whether to use an event queue or synchronous service calls.
 
-Hãy viết Spike Charter không quá một trang, gồm:
+Write a one-page Spike Charter covering:
 
-1. Quyết định cần hỗ trợ, yêu cầu độ tin cậy và điều kiện không được mất thông báo.
-2. Hai phương án cần so sánh; chi phí/vận hành có thể khác nhau thế nào.
-3. Ít nhất hai kịch bản lỗi như timeout, yêu cầu lặp hoặc dịch vụ đích không sẵn.
-4. Môi trường và dữ liệu an toàn để thử, cùng cách đo.
-5. Timebox và điểm buộc phải chốt.
-6. Tiêu chí chọn, loại hoặc khảo sát tiếp và dạng báo cáo kết quả.
+1. Decision supported, reliability needs, and zero-lost-notification conditions.
+2. Two options compared; how operational/cost profiles differ.
+3. At least two failure scenarios like timeouts, duplicate requests, or unavailable target service.
+4. Safe environment and test data, plus measurement methods.
+5. Timebox and hard decision point.
+6. Criteria to pick, drop, or investigate further, and report format.
 
-**Một hướng tham khảo:** Nếu hệ thống có yêu cầu không được mất thông báo nhưng dịch vụ đích thường gián đoạn, kiểm thử queue/retry có thể rất quan trọng. Tuy vậy, “dùng queue” **không tự bảo đảm đúng một lần**; có thể cần idempotency, giám sát và cơ chế xử lý lặp ở bên nhận. Không nên chọn công nghệ chỉ dựa trên tên gọi mà không kiểm chứng yêu cầu và cơ chế thực tế.
+**Reference direction:** If the system must not lose notifications while the target service often drops, testing queue/retry mechanics is vital. Still, "using a queue" **does not automatically guarantee exactly-once delivery**; idempotency, monitoring, and duplicate handling at the receiver may be required. Never choose a technology by name alone without verifying requirements and actual mechanics.
 
-## 22. Checklist thực hành trước, trong và sau spike
+## 22. Practical Checklist Before, During, and After a Spike
 
-### Trước khi bắt đầu
+### Before Starting
 
-1. **Vấn đề:** Có quyết định cụ thể cần hỗ trợ hay chỉ là mong muốn nghiên cứu chung chung?
-2. **Bất định:** Điều chưa biết nào có thể làm nhóm chọn khác?
-3. **Giá trị:** Kết quả khảo sát giúp ích gì cho người dùng, Product Goal hoặc Sprint Goal?
-4. **Mức rủi ro:** Sai lầm có tác động lớn hay khó đảo ngược không?
-5. **Phương án:** Có lựa chọn đơn giản hơn cần kiểm tra trước không?
-6. **Giả thuyết:** Có kết quả nào có thể bác bỏ giả thuyết?
-7. **Phương pháp:** Spike, prototype, PoC hay lát cắt thật trả lời đúng câu hỏi nhất?
-8. **Guardrails:** Có yêu cầu an toàn, quyền dữ liệu và phê duyệt bắt buộc nào?
-9. **Timebox:** Đã có giới hạn công sức và mốc xem lại?
-10. **Điểm quyết định:** Đến khi nào nhóm không còn khả năng chờ thêm?
+1. **Problem:** Is there a concrete decision to inform, or just vague curiosity?
+2. **Uncertainty:** Which unknown could change the team's choice?
+3. **Value:** How do findings help users, the Product Goal, or the Sprint Goal?
+4. **Risk level:** Are mistakes high-impact or hard to reverse?
+5. **Options:** Is there a simpler option worth checking first?
+6. **Hypothesis:** Could specific results falsify the hypothesis?
+7. **Method:** Does a spike, prototype, PoC, or real slice best answer the question?
+8. **Guardrails:** What safety, data-rights, and mandatory approval rules apply?
+9. **Timebox:** Are effort limits and review points set?
+10. **Decision point:** When can the team no longer afford to wait?
 
-### Trong khi thử
+### During Experimentation
 
-11. **Môi trường:** Cấu hình và revision có được ghi đủ để lặp lại?
-12. **Dữ liệu:** Test data có hợp lệ và không làm lộ thông tin thật?
-13. **Kịch bản:** Có kiểm tra tình huống rủi ro, không chỉ happy path?
-14. **Phép đo:** Có ghi đơn vị, số lượt, điều kiện và giới hạn thống kê?
-15. **Phụ thuộc:** Nếu blocked, có người xử lý, bước tiếp theo và tác động mốc chốt?
-16. **Phạm vi:** Có tránh mở rộng prototype ngoài câu hỏi ban đầu?
-17. **Trách nhiệm:** Có phân biệt quyết định kỹ thuật với quyết định nghiệp vụ/tuân thủ?
+11. **Environment:** Are configurations and revisions recorded for reproducibility?
+12. **Data:** Is test data valid and free of exposed personal information?
+13. **Scenarios:** Are risky cases tested, not only happy paths?
+14. **Measurements:** Are units, run counts, conditions, and statistical limits noted?
+15. **Dependencies:** If blocked, is there an owner, next action, and decision-point impact?
+16. **Scope:** Are we avoiding expanding the prototype beyond the original question?
+17. **Authority:** Are technical decisions separated from business/compliance decisions?
 
-### Sau khi thử
+### After Experimentation
 
-18. **Kết luận:** Đã trả lời được câu hỏi hay phải báo “chưa đủ bằng chứng”?
-19. **Giới hạn:** Có nêu chính xác điều gì chưa chứng minh?
-20. **So sánh:** Có loại/giữ phương án vì bằng chứng và rủi ro, không vì sở thích?
-21. **Lưu tri thức:** Test, kết quả, ADR và quyết định có được ghi vừa đủ?
-22. **Mã thử:** Có quyết định bỏ đi hoặc nâng cấp chất lượng trước khi dùng tiếp?
-23. **Backlog:** Có PBI/lát cắt giá trị và công việc giảm rủi ro tiếp theo?
-24. **DoD:** Không nhầm prototype thành Increment đã hoàn tất?
-25. **Phản hồi:** Có kế hoạch quan sát người dùng và vận hành sau khi giao thật?
-26. **Cải tiến:** Nhóm có học được cách thiết kế spike ngắn và đúng câu hỏi hơn?
+18. **Conclusion:** Was the question answered, or must we report "insufficient evidence"?
+19. **Limits:** Is it stated accurately what remains unproven?
+20. **Comparison:** Were options kept/dropped based on evidence and risk rather than preference?
+21. **Knowledge capture:** Are tests, findings, ADRs, and decisions recorded sufficiently?
+22. **Experimental code:** Was a clear decision made to discard it or raise its quality before reuse?
+23. **Backlog:** Are follow-up value PBIs/slices and risk-reduction tasks created?
+24. **DoD:** Are prototypes not confused with completed Increments?
+25. **Feedback:** Is there a plan to observe users and operations after real delivery?
+26. **Improvement:** Did the team learn how to run shorter, sharper spikes?
 
-## 23. Tổng kết: khảo sát để quyết định, không khảo sát để trì hoãn
+## 23. Summary: Investigate to Decide, Not to Procrastinate
 
-Spike và prototype giúp nhóm Agile thiết kế tiến hóa khi chưa có đủ thông tin, nhưng mỗi công cụ phục vụ một loại câu hỏi:
+Spikes and prototypes help Agile teams do evolutionary design when information is incomplete, yet each tool serves a distinct type of question:
 
-| Nếu câu hỏi là… | Cách tiếp cận nên cân nhắc | Kết quả cần có |
+| If the question is… | Approach to consider | Required output |
 | --- | --- | --- |
-| “Công nghệ có giải quyết được rủi ro quan trọng không?” | **Spike/PoC kỹ thuật có giới hạn** | Bằng chứng, rủi ro còn lại, quyết định |
-| “Người dùng có hiểu và sử dụng được cách tương tác này không?” | **Prototype trải nghiệm** | Quan sát, tín hiệu, điều cần điều chỉnh |
-| “Các thành phần có kết nối được xuyên hệ thống không?” | **Walking skeleton** | Rủi ro tích hợp được phát hiện sớm |
-| “Người dùng có nhận được giá trị đủ để kiểm tra giả định sản phẩm không?” | **MVP/lát cắt sử dụng thật phù hợp** | Sản phẩm đủ chất lượng và phản hồi thực tế |
-| “Làm thế nào tiếp tục thay đổi an toàn sau khi chốt?” | **TDD, CI, refactoring, DoD, observability** | Increment đáng tin cậy, chi phí thay đổi có thể kiểm soát |
+| "Can the technology mitigate a key risk?" | **Bounded technical spike/PoC** | Evidence, remaining risks, decision |
+| "Do users understand and use this interaction?" | **Experience prototype** | Observations, signals, adjustments needed |
+| "Can components connect end-to-end across the system?" | **Walking skeleton** | Integration risks surfaced early |
+| "Do users get enough value to test product assumptions?" | **Appropriate MVP/real usage slice** | Quality-compliant product and real feedback |
+| "How do we keep changing safely after deciding?" | **TDD, CI, refactoring, DoD, observability** | Reliable Increments, controllable cost of change |
 
-**Ghi nhớ:** **Spike bắt đầu bằng một quyết định chưa chắc chắn**, **prototype bắt đầu bằng một giả thuyết cần kiểm chứng**, và cả hai phải kết thúc bằng **bằng chứng, giới hạn cùng bước hành động rõ ràng**. Timebox giúp kiểm soát chi phí, không biến một kết quả chưa đủ thành sự thật. Mã thử nghiệm không tự đáp ứng Definition of Done. Khi kết hợp các khảo sát có mục đích với user story, Product Backlog, Scrum, Kanban và các thực hành kỹ thuật XP, nhóm có thể **học nhanh, chọn thiết kế có trách nhiệm, giao phần tăng dần an toàn và tiếp tục tiến hóa theo phản hồi thực tế**.
+**Remember:** **A spike starts with an uncertain decision**, **a prototype starts with a hypothesis to test**, and both must end with **evidence, limits, and clear next actions**. Timeboxes control cost—they never turn insufficient evidence into truth. Experimental code does not automatically satisfy the Definition of Done. Combining purposeful investigations with user stories, the Product Backlog, Scrum, Kanban, and XP engineering practices lets teams **learn quickly, make responsible design choices, ship safe Increments, and keep evolving with real feedback**.

@@ -1,90 +1,90 @@
-# Các vùng mã, dữ liệu, BSS, heap và stack trong ảnh tiến trình
+# Code, Data, BSS, Heap, and Stack Regions in a Process Image
 
-Khi một chương trình được chạy, hệ điều hành tạo một **tiến trình** và thiết lập không gian địa chỉ ảo để chương trình có thể thực thi. Trong không gian đó, mã máy, biến toàn cục, dữ liệu chưa khởi tạo, vùng cấp phát động và ngăn xếp lời gọi hàm có những vai trò khác nhau. Các vùng thường được gọi là **text/code, data, BSS, heap và stack**.
+When a program is run, the operating system creates a **process** and sets up a virtual address space so the program can execute. Within that space, machine code, global variables, uninitialized data, dynamically allocated memory, and the function call stack play distinct roles. These regions are commonly called **text/code, data, BSS, heap, and stack**.
 
-Hiểu cách tổ chức này giúp giải thích nhiều hiện tượng trong lập trình hệ thống: vì sao biến toàn cục tồn tại suốt vòng đời tiến trình, vì sao biến cục bộ thường biến mất khi hàm trả về, vì sao malloc cần free, vì sao stack overflow xảy ra, và vì sao hai tiến trình chạy cùng một chương trình vẫn có địa chỉ ảo riêng.
+Understanding this layout explains many phenomena in systems programming: why global variables persist for the lifetime of a process, why local variables typically disappear when a function returns, why `malloc` requires `free`, why stack overflow happens, and why two processes running the same program still have separate virtual addresses.
 
-Bài này thuộc chương **Biên dịch và thực thi** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ nối các giai đoạn compiler, linker và loader với ảnh tiến trình; phân biệt ELF section với memory segment; xác định vùng mã, dữ liệu, BSS, heap, stack và memory mapping; rồi quan sát chúng bằng các công cụ Linux.
+This article belongs to the **Compilation and Execution** chapter of the computer science system foundations track. Learners will connect the compiler, linker, and loader stages to the process image; distinguish ELF sections from memory segments; identify code, data, BSS, heap, stack, and memory mappings; and inspect them using Linux tools.
 
-## 1. Ảnh tiến trình là gì?
+## 1. What Is a Process Image?
 
-**Ảnh tiến trình (process image)** là cách gọi khái quát cho nội dung và các ánh xạ bộ nhớ mà một tiến trình dùng khi chạy. Nó thường gồm:
+A **process image** is a general term for the contents and memory mappings a process uses while running. It typically includes:
 
-- Mã thực thi của chương trình.
-- Dữ liệu toàn cục và dữ liệu static.
-- Vùng heap cho cấp phát động.
-- Stack của từng luồng.
-- Các thư viện dùng chung được ánh xạ vào không gian địa chỉ.
-- Các vùng ánh xạ khác như file mapping, anonymous mapping và vDSO.
+- Executable machine code of the program.
+- Global and static data.
+- The heap region for dynamic allocation.
+- Each thread's stack.
+- Shared libraries mapped into the address space.
+- Other mapped regions such as file mappings, anonymous mappings, and vDSO.
 
-Mỗi tiến trình có không gian địa chỉ ảo riêng. Một địa chỉ ảo trong tiến trình A không mặc nhiên trỏ tới cùng dữ liệu vật lý với địa chỉ có cùng giá trị trong tiến trình B. Bộ quản lý bộ nhớ và bảng trang của CPU/hệ điều hành ánh xạ địa chỉ ảo sang trang vật lý hoặc trạng thái backing phù hợp.
+Each process has its own virtual address space. A virtual address in process A does not inherently point to the same physical data as an address with the same numeric value in process B. The CPU's memory management unit and the OS page tables map virtual addresses to physical pages or appropriate backing storage.
 
 ~~~mermaid
 flowchart TB
-    PROC["Tiến trình"] --> VM["Không gian địa chỉ ảo"]
-    VM --> CODE["Vùng mã / text"]
-    VM --> RODATA["Dữ liệu chỉ đọc / rodata"]
-    VM --> DATA["Data và BSS"]
+    PROC["Process"] --> VM["Virtual address space"]
+    VM --> CODE["Code / text region"]
+    VM --> RODATA["Read-only data / rodata"]
+    VM --> DATA["Data and BSS"]
     VM --> HEAP["Heap"]
-    VM --> MAP["Memory mappings và thư viện"]
-    VM --> STACK["Stack của luồng"]
-    VM --> KERNEL["Vùng kernel: không gian được bảo vệ"]
+    VM --> MAP["Memory mappings and libraries"]
+    VM --> STACK["Thread stacks"]
+    VM --> KERNEL["Kernel region: protected space"]
 ~~~
 
-Sơ đồ chỉ mô tả các loại vùng logic. Vị trí và thứ tự địa chỉ thực tế phụ thuộc kiến trúc, hệ điều hành, ABI, linker, loader, ASLR và cách chương trình cấp phát bộ nhớ.
+The diagram only illustrates logical region categories. Actual positions and address ordering depend on architecture, operating system, ABI, linker, loader, ASLR, and how the program allocates memory.
 
-## 2. Từ mã nguồn tới ảnh tiến trình
+## 2. From Source Code to Process Image
 
-Để hiểu các vùng bộ nhớ, cần nhìn lại đường đi của chương trình:
+To understand the memory regions, look back at the path of a program:
 
-1. **Compiler** dịch mã nguồn thành mã máy và các section trong object file.
-2. **Assembler** tạo object file, thường ở định dạng ELF trên Linux.
-3. **Linker** kết hợp object file, thư viện và thông tin relocation để tạo executable hoặc shared library.
-4. **Loader** của hệ điều hành đọc executable, ánh xạ các segment cần thiết, chuẩn bị stack ban đầu và chuyển điều khiển tới entry point.
-5. Runtime của chương trình có thể tiếp tục khởi tạo thư viện, biến static và gọi hàm main.
+1. The **Compiler** translates source code into machine code and sections in an object file.
+2. The **Assembler** produces an object file, typically in ELF format on Linux.
+3. The **Linker** combines object files, libraries, and relocation information to produce an executable or shared library.
+4. The OS **Loader** reads the executable, maps required segments, prepares the initial stack, and transfers control to the entry point.
+5. The program's runtime may further initialize libraries, static variables, and call `main`.
 
 ~~~mermaid
 flowchart LR
-    SRC["Mã nguồn C"] --> COMP["Compiler"]
+    SRC["C source code"] --> COMP["Compiler"]
     COMP --> OBJ["Object file: ELF sections"]
     OBJ --> LINK["Linker"]
     LINK --> EXE["Executable: ELF segments"]
     EXE --> LOAD["Kernel loader / dynamic linker"]
-    LOAD --> IMAGE["Ảnh tiến trình trong virtual address space"]
-    IMAGE --> RUN["Thực thi"]
+    LOAD --> IMAGE["Process image in virtual address space"]
+    IMAGE --> RUN["Execution"]
 ~~~
 
-Các vùng text, data và BSS có liên hệ với cách compiler/linker tổ chức executable. Heap và stack chủ yếu được thiết lập hoặc mở rộng trong lúc chương trình chạy.
+The text, data, and BSS regions relate directly to how the compiler and linker organize the executable. The heap and stack are primarily set up or expanded at runtime.
 
-## 3. Không gian địa chỉ ảo và quyền truy cập trang
+## 3. Virtual Address Space and Page Access Permissions
 
-CPU phát sinh địa chỉ ảo khi thực thi lệnh load, store hoặc fetch instruction. MMU và bảng trang dịch địa chỉ đó sang địa chỉ vật lý, đồng thời kiểm tra quyền truy cập như đọc, ghi và thực thi.
+The CPU generates virtual addresses when executing load, store, or instruction-fetch instructions. The MMU and page tables translate those addresses to physical addresses while checking access permissions such as read, write, and execute.
 
-Các mapping thường có quyền:
+Mappings typically carry permissions:
 
-- **R (read):** cho phép đọc.
-- **W (write):** cho phép ghi.
-- **X (execute):** cho phép lấy lệnh để thực thi.
+- **R (read):** reading is allowed.
+- **W (write):** writing is allowed.
+- **X (execute):** instruction fetch for execution is allowed.
 
-Ví dụ thường gặp:
+Common examples:
 
-| Vùng | Quyền thường gặp | Lý do |
+| Region | Typical Permissions | Reason |
 |---|---|---|
-| Text / code | R-X | Đọc lệnh và thực thi; thường không cho ghi |
-| Rodata | R-- | Hằng và literal chỉ đọc |
-| Data / BSS | RW- | Biến toàn cục/static có thể thay đổi |
-| Heap | RW- | Đối tượng cấp phát động |
-| Stack | RW- | Frame và dữ liệu tự động của luồng |
+| Text / code | R-X | Read and execute instructions; typically not writable |
+| Rodata | R-- | Read-only constants and literals |
+| Data / BSS | RW- | Mutable global/static variables |
+| Heap | RW- | Dynamically allocated objects |
+| Stack | RW- | Call frames and automatic thread-local data |
 
-Quyền cụ thể phụ thuộc executable, linker script, loader và cơ chế bảo vệ. Hệ thống hiện đại thường áp dụng nguyên tắc W^X: một trang không nên đồng thời writable và executable nếu không có lý do đặc biệt. Điều này giảm khả năng dữ liệu bị sửa rồi thực thi như mã.
+Exact permissions depend on the executable, linker script, loader, and protection mechanisms. Modern systems typically enforce the W^X principle: a page should not be simultaneously writable and executable without a specific reason. This reduces the risk of data being modified and then executed as code.
 
-Không gian địa chỉ ảo thường được chia thành nhiều vùng mapping, không nhất thiết là một dải liên tục có ranh giới cố định. Các vùng có thể có khoảng trống chưa ánh xạ giữa chúng.
+The virtual address space is typically divided into multiple mapped regions rather than a single contiguous range with fixed boundaries. Unmapped gaps can exist between regions.
 
-## 4. Vùng mã — text segment
+## 4. Code Region — Text Segment
 
-**Text segment** (thường liên quan section .text) chứa mã máy có thể thực thi của chương trình: lệnh được compiler tạo ra cho các hàm, nhánh, vòng lặp và thao tác tính toán.
+The **text segment** (typically associated with the `.text` section) contains the program's executable machine code: instructions generated by the compiler for functions, branches, loops, and arithmetic operations.
 
-Ví dụ mã nguồn:
+Source code example:
 
 ~~~c
 int add(int a, int b) {
@@ -92,41 +92,41 @@ int add(int a, int b) {
 }
 ~~~
 
-Compiler tạo các instruction tương ứng. Linker đặt mã vào section .text của executable hoặc shared library. Loader ánh xạ các phần mã cần thiết vào không gian địa chỉ tiến trình với quyền đọc và thực thi.
+The compiler generates the corresponding instructions. The linker places the code in the `.text` section of the executable or shared library. The loader maps the needed code regions into the process's address space with read and execute permissions.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Chứa instruction, không phải nơi lưu các biến cục bộ thông thường.
-- Có thể được nhiều tiến trình cùng chạy một executable chia sẻ các trang vật lý ở chế độ đọc/thực thi.
-- Thường không cho ghi để bảo vệ mã khỏi bị sửa ngoài ý muốn.
-- Có thể nằm trong nhiều mapping khác nhau khi chương trình dùng shared library hoặc module được nạp động.
+- Holds instructions, not ordinary local variables.
+- Physical pages can be shared in read/execute mode among multiple processes running the same executable.
+- Typically non-writable to protect code from accidental modification.
+- Can span multiple mappings when the program uses shared libraries or dynamically loaded modules.
 
-Mã máy không nhất thiết được nạp toàn bộ vào RAM ngay khi tiến trình bắt đầu. Hệ điều hành có thể dùng demand paging: trang chỉ được đưa vào bộ nhớ vật lý khi chương trình truy cập.
+Machine code does not have to be read entirely into RAM when the process starts. The operating system can use demand paging: pages are brought into physical memory only when accessed by the program.
 
-## 5. Vùng dữ liệu chỉ đọc — rodata
+## 5. Read-Only Data Region — `.rodata`
 
-Section .rodata thường chứa dữ liệu hằng chỉ đọc, chẳng hạn:
+The `.rodata` section typically holds read-only constant data, such as:
 
-- String literal.
-- Mảng hằng hoặc bảng tra cứu không cần sửa.
-- Một số hằng được compiler/linker đặt vào vùng read-only.
+- String literals.
+- Constant arrays or lookup tables that do not need modification.
+- Certain constants placed into read-only storage by the compiler/linker.
 
-Ví dụ:
+Example:
 
 ~~~c
 const char greeting[] = "Hello";
 const int lookup_table[] = {2, 3, 5, 7, 11};
 ~~~
 
-Trên một ELF build thông thường, các đối tượng này có thể được đặt trong .rodata và ánh xạ với quyền chỉ đọc. Tuy nhiên, vị trí section cụ thể phụ thuộc compiler, linker và relocation; từ khóa const trong C thể hiện giới hạn sửa đổi qua biểu thức truy cập tương ứng, không phải lời hứa phổ quát rằng mọi đối tượng const luôn nằm trong một section vật lý riêng.
+In a typical ELF build, these objects may be placed in `.rodata` and mapped read-only. However, exact section placement depends on the compiler, linker, and relocations; C's `const` keyword expresses a restriction on modification through the corresponding access expression, not a universal guarantee that every `const` object always resides in a separate physical read-only section.
 
-String literal trong C có thời gian lưu trữ tĩnh; sửa nội dung string literal gây hành vi không xác định. Vì vậy, nên dùng const char * khi chỉ cần đọc chuỗi.
+String literals in C have static storage duration; modifying the contents of a string literal causes undefined behavior. Therefore, use `const char *` when you only need to read a string.
 
-## 6. Vùng dữ liệu đã khởi tạo — .data
+## 6. Initialized Data Region — `.data`
 
-**.data** thường chứa các biến toàn cục hoặc static có giá trị khởi tạo khác 0 hoặc có dữ liệu khởi tạo cần được lưu trong executable.
+**.data** typically holds global or static variables with non-zero initializers or initialized data that must be stored in the executable.
 
-Ví dụ:
+Example:
 
 ~~~c
 int global_count = 12;
@@ -138,15 +138,15 @@ void update(void) {
 }
 ~~~
 
-global_count và retry_limit có thời gian lưu trữ tĩnh. Biến calls là biến local static: phạm vi tên chỉ ở trong hàm update, nhưng thời gian tồn tại kéo dài suốt vòng đời chương trình. Các biến này thường được đặt trong vùng dữ liệu đã khởi tạo.
+`global_count` and `retry_limit` have static storage duration. The variable `calls` is a static local variable: its name scope is inside `update`, yet its lifetime spans the entire program run. These variables are typically placed in the initialized data region.
 
-Khi loader ánh xạ executable, nội dung khởi tạo của .data được lấy từ file image vào mapping tương ứng. Sau đó các lần ghi của chương trình thay đổi bản dữ liệu riêng trong không gian tiến trình theo cơ chế memory management.
+When the loader maps the executable, the initial contents of `.data` are loaded from the file image into the corresponding mapping. Subsequent writes by the program modify the process's private data copy under memory management rules.
 
-## 7. Vùng dữ liệu chưa khởi tạo — .bss
+## 7. Uninitialized Data Region — `.bss`
 
-**.bss** thường chứa biến toàn cục hoặc static không có initializer tường minh, hoặc được khởi tạo bằng 0 theo quy tắc của ngôn ngữ và được linker gom vào vùng zero-initialized.
+**.bss** typically holds global or static variables without explicit initializers, or initialized to zero per language rules and grouped by the linker into a zero-initialized region.
 
-Ví dụ:
+Example:
 
 ~~~c
 int request_total;
@@ -158,40 +158,40 @@ void record(void) {
 }
 ~~~
 
-Các biến có static storage duration được khởi tạo về 0 nếu không có initializer. Trên ELF, .bss thường có loại section SHT_NOBITS: nó chiếm dung lượng trong ảnh bộ nhớ khi chạy nhưng không cần lưu toàn bộ các byte zero trong file executable.
+Variables with static storage duration are zero-initialized if they lack an initializer. On ELF, `.bss` typically has section type `SHT_NOBITS`: it occupies space in the runtime memory image without storing all those zero bytes inside the executable file.
 
-Khi loader tạo mapping, phần BSS được bảo đảm có giá trị ban đầu bằng 0. Trong ELF program header, điều này thường thể hiện qua việc kích thước bộ nhớ của một PT_LOAD segment lớn hơn kích thước dữ liệu lấy từ file:
+When the loader creates the mapping, the BSS portion is guaranteed to start with zero values. In ELF program headers, this is typically expressed by a `PT_LOAD` segment having a memory size larger than its file data size:
 
 \[
 p\_memsz > p\_filesz.
 \]
 
-Phần chênh lệch được zero-fill. Cách biểu diễn cụ thể phụ thuộc linker và loader, nhưng ý tưởng chung là tránh phải lưu hàng megabyte số 0 trong executable.
+The difference is zero-filled. Exact representation depends on the linker and loader, but the shared idea is to avoid storing megabytes of zeros in the executable file.
 
 ~~~mermaid
 flowchart LR
-    FILE["Executable trên đĩa"] --> LOAD["PT_LOAD mapping"]
-    LOAD --> INIT["Bytes có trong file: .data"]
-    LOAD --> ZERO["Phần memory-only: zero-fill cho .bss"]
-    INIT --> RAM["Ảnh dữ liệu lúc chạy"]
+    FILE["Executable on disk"] --> LOAD["PT_LOAD mapping"]
+    LOAD --> INIT["File-backed bytes: .data"]
+    LOAD --> ZERO["Memory-only portion: zero-fill for .bss"]
+    INIT --> RAM["Runtime data image"]
     ZERO --> RAM
 ~~~
 
-Phân biệt quan trọng:
+Key distinction:
 
-- .data: có nội dung khởi tạo cần được nạp từ file.
-- .bss: cần bộ nhớ lúc chạy nhưng thường không cần lưu các byte zero tương ứng trong file.
+- `.data`: contains initialized contents that must be loaded from the file.
+- `.bss`: requires memory at runtime, yet typically does not need to store the corresponding zero bytes in the file.
 
-## 8. Heap — vùng cấp phát động
+## 8. Heap — Dynamic Allocation Region
 
-**Heap** là vùng bộ nhớ mà chương trình sử dụng để tạo các đối tượng có thời gian sống được quản lý động. Trong C, các API thường gặp:
+The **heap** is the memory region a program uses to create objects with dynamically managed lifetimes. In C, common APIs are:
 
-- malloc(size): yêu cầu cấp phát một vùng có ít nhất size byte.
-- calloc(count, size): cấp phát cho mảng và khởi tạo các byte về 0.
-- realloc(ptr, size): thay đổi kích thước vùng đã cấp phát; vùng mới có thể nằm ở địa chỉ khác.
-- free(ptr): trả vùng đã cấp phát về allocator.
+- `malloc(size)`: requests an allocation of at least `size` bytes.
+- `calloc(count, size)`: allocates an array and zero-initializes its bytes.
+- `realloc(ptr, size)`: resizes an allocated region; the new region may reside at a different address.
+- `free(ptr)`: returns an allocated region to the allocator.
 
-Ví dụ:
+Example:
 
 ~~~c
 #include <stdlib.h>
@@ -208,34 +208,34 @@ int main(void) {
 }
 ~~~
 
-Địa chỉ trả về từ malloc có thể được dùng sau khi hàm cấp phát kết thúc, miễn là vùng nhớ chưa được free hoặc realloc theo cách làm mất hiệu lực con trỏ cũ. Heap phù hợp với dữ liệu cần sống lâu hơn một stack frame, có kích thước chỉ biết khi chạy hoặc cần chia sẻ giữa nhiều hàm theo quyền sở hữu rõ ràng.
+An address returned by `malloc` remains usable after the allocating function returns, as long as the memory has not been freed or invalidated by `realloc`. The heap is suitable for data that must outlive a stack frame, whose size is known only at runtime, or that needs to be shared across functions with clear ownership.
 
-### Heap có luôn là một vùng liên tục?
+### Is the Heap Always a Single Contiguous Region?
 
-Trong mô hình đơn giản, heap thường được minh họa là vùng mở rộng từ vùng dữ liệu về phía địa chỉ cao hơn. Trên Linux, allocator có thể dùng brk/sbrk để mở rộng data segment, đồng thời dùng mmap cho các vùng cấp phát riêng, đặc biệt với allocation lớn hoặc trong nhiều arena.
+In simplified diagrams, the heap is often drawn as a region growing upward from the data segment toward higher addresses. On Linux, an allocator may use `brk`/`sbrk` to extend the data segment while also using `mmap` for separate regions, especially for large allocations or across multiple arenas.
 
-Do đó, không nên giả định mọi malloc đều lấy một đoạn liên tục từ một heap duy nhất. Heap allocator quản lý các block và metadata; một số vùng có thể được trả lại kernel, một số giữ lại để tái sử dụng.
+Therefore, do not assume every `malloc` draws a contiguous slice from a single heap. The heap allocator manages blocks and metadata; some regions may be returned to the kernel while others are retained for reuse.
 
-### Các lỗi thường gặp với heap
+### Common Heap Errors
 
-- **Memory leak:** mất mọi tham chiếu tới vùng đã cấp phát mà không free.
-- **Use-after-free:** truy cập vùng nhớ sau khi đã free.
-- **Double free:** giải phóng cùng vùng nhiều lần.
-- **Buffer overflow:** ghi vượt giới hạn vùng cấp phát.
-- **Heap fragmentation:** bộ nhớ trống bị chia thành nhiều mảnh khó ghép thành block lớn.
+- **Memory leak:** losing all references to allocated memory without freeing it.
+- **Use-after-free:** accessing memory after it has been freed.
+- **Double free:** freeing the same region multiple times.
+- **Buffer overflow:** writing past the bounds of an allocated block.
+- **Heap fragmentation:** free memory split into small pieces hard to coalesce into large blocks.
 
-Quyền sở hữu vùng heap phải rõ: thành phần nào cấp phát, thành phần nào giải phóng, và con trỏ còn hợp lệ trong bao lâu.
+Heap ownership must be explicit: which component allocates, which component frees, and how long pointers remain valid.
 
-## 9. Stack — vùng lưu trữ tự động và lời gọi hàm
+## 9. Stack — Automatic Storage and Function Calls
 
-**Stack** thường được dùng để lưu trạng thái của lời gọi hàm. Mỗi lần hàm được gọi, compiler có thể tạo một **stack frame** chứa một phần các thông tin như:
+The **stack** is typically used to store function call state. Each time a function is called, the compiler may create a **stack frame** containing items such as:
 
-- Địa chỉ quay về sau khi hàm kết thúc.
-- Một số thanh ghi cần lưu/khôi phục theo calling convention.
-- Tham số hoặc biến cục bộ cần nằm trên stack.
-- Vùng tạm hoặc spill slot khi không đủ thanh ghi.
+- Return address to resume after the function finishes.
+- Registers saved/restored per the calling convention.
+- Parameters or local variables that must reside on the stack.
+- Temporary storage or spill slots when registers are insufficient.
 
-Ví dụ:
+Example:
 
 ~~~c
 int sum(int a, int b) {
@@ -244,13 +244,13 @@ int sum(int a, int b) {
 }
 ~~~
 
-Khi sum được gọi, một frame có thể được thiết lập theo ABI của kiến trúc. Khi hàm trả về, stack pointer được điều chỉnh để thu hồi frame. Không phải mọi biến cục bộ đều chắc chắn nằm trên stack: compiler có thể giữ biến trong thanh ghi, loại bỏ biến không cần thiết hoặc tối ưu hóa toàn bộ frame.
+When `sum` is called, a frame can be established according to the architecture's ABI. When the function returns, the stack pointer is adjusted to reclaim the frame. Not every local variable necessarily lives on the stack: the compiler can keep variables in registers, eliminate unused variables, or optimize away the entire frame.
 
-Trong nhiều kiến trúc phổ biến, stack phát triển về địa chỉ thấp hơn khi thêm frame, nhưng hướng phát triển là đặc điểm ABI/kiến trúc, không phải quy tắc bắt buộc của mọi hệ thống.
+On many common architectures, the stack grows toward lower addresses when frames are pushed, though growth direction is an ABI/architectural property rather than a mandatory rule across all systems.
 
-## 10. Stack frame và đệ quy
+## 10. Stack Frames and Recursion
 
-Mỗi lần gọi hàm đệ quy tạo một lần thực thi mới với trạng thái riêng. Ví dụ:
+Each recursive call creates a new invocation with its own state. Example:
 
 ~~~c
 int factorial(int n) {
@@ -261,7 +261,7 @@ int factorial(int n) {
 }
 ~~~
 
-factorial(4) tạo chuỗi lời gọi factorial(4), factorial(3), factorial(2), factorial(1). Các frame phải giữ những thông tin cần thiết để khi lời gọi sâu nhất trả về, chương trình tiếp tục tính các lời gọi trước.
+`factorial(4)` creates the call chain `factorial(4)`, `factorial(3)`, `factorial(2)`, `factorial(1)`. Frames must retain the necessary state so that as the deepest call returns, the program can continue computing the outer calls.
 
 ~~~mermaid
 flowchart TB
@@ -274,20 +274,20 @@ flowchart TB
     R3 --> R4["4 * 6 = 24"]
 ~~~
 
-Nếu đệ quy quá sâu hoặc frame quá lớn, stack có thể vượt giới hạn mapping/stack limit và gây stack overflow hoặc lỗi truy cập bộ nhớ. Độ sâu tối đa phụ thuộc kích thước frame, giới hạn stack, kiến trúc, compiler và runtime.
+If recursion is too deep or frames are too large, the stack can exceed its mapping/stack limit and cause a stack overflow or memory access fault. Maximum depth depends on frame size, stack limit, architecture, compiler, and runtime.
 
-## 11. Stack của từng luồng
+## 11. Per-Thread Stacks
 
-Một tiến trình đa luồng thường có:
+A multithreaded process typically has:
 
-- Một không gian địa chỉ ảo chung.
-- Các vùng code, data, BSS và heap được các luồng chia sẻ.
-- Một stack riêng cho mỗi luồng.
-- Một tập thanh ghi và trạng thái thực thi riêng cho từng luồng.
+- A shared virtual address space.
+- Code, data, BSS, and heap regions shared among threads.
+- A separate stack for each thread.
+- A separate set of registers and execution state per thread.
 
 ~~~mermaid
 flowchart TB
-    PROCESS["Một tiến trình / address space"]
+    PROCESS["Single process / address space"]
     PROCESS --> SHARED["Code + Data + BSS + Heap + shared mappings"]
     PROCESS --> T1["Thread 1"]
     PROCESS --> T2["Thread 2"]
@@ -297,44 +297,44 @@ flowchart TB
     T3 --> S3["Stack 3"]
 ~~~
 
-Các luồng có thể truy cập cùng heap và biến toàn cục. Điều này cho phép chia sẻ dữ liệu hiệu quả nhưng cũng tạo race condition nếu nhiều luồng đọc/ghi mà không đồng bộ.
+Threads can access the same heap and global variables. This enables efficient data sharing, yet creates race conditions if multiple threads read/write without synchronization.
 
-Mỗi thread cần stack riêng vì các luồng có call chain, local state và return address khác nhau. Stack của thread mới thường được runtime cấp phát và ánh xạ riêng; hệ điều hành hoặc thư viện thread có thể đặt guard page để phát hiện truy cập vượt stack.
+Each thread needs its own stack because threads have independent call chains, local state, and return addresses. A new thread's stack is typically allocated and mapped separately by the runtime; the OS or thread library may place a guard page to detect stack overflow.
 
-## 12. Stack ban đầu khi chương trình bắt đầu
+## 12. Initial Stack at Program Startup
 
-Khi kernel khởi chạy một executable, stack ban đầu của luồng chính thường chứa thông tin để runtime khởi tạo:
+When the kernel launches an executable, the main thread's initial stack typically holds information for runtime initialization:
 
-- argc: số lượng đối số dòng lệnh.
-- argv: mảng con trỏ tới chuỗi đối số.
-- envp: mảng con trỏ tới biến môi trường.
-- Auxiliary vector (auxv): các giá trị hỗ trợ runtime, chẳng hạn thông tin page size, entry point hoặc vDSO.
+- `argc`: count of command-line arguments.
+- `argv`: array of pointers to argument strings.
+- `envp`: array of pointers to environment strings.
+- Auxiliary vector (`auxv`): values supporting the runtime, such as page size, entry point, or vDSO information.
 
-Ở mức C, main thường nhận argc và argv. Biến môi trường có thể được truy cập qua environ hoặc getenv. Runtime khởi tạo các thành phần cần thiết trước khi gọi main.
+At the C level, `main` typically receives `argc` and `argv`. Environment variables can be accessed via `environ` or `getenv`. The runtime sets up necessary components before calling `main`.
 
-Không nên giả định stack ban đầu có cùng bố cục byte trên mọi ABI. Thứ tự, padding, alignment và auxiliary vector do kiến trúc cùng ABI quy định.
+Do not assume the initial stack has the same byte layout across all ABIs. Ordering, padding, alignment, and auxiliary vector entries are defined by the architecture and ABI.
 
-## 13. Biến nào nằm ở vùng nào?
+## 13. Which Variables Go Where?
 
-Bảng dưới đây mô tả vị trí thường gặp trong một chương trình C được biên dịch theo mô hình ELF phổ biến:
+The table below shows typical placement in a C program compiled under a common ELF model:
 
-| Khai báo | Thời gian lưu trữ | Vùng thường gặp | Ghi chú |
+| Declaration | Storage Duration | Typical Region | Notes |
 |---|---|---|---|
-| Hàm được biên dịch | Suốt vòng đời mapping mã | .text | Lệnh máy |
-| String literal | Static storage duration | .rodata | Không được sửa nội dung |
-| Global có initializer | Static storage duration | .data | Nội dung khởi tạo từ file |
-| Global không initializer | Static storage duration | .bss | Zero-initialized |
-| Static local có initializer | Static storage duration | .data hoặc vùng dữ liệu phù hợp | Phạm vi tên ở trong hàm |
-| Static local không initializer | Static storage duration | .bss hoặc vùng zero-initialized | Không tạo mới mỗi lần gọi |
-| Local automatic variable | Automatic storage duration | Register hoặc stack frame | Compiler có thể tối ưu |
-| Đối tượng malloc | Dynamic storage duration | Heap allocator hoặc mapping riêng | Phải quản lý lifetime |
-| Biến thread_local | Thread storage duration | TLS area (.tdata/.tbss hoặc mapping TLS) | Mỗi thread có bản riêng |
+| Compiled function | Lifetime of code mapping | `.text` | Machine instructions |
+| String literal | Static storage duration | `.rodata` | Must not be modified |
+| Initialized global | Static storage duration | `.data` | Initial content loaded from file |
+| Uninitialized global | Static storage duration | `.bss` | Zero-initialized |
+| Initialized static local | Static storage duration | `.data` or suitable data region | Name scope is inside the function |
+| Uninitialized static local | Static storage duration | `.bss` or zero-initialized region | Not recreated on each call |
+| Automatic local variable | Automatic storage duration | Register or stack frame | Compiler may optimize |
+| `malloc` object | Dynamic storage duration | Heap allocator or separate mapping | Must manage lifetime |
+| `thread_local` variable | Thread storage duration | TLS area (`.tdata`/`.tbss` or TLS mapping) | Each thread has its own copy |
 
-Không thể xác định chính xác section chỉ từ một dòng khai báo trong mọi bản build. Compiler optimization, linker, relocation, LTO, ABI và cách sử dụng biến có thể thay đổi vị trí hoặc khiến đối tượng không còn tồn tại như một vùng nhớ riêng.
+You cannot determine the exact section from a single declaration line across all builds. Compiler optimizations, linker behavior, relocations, LTO, ABI, and usage patterns can alter placement or eliminate the object as a distinct memory location.
 
-## 14. Ví dụ C quan sát địa chỉ của các vùng
+## 14. C Example Observing Region Addresses
 
-Chương trình sau khai báo biến global, static, const, biến local và đối tượng cấp phát động. Nó in địa chỉ để người học quan sát các nhóm địa chỉ trên máy đang chạy.
+The following program declares global, static, const, local, and dynamically allocated objects. It prints their addresses so learners can observe address groupings on a live machine.
 
 ~~~c
 #include <stdio.h>
@@ -387,28 +387,28 @@ int main(void) {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 gcc -Wall -Wextra -O0 -g memory_layout.c -o memory_layout
 ./memory_layout
 ~~~
 
-Kết quả địa chỉ sẽ khác nhau giữa các lần chạy và các hệ thống. ASLR có thể làm thay đổi vị trí mapping; allocator và compiler cũng ảnh hưởng vị trí. Mục tiêu là nhận diện nhóm biến và lifetime, không phải ghi nhớ một địa chỉ cụ thể.
+Printed addresses will vary across runs and systems. ASLR can randomize mapping positions; the allocator and compiler also influence addresses. The goal is to recognize variable groups and lifetimes, not memorize fixed addresses.
 
-Ở mức chuẩn C, compiler có quyền tối ưu hóa và không bắt buộc mọi biến phải có một vị trí vật lý riêng. Dùng -O0 giúp việc quan sát đơn giản hơn nhưng vẫn không biến một bố cục cụ thể thành bảo đảm của ngôn ngữ.
+At the C standard level, the compiler is allowed to optimize and is not required to give every variable a distinct physical memory location. Using `-O0` makes observation simpler, yet still does not turn a specific layout into a language guarantee.
 
-## 15. ELF section và program segment không giống nhau
+## 15. ELF Sections and Program Segments Are Not the Same
 
-Một điểm dễ nhầm là **section** và **segment** trong ELF:
+A common point of confusion is **sections** vs. **segments** in ELF:
 
-- **Section** phục vụ compiler, assembler, linker và công cụ phân tích. Ví dụ .text, .rodata, .data, .bss, .symtab và .strtab.
-- **Program segment** mô tả các vùng mà loader cần ánh xạ khi tạo tiến trình. Các PT_LOAD thường gom nhiều section vào cùng một mapping có quyền phù hợp.
+- **Sections** serve the compiler, assembler, linker, and analysis tools. Examples include `.text`, `.rodata`, `.data`, `.bss`, `.symtab`, and `.strtab`.
+- **Program segments** describe regions the loader needs to map when creating a process. `PT_LOAD` segments typically group multiple sections into a single mapping with matching permissions.
 
-Executable ELF có hai bảng quan trọng:
+An ELF executable has two important tables:
 
-- Section Header Table: mô tả section và phục vụ liên kết/kiểm tra.
-- Program Header Table: mô tả segment và cách loader tạo memory mapping.
+- Section Header Table: describes sections for linking and inspection.
+- Program Header Table: describes segments and how the loader constructs memory mappings.
 
 ~~~mermaid
 flowchart TD
@@ -428,84 +428,84 @@ flowchart TD
     BSS --> LOAD3
 ~~~
 
-Một PT_LOAD có thể chứa nhiều section. Ví dụ .data và .bss thường cùng thuộc một segment có quyền đọc/ghi, trong đó .bss chiếm phần memory-only được zero-fill. Loader dựa vào program header để tạo mapping; section header không phải bản đồ trực tiếp của các vùng runtime.
+A single `PT_LOAD` can contain multiple sections. For example, `.data` and `.bss` typically belong to one read/write segment in which `.bss` forms the zero-filled memory-only tail. The loader relies on program headers to build mappings; the section header table is not a direct map of runtime regions.
 
-## 16. Thư viện dùng chung và memory mapping
+## 16. Shared Libraries and Memory Mappings
 
-Khi chương trình liên kết động, loader có thể ánh xạ shared libraries như libc vào không gian địa chỉ. Mã thư viện thường được chia sẻ trang vật lý giữa nhiều tiến trình khi chỉ đọc/thực thi; dữ liệu có thể ghi của mỗi tiến trình được quản lý riêng nhờ cơ chế copy-on-write và mapping riêng.
+When a program is dynamically linked, the loader can map shared libraries such as `libc` into the address space. Library code typically shares physical pages across processes when read-only/executable; each process's writable data is managed privately via copy-on-write and private mappings.
 
-Các mapping khác có thể đến từ:
+Other mappings can originate from:
 
-- mmap() ánh xạ tệp vào không gian địa chỉ.
-- Anonymous mapping không gắn trực tiếp với một tệp thông thường.
-- Vùng shared memory dùng để trao đổi dữ liệu giữa các tiến trình.
-- vDSO là vùng do kernel cung cấp để một số thao tác có thể được thực hiện hiệu quả qua mã user-space được ánh xạ.
-- Thread-local storage (TLS) cho dữ liệu riêng từng luồng.
+- `mmap()` mapping a file into the address space.
+- Anonymous mappings not backed directly by an ordinary file.
+- Shared memory regions used for inter-process data exchange.
+- `vDSO`, a kernel-provided region allowing certain operations to run efficiently via mapped user-space code.
+- Thread-local storage (TLS) for per-thread data.
 
-Vì vậy, không gian địa chỉ tiến trình không chỉ có năm vùng text, data, BSS, heap và stack. Đây là mô hình nền tảng hữu ích; một tiến trình hiện đại thường có nhiều mapping khác nhau.
+Thus, a process's address space does not consist solely of the five regions text, data, BSS, heap, and stack. Those five form a helpful foundational model; a modern process typically contains many additional mappings.
 
-## 17. ASLR và địa chỉ thay đổi giữa các lần chạy
+## 17. ASLR and Varying Addresses Across Runs
 
-**Address Space Layout Randomization (ASLR)** làm ngẫu nhiên một số vị trí vùng nhớ như stack, heap, shared library và base address của executable dạng PIE. Mục tiêu là khiến kẻ tấn công khó dự đoán địa chỉ để khai thác lỗi bộ nhớ.
+**Address Space Layout Randomization (ASLR)** randomizes the locations of memory regions such as the stack, heap, shared libraries, and the base address of a PIE executable. The goal is to make it harder for attackers to predict addresses when exploiting memory bugs.
 
-Hệ quả:
+Consequences:
 
-- Địa chỉ của biến heap hoặc stack có thể thay đổi giữa các lần chạy.
-- Shared library có thể được ánh xạ ở vị trí khác.
-- Executable PIE có thể có base address khác nhau.
-- Khoảng cách giữa các vùng và vùng trống có thể thay đổi.
+- Addresses of heap or stack variables can change across runs.
+- Shared libraries can be mapped at different locations.
+- PIE executables can have different base addresses.
+- Distances and unmapped gaps between regions can vary.
 
-ASLR không thay thế memory safety. Lỗi out-of-bounds, use-after-free hoặc stack overflow vẫn có thể xảy ra; ASLR chỉ là một lớp giảm khả năng khai thác.
+ASLR does not replace memory safety. Out-of-bounds, use-after-free, or stack overflow bugs can still occur; ASLR is only one mitigation layer reducing exploitability.
 
-## 18. fork(), copy-on-write và exec()
+## 18. `fork()`, Copy-on-Write, and `exec()`
 
-Khi tiến trình gọi fork(), tiến trình con có không gian địa chỉ logic ban đầu gần như bản sao của tiến trình cha. Hệ điều hành thường dùng **copy-on-write (COW)** để tránh sao chép toàn bộ trang ngay lập tức:
+When a process calls `fork()`, the child process initially gets a logical address space nearly identical to the parent's. Operating systems typically use **copy-on-write (COW)** to avoid copying every page immediately:
 
-1. Cha và con ban đầu có thể cùng tham chiếu các trang vật lý.
-2. Các mapping được đánh dấu để phát hiện ghi.
-3. Khi một bên ghi vào trang COW, kernel tạo bản sao riêng cho bên đó.
-4. Các thay đổi sau đó không làm thay đổi trang riêng của bên còn lại.
+1. Parent and child initially reference the same physical pages.
+2. Mappings are marked to intercept writes.
+3. When either side writes to a COW page, the kernel creates a private copy for that side.
+4. Subsequent modifications do not alter the other process's private pages.
 
 ~~~mermaid
 flowchart TD
-    FORK["fork()"] --> SHARED["Cha và con cùng tham chiếu trang ban đầu"]
-    SHARED --> WRITE["Một tiến trình ghi vào trang"]
-    WRITE --> FAULT["Page fault bảo vệ COW"]
-    FAULT --> COPY["Kernel tạo bản sao trang"]
-    COPY --> PRIVATE["Tiến trình ghi có trang riêng"]
+    FORK["fork()"] --> SHARED["Parent and child share initial pages"]
+    SHARED --> WRITE["One process writes to a page"]
+    WRITE --> FAULT["COW protection page fault"]
+    FAULT --> COPY["Kernel allocates a page copy"]
+    COPY --> PRIVATE["Writing process gets a private page"]
 ~~~
 
-exec() thay thế ảnh tiến trình hiện tại bằng một chương trình mới. Các mapping của ảnh cũ được thay thế; tiến trình tiếp tục với image mới, stack mới và entry point mới. File descriptor không có cờ close-on-exec thường được giữ qua exec theo quy tắc POSIX.
+`exec()` replaces the current process image with a new program. Old image mappings are replaced; the process continues with a new image, new stack, and new entry point. File descriptors without the close-on-exec flag are normally preserved across `exec` per POSIX rules.
 
-## 19. Heap và stack: so sánh vòng đời
+## 19. Heap and Stack: Lifecycle Comparison
 
-| Tiêu chí | Heap | Stack |
+| Criterion | Heap | Stack |
 |---|---|---|
-| Mục đích | Đối tượng cấp phát động | Trạng thái lời gọi hàm và dữ liệu tự động |
-| Cách quản lý | malloc/calloc/realloc/free hoặc allocator khác | Theo quy tắc gọi hàm và ABI |
-| Thời gian sống | Tới khi được free/realloc làm mất hiệu lực; allocator có thể giữ block để tái sử dụng | Thường gắn với phạm vi thực thi/frame |
-| Kích thước | Linh hoạt, phụ thuộc tài nguyên và giới hạn tiến trình | Có giới hạn theo thread/OS/runtime |
-| Chia sẻ giữa luồng | Có thể chia sẻ trong cùng tiến trình | Mỗi luồng có stack riêng |
-| Lỗi điển hình | Leak, use-after-free, fragmentation, overflow | Stack overflow, dangling pointer tới local |
+| Purpose | Dynamically allocated objects | Function call state and automatic data |
+| Management | `malloc`/`calloc`/`realloc`/`free` or another allocator | Follows calling convention and ABI |
+| Lifetime | Until invalidated by `free`/`realloc`; allocator may retain blocks for reuse | Tied to execution scope/frame |
+| Size | Flexible, bounded by resources and process limits | Limited per thread/OS/runtime |
+| Sharing across threads | Shareable within the same process | Each thread has its own stack |
+| Typical errors | Leaks, use-after-free, fragmentation, overflow | Stack overflow, dangling pointer to local |
 
-Không nên xem heap là “bộ nhớ lớn vô hạn” hoặc stack là “bộ nhớ nhỏ cố định”. Cả hai đều có giới hạn và chi phí; heap cần quản lý lifetime, stack cần kiểm soát độ sâu lời gọi và kích thước frame.
+Do not treat the heap as "infinite memory" or the stack as "tiny fixed memory." Both have limits and costs; the heap requires lifetime management, and the stack requires controlling call depth and frame sizes.
 
-## 20. Dangling pointer và lifetime của biến
+## 20. Dangling Pointers and Variable Lifetime
 
-Một con trỏ chỉ hợp lệ khi đối tượng mà nó trỏ tới còn tồn tại và vùng nhớ vẫn được phép truy cập.
+A pointer is valid only while the object it points to still exists and the memory remains accessible.
 
-Ví dụ sai:
+Invalid example:
 
 ~~~c
 int *bad_pointer(void) {
     int local = 42;
-    return &local; /* Trả địa chỉ biến local sắp hết lifetime */
+    return &local; /* Returns address of a local variable about to end its lifetime */
 }
 ~~~
 
-Khi bad_pointer trả về, lifetime của local kết thúc. Con trỏ trả về không còn hợp lệ để dereference; việc sử dụng nó gây undefined behavior.
+When `bad_pointer` returns, `local`'s lifetime ends. The returned pointer is no longer valid to dereference; using it causes undefined behavior.
 
-Ví dụ đúng hơn khi caller chịu trách nhiệm giải phóng:
+A valid pattern when the caller is responsible for freeing:
 
 ~~~c
 #include <stdlib.h>
@@ -520,11 +520,11 @@ int *make_value(void) {
 }
 ~~~
 
-Caller phải gọi free đúng một lần sau khi không còn dùng đối tượng. Một lựa chọn khác là caller truyền buffer do mình sở hữu vào hàm để tránh cấp phát động.
+The caller must call `free` exactly once when the object is no longer needed. Another option is for the caller to pass a caller-owned buffer into the function to avoid dynamic allocation.
 
-## 21. Quan sát section và segment bằng công cụ ELF
+## 21. Inspecting Sections and Segments with ELF Tools
 
-Trên Linux, sau khi biên dịch chương trình memory_layout:
+On Linux, after compiling `memory_layout`:
 
 ~~~bash
 size memory_layout
@@ -534,33 +534,33 @@ nm -S --size-sort memory_layout
 objdump -h memory_layout
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- size tóm tắt kích thước text, data và BSS theo cách công cụ định nghĩa.
-- readelf -S hiển thị section header, trong đó có .text, .rodata, .data và .bss nếu được giữ.
-- readelf -l hiển thị program header và các PT_LOAD segment mà loader sử dụng.
-- nm -S liệt kê symbol cùng kích thước; symbol B/b thường biểu thị dữ liệu BSS, D/d thường biểu thị dữ liệu khởi tạo, T/t thường biểu thị mã, nhưng ký hiệu phụ thuộc loại symbol và định dạng.
-- objdump -h hiển thị header các section.
+- `size` summarizes text, data, and BSS sizes as defined by the tool.
+- `readelf -S` displays section headers, including `.text`, `.rodata`, `.data`, and `.bss` if present.
+- `readelf -l` displays program headers and the `PT_LOAD` segments used by the loader.
+- `nm -S` lists symbols with sizes; `B`/`b` typically denotes BSS data, `D`/`d` initialized data, and `T`/`t` code, though letters depend on symbol type and format.
+- `objdump -h` displays section headers.
 
-Một số executable đã strip có thể không còn symbol table đầy đủ. Điều đó không có nghĩa mã hoặc dữ liệu không tồn tại; chỉ là metadata phục vụ công cụ phân tích đã bị loại bỏ.
+A stripped executable may no longer carry a complete symbol table. That does not mean the code or data is absent; only metadata used by analysis tools was removed.
 
-## 22. Quan sát mapping của tiến trình đang chạy
+## 22. Inspecting Mappings of a Running Process
 
-Có thể chạy chương trình đủ lâu để đọc bản đồ bộ nhớ của nó. Ví dụ thêm lệnh sleep ở cuối chương trình hoặc chạy một ứng dụng thử nghiệm đang chờ input, rồi xem:
+You can run a program long enough to inspect its memory map. For example, add a `sleep` at the end of the program or run a test app waiting for input, then view:
 
 ~~~bash
 cat /proc/<PID>/maps
 ~~~
 
-Thay <PID> bằng process ID thực tế. Mỗi dòng thường hiển thị:
+Replace `<PID>` with the actual process ID. Each line typically shows:
 
-- Khoảng địa chỉ ảo.
-- Quyền truy cập như r-xp hoặc rw-p.
-- Offset trong file được ánh xạ.
-- Device và inode.
-- Đường dẫn file mapping nếu có.
+- Virtual address range.
+- Access permissions such as `r-xp` or `rw-p`.
+- Offset within the mapped file.
+- Device and inode.
+- Path of the mapped file, if any.
 
-Ví dụ định dạng:
+Example format:
 
 ~~~text
 55a100000000-55a100001000 r--p 00000000 ... /path/memory_layout
@@ -571,53 +571,53 @@ Ví dụ định dạng:
 7ffd...-7ffd... rw-p 00000000 00:00 0 [stack]
 ~~~
 
-Địa chỉ trong ví dụ chỉ minh họa định dạng, không phải địa chỉ cố định. Mapping thực tế có thể có nhiều dòng cho executable và thư viện; heap có thể không hiện dưới một nhãn đơn giản nếu allocator dùng mmap; stack của các thread khác có thể không được gắn nhãn giống stack của thread chính.
+Addresses in this example merely illustrate the format, not fixed locations. Actual mappings may show multiple lines for the executable and libraries; the heap may not appear under a single simple label if the allocator uses `mmap`; stacks of other threads may not be labeled like the main thread's stack.
 
-## 23. Bài thực hành
+## 23. Hands-on Exercise
 
-Thực hiện trên Linux hoặc môi trường có compiler GCC/Clang và công cụ binutils:
+Run on Linux or an environment with GCC/Clang and `binutils`:
 
-1. Tạo file memory_layout.c từ ví dụ ở mục 14.
-2. Biên dịch với -O0 -g và chạy ít nhất ba lần.
-3. Ghi lại địa chỉ của global, static local, automatic local, rodata array và heap allocation.
-4. So sánh địa chỉ qua các lần chạy; giải thích vai trò ASLR.
-5. Dùng size để xem text/data/BSS.
-6. Dùng readelf -S để xác định section .text, .rodata, .data và .bss.
-7. Dùng readelf -l để xác định PT_LOAD segment và quyền R/W/X.
-8. Giữ tiến trình chạy đủ lâu, đọc /proc/PID/maps và tìm executable, heap, stack, shared library.
-9. Thử thay đổi kích thước mảng toàn cục chưa khởi tạo, biên dịch lại và so sánh kích thước BSS.
-10. Thử cấp phát một vùng heap lớn hơn, rồi quan sát mapping; không giả định allocator luôn dùng brk.
+1. Create `memory_layout.c` from the example in Section 14.
+2. Compile with `-O0 -g` and run at least three times.
+3. Record addresses of global, static local, automatic local, rodata array, and heap allocation.
+4. Compare addresses across runs; explain the role of ASLR.
+5. Use `size` to inspect text/data/BSS.
+6. Use `readelf -S` to locate `.text`, `.rodata`, `.data`, and `.bss` sections.
+7. Use `readelf -l` to inspect `PT_LOAD` segments and `R`/`W`/`X` permissions.
+8. Keep the process running long enough to read `/proc/PID/maps` and identify the executable, heap, stack, and shared libraries.
+9. Try changing the size of an uninitialized global array, recompile, and compare BSS size.
+10. Try allocating a larger heap buffer, then inspect mappings; do not assume the allocator always uses `brk`.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-1. Vì sao BSS làm tăng kích thước bộ nhớ lúc chạy nhưng không nhất thiết làm executable lớn tương ứng?
-2. Biến static local khác biến automatic local ở lifetime và vùng lưu trữ thế nào?
-3. Vì sao một biến local có thể không xuất hiện trên stack trong mã máy tối ưu?
-4. Vì sao heap allocation có thể xuất hiện trong một mapping anonymous thay vì vùng [heap]?
-5. Vì sao các tiến trình chạy cùng executable có thể chia sẻ trang code nhưng có data riêng?
-6. fork dùng copy-on-write giúp tiết kiệm chi phí gì?
-7. Vì sao exec thay thế ảnh tiến trình nhưng có thể giữ lại một số file descriptor?
-8. Section .bss và PT_LOAD segment liên hệ với nhau như thế nào?
+1. Why does BSS increase runtime memory size without necessarily increasing the executable file size correspondingly?
+2. How does a static local variable differ from an automatic local variable in lifetime and storage region?
+3. Why might a local variable not appear on the stack in optimized machine code?
+4. Why can a heap allocation appear in an anonymous mapping instead of the `[heap]` region?
+5. Why can processes running the same executable share code pages while keeping private data?
+6. What costs does `fork` save by using copy-on-write?
+7. Why does `exec` replace the process image yet potentially preserve certain file descriptors?
+8. How do the `.bss` section and a `PT_LOAD` segment relate to each other?
 
-## 24. Những nhầm lẫn thường gặp
+## 24. Common Misconceptions
 
-1. **Cho rằng mọi biến local đều nằm trên stack:** compiler có thể dùng register hoặc tối ưu hóa biến.
-2. **Cho rằng biến static local nằm trên stack:** nó có static storage duration và tồn tại suốt vòng đời chương trình.
-3. **Cho rằng BSS lưu toàn bộ byte zero trong executable:** BSS thường là section NOBITS và được zero-fill lúc tạo ảnh bộ nhớ.
-4. **Cho rằng heap là một dải liên tục duy nhất:** allocator có thể dùng brk, mmap và nhiều arena.
-5. **Cho rằng mỗi tiến trình có địa chỉ vật lý riêng:** tiến trình có virtual address space riêng; các trang vật lý có thể được chia sẻ.
-6. **Cho rằng stack luôn phát triển xuống:** đây là đặc điểm thường gặp, không phải quy tắc cho mọi kiến trúc.
-7. **Cho rằng section và segment là một:** section phục vụ linker/công cụ; program segment phục vụ loader ánh xạ.
-8. **Cho rằng .rodata luôn chứa mọi đối tượng const:** cách đặt phụ thuộc compiler, linker và relocation.
-9. **Cho rằng free lập tức trả RAM về hệ điều hành:** allocator có thể giữ block để tái sử dụng.
-10. **Cho rằng ASLR sửa được lỗi memory safety:** ASLR chỉ làm khó dự đoán địa chỉ, không loại bỏ lỗi.
-11. **Cho rằng code luôn được nạp toàn bộ vào RAM khi start:** demand paging có thể nạp trang khi cần.
-12. **Cho rằng close hoặc exec luôn làm mọi mapping chia sẻ biến mất ngay lập tức:** lifetime mapping phụ thuộc tiến trình, luồng và tham chiếu còn lại.
+1. **Assuming every local variable resides on the stack:** the compiler can use registers or optimize variables away.
+2. **Assuming static local variables reside on the stack:** they have static storage duration and persist for the lifetime of the program.
+3. **Assuming BSS stores all zero bytes in the executable:** BSS is typically a `NOBITS` section and is zero-filled when constructing the memory image.
+4. **Assuming the heap is a single contiguous range:** allocators can use `brk`, `mmap`, and multiple arenas.
+5. **Assuming each process has separate physical addresses:** processes have separate virtual address spaces; physical pages may be shared.
+6. **Assuming the stack always grows downward:** this is common, not a rule across every architecture.
+7. **Assuming sections and segments are the same:** sections serve the linker/tools; program segments serve loader mapping.
+8. **Assuming `.rodata` always holds every `const` object:** placement depends on compiler, linker, and relocations.
+9. **Assuming `free` immediately returns RAM to the OS:** the allocator may retain blocks for reuse.
+10. **Assuming ASLR fixes memory safety bugs:** ASLR only makes addresses harder to predict; it does not eliminate bugs.
+11. **Assuming code is always loaded completely into RAM at startup:** demand paging can load pages on demand.
+12. **Assuming `close` or `exec` immediately makes every shared mapping vanish:** mapping lifetime depends on processes, threads, and remaining references.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-Ảnh tiến trình là không gian địa chỉ ảo chứa các mapping phục vụ chương trình. Text thường chứa mã máy và có quyền đọc/thực thi; rodata chứa dữ liệu chỉ đọc; .data chứa biến toàn cục/static đã khởi tạo; .bss chứa dữ liệu static zero-initialized và thường được zero-fill khi loader tạo mapping. Heap phục vụ cấp phát động, còn stack giữ trạng thái lời gọi hàm và có một vùng riêng cho mỗi luồng.
+A process image is a virtual address space containing mappings that serve a program. Text typically holds machine code with read/execute permissions; rodata holds read-only data; `.data` holds initialized global/static variables; `.bss` holds zero-initialized static data and is typically zero-filled when the loader creates mappings. The heap serves dynamic allocation, while the stack holds function call state with a separate stack per thread.
 
-ELF section mô tả cách linker tổ chức nội dung; program segment như PT_LOAD mô tả cách loader ánh xạ nội dung vào tiến trình. Heap và stack có thể thay đổi khi chạy; thư viện, mmap, TLS và vDSO bổ sung nhiều mapping khác. ASLR làm vị trí vùng nhớ thay đổi; fork có thể dùng copy-on-write; exec thay ảnh tiến trình bằng chương trình mới.
+ELF sections describe how the linker organizes contents; program segments such as `PT_LOAD` describe how the loader maps contents into a process. Heap and stack can change at runtime; libraries, `mmap`, TLS, and vDSO add further mappings. ASLR varies region locations; `fork` can use copy-on-write; `exec` replaces the process image with a new program.
 
-**Khi phân tích một địa chỉ hoặc biến, hãy hỏi lifetime của nó, ai sở hữu vùng nhớ, nó thuộc section/segment nào và mapping có quyền gì.** Đây là cách nối mã nguồn, executable và trạng thái bộ nhớ khi chương trình thực thi.
+**When analyzing an address or variable, ask what its lifetime is, who owns the memory, which section/segment it belongs to, and what permissions the mapping has.** This connects source code, executable, and memory state during program execution.

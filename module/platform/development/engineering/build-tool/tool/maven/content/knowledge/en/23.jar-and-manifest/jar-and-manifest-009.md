@@ -1,61 +1,61 @@
-# Đính kèm tài liệu API bằng Maven Javadoc Plugin
+# Attaching API Documentation with the Maven Javadoc Plugin
 
-## 1. Vì sao một thư viện Java cần Javadoc JAR?
+## 1. Why Does a Java Library Need a Javadoc JAR?
 
-Khi phát hành một thư viện Java, file JAR thông thường chứa các lớp đã biên dịch (`.class`), resource và manifest. Người dùng thư viện cần biết **class nào là API công khai, mỗi method nhận tham số gì, trả về gì, có thể ném lỗi gì và cách sử dụng ra sao**. Nếu chỉ phát hành binary JAR, họ có thể biên dịch dựa trên các kiểu public nhưng khó đọc thiết kế của thư viện.
+When releasing a Java library, the regular JAR contains compiled classes (`.class`), resources, and a manifest. Library users need to know **which classes form the public API, what parameters each method accepts, what it returns, what exceptions it can throw, and how to use it**. Shipping only a binary JAR lets them compile against public types, yet makes reading the library's design contract difficult.
 
-Javadoc là hệ thống tài liệu API của Java. Từ những comment `/** ... */`, công cụ `javadoc` của JDK sinh HTML có trang tổng quan, trang package, class, constructor, method và liên kết tham chiếu. **Maven Javadoc Plugin** gọi công cụ này và có thể đóng gói toàn bộ HTML thành một artifact JAR riêng để đi cùng binary JAR.
+Javadoc is Java's API documentation system. From `/** ... */` comments, the JDK's `javadoc` tool generates HTML featuring overview, package, class, constructor, and method pages with cross-reference links. The **Maven Javadoc Plugin** invokes this tool and can package all generated HTML into a separate JAR artifact accompanying the binary JAR.
 
-Ví dụ, một release có thể xuất ra:
+For example, a release can output:
 
 ~~~text
 api-javadoc-demo-1.0.0.jar
 api-javadoc-demo-1.0.0-javadoc.jar
 ~~~
 
-Hai file phục vụ hai mục đích:
+The two files serve two distinct roles:
 
-- `api-javadoc-demo-1.0.0.jar`: binary JAR của thư viện/ứng dụng, chứa các `.class`.
-- `api-javadoc-demo-1.0.0-javadoc.jar`: archive của **tài liệu API HTML**, thường có `index.html` và trang từng kiểu như `vn/example/api/Greeter.html`.
+- `api-javadoc-demo-1.0.0.jar`: the library/application binary JAR containing `.class` files.
+- `api-javadoc-demo-1.0.0-javadoc.jar`: archive of **HTML API documentation**, typically containing `index.html` and per-type pages such as `vn/example/api/Greeter.html`.
 
-Trong Maven, file thứ hai là một **attached artifact** cùng `groupId`, `artifactId` và `version` với project chính, thêm `classifier=javadoc`. Nó không thay thế và cũng không nằm mặc nhiên **bên trong** binary JAR.
+In Maven, the second file is an **attached artifact** sharing the main project's `groupId`, `artifactId`, and `version`, with `classifier=javadoc`. It neither replaces nor resides **inside** the binary JAR by default.
 
-### Mục tiêu của bài học
+### Learning Objectives
 
-Sau khi học và thực hành, bạn có thể:
+After studying and practicing, you will be able to:
 
-1. Giải thích sự khác biệt giữa binary JAR, Javadoc JAR và sources JAR.
-2. Viết JavaDoc comments đúng cú pháp, dùng `@param`, `@return`, `@throws`, `@since` và inline `{@code ...}`, `{@link ...}`.
-3. Khai Maven Javadoc Plugin trong `build/plugins`, ghim version và bind goal `jar` vào phase `package`.
-4. Hiểu `javadoc:javadoc`, `javadoc:jar`, `javadoc:aggregate-jar` và `javadoc:test-jar` khác nhau ở đâu.
-5. Tạo một project Maven **3.9.x + Java 17 + JUnit 5** với Javadoc Plugin **3.12.0**, build JAR chính và Javadoc JAR.
-6. Dùng `jar tf`, `mvn install`, `help:effective-pom` và local Maven repository để xác nhận artifact tài liệu đã thực sự được đính kèm.
-7. Phân biệt tạo HTML tạm thời với **attach** artifact vào project, rồi hiểu hệ quả khi `install`/`deploy`.
-8. Biết cách tránh lỗi doclint, thiếu JDK, lỗi encoding, broken links, không có public API, thiếu package docs hoặc chạy sai goal.
-9. Định hướng cấu hình parent/multi-module, aggregate Javadoc và chính sách phát hành tài liệu cho CI/repository.
+1. Explain the differences between a binary JAR, a Javadoc JAR, and a sources JAR.
+2. Write syntactically valid Javadoc comments using `@param`, `@return`, `@throws`, `@since`, and inline `{@code ...}`, `{@link ...}`.
+3. Declare the Maven Javadoc Plugin in `build/plugins`, pin its version, and bind the `jar` goal to the `package` phase.
+4. Understand how `javadoc:javadoc`, `javadoc:jar`, `javadoc:aggregate-jar`, and `javadoc:test-jar` differ.
+5. Build a **Maven 3.9.x + Java 17 + JUnit 5** project with Javadoc Plugin **3.12.0**, generating both the main JAR and Javadoc JAR.
+6. Use `jar tf`, `mvn install`, `help:effective-pom`, and the local Maven repository to confirm the documentation artifact is actually attached.
+7. Distinguish generating temporary HTML from **attaching** an artifact to the project, and understand consequences for `install`/`deploy`.
+8. Avoid doclint errors, missing JDK tools, encoding bugs, broken links, missing public APIs, missing package docs, or invoking the wrong goal.
+9. Plan parent/multi-module configurations, aggregate Javadoc, and documentation publishing policies for CI/repositories.
 
-Bài sử dụng **plugin version 3.12.0**, một phiên bản được tài liệu Apache Maven Javadoc Plugin mô tả rõ. Các version ví dụ là **version ghim để tái hiện bài học**, không khẳng định luôn mới nhất. Khi nâng Javadoc Plugin hãy xem release notes, yêu cầu Maven/JDK và khả năng tương thích với build pipeline hiện tại.
+This lesson uses **plugin version 3.12.0**, a version clearly documented by Apache Maven Javadoc Plugin. Example versions are **pinned for reproducing the lesson**, not claimed to stay latest forever. When upgrading the Javadoc Plugin, check release notes, Maven/JDK requirements, and compatibility with your build pipeline.
 
 ---
 
-## 2. Javadoc là gì và Maven Plugin giải quyết bước nào?
+## 2. What Is Javadoc and Which Step Does the Maven Plugin Handle?
 
-Giả sử source Java chứa:
+Suppose Java source contains:
 
 ~~~java
 /**
- * Tạo lời chào từ một tên không rỗng.
+ * Builds a greeting from a non-blank name.
  *
- * @param name tên người nhận
- * @return câu chào đã chuẩn hóa
- * @throws IllegalArgumentException nếu tên rỗng
+ * @param name recipient name
+ * @return normalized greeting sentence
+ * @throws IllegalArgumentException if the name is blank
  */
 public static String hello(String name) { /* ... */ }
 ~~~
 
-Dòng `/** ... */` là **documentation comment** được javadoc tool đọc. Những comment bắt đầu `//` hay `/* ... */` thông thường không tự trở thành mô tả API theo cách này.
+A `/** ... */` block is a **documentation comment** parsed by the `javadoc` tool. Ordinary `//` or `/* ... */` comments do not become API documentation this way.
 
-Cơ chế:
+Mechanism:
 
 ~~~text
 pom.xml + src/main/java
@@ -69,27 +69,27 @@ Maven default lifecycle
                                 |
                                 +-- maven-javadoc-plugin:jar
                                       |
-                                      +-- gọi JDK javadoc tool
-                                      +-- sinh HTML cho public API
-                                      +-- đóng HTML vào -javadoc.jar
-                                      +-- attach artifact classifier=javadoc
+                                      +-- invokes JDK javadoc tool
+                                      +-- generates HTML for public API
+                                      +-- packages HTML into -javadoc.jar
+                                      +-- attaches artifact classifier=javadoc
 ~~~
 
-Maven Javadoc Plugin **không thay compiler**. Goal của nó cần hiểu và phân tích mã nguồn, sử dụng JDK javadoc tool và classpath thích hợp. Khi mã nguồn hoặc comment có tham chiếu không hợp lệ, nó có thể thất bại **ngay cả lúc `javac` biên dịch thành công**.
+The Maven Javadoc Plugin **does not replace the compiler**. Its goal parses and analyzes source code using the JDK `javadoc` tool and appropriate classpath. When source or comments contain invalid references, it can fail **even when `javac` compiles cleanly**.
 
-### 2.1. Maven Javadoc Plugin và Maven JAR Plugin
+### 2.1. Maven Javadoc Plugin vs. Maven JAR Plugin
 
-| Thành phần | Goal thường gặp | Đầu ra |
+| Component | Common Goal | Output |
 | --- | --- | --- |
 | Maven Compiler Plugin | `compiler:compile` | `target/classes/*.class` |
-| Maven JAR Plugin | `jar:jar` | Binary JAR, ví dụ `api-javadoc-demo-1.0.0.jar` |
-| Maven Javadoc Plugin | `javadoc:javadoc` | Thư mục HTML API |
-| Maven Javadoc Plugin | `javadoc:jar` | Javadoc JAR, thường classifier `javadoc` |
+| Maven JAR Plugin | `jar:jar` | Binary JAR, e.g., `api-javadoc-demo-1.0.0.jar` |
+| Maven Javadoc Plugin | `javadoc:javadoc` | HTML API directory |
+| Maven Javadoc Plugin | `javadoc:jar` | Javadoc JAR, normally classifier `javadoc` |
 | Maven Source Plugin | `source:jar-no-fork` | Sources JAR, classifier `sources` |
 
-Đừng nhầm `maven-jar-plugin:jar` với `maven-javadoc-plugin:jar`: cả hai goal đều tên `jar`, nhưng chúng thuộc **hai plugin khác nhau** và đóng gói **những loại nội dung khác nhau**.
+Do not confuse `maven-jar-plugin:jar` with `maven-javadoc-plugin:jar`: both goals are named `jar`, yet they belong to **two different plugins** and package **different kinds of content**.
 
-### 2.2. Ghi nhớ ba loại artifact
+### 2.2. Remember Three Artifact Forms
 
 ~~~text
 vn.example:api-javadoc-demo:1.0.0:jar
@@ -97,19 +97,19 @@ vn.example:api-javadoc-demo:1.0.0:jar:javadoc
 vn.example:api-javadoc-demo:1.0.0:jar:sources
 ~~~
 
-Trong ba dạng trên:
+Among these three:
 
-- Dòng 1 là artifact chính.
-- Dòng 2 là tài liệu Javadoc **nếu project đã tạo và attach**.
-- Dòng 3 là sources JAR **chỉ khi có cấu hình/plugin sinh và attach sources**; Javadoc Plugin không tự tạo sources JAR.
+- Line 1 is the primary artifact.
+- Line 2 is Javadoc documentation **if the project generated and attached it**.
+- Line 3 is the sources JAR **only if a plugin/config generates and attaches sources**; the Javadoc Plugin does not produce sources JARs.
 
-Classifier thuộc tọa độ artifact Maven. Một classifier khác biểu thị **artifact phụ khác**, chứ không phải version mới của thư viện.
+Classifiers are part of Maven artifact coordinates. A different classifier designates a **different secondary artifact**, not a newer library version.
 
 ---
 
-## 3. Bước quan trọng nhất: khai execution attach-javadocs
+## 3. Most Important Step: Declaring the attach-javadocs Execution
 
-Đặt cấu hình sau vào `project/build/plugins` của POM:
+Place the following inside `project/build/plugins` of the POM:
 
 ~~~xml
 <plugin>
@@ -128,21 +128,21 @@ Classifier thuộc tọa độ artifact Maven. Một classifier khác biểu th�
 </plugin>
 ~~~
 
-Đây là **một plugin snippet**, chưa phải POM độc lập. POM hoàn chỉnh ở mục 7.
+This is a **plugin snippet**, not a standalone POM. The complete POM is in Section 7.
 
-### 3.1. Giải thích chính xác từng phần
+### 3.1. Exact Breakdown of Each Element
 
-- `groupId=org.apache.maven.plugins`: nhóm phát hành plugin chính thức.
-- `artifactId=maven-javadoc-plugin`: artifact plugin tạo tài liệu API.
-- `version=3.12.0`: ghim implementation của plugin để build có thể tái lập.
-- `executions/execution/id=attach-javadocs`: định danh execution; không phải một Maven goal tên `attach-javadocs`.
-- `phase=package`: khi build đi đến `package`, Maven thực thi goal được bind.
-- `goals/goal=jar`: goal **`javadoc:jar`** của plugin này.
-- `attach` là một tham số của goal Javadoc JAR, **mặc định true** trong 3.12.0.
+- `groupId=org.apache.maven.plugins`: official plugin group.
+- `artifactId=maven-javadoc-plugin`: plugin generating API documentation.
+- `version=3.12.0`: pins plugin implementation for reproducible builds.
+- `executions/execution/id=attach-javadocs`: execution identifier; not a Maven goal named `attach-javadocs`.
+- `phase=package`: when the build reaches `package`, Maven executes the bound goal.
+- `goals/goal=jar`: the **`javadoc:jar`** goal of this plugin.
+- `attach` is a Javadoc JAR goal parameter, **defaulting to `true`** in 3.12.0.
 
-Vì `javadoc:jar` có default phase `package`, ví dụ không nhất thiết phải ghi `<phase>package</phase>` nếu goal được cấu hình trong một execution hợp lệ theo default binding. Tuy nhiên, khai **tường minh** trong bài giúp xác minh lifecycle và tránh tưởng plugin tự chạy chỉ vì có trong POM.
+Because `javadoc:jar` defaults to the `package` phase, you do not strictly need `<phase>package</phase>` when the goal is configured in a valid execution. However, declaring it **explicitly** in this lesson makes lifecycle behavior transparent and prevents assuming a plugin runs just because it is listed in the POM.
 
-### 3.2. Chỉ thêm plugin mà không có execution thì sao?
+### 3.2. What If You Add the Plugin Without an Execution?
 
 ~~~xml
 <build>
@@ -156,16 +156,16 @@ Vì `javadoc:jar` có default phase `package`, ví dụ không nhất thiết ph
 </build>
 ~~~
 
-Đoạn trên **không tự yêu cầu** một Javadoc JAR trong `mvn package` của mọi project. Nó chỉ khai plugin; muốn tự động có Javadoc JAR trong release, cần **lifecycle execution** như phần trước hoặc goal CLI thích hợp.
+This snippet **does not automatically produce** a Javadoc JAR during `mvn package`. It only declares the plugin; to attach a Javadoc JAR automatically on release, you need a **lifecycle execution** as above or an explicit CLI goal invocation.
 
-Khác biệt quan trọng:
+Key distinction:
 
-- `javadoc:jar` **có default phase package khi goal được bind trong execution**.
-- **Plugin không tự thêm execution** chỉ vì xuất hiện ở `build/plugins`.
+- `javadoc:jar` **defaults to phase `package` when bound inside an execution**.
+- **A plugin does not create an execution automatically** simply by appearing under `build/plugins`.
 
-### 3.3. Có nên ghi classifier và attach tường minh?
+### 3.3. Should classifier and attach Be Declared Explicitly?
 
-Có thể viết:
+You can write:
 
 ~~~xml
 <configuration>
@@ -174,54 +174,54 @@ Có thể viết:
 </configuration>
 ~~~
 
-Trong Maven Javadoc Plugin 3.12.0, đây là **các giá trị mặc định** của goal `javadoc:jar`. Ghi tường minh làm ý định dễ review, nhưng không bắt buộc.
+In Maven Javadoc Plugin 3.12.0, these are **the defaults** for `javadoc:jar`. Writing them explicitly makes intent easier to review, though optional.
 
-Nếu đặt `<attach>false</attach>`, plugin có thể tạo file Javadoc JAR nhưng **không attach nó vào project** để install/deploy như artifact phụ. Vì vậy **có file `-javadoc.jar` ở `target` chưa đủ chứng minh artifact đã được publish**. Phải kiểm tra install/deploy hoặc metadata/artifact trên repository.
+Setting `<attach>false</attach>` lets the plugin build the Javadoc JAR file yet **omits attaching it to the project** for `install`/`deploy` as a secondary artifact. Therefore, **seeing `-javadoc.jar` in `target` does not prove the artifact was published**. Check `install`/`deploy` or repository metadata/artifacts.
 
-Nếu tùy chỉnh `<classifier>api-docs</classifier>`, artifact sẽ mang classifier `api-docs` thay vì convention `javadoc`. Những công cụ như IDE/repository viewer thường nhận biết classifier chuẩn `javadoc`, nên **không nên đổi classifier tùy tiện** trong thư viện phát hành công khai.
+Customizing `<classifier>api-docs</classifier>` gives the artifact classifier `api-docs` instead of the `javadoc` convention. Tools like IDEs and repository viewers expect standard classifier `javadoc`, so **do not arbitrarily change the classifier** on publicly released libraries.
 
 ---
 
-## 4. Các goal Javadoc và khi nào dùng
+## 4. Javadoc Goals and When to Use Them
 
-Maven Javadoc Plugin có nhiều goal, nhưng để đính kèm tài liệu API cho một thư viện Java thông thường, **`javadoc:jar`** là goal trọng tâm.
+The Maven Javadoc Plugin offers several goals, yet for attaching API docs to a normal Java library, **`javadoc:jar`** is central.
 
-| Goal | Tác dụng | Dùng khi |
+| Goal | Effect | When to Use |
 | --- | --- | --- |
-| `javadoc:javadoc` | Sinh trang HTML Javadoc của source main | Xem tài liệu cục bộ hoặc tạo report |
-| `javadoc:jar` | Sinh và đóng gói tài liệu main vào Javadoc JAR | Đính kèm Javadoc khi package/install/deploy |
-| `javadoc:test-javadoc` | Sinh HTML từ test source | Cần tài liệu cho test APIs |
-| `javadoc:test-jar` | Đóng tài liệu test vào artifact phụ | Có lý do phát hành test documentation |
-| `javadoc:aggregate` | Tổng hợp tài liệu nhiều module vào HTML | Muốn một cổng API docs cho reactor |
-| `javadoc:aggregate-jar` | Đóng tài liệu tổng hợp thành JAR | Cần artifact Javadoc chung cấp aggregator |
-| `javadoc:javadoc-no-fork` | Sinh HTML không fork lifecycle generate-sources | Tình huống report/site phức tạp |
-| `javadoc:aggregate-no-fork` | Aggregate HTML không chạy lại compile lifecycle | Cấu hình multi-module nâng cao |
+| `javadoc:javadoc` | Generates HTML Javadoc pages from main sources | Local documentation viewing or site reports |
+| `javadoc:jar` | Generates and packages main docs into a Javadoc JAR | Attaching Javadoc during `package`/`install`/`deploy` |
+| `javadoc:test-javadoc` | Generates HTML from test sources | Need documentation for test APIs |
+| `javadoc:test-jar` | Packages test docs into a secondary artifact | Explicit need to publish test documentation |
+| `javadoc:aggregate` | Aggregates multi-module docs into HTML | Single API docs portal for a reactor |
+| `javadoc:aggregate-jar` | Packages aggregated docs into a JAR | Combined Javadoc artifact at aggregator level |
+| `javadoc:javadoc-no-fork` | Generates HTML without forking `generate-sources` | Complex report/site setups |
+| `javadoc:aggregate-no-fork` | Aggregates HTML without re-running compile lifecycle | Advanced multi-module configs |
 
-### 4.1. Gọi goal trực tiếp
+### 4.1. Invoking Goals Directly
 
 ~~~bash
 mvn javadoc:javadoc
 mvn javadoc:jar
 ~~~
 
-Các lệnh trên gọi **goal**, không gọi phase `package`. `javadoc:jar` sẽ tạo/đính kèm Javadoc artifact trong **Maven session đang chạy**, nhưng riêng lệnh đó **không đồng nghĩa Maven cũng đã chạy đầy đủ compile/test/package/install**.
+These commands invoke a **goal**, not the `package` phase. `javadoc:jar` generates/attaches the Javadoc artifact within **the running Maven session**, yet alone **does not mean Maven ran full compile/test/package/install**.
 
-Nếu mục tiêu là có **bộ artifact phát hành nhất quán**, dùng:
+When the goal is a **consistent release artifact set**, run:
 
 ~~~bash
 mvn clean package
 mvn clean install
 ~~~
 
-với execution trong POM. Khi đó các bước compile/test/package thông thường chạy theo lifecycle; goal `javadoc:jar` được kích hoạt tại `package`.
+with an execution in the POM. Standard compile/test/package steps then run via the lifecycle, and `javadoc:jar` triggers at `package`.
 
-### 4.2. Đừng dùng javadoc:javadoc rồi nghĩ đã attach
+### 4.2. Do Not Run javadoc:javadoc and Assume It Attached
 
-`javadoc:javadoc` tạo tài liệu HTML để xem, nhưng nó **không tương đương** `javadoc:jar` tạo archive attached classifier. Một trang `index.html` có trên đĩa không đồng nghĩa `-javadoc.jar` đã tồn tại hoặc đã được gắn với project.
+`javadoc:javadoc` generates browsable HTML docs, which **is not equivalent** to `javadoc:jar` creating an attached classifier archive. Finding `index.html` on disk does not mean `-javadoc.jar` exists or is attached to the project.
 
-### 4.3. Đừng nhầm với report/site
+### 4.3. Do Not Confuse with report/site
 
-Có thể khai Maven Javadoc Plugin dưới:
+You can declare the Maven Javadoc Plugin under:
 
 ~~~xml
 <reporting>
@@ -235,27 +235,27 @@ Có thể khai Maven Javadoc Plugin dưới:
 </reporting>
 ~~~
 
-Đoạn này giúp sinh Javadoc report khi chạy site/reporting lifecycle phù hợp. Nó **không thay thế** `<build><plugins><plugin>` với execution `javadoc:jar` nếu bạn muốn artifact tài liệu được attach vào release.
+This generates a Javadoc report during the `site`/reporting lifecycle. It **does not replace** `<build><plugins><plugin>` with a `javadoc:jar` execution if you want a documentation artifact attached to the release.
 
-Vị trí `reporting/plugins` và `build/plugins` có cách áp dụng cấu hình khác nhau. Khi một POM dùng cả hai, cần hiểu goal nào đang chạy và lấy cấu hình ở đâu; không dựa vào việc “cùng plugin name” rồi cho rằng output và artifact sẽ giống hệt.
+`reporting/plugins` and `build/plugins` apply configurations differently. When a POM uses both, understand which goal runs and where it reads config; never assume “same plugin name” means identical output and artifacts.
 
 ---
 
-## 5. Viết comment Javadoc để API hữu ích
+## 5. Writing Javadoc Comments That Make the API Useful
 
-Tạo Javadoc JAR chỉ là bước đóng gói. Nếu source gần như không có documentation comments, tài liệu sinh ra có thể chỉ chứa tên class, signatures và ít mô tả thực sự. Đối với thư viện phát hành, chất lượng Javadoc là một phần của **hợp đồng API**.
+Creating a Javadoc JAR is merely the packaging step. If source code has almost no documentation comments, generated docs show only class names, signatures, and sparse descriptions. For published libraries, Javadoc quality is part of the **API contract**.
 
-### 5.1. Các thành phần quan trọng
+### 5.1. Key Elements
 
 ~~~java
 /**
- * Chuyển một tên hợp lệ thành câu chào.
+ * Converts a valid name into a greeting sentence.
  *
- * <p>Khoảng trắng hai đầu tên sẽ được loại bỏ.</p>
+ * <p>Leading and trailing whitespace is trimmed.</p>
  *
- * @param name tên người nhận, không được null hoặc rỗng
- * @return câu chào đã chuẩn hóa
- * @throws IllegalArgumentException nếu name không hợp lệ
+ * @param name recipient name, must not be null or blank
+ * @return normalized greeting sentence
+ * @throws IllegalArgumentException if name is invalid
  * @since 1.0
  */
 public static String hello(String name) {
@@ -263,47 +263,47 @@ public static String hello(String name) {
 }
 ~~~
 
-Các ý:
+Points:
 
-- **Câu đầu tiên** nên là tóm tắt ngắn dễ đọc, vì Javadoc dùng nó tại phần summary.
-- `@param` mô tả tham số, không chỉ lặp tên/kiểu của method.
-- `@return` mô tả kết quả của method có giá trị trả về.
-- `@throws` mô tả exception có thể xuất hiện và điều kiện gây lỗi.
-- `@since` nêu thời điểm API được giới thiệu theo quy ước version của project.
-- Inline `{@code value}` tạo monospace text escaped thích hợp với đoạn code.
-- Inline `{@link Type#method(...)}` tạo liên kết đến phần tử tài liệu có thể resolve.
-- `<p>...</p>` dùng HTML đúng trong Javadoc comments nếu cần tách đoạn.
+- **The first sentence** should be a crisp, readable summary, because Javadoc extracts it for summary tables.
+- `@param` describes the parameter, not merely repeating its name/type.
+- `@return` describes the return value for non-void methods.
+- `@throws` documents exceptions and conditions triggering them.
+- `@since` records when the API was introduced per project versioning conventions.
+- Inline `{@code value}` formats escaped monospace text suited for code snippets.
+- Inline `{@link Type#method(...)}` creates links to resolvable documented elements.
+- `<p>...</p>` uses valid HTML inside Javadoc comments when separating paragraphs.
 
-Một comment Javadoc sai tag, thiếu tham số hoặc link trỏ đến kiểu không tồn tại có thể khiến **doclint** tạo cảnh báo/lỗi. Việc Java code compile thành công không bảo đảm documentation compile thành công.
+A Javadoc comment with bad tags, missing parameters, or links to non-existent types can cause **doclint** warnings/errors. Successful Java compilation does not guarantee documentation builds cleanly.
 
-### 5.2. Javadoc không chỉ dành cho class
+### 5.2. Javadoc Is Not Just for Classes
 
-Nên viết documentation cho:
+Write documentation for:
 
-- Package (thông qua `package-info.java`).
-- Public class/interface/record/enum.
-- Public constructor và methods.
-- Các input constraints, nullability, ordering, thread-safety khi ảnh hưởng client.
-- Exceptions được mong đợi.
-- Ví dụ sử dụng ngắn, rõ, có thể kiểm chứng.
+- Packages (via `package-info.java`).
+- Public classes/interfaces/records/enums.
+- Public constructors and methods.
+- Input constraints, nullability, ordering, and thread-safety when affecting callers.
+- Expected exceptions.
+- Short, clear, verifiable usage examples.
 
-Không nên tài liệu hóa một method bằng “This method returns result” nếu chưa giúp người dùng biết semantics của result.
+Avoid documenting a method with “This method returns result” when it fails to explain the result's semantics.
 
-### 5.3. Tránh công bố quá nhiều chi tiết private
+### 5.3. Avoid Exposing Too Many Private Details
 
-Javadoc goal có tham số `show`, ví dụ `public`, `protected`, `package`, `private`. Mặc định của plugin 3.12.0 là `protected`. Đối với thư viện API công khai, bạn có thể chủ động chọn:
+The Javadoc goal has a `show` parameter, such as `public`, `protected`, `package`, `private`. Plugin 3.12.0 defaults to `protected`. For a public API library, you can explicitly choose:
 
 ~~~xml
 <show>public</show>
 ~~~
 
-Điều này giảm các phần tử member được xuất vào tài liệu. Nhưng cần hiểu rằng **giới hạn visibility trong Javadoc không thay đổi binary API**, không xóa method khỏi file `.class`, không thiết lập chính sách access control khi Java runtime chạy.
+This reduces the members exported into docs. Understand, however, that **restricting visibility in Javadoc does not alter the binary API**, does not strip methods from `.class` files, and does not enforce runtime access control.
 
 ---
 
-## 6. Điều kiện môi trường: cần JDK thật, không chỉ JRE
+## 6. Environment Requirement: A Real JDK, Not Just a JRE
 
-Maven Javadoc Plugin gọi **JDK javadoc tool**. Trên môi trường build, kiểm tra:
+The Maven Javadoc Plugin invokes the **JDK `javadoc` tool**. On the build environment, check:
 
 ~~~bash
 mvn -version
@@ -312,7 +312,7 @@ javac -version
 javadoc --version
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 mvn -version       -> Maven 3.9.x, Java 17
@@ -320,22 +320,22 @@ javac -version     -> javac 17.x
 javadoc --version  -> javadoc 17.x
 ~~~
 
-Những dòng trên là **giá trị minh họa**, không phải toàn bộ output bắt buộc. Một JRE tối giản, một Docker runtime image hoặc IDE run JRE có thể không cung cấp đủ công cụ để Javadoc Plugin hoạt động.
+These lines are **illustrative values**, not required verbatim output. A minimal JRE, a Docker runtime image, or an IDE run-only JRE may lack the tools needed for the Javadoc Plugin to operate.
 
-### 6.1. Maven JVM, javac và javadoc tool có thể khác nhau
+### 6.1. Maven JVM, javac, and javadoc Tool Can Differ
 
-Trong dự án thật, Maven Toolchains, `javadocExecutable` hoặc cấu hình forked tools có thể chọn JDK tool khác với JVM chạy Maven. Vì vậy:
+In real projects, Maven Toolchains, `javadocExecutable`, or forked-tool settings can select JDK tools different from the JVM running Maven. Therefore:
 
-- `mvn -version` cho biết Java đang khởi động Maven.
-- `javac -version` ở terminal chỉ cho biết compiler trên PATH.
-- `javadoc --version` ở terminal cho biết tool trên PATH.
-- **Effective POM và plugin logs** giúp xác minh executable thật mà plugin dùng khi có cấu hình riêng.
+- `mvn -version` shows which Java launches Maven.
+- `javac -version` in the terminal shows only the compiler on `PATH`.
+- `javadoc --version` in the terminal shows the tool on `PATH`.
+- **Effective POM and plugin logs** reveal the actual executable used by the plugin when overridden.
 
-Trong bài thực hành, không dùng toolchains hoặc executable override. Dùng một JDK 17 phù hợp cho toàn bộ pipeline để kết quả dễ dự đoán.
+In this lab, we use no toolchains or executable overrides. Use a single suitable Java 17 JDK across the pipeline for predictable results.
 
-### 6.2. Java release cho Javadoc
+### 6.2. Java Release for Javadoc
 
-Với Java 17:
+With Java 17:
 
 ~~~xml
 <properties>
@@ -343,15 +343,15 @@ Với Java 17:
 </properties>
 ~~~
 
-Maven Javadoc Plugin 3.12.0 có tham số `release` (mặc định dựa trên `maven.compiler.release` nếu được cấu hình) để chỉ mức source/API theo Javadoc tool tương ứng. Trong POM runnable ở phần tiếp theo, ta cũng ghi rõ `<release>17</release>` trong cấu hình plugin Javadoc để giảm mơ hồ.
+Maven Javadoc Plugin 3.12.0 provides a `release` parameter (defaulting from `maven.compiler.release` when set) to pass the source/API level to the `javadoc` tool. In the runnable POM below, we also set `<release>17</release>` explicitly in Javadoc Plugin configuration to minimize ambiguity.
 
-Khai `release=17` không cài JDK và không cho phép JDK 11 xử lý Java 17 language features. Nếu tool javadoc đang dùng quá cũ, có thể báo lỗi source/release không được hỗ trợ.
+Declaring `release=17` neither installs a JDK nor lets JDK 11 process Java 17 language features. If the `javadoc` tool is too old, it may fail with an unsupported source/release error.
 
 ---
 
-## 7. Dự án thực hành đầy đủ: API, Javadoc, binary JAR và unit tests
+## 7. Complete Hands-On Project: API, Javadoc, Binary JAR, and Unit Tests
 
-Ví dụ có thể dựng theo cây thư mục sau:
+The example can be laid out as:
 
 ~~~text
 api-javadoc-demo/
@@ -367,11 +367,11 @@ api-javadoc-demo/
             └── GreeterTest.java
 ~~~
 
-Ứng dụng in stdout xác định được; thư viện có API công khai với Javadoc `@param`, `@return`, `@throws`, `@since`, `{@code}` và `{@link}`. Test JUnit 5 kiểm tra hai hành vi cơ bản. Plugin Javadoc tạo archive tài liệu bằng chính source này.
+The application prints deterministic stdout; the library exposes a public API documented with Javadoc `@param`, `@return`, `@throws`, `@since`, `{@code}`, and `{@link}`. JUnit 5 tests verify two core behaviors. The Javadoc Plugin builds the documentation archive from these same sources.
 
-### 7.1. pom.xml hoàn chỉnh
+### 7.1. Complete pom.xml
 
-Tạo `api-javadoc-demo/pom.xml`:
+Create `api-javadoc-demo/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -386,7 +386,7 @@ Tạo `api-javadoc-demo/pom.xml`:
     <packaging>jar</packaging>
 
     <name>API Javadoc Demo</name>
-    <description>Ví dụ đóng gói Javadoc JAR cùng binary JAR.</description>
+    <description>Example of packaging a Javadoc JAR alongside a binary JAR.</description>
 
     <properties>
         <maven.compiler.release>17</maven.compiler.release>
@@ -459,74 +459,74 @@ Tạo `api-javadoc-demo/pom.xml`:
 </project>
 ~~~
 
-Đây là **một POM đầy đủ**, không phải trích đoạn. Các plugin versions được ghim để không phụ thuộc vào bản được Maven tự chọn từ metadata ở thời điểm build.
+This is **a complete POM**, not an excerpt. Plugin versions are pinned so builds do not depend on whatever version Maven resolves from metadata at build time.
 
-### 7.2. Vì sao cấu hình này hợp lý?
+### 7.2. Why Is This Configuration Sound?
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 | --- | --- |
-| `packaging=jar` | Binary artifact chính là JAR |
-| `maven.compiler.release=17` | Biên dịch mã hướng tới Java 17 |
-| `project.build.sourceEncoding=UTF-8` | Đọc source Java chứa tiếng Việt nhất quán |
-| `project.reporting.outputEncoding=UTF-8` | Charset/encoding mặc định cho output báo cáo phù hợp |
-| `maven-javadoc-plugin 3.12.0` | Công cụ sinh HTML và đóng Javadoc JAR |
-| `javadoc:jar`, `phase=package` | Tạo và attach Javadoc trong `mvn package` |
-| `classifier=javadoc` | Dùng classifier quy ước cho tài liệu API |
-| `attach=true` | Gắn artifact phụ để đi cùng project khi install/deploy |
-| `show=public` | Tạo tài liệu tập trung public members |
-| `failOnError=true` | Không im lặng xem thành công khi Javadoc tool báo lỗi |
-| `junit-jupiter`, `surefire` | Chạy unit test trước khi package |
-| `maven-jar-plugin` | Sinh binary JAR có `Main-Class` |
+| `packaging=jar` | Primary binary artifact is a JAR |
+| `maven.compiler.release=17` | Compiles code targeting Java 17 |
+| `project.build.sourceEncoding=UTF-8` | Reads Java sources with Vietnamese text consistently |
+| `project.reporting.outputEncoding=UTF-8` | Consistent default charset/encoding for report output |
+| `maven-javadoc-plugin 3.12.0` | Generates HTML and packages the Javadoc JAR |
+| `javadoc:jar`, `phase=package` | Creates and attaches Javadoc during `mvn package` |
+| `classifier=javadoc` | Uses the conventional classifier for API docs |
+| `attach=true` | Attaches secondary artifact to ride along on `install`/`deploy` |
+| `show=public` | Focuses generated documentation on public members |
+| `failOnError=true` | Fails rather than silently succeeding when `javadoc` errors |
+| `junit-jupiter`, `surefire` | Runs unit tests prior to packaging |
+| `maven-jar-plugin` | Produces binary JAR with `Main-Class` |
 
-`<show>public</show>` không làm `Greeter.class` mất protected/package-private members; chỉ chọn những phần được Javadoc tool trình bày. Trong mã mẫu, những API mà người dùng cần đọc đều `public`.
+`<show>public</show>` does not strip protected or package-private members from `Greeter.class`; it only filters what the `javadoc` tool renders. In the sample code, all APIs users need to read are `public`.
 
-### 7.3. package-info.java: mô tả package
+### 7.3. package-info.java: Documenting the Package
 
-Tạo `src/main/java/vn/example/api/package-info.java`:
+Create `src/main/java/vn/example/api/package-info.java`:
 
 ~~~java
 /**
- * Cung cấp API đơn giản để tạo câu chào cho ứng dụng Java.
+ * Provides a simple API to construct greeting messages for Java applications.
  *
- * <p>Client có thể sử dụng {@link vn.example.api.Greeter} mà không cần
- * khởi tạo một đối tượng nào.</p>
+ * <p>Clients can use {@link vn.example.api.Greeter} without instantiating
+ * any objects.</p>
  *
  * @since 1.0
  */
 package vn.example.api;
 ~~~
 
-File `package-info.java` là cách chuẩn để tài liệu hóa package. Nó không chứa method `main` và không thay thế class Java thực thi. Công cụ Javadoc sẽ dùng nội dung này cho trang package summary.
+`package-info.java` is the standard way to document a package. It contains no `main` method and does not replace executable Java classes. The Javadoc tool uses this content for the package summary page.
 
-### 7.4. Greeter.java: API công khai có hợp đồng rõ
+### 7.4. Greeter.java: Public API with Clear Contract
 
-Tạo `src/main/java/vn/example/api/Greeter.java`:
+Create `src/main/java/vn/example/api/Greeter.java`:
 
 ~~~java
 package vn.example.api;
 
 /**
- * API tạo câu chào bằng tên người nhận.
+ * API for building greetings from a recipient name.
  *
- * <p>Lớp này không lưu trạng thái và chỉ cung cấp phương thức tĩnh.
- * Ví dụ: {@code Greeter.hello("Maven")} trả về
+ * <p>This class holds no state and provides only static methods.
+ * Example: {@code Greeter.hello("Maven")} returns
  * {@code "Xin chào, Maven!"}.</p>
  *
- * <p>Xem thêm {@link Greeter#hello(String)}.</p>
+ * <p>See also {@link Greeter#hello(String)}.</p>
  *
  * @since 1.0
  */
 public final class Greeter {
     private Greeter() {
-        // Không tạo instance của utility class.
+        // Do not instantiate this utility class.
     }
 
     /**
-     * Tạo câu chào sau khi loại khoảng trắng ở hai đầu tên.
+     * Creates a greeting after trimming whitespace from both ends of the name.
      *
-     * @param name tên người nhận, không được null hoặc chỉ gồm khoảng trắng
-     * @return câu chào có dạng {@code "Xin chào, <tên>!"}
-     * @throws IllegalArgumentException nếu {@code name} không hợp lệ
+     * @param name recipient name, must not be null or whitespace-only
+     * @return greeting formatted as {@code "Xin chào, <name>!"}
+     * @throws IllegalArgumentException if {@code name} is invalid
      * @since 1.0
      */
     public static String hello(String name) {
@@ -538,25 +538,25 @@ public final class Greeter {
 }
 ~~~
 
-**Giải thích API:**
+**API notes:**
 
-- `Greeter` là `public final class`, không thể bị subclass.
-- Constructor `private` ngăn tạo instance của utility class.
-- `hello(String)` nhận tên, loại khoảng trắng hai đầu và trả về câu chào.
-- `name==null` hoặc `name.isBlank()` dẫn đến `IllegalArgumentException`.
-- `{@code ...}` in ký tự trong code theo cách phù hợp, **không phải HTML tag `<code>` viết trong Java string**.
-- `{@link Greeter#hello(String)}` trỏ đến API method đang được Javadoc tạo trang.
-- `@since 1.0` là thông tin version của API theo quy ước project; nó không tự làm compiler từ chối một version cũ hơn.
+- `Greeter` is a `public final class`, so it cannot be subclassed.
+- The `private` constructor prevents instantiating the utility class.
+- `hello(String)` takes a name, trims whitespace at both ends, and returns the greeting.
+- `name==null` or `name.isBlank()` triggers `IllegalArgumentException`.
+- `{@code ...}` renders characters as code properly, **instead of raw `<code>` tags written inside Java strings**.
+- `{@link Greeter#hello(String)}` links to the API method whose page Javadoc generates.
+- `@since 1.0` is API version documentation per project convention; it does not make the compiler reject older versions.
 
-### 7.5. Main.java: mã chạy để kiểm chứng library
+### 7.5. Main.java: Code to Verify the Library
 
-Tạo `src/main/java/vn/example/api/Main.java`:
+Create `src/main/java/vn/example/api/Main.java`:
 
 ~~~java
 package vn.example.api;
 
 /**
- * Chương trình trình diễn cách gọi {@link Greeter}.
+ * Program demonstrating how to call {@link Greeter}.
  *
  * @since 1.0
  */
@@ -565,9 +565,9 @@ public final class Main {
     }
 
     /**
-     * In một câu chào cố định ra standard output.
+     * Prints a fixed greeting to standard output.
      *
-     * @param args tham số dòng lệnh, hiện chưa sử dụng
+     * @param args command-line arguments, currently unused
      */
     public static void main(String[] args) {
         System.out.println(Greeter.hello(" Maven "));
@@ -575,17 +575,17 @@ public final class Main {
 }
 ~~~
 
-Stdout **chính xác** khi chạy `Main.main`:
+**Exact** stdout when running `Main.main`:
 
 ~~~text
 Xin chào, Maven!
 ~~~
 
-Đây là stdout của ứng dụng, không phải output của Javadoc Plugin. Việc sinh tài liệu HTML không cần gọi `Main.main`.
+This is the application's stdout, not output from the Javadoc Plugin. Generating HTML docs does not execute `Main.main`.
 
-### 7.6. GreeterTest.java: hai unit tests
+### 7.6. GreeterTest.java: Two Unit Tests
 
-Tạo `src/test/java/vn/example/api/GreeterTest.java`:
+Create `src/test/java/vn/example/api/GreeterTest.java`:
 
 ~~~java
 package vn.example.api;
@@ -609,17 +609,17 @@ class GreeterTest {
 }
 ~~~
 
-JUnit 5 cho phép `@Test` methods package-private. Tên class kết thúc `Test`, được Maven Surefire Plugin nhận theo quy tắc mặc định. Với source và POM chính xác, dự kiến **2 tests PASS**.
+JUnit 5 permits package-private `@Test` methods. The class name ends with `Test`, picked up by Maven Surefire Plugin's default naming rules. With accurate sources and POM, **2 tests PASS** is expected.
 
-**Không lẫn test documentation:** Javadoc goal `jar` thông thường tạo docs cho **source chính** ở `src/main/java`; nó không tự đưa `GreeterTest` vào API documentation JAR của main code. Nếu muốn Javadoc cho test sources, phải dùng goal chuyên biệt như `javadoc:test-javadoc` hoặc `javadoc:test-jar` khi thực sự cần.
+**Do not mix up test documentation:** the regular Javadoc `jar` goal documents **main sources** in `src/main/java`; it does not put `GreeterTest` into the main code's API documentation JAR. To generate Javadoc for test sources, use dedicated goals like `javadoc:test-javadoc` or `javadoc:test-jar` when genuinely needed.
 
 ---
 
-## 8. Build và kiểm tra hai file JAR
+## 8. Building and Inspecting Both JAR Files
 
-### 8.1. Kiểm tra môi trường
+### 8.1. Checking the Environment
 
-Trong thư mục `api-javadoc-demo`:
+In `api-javadoc-demo`:
 
 ~~~bash
 mvn -version
@@ -627,15 +627,15 @@ javac -version
 javadoc --version
 ~~~
 
-Maven cần chạy trong môi trường có JDK phù hợp với source/release 17. Trong IDE, nhớ kiểm tra **Maven runner JDK** chứ không chỉ Project SDK.
+Maven must run in an environment with a JDK supporting source/release 17. In an IDE, check the **Maven runner JDK**, not only the Project SDK.
 
-### 8.2. Chạy build sạch
+### 8.2. Running a Clean Build
 
 ~~~bash
 mvn clean package
 ~~~
 
-Theo POM mẫu, Maven sẽ đi qua compile, test và package. Kỳ vọng **2 unit tests PASS**. Tại package, Maven JAR Plugin và execution `attach-javadocs` của Maven Javadoc Plugin tạo hai JAR:
+Per the sample POM, Maven runs compile, test, and package. Expected: **2 unit tests PASS**. At `package`, Maven JAR Plugin and the Maven Javadoc Plugin `attach-javadocs` execution create two JARs:
 
 ~~~text
 target/
@@ -651,9 +651,9 @@ target/
     └── TEST-vn.example.api.GreeterTest.xml
 ~~~
 
-Maven có thể tạo thêm thư mục Javadoc/report và metadata. Cây trên chỉ liệt kê những file trọng tâm; không giả định toàn bộ `target` chỉ có đúng các mục đó.
+Maven may create additional Javadoc/report folders and metadata. This tree lists only key files; do not assume `target` contains solely these items.
 
-Dạng log mong đợi (cách hiển thị có thể khác):
+Expected log pattern (exact formatting may vary):
 
 ~~~text
 maven-compiler-plugin:3.14.1:compile
@@ -663,15 +663,15 @@ maven-javadoc-plugin:3.12.0:jar (attach-javadocs)
 BUILD SUCCESS
 ~~~
 
-**Dấu hiệu quan trọng:** goal `maven-javadoc-plugin:jar` được kích hoạt trong phase `package`. Nếu chỉ thấy compiler, Surefire và JAR Plugin, hãy kiểm tra execution `attach-javadocs` có thực sự nằm trong `build/plugins` và POM hiệu lực không.
+**Key indicator:** goal `maven-javadoc-plugin:jar` ran in the `package` phase. If you only see compiler, Surefire, and JAR Plugin, verify that the `attach-javadocs` execution is actually in `build/plugins` and the effective POM.
 
-### 8.3. Kiểm tra nội dung binary JAR
+### 8.3. Inspecting Binary JAR Contents
 
 ~~~bash
 jar tf target/api-javadoc-demo-1.0.0.jar
 ~~~
 
-Trong kết quả phải có những đường dẫn tương tự:
+Output should include paths like:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -679,15 +679,15 @@ vn/example/api/Greeter.class
 vn/example/api/Main.class
 ~~~
 
-File `.class` có thể được JVM nạp để chạy. Javadoc Plugin không làm Java bytecode trong JAR chính biến thành HTML.
+`.class` files can be loaded and run by the JVM. The Javadoc Plugin does not turn Java bytecode in the main JAR into HTML.
 
-### 8.4. Kiểm tra nội dung Javadoc JAR
+### 8.4. Inspecting Javadoc JAR Contents
 
 ~~~bash
 jar tf target/api-javadoc-demo-1.0.0-javadoc.jar
 ~~~
 
-Các entry quan trọng cần tìm:
+Key entries to find:
 
 ~~~text
 index.html
@@ -696,46 +696,46 @@ vn/example/api/Main.html
 vn/example/api/package-summary.html
 ~~~
 
-JDK Javadoc tool có thể tạo thêm `stylesheet.css`, `search.js`, `element-list`, index files và nhiều assets. Không yêu cầu thứ tự entry cố định trong archive. Bằng chứng chính là **HTML API pages**, đặc biệt `Greeter.html`, nằm trong Javadoc JAR, không phải `Greeter.class`.
+The JDK Javadoc tool also creates `stylesheet.css`, `search.js`, `element-list`, index files, and numerous assets. No fixed entry ordering is required inside the archive. The key evidence is **HTML API pages**, especially `Greeter.html`, inside the Javadoc JAR rather than `Greeter.class`.
 
-Kiểm tra nhanh trên Linux/macOS:
+Quick check on Linux/macOS:
 
 ~~~bash
 jar tf target/api-javadoc-demo-1.0.0-javadoc.jar | grep 'vn/example/api/Greeter.html'
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 jar tf target/api-javadoc-demo-1.0.0-javadoc.jar |
     Select-String 'vn/example/api/Greeter.html'
 ~~~
 
-`jar tf` là command của **JDK jar tool**, không phải Maven goal. Nó đọc file JAR, không thay POM hoặc source.
+`jar tf` is a **JDK `jar` tool** command, not a Maven goal. It reads the JAR file without altering the POM or sources.
 
-### 8.5. Chạy chương trình và phân biệt output
+### 8.5. Running the Program and Distinguishing Output
 
 ~~~bash
 java -jar target/api-javadoc-demo-1.0.0.jar
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Xin chào, Maven!
 ~~~
 
-**Đừng chạy:**
+**Do not run:**
 
 ~~~bash
 java -jar target/api-javadoc-demo-1.0.0-javadoc.jar
 ~~~
 
-với kỳ vọng chương trình chạy. Javadoc JAR chứa HTML, không phải binary executable application. Nó không nhất thiết có `Main-Class` và không chứa `Main.class` dùng cho launcher.
+expecting the program to run. The Javadoc JAR contains HTML, not an executable binary application. It lacks `Main-Class` and `Main.class` for the launcher.
 
-### 8.6. Xem HTML trong Javadoc JAR
+### 8.6. Viewing HTML Inside the Javadoc JAR
 
-Một Javadoc JAR là ZIP-compatible archive. Có thể giải nén nó vào một thư mục riêng rồi mở `index.html` bằng browser. Ví dụ từ thư mục project:
+A Javadoc JAR is a ZIP-compatible archive. You can extract it into a separate directory and open `index.html` in a browser. For example, from the project directory:
 
 ~~~bash
 mkdir -p target/extracted-javadoc
@@ -743,27 +743,27 @@ cd target/extracted-javadoc
 jar xf ../api-javadoc-demo-1.0.0-javadoc.jar
 ~~~
 
-Đoạn trên là lệnh cho shell **Unix-like**. Với PowerShell, tạo thư mục bằng `New-Item -ItemType Directory -Force`, di chuyển vào đó rồi dùng `jar xf` với đường dẫn chính xác. Đây là thao tác đọc tài liệu **sau khi build**, không cần thay lại Maven Javadoc Plugin.
+The snippet above uses **Unix-like** shell commands. In PowerShell, create the directory with `New-Item -ItemType Directory -Force`, navigate into it, and run `jar xf` with the proper path. This is a **post-build** inspection step requiring no changes to Maven Javadoc Plugin.
 
-Không dùng `jar xf` trực tiếp ở project root nếu bạn không muốn tạo các thư mục HTML lẫn trong source tree.
+Avoid running `jar xf` directly at the project root so you do not mix extracted HTML folders into the source tree.
 
 ---
 
-## 9. Từ “tạo file” đến “attach artifact”: mvn install
+## 9. From “Creating a File” to “Attaching an Artifact”: mvn install
 
-**Tạo Javadoc JAR trong `target` chưa đủ để chứng minh được đính kèm vào hệ thống artifact của Maven.**
+**Creating the Javadoc JAR in `target` is not enough to prove it is attached to Maven's artifact system.**
 
-Khi goal `javadoc:jar` chạy với `attach=true`, nó đăng ký artifact phụ `classifier=javadoc` vào project hiện hành. Sau đó, Maven Install Plugin hoặc Maven Deploy Plugin có thể xử lý các artifact đã được attach cùng artifact chính.
+When `javadoc:jar` runs with `attach=true`, it registers the secondary artifact `classifier=javadoc` with the current project. Thereafter, the Maven Install Plugin or Maven Deploy Plugin processes attached artifacts alongside the main artifact.
 
-### 9.1. Install vào local repository
+### 9.1. Installing into the Local Repository
 
-Từ project root:
+From the project root:
 
 ~~~bash
 mvn clean install
 ~~~
 
-Lệnh này chạy các phase đến `install`, bao gồm `package`, nên execution Javadoc vẫn được gọi. Sau khi install thành công, ở local repository mặc định bạn thường thấy:
+This runs phases through `install`, including `package`, so the Javadoc execution runs as well. After `install` succeeds, in the default local repository you normally see:
 
 ~~~text
 ~/.m2/repository/vn/example/api-javadoc-demo/1.0.0/
@@ -772,73 +772,73 @@ Lệnh này chạy các phase đến `install`, bao gồm `package`, nên execut
 └── api-javadoc-demo-1.0.0-javadoc.jar
 ~~~
 
-Local repository có thể nằm ở đường dẫn khác nếu settings đã tùy chỉnh. Thư mục có thể chứa thêm metadata/checksum, không giới hạn vào ba file trên.
+The local repository path may differ if settings customize it. The folder may also contain metadata/checksums, not limited to the three files above.
 
-**Bằng chứng:** cùng version, binary JAR và `-javadoc.jar` đều được cài vào repository theo tọa độ của project. Trong Maven, Javadoc artifact không phải một dependency runtime cần thiết của ứng dụng; IDE hoặc công cụ tài liệu có thể tải nó riêng.
+**Evidence:** for the same version, both the binary JAR and `-javadoc.jar` are installed into the repository under the project's coordinates. In Maven, the Javadoc artifact is not a runtime dependency needed by applications; IDEs or documentation tools fetch it separately.
 
-### 9.2. Kiểm tra artifact bằng Maven Dependency Plugin
+### 9.2. Verifying the Artifact with Maven Dependency Plugin
 
-Sau install, nếu plugin Dependency Plugin khả dụng, có thể yêu cầu artifact phụ tường minh:
+After installing, if the Dependency Plugin is available, you can explicitly request the secondary artifact:
 
 ~~~bash
 mvn dependency:get \
     -Dartifact=vn.example:api-javadoc-demo:1.0.0:jar:javadoc
 ~~~
 
-Dòng này dùng cú pháp nhiều dòng **Bash/Unix shell**. Trên Windows PowerShell hoặc CMD, dùng **một dòng**:
+This uses **Bash/Unix shell** multiline syntax. On Windows PowerShell or CMD, run it on **a single line**:
 
 ~~~bash
 mvn dependency:get "-Dartifact=vn.example:api-javadoc-demo:1.0.0:jar:javadoc"
 ~~~
 
-Thứ tự trong `-Dartifact` của Dependency Plugin là:
+The order in `-Dartifact` for the Dependency Plugin is:
 
 ~~~text
 groupId:artifactId:version:packaging:classifier
 ~~~
 
-Nếu artifact Javadoc đã install, Maven thường có thể giải quyết nó từ local repository. Cần lưu ý phiên bản và hành vi của Dependency Plugin có thể khác; `dependency:get` không thay thế việc xác nhận goal install đã attach trong đúng session.
+If the Javadoc artifact is installed, Maven can resolve it from the local repository. Note that Dependency Plugin versions and behavior can vary; `dependency:get` does not replace confirming that `install` actually attached it in the right session.
 
-### 9.3. Deploy sang remote repository
+### 9.3. Deploying to a Remote Repository
 
-Khi project có deployment repository đã cấu hình, credentials đúng và policy cho phép, lệnh:
+When a project has a configured deployment repository, valid credentials, and permitting policies, running:
 
 ~~~bash
 mvn clean deploy
 ~~~
 
-sẽ chạy lifecycle đến `deploy`, gồm bước tạo Javadoc JAR. Maven Deploy Plugin có thể publish artifact chính và các attached artifacts như `javadoc`. **Không chạy deploy vào repository thật chỉ để học**; bài tập không cung cấp server hay credentials và không yêu cầu bạn đăng artifact công khai.
+runs the lifecycle through `deploy`, including creating the Javadoc JAR. The Maven Deploy Plugin publishes both the main artifact and attached artifacts such as `javadoc`. **Do not run `deploy` against a real repository just for learning**; this exercise provides no server or credentials and does not ask you to publish artifacts publicly.
 
-Một release tốt nên xác minh từ repository rằng **đúng version** có:
+A sound release verifies from the repository that **the exact version** contains:
 
 - Binary JAR.
 - Javadoc JAR.
 - POM metadata.
-- Sources JAR nếu quy trình phát hành yêu cầu và đã cấu hình riêng.
+- Sources JAR if release policy requires it and it is separately configured.
 
-### 9.4. -DskipTests không đồng nghĩa skip Javadoc
+### 9.4. -DskipTests Does Not Mean Skip Javadoc
 
-Nếu sử dụng:
+If you run:
 
 ~~~bash
 mvn -DskipTests package
 ~~~
 
-Surefire có thể bỏ thực thi test, nhưng Javadoc execution vẫn có thể chạy vì nó là **plugin khác**. Ngược lại, nếu dùng:
+Surefire may skip running tests, yet Javadoc execution still runs because it is a **different plugin**. Conversely, if you run:
 
 ~~~bash
 mvn -Dmaven.javadoc.skip=true package
 ~~~
 
-Maven Javadoc Plugin có tham số skip, nên Javadoc generation có thể bị bỏ qua; các bước compile/test của plugin khác không tự đổi theo.
+the Maven Javadoc Plugin has a skip parameter, so Javadoc generation is skipped while other plugins' compile/test steps proceed unaffected.
 
-**Chỉ dùng skip cho tình huống được phép**. Trong pipeline release bắt buộc có Javadoc JAR, skip có thể tạo bộ artifact thiếu documentation; phải có check trên output/repository.
+**Use skip flags only when permitted.** In release pipelines where a Javadoc JAR is mandatory, skipping can produce an artifact bundle missing documentation; enforce checks on outputs/repositories.
 
 ---
 
-## 10. Tại sao classifier=javadoc quan trọng?
+## 10. Why Does classifier=javadoc Matter?
 
-Maven nhận diện một artifact bằng các trường như:
+Maven identifies an artifact via fields such as:
 
 ~~~text
 groupId       = vn.example
@@ -848,23 +848,23 @@ type/extension= jar
 classifier    = javadoc
 ~~~
 
-Với binary JAR, classifier thường **không có**. Với Javadoc JAR, classifier mặc định là `javadoc`. Vì vậy tên file thông thường thêm hậu tố:
+For the binary JAR, the classifier is normally **empty**. For the Javadoc JAR, the default classifier is `javadoc`. Hence the standard filename adds the suffix:
 
 ~~~text
 api-javadoc-demo-1.0.0-javadoc.jar
 ~~~
 
-Không phải:
+Not:
 
 ~~~text
 api-javadoc-demo-javadoc-2.0.0.jar
 ~~~
 
-trừ khi artifactId/version thực sự đã được thay đổi một cách khác. `javadoc` là classifier, không phải một release version riêng.
+unless `artifactId`/`version` were changed differently. `javadoc` is a classifier, not a separate release version.
 
-### 10.1. Consumer khai dependency thế nào?
+### 10.1. How Do Consumers Declare the Dependency?
 
-Người dùng thư viện thường chỉ khai:
+Library users normally declare only:
 
 ~~~xml
 <dependency>
@@ -874,50 +874,50 @@ Người dùng thư viện thường chỉ khai:
 </dependency>
 ~~~
 
-Maven đưa **binary JAR** vào compile/runtime classpath theo scope. IDE hoặc công cụ có thể nhận diện tài liệu bằng artifact `javadoc` theo tọa độ liên quan.
+Maven puts the **binary JAR** on the compile/runtime classpath per scope. IDEs or tools locate documentation via the `javadoc` artifact under related coordinates.
 
-**Không cần** khai:
+**Do not** declare:
 
 ~~~xml
 <classifier>javadoc</classifier>
 ~~~
 
-trong dependency thông thường của ứng dụng để “bật Javadoc”. Làm vậy có thể khiến Maven đưa **HTML JAR** thay cho binary JAR vào classpath và làm mất `Greeter.class` mà compiler cần.
+inside an application's normal dependency just to “enable Javadoc”. Doing so tells Maven to put the **HTML JAR** instead of the binary JAR onto the classpath, omitting `Greeter.class` needed by the compiler.
 
-### 10.2. Khi nào cần trực tiếp tải Javadoc artifact?
+### 10.2. When Do You Download the Javadoc Artifact Directly?
 
-Khi build tài liệu offline, kiểm tra release, mirror repository hoặc dùng một công cụ nhận artifact classifier `javadoc`. Khi đó lấy qua Dependency Plugin/repository browser đúng artifact; **không coi nó là application dependency**.
+When building offline documentation, auditing a release, mirroring repositories, or using a tool expecting a `javadoc`-classifier artifact. Fetch it via Dependency Plugin or repository browsers as an artifact; **never treat it as an application dependency**.
 
-### 10.3. Vì sao không cho HTML vào binary JAR?
+### 10.3. Why Not Put HTML Inside the Binary JAR?
 
-Về kỹ thuật, JAR có thể chứa arbitrary resources. Nhưng convention Maven phân biệt binary, sources và javadoc artifacts để:
+Technically, a JAR can hold arbitrary resources. Yet Maven convention separates binary, sources, and javadoc artifacts so that:
 
-- Runtime dependency không phải tải các trang HTML không cần thiết.
-- IDE và repository tools có thể tìm từng loại theo classifier chuẩn.
-- Người phát hành có thể cập nhật quy trình kiểm tra docs riêng.
-- Build output và release provenance dễ đối chiếu.
+- Runtime dependencies do not download unnecessary HTML pages.
+- IDEs and repository tools locate each kind via standard classifiers.
+- Publishers can update doc validation workflows independently.
+- Build outputs and release provenance are easier to audit.
 
-Với thư viện công khai, tuân theo convention giúp người tiêu dùng dùng công cụ phổ biến ít cấu hình hơn.
+For public libraries, following convention lets consumers use standard tooling with minimal setup.
 
 ---
 
-## 11. Phân biệt Javadoc JAR và Sources JAR
+## 11. Distinguishing Javadoc JAR and Sources JAR
 
-Hai artifact bổ sung khác nhau:
+Two different supplemental artifacts:
 
-| Khía cạnh | Javadoc JAR | Sources JAR |
+| Aspect | Javadoc JAR | Sources JAR |
 | --- | --- | --- |
-| Classifier chuẩn | `javadoc` | `sources` |
-| Nội dung | HTML API docs, stylesheets, index | `.java`, source resources phù hợp |
+| Standard classifier | `javadoc` | `sources` |
+| Contents | HTML API docs, stylesheets, indexes | `.java`, matching source resources |
 | Plugin | Maven Javadoc Plugin | Maven Source Plugin |
-| Goal thường gặp | `javadoc:jar` | `source:jar-no-fork` |
-| Công dụng | Đọc API và điều hướng documentation | IDE mở source, debug, tham khảo implementation |
-| Có thể chạy bằng `java -jar`? | Không | Không |
-| Có tự sinh khi gọi JAR Plugin `jar`? | Không | Không |
+| Common goal | `javadoc:jar` | `source:jar-no-fork` |
+| Purpose | Reading APIs and browsing documentation | IDE source navigation, debugging, implementation inspection |
+| Runnable via `java -jar`? | No | No |
+| Auto-generated by JAR Plugin `jar`? | No | No |
 
-Nếu project chỉ cấu hình Javadoc Plugin, **không giả định có `-sources.jar`**. Muốn phát hành cả hai, cấu hình Maven Source Plugin riêng ở một execution/profile phù hợp và kiểm tra cả hai artifact.
+If a project configures only the Javadoc Plugin, **do not assume `-sources.jar` exists**. To publish both, configure the Maven Source Plugin separately in an appropriate execution/profile and inspect both artifacts.
 
-Ví dụ **snippet bổ sung** cho sources, đặt trong `build/plugins` nếu chính sách release cần:
+**Supplemental snippet** for sources, placed under `build/plugins` if release policy requires it:
 
 ~~~xml
 <plugin>
@@ -936,33 +936,33 @@ Ví dụ **snippet bổ sung** cho sources, đặt trong `build/plugins` nếu c
 </plugin>
 ~~~
 
-Mẫu project runnable **không bắt buộc** thêm snippet này; nó chỉ giải thích cách phát hành sources nếu cần. `source:jar-no-fork` tránh một số vấn đề fork lifecycle không cần thiết so với goal khác trong tình huống attach khi package.
+The runnable sample project **does not require** this snippet; it merely shows how to publish sources if needed. `source:jar-no-fork` avoids unnecessary lifecycle forking compared to the other goal when attaching during `package`.
 
 ---
 
-## 12. Xác minh tài liệu có thực sự hữu ích
+## 12. Verifying That Documentation Is Actually Useful
 
-Một file Javadoc JAR tồn tại chưa chắc nội dung tốt. Khi làm code review, hãy xác minh:
+Having a Javadoc JAR file does not guarantee good content. During code review, verify:
 
-1. Có `index.html` và trang package/class đúng.
-2. Trang `Greeter.html` hiển thị chữ tiếng Việt chính xác, không bị lỗi encoding.
-3. Method `hello(String)` có phần mô tả input, return và lỗi.
-4. Link từ package page tới `Greeter` hoạt động.
-5. Link `Greeter#hello(String)` được resolve.
-6. API nội bộ không chủ ý công khai có bị lọt vào docs không?
-7. Generated HTML có quá nhiều broken links hoặc warnings không?
-8. Javadoc JAR được đóng từ **cùng revision và version** với binary JAR không?
+1. `index.html` and the right package/class pages exist.
+2. `Greeter.html` displays Vietnamese characters cleanly without encoding corruption.
+3. Method `hello(String)` documents input, return value, and exceptions.
+4. Links from the package page to `Greeter` work.
+5. The `Greeter#hello(String)` link resolves.
+6. Unintended internal APIs did not leak into the docs.
+7. Generated HTML does not have excessive broken links or warnings.
+8. The Javadoc JAR was packaged from the **same revision and version** as the binary JAR.
 
-### 12.1. Lỗi encoding
+### 12.1. Encoding Issues
 
-Trong POM mẫu:
+In the sample POM:
 
 ~~~xml
 <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 ~~~
 
-Cùng với Javadoc Plugin:
+Along with Javadoc Plugin:
 
 ~~~xml
 <encoding>UTF-8</encoding>
@@ -970,135 +970,135 @@ Cùng với Javadoc Plugin:
 <charset>UTF-8</charset>
 ~~~
 
-`encoding` liên quan cách đọc source; `docencoding` là encoding HTML output; `charset` khai charset trong HTML. Maven Javadoc Plugin 3.12.0 có hỗ trợ các tham số này. Việc thiết lập đồng nhất tránh hiển thị tiếng Việt thành ký tự lỗi khi build trên Windows/CI có locale khác.
+`encoding` governs reading sources; `docencoding` sets HTML output encoding; `charset` sets the HTML charset declaration. Maven Javadoc Plugin 3.12.0 supports these parameters. Keeping them consistent prevents Vietnamese text from rendering as garbled characters when building on Windows/CI with differing locales.
 
-Đừng chữa lỗi encoding bằng cách thay nội dung tài liệu tiếng Việt bằng ASCII không dấu; sửa cấu hình và đảm bảo file source thực tế được lưu UTF-8.
+Do not “fix” encoding issues by stripping Vietnamese diacritics into plain ASCII; fix the configuration and ensure source files are saved as UTF-8.
 
-### 12.2. Lỗi @link
+### 12.2. @link Errors
 
-Ví dụ đúng trong class `Greeter`:
+Valid example inside class `Greeter`:
 
 ~~~java
 /**
- * Xem {@link Greeter#hello(String)}.
+ * See {@link Greeter#hello(String)}.
  */
 ~~~
 
-Nếu bạn viết một class/method không tồn tại hoặc signature sai, javadoc tool có thể báo:
+If you reference a non-existent class/method or wrong signature, the `javadoc` tool may report:
 
 ~~~text
 reference not found
 ~~~
 
-Có những khác biệt giữa link tới type ở package khác, nested type, generics và overloads. Khi gặp lỗi, hãy kiểm tra **fully qualified type name** hoặc signature method theo tài liệu Javadoc tool; đừng tắt toàn bộ doclint chỉ để che broken link.
+There are differences when linking to types in other packages, nested types, generics, and overloads. On errors, verify the **fully qualified type name** or method signature per Javadoc tool rules; do not disable doclint entirely just to hide broken links.
 
-### 12.3. Không nên công khai secret, path nội bộ
+### 12.3. Avoid Exposing Secrets or Internal Paths
 
-Javadoc có thể được phát hành công khai lên Maven Central hoặc repository chia sẻ. Không đưa credentials, API keys, hostnames bí mật, customer data hoặc endpoint production nội bộ vào comments hay output HTML. Một Javadoc JAR đã deploy có thể bị cache và sao chép lâu dài.
+Javadoc may be published publicly to Maven Central or shared repositories. Never put credentials, API keys, secret hostnames, customer data, or internal production endpoints into comments or HTML output. A deployed Javadoc JAR can be cached and mirrored long-term.
 
-### 12.4. Public API là một cam kết thiết kế
+### 12.4. A Public API Is a Design Commitment
 
-Nếu nhiều team dùng thư viện, Javadoc cần mô tả các quy tắc như nullability, thread safety, exception conditions, behavior của empty inputs, backward compatibility và semantics của version. Tài liệu đúng nhưng thiếu các contract này có thể gây lỗi tích hợp dù method signatures hợp lệ.
+If multiple teams use a library, Javadoc should document rules such as nullability, thread safety, exception conditions, behavior on empty inputs, backward compatibility, and version semantics. Valid docs omitting these contracts can cause integration bugs even when method signatures look valid.
 
 ---
 
-## 13. Các lỗi Javadoc thường gặp: compile PASS nhưng package FAIL
+## 13. Common Javadoc Failures: Compile Passes Yet Package Fails
 
-Maven Javadoc Plugin dùng công cụ khác với javac compile thông thường. Vì vậy:
+The Maven Javadoc Plugin invokes a different tool than ordinary `javac` compilation. Therefore:
 
 ~~~text
 mvn test             -> BUILD SUCCESS
 mvn package          -> Javadoc generation FAILED
 ~~~
 
-có thể xảy ra trong POM mẫu, vì `mvn test` chưa đến phase `package` có execution `javadoc:jar`.
+can occur in the sample POM because `mvn test` has not reached `package` where `javadoc:jar` executes.
 
-Những nguyên nhân có thể gồm:
+Possible causes include:
 
-- Javadoc comment chứa `{@link ...}` không resolve được.
-- Thiếu `@param` hoặc `@return` theo doclint checks đang bật.
-- Comment có HTML không hợp lệ, thẻ không đóng.
-- JDK javadoc tool khác mức source/release được yêu cầu.
-- Thiếu type/classpath khi Javadoc phân tích source.
-- Một annotation processor hoặc generated source chưa tạo kịp phase.
-- Charset hoặc source encoding sai.
-- Cấu hình plugin goal/execution không hợp lệ.
-- Remote Javadoc links không truy cập được trong môi trường offline.
+- Javadoc comment contains an unresolvable `{@link ...}`.
+- Missing `@param` or `@return` flagged by enabled doclint checks.
+- Comment contains invalid HTML or unclosed tags.
+- JDK `javadoc` tool version differs from requested source/release level.
+- Missing type/classpath when Javadoc analyzes sources.
+- An annotation processor or generated source did not run in an earlier phase.
+- Incorrect charset or source encoding.
+- Invalid plugin goal/execution configuration.
+- Remote Javadoc links unreachable in an offline environment.
 
-### 13.1. Đọc đúng lỗi thay vì tắt failOnError
+### 13.1. Read the Error Instead of Disabling failOnError
 
-Maven Javadoc Plugin có:
+Maven Javadoc Plugin offers:
 
 ~~~xml
 <failOnError>true</failOnError>
 <failOnWarnings>false</failOnWarnings>
 ~~~
 
-`failOnError` mặc định true; `failOnWarnings` mặc định false trong 3.12.0. Lỗi nghiêm trọng khi generate docs sẽ làm build fail theo thiết lập mặc định. Khi bật `failOnWarnings=true` trong CI, cảnh báo có thể trở thành fail để nâng chất lượng docs, nhưng cần review warnings hợp lệ và tránh flaky remote links.
+`failOnError` defaults to `true`; `failOnWarnings` defaults to `false` in 3.12.0. Fatal doc generation errors fail the build by default. Enabling `failOnWarnings=true` in CI turns warnings into build failures to raise doc quality, though you should review valid warnings and avoid flaky remote links.
 
-Không đặt `failOnError=false` vĩnh viễn chỉ để pipeline xanh. Nó có thể che Javadoc không sinh được tài liệu đúng hoặc artifact bị thiếu.
+Do not leave `failOnError=false` permanently just to keep pipelines green. That can mask Javadoc failing to generate valid docs or missing artifacts.
 
-### 13.2. doclint có tác dụng gì?
+### 13.2. What Does doclint Do?
 
-JDK Javadoc tool có kiểm tra documentation (doclint) với các nhóm như syntax, HTML, missing tags, references và accessibility tùy JDK. Maven Javadoc Plugin hỗ trợ tham số `doclint`, ví dụ:
+The JDK Javadoc tool includes documentation checks (doclint) covering syntax, HTML, missing tags, references, and accessibility depending on the JDK. Maven Javadoc Plugin exposes the `doclint` parameter, e.g.:
 
 ~~~xml
 <doclint>all</doclint>
 ~~~
 
-Khi bật những checks nghiêm ngặt, code có Javadoc thiếu tags có thể bị cảnh báo/lỗi. Đối với một library API thực, hãy sửa comments; chỉ tắt một nhóm checks khi hiểu rõ lý do và ghi chú chính sách. Không khuyên dùng `-Xdoclint:none` như giải pháp mặc định.
+When strict checks are enabled, Javadoc missing tags can trigger warnings/errors. For a real library API, fix the comments; disable a check group only with a clear rationale and documented policy. Do not recommend `-Xdoclint:none` as a default workaround.
 
-Trong POM runnable, chúng ta **không cấu hình `doclint` đặc biệt**; JDK 17/Javadoc Plugin áp dụng hành vi mặc định của tool. Các public methods đã được document để hạn chế lỗi missing documentation.
+In the runnable POM, we **do not configure a custom `doclint`**; JDK 17/Javadoc Plugin applies the tool's defaults. Public methods are already documented to avoid missing-documentation errors.
 
-### 13.3. Javadoc không có public class
+### 13.3. Javadoc with No Public Classes
 
-Nếu module chỉ có package-private classes, Javadoc Plugin với `show=public` có thể không tạo những trang public API như kỳ vọng. Cần xác định module có **API công khai đáng document** hay không. Đừng lấp đầy archive bằng public dummy class chỉ để tạo một Javadoc file.
+If a module contains only package-private classes, Javadoc Plugin with `show=public` may produce none of the expected public API pages. Determine whether the module actually has a **public API worth documenting**. Do not pad the archive with a dummy public class just to emit a Javadoc file.
 
-### 13.4. Missing JDK tool
+### 13.4. Missing JDK Tool
 
-Một Docker runtime image có thể chứa chỉ `java` mà không có `javadoc`. Build release thường cần một **JDK image**, còn runtime deployment có thể dùng JRE/runtime image. Nếu Maven đang chạy trong runtime image, Javadoc goal có thể fail trước khi tạo archive.
+A Docker runtime image may include only `java` without `javadoc`. Release builds typically require a **JDK image**, whereas runtime deployments can use a JRE/runtime image. If Maven runs inside a runtime image, the Javadoc goal may fail before creating the archive.
 
-Cách điều tra:
+To investigate:
 
 ~~~bash
 mvn -version
 javadoc --version
 ~~~
 
-Nếu tool nằm trong JDK khác với Maven runtime, xem `JAVA_HOME`, PATH và plugin toolchain/executable settings. Không copy bừa binary `javadoc` từ JDK khác mà không có các thư viện cần thiết của bộ JDK đó.
+If the tool sits in a different JDK than Maven's runtime, check `JAVA_HOME`, `PATH`, and plugin toolchain/executable settings. Never copy a `javadoc` binary haphazardly from another JDK without its supporting JDK libraries.
 
 ---
 
-## 14. Lỗi khi Javadoc được tạo nhưng không xuất hiện ở repository
+## 14. Error: Javadoc Is Generated Yet Missing from the Repository
 
-Tình huống:
+Situation:
 
 ~~~text
-target/api-javadoc-demo-1.0.0-javadoc.jar    CÓ
-~/.m2/repository/.../-javadoc.jar           KHÔNG
+target/api-javadoc-demo-1.0.0-javadoc.jar    PRESENT
+~/.m2/repository/.../-javadoc.jar           MISSING
 ~~~
 
-Một số nguyên nhân:
+Possible causes:
 
-1. Bạn mới chạy `mvn package`, chưa chạy `install`. Artifact chỉ nằm trong `target` là bình thường.
-2. `<attach>false</attach>` khiến Javadoc archive không đăng ký vào attached artifacts.
-3. Javadoc execution được chạy bằng một lời gọi goal riêng, sau đó `install` chạy ở **Maven invocation khác** không kích hoạt goal; attachment của invocation trước **không tự tồn tại qua Maven sessions**.
-4. Plugin bị skip trong lần `install`/`deploy`.
-5. Bạn đang kiểm tra nhầm local repository hoặc nhầm artifactId/version.
-6. POM/effective execution khác giữa command, profile hoặc module.
-7. Install/deploy thất bại trước khi xử lý artifacts.
+1. You ran only `mvn package`, not `install`. Having the artifact only in `target` is normal.
+2. `<attach>false</attach>` prevented registering the Javadoc archive in attached artifacts.
+3. The Javadoc execution ran via a separate goal invocation, and `install` ran in **another Maven invocation** that did not trigger the goal; attachments from an earlier invocation **do not persist across Maven sessions**.
+4. The plugin was skipped during `install`/`deploy`.
+5. You checked the wrong local repository or wrong `artifactId`/`version`.
+6. POM/effective executions differ across commands, profiles, or modules.
+7. `install`/`deploy` failed before processing attachments.
 
-### 14.1. Lệnh đáng tin cho demo
+### 14.1. Reliable Command for the Demo
 
 ~~~bash
 mvn clean install
 ~~~
 
-Vì execution `attach-javadocs` nằm ở package, nó chạy **trong cùng Maven lifecycle invocation** với install. Đây là phương án đơn giản để đảm bảo attachment sẵn cho Install Plugin.
+Because the `attach-javadocs` execution runs at `package`, it executes **within the same Maven lifecycle invocation** as `install`. This is the simplest way to ensure the attachment reaches the Install Plugin.
 
-### 14.2. Kiểm tra version và classifier ở đúng đường dẫn
+### 14.2. Checking Version and Classifier at the Exact Path
 
-Với project mẫu:
+For the sample project:
 
 ~~~text
 groupId     vn.example
@@ -1107,23 +1107,23 @@ version     1.0.0
 classifier  javadoc
 ~~~
 
-Đường dẫn trong local repository chuẩn hóa dấu chấm của groupId thành thư mục:
+The local repository path converts dots in `groupId` into directories:
 
 ~~~text
 vn/example/api-javadoc-demo/1.0.0/
 ~~~
 
-Một Javadoc JAR ở thư mục của version khác **không chứng minh** artifact `1.0.0` vừa được attach. Nếu đang điều tra release, kiểm tra build log, local repository và remote repository theo **cùng tọa độ chính xác**.
+Finding a Javadoc JAR in another version's directory **does not prove** version `1.0.0` was just attached. When investigating a release, inspect build logs, the local repository, and the remote repository under the **exact same coordinates**.
 
-### 14.3. Không tự tạo dependency classifier để xác minh API Java
+### 14.3. Do Not Add a Classifier Dependency to Inspect Java APIs
 
-Đặt `classifier=javadoc` trong `dependencies` của ứng dụng sẽ không làm IDE “bật tooltip Javadoc” theo cách Maven API thông thường. Nó yêu cầu artifact HTML được resolve như dependency, gây classpath sai. Hãy để IDE/Dependency Plugin lấy Javadoc như **auxiliary artifact**.
+Adding `classifier=javadoc` to an application's `dependencies` does not make IDEs “show Javadoc tooltips” in the normal Maven way. It forces resolving the HTML archive as a dependency, breaking the classpath. Let IDEs and the Dependency Plugin fetch Javadoc as an **auxiliary artifact**.
 
 ---
 
-## 15. Sử dụng Javadoc Plugin trong parent POM và multi-module
+## 15. Using Javadoc Plugin in a Parent POM and Multi-Module Builds
 
-Một hệ thống có thể có:
+A system might look like:
 
 ~~~text
 company-parent/
@@ -1136,7 +1136,7 @@ company-parent/
     └── pom.xml              packaging=jar
 ~~~
 
-Nếu parent chỉ quản lý **version/configuration**:
+If the parent manages only **version/configuration**:
 
 ~~~xml
 <build>
@@ -1156,22 +1156,22 @@ Nếu parent chỉ quản lý **version/configuration**:
 </build>
 ~~~
 
-đó là configuration được **quản lý**, không tự tạo Javadoc JAR cho mọi module. Muốn module nào attach docs, khai plugin/execution ở module ấy hoặc áp dụng chính sách parent inheritance được review rõ.
+that configuration is **managed**, not automatically generating a Javadoc JAR for every module. For any module that should attach docs, declare the plugin/execution in that module or apply a carefully reviewed parent-inheritance policy.
 
-### 15.1. Version management khác goal execution
+### 15.1. Version Management Differs from Goal Execution
 
-Parent `pluginManagement` giúp child kế thừa version chuẩn nếu child sử dụng plugin tương ứng. Nhưng khi mục tiêu là **tạo Javadoc JAR tự động ở package**, bạn còn cần một execution `jar` được bind trong build của module có API.
+Parent `pluginManagement` ensures children inherit a standardized version when they use the plugin. Yet when the goal is **automatically producing a Javadoc JAR at `package`**, you still need a `jar` execution bound in the build of modules that expose APIs.
 
-Một cách rõ ràng:
+A clean approach:
 
-- Parent quản lý Javadoc Plugin version.
-- Modules có library API khai `build/plugins` + execution attach.
-- App-only modules quyết định có phát hành Javadoc hay không.
-- Parent aggregator `packaging=pom` không tùy tiện tạo Javadoc JAR rỗng cho chính nó.
+- Parent manages the Javadoc Plugin version.
+- Modules with library APIs declare `build/plugins` + the attach execution.
+- App-only modules decide whether to publish Javadoc.
+- The `packaging=pom` parent aggregator does not pointlessly build an empty Javadoc JAR for itself.
 
-### 15.2. Chặn kế thừa execution khi cần
+### 15.2. Blocking Execution Inheritance When Needed
 
-Nếu parent có một Javadoc execution chỉ dành cho parent, có thể dùng:
+If a parent defines a Javadoc execution intended only for the parent, use:
 
 ~~~xml
 <execution>
@@ -1184,57 +1184,57 @@ Nếu parent có một Javadoc execution chỉ dành cho parent, có thể dùng
 </execution>
 ~~~
 
-Đây là snippet: `inherited=false` ở execution ngăn nó truyền xuống child, không tắt goal chạy ở parent nếu nó được kích hoạt. Cần xem effective POM của từng module để biết nơi nào thực sự phát hành Javadoc.
+Snippet note: `inherited=false` on the execution stops it from propagating to children without disabling it on the parent if triggered. Inspect the effective POM of each module to verify which ones actually publish Javadoc.
 
-### 15.3. Build reactor và -pl
+### 15.3. Reactor Builds and -pl
 
-Ví dụ (khi artifactId module đúng là `api-core`):
+Example (when the module's `artifactId` is `api-core`):
 
 ~~~bash
 mvn -pl :api-core clean package
 ~~~
 
-Lệnh chỉ build module được chọn. Nếu module phụ thuộc artifact reactor khác chưa install, có thể cần `-am` để build dependencies. Dù vậy, các module được kéo vào bởi `-am` cũng có lifecycle của riêng chúng; nếu đã khai Javadoc executions, chúng có thể sinh Javadoc JAR. Phải tính đến thời gian build và attachment policy của từng module.
+This builds only the selected module. If the module depends on another reactor artifact not yet installed, add `-am` to build upstream dependencies. Remember that modules pulled in by `-am` run their own lifecycles too; if they declare Javadoc executions, they will also build Javadoc JARs. Account for build time and per-module attachment policies.
 
-### 15.4. Javadoc aggregate khác các Javadoc JAR riêng
+### 15.4. Aggregate Javadoc Differs from Per-Module Javadoc JARs
 
-Mỗi module sinh `-javadoc.jar` riêng giúp user truy cập docs theo artifact cụ thể. Nhưng tổ chức cũng có thể muốn **một bộ tài liệu tổng hợp** qua `javadoc:aggregate` hoặc `javadoc:aggregate-jar`.
+Giving each module its own `-javadoc.jar` lets users fetch docs per specific artifact. Yet organizations may also want **a unified documentation portal** via `javadoc:aggregate` or `javadoc:aggregate-jar`.
 
-- `javadoc:jar`: Javadoc main của **một project không aggregate**, thông thường.
-- `javadoc:aggregate-jar`: đóng Javadoc **tổng hợp nhiều module** thành archive theo cơ chế aggregator.
-- `javadoc:aggregate`: sinh trang HTML aggregate, không tự giống attached Javadoc JAR riêng cho từng child.
+- `javadoc:jar`: main Javadoc of a **non-aggregated project**, normally.
+- `javadoc:aggregate-jar`: packages **cross-module aggregated** Javadoc into an archive at the aggregator level.
+- `javadoc:aggregate`: generates aggregated HTML pages, distinct from individual child attached Javadoc JARs.
 
-Đừng copy `aggregate-jar` vào mọi child POM mà không hiểu aggregator scope. Một aggregate execution thường cần chạy ở POM/phase được thiết kế cho aggregator, với đúng reactor và source dependency relationships. Trong nhiều dự án, **module Javadoc JAR riêng + một site aggregate** là phương án dễ quản lý hơn.
+Never copy `aggregate-jar` into every child POM without understanding aggregator scope. An aggregate execution normally runs on a POM/phase designed for the aggregator, with proper reactor and source dependency wiring. In many projects, **per-module Javadoc JARs plus an aggregate site** is easier to manage.
 
 ---
 
-## 16. Chất lượng tài liệu và tương thích API
+## 16. Documentation Quality and API Compatibility
 
-### 16.1. @param/@return/@throws là một phần review API
+### 16.1. @param/@return/@throws Are Part of API Review
 
-Một API comment tốt nên trả lời những điều mà method signature chưa thể hiện:
+A solid API comment answers what a method signature alone cannot express:
 
-- Null input được phép hay bị từ chối?
-- String có được trim/canonicalize không?
-- Method có side effect hoặc I/O không?
-- Giá trị trả về có null không?
-- Exception được ném ở điều kiện cụ thể nào?
-- Có thread-safe không?
-- Method thuộc API version nào?
-- Có deprecated API cần migration path không?
+- Is `null` input allowed or rejected?
+- Are strings trimmed/canonicalized?
+- Does the method perform side effects or I/O?
+- Can the return value be `null`?
+- Under what exact conditions are exceptions thrown?
+- Is it thread-safe?
+- Which API version introduced the method?
+- Is there a deprecated API needing a migration path?
 
-Ví dụ trong `Greeter` có câu trả lời cho input, output và exception. Đó mới là giá trị của Javadoc JAR; **đóng gói HTML tự thân không làm API trở nên dễ dùng**.
+The `Greeter` example answers input, output, and exception contracts. That is the real value of a Javadoc JAR; **packaging HTML alone does not make an API usable**.
 
 ### 16.2. Deprecated APIs
 
-Khi thay thế một method:
+When replacing a method:
 
 ~~~java
 /**
- * Cách cũ để tạo lời chào.
+ * Legacy way to create a greeting.
  *
- * @return câu chào kiểu cũ
- * @deprecated dùng {@link Greeter#hello(String)}
+ * @return legacy greeting
+ * @deprecated use {@link Greeter#hello(String)}
  */
 @Deprecated(since = "1.1", forRemoval = false)
 public static String oldHello() {
@@ -1242,129 +1242,129 @@ public static String oldHello() {
 }
 ~~~
 
-Đoạn này **chỉ là minh họa**, không thuộc source runnable ở mục 7. Nếu thực sự thêm vào class `Greeter`, cần cập nhật version/API contract và tests tương ứng. Javadoc tool có thể hiển thị thông tin deprecated; annotations như `@Deprecated` và Javadoc `@deprecated` bổ sung ý nghĩa cho nhau.
+This snippet is **illustrative only**, not part of the runnable source in Section 7. If actually added to `Greeter`, update the version/API contract and add tests accordingly. The Javadoc tool renders deprecation notices; `@Deprecated` annotations and Javadoc `@deprecated` tags complement each other.
 
-### 16.3. Giữ tài liệu gắn với đúng code version
+### 16.3. Keep Docs Bound to the Exact Code Version
 
-Nếu binary version 1.0.0 nhưng documentation lấy từ code đã thay đổi ở version 1.1.0, người dùng có thể thấy methods không tồn tại trong JAR họ đang dùng. Bind `javadoc:jar` trong cùng `package` của build tạo binary giúp giảm rủi ro, nhưng CI vẫn cần kiểm tra artifact provenance, build revision và deployment coordinates.
+If the binary is version `1.0.0` yet documentation comes from code modified in `1.1.0`, users will see methods missing from the JAR they actually run. Binding `javadoc:jar` inside the same `package` build that generates the binary reduces this risk, yet CI should still check artifact provenance, build revision, and deployment coordinates.
 
-Không tạo documentation JAR bằng cách copy HTML thủ công của version trước rồi đổi tên file thành version mới.
+Never build a documentation JAR by manually copying HTML from an earlier version and renaming the file to a new version.
 
 ---
 
-## 17. Bài tập xử lý lỗi và kiểm chứng
+## 17. Troubleshooting and Verification Exercises
 
-### Bài tập A — Phân biệt các goal
+### Exercise A — Distinguish the Goals
 
-Trả lời: `jar:jar`, `javadoc:javadoc` và `javadoc:jar` khác gì? Tại sao chỉ chạy `javadoc:javadoc` không chứng minh `classifier=javadoc` đã được attach?
+Answer: how do `jar:jar`, `javadoc:javadoc`, and `javadoc:jar` differ? Why does running `javadoc:javadoc` alone not prove `classifier=javadoc` was attached?
 
-### Bài tập B — Dựng source có documentation comments
+### Exercise B — Author Source with Documentation Comments
 
-Dùng `package-info.java`, `Greeter.java` và `Main.java` ở mục 7. Giải thích vai trò của `@param`, `@return`, `@throws`, `@since`, `{@code}` và `{@link}`. Vì sao một comment `// hello` không sinh mô tả method Javadoc?
+Use `package-info.java`, `Greeter.java`, and `Main.java` from Section 7. Explain the roles of `@param`, `@return`, `@throws`, `@since`, `{@code}`, and `{@link}`. Why doesn't a `// hello` comment produce a Javadoc method description?
 
-### Bài tập C — Build phát hành lần đầu
+### Exercise C — First Release Build
 
-Chạy `mvn clean package`, kiểm tra **2 unit tests PASS**, có binary JAR và Javadoc JAR. Dùng `jar tf` chứng minh binary chứa `Greeter.class`, documentation JAR chứa `Greeter.html`.
+Run `mvn clean package`, verify **2 unit tests PASS**, and confirm both the binary JAR and Javadoc JAR exist. Use `jar tf` to prove the binary contains `Greeter.class` and the documentation JAR contains `Greeter.html`.
 
-### Bài tập D — Xác minh stdout
+### Exercise D — Verify Stdout
 
-Chạy:
+Run:
 
 ~~~bash
 java -jar target/api-javadoc-demo-1.0.0.jar
 ~~~
 
-Stdout phải là:
+Stdout must be:
 
 ~~~text
 Xin chào, Maven!
 ~~~
 
-Giải thích vì sao Javadoc JAR không phải executable JAR.
+Explain why the Javadoc JAR is not an executable JAR.
 
-### Bài tập E — Xác minh attachment
+### Exercise E — Verify Attachment
 
-Chạy:
+Run:
 
 ~~~bash
 mvn clean install
 ~~~
 
-Kiểm tra local repository có cùng version của binary JAR, POM và `-javadoc.jar`. Nếu chỉ tìm được JAR trong `target`, hãy phân biệt package với install và kiểm tra `attach`.
+Verify the local repository contains the same version of the binary JAR, POM, and `-javadoc.jar`. If the JAR appears only in `target`, distinguish `package` from `install` and check `attach`.
 
-### Bài tập F — Tắt attach để hiểu khác biệt
+### Exercise F — Disable attach to Observe the Difference
 
-Trong **bản sao dự án**, đổi `<attach>true</attach>` thành `<attach>false</attach>`, chạy `mvn clean install` và đối chiếu artifact của build mới trong một local repository sandbox riêng. **Lưu ý:** nếu local repo đã có `-javadoc.jar` từ lần trước, file cũ có thể còn, gây kết luận sai. Không xóa toàn bộ `~/.m2/repository`; hãy chọn version/sandbox khác rồi so sánh bằng log và artifact mới.
+In a **copy of the project**, change `<attach>true</attach>` to `<attach>false</attach>`, run `mvn clean install`, and inspect the new build's artifacts inside an isolated sandbox local repository. **Note:** if the local repo already holds `-javadoc.jar` from a prior run, the stale file remains and can mislead you. Do not wipe `~/.m2/repository`; use a different version/sandbox and compare logs and new artifacts.
 
-### Bài tập G — Lỗi Javadoc link
+### Exercise G — Broken Javadoc Link
 
-Trong bản sao `Greeter.java`, thay `{@link Greeter#hello(String)}` bằng một method không có thật. Dự đoán Javadoc tool có thể báo invalid reference. Khôi phục link và chạy build. Tại sao `javac` và `javadoc` có yêu cầu khác nhau đối với documentation comments?
+In a copy of `Greeter.java`, replace `{@link Greeter#hello(String)}` with a non-existent method. Predict how the `javadoc` tool reports an invalid reference. Restore the link and re-run the build. Why do `javac` and `javadoc` impose different checks on documentation comments?
 
-### Bài tập H — Sai encoding
+### Exercise H — Encoding Mismatch
 
-Lưu source Java chứa chữ `Xin chào` theo UTF-8 nhưng giả định tool đọc bằng charset khác. Quan sát lỗi/hiển thị HTML và sửa `encoding/docencoding/charset` đúng. Không dùng cách xóa toàn bộ dấu tiếng Việt khỏi comment.
+Save Java sources containing `Xin chào` in UTF-8 yet tell the tool to read with another charset. Observe the errors/garbled HTML and fix `encoding/docencoding/charset` properly. Never fix it by removing Vietnamese diacritics from comments.
 
-### Bài tập I — Chỉ khai plugin, không bind goal
+### Exercise I — Declare Plugin Without Binding Goal
 
-Xóa tạm phần `<executions>` của Javadoc Plugin, vẫn để `build/plugins`. Chạy `mvn clean package` và so sánh output. Sau đó gọi trực tiếp `mvn javadoc:jar` và giải thích vì sao “goal chạy trực tiếp” khác “tự động attach khi package”.
+Temporarily remove `<executions>` from the Javadoc Plugin while keeping it in `build/plugins`. Run `mvn clean package` and compare outputs. Then invoke `mvn javadoc:jar` directly and explain why “invoking the goal directly” differs from “automatically attaching during `package`”.
 
-### Bài tập J — Parent/pluginManagement
+### Exercise J — Parent/pluginManagement
 
-Thiết kế parent quản lý version 3.12.0, child `api-core` dùng goal `jar` tại package. Tại sao chỉ có pluginManagement trong parent không bảo đảm mọi child có Javadoc artifact?
+Design a parent managing version 3.12.0, with child `api-core` using goal `jar` at `package`. Why doesn't `pluginManagement` alone in the parent guarantee every child gets a Javadoc artifact?
 
-### Bài tập K — Multi-module aggregate
+### Exercise K — Multi-Module Aggregate
 
-Một reactor có ba thư viện API. Đề xuất khi nào nên sinh Javadoc JAR riêng cho từng module, khi nào sinh aggregate docs và vì sao không bind `aggregate-jar` vô điều kiện trong mọi child.
+A reactor has three API libraries. Propose when to generate separate per-module Javadoc JARs, when to generate aggregate docs, and why not to bind `aggregate-jar` unconditionally in every child.
 
-### Bài tập L — Chính sách CI
+### Exercise L — CI Policy
 
-Thiết kế job kiểm tra:
+Design a verification job checking:
 
-1. Maven/JDK versions hợp lệ.
-2. `mvn clean verify` thành công và unit tests thực thi.
-3. Cả binary và Javadoc JAR được tạo.
-4. Javadoc JAR chứa ít nhất `index.html` và `Greeter.html`.
-5. Không còn Javadoc errors; warning policy phù hợp.
-6. `mvn install` hoặc release staging chứng minh attached artifact đúng version.
-7. Trước deploy, xác minh không có thông tin nhạy cảm trong tài liệu và dùng đúng repository credentials.
+1. Valid Maven/JDK versions.
+2. `mvn clean verify` succeeds and unit tests actually ran.
+3. Both binary and Javadoc JARs are created.
+4. The Javadoc JAR contains at least `index.html` and `Greeter.html`.
+5. No Javadoc errors remain; warning policy is enforced appropriately.
+6. `mvn install` or release staging proves the attached artifact matches the exact version.
+7. Before deploy, verify no sensitive info exists in documentation and valid repository credentials are used.
 
 ---
 
-## 18. Bảng chẩn đoán nhanh
+## 18. Quick Troubleshooting Reference
 
-| Hiện tượng | Nguyên nhân thường gặp | Kiểm tra/sửa |
+| Symptom | Common Cause | Check / Fix |
 | --- | --- | --- |
-| Không có `-javadoc.jar` sau `mvn package` | Thiếu execution `javadoc:jar` tại package | Xem `build/plugins` và effective POM |
-| Có HTML nhưng không có Javadoc JAR | Chạy `javadoc:javadoc` thay vì `javadoc:jar` | Dùng goal `jar` hoặc execution attach |
-| Có `-javadoc.jar` ở target nhưng không ở repository | Chưa install/deploy, hoặc `attach=false` | Chạy `mvn clean install` và xem artifact |
-| Javadoc JAR rỗng/không có Greeter.html | Source/package không được scan, cấu hình `show` hoặc excludes | Kiểm tra sources và Javadoc output |
-| Javadoc báo invalid reference | `{@link ...}` sai tên/signature | Sửa link, kiểm tra package/class |
-| Javadoc báo missing @param/@return | Comment thiếu tag hoặc doclint nghiêm | Bổ sung documentation đúng |
-| Compilation PASS nhưng package FAIL | Javadoc goal chạy ở package và có lỗi docs | Đọc Maven Javadoc Plugin error, đừng tắt gate |
-| `javadoc:jar` báo không có javadoc tool | JVM/JDK tool thiếu hoặc executable khác | `mvn -version`, `javadoc --version`, toolchain |
-| Chữ tiếng Việt lỗi trong HTML | Encoding mismatch | Đồng bộ source/report/output UTF-8 |
-| Main JAR không chạy với `java -jar` | Manifest thiếu Main-Class | Kiểm tra Maven JAR Plugin; không phải lỗi Javadoc |
-| Javadoc JAR không chạy bằng `java -jar` | Nó là HTML archive, không phải executable | Đọc `index.html` sau khi giải nén |
-| Test không có trong Javadoc JAR | Goal `javadoc:jar` dùng main sources | Xem `javadoc:test-jar` nếu cần |
-| Không có sources JAR | Javadoc Plugin không tạo sources JAR | Cấu hình Maven Source Plugin riêng |
-| Parent có Javadoc Plugin nhưng child không có docs | PluginManagement chỉ quản lý, không tự kích hoạt execution | Khai plugin/exec ở đúng module |
-| Reactor sinh nhiều docs hoặc docs nhầm module | Plugin execution inherited ngoài ý muốn | Effective POM theo từng module, inherited config |
-| `mvn site` tạo docs nhưng package không attach | Reporting và build execution khác | Khai `build/plugins` + `javadoc:jar` |
-| CI offline không resolve external link | Javadoc links ngoài không truy cập được | Kiểm tra `links/offlineLinks` và log, giảm phụ thuộc mạng |
-| Remote repo thiếu artifact classifier | Deploy policy/config chưa publish attached artifact | Kiểm tra staging repository, version, classifier |
+| No `-javadoc.jar` after `mvn package` | Missing `javadoc:jar` execution at `package` | Inspect `build/plugins` and effective POM |
+| HTML exists yet no Javadoc JAR | Ran `javadoc:javadoc` instead of `javadoc:jar` | Use `jar` goal or attach execution |
+| `-javadoc.jar` in `target` yet missing from repo | Haven't run `install`/`deploy`, or `attach=false` | Run `mvn clean install` and inspect artifact |
+| Javadoc JAR empty / lacks `Greeter.html` | Sources/packages not scanned, `show` config, or excludes | Check sources and Javadoc output |
+| Javadoc reports invalid reference | Typo in `{@link ...}` name/signature | Fix link; verify package/class |
+| Javadoc reports missing `@param`/`@return` | Comment lacks tags or strict doclint | Add complete documentation |
+| Compilation PASS yet `package` FAIL | Javadoc goal runs in `package` and hit doc errors | Read Maven Javadoc Plugin error; do not disable gate |
+| `javadoc:jar` reports missing javadoc tool | Missing JVM/JDK tool or wrong executable | `mvn -version`, `javadoc --version`, toolchain |
+| Garbled Vietnamese text in HTML | Encoding mismatch | Align source/report/output to UTF-8 |
+| Main JAR fails with `java -jar` | Manifest missing `Main-Class` | Check Maven JAR Plugin; not a Javadoc bug |
+| Javadoc JAR fails with `java -jar` | It is an HTML archive, not an executable | Open `index.html` after extracting |
+| Tests missing from Javadoc JAR | `javadoc:jar` uses main sources | Look at `javadoc:test-jar` if needed |
+| No sources JAR | Javadoc Plugin does not create sources JARs | Configure Maven Source Plugin separately |
+| Parent has Javadoc Plugin yet child lacks docs | `pluginManagement` manages versions, does not trigger executions | Declare plugin/exec in target module |
+| Reactor builds extra docs or docs in wrong module | Plugin execution inherited unintentionally | Check per-module effective POM and `inherited` config |
+| `mvn site` builds docs yet `package` does not attach | Reporting and build executions differ | Declare `build/plugins` + `javadoc:jar` |
+| Offline CI fails resolving external links | External Javadoc links unreachable | Check `links/offlineLinks` and logs; minimize network reliance |
+| Remote repo missing classifier artifact | Deploy policy/config did not publish attached artifact | Inspect staging repository, version, classifier |
 
-### 18.1. Quy trình debug theo thứ tự
+### 18.1. Ordered Debugging Workflow
 
-1. Xác định project, module và command thật (`package`, `install`, `deploy` hay goal trực tiếp).
-2. Xem POM hiệu lực, tìm execution `attach-javadocs`, phase và goal `jar`.
-3. Xem Maven log xác nhận `maven-javadoc-plugin:jar` đã chạy.
-4. Kiểm tra JDK/Javadoc tool, encoding và lỗi comment/source.
-5. Kiểm tra file `target/*-javadoc.jar` bằng `jar tf`.
-6. Kiểm tra `attach=true` và artifact classifier đúng.
-7. Sau install/deploy, xem local/remote repository theo tọa độ chính xác.
-8. Đối chiếu HTML nội dung có đúng version API và không chứa secrets.
+1. Identify the project, module, and exact command (`package`, `install`, `deploy`, or direct goal).
+2. Inspect the effective POM for execution `attach-javadocs`, phase, and goal `jar`.
+3. Check Maven logs to confirm `maven-javadoc-plugin:jar` ran.
+4. Verify JDK/Javadoc tool, encoding, and comment/source errors.
+5. Inspect `target/*-javadoc.jar` with `jar tf`.
+6. Verify `attach=true` and the right artifact classifier.
+7. After `install`/`deploy`, inspect local/remote repositories under exact coordinates.
+8. Verify HTML content matches the API version and contains no secrets.
 
-Có thể hỗ trợ bằng:
+Helpful commands:
 
 ~~~bash
 mvn help:effective-pom
@@ -1372,39 +1372,39 @@ mvn help:effective-pom -Dverbose
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-javadoc-plugin:3.12.0 -Dgoal=jar -Ddetail=true
 ~~~
 
-`help:describe` cho tham số và defaults của đúng goal/plugin version; nếu Help Plugin cần tải thêm từ repository, lỗi network/resolution của nó không tự chứng minh Javadoc Plugin bị cấu hình sai.
+`help:describe` prints parameters and defaults for the exact goal/plugin version; if the Help Plugin needs to download from a repository and fails on network/resolution, that error does not prove Javadoc Plugin is misconfigured.
 
 ---
 
-## 19. Checklist trước khi phát hành thư viện
+## 19. Pre-Release Library Checklist
 
-- [ ] Mỗi public API quan trọng có Javadoc mô tả hành vi, tham số, kết quả và lỗi.
-- [ ] Không có broken `{@link}` hoặc HTML comments sai làm doclint fail.
-- [ ] `package-info.java` mô tả package công khai, nếu cần.
-- [ ] Dùng UTF-8 nhất quán để hiển thị tiếng Việt chính xác.
-- [ ] Maven/JDK version phù hợp, có `javadoc` tool.
-- [ ] Maven Javadoc Plugin version được ghim và dễ truy vết.
-- [ ] Goal `javadoc:jar` được bind vào `package` ở module cần phát hành docs.
-- [ ] `classifier=javadoc` theo convention, `attach=true`.
-- [ ] Binary JAR chứa classes, Javadoc JAR chứa HTML, không nhầm vai trò.
-- [ ] Test/compile/package đã PASS, Javadoc generation không báo lỗi.
-- [ ] `jar tf` cho thấy `index.html` và API class pages quan trọng.
-- [ ] `mvn install` hoặc release staging có attached Javadoc artifact đúng tọa độ/version.
-- [ ] Sources JAR được cấu hình riêng nếu release policy yêu cầu.
-- [ ] Đã kiểm tra trong multi-module để không attach docs rỗng hoặc trùng.
-- [ ] Không có secrets, data nhạy cảm hoặc links nội bộ không được phép chia sẻ.
-- [ ] CI xác thực kết quả thực tế, không chỉ dòng `BUILD SUCCESS` chung chung.
+- [ ] Every significant public API has Javadoc describing behavior, parameters, return value, and exceptions.
+- [ ] No broken `{@link}` or invalid HTML comments causing doclint failures.
+- [ ] `package-info.java` documents public packages where appropriate.
+- [ ] UTF-8 used consistently so Vietnamese text renders cleanly.
+- [ ] Compatible Maven/JDK version with `javadoc` tool available.
+- [ ] Maven Javadoc Plugin version is pinned and traceable.
+- [ ] `javadoc:jar` goal is bound to `package` in modules publishing docs.
+- [ ] Conventional `classifier=javadoc`, `attach=true`.
+- [ ] Binary JAR contains classes and Javadoc JAR contains HTML, with no role confusion.
+- [ ] Test/compile/package PASS, and Javadoc generation reports zero errors.
+- [ ] `jar tf` shows `index.html` and key API class pages.
+- [ ] `mvn install` or release staging has the attached Javadoc artifact under matching coordinates/version.
+- [ ] Sources JAR configured separately if required by release policy.
+- [ ] Verified in multi-module builds not to attach empty or duplicate docs.
+- [ ] No secrets, sensitive data, or restricted internal links.
+- [ ] CI validates real outcomes rather than relying only on a generic `BUILD SUCCESS` line.
 
-**Kết luận:** Maven Javadoc Plugin dùng goal **`javadoc:jar`** để tạo Javadoc HTML, đóng thành **`-javadoc.jar`** và, với `attach=true`, gắn file đó vào project như artifact **classifier `javadoc`**. Muốn việc này xảy ra tự động trong một lần Maven package/install/deploy, hãy **bind execution `jar` vào phase `package`**. Đây là cách phát hành tài liệu API nhất quán với binary JAR, không phải thao tác nhúng HTML vào binary artifact.
+**Conclusion:** The Maven Javadoc Plugin uses the **`javadoc:jar`** goal to generate Javadoc HTML, packages it into **`-javadoc.jar`**, and with `attach=true` attaches that file to the project as an artifact with **classifier `javadoc`**. To make this happen automatically in a single Maven `package`/`install`/`deploy` run, **bind the `jar` execution to the `package` phase**. This is the standard way to publish API docs consistently alongside the binary JAR, rather than embedding HTML inside the binary artifact.
 
-## 20. Tài liệu Apache Maven và JDK chính thức
+## 20. Official Apache Maven and JDK Documentation
 
-- [Apache Maven Javadoc Plugin — Introduction](https://maven.apache.org/plugins/maven-javadoc-plugin/): mục tiêu plugin, các goal chính, HTML và archive.
-- [Apache Maven Javadoc Plugin — Usage](https://maven.apache.org/plugins/maven-javadoc-plugin/usage.html): ví dụ khai plugin trong build/reporting và gọi `javadoc:javadoc`, `javadoc:jar`.
-- [Apache Maven Javadoc Plugin 3.12.0 — javadoc:jar](https://maven.apache.org/plugins/maven-javadoc-plugin/jar-mojo.html): default phase `package`, classifier `javadoc`, attach default, release/encoding/doclint/visibility và các parameters.
-- [Apache Maven Javadoc Plugin — FAQ](https://maven.apache.org/plugins/maven-javadoc-plugin/faq.html): triển khai Javadoc artifact, links và encoding.
-- [Apache Maven Javadoc Plugin — Aggregating Javadocs](https://maven.apache.org/plugins/maven-javadoc-plugin/examples/aggregate.html): Javadoc đa module.
-- [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): ý nghĩa của phase `package`/`install`/`deploy`.
-- [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): cấu hình plugin/execution và `pluginManagement`.
-- [Java 17 Documentation — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/javadoc/doc-comment-spec.html): Javadoc syntax, block/inline tags và semantics.
-- [Java 17 Javadoc Tool Documentation](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html): các lựa chọn của JDK `javadoc` tool, access visibility, doclint, linking.
+- [Apache Maven Javadoc Plugin — Introduction](https://maven.apache.org/plugins/maven-javadoc-plugin/): plugin purpose, primary goals, HTML and archives.
+- [Apache Maven Javadoc Plugin — Usage](https://maven.apache.org/plugins/maven-javadoc-plugin/usage.html): examples of declaring the plugin in build/reporting and invoking `javadoc:javadoc`, `javadoc:jar`.
+- [Apache Maven Javadoc Plugin 3.12.0 — javadoc:jar](https://maven.apache.org/plugins/maven-javadoc-plugin/jar-mojo.html): default phase `package`, classifier `javadoc`, attach default, release/encoding/doclint/visibility, and parameters.
+- [Apache Maven Javadoc Plugin — FAQ](https://maven.apache.org/plugins/maven-javadoc-plugin/faq.html): deploying Javadoc artifacts, links, and encoding.
+- [Apache Maven Javadoc Plugin — Aggregating Javadocs](https://maven.apache.org/plugins/maven-javadoc-plugin/examples/aggregate.html): multi-module Javadoc.
+- [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): roles of `package`/`install`/`deploy`.
+- [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): configuring plugins/executions and `pluginManagement`.
+- [Java 17 Documentation — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/javadoc/doc-comment-spec.html): Javadoc syntax, block/inline tags, and semantics.
+- [Java 17 Javadoc Tool Documentation](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html): JDK `javadoc` tool options, access visibility, doclint, and linking.

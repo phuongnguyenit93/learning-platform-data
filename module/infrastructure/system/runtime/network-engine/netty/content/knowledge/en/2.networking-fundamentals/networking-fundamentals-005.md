@@ -1,28 +1,28 @@
-# UDP và ranh giới datagram
+# UDP and Datagram Boundaries
 
-## 1. Vì sao cần hiểu ranh giới datagram?
+## 1. Why Understand Datagram Boundaries?
 
-Một thiết bị IoT gửi lần lượt hai thông điệp **TEMP=25** và **HUM=80**. Nếu sử dụng TCP, phía nhận chỉ nhìn thấy **một luồng byte liên tục**: hai lần gửi có thể được đọc cùng lúc, hoặc một thông điệp bị chia ra nhiều lần đọc. Ứng dụng TCP vì thế phải tự nhận biết đâu là điểm kết thúc một thông điệp.
+An IoT device sends two messages in sequence: **TEMP=25** and **HUM=80**. Over TCP, the receiver only sees **a continuous byte stream**: both sends may be read together, or a single message may be split across multiple reads. A TCP application therefore has to figure out on its own where each message ends.
 
-Với **UDP (User Datagram Protocol)**, mỗi lần gửi một datagram tạo ra **một đơn vị thông điệp độc lập** ở tầng vận chuyển. Nếu datagram đến được phía nhận và bộ đệm đủ chứa, ứng dụng nhận **một datagram với đúng payload của lần gửi đó**. Hai datagram không bị ghép thành một message chỉ vì chúng đến sát nhau; một datagram cũng không được UDP chủ ý chia thành hai message ở API phía nhận.
+With **UDP (User Datagram Protocol)**, each datagram send produces **an independent message unit** at the transport layer. If the datagram arrives and the buffer is large enough to hold it, the application receives **one datagram with the exact payload of that send**. Two datagrams are never merged into one message just because they arrive back-to-back; nor does UDP intentionally split one datagram into two messages at the receive API.
 
-Tuy nhiên, ranh giới được bảo toàn **không đồng nghĩa với dữ liệu được bảo đảm chuyển đến**. Datagram có thể mất, đến sai thứ tự, bị lặp hoặc bị loại bỏ khi kích thước quá lớn. Đây là đặc điểm then chốt khi xây dựng client/server mạng bất đồng bộ với **Netty**, cụ thể là làm việc với **DatagramPacket**, **Channel**, **EventLoop**, handler và **ByteBuf**.
+However, preserved boundaries **do not mean data is guaranteed to arrive**. Datagrams can be lost, arrive out of order, be duplicated, or be dropped when too large. This is a critical characteristic when building asynchronous network clients/servers with **Netty**, specifically when working with **DatagramPacket**, **Channel**, **EventLoop**, handlers, and **ByteBuf**.
 
-> **Ý chính:** UDP bảo toàn ranh giới của **những datagram thực sự được nhận đầy đủ**; UDP không bảo đảm có bao nhiêu datagram sẽ đến, đến lúc nào hoặc theo thứ tự nào.
+> **Main point:** UDP preserves the boundaries of **datagrams that actually arrive intact**; UDP does not guarantee how many datagrams will arrive, when they will arrive, or in what order.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học thuộc chương **Nền tảng mạng** trong module **RUNTIME_NETWORK_ENGINE_NETTY**, người học có thể:
+After this lesson in the **Networking Fundamentals** chapter of module **RUNTIME_NETWORK_ENGINE_NETTY**, learners can:
 
-1. Phân biệt byte stream của TCP với message boundary của UDP và mô tả ý nghĩa của một lần send/receive.
-2. Giải thích quan hệ giữa **datagram, IP packet, MTU, fragmentation, receive buffer** và khả năng mất dữ liệu.
-3. Xử lý **DatagramPacket** bằng Netty, hiểu địa chỉ gửi/nhận và quyền sở hữu **ByteBuf**.
-4. Viết và kiểm thử UDP echo server đơn giản với **NioDatagramChannel** và **EmbeddedChannel**.
-5. Nhận biết những yêu cầu phải bổ sung ở tầng ứng dụng: timeout, idempotency, giới hạn payload, rate limiting, backpressure và bảo mật.
+1. Distinguish TCP's byte stream from UDP's message boundaries and describe the semantics of a single send/receive.
+2. Explain the relationship between **datagram, IP packet, MTU, fragmentation, receive buffer**, and potential data loss.
+3. Handle **DatagramPacket** in Netty, understanding sender/recipient addresses and **ByteBuf** ownership.
+4. Write and test a simple UDP echo server with **NioDatagramChannel** and **EmbeddedChannel**.
+5. Identify requirements that must be added at the application layer: timeouts, idempotency, payload limits, rate limiting, backpressure, and security.
 
-## 2. UDP cung cấp những gì?
+## 2. What Does UDP Provide?
 
-UDP là giao thức tầng vận chuyển chạy trên IP. Phần header UDP thông thường dài **8 byte**, gồm:
+UDP is a transport-layer protocol running over IP. A standard UDP header is **8 bytes** long, consisting of:
 
 ~~~text
   0                  15 16                 31
@@ -32,167 +32,167 @@ UDP là giao thức tầng vận chuyển chạy trên IP. Phần header UDP th�
   | Length             | Checksum           |
   +--------------------+--------------------+
   |                                          |
-  |       Payload (dữ liệu ứng dụng)         |
+  |       Payload (application data)         |
   |                                          |
   +------------------------------------------+
 ~~~
 
-- **Source port**: cổng gửi, giúp phía nhận biết endpoint để phản hồi (có ngoại lệ đặc thù của giao thức/triển khai).
-- **Destination port**: cổng đích được hệ điều hành dùng để phân phối datagram tới socket phù hợp.
-- **Length**: chiều dài UDP header và payload trong định dạng UDP thông thường.
-- **Checksum**: kiểm tra tính toàn vẹn trên vùng dữ liệu được quy định; **không** phải xác thực danh tính hay chống sửa đổi có chủ đích.
+- **Source port**: sending port, helping the receiver identify the endpoint to reply to (with protocol/implementation-specific exceptions).
+- **Destination port**: target port used by the OS to dispatch the datagram to the appropriate socket.
+- **Length**: length of the UDP header and payload in standard UDP format.
+- **Checksum**: integrity check over covered fields; **not** identity authentication or protection against intentional tampering.
 
-UDP **không cần thiết lập kết nối kiểu TCP handshake** trước khi gửi. Một socket UDP vẫn có thể được gọi là **connected UDP socket** trong API hệ điều hành: thao tác **connect** ở đây thường đặt peer mặc định và lọc địa chỉ nhận, **không tạo ra phiên kết nối đáng tin cậy như TCP**.
+UDP **does not require establishing a connection via a TCP-style handshake** before sending. A UDP socket can still be called a **connected UDP socket** in OS APIs: here, **connect** typically sets a default peer and filters incoming addresses, **without creating a reliable session like TCP**.
 
-UDP vốn không cung cấp cơ chế cho:
+UDP inherently provides no mechanism for:
 
-- Bảo đảm gửi thành công, tự truyền lại hay xác nhận từ ứng dụng phía nhận.
-- Bảo đảm thứ tự giữa các datagram hoặc loại bỏ bản sao trùng.
-- Điều khiển tắc nghẽn và luồng dữ liệu ở mức TCP; ứng dụng phải kiểm soát tốc độ khi cần.
-- Bảo mật nội dung, xác thực người gửi hay chống phát lại.
+- Guaranteed delivery, automatic retransmission, or application-level receiver acknowledgments.
+- Ordering across datagrams or duplicate elimination.
+- TCP-style congestion and flow control; the application must regulate rates when needed.
+- Content confidentiality, sender authentication, or replay protection.
 
-Các đặc tính này có thể được xây dựng ở lớp giao thức ứng dụng hoặc dùng một giao thức trên UDP đã cung cấp chúng. Ví dụ, **QUIC** chạy trên UDP nhưng bổ sung kết nối logic, mã hóa và các cơ chế tin cậy phù hợp với giao thức của nó. Vì vậy không nên suy diễn rằng mọi giao thức chạy trên UDP đều thiếu truyền tin đáng tin cậy.
+These properties can be built in an application protocol or provided by a protocol layered on top of UDP. For example, **QUIC** runs over UDP yet adds logical connections, encryption, and reliability mechanisms tailored to its protocol. Thus, you must not assume every protocol running over UDP lacks reliable delivery.
 
-## 3. Ranh giới thông điệp: UDP khác TCP ở đâu?
+## 3. Message Boundaries: How Does UDP Differ from TCP?
 
-Giả sử phía gửi thực hiện hai thao tác:
+Suppose the sender performs two operations:
 
 ~~~text
 send("ABC")
 send("DEFG")
 ~~~
 
-### Với TCP
+### With TCP
 
-TCP bảo toàn **thứ tự byte** trong một kết nối, không bảo toàn vị trí mà ứng dụng đã gọi **send**. Bên nhận có thể đọc thành:
+TCP preserves **byte order** within a connection, not the positions where the application called **send**. The receiver may read:
 
 ~~~text
 "ABCDEFG"
-hoặc "A" + "BCDE" + "FG"
-hoặc nhiều cách chia khác.
+or "A" + "BCDE" + "FG"
+or many other splits.
 ~~~
 
-Ứng dụng TCP cần quy ước đóng khung (framing), ví dụ **4 byte chiều dài + payload**, ký tự phân cách hoặc định dạng giao thức có sẵn. Một lần gọi **read** không phải là một message.
+A TCP application needs a framing convention, such as **4-byte length + payload**, a delimiter, or an existing protocol format. One **read** call is not one message.
 
-### Với UDP
+### With UDP
 
-Mỗi thao tác gửi datagram thông thường tương ứng một message đơn lẻ. Nếu hai datagram cùng đến và bộ đệm đủ lớn, bên nhận thực hiện hai lần đọc ở mức datagram:
+Each datagram send normally corresponds to a single message. If both datagrams arrive and the buffer is large enough, the receiver performs two datagram-level reads:
 
 ~~~text
 Datagram 1: "ABC"
 Datagram 2: "DEFG"
 ~~~
 
-Nhưng các kết quả hợp lệ khác vẫn có thể là chỉ nhận **DEFG**, chỉ nhận **ABC**, nhận **DEFG** trước **ABC** hoặc không nhận được gì. Mạng cũng có thể tạo bản sao ở một số tình huống. Một API receive thường trả về **một datagram cho mỗi lần nhận**, kể cả khi datagram có payload dài 0 byte.
+Other valid outcomes still include receiving only **DEFG**, only **ABC**, **DEFG** before **ABC**, or nothing at all. The network may also duplicate packets in some scenarios. A receive API typically returns **one datagram per receive call**, even when the datagram has a 0-byte payload.
 
-| Thuộc tính | TCP | UDP |
+| Property | TCP | UDP |
 | --- | --- | --- |
-| Đơn vị dữ liệu ứng dụng nhìn thấy | Luồng byte | Datagram (message) |
-| Có bảo toàn ranh giới mỗi lần gửi? | Không | Có, với datagram được nhận đầy đủ |
-| Có bảo đảm thứ tự? | Có, trên cùng kết nối TCP | Không |
-| Tự truyền lại khi mất gói? | Có trong giới hạn hoạt động của TCP | Không |
-| Tích hợp flow/congestion control | Có | Không theo kiểu TCP |
-| Phía nhận biết peer bằng gì? | Kết nối và endpoint | Địa chỉ IP + cổng nguồn của từng datagram |
-| Tình huống thường gặp | HTTP truyền thống, database, stream | DNS, telemetry, game realtime, discovery, một số giao thức multimedia |
+| Data unit seen by application | Byte stream | Datagram (message) |
+| Preserves boundary of each send? | No | Yes, for datagrams received intact |
+| Guarantees ordering? | Yes, within the same TCP connection | No |
+| Automatic retransmission on loss? | Yes, within TCP's operating limits | No |
+| Built-in flow/congestion control | Yes | No TCP-style equivalent |
+| How receiver identifies peer? | Connection and endpoint | Source IP address + port of each datagram |
+| Common use cases | Traditional HTTP, databases, streams | DNS, telemetry, real-time games, discovery, certain multimedia protocols |
 
-**Không có “TCP sticky packet” do TCP làm sai**: việc dữ liệu được gộp/chia qua các lần đọc là hệ quả bình thường của byte stream. Tương tự, **UDP không cần length-field framing chỉ để phân biệt hai datagram độc lập**, nhưng payload của từng datagram vẫn có thể cần định dạng, phiên bản, checksum ứng dụng, message ID hoặc bộ giải mã cho nhiều record nằm trong cùng một datagram.
+**There is no "TCP sticky packet" caused by TCP malfunctioning**: merging/splitting data across reads is a normal consequence of a byte stream. Likewise, **UDP does not need length-field framing just to separate two independent datagrams**, though each datagram's payload may still need formatting, versioning, an application checksum, a message ID, or a decoder for multiple records packed into a single datagram.
 
-## 4. Từ lời gọi send đến một DatagramPacket
+## 4. From a `send` Call to a `DatagramPacket`
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng gửi một payload"] --> B["UDP bổ sung header và cổng đích"]
-    B --> C["IP đóng gói; có thể phân mảnh trên đường đi"]
-    C --> D{"Mọi điều kiện nhận đều thỏa?"}
-    D -->|Không| E["Datagram bị mất / loại bỏ"]
-    D -->|Có| F["IP tái lắp ráp nếu cần"]
-    F --> G["Socket UDP nhận một datagram"]
+    A["Application sends a payload"] --> B["UDP adds header and destination port"]
+    B --> C["IP encapsulates; may fragment along the path"]
+    C --> D{"All receive conditions met?"}
+    D -->|No| E["Datagram is lost / dropped"]
+    D -->|Yes| F["IP reassembles if needed"]
+    F --> G["UDP socket receives one datagram"]
     G --> H["Netty: DatagramPacket(sender, recipient, content)"]
 ~~~
 
-Diễn giải ba tình huống thường bị lẫn:
+Explaining three commonly confused cases:
 
-1. **Hai datagram đến liên tiếp:** tầng UDP giữ hai ranh giới riêng. Handler Netty sẽ nhận từng **DatagramPacket**, chứ không tự ghép hai payload thành một.
-2. **Một datagram lớn bị phân mảnh ở IP:** các mảnh IP **không phải nhiều UDP message**. Tầng IP phía nhận cần tái lắp ráp trước khi chuyển một datagram hoàn chỉnh cho UDP. Nếu thiếu mảnh cần thiết, datagram có thể bị loại bỏ.
-3. **Bộ đệm nhận không đủ lớn:** ứng dụng có thể nhận dữ liệu bị cắt ngắn hoặc datagram bị loại bỏ, tùy API, hệ điều hành và transport. Không thể coi phần còn lại là một datagram đến ở lần receive tiếp theo.
+1. **Two datagrams arrive back-to-back:** the UDP layer keeps the two boundaries separate. The Netty handler receives each **DatagramPacket** individually rather than merging two payloads into one.
+2. **One large datagram is fragmented at IP:** IP fragments **are not multiple UDP messages**. The receiving IP layer must reassemble them before passing one complete datagram up to UDP. If a required fragment is missing, the datagram can be dropped.
+3. **Receive buffer is too small:** the application may receive truncated data or the datagram may be dropped, depending on the API, OS, and transport. You cannot treat the remainder as another datagram arriving on the next receive call.
 
-Điểm cuối cùng đặc biệt nguy hiểm: nếu **HELLO-WORLD** bị cắt thành **HELLO** khi nhận, ứng dụng không thể “đọc tiếp” phần **-WORLD** như đối với TCP stream. Phải phát hiện/tránh cắt ngắn bằng kích thước payload, bộ đệm và quy tắc giao thức thích hợp.
+The last point is especially dangerous: if **HELLO-WORLD** is truncated to **HELLO** on receive, the application cannot "read the rest" (**-WORLD**) as it could on a TCP stream. Truncation must be detected or prevented using proper payload sizes, buffers, and protocol rules.
 
-## 5. Kích thước datagram, MTU và phân mảnh IP
+## 5. Datagram Size, MTU, and IP Fragmentation
 
-**MTU (Maximum Transmission Unit)** là kích thước tối đa của gói IP được truyền trên một liên kết mà không cần phân mảnh ở liên kết đó. Trong Ethernet thông dụng, MTU thường là **1500 byte**, nhưng đường đi thực có thể nhỏ hơn vì VPN, tunnel, encapsulation hoặc thiết bị trung gian.
+**MTU (Maximum Transmission Unit)** is the maximum IP packet size transmitted over a link without requiring fragmentation on that link. On standard Ethernet, MTU is typically **1500 bytes**, though the actual path may be smaller due to VPNs, tunnels, encapsulation, or middleboxes.
 
-Với IPv4 không có option, nếu MTU bằng 1500, ngân sách UDP payload lý thuyết là:
+With IPv4 without options, if MTU is 1500, the theoretical UDP payload budget is:
 
 ~~~text
-1500 byte (IP packet)
- - 20 byte IPv4 header
- -  8 byte UDP header
+1500 bytes (IP packet)
+ - 20 bytes IPv4 header
+ -  8 bytes UDP header
 ----------------------
-= 1472 byte UDP payload
+= 1472 bytes UDP payload
 ~~~
 
-Với IPv6 và header cơ bản 40 byte, cùng MTU 1500, ngân sách lý thuyết là **1452 byte**. Những con số này **không phải giới hạn luôn an toàn của Internet**: đường đi, extension header, tunnel và chính sách fragmentation làm thay đổi kết quả.
+With IPv6 and its 40-byte base header, at the same 1500 MTU, the theoretical budget is **1452 bytes**. These numbers are **not guaranteed safe limits on the Internet**: paths, extension headers, tunnels, and fragmentation policies change the effective limit.
 
-Một datagram UDP thông thường trên IPv4 có giới hạn payload lý thuyết **65.507 byte** (65.535 - 20 - 8, không tính IPv4 options). Điều đó **không có nghĩa nên gửi payload gần 64 KiB**. IP fragmentation tăng rủi ro mất toàn bộ datagram khi một mảnh bị mất, và nhiều mạng/hộp trung gian xử lý mảnh lớn không tốt. Với IPv6, router trung gian không thực hiện fragmentation như IPv4; việc xử lý kích thước và Path MTU có những quy tắc riêng.
+A standard UDP datagram over IPv4 has a theoretical payload limit of **65,507 bytes** (65,535 - 20 - 8, excluding IPv4 options). That **does not mean you should send payloads near 64 KiB**. IP fragmentation increases the risk of losing the entire datagram if one fragment is lost, and many networks/middleboxes handle large fragments poorly. In IPv6, intermediate routers do not perform fragmentation as in IPv4; sizing and Path MTU handling follow different rules.
 
-Trong ví dụ bài này, ta dùng **giới hạn ứng dụng 1.200 byte cho payload** để giảm rủi ro phân mảnh ở nhiều đường truyền phổ biến. Đây là **một lựa chọn minh họa**, không phải lời bảo đảm datagram 1.200 byte sẽ luôn được chuyển thành công trên mọi đường đi. Khi cần gửi kích thước lớn, nghiên cứu **Path MTU Discovery / Datagram PLPMTUD**, hoặc tự chia thông điệp ở tầng ứng dụng với định danh, số phần, timeout, giới hạn bộ nhớ và tái lắp ráp an toàn.
+In this lesson's examples, we use an **application limit of 1,200 bytes for payload** to reduce fragmentation risk across common paths. This is **an illustrative choice**, not a guarantee that 1,200-byte datagrams will always succeed on every path. When larger transfers are needed, study **Path MTU Discovery / Datagram PLPMTUD**, or chunk messages at the application layer with IDs, part numbers, timeouts, memory limits, and safe reassembly.
 
-### Phân biệt hai loại bộ đệm
+### Distinguishing Two Kinds of Buffers
 
-| Thành phần | Vai trò | Hiểu nhầm cần tránh |
+| Component | Role | Misconception to avoid |
 | --- | --- | --- |
-| **SO_RCVBUF** của socket | Không gian hàng đợi nhận do hệ điều hành quản lý | Tăng SO_RCVBUF không bảo đảm một datagram tùy ý lớn sẽ không bị cắt |
-| **ByteBuf dùng cho một lần receive** | Không gian Netty/transport dùng để chứa payload được đọc | Bộ đệm quá nhỏ có thể khiến nội dung datagram bị cắt/loại bỏ tùy transport |
-| **Hàng đợi xử lý của ứng dụng** | Giữ datagram chờ xử lý sau khi đọc | Không có giới hạn sẽ gây tăng memory khi xử lý chậm |
-| **Application payload limit** | Giới hạn giao thức chủ động chấp nhận | Không đồng nhất với MTU hoặc giới hạn packet của OS |
+| Socket **SO_RCVBUF** | OS-managed receive queue space | Increasing SO_RCVBUF does not guarantee arbitrarily large datagrams will not be truncated |
+| **ByteBuf used for a single receive** | Netty/transport space holding the read payload | A buffer that is too small can cause datagram truncation/drops depending on transport |
+| **Application processing queue** | Holds datagrams awaiting processing after read | Without a limit, memory grows when processing slows down |
+| **Application payload limit** | Protocol limit actively enforced | Not identical to MTU or OS packet limits |
 
-Thiết kế thực tế cần thống nhất giới hạn payload giữa client/server, lựa chọn receive allocator phù hợp và kiểm thử trên transport đang dùng. Nếu giao thức phụ thuộc vào việc phát hiện truncation, hãy xác minh hành vi cụ thể của JDK/Netty, hệ điều hành và native transport; không mặc định mọi nền tảng đều báo lỗi rõ ràng.
+Real designs must align payload limits between client and server, choose an appropriate receive allocator, and test on the target transport. If your protocol relies on detecting truncation, verify the exact behavior of the JDK/Netty, OS, and native transport; never assume every platform reports errors identically.
 
-## 6. Netty biểu diễn UDP bằng Channel và DatagramPacket
+## 6. How Netty Represents UDP with `Channel` and `DatagramPacket`
 
-Trong Netty 4.1.x, một UDP server thông dụng dùng:
+In Netty 4.1.x, a typical UDP server uses:
 
-- **Bootstrap**: tạo/cấu hình Channel UDP.
-- **NioDatagramChannel**: Channel dựa trên Java NIO cho UDP; các transport native có kiểu Channel tương ứng nếu nền tảng hỗ trợ.
-- **NioEventLoopGroup**: cung cấp EventLoop để nhận sự kiện socket và thực thi handler.
-- **ChannelPipeline**: ghép các handler để kiểm tra, giải mã và xử lý mỗi datagram.
-- **io.netty.channel.socket.DatagramPacket**: thông điệp chứa **ByteBuf content()**, địa chỉ **sender()** và **recipient()**.
+- **Bootstrap**: creates/configures the UDP Channel.
+- **NioDatagramChannel**: Java NIO-based Channel for UDP; native transports have corresponding Channel types where supported by the platform.
+- **NioEventLoopGroup**: provides EventLoops to handle socket events and execute handlers.
+- **ChannelPipeline**: chains handlers to validate, decode, and process each datagram.
+- **io.netty.channel.socket.DatagramPacket**: message carrying **ByteBuf content()**, **sender()**, and **recipient()** addresses.
 
-Một **DatagramChannel** có thể phục vụ nhiều thiết bị từ những địa chỉ khác nhau. Mỗi **DatagramPacket** có địa chỉ nguồn riêng, nên **không được mặc nhiên hiểu một Channel tương ứng với một client** như các TCP socket Channel được chấp nhận từ server.
+A single **DatagramChannel** can serve many devices from different addresses. Each **DatagramPacket** carries its own source address, so **never assume one Channel corresponds to one client** like accepted TCP server socket Channels.
 
 ~~~text
-Thiết bị A: 10.0.0.2:51001 ---- datagram A --->|
-                                              | UDP socket :9000
-Thiết bị B: 10.0.0.3:51002 ---- datagram B --->|     |
-                                                    v
-                                             NioDatagramChannel
-                                                    |
-                                                 EventLoop
-                                                    |
+Device A: 10.0.0.2:51001 ---- datagram A --->|
+                                             | UDP socket :9000
+Device B: 10.0.0.3:51002 ---- datagram B --->|     |
+                                                   v
+                                            NioDatagramChannel
+                                                   |
+                                                EventLoop
+                                                   |
                                            ChannelPipeline
-                                                    |
+                                                   |
                                            Datagram handler
 ~~~
 
-**ChannelRead** ở Netty nhận một object đã được transport đưa vào pipeline. Đối với UDP, object thường là **DatagramPacket**. Đối với TCP, thường là **ByteBuf** đại diện cho một đoạn byte stream; cần decoder nếu muốn tách thông điệp cấp ứng dụng.
+**ChannelRead** in Netty receives an object pushed into the pipeline by the transport. For UDP, that object is usually a **DatagramPacket**. For TCP, it is usually a **ByteBuf** representing a slice of the byte stream; a decoder is needed to extract application-level messages.
 
-### Quyền sở hữu ByteBuf trong DatagramPacket
+### `ByteBuf` Ownership in `DatagramPacket`
 
-**DatagramPacket** của Netty là một dạng **ByteBufHolder**: nó giữ nội dung trong **ByteBuf** và có các thao tác reference counting liên quan đến buffer. **SimpleChannelInboundHandler<DatagramPacket>** mặc định **tự release inbound packet** sau khi **channelRead0** trả về.
+Netty's **DatagramPacket** is a **ByteBufHolder**: it holds its content in a **ByteBuf** and participates in buffer reference counting. **SimpleChannelInboundHandler<DatagramPacket>** by default **automatically releases the inbound packet** after **channelRead0** returns.
 
-Vì vậy:
+Therefore:
 
-- Nếu chỉ đọc payload rồi trả về, handler không cần release thủ công khi vẫn dùng cơ chế auto-release mặc định.
-- Nếu chuyển nội dung sang một write bất đồng bộ, phải **retain** hoặc tạo **retainedDuplicate/copy** phù hợp trước khi inbound packet bị release.
-- Nếu chủ động giữ packet lâu hơn callback, phải xác định rõ ai sẽ release và trong nhánh lỗi nào.
-- Không gọi **release** hai lần, không giữ tham chiếu ByteBuf đã có **refCnt = 0**.
+- If you only read the payload and return, the handler needs no manual release while using default auto-release.
+- If you pass the content to an asynchronous write, you must **retain** or create an appropriate **retainedDuplicate/copy** before the inbound packet is released.
+- If you keep the packet beyond the callback, explicitly define who releases it and on which error branches.
+- Never call **release** twice, and never hold a reference to a ByteBuf whose **refCnt = 0**.
 
-**retainedDuplicate()** tạo một view có chỉ số đọc/ghi độc lập và tăng reference count của phần bộ nhớ chia sẻ. Nó không copy payload; payload mới phải được đối xử như dữ liệu chia sẻ và tránh sửa đổi không kiểm soát.
+**retainedDuplicate()** creates a view with independent reader/writer indices and increments the shared memory's reference count. It does not copy the payload; the new payload view must be treated as shared data and protected from uncontrolled mutation.
 
-## 7. Ví dụ hoàn chỉnh: UDP echo server bằng Netty
+## 7. Complete Example: A UDP Echo Server in Netty
 
-Server nhận **một datagram**, kiểm tra kích thước, rồi gửi **một datagram phản hồi** chứa đúng payload tới địa chỉ nguồn. Để chạy ví dụ, thêm dependency Netty 4.1.x phù hợp cho ứng dụng (có thể dùng **io.netty:netty-all** trong bài học nhỏ); dùng Java với phiên bản tương thích do dự án quản lý.
+The server receives **one datagram**, checks its size, and sends **one reply datagram** containing the exact same payload back to the source address. To run the example, add the appropriate Netty 4.1.x dependency (**io.netty:netty-all** can be used in small learning projects); use a compatible Java version managed by your project.
 
 **UdpEchoServer.java**
 
@@ -211,7 +211,7 @@ import io.netty.channel.socket.nio.NioDatagramChannel;
 import java.net.InetSocketAddress;
 
 public final class UdpEchoServer {
-    // Giới hạn do giao thức ví dụ tự chọn, không phải UDP MTU.
+    // Limit chosen by the example protocol, not UDP MTU.
     static final int MAX_APP_PAYLOAD = 1200;
 
     static final class EchoHandler
@@ -223,12 +223,12 @@ public final class UdpEchoServer {
             ByteBuf received = packet.content();
 
             if (received.readableBytes() > MAX_APP_PAYLOAD) {
-                // Bỏ datagram quá giới hạn. Handler tự release packet.
+                // Drop oversized datagram. Handler auto-releases packet.
                 return;
             }
 
-            // Tăng reference count trước khi handler tự release inbound.
-            // View mới có chỉ số reader/writer riêng, không copy dữ liệu.
+            // Increment reference count before handler auto-releases inbound.
+            // New view has independent reader/writer indices, no data copy.
             ByteBuf replyPayload = received.retainedDuplicate();
             DatagramPacket reply =
                 new DatagramPacket(replyPayload, packet.sender());
@@ -243,7 +243,7 @@ public final class UdpEchoServer {
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
             cause.printStackTrace();
-            // Chính sách đóng Channel khi có lỗi cần tùy hoàn cảnh.
+            // Policy for closing Channel on error depends on the situation.
         }
     }
 
@@ -255,13 +255,13 @@ public final class UdpEchoServer {
                 .channel(NioDatagramChannel.class)
                 .handler(new EchoHandler());
 
-            // Chỉ lắng nghe trên máy này trong bài thực hành.
+            // Listen locally only in this exercise.
             ChannelFuture bound =
                 bootstrap.bind(new InetSocketAddress("127.0.0.1", 9000)).sync();
             Channel serverChannel = bound.channel();
-            System.out.println("UDP echo đang nghe 127.0.0.1:9000");
+            System.out.println("UDP echo listening on 127.0.0.1:9000");
 
-            // Chờ trên main thread; không block EventLoop trong handler.
+            // Wait on main thread; never block EventLoop in a handler.
             serverChannel.closeFuture().sync();
         } finally {
             group.shutdownGracefully().sync();
@@ -270,18 +270,18 @@ public final class UdpEchoServer {
 }
 ~~~
 
-**Các điểm đáng chú ý:**
+**Notable points:**
 
-1. Server dùng **Bootstrap** và **NioDatagramChannel**, khác với **ServerBootstrap + NioServerSocketChannel** dành cho TCP listen/accept.
-2. **Không có bước accept kết nối** hay tạo SocketChannel riêng cho từng client UDP; một DatagramChannel đọc datagram từ nhiều sender.
-3. Từ **packet.sender()**, server lấy được địa chỉ/cổng đích cho phản hồi. Khi tạo outbound DatagramPacket, constructor nhận **recipient**, chính là sender của request.
-4. **retainedDuplicate()** cho phép phản hồi tồn tại sau khi **SimpleChannelInboundHandler** release inbound packet. Netty tiếp nhận quyền quản lý outbound packet sau thao tác ghi; không release replyPayload ngay sau **writeAndFlush**.
-5. Handler kiểm tra **readableBytes()**, không coi toàn bộ capacity của ByteBuf là payload hợp lệ.
-6. Ghi UDP cũng bất đồng bộ và có thể thất bại. **ChannelFutureListener** cho biết kết quả write ở mức transport, không chứng minh bên nhận đã nhận hoặc xử lý gói.
+1. The server uses **Bootstrap** and **NioDatagramChannel**, unlike **ServerBootstrap + NioServerSocketChannel** for TCP listen/accept.
+2. **There is no connection accept step** or separate SocketChannel per UDP client; one DatagramChannel reads datagrams from many senders.
+3. From **packet.sender()**, the server gets the destination address/port for the reply. When creating the outbound DatagramPacket, the constructor takes **recipient**, which is the request's sender.
+4. **retainedDuplicate()** lets the reply outlive **SimpleChannelInboundHandler** releasing the inbound packet. Netty takes over outbound packet management after the write; do not release `replyPayload` right after **writeAndFlush**.
+5. The handler checks **readableBytes()**, rather than treating the ByteBuf's entire capacity as valid payload.
+6. UDP writes are also asynchronous and can fail. **ChannelFutureListener** reports the transport-level write result, not proof that the receiver received or processed the packet.
 
-### Client nhỏ dùng Java DatagramSocket để thử nghiệm
+### Small Client Using Java `DatagramSocket` for Testing
 
-Client này dùng API Java chuẩn để chứng minh server Netty tương tác được với một UDP client khác. Chạy server trước, rồi chạy client trên cùng máy.
+This client uses the standard Java API to demonstrate that the Netty server interoperates with another UDP client. Start the server first, then run the client on the same machine.
 
 **UdpEchoClient.java**
 
@@ -313,28 +313,28 @@ public final class UdpEchoClient {
                     response.getOffset(),
                     response.getLength(),
                     StandardCharsets.UTF_8);
-                System.out.println("Nhận datagram " +
-                    response.getLength() + " byte: " + echoed);
+                System.out.println("Received datagram " +
+                    response.getLength() + " bytes: " + echoed);
             }
         }
     }
 }
 ~~~
 
-Khi không mất gói, kết quả điển hình:
+When no packets are lost, typical output:
 
 ~~~text
-Nhận datagram 3 byte: ABC
-Nhận datagram 4 byte: DEFG
+Received datagram 3 bytes: ABC
+Received datagram 4 bytes: DEFG
 ~~~
 
-Mỗi lần **receive** trả về một datagram đã tới, không phải một phần của chuỗi byte đang chờ ghép thêm. **getLength()** là số byte thực sự nhận, không phải độ lớn của mảng **buffer**. Ví dụ gửi tuần tự rồi mới đợi từng phản hồi để dễ quan sát; chương trình thực tế cần **message ID**, đối chiếu phản hồi và chính sách timeout vì datagram có thể mất, đảo thứ tự hoặc đến trễ.
+Each **receive** returns one arrived datagram, not part of a byte string waiting to be stitched together. **getLength()** is the number of bytes actually received, not the size of the **buffer** array. The example sends sequentially and waits for each reply for clarity; real programs need a **message ID**, response correlation, and timeout policies since datagrams can be lost, reordered, or delayed.
 
-**Lưu ý:** Một UDP **DatagramSocket.receive()** với **SoTimeout** sẽ chờ tối đa 2 giây rồi ném **SocketTimeoutException** nếu không nhận được dữ liệu; đó là hành vi blocking của client mẫu, không phải một thao tác nên thực hiện bên trong Netty EventLoop.
+**Note:** A UDP **DatagramSocket.receive()** with **SoTimeout** blocks up to 2 seconds and throws **SocketTimeoutException** if no data arrives; that is blocking behavior in the sample client and must never be done inside a Netty EventLoop.
 
-## 8. Kiểm thử từng datagram với EmbeddedChannel
+## 8. Testing Individual Datagrams with `EmbeddedChannel`
 
-**EmbeddedChannel** cho phép đẩy DatagramPacket vào handler và kiểm tra packet phản hồi mà không mở cổng UDP thật. Ví dụ JUnit 5 dưới đây đặt test cạnh **UdpEchoServer** trong cùng package, để truy cập nested handler package-private.
+**EmbeddedChannel** lets you push DatagramPackets into the handler and inspect outbound reply packets without opening a real UDP port. The JUnit 5 example below sits next to **UdpEchoServer** in the same package to access the package-private nested handler.
 
 **UdpEchoServerTest.java**
 
@@ -394,7 +394,7 @@ class UdpEchoServerTest {
             channel.finishAndReleaseAll();
         }
 
-        // Inbound auto-release và outbound release đã cân bằng retain.
+        // Inbound auto-release and outbound release balanced retain.
         assertEquals(0, first.refCnt());
         assertEquals(0, second.refCnt());
     }
@@ -419,93 +419,93 @@ class UdpEchoServerTest {
 }
 ~~~
 
-Kiểm thử này xác nhận mỗi inbound datagram dẫn đến **một outbound datagram riêng**, giữ đúng payload và người gửi, đồng thời không để lại tham chiếu ByteBuf khi dọn dẹp. Nó **không mô phỏng được việc mạng làm mất hoặc đảo thứ tự gói**, MTU trên tuyến đường hay các sự kiện của socket thật. Những phần đó cần kiểm thử tích hợp và có thể dùng công cụ tạo mất gói/độ trễ trong môi trường thử nghiệm.
+This test verifies that each inbound datagram yields **a separate outbound datagram**, preserving payload and sender while leaving no leaked ByteBuf references after cleanup. It **cannot simulate network packet loss or reordering**, path MTU, or real socket events. Those require integration tests, potentially using fault-injection tools to introduce packet loss or latency in a test environment.
 
-## 9. Thiết kế giao thức ứng dụng trên UDP
+## 9. Designing Application Protocols Over UDP
 
-Datagram boundary chỉ cho ta **khung bên ngoài**. Ứng dụng cần quyết định payload chứa cấu trúc nào và phản ứng ra sao khi dữ liệu không đến.
+Datagram boundaries only give us the **outer envelope**. The application must decide what structure the payload carries and how to react when data does not arrive.
 
-Ví dụ giao thức telemetry nhỏ:
+Example small telemetry protocol:
 
 ~~~text
 +----------+----------------+---------------+------------------+
 | version  | messageId      | timestamp     | encoded payload  |
-| 1 byte   | 4 byte         | 8 byte        | tối đa N byte    |
+| 1 byte   | 4 bytes        | 8 bytes       | max N bytes      |
 +----------+----------------+---------------+------------------+
-  Một UDP datagram = một telemetry message
+  One UDP datagram = one telemetry message
 ~~~
 
-Với cấu trúc trên, client có thể gắn **messageId** để server phát hiện gói trùng hoặc bên gửi ghép phản hồi đúng yêu cầu. **Timestamp** chỉ có ý nghĩa khi quy ước đơn vị/thời gian và mức tin cậy; không tự bảo vệ khỏi replay. Cả hai phía cần thống nhất **network byte order**, phiên bản, độ dài và cách xử lý các trường không hợp lệ.
+With this layout, the client can attach a **messageId** so the server detects duplicates or the sender matches replies to requests. **Timestamp** is only meaningful when units/clock semantics and trust assumptions are agreed upon; it does not inherently prevent replay. Both sides must agree on **network byte order**, version, lengths, and invalid-field handling.
 
-### Độ tin cậy: chỉ thêm đúng phần cần thiết
+### Reliability: Add Only What You Actually Need
 
-| Nhu cầu | Kỹ thuật ứng dụng có thể dùng | Chi phí/rủi ro |
+| Need | Application technique available | Cost / Risk |
 | --- | --- | --- |
-| Chỉ cần giá trị mới nhất của cảm biến | Bỏ bản tin quá cũ; cập nhật theo sequence number | Không cần retransmit mọi bản tin |
-| Cần xác nhận một lệnh điều khiển | Request ID, ACK, timeout, retry có giới hạn | Cần xử lý lệnh trùng/idempotency |
-| Cần xử lý đúng thứ tự | Sequence number và chính sách reorder/buffer | Tăng latency/bộ nhớ, dễ nghẽn nếu chờ vô hạn |
-| Cần payload lớn hơn giới hạn datagram | Chia nhỏ ở tầng ứng dụng và tái lắp ráp có timeout | Mất một phần có thể khiến cả message vô dụng |
-| Cần truyền tải tin cậy phức tạp | Cân nhắc TCP hoặc giao thức như QUIC | Tránh tự phát minh transport phức tạp |
+| Only need latest sensor reading | Discard stale messages; update by sequence number | No need to retransmit every message |
+| Need confirmation of a control command | Request ID, ACK, timeout, bounded retries | Must handle duplicates / idempotency |
+| Need in-order processing | Sequence numbers and reorder/buffer policy | Increases latency/memory; can stall if waiting forever |
+| Need payloads larger than datagram limit | Application-layer chunking and reassembly with timeouts | Losing one piece can render the entire message useless |
+| Need complex reliable transport | Consider TCP or a protocol like QUIC | Avoid reinventing a complex transport |
 
-**Đặc biệt với retry:** Client gửi lệnh “trừ 100.000 đồng”, không nhận ACK rồi gửi lại; server có thể đã thực hiện lần đầu. Nếu không xử lý idempotency theo request ID, lần retry có thể gây tác dụng phụ lần thứ hai. Vấn đề thuộc **ngữ nghĩa giao dịch ứng dụng**, không thể giải quyết chỉ bằng datagram boundary.
+**Especially with retries:** A client sends a command "deduct 100,000 VND", receives no ACK, and resends; the server may have already executed the first attempt. Without idempotency keyed by request ID, the retry can trigger a second side effect. This is an **application transaction semantics** problem that cannot be solved by datagram boundaries alone.
 
-### Rate limiting, backpressure và tránh chặn EventLoop
+### Rate Limiting, Backpressure, and Avoiding EventLoop Blocking
 
-UDP không có flow control kiểu TCP; client có thể tiếp tục gửi nhanh ngay cả khi server đang quá tải. Nếu kernel queue đầy, datagram có thể bị drop **trước khi tới handler**. Với Netty:
+UDP has no TCP-style flow control; clients can keep sending fast even when the server is overloaded. If the kernel queue fills up, datagrams can be dropped **before reaching the handler**. In Netty:
 
-- Giữ **channelRead0** ngắn: validate nhanh, parse có giới hạn, cập nhật trạng thái hoặc chuyển việc tốn thời gian sang executor có giới hạn.
-- Không gọi database đồng bộ, HTTP blocking hoặc sleep dài trên **EventLoop**; một EventLoop có thể phục vụ nhiều sự kiện của Channel.
-- Đặt giới hạn **payload**, số công việc đang xử lý, tốc độ theo peer và tổng lưu lượng; quy định chính sách **drop** rõ ràng khi quá tải.
-- Tránh tự tạo hàng đợi outbound vô hạn. Theo dõi **ChannelFuture**, trạng thái writable, bộ nhớ và lỗi, nhưng nhớ rằng cơ chế writable ở tầng Channel **không biến UDP thành giao thức có backpressure đầu cuối**.
-- Đo tỷ lệ datagram nhận, datagram bị từ chối, độ trễ xử lý, timeout và sequence gap. Không thể luôn đo chính xác mọi gói đã bị drop bên ngoài ứng dụng.
+- Keep **channelRead0** short: validate quickly, parse with bounds, update state, or offload heavy work to a bounded executor.
+- Never run synchronous database calls, blocking HTTP calls, or long sleeps on the **EventLoop**; one EventLoop can serve many Channel events.
+- Enforce limits on **payload**, in-flight work, per-peer rates, and total traffic; define explicit **drop** policies under overload.
+- Avoid creating unbounded outbound queues. Monitor **ChannelFuture**, writable state, memory, and errors, while remembering that Channel-level writability **does not turn UDP into a protocol with end-to-end backpressure**.
+- Measure datagrams received, datagrams rejected, processing latency, timeouts, and sequence gaps. You cannot always directly measure every packet dropped outside the application.
 
-### Bảo mật tối thiểu
+### Minimum Security Considerations
 
-Địa chỉ nguồn UDP có thể bị giả mạo ở một số môi trường mạng. Một echo server phản hồi tùy ý lên Internet có thể bị lạm dụng để **reflection/amplification**, nhất là khi phản hồi lớn hơn yêu cầu. Vì vậy ví dụ chỉ bind **127.0.0.1**. Khi xây dựng dịch vụ thật cần áp dụng xác thực giao thức phù hợp, kiểm tra payload, rate limiting, giới hạn kích thước và chính sách mạng; nếu cần bảo mật đầu cuối, cân nhắc DTLS hoặc giải pháp bảo mật do giao thức ứng dụng quy định.
+UDP source addresses can be spoofed in some network environments. An echo server replying arbitrarily to the Internet can be abused for **reflection/amplification**, especially when replies are larger than requests. That is why the example binds only to **127.0.0.1**. When building real services, apply appropriate protocol authentication, payload validation, rate limiting, size limits, and network policies; when end-to-end security is needed, consider DTLS or security mechanisms specified by the application protocol.
 
-## 10. Các lỗi thường gặp khi chuyển từ TCP sang UDP trong Netty
+## 10. Common Mistakes When Moving from TCP to UDP in Netty
 
-**Lỗi 1 — Viết length-field decoder như TCP rồi đọc tiếp phần còn thiếu.** UDP đã có message boundary. Nếu một datagram không đủ định dạng ứng dụng, cần coi là message không hợp lệ hoặc dùng cơ chế phân mảnh ứng dụng đã được định nghĩa, không tự chờ các byte còn lại ở datagram kế tiếp.
+**Mistake 1 — Writing a TCP-style length-field decoder that reads across packets for remaining bytes.** UDP already has message boundaries. If a datagram fails the application format, treat it as invalid or use a defined application fragmentation mechanism—do not wait for remaining bytes in the next datagram.
 
-**Lỗi 2 — Xem mỗi UDP DatagramChannel như một kết nối với một client.** Một Channel có thể nhận từ nhiều sender. Phải dùng **packet.sender()** hoặc quy tắc peer cụ thể của giao thức để định tuyến phản hồi.
+**Mistake 2 — Treating each UDP `DatagramChannel` as a connection to one client.** One Channel can receive from many senders. Use **packet.sender()** or protocol-specific peer rules to route replies.
 
-**Lỗi 3 — Giả định send thành công là peer đã nhận.** **ChannelFuture** không phải ACK ứng dụng. Dùng timeout và message ID khi yêu cầu có phản hồi tin cậy.
+**Mistake 3 — Assuming a successful send means the peer received it.** **ChannelFuture** is not an application ACK. Use timeouts and message IDs when reliable responses are required.
 
-**Lỗi 4 — Gửi datagram gần 64 KiB vì giới hạn lý thuyết cho phép.** Fragmentation, Path MTU và nhận buffer khiến thực tế kém ổn định. Thiết kế giới hạn nhỏ có cơ sở và kiểm tra trên môi trường mục tiêu.
+**Mistake 4 — Sending datagrams near 64 KiB because the theoretical limit allows it.** Fragmentation, Path MTU, and receive buffers make that unreliable in practice. Choose a well-justified small limit and test in the target environment.
 
-**Lỗi 5 — Giữ packet qua callback mà quên retain.** **SimpleChannelInboundHandler** mặc định release inbound packet. Dùng **retain/retainedDuplicate/copy** đúng quyền sở hữu, và dọn dữ liệu sau khi sử dụng.
+**Mistake 5 — Keeping a packet past the callback without retaining it.** **SimpleChannelInboundHandler** releases inbound packets by default. Use **retain/retainedDuplicate/copy** properly per ownership rules, and clean up after use.
 
-**Lỗi 6 — Dùng UDP vì “không có kết nối nên luôn nhanh hơn”.** UDP có overhead nhỏ, nhưng retransmission tự làm, xử lý reorder, bảo mật, kiểm soát tắc nghẽn và vận hành có thể phức tạp. Quyết định phải dựa trên yêu cầu độ trễ, độ tin cậy, giao thức và đo đạc thực tế.
+**Mistake 6 — Choosing UDP because "connectionless is always faster."** UDP has low header overhead, but DIY retransmission, reordering, security, congestion control, and operations add complexity. Decisions must be grounded in latency, reliability, protocol needs, and real benchmarks.
 
-## 11. Bài tập thực hành và câu hỏi tự đánh giá
+## 11. Practice Exercises and Self-Assessment Questions
 
-### Bài tập A — Quan sát ranh giới
+### Exercise A — Observe Boundaries
 
-Chạy server và client ở mục 7. Thử gửi ba datagram chứa lần lượt **A**, **BC**, **DEF** và xem số byte của từng phản hồi. Sau đó gửi một datagram chứa **ABCDEF**. Giải thích vì sao trường hợp thứ hai nhận một datagram 6 byte, còn trường hợp thứ nhất là ba datagram riêng.
+Run the server and client from Section 7. Send three datagrams containing **A**, **BC**, and **DEF**, and observe the byte counts of each reply. Then send a single datagram containing **ABCDEF**. Explain why the second case returns one 6-byte datagram while the first returns three separate datagrams.
 
-### Bài tập B — Gói vượt kích thước
+### Exercise B — Oversized Packets
 
-Tạo datagram có **1.201 byte** và xác minh EchoHandler bỏ qua; sửa ngưỡng hoặc nội dung ở test để kiểm tra ranh giới **1.200 byte**. Phân biệt **giới hạn ứng dụng** này với **Path MTU** và **kích thước receive buffer**.
+Create a datagram of **1,201 bytes** and verify `EchoHandler` drops it; adjust the threshold or payload in tests to check the **1,200-byte** boundary. Distinguish this **application limit** from **Path MTU** and **receive buffer size**.
 
-### Bài tập C — Thiết kế lệnh có ACK
+### Exercise C — Design a Command with ACK
 
-Thiết kế một payload chứa **version**, **request ID**, **command** và **CRC hoặc cơ chế kiểm tra dữ liệu phù hợp**. Mô tả cách client timeout và retry, cách server nhận biết request trùng, và cách tránh chạy tác dụng phụ hai lần. Với nhu cầu xác thực/chống giả mạo, giải thích vì sao CRC không thể thay thế MAC hoặc mã hóa có xác thực.
+Design a payload containing **version**, **request ID**, **command**, and **CRC or an appropriate data-integrity check**. Describe how the client times out and retries, how the server detects duplicate requests, and how to prevent executing side effects twice. For authentication/anti-spoofing needs, explain why CRC cannot replace a MAC or authenticated encryption.
 
-### Câu hỏi ngắn
+### Short Questions
 
-1. Vì sao hai lần gửi UDP không bị ghép thành một DatagramPacket ở API nhận khi cả hai datagram đến nguyên vẹn?
-2. IP fragmentation khác với việc ứng dụng tự chia message thành nhiều UDP datagram ra sao?
-3. Datagram quá lớn so với buffer nhận có thể gây hậu quả nào? Tại sao không thể đọc phần còn lại ở lần receive sau?
-4. Trong Netty, làm thế nào gửi phản hồi về đúng sender khi một DatagramChannel phục vụ nhiều peer?
-5. Khi sử dụng **SimpleChannelInboundHandler<DatagramPacket>**, tại sao phải dùng **retainedDuplicate()** hoặc phương án giữ quyền sở hữu tương đương nếu gửi lại payload?
-6. Ba đặc tính nào phải tự bổ sung nếu ứng dụng UDP yêu cầu giao hàng đáng tin cậy và theo đúng thứ tự?
-7. Vì sao **writeAndFlush** thành công không đủ để khẳng định lệnh nghiệp vụ đã được phía nhận thực thi?
+1. Why aren't two UDP sends merged into one `DatagramPacket` at the receive API when both datagrams arrive intact?
+2. How does IP fragmentation differ from an application splitting a message into multiple UDP datagrams?
+3. What can happen when a datagram is larger than the receive buffer? Why can't the remainder be read on the next receive call?
+4. In Netty, how do you send a reply back to the right sender when one `DatagramChannel` serves multiple peers?
+5. When using **SimpleChannelInboundHandler<DatagramPacket>**, why must you use **retainedDuplicate()** or an equivalent ownership-preserving mechanism if re-sending the payload?
+6. What three properties must you add yourself if a UDP application requires reliable, in-order delivery?
+7. Why is a successful **writeAndFlush** insufficient to claim the business command was executed by the receiver?
 
-**Tiêu chí hoàn thành:** Có thể giải thích đúng **một datagram là một message boundary ở tầng UDP**, các điều kiện khiến datagram bị mất hoặc cắt ngắn, cách Netty biểu diễn datagram cùng sender/recipient, và cách triển khai/kiểm thử một UDP handler mà không rò rỉ ByteBuf hay chặn EventLoop.
+**Completion criteria:** You can accurately explain that **one datagram is one message boundary at the UDP layer**, the conditions under which datagrams are lost or truncated, how Netty represents datagrams with sender/recipient, and how to implement/test a UDP handler without leaking `ByteBuf`s or blocking the `EventLoop`.
 
-### Tham khảo để học tiếp
+### Further Reading
 
-- **RFC 768 — User Datagram Protocol**: cấu trúc UDP header và ngữ nghĩa căn bản.
-- **RFC 8085 — UDP Usage Guidelines**: nguyên tắc thiết kế giao thức ứng dụng dùng UDP.
-- **RFC 8899 — Packetization Layer Path MTU Discovery for Datagram Transports**: tìm hiểu kích thước gói trên đường truyền.
-- **Netty 4.1 API**: **NioDatagramChannel**, **DatagramPacket**, **SimpleChannelInboundHandler**, **EmbeddedChannel** và **ByteBuf**.
+- **RFC 768 — User Datagram Protocol**: UDP header layout and core semantics.
+- **RFC 8085 — UDP Usage Guidelines**: principles for designing application protocols over UDP.
+- **RFC 8899 — Packetization Layer Path MTU Discovery for Datagram Transports**: understanding packet sizing on network paths.
+- **Netty 4.1 API**: **NioDatagramChannel**, **DatagramPacket**, **SimpleChannelInboundHandler**, **EmbeddedChannel**, and **ByteBuf**.

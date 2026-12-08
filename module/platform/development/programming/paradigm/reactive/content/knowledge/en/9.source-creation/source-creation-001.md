@@ -1,33 +1,33 @@
-# Tạo luồng từ một giá trị, mảng, bộ sưu tập và khoảng số
+# Creating Streams from a Value, Array, Collection, and Number Range
 
-Trong chương **Tạo nguồn**, bài học này trình bày cách tạo các publisher hữu hạn bằng Reactor từ dữ liệu đã có trong ứng dụng: một giá trị đơn, một mảng, một bộ sưu tập hoặc một dãy số. Đây là những cách tạo nguồn thường gặp khi chuyển dữ liệu Java thông thường thành pipeline reactive.
+In the **Source Creation** chapter, this lesson covers how to create finite publishers in Reactor from data that already exists in the application: a single value, an array, a collection, or a sequence of numbers. These are common ways to create sources when turning ordinary Java data into a reactive pipeline.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Khi tạo nguồn, ta cần chọn đúng kiểu publisher, hiểu thời điểm dữ liệu được lấy và biết mỗi lần subscribe sẽ nhận chuỗi tín hiệu nào.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. Module guide: “Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. Practice Mono, Flux, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem.” When creating a source, we need to choose the right publisher type, understand when data is retrieved, and know which sequence of signals each subscription will receive.
 
-## 1. Từ dữ liệu Java đến Publisher
+## 1. From Java Data to Publisher
 
-Trong Reactor, hai kiểu nguồn cơ bản là:
+In Reactor, the two basic source types are:
 
-- `Mono<T>`: biểu diễn tối đa một phần tử kiểu `T`, sau đó kết thúc bằng `onComplete`; hoặc kết thúc ngay mà không phát phần tử nào.
-- `Flux<T>`: biểu diễn từ không đến nhiều phần tử kiểu `T`, sau đó kết thúc bằng `onComplete`, hoặc kết thúc bằng `onError` nếu có lỗi.
+- `Mono<T>`: represents at most one element of type `T`, then terminates with `onComplete`; or terminates immediately without emitting any element.
+- `Flux<T>`: represents zero to many elements of type `T`, then terminates with `onComplete`, or terminates with `onError` if an error occurs.
 
-Cả hai đều tuân theo hợp đồng Reactive Streams. Subscriber đăng ký và nhận `Subscription`; subscriber yêu cầu dữ liệu bằng `request(n)`, rồi publisher phát tối đa số phần tử đã được yêu cầu. Với nguồn hữu hạn, sau phần tử cuối cùng publisher gửi tín hiệu hoàn tất.
+Both follow the Reactive Streams contract. A subscriber registers and receives a `Subscription`; the subscriber requests data using `request(n)`, and then the publisher emits at most the requested number of elements. For a finite source, after the last element, the publisher sends a completion signal.
 
-Một vài ví dụ đầu vào và kiểu nguồn thường dùng:
+A few examples of inputs and commonly used source creation methods:
 
-| Dữ liệu đầu vào | Cách tạo nguồn | Kiểu kết quả |
+| Input data | How to create source | Result type |
 |---|---|---|
-| Một đối tượng | `Mono.just(value)` | `Mono<T>` |
-| Một hoặc nhiều giá trị viết trực tiếp | `Flux.just(a, b, c)` | `Flux<T>` |
-| Mảng | `Flux.fromArray(array)` | `Flux<T>` |
-| `Iterable` như `List` hoặc `Set` | `Flux.fromIterable(items)` | `Flux<T>` |
-| Khoảng số nguyên liên tiếp | `Flux.range(start, count)` | `Flux<Integer>` |
+| A single object | `Mono.just(value)` | `Mono<T>` |
+| One or more hardcoded values | `Flux.just(a, b, c)` | `Flux<T>` |
+| Array | `Flux.fromArray(array)` | `Flux<T>` |
+| `Iterable` such as `List` or `Set` | `Flux.fromIterable(items)` | `Flux<T>` |
+| Consecutive integer range | `Flux.range(start, count)` | `Flux<Integer>` |
 
-Hãy chọn publisher theo số phần tử mà pipeline cần biểu diễn. Một đối tượng đơn lẻ thường phù hợp với `Mono`; một tập hợp các phần tử phù hợp với `Flux`.
+Choose the publisher according to the number of elements the pipeline needs to represent. A single object usually fits `Mono`; a set of elements fits `Flux`.
 
-## 2. Tạo nguồn từ một giá trị với `just`
+## 2. Creating a Source from a Value with `just`
 
-`Mono.just(value)` tạo một publisher phát đúng một giá trị rồi hoàn tất. `Flux.just(a, b, c)` tạo một publisher phát các giá trị theo thứ tự đã truyền vào.
+`Mono.just(value)` creates a publisher that emits exactly one value and then completes. `Flux.just(a, b, c)` creates a publisher that emits the values in the order they were passed in.
 
 ```java
 Mono<String> greeting = Mono.just("Xin chào");
@@ -35,9 +35,9 @@ Mono<String> greeting = Mono.just("Xin chào");
 Flux<String> colors = Flux.just("đỏ", "xanh", "vàng");
 ```
 
-Khi có subscriber, `greeting` phát một giá trị `"Xin chào"` rồi hoàn tất. `colors` phát ba giá trị theo thứ tự `đỏ`, `xanh`, `vàng` rồi hoàn tất.
+When subscribed, `greeting` emits one value `"Xin chào"` and then completes. `colors` emits three values in the order `đỏ`, `xanh`, `vàng` and then completes.
 
-Có thể dùng `Mono.just` khi một thao tác đã có sẵn kết quả và muốn đưa kết quả đó vào pipeline:
+You can use `Mono.just` when an operation already has a result available and you want to bring that result into a pipeline:
 
 ```java
 Order order = orderRepository.findCachedOrder(orderId);
@@ -49,31 +49,31 @@ orderPublisher
     .subscribe(System.out::println);
 ```
 
-Cần chú ý rằng biểu thức tạo đối số được Java đánh giá ngay khi gọi `Mono.just`. Trong ví dụ trên, `findCachedOrder(orderId)` chạy trước khi publisher được subscribe; ví dụ giả định phương thức trả về một đối tượng khác `null`. Nếu kết quả có thể vắng mặt, dùng `Mono.justOrEmpty`. `just` giữ giá trị đã truyền vào; nó không tự gọi lại phương thức lấy dữ liệu cho từng subscriber.
+Note that the argument expression is evaluated by Java immediately when `Mono.just` is called. In the example above, `findCachedOrder(orderId)` runs before the publisher is subscribed; the example assumes the method returns a non-`null` object. If the result may be absent, use `Mono.justOrEmpty`. `just` holds the value passed to it; it does not re-invoke the data-fetching method for each subscriber.
 
-Nếu muốn trì hoãn việc tạo giá trị cho đến lúc subscribe, có thể dùng `Mono.fromSupplier` hoặc `Mono.defer`:
+If you want to defer value creation until subscription time, you can use `Mono.fromSupplier` or `Mono.defer`:
 
 ```java
 Mono<Order> lazyOrder =
     Mono.fromSupplier(() -> orderRepository.findCachedOrder(orderId));
 ```
 
-Supplier được gọi khi có subscription. Nếu supplier trả về `null`, `Mono.fromSupplier` hoàn tất mà không phát phần tử. Cách này phù hợp với một phép tính đồng bộ có thể trả về giá trị hoặc không có kết quả.
+The supplier is called when there is a subscription. If the supplier returns `null`, `Mono.fromSupplier` completes without emitting an element. This approach suits a synchronous computation that may return a value or have no result.
 
-Nếu muốn trì hoãn việc tạo cả publisher, dùng `defer`:
+If you want to defer the creation of the entire publisher itself, use `defer`:
 
 ```java
 Mono<Order> deferredOrder =
     Mono.defer(() -> Mono.just(loadOrder(orderId)));
 ```
 
-Hàm bên trong `defer` được gọi cho từng subscriber để tạo publisher tương ứng. Đây là lựa chọn hữu ích khi mỗi subscription cần lấy trạng thái mới hoặc cần tạo nguồn theo ngữ cảnh tại thời điểm đăng ký.
+The function inside `defer` is called for each subscriber to create the corresponding publisher. This is a useful choice when each subscription needs to read fresh state or needs to create the source according to the context at subscription time.
 
-### Không phát `null`
+### Do not emit `null`
 
-Reactive Streams không cho phép publisher phát `null` như một phần tử. Vì vậy, `Mono.just(null)` và `Flux.just(..., null, ...)` không phải cách biểu diễn dữ liệu vắng mặt hợp lệ.
+Reactive Streams does not allow a publisher to emit `null` as an element. Therefore, `Mono.just(null)` and `Flux.just(..., null, ...)` are not valid ways to represent absent data.
 
-Nếu có thể không có giá trị, hãy biểu diễn trường hợp đó bằng publisher rỗng:
+If a value may be absent, represent that case with an empty publisher:
 
 ```java
 Mono<String> present = Mono.justOrEmpty("reactive");
@@ -83,11 +83,11 @@ Mono<String> fromOptional =
     Mono.justOrEmpty(Optional.of("publisher"));
 ```
 
-`Mono.justOrEmpty` phát một giá trị nếu đối số có giá trị; nếu đối số là `null` hoặc `Optional.empty()`, publisher hoàn tất mà không phát phần tử. Cách biểu diễn này giúp phân biệt rõ “không có dữ liệu” với một giá trị thực tế.
+`Mono.justOrEmpty` emits one value if the argument has a value; if the argument is `null` or `Optional.empty()`, the publisher completes without emitting an element. This representation clearly distinguishes “no data” from an actual value.
 
-## 3. Tạo luồng từ mảng với `fromArray`
+## 3. Creating a Stream from an Array with `fromArray`
 
-Khi dữ liệu đang nằm trong mảng Java, dùng `Flux.fromArray(array)` để phát từng phần tử của mảng theo thứ tự chỉ số.
+When data is already in a Java array, use `Flux.fromArray(array)` to emit each element of the array in index order.
 
 ```java
 String[] roles = {"ADMIN", "EDITOR", "VIEWER"};
@@ -99,9 +99,9 @@ rolePublisher
     .subscribe(System.out::println);
 ```
 
-Kết quả là ba phần tử `admin`, `editor`, `viewer`. Publisher phát các phần tử của mảng, không phát bản thân mảng như một phần tử duy nhất.
+The result is three elements: `admin`, `editor`, `viewer`. The publisher emits the elements of the array, not the array itself as a single element.
 
-Phân biệt hai ý nghĩa sau:
+Distinguish the following two meanings:
 
 ```java
 String[] roles = {"ADMIN", "EDITOR"};
@@ -110,16 +110,16 @@ Flux<String> eachRole = Flux.fromArray(roles);
 Mono<String[]> wholeArray = Mono.just(roles);
 ```
 
-- `Flux.fromArray(roles)` phát lần lượt từng chuỗi.
-- `Mono.just(roles)` phát một phần tử duy nhất có kiểu `String[]`, chính là cả mảng.
+- `Flux.fromArray(roles)` emits each string one by one.
+- `Mono.just(roles)` emits a single element of type `String[]`, which is the entire array.
 
-Sự khác biệt tương tự xuất hiện với bộ sưu tập: `Flux.fromIterable(items)` phát từng phần tử, còn `Mono.just(items)` phát cả đối tượng collection như một giá trị.
+A similar distinction appears with collections: `Flux.fromIterable(items)` emits each element, whereas `Mono.just(items)` emits the entire collection object as a single value.
 
-Mảng là cấu trúc có thể thay đổi. Nếu ứng dụng sửa phần tử của mảng trong lúc publisher đang được tiêu thụ, kết quả có thể khó dự đoán. Nên coi mảng đầu vào là dữ liệu bất biến trong suốt vòng đời xử lý, hoặc tạo một bản sao nếu cần cô lập dữ liệu.
+Arrays are mutable structures. If the application modifies array elements while the publisher is being consumed, the outcome can be unpredictable. You should treat the input array as immutable data throughout the processing lifecycle, or create a copy if data isolation is needed.
 
-## 4. Tạo luồng từ bộ sưu tập với `fromIterable`
+## 4. Creating a Stream from a Collection with `fromIterable`
 
-`Flux.fromIterable(iterable)` chuyển một đối tượng triển khai `Iterable` thành luồng. Đây là cách thường dùng với `List`, `Set` hoặc các kiểu collection khác.
+`Flux.fromIterable(iterable)` turns an object implementing `Iterable` into a stream. This is the common approach for `List`, `Set`, or other collection types.
 
 ```java
 List<String> productCodes =
@@ -133,18 +133,18 @@ products
     .subscribe(System.out::println);
 ```
 
-Publisher phát từng mã sản phẩm theo thứ tự iterator cung cấp. Với `List`, thứ tự phần tử được giữ theo vị trí trong danh sách. Với một số kiểu `Set`, thứ tự duyệt có thể không được bảo đảm; nếu nghiệp vụ phụ thuộc thứ tự, hãy chọn collection có quy tắc thứ tự rõ ràng.
+The publisher emits each product code in the order provided by the iterator. With `List`, element order is preserved by list position. With some `Set` implementations, iteration order may not be guaranteed; if the business logic depends on order, choose a collection with explicit ordering rules.
 
-Một collection rỗng tạo ra một `Flux` rỗng:
+An empty collection creates an empty `Flux`:
 
 ```java
 Flux<String> noProducts =
     Flux.fromIterable(Collections.emptyList());
 ```
 
-Khi subscribe, publisher không phát `onNext`; nó gửi `onComplete`. Đây là luồng rỗng hợp lệ, không phải lỗi.
+When subscribed, the publisher emits no `onNext`; it sends `onComplete`. This is a valid empty stream, not an error.
 
-`Iterable` cung cấp iterator để duyệt dữ liệu. Reactor lấy dữ liệu khi publisher được subscribe và tiêu thụ theo nhu cầu downstream. Với collection có thể duyệt lại như `List`, mỗi subscription thường tạo một lượt duyệt riêng:
+`Iterable` provides an iterator to traverse the data. Reactor fetches data when the publisher is subscribed to and consumes it according to downstream demand. With a re-iterable collection like `List`, each subscription typically creates its own traversal:
 
 ```java
 Flux<String> names =
@@ -154,15 +154,15 @@ names.subscribe(name -> System.out.println("A: " + name));
 names.subscribe(name -> System.out.println("B: " + name));
 ```
 
-Hai subscriber nhận hai lượt phát độc lập từ cùng dữ liệu đầu vào. Đây vẫn là publisher lạnh: việc subscribe lần nữa không tự chia sẻ kết quả của lần trước.
+The two subscribers receive two independent emissions from the same input data. This is still a cold publisher: subscribing again does not automatically share the results of the previous run.
 
-Không nên sửa collection trong lúc pipeline đang duyệt nó. Với collection có cơ chế phát hiện sửa đổi đồng thời, việc thay đổi cấu trúc trong lúc lặp có thể dẫn đến `ConcurrentModificationException`. Nếu dữ liệu cần thay đổi theo thời gian, hãy thiết kế nguồn sự kiện riêng thay vì dùng một collection đang bị nhiều luồng cập nhật.
+Do not modify the collection while the pipeline is traversing it. For collections with concurrent modification detection, altering the structure during iteration can lead to `ConcurrentModificationException`. If data needs to change over time, design a dedicated event source instead of using a collection that is concurrently updated by multiple threads.
 
-### Khi đầu vào là Stream
+### When the input is a Stream
 
-Java `Stream` khác với `Iterable`: một stream chỉ được tiêu thụ một lần. Nếu chuyển trực tiếp một stream đã tạo bằng `Flux.fromStream(stream)`, subscription tiếp theo có thể thất bại vì stream đã được dùng hoặc đóng.
+A Java `Stream` differs from an `Iterable`: a stream can only be consumed once. If you pass an already-created stream directly via `Flux.fromStream(stream)`, a subsequent subscription may fail because the stream has already been used or closed.
 
-Nếu cần nhiều subscription, truyền một supplier tạo stream mới cho mỗi lần đăng ký:
+If multiple subscriptions are needed, pass a supplier that creates a new stream for each subscription:
 
 ```java
 List<String> names = List.of("An", "Bình", "Chi");
@@ -171,11 +171,11 @@ Flux<String> namePublisher =
     Flux.fromStream(names::stream);
 ```
 
-Reactor đóng stream sau khi luồng kết thúc hoặc bị hủy. Supplier cần tạo một stream mới trong mỗi lần gọi và không trả lại một stream đã tiêu thụ.
+Reactor closes the stream after the stream finishes or is cancelled. The supplier must create a fresh stream on each invocation and must not return an already-consumed stream.
 
-## 5. Tạo dãy số với `range`
+## 5. Creating a Number Sequence with `range`
 
-`Flux.range(start, count)` tạo một luồng gồm `count` số nguyên liên tiếp, bắt đầu từ `start`.
+`Flux.range(start, count)` creates a stream of `count` consecutive integers starting from `start`.
 
 ```java
 Flux<Integer> sequence = Flux.range(10, 4);
@@ -183,7 +183,7 @@ Flux<Integer> sequence = Flux.range(10, 4);
 sequence.subscribe(System.out::println);
 ```
 
-Luồng phát:
+The stream emits:
 
 ```text
 10
@@ -192,21 +192,21 @@ Luồng phát:
 13
 ```
 
-Tham số thứ hai là số lượng phần tử, không phải giá trị kết thúc. Do đó:
+The second parameter is the number of elements, not the ending value. Therefore:
 
 ```java
 Flux.range(1, 5)
 ```
 
-phát năm số `1, 2, 3, 4, 5`. Nếu muốn tạo dãy từ 1 đến 100, có thể viết `Flux.range(1, 100)`.
+emits five numbers `1, 2, 3, 4, 5`. If you want to generate a sequence from 1 to 100, you can write `Flux.range(1, 100)`.
 
-Một số trường hợp biên cần nhớ:
+Some edge cases to keep in mind:
 
-- `Flux.range(5, 0)` tạo luồng rỗng và hoàn tất.
-- `count` âm không hợp lệ.
-- `range` tạo số nguyên kiểu `Integer`; nếu cần kiểu số khác hoặc quy tắc sinh dữ liệu phức tạp, hãy chọn nguồn và phép biến đổi phù hợp.
+- `Flux.range(5, 0)` creates an empty stream and completes.
+- A negative `count` is invalid.
+- `range` produces integers of type `Integer`; if you need another numeric type or complex generation rules, choose an appropriate source and transformation.
 
-Nguồn từ `range` đặc biệt hữu ích để tạo dữ liệu mẫu, sinh số thứ tự, phân trang theo chỉ số hoặc thử nghiệm toán tử:
+A source from `range` is particularly useful for generating sample data, producing sequence numbers, index-based pagination, or experimenting with operators:
 
 ```java
 Flux<String> pageLabels =
@@ -214,13 +214,13 @@ Flux<String> pageLabels =
         .map(index -> "Trang " + (index + 1));
 ```
 
-Kết quả là năm nhãn trang. Không cần tạo sẵn một danh sách số nguyên chỉ để chuyển danh sách đó thành `Flux`.
+The result is five page labels. There is no need to pre-create a list of integers just to convert that list into a `Flux`.
 
-## 6. Kết hợp nguồn với toán tử
+## 6. Combining Sources with Operators
 
-Các publisher được tạo từ giá trị, mảng, collection hoặc khoảng số đều có thể nối vào cùng một pipeline. Những toán tử như `map`, `filter`, `flatMap` và `collectList` biến đổi hoặc tổng hợp dữ liệu mà không cần thay đổi nguồn ban đầu.
+Publishers created from values, arrays, collections, or number ranges can all be connected into the same pipeline. Operators such as `map`, `filter`, `flatMap`, and `collectList` transform or aggregate data without modifying the original source.
 
-Ví dụ, tạo luồng mã sản phẩm từ collection, lọc mã hợp lệ rồi ánh xạ sang đối tượng:
+For example, create a stream of product codes from a collection, filter valid codes, and map them to objects:
 
 ```java
 record Product(String code, String displayName) {}
@@ -234,7 +234,7 @@ Flux<Product> products =
         .map(code -> new Product(code, "Sản phẩm " + code));
 ```
 
-Có thể tạo chỉ số bằng `range` và kết hợp với một nguồn khác. Chẳng hạn, mỗi phần tử trong danh sách được gắn một vị trí:
+You can generate indices using `range` and combine them with another source. For instance, each element in a list is paired with a position:
 
 ```java
 List<String> tasks = List.of("validate", "persist", "notify");
@@ -244,9 +244,9 @@ Flux<String> indexedTasks =
         .map(index -> (index + 1) + ". " + tasks.get(index));
 ```
 
-Kết quả là `1. validate`, `2. persist`, `3. notify`. Trong ví dụ này, `range` tạo các chỉ số, còn `map` tra cứu phần tử tương ứng trong danh sách.
+The result is `1. validate`, `2. persist`, `3. notify`. In this example, `range` generates the indices, and `map` looks up the corresponding element in the list.
 
-Nếu chỉ cần thu thập các phần tử của `Flux` thành một danh sách ở cuối pipeline, dùng `collectList()`:
+If you only need to collect the elements of a `Flux` into a list at the end of the pipeline, use `collectList()`:
 
 ```java
 Mono<List<Integer>> collected =
@@ -255,25 +255,25 @@ Mono<List<Integer>> collected =
         .collectList();
 ```
 
-Kết quả là một `Mono<List<Integer>>` phát danh sách `[10, 20, 30, 40]`. Việc thu thập này cần giữ các phần tử cho đến khi nguồn hoàn tất; với luồng lớn hoặc không giới hạn, không nên gom toàn bộ vào bộ nhớ.
+The result is a `Mono<List<Integer>>` emitting the list `[10, 20, 30, 40]`. This collection step needs to hold the elements until the source completes; for large or unbounded streams, do not gather everything into memory.
 
-## 7. Thời điểm tạo dữ liệu và mỗi lần subscribe
+## 7. Data Creation Time and Per-Subscription Behavior
 
-Khi làm việc với nguồn, cần phân biệt ba thời điểm:
+When working with sources, distinguish three points in time:
 
-1. **Assembly:** ứng dụng gọi các phương thức như `Mono.just`, `Flux.fromIterable` hoặc `Flux.range` để tạo mô tả pipeline.
-2. **Subscription:** subscriber đăng ký; publisher thiết lập quá trình phát và tạo subscription.
-3. **Demand và signal:** subscriber yêu cầu dữ liệu; publisher phát `onNext` theo nhu cầu, sau đó gửi `onComplete` hoặc `onError`.
+1. **Assembly:** the application calls methods such as `Mono.just`, `Flux.fromIterable`, or `Flux.range` to build the pipeline description.
+2. **Subscription:** a subscriber registers; the publisher sets up the emission process and creates the subscription.
+3. **Demand and signals:** the subscriber requests data; the publisher emits `onNext` according to demand, then sends `onComplete` or `onError`.
 
-Không phải mọi giá trị đều được tạo ở cùng một thời điểm. Với `Mono.just(load())`, phương thức `load()` chạy ở assembly. Với `Mono.fromSupplier(this::load)`, supplier chạy khi subscribe. Sự khác biệt này quan trọng nếu thao tác lấy dữ liệu tốn thời gian, phụ thuộc trạng thái hiện tại hoặc cần thực hiện lại cho từng subscriber.
+Not every value is created at the same point in time. With `Mono.just(load())`, the `load()` method runs at assembly time. With `Mono.fromSupplier(this::load)`, the supplier runs on subscribe. This difference matters if the data-fetching operation is expensive, depends on current state, or needs to be re-executed for each subscriber.
 
-Các nguồn từ giá trị, mảng, collection và range thường là nguồn lạnh. Mỗi lần subscribe tạo một lượt tiêu thụ mới theo cách publisher định nghĩa. Nếu cần nhiều subscriber cùng quan sát một lần phát, hãy dùng cơ chế chia sẻ nguồn phù hợp; việc gọi `subscribe()` nhiều lần lên một publisher lạnh không tự tạo multicast.
+Sources from values, arrays, collections, and ranges are typically cold sources. Each subscription creates a new consumption pass as defined by the publisher. If multiple subscribers need to observe a single emission, use an appropriate source-sharing mechanism; calling `subscribe()` multiple times on a cold publisher does not automatically create multicast behavior.
 
-Backpressure vẫn có ý nghĩa với các nguồn hữu hạn. Subscriber có thể yêu cầu từng phần dữ liệu; publisher không được phát nhiều phần tử hơn demand đã nhận. Ví dụ, khi downstream chỉ yêu cầu hai phần tử từ `Flux.range(1, 5)`, publisher có thể phát hai phần tử đầu và chờ yêu cầu tiếp theo.
+Backpressure still matters for finite sources. A subscriber can request data incrementally; the publisher must not emit more elements than the demand received. For example, when downstream requests only two elements from `Flux.range(1, 5)`, the publisher can emit the first two elements and wait for the next request.
 
-## 8. Kiểm thử các nguồn vừa tạo
+## 8. Testing Created Sources
 
-Có thể dùng `StepVerifier` trong Reactor Test để kiểm tra chuỗi giá trị và tín hiệu kết thúc. Ví dụ dưới đây kiểm tra nguồn tạo từ một giá trị, mảng, collection và range:
+You can use `StepVerifier` in Reactor Test to verify the sequence of values and the terminal signal. The examples below test sources created from a value, array, collection, and range:
 
 ```java
 StepVerifier.create(Mono.just("ready"))
@@ -293,49 +293,49 @@ StepVerifier.create(Flux.range(3, 3))
     .verifyComplete();
 ```
 
-Mỗi kiểm thử xác nhận cả giá trị và tín hiệu hoàn tất. Với publisher rỗng, có thể kiểm tra rằng không có phần tử nào được phát:
+Each test verifies both the values and the completion signal. For an empty publisher, you can verify that no elements are emitted:
 
 ```java
 StepVerifier.create(Flux.range(10, 0))
     .verifyComplete();
 ```
 
-Khi kiểm thử nguồn tạo từ supplier hoặc `defer`, nên kiểm tra cả số lần supplier được gọi để xác nhận dữ liệu chỉ được tạo tại thời điểm mong đợi và được tạo lại đúng số lần subscription.
+When testing sources created from a supplier or `defer`, also verify the number of times the supplier is invoked to confirm that data is only created at the expected time and recreated for the exact number of subscriptions.
 
-## 9. Chọn toán tử và tránh lỗi thường gặp
+## 9. Choosing Operators and Avoiding Common Mistakes
 
-| Nhu cầu | Nên dùng | Lưu ý |
+| Need | Recommended | Notes |
 |---|---|---|
-| Một kết quả đã có sẵn | `Mono.just(value)` | Giá trị được lấy tại assembly |
-| Một phép tính đồng bộ cần chạy khi subscribe | `Mono.fromSupplier(...)` | Giá trị `null` tạo publisher rỗng |
-| Có thể không có giá trị | `Mono.justOrEmpty(...)` | Biểu diễn trường hợp vắng mặt bằng completion |
-| Phát từng phần tử của mảng | `Flux.fromArray(array)` | Không phát cả mảng như một phần tử |
-| Phát từng phần tử của collection | `Flux.fromIterable(items)` | Mỗi subscription thực hiện lượt duyệt |
-| Phát từng phần tử của Stream | `Flux.fromStream(supplier)` | Supplier phải tạo stream mới cho mỗi subscription |
-| Tạo dãy số nguyên liên tiếp | `Flux.range(start, count)` | Tham số thứ hai là số lượng phần tử |
+| A result that is already available | `Mono.just(value)` | Value is evaluated at assembly time |
+| A synchronous computation that should run on subscribe | `Mono.fromSupplier(...)` | A `null` value produces an empty publisher |
+| A value that may be absent | `Mono.justOrEmpty(...)` | Represents absence via completion |
+| Emit each element of an array | `Flux.fromArray(array)` | Does not emit the whole array as one element |
+| Emit each element of a collection | `Flux.fromIterable(items)` | Each subscription performs a traversal |
+| Emit each element of a Stream | `Flux.fromStream(supplier)` | Supplier must create a new stream per subscription |
+| Generate a consecutive integer sequence | `Flux.range(start, count)` | Second parameter is the element count |
 
-Một số lỗi dễ gặp khi mới tạo nguồn:
+Common mistakes when starting with source creation:
 
-- **Dùng `Mono.just` cho dữ liệu có thể vắng mặt.** Nếu đầu vào có thể là `null`, dùng `justOrEmpty` hoặc một publisher phù hợp thay vì để lỗi phát sinh.
-- **Nhầm collection với các phần tử của collection.** `Mono.just(list)` phát một đối tượng List; `Flux.fromIterable(list)` phát từng phần tử.
-- **Cho rằng `just` trì hoãn việc gọi hàm.** Đối số của `just` được tính trước khi gọi phương thức; dùng `fromSupplier` hoặc `defer` nếu cần trì hoãn.
-- **Subscribe lại một Stream đã dùng.** Hãy dùng `Flux.fromStream(() -> source.stream())` để tạo stream mới mỗi lần.
-- **Hiểu nhầm tham số của `range`.** Tham số thứ hai là số lượng phần tử, không phải giá trị cuối của dãy; hãy tính số phần tử cần phát.
-- **Gom một luồng lớn vào List.** `collectList()` giữ toàn bộ phần tử trong bộ nhớ; chỉ dùng khi kích thước dữ liệu phù hợp.
+- **Using `Mono.just` for data that may be absent.** If the input can be `null`, use `justOrEmpty` or an appropriate publisher instead of letting an error occur.
+- **Confusing a collection with its elements.** `Mono.just(list)` emits one `List` object; `Flux.fromIterable(list)` emits each element.
+- **Assuming `just` defers the function call.** The argument to `just` is evaluated before the method is called; use `fromSupplier` or `defer` if deferral is needed.
+- **Re-subscribing to an already-used Stream.** Use `Flux.fromStream(() -> source.stream())` to create a fresh stream each time.
+- **Misunderstanding the parameters of `range`.** The second parameter is the number of elements, not the end value of the sequence; calculate the count to emit.
+- **Collecting a large stream into a List.** `collectList()` holds all elements in memory; use it only when the data size is appropriate.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-Một dịch vụ cần tạo pipeline để xử lý danh sách mã giao dịch. Dữ liệu đầu vào có thể đến từ một mảng, một `List` được tải từ repository, hoặc một dãy số thứ tự do chương trình sinh ra.
+A service needs to create a pipeline to process a list of transaction codes. The input data may come from an array, a `List` loaded from a repository, or a sequence of numbers generated by the program.
 
-Hãy viết các publisher tương ứng và giải thích lựa chọn:
+Write the corresponding publishers and explain your choices:
 
-1. Tạo `Mono` phát một mã giao dịch duy nhất.
-2. Tạo `Flux` phát từng mã trong mảng `{"TX-01", "TX-02", "TX-03"}`.
-3. Tạo `Flux` phát từng phần tử từ `List.of("TX-04", "TX-05")`.
-4. Tạo `Flux` gồm mười số thứ tự bắt đầu từ 100.
-5. Tạo một publisher từ supplier để thao tác đọc dữ liệu chỉ chạy khi có subscription.
-6. Dùng `StepVerifier` kiểm tra thứ tự các phần tử và tín hiệu hoàn tất.
+1. Create a `Mono` that emits a single transaction code.
+2. Create a `Flux` that emits each code in the array `{"TX-01", "TX-02", "TX-03"}`.
+3. Create a `Flux` that emits each element from `List.of("TX-04", "TX-05")`.
+4. Create a `Flux` consisting of ten sequence numbers starting from 100.
+5. Create a publisher from a supplier so that the data-reading operation only runs when there is a subscription.
+6. Use `StepVerifier` to verify the order of elements and the completion signal.
 
-Sau khi thực hành, hãy tự trả lời: trường hợp nào cần `Mono`, trường hợp nào cần `Flux`; tại sao `Mono.just(list)` khác `Flux.fromIterable(list)`; điều gì xảy ra khi subscribe nhiều lần; và vì sao một `Stream` không thể được dùng lại như một `List`?
+After practicing, answer for yourself: when is `Mono` needed and when is `Flux` needed; why is `Mono.just(list)` different from `Flux.fromIterable(list)`; what happens when subscribing multiple times; and why can a `Stream` not be reused like a `List`?
 
-Một nguồn được chọn đúng giúp pipeline thể hiện chính xác số lượng phần tử, thời điểm lấy dữ liệu và vòng đời của mỗi subscription.
+Choosing the right source helps the pipeline accurately express element cardinality, data retrieval timing, and the lifecycle of each subscription.

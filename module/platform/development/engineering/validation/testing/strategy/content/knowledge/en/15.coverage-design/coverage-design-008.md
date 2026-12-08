@@ -1,526 +1,526 @@
-# Sử dụng lỗi lịch sử để bổ sung điều kiện kiểm thử
+# Using Historical Defects to Supplement Test Conditions
 
-**Chương:** Thiết kế bao phủ  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Coverage Design  
+**Module scope:** `VALIDATION_TESTING_STRATEGY`
 
-Các lỗi đã từng xảy ra là nguồn thông tin quan trọng để cải thiện thiết kế kiểm thử. Một lỗi trong quá khứ cho biết hệ thống đã thất bại ở một điều kiện cụ thể, một giả định đã sai hoặc một điểm kiểm soát chưa đủ. Nếu chỉ sửa mã rồi đóng lỗi, nhóm có thể gặp lại vấn đề đó ở lần thay đổi sau hoặc ở một thành phần khác có cùng nguyên nhân.
+Past defects are a critical source of information for improving test design. A past defect shows that the system failed under a specific condition, an assumption proved false, or a control point fell short. Simply patching the code and closing the ticket leaves the team exposed to the same issue resurfacing in future changes or in another component sharing the same root cause.
 
-Sử dụng lỗi lịch sử để bổ sung điều kiện kiểm thử nghĩa là phân tích các lỗi đã ghi nhận, tìm ra điều kiện làm lỗi xuất hiện hoặc khiến lỗi lọt qua, rồi chuyển những hiểu biết đó thành điều kiện, dữ liệu, trạng thái và tiêu chí xác minh mới. Mục tiêu là làm cho bộ kiểm thử phản ánh kinh nghiệm thực tế của sản phẩm và giảm khả năng tái diễn lỗi.
+Using historical defects to supplement test conditions means analyzing recorded bugs, identifying the conditions that triggered them or let them escape, and turning those insights into new test conditions, data, states, and verification criteria. The goal is to ensure the test suite reflects real product experience and reduces defect recurrence.
 
-Bài học này trình bày cách thu thập và phân tích dữ liệu lỗi, phân biệt triệu chứng với nguyên nhân, chọn mức kiểm thử phù hợp và chuyển kết quả phân tích thành bộ điều kiện có thể truy vết. Lỗi lịch sử là đầu vào cho việc cải thiện bao phủ; mỗi trường hợp vẫn cần được đánh giá theo bối cảnh và rủi ro hiện tại.
+This lesson explains how to collect and normalize defect data, distinguish symptoms from root causes, choose suitable test layers, and translate analyses into traceable condition sets. Historical defects are an input to coverage improvement; each case still needs evaluation within current context and risk.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Thu thập và chuẩn hóa thông tin từ lỗi, sự cố và phản hồi người dùng.
-- Phân tích điều kiện, nguyên nhân và đường đi khiến lỗi xuất hiện hoặc lọt qua.
-- Chuyển một lỗi lịch sử thành một hoặc nhiều điều kiện kiểm thử có thể xác minh.
-- Chọn tầng kiểm thử, dữ liệu và oracle phù hợp với nguyên nhân lỗi.
-- Ưu tiên bổ sung kiểm thử dựa trên tác động, khả năng tái diễn và phạm vi ảnh hưởng.
-- Theo dõi hiệu quả của các điều kiện mới và cập nhật chúng khi sản phẩm thay đổi.
+- Collect and normalize data from defects, incidents, and user feedback.
+- Analyze conditions, root causes, and paths that caused defects to occur or escape.
+- Convert a historical defect into one or more verifiable test conditions.
+- Choose test layers, data, and oracles suited to the defect's root cause.
+- Prioritize test additions based on impact, recurrence likelihood, and blast radius.
+- Track effectiveness of new conditions and update them as the product evolves.
 
-## 1. Vì sao lỗi lịch sử giúp cải thiện bao phủ?
+## 1. Why Do Historical Defects Help Improve Coverage?
 
-Các mô hình thiết kế kiểm thử như phân vùng tương đương, phân tích giá trị biên, bảng quyết định và kiểm thử chuyển trạng thái giúp dự đoán nhiều điều kiện có thể gây lỗi. Tuy nhiên, nhóm vẫn có thể bỏ sót những tình huống chỉ xuất hiện trong môi trường thực tế: dữ liệu có dạng bất thường, sự kiện đến sai thứ tự, người dùng thao tác rất nhanh, cấu hình triển khai khác biệt hoặc hai hệ thống diễn giải cùng một hợp đồng theo cách khác nhau.
+Test design models such as equivalence partitioning, boundary value analysis, decision tables, and state-transition testing help anticipate many failure conditions. Yet teams can still miss scenarios that only emerge in real environments: unusual data shapes, out-of-order events, rapid user actions, deployment configuration differences, or two systems interpreting a contract differently.
 
-Lỗi lịch sử cung cấp bằng chứng về những điểm yếu đã bộc lộ trong sản phẩm. Chúng giúp trả lời:
+Historical defects provide evidence of weaknesses exposed in the product. They help answer:
 
-- Điều kiện nào thực sự đã làm hệ thống thất bại?
-- Giả định nào của người viết yêu cầu, người thiết kế, người phát triển hoặc người kiểm thử đã không đúng?
-- Kiểm thử hiện có đã thiếu dữ liệu, trạng thái, nhánh, phụ thuộc hay tiêu chí nào?
-- Lỗi có thể tái diễn ở những đường đi hoặc thành phần nào khác?
-- Cần thêm điều kiện kiểm thử ở tầng nào để phát hiện lỗi sớm và đáng tin cậy?
+- Which condition actually caused the system to fail?
+- Which assumption made by requirement authors, designers, developers, or testers was wrong?
+- Which data, states, branches, dependencies, or criteria did existing tests miss?
+- Which other paths or components could see this defect recur?
+- At which layer should test conditions be added to detect the defect early and reliably?
 
-Ví dụ, hệ thống từng tính sai tổng tiền khi đơn hàng có chiết khấu phần trăm và phí vận chuyển. Thêm một test với đúng đơn hàng từng gây lỗi có thể ngăn tái diễn trực tiếp. Nhưng phân tích sâu hơn có thể phát hiện vấn đề nằm ở thứ tự làm tròn, kiểu dữ liệu tiền tệ hoặc việc áp dụng chiết khấu trước/sau thuế. Khi đó, nhóm cần bổ sung các điều kiện kiểm thử cho nhiều giá trị biên và tổ hợp liên quan, không chỉ lưu lại một ví dụ duy nhất.
+For example, the system previously miscalculated totals when an order combined a percentage discount and shipping fees. Adding one test with the exact failing order prevents direct recurrence. Deeper analysis, however, may reveal the bug stemmed from rounding order, monetary data types, or applying discounts before vs. after tax. The team then needs test conditions across multiple boundary values and related combinations rather than saving just one example.
 
-Lỗi lịch sử đặc biệt hữu ích khi được kết hợp với mô hình rủi ro và kiến thức miền nghiệp vụ. Một lỗi nhỏ nhưng lặp lại thường xuyên có thể cần kiểm thử hồi quy; một lỗi hiếm nhưng ảnh hưởng nghiêm trọng đến dữ liệu, quyền truy cập hoặc giao dịch có thể cần điều kiện kiểm tra chuyên biệt và kiểm soát bổ sung.
+Historical defects are especially effective when paired with risk models and domain knowledge. A minor but frequent defect may warrant regression testing; a rare defect severely impacting data, access control, or transactions may need dedicated test conditions and extra controls.
 
-## 2. Phân biệt các khái niệm trong hồ sơ lỗi
+## 2. Distinguishing Concepts in Defect Records
 
-Trước khi phân tích, cần dùng thuật ngữ nhất quán. Trong thực tế, công cụ quản lý có thể dùng các từ “bug”, “defect”, “incident” hoặc “problem” với ý nghĩa khác nhau. Nhóm nên định nghĩa cách sử dụng trong quy trình của mình.
+Before analyzing, use consistent terminology. In practice, management tools use terms like "bug," "defect," "incident," or "problem" with varying meanings. Teams should define usage within their workflow.
 
-- **Lỗi/khuyết tật (defect):** sai sót trong yêu cầu, thiết kế, mã nguồn, cấu hình hoặc dữ liệu có thể dẫn đến hành vi không đúng.
-- **Thất bại (failure):** hành vi quan sát được khi hệ thống không thực hiện đúng điều được mong đợi trong một tình huống cụ thể.
-- **Sự cố (incident):** sự kiện vận hành ảnh hưởng đến dịch vụ hoặc người dùng; một sự cố có thể do một hay nhiều defect gây ra.
-- **Triệu chứng:** biểu hiện nhìn thấy được, chẳng hạn trang trả lỗi 500, tổng tiền hiển thị sai hoặc đơn hàng bị treo.
-- **Nguyên nhân gốc (root cause):** điều kiện hoặc cơ chế nền tảng tạo ra lỗi, sau khi phân tích đủ sâu để giải thích vì sao lỗi xảy ra.
-- **Điều kiện kiểm thử (test condition):** khía cạnh, quy tắc hoặc tình huống cần được xác minh.
-- **Ca kiểm thử (test case):** tập hợp tiền điều kiện, dữ liệu, bước thực hiện và kết quả mong đợi dùng để xác minh một hoặc nhiều điều kiện.
+- **Defect:** an error in requirements, design, source code, configuration, or data that can lead to improper behavior.
+- **Failure:** observable behavior when the system fails to perform as expected in a specific situation.
+- **Incident:** an operational event impacting services or users; one incident may stem from one or more defects.
+- **Symptom:** a visible manifestation, such as a page returning HTTP 500, an incorrect displayed total, or a stuck order.
+- **Root cause:** the underlying condition or mechanism creating the defect, analyzed deeply enough to explain why it occurred.
+- **Test condition:** an aspect, rule, or scenario requiring verification.
+- **Test case:** a set of preconditions, data, execution steps, and expected results verifying one or more conditions.
 
-Một sự cố có thể tạo ra nhiều triệu chứng. Một defect có thể gây ra nhiều failure ở các luồng khác nhau. Một điều kiện kiểm thử cũng có thể phát hiện nhiều defect có cùng kiểu nguyên nhân.
+One incident can produce multiple symptoms. One defect can cause multiple failures across different flows. One test condition can also catch multiple defects sharing the same root-cause pattern.
 
-Ví dụ, khách hàng nhìn thấy đơn hàng ở trạng thái “đang xử lý” dù thanh toán đã thành công. Triệu chứng là trạng thái đơn hàng không cập nhật. Nguyên nhân có thể là callback đến trước khi giao dịch được lưu, callback bị gửi lại nhưng bị loại sai, hoặc một lỗi xử lý thông điệp khiến cập nhật trạng thái không được commit. Mỗi nguyên nhân đòi hỏi điều kiện kiểm thử khác nhau.
+For instance, customers see an order stuck in "processing" even though payment succeeded. The symptom is an unupdated order state. The root cause might be a callback arriving before the transaction persisted, a retried callback wrongly discarded, or a message-handling error preventing state commit. Each root cause demands different test conditions.
 
-## 3. Thu thập và chuẩn hóa dữ liệu lỗi
+## 3. Collecting and Normalizing Defect Data
 
-Nguồn lỗi lịch sử không chỉ là danh sách bug trong công cụ theo dõi. Nhóm có thể cần kết hợp dữ liệu từ nhiều nơi để hiểu đầy đủ bối cảnh.
+Historical defect sources extend beyond the bug tracker list. Teams may need to combine data across multiple sources to grasp full context.
 
-### 3.1. Nguồn thông tin có thể sử dụng
+### 3.1. Usable Information Sources
 
-- Báo cáo lỗi do kiểm thử viên tạo trong các chu kỳ trước.
-- Sự cố được ghi nhận bởi hệ thống giám sát và đội vận hành.
-- Phản hồi, yêu cầu hỗ trợ và khiếu nại của người dùng.
-- Báo cáo sau sự cố (post-incident review) và phân tích nguyên nhân.
-- Pull request, commit hoặc thay đổi đã sửa lỗi.
-- Log, trace, số liệu giám sát, ảnh chụp và dữ liệu tái hiện được lưu theo chính sách.
-- Lỗi được phát hiện trong kiểm thử hồi quy, kiểm thử chấp nhận hoặc sau phát hành.
-- Vấn đề được nhà cung cấp hoặc hệ thống tích hợp thông báo.
+- Defect reports logged by testers in prior cycles.
+- Incidents recorded by monitoring systems and operations teams.
+- User feedback, support tickets, and complaints.
+- Post-incident reviews and root-cause analyses.
+- Pull requests, commits, or bug-fix changes.
+- Logs, traces, monitoring metrics, screenshots, and reproduction data stored per policy.
+- Defects found during regression testing, acceptance testing, or post-release.
+- Issues reported by external providers or integrated systems.
 
-Không phải mọi nguồn đều có cùng độ tin cậy. Một báo cáo người dùng có thể mô tả chính xác tác động nhưng thiếu thông tin kỹ thuật. Log có thể cho thấy chuỗi sự kiện nhưng không giải thích mục tiêu nghiệp vụ. Hãy kết hợp nguồn và ghi rõ đâu là dữ kiện đã xác minh, đâu là giả thuyết.
+Not all sources carry equal reliability. A user report may accurately describe impact while lacking technical details. Logs may show an event sequence without explaining business intent. Combine sources and distinguish verified facts from hypotheses.
 
-### 3.2. Trường thông tin nên giữ
+### 3.2. Recommended Fields to Retain
 
-Một hồ sơ lỗi hữu ích cho phân tích kiểm thử thường có:
+A defect record useful for test analysis typically contains:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Mã lỗi/sự cố | Định danh duy nhất và liên kết đến nguồn gốc |
-| Mô tả triệu chứng | Điều gì đã xảy ra và người dùng nhìn thấy gì |
-| Hành vi mong đợi | Hệ thống lẽ ra phải làm gì |
-| Phạm vi ảnh hưởng | Người dùng, dữ liệu, chức năng, dịch vụ và môi trường bị ảnh hưởng |
-| Điều kiện tái hiện | Dữ liệu, trạng thái, thao tác, thời điểm và cấu hình liên quan |
-| Phiên bản | Phiên bản ứng dụng, schema, cấu hình hoặc dịch vụ phụ thuộc |
-| Nguyên nhân đã xác minh | Cơ chế tạo ra lỗi; ghi rõ nếu chưa xác định |
-| Cách sửa | Thay đổi đã thực hiện hoặc biện pháp giảm thiểu |
-| Cách phát hiện | Tầng hoặc hoạt động đã tìm thấy lỗi |
-| Lỗi lọt qua | Vì sao các kiểm tra trước đó không phát hiện được |
-| Mức độ nghiêm trọng và ưu tiên | Tác động và mức cần xử lý theo quy ước của nhóm |
-| Trạng thái xử lý | Đã sửa, đang theo dõi, chấp nhận rủi ro hoặc chưa giải quyết |
+| Defect/incident ID | Unique identifier and link to origin |
+| Symptom description | What happened and what users observed |
+| Expected behavior | What the system should have done |
+| Impact scope | Affected users, data, features, services, and environments |
+| Reproduction conditions | Data, state, actions, timing, and relevant configuration |
+| Version | Application version, schema, configuration, or dependent services |
+| Verified root cause | Mechanism producing the defect; state clearly if undetermined |
+| Fix applied | Changes implemented or mitigation controls |
+| How detected | Layer or activity that uncovered the defect |
+| Escape analysis | Why prior checks failed to catch it |
+| Severity and priority | Impact and urgency per team conventions |
+| Resolution status | Fixed, monitoring, risk accepted, or unresolved |
 
-Không phải hồ sơ nào cũng có đủ tất cả trường. Nếu thiếu thông tin quan trọng, hãy ghi “chưa biết” hoặc “chưa xác minh” thay vì tự suy đoán.
+Not every record has every field complete. When key details are missing, record "unknown" or "unverified" rather than guessing.
 
-### 3.3. Chuẩn hóa trước khi phân tích
+### 3.3. Normalizing Before Analysis
 
-Danh sách lỗi lịch sử thường có bản ghi trùng, tên gọi khác nhau hoặc mức độ chi tiết không đồng đều. Trước khi tìm xu hướng, hãy:
+Historical bug lists often contain duplicates, inconsistent naming, or uneven detail. Before spotting trends:
 
-1. Gộp các bản ghi trùng cùng một nguyên nhân hoặc sự cố nếu có thể xác minh.
-2. Chuẩn hóa tên thành phần, môi trường, loại lỗi và mức độ nghiêm trọng.
-3. Phân biệt lỗi sản phẩm với lỗi môi trường kiểm thử hoặc dữ liệu thử nghiệm.
-4. Liên kết lỗi với phiên bản và thay đổi đã tạo hoặc sửa lỗi nếu có bằng chứng.
-5. Giữ nguyên liên kết đến hồ sơ gốc để có thể kiểm tra lại.
-6. Xác định khoảng thời gian và phạm vi dữ liệu đang phân tích.
+1. Merge duplicate records sharing the same verified root cause or incident.
+2. Standardize component names, environments, defect types, and severities.
+3. Distinguish product defects from test-environment or test-data defects.
+4. Link defects to the versions and changes that introduced or fixed them when evidenced.
+5. Preserve links to original records for auditability.
+6. Define the time window and data scope under analysis.
 
-Khi thống kê, cần tránh đếm nhiều triệu chứng của cùng một sự cố như nhiều lỗi độc lập nếu mục tiêu là tìm nguyên nhân gốc. Ngược lại, nếu mục tiêu là đo số lần người dùng bị ảnh hưởng, cần giữ số sự kiện thực tế. Câu hỏi phân tích quyết định cách nhóm dữ liệu.
+When aggregating metrics, avoid counting multiple symptoms of one incident as separate independent defects if the goal is root-cause analysis. Conversely, if measuring how often users were impacted, preserve actual event counts. The analytical question dictates data grouping.
 
-## 4. Phân tích một lỗi để tìm điều kiện bị bỏ sót
+## 4. Analyzing a Defect to Find Missed Conditions
 
-Không nên chuyển thẳng mô tả lỗi thành một test case mà chưa hiểu cơ chế. Cần tái dựng bối cảnh, xác định điều kiện kích hoạt, tìm nguyên nhân và xem xét vì sao kiểm thử hiện tại không phát hiện.
+Do not convert a bug description directly into a single test case without understanding its mechanism. Reconstruct context, pinpoint triggers, find the root cause, and examine why existing tests missed it.
 
-### 4.1. Tái hiện bối cảnh
+### 4.1. Reproducing Context
 
-Thu thập các thông tin cần thiết:
+Gather necessary details:
 
-- Phiên bản ứng dụng và cấu hình khi lỗi xuất hiện.
-- Dữ liệu đầu vào và trạng thái ban đầu.
-- Vai trò, quyền và loại tài khoản.
-- Trình tự thao tác hoặc sự kiện.
-- Thời điểm, múi giờ, độ trễ và các yếu tố đồng thời.
-- Hành vi của dịch vụ phụ thuộc.
-- Kết quả thực tế và kết quả mong đợi.
+- Application version and configuration when the defect occurred.
+- Input data and initial state.
+- Roles, permissions, and account types.
+- Sequence of actions or events.
+- Timing, time zones, latency, and concurrency factors.
+- Behavior of dependent services.
+- Actual vs. expected outcomes.
 
-Nếu lỗi chỉ xảy ra một lần và không thể tái hiện, vẫn có thể phân tích trace, log, dữ liệu đã ẩn danh hoặc báo cáo sự cố. Hãy phân biệt điều đã quan sát với giả thuyết về nguyên nhân.
+If a defect occurred once and cannot be reproduced, still analyze traces, logs, anonymized data, or incident reports. Separate observed facts from root-cause hypotheses.
 
-### 4.2. Phân biệt triệu chứng và nguyên nhân
+### 4.2. Distinguishing Symptoms from Root Causes
 
-Ví dụ: hệ thống hiển thị sai số tiền khi khách hàng áp dụng mã giảm giá.
+Example: the system displays a wrong amount when a customer applies a discount code.
 
-- **Triệu chứng:** tổng tiền trên trang xác nhận thấp hơn số tiền được ghi nhận ở hệ thống thanh toán.
-- **Nguyên nhân có thể:** giao diện và backend dùng thứ tự tính thuế/chiết khấu khác nhau; một bên làm tròn theo từng dòng, bên kia làm tròn sau khi cộng; dữ liệu tiền tệ bị chuyển sang kiểu số thực không phù hợp.
-- **Điều kiện kích hoạt:** đơn hàng có nhiều dòng sản phẩm, tỷ lệ chiết khấu tạo ra phần lẻ, thuế được tính sau giảm giá hoặc tiền tệ có số chữ số thập phân khác nhau.
-- **Điều kiện bị bỏ sót:** tổ hợp nhiều dòng hàng và giá trị làm tròn ở ranh giới.
+- **Symptom:** total on the confirmation page is lower than the amount recorded in the payment system.
+- **Possible root causes:** frontend and backend apply tax/discount in different orders; one rounds per line item while the other rounds after summing; monetary data was cast to an unsuitable floating-point type.
+- **Trigger conditions:** multi-line orders, discount rates yielding fractional cents, tax computed post-discount, or currencies with differing decimal places.
+- **Missed conditions:** combinations of multiple line items and values near rounding boundaries.
 
-Test chỉ lặp lại đúng đơn hàng đã lỗi có thể không phát hiện các biến thể cùng nguyên nhân. Cần xác định quy tắc tính toán và miền dữ liệu liên quan để thiết kế thêm các trường hợp biên.
+A test repeating only the exact failing order may miss variants of the same root cause. Identify calculation rules and relevant data domains to design additional boundary cases.
 
-### 4.3. Dùng kỹ thuật phân tích nguyên nhân
+### 4.3. Using Root-Cause Analysis Techniques
 
-Một số kỹ thuật hữu ích:
+Helpful techniques include:
 
-- **5 Whys:** hỏi “vì sao?” nhiều lần để đi từ triệu chứng đến nguyên nhân có thể hành động. Không nhất thiết phải đủ năm lần; dừng khi có bằng chứng và xác định được biện pháp phù hợp.
-- **Sơ đồ xương cá:** nhóm nguyên nhân theo con người, quy trình, công nghệ, dữ liệu, môi trường và phụ thuộc.
-- **Phân tích cây lỗi (fault tree):** phân rã sự kiện không mong muốn thành các nguyên nhân kết hợp hoặc thay thế.
-- **Timeline/sơ đồ tuần tự:** tái dựng thứ tự sự kiện, đặc biệt với lỗi bất đồng bộ, timeout và concurrency.
-- **Phân tích thay đổi:** đối chiếu commit, cấu hình, migration hoặc thay đổi nhà cung cấp trước thời điểm lỗi.
+- **5 Whys:** asking "why?" repeatedly to move from symptom to an actionable cause. Five iterations are not mandatory; stop once backed by evidence and an actionable remedy.
+- **Fishbone diagram:** grouping causes across people, process, technology, data, environment, and dependencies.
+- **Fault tree analysis:** decomposing an undesirable event into combined or alternative causes.
+- **Timeline/sequence diagrams:** reconstructing event order, especially for async, timeout, and concurrency bugs.
+- **Change analysis:** cross-referencing commits, configs, migrations, or provider changes prior to the failure.
 
-Các kỹ thuật này hỗ trợ điều tra, không tự chứng minh nguyên nhân. Kết luận cần dựa trên bằng chứng như tái hiện, log, trace, kiểm tra mã hoặc thử nghiệm có kiểm soát.
+These techniques guide investigation rather than proving causes on their own. Conclusions require evidence from reproduction, logs, traces, code inspection, or controlled experiments.
 
-### 4.4. Xác định vì sao lỗi lọt qua
+### 4.4. Identifying Why the Defect Escaped
 
-Sau khi hiểu nguyên nhân, hãy xem lại hệ thống kiểm tra đã có:
+After understanding the cause, review existing checks:
 
-- Yêu cầu hoặc tiêu chí chấp nhận có mô tả điều kiện này không?
-- Có ca kiểm thử tương ứng không?
-- Dữ liệu kiểm thử có chứa giá trị hoặc trạng thái gây lỗi không?
-- Test chạy ở tầng nào và có đi qua thành phần tạo ra lỗi không?
-- Oracle có đủ mạnh để phát hiện kết quả sai không?
-- Test có bị bỏ qua, không chạy, không ổn định hoặc có ngoại lệ không?
-- Báo cáo có đủ bằng chứng để người rà soát nhận ra sai lệch không?
+- Did requirements or acceptance criteria describe this condition?
+- Did a corresponding test case exist?
+- Did test data include values or states triggering the defect?
+- At which layer did tests run, and did they traverse the defective component?
+- Was the oracle strong enough to detect the wrong outcome?
+- Were tests skipped, unrun, flaky, or exempted?
+- Did reports provide enough evidence for reviewers to spot the discrepancy?
 
-Lỗi có thể lọt qua vì chưa có điều kiện, có điều kiện nhưng thiếu dữ liệu, có test nhưng đặt sai tầng, hoặc có test nhưng assertion không kiểm tra kết quả quan trọng. Mỗi nguyên nhân cần một hành động khác nhau.
+A defect may escape due to a missing condition, a condition lacking data, a test placed at the wrong layer, or a test whose assertions omitted key outcomes. Each escape reason demands a different fix.
 
-## 5. Chuyển lỗi lịch sử thành điều kiện kiểm thử
+## 5. Converting Historical Defects into Test Conditions
 
-Một lỗi lịch sử có thể dẫn đến một hay nhiều điều kiện kiểm thử. Điều kiện mới cần mô tả điều gì phải được xác minh, trong hoàn cảnh nào và bằng chứng nào cho thấy hành vi đúng.
+One historical defect can yield one or more test conditions. New conditions must describe what to verify, under which circumstances, and what evidence proves right behavior.
 
-### 5.1. Quy trình chuyển đổi
+### 5.1. Conversion Process
 
 ```mermaid
 flowchart TD
-    A[ Hồ sơ lỗi hoặc sự cố ] --> B[ Tái dựng bối cảnh và triệu chứng ]
-    B --> C[ Xác minh nguyên nhân và điều kiện kích hoạt ]
-    C --> D[ Phân tích vì sao kiểm thử hiện tại bỏ sót ]
-    D --> E[ Xác định điều kiện, dữ liệu và trạng thái cần bổ sung ]
-    E --> F[ Chọn tầng kiểm thử và oracle ]
-    F --> G[ Viết test, liên kết với lỗi và yêu cầu ]
-    G --> H[ Chạy kiểm thử, xác nhận phát hiện lỗi và duy trì ]
-    H -. lỗi tái diễn hoặc bối cảnh đổi .-> B
+    A[ Defect or incident record ] --> B[ Reconstruct context and symptoms ]
+    B --> C[ Verify root cause and trigger conditions ]
+    C --> D[ Analyze why current tests missed it ]
+    D --> E[ Identify conditions, data, and states to add ]
+    E --> F[ Select test layer and oracle ]
+    F --> G[ Write tests, link to defect and requirements ]
+    G --> H[ Run tests, confirm detection, and maintain ]
+    H -. defect recurs or context changes .-> B
 ```
 
-### 5.2. Một lỗi có thể tạo nhiều điều kiện
+### 5.2. One Defect Can Generate Multiple Conditions
 
-Giả sử một callback thanh toán bị xử lý hai lần khiến đơn hàng tạo hai bản ghi giao dịch. Sau phân tích, nhóm xác định có ba điều kiện cần kiểm tra:
+Suppose a payment callback was processed twice, causing an order to create two transaction records. After analysis, the team identifies three conditions to test:
 
-1. Cùng một callback được gửi lại với cùng mã sự kiện phải được xử lý idempotent.
-2. Hai callback giống nhau đến gần như đồng thời không được tạo hai giao dịch có hiệu lực.
-3. Callback đến sau khi giao dịch đã ở trạng thái cuối không được làm trạng thái quay ngược.
+1. Resending the same callback with the same event ID must be handled idempotently.
+2. Two identical callbacks arriving nearly concurrently must not create two valid transactions.
+3. A callback arriving after the transaction reached a terminal state must not revert state.
 
-Điều kiện thứ nhất có thể được kiểm tra bằng unit test cho logic nhận diện sự kiện đã xử lý. Điều kiện thứ hai cần integration test với cơ sở dữ liệu và cạnh tranh đồng thời. Điều kiện thứ ba cần kiểm tra chuyển trạng thái và cập nhật dữ liệu tại ranh giới tích hợp.
+The first condition can be tested with a unit test for duplicate-event recognition logic. The second needs an integration test with a database and concurrent contention. The third needs state-transition and persistence checks at the integration boundary.
 
-### 5.3. Một điều kiện có thể ngăn nhiều lỗi
+### 5.3. One Condition Can Prevent Multiple Defects
 
-Nếu nhiều lỗi khác nhau cùng bắt nguồn từ việc so sánh thời gian không nhất quán, một nhóm điều kiện kiểm thử về múi giờ, thời điểm biên, giờ mùa hè (nếu áp dụng), độ chính xác timestamp và đồng hồ giả lập có thể ngăn nhiều lỗi tái diễn.
+If several distinct bugs stem from inconsistent time comparisons, a set of test conditions covering time zones, boundary instants, daylight saving time (if applicable), timestamp precision, and mocked clocks can prevent multiple recurrences.
 
-Vì vậy, không nên áp dụng quy tắc “một lỗi bằng một test”. Hãy xây dựng test theo điều kiện và nguyên nhân. Một test có thể bảo vệ nhiều lỗi cùng cơ chế; một lỗi phức tạp có thể cần nhiều test ở các tầng khác nhau.
+Hence, avoid a "one bug equals one test" rule. Build tests around conditions and root causes. One test can guard against multiple bugs sharing a mechanism; one complex bug may need multiple tests across different layers.
 
-### 5.4. Phân biệt kiểm thử tái hiện và kiểm thử phòng ngừa
+### 5.4. Distinguishing Reproduction Tests from Preventive Tests
 
-- **Kiểm thử tái hiện (reproduction test):** tái tạo điều kiện gần với lỗi ban đầu để xác nhận lỗi đã được sửa.
-- **Kiểm thử phòng ngừa/mở rộng:** kiểm tra các biến thể và điều kiện lân cận có cùng nguyên nhân để giảm nguy cơ lỗi tương tự.
+- **Reproduction test:** recreates conditions close to the original bug to confirm the fix.
+- **Preventive/expanded test:** checks variants and adjacent conditions sharing the same root cause to reduce risk of similar bugs.
 
-Kiểm thử tái hiện thường là bước đầu tiên. Sau đó cần đánh giá xem có nên thêm các biến thể dữ liệu, trạng thái, vai trò, thời gian, thứ tự sự kiện hoặc cấu hình để bao phủ cơ chế rộng hơn.
+Reproduction tests are usually the first step. Next, evaluate whether to add variants across data, states, roles, timing, event ordering, or configuration to cover the broader mechanism.
 
-## 6. Chọn tầng kiểm thử theo nguyên nhân
+## 6. Choosing Test Layers by Root Cause
 
-Điều kiện mới cần được đặt ở tầng có thể chứng minh hành vi liên quan một cách đáng tin cậy và với chi phí hợp lý.
+New conditions should sit at the layer capable of proving relevant behavior reliably and cost-effectively.
 
-| Nguyên nhân hoặc loại điều kiện | Tầng kiểm thử phù hợp | Ví dụ bằng chứng |
+| Root cause or condition type | Appropriate test layer | Evidence examples |
 |---|---|---|
-| Sai công thức hoặc nhánh điều kiện thuần túy | Unit test | Kết quả tính toán, nhánh được kiểm tra, giá trị biên |
-| Sai ánh xạ dữ liệu hoặc câu truy vấn | Integration test | Dữ liệu lưu/đọc lại trên cơ sở dữ liệu thực tế của môi trường test |
-| Thiếu ràng buộc duy nhất hoặc lỗi transaction | Integration test | Không tạo bản ghi trùng; rollback đúng khi lỗi |
-| API hai bên hiểu khác hợp đồng | Contract test và integration test | Schema, mã phản hồi, trường bắt buộc và tương thích |
-| Lỗi quyền truy cập xuyên vai trò | Unit/API/system test tùy điểm thực thi | Yêu cầu bị từ chối và không rò rỉ dữ liệu |
-| Sự kiện đến sai thứ tự hoặc bị lặp | Unit test cho quy tắc; integration test cho xử lý thực | Trạng thái cuối hợp lệ, không phát sinh tác dụng phụ trùng |
-| Hành trình nhiều thành phần bị hỏng | System hoặc E2E test | Kết quả nghiệp vụ xuyên suốt và trạng thái liên quan |
-| Cấu hình môi trường hoặc triển khai sai | Kiểm tra cấu hình, deployment test, system test | Cấu hình hiệu lực, health check và hành vi trên môi trường |
+| Wrong pure formula or conditional branch | Unit test | Calculation outputs, tested branches, boundary values |
+| Wrong data mapping or query | Integration test | Data persisted/read back against real test-environment database |
+| Missing unique constraint or transaction bug | Integration test | No duplicate records created; proper rollback on error |
+| Two sides misinterpreting an API contract | Contract test and integration test | Schemas, status codes, required fields, and compatibility |
+| Cross-role access control flaw | Unit/API/system test per enforcement point | Request rejected and no data leaked |
+| Out-of-order or duplicate events | Unit test for rules; integration test for real processing | Valid final state, no duplicate side effects |
+| Broken multi-component journey | System or E2E test | End-to-end business outcome and related states |
+| Wrong environment config or deployment | Configuration checks, deployment test, system test | Active config, health checks, and environment behavior |
 
-Không nên nâng mọi lỗi lên E2E. Nếu nguyên nhân là một phép tính thuần túy, unit test thường cho phản hồi nhanh và chẩn đoán rõ hơn. Ngược lại, nếu lỗi chỉ xuất hiện do cơ sở dữ liệu xử lý đồng thời, mock repository không đủ để chứng minh đã khắc phục.
+Do not push every defect to E2E. When the root cause is pure calculation, unit tests deliver faster feedback and clearer diagnosis. Conversely, if a defect occurs only under database concurrency, a mocked repository cannot prove the fix.
 
-## 7. Các chiều điều kiện thường bị bỏ sót trong lỗi lịch sử
+## 7. Condition Dimensions Commonly Missed in Historical Defects
 
-Khi xem xét một lỗi, hãy kiểm tra xem điều kiện kích hoạt có thuộc một trong các chiều sau không. Đây là danh mục gợi ý để mở rộng phân tích, không phải yêu cầu phải tạo test cho mọi mục.
+When reviewing a defect, check whether triggers belong to one of the following dimensions. This is a checklist to broaden analysis, not a mandate to build tests for every item.
 
-### 7.1. Giá trị biên và dữ liệu bất thường
+### 7.1. Boundary Values and Unusual Data
 
-Nhiều lỗi xuất hiện ở ranh giới: bằng ngưỡng, ngay dưới hoặc ngay trên ngưỡng; chuỗi rỗng; độ dài tối đa; số âm; số rất lớn; độ chính xác thập phân; ký tự Unicode; dữ liệu thiếu hoặc trường tùy chọn.
+Many defects appear at boundaries: equal to, just below, or just above thresholds; empty strings; max lengths; negative numbers; huge numbers; decimal precision; Unicode characters; missing data or optional fields.
 
-Khi một lỗi lịch sử liên quan dữ liệu, hãy hỏi:
+When a historical defect involves data, ask:
 
-- Có kiểm tra đúng giá trị biên đã gây lỗi không?
-- Có các giá trị liền kề để xác minh ranh giới không?
-- Có phân biệt null, rỗng, thiếu trường và giá trị mặc định không?
-- Có kiểu dữ liệu hoặc định dạng khác có thể tạo cùng lỗi không?
-- Có cần kiểm tra dữ liệu đã được chuẩn hóa hay chưa?
+- Was the exact boundary value that caused the defect tested?
+- Are adjacent values included to verify the boundary?
+- Are null, empty, missing fields, and defaults distinguished?
+- Could another data type or format produce the same defect?
+- Should data normalization be verified?
 
-### 7.2. Trạng thái và chuyển trạng thái
+### 7.2. States and State Transitions
 
-Lỗi có thể xảy ra khi đối tượng ở một trạng thái hiếm hoặc chuyển qua một chuỗi trạng thái không được kiểm thử. Hãy xem xét trạng thái ban đầu, trạng thái đích, chuyển đổi bị cấm, chuyển đổi lặp và sự kiện đến sai thứ tự.
+Defects can happen when an object sits in a rare state or traverses an untested sequence. Examine initial states, target states, prohibited transitions, duplicate transitions, and out-of-order events.
 
-Ví dụ, đơn hàng đã hủy không được chuyển sang đã giao chỉ vì một webhook giao hàng đến muộn. Cần kiểm tra cả quy tắc chuyển trạng thái thuần túy và cách hệ thống lưu trạng thái sau khi nhận sự kiện.
+For example, a cancelled order must not transition to shipped simply because a late shipping webhook arrives. Test both pure transition rules and how state persists after receiving events.
 
-### 7.3. Thời gian, múi giờ và lịch
+### 7.3. Time, Time Zones, and Calendars
 
-Lỗi có thể phụ thuộc thời điểm hết hạn, ranh giới ngày, múi giờ người dùng, thời gian máy chủ, lịch làm việc hoặc tác vụ chạy qua nửa đêm. Hãy bổ sung test cho thời điểm ngay trước, đúng tại và ngay sau ranh giới; kiểm tra cả chuyển đổi múi giờ và độ chính xác timestamp khi có liên quan.
+Defects may depend on expiration times, day boundaries, user time zones, server clocks, business calendars, or jobs running across midnight. Add tests immediately before, exactly at, and immediately after boundaries; test time zone conversions and timestamp precision where relevant.
 
-Để test lặp lại được, truyền đồng hồ hoặc thời điểm giả định vào logic thay vì phụ thuộc thời gian thật. Với hệ thống lưu trữ, cần kiểm tra thêm cách serialize, truy vấn và chuyển đổi thời gian.
+To keep tests repeatable, inject clocks or synthetic instants into logic rather than relying on real wall-clock time. For storage systems, also check serialization, querying, and time conversion.
 
-### 7.4. Thứ tự sự kiện và tính đồng thời
+### 7.4. Event Ordering and Concurrency
 
-Các lỗi race condition thường không tái hiện bằng thao tác tuần tự. Xem xét:
+Race conditions rarely reproduce via sequential operations. Consider:
 
-- Hai yêu cầu cùng cập nhật một bản ghi.
-- Callback trùng đến gần như đồng thời.
-- Sự kiện hoàn tất đến trước sự kiện bắt đầu.
-- Retry xảy ra khi lần đầu đã được xử lý nhưng phản hồi bị mất.
-- Một tiến trình đọc dữ liệu cũ trong khi tiến trình khác vừa cập nhật.
+- Two requests updating the same record simultaneously.
+- Duplicate callbacks arriving nearly simultaneously.
+- Completion event arriving before start event.
+- Retry firing when the first attempt succeeded yet the response was lost.
+- One process reading stale data while another commits an update.
 
-Test cần tạo được điều kiện cạnh tranh có kiểm soát và xác minh bất biến cuối cùng. Không nên chỉ chạy hai lời gọi liên tiếp rồi kết luận đã kiểm tra concurrency.
+Tests must create controlled contention and verify final invariants. Do not run two sequential calls and conclude concurrency was tested.
 
-### 7.5. Quyền, danh tính và ranh giới dữ liệu
+### 7.5. Permissions, Identity, and Data Boundaries
 
-Lỗi phân quyền có thể xuất hiện khi vai trò ít dùng, người dùng thuộc tổ chức khác, tài nguyên được chia sẻ hoặc quyền thay đổi trong lúc phiên còn hiệu lực. Hãy kiểm tra cả hành động được phép và hành động phải bị từ chối, bao gồm truy cập chéo tenant hoặc chủ sở hữu.
+Authorization flaws surface with rarely used roles, users in other organizations, shared resources, or permissions altered mid-session. Test both permitted and prohibited actions, including cross-tenant or cross-owner access.
 
-Kết quả cần xác minh không chỉ là mã 403 hoặc 404, mà còn là dữ liệu nhạy cảm không được trả về, không bị thay đổi và không xuất hiện trong log ngoài chính sách.
+Verify not only HTTP 403 or 404 codes, but also that sensitive data is neither returned, altered, nor logged against policy.
 
-### 7.6. Tích hợp và cấu hình
+### 7.6. Integration and Configuration
 
-Lỗi có thể phụ thuộc phiên bản API, thứ tự trường, mã lỗi, chứng thư, cấu hình timeout, retry hoặc thông tin định danh. Xem xét các biến thể tương thích, lỗi dịch vụ, phản hồi chậm, dữ liệu không đầy đủ và thay đổi cấu hình giữa môi trường.
+Defects may depend on API versions, field ordering, error codes, certificates, timeout settings, retries, or identity metadata. Consider compatibility variants, service errors, slow responses, incomplete payloads, and environment config differences.
 
-### 7.7. Khả năng phục hồi và tác dụng phụ
+### 7.7. Recoverability and Side Effects
 
-Một lỗi có thể chỉ xuất hiện sau khi hệ thống đã thử lại, rollback, khởi động lại hoặc khôi phục từ backup. Hãy xem xét việc phát lại thông điệp, thao tác bù trừ, dữ liệu chưa commit, trạng thái trung gian và các tác dụng phụ như gửi email hoặc tạo giao dịch.
+Some bugs surface only after retries, rollbacks, restarts, or backup restores. Examine message replay, compensating actions, uncommitted data, intermediate states, and side effects like sending emails or creating transactions.
 
-## 8. Ví dụ phân tích lỗi lịch sử và bổ sung điều kiện
+## 8. Examples of Analyzing Historical Defects and Adding Conditions
 
-### 8.1. Lỗi tính tổng tiền khi có chiết khấu
+### 8.1. Total Miscalculation with Discounts
 
-**Mô tả lỗi:** một số đơn hàng có nhiều dòng sản phẩm hiển thị tổng tiền khác với số tiền được gửi sang cổng thanh toán.
+**Defect description:** some multi-line orders displayed a different total from the amount sent to the payment gateway.
 
-**Điều tra:** log cho thấy giao diện làm tròn chiết khấu ở từng dòng, trong khi backend cộng các giá trị chưa làm tròn rồi mới làm tròn tổng. Khi đơn hàng chỉ có một dòng, sai lệch không xuất hiện.
+**Investigation:** logs revealed the UI rounded discounts per line item, whereas the backend summed unrounded values before rounding the total. With single-line orders, no discrepancy appeared.
 
-**Nguyên nhân đã xác minh:** hai thành phần áp dụng quy tắc làm tròn ở thời điểm khác nhau.
+**Verified root cause:** two components applied rounding rules at different stages.
 
-**Vì sao lọt qua:** bộ kiểm thử chỉ dùng đơn hàng một dòng và giá trị chiết khấu tạo ra số nguyên; không có tiêu chí so sánh tổng tiền ở ranh giới giữa giao diện, backend và yêu cầu thanh toán.
+**Why it escaped:** existing tests used only single-line orders and integer discount amounts; no criterion compared totals across the UI, backend, and payment request boundaries.
 
-**Điều kiện cần bổ sung:**
+**Conditions to add:**
 
-1. Đơn hàng có nhiều dòng và chiết khấu tạo ra phần lẻ.
-2. Giá trị mỗi dòng nằm gần ranh giới làm tròn.
-3. Kết hợp thuế, phí và chiết khấu theo thứ tự nghiệp vụ đã thống nhất.
-4. So sánh tổng tiền hiển thị, tổng tiền backend lưu và số tiền gửi đến cổng thanh toán.
-5. Kiểm tra các loại tiền tệ có quy tắc số chữ số thập phân khác nhau nếu sản phẩm hỗ trợ.
+1. Multi-line orders where discounts produce fractional amounts.
+2. Line-item values sitting near rounding boundaries.
+3. Combining taxes, fees, and discounts in the agreed business order.
+4. Comparing displayed totals, backend-persisted totals, and amounts sent to the payment gateway.
+5. Testing currencies with differing decimal rules if supported.
 
-**Tầng kiểm thử:** unit test cho hàm tính tiền và quy tắc làm tròn; integration/contract test để xác minh số tiền được serialize và gửi đúng; một E2E đại diện để kiểm tra hành trình đặt hàng hiển thị đúng tổng tiền.
+**Test layers:** unit tests for pricing and rounding functions; integration/contract tests verifying serialized and transmitted amounts; one representative E2E test confirming the checkout journey displays the exact total.
 
-### 8.2. Lỗi callback thanh toán bị xử lý lặp
+### 8.2. Duplicate Payment Callback Processing
 
-**Mô tả lỗi:** nhà cung cấp gửi lại callback do phản hồi đầu tiên bị timeout; hệ thống tạo hai bản ghi giao dịch.
+**Defect description:** provider resent a callback after the first response timed out; system created two transaction records.
 
-**Nguyên nhân đã xác minh:** thao tác kiểm tra sự kiện đã xử lý và thao tác ghi giao dịch không được bảo vệ nguyên tử. Hai callback có thể cùng vượt qua bước kiểm tra trước khi một bản ghi được commit.
+**Verified root cause:** duplicate-event check and transaction write were not protected atomically. Both callbacks passed the check before either committed.
 
-**Vì sao lọt qua:** test hiện có chỉ gửi callback một lần và dùng mock repository, nên không kiểm tra ràng buộc dữ liệu hoặc cạnh tranh đồng thời.
+**Why it escaped:** existing tests sent the callback once and mocked the repository, failing to test database constraints or concurrency.
 
-**Điều kiện cần bổ sung:**
+**Conditions to add:**
 
-1. Gửi cùng callback lần thứ hai sau khi lần đầu đã commit.
-2. Gửi hai callback giống nhau đồng thời.
-3. Làm mất phản hồi sau khi xử lý thành công rồi gửi lại yêu cầu.
-4. Gửi callback đến sai thứ tự so với trạng thái hiện tại.
-5. Xác minh chỉ có một giao dịch có hiệu lực và trạng thái đơn hàng không lùi hoặc tiến sai.
+1. Sending the same callback a second time after the first committed.
+2. Sending two identical callbacks concurrently.
+3. Dropping the response after successful processing, then resending the request.
+4. Sending a callback out of order relative to current state.
+5. Verifying only one valid transaction exists and order state does not regress or advance erroneously.
 
-**Tầng kiểm thử:** unit test cho quy tắc idempotency và chuyển trạng thái; integration test với cơ sở dữ liệu thật của môi trường kiểm thử để xác minh unique constraint/transaction; contract test cho callback và E2E hoặc system test cho một hành trình đại diện.
+**Test layers:** unit tests for idempotency and state-transition rules; integration tests against a real test-environment database verifying unique constraints/transactions; contract tests for callbacks; and an E2E or system test for one representative journey.
 
-### 8.3. Lỗi truy cập dữ liệu giữa hai khách hàng
+### 8.3. Cross-Customer Data Access Bug
 
-**Mô tả lỗi:** khách hàng có thể xem chi tiết đơn hàng thuộc tài khoản khác khi thay mã đơn trong URL.
+**Defect description:** a customer could view another account's order details by changing the order ID in the URL.
 
-**Nguyên nhân đã xác minh:** API kiểm tra người dùng đã đăng nhập nhưng không xác minh quyền sở hữu tài nguyên ở phía máy chủ.
+**Verified root cause:** API checked user authentication but failed to verify server-side resource ownership.
 
-**Vì sao lọt qua:** kiểm thử chỉ xác minh tài khoản hợp lệ có thể xem đơn hàng của chính mình; không có trường hợp truy cập chéo chủ sở hữu hoặc tenant.
+**Why it escaped:** tests verified only that valid accounts could view their own orders; no cross-owner or cross-tenant cases existed.
 
-**Điều kiện cần bổ sung:**
+**Conditions to add:**
 
-1. Người dùng A đọc đơn hàng của A và được phép.
-2. Người dùng A thử đọc đơn hàng của B và bị từ chối theo chính sách.
-3. Người dùng A thử sửa hoặc hủy đơn hàng của B và không tạo thay đổi.
-4. Người dùng có vai trò hỗ trợ được phép truy cập theo phạm vi quyền đã phê duyệt.
-5. Không có dữ liệu nhạy cảm bị trả về trong phản hồi hoặc ghi vào log trái chính sách.
+1. User A reads User A's order and is permitted.
+2. User A attempts to read User B's order and is denied per policy.
+3. User A attempts to modify or cancel User B's order with no changes applied.
+4. Support roles gain access within approved permission scopes.
+5. No sensitive data leaks in responses or policy-restricted logs.
 
-**Tầng kiểm thử:** unit test cho quyết định phân quyền nếu logic được tách riêng; API/system test để xác minh kiểm soát ở điểm vào thực; E2E cho luồng người dùng có vai trò khác nhau khi cần chứng minh hành vi xuyên suốt.
+**Test layers:** unit tests for authorization decisions if decoupled; API/system tests verifying enforcement at real entry points; E2E for multi-role journeys when end-to-end proof is needed.
 
-Ba ví dụ cho thấy cùng một phương pháp phân tích có thể dẫn đến các tầng và loại điều kiện khác nhau. Không nên chọn tầng chỉ dựa vào nơi lỗi được báo cáo; hãy chọn theo nơi nguyên nhân được tạo ra và nơi cần bằng chứng.
+These three examples show how the same analysis method leads to different test layers and condition types. Do not choose a layer solely by where the bug was reported; choose based on where the root cause arises and where evidence is needed.
 
-## 9. Ưu tiên điều kiện kiểm thử được bổ sung
+## 9. Prioritizing Supplemented Test Conditions
 
-Không phải mọi lỗi lịch sử đều cần tạo một bộ test lớn. Nhóm nên ưu tiên theo tác động, khả năng tái diễn, mức độ phổ biến của nguyên nhân và chi phí phát hiện muộn.
+Not every historical defect warrants a large test suite. Prioritize by impact, recurrence likelihood, root-cause prevalence, and late-detection cost.
 
-### 9.1. Các yếu tố đánh giá
+### 9.1. Evaluation Factors
 
-- **Mức độ nghiêm trọng:** ảnh hưởng đến dữ liệu, tài chính, bảo mật, an toàn, tuân thủ và hoạt động.
-- **Tần suất hoặc khả năng tái diễn:** lỗi đã xảy ra bao nhiêu lần hoặc nguyên nhân còn tồn tại ở đâu.
-- **Phạm vi ảnh hưởng:** số người dùng, thành phần, phiên bản hoặc tenant có thể bị tác động.
-- **Khả năng lọt qua:** lỗi có khó phát hiện bằng kiểm tra hiện tại không.
-- **Mức lan truyền:** nguyên nhân có thể ảnh hưởng nhiều luồng hoặc dịch vụ không.
-- **Chi phí khắc phục muộn:** sửa lỗi sau phát hành có gây gián đoạn, mất dữ liệu hoặc xử lý thủ công lớn không.
-- **Khả năng kiểm thử:** có thể tạo điều kiện lặp lại và oracle đáng tin cậy không.
+- **Severity:** impact on data, finances, security, safety, compliance, and operations.
+- **Frequency or recurrence likelihood:** how often the bug occurred or where the root cause still exists.
+- **Impact scope:** number of affected users, components, versions, or tenants.
+- **Escape potential:** whether the defect is hard to catch with existing checks.
+- **Propagation potential:** whether the root cause spans multiple flows or services.
+- **Late-fix cost:** whether post-release fixes risk downtime, data loss, or heavy manual cleanup.
+- **Testability:** whether repeatable conditions and reliable oracles can be built.
 
-### 9.2. Dùng ma trận ưu tiên có giải thích
+### 9.2. Using an Explained Priority Matrix
 
-Nhóm có thể phân loại thành mức rất cao, cao, trung bình hoặc thấp. Nếu dùng điểm số, cần định nghĩa thang và tránh coi tích các điểm thứ bậc là xác suất chính xác.
+Teams can classify levels as very high, high, medium, or low. When using scores, define the scale and avoid treating multiplied ordinal scores as exact probabilities.
 
-| Mức | Dấu hiệu | Hành động gợi ý |
+| Level | Signals | Suggested action |
 |---|---|---|
-| Rất cao | Lỗi ảnh hưởng nghiêm trọng đến dữ liệu, tiền, quyền hoặc nghĩa vụ; nguyên nhân còn khả năng tái diễn | Bổ sung kiểm thử ở tầng phù hợp trước khi phát hành thay đổi liên quan; xem xét thêm kiểm soát và giám sát |
-| Cao | Lỗi tái diễn, ảnh hưởng luồng chính hoặc có phạm vi rộng | Đưa vào bộ hồi quy bắt buộc của thành phần/luồng liên quan |
-| Trung bình | Ảnh hưởng giới hạn, có cách phát hiện hoặc khôi phục tương đối rõ | Bổ sung vào bộ kiểm thử phù hợp và theo dõi xu hướng |
-| Thấp | Tác động nhỏ, ít khả năng tái diễn hoặc đã được kiểm soát tốt | Ghi nhận, cân nhắc kiểm thử theo lịch hoặc khi thành phần thay đổi |
+| Very high | Defect severely impacts data, money, permissions, or obligations; root cause can still recur | Add tests at the right layer before releasing related changes; consider extra controls and monitoring |
+| High | Recurring defect, impacts core flows, or broad scope | Include in mandatory regression suite for related components/flows |
+| Medium | Limited impact, relatively clear detection or recovery | Add to appropriate test suite and monitor trends |
+| Low | Minor impact, low recurrence likelihood, or well controlled | Log and consider periodic or change-triggered testing |
 
-Rủi ro nghiêm trọng hoặc yêu cầu bắt buộc không được loại bỏ chỉ vì tần suất thấp. Một lỗi hiếm nhưng có thể gây mất dữ liệu hoặc truy cập trái phép vẫn cần được xử lý theo chính sách.
+Severe risks or mandatory requirements must not be dismissed merely because frequency is low. A rare defect capable of data loss or unauthorized access still requires handling per policy.
 
-### 9.3. Cân nhắc chi phí duy trì
+### 9.3. Considering Maintenance Cost
 
-Một test E2E cần nhiều dữ liệu, môi trường và phụ thuộc có thể tốn công duy trì. Nếu nguyên nhân có thể được xác minh đáng tin cậy bằng unit hoặc integration test, hãy đặt phần kiểm tra chi tiết ở tầng đó và chỉ giữ E2E đại diện khi cần. Mục tiêu là có bằng chứng phù hợp với chi phí duy trì chấp nhận được.
+An E2E test requiring heavy data, environments, and dependencies can be costly to maintain. If the root cause can be verified reliably via unit or integration tests, place detailed checks at that layer and keep representative E2E tests only where needed. The aim is reliable evidence at an acceptable maintenance cost.
 
-## 10. Viết điều kiện và ca kiểm thử hồi quy
+## 10. Writing Regression Conditions and Test Cases
 
-Sau khi chọn điều kiện, cần chuyển chúng thành test có thể thực thi và đánh giá. Một test tốt phải thể hiện được mối liên hệ với lỗi lịch sử và lý do điều kiện được thêm vào.
+Once conditions are chosen, convert them into executable and evaluable tests. A good test shows its link to the historical defect and why the condition was added.
 
-### 10.1. Mẫu mô tả điều kiện
+### 10.1. Condition Description Template
 
-Có thể dùng cấu trúc:
+Use this structure:
 
-> Khi **[điều kiện/trạng thái/dữ liệu]**, và **[hành động hoặc sự kiện]** xảy ra, hệ thống phải **[hành vi mong đợi]**, được xác minh bằng **[kết quả hoặc bằng chứng]**.
+> When **[condition/state/data]**, and **[action or event]** occurs, the system must **[expected behavior]**, verified by **[outcome or evidence]**.
 
-Ví dụ:
+Example:
 
-> Khi hai callback có cùng mã giao dịch được tiếp nhận đồng thời, hệ thống chỉ ghi nhận một giao dịch có hiệu lực và giữ trạng thái đơn hàng nhất quán; xác minh bằng bản ghi giao dịch và trạng thái đọc lại từ cơ sở dữ liệu.
+> When two callbacks with the same transaction ID are received concurrently, the system records only one valid transaction and keeps order state consistent; verified by transaction records and re-read state from the database.
 
-### 10.2. Mẫu liên kết lỗi với điều kiện kiểm thử
+### 10.2. Template for Linking Defects to Test Conditions
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Mã lỗi nguồn | `BUG-PAY-142` |
-| Nguyên nhân | Kiểm tra sự kiện trùng và ghi giao dịch không nguyên tử |
-| Điều kiện mới | Hai callback cùng định danh đến đồng thời |
-| Tiền điều kiện | Giao dịch đang chờ; endpoint callback hoạt động; dữ liệu được cô lập |
-| Hành động | Gửi hai callback hợp lệ giống nhau gần như đồng thời |
-| Kết quả mong đợi | Chỉ một giao dịch có hiệu lực; không có tác dụng phụ trùng; trạng thái đơn hàng hợp lệ |
-| Tầng | Integration test |
-| Bằng chứng | Mã lần chạy, log tương quan, số bản ghi và trạng thái đọc lại |
-| Chủ sở hữu | Nhóm phụ trách thanh toán |
+| Source defect ID | `BUG-PAY-142` |
+| Root cause | Non-atomic duplicate-event check and transaction write |
+| New condition | Two callbacks with the same identifier arrive concurrently |
+| Preconditions | Transaction pending; callback endpoint active; data isolated |
+| Action | Send two identical valid callbacks nearly simultaneously |
+| Expected result | Only one valid transaction; no duplicate side effects; valid order state |
+| Layer | Integration test |
+| Evidence | Run ID, correlation logs, record count, and re-read state |
+| Owner | Payments team |
 
-Mã lỗi và tên nhóm trong ví dụ chỉ để minh họa. Trong dự án thật, dùng định danh và vai trò đang được quản lý trong hệ thống.
+Defect IDs and team names above are illustrative. In real projects, use managed identifiers and roles from your system.
 
-### 10.3. Xác minh test thực sự phát hiện lỗi
+### 10.3. Verifying Tests Actually Catch the Defect
 
-Sau khi viết test, cần xác nhận test có thể phát hiện hành vi sai. Một cách là chạy test với phiên bản trước khi sửa hoặc tạo một biến thể lỗi có kiểm soát trong môi trường phát triển. Nếu test vẫn đạt khi lỗi tái xuất hiện, assertion hoặc dữ liệu chưa đủ mạnh.
+After writing a test, verify it detects the erroneous behavior. One way is running the test against the pre-fix version or introducing a controlled fault variant in a development environment. If the test passes when the defect reappears, assertions or data are not strong enough.
 
-Không cần cố ý đưa lỗi vào môi trường dùng chung hoặc sản xuất. Việc xác minh khả năng phát hiện phải được thực hiện trong nhánh hoặc môi trường an toàn, với phạm vi rõ ràng.
+Never deliberately introduce bugs into shared or production environments. Detection verification must take place in a safe branch or environment with clear scope.
 
-### 10.4. Chọn assertion theo hành vi nghiệp vụ
+### 10.4. Choosing Assertions Around Business Behavior
 
-Test nên kiểm tra kết quả có ý nghĩa với người dùng hoặc hệ thống, không chỉ kiểm tra một phương thức nội bộ đã được gọi. Với lỗi giao dịch trùng, assertion cần xác minh số giao dịch có hiệu lực, trạng thái đơn hàng và tác dụng phụ quan trọng. Với lỗi làm tròn, assertion cần đối chiếu số tiền cuối theo quy tắc được phê duyệt.
+Tests should verify outcomes meaningful to users or systems, not just whether an internal method was called. For duplicate transaction bugs, assertions must check valid transaction counts, order status, and critical side effects. For rounding bugs, assertions must reconcile final amounts against approved rules.
 
-Nếu test chỉ xác minh “hàm save được gọi một lần” nhưng không kiểm tra dữ liệu đã commit, nó có thể không phát hiện lỗi ở cơ sở dữ liệu hoặc transaction.
+If a test only asserts "save was called once" without checking committed data, it can miss database or transaction bugs.
 
-## 11. Liên kết lỗi lịch sử với mô hình bao phủ
+## 11. Linking Historical Defects to the Coverage Model
 
-Điều kiện mới nên được liên kết với các yêu cầu, rủi ro, thành phần và tầng kiểm thử liên quan. Điều này giúp nhóm hiểu tại sao test tồn tại và biết phải xem lại test nào khi thay đổi hệ thống.
+New conditions should link to related requirements, risks, components, and test layers. This clarifies why tests exist and identifies which tests to review when systems change.
 
-Một bản đồ truy vết có thể gồm:
+A traceability map might include:
 
-| Lỗi lịch sử | Nguyên nhân/điều kiện | Yêu cầu hoặc rủi ro | Điều kiện kiểm thử | Tầng | Bằng chứng |
+| Historical defect | Root cause/condition | Requirement or risk | Test condition | Layer | Evidence |
 |---|---|---|---|---|---|
-| Sai tổng tiền | Làm tròn nhiều dòng không nhất quán | Tính đúng đắn giao dịch | Nhiều dòng, giá trị thập phân, thuế và chiết khấu | Unit + integration | Tổng tiền tính lại và payload thanh toán |
-| Callback trùng | Xử lý không nguyên tử | Không tạo giao dịch trùng | Hai callback đồng thời cùng định danh | Integration | Số giao dịch và trạng thái cuối |
-| Truy cập chéo đơn hàng | Thiếu kiểm tra quyền sở hữu | Bảo mật dữ liệu khách hàng | Người A truy cập tài nguyên của B | API/system | Phản hồi, trạng thái dữ liệu và log |
+| Wrong total | Inconsistent multi-line rounding | Transaction accuracy | Multi-line, fractional values, taxes, and discounts | Unit + integration | Recalculated total and payment payload |
+| Duplicate callback | Non-atomic processing | No duplicate transactions | Two concurrent callbacks with same ID | Integration | Transaction count and final state |
+| Cross-order access | Missing ownership check | Customer data security | User A accesses User B's resource | API/system | Response, data state, and logs |
 
-Không cần tạo bảng thủ công nếu công cụ quản lý test hỗ trợ liên kết tương đương. Điều quan trọng là có thể lần từ lỗi đến nguyên nhân, từ nguyên nhân đến điều kiện, và từ điều kiện đến bằng chứng thực thi.
+Manual tables are unnecessary if test management tools support equivalent links. What matters is tracing from defect to root cause, from root cause to condition, and from condition to execution evidence.
 
-### 11.1. Tránh tạo liên kết chỉ để đủ hình thức
+### 11.1. Avoiding Nominal Links
 
-Một test được liên kết với một lỗi nhưng không còn kiểm tra nguyên nhân sau khi mã thay đổi sẽ tạo cảm giác bao phủ giả. Định kỳ rà soát xem:
+A test linked to a defect that no longer checks the root cause after code changes creates false coverage. Periodically review:
 
-- Điều kiện vẫn có thể xảy ra trong kiến trúc hiện tại không?
-- Test còn chạy và có assertion có ý nghĩa không?
-- Test có còn đặt ở tầng phù hợp không?
-- Có thay đổi nào làm phát sinh biến thể hoặc rủi ro mới không?
-- Lỗi nguồn có liên quan đến nhiều test trùng lặp không cần thiết không?
+- Can the condition still occur in the current architecture?
+- Does the test still run with meaningful assertions?
+- Does the test still sit at the right layer?
+- Have changes introduced new variants or risks?
+- Is the source defect linked to unnecessary duplicate tests?
 
-## 12. Đo hiệu quả của việc dùng lỗi lịch sử
+## 12. Measuring Effectiveness of Using Historical Defects
 
-Mục tiêu không phải tạo thật nhiều test từ danh sách bug. Cần xem việc bổ sung điều kiện có giúp phát hiện lỗi sớm hơn, giảm tái diễn và cải thiện khả năng chẩn đoán hay không.
+The goal is not creating as many tests as possible from a bug list. Measure whether added conditions catch defects earlier, reduce recurrences, and improve diagnosability.
 
-Các chỉ số có thể theo dõi:
+Trackable metrics include:
 
-- **Tỷ lệ lỗi tái diễn:** số lỗi có nguyên nhân tương tự xuất hiện lại sau khi đã có biện pháp kiểm soát.
-- **Tỷ lệ lỗi lọt qua:** số lỗi được phát hiện ở môi trường sau phát hành so với tổng lỗi có liên quan.
-- **Tỷ lệ lỗi lịch sử có test hồi quy:** phần lỗi quan trọng đã được liên kết với điều kiện kiểm thử đang hoạt động.
-- **Tỷ lệ test phát hiện đúng biến thể lỗi:** test có thất bại khi lỗi được tái tạo an toàn.
-- **Thời gian phát hiện:** khoảng thời gian từ khi thay đổi gây lỗi đến khi kiểm thử phát hiện.
-- **Chi phí duy trì:** thời gian xử lý test không ổn định, cập nhật dữ liệu và sửa test lỗi thời.
-- **Chất lượng chẩn đoán:** mức độ rõ ràng của báo cáo khi test thất bại.
+- **Defect recurrence rate:** number of defects with similar root causes reappearing after controls were added.
+- **Defect leakage rate:** defects found post-release compared to total relevant defects.
+- **Historical defect regression coverage:** share of critical defects linked to active test conditions.
+- **Fault-detection rate:** whether tests fail when defects are safely reproduced.
+- **Time to detection:** duration from defect-introducing change to test detection.
+- **Maintenance cost:** time spent handling flaky tests, updating data, and fixing outdated tests.
+- **Diagnostic quality:** how clearly reports explain failures.
 
-Các chỉ số cần được đọc cùng bối cảnh. Tỷ lệ lỗi tái diễn thấp có thể do kiểm soát tốt, nhưng cũng có thể do ít thay đổi hoặc dữ liệu báo cáo không đầy đủ. Tỷ lệ test hồi quy cao không có nghĩa mọi test đều có giá trị nếu assertion yếu.
+Read metrics in context. Low recurrence may reflect strong controls, or merely few changes or incomplete reporting. High regression test counts do not mean every test adds value if assertions are weak.
 
-### 12.1. Đánh giá theo xu hướng và nguyên nhân
+### 12.1. Reviewing by Trends and Root Causes
 
-Định kỳ nhóm có thể xem các lỗi mới và hỏi:
+Periodically review new defects and ask:
 
-- Có nguyên nhân nào đã xuất hiện nhiều lần không?
-- Điều kiện nào chưa được mô hình hóa trong bộ kiểm thử?
-- Lỗi được phát hiện ở tầng nào và có thể phát hiện sớm hơn không?
-- Có test nào thất bại nhưng không giúp chẩn đoán hoặc không tái hiện ổn định không?
-- Một thay đổi kiến trúc có làm mất hiệu lực test cũ không?
+- Have any root causes appeared repeatedly?
+- Which conditions remain unmodeled in the test suite?
+- At which layer were defects caught, and could they be caught earlier?
+- Are any tests failing without aiding diagnosis or reproducing reliably?
+- Did an architectural change invalidate older tests?
 
-Từ đó, cập nhật điều kiện và phân bổ công sức vào những khoảng trống có rủi ro lớn nhất.
+Use findings to update conditions and focus effort on the highest-risk gaps.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-### 13.1. Chỉ sao chép bước tái hiện lỗi
+### 13.1. Copying Only Reproduction Steps
 
-Test tái hiện rất quan trọng nhưng có thể quá hẹp. Hãy phân tích nguyên nhân và thêm các điều kiện lân cận có khả năng tạo cùng lỗi.
+Reproduction tests matter yet can be too narrow. Analyze the root cause and add neighboring conditions likely to trigger the same bug.
 
-### 13.2. Xem triệu chứng là nguyên nhân
+### 13.2. Mistaking Symptoms for Root Causes
 
-Một thông báo lỗi hoặc mã HTTP không giải thích cơ chế gây lỗi. Nếu chỉ thêm test cho thông báo, nguyên nhân sâu hơn có thể vẫn tồn tại.
+An error message or HTTP status code does not explain the failure mechanism. Adding tests only for the message leaves the deeper root cause intact.
 
-### 13.3. Mặc định lỗi cũ vẫn có thể xảy ra như trước
+### 13.3. Assuming Old Bugs Still Behave the Same Way
 
-Kiến trúc, dữ liệu, nhà cung cấp và quy trình có thể đã thay đổi. Cần xác minh điều kiện còn phù hợp và cập nhật tầng kiểm thử theo hệ thống hiện tại.
+Architecture, data, providers, and workflows may have changed. Verify conditions remain relevant and update test layers for the current system.
 
-### 13.4. Đưa mọi lỗi vào E2E
+### 13.4. Pushing Every Defect to E2E
 
-E2E thường chậm và khó chẩn đoán. Đặt điều kiện ở tầng thấp nhất có thể chứng minh nguyên nhân; chỉ thêm E2E khi cần xác minh hành vi xuyên suốt.
+E2E tests are slow and hard to diagnose. Place conditions at the lowest layer capable of proving the cause; add E2E only when end-to-end verification is needed.
 
-### 13.5. Không kiểm tra assertion
+### 13.5. Skipping Assertion Verification
 
-Test chạy thành công không chứng minh rằng nó có thể phát hiện lỗi. Cần xem assertion có kiểm tra đúng kết quả nghiệp vụ và có thất bại khi lỗi tái diễn hay không.
+A passing test does not prove it can catch defects. Check that assertions validate actual business outcomes and fail when the bug recurs.
 
-### 13.6. Chỉ nhìn số lượng lỗi
+### 13.6. Looking Only at Raw Defect Counts
 
-Một thành phần có nhiều lỗi được ghi nhận có thể chỉ vì được kiểm thử nhiều hơn. So sánh cần xét mức sử dụng, độ phức tạp, mức độ quan sát và cách ghi nhận lỗi.
+A component with more logged defects might simply receive heavier testing. Comparisons must consider usage, complexity, observability, and logging practices.
 
-### 13.7. Giữ test trùng lặp hoặc lỗi thời
+### 13.7. Keeping Duplicate or Outdated Tests
 
-Nhiều test giống nhau làm tăng chi phí chạy và bảo trì mà không tăng đáng kể khả năng phát hiện. Rà soát để gộp hoặc loại bỏ test khi có bằng chứng rằng hành vi vẫn được bảo vệ ở nơi phù hợp.
+Multiple identical tests raise runtime and maintenance costs without meaningfully improving detection. Review to consolidate or remove tests once behavior remains protected elsewhere.
 
-### 13.8. Dùng dữ liệu sản xuất nhạy cảm không phù hợp
+### 13.8. Misusing Sensitive Production Data
 
-Dữ liệu lịch sử có thể chứa thông tin cá nhân, bí mật hoặc dữ liệu tài chính. Chỉ dùng dữ liệu đã được phép, ẩn danh hoặc tổng hợp theo chính sách. Giữ các đặc tính cần tái hiện lỗi nhưng loại bỏ thông tin nhận dạng không cần thiết.
+Historical records may contain personal data, secrets, or financial details. Use only authorized, anonymized, or synthetic data per policy. Keep properties needed to reproduce the bug while stripping unnecessary identifiers.
 
-## 14. Quy trình vận hành cải thiện bao phủ từ lỗi lịch sử
+## 14. Operational Process for Improving Coverage from Historical Defects
 
-Nhóm có thể đưa hoạt động này vào quy trình xử lý lỗi và rà soát sau phát hành:
+Teams can embed this practice into bug triage and post-release reviews:
 
-1. **Chọn lỗi đáng phân tích:** ưu tiên lỗi nghiêm trọng, tái diễn, lọt đến người dùng hoặc có nguyên nhân có thể ảnh hưởng nhiều thành phần.
-2. **Thu thập bằng chứng:** hồ sơ lỗi, log, trace, phiên bản, dữ liệu tái hiện và thay đổi liên quan.
-3. **Xác minh nguyên nhân:** phân biệt dữ kiện với giả thuyết; dùng tái hiện hoặc phân tích kỹ thuật để kiểm chứng.
-4. **Phân tích khoảng trống:** xác định vì sao yêu cầu, thiết kế, dữ liệu, test hoặc oracle hiện tại bỏ sót.
-5. **Đề xuất điều kiện mới:** bao gồm điều kiện gốc và biến thể quan trọng theo rủi ro.
-6. **Chọn tầng và bằng chứng:** unit, integration, contract, system hoặc E2E theo nguyên nhân.
-7. **Viết và xác minh test:** kiểm tra test có thể phát hiện lỗi trong môi trường an toàn.
-8. **Liên kết và duy trì:** gắn với lỗi, yêu cầu, rủi ro, thành phần và người sở hữu.
-9. **Đánh giá lại:** xem xét lỗi tái diễn, thay đổi kiến trúc và hiệu quả của bộ test.
+1. **Select defects worth analyzing:** prioritize severe, recurring, user-escaped defects, or root causes spanning multiple components.
+2. **Collect evidence:** defect records, logs, traces, versions, reproduction data, and related changes.
+3. **Verify root cause:** separate facts from hypotheses; validate via reproduction or technical analysis.
+4. **Analyze gaps:** pinpoint why current requirements, design, data, tests, or oracles missed it.
+5. **Propose new conditions:** include original triggers and key risk-based variants.
+6. **Choose layer and evidence:** unit, integration, contract, system, or E2E per root cause.
+7. **Write and verify tests:** confirm tests detect the defect in a safe environment.
+8. **Link and maintain:** attach to defects, requirements, risks, components, and owners.
+9. **Re-evaluate:** monitor recurrences, architectural shifts, and suite effectiveness.
 
-Quy trình này có thể được thực hiện trong buổi review lỗi, retrospective, phân tích sự cố hoặc khi cập nhật bộ hồi quy. Không cần đợi đến cuối dự án mới phân tích dữ liệu lỗi.
+This workflow fits naturally into bug triage, retrospectives, incident postmortems, or regression suite updates. Do not wait until the end of a project to analyze defect data.
 
-## 15. Danh sách rà soát trước khi thêm điều kiện kiểm thử
+## 15. Pre-Addition Checklist for Test Conditions
 
-Trước khi hoàn tất một điều kiện được rút ra từ lỗi lịch sử, hãy kiểm tra:
+Before finalizing a condition derived from a historical defect, check:
 
-- [ ] Hồ sơ lỗi và phạm vi ảnh hưởng có thể truy vết.
-- [ ] Triệu chứng được tách khỏi nguyên nhân đã xác minh.
-- [ ] Điều kiện, dữ liệu, trạng thái và trình tự kích hoạt lỗi được mô tả.
-- [ ] Lý do lỗi lọt qua các kiểm tra hiện tại được xác định.
-- [ ] Các biến thể lân cận có cùng nguyên nhân đã được xem xét.
-- [ ] Tầng kiểm thử phù hợp với nơi nguyên nhân được tạo ra và nơi cần bằng chứng.
-- [ ] Kết quả mong đợi và oracle có thể phát hiện hành vi sai.
-- [ ] Test được xác minh có thể thất bại khi lỗi được tái tạo an toàn.
-- [ ] Dữ liệu nhạy cảm được loại bỏ hoặc xử lý theo chính sách.
-- [ ] Test được liên kết với lỗi, yêu cầu/rủi ro và phiên bản liên quan.
-- [ ] Có người sở hữu và kế hoạch duy trì khi hệ thống thay đổi.
+- [ ] Defect record and impact scope are traceable.
+- [ ] Symptoms are separated from verified root causes.
+- [ ] Trigger conditions, data, states, and sequences are described.
+- [ ] Reasons why existing checks missed the defect are identified.
+- [ ] Adjacent variants sharing the same root cause are considered.
+- [ ] Test layer matches where the cause occurs and where evidence is needed.
+- [ ] Expected outcomes and oracles can detect faulty behavior.
+- [ ] Test is verified to fail when the defect is safely reproduced.
+- [ ] Sensitive data is stripped or handled per policy.
+- [ ] Test is linked to related defects, requirements/risks, and versions.
+- [ ] Owner and maintenance plan exist for system changes.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Lỗi lịch sử giúp nhóm nhìn thấy những điều kiện thực tế mà mô hình kiểm thử ban đầu có thể đã bỏ sót. Để biến chúng thành cải thiện bền vững, cần thu thập dữ liệu có ngữ cảnh, phân biệt triệu chứng với nguyên nhân, tìm hiểu vì sao lỗi lọt qua và chuyển cơ chế gây lỗi thành điều kiện kiểm thử có thể xác minh.
+Historical defects expose real-world conditions that initial test models may have missed. Turning them into lasting improvements requires gathering contextual data, separating symptoms from root causes, learning why defects escaped, and translating failure mechanisms into verifiable test conditions.
 
-Một lỗi có thể cần nhiều điều kiện và nhiều tầng kiểm tra; một điều kiện tốt cũng có thể bảo vệ nhiều luồng cùng chia sẻ nguyên nhân. Hãy ưu tiên theo tác động và rủi ro, chọn tầng kiểm thử phù hợp, xác minh assertion có khả năng phát hiện lỗi và duy trì liên kết đến bằng chứng. Khi được thực hiện thường xuyên, việc học từ lỗi lịch sử giúp bộ kiểm thử phản ánh sát hơn cách hệ thống thực sự thất bại và giảm khả năng lặp lại những vấn đề đã biết.
+One defect may require multiple conditions and test layers; one strong condition can also protect multiple flows sharing a root cause. Prioritize by impact and risk, choose appropriate test layers, confirm assertions can detect faults, and maintain links to evidence. Practiced regularly, learning from historical defects keeps test suites aligned with how systems actually fail and lowers the chance of repeating known issues.

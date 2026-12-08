@@ -1,125 +1,125 @@
-# Context path, servlet path và đường dẫn tài nguyên
+# Context Path, Servlet Path, and Resource Paths
 
-Khi một request đi vào Apache Tomcat, container phải xác định request thuộc ứng dụng web nào, servlet nào sẽ xử lý và phần đường dẫn còn lại có ý nghĩa gì đối với ứng dụng. Ba khái niệm thường bị nhầm lẫn là **context path**, **servlet path** và **path info**.
+When a request enters Apache Tomcat, the container must determine which web application the request belongs to, which servlet will handle it, and what the remaining path portion means to the application. Three concepts commonly confused are **context path**, **servlet path**, and **path info**.
 
-Hiểu rõ các thành phần này giúp cấu hình servlet mapping chính xác, xây dựng URL trong ứng dụng, tổ chức tài nguyên web và xử lý các lỗi 404 hoặc định tuyến sai. Đây cũng là kiến thức cần thiết khi triển khai nhiều WAR trên cùng một Tomcat hoặc đặt Tomcat sau reverse proxy.
+Understanding these components clearly helps configure servlet mappings accurately, build URLs inside applications, organize web resources, and diagnose `404` or misrouting errors. This knowledge is also essential when deploying multiple WARs on a single Tomcat instance or placing Tomcat behind a reverse proxy.
 
-## 1. Đường dẫn trong một URL HTTP
+## 1. Paths in an HTTP URL
 
-Một URL đầy đủ có thể có dạng:
+A complete URL may look like this:
 
 ~~~text
 https://example.com:8443/shop/catalog/items/42?sort=price&page=2#details
 ~~~
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Giá trị ví dụ | Ý nghĩa |
+| Component | Example value | Meaning |
 |---|---|---|
-| Scheme | https | Giao thức client dùng để kết nối |
-| Host | example.com | Tên máy chủ đích |
-| Port | 8443 | Cổng kết nối; có thể được bỏ qua nếu là cổng mặc định |
-| Path | /shop/catalog/items/42 | Đường dẫn tài nguyên hoặc endpoint |
-| Query string | sort=price&page=2 | Tham số bổ sung sau dấu ? |
-| Fragment | details | Vị trí trong tài liệu phía client sau dấu # |
+| Scheme | https | Protocol the client uses to connect |
+| Host | example.com | Destination server name |
+| Port | 8443 | Connection port; may be omitted if it is the default port |
+| Path | /shop/catalog/items/42 | Resource or endpoint path |
+| Query string | sort=price&page=2 | Additional parameters after the `?` |
+| Fragment | details | Client-side document position after the `#` |
 
-Fragment không được gửi trong HTTP request tới server. Trình duyệt sử dụng nó để điều hướng trong tài liệu hoặc xử lý ở phía client.
+The fragment is not sent in the HTTP request to the server. The browser uses it to navigate within the document or handle client-side state.
 
-Khi Tomcat nhận request, nó làm việc với phần path. Query string được xử lý như tập tham số riêng. Servlet mapping không dùng query string để chọn servlet: hai URL có cùng path nhưng query string khác nhau vẫn có thể được ánh xạ tới cùng một servlet.
+When Tomcat receives a request, it works with the path portion. The query string is parsed as a separate parameter set. Servlet mapping does not use the query string to select a servlet: two URLs with the same path but different query strings can still map to the same servlet.
 
-Ví dụ:
+For example:
 
 ~~~text
 /shop/catalog/items/42?sort=price
 /shop/catalog/items/42?sort=name
 ~~~
 
-Cả hai request đều có path /shop/catalog/items/42. Servlet được chọn dựa trên context và mapping của path; ứng dụng đọc giá trị sort bằng API tham số của request.
+Both requests have the path `/shop/catalog/items/42`. The servlet is selected based on the context and path mapping; the application reads the `sort` value using the request parameter API.
 
-## 2. Context path: đường dẫn gắn với một ứng dụng web
+## 2. Context path: the path associated with a web application
 
-### 2.1. Context là gì?
+### 2.1. What is a Context?
 
-Trong Tomcat, mỗi ứng dụng web được triển khai trong một **Web Application Context**. Context tạo ranh giới cho cấu hình, tài nguyên, classloader và vòng đời của ứng dụng. Context path là phần tiền tố trên URL dùng để định danh ứng dụng đó trong một virtual host.
+In Tomcat, each web application is deployed within a **Web Application Context**. A Context establishes boundaries for configuration, resources, classloader, and application lifecycle. The context path is the URL prefix used to identify that application within a virtual host.
 
-Giả sử một Tomcat có ba ứng dụng:
+Suppose a Tomcat instance has three applications:
 
-| Ứng dụng triển khai | Context path | URL ví dụ |
+| Deployed application | Context path | Example URL |
 |---|---|---|
 | shop.war | /shop | https://example.com/shop/... |
 | admin.war | /admin | https://example.com/admin/... |
-| ROOT.war | chuỗi rỗng | https://example.com/... |
+| ROOT.war | empty string | https://example.com/... |
 
-Một request tới /shop/catalog được định tuyến vào ứng dụng có context path /shop. Request tới /admin/users thuộc ứng dụng /admin.
+A request to `/shop/catalog` is routed to the application with context path `/shop`. A request to `/admin/users` belongs to the `/admin` application.
 
-Context path là ranh giới chọn ứng dụng. Nó không phải servlet mapping và cũng không nhất thiết tương ứng với một thư mục vật lý trên ổ đĩa.
+The context path is the boundary for selecting the application. It is not a servlet mapping, nor does it necessarily correspond to a physical directory on disk.
 
-### 2.2. Tomcat xác định context path như thế nào?
+### 2.2. How does Tomcat determine the context path?
 
-Với cách triển khai WAR phổ biến trong thư mục ứng dụng của Host, tên WAR thường quyết định context path:
+With standard WAR deployment in a Host's appBase directory, the WAR filename typically determines the context path:
 
-- shop.war thường được triển khai tại /shop.
-- admin-console.war thường được triển khai tại /admin-console.
-- ROOT.war được triển khai làm ứng dụng gốc, có context path là chuỗi rỗng.
+- `shop.war` is typically deployed at `/shop`.
+- `admin-console.war` is typically deployed at `/admin-console`.
+- `ROOT.war` is deployed as the root application, with an empty string as its context path.
 
-Nếu triển khai một thư mục ứng dụng đã giải nén, tên thư mục cũng thường được dùng theo quy tắc tương ứng. Tomcat còn hỗ trợ cấu hình context theo các cơ chế triển khai riêng; khi dùng cấu hình nâng cao, cần xem xét cách Host và Context được khai báo thay vì suy luận chỉ từ tên thư mục.
+When deploying an unpacked application directory, the directory name is also typically used following the same convention. Tomcat also supports configuring contexts via custom deployment mechanisms; when using advanced configurations, examine how Host and Context are declared rather than inferring solely from directory names.
 
-Ứng dụng gốc có context path là "", không phải dấu /. Vì vậy, với root context, lời gọi request.getContextPath() trả về chuỗi rỗng. Khi xây dựng URL, hãy xử lý trường hợp này để tránh tạo đường dẫn có dấu gạch chéo thừa hoặc thiếu.
+The root application has a context path of `""`, not `/`. Therefore, for the root context, calling `request.getContextPath()` returns an empty string. When building URLs, handle this case properly to avoid producing paths with extra or missing slashes.
 
-### 2.3. Lấy context path trong code
+### 2.3. Retrieving the context path in code
 
-Có thể đọc context path từ request:
+You can read the context path from the request:
 
 ~~~java
 String contextPath = request.getContextPath();
 ~~~
 
-Hoặc từ ServletContext:
+Or from `ServletContext`:
 
 ~~~java
 String contextPath = getServletContext().getContextPath();
 ~~~
 
-Ví dụ xây dựng URL nội bộ:
+Example building an internal URL:
 
 ~~~java
 String loginUrl = request.getContextPath() + "/login";
 response.sendRedirect(loginUrl);
 ~~~
 
-Nếu ứng dụng được triển khai ở /shop, URL chuyển hướng sẽ là /shop/login. Nếu ứng dụng chạy ở root context, URL sẽ là /login.
+If the application is deployed at `/shop`, the redirect URL will be `/shop/login`. If the application runs at the root context, the URL will be `/login`.
 
-Không nên hard-code /shop trong source code. Context path có thể thay đổi theo môi trường hoặc tên WAR. Dùng getContextPath() giúp cùng một artifact có thể được triển khai dưới context path khác nhau.
+Do not hard-code `/shop` in source code. The context path may change across environments or WAR names. Using `getContextPath()` allows the same artifact to be deployed under different context paths.
 
-### 2.4. Context path không phải thư mục gốc trên filesystem
+### 2.4. Context path is not the root directory on the filesystem
 
-Một WAR có thể được triển khai trực tiếp từ file nén hoặc từ vị trí mà ứng dụng không nhìn thấy như một thư mục thông thường. Vì vậy, không nên nối context path vào đường dẫn ổ đĩa để đọc file.
+A WAR can be deployed directly from an archive or from a location the application does not see as a regular directory. Therefore, never append the context path to a disk path to read files.
 
-Đường dẫn URL như /shop/images/logo.svg và đường dẫn filesystem như C:\tomcat\webapps\shop\images\logo.svg thuộc hai không gian tên khác nhau. Muốn đọc tài nguyên bên trong ứng dụng, hãy dùng API tài nguyên của ServletContext; muốn đọc file cấu hình hoặc dữ liệu ngoài ứng dụng, hãy dùng vị trí cấu hình rõ ràng của hệ thống.
+A URL path such as `/shop/images/logo.svg` and a filesystem path such as `C:\tomcat\webapps\shop\images\logo.svg` belong to two separate namespaces. To read resources inside the application, use `ServletContext`'s resource API; to read external configuration files or data outside the application, use an explicitly configured system location.
 
-## 3. Servlet mapping: chọn servlet xử lý request
+## 3. Servlet mapping: choosing the servlet to handle a request
 
-Sau khi xác định ứng dụng web, Tomcat cần xác định servlet đích. Servlet mapping mô tả mối liên hệ giữa một URL pattern và một servlet.
+After identifying the web application, Tomcat must identify the target servlet. A servlet mapping describes the relationship between a URL pattern and a servlet.
 
-Mapping có thể được khai báo bằng annotation hoặc trong WEB-INF/web.xml.
+Mappings can be declared using annotations or inside `WEB-INF/web.xml`.
 
-### 3.1. Các loại URL pattern
+### 3.1. Types of URL patterns
 
-Servlet specification định nghĩa các dạng mapping phổ biến sau:
+The Servlet specification defines the following common mapping types:
 
-| Dạng mapping | Ví dụ | Cách khớp |
+| Mapping type | Example | Matching behavior |
 |---|---|---|
-| Exact mapping | /login | Chỉ khớp đúng path /login |
-| Path mapping | /catalog/* | Khớp /catalog và các path nằm dưới tiền tố /catalog/ |
-| Extension mapping | *.do | Khớp path có phần mở rộng .do |
-| Default mapping | / | Dùng khi không có mapping cụ thể nào khác khớp |
-| Context-root mapping | chuỗi rỗng "" | Khớp request tới context root |
+| Exact mapping | /login | Matches only the exact path `/login` |
+| Path mapping | /catalog/* | Matches `/catalog` and paths under the `/catalog/` prefix |
+| Extension mapping | *.do | Matches paths ending with the `.do` extension |
+| Default mapping | / | Used when no other specific mapping matches |
+| Context-root mapping | empty string "" | Matches requests to the context root |
 
-Một URL pattern là đường dẫn tương đối với context của ứng dụng. Không thêm context path vào annotation hoặc url-pattern.
+A URL pattern is a path relative to the application's context. Do not include the context path in the annotation or `url-pattern`.
 
-Ví dụ, ứng dụng được triển khai tại /shop và cần xử lý /shop/catalog/*. Pattern trong servlet vẫn là /catalog/*, không phải /shop/catalog/*.
+For example, if an application is deployed at `/shop` and needs to handle `/shop/catalog/*`, the pattern in the servlet remains `/catalog/*`, not `/shop/catalog/*`.
 
-### 3.2. Khai báo mapping bằng annotation
+### 3.2. Declaring mappings with annotations
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -130,15 +130,15 @@ import jakarta.servlet.http.HttpServlet;
     urlPatterns = {"/catalog/*"}
 )
 public class CatalogServlet extends HttpServlet {
-    // Xử lý request thuộc /catalog/*
+    // Handle requests under /catalog/*
 }
 ~~~
 
-Tomcat đọc annotation khi triển khai ứng dụng nếu annotation scanning được bật theo cấu hình tương ứng. Servlet có thể khai báo nhiều URL pattern nếu các pattern không xung đột với mapping khác.
+Tomcat scans annotations when deploying an application if annotation scanning is enabled by the corresponding configuration. A servlet can declare multiple URL patterns as long as those patterns do not conflict with other mappings.
 
-### 3.3. Khai báo mapping trong web.xml
+### 3.3. Declaring mappings in web.xml
 
-Một cách khác là khai báo servlet và mapping trong WEB-INF/web.xml:
+Another approach is declaring the servlet and mapping in `WEB-INF/web.xml`:
 
 ~~~xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -157,20 +157,20 @@ Một cách khác là khai báo servlet và mapping trong WEB-INF/web.xml:
 </web-app>
 ~~~
 
-Ví dụ trên dùng namespace và version của Jakarta Servlet 6.0. Khi triển khai trên Tomcat 11, hãy sử dụng descriptor version tương thích với nền tảng mà ứng dụng nhắm tới. Với ứng dụng cũ dùng javax.servlet, descriptor và dependency cũng phải tương ứng với nhánh Tomcat 9.
+The example above uses the Jakarta Servlet 6.0 namespace and version. When deploying on Tomcat 11, use a descriptor version compatible with the target platform. For legacy applications using `javax.servlet`, both the descriptor and dependencies must match the Tomcat 9 branch.
 
-Có thể dùng annotation hoặc descriptor theo thiết kế ứng dụng. Khi cả hai cùng xuất hiện, cần kiểm tra quy tắc hợp nhất metadata của Servlet specification và cấu hình metadata-complete; không nên tạo các mapping trùng nhau với ý định dựa vào thứ tự khai báo.
+Annotations or descriptors may be used depending on application design. When both appear together, check the Servlet specification's metadata merging rules and the `metadata-complete` setting; never create duplicate mappings intending to rely on declaration order.
 
-### 3.4. Quy tắc chọn mapping
+### 3.4. Mapping selection rules
 
-Khi nhiều pattern có thể khớp một request, container áp dụng thứ tự ưu tiên:
+When multiple patterns could match a request, the container applies this precedence order:
 
-1. **Exact match**: pattern chính xác được ưu tiên trước.
-2. **Longest path-prefix match**: chọn mapping dạng path có tiền tố dài nhất.
-3. **Extension match**: xét mapping theo phần mở rộng.
-4. **Default mapping**: dùng / nếu không có mapping cụ thể hơn.
+1. **Exact match:** exact patterns are prioritized first.
+2. **Longest path-prefix match:** the path mapping with the longest matching prefix is chosen.
+3. **Extension match:** extension-based mappings are evaluated.
+4. **Default mapping:** `/` is used if no more specific mapping matches.
 
-Ví dụ có các mapping:
+Suppose these mappings exist:
 
 ~~~text
 /login
@@ -180,16 +180,16 @@ Ví dụ có các mapping:
 /
 ~~~
 
-Với request /catalog/admin/users, mapping /catalog/admin/* được chọn vì đây là path-prefix dài nhất. Với /catalog/items, mapping /catalog/* được chọn. Với /login, exact mapping được ưu tiên. Với /orders/submit.do, mapping extension *.do có thể được chọn nếu không có exact hoặc path mapping phù hợp hơn. Mapping / là phương án cuối cùng.
+For the request `/catalog/admin/users`, `/catalog/admin/*` is selected because it is the longest path-prefix match. For `/catalog/items`, `/catalog/*` is selected. For `/login`, exact mapping takes precedence. For `/orders/submit.do`, the `*.do` extension mapping may be selected if no better exact or path mapping matches. The `/` mapping is the final fallback.
 
-Một điểm dễ nhầm là / và /* không tương đương:
+A common point of confusion is that `/` and `/*` are not equivalent:
 
-- / là default mapping, chỉ được chọn khi không có mapping cụ thể nào khác phù hợp.
-- /* là path mapping khớp gần như toàn bộ đường dẫn trong context và có độ ưu tiên của path mapping. Nó có thể bắt request trước mapping extension.
+- `/` is the default mapping, selected only when no other specific mapping matches.
+- `/*` is a path mapping that matches nearly every path in the context and carries path-mapping priority. It can intercept requests ahead of extension mappings.
 
-Vì vậy, nếu muốn giữ khả năng để extension mapping hoặc default servlet xử lý các request khác, không nên tùy tiện ánh xạ một servlet vào /*.
+Therefore, if you want extension mappings or the default servlet to keep handling other requests, avoid casually mapping a servlet to `/*`.
 
-### 3.5. Ví dụ nhiều servlet
+### 3.5. Multiple servlets example
 
 ~~~java
 @WebServlet("/login")
@@ -205,45 +205,45 @@ public class ActionServlet extends HttpServlet {
 }
 ~~~
 
-Với các mapping trên:
+With these mappings:
 
-| Request path trong context | Servlet được chọn |
+| Request path within context | Selected servlet |
 |---|---|
 | /login | LoginServlet |
 | /catalog | CatalogServlet |
 | /catalog/items/42 | CatalogServlet |
 | /orders/submit.do | ActionServlet |
-| /images/logo.png | Default servlet nếu không có mapping cụ thể khác |
+| /images/logo.png | Default servlet if no other specific mapping exists |
 
-Nếu thêm một servlet có mapping /catalog/admin/*, request /catalog/admin/users sẽ đi vào servlet đó thay vì CatalogServlet.
+If you add a servlet mapped to `/catalog/admin/*`, requests to `/catalog/admin/users` will go to that servlet instead of `CatalogServlet`.
 
-## 4. Phân biệt contextPath, servletPath và pathInfo
+## 4. Distinguishing contextPath, servletPath, and pathInfo
 
-Đây là phần quan trọng nhất khi debug routing hoặc xây dựng controller dựa trên Servlet API.
+This is the most important part when debugging routing or building controllers based on the Servlet API.
 
-Các phương thức sau trả về những phần khác nhau của request:
+The following methods return different portions of the request:
 
-| API | Nội dung |
+| API | Content |
 |---|---|
-| getContextPath() | Tiền tố xác định ứng dụng web |
-| getServletPath() | Phần path gắn với servlet mapping |
-| getPathInfo() | Phần path bổ sung sau phần servlet mapping, nếu có |
-| getRequestURI() | URI path của request, có chứa context path, không chứa query string |
-| getRequestURL() | URL được dựng từ scheme, host, port và request URI, không chứa query string |
-| getQueryString() | Query string của request |
-| getParameter(name) | Giá trị tham số request theo quy tắc xử lý parameter của Servlet |
+| getContextPath() | Prefix identifying the web application |
+| getServletPath() | Path portion associated with the servlet mapping |
+| getPathInfo() | Additional path portion after the servlet mapping, if any |
+| getRequestURI() | Request URI path, including the context path, excluding the query string |
+| getRequestURL() | URL reconstructed from scheme, host, port, and request URI, excluding the query string |
+| getQueryString() | Request query string |
+| getParameter(name) | Request parameter value per Servlet parameter parsing rules |
 
-### 4.1. Ví dụ với path mapping
+### 4.1. Example with path mapping
 
-Giả sử:
+Suppose:
 
-- Ứng dụng được triển khai với context path /shop.
-- Servlet được ánh xạ bằng pattern /catalog/*.
-- Client gửi request https://example.com/shop/catalog/items/42?sort=price&page=2.
+- The application is deployed with context path `/shop`.
+- The servlet is mapped with pattern `/catalog/*`.
+- The client sends `https://example.com/shop/catalog/items/42?sort=price&page=2`.
 
-Khi đó, các giá trị điển hình là:
+Then typical values are:
 
-| Phương thức | Giá trị |
+| Method | Value |
 |---|---|
 | getContextPath() | /shop |
 | getServletPath() | /catalog |
@@ -254,7 +254,7 @@ Khi đó, các giá trị điển hình là:
 | getParameter("sort") | price |
 | getParameter("page") | 2 |
 
-Có thể hình dung:
+This can be visualized as:
 
 ~~~text
 URL path:       /shop/catalog/items/42
@@ -267,11 +267,11 @@ Servlet path:        /catalog
 Path info:                    /items/42
 ~~~
 
-Context path chọn ứng dụng. Servlet path chỉ ra phần URL được mapping tới servlet. Path info chứa phần còn lại mà servlet có thể dùng để xác định tài nguyên hoặc hành động cụ thể.
+The context path selects the application. The servlet path indicates the URL portion mapped to the servlet. Path info contains the remaining portion that the servlet can use to identify a specific resource or action.
 
-### 4.2. Ví dụ với exact mapping
+### 4.2. Example with exact mapping
 
-Giả sử ứng dụng vẫn ở /shop, nhưng servlet có mapping /catalog/items.
+Suppose the application is still at `/shop`, but the servlet has mapping `/catalog/items`.
 
 Request:
 
@@ -279,53 +279,53 @@ Request:
 /shop/catalog/items
 ~~~
 
-Các giá trị:
+Values:
 
-| Phương thức | Giá trị |
+| Method | Value |
 |---|---|
 | getContextPath() | /shop |
 | getServletPath() | /catalog/items |
 | getPathInfo() | null |
 
-Với exact mapping, toàn bộ phần path khớp mapping thuộc servlet path. Không có phần path bổ sung nên path info là null.
+With exact mapping, the entire path matching the mapping belongs to `servletPath`. There is no extra path portion, so `pathInfo` is `null`.
 
-### 4.3. Ví dụ với extension mapping
+### 4.3. Example with extension mapping
 
-Giả sử servlet có mapping *.do và nhận request:
+Suppose a servlet has mapping `*.do` and receives the request:
 
 ~~~text
 /shop/orders/submit.do
 ~~~
 
-Các giá trị thường thấy:
+Typical values:
 
-| Phương thức | Giá trị |
+| Method | Value |
 |---|---|
 | getContextPath() | /shop |
 | getServletPath() | /orders/submit.do |
 | getPathInfo() | null |
 
-Với extension mapping, phần path được chọn theo phần mở rộng. Servlet path chứa đường dẫn được ánh xạ; path info không chứa phần dư như trong path mapping.
+With extension mapping, the path is matched by extension. `servletPath` contains the mapped path; `pathInfo` does not contain a trailing remainder as in path mapping.
 
-### 4.4. Ví dụ với default mapping
+### 4.4. Example with default mapping
 
-Nếu request tới /shop/images/logo.png và không có mapping cụ thể nào khớp, default servlet của ứng dụng có thể xử lý tài nguyên đó.
+If a request goes to `/shop/images/logo.png` and no specific mapping matches, the application's default servlet can serve that resource.
 
-Với default mapping /, servlet path thường chứa toàn bộ path bên trong context (/images/logo.png) và path info là null.
+With the default mapping `/`, `servletPath` typically holds the entire path within the context (`/images/logo.png`) and `pathInfo` is `null`.
 
 ### 4.5. Root context
 
-Nếu ứng dụng được triển khai làm root context, getContextPath() trả về chuỗi rỗng:
+If the application is deployed as the root context, `getContextPath()` returns an empty string:
 
 ~~~java
 String path = request.getContextPath(); // ""
 ~~~
 
-Đừng kiểm tra root context bằng điều kiện contextPath.equals("/"). Có thể dùng isEmpty() hoặc xây dựng URL bằng cách ghép context path với đường dẫn nội bộ bắt đầu bằng /.
+Do not check for root context with `contextPath.equals("/")`. Use `isEmpty()` or construct URLs by concatenating the context path with an internal path starting with `/`.
 
-### 4.6. Xem loại mapping thực tế bằng HttpServletMapping
+### 4.6. Inspecting the actual match via HttpServletMapping
 
-Từ Servlet 4.0 trở lên, HttpServletRequest cung cấp getHttpServletMapping() để truy vấn mapping đã chọn:
+Starting with Servlet 4.0, `HttpServletRequest` provides `getHttpServletMapping()` to query the matched mapping:
 
 ~~~java
 import jakarta.servlet.http.HttpServletMapping;
@@ -338,17 +338,17 @@ String matchValue = mapping.getMatchValue();
 String mappingType = mapping.getMappingMatch().name();
 ~~~
 
-API này hữu ích khi một servlet được dùng cho nhiều URL pattern. Ứng dụng có thể biết request hiện tại khớp exact, path, extension, default hay context-root mapping nào.
+This API is useful when one servlet handles multiple URL patterns. The application can tell whether the current request matched an exact, path, extension, default, or context-root mapping.
 
-Nếu cần hỗ trợ Tomcat 9, 10.1 và 11, hãy kiểm tra Servlet API version của ứng dụng trước khi dùng API này. Tomcat 9 hỗ trợ Servlet 4.0; Tomcat 10.1 hỗ trợ Servlet 6.0; Tomcat 11 hỗ trợ Servlet 6.1.
+If you need to support Tomcat 9, 10.1, and 11, check your application's Servlet API version before using this API. Tomcat 9 supports Servlet 4.0; Tomcat 10.1 supports Servlet 6.0; Tomcat 11 supports Servlet 6.1.
 
-## 5. Đường dẫn tài nguyên trong ứng dụng web
+## 5. Resource paths inside a web application
 
-Không phải mọi URL path đều là đường dẫn file. Một URL có thể được servlet xử lý như một endpoint logic, được default servlet phục vụ như tài nguyên tĩnh, hoặc được framework định tuyến tới controller.
+Not every URL path is a file path. A URL may be handled by a servlet as a logical endpoint, served by the default servlet as a static resource, or routed by a framework to a controller.
 
-### 5.1. Cấu trúc tài nguyên web
+### 5.1. Web resource structure
 
-Một ứng dụng web đóng gói dạng WAR có thể có cấu trúc:
+A web application packaged as a WAR might have the structure:
 
 ~~~text
 shop.war
@@ -368,17 +368,17 @@ shop.war
         └── framework-library.jar
 ~~~
 
-Các file index.html, assets/app.css và images/banner.png nằm trong vùng tài nguyên web công khai của ứng dụng. Chúng có thể được truy cập qua URL nếu không có cấu hình bảo vệ hoặc mapping khác chặn request.
+Files such as `index.html`, `assets/app.css`, and `images/banner.png` reside in the application's public web resource area. They can be accessed over URLs unless protected by security constraints or intercepted by other mappings.
 
-Thư mục WEB-INF chứa cấu hình, class và thư viện của ứng dụng. Client không được phép truy cập trực tiếp các tài nguyên bên trong WEB-INF qua HTTP. Ví dụ, /shop/WEB-INF/web.xml không phải URL hợp lệ để tải file cấu hình.
+The `WEB-INF` directory holds application configuration, classes, and libraries. Clients are not allowed to access resources inside `WEB-INF` directly over HTTP. For example, `/shop/WEB-INF/web.xml` is not a valid URL to download the configuration file.
 
-Đặt file nhạy cảm, file cấu hình chứa secret hoặc dữ liệu nội bộ trong vùng công khai của web application là một lỗi thiết kế nghiêm trọng.
+Placing sensitive files, configuration files containing secrets, or internal data in the public area of a web application is a serious design flaw.
 
-### 5.2. Default servlet phục vụ tài nguyên tĩnh
+### 5.2. Default servlet serving static resources
 
-Tomcat cung cấp default servlet để phục vụ tài nguyên tĩnh của ứng dụng web. Khi request không khớp servlet mapping cụ thể, default servlet có thể tìm tài nguyên tương ứng trong web application và trả nội dung về client.
+Tomcat provides a default servlet to serve an application's static resources. When a request matches no specific servlet mapping, the default servlet can locate the corresponding resource in the web application and return its contents to the client.
 
-Ví dụ:
+For example:
 
 ~~~text
 /shop/assets/app.css
@@ -386,13 +386,13 @@ Ví dụ:
 /shop/index.html
 ~~~
 
-Nếu ứng dụng có một servlet mapping quá rộng như /*, servlet đó có thể nhận request vốn định phục vụ file tĩnh. Khi ấy, trình duyệt có thể nhận 404 hoặc response sai content type dù file vẫn tồn tại trong WAR.
+If the application has an overly broad servlet mapping like `/*`, that servlet may intercept requests intended for static files. The browser may then receive `404` or an incorrect content type even though the file exists in the WAR.
 
-Khi cấu hình routing, cần bảo đảm các URL tài nguyên tĩnh vẫn được phục vụ đúng cách. Có thể dùng prefix riêng cho API như /api/*, còn tài nguyên tĩnh để default servlet xử lý.
+When configuring routing, ensure static resource URLs remain properly served. You can use a dedicated prefix for APIs such as `/api/*`, leaving static resources for the default servlet.
 
-### 5.3. Truy cập tài nguyên qua ServletContext
+### 5.3. Accessing resources via ServletContext
 
-Khi code cần đọc tài nguyên bên trong web application, dùng API của ServletContext:
+When code needs to read resources inside the web application, use the `ServletContext` API:
 
 ~~~java
 import java.io.FileNotFoundException;
@@ -421,29 +421,29 @@ public Properties loadConfig() throws IOException {
 }
 ~~~
 
-Đường dẫn của ServletContext.getResource() và getResourceAsStream() bắt đầu từ gốc ứng dụng, có dấu / ở đầu và không chứa context path.
+Paths passed to `ServletContext.getResource()` and `getResourceAsStream()` start from the application root, begin with `/`, and do not contain the context path.
 
-Ví dụ, với context /shop, resource /WEB-INF/config/app.properties không phải /shop/WEB-INF/config/app.properties. Context path chỉ xuất hiện trên URL HTTP, không nằm trong đường dẫn resource tương đối với ServletContext.
+For example, with context `/shop`, the resource path is `/WEB-INF/config/app.properties`, not `/shop/WEB-INF/config/app.properties`. The context path only appears in HTTP URLs, not in resource paths relative to `ServletContext`.
 
-### 5.4. Vì sao không nên phụ thuộc vào getRealPath()
+### 5.4. Why you should not rely on getRealPath()
 
-Một số ứng dụng cũ dùng:
+Some legacy applications use:
 
 ~~~java
 String realPath = getServletContext().getRealPath("/assets/app.css");
 ~~~
 
-Phương thức này có thể trả về null nếu container không thể chuyển resource thành đường dẫn filesystem thực, ví dụ ứng dụng được chạy trực tiếp từ WAR hoặc resource không nằm trên filesystem theo cách container hỗ trợ.
+This method can return `null` if the container cannot map the resource to an actual filesystem path, such as when running directly from a WAR file or when resources do not reside on the filesystem in a container-supported manner.
 
-Nếu chỉ cần đọc nội dung, hãy dùng getResourceAsStream(). Nếu cần tạo file upload hoặc lưu dữ liệu runtime, hãy dùng một thư mục dữ liệu bên ngoài web application được cấu hình rõ ràng, tránh ghi vào thư mục triển khai có thể bị thay thế khi redeploy.
+If you only need to read contents, use `getResourceAsStream()`. If you need to store uploaded files or runtime data, use an explicitly configured data directory outside the web application, avoiding writes into the deployment directory which may be replaced on redeploy.
 
-## 6. RequestDispatcher và đường dẫn nội bộ
+## 6. RequestDispatcher and internal paths
 
-Servlet có thể chuyển tiếp request tới servlet hoặc tài nguyên khác trong cùng ứng dụng bằng RequestDispatcher.
+A Servlet can dispatch a request to another servlet or resource in the same application using `RequestDispatcher`.
 
 ### 6.1. Forward
 
-Forward chuyển quyền xử lý request sang tài nguyên khác ở phía server:
+Forward transfers request handling internally on the server side to another resource:
 
 ~~~java
 request.setAttribute("message", "Welcome");
@@ -451,26 +451,26 @@ request.getRequestDispatcher("/WEB-INF/views/home.jsp")
        .forward(request, response);
 ~~~
 
-Đường dẫn bắt đầu bằng / trong ServletRequest.getRequestDispatcher() được hiểu tương đối với context hiện tại. Trong ví dụ này, JSP nằm trong cùng web application và không cần đưa context path vào đường dẫn.
+A path beginning with `/` in `ServletRequest.getRequestDispatcher()` is interpreted relative to the current context. In this example, the JSP resides in the same web application and does not need the context path in its path.
 
-Forward thường dùng khi servlet/controller chuẩn bị dữ liệu rồi chuyển sang JSP để render giao diện. Trình duyệt không gửi request HTTP mới và URL trên thanh địa chỉ không đổi.
+Forward is commonly used when a servlet/controller prepares data and hands off to a JSP to render the view. The browser does not send a new HTTP request and the URL in the address bar does not change.
 
-Container cung cấp các request attributes như jakarta.servlet.forward.request_uri, jakarta.servlet.forward.context_path, jakarta.servlet.forward.servlet_path và jakarta.servlet.forward.path_info để ứng dụng có thể đọc thông tin đường dẫn ban đầu trước khi forward.
+The container provides request attributes such as `jakarta.servlet.forward.request_uri`, `jakarta.servlet.forward.context_path`, `jakarta.servlet.forward.servlet_path`, and `jakarta.servlet.forward.path_info` so the application can inspect original path information prior to forwarding.
 
 ### 6.2. Include
 
-Include chèn kết quả xử lý của một tài nguyên khác vào response hiện tại:
+Include inserts the output of another resource into the current response:
 
 ~~~java
 request.getRequestDispatcher("/WEB-INF/views/header.jsp")
        .include(request, response);
 ~~~
 
-Include thường được dùng để ghép các phần giao diện. Container cung cấp nhóm request attributes jakarta.servlet.include.* để mô tả tài nguyên được include.
+Include is commonly used to compose UI fragments. The container provides the `jakarta.servlet.include.*` group of request attributes describing the included resource.
 
 ### 6.3. ServletContext.getRequestDispatcher()
 
-Khi lấy dispatcher từ ServletContext, đường dẫn phải bắt đầu bằng / và được hiểu từ gốc context:
+When obtaining a dispatcher from `ServletContext`, the path must start with `/` and is resolved from the context root:
 
 ~~~java
 RequestDispatcher dispatcher =
@@ -479,115 +479,115 @@ RequestDispatcher dispatcher =
 dispatcher.forward(request, response);
 ~~~
 
-Không thêm context path vào đường dẫn. Nếu context là /shop, đường dẫn /health vẫn trỏ tới tài nguyên nội bộ /shop/health.
+Do not prepend the context path to the path. If the context is `/shop`, `/health` still points to the internal resource `/shop/health`.
 
-### 6.4. Forward không giống redirect
+### 6.4. Forward is not the same as redirect
 
-| Tiêu chí | Forward | Redirect |
+| Criterion | Forward | Redirect |
 |---|---|---|
-| Cơ chế | Container chuyển xử lý nội bộ | Server trả response chuyển hướng để client gửi request mới |
-| URL trên trình duyệt | Giữ URL ban đầu | Thay đổi theo URL đích |
-| Request attributes | Có thể giữ lại cùng request | Request mới, attributes cũ không tự tồn tại |
-| Phạm vi | Thường trong cùng web application | Có thể chuyển tới ứng dụng hoặc host khác |
-| Dữ liệu request | Có thể tiếp tục dùng request hiện tại | Client phải gửi lại dữ liệu phù hợp với redirect |
+| Mechanism | Container transfers processing internally | Server returns a redirect response so the client sends a new request |
+| Browser URL | Keeps the original URL | Changes to the target URL |
+| Request attributes | Preserved within the same request | New request; previous attributes do not persist automatically |
+| Scope | Typically within the same web application | Can target another application or host |
+| Request data | Can continue using the current request | Client must re-send data appropriate for the redirect |
 
-Nếu cần chuyển client sang URL mới sau khi xử lý POST, redirect thường được dùng theo mô hình Post/Redirect/Get. Nếu cần render JSP nội bộ với dữ liệu đã gắn vào request, forward thường phù hợp hơn.
+When you need to move the client to a new URL after processing a `POST`, redirect is commonly used following the Post/Redirect/Get pattern. When you need to render an internal JSP with attributes attached to the request, forward is usually more appropriate.
 
-## 7. Context path và servlet mapping khi có reverse proxy
+## 7. Context path and servlet mapping behind a reverse proxy
 
-Trong production, Tomcat thường nằm sau Nginx, Apache HTTP Server, ingress controller hoặc load balancer. Proxy có thể nhận URL công khai rồi chuyển tiếp request tới Tomcat.
+In production, Tomcat often sits behind Nginx, Apache HTTP Server, an ingress controller, or a load balancer. The proxy may receive a public URL and forward the request to Tomcat.
 
-Ví dụ người dùng truy cập:
+For example, a user visits:
 
 ~~~text
 https://example.com/portal/shop/catalog/items/42
 ~~~
 
-Proxy có thể bỏ prefix /portal trước khi chuyển request tới Tomcat:
+The proxy may strip the `/portal` prefix before forwarding the request to Tomcat:
 
 ~~~text
 /shop/catalog/items/42
 ~~~
 
-Khi đó, nếu WAR được triển khai tại /shop, Tomcat nhìn thấy context path /shop; servlet mapping vẫn là /catalog/*. Prefix /portal thuộc quy tắc public routing của proxy và không tự trở thành context path của ứng dụng.
+In that case, if the WAR is deployed at `/shop`, Tomcat sees context path `/shop`; the servlet mapping remains `/catalog/*`. The `/portal` prefix belongs to the proxy's public routing rules and does not automatically become the application's context path.
 
-Nếu proxy giữ nguyên toàn bộ path, Tomcat sẽ xử lý path theo cấu hình context và mapping thực tế nhận được. Do đó, khi thiết kế URL, phải xác định rõ proxy giữ hay rewrite prefix.
+If the proxy preserves the full path, Tomcat processes the path according to the actual context and mapping configuration it receives. Therefore, when designing URLs, clearly establish whether the proxy preserves or rewrites prefixes.
 
-Header như X-Forwarded-Proto, X-Forwarded-Host hoặc X-Forwarded-For có thể giúp ứng dụng nhận biết thông tin kết nối gốc khi Tomcat được cấu hình để xử lý forwarded headers. Header X-Forwarded-Prefix không tự động thay đổi servlet mapping; muốn dùng prefix này, proxy và ứng dụng cần có cấu hình hoặc cơ chế tích hợp tương ứng.
+Headers such as `X-Forwarded-Proto`, `X-Forwarded-Host`, or `X-Forwarded-For` can help the application recognize original connection details when Tomcat is configured to process forwarded headers. The `X-Forwarded-Prefix` header does not automatically change servlet mappings; to honor this prefix, the proxy and application require matching configuration or framework integration.
 
-Các câu hỏi cần kiểm tra khi triển khai sau proxy:
+Questions to verify when deploying behind a proxy:
 
-- URL công khai có prefix nào được proxy thêm vào hoặc loại bỏ không?
-- Request path mà Tomcat thực sự nhận là gì?
-- Context path của WAR có khớp với phần path proxy giữ lại không?
-- Ứng dụng tạo redirect URL dựa trên context path hay hard-code domain/prefix?
-- Forwarded headers có được tin cậy từ đúng proxy hay có nguy cơ bị client giả mạo?
+- Does the public URL have any prefix added or stripped by the proxy?
+- What request path does Tomcat actually receive?
+- Does the WAR's context path match the path segment preserved by the proxy?
+- Does the application generate redirect URLs using the context path or hard-code domains/prefixes?
+- Are forwarded headers trusted strictly from the proper proxy, or could clients spoof them?
 
-Không nên dùng header do client tùy ý gửi để quyết định quyền truy cập hoặc đường dẫn filesystem.
+Never use arbitrary client-sent headers to make access control decisions or construct filesystem paths.
 
-## 8. Những lỗi thường gặp và cách chẩn đoán
+## 8. Common errors and how to diagnose them
 
-### 8.1. Ứng dụng trả về 404 sau khi deploy WAR
+### 8.1. Application returns 404 after WAR deployment
 
-Nguyên nhân có thể là:
+Possible causes include:
 
-- Context path được suy ra từ tên WAR khác với URL đang truy cập.
-- Ứng dụng chưa được deploy thành công.
-- Request không khớp servlet mapping nào và tài nguyên tĩnh cũng không tồn tại.
-- Reverse proxy rewrite path khác với giả định của ứng dụng.
+- The context path derived from the WAR filename differs from the URL being accessed.
+- The application did not deploy successfully.
+- The request matches no servlet mapping and no static resource exists either.
+- The reverse proxy rewrites paths differently from what the application expects.
 
-Cách kiểm tra:
+How to check:
 
-1. Xác định tên WAR và context path thực tế.
-2. Kiểm tra log triển khai để xác nhận context đã khởi động.
-3. Ghi log getRequestURI(), getContextPath(), getServletPath() và getPathInfo().
-4. Gọi trực tiếp Tomcat hoặc bỏ qua proxy trong môi trường kiểm thử để so sánh path.
+1. Determine the WAR name and actual context path.
+2. Check deployment logs to confirm the context started.
+3. Log `getRequestURI()`, `getContextPath()`, `getServletPath()`, and `getPathInfo()`.
+4. Call Tomcat directly or bypass the proxy in a test environment to compare paths.
 
-### 8.2. getPathInfo() luôn là null
+### 8.2. getPathInfo() is always null
 
-Điều này có thể hoàn toàn đúng nếu servlet đang dùng exact mapping hoặc extension mapping. getPathInfo() chỉ chứa phần đường dẫn bổ sung sau phần được servlet mapping tiêu thụ.
+This can be completely normal if the servlet uses exact mapping or extension mapping. `getPathInfo()` only contains the extra path portion after the segment consumed by the servlet mapping.
 
-Nếu cần nhận phần còn lại của URL như /items/42, hãy xem servlet có đang được ánh xạ bằng /catalog/* hay không. Mapping /catalog là exact mapping và không có ý nghĩa giống /catalog/*.
+If you expect to receive the remainder of the URL such as `/items/42`, check whether the servlet is mapped with `/catalog/*`. Mapping `/catalog` is an exact mapping and does not behave like `/catalog/*`.
 
-### 8.3. Servlet xử lý request thay vì file CSS hoặc JavaScript
+### 8.3. Servlet handles requests instead of CSS or JavaScript files
 
-Một servlet có mapping /* hoặc một path mapping rộng có thể bắt request trước default servlet. Khi đó request /assets/app.css đi vào servlet thay vì được phục vụ như file tĩnh.
+A servlet mapped to `/*` or a broad path mapping can intercept requests before the default servlet. Then `/assets/app.css` enters the servlet instead of being served as a static file.
 
-Hãy xem lại độ rộng của mapping, tách API vào prefix riêng như /api/*, và xác nhận default servlet vẫn có thể xử lý tài nguyên tĩnh.
+Review the breadth of your mappings, isolate APIs under a dedicated prefix like `/api/*`, and verify the default servlet can still serve static resources.
 
-### 8.4. Context path bị lặp trong URL
+### 8.4. Duplicated context path in URLs
 
-Ví dụ ứng dụng có context path /shop, nhưng code lại tạo:
+For example, the application has context path `/shop`, yet code builds:
 
 ~~~java
 String url = request.getContextPath() + "/shop/login";
 ~~~
 
-Kết quả là /shop/shop/login.
+The result becomes `/shop/shop/login`.
 
-Cách đúng:
+Correct approach:
 
 ~~~java
 String url = request.getContextPath() + "/login";
 ~~~
 
-Chỉ thêm context path một lần. Đường dẫn truyền cho RequestDispatcher thường là đường dẫn nội bộ của context, không thêm context path.
+Prepend the context path only once. Paths passed to `RequestDispatcher` are typically context-internal paths without prepending the context path.
 
-### 8.5. Redirect hoạt động ở local nhưng sai sau reverse proxy
+### 8.5. Redirects work locally but break behind a reverse proxy
 
-Local có thể chạy ở root context hoặc không có proxy prefix, trong khi production lại có context path và rewrite rule. Hard-code URL tuyệt đối hoặc giả định scheme luôn là HTTP dễ làm redirect sai.
+Local environments may run at the root context or without a proxy prefix, whereas production introduces a context path and rewrite rules. Hard-coding absolute URLs or assuming the scheme is always HTTP easily breaks redirects.
 
-Hãy kiểm tra context path, forwarded headers, scheme và cấu hình proxy. Tạo URL nội bộ dựa trên API request/context phù hợp với kiến trúc triển khai.
+Inspect the context path, forwarded headers, scheme, and proxy configuration. Build internal URLs using request/context APIs suited to your deployment architecture.
 
-### 8.6. URL có ký tự đặc biệt hoặc dấu gạch chéo được mã hóa
+### 8.6. URLs with special characters or encoded slashes
 
-Path có thể chứa ký tự percent-encoded, dấu chấm, dấu chấm phẩy hoặc dấu gạch chéo được mã hóa. Container có quy tắc giải mã và chuẩn hóa path trước khi định tuyến; một số dạng encoded path có thể bị từ chối theo cấu hình bảo mật.
+Paths may contain percent-encoded characters, dots, semicolons, or encoded slashes. Containers enforce decoding and path normalization rules prior to routing; certain encoded forms may be rejected by security policies.
 
-Không tự giải mã lặp lại path nhiều lần. Tránh nối trực tiếp pathInfo chưa được xác thực vào đường dẫn filesystem. Khi ánh xạ URL sang file, cần chuẩn hóa đường dẫn, kiểm tra nó vẫn nằm trong thư mục cho phép và từ chối traversal như ../.
+Do not repeatedly decode paths multiple times. Never concatenate unvalidated `pathInfo` directly onto filesystem paths. When mapping URLs to files, canonicalize the path, verify it remains inside the allowed base directory, and reject traversal sequences like `../`.
 
-## 9. Ghi log để quan sát routing
+## 9. Logging to observe routing
 
-Khi debug, hãy ghi lại các trường đường dẫn ngay tại servlet hoặc filter đầu tiên trong chuỗi xử lý:
+When debugging, log path fields right at the first servlet or filter in the chain:
 
 ~~~java
 String requestUri = request.getRequestURI();
@@ -606,7 +606,7 @@ logger.info(
 );
 ~~~
 
-Ví dụ log:
+Example log:
 
 ~~~text
 uri=/shop/catalog/items/42
@@ -616,11 +616,11 @@ pathInfo=/items/42
 query=sort=price&page=2
 ~~~
 
-Khi request được forward hoặc include, các thuộc tính jakarta.servlet.forward.* và jakarta.servlet.include.* giúp truy vết đường dẫn ban đầu hoặc đường dẫn của tài nguyên được dispatch. Nên tránh ghi query string chứa token, mật khẩu hoặc dữ liệu nhạy cảm vào log production.
+When a request is forwarded or included, `jakarta.servlet.forward.*` and `jakarta.servlet.include.*` attributes help trace the original path or the dispatched resource's path. Avoid logging query strings that contain tokens, passwords, or sensitive data in production logs.
 
-## 10. Ví dụ hoàn chỉnh: Servlet xử lý một nhóm URL
+## 10. Complete example: Servlet handling a URL group
 
-Giả sử ứng dụng shop.war được triển khai tại /shop và có servlet:
+Suppose `shop.war` is deployed at `/shop` with the following servlet:
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -655,7 +655,7 @@ Request:
 GET https://example.com/shop/catalog/items/42?view=full
 ~~~
 
-Servlet nhận request và có thể trả:
+The servlet receives the request and outputs:
 
 ~~~text
 Context: /shop
@@ -663,54 +663,53 @@ Servlet: /catalog
 Path info: /items/42
 ~~~
 
-Ứng dụng có thể phân tích path info để chọn tài nguyên:
+The application can parse `pathInfo` to select the resource:
 
 ~~~java
 String pathInfo = request.getPathInfo();
 
 if (pathInfo == null || pathInfo.equals("/")) {
-    // Hiển thị danh sách catalog.
+    // Display catalog listing.
 } else if (pathInfo.startsWith("/items/")) {
     String itemId = pathInfo.substring("/items/".length());
-    // Kiểm tra itemId rồi tải sản phẩm.
+    // Validate itemId and load the product.
 } else {
     response.sendError(HttpServletResponse.SC_NOT_FOUND);
 }
 ~~~
 
-Đoạn code minh họa cách chia route, nhưng ứng dụng production cần xác thực định dạng và quyền truy cập của itemId, xử lý URL encoding đúng cách và không dùng chuỗi path chưa kiểm tra làm đường dẫn file.
+This snippet illustrates route splitting, though production applications must validate the format and access permissions of `itemId`, handle URL encoding properly, and never treat unvalidated path strings as file paths.
 
-Với API phức tạp, framework như Spring MVC hoặc JAX-RS có thể cung cấp router và cơ chế binding tham số rõ ràng hơn. Dù vậy, các framework này vẫn thường chạy trên Servlet container và chịu ảnh hưởng của context path cùng servlet mapping ở lớp bên dưới.
+For complex APIs, frameworks such as Spring MVC or JAX-RS provide clearer routers and parameter binding. Nevertheless, those frameworks still typically run atop a Servlet container and remain governed by the underlying context path and servlet mapping.
 
-## 11. Checklist khi cấu hình đường dẫn
+## 11. Path configuration checklist
 
-Trước khi deploy ứng dụng, hãy kiểm tra:
+Before deploying an application, verify:
 
-1. Tên WAR hoặc cấu hình deployment có tạo đúng context path mong muốn không?
-2. Root context có được xử lý như chuỗi rỗng không?
-3. URL pattern có tính tương đối với context, không chứa context path không?
-4. Mapping exact, path, extension và default có xung đột hoặc bắt request ngoài dự kiến không?
-5. Ứng dụng có hiểu đúng getServletPath() và getPathInfo() theo loại mapping không?
-6. Tài nguyên tĩnh có còn được default servlet phục vụ không?
-7. File nhạy cảm có được đặt trong WEB-INF hoặc vùng lưu trữ riêng không?
-8. Code có dùng ServletContext.getResource*() thay vì giả định mọi resource đều là file trên filesystem không?
-9. Proxy có rewrite path hoặc thêm prefix không?
-10. Redirect và URL nội bộ có dựa trên context path thực tế không?
-11. Path đầu vào có được chuẩn hóa và kiểm tra chống traversal không?
-12. Log có đủ thông tin routing để điều tra 404 mà không làm lộ dữ liệu nhạy cảm không?
+1. Does the WAR filename or deployment configuration produce the intended context path?
+2. Is the root context handled as an empty string?
+3. Are URL patterns relative to the context, without including the context path?
+4. Do exact, path, extension, and default mappings conflict or intercept requests unexpectedly?
+5. Does the application interpret `getServletPath()` and `getPathInfo()` accurately per mapping type?
+6. Are static resources still served by the default servlet?
+7. Are sensitive files kept inside `WEB-INF` or a separate storage area?
+8. Does code use `ServletContext.getResource*()` instead of assuming every resource is a filesystem file?
+9. Does the proxy rewrite paths or add prefixes?
+10. Are redirects and internal URLs built using the actual context path?
+11. Are input paths canonicalized and checked against traversal?
+12. Do logs capture enough routing details to investigate `404` errors without exposing sensitive data?
 
-## 12. Kết luận
+## 12. Conclusion
 
-Context path xác định ứng dụng web trong Tomcat. Servlet mapping chọn servlet bên trong ứng dụng. Servlet path mô tả phần path được ánh xạ tới servlet, còn path info chứa phần đường dẫn bổ sung nếu mapping có phần dư. Các API getRequestURI(), getRequestURL() và getQueryString() cung cấp những góc nhìn khác nhau về URL mà client gửi tới.
+The context path identifies the web application within Tomcat. The servlet mapping selects the servlet inside the application. The servlet path describes the path portion mapped to the servlet, while path info holds the additional path portion when the mapping has a remainder. APIs like `getRequestURI()`, `getRequestURL()`, and `getQueryString()` provide different perspectives on the URL sent by the client.
 
-Đường dẫn URL, đường dẫn nội bộ trong ServletContext và đường dẫn filesystem là ba khái niệm riêng. Dùng đúng API cho từng loại đường dẫn giúp ứng dụng hoạt động ổn định khi đổi tên WAR, đổi context path, chạy sau reverse proxy hoặc đóng gói thành WAR.
+URL paths, internal `ServletContext` paths, and filesystem paths are three distinct concepts. Using the right API for each path type keeps applications reliable across WAR renames, context path changes, reverse proxies, and WAR packaging.
 
-Khi định tuyến không như mong đợi, hãy lần lượt xác định path Tomcat nhận được, context được chọn, mapping được chọn và phần path còn lại. Đây là cách tiếp cận có hệ thống để xử lý các lỗi 404, mapping sai và tài nguyên tĩnh không truy cập được.
+When routing behaves unexpectedly, check in sequence the path Tomcat received, the context selected, the mapping matched, and the remaining path. This systematic approach resolves `404` errors, broken mappings, and unreachable static resources.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 11 Documentation – Application Developer's Guide](https://tomcat.apache.org/tomcat-11.0-doc/appdev/): cấu trúc ứng dụng web, triển khai và phát triển ứng dụng cho Tomcat.
-- [Apache Tomcat 11 Documentation – Configuration Reference](https://tomcat.apache.org/tomcat-11.0-doc/config/): cấu hình Host, Context, Default Servlet và các thành phần liên quan.
-- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): định nghĩa chuẩn về servlet mapping, request path, context và dispatching.
-- [Jakarta Servlet API – HttpServletRequest](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/httpservletrequest): API đọc URL, context path, servlet path, path info và servlet mapping.
-
+- [Apache Tomcat 11 Documentation – Application Developer's Guide](https://tomcat.apache.org/tomcat-11.0-doc/appdev/): web application layout, deployment, and development for Tomcat.
+- [Apache Tomcat 11 Documentation – Configuration Reference](https://tomcat.apache.org/tomcat-11.0-doc/config/): configuring Host, Context, Default Servlet, and related components.
+- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): standard definitions for servlet mapping, request paths, contexts, and dispatching.
+- [Jakarta Servlet API – HttpServletRequest](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/httpservletrequest): API for reading URLs, context paths, servlet paths, path info, and servlet mappings.

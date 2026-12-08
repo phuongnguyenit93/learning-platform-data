@@ -1,108 +1,108 @@
-# Clipboard API: đọc, ghi và bảo vệ dữ liệu trong system clipboard
+# Clipboard API: reading, writing, and protecting data in the system clipboard
 
-> **Chương:** Permissions  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Permissions  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-Clipboard là vùng dữ liệu tạm thời do hệ điều hành quản lý, cho phép người dùng chuyển văn bản, hình ảnh hoặc nội dung có định dạng giữa các ứng dụng. Website có thể tham gia vào luồng này bằng hai nhóm API: **Clipboard Event API** xử lý thao tác copy/cut/paste do người dùng khởi tạo; **Async Clipboard API** cho phép JavaScript đọc hoặc ghi clipboard thông qua các Promise.
+The clipboard is a temporary data area managed by the operating system that lets users transfer text, images, or formatted content across applications. Websites can participate in this workflow through two API groups: the **Clipboard Event API** handles user-initiated copy/cut/paste operations; the **Async Clipboard API** lets JavaScript read from or write to the clipboard using Promises.
 
-Clipboard chứa dữ liệu có thể rất nhạy cảm như mật khẩu, mã xác thực, địa chỉ, token, đoạn lệnh hoặc thông tin khách hàng. Vì vậy, browser áp dụng secure context, user activation, permission hoặc prompt tùy trường hợp. Một trang không nên tự đọc clipboard khi vừa tải hoặc âm thầm thay nội dung người dùng đang copy.
+The clipboard can hold highly sensitive data such as passwords, verification codes, addresses, tokens, command snippets, or customer information. Consequently, browsers enforce secure context, user activation, permissions, or prompts depending on the case. A page must never read the clipboard automatically on load or silently alter what the user is copying.
 
-Bài này giải thích hai nhóm API, cách đọc/ghi text và dữ liệu đa định dạng, khác biệt permission giữa các browser, cách xử lý nội dung paste an toàn, chính sách cho iframe và cách kiểm chứng bằng một ứng dụng Node.js chạy trên localhost.
+This lesson explains both API groups, reading/writing text and multi-format data, permission differences across browsers, safely handling pasted content, iframe policies, and verifying behavior using a Node.js application running on `localhost`.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt Clipboard Event API với Async Clipboard API.
-2. Dùng navigator.clipboard.readText() và writeText() cho dữ liệu text.
-3. Dùng ClipboardItem, read() và write() cho HTML, text và ảnh khi browser hỗ trợ.
-4. Xử lý copy, cut và paste bằng ClipboardEvent.clipboardData.
-5. Giải thích yêu cầu secure context, focus, user activation và permission.
-6. Hiểu vì sao Permissions API không cung cấp cùng một mô hình clipboard permission trên mọi browser.
-7. Delegate clipboard-read và clipboard-write cho iframe khi cần và khi browser hỗ trợ.
-8. Xử lý HTML paste như dữ liệu không tin cậy, tránh DOM XSS.
-9. Nhận diện clipboard poisoning, pastejacking và nguy cơ rò rỉ dữ liệu.
-10. Kiểm tra hỗ trợ API, xử lý lỗi và thiết kế fallback hợp lý.
+1. Distinguish the Clipboard Event API from the Async Clipboard API.
+2. Use `navigator.clipboard.readText()` and `writeText()` for text data.
+3. Use `ClipboardItem`, `read()`, and `write()` for HTML, text, and images where supported by the browser.
+4. Handle `copy`, `cut`, and `paste` via `ClipboardEvent.clipboardData`.
+5. Explain secure context, focus, user activation, and permission requirements.
+6. Understand why the Permissions API does not provide a single uniform clipboard permission model across all browsers.
+7. Delegate `clipboard-read` and `clipboard-write` to iframes when needed and supported by the browser.
+8. Treat pasted HTML as untrusted data to prevent DOM XSS.
+9. Identify clipboard poisoning, pastejacking, and data exfiltration risks.
+10. Check API support, handle errors, and design sensible fallbacks.
 
-## 1. Clipboard và hai nhóm API
+## 1. Clipboard and the two API groups
 
-### 1.1 System clipboard là gì?
+### 1.1 What is the system clipboard?
 
-System clipboard là vùng dữ liệu tạm do hệ điều hành cung cấp. Người dùng có thể copy từ một ứng dụng, chuyển sang ứng dụng khác rồi paste. Một clipboard item có thể có nhiều representation của cùng nội dung, ví dụ:
+The system clipboard is a temporary buffer provided by the operating system. Users can copy from one application, switch to another, and paste. A single clipboard item can contain multiple representations of the same content, for example:
 
-- text/plain: nội dung văn bản thuần.
-- text/html: nội dung HTML có định dạng.
-- image/png: dữ liệu ảnh PNG.
-- Một số MIME type hoặc custom format khác tùy browser và hệ điều hành.
+- `text/plain`: plain text content.
+- `text/html`: formatted HTML content.
+- `image/png`: PNG image data.
+- Other MIME types or custom formats depending on the browser and OS.
 
-Một bảng trong trình soạn thảo có thể được copy đồng thời thành HTML table và văn bản tab-separated. Ứng dụng nhận dữ liệu có thể chọn representation mà nó hiểu.
+A table in a document editor can be copied simultaneously as an HTML table and tab-separated text. The receiving application can choose whichever representation it understands.
 
 ### 1.2 Clipboard Event API
 
-Các event chính:
+Main events:
 
-- copy: người dùng thực hiện thao tác sao chép.
-- cut: người dùng cắt nội dung được chọn.
-- paste: người dùng dán dữ liệu vào trang.
-- clipboardchange: thông báo clipboard thay đổi trong các browser hỗ trợ.
+- `copy`: the user performs a copy operation.
+- `cut`: the user cuts selected content.
+- `paste`: the user pastes data into the page.
+- `clipboardchange`: notifies of clipboard changes in supporting browsers.
 
-Trong event handler, thuộc tính clipboardData cung cấp DataTransfer để đọc hoặc ghi representation phù hợp. Ví dụ, copy event có thể đặt text/plain hoặc text/html rồi gọi preventDefault() để thay hành vi mặc định.
+Inside an event handler, the `clipboardData` property provides a `DataTransfer` object to read or write appropriate representations. For example, a `copy` event can set `text/plain` or `text/html` and call `preventDefault()` to replace the default behavior.
 
-Clipboard Event API gắn với thao tác người dùng. Nó không phải một API để trang tự do đọc clipboard vào bất kỳ thời điểm nào.
+The Clipboard Event API is tied to user actions. It is not an API for a page to read the clipboard freely at arbitrary times.
 
 ### 1.3 Async Clipboard API
 
-Async Clipboard API truy cập clipboard qua navigator.clipboard:
+The Async Clipboard API accesses the clipboard via `navigator.clipboard`:
 
 ~~~js
-await navigator.clipboard.writeText('Nội dung được sao chép');
+await navigator.clipboard.writeText('Copied content');
 const text = await navigator.clipboard.readText();
 ~~~
 
-Các method thường dùng:
+Common methods:
 
-| Method | Mục đích |
+| Method | Purpose |
 |---|---|
-| navigator.clipboard.writeText(text) | Ghi văn bản thuần |
-| navigator.clipboard.readText() | Đọc representation văn bản |
-| navigator.clipboard.write(items) | Ghi một hoặc nhiều ClipboardItem |
-| navigator.clipboard.read() | Đọc các ClipboardItem và representation |
+| `navigator.clipboard.writeText(text)` | Write plain text |
+| `navigator.clipboard.readText()` | Read text representation |
+| `navigator.clipboard.write(items)` | Write one or more `ClipboardItem`s |
+| `navigator.clipboard.read()` | Read `ClipboardItem`s and representations |
 
-Các method trả Promise vì thao tác với system clipboard là bất đồng bộ và có thể cần kiểm tra quyền hoặc chờ browser/OS.
+These methods return Promises because interacting with the system clipboard is asynchronous and may require permission checks or waiting on the browser/OS.
 
-### 1.4 Không dùng execCommand cho code mới
+### 1.4 Do not use execCommand for new code
 
-document.execCommand('copy') và document.execCommand('paste') là các cơ chế cũ, đã deprecated. Chúng có hành vi khác nhau giữa browser và không phải lựa chọn chính cho ứng dụng mới.
+`document.execCommand('copy')` and `document.execCommand('paste')` are legacy mechanisms and are deprecated. They behave inconsistently across browsers and are not the primary choice for new applications.
 
-Ưu tiên Async Clipboard API cho thao tác bất đồng bộ. Dùng Clipboard Event API khi cần tùy biến dữ liệu gắn với hành động copy/cut/paste thực sự của người dùng.
+Prefer the Async Clipboard API for asynchronous operations. Use the Clipboard Event API when customizing data attached to genuine user `copy`/`cut`/`paste` actions.
 
-Async Clipboard API được expose trên Navigator của document, không được expose qua WorkerNavigator. Worker không thể gọi navigator.clipboard trực tiếp; nếu ứng dụng cần clipboard, hãy xử lý ở window context sau thao tác người dùng.
+The Async Clipboard API is exposed on a document's `Navigator`, not on `WorkerNavigator`. Workers cannot call `navigator.clipboard` directly; if an application needs clipboard access, handle it in the `window` context after a user action.
 
-## 2. Điều kiện bảo mật khi truy cập clipboard
+## 2. Security requirements when accessing the clipboard
 
 ### 2.1 Secure context
 
-Async Clipboard API chỉ được cung cấp trong secure context. Trong production, hãy dùng HTTPS với chứng chỉ hợp lệ.
+The Async Clipboard API is only exposed in a secure context. In production, use HTTPS with a valid certificate.
 
-Các origin localhost/loopback thường được browser xem là potentially trustworthy để phục vụ phát triển. Vì vậy, lab trên localhost có thể sử dụng Clipboard API dù không cấu hình chứng chỉ TLS. Không suy rộng ngoại lệ này sang hostname nội bộ hoặc địa chỉ LAN chạy HTTP.
+`localhost`/loopback origins are generally treated by browsers as potentially trustworthy for development. Therefore, a lab on `localhost` can use the Clipboard API without configuring TLS certificates. Do not generalize this exception to internal hostnames or LAN IP addresses served over HTTP.
 
-Kiểm tra:
+Check:
 
 ~~~js
 if (!window.isSecureContext) {
-  console.warn('Trang không ở secure context.');
+  console.warn('Page is not in a secure context.');
 }
 
 if (!navigator.clipboard) {
-  console.warn('Async Clipboard API không khả dụng.');
+  console.warn('Async Clipboard API is unavailable.');
 }
 ~~~
 
-Secure context là điều kiện cần, không đồng nghĩa browser đã cho phép thao tác.
+Secure context is a necessary condition, not a guarantee that the browser allows the operation.
 
 ### 2.2 User activation
 
-Browser thường yêu cầu thao tác trực tiếp của người dùng, đặc biệt với clipboard read. Ví dụ phù hợp là gọi readText() bên trong handler của nút Paste mà người dùng vừa bấm.
+Browsers generally require a direct user interaction, especially for clipboard reads. An appropriate example is calling `readText()` inside the handler of a Paste button the user just clicked.
 
 ~~~js
 pasteButton.addEventListener('click', async () => {
@@ -110,53 +110,53 @@ pasteButton.addEventListener('click', async () => {
     const text = await navigator.clipboard.readText();
     output.textContent = text;
   } catch (error) {
-    output.textContent = 'Không thể đọc clipboard: ' + error.name;
+    output.textContent = 'Unable to read clipboard: ' + error.name;
   }
 });
 ~~~
 
-Không trì hoãn thao tác clipboard qua nhiều bước bất đồng bộ trước khi gọi API. Transient user activation có thời hạn ngắn và có thể mất trước khi browser kiểm tra quyền.
+Do not delay a clipboard operation across many asynchronous steps before calling the API. Transient user activation has a short lifetime and can expire before the browser checks permissions.
 
-Đối với ghi clipboard, nhiều browser cũng yêu cầu user activation. Chromium có thể cho phép ghi sau khi permission đã được cấp; Firefox và Safari thường yêu cầu thao tác người dùng cho mỗi lần ghi.
+For clipboard writes, many browsers also require user activation. Chromium may allow writes once permission has been granted; Firefox and Safari generally require a user interaction for each write.
 
-### 2.3 Focus và trạng thái document
+### 2.3 Focus and document state
 
-Async Clipboard API thường yêu cầu document đang được focus. Một tab chạy nền không nên được xem là có quyền đọc clipboard tùy ý.
+The Async Clipboard API typically requires the document to have focus. A background tab should not be treated as allowed to read the clipboard arbitrarily.
 
-Nếu thao tác bị từ chối, kiểm tra:
+If an operation is denied, check:
 
-- Trang có đang ở secure context không?
-- Tab/document có đang focus không?
-- API có được gọi trực tiếp từ thao tác người dùng không?
-- Browser có yêu cầu prompt hoặc permission riêng không?
-- Iframe có được delegate clipboard feature không?
-- Người dùng đã từ chối quyền hoặc browser policy có chặn không?
+- Is the page in a secure context?
+- Does the tab/document have focus?
+- Was the API called directly from a user interaction?
+- Does the browser require a prompt or separate permission?
+- Has an iframe been delegated the clipboard feature?
+- Did the user deny permission or did browser policy block it?
 
-### 2.4 Permissions API không đồng nhất giữa browser
+### 2.4 Permissions API is inconsistent across browsers
 
-Không giả định mọi browser đều hỗ trợ cùng tên permission hoặc cùng luồng prompt:
+Do not assume every browser supports the same permission names or prompt flows:
 
 | Browser family | Clipboard read | Clipboard write |
 |---|---|---|
-| Chromium | Có thể dùng permission clipboard-read và prompt khi cần; thường cần document focus | Có thể dựa vào clipboard-write permission hoặc transient activation |
-| Firefox | Thường dựa vào transient activation và prompt paste tạm thời của browser | Thường cần transient activation |
-| Safari | Thường dựa vào transient activation và prompt paste tạm thời của browser | Thường cần transient activation |
+| Chromium | May use `clipboard-read` permission and prompt when needed; usually requires document focus | May rely on `clipboard-write` permission or transient activation |
+| Firefox | Typically relies on transient activation and a temporary browser paste prompt | Typically requires transient activation |
+| Safari | Typically relies on transient activation and a temporary browser paste prompt | Typically requires transient activation |
 
-Các chi tiết có thể thay đổi theo phiên bản, cấu hình và nền tảng. Firefox/Safari không triển khai các descriptor clipboard-read và clipboard-write theo mô hình Chromium được MDN mô tả. Bản Working Draft W3C hiện tại cũng đang điều chỉnh mô hình permission; không coi tên permission của một browser là hợp đồng tương thích chung.
+Details can change across versions, configurations, and platforms. Firefox and Safari do not implement the `clipboard-read` and `clipboard-write` descriptors under the Chromium model described on MDN. The current W3C Working Draft is also adjusting the permission model; do not treat one browser's permission names as a universal compatibility contract.
 
-Có thể thử query permission trên browser hỗ trợ:
+You can try querying permission on supporting browsers:
 
 ~~~js
 async function inspectClipboardPermission(name) {
   if (!navigator.permissions?.query) {
-    return 'Permissions API không khả dụng';
+    return 'Permissions API unavailable';
   }
 
   try {
     const result = await navigator.permissions.query({ name });
     return result.state;
   } catch {
-    return 'Browser không hỗ trợ query permission này';
+    return 'Browser does not support querying this permission';
   }
 }
 
@@ -166,36 +166,36 @@ const writeState = await inspectClipboardPermission('clipboard-write');
 console.log({ readState, writeState });
 ~~~
 
-Query có thể bị từ chối vì browser không nhận diện descriptor. Hãy xử lý bằng try/catch và thực hiện thao tác trong user gesture; đừng khóa chức năng chỉ vì query permission không thành công.
+The query may reject because the browser does not recognize the descriptor. Handle this with `try/catch` and perform the operation inside a user gesture; never block the feature simply because the permission query failed.
 
-### 2.5 Clipboard permissions và iframe
+### 2.5 Clipboard permissions and iframes
 
-Trong Chromium, iframe truy cập clipboard có thể cần Permissions Policy cho clipboard-read và clipboard-write. Header của trang cha có thể giới hạn origin được delegate:
+In Chromium, an iframe accessing the clipboard may require Permissions Policy for `clipboard-read` and `clipboard-write`. The parent page's header can restrict which origins are delegated:
 
 ~~~http
 Permissions-Policy: clipboard-read=(self "https://editor.example"), clipboard-write=(self "https://editor.example")
 ~~~
 
-Iframe có thể khai báo:
+The iframe can declare:
 
 ~~~html
 <iframe
   src="https://editor.example/embed"
-  title="Trình soạn thảo"
+  title="Editor"
   allow="clipboard-read; clipboard-write">
 </iframe>
 ~~~
 
-Trong HTML allow attribute, tên feature không có allowlist tường minh thường dùng origin của src. Header phía trên vẫn là giới hạn tối đa; iframe không thể tự bật feature mà ancestor đã chặn.
+In the HTML `allow` attribute, a feature name without an explicit allowlist typically uses the origin of `src`. The upstream header remains the upper bound; an iframe cannot enable a feature that an ancestor has blocked.
 
-Permissions Policy và cú pháp iframe allow có mức hỗ trợ khác nhau giữa browser. Hãy kiểm thử trên browser mục tiêu. Cấu hình này cũng không thay thế secure context, user activation hoặc permission prompt.
+Permissions Policy and iframe `allow` syntax have varying browser support. Test on target browsers. This configuration also does not replace secure context, user activation, or permission prompts.
 
-## 3. Ghi văn bản với writeText()
+## 3. Writing text with writeText()
 
-### 3.1 Ví dụ cơ bản
+### 3.1 Basic example
 
 ~~~html
-<button id="copy" type="button">Copy mã tham chiếu</button>
+<button id="copy" type="button">Copy reference code</button>
 <p id="status" aria-live="polite"></p>
 ~~~
 
@@ -206,44 +206,44 @@ const status = document.querySelector('#status');
 copyButton.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText('ORDER-2026-0042');
-    status.textContent = 'Đã sao chép mã tham chiếu.';
+    status.textContent = 'Reference code copied.';
   } catch (error) {
-    status.textContent = 'Sao chép thất bại: ' + error.name;
+    status.textContent = 'Copy failed: ' + error.name;
   }
 });
 ~~~
 
-Promise hoàn tất khi browser đã cập nhật clipboard. Chỉ hiển thị thông báo thành công sau khi await hoàn tất.
+The Promise resolves once the browser has updated the clipboard. Display the success message only after `await` completes.
 
-### 3.2 Không báo thành công trước khi API hoàn tất
+### 3.2 Do not report success before the API completes
 
-Tránh:
+Avoid:
 
 ~~~js
 navigator.clipboard.writeText(value);
-status.textContent = 'Đã sao chép';
+status.textContent = 'Copied';
 ~~~
 
-Promise có thể reject vì NotAllowedError, document không focus, browser policy hoặc lỗi hệ điều hành. Cách đúng là await và xử lý lỗi.
+The Promise may reject due to `NotAllowedError`, unfocused document, browser policy, or an OS error. The right approach is to `await` and handle errors.
 
-### 3.3 Fallback khi API không khả dụng
+### 3.3 Fallback when the API is unavailable
 
-Nếu Async Clipboard API không có, ứng dụng có thể cung cấp nút chọn nội dung để người dùng copy bằng phím tắt hoặc menu browser. Không cần gọi execCommand chỉ để cố tự động hóa mọi browser.
+If the Async Clipboard API is unavailable, the application can provide a button that selects the content so the user can copy using keyboard shortcuts or the browser menu. There is no need to call `execCommand` just to try automating every browser.
 
 ~~~js
 if (!navigator.clipboard?.writeText) {
-  status.textContent = 'Hãy chọn nội dung và dùng Ctrl+C hoặc Cmd+C.';
+  status.textContent = 'Please select the content and use Ctrl+C or Cmd+C.';
 }
 ~~~
 
-Fallback nên giữ người dùng chủ động và không âm thầm thay đổi clipboard.
+Fallbacks should keep the user in control and never silently modify the clipboard.
 
-## 4. Đọc văn bản với readText()
+## 4. Reading text with readText()
 
-### 4.1 Chỉ đọc khi người dùng yêu cầu
+### 4.1 Read only when requested by the user
 
 ~~~html
-<button id="paste" type="button">Dán nội dung clipboard</button>
+<button id="paste" type="button">Paste clipboard content</button>
 <textarea id="destination" rows="4"></textarea>
 <p id="paste-status" aria-live="polite"></p>
 ~~~
@@ -258,42 +258,42 @@ pasteButton.addEventListener('click', async () => {
     const text = await navigator.clipboard.readText();
     destination.value = text;
     pasteStatus.textContent = text
-      ? 'Đã đọc nội dung văn bản.'
-      : 'Clipboard không có văn bản.';
+      ? 'Text content read.'
+      : 'Clipboard contains no text.';
   } catch (error) {
-    pasteStatus.textContent = 'Không thể đọc clipboard: ' + error.name;
+    pasteStatus.textContent = 'Unable to read clipboard: ' + error.name;
   }
 });
 ~~~
 
-Đây là hành động nhạy cảm vì clipboard có thể chứa mật khẩu, token hoặc dữ liệu cá nhân. Nút cần mô tả rõ chức năng và chỉ đọc khi người dùng yêu cầu.
+This is a sensitive action because the clipboard may hold passwords, tokens, or personal data. The button should clearly describe its function and read only when the user requests it.
 
-### 4.2 Kết quả rỗng không nhất thiết là lỗi
+### 4.2 An empty result is not necessarily an error
 
-readText() có thể trả chuỗi rỗng khi clipboard trống hoặc không có representation text mà browser có thể trả về. Hãy phân biệt chuỗi rỗng với Promise reject.
+`readText()` may return an empty string when the clipboard is empty or contains no text representation that the browser can return. Distinguish an empty string from a Promise rejection.
 
 ### 4.3 NotAllowedError
 
-NotAllowedError thường có nghĩa browser không cho phép thao tác tại thời điểm đó. Nguyên nhân có thể gồm:
+`NotAllowedError` generally means the browser did not permit the operation at the time of the call. Possible causes include:
 
-- Người dùng từ chối prompt.
-- Thiếu user activation.
-- Document không focus.
-- Browser không cho phép clipboard read trong context hiện tại.
-- Iframe chưa được delegate feature.
-- Quyền bị chặn bởi policy của browser hoặc hệ điều hành.
+- User denied the prompt.
+- Missing user activation.
+- Document does not have focus.
+- Browser disallows clipboard reading in the current context.
+- Iframe has not been delegated the feature.
+- Access is blocked by browser or OS policy.
 
-Không thử lặp readText() liên tục để ép prompt. Hiển thị hướng dẫn rõ ràng và cho người dùng dùng paste mặc định của browser nếu phù hợp.
+Do not loop `readText()` repeatedly to force a prompt. Display clear guidance and let the user use the browser's default paste if appropriate.
 
-## 5. Đọc và ghi nhiều định dạng với ClipboardItem
+## 5. Reading and writing multiple formats with ClipboardItem
 
-### 5.1 Một item có thể có nhiều representation
+### 5.1 One item can have multiple representations
 
-ClipboardItem có thể chứa nhiều định dạng của cùng nội dung. Ví dụ, một ứng dụng có thể ghi HTML có định dạng cùng plain text fallback:
+A `ClipboardItem` can contain multiple formats of the same content. For example, an app can write formatted HTML alongside a plain text fallback:
 
 ~~~js
-const html = '<strong>Thông báo</strong><p>Đơn hàng đã được xác nhận.</p>';
-const plain = 'Thông báo\nĐơn hàng đã được xác nhận.';
+const html = '<strong>Notification</strong><p>Your order has been confirmed.</p>';
+const plain = 'Notification\nYour order has been confirmed.';
 
 const item = new ClipboardItem({
   'text/html': new Blob([html], { type: 'text/html' }),
@@ -303,17 +303,17 @@ const item = new ClipboardItem({
 await navigator.clipboard.write([item]);
 ~~~
 
-Ứng dụng nhận có thể chọn HTML để giữ định dạng hoặc plain text nếu không hỗ trợ HTML.
+The receiving app can choose HTML to preserve formatting or plain text if it does not support HTML.
 
-HTML ghi vào clipboard cần được tạo từ nội dung đáng tin cậy hoặc sanitize trước. Không nối trực tiếp dữ liệu người dùng vào HTML string rồi đưa lên clipboard.
+HTML written to the clipboard must be generated from trusted content or sanitized beforehand. Do not concatenate untrusted user input directly into an HTML string and write it to the clipboard.
 
-### 5.2 Đọc các representation
+### 5.2 Reading representations
 
 ~~~js
 const items = await navigator.clipboard.read();
 
 for (const item of items) {
-  console.log('Các định dạng:', item.types);
+  console.log('Formats:', item.types);
 
   if (item.types.includes('text/plain')) {
     const blob = await item.getType('text/plain');
@@ -325,37 +325,37 @@ for (const item of items) {
     const blob = await item.getType('text/html');
     const html = await blob.text();
 
-    // Chỉ xem như dữ liệu không tin cậy.
-    console.log('HTML từ clipboard:', html);
+    // Treat strictly as untrusted data.
+    console.log('HTML from clipboard:', html);
   }
 }
 ~~~
 
-Không đưa HTML lấy từ clipboard thẳng vào innerHTML. Dùng textContent nếu chỉ cần hiển thị text; nếu cần rich HTML, sanitize bằng thư viện chuyên dụng và áp dụng allowlist phần tử/attribute.
+Never assign HTML read from the clipboard directly to `innerHTML`. Use `textContent` when only displaying text; if rich HTML is required, sanitize it with a dedicated library and apply an allowlist of elements/attributes.
 
-### 5.3 Kiểm tra hỗ trợ format
+### 5.3 Checking format support
 
-Các định dạng phổ biến được browser hỗ trợ gồm text/plain, text/html và image/png. Một số format khác như SVG hoặc custom format có hỗ trợ khác nhau.
+Commonly supported formats include `text/plain`, `text/html`, and `image/png`. Other formats like SVG or custom formats have varying support.
 
-Có thể kiểm tra trước:
+You can check beforehand:
 
 ~~~js
 if (typeof ClipboardItem !== 'undefined' &&
     ClipboardItem.supports?.('image/png')) {
-  console.log('Browser hỗ trợ image/png trong ClipboardItem.');
+  console.log('Browser supports image/png in ClipboardItem.');
 }
 ~~~
 
-Một số hệ điều hành/browser chỉ cho ghi một ClipboardItem trong một lần write(). Không giả định mọi nền tảng đều giữ nhiều item hoặc custom format giống nhau.
+Some OSes/browsers only allow writing one `ClipboardItem` per `write()` call. Do not assume all platforms preserve multiple items or custom formats identically.
 
-### 5.4 Ghi ảnh PNG
+### 5.4 Writing a PNG image
 
-Nếu đã có Blob ảnh PNG:
+If you already have a PNG image `Blob`:
 
 ~~~js
 async function copyPng(blob) {
   if (!ClipboardItem.supports('image/png')) {
-    throw new Error('Browser không hỗ trợ ghi image/png.');
+    throw new Error('Browser does not support writing image/png.');
   }
 
   const item = new ClipboardItem({
@@ -366,32 +366,32 @@ async function copyPng(blob) {
 }
 ~~~
 
-Blob phải có MIME type đúng. Không đọc file hoặc URL không tin cậy rồi ghi vào clipboard mà không kiểm tra nguồn, kích thước và nội dung.
+The `Blob` must have the correct MIME type. Do not read untrusted files or URLs and write them to the clipboard without validating origin, size, and content.
 
-### 5.5 Custom format
+### 5.5 Custom formats
 
-ClipboardItem hỗ trợ custom web format trong một số browser, thường dùng tên MIME có tiền tố web. Đây là tính năng nâng cao, hỗ trợ chưa đồng đều và có thể không được ứng dụng desktop khác hiểu.
+`ClipboardItem` supports custom web formats in some browsers, typically using MIME names prefixed with `web `. This is an advanced feature with uneven support and may not be understood by other desktop applications.
 
-Luôn cung cấp representation tiêu chuẩn như text/plain hoặc text/html làm fallback. Không dùng custom format làm định dạng duy nhất nếu người dùng cần copy sang ứng dụng khác.
+Always provide a standard representation like `text/plain` or `text/html` as a fallback. Do not use a custom format as the sole format if users need to copy into other apps.
 
-## 6. Clipboard Event API: copy, cut và paste
+## 6. Clipboard Event API: copy, cut, and paste
 
-### 6.1 Đọc dữ liệu trong paste event
+### 6.1 Reading data in the paste event
 
-ClipboardEvent.clipboardData là DataTransfer có sẵn trong handler:
+`ClipboardEvent.clipboardData` is a `DataTransfer` available inside the handler:
 
 ~~~js
 document.querySelector('#editor').addEventListener('paste', event => {
   const text = event.clipboardData.getData('text/plain');
-  console.log('Người dùng đang paste:', text);
+  console.log('User is pasting:', text);
 });
 ~~~
 
-Sự kiện được phát sinh khi người dùng thực hiện thao tác paste. Không giữ reference clipboardData để dùng sau handler; dữ liệu và quyền truy cập gắn với event context.
+The event fires when the user performs a paste action. Do not retain a reference to `clipboardData` for use outside the handler; data and access rights are tied to the event context.
 
-Synthetic event do JavaScript tự tạo không cung cấp quyền đọc system clipboard thật.
+Synthetic events constructed by JavaScript do not grant access to read the real system clipboard.
 
-### 6.2 Tùy biến nội dung copy
+### 6.2 Customizing copied content
 
 ~~~js
 document.querySelector('#editor').addEventListener('copy', event => {
@@ -407,11 +407,11 @@ document.querySelector('#editor').addEventListener('copy', event => {
 });
 ~~~
 
-Khi gọi preventDefault(), handler hủy hành vi copy mặc định và dữ liệu do handler đặt sẽ được dùng. Nếu không hủy event, browser tiếp tục copy selection mặc định.
+When `preventDefault()` is called, the handler cancels the default copy behavior and the data set by the handler is used. If the event is not canceled, the browser proceeds with copying the default selection.
 
-Không âm thầm thay link hoặc text người dùng đang copy bằng nội dung khác. Nếu ứng dụng bổ sung nguồn trích dẫn hoặc metadata, hãy thông báo điều đó rõ ràng.
+Never silently replace links or text the user is copying with different content. If an application appends a citation or metadata, disclose that clearly.
 
-### 6.3 Tùy biến paste vào textarea
+### 6.3 Customizing paste into a textarea
 
 ~~~js
 const editor = document.querySelector('#editor');
@@ -430,78 +430,78 @@ editor.addEventListener('paste', event => {
 });
 ~~~
 
-Ví dụ này chỉ chèn plain text vào textarea. setRangeText() giữ dữ liệu ở dạng text, tránh parse nội dung clipboard như HTML.
+This example inserts only plain text into the textarea. `setRangeText()` keeps data as text, avoiding parsing clipboard content as HTML.
 
-Nếu không cần tùy biến, hãy để browser xử lý paste mặc định vào input/textarea. Không chặn event chỉ để đọc dữ liệu nếu ứng dụng không có mục tiêu rõ ràng.
+If customization is unnecessary, let the browser handle default paste into `input`/`textarea`. Do not intercept the event merely to read data without a clear purpose.
 
 ### 6.4 Cut event
 
-cut event cho phép tùy biến dữ liệu được ghi vào clipboard. Nếu handler gọi preventDefault(), browser sẽ không tự xóa selection khỏi document; ứng dụng phải tự cập nhật nội dung nếu muốn giữ semantics của thao tác cut.
+The `cut` event allows customizing the data written to the clipboard. If the handler calls `preventDefault()`, the browser will not automatically delete the selection from the document; the application must update the content itself to preserve cut semantics.
 
-Đây là khác biệt quan trọng giữa copy và cut: cut vừa cập nhật clipboard vừa thay đổi tài liệu đang chỉnh sửa.
+This is a key difference between `copy` and `cut`: `cut` both updates the clipboard and modifies the edited document.
 
 ### 6.5 clipboardchange
 
-Một số browser hỗ trợ event clipboardchange trên navigator.clipboard để thông báo clipboard đã thay đổi. Event này có thể chịu điều kiện activation/permission và không được hỗ trợ đồng đều.
+Some browsers support the `clipboardchange` event on `navigator.clipboard` to notify when the clipboard changes. This event may be subject to activation/permission conditions and is not uniformly supported.
 
-Không dùng clipboardchange để theo dõi clipboard người dùng liên tục hoặc đồng bộ dữ liệu ra server khi chưa có yêu cầu rõ ràng. Đây là vùng dữ liệu nhạy cảm và cần sự chủ động của người dùng.
+Do not use `clipboardchange` to continuously monitor the user's clipboard or sync data to a server without an explicit request. This is a sensitive area requiring user agency.
 
-## 7. Bảo vệ ứng dụng khi paste dữ liệu
+## 7. Protecting the application when pasting data
 
-### 7.1 Clipboard là input không tin cậy
+### 7.1 The clipboard is untrusted input
 
-Dữ liệu clipboard có thể đến từ website khác, ứng dụng desktop, tài liệu tải về hoặc một chương trình độc hại. Không giả định dữ liệu đã được browser làm sạch hoàn toàn.
+Clipboard data can come from other websites, desktop apps, downloaded documents, or malicious software. Never assume data has been completely sanitized by the browser.
 
-Clipboard có thể chứa:
+The clipboard may contain:
 
-- HTML với link hoặc attribute nguy hiểm.
-- Text ẩn hoặc comment chứa dữ liệu không mong muốn.
-- URL có scheme không an toàn.
-- Lệnh shell hoặc đoạn script người dùng có thể vô tình chạy.
-- Hình ảnh hoặc file có kích thước lớn.
-- Nội dung chứa token hoặc dữ liệu cá nhân.
+- HTML with dangerous links or attributes.
+- Hidden text or comments containing unwanted data.
+- URLs with unsafe schemes.
+- Shell commands or script snippets the user might accidentally execute.
+- Large images or files.
+- Content containing tokens or personal data.
 
-### 7.2 Không gán clipboard text vào innerHTML
+### 7.2 Do not assign clipboard text to innerHTML
 
-Sai:
+Wrong:
 
 ~~~js
 const text = await navigator.clipboard.readText();
 container.innerHTML = text;
 ~~~
 
-Đúng nếu chỉ hiển thị văn bản:
+Right if displaying plain text only:
 
 ~~~js
 const text = await navigator.clipboard.readText();
 container.textContent = text;
 ~~~
 
-textContent tạo text node và không diễn giải nội dung như HTML. Nếu ứng dụng cần rich text, dùng sanitizer đáng tin cậy như DOMPurify, giới hạn element/attribute được phép rồi mới tạo DOM.
+`textContent` creates a text node and does not interpret content as HTML. If the application needs rich text, use a reputable sanitizer such as DOMPurify, restrict allowed elements/attributes, and only then construct DOM nodes.
 
-### 7.3 Sanitize HTML paste theo allowlist
+### 7.3 Sanitize pasted HTML with an allowlist
 
-Một trình soạn thảo rich text có thể cho phép một tập nhỏ:
+A rich text editor might allow a small set:
 
-- p, br, strong, em.
-- ul, ol, li.
-- a với href đã validate.
-- Các heading được hỗ trợ.
-- Một số bảng và cấu trúc cần thiết.
+- `p`, `br`, `strong`, `em`.
+- `ul`, `ol`, `li`.
+- `a` with validated `href`.
+- Supported headings.
+- Necessary tables and structures.
 
-Loại bỏ script, event handler attributes, javascript: URL, iframe, object, embed và style không được kiểm soát. Kiểm tra URL sau khi parse và chỉ cho phép scheme phù hợp như https: hoặc mailto: theo nghiệp vụ.
+Strip `script`, event handler attributes, `javascript:` URLs, `iframe`, `object`, `embed`, and uncontrolled `style` attributes. Validate URLs after parsing and allow only appropriate schemes such as `https:` or `mailto:` per business rules.
 
-Sanitizer cần được cập nhật và cấu hình đúng. Regex tự viết không phải HTML sanitizer an toàn.
+Sanitizers must be kept up to date and configured properly. Hand-rolled regexes are not safe HTML sanitizers.
 
-### 7.4 HTML clipboard có thể được browser sanitize
+### 7.4 Clipboard HTML may be sanitized by the browser
 
-Browser có thể sanitize HTML khi đọc clipboard, ví dụ loại bỏ script hoặc nội dung nguy hiểm. Tuy nhiên, mức sanitize khác nhau giữa browser. Không dựa vào việc browser đã sanitize để bỏ qua xử lý đầu vào ở ứng dụng.
+Browsers may sanitize HTML when reading from the clipboard, such as stripping scripts or dangerous markup. However, the level of sanitization differs across browsers. Do not rely on browser sanitization to skip input handling in the application.
 
-Một số API có tùy chọn yêu cầu đọc representation unsanitized ở browser hỗ trợ. Không dùng tùy chọn đó trừ khi có lý do kỹ thuật rõ ràng; nếu dùng, dữ liệu cần được xử lý như input nguy hiểm.
+Some APIs offer an option to request unsanitized representations in supporting browsers. Do not use that option without a clear technical justification; if used, treat the data as dangerous input.
 
-### 7.5 Kiểm tra URL và dữ liệu có cấu trúc
+### 7.5 Validating URLs and structured data
 
-Khi paste URL:
+When pasting a URL:
 
 ~~~js
 function isAllowedLink(value) {
@@ -514,59 +514,59 @@ function isAllowedLink(value) {
 }
 ~~~
 
-Không chỉ kiểm tra chuỗi bắt đầu bằng https vì URL có thể chứa ký tự điều khiển, username/password hoặc cách viết đánh lừa. Parse bằng URL rồi kiểm tra protocol và hostname theo yêu cầu ứng dụng.
+Do not merely check whether the string starts with `https`, because URLs can include control characters, `username:password`, or deceptive formatting. Parse with `URL` and verify `protocol` and `hostname` per application requirements.
 
-Khi paste CSV/JSON, kiểm tra kích thước, cấu trúc và kiểu dữ liệu trước khi lưu hoặc thực thi thao tác nghiệp vụ.
+When pasting CSV/JSON, validate size, structure, and data types before saving or executing business actions.
 
-## 8. Các rủi ro clipboard thường gặp
+## 8. Common clipboard risks
 
 ### 8.1 Clipboard poisoning
 
-Clipboard poisoning xảy ra khi website hoặc script thay nội dung mà người dùng nghĩ họ đã copy. Ví dụ, người dùng chọn địa chỉ ví hoặc lệnh an toàn nhưng trang thay bằng địa chỉ khác.
+Clipboard poisoning occurs when a website or script alters the content the user thinks they copied. For example, a user selects a wallet address or safe command, but the page replaces it with a different address.
 
-Biện pháp:
+Mitigations:
 
-- Không thay nội dung copy âm thầm.
-- Chỉ bổ sung metadata khi có thông báo.
-- Với thông tin thanh toán, hiển thị lại giá trị cuối cùng trước khi xác nhận.
-- Không coi clipboard là kênh xác thực địa chỉ hoặc lệnh.
+- Never silently alter copied content.
+- Append metadata only with clear notification.
+- For payment details, redisplay the final value before confirmation.
+- Never treat the clipboard as an authentication channel for addresses or commands.
 
 ### 8.2 Pastejacking
 
-Pastejacking là kỹ thuật khiến người dùng copy nội dung nhìn thấy nhưng clipboard thực tế chứa lệnh khác, có thể gồm ký tự xuống dòng hoặc phần bổ sung bị ẩn. Khi người dùng paste vào terminal, shell hoặc công cụ quản trị, lệnh có thể được thực thi ngoài ý muốn.
+Pastejacking is a technique that tricks users into copying visible text while the actual clipboard contains a different command, possibly including newlines or hidden additions. When the user pastes into a terminal, shell, or admin tool, unintended commands can execute.
 
-Ứng dụng nên tránh thay đổi clipboard theo cách khó nhận biết. Người dùng cũng cần kiểm tra nội dung lệnh sau khi paste trước khi thực thi.
+Applications must avoid altering the clipboard in subtle or deceptive ways. Users should also inspect pasted commands before executing them.
 
 ### 8.3 Clipboard data exfiltration
 
-Nếu trang đọc clipboard tự động rồi gửi lên server, nó có thể làm rò rỉ mật khẩu, token, mã OTP hoặc dữ liệu khách hàng.
+If a page automatically reads the clipboard and sends it to a server, it can leak passwords, tokens, OTP codes, or customer data.
 
-Thiết kế an toàn:
+Safe design:
 
-- Chỉ đọc khi người dùng nhấn nút hoặc chọn Paste.
-- Hiển thị mục đích đọc dữ liệu.
-- Không ghi clipboard content vào log hoặc analytics.
-- Không gửi nội dung lên server trừ khi chức năng yêu cầu rõ và người dùng xác nhận.
-- Xóa dữ liệu nhạy cảm khỏi state/UI khi không còn cần.
-- Không giữ clipboard content lâu hơn thời gian xử lý.
+- Read only when the user clicks a button or chooses Paste.
+- Clearly display the purpose of reading the data.
+- Never write clipboard content to logs or analytics.
+- Never send content to a server unless the feature explicitly requires it and the user confirms.
+- Clear sensitive data from state/UI when no longer needed.
+- Do not retain clipboard content longer than the processing time.
 
-### 8.4 Clipboard không phải storage an toàn
+### 8.4 Clipboard is not secure storage
 
-Clipboard là vùng chia sẻ giữa nhiều ứng dụng. Bất kỳ ứng dụng nào có quyền phù hợp trên hệ điều hành có thể thay đổi nội dung. Không lưu secret dài hạn, session token hoặc thông tin xác thực vào clipboard nếu không cần thiết.
+The clipboard is a shared area across multiple applications. Any app with appropriate OS permissions can modify its contents. Do not store long-lived secrets, session tokens, or credentials in the clipboard unnecessarily.
 
-Nếu phải copy secret cho người dùng, thông báo rõ rằng nội dung đã được đưa vào clipboard và có thể vẫn tồn tại sau khi người dùng rời trang.
+If a secret must be copied for the user, clearly notify them that the content was placed on the clipboard and may persist after leaving the page.
 
-### 8.5 Giới hạn kích thước và định dạng
+### 8.5 Size and format limits
 
-Không ghi dữ liệu không giới hạn vào clipboard. Nội dung quá lớn có thể gây treo browser hoặc ứng dụng nhận. Giới hạn kích thước, kiểm tra MIME type và xử lý lỗi khi browser/OS không hỗ trợ định dạng.
+Do not write unbounded data to the clipboard. Excessively large payloads can freeze the browser or the receiving application. Enforce size limits, validate MIME types, and handle errors when the browser/OS does not support a format.
 
-## 9. Permissions Policy, iframe và ranh giới origin
+## 9. Permissions Policy, iframes, and origin boundaries
 
-### 9.1 Iframe cần được delegate
+### 9.1 Iframes need delegation
 
-Một iframe có thể cần đọc hoặc ghi clipboard để cung cấp editor, bảng tính hoặc widget copy/paste. Trong browser hỗ trợ, trang cha có thể giới hạn bằng Permissions-Policy header và allow attribute.
+An iframe may need to read or write the clipboard to provide an editor, spreadsheet, or copy/paste widget. In supporting browsers, the parent page can restrict access via the `Permissions-Policy` header and the `allow` attribute.
 
-Ví dụ:
+Example:
 
 ~~~http
 Permissions-Policy: clipboard-read=(self "https://editor.example"), clipboard-write=(self "https://editor.example")
@@ -580,67 +580,67 @@ Permissions-Policy: clipboard-read=(self "https://editor.example"), clipboard-wr
 </iframe>
 ~~~
 
-Header đặt giới hạn ở cấp document; allow attribute delegate feature cho iframe. Nếu ancestor đã tắt feature, iframe không thể tự bật lại.
+The header sets document-level limits; the `allow` attribute delegates features to the iframe. If an ancestor disabled the feature, the iframe cannot re-enable it.
 
-### 9.2 Cross-origin không có nghĩa được đọc clipboard tự do
+### 9.2 Cross-origin does not mean unrestricted clipboard access
 
-SOP vẫn kiểm soát truy cập DOM giữa các origin. Clipboard permission là một cơ chế riêng: trang được phép dùng Clipboard API vẫn không tự động được đọc DOM của trang khác.
+SOP still governs DOM access across origins. Clipboard permission is a separate mechanism: a page allowed to use the Clipboard API still cannot automatically read another page's DOM.
 
-Một iframe cross-origin có thể nhận clipboard feature nếu browser, Permissions Policy và user permission cho phép. Nó vẫn không được quyền đọc mọi dữ liệu của parent document.
+A cross-origin iframe can receive clipboard capabilities if the browser, Permissions Policy, and user permission allow it. It still has no permission to read arbitrary data from the parent document.
 
-### 9.3 Không nhầm Clipboard API với postMessage
+### 9.3 Do not confuse the Clipboard API with postMessage
 
-postMessage trao đổi dữ liệu giữa browsing context. Clipboard API đọc/ghi system clipboard. Nếu parent và child chỉ cần trao đổi dữ liệu ứng dụng, ưu tiên postMessage với targetOrigin cụ thể và kiểm tra event.origin thay vì dùng clipboard làm kênh trung gian.
+`postMessage` exchanges data between browsing contexts. The Clipboard API reads/writes the system clipboard. If parent and child only need to exchange application data, prefer `postMessage` with a specific `targetOrigin` and validate `event.origin` rather than using the clipboard as an intermediary channel.
 
-## 10. Xử lý lỗi và thiết kế UX
+## 10. Error handling and UX design
 
-### 10.1 Các lỗi thường gặp
+### 10.1 Common errors
 
-| Lỗi | Ý nghĩa có thể | Cách xử lý |
+| Error | Possible meaning | How to handle |
 |---|---|---|
-| NotAllowedError | Browser không cho phép đọc/ghi tại thời điểm gọi | Kiểm tra user activation, permission, focus và iframe policy |
-| NotFoundError | Không có representation được yêu cầu | Kiểm tra item.types trước khi getType |
-| navigator.clipboard undefined | Không phải secure context hoặc API không được hỗ trợ | Dùng HTTPS/localhost và feature detection |
-| ClipboardItem undefined | Browser không hỗ trợ rich clipboard API | Dùng readText/writeText hoặc fallback thủ công |
-| readText trả chuỗi rỗng | Clipboard trống hoặc không có text representation | Hiển thị trạng thái không có văn bản |
-| write() thất bại với nhiều item | Nền tảng chỉ hỗ trợ một ClipboardItem | Gộp các representation vào một item |
-| Permission query reject | Browser không hỗ trợ descriptor đó | Không coi query là điều kiện bắt buộc; gọi API trong user gesture |
-| Iframe bị từ chối | Permissions Policy chưa delegate hoặc ancestor đã chặn | Kiểm tra header và allow attribute |
+| `NotAllowedError` | Browser disallowed read/write at call time | Check user activation, permission, focus, and iframe policy |
+| `NotFoundError` | Requested representation is missing | Check `item.types` before calling `getType` |
+| `navigator.clipboard` undefined | Not a secure context or API unsupported | Use HTTPS/`localhost` and feature detection |
+| `ClipboardItem` undefined | Browser lacks rich clipboard API support | Use `readText`/`writeText` or manual fallback |
+| `readText` returns empty string | Clipboard is empty or lacks a text representation | Display "no text available" status |
+| `write()` fails with multiple items | Platform supports only one `ClipboardItem` | Combine representations into a single item |
+| Permission query rejects | Browser does not support that descriptor | Do not require `query` as a prerequisite; call API inside a user gesture |
+| Iframe denied | Permissions Policy not delegated or ancestor blocked | Check header and `allow` attribute |
 
-### 10.2 Thông báo rõ ràng
+### 10.2 Clear messages
 
-Thông báo nên nói hành động nào thất bại và người dùng có thể làm gì tiếp theo:
+Messages should state which action failed and what the user can do next:
 
-- “Không thể đọc clipboard. Hãy dùng Ctrl+V hoặc Cmd+V trong ô nhập.”
-- “Browser đã từ chối quyền truy cập clipboard.”
-- “Định dạng ảnh này chưa được browser hỗ trợ.”
-- “Đã sao chép văn bản.”
+- "Unable to read clipboard. Please use Ctrl+V or Cmd+V in the input field."
+- "The browser denied clipboard access permission."
+- "This image format is not yet supported by the browser."
+- "Text copied."
 
-Tránh thông báo mơ hồ như “Lỗi hệ thống” khi có thể hiển thị nguyên nhân phù hợp.
+Avoid vague messages like "System error" when an accurate cause can be shown.
 
-### 10.3 Không xin quyền quá sớm
+### 10.3 Do not request permission too early
 
-Không hỏi quyền clipboard ngay khi người dùng mở trang nếu chức năng chỉ cần copy sau một thao tác. Hãy gọi API khi người dùng nhấn nút tương ứng. Quyền được yêu cầu đúng thời điểm giúp người dùng hiểu lý do browser hiển thị prompt.
+Do not request clipboard permission as soon as the user opens the page if the feature only needs copying after an action. Call the API when the user clicks the corresponding button. Requesting permission at the right moment helps users understand why the browser displays a prompt.
 
-## 11. Thực hành: xây dựng Clipboard API lab với Node.js
+## 11. Hands-on: building a Clipboard API lab with Node.js
 
-Lab tạo một trang local có nút copy, paste, ghi HTML/text đa định dạng và đọc danh sách MIME type. Dùng localhost để đáp ứng secure-context requirement trong môi trường phát triển. Clipboard thật của hệ điều hành sẽ bị thay đổi khi bấm Copy; hãy chỉ dùng dữ liệu demo.
+This lab builds a local page with buttons to copy, paste, write multi-format HTML/text, and read the list of MIME types. Use `localhost` to satisfy the secure-context requirement during development. Your real OS clipboard will be modified when clicking Copy; use demo data only.
 
-### 11.1 Tạo cấu trúc
+### 11.1 Create structure
 
 ~~~text
 clipboard-lab/
   server.mjs
 ~~~
 
-### 11.2 Tạo file server.mjs
+### 11.2 Create server.mjs
 
 ~~~js
 import { createServer } from 'node:http';
 
 const html = [
   '<!doctype html>',
-  '<html lang="vi">',
+  '<html lang="en">',
   '<head>',
   '<meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1">',
@@ -654,19 +654,19 @@ const html = [
   '</head>',
   '<body>',
   '<h1>Clipboard API lab</h1>',
-  '<p>Lab chỉ dùng dữ liệu demo. Bấm từng nút để kiểm tra quyền và hành vi browser.</p>',
-  '<label for="source">Văn bản nguồn</label>',
-  '<textarea id="source">Mã demo CLIPBOARD-2026-001</textarea>',
+  '<p>This lab uses demo data only. Click each button to test permissions and browser behavior.</p>',
+  '<label for="source">Source text</label>',
+  '<textarea id="source">Demo code CLIPBOARD-2026-001</textarea>',
   '<div>',
-  '<button id="write-text" type="button">Ghi text vào clipboard</button>',
-  '<button id="read-text" type="button">Đọc text từ clipboard</button>',
-  '<button id="write-rich" type="button">Ghi HTML + text</button>',
-  '<button id="read-types" type="button">Đọc MIME types</button>',
+  '<button id="write-text" type="button">Write text to clipboard</button>',
+  '<button id="read-text" type="button">Read text from clipboard</button>',
+  '<button id="write-rich" type="button">Write HTML + text</button>',
+  '<button id="read-types" type="button">Read MIME types</button>',
   '</div>',
-  '<label for="destination">Kết quả text</label>',
-  '<textarea id="destination" placeholder="Dữ liệu đọc được sẽ hiện ở đây"></textarea>',
-  '<p id="status" role="status" aria-live="polite">Sẵn sàng.</p>',
-  '<pre id="details">Chưa có thao tác.</pre>',
+  '<label for="destination">Text result</label>',
+  '<textarea id="destination" placeholder="Read data will appear here"></textarea>',
+  '<p id="status" role="status" aria-live="polite">Ready.</p>',
+  '<pre id="details">No operations yet.</pre>',
   '<script>',
   'const source = document.querySelector("#source");',
   'const destination = document.querySelector("#destination");',
@@ -681,10 +681,10 @@ const html = [
   'document.querySelector("#write-text").addEventListener("click", async () => {',
   '  try {',
   '    await navigator.clipboard.writeText(source.value);',
-  '    status.textContent = "Đã ghi text vào clipboard.";',
-  '    details.textContent = "writeText() hoàn tất.";',
+  '    status.textContent = "Text written to clipboard.";',
+  '    details.textContent = "writeText() completed.";',
   '  } catch (error) {',
-  '    showError("Ghi clipboard thất bại", error);',
+  '    showError("Clipboard write failed", error);',
   '  }',
   '});',
   '',
@@ -692,10 +692,10 @@ const html = [
   '  try {',
   '    const text = await navigator.clipboard.readText();',
   '    destination.value = text;',
-  '    status.textContent = text ? "Đã đọc text." : "Clipboard không có text.";',
-  '    details.textContent = "readText() trả về " + text.length + " ký tự.";',
+  '    status.textContent = text ? "Text read." : "Clipboard contains no text.";',
+  '    details.textContent = "readText() returned " + text.length + " characters.";',
   '  } catch (error) {',
-  '    showError("Đọc clipboard thất bại", error);',
+  '    showError("Clipboard read failed", error);',
   '  }',
   '});',
   '',
@@ -712,10 +712,10 @@ const html = [
   '      "text/html": new Blob([htmlValue], { type: "text/html" })',
   '    });',
   '    await navigator.clipboard.write([item]);',
-  '    status.textContent = "Đã ghi HTML và text representations.";',
-  '    details.textContent = "Một ClipboardItem có text/plain và text/html.";',
+  '    status.textContent = "Wrote HTML and text representations.";',
+  '    details.textContent = "One ClipboardItem with text/plain and text/html.";',
   '  } catch (error) {',
-  '    showError("Ghi rich clipboard thất bại", error);',
+  '    showError("Rich clipboard write failed", error);',
   '  }',
   '});',
   '',
@@ -730,15 +730,15 @@ const html = [
   '        result.push("Plain text length: " + (await blob.text()).length);',
   '      }',
   '    }',
-  '    details.textContent = result.join("\\n") || "Clipboard không có item.";',
-  '    status.textContent = "Đã đọc metadata clipboard.";',
+  '    details.textContent = result.join("\\n") || "Clipboard has no items.";',
+  '    status.textContent = "Read clipboard metadata.";',
   '  } catch (error) {',
-  '    showError("Không thể đọc clipboard items", error);',
+  '    showError("Unable to read clipboard items", error);',
   '  }',
   '});',
   '',
   'if (!window.isSecureContext || !navigator.clipboard) {',
-  '  status.textContent = "Async Clipboard API không khả dụng trong context này.";',
+  '  status.textContent = "Async Clipboard API is unavailable in this context.";',
   '}',
   '</script>',
   '</body>',
@@ -762,90 +762,90 @@ createServer((req, res) => {
 });
 ~~~
 
-### 11.3 Chạy lab
+### 11.3 Run the lab
 
 ~~~bash
 node server.mjs
 ~~~
 
-Mở http://localhost:3000. Kiểm tra:
+Open `http://localhost:3000`. Verify:
 
-1. Bấm “Ghi text vào clipboard”; browser có thể yêu cầu quyền hoặc yêu cầu thao tác người dùng.
-2. Chuyển sang ứng dụng khác và paste để xác minh nội dung.
-3. Copy nội dung khác từ bên ngoài, quay lại trang và bấm “Đọc text từ clipboard”.
-4. Bấm “Ghi HTML + text”, paste vào trình soạn thảo hỗ trợ rich text để xem định dạng.
-5. Bấm “Đọc MIME types” để quan sát các representation browser trả về.
-6. Từ chối permission hoặc bỏ user activation trong một lần thử riêng để quan sát NotAllowedError.
-7. Thử browser khác để so sánh prompt và permission behavior.
+1. Click "Write text to clipboard"; the browser may ask for permission or require a user gesture.
+2. Switch to another app and paste to verify the content.
+3. Copy different content externally, return to the page, and click "Read text from clipboard".
+4. Click "Write HTML + text", paste into a rich-text editor to view formatting.
+5. Click "Read MIME types" to observe the representations returned by the browser.
+6. Deny permission or omit user activation in a separate test to observe `NotAllowedError`.
+7. Test in other browsers to compare prompt and permission behavior.
 
-Không dùng dữ liệu mật khẩu hoặc token thật trong lab. Sau khi thử, dừng server và có thể copy một nội dung vô hại khác để thay clipboard demo.
+Do not use real passwords or tokens in the lab. After testing, stop the server and optionally copy harmless text to overwrite the demo clipboard content.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** Clipboard Event API và Async Clipboard API khác nhau thế nào?
+**Question 1.** How do the Clipboard Event API and the Async Clipboard API differ?
 
-**Đáp án:** Clipboard Event API xử lý các thao tác copy/cut/paste do người dùng khởi tạo; Async Clipboard API cho phép JavaScript đọc/ghi trực tiếp qua Promise và chịu các kiểm soát quyền chặt hơn.
+**Answer:** The Clipboard Event API handles user-initiated copy/cut/paste operations; the Async Clipboard API allows JavaScript to read/write directly via Promises and is subject to stricter permission controls.
 
-**Câu 2.** Vì sao Async Clipboard API cần secure context?
+**Question 2.** Why does the Async Clipboard API require a secure context?
 
-**Đáp án:** Clipboard là tài nguyên hệ điều hành có thể chứa dữ liệu nhạy cảm. Browser chỉ cung cấp API này trong secure context để giảm nguy cơ bị truy cập hoặc can thiệp qua kết nối không an toàn.
+**Answer:** The clipboard is an OS resource that can contain sensitive data. Browsers expose this API only in a secure context to reduce the risk of unauthorized access or tampering over insecure connections.
 
-**Câu 3.** writeText() trả về gì?
+**Question 3.** What does `writeText()` return?
 
-**Đáp án:** Một Promise được resolve khi nội dung đã được ghi vào system clipboard; Promise có thể reject nếu browser không cho phép.
+**Answer:** A Promise that resolves when the content has been written to the system clipboard; the Promise may reject if the browser disallows it.
 
-**Câu 4.** readText() có thể trả chuỗi rỗng trong trường hợp nào?
+**Question 4.** When can `readText()` return an empty string?
 
-**Đáp án:** Clipboard trống hoặc không có representation text mà browser có thể trả về.
+**Answer:** When the clipboard is empty or has no text representation that the browser can return.
 
-**Câu 5.** Vì sao không thể dựa vào Permissions API query clipboard-read trên mọi browser?
+**Question 5.** Why can't you rely on querying `clipboard-read` via the Permissions API in every browser?
 
-**Đáp án:** Browser triển khai permission khác nhau. Chromium hỗ trợ các permission clipboard-read/clipboard-write theo mô hình riêng; Firefox và Safari thường dùng user activation và prompt paste thay vì các descriptor đó.
+**Answer:** Browsers implement clipboard permissions differently. Chromium supports `clipboard-read`/`clipboard-write` permissions under its own model; Firefox and Safari generally use user activation and a paste prompt rather than those descriptors.
 
-**Câu 6.** ClipboardItem dùng để làm gì?
+**Question 6.** What is `ClipboardItem` used for?
 
-**Đáp án:** Nó chứa nhiều representation MIME của cùng một nội dung, ví dụ text/plain và text/html, để ứng dụng nhận chọn định dạng phù hợp.
+**Answer:** It holds multiple MIME representations of the same content, such as `text/plain` and `text/html`, allowing the receiving application to pick the appropriate format.
 
-**Câu 7.** Vì sao dữ liệu text/html từ clipboard phải được sanitize?
+**Question 7.** Why must `text/html` data from the clipboard be sanitized?
 
-**Đáp án:** Clipboard có thể chứa markup không tin cậy, event handler, URL nguy hiểm hoặc nội dung ẩn. Đưa thẳng vào innerHTML có thể tạo DOM XSS.
+**Answer:** The clipboard may contain untrusted markup, event handlers, dangerous URLs, or hidden content. Assigning it directly to `innerHTML` can introduce DOM XSS.
 
-**Câu 8.** Khi paste handler gọi preventDefault(), điều gì xảy ra?
+**Question 8.** When a `paste` handler calls `preventDefault()`, what happens?
 
-**Đáp án:** Browser hủy hành vi paste mặc định. Nếu ứng dụng vẫn muốn chèn nội dung, handler phải tự xử lý dữ liệu và cập nhật editor.
+**Answer:** The browser cancels the default paste behavior. If the application still wants to insert content, the handler must process the data and update the editor itself.
 
-**Câu 9.** Iframe cần gì để dùng clipboard trong browser hỗ trợ Permissions Policy?
+**Question 9.** What does an iframe need to use the clipboard in browsers supporting Permissions Policy?
 
-**Đáp án:** Parent policy phải cho phép clipboard-read/clipboard-write và iframe cần được delegate bằng allow attribute. Secure context, activation và permission vẫn áp dụng.
+**Answer:** The parent policy must allow `clipboard-read`/`clipboard-write` and the iframe must be delegated via the `allow` attribute. Secure context, activation, and permission still apply.
 
-**Câu 10.** Vì sao không nên đọc clipboard ngay khi trang tải?
+**Question 10.** Why shouldn't you read the clipboard as soon as the page loads?
 
-**Đáp án:** Clipboard có thể chứa password, token, OTP và dữ liệu cá nhân. Chỉ đọc khi người dùng chủ động yêu cầu, giải thích mục đích và tránh gửi dữ liệu ra server ngoài nhu cầu.
+**Answer:** The clipboard may contain passwords, tokens, OTPs, and personal data. Read only when the user explicitly requests it, explain the purpose, and avoid sending data to a server unnecessarily.
 
-## 13. Checklist bảo mật Clipboard API
+## 13. Clipboard API security checklist
 
-Trước khi triển khai clipboard feature, hãy kiểm tra:
+Before shipping a clipboard feature, verify:
 
-1. **Purpose:** chức năng copy/paste có mục đích rõ và người dùng hiểu được không?
-2. **Secure context:** document chạy trên HTTPS hoặc môi trường localhost được browser tin cậy.
-3. **User gesture:** gọi API trực tiếp từ thao tác người dùng khi browser yêu cầu.
-4. **Permission:** xử lý prompt, denied state và khác biệt browser; không giả định permission query luôn có.
-5. **Focus:** bảo đảm document đang focus khi thực hiện thao tác cần focus.
-6. **Least access:** chỉ đọc clipboard khi người dùng yêu cầu; không poll hoặc đọc lúc page load.
-7. **Data handling:** không log hoặc gửi clipboard content tới server ngoài nhu cầu đã công bố.
-8. **Paste safety:** coi text/html, URL, CSV, JSON và file metadata là input không tin cậy.
-9. **DOM safety:** dùng textContent cho text; sanitize HTML bằng thư viện chuyên dụng trước khi tạo DOM.
-10. **Copy integrity:** không âm thầm thay nội dung mà người dùng nghĩ họ đang copy.
-11. **Iframe:** cấu hình Permissions Policy/allow đúng origin nếu cần delegate.
-12. **Compatibility:** feature-detect ClipboardItem, image formats và permission descriptors.
-13. **Error handling:** xử lý NotAllowedError, NotFoundError và API không tồn tại.
-14. **Size limits:** giới hạn dung lượng, MIME type và số lượng representation.
-15. **Secrets:** cảnh báo khi copy secret; không xem clipboard là nơi lưu trữ an toàn.
-16. **Regression:** kiểm thử Chromium, Firefox, Safari và các môi trường hệ điều hành mục tiêu.
+1. **Purpose:** Does the copy/paste feature have a clear purpose understandable to users?
+2. **Secure context:** Does the document run on HTTPS or a browser-trusted `localhost` environment?
+3. **User gesture:** Are APIs called directly from user interactions when required by the browser?
+4. **Permission:** Are `prompt`, `denied` states, and browser differences handled without assuming permission queries always exist?
+5. **Focus:** Ensure the document has focus when performing operations that require focus.
+6. **Least access:** Read the clipboard only when the user requests it; never poll or read on page load.
+7. **Data handling:** Never log or send clipboard content to a server beyond the disclosed need.
+8. **Paste safety:** Treat `text/html`, URLs, CSV, JSON, and file metadata as untrusted input.
+9. **DOM safety:** Use `textContent` for text; sanitize HTML with a dedicated library before creating DOM nodes.
+10. **Copy integrity:** Never silently alter the content users believe they are copying.
+11. **Iframe:** Configure `Permissions-Policy`/`allow` for the exact origin if delegation is needed.
+12. **Compatibility:** Feature-detect `ClipboardItem`, image formats, and permission descriptors.
+13. **Error handling:** Handle `NotAllowedError`, `NotFoundError`, and missing APIs.
+14. **Size limits:** Restrict payload size, MIME types, and representation count.
+15. **Secrets:** Warn when copying secrets; do not treat the clipboard as secure storage.
+16. **Regression:** Test across Chromium, Firefox, Safari, and target OS environments.
 
-**Ghi nhớ:** Clipboard là cầu nối giữa website, browser, hệ điều hành và ứng dụng khác. Dùng Async Clipboard API cho thao tác trực tiếp, Clipboard Event API cho copy/cut/paste do người dùng thực hiện, và luôn coi dữ liệu paste là input không tin cậy. Secure context, user activation, permission và Permissions Policy là những lớp kiểm soát cần được kiểm tra cùng nhau.
+**Key takeaway:** The clipboard bridges websites, browsers, operating systems, and other apps. Use the Async Clipboard API for direct operations, the Clipboard Event API for user-driven copy/cut/paste, and always treat pasted data as untrusted input. Secure context, user activation, permission, and Permissions Policy are control layers that must be verified together.
 
-## Tài liệu tham khảo
+## References
 
 - [W3C — Clipboard API and events (Working Draft, 24 June 2026)](https://www.w3.org/TR/clipboard-apis/)
 - [MDN — Clipboard API](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API)
@@ -856,4 +856,3 @@ Trước khi triển khai clipboard feature, hãy kiểm tra:
 - [MDN — ClipboardItem](https://developer.mozilla.org/en-US/docs/Web/API/ClipboardItem)
 - [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy)
 - [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
-

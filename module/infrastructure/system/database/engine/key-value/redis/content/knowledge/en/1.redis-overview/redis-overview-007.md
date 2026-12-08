@@ -1,68 +1,68 @@
-# Thuật ngữ: instance, keyspace, client, shard và replica trong Redis
+# Terminology: Instance, Keyspace, Client, Shard, and Replica in Redis
 
-Khi mới học Redis, những câu như “client kết nối vào instance”, “key nằm trong keyspace”, “Cluster chia dữ liệu thành các shard” hay “replica đồng bộ với primary” dễ bị hiểu lẫn. Năm thuật ngữ này mô tả **năm khía cạnh khác nhau** của cùng một hệ thống: nơi Redis chạy, tập dữ liệu nó quản lý, bên sử dụng dữ liệu, cách phân chia dữ liệu và cách tạo bản sao.
+When starting with Redis, phrases like "clients connect to an instance", "keys reside in the keyspace", "Cluster splits data into shards", or "replicas sync with the primary" are easy to confuse. These five terms describe **five distinct aspects** of the same system: where Redis runs, the dataset it manages, who uses the data, how data is partitioned, and how copies are maintained.
 
-Bài học thuộc phần **Tổng quan Redis**, đặt nền tảng cho việc học thiết kế khóa, cache, TTL, lưu bền, replication, clustering, Java client và chẩn đoán hiệu năng. Các mô tả về Cluster dưới đây chủ yếu dùng mô hình **Redis OSS Cluster**.
+This lesson belongs to the **Redis Overview** section, establishing the groundwork for studying key design, caching, TTL, persistence, replication, clustering, Java clients, and performance diagnostics. The Cluster descriptions below primarily follow the **Redis OSS Cluster** model.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-- Giải thích chính xác `instance`, `keyspace`, `client`, `shard`, `replica` và chỉ ra chúng liên hệ với nhau thế nào.
-- Phân biệt **instance với máy chủ vật lý**, **keyspace với kiểu dữ liệu**, **shard với replica**, **client với kết nối**.
-- Mô tả đường đi của một yêu cầu đọc/ghi trong Redis standalone, replication và Redis Cluster.
-- Hiểu quy tắc phân phối 16.384 hash slot trong Redis Cluster và vì sao một lệnh nhiều khóa có thể bị giới hạn.
-- Sử dụng các lệnh `INFO`, `CLIENT LIST`, `DBSIZE`, `ROLE` và `CLUSTER` để kiểm tra những khái niệm này khi thực hành.
+- Accurately explain `instance`, `keyspace`, `client`, `shard`, and `replica`, and show how they relate to one another.
+- Distinguish **instance vs. physical host**, **keyspace vs. data type**, **shard vs. replica**, and **client vs. connection**.
+- Describe the path of a read/write request in standalone Redis, replication, and Redis Cluster.
+- Understand the 16,384 hash-slot distribution rule in Redis Cluster and why a multi-key command may be restricted.
+- Use `INFO`, `CLIENT LIST`, `DBSIZE`, `ROLE`, and `CLUSTER` commands to inspect these concepts in practice.
 
-## 2. Bức tranh tổng thể
+## 2. The Big Picture
 
-| Thuật ngữ | Câu hỏi mà nó trả lời | Diễn giải ngắn |
+| Term | Question It Answers | Brief Explanation |
 | --- | --- | --- |
-| **Instance** | Redis đang chạy **ở đâu, dưới cấu hình nào**? | Một tiến trình Redis server đang chạy, quản lý bộ nhớ, các kết nối và tập dữ liệu của chính nó. |
-| **Keyspace** | Có những **khóa nào** trong phạm vi dữ liệu đang xét? | Tập các khóa và giá trị trong một Redis database logic; khi nói ở cấp instance, cần lưu ý instance có thể chứa nhiều database logic. |
-| **Client** | **Ai** đang gửi lệnh đến Redis? | Ứng dụng, thư viện hoặc công cụ sử dụng giao thức Redis; thường thông qua một hay nhiều kết nối mạng. |
-| **Shard** | Dữ liệu được **chia ra đâu** để mở rộng dung lượng và tải ghi? | Một phần của tập khóa được phân cho một primary trong cơ chế sharding. |
-| **Replica** | Dữ liệu có **bản sao** ở đâu? | Một Redis instance nhận dữ liệu sao chép từ primary, thường theo cơ chế bất đồng bộ. |
+| **Instance** | **Where and under what configuration** is Redis running? | A running Redis server process managing its own memory, connections, and dataset. |
+| **Keyspace** | Which **keys** exist within the scope of the data being examined? | The collection of keys and values in a logical Redis database; at the instance level, note an instance can contain multiple logical databases. |
+| **Client** | **Who** is sending commands to Redis? | An application, library, or tool speaking the Redis protocol; usually over one or more network connections. |
+| **Shard** | **Where is data partitioned** to scale capacity and write load? | A subset of keys assigned to a single primary under a sharding mechanism. |
+| **Replica** | **Where are copies** of the data kept? | A Redis instance receiving replicated data from a primary, typically asynchronously. |
 
-Một hình dung ngắn:
+A quick mental model:
 
-- **Instance** là một nơi thực thi Redis.
-- **Keyspace** là các khóa được lưu và có thể truy cập theo database trong nơi thực thi đó.
-- **Client** là bên gửi lệnh đọc/ghi.
-- **Shard** là một phần dữ liệu của hệ thống khi các khóa được chia giữa nhiều primary.
-- **Replica** là instance giữ bản sao dữ liệu của một primary.
+- **Instance** is a place where Redis executes.
+- **Keyspace** is the keys stored and accessible per database inside that execution environment.
+- **Client** is the party sending read/write commands.
+- **Shard** is one slice of the system's data when keys are divided across multiple primaries.
+- **Replica** is an instance holding a copy of a primary's data.
 
-Không phải ứng dụng Redis nào cũng có shard hoặc replica. Một triển khai standalone có thể chỉ có **một instance**, một ứng dụng client, và các khóa ở database mặc định.
+Not every Redis deployment has shards or replicas. A standalone deployment can have just **one instance**, one client application, and keys in the default database.
 
-## 3. Instance — một Redis server đang chạy
+## 3. Instance — A Running Redis Server
 
-**Redis instance** thường chỉ **một tiến trình Redis server** được khởi động với cấu hình và trạng thái riêng. Nó có bộ nhớ, danh sách client connection, các khóa đang lưu, chế độ lưu bền và vai trò replication riêng.
+A **Redis instance** typically refers to **a single Redis server process** launched with its own configuration and state. It has its own memory, client connection list, stored keys, persistence mode, and replication role.
 
-Ví dụ:
+Example:
 
 ```text
-Ứng dụng Java
+Java Application
      |
      | TCP / RESP
      v
 redis-server (instance A)
-  - địa chỉ truy cập: redis-a.example:6379
-  - cấu hình và tài nguyên bộ nhớ
-  - database logic (ví dụ db0)
-  - dữ liệu: session:abc, user:42, stats:visits...
+  - access address: redis-a.example:6379
+  - configuration and memory resources
+  - logical database (e.g., db0)
+  - data: session:abc, user:42, stats:visits...
 ```
 
-Địa chỉ và cổng trên chỉ mang tính minh họa. Cùng một máy ảo hoặc máy vật lý **có thể chạy nhiều Redis instance** với cổng/cấu hình khác nhau; một instance cũng có thể chạy trong container. Vì thế:
+The address and port above are illustrative. A single virtual or physical machine **can run multiple Redis instances** on different ports/configurations; an instance can also run inside a container. Therefore:
 
-- **Instance không đồng nghĩa với host vật lý** hoặc toàn bộ máy chủ hệ điều hành.
-- **Instance không đồng nghĩa với Cluster**: Cluster gồm nhiều Redis instance có phối hợp với nhau.
-- Trong tài liệu Redis Cluster, từ **node** thường được dùng cho một instance tham gia Cluster. Một node có thể giữ vai trò primary hoặc replica.
+- **An instance is not synonymous with a physical host** or the entire operating system host.
+- **An instance is not synonymous with a Cluster**: a Cluster consists of multiple coordinating Redis instances.
+- In Redis Cluster documentation, the word **node** is commonly used for an instance participating in the Cluster. A node can hold either a primary or replica role.
 
-Các tham số như `maxmemory`, chính sách eviction, persistence và số lượng kết nối ảnh hưởng đến hành vi của instance. Chẳng hạn, khi instance hết bộ nhớ theo chính sách đã cấu hình, cả các khóa thuộc những tính năng khác nhau cùng chạy trên instance đó có thể bị tác động.
+Parameters such as `maxmemory`, eviction policy, persistence, and connection count govern an instance's behavior. For example, when an instance runs out of memory under its configured policy, keys belonging to different features sharing that instance can all be affected.
 
-### 3.1. Khảo sát một instance
+### 3.1. Inspecting an Instance
 
-Các ví dụ giả định có một Redis standalone phục vụ ở cổng `6379` trên máy thực hành:
+These examples assume a standalone Redis serving on port `6379` on the practice machine:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 PING
@@ -71,18 +71,18 @@ redis-cli -h 127.0.0.1 -p 6379 INFO memory
 redis-cli -h 127.0.0.1 -p 6379 INFO replication
 ```
 
-- `PING` kiểm tra khả năng giao tiếp; thường trả `PONG` nếu kết nối và quyền truy cập hợp lệ.
-- `INFO server` cung cấp thông tin của Redis server, như phiên bản và đặc điểm tiến trình.
-- `INFO memory` cung cấp các chỉ số bộ nhớ.
-- `INFO replication` cho biết vai trò replication và các thông tin liên quan.
+- `PING` checks connectivity; normally returns `PONG` if connection and permissions are valid.
+- `INFO server` provides Redis server details such as version and process characteristics.
+- `INFO memory` provides memory metrics.
+- `INFO replication` reports the replication role and related information.
 
-`INFO` mô tả **instance mà lệnh được gửi tới**. Nếu bạn kiểm tra một node khác trong Cluster, chỉ số và số khóa có thể khác.
+`INFO` describes **the instance to which the command was sent**. If you inspect another node in a Cluster, metrics and key counts can differ.
 
-## 4. Keyspace — không gian các khóa
+## 4. Keyspace — The Space of Keys
 
-Redis lưu dữ liệu theo cặp **key → value**. Giá trị có thể mang kiểu String, Hash, List, Set, Sorted Set, Stream... **Keyspace** là tập hợp các khóa có thể được quản lý/tra cứu trong phạm vi một Redis database logic. Keyspace không phải một kiểu dữ liệu bổ sung như Hash hoặc Stream.
+Redis stores data in **key → value** pairs. Values can have types such as String, Hash, List, Set, Sorted Set, Stream, etc. **Keyspace** is the collection of keys manageable/queryable within the scope of a logical Redis database. Keyspace is not an additional data type like Hash or Stream.
 
-Ví dụ trong database `0`:
+Example in database `0`:
 
 ```text
 Keyspace (database 0)
@@ -93,20 +93,20 @@ Keyspace (database 0)
 └── stream:orders         -> Stream
 ```
 
-Mỗi tên khóa xác định **một giá trị có kiểu** trong database của nó. Dấu hai chấm `:` trong tên khóa là **quy ước của ứng dụng**, không tạo thư mục hoặc namespace được Redis cô lập riêng. Khóa `user:42` và `user:42:cart` là hai khóa độc lập.
+Each key name identifies **one typed value** inside its database. Colons `:` in key names are an **application convention**, creating neither directories nor isolated namespaces inside Redis. Keys `user:42` and `user:42:cart` are two independent keys.
 
-### 4.1. Database logic và phạm vi keyspace
+### 4.1. Logical Databases and Keyspace Scope
 
-Trong Redis standalone, cấu hình có thể cho phép nhiều database logic, thường được đánh số `0`, `1`, `2`... Redis mặc định có 16 database logic trong cấu hình phổ biến, nhưng số lượng này có thể thay đổi.
+In standalone Redis, configuration can enable multiple logical databases, usually numbered `0`, `1`, `2`, etc. Redis defaults to 16 logical databases in common configurations, though that count can be changed.
 
-- Kết nối mới trong trường hợp thông thường bắt đầu ở database `0`.
-- Lệnh `SELECT 1` chuyển **database của kết nối hiện tại** sang database `1`, nếu database này tồn tại.
-- Cùng một chuỗi tên khóa có thể tồn tại ở database `0` và `1` với hai giá trị khác nhau.
-- Các database logic vẫn chia sẻ tài nguyên/cấu hình của **cùng instance**; đây không phải biện pháp phân lập tenant hoặc ranh giới bảo mật độc lập.
+- New connections normally start in database `0`.
+- The command `SELECT 1` switches **the current connection's database** to database `1`, if that database exists.
+- The exact same key name string can exist in database `0` and database `1` with two different values.
+- Logical databases still share resources and configuration of **the same instance**; they are not a tenant isolation mechanism or an independent security boundary.
 
-**Redis OSS Cluster chỉ hỗ trợ database `0` và không cho chuyển sang database khác bằng `SELECT`.** Vì vậy, trong Cluster, ứng dụng thường phân biệt nhóm khóa bằng quy ước tên như `app:users:42`.
+**Redis OSS Cluster only supports database `0` and does not allow switching to other databases via `SELECT`.** Consequently, in Cluster setups, applications typically separate key groups via naming conventions like `app:users:42`.
 
-### 4.2. Xem keyspace mà không cần liệt kê mọi khóa
+### 4.2. Inspecting the Keyspace Without Listing Every Key
 
 ```bash
 redis-cli -p 6379 SET session:abc "user:42" EX 600
@@ -118,34 +118,34 @@ redis-cli -p 6379 DBSIZE
 redis-cli -p 6379 --scan --pattern 'user:*'
 ```
 
-Ý nghĩa:
+Explanation:
 
-- `TYPE user:42` trả `hash` vì giá trị của khóa đó có kiểu Hash.
-- `INFO keyspace` thường có các dòng `db0:keys=...,expires=...,avg_ttl=...` cho những database đang có khóa. Đây là thống kê ở **instance được hỏi**, không phải tự động tổng hợp mọi node.
-- `DBSIZE` trả số khóa trong **database đang chọn của kết nối đến instance đó**.
-- `redis-cli --scan --pattern 'user:*'` duyệt khóa từng đợt bằng cơ chế `SCAN`. Khi dữ liệu thay đổi trong lúc duyệt, không được xem kết quả là một ảnh chụp nhất quán; một khóa cũng có thể xuất hiện nhiều lần.
+- `TYPE user:42` returns `hash` because that key's value has type Hash.
+- `INFO keyspace` typically includes lines like `db0:keys=...,expires=...,avg_ttl=...` for databases currently holding keys. These are statistics on **the queried instance**, not an automatic sum across all nodes.
+- `DBSIZE` returns the number of keys in **the selected database of the connection to that instance**.
+- `redis-cli --scan --pattern 'user:*'` iterates keys in batches using `SCAN`. When data changes during iteration, the result must not be treated as a consistent snapshot; a key may also appear multiple times.
 
-Trong Redis Cluster, một lệnh `SCAN` gửi vào một node chỉ duyệt các khóa hiện nằm trên **node đó**. Khi cần thống kê hoặc rà soát toàn Cluster, phải xét các primary/shard liên quan.
+In Redis Cluster, a `SCAN` command sent to one node only scans keys currently residing on **that node**. To gather statistics or scan across the whole Cluster, all relevant primaries/shards must be checked.
 
-> **TTL và keyspace:** `SET ... EX 600` đặt thời gian sống cho khóa. Khóa có thể biến mất vì hết hạn hoặc bị xóa. Do đó, số lượng khóa và tập khóa trong keyspace thay đổi theo thời gian; “đã ghi một lần” không có nghĩa khóa tồn tại mãi.
+> **TTL and keyspace:** `SET ... EX 600` sets a key's lifetime. Keys can disappear due to expiration or deletion. Therefore, the key count and set of keys in the keyspace change over time; "written once" does not mean a key lasts forever.
 
-### 4.3. Tránh nhầm “keyspace” với “keyspace notification”
+### 4.3. Avoid Confusing "Keyspace" with "Keyspace Notifications"
 
-Redis có tính năng **keyspace notifications** để phát thông báo Pub/Sub về một số sự kiện như thay đổi hoặc hết hạn khóa khi được cấu hình. Đây là **tính năng quan sát sự kiện**, khác với bản thân keyspace là tập khóa. Thông báo Pub/Sub không phải nhật ký sự kiện lưu bền để đọc lại khi client mất kết nối.
+Redis has a **keyspace notifications** feature to broadcast Pub/Sub notifications for certain events like key modifications or expirations when configured. This is an **event-observation feature**, distinct from keyspace itself as the collection of keys. Pub/Sub notifications are not a durable event log for replay when a client disconnects.
 
-## 5. Client — bên gửi lệnh và các kết nối của nó
+## 5. Client — The Command Sender and Its Connections
 
-**Redis client** có thể là:
+A **Redis client** can be:
 
-- Công cụ dòng lệnh `redis-cli`.
-- Ứng dụng Java dùng một thư viện Redis client (ví dụ Lettuce hoặc Jedis).
-- Một dịch vụ Node.js, Python, Go... kết nối tới Redis.
+- The `redis-cli` command-line tool.
+- A Java application using a Redis client library (e.g., Lettuce or Jedis).
+- A Node.js, Python, Go, etc. service connecting to Redis.
 
-Client gửi lệnh bằng Redis protocol (RESP) qua kết nối được cấu hình; Redis server thực thi lệnh và trả kết quả.
+Clients send commands via the Redis protocol (RESP) over configured connections; the Redis server executes the commands and returns results.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng / client
+    participant App as Application / client
     participant Redis as Redis instance
     App->>Redis: SET session:abc "user:42" EX 600
     Redis-->>App: OK
@@ -153,66 +153,66 @@ sequenceDiagram
     Redis-->>App: "user:42"
 ```
 
-Cần phân biệt **ứng dụng client** và **client connection**:
+Distinguish between **client application** and **client connection**:
 
-- Một ứng dụng có thể mở **nhiều kết nối** (pool, kết nối dành cho Pub/Sub, kết nối blocking hoặc nhiều node).
-- Mỗi kết nối có trạng thái riêng như database đang chọn ở standalone, chế độ giao thức hoặc các trạng thái kết nối khác.
-- Trong Redis Cluster, một thư viện client hiểu Cluster có thể giữ kết nối tới **nhiều node**, định tuyến lệnh theo hash slot và xử lý phản hồi chuyển hướng.
+- One application can open **multiple connections** (pools, dedicated Pub/Sub connections, blocking connections, or connections to multiple nodes).
+- Each connection maintains its own state, such as the active database in standalone mode, protocol mode, or other connection states.
+- In Redis Cluster, a Cluster-aware client library may maintain connections to **multiple nodes**, route commands by hash slot, and handle redirect responses.
 
-Để quan sát các kết nối tới một instance:
+To inspect connections to an instance:
 
 ```bash
 redis-cli -p 6379 CLIENT LIST
 redis-cli -p 6379 INFO clients
 ```
 
-`CLIENT LIST` hiển thị các kết nối mà Redis instance đang biết (địa chỉ, thời gian kết nối, trạng thái...). `INFO clients` là thống kê tổng hợp về client. Trên môi trường có ACL, các lệnh kiểm tra cần được cấp quyền tương ứng.
+`CLIENT LIST` displays connections known to the Redis instance (address, connection age, state, etc.). `INFO clients` gives aggregate client statistics. In environments with ACLs, inspection commands require corresponding permissions.
 
-### 5.1. Vì sao khái niệm client quan trọng?
+### 5.1. Why Does the Client Concept Matter?
 
-Giả sử ứng dụng A vừa ghi `SET product:9:stock 12` lên primary, rồi ngay sau đó đọc từ replica. Nếu replica chưa nhận thay đổi, client có thể nhìn thấy giá trị cũ. Đây là **vấn đề chọn nơi đọc và tính nhất quán**, không phải lỗi kiểu dữ liệu hay khác keyspace.
+Suppose application A just wrote `SET product:9:stock 12` to the primary, and immediately reads from a replica. If the replica has not yet received the change, the client may see a stale value. This is a **read-routing and consistency issue**, not a data-type error or a different keyspace.
 
-Tương tự, một client dùng `SELECT 1` ở standalone nhưng một kết nối khác trong pool vẫn ở database `0` sẽ nhìn thấy tập khóa khác. Cấu hình database phải được quản lý nhất quán theo cách thư viện client hoạt động.
+Similarly, if one client runs `SELECT 1` in standalone mode while another connection in the pool remains on database `0`, they will see different sets of keys. Database selection must be managed consistently according to how the client library operates.
 
-## 6. Shard — phần dữ liệu được phân chia để mở rộng theo chiều ngang
+## 6. Shard — Data Partitioned for Horizontal Scaling
 
-**Sharding** là chia tập khóa của một hệ thống thành các **phân vùng** được lưu bởi nhiều primary. Mỗi phần như vậy là một **shard**. Sharding chủ yếu phục vụ mở rộng dung lượng và phân phối tải; nó khác với replication là sao chép cùng dữ liệu.
+**Sharding** divides a system's keyset into **partitions** stored across multiple primaries. Each such slice is a **shard**. Sharding primarily serves capacity scaling and write/load distribution; it differs from replication, which duplicates the same data.
 
-Ví dụ minh họa:
+Illustration:
 
 ```text
-Tập khóa của ứng dụng
+Application keyset
    |
-   +-- shard A (primary A): một phần các khóa
+   +-- shard A (primary A): a subset of keys
    |
-   +-- shard B (primary B): một phần khác các khóa
+   +-- shard B (primary B): another subset of keys
    |
-   +-- shard C (primary C): phần khóa còn lại
+   +-- shard C (primary C): remaining keys
 ```
 
-### 6.1. Hash slot trong Redis OSS Cluster
+### 6.1. Hash Slots in Redis OSS Cluster
 
-Redis OSS Cluster tổ chức không gian phân chia thành **16.384 hash slot**, đánh số `0` đến `16383`. Mỗi khóa được ánh xạ vào một hash slot bằng hàm băm của khóa; về nguyên tắc:
+Redis OSS Cluster organizes its partitioning space into **16,384 hash slots**, numbered `0` through `16383`. Each key maps to a hash slot via a hash of the key; in principle:
 
 ```text
 hash_slot = CRC16(key) mod 16384
 ```
 
-Trong thực tế, quy tắc **hash tag** có thể khiến chỉ một phần tên khóa được đưa vào hàm băm. Các hash slot được phân cho các **primary** trong Cluster. Shard của một primary là phần dữ liệu gắn với các slot mà primary đó đang phụ trách.
+In practice, **hash tag** rules can cause only a portion of the key name to enter the hash function. Hash slots are assigned to **primaries** in the Cluster. A primary's shard is the portion of data tied to the slots that primary owns.
 
-Ví dụ phân bổ minh họa:
+Illustrative assignment example:
 
-| Primary | Hash slot do primary phụ trách |
+| Primary | Hash Slots Owned by Primary |
 | --- | --- |
 | A | `0–5460` |
 | B | `5461–10922` |
 | C | `10923–16383` |
 
-Đây chỉ là một cách phân chia. Quá trình resharding có thể di chuyển slot và các khóa tương ứng từ primary này sang primary khác. **Slot là đơn vị phân vùng logic**, không phải một Redis process riêng biệt.
+This is just one possible split. Resharding can migrate slots and their corresponding keys from one primary to another. **A slot is a logical partitioning unit**, not a separate Redis process.
 
-### 6.2. Hash tag giúp giữ các khóa liên quan trong cùng slot
+### 6.2. Hash Tags Keep Related Keys in the Same Slot
 
-Khi tên khóa chứa cặp dấu ngoặc nhọn hợp lệ có nội dung không rỗng, Redis Cluster dùng phần bên trong cặp ngoặc nhọn làm **hash tag** để tính slot. Ví dụ:
+When a key name contains a valid pair of curly braces with non-empty content, Redis Cluster uses the substring inside the braces as a **hash tag** to compute the slot. For example:
 
 ```text
 cart:{user42}:items
@@ -220,9 +220,9 @@ cart:{user42}:total
 profile:{user42}
 ```
 
-Cả ba khóa cùng hash tag `user42` nên sẽ ánh xạ tới **cùng một hash slot**, dù tiền tố/hậu tố khác nhau. Điều này hữu ích khi thao tác cần nhiều khóa cùng slot.
+All three keys share the hash tag `user42`, so they map to **the same hash slot** despite having different prefixes/suffixes. This is useful when operations require multiple keys in the same slot.
 
-Kiểm tra:
+Verification:
 
 ```bash
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'cart:{user42}:items'
@@ -230,96 +230,96 @@ redis-cli -c -p 7000 CLUSTER KEYSLOT 'cart:{user42}:total'
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'profile:{user42}'
 ```
 
-Nếu gửi tới Redis Cluster hợp lệ, ba lệnh trên sẽ trả cùng một số slot. Cổng `7000` chỉ là cổng minh họa cho node Cluster thực hành.
+When sent to a valid Redis Cluster, all three commands return the same slot number. Port `7000` is merely an example port for a practice Cluster node.
 
-**Điểm cần nhớ:** lệnh nhiều khóa trong Redis Cluster thường yêu cầu các khóa nằm trong cùng hash slot, nếu không sẽ gặp lỗi như `CROSSSLOT`. Hai khóa “ở cùng primary” nhưng khác slot cũng chưa chắc đủ điều kiện cho một lệnh nhiều khóa. Hash tag giải quyết nhu cầu đặt nhóm khóa cụ thể vào cùng slot, nhưng sử dụng một tag cho quá nhiều khóa có thể gây phân bố tải không đều.
+**Point to remember:** multi-key commands in Redis Cluster generally require keys to reside in the same hash slot; otherwise they fail with an error like `CROSSSLOT`. Even two keys "on the same primary" but in different slots may not qualify for a multi-key command. Hash tags solve the need to co-locate specific key groups in one slot, though reusing one tag for too many keys can cause uneven load distribution.
 
-### 6.3. Client định tuyến tới đúng shard ra sao?
+### 6.3. How Does a Client Route to the Right Shard?
 
-Một Cluster-aware client thường tìm hash slot của khóa, tra bảng slot → primary, rồi gửi yêu cầu đến node phù hợp. Trong khi Cluster thay đổi cấu hình hoặc di chuyển slot, node có thể trả chuyển hướng `MOVED` hoặc `ASK`. Client cần xử lý các phản hồi này; tùy trường hợp, `ASK` gắn với giai đoạn chuyển slot.
+A Cluster-aware client typically computes a key's hash slot, looks up the slot → primary map, and sends the request to the appropriate node. While Cluster topology changes or slots migrate, a node may reply with a `MOVED` or `ASK` redirect. Clients must handle these responses; depending on the case, `ASK` relates to an ongoing slot migration phase.
 
-`redis-cli -c` là ví dụ một client có khả năng theo chuyển hướng Cluster. Khi ứng dụng dùng thư viện Java, cần bật/khởi tạo chế độ Redis Cluster theo tài liệu của thư viện thay vì xem Cluster như một endpoint standalone cố định.
+`redis-cli -c` is an example of a client capable of following Cluster redirects. When using a Java library, enable/initialize Redis Cluster mode per the library's documentation instead of treating the Cluster as a fixed standalone endpoint.
 
-## 7. Replica — bản sao của dữ liệu trên primary
+## 7. Replica — Copies of Data from a Primary
 
-Một **replica** là Redis instance nhận dữ liệu sao chép từ **primary**. Trong chế độ replication thông thường, primary xử lý ghi; replica tiếp nhận thay đổi từ primary và có thể phục vụ một số truy vấn đọc tùy cấu hình.
+A **replica** is a Redis instance receiving replicated data from a **primary**. In standard replication mode, the primary handles writes; replicas receive changes from the primary and may serve some read queries depending on configuration.
 
 ```mermaid
 flowchart LR
-    W["Client ghi"] --> P["Primary instance"]
+    W["Write client"] --> P["Primary instance"]
     P -->|"Replication"| R1["Replica 1"]
     P -->|"Replication"| R2["Replica 2"]
-    Q["Client đọc"] -->|"Đọc primary hoặc replica<br/>theo yêu cầu nhất quán"| P
+    Q["Read client"] -->|"Read primary or replica<br/>per consistency needs"| P
     Q -.-> R1
 ```
 
-Điểm quan trọng:
+Key points:
 
-1. **Replica chứa bản sao dữ liệu của primary mà nó theo dõi**, không tự tạo một phân vùng dữ liệu mới.
-2. Replication thông thường **bất đồng bộ**: primary có thể trả thành công một lệnh ghi trước khi replica nhận được thay đổi. Vì vậy, đọc từ replica có thể thấy dữ liệu cũ.
-3. Khi primary gặp sự cố, một replica **có thể được thăng cấp** thành primary thông qua cơ chế điều phối phù hợp (ví dụ Sentinel trong triển khai không có Cluster, hoặc Redis Cluster failover). Chỉ có replica tự thân không có nghĩa hệ thống đã cấu hình tự động failover.
-4. Replication **không thay thế persistence hoặc backup**. Dữ liệu bị xóa nhầm hoặc thay đổi sai ở primary cũng có thể được sao chép tới replica. Trong tình huống failover, một số ghi chưa lan truyền tới replica có thể mất.
+1. **A replica holds a copy of the primary it follows**, without creating a new data partition.
+2. Replication is normally **asynchronous**: a primary can return success for a write command before replicas receive the change. Therefore, reading from a replica may observe stale data.
+3. When a primary fails, a replica **can be promoted** to primary via an appropriate orchestration mechanism (such as Sentinel in non-Cluster deployments, or Redis Cluster failover). Simply having a replica does not mean automatic failover is configured.
+4. Replication **does not replace persistence or backups**. Accidental deletions or bad updates on the primary can also replicate to replicas. During failover, some writes not yet propagated to the replica can be lost.
 
-### 7.1. Phân biệt shard và replica
+### 7.1. Distinguishing Shard and Replica
 
-| Khía cạnh | Shard | Replica |
+| Aspect | Shard | Replica |
 | --- | --- | --- |
-| Mục đích chính | **Chia** dữ liệu để tăng khả năng chứa và phân phối tải ghi | **Sao chép** dữ liệu để tăng sẵn sàng và có thể mở rộng đọc |
-| Dữ liệu giữa các node | Các shard giữ **những phần khóa khác nhau** | Replica theo dõi **cùng tập dữ liệu logic** với primary của nó, có thể trễ |
-| Tác động tới tổng số khóa duy nhất | Phân bổ khóa duy nhất giữa các shard | Không làm tăng số khóa logic duy nhất của hệ thống |
-| Khi primary lỗi | Shard không còn primary hoạt động nếu chưa có failover | Replica phù hợp có thể được thăng cấp nếu có cơ chế failover |
-| Cần lưu ý | Slot, định tuyến, phân bổ tải, lệnh nhiều khóa | Độ trễ đồng bộ, mất ghi chưa sao chép, độ nhất quán đọc |
+| Primary purpose | **Partition** data to increase capacity and distribute write load | **Replicate** data to improve availability and potentially scale reads |
+| Data across nodes | Shards hold **different subsets of keys** | Replicas follow the **same logical dataset** as their primary, possibly with lag |
+| Impact on total unique keys | Distributes unique keys across shards | Does not increase the system's count of unique logical keys |
+| When a primary fails | Shard has no active primary until failover occurs | An eligible replica can be promoted if failover is configured |
+| Considerations | Slots, routing, load distribution, multi-key commands | Replication lag, loss of unreplicated writes, read consistency |
 
-Đọc trạng thái replication của **một node** bằng:
+Inspect the replication state of **one node** using:
 
 ```bash
 redis-cli -p 6379 ROLE
 redis-cli -p 6379 INFO replication
 ```
 
-Kết quả sẽ khác nhau tùy node đang làm primary hoặc replica. Ví dụ, `INFO replication` thường có thông tin về role và trạng thái kết nối với upstream/downstream. Không nên suy ra một instance là shard riêng chỉ vì nó có replica.
+Outputs differ depending on whether the node is acting as a primary or replica. For instance, `INFO replication` typically lists role and upstream/downstream connection status. Do not assume an instance is a separate shard merely because it has replicas.
 
-## 8. Ghép năm khái niệm thành một kiến trúc Redis Cluster
+## 8. Combining All Five Concepts into a Redis Cluster Architecture
 
-Sơ đồ sau minh họa một Redis Cluster gồm **ba shard**. Mỗi shard có một primary instance và một replica instance; client phải biết cách kết nối/định tuyến trong Cluster.
+The following diagram illustrates a Redis Cluster consisting of **three shards**. Each shard has one primary instance and one replica instance; the client must know how to connect and route within the Cluster.
 
 ```mermaid
 flowchart TB
-    C["Ứng dụng Java<br/>Redis Cluster-aware client"]
+    C["Java Application<br/>Redis Cluster-aware client"]
     C --> P1
     C --> P2
     C --> P3
-    subgraph A["Shard A · một nhóm hash slot"]
+    subgraph A["Shard A · group of hash slots"]
         P1["Primary A<br/>Redis instance"] -->|"replication"| R1["Replica A<br/>Redis instance"]
     end
-    subgraph B["Shard B · một nhóm hash slot"]
+    subgraph B["Shard B · group of hash slots"]
         P2["Primary B<br/>Redis instance"] -->|"replication"| R2["Replica B<br/>Redis instance"]
     end
-    subgraph D["Shard C · một nhóm hash slot"]
+    subgraph D["Shard C · group of hash slots"]
         P3["Primary C<br/>Redis instance"] -->|"replication"| R3["Replica C<br/>Redis instance"]
     end
 ```
 
-Giải nghĩa sơ đồ:
+Interpreting the diagram:
 
-- **6 instance:** 3 instance đóng vai trò primary và 3 instance làm replica.
-- **3 shard:** 3 phần keyspace logic của toàn Cluster, mỗi phần do một primary phụ trách.
-- **3 replica:** mỗi replica sao chép dữ liệu của primary tương ứng; không phải 3 shard bổ sung.
-- **1 ứng dụng client:** ứng dụng có thể duy trì nhiều kết nối đến các instance.
-- **Keyspace:** các khóa của ứng dụng nằm phân tán giữa 3 primary theo hash slot; tính theo khóa logic, bản sao trên replica không được xem là khóa mới của ứng dụng.
+- **6 instances:** 3 instances acting as primaries and 3 instances acting as replicas.
+- **3 shards:** 3 slices of the Cluster-wide logical keyspace, each managed by one primary.
+- **3 replicas:** each replica copies the data of its corresponding primary; they are not 3 additional shards.
+- **1 client application:** the application can maintain multiple connections across the instances.
+- **Keyspace:** the application's keys are distributed across the 3 primaries by hash slot; counted logically, copies on replicas do not count as new application keys.
 
-Trong Redis Cluster, nên phân biệt hai cách dùng từ “keyspace”:
+In Redis Cluster, distinguish two ways the word "keyspace" is used:
 
-- **Ở mức node/instance**, các lệnh thống kê keyspace cho biết phần khóa của node đang được hỏi.
-- **Ở mức ứng dụng/Cluster**, ta thường nói đến tập hợp các khóa logic của toàn hệ thống, được phân phối qua nhiều primary.
+- **At the node/instance level**, keyspace stats commands report the portion of keys residing on the queried node.
+- **At the application/Cluster level**, we usually refer to the full set of logical keys across the entire system, distributed over multiple primaries.
 
-Nếu client gửi `GET cart:{user42}:items`, kết quả được lấy từ node đang phục vụ slot tương ứng. Nếu primary đó gặp lỗi và việc failover diễn ra thành công, một replica phù hợp có thể đảm nhận vai trò primary; phân công slot và điểm định tuyến của client sau đó có thể thay đổi.
+If a client sends `GET cart:{user42}:items`, the result is fetched from the node serving the corresponding slot. If that primary fails and failover succeeds, an eligible replica can take over the primary role; slot ownership and client routing endpoints may then update.
 
-> Sơ đồ thể hiện **quan hệ logic**. Việc đặt các instance lên máy/zone riêng, số replica, chính sách failover và giới hạn bộ nhớ cần được quyết định theo yêu cầu triển khai thực tế.
+> The diagram depicts **logical relationships**. Placing instances across separate machines/zones, replica counts, failover policies, and memory limits must be decided according to actual deployment requirements.
 
-### 8.1. Kiểm tra Redis Cluster
+### 8.1. Inspecting Redis Cluster
 
-Trên một node của Redis Cluster được cấu hình cho thực hành:
+On a Redis Cluster node configured for practice:
 
 ```bash
 redis-cli -c -p 7000 CLUSTER INFO
@@ -328,89 +328,88 @@ redis-cli -c -p 7000 CLUSTER SLOTS
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'cart:{user42}:items'
 ```
 
-- `CLUSTER INFO` cho biết trạng thái tổng quan mà node biết về Cluster, bao gồm slot và node.
-- `CLUSTER NODES` hiển thị các node, vai trò, thông tin kết nối và các slot được phân bổ.
-- `CLUSTER SLOTS` trả ánh xạ các dải slot tới node phục vụ; tiện cho việc hình dung shard.
-- `CLUSTER KEYSLOT` tính slot cho tên khóa; lệnh này giúp kiểm tra quy ước hash tag.
+- `CLUSTER INFO` reports the overall Cluster state known to that node, including slots and nodes.
+- `CLUSTER NODES` lists nodes, roles, connection info, and assigned slots.
+- `CLUSTER SLOTS` returns the mapping of slot ranges to serving nodes; helpful for visualizing shards.
+- `CLUSTER KEYSLOT` computes the slot for a key name; helpful for verifying hash-tag conventions.
 
-Các lệnh `CLUSTER` dành cho node hoạt động ở chế độ Redis Cluster; không áp dụng trực tiếp cho một Redis standalone không bật Cluster.
+`CLUSTER` commands target nodes running in Redis Cluster mode; they do not apply directly to a standalone Redis instance without Cluster enabled.
 
-## 9. Tình huống thực tế: cửa hàng trực tuyến
+## 9. Practical Scenario: Online Store
 
-Giả sử ứng dụng bán hàng có các khóa:
+Suppose an e-commerce application has these keys:
 
 ```text
-session:tokenA                -> String, TTL 15 phút
-user:42                      -> Hash, hồ sơ người dùng
-cart:{42}:items              -> Hash, sản phẩm trong giỏ
-cart:{42}:discount           -> String, mã hoặc mức giảm
-inventory:product:9          -> String, số lượng tồn
-leaderboard:weekly           -> Sorted Set, điểm tích lũy
-stream:orders                -> Stream, sự kiện đơn hàng
+session:tokenA                -> String, 15-minute TTL
+user:42                      -> Hash, user profile
+cart:{42}:items              -> Hash, items in cart
+cart:{42}:discount           -> String, discount code or amount
+inventory:product:9          -> String, stock count
+leaderboard:weekly           -> Sorted Set, accumulated points
+stream:orders                -> Stream, order events
 ```
 
-Liên hệ từng khái niệm:
+Connecting each concept:
 
-- **Client:** dịch vụ Java dùng thư viện Redis gửi `GET`, `HSET`, `INCR`, `XADD`...
-- **Instance:** một Redis server riêng lẻ quản lý bộ nhớ, kết nối và dữ liệu nó phụ trách.
-- **Keyspace:** các tên khóa như `session:tokenA`, `user:42`... đang tồn tại; khóa có TTL có thể hết hạn.
-- **Shard:** ở Redis Cluster, các khóa này được phân bố theo hash slot tới các primary. Các khóa `cart:{42}:items` và `cart:{42}:discount` được cố ý đặt cùng slot vì cùng tag `42`.
-- **Replica:** bản sao của mỗi primary có thể phục vụ đọc hoặc được thăng cấp khi failover, song có thể chưa nhận cập nhật mới nhất.
+- **Client:** the Java service using a Redis library to send `GET`, `HSET`, `INCR`, `XADD`, etc.
+- **Instance:** an individual Redis server managing memory, connections, and its assigned data.
+- **Keyspace:** active key names such as `session:tokenA`, `user:42`, etc.; keys with TTL can expire.
+- **Shard:** in Redis Cluster, these keys are distributed by hash slot across primaries. Keys `cart:{42}:items` and `cart:{42}:discount` are intentionally placed in the same slot using tag `42`.
+- **Replica:** copies of each primary that can serve reads or be promoted on failover, though they may not yet have the latest updates.
 
-Từ đó có hai câu hỏi thiết kế quan trọng:
+This leads to two key design questions:
 
-**1. “Muốn mở rộng dữ liệu hàng hóa lên nhiều node thì thêm gì?”** Nếu giới hạn hiện tại là dung lượng hoặc tải ghi của một primary, **sharding** giúp phân chia dữ liệu qua nhiều primary. Thêm replica của một primary không làm tăng dung lượng khóa duy nhất mà primary có thể sở hữu.
+**1. "To scale product catalog data across multiple nodes, what do we add?"** If the current bottleneck is capacity or write load on a single primary, **sharding** splits data across multiple primaries. Adding replicas to a single primary does not increase the unique key capacity that primary can hold.
 
-**2. “Muốn tăng khả năng chịu lỗi khi một primary dừng thì thêm gì?”** Thiết kế **replica kết hợp cơ chế failover**. Phải kiểm tra yêu cầu mất dữ liệu chấp nhận được vì replication bất đồng bộ và persistence có ngữ nghĩa riêng.
+**2. "To increase fault tolerance when a primary stops, what do we add?"** Design **replicas combined with a failover mechanism**. You must verify acceptable data-loss limits because asynchronous replication and persistence carry distinct semantics.
 
-Ví dụ, một yêu cầu “đọc ngay sau ghi” với tồn kho hoặc trạng thái thanh toán có thể cần đọc từ primary và thiết kế quy trình nhất quán ở lớp ứng dụng; không thể mặc định replica luôn phản ánh ghi mới nhất.
+For example, a "read-your-own-writes" requirement for inventory or payment status may require reading from the primary and designing consistency flows at the application layer; you cannot assume replicas always reflect the latest write.
 
-## 10. Những nhầm lẫn phổ biến
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Một host vật lý là một instance Redis.” | Một host có thể chạy nhiều instance; trong container cũng vậy. |
-| “Một instance luôn là một shard.” | Instance có thể đứng độc lập, là primary của một shard, hoặc là replica. |
-| “Keyspace là một Hash chứa toàn bộ khóa.” | Keyspace chỉ tập các khóa trong phạm vi database/node được xét; mỗi khóa có kiểu giá trị riêng. |
-| “Dấu `:` tạo namespace bảo mật.” | Đó là quy ước đặt tên; không tự cấp quyền hoặc cách ly dữ liệu. |
-| “`SELECT 1` là cách chia dữ liệu trong Redis Cluster.” | Redis OSS Cluster chỉ dùng database `0`; Cluster phân chia bằng hash slot. |
-| “Một client luôn tương ứng đúng một kết nối.” | Một ứng dụng hoặc client library có thể quản lý nhiều kết nối và nhiều node. |
-| “Replica giữ một nửa dữ liệu để tiết kiệm RAM.” | Replica sao chép phần dữ liệu của primary nó theo dõi, không phải phân vùng khác. |
-| “Có replica nghĩa là mọi ghi đã an toàn và đọc luôn mới nhất.” | Replication thường bất đồng bộ; khả năng lưu bền và độ mới của dữ liệu là những vấn đề riêng. |
-| “`DBSIZE` trên một node Cluster đếm toàn Cluster.” | Nó phản ánh số khóa của database/node đang được hỏi, không phải tổng tự động qua mọi primary. |
-| “Hai khóa cùng primary chắc chắn dùng được mọi lệnh nhiều khóa.” | Trong Redis Cluster, nhiều lệnh nhiều khóa yêu cầu chúng cùng **hash slot**, không chỉ cùng primary. |
+| "One physical host equals one Redis instance." | One host can run multiple instances; the same applies inside containers. |
+| "An instance is always a shard." | An instance can stand alone, be the primary of a shard, or be a replica. |
+| "Keyspace is a Hash containing all keys." | Keyspace is simply the set of keys within the database/node scope; each key has its own value type. |
+| "The `:` character creates a security namespace." | It is a naming convention; it does not grant permissions or isolate data. |
+| "`SELECT 1` is how data is separated in Redis Cluster." | Redis OSS Cluster uses only database `0`; Cluster partitions via hash slots. |
+| "One client always corresponds to exactly one connection." | An application or client library can manage multiple connections and multiple nodes. |
+| "Replicas store half the data to save RAM." | Replicas copy the dataset of the primary they follow, not a different partition. |
+| "Having replicas means all writes are safe and reads are always up to date." | Replication is typically asynchronous; durability and read freshness are separate concerns. |
+| "`DBSIZE` on a Cluster node counts the entire Cluster." | It reflects the key count of the database/node being queried, not an automatic total across all primaries. |
+| "Two keys on the same primary can definitely use any multi-key command." | In Redis Cluster, many multi-key commands require keys to share the same **hash slot**, not merely the same primary. |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Hai Redis instance cùng chạy trên một máy vật lý, lần lượt nghe cổng `6379` và `6380`. Đây là một hay hai instance?
+**Question 1.** Two Redis instances run on the same physical machine, listening on ports `6379` and `6380` respectively. Is this one or two instances?
 
-**Trả lời:** Hai instance. Máy vật lý là tài nguyên lưu trú, không phải đơn vị định nghĩa instance.
+**Answer:** Two instances. The physical machine is a hosting resource, not the unit defining an instance.
 
-**Câu 2.** Redis standalone có `user:42` ở database `0`. Một client chọn database `1` và `GET user:42` trả `nil`. Có chắc dữ liệu ở database `0` đã bị xóa?
+**Question 2.** Standalone Redis has `user:42` in database `0`. A client selects database `1` and `GET user:42` returns `nil`. Does this mean data in database `0` was deleted?
 
-**Trả lời:** Không. Database logic `1` có keyspace riêng. Thay đổi `SELECT` ở một kết nối không làm chuyển toàn bộ các kết nối khác.
+**Answer:** No. Logical database `1` has its own keyspace. Changing `SELECT` on one connection does not switch other connections.
 
-**Câu 3.** Một Cluster có ba primary, mỗi primary có hai replica. Tổng cộng có mấy instance, bao nhiêu shard?
+**Question 3.** A Cluster has three primaries, each with two replicas. How many instances and how many shards are there in total?
 
-**Trả lời:** **9 instance** (3 primary + 6 replica), **3 shard**. Sáu replica là sáu bản sao trong ba shard chứ không tạo thêm sáu phần khóa duy nhất.
+**Answer:** **9 instances** (3 primaries + 6 replicas) and **3 shards**. The six replicas are six copies across the three shards, not six additional unique key partitions.
 
-**Câu 4.** Ghi `SET x 5` thành công ở primary, rồi đọc `GET x` từ replica thấy `4`. Thuật ngữ nào giải thích hiện tượng?
+**Question 4.** `SET x 5` succeeds on the primary, then `GET x` from a replica returns `4`. Which term explains this phenomenon?
 
-**Trả lời:** **Replica lag** do replication bất đồng bộ; cần xét cách client chọn nơi đọc và yêu cầu nhất quán.
+**Answer:** **Replica lag** due to asynchronous replication; consider how clients route reads and consistency requirements.
 
-**Câu 5.** Hai khóa `order:{42}:last` và `cart:{42}:items` nằm cùng slot. Điều này cho biết chắc chắn điều gì?
+**Question 5.** Two keys `order:{42}:last` and `cart:{42}:items` fall into the same slot. What does this guarantee?
 
-**Trả lời:** Chúng được băm bằng cùng hash tag `42` nên cùng **hash slot**. Chúng có thể nằm trên cùng primary quản lý slot đó, kể cả khi slot được chuyển sang primary khác. Cùng slot chỉ đáp ứng một điều kiện về vị trí khóa, chưa đảm bảo mọi thao tác nghiệp vụ đều đúng hoặc nguyên tử.
+**Answer:** They are hashed using the same hash tag `42`, so they share the same **hash slot**. They will reside on whichever primary owns that slot, even if the slot migrates to another primary. Being in the same slot satisfies one key-placement prerequisite, though it does not by itself guarantee every business operation is correct or atomic.
 
-## 12. Ghi nhớ để học các phần Redis tiếp theo
+## 12. Takeaways for Studying Further Redis Topics
 
-Khi đọc kiến trúc hoặc log Redis, hãy hỏi lần lượt:
+When reading Redis architectures or logs, ask in order:
 
-1. **Instance nào** đang xử lý lệnh và nó có vai trò gì?
-2. **Khóa nào** trong keyspace/database đang được thao tác, có kiểu và TTL gì?
-3. **Client nào, qua kết nối nào** đang đọc hay ghi?
-4. Nếu dùng Cluster, khóa thuộc **hash slot và shard nào**?
-5. Nếu có replication, **replica nào** đang theo dõi primary, và độ trễ đồng bộ có ảnh hưởng kết quả đọc/khả năng khôi phục không?
+1. **Which instance** is handling the command and what is its role?
+2. **Which key** in the keyspace/database is being manipulated, with what type and TTL?
+3. **Which client, over which connection** is reading or writing?
+4. If using Cluster, **which hash slot and shard** does the key belong to?
+5. If replication is present, **which replica** follows the primary, and could sync lag affect read results or recovery?
 
-Năm câu hỏi này giúp xác định vấn đề thuộc về thiết kế khóa và kiểu dữ liệu, kết nối client, phân phối tải hay sao chép dữ liệu. Chúng cũng là nền để học các cơ chế cache, giao dịch, replication, clustering, Java client và chẩn đoán hiệu năng Redis ở các bài tiếp theo.
-
+These five questions help pinpoint whether an issue lies in key and data-type design, client connections, load distribution, or data replication. They also serve as the foundation for learning Redis caching, transactions, replication, clustering, Java clients, and performance diagnostics in upcoming lessons.

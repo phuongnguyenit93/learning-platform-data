@@ -1,293 +1,293 @@
-# Thống nhất nguồn xác nhận kết quả mong đợi và người giải thích yêu cầu
+# Aligning on Sources for Expected Results and Requirement Interpreters
 
-Một trường hợp kiểm thử chỉ có thể kết luận đạt hay không đạt khi nhóm biết **kết quả nào được xem là đúng** và **ai có thẩm quyền giải thích ý nghĩa của yêu cầu**. Nếu hai điều này chưa rõ, người kiểm thử có thể viết test case rất chi tiết nhưng vẫn đưa ra kết luận sai: kết quả thực tế khác với điều người viết test nghĩ, trong khi quy tắc nghiệp vụ chưa từng được thống nhất.
+A test case can only be concluded as pass or fail when the team knows **which result is considered correct** and **who has the authority to interpret the meaning of the requirement**. If these two things are unclear, testers may write very detailed test cases yet still draw wrong conclusions: actual results differ from what the test author assumed, while the underlying business rule was never aligned upon.
 
-Vì vậy, trước khi kiểm thử một yêu cầu quan trọng, nhóm cần thống nhất ba việc: tài liệu hoặc dữ liệu nào làm căn cứ, nguồn nào xác nhận kết quả mong đợi cho từng tình huống, và người nào có trách nhiệm giải thích hoặc phê duyệt khi có nhiều cách hiểu. Đây là một phần của chiến lược kiểm thử dựa trên rủi ro và là điều kiện để kết quả kiểm thử có thể truy vết, thảo luận và sử dụng trong quyết định phát hành.
+Therefore, before testing an important requirement, the team needs to agree on three things: which documents or data serve as the basis, which source confirms expected results for each situation, and who is responsible for interpreting or approving when multiple interpretations exist. This is part of a risk-based testing strategy and a prerequisite for test results to be traceable, discussable, and usable in release decisions.
 
-## 1. Vì sao cần thống nhất nguồn xác nhận?
+## 1. Why Align on Confirmation Sources?
 
-Yêu cầu phần mềm thường được diễn đạt bằng ngôn ngữ tự nhiên, quy tắc nghiệp vụ, sơ đồ, hợp đồng API, bảng dữ liệu hoặc tiêu chuẩn chất lượng. Một câu như "hoàn tiền nhanh chóng", "người dùng hợp lệ", "đơn hàng đủ điều kiện" hay "hệ thống phản hồi trong thời gian phù hợp" chưa cho biết chính xác điều kiện, giới hạn và kết quả cần kiểm tra.
+Software requirements are often expressed through natural language, business rules, diagrams, API contracts, data tables, or quality standards. Phrases like "refund quickly," "valid user," "eligible order," or "the system responds in a reasonable time" do not specify the exact conditions, boundaries, and outcomes to verify.
 
-Ngay cả khi yêu cầu có vẻ rõ, các vai trò khác nhau vẫn có thể hiểu khác nhau. Người làm nghiệp vụ có thể nói "trong vòng bảy ngày" theo ngày lịch; người phát triển có thể hiểu là bảy khoảng thời gian 24 giờ; bộ phận tài chính có thể tính từ thời điểm giao hàng được xác nhận. Nếu nhóm không thống nhất cách hiểu trước, mỗi bên sẽ đánh giá kết quả theo một chuẩn riêng.
+Even when a requirement looks clear, different roles can interpret it differently. Business stakeholders may mean "within seven days" in calendar days; developers may interpret it as seven 24-hour periods; finance may count from confirmed delivery time. If the team does not align on interpretation beforehand, each party will judge results by its own standard.
 
-Việc thống nhất nguồn xác nhận giúp:
+Aligning on confirmation sources helps:
 
-- Người viết kiểm thử và người đánh giá kết quả dùng cùng một căn cứ.
-- Phát hiện yêu cầu thiếu, mơ hồ hoặc mâu thuẫn trước khi chúng trở thành lỗi triển khai.
-- Phân biệt lỗi sản phẩm với khác biệt trong cách hiểu yêu cầu.
-- Tạo khả năng truy vết từ mục tiêu chất lượng đến yêu cầu, trường hợp kiểm thử và bằng chứng.
-- Xác định đúng người cần tham gia khi phải giải thích hoặc thay đổi quy tắc.
-- Tránh việc kết quả hiện tại của phần mềm vô tình trở thành chuẩn đúng duy nhất.
+- Test authors and result evaluators use the same reference basis.
+- Detect missing, ambiguous, or contradictory requirements before they become implementation bugs.
+- Distinguish product defects from differences in requirement interpretation.
+- Establish traceability from quality objectives to requirements, test cases, and evidence.
+- Identify the right people to involve when clarifying or changing rules.
+- Prevent the software's current behavior from accidentally becoming the sole standard of correctness.
 
-Thống nhất nguồn không có nghĩa là mọi yêu cầu phải nằm trong một tài liệu duy nhất. Một sản phẩm có thể có nhiều nguồn có thẩm quyền cho các chủ đề khác nhau. Điều cần thống nhất là nguồn nào có giá trị đối với từng yêu cầu, phiên bản nào đang áp dụng và ai có quyền xác nhận khi các nguồn không khớp nhau.
+Aligning on sources does not mean all requirements must reside in a single document. A product may have multiple authoritative sources for different topics. What must be agreed upon is which source governs each requirement, which version applies, and who holds approval authority when sources conflict.
 
-## 2. Phân biệt cơ sở kiểm thử, nguồn xác nhận và người giải thích yêu cầu
+## 2. Distinguishing Test Basis, Test Oracle, and Requirement Interpreter
 
-Ba khái niệm có liên quan nhưng không đồng nghĩa.
+These three concepts are related but not synonymous.
 
-### 2.1. Cơ sở kiểm thử
+### 2.1. Test Basis
 
-**Cơ sở kiểm thử (test basis)** là tập hợp thông tin được dùng để phân tích, thiết kế và thực hiện kiểm thử. Cơ sở có thể bao gồm:
+The **test basis** is the body of information used to analyze, design, and execute tests. The basis may include:
 
-- Yêu cầu sản phẩm, câu chuyện người dùng và tiêu chí chấp nhận.
-- Quy tắc nghiệp vụ, chính sách và quy trình đã được phê duyệt.
-- Thiết kế giao diện, sơ đồ luồng, mô hình dữ liệu và kiến trúc.
-- Đặc tả API, hợp đồng sự kiện và thỏa thuận tích hợp.
-- Mục tiêu chất lượng, SLO, tiêu chuẩn kỹ thuật và yêu cầu bảo mật.
-- Quy định pháp lý, điều khoản hợp đồng và tiêu chuẩn áp dụng.
-- Lỗi đã xảy ra, phản hồi người dùng và dữ liệu vận hành có liên quan.
+- Product requirements, user stories, and acceptance criteria.
+- Approved business rules, policies, and workflows.
+- UI designs, flow diagrams, data models, and architecture specs.
+- API specifications, event contracts, and integration agreements.
+- Quality objectives, SLOs, technical standards, and security requirements.
+- Legal regulations, contract terms, and applicable standards.
+- Past defects, user feedback, and relevant operational data.
 
-Cơ sở kiểm thử giúp xác định **cần kiểm tra điều gì** và phạm vi nào có liên quan. Một tài liệu chỉ là cơ sở phù hợp khi nhóm biết trạng thái phê duyệt, phạm vi áp dụng và phiên bản của nó.
+The test basis helps determine **what needs to be checked** and what scope is relevant. A document is only a valid basis when the team knows its approval status, applicable scope, and version.
 
-### 2.2. Nguồn xác nhận kết quả mong đợi
+### 2.2. Source for Expected Results (Test Oracle)
 
-**Nguồn xác nhận kết quả mong đợi (test oracle)** là nguồn thông tin hoặc phương pháp dùng để quyết định kết quả quan sát được có đúng với kết quả cần có hay không. Oracle có thể là một tài liệu được phê duyệt, một tập dữ liệu chuẩn, một công thức, một hợp đồng giao tiếp, một bất biến của hệ thống hoặc một cách so sánh có cơ sở.
+A **test oracle** is the source of information or method used to decide whether an observed outcome matches the required outcome. An oracle can be an approved document, a golden dataset, a formula, an interface contract, a system invariant, or a grounded comparison method.
 
-Ví dụ:
+Examples:
 
-- Bảng giá và quy tắc làm tròn đã được chủ nghiệp vụ phê duyệt dùng để xác nhận tổng tiền.
-- Hợp đồng API đã công bố dùng để xác nhận cấu trúc phản hồi và mã lỗi.
-- Tập dữ liệu tham chiếu đã được kiểm định dùng để đối chiếu kết quả nhập hoặc chuyển đổi dữ liệu.
-- Quy tắc "một mã giao dịch chỉ được ghi nhận một lần" dùng làm bất biến để kiểm tra tính idempotent.
-- SLO đã thống nhất dùng để đánh giá thời gian phản hồi dưới điều kiện tải được xác định.
+- A pricing table and rounding rules approved by the business owner used to verify totals.
+- A published API contract used to verify response schemas and error codes.
+- A verified reference dataset used to cross-check data import or migration outcomes.
+- The rule "one transaction ID may only be recorded once" used as an invariant to test idempotency.
+- An agreed SLO used to evaluate response times under specified load conditions.
 
-Oracle không nhất thiết phải là một người hoặc một tài liệu đơn lẻ. Với một số bài toán, nhóm phải kết hợp nhiều nguồn hoặc dùng một thuộc tính có thể kiểm chứng thay cho một kết quả đầu ra cố định.
+An oracle does not have to be a single person or document. For some problems, teams must combine multiple sources or use a verifiable property instead of a fixed output value.
 
-### 2.3. Người giải thích và người có quyền quyết định
+### 2.3. Requirement Interpreter and Decision Authority
 
-**Người giải thích yêu cầu** là người có kiến thức phù hợp để làm rõ ý nghĩa, bối cảnh, quy tắc và ngoại lệ. **Người có quyền quyết định** là người hoặc vai trò chịu trách nhiệm phê duyệt cách hiểu cuối cùng khi có lựa chọn hoặc xung đột.
+The **requirement interpreter** is someone with the right domain knowledge to clarify meaning, context, rules, and exceptions. The **decision authority** is the person or role responsible for approving the final interpretation when choices or conflicts arise.
 
-Hai trách nhiệm này có thể thuộc cùng một người, nhưng không phải lúc nào cũng vậy. Chuyên gia nghiệp vụ có thể giải thích quy trình đối soát; chủ sở hữu sản phẩm có thể quyết định hành vi sản phẩm được chấp nhận; bộ phận tuân thủ có thể xác nhận cách áp dụng một yêu cầu kiểm soát. Người kiểm thử cần biết ai tư vấn và ai phê duyệt.
+These two responsibilities may sit with the same person, though not always. A business specialist can explain the reconciliation workflow; a product owner can decide acceptable product behavior; compliance can confirm how a control requirement applies. Testers need to know who advises and who approves.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question Answered | Example |
 |---|---|---|
-| Cơ sở kiểm thử | Dựa vào thông tin nào để thiết kế kiểm thử? | Yêu cầu, quy tắc, hợp đồng API |
-| Nguồn xác nhận (oracle) | Dựa vào đâu để biết kết quả có đúng? | Công thức đã duyệt, dữ liệu chuẩn, bất biến |
-| Người giải thích | Ai hiểu và làm rõ yêu cầu? | Chuyên gia nghiệp vụ, BA, kiến trúc sư |
-| Người quyết định | Ai phê duyệt cách hiểu khi có bất đồng? | Chủ sở hữu nghiệp vụ hoặc sản phẩm, người có thẩm quyền |
+| Test basis | What information guides test design? | Requirements, rules, API contracts |
+| Confirmation source (oracle) | How do we know whether the result is right? | Approved formulas, reference data, invariants |
+| Interpreter | Who understands and clarifies the requirement? | Business specialist, BA, architect |
+| Decision authority | Who approves the interpretation during disagreement? | Business or product owner, authorized stakeholder |
 
-Một người có thể giữ nhiều vai trò. Dù vậy, nhóm vẫn nên ghi rõ vai trò nào đang được thực hiện để tránh nhầm lẫn giữa tư vấn chuyên môn và quyền phê duyệt.
+One person may hold multiple roles. Even so, teams should note which role is being exercised to avoid confusing subject-matter advice with approval authority.
 
-## 3. Các nguồn thường dùng để xác định kết quả mong đợi
+## 3. Common Sources for Determining Expected Results
 
-Nguồn phù hợp phụ thuộc vào loại yêu cầu và rủi ro đang kiểm tra. Bảng dưới đây gợi ý những nguồn phổ biến và vai trò nên được hỏi khi cần làm rõ.
+The appropriate source depends on the type of requirement and risk under test. The table below suggests common sources and which roles to consult for clarification.
 
-| Loại yêu cầu | Nguồn xác nhận thường dùng | Người giải thích hoặc phê duyệt phù hợp |
+| Requirement Type | Common Confirmation Sources | Appropriate Interpreter or Approver |
 |---|---|---|
-| Quy tắc nghiệp vụ và luồng chức năng | Quy trình đã duyệt, chính sách, tiêu chí chấp nhận, ví dụ nghiệp vụ được phê duyệt | Chủ nghiệp vụ, Product Owner, chuyên gia miền nghiệp vụ |
-| Giao tiếp giữa dịch vụ | Đặc tả API, schema, hợp đồng consumer-provider, quy ước sự kiện | Chủ sở hữu API, kiến trúc sư, nhóm cung cấp và sử dụng dịch vụ |
-| Dữ liệu và chuyển đổi | Data dictionary, schema, quy tắc mapping, ràng buộc, tập dữ liệu chuẩn | Chủ sở hữu dữ liệu, chuyên gia dữ liệu, chủ nghiệp vụ |
-| Tính toán và định giá | Công thức, bảng tham số, quy tắc làm tròn, bộ ví dụ đã kiểm định | Chủ nghiệp vụ, tài chính, chuyên gia lĩnh vực |
-| Hiệu năng và độ tin cậy | SLO/SLA, mô hình tải, mục tiêu phục hồi, yêu cầu vận hành | Chủ sản phẩm, kiến trúc sư, SRE hoặc vận hành |
-| Bảo mật và quyền riêng tư | Chính sách bảo mật, mô hình phân quyền, yêu cầu kiểm soát, tiêu chuẩn áp dụng | Chủ sở hữu bảo mật, privacy, compliance hoặc người phụ trách kiểm soát |
-| Trải nghiệm và khả năng tiếp cận | Luồng UX đã duyệt, nguyên tắc thiết kế, tiêu chí tiếp cận, nghiên cứu người dùng | UX, chuyên gia accessibility, chủ sản phẩm và đại diện người dùng |
-| Tương thích và hành vi cũ | Ma trận nền tảng hỗ trợ, cam kết tương thích, phiên bản tham chiếu đã được chấp thuận | Chủ sản phẩm, kiến trúc sư, nhóm vận hành |
+| Business rules and functional flows | Approved processes, policies, acceptance criteria, approved business examples | Business Owner, Product Owner, domain SME |
+| Inter-service communication | API specs, schemas, consumer-provider contracts, event conventions | API owner, architect, provider and consumer service teams |
+| Data and transformations | Data dictionaries, schemas, mapping rules, constraints, golden datasets | Data owner, data specialist, business owner |
+| Calculations and pricing | Formulas, parameter tables, rounding rules, verified example sets | Business owner, finance, domain specialist |
+| Performance and reliability | SLOs/SLAs, load models, recovery targets, operational requirements | Product owner, architect, SRE or operations |
+| Security and privacy | Security policies, permission models, control requirements, applicable standards | Security, privacy, compliance owner, or control lead |
+| Experience and accessibility | Approved UX flows, design principles, accessibility criteria, user research | UX, accessibility specialist, product owner, user representatives |
+| Compatibility and legacy behavior | Supported platform matrix, compatibility commitments, approved reference versions | Product owner, architect, operations team |
 
-Một nguồn có thể hữu ích nhưng chưa đủ thẩm quyền. Chẳng hạn, ảnh chụp màn hình từ môi trường thật cho biết hệ thống đang hiển thị gì, nhưng không chứng minh rằng cách hiển thị đó đúng với chính sách hiện hành. Tương tự, mã nguồn hiện tại cho biết hệ thống đang được triển khai như thế nào, nhưng không tự động xác nhận đó là hành vi được yêu cầu.
+A source can be helpful without being authoritative. For example, a production screenshot shows what the system currently displays, but it does not prove that display complies with current policy. Similarly, existing source code shows how the system is currently implemented, but it does not automatically confirm that is the required behavior.
 
-Khi sử dụng nguồn tham chiếu, cần ghi nhận ít nhất tên nguồn, chủ sở hữu, phiên bản hoặc ngày hiệu lực, phạm vi áp dụng và trạng thái phê duyệt. Nếu có dữ liệu nhạy cảm, chỉ dùng tập dữ liệu được phép cho môi trường và mục đích kiểm thử.
+When using a reference source, record at least the source name, owner, version or effective date, applicable scope, and approval status. If sensitive data is involved, use only datasets permitted for the test environment and purpose.
 
-## 4. Xác định đúng người giải thích yêu cầu
+## 4. Identifying the Right Requirement Interpreter
 
-Không nên mặc định người viết yêu cầu, người phát triển hoặc người kiểm thử luôn là người có đủ thẩm quyền trả lời mọi câu hỏi. Hãy chọn người dựa trên nội dung cần làm rõ.
+Do not assume the requirement author, developer, or tester always has the authority to answer every question. Select the person based on the subject needing clarification.
 
-| Vai trò | Trách nhiệm thường gặp khi làm rõ yêu cầu |
+| Role | Typical Responsibilities When Clarifying Requirements |
 |---|---|
-| Product Owner hoặc chủ sở hữu sản phẩm | Làm rõ mục tiêu sản phẩm, ưu tiên, hành vi được chấp nhận và quyết định sản phẩm khi có nhiều lựa chọn. |
-| Chủ sở hữu nghiệp vụ hoặc chuyên gia miền nghiệp vụ (SME) | Giải thích thuật ngữ, quy trình, quy tắc, ngoại lệ và tác động nghiệp vụ. |
-| Business Analyst (BA) | Thu thập, phân tích, cấu trúc yêu cầu; kết nối các bên và ghi lại quyết định. BA thường hỗ trợ làm rõ nhưng quyền phê duyệt phụ thuộc mô hình quản trị. |
-| Kiến trúc sư hoặc chủ sở hữu dịch vụ/API | Giải thích ranh giới thành phần, hợp đồng, phụ thuộc, trạng thái lỗi và giới hạn kỹ thuật. |
-| Chủ sở hữu dữ liệu | Xác nhận định nghĩa trường, nguồn dữ liệu chuẩn, chất lượng, quyền truy cập và quy tắc chuyển đổi. |
-| Bảo mật, quyền riêng tư và tuân thủ | Giải thích các kiểm soát chuyên môn, nghĩa vụ và bằng chứng cần thiết trong phạm vi được giao. |
-| UX hoặc chuyên gia khả năng tiếp cận | Làm rõ hành vi giao diện, trạng thái tương tác, ngôn ngữ, khả năng tiếp cận và nhu cầu người dùng. |
-| Vận hành hoặc SRE | Làm rõ mục tiêu vận hành, giám sát, phục hồi, ngưỡng cảnh báo và kịch bản sự cố. |
-| Developer | Giải thích thiết kế và hành vi kỹ thuật hiện tại, nêu giới hạn triển khai và đề xuất phương án khả thi. |
-| Tester hoặc QA | Phát hiện điểm chưa rõ, phân tích rủi ro, đề xuất tình huống và kiểm tra tính kiểm chứng được của yêu cầu. |
+| Product Owner or product lead | Clarifies product goals, priorities, acceptable behavior, and product decisions among options. |
+| Business Owner or Subject-Matter Expert (SME) | Explains terminology, workflows, rules, exceptions, and business impacts. |
+| Business Analyst (BA) | Gathers, analyzes, structures requirements; bridges stakeholders and logs decisions. BAs often assist clarification while approval depends on governance model. |
+| Architect or Service/API Owner | Explains component boundaries, contracts, dependencies, failure states, and technical limits. |
+| Data Owner | Confirms field definitions, authoritative data sources, quality, access permissions, and transformation rules. |
+| Security, Privacy, and Compliance | Explains specialized controls, obligations, and required evidence within assigned scope. |
+| UX or Accessibility Specialist | Clarifies UI behavior, interactive states, copy, accessibility, and user needs. |
+| Operations or SRE | Clarifies operational targets, monitoring, recovery, alert thresholds, and incident scenarios. |
+| Developer | Explains technical design and current behavior, notes implementation limits, and proposes feasible options. |
+| Tester or QA | Surfaces ambiguities, analyzes risks, proposes scenarios, and checks testability of requirements. |
 
-Người kiểm thử có trách nhiệm chủ động đặt câu hỏi và chỉ ra khi chưa thể xác định kết quả mong đợi. Họ có thể đề xuất cách diễn đạt hoặc ví dụ để các bên xem xét, nhưng không nên tự đặt ra quy tắc sản phẩm khi chưa có người có thẩm quyền xác nhận.
+Testers are responsible for proactively asking questions and flagging when expected results cannot yet be determined. They can propose phrasing or examples for stakeholders to review, but should not invent product rules without confirmation from an authorized owner.
 
-Với yêu cầu liên quan nhiều chuyên môn, cần chỉ định một người chịu trách nhiệm chốt quyết định và mời các chuyên gia liên quan cung cấp ý kiến. Điều này tránh tình trạng mỗi nhóm trả lời một phần nhưng không ai chịu trách nhiệm về cách hiểu cuối cùng.
+For requirements spanning multiple specialties, designate one person responsible for finalizing the decision while inviting relevant experts to provide input. This avoids situations where each team answers one part but nobody takes ownership of the final interpretation.
 
-## 5. Quy trình thống nhất nguồn và cách hiểu
+## 5. Process for Aligning on Sources and Interpretation
 
-Có thể áp dụng quy trình sau cho yêu cầu mới, thay đổi quan trọng hoặc vùng có nhiều lỗi và tranh chấp.
+Apply the following process for new requirements, major changes, or areas with frequent bugs and disputes.
 
-### Bước 1: Xác định yêu cầu và rủi ro cần làm rõ
+### Step 1: Identify Requirements and Risks Needing Clarification
 
-Gắn yêu cầu với mục tiêu chất lượng, người dùng, luồng nghiệp vụ và hậu quả nếu kết quả sai. Chia yêu cầu lớn thành các quy tắc hoặc hành vi có thể kiểm tra. Ưu tiên những điểm có ảnh hưởng đến tiền, dữ liệu, quyền truy cập, an toàn, tuân thủ hoặc tính liên tục của dịch vụ.
+Connect requirements to quality objectives, users, business flows, and consequences of wrong outcomes. Break large requirements into testable rules or behaviors. Prioritize points affecting money, data, access permissions, safety, compliance, or service continuity.
 
-### Bước 2: Tìm nguồn hiện hành và xác định thẩm quyền
+### Step 2: Locate Current Sources and Establish Authority
 
-Tìm tài liệu, hợp đồng, dữ liệu hoặc tiêu chuẩn đang có hiệu lực. Xác nhận chủ sở hữu, phiên bản, ngày hiệu lực và phạm vi. Nếu có nhiều nguồn, ghi rõ nguồn nào là căn cứ chính cho từng phần của yêu cầu.
+Locate effective documents, contracts, data, or standards. Confirm owner, version, effective date, and scope. If multiple sources exist, explicitly state which source governs each part of the requirement.
 
-Không dùng bản nháp, trao đổi miệng hoặc hành vi phần mềm hiện tại làm căn cứ cuối cùng nếu chưa được người có thẩm quyền xác nhận. Trao đổi miệng có thể giúp hiểu nhanh, nhưng quyết định có ảnh hưởng đến kiểm thử cần được ghi lại ở nơi nhóm có thể truy cập.
+Do not treat drafts, verbal discussions, or current software behavior as final authority without confirmation from an authorized owner. Verbal chats help build quick understanding, but decisions affecting testing must be recorded where the team can access them.
 
-### Bước 3: Chỉ định người giải thích và người phê duyệt
+### Step 3: Designate Interpreters and Approvers
 
-Ghi tên vai trò chịu trách nhiệm trả lời câu hỏi, vai trò phê duyệt và người thay thế khi người chính vắng mặt. Với chủ đề chuyên môn, xác định chuyên gia tư vấn tương ứng. Nếu chưa có người chịu trách nhiệm, xem đó là khoảng trống cần giải quyết trước khi kết luận kiểm thử.
+Record the role responsible for answering questions, the approval role, and backups when primary contacts are unavailable. For specialized topics, identify corresponding consulting experts. If no owner exists, treat that as a gap to resolve before concluding tests.
 
-### Bước 4: Làm rõ bằng ví dụ và trường hợp biên
+### Step 4: Clarify with Examples and Edge Cases
 
-Đặt câu hỏi cụ thể thay vì chỉ hỏi "yêu cầu này có rõ không?". Có thể dùng ví dụ đầu vào, kết quả mong đợi và tình huống ngoại lệ để phát hiện cách hiểu khác nhau.
+Ask concrete questions instead of just asking "is this requirement clear?" Use sample inputs, expected outputs, and exception scenarios to surface differing interpretations.
 
-Các câu hỏi hữu ích gồm:
+Helpful questions include:
 
-- Điều kiện nào làm cho hành vi bắt đầu hoặc không được phép xảy ra?
-- Kết quả chính xác là gì, bao gồm trạng thái dữ liệu và tác động phụ?
-- Giá trị biên, giá trị rỗng, dữ liệu không hợp lệ và trường hợp trùng lặp được xử lý ra sao?
-- Quy tắc về thời gian dùng múi giờ nào, tính ngày lịch hay ngày làm việc, và thời điểm bắt đầu được tính là lúc nào?
-- Nếu dịch vụ phụ thuộc không phản hồi hoặc phản hồi lặp, hệ thống phải làm gì?
-- Người dùng có quyền nào trong từng trạng thái? Có ngoại lệ hoặc vai trò đặc biệt không?
-- Quy tắc làm tròn, tiền tệ, đơn vị đo và độ chính xác được xác định ở đâu?
-- Khi hai chính sách hoặc hai nguồn có vẻ mâu thuẫn, ai có quyền quyết định?
+- What conditions trigger the behavior or prohibit it from occurring?
+- What is the exact outcome, including data state and side effects?
+- How are boundary values, null values, invalid data, and duplicates handled?
+- What time zone do time rules use, calendar vs. business days, and when does the clock start?
+- If a dependent service fails to respond or responds twice, what must the system do?
+- Which permissions does a user hold in each state? Are there exceptions or special roles?
+- Where are rounding rules, currencies, units, and precision defined?
+- When two policies or sources appear to conflict, who holds authority to decide?
 
-### Bước 5: Ghi kết quả mong đợi thành tiêu chí có thể kiểm chứng
+### Step 5: Document Expected Results as Verifiable Criteria
 
-Diễn đạt yêu cầu theo điều kiện và kết quả quan sát được. Tùy tình huống, kết quả có thể bao gồm:
+Express requirements in terms of observable conditions and outcomes. Depending on context, outcomes may include:
 
-- Giá trị trả về, nội dung hiển thị hoặc mã trạng thái.
-- Trạng thái bản ghi trước và sau thao tác.
-- Sự kiện được phát ra, thông báo được gửi hoặc tác động đến hệ thống phụ thuộc.
-- Quyền truy cập được cho phép hoặc từ chối.
-- Thời gian phản hồi, thông lượng, khả năng phục hồi hoặc giới hạn tài nguyên.
-- Log, audit trail và bằng chứng cần lưu.
+- Return values, displayed text, or status codes.
+- Record states before and after the operation.
+- Emitted events, sent notifications, or effects on dependent systems.
+- Granted or denied access permissions.
+- Response times, throughput, recoverability, or resource limits.
+- Logs, audit trails, and evidence to retain.
 
-Tiêu chí chấp nhận nên mô tả cả hành vi bình thường và những trường hợp quan trọng khi dữ liệu hoặc phụ thuộc không như mong đợi. Nếu kết quả có thể được diễn đạt bằng bảng quyết định, sơ đồ trạng thái hoặc ví dụ dữ liệu, hãy dùng hình thức đó để giảm cách hiểu mơ hồ.
+Acceptance criteria should cover both normal behavior and critical cases when data or dependencies misbehave. Whenever outcomes can be expressed via decision tables, state diagrams, or sample datasets, use those formats to reduce ambiguity.
 
-### Bước 6: Xác nhận oracle và lưu dấu vết
+### Step 6: Confirm the Oracle and Maintain Traceability
 
-Liên kết từng yêu cầu hoặc tiêu chí với nguồn xác nhận, người chịu trách nhiệm và trường hợp kiểm thử. Đưa quyết định vào hệ thống quản lý yêu cầu hoặc tài liệu được nhóm thống nhất sử dụng. Ghi lại ngày, phiên bản, người phê duyệt và các giả định còn tồn tại.
+Link each requirement or criterion to its confirmation source, accountable owner, and test cases. Record decisions in the requirements management tool or agreed team documentation. Log date, version, approver, and remaining assumptions.
 
-### Bước 7: Cập nhật khi yêu cầu thay đổi
+### Step 7: Update When Requirements Change
 
-Khi chính sách, hợp đồng, dữ liệu hoặc thiết kế thay đổi, đánh giá lại test oracle và các trường hợp kiểm thử phụ thuộc. Thông báo thay đổi cho những vai trò cần biết; tránh để test case tiếp tục dùng kết quả mong đợi từ phiên bản cũ.
+When policies, contracts, data, or designs change, re-evaluate test oracles and dependent test cases. Notify relevant roles of changes; avoid letting test cases continue asserting expected results from an outdated version.
 
-## 6. Xử lý yêu cầu mơ hồ hoặc nguồn mâu thuẫn
+## 6. Handling Ambiguous Requirements or Conflicting Sources
 
-Khi các nguồn không thống nhất, không nên chọn nguồn thuận tiện nhất hoặc lấy hành vi hiện tại của phần mềm làm đáp án. Hãy ghi nhận vấn đề và tìm quyết định có thẩm quyền.
+When sources disagree, do not pick the most convenient source or treat current software behavior as the answer. Log the issue and seek an authoritative decision.
 
-Một cách xử lý có kiểm soát:
+A controlled handling approach:
 
-1. Ghi nguyên văn các phát biểu mâu thuẫn, nguồn, phiên bản và phần yêu cầu bị ảnh hưởng.
-2. Đánh giá rủi ro nếu tiếp tục kiểm thử hoặc phát hành theo từng cách hiểu.
-3. Xác định chủ sở hữu của từng nguồn và người có quyền phê duyệt quy tắc cuối cùng.
-4. Đưa ra các phương án cùng ví dụ cụ thể, chỉ rõ tác động của mỗi phương án.
-5. Ghi quyết định, lý do, ngày hiệu lực và các tài liệu hoặc test case cần cập nhật.
-6. Nếu chưa thể quyết định, ghi rõ giả định tạm thời, người chấp nhận rủi ro và điều kiện phải giải quyết trước mốc phát hành liên quan.
+1. Quote conflicting statements verbatim along with sources, versions, and affected requirements.
+2. Assess the risk of proceeding with testing or releasing under each interpretation.
+3. Identify owners of each source and who holds authority to approve the final rule.
+4. Present options with concrete examples, showing the impact of each option.
+5. Record the decision, rationale, effective date, and documents or test cases needing updates.
+6. If a decision cannot be reached immediately, document temporary assumptions, risk acceptor, and resolution deadline before the relevant release milestone.
 
-Ví dụ: tài liệu yêu cầu nói rằng phiên đăng nhập hết hạn sau 30 phút không hoạt động, trong khi cấu hình hiện tại đặt 60 phút. Đây có thể là lỗi cấu hình, thay đổi chính sách chưa cập nhật tài liệu hoặc khác biệt giữa môi trường. Tester cần ghi nhận xung đột, hỏi chủ sở hữu bảo mật hoặc sản phẩm và xác nhận giá trị được phê duyệt cho từng môi trường. Không nên tự sửa expected result thành 60 phút chỉ vì hệ thống đang hoạt động như vậy.
+Example: the requirement document states login sessions expire after 30 minutes of inactivity, while current configuration sets 60 minutes. This could be a configuration bug, an undocumented policy change, or an environment difference. The tester must log the conflict, ask the security or product owner, and confirm the approved value per environment. Do not change the expected result to 60 minutes merely because the system currently behaves that way.
 
-Nếu không tìm được một kết quả đầu ra duy nhất, vẫn có thể kiểm thử bằng một số phương pháp:
+When no single deterministic output exists, testing can still proceed using several techniques:
 
-- **Bất biến (invariant):** xác minh thuộc tính luôn phải đúng, ví dụ tổng số tiền ghi nợ không vượt quá số tiền được phép hoặc một giao dịch chỉ được ghi nhận một lần.
-- **Kiểm thử quan hệ hoặc biến hình (metamorphic testing):** xác minh quan hệ giữa nhiều lần chạy khi không có oracle cho từng kết quả riêng lẻ. Ví dụ, sắp xếp lại thứ tự bản ghi đầu vào không được làm thay đổi tổng hợp nếu nghiệp vụ quy định phép tổng hợp không phụ thuộc thứ tự.
-- **So sánh vi sai (differential testing):** so sánh nhiều cách triển khai hoặc phiên bản tham chiếu đã được xác nhận, đồng thời điều tra mọi khác biệt thay vì mặc định một kết quả là đúng.
-- **Bộ dữ liệu chuẩn (golden dataset):** đối chiếu với tập đầu vào và kết quả đã được chuyên gia kiểm định, có quản lý phiên bản.
-- **Đánh giá chuyên gia hoặc kiểm thử thăm dò:** dùng nhận định chuyên môn để tìm vấn đề và thu thập bằng chứng, sau đó ghi lại giới hạn và mức độ tin cậy của kết luận.
+- **Invariants:** verify properties that must always hold, such as total debited amounts never exceeding allowed limits or a transaction being recorded only once.
+- **Metamorphic testing:** verify relationships across multiple runs when no oracle exists for individual outputs. For example, reordering input records must not change an aggregate sum if business rules specify order independence.
+- **Differential testing:** compare multiple implementations or verified reference versions, investigating every discrepancy rather than assuming one result is right.
+- **Golden datasets:** cross-check against expert-verified, version-controlled input/output datasets.
+- **Expert evaluation or exploratory testing:** apply domain judgment to uncover issues and gather evidence, then document limitations and confidence levels.
 
-Các phương pháp này hỗ trợ khi oracle không đầy đủ; chúng không thay thế quyết định nghiệp vụ hoặc phê duyệt bắt buộc. Với rủi ro cao, cần giải quyết khoảng trống về nguồn xác nhận trước khi đưa ra kết luận phát hành.
+These methods help when oracles are incomplete; they do not replace business decisions or mandatory approvals. For high risks, resolve oracle gaps before issuing release conclusions.
 
-## 7. Ví dụ thực tế: xác nhận quy tắc hoàn tiền đơn hàng
+## 7. Practical Example: Confirming Order Refund Rules
 
-Giả sử sản phẩm có yêu cầu: "Khách hàng được hoàn tiền trong vòng bảy ngày nếu đơn hàng đủ điều kiện." Câu này chưa đủ để viết expected result vì còn nhiều câu hỏi:
+Suppose a product has the requirement: "Customers receive a refund within seven days if the order is eligible." This sentence is insufficient to write expected results because many questions remain:
 
-- Bảy ngày được tính từ lúc đặt hàng, giao hàng hay xác nhận nhận hàng?
-- Đó là ngày lịch hay ngày làm việc? Tính theo múi giờ nào?
-- Đơn hàng đã dùng một phần có được hoàn một phần không?
-- Phí vận chuyển, mã giảm giá và điểm thưởng được xử lý thế nào?
-- Yêu cầu hoàn tiền được chấp nhận ngay hay chỉ sau khi nhà cung cấp thanh toán xác nhận?
-- Nếu khách gửi yêu cầu hai lần hoặc callback từ nhà cung cấp đến lặp, có tạo hai khoản hoàn không?
-- Trạng thái đơn hàng và thông báo cho khách thay đổi ở thời điểm nào?
+- Are the seven days counted from order placement, shipment, or confirmed delivery?
+- Are those calendar days or business days? Which time zone applies?
+- Can a partially used order receive a partial refund?
+- How are shipping fees, discount codes, and loyalty points handled?
+- Is a refund accepted immediately or only after payment provider confirmation?
+- If the customer submits twice or provider callbacks arrive repeatedly, are two refunds created?
+- When do order status and customer notifications change?
 
-### 7.1. Xác định nguồn và người chịu trách nhiệm
+### 7.1. Identifying Sources and Accountable Owners
 
-| Nội dung cần xác nhận | Nguồn xác nhận | Người giải thích hoặc phê duyệt |
+| Item Needing Confirmation | Confirmation Source | Interpreter or Approver |
 |---|---|---|
-| Điều kiện đủ bảy ngày và thời điểm bắt đầu | Chính sách đổi trả đã phê duyệt | Chủ nghiệp vụ bán hàng hoặc chủ sở hữu sản phẩm |
-| Số tiền được hoàn và cách xử lý ưu đãi | Quy tắc giá, chính sách khuyến mãi và hướng dẫn tài chính | Tài chính và chuyên gia nghiệp vụ |
-| Trạng thái API hoàn tiền | Hợp đồng API của nhà cung cấp thanh toán | Chủ sở hữu tích hợp thanh toán |
-| Quyền yêu cầu hoàn tiền | Ma trận phân quyền và chính sách bảo mật | Chủ sở hữu bảo mật và sản phẩm |
-| Thông báo và trạng thái hiển thị | Luồng UX và tiêu chí chấp nhận | UX và chủ sở hữu sản phẩm |
+| Seven-day eligibility and start timestamp | Approved return policy | Sales business owner or product owner |
+| Refund amount and discount handling | Pricing rules, promotion policy, and financial guidelines | Finance and business specialist |
+| Refund API statuses | Payment provider API contract | Payment integration owner |
+| Permission to request refunds | Permission matrix and security policy | Security and product owners |
+| Notifications and displayed statuses | UX flows and acceptance criteria | UX and product owner |
 
-Nhóm có thể mời nhiều chuyên gia cung cấp ý kiến, nhưng cần xác định rõ ai phê duyệt chính sách hoàn tiền và ai xác nhận hợp đồng tích hợp.
+The team can invite multiple experts to share input, while explicitly identifying who approves the refund policy and who confirms the integration contract.
 
-### 7.2. Chuyển cách hiểu thành kết quả kiểm thử
+### 7.2. Translating Interpretation into Test Outcomes
 
-Sau khi các bên xác nhận quy tắc, nhóm có thể ghi lại ví dụ như sau:
+Once stakeholders confirm the rules, the team can document examples as follows:
 
-| Tình huống | Điều kiện | Kết quả mong đợi | Nguồn xác nhận |
+| Scenario | Condition | Expected Result | Confirmation Source |
 |---|---|---|---|
-| Hoàn tiền trong hạn | Đơn hàng đủ điều kiện và yêu cầu nằm trong thời hạn đã duyệt | Tạo yêu cầu hoàn tiền với số tiền theo quy tắc; ghi nhận trạng thái chờ xử lý | Chính sách hoàn tiền và quy tắc tài chính |
-| Ngoài thời hạn | Yêu cầu đến sau mốc hết hạn | Từ chối theo mã/lý do đã thống nhất; không tạo khoản hoàn | Chính sách đổi trả |
-| Hoàn một phần | Chỉ một phần hàng hóa đủ điều kiện | Tính số tiền theo quy tắc phân bổ ưu đãi và phí đã duyệt | Quy tắc tài chính |
-| Gửi yêu cầu lặp | Cùng một yêu cầu được gửi lại do timeout | Không tạo khoản hoàn trùng; trả về hoặc tham chiếu kết quả của yêu cầu ban đầu | Hợp đồng API và quy tắc idempotency |
-| Nhà cung cấp từ chối | Nhà cung cấp trả trạng thái thất bại | Không đánh dấu đã hoàn thành; lưu lỗi và cho phép xử lý tiếp theo theo chính sách | Hợp đồng API và quy trình vận hành |
+| Refund within window | Order is eligible and request falls within approved window | Create refund request with calculated amount per rules; record pending status | Refund policy and financial rules |
+| Outside window | Request arrives past expiration cutoff | Reject with agreed code/reason; create no refund | Return policy |
+| Partial refund | Only part of the items are eligible | Calculate amount per approved discount and fee proration rules | Financial rules |
+| Duplicate submission | Same request resent due to timeout | Create no duplicate refund; return or reference original request outcome | API contract and idempotency rules |
+| Provider declines | Provider returns failed status | Do not mark completed; store error and allow follow-up handling per policy | API contract and operational workflow |
 
-Bảng này chỉ có thể trở thành expected result chính thức sau khi giá trị cụ thể, cách tính, thời điểm và trạng thái đã được người có thẩm quyền xác nhận. Các ô còn thiếu phải được làm rõ trước khi kiểm thử được dùng làm bằng chứng chấp nhận.
+This table can become an official expected result only after exact values, calculations, timing, and statuses are confirmed by authorized owners. Empty cells must be clarified before tests serve as acceptance evidence.
 
-### 7.3. Truy vết quyết định
+### 7.3. Tracing Decisions
 
-Với mỗi trường hợp, nhóm liên kết mã yêu cầu, phiên bản chính sách, tiêu chí chấp nhận, nguồn oracle, người phê duyệt, dữ liệu kiểm thử và kết quả chạy. Khi chính sách hoàn tiền thay đổi, nhóm có thể xác định ngay trường hợp nào cần xem xét lại.
+For each case, the team links the requirement ID, policy version, acceptance criteria, oracle source, approver, test data, and run results. When the refund policy changes, the team can immediately locate which cases need review.
 
-## 8. Ghi nhận thỏa thuận để nhóm có thể sử dụng
+## 8. Recording Agreements for Team Use
 
-Một bản ghi ngắn nhưng đầy đủ giúp giảm việc hỏi lại và tránh tranh luận dựa trên trí nhớ. Có thể dùng mẫu sau trong hệ thống quản lý yêu cầu hoặc tài liệu dự án:
+A short yet complete record reduces repeated questions and avoids memory-based debates. The template below can live in the requirements system or project docs:
 
-| Trường thông tin | Nội dung cần ghi |
+| Information Field | Content to Record |
 |---|---|
-| Mã yêu cầu / tiêu chí | Định danh ổn định để truy vết |
-| Phát biểu yêu cầu | Hành vi hoặc thuộc tính chất lượng cần xác minh |
-| Nguồn cơ sở | Tên tài liệu, liên kết nội bộ, phiên bản và ngày hiệu lực |
-| Nguồn xác nhận (oracle) | Quy tắc, công thức, dữ liệu, hợp đồng hoặc phương pháp so sánh |
-| Người giải thích | Vai trò hoặc người cung cấp chuyên môn |
-| Người phê duyệt | Vai trò có quyền chốt cách hiểu |
-| Kết quả mong đợi | Giá trị, trạng thái, tác động và ngoại lệ có thể quan sát |
-| Trường hợp liên quan | Test case, test data, kiểm thử tự động hoặc bằng chứng |
-| Giả định và giới hạn | Điều chưa xác nhận, phạm vi không bao phủ và rủi ro còn lại |
-| Phiên bản quyết định | Ngày, người xác nhận và điều kiện thay đổi |
+| Requirement / criterion ID | Stable identifier for traceability |
+| Requirement statement | Behavior or quality attribute to verify |
+| Basis source | Document name, internal link, version, and effective date |
+| Confirmation source (oracle) | Rule, formula, data, contract, or comparison method |
+| Interpreter | Role or person providing domain expertise |
+| Approver | Role authorized to finalize interpretation |
+| Expected result | Observable values, states, effects, and exceptions |
+| Linked artifacts | Test cases, test data, automated tests, or evidence |
+| Assumptions and limits | Unconfirmed items, uncovered scope, and residual risks |
+| Decision version | Date, confirmer, and change conditions |
 
-Không phải mọi yêu cầu đều cần một bản ghi riêng dài như bảng trên. Với yêu cầu đơn giản, các trường có thể nằm trong tiêu chí chấp nhận hoặc công cụ quản lý test. Với yêu cầu quan trọng, nhiều phụ thuộc hoặc có tác động tuân thủ, nên ghi đủ để kiểm toán và truy vết được.
+Not every requirement needs a long standalone record like the table above. For simple requirements, fields can reside inside acceptance criteria or test management tools. For critical requirements, complex dependencies, or compliance-impacting items, document thoroughly enough for auditing and traceability.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Pitfalls
 
-- **Dùng hành vi hiện tại làm chuẩn đúng:** phần mềm có thể đang chứa lỗi hoặc chưa cập nhật chính sách. Chỉ dùng triển khai làm oracle khi hành vi đã được xác nhận và phê duyệt làm chuẩn tham chiếu.
-- **Cho rằng người viết yêu cầu luôn là người quyết định:** người viết có thể tổng hợp thông tin nhưng không có thẩm quyền chốt mọi quy tắc. Hãy xác định chủ sở hữu quyết định.
-- **Chỉ hỏi khi test case đã thất bại:** khi đó việc sửa yêu cầu hoặc dữ liệu có thể làm trễ dự án. Hãy làm rõ các điểm mơ hồ trong lúc phân tích và thiết kế kiểm thử.
-- **Chỉ ghi kết quả thành công:** bỏ qua ngoại lệ, quyền truy cập, giá trị biên, trạng thái lỗi và tác động phụ sẽ làm oracle không đủ dùng.
-- **Không quản lý phiên bản nguồn:** test case có thể so sánh với chính sách cũ sau khi sản phẩm đã đổi. Ghi phiên bản và ngày hiệu lực của căn cứ.
-- **Để nhiều người đưa ra quyết định không thống nhất:** cần một vai trò chịu trách nhiệm phê duyệt cuối cùng cho từng chủ đề.
-- **Dùng trao đổi miệng làm quyết định lâu dài:** ghi lại kết luận ở nơi nhóm có thể tìm thấy và liên kết với yêu cầu, test case.
-- **Tự suy diễn khi không có oracle:** nếu chưa có căn cứ, ghi nhận khoảng trống, giả định và người chịu trách nhiệm giải quyết; không âm thầm biến suy đoán thành expected result.
+- **Using current behavior as the source of truth:** software may contain bugs or outdated policies. Use implementation as an oracle only when its behavior is confirmed and approved as a reference standard.
+- **Assuming the requirement author is always the decision maker:** authors may aggregate information without holding authority to lock every rule. Identify the decision owner.
+- **Asking only after test cases fail:** fixing requirements or data that late can delay the project. Clarify ambiguities during analysis and test design.
+- **Recording only happy-path outcomes:** omitting exceptions, access permissions, boundary values, error states, and side effects leaves the oracle incomplete.
+- **Neglecting source versioning:** test cases may validate against an old policy after the product changed. Log versions and effective dates of reference bases.
+- **Allowing multiple people to issue conflicting decisions:** assign one final approval role per subject area.
+- **Treating verbal chats as permanent decisions:** record conclusions where the team can find them and link them to requirements and test cases.
+- **Guessing when no oracle exists:** if no basis exists, log the gap, assumptions, and owner responsible for resolving it; never quietly turn guesses into expected results.
 
-## 10. Checklist trước khi sử dụng kết quả kiểm thử
+## 10. Checklist Before Using Test Results
 
-Trước khi kết luận một yêu cầu đã được xác minh, hãy kiểm tra:
+Before concluding a requirement has been verified, check:
 
-- [ ] Yêu cầu và phạm vi kiểm thử đã rõ, có mã hoặc cách truy vết ổn định.
-- [ ] Cơ sở kiểm thử là nguồn hiện hành, có chủ sở hữu và phiên bản.
-- [ ] Nguồn xác nhận kết quả mong đợi được chỉ định cho các tình huống quan trọng.
-- [ ] Người giải thích và người có quyền phê duyệt đã được xác định.
-- [ ] Các thuật ngữ, điều kiện, giá trị biên, ngoại lệ và tác động phụ đã được làm rõ.
-- [ ] Kết quả mong đợi có thể quan sát và kiểm chứng bằng dữ liệu hoặc bằng chứng cụ thể.
-- [ ] Xung đột giữa các nguồn đã được giải quyết hoặc ghi nhận với người chịu trách nhiệm và hạn xử lý.
-- [ ] Giả định, giới hạn và rủi ro còn lại được công khai.
-- [ ] Test case và dữ liệu kiểm thử liên kết với đúng phiên bản yêu cầu và oracle.
-- [ ] Có cơ chế cập nhật khi nguồn hoặc quy tắc thay đổi.
+- [ ] Requirements and test scope are clear, with stable IDs or traceability links.
+- [ ] The test basis is current, with an identified owner and version.
+- [ ] Expected-result confirmation sources are assigned for critical scenarios.
+- [ ] Requirement interpreters and approval authorities are identified.
+- [ ] Terms, conditions, boundary values, exceptions, and side effects are clarified.
+- [ ] Expected results are observable and verifiable via concrete data or evidence.
+- [ ] Conflicts across sources are resolved or logged with an owner and resolution deadline.
+- [ ] Assumptions, limits, and residual risks are made explicit.
+- [ ] Test cases and test data link to the right requirement and oracle versions.
+- [ ] A mechanism exists to update artifacts when sources or rules change.
 
-## 11. Mối liên hệ giữa yêu cầu, oracle và bằng chứng
+## 11. Relationship Between Requirements, Oracles, and Evidence
 
-Quy trình thống nhất nguồn xác nhận có thể được hình dung như sau:
+The process of aligning on confirmation sources can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu và mục tiêu chất lượng"]
-    B["Cơ sở kiểm thử<br/>Tài liệu, quy tắc, hợp đồng, dữ liệu"]
-    C["Người giải thích chuyên môn"]
-    D["Người có quyền phê duyệt"]
-    E["Nguồn xác nhận kết quả<br/>Oracle và tiêu chí chấp nhận"]
-    F["Test case và dữ liệu kiểm thử"]
-    G["Kết quả thực tế và bằng chứng"]
-    H["Đánh giá đạt, không đạt hoặc cần làm rõ"]
+    A["Requirements and quality objectives"]
+    B["Test basis<br/>Documents, rules, contracts, data"]
+    C["Subject-matter interpreter"]
+    D["Approval authority"]
+    E["Result confirmation source<br/>Oracle and acceptance criteria"]
+    F["Test cases and test data"]
+    G["Actual results and evidence"]
+    H["Evaluation: pass, fail, or needs clarification"]
     A --> B
     B --> C
     C --> D
@@ -295,8 +295,8 @@ flowchart TD
     E --> F
     F --> G
     G --> H
-    H -. "Phát hiện mơ hồ hoặc xung đột" .-> C
-    H -. "Cập nhật tiêu chí và nguồn" .-> E
+    H -. "Ambiguity or conflict detected" .-> C
+    H -. "Update criteria and sources" .-> E
 ~~~
 
-Kết quả kiểm thử có giá trị khi người khác có thể lần theo bằng chứng để biết nhóm đã kiểm tra yêu cầu nào, dựa trên nguồn nào, ai xác nhận cách hiểu và vì sao kết luận được đưa ra. Khi nguồn xác nhận và trách nhiệm giải thích được thống nhất từ sớm, nhóm giảm được tranh cãi không cần thiết, phát hiện khoảng trống yêu cầu nhanh hơn và đưa ra quyết định chất lượng có căn cứ.
+Test results hold value when anyone can trace evidence back to which requirement the team verified, on what source it relied, who confirmed the interpretation, and why the conclusion was reached. When confirmation sources and interpretation responsibilities are aligned early, teams reduce unnecessary debates, spot requirement gaps sooner, and make well-founded quality decisions.

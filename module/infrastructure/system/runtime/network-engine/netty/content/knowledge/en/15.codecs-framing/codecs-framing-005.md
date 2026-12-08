@@ -1,8 +1,8 @@
-# LineBasedFrameDecoder và giao thức theo dòng
+# LineBasedFrameDecoder and Line-Oriented Protocols
 
-## 1. TCP không gửi từng dòng như một message hoàn chỉnh
+## 1. TCP Does Not Send Each Line as a Complete Message
 
-Một TCP client gửi lần lượt ba lệnh:
+A TCP client sends three commands in succession:
 
 ```text
 PING\r\n
@@ -10,38 +10,38 @@ ECHO hello\r\n
 QUIT\r\n
 ```
 
-Ở phía server, Netty có thể nhận dữ liệu theo bất kỳ cách chia nào. Một lần đọc có thể chỉ chứa `PI`, lần sau chứa `NG\r`, lần tiếp theo mới có `\nECHO hello\r\nQUIT\r\n`. Hoặc cả ba dòng có thể đến trong cùng một lần đọc.
+On the server side, Netty can receive the data split in any way. One read may hold only `PI`, the next `NG\r`, and the following `\nECHO hello\r\nQUIT\r\n`. Or all three lines might arrive in a single read.
 
-Nếu handler coi mỗi `channelRead()` là một dòng, chương trình sẽ có lúc xử lý thiếu lệnh, có lúc gộp nhiều lệnh thành một. Đây là lỗi framing: TCP cung cấp **byte stream có thứ tự**, không bảo toàn ranh giới của lời gọi `write()` ở phía gửi.
+If a handler treats each `channelRead()` as one line, the program will sometimes process incomplete commands and sometimes merge multiple commands into one. This is a framing error: TCP provides an **ordered byte stream** without preserving the boundaries of the sender's `write()` calls.
 
-`LineBasedFrameDecoder` giải quyết một dạng framing phổ biến: mỗi message kết thúc bằng ký tự LF (`\n`), có thể có CR trước LF (`\r\n`). Decoder tích lũy các byte chưa đủ dòng, phát từng frame khi tìm thấy delimiter và kiểm soát độ dài tối đa.
+`LineBasedFrameDecoder` solves a common framing format: each message ends with an LF character (`\n`), optionally preceded by CR (`\r\n`). The decoder cumulates incomplete line bytes, emits each frame once the delimiter is found, and enforces a maximum length.
 
-Bài **“LineBasedFrameDecoder và giao thức theo dòng”** thuộc chương **Codec và định khung** của mô-đun `RUNTIME_NETWORK_ENGINE_NETTY`. Nội dung gắn với mục tiêu xây dựng client/server bất đồng bộ bằng Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec, TCP/UDP, quản lý `ByteBuf`, reference counting, backpressure, TLS và kiểm thử `EmbeddedChannel`.
+This lesson, **"LineBasedFrameDecoder and Line-Oriented Protocols"**, belongs to the **Codecs and Framing** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The content ties into building asynchronous clients/servers with Netty, understanding `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP, managing `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel` testing.
 
-**Nguyên tắc:** hãy tách ranh giới message khỏi ranh giới TCP read. Framing decoder nhận byte stream; handler nghiệp vụ chỉ xử lý frame đã hoàn chỉnh.
+**Principle:** decouple message boundaries from TCP read boundaries. Framing decoders accept a byte stream; business handlers only process complete frames.
 
-## 2. Giao thức theo dòng hoạt động như thế nào?
+## 2. How Does a Line-Based Protocol Work?
 
-Một giao thức theo dòng định nghĩa delimiter đánh dấu kết thúc mỗi message. Với `LineBasedFrameDecoder`, delimiter là LF hoặc CRLF.
+A line-based protocol defines a delimiter marking the end of each message. With `LineBasedFrameDecoder`, the delimiter is LF or CRLF.
 
 ```text
-Byte stream nhận được:
+Received byte stream:
   P I N G \r \n E C H O   h e l l o \n Q U I T \r \n
 
-Các frame logic:
+Logical frames:
   [P I N G] [E C H O   h e l l o] [Q U I T]
 
-Delimiter:
+Delimiters:
   [\r\n]    [\n]                 [\r\n]
 ```
 
-Decoder tìm LF. Nếu byte ngay trước LF là CR, cặp CRLF được xem là delimiter của dòng. Tùy cấu hình, delimiter được loại bỏ khỏi frame hoặc giữ lại.
+The decoder searches for LF. If the byte immediately preceding LF is CR, the CRLF pair is treated as the line's delimiter. Depending on configuration, the delimiter is either stripped from the frame or kept.
 
-### 2.1. Một read có thể tạo nhiều frame
+### 2.1. One Read Can Produce Multiple Frames
 
 ```mermaid
 flowchart LR
-    A["Một TCP read<br/>PING\\nECHO hi\\nQUIT\\n"]
+    A["One TCP read<br/>PING\\nECHO hi\\nQUIT\\n"]
     B["LineBasedFrameDecoder"]
     C["Frame 1<br/>PING"]
     D["Frame 2<br/>ECHO hi"]
@@ -52,9 +52,9 @@ flowchart LR
     B --> E
 ```
 
-Decoder có thể phát inbound nhiều lần trong cùng quá trình decode. Business handler nhận từng frame riêng theo thứ tự.
+The decoder can emit inbound multiple times within the same decode cycle. The business handler receives each frame separately in order.
 
-### 2.2. Một frame có thể trải qua nhiều read
+### 2.2. One Frame Can Span Multiple Reads
 
 ```mermaid
 flowchart TB
@@ -62,29 +62,29 @@ flowchart TB
     B["TCP read #2: NG\\r"]
     C["TCP read #3: \\n"]
     D["ByteToMessageDecoder cumulation"]
-    E["Frame hoàn chỉnh: PING"]
+    E["Complete frame: PING"]
     A --> D
     B --> D
     C --> D
     D --> E
 ```
 
-Khi chưa thấy LF, `LineBasedFrameDecoder` chưa phát frame. Byte chưa đủ được giữ trong cumulation do `ByteToMessageDecoder` quản lý. Khi delimiter tới, decoder phát phần dữ liệu của dòng.
+Until LF is seen, `LineBasedFrameDecoder` emits no frame. Incomplete bytes are kept in cumulation managed by `ByteToMessageDecoder`. When the delimiter arrives, the decoder emits the line data.
 
-### 2.3. Không có quan hệ một-một giữa write, read và frame
+### 2.3. There Is No One-to-One Relationship Between write, read, and frame
 
-| Phía gửi | Phía nhận có thể thấy |
+| Sender Side | Receiver Side May Observe |
 | --- | --- |
-| Một lần write chứa ba dòng | Một lần read chứa ba dòng |
-| Một lần write chứa ba dòng | Nhiều lần read, mỗi lần một phần |
-| Ba lần write, mỗi lần một dòng | Một lần read chứa cả ba dòng |
-| Một lần write chứa nửa dòng | Một lần read chưa tạo frame nào |
+| One write containing three lines | One read containing three lines |
+| One write containing three lines | Multiple reads, each containing a fragment |
+| Three writes, one line each | One read containing all three lines |
+| One write containing half a line | One read producing zero frames |
 
-Không được dựa vào kích thước buffer nhận hoặc số lần `channelRead()` để xác định số message ứng dụng.
+Never rely on receive buffer sizes or `channelRead()` counts to determine the number of application messages.
 
-## 3. Cấu hình LineBasedFrameDecoder
+## 3. Configuring LineBasedFrameDecoder
 
-Lớp thuộc package `io.netty.handler.codec`:
+The class belongs to package `io.netty.handler.codec`:
 
 ```java
 import io.netty.handler.codec.LineBasedFrameDecoder;
@@ -93,34 +93,34 @@ LineBasedFrameDecoder decoder =
     new LineBasedFrameDecoder(4096);
 ```
 
-Constructor thông dụng trong Netty 4.x:
+Common constructors in Netty 4.x:
 
 ```java
 new LineBasedFrameDecoder(maxLength);
 new LineBasedFrameDecoder(maxLength, stripDelimiter, failFast);
 ```
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `maxLength` | Giới hạn độ dài frame theo byte mà decoder cho phép |
-| `stripDelimiter` | `true` để bỏ LF/CRLF khỏi frame; `false` để giữ delimiter trong output |
-| `failFast` | `true` để báo `TooLongFrameException` ngay khi phát hiện dòng vượt giới hạn; `false` để báo sau khi đã bỏ qua phần còn lại đến delimiter |
+| `maxLength` | Maximum frame length in bytes allowed by the decoder |
+| `stripDelimiter` | `true` to strip LF/CRLF from the frame; `false` to retain the delimiter in output |
+| `failFast` | `true` to raise `TooLongFrameException` as soon as an overlong line is detected; `false` to raise after skipping the remainder until the delimiter |
 
-Constructor một tham số tương đương cấu hình mặc định thường dùng: loại bỏ delimiter và không fail-fast.
+The single-argument constructor corresponds to the common default configuration: strip delimiters and non-fail-fast.
 
-**Đơn vị là byte, không phải số ký tự Java.** Với UTF-8, một ký tự có thể chiếm nhiều byte. Giới hạn dòng phải được tính theo encoding thực tế.
+**The unit is bytes, not Java characters.** With UTF-8, a single character can take multiple bytes. Line limits must be calculated according to the actual encoding.
 
-### 3.1. Lưu ý về CRLF và cách tính maxLength
+### 3.1. Notes on CRLF and How maxLength Is Computed
 
-Decoder tìm vị trí LF. Trong implementation Netty 4.x phổ biến, phép so sánh độ dài được tính từ `readerIndex` tới vị trí LF; với CRLF, byte CR nằm trước LF và có thể được tính trong độ dài kiểm tra, trong khi LF không nằm trong phần đó. Sau đó decoder xác định độ dài delimiter để tạo frame.
+The decoder searches for the LF position. In common Netty 4.x implementations, length comparison runs from `readerIndex` up to the LF position; with CRLF, the CR byte precedes LF and may be counted in the checked length, whereas LF is not included in that slice. The decoder then computes the delimiter length to extract the frame.
 
-Vì chi tiết biên này dễ gây lệch một byte giữa các giao thức, hãy:
+Because this boundary detail easily causes an off-by-one discrepancy between protocols:
 
-- Chọn giới hạn có khoảng dự phòng phù hợp với delimiter.
-- Viết test riêng cho dòng đúng ngưỡng với LF và CRLF.
-- Đối chiếu tài liệu/source của đúng phiên bản Netty đang triển khai nếu protocol yêu cầu giới hạn chính xác tuyệt đối.
+- Choose a limit with headroom appropriate for the delimiter.
+- Write dedicated tests for exact-threshold lines with both LF and CRLF.
+- Consult the docs/source of your exact Netty version if the protocol requires a strict byte-exact boundary.
 
-Đừng đặt `maxLength` bằng đúng số byte payload theo một giả định chưa được kiểm thử.
+Do not set `maxLength` to the exact payload byte count based on an untested assumption.
 
 ### 3.2. stripDelimiter=true
 
@@ -134,13 +134,13 @@ Input:
 PING\r\n
 ```
 
-Frame downstream nhận:
+Frame received downstream:
 
 ```text
 PING
 ```
 
-Đây thường là lựa chọn thuận tiện khi business handler muốn nhận nội dung lệnh mà không cần xử lý CRLF.
+This is usually the convenient choice when the business handler wants command contents without handling CRLF.
 
 ### 3.3. stripDelimiter=false
 
@@ -154,19 +154,19 @@ Input:
 PING\r\n
 ```
 
-Frame downstream giữ delimiter:
+Downstream frame retains the delimiter:
 
 ```text
 PING\r\n
 ```
 
-Ứng dụng cần nhất quán khi parse, tránh vô tình xử lý `\r` như một phần nội dung lệnh. Nếu dùng `StringDecoder`, String output cũng chứa delimiter.
+The application must parse consistently to avoid accidentally treating `\r` as part of the command text. If `StringDecoder` is used, the output String also contains the delimiter.
 
-## 4. Giới hạn dòng và xử lý TooLongFrameException
+## 4. Limiting Line Length and Handling TooLongFrameException
 
-Giao thức theo dòng phải giới hạn độ dài. Nếu server chờ newline mà client gửi liên tục hàng trăm megabyte không có delimiter, decoder không được giữ toàn bộ dữ liệu vô hạn.
+Line-based protocols must cap line lengths. If a server waits for a newline while a client continuously sends hundreds of megabytes without a delimiter, the decoder must not buffer all data indefinitely.
 
-`LineBasedFrameDecoder` có `maxLength`. Khi dòng vượt giới hạn, decoder chuyển sang trạng thái discard để bỏ qua phần còn lại của dòng cho tới khi gặp delimiter. Exception được báo theo chính sách `failFast`.
+`LineBasedFrameDecoder` takes `maxLength`. When a line exceeds the limit, the decoder switches to a discarding state to drop the rest of the line until it encounters the delimiter. The exception is raised according to the `failFast` policy.
 
 ### 4.1. failFast=true
 
@@ -174,7 +174,7 @@ Giao thức theo dòng phải giới hạn độ dài. Nếu server chờ newlin
 new LineBasedFrameDecoder(1024, true, true);
 ```
 
-Khi decoder xác định dòng đã vượt giới hạn, nó báo `TooLongFrameException` sớm. Decoder vẫn phải bỏ phần còn lại của dòng quá dài tới LF để có thể đồng bộ lại nếu channel tiếp tục hoạt động.
+As soon as the decoder sees the line has exceeded the limit, it raises `TooLongFrameException` early. The decoder still must discard the rest of the overlong line up to LF so it can resynchronize if the channel remains open.
 
 ### 4.2. failFast=false
 
@@ -182,17 +182,17 @@ Khi decoder xác định dòng đã vượt giới hạn, nó báo `TooLongFrame
 new LineBasedFrameDecoder(1024, true, false);
 ```
 
-Decoder vẫn bỏ qua dữ liệu của dòng quá dài, nhưng chỉ báo exception khi tìm thấy delimiter kết thúc dòng đó. Nếu client không bao giờ gửi LF, ứng dụng có thể chưa nhận exception ngay, dù decoder đang discard dữ liệu.
+The decoder still discards the overlong line's data, but only raises the exception once the terminating delimiter of that line is found. If the client never sends LF, the application may not receive the exception immediately, even though the decoder is discarding data.
 
-### 4.3. Decoder không tự quyết định đóng channel
+### 4.3. The Decoder Does Not Close the Channel Automatically
 
-`TooLongFrameException` được phát qua đường `exceptionCaught` của pipeline. Ứng dụng quyết định:
+`TooLongFrameException` travels through the pipeline's `exceptionCaught` path. The application decides whether to:
 
-- Đóng channel ngay.
-- Gửi thông báo lỗi giới hạn rồi đóng.
-- Ghi metric và tiếp tục nếu protocol cho phép đồng bộ lại sau dòng lỗi.
+- Close the channel immediately.
+- Send a limit-error response then close.
+- Record a metric and continue if the protocol allows resynchronization after an invalid line.
 
-Với giao thức điều khiển hoặc command server, đóng kết nối sau dòng quá dài thường là chính sách dễ kiểm soát. Nếu tiếp tục, phải đảm bảo decoder đã bỏ hết phần dư của dòng sai trước khi nhận lệnh tiếp theo.
+For control protocols or command servers, closing the connection after an overlong line is usually the easiest policy to reason about. If continuing, ensure the decoder has finished discarding the entire bad line before accepting the next command.
 
 ```java
 @Override
@@ -208,33 +208,33 @@ public void exceptionCaught(
 }
 ```
 
-Nếu handler này là nơi xử lý lỗi cuối cùng, có thể log rồi `ctx.close()`. Nếu forward exception, cần bảo đảm có handler phía sau chịu trách nhiệm cuối; không để exception bị nuốt âm thầm.
+If this handler is the final error sink, it can log and call `ctx.close()`. If forwarding the exception, ensure a downstream handler takes final responsibility; never let exceptions get swallowed silently.
 
-## 5. Dòng chưa có delimiter và kết thúc kết nối
+## 5. Missing Delimiter at Connection End
 
-Một dòng chỉ được xem là hoàn chỉnh khi delimiter xuất hiện. Ví dụ peer gửi:
+A line is considered complete only when the delimiter appears. For instance, if the peer sends:
 
 ```text
 PING
 ```
 
-nhưng đóng TCP mà không gửi LF. Theo semantics của line framing, phần byte đó chưa phải một frame kết thúc đúng quy ước. `LineBasedFrameDecoder` không nên bị xem như tự động thêm newline vào cuối stream.
+and closes TCP without sending LF, per line-framing semantics those bytes are not a properly terminated frame. `LineBasedFrameDecoder` should not be assumed to automatically append a newline at end-of-stream.
 
-Ứng dụng phải quyết định protocol có chấp nhận **EOF kết thúc dòng cuối** hay không. Nếu có yêu cầu đó, cần decoder tùy biến hoặc xử lý EOF có chủ đích; không dựa vào việc TCP đóng kết nối để mặc định coi mọi byte còn lại là một lệnh hợp lệ.
+The application must decide whether the protocol accepts **EOF as terminating the last line**. If required, use a custom decoder or handle EOF deliberately; do not rely on TCP connection closure to treat arbitrary leftover bytes as a valid command.
 
-Các trường hợp cần test:
+Cases to test:
 
-- Client gửi dòng rỗng có LF.
-- Client gửi dữ liệu chưa có LF rồi đóng channel.
-- Client gửi một dòng dài chưa có LF rồi đóng channel.
-- Client gửi CR nhưng chưa có LF, sau đó tiếp tục hoặc đóng.
-- Client gửi LF ngay sau CR để tạo CRLF.
+- Client sends an empty line with LF.
+- Client sends data without LF and closes the channel.
+- Client sends a long line without LF and closes the channel.
+- Client sends CR without LF yet, then continues or closes.
+- Client sends LF immediately after CR to form CRLF.
 
-Với giao thức cần tính toàn vẹn, chỉ xử lý message đã kết thúc bằng delimiter được quy định.
+For protocols requiring data integrity, only process messages terminated by the specified delimiter.
 
-## 6. Thứ tự pipeline: framing trước StringDecoder
+## 6. Pipeline Order: Framing Before StringDecoder
 
-Pipeline cho giao thức dòng UTF-8 thường có dạng:
+A pipeline for a UTF-8 line protocol usually looks like:
 
 ```java
 ch.pipeline().addLast(
@@ -245,19 +245,19 @@ ch.pipeline().addLast(
 );
 ```
 
-Inbound đi từ HEAD tới TAIL:
+Inbound flows from HEAD to TAIL:
 
-1. `LineBasedFrameDecoder` nhận `ByteBuf` từ TCP và tách từng dòng.
-2. `StringDecoder` chuyển frame `ByteBuf` thành `String`.
-3. `CommandHandler` xử lý lệnh.
+1. `LineBasedFrameDecoder` receives `ByteBuf` from TCP and splits lines.
+2. `StringDecoder` converts each frame `ByteBuf` into a `String`.
+3. `CommandHandler` processes commands.
 
-**Đặt `StringDecoder` trước `LineBasedFrameDecoder` là sai** vì line decoder cần `ByteBuf` để tìm delimiter. Khi đã chuyển thành String, decoder framing không còn nhận đúng kiểu đầu vào.
+**Placing `StringDecoder` before `LineBasedFrameDecoder` is wrong** because the line decoder needs a `ByteBuf` to locate delimiters. Once converted into a String, the framing decoder no longer receives the expected input type.
 
-### 6.1. Vì sao StringEncoder nằm trước business handler?
+### 6.1. Why Does StringEncoder Sit Before the Business Handler?
 
-Outbound từ `ctx.writeAndFlush(...)` bắt đầu tại context hiện tại và đi ngược về HEAD. Vì thế, encoder cần nằm trước business handler để chuyển `String` thành byte trước khi transport ghi.
+Outbound from `ctx.writeAndFlush(...)` starts at the current context and moves backward toward HEAD. Therefore, the encoder must sit ahead of the business handler to convert `String` into bytes before the transport writes.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
@@ -273,37 +273,37 @@ flowchart LR
     E -.-> H
 ```
 
-`LineBasedFrameDecoder` và `StringDecoder` xử lý inbound. `StringEncoder` xử lý outbound. Khi business handler gọi `ctx.writeAndFlush(String)`, outbound đi từ handler đó về HEAD và gặp `StringEncoder`.
+`LineBasedFrameDecoder` and `StringDecoder` handle inbound. `StringEncoder` handles outbound. When the business handler calls `ctx.writeAndFlush(String)`, outbound moves from that handler toward HEAD and hits `StringEncoder`.
 
-Nếu dùng `channel.writeAndFlush(...)`, điểm bắt đầu outbound khác, thường từ tail. Dù vậy, nên hiểu hướng pipeline thay vì phụ thuộc vào một cách ghi để che cấu hình sai.
+If `channel.writeAndFlush(...)` is used, the outbound starting point differs, normally starting from tail. Even so, understand pipeline direction instead of relying on a write call style to mask misconfiguration.
 
-### 6.2. StringEncoder không tự thêm newline
+### 6.2. StringEncoder Does Not Add Newlines Automatically
 
-Đây là lỗi rất phổ biến:
+This is a very common mistake:
 
 ```java
 ctx.writeAndFlush("PONG");
 ```
 
-`StringEncoder` chỉ mã hóa chuỗi thành byte theo charset. Nó không tự thêm LF hoặc CRLF. Nếu protocol yêu cầu CRLF, phải gửi:
+`StringEncoder` only encodes a string into bytes per the charset. It does not append LF or CRLF. If the protocol requires CRLF, send:
 
 ```java
 ctx.writeAndFlush("PONG\r\n");
 ```
 
-Hoặc xây dựng encoder riêng chịu trách nhiệm thêm delimiter. Chỉ chọn một nơi chịu trách nhiệm delimiter để tránh gửi hai newline.
+Or build a dedicated encoder responsible for appending the delimiter. Pick only one place responsible for the delimiter to avoid sending double newlines.
 
-## 7. Ví dụ TCP server theo dòng hoàn chỉnh
+## 7. Complete Line-Based TCP Server Example
 
-Ví dụ dưới đây triển khai command server nhỏ:
+The example below implements a small command server:
 
 - `PING` → `PONG`
-- `ECHO <text>` → trả lại nội dung
-- `QUIT` → trả `BYE`, sau đó đóng channel
-- Dòng rỗng → trả lỗi đơn giản
-- Dòng vượt giới hạn → gửi lỗi và đóng kết nối
+- `ECHO <text>` → echoes the text back
+- `QUIT` → replies `BYE`, then closes the channel
+- Empty line → replies with a simple error
+- Overlong line → sends error and closes the connection
 
-Protocol dùng UTF-8, mỗi lệnh kết thúc bằng LF hoặc CRLF. Decoder bỏ delimiter trước khi business handler nhận chuỗi.
+The protocol uses UTF-8, with each command ending in LF or CRLF. The decoder strips the delimiter before the business handler receives the string.
 
 ### 7.1. CommandHandler
 
@@ -334,8 +334,8 @@ public final class CommandHandler
         if (line.startsWith("ECHO ")) {
             String value = line.substring(5);
 
-            // Production cần policy chống newline injection
-            // và giới hạn kích thước response.
+            // Production needs newline-injection protection
+            // and response size limits.
             ctx.writeAndFlush("ECHO " + value + "\r\n")
                .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
             return;
@@ -360,16 +360,16 @@ public final class CommandHandler
             return;
         }
 
-        // Đây là handler cuối chịu trách nhiệm lỗi trong ví dụ.
+        // This is the final error-handling handler in the example.
         System.err.println("Connection error: " + cause);
         ctx.close();
     }
 }
 ```
 
-`SimpleChannelInboundHandler<String>` phù hợp vì `String` không phải `ReferenceCounted`; không cần release chuỗi. Nếu handler nhận `ByteBuf` trực tiếp và tiêu thụ nó, phải áp dụng đúng hợp đồng reference counting.
+`SimpleChannelInboundHandler<String>` fits because `String` is not `ReferenceCounted`; no release is needed for strings. If a handler receives `ByteBuf` directly and consumes it, it must follow the reference-counting contract.
 
-### 7.2. Khởi tạo pipeline riêng cho từng channel
+### 7.2. Per-Channel Pipeline Initialization
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -414,7 +414,7 @@ public final class LineServerInitializer
 }
 ```
 
-Tạo một `LineBasedFrameDecoder` mới cho mỗi child channel. Đây là decoder có state cumulation/discarding của từng kết nối, không dùng chung một instance cho nhiều pipeline.
+Create a new `LineBasedFrameDecoder` for every child channel. This decoder holds per-connection cumulation/discarding state, so never share one instance across pipelines.
 
 ### 7.3. ServerBootstrap
 
@@ -448,11 +448,11 @@ public final class LineProtocolServer {
 }
 ```
 
-`sync()` trong ví dụ nằm ở `main` thread để chờ bind và chờ server đóng. Không sao chép cách chờ này vào `channelRead()` hoặc callback của EventLoop; handler phải xử lý Future bằng listener nếu cần.
+`sync()` in the example runs on the `main` thread to wait for bind and server shutdown. Do not copy this blocking wait into `channelRead()` or EventLoop callbacks; handlers should handle Futures via listeners if needed.
 
-### 7.4. Thử bằng client dòng lệnh
+### 7.4. Testing With a Command-Line Client
 
-Ví dụ gửi:
+Example input sent:
 
 ```text
 PING\r\n
@@ -460,7 +460,7 @@ ECHO hello netty\n
 QUIT\r\n
 ```
 
-Phản hồi dự kiến:
+Expected responses:
 
 ```text
 PONG\r\n
@@ -468,11 +468,11 @@ ECHO hello netty\r\n
 BYE\r\n
 ```
 
-Một lần gửi nhiều dòng vẫn tạo ba message logic. Nếu client gửi `PING` nhưng không có delimiter, server chưa xử lý lệnh đó.
+Sending multiple lines at once still yields three logical messages. If the client sends `PING` without a delimiter, the server does not process that command yet.
 
-## 8. UTF-8: maxLength tính byte chứ không tính ký tự
+## 8. UTF-8: maxLength Measures Bytes, Not Characters
 
-Một String Java có thể có số ký tự khác số byte UTF-8. Ví dụ `é` thường chiếm hai byte UTF-8, còn một số ký tự khác chiếm ba hoặc bốn byte.
+A Java String can have a different character count than its UTF-8 byte count. For example, `é` takes two UTF-8 bytes, and some characters take three or four bytes.
 
 ```java
 String text = "ééé";
@@ -484,93 +484,93 @@ System.out.println(javaChars); // 3
 System.out.println(utf8Bytes); // 6
 ```
 
-Nếu `maxLength` là 5, dòng chứa ba ký tự `é` có thể vượt giới hạn dù `String.length()` chỉ là 3.
+If `maxLength` is 5, a line containing three `é` characters will exceed the limit even though `String.length()` is only 3.
 
-**Đặt giới hạn ở tầng byte trước khi decode String.** Đây là một lợi ích quan trọng của việc đặt `LineBasedFrameDecoder` trước `StringDecoder`.
+**Enforce limits at the byte layer before decoding Strings.** That is a major benefit of placing `LineBasedFrameDecoder` before `StringDecoder`.
 
-### 8.1. Ký tự UTF-8 bị chia qua TCP read
+### 8.1. UTF-8 Characters Split Across TCP Reads
 
-Một ký tự đa byte có thể bị chia giữa hai lần đọc socket. Khi line decoder chờ đủ LF rồi phát cả frame, `StringDecoder` nhận đủ byte của dòng để giải mã. Không chuyển từng chunk TCP thành String trước framing vì chunk có thể kết thúc giữa một chuỗi byte UTF-8.
+A multi-byte character can be split between two socket reads. When the line decoder waits for LF and then emits the entire frame, `StringDecoder` receives all bytes of the line to decode. Never convert individual TCP chunks into Strings before framing because a chunk may end mid-way through a UTF-8 byte sequence.
 
-### 8.2. UTF-8 không hợp lệ
+### 8.2. Invalid UTF-8
 
-`StringDecoder` là tiện ích chuyển byte thành String theo charset; không nên mặc định nó thực hiện mọi chính sách validation nghiêm ngặt mà protocol yêu cầu. Nếu giao thức cần từ chối chuỗi UTF-8 sai định dạng, dùng decoder charset có cấu hình báo lỗi (`CodingErrorAction.REPORT`) hoặc bước validation riêng.
+`StringDecoder` is a utility that converts bytes to Strings using a charset; do not assume it enforces every strict validation policy a protocol requires. If your protocol must reject malformed UTF-8 strings, use a decoder configured with `CharsetDecoder` and `CodingErrorAction.REPORT` or a dedicated validation step.
 
-Không âm thầm thay thế byte sai bằng ký tự thay thế rồi dùng chuỗi đó làm username, command hoặc dữ liệu định danh nếu tính chính xác byte là yêu cầu bảo mật.
+Never silently substitute invalid bytes with replacement characters and then use that string as a username, command, or identifier when byte accuracy is a security requirement.
 
-## 9. Giao thức theo dòng và newline injection
+## 9. Line Protocols and Newline Injection
 
-Vì LF kết thúc message, payload chứa newline có thể tạo thêm lệnh ngoài ý muốn.
+Because LF terminates a message, a payload containing a newline can inject unintended commands.
 
-Ví dụ ứng dụng nhận dữ liệu người dùng:
+For example, if the application accepts user input:
 
 ```text
 ECHO hello
 QUIT
 ```
 
-Nếu ghép trực tiếp vào một response theo dòng mà không escape, một chuỗi có newline có thể làm peer hiểu thành nhiều response/command.
+If concatenated directly into a line-based response without escaping, a string containing a newline can cause the peer to interpret it as multiple responses or commands.
 
-Các lựa chọn thiết kế:
+Design options:
 
-- Cấm LF/CR trong trường dữ liệu đơn giản.
-- Escape newline theo một quy tắc protocol rõ ràng.
-- Dùng Base64 hoặc encoding an toàn cho payload nhị phân.
-- Chuyển sang length-prefix framing nếu payload tự do có thể chứa mọi byte.
-- Tách header và payload có chiều dài được xác định rõ.
+- Forbid LF/CR in simple data fields.
+- Escape newlines according to an explicit protocol rule.
+- Use Base64 or a safe encoding for binary payloads.
+- Switch to length-prefix framing if arbitrary payloads can contain any byte.
+- Separate headers and payloads with explicitly specified lengths.
 
-**Không chỉ xóa mọi CR/LF một cách tùy tiện** nếu protocol cần bảo toàn nội dung. Sender và receiver phải thống nhất quy tắc escape/unescape.
+**Do not arbitrarily strip all CR/LF** if the protocol needs to preserve content. Sender and receiver must agree on escaping/unescaping rules.
 
-### 9.1. Dòng rỗng
+### 9.1. Empty Lines
 
-Với input:
+Given input:
 
 ```text
 \n
 ```
 
-decoder có thể phát một frame có độ dài bằng 0. Ứng dụng cần quy định dòng rỗng là:
+the decoder can emit a zero-length frame. The application must specify whether an empty line is:
 
-- Lệnh không hợp lệ.
-- Keepalive/no-op.
-- Dữ liệu rỗng có ý nghĩa.
-- Dấu phân cách bị gửi dư do client lỗi.
+- An invalid command.
+- A keepalive/no-op.
+- Meaningful empty data.
+- An extra delimiter sent by a buggy client.
 
-Không để behavior phụ thuộc vào việc handler tình cờ bỏ qua chuỗi rỗng.
+Do not leave behavior dependent on the handler accidentally ignoring empty strings.
 
-## 10. Giao thức dòng có thể nhận nhiều request liên tiếp
+## 10. Line Protocols Can Receive Pipelined Requests
 
-Một client có thể gửi:
+A client may send:
 
 ```text
 PING\nPING\nPING\n
 ```
 
-Server nhận ba frame và business handler được gọi ba lần. Đây là pipelining đơn giản. Nếu xử lý đồng bộ, response thường được phát theo thứ tự xử lý callback. Nhưng nếu mỗi lệnh được offload sang worker pool và hoàn tất bất đồng bộ, response có thể về sai thứ tự.
+The server receives three frames and invokes the business handler three times. This is simple pipelining. When processed synchronously, responses normally go out in callback order. However, if each command is offloaded to a worker pool and completes asynchronously, responses can return out of order.
 
-Ví dụ:
+Example:
 
 ```text
-Request #1: tra cứu chậm
-Request #2: tra cứu nhanh
+Request #1: slow lookup
+Request #2: fast lookup
 
-Response #2 có thể hoàn tất trước response #1.
+Response #2 may complete before response #1.
 ```
 
-Nếu protocol yêu cầu thứ tự, cần:
+If the protocol requires ordering, you must:
 
-- Xử lý tuần tự theo channel.
-- Gắn request ID và cho phép response out-of-order theo hợp đồng.
-- Giữ sequence number và reorder response trước khi ghi.
-- Giới hạn số request pending trên mỗi channel.
+- Process sequentially per channel.
+- Attach request IDs and permit out-of-order responses by contract.
+- Maintain sequence numbers and reorder responses before writing.
+- Limit pending requests per channel.
 
-`LineBasedFrameDecoder` chỉ đảm bảo tách frame theo thứ tự byte stream. Nó **không đảm bảo** business async hoàn tất theo thứ tự ban đầu.
+`LineBasedFrameDecoder` only guarantees frame splitting in byte-stream order. It **does not guarantee** asynchronous business work finishes in the original order.
 
-## 11. Khi nào dùng DelimiterBasedFrameDecoder thay cho LineBasedFrameDecoder?
+## 11. When to Use DelimiterBasedFrameDecoder Instead of LineBasedFrameDecoder?
 
-`LineBasedFrameDecoder` phù hợp khi delimiter là LF hoặc CRLF. Nếu protocol dùng delimiter khác, có nhiều delimiter, hoặc cần cấu hình delimiter tùy biến, hãy cân nhắc `DelimiterBasedFrameDecoder`.
+`LineBasedFrameDecoder` fits when the delimiter is LF or CRLF. If the protocol uses another delimiter, multiple delimiters, or needs custom delimiter configuration, consider `DelimiterBasedFrameDecoder`.
 
-Ví dụ giao thức kết thúc bằng `;`:
+Example protocol ending with `;`:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -589,92 +589,92 @@ ch.pipeline().addLast(
 );
 ```
 
-Cần quản lý delimiter buffer đúng theo API/phiên bản đang dùng và không chia sẻ một buffer có ownership mutable sai cách. Có thể sử dụng delimiter constant được Netty cung cấp nếu phù hợp.
+Manage the delimiter buffer properly per the API/version in use and avoid sharing buffers with improper mutable ownership. Use Netty-provided delimiter constants if suitable.
 
-Không nên cố dùng `LineBasedFrameDecoder` cho protocol delimiter tùy ý bằng cách tự thay đổi nội dung byte hoặc coi CR đơn lẻ là newline. Chọn decoder phù hợp với wire format.
+Do not force `LineBasedFrameDecoder` onto an arbitrary delimiter protocol by rewriting byte contents or treating standalone CR as a newline. Pick a decoder matching the wire format.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Decoder | Khi nên dùng |
+| Decoder | When to Use |
 | --- | --- |
-| `LineBasedFrameDecoder` | Dòng kết thúc bằng LF hoặc CRLF |
-| `DelimiterBasedFrameDecoder` | Delimiter tùy chỉnh hoặc nhiều delimiter |
-| `LengthFieldBasedFrameDecoder` | Frame có trường length prefix |
-| `FixedLengthFrameDecoder` | Mọi frame có cùng độ dài |
-| `ByteToMessageDecoder` tự viết | Protocol đặc thù không được decoder có sẵn đáp ứng |
+| `LineBasedFrameDecoder` | Lines ending in LF or CRLF |
+| `DelimiterBasedFrameDecoder` | Custom delimiter or multiple delimiters |
+| `LengthFieldBasedFrameDecoder` | Frames with a length-prefix field |
+| `FixedLengthFrameDecoder` | All frames have the same length |
+| Custom `ByteToMessageDecoder` | Custom protocol not covered by built-in decoders |
 
-## 12. LineBasedFrameDecoder là ByteToMessageDecoder có state
+## 12. LineBasedFrameDecoder Is a Stateful ByteToMessageDecoder
 
-`LineBasedFrameDecoder` dựa trên `ByteToMessageDecoder`. Decoder kiểu này có thể giữ cumulation qua nhiều lần inbound read để chờ frame đầy đủ.
+`LineBasedFrameDecoder` extends `ByteToMessageDecoder`. This kind of decoder may hold cumulation across multiple inbound reads while waiting for a complete frame.
 
-Vì thế:
+Therefore:
 
-- Không đánh dấu instance decoder là `@Sharable`.
-- Tạo instance mới cho mỗi channel pipeline.
-- Không dùng chung một decoder cho nhiều kết nối.
-- Không tự release cumulation mà framework quản lý.
-- Khi frame được phát ra, downstream nhận ownership của output theo contract decoder.
+- Do not mark decoder instances as `@Sharable`.
+- Create a new instance per channel pipeline.
+- Never share one decoder across multiple connections.
+- Never manually release cumulation managed by the framework.
+- Once a frame is emitted, downstream takes output ownership per the decoder contract.
 
-Một cấu hình sai:
+An incorrect setup:
 
 ```java
 private static final LineBasedFrameDecoder SHARED =
     new LineBasedFrameDecoder(4096);
 
-// Dùng cùng instance cho nhiều child channel: SAI.
+// Reusing the same instance across child channels: WRONG.
 ```
 
-State của decoder có thể chứa byte dở dang từ một kết nối. Dùng chung có thể gây xung đột registration hoặc vi phạm cách ly dữ liệu giữa các channel.
+Decoder state may hold partial bytes from one connection. Sharing it can cause registration conflicts or break data isolation between channels.
 
-Cấu hình đúng là khởi tạo trong `ChannelInitializer.initChannel(...)`, như ví dụ ở trên.
+The right configuration instantiates it inside `ChannelInitializer.initChannel(...)`, as shown earlier.
 
-## 13. ByteBuf ownership khi frame đi qua StringDecoder
+## 13. ByteBuf Ownership When Frames Flow Through StringDecoder
 
-Khi `LineBasedFrameDecoder` phát frame kiểu `ByteBuf`, `StringDecoder` tiếp tục biến nó thành `String`.
+When `LineBasedFrameDecoder` emits a `ByteBuf` frame, `StringDecoder` converts it into a `String`.
 
-Luồng ownership thông thường:
+Typical ownership flow:
 
 ```text
 TCP inbound bytes
   → LineBasedFrameDecoder
-      giữ cumulation khi chưa đủ delimiter
-      phát ByteBuf frame hoàn chỉnh
+      holds cumulation until delimiter completes
+      emits complete frame ByteBuf
   → StringDecoder
-      nhận ByteBuf
-      tạo String
-      auto-release ByteBuf input được chấp nhận
+      receives ByteBuf
+      creates String
+      auto-releases accepted input ByteBuf
   → BusinessHandler
-      nhận String, không cần release
+      receives String, no release needed
 ```
 
-Không gọi `frame.release()` thủ công ở business handler sau khi đã đi qua `StringDecoder`; business handler không còn nhận ByteBuf. Cũng không tự release input trong `StringDecoder` tùy biến nếu đang kế thừa `MessageToMessageDecoder` và lớp cơ sở đã auto-release input.
+Do not call `frame.release()` manually in the business handler after `StringDecoder`; the business handler no longer receives a ByteBuf. Also do not manually release input in a custom `StringDecoder` subclassing `MessageToMessageDecoder` where the base class already auto-releases inputs.
 
-Nếu bỏ `StringDecoder` và để business handler nhận trực tiếp `ByteBuf`, handler phải quản lý reference counting theo cách của nó:
+If you omit `StringDecoder` and let the business handler receive `ByteBuf` directly, the handler must manage reference counting accordingly:
 
-- `ChannelInboundHandlerAdapter`: forward thì chuyển ownership; consume thì release.
-- `SimpleChannelInboundHandler<ByteBuf>` mặc định: auto-release input được chấp nhận; muốn forward/giữ qua callback cần retain/copy phù hợp.
+- `ChannelInboundHandlerAdapter`: transfer ownership when forwarding; release when consuming.
+- Default `SimpleChannelInboundHandler<ByteBuf>`: auto-releases accepted input; retain/copy appropriately if forwarding or keeping beyond the callback.
 
-### 13.1. Không giữ ByteBuf sau callback nếu không retain/copy
+### 13.1. Do Not Keep ByteBuf After Callback Without Retaining or Copying
 
-Nếu một handler nhận `ByteBuf` frame rồi đẩy sang worker queue, cần ownership rõ ràng. Với `SimpleChannelInboundHandler`, callback kết thúc có thể auto-release frame. Chuyển `String`/object immutable sang worker thường dễ quản lý hơn; nếu cần giữ byte, dùng retained view hoặc copy và release ở worker trong mọi nhánh.
+If a handler receives a `ByteBuf` frame and pushes it onto a worker queue, ownership must be explicit. With `SimpleChannelInboundHandler`, ending the callback may auto-release the frame. Passing an immutable `String`/object to workers is usually easier to manage; if you must keep bytes, use a retained view or copy and release in the worker across all branches.
 
-## 14. Backpressure và bảo vệ server trước client gửi dòng vô hạn
+## 14. Backpressure and Protecting the Server Against Infinite-Line Clients
 
-Giới hạn `maxLength` là lớp bảo vệ quan trọng nhưng không phải toàn bộ chính sách chống quá tải.
+`maxLength` is an important safeguard, yet not a complete overload-protection policy.
 
-Một client có thể gửi nhiều dòng ngắn với tốc độ rất cao. Một client khác gửi một dòng dài nhưng không bao giờ kết thúc. Một client khác đọc response rất chậm khiến outbound queue tăng.
+One client can send short lines at a very high rate. Another can send a long line that never terminates. Another can read responses very slowly, growing the outbound queue.
 
-Các biện pháp:
+Measures:
 
-1. **Max line length:** giới hạn bytes mỗi frame.
-2. **Read/idle timeout:** phát hiện peer giữ kết nối nhưng không hoàn tất message.
-3. **Rate limit:** giới hạn số dòng/giây theo channel hoặc principal.
-4. **Pending request quota:** giới hạn request đang xử lý đồng thời.
-5. **Outbound watermark:** quan sát `channel.isWritable()` và `channelWritabilityChanged`.
-6. **Bounded worker queue:** không xếp công việc không giới hạn từ handler.
-7. **Connection limit:** hạn chế tổng số kết nối và tài nguyên giữ cho mỗi client.
+1. **Max line length:** limit bytes per frame.
+2. **Read/idle timeout:** detect peers holding connections without completing messages.
+3. **Rate limit:** cap lines/second per channel or principal.
+4. **Pending request quota:** limit concurrently processing requests.
+5. **Outbound watermark:** observe `channel.isWritable()` and `channelWritabilityChanged`.
+6. **Bounded worker queue:** never enqueue unbounded work from handlers.
+7. **Connection limit:** cap total connections and resources held per client.
 
-Ví dụ phản ứng khi channel không writable:
+Example reaction when a channel becomes unwritable:
 
 ```java
 @Override
@@ -689,17 +689,17 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx) {
 }
 ```
 
-`resumeProducer` và `pauseProducer` là hàm ứng dụng tự định nghĩa. `isWritable()` là tín hiệu trạng thái, không thay thế quota pending bytes.
+`resumeProducer` and `pauseProducer` are application-defined functions. `isWritable()` is a status signal, not a replacement for pending-byte quotas.
 
-**Không chặn EventLoop bằng cách đợi channel writable trong vòng lặp.** Hãy dừng producer và tiếp tục khi nhận event.
+**Never block the EventLoop by waiting in a loop for the channel to become writable.** Pause the producer and resume when the event fires.
 
-### 14.1. AUTO_READ và đọc có kiểm soát
+### 14.1. AUTO_READ and Controlled Reading
 
-Với downstream chậm, ứng dụng có thể cân nhắc `ChannelConfig.setAutoRead(false)` và chủ động gọi `read()` khi sẵn sàng. Đây là thiết kế flow-control cần được kiểm thử kỹ, vì nếu quên yêu cầu đọc tiếp, kết nối có thể đứng. Đừng tắt `AUTO_READ` chỉ để che một queue không giới hạn.
+With slow downstreams, an application may consider `ChannelConfig.setAutoRead(false)` and explicitly invoke `read()` when ready. This flow-control design must be thoroughly tested, because forgetting to request the next read can stall the connection. Never disable `AUTO_READ` merely to hide an unbounded queue.
 
-## 15. TLS: giải mã trước khi định khung dòng
+## 15. TLS: Decrypt Before Line Framing
 
-Nếu line protocol chạy trên TLS, inbound pipeline cần để `SslHandler` giải mã ciphertext trước khi `LineBasedFrameDecoder` tìm LF.
+When a line protocol runs over TLS, the inbound pipeline must let `SslHandler` decrypt ciphertext before `LineBasedFrameDecoder` scans for LF.
 
 ```java
 ch.pipeline().addLast(
@@ -715,45 +715,45 @@ Inbound:
 
 ```text
 TCP ciphertext
-  → SslHandler giải mã
+  → SslHandler decrypts
   → plaintext byte stream
   → LineBasedFrameDecoder
   → StringDecoder
   → business
 ```
 
-Outbound đi ngược:
+Outbound runs backward:
 
 ```text
 business String + CRLF
   → StringEncoder
-  → SslHandler mã hóa TLS record
+  → SslHandler encrypts TLS records
   → TCP
 ```
 
-TLS record boundary không phải line boundary. Một dòng có thể trải qua nhiều TLS records; nhiều dòng có thể nằm trong cùng một đoạn plaintext. Framing vẫn cần thiết sau TLS.
+TLS record boundaries are not line boundaries. One line may span multiple TLS records; multiple lines may sit in a single plaintext segment. Framing is still required after TLS.
 
-Không gọi `handshakeFuture().sync()` trong EventLoop. Dùng listener để chỉ xử lý lệnh ứng dụng sau khi handshake thành công; kiểm tra chứng chỉ và hostname theo chính sách client.
+Never call `handshakeFuture().sync()` on the EventLoop. Use listeners to process application commands only after the handshake succeeds; verify certificates and hostnames per client policy.
 
-## 16. UDP có cần LineBasedFrameDecoder không?
+## 16. Does UDP Need LineBasedFrameDecoder?
 
-UDP đã bảo toàn ranh giới datagram ở tầng transport: mỗi `DatagramPacket` là một datagram. Thông thường không cần `LineBasedFrameDecoder` để tái lắp TCP-style stream.
+UDP already preserves datagram boundaries at the transport layer: each `DatagramPacket` is one datagram. Normally `LineBasedFrameDecoder` is not needed to reassemble a TCP-style stream.
 
-Tuy vậy, một protocol UDP vẫn có thể định nghĩa nội dung datagram là một dòng văn bản. Khi đó, ứng dụng có thể decode từng datagram theo quy tắc riêng, nhưng cần nhớ:
+Still, a UDP protocol may define a datagram's content as a line of text. In that case, the application can decode each datagram by its own rules, remembering that:
 
-- Một datagram không tự chia thành nhiều lần `channelRead` như TCP stream.
-- UDP có thể mất, trùng hoặc đảo thứ tự datagram.
-- Datagram payload có giới hạn kích thước thực tế của mạng/path MTU.
-- Nếu datagram chứa nhiều dòng, cần quy định rõ có chấp nhận nhiều message trong một packet hay không.
-- `DatagramPacket`/content vẫn có ownership và reference counting cần quản lý.
+- One datagram does not split across multiple `channelRead` calls like a TCP stream.
+- UDP can drop, duplicate, or reorder datagrams.
+- Datagram payloads have practical network/path MTU limits.
+- If a datagram holds multiple lines, explicitly define whether multiple messages per packet are permitted.
+- `DatagramPacket`/content still have ownership and reference counting to manage.
 
-Đừng dùng line decoder TCP như một cơ chế bảo đảm độ tin cậy hoặc thứ tự cho UDP.
+Never use a TCP line decoder as a reliability or ordering mechanism for UDP.
 
-## 17. Kiểm thử bằng EmbeddedChannel
+## 17. Testing With EmbeddedChannel
 
-`EmbeddedChannel` cho phép kiểm tra framing mà không cần socket thật. Những test quan trọng nhất là fragmentation, coalescing, CRLF/LF, delimiter stripping, dòng rỗng và dòng quá dài.
+`EmbeddedChannel` lets you verify framing without real sockets. The most important tests cover fragmentation, coalescing, CRLF/LF, delimiter stripping, empty lines, and overlong lines.
 
-### 17.1. Một dòng bị chia qua nhiều lần writeInbound
+### 17.1. One Line Split Across Multiple writeInbound Calls
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -795,9 +795,9 @@ class LineFragmentationTest {
 }
 ```
 
-Hai lần đầu chưa có LF nên không có frame. Khi byte LF đến, decoder phát đúng một frame `PING`, bỏ CRLF theo cấu hình.
+The first two chunks lack LF, so no frame is emitted. When the LF byte arrives, the decoder emits one `PING` frame with CRLF stripped as configured.
 
-### 17.2. Nhiều dòng trong một lần inbound
+### 17.2. Multiple Lines in One Inbound Call
 
 ```java
 @Test
@@ -825,9 +825,9 @@ void splitsCoalescedLinesAndPreservesOrder() {
 }
 ```
 
-Test xác minh ba frame: `A`, `B` và dòng rỗng. Dòng `B` dùng CRLF, còn `A` dùng LF.
+This test verifies three frames: `A`, `B`, and an empty line. Line `B` uses CRLF, whereas `A` uses LF.
 
-### 17.3. Giữ delimiter khi stripDelimiter=false
+### 17.3. Keeping Delimiters With stripDelimiter=false
 
 ```java
 @Test
@@ -849,9 +849,9 @@ void keepsDelimiterWhenConfigured() {
 }
 ```
 
-Đây là method test bổ sung trong cùng test class; cần import các lớp từ ví dụ trước.
+This is an additional test method in the same test class; include the imports from the previous example.
 
-### 17.4. Kiểm tra failFast bằng exception handler
+### 17.4. Testing failFast With an Exception Handler
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -895,9 +895,9 @@ class LineLengthTest {
 }
 ```
 
-Handler cuối trong test bắt exception để `EmbeddedChannel` không phải ném lại exception chưa xử lý ra caller. Test tập trung vào việc decoder phát `TooLongFrameException` khi vượt ngưỡng với `failFast=true`.
+The trailing handler in the test catches the exception so `EmbeddedChannel` does not rethrow an unhandled exception to the caller. The test focuses on verifying the decoder emits `TooLongFrameException` upon exceeding the threshold with `failFast=true`.
 
-### 17.5. failFast=false chờ delimiter mới báo
+### 17.5. failFast=false Waits for Delimiter Before Reporting
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -944,11 +944,11 @@ class NonFailFastLineLengthTest {
 }
 ```
 
-`failFast=false` không có nghĩa decoder chấp nhận dòng quá dài; nó trì hoãn thời điểm báo lỗi tới khi kết thúc dòng đã discard.
+`failFast=false` does not mean the decoder accepts overlong lines; it delays reporting the error until the discarded line terminates.
 
-### 17.6. Kiểm tra server response qua encoder
+### 17.6. Testing Server Responses Through the Encoder
 
-Có thể ghép framing, string decoder/encoder và handler vào một `EmbeddedChannel`:
+You can combine framing, string decoder/encoder, and handler in one `EmbeddedChannel`:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -974,7 +974,7 @@ class CommandHandlerIntegrationTest {
         );
 
         try {
-            // Handler tiêu thụ inbound String, vì vậy writeInbound trả false.
+            // Handler consumes inbound String, so writeInbound returns false.
             ch.writeInbound(
                 Unpooled.copiedBuffer("PING\r\n", StandardCharsets.UTF_8));
 
@@ -993,131 +993,131 @@ class CommandHandlerIntegrationTest {
 }
 ```
 
-Test này xác minh cả inbound framing và outbound encoding. `CommandHandler` phải là class ở ví dụ server phía trên. Khi lấy `ByteBuf` khỏi outbound queue, test là consumer và phải release nó.
+This test verifies both inbound framing and outbound encoding. `CommandHandler` must be the class from the server example above. When pulling a `ByteBuf` from the outbound queue, the test is the consumer and must release it.
 
-### 17.7. Ma trận kiểm thử cần có
+### 17.7. Essential Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Một dòng chia thành nhiều TCP chunks | Chỉ phát sau LF |
-| Nhiều dòng trong một chunk | Phát từng frame theo đúng thứ tự |
-| LF | Frame được tách đúng |
-| CRLF | CRLF được nhận diện là delimiter |
-| `stripDelimiter=true` | Output không chứa delimiter |
-| `stripDelimiter=false` | Output chứa delimiter |
-| Dòng rỗng | Phát frame rỗng theo protocol |
-| Dòng đúng ngưỡng | Được chấp nhận theo semantics đã test |
-| Dòng vượt maxLength | `TooLongFrameException` |
-| `failFast=true` | Báo lỗi khi phát hiện vượt ngưỡng |
-| `failFast=false` | Báo lỗi sau khi discard tới delimiter |
-| Dòng quá dài rồi tới dòng hợp lệ | Decoder đồng bộ lại nếu policy tiếp tục |
-| EOF trước LF | Không tự coi partial line là frame hoàn chỉnh |
-| UTF-8 đa byte chia qua reads | Decode đúng khi frame đủ |
-| Payload có newline | Escape/reject theo protocol |
-| Outbound response | Có đúng một delimiter |
-| Client đọc chậm | Có quota và backpressure |
+| One line split across multiple TCP chunks | Emitted only after LF |
+| Multiple lines in one chunk | Emits each frame in order |
+| LF | Frame split properly |
+| CRLF | CRLF recognized as delimiter |
+| `stripDelimiter=true` | Output omits delimiter |
+| `stripDelimiter=false` | Output retains delimiter |
+| Empty line | Emits empty frame per protocol |
+| Exact threshold line | Accepted per tested semantics |
+| Line exceeding maxLength | `TooLongFrameException` |
+| `failFast=true` | Reports error as soon as threshold is exceeded |
+| `failFast=false` | Reports error after discarding to delimiter |
+| Overlong line followed by valid line | Decoder resynchronizes if policy continues |
+| EOF before LF | Partial line not treated as complete frame |
+| Multi-byte UTF-8 split across reads | Decoded properly once frame is complete |
+| Payload containing newline | Escaped/rejected per protocol |
+| Outbound response | Contains exactly one delimiter |
+| Slow-reading client | Quotas and backpressure hold |
 
-`EmbeddedChannel` xác minh logic codec/pipeline. Nó không mô phỏng chính xác cách kernel chia TCP packets, TLS handshake qua mạng hoặc độ trễ client thật; các trường hợp đó cần integration/load test.
+`EmbeddedChannel` verifies codec/pipeline logic. It does not faithfully simulate kernel TCP packet splitting, TLS handshakes over the network, or real client latencies; those require integration/load tests.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-**Lỗi 1 — Coi mỗi channelRead là một dòng.** TCP không giữ message boundary. Đặt `LineBasedFrameDecoder` trước business handler.
+**Mistake 1 — Treating every channelRead as one line.** TCP does not preserve message boundaries. Place `LineBasedFrameDecoder` before business handlers.
 
-**Lỗi 2 — Decode String trước framing.** Một ký tự UTF-8 hoặc delimiter có thể bị chia giữa các lần read. Tách frame ở byte level trước.
+**Mistake 2 — Decoding Strings before framing.** A UTF-8 character or delimiter can be split across reads. Split frames at the byte level first.
 
-**Lỗi 3 — Không đặt maxLength.** Client có thể gửi dòng vô hạn. Luôn chọn giới hạn theo protocol và kiểm tra hành vi discard.
+**Mistake 3 — Omitting maxLength.** A client can send an endless line. Always pick a limit per protocol and test discard behavior.
 
-**Lỗi 4 — Nghĩ failFast=false là không có giới hạn.** Decoder vẫn discard dòng quá dài và báo lỗi khi gặp delimiter; nó chỉ trì hoãn thông báo.
+**Mistake 4 — Thinking failFast=false means no limit.** The decoder still discards the overlong line and reports an error at the delimiter; it only delays notification.
 
-**Lỗi 5 — Nghĩ decoder tự đóng channel.** `TooLongFrameException` đi qua exception pipeline; application cần quyết định close hoặc recovery.
+**Mistake 5 — Assuming the decoder closes the channel automatically.** `TooLongFrameException` flows through the exception pipeline; the application decides whether to close or recover.
 
-**Lỗi 6 — Quên StringEncoder không thêm newline.** Tự thêm `\n` hoặc `\r\n` đúng một lần.
+**Mistake 6 — Forgetting StringEncoder does not add newlines.** Append `\n` or `\r\n` explicitly once.
 
-**Lỗi 7 — Dùng String.length() để giới hạn UTF-8.** `maxLength` tính byte; đo `getBytes(UTF_8).length` ở phía tạo message.
+**Mistake 7 — Using String.length() to cap UTF-8.** `maxLength` counts bytes; measure `getBytes(UTF_8).length` on the sender side.
 
-**Lỗi 8 — Chia sẻ một LineBasedFrameDecoder instance giữa các channel.** Decoder giữ cumulation/discarding state; tạo instance riêng trong `ChannelInitializer`.
+**Mistake 8 — Sharing one LineBasedFrameDecoder instance across channels.** The decoder holds cumulation/discarding state; create a separate instance inside `ChannelInitializer`.
 
-**Lỗi 9 — Giữ partial line không giới hạn thời gian.** Dùng maxLength, idle/read timeout và giới hạn connection.
+**Mistake 9 — Holding partial lines indefinitely.** Use maxLength, idle/read timeouts, and connection limits.
 
-**Lỗi 10 — Không định nghĩa EOF.** Nếu peer đóng trước LF, quyết định rõ partial line có hợp lệ hay bị loại.
+**Mistake 10 — Not defining EOF behavior.** If a peer closes before LF, explicitly decide whether a partial line is valid or discarded.
 
-**Lỗi 11 — Cho phép newline trong payload mà không escape.** Có thể gây command/response injection.
+**Mistake 11 — Allowing unescaped newlines in payloads.** Can cause command/response injection.
 
-**Lỗi 12 — Offload lệnh rồi response đảo thứ tự.** Thiết kế request ID, per-channel serialization hoặc reorder policy.
+**Mistake 12 — Offloading commands and returning responses out of order.** Design request IDs, per-channel serialization, or a reordering policy.
 
-**Lỗi 13 — Chặn EventLoop để đợi dữ liệu đủ dòng.** Decoder đã tích lũy và gọi lại khi có dữ liệu; không dùng vòng lặp, sleep hoặc blocking wait.
+**Mistake 13 — Blocking the EventLoop waiting for a full line.** The decoder already cumulates and invokes again when data arrives; never use loops, sleep, or blocking waits.
 
-**Lỗi 14 — Release ByteBuf ở business handler sau StringDecoder.** Business nhận String; frame input đã được codec xử lý ownership.
+**Mistake 14 — Releasing ByteBuf in the business handler after StringDecoder.** Business receives Strings; input frame ownership was already handled by the codec.
 
-**Lỗi 15 — Dùng line protocol cho payload nhị phân tùy ý.** Chọn length-prefix hoặc một framing phù hợp nếu mọi byte đều có thể xuất hiện trong payload.
+**Mistake 15 — Using a line protocol for arbitrary binary payloads.** Choose length-prefixing or another suitable framing if any byte value can appear in the payload.
 
-## 19. Thiết kế protocol theo dòng trong production
+## 19. Designing Line Protocols for Production
 
-Một line protocol tốt cần đặc tả rõ:
+A solid line protocol should clearly specify:
 
-| Thành phần | Câu hỏi cần quyết định |
+| Component | Decision Needed |
 | --- | --- |
-| Charset | UTF-8 hay charset khác? Byte sai được reject hay thay thế? |
-| Delimiter | LF hay CRLF? Có chấp nhận cả hai? |
-| Max length | Tối đa bao nhiêu byte, delimiter tính ra sao? |
-| Empty line | Hợp lệ, no-op hay protocol error? |
-| EOF | Partial line trước close được xử lý thế nào? |
-| Escaping | CR/LF bên trong payload được biểu diễn ra sao? |
-| Pipelining | Có cho gửi nhiều lệnh mà không đợi response không? |
-| Ordering | Response bắt buộc theo request order hay có request ID? |
-| Error policy | Frame quá dài/UTF-8 sai/command sai thì close hay trả lỗi? |
-| Timeout | Bao lâu không hoàn tất một dòng thì đóng? |
-| Security | TLS, authentication, authorization, rate limit ra sao? |
-| Backpressure | Giới hạn pending request, queue và outbound bytes thế nào? |
+| Charset | UTF-8 or another charset? Are invalid bytes rejected or replaced? |
+| Delimiter | LF or CRLF? Are both accepted? |
+| Max length | Maximum byte count, and how the delimiter is counted? |
+| Empty line | Valid, no-op, or protocol error? |
+| EOF | How is a partial line before close handled? |
+| Escaping | How are CR/LF inside payloads represented? |
+| Pipelining | May clients send multiple commands without waiting for responses? |
+| Ordering | Must responses follow request order or use request IDs? |
+| Error policy | On overlong line/bad UTF-8/bad command, close or return an error? |
+| Timeout | How long without completing a line before closing? |
+| Security | What are the TLS, authentication, authorization, and rate limit rules? |
+| Backpressure | How are pending requests, queues, and outbound bytes bounded? |
 
-### 19.1. Khi line protocol không còn phù hợp
+### 19.1. When a Line Protocol Is No Longer Suitable
 
-Line protocol dễ đọc và tiện debug, nhưng không phù hợp với mọi loại dữ liệu:
+Line protocols are human-readable and convenient to debug, yet unsuitable for all data types:
 
-- Payload chứa newline tự do cần escaping phức tạp.
-- Binary data có thể chứa mọi byte.
-- Message có kích thước lớn hoặc stream nhiều phần.
-- Cần metadata length rõ ràng để cấp phát/kiểm soát trước.
-- Cần tương thích với protocol có schema hoặc multiplex nhiều stream.
+- Payloads containing arbitrary newlines requiring complex escaping.
+- Binary data that may include any byte value.
+- Large messages or multi-part streams.
+- Need for explicit length metadata for upfront allocation/bounds checks.
+- Need for schema-driven protocols or stream multiplexing.
 
-Trong các trường hợp đó, length-prefix framing, TLV hoặc codec chuyên biệt có thể phù hợp hơn.
+In such cases, length-prefix framing, TLV, or specialized codecs may be a better fit.
 
-### 19.2. Tách parser khỏi nghiệp vụ
+### 19.2. Decouple Parsers From Business Logic
 
-Business handler nên nhận một frame/command hoàn chỉnh và xử lý ngữ nghĩa. Nó không nên tự scan newline, ghép byte hoặc sửa reader index của cumulation. Tách rõ:
+Business handlers should receive a complete frame/command and handle semantics. They should not scan for newlines, merge bytes, or manipulate cumulation reader indices. Cleanly separate:
 
-- **Transport:** TCP/UDP và channel lifecycle.
-- **Framing:** xác định ranh giới message.
-- **Decoding:** chuyển bytes thành object.
-- **Validation:** kiểm tra format, size, charset và command.
-- **Business:** xử lý nghiệp vụ.
-- **Encoding/framing outbound:** tạo byte message đúng protocol.
+- **Transport:** TCP/UDP and channel lifecycle.
+- **Framing:** identifying message boundaries.
+- **Decoding:** turning bytes into objects.
+- **Validation:** checking format, size, charset, and commands.
+- **Business:** handling business logic.
+- **Outbound encoding/framing:** producing wire messages matching the protocol.
 
-Cách tách này giúp kiểm thử từng lớp, thay đổi transport và xử lý lỗi chính xác hơn.
+This separation makes each layer easier to test, allows changing transports, and supports accurate error handling.
 
-## 20. Câu hỏi tự kiểm tra và bài tập
+## 20. Self-Check Questions and Exercises
 
-1. Vì sao một TCP `write("PING\n")` không bảo đảm server nhận một lần `channelRead()` chứa cả dòng?
-2. `LineBasedFrameDecoder` nhận biết delimiter nào? CRLF được xử lý ra sao?
-3. `stripDelimiter=true` và `false` khác nhau thế nào đối với output frame?
-4. `maxLength` được tính theo byte hay ký tự? Vì sao UTF-8 quan trọng?
-5. `failFast=true` khác `failFast=false` về thời điểm báo `TooLongFrameException` như thế nào?
-6. Khi một dòng quá dài, vì sao decoder cần discard tới delimiter trước khi tiếp tục xử lý dòng tiếp theo?
-7. Decoder có tự đóng channel khi dòng quá dài không? Handler nên xử lý exception ra sao?
-8. Nếu client đóng kết nối khi chưa gửi LF, có nên tự coi phần byte còn lại là một dòng hoàn chỉnh không?
-9. Vì sao `StringDecoder` phải đứng sau `LineBasedFrameDecoder`?
-10. Vì sao `StringEncoder` không tự thêm newline?
-11. Nếu payload chứa `\n`, những rủi ro protocol injection nào có thể xuất hiện?
-12. Vì sao không nên chia sẻ một `LineBasedFrameDecoder` instance cho nhiều channel?
-13. `LineBasedFrameDecoder` có thay thế timeout và rate limit không?
-14. Khi business handler offload command sang worker pool, làm sao bảo đảm response đúng thứ tự?
-15. Khi nào nên dùng `DelimiterBasedFrameDecoder` hoặc `LengthFieldBasedFrameDecoder` thay cho line decoder?
-16. TLS record boundary có phải line boundary không? Pipeline nên đặt `SslHandler` ở đâu?
-17. Vì sao UDP datagram thường không cần TCP-style line cumulation?
-18. `EmbeddedChannel` có thể xác minh fragmentation/coalescing và giới hạn dòng đến đâu? Phần nào cần socket integration test?
+1. Why does a TCP `write("PING\n")` not guarantee the server gets a single `channelRead()` holding the entire line?
+2. Which delimiters does `LineBasedFrameDecoder` recognize? How is CRLF handled?
+3. How do `stripDelimiter=true` and `false` differ in the output frame?
+4. Is `maxLength` measured in bytes or characters? Why does UTF-8 matter?
+5. How do `failFast=true` and `failFast=false` differ in when `TooLongFrameException` is raised?
+6. When a line is too long, why must the decoder discard up to the delimiter before continuing with the next line?
+7. Does the decoder automatically close the channel when a line is overlong? How should handlers deal with the exception?
+8. If a client closes the connection without sending LF, should remaining bytes automatically be treated as a complete line?
+9. Why must `StringDecoder` follow `LineBasedFrameDecoder`?
+10. Why does `StringEncoder` not automatically append a newline?
+11. If payloads can contain `\n`, what protocol injection risks arise?
+12. Why should one `LineBasedFrameDecoder` instance not be shared across multiple channels?
+13. Does `LineBasedFrameDecoder` replace timeouts and rate limits?
+14. When a business handler offloads commands to a worker pool, how do you preserve response ordering?
+15. When should you use `DelimiterBasedFrameDecoder` or `LengthFieldBasedFrameDecoder` instead of a line decoder?
+16. Are TLS record boundaries line boundaries? Where should `SslHandler` sit in the pipeline?
+17. Why do UDP datagrams normally not need TCP-style line cumulation?
+18. How far can `EmbeddedChannel` verify fragmentation/coalescing and line limits? What parts require socket integration tests?
 
-**Bài tập thực hành:** tạo `EmbeddedChannel` gồm `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder` và command handler. Kiểm thử dòng `PING\r\n` bị chia thành ba chunk; kiểm thử ba dòng LF/CRLF đến trong cùng một buffer; thử `stripDelimiter=false`; viết hai test `failFast=true/false` cho dòng vượt ngưỡng. Sau đó chạy TCP server thật, gửi nhiều lệnh liên tiếp, thử dòng không có LF, dòng quá dài, UTF-8 đa byte, client đọc chậm và đóng channel giữa dòng. Ghi nhận cách decoder discard, exception handler đóng kết nối, response giữ delimiter đúng một lần và EventLoop không bị chặn.
+**Hands-on exercise:** create an `EmbeddedChannel` containing `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder`, and a command handler. Test `PING\r\n` split across three chunks; test three LF/CRLF lines arriving in one buffer; try `stripDelimiter=false`; write two tests for `failFast=true/false` on overlong lines. Then run a real TCP server, send multiple consecutive commands, test lines missing LF, overlong lines, multi-byte UTF-8, slow-reading clients, and mid-line channel closures. Observe how the decoder discards, how the exception handler closes the connection, that responses include the delimiter once, and that the EventLoop is never blocked.
 
-## 21. Ghi nhớ
+## 21. Takeaways
 
-**`LineBasedFrameDecoder` chuyển TCP byte stream thành các frame kết thúc bằng LF hoặc CRLF.** Nó xử lý được một dòng bị chia qua nhiều lần đọc và nhiều dòng gộp trong một lần đọc; business handler vì thế nhận từng frame hoàn chỉnh. Đặt framing decoder trước `StringDecoder`, đặt `StringEncoder` trên đường outbound trước business handler và tự thêm delimiter vào response. Luôn giới hạn `maxLength`, hiểu chính sách `failFast`, xử lý `TooLongFrameException`, định nghĩa hành vi EOF, UTF-8 và newline injection. Decoder giữ cumulation/discard state nên phải tạo riêng cho từng channel; không chặn EventLoop để đợi newline. Dùng `EmbeddedChannel` kiểm tra fragmentation, coalescing, CRLF, dòng quá dài và ownership, rồi xác minh thêm bằng TCP/TLS integration test và backpressure dưới tải.
+**`LineBasedFrameDecoder` turns a TCP byte stream into frames terminated by LF or CRLF.** It handles single lines split across multiple reads as well as multiple lines coalesced into one read; business handlers therefore receive complete frames one by one. Place the framing decoder before `StringDecoder`, place `StringEncoder` on the outbound path before the business handler, and explicitly append delimiters to responses. Always cap `maxLength`, understand the `failFast` policy, handle `TooLongFrameException`, and define EOF, UTF-8, and newline-injection behavior. Because the decoder retains cumulation/discard state, instantiate a separate one per channel and never block the EventLoop waiting for a newline. Use `EmbeddedChannel` to test fragmentation, coalescing, CRLF, overlong lines, and ownership, then verify further with TCP/TLS integration tests and backpressure under load.

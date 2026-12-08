@@ -1,37 +1,37 @@
-# Tính xác định của từng bước, tính hiệu quả thực hiện và điều kiện dừng
+# Step Definiteness, Effective Execution, and Termination Conditions
 
-Một chỉ dẫn như “lặp đến khi có kết quả” nghe có vẻ giống thuật toán, nhưng chưa cho biết **kết quả nào được coi là đạt**, **làm gì ở mỗi lượt** hoặc **có chắc sẽ dừng không**. Tương tự, “tìm phần tử cần thiết nhanh nhất có thể” nói lên mong muốn nhưng chưa mô tả một quy trình mà máy tính có thể thực hiện và kiểm chứng.
+An instruction such as “repeat until a result is obtained” sounds like an algorithm, yet it does not state **what counts as an acceptable result**, **what to do on each pass**, or **whether it is guaranteed to stop**. Similarly, “find the required element as fast as possible” expresses a wish rather than describing a procedure a computer can execute and verify.
 
-Để biến ý tưởng thành thuật toán, ta cần quan tâm đến ba đặc tính bổ trợ nhau:
+To turn an idea into an algorithm, we must focus on three complementary properties:
 
-1. **Tính xác định của từng bước:** ở mỗi trạng thái, chỉ dẫn cho biết rõ thao tác cần thực hiện và cách xác định bước tiếp theo.
-2. **Tính thực hiện được của từng bước:** các thao tác đủ cụ thể để có thể được thực hiện trong thời gian hữu hạn theo mô hình tính toán đã chọn; sau đó phải đánh giá **hiệu quả về thời gian, bộ nhớ và tài nguyên**.
-3. **Điều kiện dừng:** quy trình cần có cách kết thúc và, với bài toán yêu cầu thuật toán toàn phần, phải kết thúc sau hữu hạn bước trên mọi đầu vào hợp lệ.
+1. **Step definiteness:** at each state, the instructions clearly specify the operation to perform and how to determine the next step.
+2. **Step effectiveness (executability):** operations are concrete enough to be carried out in finite time under the chosen computational model; afterwards, one must evaluate **efficiency in time, memory, and resources**.
+3. **Termination condition:** the procedure must have a way to conclude and, for problems requiring a total algorithm, must finish in finitely many steps on every valid input.
 
-Đây là một bài trong chương **Nền tảng thuật toán** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Những đặc tính trên kết nối tư duy tính toán, biểu diễn thông tin và logic với thiết kế thuật toán, cấu trúc dữ liệu, phân tích độ phức tạp; đồng thời là nền để hiểu chương trình vận hành trong hệ điều hành, mạng, cơ sở dữ liệu và ứng dụng thực tế.
+This is a lesson in the **Algorithm Foundations** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** course. These properties connect computational thinking, information representation, and logic with algorithm design, data structures, and complexity analysis; they also form the basis for understanding how programs operate in operating systems, networks, databases, and real-world applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mô tả mục tiêu, thuật toán ở dạng giả mã và chương trình chạy được.
-- Phân tích một bước thuật toán có **rõ nghĩa, khả thi và đủ cụ thể** hay chưa.
-- Giải thích sự khác biệt giữa tính xác định, thuật toán ngẫu nhiên, tác động của đầu vào và môi trường.
-- Xác định **tiền điều kiện**, **hậu điều kiện**, **bất biến vòng lặp** và **đại lượng giảm** dùng để chứng minh kết thúc.
-- Chứng minh tính đúng đắn và điều kiện dừng cho thuật toán tìm kiếm tuyến tính, tìm kiếm nhị phân và Euclid.
-- Nhận diện vòng lặp không tiến triển, lỗi lệch chỉ số, thao tác có thể chờ vô hạn và các vấn đề do dữ liệu nằm ngoài miền hợp lệ.
-- Phân biệt **thực hiện được** với **thực hiện hiệu quả** và so sánh chi phí thời gian, bộ nhớ theo kích thước đầu vào.
-- Hiểu vì sao chương trình máy chủ chạy liên tục hoặc thuật toán ngẫu nhiên không nhất thiết trái với nguyên tắc thiết kế thuật toán.
+- Distinguish between a goal description, an algorithm in pseudocode, and an executable program.
+- Analyze whether an algorithm step is **well-defined, feasible, and sufficiently concrete**.
+- Explain the differences among definiteness, randomized algorithms, input effects, and environment effects.
+- Identify **preconditions**, **postconditions**, **loop invariants**, and **decreasing quantities** used to prove termination.
+- Prove correctness and termination for linear search, binary search, and Euclid's algorithm.
+- Recognize non-progressing loops, off-by-one errors, operations that may block indefinitely, and issues caused by out-of-domain data.
+- Distinguish **feasibility (effectiveness)** from **efficiency** and compare time and memory costs by input size.
+- Understand why continuously running server programs or randomized algorithms do not necessarily violate algorithm design principles.
 
-## 2. Một thuật toán cần mô tả những gì?
+## 2. What Must an Algorithm Describe?
 
-**Thuật toán** là một quy trình được mô tả đủ rõ để thực hiện các phép tính hoặc biến đổi dữ liệu nhằm giải một lớp bài toán. Mô tả cần gắn với **đầu vào**, **đầu ra**, **trạng thái trung gian**, **các phép biến đổi** và **điểm kết thúc hoặc quy tắc phát sinh kết quả**.
+An **algorithm** is a procedure described clearly enough to carry out computations or data transformations to solve a class of problems. The description must tie together **inputs**, **outputs**, **intermediate states**, **transformations**, and **a stopping point or result-producing rule**.
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> Cho dãy số nguyên `a` và số nguyên `x`. Hãy tìm vị trí đầu tiên có giá trị bằng `x`; nếu không tồn tại thì trả về `-1`.
+> Given an integer sequence `a` and an integer `x`. Find the first position equal to `x`; if none exists, return `-1`.
 
-Một thuật toán tìm kiếm tuyến tính có thể mô tả bằng giả mã:
+A linear search algorithm can be described in pseudocode:
 
 ~~~text
 LINEAR_SEARCH_FIRST(a, x)
@@ -41,88 +41,88 @@ LINEAR_SEARCH_FIRST(a, x)
     return -1
 ~~~
 
-Quy trình này trả lời rõ câu hỏi “xét phần tử nào trước?”, “so sánh thế nào?”, “khi nào dừng?” và “trả về gì khi không tìm thấy?”. Nó cũng nói ngầm rằng chỉ số mảng bắt đầu từ 0, và mỗi vòng lặp duyệt đúng một vị trí.
+This procedure clearly answers “which element is checked first?”, “how is it compared?”, “when does it stop?”, and “what is returned when not found?”. It also implicitly specifies that array indices start at 0 and each iteration inspects exactly one position.
 
-Ngược lại, chỉ dẫn:
+Conversely, the instruction:
 
 ~~~text
-Lặp nhiều lần.
-Nếu thấy phần tử thích hợp thì trả về kết quả.
+Repeat several times.
+If a suitable element is found, return the result.
 ~~~
 
-chưa đủ cụ thể: không nói duyệt phần tử theo cách nào, “thích hợp” được kiểm tra bằng điều kiện gì, khi nào kết thúc nếu không tìm thấy và có thể bỏ sót phần tử hay không.
+is not concrete enough: it does not say in what order elements are scanned, what condition checks “suitable,” when it stops if not found, or whether elements could be skipped.
 
-### 2.1. Đặc tả và thuật toán khác nhau
+### 2.1. Specification and Algorithm Are Different
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 |---|---|---|
-| Đặc tả bài toán | Cái gì được xem là kết quả đúng? | Trả vị trí **đầu tiên** bằng `x` hoặc `-1` |
-| Thuật toán | Tính kết quả đó bằng những bước nào? | Duyệt từ trái qua phải, so sánh từng phần tử |
-| Cài đặt | Biến, kiểu, lệnh và API cụ thể nào được dùng? | Hàm Python với `enumerate`, `return` |
-| Chứng minh tính đúng | Vì sao mọi kết quả trả về đều thỏa đặc tả? | Trước chỉ số được trả về không có phần tử bằng `x` |
-| Chứng minh kết thúc | Vì sao không duyệt mãi trên đầu vào hợp lệ? | Chỉ số tăng và luôn nhỏ hơn độ dài trước mỗi lượt |
-| Phân tích chi phí | Tốn bao nhiêu thao tác và bộ nhớ? | Thời gian `O(n)`, bộ nhớ phụ `O(1)` |
+| Problem specification | What counts as a correct result? | Return the **first** index equal to `x` or `-1` |
+| Algorithm | By what steps is that result computed? | Scan left to right, comparing each element |
+| Implementation | Which specific variables, types, statements, and APIs are used? | Python function using `enumerate`, `return` |
+| Correctness proof | Why does every returned result satisfy the specification? | No element before the returned index equals `x` |
+| Termination proof | Why won't it scan forever on valid input? | Index increases and is always less than length before each step |
+| Cost analysis | How many operations and how much memory does it take? | `O(n)` time, `O(1)` auxiliary space |
 
-Một đặc tả có thể được hiện thực bằng nhiều thuật toán. Một thuật toán đúng không nhất thiết tối ưu về tốc độ, còn một chương trình chạy rất nhanh vẫn có thể sai đặc tả.
+One specification can be implemented by multiple algorithms. A correct algorithm is not necessarily speed-optimal, while a very fast program can still violate the specification.
 
-### 2.2. Miền hợp lệ là điều kiện đầu tiên
+### 2.2. Valid Domain Is the First Condition
 
-Phát biểu “thuật toán dừng với mọi đầu vào” cần làm rõ **mọi đầu vào thuộc miền nào**.
+The statement “the algorithm terminates for all inputs” requires clarifying **all inputs from which domain**.
 
-Đối với `LINEAR_SEARCH_FIRST`, ta có thể chọn:
+For `LINEAR_SEARCH_FIRST`, we can choose:
 
-- `a` là một dãy hữu hạn các số nguyên, có thể rỗng.
-- `x` là số nguyên.
-- Phép truy cập phần tử và so sánh bằng nhau có thể hoàn tất theo mô hình thực thi được xét.
+- `a` is a finite sequence of integers, possibly empty.
+- `x` is an integer.
+- Element access and equality comparison can complete under the execution model considered.
 
-Với các kiểu số nguyên hữu hạn của ngôn ngữ cụ thể, cần cân nhắc tràn số; với kiểu nguyên độ chính xác tùy ý, chi phí thao tác có thể phụ thuộc độ dài biểu diễn. Các ràng buộc này quyết định phạm vi của phân tích, không nên bị bỏ quên.
+With fixed-width integer types in specific languages, overflow must be considered; with arbitrary-precision integers, operation costs may depend on representation length. These constraints determine the scope of the analysis and must not be overlooked.
 
-## 3. Tính xác định của từng bước
+## 3. Step Definiteness
 
-### 3.1. Một bước phải có nghĩa cụ thể
+### 3.1. A Step Must Have a Concrete Meaning
 
-Một mô tả thuật toán có **tính xác định ở từng bước** khi từ trạng thái hiện tại và các dữ liệu/đầu vào được quy định, ta biết rõ thao tác phải thực hiện theo quy tắc nào. Ví dụ:
-
-~~~text
-Nếu a[i] < x thì đặt left = i + 1.
-Ngược lại đặt right = i.
-~~~
-
-Lệnh này chỉ rõ điều kiện và hai trường hợp, nếu `a[i]` và `x` có thứ tự so sánh được xác định.
-
-Trong khi đó:
+An algorithm description has **step-by-step definiteness** when, from the current state and specified data/inputs, it is clear what operation must be performed according to a rule. For example:
 
 ~~~text
-Nếu phần tử đang xét đủ gần x thì xử lý thích hợp.
+If a[i] < x then set left = i + 1.
+Otherwise set right = i.
 ~~~
 
-còn mơ hồ vì “đủ gần” thiếu ngưỡng so sánh, “xử lý thích hợp” thiếu thao tác cụ thể. Muốn dùng trong thuật toán số thực, có thể cần xác định mức dung sai, đơn vị, quy tắc xử lý `NaN` và giá trị biên.
+This instruction specifies the condition and two cases clearly, provided `a[i]` and `x` have a well-defined comparison order.
 
-**Tính xác định ở đây nói về ngữ nghĩa của chỉ dẫn.** Một thuật toán có thể nhận đầu vào khác nhau nên cho kết quả khác nhau, nhưng điều đó không làm mỗi bước trở nên mơ hồ.
+Meanwhile:
 
-### 3.2. Mô hình trạng thái
+~~~text
+If the element under consideration is close enough to x, handle appropriately.
+~~~
 
-Có thể hình dung thuật toán như một chuỗi trạng thái:
+is ambiguous because “close enough” lacks a comparison threshold and “handle appropriately” lacks concrete operations. To use it in a floating-point algorithm, one may need to specify tolerance, units, `NaN` handling rules, and boundary values.
+
+**Definiteness here refers to the semantics of the instructions.** An algorithm can receive different inputs and therefore produce different results, without making each step ambiguous.
+
+### 3.2. State Model
+
+We can picture an algorithm as a sequence of states:
 
 \[
 s_0\longrightarrow s_1\longrightarrow s_2\longrightarrow\cdots
 \]
 
-Mỗi trạng thái chứa những thông tin cần thiết, chẳng hạn vị trí lệnh đang chạy, giá trị biến và dữ liệu trong bộ nhớ.
+Each state holds the necessary information, such as the current instruction pointer, variable values, and data in memory.
 
-Với thuật toán **tất định** (*deterministic*) trong một môi trường đã xác định, phép chuyển trạng thái có thể mô hình hóa:
+For a **deterministic** algorithm in a specified environment, the state transition can be modeled as:
 
 \[
 T:S\rightarrow S\cup\{\text{HALT}\}.
 \]
 
-Khi biết trạng thái `s` và quy tắc `T`, bước tiếp theo được xác định. Một thuật toán không cần phải “có đáp án giống nhau cho mọi dữ liệu”; điều cần là mỗi lần chạy với **cùng đầu vào và cùng các điều kiện ảnh hưởng được đặc tả**, nó thực hiện theo quy tắc đã cho.
+Given state `s` and rule `T`, the next step is determined. An algorithm does not need to “have the same answer for all data”; what matters is that each run with **the same input and the same specified influencing conditions** proceeds according to the given rules.
 
-Với chương trình thực tế, trạng thái còn có thể bao gồm dữ liệu bên ngoài như thời điểm, phản hồi mạng, bộ sinh số ngẫu nhiên hoặc lịch chạy tiến trình. Nếu chúng không được cố định, hai lần chạy nhìn bề ngoài “cùng đầu vào” có thể có các diễn biến khác nhau.
+For real programs, state may also include external data such as timestamps, network responses, random number generators, or thread scheduling. If these are not fixed, two runs appearing to have “the same input” may exhibit different progressions.
 
-### 3.3. Xác định không đồng nghĩa không có nhánh
+### 3.3. Definiteness Does Not Mean Branchless
 
-Các câu lệnh `if/else` và vòng lặp vẫn hoàn toàn xác định nếu điều kiện và các nhánh đều có nghĩa rõ ràng.
+`if/else` statements and loops remain completely definite if their conditions and branches have clear meanings.
 
 ~~~python
 def abs_int(x: int) -> int:
@@ -131,92 +131,92 @@ def abs_int(x: int) -> int:
     return x
 ~~~
 
-Với một số nguyên `x` cụ thể, chương trình sẽ chọn đúng một nhánh. Nó là **tất định** trong mô hình số nguyên được giả định, dù nhánh được chọn có thể khác nhau với đầu vào khác.
+For a specific integer `x`, the program selects exactly one branch. It is **deterministic** under the assumed integer model, even though the selected branch varies across inputs.
 
-### 3.4. Thuật toán ngẫu nhiên và thuật toán không tất định
+### 3.4. Randomized and Non-Deterministic Algorithms
 
-Không nên đánh đồng “chỉ dẫn xác định” với “không được sử dụng ngẫu nhiên”.
+One should not equate “definite instructions” with “cannot use randomness.”
 
 ~~~python
 import random
 
 def chon_mot_phan_tu(items: list[int], rng: random.Random) -> int:
     if not items:
-        raise ValueError("Danh sách không được rỗng")
+        raise ValueError("List must not be empty")
     index = rng.randrange(len(items))
     return items[index]
 ~~~
 
-Các bước đều được nêu rõ: kiểm tra danh sách, lấy một chỉ số từ bộ sinh ngẫu nhiên, trả phần tử tương ứng. **Kết quả có thể khác** theo trạng thái bộ sinh, nhưng đây vẫn là một quy trình cụ thể. Trong phân tích thuật toán ngẫu nhiên, ta phải chỉ rõ phân phối của lựa chọn, điều kiện đúng và bảo đảm dừng.
+Every step is stated clearly: check the list, draw an index from the random generator, return the corresponding element. **The result may vary** depending on generator state, yet this is still a concrete procedure. When analyzing a randomized algorithm, one must specify the choice distribution, correctness conditions, and termination guarantees.
 
-Thuật toán **không tất định** trong lý thuyết tính toán cho phép mô hình hóa nhiều bước tiếp theo khả dĩ từ một trạng thái, với cách diễn giải chấp nhận riêng; khái niệm này không đơn thuần là “mã viết thiếu rõ ràng”. Trong hệ điều hành, đa luồng và mạng, thứ tự các sự kiện cũng có thể biến đổi theo lịch chạy nhưng quy tắc xử lý từng sự kiện vẫn được đặc tả chính xác.
+**Non-deterministic** algorithms in computation theory allow modeling multiple possible next steps from a state, with their own acceptance semantics; this concept is not merely “unclearly written code.” In operating systems, multithreading, and networking, event ordering may also vary with scheduling, yet the rule for handling each event remains precisely specified.
 
-## 4. Tính thực hiện được và tính hiệu quả
+## 4. Effectiveness and Efficiency
 
-### 4.1. Bước “nguyên tử” phải đủ cụ thể để thực hiện
+### 4.1. “Atomic” Steps Must Be Concrete Enough to Execute
 
-Một thuật toán không thể dùng chỉ dẫn như “thực hiện phép màu để tìm nghiệm tốt nhất” làm một bước cơ bản. Bước phải có một cách hiện thực rõ ràng trong mô hình tính toán và kết thúc trong thời gian hữu hạn khi được gọi trên đầu vào phù hợp.
+An algorithm cannot use an instruction such as “perform a miracle to find the best solution” as a primitive step. A step must have a clear implementation in the computational model and finish in finite time when invoked on suitable inputs.
 
-Các bước thường được coi là cơ bản trong mô tả thuật toán:
+Steps commonly treated as primitive in algorithm descriptions:
 
-- Gán giá trị cho biến.
-- So sánh hai giá trị đã được biểu diễn hợp lệ.
-- Tính phép toán số học theo kiểu đã chọn.
-- Truy cập phần tử mảng với chỉ số hợp lệ.
-- Rẽ nhánh dựa trên điều kiện đã xác định.
-- Gọi một thủ tục con mà **hợp đồng**, tính kết thúc và chi phí của nó đã được làm rõ.
+- Assigning a value to a variable.
+- Comparing two validly represented values.
+- Performing an arithmetic operation according to the chosen type.
+- Accessing an array element with a valid index.
+- Branching based on a well-defined condition.
+- Calling a subroutine whose **contract**, termination, and cost have been clarified.
 
-Điều này không có nghĩa **mọi bước đều tốn đúng một đơn vị thời gian trong máy thật**. Phép cộng hai số nguyên nhiều nghìn bit đắt hơn phép cộng hai số nguyên máy; truy cập đĩa, mạng hoặc cơ sở dữ liệu đắt hơn truy cập một biến trong bộ nhớ.
+This does not mean **every step takes exactly one unit of time on real hardware**. Adding two multi-thousand-bit integers is more expensive than adding two machine words; accessing disk, network, or a database is more expensive than accessing a variable in memory.
 
-### 4.2. Một bước trông đơn giản có thể giấu bài toán lớn
+### 4.2. A Simple-Looking Step May Hide a Huge Problem
 
-Ví dụ:
+For example:
 
 ~~~text
-Bước 1: Tìm phương án tốt nhất trong mọi phương án.
-Bước 2: Trả phương án đó.
+Step 1: Find the best option among all options.
+Step 2: Return that option.
 ~~~
 
-Đây chưa phải giải thuật hữu ích nếu “tìm phương án tốt nhất” chính là toàn bộ bài toán cần giải. Muốn xem đây là lời gọi một thủ tục con, ta phải chỉ ra thủ tục đó có thể thực hiện được, trả về đúng kết quả và có điều kiện dừng.
+This is not yet a useful algorithm if “find the best option” is the entire problem to be solved. To treat it as a subroutine call, we must show that the subroutine is executable, returns the correct result, and has a termination condition.
 
-Tương tự, câu “đợi đến khi nhận được phản hồi từ mạng” có thể gây **chờ vô hạn** khi phía bên kia mất kết nối. Nếu công việc yêu cầu dừng trong thời gian hữu hạn, cần có hạn chờ hoặc một giả định đáng tin về thời điểm nhận phản hồi.
+Similarly, “wait until a network response arrives” can cause **infinite waiting** if the remote peer disconnects. If the task requires finishing in finite time, a timeout or a reliable assumption about response arrival is needed.
 
-### 4.3. Thực hiện được không đồng nghĩa hiệu quả
+### 4.3. Feasible Does Not Mean Efficient
 
-Giả sử có `n` phần tử, cần tìm xem có phần tử bằng `x` hay không.
+Suppose there are `n` elements and we need to check whether any element equals `x`.
 
-Một thuật toán thử **mọi hoán vị của dãy** rồi kiểm tra từng phần tử có thể cuối cùng vẫn trả lời được, nhưng làm quá nhiều việc không cần thiết. Duyệt tuyến tính là cách đơn giản hơn.
+An algorithm that tries **every permutation of the sequence** and checks each element could eventually answer, yet it does far more work than necessary. Linear scanning is much simpler.
 
-Hai mức đánh giá cần tách riêng:
+Two levels of evaluation must be kept separate:
 
-| Thuộc tính | Câu hỏi | Thước đo |
+| Property | Question | Measure |
 |---|---|---|
-| Tính thực hiện được (*effectiveness*) | Bước có thể được thực hiện như một phép tính cụ thể không? | Thao tác, mô hình tính toán, tiền điều kiện |
-| Tính kết thúc (*finiteness/termination*) | Quy trình có kết thúc trên miền đầu vào yêu cầu không? | Chứng minh, đại lượng giảm, điều kiện dừng |
-| Tính đúng | Kết quả khi kết thúc có thỏa đặc tả không? | Bất biến, hậu điều kiện, kiểm chứng |
-| Tính hiệu quả (*efficiency*) | Chi phí tăng thế nào khi đầu vào lớn? | Thời gian, bộ nhớ, I/O, độ phức tạp |
+| Effectiveness | Can each step be carried out as a concrete computation? | Operations, computational model, preconditions |
+| Finiteness / termination | Does the procedure finish on the required input domain? | Proof, decreasing quantity, termination condition |
+| Correctness | Does the result upon termination satisfy the specification? | Invariant, postcondition, verification |
+| Efficiency | How does cost grow as input becomes large? | Time, memory, I/O, complexity |
 
-Trong một số giáo trình, từ “tính hiệu quả” được dùng theo nghĩa rộng “mỗi thao tác có thể thực hiện hữu hạn”; trong kỹ thuật phần mềm, nó thường còn hàm ý **chi phí tài nguyên thấp**. Khi thảo luận thuật toán, nên làm rõ mình đang nói đến **khả thi về mặt tính toán**, **kết thúc**, hay **hiệu năng**.
+In some textbooks, “effectiveness” is used broadly to mean “each operation can be executed finitely”; in software engineering, “efficiency” usually implies **low resource cost**. When discussing algorithms, clarify whether you mean **computational feasibility**, **termination**, or **performance**.
 
-### 4.4. Mô hình chi phí phải được nêu rõ
+### 4.4. The Cost Model Must Be Stated Explicitly
 
-Trong mô hình RAM đơn giản, một số thao tác trên từ máy có thể được tính là `O(1)`. Nhưng khi làm việc với số nguyên lớn, chuỗi dài, dữ liệu trên đĩa, truy vấn SQL hoặc máy phân tán, chi phí thật sự có thể khác đáng kể.
+In a simple RAM model, certain machine-word operations can be counted as `O(1)`. However, when working with big integers, long strings, on-disk data, SQL queries, or distributed machines, actual costs can differ substantially.
 
-Ví dụ:
+For example:
 
-- Đọc một phần tử trong mảng bằng chỉ số có thể `O(1)` theo mô hình truy cập ngẫu nhiên.
-- Tìm kiếm tuần tự trong dãy `n` phần tử tốn nhiều nhất `O(n)` phép so sánh.
-- Tìm kiếm nhị phân trên dãy **đã sắp xếp** có thể dùng `O(\log(n+1))` phép so sánh.
-- Nếu phải sắp xếp trước khi tìm, phải tính cả chi phí sắp xếp hoặc lập chỉ mục.
-- Một truy vấn cơ sở dữ liệu có thể chịu chi phí I/O, truyền mạng, khóa và lập kế hoạch thực thi ngoài phép toán thuần túy.
+- Reading an array element by index can be `O(1)` in a random-access model.
+- Sequential search in an `n`-element sequence takes at most `O(n)` comparisons.
+- Binary search on a **sorted** sequence can use `O(\log(n+1))` comparisons.
+- If sorting is required before searching, the sorting or indexing cost must be included.
+- A database query may incur I/O, network transfer, locking, and query-planning costs beyond pure computation.
 
-Các ký hiệu `O`, `Θ` và `Ω` diễn tả **tốc độ tăng tiệm cận** theo mô hình chi phí, không phải thời gian chạy tính bằng mili giây và không tự nói số thao tác tại đầu vào nhỏ.
+The notations `O`, `Θ`, and `Ω` express **asymptotic growth rates** under a cost model, not runtime in milliseconds, and do not by themselves state exact operation counts on small inputs.
 
-## 5. Điều kiện dừng: kết thúc là một thuộc tính cần chứng minh
+## 5. Termination Conditions: Finishing Is a Property to Prove
 
-Một thuật toán giải một bài toán hoàn tất phải biết khi nào **dừng và trả kết quả** hoặc báo lỗi theo hợp đồng. Việc có một câu lệnh `while`, `for` hay `return` trong mã chưa đủ để bảo đảm điều đó.
+An algorithm solving a bounded problem must know when to **stop and return a result** or report an error per its contract. Having a `while`, `for`, or `return` statement in code is not enough to guarantee that.
 
-Ví dụ:
+Example:
 
 ~~~python
 def dem_nguoc(n: int) -> None:
@@ -225,9 +225,9 @@ def dem_nguoc(n: int) -> None:
         n -= 1
 ~~~
 
-Với `n=3`, chương trình in 3, 2, 1 rồi dừng. Nhưng với `n=-1`, biến đi qua -1, -2, -3, ... và không bao giờ bằng 0 trong mô hình số nguyên không giới hạn. **Thuật toán chỉ có bảo đảm kết thúc nếu miền đầu vào được xác định phù hợp**, ví dụ `n ≥ 0`.
+With `n=3`, the program prints 3, 2, 1 and stops. But with `n=-1`, the variable passes through -1, -2, -3, ... and never equals 0 in the unbounded integer model. **The algorithm only has a termination guarantee if the input domain is properly specified**, such as `n ≥ 0`.
 
-Nếu miền đầu vào phải bao gồm mọi số nguyên, có thể sửa quy tắc:
+If the input domain must include all integers, the rule can be fixed:
 
 ~~~python
 def dem_nguoc_khong_am(n: int) -> None:
@@ -236,17 +236,17 @@ def dem_nguoc_khong_am(n: int) -> None:
         n -= 1
 ~~~
 
-Hàm này dừng với mọi `n` nguyên; tuy nhiên **hành vi với số âm đã thay đổi** (không làm gì). Nếu nghiệp vụ cấm số âm, nên kiểm tra và từ chối thay vì âm thầm bỏ qua.
+This function terminates for every integer `n`; however, **behavior for negative numbers has changed** (does nothing). If business logic forbids negative numbers, validate and reject them rather than silently ignoring them.
 
-### 5.1. Ba yếu tố của chứng minh vòng lặp
+### 5.1. Three Elements of a Loop Proof
 
-Với một vòng lặp, có thể lập luận qua ba thành phần:
+For a loop, we can reason via three components:
 
-1. **Bất biến** (*loop invariant*): một tính chất đúng trước vòng đầu, tiếp tục đúng sau mỗi lượt và giúp suy ra hậu điều kiện khi kết thúc.
-2. **Điều kiện tiếp tục/dừng**: xác định khi nào vòng lặp còn công việc và khi nào thoát ra.
-3. **Đại lượng giảm** (*ranking function* hoặc *loop variant*): một số đo thuộc tập **có thứ tự tốt** (*well-founded*, không có chuỗi giảm vô hạn) và giảm nghiêm ngặt theo từng lượt khi điều kiện lặp còn đúng.
+1. **Invariant** (*loop invariant*): a property that holds before the first iteration, continues to hold after each iteration, and helps deduce the postcondition upon termination.
+2. **Continuation/termination condition**: determines when the loop still has work and when it exits.
+3. **Decreasing quantity** (*ranking function* or *loop variant*): a measure belonging to a **well-founded** set (having no infinite strictly decreasing chains) that strictly decreases on each iteration while the loop condition holds.
 
-Ví dụ, nếu có số nguyên không âm \(V\) thỏa:
+For example, if a non-negative integer \(V\) satisfies:
 
 \[
 V_0\ge0,\qquad
@@ -254,70 +254,70 @@ V_{k+1}<V_k,\qquad
 V_k\in\mathbb{N},
 \]
 
-thì không thể có vô số lượt lặp liên tiếp, vì không có dãy số nguyên không âm giảm nghiêm ngặt vô hạn. Với vòng lặp `while n > 0` và `n -= 1`, ta có thể chọn \(V=n\) ngay trước mỗi lượt.
+then there cannot be infinitely many consecutive iterations, because there is no infinite strictly decreasing sequence of non-negative integers. For the loop `while n > 0` with `n -= 1`, we can choose \(V=n\) right before each iteration.
 
-**Lưu ý:** Giảm về phía 0 trên số thực liên tục không tự chứng minh kết thúc. Dãy \(1,\tfrac12,\tfrac14,\ldots\) giảm mãi mà không bằng 0 trong số học thực chính xác. Muốn chứng minh dừng cần một ngưỡng, số vòng giới hạn hoặc một đại lượng giảm trên tập có thứ tự tốt.
+**Note:** Decreasing toward 0 over continuous real numbers does not by itself prove termination. The sequence \(1,\tfrac12,\tfrac14,\ldots\) decreases forever without reaching 0 in exact real arithmetic. Proving termination requires a threshold, a bounded iteration count, or a decreasing quantity on a well-founded set.
 
-### 5.2. Tính đúng bộ phận và tính đúng toàn phần
+### 5.2. Partial Correctness and Total Correctness
 
-Hai mức cam kết thường gặp trong lý thuyết xác minh chương trình:
+Two standard commitment levels in program verification theory:
 
-- **Tính đúng bộ phận** (*partial correctness*): **nếu** chương trình kết thúc, kết quả thỏa hậu điều kiện khi tiền điều kiện đúng.
-- **Tính đúng toàn phần** (*total correctness*): tính đúng bộ phận **và** bảo đảm chương trình kết thúc cho mọi đầu vào thỏa tiền điều kiện.
+- **Partial correctness:** **if** the program terminates, the result satisfies the postcondition when the precondition holds.
+- **Total correctness:** partial correctness **and** guarantee that the program terminates for all inputs satisfying the precondition.
 
-Có thể dùng bộ ba Hoare để biểu diễn hợp đồng:
+Hoare triples can express the contract:
 
 \[
 \{P\}\ C\ \{Q\},
 \]
 
-trong đó \(P\) là tiền điều kiện, \(C\) là đoạn chương trình, \(Q\) là hậu điều kiện. Theo cách diễn giải Hoare thông thường, bộ ba này nêu **tính đúng bộ phận**; muốn chứng minh tính đúng toàn phần phải bổ sung lập luận về kết thúc.
+where \(P\) is the precondition, \(C\) is the program fragment, and \(Q\) is the postcondition. Under the standard Hoare interpretation, this triple states **partial correctness**; proving total correctness requires an additional termination argument.
 
-Ví dụ:
+Example:
 
 ~~~text
-PRE:  n là số nguyên không âm
+PRE:  n is a non-negative integer
 BODY: while n > 0: n = n - 1
 POST: n == 0
 ~~~
 
-**Lập luận về đúng:** bất biến `n ≥ 0` được giữ trong vòng lặp; khi thoát `n ≤ 0`, nên kết hợp bất biến cho `n = 0`.
+**Correctness argument:** the invariant `n ≥ 0` is preserved throughout the loop; upon exit `n ≤ 0`, so combining with the invariant yields `n = 0`.
 
-**Lập luận về dừng:** khi còn lặp, `n > 0` và mỗi lượt giảm `n` đúng 1; do đó không thể lặp vô hạn.
+**Termination argument:** while looping, `n > 0` and each iteration decreases `n` by exactly 1; therefore it cannot loop infinitely.
 
-### 5.3. Có điều kiện dừng nhưng không đạt điều kiện dừng
+### 5.3. Having a Termination Condition Yet Failing to Reach It
 
-Xét:
+Consider:
 
 ~~~python
 while left < right:
     mid = (left + right) // 2
     if a[mid] < x:
-        left = mid          # Có thể không làm left tăng
+        left = mid          # May fail to increase left
     else:
         right = mid
 ~~~
 
-Với `a=[1,3]`, `x=2` và ban đầu `left=0, right=2`, sau bước đầu ta có `right=1`. Ở lượt sau, `mid=0` và nhánh `left=mid` giữ nguyên `left=0, right=1` **mãi mãi**. Điều kiện `left < right` có thể đúng vô hạn.
+With `a=[1,3]`, `x=2`, and initially `left=0, right=2`, after the first step `right=1`. On the next pass, `mid=0` and the branch `left=mid` keeps `left=0, right=1` **forever**. The condition `left < right` can remain true infinitely.
 
-Cần sửa thành `left = mid + 1` khi `a[mid] < x`. Chứng minh dừng phải kiểm tra **đại lượng giảm trong mọi nhánh có thể được chọn**, không chỉ một nhánh.
+We must fix it to `left = mid + 1` when `a[mid] < x`. A termination proof must verify **the decreasing quantity across every branch that can be taken**, not just one branch.
 
-### 5.4. Dừng sớm và dừng do lỗi
+### 5.4. Normal Termination vs. Error Termination
 
-Không phải mọi kết thúc đều là kết thúc thành công:
+Not every termination is a successful completion:
 
-- **Thành công:** tìm được kết quả và trả về theo hậu điều kiện.
-- **Không có lời giải:** trả giá trị quy ước như `-1` hoặc một kết quả rỗng khi đó là đáp án hợp lệ.
-- **Dữ liệu không hợp lệ:** từ chối bằng lỗi xác thực hoặc ngoại lệ như đã đặc tả.
-- **Hết tài nguyên, bị hủy:** có thể kết thúc do timeout, giới hạn bộ nhớ hoặc thao tác người dùng hủy.
+- **Success:** a result is found and returned per the postcondition.
+- **No solution:** returns a conventional sentinel such as `-1` or an empty result when that is a valid answer.
+- **Invalid data:** rejects with a validation error or exception as specified.
+- **Resource exhaustion or cancellation:** may end due to timeout, memory limit, or user cancellation.
 
-Khi chứng minh thuật toán toàn phần, phải nói rõ loại kết thúc nào được cam kết. Một cơ chế **timeout** giúp hệ thống trả quyền kiểm soát trong một khoảng hữu hạn theo những giả định nhất định, nhưng **không chứng minh thuật toán gốc luôn tìm được đáp án**. Hủy công việc giữa chừng có thể cần trả lỗi và hoàn tác tài nguyên.
+When proving a total algorithm, state clearly which termination modes are guaranteed. A **timeout** mechanism helps a system regain control within a finite time under certain assumptions, yet it **does not prove that the underlying algorithm always finds an answer**. Mid-flight cancellation may also require returning an error and rolling back resources.
 
-## 6. Ví dụ 1: Tìm kiếm tuyến tính và chứng minh ba thuộc tính
+## 6. Example 1: Linear Search and Proving the Three Properties
 
-### 6.1. Đặc tả và mã
+### 6.1. Specification and Code
 
-**Bài toán:** Cho dãy hữu hạn `a` độ dài `n` và giá trị `x` có thể so sánh bằng nhau với phần tử dãy. Trả chỉ số đầu tiên `i` sao cho `a[i] == x`; nếu không có, trả `-1`.
+**Problem:** Given a finite sequence `a` of length `n` and a value `x` comparable for equality with elements of the sequence. Return the first index `i` such that `a[i] == x`; if absent, return `-1`.
 
 ~~~python
 def tim_dau_tien(a: list[int], x: int) -> int:
@@ -332,63 +332,63 @@ print(tim_dau_tien([5, 2, 5, 9], 7))   # -1
 print(tim_dau_tien([], 7))            # -1
 ~~~
 
-Trong ví dụ, ta giả định mỗi phép so sánh số nguyên và truy cập danh sách đều kết thúc theo mô hình thực thi.
+In this example, we assume each integer comparison and list access completes under the execution model.
 
-### 6.2. Bước rõ ràng, thực hiện được
+### 6.2. Clear, Executable Steps
 
-- Thứ tự xét chỉ số là `0, 1, ..., n-1`.
-- Điều kiện khớp là `a[i] == x`.
-- Nếu khớp, trả `i` ngay; nếu duyệt hết, trả `-1`.
-- Với danh sách hữu hạn và chỉ số trong phạm vi, mỗi thao tác đều có ý nghĩa và thực hiện được.
+- Index inspection order is `0, 1, ..., n-1`.
+- Match condition is `a[i] == x`.
+- If matched, return `i` immediately; if finished scanning, return `-1`.
+- With a finite list and in-bounds indices, each operation is well-defined and executable.
 
-Các quyết định này loại bỏ sự mơ hồ như “trả một phần tử gần đúng” hoặc “cứ tìm thêm nếu cần”.
+These decisions eliminate ambiguities like “return an approximate element” or “keep searching if needed.”
 
-### 6.3. Bất biến và hậu điều kiện
+### 6.3. Invariant and Postcondition
 
-Trước khi kiểm tra phần tử `a[i]`, bất biến là:
+Before checking element `a[i]`, the invariant is:
 
 \[
 \forall j\in\{0,1,\ldots,i-1\},\quad a[j]\ne x.
 \]
 
-**Khởi tạo:** khi `i=0`, miền chỉ số đã xét rỗng, bất biến đúng.
+**Initialization:** when `i=0`, the examined index range is empty, so the invariant holds.
 
-**Bảo toàn:** nếu `a[i] != x`, phần tử ấy không khớp; chuyển sang `i+1` thì mọi phần tử trước vị trí mới vẫn khác `x`.
+**Preservation:** if `a[i] != x`, that element does not match; advancing to `i+1`, all elements before the new position still differ from `x`.
 
-**Khi tìm thấy:** nếu `a[i] == x`, bất biến bảo đảm không có vị trí nhỏ hơn `i` chứa `x`; vì vậy `i` là vị trí đầu tiên.
+**When found:** if `a[i] == x`, the invariant guarantees no index smaller than `i` contains `x`; thus `i` is the first position.
 
-**Khi hết dãy:** đã kiểm tra mọi phần tử mà không khớp; hậu điều kiện của `-1` được thỏa.
+**When sequence ends:** all elements have been checked without a match; the postcondition for `-1` is satisfied.
 
-### 6.4. Điều kiện dừng và chi phí
+### 6.4. Termination Condition and Cost
 
-Với phiên bản vòng `while` tương đương, có thể dùng biến chỉ số `i` và đại lượng giảm:
+For an equivalent `while` loop version, we can use index variable `i` and decreasing quantity:
 
 \[
 V=n-i.
 \]
 
-Tại mỗi lượt tiếp tục `i < n`, nên `V > 0`; nếu không trả sớm thì `i` tăng 1, làm `V` giảm 1. Do đó thuật toán kết thúc sau tối đa `n` lượt kiểm tra.
+On each continuing iteration `i < n`, so `V > 0`; if it does not return early, `i` increases by 1, decreasing `V` by 1. Thus the algorithm finishes after at most `n` checks.
 
-**Chi phí:** thời gian trường hợp xấu nhất `Θ(n)` cho `n > 0`, bộ nhớ phụ `O(1)`. Nếu phần tử cần tìm ở đầu dãy, chỉ cần một phép so sánh. **Hiệu quả** ở đây phụ thuộc vị trí phần tử và kích thước dãy; **tính dừng** đã được chứng minh độc lập với việc phần tử xuất hiện hay không.
+**Cost:** worst-case time `Θ(n)` for `n > 0`, auxiliary space `O(1)`. If the target element is at the start, only one comparison is needed. **Efficiency** here depends on element position and sequence size; **termination** is proved independently of whether the element appears.
 
-## 7. Ví dụ 2: Tìm kiếm nhị phân với khoảng nửa mở
+## 7. Example 2: Binary Search with a Half-Open Interval
 
-### 7.1. Tiền điều kiện
+### 7.1. Precondition
 
-Cho dãy số nguyên `a` được sắp xếp **không giảm**:
+Given an integer sequence `a` sorted in **non-decreasing** order:
 
 \[
 a_0\le a_1\le\cdots\le a_{n-1}.
 \]
 
-Cần tìm vị trí đầu tiên chứa `x`, hoặc `-1` khi không có. Điều kiện sắp xếp là **tiền điều kiện** quan trọng: nếu bỏ qua, cách loại bỏ nửa khoảng ở mỗi bước có thể sai.
+We need the first position containing `x`, or `-1` when absent. The sorted condition is a critical **precondition**: if omitted, discarding half the interval at each step can fail.
 
-### 7.2. Mã có tiến triển trong mọi nhánh
+### 7.2. Code with Progress in Every Branch
 
 ~~~python
 def tim_nhi_phan_dau_tien(a: list[int], x: int) -> int:
-    # Tiền điều kiện: a đã sắp xếp không giảm.
-    left, right = 0, len(a)      # Khoảng nửa mở [left, right)
+    # Precondition: a is sorted in non-decreasing order.
+    left, right = 0, len(a)      # Half-open interval [left, right)
 
     while left < right:
         mid = (left + right) // 2
@@ -408,11 +408,11 @@ print(tim_nhi_phan_dau_tien([1, 1, 3, 5], 2))  # -1
 print(tim_nhi_phan_dau_tien([], 9))            # -1
 ~~~
 
-**Điểm cần để ý:** `right=len(a)` và khoảng tìm kiếm là **nửa mở** `[left, right)`. Khi nhánh `a[mid] >= x` xảy ra, ta đặt `right=mid` vì `mid` có thể chính là chỉ số đầu tiên cần tìm; nhánh còn lại dùng `left=mid+1` vì mọi phần tử đến `mid` đều quá nhỏ.
+**Points to note:** `right=len(a)` and the search interval is **half-open** `[left, right)`. When `a[mid] >= x` occurs, we set `right=mid` because `mid` itself might be the first index sought; the other branch uses `left=mid+1` because every element up through `mid` is too small.
 
-### 7.3. Bất biến vị trí cận dưới
+### 7.3. Lower-Bound Position Invariant
 
-Trong quá trình tìm, hai tính chất được duy trì:
+During the search, two properties are maintained:
 
 \[
 \forall i<left:\quad a[i]<x,
@@ -422,63 +422,63 @@ Trong quá trình tìm, hai tính chất được duy trì:
 \forall i\ge right,\ i<n:\quad a[i]\ge x.
 \]
 
-Nói cách khác, mọi phần tử trước `left` chắc chắn quá nhỏ, và mọi phần tử từ `right` về sau chắc chắn không nhỏ hơn `x`. Vị trí đầu tiên có giá trị \(\ge x\), nếu tồn tại, nằm trong đoạn biên `[left, right]` khi xét vị trí chèn; thuật toán thu hẹp khoảng chưa quyết định `[left, right)`.
+In other words, all elements before `left` are definitely too small, and all elements from `right` onward are definitely not less than `x`. The first position with value \(\ge x\), if any, lies within `[left, right]` when considering insertion position; the algorithm narrows the undecided interval `[left, right)`.
 
-Ở cuối, `left == right` và vị trí đó là **cận dưới**: chỉ số đầu tiên có phần tử \(\ge x\), hoặc `n` nếu không có phần tử như vậy. Kiểm tra `a[left] == x` mới xác định có thật sự tìm thấy mục tiêu không.
+At the end, `left == right` and that position is the **lower bound**: the first index with an element \(\ge x\), or `n` if no such element exists. Checking `a[left] == x` then determines whether the target was truly found.
 
-### 7.4. Chứng minh điều kiện dừng
+### 7.4. Proving Termination
 
-Chọn đại lượng giảm:
+Choose the decreasing quantity:
 
 \[
 V=right-left\in\mathbb{N}.
 \]
 
-Khi vòng lặp tiếp tục, `left < right` và:
+When the loop continues, `left < right` and:
 
 \[
 left\le mid<right.
 \]
 
-- Nếu `a[mid] < x`, ta đặt `left' = mid+1 > left`, làm `V` giảm.
-- Nếu `a[mid] >= x`, ta đặt `right' = mid < right`, cũng làm `V` giảm.
+- If `a[mid] < x`, we set `left' = mid+1 > left`, decreasing `V`.
+- If `a[mid] >= x`, we set `right' = mid < right`, also decreasing `V`.
 
-Các biên luôn nằm trong `0 ≤ left ≤ right ≤ n`. Do đó `V` không âm và giảm nghiêm ngặt ở mọi lượt, nên vòng lặp phải dừng.
+The bounds always stay within `0 ≤ left ≤ right ≤ n`. Thus `V` is non-negative and strictly decreases on every pass, so the loop must terminate.
 
-Mỗi lượt loại bỏ xấp xỉ một nửa số ứng viên; thời gian phần lõi là `O(log(n+1))`, bộ nhớ phụ `O(1)`. Nếu mỗi lời gọi còn phải xác thực dãy đã sắp xếp bằng cách duyệt hết, **tổng thời gian bao gồm xác thực** là `O(n)`. Việc quyết định có kiểm tra lại hay tin hợp đồng đầu vào phải được nêu rõ ở tầng gọi.
+Each iteration eliminates roughly half the candidates; core time is `O(log(n+1))`, auxiliary space `O(1)`. If every call must also validate sortedness by scanning the entire sequence, **total time including validation** is `O(n)`. Whether to re-check or trust the input contract must be stated explicitly at the caller boundary.
 
-### 7.5. Ba lỗi dễ khiến thuật toán sai hoặc không dừng
+### 7.5. Three Mistakes That Easily Break Correctness or Termination
 
-| Lỗi | Hệ quả |
+| Mistake | Consequence |
 |---|---|
-| Dùng `left=mid` ở nhánh loại nửa trái | Có thể không giảm độ dài khoảng; vòng lặp vô hạn |
-| Nhầm khoảng `[left,right)` với `[left,right]` | Dễ truy cập ngoài mảng, bỏ sót hoặc cập nhật sai biên |
-| Giả sử dãy đã sắp xếp nhưng không có tiền điều kiện đó | Thuật toán có thể trả sai dù vẫn kết thúc |
+| Using `left=mid` in the left-half elimination branch | Interval length may fail to shrink; infinite loop |
+| Confusing `[left,right)` with `[left,right]` | Easy out-of-bounds access, missed elements, or wrong boundary updates |
+| Assuming sortedness without enforcing the precondition | Algorithm may return wrong answers even though it terminates |
 
-**Bài học:** tính đúng, tính dừng và tính hiệu quả cần được kiểm tra riêng, dù đôi khi dùng chung bất biến và đại lượng `right-left` để lập luận.
+**Lesson:** correctness, termination, and efficiency must each be verified separately, even though they sometimes share invariants and `right-left` for reasoning.
 
-## 8. Ví dụ 3: Thuật toán Euclid và điều kiện dừng có chứng minh
+## 8. Example 3: Euclid's Algorithm and Provable Termination
 
-Thuật toán Euclid tính **ước chung lớn nhất** (*greatest common divisor*, GCD) của hai số nguyên. Đây là ví dụ rõ về cách một phép biến đổi vừa giữ nguyên đáp án vừa làm đại lượng tiến triển nhỏ đi.
+Euclid's algorithm computes the **greatest common divisor** (GCD) of two integers. It is a clear example of how a transformation simultaneously preserves the answer and shrinks a progress measure.
 
-### 8.1. Miền đầu vào và kết quả
+### 8.1. Input Domain and Output
 
-Chọn tiền điều kiện:
+Choose the precondition:
 
 \[
 a,b\in\mathbb{Z},\qquad a\ge0,\ b\ge0,\ a+b>0.
 \]
 
-Điều này cho phép một số bằng 0 nhưng loại trường hợp `(0,0)`, vì trong đặc tả này ta chỉ nhận cặp có ít nhất một số dương. Đầu ra là số nguyên dương lớn nhất chia hết cả `a` và `b`.
+This permits one number to be 0 while excluding `(0,0)`, since under this specification we accept only pairs with at least one positive number. The output is the largest positive integer dividing both `a` and `b`.
 
-### 8.2. Mã triển khai
+### 8.2. Implementation Code
 
 ~~~python
 def uoc_chung_lon_nhat(a: int, b: int) -> int:
     if type(a) is not int or type(b) is not int:
-        raise TypeError("a, b phải là số nguyên")
+        raise TypeError("a, b must be integers")
     if a < 0 or b < 0 or a + b == 0:
-        raise ValueError("a, b không âm và không đồng thời bằng 0")
+        raise ValueError("a, b must be non-negative and not both 0")
 
     while b != 0:
         a, b = b, a % b
@@ -490,59 +490,59 @@ print(uoc_chung_lon_nhat(252, 105))  # 21
 print(uoc_chung_lon_nhat(0, 15))     # 15
 ~~~
 
-Chuỗi trạng thái với `(252, 105)`:
+State sequence for `(252, 105)`:
 
-| Lượt | `a` trước vòng | `b` trước vòng | `a % b` | Cặp sau cập nhật |
+| Pass | `a` before loop | `b` before loop | `a % b` | Pair after update |
 |---:|---:|---:|---:|---|
 | 1 | 252 | 105 | 42 | (105, 42) |
 | 2 | 105 | 42 | 21 | (42, 21) |
 | 3 | 42 | 21 | 0 | (21, 0) |
 
-Khi `b=0`, vòng lặp dừng và thuật toán trả `21`.
+When `b=0`, the loop terminates and the algorithm returns `21`.
 
-### 8.3. Bất biến về tính đúng
+### 8.3. Correctness Invariant
 
-Tính chất số học then chốt là:
+The key arithmetic property is:
 
 \[
 \gcd(a,b)=\gcd(b,a\bmod b),\qquad b>0.
 \]
 
-Vì mọi ước chung của `a` và `b` cũng là ước của `a-kb`, tập ước chung không đổi khi thay `a` bằng phần dư của phép chia cho `b`. Do đó mỗi lần cập nhật giữ nguyên GCD của cặp ban đầu.
+Because every common divisor of `a` and `b` is also a divisor of `a-kb`, the set of common divisors does not change when replacing `a` with the remainder of dividing by `b`. Hence each update preserves the GCD of the original pair.
 
-Khi `b=0` và `a>0`, ta có:
+When `b=0` and `a>0`, we have:
 
 \[
 \gcd(a,0)=a.
 \]
 
-Vậy giá trị trả về là GCD mong muốn.
+Thus the returned value is the desired GCD.
 
-### 8.4. Đại lượng giảm và kết thúc
+### 8.4. Decreasing Quantity and Termination
 
-Khi `b>0` và `a,b` không âm, phần dư `r=a%b` thỏa:
+When `b>0` and `a,b` are non-negative, the remainder `r=a%b` satisfies:
 
 \[
 0\le r<b.
 \]
 
-Mỗi lượt cập nhật `b'=r`. Chọn **đại lượng giảm** là `V=b`, một số nguyên không âm. Nếu vòng lặp còn tiếp tục thì `b>0`, sau lượt ấy `b'<b`. Không có chuỗi vô hạn các số nguyên không âm giảm nghiêm ngặt, nên thuật toán chắc chắn kết thúc.
+Each iteration updates `b'=r`. Choose the **decreasing quantity** `V=b`, a non-negative integer. If the loop continues, then `b>0`, and after the pass `b'<b`. There is no infinite strictly decreasing sequence of non-negative integers, so the algorithm definitely terminates.
 
-Điểm mạnh của chứng minh này là **không cần biết chính xác sẽ lặp bao nhiêu lần**: chỉ cần biết có một đại lượng giảm trên tập có thứ tự tốt.
+The strength of this proof is that **we do not need to know the exact iteration count**: we only need a decreasing measure on a well-founded set.
 
-### 8.5. Hiệu quả tính toán
+### 8.5. Computational Efficiency
 
-Trong mô hình coi phép chia lấy dư trên số nguyên máy là một thao tác cơ bản, thuật toán Euclid cần `O(log(min(a,b)+1))` lượt với `a,b>0` và dùng `O(1)` ô lưu trữ phụ. Nếu một toán hạng bằng 0 thì dừng ngay hoặc sau một lượt, tùy thứ tự đầu vào.
+In a model treating modulo division on machine integers as one basic operation, Euclid's algorithm takes `O(log(min(a,b)+1))` iterations for `a,b>0` and uses `O(1)` auxiliary storage cells. If one operand is 0, it stops immediately or after one pass, depending on input order.
 
-Với các số nguyên nhiều nghìn bit, phép lấy dư **không** có chi phí hằng số thực tế; khi phân tích theo **số bit đầu vào**, cần tính chi phí số học lớn. Kết luận “Euclid hiệu quả” đúng trong nhiều ứng dụng nhưng mức chính xác của phân tích phụ thuộc mô hình chi phí đã chọn.
+For integers with thousands of bits, modulo division does **not** actually have constant cost; when analyzing by **number of input bits**, big-integer arithmetic cost must be factored in. The conclusion “Euclid is efficient” holds in many applications, though the exact precision of the analysis depends on the chosen cost model.
 
-## 9. Đệ quy: điều kiện cơ sở và độ sâu phải có tiến triển
+## 9. Recursion: Base Cases and Depth Must Make Progress
 
-Trong thuật toán đệ quy (*recursion*), thủ tục gọi lại chính nó hoặc gọi một thủ tục khác dẫn tới lời gọi trở lại. Tính kết thúc không chỉ nằm ở vòng lặp; ta cần kiểm tra các **lời gọi đệ quy** có tiến về trường hợp cơ sở không.
+In a **recursive** algorithm, a procedure calls itself or calls another procedure leading back to itself. Termination does not lie only in loops; we must check whether **recursive calls** progress toward a base case.
 
-### 9.1. Ví dụ giai thừa
+### 9.1. Factorial Example
 
-Với số nguyên không âm \(n\):
+For a non-negative integer \(n\):
 
 \[
 n!=
@@ -555,7 +555,7 @@ n(n-1)!,&n>0.
 ~~~python
 def giai_thua(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     if n == 0:
         return 1
@@ -566,54 +566,54 @@ def giai_thua(n: int) -> int:
 print(giai_thua(5))  # 120
 ~~~
 
-**Tính xác định:** điều kiện `n==0` chọn nhánh cơ sở, còn `n>0` tạo đúng một lời gọi `giai_thua(n-1)`.
+**Definiteness:** condition `n==0` picks the base branch, while `n>0` makes exactly one call `giai_thua(n-1)`.
 
-**Tính đúng:** bằng quy nạp trên `n`. Trường hợp `n=0` trả 1 theo định nghĩa. Nếu `giai_thua(n-1)=(n-1)!`, lời gọi với `n>0` trả `n*(n-1)!=n!`.
+**Correctness:** by induction on `n`. Case `n=0` returns 1 by definition. If `giai_thua(n-1)=(n-1)!`, the call with `n>0` returns `n*(n-1)!=n!`.
 
-**Tính dừng:** đại lượng `V=n` là số nguyên không âm, giảm một sau mỗi lời gọi đệ quy khi `n>0`, nên sẽ chạm `0`.
+**Termination:** the quantity `V=n` is a non-negative integer decreasing by one on each recursive call when `n>0`, so it will reach `0`.
 
-**Hạn chế thực thi:** Python có giới hạn độ sâu đệ quy; với `n` quá lớn, hàm có thể phát sinh `RecursionError` **trước khi tới trường hợp cơ sở**. Chứng minh kết thúc theo mô hình toán học không tự bảo đảm thành công trong môi trường có bộ nhớ và ngăn xếp hữu hạn. Với bài toán lớn, dùng vòng lặp thường thực dụng hơn.
+**Execution limitations:** Python has a recursion depth limit; for excessively large `n`, the function can raise `RecursionError` **before reaching the base case**. Proving termination in a mathematical model does not automatically guarantee success in an environment with finite memory and stack. For large inputs, using a loop is often more practical.
 
-### 9.2. Điều kiện cơ sở có nhưng đệ quy không tiến triển
+### 9.2. Having a Base Case Yet Recursion Makes No Progress
 
 ~~~python
 def sai(n: int) -> int:
     if n == 0:
         return 0
-    return 1 + sai(n)        # Gọi lại cùng n: không có tiến triển
+    return 1 + sai(n)        # Recurses with same n: no progress
 ~~~
 
-Với `n>0`, trường hợp cơ sở tồn tại trong mã nhưng không bao giờ được chạm tới. Trong một môi trường có giới hạn ngăn xếp, chương trình có thể dừng do lỗi tràn ngăn xếp; đó không phải kết thúc thành công theo đặc tả.
+For `n>0`, the base case exists in code yet is never reached. In a stack-limited environment, the program may stop due to stack overflow; that is not successful termination per specification.
 
-Sửa thành `sai(n-1)` chỉ bảo đảm tiến triển về 0 nếu đã định nghĩa miền `n>=0`. Đối với số âm, gọi `n-1` lại đi xa 0 hơn.
+Fixing it to `sai(n-1)` only guarantees progress toward 0 if the domain `n>=0` has been defined. For negative numbers, calling `n-1` moves farther away from 0.
 
-### 9.3. Nhiều tham số và đại lượng giảm từ điển
+### 9.3. Multiple Parameters and Lexicographic Decreasing Measures
 
-Không phải thuật toán nào cũng có một biến giảm đơn giản. Có thể dùng:
+Not every algorithm has a single simple decreasing variable. One can use:
 
-- Tổng các kích thước còn lại, nếu luôn không âm và giảm.
-- Số đỉnh chưa duyệt trong đồ thị hữu hạn.
-- Kích thước cấu trúc dữ liệu chưa xử lý.
-- **Bộ nhiều thành phần** với thứ tự từ điển (*lexicographic order*), ví dụ \((k,n)\), nếu có chứng minh mỗi bước giảm trong một quan hệ không có chuỗi giảm vô hạn.
+- The sum of remaining sizes, if always non-negative and decreasing.
+- The number of unvisited vertices in a finite graph.
+- The size of an unprocessed data structure.
+- **A multi-component tuple** with **lexicographic order**, such as \((k,n)\), if it can be proved each step decreases under a relation with no infinite descending chains.
 
-Với thuật toán duyệt đồ thị, tập `visited` giúp tránh đi lại vô hạn trên chu trình. Nếu mỗi đỉnh được đưa vào xử lý nhiều nhất một lần trong đồ thị hữu hạn, số đỉnh chưa duyệt giảm và thuật toán có cơ sở kết thúc. Ngược lại, một cách duyệt “đi sang hàng xóm bất kỳ” mà không đánh dấu có thể quay vòng giữa hai đỉnh mãi mãi.
+For graph traversal algorithms, a `visited` set prevents looping infinitely around cycles. If each vertex is queued/processed at most once in a finite graph, the number of unvisited vertices shrinks and the algorithm has a basis for termination. Conversely, a traversal that “visits an arbitrary neighbor” without marking can bounce between two vertices forever.
 
-## 10. Vòng lặp chờ, môi trường ngoài và thuật toán ngẫu nhiên
+## 10. Wait Loops, External Environments, and Randomized Algorithms
 
-### 10.1. Chờ mạng không tương đương một phép toán hằng thời gian
+### 10.1. Waiting on a Network Is Not Equivalent to a Constant-Time Operation
 
-Ví dụ:
+Example:
 
 ~~~text
-Gửi yêu cầu đến máy chủ khác.
-Chờ cho tới khi nhận được phản hồi.
-Xử lý dữ liệu vừa nhận.
+Send request to another server.
+Wait until a response is received.
+Process the received data.
 ~~~
 
-Trong hệ thống thật, phản hồi có thể không bao giờ đến. Nếu đặc tả yêu cầu “trong mọi trường hợp hệ thống đều phải trả quyền kiểm soát”, cần một **giới hạn chờ** hoặc cơ chế hủy được quy định.
+In real systems, a response might never arrive. If the specification requires “in all cases the system must return control,” a **wait limit** or defined cancellation mechanism is needed.
 
 ~~~python
-# Giả mã API: "fetch" có hợp đồng hỗ trợ timeout.
+# API pseudocode: "fetch" has a contract supporting timeout.
 def tai_du_lieu(fetch, url: str):
     try:
         return fetch(url, timeout_seconds=5)
@@ -621,11 +621,11 @@ def tai_du_lieu(fetch, url: str):
         return {"error": "TIMEOUT"}
 ~~~
 
-**Giả định cần xác minh:** gọi `fetch` thật sự áp dụng hạn chờ cho toàn bộ thao tác theo hợp đồng đã công bố, và môi trường thực thi có thể xử lý timeout. Chỉ truyền tham số `timeout_seconds=5` không tự chứng minh mọi chương trình có thể dừng sau đúng 5 giây; có thể có chậm trễ do lịch chạy, DNS, kết nối hoặc cách thư viện thực hiện hạn chờ.
+**Assumption to verify:** calling `fetch` truly enforces the timeout across the entire operation per its published contract, and the runtime environment can handle timeouts. Simply passing `timeout_seconds=5` does not by itself prove every program stops after exactly 5 seconds; delays can stem from scheduling, DNS, connection setup, or how the library implements timeouts.
 
-### 10.2. Máy chủ chủ ý chạy liên tục
+### 10.2. Intentionally Continuously Running Servers
 
-Một máy chủ có thể dùng:
+A server may use:
 
 ~~~python
 while True:
@@ -633,166 +633,166 @@ while True:
     handle(request)
 ~~~
 
-Nếu sản phẩm yêu cầu phục vụ nhiều yêu cầu cho đến khi nhận tín hiệu dừng, vòng lặp vô hạn **theo thiết kế** không có nghĩa mọi thuật toán bên trong đều sai. Ta cần xác định **đơn vị công việc** nào phải kết thúc:
+If the product requires serving multiple requests until a shutdown signal arrives, an infinite loop **by design** does not mean all algorithms inside are wrong. We must identify which **unit of work** must terminate:
 
-- Một yêu cầu phải được xử lý hoặc báo lỗi trong phạm vi hợp đồng.
-- Một tác vụ nền có thể kết thúc, bị hủy hoặc chuyển vào trạng thái chờ.
-- Tiến trình máy chủ tồn tại cho đến khi được yêu cầu dừng.
-- Các tài nguyên (kết nối, bộ nhớ, tệp) cần được giải phóng khi tác vụ kết thúc hoặc bị hủy.
+- An individual request must be processed or report an error within its contract.
+- A background task can finish, be canceled, or transition to a waiting state.
+- The server process lives until asked to stop.
+- Resources (connections, memory, files) must be released when a task finishes or is canceled.
 
-Vì vậy “mọi thuật toán đều phải có `return` sau số bước cố định” là cách nói quá đơn giản. Điều kiện dừng cần gắn với **bài toán**, **miền đầu vào** và **mức trừu tượng** đang phân tích.
+Therefore, “every algorithm must `return` after a fixed number of steps” is an oversimplification. Termination conditions must be tied to the **problem**, **input domain**, and **abstraction level** under analysis.
 
-### 10.3. Thuật toán ngẫu nhiên: dừng chắc chắn hay với xác suất 1?
+### 10.3. Randomized Algorithms: Certain Termination or Termination with Probability 1?
 
-Xét thuật toán tung một đồng xu công bằng độc lập cho đến lần đầu ra ngửa. Số lượt tung \(N\) có phân phối hình học:
+Consider an algorithm flipping a fair coin independently until the first heads appears. The number of flips \(N\) follows a geometric distribution:
 
 \[
 P(N=k)=2^{-k},\qquad k=1,2,\ldots
 \]
 
-và:
+and:
 
 \[
 E[N]=2.
 \]
 
-Thuật toán kết thúc **với xác suất 1**, bởi:
+The algorithm terminates **with probability 1**, because:
 
 \[
 P(N>k)=2^{-k}\longrightarrow0\quad(k\to\infty).
 \]
 
-Nhưng không có số lượt cố định \(K\) bảo đảm mọi chuỗi kết quả ngẫu nhiên sẽ kết thúc trước \(K\). Chuỗi toàn sấp vô hạn vẫn là một chuỗi khả dĩ về mặt mô hình, dù có xác suất bằng 0 khi xét xác suất của chuỗi vô hạn. Cần phân biệt:
+Yet there is no fixed flip count \(K\) guaranteeing every sequence of random outcomes finishes before \(K\). An infinite sequence of all tails remains a possible sequence in the model, even though it has probability 0 under the measure on infinite sequences. We must distinguish:
 
-- **Kết thúc với mọi chuỗi lựa chọn**.
-- **Kết thúc với xác suất 1** (*almost-sure termination*).
-- **Số bước kỳ vọng hữu hạn**.
-- **Có một giới hạn số bước chắc chắn cho mọi lần chạy**.
+- **Terminates on all choice sequences.**
+- **Almost-sure termination** (terminates with probability 1).
+- **Finite expected step count.**
+- **Guaranteed step bound across all runs.**
 
-Bốn bảo đảm này không tương đương trong mọi mô hình. Chẳng hạn, thời gian kỳ vọng hữu hạn kéo theo xác suất kết thúc bằng 1 cho biến thời gian không âm trong mô hình chuẩn; chiều ngược lại không bắt buộc đúng khi phân phối đuôi rất dày.
+These four guarantees are not equivalent in every model. For instance, finite expected time implies probability-1 termination for a non-negative time variable in standard models; the converse does not necessarily hold for very heavy-tailed distributions.
 
-### 10.4. Lịch chạy đồng thời và tính công bằng
+### 10.4. Concurrent Scheduling and Fairness
 
-Trong thuật toán nhiều tiến trình hoặc nhiều luồng, một vòng chờ có thể chỉ kết thúc nếu **một luồng khác được chạy và thay đổi trạng thái**. Để chứng minh tiến triển, có thể cần giả định lịch chạy *công bằng* (*fair scheduling*) hoặc điều kiện môi trường như “không mất thông điệp vĩnh viễn”.
+In multi-process or multi-threaded algorithms, a wait loop may only terminate if **another thread gets scheduled and changes state**. Proving progress may require assuming *fair scheduling* or environmental conditions such as “messages are not lost permanently.”
 
-Một chương trình dùng khóa có thể mắc **deadlock**: mỗi luồng giữ một tài nguyên và chờ tài nguyên của luồng kia. Các bước riêng lẻ có thể được mô tả chính xác, nhưng toàn bộ chương trình không tiến triển. Vì vậy, tính xác định của từng câu lệnh **không tự bảo đảm** tính kết thúc hoặc tránh deadlock trong hệ thống đồng thời.
+A program using locks can suffer **deadlock**: each thread holds one resource and waits for the other thread's resource. Individual steps may be described precisely, yet the overall program fails to make progress. Thus, definiteness of individual statements **does not automatically guarantee** termination or deadlock avoidance in concurrent systems.
 
-## 11. Đánh giá ba đặc tính trên cùng một bài toán
+## 11. Evaluating the Three Properties on the Same Problem
 
-Giả sử hệ thống có `n` bản ghi và cần tìm một bản ghi theo mã định danh. Có nhiều cách tiếp cận:
+Suppose a system has `n` records and needs to find a record by identifier. Several approaches exist:
 
-1. **Duyệt tuyến tính:** kiểm tra từng bản ghi cho đến khi tìm thấy.
-2. **Tìm kiếm nhị phân:** áp dụng khi bản ghi đã sắp xếp theo khóa và có thể truy cập theo chỉ số.
-3. **Tra cứu bảng băm:** xây dựng chỉ mục từ khóa đến bản ghi, rồi tìm theo khóa.
-4. **Quét toàn bộ mọi hoán vị:** có thể thực hiện nếu `n` hữu hạn nhỏ, nhưng thường là cách cực kỳ kém hiệu quả và không có lợi ích khi chỉ tìm bản ghi.
+1. **Linear scan:** inspect each record until found.
+2. **Binary search:** applicable when records are sorted by key and index-accessible.
+3. **Hash table lookup:** build an index from keys to records, then look up by key.
+4. **Scan all permutations:** executable if `n` is small and finite, yet usually extraordinarily inefficient and pointless when just looking up a record.
 
-Nếu bài toán yêu cầu tìm **bản ghi đầu tiên theo thứ tự gốc**, cách tổ chức chỉ mục và quy tắc xử lý khóa trùng còn phải được xác định; không thể mặc định mọi giải pháp cho cùng kết quả.
+If the problem requires finding the **first record in original order**, index organization and duplicate-key handling rules must also be specified; one cannot assume every solution yields the same result.
 
-| Cách giải | Điều kiện quan trọng | Dừng khi đầu vào hợp lệ? | Chi phí cần quan tâm |
+| Approach | Key Condition | Terminates on Valid Input? | Costs to Watch |
 |---|---|---|---|
-| Quét tuyến tính | Dãy hữu hạn, so sánh xác định | Có, sau nhiều nhất `n` lượt | `O(n)` thời gian, `O(1)` bộ nhớ phụ |
-| Tìm kiếm nhị phân | Dãy đã sắp xếp, truy cập ngẫu nhiên | Có, khoảng tìm kiếm giảm | `O(log(n+1))` thời gian lõi, `O(1)` bộ nhớ phụ |
-| Bảng băm | Hàm băm và quy tắc bằng nhau nhất quán | Có với các thao tác và chính sách va chạm phù hợp | Tra cứu thường kỳ vọng `O(1)`, cần bộ nhớ xây bảng và xét trường hợp xấu |
-| Duyệt hoán vị | Số trường hợp hữu hạn | Có nếu duyệt hết hữu hạn | Số hoán vị có thể là `n!`, tăng rất nhanh |
+| Linear scan | Finite sequence, definite comparison | Yes, after at most `n` passes | `O(n)` time, `O(1)` auxiliary space |
+| Binary search | Sorted sequence, random access | Yes, search interval shrinks | `O(log(n+1))` core time, `O(1)` auxiliary space |
+| Hash table | Consistent hash function and equality rule | Yes with appropriate operations and collision policy | Lookup often expected `O(1)`, requires table space and worst-case care |
+| Permutation scan | Finite number of cases | Yes if finite enumeration completes | Permutation count can be `n!`, grows very fast |
 
-**Tính kết thúc không đủ để lựa chọn thuật toán.** Một giải pháp có thể dừng sau hữu hạn bước nhưng mất thời gian vượt xa khả năng cho phép. Ngược lại, giải pháp nhanh trên đầu vào mẫu vẫn có thể sai vì thiếu điều kiện đầu vào hoặc không kết thúc trên một nhánh hiếm.
+**Termination is not enough to choose an algorithm.** A solution may finish in finitely many steps yet take time far beyond acceptable limits. Conversely, a solution fast on sample inputs may still be wrong due to missing input conditions or non-termination on a rare branch.
 
-### 11.1. Chi phí theo đầu vào hay theo số bước nội bộ?
+### 11.1. Cost by Input Size or by Internal Step Count?
 
-Trong phân tích độ phức tạp, nên nêu rõ:
+In complexity analysis, clearly state:
 
-- **Thước đo kích thước đầu vào**: số phần tử `n`, số cạnh `E`, số bit của số nguyên, chiều dài chuỗi…
-- **Phép toán cơ bản**: so sánh, truy cập mảng, nhân số nguyên máy, đọc đĩa, thông điệp mạng…
-- **Trường hợp được phân tích**: xấu nhất, tốt nhất, trung bình theo phân phối, kỳ vọng với thuật toán ngẫu nhiên hoặc khấu hao qua nhiều thao tác.
-- **Tài nguyên**: thời gian CPU, bộ nhớ phụ, I/O, độ trễ, số thông điệp, năng lượng…
-- **Tiền xử lý**: chi phí kiểm tra dữ liệu, sắp xếp, lập chỉ mục hoặc tải dữ liệu ban đầu.
+- **Input size measure**: number of elements `n`, number of edges `E`, bit-length of integers, string length…
+- **Basic operation**: comparison, array access, machine-integer multiplication, disk read, network message…
+- **Analyzed case**: worst, best, average over a distribution, expected for randomized algorithms, or amortized across multiple operations.
+- **Resource**: CPU time, auxiliary space, I/O, latency, message count, energy…
+- **Preprocessing**: cost of validating data, sorting, indexing, or initial data loading.
 
-Ví dụ, với số nguyên lớn, phân tích thuật toán Euclid theo **số lượt chia lấy dư** khác với phân tích tổng chi phí xử lý các số có hàng triệu bit. Với cơ sở dữ liệu, `O(log n)` phép so sánh ở một cấu trúc chỉ mục không đồng nghĩa một truy vấn mạng hoàn thành trong thời gian tương ứng nếu còn độ trễ truyền hoặc tranh chấp khóa.
+For example, with large integers, analyzing Euclid's algorithm by **number of modulo divisions** differs from analyzing total cost of handling numbers with millions of bits. For databases, `O(log n)` comparisons in an index structure do not mean a network query completes in corresponding time if transmission latency or lock contention exists.
 
-### 11.2. Tăng kích thước đầu vào ảnh hưởng thế nào?
+### 11.2. How Does Growing Input Size Affect Cost?
 
-Bảng sau chỉ minh họa **số bước theo hàm tăng trưởng**, không phải phép đo thời gian của một máy cụ thể:
+The table below illustrates only **step counts by growth function**, not timing measurements on a specific machine:
 
-| `n` | `log₂(n)` xấp xỉ | `n` | `n²` | `2ⁿ` |
+| `n` | approx. `log₂(n)` | `n` | `n²` | `2ⁿ` |
 |---:|---:|---:|---:|---:|
-| 10 | 3,32 | 10 | 100 | 1.024 |
-| 20 | 4,32 | 20 | 400 | 1.048.576 |
-| 30 | 4,91 | 30 | 900 | 1.073.741.824 |
+| 10 | 3.32 | 10 | 100 | 1,024 |
+| 20 | 4.32 | 20 | 400 | 1,048,576 |
+| 30 | 4.91 | 30 | 900 | 1,073,741,824 |
 
-Đối với `n=30`, thuật toán thử tất cả tập con có thể cần xét khoảng một tỷ trường hợp, trong khi quét tuyến tính chỉ cần khoảng 30 phần tử. Tuy vậy, **mô hình bài toán phải phù hợp**: không thể dùng tìm kiếm nhị phân giải mọi bài toán thử tập con. Bảng chỉ giúp hình dung vì sao “hữu hạn và có thể thực hiện về lý thuyết” khác “khả thi trong giới hạn thực tế”.
+For `n=30`, an algorithm trying all subsets may examine roughly a billion cases, while linear scanning checks about 30 elements. Nevertheless, **the problem model must fit**: binary search cannot solve every subset-search problem. The table merely helps visualize why “finite and theoretically executable” differs from “feasible within practical limits.”
 
-## 12. Quy trình kiểm tra thuật toán trước khi cài đặt
+## 12. Process for Checking an Algorithm Before Implementation
 
-Khi có một ý tưởng thuật toán, hãy đi qua quy trình sau:
+When you have an algorithm idea, walk through the following process:
 
-1. **Định nghĩa bài toán:** ghi rõ đầu vào hợp lệ, đầu ra, trường hợp không có kết quả và hậu điều kiện.
-2. **Nêu trạng thái:** các biến, cấu trúc dữ liệu, phạm vi chỉ số và những dữ liệu môi trường có thể ảnh hưởng.
-3. **Viết các bước cụ thể:** mỗi nhánh phải có điều kiện rõ; mọi thao tác phải có hợp đồng thực thi.
-4. **Tìm bất biến:** điều gì luôn đúng sau mỗi bước xử lý? Bất biến giúp liên hệ trạng thái hiện tại với mục tiêu cuối.
-5. **Xác định điểm dừng:** thuật toán dừng khi đạt điều kiện nào? Mọi trường hợp đều có đường kết thúc phù hợp không?
-6. **Đề xuất đại lượng giảm:** có thể chọn số phần tử còn lại, khoảng chỉ số, số đỉnh chưa duyệt hay một bộ tham số có thứ tự tốt?
-7. **Kiểm tra mọi nhánh:** nếu có ít nhất một nhánh lặp mà không giảm đại lượng, chưa thể kết luận kết thúc.
-8. **Chứng minh hậu điều kiện:** khi vòng lặp thoát hoặc trả sớm, tại sao kết quả đúng?
-9. **Phân tích chi phí:** xác định kích thước đầu vào, số bước, bộ nhớ và chi phí môi trường.
-10. **Dùng ví dụ phản bác:** thử rỗng, một phần tử, tất cả phần tử bằng nhau, không có đáp án, dữ liệu lớn và nhánh hiếm.
+1. **Define the problem:** record valid inputs, outputs, no-result cases, and postconditions.
+2. **State the state:** variables, data structures, index bounds, and environmental data that can affect execution.
+3. **Write concrete steps:** every branch must have clear conditions; every operation must have an execution contract.
+4. **Find an invariant:** what always holds after each processing step? The invariant links current state to the final goal.
+5. **Identify termination points:** under what condition does the algorithm stop? Do all cases have an appropriate exit path?
+6. **Propose a decreasing quantity:** can we pick remaining elements, interval width, unvisited vertices, or a well-founded parameter tuple?
+7. **Check every branch:** if at least one looping branch fails to decrease the quantity, termination cannot yet be concluded.
+8. **Prove the postcondition:** when the loop exits or returns early, why is the result correct?
+9. **Analyze costs:** identify input size, step count, memory, and environmental costs.
+10. **Test counterexamples:** test empty, single-element, all-equal, no-answer, large data, and rare branches.
 
-Có thể biểu diễn dòng suy luận:
+The reasoning flow can be illustrated as:
 
 ~~~text
-Đặc tả bài toán
+Problem specification
       |
       v
-Định nghĩa trạng thái, từng bước và các nhánh
+Define state, individual steps, and branches
       |
       v
-Mỗi bước có ý nghĩa và thực hiện được?
-      | Không -> làm rõ hoặc thay bằng thủ tục con có hợp đồng
-      v Có
-Bất biến được bảo toàn?
-      | Không -> sửa phép biến đổi hoặc điều kiện
-      v Có
-Đại lượng giảm trên mọi lượt lặp?
-      | Không -> tìm phản ví dụ hoặc thiết kế lại
-      v Có
-Tại điểm dừng, hậu điều kiện đúng?
-      | Không -> sửa điều kiện trả kết quả
-      v Có
-Phân tích thời gian, bộ nhớ, I/O và kiểm thử biên
+Is every step meaningful and executable?
+      | No -> clarify or replace with a contracted subroutine
+      v Yes
+Is the invariant preserved?
+      | No -> fix transformation or condition
+      v Yes
+Does the quantity decrease on every loop pass?
+      | No -> find counterexample or redesign
+      v Yes
+At termination, does the postcondition hold?
+      | No -> fix return condition
+      v Yes
+Analyze time, memory, I/O, and boundary tests
 ~~~
 
-**Chú ý:** Quy trình này là một khung suy luận, không phải một thuật toán tự động có thể chứng minh mọi chương trình. Với chương trình tùy ý, **bài toán dừng** (*halting problem*) không có thuật toán tổng quát quyết định chính xác mọi chương trình có dừng hay không trên mọi đầu vào. Vì vậy cần chứng minh theo cấu trúc, giới hạn miền bài toán, đặc tả thủ tục con, phân tích tĩnh hoặc kiểm tra trường hợp cụ thể.
+**Note:** This workflow is a reasoning framework, not an automated algorithm capable of proving every program. For arbitrary programs, the **halting problem** has no general algorithm that decides accurately whether every program terminates on every input. Therefore, proofs rely on structure, bounded problem domains, subroutine specifications, static analysis, or targeted case checks.
 
-## 13. Các bẫy làm thuật toán không tiến triển hoặc không kết thúc
+## 13. Pitfalls That Prevent Progress or Termination
 
-### 13.1. Đếm ngược sai miền đầu vào
+### 13.1. Counting Down in the Wrong Input Domain
 
 ~~~python
 while n != 0:
     n -= 1
 ~~~
 
-Với `n<0` trong mô hình số nguyên không giới hạn, `n` đi xa 0. Khắc phục bằng việc xác định miền `n≥0` và xác thực, hoặc chọn điều kiện/dữ liệu cập nhật phù hợp với số âm.
+For `n<0` in an unbounded integer model, `n` moves away from 0. Fix this by specifying and validating the domain `n≥0`, or choosing an update condition/rule appropriate for negative numbers.
 
-### 13.2. Cập nhật một biên mà không loại được ứng viên
+### 13.2. Updating a Boundary Without Eliminating Candidates
 
 ~~~python
 mid = (left + right) // 2
-left = mid               # Có thể left không tăng
+left = mid               # left might not increase
 ~~~
 
-Khi `right=left+1`, `mid=left`. Nếu điều kiện lặp vẫn đúng, phép gán trên không thu hẹp khoảng. Phải kiểm tra bằng **bất biến** và **đại lượng giảm**, không chỉ nhìn thấy câu lệnh gán.
+When `right=left+1`, `mid=left`. If the loop condition still holds, the assignment above does not shrink the interval. One must check using **invariants** and **decreasing quantities**, not just glance at the assignment statement.
 
-### 13.3. So sánh số thực bằng dấu bằng như điều kiện dừng
+### 13.3. Floating-Point Equality as a Termination Condition
 
 ~~~python
 x = 0.0
 while x != 1.0:
-    x += 0.1     # Không bảo đảm bằng chính xác 1.0 trong binary64
+    x += 0.1     # Not guaranteed to equal exactly 1.0 in binary64
 ~~~
 
-Vì `0.1` không được biểu diễn chính xác bằng nhị phân hữu hạn, tổng lặp có thể vượt 1 mà **không bằng đúng 1**, khiến vòng lặp không đạt điều kiện dừng. Không nên dựa vào sự bằng nhau chính xác với một giá trị số thực tính lũy tích nếu chưa có chứng minh.
+Because `0.1` is not represented exactly in finite binary, repeated addition may overshoot 1 without **ever equaling exactly 1**, preventing the loop from reaching its termination condition. One should not rely on exact equality with an accumulated floating-point value without proof.
 
-Nếu yêu cầu là **thực hiện đúng 10 bước**:
+If the requirement is to **execute exactly 10 steps**:
 
 ~~~python
 x = 0.0
@@ -800,78 +800,78 @@ for _ in range(10):
     x += 0.1
 ~~~
 
-Nếu yêu cầu là **tiến tới ngưỡng**, có thể dùng `x < 1.0` với các giả định về tiến triển hoặc kết hợp dung sai và giới hạn số lần lặp. Một điều kiện dừng dựa trên chênh lệch phải có quy tắc cho `NaN`, vô cực, stagnation (giá trị ngừng thay đổi vì làm tròn) và số vòng tối đa nếu cần bảo đảm trả quyền điều khiển.
+If the requirement is to **approach a threshold**, one can use `x < 1.0` with progress assumptions or combine a tolerance with an iteration limit. A difference-based stopping condition must specify rules for `NaN`, infinity, stagnation (value stops changing due to rounding), and maximum iterations if regaining control must be guaranteed.
 
-### 13.4. Tràn số nguyên và đại lượng giảm
+### 13.4. Integer Overflow and Decreasing Quantities
 
-Một chương trình sử dụng kiểu nguyên độ rộng cố định có thể tràn số khi cộng chỉ số hoặc bộ đếm. Khi đó biểu thức “biến tăng thêm 1” về toán học không nhất thiết còn đúng theo số học máy; giá trị có thể cuộn về miền khác hoặc gây lỗi tùy ngôn ngữ và cấu hình.
+A program using fixed-width integer types can overflow when adding indices or counters. Then “variable increases by 1” mathematically may no longer hold in machine arithmetic; the value can wrap to another range or raise an error depending on language and configuration.
 
-Ví dụ lấy `mid=(left+right)//2` có thể tràn khi `left+right` quá lớn trong ngôn ngữ dùng số nguyên cố định. Một cách tránh cộng trực tiếp hai biên khi không âm là:
+For instance, `mid=(left+right)//2` can overflow when `left+right` is too large in a language with fixed-width integers. One way to avoid directly adding non-negative bounds is:
 
 ~~~text
 mid = left + (right - left) // 2
 ~~~
 
-Vẫn phải bảo đảm `right-left` và các thao tác khác không tràn, hoặc chọn kiểu số phù hợp. Chứng minh đại lượng giảm luôn dựa trên **số học thực sự của mô hình triển khai**, không chỉ đại số lý tưởng.
+One must still ensure `right-left` and other operations do not overflow, or choose an appropriate numeric type. A decreasing-quantity proof always rests on the **actual arithmetic of the implementation model**, not ideal algebra alone.
 
-### 13.5. Duyệt đồ thị không đánh dấu trạng thái
+### 13.5. Graph Traversal Without Marking State
 
-Nếu đồ thị có cạnh hai chiều `A—B`, thuật toán “ở mỗi đỉnh hãy thăm một hàng xóm” có thể đi `A→B→A→B→…` vô hạn. Với các thuật toán DFS/BFS trên đồ thị hữu hạn, tập `visited` bảo đảm một đỉnh không được đưa vào xử lý vô hạn lần; cần kiểm tra chính xác **thời điểm đánh dấu** để tránh đưa cùng đỉnh vào hàng đợi nhiều lần.
+If a graph has an undirected edge `A—B`, an algorithm saying “at each vertex visit a neighbor” could walk `A→B→A→B→…` forever. For DFS/BFS on finite graphs, a `visited` set ensures a vertex is not processed infinitely many times; one must verify the exact **marking timing** to avoid enqueuing the same vertex repeatedly.
 
-### 13.6. Gọi thủ tục con không có bảo đảm
+### 13.6. Calling Subroutines Without Guarantees
 
-Nếu một bước là “chờ khóa”, “đọc từ mạng”, “đợi người dùng nhập” hoặc “gọi API bên ngoài”, ta cần hỏi:
+If a step is “wait for lock,” “read from network,” “wait for user input,” or “call external API,” ask:
 
-- Thủ tục có thể chờ vô hạn không?
-- Có timeout, hủy, retry giới hạn hoặc phản hồi lỗi không?
-- Nếu có retry, mỗi lần có bảo đảm tiến triển hay chỉ có xác suất thành công?
-- Nếu yêu cầu kết thúc khi có ngoại lệ, tài nguyên có được giải phóng không?
+- Can the subroutine wait forever?
+- Are there timeouts, cancellations, bounded retries, or error responses?
+- If retrying, does each attempt guarantee progress or only probabilistic success?
+- If termination occurs on exception, are resources released?
 
-Không thể chứng minh toàn bộ thuật toán kết thúc chỉ bằng việc chứng minh vòng lặp bên ngoài giảm, nếu **một lời gọi bên trong có thể không bao giờ trả về**.
+One cannot prove the whole algorithm terminates merely by proving an outer loop decreases, if **an inner call may never return**.
 
-### 13.7. Đột biến dữ liệu giữa chừng
+### 13.7. Concurrent Data Mutation Mid-Execution
 
-Giả sử thuật toán chọn `n=len(a)` lúc đầu nhưng luồng khác liên tục thêm phần tử vào cùng cấu trúc. Quy tắc “còn `n-i` phần tử chưa xét” có thể không còn phản ánh dữ liệu hiện tại. Cần quy định thuật toán làm việc trên **ảnh chụp cố định**, khóa dữ liệu, hoặc chấp nhận ngữ nghĩa của một luồng sự kiện mà điều kiện dừng được định nghĩa riêng.
+Suppose an algorithm captures `n=len(a)` at the start while another thread continually appends elements to the same structure. The rule “`n-i` elements remain unexamined” may no longer reflect the current data. One must specify that the algorithm operates on a **fixed snapshot**, lock the data, or adopt event-stream semantics whose termination conditions are defined separately.
 
-Một cấu trúc dữ liệu đang thay đổi theo thời gian cũng có thể làm **bất biến** sai dù các phép toán trên từng phần tử đều rõ nghĩa.
+A data structure mutating over time can also break an **invariant** even when operations on individual elements are completely well-defined.
 
-## 14. Liên hệ với chương trình và hệ thống thực tế
+## 14. Connections to Real Programs and Systems
 
-### 14.1. Hệ điều hành: một tác vụ dừng nhưng bộ điều phối tiếp tục hoạt động
+### 14.1. Operating Systems: One Task Terminates While the Scheduler Continues
 
-Hệ điều hành duy trì nhiều tiến trình và luồng. Một **tác vụ xử lý** có thể kết thúc sau khi tính xong, trong khi bộ lập lịch của hệ điều hành tiếp tục phân phối CPU cho các tác vụ mới.
+An operating system maintains many processes and threads. A **processing task** may terminate once its computation finishes, while the OS scheduler continues dispatching CPU to new tasks.
 
-Ở cấp tác vụ, ta cần đặc tả:
+At the task level, specify:
 
-- Tác vụ nhận đầu vào và điều kiện hợp lệ gì?
-- Nó có thể chờ tệp, khóa, dữ liệu hoặc tín hiệu bên ngoài bao lâu?
-- Khi bị hủy, nó có giải phóng tài nguyên không?
-- Nếu dừng do lỗi, kết quả lỗi có được ghi nhận nhất quán không?
-- Có nguy cơ tranh chấp hoặc vòng chờ tạo thành deadlock không?
+- What inputs and validity conditions does the task receive?
+- How long may it wait on files, locks, data, or external signals?
+- When canceled, does it release resources?
+- If it stops due to error, is the error outcome recorded consistently?
+- Is there any risk of race conditions or circular waits causing deadlock?
 
-Một tác vụ tính tổng các phần tử của danh sách hữu hạn có thể có số phép cộng bị chặn theo chiều dài danh sách. Nhưng **thời gian thực trên đồng hồ** có thể dài hơn đáng kể nếu luồng bị tạm dừng, hệ điều hành quá tải hoặc bộ nhớ bị trao đổi ra đĩa. Vì thế cần phân biệt số phép toán, thời gian CPU và thời gian chờ thực tế.
+A task summing elements of a finite list may have its addition count bounded by list length. Yet **real wall-clock time** can be substantially longer if the thread is preempted, the OS is overloaded, or memory is swapped to disk. Hence distinguish operation count, CPU time, and actual wait time.
 
-### 14.2. Mạng: retry, timeout và điều kiện tiến triển
+### 14.2. Networking: Retries, Timeouts, and Progress Conditions
 
-Một quy trình tải dữ liệu có thể là:
+A data-fetching workflow may look like:
 
 ~~~text
 for attempt = 1..MAX_ATTEMPTS:
-    gửi yêu cầu với timeout đã chỉ định
-    nếu nhận phản hồi hợp lệ: trả dữ liệu
-    nếu gặp lỗi có thể thử lại: tiếp tục
-trả lỗi hết số lần thử
+    send request with specified timeout
+    if valid response received: return data
+    if retryable error encountered: continue
+return retry-exhausted error
 ~~~
 
-**Điều kiện dừng:** số lượt thử bị giới hạn bởi `MAX_ATTEMPTS` và mỗi lần gọi mạng phải có hợp đồng không chờ vô hạn. Nếu dùng **backoff** giữa các lượt, thời gian ngủ cũng cần hữu hạn và có giới hạn phù hợp.
+**Termination condition:** attempt count is bounded by `MAX_ATTEMPTS` and each network call must have a contract not to wait indefinitely. If **backoff** is used between attempts, sleep durations must also be finite and appropriately bounded.
 
-**Tính đúng:** trả thành công chỉ nếu dữ liệu đáp ứng điều kiện xác thực, nếu không phải trả lỗi rõ nghĩa. Nếu yêu cầu mạng có tác dụng phụ (tạo đơn hàng, thanh toán), việc retry còn cần cơ chế xử lý trùng như **idempotency key**; dừng đúng thời hạn không tự bảo đảm tránh tạo hai giao dịch.
+**Correctness:** return success only if data passes validation, otherwise return a clear error. If the network request has side effects (creating orders, payments), retrying also needs duplicate handling such as an **idempotency key**; stopping on time does not by itself prevent creating two transactions.
 
-**Hiệu quả:** tăng số lượt thử có thể tăng xác suất thành công, nhưng cũng tiêu tốn kết nối, tài nguyên máy chủ và làm tăng độ trễ. Cần cân nhắc tổng chi phí và thời gian tối đa theo đặc tả sản phẩm.
+**Efficiency:** increasing attempts can increase success probability, yet also consumes connections, server resources, and adds latency. Total cost and maximum duration must be weighed against product specifications.
 
-### 14.3. Cơ sở dữ liệu: truy vấn có kế hoạch thực hiện rõ ràng
+### 14.3. Databases: Queries with Clear Execution Plans
 
-Một câu truy vấn như:
+A query such as:
 
 ~~~sql
 SELECT user_id
@@ -879,42 +879,42 @@ FROM users
 WHERE status = 'ACTIVE';
 ~~~
 
-có mục tiêu rõ: trả về các `user_id` thỏa điều kiện. Nhưng hiệu quả phụ thuộc chỉ mục, thống kê, kích thước bảng, bộ nhớ và việc hệ quản trị chọn kế hoạch thực thi.
+has a clear goal: return `user_id`s matching the condition. Yet efficiency depends on indexes, statistics, table size, memory, and the DBMS's chosen execution plan.
 
-Tính thực hiện được của một truy vấn không đồng nghĩa sẽ trả lời nhanh trên bảng hàng tỷ dòng. Mặt khác, tác vụ chờ khóa hoặc chờ tài nguyên có thể kéo dài; ứng dụng cần quyết định thời gian chờ, hủy truy vấn và phản hồi lỗi.
+The executability of a query does not mean it answers quickly on a billion-row table. Meanwhile, tasks waiting on locks or resources can drag on; applications must decide wait timeouts, query cancellation, and error responses.
 
-Với **truy vấn đệ quy**, cần xem điều kiện kết thúc. Ví dụ tìm các nút có thể đến từ một nút gốc trong đồ thị có chu trình: nếu phần mở rộng tiếp tục thêm lại các nút đã thấy mà không có kiểm soát, một truy vấn đệ quy có thể tạo ra vô hạn lượt mở rộng về mặt mô hình. Dùng tập nút đã thăm, loại trùng phù hợp hoặc giới hạn độ sâu phải tương ứng đặc tả, không chỉ đặt giới hạn tùy tiện rồi coi kết quả là đầy đủ.
+For **recursive queries**, check termination conditions. For instance, finding nodes reachable from a root in a graph with cycles: if expansion keeps re-adding previously seen nodes without control, a recursive query can generate infinitely many expansion steps in the model. Using a visited set, appropriate deduplication, or depth limits must match the specification, rather than placing an arbitrary cap and treating the result as complete.
 
-### 14.4. Hệ thống phân tán: nhất quán, tiến triển và thất bại
+### 14.4. Distributed Systems: Consistency, Progress, and Failure
 
-Trong một thuật toán phân tán, “bước tiếp theo” phụ thuộc vào thông điệp nhận được và trạng thái của nhiều máy. Một giao thức có thể có từng quy tắc chuyển trạng thái hoàn toàn rõ, nhưng tiến triển vẫn phụ thuộc mạng, lịch chạy hoặc máy có bị lỗi không.
+In a distributed algorithm, “the next step” depends on received messages and states across multiple machines. A protocol may have completely clear local transition rules, yet progress still depends on the network, scheduling, or whether machines fail.
 
-Cần phân biệt:
+Distinguish:
 
-- **Safety (an toàn):** một điều xấu **không bao giờ xảy ra**, ví dụ không có hai nút đồng thời được xác nhận là chủ sở hữu duy nhất trong cùng một điều kiện hợp đồng.
-- **Liveness (tiến triển):** một điều tốt **cuối cùng sẽ xảy ra**, ví dụ một yêu cầu hợp lệ cuối cùng được xử lý dưới các giả định đã nêu.
+- **Safety:** something bad **never happens**, e.g., two nodes are never simultaneously confirmed as the sole owner under the same contract condition.
+- **Liveness:** something good **eventually happens**, e.g., a valid request is eventually processed under stated assumptions.
 
-Một quy trình có thể giữ an toàn bằng cách chờ vô hạn khi mất kết nối, nhưng không đáp ứng yêu cầu tiến triển. Ngược lại, cho phép xử lý ngay mà thiếu phối hợp có thể hoàn thành nhanh nhưng vi phạm tính nhất quán. Bảo đảm nào là cần thiết phải được nêu trong **đặc tả giao thức và giả định môi trường**.
+A procedure can preserve safety by waiting indefinitely when disconnected, yet fail liveness requirements. Conversely, allowing immediate processing without coordination can finish quickly yet violate consistency. Which guarantees are needed must be stated in the **protocol specification and environment assumptions**.
 
-## 15. Bài luyện tập có lời giải định hướng
+## 15. Practice Exercises with Guided Solutions
 
-### Bài 1 — Chỉnh sửa chỉ dẫn mơ hồ
+### Exercise 1 — Fixing Ambiguous Instructions
 
-Một học viên đề xuất:
+A student proposes:
 
 ~~~text
-Tìm giá trị gần đúng trong mảng.
-Nếu tìm chưa xong, thử lại.
-Khi nào hợp lý thì trả về.
+Find an approximate value in the array.
+If not done searching, try again.
+When reasonable, return it.
 ~~~
 
-**Yêu cầu:** Nêu ít nhất bốn điểm chưa xác định và viết lại thành quy trình rõ nghĩa.
+**Requirement:** Identify at least four unspecified aspects and rewrite into a well-defined procedure.
 
-**Hướng giải:** Cần xác định “gần đúng” theo tiêu chí nào (bằng nhau, sai số tuyệt đối hay tương đối), thứ tự xét phần tử, cách thay đổi trạng thái khi thử lại, điều kiện hết dữ liệu và giá trị trả về khi không tìm thấy. Với mục tiêu tìm bằng chính xác trên dãy hữu hạn, có thể chọn quy trình: duyệt chỉ số tăng từ 0, so sánh từng phần tử với mục tiêu, trả chỉ số đầu tiên khớp, hết dãy trả `-1`.
+**Solution guide:** Must define what “approximate” means (exact equality, absolute error, or relative error), element inspection order, how state changes on retry, end-of-data condition, and return value when not found. For exact equality search on a finite sequence, one can choose: iterate index upward from 0, compare each element to target, return first matching index, return `-1` at end of sequence.
 
-### Bài 2 — Đếm ngược có dừng không?
+### Exercise 2 — Does Countdown Terminate?
 
-Cho:
+Given:
 
 ~~~python
 def countdown(n):
@@ -923,13 +923,13 @@ def countdown(n):
     return n
 ~~~
 
-**Yêu cầu:** Hàm có dừng với mọi số nguyên không? Chọn một tiền điều kiện đủ và một đại lượng giảm.
+**Requirement:** Does the function terminate for all integers? Choose a sufficient precondition and a decreasing quantity.
 
-**Hướng giải:** Không dừng trên số nguyên âm trong mô hình nguyên không giới hạn. Chọn `n≥0`. Khi `n>0`, đại lượng `V=n` là số nguyên không âm và giảm 1. Sau hữu hạn lượt, `n=0`, hàm trả 0. Trong kiểu nguyên độ rộng cố định cần xét quy tắc tràn số riêng.
+**Solution guide:** Does not terminate on negative integers in an unbounded integer model. Choose `n≥0`. When `n>0`, `V=n` is a non-negative integer decreasing by 1. After finitely many steps, `n=0`, and the function returns 0. In fixed-width integer types, separate overflow rules must be examined.
 
-### Bài 3 — Phản ví dụ tìm kiếm nhị phân
+### Exercise 3 — Binary Search Counterexample
 
-Một phiên bản sử dụng:
+A version uses:
 
 ~~~python
 while left < right:
@@ -940,25 +940,25 @@ while left < right:
         right = mid
 ~~~
 
-**Yêu cầu:** Cho đầu vào cụ thể làm vòng lặp không dừng và sửa lệnh cập nhật.
+**Requirement:** Give a concrete input that causes an infinite loop and fix the update statement.
 
-**Hướng giải:** Với `a=[1,3]`, `x=2`, sau lượt đầu có `left=0,right=1`; khi đó `mid=0` và nhánh `left=mid` không làm giảm `right-left`. Sửa `left=mid+1`. Sau sửa, khoảng tìm kiếm nửa mở luôn thu hẹp trong cả hai nhánh.
+**Solution guide:** With `a=[1,3]`, `x=2`, after the first pass `left=0,right=1`; then `mid=0` and the `left=mid` branch fails to shrink `right-left`. Fix to `left=mid+1`. After fixing, the half-open search interval strictly shrinks in both branches.
 
-### Bài 4 — Chứng minh Euclid dừng
+### Exercise 4 — Proving Euclid Terminates
 
-Giả sử `a,b` là số nguyên không âm, `b>0`. Mỗi lượt dùng phép cập nhật:
+Assume `a,b` are non-negative integers, `b>0`. Each pass uses the update:
 
 \[
 (a,b)\leftarrow(b,a\bmod b).
 \]
 
-**Yêu cầu:** Chỉ ra bất biến và đại lượng giảm.
+**Requirement:** Identify the invariant and decreasing quantity.
 
-**Hướng giải:** Bất biến là `gcd(a,b)` không đổi qua mỗi lượt. Đại lượng giảm là `b`; phần dư thỏa `0≤a%b<b`, vì vậy `b` giảm nghiêm ngặt. Khi `b=0`, trả `a` là GCD của cặp ban đầu.
+**Solution guide:** The invariant is that `gcd(a,b)` remains unchanged on every pass. The decreasing quantity is `b`; the remainder satisfies `0≤a%b<b`, so `b` strictly decreases. When `b=0`, return `a`, which is the GCD of the initial pair.
 
-### Bài 5 — Đệ quy không tiến triển
+### Exercise 5 — Recursion Without Progress
 
-Cho:
+Given:
 
 ~~~python
 def f(n):
@@ -967,32 +967,32 @@ def f(n):
     return 1 + f(n)
 ~~~
 
-**Yêu cầu:** Vì sao có trường hợp cơ sở mà hàm vẫn không hoàn tất? Sửa thế nào cho miền `n≥0`?
+**Requirement:** Why does the function have a base case yet fail to complete? How to fix it for the domain `n≥0`?
 
-**Hướng giải:** Lời gọi `f(n)` không làm thay đổi tham số nên không tiến gần `0`. Thay bằng `f(n-1)`. Khi đó chọn đại lượng `n` giảm theo mỗi lời gọi; trường hợp `n=0` kết thúc. Với Python vẫn cần xét giới hạn độ sâu đệ quy.
+**Solution guide:** The call `f(n)` does not change the parameter, so it never approaches `0`. Replace with `f(n-1)`. Then `n` decreases on each call; case `n=0` terminates. In Python, the recursion depth limit still needs consideration.
 
-### Bài 6 — Chứng minh bằng bất biến
+### Exercise 6 — Proof by Invariant
 
-Cho dãy `a=[7,3,7,2]` và mục tiêu `x=7`. Thuật toán quét từ trái sang phải và trả khi gặp phần tử khớp.
+Given sequence `a=[7,3,7,2]` and target `x=7`. The algorithm scans left to right and returns upon finding a match.
 
-**Yêu cầu:** Vì sao kết quả phải là `0`, không phải `2`? Viết bất biến cần dùng.
+**Requirement:** Why must the result be `0`, not `2`? Write the invariant used.
 
-**Hướng giải:** Trước lần xét vị trí `i`, mọi vị trí `j<i` đều không chứa `x` (nếu đã gặp thì thuật toán đã trả). Khi gặp vị trí `i=0`, trả ngay. Bất biến bảo đảm vị trí trả là **đầu tiên**; cùng với dừng sau tối đa độ dài dãy, ta có cả tính đúng và kết thúc.
+**Solution guide:** Before inspecting index `i`, no index `j<i` contains `x` (had it been encountered, the algorithm would have already returned). At `i=0`, it returns immediately. The invariant guarantees the returned index is **first**; together with terminating after at most the sequence length, we have both correctness and termination.
 
-### Bài 7 — Hiệu quả hay tính kết thúc?
+### Exercise 7 — Efficiency or Termination?
 
-Hai thuật toán cùng giải đúng một bài toán hữu hạn:
+Two algorithms correctly solve the same finite problem:
 
-- A luôn dùng nhiều nhất \(3n+2\) thao tác.
-- B dùng khoảng \(2^n\) thao tác.
+- A always uses at most \(3n+2\) operations.
+- B uses roughly \(2^n\) operations.
 
-**Yêu cầu:** Có thể kết luận cả hai đều kết thúc với mỗi `n` hữu hạn không? Thuật toán nào có hiệu quả tăng trưởng tốt hơn?
+**Requirement:** Can we conclude both terminate for each finite `n`? Which algorithm has better growth efficiency?
 
-**Hướng giải:** Nếu mỗi thao tác kết thúc hữu hạn và mô tả số bước thực tế đúng như trên, cả hai kết thúc với mọi `n` hữu hạn. A có độ phức tạp tuyến tính `O(n)`, B có độ phức tạp mũ `O(2^n)`; về tăng trưởng tiệm cận, A hiệu quả hơn nhiều. Từ dữ liệu này chưa thể suy thời gian chạy cụ thể ở từng `n` vì chưa biết hằng số chi phí từng thao tác.
+**Solution guide:** If every operation terminates finitely and the actual step counts match the descriptions above, both terminate for all finite `n`. A has linear complexity `O(n)`, B has exponential complexity `O(2^n)`; in asymptotic growth, A is far more efficient. From these figures alone, exact runtime at specific `n` cannot be deduced because per-operation constant costs are unknown.
 
-### Bài 8 — Điều kiện dừng của hai vòng lặp lồng nhau
+### Exercise 8 — Termination of Two Nested Loops
 
-Cho `n,m` là các số nguyên không âm:
+Given non-negative integers `n,m`:
 
 ~~~python
 i = 0
@@ -1004,13 +1004,13 @@ while i < n:
     i += 1
 ~~~
 
-**Yêu cầu:** Chỉ ra vì sao phần điều khiển vòng lặp dừng và chi phí trong mô hình mỗi lời gọi `process` có thời gian hằng số.
+**Requirement:** Show why the loop control terminates and the cost in a model where each `process` call takes constant time.
 
-**Hướng giải:** Vòng trong có đại lượng giảm `m-j`, giảm đến 0 ở mỗi `i`. Vòng ngoài có đại lượng giảm `n-i`, giảm mỗi khi vòng trong kết thúc. Cặp thứ tự từ điển `(n-i, m-j)` cũng có thể dùng nếu mô hình hóa các bước điều khiển phù hợp. Có đúng `n*m` lời gọi `process`, nên chi phí xử lý là `Θ(nm)`, cộng chi phí điều khiển `O(n+1)`. Khi `m=0` không có lời gọi `process`, nhưng vòng ngoài vẫn chạy `n` lượt. Bảo đảm kết thúc của toàn bộ mã còn phụ thuộc **thủ tục `process` phải trả về**.
+**Solution guide:** The inner loop has decreasing quantity `m-j`, decreasing to 0 for each `i`. The outer loop has decreasing quantity `n-i`, decreasing each time the inner loop finishes. The lexicographic pair `(n-i, m-j)` can also be used if control steps are modeled appropriately. There are exactly `n*m` calls to `process`, so processing cost is `Θ(nm)`, plus control overhead `O(n+1)`. When `m=0` there are no `process` calls, yet the outer loop still runs `n` iterations. Termination of the entire code also depends on **`process` returning**.
 
-### Bài 9 — Điều kiện dừng với số thực
+### Exercise 9 — Floating-Point Termination Condition
 
-Cho:
+Given:
 
 ~~~python
 x = 0.0
@@ -1018,13 +1018,13 @@ while x != 1.0:
     x += 0.1
 ~~~
 
-**Yêu cầu:** Vì sao cách này không đáng tin? Viết lại nếu mục tiêu chỉ là thực hiện 10 bước cộng.
+**Requirement:** Why is this unreliable? Rewrite if the goal is simply to perform 10 addition steps.
 
-**Hướng giải:** Số 0,1 không được biểu diễn chính xác ở binary64 thông thường; phép cộng lặp không nhất thiết tạo giá trị đúng bằng 1,0. Dùng `for _ in range(10): x += 0.1` nếu muốn đúng mười bước. Nếu cần tìm điểm gần ngưỡng, phải định nghĩa sai số, điều kiện dừng và giới hạn số lượt theo đặc tả.
+**Solution guide:** `0.1` is not represented exactly in standard binary64; repeated addition does not necessarily produce a value exactly equal to `1.0`. Use `for _ in range(10): x += 0.1` if exactly ten steps are desired. If finding a point near a threshold is required, tolerance, stopping condition, and maximum iteration count must be defined per specification.
 
-### Bài 10 — Máy chủ chạy không ngừng
+### Exercise 10 — Continuously Running Server
 
-Một ứng dụng chạy:
+An application runs:
 
 ~~~text
 while service_is_running:
@@ -1032,47 +1032,47 @@ while service_is_running:
     handle(request)
 ~~~
 
-**Yêu cầu:** Có thể gọi đây là lỗi “thuật toán không dừng” ngay lập tức không? Cần phân tích ở mức nào?
+**Requirement:** Can this immediately be called a “non-terminating algorithm” bug? At what level should it be analyzed?
 
-**Hướng giải:** Không nhất thiết. Tiến trình máy chủ có thể được thiết kế chạy đến khi bị yêu cầu dừng. Cần kiểm tra hợp đồng từng request: `receive` có thể chờ thế nào, `handle` có kết thúc hoặc báo lỗi theo deadline không, và cơ chế shutdown có hoạt động không. Chạy dịch vụ lâu dài khác với để một yêu cầu riêng lẻ rơi vào vòng lặp vô hạn.
+**Solution guide:** Not necessarily. A server process can be designed to run until requested to stop. One must check the per-request contract: how `receive` waits, whether `handle` finishes or reports errors by deadline, and whether the shutdown mechanism works. Running a long-lived service differs from letting a single request fall into an infinite loop.
 
-### Bài 11 — Số lần tung ngẫu nhiên đến khi thành công
+### Exercise 11 — Random Flips Until Success
 
-Tung đồng xu công bằng độc lập cho đến khi xuất hiện mặt ngửa lần đầu.
+Flip a fair coin independently until heads appears for the first time.
 
-**Yêu cầu:** Có giới hạn số lần tung `K` cố định bảo đảm mọi lần chạy dừng trước `K` không? Phát biểu “dừng với xác suất 1” có nghĩa gì?
+**Requirement:** Is there a fixed flip bound `K` guaranteeing all runs stop before `K`? What does “terminates with probability 1” mean?
 
-**Hướng giải:** Không có `K` cố định nào bảo đảm chắc chắn: vẫn có thể nhận `K` lần sấp liên tiếp với xác suất \(2^{-K}>0\). Nhưng xác suất chưa kết thúc sau `K` lần là \(2^{-K}\to0\) khi `K\to\infty`; vì vậy thuật toán kết thúc với xác suất 1. Bảo đảm xác suất khác với giới hạn số bước chắc chắn cho mọi chuỗi kết quả.
+**Solution guide:** No fixed `K` guarantees certainty: one can still observe `K` consecutive tails with probability \(2^{-K}>0\). However, the probability of not having terminated after `K` flips is \(2^{-K}\to0\) as `K\to\infty`; thus the algorithm terminates with probability 1. Probabilistic guarantees differ from a deterministic step bound for all outcome sequences.
 
-### Bài 12 — Khi nào chỉ cần kiểm thử và khi nào cần chứng minh?
+### Exercise 12 — When Is Testing Enough and When Is Proof Needed?
 
-Một nhóm chạy một triệu ca kiểm thử cho thuật toán tìm kiếm nhị phân và tất cả đều đúng.
+A team runs one million test cases on binary search and all pass.
 
-**Yêu cầu:** Điều đó chứng minh thuật toán dừng với **mọi** dãy đã sắp xếp hữu hạn chưa?
+**Requirement:** Does that prove the algorithm terminates on **every** finite sorted sequence?
 
-**Hướng giải:** Chưa. Kiểm thử có thể phát hiện phản ví dụ nhưng chỉ bao phủ những đầu vào đã chạy, không phải mọi kích thước và giá trị. Chứng minh điều kiện dừng có thể dùng `V=right-left`: với khoảng nửa mở và hai phép cập nhật đúng, `V` là số nguyên không âm và giảm nghiêm ngặt khi còn lặp. Kiểm thử biên, kiểm thử ngẫu nhiên và chứng minh bổ sung cho nhau.
+**Solution guide:** No. Testing can catch counterexamples yet covers only the executed inputs, not all sizes and values. Proving termination can use `V=right-left`: with a half-open interval and both correct updates, `V` is a non-negative integer strictly decreasing while looping. Boundary testing, randomized testing, and proofs complement each other.
 
-## 16. Những điều cần nhớ và checklist
+## 16. Key Takeaways and Checklist
 
-Một thuật toán đáng tin cậy cần trả lời được cả ba câu hỏi:
+A reliable algorithm must answer all three questions:
 
-- **Bước tiếp theo là gì?** Mỗi thao tác có điều kiện và ý nghĩa chính xác theo dữ liệu và trạng thái đang xét.
-- **Bước đó làm được và chi phí thế nào?** Các phép toán có cơ chế thực hiện hữu hạn; tài nguyên tăng theo quy mô đầu vào được phân tích rõ.
-- **Vì sao phải dừng?** Mỗi vòng lặp hoặc lời gọi đệ quy phải có tiến triển được chứng minh, hoặc yêu cầu hệ thống phải định nghĩa rõ cơ chế chờ/hủy khi tiến triển phụ thuộc môi trường.
+- **What is the next step?** Each operation has exact conditions and meaning based on the data and state under consideration.
+- **Is the step feasible and at what cost?** Operations have finite execution mechanisms; resource growth with input size is clearly analyzed.
+- **Why does it terminate?** Every loop or recursive call must have provable progress, or system requirements must clearly define wait/cancellation mechanisms when progress depends on the environment.
 
-Checklist khi đọc hoặc viết một thuật toán:
+Checklist when reading or writing an algorithm:
 
-- [ ] Đã viết rõ **miền đầu vào hợp lệ** và **hậu điều kiện**?
-- [ ] Tất cả các bước, nhánh, phép so sánh và cập nhật đã **không còn mơ hồ**?
-- [ ] Mỗi thao tác có thể thực hiện trong mô hình tính toán đang dùng?
-- [ ] Có **bất biến** liên hệ trạng thái với kết quả đúng?
-- [ ] Có **điều kiện dừng** xác định và **đại lượng giảm** trong mọi nhánh lặp?
-- [ ] Với đệ quy, mọi lời gọi có tiến gần đến **trường hợp cơ sở**?
-- [ ] Đã xét trường hợp rỗng, một phần tử, phần tử trùng, không tìm thấy, số lớn và dữ liệu sai?
-- [ ] Những thao tác bên ngoài có quy tắc timeout, hủy, retry hoặc giả định môi trường phù hợp?
-- [ ] Chi phí thời gian và bộ nhớ đã bao gồm tiền xử lý và những thao tác thực tế cần tính?
-- [ ] Đã phân biệt **kết thúc**, **đúng kết quả** và **hiệu quả**?
-- [ ] Nếu kết quả dùng ngẫu nhiên hoặc đa luồng, các giả định về ngẫu nhiên và lịch chạy đã được nêu rõ?
-- [ ] Nếu chương trình phục vụ lâu dài, đã xác định **đơn vị tác vụ cần kết thúc**?
+- [ ] Have the **valid input domain** and **postconditions** been clearly written?
+- [ ] Are all steps, branches, comparisons, and updates **free of ambiguity**?
+- [ ] Can each operation be executed in the computational model being used?
+- [ ] Is there an **invariant** linking state to the correct result?
+- [ ] Is there a defined **termination condition** and a **decreasing quantity** in every loop branch?
+- [ ] For recursion, do all calls move closer to a **base case**?
+- [ ] Have empty, single-element, duplicate, not-found, large-number, and invalid-data cases been checked?
+- [ ] Do external operations have appropriate timeouts, cancellation, retries, or environmental assumptions?
+- [ ] Do time and space costs include preprocessing and actual operations that must be counted?
+- [ ] Have **termination**, **correctness**, and **efficiency** been distinguished?
+- [ ] If randomness or multithreading is used, are assumptions about randomness and scheduling stated?
+- [ ] If the program is long-running, has the **unit of work that must terminate** been identified?
 
-Tính xác định giúp biến ý tưởng thành những bước có thể hiểu và kiểm chứng. Tính thực hiện được bảo đảm mỗi bước có cách tiến hành; phân tích hiệu quả cho biết quy trình có phù hợp giới hạn tài nguyên hay không. Điều kiện dừng và chứng minh tính tiến triển bảo đảm thuật toán **có khả năng hoàn tất công việc đã cam kết**. Ba góc nhìn này kết hợp với đặc tả và tính đúng đắn tạo thành nền tảng để thiết kế thuật toán và xây dựng phần mềm có hành vi dự đoán, kiểm thử và bảo trì được.
+Definiteness turns an idea into understandable, verifiable steps. Effectiveness ensures each step has a way to proceed; efficiency analysis tells whether the procedure fits resource constraints. Termination conditions and progress proofs ensure the algorithm **is capable of completing its committed work**. Together with specifications and correctness, these three perspectives form the foundation for designing algorithms and building software whose behavior is predictable, testable, and maintainable.

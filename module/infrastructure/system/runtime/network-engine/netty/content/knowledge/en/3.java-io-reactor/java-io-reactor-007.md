@@ -1,152 +1,152 @@
-# Reactor và Proactor khác nhau ở cơ chế thông báo
+# How Reactor and Proactor Differ in Notification Mechanism
 
-> **Chương:** Java I/O và Reactor  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline/handler, codec và các transport TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** Java I/O and Reactor  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients/servers with Netty, understanding EventLoop, Channel, pipelines/handlers, codecs, and TCP/UDP transports; managing ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel testing, and avoiding blocking the EventLoop.
 
-Khi xây dựng server có hàng nghìn kết nối, ta cần biết **khi nào socket có thể đọc/ghi** và **khi nào một thao tác đọc/ghi đã hoàn thành**. Hai câu hỏi này dẫn đến hai mô hình xử lý sự kiện quan trọng: **Reactor** và **Proactor**. Điểm khác biệt nền tảng của chúng là **nội dung của thông báo nhận được từ cơ chế I/O**, qua đó quyết định ai chủ động thực hiện thao tác I/O.
+When building servers with thousands of connections, we need to know **when a socket can read/write** and **when a read/write operation has completed**. These two questions lead to two important event-handling patterns: **Reactor** and **Proactor**. Their fundamental difference lies in **the content of the notification received from the I/O mechanism**, which determines who actively performs the I/O operation.
 
-Trong phạm vi Netty và Java, hiểu đúng điểm này giúp bạn chọn API hợp lý, tổ chức EventLoop và pipeline, xử lý đọc/ghi một phần, kiểm soát backpressure và tránh làm chặn các luồng phục vụ nhiều kết nối.
+Within the scope of Netty and Java, understanding this clearly helps you choose the right APIs, structure EventLoops and pipelines, handle partial reads/writes, control backpressure, and avoid blocking threads serving multiple connections.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **readiness notification** (thông báo sẵn sàng) trong Reactor và **completion notification** (thông báo hoàn tất thao tác) trong Proactor.
-2. Vẽ đúng thời điểm ứng dụng gọi `read`/`write` trong từng mô hình và xác định ai đang quản lý thao tác I/O.
-3. Liên hệ **Java NIO `Selector`**, `SelectionKey` và non-blocking `SocketChannel` với mô hình Reactor.
-4. Liên hệ API **Java NIO.2 `AsynchronousSocketChannel`**, `CompletionHandler` với phong cách Proactor, đồng thời phân biệt API bất đồng bộ với cách triển khai thật của provider/OS.
-5. Giải thích vai trò của Netty `EventLoop`, `Channel` và `ChannelPipeline` trong kiến trúc định hướng Reactor.
-6. Xử lý đúng partial read/write, trạng thái buffer, luồng callback, backpressure và vòng đời tài nguyên.
-7. Chọn cách kiểm thử để xác minh logic pipeline và hành vi I/O thực tế.
+1. Explain **readiness notification** in Reactor and **completion notification** in Proactor.
+2. Draw the exact moment the application calls `read`/`write` in each model and identify who manages the I/O operation.
+3. Relate **Java NIO `Selector`**, `SelectionKey`, and non-blocking `SocketChannel` to the Reactor model.
+4. Relate the **Java NIO.2 `AsynchronousSocketChannel`** and `CompletionHandler` APIs to the Proactor style, while distinguishing an asynchronous API from the provider/OS's actual underlying implementation.
+5. Explain the role of Netty's `EventLoop`, `Channel`, and `ChannelPipeline` in a Reactor-oriented architecture.
+6. Properly handle partial read/write, buffer state, callback threads, backpressure, and resource lifecycles.
+7. Choose testing methods to verify pipeline logic and real I/O behavior.
 
-## 2. Bối cảnh: vì sao không chờ một thread cho mỗi socket?
+## 2. Context: Why Not Wait One Thread per Socket?
 
-Trong mô hình blocking đơn giản, mã như sau có thể dừng chờ dữ liệu từ một kết nối:
+In a simple blocking model, code like this can pause waiting for data from one connection:
 
 ```java
-Socket socket = serverSocket.accept();  // Chờ client.
+Socket socket = serverSocket.accept();  // Wait for client.
 InputStream input = socket.getInputStream();
-int n = input.read(bytes);               // Có thể chờ byte được gửi tới.
+int n = input.read(bytes);               // May wait for bytes to arrive.
 ```
 
-Nếu cần phục vụ rất nhiều kết nối ít gửi dữ liệu, mỗi thread chờ `read` có thể làm tăng tài nguyên và chi phí điều phối. Mục tiêu của I/O event-driven là **tách việc chờ diễn biến của socket ra khỏi công việc xử lý nghiệp vụ**.
+If many rarely-sending connections must be served, having each thread wait on `read` can increase resource usage and scheduling overhead. The goal of event-driven I/O is to **separate waiting on socket activity from business processing work**.
 
-Có ít nhất hai cách tiếp cận:
+There are at least two approaches:
 
-- **Reactor:** Ứng dụng đăng ký quan tâm đến trạng thái sẵn sàng của socket. Hệ thống thông báo “có thể thử đọc/ghi”; handler của ứng dụng **thực hiện lệnh đọc/ghi**.
-- **Proactor:** Ứng dụng **khởi phát một thao tác I/O bất đồng bộ** trước. Khi thao tác đó hoàn tất, hệ thống thông báo kết quả để ứng dụng xử lý.
+- **Reactor:** The application registers interest in a socket's readiness state. The system notifies “ready to attempt read/write”; the application's handler **executes the read/write command**.
+- **Proactor:** The application **initiates an asynchronous I/O operation** first. When that operation completes, the system notifies the result for the application to process.
 
-Cả hai có thể tránh mô hình mỗi kết nối một thread. Chúng không mặc nhiên bảo đảm mọi thao tác là non-blocking ở toàn bộ tầng ứng dụng: callback vẫn có thể chứa mã blocking, và một API async có thể được provider triển khai bằng thread pool.
+Both can avoid the one-thread-per-connection model. Neither automatically guarantees that all operations are non-blocking across the entire application layer: callbacks can still contain blocking code, and an async API might be implemented by a provider using a thread pool.
 
-## 3. Reactor: thông báo “I/O đã sẵn sàng”
+## 3. Reactor: Notification That “I/O Is Ready”
 
-**Reactor** dựa trên readiness events. Ứng dụng theo dõi nhiều nguồn I/O thông qua một bộ phân phối sự kiện, ví dụ Java NIO `Selector`. Khi hệ thống nhận thấy socket có khả năng đọc, ghi, nhận kết nối hoặc hoàn tất kết nối, ứng dụng được đánh thức và thực hiện bước tiếp theo.
+**Reactor** relies on readiness events. The application monitors multiple I/O sources through an event demultiplexer, such as Java NIO `Selector`. When the system detects that a socket is ready to read, write, accept a connection, or finish connecting, the application is woken up and performs the next step.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng / EventLoop
+    participant App as Application / EventLoop
     participant Poller as Selector / epoll / kqueue
     participant OS as Kernel TCP socket
-    App->>Poller: Đăng ký quan tâm OP_READ
-    App->>Poller: select() chờ sự kiện
-    OS-->>Poller: Socket có dữ liệu để đọc
+    App->>Poller: Register OP_READ interest
+    App->>Poller: select() wait for events
+    OS-->>Poller: Socket has data to read
     Poller-->>App: READ_READY
-    App->>OS: read(buffer) trên socket non-blocking
-    OS-->>App: n byte, 0 hoặc -1
-    App->>App: Giải mã, xử lý; tiếp tục theo dõi
+    App->>OS: read(buffer) on non-blocking socket
+    OS-->>App: n bytes, 0, or -1
+    App->>App: Decode, process; continue monitoring
 ```
 
-### Ba điểm quan trọng
+### Three Key Points
 
-1. **Thông báo chỉ nói về khả năng thực hiện I/O ở thời điểm được quan sát.** Nó không nói rằng ứng dụng đã đọc dữ liệu.
-2. **Ứng dụng/transport chủ động gọi I/O sau thông báo.** Với Java NIO, ta gọi `SocketChannel.read(ByteBuffer)` hoặc `write(ByteBuffer)`.
-3. **Lệnh I/O phải phù hợp chế độ non-blocking.** Thao tác có thể trả về `0` khi chưa chuyển được byte nào; `read` trả `-1` khi đạt EOF. Một lần gọi không nhất thiết đọc/ghi toàn bộ thông điệp.
+1. **The notification only describes capability to perform I/O at the time observed.** It does not say the application has already read data.
+2. **The application/transport actively calls I/O after the notification.** With Java NIO, we call `SocketChannel.read(ByteBuffer)` or `write(ByteBuffer)`.
+3. **I/O calls must match non-blocking semantics.** An operation may return `0` when no bytes can be transferred yet; `read` returns `-1` at EOF. A single call does not necessarily read/write an entire message.
 
-Ví dụ sự kiện liên quan Java NIO:
+Java NIO event examples:
 
-| `SelectionKey` | Nội dung sẵn sàng | Việc ứng dụng thường làm |
+| `SelectionKey` | Readiness meaning | What the application typically does |
 | --- | --- | --- |
-| `OP_ACCEPT` | Server socket có kết nối đang chờ nhận | `ServerSocketChannel.accept()` |
-| `OP_CONNECT` | Kết nối non-blocking có thể được hoàn tất | `SocketChannel.finishConnect()` |
-| `OP_READ` | Có thể thử đọc / có trạng thái đọc cần xử lý | `SocketChannel.read(...)`, giải mã frame |
-| `OP_WRITE` | Có thể thử ghi thêm vào socket | `SocketChannel.write(...)` với byte còn pending |
+| `OP_ACCEPT` | Server socket has a connection waiting to be accepted | `ServerSocketChannel.accept()` |
+| `OP_CONNECT` | Non-blocking connection can be completed | `SocketChannel.finishConnect()` |
+| `OP_READ` | Can try reading / has read state to handle | `SocketChannel.read(...)`, decode frame |
+| `OP_WRITE` | Can try writing more to the socket | `SocketChannel.write(...)` for pending bytes |
 
-**Lưu ý:** `OP_WRITE` thường xuyên sẵn sàng khi socket còn dung lượng gửi. Nếu luôn đăng ký quan tâm đến `OP_WRITE` dù ứng dụng không có dữ liệu pending, event loop có thể bị đánh thức liên tục và tiêu tốn CPU. Chỉ kích hoạt quan tâm `OP_WRITE` khi còn dữ liệu chờ ghi, rồi tắt khi đã xong.
+**Note:** `OP_WRITE` is frequently ready whenever the socket has send buffer capacity. Always registering `OP_WRITE` interest even when the application has no pending data can wake up the event loop continuously and burn CPU. Enable `OP_WRITE` interest only while pending write data remains, and turn it off once finished.
 
-### Mức sẵn sàng không đồng nghĩa ranh giới thông điệp
+### Readiness Does Not Mean Message Boundaries
 
-TCP truyền **luồng byte**. Một lệnh gửi `"HELLO\n"` có thể được đọc thành `"HE"` và `"LLO\n"`; hai lần gửi cũng có thể xuất hiện trong một lần đọc. Reactor chỉ báo có khả năng đọc, không tự tách message. Vì vậy, ở Netty cần framing decoder như `LineBasedFrameDecoder` hoặc `LengthFieldBasedFrameDecoder`.
+TCP carries a **byte stream**. One send of `"HELLO\n"` may be read as `"HE"` and `"LLO\n"`; two sends may also arrive in a single read. Reactor only reports readability, without splitting messages itself. Thus, Netty requires framing decoders such as `LineBasedFrameDecoder` or `LengthFieldBasedFrameDecoder`.
 
-### Readiness kiểu level-triggered và edge-triggered
+### Level-Triggered and Edge-Triggered Readiness
 
-Một số cơ chế poller như Linux `epoll` hỗ trợ cách thông báo:
+Some poller mechanisms like Linux `epoll` support notification modes:
 
-- **Level-triggered:** Khi điều kiện sẵn sàng vẫn đúng, poller có thể tiếp tục thông báo qua các vòng đợi tiếp theo.
-- **Edge-triggered:** Poller báo khi trạng thái thay đổi liên quan đến sẵn sàng; để không bỏ lỡ dữ liệu còn tồn đọng, code non-blocking thường **đọc/ghi cho đến khi thao tác trả “would block”** (ví dụ `EAGAIN`), sau đó chờ sự kiện mới.
+- **Level-triggered:** As long as the readiness condition holds, the poller may continue notifying across subsequent wait cycles.
+- **Edge-triggered:** The poller notifies when readiness state transitions; to avoid missing remaining data, non-blocking code usually **reads/writes until the operation returns “would block”** (e.g., `EAGAIN`), then waits for a new event.
 
-Đây là **hai cách kích hoạt readiness**, không biến Reactor thành Proactor. Java NIO `Selector` cung cấp API readiness thống nhất; cách Netty dùng epoll/kqueue nội bộ phụ thuộc transport và phiên bản. Ứng dụng Netty không nên tự suy luận rằng mỗi `channelRead` ứng với một kernel notification.
+These are **two ways of triggering readiness**, and do not turn Reactor into Proactor. Java NIO `Selector` exposes a unified readiness API; how Netty uses epoll/kqueue internally depends on transport and version. Netty applications should not assume each `channelRead` corresponds to one kernel notification.
 
-## 4. Proactor: thông báo “thao tác I/O đã hoàn thành”
+## 4. Proactor: Notification That “the I/O Operation Has Completed”
 
-Với **Proactor**, ứng dụng đăng ký *một thao tác cụ thể* như “đọc dữ liệu vào buffer này” hoặc “ghi các byte này”, sau đó hệ thống I/O/provider thực thi thao tác bất đồng bộ và gọi callback hoặc hoàn tất future khi có kết quả.
+With **Proactor**, the application submits *a specific operation* such as “read data into this buffer” or “write these bytes,” then the I/O subsystem/provider executes the operation asynchronously and invokes a callback or completes a future when a result is ready.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant API as Async I/O API / provider
     participant OS as Kernel / I/O subsystem
     App->>API: read(buffer, CompletionHandler)
-    API->>OS: Khởi phát thao tác đọc
-    Note over App,OS: Ứng dụng tiếp tục công việc khác
-    OS-->>API: Thao tác đọc hoàn tất
-    API-->>App: completed(n byte, buffer)
-    App->>App: Lấy dữ liệu đã được chuyển, xử lý
-    App->>API: Đăng ký lần đọc tiếp theo
+    API->>OS: Initiate read operation
+    Note over App,OS: Application continues other work
+    OS-->>API: Read operation completes
+    API-->>App: completed(n bytes, buffer)
+    App->>App: Retrieve transferred data, process
+    App->>API: Submit next read operation
 ```
 
-Điểm mấu chốt:
+Key points:
 
-1. **Yêu cầu đọc/ghi được gửi đi trước thông báo.** Callback hoàn tất gắn với một thao tác I/O đã được khởi phát.
-2. **Callback báo kết quả của thao tác**, ví dụ số byte đã chuyển, EOF hoặc lỗi; ứng dụng không cần phát lệnh đọc *cho cùng thao tác đã hoàn thành*.
-3. **Ứng dụng vẫn phải quyết định thao tác kế tiếp**, chẳng hạn đọc thêm sau một callback, gửi phản hồi hoặc đóng kết nối.
-4. **Hoàn tất một thao tác đọc/ghi không có nghĩa hoàn tất một thông điệp ứng dụng.** Một lần đọc có thể ít hơn khung dữ liệu cần thiết; một lần ghi có thể chuyển ít hơn số byte được yêu cầu.
-5. **Completion không đồng nghĩa đối tác đã xử lý dữ liệu.** Một callback ghi thành công ở phía gửi không thay thế ACK ở tầng nghiệp vụ.
+1. **The read/write request is submitted before the notification.** The completion callback is tied to an already-initiated I/O operation.
+2. **The callback reports the operation's outcome**, such as byte count transferred, EOF, or error; the application does not issue another read call *for that same completed operation*.
+3. **The application must still decide the next action**, such as reading more after a callback, sending a response, or closing the connection.
+4. **Completing one read/write operation does not mean completing an application message.** One read may transfer fewer bytes than the required frame; one write may transfer fewer bytes than requested.
+5. **Completion does not mean the peer has processed the data.** A successful write completion callback on the sender does not replace a business-layer ACK.
 
-Trên một số nền tảng, cơ chế I/O completion thực sự được hỗ trợ bởi hệ điều hành, chẳng hạn Windows I/O Completion Ports (IOCP). Các API như Java NIO.2 cung cấp **hợp đồng completion** cho chương trình; **cách provider thực hiện bên dưới có thể khác nhau**: native completion, readiness kết hợp worker hoặc thread pool. Vì vậy không nên suy ra mọi API có `CompletionHandler` đều do kernel trực tiếp thực hiện toàn bộ I/O bất đồng bộ.
+On some platforms, true I/O completion is supported by the OS, such as Windows I/O Completion Ports (IOCP). APIs like Java NIO.2 provide a **completion contract** to the program; **how the provider implements it underneath can vary**: native completion, readiness plus workers, or a thread pool. Therefore, do not assume every API with `CompletionHandler` has the kernel directly executing all asynchronous I/O.
 
-## 5. Đối chiếu hai mô hình qua một sự kiện đọc
+## 5. Comparing the Two Models Through a Read Event
 
-Giả sử client gửi `PING\n` đến server:
+Suppose a client sends `PING\n` to the server:
 
-| Câu hỏi | Reactor | Proactor |
+| Question | Reactor | Proactor |
 | --- | --- | --- |
-| Ứng dụng bắt đầu bằng việc gì? | Đăng ký quan tâm **khả năng đọc** | Gửi trước **yêu cầu đọc vào buffer** |
-| Điều gì được thông báo? | “Socket có thể đọc” | “Thao tác đọc đã hoàn tất” |
-| Sau thông báo, ai gọi lệnh đọc của thao tác này? | Handler/transport phía ứng dụng gọi `read` | Không cần gọi lại cho **thao tác vừa hoàn tất**; dữ liệu/kết quả đã có |
-| Dữ liệu nằm trong buffer ứng dụng khi callback chạy? | Phải đọc vào buffer sau thông báo | Thường đã được chuyển vào buffer được chỉ định trong yêu cầu async read |
-| Số byte có thể là một phần? | Có | Có |
-| Cần tạo request đọc tiếp? | Tiếp tục quan tâm readiness / đọc khi sẵn sàng | Thường phải khởi phát async read tiếp theo |
-| Ví dụ API | Java NIO `Selector` + non-blocking `SocketChannel` | Java NIO.2 `AsynchronousSocketChannel` + `CompletionHandler` |
-| Phần mềm ứng dụng có thể blocking trong callback? | Có thể, và gây hại | Có thể, và gây hại cho thread completion/worker |
-| Kết quả ghi có chứng minh peer xử lý xong? | Không | Không |
+| How does the application start? | Register interest in **readiness** | Submit an **async read request into a buffer** upfront |
+| What is notified? | “Socket is readable” | “Read operation has completed” |
+| After notification, who issues the read for this operation? | Application-side handler/transport calls `read` | No need to call again for **the completed operation**; data/result is already present |
+| Is data in the application buffer when the callback runs? | Must read into buffer after notification | Typically already transferred into the buffer given in the async read request |
+| Can the byte count be partial? | Yes | Yes |
+| Must the next read request be arranged? | Keep readiness interest / read when ready | Typically must initiate the next async read |
+| Example API | Java NIO `Selector` + non-blocking `SocketChannel` | Java NIO.2 `AsynchronousSocketChannel` + `CompletionHandler` |
+| Can application code block inside the callback? | Yes, and it causes harm | Yes, and it harms completion/worker threads |
+| Does a write outcome prove the peer finished processing? | No | No |
 
-Hai mô hình thường được mô tả ngắn gọn:
+The two models are often summarized briefly as:
 
 ```text
 Reactor:
-    Quan tâm READ_READY → nhận sự kiện → tự gọi read() → xử lý dữ liệu
+    Watch READ_READY → receive event → call read() → process data
 
 Proactor:
-    Khởi phát async read(buffer) → nhận READ_COMPLETED → xử lý dữ liệu
+    Initiate async read(buffer) → receive READ_COMPLETED → process data
 ```
 
-Đây là **khác biệt về giao diện điều phối I/O**. Trong hệ thống thực tế, các thành phần có thể pha trộn nhiều cơ chế; không nên dán nhãn cả hệ thống chỉ dựa vào việc có một callback hay một future.
+This is a **difference in the I/O coordination interface**. In real systems, components may mix mechanisms; never label an entire system solely based on whether it uses a callback or a future.
 
-## 6. Ví dụ Java NIO Selector: đọc khi có readiness
+## 6. Java NIO Selector Example: Reading on Readiness
 
-Ví dụ sau xây một server quan sát số byte nhận được bằng Java NIO. Nó **chỉ minh họa cơ chế Reactor**; byte được đọc rồi bỏ qua, chưa có giao thức/framing hoặc phản hồi cho client.
+The example below builds a server observing received byte counts using Java NIO. It **only illustrates the Reactor mechanism**; bytes are read and discarded without a protocol/framing or client response.
 
-Đây là **toàn bộ ví dụ có thể biên dịch**, sử dụng `java.util.Iterator` để duyệt các sự kiện được chọn:
+This is a **complete, compilable example** using `java.util.Iterator` to traverse selected events:
 
 ```java
 import java.io.IOException;
@@ -168,7 +168,7 @@ public final class ReactorReadServer {
             server.register(selector, SelectionKey.OP_ACCEPT);
 
             while (true) {
-                selector.select(); // Chờ readiness, không spin liên tục.
+                selector.select(); // Wait for readiness, do not spin continuously.
                 Iterator<SelectionKey> it =
                     selector.selectedKeys().iterator();
 
@@ -196,7 +196,7 @@ public final class ReactorReadServer {
                             ByteBuffer buffer = (ByteBuffer) key.attachment();
 
                             buffer.clear();
-                            int n = client.read(buffer); // I/O thật sau readiness.
+                            int n = client.read(buffer); // Actual I/O after readiness.
 
                             if (n == -1) {
                                 key.cancel();
@@ -204,7 +204,7 @@ public final class ReactorReadServer {
                             } else if (n > 0) {
                                 System.out.println("Read " + n + " bytes");
                             }
-                            // n == 0: chưa có byte đọc được, chờ lượt sau.
+                            // n == 0: no readable bytes yet, wait for next round.
                         }
                     } catch (IOException error) {
                         key.cancel();
@@ -217,20 +217,20 @@ public final class ReactorReadServer {
 }
 ```
 
-**Điểm quan sát:** `selector.select()` trả về các selection keys có sự kiện. **Chỉ sau đó** code mới gọi `client.read(buffer)`. Mặc dù socket đã được đánh dấu readable, `read` vẫn có thể trả `0`; khi EOF, nó trả `-1`. Ở đây mỗi lần nhận một khối byte sẽ in số byte và bỏ nội dung đi. Muốn giải mã thông điệp, bạn phải **lưu dữ liệu tích lũy giữa các lần đọc** và xử lý ranh giới frame; không thể `clear()` rồi vứt dữ liệu chưa đủ frame như ví dụ quan sát này.
+**Observation:** `selector.select()` returns selection keys that have events. **Only afterward** does the code call `client.read(buffer)`. Even though the socket was marked readable, `read` can still return `0`; at EOF, it returns `-1`. Here, each received block of bytes prints its byte count and discards the contents. To decode messages, you must **accumulate data across reads** and handle frame boundaries—not `clear()` and drop incomplete frames as in this observation-only demo.
 
-Để xây server hai chiều, cần thêm logic ghi:
+To build a bidirectional server, add write logic:
 
-- Dùng `ByteBuffer` outbound giữ những byte chưa ghi hết.
-- Khi `SocketChannel.write(buffer)` chỉ tiêu thụ một phần, giữ nguyên `position` của buffer.
-- Bật `OP_WRITE` khi còn byte pending; tắt `OP_WRITE` khi hàng đợi đã rỗng.
-- Không dùng `while` bận chờ ghi thành công trong một handler readiness.
+- Use an outbound `ByteBuffer` holding unsent bytes.
+- When `SocketChannel.write(buffer)` consumes only part, preserve the buffer's `position`.
+- Enable `OP_WRITE` when pending bytes remain; clear `OP_WRITE` when the queue is empty.
+- Never use a busy `while` loop waiting for writes to finish inside a readiness handler.
 
-Trong Java NIO, `Selector` có thể phục vụ nhiều `SocketChannel` trong một thread. Nếu xử lý nghiệp vụ ngay trên thread đó quá lâu, các kết nối khác cùng chịu độ trễ.
+In Java NIO, `Selector` can serve many `SocketChannel`s on one thread. If business processing on that thread takes too long, other connections suffer latency as well.
 
-## 7. Ví dụ Java NIO.2: nhận completion sau khi đã yêu cầu đọc
+## 7. Java NIO.2 Example: Receiving Completion After Requesting a Read
 
-API Java NIO.2 cho phép khởi phát đọc bằng `AsynchronousSocketChannel.read` và nhận kết quả qua `CompletionHandler`. Đoạn minh họa dưới đây sử dụng một TCP server lắng nghe cổng 9001; mỗi kết nối đăng ký một lần đọc rồi tiếp tục đăng ký lần tiếp theo sau callback hoàn tất. Không xây framing hoặc phản hồi nhằm giữ trọng tâm vào completion.
+The Java NIO.2 API allows initiating a read via `AsynchronousSocketChannel.read` and receiving results through `CompletionHandler`. The illustration below uses a TCP server listening on port 9001; each connection registers one read and then registers the next upon completion callback. Framing and responses are omitted to keep focus on completion.
 
 ```java
 import java.net.InetSocketAddress;
@@ -250,7 +250,7 @@ public final class CompletionReadServer {
         System.out.println("Listening on :9001");
         acceptNext(server);
 
-        // Chỉ giữ thread main tồn tại; không chạy trong completion callback.
+        // Only keeps main thread alive; does not run in completion callback.
         new CountDownLatch(1).await();
     }
 
@@ -260,14 +260,14 @@ public final class CompletionReadServer {
                 @Override
                 public void completed(AsynchronousSocketChannel client,
                                       Void ignored) {
-                    acceptNext(server); // Tiếp tục chấp nhận kết nối khác.
+                    acceptNext(server); // Continue accepting other connections.
                     readNext(client, ByteBuffer.allocate(4096));
                 }
 
                 @Override
                 public void failed(Throwable error, Void ignored) {
-                    // Ví dụ tối giản: quan sát lỗi; hệ thống thật cần
-                    // retry có giới hạn, shutdown/giải phóng tài nguyên.
+                    // Minimal example: observe error; real systems need
+                    // bounded retry, shutdown/resource cleanup.
                     error.printStackTrace();
                 }
             });
@@ -288,10 +288,10 @@ public final class CompletionReadServer {
                     if (n > 0) {
                         buf.flip();
                         System.out.println("Read " + n + " bytes");
-                        // Ở đây chỉ quan sát, chưa parse hoặc lưu byte.
+                        // Observation only here, not parsing or storing bytes.
                     }
 
-                    // Thao tác cũ đã hoàn tất: đăng ký async read tiếp.
+                    // Previous operation completed: register next async read.
                     readNext(client, buf);
                 }
 
@@ -307,31 +307,31 @@ public final class CompletionReadServer {
         try {
             client.close();
         } catch (IOException ignored) {
-            // Không còn cách khôi phục kết nối đang đóng.
+            // No way to recover a closing connection.
         }
     }
 }
 ```
 
-Ở mô hình này, **`client.read(buffer, buffer, handler)` được gọi trước** khi callback `completed` được kích hoạt. Khi callback nhận số byte `n > 0`, chúng đã được đưa vào buffer của thao tác vừa hoàn thành, nên không cần gọi một lệnh đọc bổ sung cho đúng phần byte đó. Việc gọi `readNext` là **khởi phát lần đọc kế tiếp**, không phải đọc lại dữ liệu của completion cũ.
+In this model, **`client.read(buffer, buffer, handler)` is called before** the `completed` callback fires. When the callback receives `n > 0` bytes, they have already been placed into the operation's buffer, so no extra read call is needed for that exact chunk of bytes. Calling `readNext` **initiates the next read**, not re-reading data from the completed operation.
 
-**Giới hạn của ví dụ:** Đây là code quan sát/phòng thí nghiệm, không phải server production. Nó không giới hạn số kết nối, không xử lý framing, không có timeout/idling policy, retry accept an toàn, cơ chế dừng server hoặc tách logging blocking khỏi callback. Một provider có thể chạy callback trên một pool thread và có cách triển khai I/O khác nhau theo hệ điều hành; ví dụ chỉ chứng minh **giao diện completion của Java NIO.2**.
+**Example limitations:** This is observation/lab code, not a production server. It lacks connection limits, framing, timeout/idle policies, safe accept retries, server shutdown mechanics, or separating blocking logging from callbacks. A provider may run callbacks on a thread pool and implement I/O differently per OS; the example only demonstrates **Java NIO.2's completion interface**.
 
-### An toàn buffer khi dùng completion
+### Buffer Safety When Using Completion
 
-Trong thời gian một asynchronous read chưa hoàn tất:
+While an asynchronous read has not yet completed:
 
-- **Không sửa hoặc tái sử dụng** `ByteBuffer` của thao tác từ thread khác.
-- Chỉ đọc dữ liệu từ buffer sau khi callback/future báo hoàn tất (và thực hiện `flip()`/`compact()` theo cách xử lý).
-- Với TCP, nhiều callback có thể chứa các phần của cùng một frame, nên phải giữ vùng tích lũy hoặc decoder.
-- Tránh khởi phát các thao tác read chồng chéo không được API cho phép; `AsynchronousSocketChannel` có thể báo `ReadPendingException` nếu đã có một read đang chờ. Tương tự với write đang chờ có `WritePendingException`.
-- Callback completion có thể đến từ thread do provider quản lý; nếu nhiều callback/task chia sẻ trạng thái phiên, cần xác định chính sách đồng bộ và vòng đời object.
+- **Do not modify or reuse** the operation's `ByteBuffer` from another thread.
+- Read data from the buffer only after the callback/future signals completion (and run `flip()`/`compact()` according to your handling logic).
+- With TCP, multiple callbacks may hold fragments of one frame, so keep an accumulation buffer or decoder.
+- Avoid issuing overlapping reads disallowed by the API; `AsynchronousSocketChannel` can throw `ReadPendingException` if a read is already pending. Similarly, an overlapping write throws `WritePendingException`.
+- Completion callbacks may arrive on provider-managed threads; if multiple callbacks/tasks share session state, define synchronization policies and object lifetimes.
 
-Một lần `read` hoàn thành với `n` byte không đồng nghĩa đã đọc xong yêu cầu HTTP, dòng dữ liệu hay message dài. Async write cũng có thể hoàn tất với ít byte hơn còn lại trong buffer: phải kiểm tra `hasRemaining()` và khởi phát phần ghi tiếp theo.
+One `read` completing with `n` bytes does not mean an HTTP request, text line, or long message is finished. Async writes can also complete with fewer bytes than remained in the buffer: check `hasRemaining()` and initiate the next write for the rest.
 
-## 8. Netty áp dụng Reactor như thế nào?
+## 8. How Does Netty Apply Reactor?
 
-Trong cách triển khai Netty 4.x quen thuộc với NIO, epoll hoặc kqueue, mô hình tổng thể thường được mô tả là **Reactor**:
+In typical Netty 4.x deployments with NIO, epoll, or kqueue, the overall architecture is usually described as **Reactor**:
 
 ```mermaid
 flowchart LR
@@ -345,15 +345,15 @@ flowchart LR
     O --> CH
 ```
 
-- `ServerBootstrap` cấu hình server channel lắng nghe; boss EventLoop thường xử lý việc nhận kết nối.
-- Worker `EventLoop` gắn với các child `SocketChannel` và xử lý sự kiện đọc/ghi của nhiều kết nối.
-- Netty transport dùng readiness để thực hiện I/O non-blocking; sau khi đọc bytes, nó chuyển chúng qua `ChannelPipeline` thành các sự kiện/message.
-- `ChannelInboundHandler` và `ChannelOutboundHandler` xử lý các tầng giao thức, codec và nghiệp vụ.
-- API như `channel.writeAndFlush(...)` trả về `ChannelFuture` để theo dõi quá trình ghi bất đồng bộ trong Netty.
+- `ServerBootstrap` configures the listening server channel; the boss EventLoop typically handles accepting connections.
+- Worker `EventLoop`s bind to child `SocketChannel`s and handle read/write events across many connections.
+- Netty's transport uses readiness to perform non-blocking I/O; after reading bytes, it pushes them through `ChannelPipeline` as events/messages.
+- `ChannelInboundHandler` and `ChannelOutboundHandler` handle protocol layers, codecs, and business logic.
+- APIs such as `channel.writeAndFlush(...)` return `ChannelFuture` to track the asynchronous Netty write process.
 
-**Có future/callback không tự biến Netty thành Proactor.** `ChannelFutureListener` là một cách quan sát hoàn thành thao tác Netty; cơ chế thúc đẩy I/O của transport Netty NIO vẫn dựa trên readiness. Khác biệt chính là **OS/API thông báo điều kiện sẵn sàng hay thông báo kết quả của I/O đã khởi phát**.
+**Having futures/callbacks does not turn Netty into a Proactor.** `ChannelFutureListener` is a way to observe Netty operation completion; the underlying I/O driver in Netty's NIO transport remains readiness-based. The core distinction is **whether the OS/API notifies readiness conditions or notifies the result of already-initiated I/O**.
 
-### Ví dụ pipeline Netty trong mô hình Reactor
+### Netty Pipeline Example in the Reactor Model
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -378,8 +378,8 @@ public final class DemoInitializer
                 @Override
                 protected void channelRead0(
                         ChannelHandlerContext ctx, String line) {
-                    // Khi transport đã đọc bytes và decoder tạo message,
-                    // handler chỉ xử lý nghiệp vụ, không tự gọi socket.read().
+                    // Once transport reads bytes and decoder produces a message,
+                    // handler runs business logic without calling socket.read().
                     ctx.writeAndFlush("ACK: " + line + "\n");
                 }
 
@@ -394,145 +394,144 @@ public final class DemoInitializer
 }
 ```
 
-Điểm khác ví dụ `Selector` thuần Java: code ứng dụng Netty **không trực tiếp** kiểm tra `SelectionKey.OP_READ` hay gọi `SocketChannel.read(ByteBuffer)` của JDK. Netty che các chi tiết đó bằng Channel, EventLoop và callback handler. Tuy nhiên, về cơ chế transport, mô hình Netty NIO/epoll/kqueue vẫn chủ yếu là **readiness → Netty đọc/ghi → pipeline callback**.
+Difference from the plain Java `Selector` example: Netty application code **does not directly** check `SelectionKey.OP_READ` or call the JDK's `SocketChannel.read(ByteBuffer)`. Netty hides those details behind Channels, EventLoops, and handler callbacks. However, at the transport level, Netty NIO/epoll/kqueue still operates mainly as **readiness → Netty reads/writes → pipeline callbacks**.
 
-Ở đường gửi, `ctx.writeAndFlush(...)` đi ngược qua các handler outbound để mã hóa `String` trước khi transport gửi bytes. Việc hoàn thành future không chứng minh client đã xử lý `ACK`; nếu giao thức yêu cầu bảo đảm nghiệp vụ, cần một phản hồi xác nhận riêng.
+On the outbound path, `ctx.writeAndFlush(...)` travels backward through outbound handlers to encode the `String` before the transport sends bytes. Future completion does not prove the client processed the `ACK`; if the protocol needs business confirmation, use a dedicated application acknowledgment.
 
-### Một EventLoop có thể phục vụ nhiều Channel
+### One EventLoop Can Serve Many Channels
 
 ```text
 Worker EventLoop #1
   ├─ Channel A: socket ready → read → decode → handler
-  ├─ Channel B: pending write → retry khi ready
-  ├─ Channel C: chạy task được schedule
-  └─ Chờ/nhận các readiness events mới
+  ├─ Channel B: pending write → retry when ready
+  ├─ Channel C: run scheduled task
+  └─ Wait for / receive new readiness events
 ```
 
-Netty giúp giảm số lượng thread so với mô hình thread-per-connection, nhưng không miễn phí CPU: nếu một handler dùng `Thread.sleep()`, truy vấn database đồng bộ hoặc xử lý tính toán quá nặng trên EventLoop, các Channel cùng EventLoop sẽ chậm theo. Khi cần công việc blocking, dùng executor ngoài EventLoop, sau đó điều phối kết quả về Channel/EventLoop phù hợp.
+Netty reduces thread counts compared to thread-per-connection, yet CPU is not free: if a handler runs `Thread.sleep()`, synchronous database queries, or heavy computation on the EventLoop, Channels sharing that EventLoop slow down too. When blocking work is required, use an executor outside the EventLoop, then dispatch results back to the right Channel/EventLoop.
 
-## 9. Readiness và completion khi đọc/ghi một phần
+## 9. Readiness and Completion Under Partial Read/Write
 
-Hai mô hình khác nhau về thông báo, nhưng **đều phải xử lý partial I/O**.
+The two models differ in notification style, yet **both must handle partial I/O**.
 
-### Ví dụ partial write
+### Partial Write Example
 
-Giả sử có 10 KiB dữ liệu cần gửi:
+Suppose 10 KiB of data needs to be sent:
 
-- **Reactor:** Socket writable, ứng dụng `write(buffer)` nhưng kernel nhận 4 KiB. `ByteBuffer` còn 6 KiB. Ứng dụng giữ phần còn lại, tiếp tục khi có điều kiện ghi. Không được reset `position` để ghi lại 4 KiB đã gửi.
-- **Proactor:** Ứng dụng yêu cầu async write 10 KiB. Completion báo đã chuyển 4 KiB. Ứng dụng kiểm tra `buffer.hasRemaining()` và khởi phát async write tiếp cho 6 KiB còn lại.
+- **Reactor:** Socket is writable, application calls `write(buffer)`, and the kernel accepts 4 KiB. `ByteBuffer` still has 6 KiB. The application keeps the remainder and continues when writable again. Never reset `position` to rewrite the 4 KiB already sent.
+- **Proactor:** Application submits an async write for 10 KiB. Completion reports 4 KiB transferred. The application checks `buffer.hasRemaining()` and initiates another async write for the remaining 6 KiB.
 
-Tương tự, đối với read:
+Similarly, for reads:
 
-- Một readiness event có thể dẫn đến `read` trả `0`, một số byte, hoặc `-1` nếu EOF.
-- Một completion callback có thể báo một số byte nhỏ hơn độ dài message dự kiến, lỗi, hoặc EOF; buffer và decoder vẫn phải ghép đủ frame.
+- A readiness event may lead to `read` returning `0`, some bytes, or `-1` on EOF.
+- A completion callback may report fewer bytes than expected for a message, an error, or EOF; buffers and decoders must still reassemble complete frames.
 
-**Không có mô hình nào tự sửa lỗi protocol framing**. Với TCP, hệ thống phải biết ranh giới message thông qua delimiter, length prefix, fixed length hoặc parser có trạng thái.
+**Neither model automatically fixes protocol framing.** Over TCP, the system must locate message boundaries via delimiters, length prefixes, fixed lengths, or stateful parsers.
 
-### Tại sao gọi `read` nhiều lần không phải busy wait?
+### Why Calling `read` Multiple Times Is Not Busy Waiting
 
-Trong Reactor, vòng đọc non-blocking có thể tiếp tục chừng nào thao tác vẫn trả bytes. Khi `read` trả `0`/would-block, phải quay về chờ readiness thay vì lặp liên tục. Trong Proactor, callback thường khởi phát một async read mới; thao tác mới được provider hoàn tất khi có kết quả, không đồng nghĩa callback tự ngủ chờ trong một vòng `while`.
+In Reactor, a non-blocking read loop can continue as long as the operation keeps returning bytes. Once `read` returns `0`/would-block, you must go back to waiting for readiness rather than looping endlessly. In Proactor, a callback typically initiates a new async read; the new operation is completed by the provider when a result arrives, rather than having the callback sleep in a `while` loop.
 
-Tránh “đọc đến đủ message” bằng vòng `while` trên EventLoop nếu mỗi bước có thể chặn; nên dùng decoder tích lũy dữ liệu và trả quyền cho hệ thống điều phối I/O.
+Avoid "reading until a full message arrives" using a `while` loop on an EventLoop if any step might block; use an accumulating decoder and yield control back to the I/O scheduler.
 
-## 10. Đâu là lựa chọn phù hợp?
+## 10. Which Choice Is Appropriate?
 
-Không có câu trả lời “Proactor luôn nhanh hơn” hay “Reactor luôn dễ hơn” cho mọi hệ thống. Hai mô hình đều có thể mở rộng tốt nếu thiết kế, runtime, kernel và ứng dụng phù hợp.
+There is no single answer saying “Proactor is always faster” or “Reactor is always easier” for every system. Both models scale well given appropriate design, runtime, kernel, and application structure.
 
-| Tiêu chí lựa chọn | Reactor / readiness | Proactor / completion |
+| Selection criterion | Reactor / readiness | Proactor / completion |
 | --- | --- | --- |
-| API thân thuộc trong Java | `Selector`, `SocketChannel` non-blocking | `AsynchronousSocketChannel`, `CompletionHandler` |
-| Quy trình quan sát | Chờ socket ready, tự gọi read/write | Gửi request async, chờ kết quả completion |
-| Xử lý nhiều socket | Một hoặc nhiều event loop multiplex nhiều Channel | Provider/completion executor phục vụ nhiều request async |
-| Quản lý partial I/O | Theo dõi byte chưa đọc/ghi và quan tâm readiness | Theo dõi kết quả từng operation và khởi phát operation tiếp |
-| Kiểm soát threading | Thường rõ luồng chạy event loop/handler | Phải hiểu executor/provider gọi completion callbacks |
-| Điểm dễ mắc lỗi | OP_WRITE gây spin, đọc không hết trong edge trigger, block EventLoop | Ghi/đọc chồng pending, buffer bị thay đổi trước completion, block callback |
-| Tích hợp trong Netty 4.x truyền thống | Tương thích trực tiếp với thiết kế Channel/EventLoop của NIO/epoll/kqueue | Cần xem API/transport cụ thể; callback hoặc future không đủ để kết luận là Proactor |
+| Familiar Java API | `Selector`, non-blocking `SocketChannel` | `AsynchronousSocketChannel`, `CompletionHandler` |
+| Observation workflow | Wait for socket ready, call read/write yourself | Submit async request, wait for completion result |
+| Handling many sockets | One or more event loops multiplex many Channels | Provider/completion executor serves many async requests |
+| Managing partial I/O | Track unread/unwritten bytes and readiness interest | Track each operation's result and initiate next operation |
+| Threading control | Loop/handler threads are usually clear | Must understand which executor/provider invokes completion callbacks |
+| Common pitfalls | `OP_WRITE` spin, incomplete drain in edge-triggered mode, blocking EventLoop | Overlapping pending reads/writes, mutating buffer before completion, blocking callbacks |
+| Integration in traditional Netty 4.x | Aligns directly with NIO/epoll/kqueue Channel/EventLoop design | Check specific API/transport; callbacks or futures alone do not imply Proactor |
 
-Trong học tập module Netty, cách tiếp cận hữu ích là:
+When studying the Netty module, a practical approach is:
 
-1. Hiểu `Selector`/readiness để biết Netty nhận những tín hiệu nào từ OS.
-2. Hiểu completion để đọc đúng tài liệu Java NIO.2 và không nhầm ý nghĩa future.
-3. Làm chủ Netty `ChannelPipeline`, `ByteBuf`, codec, TLS và backpressure trước khi tối ưu số EventLoop hoặc transport.
-4. Chọn cơ chế thông qua khả năng của thư viện và transport thực tế, **đo hiệu năng** thay vì suy từ tên mô hình.
+1. Understand `Selector`/readiness to see what signals Netty receives from the OS.
+2. Understand completion to read Java NIO.2 docs accurately and avoid misinterpreting futures.
+3. Master Netty `ChannelPipeline`, `ByteBuf`, codecs, TLS, and backpressure before tuning EventLoop counts or transports.
+4. Choose mechanisms based on real library and transport capabilities, **measuring performance** rather than guessing from pattern names.
 
-## 11. Ảnh hưởng đến ByteBuf, backpressure và TLS
+## 11. Impact on ByteBuf, Backpressure, and TLS
 
-### ByteBuf và reference counting
+### ByteBuf and Reference Counting
 
-Với Netty, dữ liệu inbound thường đi qua `ByteBuf` có **reference counting**. Nếu handler giữ buffer để xử lý bất đồng bộ, phải xác định ai có trách nhiệm `retain()`/`release()` hoặc copy sang dữ liệu độc lập. `SimpleChannelInboundHandler` mặc định tự release những message reference-counted mà nó tiêu thụ sau callback; không được giữ một `ByteBuf` này mà không quản lý vòng đời.
+In Netty, inbound data often passes through reference-counted `ByteBuf`s. If a handler keeps a buffer for asynchronous processing, decide who is responsible for `retain()`/`release()` or copying into independent data. `SimpleChannelInboundHandler` by default auto-releases reference-counted messages it consumes after the callback; never retain such a `ByteBuf` without managing its lifecycle.
 
-Ở Java NIO.2, `ByteBuffer` không dùng reference counting kiểu Netty nhưng có ràng buộc tương tự về **vòng đời vùng nhớ**: không tái sử dụng, `clear()` hoặc thay đổi contents của buffer trong khi operation async vẫn pending.
+In Java NIO.2, `ByteBuffer` does not use Netty-style reference counting, yet has a similar **memory-lifetime constraint**: never reuse, `clear()`, or mutate a buffer's contents while an async operation is still pending.
 
 ### Backpressure
 
-Reactor và Proactor cùng gặp tình huống producer phát dữ liệu nhanh hơn peer tiêu thụ. Hàng đợi ứng dụng, hàng đợi outbound của Netty và kernel send buffer có thể tích tụ.
+Both Reactor and Proactor face situations where a producer emits data faster than the peer consumes it. Application queues, Netty's outbound queue, and kernel send buffers can accumulate.
 
-- Trong Netty, `Channel.isWritable()` và `channelWritabilityChanged` thường được dùng để tạm dừng/tiếp tục nguồn tạo dữ liệu theo `WRITE_BUFFER_WATER_MARK`.
-- Trong mô hình Proactor, ứng dụng vẫn cần giới hạn số operation đang chờ, số byte pending, tốc độ tạo dữ liệu và thời điểm khởi phát write tiếp.
-- Tín hiệu completion không có nghĩa “gửi bao nhiêu cũng được”; cần giới hạn cả bộ đệm và số thao tác bất đồng bộ để tránh quá tải bộ nhớ.
-- Không dùng `ChannelFuture` hoàn thành hay async write completion như xác nhận rằng peer đã xử lý dữ liệu.
+- In Netty, `Channel.isWritable()` and `channelWritabilityChanged` are typically used to pause/resume data sources according to `WRITE_BUFFER_WATER_MARK`.
+- In Proactor, applications still need to bound in-flight operations, pending bytes, emission rates, and when to start the next write.
+- A completion signal does not mean "send endlessly"; bound both buffers and concurrent async operations to avoid memory overload.
+- Never use a completed `ChannelFuture` or async write completion as confirmation that the peer has processed the data.
 
-### TLS và UDP
+### TLS and UDP
 
-Với TLS, `SslHandler` thêm bước giải mã/mã hóa TLS vào pipeline của Netty. Handshake và record processing là các trạng thái bất đồng bộ ở tầng ứng dụng/giao thức; chúng **không tự quyết định Reactor hay Proactor** ở tầng transport.
+With TLS, `SslHandler` adds TLS decryption/encryption to Netty's pipeline. Handshake and record processing are asynchronous protocol/application states; they **do not determine Reactor vs. Proactor** at the transport layer.
 
-Với UDP, readiness cũng có thể thông báo datagram socket có dữ liệu, còn API completion có thể báo một thao tác nhận datagram đã hoàn tất. **UDP giữ ranh giới datagram**, khác TCP byte stream, nhưng sự phân biệt “ready” và “completed” vẫn áp dụng. UDP không có flow control và ACK kiểu TCP; giao thức ứng dụng phải xử lý khả năng mất/trùng/đảo thứ tự gói nếu cần độ tin cậy.
+With UDP, readiness can notify when a datagram socket has data, while completion APIs can notify when a datagram receive finishes. **UDP preserves datagram boundaries**, unlike TCP's byte stream, yet the distinction between "ready" and "completed" still applies. UDP lacks TCP-style flow control and ACKs; the application protocol must handle packet loss, duplication, or reordering if reliability is required.
 
-## 12. Kiểm thử và quan sát thực tế
+## 12. Testing and Practical Observation
 
-### EmbeddedChannel kiểm tra gì?
+### What Does EmbeddedChannel Test?
 
-`EmbeddedChannel` phù hợp để kiểm tra một `ChannelPipeline`/handler/codec mà **không mở socket mạng**. Ví dụ, nó kiểm tra rằng hai mảnh `"PI"` và `"NG\n"` đi qua `LineBasedFrameDecoder` thành đúng một message `"PING"`.
+`EmbeddedChannel` is suited for testing a `ChannelPipeline`/handler/codec **without opening network sockets**. For example, it verifies that two fragments `"PI"` and `"NG\n"` passing through `LineBasedFrameDecoder` become a single `"PING"` message.
 
-Nó **không mô phỏng trung thực** việc `Selector` báo `OP_READ`, cách kernel đánh dấu socket writable, cơ chế completion của Java NIO.2, congestion control, RTT hoặc buffer kernel. Vì thế một test `EmbeddedChannel` xanh chưa chứng minh Reactor/Proactor transport hoạt động đúng trong môi trường thật.
+It **does not faithfully simulate** `Selector` reporting `OP_READ`, how the kernel marks sockets writable, Java NIO.2 completion mechanics, congestion control, RTT, or kernel buffers. Hence a green `EmbeddedChannel` test does not prove a Reactor/Proactor transport behaves properly in real environments.
 
-### Bài thực hành A — Quan sát Selector
+### Lab A — Observing Selector
 
-Dùng `ReactorReadServer` ở cổng 9000. Gửi dữ liệu từ TCP client theo hai lần:
+Use `ReactorReadServer` on port 9000. Send data from a TCP client in two batches:
 
 ```text
-Lần 1: PI
-Lần 2: NG\n
+Batch 1: PI
+Batch 2: NG\n
 ```
 
-Tìm hiểu vì sao số byte in trong terminal có thể chia/gộp khác với số lần gửi. Mở rộng code để tích lũy byte đến `\n`, tách frame và xử lý `PING`. Sau đó thêm queue phản hồi và `OP_WRITE`; so sánh CPU khi `OP_WRITE` luôn bật với trường hợp chỉ bật khi có byte pending.
+Investigate why the byte counts printed in the terminal may split/merge differently from the send calls. Extend the code to accumulate bytes up to `\n`, extract frames, and handle `PING`. Then add a response queue and `OP_WRITE`; compare CPU usage when `OP_WRITE` is always enabled versus enabled only when bytes are pending.
 
-### Bài thực hành B — Quan sát completion
+### Lab B — Observing Completion
 
-Dùng `CompletionReadServer` ở cổng 9001. Đặt breakpoint tại:
+Use `CompletionReadServer` on port 9001. Place breakpoints at:
 
 ```java
 client.read(buffer, buffer, completionHandler);
 ```
 
-và trong `completed(Integer n, ByteBuffer buf)`. Xác định hai mốc:
+and inside `completed(Integer n, ByteBuffer buf)`. Identify two milestones:
 
-1. **Khởi phát đọc:** thao tác đã được yêu cầu, chưa chắc có byte.
-2. **Hoàn tất đọc:** callback nhận số byte đã chuyển vào buffer.
+1. **Read initiation:** the operation has been requested; bytes are not necessarily present yet.
+2. **Read completion:** the callback receives the number of bytes already transferred into the buffer.
 
-Mở rộng ví dụ với protocol mỗi dòng kết thúc `\n`. Lưu byte tích lũy qua nhiều callback và bảo đảm không dùng lại buffer đang pending. Kiểm thử thêm client ngắt kết nối đột ngột.
+Extend the example with a `\n`-terminated line protocol. Accumulate bytes across multiple callbacks and ensure pending buffers are never reused prematurely. Also test abrupt client disconnects.
 
-### Bài thực hành C — Quan sát Netty EventLoop
+### Lab C — Observing Netty EventLoop
 
-Tạo TCP Netty server có pipeline: `LineBasedFrameDecoder → StringDecoder → StringEncoder → business handler` (với `ctx.writeAndFlush(...)` tại business handler, outbound sẽ đi ngược về `StringEncoder` đứng phía trước). Ghi nhận `Thread.currentThread().getName()` ở `channelActive` và `channelRead0` trong môi trường thử nghiệm. Gửi dữ liệu từ nhiều kết nối và trả lời:
+Create a Netty TCP server with pipeline: `LineBasedFrameDecoder → StringDecoder → StringEncoder → business handler` (with `ctx.writeAndFlush(...)` in the business handler, outbound travels backward through the preceding `StringEncoder`). Log `Thread.currentThread().getName()` in `channelActive` and `channelRead0` in a test environment. Send data from multiple connections and answer:
 
-- Có phải mỗi kết nối có một thread riêng?
-- Vì sao handler không gọi trực tiếp `SocketChannel.read(ByteBuffer)` của JDK?
-- Khi handler có thao tác blocking, tại sao những Channel dùng chung EventLoop có thể bị chậm?
-- Vì sao `ChannelFutureListener` không chứng minh transport đang dùng Proactor?
+- Does every connection get its own dedicated thread?
+- Why doesn't the handler call the JDK's `SocketChannel.read(ByteBuffer)` directly?
+- When a handler performs a blocking operation, why can other Channels sharing the EventLoop slow down?
+- Why doesn't `ChannelFutureListener` prove the transport is using Proactor?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Một socket được báo **READ_READY**. Đã có byte trong `ByteBuffer` ứng dụng chưa? Ai thực hiện bước tiếp theo?
-2. Một callback nhận **READ_COMPLETED(128)**. “128” chứng minh được điều gì và chưa chứng minh được điều gì?
-3. Trong Reactor, vì sao chỉ đăng ký `OP_WRITE` khi có dữ liệu pending?
-4. Nếu async write yêu cầu 4096 byte nhưng callback trả 1024, cần làm gì?
-5. Java NIO.2 `CompletionHandler` có bảo đảm kernel trực tiếp gọi callback qua native completion queue không?
-6. Netty dùng `ChannelFuture`/listener, vậy tại sao vẫn có thể được mô tả là kiến trúc Reactor?
-7. Khi TCP trả về một phần message, hai mô hình cần xử lý framing khác nhau về nguyên tắc không?
-8. Một handler Netty đang giữ `ByteBuf` để chuyển sang executor khác: điều gì có thể gây lỗi use-after-release?
+1. A socket is reported **READ_READY**. Are bytes already in the application's `ByteBuffer`? Who performs the next step?
+2. A callback receives **READ_COMPLETED(128)**. What does “128” prove and what does it not prove?
+3. In Reactor, why register `OP_WRITE` only when pending data exists?
+4. If an async write requests 4096 bytes and the callback returns 1024, what must be done?
+5. Does Java NIO.2 `CompletionHandler` guarantee the kernel directly invokes the callback via a native completion queue?
+6. Netty uses `ChannelFuture`/listeners, so why can it still be described as a Reactor architecture?
+7. When TCP delivers a partial message, do the two models differ in principle regarding framing?
+8. A Netty handler holds a `ByteBuf` to hand off to another executor: what can cause a use-after-release error?
 
-## 13. Tổng kết kiến thức
+## 13. Knowledge Summary
 
-**Reactor thông báo “I/O sẵn sàng” rồi ứng dụng thực hiện I/O. Proactor nhận yêu cầu I/O trước và thông báo “I/O hoàn tất” sau.** Khác biệt nằm ở **thời điểm và ý nghĩa của thông báo**, không nằm ở việc cả hai đều có callback, future hay dùng thread pool. Java NIO `Selector` thể hiện cách làm theo readiness; Java NIO.2 `AsynchronousSocketChannel` thể hiện giao diện completion; Netty 4.x với NIO/epoll/kqueue thường tổ chức I/O theo Reactor thông qua `EventLoop` và `ChannelPipeline`. Dù mô hình nào, ứng dụng vẫn phải xử lý partial I/O, ranh giới thông điệp, backpressure, lifetime của buffer và giới hạn công việc chạy trong callback.
-
+**Reactor notifies “I/O is ready” and then the application executes I/O. Proactor accepts an I/O request first and notifies “I/O completed” afterward.** The difference lies in **the timing and meaning of the notification**, not in whether both use callbacks, futures, or thread pools. Java NIO `Selector` embodies readiness-based operation; Java NIO.2 `AsynchronousSocketChannel` exposes a completion interface; Netty 4.x with NIO/epoll/kqueue typically structures I/O as Reactor via `EventLoop` and `ChannelPipeline`. Regardless of model, applications must still handle partial I/O, message boundaries, backpressure, buffer lifetimes, and bounding work inside callbacks.

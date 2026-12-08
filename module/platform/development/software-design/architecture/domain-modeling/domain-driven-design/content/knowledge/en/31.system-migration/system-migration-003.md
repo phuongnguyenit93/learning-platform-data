@@ -1,92 +1,92 @@
-# Bảo vệ hành vi cũ bằng kiểm thử trước khi tái cấu trúc
+# Protecting Legacy Behavior with Tests Before Refactoring
 
-Khi chuyển một hệ thống đang chạy sang mô hình rõ ràng hơn, rủi ro lớn nhất thường không nằm ở việc viết lại một lớp hay đổi một framework. Rủi ro là vô tình thay đổi hành vi mà người dùng, dữ liệu hoặc hệ thống khác đang phụ thuộc vào.
+When migrating a running system toward a cleaner model, the greatest risk is usually not rewriting a class or changing a framework. The risk is accidentally changing behavior that users, data, or other systems depend on.
 
-Trong một hệ thống cũ, nhiều quy tắc nghiệp vụ có thể nằm rải rác trong service, SQL, mapper, batch job, controller hoặc những điều kiện mà không tài liệu nào mô tả đầy đủ. Trước khi tái cấu trúc, đội phát triển cần tạo một lớp bằng chứng về hành vi đang tồn tại. Kiểm thử ở giai đoạn này có mục đích chính là ghi nhận và bảo vệ hành vi quan sát được, để sau đó có thể thay đổi cấu trúc bên trong với độ tin cậy cao hơn.
+In a legacy system, many business rules may be scattered across services, SQL, mappers, batch jobs, controllers, or conditions that no documentation fully describes. Before refactoring, the development team needs to establish an evidence layer of existing behavior. Testing at this stage primarily aims to capture and protect observed behavior so that internal structure can later be changed with higher confidence.
 
-Trong Domain-Driven Design, công việc này đặc biệt hữu ích khi hệ thống cũ đang che khuất mô hình miền. Kiểm thử giúp phát hiện các quy tắc đang thực sự có hiệu lực, các bất biến ngầm, các thuật ngữ được dùng trong code và những điểm mà các bounded context đang trao đổi với nhau. Khi mô hình mới dần xuất hiện, các kiểm thử ban đầu trở thành bằng chứng rằng quá trình thay đổi vẫn giữ được những hành vi cần bảo toàn.
+In Domain-Driven Design, this work is especially valuable when the legacy system obscures the domain model. Tests help uncover the rules actually in force, implicit invariants, terms used in code, and points where bounded contexts interact. As the new model gradually emerges, the initial tests serve as evidence that the transition preserves the behaviors that must be kept.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, có thể:
+After this article, you will be able to:
 
-- phân biệt hành vi cần bảo vệ với chi tiết triển khai cần được tự do thay đổi;
-- tạo characterization test cho một hệ thống chưa có test đáng tin cậy;
-- dùng Golden Master hoặc Approval Test khi đầu ra có cấu trúc lớn;
-- kiểm soát thời gian, dữ liệu ngẫu nhiên và các phụ thuộc bên ngoài để test ổn định;
-- xác định seam để đưa kiểm thử vào hệ thống cũ mà không cần viết lại toàn bộ;
-- dùng test để phát hiện bất biến và quy tắc miền trước khi tái cấu trúc;
-- chia quá trình migration thành các bước nhỏ có thể kiểm chứng;
-- nhận biết khi một test đang khóa implementation thay vì bảo vệ behavior.
+- distinguish behavior that must be protected from implementation details that should remain free to change;
+- write characterization tests for a system that lacks reliable test coverage;
+- use Golden Master or Approval Tests when outputs have large structures;
+- control time, randomness, and external dependencies so tests are stable;
+- identify seams to introduce tests into a legacy system without rewriting everything;
+- use tests to uncover invariants and domain rules before refactoring;
+- break migration into small, verifiable steps;
+- recognize when a test is locking down implementation rather than protecting behavior.
 
-## Vì sao phải kiểm thử trước khi tái cấu trúc?
+## Why Test Before Refactoring?
 
-Tái cấu trúc thay đổi cấu trúc của chương trình trong khi mong muốn giữ nguyên hành vi. Nếu chưa có bằng chứng về hành vi hiện tại, câu "giữ nguyên behavior" chỉ là một giả định.
+Refactoring changes a program's structure while intending to preserve its behavior. Without evidence of current behavior, "preserving behavior" is merely an assumption.
 
-Ví dụ, một hệ thống tính giá đơn hàng có thể đang áp dụng:
+For example, an order pricing system might currently apply:
 
-1. giảm giá theo hạng khách hàng;
-2. miễn phí vận chuyển khi tổng tiền sau giảm vượt ngưỡng;
-3. làm tròn tiền ở từng dòng trước khi cộng;
-4. bỏ qua sản phẩm đã ngừng bán;
-5. ghi nhận thời điểm tính giá theo múi giờ của cửa hàng.
+1. customer-tier discounts;
+2. free shipping when the discounted total exceeds a threshold;
+3. per-line rounding before summing;
+4. skipping discontinued products;
+5. recording the pricing timestamp in the store's timezone.
 
-Một tài liệu nghiệp vụ có thể chỉ nói "tính giá và giảm giá". Code cũ mới chứa các chi tiết thực sự quyết định kết quả. Nếu chuyển logic sang Order, Money, DiscountPolicy và ShippingPolicy mà không đo được đầu ra cũ, một thay đổi nhỏ về thứ tự làm tròn cũng có thể làm sai hàng nghìn giao dịch.
+Business documentation might only state "calculate price and discount". The legacy code holds the details that actually determine the result. If logic is moved to `Order`, `Money`, `DiscountPolicy`, and `ShippingPolicy` without measuring old outputs, a small change in rounding order could miscalculate thousands of transactions.
 
-Kiểm thử trước migration tạo ra một đường cơ sở:
+Pre-migration testing creates a baseline:
 
 ~~~text
-Hành vi quan sát được hôm nay
+Observed behavior today
             |
             v
      Characterization tests
             |
             v
-      Refactor từng bước
+      Step-by-step refactor
             |
             v
-  Kiểm thử vẫn giữ nguyên hành vi
+  Tests still preserve behavior
 ~~~
 
-Đường cơ sở này không khẳng định hệ thống cũ là đúng về mặt nghiệp vụ. Nó ghi lại những gì hệ thống đang làm. Quyết định rằng một hành vi là đúng, sai hoặc cần thay đổi là một quyết định nghiệp vụ riêng.
+This baseline does not assert that the legacy system is business-correct. It records what the system currently does. Deciding whether a behavior is right, wrong, or needs to change is a separate business decision.
 
-## Hành vi và implementation là hai thứ khác nhau
+## Behavior and Implementation Are Two Different Things
 
-Một test tốt cho migration thường mô tả điều mà người gọi có thể quan sát được:
+A good migration test usually describes what a caller can observe:
 
-| Thành phần | Nên bảo vệ | Không nên khóa |
+| Aspect | Should protect | Should not lock down |
 |---|---|---|
-| Kết quả | giá trị trả về, trạng thái, lỗi nghiệp vụ | tên biến cục bộ |
-| Quy tắc | điều kiện, giới hạn, bất biến | cấu trúc if cụ thể |
-| Side effect | bản ghi được tạo, event được phát | private method |
-| Giao tiếp | hợp đồng HTTP/message | framework nội bộ |
-| Dữ liệu | field có ý nghĩa với caller | thứ tự field không có ý nghĩa |
-| Thời gian | thời điểm nghiệp vụ quan sát được | cách lấy system clock |
-| Persistence | dữ liệu cần tồn tại | câu SQL cụ thể nếu SQL không phải contract |
+| Result | return values, states, business errors | local variable names |
+| Rules | conditions, limits, invariants | specific `if` structure |
+| Side effects | created records, emitted events | private methods |
+| Communication | HTTP/message contracts | internal frameworks |
+| Data | fields meaningful to callers | meaningless field ordering |
+| Time | observable business timestamps | how the system clock is retrieved |
+| Persistence | data that must exist | exact SQL if SQL is not a contract |
 
-Ví dụ, nếu hệ thống trả về total = 900000, test nên kiểm tra tổng tiền và các quy tắc liên quan. Test dựa vào việc LegacyOrderService gọi calculateDiscount trước calculateShipping có thể trở thành vật cản khi cấu trúc được thay đổi.
+For example, if the system returns `total = 900000`, the test should verify the total amount and related rules. A test relying on `LegacyOrderService` calling `calculateDiscount` before `calculateShipping` can become an obstacle when structure changes.
 
-Một nguyên tắc hữu ích là hỏi:
+A useful rule of thumb is to ask:
 
-> Nếu thay implementation bằng một implementation hoàn toàn khác nhưng caller vẫn nhận cùng kết quả và side effect, test này có còn cần thay đổi không?
+> If we replaced the implementation with a completely different one while callers still receive the same results and side effects, would this test still need to change?
 
-Nếu câu trả lời là có, test có thể đang gắn quá chặt vào implementation.
+If the answer is yes, the test may be coupled too tightly to implementation.
 
-## Characterization Test là gì?
+## What Is a Characterization Test?
 
-Characterization Test là kiểm thử được viết để mô tả hành vi thực tế của hệ thống hiện tại. Nó thường được dùng khi chưa biết đầy đủ hệ thống đang làm gì hoặc khi tài liệu không đủ tin cậy.
+A Characterization Test is a test written to describe the actual behavior of the current system. It is typically used when it is not fully known what the system does or when documentation is unreliable.
 
-Quy trình cơ bản:
+Basic process:
 
-1. chọn một entry point có thể gọi được;
-2. cung cấp input thực tế hoặc đại diện;
-3. chạy code hiện tại;
-4. quan sát output và side effect;
-5. ghi kết quả thành assertion;
-6. chạy lại để xác nhận kết quả ổn định;
-7. chỉ sau đó mới bắt đầu tái cấu trúc.
+1. pick a callable entry point;
+2. provide realistic or representative inputs;
+3. run the current code;
+4. observe outputs and side effects;
+5. record the results as assertions;
+6. re-run to confirm stability;
+7. only then begin refactoring.
 
-Tên test có thể phản ánh hành vi quan sát được:
+Test names can reflect the observed behavior:
 
 ~~~java
 @Test
@@ -102,11 +102,11 @@ void customerWithGoldTierReceivesTheExistingDiscount() {
 }
 ~~~
 
-Ở đây, điều quan trọng là 192000 đã được quan sát từ hệ thống hiện tại và được xác nhận là hành vi cần giữ. Không nên bịa expected value dựa trên implementation mới rồi gọi đó là characterization test.
+Here, what matters is that `192000` was observed from the current system and confirmed as behavior to preserve. Do not invent expected values based on a new implementation and call that a characterization test.
 
-## Đầu tiên phải xác định phạm vi hành vi
+## First Define the Behavior Scope
 
-Một hệ thống lớn không nên được khóa toàn bộ trong một lần. Hãy chọn một luồng có giá trị và giới hạn phạm vi:
+A large system should not be locked down all at once. Choose a valuable flow and limit its scope:
 
 ~~~text
 HTTP / Message
@@ -124,53 +124,53 @@ Application entry point
 Observable result
 ~~~
 
-Phạm vi đầu tiên nên có:
+The initial scope should have:
 
-- một nghiệp vụ quan trọng;
-- input có thể tạo lại;
-- output có thể quan sát;
-- side effect có thể kiểm tra;
-- thời gian thực thi chấp nhận được;
-- ít phụ thuộc ngoài nhất có thể.
+- an important business capability;
+- reproducible inputs;
+- observable outputs;
+- verifiable side effects;
+- acceptable execution time;
+- as few external dependencies as possible.
 
-Ví dụ, với hệ thống hóa đơn, có thể bắt đầu bằng "đánh dấu hóa đơn quá hạn" thay vì cố gắng test toàn bộ module billing.
+For example, in a billing system, you can start with "mark overdue invoice" rather than trying to test the entire billing module.
 
-## Preflight trước khi tạo baseline
+## Preflight Before Creating a Baseline
 
-Trước khi viết test, cần trả lời một số câu hỏi:
+Before writing tests, answer a few questions:
 
-| Câu hỏi | Mục đích |
+| Question | Purpose |
 |---|---|
-| Entry point là gì? | xác định seam |
-| Input đến từ đâu? | tạo fixture |
-| Output nào có ý nghĩa? | chọn assertion |
-| Có side effect nào? | ghi nhận contract |
-| Thời gian có ảnh hưởng không? | cố định clock |
-| Randomness có ảnh hưởng không? | inject source |
-| Có database không? | quyết định test level |
-| Có HTTP/broker/file không? | cô lập hoặc dùng adapter thật |
-| Có lỗi nghiệp vụ đặc biệt không? | tạo case riêng |
-| Hành vi nào đã được business xác nhận? | phân biệt behavior cần giữ |
+| What is the entry point? | identify the seam |
+| Where do inputs come from? | build fixtures |
+| Which outputs are meaningful? | choose assertions |
+| What side effects exist? | capture contracts |
+| Does time affect behavior? | fix the clock |
+| Does randomness affect output? | inject source |
+| Is there a database? | decide test level |
+| Are there HTTP/broker/files? | isolate or use real adapters |
+| Are there special business errors? | create dedicated cases |
+| Which behaviors are confirmed by business? | distinguish behavior to preserve |
 
-Không cần biết toàn bộ codebase trước khi bắt đầu. Nhưng cần hiểu đường đi của một use case đủ để biết assertion đang đo điều gì.
+You do not need to know the whole codebase before starting. However, you need to understand one use case's path well enough to know what assertions are measuring.
 
-## Chọn seam để đưa test vào hệ thống cũ
+## Choose Seams to Introduce Tests into Legacy Systems
 
-Seam là một điểm mà tại đó có thể thay đổi input, dependency hoặc cách gọi mà không phải sửa quá nhiều code.
+A seam is a point where you can alter inputs, dependencies, or invocation without editing too much code.
 
-Các seam thường gặp:
+Common seams:
 
-- public method của application service;
-- HTTP endpoint;
-- command handler;
-- message consumer;
-- repository interface đã tồn tại;
-- gateway tới dịch vụ ngoài;
-- factory;
-- clock hoặc provider thời gian;
-- file hoặc database adapter.
+- public methods of an application service;
+- HTTP endpoints;
+- command handlers;
+- message consumers;
+- existing repository interfaces;
+- gateways to external services;
+- factories;
+- clocks or time providers;
+- file or database adapters.
 
-Ví dụ, nếu code cũ nhận Clock, việc cố định thời gian dễ dàng:
+For example, if legacy code accepts a `Clock`, fixing time is straightforward:
 
 ~~~java
 var clock = Clock.fixed(
@@ -181,11 +181,11 @@ var clock = Clock.fixed(
 var service = new LegacyInvoiceService(repository, clock);
 ~~~
 
-Nếu code chưa có seam, không nên vội viết lại toàn bộ. Có thể tạo một seam nhỏ, có mục đích rõ ràng, rồi ghi nhận behavior qua seam đó.
+If the code does not yet have a seam, do not rush to rewrite everything. Create a small, purposeful seam, then record behavior across that seam.
 
-## Ví dụ: bảo vệ hành vi tính hóa đơn
+## Example: Protecting Invoice Closing Behavior
 
-Giả sử hệ thống cũ có service:
+Suppose the legacy system has this service:
 
 ~~~java
 public final class LegacyInvoiceService {
@@ -219,15 +219,15 @@ public final class LegacyInvoiceService {
 }
 ~~~
 
-Trước khi chuyển logic sang aggregate Invoice, cần khóa những hành vi có ý nghĩa:
+Before moving logic into an `Invoice` aggregate, lock down meaningful behaviors:
 
-- invoice không tồn tại thì báo lỗi;
-- invoice đã đóng thì không đóng lần nữa;
-- invoice đang mở được đóng đúng một lần;
-- thời điểm đóng đến từ clock của application;
-- repository nhận đúng identifier và timestamp.
+- missing invoice throws an error;
+- already closed invoice is not closed again;
+- open invoice is closed exactly once;
+- closing timestamp comes from the application clock;
+- repository receives the right identifier and timestamp.
 
-Một characterization test có thể bắt đầu như sau:
+A characterization test can start like this:
 
 ~~~java
 @Test
@@ -250,13 +250,13 @@ void openInvoiceIsClosedAtTheCurrentBusinessTime() {
 }
 ~~~
 
-Test này bảo vệ contract quan sát được. Sau đó có thể chuyển invariant "invoice chỉ được đóng một lần" vào aggregate mà không phải giữ nguyên cấu trúc của service.
+This test protects the observable contract. Afterward, the invariant "an invoice can only be closed once" can be moved into the aggregate without having to keep the service's structure.
 
-## Test các nhánh biên trước khi refactor
+## Test Edge Branches Before Refactoring
 
-Một baseline tốt không chỉ chứa happy path. Những nhánh biên thường chứa nhiều quy tắc ngầm nhất.
+A good baseline does not contain only the happy path. Edge branches often hold the most implicit rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -283,34 +283,34 @@ void alreadyClosedInvoiceRemainsClosed() {
 }
 ~~~
 
-Những test như vậy giúp phát hiện một invariant trước khi nó được đưa vào domain model:
+Such tests help uncover an invariant before it is brought into the domain model:
 
 ~~~text
 Invoice
   |
-  +-- trạng thái OPEN
+  +-- status OPEN
   |      |
   |      +-- close() --> CLOSED
   |
-  +-- trạng thái CLOSED
+  +-- status CLOSED
          |
-         +-- close() --> giữ nguyên / báo ALREADY_CLOSED
+         +-- close() --> unchanged / reports ALREADY_CLOSED
 ~~~
 
-## Khi output quá lớn: Golden Master
+## When Outputs Are Large: Golden Master
 
-Một số hệ thống có output rất lớn, ví dụ:
+Some systems produce very large outputs, for example:
 
-- báo cáo hàng nghìn dòng;
-- JSON phức tạp;
-- kết quả tính toán có nhiều field;
-- file export;
+- multi-thousand-line reports;
+- complex JSON;
+- calculation results with many fields;
+- export files;
 - HTML;
-- response của một engine cũ.
+- responses from an old engine.
 
-Viết assertion riêng cho từng field có thể tốn công và bỏ sót thay đổi. Golden Master là cách lưu output đã được chấp nhận làm baseline rồi so sánh output mới với baseline.
+Writing individual assertions for each field can be laborious and miss changes. Golden Master is a technique of saving accepted output as a baseline and comparing new outputs against that baseline.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -325,26 +325,26 @@ void pricingOutputMatchesGoldenMaster() {
 }
 ~~~
 
-Golden Master hữu ích khi mục tiêu đầu tiên là biết "hệ thống mới có khác hệ thống cũ không?". Tuy nhiên, việc output giống nhau không tự chứng minh output là đúng nghiệp vụ.
+Golden Master is useful when the first goal is knowing "does the new system differ from the old system?". However, matching output alone does not prove the output is business-correct.
 
-Nên có bước review:
+There should be a review step:
 
 ~~~text
-Output hiện tại
+Current output
       |
       v
 Business review
       |
-      +----> behavior cần giữ
+      +----> behavior to preserve
       |
-      +----> behavior cần thay đổi
+      +----> behavior to change
 ~~~
 
-Nếu business xác nhận một behavior cũ là lỗi và migration có chủ đích sửa lỗi đó, baseline không nên trở thành rào cản. Test phải được cập nhật cùng với quyết định nghiệp vụ.
+If business confirms an old behavior is a bug and the migration intentionally fixes it, the baseline should not become a blocker. Tests must be updated alongside the business decision.
 
-## Approval Test và snapshot
+## Approval Tests and Snapshots
 
-Approval Test phù hợp khi cần review một output lớn dưới dạng file hoặc snapshot. Ví dụ một kết quả tính giá có thể được lưu thành:
+Approval Testing fits when you need to review a large output as a file or snapshot. For instance, a pricing result might be stored as:
 
 ~~~text
 test-fixtures/
@@ -353,31 +353,31 @@ test-fixtures/
     order-001.approved.json
 ~~~
 
-Khi code thay đổi:
+When code changes:
 
-1. test tạo output mới;
-2. tool so sánh output mới với approved file;
-3. diff cho biết chính xác phần thay đổi;
-4. team quyết định thay đổi có được chấp nhận không;
-5. chỉ sau khi review mới cập nhật approved file.
+1. the test generates new output;
+2. the tool compares the new output against the approved file;
+3. the diff shows the exact changes;
+4. the team decides whether the changes are acceptable;
+5. only after review is the approved file updated.
 
-Không nên tự động cập nhật snapshot trong CI rồi coi test đã pass. Nếu snapshot luôn được ghi đè, nó không còn bảo vệ behavior.
+Do not automatically update snapshots in CI and treat tests as passing. If snapshots are always overwritten, they no longer protect behavior.
 
-## Bảo vệ side effect
+## Protect Side Effects
 
-Kết quả trả về không phải là behavior duy nhất. Một use case có thể:
+Return values are not the only behavior. A use case may:
 
-- lưu aggregate;
-- phát domain event;
-- gửi command;
-- tạo invoice;
-- cập nhật trạng thái;
-- gọi payment gateway;
-- ghi audit log.
+- save an aggregate;
+- emit a domain event;
+- send a command;
+- create an invoice;
+- update state;
+- call a payment gateway;
+- write an audit log.
 
-Một test migration nên xác định side effect nào là contract.
+A migration test should identify which side effects are contracts.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -399,17 +399,17 @@ void closingInvoicePersistsTheNewStateAndPublishesEvent() {
 }
 ~~~
 
-Nếu thứ tự event không phải contract, không nên assertion thứ tự. Nếu hệ thống downstream phụ thuộc thứ tự, thứ tự lại trở thành một behavior cần ghi nhận.
+If event ordering is not a contract, do not assert ordering. If downstream systems depend on order, ordering becomes a behavior that must be captured.
 
-## Thời gian là một dependency
+## Time Is a Dependency
 
-Code gọi trực tiếp now thường tạo test không ổn định:
+Code calling `now` directly often produces flaky tests:
 
 ~~~java
 var due = LocalDate.now().plusDays(30);
 ~~~
 
-Nếu logic migration phụ thuộc vào ngày hiện tại, nên đưa clock thành dependency:
+If migrated logic depends on the current date, inject `Clock` as a dependency:
 
 ~~~java
 public final class DueDatePolicy {
@@ -437,22 +437,22 @@ assertThat(new DueDatePolicy(clock).dueDate())
     .isEqualTo(LocalDate.of(2026, 3, 3));
 ~~~
 
-Trong migration, việc đưa clock thành dependency là một thay đổi cấu trúc nhỏ nhưng có giá trị lớn: nó tạo seam để ghi nhận behavior về thời gian.
+In migration, turning `Clock` into a dependency is a small structural change with high value: it creates a seam to capture time-dependent behavior.
 
-## Múi giờ cũng là behavior
+## Timezones Are Also Behavior
 
-Không nên coi timezone là chi tiết kỹ thuật nếu nghiệp vụ dùng ngày địa phương.
+Do not treat timezones as a technical detail if the business uses local dates.
 
-Ví dụ:
+Example:
 
 ~~~java
 var zone = ZoneId.of("Asia/Ho_Chi_Minh");
 var localDate = instant.atZone(zone).toLocalDate();
 ~~~
 
-Nếu hệ thống cũ xác định "ngày làm việc" theo timezone của chi nhánh, test cần khóa timezone đó. Chuyển sang UTC chỉ vì thuận tiện có thể làm thay đổi ngày nghiệp vụ.
+If the legacy system determines "business date" according to the branch's timezone, tests must lock down that timezone. Switching to UTC merely for convenience can alter business dates.
 
-Một test tốt làm rõ cả instant và zone:
+A good test makes both `instant` and `zone` explicit:
 
 ~~~java
 @Test
@@ -465,17 +465,17 @@ void businessDateUsesBranchTimezone() {
 }
 ~~~
 
-## Dữ liệu ngẫu nhiên
+## Random Data
 
-Randomness cũng cần một seam khi output của hệ thống phụ thuộc vào nó.
+Randomness also needs a seam when system output depends on it.
 
-Thay vì:
+Instead of:
 
 ~~~java
 var token = UUID.randomUUID().toString();
 ~~~
 
-có thể bọc dependency:
+wrap the dependency:
 
 ~~~java
 public interface IdGenerator {
@@ -483,7 +483,7 @@ public interface IdGenerator {
 }
 ~~~
 
-Trong characterization test:
+In a characterization test:
 
 ~~~java
 var ids = new FixedIdGenerator(
@@ -491,13 +491,13 @@ var ids = new FixedIdGenerator(
 );
 ~~~
 
-Điều này không có nghĩa mọi random value phải bị cố định trong production. Chỉ input tạo ra sự khác biệt trong behavior của test mới cần được kiểm soát.
+This does not mean all random values must be fixed in production. Only inputs that create differences in test behavior need to be controlled.
 
-## Database: chọn đúng mức kiểm thử
+## Database: Choose the Right Testing Level
 
-Nếu test application service luôn gọi database thật, baseline có thể chậm và khó tái tạo. Nhưng nếu thay database bằng fake trong mọi trường hợp, có thể bỏ sót behavior của SQL, transaction hoặc mapping.
+If application service tests always hit a real database, the baseline can become slow and hard to reproduce. Yet if the database is replaced with fakes in every case, SQL, transaction, or mapping behavior may be missed.
 
-Nên chia:
+Split them:
 
 ~~~text
 Application characterization
@@ -511,18 +511,18 @@ Application characterization
                     +--> real transaction
 ~~~
 
-Characterization test bảo vệ hành vi của use case. Integration test bảo vệ adapter và hợp đồng với database.
+Characterization tests protect use case behavior. Integration tests protect adapters and database contracts.
 
-Một migration có thể bắt đầu bằng in-memory repository để hiểu behavior của service, sau đó thêm integration test cho các truy vấn quan trọng.
+A migration can start with an in-memory repository to understand service behavior, then add integration tests for important queries.
 
-## HTTP và external service
+## HTTP and External Services
 
-Nếu hệ thống cũ gọi payment gateway, shipping provider hoặc identity service, cần phân biệt hai loại behavior:
+If the legacy system calls a payment gateway, shipping provider, or identity service, distinguish two types of behavior:
 
-1. behavior của application khi gateway trả về một kết quả;
-2. contract thật giữa adapter và gateway.
+1. application behavior when the gateway returns a given result;
+2. the actual contract between the adapter and the gateway.
 
-Ví dụ application test có thể dùng fake:
+For example, an application test can use a fake:
 
 ~~~java
 var payment = new FakePaymentGateway(
@@ -530,15 +530,15 @@ var payment = new FakePaymentGateway(
 );
 ~~~
 
-Sau đó adapter có integration hoặc contract test riêng để xác minh request/response với hệ thống thật hoặc môi trường hợp đồng.
+Then the adapter has separate integration or contract tests verifying real requests/responses against the real system or a contract environment.
 
-Không nên biến toàn bộ application characterization thành một test phụ thuộc mạng Internet. Test sẽ khó ổn định và khó xác định nguyên nhân khi thất bại.
+Do not turn the entire application characterization suite into tests depending on the public Internet. Tests will be unstable and failures hard to diagnose.
 
-## Message và event
+## Messages and Events
 
-Với hệ thống event-driven, behavior có thể là message được phát ra.
+In event-driven systems, behavior can be the emitted messages.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -557,15 +557,15 @@ void approvingPaymentPublishesTheExistingEventContract() {
 }
 ~~~
 
-Nếu consumer bên ngoài đã phụ thuộc vào schema, field và semantics của event, đó là contract cần bảo vệ trong migration.
+If external consumers depend on the event's schema, fields, and semantics, that is a contract to protect during migration.
 
-Trong DDD, domain event thường là một phần của model. Nhưng hệ thống cũ có thể đang phát integration event trực tiếp từ application service. Đừng giả định hai loại event có cùng contract chỉ vì tên giống nhau.
+In DDD, domain events are usually part of the model. However, a legacy system may be publishing integration events directly from an application service. Do not assume the two event types share the same contract just because their names look similar.
 
-## Từ characterization test đến domain model
+## From Characterization Tests to the Domain Model
 
-Khi nhiều test đã ổn định, hãy đọc chúng như một nguồn thông tin domain.
+Once multiple tests are stable, read them as a source of domain insight.
 
-Ví dụ:
+Example:
 
 ~~~text
 Test: closeOpenInvoice
@@ -574,19 +574,19 @@ Test: closeMissingInvoice
 Test: closeInvoiceAtBranchLocalTime
 ~~~
 
-Từ đây có thể nhận ra:
+From this you can recognize:
 
-- Invoice có lifecycle;
-- OPEN và CLOSED là trạng thái có ý nghĩa;
-- close là một domain operation;
-- thời điểm đóng thuộc behavior;
-- invoice không tồn tại và invoice đã đóng là hai trường hợp khác nhau.
+- `Invoice` has a lifecycle;
+- `OPEN` and `CLOSED` are meaningful states;
+- `close` is a domain operation;
+- closing time belongs to behavior;
+- missing invoice and already-closed invoice are two distinct cases.
 
-Đây là lúc DDD bắt đầu có dữ liệu thực tế để hình thành model. Aggregate không nên được thiết kế chỉ từ tên bảng. Các invariant đã được quan sát trong behavior giúp xác định điều gì nên nằm trong aggregate boundary.
+This is where DDD gains concrete data to shape the model. Aggregates should not be designed merely from table names. Invariants observed in behavior help determine what belongs inside the aggregate boundary.
 
-## Một ví dụ chuyển từ service thủ tục sang aggregate
+## An Example Moving from Procedural Service to Aggregate
 
-Giả sử service cũ:
+Suppose the old service is:
 
 ~~~java
 public void closeInvoice(String id) {
@@ -599,7 +599,7 @@ public void closeInvoice(String id) {
 }
 ~~~
 
-Sau characterization test, có thể refactor dần thành:
+After characterization tests, it can be refactored incrementally into:
 
 ~~~java
 public final class Invoice {
@@ -614,7 +614,7 @@ public final class Invoice {
 }
 ~~~
 
-Application service mới:
+New application service:
 
 ~~~java
 public void closeInvoice(InvoiceId id) {
@@ -625,97 +625,97 @@ public void closeInvoice(InvoiceId id) {
 }
 ~~~
 
-Characterization tests cũ trở thành hàng rào an toàn trong khi logic được chuyển sang domain model.
+Old characterization tests become a safety net while logic moves into the domain model.
 
-Điểm quan trọng là không phải test nào cũng phải giữ nguyên vị trí. Khi behavior đã được chuyển vào domain model, test có thể được tái cấu trúc để kiểm tra aggregate trực tiếp, miễn là behavior được bảo vệ đầy đủ.
+Importantly, not every test has to stay in the exact same location. Once behavior has moved into the domain model, tests can be restructured to test the aggregate directly, provided behavior remains fully protected.
 
-## Refactor từng bước
+## Step-by-Step Refactoring
 
-Một chuỗi thay đổi an toàn có thể là:
+A safe sequence of changes can be:
 
 ~~~text
 1. Characterize behavior
         |
-2. Cố định dependency
+2. Fix dependencies
         |
-3. Tạo seam
+3. Create seams
         |
-4. Tách pure logic
+4. Extract pure logic
         |
-5. Đưa invariant vào domain object
+5. Move invariants into domain objects
         |
-6. Đổi persistence adapter
+6. Swap persistence adapters
         |
-7. Kiểm tra integration contract
+7. Verify integration contracts
         |
-8. Xóa code cũ
+8. Remove legacy code
 ~~~
 
-Sau mỗi bước, chạy baseline test. Nếu test thất bại, trước tiên xác định:
+After each step, run baseline tests. If a test fails, first determine:
 
-- behavior đã thay đổi có chủ đích không;
-- test đang sai hay implementation mới sai;
-- dependency bên ngoài có thay đổi không;
-- test có phụ thuộc thời gian hoặc dữ liệu không ổn định không.
+- whether the behavior changed intentionally;
+- whether the test is wrong or the new implementation is wrong;
+- whether an external dependency changed;
+- whether the test depends on unstable time or data.
 
-Không nên sửa expected value chỉ để làm test xanh nếu chưa có quyết định rằng behavior mới là behavior mong muốn.
+Do not edit expected values just to make tests green unless there is a decision that the new behavior is the desired behavior.
 
-## Khi baseline test thất bại
+## When Baseline Tests Fail
 
-Một failure trong migration là tín hiệu cần điều tra.
+A failure during migration is a signal to investigate.
 
 ~~~text
 Test failed
    |
-   +--> Input khác?
+   +--> Different input?
    |
-   +--> Environment khác?
+   +--> Different environment?
    |
-   +--> External dependency khác?
+   +--> Different external dependency?
    |
-   +--> Implementation mới sai?
+   +--> New implementation wrong?
    |
-   +--> Behavior cũ được xác định lại?
+   +--> Old behavior redefined?
 ~~~
 
-Nếu behavior mới được business chấp thuận, hãy cập nhật test và ghi rõ lý do trong thay đổi. Nếu chưa có quyết định, giữ baseline cũ để tránh mất thông tin.
+If the new behavior is approved by the business, update the test and document the reason in the change. If no decision has been made yet, keep the old baseline to avoid losing information.
 
-## Đừng biến bug thành contract một cách mù quáng
+## Do Not Blindly Turn Bugs into Contracts
 
-Characterization test ghi lại behavior hiện tại. Điều đó không có nghĩa mọi behavior hiện tại đều phải giữ.
+Characterization tests record current behavior. That does not mean every current behavior must be kept.
 
-Ví dụ:
+Example:
 
 ~~~text
-Hệ thống cũ:
-  nếu số tiền âm -> vẫn lưu giao dịch
+Legacy system:
+  if amount is negative -> still saves transaction
 
 Business:
-  đây là lỗi và phải chặn
+  this is a bug and must be blocked
 
 Migration:
-  test hiện tại ghi nhận behavior cũ
+  existing test records old behavior
   |
-  +--> quyết định nghiệp vụ xác nhận cần sửa
+  +--> business decision confirms fix needed
   |
-  +--> test được thay đổi thành expected behavior mới
+  +--> test is updated to the new expected behavior
 ~~~
 
-Sự khác biệt phải được chủ động quyết định. Điều nguy hiểm là một behavior bị thay đổi ngoài ý muốn nhưng không ai phát hiện.
+Differences must be decided deliberately. The danger is an unintended behavior change that no one notices.
 
-## Test các bất biến quan trọng
+## Testing Critical Invariants
 
-Trong DDD, invariant là điều phải luôn đúng trong một phạm vi model.
+In DDD, an invariant is something that must always hold true within a model scope.
 
-Ví dụ với đơn hàng:
+Examples for an order:
 
-- tổng tiền không âm;
-- dòng hàng phải có số lượng dương;
-- đơn đã thanh toán không thể quay lại trạng thái chưa thanh toán;
-- một payment không được capture hai lần;
-- currency của các dòng phải phù hợp với order.
+- total amount is non-negative;
+- order lines must have positive quantities;
+- a paid order cannot return to unpaid status;
+- a payment cannot be captured twice;
+- line currencies must match the order.
 
-Characterization test giúp tìm invariant đang tồn tại:
+Characterization tests help locate existing invariants:
 
 ~~~java
 @Test
@@ -728,7 +728,7 @@ void paidOrderCannotBePaidAgain() {
 }
 ~~~
 
-Sau đó invariant có thể được chuyển vào aggregate:
+Then the invariant can be moved into the aggregate:
 
 ~~~java
 public void pay(Payment payment) {
@@ -739,45 +739,45 @@ public void pay(Payment payment) {
 }
 ~~~
 
-Test sau refactor có thể nằm gần domain model hơn, nhưng ý nghĩa nghiệp vụ phải được giữ.
+After refactoring, the test can sit closer to the domain model, while preserving business meaning.
 
-## Test và bounded context
+## Tests and Bounded Contexts
 
-Một hệ thống cũ thường có cùng một từ nhưng khác nghĩa ở các vùng khác nhau.
+A legacy system often uses the same word with different meanings in different areas.
 
-Ví dụ Customer có thể xuất hiện trong:
+For example, `Customer` may appear in:
 
 ~~~text
 Sales Context
-  Customer = người mua và hạn mức thương mại
+  Customer = buyer and commercial credit limit
 
 Billing Context
-  Customer = chủ thể nhận hóa đơn và thông tin thuế
+  Customer = invoice recipient and tax info
 
 Support Context
-  Customer = người liên hệ và lịch sử hỗ trợ
+  Customer = contact person and support history
 ~~~
 
-Characterization test cho từng use case giúp tránh tạo một model Customer khổng lồ để phục vụ mọi context.
+Characterization tests per use case help avoid creating a giant `Customer` model serving every context.
 
-Nếu test của Sales chỉ cần customerId, creditLimit và tier, đó là bằng chứng cho một contract cụ thể. Billing có thể có contract khác.
+If Sales tests only need `customerId`, `creditLimit`, and `tier`, that is evidence for a concrete contract. Billing may have a different contract.
 
-## Context map và migration
+## Context Maps and Migration
 
-Khi thay thế một context cũ, test integration có thể đóng vai trò bằng chứng cho quan hệ giữa context cũ và context mới.
+When replacing a legacy context, integration tests can act as evidence for the relationship between the old context and the new context.
 
 ~~~mermaid
 flowchart LR
-    SalesOld[Sales cũ] -->|CustomerId + OrderPlaced| Billing[Billing]
-    SalesNew[Sales mới] -->|CustomerId + OrderPlaced| Billing
-    SalesNew -. kiểm thử contract .-> SalesOld
+    SalesOld[Legacy Sales] -->|CustomerId + OrderPlaced| Billing[Billing]
+    SalesNew[New Sales] -->|CustomerId + OrderPlaced| Billing
+    SalesNew -. contract tests .-> SalesOld
 ~~~
 
-Mục tiêu không phải giữ implementation cũ mãi mãi. Mục tiêu là biết contract nào cần giữ trong thời gian chuyển đổi.
+The goal is not to keep the old implementation forever. The goal is to know which contracts must be preserved during transition.
 
-## Anti-Corruption Layer và kiểm thử
+## Anti-Corruption Layer and Testing
 
-Khi hệ thống mới có model khác hệ thống cũ, Anti-Corruption Layer có thể chuyển đổi giữa hai model.
+When the new system has a different model from the old system, an Anti-Corruption Layer can translate between the two models.
 
 ~~~text
 Legacy Model
@@ -792,7 +792,7 @@ Anti-Corruption Layer
 New Domain Model
 ~~~
 
-Test của ACL nên tập trung vào mapping:
+ACL tests should focus on mapping:
 
 ~~~java
 @Test
@@ -811,13 +811,13 @@ void legacyCustomerIsMappedToNewCustomerContract() {
 }
 ~~~
 
-Nếu mapping thay đổi ngoài ý muốn, test sẽ phát hiện trước khi dữ liệu sai lan sang context mới.
+If mapping changes unintentionally, tests will detect it before bad data leaks into the new context.
 
-## Contract test cho adapter
+## Contract Tests for Adapters
 
-Một adapter cần có contract riêng khi nó giao tiếp với hệ thống khác.
+An adapter needs its own contract tests when communicating with another system.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -832,33 +832,33 @@ void paymentGatewaySendsTheRequiredContract() {
 }
 ~~~
 
-Nếu provider có môi trường contract test, có thể kiểm tra request/response thật ở tầng adapter. Application characterization test không cần biết JSON cụ thể của provider.
+If the provider offers a contract testing environment, real request/response pairs can be tested at the adapter layer. Application characterization tests do not need to know the provider's exact JSON.
 
-## Những test dễ gây hại trong migration
+## Tests That Can Hurt During Migration
 
-Một số test tạo cảm giác an toàn nhưng thực ra làm refactor khó hơn.
+Some tests create a false sense of security while actually making refactoring harder.
 
-### Test private method
+### Testing Private Methods
 
 ~~~java
 assertThat(service.calculateInternalDiscount(...))
     .isEqualTo(...);
 ~~~
 
-Nếu calculateInternalDiscount chỉ là implementation detail, test này khóa cấu trúc. Hãy kiểm tra behavior của public use case.
+If `calculateInternalDiscount` is only an implementation detail, this test locks down structure. Test the behavior of the public use case instead.
 
-### Test thứ tự gọi nội bộ
+### Testing Internal Call Ordering
 
 ~~~java
 inOrder.verify(service).stepA();
 inOrder.verify(service).stepB();
 ~~~
 
-Thứ tự chỉ nên được kiểm tra khi caller thực sự quan tâm đến thứ tự đó.
+Ordering should only be checked when callers genuinely care about that order.
 
-### Mock mọi dependency
+### Mocking Every Dependency
 
-Một test với quá nhiều mock có thể xác nhận implementation thay vì behavior:
+A test with too many mocks may verify implementation rather than behavior:
 
 ~~~text
 mock A
@@ -870,52 +870,52 @@ mock D
 verify 17 calls
 ~~~
 
-Nếu một refactor đổi cấu trúc nhưng không đổi kết quả nghiệp vụ, test loại này thường vỡ hàng loạt.
+If a refactor changes structure without changing business results, tests of this kind often break in droves.
 
-### Snapshot tự cập nhật
+### Auto-Updating Snapshots
 
-Nếu test thất bại rồi tool tự động ghi output mới thành snapshot, baseline mất ý nghĩa.
+If a test fails and a tool automatically writes the new output as the snapshot, the baseline loses its purpose.
 
-### Test phụ thuộc thời gian thật
+### Tests Depending on Real Time
 
-Test có thể pass lúc chạy nhưng fail ở ranh giới ngày, tháng hoặc timezone.
+Tests may pass when run normally yet fail across day, month, or timezone boundaries.
 
-## Giảm flakiness
+## Reducing Flakiness
 
-Baseline phải ổn định đủ để failure có ý nghĩa.
+A baseline must be stable enough for failures to be meaningful.
 
-Các nguồn gây flakiness thường là:
+Common sources of flakiness include:
 
 - current time;
-- timezone của máy;
-- random UUID;
-- thứ tự của HashMap;
-- database dùng dữ liệu chung;
-- network;
-- retry;
+- machine timezone;
+- random UUIDs;
+- `HashMap` iteration order;
+- shared database data;
+- network calls;
+- retries;
 - thread scheduling;
-- file tạm;
-- environment variable.
+- temporary files;
+- environment variables.
 
-Chiến lược:
+Mitigation strategies:
 
-| Nguồn | Cách kiểm soát |
+| Source | How to control |
 |---|---|
-| Clock | inject Clock |
+| Clock | inject `Clock` |
 | Random | inject generator |
-| Timezone | truyền ZoneId |
-| UUID | fixed generator trong test |
-| Database | fixture và transaction cô lập |
-| HTTP | fake hoặc contract test |
-| Message broker | test adapter riêng |
-| Concurrency | kiểm tra invariant ở boundary phù hợp |
-| File | thư mục tạm được cô lập |
+| Timezone | pass `ZoneId` |
+| UUID | fixed generator in tests |
+| Database | isolated fixtures and transactions |
+| HTTP | fake or contract test |
+| Message broker | test adapter separately |
+| Concurrency | test invariants at appropriate boundary |
+| File | isolated temporary directory |
 
-Một test migration thất bại ngẫu nhiên không phải là baseline đáng tin cậy.
+A migration test that fails randomly is not a reliable baseline.
 
-## Dữ liệu fixture
+## Test Fixtures
 
-Fixture nên mô tả trường hợp nghiệp vụ:
+Fixtures should describe business scenarios:
 
 ~~~text
 fixtures/
@@ -926,13 +926,13 @@ fixtures/
     missing-customer.json
 ~~~
 
-Tên fixture nên giúp người đọc hiểu scenario. Tránh fixture khổng lồ không rõ field nào có ý nghĩa.
+Fixture names should help readers understand the scenario. Avoid giant fixtures where it is unclear which fields matter.
 
-Một fixture tốt có thể được tái sử dụng cho characterization test và integration test nếu hai test cần cùng một business scenario.
+A good fixture can be reused across characterization tests and integration tests when both need the same business scenario.
 
-## Golden Master cho batch
+## Golden Master for Batches
 
-Với batch xử lý nhiều bản ghi, có thể ghi nhận:
+For batches processing many records, you can record:
 
 ~~~text
 Input dataset
@@ -944,7 +944,7 @@ Legacy batch
 Golden output
 ~~~
 
-Sau khi có implementation mới:
+Once the new implementation exists:
 
 ~~~text
 Input dataset
@@ -957,9 +957,9 @@ Input dataset
                               diff report
 ~~~
 
-Diff nên được chuẩn hóa nếu có field không mang ý nghĩa nghiệp vụ như generated timestamp hoặc execution id.
+Diffs should be normalized if there are fields without business meaning, such as generated timestamps or execution IDs.
 
-Ví dụ:
+Example:
 
 ~~~java
 String normalize(BatchResult result) {
@@ -971,11 +971,11 @@ String normalize(BatchResult result) {
 }
 ~~~
 
-Việc sort là hợp lý nếu thứ tự output không phải contract. Nếu thứ tự có ý nghĩa, không được normalize bằng cách sort.
+Sorting is reasonable if output ordering is not a contract. If order has meaning, do not normalize by sorting.
 
-## So sánh output có ý nghĩa
+## Comparing Outputs Meaningfully
 
-Không phải mọi khác biệt đều có cùng mức độ.
+Not all differences carry the same severity.
 
 ~~~text
 Difference
@@ -993,59 +993,59 @@ Difference
            -> ignore only if order is non-semantic
 ~~~
 
-Một lớp normalize tốt cần có quy tắc rõ ràng. Không nên normalize quá rộng đến mức che mất thay đổi nghiệp vụ.
+A good normalization layer needs clear rules. Do not normalize so broadly that business changes are masked.
 
-## Quy trình migration có kiểm thử
+## Tested Migration Process
 
-Một quy trình thực tế:
+A practical process:
 
-### Bước 1: chọn một use case
+### Step 1: Pick a use case
 
-Chọn một luồng có giá trị và giới hạn phạm vi.
+Choose a valuable flow and limit scope.
 
-### Bước 2: ghi nhận behavior
+### Step 2: Record behavior
 
-Chạy hệ thống hiện tại với các scenario đại diện.
+Run the current system with representative scenarios.
 
-### Bước 3: xác nhận baseline
+### Step 3: Confirm baseline
 
-Review expected result với người hiểu nghiệp vụ khi cần.
+Review expected results with people who understand the business when needed.
 
-### Bước 4: tạo characterization tests
+### Step 4: Write characterization tests
 
-Biến kết quả đã xác nhận thành test tự động.
+Turn confirmed results into automated tests.
 
-### Bước 5: ổn định dependency
+### Step 5: Stabilize dependencies
 
-Cố định clock, random, fixture và external boundary cần thiết.
+Fix clock, randomness, fixtures, and necessary external boundaries.
 
-### Bước 6: tạo seam
+### Step 6: Create seams
 
-Đưa dependency ra interface hoặc adapter khi cần để test được.
+Extract dependencies behind interfaces or adapters as needed for testability.
 
-### Bước 7: refactor nhỏ
+### Step 7: Refactor in small steps
 
-Mỗi thay đổi nên có phạm vi đủ nhỏ để failure dễ truy nguyên.
+Keep each change small enough that failures are easy to trace.
 
-### Bước 8: chạy baseline
+### Step 8: Run baseline
 
-Xác nhận behavior vẫn giữ nguyên.
+Confirm behavior remains unchanged.
 
-### Bước 9: chuyển domain behavior
+### Step 9: Move domain behavior
 
-Đưa invariant và business rule vào entity, value object hoặc aggregate phù hợp.
+Bring invariants and business rules into the appropriate entity, value object, or aggregate.
 
-### Bước 10: kiểm tra integration
+### Step 10: Verify integration
 
-Xác minh database, HTTP, broker và persistence contract ở tầng adapter.
+Verify database, HTTP, broker, and persistence contracts at the adapter layer.
 
-### Bước 11: loại bỏ code cũ
+### Step 11: Remove old code
 
-Chỉ xóa implementation cũ sau khi đường đi mới có đủ bằng chứng.
+Delete the legacy implementation only after the new path has sufficient evidence.
 
-## Ví dụ migration theo từng commit
+## Commit-by-Commit Migration Example
 
-Một chuỗi commit dễ review:
+A reviewable commit sequence:
 
 ~~~text
 commit 1: add characterization tests for closing invoices
@@ -1058,11 +1058,11 @@ commit 7: switch application service to new aggregate
 commit 8: remove legacy close implementation
 ~~~
 
-Mỗi commit có thể trả lời một câu hỏi cụ thể. Khi failure xảy ra, phạm vi điều tra nhỏ hơn.
+Each commit answers a concrete question. When a failure occurs, the investigation scope is smaller.
 
-## Test pyramid trong system migration
+## Test Pyramid in System Migration
 
-Không nên dùng một loại test cho mọi mục tiêu.
+Do not use a single test type for every goal.
 
 ~~~text
               /\
@@ -1078,18 +1078,18 @@ Không nên dùng một loại test cho mọi mục tiêu.
     /_______________________\
 ~~~
 
-Tùy hệ thống, tỷ lệ có thể khác nhau. Ý chính là:
+Depending on the system, proportions may vary. The core idea is:
 
-- domain logic nên có test nhanh;
-- application behavior nên có test qua use case boundary;
-- adapter cần integration/contract test;
-- E2E chỉ bao phủ các luồng quan trọng.
+- domain logic should have fast tests;
+- application behavior should have tests across use case boundaries;
+- adapters need integration/contract tests;
+- E2E covers only critical flows.
 
-Characterization test có thể nằm ở nhiều tầng. Hãy đặt nó ở tầng cho phép quan sát behavior quan trọng với chi phí hợp lý.
+Characterization tests can sit at multiple layers. Place them at the layer that observes important behavior at reasonable cost.
 
-## Khi nào nên dùng E2E?
+## When Should E2E Be Used?
 
-E2E hữu ích để xác nhận luồng từ entry point đến output thật:
+E2E is useful to verify a flow from entry point to real output:
 
 ~~~text
 HTTP
@@ -1101,30 +1101,30 @@ Domain
 DB
 ~~~
 
-Nhưng dùng E2E cho toàn bộ characterization sẽ làm baseline chậm và khó chẩn đoán. Nếu một test E2E thất bại, có thể không biết lỗi nằm ở controller, application service, domain logic, mapping hay database.
+However, using E2E for all characterization makes the baseline slow and hard to diagnose. If an E2E test fails, you may not know whether the bug is in the controller, application service, domain logic, mapping, or database.
 
-Nên dùng E2E cho một số behavior quan trọng, còn phần lớn baseline nên nằm ở boundary có tín hiệu rõ hơn.
+Use E2E for a few critical behaviors, while placing most of the baseline at boundaries with clearer signals.
 
-## Khi nào test thật với database là cần thiết?
+## When Is Testing Against a Real Database Necessary?
 
-Nếu behavior phụ thuộc vào:
+If behavior depends on:
 
-- unique constraint;
+- unique constraints;
 - transaction isolation;
-- trigger;
+- triggers;
 - SQL aggregation;
 - locking;
-- database function;
+- database functions;
 - ORM mapping;
-- index-dependent query;
+- index-dependent queries;
 
-thì fake repository không đủ bằng chứng. Cần integration test với database phù hợp.
+then a fake repository is not enough evidence. Integration tests with an appropriate database are required.
 
-Ví dụ invariant "hai invoice không được có cùng external reference" có thể được enforce bằng unique constraint. Test domain có thể bảo vệ business rule, nhưng test persistence phải chứng minh database thật cũng bảo vệ constraint.
+For example, the invariant "two invoices cannot have the same external reference" may be enforced via a unique constraint. Domain tests can protect the business rule, while persistence tests must prove the real database also enforces the constraint.
 
-## Transaction và migration
+## Transactions and Migration
 
-Một use case có thể yêu cầu:
+A use case may require:
 
 ~~~text
 save aggregate
@@ -1132,9 +1132,9 @@ save aggregate
 publish outbox event
 ~~~
 
-Nếu hai hành động phải nguyên tử, characterization test nên kiểm tra behavior quan sát được ở mức phù hợp. Sau đó integration test xác minh transaction boundary.
+If both actions must be atomic, characterization tests should check observable behavior at an appropriate level. Then integration tests verify the transaction boundary.
 
-Nếu hệ thống dùng Transactional Outbox:
+If the system uses Transactional Outbox:
 
 ~~~text
 Application
@@ -1150,17 +1150,17 @@ Transaction
       Outbox publisher
 ~~~
 
-Test không nên chỉ verify publisher.publish được gọi. Cần test persistence contract cho việc event được lưu trong cùng transaction nếu đó là invariant của hệ thống.
+Tests should not merely verify that `publisher.publish` was called. Test the persistence contract that the event is stored in the same transaction if that is a system invariant.
 
-## Kiểm thử concurrency khi migration
+## Testing Concurrency During Migration
 
-Một số behavior chỉ xuất hiện khi có đồng thời:
+Some behaviors only appear under concurrency:
 
-- hai request cùng thanh toán;
-- hai worker cùng lấy job;
-- hai transaction cùng cập nhật aggregate.
+- two concurrent payment requests;
+- two workers picking up the same job;
+- two transactions updating the same aggregate.
 
-Ví dụ:
+Example:
 
 ~~~text
 Request A ----\
@@ -1168,13 +1168,13 @@ Request A ----\
 Request B ----/
 ~~~
 
-Nếu invariant phụ thuộc database locking hoặc optimistic version, unit test đơn luồng không đủ. Cần integration test hoặc concurrency test ở boundary thích hợp.
+If an invariant relies on database locking or optimistic versioning, single-threaded unit tests are insufficient. Integration or concurrency tests at the appropriate boundary are needed.
 
-Characterization ở đây có thể bắt đầu từ một incident hoặc một scenario đã quan sát được, sau đó được biến thành test tái tạo được.
+Characterization here can start from an observed incident or scenario, then be turned into a reproducible test.
 
-## Từ test sang ubiquitous language
+## From Tests to Ubiquitous Language
 
-Tên test có thể giúp phát hiện ngôn ngữ miền:
+Test names can help uncover domain language:
 
 ~~~text
 closeInvoice
@@ -1185,9 +1185,9 @@ releaseReservation
 approveCredit
 ~~~
 
-Nếu trong code có nhiều tên gần nhau nhưng khác semantics, test giúp làm rõ chúng.
+If the code has similar-sounding names with different semantics, tests help clarify them.
 
-Ví dụ:
+Example:
 
 ~~~text
 cancelOrder != rejectOrder
@@ -1195,49 +1195,49 @@ expireReservation != releaseReservation
 authorizePayment != capturePayment
 ~~~
 
-Không nên gộp chúng chỉ vì đều thay đổi một field status.
+Do not merge them just because they all modify a status field.
 
-DDD cần ngôn ngữ phản ánh hành vi nghiệp vụ. Characterization tests là một nguồn thực tế để tìm ra những động từ và trạng thái có ý nghĩa.
+DDD requires language that reflects business behavior. Characterization tests are a practical source for discovering meaningful verbs and states.
 
-## Test trạng thái thay vì field
+## Test State Rather Than Fields
 
-Một hệ thống cũ có thể biểu diễn state bằng string:
+A legacy system may represent state with strings:
 
 ~~~java
 status = "PAID";
 ~~~
 
-Test tốt nên nói:
+Good tests should say:
 
 ~~~java
 assertThat(order.isPaid()).isTrue();
 ~~~
 
-hoặc kiểm tra behavior:
+or test behavior:
 
 ~~~java
 assertThatThrownBy(order::pay)
     .isInstanceOf(OrderAlreadyPaid.class);
 ~~~
 
-Khi refactor sang enum hoặc state object, test ít bị ảnh hưởng nếu contract vẫn giữ nguyên.
+When refactoring to an enum or state object, tests suffer minimal impact as long as the contract holds.
 
-## Một bảng decision table cho baseline
+## A Decision Table for the Baseline
 
-Decision table giúp tránh bỏ sót nhánh:
+Decision tables help avoid missing branches:
 
-| Invoice tồn tại | Trạng thái | Hành động | Kết quả |
+| Invoice exists | Status | Action | Outcome |
 |---|---|---|---|
-| Không | - | close | InvoiceNotFound |
-| Có | OPEN | close | CLOSED |
-| Có | CLOSED | close | ALREADY_CLOSED |
-| Có | CANCELLED | close | theo behavior đã xác nhận |
+| No | - | close | `InvoiceNotFound` |
+| Yes | OPEN | close | `CLOSED` |
+| Yes | CLOSED | close | `ALREADY_CLOSED` |
+| Yes | CANCELLED | close | per confirmed behavior |
 
-Nếu hàng cuối chưa được xác định, đó là câu hỏi nghiệp vụ cần làm rõ trước khi khóa expected behavior.
+If the last row is undefined, that is a business question to clarify before locking down expected behavior.
 
-## Test theo scenario
+## Scenario-Based Tests
 
-Một scenario có thể mô tả:
+A scenario can be described as:
 
 ~~~text
 Given invoice INV-001 is OPEN
@@ -1248,7 +1248,7 @@ And closedAt is 2026-01-15 10:00
 And InvoiceClosed is emitted
 ~~~
 
-Trong code:
+In code:
 
 ~~~java
 @Test
@@ -1264,11 +1264,11 @@ void closingAnOpenInvoiceRecordsTimeAndPublishesEvent() {
 }
 ~~~
 
-Style Given–When–Then đặc biệt hữu ích trong migration vì test vừa là executable specification vừa là bằng chứng về behavior.
+The Given–When–Then style is particularly helpful during migration because the test serves both as executable specification and as evidence of behavior.
 
-## Khi refactor làm test vỡ vì cấu trúc
+## When Refactoring Breaks Tests Due to Structure
 
-Có hai loại failure:
+There are two kinds of failures:
 
 ~~~text
 Failure A:
@@ -1276,87 +1276,87 @@ expected total = 100
 actual total   = 120
 ~~~
 
-Đây có thể là behavior change.
+This may be a behavior change.
 
 ~~~text
 Failure B:
 verify legacyHelper.calculateDiscount()
 ~~~
 
-Đây có thể chỉ là implementation change.
+This may only be an implementation change.
 
-Failure B thường là tín hiệu test nên được viết lại để kiểm tra output hoặc business side effect.
+Failure B is usually a signal that the test should be rewritten to check outputs or business side effects.
 
-Không phải mọi test failure đều có nghĩa implementation mới sai.
+Not every test failure means the new implementation is wrong.
 
-## Dấu hiệu baseline chưa đủ tốt
+## Signs a Baseline Is Not Good Enough
 
-Baseline cần được cải thiện nếu:
+A baseline needs improvement if:
 
-- test chỉ kiểm tra HTTP 200;
-- expected value được tạo bằng cùng implementation đang test;
-- snapshot bị cập nhật tự động;
-- test chạy không ổn định;
-- mọi dependency đều mock;
-- không có case lỗi;
-- không có case biên;
-- không kiểm tra side effect quan trọng;
-- test biết quá nhiều private method;
-- không có người hiểu nghiệp vụ review behavior quan trọng.
+- tests only check HTTP 200;
+- expected values are generated by the same implementation under test;
+- snapshots are updated automatically;
+- tests are flaky;
+- every dependency is mocked;
+- there are no error cases;
+- there are no boundary cases;
+- important side effects are unchecked;
+- tests know too many private methods;
+- no one who understands the business reviewed important behaviors.
 
-Một test có thể pass 100% nhưng vẫn không bảo vệ behavior hữu ích.
+A test suite can pass 100% and still fail to protect useful behavior.
 
-## Dấu hiệu baseline quá chặt
+## Signs a Baseline Is Too Brittle
 
-Baseline quá chặt khi:
+A baseline is too tight when:
 
-- đổi tên private method làm hàng chục test vỡ;
-- đổi implementation collection làm test vỡ dù output giống nhau;
-- thay framework persistence làm toàn bộ unit test vỡ;
-- mock interaction phải cập nhật sau mọi refactor;
-- test phụ thuộc thứ tự gọi không có ý nghĩa nghiệp vụ.
+- renaming a private method breaks dozens of tests;
+- changing collection implementation breaks tests despite identical output;
+- replacing the persistence framework breaks all unit tests;
+- mock interactions must be updated after every refactor;
+- tests depend on call ordering with no business meaning.
 
-Mục tiêu là bảo vệ behavior, không đóng băng code.
+The goal is protecting behavior, not freezing code.
 
-## Checklist trước khi bắt đầu refactor
+## Checklist Before Starting Refactoring
 
-- [ ] Đã xác định entry point của use case.
-- [ ] Đã xác định input và output quan sát được.
-- [ ] Đã xác định side effect quan trọng.
-- [ ] Đã kiểm soát clock nếu thời gian ảnh hưởng behavior.
-- [ ] Đã kiểm soát random nếu random ảnh hưởng output.
-- [ ] Đã có fixture tái tạo được.
-- [ ] Đã có happy path.
-- [ ] Đã có nhánh lỗi quan trọng.
-- [ ] Đã có case biên.
-- [ ] Đã xác định behavior cần giữ.
-- [ ] Đã xác định behavior đang chờ quyết định nghiệp vụ.
-- [ ] Baseline chạy ổn định.
+- [ ] Use case entry point identified.
+- [ ] Observable inputs and outputs identified.
+- [ ] Important side effects identified.
+- [ ] Clock controlled if time affects behavior.
+- [ ] Randomness controlled if randomness affects output.
+- [ ] Reproducible fixtures available.
+- [ ] Happy path covered.
+- [ ] Key error branches covered.
+- [ ] Boundary cases covered.
+- [ ] Behaviors to preserve identified.
+- [ ] Behaviors awaiting business decision identified.
+- [ ] Baseline runs reliably.
 
-## Checklist trong khi refactor
+## Checklist During Refactoring
 
-- [ ] Mỗi thay đổi có phạm vi nhỏ.
-- [ ] Baseline được chạy sau thay đổi quan trọng.
-- [ ] Failure được phân loại trước khi sửa test.
-- [ ] Không cập nhật expected value chỉ để làm test xanh.
-- [ ] Invariant được chuyển dần vào domain model.
-- [ ] Adapter contract được kiểm tra ở boundary phù hợp.
-- [ ] Persistence behavior có integration test khi cần.
-- [ ] Event/message contract được bảo vệ nếu downstream phụ thuộc.
+- [ ] Each change has a small scope.
+- [ ] Baseline runs after significant changes.
+- [ ] Failures are classified before editing tests.
+- [ ] Expected values are not changed just to make tests green.
+- [ ] Invariants are moved gradually into the domain model.
+- [ ] Adapter contracts are tested at appropriate boundaries.
+- [ ] Persistence behavior has integration tests where needed.
+- [ ] Event/message contracts are protected if downstream depends on them.
 
-## Checklist trước khi loại bỏ legacy code
+## Checklist Before Removing Legacy Code
 
-- [ ] Use case mới đạt cùng behavior đã xác nhận.
-- [ ] Domain invariant có test phù hợp.
-- [ ] Persistence adapter có test phù hợp.
-- [ ] External contract có test phù hợp.
-- [ ] Các behavior thay đổi có quyết định nghiệp vụ rõ ràng.
-- [ ] Không còn caller cần implementation cũ.
-- [ ] Monitoring hoặc logging cần thiết đã được xem xét.
+- [ ] New use case achieves the same confirmed behavior.
+- [ ] Domain invariants have appropriate tests.
+- [ ] Persistence adapters have appropriate tests.
+- [ ] External contracts have appropriate tests.
+- [ ] Intentional behavior changes have clear business decisions.
+- [ ] No callers remain that require the old implementation.
+- [ ] Necessary monitoring or logging has been reviewed.
 
-## Ví dụ hoàn chỉnh: từ baseline đến aggregate
+## Complete Example: From Baseline to Aggregate
 
-Giả sử behavior cũ:
+Suppose the legacy behavior is:
 
 ~~~text
 Given order ORD-001 is NEW
@@ -1397,7 +1397,7 @@ void paidOrderCannotBePaidAgain() {
 }
 ~~~
 
-Sau đó model:
+Then the model:
 
 ~~~java
 public final class Order {
@@ -1428,46 +1428,46 @@ public final class PayOrderHandler {
 }
 ~~~
 
-Baseline test có thể được di chuyển dần từ LegacyPaymentService sang PayOrderHandler rồi Order. Điều cần bảo vệ là scenario và invariant, không phải tên lớp cũ.
+Baseline tests can gradually migrate from `LegacyPaymentService` to `PayOrderHandler` and `Order`. What must be protected is the scenario and invariant, not the old class name.
 
-## Một mô hình migration tổng thể
+## Overall Migration Model
 
 ~~~mermaid
 flowchart TD
     A[Legacy behavior] --> B[Characterization tests]
-    B --> C[Ổn định clock / random / fixtures]
-    C --> D[Định nghĩa seams]
-    D --> E[Refactor nhỏ]
-    E --> F{Behavior còn giống?}
-    F -->|Có| E
-    F -->|Không| G[Điều tra difference]
-    G --> H{Thay đổi có chủ đích?}
-    H -->|Không| E
-    H -->|Có| I[Cập nhật model và test]
+    B --> C[Stabilize clock / random / fixtures]
+    C --> D[Define seams]
+    D --> E[Small refactor]
+    E --> F{Behavior still same?}
+    F -->|Yes| E
+    F -->|No| G[Investigate difference]
+    G --> H{Intentional change?}
+    H -->|No| E
+    H -->|Yes| I[Update model and tests]
     I --> E
     E --> J[New domain model]
     J --> K[Integration / contract tests]
-    K --> L[Loại bỏ legacy path]
+    K --> L[Remove legacy path]
 ~~~
 
-Điểm quan trọng trong vòng lặp này là bước Điều tra difference. Một diff không nên tự động được coi là regression hoặc tự động được chấp nhận. Nó là tín hiệu để xác định ý nghĩa nghiệp vụ.
+The crucial step in this loop is investigating differences. A diff should neither be automatically treated as a regression nor automatically accepted. It is a signal to determine business meaning.
 
-## Kết nối với các tactical pattern của DDD
+## Connecting to DDD Tactical Patterns
 
-Kiểm thử trước migration có thể hỗ trợ từng pattern:
+Testing before migration supports each pattern:
 
-| Pattern | Điều test giúp làm rõ |
+| Pattern | What tests help clarify |
 |---|---|
-| Entity | identity và lifecycle |
-| Value Object | equality và invariant |
-| Aggregate | boundary và consistency rules |
-| Repository | contract lưu/đọc aggregate |
-| Domain Service | business rule không thuộc một entity |
-| Domain Event | fact đã xảy ra và payload cần thiết |
-| Application Service | orchestration và transaction boundary |
-| Factory | điều kiện tạo object hợp lệ |
+| Entity | identity and lifecycle |
+| Value Object | equality and invariants |
+| Aggregate | boundaries and consistency rules |
+| Repository | load/save aggregate contract |
+| Domain Service | business rules not belonging to a single entity |
+| Domain Event | facts that occurred and required payload |
+| Application Service | orchestration and transaction boundaries |
+| Factory | conditions to construct a valid object |
 
-Ví dụ một Money mới có thể được thiết kế từ behavior đã quan sát:
+For example, a new `Money` can be designed from observed behavior:
 
 ~~~java
 var total = money("100000");
@@ -1477,7 +1477,7 @@ assertThat(total.subtract(discount))
     .isEqualTo(money("90000"));
 ~~~
 
-Nếu hệ thống cũ có rule currency phải giống nhau, characterization test có thể chỉ ra invariant để đưa vào value object:
+If the old system enforces matching currencies, characterization tests can point out the invariant to bring into the value object:
 
 ~~~java
 assertThatThrownBy(() ->
@@ -1486,38 +1486,38 @@ assertThatThrownBy(() ->
 ).isInstanceOf(CurrencyMismatch.class);
 ~~~
 
-## Không dùng test để thay thế domain discovery
+## Do Not Use Tests as a Substitute for Domain Discovery
 
-Test là bằng chứng kỹ thuật về behavior. Nó không tự trả lời mọi câu hỏi:
+Tests are technical evidence of behavior. They do not automatically answer every question:
 
-- tại sao business muốn rule này;
-- rule còn đúng trong tương lai không;
-- hai context có cùng nghĩa của một thuật ngữ không;
-- behavior cũ là chủ đích hay bug;
-- aggregate boundary nào là phù hợp nhất.
+- why the business wants this rule;
+- whether the rule remains valid in the future;
+- whether two contexts share the same meaning for a term;
+- whether old behavior was intentional or a bug;
+- which aggregate boundary fits best.
 
-Những câu hỏi đó cần được thảo luận với người hiểu nghiệp vụ. Test ghi nhận kết quả của quyết định và giúp bảo vệ quyết định đó trong quá trình thay đổi code.
+Those questions must be discussed with people who understand the business. Tests record the outcome of decisions and help protect those decisions during code changes.
 
-## Một nguyên tắc thực hành
+## A Practical Principle
 
-Trước khi refactor, hãy cố gắng biến câu:
+Before refactoring, try to turn the statement:
 
-> "Chúng ta nghĩ hệ thống đang làm như vậy."
+> "We think the system behaves this way."
 
-thành:
+into:
 
-> "Chúng ta có test tái hiện được hành vi này."
+> "We have a test that reproduces this behavior."
 
-Sau khi refactor, mục tiêu tiếp theo là:
+After refactoring, the next goal is:
 
-> "Model mới biểu diễn được quy tắc này bằng ngôn ngữ miền rõ ràng."
+> "The new model expresses this rule in clear domain language."
 
-Khi hai điều này cùng tồn tại, migration có một đường đi rõ hơn: behavior cũ được quan sát và bảo vệ, trong khi cấu trúc mới có thể tiến dần về domain model mà không phải đoán xem mỗi thay đổi đã làm mất điều gì.
+When both exist together, migration has a clearer path: old behavior is observed and protected, while the new structure can move progressively toward the domain model without guessing what each change might have lost.
 
-## Tóm tắt
+## Summary
 
-Bảo vệ hành vi cũ bằng kiểm thử là một bước kỹ thuật quan trọng trước khi tái cấu trúc hệ thống. Characterization test tạo baseline từ behavior thực tế; Golden Master và Approval Test hữu ích với output lớn; fake, seam và fixed clock giúp kiểm soát dependency; integration và contract test bảo vệ những behavior phụ thuộc database hoặc hệ thống ngoài.
+Protecting legacy behavior with tests is an essential technical step before refactoring a system. Characterization tests create a baseline from actual behavior; Golden Master and Approval Tests help with large outputs; fakes, seams, and fixed clocks control dependencies; integration and contract tests protect behaviors relying on databases or external systems.
 
-Trong quá trình DDD migration, các test này còn giúp phát hiện invariant, lifecycle, domain event và ranh giới context đang tồn tại trong hệ thống cũ. Sau khi behavior đã được xác nhận, có thể đưa từng quy tắc vào entity, value object, aggregate, repository hoặc application service phù hợp.
+During a DDD migration, these tests also help uncover invariants, lifecycles, domain events, and context boundaries existing in the legacy system. Once behavior is confirmed, each rule can be placed into the appropriate entity, value object, aggregate, repository, or application service.
 
-Điều cần giữ xuyên suốt quá trình là ý nghĩa của behavior đã được xác nhận. Khi một behavior có chủ đích thay đổi, quyết định đó cần được thể hiện rõ trong test và model mới. Khi một behavior không có chủ đích thay đổi, baseline phải phát hiện ra nó.
+What must be preserved throughout the process is the meaning of confirmed behavior. When a behavior changes intentionally, that decision must be clearly reflected in the new tests and model. When a behavior changes unintentionally, the baseline must catch it.

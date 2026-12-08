@@ -1,82 +1,82 @@
-# Cây Cartesian và quan hệ với truy vấn cực trị trên đoạn
+# Cartesian Trees and Their Relationship to Range Extremum Queries
 
-## 1. Tìm phần tử nhỏ nhất trên một đoạn
+## 1. Finding the minimum element on a range
 
-Cho mảng A có n phần tử. Một truy vấn cực tiểu trên đoạn (*Range Minimum Query*, viết tắt **RMQ**) yêu cầu tìm giá trị nhỏ nhất hoặc vị trí của giá trị nhỏ nhất trong đoạn:
+Given an array A with n elements. A *Range Minimum Query* (**RMQ**) asks for the minimum value or the index of the minimum value in the range:
 
 \[
 A[l..r],\qquad 0\le l\le r<n.
 \]
 
-Ví dụ, với:
+For example, with:
 
 ```text
 A = [4, 2, 2, 7, 1, 5]
 ```
 
-ta có:
+we have:
 
-- RMQ(0, 3) trả về giá trị 2.
-- RMQ(2, 5) trả về giá trị 1.
-- RMQ(3, 5) trả về giá trị 1.
+- RMQ(0, 3) returns value 2.
+- RMQ(2, 5) returns value 1.
+- RMQ(3, 5) returns value 1.
 
-Nếu chỉ cần một truy vấn, quét đoạn là đủ. Nhưng nếu có hàng triệu truy vấn trên cùng mảng tĩnh, quét lại từng đoạn có thể tốn O(n) cho mỗi truy vấn. Ta cần tiền xử lý để trả lời nhanh.
+If only one query is needed, scanning the range suffices. However, if there are millions of queries on the same static array, re-scanning each range can cost O(n) per query. We need preprocessing to answer quickly.
 
-**Cây Cartesian** (*Cartesian tree*) là một cây nhị phân gắn với một dãy, giữ đồng thời thứ tự các phần tử và thứ tự cực trị. Với min-Cartesian tree, thứ tự inorder của cây chính là thứ tự chỉ số trong mảng, còn mỗi nút có giá trị không lớn hơn các nút con. Nhờ hai tính chất này, RMQ trên đoạn có thể chuyển thành truy vấn **tổ tiên chung thấp nhất** (*Lowest Common Ancestor*, LCA) giữa hai nút đầu mút.
+A **Cartesian tree** is a binary tree associated with a sequence that simultaneously maintains element order and extremum order. For a min-Cartesian tree, the tree's inorder traversal matches the array index order, while every node has a value no larger than its children. Thanks to these two properties, an RMQ on a range can be reduced to a **Lowest Common Ancestor** (LCA) query between the two endpoint nodes.
 
-Trong chương **Cây tăng cường** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài này xây dựng cây Cartesian bằng ngăn xếp đơn điệu, phát biểu quan hệ RMQ–LCA, xử lý giá trị trùng bằng quy tắc phá hòa xác định, và so sánh các cách dùng cây Cartesian với sparse table và segment tree.
+In the **Augmented Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson builds a Cartesian tree using a monotonic stack, states the RMQ–LCA relationship, handles duplicate values with a deterministic tie-breaking rule, and compares Cartesian-tree approaches with sparse tables and segment trees.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phát biểu hai bất biến của cây Cartesian: inorder và heap.
-2. Xây min-Cartesian tree trong O(n) bằng monotonic stack.
-3. Giải thích vì sao RMQ(l,r) tương ứng với LCA của hai nút l và r.
-4. Xử lý phần tử trùng nhau bằng một thứ tự ưu tiên toàn phần.
-5. Dùng binary lifting để trả lời RMQ thông qua LCA.
-6. Chuyển từ min-Cartesian tree sang max-Cartesian tree.
-7. Chọn giữa quét trực tiếp, sparse table, Cartesian tree và segment tree theo workload.
+1. State the two invariants of a Cartesian tree: inorder and heap.
+2. Build a min-Cartesian tree in O(n) using a monotonic stack.
+3. Explain why RMQ(l,r) corresponds to the LCA of nodes l and r.
+4. Handle duplicate elements with a total priority order.
+5. Use binary lifting to answer RMQ via LCA.
+6. Switch from a min-Cartesian tree to a max-Cartesian tree.
+7. Choose among direct scanning, sparse table, Cartesian tree, and segment tree by workload.
 
-## 2. Hai bất biến định nghĩa cây Cartesian
+## 2. Two invariants defining a Cartesian tree
 
-Với mảng A[0..n-1], mỗi nút của cây Cartesian đại diện cho đúng một chỉ số của mảng.
+For array A[0..n-1], each node of the Cartesian tree represents exactly one array index.
 
-Một **min-Cartesian tree** thỏa mãn hai bất biến:
+A **min-Cartesian tree** satisfies two invariants:
 
-### 2.1. Bất biến inorder
+### 2.1. Inorder invariant
 
-Duyệt cây theo thứ tự inorder (trái, nút, phải) phải thu được các chỉ số:
+Traversing the tree inorder (left, node, right) must yield the indices:
 
 \[
 0,1,2,\ldots,n-1.
 \]
 
-Nói cách khác, nếu nút có chỉ số i:
+In other words, if a node has index i:
 
-- Mọi nút trong cây con trái có chỉ số nhỏ hơn i.
-- Mọi nút trong cây con phải có chỉ số lớn hơn i.
+- Every node in its left subtree has index smaller than i.
+- Every node in its right subtree has index larger than i.
 
-Do đó, thứ tự vị trí ban đầu trong mảng luôn được giữ nguyên.
+Thus, the original positional order in the array is always preserved.
 
-### 2.2. Bất biến min-heap
+### 2.2. Min-heap invariant
 
-Giá trị tại cha không lớn hơn giá trị tại con:
+The value at a parent is no larger than the value at its children:
 
 \[
 A[parent(i)]\le A[i].
 \]
 
-Nếu mọi giá trị khác nhau, gốc của cây là vị trí có giá trị nhỏ nhất trong toàn mảng. Tương tự, gốc của mỗi cây con là vị trí nhỏ nhất trong đoạn chỉ số mà cây con đó đại diện.
+If all values are distinct, the tree's root is the position with the minimum value in the entire array. Similarly, the root of each subtree is the minimum position in the index range represented by that subtree.
 
-### 2.3. Ví dụ
+### 2.3. Example
 
-Với mảng:
+With array:
 
 ```text
-Chỉ số:  0  1  2  3  4  5
-Giá trị:  4  2  2  7  1  5
+Index:  0  1  2  3  4  5
+Value:  4  2  2  7  1  5
 ```
 
-Một min-Cartesian tree theo quy tắc chọn phần tử nhỏ nhất bên trái khi hòa có dạng:
+A min-Cartesian tree under the leftmost tie-breaking rule looks like:
 
 ```text
                  4:1
@@ -88,92 +88,92 @@ Một min-Cartesian tree theo quy tắc chọn phần tử nhỏ nhất bên tr�
                     3:7
 ```
 
-Nhãn i:v nghĩa là nút ở chỉ số i, có giá trị v. Duyệt inorder thu được 0,1,2,3,4,5; mỗi cha có giá trị không lớn hơn các con.
+Label i:v means node at index i with value v. Inorder traversal yields 0,1,2,3,4,5; each parent has a value no larger than its children.
 
-Đây là một cây tìm kiếm theo **chỉ số** và đồng thời là một heap theo **giá trị**. Nó không phải heap mảng thông thường: quan hệ cha–con được tạo sao cho cả hai bất biến cùng đúng.
+This is a search tree by **index** and simultaneously a heap by **value**. It is not an ordinary array-based heap: parent–child links are constructed so both invariants hold together.
 
-## 3. Quan hệ với treap
+## 3. Relationship to treaps
 
-Treap kết hợp:
+A treap combines:
 
-- BST invariant theo khóa.
-- Heap invariant theo priority.
+- BST invariant by key.
+- Heap invariant by priority.
 
-Cây Cartesian của mảng có thể xem là một treap đặc biệt:
+An array's Cartesian tree can be viewed as a special treap:
 
-- Khóa BST là chỉ số i.
-- Priority heap là giá trị A[i].
-- Hình dạng cây được xác định bởi dãy chỉ số và dãy giá trị.
+- BST key is index i.
+- Heap priority is value A[i].
+- Tree shape is determined by the index sequence and value sequence.
 
-Với min-Cartesian tree, priority nhỏ hơn phải nằm cao hơn. Với treap thường, priority có thể là số ngẫu nhiên; ở đây priority đến trực tiếp từ mảng.
+For a min-Cartesian tree, smaller priority must sit higher. In a regular treap, priorities may be random numbers; here priorities come directly from the array.
 
-Điểm khác biệt thực tế là cây Cartesian biểu diễn một dãy cố định. Nếu thay đổi giá trị mảng, hình dạng cây có thể phải thay đổi đáng kể. Cây không tự hỗ trợ cập nhật điểm với chi phí logarithmic như một segment tree.
+The practical difference is that a Cartesian tree represents a fixed sequence. If an array value changes, the tree's shape may have to change substantially. The tree does not inherently support point updates in logarithmic time like a segment tree.
 
-## 4. Giá trị trùng và quy tắc phá hòa
+## 4. Duplicate values and tie-breaking rules
 
-Nếu mảng có giá trị trùng, điều kiện heap không nghiêm ngặt parent <= child có thể cho phép nhiều hình dạng cây cùng hợp lệ. Để cây duy nhất và kết quả RMQ xác định, ta cần một quy tắc phá hòa.
+If the array has duplicate values, the non-strict heap condition parent <= child can permit multiple valid tree shapes. To make the tree unique and RMQ results deterministic, we need a tie-breaking rule.
 
-Trong bài này, ta chọn **vị trí xuất hiện bên trái nhất** khi nhiều phần tử cùng là cực tiểu.
+In this lesson, we choose the **leftmost occurrence** when multiple elements tie for the minimum.
 
-Định nghĩa priority toàn phần:
+Define total priority:
 
 \[
 priority(i)=(A[i],i).
 \]
 
-So sánh tuple theo thứ tự từ điển:
+Compare tuples lexicographically:
 
-- So sánh giá trị trước.
-- Nếu giá trị bằng nhau, chỉ số nhỏ hơn có priority nhỏ hơn.
+- Compare values first.
+- If values are equal, the smaller index has smaller priority.
 
-Khi đó, cây thỏa min-heap theo priority tuple. Trong mỗi đoạn, nút có priority nhỏ nhất chính là phần tử có giá trị nhỏ nhất và chỉ số nhỏ nhất trong các vị trí đạt cực tiểu.
+Then the tree satisfies min-heap order on the priority tuple. In every range, the node with the smallest priority is the element with the minimum value and the smallest index among positions attaining that minimum.
 
-### 4.1. Ví dụ hòa
-
-```text
-A = [4, 2, 2, 7, 1, 5]
-
-Trong đoạn [0, 3]:
-  giá trị nhỏ nhất là 2
-  xuất hiện ở chỉ số 1 và 2
-  quy tắc leftmost chọn chỉ số 1
-```
-
-Nếu muốn chọn vị trí bên phải nhất, có thể dùng priority (A[i], -i) hoặc đảo điều kiện so sánh tương ứng. Quan trọng là dùng cùng một quy tắc trong lúc xây cây và khi diễn giải kết quả.
-
-## 5. Vì sao RMQ trở thành LCA?
-
-Định lý quan trọng:
-
-> Với min-Cartesian tree được xây theo một thứ tự priority toàn phần nhất quán, nút LCA của hai nút có chỉ số l và r chính là vị trí có priority nhỏ nhất trong đoạn A[l..r].
-
-Vì priority được định nghĩa là (A[i], i), điều này có nghĩa LCA trả về vị trí của phần tử nhỏ nhất bên trái nhất trong đoạn.
-
-### 5.1. Trực giác từ inorder
-
-Trong cây nhị phân có thứ tự inorder theo chỉ số, mọi cây con đại diện cho một đoạn chỉ số liên tiếp.
-
-Với hai chỉ số l <= r, tổ tiên chung thấp nhất của hai nút l và r là nút thấp nhất có cây con chứa cả hai. Do thứ tự inorder được giữ, chỉ số của nút LCA nằm giữa l và r.
-
-### 5.2. Trực giác từ min-heap
-
-Toàn bộ các nút có chỉ số từ l tới r nằm trong cây con của LCA. Do LCA là cha hoặc tổ tiên của mọi nút trong cây con và cây giữ bất biến min-heap, priority của LCA không lớn hơn priority của bất kỳ nút nào trong đoạn.
-
-Vì LCA cũng nằm trong đoạn, nó chính là phần tử có priority nhỏ nhất của đoạn.
-
-Ngược lại, nút có priority nhỏ nhất trong đoạn phải là nút phân chia hai đầu mút trong cây có thứ tự; nó là tổ tiên chung thấp nhất của hai đầu mút. Vì vậy hai vị trí trùng nhau.
-
-### 5.3. Ví dụ
-
-Với:
+### 4.1. Tie example
 
 ```text
 A = [4, 2, 2, 7, 1, 5]
+
+In range [0, 3]:
+  minimum value is 2
+  appears at indices 1 and 2
+  leftmost rule selects index 1
 ```
 
-Ta có:
+If you want the rightmost position instead, use priority (A[i], -i) or flip the tie-breaking comparison accordingly. What matters is using the same rule while building the tree and when interpreting results.
 
-| Truy vấn | Các giá trị | Vị trí cực tiểu theo quy tắc | LCA |
+## 5. Why does RMQ become LCA?
+
+Key theorem:
+
+> In a min-Cartesian tree built under a consistent total priority order, the LCA of the two nodes with indices l and r is the position with the smallest priority in range A[l..r].
+
+Since priority is defined as (A[i], i), this means LCA returns the position of the leftmost minimum element in the range.
+
+### 5.1. Intuition from inorder
+
+In a binary tree ordered inorder by index, every subtree represents a contiguous index interval.
+
+For two indices l <= r, the lowest common ancestor of nodes l and r is the lowest node whose subtree contains both. Because inorder order is preserved, the LCA node's index lies between l and r.
+
+### 5.2. Intuition from min-heap
+
+All nodes with indices from l to r lie inside the LCA's subtree. Because the LCA is parent or ancestor of every node in its subtree and the tree preserves the min-heap invariant, the LCA's priority is no larger than the priority of any node in the range.
+
+Since the LCA also lies inside the range, it is the element with the smallest priority in the range.
+
+Conversely, the node with the smallest priority in the range must be the node separating the two endpoints in the ordered tree; it is the lowest common ancestor of the two endpoints. Hence the two positions coincide.
+
+### 5.3. Example
+
+With:
+
+```text
+A = [4, 2, 2, 7, 1, 5]
+```
+
+We have:
+
+| Query | Values | Minimum position by rule | LCA |
 | --- | --- | ---: | ---: |
 | [0,3] | [4,2,2,7] | 1 | 1 |
 | [2,5] | [2,7,1,5] | 4 | 4 |
@@ -181,97 +181,97 @@ Ta có:
 | [0,5] | [4,2,2,7,1,5] | 4 | 4 |
 | [1,2] | [2,2] | 1 | 1 |
 
-Như vậy, thay vì quét đoạn để tìm min, ta có thể xây cây Cartesian một lần, rồi trả lời mỗi truy vấn bằng LCA.
+Thus, instead of scanning the range to find the minimum, we can build the Cartesian tree once and answer each query using LCA.
 
-## 6. Xây cây Cartesian bằng ngăn xếp đơn điệu
+## 6. Building a Cartesian tree with a monotonic stack
 
-Ta cần xây cây sao cho:
+We need to build the tree so that:
 
-- Thứ tự inorder là thứ tự chỉ số tăng dần.
-- Priority tăng dần từ cha xuống con (min-heap).
+- Inorder traversal is ascending index order.
+- Priority increases from parent to child (min-heap).
 
-Một **ngăn xếp đơn điệu** (*monotonic stack*) giữ các nút trên đường biên phải của cây. Khi đọc chỉ số mới i từ trái sang phải, ta loại khỏi đỉnh stack mọi nút có priority lớn hơn priority của i.
+A **monotonic stack** maintains the nodes along the right spine of the tree. When reading a new index i from left to right, we pop from the top of the stack every node whose priority is greater than i's priority.
 
-Các nút bị loại tạo thành một cây con sẽ trở thành cây con trái của nút i. Nếu stack vẫn còn phần tử, i trở thành cây con phải mới của đỉnh stack.
+The popped nodes form a subtree that becomes the left subtree of node i. If the stack still has elements, i becomes the new right child of the stack's top.
 
-### 6.1. Thuật toán
+### 6.1. Algorithm
 
-Với mỗi chỉ số i:
+For each index i:
 
-1. Đặt last = null.
-2. Trong khi stack không rỗng và priority của i nhỏ hơn priority ở đỉnh stack, pop nút đó và gán nó cho last.
-3. Nếu stack còn phần tử, gán i làm con phải của đỉnh stack.
-4. Nếu last tồn tại, gán last làm con trái của i.
-5. Push i vào stack.
+1. Set last = null.
+2. While stack is non-empty and i's priority is smaller than the stack top's priority, pop that node and assign it to last.
+3. If stack is non-empty, attach i as the right child of the stack top.
+4. If last exists, attach last as the left child of i.
+5. Push i onto the stack.
 
-Sau khi xử lý hết mảng, phần tử ở đáy stack là gốc của cây.
+After processing the entire array, the element at the bottom of the stack is the root of the tree.
 
-### 6.2. Mã giả
+### 6.2. Pseudocode
 
 ```text
 BUILD-CARTESIAN(A):
-    left  = mảng n phần tử, ban đầu null
-    right = mảng n phần tử, ban đầu null
-    parent = mảng n phần tử, ban đầu null
-    stack = rỗng
+    left   = array of n elements, initially null
+    right  = array of n elements, initially null
+    parent = array of n elements, initially null
+    stack  = empty
 
-    với i từ 0 tới n-1:
+    for i from 0 to n-1:
         last = null
 
-        trong khi stack không rỗng
-          và priority(i) < priority(stack.top):
+        while stack is not empty
+          and priority(i) < priority(stack.top):
             last = stack.pop()
 
-        nếu stack không rỗng:
+        if stack is not empty:
             right[stack.top] = i
             parent[i] = stack.top
 
-        nếu last khác null:
+        if last != null:
             left[i] = last
             parent[last] = i
 
         stack.push(i)
 
-    root = stack.bottom nếu n > 0, ngược lại null
-    trả left, right, parent, root
+    root = stack.bottom if n > 0 else null
+    return left, right, parent, root
 ```
 
-### 6.3. Vì sao mỗi nút chỉ bị push/pop một lần?
+### 6.3. Why is each node pushed/popped only once?
 
-Mỗi chỉ số được push đúng một lần khi ta đọc nó. Sau đó, nó có thể bị pop tối đa một lần và không bao giờ quay lại stack.
+Each index is pushed exactly once when we read it. Afterward, it can be popped at most once and never returns to the stack.
 
-Vì vậy, dù có một vòng while lồng trong vòng for, tổng số lần push và pop trên toàn bộ thuật toán là O(n), không phải O(n²).
+Therefore, despite a while loop nested inside a for loop, the total number of pushes and pops across the entire algorithm is O(n), not O(n²).
 
-Kết quả:
+Result:
 
-- Thời gian xây cây: O(n).
-- Bộ nhớ cho các mảng liên kết và stack: O(n).
+- Tree construction time: O(n).
+- Memory for link arrays and stack: O(n).
 
-## 7. Theo dõi quá trình xây cây
+## 7. Tracing tree construction
 
-Với mảng:
+With array:
 
 ```text
-Chỉ số:  0  1  2  3  4  5
-Giá trị:  4  2  2  7  1  5
+Index:  0  1  2  3  4  5
+Value:  4  2  2  7  1  5
 ```
 
-Dùng priority (value,index):
+Using priority (value,index):
 
-| Chỉ số đang đọc | Priority | Hành động chính | Stack sau bước |
+| Index read | Priority | Main action | Stack after step |
 | ---: | --- | --- | --- |
 | 0 | (4,0) | Push 0 | [0] |
-| 1 | (2,1) | Pop 0; 0 thành con trái của 1 | [1] |
-| 2 | (2,2) | Không pop vì (2,2) > (2,1); 2 là con phải của 1 | [1,2] |
-| 3 | (7,3) | 3 là con phải của 2 | [1,2,3] |
-| 4 | (1,4) | Pop 3, 2, 1; cây gốc 1 thành con trái của 4 | [4] |
-| 5 | (5,5) | 5 là con phải của 4 | [4,5] |
+| 1 | (2,1) | Pop 0; 0 becomes left child of 1 | [1] |
+| 2 | (2,2) | Do not pop since (2,2) > (2,1); 2 is right child of 1 | [1,2] |
+| 3 | (7,3) | 3 is right child of 2 | [1,2,3] |
+| 4 | (1,4) | Pop 3, 2, 1; tree rooted at 1 becomes left child of 4 | [4] |
+| 5 | (5,5) | 5 is right child of 4 | [4,5] |
 
-Gốc cuối cùng là chỉ số 4, có giá trị 1, cũng là cực tiểu toàn mảng.
+The final root is index 4, with value 1, which is also the global minimum of the array.
 
-### 7.1. Kiểm tra inorder
+### 7.1. Checking inorder
 
-Từ cấu trúc thu được:
+From the resulting structure:
 
 ```text
           4
@@ -283,13 +283,13 @@ Từ cấu trúc thu được:
             3
 ```
 
-Các nhãn trong hình này là chỉ số; khi đọc inorder ta thu được 0,1,2,3,4,5.
+The labels in this diagram are indices; reading inorder gives 0,1,2,3,4,5.
 
-## 8. Cài đặt min-Cartesian tree bằng Python
+## 8. Python implementation of min-Cartesian tree
 
-Implementation lưu ba mảng left, right, parent. Mỗi nút là một chỉ số của mảng. Quy tắc priority (value,index) bảo đảm phần tử cực tiểu bên trái nhất được chọn khi có giá trị trùng.
+The implementation stores three arrays: left, right, parent. Each node is an array index. The priority rule (value,index) ensures the leftmost minimum element is selected when duplicates exist.
 
-Các giá trị phải có một thứ tự toàn phần nhất quán để Python so sánh được các tuple priority. Nếu dữ liệu có NaN hoặc kiểu giá trị không so sánh trực tiếp được, hãy chuẩn hóa hoặc truyền một khóa so sánh riêng trước khi xây cây.
+Values must have a consistent total order so Python can compare priority tuples. If data contains NaN or values not directly comparable, normalize or pass a separate comparison key before building the tree.
 
 ```python
 def build_min_cartesian(values):
@@ -327,13 +327,13 @@ def build_min_cartesian(values):
     return values, left, right, parent, root
 ```
 
-### 8.1. Vì sao điều kiện so sánh là current_priority < top_priority?
+### 8.1. Why is the comparison condition current_priority < top_priority?
 
-Ta muốn priority nhỏ hơn nằm gần gốc hơn. Khi phần tử mới có priority nhỏ hơn đỉnh stack, các nút bị pop phải nằm bên dưới nút mới trong heap.
+We want smaller priorities closer to the root. When the new element has a smaller priority than the stack top, popped nodes must sit below the new node in the heap.
 
-Với hai giá trị bằng nhau, chỉ số mới luôn lớn hơn chỉ số cũ. Do priority là tuple (value,index), phần tử cũ có priority nhỏ hơn và không bị pop. Vì thế phần tử bên trái được giữ làm cực tiểu khi hòa.
+For two equal values, the new index is always larger than the old index. Since priority is the tuple (value,index), the old element has smaller priority and is not popped. Hence the leftmost element is kept as the tie-breaking minimum.
 
-### 8.2. Kiểm tra kết quả
+### 8.2. Checking the result
 
 ```python
 values, left, right, parent, root = build_min_cartesian(
@@ -348,48 +348,48 @@ assert right[1] == 2
 assert right[2] == 3
 ```
 
-## 9. Dùng LCA để trả lời RMQ
+## 9. Using LCA to answer RMQ
 
-Sau khi có cây Cartesian, bài toán RMQ trở thành:
+Once we have the Cartesian tree, the RMQ problem becomes:
 
-1. Xem hai đầu mút l và r là hai nút của cây.
-2. Tìm tổ tiên chung thấp nhất của chúng.
-3. Trả về giá trị tại nút LCA hoặc chính chỉ số của nút đó.
+1. Treat endpoints l and r as two nodes of the tree.
+2. Find their lowest common ancestor.
+3. Return the value at the LCA node or the index of that node itself.
 
-Ta cần một cấu trúc LCA. Có nhiều lựa chọn, tùy trade-off tiền xử lý, bộ nhớ và thời gian truy vấn.
+We need an LCA structure. There are several choices, trading off preprocessing, memory, and query time.
 
 ### 9.1. Binary lifting
 
-Với mỗi nút v, lưu:
+For each node v, store:
 
 \[
-up[k][v]=\text{tổ tiên của v cách }2^k\text{ cạnh}.
+up[k][v]=\text{ancestor of }v\text{ at distance }2^k\text{ edges}.
 \]
 
-up[0][v] là cha trực tiếp. Các mức tiếp theo:
+up[0][v] is the direct parent. Subsequent levels:
 
 \[
 up[k][v]=up[k-1][up[k-1][v]].
 \]
 
-Ta cũng lưu độ sâu depth[v].
+We also store depth[v].
 
-Để tìm LCA(u,v):
+To find LCA(u,v):
 
-1. Nâng nút sâu hơn lên cho hai nút cùng độ sâu.
-2. Nếu hai nút đã bằng nhau, đó là LCA.
-3. Từ mức nhảy lớn xuống nhỏ, nếu tổ tiên 2^k của hai nút khác nhau, nâng cả hai.
-4. Cha trực tiếp của hai nút cuối cùng là LCA.
+1. Lift the deeper node until both nodes are at the same depth.
+2. If the two nodes are already equal, that is the LCA.
+3. From largest jump level to smallest, if the 2^k-th ancestors of the two nodes differ, lift both.
+4. The direct parent of the final two nodes is the LCA.
 
-Chi phí:
+Costs:
 
-- Tiền xử lý: O(n log n).
-- Bộ nhớ: O(n log n).
-- Mỗi truy vấn LCA: O(log n).
+- Preprocessing: O(n log n).
+- Memory: O(n log n).
+- Each LCA query: O(log n).
 
-### 9.2. Cài đặt Cartesian RMQ với binary lifting
+### 9.2. Implementing Cartesian RMQ with binary lifting
 
-Lớp sau kết hợp xây Cartesian tree và bảng tổ tiên. Phần duyệt cây dùng stack để tránh đệ quy sâu.
+The following class combines Cartesian tree construction and the ancestor table. Tree traversal uses a stack to avoid deep recursion.
 
 ```python
 class CartesianRMQ:
@@ -409,7 +409,7 @@ class CartesianRMQ:
             self.up = [[]]
             return
 
-        # Tính depth bằng duyệt cây từ gốc.
+        # Compute depth via traversal from root.
         todo = [self.root]
         while todo:
             node = todo.pop()
@@ -418,7 +418,7 @@ class CartesianRMQ:
                     self.depth[child] = self.depth[node] + 1
                     todo.append(child)
 
-        # Root tự là tổ tiên ở mọi mức để tránh chỉ số -1.
+        # Root is its own ancestor at all levels to avoid -1 indices.
         first = [
             p if p != -1 else v
             for v, p in enumerate(self.parent)
@@ -441,7 +441,7 @@ class CartesianRMQ:
         if self.depth[u] < self.depth[v]:
             u, v = v, u
 
-        # Đưa u lên cùng độ sâu với v.
+        # Bring u up to the same depth as v.
         difference = self.depth[u] - self.depth[v]
         bit = 0
         while difference:
@@ -453,7 +453,7 @@ class CartesianRMQ:
         if u == v:
             return u
 
-        # Nâng đồng thời, giữ hai nút ở hai nhánh khác nhau.
+        # Lift simultaneously, keeping the two nodes in distinct branches.
         for bit in range(len(self.up) - 1, -1, -1):
             if self.up[bit][u] != self.up[bit][v]:
                 u = self.up[bit][u]
@@ -482,104 +482,104 @@ assert rmq.query(0, 5) == (4, 1)
 assert rmq.query(1, 2) == (1, 2)
 ```
 
-API query trả về cả chỉ số và giá trị. Nếu chỉ cần giá trị, có thể lấy phần tử thứ hai của tuple. Trả chỉ số cũng hữu ích khi caller cần truy cập payload hoặc xử lý trường hợp nhiều phần tử bằng nhau.
+The query API returns both index and value. If only the value is needed, take the second element of the tuple. Returning the index is also useful when the caller needs to access a payload or handle equal elements.
 
-### 9.3. Mảng phải tĩnh sau tiền xử lý
+### 9.3. The array must stay static after preprocessing
 
-Lớp CartesianRMQ sao chép mảng lúc khởi tạo. Nếu dữ liệu nguồn thay đổi sau đó, cây và bảng tổ tiên vẫn mô tả dữ liệu cũ. Muốn truy vấn trên mảng mới, hãy xây lại cấu trúc.
+The CartesianRMQ class copies the array at initialization. If the source data changes later, the tree and ancestor table still describe the old data. To query a new array, rebuild the structure.
 
-## 10. Có thể đạt truy vấn O(1) không?
+## 10. Can O(1) query time be achieved?
 
-Binary lifting trả lời LCA trong O(log n). Ta có thể thay bằng LCA dựa trên Euler tour:
+Binary lifting answers LCA in O(log n). We can replace it with Euler-tour-based LCA:
 
-1. Duyệt cây theo DFS.
-2. Ghi nút mỗi lần đi vào và ghi lại cha khi quay về từ một cây con.
-3. Mảng Euler có độ dài 2n-1.
-4. Ghi vị trí xuất hiện đầu tiên của mỗi nút và độ sâu tương ứng.
-5. LCA(u,v) là nút có độ sâu nhỏ nhất trong đoạn Euler giữa lần xuất hiện đầu tiên của u và v.
+1. Traverse the tree with DFS.
+2. Record a node on entry and record the parent again upon returning from a subtree.
+3. The Euler array has length 2n-1.
+4. Record the first occurrence position of each node and its corresponding depth.
+5. LCA(u,v) is the node with the minimum depth in the Euler segment between the first occurrences of u and v.
 
-Khi truy vấn, chuẩn hóa hai vị trí xuất hiện đầu tiên thành a <= b. Sparse table lưu vị trí có độ sâu nhỏ nhất trong đoạn Euler [a,b]; nút ở vị trí đó mới là kết quả LCA. Chỉ lưu giá trị độ sâu nhỏ nhất là chưa đủ để trả về node ID.
+When querying, normalize the two first-occurrence positions to a <= b. The sparse table stores the position with the smallest depth in Euler segment [a,b]; the node at that position is the LCA result. Storing only the minimum depth value is not enough to return the node ID.
 
-Nếu xây sparse table trên mảng độ sâu Euler:
+If building a sparse table over the Euler depth array:
 
-- Độ dài Euler: O(n).
-- Tiền xử lý sparse table: O(n log n).
-- Truy vấn min độ sâu: O(1).
-- Suy ra LCA và RMQ: O(1).
+- Euler length: O(n).
+- Sparse table preprocessing: O(n log n).
+- Minimum-depth query: O(1).
+- Resulting LCA and RMQ: O(1).
 
-Như vậy, Cartesian tree có thể kết hợp với Euler tour và sparse table để trả lời RMQ tĩnh trong O(1) sau O(n log n) tiền xử lý. Các thuật toán LCA chuyên biệt còn có thể đạt tiền xử lý tuyến tính với truy vấn hằng số, nhưng cần kỹ thuật nâng cao hơn.
+Thus, a Cartesian tree can be combined with an Euler tour and sparse table to answer static RMQ in O(1) after O(n log n) preprocessing. Specialized LCA algorithms can even achieve linear preprocessing with constant-time queries, though they require more advanced techniques.
 
-### 10.1. Tại sao Euler tour lại tạo ra một RMQ khác?
+### 10.1. Why does Euler tour create another RMQ?
 
-Ta chuyển LCA thành truy vấn cực tiểu trên **độ sâu** của dãy Euler. Dãy này có độ dài tuyến tính theo số nút và mỗi bước giữa hai lần xuất hiện đầu tiên có tính chất đặc biệt: nút nông nhất trong đoạn chính là tổ tiên chung thấp nhất.
+We reduce LCA to a minimum query over the **depths** of the Euler sequence. This sequence has length linear in the number of nodes, and any interval between two first occurrences has a special property: the shallowest node in the interval is the lowest common ancestor.
 
-Sparse table giải bài toán cực tiểu một chiều trên dãy độ sâu. Đây là một phép giảm bài toán, không phải giả định rằng mọi truy vấn LCA tự giải quyết được mà không cần cấu trúc phụ.
+A sparse table solves the 1D minimum problem on the depth sequence. This is a problem reduction, not an assumption that every LCA query solves itself without an auxiliary structure.
 
-## 11. So sánh các cách giải RMQ tĩnh
+## 11. Comparing static RMQ solutions
 
-Với mảng tĩnh có n phần tử:
+For a static array of n elements:
 
-| Cấu trúc | Tiền xử lý | Mỗi truy vấn min | Cập nhật điểm |
+| Structure | Preprocessing | Each min query | Point update |
 | --- | ---: | ---: | ---: |
-| Quét trực tiếp | O(1) | O(r-l+1), tối đa O(n) | Không cần xây lại |
-| Sparse table | O(n log n) | O(1) | Không phù hợp; thường phải xây lại |
-| Cartesian + binary lifting | O(n log n) | O(log n) | Phải xây lại |
-| Cartesian + Euler + sparse table | O(n log n) | O(1) | Phải xây lại |
+| Direct scan | O(1) | O(r-l+1), up to O(n) | No rebuild needed |
+| Sparse table | O(n log n) | O(1) | Unsuitable; usually requires rebuild |
+| Cartesian + binary lifting | O(n log n) | O(log n) | Must rebuild |
+| Cartesian + Euler + sparse table | O(n log n) | O(1) | Must rebuild |
 | Segment tree | O(n) | O(log n) | O(log n) |
 
-### 11.1. Khi nào sparse table đơn giản hơn?
+### 11.1. When is a sparse table simpler?
 
-Nếu chỉ cần min/max trên mảng tĩnh, sparse table thường là lựa chọn trực tiếp:
+If only min/max on a static array is needed, a sparse table is usually the most direct choice:
 
-- Xây các mức đoạn có độ dài lũy thừa hai.
-- Truy vấn đoạn bằng hai khối chồng lấn có độ dài 2^k.
-- Với phép min/max có tính idempotent, phần giao bị lấy hai lần không làm đổi kết quả.
+- Build levels of segments of power-of-two lengths.
+- Query a range using two overlapping blocks of length 2^k.
+- Because min/max is idempotent, counting the overlap twice does not change the result.
 
-Cartesian tree hữu ích khi ta muốn khai thác quan hệ giữa RMQ và LCA, cần một biểu diễn cây của cấu trúc cực trị, hoặc bài toán đã có sẵn cây Cartesian/LCA.
+A Cartesian tree is useful when you want to exploit the relationship between RMQ and LCA, need a tree representation of extremum structure, or the problem already involves a Cartesian/LCA tree.
 
-### 11.2. Khi nào segment tree phù hợp hơn?
+### 11.2. When is a segment tree more suitable?
 
-Nếu mảng có cập nhật điểm xen kẽ truy vấn, segment tree thường phù hợp hơn:
+If the array has point updates interleaved with queries, a segment tree is usually better suited:
 
-- Xây cây: O(n).
-- Cập nhật điểm: O(log n).
-- Truy vấn min: O(log n).
+- Tree build: O(n).
+- Point update: O(log n).
+- Min query: O(log n).
 
-Cây Cartesian của toàn mảng có thể thay đổi hình dạng lớn sau một cập nhật giá trị. Không nên giả định có thể sửa một vài metadata để giữ cấu trúc cũ.
+The Cartesian tree of the entire array can change shape drastically after a single value update. Do not assume you can tweak a few metadata fields to keep the old structure.
 
-## 12. Cây Cartesian cho truy vấn cực đại
+## 12. Cartesian trees for maximum queries
 
-Để tìm phần tử lớn nhất trên đoạn, ta xây **max-Cartesian tree**:
+To find the largest element on a range, we build a **max-Cartesian tree**:
 
-- Inorder vẫn là 0,1,...,n-1.
-- Giá trị cha không nhỏ hơn giá trị con.
+- Inorder remains 0,1,...,n-1.
+- Parent value is no smaller than child values.
 
-Nếu cần chọn vị trí lớn nhất bên trái khi hòa, dùng priority:
+If needing the leftmost maximum position on ties, use priority:
 
 \[
 priority_{max}(i)=(-A[i],i)
 \]
 
-với giá trị số có thể đổi dấu.
+for negatable numeric values.
 
-Khi đó LCA(l,r) là vị trí của phần tử lớn nhất bên trái nhất trong đoạn. Nếu giá trị không hỗ trợ đổi dấu, có thể định nghĩa comparator đảo chiều thay vì dùng số âm.
+Then LCA(l,r) is the position of the leftmost maximum element in the range. If values do not support negation, define a reversed comparator instead of using negative numbers.
 
-Một cấu trúc có thể lưu cả min-Cartesian và max-Cartesian nếu workload cần cả hai loại truy vấn, nhưng mỗi cây cần O(n) nút và chỉ mục LCA riêng.
+A structure can store both min-Cartesian and max-Cartesian trees if the workload needs both query types, though each tree requires its own O(n) nodes and LCA index.
 
-## 13. Cây Cartesian và các đoạn cực trị
+## 13. Cartesian trees and extremum subarrays
 
-Cartesian tree thể hiện quan hệ cực trị phân cấp:
+A Cartesian tree expresses hierarchical extremum relationships:
 
-- Gốc là phần tử nhỏ nhất toàn mảng.
-- Cây con trái biểu diễn đoạn bên trái gốc.
-- Cây con phải biểu diễn đoạn bên phải.
-- Đệ quy, mỗi cây con có gốc là cực tiểu của đoạn con tương ứng.
+- Root is the global minimum of the array.
+- Left subtree represents the segment to the left of the root.
+- Right subtree represents the segment to the right.
+- Recursively, each subtree is rooted at the minimum of its corresponding subsegment.
 
-Điều này tạo ra một phân rã tự nhiên của mảng theo các vị trí cực tiểu.
+This produces a natural decomposition of the array by minimum positions.
 
-### 13.1. Ứng dụng vào Largest Rectangle in Histogram
+### 13.1. Application to Largest Rectangle in Histogram
 
-Cho histogram có chiều cao h[i]. Diện tích hình chữ nhật lớn nhất có thể được tìm qua phân rã theo thanh thấp nhất:
+Given a histogram of heights h[i], the largest rectangular area can be found by decomposing at the shortest bar:
 
 \[
 best(l,r)=\max\left(
@@ -589,160 +589,160 @@ h[k]\cdot(r-l+1)
 \right),
 \]
 
-trong đó k là vị trí có chiều cao nhỏ nhất trong đoạn [l,r].
+where k is the position with the smallest height in [l,r].
 
-Cây Cartesian theo min cho biết trực tiếp vị trí k ở mỗi đoạn con tự nhiên. Duyệt cây theo hậu tự có thể tính diện tích tốt nhất của từng cây con.
+A min-Cartesian tree directly reveals position k in each natural subsegment. A postorder traversal can compute the best area for every subtree.
 
-Trong thực tế, bài toán histogram cũng có lời giải O(n) bằng monotonic stack. Cây Cartesian giải thích cấu trúc phân rã và mối liên hệ với RMQ, nhưng không phải lúc nào cũng là implementation ngắn nhất.
+In practice, the histogram problem also has an O(n) monotonic-stack solution. The Cartesian tree explains the decomposition structure and connection to RMQ, though it is not always the shortest implementation.
 
-### 13.2. Phân rã đệ quy có thể sâu
+### 13.2. Recursive decomposition can be deep
 
-Nếu mảng đã tăng hoặc giảm đơn điệu, Cartesian tree có thể gần như một danh sách liên kết. Duyệt đệ quy trên cây có thể sâu O(n). Khi n lớn, hãy dùng stack tường minh hoặc thuật toán lặp để tránh tràn call stack.
+If an array is monotonically increasing or decreasing, the Cartesian tree can resemble a linked list. Recursive tree traversal can reach depth O(n). When n is large, use an explicit stack or iterative algorithm to prevent call stack overflow.
 
-## 14. Các bất biến cần kiểm tra
+## 14. Invariants to verify
 
-Một min-Cartesian tree hợp lệ phải thỏa:
+A valid min-Cartesian tree must satisfy:
 
-1. Mỗi chỉ số từ 0 tới n-1 xuất hiện đúng một lần.
-2. Mỗi nút có tối đa một con trái và một con phải.
-3. left[i] có chỉ số nhỏ hơn i.
-4. right[i] có chỉ số lớn hơn i.
-5. Cha của gốc là -1.
-6. Mọi nút không phải gốc có đúng một cha.
-7. Priority của cha không lớn hơn priority của con.
-8. Inorder của cây bằng dãy chỉ số ban đầu.
+1. Every index from 0 to n-1 appears exactly once.
+2. Every node has at most one left child and one right child.
+3. left[i] has index smaller than i.
+4. right[i] has index larger than i.
+5. The root's parent is -1.
+6. Every non-root node has exactly one parent.
+7. Parent's priority is no larger than child's priority.
+8. Tree inorder equals the initial index sequence.
 
-Nếu dùng parent, left và right arrays, cần bảo đảm chúng nhất quán. Một lỗi gán right[parent] nhưng quên cập nhật parent[child] có thể khiến LCA trả kết quả sai.
+If using parent, left, and right arrays, keep them consistent. A bug setting right[parent] while forgetting parent[child] can cause LCA to return wrong results.
 
-### 14.1. Kiểm tra inorder
+### 14.1. Checking inorder
 
-Có thể dùng stack để duyệt inorder trong O(n), rồi so sánh kết quả với dãy 0..n-1.
+We can use a stack for O(n) inorder traversal, then compare the result with 0..n-1.
 
-### 14.2. Kiểm tra heap
+### 14.2. Checking heap order
 
-Với mỗi cạnh cha–con, so sánh priority tuple:
+For every parent–child edge, compare priority tuples:
 
 \[
 (A[parent],parent)\le(A[child],child).
 \]
 
-Kiểm tra cả hai loại bất biến sẽ phát hiện được lỗi mà chỉ kiểm tra gốc có giá trị nhỏ nhất không thể phát hiện.
+Checking both invariants catches bugs that merely checking that the root has the minimum value cannot detect.
 
-## 15. Độ phức tạp tổng thể
+## 15. Overall complexity
 
-Gọi n là số phần tử mảng.
+Let n be the number of array elements.
 
-### 15.1. Xây cây
+### 15.1. Tree construction
 
-Mỗi nút được push một lần và pop tối đa một lần:
+Each node is pushed once and popped at most once:
 
 \[
 T_{build}=O(n),\qquad S_{build}=O(n).
 \]
 
-### 15.2. Dùng binary lifting
+### 15.2. Using binary lifting
 
-| Thành phần | Thời gian | Bộ nhớ |
+| Component | Time | Memory |
 | --- | ---: | ---: |
 | Cartesian tree | O(n) | O(n) |
-| Depth và parent base | O(n) | O(n) |
-| Bảng tổ tiên | O(n log n) | O(n log n) |
-| Một truy vấn LCA/RMQ | O(log n) | O(1) phụ |
+| Depth and base parent | O(n) | O(n) |
+| Ancestor table | O(n log n) | O(n log n) |
+| One LCA/RMQ query | O(log n) | O(1) auxiliary |
 
-### 15.3. Dùng Euler tour + sparse table
+### 15.3. Using Euler tour + sparse table
 
-| Thành phần | Thời gian | Bộ nhớ |
+| Component | Time | Memory |
 | --- | ---: | ---: |
 | Cartesian tree | O(n) | O(n) |
-| Euler tour và first occurrence | O(n) | O(n) |
-| Sparse table trên depth | O(n log n) | O(n log n) |
-| Một truy vấn RMQ | O(1) | O(1) phụ |
+| Euler tour and first occurrence | O(n) | O(n) |
+| Sparse table on depth | O(n log n) | O(n log n) |
+| One RMQ query | O(1) | O(1) auxiliary |
 
-Không tính dữ liệu mảng gốc, các cấu trúc trên vẫn cần lưu chỉ số và liên kết cây. Nếu mảng thay đổi, phải xây lại Cartesian tree và cấu trúc LCA tương ứng.
+Excluding the original array data, these structures still need to store indices and tree links. If the array changes, the Cartesian tree and corresponding LCA structure must be rebuilt.
 
-## 16. Lỗi thường gặp
+## 16. Common mistakes
 
-### Lỗi 1 — Chỉ giữ heap property mà quên inorder
+### Mistake 1 — Preserving heap property while forgetting inorder
 
-Một heap thông thường không giữ thứ tự chỉ số của dãy. RMQ–LCA chỉ đúng khi cả hai bất biến Cartesian đều đúng.
+An ordinary heap does not preserve the sequence's index order. RMQ–LCA holds only when both Cartesian invariants hold.
 
-### Lỗi 2 — Nhầm min-heap với max-heap
+### Mistake 2 — Confusing min-heap with max-heap
 
-Min-Cartesian tree đặt phần tử nhỏ nhất ở trên. Muốn truy vấn cực đại, phải đảo quy tắc ưu tiên và comparator.
+A min-Cartesian tree puts the smallest element on top. For maximum queries, invert the priority rule and comparator.
 
-### Lỗi 3 — Không định nghĩa tie-breaking
+### Mistake 3 — Not defining tie-breaking
 
-Khi giá trị trùng, nhiều cây có thể hợp lệ. Hãy chọn leftmost hoặc rightmost một cách rõ ràng và giữ nhất quán.
+When values tie, multiple trees can be valid. Pick leftmost or rightmost explicitly and stay consistent.
 
-### Lỗi 4 — Pop khi priority bằng nhau dù muốn leftmost
+### Mistake 4 — Popping on equal priority when wanting leftmost
 
-Với quy tắc (value,index), phần tử mới có chỉ số lớn hơn. Nó không được pop phần tử cũ có cùng value; nếu pop khi chỉ so sánh value theo điều kiện >=, quy tắc hòa sẽ đổi.
+With the (value,index) rule, the new element has a larger index. It must not pop an older element with the same value; popping when comparing only values with >= alters the tie-breaking rule.
 
-### Lỗi 5 — Nhầm root với phần tử cuối stack
+### Mistake 5 — Confusing root with the last stack element
 
-Sau khi xử lý toàn bộ mảng, đáy stack là gốc của cây Cartesian. Đỉnh stack là nút ngoài cùng bên phải của đường biên phải.
+After processing the whole array, the bottom of the stack is the Cartesian tree root. The top of the stack is the rightmost node of the right spine.
 
-### Lỗi 6 — Cho rằng vòng while lồng nhau làm thuật toán O(n²)
+### Mistake 6 — Thinking the nested while loop makes the algorithm O(n²)
 
-Mỗi nút chỉ push một lần và pop tối đa một lần. Tổng số thao tác stack là O(n).
+Each node is pushed once and popped at most once. Total stack operations are O(n).
 
-### Lỗi 7 — Dùng LCA trên chỉ số không phải nút
+### Mistake 7 — Running LCA on non-node indices
 
-Trong Cartesian tree, nút đại diện cho chỉ số mảng. Phải xây ánh xạ đúng chỉ số sang node ID nếu implementation dùng ID riêng.
+In a Cartesian tree, nodes represent array indices. Map indices to node IDs properly if your implementation uses separate IDs.
 
-### Lỗi 8 — Dùng cấu trúc tĩnh cho dữ liệu động
+### Mistake 8 — Using a static structure for dynamic data
 
-Cartesian tree và LCA tiền xử lý mô tả mảng tại thời điểm xây. Cập nhật giá trị có thể làm thay đổi cây; dùng segment tree hoặc cấu trúc động phù hợp nếu cần cập nhật thường xuyên.
+A preprocessed Cartesian tree and LCA describe the array at build time. Value updates can change the tree; use a segment tree or suitable dynamic structure if frequent updates are needed.
 
-### Lỗi 9 — Quên kiểm tra đoạn rỗng hoặc ngoài miền
+### Mistake 9 — Forgetting to check empty or out-of-bounds ranges
 
-RMQ đóng yêu cầu 0 <= l <= r < n. API có thể tự đổi chỗ hai đầu mút, nhưng phải công bố rõ; code trong bài đổi chỗ nếu l > r và từ chối chỉ số ngoài miền.
+Closed RMQ requires 0 <= l <= r < n. An API may swap endpoints, but must document it clearly; code in this lesson swaps if l > r and rejects out-of-range indices.
 
-### Lỗi 10 — Đệ quy trên cây lệch
+### Mistake 10 — Recursing on a skewed tree
 
-Mảng đơn điệu có thể tạo cây sâu O(n). Duyệt lặp với stack tường minh an toàn hơn cho dữ liệu lớn.
+Monotonic arrays can create trees of depth O(n). Iterative traversal with an explicit stack is safer for large data.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-check exercises
 
-**Bài 1 — Hai bất biến.** Phát biểu hai bất biến mà một min-Cartesian tree phải giữ.
+**Exercise 1 — Two invariants.** State the two invariants a min-Cartesian tree must preserve.
 
-**Bài 2 — Gốc.** Với mảng có các giá trị khác nhau, gốc của min-Cartesian tree đại diện cho phần tử nào?
+**Exercise 2 — Root.** For an array with distinct values, which element does the root of a min-Cartesian tree represent?
 
-**Bài 3 — Thứ tự inorder.** Vì sao thứ tự inorder phải là 0,1,...,n-1?
+**Exercise 3 — Inorder order.** Why must inorder traversal be 0,1,...,n-1?
 
-**Bài 4 — Tie-breaking.** Với priority (A[i],i), khi hai giá trị bằng nhau thì vị trí nào được chọn làm cực tiểu?
+**Exercise 4 — Tie-breaking.** With priority (A[i],i), when two values are equal, which position is chosen as the minimum?
 
-**Bài 5 — RMQ và LCA.** RMQ trên đoạn [l,r] tương ứng với cặp nút nào trong Cartesian tree?
+**Exercise 5 — RMQ and LCA.** RMQ on range [l,r] corresponds to which pair of nodes in the Cartesian tree?
 
-**Bài 6 — Monotonic stack.** Vì sao tổng số lần push/pop khi xây cây là O(n)?
+**Exercise 6 — Monotonic stack.** Why is the total number of pushes/pops during tree construction O(n)?
 
-**Bài 7 — Độ sâu.** Mảng tăng dần có thể tạo hình dạng Cartesian tree như thế nào với min-heap?
+**Exercise 7 — Depth.** What shape of Cartesian tree can an ascending array create under min-heap order?
 
-**Bài 8 — Binary lifting.** Bảng up[k][v] lưu thông tin gì?
+**Exercise 8 — Binary lifting.** What information does the table up[k][v] store?
 
-**Bài 9 — Cập nhật.** Vì sao cập nhật một giá trị trong mảng không được xem là thao tác O(log n) đơn giản trên Cartesian tree tĩnh?
+**Exercise 9 — Updates.** Why is updating a value in the array not considered a simple O(log n) operation on a static Cartesian tree?
 
-**Bài 10 — Max query.** Cần đổi bất biến heap ra sao để dùng cây Cartesian cho truy vấn cực đại?
+**Exercise 10 — Max query.** How must the heap invariant change to use a Cartesian tree for maximum queries?
 
-**Bài 11 — Lựa chọn cấu trúc.** Mảng tĩnh có nhiều truy vấn min nên dùng sparse table hay segment tree? Mảng có cập nhật điểm thường xuyên nên cân nhắc cấu trúc nào?
+**Exercise 11 — Structure choice.** Should a static array with many min queries use a sparse table or segment tree? Which structure should be considered for an array with frequent point updates?
 
-**Bài 12 — Histogram.** Cartesian tree giúp nhìn ra phép phân rã nào trong bài toán hình chữ nhật lớn nhất trong histogram?
+**Exercise 12 — Histogram.** Which decomposition does a Cartesian tree reveal in the largest rectangle in histogram problem?
 
-### Gợi ý đáp án chọn lọc
+### Selected answer hints
 
-- **Bài 1:** Inorder giữ thứ tự chỉ số; min-heap giữ priority của cha không lớn hơn con.
-- **Bài 2:** Chỉ số có giá trị nhỏ nhất toàn mảng; nếu có hòa thì theo tie-breaking đã chọn.
-- **Bài 3:** Vì cây phải biểu diễn lại đúng thứ tự phần tử trong dãy ban đầu.
-- **Bài 4:** Vị trí bên trái nhất, vì chỉ số nhỏ hơn làm tuple priority nhỏ hơn.
-- **Bài 5:** Hai nút có ID là l và r; LCA của chúng là chỉ số cực tiểu.
-- **Bài 6:** Mỗi nút được push đúng một lần và pop tối đa một lần.
-- **Bài 7:** Với mảng tăng dần, cây là một nhánh phải bắt đầu ở chỉ số 0; với mảng giảm dần, mỗi nút mới trở thành cha của cây trước đó, tạo một nhánh trái. Cả hai có thể sâu O(n).
-- **Bài 8:** Tổ tiên cách v đúng 2^k cạnh.
-- **Bài 9:** Một cập nhật có thể thay đổi thứ tự priority và làm nhiều liên kết cây thay đổi; cấu trúc tĩnh cần xây lại hoặc dùng thiết kế động khác.
-- **Bài 10:** Dùng max-heap property: giá trị cha không nhỏ hơn giá trị con.
-- **Bài 11:** Mảng tĩnh nhiều truy vấn min: sparse table thường đơn giản; có cập nhật điểm: segment tree.
-- **Bài 12:** Chọn vị trí thanh thấp nhất làm gốc, rồi chia bài toán thành phần bên trái, bên phải và hình chữ nhật trải qua thanh thấp nhất.
+- **Exercise 1:** Inorder preserves index order; min-heap keeps parent priority no larger than child priority.
+- **Exercise 2:** The index with the minimum value across the entire array; on ties, according to the chosen tie-breaking rule.
+- **Exercise 3:** Because the tree must faithfully represent the original order of elements in the sequence.
+- **Exercise 4:** The leftmost position, because a smaller index yields a smaller priority tuple.
+- **Exercise 5:** The two nodes with IDs l and r; their LCA is the minimum index.
+- **Exercise 6:** Each node is pushed exactly once and popped at most once.
+- **Exercise 7:** For an ascending array, the tree is a single right spine starting at index 0; for a descending array, each new node becomes the parent of the previous tree, forming a left spine. Both can have depth O(n).
+- **Exercise 8:** The ancestor at distance exactly 2^k edges from v.
+- **Exercise 9:** An update can change priority ordering and alter many tree links; a static structure needs rebuilding or a different dynamic design.
+- **Exercise 10:** Use the max-heap property: parent value is no smaller than child value.
+- **Exercise 11:** Static array with many min queries: sparse table is usually simpler; with point updates: segment tree.
+- **Exercise 12:** Pick the shortest bar as the root, then split the problem into the left part, right part, and the rectangle spanning across the shortest bar.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-Cây Cartesian biểu diễn một dãy bằng hai bất biến: inorder giữ nguyên thứ tự chỉ số, còn heap đặt phần tử cực trị lên cao. Min-Cartesian tree có thể được xây trong O(n) bằng monotonic stack vì mỗi nút chỉ push một lần và pop tối đa một lần. Với quy tắc phá hòa xác định, LCA của hai nút l và r chính là vị trí phần tử nhỏ nhất trong đoạn [l,r]; do đó RMQ được chuyển thành LCA. Binary lifting cho truy vấn O(log n), còn Euler tour kết hợp sparse table có thể cho O(1) sau O(n log n) tiền xử lý. Max-Cartesian tree xử lý truy vấn cực đại bằng cách đảo bất biến heap. Cấu trúc phù hợp với mảng tĩnh và làm rõ quan hệ RMQ–LCA; nếu cần cập nhật điểm thường xuyên, segment tree thường là lựa chọn thực tế hơn.
+A Cartesian tree represents a sequence with two invariants: inorder preserves index order, while heap places extremum elements higher. A min-Cartesian tree can be built in O(n) using a monotonic stack because each node is pushed once and popped at most once. Under a deterministic tie-breaking rule, the LCA of nodes l and r is precisely the position of the minimum element in [l,r]; thus RMQ reduces to LCA. Binary lifting gives O(log n) queries, while an Euler tour combined with a sparse table achieves O(1) after O(n log n) preprocessing. A max-Cartesian tree handles maximum queries by inverting the heap invariant. The structure suits static arrays and illuminates the RMQ–LCA relationship; if frequent point updates are needed, a segment tree is usually the more practical choice.

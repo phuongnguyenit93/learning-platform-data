@@ -1,25 +1,25 @@
-# Ghi nhận hợp đồng của aspect cho bên sử dụng trong AOP
+# Documenting Aspect Contracts for Consumers in AOP
 
-## 1. Vì sao một aspect cần hợp đồng dành cho người sử dụng?
+## 1. Why Does an Aspect Need a Consumer-Facing Contract?
 
-Trong **Aspect-Oriented Programming (AOP)**, một **aspect** đóng gói logic xuyên suốt như kiểm toán, xác thực quyền, đo thời gian, kiểm tra bất biến, retry, ghi log hoặc dịch ngoại lệ. **Pointcut** xác định những **join point** thuộc phạm vi cơ chế AOP; **advice** thực hiện hành vi tại các điểm được chọn.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** encapsulates cross-cutting logic such as auditing, authorization, timing, invariant checks, retries, logging, or exception translation. **Pointcuts** select **join points** within the AOP mechanism's scope; **advice** executes behavior at the selected points.
 
-Nếu một thư viện chứa method `publish(String,String)`, người gọi thường đọc chữ ký, Javadoc và kiểu ngoại lệ để biết mình có thể mong đợi điều gì. Nhưng khi AOP tham gia, **hành vi mà người gọi quan sát không chỉ do thân phương thức quyết định**:
+When a library exposes `publish(String,String)`, callers typically read its signature, Javadoc, and exception types to learn what to expect. Once AOP participates, however, **the behavior callers observe is no longer determined solely by the method body**:
 
-- Một before advice có thể từ chối input trước khi thân method chạy.
-- Một around advice có thể không gọi tiếp, thay tham số, trả fallback hoặc thực hiện retry.
-- Một after-returning advice có thể kiểm tra, ghi audit hoặc vô tình gây lỗi sau khi method gốc đã thành công.
-- Một after-throwing advice có thể ghi nhận, chuyển đổi hoặc lan truyền lỗi.
-- Nhiều aspect có thể cùng tham gia, tạo thứ tự tác động quan trọng.
-- Một lời gọi đi trực tiếp vào target có thể bỏ qua proxy-based advice.
+- A before advice may reject inputs before the method body runs.
+- An around advice may skip forwarding, modify arguments, return a fallback, or perform retries.
+- An after-returning advice may run checks, write audits, or accidentally throw after the target method succeeded.
+- An after-throwing advice may record, translate, or propagate errors.
+- Multiple aspects may participate together, creating critical ordering effects.
+- A call going directly to the target can bypass proxy-based advice.
 
-Vì vậy, bên sử dụng cần **hợp đồng của hành vi đã kết hợp** (*composed contract*), không chỉ hợp đồng của mã nghiệp vụ ban đầu. “Ghi nhận hợp đồng” nghĩa là mô tả công khai và có thể kiểm chứng: **khi nào aspect có hiệu lực, người dùng phải đáp ứng gì, aspect bảo đảm gì, nó có thể thay đổi điều gì và những giới hạn nào vẫn tồn tại**.
+Therefore, consumers need the **contract of the composed behavior** (*composed contract*), not just the contract of the original business code. "Documenting the contract" means stating publicly and verifiably: **when the aspect applies, what callers must satisfy, what the aspect guarantees, what it may alter, and what limitations remain**.
 
-Bài này hướng dẫn xây tài liệu hợp đồng cho AOP **nói chung, từ cơ bản đến nâng cao**; không giả định một framework, compiler, proxy manager hoặc DSL cụ thể.
+This lesson guides writing aspect contract documentation for **general AOP, from foundational to advanced**; it assumes no specific framework, compiler, proxy manager, or DSL.
 
-## 2. Phân biệt hợp đồng nghiệp vụ, hợp đồng aspect và hợp đồng cuối cùng
+## 2. Distinguishing Business Contracts, Aspect Contracts, and Final Contracts
 
-Có thể xem hệ thống gồm ba lớp:
+A system can be viewed in three layers:
 
 ```text
 Caller
@@ -31,111 +31,111 @@ Public API + configured aspects
 Business operation
 ```
 
-**Hợp đồng nghiệp vụ (target contract)** mô tả việc `publish` cần đầu vào nào, khi nào ghi dữ liệu và trả giá trị gì.
+**Business contract (target contract)** describes what inputs `publish` needs, when it persists data, and what it returns.
 
-**Hợp đồng aspect (aspect contract)** mô tả logic được chèn: chính sách chọn điểm, kiểm tra, ghi log, quyền chuyển lỗi, thứ tự, chi phí và yêu cầu về ngữ cảnh.
+**Aspect contract** describes the injected logic: point-selection policy, checks, logging, error-translation permissions, ordering, overhead, and context requirements.
 
-**Hợp đồng hợp thành (composed/public contract)** mô tả điều caller **thực sự nhìn thấy** sau khi các aspect được áp dụng. Khi các lớp thay input/output hoặc exception, hợp đồng này có thể khác hợp đồng target.
+**Composed/public contract** describes what the caller **actually sees** once aspects are applied. When layers transform inputs, outputs, or exceptions, this contract can differ from the target contract.
 
-Ví dụ:
+Example:
 
 ```text
 Target.publish(id, body):
-    Khi thành công, trả receipt:id.
+    On success, returns receipt:id.
 
 ValidationAspect:
-    Từ chối id rỗng trước khi gọi target.
+    Rejects blank id before calling target.
 
 AuditAspect:
-    Ghi event ở đường thành công hoặc lỗi.
+    Logs events on success or failure paths.
 
 Public publish contract:
-    Nếu id rỗng, ném IllegalArgumentException,
-    không thực hiện target.
-    Nếu hợp lệ, áp dụng audit ở phạm vi đã khai báo.
-    Kết quả thành công là receipt:id.
+    If id is blank, throws IllegalArgumentException,
+    does not invoke target.
+    If valid, applies audit within the declared scope.
+    Success result is receipt:id.
 ```
 
-Đoạn trên là mô tả hợp đồng, không phải cú pháp một ngôn ngữ pointcut cụ thể.
+The snippet above is a contract description, not syntax of any specific pointcut language.
 
-### 2.1. Hợp đồng không phải tên advice
+### 2.1. A Contract Is Not Just an Advice Name
 
-Một dòng như “dùng before advice để validate” **không đủ** cho consumer. Nó chưa trả lời method nào được áp dụng, lỗi gì được ném, phương thức gốc có chạy không và behavior khác nhau ra sao giữa môi trường sử dụng proxy và gọi trực tiếp.
+A line like "uses before advice for validation" is **insufficient** for consumers. It does not answer which methods are covered, which error is thrown, whether the target runs, or how behavior differs between proxied environments and direct calls.
 
-### 2.2. Tài liệu aspect cần có hai đối tượng đọc
+### 2.2. Aspect Documentation Has Two Audiences
 
-- **Người gọi/API consumer:** muốn biết input hợp lệ, output, lỗi, side effect, độ trễ và tính nhất quán.
-- **Người cấu hình/vận hành:** muốn biết phạm vi weaving, precedence, configuration, đường có thể bypass, cách debug và hậu quả khi disable aspect.
+- **Callers / API consumers:** want to know valid inputs, outputs, errors, side effects, latency, and consistency.
+- **Configurers / operators:** want to know weaving scope, precedence, configuration, bypass paths, debugging techniques, and consequences of disabling the aspect.
 
-Hai nhóm thông tin nên liên kết nhưng có thể được trình bày trong các mục riêng để tránh bắt consumer hiểu mọi chi tiết implementation.
+Both sets of information should connect, yet can live in separate sections so consumers are not forced to learn every implementation detail.
 
-## 3. Những mục tối thiểu trong hợp đồng aspect
+## 3. Minimum Elements of an Aspect Contract
 
-Một bản mô tả hữu ích nên trả lời:
+A useful specification should answer:
 
-| Nhóm | Câu hỏi cần ghi nhận |
+| Category | Questions to Document |
 | --- | --- |
-| Danh tính | Aspect tên gì, phiên bản nào, chủ sở hữu bảo trì là ai? |
-| Mục đích | Nó bảo vệ/quan sát/chuyển đổi hành vi nào? |
-| Phạm vi | Những loại join point, class/method, package, metadata nào được chọn? |
-| Ranh giới | Compile/load-time weaving, proxy interception hay hình thức khác? |
-| Tiền điều kiện | Caller phải cung cấp dữ liệu/ngữ cảnh gì trước lời gọi? |
-| Bảo đảm thành công | Khi trả bình thường, kết quả và trạng thái nào được cam kết? |
-| Bảo đảm đường lỗi | Loại lỗi nào có thể xuất hiện, được giữ/chuyển đổi thế nào? |
-| Side effect | Advice có log, gửi audit, cập nhật cache, retry hay gọi mạng không? |
-| Thứ tự | Precedence với các aspect khác; lớp ngoài/trong? |
-| Continuation | Around có thể không `proceed`, gọi nhiều lần hay thay args/result không? |
-| Bất biến | Tính chất hệ thống nào phải được giữ sau những ranh giới cụ thể? |
-| Giới hạn | Lời gọi nào có thể bypass; final/private/static, internal calls, async? |
-| Quan sát | Log/event/metric/tracing được sinh ra; quy tắc dữ liệu nhạy cảm? |
-| Vận hành | Điều kiện bật/tắt, chi phí, fallback khi phụ trợ lỗi, rollout? |
-| Phiên bản | Thay đổi chính sách có ảnh hưởng hợp đồng đã công bố không? |
-| Kiểm chứng | Positive/negative/exception tests nào chứng minh các cam kết? |
+| Identity | What is the aspect's name, version, and maintaining owner? |
+| Purpose | Which behavior does it protect, observe, or transform? |
+| Scope | Which join point kinds, classes/methods, packages, or metadata are selected? |
+| Boundary | Compile/load-time weaving, proxy interception, or another form? |
+| Preconditions | What data or context must callers supply before calling? |
+| Success guarantees | On normal return, what results and states are promised? |
+| Error-path guarantees | Which error types can appear, and how are they preserved/translated? |
+| Side effects | Does advice log, emit audits, update caches, retry, or make network calls? |
+| Ordering | Precedence relative to other aspects; outer vs. inner layer? |
+| Continuation | Can around skip `proceed`, invoke multiple times, or alter args/results? |
+| Invariants | Which system properties must hold across specific boundaries? |
+| Limitations | Which calls can bypass (`final`/`private`/`static`, internal calls, async)? |
+| Observability | Logs/events/metrics/traces emitted; sensitive data rules? |
+| Operations | Enable/disable behavior, overhead, fallbacks when dependencies fail, rollout? |
+| Versioning | Do policy changes affect published contracts? |
+| Verification | Which positive/negative/exception tests prove the commitments? |
 
-Không cần đưa mọi chi tiết bytecode vào tài liệu dành cho consumer. Nhưng những giới hạn có thể **thay đổi điều consumer quan sát** phải được ghi nhận rõ.
+Consumer-facing documentation does not need every bytecode detail. However, limitations that can **change what consumers observe** must be documented explicitly.
 
-## 4. Ghi phạm vi áp dụng bằng ngôn ngữ có thể kiểm chứng
+## 4. Documenting Applicability Scope in Verifiable Language
 
-Một câu như “aspect tự động áp dụng cho các service” thường quá mơ hồ. Cần định nghĩa:
+A sentence like "the aspect automatically applies to services" is too vague. Define:
 
-- **Join-point kind:** method call, method execution, constructor, field access, hoặc loại được engine hỗ trợ.
-- **Selection:** chữ ký, kiểu khai báo, modifier, annotation, pattern hoặc metadata.
-- **Inclusion:** vùng class/module hoặc tập operation cụ thể.
-- **Exclusion:** các class, method hoặc trường hợp không áp dụng.
-- **Runtime guards:** tham số, target type, control flow, identity/ngữ cảnh.
-- **Coverage boundary:** mã nào đã được weave, instance nào phải đi qua proxy.
+- **Join-point kind:** method call, method execution, constructor, field access, or engine-supported types.
+- **Selection:** signature, declared type, modifiers, annotations, patterns, or metadata.
+- **Inclusion:** specific classes/modules or operation sets.
+- **Exclusion:** classes, methods, or cases excluded from application.
+- **Runtime guards:** parameters, target types, control flow, identity/context.
+- **Coverage boundary:** which code was woven, or which instances must pass through a proxy.
 
-Ví dụ mô tả **trung lập công cụ**:
+**Tool-neutral** specification example:
 
 ```text
 Aspect: DocumentAudit
 Scope:
-  - method execution của Publication.publish(String,String)
-  - chỉ khi invocation được thực thi qua điểm can thiệp đã đăng ký
-  - không áp dụng cho Publication.publishedCount()
+  - method execution of Publication.publish(String,String)
+  - only when invocation executes through the registered interception point
+  - excluded: Publication.publishedCount()
 Runtime condition:
-  - áp dụng cho mọi publish invocation đi qua boundary
+  - applies to every publish invocation crossing the boundary
 Non-coverage:
-  - caller gọi trực tiếp raw target sẽ không đi qua proxy audit
+  - callers invoking the raw target directly bypass audit proxying
 ```
 
-Một số cơ chế weaving trực tiếp vào method body có thể bao phủ các object được tạo bằng `new`, trong khi proxy delegation chỉ nhìn thấy lời gọi qua proxy. **Không được biến giới hạn của một implementation thành quy tắc chung cho tất cả AOP.**
+Mechanisms weaving directly into method bodies may cover objects created with `new`, whereas proxy delegation sees only calls through the proxy. **Never turn one implementation's limitation into a universal rule for all AOP.**
 
-### 4.1. “Các method được chọn” khác “các invocation thực sự đi qua”
+### 4.1. "Selected Methods" Differs from "Invocations Actually Intercepted"
 
-Một class có chữ ký khớp pointcut không tự chứng minh advice chạy. Có thể lớp không nằm trong weaving scope, instance được tạo bên ngoài cơ chế proxy, điều kiện runtime sai hoặc một advice ưu tiên cao hơn chặn `proceed`.
+A class whose signature matches a pointcut does not prove the advice runs. The class might be outside weaving scope, the instance constructed outside the proxy mechanism, a runtime condition false, or a higher-precedence advice might block `proceed`.
 
-Hợp đồng cần nêu cả **quy tắc matching** và **đường thực thi được bảo đảm**.
+Contracts must state both **matching rules** and **guaranteed execution paths**.
 
-### 4.2. Lời gọi nội bộ và self-invocation
+### 4.2. Internal Calls and Self-Invocation
 
-Trong mẫu **interface proxy ủy quyền vào target riêng**, `target.outer()` gọi `this.inner()` thường không đi qua proxy, dù `inner()` tự nó là method hợp lệ theo pointcut. Subclass proxy hoặc bytecode weaving có thể có hành vi khác.
+In an **interface proxy delegating to a separate target**, `target.outer()` calling `this.inner()` typically skips the proxy, even if `inner()` itself matches the pointcut. Subclass proxies or bytecode weaving may behave differently.
 
-Khi tài liệu nói “áp dụng cho mọi invocation”, phải kiểm chứng được self-invocation và các đường khác; nếu không, hãy giới hạn lời cam kết.
+When documentation claims "applies to every invocation", verify self-invocation and alternative paths; otherwise, narrow the promise.
 
-## 5. Ghi điều kiện trước của aspect
+## 5. Documenting Aspect Preconditions
 
-**Precondition** xác định điều bên gọi phải thỏa để nhận được bảo đảm thành công. Ví dụ:
+A **precondition** defines what the caller must satisfy to receive the success guarantee. Example:
 
 ```text
 publish(id, content)
@@ -146,31 +146,31 @@ Precondition:
   content.isBlank() == false
 ```
 
-Nếu aspect được thiết kế để kiểm tra precondition, tài liệu phải nói rõ:
+If an aspect checks preconditions, documentation must clarify:
 
-1. Việc kiểm tra nằm **trước hay sau** chuẩn hóa dữ liệu.
-2. Loại lỗi/violation khi điều kiện sai.
-3. Target có bị gọi hay không khi bị từ chối.
-4. Có ghi audit cho request bị từ chối không.
-5. Có thông tin nhạy cảm bị đưa vào thông báo lỗi/log không.
-6. Caller có được phép sửa input và thử lại không.
-7. Điều kiện có áp dụng nhất quán trên mọi entry point không.
+1. Does checking happen **before or after** data normalization?
+2. What error/violation type is thrown when violated?
+3. Is the target invoked when rejected?
+4. Are rejected requests audited?
+5. Can sensitive information leak into error messages or logs?
+6. May the caller fix inputs and retry?
+7. Are conditions enforced consistently across every entry point?
 
-### 5.1. Không tự siết chặt public contract
+### 5.1. Do Not Quietly Tighten the Public Contract
 
-Giả sử public API trước đây cho phép id chứa khoảng trắng rồi tự trim, nay aspect mới từ chối mọi chuỗi có khoảng trắng. Consumer hợp lệ trước đây có thể bị hỏng.
+Suppose the public API previously accepted ids with whitespace and trimmed them automatically, and a new aspect rejects any string containing whitespace. Previously valid consumers can break.
 
-Điều kiện trước quá mạnh có thể vi phạm nguyên tắc thay thế (*behavioral substitutability*) và là **thay đổi hợp đồng API**, dù chữ ký method không đổi.
+Overly strong preconditions can violate behavioral substitutability (*behavioral substitutability*) and represent an **API contract change**, even when method signatures remain unchanged.
 
-### 5.2. Validation khác authorization
+### 5.2. Validation Differs from Authorization
 
-Input có đúng định dạng **không đồng nghĩa** người gọi có quyền thực hiện operation. Authorization phụ thuộc actor, resource và policy có thể thay đổi theo thời gian.
+Well-formatted input **does not mean** the caller has permission to perform the operation. Authorization depends on actor, resource, and policies that can change over time.
 
-Nếu một aspect kiểm quyền, contract phải nêu boundary tin cậy, điều gì xảy ra khi không thể xác minh quyền, và việc gọi trực tiếp target có vượt qua kiểm tra không. Với invariant bảo mật cốt lõi, không được chỉ dựa vào một proxy có đường bypass.
+If an aspect checks authorization, the contract must state the trust boundary, what happens when permissions cannot be verified, and whether calling the raw target bypasses the check. For core security invariants, never rely solely on a proxy with bypass paths.
 
-## 6. Ghi điều kiện sau: kết quả và trạng thái được bảo đảm
+## 6. Documenting Postconditions: Guaranteed Results and State
 
-Một **postcondition** có thể liên hệ kết quả với input và trạng thái trước lời gọi:
+A **postcondition** can relate outputs to inputs and pre-call state:
 
 ```text
 normal_post(id, oldCount, result, newCount):
@@ -178,9 +178,9 @@ normal_post(id, oldCount, result, newCount):
   newCount == oldCount + 1
 ```
 
-Nếu aspect chỉ logging, một contract phù hợp thường là **không sửa** return value hoặc domain state. Nếu aspect làm result transformation, contract phải công bố cách transform.
+If an aspect only logs, an appropriate contract is normally **never modifying** return values or domain state. If an aspect performs result transformation, the contract must publish how it transforms.
 
-### 6.1. Kết quả nội bộ và kết quả bên ngoài có thể khác
+### 6.1. Internal Results and External Results Can Differ
 
 ```text
 Target returns internalOrderId
@@ -188,19 +188,19 @@ Target returns internalOrderId
   -> Caller sees maskedId
 ```
 
-Postcondition target liên quan `internalOrderId`; postcondition public liên quan `maskedId`. Tài liệu của aspect cần ghi chính sách che dữ liệu và giới hạn thông tin, không đơn giản nói “kết quả trả về giống target”.
+The target postcondition references `internalOrderId`; the public postcondition references `maskedId`. Aspect documentation must state data-masking policies and visibility limits rather than simply stating "returns the same result as target".
 
-### 6.2. Side effect đã thực hiện trước khi trả về
+### 6.2. Side Effects Already Executed Before Returning
 
-Nếu after advice ném exception sau khi target đã ghi dữ liệu, caller có thể nhận lỗi dù trạng thái đã thay đổi. Contract phải chỉ ra **exception có bảo đảm hoàn tác hay không**. Không có rollback tự động chỉ vì advice phát hiện lỗi hậu điều kiện.
+If an after advice throws an exception after the target wrote data, the caller may receive an error even though state already changed. The contract must state **whether exceptions guarantee undoing changes**. There is no automatic rollback simply because advice detected a postcondition failure.
 
-### 6.3. Không thể bảo đảm trạng thái trong mọi môi trường đồng thời
+### 6.3. State Cannot Always Be Guaranteed Across Concurrent Environments
 
-Nếu một postcondition đọc `newCount` sau khi thread khác đã thay đổi cùng đối tượng, kết quả so sánh `oldCount + 1` có thể là false positive. Muốn công bố bảo đảm nhất quán phải mô tả **atomicity, isolation hoặc observation boundary** phù hợp.
+If a postcondition reads `newCount` after another thread mutated the same object, comparing `oldCount + 1` can yield false positives. To publish consistency guarantees, describe the appropriate **atomicity, isolation, or observation boundary**.
 
-## 7. Bất biến: công bố đúng ranh giới chứ không kiểm mọi dòng
+## 7. Invariants: Publish Proper Boundaries Instead of Checking Every Line
 
-Một **invariant** là tính chất phải đúng tại những điểm hợp lệ của vòng đời:
+An **invariant** is a property that must hold at valid lifecycle points:
 
 ```text
 publishedCount >= 0
@@ -208,64 +208,64 @@ activeResources <= configuredLimit
 closed == true  =>  no further successful writes
 ```
 
-Bản mô tả cần nói rõ:
+The specification should clarify:
 
-- Bất biến áp dụng cho từng object, một request hay toàn hệ thống?
-- Nó phải đúng tại public method entry/exit, sau commit hay sau completion?
-- Có trạng thái trung gian được cho phép bên trong implementation không?
-- Nếu kiểm tra phát hiện lỗi, object có bị cô lập hoặc đánh dấu không sử dụng tiếp?
-- Trong concurrency, snapshot có nhất quán/atomic không?
-- Khi exception, invariant nào vẫn phải giữ?
+- Does the invariant apply per object, per request, or system-wide?
+- Must it hold at public method entry/exit, post-commit, or post-completion?
+- Are temporary intermediate states permitted inside implementations?
+- If a check detects a failure, is the object isolated or marked unusable?
+- Under concurrency, are snapshots consistent/atomic?
+- Upon exception, which invariants must still hold?
 
-Một method có thể tạm thay đổi nhiều field rồi khôi phục tính nhất quán trước khi return. Weaving vào mọi private helper để kiểm class invariant có thể tạo lỗi giả nếu bất biến chỉ cam kết ở public boundary.
+A method may temporarily modify multiple fields and restore consistency before returning. Weaving class-invariant checks onto every private helper can generate false failures if the invariant is promised only at public boundaries.
 
-## 8. Ghi hợp đồng khi có ngoại lệ
+## 8. Documenting Contracts Under Exceptions
 
-Hợp đồng đầy đủ **không chỉ nói về đường thành công**. Cần chỉ rõ:
+A complete contract **does not cover only the success path**. Specify:
 
-| Nhóm lỗi | Nguồn có thể có | Cam kết cần công bố |
+| Error Group | Possible Source | Commitment to Publish |
 | --- | --- | --- |
-| Precondition violation | Checker từ chối input | Target có chạy không, lỗi gì được ném? |
-| Authorization failure | Policy trước target | Có side effect bị cấm không, audit thế nào? |
-| Business exception | Target ném | Aspect giữ, dịch hay che lỗi? |
-| Postcondition violation | Checker sau target phát hiện sai | State đã đổi chưa, caller xử lý thế nào? |
-| Audit/metrics failure | Advice phụ trợ ném | Fail-open hay fail-closed? |
-| Cleanup failure | Advice finally/dọn tài nguyên | Có thể che lỗi gốc không? |
-| Async exceptional completion | Task kết thúc lỗi sau method return | Ai quan sát, trên stage nào? |
+| Precondition violation | Checker rejects input | Does target run; what error is thrown? |
+| Authorization failure | Pre-target policy | Are prohibited side effects prevented; how is it audited? |
+| Business exception | Target throws | Does aspect preserve, translate, or mask it? |
+| Postcondition violation | Post-target checker detects mismatch | Did state change; how should caller handle? |
+| Audit/metrics failure | Auxiliary advice throws | Fail-open or fail-closed? |
+| Cleanup failure | `finally`/resource cleanup advice throws | Could it mask the root error? |
+| Async exceptional completion | Task fails after method returns | Who observes it, on which stage? |
 
-### 8.1. Giữ nguyên lỗi hay chuyển đổi?
+### 8.1. Preserve Errors or Translate Them?
 
-Có ba lựa chọn thường thấy:
+Three common choices:
 
-- **Rethrow:** lan truyền nguyên ngoại lệ gốc khi hợp đồng cho phép.
-- **Translate:** tạo một lỗi domain/public mới, giữ lỗi gốc trong `cause` phù hợp.
-- **Fallback:** chuyển lỗi thành một giá trị bình thường đã được contract mô tả.
+- **Rethrow:** propagate the original exception intact when permitted by contract.
+- **Translate:** construct a new domain/public error, keeping the original error in `cause` as appropriate.
+- **Fallback:** convert the error into a normal value described by the contract.
 
-Ví dụ mã Java minh họa (không phải chương trình độc lập):
+Illustrative Java snippet (not a standalone program):
 
 ```java
 throw new IllegalStateException("operation unavailable", original);
 ```
 
-Nếu translation bỏ `cause`, chẩn đoán lỗi sẽ khó hơn. Nếu fallback trả kết quả giả thành công cho thao tác chưa hoàn tất, consumer có thể tin sai vào trạng thái hệ thống.
+If translation drops `cause`, diagnostics become harder. If fallback returns fake success for an incomplete operation, consumers can form false beliefs about system state.
 
-### 8.2. Phân biệt basic và strong exception guarantee
+### 8.2. Distinguish Basic and Strong Exception Guarantees
 
-- **Basic guarantee:** sau lỗi, trạng thái vẫn hợp lệ theo bất biến liên quan nhưng có thể đã đổi.
-- **Strong guarantee:** nếu thao tác thất bại, trạng thái thuộc phạm vi cam kết được giữ như trước.
-- **No-throw guarantee:** thao tác/phase cụ thể được thiết kế không cho exception thoát theo hợp đồng.
+- **Basic guarantee:** after an error, state remains valid per relevant invariants, though it may have changed.
+- **Strong guarantee:** if an operation fails, state within the committed scope remains as before.
+- **No-throw guarantee:** a specific operation/phase is designed never to let exceptions escape per contract.
 
-Những bảo đảm này **không tự xuất hiện nhờ AOP**. Thư viện, transaction manager hoặc operation phải thực sự hiện thực hành vi đã hứa.
+These guarantees **do not appear automatically from AOP**. The library, transaction manager, or operation itself must genuinely implement the promised behavior.
 
-### 8.3. Caller được phép retry khi nào?
+### 8.3. When May Callers Retry?
 
-Nếu exception đến từ `AuditAdvice.afterReturning` sau khi target đã hoàn thành ghi, retry toàn bộ operation có thể tạo bản ghi trùng. Hợp đồng cần phân loại lỗi **có thể retry** so với **vi phạm hợp đồng/bug** hoặc “trạng thái chưa xác định”.
+If an exception comes from `AuditAdvice.afterReturning` after the target already persisted data, retrying the entire operation can create duplicate records. Contracts should distinguish **retryable errors** from **contract violations/bugs** or "indeterminate states".
 
-Một API ghi dữ liệu nên mô tả idempotency key, cách kiểm tra kết quả đã hoàn tất hoặc cơ chế tránh lặp nếu retry là kịch bản hợp lệ.
+Write APIs should document idempotency keys, ways to check completed outcomes, or deduplication mechanisms if retries are a supported scenario.
 
-## 9. Ghi thứ tự khi có nhiều aspect
+## 9. Documenting Ordering When Multiple Aspects Apply
 
-Nếu hai aspect cùng áp dụng ở một join point, kết quả có thể phụ thuộc thứ tự:
+When two aspects apply at the same join point, outcomes can depend on ordering:
 
 ```text
 Validation(
@@ -277,38 +277,38 @@ Validation(
 )
 ```
 
-Với nesting trên:
+With the nesting above:
 
-- Validation có cơ hội từ chối trước khi Authorization chạy.
-- Authorization có thể từ chối trước khi transaction bắt đầu.
-- Transaction có thể tạo một boundary khi Business thực thi.
-- Hành vi thoát sẽ diễn ra từ trong ra ngoài theo đường kết quả và phạm vi các finally tương ứng.
+- Validation gets to reject before Authorization runs.
+- Authorization can reject before the transaction starts.
+- Transaction establishes a boundary around Business execution.
+- Exit handling unwinds inside-out along the outcome path and corresponding `finally` scopes.
 
-Nhưng **không có một thứ tự cụ thể áp dụng cho mọi công cụ AOP**. Mỗi engine có quy tắc precedence và behavior riêng. Hợp đồng consumer nên công bố những thứ tự **ảnh hưởng correctness**; tài liệu kỹ thuật nên chỉ ra cấu hình thực thi và test xác nhận chúng.
+However, **no single ordering applies across all AOP tools**. Every engine has its own precedence rules and behavior. Consumer contracts should publish orderings that **affect correctness**; technical docs should show the execution configuration and tests confirming them.
 
-### 9.1. Precedence là quyền bao phần tiếp tục
+### 9.1. Precedence Means Authority Over Continuation
 
-Một around advice ngoài có thể không gọi `proceed`, khiến advice trong và business không chạy. Vì thế “các aspect A, B, C được cấu hình” chưa đủ để bảo đảm tất cả thực thi ở mọi invocation.
+An outer around advice can skip `proceed`, preventing inner advice and business logic from running. Thus "aspects A, B, C are configured" does not guarantee all of them execute on every invocation.
 
-### 9.2. Lỗi của advice trong thành lỗi của advice ngoài
+### 9.2. Inner Advice Errors Become Outer Advice Errors
 
-Một target có thể return thành công, rồi after advice trong ném exception. Advice ngoài trên nhánh lỗi có thể nhìn lỗi từ **advice trong** chứ không phải lỗi target.
+A target may return normally, and then an inner after advice throws an exception. An outer advice on the error path sees an error from the **inner advice**, not from the target.
 
-Hợp đồng public cần mô tả đúng đường lỗi mà caller thấy và tránh gắn mọi thrown exception thành “business failed”.
+Public contracts must accurately describe error paths seen by callers and avoid labeling every thrown exception "business failed".
 
-## 10. Ghi rõ quyền của around advice
+## 10. Explicitly Document Around Advice Authority
 
-Trong một số mô hình AOP, around advice có thể:
+In some AOP models, around advice can:
 
-- **Không gọi continuation** và từ chối yêu cầu.
-- **Gọi một lần** để tiếp tục bình thường.
-- **Gọi nhiều lần** để retry, nếu DSL/engine cho phép.
-- Thay tham số truyền xuống.
-- Thay kết quả trả lên.
-- Bắt, dịch, nuốt hoặc tạo ngoại lệ.
-- Gọi các công việc phụ trước/sau/trong continuation.
+- **Skip calling continuation** and reject the request.
+- **Call once** to proceed normally.
+- **Call multiple times** to retry, if the DSL/engine allows.
+- Modify arguments passed downward.
+- Modify results returned upward.
+- Catch, translate, swallow, or throw exceptions.
+- Perform auxiliary work before/after/during continuation.
 
-Các quyền này phải được mô tả theo **hành vi mà consumer cần dựa vào**, ví dụ:
+These capabilities must be documented in terms of **behavior consumers rely on**, for example:
 
 ```text
 Aspect: CachedLookup
@@ -321,40 +321,40 @@ Errors:
   cache failure is treated as miss, unless configured fail-closed
 ```
 
-Đây là hợp đồng minh họa, không phải lời hứa mặc định của một cơ chế caching AOP nào.
+This is an illustrative contract, not a default promise of any AOP caching mechanism.
 
-Nếu không biết aspect có quyền gọi lại operation hay không, consumer không thể lập luận về số lần side effect.
+Without knowing whether an aspect may re-invoke an operation, consumers cannot reason about side-effect counts.
 
-## 11. Ghi side effect của aspect
+## 11. Documenting Aspect Side Effects
 
-Một aspect có thể trông như “phụ trợ” nhưng vẫn có side effect đáng kể:
+An aspect may look "auxiliary" yet still produce significant side effects:
 
-- Gửi event audit.
-- Ghi log có dữ liệu nhạy cảm.
-- Gọi network hoặc storage.
-- Tăng counter.
-- Ghi cache hoặc invalidate cache.
-- Thiết lập/giải phóng transaction context.
-- Thay security principal.
-- Đặt hoặc xóa thread/request context.
-- Thực thi retry hoặc compensation.
-- Giữ lock và thay đổi thời gian scheduling.
+- Emitting audit events.
+- Writing logs containing sensitive data.
+- Making network or storage calls.
+- Incrementing counters.
+- Writing or invalidating caches.
+- Establishing/releasing transaction contexts.
+- Switching security principals.
+- Setting or clearing thread/request contexts.
+- Performing retries or compensation.
+- Acquiring locks and altering scheduling timing.
 
-Mỗi side effect cần ghi:
+For each side effect, document:
 
-1. Xảy ra ở phase nào?
-2. Là synchronous hay asynchronous?
-3. Có bảo đảm **at-most-once**, **at-least-once** hay exactly-once trong phạm vi nào không?
-4. Nếu thất bại, caller có nhận lỗi không?
-5. Có bị lặp khi retry/reentrancy không?
-6. Thông tin nào được lưu, trong bao lâu và ai có quyền truy cập?
-7. Có thể làm thay đổi kết quả/ngoại lệ mà caller quan sát không?
+1. In which phase does it happen?
+2. Is it synchronous or asynchronous?
+3. Are **at-most-once**, **at-least-once**, or exactly-once guarantees provided within any scope?
+4. If it fails, does the caller receive an error?
+5. Can it repeat under retries or reentrancy?
+6. What data is retained, for how long, and who has access?
+7. Can it alter results or exceptions observed by the caller?
 
-**Không nên hứa exactly-once** khi không có bằng chứng thiết kế tương ứng. Ví dụ một log line chỉ cho biết handler được gọi, không chứng minh một event đã được ghi bền vững đúng một lần ở hệ thống từ xa.
+**Do not promise exactly-once** without matching design proof. For instance, a log line proves only that the handler ran, not that an event was durably stored once on a remote system.
 
-## 12. Mô tả khả năng observability mà không hứa quá mức
+## 12. Describing Observability Without Overpromising
 
-Một contract observability có thể nói:
+An observability contract might state:
 
 ```text
 At proxy entry:
@@ -370,77 +370,77 @@ On audit sink failure:
   preserve the primary operation outcome when policy is best-effort
 ```
 
-Nhưng cần xác định:
+Yet clarify:
 
-- “emit” nghĩa là đưa vào bộ đệm hay lưu bền vững?
-- Log có thể bị sampling không?
-- Log của việc bị từ chối ở before advice được ghi ở đâu?
-- Nếu consumer gọi raw target, event có xuất hiện không?
-- Một async operation được log “success” khi method return hay khi Future complete?
-- Nếu nhiều advice lồng nhau, có một event hay nhiều event cho mỗi attempt?
+- Does "emit" mean enqueued in a buffer or durably persisted?
+- Can logs be sampled?
+- Where are rejections from before advice logged?
+- If a consumer calls the raw target, do events appear?
+- Is an async operation logged as "success" on method return or upon Future completion?
+- With nested advices, is there one event or multiple events per attempt?
 
-### 12.1. Correlation và invocation identity
+### 12.1. Correlation and Invocation Identity
 
-Một method có thể chạy hàng nghìn lần. Chỉ ghi method name không đủ ghép event. Có thể dùng **trace ID**, **invocation/span ID** và **build/config ID** khi phù hợp.
+A method may run thousands of times. Logging just the method name cannot correlate events. Use **trace IDs**, **invocation/span IDs**, and **build/config IDs** when appropriate.
 
-Không nên gán trace ID bằng một shared mutable field cho mọi thread. Đối với callback/async, context cần theo tác vụ và phải được dọn đúng vòng đời.
+Never store trace IDs in a shared mutable field across threads. For callbacks/async work, tie context to the task and clean it up per lifecycle.
 
-### 12.2. Bảo vệ dữ liệu nhạy cảm
+### 12.2. Protecting Sensitive Data
 
-Không mặc định serialize toàn bộ args/result để “ghi nhận hợp đồng”. Aspect thường nhìn dữ liệu ở ranh giới nhạy cảm trước khi che hoặc mã hóa.
+Do not serialize all `args`/results by default to "record the contract". Aspects frequently sit at sensitive boundaries prior to masking or encryption.
 
-Nên công bố danh sách field được phép log, quy tắc mask/redact, retention và giới hạn quyền truy cập. Log có thể chứa thông tin nhận dạng/ủy quyền, nên dữ liệu chẩn đoán cũng cần hợp đồng bảo mật.
+Publish an allowlist of loggable fields, masking/redaction rules, retention, and access restrictions. Logs can contain identifiers or credentials, so diagnostic data also needs a security contract.
 
-## 13. Hiệu năng và tài nguyên là một phần của hợp đồng vận hành
+## 13. Performance and Resources Are Part of the Operational Contract
 
-Một aspect có thể thêm:
+An aspect can add:
 
-- Một dispatcher/proxy hop.
-- Reflection hoặc logic binding ngữ cảnh.
-- Kiểm tra điều kiện động.
-- Cấp phát object/exception/trace context.
-- Network round trip để kiểm quyền/audit.
-- Lock hoặc thao tác transaction.
-- Retry làm tăng số lần gọi target.
-- Async callback hoặc queue.
+- A dispatcher/proxy hop.
+- Reflection or context-binding logic.
+- Dynamic condition evaluation.
+- Allocations for objects, exceptions, or trace contexts.
+- Network round trips for authorization or auditing.
+- Locks or transaction overhead.
+- Retries increasing target invocation counts.
+- Async callbacks or queues.
 
-Không phải mọi overhead đều đo được bằng “bao nhiêu nano giây mỗi proxy call”. Contract vận hành có thể công bố:
+Not all overhead reduces to "nanoseconds per proxy call". Operational contracts can publish:
 
-- Giới hạn timeout và điều gì xảy ra khi timeout.
-- Chính sách backpressure/rate limit.
-- Cách xử lý khi sink audit không khả dụng.
-- Số attempt tối đa khi retry.
-- Có khả năng block thread hay không.
-- Loại metric chính và phân biệt request với attempt.
-- SLO mong muốn nếu có số đo thực tế và một hệ thống cam kết cụ thể.
+- Timeout limits and behavior upon timeout.
+- Backpressure/rate-limiting policies.
+- Behavior when audit sinks are unavailable.
+- Maximum retry attempts.
+- Whether threads may block.
+- Key metric types and request vs. attempt distinctions.
+- Target SLOs if backed by real measurements on a concrete committed system.
 
-**Không tự đặt một ngưỡng latency hay exactly-once guarantee nếu chưa đo/thiết kế.** Với tài liệu học tập, chỉ đưa các trường cần được định nghĩa; giá trị số phải xuất phát từ hệ thống được vận hành.
+**Do not invent latency thresholds or exactly-once guarantees without measuring/designing them.** In educational documentation, specify which fields must be defined; numerical targets must come from the operated system.
 
-## 14. Tài liệu không nên phụ thuộc vào chi tiết implementation không ổn định
+## 14. Documentation Should Not Depend on Unstable Implementation Details
 
-Để consumer dễ sử dụng, mô tả **hợp đồng quan sát được** trước:
-
-```text
-Nếu id không hợp lệ:
-  publish ném IllegalArgumentException
-  target không được gọi thông qua boundary đã quản lý
-```
-
-Sau đó mới mô tả **cơ chế hiện thực**:
+To make documentation usable for consumers, describe **observable behavior** first:
 
 ```text
-Một interface proxy kiểm tra đầu vào trước khi ủy quyền cho target.
+If id is invalid:
+  publish throws IllegalArgumentException
+  target is not invoked through the managed boundary
 ```
 
-Tách hai tầng giúp thay proxy bằng bytecode weaving hoặc facade mà không buộc phải viết lại mọi mô tả API, miễn behavior thật vẫn tương thích.
+Only then describe the **implementation mechanism**:
 
-Tuy vậy, những chi tiết mechanism có tác động **phạm vi bảo đảm** (như self-invocation bypass) phải được ghi công khai, không giấu dưới nhãn “internal detail”.
+```text
+An interface proxy validates input before delegating to the target.
+```
 
-## 15. Ví dụ tài liệu hợp đồng cho một aspect kiểm soát publication
+Separating the two layers lets you replace proxies with bytecode weaving or facades without rewriting every API description, as long as real behavior stays compatible.
 
-Một bản hợp đồng độc lập có thể trình bày:
+Even so, mechanism details affecting **guarantee coverage** (such as self-invocation bypasses) must be documented publicly, not hidden as "internal details".
 
-### 15.1. Danh tính và phạm vi
+## 15. Example Contract Document for a Publication-Control Aspect
+
+A standalone contract document can be structured as:
+
+### 15.1. Identity and Scope
 
 ```text
 Aspect ID: publication-contract
@@ -450,7 +450,7 @@ Excluded: Publication.publishedCount()
 Non-covered: calls made directly to raw target
 ```
 
-### 15.2. Điều kiện trước
+### 15.2. Preconditions
 
 ```text
 id and body must be non-null, nonblank.
@@ -459,7 +459,7 @@ On failure:
   target.publish is not invoked.
 ```
 
-### 15.3. Điều kiện sau
+### 15.3. Postconditions
 
 ```text
 For normal completion:
@@ -467,7 +467,7 @@ For normal completion:
   publishedCount increases by exactly one
 ```
 
-### 15.4. Khi có lỗi
+### 15.4. On Failure
 
 ```text
 If target throws:
@@ -476,7 +476,7 @@ If target throws:
   Postcondition for normal completion is not applied.
 ```
 
-### 15.5. Side effect và khả năng bypass
+### 15.5. Side Effects and Bypass Paths
 
 ```text
 The aspect prints demonstration events at entry, success,
@@ -485,13 +485,13 @@ This is an educational example, not a durable audit log.
 Caller using target directly does not run these checks.
 ```
 
-**Chú ý:** nội dung trên chỉ mô tả ví dụ Java ngay sau đây. Với một hệ thống production, hợp đồng phải được thay bằng đúng policy, version, failure mode và phạm vi thực tế — không sao chép nguyên mà coi là bảo đảm.
+**Note:** the text above describes only the Java example immediately below. For production systems, replace every field with real policies, versions, failure modes, and actual coverage—never copy sample commitments verbatim as guarantees.
 
-## 16. Ví dụ Java 17 chạy được: hợp đồng được thực thi tại proxy
+## 16. Runnable Java 17 Example: Contract Enforced at a Proxy
 
-Ví dụ sử dụng **JDK dynamic proxy**. Nó không phải engine AOP đầy đủ: không phân tích pointcut DSL và không biến đổi bytecode target. Nhưng nó thể hiện rõ **hợp đồng dành cho consumer ở ranh giới proxy**, cách xử lý return/exception và một đường bypass có thể kiểm chứng.
+This example uses a **JDK dynamic proxy**. It is not a full AOP engine: it does not parse a pointcut DSL or transform target bytecode. Yet it clearly demonstrates a **consumer-facing contract at the proxy boundary**, return/exception handling, and a verifiable bypass path.
 
-Tạo file `AspectConsumerContractDemo.java`:
+Create the file `AspectConsumerContractDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -601,14 +601,14 @@ public class AspectConsumerContractDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac AspectConsumerContractDemo.java
 java AspectConsumerContractDemo
 ```
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ```text
 case:ok
@@ -634,96 +634,96 @@ caller:count:2
 caller:same-reference:false
 ```
 
-### 16.1. Trường hợp thành công
+### 16.1. Success Case
 
-`managed.publish("D1","hello")` đi qua handler:
+`managed.publish("D1","hello")` goes through the handler:
 
-1. Ghi sự kiện `enter`.
-2. Kiểm tra precondition.
-3. Lưu `oldCount`.
-4. Ủy quyền tới target; target tăng counter và trả receipt.
-5. Kiểm postcondition `receipt:D1` và count tăng đúng một.
-6. Ghi `success`, chạy `finally` và trả giá trị tới caller.
+1. Prints `enter` event.
+2. Checks preconditions.
+3. Saves `oldCount`.
+4. Delegates to target; target increments counter and returns receipt.
+5. Verifies postcondition `receipt:D1` and count increased by exactly one.
+6. Prints `success`, runs `finally`, and returns value to caller.
 
-### 16.2. Trường hợp input sai
+### 16.2. Invalid Input Case
 
-`id = " "` làm `isBlank() == true`; handler ném `IllegalArgumentException("id required")` **trước khi gọi target**. Do khối `finally` đã được vào, dòng `contract:exit` vẫn xuất hiện.
+`id = " "` makes `isBlank() == true`; the handler throws `IllegalArgumentException("id required")` **before calling the target**. Because the `try/finally` block was entered, `contract:exit` still appears.
 
-Contract nói chính xác **target không được gọi khi precondition không hợp lệ**. Có thể kiểm bằng counter hoặc absence of business event, không chỉ assert loại lỗi.
+The contract states accurately that **the target is not invoked when preconditions are invalid**. This can be verified via counters or absence of business events, not merely asserting the exception type.
 
-### 16.3. Trường hợp target ném lỗi
+### 16.3. Target Failure Case
 
-`body = "FAIL"` làm target ném `IllegalStateException`. Reflection chuyển lỗi sang `InvocationTargetException`; handler lấy `getCause()` rồi ném lại exception gốc. Nó không chạy normal postcondition.
+`body = "FAIL"` causes the target to throw `IllegalStateException`. Reflection wraps the error in `InvocationTargetException`; the handler retrieves `getCause()` and rethrows the original exception. It does not run the normal postcondition.
 
-Checker exceptional ở ví dụ chỉ kiểm count không âm; nó **không khẳng định strong rollback guarantee** cho tất cả trường hợp lỗi. Nếu target có thể thay đổi state trước khi ném, tài liệu phải mô tả điều đó hoặc có cơ chế hoàn tác thực sự.
+The exceptional check in the example verifies only that count is non-negative; it **does not assert a strong rollback guarantee** for all failure cases. If the target could mutate state before throwing, documentation must state that or provide an actual undo mechanism.
 
-### 16.4. Trường hợp bypass
+### 16.4. Bypass Case
 
-`tryPublish("bypass", target, ...)` gọi **thẳng target**. Đường này **không có bất kỳ dòng `contract:*` nào**, mặc dù target có cùng interface và method. Đây là giới hạn của interface proxy delegation trong ví dụ.
+`tryPublish("bypass", target, ...)` calls **the target directly**. This path **emits zero `contract:*` lines**, even though the target shares the same interface and method. This is a limitation of interface proxy delegation in the example.
 
-Khi contract được xem là bảo vệ bắt buộc, ứng dụng phải thiết kế sao cho consumer có trách nhiệm không lấy raw target hoặc áp dụng bảo vệ ở ranh giới không thể bypass.
+When a contract is considered a mandatory guard, the application must prevent consumers from obtaining the raw target or enforce protection at an unbypassable boundary.
 
-### 16.5. Những điều ví dụ không chứng minh
+### 16.5. What the Example Does Not Prove
 
-- Không tự tạo pointcut parser, join point shadow hoặc weaving compiler.
-- Không chặn mọi internal call, constructor, static field/method hoặc bytecode.
-- Không bảo đảm an toàn đồng thời cho counter trong multi-threading.
-- Không cung cấp transaction, rollback, durable audit hay exactly-once semantics.
-- Không thay thế một API contract riêng cho production.
-- Không nói rằng một công cụ AOP khác chắc chắn có cùng thứ tự advice.
+- Does not implement a pointcut parser, join point shadows, or a weaving compiler.
+- Does not intercept internal calls, constructors, static fields/methods, or bytecode.
+- Does not guarantee thread-safety for the counter under multithreading.
+- Does not provide transactions, rollback, durable auditing, or exactly-once semantics.
+- Does not replace a dedicated production API contract.
+- Does not claim another AOP tool will share the same advice ordering.
 
-Mục đích của ví dụ là làm **hợp đồng cụ thể, quan sát được và có kiểm thử**, chứ không mô phỏng mọi chức năng AOP.
+The example's purpose is to make the **contract concrete, observable, and testable**, not to simulate every AOP capability.
 
-## 17. Cách đưa hợp đồng vào tài liệu của API
+## 17. Integrating Contracts into API Documentation
 
-Một consumer thường không mở file cấu hình weaving để đọc trước mỗi lời gọi. Tài liệu phù hợp có thể gồm:
+Consumers rarely open weaving configuration files before every call. Appropriate documentation can include:
 
-1. **API documentation**: ở nơi mô tả phương thức/operation công khai.
-2. **Aspect contract document**: một trang theo danh tính/chính sách aspect.
-3. **Configuration reference**: phạm vi, precedence, các switch/option.
-4. **Release notes**: mọi thay đổi behavior từ phiên bản trước.
-5. **Architecture decision record**: tại sao chọn interception boundary, giới hạn và lựa chọn thay thế.
-6. **Test suite**: các lời cam kết quan trọng được xác nhận tự động.
+1. **API documentation:** alongside public method/operation descriptions.
+2. **Aspect contract document:** one page per aspect identity/policy.
+3. **Configuration reference:** scope, precedence, switches/options.
+4. **Release notes:** every behavioral change from previous versions.
+5. **Architecture decision record:** why the interception boundary was chosen, limitations, and alternatives.
+6. **Test suite:** key commitments verified automatically.
 
-Nếu dùng Javadoc, có thể ghi thông tin consumer quan trọng trực tiếp trên interface:
+With Javadoc, essential consumer information can live directly on the interface:
 
 ```java
 /**
- * Công bố tài liệu.
+ * Publishes a document.
  *
- * <p>Trong cấu hình API có contract interceptor:
- * id và body phải có nội dung; đầu vào sai bị từ chối
- * trước khi gọi target.
+ * <p>In API configurations with the contract interceptor enabled:
+ * id and body must be non-blank; invalid inputs are rejected
+ * before invoking the target.
  *
- * <p>Khi kết thúc bình thường, trả "receipt:" + id.
- * Khi thất bại, xem exceptional guarantee được công bố
- * cho operation; không mặc định có rollback.
+ * <p>On normal completion, returns "receipt:" + id.
+ * On failure, see the published exceptional guarantee
+ * for the operation; do not assume rollback.
  */
 String publish(String id, String body);
 ```
 
-Đây là **mảnh Javadoc minh họa**, không phải class độc lập. Tài liệu cần phân biệt hợp đồng **luôn áp dụng của API** với hợp đồng **chỉ áp dụng trong cấu hình có interceptor**, tránh làm consumer hiểu sai khi dùng implementation thô.
+This is an **illustrative Javadoc fragment**, not a standalone class. Documentation must distinguish **always-on API contracts** from contracts **applying only when the interceptor is configured**, avoiding misleading consumers using raw implementations.
 
-### 17.1. Ghi phiên bản của hợp đồng, không chỉ phiên bản mã
+### 17.1. Version the Contract, Not Just the Code
 
-Cấu hình pointcut hoặc thứ tự advice có thể thay đổi behavior mà không sửa public method signature. Do đó release notes nên nêu:
+Changing pointcut configuration or advice ordering can alter behavior without changing public method signatures. Therefore, release notes should list:
 
-- Method nào mới thuộc phạm vi can thiệp?
-- Method nào bị loại khỏi chính sách?
-- Precondition có mạnh hơn/yếu đi không?
-- Return value hoặc exception taxonomy có đổi không?
-- Retry/timeout/audit guarantees có đổi không?
-- Có thay đổi từ best-effort sang fail-closed hoặc ngược lại không?
-- Có thay đổi đường bypass và yêu cầu cách khởi tạo object không?
+- Which methods newly entered interception scope?
+- Which methods were excluded from the policy?
+- Did preconditions strengthen or weaken?
+- Did return values or exception taxonomies change?
+- Did retry/timeout/audit guarantees change?
+- Did behavior change from best-effort to fail-closed or vice versa?
+- Did bypass paths or object construction requirements change?
 
-Một thay đổi chỉ ở config **vẫn có thể là breaking change** đối với consumer.
+A configuration-only change **can still be a breaking change** for consumers.
 
-## 18. Mẫu Markdown hợp đồng aspect tái sử dụng
+## 18. Reusable Markdown Template for Aspect Contracts
 
-Mẫu dưới đây dùng các trường **cần điền bằng thông tin thật của hệ thống**; đây không phải cấu hình chạy được:
+The template below uses placeholders **to be filled with real system details**; it is not runnable configuration:
 
 ```markdown
-# Aspect Contract: <Tên chính sách>
+# Aspect Contract: <Policy Name>
 
 ## Identity
 - Contract version:
@@ -775,66 +775,66 @@ Mẫu dưới đây dùng các trường **cần điền bằng thông tin thậ
 - Evidence of interception coverage:
 ```
 
-**Chú ý:** `<Tên chính sách>` trong mẫu là placeholder **cho người áp dụng template**, không phải một phần của bài Java chạy được. Với artifact sản xuất, phải thay các trường này bằng giá trị/những câu cam kết thật trước khi công bố. Đừng để một trường trống được hiểu thành bảo đảm mặc định.
+**Note:** `<Policy Name>` in the template is a placeholder **for people applying the template**, not part of the runnable Java example. For production artifacts, replace every field with real values and commitments before publishing. Never let a blank field be interpreted as a default guarantee.
 
-### 18.1. Mẫu hợp đồng là một phần của quy trình review
+### 18.1. Contract Templates Are Part of the Review Process
 
-Nên để cả người sở hữu business API và người sở hữu aspect cùng review. Bên cung cấp aspect biết implementation; bên sở hữu API biết semantic contract mà consumer phụ thuộc. Một phía tự viết không kiểm soát đầy đủ thay đổi trên đường call cuối.
+Both the business API owner and the aspect owner should review the contract together. The aspect provider knows the implementation; the API owner knows the semantic contract consumers depend on. Neither side writing alone fully controls changes along the final call path.
 
-## 19. Cách diễn đạt quyền và nghĩa vụ sao cho không mơ hồ
+## 19. Phrasing Rights and Obligations Unambiguously
 
-So sánh:
+Compare:
 
-**Mơ hồ:**
+**Vague:**
 
-> Aspect sẽ xử lý exception phù hợp.
+> The aspect will handle exceptions appropriately.
 
-**Có thể kiểm chứng:**
+**Verifiable:**
 
-> Khi `publish` qua managed proxy ném `IllegalStateException` từ target, interceptor ghi sự kiện failure và lan truyền cùng loại exception; không trả fallback.
+> When `publish` via the managed proxy throws `IllegalStateException` from the target, the interceptor records a failure event and propagates the same exception type; no fallback is returned.
 
-**Mơ hồ:**
+**Vague:**
 
-> Aspect chạy với tất cả service.
+> The aspect runs for all services.
 
-**Có thể kiểm chứng:**
+**Verifiable:**
 
-> Chỉ những invocation của `Publication.publish(String,String)` đi qua `Publication` proxy được cấp bởi factory mới nhận các kiểm tra hợp đồng trong phiên bản này.
+> Only invocations of `Publication.publish(String,String)` going through the `Publication` proxy issued by the factory receive contract checks in this version.
 
-**Mơ hồ:**
+**Vague:**
 
-> Aspect không ảnh hưởng nghiệp vụ.
+> The aspect does not affect business logic.
 
-**Có thể kiểm chứng:**
+**Verifiable:**
 
-> Aspect chỉ ghi event và đo thời lượng; với sink best-effort, lỗi gửi metric không được thay return/exception của target và không làm target chạy thêm lần nào.
+> The aspect only logs events and measures duration; with a best-effort sink, metric delivery errors must not alter the target's return/exception and must not cause the target to execute additional times.
 
-Một phát biểu càng cụ thể, càng dễ biến thành test. Khi chưa có bảo đảm, nên ghi **“không cam kết”** thay vì viết một câu chung gây cảm giác an toàn giả.
+The more concrete a statement is, the easier it becomes to turn into a test. When no guarantee exists, state **"not guaranteed"** rather than writing a vague phrase that creates a false sense of safety.
 
-## 20. Phân biệt lỗi caller, lỗi implementation và lỗi của aspect
+## 20. Distinguishing Caller Errors, Implementation Errors, and Aspect Errors
 
-Trong Design by Contract:
+In Design by Contract:
 
-- Vi phạm **precondition** có thể chỉ ra caller cung cấp dữ liệu/ngữ cảnh không hợp lệ.
-- Vi phạm **normal postcondition** với precondition đúng có thể chỉ ra implementation hoặc advice biến đổi kết quả sai.
-- Vi phạm **invariant** có thể liên quan lifecycle, concurrency hoặc bug state management.
-- Lỗi **advice** có thể do audit sink, logger, timeout, cache hoặc exception translation.
+- A **precondition** violation can indicate the caller supplied invalid data/context.
+- A **normal postcondition** violation despite valid preconditions can indicate a bug in the implementation or a result-transforming advice.
+- An **invariant** violation can relate to lifecycle, concurrency, or state-management bugs.
+- An **advice** error can come from an audit sink, logger, timeout, cache, or exception translation.
 
-Nếu mọi thứ đều trở thành một `RuntimeException("AOP failed")`, consumer khó quyết định có retry hay không.
+If everything turns into a single `RuntimeException("AOP failed")`, consumers struggle to decide whether to retry.
 
-Nên công bố taxonomy lỗi ổn định ở mức API, giữ `cause` cho chẩn đoán khi phù hợp và tránh để lỗi phụ trợ che lỗi chính ngoài ý định.
+Publish a stable error taxonomy at the API level, preserve `cause` for diagnostics where appropriate, and prevent auxiliary errors from unintentionally masking primary errors.
 
-### 20.1. Checked và unchecked exceptions trong Java
+### 20.1. Checked and Unchecked Exceptions in Java
 
-Với JDK dynamic proxy, một checked exception do `InvocationHandler` ném nhưng **không tương thích với `throws` của method interface** có thể bị runtime bọc trong `UndeclaredThrowableException`. Vì thế contract phải tương thích với chữ ký public API, không mặc định rằng mọi lỗi từ target sẽ luôn xuất hiện nguyên dạng.
+With a JDK dynamic proxy, a checked exception thrown by `InvocationHandler` that is **incompatible with the interface method's `throws` clause** can be wrapped by the runtime in `UndeclaredThrowableException`. Therefore, the contract must align with the public API signature rather than assuming every target error will always emerge unwrapped.
 
-Ví dụ chương trình trên chủ yếu dùng unchecked exceptions, tránh tình huống checked exception ngoài chữ ký. Khi xây API thật, phải kiểm tra đường chuyển tiếp lỗi theo interface và engine cụ thể.
+The example program above primarily uses unchecked exceptions, avoiding out-of-signature checked exceptions. When building real APIs, verify error forwarding against the exact interface and engine.
 
-## 21. Thứ tự và tương thích khi nhiều aspect được thêm hoặc bỏ
+## 21. Ordering and Compatibility When Aspects Are Added or Removed
 
-Một aspect mới có thể biến API cũ thành API khác về hành vi, dù target không đổi.
+A new aspect can turn an old API into a behaviorally different API even though the target did not change.
 
-Ví dụ:
+Example:
 
 ```text
 Before change:
@@ -844,251 +844,251 @@ After change:
   Caller -> Retry -> Audit -> Target
 ```
 
-Khả năng thay đổi:
+Potential changes:
 
-- Target có thể được gọi nhiều lần do retry.
-- Audit có thể ghi một event mỗi attempt thay vì mỗi request.
-- Caller có thể thấy thời lượng lớn hơn.
-- Một exception có thể được chuyển thành fallback.
-- Thứ tự log có thể khác.
-- Side effect có thể lặp khi operation không idempotent.
+- The target may be invoked multiple times due to retry.
+- Audit may log one event per attempt instead of one per request.
+- Callers may observe higher latency.
+- An exception may be converted into a fallback.
+- Log ordering may change.
+- Side effects may repeat if the operation is non-idempotent.
 
-Bản ghi hợp đồng nên ghi rõ **số lần thực thi tối đa của operation**, nếu số lần có ý nghĩa. Nếu không biết chắc, không hứa “gọi đúng một lần”.
+The contract document should state the **maximum number of operation executions** if execution count matters. When uncertain, do not promise "called exactly once".
 
-### 21.1. Kiểm tra backward compatibility
+### 21.1. Checking Backward Compatibility
 
-Một thay đổi có thể là breaking change khi:
+A change can be a breaking change when:
 
-- Thắt chặt precondition.
-- Làm yếu bảo đảm postcondition.
-- Bỏ một loại lời gọi khỏi interception.
-- Đổi fail-open thành fail-closed hoặc ngược lại.
-- Thay quy tắc audit/durable logging mà consumer/vận hành dựa vào.
-- Thêm retry vào operation có side effect không idempotent.
-- Đổi loại exception public.
-- Đổi thời điểm success của async task.
-- Bắt consumer sử dụng proxy factory thay vì direct construction.
+- Tightening preconditions.
+- Weakening postcondition guarantees.
+- Excluding a call path from interception.
+- Switching from fail-open to fail-closed or vice versa.
+- Changing audit/durable logging rules relied upon by consumers or operations.
+- Adding retries to operations with non-idempotent side effects.
+- Changing public exception types.
+- Changing when an async task is deemed successful.
+- Requiring consumers to use a proxy factory instead of direct construction.
 
-Đánh giá tương thích **theo hành vi bên ngoài**, không chỉ theo compile-time API.
+Evaluate compatibility by **external behavior**, not merely compile-time APIs.
 
-## 22. Contract với thao tác bất đồng bộ
+## 22. Contracts for Asynchronous Operations
 
-Một method có thể trả `CompletableFuture<Receipt>`. Hợp đồng phải tách:
+A method may return `CompletableFuture<Receipt>`. The contract must separate:
 
-1. **Method-return contract:** trả một Future hợp lệ, đăng ký công việc đúng cách.
-2. **Completion contract:** nếu Future hoàn tất bình thường, Receipt đáp ứng postcondition; nếu exceptional, lỗi và state thỏa exceptional guarantee.
-3. **Cancellation/timeout contract:** cancel có ngăn side effect chưa chạy không, hay chỉ dừng chờ?
-4. **Context contract:** trace/actor/transaction context được chuyển và xóa như thế nào?
+1. **Method-return contract:** returns a valid Future and schedules work properly.
+2. **Completion contract:** if the Future completes normally, `Receipt` meets postconditions; if exceptionally, errors and state satisfy exceptional guarantees.
+3. **Cancellation/timeout contract:** does cancelling prevent unstarted side effects, or merely stop waiting?
+4. **Context contract:** how are trace/actor/transaction contexts propagated and cleaned up?
 
-Một after-returning advice ở method execution thường chỉ nhìn việc **trả Future**, không tự chứng minh task đã hoàn tất. Nếu consumer nhận tài liệu “after success đã kiểm” mà checker chỉ chạy khi Future được tạo, đó là mô tả gây hiểu nhầm.
+An after-returning advice on method execution usually observes only **returning the Future**, which does not prove the task finished. Telling consumers "post-success verified" when the checker runs only upon Future creation is misleading.
 
-### 22.1. Đừng hứa callback order khi không có ràng buộc
+### 22.1. Do Not Promise Callback Ordering Without Constraints
 
-Hai callback async được đăng ký theo thứ tự A rồi B không đương nhiên thực thi theo A rồi B trong mọi scheduler/API. Nếu contract yêu cầu ordering, phải dùng cơ chế sequencing phù hợp và kiểm thử trên môi trường đích.
+Two async callbacks registered in order A then B will not necessarily run in order A then B across all schedulers/APIs. If the contract requires ordering, use proper sequencing mechanisms and test on the target environment.
 
-## 23. Contract khi có đồng thời, đệ quy và reentrancy
+## 23. Contracts Under Concurrency, Recursion, and Reentrancy
 
-Một interceptor có thể được dùng đồng thời bởi nhiều thread. Nếu nó lưu `currentRequestId` trong một field mutable chung mà không quản lý scope, event của hai invocation có thể gắn sai request.
+An interceptor can be invoked concurrently by multiple threads. If it stores `currentRequestId` in a shared mutable field without scope management, events from two invocations can be tagged with the wrong request.
 
-Cần ghi nhận:
+Document:
 
-- Handler/advice có thread-safe không?
-- State nào là singleton, state nào per invocation?
-- Có lock hay không; lock order, nguy cơ deadlock?
-- Một operation có thể gọi lại chính nó không?
-- Advice có thể tự kích hoạt vì logger/cache/client cũng khớp pointcut không?
-- Một invocation có thể được thực hiện lại bởi retry?
-- Có bảo đảm snapshot/invariant atomic hay chỉ best-effort monitoring?
+- Are the handler/advice thread-safe?
+- Which state is singleton vs. per-invocation?
+- Are locks used; what are lock orders and deadlock risks?
+- Can an operation call itself recursively?
+- Can an advice trigger itself because a logger/cache/client also matches the pointcut?
+- Can an invocation be re-executed by retry?
+- Are snapshots/invariants guaranteed atomic or best-effort monitoring?
 
-Một contract “thread-safe” chỉ nên công bố khi implementation được thiết kế và kiểm thử tương ứng. AOP weaving hoặc dynamic proxy **không tự tạo thread safety** cho target.
+Publish a "thread-safe" contract only when the implementation is designed and tested for it. AOP weaving or dynamic proxies **do not automatically make a target thread-safe**.
 
-### 23.1. Tránh vòng lặp interception
+### 23.1. Avoiding Interception Loops
 
 ```text
 AuditAdvice
    -> auditLogger.log()
-       -> cùng pointcut
+       -> same pointcut
            -> AuditAdvice ...
 ```
 
-Nếu logger cũng bị can thiệp, có thể xảy ra recursion hoặc số lần advice tăng bất thường. Tài liệu kỹ thuật cần nêu exclusion và chính sách reentrancy; consumer cần biết những thay đổi observability/performance có thể quan sát được.
+If the logger is also intercepted, recursion or inflated advice counts can occur. Technical documentation must describe exclusions and reentrancy policies; consumers need to know about any observable observability/performance shifts.
 
-## 24. Contract của việc bật, tắt và đổi cấu hình
+## 24. Contracts for Enabling, Disabling, and Reconfiguring
 
-Một aspect đôi khi được bật theo profile, feature flag hoặc module deployment. Ghi hợp đồng cần tránh tuyên bố behavior “luôn có” khi có thể bị tắt ở runtime.
+An aspect is sometimes toggled via profiles, feature flags, or module deployments. Contract docs must avoid claiming behavior is "always active" if it can be turned off at runtime.
 
-Cần phân biệt:
+Distinguish:
 
-- **Public invariant không thể vô hiệu hóa:** ví dụ giới hạn dữ liệu bắt buộc.
-- **Policy tùy cấu hình:** logging/metrics/tracing hoặc kiểm thử nâng cao.
-- **Fail-open/fail-closed:** kết quả khi dependency của aspect không khả dụng.
-- **Hot reload:** thay đổi cấu hình có áp cho invocation đang chạy hay chỉ invocation mới?
-- **Rollout/rollback:** làm sao biết request nào đã đi qua chính sách phiên bản nào?
-- **Consistency:** cùng một request đi qua nhiều instance có thể gặp config khác nhau không?
+- **Non-disableable public invariants:** e.g., mandatory data bounds.
+- **Configurable policies:** logging/metrics/tracing or enhanced checks.
+- **Fail-open/fail-closed:** outcome when the aspect's dependency is unavailable.
+- **Hot reload:** do config changes apply to in-flight invocations or only new ones?
+- **Rollout/rollback:** how do you tell which policy version a request traversed?
+- **Consistency:** can the same request across instances hit differing configs?
 
-Nếu một bảo đảm nghiệp vụ chỉ được thực thi bởi advice mà có thể tắt, consumer **không nên được hứa** bảo đảm tuyệt đối mà không nêu điều kiện.
+If a business guarantee is enforced solely by an advice that can be disabled, consumers **must not be promised** an unconditional guarantee.
 
-### 24.1. Khả năng kiểm toán cấu hình
+### 24.1. Configuration Auditability
 
-Nên có version/build/config ID để liên kết event runtime và tài liệu contract đang có hiệu lực. Một lần chạy có thể dùng artifact cũ hoặc một class đã được nạp trước khi weaving được kích hoạt; không chỉ nhìn source hiện tại để suy ra hành vi production.
+Include version/build/config IDs to link runtime events with the active contract document. A run may execute an older artifact or load a class before weaving activated; never infer production behavior solely from current source files.
 
-## 25. Đưa hợp đồng vào kiểm thử tự động
+## 25. Putting Contracts into Automated Tests
 
-Một bảng tiêu chí:
+Criteria table:
 
-| Tình huống | Điều consumer phải nhận thấy |
+| Scenario | What Consumers Must Observe |
 | --- | --- |
-| Input hợp lệ, method được quản lý | Advice phù hợp chạy; target chạy đúng số lần cam kết |
-| Input vi phạm precondition | Lỗi công bố; target không chạy nếu policy hứa vậy |
-| Normal return | Kết quả và trạng thái đáp ứng public postcondition |
-| Target ném lỗi | Lỗi được giữ/translate theo contract |
-| Advice sau target ném lỗi | Không gán nhãn sai thành lỗi business; side effect được ghi nhận |
-| Around trả fallback | Giá trị fallback có hợp đồng riêng, không giả success |
-| Around không proceed | Target/inner advice không chạy như tài liệu |
-| Retry | Số attempt, lỗi được phép retry, idempotency đúng |
-| Không khớp pointcut | Không có advice ngoài phạm vi |
-| Direct target call | Được nhận diện là bypass nếu cơ chế proxy |
-| Self-invocation | Đúng phạm vi loại proxy/weaving thật |
-| Concurrent invocations | Không trộn context, state và correlation |
-| Future completion | Không nhầm method return với task completion |
-| Audit sink lỗi | Fail-open/fail-closed đúng cam kết |
-| Disable policy | Behavior phù hợp contract của chế độ disabled |
-| Upgrade aspect | Kiểm tra breaking changes về scope/exception/result |
+| Valid input, managed method | Appropriate advice runs; target runs the contracted number of times |
+| Input violates precondition | Published error; target does not run if policy promises so |
+| Normal return | Result and state satisfy public postconditions |
+| Target throws error | Error preserved/translated per contract |
+| Post-target advice throws | Not mislabeled as business error; side effects accounted for |
+| Around returns fallback | Fallback value has its own contract, no fake success |
+| Around skips `proceed` | Target/inner advice do not run as documented |
+| Retry | Attempt counts, retryable errors, and idempotency hold |
+| Does not match pointcut | No out-of-scope advice runs |
+| Direct target call | Identified as bypass if proxy-based |
+| Self-invocation | Matches actual proxy/weaving coverage |
+| Concurrent invocations | Contexts, state, and correlation never mix |
+| Future completion | Method return not confused with task completion |
+| Audit sink fails | Fail-open/fail-closed honors commitment |
+| Policy disabled | Behavior matches disabled-mode contract |
+| Aspect upgrade | Checks for breaking changes in scope/exceptions/results |
 
-### 25.1. Kiểm chứng contract bằng sự kiện chứ không chỉ bằng return value
+### 25.1. Verify Contracts with Events, Not Only Return Values
 
-Khi target trả đúng result ở cả direct call và proxy call, chỉ assert result sẽ bỏ sót việc aspect không chạy. Có thể dùng event collector/counter trong test để xác nhận:
+When a target returns the same result on both direct and proxy calls, asserting only the return value misses whether the aspect failed to run. Use an event collector/counter in tests to confirm:
 
-- `before` chạy bao nhiêu lần?
-- `afterReturning`/`afterThrowing` chạy ở nhánh nào?
-- Target đã thực thi hay chưa?
-- Snapshot pre/post được lấy đúng invocation không?
-- Advice có chạy cho một method nằm ngoài phạm vi không?
+- How many times did `before` run?
+- On which branch did `afterReturning`/`afterThrowing` run?
+- Did the target execute or not?
+- Were pre/post snapshots taken for the right invocation?
+- Did advice run for an out-of-scope method?
 
-### 25.2. Test với môi trường đúng ranh giới
+### 25.2. Test at the Real Boundary Environment
 
-Một unit test tạo target bằng `new` không giống integration test nhận managed proxy. Khi contract yêu cầu interception, test setup phải mô phỏng **đường cấp phát/reference và cấu hình thực tế**; đồng thời có negative test cho bypass.
+A unit test instantiating the target with `new` differs from an integration test receiving a managed proxy. When a contract requires interception, test setup must mirror **the real allocation/reference path and configuration**, plus include negative tests for bypasses.
 
-## 26. Những lỗi ghi tài liệu thường gặp
+## 26. Common Documentation Mistakes
 
-**“Aspect chạy trước mọi method.”** Quá rộng, không có giới hạn join point, scope, guard và bypass.
+**"The aspect runs before every method."** Too broad; omits join point limits, scope, guards, and bypasses.
 
-**“Đã chạy audit nghĩa là event đã được lưu vĩnh viễn.”** Không chắc nếu chỉ đưa vào queue hoặc buffer.
+**"Audit ran means the event is persisted forever."** Uncertain if only placed in a queue or buffer.
 
-**“Khi lỗi, thao tác không thực hiện.”** Có thể sai nếu lỗi phát sinh sau side effect hoặc khi commit trạng thái đã mơ hồ.
+**"On error, the operation did not execute."** Can be false if failure occurred after side effects or when commit state is ambiguous.
 
-**“Các aspect đều trong suốt.”** Sai khi có short-circuit, retry, result translation, security rejection hoặc exception masking.
+**"All aspects are transparent."** False under short-circuiting, retries, result translation, security rejections, or exception masking.
 
-**“Kết quả luôn giống target.”** Không đúng nếu có advice thay result hoặc trả fallback.
+**"The result always matches the target."** False if advice modifies results or returns fallbacks.
 
-**“Chữ ký không đổi nên hợp đồng không đổi.”** Không đúng nếu pointcut, precedence hoặc configuration đổi.
+**"Signature didn't change, so the contract didn't change."** False if pointcuts, precedence, or configuration changed.
 
-**“Proxy bảo vệ toàn bộ class.”** Không nếu caller gọi raw target hoặc self-invocation không đi qua interceptor.
+**"The proxy protects the whole class."** False if callers access the raw target or self-invocation skips the interceptor.
 
-**“After returning nghĩa tác vụ async thành công.”** Có thể chỉ là method trả Future.
+**"After-returning means the async task succeeded."** It may only mean the method returned a Future.
 
-**“Lỗi logging không bao giờ ảnh hưởng business.”** Chỉ đúng nếu implementation/failure policy thật sự bảo đảm điều đó.
+**"Logging errors never affect business logic."** True only if the implementation and failure policy genuinely guarantee it.
 
-**“ContractViolation luôn nghĩa caller sai.”** Vi phạm postcondition hoặc invariant có thể là lỗi implementation/advice.
+**"`ContractViolation` always means the caller was wrong."** Postcondition or invariant violations can be implementation or advice bugs.
 
-**“Có exception là state sẽ rollback.”** Không; rollback cần một cơ chế và phạm vi bảo đảm thực tế.
+**"An exception means state rolled back."** No; rollback requires an actual mechanism and guarantee scope.
 
-**“Đã có doc là không cần test.”** Không; contract là lời hứa, test và vận hành là chứng cứ thực hiện.
+**"We have docs, so we don't need tests."** No; contracts are promises, while tests and operations are proof of fulfillment.
 
-## 27. Câu hỏi tự luyện
+## 27. Self-Study Questions
 
-### 27.1. Pointcut đúng nhưng advice không chạy
+### 27.1. Pointcut Matches Yet Advice Does Not Run
 
-Một `Publication.publish` có chữ ký khớp, nhưng caller dùng `new Repository()` và gọi trực tiếp. Tài liệu nào cần bổ sung?
+`Publication.publish` has a matching signature, yet the caller runs `new Repository()` and calls it directly. What documentation is missing?
 
-**Đáp án:** Ranh giới interception và đường bypass. Nếu chính sách chỉ áp qua proxy, phải công bố rằng caller cần dùng managed proxy/factory để nhận bảo đảm.
+**Answer:** Interception boundaries and bypass paths. If the policy applies only via proxy, publish that callers must use the managed proxy/factory to receive guarantees.
 
-### 27.2. Audit lỗi sau khi business thành công
+### 27.2. Audit Fails After Business Success
 
-Target đã ghi dữ liệu, after advice audit ném lỗi. Caller nhận exception. Có thể công bố “không có dữ liệu được ghi khi exception” không?
+The target wrote data, and an after audit advice throws an error. The caller receives an exception. Can you publish "no data is written when an exception occurs"?
 
-**Đáp án:** Không nếu không có strong guarantee thật sự bao cả trường hợp ấy. Cần mô tả side effect đã có thể xảy ra và chiến lược kiểm tra trạng thái/retry.
+**Answer:** No, unless a true strong guarantee covers that case. Describe side effects that may already have occurred and strategies for checking state/retrying.
 
-### 27.3. Siết precondition
+### 27.3. Tightening Preconditions
 
-API trước đây chấp nhận chuỗi id có khoảng trắng, sau khi thêm checker chỉ cho chuỗi đã trim. Có phải thay đổi backward compatible?
+An API previously accepted ids with whitespace; after adding a checker, only trimmed strings are allowed. Is this a backward-compatible change?
 
-**Đáp án:** Không nhất thiết; có thể là breaking behavioral change vì caller hợp lệ trước đây bị từ chối.
+**Answer:** Not necessarily; it can be a breaking behavioral change because previously valid callers get rejected.
 
-### 27.4. Retry và number of invocations
+### 27.4. Retries and Invocation Counts
 
-Around advice thử lại tối đa ba lần. Có thể viết “target được gọi đúng một lần” trong contract không?
+An around advice retries up to three times. Can the contract state "target is invoked exactly once"?
 
-**Đáp án:** Không. Phải ghi số attempt tối đa và điều kiện retry, đặc biệt khi target có side effect.
+**Answer:** No. Document the maximum attempt count and retry conditions, especially when the target has side effects.
 
-### 27.5. Exception translation
+### 27.5. Exception Translation
 
-Target ném `IOException` nhưng aspect public hóa `DomainUnavailable`. Consumer cần biết gì?
+The target throws `IOException` while the aspect exposes `DomainUnavailable`. What do consumers need to know?
 
-**Đáp án:** Loại exception public, dữ liệu/cause có được giữ không, trạng thái sau lỗi và quy tắc retry/cancellation.
+**Answer:** The public exception type, whether data/cause is preserved, post-failure state, and retry/cancellation rules.
 
-### 27.6. Future completion
+### 27.6. Future Completion
 
-Method trả `CompletableFuture`; after returning advice ghi “success”. Có bảo đảm operation hoàn tất thành công chưa?
+A method returns `CompletableFuture`; after-returning advice logs "success". Is the operation guaranteed to have completed successfully?
 
-**Đáp án:** Không. Cần hợp đồng completion riêng và giám sát stage/task thực.
+**Answer:** No. Separate completion contracts and monitoring of the actual stage/task are required.
 
-### 27.7. Bất biến giữa nhiều aspect
+### 27.7. Invariants Across Multiple Aspects
 
-Một aspect trong sửa state rồi aspect ngoài sửa result. Checker đặt trong cùng một method body chỉ kiểm state ban đầu. Có đủ chứng minh public contract không?
+An inner aspect mutates state and an outer aspect modifies the result. A checker placed inside the method body checks only the initial state. Is that enough to prove the public contract?
 
-**Đáp án:** Không. Phải kiểm composed contract ở đúng boundary và có kiểm tra riêng cho side effect/invariant cần giữ.
+**Answer:** No. Verify the composed contract at the proper boundary and add dedicated checks for preserved side effects/invariants.
 
-### 27.8. Tắt checker
+### 27.8. Disabling Checkers
 
-Một cấu hình cho phép disable contract aspect trong production. Có được ghi “mọi lời gọi luôn được validate bởi aspect” không?
+A configuration allows disabling the contract aspect in production. May documentation claim "every call is always validated by the aspect"?
 
-**Đáp án:** Không. Phải nêu điều kiện bật/tắt hoặc đặt validation bắt buộc tại boundary không bị vô hiệu hóa.
+**Answer:** No. State the enable/disable conditions or enforce mandatory validation at an un-disableable boundary.
 
-### 27.9. Concurrent state
+### 27.9. Concurrent State
 
-Hai thread sửa counter khi checker đang lấy `old` và `new`. Một phép so sánh sai có đủ chứng minh bug nghiệp vụ không?
+Two threads modify a counter while the checker reads `old` and `new`. Does a failed comparison alone prove a business bug?
 
-**Đáp án:** Chưa. Contract phải chỉ rõ tính nhất quán/atomicity của snapshot và phép biến đổi.
+**Answer:** Not yet. The contract must clarify consistency/atomicity of snapshots and mutations.
 
-### 27.10. Tính trong suốt
+### 27.10. Transparency
 
-Aspect chỉ ghi metric nhưng thỉnh thoảng tự ném exception do sink không khả dụng. Có còn đạt hợp đồng “không ảnh hưởng kết quả nghiệp vụ” không?
+A metrics-only aspect occasionally throws its own exception when the sink is unavailable. Does it still satisfy "does not affect business outcomes"?
 
-**Đáp án:** Không nếu exception phụ trợ thoát tới caller thay vì được xử lý theo best-effort policy được công bố.
+**Answer:** No, if the auxiliary exception escapes to callers instead of being handled per a published best-effort policy.
 
-## 28. Checklist công bố hợp đồng cho consumer
+## 28. Checklist for Publishing Consumer Contracts
 
-- [ ] Có tên, version, owner và mục đích aspect.
-- [ ] Nêu rõ join point kind, inclusion/exclusion và runtime guard.
-- [ ] Nêu rõ weaving/proxy boundary và các đường bypass.
-- [ ] Phân biệt hợp đồng target, aspect và composed/public API.
-- [ ] Viết precondition theo input và ngữ cảnh caller quan sát.
-- [ ] Nêu rõ cách từ chối, error type và việc target có được gọi không.
-- [ ] Viết normal postcondition có thể kiểm chứng.
-- [ ] Viết exceptional guarantee riêng, không hứa rollback mặc định.
-- [ ] Nêu invariant và thời điểm nó phải đúng.
-- [ ] Ghi rõ aspect có sửa args/result/error hay không.
-- [ ] Ghi rõ quanh-advice có short-circuit, retry hoặc fallback không.
-- [ ] Ghi precedence của những aspect có phụ thuộc.
-- [ ] Ghi loại side effect và semantics thất bại của chúng.
-- [ ] Phân biệt audit/log “đã gửi” với “đã lưu bền vững”.
-- [ ] Có chính sách bảo vệ dữ liệu nhạy cảm trong trace/log.
-- [ ] Phân biệt method return với completion bất đồng bộ.
-- [ ] Nêu các bảo đảm concurrency/reentrancy thực sự có.
-- [ ] Ghi cấu hình bật/tắt, fail-open/fail-closed và giới hạn vận hành.
-- [ ] Có kiểm thử positive, negative, bypass, error, retry và multi-aspect.
-- [ ] Có release notes cho mọi thay đổi behavior có thể ảnh hưởng consumer.
-- [ ] Không hứa số liệu hiệu năng chưa được đo.
-- [ ] Kiểm tra chữ ký `throws` và exception wrapping với proxy Java.
-- [ ] Có bằng chứng trên đường gọi thật, không chỉ pointcut matching tĩnh.
-- [ ] Không chỉ dựa vào tài liệu để bảo vệ chính sách bảo mật bắt buộc.
-- [ ] Consumer có thể tìm đúng contract version áp dụng trong môi trường của mình.
+- [ ] Aspect name, version, owner, and purpose are stated.
+- [ ] Join point kinds, inclusions/exclusions, and runtime guards are explicit.
+- [ ] Weaving/proxy boundaries and bypass paths are stated.
+- [ ] Target, aspect, and composed/public API contracts are distinguished.
+- [ ] Preconditions are written in terms of caller-observable inputs and context.
+- [ ] Rejection behavior, error types, and whether the target runs are specified.
+- [ ] Verifiable normal postconditions are written.
+- [ ] Separate exceptional guarantees are written without assuming default rollback.
+- [ ] Invariants and when they must hold are stated.
+- [ ] Whether the aspect modifies args, results, or errors is explicit.
+- [ ] Whether around advice short-circuits, retries, or falls back is explicit.
+- [ ] Precedence among dependent aspects is documented.
+- [ ] Side-effect types and their failure semantics are documented.
+- [ ] "Sent" vs. "durably persisted" is distinguished for audits/logs.
+- [ ] Sensitive-data protection policies exist for traces and logs.
+- [ ] Method return is distinguished from asynchronous completion.
+- [ ] Actual concurrency/reentrancy guarantees are stated.
+- [ ] Enable/disable settings, fail-open/fail-closed behavior, and operational limits are documented.
+- [ ] Positive, negative, bypass, error, retry, and multi-aspect tests exist.
+- [ ] Release notes exist for every behavioral change affecting consumers.
+- [ ] No unmeasured performance figures are promised.
+- [ ] `throws` signatures and exception wrapping are verified with Java proxies.
+- [ ] Evidence comes from real call paths, not just static pointcut matching.
+- [ ] Documentation alone is not relied upon to enforce mandatory security policies.
+- [ ] Consumers can identify the exact contract version active in their environment.
 
-## 29. Kết luận
+## 29. Conclusion
 
-**Ghi nhận hợp đồng của aspect cho bên sử dụng** là công bố hành vi của **toàn bộ đường thực thi được kết hợp**, bao gồm những gì caller phải đáp ứng, những gì hệ thống bảo đảm, những thay đổi do advice gây ra, và các giới hạn của phạm vi can thiệp.
+**Documenting aspect contracts for consumers** means publishing the behavior of the **entire composed execution path**, including what callers must satisfy, what the system guarantees, what changes advice introduces, and where interception boundaries stop.
 
-Tài liệu tốt không dừng ở “aspect này dùng để logging” hoặc “pointcut chọn publish”. Nó phải trả lời bằng điều kiện có thể kiểm thử: **khi nào chạy, ai được gọi, kết quả/exception nào được thấy, side effect nào xảy ra, có thể retry hay bypass không, và chính sách còn đúng khi nhiều aspect cùng tham gia hay không**.
+Good documentation does not stop at "this aspect is for logging" or "the pointcut selects publish". It answers in testable terms: **when it runs, who gets called, which results/exceptions appear, which side effects occur, whether retries or bypasses are possible, and whether policies still hold when multiple aspects compose**.
 
-Khi aspect có thể đổi tham số, chặn thao tác, trả fallback, thay kết quả hoặc lỗi, đó là **một phần của hợp đồng API**, cần được review, version và kiểm thử tương tự mã nghiệp vụ. Một contract đúng đắn giúp consumer dùng hệ thống an toàn, vận hành dễ truy vết và nâng cấp AOP mà không gây breaking change ngoài dự kiến.
+Whenever an aspect can alter arguments, block operations, return fallbacks, or change results or errors, it is **part of the API contract** and must be reviewed, versioned, and tested alongside business code. Accurate contracts help consumers use the system safely, help operators trace failures, and let AOP evolve without unexpected breaking changes.

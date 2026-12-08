@@ -1,685 +1,685 @@
-# Điều chỉnh kế hoạch khi phạm vi, nguồn lực hoặc giả định thay đổi
+# Adjusting Plans When Scope, Resources, or Assumptions Change
 
-> **Chương:** Kế hoạch thích ứng  
-> **Học phần:** **AGILE_DEVELOPMENT** — áp dụng giá trị và nguyên tắc Agile để phát triển phần mềm qua phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục; sử dụng user story, backlog, Scrum, Kanban, XP và các chỉ số dòng công việc theo bối cảnh.
+> **Chapter:** Adaptive Planning  
+> **Module:** **AGILE_DEVELOPMENT** — applying Agile values and principles to develop software through early feedback, incremental delivery, and continuous improvement; using user stories, backlogs, Scrum, Kanban, XP, and workflow metrics in context.
 
-Nhóm phát triển đã lên kế hoạch giao chức năng đặt lịch trực tuyến trong sáu tuần. Sau một vòng thử nghiệm, người dùng cần một bước xác nhận rõ hơn so với giả định ban đầu. Cùng lúc, một thành viên phải hỗ trợ sự cố production, còn API của đối tác không hoạt động như tài liệu mô tả. Nhóm không thể vừa giữ nguyên toàn bộ phạm vi, nguồn lực, ngày giao, thiết kế lẫn mức chất lượng như thể không có gì xảy ra.
+A development team planned to deliver an online appointment-booking feature in six weeks. After one trial cycle, users need a clearer confirmation step than initially assumed. At the same time, a member must handle a production incident, and the partner's API does not behave as documented. The team cannot keep all original scope, resources, delivery dates, design, and quality as if nothing changed.
 
-**Kế hoạch thích ứng** là khả năng **đánh giá thông tin mới, giữ mục tiêu có giá trị, cập nhật lựa chọn thực hiện và truyền đạt tác động**. Nó không đồng nghĩa “đổi kế hoạch mỗi ngày” hoặc “không cần cam kết”. Một kế hoạch tốt cho thấy những gì đã biết, những gì đang giả định, ràng buộc nào phải giữ, điều kiện nào khiến dự báo cần thay đổi và ai có quyền quyết định.
+**Adaptive planning** is the ability to **evaluate new information, preserve valuable goals, update execution choices, and communicate impact**. It does not mean "changing the plan every day" or "having no commitments." A good plan shows what is known, what is assumed, which constraints must hold, what conditions trigger forecast updates, and who holds decision authority.
 
-Giá trị Agile “**Responding to change over following a plan**” (ưu tiên ứng phó thay đổi hơn bám theo kế hoạch) không phủ nhận giá trị của kế hoạch. Điều nhóm cần tránh là biến **bản dự báo ban đầu** thành mục tiêu quan trọng hơn **giá trị thật và chất lượng sản phẩm**.
+The Agile value "**Responding to change over following a plan**" does not reject the value of planning. What teams must avoid is turning an **initial forecast** into a goal more important than **real value and product quality**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận biết các tác nhân thay đổi phổ biến: **phạm vi, nguồn lực/năng lực, giả định, phụ thuộc, rủi ro và ngày hạn cố định**.
-2. Phân biệt **mục tiêu sản phẩm, phạm vi dự kiến, dự báo, cam kết và chuẩn chất lượng** để không đổi nhầm thứ phải giữ.
-3. Thực hiện quy trình điều chỉnh kế hoạch gồm nhận diện tín hiệu, xác minh, phân tích tác động, tạo phương án, quyết định, truyền đạt và kiểm chứng.
-4. Lập các phương án đánh đổi **phạm vi – thời gian – năng lực**, thay vì mặc nhiên nhận thêm việc hoặc yêu cầu làm thêm giờ.
-5. Áp dụng thực hành Scrum, Kanban và XP để điều chỉnh kế hoạch mà vẫn giao sản phẩm tăng dần và duy trì chất lượng.
-6. Sử dụng chỉ số dòng công việc, giả định, bằng chứng và dự báo có mức độ chắc chắn phù hợp để trao đổi với các bên liên quan.
+1. Recognize common triggers of change: **scope, resources/capacity, assumptions, dependencies, risks, and fixed deadlines**.
+2. Distinguish **product goal, projected scope, forecast, commitments, and quality standards** so you do not alter what must be preserved.
+3. Follow a plan-adjustment process covering signal detection, verification, impact analysis, option creation, decision, communication, and validation.
+4. Formulate **scope – time – capacity** trade-off options rather than defaulting to taking on extra work or demanding overtime.
+5. Apply Scrum, Kanban, and XP practices to adapt plans while still delivering incremental software and maintaining quality.
+6. Use workflow metrics, assumptions, evidence, and appropriately calibrated forecasts when communicating with stakeholders.
 
-## 2. Kế hoạch là mô hình dự báo, không phải mô tả chắc chắn tương lai
+## 2. A Plan Is a Forecast Model, Not a Certain Description of the Future
 
-Khi viết “tính năng X sẽ hoàn tất trong hai Sprint”, nhóm thường đang ngầm giả định:
+When writing "feature X will finish in two Sprints," a team is implicitly assuming:
 
-- Yêu cầu đủ rõ và người dùng thật cần chức năng đó.
-- Những người có kỹ năng liên quan có đủ thời gian làm việc.
-- Hệ thống đối tác, môi trường kiểm thử và dữ liệu sẵn sàng.
-- Không có sự cố nghiêm trọng chiếm năng lực ngoài dự kiến.
-- Kiểm thử, review, tích hợp và triển khai mất thời gian tương tự các lần trước.
-- Chất lượng cần đạt đã được hiểu và không bị bỏ sót trong ước lượng.
+- Requirements are clear enough and real users need that feature.
+- People with required skills have enough available working time.
+- Partner systems, test environments, and data are ready.
+- No severe incidents consume capacity unexpectedly.
+- Testing, review, integration, and deployment take similar time to past cycles.
+- Required quality is understood and accounted for in estimates.
 
-Khi một giả định sai, **kế hoạch phải được đánh giá lại**, không phải âm thầm giữ nguyên mọi con số. Tuy nhiên, đổi dự báo cũng cần dựa trên bằng chứng thay vì cảm xúc sau một ngày làm việc không thuận lợi.
+When an assumption proves wrong, **the plan must be re-evaluated**, rather than quietly keeping every number intact. Still, revising forecasts should rest on evidence rather than reactions to one bad day.
 
-### 2.1. Phân biệt những thứ thường bị gộp chung
+### 2.1. Distinguishing Things Often Lumped Together
 
-| Khái niệm | Bản chất | Câu hỏi khi có thay đổi |
+| Concept | Nature | Question When Change Occurs |
 | --- | --- | --- |
-| **Product Goal / kết quả mong muốn** | Hướng giá trị cần đạt cho người dùng hoặc tổ chức. | Mục tiêu còn phù hợp hay chính giả định về nhu cầu đã sai? |
-| **Phạm vi dự kiến** | Những khả năng, hạng mục backlog và lựa chọn giải pháp có thể làm. | Phần nào bắt buộc để đạt mục tiêu, phần nào có thể chia nhỏ, hoãn hoặc bỏ? |
-| **Kế hoạch / forecast** | Dự báo về thứ tự thực hiện, phụ thuộc, chi phí và thời gian. | Dữ liệu mới làm thay đổi dự báo ở đâu và mức độ tin cậy bao nhiêu? |
-| **Cam kết** | Nghĩa vụ hoặc trách nhiệm đã thống nhất, có thể liên quan hợp đồng, mục tiêu hoặc thời hạn. | Cần thực hiện đúng nghĩa vụ nào, thay đổi gì phải được người có thẩm quyền phê duyệt? |
-| **Năng lực khả dụng** | Thời gian, kỹ năng, môi trường và nguồn lực thực sự có thể sử dụng. | Bao nhiêu năng lực còn lại và công việc nào đã bị chiếm dụng? |
-| **Chuẩn chất lượng / ràng buộc bắt buộc** | Definition of Done (nếu dùng Scrum), bảo mật, an toàn, pháp lý, tính đúng đắn. | Làm sao bảo vệ chuẩn này khi phạm vi hoặc lịch bị áp lực? |
+| **Product Goal / desired outcome** | Value direction to achieve for users or the organization. | Does the goal still fit, or was the demand assumption wrong? |
+| **Projected scope** | Capabilities, backlog items, and solution options that may be built. | Which part is mandatory for the goal, and what can be split, deferred, or dropped? |
+| **Plan / forecast** | Projection of execution order, dependencies, cost, and duration. | Where does new data alter the forecast, and how confident are we? |
+| **Commitment** | Agreed obligations or responsibilities, potentially involving contracts, goals, or deadlines. | Which exact obligations must hold, and which changes require authorized sign-off? |
+| **Available capacity** | Time, skills, environments, and resources genuinely usable. | How much capacity remains and what work was displaced? |
+| **Quality standards / mandatory constraints** | Definition of Done (if using Scrum), security, safety, compliance, correctness. | How do we protect these bars when scope or schedule faces pressure? |
 
-Ví dụ: **Sprint Goal** trong Scrum tạo mục tiêu chung cho một Sprint; nó không đồng nhất với danh sách từng Product Backlog Item được dự kiến hoàn tất. Một thay đổi có thể khiến nhóm thương lượng lại phạm vi mà vẫn bảo vệ Sprint Goal và chất lượng.
+Example: the **Sprint Goal** in Scrum provides a shared objective for a Sprint; it is not identical to the list of individual Product Backlog Items projected to finish. A change may prompt negotiating scope while still protecting the Sprint Goal and quality.
 
-### 2.2. “Tam giác” phạm vi – thời gian – nguồn lực và điều kiện chất lượng
+### 2.2. The "Scope – Time – Resources" Triangle and Quality Constraints
 
-Một cách đơn giản để bắt đầu trao đổi là nhìn ba yếu tố:
+A simple way to frame trade-off conversations is looking at three levers:
 
-1. **Phạm vi:** Bao nhiêu khả năng phải giao, mức phức tạp và phụ thuộc ra sao?
-2. **Thời gian:** Khi nào cần kết quả? Mốc nào dự báo, mốc nào thực sự cố định?
-3. **Năng lực/chi phí:** Có ai làm, có kỹ năng và thời gian không; ngân sách hạn chế đến đâu?
+1. **Scope:** How many capabilities must ship, and how complex or dependent are they?
+2. **Time:** When is the outcome needed? Which dates are forecasts and which are truly fixed?
+3. **Capacity / cost:** Who is available, with what skills and time; how tight is the budget?
 
-Khi một yếu tố thay đổi, ít nhất một phần kế hoạch cần được xem lại. **Chất lượng không nên là “van xả” mặc định** để giữ nguyên cả ba yếu tố kia. Bỏ kiểm thử hồi quy, xử lý lỗi dữ liệu hoặc kiểm soát truy cập có thể làm ngày giao trông đẹp hơn nhưng chuyển chi phí và rủi ro sang người dùng.
+When one lever moves, at least part of the plan must be revisited. **Quality should never be the default "release valve"** to hold all three others frozen. Dropping regression tests, data error handling, or access checks makes dates look nicer while pushing cost and risk onto users.
 
 ~~~text
-Thêm phạm vi + Giữ ngày giao + Giữ năng lực
+Added scope + Fixed delivery date + Fixed capacity
               |
               v
-     Phải xem lại giả định, chia nhỏ và ưu tiên
-     hoặc thương lượng thêm thời gian/năng lực.
-     KHÔNG tự động: bỏ kiểm thử, hạ DoD, ép làm thêm giờ.
+     Must revisit assumptions, slice, and prioritize
+     or negotiate extra time/capacity.
+     DO NOT default to: skipping tests, lowering DoD, forcing overtime.
 ~~~
 
-Không phải cứ tăng thêm một người thì tiến độ giảm đúng một phần tương ứng: onboarding, phối hợp và phụ thuộc kỹ thuật có thể khiến lợi ích đến chậm. Năng lực **không hoàn toàn thay thế cho nhau** giữa chuyên môn backend, bảo mật, kiểm thử và vận hành.
+Adding one person does not cut schedule proportionally: onboarding, coordination, and technical dependencies delay payoff. Capacity is **not fully interchangeable** across backend, security, testing, and operations expertise.
 
-## 3. Nhận diện các loại thay đổi và câu hỏi cần hỏi
+## 3. Identifying Change Types and Questions to Ask
 
-| Tín hiệu | Ví dụ | Điều cần xác minh | Phương án thường có |
+| Signal | Example | What to Verify | Common Options |
 | --- | --- | --- | --- |
-| **Phạm vi tăng** | Bên liên quan yêu cầu thêm thông báo SMS và bộ lọc địa điểm. | Có gắn Product Goal? Điều gì bắt buộc? Chi phí trì hoãn? | Sắp lại backlog, chia lát cắt, thương lượng ngày hoặc hoãn mục ít giá trị. |
-| **Phạm vi đổi bản chất** | Người dùng không cần bộ lọc mà cần xác nhận lịch rõ hơn. | Bằng chứng và độ đại diện có đủ? | Thay giải pháp, cập nhật user story và tiêu chí chấp nhận. |
-| **Năng lực giảm** | Thành viên nghỉ đột xuất hoặc bị điều sang sự cố. | Mất kỹ năng gì, trong bao lâu, có việc đang dở? | Giảm phạm vi, chuyển giao tri thức, xử lý điểm nghẽn, cập nhật dự báo. |
-| **Năng lực tăng** | Có thêm người tham gia hoặc công cụ tự động hóa. | Khả năng hòa nhập, phụ thuộc, lợi ích thực tế? | Bổ sung việc có thể làm độc lập, giữ giới hạn WIP, xem lại sau. |
-| **Giả định kỹ thuật sai** | API không có chức năng retry an toàn như dự kiến. | Tài liệu, kết quả thử nghiệm, phương án thay thế? | Spike có giới hạn, đổi thiết kế, giảm hoặc hoãn phạm vi. |
-| **Phụ thuộc trễ** | Đối tác không cấp quyền sandbox kịp. | Có thể thử độc lập phần nào? Khi nào có đầu vào? | Chuyển thứ tự việc, mock có kiểm soát, làm rõ rủi ro tích hợp. |
-| **Sự cố/luật mới** | Lỗ hổng bảo mật hoặc hạn tuân thủ xuất hiện. | Mức độ khẩn cấp, phạm vi và thẩm quyền? | Kích hoạt ứng cứu hoặc ưu tiên nghĩa vụ, công khai ảnh hưởng tới kế hoạch khác. |
-| **Chỉ số sản phẩm đổi** | Tỷ lệ hoàn tất luồng giảm sau khi giao một phần tính năng. | Có lỗi đo, thay đổi mẫu hay tác động thật? | Kiểm chứng, thử lát cắt sửa, xem lại ưu tiên giải pháp. |
+| **Scope grows** | Stakeholder asks for SMS notifications and location filters. | Does it serve the Product Goal? What is mandatory? Cost of delay? | Reorder backlog, slice smaller, negotiate dates, or defer lower-value items. |
+| **Scope changes nature** | Users need clearer booking confirmation rather than filters. | Is evidence strong and representative enough? | Swap solution, update user story and acceptance criteria. |
+| **Capacity drops** | Member takes unexpected leave or pulls into incident response. | Which skills are lost, for how long, what is in progress? | Trim scope, hand off knowledge, clear bottlenecks, refresh forecast. |
+| **Capacity grows** | New teammate joins or test automation speeds up. | Onboarding needs, dependencies, real net payoff? | Add independent work, uphold WIP limits, re-evaluate later. |
+| **Technical assumption fails** | Partner API lacks safe retry behavior as expected. | Docs, test results, fallback options? | Timeboxed spike, change design, reduce or defer scope. |
+| **Dependency slips** | Partner misses sandbox access delivery. | What can be tested independently? When will input arrive? | Reorder items, bounded mocks, clarify integration risk. |
+| **Incident / new law** | Security vulnerability or compliance deadline appears. | Urgency, scope, and authority? | Trigger incident response or prioritize obligation; announce impact on other plans. |
+| **Product metric shifts** | Flow completion rate drops after shipping a slice. | Measurement bug, sample shift, or real impact? | Verify data, test a fix slice, revisit solution priority. |
 
-Không phải thay đổi nào cũng cần lập lại toàn bộ roadmap. Nhóm nên xác định **tầm ảnh hưởng**: thay đổi kế hoạch ngày, Sprint, lần phát hành, hay chiến lược sản phẩm.
+Not every change requires rebuilding the entire roadmap. Identify **blast radius**: daily plan, Sprint, release wave, or product strategy.
 
-### 3.1. Trigger: khi nào bắt buộc xem lại kế hoạch?
+### 3.1. Triggers: When Is Replanning Mandatory?
 
-Nhóm nên định nghĩa trước một số **tín hiệu kích hoạt xem lại**, ví dụ:
+Define **review triggers** upfront, such as:
 
-- Bằng chứng làm giả định cốt lõi trong thiết kế trở nên không còn đáng tin.
-- Năng lực khả dụng giảm đủ để ảnh hưởng Sprint Goal hoặc mốc phụ thuộc.
-- Một hạng mục bắt buộc tăng phạm vi hoặc có ngày hạn mới.
-- Sự cố khiến hệ thống không còn đạt điều kiện an toàn/chất lượng.
-- Chỉ số flow cho thấy công việc bị chặn liên tục hoặc dự báo không còn phù hợp.
-- Phần mềm đã giao chứng minh một tính năng tiếp theo ít giá trị hơn dự kiến.
+- Evidence makes a core design assumption unreliable.
+- Available capacity drops enough to threaten the Sprint Goal or dependency milestones.
+- Mandatory scope expands or a new hard deadline appears.
+- An incident leaves the system below safety/quality thresholds.
+- Flow metrics show persistent blocking or forecasts clearly diverging.
+- Delivered software proves a follow-on feature carries less value than expected.
 
-Trigger không phải quy tắc “cứ một ngày chậm là phải báo đổi ngày giao”. Một ngày biến động thông thường có thể nằm trong bất định của dự báo; điều quan trọng là **tác động thực chất** tới mục tiêu và khả năng giao.
+A trigger does not mean "one day late forces changing the launch date." Normal daily variance sits inside forecast uncertainty; what matters is **substantive impact** on goals and delivery capability.
 
-## 4. Quy trình điều chỉnh kế hoạch có kiểm soát
+## 4. Controlled Plan-Adjustment Process
 
 ~~~mermaid
 flowchart TD
-    A["Thay đổi hoặc bằng chứng mới"] --> B["Xác minh dữ kiện và mức khẩn cấp"]
-    B --> C{"Có sự cố / nghĩa vụ cần hành động ngay?"}
-    C -->|Có| D["Ứng cứu hoặc xử lý theo thẩm quyền"]
-    C -->|Không| E["Đánh giá mục tiêu, phạm vi, năng lực, phụ thuộc"]
+    A["Change or new evidence"] --> B["Verify facts and urgency"]
+    B --> C{"Incident / obligation needing immediate action?"}
+    C -->|Yes| D["Respond or handle per authority"]
+    C -->|No| E["Assess goal, scope, capacity, dependencies"]
     D --> E
-    E --> F["Tạo phương án và dự báo có giả định"]
-    F --> G["Người có trách nhiệm chọn / thương lượng"]
-    G --> H["Cập nhật backlog và kế hoạch, truyền đạt tác động"]
-    H --> I["Giao lát cắt an toàn, đo và kiểm tra lại"]
+    E --> F["Build options and assumption-backed forecasts"]
+    F --> G["Accountable roles choose / negotiate"]
+    G --> H["Update backlog and plan, communicate impact"]
+    H --> I["Ship safe slice, measure, and re-check"]
     I --> B
 ~~~
 
-### Bước 1 — Ghi nhận sự thay đổi mà không vội chọn giải pháp
+### Step 1 — Capture the Change Without Jumping to a Solution
 
-Ghi rõ:
+Record clearly:
 
-- **Điều gì mới?** Yêu cầu, dữ liệu, sự cố, rủi ro, thay đổi nhân sự hay phụ thuộc?
-- **Nguồn:** Dữ liệu sản phẩm, người dùng, tài liệu đối tác, log kỹ thuật, chính sách?
-- **Phần đã biết và chưa biết:** Quan sát cụ thể khác với suy luận như thế nào?
-- **Mức khẩn cấp:** Có thiệt hại đang xảy ra hay ngày hạn bắt buộc không?
-- **Quyết định bị ảnh hưởng:** Cần đổi phạm vi, phương án, thứ tự, mốc giao hay cả mục tiêu?
+- **What is new?** Requirement, data, incident, risk, staffing shift, or dependency?
+- **Source:** Product analytics, users, partner docs, technical logs, policy?
+- **Knowns vs. unknowns:** How do concrete observations differ from inferences?
+- **Urgency:** Is active harm occurring or is there a mandatory deadline?
+- **Impacted decisions:** Must we change scope, approach, order, milestones, or the goal itself?
 
-Ví dụ: “API gửi xác nhận mất trung bình 2,4 giây trong 30 phép đo ở sandbox” là quan sát có điều kiện; “production sẽ luôn mất hơn hai giây” là suy diễn chưa đủ bằng chứng. Không nên đổi toàn bộ roadmap chỉ dựa trên một phép thử chưa đại diện.
+Example: "Confirmation API averaged 2.4 seconds across 30 sandbox calls" is a conditional observation; "production will always exceed two seconds" is an inference lacking sufficient proof. Do not scrap an entire roadmap over one unrepresentative test.
 
-### Bước 2 — Khôi phục bức tranh kế hoạch hiện tại
+### Step 2 — Reconstruct the Current Plan Baseline
 
-Trước khi thay đổi, cần có **baseline**:
+Before modifying, establish the **baseline**:
 
-1. Mục tiêu hiện tại và kết quả cần chứng minh.
-2. Những Product Backlog Item quan trọng, công việc dở dang và phụ thuộc.
-3. Dự báo thời gian/năng lực còn lại cùng các giả định.
-4. Tiêu chí chấp nhận, DoD hoặc yêu cầu chất lượng khác.
-5. Các cam kết hợp đồng, mốc pháp lý, hạn triển khai đối tác.
+1. Current goal and outcomes needing validation.
+2. Key Product Backlog Items, work in progress, and dependencies.
+3. Remaining time/capacity forecasts with assumptions.
+4. Acceptance criteria, DoD, and other quality requirements.
+5. Contractual commitments, compliance dates, partner launch dates.
 
-Không có baseline, rất khó giải thích “đổi kế hoạch” đã đổi điều gì. Một ghi chú ngắn đủ để so sánh trước và sau, không cần tạo bản kế hoạch mới hàng chục trang.
+Without a baseline, explaining what "replanning" changed is hard. A brief note suffices to compare before and after—no need for a 30-page plan document.
 
-### Bước 3 — Phân tích tác động trên ba trục
+### Step 3 — Analyze Impact Across Three Axes
 
-| Trục | Điều cần làm rõ |
+| Axis | What to Clarify |
 | --- | --- |
-| **Giá trị/phạm vi** | Những khả năng nào mất/được; khách hàng có thể nhận giá trị sớm bằng lát cắt nhỏ hơn không? |
-| **Năng lực/dòng công việc** | Ai còn khả dụng; kỹ năng nào là nút thắt; WIP, công việc bị chặn và chuyển ngữ cảnh ra sao? |
-| **Thời gian/rủi ro** | Dự báo mốc bàn giao thay đổi thế nào; có hạn bắt buộc, chi phí trì hoãn hoặc nguy cơ vận hành nào? |
+| **Value / scope** | Which capabilities are gained/lost; can customers still get early value via a smaller slice? |
+| **Capacity / workflow** | Who remains available; which skills bottleneck; how are WIP, blocked items, and context switching affected? |
+| **Time / risk** | How do milestone forecasts shift; are there hard deadlines, cost of delay, or operational hazards? |
 
-Nếu giả định thay đổi, đánh giá **độ tin cậy của thông tin mới** và xem có cần khảo sát có giới hạn (*timeboxed spike*) hay không. Nếu mất năng lực, phân tích những mục phụ thuộc vào kỹ năng bị thiếu; đừng chỉ trừ một tỷ lệ phần trăm khỏi toàn bộ thời gian như thể mọi công việc có thể thay thế nhau.
+If assumptions changed, evaluate **reliability of the new info** and whether a *timeboxed spike* is needed. If capacity dropped, trace items relying on the missing skill rather than subtracting a flat percentage across all hours as if tasks were interchangeable.
 
-### Bước 4 — Thiết kế các phương án chứ không chỉ công bố một ngày mới
+### Step 4 — Design Options Instead of Only Announcing a New Date
 
-Ít nhất nên thử so sánh các lựa chọn hợp lệ:
+Compare at least a few valid choices:
 
-- **Giữ ngày, giảm phạm vi:** Giao một lát cắt dọc đủ tạo giá trị và đạt chất lượng; hoãn phần không thiết yếu.
-- **Giữ phạm vi, đổi dự báo thời gian:** Khi chức năng đã cam kết quan trọng hơn mốc có thể thương lượng.
-- **Giữ mục tiêu, thay giải pháp:** Bằng chứng cho thấy cách khác đơn giản và ít rủi ro hơn.
-- **Tăng năng lực có mục tiêu:** Chỉ khi người bổ sung có kỹ năng, thời gian hòa nhập và khả năng làm việc độc lập phù hợp.
-- **Tạm dừng để giảm rủi ro:** Spike ngắn hoặc ứng cứu sự cố khi tiếp tục triển khai có thể gây thiệt hại lớn.
-- **Dừng/loại bỏ công việc:** Nếu giả định giá trị đã bị bác bỏ.
+- **Keep date, trim scope:** Ship a vertical slice delivering value at quality; defer non-essentials.
+- **Keep scope, update time forecast:** When committed capability outweighs negotiable dates.
+- **Keep goal, change solution:** Evidence reveals a simpler, lower-risk approach.
+- **Targeted capacity boost:** Only when added people bring needed skills, onboarding time, and independent work.
+- **Pause to cut risk:** Short spike or incident response when pushing ahead risks major harm.
+- **Stop / drop work:** When the value hypothesis has been disproven.
 
-Điều nên tránh là “phương án duy nhất: mọi người cố gắng hơn”. Làm thêm giờ liên tục hoặc bỏ chất lượng không phải kế hoạch rủi ro thấp.
+Avoid "only option: everyone works harder." Sustained overtime or dropping quality is not a low-risk plan.
 
-### Bước 5 — Chọn phương án với quyền quyết định rõ
+### Step 5 — Select an Option with Clear Decision Authority
 
-Trong Scrum, **Product Owner** chịu trách nhiệm tối đa hóa giá trị và quản lý hiệu quả Product Backlog; **Developers** lập kế hoạch thực hiện Sprint, điều chỉnh Sprint Backlog, bảo đảm chất lượng và tạo Increment; **Scrum Master** giúp Scrum Team và tổ chức thực hành Scrum hiệu quả. Những ràng buộc an toàn, ngân sách, hợp đồng hoặc phát hành có thể thuộc các thẩm quyền khác trong tổ chức.
+In Scrum, the **Product Owner** is accountable for maximizing value and effective Product Backlog management; **Developers** plan Sprint execution, adapt the Sprint Backlog, ensure quality, and build Increments; the **Scrum Master** helps the Scrum Team and organization apply Scrum effectively. Safety, budget, contractual, or release constraints may involve other organizational authorities.
 
-Người quyết định cần biết **đánh đổi và bằng chứng**, không chỉ nhận lời đề nghị “xin lùi hai tuần”. Nếu thay đổi ảnh hưởng cam kết với khách hàng, cần trao đổi và thương lượng đúng thẩm quyền. Một buổi thảo luận có nhiều người tham gia **không tự động chuyển quyền chốt** từ người chịu trách nhiệm sang người điều phối.
+Decision-makers need **trade-offs and evidence**, not just a request to "push two weeks." If customer commitments are impacted, consult and negotiate with the right authorities. A broad group discussion **does not automatically shift sign-off authority** from accountable owners to a facilitator.
 
-### Bước 6 — Cập nhật tài liệu làm việc và công khai phần bị đổi
+### Step 6 — Update Working Artifacts and Publish Changes
 
-Cập nhật **những nơi nhóm thực sự dùng để làm việc**:
+Update **the places the team actually uses to work**:
 
-- Product Backlog: thứ tự, phạm vi, mô tả, phụ thuộc và tiêu chí chấp nhận.
-- Kế hoạch Sprint hoặc workflow Kanban: mục tiêu, WIP, công việc bị chặn, chính sách kéo việc.
-- Roadmap/mốc phát hành: kết quả dự kiến, khoảng thời gian và mức chắc chắn.
-- Bảng rủi ro/giả định: điều cần kiểm chứng, trách nhiệm, ngày xem lại.
-- Quyết định với bên liên quan: ai chốt, phương án nào được chọn, phần nào hoãn và vì sao.
+- Product Backlog: order, scope, descriptions, dependencies, and acceptance criteria.
+- Sprint plan or Kanban workflow: goal, WIP, blocked items, pull policies.
+- Roadmap/release milestones: projected outcomes, timeframes, and confidence.
+- Risk/assumption log: what to verify, owner, review date.
+- Stakeholder decisions: who signed off, which option won, what deferred and why.
 
-Không nên cập nhật chỉ một slide báo cáo rồi để các ticket và mục tiêu thực thi giữ nguyên. Đó là nguồn tạo hai “sự thật” khác nhau cho cùng một dự án.
+Never update only a slide deck while leaving execution tickets and goals untouched. That creates two conflicting "truths" for one project.
 
-### Bước 7 — Giao phần nhỏ, quan sát và điều chỉnh lần tiếp
+### Step 7 — Deliver Small, Observe, and Adjust Next Time
 
-Triển khai theo lát cắt đủ giá trị và an toàn; dùng kiểm thử tự động, CI, review, feature flag hoặc rollout có kiểm soát khi phù hợp. Sau đó kiểm tra **outcome**, lỗi, độ tin cậy và flow. Nếu dữ liệu mới lại phủ nhận giả định, kế hoạch tiếp tục được xem xét. Mục tiêu là **học và thích ứng nhanh hơn chi phí sai hướng**, không phải đạt một kế hoạch vĩnh viễn chính xác.
+Ship a sufficiently valuable, safe slice using automated tests, CI, reviews, feature flags, or controlled rollouts where appropriate. Then inspect **outcomes**, defects, reliability, and flow. If new data disproves assumptions again, re-examine the plan. The objective is **learning and adapting faster than the cost of heading the wrong way**, not achieving an eternally static plan.
 
-## 5. Điều chỉnh khi **phạm vi** thay đổi
+## 5. Adjusting When **Scope** Changes
 
-Thay đổi phạm vi có thể là **bổ sung yêu cầu**, **đổi hành vi mong muốn**, **bỏ một khả năng không còn giá trị**, hoặc **làm rõ trường hợp biên vốn đã cần để đạt chất lượng**. Các trường hợp này khác nhau về nghĩa vụ và cách xử lý.
+Scope change may mean **adding requirements**, **changing expected behavior**, **dropping a low-value capability**, or **clarifying edge cases already required for quality**. These differ in obligations and handling.
 
-### 5.1. Phân loại trước khi nhận hoặc từ chối
+### 5.1. Classify Before Accepting or Rejecting
 
-| Loại thay đổi | Ví dụ | Cách xử lý phù hợp |
+| Change Type | Example | Appropriate Handling |
 | --- | --- | --- |
-| Tính năng mới không gắn với mục tiêu gần | Thêm giao diện chọn màu lịch. | Ghi nhận giá trị, đưa vào Product Backlog để sắp thứ tự; không tự động chen vào Sprint đang chạy. |
-| Điều kiện bắt buộc để hành vi đúng | Không cho hai khách cùng chiếm một khung giờ. | Xử lý như điều kiện tính đúng đắn; điều chỉnh kế hoạch nhưng không hạ chất lượng. |
-| Phản hồi người dùng làm đổi giả định | Người dùng cần trạng thái xác nhận rõ thay vì bộ lọc. | Kiểm tra bằng chứng, đổi thứ tự hoặc giải pháp và cập nhật tiêu chí chấp nhận. |
-| Nghĩa vụ mới | API đối tác sẽ ngừng phiên bản cũ trong một tháng. | Xác minh ngày hạn, phụ thuộc, nguồn lực; sắp kế hoạch trước hạn. |
-| Yêu cầu chưa đủ bằng chứng | “Cần AI để hiện đại hơn.” | Làm rõ nhu cầu, giả thuyết và khảo sát giới hạn nếu chi phí đầu tư lớn. |
+| New feature unrelated to near-term goal | Add calendar color picker. | Capture value, put in Product Backlog to order; do not inject mid-Sprint automatically. |
+| Mandatory condition for correctness | Prevent two customers from booking the same slot. | Treat as correctness condition; adjust plan without lowering quality. |
+| User feedback shifting assumptions | Users need clear confirmation status rather than filters. | Verify evidence, reorder or swap solution, update acceptance criteria. |
+| New obligation | Partner API deprecates old version in one month. | Confirm deadline, dependencies, resources; schedule ahead of cutoff. |
+| Unproven request | "Need AI to look modern." | Clarify need, hypothesis, and bounded discovery if investment is large. |
 
-### 5.2. Dùng chia lát cắt dọc để giữ mục tiêu
+### 5.2. Use Vertical Slicing to Protect the Goal
 
-Giả sử kế hoạch ban đầu gồm “đặt lịch, tự đổi lịch, thông báo email, thông báo SMS, lọc nhiều địa điểm”. Nếu phạm vi cần giảm để kịp mốc có ý nghĩa, nhóm có thể ưu tiên **đặt lịch hợp lệ và xác nhận trên màn hình**, rồi phát triển tự đổi lịch và thông báo mở rộng sau. Đây là lựa chọn theo **giá trị và phụ thuộc**, không phải chia phần bằng cách xây toàn bộ database Sprint này, toàn bộ API Sprint sau và UI ở cuối rồi gọi mỗi lần là một bản giao người dùng sử dụng được.
+Suppose the initial plan covers "book appointment, self-reschedule, email notifications, SMS notifications, multi-location filters." If scope must shrink to hit a meaningful milestone, prioritize **valid booking and on-screen confirmation**, saving self-rescheduling and extra notifications for later. This chooses by **value and dependencies**, rather than building all DB this Sprint, all API next Sprint, and UI last while calling each layer usable.
 
-Một user story có thể diễn đạt:
+A user story might read:
 
-> “Là khách cần tư vấn, tôi muốn chọn một khung giờ đang trống và nhận xác nhận đặt lịch, để biết yêu cầu của mình đã được ghi nhận.”
+> "As a consultation guest, I want to pick an open slot and receive a booking confirmation so I know my request was recorded."
 
-Tiêu chí chấp nhận phải rõ với giờ hết chỗ, mạng chậm, yêu cầu gửi lặp và dữ liệu cá nhân cần bảo vệ. **Giảm phạm vi không có nghĩa giảm những điều kiện tối thiểu để chức năng đã chọn hoạt động an toàn.**
+Acceptance criteria must cover sold-out slots, slow networks, duplicate submits, and personal data protection. **Reducing scope never means reducing minimum conditions for selected features to operate safely.**
 
-### 5.3. Không áp dụng “phạm vi cố định” với mọi thứ
+### 5.3. Do Not Apply "Fixed Scope" to Everything
 
-Một hạn tuân thủ có thể bắt buộc một số chức năng; một chương trình thử nghiệm thị trường có thể linh hoạt nhiều hơn với phạm vi. Hãy đánh dấu điều **bắt buộc**, **nên có** và **có thể hoãn** trong ngữ cảnh mục tiêu cụ thể. Có thể dùng MoSCoW để thảo luận, nhưng nếu mọi yêu cầu đều được gọi “Must have”, công cụ không giúp phân biệt.
+A compliance deadline may mandate specific functions; a market experiment allows far more scope flexibility. Mark items as **mandatory**, **should-have**, or **deferrable** relative to the concrete goal. MoSCoW can aid discussion, though if everything gets labeled "Must have," the tool stops distinguishing anything.
 
-### 5.4. Đối phó với hiện tượng mở rộng phạm vi âm thầm
+### 5.4. Countering Silent Scope Creep
 
-Một yêu cầu mới có thể “chỉ thêm nút này” nhưng đòi sửa API, dữ liệu, quyền truy cập và kiểm thử. Để ngăn **scope creep**, nhóm cần:
+A request framed as "just add this button" may demand API, schema, permission, and test changes. To curb **scope creep**:
 
-1. Làm rõ vấn đề và tiêu chí chấp nhận trước khi ước lượng.
-2. Kiểm tra phụ thuộc và rủi ro, gồm triển khai/vận hành.
-3. Chọn phương án: thay thế một mục khác, hoãn yêu cầu, đổi thời gian hoặc cấp năng lực thật sự.
-4. Cập nhật backlog và thông báo rõ lựa chọn.
+1. Clarify problem and acceptance criteria before estimating.
+2. Check dependencies and risks, including deployment/operations.
+3. Pick an option: replace another item, defer request, adjust timeline, or allocate real capacity.
+4. Update backlog and communicate the choice clearly.
 
-Không cần thành lập hội đồng xét thay đổi cho mọi chỉnh sửa nhỏ. Mục đích là **tránh để việc mới tăng mà kế hoạch cũ giả vờ không bị ảnh hưởng**.
+You do not need a change-control board for every tiny tweak. The point is **preventing new work from growing while pretending the old plan is unaffected**.
 
-## 6. Điều chỉnh khi **nguồn lực hoặc năng lực** thay đổi
+## 6. Adjusting When **Resources or Capacity** Change
 
-Nói “nhóm thiếu một người” mới chỉ là tín hiệu. Muốn lập lại kế hoạch, cần biết **năng lực nào bị mất**, thời lượng, công việc đang bị chặn và điều có thể làm thay.
+Saying "we're short one person" is only a signal. To replan, you must know **which capacity was lost**, for how long, what work is blocked, and what can substitute.
 
-### 6.1. Phân biệt số người và năng lực có thể dùng
+### 6.1. Distinguishing Headcount from Usable Capacity
 
-Năng lực thực tế chịu ảnh hưởng bởi:
+Realistic capacity depends on:
 
-- Ngày làm việc, nghỉ phép, hỗ trợ khách hàng và trực vận hành.
-- Kỹ năng/tri thức chuyên môn: người biết hệ thống tích hợp đối tác có thể là điểm nghẽn riêng.
-- Review, kiểm thử, deploy và thời gian chờ quyết định.
-- WIP và chi phí chuyển ngữ cảnh giữa nhiều hạng mục.
-- Khả năng sẵn sàng của môi trường, dữ liệu thử, quyền truy cập, nhà cung cấp.
-- Onboarding và phối hợp khi có người mới.
+- Workdays, leave, customer support, and on-call duties.
+- Specialized skills/domain knowledge: someone holding partner-integration know-how can be a unique bottleneck.
+- Reviews, testing, deploys, and decision wait times.
+- WIP and context-switching overhead across multiple items.
+- Readiness of environments, test data, access permissions, and vendors.
+- Onboarding and coordination when new people join.
 
-Nếu một người có kiến thức duy nhất về API nghỉ đột xuất, kế hoạch có thể cần **chuyển công việc liên quan sang sau**, **pair programming để chia sẻ tri thức** hoặc **giảm phụ thuộc**. Không thể kết luận chỉ cần thêm 20% thời gian cho mọi task.
+If the sole person knowing the API takes sudden leave, the plan may need **deferring related work**, **pair programming to transfer knowledge**, or **reducing dependencies**. You cannot simply add 20% to every task duration.
 
-### 6.2. Bài toán năng lực minh họa
+### 6.2. Illustrative Capacity Calculation
 
-Giả sử Scrum Team có **4 Developers** trong một Sprint 10 ngày làm việc, tổng thời gian lịch lý thuyết là **40 người-ngày**. Sau khi xét hoạt động phối hợp, hỗ trợ thường xuyên và thời gian nghỉ đã biết, nhóm dự báo **32 người-ngày** có thể phân bổ cho những việc dự kiến; các con số chỉ nhằm minh họa, không là tiêu chuẩn.
+Suppose a Scrum Team has **4 Developers** in a 10-working-day Sprint, totaling **40 theoretical calendar person-days**. After accounting for recurring coordination, routine support, and known leave, the team forecasts **32 allocatable person-days** for planned items; numbers are purely illustrative, not benchmarks.
 
-| Hạng mục dự kiến | Công sức tương đối minh họa |
+| Planned Item | Illustrative Relative Effort |
 | --- | ---: |
-| Sửa luồng xác nhận và kiểm thử hồi quy | 8 người-ngày |
-| Tính năng chọn giờ trống | 10 người-ngày |
-| Spike API xác nhận đối tác | 4 người-ngày |
-| Cải thiện log và cảnh báo đặt lịch | 4 người-ngày |
-| Dự phòng cho bất định đã biết trong phạm vi dự báo | 6 người-ngày |
-| **Tổng dự báo** | **32 người-ngày** |
+| Fix confirmation flow and regression tests | 8 person-days |
+| Open-slot picker feature | 10 person-days |
+| Partner confirmation API spike | 4 person-days |
+| Improve booking logs and alerts | 4 person-days |
+| Reserve for known uncertainty within projected scope | 6 person-days |
+| **Total forecast** | **32 person-days** |
 
-Giữa Sprint, một Developer phải dành bốn ngày hỗ trợ sự cố, làm năng lực dành cho công việc dự kiến giảm **4 người-ngày**, còn khoảng **28 người-ngày** theo mô hình minh họa. Nếu sự cố làm đứt quãng cả nhóm, tác động thực tế có thể **lớn hơn bốn** vì thời gian phối hợp và chuyển ngữ cảnh.
+Mid-Sprint, one Developer spends four days on an incident, reducing available capacity for planned work by **4 person-days** down to roughly **28 person-days** in the illustrative model. If the incident disrupts the whole team, real impact may **exceed four** due to coordination and context switching.
 
-**Ba lựa chọn cần thảo luận:**
+**Three options to discuss:**
 
-1. **Giảm phạm vi:** Hoãn một phần cải thiện log chưa bắt buộc hoặc chia tính năng chọn giờ thành lát cắt nhỏ hơn, vẫn giữ các điều kiện chất lượng thiết yếu.
-2. **Đổi thứ tự:** Ưu tiên công việc không phụ thuộc Developer bị điều đi; giữ mục tiêu khả thi.
-3. **Đổi dự báo:** Nếu phần còn lại bắt buộc, minh bạch nguy cơ không hoàn tất trong Sprint và thương lượng phạm vi với Product Owner.
+1. **Trim scope:** Defer non-mandatory log improvements or split the slot picker into a smaller slice, keeping essential quality intact.
+2. **Reorder:** Prioritize work independent of the pulled Developer; protect achievable goals.
+3. **Update forecast:** If remaining work is mandatory, surface risk of not finishing in-Sprint and negotiate scope with the Product Owner.
 
-Không tự động chọn “tất cả làm thêm một ngày” để bù vào con số. **Người-ngày là mô hình công sức**, không bảo đảm công việc có thể chia đều hoặc kết thúc trước ngày cố định.
+Never default to "everyone works an extra day" to make numbers match. **Person-days are an effort model**, not a guarantee work splits evenly or finishes by a fixed date.
 
-### 6.3. Khi bổ sung người chưa chắc giải ngay điểm nghẽn
+### 6.3. Adding People Rarely Fixes Immediate Bottlenecks
 
-Một người mới cần quyền truy cập, hiểu kiến trúc và thời gian onboarding. Nếu công việc đã sát ngày giao, việc bổ sung người có thể làm tăng nhu cầu review và hỗ trợ trong ngắn hạn. Hỏi:
+A new member needs access rights, architecture context, and onboarding time. Near delivery dates, adding staff can raise review and mentoring overhead short term. Ask:
 
-- Có hạng mục nào **độc lập, rõ ràng và ít phụ thuộc** để người mới nhận?
-- Ai chịu trách nhiệm hướng dẫn và review?
-- Khi nào hiệu quả thực sự bắt đầu tăng?
-- Liệu hỗ trợ tự động hóa hoặc tháo phụ thuộc có tác động lớn hơn thêm người?
+- Is there an **independent, clear, low-dependency** item for a newcomer?
+- Who owns mentoring and reviews?
+- When does net throughput actually increase?
+- Would automation or dependency removal beat adding headcount?
 
-Giải pháp bền vững bao gồm chia sẻ tri thức, pair programming, kiểm thử tự động và giảm điểm nghẽn, không chỉ thay đổi số lượng thành viên.
+Sustainable resilience comes from knowledge sharing, pair programming, automated tests, and removing bottlenecks—not just altering headcount.
 
-## 7. Điều chỉnh khi **giả định** hoặc phụ thuộc thay đổi
+## 7. Adjusting When **Assumptions** or Dependencies Change
 
-Kế hoạch Agile là quá trình liên tục xác minh giả định. Một thay đổi về giả định có thể **đáng kể hơn** thay đổi phạm vi nhỏ vì nó làm sai cơ sở chọn giải pháp.
+Agile planning is continuously validating assumptions. A shifted assumption can be **more consequential** than a minor scope tweak because it invalidates why a solution was picked.
 
-### 7.1. Bắt đầu bằng danh sách giả định có tác động
+### 7.1. Start with High-Impact Assumptions
 
-| Giả định | Bằng chứng hiện tại | Rủi ro nếu sai | Cách kiểm tra |
+| Assumption | Current Evidence | Risk If Wrong | How to Test |
 | --- | --- | --- | --- |
-| Người dùng muốn tự đổi lịch hơn là gọi tổng đài. | Phản hồi từ bộ phận hỗ trợ, chưa có khảo sát hành vi. | Xây chức năng ít dùng. | Phỏng vấn theo tác vụ thật, đo yêu cầu đổi lịch và thử bản mẫu. |
-| API đối tác hỗ trợ khóa chống yêu cầu lặp. | Đọc tài liệu, chưa kiểm tra timeout. | Lịch trùng hoặc kết quả không xác định. | Spike có timebox thử retry, timeout và yêu cầu đồng thời. |
-| Thời gian review trung bình dưới một ngày. | Dữ liệu từ chu kỳ trước, chưa tính nhân sự nghỉ. | Tắc luồng, trễ tích hợp. | Xem WIP và cycle time theo trạng thái trong các tuần gần. |
-| Môi trường sandbox có hành vi tương tự production. | Chưa được đối tác xác nhận. | Lỗi chỉ xuất hiện sau phát hành. | Xác minh hợp đồng, thử điều kiện có thể mô phỏng, rollout có giám sát. |
+| Users prefer self-rescheduling over calling support. | Support team impression; no behavioral study yet. | Building rarely used feature. | Task-based interviews, count reschedule requests, prototype test. |
+| Partner API supports idempotency keys against duplicates. | Read docs; untested under timeouts. | Duplicate bookings or indeterminate results. | Timeboxed spike testing retries, timeouts, and concurrent requests. |
+| Average review turnaround is under one day. | Prior cycle data; ignores upcoming leave. | Stalled flow, delayed integration. | Watch WIP and per-status cycle time in recent weeks. |
+| Sandbox mimics production behavior. | Unconfirmed by partner. | Bugs appear only post-release. | Verify contract, test simulatable conditions, monitored rollout. |
 
-Khi một giả định bị bác bỏ, hãy xác định **quyết định nào phụ thuộc vào nó**. Không cần khảo sát mọi bất định trước khi phát triển. Ưu tiên những giả định **chưa chắc và nếu sai sẽ gây hậu quả lớn**.
+When an assumption is disproven, identify **which decisions depend on it**. You do not need to test every unknown upfront; focus on assumptions that are **uncertain and costly if wrong**.
 
-### 7.2. Spike có giới hạn để ra quyết định, không phải nghiên cứu vô hạn
+### 7.2. Timeboxed Spikes for Decisions, Not Endless Research
 
-Ví dụ một spike:
+Example spike:
 
 ~~~yaml
-name: "Kiểm chứng API chống đặt lịch trùng"
-decision_blocked: "Chọn thiết kế retry khi timeout"
-assumption: "API đối tác hỗ trợ idempotency key"
-question: "Cùng một yêu cầu gửi lại có tạo lịch thứ hai không?"
-timebox: "Tối đa 1 ngày làm việc với 2 người, xem kết quả cuối ngày"
+name: "Verify partner API duplicate-booking prevention"
+decision_blocked: "Select retry design on timeouts"
+assumption: "Partner API supports idempotency keys"
+question: "Does resending the identical request create a second booking?"
+timebox: "Max 1 working day with 2 people; review findings at day end"
 in_scope:
-  - "Đọc hợp đồng API và xác nhận phiên bản sandbox"
-  - "Thử gửi lặp tuần tự, đồng thời và timeout"
+  - "Read API contract and confirm sandbox version"
+  - "Test sequential, concurrent, and timeout retries"
 out_of_scope:
-  - "Xây toàn bộ hệ thống đặt lịch production"
-  - "Kiểm thử tải quy mô lớn"
-stop_when: "Đủ cơ sở chọn phương án hoặc hết timebox"
-deliverable: "Bằng chứng, giới hạn thử nghiệm, rủi ro còn lại, quyết định backlog"
+  - "Build full production booking system"
+  - "Large-scale load testing"
+stop_when: "Enough basis to pick an approach or timebox ends"
+deliverable: "Evidence, test limits, remaining risks, backlog decision"
 ~~~
 
-Ví dụ timebox trên là giả định để học. Khi hết timebox, nhóm có thể chọn phương án có kiểm soát, thực hiện khảo sát bổ sung được phê duyệt hoặc thay đổi kế hoạch. **Không bảo đảm tìm ra câu trả lời trong timebox** và không coi mã prototype chưa đạt chuẩn là Increment có thể phát hành.
+This timebox is a learning example. When time expires, the team can select a controlled option, run an approved follow-on check, or adjust plans. **Never guarantee finding the answer inside the timebox**, nor call unverified prototype code a releasable Increment.
 
-### 7.3. Phụ thuộc bị trễ: thay thứ tự thay vì đứng chờ
+### 7.3. Delayed Dependencies: Reorder Rather Than Sit Idle
 
-Nếu nhà cung cấp chưa cấp API key, nhóm có thể:
+If a vendor has not issued API keys yet, the team can:
 
-- Làm rõ hợp đồng API và tiêu chí chấp nhận nghiệp vụ.
-- Viết kiểm thử hợp đồng và dùng mock phù hợp để làm rõ giao diện tích hợp.
-- Triển khai lát cắt độc lập không phụ thuộc môi trường đối tác.
-- Xác định rủi ro mà mock **không thể chứng minh**, đặc biệt hành vi production, quota và lỗi mạng.
-- Đặt mốc cần quyền truy cập thật trước khi công bố tính năng sẵn sàng.
+- Clarify the API contract and business acceptance criteria.
+- Write contract tests and use suitable mocks to validate integration interfaces.
+- Build independent slices unrelated to the vendor environment.
+- Document risks mocks **cannot prove**, especially production behavior, quotas, and network failures.
+- Set a gate requiring live environment access before declaring the feature ready.
 
-Mock giúp tiến triển nhưng không thay thế kiểm thử tích hợp thật. Đưa phụ thuộc và tình trạng bị chặn lên bảng công việc để không che sự chậm trễ.
+Mocks keep momentum going without replacing real integration tests. Show dependencies and blocked items on the board so delays stay visible.
 
-## 8. Bản kế hoạch minh họa trước và sau khi thông tin đổi
+## 8. Illustrative Plan Before and After Information Changes
 
-Giả sử nhóm phát triển ứng dụng đặt lịch tư vấn và có mục tiêu: **khách đặt lịch hợp lệ trên điện thoại, nhận được trạng thái rõ và tránh lịch trùng**. Kế hoạch ban đầu hướng tới lần phát hành giới hạn sau **ba Sprint**, mỗi Sprint hai tuần.
+Suppose a team builds a consultation-booking app with the goal: **guests book valid slots on mobile, see clear statuses, and avoid double bookings**. Initial plan aims for a limited release after **three Sprints**, two weeks each.
 
-### 8.1. Baseline trước khi thay đổi
+### 8.1. Baseline Before Change
 
-| Giai đoạn | Dự kiến kết quả | Giả định nền |
+| Phase | Projected Output | Underlying Assumption |
 | --- | --- | --- |
-| Sprint 1 | Khách xem giờ trống, gửi yêu cầu và nhận xác nhận trên màn hình. | API hỗ trợ tạo lịch và giữ nhất quán. |
-| Sprint 2 | Đổi/hủy lịch cơ bản, thông báo email, kiểm thử hồi quy mở rộng. | Đối tác cho thay đổi lịch qua API. |
-| Sprint 3 | Lọc địa điểm, thông báo SMS, rollout rộng hơn. | Có đủ năng lực kiểm thử/vận hành và luồng cơ bản ổn định. |
+| Sprint 1 | Guests view open slots, submit request, see on-screen confirmation. | API creates bookings and maintains consistency. |
+| Sprint 2 | Basic reschedule/cancel, email notices, broader regression tests. | Partner supports modifying bookings via API. |
+| Sprint 3 | Location filter, SMS alerts, wider rollout. | Adequate testing/ops capacity and stable core flow. |
 
-Đây là **kế hoạch minh họa**, không phải cam kết rằng mọi Sprint nhất thiết phải hoàn thành danh sách trên.
+This is an **illustrative plan**, not a commitment that every Sprint must complete the list above.
 
-### 8.2. Ba thông tin mới xuất hiện
+### 8.2. Three New Pieces of Information Arrive
 
-1. **Thay đổi giả định:** API đối tác không hỗ trợ sửa lịch trực tiếp như dự kiến; việc đổi lịch phải hủy và tạo mới với rủi ro cạnh tranh.
-2. **Năng lực giảm:** Người phụ trách tích hợp có bốn ngày hỗ trợ sự cố.
-3. **Thay đổi phạm vi theo phản hồi:** Người dùng thử luồng đặt lịch chưa hiểu trạng thái khi mạng chậm; yêu cầu làm rõ xác nhận trở nên quan trọng hơn SMS.
+1. **Changed assumption:** Partner API does not support direct booking edits; rescheduling requires canceling and re-creating with race-condition risk.
+2. **Capacity drop:** Integration owner spends four days on an incident.
+3. **Feedback-driven scope change:** Trial users struggle to read status on slow networks; clarifying confirmation becomes more important than SMS.
 
-Nhóm lập bảng tác động:
+The team creates an impact table:
 
-| Hạng mục | Kết quả khi đánh giá lại | Quyết định minh họa |
+| Item | Re-evaluation Result | Illustrative Decision |
 | --- | --- | --- |
-| Đặt lịch và chống trùng khi retry | Ảnh hưởng trực tiếp tính đúng đắn, có rủi ro cao. | Ưu tiên kiểm thử và thiết kế phương án an toàn trước rollout. |
-| Trạng thái xác nhận khi mạng chậm | Phản hồi trực tiếp về khả năng hoàn tất tác vụ. | Chia thành một lát cắt nhỏ để thử ở vòng gần. |
-| Đổi/hủy lịch | Giải pháp ban đầu không khả thi như dự báo. | Spike ngắn + xem lại phạm vi; không cam kết nguyên phương án cũ. |
-| Email xác nhận | Có ích nhưng phải không làm chậm khả năng xác nhận đúng. | Giữ trong backlog, chọn thời điểm phù hợp. |
-| SMS và bộ lọc nhiều địa điểm | Chưa cấp bách so với lỗi và bất định cốt lõi. | Hoãn để bảo vệ mục tiêu và năng lực. |
+| Booking & retry deduplication | Directly affects correctness; high risk. | Prioritize tests and safe design prior to rollout. |
+| Confirmation state on slow network | Direct feedback on task completion. | Split into a small slice to trial next cycle. |
+| Reschedule / cancel | Original solution infeasible as projected. | Short spike + revisit scope; drop old commitment. |
+| Email confirmation | Helpful, provided it does not delay accurate confirmation. | Keep in backlog; schedule suitably. |
+| SMS and multi-location filters | Less urgent than core bugs and uncertainty. | Defer to protect goal and capacity. |
 
-### 8.3. Kế hoạch điều chỉnh theo giá trị và mức tin cậy
+### 8.3. Adjusted Plan by Value and Confidence
 
-| Khoảng thời gian | Mục tiêu/lát cắt tiếp theo | Điều kiện để tiến tiếp |
+| Time Window | Next Goal / Slice | Gate to Advance |
 | --- | --- | --- |
-| Vòng gần nhất | Chống đặt trùng, hiển thị trạng thái rõ; đo kết quả trên nhóm thử. | Kiểm thử hồi quy, xử lý timeout, không vi phạm điều kiện chất lượng. |
-| Vòng kế tiếp | Thử phương án đổi/hủy lịch sau kết quả spike. | Có bằng chứng tích hợp thật, đánh giá rủi ro và khả năng khôi phục. |
-| Sau khi luồng ổn định | Mở rộng email/SMS hoặc bộ lọc theo thứ tự giá trị mới. | Tỷ lệ đặt lịch hợp lệ, tải hỗ trợ và độ ổn định đạt mức chấp nhận. |
+| Nearest cycle | Prevent double-booking, clarify statuses; measure on trial group. | Regression tests, timeout handling, no quality violations. |
+| Following cycle | Test reschedule/cancel option after spike results. | Real integration evidence, risk review, recoverability. |
+| Once core stabilizes | Expand email/SMS or filters per updated value order. | Valid booking rate, support load, stability meet targets. |
 
-Nhóm **không gọi vòng gần nhất là “Sprint 1 mới phải làm toàn bộ những việc này” nếu năng lực không đủ**. Scrum Team phải chọn Sprint Goal khả thi theo bối cảnh thực tế; Developers lập kế hoạch để đạt mục tiêu và làm rõ phạm vi khi học thêm.
+The team **does not force "new Sprint 1 must finish all of this" if capacity is short**. The Scrum Team picks a feasible Sprint Goal for current reality; Developers plan to achieve it and adapt scope as they learn.
 
-### 8.4. Đánh giá tác động bằng số liệu, không dựa vào cảm giác
+### 8.4. Evaluating Impact with Data, Not Gut Feel
 
-Giả sử trong một vòng kiểm chứng giới hạn, nhóm ghi nhận số liệu **giả định**:
+Suppose during a controlled verification wave, the team observes **hypothetical** figures:
 
-| Tín hiệu | Trước thay đổi | Sau khi thử cải tiến |
+| Signal | Before Change | After Trial Improvement |
 | --- | ---: | ---: |
-| Tỷ lệ lượt bắt đầu đặt lịch hợp lệ hoàn tất | 46% | 55% |
-| Tỷ lệ yêu cầu tạo lịch bị lỗi | 2,1% | 1,2% |
-| Thời gian chờ review trung vị | 1,5 ngày | 0,8 ngày |
+| Valid booking initiation completion rate | 46% | 55% |
+| Failed booking request rate | 2.1% | 1.2% |
+| Median review wait time | 1.5 days | 0.8 days |
 
-Những con số này chỉ minh họa, **không phải số liệu thực** và không tự chứng minh cải tiến là nguyên nhân: mẫu người dùng, cách đo, lượng truy cập và thời gian thử có thể khác nhau. Nếu cần kết luận nhân quả về kết quả sản phẩm, nhóm nên cân nhắc thiết kế thử nghiệm đối chứng phù hợp. Chỉ số lỗi và chất lượng là điều kiện bảo vệ, không được bỏ qua dù tỷ lệ hoàn tất tăng.
+These numbers are purely illustrative, **not real data**, and do not automatically prove causality: user samples, measurement methods, traffic, and test durations may differ. For causal product conclusions, consider controlled experiment designs. Defect and quality signals act as guardrails—never ignore them even if completion rates rise.
 
-**Bài học:** Kế hoạch đổi theo ba hướng cùng lúc, nhưng Product Goal vẫn rõ. Phần ít giá trị được hoãn, giả định sai được khảo sát trong giới hạn và năng lực mất đi được phản ánh trong dự báo thay vì che giấu.
+**Lesson:** The plan shifted along three axes at once while the Product Goal stayed clear. Lower-value work moved later, broken assumptions got bounded investigation, and lost capacity showed up in forecasts rather than being hidden.
 
-## 9. Dự báo có mức bất định: tránh hứa hẹn chính xác giả
+## 9. Forecasting with Uncertainty: Avoiding False Precision
 
-Một kế hoạch có thể minh bạch mà không khẳng định “chắc chắn hoàn tất ngày 14”. Hãy mô tả **căn cứ, khoảng dự báo, điều kiện và mức độ tin cậy** tương xứng với dữ liệu.
+Plans can stay transparent without promising "guaranteed completion on the 14th." Describe **evidence, forecast ranges, conditions, and confidence** matching available data.
 
-### 9.1. Phân biệt ước lượng công sức, thời gian lịch và throughput
+### 9.1. Distinguishing Effort, Elapsed Time, and Throughput
 
-- **Effort (công sức):** Lượng công việc người hoặc nhóm cần bỏ ra; thường được ước lượng tương đối hoặc bằng người-ngày.
-- **Elapsed time (thời gian lịch):** Khoảng thời gian từ bắt đầu tới hoàn tất, bao gồm chờ review, đối tác và quyết định.
-- **Throughput:** Số mục hoàn tất mỗi khoảng thời gian theo định nghĩa nhất quán.
-- **Cycle time:** Thời gian một mục đã bắt đầu đến khi hoàn tất trong workflow định nghĩa.
-- **Lead time:** Thời gian từ một mốc yêu cầu được tiếp nhận đến khi hoàn tất; cần thống nhất mốc đo.
-- **WIP:** Số mục đã bắt đầu nhưng chưa hoàn tất.
+- **Effort:** Work volume people or teams invest; often estimated relatively or in person-days.
+- **Elapsed time:** Calendar duration from start to finish, including waits for reviews, partners, and decisions.
+- **Throughput:** Completed items per period under a consistent definition.
+- **Cycle time:** Time from starting an item to finishing within a defined workflow.
+- **Lead time:** Time from a defined intake milestone to completion; start point must be agreed.
+- **WIP:** Items started but not yet finished.
 
-Tổng effort 20 người-ngày **không có nghĩa** chắc chắn hoàn thành trong năm ngày với bốn người. Phụ thuộc và giới hạn WIP quyết định khả năng chạy song song thực tế.
+20 person-days of effort **never guarantees** finishing in five days with four people. Dependencies and WIP limits govern true concurrency.
 
-### 9.2. Ví dụ dự báo theo throughput
+### 9.2. Example Throughput Forecast
 
-Giả sử một nhóm có lịch sử hoàn tất **4, 5, 3, 5, 4** backlog item mỗi tuần trong năm tuần gần đây, với cách chia kích thước tương đối nhất quán. Mức hoàn tất quan sát dao động từ **3 tới 5 mục/tuần**. Nếu còn **12 mục tương tự**, dự báo thô có thể cho thấy cần khoảng **3–4 tuần** trong điều kiện gần giống lịch sử.
+Suppose a team completed **4, 5, 3, 5, 4** backlog items weekly over the past five weeks with fairly consistent sizing. Observed completion spans **3 to 5 items/week**. If **12 similar items** remain, a rough forecast points to **3–4 weeks** under conditions resembling history.
 
-Đây **không phải khoảng tin cậy thống kê** và không phải lời hứa. Khi thay đổi loại công việc, kích thước mục, năng lực, WIP hoặc phụ thuộc, lịch sử trên có thể không còn đại diện. Với đủ dữ liệu phù hợp, mô phỏng Monte Carlo dựa trên throughput hoặc cycle time có thể tạo dự báo xác suất; cần công bố giả định và không diễn giải con số xác suất như một bảo đảm.
+This is **neither a statistical confidence interval nor a promise**. If work type, item size, capacity, WIP, or dependencies shift, that history loses representativeness. With enough suitable data, Monte Carlo simulations on throughput or cycle time can yield probabilistic forecasts; disclose assumptions and never interpret probabilities as guarantees.
 
-### 9.3. Cách nói dự báo có trách nhiệm
+### 9.3. Responsible Forecast Phrasing
 
-**Chưa tốt:** “Chúng tôi cam kết 12 story này chắc chắn xong vào cuối tháng, dù hiện tại chưa có môi trường tích hợp.”
+**Poor:** "We commit these 12 stories will definitely finish by month-end, even without an integration environment yet."
 
-**Tốt hơn:** “Với cách chia việc và năng lực hiện tại, chúng tôi dự báo khoảng 3–4 tuần cho 12 mục tương tự các tuần trước. Dự báo chưa tính nguy cơ API đối tác trễ; chúng tôi sẽ kiểm tra lại sau khi có quyền tích hợp vào thứ Tư và báo ngay ảnh hưởng nếu giả định không còn đúng.”
+**Better:** "With current slicing and capacity, we forecast roughly 3–4 weeks for 12 items similar to recent weeks. This excludes risk of partner API delays; we will re-check once integration credentials arrive Wednesday and report impact immediately if assumptions fail."
 
-Đối với ngày hạn hợp đồng hoặc pháp lý, tổ chức vẫn cần **quản lý cam kết** và kế hoạch giảm rủi ro chủ động. Minh bạch bất định không có nghĩa được đơn phương bỏ nghĩa vụ.
+For contractual or regulatory dates, organizations still need **commitment management** and proactive risk mitigation. Transparency about uncertainty never grants unilateral permission to drop obligations.
 
-## 10. Scrum: điều chỉnh kế hoạch nhưng không làm mất mục tiêu Sprint
+## 10. Scrum: Adapting Plans Without Losing the Sprint Goal
 
-Scrum hỗ trợ thích ứng bằng các Sprint có giới hạn thời gian, Product Goal, Sprint Goal, Product Backlog và kiểm tra thường xuyên.
+Scrum supports adaptation through timeboxed Sprints, the Product Goal, Sprint Goal, Product Backlog, and regular inspection.
 
-### 10.1. Trước Sprint
+### 10.1. Before the Sprint
 
-- **Product Backlog refinement:** Làm rõ mục, chia story, kiểm tra phụ thuộc, đánh giá thay đổi về giá trị và rủi ro.
-- **Sprint Planning:** Scrum Team xác định Sprint Goal; Developers lập kế hoạch các mục và cách thực hiện dựa trên thông tin, năng lực hiện tại.
-- **Chia nhỏ việc:** Ưu tiên các lát cắt có hành vi kiểm chứng được, thay vì tạo một “story lớn phải làm hết” không thể điều chỉnh.
+- **Product Backlog refinement:** Clarify items, split stories, inspect dependencies, and assess shifting value and risk.
+- **Sprint Planning:** Scrum Team defines the Sprint Goal; Developers plan items and execution based on current facts and capacity.
+- **Splitting work:** Prioritize slices with verifiable behavior rather than one unadjustable "all-or-nothing giant story."
 
-### 10.2. Trong Sprint khi thông tin đổi
+### 10.2. During the Sprint When Information Shifts
 
-Theo Scrum Guide 2020, trong Sprint:
+Per the 2020 Scrum Guide, during a Sprint:
 
-1. **Không thực hiện thay đổi gây nguy hiểm cho Sprint Goal**.
-2. **Chất lượng không được suy giảm**.
-3. Product Backlog được làm rõ khi cần.
-4. Phạm vi có thể được làm rõ và thương lượng lại với Product Owner khi nhóm học thêm.
+1. **No changes are made that would endanger the Sprint Goal**.
+2. **Quality does not decrease**.
+3. The Product Backlog is refined as needed.
+4. Scope may be clarified and renegotiated with the Product Owner as more is learned.
 
-Developers thường xuyên kiểm tra tiến độ tới Sprint Goal và điều chỉnh Sprint Backlog. Nếu một story phức tạp hơn dự báo, họ có thể thương lượng lại phạm vi để giữ mục tiêu, thay đổi thứ tự công việc hoặc tìm phương án kỹ thuật phù hợp.
+Developers regularly inspect progress toward the Sprint Goal and adapt the Sprint Backlog. If a story proves harder than forecast, they can renegotiate scope to protect the goal, reorder tasks, or adjust technical approaches.
 
-**Không nên hiểu:** “Mỗi Sprint là hợp đồng bắt buộc giao đủ mọi story đã chọn”. Đồng thời cũng không nên hiểu Scrum cho phép Product Owner liên tục chen yêu cầu làm mục tiêu Sprint thất bại.
+**Avoid misunderstanding:** "Every Sprint is a mandatory contract for all selected stories." Equally avoid thinking Scrum lets the Product Owner inject demands nonstop until the Sprint Goal collapses.
 
-### 10.3. Khi Sprint Goal thực sự lỗi thời
+### 10.3. When the Sprint Goal Truly Becomes Obsolete
 
-Theo Scrum Guide, **chỉ Product Owner có thẩm quyền hủy Sprint** nếu Sprint Goal trở nên lỗi thời. Đây là tình huống đặc biệt, không phải phản xạ trước mọi yêu cầu mới. Với thay đổi thông thường, nhóm cần trao đổi, thương lượng phạm vi và tiếp tục tập trung vào mục tiêu có giá trị.
+Per the Scrum Guide, **only the Product Owner has authority to cancel a Sprint** if the Sprint Goal becomes obsolete. That is an exceptional case, not a reflex to every new request. For normal changes, discuss, negotiate scope, and stay focused on valuable goals.
 
-### 10.4. Sau Sprint
+### 10.4. After the Sprint
 
-Trong **Sprint Review**, Scrum Team và các bên liên quan xem Increment, tiến độ tới Product Goal và những thay đổi từ bối cảnh để điều chỉnh hướng sản phẩm. Trong **Sprint Retrospective**, nhóm xem cách làm có thể cải tiến: dự báo sai vì sao, WIP và điểm chờ ở đâu, kiểm thử hoặc phối hợp nào cần cải thiện.
+In **Sprint Review**, the Scrum Team and stakeholders inspect the Increment, Product Goal progress, and contextual shifts to adapt product direction. In **Sprint Retrospective**, the team examines improvements: why forecasts missed, where WIP and waits built up, and what testing or collaboration needs work.
 
-Review không chỉ là báo cáo “đã đóng bao nhiêu ticket”. Retrospective cũng không phải buổi tìm người đã ước lượng sai để quy trách nhiệm.
+Review is not merely reporting "how many tickets closed." Retrospective is not hunting who estimated poorly to assign blame.
 
-## 11. Kanban: điều chỉnh thứ tự mà giữ dòng công việc thông suốt
+## 11. Kanban: Reordering While Keeping Workflow Smooth
 
-Kanban có ích khi nhóm xử lý dòng việc liên tục: feature nhỏ, lỗi, hỗ trợ vận hành, khám phá và công việc cải tiến. Việc **trực quan hóa, giới hạn WIP và công khai chính sách** làm rõ giá của việc đổi ưu tiên.
+Kanban helps teams managing continuous streams of small features, defects, ops support, discovery, and improvements. **Visualization, WIP limits, and explicit policies** expose the cost of reprioritizing.
 
 ~~~text
-Ý tưởng / yêu cầu -> Sẵn sàng -> Đang làm [WIP: 3] -> Review [WIP: 2] -> Xong
-                                          |                  |
-                                     Bị chặn?           Đang đầy?
+Ideas / Requests -> Ready -> In Progress [WIP: 3] -> Review [WIP: 2] -> Done
+                                  |                        |
+                              Blocked?                   Full?
 ~~~
 
-Giới hạn WIP trong ví dụ chỉ minh họa. Khi một yêu cầu mới xuất hiện:
+WIP limits in the diagram are illustrative. When a new request arrives:
 
-1. Kiểm tra mức khẩn cấp và chính sách tiếp nhận.
-2. Xem WIP hiện tại, mục gần hoàn tất và hàng đợi review.
-3. Nếu không khẩn cấp, sắp lại thứ tự đầu vào và **kéo** việc khi có năng lực.
-4. Nếu khẩn cấp thực sự, dùng chính sách expedite hoặc ứng cứu, công khai việc nào bị gián đoạn.
-5. Đo lại cycle time, throughput, thời gian bị chặn và tỷ lệ việc ngoài kế hoạch.
+1. Check urgency and intake policies.
+2. Check current WIP, nearly-finished items, and review queues.
+3. If non-urgent, reorder the intake queue and **pull** when capacity opens.
+4. If genuinely urgent, apply expedite or incident policy, making explicit which active work is disrupted.
+5. Re-measure cycle time, throughput, blocked time, and unplanned-work ratio.
 
-**Bắt đầu nhiều việc không đồng nghĩa hoàn thành nhanh hơn.** Khi mất một thành viên, hạ WIP để tập trung hoàn tất phần có giá trị có thể tốt hơn vẫn giữ cùng số cột “Đang làm” như trước.
+**Starting more work does not mean finishing faster.** After losing a teammate, lowering WIP to focus on completing valuable slices often beats keeping old "In Progress" column limits unchanged.
 
-Một số nhóm dùng **classes of service** (khẩn cấp, ngày hạn cố định, tiêu chuẩn) để xử lý loại việc có yêu cầu khác nhau. Đây là chính sách có thể thiết kế, không phải danh sách bắt buộc của Agile. Nếu mọi việc đều được gắn khẩn cấp, chính sách mất tác dụng.
+Some teams use **classes of service** (expedite, fixed date, standard) for distinct work needs. These are optional designable policies, not mandatory Agile lists. If everything is marked expedite, the policy loses meaning.
 
-## 12. XP và năng lực kỹ thuật giúp kế hoạch thay đổi an toàn
+## 12. XP and Technical Capability Enable Safe Plan Changes
 
-Khi sửa phạm vi hoặc giải pháp, **chi phí kỹ thuật của việc đổi hướng** phụ thuộc vào chất lượng mã, kiểm thử và thiết kế. Các thực hành **Extreme Programming (XP)** có thể hỗ trợ:
+When revising scope or solutions, **the technical cost of pivoting** depends on code quality, tests, and design. **Extreme Programming (XP)** practices support this:
 
-| Thực hành | Lợi ích khi kế hoạch thay đổi |
+| Practice | Benefit When Plans Change |
 | --- | --- |
-| **Test-driven development (TDD)** | Thể hiện hành vi kỳ vọng bằng kiểm thử; phát hiện lỗi hồi quy khi yêu cầu đổi. |
-| **Continuous integration (CI)** | Tích hợp thường xuyên, thấy sớm lỗi liên quan và tránh đợi đến mốc phát hành. |
-| **Refactoring** | Giữ cấu trúc mã dễ sửa khi hiểu biết mới xuất hiện, không thay đổi hành vi quan sát được. |
-| **Pair programming** | Chia sẻ tri thức, giảm phụ thuộc vào một cá nhân khi năng lực thay đổi. |
-| **Thiết kế đơn giản** | Tránh đầu tư lớn vào những tính năng tương lai chưa có bằng chứng. |
-| **Bước tiến nhỏ** | Giảm kích thước thay đổi và chi phí phục hồi, thuận tiện cho phát hành giới hạn. |
+| **Test-driven development (TDD)** | Expresses expected behavior in tests; catches regressions when requirements change. |
+| **Continuous integration (CI)** | Integrates frequently, catching broken links early instead of waiting until release. |
+| **Refactoring** | Keeps code easy to modify as new insights arrive, without changing observable behavior. |
+| **Pair programming** | Spreads knowledge, reducing single-person dependencies when capacity shifts. |
+| **Simple design** | Avoids heavy investment in unproven future features. |
+| **Small steps** | Shrinks change size and recovery cost, supporting limited rollouts. |
 
-**Ví dụ:** Nếu cần đổi cơ chế chống lịch trùng từ phía giao diện sang kiểm soát giao dịch phía server, hệ thống có kiểm thử tình huống gửi lặp và cạnh tranh đồng thời giúp nhóm sửa an toàn hơn. Nếu logic phân tán nhiều nơi và không có kiểm thử, replan chỉ trên giấy không đủ để đổi hướng nhanh.
+**Example:** If duplicate-booking prevention must move from UI validation to server-side transaction locking, having tests for duplicate submits and concurrency makes the switch far safer. If logic is scattered and untested, paper replanning alone cannot make the team pivot fast.
 
-Đừng dùng áp lực thời hạn mới làm lý do bỏ CI hoặc Definition of Done. Chất lượng kỹ thuật là **điều kiện để kế hoạch còn có thể thích ứng trong những vòng sau**.
+Never use new deadline pressure as an excuse to drop CI or the Definition of Done. Technical quality is **what keeps future replanning possible**.
 
-## 13. Truyền đạt thay đổi kế hoạch mà không gây hiểu lầm
+## 13. Communicating Plan Changes Without Misunderstandings
 
-Thông báo “tính năng trễ vì bận” thường chưa đủ để bên liên quan ra quyết định. Một bản cập nhật tốt cần chỉ ra **điều mới, tác động, lựa chọn, quyết định và thời điểm xem lại**.
+Saying "feature delayed because we got busy" rarely helps stakeholders decide. A good update specifies **new facts, impact, options, decision, and next review point**.
 
-### 13.1. Mẫu cập nhật ngắn cho bên liên quan
-
-~~~text
-Mục tiêu hiện tại : Cho khách đặt lịch hợp lệ và có xác nhận tin cậy.
-Kế hoạch trước    : Rollout giới hạn sau Sprint 2 gồm đặt/đổi lịch và email.
-Thông tin mới     : API không hỗ trợ đổi lịch trực tiếp; 1 Developer hỗ trợ
-                    sự cố 4 ngày; thử nghiệm cho thấy bước xác nhận khó hiểu.
-Tác động          : Phương án đổi lịch và dự báo năng lực hiện tại không còn phù hợp.
-Phương án A       : Giữ lần rollout giới hạn, chỉ giao đặt lịch an toàn; hoãn đổi lịch.
-Phương án B       : Giữ phạm vi đổi lịch, điều chỉnh mốc theo kết quả spike.
-Chất lượng giữ    : Không tạo lịch trùng, kiểm thử hồi quy, bảo mật dữ liệu.
-Quyết định        : Ưu tiên A; Product Owner xác nhận thứ tự backlog,
-                    người có thẩm quyền phát hành xác nhận điều kiện rollout.
-Việc bị hoãn      : Đổi lịch nâng cao, SMS, bộ lọc địa điểm.
-Tín hiệu xem lại  : Kết quả spike API, tỷ lệ đặt thành công và lỗi sau rollout.
-Thời điểm cập nhật: Sau khi có kết quả thử nghiệm tích hợp đã hẹn.
-~~~
-
-Mẫu trên chỉ là ví dụ, không quy định tất cả nhóm phải tạo cùng biểu mẫu. Điều quan trọng là để người đọc **phân biệt thông tin đã xác minh, giả định còn mở và quyết định đã được phê duyệt**.
-
-### 13.2. Nói rõ trạng thái của ngày dự kiến
-
-Các từ nên dùng nhất quán:
-
-- **Mốc bắt buộc:** Có cơ sở hợp đồng, pháp lý hoặc phụ thuộc không thể bỏ qua.
-- **Mốc mục tiêu:** Nhóm đang cố gắng đạt và theo dõi rủi ro.
-- **Dự báo:** Ước lượng thời điểm dựa trên dữ liệu, điều kiện và mức bất định.
-- **Mốc kiểm tra:** Ngày xem lại bằng chứng để quyết định bước tiếp theo.
-
-Tránh gắn nhãn “cam kết” cho mọi dự báo; cũng tránh dùng “chỉ là dự báo” để né trách nhiệm đã hứa với khách hàng.
-
-### 13.3. Ghi lịch sử quyết định vừa đủ
+### 13.1. Short Stakeholder Update Template
 
 ~~~text
-ID quyết định     : PLAN-12
-Ngày ghi          : ...
-Người quyết định  : ...
-Thông tin mới     : ...
-Giả định bị ảnh hưởng: ...
-Phương án đã cân nhắc: ...
-Phương án được chọn : ...
-Lý do / rủi ro   : ...
-Backlog thay đổi  : ...
-Cam kết bị ảnh hưởng: ...
-Người cần thông báo: ...
-Tín hiệu và ngày xem lại: ...
+Current goal      : Let guests book valid slots and get reliable confirmation.
+Previous plan     : Limited rollout after Sprint 2 with booking/reschedule and email.
+New information   : API lacks direct reschedule; 1 Developer on incident 4 days;
+                    trial showed confirmation step is confusing.
+Impact            : Reschedule design and current capacity forecast no longer fit.
+Option A          : Keep limited rollout delivering safe booking only; defer reschedule.
+Option B          : Keep reschedule scope, shift milestone per spike results.
+Quality preserved : No double bookings, regression tests, data security.
+Decision          : Prefer A; Product Owner confirms backlog order,
+                    release authority confirms rollout conditions.
+Deferred work     : Advanced reschedule, SMS, location filters.
+Review signals    : API spike findings, booking success rate, post-rollout errors.
+Next update       : After scheduled integration test results arrive.
 ~~~
 
-Một decision log ngắn giúp nhóm tránh tranh luận lại từ đầu khi có người mới tham gia hoặc khi dữ liệu tiếp tục thay đổi. Không cần ghi lại mọi quyết định rất nhỏ như một thủ tục nặng nề.
+This template is an example, not a mandate for every team. What matters is helping readers **separate verified facts, open assumptions, and approved decisions**.
 
-## 14. Đo chất lượng của việc lập lại kế hoạch
+### 13.2. Clarify the Status of Projected Dates
 
-Đừng dùng **số lần đổi kế hoạch** làm thước đo “mức độ Agile”. Một nhóm đổi liên tục có thể thiếu định hướng; một nhóm ít đổi có thể do giả định của họ còn phù hợp hoặc vì họ không thu nhận phản hồi.
+Use terms consistently:
 
-| Góc nhìn | Tín hiệu có ích | Điều không nên suy ra |
+- **Mandatory milestone:** Grounded in contract, regulation, or immovable dependency.
+- **Target milestone:** Date the team aims for while tracking risks.
+- **Forecast:** Time estimate built from data, conditions, and uncertainty.
+- **Checkpoint:** Date to inspect evidence and decide next steps.
+
+Avoid stamping "commitment" onto every forecast; equally avoid hiding behind "it was just a forecast" to evade customer promises.
+
+### 13.3. Keep Just-Enough Decision History
+
+~~~text
+Decision ID       : PLAN-12
+Date recorded     : ...
+Decision-maker    : ...
+New information   : ...
+Assumptions hit   : ...
+Options weighed   : ...
+Chosen option     : ...
+Rationale / risks : ...
+Backlog changes   : ...
+Impacted commits  : ...
+Who to notify     : ...
+Review trigger/dt : ...
+~~~
+
+A concise decision log keeps teams from re-arguing old ground when new members join or data evolves. Do not turn tiny choices into heavy paperwork.
+
+## 14. Measuring the Quality of Replanning
+
+Never use **count of plan changes** to score "how Agile we are." A team changing constantly may lack direction; a team changing rarely may have valid assumptions—or may be ignoring feedback.
+
+| Perspective | Useful Signals | What Not to Infer |
 | --- | --- | --- |
-| **Kết quả sản phẩm** | Tỷ lệ hoàn tất tác vụ, mức sử dụng, giảm vấn đề người dùng, phản hồi định tính. | Giao đủ chức năng theo lịch không chứng minh tạo giá trị. |
-| **Chất lượng/độ ổn định** | Lỗi nghiêm trọng, lỗi hồi quy, độ trễ, sự cố, thời gian phục hồi. | Số bug ít có thể do ghi nhận kém. |
-| **Dòng công việc** | WIP, lead time, cycle time, throughput, thời gian bị chặn. | Số mục hoàn tất không đo trực tiếp độ phức tạp hay năng suất cá nhân. |
-| **Độ tin cậy của dự báo** | Dự báo so với kết quả, mức lệch và các giả định gây lệch. | Một lần sai dự báo không chứng minh nhóm lập kế hoạch kém. |
-| **Khả năng học hỏi** | Giả định được xác minh/bác bỏ, backlog thay đổi có lý do, thời gian tới phản hồi. | Số cuộc họp hoặc số spike không tự chứng minh học hỏi có ích. |
-| **Năng lực bền vững** | Tỷ lệ việc khẩn, WIP và nút thắt kéo dài, thời gian hỗ trợ ngoài kế hoạch. | Có thể đạt throughput cao ngắn hạn nhưng tích lũy nợ kỹ thuật. |
+| **Product outcomes** | Task completion rate, adoption, reduced user pain, qualitative feedback. | Shipping all scheduled features proves value was created. |
+| **Quality / stability** | Severe defects, regressions, latency, incidents, recovery time. | Few logged bugs means bug-free (could be weak detection). |
+| **Workflow** | WIP, lead time, cycle time, throughput, blocked time. | Item count directly measures complexity or personal output. |
+| **Forecast reliability** | Forecast vs. actuals, variance, and assumptions that shifted. | One missed forecast proves bad planning. |
+| **Learning capability** | Assumptions validated/disproven, justified backlog shifts, feedback latency. | Meeting or spike count proves useful learning occurred. |
+| **Sustainability** | Urgent-work ratio, chronic WIP/bottlenecks, unplanned support load. | High short-term throughput means no hidden technical debt. |
 
-### 14.1. Hỏi “dự báo sai vì sao?” thay vì “ai ước lượng sai?”
+### 14.1. Ask "Why Did the Forecast Miss?" Rather Than "Who Estimated Wrong?"
 
-Có thể phân loại các nguyên nhân:
+Categorize causes:
 
-- Giả định về nhu cầu không đúng.
-- Rủi ro kỹ thuật/chất lượng chưa thấy.
-- Năng lực bị sự cố chiếm dụng hoặc kỹ năng bị giới hạn.
-- Phụ thuộc, quyết định ngoài nhóm trễ.
-- Mục quá lớn, WIP cao, chờ review hoặc kiểm thử.
-- Thay đổi ưu tiên do thông tin có giá trị mới.
+- Wrong demand assumption.
+- Unseen technical/quality risk.
+- Capacity consumed by incidents or narrow skills.
+- Delayed external dependency or decision.
+- Overly large items, high WIP, waiting on review or testing.
+- Reprioritization sparked by valuable new facts.
 
-Mỗi nguyên nhân cần một hành động khác: discovery sớm, kiểm thử, giảm WIP, tháo phụ thuộc hoặc cải thiện cách truyền đạt. Gộp tất cả thành “ước lượng kém” sẽ không giúp đội ngũ tiến bộ.
+Each cause calls for a different fix: earlier discovery, testing, lower WIP, unblocking dependencies, or clearer communication. Calling everything "bad estimation" stops teams from improving.
 
-### 14.2. DORA và chỉ số outcome
+### 14.2. DORA and Outcome Metrics
 
-Các nghiên cứu và hướng dẫn của **DORA** giúp xem khả năng giao thay đổi phần mềm và độ ổn định vận hành. Chúng bổ sung cho chỉ số **outcome** sản phẩm, không thay thế nó. Nếu nhóm đưa code lên production nhanh hơn nhưng người dùng vẫn không hoàn tất đặt lịch, kế hoạch cần đánh giá lại lựa chọn giá trị chứ không chỉ tăng tốc triển khai.
+**DORA** research and guidance examine software delivery performance and operational stability. They complement product **outcome** metrics rather than replacing them. If code reaches production faster yet users still abandon bookings, plans need better value choices—not merely faster deploys.
 
-**Velocity/story point**, nếu được dùng để hỗ trợ dự báo nội bộ, không phải chỉ số giá trị người dùng hoặc căn cứ so sánh năng suất giữa các nhóm. Khi phạm vi thay đổi, so sánh số point không giải thích đầy đủ tác động.
+**Velocity / story points**, when used internally for forecasting, do not measure user value or benchmark teams. When scope shifts, comparing point totals misses most of the real story.
 
-## 15. Những lỗi thường gặp khi điều chỉnh kế hoạch
+## 15. Common Mistakes When Adjusting Plans
 
-| Ngộ nhận hoặc hành vi | Hệ quả | Cách cải thiện |
+| Misconception or Behavior | Consequence | How to Improve |
 | --- | --- | --- |
-| “Agile không cần kế hoạch, cứ làm cái mới nhất.” | Thiếu mục tiêu, ưu tiên đảo liên tục, công việc dở dang tăng. | Duy trì mục tiêu và Product Backlog có thứ tự; thay đổi dựa trên bằng chứng. |
-| “Kế hoạch đã chốt thì không được sửa.” | Tiếp tục xây tính năng ít giá trị hoặc giải pháp không còn đúng. | Xem kế hoạch là dự báo, công khai điều kiện cần điều chỉnh. |
-| “Thêm một story nhỏ không ảnh hưởng gì.” | Scope creep âm thầm, WIP tăng và lịch không đáng tin. | Làm rõ tác động và việc bị thay thế hoặc hoãn. |
-| “Mất 25% nhân sự thì mọi mục đều trễ đúng 25%.” | Bỏ qua kỹ năng, phụ thuộc và năng lực không thể thay thế. | Xem bottleneck, khả năng song song, bàn giao tri thức và WIP. |
-| “Cứ thêm người là chắc chắn kịp.” | Onboarding và review tăng, lợi ích ngắn hạn không như dự kiến. | Chọn hạng mục độc lập; hỗ trợ chia sẻ tri thức, kiểm chứng tác động. |
-| “Để giữ ngày giao, bỏ vài kiểm thử.” | Lỗi production và nợ kỹ thuật tăng, giảm khả năng đổi tiếp. | Giảm phạm vi hoặc thương lượng thời gian; giữ DoD và chuẩn bắt buộc. |
-| “Kế hoạch mới chỉ cần đổi ngày trên slide.” | Backlog và kế hoạch triển khai tiếp tục mâu thuẫn. | Đồng bộ mục tiêu, backlog, phụ thuộc, forecast và thông tin bên liên quan. |
-| “Bất kỳ biến động nào cũng phải tái lập toàn bộ roadmap.” | Tốn công, gây hoang mang và giảm sự tập trung. | Đánh giá phạm vi tác động, thay đổi đúng tầng kế hoạch cần thiết. |
-| “Một phép thử nhỏ chứng minh giả định đã chắc chắn.” | Đầu tư lớn dựa trên bằng chứng không đại diện. | Ghi giới hạn mẫu/điều kiện, thử tiếp nếu rủi ro cao. |
-| “Đã đổi kế hoạch nên Sprint Goal cũng đổi liên tục.” | Mất mục tiêu ngắn hạn và nhịp kiểm tra có ý nghĩa. | Bảo vệ Sprint Goal; thương lượng phạm vi. Chỉ PO được hủy Sprint khi Goal lỗi thời. |
-| “Tất cả các bên phải nhất trí mới được thay đổi.” | Trì hoãn ngay cả quyết định có trách nhiệm rõ. | Lắng nghe tác động, phân quyền chốt, thông báo minh bạch. |
-| “Giữ mọi cam kết bằng làm thêm giờ kéo dài.” | Kiệt sức, lỗi tăng và dự báo các vòng sau kém. | Giữ nhịp bền vững; thương lượng lựa chọn và giảm công việc không cần thiết. |
+| "Agile needs no plans; just work the latest item." | Missing goals, whiplash priorities, rising unfinished work. | Keep goals and an ordered Product Backlog; adapt from evidence. |
+| "Once locked, plans cannot change." | Continuing low-value features or broken solutions. | Treat plans as forecasts; state adjustment conditions openly. |
+| "Adding one small story won't affect anything." | Silent scope creep, rising WIP, unreliable schedules. | Clarify impact and what gets displaced or deferred. |
+| "Losing 25% of staff delays everything by 25%." | Ignores skills, dependencies, and non-substitutable capacity. | Inspect bottlenecks, parallelism, handoffs, and WIP. |
+| "Adding people guarantees hitting the date." | Onboarding and review overhead drag short-term results. | Pick independent items, support pairing, verify real impact. |
+| "Skip a few tests to keep the date." | Production defects and debt climb, cutting future agility. | Trim scope or negotiate timelines; keep DoD and mandatory bars. |
+| "Updating a plan means only changing slide dates." | Backlog and execution plans contradict each other. | Sync goals, backlog, dependencies, forecasts, and stakeholder info. |
+| "Any variance requires rebuilding the whole roadmap." | Wasted effort, confusion, loss of focus. | Assess impact radius; adjust only the needed planning layer. |
+| "One tiny trial proves the assumption certain." | Over-investing on unrepresentative evidence. | Note sample limits/conditions; validate further if risk is high. |
+| "Replanning means changing the Sprint Goal constantly." | Destroys short-term focus and meaningful inspection. | Protect Sprint Goal; negotiate scope. Only PO cancels obsolete Sprints. |
+| "Everyone must agree unanimously before changing." | Delays decisions even with clear accountability. | Gather impact input, honor decision authority, inform transparently. |
+| "Protect all commitments with sustained overtime." | Burnout, rising defects, weaker future forecasts. | Maintain sustainable pace; negotiate options and cut low-value work. |
 
-## 16. Bài tập và tình huống thực hành
+## 16. Practice Exercises and Scenarios
 
-### Tình huống A — Phạm vi tăng nhưng ngày phát hành cố định
+### Scenario A — Scope Grows While Release Date Stays Fixed
 
-Nhóm đã dự báo phát hành luồng đăng ký cơ bản trong hai tuần. Bộ phận kinh doanh yêu cầu thêm đăng nhập mạng xã hội và tùy biến giao diện trước ngày công bố. Các yêu cầu này chưa có bằng chứng liên quan tới tỷ lệ hoàn tất đăng ký.
+A team forecast releasing basic sign-up in two weeks. Business asks to add social login and custom UI themes before launch day. Neither has evidence linking to registration completion rate.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Product Goal và lát cắt tối thiểu cần giữ là gì?
-2. Làm sao phân biệt yêu cầu bắt buộc với mong muốn mới?
-3. Nếu phải giữ ngày, ba lựa chọn phạm vi nào có thể trình bày?
-4. Quyết định cần có bằng chứng và thẩm quyền nào?
+1. What are the Product Goal and minimum slice to protect?
+2. How do you separate mandatory needs from new wishes?
+3. If the date must hold, what three scope options can be presented?
+4. What evidence and authority are needed to decide?
 
-**Hướng xử lý tham khảo:** Kiểm tra kết quả cần đạt và nghĩa vụ của mốc phát hành. Giữ luồng đăng ký cơ bản đúng và an toàn, đưa hai khả năng mới vào Product Backlog; cân nhắc thử nghiệm nhỏ nếu giá trị chưa rõ. Nêu rõ việc hoãn hoặc cần đổi thời gian nếu muốn giữ đủ cả ba khả năng. Không bỏ kiểm thử đăng ký để lấy thời gian tô màu giao diện.
+**Reference approach:** Check desired outcomes and launch obligations. Keep basic sign-up accurate and safe; log the two new ideas in the Product Backlog, considering small tests if value is unclear. State explicitly what must defer or require extra time if all three ship together. Never cut registration testing to make time for UI theming.
 
-### Tình huống B — Nguồn lực giảm giữa Sprint
+### Scenario B — Resources Drop Mid-Sprint
 
-Sprint Goal là “cho phép khách hàng đặt được một lịch hợp lệ và nhận xác nhận”. Một Developer phụ trách tích hợp phải hỗ trợ sự cố trong ba ngày; một story phụ về lịch sử tìm kiếm vẫn đang làm.
+The Sprint Goal is "let customers book a valid slot and receive confirmation." An integration Developer spends three days on an incident; a secondary search-history story is also active.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Công việc nào ảnh hưởng trực tiếp Sprint Goal?
-2. Nhóm có thể làm gì để giảm WIP và điểm phụ thuộc?
-3. Developers và Product Owner cần phối hợp thế nào?
-4. Điều gì cần cập nhật trong dự báo cho các bên liên quan?
+1. Which work directly impacts the Sprint Goal?
+2. How can the team reduce WIP and dependency bottlenecks?
+3. How should Developers and the Product Owner coordinate?
+4. What updates must go into stakeholder forecasts?
 
-**Hướng xử lý tham khảo:** Xem phần việc còn lại và kỹ năng khả dụng. Ưu tiên luồng đặt lịch hợp lệ, kiểm thử và xác nhận; cân nhắc dừng/hoãn story lịch sử tìm kiếm nếu không giúp đạt mục tiêu. Developers điều chỉnh Sprint Backlog và thương lượng phạm vi với Product Owner khi cần, không hạ chất lượng. Công khai sự cố, tác động và rủi ro còn lại.
+**Reference approach:** Inspect remaining work and available skills. Prioritize valid booking, tests, and confirmation; consider pausing/deferring search history if it does not serve the goal. Developers adapt the Sprint Backlog and negotiate scope with the Product Owner as needed without dropping quality. Surface the incident, impact, and remaining risks transparently.
 
-### Tình huống C — Giả định API bị bác bỏ muộn
+### Scenario C — API Assumption Disproven Late
 
-Sau hai tuần thiết kế, nhóm phát hiện hệ thống đối tác không hỗ trợ cập nhật đơn hàng trực tiếp; mọi thay đổi phải tạo đơn mới và hủy đơn cũ. Đối tác chưa cam kết giới hạn thời gian xử lý và khả năng rollback.
+After two weeks of design, the team finds the partner system cannot update orders directly; changes require creating a new order and canceling the old one. The partner has not committed to processing latency or rollback guarantees.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Quyết định thiết kế nào phụ thuộc vào giả định cũ?
-2. Spike giới hạn nào có giá trị nhất?
-3. Có thể giao lát cắt nào độc lập để nhận phản hồi?
-4. Khi nào bắt buộc thương lượng lại phạm vi hoặc mốc giao?
+1. Which design choices relied on the old assumption?
+2. What bounded spike provides the most value?
+3. Which slice can ship independently for feedback?
+4. When is renegotiating scope or milestones mandatory?
 
-**Hướng xử lý tham khảo:** Ghi rủi ro tính nhất quán và giao dịch lặp; kiểm tra hợp đồng và thử kịch bản timeout/cạnh tranh trong sandbox. Không khẳng định production an toàn từ mock. Giao hành vi xem trạng thái hoặc đặt đơn cơ bản nếu độc lập và an toàn; nếu phần đổi đơn bắt buộc nhưng chưa có phương án đủ tin cậy, cần đổi dự báo và thông báo đúng người quyết định.
+**Reference approach:** Log consistency and duplicate-transaction risks; check contracts and test timeout/concurrency in sandbox. Never claim production safety from mocks. Ship status viewing or basic order placement if independent and safe; if order editing is mandatory yet lacks a reliable solution, update forecasts and notify accountable decision-makers.
 
-### Tình huống D — Kế hoạch có vẻ đúng lịch nhưng không tạo giá trị
+### Scenario D — Plan Looks On Schedule Yet Creates No Value
 
-Nhóm đã hoàn thành 90% ticket cho một chức năng tìm kiếm nâng cao. Thử nghiệm sớm cho thấy người dùng cần tìm theo mã đơn hàng đơn giản, còn bộ lọc mới hầu như không giúp hoàn tất tác vụ.
+A team completed 90% of tickets for an advanced search feature. Early trials show users need simple lookup by order ID, while the new filters barely help task completion.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao “đã làm 90%” không đủ để tiếp tục đầu tư?
-2. Nên so chi phí nào từ **thời điểm hiện tại** trở đi?
-3. Những phương án nào có thể bảo vệ giá trị khách hàng?
+1. Why is "90% done" not enough reason to keep investing?
+2. Which costs should be compared **from now forward**?
+3. What options protect customer value?
 
-**Hướng xử lý tham khảo:** Nhìn chi phí còn lại, giá trị dự báo và rủi ro, không bị chi phí chìm chi phối. Có thể dừng mở rộng bộ lọc, giao tìm theo mã đơn, đo kết quả và cập nhật backlog. Hoàn tất đúng ticket cũ không có ý nghĩa nếu vấn đề người dùng đã được hiểu khác.
+**Reference approach:** Compare remaining cost, projected value, and risk—do not fall for sunk cost. Stop expanding filters, deliver order-ID lookup, measure outcomes, and update the backlog. Finishing old tickets means little once the user problem is understood differently.
 
-### Bài tập nhóm — Tái lập kế hoạch trong 20 phút
+### Group Exercise — 20-Minute Replanning
 
-Cho kế hoạch minh họa:
+Given an illustrative plan:
 
-- Mục tiêu: khách hoàn tất đặt lịch hợp lệ.
-- Năng lực dự báo: 30 người-ngày.
-- Công việc còn lại: luồng xác nhận 10; email 5; chống lịch trùng 6; bộ lọc 7; kiểm thử tích hợp 4 người-ngày.
-- Thông tin mới: mất 5 người-ngày do hỗ trợ sự cố; nghiên cứu người dùng cho thấy email ít cấp bách hơn xác nhận rõ.
+- Goal: guests complete valid booking.
+- Projected capacity: 30 person-days.
+- Remaining work: confirmation flow 10; email 5; duplicate protection 6; filters 7; integration testing 4 person-days.
+- New info: lost 5 person-days to incident support; user research shows email is less urgent than clear confirmation.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính tổng công sức dự kiến (**32 người-ngày**) và năng lực mới (**25 người-ngày**). Khoảng chênh **7 người-ngày** chỉ là tín hiệu ban đầu; cần xét phụ thuộc và mức chắc chắn của ước lượng.
-2. Đề xuất ít nhất **hai kế hoạch khác nhau**: một ưu tiên ngày giao, một ưu tiên phạm vi.
-3. Nêu rõ hạng mục được hoãn, điều kiện chất lượng không được bỏ, phụ thuộc và rủi ro.
-4. Viết một thông báo cho bên liên quan gồm quyết định, lý do và thời điểm xem lại.
-5. Chọn hai chỉ số kết quả/chất lượng để kiểm chứng sau lần giao.
+1. Compute total projected effort (**32 person-days**) and new capacity (**25 person-days**). The **7 person-day** gap is only an initial signal; consider dependencies and estimate certainty.
+2. Propose at least **two distinct plans**: one prioritizing delivery date, one prioritizing scope.
+3. Specify deferred items, non-negotiable quality conditions, dependencies, and risks.
+4. Draft a stakeholder update covering decision, rationale, and review timing.
+5. Pick two outcome/quality metrics to verify after delivery.
 
-**Gợi ý đáp án:** Có thể giữ luồng xác nhận (10), chống lịch trùng (6) và kiểm thử tích hợp (4), tổng 20 người-ngày theo dự báo thô; dành 5 người-ngày cho bất định/việc liên quan trước ngày giao, hoãn email và bộ lọc. Đây chỉ là **một phương án** và có thể cần thay đổi nếu phụ thuộc thực tế không cho phép. Phương án giữ toàn bộ phạm vi đòi hỏi thương lượng ngày hoặc năng lực thực sự khả dụng. Không dùng chênh 7 người-ngày làm lý do bỏ kiểm thử bắt buộc.
+**Suggested solution:** Keep confirmation flow (10), duplicate protection (6), and integration testing (4)—totaling 20 person-days roughly—while holding 5 person-days for uncertainty/related work before launch, deferring email and filters. That is only **one option** and may shift if real dependencies block it. Keeping full scope requires negotiating dates or genuinely available capacity. Never use a 7 person-day gap to skip mandatory tests.
 
-## 17. Checklist thực hiện khi có thay đổi
+## 17. Checklist When Facing Change
 
-### Trước khi đổi kế hoạch
+### Before Changing the Plan
 
-- [ ] Có tín hiệu cụ thể và nguồn bằng chứng, phân biệt dữ kiện với suy diễn.
-- [ ] Đã xác minh có sự cố/điều kiện an toàn hoặc nghĩa vụ bắt buộc cần xử lý ngay không.
-- [ ] Mục tiêu cần giữ, phạm vi dự kiến, forecast và cam kết đã được phân biệt.
-- [ ] Biết nguồn lực thực sự khả dụng và những kỹ năng/phụ thuộc đang tắc.
-- [ ] Đã đánh giá ảnh hưởng tới giá trị, năng lực, thời gian, rủi ro và chất lượng.
-- [ ] Có ít nhất một phương án giảm phạm vi/chia lát cắt và một phương án thay dự báo hoặc giải pháp.
+- [ ] Concrete signal and evidence source exist, distinguishing facts from inference.
+- [ ] Checked whether an incident, safety rule, or mandatory obligation needs immediate action.
+- [ ] Preserved goals, projected scope, forecasts, and commitments are clearly separated.
+- [ ] Genuinely available resources and bottlenecked skills/dependencies are known.
+- [ ] Impact assessed across value, capacity, time, risk, and quality.
+- [ ] At least one scope-reduction/slicing option and one forecast/solution option exist.
 
-### Khi chốt và triển khai
+### When Deciding and Executing
 
-- [ ] Người có thẩm quyền quyết định đã xem bằng chứng và đánh đổi.
-- [ ] Đã xác định việc nào bị hoãn, giảm hoặc loại bỏ khi thêm ưu tiên mới.
-- [ ] Đã cập nhật Product Backlog, Sprint Backlog/workflow, phụ thuộc và forecast ở đúng nơi nhóm dùng.
-- [ ] Các bên liên quan hiểu điều đã quyết định, còn bất định và mốc xem lại.
-- [ ] Definition of Done, an toàn, bảo mật và tính đúng đắn không bị hy sinh để giữ ngày.
-- [ ] Các hạng mục được chia đủ nhỏ để kiểm chứng giá trị, không tăng WIP không cần thiết.
-- [ ] Có chỉ số về outcome, chất lượng và dòng công việc để học sau lần giao.
+- [ ] Accountable decision-makers reviewed evidence and trade-offs.
+- [ ] Explicitly identified what defers, shrinks, or drops when new priorities enter.
+- [ ] Updated Product Backlog, Sprint Backlog/workflow, dependencies, and forecasts where the team works.
+- [ ] Stakeholders understand decisions made, remaining uncertainty, and next review checkpoints.
+- [ ] Definition of Done, safety, security, and correctness are not sacrificed for dates.
+- [ ] Items are sliced small enough to verify value without bloating WIP.
+- [ ] Outcome, quality, and workflow metrics are set up to learn post-delivery.
 
-## 18. Ghi nhớ cốt lõi
+## 18. Core Takeaways
 
-**Điều chỉnh kế hoạch Agile không phải lập lại lịch cho đẹp.** Đó là việc đưa thông tin mới vào quyết định: khi **phạm vi** đổi, xem lại giá trị và chia lát cắt; khi **nguồn lực** đổi, đánh giá năng lực/kỹ năng thật cùng điểm nghẽn; khi **giả định** sai, kiểm chứng phần rủi ro nhất và cập nhật giải pháp. Các thay đổi ấy phải được phản ánh trong backlog, dự báo và thông tin cho bên liên quan.
+**Adjusting Agile plans is not polishing schedules to look neat.** It means feeding new facts into decisions: when **scope** shifts, re-examine value and slice smaller; when **resources** shift, check real skills/capacity and bottlenecks; when **assumptions** fail, test the riskiest piece and update solutions. Those changes must appear in backlogs, forecasts, and stakeholder updates.
 
-Một nhóm thích ứng tốt **không hứa rằng mọi thứ giữ nguyên bất kể điều kiện**, mà biết giải thích điều gì đáng giữ, điều gì có thể thương lượng, điều gì chưa chắc chắn và tín hiệu nào sẽ khiến họ đổi quyết định tiếp. Scrum tạo nhịp kiểm tra và mục tiêu, Kanban làm hiện rõ dòng công việc và WIP, XP giảm chi phí thay đổi bằng chất lượng kỹ thuật. Kết hợp phù hợp các thực hành đó giúp nhóm giao phần mềm tăng dần, có ích và đáng tin cậy.
+An adaptable team **never promises everything stays unchanged regardless of reality**; instead it explains what is worth keeping, what can be negotiated, what stays uncertain, and what signals trigger the next decision. Scrum provides inspection cadences and goals, Kanban exposes workflow and WIP, and XP lowers change costs through engineering quality. Combining them appropriately lets teams deliver software incrementally, usefully, and reliably.
 
-### Tài liệu nền tảng
+### Foundational References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — giá trị đáp ứng thay đổi hơn bám theo kế hoạch.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — đón nhận thay đổi, giao phần mềm thường xuyên, nhịp làm việc bền vững.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Sprint Goal, Sprint Backlog, trách nhiệm Scrum Team, điều chỉnh phạm vi và hủy Sprint.
-- [The Kanban Guide](https://kanbanguides.org/) — workflow, WIP và các chỉ số dòng công việc.
-- [DORA](https://dora.dev/) — nghiên cứu về năng lực giao thay đổi phần mềm và độ ổn định vận hành.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — valuing responding to change over following a plan.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — welcoming changing requirements, frequent delivery, and sustainable pace.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Sprint Goal, Sprint Backlog, Scrum Team accountabilities, scope adaptation, and Sprint cancellation.
+- [The Kanban Guide](https://kanbanguides.org/) — workflow, WIP, and flow metrics.
+- [DORA](https://dora.dev/) — research on software delivery performance and operational stability.

@@ -1,14 +1,14 @@
-# WebClient: gửi yêu cầu, đọc phản hồi và xử lý lỗi
+# WebClient: Sending Requests, Reading Responses, and Handling Errors
 
-Trong một ứng dụng Spring WebFlux, việc gọi dịch vụ HTTP bên ngoài thường là một phần của pipeline reactive. Một yêu cầu có thể cần đọc dữ liệu từ nhiều dịch vụ, kết hợp kết quả, áp dụng timeout, thử lại khi gặp lỗi tạm thời rồi trả dữ liệu cho client. Nếu lời gọi HTTP chặn thread đang xử lý request, khả năng mở rộng của ứng dụng reactive sẽ bị giảm.
+In a Spring WebFlux application, calling external HTTP services is often part of a reactive pipeline. A single request may need to read data from multiple services, combine results, apply timeouts, retry on transient failures, and return data to the client. If an HTTP call blocks the thread handling the request, the scalability of the reactive application decreases.
 
-WebClient là HTTP client reactive của Spring WebFlux. Nó xây dựng trên một connector bất đồng bộ và trả về Mono hoặc Flux, vì vậy có thể kết hợp trực tiếp với các operator Reactor. Ta có thể mô tả cách gửi request, giải mã response, ánh xạ status lỗi, giới hạn thời gian và hủy công việc trong cùng một pipeline.
+WebClient is Spring WebFlux's reactive HTTP client. It is built on an asynchronous connector and returns Mono or Flux, so it composes directly with Reactor operators. You can express how to send requests, decode responses, map error statuses, bound execution time, and cancel work within the same pipeline.
 
-Bài học này tập trung vào vòng đời một HTTP exchange: cấu hình client, tạo request, gửi body, đọc response, xử lý status và lỗi truyền tải, rồi kiểm thử hành vi bằng StepVerifier. Các ví dụ dùng Spring Framework 6 / Spring Boot 3 và Java hiện đại.
+This lesson focuses on the lifecycle of an HTTP exchange: configuring the client, building requests, sending bodies, reading responses, handling status codes and transport errors, and testing behavior with StepVerifier. The examples use Spring Framework 6 / Spring Boot 3 and modern Java.
 
-## 1. WebClient nằm ở đâu trong pipeline reactive?
+## 1. Where Does WebClient Fit in a Reactive Pipeline?
 
-Một lời gọi WebClient không trả về dữ liệu ngay tại thời điểm tạo biểu thức. Nó trả về publisher mô tả kết quả sẽ được nhận khi có subscription. Ví dụ:
+A WebClient call does not return data immediately when the expression is constructed. It returns a publisher describing the result that will be received upon subscription. For example:
 
     Mono<Product> product =
         webClient.get()
@@ -16,34 +16,34 @@ Một lời gọi WebClient không trả về dữ liệu ngay tại thời đi�
             .retrieve()
             .bodyToMono(Product.class);
 
-Biểu thức trên mô tả một GET request và cách giải mã body thành Product. Khi pipeline được subscribe, WebClient mới thực hiện HTTP exchange theo connector đã cấu hình.
+The expression above describes a GET request and how to decode the body into a Product. Only when the pipeline is subscribed to does WebClient perform the HTTP exchange using the configured connector.
 
-WebClient phù hợp khi:
+WebClient is suitable when:
 
-- Ứng dụng cần gọi HTTP từ một pipeline reactive.
-- Cần ghép nhiều lời gọi mạng bằng zip, flatMap hoặc các operator khác.
-- Muốn quản lý timeout, retry, cancellation và lỗi trong cùng chuỗi.
-- Cần đọc dữ liệu dạng stream mà không gom toàn bộ response vào bộ nhớ.
-- Muốn chia sẻ cấu hình, filter và connection resources giữa nhiều request.
+- The application needs to make HTTP calls from a reactive pipeline.
+- Multiple network calls need to be composed using zip, flatMap, or other operators.
+- Timeouts, retries, cancellation, and errors should be managed in the same chain.
+- Streaming data needs to be read without buffering the entire response in memory.
+- Configuration, filters, and connection resources should be shared across multiple requests.
 
-WebClient không tự làm một API blocking trở thành non-blocking. Khả năng non-blocking phụ thuộc connector và cách thư viện được sử dụng. Tránh gọi block() trong event loop hoặc trong controller reactive; việc đó làm mất lợi ích của pipeline bất đồng bộ.
+WebClient does not turn a blocking API into a non-blocking one by itself. Non-blocking behavior depends on the connector and how the library is used. Avoid calling block() on an event loop or inside reactive controllers; doing so negates the benefits of an asynchronous pipeline.
 
-## 2. Dependency và tạo WebClient
+## 2. Dependencies and Creating a WebClient
 
-Trong ứng dụng Spring Boot WebFlux, starter thường đã đưa WebClient và Reactor vào classpath:
+In a Spring Boot WebFlux application, the starter typically brings WebClient and Reactor onto the classpath:
 
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-webflux</artifactId>
     </dependency>
 
-Nếu ứng dụng chỉ cần HTTP client mà không dùng auto-configuration của Spring Boot, có thể khai báo spring-webflux cùng các dependency connector phù hợp. Nên để Spring Boot dependency management hoặc BOM quản lý version tương thích giữa Spring Framework và Reactor.
+If the application only needs the HTTP client without Spring Boot auto-configuration, you can declare spring-webflux along with the appropriate connector dependencies. Let Spring Boot dependency management or a BOM manage compatible versions between Spring Framework and Reactor.
 
-Tạo client đơn giản:
+Creating a simple client:
 
     WebClient client = WebClient.create("https://catalog.example");
 
-Hoặc dùng builder:
+Or using a builder:
 
     WebClient client = WebClient.builder()
         .baseUrl("https://catalog.example")
@@ -53,7 +53,7 @@ Hoặc dùng builder:
         )
         .build();
 
-Builder phù hợp khi cần cấu hình headers mặc định, filters, codecs hoặc connector. Trong ứng dụng Spring, thường khai báo một bean dùng chung:
+The builder is suitable when configuring default headers, filters, codecs, or a connector. In a Spring application, it is common to declare a shared bean:
 
     @Configuration
     class HttpClientConfiguration {
@@ -70,11 +70,11 @@ Builder phù hợp khi cần cấu hình headers mặc định, filters, codecs 
         }
     }
 
-Spring Boot có thể cung cấp WebClient.Builder đã được cấu hình sẵn. Tạo bean client từ builder giúp giữ các customizer và cấu hình chung của ứng dụng. Không cần tạo một WebClient mới cho mỗi request; WebClient là immutable sau khi build và có thể dùng lại.
+Spring Boot can provide a pre-configured WebClient.Builder. Creating the client bean from the builder preserves the application's customizers and shared settings. There is no need to create a new WebClient per request; WebClient is immutable once built and can be reused.
 
-## 3. Cấu hình base URL, headers và URI
+## 3. Configuring Base URL, Headers, and URI
 
-baseUrl đặt gốc cho các URI tương đối. Mỗi request có thể thêm path và biến:
+baseUrl sets the root for relative URIs. Each request can add paths and variables:
 
     Mono<Product> findProduct(String productId) {
         return catalogWebClient.get()
@@ -83,7 +83,7 @@ baseUrl đặt gốc cho các URI tương đối. Mỗi request có thể thêm 
             .bodyToMono(Product.class);
     }
 
-Với query parameter, dùng uriBuilder để encode giá trị đúng cách:
+For query parameters, use uriBuilder to encode values properly:
 
     Flux<Product> search(String keyword, int page) {
         return catalogWebClient.get()
@@ -96,9 +96,9 @@ Với query parameter, dùng uriBuilder để encode giá trị đúng cách:
             .bodyToFlux(Product.class);
     }
 
-Tránh nối chuỗi URI bằng tay từ dữ liệu người dùng. URI builder giúp encode các ký tự đặc biệt và làm rõ path với query parameter.
+Avoid manually concatenating URI strings from user input. URI builder encodes special characters and cleanly separates paths from query parameters.
 
-Headers có thể đặt ở cấp client hoặc từng request:
+Headers can be set at the client level or per request:
 
     Mono<Product> findPrivateProduct(
         String productId,
@@ -114,11 +114,11 @@ Headers có thể đặt ở cấp client hoặc từng request:
             .bodyToMono(Product.class);
     }
 
-Không đặt token người dùng hoặc dữ liệu nhạy cảm vào default header của một WebClient dùng chung nếu mỗi request có danh tính khác nhau. Hãy truyền thông tin xác thực theo request hoặc qua cơ chế security context đã được cấu hình rõ ràng.
+Do not put user tokens or sensitive data into the default headers of a shared WebClient if each request carries a different identity. Pass authentication credentials per request or through an explicitly configured security context mechanism.
 
-## 4. Gửi request có body
+## 4. Sending Requests with a Body
 
-Với POST hoặc PUT, bodyValue nhận một đối tượng để codec chuyển thành body, thường là JSON khi Jackson có mặt:
+For POST or PUT, bodyValue accepts an object for the codec to serialize into a body, typically JSON when Jackson is present:
 
     record CreateProductRequest(
         String name,
@@ -140,7 +140,7 @@ Với POST hoặc PUT, bodyValue nhận một đối tượng để codec chuy�
             .bodyToMono(Product.class);
     }
 
-Nếu body là một publisher, dùng body để gửi dữ liệu theo luồng:
+If the body is a publisher, use body to send data as a stream:
 
     Flux<UploadReceipt> uploadEvents(
         Flux<UploadChunk> chunks
@@ -153,13 +153,13 @@ Nếu body là một publisher, dùng body để gửi dữ liệu theo luồng:
             .bodyToFlux(UploadReceipt.class);
     }
 
-Định dạng body phải phù hợp với hợp đồng server. application/json thường biểu diễn một document; application/x-ndjson biểu diễn các JSON document phân tách theo dòng. Đừng chọn media type chỉ vì nguồn đầu vào là Flux.
+The body format must match the server's contract. application/json usually represents a single document; application/x-ndjson represents newline-delimited JSON documents. Do not pick a media type merely because the input source is a Flux.
 
-Nếu gửi một publisher lớn, connector và codec có thể truyền dữ liệu theo luồng. Cần xác nhận server hỗ trợ streaming và định dạng tương ứng; nếu server yêu cầu một JSON array hoàn chỉnh, việc gửi NDJSON sẽ không tương thích.
+When sending a large publisher, the connector and codec can transmit data as a stream. Confirm that the server supports streaming and the corresponding format; if the server expects a complete JSON array, sending NDJSON will be incompatible.
 
-## 5. Đọc response bằng retrieve
+## 5. Reading Responses with retrieve
 
-retrieve() là cách ngắn gọn để lấy body khi xử lý status mặc định là đủ. Dùng bodyToMono cho response có tối đa một body object:
+retrieve() is a concise way to obtain the body when default status handling suffices. Use bodyToMono for responses with at most one body object:
 
     Mono<Product> product =
         catalogWebClient.get()
@@ -167,7 +167,7 @@ retrieve() là cách ngắn gọn để lấy body khi xử lý status mặc đ�
             .retrieve()
             .bodyToMono(Product.class);
 
-Dùng bodyToFlux khi response là một chuỗi phần tử:
+Use bodyToFlux when the response is a sequence of elements:
 
     Flux<Product> products =
         catalogWebClient.get()
@@ -175,7 +175,7 @@ Dùng bodyToFlux khi response là một chuỗi phần tử:
             .retrieve()
             .bodyToFlux(Product.class);
 
-Nếu endpoint không trả body, có thể nhận một Mono<Void>:
+If the endpoint returns no body, you can receive a Mono<Void>:
 
     Mono<Void> deleteProduct(String id) {
         return catalogWebClient.delete()
@@ -184,7 +184,7 @@ Nếu endpoint không trả body, có thể nhận một Mono<Void>:
             .bodyToMono(Void.class);
     }
 
-Hoặc dùng toBodilessEntity() khi cần xác nhận status và headers mà không giải mã body:
+Or use toBodilessEntity() when you need to verify status and headers without decoding a body:
 
     Mono<ResponseEntity<Void>> deleteProduct(String id) {
         return catalogWebClient.delete()
@@ -193,7 +193,7 @@ Hoặc dùng toBodilessEntity() khi cần xác nhận status và headers mà kh�
             .toBodilessEntity();
     }
 
-Nếu cần status, headers và body đã giải mã, dùng toEntity:
+If you need status, headers, and the decoded body, use toEntity:
 
     Mono<ResponseEntity<Product>> createProduct(
         CreateProductRequest command
@@ -205,11 +205,11 @@ Nếu cần status, headers và body đã giải mã, dùng toEntity:
             .toEntity(Product.class);
     }
 
-retrieve() mặc định chuyển response có status 4xx hoặc 5xx thành WebClientResponseException. Các status thành công tiếp tục tới bước giải mã body. Có thể tùy chỉnh hành vi status bằng onStatus.
+By default, retrieve() converts responses with 4xx or 5xx statuses into WebClientResponseException. Success statuses proceed to body decoding. You can customize status behavior using onStatus.
 
-## 6. Ánh xạ status lỗi bằng onStatus
+## 6. Mapping Error Statuses with onStatus
 
-Một API thường trả error body có cấu trúc riêng. Ta có thể đọc body và chuyển thành exception domain:
+An API often returns a structured error body. You can read that body and translate it into a domain exception:
 
     record ApiError(
         String code,
@@ -249,7 +249,7 @@ Một API thường trả error body có cấu trúc riêng. Ta có thể đọc
                     .defaultIfEmpty(
                         new ApiError(
                             "UNKNOWN_CLIENT_ERROR",
-                            "Yêu cầu không hợp lệ"
+                            "Invalid request"
                         )
                     )
                     .map(error -> new CatalogApiException(
@@ -264,7 +264,7 @@ Một API thường trả error body có cấu trúc riêng. Ta có thể đọc
                     .defaultIfEmpty(
                         new ApiError(
                             "CATALOG_UNAVAILABLE",
-                            "Dịch vụ catalog đang gặp lỗi"
+                            "Catalog service is encountering an error"
                         )
                     )
                     .map(error -> new CatalogApiException(
@@ -276,15 +276,15 @@ Một API thường trả error body có cấu trúc riêng. Ta có thể đọc
             .bodyToMono(Product.class);
     }
 
-Handler của onStatus phải trả về Mono phát ra một Throwable. Khi handler phát exception, pipeline kết thúc bằng onError. Trong ví dụ, body lỗi được đọc và chuyển thành CatalogApiException để tầng nghiệp vụ không phụ thuộc trực tiếp vào schema lỗi thô của dịch vụ bên ngoài.
+The onStatus handler must return a Mono emitting a Throwable. When the handler emits an exception, the pipeline terminates with onError. In the example, the error body is read and converted into CatalogApiException so the business layer does not depend directly on the external service's raw error schema.
 
-Nếu muốn giữ exception mặc định, không cần thêm onStatus. Nếu handler trả Mono.empty(), status đó được xem như không kích hoạt xử lý lỗi tùy chỉnh và response tiếp tục qua bước giải mã body. Điều này không tự biến response thành empty; hãy chỉ dùng khi đó thực sự là semantics mong muốn.
+If you want to keep the default exception, omit onStatus. If the handler returns Mono.empty(), that status is treated as not triggering custom error handling and the response proceeds to body decoding. This does not automatically turn the response into empty; only do so when that is genuinely the intended semantics.
 
-Response body là stream một lần. Khi đã đọc body trong onStatus, không thể tiếp tục giải mã cùng body lần thứ hai như thể nó chưa bị tiêu thụ.
+A response body is a one-shot stream. Once the body has been read inside onStatus, the same body cannot be decoded a second time as though it had not been consumed.
 
-## 7. Dùng exchangeToMono khi cần kiểm soát response chi tiết
+## 7. Using exchangeToMono for Detailed Response Control
 
-retrieve() phù hợp với luồng xử lý status phổ biến. Khi cách xử lý phụ thuộc nhiều vào status, headers hoặc body, dùng exchangeToMono:
+retrieve() fits common status-handling flows. When handling depends heavily on status, headers, or body, use exchangeToMono:
 
     Mono<Product> findProductOrEmpty(String id) {
         return catalogWebClient.get()
@@ -304,48 +304,48 @@ retrieve() phù hợp với luồng xử lý status phổ biến. Khi cách xử
             });
     }
 
-Trong ví dụ:
+In this example:
 
-- 2xx giải mã body thành Product.
-- 404 giải phóng body rồi trả Mono rỗng.
-- Các status khác được chuyển thành WebClientResponseException.
+- 2xx decodes the body into Product.
+- 404 releases the body and returns an empty Mono.
+- Other statuses are converted into WebClientResponseException.
 
-exchangeToMono trao cho callback quyền quyết định cách xử lý ClientResponse. Hãy tiêu thụ body hoặc chủ động giải phóng nó trong nhánh tương ứng. Sau khi publisher do callback trả về kết thúc, WebClient sẽ giải phóng body chưa được tiêu thụ theo lifecycle của exchange; không giữ ClientResponse để đọc body ở một thời điểm tùy ý sau đó.
+exchangeToMono hands the callback control over how ClientResponse is processed. Always consume the body or explicitly release it in the corresponding branch. After the publisher returned by the callback completes, WebClient releases any unconsumed body according to the exchange lifecycle; do not retain ClientResponse to read the body at an arbitrary later time.
 
-Nếu kết quả là nhiều phần tử, có thể dùng exchangeToFlux. Chọn API theo cardinality của body và bảo đảm mọi nhánh đều xử lý tài nguyên response đúng cách.
+If the result consists of multiple elements, use exchangeToFlux. Choose the API according to body cardinality and ensure every branch handles response resources properly.
 
-## 8. Phân biệt lỗi HTTP với lỗi truyền tải
+## 8. Distinguishing HTTP Errors from Transport Errors
 
-Một lời gọi WebClient có thể thất bại ở nhiều tầng:
+A WebClient call can fail at several layers:
 
-| Nhóm lỗi | Ví dụ | Cách quan sát thường gặp |
+| Error Category | Example | Common Observation |
 |---|---|---|
-| HTTP status | Server trả 404, 429 hoặc 503 | WebClientResponseException hoặc exception do onStatus tạo |
-| Kết nối | DNS lỗi, connection refused, TLS handshake thất bại | Exception từ connector |
-| Timeout | Không nhận response trong deadline | TimeoutException từ operator hoặc timeout của connector |
-| Giải mã | JSON không khớp DTO hoặc body sai định dạng | Codec/decoding exception |
-| Hủy | Downstream cancel hoặc dispose | Cancellation, không phải lỗi nghiệp vụ thông thường |
-| Lỗi ứng dụng | Mapper hoặc callback ném exception | onError từ pipeline |
+| HTTP status | Server returns 404, 429, or 503 | WebClientResponseException or exception created by onStatus |
+| Connection | DNS failure, connection refused, TLS handshake failure | Exception from connector |
+| Timeout | No response received within deadline | TimeoutException from operator or connector timeout |
+| Decoding | JSON does not match DTO or malformed body | Codec/decoding exception |
+| Cancellation | Downstream cancels or disposes | Cancellation, not a typical business error |
+| Application error | Mapper or callback throws an exception | onError from the pipeline |
 
-Không nên gom tất cả thành “dịch vụ trả lỗi”. Ví dụ, 404 có thể là kết quả nghiệp vụ hợp lệ, 503 có thể thử lại, còn lỗi giải mã thường cần sửa hợp đồng dữ liệu hoặc schema. Phân loại đúng giúp chọn chính sách retry và fallback an toàn.
+Do not lump everything together as "the service returned an error." For instance, 404 may be a valid business outcome, 503 may be retryable, while decoding failures usually indicate a data contract or schema mismatch to fix. Proper classification helps select safe retry and fallback policies.
 
-## 9. Xử lý lỗi ở tầng nghiệp vụ
+## 9. Error Handling at the Business Layer
 
-Sau khi WebClient chuyển lỗi thành onError, các operator Reactor có thể xử lý:
+Once WebClient turns a failure into onError, Reactor operators can handle it:
 
-onErrorMap đổi loại exception nhưng vẫn kết thúc bằng lỗi:
+onErrorMap translates the exception type while still ending with an error:
 
     Mono<Product> product =
         findProduct(id)
             .onErrorMap(
                 WebClientResponseException.class,
                 error -> new CatalogUnavailableException(
-                    "Không thể truy cập catalog",
+                    "Unable to reach catalog",
                     error
                 )
             );
 
-onErrorResume chuyển sang publisher dự phòng:
+onErrorResume switches to a fallback publisher:
 
     Mono<Product> product =
         findProduct(id)
@@ -354,7 +354,7 @@ onErrorResume chuyển sang publisher dự phòng:
                 error -> productCache.find(id)
             );
 
-doOnError quan sát lỗi để ghi log hoặc metric, nhưng không phục hồi:
+doOnError observes the error for logging or metrics without recovering:
 
     Mono<Product> product =
         findProduct(id)
@@ -362,19 +362,19 @@ doOnError quan sát lỗi để ghi log hoặc metric, nhưng không phục hồ
                 metrics.incrementCatalogFailures()
             );
 
-Không chuyển mọi lỗi thành Mono.empty() chỉ để tránh response lỗi. Điều đó có thể làm tầng gọi nhầm lẫn giữa “không tồn tại” và “dịch vụ không thể truy cập”. Nếu endpoint quy định 404 là không có dữ liệu, ánh xạ riêng 404 bằng exchangeToMono hoặc exception domain cụ thể.
+Do not convert every error to Mono.empty() just to avoid an error response. Doing so can cause callers to confuse "does not exist" with "service unavailable." If an endpoint specifies 404 as no data, map 404 specifically via exchangeToMono or a specific domain exception.
 
-## 10. Timeout và retry
+## 10. Timeouts and Retries
 
-Timeout đặt deadline cho publisher:
+Timeout sets a deadline on a publisher:
 
     Mono<Product> product =
         findProduct(id)
             .timeout(Duration.ofSeconds(2));
 
-Khi không có tín hiệu phù hợp trước thời hạn, timeout phát lỗi timeout và hủy upstream subscription. Việc connector có đóng request hoặc kết nối bên dưới hay không phụ thuộc implementation. Timeout ở tầng Reactor không bảo đảm server từ xa đã ngừng xử lý request.
+When no expected signal arrives before the deadline, timeout emits a timeout error and cancels the upstream subscription. Whether the connector closes the underlying request or connection depends on the implementation. A Reactor-level timeout does not guarantee the remote server has stopped processing the request.
 
-Retry chỉ nên áp dụng cho lỗi có khả năng tạm thời:
+Retries should apply only to errors that are likely transient:
 
     Mono<Product> product =
         findProduct(id)
@@ -387,19 +387,19 @@ Retry chỉ nên áp dụng cho lỗi có khả năng tạm thời:
                     )
             );
 
-Ví dụ chỉ thử lại lỗi HTTP 5xx, tối đa ba lần với backoff. Trong production, cần cân nhắc thêm:
+The example retries only HTTP 5xx errors, up to three times with backoff. In production, also consider:
 
-- 429 và Retry-After nếu API có quy định giới hạn tốc độ.
-- Deadline tổng của request để retry không kéo dài vô hạn.
-- Jitter để nhiều client không retry cùng một thời điểm.
-- Circuit breaker hoặc bulkhead nếu hệ thống cần bảo vệ trước dịch vụ lỗi kéo dài.
-- Idempotency của thao tác trước khi retry POST, thanh toán hoặc side effect khác.
+- 429 and Retry-After if the API enforces rate limits.
+- An overall request deadline so retries do not extend indefinitely.
+- Jitter so multiple clients do not retry at the exact same moment.
+- A circuit breaker or bulkhead if the system needs protection against prolonged downstream failures.
+- Idempotency of the operation before retrying POSTs, payments, or other side effects.
 
-Retry tạo subscription mới cho nguồn. Nếu request đã được server xử lý nhưng response bị mất, gửi lại có thể lặp side effect. Chỉ retry thao tác không gây hại khi lặp hoặc có idempotency key được server hỗ trợ.
+Retry creates a new subscription to the source. If a request was already processed by the server but the response was lost, resending may duplicate side effects. Only retry operations that are safe to repeat or have server-supported idempotency keys.
 
-## 11. Đọc response dạng stream và kiểm soát bộ nhớ
+## 11. Reading Streaming Responses and Controlling Memory
 
-bodyToFlux cho phép xử lý từng phần tử khi response là stream:
+bodyToFlux allows processing element by element when the response is a stream:
 
     Flux<ServerSentEvent<PriceUpdate>> prices =
         webClient.get()
@@ -412,15 +412,15 @@ bodyToFlux cho phép xử lý từng phần tử khi response là stream:
                 >() {}
             );
 
-Không gọi collectList() trên một stream vô hạn. Thao tác đó chờ nguồn hoàn tất và giữ toàn bộ phần tử trong bộ nhớ. Với stream liên tục, xử lý từng phần tử, giới hạn buffer và xác định chiến lược khi downstream chậm.
+Do not call collectList() on an unbounded stream. That operation waits for the source to complete and keeps every element in memory. For continuous streams, process element by element, bound buffers, and define a strategy for slow downstream consumers.
 
-Reactive Streams có backpressure ở ranh giới publisher/subscriber. Tuy nhiên, HTTP server bên ngoài có thể không hỗ trợ tạm dừng phát dữ liệu theo nhu cầu của ứng dụng. Connector, codec và protocol có thể buffer một lượng dữ liệu; cần cấu hình và kiểm thử theo tải thực tế.
+Reactive Streams provides backpressure at the publisher/subscriber boundary. However, an external HTTP server may not support pausing emission according to the application's demand. Connectors, codecs, and protocols may buffer some amount of data; configure and test under realistic load.
 
-Nếu chỉ cần trạng thái mới nhất, có thể áp dụng onBackpressureLatest ở một ranh giới phù hợp. Nếu mọi phần tử đều quan trọng, không drop tùy tiện; hãy dùng buffer có giới hạn, cơ chế ghi bền vững hoặc broker có khả năng lưu giữ dữ liệu.
+If only the latest state is needed, onBackpressureLatest can be applied at an appropriate boundary. If every element matters, do not drop arbitrarily; use bounded buffers, durable storage, or a broker capable of retaining data.
 
-## 12. Cấu hình codec và giới hạn body
+## 12. Codec Configuration and Body Limits
 
-WebClient dùng codec để chuyển đổi body. Khi ứng dụng xử lý payload lớn, cần cân nhắc giới hạn bộ nhớ của codec:
+WebClient uses codecs to convert bodies. When an application processes large payloads, consider the codec's in-memory limit:
 
     WebClient client = WebClient.builder()
         .baseUrl("https://catalog.example")
@@ -430,13 +430,13 @@ WebClient dùng codec để chuyển đổi body. Khi ứng dụng xử lý payl
         )
         .build();
 
-Giá trị trên đặt giới hạn 2 MiB cho dữ liệu được codec gom trong bộ nhớ ở những trường hợp áp dụng. Tăng giới hạn không phải cách thay thế cho streaming; payload rất lớn nên được đọc theo luồng hoặc xử lý theo từng phần.
+The setting above puts a 2 MiB limit on data buffered in memory by codecs where applicable. Increasing the limit is not a substitute for streaming; very large payloads should be read as a stream or processed in chunks.
 
-Khi nhận lỗi DataBufferLimitException, hãy xem response có bị gom toàn bộ vào memory không, codec nào đang đọc body và server có thể cung cấp pagination hoặc streaming hay không. Đừng tăng giới hạn vô hạn để che giấu một response không được kiểm soát.
+When encountering DataBufferLimitException, check whether the response is being buffered entirely in memory, which codec is reading the body, and whether the server can offer pagination or streaming. Do not raise the limit unboundedly to mask an uncontrolled response.
 
-## 13. Filter cho logging, authentication và correlation
+## 13. Filters for Logging, Authentication, and Correlation
 
-ExchangeFilterFunction cho phép can thiệp request/response ở cấp client. Có thể dùng filter để gắn header chung, ghi metric hoặc truyền correlation ID:
+ExchangeFilterFunction lets you intercept requests/responses at the client level. Filters can attach common headers, record metrics, or propagate correlation IDs:
 
     ExchangeFilterFunction correlationFilter =
         (request, next) ->
@@ -461,7 +461,7 @@ ExchangeFilterFunction cho phép can thiệp request/response ở cấp client. 
         .filter(correlationFilter)
         .build();
 
-Gắn Context cho một request:
+Attaching Context to a request:
 
     Mono<Product> product =
         client.get()
@@ -472,13 +472,13 @@ Gắn Context cho một request:
                 context.put("correlationId", "req-42")
             );
 
-Filter được chạy trong chuỗi reactive của request và có thể đọc Reactor Context. Không giả định ThreadLocal hoặc MDC tự động có mặt trên mọi thread của connector. Nếu cần context propagation, cấu hình theo hướng dẫn của phiên bản Spring/Reactor đang dùng.
+Filters run inside the request's reactive chain and can read the Reactor Context. Do not assume ThreadLocal or MDC is automatically present on every connector thread. If context propagation is needed, configure it according to the guidelines for your Spring/Reactor version.
 
-Logging request/response cần tránh ghi token, cookie, thông tin cá nhân hoặc toàn bộ body nhạy cảm. Trong production, ưu tiên log method, URI đã loại query nhạy cảm, status, thời gian, trace ID và kích thước payload.
+Request/response logging should avoid recording tokens, cookies, personal data, or full sensitive bodies. In production, prefer logging method, URI with sensitive query params stripped, status, duration, trace ID, and payload size.
 
-## 14. Kiểm thử WebClient với MockWebServer và StepVerifier
+## 14. Testing WebClient with MockWebServer and StepVerifier
 
-Kiểm thử adapter HTTP nên xác nhận cả dữ liệu lẫn request thực sự được gửi. Có thể dùng OkHttp MockWebServer làm server giả. Ví dụ dependency test:
+Testing an HTTP adapter should verify both the returned data and the actual request sent. OkHttp MockWebServer can serve as a mock server. Example test dependency:
 
     <dependency>
         <groupId>com.squareup.okhttp3</groupId>
@@ -487,7 +487,7 @@ Kiểm thử adapter HTTP nên xác nhận cả dữ liệu lẫn request thực
         <scope>test</scope>
     </dependency>
 
-Ví dụ kiểm thử GET:
+Example GET test:
 
     @Test
     void readsProductFromHttpResponse() throws Exception {
@@ -533,9 +533,9 @@ Ví dụ kiểm thử GET:
         }
     }
 
-Đoạn mã giả định Product là record có ba field như JSON, cùng các import JUnit, MockWebServer và Reactor Test. MockWebServer kiểm tra request ở ranh giới HTTP; StepVerifier kiểm tra tín hiệu của publisher.
+The snippet assumes Product is a record with the three JSON fields, along with JUnit, MockWebServer, and Reactor Test imports. MockWebServer verifies the request at the HTTP boundary; StepVerifier verifies the publisher's signals.
 
-Kiểm thử status lỗi cũng cần xác nhận loại exception hoặc exception domain:
+Testing error statuses should also verify the exception type or domain exception:
 
     server.enqueue(new MockResponse()
         .setResponseCode(503)
@@ -551,45 +551,45 @@ Kiểm thử status lỗi cũng cần xác nhận loại exception hoặc except
         .expectError(WebClientResponseException.class)
         .verify();
 
-Ngoài ra, nên có test cho 404, 429, 5xx, body rỗng, JSON sai định dạng, timeout, retry và cancellation. Dùng publisher điều khiển được hoặc server giả có độ trễ để kiểm tra thời gian; tránh dựa vào dịch vụ mạng thật trong unit test.
+Additionally, write tests for 404, 429, 5xx, empty bodies, malformed JSON, timeouts, retries, and cancellation. Use controllable publishers or a delayed mock server to test timing; avoid relying on real network services in unit tests.
 
-## 15. Những lỗi thường gặp khi dùng WebClient
+## 15. Common Pitfalls When Using WebClient
 
-Gọi block trong luồng WebFlux. block() chờ đồng bộ và có thể chặn event loop. Hãy trả Mono hoặc Flux cho framework điều phối.
+Calling block inside a WebFlux flow. block() waits synchronously and can block the event loop. Return Mono or Flux for the framework to coordinate.
 
-Dùng bodyToMono cho response nhiều phần tử. Nếu endpoint trả stream, dùng bodyToFlux; nếu gom danh sách, xác nhận nguồn hữu hạn và kích thước có giới hạn.
+Using bodyToMono for multi-element responses. If the endpoint returns a stream, use bodyToFlux; if collecting a list, confirm the source is finite and bounded in size.
 
-Đọc response body hai lần. Body là stream một lần. Nếu onStatus đã đọc body lỗi, không thể giải mã lại nó ở bước sau.
+Reading the response body twice. The body is a one-shot stream. If onStatus already read the error body, it cannot be decoded again later.
 
-Chỉ xử lý status mà bỏ qua lỗi kết nối. DNS, TLS, connection reset, timeout và decoding failure không phải HTTP status. Cần phân loại riêng.
+Handling only statuses while ignoring connection errors. DNS, TLS, connection reset, timeouts, and decoding failures are not HTTP statuses. Classify them separately.
 
-Retry mọi exception. Retry lỗi validation, 404 hoặc lỗi lập trình không giúp ích và có thể tăng tải. Chỉ retry lỗi tạm thời và thao tác an toàn khi lặp.
+Retrying every exception. Retrying validation errors, 404s, or programming bugs does not help and can amplify load. Only retry transient errors and operations safe to repeat.
 
-Cho rằng timeout đã dừng server. Timeout hủy subscription ở client; server từ xa có thể vẫn tiếp tục side effect.
+Assuming timeout stops the server. Timeout cancels the subscription on the client; the remote server may still continue side effects.
 
-Nối URI từ dữ liệu không tin cậy. Dùng URI builder để encode path và query parameter đúng cách.
+Concatenating URIs from untrusted input. Use the URI builder to encode paths and query parameters properly.
 
-Tạo WebClient mới cho mỗi request. Dùng client được cấu hình và tái sử dụng để chia sẻ connection resources, filter và codec configuration.
+Creating a new WebClient for every request. Use a configured, reusable client to share connection resources, filters, and codec configuration.
 
-Ghi toàn bộ body vào log. Điều đó có thể làm lộ token, dữ liệu cá nhân và thông tin nghiệp vụ nhạy cảm.
+Logging entire bodies. That can expose tokens, personal data, and sensitive business information.
 
-Tăng maxInMemorySize vô hạn. Xác định kích thước payload, dùng streaming hoặc pagination và đặt giới hạn hữu hạn.
+Raising maxInMemorySize unboundedly. Determine valid payload sizes, use streaming or pagination, and enforce finite limits.
 
-## 16. Checklist thiết kế một HTTP client reactive
+## 16. Checklist for Designing a Reactive HTTP Client
 
-Trước khi đưa lời gọi WebClient vào production, hãy xác định:
+Before taking a WebClient call into production, verify:
 
-1. Base URL, method, path và query parameter có được tạo bằng URI builder không?
-2. Headers và thông tin xác thực có đúng phạm vi từng request không?
-3. Request body có media type và codec tương thích với server không?
-4. Response là một object, body rỗng hay stream nhiều phần tử?
-5. Status 4xx/5xx được giữ nguyên hay ánh xạ sang exception domain?
-6. Lỗi kết nối, timeout và decoding được phân loại ra sao?
-7. Timeout có phù hợp deadline tổng của request không?
-8. Retry có giới hạn, có lọc lỗi và an toàn với side effect không?
-9. Response body và DataBuffer có được tiêu thụ/giải phóng đúng cách không?
-10. Payload lớn có streaming hoặc giới hạn bộ nhớ phù hợp không?
-11. Filter có tránh ghi log dữ liệu nhạy cảm và truyền correlation ID đúng cách không?
-12. Test đã kiểm tra request thực tế, response, lỗi, timeout và cancellation chưa?
+1. Are the base URL, method, path, and query parameters constructed using the URI builder?
+2. Are headers and credentials scoped appropriately per request?
+3. Does the request body use a media type and codec compatible with the server?
+4. Is the response a single object, an empty body, or a multi-element stream?
+5. Are 4xx/5xx statuses kept as-is or mapped to domain exceptions?
+6. How are connection, timeout, and decoding errors classified?
+7. Does the timeout fit the overall request deadline?
+8. Are retries bounded, filtered by error type, and safe with respect to side effects?
+9. Are response bodies and DataBuffers consumed/released properly?
+10. Do large payloads use streaming or appropriate memory limits?
+11. Do filters avoid logging sensitive data and propagate correlation IDs properly?
+12. Do tests verify the actual requests, responses, errors, timeouts, and cancellation?
 
-WebClient cho phép gửi HTTP request và xử lý response trong cùng mô hình publisher của Reactor. retrieve() giúp xử lý status thông dụng gọn gàng, onStatus ánh xạ lỗi theo hợp đồng dịch vụ, còn exchangeToMono phù hợp khi cần quyết định chi tiết theo response. Khi kết hợp đúng với timeout, retry có chọn lọc, backpressure, cấu hình codec và kiểm thử StepVerifier, các lời gọi HTTP có thể tham gia pipeline reactive mà vẫn giữ rõ lỗi, vòng đời và giới hạn tài nguyên.
+WebClient makes it possible to send HTTP requests and process responses within Reactor's publisher model. retrieve() handles common statuses cleanly, onStatus maps errors according to the service contract, and exchangeToMono fits cases needing fine-grained response decisions. Combined properly with timeouts, selective retries, backpressure, codec settings, and StepVerifier testing, HTTP calls can participate in reactive pipelines while keeping errors, lifecycles, and resource limits clear.

@@ -1,88 +1,88 @@
-# Maven repositories và pluginRepositories: hai mục đích khác nhau
+# Maven `repositories` and `pluginRepositories`: Two Different Purposes
 
-## 1. Câu hỏi cốt lõi
+## 1. The core question
 
-Maven dùng **remote repository** để tải các artifact phục vụ quá trình build. Tuy nhiên, artifact có thể đóng hai vai trò khác nhau:
+Maven uses **remote repositories** to download artifacts for builds. However, artifacts can serve two different roles:
 
-- **Dependency của project**: thư viện mà mã ứng dụng hoặc mã test sử dụng, chẳng hạn `org.apache.commons:commons-lang3` hay `org.junit.jupiter:junit-jupiter`.
-- **Maven plugin**: công cụ thực thi các goal của Maven, chẳng hạn `maven-compiler-plugin`, `maven-surefire-plugin`, `maven-resources-plugin` hoặc plugin riêng của công ty.
+- **Project dependency**: a library used by application or test code, such as `org.apache.commons:commons-lang3` or `org.junit.jupiter:junit-jupiter`.
+- **Maven plugin**: a tool that executes Maven goals, such as `maven-compiler-plugin`, `maven-surefire-plugin`, `maven-resources-plugin`, or an internal company plugin.
 
-Vì vậy, Maven có **hai nhóm khai báo repository** trong POM:
+Therefore, Maven has **two repository declaration groups** in the POM:
 
-1. `<repositories><repository>...</repository></repositories>` — nơi Maven tìm **project dependencies**.
-2. `<pluginRepositories><pluginRepository>...</pluginRepository></pluginRepositories>` — nơi Maven tìm **Maven plugins** và những artifact phục vụ việc thực thi plugin.
+1. `<repositories><repository>...</repository></repositories>` — where Maven looks for **project dependencies**.
+2. `<pluginRepositories><pluginRepository>...</pluginRepository></pluginRepositories>` — where Maven looks for **Maven plugins** and artifacts needed to run plugins.
 
-Đây không phải hai loại định dạng server bắt buộc khác nhau. Một Maven repository manager có thể lưu cả thư viện lẫn plugin trên **cùng URL**; khác biệt nằm ở **vai trò repository trong quá trình Maven resolution**, tức Maven quyết định hỏi danh sách nào khi đang tìm một artifact.
+These are not two mandatory distinct server formats. A Maven repository manager can host both libraries and plugins at the **same URL**; the difference lies in the **repository role during Maven resolution**, meaning which list Maven consults when searching for an artifact.
 
-**Quy tắc cần nhớ:** Chỉ thêm `<repositories>` không bảo đảm Maven tìm được plugin riêng; chỉ thêm `<pluginRepositories>` không bảo đảm Maven tìm được thư viện ứng dụng riêng.
+**Rule to remember:** Adding only `<repositories>` does not guarantee Maven finds a private plugin; adding only `<pluginRepositories>` does not guarantee Maven finds a private application library.
 
-Maven Central là trường hợp đặc biệt dễ che giấu nhầm lẫn này: Super POM thông thường cung cấp cấu hình Central cho **cả dependencies lẫn plugins**. Vì vậy dự án chỉ dùng plugin và thư viện có trên Central thường build được dù không khai báo thủ công hai phần trên.
+Maven Central is a special case that easily hides this confusion: the Super POM normally provides Central configuration for **both dependencies and plugins**. As a result, projects using only plugins and libraries available on Central typically build even without manually declaring either section.
 
-## 2. Bản đồ: một lần Maven build cần resolve những gì?
+## 2. Map: what does a Maven build need to resolve?
 
-Giả sử chạy:
+Suppose you run:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Một chuỗi hoạt động giản lược:
+A simplified sequence of operations:
 
 ~~~text
-                    Maven đọc mô hình build
-                            |
-                project POM / parent / settings
-                            |
-          +-----------------+-------------------+
-          |                                     |
-    Project dependencies                    Build plugins
-          |                                     |
-    <repositories>                       <pluginRepositories>
-          |                                     |
-    commons-lang3.jar                  maven-compiler-plugin.jar
-    junit-jupiter.jar                  maven-surefire-plugin.jar
-    POM transitive deps                 plugin descriptor/metadata
-          |                                     |
-          +-----------------+-------------------+
-                            |
-                Artifact được cache trong
-                    Maven local repository
-                            |
-                Plugin chạy goal phù hợp
-                            |
-              compile / test / package / verify
+                    Maven reads build model
+                             |
+                 project POM / parent / settings
+                             |
+           +-----------------+-------------------+
+           |                                     |
+     Project dependencies                   Build plugins
+           |                                     |
+     <repositories>                       <pluginRepositories>
+           |                                     |
+     commons-lang3.jar                  maven-compiler-plugin.jar
+     junit-jupiter.jar                  maven-surefire-plugin.jar
+     transitive deps POMs               plugin descriptor/metadata
+           |                                     |
+           +-----------------+-------------------+
+                             |
+                 Artifacts cached in
+                     Maven local repository
+                             |
+                 Plugins execute appropriate goals
+                             |
+               compile / test / package / verify
 ~~~
 
-Sơ đồ này không có nghĩa Maven tải tất cả từ mạng ở mọi build: nếu local cache đã có artifact phù hợp, Maven có thể dùng bản cục bộ theo chính sách kiểm tra update và nguồn repository đã được cấu hình.
+This diagram does not mean Maven downloads everything from the network on every build: if the local cache already has valid artifacts, Maven can use local copies according to update check policies and configured repository sources.
 
-Một **Maven plugin bản thân cũng là một artifact** có tọa độ `groupId:artifactId:version`, POM và thường là JAR. Điểm khác là Maven cần **plugin descriptor**, cấu hình goal và tập phụ thuộc của plugin để chạy nó trong plugin realm. Thư viện của ứng dụng và thư viện nội bộ của plugin không mặc nhiên nằm trên cùng Java classpath.
+A **Maven plugin is itself an artifact** with coordinates `groupId:artifactId:version`, a POM, and usually a JAR. The difference is that Maven needs a **plugin descriptor**, goal configuration, and the plugin's own dependency set to run it in a plugin realm. Application libraries and a plugin's internal libraries are not placed on the same Java classpath by default.
 
-## 3. Bảng so sánh hai phần tử quan trọng nhất
+## 3. Comparison table of the two most important elements
 
-| Câu hỏi | `repositories` | `pluginRepositories` |
+| Question | `repositories` | `pluginRepositories` |
 | --- | --- | --- |
-| Mục đích chính | Tìm dependency của project | Tìm Maven plugins phục vụ build/report |
-| Phần tử con | `<repository>` | `<pluginRepository>` |
-| Nơi đặt trong POM | `<project><repositories>` | `<project><pluginRepositories>` |
-| Có thể ở settings profile? | Có | Có |
-| Artifact ví dụ | Commons Lang, JUnit, JDBC driver | Compiler, Surefire, Checkstyle, plugin nội bộ |
-| Có thể dùng cùng URL vật lý? | Có | Có |
-| Cần ID riêng? | Mỗi entry có ID, dùng trong cấu hình/metadata và xác thực | Tương tự; ID tương ứng với repository hoặc mirror thực tế |
-| Có release/snapshot policy? | Có | Có |
-| Ảnh hưởng classpath mã ứng dụng? | Các dependency được chọn theo scope và graph | Plugin chạy trong realm riêng; không tự đưa JAR plugin vào app |
-| Có dùng để upload artifact? | Không phải khai báo đích deploy | Không phải khai báo đích deploy |
+| Primary purpose | Locate project dependencies | Locate Maven plugins for build/reporting |
+| Child element | `<repository>` | `<pluginRepository>` |
+| Placement in POM | `<project><repositories>` | `<project><pluginRepositories>` |
+| Allowed in settings profile? | Yes | Yes |
+| Example artifacts | Commons Lang, JUnit, JDBC driver | Compiler, Surefire, Checkstyle, internal plugin |
+| Can use same physical URL? | Yes | Yes |
+| Needs separate ID? | Each entry has an ID used in config/metadata and auth | Same; ID matches actual repository or mirror |
+| Has release/snapshot policy? | Yes | Yes |
+| Affects application code classpath? | Selected dependencies follow scope and graph | Plugins run in separate realms; plugin JARs do not enter app automatically |
+| Used to upload artifacts? | Not a deploy target declaration | Not a deploy target declaration |
 
-**Quan trọng:** Đừng nhầm `<pluginRepositories>` với `<build><plugins>`.
+**Important:** Do not confuse `<pluginRepositories>` with `<build><plugins>`.
 
-- `<build><plugins>` khai báo **plugin nào sẽ được sử dụng** và cách cấu hình nó.
-- `<pluginRepositories>` khai báo **Maven được phép tìm plugin ở những repository nào**.
-- `<build><pluginManagement>` quản lý version/configuration của plugin khi phù hợp; nó không thay thế plugin repository.
-- `<dependencies>` khai báo **thư viện project sử dụng**.
-- `<dependencyManagement>` quản lý version/scope của project dependencies; nó không tự khai báo repository.
+- `<build><plugins>` declares **which plugins will be used** and how to configure them.
+- `<pluginRepositories>` declares **which repositories Maven is allowed to search for plugins**.
+- `<build><pluginManagement>` manages plugin versions/configurations where appropriate; it does not replace a plugin repository.
+- `<dependencies>` declares **libraries used by the project**.
+- `<dependencyManagement>` manages version/scope of project dependencies; it does not declare repositories on its own.
 
-## 4. Cú pháp POM: repository cho dependencies
+## 4. POM syntax: repository for dependencies
 
-Đoạn sau đặt trực tiếp trong phần tử `<project>` của `pom.xml`:
+The following snippet goes directly inside the `<project>` element of `pom.xml`:
 
 ~~~xml
 <repositories>
@@ -100,14 +100,14 @@ Một **Maven plugin bản thân cũng là một artifact** có tọa độ `gro
 </repositories>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `id=company-libraries`: định danh logic; có thể dùng để liên kết với credential trong `settings.xml` hoặc xác định nguồn trong log và cache metadata.
-- `url`: địa chỉ repository; ở đây là **URL minh họa**, không phải server hoạt động.
-- `releases.enabled=true`: cho phép dùng repository này cho release artifacts.
-- `snapshots.enabled=false`: không tra snapshot artifacts tại repository này.
+- `id=company-libraries`: logical identifier; can link credentials in `settings.xml` or identify the source in logs and metadata cache.
+- `url`: repository address; here it is an **illustrative URL**, not a live server.
+- `releases.enabled=true`: allows using this repository for release artifacts.
+- `snapshots.enabled=false`: do not look up snapshot artifacts at this repository.
 
-Một dependency trông như:
+A dependency looks like:
 
 ~~~xml
 <dependencies>
@@ -119,13 +119,13 @@ Một dependency trông như:
 </dependencies>
 ~~~
 
-Maven chỉ tải được `com.example.internal:business-client:1.2.0` nếu artifact thật tồn tại tại một repository phù hợp, được phép truy cập và không bị mirror/chính sách khác ngăn cản. Đây là **tọa độ minh họa**; không giả định có trên Maven Central.
+Maven can only download `com.example.internal:business-client:1.2.0` if the real artifact exists in an appropriate repository, is accessible, and is not blocked by mirrors/other policies. These are **illustrative coordinates**; do not assume they exist on Maven Central.
 
-**Nếu POM chỉ có repository này trong `repositories`**, Maven không mặc nhiên dùng `company-libraries` như một plugin repository để tìm plugin riêng của tổ chức. Plugin vẫn được tìm theo danh sách plugin repositories hiệu lực.
+**If the POM only has this repository in `repositories`**, Maven does not automatically treat `company-libraries` as a plugin repository to find an organization's custom plugins. Plugins are still looked up from the effective plugin repositories list.
 
-## 5. Cú pháp POM: repository cho Maven plugins
+## 5. POM syntax: repository for Maven plugins
 
-Đoạn đặt ở cùng cấp với `<repositories>` trong `<project>`:
+Snippet placed at the same level as `<repositories>` inside `<project>`:
 
 ~~~xml
 <pluginRepositories>
@@ -143,7 +143,7 @@ Maven chỉ tải được `com.example.internal:business-client:1.2.0` nếu ar
 </pluginRepositories>
 ~~~
 
-Maven dùng khai báo này khi cần resolve plugin phù hợp, chẳng hạn một plugin nội bộ được project sử dụng:
+Maven uses this declaration when resolving matching plugins, such as an internal plugin used by the project:
 
 ~~~xml
 <build>
@@ -166,15 +166,15 @@ Maven dùng khai báo này khi cần resolve plugin phù hợp, chẳng hạn m�
 </build>
 ~~~
 
-Đây là **cấu hình minh họa cho một plugin giả định**: `com.example.build:quality-maven-plugin:1.4.0` và goal `audit` chỉ chạy khi tổ chức thật sự phát hành plugin có tọa độ và goal tương ứng. Không copy nguyên rồi kỳ vọng build thành công từ Maven Central.
+This is an **illustrative configuration for a hypothetical plugin**: `com.example.build:quality-maven-plugin:1.4.0` and the `audit` goal only run when an organization actually releases a plugin with matching coordinates and goal. Do not copy verbatim and expect a successful build from Maven Central.
 
-Nếu plugin chỉ có trong `company-build-tools`, thêm URL ấy vào `<repositories>` **mà không khai báo plugin repository tương ứng** thường không giải quyết được lỗi tải chính plugin đó.
+If a plugin exists only in `company-build-tools`, adding that URL to `<repositories>` **without declaring the corresponding plugin repository** typically will not fix downloading that plugin.
 
-Ngược lại, nếu `business-client` chỉ nằm trong `company-libraries`, thêm riêng `<pluginRepositories>` trỏ tới một kho chứa plugin không khiến dependency ứng dụng tự được tìm thấy.
+Conversely, if `business-client` resides only in `company-libraries`, adding `<pluginRepositories>` pointing to a plugin repository will not make application dependencies discoverable.
 
-## 6. Cùng một server cho cả hai mục đích: có cần khai báo hai lần?
+## 6. Same server for both purposes: do you need to declare it twice?
 
-**Có, nếu muốn một remote repository cụ thể tham gia cả hai danh sách resolution và không có cơ chế khác như mirror/configuration tập trung đã làm việc đó.** Ví dụ cùng một Maven repository manager phục vụ cả thư viện và plugins:
+**Yes, if you want a specific remote repository to participate in both resolution lists and no other mechanism such as a mirror/centralized configuration already handles it.** For example, when the same Maven repository manager serves both libraries and plugins:
 
 ~~~xml
 <repositories>
@@ -192,17 +192,17 @@ Ngược lại, nếu `business-client` chỉ nằm trong `company-libraries`, t
 </pluginRepositories>
 ~~~
 
-Hai đoạn có **cùng URL và cùng ID nhưng thuộc hai loại danh sách khác nhau**. Điều đó có thể hợp lệ; đừng nhầm với việc khai báo hai repository trùng ID trong **cùng một** danh sách hiệu lực.
+The two blocks share the **same URL and same ID, yet belong to two distinct list types**. That is valid; do not confuse it with declaring two repositories with duplicate IDs in the **same** effective list.
 
-Vì sao lại trùng nội dung? Bởi vì đây là **hai nơi Maven tìm kiếm khác nhau**. Một kho vật lý có thể chứa mọi loại artifact, nhưng khi resolve project dependencies Maven tra danh sách repositories, còn khi resolve plugins Maven tra plugin repositories.
+Why duplicate the details? Because these are **two separate places Maven searches**. A single physical repository can store all kinds of artifacts, yet when resolving project dependencies Maven consults the repositories list, and when resolving plugins Maven consults plugin repositories.
 
-Trong doanh nghiệp, không nhất thiết nên lặp cấu hình này ở hàng trăm POM. Một **repository manager + mirror trong user/global settings** thường phù hợp để tập trung URL, quyền truy cập và cache. Phải kiểm tra hành vi mirror thực tế thay vì tuyên bố rằng mọi cấu hình `mirrorOf` đều tương đương mọi khai báo riêng lẻ.
+In enterprises, you do not necessarily want to repeat this configuration across hundreds of POMs. A **repository manager + mirror in user/global settings** is usually appropriate to centralize URLs, access control, and caching. Always verify actual mirror behavior rather than claiming every `mirrorOf` configuration behaves identically to individual declarations.
 
-## 7. Thực hành Java 17 chạy được: nhìn thấy cả hai loại artifact
+## 7. Runnable Java 17 hands-on: seeing both artifact types
 
-Để minh họa mà không cần private repository có thật, ta tạo ứng dụng dùng **Commons Lang** làm dependency và **Compiler/Surefire/Exec Plugin** làm công cụ build. Các artifact này có trên Maven Central nên có thể chạy với Maven/JDK 17+, quyền truy cập mạng phù hợp.
+To demonstrate without needing a real private repository, we create an application using **Commons Lang** as a dependency and **Compiler/Surefire/Exec Plugins** as build tools. These artifacts are on Maven Central, so it can run with Maven/JDK 17+ and suitable network access.
 
-### 7.1. Cấu trúc project
+### 7.1. Project structure
 
 ~~~text
 repository-lab/
@@ -214,9 +214,9 @@ repository-lab/
         └── java/example/AppTest.java
 ~~~
 
-Bản thực hành sử dụng Maven Central mặc định. **Không thêm URL `repo.example.org` vào POM này**, vì đó là URL giả và có thể khiến việc resolve thất bại hoặc chậm.
+This exercise uses default Maven Central. **Do not add `repo.example.org` URLs to this POM**, because that is a fake URL and can make resolution fail or slow down.
 
-### 7.2. `pom.xml` đầy đủ
+### 7.2. Complete `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -275,14 +275,14 @@ Bản thực hành sử dụng Maven Central mặc định. **Không thêm URL `
 </project>
 ~~~
 
-Phân tích các artifact cần tải:
+Analyzing the artifacts to download:
 
-- `commons-lang3`: dependency project scope `compile` mặc định; Maven tra project repositories.
-- `junit-jupiter`: dependency project scope `test`; Maven cũng tra project repositories khi resolve test dependencies.
-- `maven-compiler-plugin`, `maven-surefire-plugin`, `exec-maven-plugin`: **Maven plugins** được Maven tìm qua plugin repositories.
-- Các dependency **của bản thân plugin** phục vụ việc plugin thực thi thuộc phần resolution của plugin realm, không đồng nhất với dependency runtime của app.
+- `commons-lang3`: project dependency with default `compile` scope; Maven consults project repositories.
+- `junit-jupiter`: project dependency with `test` scope; Maven also consults project repositories when resolving test dependencies.
+- `maven-compiler-plugin`, `maven-surefire-plugin`, `exec-maven-plugin`: **Maven plugins** located by Maven via plugin repositories.
+- Dependencies **of the plugins themselves** needed for plugin execution belong to the plugin realm's resolution, distinct from the app's runtime dependencies.
 
-Để build tái lập, ví dụ đã ghim version các plugin quan trọng. Một phiên bản Maven khác có thể mang Super POM/lifecycle defaults khác; việc khai báo version tường minh giảm rủi ro do plugin version không được cố định.
+For reproducible builds, the example pins critical plugin versions. Different Maven versions may carry different Super POM/lifecycle defaults; declaring explicit versions reduces risks from unpinned plugin versions.
 
 ### 7.3. `src/main/java/example/App.java`
 
@@ -305,7 +305,7 @@ public final class App {
 }
 ~~~
 
-Mã chính dùng `StringUtils`, nên `commons-lang3` cần hiện diện ở compile classpath và runtime classpath của ứng dụng. Maven không “đưa plugin compiler vào mã” chỉ vì compiler plugin được tải để biên dịch.
+Main code uses `StringUtils`, so `commons-lang3` must be present on the application's compile classpath and runtime classpath. Maven does not "inject the compiler plugin into the code" just because the compiler plugin was downloaded to compile.
 
 ### 7.4. `src/test/java/example/AppTest.java`
 
@@ -328,80 +328,80 @@ class AppTest {
 }
 ~~~
 
-Surefire Plugin chạy JUnit tests, còn dependency `junit-jupiter` cung cấp API/test engine cần thiết. **Plugin Surefire và thư viện JUnit có vai trò khác nhau**: `<build><plugins>` chọn công cụ thực thi; `<dependencies>` chọn thư viện mà test code dùng.
+Surefire Plugin runs JUnit tests, while the `junit-jupiter` dependency supplies the needed API/test engine. **The Surefire plugin and the JUnit library serve different roles**: `<build><plugins>` selects the execution tool; `<dependencies>` selects the library used by test code.
 
-### 7.5. Build và chạy
+### 7.5. Build and run
 
-Ở thư mục chứa POM:
+In the directory containing the POM:
 
 ~~~bash
 mvn -B -ntp clean verify
 mvn -B -ntp exec:java
 ~~~
 
-Với các file như trên và Maven/JDK tương thích, Maven biên dịch mã Java 17, chạy hai bài test và build JAR. Lệnh thứ hai dùng Exec Plugin, được cấu hình `classpathScope=runtime`, để chạy app với Commons Lang trong classpath.
+With the files above and a compatible Maven/JDK, Maven compiles Java 17 code, runs the two tests, and builds the JAR. The second command uses Exec Plugin, configured with `classpathScope=runtime`, to run the app with Commons Lang on the classpath.
 
-**Một dòng do `App.main` in ra:**
+**The single line printed by `App.main`:**
 
 ~~~text
 Maven repositories
 ~~~
 
-Đây là stdout của ứng dụng, không phải toàn bộ log của Maven. Maven còn in thông báo plugin và thông tin build. Không sử dụng `java -cp target/classes example.App` để chứng minh runtime Maven bị lỗi, bởi lệnh ấy **không thêm dependency Commons Lang** vào classpath thủ công.
+This is the application's stdout, not the entire Maven log. Maven also prints plugin messages and build info. Do not run `java -cp target/classes example.App` to prove Maven runtime is broken, because that command **does not manually add the Commons Lang dependency** to the classpath.
 
-### 7.6. Nhìn phần dependencies Maven chọn
+### 7.6. Viewing the dependencies Maven selected
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ~~~
 
-Đây là lệnh **gọi một Maven plugin**, nhưng nội dung nó phân tích là **project dependency graph**. Kết quả dự kiến có `commons-lang3`, `junit-jupiter` và các transitive test dependencies. Đừng ngạc nhiên khi những plugin như Compiler, Surefire hay Exec **không xuất hiện như project dependencies thông thường** trong cây này: chúng được khai báo/resolve như plugins.
+This command **invokes a Maven plugin**, yet the content it analyzes is the **project dependency graph**. Expected output includes `commons-lang3`, `junit-jupiter`, and transitive test dependencies. Do not be surprised when plugins like Compiler, Surefire, or Exec **do not appear as regular project dependencies** in this tree: they are declared/resolved as plugins.
 
-Ngược lại, POM có các plugin ở `<build><plugins>`. Không vì chúng không xuất hiện trong cây dependency ứng dụng mà nghĩ Maven đã không tải hoặc thực thi chúng.
+Conversely, the POM lists plugins in `<build><plugins>`. Do not assume Maven failed to download or execute them merely because they do not appear in the application dependency tree.
 
-## 8. Tại sao Maven Central có sẵn dù POM không khai báo repository?
+## 8. Why is Maven Central available even when the POM declares no repositories?
 
-Maven hình thành **effective POM** từ project POM, parent POM, Super POM và các profile đang active. Super POM thường chứa khai báo Maven Central trong cả:
+Maven constructs the **effective POM** from the project POM, parent POMs, Super POM, and active profiles. The Super POM normally includes a Maven Central declaration in both:
 
 ~~~xml
 <repositories>
     <repository>
         <id>central</id>
-        <!-- URL Central do Maven/Super POM cấu hình -->
+        <!-- Central URL configured by Maven/Super POM -->
     </repository>
 </repositories>
 ~~~
 
-và:
+and:
 
 ~~~xml
 <pluginRepositories>
     <pluginRepository>
         <id>central</id>
-        <!-- URL Central do Maven/Super POM cấu hình -->
+        <!-- Central URL configured by Maven/Super POM -->
     </pluginRepository>
 </pluginRepositories>
 ~~~
 
-Hai đoạn trên là **trích đoạn giải thích cấu trúc**, không phải khai báo copy trực tiếp vì comment được dùng thay URL. Maven Central có địa chỉ chính thức `https://repo.maven.apache.org/maven2`, nhưng URL hiệu lực có thể được điều chỉnh bởi cấu hình Maven, settings hoặc mirror.
+Both snippets above are **structural explanation excerpts**, not declarations to copy directly since comments stand in for URLs. Maven Central has the official address `https://repo.maven.apache.org/maven2`, though the effective URL can be altered by Maven configuration, settings, or mirrors.
 
-Kiểm tra mô hình hiệu lực của project thực hành:
+Inspect the effective model of the practice project:
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Trong file kết quả, tìm cả `<repositories>` **và** `<pluginRepositories>`. Nếu có mirror của `central`, effective POM có thể vẫn hiển thị ID gốc, trong khi request thực tế đi tới mirror URL. Vì vậy effective POM cho biết **danh sách trong mô hình**, chưa phải chứng cứ cuối về endpoint mạng.
+In the resulting file, check both `<repositories>` **and** `<pluginRepositories>`. If a mirror for `central` is active, the effective POM may still show the original ID while actual requests go to the mirror URL. Thus, the effective POM shows the **lists in the model**, not necessarily the final proof of network endpoints.
 
-Maven Central có thể lưu cả dependency lẫn plugin, nhưng điều đó không xóa ranh giới hai loại repository trong Maven.
+Maven Central can host both dependencies and plugins, yet that does not erase the boundary between the two repository types in Maven.
 
-## 9. Settings profile: khai báo repository theo môi trường
+## 9. Settings profiles: declaring repositories by environment
 
-Không phải URL nội bộ nào cũng nên commit vào từng POM. Các thông tin phụ thuộc môi trường có thể nằm trong `~/.m2/settings.xml` hoặc settings do CI cấp với `-s`.
+Not every internal URL should be committed to every POM. Environment-dependent details can live in `~/.m2/settings.xml` or a CI-supplied settings file passed with `-s`.
 
-Ví dụ **settings.xml** dùng profile chủ động:
+Example **settings.xml** using an active profile:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -445,29 +445,29 @@ Ví dụ **settings.xml** dùng profile chủ động:
 </settings>
 ~~~
 
-Các URL `repo.example.org` là ví dụ; cấu hình này **không dùng để chạy project thực hành cho tới khi thay URL bằng repository có thật**. Trong dự án nội bộ, profile này chỉ được sử dụng nếu thực sự active, ví dụ do `<activeProfiles>` hoặc activation khác.
+The `repo.example.org` URLs are examples; this configuration **cannot be used to run the practice project until the URLs are replaced with real repositories**. In internal projects, this profile is only used if actually active, e.g., via `<activeProfiles>` or another activation rule.
 
-Settings profile chỉ hỗ trợ một tập phần tử liên quan môi trường: `repositories`, `pluginRepositories`, `properties` và `activation`. Không nên chép nguyên `<build><plugins>` từ POM vào settings profile rồi cho rằng Maven chấp nhận.
+A settings profile supports only an environment-related subset of elements: `repositories`, `pluginRepositories`, `properties`, and `activation`. Do not copy `<build><plugins>` verbatim from a POM into a settings profile expecting Maven to accept it.
 
-**Phân biệt:**
+**Distinction:**
 
-- Cấu hình trong **POM** đi cùng source, thuận tiện để người nhận dự án biết các repository đặc thù.
-- Cấu hình trong **settings.xml** do người dùng/CI quản lý, phù hợp với repository manager, mirror, network, credentials, chính sách của tổ chức.
-- Một cấu hình repository trong settings có thể áp dụng cho nhiều dự án, nhưng nếu không có cùng settings ở CI thì build không nhất thiết tái lập.
+- Configuration in the **POM** travels with the source, making it convenient for recipients to know project-specific repositories.
+- Configuration in **settings.xml** is managed by the user/CI, fitting repository managers, mirrors, network, credentials, and organizational policies.
+- Repository configuration in settings can apply across multiple projects, but without matching settings in CI, builds are not guaranteed to be reproducible.
 
-Để chỉ định settings cho một lần chạy:
+To specify settings for a single run:
 
 ~~~bash
 mvn -B -ntp -s path/to/settings.xml clean verify
 ~~~
 
-Không đặt bản settings chứa token thật vào Git. Nếu muốn chia sẻ template, dùng biến môi trường và hướng dẫn cấp secret an toàn.
+Do not commit a settings file containing real tokens to Git. If sharing a template, use environment variables and secure secret-injection instructions.
 
-## 10. Mirroring: một URL thay cho nhiều repository
+## 10. Mirroring: one URL standing in for multiple repositories
 
-Trong doanh nghiệp, mirror thường là cơ chế được ưu tiên để bảo đảm các kết nối Maven đi qua repository manager tập trung, thay vì để mỗi POM tự chỉ định endpoint.
+In enterprises, mirrors are often the preferred mechanism to route Maven connections through a centralized repository manager instead of letting each POM dictate endpoints.
 
-Ví dụ phần settings:
+Example settings snippet:
 
 ~~~xml
 <mirrors>
@@ -479,36 +479,36 @@ Ví dụ phần settings:
 </mirrors>
 ~~~
 
-`external:*` áp dụng cho các repository không thuộc nhóm file/localhost theo cú pháp mirror Maven, vì vậy Maven có thể dùng mirror cho nhiều remote repositories cả khi chúng ban đầu được khai báo trong project POM.
+`external:*` applies to repositories outside file/localhost per Maven mirror syntax, so Maven can route many remote repositories through the mirror even when initially declared in the project POM.
 
-Ý nghĩa:
+Meaning:
 
-1. Maven tạo danh sách repository/plugin repository hiệu lực.
-2. Trước khi thực hiện remote request, Maven xét quy tắc mirror.
-3. Nếu mirror được chọn, request đi qua URL và ID của **mirror**, không nhất thiết là URL của repository gốc.
-4. Repository manager nhận request và có thể proxy/cache hoặc định tuyến tới hosted repositories tùy cấu hình của nó.
+1. Maven builds the effective repository and plugin repository lists.
+2. Before making a remote request, Maven evaluates mirror rules.
+3. If a mirror matches, requests go through the **mirror's** URL and ID, not necessarily the original repository's URL.
+4. The repository manager receives the request and can proxy/cache or route to hosted repositories based on its own configuration.
 
-`<mirrorOf>*</mirrorOf>` dùng phạm vi rộng hơn, bao gồm cả những repository mà bạn có thể muốn giữ riêng cho integration test hoặc local file repositories. `external:*` thường phù hợp hơn khi mục tiêu là mirror remote external repositories, nhưng vẫn phải kiểm tra ngoại lệ và chính sách nội bộ. Ví dụ:
+`<mirrorOf>*</mirrorOf>` has a broader scope, including repositories you may want to keep separate for integration tests or local file repositories. `external:*` is often more suitable when targeting remote external repositories, though exceptions and internal policies must still be verified. For example:
 
 ~~~xml
 <mirrorOf>external:*,!special-integration-repo</mirrorOf>
 ~~~
 
-ID `special-integration-repo` được loại khỏi nhóm mirror ở ví dụ. Cú pháp `mirrorOf` là biểu thức chọn repository **theo ID/quy tắc**, không phải đường dẫn URL.
+The ID `special-integration-repo` is excluded from the mirror group in the example. `mirrorOf` syntax is a selector expression matching repositories **by ID/rule**, not by URL path.
 
-**Điểm cần nắm:** Mirror có thể tác động đến **cả resolution của dependencies lẫn plugins** khi các repository tương ứng match. Điều này khác với việc chỉ khai báo một entry trong `<repositories>`.
+**Key takeaway:** A mirror can affect **both dependency and plugin resolution** whenever the corresponding repositories match. This differs from adding an entry only in `<repositories>`.
 
-### Một mirror không tự gộp nội dung của các repository
+### A mirror does not automatically merge repository contents
 
-Maven không tự ghép nội dung từ nhiều remote repository chỉ vì chúng cùng trỏ về một `mirror`. Repository manager phía sau URL mirror phải được cấu hình để phục vụ những artifact cần thiết. Nếu mirror chứa libraries nhưng không chứa company plugins, việc bật mirror cho mọi remote repository có thể khiến plugin resolution thất bại.
+Maven does not automatically merge contents from multiple remote repositories just because they point to one `mirror`. The repository manager behind the mirror URL must be configured to serve the required artifacts. If the mirror hosts libraries yet lacks company plugins, enabling the mirror for all remote repositories can break plugin resolution.
 
-Nên kiểm tra repository manager của công ty có proxy Maven Central và các hosted repositories phù hợp hay không; tránh “sửa” bằng cách thêm một kho HTTP không được kiểm soát vào POM.
+Verify whether your company's repository manager proxies Maven Central and appropriate hosted repositories; avoid "fixing" issues by adding an uncontrolled HTTP repository to the POM.
 
-## 11. Credential theo repository ID và mirror ID
+## 11. Credentials by repository ID and mirror ID
 
-Các URL repository có thể cần xác thực. Maven dùng phần `<servers>` trong settings để liên kết credential với ID của endpoint mà Maven thực sự chọn.
+Repository URLs may require authentication. Maven uses `<servers>` in settings to bind credentials to the ID of the endpoint Maven actually selects.
 
-Ví dụ một phần trong `settings.xml`:
+Example section in `settings.xml`:
 
 ~~~xml
 <servers>
@@ -526,9 +526,9 @@ Ví dụ một phần trong `settings.xml`:
 </servers>
 ~~~
 
-Đây là **mẫu cấu hình**; biến môi trường phải được CI hoặc người dùng cấp theo chính sách an toàn. Maven hỗ trợ interpolation từ `env.*` trong settings khi phù hợp. Nếu hai repository dùng cùng một credential cũng nên xem xét nguyên tắc quyền tối thiểu và không dùng token có quyền deploy khi chỉ cần quyền read.
+This is a **configuration template**; environment variables must be supplied by CI or the user per security policy. Maven supports `env.*` interpolation in settings where appropriate. Even when two repositories share credentials, follow least privilege and do not use a token with deploy permissions when only read access is needed.
 
-Khi mirror `company-mirror` thay repository gốc, credential thường phải khớp **mirror ID**:
+When the mirror `company-mirror` replaces an original repository, credentials usually must match the **mirror ID**:
 
 ~~~xml
 <servers>
@@ -540,15 +540,15 @@ Khi mirror `company-mirror` thay repository gốc, credential thường phải k
 </servers>
 ~~~
 
-Nếu chỉ có server ID `central`, nhưng Maven thực sự kết nối `company-mirror`, không nên mong credential của `central` tự động được dùng. ID là cơ chế liên kết logic, còn URL là endpoint, **không tra secret chỉ theo hostname**.
+If only server ID `central` exists, yet Maven actually connects to `company-mirror`, do not expect `central`'s credentials to be used automatically. ID is the logical binding mechanism while URL is the endpoint; **secrets are not matched by hostname alone**.
 
-**Lưu ý Maven mới:** các Maven phiên bản có ràng buộc credential theo origin (scheme, host, port) còn kiểm tra phạm vi host hợp lệ, không chỉ khớp ID. Khi dùng Maven 3.10+/4.0, hãy xem Settings Reference về `repositoryOrigins` và cách bật strict mode; đừng mở rộng origin tùy tiện để vượt qua lớp bảo vệ.
+**Note on newer Maven:** Maven versions supporting credential origin binding (scheme, host, port) also validate the allowed host scope, not just matching IDs. When using Maven 3.10+/4.0, consult the Settings Reference regarding `repositoryOrigins` and how to enable strict mode; do not broaden origins recklessly to bypass the safeguard.
 
-Không xuất giá trị token trong log, không commit settings chứa password/token, không dùng `-Dpassword=...secret...` nếu có nguy cơ lộ qua shell history hoặc process listing.
+Never print token values into logs, never commit settings containing passwords/tokens, and do not pass `-Dpassword=...secret...` if there is a risk of exposure via shell history or process listings.
 
-## 12. Metadata: vì sao Maven cần hơn một file JAR?
+## 12. Metadata: why does Maven need more than a JAR file?
 
-Maven repository lưu artifact và metadata để hỗ trợ resolution. Cấu trúc ví dụ:
+Maven repositories store artifacts and metadata to support resolution. Example structure:
 
 ~~~text
 repository/
@@ -562,21 +562,21 @@ repository/
                     └── commons-lang3-3.14.0.jar
 ~~~
 
-Sơ đồ chỉ minh họa layout; repository thực có thể chứa checksum/signature và nhiều version. Maven dùng **POM** của một artifact để tìm dependencies bắc cầu, không chỉ tải JAR rồi tự đoán những thư viện đi kèm.
+The diagram only illustrates layout; real repositories can hold checksums/signatures and many versions. Maven uses an artifact's **POM** to find transitive dependencies, rather than downloading just the JAR and guessing accompanying libraries.
 
-`maven-metadata.xml` phục vụ những tác vụ cần metadata như khám phá version/snapshot, prefix plugin và chính sách update. Các file metadata có những mức khác nhau: theo groupId, theo artifactId hoặc theo version.
+`maven-metadata.xml` supports metadata tasks such as version/snapshot discovery, plugin prefixes, and update policies. Metadata files exist at different levels: by `groupId`, by `artifactId`, or by `version`.
 
-### 12.1. Plugin prefix mapping cần group-level metadata
+### 12.1. Plugin prefix mapping requires group-level metadata
 
-Lệnh gọn:
+The shorthand command:
 
 ~~~bash
 mvn compiler:compile
 ~~~
 
-dùng prefix `compiler` để tìm `org.apache.maven.plugins:maven-compiler-plugin`. Nếu gọi plugin tùy chỉnh chỉ bằng prefix, Maven có thể cần **plugin prefix metadata** trong repository, tên `maven-metadata.xml` tại đường dẫn groupId của plugin, để ánh xạ prefix → artifactId.
+uses the `compiler` prefix to locate `org.apache.maven.plugins:maven-compiler-plugin`. When invoking a custom plugin by prefix alone, Maven may need **plugin prefix metadata** in the repository—named `maven-metadata.xml` at the plugin's `groupId` path—to map prefix → `artifactId`.
 
-Ví dụ *cấu trúc minh họa*:
+Example *illustrative structure*:
 
 ~~~xml
 <metadata>
@@ -591,34 +591,34 @@ Ví dụ *cấu trúc minh họa*:
 </metadata>
 ~~~
 
-Đây là metadata group-level dành cho plugin prefix discovery, **không phải POM của ứng dụng**. Maven sẽ dùng các plugin group mà nó tìm kiếm; `<pluginRepositories>` cung cấp remote repository cho plugin metadata/plugin artifact, còn `pluginGroups` trong settings cho Maven biết những **groupId** khác cần tìm prefix khi gọi dạng `mvn quality:audit`.
+This is group-level metadata for plugin prefix discovery, **not an application POM**. Maven searches its configured plugin groups; `<pluginRepositories>` provides remote repositories for plugin metadata/artifacts, while `pluginGroups` in settings tells Maven which other **groupIds** to search for prefixes when running commands like `mvn quality:audit`.
 
-### 12.2. Nếu plugin prefix không được tìm thấy
+### 12.2. If a plugin prefix is not found
 
-Thông báo có thể gần dạng:
+The message may resemble:
 
 ~~~text
 No plugin found for prefix 'quality' in the current project
 and in the plugin groups ...
 ~~~
 
-Với plugin tùy chỉnh, có ba đường kiểm tra:
+For a custom plugin, there are three things to check:
 
-1. Plugin artifact và metadata prefix thực sự có trong plugin repository hiệu lực chưa?
-2. GroupId plugin đã được Maven tìm kiếm chưa, hoặc plugin đã được khai báo trong POM chưa?
-3. Có thể gọi **tọa độ đầy đủ** thay vì chỉ dùng prefix để phân biệt lỗi prefix lookup với lỗi artifact resolution không?
+1. Do the plugin artifact and prefix metadata actually exist in an effective plugin repository?
+2. Is the plugin's `groupId` searched by Maven, or is the plugin already declared in the POM?
+3. Can you invoke the **full coordinates** instead of relying on prefix only, to distinguish prefix lookup failure from artifact resolution failure?
 
-Dạng goal đầy đủ:
+Full goal form:
 
 ~~~bash
 mvn com.example.build:quality-maven-plugin:1.4.0:audit
 ~~~
 
-Lệnh là **minh họa** cho plugin giả định; nếu plugin/goal không tồn tại sẽ thất bại như dự kiến. Gọi đầy đủ groupId:artifactId:version:goal giúp không phụ thuộc bước tìm prefix theo metadata, **nhưng vẫn phải resolve được plugin artifact** từ plugin repositories và phải có goal tương ứng.
+This command is **illustrative** for a hypothetical plugin; if the plugin/goal does not exist, it will fail as expected. Specifying full `groupId:artifactId:version:goal` avoids the metadata prefix lookup step, **yet still requires resolving the plugin artifact** from plugin repositories and having the corresponding goal.
 
-## 13. pluginGroups không phải pluginRepositories
+## 13. `pluginGroups` is not `pluginRepositories`
 
-Trong settings có thể khai báo:
+Settings can declare:
 
 ~~~xml
 <pluginGroups>
@@ -626,38 +626,38 @@ Trong settings có thể khai báo:
 </pluginGroups>
 ~~~
 
-Điều này yêu cầu Maven xem groupId `com.example.build` khi tra prefix plugin. Nó **không thêm URL repository**, không tải plugin thay cho `<pluginRepositories>`, và không khiến project tự chạy goal.
+This instructs Maven to inspect the `groupId` `com.example.build` when looking up plugin prefixes. It **does not add a repository URL**, does not download plugins in place of `<pluginRepositories>`, and does not automatically execute goals in the project.
 
-Phân biệt ba nhiệm vụ:
+Distinguishing the three settings:
 
-| Thiết lập | Công việc |
+| Setting | Job |
 | --- | --- |
-| `pluginGroups` | Những groupId nào Maven có thể tìm khi bạn gọi goal bằng prefix |
-| `pluginRepositories` | Maven tìm plugin artifact và metadata ở repository nào |
-| `build.plugins` | Project sử dụng plugin nào, phiên bản/configuration/execution gì |
+| `pluginGroups` | Which `groupId`s Maven searches when you invoke a goal by prefix |
+| `pluginRepositories` | Which repositories Maven searches for plugin artifacts and metadata |
+| `build.plugins` | Which plugins the project uses, with what version/configuration/execution |
 
-Có thể có plugin repository đúng nhưng vẫn nhận `No plugin found for prefix` vì groupId không nằm trong các group tìm kiếm hoặc metadata prefix không tồn tại. Ngược lại, `pluginGroups` đúng nhưng URL plugin repository sai thì vẫn không tải được artifact.
+You can have the right plugin repository yet still get `No plugin found for prefix` because the `groupId` is not in the search groups or prefix metadata does not exist. Conversely, having the right `pluginGroups` with a wrong plugin repository URL still fails to download the artifact.
 
-Đừng thay `pluginRepositories` bằng `pluginGroups` để chữa lỗi `PluginResolutionException`.
+Do not swap `pluginRepositories` for `pluginGroups` to fix `PluginResolutionException`.
 
-## 14. Plugin dependencies có thuộc repositories không?
+## 14. Do plugin dependencies belong to `repositories`?
 
-Đây là điểm thường gây hiểu nhầm. Một Maven plugin có thể cần thư viện của **chính plugin** để chạy goal. Chẳng hạn Compiler Plugin, Surefire hoặc plugin nội bộ có thể có transitive dependencies riêng.
+This is a frequent point of confusion. A Maven plugin may require libraries **for the plugin itself** to run a goal. For instance, Compiler Plugin, Surefire, or an internal plugin can have its own transitive dependencies.
 
-Tổng quát:
+In general:
 
-- Maven resolve plugin artifact từ **plugin repositories**.
-- Maven resolve các **plugin dependencies** phục vụ plugin realm theo cơ chế plugin resolution, sử dụng nguồn repository phù hợp với plugin.
-- Project dependencies được resolve từ **project repositories** theo scope, graph và chính sách của chúng.
-- Một plugin goal có thể được thiết kế để chủ động resolve **project dependencies** — khi đó plugin có thể tương tác với danh sách project repositories để làm đúng chức năng. Điều này **không xóa** ranh giới plugin artifact resolution và project dependency resolution.
+- Maven resolves the plugin artifact from **plugin repositories**.
+- Maven resolves **plugin dependencies** for the plugin realm via plugin resolution mechanisms, using repositories appropriate for plugins.
+- Project dependencies are resolved from **project repositories** according to their scope, graph, and policies.
+- A plugin goal may be designed specifically to resolve **project dependencies**—in which case that plugin may interact with the project repositories list to perform its job. This **does not erase** the boundary between plugin artifact resolution and project dependency resolution.
 
-Ví dụ Maven Dependency Plugin là **plugin** nhưng goal `dependency:tree` của nó trình bày **project dependencies**. Việc một plugin phân tích/tải dependency của project không có nghĩa plugin artifact ban đầu được tải từ `<repositories>`.
+For example, Maven Dependency Plugin is a **plugin**, yet its `dependency:tree` goal displays **project dependencies**. A plugin analyzing/downloading project dependencies does not mean the plugin artifact itself was originally downloaded from `<repositories>`.
 
-Nếu log lỗi chỉ rõ **plugin dependency** không resolve được, hãy xem plugin artifact/POM, plugin repositories, quyền truy cập endpoint và vấn đề truyền dependency của plugin. Không sửa project dependency scope một cách mù quáng.
+If an error log explicitly reports a **plugin dependency** failed to resolve, inspect the plugin artifact/POM, plugin repositories, endpoint permissions, and plugin transitive dependencies. Do not blindly change project dependency scopes.
 
-## 15. Release, Snapshot và chính sách truy cập repository
+## 15. Release, Snapshot, and repository access policies
 
-Cả hai loại repository entry đều hỗ trợ những chính sách phổ biến:
+Both repository entry types support common policies:
 
 ~~~xml
 <releases>
@@ -670,24 +670,24 @@ Cả hai loại repository entry đều hỗ trợ những chính sách phổ bi
 </snapshots>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `releases.enabled`: repository có được sử dụng cho release artifacts?
-- `snapshots.enabled`: repository có được sử dụng cho SNAPSHOT artifacts?
-- `updatePolicy`: Maven kiểm tra cập nhật theo `always`, `daily`, `interval:X` hoặc `never` theo quy tắc Maven.
-- `checksumPolicy`: cách xử lý checksum thiếu hoặc không phù hợp; có thể là `fail`, `warn` hoặc `ignore`.
+- `releases.enabled`: is the repository used for release artifacts?
+- `snapshots.enabled`: is the repository used for SNAPSHOT artifacts?
+- `updatePolicy`: Maven checks updates on `always`, `daily`, `interval:X`, or `never` per Maven rules.
+- `checksumPolicy`: how to handle missing or mismatched checksums; can be `fail`, `warn`, or `ignore`.
 
-Nếu project dùng **snapshot dependency**, nhưng repository `<repositories>` không cho phép snapshot, dependency đó có thể không tải được. Nếu **Maven plugin** có version `1.4.0-SNAPSHOT`, phải kiểm tra chính sách snapshot của **plugin repositories**, không chỉ `repositories`.
+If a project uses a **snapshot dependency**, yet `<repositories>` disables snapshots, that dependency may fail to download. If a **Maven plugin** has version `1.4.0-SNAPSHOT`, you must check the snapshot policy of **plugin repositories**, not just `repositories`.
 
-Không vì “plugin có artifact type JAR” mà nghĩ snapshot của plugin tuân theo chính sách của project dependency repository. Kiểm tra đúng loại repository và đúng plugin version.
+Do not assume that because "a plugin has artifact type JAR", plugin snapshots follow the policy of project dependency repositories. Check the right repository type and the right plugin version.
 
-Cẩn trọng với `updatePolicy=never`: metadata có thể thay đổi theo thời gian, nhất là snapshot. `mvn -U` thường được dùng để yêu cầu Maven kiểm tra lại các bản snapshot/negative cache theo cơ chế hỗ trợ, nhưng nó **không sửa URL sai, credential sai, mirror sai hoặc dependency không tồn tại**.
+Be careful with `updatePolicy=never`: metadata can change over time, especially for snapshots. `mvn -U` is often used to ask Maven to re-check snapshots/negative caches via supported mechanisms, yet it **cannot fix wrong URLs, wrong credentials, wrong mirrors, or nonexistent dependencies**.
 
-## 16. Local repository là cache dùng chung, không phải hai thư mục mặc định tách biệt
+## 16. The local repository is a shared cache, not two separate default directories
 
-Local repository của Maven thường nằm ở `~/.m2/repository`. Cả project dependency JAR và plugin JAR thường được cache dưới cấu trúc tọa độ GAV ở đó.
+Maven's local repository typically resides at `~/.m2/repository`. Both project dependency JARs and plugin JARs are cached there under the GAV coordinate layout.
 
-Ví dụ:
+Example:
 
 ~~~text
 ~/.m2/repository/
@@ -697,94 +697,94 @@ Ví dụ:
 └── org/codehaus/mojo/exec-maven-plugin/3.5.0/
 ~~~
 
-Đây là **một local repository logic** mặc định, không phải `~/.m2/dependencies` và `~/.m2/plugins`. Hai danh sách remote repository cho Maven biết **nơi có thể tải những loại artifact đó** khi cần; sau khi resolve, chúng vẫn dùng hệ thống cache/repository metadata ở máy.
+This is **one logical local repository** by default, not `~/.m2/dependencies` and `~/.m2/plugins`. The two remote repository lists tell Maven **where to download each artifact type** when needed; once resolved, they still share the machine's cache/repository metadata system.
 
-Do cache, bạn có thể thấy một plugin chạy thành công trên laptop dù cấu hình plugin repository thiếu, vì artifact đã được tải từ trước. Trên CI sạch hoặc `mvn -o`, tình trạng khác ngay. Khi debug “chỉ một máy bị lỗi”, cần ghi nhận local repository, version plugin và settings nhưng **không xóa toàn bộ cache không cần thiết**.
+Because of caching, you might see a plugin succeed on a laptop despite missing plugin repository configuration, because the artifact was downloaded previously. On a clean CI runner or under `mvn -o`, the issue surfaces immediately. When debugging "only one machine fails", inspect the local repository, plugin versions, and settings, **without wiping the entire cache unnecessarily**.
 
-## 17. Cách chẩn đoán: dependency tải được nhưng plugin thất bại
+## 17. Diagnostics: dependencies download, yet a plugin fails
 
-Tình huống: project lấy được `business-client`, nhưng `mvn verify` dừng ở goal một plugin riêng.
+Scenario: the project fetches `business-client`, yet `mvn verify` stops at a custom plugin goal.
 
-Thông điệp thường có dạng:
+The message often looks like:
 
 ~~~text
 Plugin com.example.build:quality-maven-plugin:1.4.0
 or one of its dependencies could not be resolved
 ~~~
 
-Các bước:
+Steps:
 
-1. **Đọc chính xác tọa độ plugin** trong error: groupId, artifactId, version.
-2. Xem `<build><plugins>`/`<pluginManagement>` và `help:effective-pom`: plugin thật được khai báo và version đúng chưa?
-3. Kiểm tra `<pluginRepositories>` hiệu lực (POM, parent, settings profile và Super POM), không chỉ `<repositories>`.
-4. Nếu có mirror, xem ID/URL mirror mà Maven dùng thực tế.
-5. Nếu cần đăng nhập, kiểm tra `servers.server.id` so với repository/mirror ID; không in password.
-6. Kiểm tra plugin artifact tồn tại tại repository thật và có loại packaging/descriptor hợp lệ.
-7. Nếu plugin artifact có nhưng **plugin dependency** thiếu, đọc cause chain và repository manager/log tương ứng.
-8. Chạy lại sau khi chỉnh đúng URL/permission/version, không thử nhiều repository không tin cậy cho đến khi “tình cờ tải được”.
+1. **Read the exact plugin coordinates** in the error: `groupId`, `artifactId`, `version`.
+2. Inspect `<build><plugins>`/`<pluginManagement>` and `help:effective-pom`: is the right plugin declared with the right version?
+3. Check effective `<pluginRepositories>` (POM, parent, settings profiles, and Super POM), not just `<repositories>`.
+4. If mirrors exist, check which mirror ID/URL Maven actually uses.
+5. If login is needed, check `servers.server.id` against the repository/mirror ID; never print passwords.
+6. Verify the plugin artifact exists in the real repository with valid packaging/descriptor.
+7. If the plugin artifact exists yet a **plugin dependency** is missing, read the cause chain and corresponding repository manager/logs.
+8. Re-run after fixing the right URL/permission/version, without trying untrusted repositories until one "happens to download".
 
-Đừng đổi tất cả dependency scopes hoặc nâng JDK khi lỗi xảy ra **trước bước compile** do Maven chưa tải được Compiler Plugin. Lỗi plugin resolution là vấn đề build tooling, không nhất thiết là code Java.
+Do not change all dependency scopes or upgrade the JDK when the failure happens **before compilation** because Maven could not download the Compiler Plugin. A plugin resolution failure is a build tooling issue, not necessarily a Java code issue.
 
-## 18. Cách chẩn đoán: plugin chạy được nhưng dependency ứng dụng không tải được
+## 18. Diagnostics: plugins run, yet an application dependency fails to download
 
-Tình huống: `maven-compiler-plugin` đã được tải, nhưng build báo:
+Scenario: `maven-compiler-plugin` downloaded fine, yet the build reports:
 
 ~~~text
 Could not resolve dependencies for project ...
 Could not find artifact com.example.internal:business-client:jar:1.2.0
 ~~~
 
-Các bước:
+Steps:
 
-1. Xác định **tọa độ dependency** và version trong `<dependencies>`.
-2. Dùng `help:effective-pom` xác minh project dependency, dependency management và repositories sau kế thừa/profile.
-3. Kiểm tra `<repositories>` hiệu lực và policy release/snapshot.
-4. Kiểm tra mirror và server credential phù hợp, bao gồm host/origin khi Maven phiên bản hỗ trợ ràng buộc.
-5. Kiểm tra chính artifact/POM thực sự đã được publish trong repository manager chưa.
-6. Nếu artifact **tồn tại nhưng version khác**, sửa version hoặc publish đúng artifact theo quy trình, không gõ URL tùy ý.
-7. Nếu 401/403, phân biệt thiếu xác thực với thiếu quyền; nếu TLS lỗi, xử lý certificate/truststore đúng thay vì tắt xác minh.
-8. Nếu plugin vẫn chạy thành công, đừng lấy đó làm bằng chứng `repositories` đã đúng. Central/plugin repository có thể đang hoạt động riêng.
+1. Identify the **dependency coordinates** and version in `<dependencies>`.
+2. Use `help:effective-pom` to verify project dependencies, dependency management, and repositories after inheritance/profiles.
+3. Check effective `<repositories>` and release/snapshot policies.
+4. Check mirrors and matching server credentials, including host/origin where supported by your Maven version.
+5. Verify whether the artifact/POM itself has actually been published to the repository manager.
+6. If the artifact **exists under a different version**, fix the version or publish the right artifact per workflow; do not enter arbitrary URLs.
+7. For 401/403, distinguish missing authentication from insufficient permissions; for TLS errors, fix certificates/truststore properly instead of disabling verification.
+8. Even if plugins run successfully, do not treat that as proof that `repositories` is right. Central/plugin repositories may be working independently.
 
-Lỗi `Could not find artifact` cũng có thể đến từ metadata, negative cache, mirror chỉ chứa một phần hoặc POM dependency tham chiếu artifact không còn sẵn. Đọc message đầy đủ trước khi kết luận.
+`Could not find artifact` can also come from metadata, negative caching, a partial mirror, or a dependency's POM referencing an unavailable artifact. Read the full message before concluding.
 
-## 19. Cách chẩn đoán: lệnh plugin prefix không được nhận ra
+## 19. Diagnostics: plugin prefix command is not recognized
 
-Ví dụ:
+Example:
 
 ~~~bash
 mvn quality:audit
 ~~~
 
-Nếu Maven báo `No plugin found for prefix 'quality'`, có thể do:
+If Maven reports `No plugin found for prefix 'quality'`, possible causes include:
 
-- Plugin chưa được khai báo trong POM hiện tại và Maven không thể suy ra prefix từ những group mặc định.
-- `com.example.build` chưa có trong `<pluginGroups>` của settings (nếu dùng plugin nội bộ).
-- Metadata ánh xạ `quality → quality-maven-plugin` không có/không tải được ở plugin repositories.
-- Plugin repository/mirror không cho phép truy cập hoặc artifact không tồn tại.
-- Prefix được khai báo khác với tên bạn sử dụng.
+- The plugin is not declared in the current POM and Maven cannot infer the prefix from default groups.
+- `com.example.build` is not yet in `<pluginGroups>` in settings (when using an internal plugin).
+- Metadata mapping `quality → quality-maven-plugin` is missing/undownloadable in plugin repositories.
+- The plugin repository/mirror denies access or the artifact does not exist.
+- The declared prefix differs from the name you typed.
 
-Để tách vấn đề **prefix mapping** khỏi vấn đề **artifact resolution**, thử goal đầy đủ (chỉ với plugin/goal được tổ chức cấp thật):
+To separate **prefix mapping** from **artifact resolution**, try the full goal (only with an actual plugin/goal provided by your organization):
 
 ~~~bash
 mvn com.example.build:quality-maven-plugin:1.4.0:audit
 ~~~
 
-Nếu tọa độ đầy đủ resolve được mà `quality:audit` không resolve, tập trung vào plugin group/prefix metadata. Nếu cả hai đều không tải được plugin, tập trung vào pluginRepositories, mirror, URL, credential và artifact.
+If full coordinates resolve while `quality:audit` does not, focus on plugin groups/prefix metadata. If neither downloads the plugin, focus on `pluginRepositories`, mirrors, URLs, credentials, and the artifact.
 
-Một số plugin có version/goal được khai báo trong POM nhưng prefix lookup có thể còn phụ thuộc context; không suy ra duy nhất một nguyên nhân từ dòng báo lỗi ngắn.
+Some plugins have versions/goals declared in the POM, yet prefix lookup can still depend on context; do not infer a single root cause from a short error line.
 
-## 20. Trình tự repository và tác động của settings
+## 20. Repository order and the impact of settings
 
-Trong cấu hình Maven thực tế, repositories có thể được đóng góp từ nhiều nơi:
+In real Maven configurations, repositories can come from several places:
 
-- User/global `settings.xml` và các profiles đang active.
-- POM của project hiện tại và profiles.
-- Parent POM và Super POM.
-- POM của các dependency trên đường resolve, tùy quy tắc build/resolver.
+- User/global `settings.xml` and active profiles.
+- Current project POM and profiles.
+- Parent POMs and Super POM.
+- POMs of dependencies along the resolution path, depending on build/resolver rules.
 
-Maven có thứ tự lựa chọn repository được định nghĩa; cùng một ID giữa settings và POM có thể chịu quy tắc ưu tiên/ghi đè khác với việc khai báo trùng ID trong cùng một nguồn. **Đừng cố đoán repository nào “thắng” chỉ bằng việc nó xuất hiện trước trong một file**, vì mirror và effective settings còn tham gia.
+Maven has a defined repository selection order; sharing an ID between settings and a POM may follow precedence/override rules that differ from declaring duplicate IDs in the same source. **Do not try to guess which repository "wins" just by which appears first in a single file**, because mirrors and effective settings also participate.
 
-Các lệnh giúp quan sát:
+Commands to inspect:
 
 ~~~bash
 mvn -B -ntp help:active-profiles
@@ -792,7 +792,7 @@ mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
 mvn -B -ntp help:effective-settings
 ~~~
 
-Nếu CI dùng settings riêng:
+If CI uses custom settings:
 
 ~~~bash
 mvn -B -ntp -s path/to/ci-settings.xml help:active-profiles
@@ -800,15 +800,15 @@ mvn -B -ntp -s path/to/ci-settings.xml help:effective-pom -Doutput=ci-effective-
 mvn -B -ntp -s path/to/ci-settings.xml help:effective-settings
 ~~~
 
-**Bảo mật:** effective settings có thể chứa các URL nội bộ, thông tin server và username. Mặc dù một số output mặc định che password, vẫn phải rà soát trước khi chia sẻ, và không bật tùy chọn hiển thị password.
+**Security:** effective settings may contain internal URLs, server details, and usernames. Although some outputs mask passwords by default, always review before sharing and do not enable flags that reveal passwords.
 
-Nếu thật sự cần biết Maven đang kết nối tới host nào, có thể dùng log debug `mvn -X ...` trong môi trường cho phép, nhưng phải lọc dữ liệu nhạy cảm trước khi đưa vào issue hoặc tài liệu công khai.
+If you genuinely need to see which host Maven connects to, you can use debug logging `mvn -X ...` in an authorized environment, yet redact sensitive data before posting to issues or public docs.
 
-## 21. Không nhầm download với deploy
+## 21. Do not confuse download with deploy
 
-Hai nhóm `<repositories>` và `<pluginRepositories>` mô tả **nguồn để Maven download/resolve** artifact phục vụ build. Chúng **không phải** cách khai báo repository đích cho `mvn deploy`.
+`<repositories>` and `<pluginRepositories>` describe **sources for Maven to download/resolve** artifacts for building. They are **not** how you declare the target repository for `mvn deploy`.
 
-Đích upload artifact của project thường được chỉ định qua `<distributionManagement>`:
+The project's artifact upload target is usually specified via `<distributionManagement>`:
 
 ~~~xml
 <distributionManagement>
@@ -823,121 +823,121 @@ Hai nhóm `<repositories>` và `<pluginRepositories>` mô tả **nguồn để M
 </distributionManagement>
 ~~~
 
-Đây chỉ là một **đoạn POM minh họa**, không dùng để chạy deploy vào URL giả. Credential upload phải liên kết server ID phù hợp trong settings và tài khoản phải có quyền deploy. `mvn install` cài artifact vào local repository, còn `mvn deploy` phát hành tới remote repository theo cấu hình deploy.
+This is just an **illustrative POM snippet**; do not run deploy against the fake URL. Upload credentials must match the right server ID in settings and the account must have deploy permission. `mvn install` puts artifacts in the local repository, whereas `mvn deploy` publishes to the remote repository per deploy configuration.
 
-Với một **Maven plugin do tổ chức phát triển**, chính plugin cũng là một artifact được publish bằng quy trình Maven tương ứng. Khi consumer tải plugin ấy, nguồn download của plugin là `pluginRepositories`, không phải `distributionManagement` của consumer.
+For an **organization-developed Maven plugin**, the plugin itself is also an artifact published via the corresponding Maven workflow. When consumers download that plugin, the plugin's download source is `pluginRepositories`, not the consumer's `distributionManagement`.
 
-## 22. Ranh giới quyền hạn và an toàn khi chọn repository
+## 22. Permission boundaries and safety when choosing repositories
 
-Việc thêm một remote repository không chỉ là thay URL cho build chạy. Repository là **nguồn cung cấp mã thực thi** dưới dạng thư viện và plugin. Một plugin còn được Maven thực thi trong quá trình build; do đó rủi ro supply-chain cần đặc biệt được chú ý.
+Adding a remote repository is not merely changing a URL to make a build run. A repository is a **source of executable code** in the form of libraries and plugins. A plugin is even executed by Maven during the build; therefore, supply-chain risks require special attention.
 
-Nguyên tắc:
+Principles:
 
-1. **Ưu tiên Maven Central và repository manager được tổ chức kiểm soát**, không thêm URL trên diễn đàn chỉ vì thiếu artifact.
-2. **Chỉ dùng HTTPS** và thiết lập TLS/truststore đúng; không tắt xác minh certificate để né lỗi.
-3. **Kiểm soát plugin version** và lý do nâng cấp; plugin là mã được chạy trên máy/runner.
-4. **Giới hạn quyền đọc/ghi** của token: job build thường chỉ cần read dependencies/plugins, còn publish job cần quyền write riêng.
-5. **Không chứa credential trong POM**, URL kiểu `https://user:token@...` hoặc script được commit.
-6. **Thận trọng với snapshots**: chúng có thể thay đổi theo thời gian và dẫn đến build không tái lập.
-7. **Không chỉnh `checksumPolicy` sang `ignore` chỉ để bỏ qua cảnh báo về integrity** nếu chưa hiểu nguồn artifact.
-8. **Rà soát mirrorOf**: mirror phạm vi rộng khiến nhiều request gửi đến một endpoint; endpoint ấy cần được kiểm soát và đáp ứng cả dependencies lẫn plugins.
-9. **Chú ý repository ID và credential scope** theo Maven phiên bản mới; trùng ID không có nghĩa được phép gửi token tới host khác.
-10. **Xác minh artifact thật**: Maven build thành công là điều kiện cần, không tự bảo đảm dependency/plugin an toàn; kết hợp provenance, checksum/signature và chính sách kiểm soát nguồn.
+1. **Prefer Maven Central and organization-controlled repository managers**; never add forum URLs just because an artifact is missing.
+2. **Use HTTPS only** and configure TLS/truststore properly; never disable certificate verification to bypass errors.
+3. **Control plugin versions** and upgrade reasons; plugins are code executed on machines/runners.
+4. **Separate read/write permissions** on tokens: build jobs usually need only read access to dependencies/plugins, while publish jobs need separate write permission.
+5. **Never place credentials in POMs**, `https://user:token@...` URLs, or committed scripts.
+6. **Be cautious with snapshots**: they can change over time and lead to non-reproducible builds.
+7. **Do not set `checksumPolicy` to `ignore` just to silence integrity warnings** without understanding the artifact source.
+8. **Review `mirrorOf`**: broad mirrors send many requests to one endpoint; that endpoint must be controlled and serve both dependencies and plugins.
+9. **Pay attention to repository IDs and credential scopes** in newer Maven versions; matching IDs do not mean tokens should be sent to another host.
+10. **Verify real artifacts**: a passing Maven build is necessary, not sufficient proof that a dependency/plugin is safe; combine provenance, checksums/signatures, and source control policies.
 
-Khi dùng plugin nội bộ, người vận hành nên quản lý quy trình phát hành plugin tương tự thư viện thông thường, bao gồm versioning, binary compatibility, kiểm thử và rollback. Một plugin bị nâng cấp ngầm có thể thay đổi toàn bộ hành vi build dù mã nguồn ứng dụng không đổi.
+When using internal plugins, operators should manage plugin release workflows just like regular libraries, including versioning, binary compatibility, testing, and rollback. A silently upgraded plugin can change the entire build behavior even when application source code has not changed.
 
-## 23. Những nhầm lẫn phổ biến
+## 23. Common misconceptions
 
-| Nhận định sai | Giải thích chính xác |
+| Misconception | Accurate explanation |
 | --- | --- |
-| “`repositories` là đủ cho cả library và plugin.” | Maven có danh sách plugin repositories riêng; nếu plugin chỉ có ở kho nội bộ, phải bảo đảm kho ấy nằm trong danh sách plugin resolution |
-| “`pluginRepositories` chỉ dùng khi phát triển Maven plugin.” | Nó cần khi **bất kỳ project nào phải tải Maven plugin** từ nguồn không sẵn có mặc định |
-| “Cả hai có cùng URL là cấu hình trùng thừa vô nghĩa.” | Một remote có thể tham gia hai danh sách resolution khác nhau |
-| “`build.plugins` thêm URL tải plugin.” | `build.plugins` chỉ định plugin/version/execution; nơi tìm plugin do plugin repositories/mirror quyết định |
-| “`dependencyManagement` thêm repository.” | Nó quản lý project dependencies, không chỉ định nguồn tải |
-| “`pluginManagement` là repository plugin.” | Nó quản lý plugin versions/configuration, không phải URL |
-| “Plugin artifact phải xuất hiện trong `dependency:tree` project.” | Plugin có realm/resolution riêng; cây project dependencies không phải danh sách Maven plugins |
-| “Central chỉ tải libraries, không tải plugins.” | Central chứa cả hai; Super POM thường khai báo Central cho cả hai mục đích |
-| “Thêm mirror chỉ thay dependency downloads.” | Mirror phù hợp có thể được áp dụng cả với plugin repository requests |
-| “Một `<server>` khớp hostname bất kỳ là đủ.” | Credential được liên kết theo repository/mirror ID và còn bị giới hạn origin ở Maven mới |
-| “`pluginGroups` cho Maven biết URL plugin.” | Nó cho biết các groupId cần dò prefix; URL đến từ plugin repositories |
-| “`distributionManagement` dùng để tải dependencies.” | Nó chủ yếu xác định nơi **deploy/publish** artifact |
-| “Offline build thành công chứng minh URL repository đúng.” | Cache cục bộ có thể đã có mọi artifact, cần thử môi trường sạch/kiểm soát khi chẩn đoán |
-| “Maven tải được plugin thì dependencies chắc chắn tải được.” | Hai quá trình có danh sách repository và chính sách khác nhau |
+| "`repositories` is enough for both libraries and plugins." | Maven maintains a separate plugin repositories list; if a plugin exists only in an internal repo, ensure it is in plugin resolution |
+| "`pluginRepositories` is only for developing Maven plugins." | It is needed whenever **any project must download a Maven plugin** from a non-default source |
+| "Having the same URL in both is pointless duplication." | A single remote can participate in two distinct resolution lists |
+| "`build.plugins` adds the plugin download URL." | `build.plugins` specifies plugin/version/execution; where to find plugins is decided by plugin repositories/mirrors |
+| "`dependencyManagement` adds a repository." | It manages project dependencies, not download sources |
+| "`pluginManagement` is a plugin repository." | It manages plugin versions/configurations, not URLs |
+| "Plugin artifacts must appear in the project's `dependency:tree`." | Plugins have their own realm/resolution; the project dependency tree is not a list of Maven plugins |
+| "Central only serves libraries, not plugins." | Central holds both; the Super POM normally declares Central for both purposes |
+| "Adding a mirror only redirects dependency downloads." | Matching mirrors can apply to plugin repository requests as well |
+| "One `<server>` matching any hostname is enough." | Credentials bind by repository/mirror ID and are origin-restricted in newer Maven |
+| "`pluginGroups` tells Maven the plugin URL." | It lists `groupId`s to scan for prefixes; URLs come from plugin repositories |
+| "`distributionManagement` is used to download dependencies." | It primarily defines where to **deploy/publish** artifacts |
+| "A passing offline build proves the repository URL is right." | The local cache may already hold every artifact; test in a clean/controlled environment when diagnosing |
+| "If Maven downloads plugins, dependencies will definitely download too." | The two processes use different repository lists and policies |
 
-## 24. Bài tập tự kiểm tra có đáp án
+## 24. Self-check exercises with answers
 
-1. **Project muốn dùng `com.example.internal:business-client:1.2.0` chỉ có trong kho riêng. Nên khai báo gì?**  
-   **Đáp án:** Repository phù hợp trong `<repositories>` hoặc settings profile/mirror được tổ chức cấp. Ngoài ra phải khai báo dependency thực sự dùng trong `<dependencies>`.
+1. **A project wants to use `com.example.internal:business-client:1.2.0` available only in a private repo. What should be declared?**  
+   **Answer:** An appropriate repository in `<repositories>` or an organization-provided settings profile/mirror. Also declare the actual dependency in `<dependencies>`.
 
-2. **Project dùng `com.example.build:quality-maven-plugin:1.4.0` chỉ có trong kho plugin riêng. Khai báo gì?**  
-   **Đáp án:** Plugin trong `<build><plugins>` hoặc gọi goal trực tiếp, và kho chứa plugin phải có trong `<pluginRepositories>` hiệu lực (hoặc mirror đáp ứng).
+2. **A project uses `com.example.build:quality-maven-plugin:1.4.0` available only in a private plugin repo. What should be declared?**  
+   **Answer:** The plugin in `<build><plugins>` (or direct goal invocation), and the repo hosting the plugin must be in effective `<pluginRepositories>` (or served by a matching mirror).
 
-3. **Một URL `https://repo.example.org/repository/maven-all` chứa cả thư viện và plugin. Có thể dùng cùng URL trong cả hai phần tử?**  
-   **Đáp án:** Có. Chúng đại diện cho hai danh sách resolution logic khác nhau.
+3. **One URL `https://repo.example.org/repository/maven-all` hosts both libraries and plugins. Can the same URL be used in both elements?**  
+   **Answer:** Yes. They represent two distinct logical resolution lists.
 
-4. **Vì sao dự án không khai báo repository vẫn có thể build bằng Commons Lang và Compiler Plugin?**  
-   **Đáp án:** Maven Central thường có trong Super POM cho cả dependency và plugin resolution, nếu không bị cấu hình khác thay đổi.
+4. **Why can a project declaring no repositories still build using Commons Lang and Compiler Plugin?**  
+   **Answer:** Maven Central is usually in the Super POM for both dependency and plugin resolution, unless altered by other configuration.
 
-5. **Trong cây `dependency:tree` không thấy Maven Compiler Plugin, có nghĩa nó chưa chạy?**  
-   **Đáp án:** Không. Cây đó chủ yếu mô tả project dependencies; plugin được quản lý ở phần build.
+5. **In `dependency:tree`, Maven Compiler Plugin does not appear—does that mean it did not run?**  
+   **Answer:** No. That tree mainly describes project dependencies; plugins are managed in the build section.
 
-6. **Thêm `<pluginRepositories>` có tự kích hoạt plugin `quality` không?**  
-   **Đáp án:** Không. Còn cần khai báo/gọi plugin và goal có thật.
+6. **Does adding `<pluginRepositories>` automatically trigger the `quality` plugin?**  
+   **Answer:** No. You still need to declare/invoke a real plugin and goal.
 
-7. **Plugin prefix lookup không tìm được nhưng gọi goal bằng tọa độ đầy đủ thì chạy. Nghi gì?**  
-   **Đáp án:** Plugin group/prefix metadata hoặc cách gọi prefix, không nhất thiết là thiếu plugin artifact.
+7. **Plugin prefix lookup fails, yet invoking the goal by full coordinates works. What do you suspect?**  
+   **Answer:** Plugin group/prefix metadata or prefix invocation, not necessarily a missing plugin artifact.
 
-8. **Server có ID `company-mirror`; mirror thay `central`. Credential nên liên kết ID nào?**  
-   **Đáp án:** Thông thường là `company-mirror`, tức ID của endpoint mà Maven thực tế dùng.
+8. **A server has ID `company-mirror`; the mirror replaces `central`. Which ID should credentials bind to?**  
+   **Answer:** Typically `company-mirror`, i.e., the ID of the endpoint Maven actually connects to.
 
-9. **Một plugin version `2.0-SNAPSHOT` không tải được. Policy nào cần kiểm tra?**  
-   **Đáp án:** Snapshot policy ở **plugin repositories** hiệu lực hoặc mirror; không chỉ ở project `repositories`.
+9. **A plugin version `2.0-SNAPSHOT` fails to download. Which policy should you check?**  
+   **Answer:** Snapshot policy in effective **plugin repositories** or mirrors; not just project `repositories`.
 
-10. **`mvn -o` chạy thành công có chứng minh URL repo đang online không?**  
-    **Đáp án:** Không. Offline chỉ dùng những artifact cần thiết đã có trong local repository.
+10. **Does `mvn -o` succeeding prove the repo URL is online?**  
+    **Answer:** No. Offline mode only uses required artifacts already present in the local repository.
 
-11. **Muốn publish artifact release lên remote nên thêm `distributionManagement` hay `pluginRepositories`?**  
-    **Đáp án:** `distributionManagement` hoặc cơ chế deploy tương ứng; `pluginRepositories` dành cho tải plugin.
+11. **To publish release artifacts to a remote, should you add `distributionManagement` or `pluginRepositories`?**  
+    **Answer:** `distributionManagement` or the corresponding deploy mechanism; `pluginRepositories` is for downloading plugins.
 
-12. **Maven Dependency Plugin được tải từ đâu, và nó phân tích gì khi chạy `dependency:tree`?**  
-    **Đáp án:** Chính plugin được resolve qua plugin repositories, còn goal `tree` phân tích project dependency graph.
+12. **Where is Maven Dependency Plugin downloaded from, and what does it analyze when running `dependency:tree`?**  
+    **Answer:** The plugin itself resolves via plugin repositories, whereas the `tree` goal analyzes the project dependency graph.
 
-13. **Plugin không tải được nhưng project dependencies resolve bình thường. Đổi scope `compile` sang `runtime` có giải quyết đúng nguyên nhân không?**  
-    **Đáp án:** Không. Scope của project dependency không sửa URL/permission của plugin repository.
+13. **A plugin fails to download while project dependencies resolve fine. Will changing `compile` scope to `runtime` fix the root cause?**  
+    **Answer:** No. Project dependency scopes do not fix a plugin repository's URL or permissions.
 
-14. **Nếu tất cả request đều đi qua mirror nhưng plugin riêng không có trong proxy group, phải làm gì?**  
-    **Đáp án:** Đề nghị quản trị repository manager cung cấp plugin hoặc điều chỉnh quy tắc mirror được cho phép; không thêm URL không tin cậy để né kiểm soát.
+14. **If all requests go through a mirror yet a private plugin is missing from the proxy group, what should you do?**  
+    **Answer:** Ask the repository manager administrators to provide the plugin or adjust allowed mirror rules; do not add untrusted URLs to bypass controls.
 
-15. **Có thể commit token trong `pom.xml` vì repository ID chỉ dùng nội bộ không?**  
-    **Đáp án:** Không. Credentials phải quản lý bằng settings/secret store và quyền tối thiểu.
+15. **Can you commit a token in `pom.xml` because the repository ID is internal-only?**  
+    **Answer:** No. Credentials must be managed through settings/secret stores with least privilege.
 
-## 25. Checklist cấu hình và chẩn đoán
+## 25. Configuration and diagnostics checklist
 
-- [ ] Đã xác định artifact cần resolve là **project dependency** hay **Maven plugin**.
-- [ ] Project dependencies được khai báo trong `<dependencies>`, plugin trong `<build><plugins>` hoặc goal phù hợp.
-- [ ] Đã phân biệt `repositories` và `pluginRepositories`; nếu dùng chung kho, cấu hình tham gia cả hai danh sách hoặc mirror thực sự đáp ứng.
-- [ ] Đã kiểm tra Maven Central/Super POM, parent, profiles và settings hiệu lực.
-- [ ] Đã xác định đúng URL, repository ID, release/snapshot policy.
-- [ ] Nếu có mirror, đã kiểm tra `mirrorOf` và endpoint thực tế, không chỉ ID/URL trong POM.
-- [ ] Nếu có auth, `servers.server.id` khớp repository/mirror ID mà Maven dùng và token đúng phạm vi.
-- [ ] Đã kiểm tra plugin prefix/metadata và `pluginGroups` nếu gọi plugin bằng prefix.
-- [ ] Đã xác nhận plugin version rõ ràng và plugin artifact/goal có thật.
-- [ ] Đã phân biệt **plugin dependencies** với **project dependencies**.
-- [ ] Đã đọc `help:effective-pom`, `help:effective-settings` và active profiles trong ngữ cảnh đúng.
-- [ ] Đã chạy thử clean build với đúng settings/CI flags, không dựa hoàn toàn vào cache local.
-- [ ] Đã rà soát log, không đưa password/token hoặc host nội bộ nhạy cảm ra công khai.
-- [ ] Đã phân biệt repository để **download** với `distributionManagement` để **deploy**.
+- [ ] Determined whether the artifact to resolve is a **project dependency** or a **Maven plugin**.
+- [ ] Project dependencies are declared in `<dependencies>`, plugins in `<build><plugins>` or appropriate goal invocations.
+- [ ] Distinguished `repositories` and `pluginRepositories`; if sharing a repo, configured it to participate in both lists or ensured the mirror actually serves both.
+- [ ] Checked Maven Central/Super POM, parent, profiles, and effective settings.
+- [ ] Verified exact URL, repository ID, and release/snapshot policies.
+- [ ] If mirrors are present, checked `mirrorOf` and the actual endpoint, not just POM IDs/URLs.
+- [ ] If authentication is used, `servers.server.id` matches the repository/mirror ID Maven uses and the token has proper scope.
+- [ ] Checked plugin prefix/metadata and `pluginGroups` if invoking plugins by prefix.
+- [ ] Confirmed explicit plugin version and that the plugin artifact/goal actually exist.
+- [ ] Distinguished **plugin dependencies** from **project dependencies**.
+- [ ] Inspected `help:effective-pom`, `help:effective-settings`, and active profiles in the right context.
+- [ ] Tested a clean build with proper settings/CI flags rather than relying entirely on local cache.
+- [ ] Reviewed logs, ensuring no passwords/tokens or sensitive internal hosts are exposed publicly.
+- [ ] Distinguished repositories for **downloading** from `distributionManagement` for **deploying**.
 
-## Tài liệu Maven chính thức
+## Official Maven documentation
 
-- [Apache Maven — POM Reference: Repositories and Plugin Repositories](https://maven.apache.org/pom.html): cú pháp, release/snapshot policy, `pluginRepositories` và cấu hình trong Super POM.
-- [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): remote/local repository và cách Maven lấy dependencies.
-- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): settings profiles, `repositories`, `pluginRepositories`, `servers`, mirrors và credential origin scope.
-- [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html): `mirrorOf`, `external:*`, ID/URL và mirror resolution.
-- [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): plugin coordinates, version và vị trí `<build><plugins>`.
-- [Apache Maven — Introduction to Plugin Prefix Resolution](https://maven.apache.org/guides/introduction/introduction-to-plugin-prefix-mapping.html): cơ chế `pluginGroups`, prefix và metadata.
-- [Apache Maven — Maven Metadata](https://maven.apache.org/repositories/metadata.html): metadata ở cấp group/artifact/version và plugin prefix mapping.
-- [Apache Maven — Guide to Multiple Repositories](https://maven.apache.org/guides/mini/guide-multiple-repositories.html): repository precedence, effective POM/settings và mirrors.
+- [Apache Maven — POM Reference: Repositories and Plugin Repositories](https://maven.apache.org/pom.html): syntax, release/snapshot policy, `pluginRepositories`, and Super POM configuration.
+- [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): remote/local repositories and how Maven retrieves dependencies.
+- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): settings profiles, `repositories`, `pluginRepositories`, `servers`, mirrors, and credential origin scope.
+- [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html): `mirrorOf`, `external:*`, ID/URL, and mirror resolution.
+- [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): plugin coordinates, version, and `<build><plugins>` placement.
+- [Apache Maven — Introduction to Plugin Prefix Resolution](https://maven.apache.org/guides/introduction/introduction-to-plugin-prefix-mapping.html): `pluginGroups`, prefix, and metadata mechanism.
+- [Apache Maven — Maven Metadata](https://maven.apache.org/repositories/metadata.html): metadata at group/artifact/version levels and plugin prefix mapping.
+- [Apache Maven — Guide to Multiple Repositories](https://maven.apache.org/guides/mini/guide-multiple-repositories.html): repository precedence, effective POM/settings, and mirrors.
 
-**Kết luận:** `<repositories>` trả lời “**mã ứng dụng/test lấy dependency ở đâu?**”, còn `<pluginRepositories>` trả lời “**Maven lấy công cụ build ở đâu?**”. Hai loại artifact có thể cùng nằm trên một server, thậm chí cùng URL, nhưng Maven sử dụng **hai nhóm repository resolution riêng**. Hãy kiểm tra đúng nhóm, đúng ID/mirror và đúng quyền trước khi chỉnh POM; đừng nhầm URL tải artifact với cấu hình `distributionManagement` để phát hành artifact.
+**Conclusion:** `<repositories>` answers "**where does application/test code get its dependencies?**", while `<pluginRepositories>` answers "**where does Maven get its build tools?**". Both artifact kinds can reside on the same server, even at the same URL, yet Maven uses **two separate repository resolution groups**. Check the right group, the right ID/mirror, and the right permissions before editing the POM; do not confuse artifact download URLs with `distributionManagement` configuration for publishing artifacts.

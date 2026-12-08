@@ -1,88 +1,88 @@
-# Dọn bộ hẹn giờ và callback khi đóng phiên
+# Cleaning Up Timers and Callbacks When Closing a Session
 
-## 1. Tại sao đóng socket vẫn chưa kết thúc một phiên?
+## 1. Why Closing a Socket Still Does Not End a Session
 
-Trong Netty, mỗi `Channel` biểu diễn một kết nối hoặc một endpoint I/O. Khi kết nối bị đóng, Netty kết thúc hoạt động của channel, nhưng những công việc **do ứng dụng đã đăng ký** không tự động biến mất theo cùng một quy tắc. Một bộ hẹn giờ (`ScheduledFuture`), callback của request chờ phản hồi, listener trên `Future` hoặc tác vụ gọi dịch vụ bên ngoài có thể vẫn đang chờ hoặc hoàn thành sau khi phiên cũ không còn hợp lệ.
+In Netty, each `Channel` represents a connection or I/O endpoint. When a connection closes, Netty terminates the channel's activity, yet work **registered by the application** does not automatically vanish under the same rules. A timer (`ScheduledFuture`), a callback for a request awaiting a reply, a `Future` listener, or an external service call may still be pending or complete after the old session is no longer valid.
 
-Xét một TCP client gửi yêu cầu tra cứu giao dịch:
+Consider a TCP client sending a transaction-status query:
 
-1. Client gửi `REQ 17 STATUS` và đặt timeout 5 giây.
-2. Mạng mất kết nối; `channelInactive()` được gọi.
-3. Client tạo `Channel` mới và gửi request có ID 17 của phiên mới.
-4. Callback hoặc timeout từ **phiên cũ** chạy muộn.
+1. The client sends `REQ 17 STATUS` and sets a 5-second timeout.
+2. The network disconnects; `channelInactive()` is called.
+3. The client opens a new `Channel` and sends request ID 17 for the new session.
+4. A callback or timeout from the **old session** fires late.
 
-Nếu không quản lý vòng đời, callback cũ có thể ghi vào channel mới, làm sai kết quả của request mới, phát sinh lần reconnect thứ hai hoặc giữ tham chiếu đến đối tượng phiên đã đóng.
+Without lifecycle management, the old callback can write onto the new channel, corrupt the result of the new request, trigger a second reconnect, or retain references to closed session objects.
 
-Mục tiêu của bài học thuộc chương **Kết nối và phục hồi** là tổ chức tài nguyên theo phạm vi phiên, dọn chúng một lần khi phiên kết thúc và cho phép callback đến muộn thoát ra an toàn. Những kỹ thuật này đặc biệt quan trọng với client/server bất đồng bộ dùng Netty, `EventLoop`, `ChannelPipeline`, heartbeat, timeout và cơ chế reconnect.
+The goal of this lesson in the **Connections and Recovery** chapter is to scope resources per session, clean them up once when the session ends, and let late callbacks exit safely. These techniques are essential for asynchronous clients/servers built with Netty, `EventLoop`, `ChannelPipeline`, heartbeats, timeouts, and reconnect mechanisms.
 
-## 2. Những tài nguyên cần có chủ sở hữu rõ ràng
+## 2. Resources That Need Clear Ownership
 
-Không phải tài nguyên nào cũng cần `cancel()`. Hãy xác định **ai tạo**, **ai sở hữu** và **điều kiện kết thúc** của từng loại.
+Not every resource needs `cancel()`. Identify **who creates**, **who owns**, and the **termination condition** for each resource type.
 
-| Tài nguyên | Nơi thường được tạo | Dọn khi phiên đóng |
+| Resource | Typically Created At | Cleanup on Session Close |
 | --- | --- | --- |
-| Timer heartbeat hoặc kiểm tra idle do ứng dụng tạo | `ctx.executor().scheduleAtFixedRate(...)` | `cancel(false)` và bỏ tham chiếu |
-| Timer chờ PONG hoặc timeout một request | `ctx.executor().schedule(...)` | Hủy timer, đánh dấu request không còn chờ |
-| Bảng request đang chờ kết quả | `Map<requestId, Pending>` | Gỡ từng entry, hoàn tất `Promise` với lỗi đóng phiên |
-| Listener do ứng dụng gắn trên `ChannelFuture` | `writeFuture.addListener(listener)` | `removeListener(listener)` nếu listener không còn cần thiết và còn giữ handle |
-| Callback của `CompletableFuture`/HTTP client/DB client | API bất đồng bộ bên ngoài | Hủy khi API hỗ trợ; chặn kết quả đến muộn bằng kiểm tra phiên |
-| Buffer có reference count mà ứng dụng giữ thêm | `ByteBuf.retain()` hoặc `retainedDuplicate()` | `release()` đúng một lần sau khi bên giữ tham chiếu ngừng sử dụng |
-| Listener `closeFuture` dùng để reconnect | Thành phần quản lý kết nối | Cho chạy một lần theo chủ sở hữu; kiểm tra cờ dừng và phiên hiện hành |
-| `EventLoopGroup` dùng chung nhiều channel | Khởi tạo ở tầng server/client | Đóng trong vòng đời ứng dụng, **không shutdown cho mỗi channel** |
+| Application-created heartbeat or idle-check timer | `ctx.executor().scheduleAtFixedRate(...)` | `cancel(false)` and clear reference |
+| PONG wait timer or single-request timeout | `ctx.executor().schedule(...)` | Cancel timer, mark request no longer pending |
+| Table of requests awaiting results | `Map<requestId, Pending>` | Remove each entry, fail `Promise` with session-closed error |
+| Application-attached listener on `ChannelFuture` | `writeFuture.addListener(listener)` | `removeListener(listener)` if no longer needed and handle is retained |
+| Callbacks of `CompletableFuture`/HTTP/DB clients | External async APIs | Cancel if API supports it; block late results with session checks |
+| Reference-counted buffer retained additionally by app | `ByteBuf.retain()` or `retainedDuplicate()` | `release()` once after the retaining holder finishes using it |
+| `closeFuture` listener used for reconnecting | Connection manager component | Run once per owner; check stop flag and current session |
+| Shared `EventLoopGroup` across many channels | Initialized at server/client level | Shut down in app lifecycle, **never shut down per channel** |
 
-Lưu ý: Netty tự quản lý nhiều timer nội bộ của các handler như `IdleStateHandler` theo vòng đời handler/channel. Bảng trên tập trung vào **timer và callback do mã ứng dụng tự đăng ký**. Không giả định `channel.close()` sẽ hủy `ScheduledFuture` tùy biến hoặc hoàn tất đúng nghĩa tất cả `Promise` nghiệp vụ do ứng dụng tạo.
+Note: Netty manages many internal timers of handlers such as `IdleStateHandler` along the handler/channel lifecycle. The table above focuses on **timers and callbacks registered by application code**. Never assume `channel.close()` cancels custom `ScheduledFuture` instances or properly completes application-created business `Promise`s.
 
-## 3. Các mốc lifecycle và vị trí cleanup
+## 3. Lifecycle Milestones and Cleanup Locations
 
-Các callback vòng đời thường dùng:
+Commonly used lifecycle callbacks:
 
-- `channelActive(ctx)`: channel đã active; bắt đầu công việc gắn với phiên như heartbeat hoặc đăng ký request.
-- `channelInactive(ctx)`: channel không còn active; điểm thích hợp để giải phóng trạng thái của phiên đang đóng.
-- `handlerRemoved(ctx)`: handler bị gỡ khỏi pipeline; phải dọn cả khi channel vẫn active.
-- `exceptionCaught(ctx, cause)`: ghi nhận nguyên nhân và thường đóng channel; có thể bắt đầu cleanup ngay để không chờ callback khác.
-- `channel.closeFuture()`: thông báo việc đóng channel đã hoàn tất; rất hữu ích cho **connection manager** quyết định reconnect hoặc kết thúc ứng dụng.
+- `channelActive(ctx)`: channel is active; start session-bound work such as heartbeats or request registration.
+- `channelInactive(ctx)`: channel is no longer active; proper place to release state of the closing session.
+- `handlerRemoved(ctx)`: handler was removed from the pipeline; must clean up even if the channel remains active.
+- `exceptionCaught(ctx, cause)`: record cause and usually close the channel; may begin cleanup immediately rather than waiting for another callback.
+- `channel.closeFuture()`: notifies when channel closing completes; useful for a **connection manager** deciding to reconnect or terminate the app.
 
-Không thể dựa vào mỗi `exceptionCaught()`: một lần đóng bình thường có thể không đi qua callback này. Cũng không nên đợi `handlerRemoved()` cho tất cả trường hợp, vì handler có thể vẫn nằm trong pipeline của channel đã đóng.
+You cannot rely solely on `exceptionCaught()`: a normal close may bypass it. Nor should you wait on `handlerRemoved()` for every case, as the handler may remain in a closed channel's pipeline.
 
-Nguyên tắc thực hành là cho cả `channelInactive()`, `handlerRemoved()` và đường lỗi gọi một hàm `cleanup(...)` **idempotent** — gọi nhiều lần vẫn chỉ thực hiện việc giải phóng một lần.
+The practical rule is having `channelInactive()`, `handlerRemoved()`, and error paths all call an **idempotent** `cleanup(...)` method—calling it multiple times still performs cleanup only once.
 
 ```mermaid
 flowchart TD
-    A["Channel active"] --> B["Heartbeat / timeout / request đang chờ"]
-    B --> C{"Lý do kết thúc"}
-    C -->|"Peer đóng, mất kết nối"| D["channelInactive"]
-    C -->|"Handler bị gỡ"| E["handlerRemoved"]
-    C -->|"Lỗi ứng dụng/pipeline"| F["exceptionCaught → close"]
+    A["Channel active"] --> B["Heartbeats / timeouts / pending requests"]
+    B --> C{"Termination reason"}
+    C -->|"Peer closed, disconnect"| D["channelInactive"]
+    C -->|"Handler removed"| E["handlerRemoved"]
+    C -->|"App/pipeline error"| F["exceptionCaught → close"]
     D --> G["cleanupOnce()"]
     E --> G
     F --> G
-    G --> H["Đánh dấu phiên closed"]
-    H --> I["Hủy timer, tháo listener, fail pending"]
-    I --> J["Bỏ tham chiếu đến tài nguyên phiên"]
-    J --> K["Callback đến muộn kiểm tra closed/epoch"]
-    K --> L["Không tác động lên phiên mới"]
+    G --> H["Mark session closed"]
+    H --> I["Cancel timers, remove listeners, fail pending"]
+    I --> J["Drop references to session resources"]
+    J --> K["Late callbacks check closed/epoch"]
+    K --> L["No impact on new session"]
 ```
 
-Trong cấu hình Netty thông thường, callback của một handler được tuần tự hóa qua executor thuộc `ChannelHandlerContext`. Vì vậy, nên đặt các thao tác trên `Map`, cờ `closed` và timer của handler **trên cùng `ctx.executor()`**. Khi handler được gắn `EventExecutorGroup` riêng, `ctx.executor()` có thể khác `ctx.channel().eventLoop()`; không sửa trạng thái handler tùy tiện từ cả hai luồng.
+In a standard Netty setup, callbacks for one handler are serialized by `ChannelHandlerContext`'s executor. Therefore, keep mutations to `Map`, the `closed` flag, and handler timers **on the same `ctx.executor()`**. When a handler has a separate `EventExecutorGroup`, `ctx.executor()` may differ from `ctx.channel().eventLoop()`; never mutate handler state arbitrarily from both threads.
 
-## 4. Quy tắc cleanup an toàn
+## 4. Safe Cleanup Rules
 
-Một quy trình đáng tin cậy thường gồm:
+A reliable sequence typically includes:
 
-1. **Đánh dấu phiên đã đóng trước tiên** để callback mới hoặc callback đến muộn không phát sinh công việc tiếp.
-2. **Hủy timer định kỳ và timer deadline** bằng `cancel(false)` rồi xóa các tham chiếu tương ứng.
-3. **Gỡ các listener tùy biến không còn hữu ích** nếu ứng dụng còn nắm giữ future và listener đã đăng ký.
-4. **Hoàn tất các `Promise` đang chờ** bằng `tryFailure(...)` thay vì để người gọi đợi vô thời hạn.
-5. **Giải phóng tài nguyên sở hữu riêng** như bộ đệm đã `retain()`, subscription và handle của tác vụ bên ngoài theo hợp đồng API.
-6. **Không cập nhật phiên mới từ callback cũ**; cần kiểm tra danh tính channel hoặc generation/epoch trước khi thực hiện hành động.
+1. **Mark the session closed first** so new or late callbacks spawn no further work.
+2. **Cancel periodic and deadline timers** via `cancel(false)` and null out references.
+3. **Remove unneeded custom listeners** if the application still holds the future and registered listener.
+4. **Complete pending `Promise`s** with `tryFailure(...)` instead of leaving callers waiting forever.
+5. **Release owned resources** such as `retain()`ed buffers, subscriptions, and external task handles per API contracts.
+6. **Never update a new session from an old callback**; verify channel identity or generation/epoch before acting.
 
-Thứ tự có ý nghĩa: đặt `closed=true` trước khi hoàn tất `Promise` vì listener của `Promise` có thể được kích hoạt ngay hoặc được xếp vào executor, dẫn tới mã ứng dụng gọi ngược lại vào handler. Các phương thức `trySuccess/tryFailure` cũng phù hợp hơn `setSuccess/setFailure` trong đường cleanup có thể bị callback khác hoàn tất trước.
+Order matters: set `closed=true` before failing `Promise`s because `Promise` listeners may run immediately or get queued onto the executor, causing application code to call back into the handler. `trySuccess/tryFailure` are also safer than `setSuccess/setFailure` during cleanup paths that might race with another callback completing first.
 
-`cancel(false)` báo scheduler rằng không cần chạy task nếu còn có thể hủy; nó **không bảo đảm** ngắt một task đang chạy hoặc thu hồi tác dụng phụ đã diễn ra. Không gọi `cancel(true)` như một cách mặc định để ngắt EventLoop: tác động interrupt lên luồng chia sẻ có thể gây hậu quả khó lường, và không thay thế cơ chế dừng hợp tác.
+`cancel(false)` tells the scheduler not to run the task if still cancellable; it **does not guarantee** interrupting an already-running task or undoing side effects. Never default to `cancel(true)` to interrupt an EventLoop: interrupting a shared thread causes unpredictable consequences and does not replace cooperative cancellation.
 
-## 5. Ví dụ đầy đủ: quản lý heartbeat và request timeout theo phiên
+## 5. Complete Example: Managing Per-Session Heartbeats and Request Timeouts
 
-Đoạn ví dụ dùng Netty 4.1 với giao thức TCP dạng dòng UTF-8. Peer tương thích cần hiểu:
+The example uses Netty 4.1 with a UTF-8 line-based TCP protocol. A compatible peer must understand:
 
 ```text
 PING 42
@@ -91,7 +91,7 @@ REQ 7 STATUS
 RES 7 OK
 ```
 
-Mỗi dòng kết thúc bằng `\n` khi gửi trên socket. `LineBasedFrameDecoder` tách dòng trước khi chuyển vào handler. Ví dụ khởi tạo **một `SessionCleanupHandler` cho mỗi channel**; không chia sẻ cùng một instance chứa `Map` và timer giữa nhiều kết nối.
+Each line ends with `\n` on the wire. `LineBasedFrameDecoder` splits lines before delivering to the handler. The example creates **one `SessionCleanupHandler` per channel**; never share one instance holding `Map` and timers across multiple connections.
 
 ```java
 import io.netty.channel.ChannelFuture;
@@ -118,7 +118,7 @@ import java.util.concurrent.TimeoutException;
 public final class SessionCleanupHandler
         extends SimpleChannelInboundHandler<String> {
 
-    // Các field chỉ được truy cập trên executor của context.
+    // Fields accessed only on context's executor.
     private final Map<Long, Pending> requests = new HashMap<>();
     private long requestSeq;
     private long pingSeq;
@@ -148,11 +148,11 @@ public final class SessionCleanupHandler
     public void channelActive(ChannelHandlerContext ctx) {
         closed = false;
 
-        // Một task định kỳ thuộc phiên; không tạo thêm trong mỗi lần tick.
+        // One periodic task per session; never schedule another on each tick.
         heartbeatTicker = ctx.executor().scheduleAtFixedRate(
             () -> sendPingIfNeeded(ctx), 20, 20, TimeUnit.SECONDS);
 
-        // Minh họa một request nghiệp vụ có deadline riêng.
+        // Illustrate a business request with its own deadline.
         request(ctx, "STATUS").addListener(done -> {
             if (done.isSuccess()) {
                 System.out.println("Initial status: " + done.getNow());
@@ -164,7 +164,7 @@ public final class SessionCleanupHandler
         ctx.fireChannelActive();
     }
 
-    // Chỉ gọi trên ctx.executor(); gọi từ thread khác cần dispatch tới đây.
+    // Call only on ctx.executor(); callers from other threads must dispatch here.
     private Future<String> request(ChannelHandlerContext ctx, String command) {
         Promise<String> response = ctx.executor().newPromise();
         if (closed || !ctx.channel().isActive()) {
@@ -197,7 +197,7 @@ public final class SessionCleanupHandler
         };
         pending.writeFuture.addListener(pending.writeListener);
 
-        // Nếu caller hủy Promise, hủy cả deadline và gỡ entry.
+        // If caller cancels Promise, cancel deadline and remove entry.
         response.addListener(done -> {
             if (done.isCancelled()) {
                 Pending abandoned = requests.remove(id);
@@ -239,7 +239,7 @@ public final class SessionCleanupHandler
             return;
         }
 
-        // Các bản tin không thuộc giao thức mẫu được bỏ qua.
+        // Messages outside the sample protocol are ignored.
     }
 
     private void sendPingIfNeeded(ChannelHandlerContext ctx) {
@@ -272,7 +272,7 @@ public final class SessionCleanupHandler
     private void completeRequest(long id, String value, Throwable error) {
         Pending pending = requests.remove(id);
         if (pending == null) {
-            return; // Response, timeout hoặc callback của request đã kết thúc.
+            return; // Response, timeout, or request callback already finished.
         }
         stopPending(pending);
         if (error == null) {
@@ -309,9 +309,9 @@ public final class SessionCleanupHandler
 
     private void cleanup(Throwable reason) {
         if (closed) {
-            return; // Có thể được gọi từ nhiều callback lifecycle.
+            return; // May be invoked from multiple lifecycle callbacks.
         }
-        closed = true; // Chặn callback/tác vụ mới trước khi hoàn tất Promise.
+        closed = true; // Block new callbacks/tasks before completing Promises.
 
         if (heartbeatTicker != null) {
             heartbeatTicker.cancel(false);
@@ -356,50 +356,50 @@ public final class SessionCleanupHandler
 }
 ```
 
-Ví dụ là một handler hoàn chỉnh cho pipeline và cần được gắn vào `Bootstrap` hoặc `ServerBootstrap` thích hợp của ứng dụng. Nó không tạo server trả lời `REQ`: peer mẫu phải phản hồi `RES <id> <value>` và `PONG <id>`. Có thể thử nghiệm với một server test theo cùng protocol.
+The example is a complete handler for a pipeline and must be attached to an appropriate application `Bootstrap` or `ServerBootstrap`. It does not build a server answering `REQ`: a test peer must reply `RES <id> <value>` and `PONG <id>`. You can test it against a test server speaking the same protocol.
 
-Điểm quan trọng là **mỗi request sở hữu deadline và listener ghi riêng**. Khi nhận `RES`, timeout, lỗi ghi hoặc đóng channel, `completeRequest()`/`cleanup()` gỡ entry, hủy deadline, tháo listener và hoàn tất promise đúng một lần. Khi peer gửi phản hồi muộn, `requests.remove(id)` trả về `null` và handler bỏ qua, nên không có lần hoàn tất thứ hai.
+The key point is that **every request owns its own deadline and write listener**. On `RES`, timeout, write failure, or channel close, `completeRequest()`/`cleanup()` removes the entry, cancels the deadline, detaches the listener, and completes the promise exactly once. When a peer sends a late reply, `requests.remove(id)` returns `null` and the handler ignores it, preventing any second completion.
 
-`ctx.executor()` trong ví dụ là EventLoop của channel vì handler được thêm trực tiếp, không có `EventExecutorGroup` riêng. Nếu handler được offload qua `pipeline.addLast(group, "session", handler)`, các callback từ future chạy trên executor khác phải được chuyển về `ctx.executor().execute(...)` trước khi đọc/ghi `requests` hoặc các field mutable khác; đừng mặc định một `ChannelFutureListener` luôn chạy trên luồng handler offload.
+`ctx.executor()` in the example is the channel's EventLoop because the handler is added directly without a dedicated `EventExecutorGroup`. If the handler is offloaded via `pipeline.addLast(group, "session", handler)`, future callbacks running on another executor must be marshaled back to `ctx.executor().execute(...)` before reading/writing `requests` or other mutable fields; never assume a `ChannelFutureListener` always runs on the offloaded handler thread.
 
-## 6. Phân biệt hủy task, gỡ listener và hoàn tất Promise
+## 6. Distinguishing Task Cancellation, Listener Removal, and Promise Completion
 
-Ba thao tác này giải quyết ba vấn đề khác nhau:
+These three operations solve three different problems:
 
 ```java
-// Hủy tác vụ đã lên lịch và không dùng handle nữa.
+// Cancel a scheduled task and drop the handle.
 ScheduledFuture<?> timer = ctx.executor().schedule(
     () -> onDeadline(), 5, TimeUnit.SECONDS);
 timer.cancel(false);
 
-// Gỡ callback đã đăng ký trên một Future còn tồn tại.
+// Detach a callback registered on an existing Future.
 ChannelFuture write = ctx.writeAndFlush(data);
 ChannelFutureListener listener = future -> onWriteDone(future);
 write.addListener(listener);
 write.removeListener(listener);
 
-// Đánh thức caller đang chờ kết quả nghiệp vụ khi phiên đóng.
+// Wake a caller awaiting a business result when the session closes.
 Promise<String> response = ctx.executor().newPromise();
 response.tryFailure(new ClosedChannelException());
 ```
 
-Đây là **ba đoạn minh họa độc lập**, không phải một khối mã có thể biên dịch đứng riêng vì `ctx`, `onDeadline`, `data` và `onWriteDone` đại diện cho các thành phần trong ứng dụng.
+These are **three independent illustrative snippets**, not a standalone compilable block because `ctx`, `onDeadline`, `data`, and `onWriteDone` represent application components.
 
-- Hủy timer không tự fail `Promise` đang chờ. Nếu caller chỉ nhận một promise chưa hoàn tất, họ vẫn có thể chờ mãi.
-- Gỡ `FutureListener` chỉ ngăn **callback đó** chạy về sau khi việc gỡ còn hiệu lực; nó không hủy thao tác I/O và không đảo ngược việc ghi đã xảy ra.
-- `tryFailure()` hoàn tất phía người chờ, nhưng không hủy task hoặc thao tác mạng liên quan. Listener của promise có thể tiếp tục chạy dù channel đóng; listener phải xử lý tình trạng phiên không còn dùng được.
-- `Future.cancel(false)` trả về `boolean` thể hiện yêu cầu hủy có được chấp nhận; điều đó không đồng nghĩa mọi tài nguyên bên dưới đã dừng ngay. Cần tuân theo hợp đồng của thư viện đang được dùng.
+- Cancelling a timer does not automatically fail a pending `Promise`. If a caller only holds an incomplete promise, they could wait forever.
+- Removing a `FutureListener` only prevents **that callback** from running later if removal takes effect in time; it does not cancel the I/O operation or undo a write that already happened.
+- `tryFailure()` finishes the caller's wait, yet does not cancel associated tasks or network operations. Promise listeners may still fire even after the channel closes; listeners must handle an unusable session.
+- `Future.cancel(false)` returns a `boolean` indicating whether cancellation was accepted; that does not mean all underlying resources stopped immediately. Follow the contract of the library in use.
 
-Trường hợp request hoàn tất, timer hết hạn và channel đóng gần như đồng thời, cách thao tác `remove(...)` trước, dùng `trySuccess/tryFailure` sau giúp tránh trả kết quả lặp. Khi trạng thái chỉ được xử lý trên một executor, các sự kiện đến sẽ lần lượt quan sát entry còn hay đã bị xóa.
+When request completion, timer expiration, and channel close race together, removing from the map (`remove(...)`) first and calling `trySuccess/tryFailure` afterward prevents duplicate completions. When state is handled solely on one executor, arriving events sequentially observe whether the entry still exists or was already removed.
 
-## 7. Callback đến muộn sau reconnect: danh tính phiên quan trọng hơn ID request
+## 7. Late Callbacks After Reconnect: Session Identity Matters More Than Request ID
 
-Không phải mọi callback đều chạy trên executor của channel. Ví dụ API HTTP bất đồng bộ hoặc `CompletableFuture` có thể gọi callback trên thread khác sau khi channel cũ đóng và channel mới đã được tạo.
+Not every callback runs on the channel's executor. For instance, an async HTTP API or `CompletableFuture` may invoke callbacks on another thread after the old channel closed and a new channel was created.
 
-Một cách an toàn là gán **epoch/generation** cho từng lần kết nối. Trước khi callback bên ngoài ghi kết quả, nó cần quay lại executor phụ trách trạng thái phiên rồi kiểm tra epoch và đúng channel.
+A safe approach is assigning an **epoch/generation** to each connection attempt. Before an external callback writes a result, it must return to the executor managing session state and verify both the epoch and the exact channel.
 
 ```java
-// Minh họa logic thuộc connection manager; không phải API Netty có sẵn.
+// Illustrates connection manager logic; not a built-in Netty API.
 long capturedEpoch = connectionEpoch;
 Channel capturedChannel = activeChannel;
 
@@ -409,7 +409,7 @@ service.fetchAsync(requestKey).whenComplete((result, error) -> {
             if (capturedEpoch != connectionEpoch
                     || capturedChannel != activeChannel
                     || !capturedChannel.isActive()) {
-                return; // Kết quả của phiên cũ; không tác động phiên mới.
+                return; // Result from old session; do not affect new session.
             }
 
             if (error != null) {
@@ -419,108 +419,108 @@ service.fetchAsync(requestKey).whenComplete((result, error) -> {
             }
         });
     } catch (java.util.concurrent.RejectedExecutionException stopping) {
-        // Executor đang shutdown; xử lý phần tài nguyên bên ngoài
-        // theo hợp đồng API, không ghi ngược vào phiên đã kết thúc.
+        // Executor shutting down; handle external resources per API contract,
+        // never write back into an ended session.
     }
 });
 ```
 
-Các tên `connectionEpoch`, `activeChannel`, `managerExecutor`, `service` và các hàm nghiệp vụ trong đoạn này là thành phần giả định. **Mọi phép đọc/ghi epoch và activeChannel phải được tuần tự hóa hoặc đồng bộ hóa nhất quán**; ví dụ đang giả định tất cả truy cập state của manager diễn ra trên `managerExecutor`, trừ việc tạo bản chụp đã được thực hiện trên executor đó.
+Names like `connectionEpoch`, `activeChannel`, `managerExecutor`, `service`, and the business functions here are hypothetical components. **Every read/write of epoch and activeChannel must be serialized or consistently synchronized**; the snippet assumes all accesses to manager state happen on `managerExecutor`, except the snapshot itself was captured on that executor.
 
-Kiểm tra riêng `channel.isActive()` chưa đủ: một channel mới có thể cũng active trong lúc callback của channel cũ chạy. Kiểm tra riêng request ID chưa đủ vì ID có thể được dùng lại giữa các phiên. Epoch và danh tính channel là hàng rào ngăn callback cũ cập nhật state mới.
+Checking `channel.isActive()` alone is insufficient: a new channel may also be active while the old channel's callback runs. Checking request ID alone is insufficient because IDs can be reused across sessions. Epoch and channel identity act as the fence preventing old callbacks from mutating new state.
 
-Một `closeFuture().addListener(...)` do **connection manager** đăng ký để lên lịch reconnect là trường hợp cần cho phép listener kết thúc khi channel đóng. Trong callback đó, kiểm tra cờ `running`, epoch và channel đang quản lý để tránh kết nối lại sau shutdown hoặc tạo nhiều lần reconnect. Không dọn nhầm listener reconnect duy nhất trước khi nó xử lý sự kiện cần thiết.
+A `closeFuture().addListener(...)` registered by the **connection manager** to schedule reconnects is one case where the listener must be allowed to fire when the channel closes. Inside that callback, check the `running` flag, epoch, and managed channel to avoid reconnecting after shutdown or spawning duplicate reconnects. Never prematurely remove the single reconnect listener before it handles the close event.
 
-## 8. Async API bên ngoài và bộ nhớ ByteBuf
+## 8. External Async APIs and `ByteBuf` Memory
 
-Khi phiên đóng, `CompletableFuture.cancel(...)` hoặc `Future.cancel(...)` của dịch vụ bên ngoài có thể không dừng được tác vụ đã chạy, và tác vụ vẫn có thể hoàn thành. Vì vậy, xử lý đúng gồm **hai phần**:
+When a session closes, `CompletableFuture.cancel(...)` or an external service's `Future.cancel(...)` may fail to stop an already-running task, so the task can still finish. Proper handling has **two parts**:
 
-1. Phát tín hiệu hủy, ngắt subscription hoặc release handle khi API hỗ trợ.
-2. Giữ callback có kiểm tra phiên và tài nguyên, để kết quả đến muộn không làm thay đổi phiên đã đóng.
+1. Signal cancellation, unsubscribe, or release handles when the API supports it.
+2. Guard callbacks with session and resource checks so late completions cannot mutate a closed session.
 
-Với dữ liệu Netty có reference count, lỗi dễ gặp là giữ `ByteBuf` ngoài callback `channelRead0()` nhưng không quản lý vòng đời:
+With reference-counted Netty data, a common bug is holding a `ByteBuf` past the `channelRead0()` callback without managing its lifecycle:
 
 ```java
-// Trong SimpleChannelInboundHandler<ByteBuf> với autoRelease=true:
-ByteBuf retained = msg.retain(); // Giữ thêm đúng một tham chiếu.
+// Inside SimpleChannelInboundHandler<ByteBuf> with autoRelease=true:
+ByteBuf retained = msg.retain(); // Keep exactly one extra reference.
 
 try {
     externalOperation(retained).whenComplete((value, error) -> {
         try {
-            // Chỉ dùng kết quả nếu phiên còn hợp lệ.
-            // Không tự động ghi về channel cũ từ thread ngoài.
+            // Use result only if session is still valid.
+            // Never automatically write to old channel from external thread.
             handleCompletionIfSessionValid(value, error);
         } finally {
-            retained.release(); // Nhả đúng tham chiếu đã retain ở trên.
+            retained.release(); // Release the exact reference retained above.
         }
     });
 } catch (RuntimeException submissionFailed) {
-    retained.release(); // Callback chưa được đăng ký.
+    retained.release(); // Callback was never registered.
     throw submissionFailed;
 }
 ```
 
-Đoạn trên minh họa hợp đồng sở hữu; `externalOperation` và `handleCompletionIfSessionValid` là API giả định. Nếu `externalOperation` có thể **vừa đăng ký callback vừa ném lỗi**, không được release ở cả hai đường; cần làm rõ hợp đồng của API để tránh double-release. Với công việc async thực tế, thường an toàn và dễ quản lý hơn nếu sao chép dữ liệu cần dùng sang DTO hoặc `byte[]` có giới hạn kích thước trước khi trả khỏi callback Netty.
+The snippet illustrates the ownership contract; `externalOperation` and `handleCompletionIfSessionValid` are hypothetical APIs. If `externalOperation` can **both register the callback and throw an exception**, never release in both paths; clarify the API contract to avoid double-release. In real async workflows, it is often safer and easier to copy needed data into a bounded DTO or `byte[]` before returning from the Netty callback.
 
-Điểm đặc biệt: **cleanup phiên không tự ý `release()` một buffer mà tác vụ async vẫn đang đọc**. Mỗi tham chiếu `retain()` phải có một chủ sở hữu nhả đúng một lần, kể cả trong đường lỗi, hủy hoặc callback đến muộn. Không đọc/ghi đồng thời vùng nhớ mutable của `ByteBuf` từ nhiều luồng nếu không có thiết kế đồng bộ rõ ràng.
+Crucial point: **session cleanup must not blindly `release()` a buffer that an async task is still reading**. Every `retain()` reference must have an owner that releases it once—including on error, cancellation, and late callback paths. Never read/write a `ByteBuf`'s mutable memory concurrently across threads without explicit synchronization.
 
-## 9. Dọn theo từng pha shutdown
+## 9. Phased Cleanup During Shutdown
 
-Khi tắt cả client/server, cần phân biệt dọn một phiên và shutdown hạ tầng dùng chung:
+When shutting down the whole client/server, distinguish cleaning up one session from shutting down shared infrastructure:
 
-| Pha | Hành động |
+| Phase | Action |
 | --- | --- |
-| Bắt đầu dừng | Đặt cờ `running=false` ở connection manager; ngừng tạo request và lần reconnect mới |
-| Đóng các channel | Gọi `close()` rồi nhận `channelInactive()` hoặc `closeFuture` tùy trách nhiệm |
-| Dọn phiên | Hủy heartbeat, timeout, listener ứng dụng; fail pending; release buffer do phiên sở hữu |
-| Xử lý tác vụ async ngoài Netty | Yêu cầu hủy hoặc chờ có timeout theo hợp đồng dịch vụ; chặn callback cũ |
-| Kết thúc hạ tầng | `shutdownGracefully()` cho `EventLoopGroup` và executor dùng chung, đợi completion ở luồng quản lý |
+| Start stopping | Set `running=false` on connection manager; stop creating new requests and reconnects |
+| Close channels | Call `close()` then handle `channelInactive()` or `closeFuture` per responsibility |
+| Clean sessions | Cancel heartbeats, timeouts, app listeners; fail pending; release session-owned buffers |
+| Handle external async tasks | Request cancellation or wait with timeout per service contract; fence old callbacks |
+| Stop infrastructure | Call `shutdownGracefully()` on `EventLoopGroup` and shared executors; await completion on management thread |
 
-Không gọi `closeFuture().sync()`, `shutdownGracefully().sync()` hay `CompletableFuture.join()` ngay trong callback của EventLoop: thao tác chờ đồng bộ có thể gây deadlock hoặc làm nghẽn xử lý I/O. Việc đóng nên được điều phối bất đồng bộ và chỉ chờ ở luồng điều phối ngoài EventLoop.
+Never call `closeFuture().sync()`, `shutdownGracefully().sync()`, or `CompletableFuture.join()` inside an EventLoop callback: synchronous waiting can deadlock or stall I/O. Coordinate closing asynchronously and await completion only on a management thread outside the EventLoop.
 
-`Channel.close()` là một hành động bất đồng bộ; không nên coi mọi tài nguyên đã giải phóng tại đúng thời điểm vừa gọi hàm. Nếu có quy định phải gửi khung `GOODBYE` hoặc kết thúc TLS, cần lập trình thứ tự flush/close với timeout phù hợp, không giữ vô hạn một phiên đang đóng.
+`Channel.close()` is asynchronous; do not assume all resources are already freed the instant the method returns. If the protocol requires sending a `GOODBYE` frame or finishing TLS shutdown, code the flush/close sequence with an appropriate timeout instead of holding a closing session forever.
 
-## 10. Kiểm thử các tình huống dễ gây rò rỉ và chạy callback sai
+## 10. Testing Scenarios Prone to Leaks and Wrong Callbacks
 
-Nên kiểm tra cả đường thành công và race giữa phản hồi, timeout, đóng kết nối:
+Test both happy paths and races among replies, timeouts, and disconnects:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| `RES` về trước deadline | Promise thành công một lần; entry và timer được hủy/gỡ |
-| Timeout xảy ra trước `RES` | Promise thất bại một lần; `RES` muộn bị bỏ qua |
-| Peer đóng giữa lúc nhiều request đang chờ | Tất cả pending bị fail; map rỗng; không còn heartbeat và deadline của phiên |
-| `channelInactive()` rồi `handlerRemoved()` | `cleanup()` idempotent, không double-release/double-fail |
-| Listener ghi được gọi sau cleanup | Không làm sống lại request hoặc khởi tạo reconnect trùng |
-| Callback HTTP/DB của phiên A đến sau khi đã có phiên B | Kết quả của A bị bỏ qua; không ghi vào B |
-| Caller hủy Promise đang chờ | Gỡ entry và deadline tương ứng |
-| Shutdown khi đang có retry timer | Không tạo thêm channel sau `running=false` |
-| Handler dùng `DefaultEventExecutorGroup` riêng | Mọi cập nhật map/timer được marshal về đúng `ctx.executor()` |
-| `ByteBuf` đã retain đưa sang async | Có đúng một lần release cho mỗi retain, kể cả lỗi và close |
+| `RES` arrives before deadline | Promise succeeds once; entry and timer are cancelled/removed |
+| Timeout fires before `RES` | Promise fails once; late `RES` is ignored |
+| Peer closes with multiple pending requests | All pending fail; map empty; session heartbeats and deadlines gone |
+| `channelInactive()` then `handlerRemoved()` | `cleanup()` is idempotent; no double-release/double-fail |
+| Write listener fires after cleanup | Does not revive request or trigger duplicate reconnect |
+| Session A HTTP/DB callback arrives after session B starts | A's result is ignored; nothing written to B |
+| Caller cancels pending Promise | Removes entry and matching deadline |
+| Shutdown while retry timer is pending | No new channels created after `running=false` |
+| Handler uses a dedicated `DefaultEventExecutorGroup` | All map/timer updates are marshaled to the right `ctx.executor()` |
+| Retained `ByteBuf` passed to async work | Exactly one release per retain, including errors and closes |
 
-`EmbeddedChannel` hỗ trợ kiểm tra tương tác pipeline, `channelInactive()`, `handlerRemoved()` và phản hồi muộn. Với các timer chạy trên `EventLoop`, có thể gọi `runPendingTasks()`, `runScheduledPendingTasks()` khi phù hợp. Tuy nhiên, **không được giả định chúng tự làm thời gian trôi đi**; test timeout cần điều khiển clock hoặc chờ có giới hạn trong môi trường kiểm thử. Nếu handler được gắn executor bên ngoài, chỉ chạy pending task của `EmbeddedChannel` không đồng nghĩa đã chạy hết tác vụ của executor đó.
+`EmbeddedChannel` supports testing pipeline interactions, `channelInactive()`, `handlerRemoved()`, and late replies. For timers running on the `EventLoop`, you can call `runPendingTasks()` and `runScheduledPendingTasks()` as appropriate. However, **never assume those calls advance wall-clock time by themselves**; timeout tests need clock control or bounded waits in the test environment. If a handler uses an external executor, running `EmbeddedChannel`'s pending tasks does not run tasks on that external executor.
 
-Những chỉ số hữu ích khi vận hành gồm: số pending request theo channel, số timer còn chờ sau close, số callback bị từ chối vì epoch cũ, tỷ lệ timeout, thời gian request, số channel inactive, số listener/Promise bất thường, event-loop lag và leak report của `ResourceLeakDetector`. Khi log, nên ghi `ChannelId`, request ID và epoch; tránh ghi token hoặc dữ liệu nhạy cảm.
+Useful operational metrics: pending requests per channel, pending timers after close, callbacks rejected due to stale epoch, timeout rate, request duration, `channelInactive` count, abnormal listener/Promise states, event-loop lag, and `ResourceLeakDetector` leak reports. Include `ChannelId`, request ID, and epoch in logs; keep tokens and sensitive data out of logs.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Cách viết dễ lỗi | Tác hại | Cách sửa |
+| Error-Prone Pattern | Harm | Fix |
 | --- | --- | --- |
-| Tạo `scheduleAtFixedRate` mỗi lần nhận PING mà không hủy cũ | Nhiều heartbeat song song, tăng tải và bộ nhớ | Một task định kỳ theo phiên, hủy ở cleanup |
-| Chỉ đóng channel rồi bỏ mặc `Promise` | Caller đợi đến timeout hoặc vô hạn | Fail toàn bộ pending khi phiên kết thúc |
-| Chỉ dùng `exceptionCaught()` để cleanup | Bỏ sót đóng bình thường và gỡ handler | Dùng `channelInactive()`, `handlerRemoved()` và cleanup idempotent |
-| Dùng `setSuccess()` khi response và timeout cạnh tranh | Có thể ném `IllegalStateException` do hoàn tất hai lần | Xóa entry trước, dùng `trySuccess/tryFailure` |
-| Callback cũ đọc biến `currentChannel` toàn cục rồi ghi ngay | Kết quả phiên cũ đi vào phiên mới | Bắt giữ channel/epoch và kiểm tra trên executor |
-| `cancel(true)` hàng loạt trên EventLoop | Dựa vào interrupt làm mất kiểm soát luồng chia sẻ | `cancel(false)` và dừng hợp tác |
-| Gọi `sync()/join()` trong handler | Nghẽn EventLoop hoặc deadlock | Chuyển sang listener/callback không chặn |
-| Release `ByteBuf` ở cleanup và cả callback async | Double-release, `IllegalReferenceCountException` | Phân quyền sở hữu rõ ràng, release một lần |
+| Calling `scheduleAtFixedRate` on every PING without cancelling old ones | Multiple parallel heartbeats, rising load and memory | One periodic task per session, cancelled on cleanup |
+| Closing channel while leaving `Promise`s untouched | Callers wait until timeout or forever | Fail all pending when session ends |
+| Using only `exceptionCaught()` for cleanup | Misses normal closes and handler removal | Use `channelInactive()`, `handlerRemoved()`, and idempotent cleanup |
+| Calling `setSuccess()` when response and timeout race | Can throw `IllegalStateException` on double completion | Remove entry first; use `trySuccess/tryFailure` |
+| Old callback reads global `currentChannel` and writes directly | Old session results leak into new session | Capture channel/epoch and verify on executor |
+| Calling `cancel(true)` everywhere on EventLoop | Relies on interrupts destabilizing shared threads | `cancel(false)` and cooperative shutdown |
+| Calling `sync()/join()` inside handlers | Stalls EventLoop or deadlocks | Switch to non-blocking listeners/callbacks |
+| Releasing `ByteBuf` in both cleanup and async callback | Double-release, `IllegalReferenceCountException` | Clear ownership, release once |
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-Assessment Questions
 
-1. Vì sao `Channel.close()` không đủ để kết thúc tất cả timer và callback ứng dụng?
-2. Một request vừa timeout vừa nhận phản hồi: thứ tự xóa entry, hủy timer và hoàn tất Promise cần như thế nào?
-3. Tại sao cần xử lý cả `channelInactive()` lẫn `handlerRemoved()`, và vì sao `cleanup()` phải idempotent?
-4. `cancel(false)`, `removeListener(...)` và `tryFailure(...)` khác nhau ở điểm nào?
-5. Sau reconnect, vì sao callback có request ID hợp lệ vẫn phải kiểm tra channel/epoch?
-6. Nếu một tác vụ async dùng `ByteBuf.retain()` chưa kết thúc khi channel đóng, ai chịu trách nhiệm gọi `release()`?
+1. Why is `Channel.close()` not enough to terminate all application timers and callbacks?
+2. A request times out right as its response arrives: in what order should entry removal, timer cancellation, and Promise completion occur?
+3. Why must both `channelInactive()` and `handlerRemoved()` be handled, and why must `cleanup()` be idempotent?
+4. How do `cancel(false)`, `removeListener(...)`, and `tryFailure(...)` differ?
+5. After reconnecting, why must a callback with a valid request ID still check channel/epoch?
+6. If an async task using `ByteBuf.retain()` has not finished when the channel closes, who is responsible for calling `release()`?
 
-**Điểm cốt lõi:** Một phiên Netty chỉ thực sự được dọn sạch khi ứng dụng xử lý cả **timer, pending request, listener, callback đến muộn và quyền sở hữu bộ nhớ**. Hãy gắn tài nguyên với đúng phiên, cleanup một lần trên executor phù hợp và dùng danh tính channel/epoch để ngăn công việc của phiên cũ ảnh hưởng đến quá trình phục hồi kết nối.
+**Core takeaway:** A Netty session is truly clean only when the application handles **timers, pending requests, listeners, late callbacks, and memory ownership**. Scope resources to the right session, clean up once on the right executor, and use channel/epoch identity to keep old-session work from interfering with connection recovery.

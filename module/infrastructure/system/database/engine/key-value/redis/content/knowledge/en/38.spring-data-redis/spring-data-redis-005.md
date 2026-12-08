@@ -1,47 +1,47 @@
-# ReactiveRedisTemplate và quy tắc không chặn luồng
+# ReactiveRedisTemplate and Non-Blocking Rules
 
-`ReactiveRedisTemplate` cung cấp thao tác Redis dưới dạng `Mono` và `Flux`. Thay vì giữ một thread Java chờ từng phản hồi mạng, ứng dụng mô tả chuỗi xử lý để dữ liệu và tín hiệu hoàn tất được truyền tới bước tiếp theo. Mô hình này phù hợp với một luồng xử lý có I/O bất đồng bộ xuyên suốt, chẳng hạn một API Spring WebFlux dùng Redis và một nguồn dữ liệu reactive.
+`ReactiveRedisTemplate` exposes Redis operations as `Mono` and `Flux`. Instead of holding a Java thread waiting for each network response, the application describes a processing pipeline so data and completion signals flow to the next step. This model fits an end-to-end asynchronous I/O pipeline, such as a Spring WebFlux API using Redis alongside a reactive data source.
 
-Trả về `Mono` chưa đủ để bảo đảm không chặn. Một lời gọi JDBC, `Thread.sleep()`, `Future.get()` hoặc `.block()` nằm trong chuỗi vẫn có thể giữ thread I/O và làm nhiều request khác cùng chậm. Cần hiểu lúc nào lệnh được thực thi, ai subscribe, bước nào có thể chặn và cách giới hạn số thao tác đang bay.
+Returning a `Mono` does not automatically guarantee non-blocking execution. A JDBC call, `Thread.sleep()`, `Future.get()`, or `.block()` inside the pipeline can still block an I/O thread and slow down many concurrent requests. You must understand when commands execute, who subscribes, which steps may block, and how to bound in-flight operations.
 
-Các ví dụ dùng Spring Data Redis 3.2, Reactor và Lettuce làm mốc API. Chúng tập trung vào cấu trúc thực thi và ranh giới tài nguyên, không giả định mọi dòng thư viện có cùng cấu hình mặc định.
+The examples use Spring Data Redis 3.2, Reactor, and Lettuce as the API baseline. They focus on execution structure and resource boundaries rather than assuming every library version shares identical defaults.
 
-## 1. Mono, Flux và một lệnh Redis
+## 1. Mono, Flux, and a Redis Command
 
-Các thao tác thường có hình dạng:
+Operations typically take these shapes:
 
-| API | Kiểu kết quả | Ý nghĩa |
+| API | Result Type | Meaning |
 |---|---|---|
-| `opsForValue().get(key)` | `Mono<V>` | Không có hoặc có một value |
-| `opsForValue().set(key, value)` | `Mono<Boolean>` | Kết quả hoàn tất lệnh ghi |
-| Các thao tác nhiều phần tử | `Flux<T>` hoặc Mono chứa tập kết quả theo API | Một chuỗi kết quả cần xử lý demand và lỗi |
+| `opsForValue().get(key)` | `Mono<V>` | Zero or one value |
+| `opsForValue().set(key, value)` | `Mono<Boolean>` | Completion result of the write command |
+| Multi-element operations | `Flux<T>` or `Mono` holding a result collection per API | A sequence of results requiring demand and error handling |
 
-Một `Mono` không phải bản thân dữ liệu. Nó biểu diễn một phép tính có thể phát ra value, hoàn tất không có value hoặc kết thúc bằng lỗi.
+A `Mono` is not the data itself. It represents a computation that can emit a value, complete empty, or terminate with an error.
 
 ```text
 Mono<String>
-    -> onNext(value), rồi onComplete
-hoặc
-    -> onComplete không có value
-hoặc
+    -> onNext(value), then onComplete
+or
+    -> onComplete with no value
+or
     -> onError(error)
 ```
 
-Reactive Streams không truyền `null` như một phần tử. Cache miss thường được biểu diễn bằng một Mono hoàn tất rỗng, khác với lỗi kết nối và khác với chuỗi rỗng đã được lưu.
+Reactive Streams does not emit `null` as an element. A cache miss is normally represented by an empty completing `Mono`, distinct from a connection error and distinct from a stored empty string.
 
-Không dùng `Mono.just(null)` hoặc trả `null` từ một hàm `map` để biểu diễn cache miss. Nếu custom deserializer không thể tạo ra một value hợp lệ, cần xử lý theo hợp đồng dữ liệu, không biến byte hỏng thành một phần tử null.
+Never use `Mono.just(null)` or return `null` from a `map` function to represent a cache miss. If a custom deserializer cannot produce a valid value, handle it according to the data contract rather than turning corrupted bytes into a null element.
 
-## 2. Hạ tầng kết nối reactive
+## 2. Reactive Connection Infrastructure
 
-Với dự án đã dùng BOM hoặc dependency management của Spring Boot:
+In a project using Spring Boot's BOM or dependency management:
 
 ```kotlin
 implementation("org.springframework.boot:spring-boot-starter-data-redis-reactive")
 ```
 
-Đường kết nối reactive của Spring Data Redis dùng implementation hỗ trợ API đó; Lettuce là lựa chọn tương ứng trong ví dụ. Không thay sang một client chỉ có API đồng bộ rồi giả định template vẫn giữ cùng mô hình I/O.
+Spring Data Redis's reactive path requires an implementation that supports reactive APIs; Lettuce is the corresponding choice in these examples. Do not swap in a synchronous-only client and assume the template retains the same I/O model.
 
-Có thể cấu hình một template String rõ ràng:
+A String template can be configured explicitly:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -62,25 +62,25 @@ public class ReactiveRedisConfiguration {
 }
 ```
 
-Một `ReactiveStringRedisTemplate` cũng là lựa chọn thuận tiện cho dữ liệu String. Với DTO, cần định nghĩa serialization context phù hợp; generic type không tự chọn JSON.
+A `ReactiveStringRedisTemplate` is also a convenient choice for String data. For DTOs, define an appropriate serialization context; generic type parameters do not select JSON automatically.
 
-Factory, client và template nên có vòng đời cấp ứng dụng do container quản lý. Không tạo chúng trong mỗi subscription hoặc mỗi request. Service dùng bean được inject không tự đóng factory sau một lần đọc.
+Factories, clients, and templates should have an application-level lifecycle managed by the container. Do not instantiate them per subscription or per request. Services using injected beans must not close the factory after a read.
 
-## 3. Tạo chuỗi khác với thực thi chuỗi
+## 3. Building a Pipeline Differs from Executing It
 
-Phần lớn các thao tác được mô tả dưới dạng publisher và được thực hiện khi có subscription. Trong WebFlux, framework subscribe vào publisher mà controller trả về.
+Most operations are described as publishers and execute only upon subscription. In WebFlux, the framework subscribes to the publisher returned by the controller.
 
 ```java
 Mono<String> result = redis.opsForValue().get("product:815:name");
 ```
 
-Dòng này không có nghĩa caller đã có tên sản phẩm. Nó tạo một chuỗi cần được nối vào luồng xử lý cuối cùng.
+This line does not mean the caller already has the product name. It constructs a pipeline that must be chained into the final execution flow.
 
-Hệ quả quan trọng là một publisher có thể được subscribe nhiều lần. Với nguồn có tác dụng phụ, mỗi lần subscribe hoặc retry có thể thực hiện lại thao tác. Không coi một biến `Mono` như một future đã chạy đúng một lần trừ khi đã chủ động thiết kế cơ chế chia sẻ/caching và hiểu hệ quả của nó.
+An important consequence is that a publisher may be subscribed to multiple times. For operations with side effects, each subscription or retry can re-execute the operation. Do not treat a `Mono` variable like an already-executed future running once unless you have deliberately designed sharing/caching and understand its implications.
 
-### 3.1. Trả publisher ra biên ứng dụng
+### 3.1. Return Publishers to the Application Boundary
 
-Một controller có thể trả chuỗi trực tiếp:
+A controller can return the reactive pipeline directly:
 
 ```java
 @GetMapping("/products/{id}/cached-name")
@@ -91,23 +91,23 @@ Mono<ResponseEntity<String>> cachedName(@PathVariable String id) {
 }
 ```
 
-`cache.findName` trả `Mono<String>`. Các annotation và `ResponseEntity` thuộc Spring Web. Framework quản lý subscription và truyền tín hiệu lỗi hoặc hoàn tất tới phản hồi HTTP.
+`cache.findName` returns `Mono<String>`. The annotations and `ResponseEntity` come from Spring Web. The framework manages subscription and propagates completion or error signals to the HTTP response.
 
-Không gọi `subscribe()` trong service chỉ để “cho Redis chạy”, rồi trả một Mono rỗng hoặc trả thành công ngay. Subscription tách rời có thể tiếp tục sau khi request bị hủy, mất liên hệ lỗi và không còn nằm trong ranh giới hoàn tất mà caller đang chờ.
+Never call `subscribe()` inside a service just "to make Redis run" and then return an empty `Mono` or immediate success. A detached subscription can keep running after the request is cancelled, lose error linkage, and fall outside the completion boundary the caller expects.
 
-Một bộ xử lý nền có thể là nơi sở hữu subscription, nhưng phải có vòng đời, giới hạn tải, xử lý lỗi và shutdown rõ ràng. Nó là một biên ứng dụng có chủ sở hữu, không phải lý do để subscribe tùy ý trong mọi phương thức.
+A background processor may own a subscription, provided it has an explicit lifecycle, load limits, error handling, and clean shutdown. That is an application boundary with clear ownership, not a justification to call `subscribe()` arbitrarily inside service methods.
 
-## 4. map, flatMap và then diễn đạt các phụ thuộc khác nhau
+## 4. map, flatMap, and then Express Different Dependencies
 
-| Operator | Khi dùng | Điều cần nhớ |
+| Operator | When to Use | Key Points |
 |---|---|---|
-| `map` | Biến đổi value bằng hàm trả value thường | Hàm không nên thực hiện I/O blocking |
-| `flatMap` | Bước tiếp theo trả Mono/Publisher | Nối bước bất đồng bộ vào cùng chuỗi |
-| `switchIfEmpty` | Chọn nguồn thay thế nếu không có value | Cache miss khác với error |
-| `then` | Đợi nguồn hoàn tất rồi chạy bước tiếp theo | Bỏ value trước đó |
-| `thenReturn` | Đợi hoàn tất rồi phát một value đã có | Hữu ích khi cần hoàn tất ghi trước khi trả dữ liệu |
+| `map` | Transform a value using a function returning a plain value | The function should not perform blocking I/O |
+| `flatMap` | Next step returns a `Mono`/Publisher | Chains the asynchronous step into the same pipeline |
+| `switchIfEmpty` | Pick an alternative source if no value was emitted | Cache miss differs from error |
+| `then` | Wait for source completion, then run the next step | Discards previous value |
+| `thenReturn` | Wait for completion, then emit an already-known value | Useful when a write must finish before returning data |
 
-Sai về cấu trúc:
+Structurally wrong:
 
 ```java
 Mono<Mono<Boolean>> nested = redis.opsForValue()
@@ -115,9 +115,9 @@ Mono<Mono<Boolean>> nested = redis.opsForValue()
         .map(value -> redis.opsForValue().set(targetKey, value));
 ```
 
-`map` ở đây tạo một publisher nằm bên trong value, không tự nối bước ghi vào chuỗi như ý định.
+Here `map` produces a publisher nested inside the value rather than chaining the write step into the pipeline as intended.
 
-Dùng:
+Use:
 
 ```java
 Mono<Boolean> copied = redis.opsForValue()
@@ -125,13 +125,13 @@ Mono<Boolean> copied = redis.opsForValue()
         .flatMap(value -> redis.opsForValue().set(targetKey, value));
 ```
 
-Nếu nguồn rỗng, hàm `flatMap` không chạy. Nếu cần một kết quả riêng cho trường hợp không có key, xử lý rõ bằng `switchIfEmpty`, `defaultIfEmpty` hoặc hợp đồng kết quả phù hợp.
+If the source is empty, the `flatMap` function does not run. If a distinct result is needed when the key is missing, handle it explicitly with `switchIfEmpty`, `defaultIfEmpty`, or a suitable result contract.
 
-Không dùng `doOnNext(value -> save(value).subscribe())` để tạo phụ thuộc. `doOnNext` phù hợp cho quan sát ngắn như ghi metric, không thay thế một bước I/O phải được chờ trong chuỗi.
+Do not use `doOnNext(value -> save(value).subscribe())` to create dependencies. `doOnNext` is intended for brief observation such as recording metrics, not for replacing an I/O step that the pipeline must await.
 
-## 5. Cache-aside bằng chuỗi reactive
+## 5. Cache-Aside with Reactive Pipelines
 
-Giả sử `ReactiveProductSource.findName(id)` là một nguồn thực sự trả Mono mà không gọi I/O blocking ngay tại lúc tạo publisher.
+Assume `ReactiveProductSource.findName(id)` is a truly reactive source returning a `Mono` without executing blocking I/O at publisher assembly time.
 
 ```java
 interface ReactiveProductSource {
@@ -139,7 +139,7 @@ interface ReactiveProductSource {
 }
 ```
 
-Một luồng cache-aside tối thiểu:
+A minimal cache-aside flow:
 
 ```java
 Mono<String> findName(String id) {
@@ -154,11 +154,11 @@ Mono<String> findName(String id) {
 }
 ```
 
-`Mono.defer` làm nhánh nguồn được tạo lúc cần thực thi, thay vì thực hiện công việc sớm trong quá trình dựng chuỗi. `flatMap` nối bước ghi cache, còn `thenReturn` chỉ trả tên sau khi bước ghi hoàn tất.
+`Mono.defer` ensures the source branch is created only when needed at execution time rather than eagerly during pipeline assembly. `flatMap` chains the cache write, and `thenReturn` emits the name only after the write completes.
 
-Ví dụ này truyền lỗi ghi cache về caller. Nếu cache là tùy chọn, cần đặt chính sách lỗi hẹp hơn ở đúng thao tác cache; không dùng một `onErrorResume` bao ngoài để nuốt cả lỗi của nguồn sự thật.
+This example propagates cache write errors to the caller. If caching is optional, apply a narrower error policy directly on the cache operation; never wrap the entire chain in an outer `onErrorResume` that swallows failures from the source of truth too.
 
-Ví dụ một chính sách chỉ bỏ qua lỗi kết nối Redis khi đọc cache:
+Example of a policy ignoring only Redis connection failures on cache read:
 
 ```java
 Mono<String> cached = redis.opsForValue().get(key)
@@ -168,21 +168,21 @@ Mono<String> cached = redis.opsForValue().get(key)
         });
 ```
 
-Các API ghi metric trong ví dụ là đại diện cho thành phần của ứng dụng. Lỗi serialization, sai kiểu key hoặc lỗi quyền không mặc nhiên được coi là cache miss. Timeout cũng cần được phân loại theo chính sách, không phải mọi lỗi đều là lỗi kết nối cùng loại.
+Metric-recording calls in the example represent application components. Serialization errors, wrong-type key errors, or permission errors must not be automatically treated as cache misses. Timeouts should also be classified by policy, as not every failure is a transient connection error of the same kind.
 
-Nếu muốn bỏ qua một lỗi ghi cache có thể chấp nhận, đặt nhánh xử lý ngay trên publisher ghi cache, ghi metric rồi trả kết quả nguồn theo hợp đồng. Không để một lỗi ở `source.findName` bị đổi thành phản hồi thành công giả.
+If you choose to ignore an acceptable cache write failure, attach the fallback branch directly to the cache-write publisher, record the metric, and return the source result per contract. Never allow an error from `source.findName` to turn into a false success response.
 
-### 5.1. Cache stampede vẫn tồn tại
+### 5.1. Cache Stampede Still Exists
 
-Nhiều request cùng miss có thể đồng thời gọi nguồn dữ liệu. Reactive không tự gộp chúng theo key và cũng không tạo distributed lock.
+Multiple concurrent requests missing the same key can hit the backing data source simultaneously. Reactive execution does not automatically coalesce requests by key or create a distributed lock.
 
-Operator `cache()` của Reactor là cache kết quả publisher trong bộ nhớ theo chính sách của operator; nó không ghi vào Redis và không tự hợp nhất các instance ứng dụng. Dùng nó tùy tiện còn có thể giữ kết quả rỗng hoặc lỗi theo cách không mong muốn.
+Reactor's `cache()` operator caches publisher signals in memory according to operator policy; it does not write to Redis and does not coordinate across application instances. Using it carelessly can also retain empty results or errors unintentionally.
 
-Cần thiết kế riêng TTL, giới hạn tải nguồn, cơ chế phối hợp theo key hoặc stale data nếu nghiệp vụ cần. Không tăng vô hạn concurrency chỉ vì các lời gọi đều trả Mono.
+You must still design TTLs, source load limits, per-key coordination, or stale-data policies if business requirements call for them. Do not raise concurrency unboundedly just because every call returns a `Mono`.
 
-## 6. Những lời gọi không được đặt trên thread I/O
+## 6. Calls That Must Never Run on I/O Threads
 
-Các ví dụ dễ gây blocking gồm:
+Common blocking pitfalls include:
 
 ```java
 String value = redis.opsForValue().get(key).block();
@@ -192,19 +192,19 @@ Result response = blockingHttpClient.call();
 future.get();
 ```
 
-Vấn đề không chỉ là tên phương thức. Một hàm `decodeAndEnrich` gọi cơ sở dữ liệu đồng bộ bên trong `map` vẫn là blocking dù tên không thể hiện điều đó.
+The issue is not limited to obvious method names. A `decodeAndEnrich` helper calling a synchronous database inside `map` still blocks even if its name hides it.
 
-Một thread I/O thường phục vụ nhiều connection hoặc request. Khi bị giữ để chờ một thao tác, các tác vụ khác cùng dùng thread đó cũng có thể chậm. Độ trễ tăng không nhất thiết đến từ Redis.
+An I/O thread typically serves many connections or requests. When blocked waiting on one operation, unrelated tasks sharing that thread also stall. Increased latency does not necessarily come from Redis itself.
 
-### 6.1. Mono.just không trì hoãn một lời gọi blocking
+### 6.1. Mono.just Does Not Defer a Blocking Call
 
 ```java
 Mono<Result> result = Mono.just(blockingRepository.load(id));
 ```
 
-Java phải chạy `load(id)` trước khi gọi `Mono.just`. Công việc blocking đã xảy ra trên thread hiện tại.
+Java must evaluate `load(id)` before calling `Mono.just`. The blocking work has already happened on the caller thread.
 
-Cách bọc một ranh giới legacy có chủ đích:
+How to wrap a legacy synchronous boundary intentionally:
 
 ```java
 Mono<Result> result = Mono
@@ -212,63 +212,63 @@ Mono<Result> result = Mono
         .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`fromCallable` trì hoãn lời gọi; `subscribeOn` đưa việc thực thi nguồn đó tới scheduler phù hợp hơn với tác vụ blocking. Cách này cô lập một ranh giới đồng bộ, không biến JDBC hoặc HTTP client cũ thành I/O không chặn.
+`fromCallable` defers invocation; `subscribeOn` shifts execution of that source onto a scheduler suited for blocking tasks. This isolates a synchronous boundary—it does not turn JDBC or a legacy HTTP client into non-blocking I/O.
 
-Scheduler và downstream vẫn có giới hạn. Phải kiểm soát số tác vụ, hàng đợi và deadline; nếu gửi nhiều hơn năng lực cơ sở dữ liệu, việc chuyển thread chỉ đổi nơi chờ.
+Schedulers and downstreams still have finite capacity. Control task counts, queues, and deadlines; if you send more work than the database can handle, shifting threads merely relocates where tasks wait.
 
-Không sửa bằng cách đặt `publishOn` sau `Mono.just(blockingCall())`: lời gọi đã chạy trước khi publisher được tạo.
+Do not try to fix `Mono.just(blockingCall())` by placing `publishOn` afterward: the call already ran before the publisher was created.
 
-## 7. subscribeOn và publishOn
+## 7. subscribeOn and publishOn
 
-Hai operator có vai trò khác nhau:
+These two operators serve distinct roles:
 
-| Operator | Tác động khái niệm |
+| Operator | Conceptual Effect |
 |---|---|
-| `subscribeOn` | Chọn nơi thực hiện subscription và nguồn theo quy tắc của Reactor |
-| `publishOn` | Chuyển nơi xử lý các tín hiệu ở phần downstream sau điểm đó |
+| `subscribeOn` | Chooses where subscription and upstream source execution run per Reactor rules |
+| `publishOn` | Switches where downstream signal processing runs after that point |
 
-Với Redis reactive vốn đã dùng I/O bất đồng bộ, không cần đặt mọi lệnh lên bounded elastic. Việc chuyển scheduler không cần thiết tạo thêm chi phí và làm luồng khó quan sát.
+For reactive Redis, which already uses asynchronous I/O, there is no need to place every command onto `boundedElastic`. Unnecessary scheduler hops add overhead and obscure execution flow.
 
-Với một bước CPU nặng, có thể chuyển phần biến đổi sang executor hoặc scheduler có giới hạn phù hợp. Với một bước blocking legacy, đặt ranh giới rõ bằng `fromCallable` và scheduler thích hợp.
+For heavy CPU transformations, you can shift that transformation onto a bounded executor or appropriate scheduler. For a legacy blocking step, isolate it cleanly with `fromCallable` and a suitable scheduler.
 
-Không dùng scheduler như một lời hứa rằng mọi toán tử phía trên và phía dưới đều được cách ly. Cần nhìn vị trí operator và hành vi của nguồn. Những callback của client hoặc operator có thể chạy trên thread thực hiện tín hiệu hoàn tất.
+Do not treat a scheduler as a blanket promise that every upstream and downstream operator is isolated. Inspect operator placement and source behavior. Client or operator callbacks can run on the thread delivering the completion signal.
 
-Metric và log trong `doOnNext`, `doOnError` cũng cần ngắn. Một logger đồng bộ chậm hoặc một API báo lỗi qua mạng có thể trở thành điểm chặn nếu được gọi trực tiếp trên thread I/O.
+Metrics and logging inside `doOnNext` or `doOnError` must also be fast. A slow synchronous logger or network error reporter can become a blocking point if invoked directly on an I/O thread.
 
-## 8. Giới hạn concurrency và demand
+## 8. Bounding Concurrency and Demand
 
-Ví dụ đọc nhiều ID:
+Example reading multiple IDs:
 
 ```java
 Flux<String> names = Flux.fromIterable(productIds)
         .flatMap(id -> cache.findName(id), 32);
 ```
 
-Giới hạn 32 điều khiển mức đồng thời của các publisher bên trong cho subscription đó. Nó không phải một trần toàn ứng dụng. Nếu có 1.000 request độc lập cùng chạy đoạn này, tổng thao tác vẫn có thể lớn.
+The concurrency limit `32` bounds inner publishers for that single subscription. It is not an application-wide cap. If 1,000 independent requests execute this snippet simultaneously, total concurrent operations can still be large.
 
-Cần xét:
+Consider:
 
-- Giới hạn số request hoặc job đang hoạt động.
-- Concurrency cho từng batch và toàn dịch vụ khi cần.
-- Năng lực connection, hàng đợi client và downstream.
-- Kích thước payload và kết quả đang được giữ.
-- Hành vi khi quá tải: giảm tốc, từ chối hoặc chuyển việc bền vững.
+- Limits on active requests or background jobs.
+- Concurrency per batch and across the entire service where needed.
+- Connection capacity, client queues, and downstream limits.
+- Payload sizes and buffered result sets.
+- Overload behavior: throttling, rejection, or durable deferral.
 
-Reactive backpressure không đồng nghĩa Redis có thể hủy tức thì mọi lệnh đã gửi hoặc không còn bộ đệm. Một `onBackpressureBuffer` không giới hạn chỉ chuyển áp lực thành tăng bộ nhớ.
+Reactive backpressure does not mean Redis can instantly cancel already-sent commands or eliminate buffers. An unbounded `onBackpressureBuffer` simply turns pressure into growing memory usage.
 
-`limitRate` điều chỉnh cách yêu cầu dữ liệu ở một đoạn chuỗi, không tự là một bộ giới hạn lệnh Redis theo giây cho mọi nguồn. Nếu cần hạn mức QPS, phải thiết kế cơ chế đó riêng.
+`limitRate` adjusts upstream demand along a segment of the pipeline; it is not a global Redis QPS rate limiter across all callers. If a QPS cap is needed, design that rate limiter explicitly.
 
-### 8.1. Thứ tự phát kết quả và thứ tự tác dụng phụ
+### 8.1. Emission Order vs. Side-Effect Order
 
-`flatMap` cho phép các tác vụ hoàn tất không theo thứ tự đầu vào. `concatMap` xử lý lần lượt các publisher bên trong theo cách phù hợp khi cần nối tuần tự.
+`flatMap` allows inner tasks to complete out of input order. `concatMap` processes inner publishers sequentially when strict sequential execution is required.
 
-`flatMapSequential` có thể giữ thứ tự phát kết quả trong khi vẫn thực thi các publisher đồng thời. Vì thế nó không tự bảo đảm tác dụng phụ của bản ghi 1 xảy ra trước bản ghi 2.
+`flatMapSequential` preserves downstream emission order while still executing inner publishers concurrently. Therefore, it does not guarantee that side effects for record 1 execute before record 2.
 
-Nếu cần thứ tự nghiệp vụ theo đơn hàng, phải giữ thứ tự thực thi theo thực thể hoặc kiểm tra phiên bản. Không chỉ nhìn thứ tự response cuối cùng.
+If business ordering is required per entity (e.g., per order), enforce sequential execution per entity or perform version checks—do not look only at final response order.
 
-## 9. Timeout, retry và tác dụng phụ
+## 9. Timeouts, Retries, and Side Effects
 
-Một phép đọc có thể được thiết kế retry có giới hạn:
+A read operation can be wrapped with bounded retries:
 
 ```java
 Mono<String> readWithBudget(String key) {
@@ -281,27 +281,27 @@ Mono<String> readWithBudget(String key) {
 }
 ```
 
-Ví dụ dùng `reactor.util.retry.Retry`. Hàm phân loại lỗi phải được ứng dụng định nghĩa; không retry lỗi quyền, sai kiểu hoặc dữ liệu không đọc được như thể chúng đều là gián đoạn tạm thời.
+This example uses `reactor.util.retry.Retry`. The error classifier must be defined by the application; never retry permission errors, wrong-type errors, or undecodable data as though they were transient outages.
 
-Timeout trước `retryWhen` áp dụng cho từng lần thử trong cấu trúc này. Timeout phía ngoài đặt thêm ngân sách tổng. Các giá trị chỉ minh họa vị trí operator và cần khớp timeout client, SLO và tải thực.
+The inner `timeout` before `retryWhen` applies to each individual attempt in this structure. The outer `timeout` enforces an overall budget. These numbers merely illustrate operator placement and must match client timeouts, SLOs, and real traffic.
 
-Retry là subscribe lại nguồn. Với `GET`, điều đó thường có thể chấp nhận theo hợp đồng đọc. Với `INCR`, `LPUSH`, một script ghi hoặc một workflow thanh toán, subscribe lại có thể áp dụng tác dụng phụ lần nữa.
+Retrying re-subscribes to the source. For `GET`, that is generally acceptable under read semantics. For `INCR`, `LPUSH`, write scripts, or payment workflows, re-subscribing can apply side effects a second time.
 
 ```text
-Client gửi INCR
-Redis tăng thành công
-Phản hồi bị mất
-Client timeout rồi retry
-Redis tăng lần hai
+Client sends INCR
+Redis increments successfully
+Response is lost
+Client times out and retries
+Redis increments a second time
 ```
 
-Cần operation ID, tính idempotent hoặc đối soát khi kết quả chưa rõ. Timeout hoặc cancel ở Reactor không tự rollback lệnh Redis đã được gửi.
+Use operation IDs, idempotency, or reconciliation whenever outcomes are uncertain. A Reactor timeout or cancellation does not roll back a Redis command that was already dispatched.
 
-Khi HTTP client ngắt kết nối, WebFlux có thể hủy subscription. Điều đó không chứng minh mọi thay đổi phía Redis đã bị ngăn lại. Thiết kế ghi phải an toàn cả khi caller không còn chờ kết quả.
+When an HTTP client disconnects, WebFlux can cancel the subscription. That does not prove server-side Redis changes were prevented. Write paths must be safe even if the caller stops waiting for the response.
 
-## 10. Không tách rời xử lý và xác nhận thông điệp
+## 10. Do Not Detach Processing from Message Acknowledgment
 
-Với Streams, một handler nên nối trách nhiệm xử lý và xác nhận:
+With Streams, a handler should sequence processing before acknowledgment:
 
 ```java
 Mono<Void> processRecord(StreamRecord record) {
@@ -311,83 +311,83 @@ Mono<Void> processRecord(StreamRecord record) {
 }
 ```
 
-Các kiểu và phương thức trong ví dụ là giả mã tầng ứng dụng. `handleIdempotentlyAndCommit` chỉ hoàn tất sau điều kiện commit đã định; `acknowledge` trả publisher cho thao tác xác nhận.
+The types and helper methods here represent application-layer pseudocode. `handleIdempotentlyAndCommit` completes only after the defined commit condition succeeds; `acknowledge` returns the publisher for acknowledgment.
 
-Sai về trách nhiệm:
+Broken responsibility ordering:
 
 ```java
 handleIdempotentlyAndCommit(record).subscribe();
 return acknowledge(record).then();
 ```
 
-Ở cách sai, xác nhận có thể hoàn tất trước nghiệp vụ. Nếu tiến trình chết hoặc handler lỗi, group có thể không còn đường giao lại tự động cho công việc chưa hoàn tất.
+In this broken form, acknowledgment can complete before business processing finishes. If the process crashes or the handler fails, the consumer group may lose automatic redelivery for the unfinished work.
 
-Một `doFinally` cũng không phải vị trí xác nhận mặc định, vì nó chạy cho cả hoàn tất, lỗi hoặc cancel theo tín hiệu tương ứng. Dùng nó để giải phóng tài nguyên hoặc ghi quan sát phù hợp, không để khẳng định nghiệp vụ thành công.
+`doFinally` is also not the right place for default acknowledgment, as it runs on completion, error, or cancellation signals alike. Use it for resource cleanup or observability, never to assert business success.
 
-Nếu xử lý thành công nhưng xác nhận thất bại, thông điệp có thể được giao lại. Idempotency vẫn cần thiết trong mô hình reactive giống như mô hình đồng bộ.
+If processing succeeds but acknowledgment fails, the message may be redelivered. Idempotency remains just as necessary in the reactive model as in synchronous consumers.
 
-## 11. Lệnh Redis blocking khác với chặn thread Java
+## 11. Blocking Redis Commands vs. Blocking Java Threads
 
-Một lệnh `XREADGROUP BLOCK` có thể được client hỗ trợ qua API bất đồng bộ, không buộc một thread ứng dụng ngồi đợi phản hồi. Tuy nhiên, ở phía Redis, connection đó vẫn đang chờ dữ liệu theo ngữ nghĩa lệnh.
+A command like `XREADGROUP BLOCK` can be supported by an asynchronous client API without holding an application thread while waiting for the reply. However, on the Redis side, that connection is still blocked waiting for data per command semantics.
 
-Do đó, tránh dùng tùy tiện cùng một đường connection cho vòng đọc chờ dài và các lệnh ngắn cần độ trễ thấp. Tài nguyên dành cho reader, timeout Redis, timeout client và cách dừng reader cần được quản lý theo khả năng của client và framework.
+Therefore, avoid carelessly sharing the same connection path between long-waiting read loops and low-latency short commands. Reader resources, Redis block timeouts, client command timeouts, and reader shutdown must be managed according to client and framework capabilities.
 
-Không suy luận rằng vì phương thức trả `Flux` nên số vòng đọc blocking hoặc số connection có thể tăng vô hạn. Giới hạn subscription và phân vùng là một phần của thiết kế.
+Do not assume that because a method returns `Flux`, the number of blocking read loops or connections can grow without limit. Bounding subscriptions and partitions is part of the design.
 
-Nếu consumer chết, pending không tự được thu hồi chỉ bằng một subscription mới đọc `>`. Vẫn cần đường quan sát pending, claim và xử lý lại an toàn.
+If a consumer dies, pending entries are not automatically reclaimed just because a new subscription reads `>`. You still need pending-entry monitoring, claiming, and safe reprocessing.
 
-## 12. Context và transaction không tự theo ThreadLocal
+## 12. Context and Transactions Do Not Automatically Follow ThreadLocal
 
-Chuỗi reactive có thể đổi thread trong quá trình xử lý. Trạng thái đặt vào ThreadLocal theo mô hình request đồng bộ không tự là nơi giữ context đáng tin cậy cho mọi bước.
+Reactive chains can hop across threads during execution. State stored in `ThreadLocal` under a synchronous request model cannot be relied upon across steps.
 
-Reactor Context và các cơ chế tích hợp tracing/security của framework giúp truyền ngữ cảnh theo subscription. Cần dùng cơ chế được framework hỗ trợ thay vì tự giữ ID người dùng hoặc correlation ID trong một biến thread-local rồi giả định nó luôn có mặt.
+Reactor `Context` and framework tracing/security integrations propagate context along the subscription. Use framework-supported mechanisms instead of storing user IDs or correlation IDs in thread-local variables and assuming they remain present.
 
-Tương tự, một transaction manager đồng bộ dựa vào thread không tự bao trùm toàn bộ publisher được trả về sau khi phương thức Java đã kết thúc. Transaction reactive cần manager và phạm vi reactive tương ứng.
+Similarly, a thread-bound synchronous transaction manager does not automatically span an entire publisher returned after the Java method exits. Reactive transactions require a reactive transaction manager and reactive scope.
 
-Một transaction trong cơ sở dữ liệu reactive cũng không tự trở thành transaction nguyên tử với Redis. Việc dùng `TransactionalOperator` hoặc annotation phải được hiểu theo resource manager thực sự tham gia, không dựa vào việc mọi thao tác đều trả Mono.
+A transaction in a reactive relational database also does not automatically form an atomic transaction with Redis. Using `TransactionalOperator` or `@Transactional` must be understood in terms of which resource managers actually participate—not because every operation returns a `Mono`.
 
-Với workflow cần Redis và cơ sở dữ liệu cùng thay đổi, phải có thiết kế idempotency, outbox hoặc cơ chế phục hồi thích hợp. Reactive thay đổi cách chờ và phối hợp I/O, không xóa ranh giới transaction giữa các hệ thống.
+For workflows updating both Redis and a database, design idempotency, an outbox, or an appropriate recovery path. Reactive execution changes how I/O waits and composes; it does not erase transaction boundaries between systems.
 
-## 13. Phân loại lỗi và giữ tín hiệu hoàn tất trung thực
+## 13. Classifying Errors and Keeping Completion Signals Honest
 
-Các nhóm lỗi nên được phân biệt:
+Error categories should be kept distinct:
 
-| Nhóm lỗi | Hướng xử lý |
+| Error Category | Handling Approach |
 |---|---|
-| Cache miss | Nhánh nguồn thay thế theo nghiệp vụ |
-| Mất kết nối tạm thời | Retry hoặc fallback có giới hạn nếu được phép |
-| Timeout chưa rõ kết quả ghi | Idempotency hoặc đối soát |
-| Sai kiểu hoặc lỗi serializer | Sửa hợp đồng dữ liệu, ghi nhận rõ |
-| Lỗi quyền hoặc xác thực | Sửa cấu hình/credential, không retry nóng |
-| Lỗi nghiệp vụ | Trả kết quả hoặc lỗi miền đã định nghĩa |
-| Quá tải executor hoặc giới hạn concurrency | Từ chối hoặc giảm tốc theo chính sách |
+| Cache miss | Alternative source branch per business logic |
+| Temporary connection loss | Bounded retry or fallback where permitted |
+| Timeout with uncertain write outcome | Idempotency or reconciliation |
+| Type mismatch or serializer error | Fix the data contract and record clearly |
+| Permission or authentication error | Fix configuration/credentials; do not hot-retry |
+| Business error | Return defined domain error or result |
+| Executor overload or concurrency limit | Reject or shed load per policy |
 
-Không dùng `onErrorResume(error -> Mono.empty())` trên mọi chuỗi để làm dashboard hết lỗi. Caller sẽ không phân biệt không có dữ liệu với không thể đọc dữ liệu.
+Never place `onErrorResume(error -> Mono.empty())` across every chain just to make dashboards look clean. Callers will be unable to distinguish missing data from an unreadable store.
 
-`onErrorContinue` không phải cơ chế phục hồi tổng quát cho mọi operator. Nếu cần xử lý từng phần tử độc lập, đặt phạm vi xử lý lỗi ngay tại thao tác của phần tử đó, giữ được ID và kết quả thất bại theo hợp đồng.
+`onErrorContinue` is not a universal recovery tool for every operator. When handling elements independently, scope error handling directly to each element's inner operation so you preserve IDs and per-item failure outcomes per contract.
 
-Với `doOnSuccess` của Mono, hoàn tất rỗng cũng có thể gọi callback với giá trị null. Không đếm mọi lần callback này chạy là một cache hit. `doOnNext` phù hợp hơn để đếm một value thực sự được phát; số liệu lỗi và hoàn tất rỗng cần được ghi riêng.
+With `Mono.doOnSuccess`, an empty completion also invokes the callback with a `null` argument. Never count every `doOnSuccess` invocation as a cache hit. `doOnNext` is better suited for counting an actually emitted value; errors and empty completions should be tracked separately.
 
-## 14. Quan sát một luồng reactive
+## 14. Observing a Reactive Flow
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Số request hoặc subscription đang hoạt động.
-- Số thao tác Redis đang bay và số phần tử chờ xử lý.
-- Độ trễ đầu cuối, độ trễ Redis và thời gian xử lý downstream.
-- Số retry, timeout, cancel và lỗi theo nhóm.
-- Mức dùng scheduler cho các ranh giới blocking đã cho phép.
-- Số tác vụ bị từ chối, hàng đợi và thời gian chờ executor.
-- Cache hit, miss và lỗi đọc/ghi cache theo chính sách.
-- Với Streams, pending, tốc độ hoàn tất nghiệp vụ và lỗi ack sau commit.
+- Active requests or active subscriptions.
+- In-flight Redis operations and queued items waiting for execution.
+- End-to-end latency, Redis latency, and downstream processing time.
+- Retries, timeouts, cancellations, and errors by category.
+- Scheduler utilization for explicitly permitted blocking boundaries.
+- Rejected tasks, queue depths, and executor wait times.
+- Cache hits, misses, and policy-governed cache read/write errors.
+- For Streams, pending counts, business completion rate, and post-commit ack errors.
 
-Nếu Redis thực thi nhanh nhưng API chậm, xem thread I/O bị giữ, callback nặng, hàng đợi scheduler hoặc downstream. Mô hình reactive không loại bỏ nhu cầu phân tích từng khoảng thời gian.
+If Redis executes quickly while the API is slow, inspect blocked I/O threads, heavy callbacks, scheduler queues, or downstream bottlenecks. The reactive model does not remove the need to break down latency by stage.
 
-Không dùng event ID làm label metric không giới hạn. Đưa định danh từng công việc vào log hoặc trace theo cơ chế context, còn metric dùng tập nhãn có giới hạn.
+Never put unbounded event IDs into metric labels. Carry per-item identifiers in structured logs or traces via context, keeping metric tags bounded.
 
-## 15. Kiểm chứng quy tắc không chặn
+## 15. Verifying Non-Blocking Rules
 
-Có thể dùng StepVerifier ở biên kiểm thử để subscribe và xác minh tín hiệu:
+`StepVerifier` can subscribe and assert signals at test boundaries:
 
 ```java
 StepVerifier.create(cache.findName("815"))
@@ -395,19 +395,19 @@ StepVerifier.create(cache.findName("815"))
         .verifyComplete();
 ```
 
-Ví dụ giả định dữ liệu thử đã được chuẩn bị và dùng `reactor.test.StepVerifier`. Cần kiểm tra nhiều hơn trường hợp có value:
+This example assumes test data is prepared and uses `reactor.test.StepVerifier`. Verify more than just the value-present happy path:
 
-1. Key không tồn tại tạo nhánh rỗng hoặc fallback đúng.
-2. Lỗi kết nối không bị biến thành cache miss ngoài chính sách.
-3. Nhánh ghi phải hoàn tất trước khi trả thành công nếu hợp đồng yêu cầu.
-4. Một future hoặc publisher không bị subscribe tách rời trong service.
-5. Một nguồn legacy blocking chỉ chạy trên ranh giới scheduler đã quy định.
-6. Concurrency không vượt giới hạn dưới tải nhiều request cùng lúc.
-7. Timeout ghi không tạo retry gây lặp tác dụng phụ.
-8. Cancel không bị hiểu là rollback Redis.
-9. Ack của Streams chỉ được gửi sau commit hoặc chuyển giao bền vững.
-10. Payload không hợp lệ và lỗi serializer được báo đúng, không phát null.
+1. A missing key yields an empty signal or the expected fallback.
+2. Connection failures are not turned into cache misses outside policy.
+3. Cache writes complete before returning success if required by the contract.
+4. No future or publisher is subscribed to in a detached fire-and-forget call inside services.
+5. Legacy blocking sources execute strictly within their designated scheduler boundary.
+6. Concurrency remains bounded under high concurrent request load.
+7. Write timeouts do not trigger retries that duplicate side effects.
+8. Cancellation is not misinterpreted as a Redis rollback.
+9. Stream ACKs are sent only after commit or durable handoff.
+10. Invalid payloads and serializer failures surface as errors rather than emitting null.
 
-Ở test hoặc một chương trình đồng bộ có chủ đích, việc chờ kết quả có thể được cho phép tại biên phù hợp. Điều cần tránh là đưa `.block()` vào đường xử lý dùng event loop rồi coi đó là một lời gọi reactive bình thường.
+In tests or intentionally synchronous CLI programs, waiting at the outer boundary may be appropriate. What must be avoided is calling `.block()` inside an event-loop processing path and treating it as normal reactive code.
 
-Một luồng ReactiveRedisTemplate tốt giữ toàn bộ phụ thuộc bất đồng bộ trong cùng chuỗi, không chặn thread I/O, giới hạn số công việc và phản ánh trung thực lỗi cùng trạng thái hoàn tất. Những quy tắc này giúp tận dụng I/O không chặn mà vẫn giữ rõ trách nhiệm dữ liệu, retry và phục hồi của hệ thống Redis.
+A well-designed `ReactiveRedisTemplate` pipeline keeps all asynchronous dependencies chained together, never blocks I/O threads, bounds concurrency, and surfaces errors and completion states truthfully. These rules let you leverage non-blocking I/O while keeping clear ownership over data integrity, retries, and recovery in Redis.

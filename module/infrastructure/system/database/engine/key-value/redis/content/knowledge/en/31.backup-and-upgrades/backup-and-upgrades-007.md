@@ -1,38 +1,38 @@
-# Đánh giá tương thích lệnh, định dạng và phần mở rộng khi sao lưu, nâng cấp Redis
+# Evaluating Command, Format, and Extension Compatibility During Redis Backups and Upgrades
 
-Nâng cấp Redis không chỉ là thay executable từ phiên bản A sang B. Một hệ thống có thể khởi động thành công trên phiên bản mới nhưng ứng dụng Java vẫn lỗi do command mới không có ở node cũ, cấu trúc reply của RESP3 khác RESP2, quyền ACL không cho lệnh mới, dữ liệu **RDB/AOF** không thể phục hồi trên phiên bản đích, hoặc module như **RedisJSON, Redis Search, RedisTimeSeries, RedisBloom** không tương thích với runtime đang chạy.
+Upgrading Redis is more than swapping an executable from version A to B. A system may boot cleanly on the new version while the Java app still fails because a new command is missing on older nodes, RESP3 replies differ from RESP2, ACL rules block new commands, **RDB/AOF** data cannot restore on the target version, or modules like **RedisJSON, Redis Search, RedisTimeSeries, or RedisBloom** are incompatible with the running runtime.
 
-Rủi ro lớn nhất thường xuất hiện ở hai hướng tưởng đối xứng nhưng thực tế không đối xứng: **nâng cấp lên phiên bản mới** có thể đọc được nhiều dữ liệu cũ sau khi kiểm tra đúng điều kiện; **quay lại phiên bản cũ** có thể không đọc được snapshot/file đã được phiên bản mới ghi. Do đó **backup có kiểm chứng**, **compatibility matrix**, **phép thử phục hồi độc lập** và **rollback không phụ thuộc vào dữ liệu đã bị thay đổi** là các thành phần bắt buộc của một kế hoạch nâng cấp an toàn.
+The biggest risks often appear in two directions that look symmetric yet are not: **upgrading to a newer version** can load many older datasets once preconditions are verified; **rolling back to an older version** may fail to read snapshots/files written by the newer version. Therefore, **verified backups**, a **compatibility matrix**, **isolated restore tests**, and a **rollback plan independent of newly mutated data** are mandatory parts of a safe upgrade plan.
 
-Bài thuộc chương **Sao lưu và nâng cấp** của module Redis, kết nối kiến thức String, Hash, Set, Sorted Set, Streams, TTL, AOF/RDB, transactions, replication, Redis Cluster, Java client và chẩn đoán hiệu năng. Mục tiêu là xây một quy trình **đánh giá có bằng chứng** trước khi chuyển môi trường, thay vì dựa vào khẳng định chung “Redis tương thích ngược”.
+This lesson belongs to the **Backup and Upgrades** chapter of the Redis module, connecting Strings, Hashes, Sets, Sorted Sets, Streams, TTLs, AOF/RDB, transactions, replication, Redis Cluster, Java clients, and performance diagnostics. The goal is building an **evidence-based evaluation process** before promoting changes across environments, instead of relying on generic claims that "Redis is backward compatible."
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt tương thích **API lệnh**, **giao thức RESP**, **định dạng lưu bền**, **kiểu dữ liệu**, **modules** và **topology**.
-2. Lập inventory Redis server, các phiên bản Java clients, modules, ACL và phần mềm giám sát.
-3. Kiểm tra sự hiện diện của lệnh và option bằng **COMMAND INFO**, **COMMAND DOCS** và kiểm thử thực tế trên môi trường đích.
-4. Phân tích sự khác biệt giữa tính khả dụng của command và **semantics/response type**.
-5. Hiểu tại sao **RESP2 và RESP3** có thể khác nhau dù tên lệnh giống nhau.
-6. Đánh giá khả năng đọc/ghi **RDB**, **AOF**, **multi-part AOF**, **DUMP/RESTORE** và giới hạn khi downgrade.
-7. Giải thích vì sao restore dữ liệu module yêu cầu module và phiên bản serialization tương thích.
-8. Tìm hiểu tác động của **Lua scripts, Redis Functions, ACL, Redis Cluster**, expiration và client-side caching khi nâng cấp.
-9. Xây ma trận tương thích cho **source version → target version → rollback version**.
-10. Thiết kế staging và canary tests: smoke, contract, restore, data comparison, load, failover.
-11. Viết runbook nâng cấp có **go/no-go gates, RPO/RTO, backup, rollback và quan sát hậu kiểm**.
-12. Nhận diện dấu hiệu mất tương thích trong Java/Spring Data Redis/Lettuce/Jedis trước khi hệ thống production gặp lỗi.
+1. Distinguish compatibility across **command APIs**, **RESP protocol**, **persistence formats**, **data types**, **modules**, and **topology**.
+2. Inventory Redis servers, Java client versions, modules, ACLs, and monitoring tooling.
+3. Verify command and option availability using **COMMAND INFO**, **COMMAND DOCS**, and real tests on the target environment.
+4. Analyze differences between command availability and **semantics/response types**.
+5. Understand why **RESP2 and RESP3** can differ even for identical command names.
+6. Evaluate read/write compatibility of **RDB**, **AOF**, **multi-part AOF**, **DUMP/RESTORE**, and downgrade constraints.
+7. Explain why restoring module data requires compatible modules and serialization versions.
+8. Assess the impact of **Lua scripts, Redis Functions, ACLs, Redis Cluster**, expirations, and client-side caching during upgrades.
+9. Build a compatibility matrix for **source version → target version → rollback version**.
+10. Design staging and canary tests: smoke, contract, restore, data comparison, load, and failover.
+11. Write an upgrade runbook with **go/no-go gates, RPO/RTO, backups, rollback, and post-cutover verification**.
+12. Spot incompatibility signals in Java/Spring Data Redis/Lettuce/Jedis before production fails.
 
-## 2. Tương thích Redis là một bài toán nhiều chiều
+## 2. Redis Compatibility Is a Multi-Dimensional Problem
 
 ~~~mermaid
 flowchart TD
-    A["Kế hoạch nâng cấp Redis"] --> B["Server version và command semantics"]
-    A --> C["RESP2/RESP3, client driver và ACL"]
-    A --> D["RDB/AOF/DUMP và thời hạn TTL"]
-    A --> E["Module và custom data formats"]
+    A["Redis upgrade plan"] --> B["Server version & command semantics"]
+    A --> C["RESP2/RESP3, client drivers & ACLs"]
+    A --> D["RDB/AOF/DUMP & TTL deadlines"]
+    A --> E["Modules & custom data formats"]
     A --> F["Standalone, Sentinel, Cluster"]
-    A --> G["Rollback, backup, restore và RPO/RTO"]
+    A --> G["Rollback, backup, restore & RPO/RTO"]
     B --> H["Compatibility matrix + staging gates"]
     C --> H
     D --> H
@@ -41,55 +41,55 @@ flowchart TD
     G --> H
 ~~~
 
-| Chiều tương thích | Câu hỏi bắt buộc | Ví dụ rủi ro |
+| Compatibility dimension | Mandatory question | Example risk |
 | --- | --- | --- |
-| **Command** | Tất cả lệnh và options được ứng dụng dùng có tồn tại không? | Client gửi FCALL tới server chưa hỗ trợ Redis Functions |
-| **Semantics** | Lệnh có cùng precondition, side effect và error contract không? | Điều kiện TTL/SET làm key mất hạn không như dự tính |
-| **Wire protocol** | Driver và server thống nhất RESP mode và reply type? | Client parser giả định array nhưng nhận map/set/push |
-| **Data encoding** | Server đích đọc được RDB/AOF từ nguồn? | Restore phiên bản cũ từ RDB mới bị từ chối |
-| **Modules** | Runtime có load được module, module có decode dữ liệu cũ? | RDB chứa module data nhưng node restore thiếu module |
-| **Topology** | Node/slot/replica roles và client routing có phù hợp? | Multi-key MGET bị CROSSSLOT |
-| **Security** | ACL, TLS, authentication và command renames còn đúng? | New command bị NOPERM hoặc HELLO 3 không được phép |
-| **Operational** | Monitoring, backup, load, failover và rollback có chạy được? | Tool sao lưu chỉ copy một file .aof trong multi-part AOF |
+| **Command** | Do all commands and options used by the app exist? | Client sends `FCALL` to a server lacking Redis Functions support |
+| **Semantics** | Do commands share identical preconditions, side effects, and error contracts? | `SET` / TTL flags clear key expiration unexpectedly |
+| **Wire protocol** | Do driver and server agree on RESP mode and reply types? | Client parser expects an array yet receives map/set/push |
+| **Data encoding** | Can the target server read source RDB/AOF files? | Restoring an older version from a newer RDB is rejected |
+| **Modules** | Can runtime load the module, and can it decode old data? | RDB holds module data while restore node lacks the module |
+| **Topology** | Do node/slot/replica roles and client routing align? | Multi-key `MGET` fails with `CROSSSLOT` |
+| **Security** | Do ACLs, TLS, auth, and command renames still match? | New command hits `NOPERM` or `HELLO 3` is disallowed |
+| **Operational** | Do monitoring, backups, load, failover, and rollback work? | Backup tool copies only one `.aof` file from multi-part AOF |
 
-### 2.1. Ba loại kết quả đánh giá
+### 2.1. Three Assessment Outcomes
 
-- **PASS**: đã có bằng chứng qua test đúng phiên bản, data và topology đích.
-- **CONDITIONAL**: chỉ hoạt động nếu áp dụng config/module/client version hoặc migration đã được mô tả, có test xác minh.
-- **BLOCKED**: thiếu khả năng đọc dữ liệu, command không hỗ trợ, rollback không an toàn hoặc risk vượt ngưỡng được chấp nhận.
+- **PASS**: proven by tests against the exact target version, data, and topology.
+- **CONDITIONAL**: works only if documented config, module, client version, or migration steps are applied and verified by tests.
+- **BLOCKED**: unable to load data, unsupported command, unsafe rollback, or risk exceeds acceptable thresholds.
 
-Đừng gộp tất cả thành một cờ “compatible=true” vì một API pass không chứng minh restore pass.
+Never collapse everything into a single `compatible=true` flag, because an API pass does not prove restore passes.
 
-### 2.2. Tương thích hướng nâng cấp khác hướng hạ cấp
+### 2.2. Upgrade Compatibility Differs From Downgrade Compatibility
 
 ~~~text
-Redis version cũ ----upgrade----> Redis version mới
-        ^                         |
-        |---- downgrade ? --------|
+Old Redis version ----upgrade----> New Redis version
+        ^                                 |
+        |---------- downgrade ? ----------|
 ~~~
 
-**Không giả định mũi tên ngược được hỗ trợ**. Phiên bản mới có thể dùng RDB format/command/module persistence khác. Kế hoạch rollback phải xác định rõ có cần **khôi phục backup trước nâng cấp** hay không và xử lý các writes phát sinh sau cutover thế nào.
+**Never assume the reverse arrow is supported.** The newer version may emit different RDB formats, commands, or module persistence encodings. Rollback plans must state explicitly whether **pre-upgrade backups must be restored** and how writes generated after cutover are handled.
 
-### 2.3. Binary khởi động thành công chưa đủ
+### 2.3. Binary Startup Alone Is Insufficient
 
-Một instance Redis trả **PONG** sau khởi động nhưng vẫn có thể:
+A Redis instance returning **PONG** after startup may still:
 
-- Không load được module-dependent keys.
-- Đọc sai dữ liệu ứng dụng vì serializer thay đổi.
-- Chạy được GET nhưng không chạy XAUTOCLAIM/FCALL.
-- Trả lỗi ACL khi lệnh mới được Java client dùng.
-- Bị Cluster redirection/slot migration mà driver cũ không xử lý.
-- Failover thành node có cấu hình persistence không đồng nhất.
+- Fail to load module-dependent keys.
+- Misread app data due to serializer mismatches.
+- Run `GET` fine while failing `XAUTOCLAIM`/`FCALL`.
+- Return ACL errors when Java clients invoke new commands.
+- Trigger Cluster redirections/slot migrations that older drivers mishandle.
+- Fail over to a node with mismatched persistence config.
 
-**Health check phải đo chức năng**, không chỉ kiểm tra TCP/PING.
+**Health checks must test functionality**, not just TCP connectivity or `PING`.
 
-## 3. Inventory trước khi thay đổi
+## 3. Inventory Before Making Changes
 
-Ghi lại **hiện trạng nguồn**, **đích dự kiến** và **môi trường rollback** trước khi viết kế hoạch.
+Document **current source state**, **planned target**, and **rollback environment** before drafting the plan.
 
-### 3.1. Server và topology
+### 3.1. Server and Topology
 
-Trên instance được phép đọc:
+On an authorized read endpoint:
 
 ~~~bash
 redis-cli INFO server
@@ -100,7 +100,7 @@ redis-cli INFO keyspace
 redis-cli ROLE
 ~~~
 
-Với Redis Cluster (nếu có):
+For Redis Cluster (if applicable):
 
 ~~~bash
 redis-cli CLUSTER INFO
@@ -108,50 +108,50 @@ redis-cli CLUSTER SHARDS
 redis-cli CLUSTER SLOTS
 ~~~
 
-**CLUSTER SHARDS** cần phiên bản hỗ trợ; không chạy lệnh Cluster trên Redis standalone và kỳ vọng thành công.
+**`CLUSTER SHARDS`** requires a supporting version; never run Cluster commands on standalone Redis expecting success.
 
-### 3.2. Các thông tin phải lưu
+### 3.2. Information to Capture
 
-| Nhóm | Thông tin |
+| Group | Details |
 | --- | --- |
-| Redis server | redis_version, build, OS/platform, container image digest |
-| Topology | Standalone/Sentinel/Cluster, primary/replicas, node IDs/slots |
-| Persistence | appendonly, appendfsync, RDB save schedule, dir/appenddirname |
-| Dataset | db size, key count, expire count, loại dữ liệu và large keys |
-| Security | TLS, ACL roles, authentication mode, allowed commands |
-| Modules | Module names, module versions, load arguments, custom data types |
+| Redis server | `redis_version`, build, OS/platform, container image digest |
+| Topology | Standalone/Sentinel/Cluster, primaries/replicas, node IDs/slots |
+| Persistence | `appendonly`, `appendfsync`, RDB save schedule, `dir`/`appenddirname` |
+| Dataset | DB size, key count, expire count, data types, and large keys |
+| Security | TLS, ACL roles, auth mode, allowed commands |
+| Modules | Module names, module versions, load args, custom data types |
 | Java | JDK, Spring Data Redis, Spring Boot, Lettuce/Jedis versions |
 | Operations | Exporters, backup agents, restore scripts, alert policies |
-| SLO | Latency p99, allowed read staleness, RPO, RTO |
+| SLO | p99 latency, allowed read staleness, RPO, RTO |
 | Deploy | Current/future image, change window, rollback owner |
 
-Không đưa plaintext secrets, token hay credentials vào compatibility report.
+Keep plaintext secrets, tokens, and credentials out of compatibility reports.
 
-### 3.3. Module inventory
+### 3.3. Module Inventory
 
 ~~~bash
 redis-cli MODULE LIST
 ~~~
 
-Trên một số bản Redis mới, tính năng formerly shipped as separate modules có thể được đóng gói/tích hợp khác đi. **Đừng suy luận chỉ từ tên sản phẩm “Redis” rằng mọi module command đều hiện diện**. Kiểm tra bằng **MODULE LIST** khi được hỗ trợ, command introspection và integration tests.
+In some newer Redis releases, capabilities formerly shipped as separate modules may be packaged or integrated differently. **Never infer solely from the "Redis" product name that every module command exists.** Verify via **`MODULE LIST`** where supported, command introspection, and integration tests.
 
-### 3.4. Client inventory
+### 3.4. Client Inventory
 
-Ngoài phiên bản Maven/Gradle dependencies, cần biết:
+Beyond Maven/Gradle dependency versions, document:
 
-- App dùng RedisTemplate, ReactiveRedisTemplate, Lettuce async/sync hay Jedis?
-- Redis connection có dùng RESP2/RESP3?
-- Driver có tự retry MOVED/ASK không?
-- Có pipelines, transactions, Lua, Redis Functions hoặc client-side caching?
-- Serializer của key/value là UTF-8 String, JSON, JDK serialization hay binary?
-- Có server-side modules yêu cầu codec hoặc client API đặc thù?
-- Có tooling cũ dùng redis-cli, backup scripts hoặc custom health checks?
+- Does the app use `RedisTemplate`, `ReactiveRedisTemplate`, Lettuce async/sync, or Jedis?
+- Do Redis connections use RESP2 or RESP3?
+- Does the driver automatically retry `MOVED`/`ASK`?
+- Are pipelines, transactions, Lua, Redis Functions, or client-side caching used?
+- Are key/value serializers UTF-8 String, JSON, JDK serialization, or binary?
+- Do server-side modules require specific codecs or client APIs?
+- Do legacy tools rely on `redis-cli`, backup scripts, or custom health checks?
 
-Chỉ liệt kê dependency là chưa đủ; cần biết **những tính năng thực sự được gọi trên đường chạy production**.
+Listing dependencies is not enough; identify **features actually invoked on live production paths**.
 
-## 4. Kiểm tra command availability trước khi rollout
+## 4. Checking Command Availability Before Rollout
 
-Redis có các lệnh introspection giúp biết server đang chạy hỗ trợ command nào.
+Redis provides introspection commands to inspect which commands a running server supports.
 
 ~~~bash
 redis-cli COMMAND INFO GET
@@ -162,68 +162,68 @@ redis-cli COMMAND INFO JSON.GET
 redis-cli COMMAND DOCS GET
 ~~~
 
-**COMMAND DOCS** và cấu trúc output của command metadata phụ thuộc Redis version; Redis cũ có thể chưa hỗ trợ lệnh introspection mới. Khi không có introspection, dựa vào tài liệu phiên bản đích và integration test trên Redis test.
+**`COMMAND DOCS`** and command metadata structures depend on Redis version; older Redis releases may lack newer introspection commands. When unavailable, consult target version docs and run integration tests on a test Redis.
 
-### 4.1. Một tên lệnh có thể tồn tại nhưng option không
+### 4.1. A Command Name Can Exist Without an Option
 
-Ví dụ **SET** là lệnh lâu đời nhưng các options như **GET**, **KEEPTTL**, các điều kiện expire bổ sung, hoặc các lệnh chuyên biệt khác được thêm ở các phiên bản khác nhau. COMMAND INFO SET có thể cho thấy SET tồn tại nhưng chưa đủ chứng minh mọi option bạn định truyền đều được hỗ trợ.
+For example, **SET** is an ancient command, yet options like **GET**, **KEEPTTL**, additional expiration conditions, or specialized subcommands were added across different versions. `COMMAND INFO SET` shows `SET` exists, but does not prove every option you pass is supported.
 
-Hãy test **đúng command syntax và options**, không chỉ tên lệnh.
+Test **exact command syntax and options**, not merely command names.
 
-### 4.2. Lệnh dùng module không tự thuộc Redis core
+### 4.2. Module Commands Are Not Automatically Part of Redis Core
 
 ~~~text
-GET         -> lệnh core
-HGET        -> lệnh core
-XREADGROUP  -> lệnh core cho Streams
-JSON.GET    -> lệnh cung cấp bởi RedisJSON/packaging tương thích
-TS.ADD      -> lệnh cung cấp bởi RedisTimeSeries
-FT.SEARCH   -> lệnh thuộc khả năng search/query được hỗ trợ
-BF.ADD      -> lệnh thuộc Bloom functionality khi có
+GET         -> core command
+HGET        -> core command
+XREADGROUP  -> core Streams command
+JSON.GET    -> command provided by RedisJSON / compatible packaging
+TS.ADD      -> command provided by RedisTimeSeries
+FT.SEARCH   -> command under supported search/query capability
+BF.ADD      -> command under Bloom functionality when present
 ~~~
 
-Availability phụ thuộc **server version, distribution, module version và config**. Không dùng “Redis version X” như bằng chứng duy nhất rằng FT.SEARCH hoặc JSON.GET chắc chắn tồn tại.
+Availability depends on **server version, distribution, module version, and config**. Never use "Redis version X" as sole proof that `FT.SEARCH` or `JSON.GET` is present.
 
-### 4.3. Unknown command không phải lỗi mạng
+### 4.3. Unknown Command Is Not a Network Error
 
-Ví dụ:
+Example:
 
 ~~~text
 (error) ERR unknown command 'FCALL'
 ~~~
 
-Điều tra **server capability** (version/command enabled), không tăng TCP timeout hoặc retry nguyên lệnh mãi.
+Investigate **server capability** (version / enabled commands) rather than raising TCP timeouts or endlessly retrying the same command.
 
-Một lệnh có thể bị vô hiệu hóa/rename hoặc hạn chế bởi môi trường managed. Cần phân biệt **unknown command**, **NOPERM**, **WRONGTYPE**, **CROSSSLOT**, **MOVED**, **TRYAGAIN** và **OOM**.
+A command may also be disabled, renamed, or restricted by a managed environment. Distinguish **unknown command**, **NOPERM**, **WRONGTYPE**, **CROSSSLOT**, **MOVED**, **TRYAGAIN**, and **OOM**.
 
-### 4.4. Command metadata và runtime test bổ trợ nhau
+### 4.4. Command Metadata and Runtime Tests Complement Each Other
 
-| Kiểm tra | Cho biết | Không chứng minh |
+| Check | Shows | Does not prove |
 | --- | --- | --- |
-| COMMAND INFO | Lệnh có trong command table không | Mọi tổ hợp option đúng |
-| COMMAND DOCS | Cấu trúc, flags, docs nếu hỗ trợ | App serializer vẫn tương thích |
-| MODULE LIST | Module được server liệt kê | Dữ liệu module chắc chắn restore được |
-| Integration test | Đúng command/path cụ thể hoạt động | Mọi dữ liệu production đều đúng |
-| Restore test | Dữ liệu backup có thể load trên đích | Mọi Java workflow đều chạy |
-| Load/failover test | Tải và topology behavior | Hướng downgrade có đọc file mới hay không |
+| `COMMAND INFO` | Whether command sits in command table | Every option combination works |
+| `COMMAND DOCS` | Structure, flags, docs if supported | App serializers remain compatible |
+| `MODULE LIST` | Modules listed by server | Module data definitely restores cleanly |
+| Integration test | Specific command/path works | All production data works |
+| Restore test | Backup data loads on target | Every Java workflow runs |
+| Load/failover test | Load and topology behavior | Downgrade path can read new files |
 
-### 4.5. Cách tạo danh sách commands thực sự sử dụng
+### 4.5. Building the List of Actually Used Commands
 
-Kết hợp:
+Combine:
 
-- Source-level inventory trong mã Java, Lua, configuration.
-- Client instrumentation theo loại command (low-cardinality).
-- Redis INFO commandstats để thấy commands thực thi gần đây.
-- Phân tích scripts/Functions và operational commands.
-- Special jobs chạy định kỳ, command chỉ xuất hiện khi failover/backup.
+- Source-level inventory across Java code, Lua scripts, and configs.
+- Client instrumentation by command type (low-cardinality).
+- Redis `INFO commandstats` for recently executed commands.
+- Analysis of scripts/Functions and operational commands.
+- Periodic background jobs and commands run only during failover/backups.
 
-**INFO commandstats là counter từ khi server khởi chạy** và không đảm bảo nhìn thấy các paths hiếm khi chạy. Không dùng nó làm bằng chứng lệnh không được dùng trong toàn hệ thống.
+**`INFO commandstats` counts calls since server startup** and misses rarely executed paths. Never treat it as proof a command is unused system-wide.
 
-## 5. Tương thích semantics và kiểu phản hồi
+## 5. Semantics and Reply Type Compatibility
 
-Ngay cả khi command tồn tại, cấu trúc response và side effects có thể khác giữa modes, versions, libraries hoặc options.
+Even when a command exists, reply structure and side effects can differ across modes, versions, libraries, or options.
 
-Ví dụ String key:
+String key example:
 
 ~~~redis
 SET lab:upgrade:session "abc" EX 300
@@ -231,67 +231,67 @@ TTL lab:upgrade:session
 GET lab:upgrade:session
 ~~~
 
-Nếu ứng dụng giả định TTL luôn được giữ khi cập nhật:
+If an app assumes TTL is preserved automatically on update:
 
 ~~~redis
 SET lab:upgrade:session "updated"
 TTL lab:upgrade:session
 ~~~
 
-Lệnh SET thường **gỡ expire cũ** trừ khi dùng option/phương pháp giữ TTL thích hợp. Đây là **bug semantics**, không phải lỗi format RDB.
+Plain `SET` **clears the old expiration** unless an option/method preserving TTL is used. This is a **semantics bug**, not an RDB format error.
 
-### 5.1. Những hợp đồng cần kiểm thử
+### 5.1. Contracts to Test
 
-- GET khi key không tồn tại: nil/null được client map ra sao?
-- TTL -1 (không TTL) khác -2 (không có key).
-- MGET nhiều key: thứ tự response ứng với thứ tự input.
-- HGETALL: map field/value được parser nào xử lý?
-- ZRANGE options: score ordering/representation.
-- Streams: XREADGROUP/XACK/XAUTOCLAIM với PEL và consumer.
-- SCAN: cursor dạng protocol và iteration semantics.
-- Transaction: MULTI/EXEC có bao nhiêu replies và errors?
-- Lua/Functions: KEYS/ARGV và error replies.
+- `GET` on missing key: how does the client map nil/null?
+- `TTL` `-1` (no TTL) vs. `-2` (missing key).
+- Multi-key `MGET`: reply order matches input order.
+- `HGETALL`: which parser handles field/value maps?
+- `ZRANGE` options: score ordering/representation.
+- Streams: `XREADGROUP`/`XACK`/`XAUTOCLAIM` with PEL and consumers.
+- `SCAN`: protocol cursor format and iteration semantics.
+- Transactions: `MULTI`/`EXEC` reply counts and errors.
+- Lua/Functions: `KEYS`/`ARGV` and error replies.
 
-### 5.2. Không có rollback tự động trong MULTI/EXEC
+### 5.2. No Automatic Rollback Inside MULTI/EXEC
 
-Việc nâng cấp server không biến Redis MULTI/EXEC thành SQL transaction rollback-on-runtime-error. Nếu một lệnh trong EXEC lỗi kiểu dữ liệu sau khi những lệnh trước đã chạy, Redis không tự quay ngược tất cả writes.
+Upgrading the server does not turn Redis `MULTI`/`EXEC` into a SQL rollback-on-runtime-error transaction. If a command inside `EXEC` hits a type error after prior commands ran, Redis does not undo previous writes.
 
-Ứng dụng phải giữ invariant và retry/idempotency semantics qua upgrade.
+Applications must uphold invariants and retry/idempotency semantics across upgrades.
 
-### 5.3. Binary data và serializer
+### 5.3. Binary Data and Serializers
 
-Redis lưu bytes, không biết Java value là JSON, Java native serialization hay protobuf. Cùng GET trên server mới vẫn có thể trả đúng bytes nhưng Java client mới dùng serializer khác sẽ không decode được.
+Redis stores raw bytes and does not know whether a Java value is JSON, Java native serialization, or protobuf. Calling `GET` on the new server can return identical bytes while a newer Java client using a different serializer fails to decode them.
 
-**Compatibility không chỉ kiểm tra Redis command reply**, mà còn phải test end-to-end serialization qua ứng dụng thật.
+**Compatibility testing must validate end-to-end serialization through the real application**, not just Redis command replies.
 
-## 6. RESP2, RESP3 và HELLO
+## 6. RESP2, RESP3, and HELLO
 
-RESP là giao thức trao đổi command/reply giữa client và Redis. **RESP2** vẫn phổ biến; **RESP3** cung cấp thêm types như maps, sets, booleans, nulls và push messages.
+RESP is the wire protocol between clients and Redis. **RESP2** remains widespread; **RESP3** adds types like maps, sets, booleans, nulls, and push messages.
 
-Trên môi trường thử nghiệm và client hỗ trợ:
+In a test environment with supporting clients:
 
 ~~~redis
 HELLO 2
 HELLO 3
 ~~~
 
-**HELLO** được hỗ trợ ở các phiên bản Redis tương ứng, và thay đổi protocol cho chính connection. Không gửi HELLO 3 qua driver chưa hỗ trợ RESP3 rồi kỳ vọng parser tự thích nghi.
+**`HELLO`** is supported on corresponding Redis versions and switches protocol for the current connection. Never send `HELLO 3` over a driver lacking RESP3 support expecting its parser to adapt automatically.
 
-### 6.1. Những nơi response type ảnh hưởng Java
+### 6.1. Where Response Types Impact Java
 
-| Tình huống | Rủi ro |
+| Scenario | Risk |
 | --- | --- |
-| HGETALL | Driver/raw parser giả định flat array, nhưng RESP3 có map reply |
-| Null reply | Thư viện cũ giả định một kiểu nil cụ thể |
-| Client tracking | RESP3 push messages yêu cầu driver xử lý bất đồng bộ |
-| Pub/Sub | Push frames khác request/reply thông thường |
-| Admin tooling | Parser text tự viết dựa trên redis-cli output có thể sai |
+| `HGETALL` | Raw parser expects a flat array, whereas RESP3 returns a map reply |
+| Null reply | Legacy library expects one specific nil type |
+| Client tracking | RESP3 push messages require async driver handling |
+| Pub/Sub | Push frames differ from standard request/reply |
+| Admin tooling | Custom text parsers relying on `redis-cli` output can break |
 
-**Redis official client có thể chuẩn hóa trả về theo API của nó**, nên không có nghĩa Java application luôn trực tiếp thấy từng RESP type. Vẫn cần test đúng client configuration và decoder.
+**Official Redis clients may normalize replies into their own API types**, so Java apps do not always see raw RESP types directly. Still, test the exact client configuration and decoders.
 
-### 6.2. Thử contract hai protocol modes
+### 6.2. Testing Both Protocol Modes
 
-Tạo một bảng:
+Build a contract matrix:
 
 ~~~text
 Feature             RESP2 test      RESP3 test
@@ -303,17 +303,17 @@ Client tracking     N/A/conditional PASS/conditional
 Unknown reply type  FAIL?           PASS?
 ~~~
 
-Thay các kết quả giả định bằng **kết quả chạy thật**. Không tuyên bố RESP3 luôn nhanh hơn hoặc an toàn hơn RESP2; lựa chọn theo driver và tính năng.
+Replace placeholder cells with **real test results**. Never claim RESP3 is always faster or safer than RESP2; pick based on driver and feature needs.
 
-### 6.3. Kết nối TLS và xác thực
+### 6.3. TLS Connections and Authentication
 
-Thay Redis executable có thể đi cùng cập nhật TLS library, cipher suite, ACL hoặc certificate policy. Khi client nhận **SSL handshake failure** hay **NOAUTH**, phải điều tra kết nối/bảo mật chứ không gán lỗi cho RDB.
+Swapping Redis executables can coincide with updated TLS libraries, cipher suites, ACLs, or certificate policies. When clients hit **SSL handshake failures** or **NOAUTH**, investigate connectivity/security rather than blaming RDB files.
 
-## 7. ACL, command renames và quyền runtime
+## 7. ACLs, Command Renames, and Runtime Permissions
 
-Redis ACL cho phép hạn chế command categories và key patterns. Khi ứng dụng nâng cấp thư viện và bắt đầu gọi command mới, quyền cũ có thể không đủ.
+Redis ACLs restrict command categories and key patterns. When an app upgrades libraries and starts invoking newer commands, old permissions may fall short.
 
-Trên môi trường được cấp quyền:
+On an authorized test environment:
 
 ~~~bash
 redis-cli ACL WHOAMI
@@ -322,33 +322,33 @@ redis-cli ACL CAT read
 redis-cli COMMAND INFO GET
 ~~~
 
-### 7.1. Lệnh tồn tại nhưng bị từ chối
+### 7.1. Command Exists Yet Is Denied
 
 ~~~text
 (error) NOPERM this user has no permissions to run the 'fcall' command
 ~~~
 
-Đây là **authorization failure**, không phải Redis không hỗ trợ Redis Functions. Cần kiểm tra effective ACL của connection đó, log và key patterns.
+This is an **authorization failure**, not Redis lacking Functions support. Check the connection's effective ACLs, logs, and key patterns.
 
-### 7.2. Upgrade lệnh admin cũng phải kiểm tra quyền
+### 7.2. Admin Commands Also Need Permission Audits
 
-Một backup agent có thể dùng INFO, CONFIG GET hoặc lệnh phục vụ snapshot. Một upgrade script có thể cần MODULE LIST, FUNCTION LIST hoặc CLUSTER SHARDS.
+A backup agent may call `INFO`, `CONFIG GET`, or snapshot commands. An upgrade script may call `MODULE LIST`, `FUNCTION LIST`, or `CLUSTER SHARDS`.
 
-**Không cấp @all hoặc ACL wildcard cho toàn ứng dụng** chỉ để vượt qua lỗi trong upgrade. Tách quyền giữa runtime service, exporter, backup agent và operator.
+**Never grant `@all` or wildcard ACLs to entire applications** just to silence errors during an upgrade. Separate permissions across runtime services, exporters, backup agents, and operators.
 
-### 7.3. Command rename/disable và ứng dụng cũ
+### 7.3. Command Rename/Disable and Legacy Apps
 
-Một số deployment dùng rename-command hoặc chế độ quản trị đặc thù để hạn chế lệnh. Command introspection và ACL có thể phản ánh các điều kiện ấy. Khi thay image, kiểm tra những thiết lập bảo mật có còn được hỗ trợ/áp dụng như trước không.
+Some deployments use `rename-command` or restricted admin modes to limit commands. Command introspection and ACLs reflect those rules. When changing images, verify security restrictions still apply and remain supported as before.
 
-### 7.4. Không lưu ACL secrets trong report
+### 7.4. Never Store ACL Secrets in Reports
 
-Hồ sơ compatibility chỉ cần user roles và quyền command/key categories; không xuất nguyên ACL LIST có hash/secrets hoặc connection strings chứa mật khẩu lên tài liệu công khai.
+Compatibility reports only need user roles and command/key category grants; never export raw `ACL LIST` outputs with password hashes/secrets or connection strings containing passwords into public docs.
 
-## 8. Redis Cluster và lệnh đa key
+## 8. Redis Cluster and Multi-Key Commands
 
-Một ứng dụng standalone dùng MGET trên các key bất kỳ có thể lỗi **CROSSSLOT** khi chuyển sang Cluster hoặc thay driver.
+A standalone app calling `MGET` on arbitrary keys can hit **`CROSSSLOT`** when moving to Cluster or changing drivers.
 
-Ví dụ:
+Example:
 
 ~~~text
 cart:{cart:1001}:items
@@ -356,9 +356,9 @@ cart:{cart:1001}:coupon
 cart:{cart:1002}:items
 ~~~
 
-Hai key đầu cùng hash tag, được đảm bảo cùng slot theo Redis Cluster. Key cart 1002 không được đảm bảo cùng slot với key cart 1001.
+The first two keys share a hash tag and are guaranteed the same slot in Redis Cluster. Key `cart:1002` is not guaranteed to share a slot with `cart:1001`.
 
-### 8.1. Tính slot trước khi kiểm tra lệnh
+### 8.1. Compute Slots Before Testing Commands
 
 ~~~bash
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'cart:{cart:1001}:items'
@@ -366,85 +366,85 @@ redis-cli -c -p 7000 CLUSTER KEYSLOT 'cart:{cart:1001}:coupon'
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'cart:{cart:1002}:items'
 ~~~
 
-Slot bằng CRC16/XMODEM modulo 16.384 trên key hoặc hash tag hợp lệ. Cùng primary không nhất thiết cùng slot. Redis Cluster không tự gộp nhiều slots vào một transaction.
+Slot equals CRC16/XMODEM modulo 16,384 over the key or valid hash tag. Sharing a primary does not imply sharing a slot. Redis Cluster does not combine multiple slots into one transaction.
 
-### 8.2. Những tính năng phải kiểm tra
+### 8.2. Features to Test
 
-- MGET/MSET, DEL với nhiều keys.
-- RENAME/COPY source và destination.
-- UNION/INTER/DIFF cho Set/Sorted Set.
-- WATCH/MULTI/EXEC nhiều keys.
-- Lua EVAL/FCALL truy cập nhiều keys.
-- XREAD/XREADGROUP nhiều stream keys.
-- Pipeline trên nhiều shards và response ordering.
-- Read replica routing, MOVED/ASK/TRYAGAIN khi reshard.
+- `MGET`/`MSET`, multi-key `DEL`.
+- `RENAME`/`COPY` source and destination.
+- `UNION`/`INTER`/`DIFF` on Sets/Sorted Sets.
+- Multi-key `WATCH`/`MULTI`/`EXEC`.
+- Lua `EVAL`/`FCALL` accessing multiple keys.
+- `XREAD`/`XREADGROUP` across multiple stream keys.
+- Cross-shard pipelines and response ordering.
+- Read-replica routing, `MOVED`/`ASK`/`TRYAGAIN` during resharding.
 
-### 8.3. Driver có thể scatter–gather, nhưng không phải transaction
+### 8.3. Drivers May Scatter–Gather, Yet It Is Not a Transaction
 
-Một Java Cluster client có thể chia logical multi-key operation thành nhiều commands rồi ghép results. Hành vi tùy API/driver và **không tương đương một server-side atomic multi-key command**.
+A Java Cluster client may split a logical multi-key call into multiple commands and merge results. Behavior depends on API/driver and **does not equal a server-side atomic multi-key command**.
 
-Nếu nghiệp vụ cần transaction, phải đặt các keys cùng slot hoặc thay kiến trúc; không chỉ cập nhật Lettuce rồi giả định CROSSSLOT sẽ biến mất.
+If business logic requires atomicity, colocate keys in one slot or redesign; never just upgrade Lettuce assuming `CROSSSLOT` vanishes.
 
-### 8.4. Topology cũng là compatibility contract
+### 8.4. Topology Is Also a Compatibility Contract
 
-Trong upgrade/failover, slot owners có thể đổi. Client phải refresh topology và xử lý redirects. Test Cluster không được chỉ chạy GET trên một primary; cần thử MOVED/ASK, replica promotion và read routing trên môi trường cách ly.
+During upgrades/failovers, slot owners can shift. Clients must refresh topology and handle redirects. Cluster tests must not run only `GET` on one primary; test `MOVED`/`ASK`, replica promotion, and read routing in an isolated environment.
 
-## 9. RDB: định dạng snapshot và giới hạn tương thích
+## 9. RDB: Snapshot Format and Compatibility Limits
 
-**RDB** là biểu diễn nhị phân của trạng thái Redis tại một thời điểm snapshot. RDB có header/version và những encoding/type identifiers riêng; Redis phiên bản mới có thể viết dữ liệu bằng encoding/semantics mà bản cũ không hiểu.
+**RDB** is a binary representation of Redis state at snapshot time. RDB carries headers/versions and specific encoding/type identifiers; newer Redis versions may write data using encodings or semantics older versions cannot parse.
 
 ~~~mermaid
 flowchart LR
-    A["Redis nguồn"] --> B["RDB snapshot nhất quán"]
-    B --> C["Bản sao bất biến"]
-    C --> D{"Redis đích đọc được?"}
-    D -->|Có| E["Load rồi đối soát"]
-    D -->|Không| F["BLOCKED: restore/format"]
+    A["Source Redis"] --> B["Consistent RDB snapshot"]
+    B --> C["Immutable copy"]
+    C --> D{"Can target Redis read it?"}
+    D -->|Yes| E["Load and reconcile"]
+    D -->|No| F["BLOCKED: restore/format"]
 ~~~
 
-### 9.1. Những gì RDB có thể chứa
+### 9.1. What Can an RDB Contain?
 
-- Key names, values String/Hash/List/Set/ZSet/Streams và metadata.
-- Thời điểm expire của các key có TTL.
-- Stream IDs, consumer groups, PEL và các thông tin liên quan.
-- Auxiliary metadata và checksum/format version.
-- Serialized values của module data types khi có.
+- Key names and values for String/Hash/List/Set/ZSet/Streams plus metadata.
+- Expiration timestamps for keys with TTL.
+- Stream IDs, consumer groups, PEL, and related metadata.
+- Auxiliary metadata and checksum/format version.
+- Serialized payloads of module data types when present.
 
-Không nên giả định RDB chỉ chứa những cặp key–value văn bản.
+Never assume RDB holds only plain text key-value pairs.
 
-### 9.2. Nâng cấp khác hạ cấp
+### 9.2. Upgrading Differs From Downgrading
 
-Redis mới có thể đọc nhiều format RDB cũ **trong phạm vi hỗ trợ**, nhưng không mặc định mọi cặp version/module đều tương thích. Redis cũ có thể **không đọc được RDB mới** dù ứng dụng chỉ lưu String; format version hoặc payload encoding có thể khác.
+Newer Redis can read many older RDB formats **within supported ranges**, yet do not assume every version/module pair is compatible. Older Redis may **fail to read a newer RDB** even if the app stores only Strings; format versions or payload encodings can differ.
 
-### 9.3. Kiểm tra trên bản sao snapshot
+### 9.3. Validate on a Snapshot Copy
 
 ~~~bash
 redis-check-rdb /path/to/copied-dump.rdb
 ~~~
 
-Chỉ chạy với **bản sao**, không sửa file production. Công cụ kiểm tra cấu trúc/integrity **không chứng minh dữ liệu có nghĩa nghiệp vụ đúng**.
+Run only on **a copy**, never modifying production files. Structural/integrity tools **do not prove data makes business sense**.
 
-Tiếp tục chạy Redis đích trong môi trường cô lập với data directory riêng, xem logs, INFO persistence, đếm keys, so TYPE/PTTL và chạy command/Java contract tests. Thành công nghĩa là **đã kiểm chứng chính cặp version và dataset này**, không phải giấy bảo hành mọi deployment.
+Next, boot target Redis in an isolated environment with its own data directory, inspect logs, `INFO persistence`, key counts, `TYPE`/`PTTL`, and run command/Java contract tests. Passing certifies **this exact pair of versions and dataset**, not a blanket guarantee for every deployment.
 
-### 9.4. Tránh copy tệp đang thay đổi
+### 9.4. Avoid Copying Actively Mutating Files
 
-Một file RDB đang được tạo hoặc bị thay thế có thể chưa hoàn tất. Dùng backup method/provider snapshot được hỗ trợ, xác minh background save thành công và tính nhất quán của bộ dữ liệu trước khi đem đi restore.
+An RDB being written or replaced can be incomplete. Use supported backup methods or provider snapshots, confirm background save completion, and validate dataset consistency before restoring.
 
-### 9.5. Không sửa header RDB thủ công
+### 9.5. Never Hand-Edit RDB Headers
 
-Đổi vài byte chỉ để làm phiên bản cũ chấp nhận file không thay đổi được encodings thực sự. Kết quả có thể là corrupted data hoặc bypass được một check nhưng hỏng khi load.
+Patching a few header bytes to trick an older version into accepting a file does not change underlying encodings. It risks corrupted data or bypassing one check only to fail mid-load.
 
-## 10. AOF: từ command log đến multi-part AOF
+## 10. AOF: From Command Log to Multi-Part AOF
 
-**AOF** giúp Redis tái dựng state từ writes được append theo policy persistence. AOF không chỉ là một file văn bản đơn giản; Redis 7+ dùng **multi-part AOF** với manifest, base và incremental files.
+**AOF** lets Redis rebuild state from writes appended per persistence policy. AOF is no longer just a single plain text file; Redis 7+ uses **multi-part AOF** with a manifest, base file, and incremental files.
 
-### 10.1. Dạng command stream
+### 10.1. Command Stream Format
 
-AOF có thể chứa những lệnh dưới dạng RESP-encoded command stream. Nếu bản mới ghi commands/options chưa được bản cũ hỗ trợ, downgrade đọc AOF mới có thể thất bại.
+AOF can store commands as a RESP-encoded stream. If a newer version writes commands or options unsupported by an older version, downgrading by loading the newer AOF can fail.
 
-### 10.2. Redis 7+ multi-part AOF
+### 10.2. Redis 7+ Multi-Part AOF
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~text
 appendonlydir/
@@ -454,77 +454,77 @@ appendonlydir/
     appendonly.aof.3.incr.aof
 ~~~
 
-Tên và số thứ tự chỉ minh họa; manifest xác định file hợp lệ.
+Names and sequence numbers are illustrative; the manifest defines valid files.
 
-- **Base file** chứa state nền sau rewrite; có thể dùng RDB hoặc AOF encoding.
-- **Incremental files** chứa commands phát sinh tiếp theo.
-- **Manifest** khai báo file sequence/type mà Redis dùng khi recovery.
+- **Base file** holds baseline state after rewrite; can use RDB or AOF encoding.
+- **Incremental files** hold subsequent commands.
+- **Manifest** declares file sequences and types Redis uses on recovery.
 
-### 10.3. Không backup mỗi một file .aof
+### 10.3. Never Back Up Just One .aof File
 
-Với multi-part AOF, phải giữ **manifest và toàn bộ files nó tham chiếu**, nhất quán tại thời điểm snapshot. Copy từng file lúc Redis đang ghi có thể tạo tổ hợp manifest/base/incremental không đồng bộ.
+With multi-part AOF, preserve **the manifest and every file it references**, consistent at snapshot time. Copying individual files while Redis writes can yield mismatched manifest/base/incremental combinations.
 
-Không xóa file cũ chỉ vì timestamp/sequence thấp: Redis mới là thành phần quyết định file đang được dùng.
+Never delete old files simply because timestamps or sequence numbers look low: Redis's manifest determines which files are live.
 
-### 10.4. BGREWRITEAOF không tạo format downgrade
+### 10.4. BGREWRITEAOF Does Not Produce a Downgrade Format
 
-Rewrite tạo biểu diễn gọn hơn của trạng thái hiện hành, không hứa làm AOF tương thích với Redis cũ. Base có thể là RDB encoding mới, incremental có thể chứa commands mới.
+Rewrites create a denser representation of current state; they do not promise AOF compatibility with older Redis. The base may use a newer RDB encoding and incrementals may hold newer commands.
 
-### 10.5. Kiểm tra AOF đúng phiên bản và trên bản sao
+### 10.5. Validate AOF With Matching Version on a Copy
 
 ~~~bash
 redis-check-aof /path/to/copied-aof-or-manifest
 ~~~
 
-Cú pháp và khả năng nhận manifest khác theo Redis version; kiểm tra hướng dẫn của **đúng binary tool** trước khi chạy. Không dùng **--fix** trên bản duy nhất vì có thể truncate/cắt dữ liệu. Luôn theo sau bằng restore thực tế.
+Syntax and manifest handling vary by Redis version; check the documentation of **your exact binary tool** before running. Never run **`--fix`** on the sole copy, as it can truncate data. Always follow up with a real restore test.
 
-## 11. DUMP/RESTORE: binary payload có version
+## 11. DUMP/RESTORE: Versioned Binary Payloads
 
-**DUMP** trả serialized representation của một key dưới dạng binary-safe bytes. **RESTORE** nạp payload vào key đích, với TTL và options.
+**`DUMP`** returns a key's serialized representation as binary-safe bytes. **`RESTORE`** loads the payload into a target key with a TTL and options.
 
-Cú pháp minh họa:
+Illustrative syntax:
 
 ~~~redis
 RESTORE lab:restore:example 0 <binary-payload> REPLACE
 ~~~
 
-Phần **<binary-payload>** là placeholder, không phải payload có thể paste vào Redis CLI.
+`<binary-payload>` is a placeholder, not text you can paste into `redis-cli`.
 
-### 11.1. Quy tắc quan trọng
+### 11.1. Critical Rules
 
-- **DUMP** không tự mang theo TTL ở dạng trực tiếp ứng dụng có thể bỏ qua; nếu cần bảo toàn hạn, phải thu TTL/deadline.
-- **RESTORE key ttl payload** nhận TTL tính bằng **milliseconds**.
-- **ttl=0** thường nghĩa key không có hạn.
-- **REPLACE** ghi đè key đích nếu hợp lệ.
-- **ABSTTL** ở các phiên bản hỗ trợ diễn giải ttl là mốc Unix milliseconds tuyệt đối.
-- Payload có định dạng/phiên bản/checksum, phải được runtime đích hỗ trợ.
+- **`DUMP`** does not embed TTL in a form apps can ignore; to preserve lifetimes, read TTL/deadline separately.
+- **`RESTORE key ttl payload`** takes TTL in **milliseconds**.
+- **`ttl=0`** normally means no expiration.
+- **`REPLACE`** overwrites an existing target key when valid.
+- **`ABSTTL`** on supporting versions interprets `ttl` as an absolute Unix millisecond timestamp.
+- Payloads carry format/version/checksum metadata that target runtime must support.
 
-### 11.2. Không xem DUMP/RESTORE là đường tắt downgrade
+### 11.2. Do Not Treat DUMP/RESTORE as a Downgrade Shortcut
 
-Serialized payload từ phiên bản mới có thể không được bản cũ hiểu, hoặc chứa module data đòi decoder đang thiếu. RESTORE có thể trả lỗi checksum/version/module.
+Serialized payloads from newer versions may be unreadable by older versions or hold module data lacking a decoder. `RESTORE` can fail with checksum/version/module errors.
 
-### 11.3. Không copy raw DUMP như terminal text
+### 11.3. Never Copy Raw DUMP Output as Terminal Text
 
-Output là bytes nhị phân; có thể chứa NUL/control bytes. Dùng Java binary-safe client hoặc migration tooling hỗ trợ giữ nguyên payload, đừng copy thủ công qua terminal.
+Output is binary bytes and may contain NUL/control characters. Use a binary-safe Java client or migration tooling that preserves payloads intact—never copy/paste through a terminal.
 
-### 11.4. TTL là business contract
+### 11.4. TTL Is a Business Contract
 
-Key còn 90 giây trước backup nhưng restore sau 30 giây có thể cần deadline cũ (còn 60 giây), không phải reset về 90 giây. Quy định rõ giữ absolute deadline hay mở hạn mới trước khi chạy migration.
+A key with 90 seconds left at backup restored 30 seconds later may need the original deadline (60 seconds remaining), not resetting to 90 seconds. Decide whether to preserve absolute deadlines or grant fresh lifetimes before running migrations.
 
-## 12. Ma trận hướng RDB/AOF/RESTORE và rollback
+## 12. RDB/AOF/RESTORE Direction and Rollback Matrix
 
-| Nguồn → đích | Đánh giá mặc định | Bằng chứng bắt buộc |
+| Source → Target | Default assessment | Required evidence |
 | --- | --- | --- |
-| RDB cũ → Redis mới | Có thể được hỗ trợ | Restore test theo exact version/module |
-| RDB mới → Redis cũ | **Không được giả định** | Vendor support + thử; thường cần backup trước upgrade |
-| AOF cũ → Redis mới | Có điều kiện | Replay/load test và parity |
-| AOF mới → Redis cũ | Rủi ro cao | Không chọn khi chưa chứng minh |
-| DUMP cũ → RESTORE mới | Có thể | Bytes/TTL/type/module tests |
-| DUMP mới → RESTORE cũ | Không mặc định | Test riêng hoặc export/migrate |
-| RDB module data → thiếu module | BLOCKED | Module capability + decoder |
-| Cluster → Cluster | Nhiều node/shards | Backup đủ shards và topology plan |
+| Old RDB → New Redis | May be supported | Restore test on exact version/modules |
+| New RDB → Old Redis | **Do not assume** | Vendor support + test; usually requires pre-upgrade backup |
+| Old AOF → New Redis | Conditional | Replay/load test and parity |
+| New AOF → Old Redis | High risk | Do not pick unless proven |
+| Old DUMP → New RESTORE | Possible | Bytes/TTL/type/module tests |
+| New DUMP → Old RESTORE | Not by default | Dedicated test or export/migrate |
+| Module RDB → Missing module | BLOCKED | Module capability + decoder |
+| Cluster → Cluster | Multiple nodes/shards | Full shard backups and topology plan |
 
-### 12.1. Chốt cặp phiên bản cụ thể
+### 12.1. Pin Exact Version Pairs
 
 ~~~text
 SOURCE: redis-x.y.z + module versions
@@ -534,142 +534,142 @@ TEST: load, TYPE/PTTL, module, Java command paths
 RESULT: PASS / CONDITIONAL / BLOCKED
 ~~~
 
-Không kết luận cả một dải major versions PASS nếu chỉ test một patch version trên sample nhỏ.
+Never mark an entire major-version range `PASS` after testing only one patch version on a tiny sample.
 
-### 12.2. Rollback không tự giữ những writes mới
+### 12.2. Rollback Does Not Automatically Keep New Writes
 
-Giả sử sau cutover Redis mới nhận 1000 đơn hàng. Nếu rollback bằng **RDB chụp trước cutover**, 1000 writes đó có thể mất nếu không có replay, dual-write, transaction log hoặc reconciliation.
+Suppose post-cutover the new Redis accepts 1,000 orders. Rolling back via a **pre-cutover RDB** loses those 1,000 writes unless you have replay, dual-write, transaction logs, or reconciliation.
 
-**RPO/RTO thực tế** phải dựa trên toàn bộ rollback plan, không chỉ tốc độ copy snapshot.
+**Actual RPO/RTO** must factor in the entire rollback plan, not just snapshot copy speed.
 
-### 12.3. Chiến lược khác nhau theo vai trò Redis
+### 12.3. Strategies Vary by Redis Role
 
-- **Cache có thể rebuild**: có thể chấp nhận cold cache; phải chống cache stampede và DB overload.
-- **Streams/queues/idempotency markers**: cần replay/dedup để không mất/trùng work.
-- **Nguồn sự thật quan trọng**: cần migration/durability/recovery nghiêm ngặt, không đơn giản copy file và restart.
+- **Rebuildable cache**: cold cache may be tolerable; prevent cache stampedes and DB overload.
+- **Streams/queues/idempotency markers**: need replay/dedup to avoid lost or duplicate work.
+- **Critical source of truth**: demands strict migration/durability/recovery, not just copying files and restarting.
 
-## 13. Module Redis và khả năng decode dữ liệu khi restore
+## 13. Redis Modules and Data Decoding on Restore
 
-Redis core quản lý những kiểu dữ liệu chuẩn. **Modules** hoặc các khả năng được phân phối tích hợp có thể bổ sung commands, custom data types, indexes và serialization riêng. Vì thế JSON.GET hoạt động ở nguồn không chứng minh nó được hỗ trợ ở đích, hoặc JSON document đã được restore với cùng semantics.
+Redis core handles standard data types. **Modules** or integrated capabilities add custom commands, data types, indexes, and serializers. Thus, `JSON.GET` working on source does not prove target supports it or restores JSON documents identically.
 
-### 13.1. Bốn lớp kiểm tra module
+### 13.1. Four Module Verification Layers
 
-1. **Runtime/binary:** module tương thích với Redis server version, OS và kiến trúc CPU đích không?
-2. **Command API:** lệnh/options, ACL categories và reply types có tương thích Java driver không?
-3. **Data serialization:** module ở đích có đọc được serialized module data trong RDB/AOF không?
-4. **Index/behavior:** query schema, analyzer, scoring, retention và compaction rules có cho cùng kết quả không?
+1. **Runtime/binary:** is the module compatible with target Redis version, OS, and CPU architecture?
+2. **Command API:** are commands/options, ACL categories, and reply types compatible with the Java driver?
+3. **Data serialization:** can the target module decode serialized module data inside RDB/AOF?
+4. **Index/behavior:** do query schemas, analyzers, scoring, retention, and compaction rules return identical results?
 
-### 13.2. Vì sao thiếu module có thể khiến RDB không load?
+### 13.2. Why Missing Modules Can Prevent RDB Loading?
 
-Module có thể đăng ký kiểu dữ liệu và callbacks riêng để Redis serialize/deserialize payload. Redis core không nhất thiết biết cách đọc payload đó nếu module không được load hoặc version không hỗ trợ format.
+Modules register custom data types and serialize/deserialize callbacks. Redis core cannot decode those payloads if the module is unloaded or its version does not support the format.
 
-Vì vậy restore có thể fail **ngay cả khi nhiều key chuẩn trong cùng RDB không có vấn đề**.
+Hence, restore can fail **even when standard keys in the same RDB are fine**.
 
-### 13.3. Version module không đồng nghĩa version Redis
+### 13.3. Module Version Is Not Redis Version
 
-Ví dụ Redis server target đã nâng cấp nhưng RedisTimeSeries binary chưa tương thích với server ABI. Hoặc module mới load thành công nhưng không đọc format của phiên bản cũ.
+For example, the target Redis server upgraded while the RedisTimeSeries binary is incompatible with the server ABI. Or a newer module loads cleanly yet fails to read an older version's format.
 
-Cần kiểm tra release/compatibility information của **cặp version cụ thể**, không chỉ module name. Với custom module, cần test serialized datatype versions và kiểm tra migration path do nhà phát triển module cung cấp.
+Check release/compatibility notes for **the exact version pair**, not just the module name. For custom modules, test serialized data type versions and check developer-provided migration paths.
 
-### 13.4. Managed service khác self-hosted
+### 13.4. Managed Services Differ From Self-Hosted
 
-Provider có thể tích hợp Redis Search/JSON theo cách đóng gói riêng, hạn chế MODULE LOAD hoặc cung cấp snapshot proprietary. Không giả định có thể đem binary .so hoặc file backup của provider A nạp trực tiếp vào provider B.
+Providers may bundle Redis Search/JSON with custom packaging, disallow `MODULE LOAD`, or use proprietary snapshots. Never assume a `.so` binary or backup file from provider A loads straight into provider B.
 
-## 14. Ma trận RedisJSON, Search, TimeSeries, Bloom và custom modules
+## 14. Matrix for RedisJSON, Search, TimeSeries, Bloom, and Custom Modules
 
-| Thành phần | Commands ví dụ | Kiểm thử bắt buộc |
+| Component | Example commands | Mandatory tests |
 | --- | --- | --- |
-| **RedisJSON** | JSON.SET, JSON.GET, JSON.MGET | Paths, nulls, numeric values, UTF-8, TTL |
-| **Search/Query** | FT.CREATE, FT.SEARCH, FT.INFO | Schema, indexing, query, scoring, vector search |
-| **RedisTimeSeries** | TS.CREATE, TS.ADD, TS.MRANGE | Retention, labels, compaction, samples |
-| **RedisBloom** | BF.RESERVE, BF.ADD, BF.EXISTS | Parameters, false positives, import/export |
-| **Custom module** | Lệnh riêng nhà phát triển | Module ABI, data type format, backward reader |
-| **Redis Functions** | FUNCTION LOAD, FCALL | Function engine, persistence, ACL, Cluster keys |
+| **RedisJSON** | `JSON.SET`, `JSON.GET`, `JSON.MGET` | Paths, nulls, numeric values, UTF-8, TTLs |
+| **Search/Query** | `FT.CREATE`, `FT.SEARCH`, `FT.INFO` | Schemas, indexing, queries, scoring, vector search |
+| **RedisTimeSeries** | `TS.CREATE`, `TS.ADD`, `TS.MRANGE` | Retention, labels, compaction, samples |
+| **RedisBloom** | `BF.RESERVE`, `BF.ADD`, `BF.EXISTS` | Capacity/error params, false positives, import/export |
+| **Custom module** | Developer-defined commands | Module ABI, data type format, backward reader |
+| **Redis Functions** | `FUNCTION LOAD`, `FCALL` | Function engine, persistence, ACLs, Cluster keys |
 
-Các command chỉ có ở môi trường **được hỗ trợ** và có thể khác tên/đóng gói theo version/distribution. Không chạy lệnh ghi vào production chỉ để kiểm tra capability.
+Commands exist only in **supported** environments and may vary in naming/packaging by version/distribution. Never run write commands in production just to probe capabilities.
 
-### 14.1. RedisJSON: dữ liệu và client representation
-
-Test:
-
-- Nested object/array, null và string Unicode.
-- JSONPath expressions như ứng dụng đang dùng.
-- Số nguyên lớn, decimal/float và mapping sang Java types.
-- JSON.MGET qua Cluster với chính keys thật của workload.
-- TTL trên Redis key so với field-level semantics nếu có.
-- Update/delete JSON path rồi đọc lại sau restore/failover.
-
-**String key chứa JSON do Java tự serialize** khác **RedisJSON-native data type**. Hai cách có yêu cầu module/restore hoàn toàn khác nhau.
-
-### 14.2. Search: index có thể là dữ liệu vận hành quan trọng
+### 14.1. RedisJSON: Data and Client Representation
 
 Test:
 
-- Index schema/field types với FT.INFO.
-- Full-text, exact-match, prefix, language tokenizer.
-- Numeric/tag filters, sorting, pagination.
-- Vector similarity và distance metrics nếu dùng vector.
-- Dữ liệu source Hash/JSON có được index đầy đủ không.
-- Thời gian backfill/rebuild và khả năng serve queries khi index đang rebuild.
+- Nested objects/arrays, nulls, and Unicode strings.
+- JSONPath expressions used by the application.
+- Large integers, decimals/floats, and Java type mappings.
+- `JSON.MGET` across Cluster using real workload keys.
+- Key-level TTL vs. field-level semantics if applicable.
+- Updating/deleting JSON paths and reading back after restore/failover.
 
-Không giả định mọi packaging/version sẽ restore index metadata và internal structures giống nhau. Nếu phải rebuild index, đó là một **giai đoạn deployment**, phải đo thời gian và xác định readiness riêng.
+**A String key holding Java-serialized JSON** differs from a **RedisJSON-native data type**. The two have completely different module and restore requirements.
 
-### 14.3. RedisTimeSeries: dữ liệu và quy tắc
+### 14.2. Search: Indexes Can Be Critical Operational Data
 
-Test TS.RANGE/TS.MRANGE trên dataset đại diện với retention, label filters, duplicate timestamps, compaction rules, aggregation buckets, timezone/timestamp conventions.
+Test:
 
-Chỉ kiểm tra TS.ADD trả OK không đủ chứng minh các rule aggregation vẫn đúng.
+- Index schemas/field types via `FT.INFO`.
+- Full-text, exact-match, prefix, and language tokenizers.
+- Numeric/tag filters, sorting, and pagination.
+- Vector similarity and distance metrics if vectors are used.
+- Whether source Hash/JSON data is fully indexed.
+- Backfill/rebuild duration and query availability while rebuilding.
 
-### 14.4. Bloom filter: false positive là đặc tính
+Do not assume every distribution/version restores index metadata and internal structures identically. If index rebuilding is required, treat it as a **deployment phase**—measure its duration and define separate readiness criteria.
 
-Filter có thể trả positive nhầm theo xác suất. Test cấu hình capacity/error rate, expansion, import/export và behavior phiên bản mới. Nếu rebuild filter theo thứ tự khác, bit pattern không nhất thiết giống dù ý nghĩa sử dụng vẫn chấp nhận được.
+### 14.3. RedisTimeSeries: Data and Rules
 
-Định nghĩa acceptance criteria theo **false-positive-rate**, khả năng không bỏ sót phần tử đã thêm theo contract và dữ liệu test.
+Test `TS.RANGE`/`TS.MRANGE` on a representative dataset covering retention, label filters, duplicate timestamps, compaction rules, aggregation buckets, and timezone/timestamp conventions.
 
-### 14.5. Custom module cần tài liệu serialization
+Checking that `TS.ADD` returns `OK` is insufficient to prove aggregation rules remain intact.
 
-Kiểm tra C/Rust module binary, Redis Modules API compatibility, dynamic linking, dữ liệu cũ trong RDB, snapshots, code load callbacks và cách phát hiện lỗi. Không nạp một module tự tìm thấy trên mạng vào instance có dữ liệu thật.
+### 14.4. Bloom Filters: False Positives Are Expected Behavior
 
-## 15. TTL, expiration và mốc thời gian restore
+Filters can return probabilistic false positives. Test capacity/error-rate settings, expansion, import/export, and new-version behavior. Rebuilding a filter in a different insertion order need not yield identical bit patterns while still behaving acceptably.
 
-TTL là phần semantics dễ sai vì thời gian backup, downtime và restore có thể khiến key bị xóa đúng theo clock dù chúng tồn tại lúc snapshot.
+Define acceptance criteria by **false-positive rate** and zero false negatives per contract on test fixtures.
+
+### 14.5. Custom Modules Require Serialization Docs
+
+Inspect C/Rust module binaries, Redis Modules API compatibility, dynamic linking, legacy data inside RDBs, snapshots, load callbacks, and failure modes. Never load an unvetted module found online into an instance with real data.
+
+## 15. TTL, Expiration, and Restore Timestamps
+
+TTL semantics easily cause surprises because backup duration, downtime, and restore time can legitimately purge keys by wall clock even though they existed at snapshot time.
 
 ~~~redis
 SET lab:upgrade:token abc EX 120
 PTTL lab:upgrade:token
 ~~~
 
-### 15.1. Expiration dùng deadline
+### 15.1. Expirations Use Deadlines
 
-Redis lưu thời điểm hết hạn của key. Key còn hai phút lúc backup nhưng restore sau mười phút có thể đã expired và bị loại khi load/lookup.
+Redis stores key expiration timestamps. A key with two minutes remaining at backup restored ten minutes later may be expired and dropped on load or lookup.
 
-Vì vậy **key count sau restore khác trước backup chưa nhất thiết do file hỏng**.
+Thus, **a key count mismatch post-restore does not automatically mean file corruption**.
 
-### 15.2. Kiểm tra TTL có hệ thống
+### 15.2. Systematic TTL Testing
 
-- TTL=-2 (key không có), -1 (còn key nhưng không TTL), giá trị không âm.
-- PTTL theo milliseconds nếu cần độ phân giải cao.
-- Snapshot timestamp và restoration start time.
-- Expiry/renewal của session, lock và idempotency markers.
-- Behavior khi key hết hạn trong lúc app đang xử lý.
+- `TTL=-2` (missing key), `-1` (exists without TTL), non-negative values.
+- `PTTL` in milliseconds when high resolution is needed.
+- Snapshot timestamp vs. restoration start time.
+- Expiry/renewal of sessions, locks, and idempotency markers.
+- Behavior when a key expires while the app is processing.
 
-### 15.3. SET thường và KEEPTTL
+### 15.3. Plain SET vs. KEEPTTL
 
-Một service mới có thể thay code refresh cache và vô tình gỡ TTL qua SET thường. File restore vẫn đúng nhưng key sau update trở nên persistent ngoài ý muốn.
+A new service release updating cache-refresh code can accidentally strip TTL via plain `SET`. The restored file is valid, yet updated keys become unintentionally persistent.
 
-Test logic Java với **SET ... KEEPTTL**, EX/PX hoặc API Duration tương ứng.
+Test Java logic using **`SET ... KEEPTTL`**, `EX`/`PX`, or matching `Duration` APIs.
 
-### 15.4. Expiration có thể là rủi ro bảo mật
+### 15.4. Expiration Can Be a Security Risk
 
-Giữ token lâu hơn deadline có thể nghiêm trọng hơn mất một cache key. Acceptance tests cần bao gồm **security invariants**: revoke, expire, refresh, stale window.
+Keeping a token alive past its deadline can be worse than losing a cache key. Acceptance tests must verify **security invariants**: revocation, expiration, refresh, and stale windows.
 
-## 16. Kiểu dữ liệu chuyên biệt và trạng thái ẩn
+## 16. Specialized Data Types and Hidden State
 
-Kiểm tra GET/SET là chưa đủ khi module Redis dùng Streams, Sorted Sets, Lists, Hashes và các cấu trúc chuyên biệt.
+Testing `GET`/`SET` is insufficient when workloads use Streams, Sorted Sets, Lists, Hashes, and specialized structures.
 
-### 16.1. Streams và consumer groups
+### 16.1. Streams and Consumer Groups
 
-Trên **dataset lab** với group tồn tại:
+On a **lab dataset** with an existing group:
 
 ~~~bash
 redis-cli XINFO STREAM lab:upgrade:stream
@@ -677,117 +677,117 @@ redis-cli XINFO GROUPS lab:upgrade:stream
 redis-cli XPENDING lab:upgrade:stream group-name
 ~~~
 
-So sánh:
+Compare:
 
-- Entry IDs và payload.
-- Group last-delivered ID.
+- Entry IDs and payloads.
+- Group `last-delivered-id`.
 - Pending Entries List (PEL).
-- Consumer ownership và delivery count theo contract.
-- XACK/XAUTOCLAIM behavior sau restore.
-- Trimming, retention và retry/dedup.
+- Consumer ownership and delivery counts per contract.
+- `XACK`/`XAUTOCLAIM` behavior post-restore.
+- Trimming, retention, and retry/dedup.
 
-**Chỉ khôi phục XADD entries mà thiếu PEL/consumer group state** có thể khiến work được xử lý lặp hoặc bỏ sót.
+**Restoring only `XADD` entries without PEL/consumer group state** can cause duplicated or missed work.
 
 ### 16.2. Sorted Sets
 
-Test score precision, ordering của những members đồng điểm, ZRANGE, ZSCORE, range-by-score, pagination. Redis dùng floating-point score và không phải mọi số thập phân tùy ý đều được biểu diễn chính xác.
+Test score precision, tie-breaking order among equal-score members, `ZRANGE`, `ZSCORE`, range-by-score, and pagination. Redis uses floating-point scores, so not every arbitrary decimal is represented exactly.
 
-### 16.3. Encodings nội bộ không phải application contract
+### 16.3. Internal Encodings Are Not Application Contracts
 
-Redis có thể thay đổi encoding của Hash/Set/List giữa releases. OBJECT ENCODING là tool chẩn đoán, không nên dùng làm điều kiện nghiệp vụ, không nên dựa vào thứ tự scan như một thứ tự ổn định.
+Redis can change internal encodings of Hashes/Sets/Lists across releases. `OBJECT ENCODING` is a diagnostic tool—never rely on it for business logic, and never rely on `SCAN` iteration order as stable.
 
 ### 16.4. Bitmap, HyperLogLog, Geo
 
-Test GETBIT/BITCOUNT với offsets, PFCOUNT với sai số ước lượng, GEOSEARCH radius/co-ordinates và boundary cases. Nếu serializer đổi, binary values có thể bị hỏng mà DB size vẫn bình thường.
+Test `GETBIT`/`BITCOUNT` with offsets, `PFCOUNT` within error bounds, and `GEOSEARCH` radii/coordinates plus boundary cases. If serializers change, binary values can break while `DBSIZE` looks normal.
 
-### 16.5. Data parity phải có invariant
+### 16.5. Data Parity Must Include Invariants
 
-Không chỉ so key count. Một RDB 1 triệu keys có thể chứa cùng số lượng key nhưng sai TTL, Streams offsets, ZSet scores hay module index. Kiểm tra invariants gắn nghiệp vụ.
+Do not compare only key counts. A 1-million-key RDB can have identical counts while differing in TTLs, Stream offsets, ZSet scores, or module indexes. Verify business invariants.
 
-## 17. Lua scripts, Redis Functions và khả năng khôi phục
+## 17. Lua Scripts, Redis Functions, and Recoverability
 
-Redis hỗ trợ Lua scripting qua EVAL/EVALSHA; các phiên bản mới có **Redis Functions** với hệ thống quản lý library riêng.
+Redis supports Lua scripting via `EVAL`/`EVALSHA`; newer releases add **Redis Functions** with a dedicated library management system.
 
-### 17.1. Lua script cache không phải cơ chế lưu source bền vững thay cho ứng dụng
+### 17.1. Lua Script Cache Is Not Durable Storage Replacing Application Source
 
-Ứng dụng dùng EVALSHA có thể nhận **NOSCRIPT** khi script không có trong script cache, ví dụ sau restart hoặc failover. Cần chiến lược load/retry bằng EVAL hoặc SCRIPT LOAD phù hợp.
+Apps using `EVALSHA` can hit **`NOSCRIPT`** when scripts are missing from cache, such as after restarts or failovers. Maintain a load/retry strategy using `EVAL` or `SCRIPT LOAD`.
 
-**Không giả định script cache sống vĩnh viễn qua mọi upgrade** hoặc NOSCRIPT có nghĩa Redis command bị mất tương thích.
+**Never assume the script cache survives every upgrade** or treat `NOSCRIPT` as a Redis command incompatibility.
 
-### 17.2. Redis Functions có lifecycle riêng
+### 17.2. Redis Functions Have Their Own Lifecycle
 
-Tại các phiên bản hỗ trợ:
+On supporting versions:
 
 ~~~bash
 redis-cli FUNCTION LIST
 redis-cli FUNCTION STATS
 ~~~
 
-Library functions có cơ chế persistence/replication phù hợp server, nhưng trong migration vẫn phải kiểm tra liệu library source, function names, engine version và ACL có sẵn trên target sau restore.
+Function libraries have server-appropriate persistence/replication, yet migrations must still confirm library sources, function names, engine versions, and ACLs exist on target post-restore.
 
-### 17.3. Mỗi function/script cũng cần same-slot ở Cluster
+### 17.3. Functions/Scripts Also Need Same-Slot Routing in Cluster
 
-Một FCALL/EVAL truy cập nhiều keys phải khai báo và tuân thủ Cluster key routing; nâng cấp library không xóa ràng buộc CROSSSLOT.
+An `FCALL`/`EVAL` touching multiple keys must declare and respect Cluster key routing; upgrading libraries does not remove `CROSSSLOT` constraints.
 
-### 17.4. Test rollback behavior và idempotency
+### 17.4. Test Rollback Behavior and Idempotency
 
-MULTI/EXEC hoặc script có thể trả runtime error sau khi một số writes đã chạy. Nâng cấp không mang đến rollback SQL. Test retry khi timeout hoặc NOSCRIPT và dùng operation ID/dedup với workflow có side effects.
+`MULTI`/`EXEC` or scripts can return runtime errors after earlier writes succeeded. Upgrades do not add SQL-style rollbacks. Test retries on timeouts or `NOSCRIPT` and use operation IDs/dedup for side-effecting workflows.
 
-### 17.5. Function code được quản lý như artifact có version
+### 17.5. Manage Function Code as Versioned Artifacts
 
-Lưu library code ở source control/deployment pipeline, ghi checksum/version và test tính đúng. Không dựa duy nhất vào việc function tồn tại trên Redis hiện tại để có thể khôi phục nó trong disaster recovery.
+Keep library source in version control / deployment pipelines, record checksums/versions, and test correctness. Never rely solely on functions living on current Redis for disaster recovery.
 
-## 18. Compatibility của Java client và serializer
+## 18. Java Client and Serializer Compatibility
 
-Một nâng cấp Redis server thường đi kèm đổi Java client (Lettuce/Jedis), Spring Data Redis, Spring Boot hoặc JDK. Đó là **một bề mặt tương thích khác**.
+A Redis server upgrade often accompanies upgrading Java clients (Lettuce/Jedis), Spring Data Redis, Spring Boot, or JDK. That is **another compatibility surface**.
 
-### 18.1. Những thứ cần khóa phiên bản
+### 18.1. Components to Pin Versions For
 
-| Thành phần | Kiểm thử |
+| Component | Tests |
 | --- | --- |
-| JDK runtime | TLS, DNS, virtual threads, timeouts, charset |
+| JDK runtime | TLS, DNS, virtual threads, timeouts, charsets |
 | Lettuce/Jedis | RESP mode, Cluster topology, retries, command support |
-| Spring Data Redis | RedisTemplate/Reactive API, transactions, serializers |
+| Spring Data Redis | `RedisTemplate`/Reactive APIs, transactions, serializers |
 | Jackson/JSON codec | JSON numeric/null/date compatibility |
-| Binary codec | Schema version/protobuf/Java serialization |
-| Cache abstraction | TTL, serialization, cache key generation |
+| Binary codec | Schema versions / protobuf / Java serialization |
+| Cache abstraction | TTLs, serialization, cache key generation |
 | Observability | Micrometer, native command latency metrics |
 | Connection security | ACL username, password, TLS CA/SNI |
 | Operational scripts | CLI version, shell tools, backup/restore code |
 
-### 18.2. Java serializer không phải Redis encoding
+### 18.2. Java Serializers Are Not Redis Encodings
 
-Redis nhận bytes. Khi chuyển một service từ **JdkSerializationRedisSerializer** sang **GenericJackson2JsonRedisSerializer** hoặc String codec, key cũ vẫn nằm ở server nhưng client mới có thể không giải mã được.
+Redis accepts bytes. Switching a service from **`JdkSerializationRedisSerializer`** to **`GenericJackson2JsonRedisSerializer`** or a String codec leaves old keys on the server unreadable by the new client.
 
-Cần test **old writes → new reads**, **new writes → old reads** nếu rollback client cần đọc dữ liệu mới, và migration schema/TTL.
+Test **old writes → new reads**, **new writes → old reads** if client rollback must read new data, plus schema/TTL migration.
 
-### 18.3. Key serializer thay đổi có thể đổi Cluster slot
+### 18.3. Changing Key Serializers Can Shift Cluster Slots
 
-Nếu Java client trước dùng StringRedisSerializer UTF-8 còn bản mới gắn prefix, đổi charset hoặc dùng binary serialized key, Redis tính CRC16 trên **bytes khác**, nên slot routing thay đổi.
+If an older Java client used UTF-8 `StringRedisSerializer` while a new version adds prefixes, alters charsets, or switches to binary-serialized keys, Redis hashes **different bytes** with CRC16, changing slot routing.
 
-Điều này có thể biến MGET cùng slot thành CROSSSLOT hoặc khiến application “mất key” vì tên thực thay đổi.
+That can turn same-slot `MGET` into `CROSSSLOT` or make the app "lose keys" because actual key names changed.
 
-### 18.4. Reply contract Java null/empty/exception
+### 18.4. Java Reply Contracts: Null, Empty, Exceptions
 
-Test ít nhất:
+Test at least:
 
-- GET missing key map ra null/empty Optional.
-- MGET nếu có missing values và preserve ordering.
-- HGETALL empty Hash và map types.
-- Streams consumer group replies và ack behavior.
-- ZSet double score/BigDecimal conversion.
+- `GET` missing key maps to `null` / empty `Optional`.
+- `MGET` with missing values and preserved ordering.
+- `HGETALL` empty Hash and map types.
+- Streams consumer group replies and ack behavior.
+- ZSet double score / `BigDecimal` conversion.
 - Lua integer/array replies.
 - Module JSON/Search/TimeSeries reply formats.
 
-### 18.5. Cảnh giác implicit retry
+### 18.5. Beware Implicit Retries
 
-Một phiên bản driver mới có thể thay timeout, backoff hoặc topology refresh defaults. Với INCR, XADD, payment idempotency marker, mất reply rồi retry có thể nhân đôi effect.
+Newer driver releases can alter timeout, backoff, or topology-refresh defaults. On `INCR`, `XADD`, or payment idempotency markers, losing a reply and retrying can double effects.
 
-Đo retry attempts, responses ambiguous, và có **application-level idempotency** cho operations không an toàn khi lặp.
+Measure retry attempts and ambiguous responses, and enforce **application-level idempotency** for operations unsafe to repeat.
 
-## 19. Smoke test Java trên Redis đích
+## 19. Java Smoke Test on Target Redis
 
-Ví dụ Java 17+ và Lettuce để test command cơ bản trên **Redis test**:
+Java 17+ and Lettuce example testing core commands on a **test Redis**:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -838,48 +838,48 @@ public final class RedisUpgradeSmokeTest {
 }
 ~~~
 
-### 19.1. Giới hạn của ví dụ
+### 19.1. Limitations of This Example
 
-- Chỉ dùng local Redis test, không chạy trên data production.
-- Mã chưa cấu hình TLS/ACL, retry, Cluster và command modules.
-- Không phải bộ compatibility test đầy đủ.
-- RedisClient production nên được quản lý/tái sử dụng theo lifecycle service.
+- Uses local test Redis only; never run against production data.
+- Code omits TLS/ACL, retries, Cluster, and module commands.
+- Not a complete compatibility suite.
+- Production `RedisClient` instances must be managed/reused per service lifecycle.
 
-### 19.2. Mở rộng bằng contract tests
+### 19.2. Expand With Contract Tests
 
-Một test suite thực cần kiểm tra Streams, JSON, Search, scripts, ACL, RESP3, Cluster routing, failover và restore parity theo những tính năng ứng dụng sử dụng.
+A real suite must test Streams, JSON, Search, scripts, ACLs, RESP3, Cluster routing, failover, and restore parity matching all features the app uses.
 
-### 19.3. Test đúng serialized bytes
+### 19.3. Test Actual Serialized Bytes
 
-Đừng chỉ test key mới tự tạo với serializer mới. Phải lấy **dataset cũ thực tế đã được scrub** và thử decode bằng client mới; nếu cần rollback, thử đọc **new writes bằng old client** trong môi trường cách ly.
+Do not test only freshly written keys from the new serializer. Pull a **scrubbed realistic old dataset** and decode it with the new client; if rollback is needed, test **new writes read by the old client** in isolation.
 
-## 20. Ma trận compatibility contract có thể tự động hóa
+## 20. Automatable Compatibility Contract Matrix
 
-Trước nâng cấp, chuyển assumptions của ứng dụng thành một bảng có **test owner, input, expected output, source result, target result và rollback result**.
+Before upgrading, turn application assumptions into a table tracking **test owner, input, expected output, source result, target result, and rollback result**.
 
-| ID | Nhóm | Hợp đồng cần kiểm tra | Mức quan trọng |
+| ID | Group | Contract to test | Criticality |
 | --- | --- | --- | --- |
-| CMD-01 | Core commands | GET/SET EX/MGET/INCR, nil và error handling | High |
-| CMD-02 | Streams | XREADGROUP, XACK, XAUTOCLAIM, group/PEL | Critical nếu làm queue |
-| CMD-03 | Transactions | WATCH/MULTI/EXEC và result decoding | Critical |
-| CMD-04 | Functions | FCALL/library/ACL/NOSCRIPT path | High nếu sử dụng |
-| CLI-01 | Java serializers | Old-value → new-reader và chiều ngược khi cần | Critical |
+| CMD-01 | Core commands | `GET`/`SET EX`/`MGET`/`INCR`, nil and error handling | High |
+| CMD-02 | Streams | `XREADGROUP`, `XACK`, `XAUTOCLAIM`, groups/PEL | Critical if used as queue |
+| CMD-03 | Transactions | `WATCH`/`MULTI`/`EXEC` and result decoding | Critical |
+| CMD-04 | Functions | `FCALL`/libraries/ACLs/`NOSCRIPT` paths | High if used |
+| CLI-01 | Java serializers | Old-value → new-reader and reverse if needed | Critical |
 | CLI-02 | RESP | RESP2/RESP3 reply maps, arrays, nulls, push | High |
-| CLI-03 | Routing | Cluster hash slot, MOVED/ASK, failover | Critical với Cluster |
-| DATA-01 | RDB | Restore đầy đủ trên exact target build | Critical |
-| DATA-02 | AOF | Manifest/base/incremental load đầy đủ | Critical nếu dùng AOF |
-| DATA-03 | TTL | Deadlines/session/lock, expiry semantics | High |
-| MOD-01 | JSON | JSON paths, encoding, native value | High |
+| CLI-03 | Routing | Cluster hash slots, `MOVED`/`ASK`, failover | Critical for Cluster |
+| DATA-01 | RDB | Full restore on exact target build | Critical |
+| DATA-02 | AOF | Full manifest/base/incremental load | Critical if using AOF |
+| DATA-03 | TTL | Deadlines/sessions/locks, expiry semantics | High |
+| MOD-01 | JSON | JSON paths, encoding, native values | High |
 | MOD-02 | Search | Index schemas, query/result parity | High |
-| MOD-03 | TimeSeries | Retention, aggregation và sample parity | High |
-| SEC-01 | ACL/TLS | Least privilege và handshake client | Critical |
-| OPS-01 | Monitoring | Exporter, slowlog, latency metrics | High |
-| OPS-02 | Backup | Backup fresh + restore drill | Critical |
-| OPS-03 | Rollback | RPO/RTO, new writes và recovery path | Critical |
+| MOD-03 | TimeSeries | Retention, aggregation, sample parity | High |
+| SEC-01 | ACL/TLS | Least privilege and client handshake | Critical |
+| OPS-01 | Monitoring | Exporters, slowlog, latency metrics | High |
+| OPS-02 | Backups | Fresh backup + restore drill | Critical |
+| OPS-03 | Rollback | RPO/RTO, new writes, recovery path | Critical |
 
-### 20.1. Mỗi test cần bằng chứng
+### 20.1. Every Test Needs Evidence
 
-Một dòng không nên chỉ ghi PASS bằng cảm nhận. Nên kèm:
+Never mark a row PASS by gut feel. Include:
 
 ~~~text
 Test ID: DATA-01
@@ -895,217 +895,217 @@ Owner: SRE + data owner
 Evidence: test run link/approved artifact
 ~~~
 
-### 20.2. Cấm biến UNKNOWN thành PASS
+### 20.2. Never Turn UNKNOWN Into PASS
 
-Nếu chưa kiểm thử RedisTimeSeries compaction rule hoặc legacy Java serializer, đánh dấu **NOT TESTED** và có risk owner. Không tự điền PASS vì PING thành công.
+If RedisTimeSeries compaction rules or a legacy Java serializer went untested, mark **NOT TESTED** with a risk owner. Never write `PASS` just because `PING` succeeded.
 
-### 20.3. Phân cấp mức nghiêm trọng
+### 20.3. Severity Classification
 
-- **Critical**: dữ liệu bị mất, sai quyền, không restore được, hoặc command nghiệp vụ chính lỗi.
-- **High**: chức năng quan trọng lỗi nhưng có phương án tạm thời đã kiểm chứng.
-- **Medium**: chỉ ảnh hưởng công cụ quản trị hoặc latency không đạt kỳ vọng, có workaround.
-- **Low**: tài liệu/metrics hiển thị khác nhưng không ảnh hưởng correctness.
+- **Critical**: data lost, wrong permissions, restore fails, or core business commands fail.
+- **High**: key functionality breaks, yet a verified workaround exists.
+- **Medium**: impacts only admin tooling or latency misses expectations with a workaround.
+- **Low**: docs or metrics display differently without affecting correctness.
 
-Mức độ phải dựa theo yêu cầu hệ thống, không cứng nhắc theo một mẫu chung.
+Base severity on system requirements rather than a rigid generic template.
 
-## 21. Thiết kế staging bằng bản sao dữ liệu đại diện
+## 21. Designing Staging With Representative Data Copies
 
-Một compatibility test chỉ với 5 key String thường không phát hiện lỗi của thực tế có hàng triệu Hash, Stream PEL, module JSON và key TTL.
+A compatibility test using five String keys will not catch issues seen with millions of Hashes, Stream PELs, JSON module keys, and TTLs.
 
-### 21.1. Nguyên tắc an toàn
+### 21.1. Safety Principles
 
-1. Sử dụng **backup/snapshot nhất quán** theo quy trình được chấp thuận.
-2. Tạo **bản sao bất biến** có checksum và version metadata.
-3. Khử dữ liệu nhạy cảm hoặc chọn dataset synthetic có cùng profile.
-4. Restore vào environment cô lập, **không kết nối nhầm production**.
-5. Khởi động binary đích với module/config tương ứng.
-6. Chờ restore/index rebuild và quan sát server logs.
-7. Chạy contract tests và data parity tests.
-8. Mô phỏng workload đại diện.
-9. Thử failover/restart/backup/restore của target.
-10. Ghi lại PASS/FAIL, mốc thời gian và artifact evidence.
+1. Use a **consistent backup/snapshot** generated per approved workflow.
+2. Create an **immutable copy** with checksums and version metadata.
+3. Scrub sensitive data or use a synthetic dataset matching production profiles.
+4. Restore into an isolated environment, **never accidentally connecting to production**.
+5. Boot target binary with matching modules and config.
+6. Wait for restore/index rebuild and inspect server logs.
+7. Run contract tests and data parity tests.
+8. Simulate representative workloads.
+9. Test failover/restart/backup/restore on target.
+10. Record PASS/FAIL, timestamps, and artifact evidence.
 
-### 21.2. Dataset đại diện nên có
+### 21.2. What a Representative Dataset Should Include
 
-- String với bytes lớn, ký tự Unicode, binary NUL nếu có.
-- Hash/Set/ZSet/List với nhiều phần tử và encoding edge cases.
-- Một số key không có TTL; TTL rất ngắn và rất dài.
-- Streams, consumer groups, PEL và pending deliveries.
+- Large Strings, Unicode characters, binary NULs if used.
+- Hashes/Sets/ZSets/Lists with varied sizes and encoding edge cases.
+- Keys without TTL, very short TTLs, and very long TTLs.
+- Streams, consumer groups, PELs, and pending deliveries.
 - Lua/Functions libraries.
-- JSON documents có nested values, nulls và numeric boundaries.
-- Search indexes với query suite chuẩn.
-- TimeSeries có retention/compaction labels.
-- Bloom filters và custom module data types khi được dùng.
-- Key names/hash tags với dấu ngoặc đặc biệt.
-- Large keys và hot-key profiles phù hợp production.
+- JSON documents with nested values, nulls, and numeric boundaries.
+- Search indexes with a standard query suite.
+- TimeSeries with retention/compaction labels.
+- Bloom filters and custom module types when used.
+- Key names/hash tags with special brace characters.
+- Large keys and hot-key profiles matching production.
 
-### 21.3. Không sao chép PII không cần thiết
+### 21.3. Never Copy PII Unnecessarily
 
-Nếu phải dùng production-like snapshot, tuân thủ quyền truy cập, encryption, retention và môi trường cách ly. Đừng xuất session tokens, credentials hoặc dữ liệu thanh toán ra máy developer.
+If production-like snapshots are unavoidable, enforce access controls, encryption, retention, and network isolation. Never export session tokens, credentials, or payment data to developer laptops.
 
-### 21.4. Kiểm tra module index readiness
+### 21.4. Check Module Index Readiness
 
-Module khởi động thành công có thể vẫn đang rebuild index. Readiness test cần kiểm tra query parity hoặc indexing completion theo API module; không chỉ đợi TCP port mở.
+A module booting cleanly may still be rebuilding indexes. Readiness checks must verify query parity or indexing completion via module APIs—not just waiting for a TCP port to open.
 
-### 21.5. Giữ mẫu test có tính lặp lại
+### 21.5. Keep Test Runs Reproducible
 
-Mỗi run ghi snapshot ID, Redis image digest, module binaries/checksums, Java dependency versions, config, command contract fixture và expected results. Nếu không thể lặp lại, một PASS lịch sử không đủ cho release mới.
+Each run must log snapshot ID, Redis image digest, module binaries/checksums, Java dependency versions, configs, command contract fixtures, and expected outputs. Without reproducibility, an old `PASS` means little for a new release.
 
-## 22. Backup nhất quán trước khi upgrade
+## 22. Consistent Backups Prior to Upgrade
 
-Một backup có giá trị khi **khôi phục được với quy trình đã test**. Chỉ tồn tại file chưa chứng minh tính đúng.
+A backup has value only when **restorable via a tested procedure**. File existence alone proves nothing.
 
-### 22.1. Những thành phần cần bảo toàn
+### 22.1. Components to Preserve
 
-| Loại | Tối thiểu cần xét |
+| Category | Minimum items to check |
 | --- | --- |
-| RDB standalone | Snapshot hoàn chỉnh, đúng version, config, checksum |
-| AOF multi-part | Manifest và tất cả base/incremental files được tham chiếu |
-| Redis Cluster | Từng shard dataset, topology và chính sách phối hợp thời điểm |
-| Redis Functions | Libraries hoặc triển khai source artifacts được kiểm chứng |
-| Modules | Module binaries/packages, versions, config và dữ liệu custom |
-| Java app | Serializer/version contract, migrations, seed metadata |
-| Security | ACL/TLS configuration được sao lưu an toàn và tách quyền |
-| Operations | Backup restore scripts, monitoring và alerting config |
+| Standalone RDB | Complete snapshot, exact version, config, checksums |
+| Multi-part AOF | Manifest and all referenced base/incremental files |
+| Redis Cluster | Every shard dataset, topology, and timestamp coordination policy |
+| Redis Functions | Libraries or verified deployment source artifacts |
+| Modules | Module binaries/packages, versions, configs, and custom data |
+| Java app | Serializer/version contracts, migrations, seed metadata |
+| Security | ACL/TLS configs backed up securely with separated permissions |
+| Operations | Backup/restore scripts, monitoring, and alerting configs |
 
-### 22.2. Redis Cluster backup không phải một snapshot cluster-wide tự động
+### 22.2. Redis Cluster Backups Are Not Automatic Cluster-Wide Snapshots
 
-Mỗi primary sở hữu một phần dataset, mỗi replica có trạng thái riêng. Sao lưu một node không sao lưu đủ cả Cluster; sao lưu các nodes lần lượt không nhất thiết tạo **một ảnh chụp giao dịch nguyên tử toàn Cluster**.
+Each primary owns part of the dataset, and each replica tracks its own state. Backing up one node does not back up the Cluster; backing up nodes sequentially does not create a **Cluster-wide atomic transaction snapshot**.
 
-Nếu ứng dụng đòi consistency xuyên shard, phải định nghĩa phương pháp phối hợp writes/application checkpoint và kiểm tra RPO phù hợp.
+If your app requires cross-shard consistency, define write-coordination/application-checkpoint rules and check RPO accordingly.
 
-### 22.3. Chụp trước cutover và sau khi ổn định
+### 22.3. Capture Pre-Cutover and Post-Stabilization
 
-Một chiến lược thường có:
+A solid strategy usually includes:
 
-- **Pre-upgrade immutable backup** với compatibility đã kiểm tra cho rollback binary cũ.
-- **Cutover checkpoint** lưu mốc writes/topology.
-- **Post-upgrade backup** sau khi hệ thống mới ổn định, không dùng thay thế bản trước cutover.
-- **Offsite/cross-failure-domain copy** theo RPO và chính sách bảo mật.
-- **Restore drill** không phụ thuộc duy nhất vào môi trường production còn sống.
+- **Pre-upgrade immutable backup** verified compatible with old-binary rollback.
+- **Cutover checkpoint** recording write offsets/topology.
+- **Post-upgrade backup** once the new system stabilizes, never replacing the pre-cutover point.
+- **Offsite/cross-failure-domain copy** per RPO and security policy.
+- **Restore drill** independent of the live production environment.
 
-### 22.4. Vấn đề encryption/checksum
+### 22.4. Encryption and Checksum Concerns
 
-Backup trong cloud cần mã hóa, kiểm soát keys, quyền đọc và retention. Checksum giúp phát hiện hỏng bytes khi vận chuyển nhưng không chứng minh data parity hoặc correctness. Thử giải mã và restore trên máy độc lập.
+Cloud backups need encryption, key controls, read restrictions, and retention. Checksums detect transit corruption, not data parity or correctness. Test decryption and restore on an independent host.
 
-### 22.5. Không chạm file active Redis
+### 22.5. Never Touch Active Redis Files
 
-Không copy đè, đổi tên, xóa hay “fix” AOF manifest/base/incremental khi Redis đang chạy. Muốn thay dữ liệu, hãy dùng quy trình restore offline trên instance cô lập hoặc cơ chế backup/provider chính thức.
+Never overwrite, rename, delete, or "fix" AOF manifest/base/incremental files while Redis is running. To swap data, run an offline restore on an isolated instance or use official backup/provider mechanisms.
 
-## 23. Chiến lược nâng cấp standalone, Sentinel và Cluster
+## 23. Upgrade Strategies for Standalone, Sentinel, and Cluster
 
-Không có một cách nâng cấp tối ưu cho mọi deployment. Tác động phụ thuộc HA, downtime, module compatibility và target versions.
+No single upgrade strategy fits every deployment. Impact varies with HA, downtime tolerance, module compatibility, and target versions.
 
 ### 23.1. Standalone Redis
 
-Những lựa chọn:
+Options:
 
-- Stop/start có maintenance window với backup/restore đã chuẩn bị.
-- Dựng instance mới song song và migrate dữ liệu theo quy trình nhất quán.
-- Thực hiện application cutover sau contract tests.
+- Stop/start during a maintenance window with prepared backup/restore.
+- Stand up a parallel new instance and migrate data consistently.
+- Cut over the application after contract tests pass.
 
-Đối với single standalone không có replica, việc dừng thường ảnh hưởng availability. Phải có RTO và phương án rollback.
+For a single standalone node with no replica, stopping impacts availability. Define RTO and rollback plans.
 
-### 23.2. Sentinel với primary/replica
+### 23.2. Sentinel With Primary/Replica
 
-Có thể thiết kế rolling upgrade khi **đúng cặp Redis versions hỗ trợ replication compatibility** và topology an toàn. Không giả định nâng replica lên target rồi attach primary cũ luôn hoạt động với mọi major versions/modules.
+Rolling upgrades can be designed when **the exact Redis version pair supports replication compatibility** and topology is healthy. Never assume upgrading a replica and attaching it to an old primary works across all major versions or modules.
 
-Trước khi promote:
+Before promoting:
 
-- Replica mới hoàn tất sync, offset/lag chấp nhận được.
-- Mọi module commands và Redis Functions cần thiết có trên node mới.
-- Cấu hình persistence/ACL/TLS không lệch.
-- Java client/Sentinel discovery nhìn đúng primary.
-- Có rollback theo hướng binary/data đã được thử.
+- New replica finished syncing with acceptable offset/lag.
+- All required module commands and Redis Functions exist on the new node.
+- Persistence/ACL/TLS configs match.
+- Java client/Sentinel discovery sees the right primary.
+- Binary/data rollback path has been tested.
 
 ### 23.3. Redis Cluster
 
-Mỗi shard có primary/replica và slot ownership riêng. Trong rolling upgrade, có thể cùng lúc tồn tại các versions khác nhau **chỉ trong phạm vi compatibility được vendor hỗ trợ và kiểm thử**.
+Each shard owns its primary/replica pair and slots. During a rolling upgrade, mixed versions may coexist **only within vendor-supported and tested compatibility windows**.
 
-Kiểm tra:
+Verify:
 
-- Cluster bus/protocol và node join behavior.
-- Routing MOVED/ASK/TRYAGAIN qua client.
-- Slot states migrating/importing; hạn chế reshard trùng upgrade nếu không có kế hoạch.
-- Replica synchronization giữa versions và module data.
-- Failover election và role changes.
-- Persistence của primary mới sau promotion.
-- Health/coverage của 16.384 slots.
+- Cluster bus/protocol and node join behavior.
+- Client handling of `MOVED`/`ASK`/`TRYAGAIN`.
+- `migrating`/`importing` slot states; avoid resharding during upgrades unless planned.
+- Cross-version replica sync and module data handling.
+- Failover election and role transitions.
+- Persistence on the newly promoted primary.
+- Health/coverage of all 16,384 slots.
 
-### 23.4. Blue-green migration
+### 23.4. Blue-Green Migration
 
-Dựng toàn bộ Redis đích song song cho phép kiểm thử dài hơn và giảm rủi ro trực tiếp với nguồn. Tuy vậy **data synchronization giữa blue và green** và cutover writes mới là phần khó: không tự bảo đảm atomicity hoặc exactly-once.
+Standing up a full parallel target Redis allows longer testing and lowers direct risk to source. Still, **data synchronization between blue and green** plus write cutover are the hard parts: atomicity and exactly-once are not automatic.
 
-Có thể cần application dual-read/dual-write có versioning, event log/replay và reconciliation; với cache có thể rebuild, bỏ dữ liệu cũ có thể đơn giản hơn.
+You may need versioned dual-read/dual-write, event log replay, and reconciliation; for rebuildable caches, dropping stale data can be simpler.
 
 ### 23.5. Managed Redis
 
-Cloud provider có thể có in-place major upgrade hỗ trợ/dừng các cặp version nhất định. Theo hướng dẫn provider thực tế, không cố thay file binary/dir/config thủ công như self-hosted. Xác minh hành vi backup, module availability, rollback và maintenance window theo chính provider.
+Cloud providers may offer in-place major upgrades supporting or blocking specific version pairs. Follow provider docs—never attempt manual binary/dir/config swaps as in self-hosted setups. Verify provider behavior for backups, modules, rollbacks, and maintenance windows.
 
-## 24. Thứ tự nâng cấp client và server
+## 24. Upgrade Ordering Between Client and Server
 
-Một trong những lựa chọn quan trọng là nâng Java client trước hay Redis server trước.
+A critical decision is whether to upgrade the Java client first or the Redis server first.
 
-### 24.1. Quy tắc an toàn có điều kiện
+### 24.1. Conditional Safety Rule
 
-Nếu Java client version mới **hỗ trợ cả Redis version cũ và mới**, có thể nâng client trước để chuẩn bị protocol/telemetry và giữ API ở feature level cũ.
+If the newer Java client version **supports both old and new Redis versions**, upgrade the client first for protocol/telemetry readiness while keeping API usage at the old feature level.
 
-Sau đó nâng server; cuối cùng **bật những features mới theo feature flag** sau khi tất cả nodes sẵn sàng.
+Next, upgrade the server; finally **enable new features via feature flags** once every node is ready.
 
-### 24.2. Vì sao không bật command mới khi fleet còn mixed versions?
+### 24.2. Why Not Enable New Commands While the Fleet Runs Mixed Versions?
 
-Giả sử application bắt đầu gọi FCALL nhưng một số Redis nodes chưa hỗ trợ hoặc chưa có function library. Request routing tới node cũ có thể trả unknown command hoặc function not found.
+Suppose the app starts calling `FCALL` before every Redis node supports it or holds the function library. Requests routed to older nodes hit unknown command or function-not-found errors.
 
-Giữ feature flag tắt cho tới khi toàn fleet và ACL đã được kiểm chứng. Tránh split-brain behavior giữa những shard hoặc AZ.
+Keep feature flags off until the entire fleet and ACLs are verified. Avoid split-brain behavior across shards or AZs.
 
-### 24.3. Rolling client upgrade và serializer
+### 24.3. Rolling Client Upgrades and Serializers
 
-Ngay cả khi server đã cùng version, hai nhóm Java pods với serializer cũ/mới có thể **ghi đè dữ liệu của nhau theo hai formats**. Nếu rolling app, phải bảo đảm old-read/new-write contract hoặc dùng versioned namespace.
+Even when servers share one version, two groups of Java pods using old vs. new serializers can **overwrite each other's data in two formats**. During rolling app deploys, guarantee old-read/new-write contracts or use versioned namespaces.
 
-### 24.4. Client rollback cần dữ liệu đọc được hai chiều
+### 24.4. Client Rollback Needs Bidirectional Readability
 
-Nếu Java mới ghi format mới, rollback ứng dụng cũ có thể fail. Đây là **backward/forward compatibility của application schema**, độc lập với Redis RDB file version.
+If new Java writes a new format, rolling back to the old app can fail. This is **backward/forward compatibility of application schemas**, independent of Redis RDB file versions.
 
-### 24.5. Một đề xuất deployment phases
+### 24.5. Sample Deployment Phases
 
 ~~~text
 Phase 0: Inventory / compatibility matrix
-Phase 1: Target build, modules and backups verified
+Phase 1: Target build, modules, and backups verified
 Phase 2: Java clients compatible with both versions
 Phase 3: Redis staging restore + contract tests
 Phase 4: Canary shard/node or blue-green subset
 Phase 5: Full rollout; old features still enabled
-Phase 6: Enable new commands/serializer via flags
+Phase 6: Enable new commands/serializers via flags
 Phase 7: Monitor; post-upgrade backup; close rollback window
 ~~~
 
-Đây là trình tự mẫu, phải điều chỉnh theo khả năng HA/compatibility của phiên bản và yêu cầu dữ liệu.
+Adjust this sample sequence for your version's HA/compatibility traits and data requirements.
 
-## 25. Go/no-go gates cho cutover
+## 25. Go/No-Go Gates for Cutover
 
-Một kế hoạch nên có cổng quyết định rõ ràng để tránh “chắc ổn, cứ thử”.
+Plans need crisp decision gates rather than "looks good, let's try."
 
-| Gate | Điều kiện PASS | BLOCK nếu |
+| Gate | PASS condition | BLOCK if |
 | --- | --- | --- |
-| Inventory | Chốt exact server/client/module versions | Không biết module/runtime đang dùng |
-| Backup | Restore test đủ dữ liệu và dependencies | Chỉ có file nhưng chưa thử |
-| Commands | All critical paths PASS | Unknown command/unsupported option |
-| Protocol | RESP2/3 parser/driver PASS | Null/map/push decoding sai |
-| Module data | Load/query parity PASS | Decoder/index incompatible |
-| TTL/Streams | Expiry/PEL invariants PASS | Mất pending work hoặc TTL sai |
-| ACL/TLS | Least privilege và connectivity PASS | NOPERM/handshake blocking |
-| Topology | Cluster/Sentinel failover tests PASS | Missing slots/redirect loop |
-| Performance | Latency p99, CPU/RAM/Disk/NIC headroom | Thua SLO/RTO |
-| Rollback | Thử rollback và đối soát writes mới | Không có cách giữ RPO chấp nhận được |
-| Observability | Dashboard, alerts, runbook active | Không biết phát hiện lỗi sau cutover |
+| Inventory | Exact server/client/module versions locked | Unclear which modules/runtimes are in use |
+| Backup | Restore test covers all data and dependencies | Files exist without restore testing |
+| Commands | All critical paths PASS | Unknown command or unsupported option |
+| Protocol | RESP2/3 parsers/drivers PASS | Null/map/push decoding errors |
+| Module data | Load/query parity PASS | Incompatible decoder/index |
+| TTL/Streams | Expiry/PEL invariants PASS | Lost pending work or bad TTLs |
+| ACL/TLS | Least privilege and connectivity PASS | `NOPERM` / handshake blockers |
+| Topology | Cluster/Sentinel failover tests PASS | Missing slots / redirect loops |
+| Performance | p99 latency, CPU/RAM/Disk/NIC headroom | Breaches SLO/RTO |
+| Rollback | Tested rollback and new-write reconciliation | No way to preserve acceptable RPO |
+| Observability | Dashboards, alerts, runbooks active | Blind to post-cutover failures |
 
-### 25.1. Gate quan trọng không được bỏ vì gần hết thời gian
+### 25.1. Critical Gates Must Not Be Waived Under Time Pressure
 
-Nếu restore RDB thất bại hoặc chưa có plan cho writes sau rollback, đó là **BLOCKED** với dữ liệu quan trọng. Không chuyển sang production chỉ vì phần command GET/SET đã PASS.
+If RDB restore fails or post-rollback writes have no plan, status is **BLOCKED** for critical data. Never push to production just because `GET`/`SET` commands passed.
 
-### 25.2. Tài liệu hóa acceptance thresholds
+### 25.2. Document Acceptance Thresholds
 
-Ví dụ (cần đổi theo dịch vụ):
+Example (customize per service):
 
 ~~~text
 Restore test: no missing critical keys beyond expected TTL expiry
@@ -1117,13 +1117,13 @@ Backup age: within RPO
 Rollback drill duration: within RTO
 ~~~
 
-Một ngưỡng p99 10 ms có thể hợp lý với service này nhưng không phải chuẩn chung của Redis.
+A 10 ms p99 target may suit one service yet is not a universal Redis rule.
 
-## 26. Đo tương thích hiệu năng và resource limits
+## 26. Measuring Performance Compatibility and Resource Limits
 
-Một command tương thích cú pháp vẫn có thể **đổi latency, CPU hoặc memory footprint** sau khi engine, module index hoặc client đổi.
+Syntactically compatible commands can still **shift latency, CPU, or memory footprint** when engines, module indexes, or clients change.
 
-### 26.1. Những metric phải đo
+### 26.1. Metrics to Measure
 
 ~~~bash
 redis-cli INFO stats
@@ -1135,67 +1135,67 @@ redis-cli INFO persistence
 redis-cli INFO replication
 ~~~
 
-Đi kèm Java call histograms, pool wait, retries, output bytes, OS CPU RSS/cgroup, disk I/O và TCP RTT.
+Pair with Java call histograms, pool wait times, retries, output bytes, OS CPU/RSS/cgroup metrics, disk I/O, and TCP RTT.
 
-### 26.2. So cùng workload và sample window
+### 26.2. Compare Identical Workloads and Sample Windows
 
-So Redis A với B cần giữ tương đương dataset, key sizes, hit/miss, request mix, concurrency, load duration, warm-up, modules và persistence settings.
+Comparing Redis A vs. B requires matching datasets, key sizes, hit/miss ratios, request mix, concurrency, test duration, warmup, modules, and persistence settings.
 
-Nếu target bật Search index mới còn source không có, đừng kết luận mọi thay đổi CPU đều do core Redis server nâng version.
+If target enables a new Search index absent on source, do not blame every CPU difference on the core Redis server upgrade.
 
-### 26.3. Key encoding và memory overhead
+### 26.3. Key Encoding and Memory Overhead
 
-Một Redis release có thể thay internal encoding và memory overhead. Dù dữ liệu giống, used_memory hoặc RSS có thể thay đổi. Cần đủ headroom cho upgrade, index rebuild, replication full sync và background rewrite.
+A Redis release can alter internal encodings and memory overhead. Even with identical data, `used_memory` or RSS can shift. Keep enough headroom for upgrades, index rebuilds, replication full syncs, and background rewrites.
 
-### 26.4. Cold cache sau cutover
+### 26.4. Cold Cache After Cutover
 
-Nếu migration cache chọn rebuild thay vì copy, p99 và SQL fallback có thể tăng tạm thời. Cần giới hạn refill concurrency, warm selected keys và kiểm soát database overload. Không đánh giá target bằng load test không đại diện cold-start window.
+If a cache migration rebuilds instead of copying, p99 and SQL fallback load spike temporarily. Rate-limit refill concurrency, pre-warm selected keys, and protect databases from overload. Never evaluate target using load tests that skip the cold-start window.
 
-### 26.5. Module query performance
+### 26.5. Module Query Performance
 
-FT.SEARCH/TS.MRANGE/JSON.MGET có thể thay cách xử lý và memory profile. Đo query latency và result parity; throughput tăng mà results sai không đạt compatibility.
+`FT.SEARCH`/`TS.MRANGE`/`JSON.MGET` can change execution behavior and memory profiles. Measure query latency and result parity; higher throughput with wrong results fails compatibility.
 
-## 27. Rollback, downgrade và kiểm soát writes sau cutover
+## 27. Rollback, Downgrade, and Post-Cutover Write Control
 
-Rollback gồm **hai vấn đề riêng**:
+Rollback encompasses **two distinct problems**:
 
-1. Có thể khởi động hệ thống/binary cũ an toàn?
-2. Có thể khôi phục dữ liệu đúng, không mất hoặc nhân đôi writes đã phát sinh trên hệ mới?
+1. Can the old system/binary start safely?
+2. Can data be recovered accurately without losing or duplicating writes created on the new system?
 
-### 27.1. Vì sao chỉ giữ image cũ không đủ?
+### 27.1. Why Keeping the Old Image Alone Is Insufficient
 
-Redis cũ có thể không đọc RDB/AOF mới. Module cũ có thể không decode dữ liệu mới. Java cũ có thể không đọc serializer format mới. Rollback chỉ bằng đổi image tag là **rủi ro mất dữ liệu**.
+Older Redis may reject newer RDB/AOFs. Older modules may fail to decode new data. Older Java apps may fail to decode new serializer formats. Rolling back solely by switching image tags **risks data loss**.
 
-### 27.2. Rollback về backup trước cutover
+### 27.2. Rolling Back to a Pre-Cutover Backup
 
-Đây là một lựa chọn khi RPO cho phép mất writes từ cutover tới lúc rollback, hoặc khi có event log/replay để bù.
+This works when RPO tolerates losing writes between cutover and rollback, or when an event log/replay restores them.
 
-Cần xác định **write freeze/quiesce boundary**, operation IDs, consumer group positions và cách đối soát sau phục hồi.
+Define the **write freeze/quiesce boundary**, operation IDs, consumer group positions, and post-recovery reconciliation steps.
 
-### 27.3. Dual-write không tự là transaction
+### 27.3. Dual-Write Is Not Automatically a Transaction
 
-Ghi A rồi B là hai thao tác độc lập có thể thành công một phần. Một lỗi mạng giữa hai writes có thể tạo divergence. Muốn dùng dual-write, cần idempotency, versioning, reconciliation, queue/outbox và runbook khi một chiều thất bại.
+Writing A then B consists of two independent calls that can succeed partially. A network glitch between them creates divergence. Safe dual-write requires idempotency, versioning, reconciliation, queues/outboxes, and runbooks for one-sided failures.
 
-### 27.4. Feature flag cho schema/command mới
+### 27.4. Feature Flags for New Schemas/Commands
 
-Hãy giữ các command/format mà bản cũ không hiểu **chưa được bật** trong cửa sổ rollback nếu architecture cho phép. Nhưng điều này cũng không bảo đảm rollback format RDB nếu Redis mới đã đổi encoding khi save. Cần test thực tế.
+Keep commands/formats unrecognized by the old version **disabled** during the rollback window if architecture allows. Note this still does not guarantee RDB format rollback if the new Redis changed encodings upon saving—test empirically.
 
-### 27.5. Điều kiện đóng rollback window
+### 27.5. Conditions to Close the Rollback Window
 
-Chỉ tuyên bố kết thúc rollback window khi:
+Declare the rollback window closed only when:
 
-- Post-upgrade backup đã restore test được.
-- Có data reconciliation đạt yêu cầu.
-- Java clients và modules ổn định.
-- SLO/monitoring đạt ngưỡng trong thời gian xác định.
-- Disaster recovery plan cho target đã được cập nhật.
-- Người chịu trách nhiệm chấp thuận rủi ro downgrade đã thay đổi.
+- Post-upgrade backups pass restore tests.
+- Data reconciliation passes acceptance.
+- Java clients and modules are stable.
+- SLOs/monitoring hold within thresholds over the target period.
+- Target disaster recovery plans are updated.
+- Responsible owners accept the changed downgrade risk posture.
 
-## 28. Runbook nâng cấp Redis có kiểm chứng tương thích
+## 28. Compatibility-Verified Redis Upgrade Runbook
 
-Đây là **khung quy trình**, không phải lệnh production có thể sao chép nguyên xi. Cần điều chỉnh theo topology, nhà cung cấp, phiên bản, độ quan trọng của dữ liệu và quyền vận hành.
+This is a **process framework**, not production commands to copy verbatim. Adapt for topology, provider, versions, data criticality, and operational permissions.
 
-### 28.1. Preflight: chốt phạm vi và artifacts
+### 28.1. Preflight: Lock Scope and Artifacts
 
 ~~~text
 Source Redis + module versions:
@@ -1204,16 +1204,16 @@ Old/new Java clients and serializers:
 Standalone/Sentinel/Cluster topology:
 Services and key groups affected:
 Maintenance window and availability requirement:
-Latency SLO, RPO and RTO:
+Latency SLO, RPO, and RTO:
 Rollback owner, incident commander:
-Target build and backup tool checksum:
+Target build and backup tool checksums:
 ~~~
 
-Ghi thông tin không nhạy cảm, tuyệt đối không đưa passwords/tokens vào report.
+Record only non-sensitive details; never include passwords or tokens in reports.
 
-### 28.2. Kiểm tra command/module/config
+### 28.2. Check Commands, Modules, and Config
 
-Trên nguồn và Redis đích **test**:
+On source and **test** target Redis:
 
 ~~~bash
 redis-cli INFO server
@@ -1225,181 +1225,181 @@ redis-cli COMMAND INFO XREADGROUP
 redis-cli COMMAND INFO FCALL
 ~~~
 
-Khi lệnh introspection không hỗ trợ do version/ACL, ghi **NOT TESTED** và dùng cách xác minh được vendor hỗ trợ. Không sửa production ACL chỉ để chạy thử.
+Where introspection commands are blocked by version/ACL, record **NOT TESTED** and use vendor-supported verification. Never weaken production ACLs just to run checks.
 
-### 28.3. Backup pre-upgrade bất biến
+### 28.3. Immutable Pre-Upgrade Backup
 
-Tạo snapshot theo phương pháp được hỗ trợ. Với RDB cần file hoàn chỉnh; AOF multi-part cần manifest và các file nó tham chiếu. Với Cluster cần đủ shards và đánh giá tính nhất quán xuyên shard.
+Take snapshots via a supported method. For RDB, verify a complete file; for multi-part AOF, preserve manifest and referenced files. For Cluster, cover all shards and assess cross-shard consistency.
 
-Sao lưu thêm module binaries/config và Java serializer contracts; có checksum, quyền truy cập và bản sao ngoài failure domain.
+Also back up module binaries/configs and Java serializer contracts, with checksums, access controls, and off-domain copies.
 
-### 28.4. Restore drill
+### 28.4. Restore Drill
 
-Khởi động server đích trên dữ liệu **copy trong môi trường cô lập**. Quan sát startup logs, INFO persistence, key counts, sample values/TYPE/PTTL, Stream PEL, module queries và Java contract tests.
+Boot the target server against a **copy in an isolated environment**. Inspect startup logs, `INFO persistence`, key counts, sample values/`TYPE`/`PTTL`, Stream PELs, module queries, and Java contract tests.
 
-### 28.5. Staging regression/failover
+### 28.5. Staging Regression/Failover
 
-Chạy:
+Execute:
 
 - Core commands/options, RESP2/RESP3.
-- ACL/TLS và module commands.
-- Redis Cluster same-slot, MOVED/ASK.
-- Sentinel/Cluster failover trên staging theo quy trình cho phép.
+- ACL/TLS and module commands.
+- Redis Cluster same-slot and `MOVED`/`ASK`.
+- Sentinel/Cluster failover in staging per approved workflow.
 - RDB/AOF restart/recovery.
-- Performance/cold cache/module index rebuild.
-- Rollback drill và reconciliation writes sau cutover.
+- Performance/cold-cache/module index rebuilds.
+- Rollback drill and post-cutover write reconciliation.
 
-### 28.6. Go/no-go
+### 28.6. Go/No-Go
 
-Không cutover nếu critical tests fail hoặc không biết phục hồi dữ liệu. Một PASS phải có exact version, expected vs actual results và evidence.
+Never cut over if critical tests fail or data recovery is unverified. Every `PASS` requires exact versions, expected vs. observed outcomes, and evidence.
 
-### 28.7. Cutover có kiểm soát
+### 28.7. Controlled Cutover
 
-- Xác định mốc dữ liệu và writes đang in-flight.
-- Nâng theo chiến lược đã test, không trộn reshard và module migration tùy hứng.
-- Chạy smoke Java trên đường đi thực.
-- Giữ features mới tắt nếu fleet mixed-version.
-- Theo dõi lỗi lệnh, ACL, serializer, network, replication, p99 và restore readiness.
+- Establish data checkpoints and track in-flight writes.
+- Upgrade via the tested strategy; never mix ad-hoc resharding and module migrations.
+- Run Java smoke tests on live paths.
+- Keep new features off while fleet versions are mixed.
+- Monitor command errors, ACLs, serializers, network, replication, p99, and restore readiness.
 
-### 28.8. Rollback theo điều kiện đã phê duyệt
+### 28.8. Approved Rollback Execution
 
-Nếu lỗi critical, dừng rollout và áp dụng rollback đã được drill. **Không đơn giản chạy binary Redis cũ với data dir mới** nếu format không được xác minh. Phải tính writes sau cutover, RPO và replay/dedup.
+On critical failures, halt rollout and run the rehearsed rollback. **Never simply start old Redis binaries against a new data dir** unless format compatibility is verified. Account for post-cutover writes, RPO, and replay/dedup.
 
-### 28.9. Post-upgrade
+### 28.9. Post-Upgrade
 
-Sau khi hệ mới ổn định:
+Once the new system stabilizes:
 
-- Ghi snapshot mới và test restore.
-- Đối soát dữ liệu còn sai lệch.
-- Chốt Java/Redis/module versions đang chạy.
-- Cập nhật exporter, alerts, runbook và on-call docs.
-- Đóng rollback window khi người chịu trách nhiệm chấp thuận.
+- Capture a fresh snapshot and test-restore it.
+- Reconcile any lingering data drift.
+- Lock running Java/Redis/module versions.
+- Update exporters, alerts, runbooks, and on-call docs.
+- Close the rollback window upon owner sign-off.
 
-## 29. Bảng lỗi sau nâng cấp và cách phân loại
+## 29. Post-Upgrade Error Classification Table
 
-| Lỗi/dấu hiệu | Nhóm nguyên nhân | Hướng xác minh |
+| Error / symptom | Root cause category | Investigation path |
 | --- | --- | --- |
-| **ERR unknown command** | Command/module/option thiếu hoặc disabled | COMMAND INFO, MODULE LIST, version |
-| **NOPERM** | ACL thiếu quyền | Effective ACL, client identity |
-| **NOAUTH/WRONGPASS** | Auth/secret/config sai | TLS/ACL/credentials |
+| **ERR unknown command** | Missing or disabled command/module/option | `COMMAND INFO`, `MODULE LIST`, version |
+| **NOPERM** | Missing ACL permission | Effective ACL, client identity |
+| **NOAUTH/WRONGPASS** | Wrong auth/secret/config | TLS/ACL/credentials |
 | **MOVED/ASK** | Cluster routing/topology | Slot ownership, driver |
-| **CROSSSLOT** | Keys trong một command khác slot | CLUSTER KEYSLOT, hash tags |
-| **TRYAGAIN** | Slot đang migration | Migration state, bounded retry |
-| **NOSCRIPT** | Lua script cache thiếu | Script load/EVAL fallback |
-| **Function not found** | Function library thiếu | FUNCTION LIST, deploy |
-| **WRONGTYPE** | Schema hoặc value serializer sai | TYPE, migration mapping |
-| **RDB unsupported version** | RDB mới không được runtime đọc | Target version, redis-check-rdb copy |
-| **AOF manifest/load error** | Thiếu/inconsistent base/incremental | Manifest, snapshot, redis-check-aof |
-| **Module type load failure** | Thiếu/không tương thích decoder | Module version, logs |
-| **JSON/FT/TS unknown** | Module command capability thiếu | Distribution/provider support |
+| **CROSSSLOT** | Keys in one command span slots | `CLUSTER KEYSLOT`, hash tags |
+| **TRYAGAIN** | Slot migrating | Migration state, bounded retry |
+| **NOSCRIPT** | Missing Lua script cache | Script load/`EVAL` fallback |
+| **Function not found** | Missing function library | `FUNCTION LIST`, deploy |
+| **WRONGTYPE** | Wrong schema or value serializer | `TYPE`, migration mapping |
+| **RDB unsupported version** | Newer RDB unreadable by runtime | Target version, `redis-check-rdb` on copy |
+| **AOF manifest/load error** | Missing/inconsistent base/incremental | Manifest, snapshot, `redis-check-aof` |
+| **Module type load failure** | Missing/incompatible decoder | Module version, logs |
+| **JSON/FT/TS unknown** | Missing module command capability | Distribution/provider support |
 | **Java deserialization exception** | Client codec/schema/RESP mismatch | Old/new client contract |
-| **TTL thay đổi** | SET bỏ expire, backup TTL policy sai | TTL/PTTL và write paths |
-| **Data mismatch** | Expired data, snapshot inconsistency | Restore timeline/parity |
-| **p99 tăng** | Driver, network, indexes, fork, data encoding | Java/Redis/OS metrics |
-| **Mất writes sau rollback** | Snapshot cũ hơn cutover | Replay/reconciliation/RPO |
+| **Changed TTL** | `SET` dropped expire, wrong backup TTL policy | `TTL`/`PTTL` and write paths |
+| **Data mismatch** | Expired data, snapshot skew | Restore timeline/parity |
+| **p99 spike** | Driver, network, indexes, fork, encoding | Java/Redis/OS metrics |
+| **Lost writes on rollback** | Snapshot older than cutover | Replay/reconciliation/RPO |
 
-### 29.1. Không “fix” bằng cách xóa key production
+### 29.1. Never "Fix" by Deleting Production Keys
 
-Nếu module data load fail, đừng xóa những keys đó để vượt lỗi. AOF corrupt cần giữ bản gốc, không chạy --fix trên bản duy nhất. Java decode lỗi không đồng nghĩa được phép FLUSHDB/FLUSHALL: chỉ tái tạo khi biết tất cả dữ liệu là cache có thể rebuild và đã có quy trình.
+If module keys fail to load, never delete them just to bypass errors. Preserve corrupted AOF originals rather than running `--fix` on the sole copy. Java decode errors do not justify `FLUSHDB`/`FLUSHALL`: rebuild only when all data is verified rebuildable cache under an approved procedure.
 
-### 29.2. Retry vô hạn không chữa compatibility
+### 29.2. Infinite Retries Never Fix Compatibility
 
-Unknown command, NOPERM, CROSSSLOT thường cần sửa capability/ACL/key design. Retry storm chỉ tăng tải, có thể dẫn tới nhiều side effects nếu lỗi thực sự là timeout reply.
+Unknown commands, `NOPERM`, and `CROSSSLOT` require fixing capabilities, ACLs, or key design. Retry storms add load and can amplify side effects when errors actually reflect timed-out replies.
 
-### 29.3. Log tối thiểu nhưng không lộ dữ liệu
+### 29.3. Log Minimal Diagnostics Without Leaking Data
 
-Ghi command name, node, version, module versions, error class, trace ID và timestamp. Không lưu payload bí mật, session tokens hoặc key names chứa thông tin cá nhân trên dashboard công khai.
+Log command name, node, version, module versions, error class, trace ID, and timestamp. Never print secret payloads, session tokens, or PII key names onto shared dashboards.
 
-### 29.4. Module query lỗi chưa chắc là RDB corruption
+### 29.4. Module Query Errors Are Not Necessarily RDB Corruption
 
-Khả năng module keys restore rồi nhưng index đang rebuild hoặc query analyzer thay đổi. Phân biệt **data restore**, **index readiness** và **query contract** trước khi chọn biện pháp.
+Module keys may have restored while indexes are still rebuilding or query analyzers changed. Separate **data restore**, **index readiness**, and **query contracts** before intervening.
 
-## 30. Case study A: Java + Streams + RedisJSON + Search
+## 30. Case Study A: Java + Streams + RedisJSON + Search
 
-Một service Java sử dụng:
+A Java service uses:
 
 ~~~text
-cache:profile:{userId}     -> String, TTL 10 phút
+cache:profile:{userId}     -> String, 10-minute TTL
 stream:orders              -> Stream + consumer group
 profile:json:{userId}      -> RedisJSON-native values
 search:profile             -> Search index
 ~~~
 
-Đội triển khai muốn nâng Redis server, modules và Java client trong cùng một maintenance window.
+The team wants to upgrade Redis server, modules, and the Java client in a single maintenance window.
 
-### 30.1. Rủi ro cần tách riêng
+### 30.1. Risks to Isolate
 
-- Serializer Java mới có thể không đọc String cache value cũ.
-- Stream entries tồn tại nhưng consumer PEL/last-delivered ID có thể cần đối soát.
-- RedisJSON module binary/data format của target có thể không phù hợp.
-- Search index có thể cần rebuild hoặc thay query analyzer/scoring.
-- RESP3 có thể thay raw reply representations.
-- Java client mới gửi command chưa sẵn trên mọi Redis node.
-- Backup AOF copy thiếu manifest hoặc incremental.
-- Rollback image cũ không đọc được data format target.
+- New Java serializer might not read old String cache values.
+- Stream entries exist while consumer PEL/last-delivered IDs may need reconciliation.
+- Target RedisJSON module binary/data format may be incompatible.
+- Search indexes may need rebuilding or alter query analyzers/scoring.
+- RESP3 may alter raw reply representations.
+- New Java client may send commands not yet live on all Redis nodes.
+- AOF backup copies might omit the manifest or incrementals.
+- Old rollback image cannot read target data formats.
 
-### 30.2. Ma trận kiểm thử
+### 30.2. Test Matrix
 
-| Nhóm | Fixture | Acceptance |
+| Area | Fixture | Acceptance |
 | --- | --- | --- |
-| Cache | Unicode String, TTL và missing key | Byte/TTL parity |
-| Stream | Pending+acked messages | PEL, IDs, group offsets |
-| JSON | Nested object/null/numeric/path | Query parity |
-| Search | Full text/tag/numeric/vector queries | Result parity và index ready |
+| Cache | Unicode Strings, TTLs, missing keys | Byte/TTL parity |
+| Stream | Pending + acked messages | PEL, IDs, group offsets |
+| JSON | Nested objects/nulls/numerics/paths | Query parity |
+| Search | Full-text/tag/numeric/vector queries | Result parity and index readiness |
 | Java | Old data → new codec | Decode PASS |
-| App rollback | New data → old codec nếu cần | Decode PASS hoặc migration |
-| RDB | Restore isolated target | Không lỗi + invariants |
+| App rollback | New data → old codec if needed | Decode PASS or migration |
+| RDB | Restore on isolated target | Zero errors + invariants |
 | AOF | Manifest/base/incremental snapshot | Load + parity |
 | Cluster failover | Replica test promotion | Routing/correctness |
-| Performance | Workload đại diện | p99/CPU/RAM budget đạt |
+| Performance | Representative workload | p99/CPU/RAM budget met |
 
-### 30.3. Quyết định kiến trúc
+### 30.3. Architectural Decision
 
-Cache có thể rebuild, Stream chứa công việc chưa ack thì không thể xem như cache. Nếu rollback bằng snapshot cũ, những messages mới có thể mất hoặc được xử lý lặp; cần event source, idempotency và reconciliation.
+Caches are rebuildable; Streams holding un-acked work cannot be treated as cache. Rolling back to an older snapshot risks losing or duplicating recent messages; rely on event sources, idempotency, and reconciliation.
 
-### 30.4. Không được lấy PING làm tiêu chí duy nhất
+### 30.4. Never Treat PING as Sole Criterion
 
-PING success không kiểm tra module decode, Search indexing, Redis Functions, consumer groups hoặc Java serializer. Go/no-go phải dựa trên end-to-end workflows.
+`PING` succeeding tests neither module decoding, Search indexing, Redis Functions, consumer groups, nor Java serializers. Go/no-go must rely on end-to-end workflows.
 
-## 31. Case study B: Redis self-hosted sang managed service
+## 31. Case Study B: Self-Hosted Redis to Managed Service
 
-Nguồn là Redis tự quản có modules cài riêng; đích là managed Redis với capabilities và quyền hạn do provider quyết định.
+Source is self-managed Redis with custom-installed modules; target is managed Redis whose capabilities and permissions are governed by the provider.
 
-### 31.1. Những assumption dễ sai
+### 31.1. Assumptions That Easily Break
 
-- Có thể dùng MODULE LOAD tùy ý trên đích.
-- Provider hỗ trợ đúng JSON.GET/FT.SEARCH/TS.MRANGE.
-- Có quyền đọc appendonlydir trực tiếp.
-- Có thể lấy AOF/RDB qua shell.
-- CONFIG SET/BGREWRITEAOF được phép.
-- Có quyền truy cập Redis Cluster node endpoints giống nguồn.
-- Có thể ghim minor patch version hoặc module binary tùy ý.
+- Being able to run `MODULE LOAD` arbitrarily on target.
+- Provider supporting exact `JSON.GET`/`FT.SEARCH`/`TS.MRANGE`.
+- Direct read access to `appendonlydir`.
+- Shell access to pull AOF/RDB files.
+- Permission to run `CONFIG SET`/`BGREWRITEAOF`.
+- Identical Redis Cluster node endpoint access as source.
+- Pinning arbitrary minor patch versions or module binaries.
 
-### 31.2. Quy trình kiểm tra
+### 31.2. Verification Workflow
 
-1. Lấy provider-supported versions và feature/command matrix.
-2. Dựng một service instance test ở chính provider đích.
-3. Test module commands với fixture và effective ACL.
-4. Xác định import/export/snapshot mechanism có hỗ trợ.
+1. Obtain provider-supported versions and feature/command matrices.
+2. Provision a test instance directly on the target provider.
+3. Test module commands with fixtures and effective ACLs.
+4. Confirm supported import/export/snapshot mechanisms.
 5. Test Java DNS/TLS/auth/topology routing.
-6. So key/value/TTL parity và module query result.
-7. Đo cross-AZ/region RTT, bandwidth và module index rebuild.
-8. Drill rollback không phụ thuộc quyền chạm filesystem provider.
-9. Ghi provider-specific limitations trong compatibility matrix.
+6. Compare key/value/TTL parity and module query results.
+7. Measure cross-AZ/region RTT, bandwidth, and module index rebuild time.
+8. Drill rollback without requiring provider filesystem access.
+9. Record provider-specific limitations in the compatibility matrix.
 
-### 31.3. Chọn phương án di chuyển dữ liệu
+### 31.3. Choosing a Data Migration Path
 
-Nếu provider không hỗ trợ RDB/AOF import tương thích, có thể cần **application-level data migration** với source of truth, versioning và cutover writes có kiểm soát. Với data module, tái tạo index hoặc chuyển thành format trung gian chỉ theo phương án được kiểm chứng.
+If the provider lacks compatible RDB/AOF import, you may need **application-level data migration** with a source of truth, versioning, and controlled write cutover. For module data, rebuild indexes or convert through intermediate formats using only verified procedures.
 
-### 31.4. Managed không tự đồng nghĩa tương thích
+### 31.4. Managed Does Not Equal Automatically Compatible
 
-Cùng tên Redis nhưng khác distribution, module packaging và provider API vẫn có thể khác mạnh. **Test trên đúng môi trường đích** thay vì chỉ nâng image Redis local rồi kết luận PASS.
+Even sharing the Redis name, distributions, module packaging, and provider APIs can diverge sharply. **Test on the exact target environment** rather than upgrading a local Redis container and declaring PASS.
 
-## 32. Bài thực hành trên Redis lab/staging
+## 32. Hands-On Labs on Lab/Staging Redis
 
-Chỉ thực hiện trên Redis **local hoặc staging dành riêng cho lab**, sử dụng dữ liệu giả. Không đổi cấu hình, module, topology hoặc xóa file trên Redis production để làm bài.
+Run strictly on **local or staging Redis dedicated to labs**, using synthetic data. Never modify configs, modules, topology, or delete files on production Redis for exercises.
 
-### Bài 1 — Inventory đúng version
+### Lab 1 — Accurate Version Inventory
 
 ~~~bash
 redis-cli INFO server
@@ -1408,9 +1408,9 @@ redis-cli INFO replication
 redis-cli MODULE LIST
 ~~~
 
-Ghi version, role, persistence mode, module versions và các field unavailable. Nếu MODULE LIST bị hạn chế, đánh dấu **NOT TESTED**, không suy ra không có module.
+Record version, role, persistence mode, module versions, and unavailable fields. If `MODULE LIST` is restricted, mark **NOT TESTED** rather than assuming zero modules.
 
-### Bài 2 — Command availability và option semantics
+### Lab 2 — Command Availability and Option Semantics
 
 ~~~bash
 redis-cli COMMAND INFO GET
@@ -1419,17 +1419,17 @@ redis-cli COMMAND INFO FCALL
 redis-cli COMMAND INFO XAUTOCLAIM
 ~~~
 
-Trên các Redis lab phiên bản khác nhau, so command availability và test **đúng option** mà ứng dụng dùng. Vì sao COMMAND INFO SET tồn tại không đảm bảo mọi SET options được hỗ trợ?
+Across different lab Redis versions, compare command availability and test **the exact options** used by your app. Why does `COMMAND INFO SET` existing not guarantee every `SET` option works?
 
-### Bài 3 — Unknown command khác NOPERM
+### Lab 3 — Unknown Command vs. NOPERM
 
-Trong Redis test có hai ACL roles, cho một role không được gọi command đang tồn tại, thử thêm một command không hỗ trợ. Phân biệt kết quả NOPERM với unknown command và nêu remediation.
+On a test Redis with two ACL roles, block one role from an existing command and test an unsupported command as well. Distinguish `NOPERM` from `unknown command` and state remediation.
 
-### Bài 4 — RESP2, RESP3 và kiểu phản hồi
+### Lab 4 — RESP2, RESP3, and Reply Types
 
-Dùng connections độc lập hỗ trợ **HELLO 2** và **HELLO 3** trên Redis test. Thử GET missing, HGETALL và một command trả collections. So raw protocol/reply với API Java đã normalize.
+Using independent connections supporting **`HELLO 2`** and **`HELLO 3`** on test Redis, test missing `GET`, `HGETALL`, and a collection-returning command. Compare raw protocol replies against normalized Java API outputs.
 
-### Bài 5 — TTL, SET và KEEPTTL
+### Lab 5 — TTL, SET, and KEEPTTL
 
 ~~~bash
 redis-cli SET lab:upgrade:key alpha EX 120
@@ -1438,33 +1438,33 @@ redis-cli SET lab:upgrade:key beta
 redis-cli TTL lab:upgrade:key
 ~~~
 
-Sau đó trên Redis lab hỗ trợ KEEPTTL, thử SET ... KEEPTTL và đo PTTL. Giải thích vì sao sửa code Java có thể khiến session không hết hạn.
+Then on a lab Redis supporting `KEEPTTL`, test `SET ... KEEPTTL` and measure `PTTL`. Explain how a Java code edit can inadvertently make sessions never expire.
 
-### Bài 6 — RDB restore thực tế
+### Lab 6 — Real RDB Restore
 
-Tạo dữ liệu mẫu gồm String, Hash, Set, ZSet, Stream và TTL. Dùng backup RDB theo phương pháp của lab, sao bản copy, kiểm tra với redis-check-rdb rồi restore vào Redis **riêng biệt**, data directory sạch. Đối chiếu TYPE, value, TTL và logs.
+Create sample data covering String, Hash, Set, ZSet, Stream, and TTLs. Take an RDB backup per lab steps, make a copy, verify with `redis-check-rdb`, then restore into a **separate** Redis with a clean data directory. Reconcile `TYPE`, values, TTLs, and logs.
 
-### Bài 7 — Multi-part AOF
+### Lab 7 — Multi-Part AOF
 
-Trong Redis lab 7+ nếu có multi-part AOF, xác định manifest/base/incremental; ghi sơ đồ phụ thuộc. Giải thích vì sao copy một file incremental riêng lẻ không phải backup. Chỉ thực hiện restore từ **snapshot nhất quán** trong môi trường thứ hai.
+On a Redis 7+ lab with multi-part AOF, inspect manifest/base/incremental files and draw their dependency graph. Explain why copying a single incremental file is not a backup. Restore only from a **consistent snapshot** in a second environment.
 
-### Bài 8 — DUMP/RESTORE binary-safe
+### Lab 8 — Binary-Safe DUMP/RESTORE
 
-Dùng Java binary-safe client để DUMP một key giả và RESTORE lên Redis test khác version (nếu có). Đọc TTL/deadline và báo version/serialization failure. Không copy payload nhị phân bằng clipboard text.
+Use a binary-safe Java client to `DUMP` a dummy key and `RESTORE` to another Redis version (if available). Read TTL/deadlines and report any version/serialization errors. Never copy binary payloads via terminal clipboard text.
 
-### Bài 9 — Modules và query parity
+### Lab 9 — Modules and Query Parity
 
-Nếu lab có RedisJSON, Search hoặc TimeSeries, tạo fixture và lưu baseline queries. Thử restore trên target lab tương thích rồi so JSON paths, index results, TimeSeries aggregation/retention. Nếu không có module, ghi **NOT APPLICABLE**, không báo PASS.
+If your lab includes RedisJSON, Search, or TimeSeries, create fixtures and save baseline queries. Test restoring on a compatible target lab and compare JSON paths, index results, and TimeSeries aggregation/retention. If modules are absent, record **NOT APPLICABLE** rather than `PASS`.
 
-### Bài 10 — Streams/consumer group PEL
+### Lab 10 — Streams / Consumer Group PEL
 
-Tạo Stream/group trên Redis lab, đọc một message nhưng chưa XACK; backup rồi restore theo quy trình. So XINFO GROUPS, XPENDING, IDs, delivery counts; thử XACK để kiểm tra workflow recovery.
+Create a Stream/group on lab Redis, read a message without `XACK`, back up, and restore per procedure. Compare `XINFO GROUPS`, `XPENDING`, IDs, and delivery counts; test `XACK` to confirm workflow recovery.
 
-### Bài 11 — Java serializer migration
+### Lab 11 — Java Serializer Migration
 
-Ghi dữ liệu bằng codec cũ, đọc bằng codec mới. Dùng fixture Unicode, JSON null/numeric boundary, binary payload và schema version. Nếu rollback Java cần thiết, thử old codec đọc new writes.
+Write data with the old codec and read with the new codec. Include fixtures with Unicode, JSON null/numeric boundaries, binary payloads, and schema versions. If Java rollback is needed, test the old codec reading new writes.
 
-### Bài 12 — Redis Cluster cùng slot
+### Lab 12 — Same-Slot Redis Cluster
 
 ~~~bash
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'lab:{42}:a'
@@ -1472,90 +1472,90 @@ redis-cli -c -p 7000 CLUSTER KEYSLOT 'lab:{42}:b'
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'lab:{99}:c'
 ~~~
 
-Xác minh hai key đầu cùng slot, key tag khác **không được đảm bảo** khác slot vì CRC collision. Thử MGET same-slot và cross-slot sau khi xác nhận slots thực tế.
+Confirm the first two keys share a slot while a different key tag is **not guaranteed** to land in a different slot due to CRC collisions. Test same-slot and cross-slot `MGET` after verifying actual slots.
 
-### Bài 13 — Java retry/redirect khi failover
+### Lab 13 — Java Retries/Redirects During Failover
 
-Trên Cluster/Sentinel staging riêng, mô phỏng failover bằng quy trình được cấp quyền. Đo retries, timeouts, MOVED/ASK, connection lifecycle và data correctness, không chỉ thời gian reconnection.
+On an isolated Cluster/Sentinel staging setup, simulate failover via authorized procedures. Measure retries, timeouts, `MOVED`/`ASK`, connection lifecycles, and data correctness—not just reconnection time.
 
-### Bài 14 — Rollback rehearsal
+### Lab 14 — Rollback Rehearsal
 
-Sau cutover giả lập, ghi thêm 10 operations. Thử restore từ backup pre-upgrade vào Redis cũ cô lập. Tính RPO thực tế và đề xuất event log/replay hoặc reconciliation để bảo vệ những writes phát sinh sau backup.
+After a simulated cutover, execute 10 more write operations. Restore from the pre-upgrade backup onto an isolated old Redis. Compute actual RPO and propose an event log/replay or reconciliation mechanism to protect post-backup writes.
 
-### Bài 15 — Go/no-go matrix
+### Lab 15 — Go/No-Go Matrix
 
-Tạo bảng gồm command, RESP, module, RDB/AOF, Streams, TTL, Java serialization, ACL, Cluster và rollback. Đặt PASS/CONDITIONAL/BLOCKED cùng evidence. Chọn một critical blocker để giải thích lý do dừng cutover.
+Build a table covering commands, RESP, modules, RDB/AOF, Streams, TTLs, Java serialization, ACLs, Cluster, and rollback. Assign `PASS`/`CONDITIONAL`/`BLOCKED` with evidence. Pick one critical blocker and explain why it halts cutover.
 
-### Bài 16 — Full upgrade rehearsal
+### Lab 16 — Full Upgrade Rehearsal
 
-Viết mini runbook có inventory, backup, restore, integration tests, canary, latency benchmark, failover drill, rollback và hậu kiểm. Nộp logs đã khử secrets, dữ liệu parity và ít nhất một giới hạn chưa được kiểm thử.
+Author a mini-runbook covering inventory, backup, restore, integration tests, canary, latency benchmarks, failover drill, rollback, and post-checks. Submit secret-redacted logs, data parity results, and at least one untested limitation.
 
-## 33. Câu hỏi tự đánh giá
+## 33. Self-Assessment Questions
 
-1. Vì sao binary Redis khởi động thành công chưa chứng minh ứng dụng tương thích?
-2. Tương thích command khác tương thích RDB format ở đâu?
-3. Vì sao hướng upgrade và downgrade không đối xứng?
-4. COMMAND INFO giúp kiểm tra gì?
-5. COMMAND INFO SET tồn tại có đủ chứng minh mọi SET option hoạt động không?
-6. MODULE LIST có chứng minh module RDB load thành công không?
-7. ERR unknown command khác NOPERM thế nào?
-8. RESP3 bổ sung những reply types đáng chú ý nào?
-9. Tại sao Java driver dùng RESP2 parser không tự hiểu mọi RESP3 reply?
-10. Tại sao Redis lưu raw bytes làm tương thích serializer trở thành vấn đề?
-11. Thay key serializer có thể làm đổi Cluster hash slot ra sao?
-12. Vì sao cùng primary không đảm bảo MGET keys khác slots?
-13. Driver scatter–gather có transaction atomicity xuyên shards không?
-14. RDB có thể chứa TTL và module data types không?
-15. Vì sao không nên đổi header RDB thủ công để Redis cũ chấp nhận?
-16. redis-check-rdb thành công đã chứng minh Java data parity chưa?
-17. Multi-part AOF trong Redis 7+ gồm những thành phần nào?
-18. BGREWRITEAOF có tự tạo định dạng backward-compatible không?
-19. redis-check-aof --fix có nguy cơ mất dữ liệu như thế nào?
-20. DUMP có bảo toàn TTL theo cách RESTORE dùng ngay không?
-21. RESTORE với ttl=0 có nghĩa gì?
-22. Vì sao không copy/paste DUMP binary payload trên terminal?
-23. Module data types trong RDB cần điều kiện gì trên Redis đích?
-24. Module binary ABI khác module data serialization ra sao?
-25. RedisJSON-native value khác String chứa JSON ở đâu?
-26. Vì sao Search index rebuild phải đưa vào RTO?
-27. Với TimeSeries, cần test những retention/compaction rules nào?
-28. Bloom filter false-positive rate liên quan compatibility thế nào?
-29. Vì sao Stream PEL quan trọng khi khôi phục message processing?
-30. Lua EVALSHA có thể gặp NOSCRIPT sau restart không?
-31. Redis Functions/library có thể thiếu ở target không?
-32. Vì sao TTL khiến key count sau restore có thể thấp hơn snapshot?
-33. Làm sao phân biệt TTL expiry hợp lệ với corruption?
-34. Java cũ rollback có thể không đọc được values Java mới ghi tại sao?
-35. Khi rolling app, cần contract old-read/new-write gì?
-36. Vì sao phải đo memory footprint và p99 sau upgrade?
-37. Redis Cluster cần kiểm tra những khả năng khác standalone?
-38. Sentinel failover test có chứng minh downgrade format an toàn không?
-39. Pre-upgrade backup rollback có thể làm mất những writes nào?
-40. Dual-write có bảo đảm atomicity/exactly-once không?
-41. Khi nào bật feature mới làm rollback khó hơn?
-42. Vì sao cần lưu exact module versions và container image digest?
-43. Vì sao không sao chép active AOF files lần lượt trên production?
-44. Go/no-go gates nào là critical với dữ liệu quan trọng?
-45. Làm thế nào kiểm tra RedisBloom behavior sau migration?
-46. Vì sao PING và TCP connection check chưa đủ?
-47. Có nên retry CROSSSLOT/unknown command vô hạn không?
-48. Managed Redis có thể khác self-hosted dù cùng major version vì sao?
-49. Restore drill tốt cần lưu bằng chứng gì?
-50. Khi nào cold-cache rebuild phù hợp hơn file-level restore?
+1. Why does a Redis binary starting cleanly not prove application compatibility?
+2. How does command compatibility differ from RDB format compatibility?
+3. Why are upgrade and downgrade paths asymmetric?
+4. What does `COMMAND INFO` help verify?
+5. Does `COMMAND INFO SET` existing prove every `SET` option works?
+6. Does `MODULE LIST` prove module RDB data loads cleanly?
+7. How does `ERR unknown command` differ from `NOPERM`?
+8. Which notable reply types does RESP3 introduce?
+9. Why does a Java driver using a RESP2 parser not automatically understand every RESP3 reply?
+10. Why does Redis storing raw bytes make serializer compatibility an issue?
+11. How can changing a key serializer shift Cluster hash slots?
+12. Why does sharing a primary not guarantee `MGET` keys share a slot?
+13. Does driver scatter–gather provide cross-shard transaction atomicity?
+14. Can RDB hold TTLs and module data types?
+15. Why shouldn't you hand-edit RDB headers so older Redis accepts them?
+16. Does `redis-check-rdb` passing prove Java data parity?
+17. What components comprise multi-part AOF in Redis 7+?
+18. Does `BGREWRITEAOF` automatically emit a backward-compatible format?
+19. How does `redis-check-aof --fix` risk data loss?
+20. Does `DUMP` preserve TTL in a way `RESTORE` uses automatically?
+21. What does `RESTORE` with `ttl=0` mean?
+22. Why must you never copy/paste `DUMP` binary payloads via terminal text?
+23. What do module data types in an RDB require on target Redis?
+24. How does module binary ABI differ from module data serialization?
+25. How does a RedisJSON-native value differ from a String containing JSON?
+26. Why must Search index rebuilds factor into RTO?
+27. For TimeSeries, which retention/compaction rules need testing?
+28. How do Bloom filter false-positive rates relate to compatibility?
+29. Why are Stream PELs critical when restoring message processing?
+30. Can Lua `EVALSHA` hit `NOSCRIPT` after a restart?
+31. Can Redis Functions/libraries be missing on the target?
+32. Why can TTL cause post-restore key counts to be lower than at snapshot time?
+33. How do you distinguish legitimate TTL expiry from corruption?
+34. Why might an older rolled-back Java app fail to read values written by the new Java app?
+35. During rolling app upgrades, what old-read/new-write contract is needed?
+36. Why measure memory footprint and p99 after upgrading?
+37. What extra checks does Redis Cluster require compared to standalone?
+38. Does a Sentinel failover test prove downgrade format safety?
+39. Which writes can a pre-upgrade backup rollback lose?
+40. Does dual-write guarantee atomicity or exactly-once?
+41. When does enabling new features make rollback harder?
+42. Why record exact module versions and container image digests?
+43. Why never copy active AOF files sequentially on live production?
+44. Which go/no-go gates are critical for important data?
+45. How do you test RedisBloom behavior post-migration?
+46. Why are `PING` and TCP connection checks insufficient?
+47. Should `CROSSSLOT` or `unknown command` be retried indefinitely?
+48. Why can managed Redis differ from self-hosted even within the same major version?
+49. What evidence must a good restore drill preserve?
+50. When is cold-cache rebuild better than file-level restore?
 
-## 34. Tổng kết: checklist tương thích trước khi đổi phiên bản
+## 34. Summary: Pre-Version-Change Compatibility Checklist
 
-Để đánh giá an toàn một lần nâng cấp Redis, hãy trả lời đủ tám câu hỏi:
+To safely evaluate a Redis upgrade, answer all eight questions thoroughly:
 
-1. **Lệnh/options có được hỗ trợ?** Kiểm tra COMMAND INFO/DOCS, module commands và code paths thật.
-2. **Client/protocol có đọc reply đúng?** Thử RESP2/RESP3, Java serializers, null/map/array và error handling.
-3. **Data backup có restore được?** Thử RDB, multi-part AOF và DUMP/RESTORE trên exact target build.
-4. **Module có tương thích toàn diện?** Binary load, command API, serialized data và index/query semantics.
-5. **TTL/Streams và complex types đúng nghiệp vụ?** So PEL, ZSet scores, JSON paths, Search readiness, expire deadlines.
-6. **Topology và bảo mật vẫn ổn?** Cluster slots, Sentinel failover, ACL, TLS và retry routing.
-7. **Performance đạt SLO?** p99 latency, RAM, CPU, disk, network, indexing và cold-cache refill.
-8. **Rollback có thể thực hiện thật?** Không giả định Redis cũ đọc được file mới; bảo vệ hoặc đối soát writes sau cutover.
+1. **Are commands/options supported?** Check `COMMAND INFO`/`DOCS`, module commands, and real code paths.
+2. **Do clients/protocols parse replies properly?** Test RESP2/RESP3, Java serializers, null/map/array, and error handling.
+3. **Are data backups restorable?** Test RDB, multi-part AOF, and `DUMP`/`RESTORE` on the exact target build.
+4. **Are modules fully compatible?** Binary loading, command APIs, serialized data, and index/query semantics.
+5. **Are TTLs/Streams and complex types business-accurate?** Check PELs, ZSet scores, JSON paths, Search readiness, and expiry deadlines.
+6. **Are topology and security intact?** Cluster slots, Sentinel failover, ACLs, TLS, and retry routing.
+7. **Does performance meet SLO?** p99 latency, RAM, CPU, disk, network, indexing, and cold-cache refill.
+8. **Is rollback genuinely executable?** Never assume old Redis reads new files; protect or reconcile post-cutover writes.
 
-**Điểm cần nhớ:** **Tương thích Redis là quan hệ giữa phiên bản server, command/option, Java client/protocol, dữ liệu lưu bền, module và topology.** Một GET thành công, PING trả PONG hoặc file backup tồn tại không chứng minh upgrade an toàn. Hãy dựa vào **compatibility matrix**, **restore trên môi trường cô lập**, **integration tests**, **go/no-go gates** và **rollback drill có tính đến những writes mới**.
+**Key takeaway:** **Redis compatibility spans server version, commands/options, Java clients/protocols, persisted data, modules, and topology.** A passing `GET`, a `PONG` from `PING`, or an existing backup file does not prove an upgrade is safe. Rely on a **compatibility matrix**, **isolated restores**, **integration tests**, **go/no-go gates**, and **rollback drills accounting for new writes**.
 
-Tài liệu tham khảo chính thức: [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/), [Redis protocol specification](https://redis.io/docs/latest/develop/reference/protocol-spec/), [COMMAND INFO](https://redis.io/docs/latest/commands/command-info/), [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/), [DUMP](https://redis.io/docs/latest/commands/dump/), [RESTORE](https://redis.io/docs/latest/commands/restore/) và [Redis Functions](https://redis.io/docs/latest/develop/programmability/functions-intro/).
+Official references: [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/), [Redis protocol specification](https://redis.io/docs/latest/develop/reference/protocol-spec/), [COMMAND INFO](https://redis.io/docs/latest/commands/command-info/), [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/), [DUMP](https://redis.io/docs/latest/commands/dump/), [RESTORE](https://redis.io/docs/latest/commands/restore/), and [Redis Functions](https://redis.io/docs/latest/develop/programmability/functions-intro/).

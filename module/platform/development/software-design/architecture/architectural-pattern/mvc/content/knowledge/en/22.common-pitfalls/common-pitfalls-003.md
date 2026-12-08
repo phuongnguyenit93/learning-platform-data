@@ -1,37 +1,37 @@
-# View thực hiện truy vấn hoặc cập nhật dữ liệu
+# View Querying or Updating Data Directly
 
-Trong mô hình Model–View–Controller (MVC), View có nhiệm vụ trình bày dữ liệu và phản hồi giao diện cho người dùng. Một lỗi thiết kế thường gặp là để template, component hoặc mã JavaScript của View gọi repository, ORM hay câu SQL trực tiếp; một lỗi khác là để thao tác hiển thị trang âm thầm thay đổi dữ liệu. Ban đầu cách làm này có vẻ nhanh vì ít lớp trung gian, nhưng theo thời gian nó khiến truy vấn khó kiểm soát, quy tắc nghiệp vụ bị phân tán, quyền truy cập dễ bị bỏ sót và kiểm thử trở nên khó khăn.
+In the Model–View–Controller (MVC) pattern, the View is responsible for presenting data and providing UI feedback to the user. A common design mistake is letting templates, UI components, or View-layer JavaScript call repositories, ORMs, or SQL queries directly; another mistake is letting page rendering silently modify data. At first, this approach seems fast because there are fewer intermediate layers, but over time it makes queries hard to control, scatters business rules, leaves access permissions easy to overlook, and makes testing difficult.
 
-Ranh giới rõ ràng hơn là: Controller nhận request và điều phối; application/query service lấy dữ liệu hoặc thực hiện ca sử dụng; Model/domain bảo vệ trạng thái và quy tắc; repository làm việc với persistence; View nhận một mô hình trình bày đã được chuẩn bị và chỉ render. Với giao diện SPA, component có thể khởi tạo request tới API, nhưng việc truy vấn và thay đổi dữ liệu phía máy chủ vẫn đi qua API adapter và application boundary.
+A clearer boundary is: the Controller receives requests and orchestrates; the application/query service fetches data or executes a use case; the Model/domain protects state and rules; the repository interacts with persistence; and the View receives a prepared presentation model and only renders it. In SPA interfaces, components may initiate API requests, yet querying and mutating data on the server still go through the API adapter and application boundary.
 
-## 1. Vai trò của View trong MVC
+## 1. Role of the View in MVC
 
-View chuyển dữ liệu đã được chuẩn bị thành nội dung mà người dùng có thể nhìn thấy hoặc tương tác. Với ứng dụng server-rendered, View thường là template HTML; với SPA, đó là component giao diện; với API, serializer/response mapper cũng thuộc vùng trình bày của adapter.
+The View transforms prepared data into content that the user can see or interact with. In server-rendered applications, the View is usually an HTML template; in an SPA, it is a UI component; in an API, the serializer/response mapper also belongs to the adapter's presentation area.
 
-View có thể:
+A View may:
 
-- Hiển thị danh sách, chi tiết, thông báo và trạng thái.
-- Lặp qua các phần tử trong ViewModel.
-- Ẩn/hiện thành phần giao diện theo dữ liệu đã được cung cấp.
-- Định dạng ngày, số, tiền tệ và nhãn hiển thị đơn giản.
-- Thu thập dữ liệu từ biểu mẫu hoặc sự kiện giao diện.
-- Khởi tạo một request HTTP tới endpoint khi người dùng thực hiện hành động.
+- Display lists, details, messages, and statuses.
+- Iterate over elements in a ViewModel.
+- Show or hide UI elements based on supplied data.
+- Format dates, numbers, currencies, and simple display labels.
+- Collect data from forms or UI events.
+- Initiate an HTTP request to an endpoint when the user performs an action.
 
-View không nên:
+A View should not:
 
-- Gọi repository, `EntityManager`, ORM session hoặc SQL.
-- Tự tải entity và quan hệ persistence để dựng trang.
-- Tự quyết định hoặc thực thi quy tắc nghiệp vụ.
-- Thay đổi trạng thái domain chỉ vì người dùng mở trang.
-- Tự mở transaction hoặc điều khiển commit/rollback.
-- Gửi email, trừ tiền, đặt chỗ hoặc tạo dữ liệu như một side effect của việc render.
-- Dùng thông tin do trình duyệt gửi lên làm bằng chứng về danh tính hay quyền truy cập.
+- Call repositories, `EntityManager`, ORM sessions, or SQL.
+- Load entities and persistence relationships itself to build a page.
+- Decide or enforce business rules itself.
+- Mutate domain state merely because a user opened a page.
+- Open transactions or control commit/rollback.
+- Send emails, charge payments, reserve items, or create data as a side effect of rendering.
+- Use browser-submitted information as proof of identity or access permissions.
 
-Một View có thể khởi tạo request, nhưng request đó phải được xử lý qua ranh giới của ứng dụng. Ví dụ, khi người dùng nhấn “Hủy đơn”, View gửi form POST tới Controller; Controller gọi use case hủy đơn; use case kiểm tra quyền và trạng thái rồi lưu thay đổi. View không trực tiếp gọi `orderRepository.delete(...)`.
+A View can initiate a request, but that request must be processed across the application boundary. For example, when a user clicks "Cancel Order", the View submits a POST form to the Controller; the Controller calls the cancel-order use case; the use case checks permissions and state and then persists the change. The View does not call `orderRepository.delete(...)` directly.
 
-## 2. Vì sao truy vấn trong View là một sai lầm?
+## 2. Why Querying in the View Is a Mistake
 
-Ví dụ một template Thymeleaf truy vấn repository ngay trong biểu thức:
+Example of a Thymeleaf template querying a repository directly inside an expression:
 
 ```html
 <tr th:each="order : ${@orderRepository.findByCustomerId(customerId)}">
@@ -40,20 +40,20 @@ Ví dụ một template Thymeleaf truy vấn repository ngay trong biểu thức
 </tr>
 ```
 
-Template đang quyết định lấy dữ liệu từ đâu và gọi persistence trong lúc render. Điều này tạo ra nhiều vấn đề:
+The template is deciding where to fetch data from and calling persistence during rendering. This creates several problems:
 
-1. **Trộn trách nhiệm:** View vừa trình bày vừa biết repository và cách lưu dữ liệu.
-2. **Khó kiểm thử:** kiểm thử template có thể cần database, transaction và cấu hình ORM.
-3. **Khó tối ưu:** truy vấn nằm trong template nên khó thấy toàn bộ query plan, số lần gọi và điều kiện lọc.
-4. **Khó tái sử dụng:** cùng một màn hình có thể được gọi từ nhiều Controller nhưng template lại tự truy vấn theo một cách cố định.
-5. **Khó phân quyền:** điều kiện truy vấn có thể quên phạm vi tenant hoặc chủ sở hữu.
-6. **Phụ thuộc persistence:** đổi repository, ORM hoặc cách truy vấn có thể buộc sửa template.
+1. **Mixed responsibilities:** The View handles presentation while also knowing about repositories and how data is stored.
+2. **Hard to test:** Testing the template may require a database, transactions, and ORM configuration.
+3. **Hard to optimize:** Queries live inside templates, making it difficult to see the overall query plan, invocation count, and filter conditions.
+4. **Hard to reuse:** The same screen might be called from multiple Controllers, yet the template queries data in one fixed way.
+5. **Hard to authorize:** Query conditions may omit tenant or owner scoping.
+6. **Persistence coupling:** Changing repositories, ORM, or query approaches can force template edits.
 
-Tình huống nguy hiểm hơn là View gọi một phương thức lazy trên entity. Một vòng lặp hiển thị 50 đơn có thể kích hoạt 50 truy vấn riêng để lấy khách hàng hoặc dòng hàng. Đây là lỗi N+1 thường khó nhận ra nếu chỉ nhìn HTML cuối cùng.
+An even more dangerous situation is when the View calls a lazy method on an entity. A loop displaying 50 orders can trigger 50 separate queries to fetch customers or order lines. This is an N+1 query bug that is often hard to spot just by looking at the final HTML.
 
-### View có thể làm phát sinh truy vấn gián tiếp
+### The View Can Trigger Queries Indirectly
 
-Ngay cả khi template không gọi repository trực tiếp, nó vẫn có thể kích hoạt truy vấn nếu nhận entity có quan hệ lazy:
+Even if the template does not call a repository directly, it can still trigger queries if it receives an entity with lazy relationships:
 
 ```java
 public class Order {
@@ -66,51 +66,51 @@ public class Order {
 <span th:text="${order.customer.displayName}"></span>
 ```
 
-Khi template đọc `order.customer.displayName`, ORM có thể tải `Customer` trong lúc render. Nếu danh sách có nhiều đơn, mỗi lần đọc có thể tạo thêm query. Kết quả là hiệu năng phụ thuộc vào cách template truy cập thuộc tính, và truy vấn khó được dự đoán.
+When the template reads `order.customer.displayName`, the ORM may load `Customer` during rendering. If a list has many orders, each read can generate an extra query. As a result, performance depends on how the template accesses properties, and queries become unpredictable.
 
-Giải pháp là lấy đúng dữ liệu cần hiển thị trong query service, ánh xạ sang DTO/ViewModel, rồi truyền dữ liệu phẳng hoặc có cấu trúc phù hợp cho View. Template không cần biết quan hệ ORM.
+The solution is to fetch exactly the data needed for display in a query service, map it to a DTO/ViewModel, and pass flat or appropriately structured data to the View. Templates do not need to know about ORM relationships.
 
-## 3. Vì sao cập nhật dữ liệu trong View còn nguy hiểm hơn?
+## 3. Why Updating Data in the View Is Even More Dangerous
 
-Một View không nên thay đổi dữ liệu khi được render. Ví dụ, không nên gọi hàm `markAsRead`, `decreaseInventory`, `recordVisit` hoặc `cancelOrder` từ biểu thức template. Việc mở trang hoặc refresh có thể lặp lại side effect.
+A View should not modify data when rendered. For example, do not call `markAsRead`, `decreaseInventory`, `recordVisit`, or `cancelOrder` from a template expression. Opening or refreshing a page can repeat the side effect.
 
-Các vấn đề thường gặp:
+Common problems:
 
-- Người dùng refresh trang và thao tác bị chạy lại.
-- Trình duyệt prefetch, crawler hoặc proxy retry URL GET làm phát sinh thay đổi ngoài ý muốn.
-- Người dùng không hiểu vì sao chỉ mở trang đã thay đổi trạng thái.
-- Khó xác định actor, thời điểm và nguồn gốc của thao tác.
-- CSRF và authorization khó được áp dụng nhất quán.
+- The user refreshes the page and the operation executes again.
+- Browser prefetching, crawlers, or proxy retries on GET URLs cause unintended mutations.
+- Users do not understand why merely opening a page changed state.
+- It is hard to determine the actor, timing, and origin of the operation.
+- CSRF and authorization are difficult to enforce consistently.
 
-Ví dụ không nên dùng GET để hủy đơn:
+Example of why GET should not be used to cancel an order:
 
 ```html
 <a th:href="@{/orders/{id}/cancel(id=${order.id})}">
-    Hủy đơn
+    Cancel order
 </a>
 ```
 
-Nếu endpoint này thay đổi dữ liệu, một liên kết GET có thể bị kích hoạt khi người dùng mở liên kết, trình duyệt kiểm tra trước URL hoặc một hệ thống tự động thu thập đường dẫn. GET được thiết kế cho thao tác an toàn, không tạo thay đổi nghiệp vụ.
+If this endpoint modifies data, a GET link can be triggered when a user opens the link, a browser prefetches the URL, or an automated crawler visits paths. GET is designed for safe operations that do not cause business mutations.
 
-Thay vào đó, View gửi một form POST:
+Instead, the View submits a POST form:
 
 ```html
 <form th:action="@{/orders/{id}/cancel(id=${order.id})}"
       method="post">
     <input type="hidden" name="reason" value="CUSTOMER_REQUEST">
-    <button type="submit">Hủy đơn</button>
+    <button type="submit">Cancel order</button>
 </form>
 ```
 
-Trong ứng dụng dùng Spring Security và Thymeleaf integration, CSRF token thường được thêm tự động cho form có `th:action`. Nếu không có tích hợp tự động, phải gửi token theo cơ chế CSRF đã cấu hình. Controller vẫn phải xác thực người dùng và kiểm tra quyền; việc có token không thay thế authorization.
+In applications using Spring Security with Thymeleaf integration, a CSRF token is usually added automatically to forms with `th:action`. Without automatic integration, the token must be sent according to the configured CSRF mechanism. The Controller must still authenticate the user and verify permissions; having a token does not replace authorization.
 
-## 4. Luồng đúng: Controller chuẩn bị dữ liệu, View chỉ render
+## 4. The Right Flow: Controller Prepares Data, View Only Renders
 
-Một luồng đọc điển hình:
+A typical read flow:
 
 ```mermaid
 flowchart TD
-    B["Trình duyệt gửi GET /orders"] --> C["OrderController"]
+    B["Browser sends GET /orders"] --> C["OrderController"]
     C --> Q["ListOrdersQueryService"]
     Q --> R["OrderRepository / Projection"]
     R --> DB[("Database")]
@@ -122,11 +122,11 @@ flowchart TD
     V --> H["HTML response"]
 ```
 
-Controller không cần chứa SQL hoặc quy tắc nghiệp vụ. Nó chuyển tham số request thành query, gọi application service và đưa kết quả vào model cho View.
+The Controller does not need to contain SQL or business rules. It converts request parameters into a query, calls the application service, and puts the result into the model for the View.
 
-### Định nghĩa hợp đồng dữ liệu cho View
+### Defining the Data Contract for the View
 
-Thay vì truyền entity `Order`, hãy tạo DTO chỉ chứa dữ liệu cần hiển thị:
+Instead of passing the `Order` entity, create a DTO containing only the data needed for display:
 
 ```java
 public record OrderListItemView(
@@ -147,9 +147,9 @@ public record OrderListPageView(
 ) {}
 ```
 
-DTO này không có repository, lazy relation hoặc phương thức thay đổi trạng thái. Nó mô tả dữ liệu mà màn hình danh sách cần.
+This DTO has no repository, lazy relationships, or state-mutating methods. It describes the data the list screen needs.
 
-### Query service lấy dữ liệu
+### Query Service Fetches the Data
 
 ```java
 public record ListOrdersQuery(
@@ -163,7 +163,7 @@ public interface ListOrdersUseCase {
 }
 ```
 
-Application layer nhận danh tính đã xác minh qua một abstraction nhỏ:
+The application layer receives the verified identity through a small abstraction:
 
 ```java
 public record Actor(UUID id, UUID tenantId) {}
@@ -173,7 +173,7 @@ public interface CurrentActor {
 }
 ```
 
-Repository có thể trả một projection dành riêng cho truy vấn danh sách:
+The repository can return a projection dedicated to the list query:
 
 ```java
 public record OrderListRow(
@@ -187,7 +187,7 @@ public record OrderListRow(
 ) {}
 ```
 
-Hợp đồng repository minh họa:
+Illustrative repository contract:
 
 ```java
 public interface OrderRepository {
@@ -200,9 +200,9 @@ public interface OrderRepository {
 }
 ```
 
-Phần triển khai query phải lọc theo `actorId`/`tenantId` và chỉ lấy các cột trong projection; có thể dùng JPQL constructor expression, Criteria API hoặc query builder phù hợp.
+The query implementation must filter by `actorId`/`tenantId` and select only the columns in the projection; JPQL constructor expressions, Criteria API, or an appropriate query builder can be used.
 
-Triển khai use case gọi repository và ánh xạ kết quả:
+The use case implementation calls the repository and maps the result:
 
 ```java
 @Service
@@ -247,9 +247,9 @@ public class ListOrdersService implements ListOrdersUseCase {
 }
 ```
 
-`OrderListRow` là DTO projection do repository trả về. Truy vấn phải áp dụng phạm vi người dùng/tenant ở phía server; không nhận `customerId` tùy ý từ template hoặc query string rồi tin đó là phạm vi được phép. Ví dụ này minh họa cấu trúc, tên trường và repository cần điều chỉnh theo domain thực tế.
+`OrderListRow` is a projection DTO returned by the repository. Queries must enforce user/tenant scoping on the server side; do not accept an arbitrary `customerId` from a template or query string and trust it as the permitted scope. This example illustrates the structure; field names and repositories should be adjusted to fit the real domain.
 
-### Controller điều phối request
+### Controller Orchestrates the Request
 
 ```java
 @Controller
@@ -274,9 +274,9 @@ public class OrderPageController {
 }
 ```
 
-Controller chỉ chuyển request thành query và gắn kết quả vào model. Application service chịu trách nhiệm xác định actor, phân quyền và lấy dữ liệu. View không biết repository nằm ở đâu.
+The Controller simply translates the request into a query and attaches the result to the model. The application service is responsible for resolving the actor, enforcing authorization, and fetching data. The View does not know where the repository lives.
 
-### Template chỉ hiển thị ViewModel
+### Template Only Displays the ViewModel
 
 ```html
 <table>
@@ -291,15 +291,15 @@ Controller chỉ chuyển request thành query và gắn kết quả vào model.
 </table>
 ```
 
-Biểu thức ghép chuỗi dùng cú pháp Thymeleaf và chỉ đọc các trường đã có trong ViewModel. Template không gọi repository, truy cập entity relation hoặc thực hiện phép tính nghiệp vụ.
+The string concatenation expression uses Thymeleaf syntax and only reads fields already present in the ViewModel. The template does not call repositories, traverse entity relationships, or perform business calculations.
 
-## 5. Luồng cập nhật đúng: View gửi command qua Controller
+## 5. The Right Update Flow: View Sends a Command via Controller
 
-Khi người dùng thực hiện hành động, View thu thập input và gửi request tới Controller. Controller gọi use case thay đổi dữ liệu. Domain model kiểm tra bất biến, repository lưu trạng thái và Controller trả redirect hoặc response.
+When a user performs an action, the View collects input and sends a request to the Controller. The Controller invokes a use case that modifies data. The domain model checks invariants, the repository saves the state, and the Controller returns a redirect or response.
 
 ```mermaid
 flowchart TD
-    U["Người dùng nhấn Hủy đơn"] --> F["Form POST /orders/{id}/cancel"]
+    U["User clicks Cancel order"] --> F["Form POST /orders/{id}/cancel"]
     F --> C["OrderCommandController"]
     C --> A["CancelOrderUseCase"]
     A --> P["Authorization + Domain rule"]
@@ -308,13 +308,13 @@ flowchart TD
     DB --> R
     R --> A
     A --> C
-    C --> PRG["Redirect sau POST / trang kết quả"]
-    PRG --> V["View render trạng thái mới"]
+    C --> PRG["Redirect after POST / result page"]
+    PRG --> V["View renders new state"]
 ```
 
-Ví dụ Controller:
+Controller example:
 
-Hợp đồng command và form tối thiểu:
+Minimal command and form contracts:
 
 ```java
 public record CancelOrderForm(@NotBlank String reason) {}
@@ -341,53 +341,53 @@ public class OrderCommandController {
             RedirectAttributes redirect) {
 
         if (errors.hasErrors()) {
-            redirect.addFlashAttribute("error", "Lý do hủy không hợp lệ");
+            redirect.addFlashAttribute("error", "Invalid cancellation reason");
             return "redirect:/orders/" + id;
         }
 
         cancelOrder.execute(new CancelOrderCommand(id, form.reason()));
-        redirect.addFlashAttribute("message", "Đơn hàng đã được hủy");
+        redirect.addFlashAttribute("message", "Order has been cancelled");
         return "redirect:/orders/" + id;
     }
 }
 ```
 
-Use case phải tự kiểm tra actor có quyền hủy đơn và đơn đang ở trạng thái cho phép. Không dựa vào việc nút Hủy có xuất hiện trong View hay không. Người dùng có thể tự gửi request bằng công cụ khác.
+The use case must independently verify that the actor has permission to cancel the order and that the order is in a cancellable state. Do not rely on whether the Cancel button appeared in the View. Users can send requests directly using other tools.
 
-### Dùng Post/Redirect/Get
+### Using Post/Redirect/Get
 
-Sau khi xử lý POST thành công, Controller có thể redirect về trang GET. Cách này tránh việc refresh trang kết quả vô tình gửi lại biểu mẫu trong luồng trình duyệt thông thường. PRG không thay thế idempotency hoặc kiểm soát đồng thời cho những hành động có thể bị gửi lặp do retry hoặc nhiều tab.
+After handling a POST successfully, the Controller can redirect to a GET page. This prevents refreshing the result page from accidentally resubmitting the form in normal browser flows. PRG does not replace idempotency or concurrency control for actions that may be submitted repeatedly due to retries or multiple tabs.
 
-## 6. Những việc View được phép tính và những việc phải chuyển ra ngoài
+## 6. What the View Is Allowed to Compute vs. What Must Move Out
 
-Không phải mọi biểu thức trong View đều sai. Ranh giới quan trọng là biểu thức đó có phải chỉ phục vụ trình bày hay đang truy cập dữ liệu hoặc quyết định nghiệp vụ.
+Not every expression in a View is wrong. The crucial boundary is whether the expression is purely for presentation or is accessing data or making business decisions.
 
-| Công việc | Có thể ở View? | Vị trí phù hợp |
+| Task | Allowed in View? | Appropriate Location |
 |---|---|---|
-| Lặp qua danh sách đã có trong ViewModel | Có | View |
-| Hiển thị nhãn trạng thái đã chuẩn bị | Có | View hoặc Presenter |
-| Định dạng ngày/số theo locale | Có thể, nếu đơn giản | Presenter/formatter hoặc template helper thuần |
-| Tính tổng tiền, thuế hoặc chiết khấu | Không nên | Domain/application service |
-| Kiểm tra người dùng có quyền hủy đơn | Không | Authorization policy/use case |
-| Đọc danh sách đơn từ database | Không | Query service/repository |
-| Ghi nhận đơn đã thanh toán | Không | Command use case/domain |
-| Hiển thị nút theo quyền được cung cấp | Có, cho UX | View; server vẫn phải kiểm tra quyền |
-| Gửi request tới API khi người dùng nhấn nút | Có thể khởi tạo | View/client API layer gọi endpoint |
+| Iterating over a list already in the ViewModel | Yes | View |
+| Displaying a prepared status label | Yes | View or Presenter |
+| Formatting dates/numbers by locale | Possible, if simple | Presenter/formatter or pure template helper |
+| Calculating totals, taxes, or discounts | No | Domain/application service |
+| Checking if a user has permission to cancel an order | No | Authorization policy/use case |
+| Reading a list of orders from the database | No | Query service/repository |
+| Marking an order as paid | No | Command use case/domain |
+| Showing a button based on a provided permission flag | Yes, for UX | View; server must still enforce permissions |
+| Sending a request to an API when a button is clicked | May initiate | View/client API layer calling an endpoint |
 
-Ví dụ, View có thể hiển thị nút “Hủy đơn” nếu `canCancel` trong ViewModel là `true`. Nhưng `canCancel` chỉ giúp giao diện phản ánh quyền hiện tại. `CancelOrderUseCase` vẫn phải kiểm tra lại quyền và trạng thái tại thời điểm thực thi.
+For example, the View can render a "Cancel Order" button if `canCancel` in the ViewModel is `true`. Yet `canCancel` only helps the UI reflect current permissions. `CancelOrderUseCase` must still recheck permissions and state at execution time.
 
-## 7. ViewModel giúp tránh rò rỉ persistence
+## 7. ViewModels Help Prevent Persistence Leakage
 
-Đưa entity trực tiếp vào View thường tạo coupling giữa template và database model:
+Passing an entity directly into the View often creates coupling between the template and the database model:
 
 ```java
-// Không nên: template nhận entity có quan hệ ORM.
+// Avoid: template receives an entity with ORM relationships.
 model.addAttribute("order", orderEntity);
 ```
 
-Template có thể vô tình truy cập trường nội bộ, quan hệ lazy hoặc thuộc tính không dành cho người dùng. Khi entity thay đổi, giao diện cũng có thể hỏng theo.
+Templates may inadvertently access internal fields, lazy relationships, or attributes not meant for users. When the entity changes, the UI may break along with it.
 
-Thay vào đó, tạo ViewModel riêng:
+Instead, create a dedicated ViewModel:
 
 ```java
 public record OrderDetailsView(
@@ -401,7 +401,7 @@ public record OrderDetailsView(
 ) {}
 ```
 
-Dữ liệu query và dòng hàng được presenter sử dụng có thể có hợp đồng riêng:
+Query data and order lines used by the presenter can have their own contracts:
 
 ```java
 public record OrderLineData(
@@ -427,7 +427,7 @@ public record OrderLineView(
 ) {}
 ```
 
-Presenter tạo ViewModel từ dữ liệu truy vấn và ngữ cảnh đã được kiểm tra:
+The presenter builds the ViewModel from queried data and checked context:
 
 ```java
 @Component
@@ -459,13 +459,13 @@ public class OrderDetailsPresenter {
 }
 ```
 
-Đây là ví dụ rút gọn; `formatMoney` và `presentLine` là các hàm trình bày thuần cần được triển khai hoặc ủy quyền cho formatter. Presenter không truy vấn repository và không thay đổi entity. ViewModel chỉ chứa dữ liệu phù hợp với màn hình hiện tại.
+This is an abbreviated example; `formatMoney` and `presentLine` are pure presentation functions that must be implemented or delegated to a formatter. The presenter does not query repositories and does not mutate entities. The ViewModel contains only data suitable for the current screen.
 
-## 8. Component SPA cũng không nên truy cập persistence
+## 8. SPA Components Should Not Access Persistence Either
 
-Trong SPA, View thường là React, Vue, Angular hoặc component tương tự. Component có thể gọi `fetch` hoặc API client để tải dữ liệu; điều đó không có nghĩa component được truy cập database.
+In an SPA, the View is typically React, Vue, Angular, or similar components. Components can call `fetch` or an API client to load data; that does not mean components should access the database.
 
-Một cấu trúc dễ bảo trì:
+A maintainable structure:
 
 ```text
 orders/
@@ -478,7 +478,7 @@ orders/
     orderQueries.ts
 ```
 
-Component tập trung render và phát sự kiện:
+Components focus on rendering and emitting events:
 
 ```tsx
 function OrderList() {
@@ -500,65 +500,65 @@ function OrderList() {
 }
 ```
 
-API client chịu trách nhiệm giao tiếp HTTP:
+The API client is responsible for HTTP communication:
 
 ```typescript
 export async function fetchOrders(): Promise<OrderListResponse> {
   const response = await fetch("/api/v1/orders");
   if (!response.ok) {
-    throw new Error("Không thể tải danh sách đơn hàng");
+    throw new Error("Unable to load order list");
   }
   return response.json();
 }
 ```
 
-Phía server vẫn có API Controller, use case, policy và repository. Component không được nhúng thông tin kết nối database, credential database hoặc truy vấn trực tiếp vào trình duyệt. Các quy tắc nghiệp vụ và authorization phải được xác minh ở server.
+On the server side, there are still API Controllers, use cases, policies, and repositories. Components must never embed database connection strings, database credentials, or direct queries in the browser. Business rules and authorization must be verified on the server.
 
-Với ứng dụng nhỏ, việc gọi `fetch` từ hook hoặc component có thể chấp nhận được. Khi ứng dụng lớn hơn, tách API client và state/query layer giúp quản lý cache, retry, lỗi và đồng bộ dữ liệu rõ hơn. Dù tổ chức thế nào, component vẫn không sở hữu persistence logic.
+For small apps, calling `fetch` from a hook or component may be acceptable. As the app grows, separating the API client and state/query layer helps manage caching, retries, errors, and data synchronization more clearly. Regardless of how it is organized, components still do not own persistence logic.
 
-## 9. Các hậu quả về bảo mật và quyền truy cập
+## 9. Security and Access Control Consequences
 
-Truy vấn trong View có thể bỏ qua chính sách mà query service thường áp dụng. Ví dụ template gọi `findById(orderId)` mà không lọc theo chủ sở hữu hoặc tenant. Nếu người dùng thay ID trên URL, trang có thể hiển thị dữ liệu của người khác.
+Querying in the View can bypass policies that a query service normally enforces. For instance, a template might call `findById(orderId)` without filtering by owner or tenant. If a user changes the ID in the URL, the page could display someone else's data.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-- Không để View tự chọn tenant hoặc actor từ dữ liệu không đáng tin cậy.
-- Query service áp dụng phạm vi dữ liệu theo danh tính đã xác thực.
-- Command use case kiểm tra quyền trên tài nguyên tại thời điểm thay đổi.
-- Ẩn nút trong View chỉ là UX, không phải cơ chế bảo vệ.
-- GET chỉ dùng cho thao tác an toàn; thay đổi dữ liệu dùng phương thức phù hợp và có CSRF protection khi xác thực bằng cookie.
-- Không hiển thị exception, SQL, token hoặc dữ liệu nhạy cảm trong template.
+- Do not let the View choose the tenant or actor from untrusted data.
+- Query services apply data scoping according to the authenticated identity.
+- Command use cases check permissions on resources at mutation time.
+- Hiding buttons in the View is only UX, not a protection mechanism.
+- Use GET only for safe operations; use appropriate HTTP methods for mutations with CSRF protection when authenticating via cookies.
+- Never display exceptions, SQL, tokens, or sensitive data in templates.
 
-Một View có thể được dùng bởi nhiều vai trò. Hãy tạo ViewModel phù hợp với quyền hiện tại và không gửi các trường nhạy cảm xuống client nếu không cần thiết.
+A single View may be used by multiple roles. Build a ViewModel appropriate for the current permissions and avoid sending sensitive fields to the client unnecessarily.
 
-## 10. Tác động đến hiệu năng
+## 10. Performance Impact
 
-Truy vấn trong template thường làm số query khó dự đoán. Một trang có thể trông đơn giản nhưng khi render lại phát sinh nhiều lần truy cập ORM.
+Querying inside templates often makes the query count unpredictable. A page may look simple yet trigger numerous ORM accesses while rendering.
 
-Các vấn đề thường gặp:
+Common issues:
 
-- N+1 query khi lặp qua entity và truy cập quan hệ lazy.
-- Overfetch khi template nhận entity graph lớn nhưng chỉ hiển thị vài trường.
-- Count hoặc aggregate được tính bằng cách tải tất cả bản ghi vào bộ nhớ.
-- Truy vấn lặp khi một fragment được render nhiều lần.
-- Cache khó kiểm soát vì dữ liệu được lấy ngầm trong quá trình render.
+- N+1 queries when iterating over entities and accessing lazy relationships.
+- Overfetching when a template receives a large entity graph but displays only a few fields.
+- Counts or aggregates computed by loading all records into memory.
+- Repeated queries when a fragment is rendered multiple times.
+- Caching becomes hard to control because data is fetched implicitly during rendering.
 
-Giải pháp:
+Solutions:
 
-1. Liệt kê trường cần hiển thị cho từng màn hình.
-2. Dùng projection hoặc query DTO để chỉ lấy dữ liệu cần.
-3. Phân trang và lọc tại database.
-4. Tổng hợp bằng query khi phù hợp với quy tắc nghiệp vụ.
-5. Đo query count và thời gian render.
-6. Chỉ thêm cache khi đã hiểu chính sách quyền, độ mới dữ liệu và invalidation.
+1. List the exact fields needed for display on each screen.
+2. Use projections or query DTOs to fetch only the necessary data.
+3. Paginate and filter at the database level.
+4. Aggregate via queries when consistent with business rules.
+5. Measure query count and rendering time.
+6. Only add caching once permission policies, data freshness, and invalidation are understood.
 
-Không nên chuyển mọi quan hệ ORM sang `EAGER` để template chạy được. Điều đó có thể làm mọi màn hình tải thêm dữ liệu, kể cả khi không cần. Chọn fetch plan theo use case và kiểm tra SQL thực tế.
+Do not switch every ORM relationship to `EAGER` just so templates work. That can cause every screen to load extra data even when unnecessary. Choose fetch plans per use case and inspect the actual SQL.
 
-## 11. Fragment và component dùng chung cũng phải giữ ranh giới
+## 11. Shared Fragments and Components Must Also Respect Boundaries
 
-Template fragment, layout hoặc component dùng chung có thể nhận ViewModel và render một phần giao diện. Chúng không nên tự gọi service hoặc repository để bổ sung dữ liệu.
+Template fragments, layouts, or shared components can accept a ViewModel and render part of the UI. They should not call services or repositories themselves to supplement data.
 
-Ví dụ fragment hiển thị thông tin khách hàng:
+Example fragment displaying customer summary:
 
 ```html
 <section th:fragment="customerSummary(customer)">
@@ -567,31 +567,31 @@ Ví dụ fragment hiển thị thông tin khách hàng:
 </section>
 ```
 
-Controller hoặc presenter cung cấp `customer` đã được truy vấn và kiểm tra quyền. Fragment chỉ hiển thị các trường có trong dữ liệu đầu vào.
+The Controller or presenter supplies the already-queried and authorized `customer`. The fragment only renders fields present in its input data.
 
-Nếu nhiều trang cần cùng một dữ liệu phụ, hãy cân nhắc:
+If multiple pages need the same auxiliary data, consider:
 
-- Query service chuẩn bị dữ liệu cho từng màn hình.
-- Controller advice hoặc model attribute provider chỉ cho dữ liệu tham chiếu chung, ít thay đổi và không có side effect.
-- Component/application service riêng nếu đó là một use case có ý nghĩa.
+- Having each screen's query service prepare its data.
+- A controller advice or model attribute provider only for shared, rarely changing reference data with no side effects.
+- A dedicated component/application service if it represents a meaningful use case.
 
-Không biến model attribute provider thành nơi chạy truy vấn phức tạp cho mọi request. Dữ liệu dùng chung cũng cần được đo lường, phân quyền và có vòng đời rõ ràng.
+Do not turn a model attribute provider into a place that runs heavy queries on every request. Shared data also needs measurement, authorization, and a clear lifecycle.
 
-## 12. Kiểm thử để bảo đảm View chỉ trình bày
+## 12. Testing to Ensure the View Only Presents
 
-Việc tách query và command khỏi View tạo ra các ranh giới kiểm thử dễ hiểu:
+Separating queries and commands from the View creates clear testing boundaries:
 
-| Loại kiểm thử | Điều cần xác minh |
+| Test Type | What to Verify |
 |---|---|
-| Unit test query service | Filter, pagination, authorization và mapping dữ liệu |
-| Unit test presenter | Nhãn, định dạng và ViewModel đúng |
-| Controller test | Request được chuyển thành query/command; model hoặc response đúng |
-| Template test | Render đúng với ViewModel mẫu, không cần repository |
-| Repository integration test | Projection, join và phạm vi truy vấn chính xác |
-| Security test | Không đọc hoặc cập nhật dữ liệu ngoài quyền |
-| Performance test | Query count, response time và số hàng phù hợp |
+| Query service unit test | Filtering, pagination, authorization, and data mapping |
+| Presenter unit test | Labels, formatting, and correct ViewModel |
+| Controller test | Request translated to query/command; correct model or response |
+| Template test | Renders properly with sample ViewModel without needing a repository |
+| Repository integration test | Accurate projections, joins, and query scoping |
+| Security test | Cannot read or update unauthorized data |
+| Performance test | Query count, response time, and appropriate row counts |
 
-Ví dụ kiểm thử Controller với MockMvc:
+Example Controller test with MockMvc:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -603,64 +603,64 @@ mockMvc.perform(get("/orders")
     .andExpect(model().attributeExists("orders"));
 ```
 
-Ví dụ này kiểm tra Controller trả View và model phù hợp. Unit test riêng cho query service xác minh dữ liệu; repository integration test xác minh SQL/projection. Không nên mock mọi lớp trong một test rồi kết luận truy vấn thật là đúng.
+This example verifies that the Controller returns the expected View and model. Separate unit tests for the query service verify the data; repository integration tests verify SQL/projections. Do not mock every layer in one test and conclude that the real query is correct.
 
-### Phát hiện truy vấn bị kích hoạt trong lúc render
+### Detecting Queries Triggered During Rendering
 
-Với server-rendered MVC, có thể dùng SQL statistics hoặc query counter trong integration test:
+In server-rendered MVC, SQL statistics or a query counter can be used in integration tests:
 
-- Gọi endpoint để tải danh sách.
-- Đếm số truy vấn trước và sau khi render.
-- Tăng số lượng dữ liệu từ vài bản ghi lên nhiều bản ghi.
-- Xác minh query count không tăng tuyến tính ngoài dự kiến.
+- Hit the endpoint to load a list.
+- Count queries before and after rendering.
+- Increase the dataset from a few records to many records.
+- Verify that the query count does not grow linearly unexpectedly.
 
-Một template tốt không làm phát sinh truy vấn mới khi chỉ đọc các thuộc tính của ViewModel. Nếu số query tăng theo số dòng hiển thị, hãy kiểm tra entity relation lazy hoặc lời gọi service bị ẩn trong template.
+A well-designed template generates no new queries when simply reading ViewModel properties. If query count grows with the number of displayed rows, check for lazy entity relationships or hidden service calls inside the template.
 
-## 13. Quy trình refactor khi View đang truy cập dữ liệu
+## 13. Workflow for Refactoring a View That Accesses Data
 
-Giả sử một template đang gọi repository để lấy danh sách đơn hàng:
+Suppose a template is currently calling a repository to fetch an order list:
 
-1. **Xác định dữ liệu được dùng.** Liệt kê chính xác cột, quan hệ, bộ lọc và hành động mà màn hình cần.
-2. **Tạo ViewModel.** Chỉ chứa trường cần render; không giữ entity hoặc repository.
-3. **Tạo query/use case.** Đưa điều kiện lọc, phạm vi người dùng, phân trang và projection vào query service.
-4. **Chuyển việc gọi query sang Controller.** Controller gọi use case và gắn ViewModel vào model.
-5. **Sửa template.** Thay biểu thức truy vấn hoặc truy cập lazy bằng việc đọc thuộc tính ViewModel.
-6. **Tách thao tác ghi.** Mọi nút hành động gửi request tới Controller/API và gọi command use case.
-7. **Bổ sung bảo mật.** Kiểm tra authorization ở server, CSRF cho form dùng cookie và xác thực đầu vào.
-8. **Kiểm thử và đo lại.** Xác minh kết quả hiển thị, query count, quyền truy cập và side effect.
+1. **Identify the data used.** List the exact columns, relationships, filters, and actions the screen needs.
+2. **Create a ViewModel.** Include only fields needed for rendering; hold no entities or repositories.
+3. **Create a query/use case.** Move filter conditions, user scoping, pagination, and projections into the query service.
+4. **Move the query call to the Controller.** The Controller calls the use case and attaches the ViewModel to the model.
+5. **Update the template.** Replace query expressions or lazy accesses with reads from ViewModel properties.
+6. **Separate write operations.** Every action button sends a request to a Controller/API and invokes a command use case.
+7. **Add security checks.** Enforce server-side authorization, CSRF for cookie-authenticated forms, and input validation.
+8. **Test and re-measure.** Verify rendered output, query count, access permissions, and side effects.
 
-Không cần tạo một lớp mới cho từng biểu thức template. Mục tiêu là đặt truy vấn và hành vi ở một ranh giới có ý nghĩa, với hợp đồng dữ liệu đủ rõ để kiểm thử và bảo trì.
+There is no need to create a new class for every template expression. The goal is to place queries and behavior at meaningful boundaries with data contracts clear enough to test and maintain.
 
-## 14. Những cách làm sai thường gặp
+## 14. Common Wrong Practices
 
-| Cách làm | Hậu quả | Hướng sửa |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Gọi repository từ Thymeleaf/JSP | View phụ thuộc persistence | Query service chuẩn bị ViewModel |
-| Truy cập quan hệ lazy trong template | N+1 query và lỗi session | Projection/DTO phẳng |
-| Trả entity đầy đủ vào model | Lộ trường và coupling ORM | ViewModel theo màn hình |
-| Gọi phương thức cập nhật trong biểu thức render | Side effect khi mở/refresh trang | POST/PATCH/DELETE tới command endpoint |
-| Dùng GET để xóa hoặc hủy | Crawler/prefetch có thể kích hoạt thay đổi | Dùng phương thức thay đổi phù hợp, CSRF và authorization |
-| Ẩn nút rồi coi đó là phân quyền | Request trực tiếp vẫn thực hiện được | Server kiểm tra quyền trong use case |
-| Tính thuế/giá trong template | Quy tắc nghiệp vụ bị phân tán | Domain/application service |
-| Component SPA gọi database trực tiếp | Lộ credential và bỏ qua server policy | API client gọi backend |
-| Fragment tự gọi service | Truy vấn ẩn, khó kiểm soát | Truyền dữ liệu qua model/ViewModel |
-| Dùng global model provider cho query nặng | Mọi trang đều chịu chi phí truy vấn | Query theo nhu cầu từng màn hình |
+| Calling repositories from Thymeleaf/JSP | View depends on persistence | Query service prepares ViewModel |
+| Accessing lazy relationships in templates | N+1 queries and session errors | Flat projections/DTOs |
+| Putting full entities into the model | Field leakage and ORM coupling | Screen-specific ViewModels |
+| Calling mutating methods inside render expressions | Side effects when opening/refreshing a page | POST/PATCH/DELETE to command endpoints |
+| Using GET to delete or cancel | Crawlers/prefetching can trigger mutations | Use appropriate mutating HTTP methods, CSRF, and authorization |
+| Hiding buttons and treating it as authorization | Direct requests can still execute | Server checks permissions in the use case |
+| Calculating taxes/prices in templates | Business rules become scattered | Domain/application service |
+| SPA components calling the database directly | Exposes credentials and bypasses server policy | API client calls backend |
+| Fragments calling services themselves | Hidden queries, hard to control | Pass data via model/ViewModel |
+| Using global model providers for heavy queries | Every page pays the query cost | Query per screen's actual needs |
 
-## 15. Checklist rà soát View
+## 15. View Review Checklist
 
-- Template/component chỉ đọc dữ liệu được truyền vào hay còn gọi service/repository?
-- View có nhận entity ORM hoặc truy cập quan hệ lazy không?
-- Việc render có thể tạo side effect hoặc thay đổi trạng thái không?
-- GET có giữ tính an toàn và không làm thay đổi dữ liệu nghiệp vụ không?
-- Form hành động có gửi request tới endpoint rõ ràng và có CSRF khi cần không?
-- Controller có điều phối query/command thay vì chứa SQL và quy tắc phức tạp không?
-- Application/domain có kiểm tra quyền và bất biến ở server không?
-- ViewModel có chỉ chứa dữ liệu cần thiết, tránh trường nhạy cảm không?
-- Các phép tính trong View có thuần trình bày hay đang quyết định nghiệp vụ?
-- Query có phân trang, lọc và tránh N+1 không?
-- Fragment/component dùng chung có truy vấn ẩn không?
-- Test có xác minh model, template, authorization và query count không?
+- Does the template/component only read passed-in data, or does it call services/repositories?
+- Does the View receive ORM entities or access lazy relationships?
+- Can rendering cause side effects or mutate state?
+- Does GET remain safe and refrain from mutating business data?
+- Do action forms submit requests to explicit endpoints with CSRF protection when needed?
+- Does the Controller coordinate queries/commands rather than holding SQL and complex rules?
+- Do application/domain layers check permissions and invariants on the server?
+- Does the ViewModel contain only necessary data, avoiding sensitive fields?
+- Are computations in the View purely presentational rather than making business decisions?
+- Are queries paginated, filtered, and free of N+1 issues?
+- Do shared fragments/components contain hidden queries?
+- Do tests verify models, templates, authorization, and query counts?
 
-## Kết luận
+## Conclusion
 
-View là nơi trình bày dữ liệu và thu thập tương tác, không phải nơi truy cập persistence hoặc thực thi nghiệp vụ. Với luồng đọc, Controller gọi query/use case để lấy DTO hoặc ViewModel rồi chuyển cho template render. Với luồng ghi, View gửi command qua request tới Controller/API; application service và domain kiểm tra quyền, trạng thái và lưu thay đổi. Cách tổ chức này giúp truy vấn có thể quan sát và tối ưu, tránh N+1, bảo vệ dữ liệu và làm cho mỗi phần của MVC dễ kiểm thử hơn.
+The View is for presenting data and collecting interactions, not for accessing persistence or executing business logic. For read flows, the Controller invokes a query/use case to obtain a DTO or ViewModel and passes it to the template to render. For write flows, the View sends a command via a request to the Controller/API; the application service and domain verify permissions and state and save the changes. This organization keeps queries observable and optimizable, prevents N+1 queries, protects data, and makes each part of MVC easier to test.

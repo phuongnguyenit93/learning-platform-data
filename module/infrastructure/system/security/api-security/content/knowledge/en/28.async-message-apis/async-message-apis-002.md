@@ -1,14 +1,14 @@
-# Validate schema trước khi enqueue
+# Validate Schema Before Enqueueing
 
-API bất đồng bộ thường nhận một yêu cầu, đưa công việc vào queue hoặc broker rồi trả `202 Accepted` để client theo dõi kết quả sau. Vì xử lý diễn ra ở thời điểm khác và có thể do worker khác thực hiện, một message sai cấu trúc có thể nằm trong queue, được retry nhiều lần, làm worker lỗi liên tục hoặc trở thành poison message. Nếu message chứa tenant, actor, loại thao tác hay dữ liệu không hợp lệ, lỗi còn có thể dẫn tới truy cập chéo tenant hoặc thực thi sai nghiệp vụ.
+Asynchronous APIs typically receive a request, place work into a queue or broker, and return `202 Accepted` so the client can track the result later. Because processing happens at a different time and may be executed by a different worker, a malformed message can sit in the queue, be retried repeatedly, cause continuous worker failures, or become a poison message. If the message contains an invalid tenant, actor, operation type, or data, the error can even lead to cross-tenant access or erroneous business execution.
 
-Vì vậy, producer cần **xác thực schema trước khi enqueue**. API phải kiểm tra request theo contract đã công bố, giới hạn kích thước và độ phức tạp, xác thực danh tính/quyền, sau đó tạo message nội bộ có cấu trúc rõ ràng và xác minh message đó trước khi ghi vào hàng đợi. Consumer vẫn cần kiểm tra lại schema và policy ở phía nhận để phòng message giả mạo, lỗi phiên bản, producer bị xâm nhập hoặc dữ liệu lưu trữ bị hỏng.
+Therefore, producers must **validate the schema before enqueueing**. The API must check the request against the published contract, enforce size and complexity limits, authenticate identity and verify permissions, then construct a well-structured internal message and validate that message before writing it to the queue. Consumers must still re-validate the schema and policy on the receiving side to guard against spoofed messages, version mismatches, compromised producers, or corrupted storage data.
 
-Validation trước enqueue giúp từ chối lỗi đồng bộ ngay tại API, tránh đưa dữ liệu chắc chắn không xử lý được vào queue và tạo ranh giới rõ giữa request không hợp lệ với lỗi phát sinh trong quá trình xử lý nền.
+Pre-enqueue validation allows the API to reject errors synchronously, avoids putting unprocessable data into the queue, and draws a clear boundary between invalid requests and errors arising during background processing.
 
-## 1. Vì sao phải validate trước khi enqueue?
+## 1. Why Validate Before Enqueueing?
 
-Giả sử API nhận yêu cầu tạo báo cáo:
+Suppose an API receives a request to generate a report:
 
 ```http
 POST /api/v1/report-jobs HTTP/1.1
@@ -24,7 +24,7 @@ Idempotency-Key: 8a2d...
 }
 ```
 
-API kiểm tra request, tạo job, enqueue message và trả:
+The API validates the request, creates a job, enqueues a message, and returns:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -37,72 +37,72 @@ Content-Type: application/json
 }
 ```
 
-Nếu API chỉ parse JSON sơ bộ rồi enqueue mọi payload, worker có thể nhận `from` là object thay vì ngày, `format` là giá trị không hỗ trợ hoặc `reportType` tùy ý. Worker có thể crash, retry cùng message nhiều lần và làm queue bị tắc.
+If the API only parses JSON superficially and enqueues every payload, the worker might receive `from` as an object instead of a date, an unsupported `format`, or an arbitrary `reportType`. Workers could crash, retry the same message repeatedly, and clog the queue.
 
-Những hậu quả thường gặp:
+Common consequences:
 
-- **Poison message:** message luôn gây lỗi khi consumer xử lý, bị retry và chiếm tài nguyên.
-- **Queue pollution:** dữ liệu sai schema tích tụ, làm tăng backlog và chi phí vận hành.
-- **Lỗi bảo mật:** payload có tenant/owner/role do client tự khai báo, event type ngoài allowlist hoặc trường nhạy cảm không được phép.
-- **Không rõ trách nhiệm:** API đã trả `202` nhưng message không thể xử lý từ đầu.
-- **Khó retry và điều tra:** cùng một lỗi được phát lại nhiều lần, log không chỉ ra producer đã chấp nhận dữ liệu sai.
+- **Poison message:** a message that consistently fails when processed by consumers, gets retried, and consumes resources.
+- **Queue pollution:** schema-invalid data accumulates, increasing backlog and operational costs.
+- **Security flaws:** payloads containing client-declared tenant/owner/role values, non-allowlisted event types, or disallowed sensitive fields.
+- **Unclear responsibility:** the API returned `202`, yet the message was unprocessable from the start.
+- **Difficult retries and investigation:** the same failure replays repeatedly while logs fail to show that the producer accepted invalid input.
 
-Validation trước enqueue không đảm bảo tác vụ chắc chắn thành công. Nó đảm bảo dữ liệu đã vượt qua các kiểm tra có thể thực hiện tại thời điểm nhận request và phù hợp với contract của message được tạo.
+Pre-enqueue validation does not guarantee the task will succeed. It guarantees the data passed all checks that can be performed at request reception time and conforms to the generated message contract.
 
-## 2. Phân biệt request validation, message schema validation và business validation
+## 2. Distinguishing Request Validation, Message Schema Validation, and Business Validation
 
-Ba lớp kiểm tra có mục tiêu khác nhau:
+Three validation layers serve different purposes:
 
-| Lớp | Kiểm tra điều gì? | Thời điểm |
+| Layer | What Does It Check? | Timing |
 |---|---|---|
-| Request validation | Body HTTP có đúng kiểu, field, format, giới hạn và quy tắc đầu vào của endpoint không? | Trước khi tạo job/message |
-| Message schema validation | Message nội bộ/envelope được serialize có đúng contract mà consumer hiểu không? | Trước khi enqueue hoặc publish |
-| Business validation | Hành động có hợp lệ với trạng thái dữ liệu và quy tắc nghiệp vụ hiện tại không? | Một phần trước enqueue; phần phụ thuộc trạng thái phải kiểm tra lại khi consumer xử lý |
+| Request validation | Does the HTTP body match the endpoint's expected types, fields, formats, limits, and input rules? | Before creating the job/message |
+| Message schema validation | Does the serialized internal message/envelope conform to the contract understood by consumers? | Before enqueueing or publishing |
+| Business validation | Is the action valid given the current data state and business rules? | Partially before enqueueing; state-dependent rules must be re-checked when the consumer processes it |
 
-Ví dụ, request có thể hợp lệ về schema vì `accountId` là UUID và `amount` là số dương. Nhưng tài khoản có thể đã bị khóa hoặc số dư thay đổi trước khi worker thực thi. Không thể xem schema validation là bằng chứng giao dịch được phép thực hiện.
+For instance, a request may be schema-valid because `accountId` is a UUID and `amount` is a positive number. However, the account might be locked or the balance might have changed before the worker executes. Schema validation cannot be treated as proof that a transaction is permitted.
 
-Một quy trình thường có:
+A typical workflow includes:
 
-1. Xác thực caller và xác định tenant/actor từ nguồn đáng tin cậy.
-2. Kiểm tra quyền gọi chức năng và quyền trên object.
-3. Kiểm tra cú pháp, schema, format, kích thước và độ phức tạp của request.
-4. Kiểm tra các điều kiện nghiệp vụ có thể xác nhận an toàn ở thời điểm nhận.
-5. Tạo message/envelope từ dữ liệu đã xác minh, không chuyển nguyên payload tùy ý.
-6. Validate message theo schema version mà consumer hỗ trợ.
-7. Lưu job và message/outbox một cách bền vững rồi mới trả `202`.
-8. Consumer xác minh message, quyền/ngữ cảnh cần thiết và trạng thái nghiệp vụ trước side effect.
+1. Authenticate the caller and determine tenant/actor from trusted sources.
+2. Check endpoint permission and object-level permission.
+3. Validate syntax, schema, format, size, and complexity of the request.
+4. Check business conditions that can be safely confirmed at reception time.
+5. Construct the message/envelope from verified data rather than forwarding arbitrary payloads.
+6. Validate the message against a schema version supported by consumers.
+7. Durably persist the job and message/outbox before returning `202`.
+8. Consumer verifies the message, required permissions/context, and business state prior to side effects.
 
-## 3. Schema là hợp đồng dữ liệu, không phải authorization policy
+## 3. A Schema Is a Data Contract, Not an Authorization Policy
 
-Schema mô tả hình dạng dữ liệu: field nào bắt buộc, kiểu dữ liệu, giới hạn độ dài, enum, cấu trúc lồng nhau và phiên bản. Schema không thể tự chứng minh caller được phép sử dụng dữ liệu đó.
+A schema describes data shape: which fields are required, data types, length limits, enums, nested structures, and versioning. A schema cannot by itself prove that the caller is authorized to use that data.
 
-Ví dụ schema có thể cho phép `tenantId` là chuỗi UUID, nhưng điều đó không có nghĩa client được quyền chọn tenant bất kỳ. Tenant cần được lấy từ principal đã xác thực hoặc selector đã được kiểm tra membership. Tương tự, schema có thể cho phép `priority` nhận `NORMAL` hoặc `HIGH`, nhưng quyền tạo job ưu tiên cao phải được policy kiểm tra riêng.
+For example, a schema may permit `tenantId` as a UUID string, but that does not mean a client is allowed to pick an arbitrary tenant. The tenant must come from the authenticated principal or a membership-checked selector. Likewise, a schema may allow `priority` to be `NORMAL` or `HIGH`, but permission to create high-priority jobs must be enforced by a separate policy check.
 
-Không đặt quyền truy cập chỉ trong validation annotation hoặc JSON Schema. Authorization phải được thực hiện ở server dựa trên principal, action, resource và context. Không dùng schema để cho phép client chọn class Java, tên queue, tên topic hoặc loại event nội bộ tùy ý.
+Do not place access control solely inside validation annotations or JSON Schema. Authorization must be performed server-side based on principal, action, resource, and context. Never use schemas to allow clients to choose arbitrary Java classes, queue names, topic names, or internal event types.
 
-## 4. Những gì cần kiểm tra trước enqueue
+## 4. What Needs to Be Validated Before Enqueueing?
 
-Một bộ kiểm tra đầu vào có thể gồm:
+An input validation suite may include:
 
-| Nhóm | Kiểm tra ví dụ |
+| Category | Example Checks |
 |---|---|
-| Syntax | JSON hợp lệ, encoding được hỗ trợ, không có cấu trúc mơ hồ |
-| Required fields | Có đủ trường bắt buộc, không nhận thiếu hoặc null trái contract |
-| Type | String, integer, decimal, boolean, array và object đúng kiểu |
-| Format | UUID, email, date, timestamp, enum và identifier theo định dạng đã công bố |
-| Range | Số dương, ngày bắt đầu trước ngày kết thúc, page/batch trong giới hạn |
-| Length | Giới hạn độ dài chuỗi, số field, số phần tử và độ sâu nested object |
-| Unknown fields | Từ chối hoặc xử lý theo quy tắc rõ ràng, tránh silently accepting field nguy hiểm |
-| Cross-field rules | Trường A bắt buộc khi trường B có giá trị; các khoảng thời gian không được chồng lấn |
-| Tenant/object | Object ID thuộc tenant và phạm vi caller được phép |
-| Resource cost | Giới hạn số record, dung lượng, thời gian dự kiến và số tác vụ tạo ra |
-| Message contract | Event type, schema version, envelope và metadata nằm trong allowlist |
+| Syntax | Valid JSON, supported encoding, no ambiguous structures |
+| Required fields | All mandatory fields present, not missing or null contrary to contract |
+| Type | Strings, integers, decimals, booleans, arrays, and objects have exact types |
+| Format | UUIDs, emails, dates, timestamps, enums, and identifiers match published formats |
+| Range | Positive numbers, start date before end date, page/batch within bounds |
+| Length | Limits on string length, property count, item count, and nested object depth |
+| Unknown fields | Reject or handle under explicit rules, avoiding silently accepting dangerous fields |
+| Cross-field rules | Field A required when Field B has a value; date ranges do not overlap |
+| Tenant/object | Object IDs belong to the tenant and scope allowed for the caller |
+| Resource cost | Limits on record count, size, estimated duration, and generated task count |
+| Message contract | Event type, schema version, envelope, and metadata are allowlisted |
 
-Không nhất thiết mọi kiểm tra đều nằm trong một JSON Schema. Có thể dùng schema cho cấu trúc và validator/service policy cho quan hệ giữa các field, authorization hoặc quy tắc nghiệp vụ.
+Not every check belongs inside a single JSON Schema. Use schemas for structure and validators/service policies for cross-field relationships, authorization, or business rules.
 
-## 5. Ví dụ JSON Schema cho request bất đồng bộ
+## 5. JSON Schema Example for an Asynchronous Request
 
-Một schema có thể quy định field bắt buộc, kiểu dữ liệu, enum, giới hạn và cấm field ngoài dự kiến:
+A schema can specify required fields, data types, enums, limits, and disallow unexpected fields:
 
 ```json
 {
@@ -136,27 +136,27 @@ Một schema có thể quy định field bắt buộc, kiểu dữ liệu, enum,
 }
 ```
 
-Schema trên là ví dụ cho request, không chứa `tenantId`, `ownerId`, `status`, `queueName` hay `priority` do server quản lý. `additionalProperties: false` giúp từ chối field không nằm trong contract; nếu cần mở rộng, hãy version hóa schema và thêm field có kiểm soát.
+The schema above is an example for the request and excludes server-managed fields such as `tenantId`, `ownerId`, `status`, `queueName`, or `priority`. `additionalProperties: false` helps reject fields outside the contract; when evolution is needed, version the schema and add fields in a controlled manner.
 
-Lưu ý: một số validator chỉ kiểm tra `format` nếu bật format assertion. Cần cấu hình thư viện để xác minh `date`, `uuid` và các format được dùng; không giả định chỉ khai báo `format` là mọi validator đều từ chối giá trị sai.
+Note: some validators only enforce `format` if format assertion is enabled. Configure the library to verify `date`, `uuid`, and other used formats; do not assume declaring `format` alone causes every validator to reject invalid values.
 
-## 6. Cấm field điều khiển nội bộ do client cung cấp
+## 6. Disallow Client-Supplied Internal Control Fields
 
-Client chỉ nên gửi dữ liệu cần thiết cho nghiệp vụ. Các field sau thường phải do server tạo hoặc xác định:
+Clients should only send data needed for the business operation. The following fields should normally be generated or determined by the server:
 
 - `tenantId`, `ownerId`, `createdBy`, `actorId`.
 - `status`, `attempt`, `retryCount`, `processedAt`.
 - `queue`, `topic`, `routingKey`, `consumerGroup`.
-- `eventType` hoặc command class nội bộ nếu không có allowlist.
-- `priority`, `delay`, `timeout` hoặc resource budget đặc quyền.
+- Internal `eventType` or command class unless strictly allowlisted.
+- `priority`, `delay`, `timeout`, or privileged resource budgets.
 - `approvedBy`, `isAdmin`, `trusted`, `signatureVerified`.
 
-Nếu API cần cho client chọn một option như mức ưu tiên, hãy biểu diễn bằng enum công khai và kiểm tra quyền/plan cho option đó. Không map thẳng một field client vào thuộc tính nội bộ của message.
+If the API must let clients choose an option such as priority level, represent it using a public enum and verify permissions/plan eligibility for that option. Never map a client field directly onto internal message attributes.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
-// Không nên: nhận nguyên object có cả metadata nội bộ.
+// Avoid: accepting an entire object containing internal metadata.
 @PostMapping("/jobs")
 public ResponseEntity<?> enqueue(@RequestBody InternalJobMessage message) {
     queuePublisher.publish(message.getQueueName(), message);
@@ -164,41 +164,41 @@ public ResponseEntity<?> enqueue(@RequestBody InternalJobMessage message) {
 }
 ```
 
-API không nên để client quyết định queue, event type, tenant, actor hay trạng thái. Hãy nhận một request DTO công khai, xác minh caller, rồi server tạo internal command/envelope theo cấu hình.
+The API should not let clients decide the queue, event type, tenant, actor, or status. Accept a public request DTO, verify the caller, and then have the server construct the internal command/envelope from configuration.
 
-## 7. Kiểm tra kích thước và độ phức tạp trước parse sâu
+## 7. Check Size and Complexity Before Deep Parsing
 
-Schema validation thường diễn ra sau khi HTTP body đã được đọc và parse. Vì vậy, cần giới hạn trước và trong quá trình parse:
+Schema validation usually runs after the HTTP body has been read and parsed. Therefore, limits must be enforced before and during parsing:
 
-- Request body tối đa theo endpoint, có thể kiểm tra sớm `Content-Length` nhưng vẫn đếm byte thực tế.
-- Giới hạn số phần tử array, tổng node/token và số property.
-- Giới hạn nesting depth để tránh parser hoặc code đệ quy bị cạn stack.
-- Giới hạn string length, number token length và số lỗi validation trả về.
-- Timeout cho parse/validation và giới hạn request đồng thời.
-- Giới hạn tổng cost của batch; không chỉ giới hạn số item ở lớp ngoài cùng.
+- Maximum request body size per endpoint; `Content-Length` can be checked early, while still counting actual bytes read.
+- Limits on array elements, total nodes/tokens, and property counts.
+- Limits on nesting depth to prevent parser or recursive code stack exhaustion.
+- Limits on string length, numeric token length, and maximum number of validation errors returned.
+- Parse/validation timeouts and concurrent request limits.
+- Limits on total batch cost; do not cap only the top-level item count.
 
-Không đợi schema validator chạy xong mới phát hiện payload quá lớn. Với body streaming/chunked, phải đếm byte trong lúc đọc. Khi vượt giới hạn, dừng đọc và trả lỗi phù hợp; không buffer toàn bộ body vào heap.
+Do not wait until the schema validator finishes to discover that a payload is too large. For streaming/chunked bodies, count bytes while reading. When a limit is exceeded, stop reading and return an appropriate error; do not buffer the entire body into the heap.
 
-## 8. Không tải schema động từ dữ liệu không tin cậy
+## 8. Do Not Dynamically Fetch Schemas from Untrusted Data
 
-Một lỗi nguy hiểm là để request chỉ định URL schema rồi server tải schema đó để validate. Ví dụ `schemaUrl` có thể trỏ tới địa chỉ nội bộ, metadata endpoint hoặc host độc hại, biến bước validation thành SSRF.
+A dangerous flaw is allowing a request to specify a schema URL that the server fetches to validate against. For example, `schemaUrl` could point to internal addresses, metadata endpoints, or malicious hosts, turning validation into SSRF.
 
-Hãy:
+Instead:
 
-- Chọn schema từ registry/configuration được quản lý, dựa trên loại operation đã allowlist.
-- Không cho client truyền URL `$ref`, schema URL hoặc class name tùy ý.
-- Pin/allowlist schema ID và version; cache schema đã xác minh.
-- Nếu schema dùng `$ref`, chỉ resolve tới registry/local bundle được tin cậy; tắt remote resolution ngoài allowlist.
-- Kiểm tra chữ ký hoặc integrity metadata nếu schema artifact được phân phối qua nhiều hệ thống.
-- Quản lý quyền publish schema và review thay đổi trước khi đưa vào production.
+- Select schemas from a managed registry/configuration based on an allowlisted operation type.
+- Do not let clients pass arbitrary `$ref` URLs, schema URLs, or class names.
+- Pin/allowlist schema IDs and versions; cache verified schemas.
+- If schemas use `$ref`, resolve only to a trusted registry or local bundle; disable remote resolution outside the allowlist.
+- Verify signatures or integrity metadata if schema artifacts are distributed across systems.
+- Control schema publish permissions and review changes before deploying to production.
 
-Schema registry là nguồn contract, không phải một endpoint công khai mà validator được tự do truy cập theo URL trong payload.
+The schema registry is a source of contracts, not a public endpoint for the validator to fetch arbitrary payload-supplied URLs from.
 
-## 9. Version hóa schema và tương thích producer/consumer
+## 9. Schema Versioning and Producer/Consumer Compatibility
 
-Producer và consumer có thể được deploy ở thời điểm khác nhau. Nếu producer bắt đầu gửi field mới trước khi consumer được nâng cấp, message có thể không xử lý được. Ngược lại, consumer mới có thể nhận message cũ từ queue tồn đọng hoặc replay.
+Producers and consumers may be deployed at different times. If a producer starts sending new fields before consumers are upgraded, messages may become unprocessable. Conversely, a new consumer may receive older messages from an existing backlog or replay.
 
-Mỗi message nên xác định contract version rõ ràng, ví dụ:
+Each message should explicitly identify its contract version, for example:
 
 ```json
 {
@@ -216,65 +216,65 @@ Mỗi message nên xác định contract version rõ ràng, ví dụ:
 }
 ```
 
-Envelope này do server tạo sau khi xác thực và mapping request. `tenantId`, `messageId`, `occurredAt`, `type` và `schemaVersion` không nên được nhận nguyên vẹn từ client.
+This envelope is generated server-side after authenticating and mapping the request. `tenantId`, `messageId`, `occurredAt`, `type`, and `schemaVersion` should not be accepted verbatim from the client.
 
-### Compatibility thường gặp
+### Common Compatibility Considerations
 
-| Thay đổi schema | Tác động có thể có |
+| Schema Change | Possible Impact |
 |---|---|
-| Thêm field optional có default/consumer bỏ qua unknown field | Thường dễ tương thích hơn, nhưng phụ thuộc format và consumer policy |
-| Thêm field required | Consumer cũ hoặc producer cũ có thể không đáp ứng |
-| Xóa field | Consumer cũ có thể vẫn cần field đó |
-| Đổi kiểu field | Có thể làm producer/consumer không tương thích |
-| Đổi enum hoặc ý nghĩa field | Consumer cũ có thể không hiểu hoặc xử lý sai |
-| Đổi tên field | Thường là breaking change nếu không có alias/migration |
+| Adding an optional field with a default / consumers ignoring unknown fields | Generally easier to keep compatible, depending on format and consumer policy |
+| Adding a required field | Older consumers or older producers may fail to satisfy it |
+| Removing a field | Older consumers may still depend on that field |
+| Changing a field type | May break compatibility between producer and consumer |
+| Changing an enum or field semantics | Older consumers may not understand or may misprocess it |
+| Renaming a field | Usually a breaking change without aliases/migration |
 
-Quy định compatibility mode phù hợp với format/registry, ví dụ backward, forward hoặc full compatibility. Các thuật ngữ này có semantics khác nhau tùy registry và serializer; phải kiểm tra đúng công cụ đang dùng. Không coi mọi thay đổi thêm field là an toàn.
+Define the appropriate compatibility mode for the format/registry, such as backward, forward, or full compatibility. These terms carry different semantics depending on the registry and serializer; verify the exact behavior of the tools in use. Never assume every additive field change is safe.
 
-### Chiến lược rollout
+### Rollout Strategy
 
-1. Đăng ký và review schema mới.
-2. Xác minh consumer có thể đọc message mới và message cũ còn trong queue.
-3. Deploy consumer tương thích trước nếu thay đổi yêu cầu.
-4. Deploy producer gửi version mới.
-5. Theo dõi lỗi deserialize/validation và backlog.
-6. Chỉ ngừng schema cũ khi queue retention, replay window và producer cũ đã hết.
+1. Register and review the new schema.
+2. Verify consumers can read both new messages and older messages still in the queue.
+3. Deploy compatible consumers first if the change requires it.
+4. Deploy producers emitting the new version.
+5. Monitor deserialization/validation errors and queue backlog.
+6. Retire the old schema only after queue retention, replay windows, and old producers have drained.
 
-## 10. JSON Schema, Avro và Protobuf
+## 10. JSON Schema, Avro, and Protobuf
 
-Các định dạng message có cách mô tả contract khác nhau:
+Different message formats describe contracts differently:
 
-| Format | Đặc điểm | Điểm cần lưu ý về validation |
+| Format | Characteristics | Validation Considerations |
 |---|---|---|
-| JSON + JSON Schema | Dễ đọc, linh hoạt, phù hợp HTTP API và message JSON | Cần cấu hình draft, format assertion, `$ref`, unknown fields và giới hạn parser |
-| Avro | Schema rõ, binary encoding, thường dùng với schema registry | Kiểm tra schema ID/version, compatibility và writer/reader schema resolution |
-| Protocol Buffers | Typed message, binary, field number và wire format | Kiểm tra required business fields ở application; proto3 scalar default có thể không phân biệt absent với default nếu không dùng presence phù hợp |
+| JSON + JSON Schema | Human-readable, flexible, well-suited for HTTP APIs and JSON messages | Configure draft version, format assertions, `$ref`, unknown fields, and parser limits |
+| Avro | Explicit schema, binary encoding, commonly used with a schema registry | Check schema ID/version, compatibility, and writer/reader schema resolution |
+| Protocol Buffers | Typed messages, binary, field numbers, and wire format | Enforce required business fields at the application layer; proto3 scalar defaults may not distinguish absent from default without explicit presence |
 
-Serialization thành công không đồng nghĩa dữ liệu hợp lệ về nghiệp vụ. Protobuf parser có thể parse một message nhưng `account_id` vẫn rỗng hoặc amount không hợp lệ. Avro reader có thể resolve schema nhưng actor/tenant vẫn không được phép. Mọi format đều cần business validation và authorization ở application.
+Successful serialization does not mean the data is valid for business execution. A Protobuf parser may parse a message where `account_id` is empty or the amount is invalid. An Avro reader may resolve the schema while the actor/tenant remains unauthorized. Every format still requires application-level business validation and authorization.
 
-Không tái sử dụng trực tiếp một schema message nội bộ làm public request contract nếu nó chứa field nội bộ hoặc metadata producer quản lý. Tách external request schema và internal message schema giúp giới hạn những gì client có thể điều khiển.
+Do not reuse an internal message schema directly as the public request contract if it includes internal fields or producer-managed metadata. Separating the external request schema from the internal message schema limits what clients can control.
 
-## 11. Validate trước enqueue và validate lại ở consumer
+## 11. Validate Before Enqueueing and Re-Validate at the Consumer
 
-Producer/API là tuyến kiểm tra đầu tiên, consumer là tuyến kiểm tra độc lập trước khi thực hiện side effect.
+The producer/API is the first line of validation; the consumer is an independent validation boundary prior to performing side effects.
 
-Consumer cần xác minh:
+Consumers must verify:
 
-- Message envelope có đúng cấu trúc và schema version được hỗ trợ không?
-- `type` có thuộc allowlist của consumer không?
-- Producer/service identity có được phép publish loại message này không, theo broker ACL hoặc chữ ký/context tin cậy?
-- Tenant, actor và delegation metadata có nguồn gốc đáng tin cậy không?
-- Payload có giới hạn kích thước, depth và số item không?
-- Message có bị phát lại, trùng `messageId` hoặc vượt hạn xử lý không?
-- Trạng thái nghiệp vụ hiện tại có cho phép thực hiện không?
+- Does the message envelope have a valid structure and a supported schema version?
+- Is `type` in the consumer's allowlist?
+- Is the producer/service identity authorized to publish this message type according to broker ACLs or trusted signatures/context?
+- Do tenant, actor, and delegation metadata come from trusted sources?
+- Is the payload within size, depth, and item count limits?
+- Has the message been replayed, duplicated (`messageId`), or expired?
+- Does the current business state allow execution?
 
-Không bỏ validation ở consumer chỉ vì producer đã validate. Message có thể đến từ producer cũ, topic khác, replay tool, migration job, dead-letter replay hoặc tài khoản broker bị lạm dụng.
+Do not skip consumer validation simply because the producer already validated. Messages may arrive from older producers, different topics, replay tools, migration jobs, dead-letter replays, or compromised broker accounts.
 
-Nếu consumer nhận message sai schema, không nên retry vô hạn. Phân loại lỗi permanent/transient; lỗi schema không thể sửa bằng retry thường nên được quarantine hoặc đưa vào DLQ theo chính sách.
+If a consumer receives a schema-invalid message, do not retry indefinitely. Classify permanent vs. transient errors; schema errors that cannot be fixed by retrying should generally be quarantined or sent to a DLQ according to policy.
 
-## 12. Quy trình enqueue an toàn
+## 12. Safe Enqueue Flow
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 sequenceDiagram
@@ -299,11 +299,11 @@ sequenceDiagram
     W->>W: Validate schema, identity and current business state
 ```
 
-Không trả `202 Accepted` chỉ vì ứng dụng đã tạo object trong RAM hoặc gọi hàm `send()` nhưng chưa biết message có được lưu bền vững hay không. Cần định nghĩa rõ điểm chấp nhận: transaction database/outbox đã commit hoặc broker đã xác nhận durable publish theo mức bảo đảm mà hệ thống công bố.
+Do not return `202 Accepted` merely because the application instantiated an object in RAM or called `send()` without knowing whether the message was durably persisted. Clearly define the acceptance boundary: either the database/outbox transaction has committed or the broker has confirmed a durable publish matching the system's published guarantee.
 
-## 13. Ví dụ Spring Boot với request DTO và Bean Validation
+## 13. Spring Boot Example with Request DTO and Bean Validation
 
-Tạo DTO riêng cho request công khai:
+Create a dedicated DTO for public requests:
 
 ```java
 public record CreateReportJobRequest(
@@ -346,7 +346,7 @@ public ResponseEntity<CreateJobResponse> create(
 }
 ```
 
-Service cần kiểm tra chéo field và quyền:
+The service must validate cross-field rules and permissions:
 
 ```java
 @Transactional
@@ -372,11 +372,11 @@ public CreateJobResponse create(
 }
 ```
 
-Đây là code minh họa; cần dependency/import phù hợp và xử lý validation exception theo error contract của API. `TenantContext` phải được resolve từ membership/claim đã xác minh, không lấy trực tiếp từ request body. Các giới hạn ngày chỉ là ví dụ nghiệp vụ. Nếu quyền hoặc trạng thái tài khoản có thể thay đổi trước khi worker chạy, consumer phải kiểm tra lại điều kiện cần thiết.
+This is illustrative code; appropriate dependencies/imports and validation exception handling matching the API error contract are required. `TenantContext` must be resolved from verified memberships/claims rather than taken directly from the request body. The date limits are only business examples. If permissions or account state can change before the worker runs, the consumer must re-check the required conditions.
 
-## 14. Validate internal message sau khi mapping
+## 14. Validate the Internal Message After Mapping
 
-Không nên serialize request DTO trực tiếp thành message nếu message có contract khác. Hãy map sang một command/envelope nội bộ:
+Do not serialize the request DTO directly as the message if the message has a different contract. Map it to an internal command/envelope:
 
 ```java
 public record ReportJobMessage(
@@ -393,7 +393,7 @@ public record ReportJobMessage(
 ) {}
 ```
 
-Factory tạo metadata server-side:
+Factory creating server-side metadata:
 
 ```java
 ReportJobMessage message = new ReportJobMessage(
@@ -412,13 +412,13 @@ ReportJobMessage message = new ReportJobMessage(
 messageSchemaValidator.validate("report.generate", "1.0.0", message);
 ```
 
-Schema validator cần kiểm tra đúng schema version và loại message được cấu hình. Không cho client quyết định `type`, `schemaVersion`, `tenantId`, `requestedBy` hoặc `messageId`. Nếu cần lưu actor gốc và service caller, hãy dùng các field được định nghĩa rõ và lấy từ security context đã xác minh.
+The schema validator must validate against the configured schema version and message type. Do not allow clients to dictate `type`, `schemaVersion`, `tenantId`, `requestedBy`, or `messageId`. If the original actor and service caller need to be stored, use explicitly defined fields populated from the verified security context.
 
-## 15. Lưu job và message bằng Transactional Outbox
+## 15. Persisting Jobs and Messages with Transactional Outbox
 
-Một lỗi phổ biến là lưu job vào database rồi publish message riêng, hoặc publish message rồi mới lưu job. Nếu một bước thành công và bước còn lại thất bại, hệ thống có thể có job không được xử lý hoặc message trỏ tới job không tồn tại.
+A common bug is saving a job to the database and publishing a message separately, or publishing the message before saving the job. If one step succeeds and the other fails, the system may end up with an unprocessed job or a message pointing to a non-existent job.
 
-Transactional Outbox giải quyết khoảng trống này bằng cách ghi business record và outbox row trong cùng database transaction:
+Transactional Outbox closes this gap by writing the business record and outbox row within the same database transaction:
 
 ```sql
 CREATE TABLE async_jobs (
@@ -441,138 +441,138 @@ CREATE TABLE outbox_messages (
 );
 ```
 
-Trong một transaction:
+Inside a single transaction:
 
-1. Kiểm tra idempotency key và request fingerprint.
-2. Tạo job ở trạng thái `QUEUED` hoặc `PENDING_PUBLISH`.
-3. Tạo message đã được validate và serialize vào outbox.
-4. Commit transaction.
-5. Relay đọc outbox, publish tới broker và đánh dấu đã publish sau khi nhận acknowledgement.
+1. Check the idempotency key and request fingerprint.
+2. Create the job in `QUEUED` or `PENDING_PUBLISH` state.
+3. Construct the validated message and serialize it into the outbox.
+4. Commit the transaction.
+5. The relay reads the outbox, publishes to the broker, and marks the row published after receiving acknowledgement.
 
-Relay có thể publish lặp nếu crash sau broker ack nhưng trước khi cập nhật `published_at`. Vì vậy consumer cần idempotency/deduplication theo `messageId`; outbox không tự tạo exactly-once end-to-end.
+The relay may publish duplicates if it crashes after broker acknowledgement but before updating `published_at`. Consumers therefore need idempotency/deduplication by `messageId`; an outbox alone does not automatically provide end-to-end exactly-once guarantees.
 
-`202 Accepted` có thể được trả sau khi transaction outbox commit nếu API contract định nghĩa việc job đã được nhận bền vững tại thời điểm đó. Response nên cho client biết job đang chờ publish/queue nếu cần, không khẳng định worker đã bắt đầu xử lý.
+`202 Accepted` may be returned after the outbox transaction commits if the API contract defines durable acceptance at that point. The response should inform the client that the job is pending publish/queue if needed, without claiming the worker has started processing.
 
-## 16. Idempotency và validation khi retry request
+## 16. Idempotency and Validation on Request Retries
 
-Client có thể retry `POST` do timeout và vô tình tạo nhiều job. Idempotency key giúp nhận diện cùng một thao tác:
+Clients may retry `POST` requests after timeouts and accidentally create duplicate jobs. An idempotency key identifies the same logical operation:
 
-- Key phải được giới hạn độ dài và ký tự.
-- Phạm vi key nên gắn với principal/tenant và endpoint.
-- Server lưu request fingerprint để phát hiện cùng key nhưng payload khác.
-- Cùng key và cùng fingerprint trả lại kết quả/job đã tạo.
-- Cùng key nhưng payload khác phải bị từ chối, thường bằng `409 Conflict`.
-- Record idempotency và job/outbox phải được tạo nhất quán trong transaction.
+- The key must have length and character restrictions.
+- Key scope should be bound to the principal/tenant and endpoint.
+- The server stores a request fingerprint to detect reuse of the same key with a different payload.
+- Same key and same fingerprint return the already-created result/job.
+- Same key with a different payload must be rejected, typically with `409 Conflict`.
+- The idempotency record and job/outbox row must be created atomically inside the transaction.
 
-Không dùng idempotency key làm bằng chứng authentication. Kẻ tấn công có thể tự tạo key mới; quyền và quota vẫn phải kiểm tra cho mỗi request.
+Never treat an idempotency key as proof of authentication. Attackers can generate arbitrary new keys; permissions and quotas must still be checked on every request.
 
-## 17. Consumer phải validate và kiểm tra business state lại
+## 17. Consumers Must Re-Validate and Re-Check Business State
 
-Schema validation trước enqueue không thay thế kiểm tra khi xử lý. Giữa thời điểm enqueue và consume, dữ liệu hoặc quyền có thể thay đổi:
+Pre-enqueue schema validation does not replace processing-time checks. Between enqueueing and consuming, data or permissions may change:
 
-- User bị khóa hoặc membership trong tenant bị thu hồi.
-- Tài khoản bị đóng, số dư thay đổi hoặc hạn mức đã bị dùng hết.
-- Đơn hàng đã bị hủy hoặc đã được xử lý bởi một worker khác.
-- Schema version bị ngừng hỗ trợ hoặc message được replay từ nguồn cũ.
-- Producer credential bị thu hồi hoặc topic có producer không được phép.
+- The user is locked or tenant membership is revoked.
+- The account is closed, balance changes, or quota is exhausted.
+- The order was cancelled or already processed by another worker.
+- The schema version is deprecated or the message was replayed from an older source.
+- Producer credentials were revoked or an unauthorized producer wrote to the topic.
 
-Consumer cần xác minh schema/envelope, producer identity theo mô hình tin cậy, message type, tenant context và điều kiện nghiệp vụ tại thời điểm thực thi. Với thao tác tài chính hoặc thay đổi quyền, không chỉ dựa vào quyết định đã có từ lúc enqueue nếu policy yêu cầu kiểm tra lại.
+Consumers must verify the schema/envelope, producer identity per the trust model, message type, tenant context, and business preconditions at execution time. For financial operations or permission changes, do not rely solely on decisions made at enqueue time if policy requires re-evaluation.
 
-Đối với user delegation, cần lưu actor/requester theo cơ chế có thể kiểm chứng và chỉ giữ những claim cần thiết. Nếu token hết hạn trước khi worker chạy, không nên lưu raw access token để dùng lại; hãy lưu identity/delegation reference an toàn hoặc áp dụng policy xử lý theo thời điểm chấp nhận và thời điểm thực thi.
+For user delegation, store the actor/requester using a verifiable mechanism and retain only necessary claims. If tokens expire before workers run, do not store raw access tokens for reuse; store secure identity/delegation references or apply policies governing acceptance-time vs. execution-time checks.
 
-## 18. Poison message, retry và Dead Letter Queue
+## 18. Poison Messages, Retries, and Dead-Letter Queues
 
-Message sai schema thường là lỗi permanent: retry cùng payload không làm nó hợp lệ. Consumer nên phân loại lỗi:
+Schema-invalid messages are typically permanent errors: retrying the same payload will not make it valid. Consumers should classify errors:
 
-| Loại lỗi | Ví dụ | Hành vi thường phù hợp |
+| Error Category | Example | Typical Appropriate Behavior |
 |---|---|---|
-| Permanent schema error | Thiếu field bắt buộc, version không hỗ trợ, kiểu dữ liệu sai | Không retry vô hạn; quarantine/DLQ và cảnh báo |
-| Permanent authorization/policy error | Tenant không hợp lệ, producer không được phép, command bị thu hồi | Từ chối xử lý, ghi audit; DLQ hoặc terminal state theo policy |
-| Transient dependency error | Database tạm unavailable, network timeout | Retry có backoff và giới hạn số lần |
-| Business conflict | Đơn đã hoàn tất hoặc trạng thái không còn phù hợp | Đánh dấu terminal/conflict hoặc chạy quy trình bù trừ |
-| Unknown processing error | Bug hoặc exception chưa phân loại | Retry giới hạn; sau ngưỡng chuyển DLQ và cảnh báo |
+| Permanent schema error | Missing required field, unsupported version, wrong data type | Do not retry indefinitely; quarantine/DLQ and alert |
+| Permanent authorization/policy error | Invalid tenant, unauthorized producer, revoked command | Reject processing, audit; DLQ or terminal state per policy |
+| Transient dependency error | Database temporarily unavailable, network timeout | Retry with backoff and attempt limit |
+| Business conflict | Order already completed or state no longer eligible | Mark terminal/conflict or trigger compensation flow |
+| Unknown processing error | Bug or unclassified exception | Limited retries; move to DLQ after threshold and alert |
 
-DLQ là vùng cách ly để điều tra và xử lý message không thể tiêu thụ bình thường. DLQ không phải nơi để bỏ qua validation. Khi replay, phải xác minh lại schema, nguồn gốc, tenant, quyền và trạng thái nghiệp vụ; không phát lại trực tiếp payload thô vào production mà không có kiểm soát.
+The DLQ is an isolation area for investigating and handling messages that cannot be consumed normally. The DLQ is not a place to bypass validation. When replaying, re-verify schema, origin, tenant, permissions, and business state; never replay raw payloads directly into production without controls.
 
-Giới hạn retry count, backoff, message age và DLQ retention. Không để một poison message gây vòng lặp retry nhanh làm cạn CPU, network hoặc broker.
+Bound retry counts, backoff, message age, and DLQ retention. Never allow a poison message to enter a tight retry loop that exhausts CPU, network, or broker capacity.
 
-## 19. Error response khi validation thất bại trước enqueue
+## 19. Error Responses When Pre-Enqueue Validation Fails
 
-Nếu request sai schema hoặc business input không hợp lệ, API nên từ chối đồng bộ và không tạo job/message. Status code phụ thuộc contract:
+If a request fails schema or business input validation, the API should reject it synchronously and create no job or message. Status codes depend on the contract:
 
-| Tình huống | HTTP status thường dùng | Ví dụ code |
-|---|---:|---|
-| JSON sai cú pháp hoặc body không parse được | `400 Bad Request` | `MALFORMED_REQUEST` |
-| Thiếu field, sai kiểu/format theo contract | `400` hoặc `422` | `SCHEMA_VALIDATION_FAILED` |
-| Payload vượt kích thước | `413 Content Too Large` | `REQUEST_BODY_TOO_LARGE` |
-| Caller không có quyền tạo loại job | `403 Forbidden` | `ACCESS_DENIED` |
-| Object không thuộc tenant/phạm vi | `403` hoặc `404` theo policy | `RESOURCE_NOT_ACCESSIBLE` |
-| Idempotency key dùng lại với payload khác | `409 Conflict` | `IDEMPOTENCY_KEY_CONFLICT` |
-| Rate limit/quota hết | `429 Too Many Requests` | `QUOTA_EXCEEDED` |
-| Queue/outbox dependency không thể nhận bền vững | `503 Service Unavailable` | `ENQUEUE_UNAVAILABLE` |
+| Scenario | Common HTTP Status | Example Code |
+|---|---|---|
+| Malformed JSON or unparseable body | `400 Bad Request` | `MALFORMED_REQUEST` |
+| Missing field, wrong type/format per contract | `400` or `422` | `SCHEMA_VALIDATION_FAILED` |
+| Payload exceeds size limit | `413 Content Too Large` | `REQUEST_BODY_TOO_LARGE` |
+| Caller lacks permission to create job type | `403 Forbidden` | `ACCESS_DENIED` |
+| Object outside tenant/scope | `403` or `404` per policy | `RESOURCE_NOT_ACCESSIBLE` |
+| Idempotency key reused with different payload | `409 Conflict` | `IDEMPOTENCY_KEY_CONFLICT` |
+| Rate limit/quota exhausted | `429 Too Many Requests` | `QUOTA_EXCEEDED` |
+| Queue/outbox dependency cannot durably accept | `503 Service Unavailable` | `ENQUEUE_UNAVAILABLE` |
 
-Validation error nên có field path và mã lỗi máy đọc được nhưng không phản chiếu password, token, secret hoặc toàn bộ rejected value. Không trả `202` rồi mới phát hiện schema request sai ở worker nếu lỗi đó có thể phát hiện trước enqueue.
+Validation errors should include field paths and machine-readable error codes without echoing back passwords, tokens, secrets, or entire rejected values. Do not return `202` and only discover request schema errors later in a worker when those errors could be detected before enqueueing.
 
-## 20. Quan sát và audit validation/enqueue
+## 20. Observability and Auditing for Validation/Enqueue
 
-Nên theo dõi:
+Monitor:
 
-- Số request bị từ chối theo schema version, endpoint và error code.
-- Tỷ lệ request hợp lệ được enqueue thành công.
-- Thời gian validation, thời gian ghi outbox và thời gian broker acknowledgement.
-- Số message không hỗ trợ schema version, deserialize failure và poison message.
-- Queue depth, oldest message age, retry count và DLQ rate.
-- Schema version theo producer/consumer và số message cũ còn trong queue.
-- Tỷ lệ idempotency replay và conflict.
-- Producer/service identity, tenant và job type ở dạng metadata đã được kiểm soát.
+- Number of rejected requests by schema version, endpoint, and error code.
+- Rate of valid requests successfully enqueued.
+- Validation latency, outbox write duration, and broker acknowledgement latency.
+- Number of unsupported schema version messages, deserialization failures, and poison messages.
+- Queue depth, oldest message age, retry count, and DLQ rate.
+- Schema versions across producers/consumers and remaining old messages in queues.
+- Idempotency replay and conflict rates.
+- Producer/service identity, tenant, and job type as controlled metadata.
 
-Audit cần nối được request ID, job ID, message ID, schema version, actor và kết quả validation. Không ghi raw access token, API key, cookie hoặc payload nhạy cảm. Nếu cần lưu payload để replay, cần mã hóa, giới hạn quyền đọc, retention và quy trình xóa phù hợp.
+Audits should correlate request ID, job ID, message ID, schema version, actor, and validation outcome. Do not record raw access tokens, API keys, cookies, or sensitive payloads. If payloads must be stored for replay, apply encryption, strict read access controls, retention limits, and proper deletion workflows.
 
-## 21. Kiểm thử schema trước enqueue
+## 21. Testing Pre-Enqueue Schema Validation
 
-Test nên xác nhận cả validation result và việc có/không có side effect enqueue:
+Tests should verify both validation outcomes and the presence or absence of enqueue side effects:
 
-| Nhóm test | Ca kiểm thử |
+| Test Category | Test Cases |
 |---|---|
-| Required/type | Thiếu field, null, sai kiểu, sai enum, sai format |
-| Boundary | String/array/body vừa đạt giới hạn và vượt một đơn vị |
-| Nested payload | Depth, node count, batch size và số lỗi vượt giới hạn |
-| Unknown fields | Field nội bộ như `tenantId`, `queueName`, `status`, `retryCount` bị từ chối/ignore theo contract đã chọn |
-| Cross-field | Ngày bắt đầu sau ngày kết thúc, field phụ thuộc bị thiếu |
-| Authorization | User không có scope hoặc membership thử tạo job |
-| Tenant tampering | Payload/header cố chọn tenant khác principal được phép |
-| Event type | Client cố gửi type/topic/queue ngoài allowlist |
-| Schema version | Producer gửi version chưa đăng ký hoặc consumer không hỗ trợ |
-| Registry safety | `$ref` ngoài allowlist, schema URL giả mạo hoặc registry unavailable |
-| Enqueue boundary | Validation fail thì không có job/outbox/broker message |
-| Durable acceptance | Chỉ trả `202` sau điểm commit/ack đã công bố |
-| Idempotency | Cùng key/payload không tạo job thứ hai; cùng key/payload khác bị conflict |
-| Outbox | Crash trước/sau publish ack không làm mất job; consumer xử lý duplicate an toàn |
-| Consumer | Message sai schema/producer/tenant không tạo side effect |
-| DLQ/replay | Permanent error không retry vô hạn; replay phải validate lại |
+| Required/type | Missing fields, null, wrong types, invalid enums, invalid formats |
+| Boundary | Strings/arrays/bodies right at the limit and one unit over |
+| Nested payload | Depth, node count, batch size, and error count exceeding limits |
+| Unknown fields | Internal fields like `tenantId`, `queueName`, `status`, `retryCount` rejected or ignored per contract |
+| Cross-field | Start date after end date, missing dependent fields |
+| Authorization | User lacking scope or membership attempts to create a job |
+| Tenant tampering | Payload/header attempts to select a tenant outside principal permissions |
+| Event type | Client attempts to send non-allowlisted type/topic/queue |
+| Schema version | Producer sends unregistered version or consumer does not support it |
+| Registry safety | Non-allowlisted `$ref`, spoofed schema URL, or unavailable registry |
+| Enqueue boundary | Validation failure creates no job, outbox row, or broker message |
+| Durable acceptance | `202` returned only after the published commit/ack point |
+| Idempotency | Same key/payload creates no duplicate job; same key/different payload triggers conflict |
+| Outbox | Crash before/after publish ack loses no jobs; consumer handles duplicates safely |
+| Consumer | Messages with invalid schema/producer/tenant produce no side effects |
+| DLQ/replay | Permanent errors do not retry indefinitely; replay re-validates |
 
-Test tích hợp nên dùng broker/test container hoặc fake broker có thể mô phỏng acknowledgement, timeout và duplicate. Với schema registry, test compatibility trước khi deploy producer/consumer mới.
+Integration tests should use a real broker/test container or fake broker capable of simulating acknowledgements, timeouts, and duplicates. With a schema registry, test compatibility prior to deploying new producers or consumers.
 
-## 22. Checklist validate schema trước enqueue
+## 22. Pre-Enqueue Schema Validation Checklist
 
-- [ ] Authentication và authorization được thực hiện độc lập với schema validation.
-- [ ] Tenant, actor và service context được lấy từ nguồn đã xác minh, không tin field client tự khai báo.
-- [ ] Request DTO tách khỏi internal message/envelope.
-- [ ] Schema xác định required field, type, format, enum, range và unknown-field policy.
-- [ ] Có giới hạn body bytes, nesting depth, node count, array size, string length và validation time.
-- [ ] Cross-field/business checks được thực hiện ở thời điểm phù hợp; trạng thái có thể đổi được kiểm tra lại ở consumer.
-- [ ] Client không chọn tùy ý event type, topic, queue, routing key hoặc schema URL.
-- [ ] Schema được lấy từ registry/configuration tin cậy; `$ref` không resolve tùy ý ra mạng.
-- [ ] Message envelope có message ID, type, schema version, timestamp và tenant/actor context do server tạo.
-- [ ] Producer validate message sau mapping trước khi enqueue/publish.
-- [ ] Consumer tiếp tục validate schema, producer, authorization context và business state.
-- [ ] Schema evolution có compatibility policy và rollout plan cho message cũ trong queue.
-- [ ] Job và outbox được lưu nguyên tử; `202` chỉ trả sau điểm nhận bền vững đã định nghĩa.
-- [ ] Idempotency, retry, duplicate delivery và consumer deduplication được thiết kế rõ.
-- [ ] Permanent schema errors không retry vô hạn; DLQ/replay có kiểm soát.
-- [ ] Test xác nhận validation fail không tạo job/message hoặc side effect.
-- [ ] Log, metric và audit theo dõi được schema version/job/message mà không lưu secret.
+- [ ] Authentication and authorization are performed independently of schema validation.
+- [ ] Tenant, actor, and service context are taken from verified sources, never trusting client-declared fields.
+- [ ] Request DTOs are separated from internal messages/envelopes.
+- [ ] Schemas define required fields, types, formats, enums, ranges, and unknown-field policies.
+- [ ] Limits are enforced on body bytes, nesting depth, node count, array size, string length, and validation time.
+- [ ] Cross-field and business checks run at appropriate stages; mutable state is re-checked by consumers.
+- [ ] Clients cannot arbitrarily choose event types, topics, queues, routing keys, or schema URLs.
+- [ ] Schemas are fetched from a trusted registry/configuration; `$ref` does not resolve arbitrarily over the network.
+- [ ] Message envelopes contain server-generated message ID, type, schema version, timestamp, and tenant/actor context.
+- [ ] Producers validate the mapped message prior to enqueueing/publishing.
+- [ ] Consumers continue validating schema, producer, authorization context, and business state.
+- [ ] Schema evolution includes a compatibility policy and a rollout plan for older messages in queues.
+- [ ] Jobs and outbox rows are persisted atomically; `202` is returned only after the defined durable acceptance point.
+- [ ] Idempotency, retries, duplicate delivery, and consumer deduplication are explicitly designed.
+- [ ] Permanent schema errors do not retry indefinitely; DLQ/replay are controlled.
+- [ ] Tests verify that validation failures create no jobs, messages, or side effects.
+- [ ] Logs, metrics, and audits track schema versions/jobs/messages without storing secrets.
 
-## Kết luận
+## Conclusion
 
-Validate schema trước enqueue giúp API từ chối request sai ngay khi còn có thể trả lỗi đồng bộ, tránh đưa poison message vào queue và bảo vệ worker khỏi payload vượt giới hạn hoặc chứa metadata nguy hiểm. Hãy tách request schema khỏi internal message schema, xác thực caller và tenant độc lập, kiểm tra cấu trúc/độ phức tạp, tạo envelope do server kiểm soát, quản lý version và lưu job/message theo cách bền vững. Consumer vẫn phải xác minh schema, nguồn producer và business state trước side effect vì message có thể bị replay, đến từ phiên bản cũ hoặc bị thay đổi sau khi enqueue. Khi producer, broker và consumer cùng tuân thủ contract có version và được kiểm thử, xử lý bất đồng bộ sẽ dễ vận hành và an toàn hơn.
+Validating schemas before enqueueing allows an API to reject invalid requests while a synchronous error can still be returned, keeps poison messages out of queues, and protects workers from oversized payloads or dangerous metadata. Separate request schemas from internal message schemas, authenticate callers and tenants independently, validate structure and complexity, construct server-controlled envelopes, manage versions, and persist jobs and messages durably. Consumers must still verify schemas, producer origins, and business state before executing side effects because messages can be replayed, originate from older versions, or become stale after enqueueing. When producers, brokers, and consumers adhere to versioned and tested contracts, asynchronous processing becomes safer and easier to operate.

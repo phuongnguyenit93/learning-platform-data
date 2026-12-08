@@ -1,341 +1,341 @@
-# Kiến trúc tập lệnh và vi kiến trúc: cùng giao diện, khác cách thực hiện
+# Instruction Set Architecture and Microarchitecture: Same Interface, Different Implementation
 
-Trong module **Computer Science System Foundations**, kiến trúc máy tính giải thích cách phần cứng thực thi chương trình và cung cấp nền tảng cho hệ điều hành, trình biên dịch và phần mềm hệ thống. Một khái niệm quan trọng là sự khác nhau giữa **kiến trúc tập lệnh** (*Instruction Set Architecture – ISA*) và **vi kiến trúc** (*microarchitecture*). ISA mô tả giao diện mà phần mềm nhìn thấy và dựa vào; vi kiến trúc mô tả cách một bộ xử lý cụ thể hiện thực giao diện đó bằng các mạch và cơ chế bên trong.
+In the **Computer Science System Foundations** module, computer architecture explains how hardware executes programs and provides the foundation for operating systems, compilers, and system software. An important distinction is between **Instruction Set Architecture (ISA)** and **microarchitecture**. The ISA describes the interface that software sees and relies upon; microarchitecture describes how a specific processor implements that interface using internal circuits and mechanisms.
 
-Hai CPU có thể dùng cùng ISA nên chạy được cùng một chương trình máy, nhưng có pipeline, cache, số lõi, bộ dự đoán nhánh và hiệu năng rất khác nhau. Ngược lại, hai CPU có thiết kế vi kiến trúc tương tự vẫn có thể không chạy cùng mã nhị phân nếu chúng triển khai các ISA khác nhau. Phân biệt hai lớp này giúp hiểu tính tương thích phần mềm, cách trình biên dịch tạo mã và vì sao tốc độ chương trình không chỉ phụ thuộc vào xung nhịp CPU.
+Two CPUs can share the same ISA and therefore run the same machine program, yet have very different pipelines, caches, core counts, branch predictors, and performance. Conversely, two CPUs with similar microarchitectural designs may still be unable to run the same binary if they implement different ISAs. Distinguishing these two layers helps clarify software compatibility, how compilers generate code, and why program speed does not depend solely on CPU clock frequency.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Định nghĩa ISA và mô tả những gì ISA quy định cho phần mềm.
-- Phân biệt ISA với ABI, vi kiến trúc và cách triển khai mạch điện tử.
-- Nhận diện các thành phần ISA như tập lệnh, thanh ghi kiến trúc, kiểu dữ liệu, chế độ địa chỉ và mô hình bộ nhớ.
-- Giải thích vì sao các bộ xử lý có cùng ISA có thể có vi kiến trúc và hiệu năng khác nhau.
-- Mô tả vai trò của pipeline, thực thi ngoài thứ tự, dự đoán nhánh và cache.
-- Phân biệt hazard dữ liệu, hazard điều khiển và hazard cấu trúc ở mức khái quát.
-- Giải thích mối liên hệ giữa ISA, trình biên dịch, mã máy và hiệu năng chương trình.
-- Đọc một ví dụ đơn giản để xác định phần nào thuộc giao diện ISA và phần nào thuộc cách CPU thực thi.
+- Define ISA and describe what the ISA specifies for software.
+- Distinguish ISA from ABI, microarchitecture, and electronic circuit implementation.
+- Identify ISA components such as the instruction set, architectural registers, data types, addressing modes, and memory model.
+- Explain why processors with the same ISA can have different microarchitectures and performance.
+- Describe the roles of pipelining, out-of-order execution, branch prediction, and caches.
+- Distinguish data hazards, control hazards, and structural hazards at a high level.
+- Explain the relationship between ISA, compiler, machine code, and program performance.
+- Read a simple example to identify what belongs to the ISA interface and what belongs to how the CPU executes it.
 
-## 1. Hai lớp mô tả của một bộ xử lý
+## 1. Two Layers of Describing a Processor
 
-Khi viết chương trình, lập trình viên thường làm việc với ngôn ngữ cấp cao như C, C++, Rust hoặc Java. Trình biên dịch và runtime cuối cùng phải tạo ra hoặc thực thi các thao tác mà CPU hiểu được. CPU cung cấp một tập quy tắc để phần mềm yêu cầu phép toán, truy cập thanh ghi, đọc/ghi bộ nhớ và điều khiển luồng thực thi. Tập quy tắc này là ISA.
+When writing programs, developers usually work in high-level languages like C, C++, Rust, or Java. Compilers and runtimes ultimately must produce or execute operations that the CPU understands. The CPU provides a set of rules for software to request operations, access registers, read/write memory, and control execution flow. That set of rules is the ISA.
 
-Khi một nhà sản xuất thiết kế CPU, họ phải chọn cách tổ chức các đơn vị xử lý để thực hiện những quy tắc đó. Họ có thể dùng pipeline ngắn hoặc dài, một hay nhiều đơn vị thực thi, bộ dự đoán nhánh đơn giản hoặc phức tạp, cache lớn hoặc nhỏ, thực thi theo thứ tự hoặc ngoài thứ tự. Những lựa chọn đó thuộc vi kiến trúc.
+When a manufacturer designs a CPU, they must choose how to organize processing units to carry out those rules. They may use a short or deep pipeline, one or multiple execution units, a simple or complex branch predictor, small or large caches, in-order or out-of-order execution. Those choices belong to the microarchitecture.
 
-Có thể hình dung mối quan hệ như sau:
+The relationship can be pictured as follows:
 
 ```mermaid
 flowchart TB
-    SW[Phần mềm và mã máy] --> ISA[ISA: giao diện kiến trúc]
-    ISA --> U1[Vi kiến trúc CPU A]
-    ISA --> U2[Vi kiến trúc CPU B]
-    ISA --> U3[Vi kiến trúc CPU C]
-    U1 --> HW1[Mạch và transistor của CPU A]
-    U2 --> HW2[Mạch và transistor của CPU B]
-    U3 --> HW3[Mạch và transistor của CPU C]
+    SW[Software and machine code] --> ISA[ISA: architectural interface]
+    ISA --> U1[CPU A microarchitecture]
+    ISA --> U2[CPU B microarchitecture]
+    ISA --> U3[CPU C microarchitecture]
+    U1 --> HW1[CPU A circuits and transistors]
+    U2 --> HW2[CPU B circuits and transistors]
+    U3 --> HW3[CPU C circuits and transistors]
 ```
 
-Phần mềm dựa trên ISA để biết một lệnh có ý nghĩa gì và trạng thái kiến trúc sẽ thay đổi ra sao. Vi kiến trúc quyết định lệnh đó được giải mã, chia nhỏ, lập lịch và thực thi bằng phần cứng như thế nào.
+Software relies on the ISA to know what an instruction means and how architectural state changes. Microarchitecture determines how that instruction is decoded, split, scheduled, and executed in hardware.
 
-## 2. ISA là gì?
+## 2. What Is an ISA?
 
-**Instruction Set Architecture (ISA)** là đặc tả giao diện giữa phần mềm và bộ xử lý. ISA định nghĩa tập thao tác mà CPU phải hỗ trợ và trạng thái kiến trúc mà chương trình có thể quan sát. Một ISA thường quy định những nhóm nội dung sau.
+An **Instruction Set Architecture (ISA)** is the interface specification between software and the processor. The ISA defines the set of operations the CPU must support and the architectural state observable by programs. An ISA typically specifies the following areas.
 
-### Tập lệnh và ngữ nghĩa lệnh
+### Instruction Set and Instruction Semantics
 
-ISA định nghĩa các lệnh có thể thực thi, chẳng hạn:
+The ISA defines executable instructions, such as:
 
-- Lệnh số học: cộng, trừ, nhân, chia.
-- Lệnh logic và bit: AND, OR, XOR, dịch bit.
-- Lệnh tải và lưu: đọc dữ liệu từ bộ nhớ vào thanh ghi, ghi dữ liệu từ thanh ghi ra bộ nhớ.
-- Lệnh điều khiển luồng: nhảy, rẽ nhánh có điều kiện, gọi hàm và quay về.
-- Lệnh đặc quyền hoặc hệ thống: thao tác trạng thái hệ thống, quản lý bộ nhớ hoặc xử lý sự kiện đặc biệt, tùy ISA.
+- Arithmetic instructions: add, subtract, multiply, divide.
+- Logic and bitwise instructions: AND, OR, XOR, bit shift.
+- Load and store instructions: read data from memory into registers, write data from registers to memory.
+- Control-flow instructions: jump, conditional branch, function call, and return.
+- Privileged or system instructions: manipulate system state, manage memory, or handle special events, depending on the ISA.
 
-Không chỉ tên lệnh, ISA còn định nghĩa **ngữ nghĩa** của từng lệnh. Ví dụ, lệnh cộng lấy toán hạng từ đâu, ghi kết quả vào đâu, có cập nhật cờ trạng thái hay không, và hành vi ra sao khi xảy ra tràn số theo quy tắc của ISA.
+Beyond instruction names, the ISA also defines the **semantics** of each instruction. For instance, where an add instruction takes operands, where it writes the result, whether it updates status flags, and how overflow behaves under the ISA's rules.
 
-### Thanh ghi kiến trúc
+### Architectural Registers
 
-ISA định nghĩa các thanh ghi mà mã máy có thể truy cập trực tiếp, chẳng hạn thanh ghi số nguyên, thanh ghi dấu phẩy động, thanh ghi vector, bộ đếm chương trình hoặc thanh ghi trạng thái. Số lượng, độ rộng và vai trò của các thanh ghi này ảnh hưởng đến cách trình biên dịch phân bổ biến và sinh lệnh.
+The ISA defines the registers directly accessible by machine code, such as integer registers, floating-point registers, vector registers, program counter, or status register. Their count, width, and roles affect how compilers allocate variables and emit instructions.
 
-Vi kiến trúc có thể chứa thêm nhiều thanh ghi vật lý hơn số thanh ghi kiến trúc. Ví dụ, một CPU thực thi ngoài thứ tự có thể đổi tên các thanh ghi kiến trúc sang tập thanh ghi vật lý lớn hơn để nhiều lệnh độc lập chạy song song. Sự đổi tên này không làm thay đổi số thanh ghi mà chương trình nhìn thấy theo ISA.
+The microarchitecture can contain many more physical registers than architectural registers. For example, an out-of-order CPU can rename architectural registers onto a larger pool of physical registers so multiple independent instructions run in parallel. This renaming does not change the number of registers visible to the program under the ISA.
 
-### Kiểu dữ liệu và kích thước toán hạng
+### Data Types and Operand Sizes
 
-ISA quy định các độ rộng dữ liệu và cách lệnh diễn giải chúng, ví dụ số nguyên 8, 16, 32 hoặc 64 bit, số dấu phẩy động, dữ liệu vector và các kiểu dữ liệu đặc thù khác. ISA cũng xác định cách mở rộng dấu, cắt bớt kết quả, xử lý căn chỉnh hoặc biểu diễn địa chỉ trong các ngữ cảnh được hỗ trợ.
+The ISA specifies data widths and how instructions interpret them, such as 8-, 16-, 32-, or 64-bit integers, floating-point numbers, vector data, and other specialized types. The ISA also defines sign extension, result truncation, alignment handling, or address representation in supported contexts.
 
-### Chế độ địa chỉ và truy cập bộ nhớ
+### Addressing Modes and Memory Access
 
-Lệnh cần xác định toán hạng nằm trong thanh ghi, là hằng số trong mã lệnh hay ở địa chỉ bộ nhớ. ISA quy định các chế độ địa chỉ, ví dụ địa chỉ trực tiếp, địa chỉ cơ sở cộng độ lệch hoặc địa chỉ tính từ thanh ghi chỉ số.
+Instructions must specify whether an operand resides in a register, as a constant in the instruction encoding, or at a memory address. The ISA defines addressing modes, such as direct addressing, base plus offset, or indexed addressing.
 
-ISA cũng định nghĩa các quy tắc kiến trúc liên quan đến truy cập bộ nhớ: kích thước thao tác, yêu cầu căn chỉnh, thứ tự quan sát đọc/ghi giữa các luồng và các quy tắc liên quan đến bộ nhớ ảo. Những quy tắc này tạo hợp đồng để trình biên dịch và hệ điều hành có thể dựa vào.
+The ISA also defines architectural rules related to memory access: operation sizes, alignment requirements, read/write observation ordering across threads, and virtual-memory-related rules. These rules form a contract that compilers and operating systems can rely on.
 
-### Ngoại lệ, ngắt và mức đặc quyền
+### Exceptions, Interrupts, and Privilege Levels
 
-ISA thường mô tả cách CPU phản ứng khi có điều kiện đặc biệt như lệnh không hợp lệ, chia cho 0, lỗi trang nhớ hoặc ngắt phần cứng. Nó cũng có thể định nghĩa các mức đặc quyền và những lệnh chỉ được thực thi ở chế độ phù hợp. Các chi tiết này cho phép hệ điều hành quản lý tiến trình, bảo vệ bộ nhớ và điều khiển thiết bị.
+The ISA typically describes how the CPU reacts under special conditions such as an illegal instruction, division by zero, page fault, or hardware interrupt. It may also define privilege levels and instructions permitted only in appropriate modes. These details allow the operating system to manage processes, protect memory, and control devices.
 
-### Mã hóa lệnh
+### Instruction Encoding
 
-ISA xác định cách lệnh được biểu diễn trong mã máy: trường opcode, thanh ghi nguồn/đích, hằng số và các trường khác. Một ISA có thể dùng mã lệnh có độ dài cố định hoặc biến đổi. Cách mã hóa ảnh hưởng đến độ phức tạp giải mã và mật độ mã, nhưng không tự quyết định toàn bộ hiệu năng của CPU.
+The ISA specifies how instructions are represented in machine code: opcode fields, source/destination registers, constants, and other fields. An ISA may use fixed-length or variable-length encodings. Encoding style affects decoding complexity and code density, though it does not by itself determine overall CPU performance.
 
-## 3. Vi kiến trúc là gì?
+## 3. What Is Microarchitecture?
 
-**Vi kiến trúc** là cách một nhà thiết kế tổ chức phần cứng để hiện thực ISA. Nó mô tả các khối chức năng, đường dữ liệu, pipeline, cache, bộ dự đoán, bộ lập lịch lệnh, bộ đệm và cách chúng phối hợp.
+**Microarchitecture** is how a designer organizes hardware to implement an ISA. It describes functional blocks, datapaths, pipelines, caches, predictors, instruction schedulers, buffers, and how they coordinate.
 
-Hai bộ xử lý cùng ISA có thể khác nhau ở:
+Two processors with the same ISA can differ in:
 
-- Số lõi CPU và khả năng chạy nhiều luồng phần cứng.
-- Độ rộng pipeline và số lệnh có thể giải mã hoặc phát đi trong một chu kỳ.
-- Số lượng, loại và độ trễ của các đơn vị thực thi.
-- Dung lượng, độ kết hợp và độ trễ của cache L1, L2, L3.
-- Bộ dự đoán nhánh và khả năng thực thi suy đoán.
-- Cơ chế thực thi ngoài thứ tự và kích thước reorder buffer.
-- Băng thông truy cập RAM, bộ điều khiển bộ nhớ và liên kết nội bộ.
-- Mức tiêu thụ điện, giới hạn nhiệt và chiến lược điều chỉnh xung nhịp.
+- Number of CPU cores and hardware multithreading capability.
+- Pipeline width and how many instructions can be decoded or issued per cycle.
+- Number, types, and latencies of execution units.
+- Capacities, associativities, and latencies of L1, L2, and L3 caches.
+- Branch predictors and speculative execution capabilities.
+- Out-of-order execution mechanisms and reorder buffer size.
+- RAM access bandwidth, memory controllers, and internal interconnects.
+- Power consumption, thermal limits, and clock-scaling strategies.
 
-Các khác biệt này không nhất thiết thay đổi kết quả kiến trúc mà chương trình quan sát. Chúng chủ yếu thay đổi số chu kỳ cần thiết, thông lượng lệnh, năng lượng tiêu thụ và đặc tính hiệu năng.
+These differences do not necessarily change the architectural results observed by programs. They primarily alter cycle counts, instruction throughput, energy consumption, and performance characteristics.
 
-## 4. Ví dụ: cùng một lệnh, nhiều cách thực hiện
+## 4. Example: Same Instruction, Many Implementations
 
-Giả sử ISA có lệnh cộng hai thanh ghi và ghi kết quả vào thanh ghi đích:
+Suppose an ISA has an instruction that adds two registers and writes the result to a destination register:
 
 ```asm
 ADD R3, R1, R2   ; R3 = R1 + R2
 ```
 
-ISA quy định rằng lệnh lấy giá trị từ `R1` và `R2`, thực hiện phép cộng theo độ rộng đã xác định và ghi kết quả vào `R3`. Chương trình không cần biết phép cộng được thực hiện bởi một ALU duy nhất hay một cụm mạch phức tạp.
+The ISA specifies that the instruction takes values from `R1` and `R2`, performs addition at the defined width, and writes the result to `R3`. The program does not need to know whether addition is performed by a single ALU or a complex cluster of circuits.
 
-Một vi kiến trúc đơn giản có thể thực hiện lệnh theo các bước tuần tự:
-
-```text
-Lấy lệnh -> Giải mã -> Đọc thanh ghi -> ALU cộng -> Ghi kết quả
-```
-
-Một vi kiến trúc rộng hơn có thể giải mã nhiều lệnh trong một chu kỳ, đưa phép cộng vào một đơn vị số học đang rảnh và ghi kết quả khi lệnh hoàn tất. Một CPU thực thi ngoài thứ tự có thể thực hiện phép cộng trước một lệnh cũ đang chờ dữ liệu bộ nhớ, miễn là vẫn bảo toàn các phụ thuộc và kết quả kiến trúc theo quy tắc ISA.
-
-Với phần mềm, cả hai CPU đều thực hiện cùng ngữ nghĩa của `ADD`. Khác biệt nằm ở cách phần cứng đạt đến kết quả đó và mất bao lâu.
-
-## 5. Pipeline: chia việc thực thi thành các giai đoạn
-
-**Pipeline** chia quá trình xử lý lệnh thành nhiều giai đoạn để các lệnh khác nhau có thể được xử lý chồng lấp. Một mô hình nhập môn thường dùng năm giai đoạn:
-
-1. **IF (Instruction Fetch):** lấy lệnh từ cache hoặc bộ nhớ.
-2. **ID (Instruction Decode):** giải mã lệnh và đọc thanh ghi nguồn.
-3. **EX (Execute):** thực hiện phép toán hoặc tính địa chỉ.
-4. **MEM (Memory Access):** truy cập bộ nhớ dữ liệu nếu lệnh cần.
-5. **WB (Write Back):** ghi kết quả về thanh ghi kiến trúc.
-
-Nếu mỗi giai đoạn mất một chu kỳ và không có phụ thuộc hay dừng pipeline, nhiều lệnh có thể được xử lý đồng thời ở các giai đoạn khác nhau:
+A simple microarchitecture might execute the instruction in sequential steps:
 
 ```text
-Chu kỳ       1    2    3    4    5    6    7
-Lệnh 1      IF   ID   EX   MEM  WB
-Lệnh 2           IF   ID   EX   MEM  WB
-Lệnh 3                IF   ID   EX   MEM  WB
-Lệnh 4                     IF   ID   EX   MEM  WB
+Fetch instruction -> Decode -> Read registers -> ALU add -> Write result
 ```
 
-Pipeline không làm một lệnh đơn lẻ nhất thiết hoàn tất nhanh hơn theo số chu kỳ từ đầu đến cuối; lợi ích chính là tăng thông lượng lệnh khi pipeline được lấp đầy. Độ trễ của một lệnh và thông lượng toàn pipeline là hai đại lượng khác nhau.
+A wider microarchitecture might decode multiple instructions in a single cycle, dispatch the addition to an idle arithmetic unit, and write back the result when complete. An out-of-order CPU might execute the addition ahead of an older instruction waiting on memory data, as long as dependencies and architectural results are preserved per ISA rules.
 
-Các CPU hiện đại có thể dùng pipeline sâu hơn hoặc nhiều đường xử lý song song. Sơ đồ năm giai đoạn chỉ là mô hình khái niệm, không mô tả chính xác mọi vi kiến trúc.
+To software, both CPUs perform the same semantics of `ADD`. The difference lies in how hardware reaches that result and how long it takes.
 
-### Các loại hazard
+## 5. Pipelining: Splitting Execution into Stages
 
-Pipeline có thể gặp những tình huống khiến lệnh sau chưa thể tiếp tục:
+**Pipelining** divides instruction processing into multiple stages so different instructions can be processed in an overlapping fashion. An introductory model commonly uses five stages:
 
-- **Data hazard:** lệnh sau cần kết quả mà lệnh trước chưa tạo ra hoặc chưa công bố.
-- **Control hazard:** CPU chưa biết nhánh điều khiển sẽ đi theo hướng nào.
-- **Structural hazard:** nhiều lệnh cần cùng một tài nguyên phần cứng tại thời điểm không thể phục vụ đồng thời.
+1. **IF (Instruction Fetch):** fetch instruction from cache or memory.
+2. **ID (Instruction Decode):** decode instruction and read source registers.
+3. **EX (Execute):** perform operation or compute address.
+4. **MEM (Memory Access):** access data memory if the instruction requires it.
+5. **WB (Write Back):** write result back to architectural registers.
 
-CPU có thể xử lý bằng forwarding, stall, dự đoán nhánh, nhân bản tài nguyên hoặc các cơ chế lập lịch khác. Những cơ chế này thuộc vi kiến trúc vì chúng quyết định cách thực hiện để tuân thủ ngữ nghĩa ISA.
+If each stage takes one cycle and there are no dependencies or pipeline stalls, multiple instructions can be processed concurrently in different stages:
 
-## 6. Thực thi ngoài thứ tự và đổi tên thanh ghi
+```text
+Cycle        1    2    3    4    5    6    7
+Instr 1     IF   ID   EX   MEM  WB
+Instr 2          IF   ID   EX   MEM  WB
+Instr 3               IF   ID   EX   MEM  WB
+Instr 4                    IF   ID   EX   MEM
+```
 
-Trong một chương trình, một số lệnh phụ thuộc kết quả của lệnh trước, nhưng nhiều lệnh khác độc lập. **Out-of-order execution** cho phép CPU thực hiện một lệnh độc lập trước khi một lệnh cũ hơn hoàn tất, nhằm tận dụng các đơn vị thực thi đang rảnh.
+Pipelining does not necessarily make a single instruction finish faster in end-to-end cycles; its main benefit is increasing instruction throughput once the pipeline is full. Single-instruction latency and overall pipeline throughput are two distinct quantities.
 
-Ví dụ:
+Modern CPUs may use deeper pipelines or multiple parallel processing paths. The five-stage diagram is only a conceptual model, not an exact description of every microarchitecture.
+
+### Hazard Types
+
+A pipeline can encounter situations that prevent subsequent instructions from proceeding immediately:
+
+- **Data hazard:** a later instruction needs a result not yet produced or made available by an earlier instruction.
+- **Control hazard:** the CPU does not yet know which direction control flow will branch.
+- **Structural hazard:** multiple instructions need the same hardware resource at a time when it cannot serve them simultaneously.
+
+The CPU can handle these using forwarding, stalls, branch prediction, resource duplication, or other scheduling mechanisms. These mechanisms belong to microarchitecture because they determine how execution proceeds while obeying ISA semantics.
+
+## 6. Out-of-Order Execution and Register Renaming
+
+In a program, some instructions depend on the results of earlier instructions, while many others are independent. **Out-of-order execution** allows the CPU to execute an independent instruction before an older instruction completes, utilizing idle execution units.
+
+Example:
 
 ```asm
-LOAD R1, [A]       ; có thể phải chờ dữ liệu từ cache/RAM
-ADD  R2, R3, R4    ; độc lập với LOAD
-MUL  R5, R6, R7    ; độc lập với hai lệnh trên
-ADD  R8, R1, R9    ; phụ thuộc kết quả LOAD
+LOAD R1, [A]       ; may wait on data from cache/RAM
+ADD  R2, R3, R4    ; independent of LOAD
+MUL  R5, R6, R7    ; independent of the two above
+ADD  R8, R1, R9    ; depends on LOAD result
 ```
 
-Nếu lệnh `LOAD` bị chờ do cache miss, CPU có thể thực hiện `ADD R2, R3, R4` và `MUL R5, R6, R7` trước. Lệnh cuối vẫn phải chờ `R1` có dữ liệu. Nhờ vậy, CPU khai thác được phần công việc độc lập thay vì để mọi đơn vị thực thi nhàn rỗi.
+If `LOAD` stalls due to a cache miss, the CPU can execute `ADD R2, R3, R4` and `MUL R5, R6, R7` ahead of it. The last instruction must still wait for `R1` to receive its data. Thus, the CPU exploits independent work instead of leaving all execution units idle.
 
-### Đổi tên thanh ghi (register renaming)
+### Register Renaming
 
-Mã máy nhìn thấy một tập thanh ghi kiến trúc hữu hạn. Nhưng nếu nhiều lệnh ghi cùng một thanh ghi đích ở các thời điểm khác nhau, có thể xuất hiện phụ thuộc giả do tên thanh ghi được tái sử dụng.
+Machine code sees a finite set of architectural registers. However, if multiple instructions write to the same destination register at different times, false dependencies can arise because the register name is reused.
 
-CPU ngoài thứ tự có thể ánh xạ thanh ghi kiến trúc sang các thanh ghi vật lý. Việc đổi tên giúp tách những lần ghi độc lập và giảm một số phụ thuộc giả, trong khi vẫn bảo toàn giá trị mà chương trình nhìn thấy theo ISA.
+An out-of-order CPU can map architectural registers onto physical registers. Renaming separates independent writes and eliminates some false dependencies while preserving the values programs observe under the ISA.
 
-### Retirement và trạng thái kiến trúc
+### Retirement and Architectural State
 
-Một CPU ngoài thứ tự có thể thực thi lệnh theo thứ tự khác mã nguồn, nhưng cần bảo đảm trạng thái kiến trúc cuối cùng phù hợp với thứ tự được ISA cho phép. Nhiều thiết kế dùng **reorder buffer** hoặc cơ chế tương tự để hoàn tất (*retire/commit*) kết quả theo thứ tự chương trình đối với các lệnh cần bảo đảm trạng thái chính xác.
+An out-of-order CPU can execute instructions in an order different from program order, but must ensure the final architectural state conforms to the order permitted by the ISA. Many designs use a **reorder buffer** or similar mechanism to complete (*retire/commit*) results in program order for instructions requiring precise state guarantees.
 
-Điều này cũng hỗ trợ xử lý ngoại lệ chính xác (*precise exceptions*): khi một lệnh gây ngoại lệ, CPU có thể trình bày trạng thái kiến trúc như thể các lệnh trước đã hoàn tất và các lệnh sau chưa có hiệu lực kiến trúc. Chi tiết triển khai tùy vi kiến trúc.
+This also supports **precise exceptions**: when an instruction raises an exception, the CPU can present architectural state as if all prior instructions completed and no subsequent instructions took architectural effect. Implementation details vary by microarchitecture.
 
-## 7. Dự đoán nhánh và thực thi suy đoán
+## 7. Branch Prediction and Speculative Execution
 
-Lệnh rẽ nhánh làm thay đổi địa chỉ lệnh kế tiếp. Nếu CPU chờ đến khi biết chắc nhánh có được lấy hay không mới lấy lệnh tiếp theo, pipeline có thể bị dừng. **Branch predictor** dự đoán hướng nhánh hoặc đích nhánh để CPU tiếp tục lấy và thực thi lệnh.
+Branch instructions change the next instruction address. If the CPU waited until a branch outcome was known with certainty before fetching the next instruction, the pipeline could stall. A **branch predictor** predicts branch direction or target so the CPU can keep fetching and executing instructions.
 
-Nếu dự đoán đúng, CPU tránh được một phần thời gian chờ. Nếu dự đoán sai, các lệnh đã thực thi trên đường dự đoán có thể bị loại bỏ khỏi trạng thái kiến trúc và CPU phải chuyển sang đường đúng. Công việc đã làm có thể tiêu tốn tài nguyên dù kết quả không được commit.
+If the prediction is correct, the CPU avoids part of the wait time. If mispredicted, instructions executed along the predicted path can be discarded from architectural state and the CPU redirects to the correct path. The work performed may consume resources even though its results are never committed.
 
-**Speculative execution** cho phép CPU thực hiện công việc trước khi mọi điều kiện điều khiển được xác nhận. Cơ chế này tăng khả năng tận dụng phần cứng nhưng phải giữ trạng thái kiến trúc đúng theo ISA. Các lỗ hổng side-channel như họ Spectre cho thấy tác động vi kiến trúc của thực thi suy đoán đôi khi có thể để lại dấu vết gián tiếp qua cache dù kết quả suy đoán bị hủy. Đây là ví dụ cho thấy phần mềm có thể quan sát một số tác động vi kiến trúc thông qua thời gian, dù ISA không coi chúng là kết quả kiến trúc thông thường.
+**Speculative execution** allows the CPU to perform work before all control conditions are confirmed. This increases hardware utilization while requiring architectural state to remain valid per the ISA. Side-channel vulnerabilities such as the Spectre family show that microarchitectural effects of speculative execution can sometimes leave indirect traces in caches even when speculative results are squashed. This demonstrates that software can sometimes observe certain microarchitectural effects via timing, even though the ISA does not consider them normal architectural results.
 
-## 8. Cache và hệ thống phân cấp bộ nhớ
+## 8. Caches and the Memory Hierarchy
 
-CPU thường nhanh hơn RAM rất nhiều. Nếu mỗi lệnh tải dữ liệu đều phải chờ truy cập RAM, hiệu năng sẽ bị giới hạn nghiêm trọng. **Cache** giữ bản sao của các lệnh và dữ liệu được truy cập thường xuyên hoặc gần đây để giảm độ trễ.
+The CPU is usually much faster than RAM. If every data-loading instruction had to wait for a RAM access, performance would be severely constrained. **Caches** keep copies of frequently or recently accessed instructions and data to reduce latency.
 
-Một hệ thống phổ biến có nhiều cấp cache:
+A typical system has multiple cache levels:
 
-- **L1:** nhỏ và rất nhanh, thường tách instruction cache và data cache.
-- **L2:** lớn hơn L1 và thường riêng cho từng lõi hoặc cụm lõi.
-- **L3/LLC:** cache cấp cuối, thường được nhiều lõi chia sẻ.
-- **RAM:** dung lượng lớn hơn nhưng độ trễ cao hơn cache.
+- **L1:** small and very fast, usually split into instruction cache and data cache.
+- **L2:** larger than L1 and often private to a core or core cluster.
+- **L3/LLC:** last-level cache, typically shared across multiple cores.
+- **RAM:** larger capacity but higher latency than caches.
 
-Khi CPU cần dữ liệu, nó tìm theo hệ thống phân cấp. Nếu dữ liệu có trong cache, đó là **cache hit**. Nếu không có, đó là **cache miss** và CPU phải lấy dữ liệu từ cấp thấp hơn. Cache miss có thể làm pipeline phải chờ hoặc tìm công việc khác để thực thi.
+When the CPU needs data, it searches down the hierarchy. If the data is in cache, it is a **cache hit**. If not, it is a **cache miss** and the CPU must fetch the data from a lower tier. A cache miss can cause the pipeline to wait or look for other work to execute.
 
-Vi kiến trúc quyết định dung lượng cache, associativity, chính sách thay thế, prefetcher và cách nhiều lõi chia sẻ cache. ISA thường không quy định chương trình phải có cache L1 bao nhiêu KB hoặc cache hit mất bao nhiêu chu kỳ. Vì vậy, hai CPU cùng ISA có thể có hiệu năng khác nhau rõ rệt với workload phụ thuộc bộ nhớ.
+Microarchitecture determines cache size, associativity, replacement policy, prefetchers, and how multiple cores share caches. The ISA typically does not dictate how many KB of L1 cache a program must have or how many cycles a cache hit takes. Thus, two CPUs with the same ISA can perform markedly differently on memory-bound workloads.
 
-### Cache coherence trên hệ thống nhiều lõi
+### Cache Coherence on Multi-Core Systems
 
-Khi nhiều lõi có cache riêng, một lõi có thể giữ bản sao của dòng cache mà lõi khác cũng đang đọc hoặc ghi. Hệ thống cần cơ chế **cache coherence** để duy trì các quy tắc nhất quán cho dữ liệu chia sẻ. Các giao thức như MESI hoặc biến thể của nó là ví dụ ở mức vi kiến trúc.
+When multiple cores have private caches, one core may hold a copy of a cache line that another core is also reading or writing. The system needs **cache coherence** mechanisms to maintain consistency rules for shared data. Protocols like MESI or its variants are microarchitectural examples.
 
-ISA và mô hình bộ nhớ xác định những gì phần mềm được phép giả định về thứ tự và khả năng quan sát giữa các luồng. Vi kiến trúc dùng coherence protocol, interconnect và các cơ chế khác để thực hiện các bảo đảm đó. Không nên đồng nhất cache coherence với toàn bộ memory consistency: coherence chủ yếu nói về thứ tự cập nhật của một vị trí nhớ, còn consistency quy định quan hệ thứ tự quan sát giữa nhiều thao tác bộ nhớ.
+The ISA and memory model specify what software is allowed to assume about ordering and visibility across threads. Microarchitecture uses coherence protocols, interconnects, and other mechanisms to uphold those guarantees. Cache coherence should not be equated with full memory consistency: coherence mainly concerns the update order of a single memory location, whereas consistency defines observed ordering relationships across multiple memory operations.
 
-## 9. Cùng ISA không có nghĩa cùng hiệu năng
+## 9. Same ISA Does Not Mean Same Performance
 
-Một ISA có thể được hiện thực bởi nhiều dòng CPU với mục tiêu khác nhau: tiết kiệm điện cho thiết bị di động, hiệu năng cao cho máy chủ, chi phí thấp cho thiết bị nhúng hoặc thông lượng lớn cho máy tính cá nhân.
+One ISA can be implemented across many CPU lines with different goals: power efficiency for mobile devices, high performance for servers, low cost for embedded devices, or high throughput for personal computers.
 
-Ví dụ, các bộ xử lý cùng hỗ trợ một ISA có thể khác nhau ở:
+For example, processors supporting the same ISA can differ in:
 
-| Thành phần vi kiến trúc | Thiết kế A | Thiết kế B | Ảnh hưởng có thể thấy |
+| Microarchitectural component | Design A | Design B | Observable impact |
 |---|---|---|---|
-| Số lõi | Ít lõi | Nhiều lõi | B ảnh hưởng tốt hơn với workload song song đủ lớn |
-| Độ rộng phát lệnh | Hẹp | Rộng | B có thể phát nhiều lệnh mỗi chu kỳ nếu có đủ lệnh độc lập |
-| Cache | Dung lượng nhỏ | Dung lượng lớn hơn | B có thể giảm cache miss cho một số workload |
-| Branch predictor | Đơn giản | Phức tạp | B có thể giảm penalty của nhánh khó dự đoán |
-| Out-of-order window | Nhỏ | Lớn | B có thể tìm nhiều lệnh độc lập hơn khi có độ trễ |
-| Công suất/điện năng | Ưu tiên tiết kiệm điện | Ưu tiên hiệu năng đỉnh | Đánh đổi giữa tốc độ, nhiệt và pin |
+| Core count | Fewer cores | More cores | B benefits workloads with sufficient parallelism |
+| Issue width | Narrow | Wide | B can issue more instructions per cycle given enough independent instructions |
+| Cache | Small capacity | Larger capacity | B may reduce cache misses on some workloads |
+| Branch predictor | Simple | Complex | B can reduce penalties on hard-to-predict branches |
+| Out-of-order window | Small | Large | B can uncover more independent instructions under latency |
+| Power/energy | Optimized for low power | Optimized for peak performance | Trade-offs among speed, thermals, and battery |
 
-Những đặc điểm này là ví dụ định tính. Thiết kế lớn hơn không luôn nhanh hơn với mọi chương trình; hiệu quả phụ thuộc workload, compiler, bộ nhớ và giới hạn năng lượng.
+These attributes are qualitative examples. A larger design is not always faster on every program; efficiency depends on the workload, compiler, memory, and power constraints.
 
-## 10. ISA khác nhau không nhất thiết chạy cùng mã nhị phân
+## 10. Different ISAs Do Not Necessarily Run the Same Binary
 
-Một chương trình máy được mã hóa cho một ISA thường không thể chạy trực tiếp trên CPU chỉ hỗ trợ ISA khác. Ví dụ, mã máy x86-64 không tự động chạy trên CPU chỉ hỗ trợ AArch64, vì mã hóa lệnh, thanh ghi, quy tắc gọi hàm và ngữ nghĩa kiến trúc khác nhau.
+A machine program encoded for one ISA generally cannot run directly on a CPU that supports only another ISA. For instance, x86-64 machine code does not automatically run on an AArch64-only CPU, because instruction encodings, registers, calling rules, and architectural semantics differ.
 
-Muốn chạy phần mềm trên ISA khác, thường cần một trong các cách:
+To run software on a different ISA, one typically needs one of the following:
 
-- Biên dịch lại mã nguồn cho ISA đích.
-- Dùng runtime hoặc trình thông dịch hỗ trợ ISA đích.
-- Dùng giả lập hoặc binary translation để chuyển lệnh từ ISA nguồn sang ISA đích.
-- Dùng môi trường ảo hóa phù hợp khi phần cứng và hypervisor hỗ trợ kiến trúc tương ứng; ảo hóa thông thường không tự biến một ISA thành ISA khác.
+- Recompile the source code for the target ISA.
+- Use a runtime or interpreter supporting the target ISA.
+- Use emulation or binary translation to convert instructions from the source ISA to the target ISA.
+- Use an appropriate virtualization environment when hardware and hypervisor support the corresponding architecture; ordinary virtualization does not automatically turn one ISA into another.
 
-Khả năng tương thích còn phụ thuộc phiên bản và phần mở rộng ISA. Hai CPU cùng họ ISA có thể khác nhau về extension được hỗ trợ. Một binary dùng lệnh mở rộng chỉ chạy được nếu CPU đích hỗ trợ extension đó hoặc phần mềm có đường thay thế phù hợp.
+Compatibility also depends on ISA versions and extensions. Two CPUs in the same ISA family may differ in supported extensions. A binary using extended instructions runs only if the target CPU supports those extensions or the software provides a suitable fallback path.
 
-## 11. Ví dụ về các họ ISA
+## 11. Examples of ISA Families
 
-Một số họ ISA phổ biến:
+Some common ISA families:
 
-- **x86-64:** ISA 64-bit phát triển từ họ x86, phổ biến trên máy tính cá nhân và máy chủ. Mã lệnh có độ dài biến đổi và có nhiều lệnh phức tạp; CPU có thể giải mã chúng thành các micro-op nội bộ.
-- **AArch64:** trạng thái thực thi 64-bit của kiến trúc Arm A-profile, phổ biến trong thiết bị di động, máy chủ và máy tính cá nhân. Tập lệnh A64 dùng mã lệnh 32-bit có độ dài cố định.
-- **RISC-V:** ISA mở, có thiết kế mô-đun với tập lệnh cơ sở và các extension tùy chọn như integer, multiply/divide, atomic và vector.
+- **x86-64:** 64-bit ISA evolved from the x86 family, common in PCs and servers. Instructions have variable lengths and include complex instructions; the CPU may decode them into internal micro-ops.
+- **AArch64:** the 64-bit execution state of the Arm A-profile architecture, common in mobile devices, servers, and PCs. The A64 instruction set uses fixed-length 32-bit instructions.
+- **RISC-V:** an open, modular ISA with a base instruction set and optional extensions such as integer, multiply/divide, atomic, and vector.
 
-Đây là các ISA, không phải tên của một vi kiến trúc duy nhất. Mỗi họ có nhiều CPU với pipeline, cache, số lõi và mục tiêu thiết kế khác nhau. Ví dụ, hai bộ xử lý AArch64 có thể được xây dựng bởi hai nhà sản xuất khác nhau và có vi kiến trúc rất khác nhau nhưng vẫn chạy mã máy AArch64 phù hợp.
+These are ISAs, not names of a single microarchitecture. Each family spans many CPUs with different pipelines, caches, core counts, and design goals. For example, two AArch64 processors built by different manufacturers can have vastly different microarchitectures yet still run compatible AArch64 machine code.
 
-### RISC và CISC
+### RISC and CISC
 
-Các thuật ngữ **RISC** (*Reduced Instruction Set Computer*) và **CISC** (*Complex Instruction Set Computer*) thường mô tả xu hướng thiết kế ISA:
+The terms **RISC** (*Reduced Instruction Set Computer*) and **CISC** (*Complex Instruction Set Computer*) typically describe ISA design tendencies:
 
-- RISC thường hướng tới tập lệnh có cấu trúc tương đối đơn giản, định dạng dễ giải mã và mô hình load/store rõ ràng.
-- CISC thường có nhiều dạng lệnh và chế độ địa chỉ phong phú, một lệnh có thể mô tả thao tác phức tạp hơn.
+- RISC generally aims for a relatively simple instruction set structure, easily decoded formats, and a clear load/store model.
+- CISC typically has rich instruction forms and addressing modes, where a single instruction can express a more complex operation.
 
-Đây là phân loại lịch sử và xu hướng thiết kế, không phải ranh giới tuyệt đối. CPU x86-64 hiện đại có thể giải mã lệnh CISC thành micro-op gần với thao tác RISC nội bộ; CPU dựa trên ISA RISC vẫn có pipeline, thực thi ngoài thứ tự và cơ chế phức tạp. Không thể suy ra vi kiến trúc đơn giản chỉ từ nhãn RISC hay CISC.
+These are historical classifications and design trends, not absolute boundaries. Modern x86-64 CPUs can decode CISC instructions into micro-ops close to internal RISC-like operations; CPUs based on RISC ISAs still feature pipelining, out-of-order execution, and complex mechanisms. One cannot infer a simple microarchitecture merely from a RISC or CISC label.
 
-## 12. ISA, ABI và hợp đồng với phần mềm
+## 12. ISA, ABI, and the Software Contract
 
-ISA thường bị nhầm với **ABI** (*Application Binary Interface*). Hai khái niệm có liên quan nhưng khác phạm vi:
+ISA is frequently confused with **ABI** (*Application Binary Interface*). The two concepts are related but have different scopes:
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Example |
 |---|---|---|
-| ISA | Quy tắc mã máy và trạng thái kiến trúc mà CPU thực thi | Lệnh, thanh ghi kiến trúc, mô hình bộ nhớ |
-| ABI | Quy tắc nhị phân để các thành phần phần mềm tương tác | Calling convention, cách truyền tham số, bố cục kiểu dữ liệu, quy tắc liên kết |
-| Microarchitecture | Cách phần cứng hiện thực ISA | Pipeline, cache, scheduler, branch predictor |
+| ISA | Machine-code rules and architectural state executed by the CPU | Instructions, architectural registers, memory model |
+| ABI | Binary conventions for software components to interact | Calling convention, parameter passing, data-type layout, linking rules |
+| Microarchitecture | How hardware implements the ISA | Pipeline, cache, scheduler, branch predictor |
 
-Ví dụ, ISA quy định có những thanh ghi nào và lệnh gọi/nhảy hoạt động ra sao. ABI quy định tham số hàm được đặt trong những thanh ghi nào, thanh ghi nào caller-saved hoặc callee-saved, cách trả kết quả và cách tổ chức stack. Trình biên dịch cần tuân thủ cả ISA lẫn ABI để tạo chương trình có thể chạy và liên kết đúng trên nền tảng.
+For example, the ISA specifies which registers exist and how call/jump instructions behave. The ABI specifies which registers hold function arguments, which registers are caller-saved or callee-saved, how return values are passed, and how the stack is organized. Compilers must conform to both the ISA and ABI to produce programs that run and link properly on a platform.
 
-Một CPU hỗ trợ đúng ISA vẫn có thể không chạy được một chương trình nhị phân nếu hệ điều hành, ABI, thư viện hoặc định dạng executable không tương thích. Vì vậy, tương thích phần mềm không chỉ phụ thuộc ISA.
+A CPU supporting the right ISA still cannot run a binary if the OS, ABI, libraries, or executable format are incompatible. Software compatibility therefore does not depend on the ISA alone.
 
-## 13. Mô hình hiệu năng: từ lệnh ISA đến chu kỳ CPU
+## 13. Performance Model: From ISA Instructions to CPU Cycles
 
-Một cách phân tích hiệu năng cơ bản dùng ba đại lượng:
+A basic performance analysis uses three quantities:
 
-- **Instruction count (IC):** số lệnh mà chương trình thực thi.
-- **CPI (Cycles Per Instruction):** số chu kỳ trung bình cho mỗi lệnh.
-- **Clock rate:** số chu kỳ CPU trong một giây.
+- **Instruction count (IC):** number of instructions executed by the program.
+- **CPI (Cycles Per Instruction):** average cycles per instruction.
+- **Clock rate:** number of CPU cycles per second.
 
-Thời gian CPU có thể được xấp xỉ bằng:
+CPU time can be approximated by:
 
 \[
 T_{CPU} = IC \times CPI \times T_{cycle}
 \]
 
-Trong đó \(T_{cycle}\) là thời gian một chu kỳ; vì \(T_{cycle} = 1 / f\), ta cũng có:
+Where \(T_{cycle}\) is the duration of one cycle; since \(T_{cycle} = 1 / f\), we also have:
 
 \[
 T_{CPU} = \frac{IC \times CPI}{f}
 \]
 
-ISA ảnh hưởng đến tập lệnh và số lệnh mà trình biên dịch cần tạo ra. Vi kiến trúc ảnh hưởng mạnh đến CPI, khả năng chồng lấp lệnh, cache miss, dự đoán nhánh và tần số hoạt động. Trình biên dịch cũng có thể thay đổi instruction count bằng tối ưu hóa, vectorization hoặc lựa chọn lệnh ISA mở rộng.
+The ISA affects the instruction set and how many instructions a compiler needs to generate. Microarchitecture strongly affects CPI, instruction overlap, cache misses, branch prediction, and operating frequency. The compiler can also change instruction count via optimization, vectorization, or selecting ISA extensions.
 
-Ví dụ, chương trình A thực thi 1 tỷ lệnh với CPI trung bình 1,5 trên CPU 3 GHz:
+For example, program A executes 1 billion instructions with an average CPI of 1.5 on a 3 GHz CPU:
 
 \[
 T_A = \frac{1 \times 10^9 \times 1{,}5}{3 \times 10^9} = 0{,}5\ \text{s}
 \]
 
-Nếu CPU B cùng ISA thực thi workload đó với CPI 1,0 và xung nhịp 2,5 GHz:
+If CPU B with the same ISA executes that workload with CPI 1.0 at 2.5 GHz:
 
 \[
 T_B = \frac{1 \times 10^9 \times 1{,}0}{2{,}5 \times 10^9} = 0{,}4\ \text{s}
 \]
 
-Trong ví dụ, CPU B có xung nhịp thấp hơn nhưng hoàn thành nhanh hơn nhờ CPI thấp hơn. Đây là minh họa đơn giản; trong thực tế IC có thể khác do compiler và extension, còn CPI thay đổi theo dữ liệu, cache, nhánh và mức song song.
+In this example, CPU B has a lower clock rate yet finishes faster due to lower CPI. This is a simplified illustration; in practice IC can vary with compiler and extensions, while CPI varies with data, caches, branches, and parallelism.
 
-### IPC và thông lượng lệnh
+### IPC and Instruction Throughput
 
-**IPC** (*Instructions Per Cycle*) là số lệnh hoàn tất hoặc được tính theo một quy ước đo trong mỗi chu kỳ. Trong mô hình đơn giản, IPC xấp xỉ nghịch đảo CPI. Với CPU superscalar, IPC có thể lớn hơn 1 vì CPU có thể hoàn tất nhiều lệnh trong một chu kỳ. Tuy nhiên, IPC phụ thuộc workload và cách đo; một CPU có IPC cao trong một chương trình không nhất thiết có hiệu năng tổng thể cao hơn ở chương trình khác.
+**IPC** (*Instructions Per Cycle*) is the number of instructions completed or counted under a measurement convention per cycle. In a simple model, IPC is approximately the inverse of CPI. On superscalar CPUs, IPC can exceed 1 because the CPU can complete multiple instructions in a single cycle. However, IPC depends on workload and measurement method; a CPU with high IPC on one program does not necessarily have higher overall performance on another.
 
-Không nên so sánh CPU chỉ bằng GHz hoặc IPC. Hãy đo thời gian hoàn tất workload đại diện, đồng thời xem mức tiêu thụ năng lượng, throughput và giới hạn nhiệt.
+Do not compare CPUs using GHz or IPC alone. Measure completion time on representative workloads while also examining power consumption, throughput, and thermal limits.
 
-## 14. Phần cứng phải giữ đúng ngữ nghĩa ISA
+## 14. Hardware Must Preserve ISA Semantics
 
-Vi kiến trúc được tự do chọn cách thực thi, nhưng phải tạo ra kết quả kiến trúc phù hợp với ISA. Điều này đặt ra một số yêu cầu:
+Microarchitecture is free to choose how execution occurs, but it must produce architectural results compliant with the ISA. This imposes several requirements:
 
-- Lệnh phải cập nhật thanh ghi và bộ nhớ theo ngữ nghĩa được định nghĩa.
-- Các ngoại lệ phải được báo theo quy tắc kiến trúc.
-- Thực thi ngoài thứ tự không được làm phần mềm quan sát trạng thái kiến trúc sai.
-- Dự đoán nhánh sai phải được phục hồi trạng thái kiến trúc.
-- Cache và hệ thống nhiều lõi phải đáp ứng mô hình bộ nhớ của ISA.
-- Các mức đặc quyền và cơ chế bảo vệ phải được thực thi đúng.
+- Instructions must update registers and memory according to defined semantics.
+- Exceptions must be reported according to architectural rules.
+- Out-of-order execution must not cause software to observe invalid architectural state.
+- Branch mispredictions must restore architectural state.
+- Caches and multi-core systems must satisfy the ISA's memory model.
+- Privilege levels and protection mechanisms must be enforced properly.
 
-Nhờ hợp đồng này, nhà sản xuất có thể cải tiến vi kiến trúc qua nhiều thế hệ mà không yêu cầu lập trình viên viết lại mọi chương trình. Một chương trình biên dịch cho cùng ISA và ABI có thể chạy trên nhiều CPU tương thích, dù tốc độ và mức tiêu thụ điện khác nhau.
+Thanks to this contract, manufacturers can evolve microarchitectures across generations without requiring developers to rewrite every program. A program compiled for the same ISA and ABI can run on many compatible CPUs, even if their speeds and power consumption differ.
 
-## 15. Quy trình phân tích một CPU hoặc chương trình
+## 15. Workflow for Analyzing a CPU or Program
 
-Khi đọc tài liệu CPU hoặc điều tra hiệu năng, hãy phân tách câu hỏi theo lớp:
+When reading CPU documentation or investigating performance, separate questions by layer:
 
-1. **ISA nào được hỗ trợ?** Xác định họ kiến trúc, độ rộng, extension và chế độ thực thi.
-2. **Phần mềm cần ABI nào?** Kiểm tra calling convention, hệ điều hành, định dạng executable và thư viện.
-3. **Vi kiến trúc được tổ chức ra sao?** Xem số lõi, pipeline, độ rộng phát lệnh, cache, branch predictor và khả năng out-of-order.
-4. **Workload thực hiện loại lệnh nào?** Xác định tính toán số học, truy cập bộ nhớ, nhánh, vectorization và mức song song.
-5. **Nút thắt nằm ở đâu?** Phân biệt giới hạn thực thi, cache miss, băng thông RAM, branch misprediction, I/O hoặc giới hạn điện/nhiệt.
-6. **Đo trên workload đại diện:** so sánh thời gian hoàn tất, throughput, latency và năng lượng trong điều kiện tương đương.
+1. **Which ISA is supported?** Identify architecture family, width, extensions, and execution modes.
+2. **Which ABI does the software need?** Check calling conventions, OS, executable format, and libraries.
+3. **How is the microarchitecture organized?** Look at core count, pipeline, issue width, caches, branch predictor, and out-of-order capabilities.
+4. **What kinds of instructions does the workload execute?** Identify arithmetic, memory accesses, branches, vectorization, and parallelism.
+5. **Where is the bottleneck?** Distinguish execution limits, cache misses, RAM bandwidth, branch mispredictions, I/O, or power/thermal limits.
+6. **Measure on representative workloads:** compare completion time, throughput, latency, and energy under equivalent conditions.
 
-Khi so sánh hai CPU, trước tiên xác nhận chúng chạy cùng mã và cùng điều kiện phần mềm. Sau đó mới phân tích khác biệt vi kiến trúc để giải thích kết quả. Khi chuyển phần mềm sang ISA khác, cần kiểm tra khả năng biên dịch lại, runtime hoặc binary translation thay vì giả định cùng tên hệ điều hành đồng nghĩa cùng mã nhị phân.
+When comparing two CPUs, first verify they run the same code under the same software conditions. Only then analyze microarchitectural differences to explain the results. When porting software to another ISA, check recompilation, runtime, or binary translation options instead of assuming the same OS name means the same binary format.
 
-## Ghi nhớ
+## Key Takeaways
 
-ISA là giao diện kiến trúc mà phần mềm nhìn thấy: nó quy định tập lệnh, thanh ghi kiến trúc, kiểu dữ liệu, chế độ địa chỉ, mô hình bộ nhớ, ngoại lệ và mức đặc quyền. Vi kiến trúc là cách một CPU cụ thể thực hiện giao diện đó bằng pipeline, cache, bộ dự đoán nhánh, thực thi ngoài thứ tự và các đơn vị xử lý. Nhiều CPU có thể dùng cùng ISA nhưng có hiệu năng và mức tiêu thụ điện rất khác nhau. ISA khác nhau thường cần biên dịch hoặc chuyển đổi mã để chạy chéo nền tảng; ABI còn quy định cách các thành phần phần mềm tương tác ở mức nhị phân. Khi phân tích hiệu năng, cần xem cả số lệnh, CPI/IPC, xung nhịp, hệ thống bộ nhớ và đặc điểm workload.
+The ISA is the architectural interface seen by software: it specifies the instruction set, architectural registers, data types, addressing modes, memory model, exceptions, and privilege levels. Microarchitecture is how a specific CPU implements that interface using pipelines, caches, branch predictors, out-of-order execution, and processing units. Multiple CPUs can share the same ISA while having vastly different performance and power profiles. Different ISAs generally require recompiling or translating code to run cross-platform; the ABI further specifies how software components interact at the binary level. When analyzing performance, consider instruction count, CPI/IPC, clock frequency, the memory system, and workload characteristics.

@@ -1,23 +1,23 @@
-# Kiểm tra toàn bộ đường đi I/O có thực sự không chặn
+# Verifying That the Entire I/O Path Is Truly Non-Blocking
 
-Trong chương **Tích hợp I/O**, bài học này hướng dẫn cách kiểm tra một pipeline reactive từ lúc nhận request đến khi dữ liệu được đọc, biến đổi và gửi đi. Một endpoint trả về `Mono` hoặc `Flux` chưa đủ để kết luận toàn bộ đường đi không chặn. Chỉ một lời gọi JDBC, SDK HTTP đồng bộ, thao tác file hoặc `block()` đặt sai chỗ cũng có thể giữ event-loop và làm chậm nhiều request khác.
+In the **I/O Integration** chapter, this lesson guides you on how to verify a reactive pipeline from the moment a request arrives until data is read, transformed, and sent out. An endpoint returning `Mono` or `Flux` is not enough to conclude that the entire path is non-blocking. Even a single JDBC call, synchronous HTTP SDK, file operation, or misplaced `block()` can hold the event-loop and slow down many other requests.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Vì vậy, việc kiểm tra cần nhìn xuyên suốt nguồn, driver, adapter, callback và nơi phát phản hồi; ta cần xác nhận cả đường đi thực thi, không chỉ kiểu trả về của một phương thức.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. The module guides you to: “Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. Practice Mono, Flux, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem.” Therefore, verification needs to look across sources, drivers, adapters, callbacks, and where responses are emitted; we need to confirm the entire execution path, not just the return type of a single method.
 
-## 1. Một publisher reactive không chứng minh I/O không chặn
+## 1. A reactive publisher does not prove non-blocking I/O
 
-Một phương thức trả về `Mono<T>` hoặc `Flux<T>` chỉ cho biết kết quả được biểu diễn bằng publisher. Nó không bảo đảm công việc bên trong phương thức là bất đồng bộ hoặc không chặn.
+A method returning `Mono<T>` or `Flux<T>` only indicates that the result is represented as a publisher. It does not guarantee that the work inside the method is asynchronous or non-blocking.
 
-Ví dụ dưới đây trả về `Mono`, nhưng lời gọi SDK đã xảy ra ngay khi lắp ráp pipeline:
+The example below returns a `Mono`, but the SDK call already happens during pipeline assembly:
 
 ```java
 Mono<Customer> customer =
     Mono.just(legacyClient.fetchCustomer(customerId));
 ```
 
-`legacyClient.fetchCustomer` chạy trước khi subscriber đăng ký. Nếu đây là lời gọi HTTP đồng bộ, thread đang xây dựng pipeline bị giữ trong suốt thời gian chờ phản hồi. Đặt `subscribeOn` sau `Mono.just` không chuyển lời gọi đã xảy ra sang scheduler khác.
+`legacyClient.fetchCustomer` runs before a subscriber subscribes. If this is a synchronous HTTP call, the thread assembling the pipeline is held for the entire duration of waiting for the response. Placing `subscribeOn` after `Mono.just` does not move a call that has already occurred onto another scheduler.
 
-Một cách trì hoãn lời gọi là:
+One way to defer the call is:
 
 ```java
 Mono<Customer> customer =
@@ -27,9 +27,9 @@ Mono<Customer> customer =
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`fromCallable` gọi SDK khi subscription bắt đầu; `subscribeOn` đưa công việc đó sang scheduler phù hợp cho tác vụ blocking. Cách này cô lập thao tác đồng bộ khỏi event-loop, nhưng bản thân I/O vẫn là blocking. Nó là biện pháp tích hợp có kiểm soát, không biến thư viện đồng bộ thành thư viện non-blocking.
+`fromCallable` invokes the SDK when subscription starts; `subscribeOn` shifts that work onto a scheduler suited for blocking tasks. This approach isolates the synchronous operation from the event-loop, but the I/O itself is still blocking. It is a controlled integration measure, not something that turns a synchronous library into a non-blocking one.
 
-Với client reactive thực sự, API thường trả publisher và thực hiện I/O theo cơ chế bất đồng bộ của driver hoặc event-loop:
+With a genuinely reactive client, the API typically returns a publisher and performs I/O via the driver's or event-loop's asynchronous mechanism:
 
 ```java
 Mono<Customer> customer =
@@ -39,19 +39,19 @@ Mono<Customer> customer =
         .bodyToMono(Customer.class);
 ```
 
-Ngay cả khi dùng client reactive, vẫn cần kiểm tra các bước khác trong pipeline. Một `map` gọi thư viện đồng bộ, một bộ giải mã tùy chỉnh chặn thread hoặc một logger ghi file đồng bộ vẫn có thể làm đường đi bị blocking.
+Even when using a reactive client, you still need to check the other steps in the pipeline. A `map` calling a synchronous library, a custom decoder blocking the thread, or a logger writing files synchronously can still make the path blocking.
 
-## 2. Vẽ toàn bộ đường đi I/O trước khi kết luận
+## 2. Map the entire I/O path before drawing conclusions
 
-Hãy lần theo một request từ biên vào đến biên ra. Với một API reactive, đường đi thường bao gồm:
+Trace a request from the inbound boundary to the outbound boundary. For a reactive API, the path usually includes:
 
-1. Server nhận request và giải mã dữ liệu đầu vào.
-2. Middleware thực hiện xác thực, phân quyền, tracing và routing.
-3. Service gọi repository hoặc dịch vụ từ xa.
-4. Connection pool cấp kết nối; driver gửi truy vấn hoặc request.
-5. Dữ liệu được nhận, giải mã, ánh xạ và kết hợp với dữ liệu khác.
-6. Kết quả được tuần tự hóa và gửi về client.
-7. Logging, metrics, audit hoặc callback phụ trợ có thể phát sinh I/O bổ sung.
+1. The server receives the request and decodes the input data.
+2. Middleware performs authentication, authorization, tracing, and routing.
+3. The service calls a repository or remote service.
+4. The connection pool provides a connection; the driver sends the query or request.
+5. Data is received, decoded, mapped, and combined with other data.
+6. The result is serialized and sent back to the client.
+7. Logging, metrics, auditing, or auxiliary callbacks may trigger additional I/O.
 
 ```mermaid
 flowchart LR
@@ -61,33 +61,33 @@ flowchart LR
     D --> E["Driver / socket"]
     E --> F["Decode / map"]
     F --> G["HTTP response"]
-    C -. "I/O phụ" .-> H["Log / audit / metrics"]
+    C -. "Auxiliary I/O" .-> H["Log / audit / metrics"]
 ```
 
-Ở mỗi chặng, hãy xác định API nào thực sự chạy, thread nào thực thi và publisher có phát tín hiệu theo cơ chế bất đồng bộ hay không. Đừng dừng ở lớp service: một repository tự viết có thể bọc JDBC trong `Mono`, một SDK có thể trả `CompletionStage` nhưng lại thực hiện một phần công việc đồng bộ ngay lúc gọi, và một adapter có thể dùng thư viện blocking bên dưới.
+At each stage, identify which API actually runs, which thread executes it, and whether the publisher emits signals asynchronously. Do not stop at the service layer: a custom repository may wrap JDBC inside a `Mono`, an SDK may return a `CompletionStage` while still doing part of the work synchronously at call time, and an adapter may use a blocking library underneath.
 
-Bảng sau giúp định hướng việc kiểm tra:
+The following table helps guide the inspection:
 
-| Thành phần | Ví dụ thường gặp | Điều cần xác minh |
+| Component | Common examples | What to verify |
 |---|---|---|
-| HTTP client | `WebClient`, `RestTemplate` | Client reactive hay gọi đồng bộ; có gọi `block()` không |
-| Database | R2DBC, JDBC | Driver thực sự reactive hay JDBC được bọc trong publisher |
-| File | NIO asynchronous API, `Files.readString` | Đọc file có giữ thread gọi hay không |
-| SDK bên thứ ba | Client reactive, client đồng bộ | Hợp đồng thực thi và thời điểm gọi I/O |
-| Serialization | Codec, mapper tùy chỉnh | Có đọc/ghi blocking hoặc tính toán quá nặng không |
-| Logging / audit | Async appender, ghi file đồng bộ | Callback có chờ I/O log hoặc audit không |
-| Connection pool | Pool reactive hoặc pool đồng bộ | Lấy kết nối là bất đồng bộ hay chặn thread |
+| HTTP client | `WebClient`, `RestTemplate` | Whether it is a reactive client or synchronous call; whether `block()` is called |
+| Database | R2DBC, JDBC | Whether the driver is truly reactive or JDBC wrapped in a publisher |
+| File | NIO asynchronous API, `Files.readString` | Whether reading the file holds the calling thread |
+| Third-party SDK | Reactive client, synchronous client | Execution contract and when I/O is invoked |
+| Serialization | Codec, custom mapper | Whether there is blocking read/write or overly heavy computation |
+| Logging / audit | Async appender, synchronous file write | Whether callbacks wait on log or audit I/O |
+| Connection pool | Reactive pool or synchronous pool | Whether acquiring a connection is asynchronous or blocks the thread |
 
-Mục tiêu là xác định mọi điểm có thể chờ I/O. Một đường đi chỉ được xem là non-blocking khi các điểm chờ đó không chiếm thread xử lý tín hiệu trong lúc chờ.
+The goal is to identify every point that can wait on I/O. A path is considered non-blocking only when those wait points do not occupy signal-processing threads while waiting.
 
-## 3. Kiểm tra nguồn dữ liệu và driver bên dưới
+## 3. Inspect the underlying data sources and drivers
 
 ### Database
 
-Một repository trả về `Mono<Order>` không tự chứng minh driver là non-blocking:
+A repository returning `Mono<Order>` does not by itself prove the driver is non-blocking:
 
 ```java
-// JDBC vẫn là API blocking dù được bọc trong Mono
+// JDBC is still a blocking API even when wrapped in a Mono
 Mono<Order> findOrder(String id) {
     return Mono.fromCallable(() ->
         jdbcTemplate.queryForObject(SQL, mapper, id)
@@ -95,7 +95,7 @@ Mono<Order> findOrder(String id) {
 }
 ```
 
-Nếu publisher này được subscribe trực tiếp trên event-loop, JDBC giữ event-loop trong lúc chờ database. Có thể cô lập nó bằng scheduler dành cho blocking:
+If this publisher is subscribed to directly on the event-loop, JDBC holds the event-loop while waiting for the database. It can be isolated using a scheduler intended for blocking work:
 
 ```java
 Mono<Order> findOrder(String id) {
@@ -106,7 +106,7 @@ Mono<Order> findOrder(String id) {
 }
 ```
 
-Với stack reactive, dùng driver và adapter được thiết kế bất đồng bộ, chẳng hạn R2DBC trong ứng dụng Spring reactive:
+For a reactive stack, use drivers and adapters designed to be asynchronous, such as R2DBC in a reactive Spring application:
 
 ```java
 Mono<Order> findOrder(String id) {
@@ -114,17 +114,17 @@ Mono<Order> findOrder(String id) {
 }
 ```
 
-Hãy kiểm tra dependency và cấu hình thực tế của repository. Tên phương thức, kiểu trả về hoặc annotation không thay thế việc xác minh driver mà nó đang gọi.
+Check the actual dependencies and configuration of the repository. Method names, return types, or annotations do not replace verifying the underlying driver it calls.
 
-### HTTP và SDK
+### HTTP and SDKs
 
-`WebClient` được thiết kế để thực hiện HTTP reactive. `RestTemplate` là client đồng bộ. Một SDK có tên gọi “async” vẫn cần được kiểm tra: phương thức có thể thực hiện DNS, chuẩn bị request, đọc file hoặc chờ lock đồng bộ trước khi trả về publisher/future.
+`WebClient` is designed for reactive HTTP. `RestTemplate` is a synchronous client. An SDK labeled “async” still needs to be checked: a method might perform DNS resolution, request preparation, file reads, or wait on a synchronous lock before returning a publisher/future.
 
-Khi tích hợp SDK, đọc hợp đồng API và quan sát thread lúc gọi phương thức. Nếu lời gọi giữ thread trong lúc chờ mạng, hãy dùng API async/non-blocking thực sự hoặc cô lập phần blocking trên scheduler phù hợp.
+When integrating an SDK, read its API contract and observe the thread at call time. If the call holds the thread while waiting on the network, use a genuinely async/non-blocking API or isolate the blocking portion on an appropriate scheduler.
 
-### File và hệ thống bên ngoài
+### Files and external systems
 
-Các lời gọi như `Files.readString`, `Files.writeString`, `FileInputStream.read` hoặc thao tác file đồng bộ có thể chặn thread. Việc đặt chúng trong `map` không làm chúng trở thành bất đồng bộ.
+Calls such as `Files.readString`, `Files.writeString`, `FileInputStream.read`, or synchronous file operations can block the thread. Putting them inside `map` does not make them asynchronous.
 
 ```java
 Mono<String> fileContent =
@@ -134,11 +134,11 @@ Mono<String> fileContent =
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Ví dụ này cô lập thao tác đọc file đồng bộ. Nếu hệ thống cần I/O file bất đồng bộ thực sự hoặc tải file lớn, hãy chọn API và mô hình streaming phù hợp thay vì đọc toàn bộ nội dung vào bộ nhớ.
+This example isolates a synchronous file read. If the system needs true asynchronous file I/O or handles large file downloads/uploads, choose an appropriate API and streaming model instead of loading the entire content into memory.
 
-## 4. Tìm blocking ẩn trong operator và callback
+## 4. Find hidden blocking in operators and callbacks
 
-Một pipeline có thể dùng client reactive ở nguồn nhưng lại chuyển sang blocking ở bước biến đổi:
+A pipeline may use a reactive client at the source yet switch to blocking in a transformation step:
 
 ```java
 Mono<CustomerView> view =
@@ -151,7 +151,7 @@ Mono<CustomerView> view =
         });
 ```
 
-Nếu `legacyAddressClient.lookup` là đồng bộ, nó giữ thread đang phát tín hiệu. Với một client reactive, hãy nối publisher bằng `flatMap`:
+If `legacyAddressClient.lookup` is synchronous, it holds the thread emitting signals. With a reactive client, compose the inner publisher using `flatMap`:
 
 ```java
 Mono<CustomerView> view =
@@ -164,7 +164,7 @@ Mono<CustomerView> view =
         );
 ```
 
-Nếu buộc phải dùng client blocking, bọc đúng thao tác trong publisher lazy và chuyển nó sang scheduler blocking:
+If you must use a blocking client, wrap the exact operation in a lazy publisher and shift it onto a blocking scheduler:
 
 ```java
 Mono<CustomerView> view =
@@ -180,20 +180,20 @@ Mono<CustomerView> view =
         );
 ```
 
-Cần kiểm tra cả những nơi không nằm trong `map`:
+You also need to inspect places outside `map`:
 
-- Callback xác thực hoặc kiểm tra quyền gọi dịch vụ đồng bộ.
-- Hàm chuyển đổi dữ liệu đọc file hoặc truy vấn cache đồng bộ.
-- Hook `doOnNext`, `doOnError` hoặc `doFinally` ghi audit bằng thao tác blocking.
-- Bộ mã hóa, bộ giải mã hoặc mapper gọi API đồng bộ.
-- Lambda của `subscribe` thực hiện `block()`, `Future.get()` hoặc chờ lock.
-- Logging hoặc metrics dùng exporter đồng bộ có thể chờ I/O.
+- Authentication or authorization callbacks that call synchronous services.
+- Data transformation functions that read files or query synchronous caches.
+- `doOnNext`, `doOnError`, or `doFinally` hooks that write audit records via blocking operations.
+- Encoders, decoders, or mappers that call synchronous APIs.
+- `subscribe` lambdas that perform `block()`, `Future.get()`, or lock waiting.
+- Logging or metrics using synchronous exporters that can wait on I/O.
 
-Các toán tử quan sát như `doOnNext` không tự chạy trên thread riêng. Nếu callback blocking, thread phát tín hiệu vẫn bị giữ.
+Observation operators like `doOnNext` do not automatically run on a separate thread. If the callback is blocking, the signal-emitting thread is still held.
 
-## 5. Đặt ranh giới scheduler đúng vị trí
+## 5. Place scheduler boundaries in the right location
 
-Khi chưa thể thay thư viện blocking, `Schedulers.boundedElastic()` là lựa chọn thường dùng để cô lập các tác vụ blocking có thời lượng không xác định. Bọc lời gọi trong `fromCallable` hoặc `defer`, rồi dùng `subscribeOn` để chuyển quá trình thực thi của nguồn.
+When a blocking library cannot yet be replaced, `Schedulers.boundedElastic()` is the usual choice to isolate blocking tasks of unbounded duration. Wrap the call in `fromCallable` or `defer`, then use `subscribeOn` to shift execution of the source.
 
 ```java
 Mono<LegacyResult> result =
@@ -201,7 +201,7 @@ Mono<LegacyResult> result =
         .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Không viết:
+Do not write:
 
 ```java
 Mono<LegacyResult> result =
@@ -209,9 +209,9 @@ Mono<LegacyResult> result =
         .publishOn(Schedulers.boundedElastic());
 ```
 
-Trong đoạn sai, `legacyClient.call` đã chạy trước khi publisher được tạo. `publishOn` chỉ ảnh hưởng đến các tín hiệu downstream sau ranh giới; nó không thể chuyển ngược một lời gọi đã hoàn tất hoặc đang chặn ở phía upstream.
+In the incorrect snippet, `legacyClient.call` already ran before the publisher was created. `publishOn` only affects downstream signals after the boundary; it cannot retroactively move a call that has already completed or is blocking upstream.
 
-Nếu một phép biến đổi downstream là blocking, có thể đặt `publishOn` trước bước đó để chuyển phần downstream sang scheduler phù hợp, nhưng hãy cân nhắc giới hạn và cấu trúc pipeline. Thường rõ ràng hơn khi cô lập chính lời gọi blocking thành một publisher:
+If a downstream transformation is blocking, you can place `publishOn` before that step to move the downstream portion onto a suitable scheduler, but weigh the limits and pipeline structure carefully. It is usually clearer to isolate the blocking call itself into a publisher:
 
 ```java
 Mono<View> view =
@@ -223,25 +223,25 @@ Mono<View> view =
         );
 ```
 
-Trong ví dụ thực tế, cần tạo publisher blocking bên trong nhánh sử dụng nếu nó phụ thuộc dữ liệu của từng entity; không tái sử dụng một publisher đã thực thi hoặc chứa giá trị request khác. Mẫu cốt lõi vẫn là: lời gọi blocking phải được trì hoãn và subscription vào nó phải được điều phối trên scheduler thích hợp.
+In real-world examples, create the blocking publisher inside the branch that uses it if it depends on per-entity data; do not reuse a publisher that has already executed or holds another request's value. The core pattern remains: the blocking call must be deferred and its subscription must be scheduled on an appropriate scheduler.
 
-Không dùng `boundedElastic` như nơi chứa mọi loại công việc. Tác vụ CPU-bound thường phù hợp với `parallel`; tác vụ blocking cần giới hạn thread và hàng đợi. Scheduler chỉ bảo vệ thread phát tín hiệu khỏi bị giữ bởi thao tác blocking; nó không làm I/O nhanh hơn và cũng không loại bỏ giới hạn của dịch vụ bên ngoài.
+Do not use `boundedElastic` as a dumping ground for every kind of work. CPU-bound tasks usually fit `parallel`; blocking tasks need thread and queue bounds. A scheduler only protects signal-emitting threads from being held by blocking operations; it does not make I/O faster and does not eliminate limits of external services.
 
-## 6. Những dấu hiệu cho thấy đường đi vẫn đang blocking
+## 6. Signs that the path is still blocking
 
-Một số dấu hiệu thường gặp khi chạy ứng dụng:
+Some common symptoms when running the application:
 
-- Event-loop có thời gian xử lý callback tăng cao dù tải I/O không lớn.
-- Request khác nhau cùng chậm khi một số callback thực hiện I/O đồng bộ.
-- Thread dump cho thấy event-loop đang ở `SocketInputStream.read`, `SocketDispatcher`, `FileInputStream.read`, `Future.get`, `Object.wait` hoặc các hàm chờ tương tự.
-- Latency tăng mạnh khi database, HTTP service hoặc file system chậm.
-- Số thread tăng bất thường do tạo scheduler hoặc executor theo từng request.
-- Hàng đợi của bounded elastic tăng, thread đạt giới hạn hoặc tác vụ bị từ chối.
-- Throughput giảm khi thêm nhiều request dù số kết nối và CPU vẫn còn khả năng xử lý.
+- Event-loop callback processing time rises sharply even under modest I/O load.
+- Unrelated requests slow down together when certain callbacks perform synchronous I/O.
+- Thread dumps show event-loop threads inside `SocketInputStream.read`, `SocketDispatcher`, `FileInputStream.read`, `Future.get`, `Object.wait`, or similar waiting functions.
+- Latency spikes when the database, HTTP service, or file system is slow.
+- Thread count grows abnormally due to creating a scheduler or executor per request.
+- The bounded elastic queue grows, threads hit the limit, or tasks are rejected.
+- Throughput drops as more requests arrive even when connection capacity and CPU still have headroom.
 
-Tên thread là một tín hiệu chẩn đoán hữu ích. Trong Reactor Netty, các thread event-loop thường có tên gợi ý như `reactor-http-nio`; tên cụ thể có thể thay đổi theo phiên bản và cấu hình. Hãy xác định thread theo cấu hình thực tế thay vì phụ thuộc tuyệt đối vào chuỗi tên.
+Thread names are a useful diagnostic signal. In Reactor Netty, event-loop threads typically have suggestive names such as `reactor-http-nio`; exact names can vary by version and configuration. Identify threads based on actual configuration rather than relying strictly on a name string.
 
-Có thể ghi thread tại các ranh giới quan trọng:
+You can log threads at key boundaries:
 
 ```java
 Mono<Response> response =
@@ -250,19 +250,19 @@ Mono<Response> response =
         .retrieve()
         .bodyToMono(Response.class)
         .doOnNext(value ->
-            log.info("Nhận response trên {}",
+            log.info("Received response on {}",
                 Thread.currentThread().getName())
         )
         .map(this::toView);
 ```
 
-Log thread giúp xác định nơi callback chạy. Nó không tự chứng minh I/O non-blocking; cần kết hợp với thread dump, profiler và kiểm tra driver.
+Thread logging helps identify where callbacks run. By itself it does not prove non-blocking I/O; combine it with thread dumps, a profiler, and driver inspection.
 
-## 7. Dùng BlockHound để phát hiện blocking trên thread không cho phép
+## 7. Use BlockHound to detect blocking on disallowed threads
 
-BlockHound là công cụ kiểm thử/runtime instrumentation có thể phát hiện một số lời gọi blocking khi chúng chạy trên thread được đánh dấu là không được phép blocking. Với Reactor, công cụ này hữu ích để phát hiện các trường hợp như `Thread.sleep` hoặc thao tác blocking đã được instrumented chạy trên scheduler non-blocking.
+BlockHound is a testing/runtime instrumentation tool that can detect certain blocking calls when they run on threads marked as non-blocking-only. With Reactor, this tool is useful for catching cases such as `Thread.sleep` or instrumented blocking operations running on non-blocking schedulers.
 
-Thêm BlockHound vào cấu hình test theo phiên bản tương thích với JDK và Reactor của dự án. Khởi tạo một lần trong test suite, thường ở giai đoạn thiết lập:
+Add BlockHound to the test configuration with a version compatible with the project's JDK and Reactor versions. Initialize it once in the test suite, typically during setup:
 
 ```java
 @BeforeAll
@@ -271,7 +271,7 @@ static void installBlockHound() {
 }
 ```
 
-Ví dụ kiểm tra một thao tác blocking không được chạy trên scheduler song song:
+Example verifying that a blocking operation must not run on the parallel scheduler:
 
 ```java
 @Test
@@ -289,9 +289,9 @@ void detectsBlockingOnParallelScheduler() {
 }
 ```
 
-Khi BlockHound nhận diện `Thread.sleep` trên thread non-blocking, pipeline kết thúc bằng lỗi blocking. Đây là một test âm: nó xác nhận công cụ phát hiện hành vi không được phép.
+When BlockHound detects `Thread.sleep` on a non-blocking thread, the pipeline terminates with a blocking error. This is a negative test: it confirms the tool catches disallowed behavior.
 
-Có thể viết test dương cho cách cô lập blocking:
+You can write a positive test for how blocking is isolated:
 
 ```java
 @Test
@@ -309,47 +309,47 @@ void blockingCallIsIsolatedOnBoundedElastic() {
 }
 ```
 
-BlockHound không phải bằng chứng tuyệt đối rằng mọi I/O trong hệ thống đều non-blocking. Công cụ chỉ phát hiện các thao tác mà nó biết cách instrument và các thread được cấu hình theo chính sách blocking. Một thư viện native, một đoạn mã chưa được instrument hoặc một tác vụ chờ theo cơ chế riêng có thể không bị phát hiện. Vì vậy, hãy dùng BlockHound cùng với integration test, thread dump và quan sát vận hành.
+BlockHound is not absolute proof that all I/O in the system is non-blocking. The tool only detects operations it knows how to instrument and threads configured with blocking policies. A native library, an uninstrumented code path, or a task waiting via a custom mechanism may go undetected. Therefore, use BlockHound alongside integration tests, thread dumps, and operational observability.
 
-Nếu ứng dụng có thư viện thực sự cần blocking trong một vùng đã được kiểm soát, có thể cần cấu hình allow/blocking integration phù hợp với phiên bản BlockHound. Chỉ cho phép ngoại lệ khi đã hiểu tác động; không thêm allow rule rộng để làm test xanh mà che mất lỗi.
+If the application has a library that genuinely needs to block in a controlled region, you may need to configure allow/blocking integrations appropriate for your BlockHound version. Only allow exceptions once you understand the impact; do not add broad allow rules just to make tests green while hiding bugs.
 
-## 8. Kiểm tra cả inbound, outbound và phần phụ trợ
+## 8. Check inbound, outbound, and auxiliary layers
 
-Một endpoint có thể dùng WebFlux và R2DBC nhưng vẫn bị chặn ở middleware hoặc phần phản hồi. Hãy kiểm tra tất cả lớp:
+An endpoint may use WebFlux and R2DBC yet still be blocked in middleware or response handling. Check all layers:
 
-| Vùng | Câu hỏi kiểm tra |
+| Area | Verification question |
 |---|---|
-| Inbound server | Filter, auth, body decoder có gọi API blocking không? |
-| Service | Có `block()`, `join()`, `Future.get()` hoặc SDK đồng bộ không? |
-| Repository | Driver là R2DBC/reactive hay JDBC? |
-| Outbound HTTP | Client có thực sự async/non-blocking không? |
-| File / object storage | Đọc ghi có chặn event-loop không? |
-| Serialization | Codec tùy chỉnh có I/O hoặc xử lý CPU nặng không? |
-| Logging / audit | Ghi log hoặc audit có chờ đĩa/mạng không? |
-| Response | Ghi body có được quản lý bởi server reactive không? |
+| Inbound server | Do filters, auth, or body decoders call blocking APIs? |
+| Service | Is there `block()`, `join()`, `Future.get()`, or a synchronous SDK? |
+| Repository | Is the driver R2DBC/reactive or JDBC? |
+| Outbound HTTP | Is the client genuinely async/non-blocking? |
+| File / object storage | Do reads and writes block the event-loop? |
+| Serialization | Do custom codecs perform blocking I/O or heavy CPU work? |
+| Logging / audit | Does writing logs or audits wait on disk/network? |
+| Response | Is body writing managed by the reactive server? |
 
-Cũng cần phân biệt I/O non-blocking với công việc CPU-bound. Một phép tính mã hóa lớn có thể không thực hiện I/O nhưng vẫn chiếm thread event-loop quá lâu. Đưa công việc CPU nặng sang scheduler phù hợp là một quyết định về điều phối thực thi, khác với việc thay driver blocking bằng driver non-blocking.
+It is also important to distinguish non-blocking I/O from CPU-bound work. A large cryptographic computation may perform no I/O yet still occupy an event-loop thread for too long. Moving heavy CPU work to an appropriate scheduler is an execution scheduling decision, distinct from replacing a blocking driver with a non-blocking driver.
 
-Connection pool cũng cần được kiểm tra. Pool reactive có thể biểu diễn việc chờ kết nối bằng publisher, nhưng khi pool cạn, request vẫn phải chờ và latency vẫn tăng. Chờ bất đồng bộ không chiếm thread trong suốt thời gian chờ, song không có nghĩa tài nguyên kết nối là vô hạn. Hãy đo thời gian chờ pool, số kết nối đang dùng và số request đang xếp hàng.
+The connection pool also needs inspection. A reactive pool may represent waiting for a connection as a publisher, but when the pool is exhausted, requests still wait and latency still climbs. Waiting asynchronously does not occupy a thread while waiting, yet that does not mean connection resources are infinite. Measure pool wait time, active connections, and queued requests.
 
-## 9. Quy trình kiểm chứng từ code đến lúc chạy
+## 9. Verification workflow from code to runtime
 
-Một quy trình có thể áp dụng cho từng endpoint:
+A workflow you can apply per endpoint:
 
-1. **Lập sơ đồ call path.** Bắt đầu ở controller/handler và lần theo service, repository, client, driver, codec, logging và response writer.
-2. **Tìm API blocking.** Tìm các lời gọi như `block()`, `blockFirst()`, `blockLast()`, `Future.get()`, `join()`, `Thread.sleep()`, JDBC, client HTTP đồng bộ và API file đồng bộ. Đọc cả implementation của adapter nội bộ.
-3. **Xác nhận thời điểm thực thi.** Kiểm tra lời gọi được thực hiện ở assembly hay subscription. Đảm bảo I/O không xảy ra trước khi publisher lazy được tạo.
-4. **Kiểm tra thread tại ranh giới.** Ghi thread name hoặc dùng profiler để xem callback chạy trên event-loop, scheduler blocking hay executor riêng.
-5. **Chạy BlockHound.** Thêm test âm cho thao tác blocking và test dương cho vùng blocking đã được cô lập.
-6. **Chạy integration test.** Dùng database, HTTP server hoặc file system thực tế phù hợp để kiểm tra adapter đang dùng, không chỉ mock một publisher.
-7. **Kiểm tra dưới tải và khi dependency chậm.** Quan sát latency, event-loop, connection pool, bounded elastic queue, thread count và timeout.
-8. **Kiểm tra cancellation và lỗi.** Hủy request trong lúc chờ I/O, làm dependency timeout hoặc ngắt kết nối để xác nhận tài nguyên được giải phóng.
+1. **Map the call path.** Start at the controller/handler and trace through the service, repository, client, driver, codec, logging, and response writer.
+2. **Find blocking APIs.** Search for calls like `block()`, `blockFirst()`, `blockLast()`, `Future.get()`, `join()`, `Thread.sleep()`, JDBC, synchronous HTTP clients, and synchronous file APIs. Read the implementation of internal adapters as well.
+3. **Confirm execution timing.** Check whether calls run at assembly or subscription time. Ensure I/O does not occur before a lazy publisher is subscribed to.
+4. **Inspect threads at boundaries.** Log thread names or use a profiler to see whether callbacks run on the event-loop, blocking scheduler, or a dedicated executor.
+5. **Run BlockHound.** Add negative tests for blocking operations and positive tests for isolated blocking regions.
+6. **Run integration tests.** Use a real database, HTTP server, or file system appropriate for testing the actual adapter in use, not just a mocked publisher.
+7. **Test under load and slow dependencies.** Observe latency, event-loop behavior, connection pools, bounded elastic queues, thread counts, and timeouts.
+8. **Test cancellation and errors.** Cancel a request while waiting on I/O, trigger dependency timeouts, or drop connections to verify resources are released.
 
-Một kết quả test đơn lẻ không đủ chứng minh toàn bộ hệ thống non-blocking. Cần kết hợp bằng chứng tĩnh, test có instrumentation và hành vi khi chạy với dependency thật.
+A single test result is not enough to prove the entire system is non-blocking. Combine static evidence, instrumented tests, and runtime behavior against real dependencies.
 
-## 10. Ví dụ một đường đi reactive và một đường đi có blocking
+## 10. Example of a reactive path and a path with blocking
 
-Đường đi reactive có thể kết hợp repository reactive với HTTP client reactive:
+A reactive path can combine a reactive repository with a reactive HTTP client:
 
 ```java
 Mono<OrderView> getOrder(String orderId) {
@@ -364,9 +364,9 @@ Mono<OrderView> getOrder(String orderId) {
 }
 ```
 
-Trong pipeline này, repository và HTTP client đều trả publisher và sử dụng driver/client reactive. Không gọi `block()`; publisher con được nối bằng `flatMap`, vì vậy Reactor quản lý subscription và tín hiệu xuyên suốt.
+In this pipeline, both the repository and the HTTP client return publishers and use reactive drivers/clients. There is no `block()` call; the inner publisher is composed via `flatMap`, so Reactor manages subscriptions and signals end to end.
 
-Đường đi có adapter blocking cần được đánh dấu rõ:
+A path with a blocking adapter should be clearly marked:
 
 ```java
 Mono<OrderView> getOrder(String orderId) {
@@ -381,36 +381,36 @@ Mono<OrderView> getOrder(String orderId) {
 }
 ```
 
-Phần repository vẫn reactive. Lời gọi SDK đồng bộ được đặt trong `fromCallable` và chuyển sang bounded elastic. Cần theo dõi tải và giới hạn của scheduler này; nếu SDK có API reactive chính thức, ưu tiên dùng API đó để tránh tiêu thụ thread trong thời gian chờ I/O.
+The repository part remains reactive. The synchronous SDK call is placed inside `fromCallable` and shifted to bounded elastic. Monitor the load and limits of this scheduler; if the SDK has an official reactive API, prefer that API to avoid consuming threads while waiting on I/O.
 
-## 11. Những lỗi thường gặp khi xác nhận non-blocking
+## 11. Common mistakes when verifying non-blocking behavior
 
-- **Chỉ nhìn kiểu trả về `Mono` hoặc `Flux`.** Kiểu publisher không chứng minh driver hoặc adapter bên trong không chặn.
-- **Dùng `Mono.just(blockingCall())`.** Lời gọi đã chạy ở assembly, trước khi scheduler có thể điều phối.
-- **Đặt `publishOn` sau một lời gọi blocking ở nguồn.** Ranh giới downstream không chuyển ngược thao tác đã xảy ra.
-- **Bọc JDBC trong `Mono` rồi gọi trên event-loop.** Publisher vẫn giữ event-loop nếu không chuyển công việc blocking.
-- **Cho rằng `boundedElastic` làm I/O trở thành non-blocking.** Nó cô lập thread bị chặn và giới hạn tài nguyên, còn thao tác vẫn blocking.
-- **Chỉ kiểm tra service mà bỏ qua filter, codec và logging.** Blocking có thể nằm ở bất kỳ bước nào trên call path.
-- **Chỉ dùng mock trong integration test.** Mock không thể chứng minh driver thật hoặc SDK thật không chặn.
-- **Xem BlockHound là chứng nhận tuyệt đối.** Công cụ có phạm vi phát hiện; cần kết hợp với profiler, thread dump và test dưới tải.
-- **Bỏ qua chờ connection pool.** Chờ bất đồng bộ vẫn có thể tạo latency và hàng đợi lớn.
-- **Nhầm CPU-bound với I/O blocking.** Công việc CPU nặng cũng có thể làm event-loop chậm dù không chờ I/O.
+- **Looking only at the `Mono` or `Flux` return type.** A publisher type does not prove the underlying driver or adapter does not block.
+- **Using `Mono.just(blockingCall())`.** The call already runs at assembly time before any scheduler can schedule it.
+- **Placing `publishOn` after a blocking call at the source.** A downstream boundary cannot retroactively move an operation that already happened.
+- **Wrapping JDBC in a `Mono` and calling it on the event-loop.** The publisher still holds the event-loop unless blocking work is shifted.
+- **Assuming `boundedElastic` makes I/O non-blocking.** It isolates the blocked thread and bounds resources, while the operation itself remains blocking.
+- **Checking only the service while ignoring filters, codecs, and logging.** Blocking can reside in any step along the call path.
+- **Using only mocks in integration tests.** Mocks cannot prove that a real driver or real SDK does not block.
+- **Treating BlockHound as an absolute certification.** The tool has detection boundaries; combine it with profilers, thread dumps, and load testing.
+- **Ignoring connection pool waiting.** Waiting asynchronously can still create high latency and large queues.
+- **Confusing CPU-bound work with blocking I/O.** Heavy CPU work can also stall the event-loop even without waiting on I/O.
 
-## 12. Bài tập vận dụng
+## 12. Practice exercise
 
-Một endpoint WebFlux nhận mã đơn hàng, truy vấn database, gọi dịch vụ khách hàng, đọc một file cấu hình và ghi audit. Nhóm phát triển cho biết mọi phương thức đều trả về `Mono`, nhưng khi tải tăng, latency cao và thread `reactor-http-nio` đôi lúc xuất hiện trong stack trace của JDBC.
+A WebFlux endpoint receives an order ID, queries a database, calls a customer service, reads a configuration file, and writes an audit record. The development team states that every method returns `Mono`, yet under increasing load, latency is high and `reactor-http-nio` threads occasionally appear in JDBC stack traces.
 
-Hãy lập sơ đồ toàn bộ call path và kiểm tra:
+Map the entire call path and check:
 
-1. Repository đang dùng R2DBC hay JDBC được bọc trong `Mono`?
-2. Client khách hàng là WebClient hay SDK đồng bộ?
-3. File cấu hình được đọc ở assembly, subscription hay trong callback?
-4. Audit logger có chờ I/O đĩa hoặc mạng không?
-5. Có callback nào gọi `block()`, `Future.get()` hoặc `Thread.sleep()` không?
-6. Những thao tác blocking bắt buộc phải giữ lại được cô lập ở đâu và bằng scheduler nào?
-7. Có thể thay adapter nào bằng API reactive thực sự?
-8. BlockHound, integration test và thread dump sẽ cung cấp bằng chứng gì?
+1. Is the repository using R2DBC or JDBC wrapped in `Mono`?
+2. Is the customer client `WebClient` or a synchronous SDK?
+3. Is the configuration file read at assembly time, subscription time, or inside a callback?
+4. Does the audit logger wait on disk or network I/O?
+5. Does any callback call `block()`, `Future.get()`, or `Thread.sleep()`?
+6. Where are mandatory blocking operations isolated, and with which scheduler?
+7. Which adapters can be replaced with genuinely reactive APIs?
+8. What evidence will BlockHound, integration tests, and thread dumps provide?
 
-Viết một phiên bản pipeline dùng driver/client reactive cho những tích hợp có hỗ trợ. Với thành phần legacy blocking, bọc từng lời gọi bằng publisher lazy và điều phối trên bounded elastic. Sau đó thiết kế test âm để phát hiện blocking trên event-loop, test dương cho vùng blocking đã cô lập, và một bài kiểm tra dưới tải khi database hoặc HTTP service phản hồi chậm.
+Write a version of the pipeline that uses reactive drivers/clients for supported integrations. For legacy blocking components, wrap each call in a lazy publisher and schedule it on bounded elastic. Then design a negative test to catch blocking on the event-loop, a positive test for the isolated blocking region, and a load test when the database or HTTP service responds slowly.
 
-Chỉ kết luận đường đi I/O không chặn sau khi đã kiểm tra từ inbound đến outbound, bao gồm driver, callback và tác vụ phụ trợ. Nếu vẫn phải dùng một thành phần blocking, hãy ghi rõ ranh giới cô lập, giới hạn tài nguyên và cách theo dõi nó trong vận hành.
+Conclude that an I/O path is non-blocking only after checking from inbound to outbound, including drivers, callbacks, and auxiliary tasks. If a blocking component must remain, clearly document the isolation boundary, resource limits, and how to monitor it in production.

@@ -1,46 +1,46 @@
-# Tự động hóa phát hành và tiêu chí cho phép tiếp tục
+# Release Automation and Promotion Gate Criteria
 
-Trong kiến trúc microservices, một thay đổi nhỏ có thể đi qua nhiều bước: build một service, kiểm tra hợp đồng API với các service khác, tạo container image, cập nhật cấu hình và hạ tầng, triển khai thử nghiệm, quan sát lưu lượng thực tế rồi mới mở rộng phát hành. Nếu mỗi bước chỉ dựa vào nhận định thủ công “có vẻ ổn”, hệ thống khó duy trì tốc độ thay đổi mà vẫn kiểm soát rủi ro.
+In a microservices architecture, a small change passes through many steps: building a service, verifying API contracts with other services, creating a container image, updating configuration and infrastructure, running canary deployments, observing live traffic, and only then expanding the release. If every transition relies on a manual gut check of "looks fine," teams struggle to sustain delivery velocity while controlling risk.
 
-**Tự động hóa phát hành** là việc biến quy trình đưa phiên bản mới tới môi trường sử dụng thành chuỗi hành động có thể lặp lại, có bằng chứng và có điều kiện dừng. **Tiêu chí cho phép tiếp tục** (promotion gate / go-no-go criteria) là bộ điều kiện quyết định một phiên bản có được chuyển sang giai đoạn tiếp theo hay phải tạm dừng, sửa lỗi hoặc quay lại phiên bản an toàn.
+**Release automation** turns the path of delivering new versions into a repeatable, evidence-backed sequence with explicit stopping conditions. **Promotion gate criteria** (go/no-go criteria) define the conditions deciding whether a version advances to the next stage or must pause, fix defects, or revert to a safe version.
 
-Điểm quan trọng: tự động hóa không đồng nghĩa với luôn triển khai bất chấp tín hiệu rủi ro. Một pipeline tốt có thể quyết định **tiếp tục, tạm giữ, từ chối hoặc rollback** theo dữ liệu và chính sách được định nghĩa trước.
+Key point: automation does not mean blindly pushing code regardless of risk signals. A sound pipeline decides whether to **promote, hold, reject, or roll back** based on predefined data and policies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt continuous integration, continuous delivery, continuous deployment, deployment và release.
-2. Phân rã pipeline phát hành microservice thành các giai đoạn có đầu vào, đầu ra và điều kiện chuyển tiếp.
-3. Thiết kế kiểm tra tự động cho mã nguồn, artifact, hợp đồng API, tương thích dữ liệu, cấu hình và vận hành.
-4. Định nghĩa promotion gate gồm metric, ngưỡng, cửa sổ thời gian, cỡ mẫu, nguồn dữ liệu và hành động khi kết quả không xác định.
-5. Áp dụng progressive delivery như canary, rolling update hoặc blue-green theo mức rủi ro.
-6. Phân biệt rollback code, ngừng traffic, tắt feature flag và phục hồi dữ liệu.
-7. Đề xuất cơ chế audit, phê duyệt có chọn lọc, quyền can thiệp và thử nghiệm quy trình.
-8. Đọc telemetry để xác minh “phiên bản mới hoạt động tốt” trên lưu lượng thật, thay vì chỉ dựa vào việc container đã chạy.
+1. Distinguish continuous integration, continuous delivery, continuous deployment, deployment, and release.
+2. Decompose a microservice release pipeline into stages with clear inputs, outputs, and transition gates.
+3. Design automated checks for source code, artifacts, API contracts, data compatibility, configuration, and operations.
+4. Define promotion gates specifying metrics, thresholds, observation windows, minimum samples, data sources, and actions on indeterminate outcomes.
+5. Apply progressive delivery strategies—canary, rolling update, or blue-green—aligned with risk.
+6. Distinguish code rollback, traffic draining, feature-flag shutoff, and data recovery.
+7. Propose auditing, selective manual approvals, override authority, and pipeline testing mechanisms.
+8. Interpret telemetry to confirm a "new version is healthy" on live traffic rather than merely checking container startup.
 
-## 2. Phân biệt build, deployment, release và promotion
+## 2. Distinguishing Build, Deployment, Release, and Promotion
 
-Các thuật ngữ thường bị dùng thay thế cho nhau:
+These terms are frequently conflated:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Continuous Integration (CI)** | Tích hợp thay đổi liên tục, build và kiểm thử nhanh để phát hiện lỗi sớm. | Pull request chạy unit test, static check và contract test. |
-| **Continuous Delivery** | Mọi thay đổi đạt tiêu chí đều ở trạng thái sẵn sàng phát hành; bước sản xuất có thể cần quyết định chủ động. | Artifact đã được kiểm chứng và có thể promote từ staging. |
-| **Continuous Deployment** | Thay đổi vượt toàn bộ gates có thể tự động triển khai tới production. | Merge thành công kích hoạt rollout production mà không cần duyệt từng lần. |
-| **Build** | Tạo artifact có thể triển khai. | Image của `order-service` với digest cụ thể. |
-| **Deploy** | Đưa artifact vào một môi trường hoặc tập instance. | Chạy image mới trên 10% pod của production. |
-| **Release** | Làm hành vi mới có thể sử dụng bởi người dùng/consumer. | Mở feature flag cho 5% người dùng. |
-| **Promotion** | Cho phép cùng một phiên bản tiến sang môi trường hoặc mức traffic tiếp theo. | Canary 5% → 25% → 100%. |
-| **Rollback / abort** | Ngăn phiên bản có vấn đề tiếp tục nhận traffic và trở về trạng thái phục vụ an toàn. | Đưa route về stable ReplicaSet hoặc chuyển traffic về blue. |
+| **Continuous Integration (CI)** | Frequently integrating changes, building, and running fast tests to catch bugs early. | Pull request runs unit tests, static checks, and contract tests. |
+| **Continuous Delivery** | Every passing change stays in a releasable state; production promotion may still be an explicit decision. | Verified artifact is ready to promote from staging. |
+| **Continuous Deployment** | Changes clearing all gates automatically deploy to production. | Successful merge triggers production rollout without per-release manual sign-off. |
+| **Build** | Producing a deployable artifact. | `order-service` container image with a specific digest. |
+| **Deploy** | Placing an artifact into an environment or instance group. | Running the new image on 10% of production pods. |
+| **Release** | Making new behavior usable by users or consumers. | Enabling a feature flag for 5% of users. |
+| **Promotion** | Advancing the exact same version to the next environment or traffic tier. | Canary 5% → 25% → 100%. |
+| **Rollback / abort** | Stopping a faulty version from receiving traffic and restoring safe service. | Routing back to the stable ReplicaSet or switching traffic to blue. |
 
-Có thể **deploy mà chưa release**: một service đã chạy image mới nhưng feature flag vẫn tắt. Cũng có thể **release mà không deploy mới**: mở một tính năng có sẵn trong image đang chạy. Phân biệt hai hành động giúp giảm phạm vi thay đổi tại từng bước.
+You can **deploy without releasing**: a service runs the new image while the feature flag stays OFF. You can also **release without deploying**: enabling behavior already present in the running image. Separating these two actions narrows the blast radius of each step.
 
-Trong microservices, mỗi service thường có vòng đời triển khai độc lập; tuy nhiên, khả năng độc lập phải dựa trên **hợp đồng tương thích và dữ liệu chia sẻ phù hợp**, không chỉ dựa vào việc có pipeline CI riêng.
+In microservices, each service typically maintains an independent deployment lifecycle; however, genuine independence depends on **contract compatibility and sound data sharing**, not merely having its own CI pipeline.
 
-## 3. Mô hình đường đi phát hành
+## 3. Release Path Model
 
-Một quy trình tiêu biểu:
+A typical flow:
 
 ~~~text
 Developer commit / Merge
@@ -58,7 +58,7 @@ Developer commit / Merge
  [Integration & contract tests]
           |
           v
- [Deploy vào test/staging]
+ [Deploy to test/staging]
           |
           v
  [Smoke, e2e, migration checks]
@@ -71,7 +71,7 @@ Developer commit / Merge
           |
           +------ Fail ------> Stop / Roll back / Investigate
           |                        ^
-          +------ Unknown ----> Hold (không promote)
+          +------ Unknown ----> Hold (do not promote)
           |
           v
  [Production canary 25%]
@@ -86,57 +86,57 @@ Developer commit / Merge
  [Post-rollout observation + evidence]
 ~~~
 
-Mỗi nút gate cần có **người sở hữu**, tiêu chí cụ thể và kết quả được ghi nhận. Dấu tích xanh ở job cuối cùng không đủ: ví dụ job “deploy successful” chỉ có thể xác nhận Kubernetes đã chấp nhận cấu hình hoặc pod đạt trạng thái Ready; nó chưa chứng minh tỷ lệ đặt hàng thành công không bị giảm.
+Each gate node requires an **owner**, explicit criteria, and logged outcomes. A green checkmark on the final job is insufficient: a "deploy successful" job may confirm only that Kubernetes accepted the manifest or pods reached Ready; it does not prove order completion rates held steady.
 
-### 3.1. Bốn câu hỏi của mọi gate
+### 3.1. Four Questions Every Gate Must Answer
 
-1. **Đang bảo vệ điều gì?** Ví dụ: không triển khai image có lỗ hổng nghiêm trọng chưa được chấp nhận; không phá hợp đồng API.
-2. **Dùng bằng chứng nào?** Ví dụ: kết quả test có phiên bản, telemetry production cho canary và stable.
-3. **Đạt nghĩa là gì?** Ngưỡng, cửa sổ quan sát, mẫu tối thiểu, tỷ lệ thất bại cho phép.
-4. **Không đạt hoặc thiếu dữ liệu thì sao?** Fail, hold, rollback, tạo incident hoặc yêu cầu người có thẩm quyền xử lý.
+1. **What is being protected?** Example: block images with unapproved critical CVEs; prevent breaking API contracts.
+2. **What evidence is used?** Example: versioned test reports, live production telemetry comparing canary vs. stable.
+3. **What defines passing?** Thresholds, observation windows, minimum sample counts, acceptable failure rates.
+4. **What happens on failure or missing data?** Fail, hold, roll back, open an incident, or escalate to authorized owners.
 
-Gates phải phản ánh rủi ro thực: gate nhanh, rẻ chạy sớm; gate đắt hoặc phụ thuộc production chạy sau nhưng trước khi tăng ảnh hưởng.
+Gates should mirror real risk: fast, cheap gates run early; expensive or production-dependent gates run later—prior to expanding blast radius.
 
-## 4. Những nguyên tắc thiết kế pipeline
+## 4. Pipeline Design Principles
 
-**Xây một lần, triển khai nhiều lần.** Cùng một artifact đã kiểm chứng được đưa từ test sang staging rồi production. Tránh rebuild độc lập cho từng môi trường vì dependency hoặc compiler inputs có thể thay đổi.
+**Build once, deploy many times.** The exact verified artifact moves from test to staging to production. Avoid rebuilding independently per environment, as dependencies or compiler inputs can drift.
 
-**Dùng artifact bất biến.** Pin container image theo digest (ví dụ `image@sha256:<digest>`), không chỉ dùng tag `latest`. Cần biết chính xác commit, cấu hình build và dependency tạo ra artifact.
+**Use immutable artifacts.** Pin container images by digest (e.g., `image@sha256:<digest>`), not merely mutable tags like `latest`. Track the exact commit, build config, and dependencies behind every artifact.
 
-**Đầu ra có thể truy vết.** Mỗi release có release ID, commit SHA, image digest, kiểm thử đã chạy, chính sách gate, người hoặc hệ thống phê duyệt, trạng thái triển khai và thời gian quan sát.
+**Traceable outputs.** Every release records a release ID, commit SHA, image digest, executed checks, gate policy, approver or automated decision, deployment status, and observation window.
 
-**Tách bí mật khỏi artifact.** Không nhúng credential vào image hoặc CI log. Lấy secrets qua cơ chế quản lý bí mật đúng môi trường và kiểm soát quyền truy cập.
+**Separate secrets from artifacts.** Never bake credentials into images or print them in CI logs. Inject secrets via environment-scoped secret managers with strict access controls.
 
-**Hạn chế song song thay đổi trên một đích.** Hai rollout cùng đổi một service hoặc cùng thực thi database migration có thể làm mất ý nghĩa kết quả canary; dùng cơ chế khóa/concurrency phù hợp.
+**Limit concurrent changes per target.** Two rollouts modifying the same service or executing database migrations concurrently invalidate canary comparisons; enforce concurrency locks.
 
-**Idempotent và có thể tiếp tục an toàn.** Chạy lại job sau failure không được tạo một phiên bản thứ hai với cùng tên nhưng bytes khác, đẩy trùng migration hoặc mất lịch sử quyết định.
+**Idempotent and safely resumable.** Rerunning a failed job must never create a second artifact with different bytes under the same identifier, duplicate migrations, or erase audit history.
 
-**Tách build pipeline với release orchestration.** Build xác định “artifact có đủ điều kiện”, còn rollout xác định “phiên bản này có hoạt động an toàn trong môi trường đích”.
+**Separate build pipelines from release orchestration.** Builds determine whether an "artifact is eligible," while rollout orchestration determines whether "this version operates safely in the target environment."
 
-**Luôn có đường dừng.** Pipeline cần hỗ trợ pause, abort, rollback, khóa phát hành khi incident và quyền can thiệp rõ ràng.
+**Always provide stop controls.** Pipelines must support pause, abort, rollback, incident freeze locks, and clear intervention privileges.
 
-## 5. Cổng kiểm tra trước khi tạo artifact
+## 5. Pre-Artifact Quality Gates
 
-Những kiểm tra đầu tiên nên có phản hồi nhanh và lỗi rõ:
+Early checks should give fast, actionable feedback:
 
-- **Source quality:** formatter hoặc lint theo quy ước, compile, static analysis thiết yếu.
-- **Unit tests:** quy tắc nghiệp vụ, mapping DTO, xử lý lỗi và các điều kiện biên.
-- **Build reproducibility:** khóa phiên bản dependency và plugin; kiểm tra artifact được build từ commit dự định.
-- **Secret scanning:** ngăn commit credential/token và tập tin cấu hình chứa secret.
-- **Dependency/security scanning:** đánh giá thành phần phụ thuộc, license và lỗ hổng theo mức chính sách.
-- **Container configuration:** image chạy bằng quyền hạn cần thiết, expose cổng thích hợp, có liveness/readiness probes theo thiết kế.
-- **Infrastructure validation:** lint/validate manifest, policy-as-code, schema của cấu hình và quyền truy cập.
+- **Source quality:** agreed formatter/linting, compilation, essential static analysis.
+- **Unit tests:** business rules, DTO mappings, error handling, edge cases.
+- **Build reproducibility:** locked dependency and plugin versions; verify artifacts build from the intended commit.
+- **Secret scanning:** catch committed credentials/tokens and sensitive config files.
+- **Dependency/security scanning:** evaluate dependencies, licenses, and vulnerabilities against policy.
+- **Container configuration:** run with least privilege, expose proper ports, define liveness/readiness probes.
+- **Infrastructure validation:** lint/validate manifests, policy-as-code, config schemas, and IAM permissions.
 
-Không phải cảnh báo của mọi công cụ đều phải chặn phát hành vô điều kiện. Chính sách cần xác định mức nghiêm trọng, khả năng khai thác, bối cảnh chạy và cơ chế **ngoại lệ có hạn sử dụng, người duyệt và bằng chứng**. Nhưng ngoại lệ không nên trở thành cách bỏ qua gate mặc định mỗi khi gấp.
+Not every tool warning must unconditionally block releases. Policies should weigh severity, exploitability, runtime context, and provide **time-bound exceptions with named approvers and evidence**. Exceptions must never become the default shortcut whenever teams are rushed.
 
-### Artifact và nguồn gốc
+### Artifact and Provenance
 
-Một release record tối thiểu:
+Minimal release record:
 
 ~~~yaml
 release:
   service: order-service
-  sourceCommit: "8cf13b0"       # Ví dụ minh họa
+  sourceCommit: "8cf13b0"       # Illustrative example
   artifactDigest: "sha256:<verified-digest>"
   buildPipelineRun: "ci-1842"
   manifestRevision: "deploy-723"
@@ -145,15 +145,15 @@ release:
   targetEnvironment: "production"
 ~~~
 
-Giá trị trên là dữ liệu ví dụ. Trong hệ thống thực, digest phải là digest thật được registry xác nhận; không dùng chuỗi minh họa làm đầu vào deploy. Với supply-chain quan trọng, có thể ký artifact, sinh SBOM, xác thực provenance/attestation và chỉ cho deployment controller chạy artifact từ nguồn được tin tưởng.
+Values above are illustrative data. In production systems, digests must be real values confirmed by the registry; never pass placeholders as deploy inputs. For high-assurance supply chains, sign artifacts, generate SBOMs, verify provenance/attestations, and restrict deployment controllers to trusted origins.
 
-## 6. Cổng kiểm tra tích hợp giữa microservices
+## 6. Cross-Microservice Integration Gates
 
-Vấn đề khó của microservices là mỗi service có thể được triển khai ở phiên bản khác nhau. Test “service A chạy được” không đủ để biết A tương thích với B, C và các consumer chưa nâng cấp.
+A core challenge in microservices is that services run disparate versions concurrently. Checking "service A runs" does not prove A interoperates with B, C, and un-upgraded consumers.
 
-### 6.1. Contract tests
+### 6.1. Contract Tests
 
-Ví dụ:
+Example:
 
 ~~~text
 Checkout v14 --HTTP--> Pricing v7
@@ -161,91 +161,91 @@ Checkout v14 --gRPC--> Inventory v9
 Checkout v14 --events--> Analytics v4
 ~~~
 
-Gate cần kiểm tra những hợp đồng quan trọng:
+Gates must check critical contracts:
 
-- URL, phương thức, status và response schema cho REST.
-- Protobuf field numbers, kiểu dữ liệu và phương án versioning cho gRPC.
-- Topic, event name, schema và semantics cho Kafka/RabbitMQ.
-- Kiểu lỗi, timeout, idempotency và thay đổi bắt buộc/không bắt buộc.
-- Consumer chưa nâng cấp có vẫn đọc được message/response mới không?
+- URLs, HTTP methods, status codes, and response schemas for REST.
+- Protobuf field numbers, types, and versioning rules for gRPC.
+- Topics, event names, schemas, and semantics for Kafka/RabbitMQ.
+- Error formats, timeouts, idempotency, and required/optional shifts.
+- Whether un-upgraded consumers still parse new messages/responses.
 
-**Consumer-driven contract tests** có thể phát hiện một provider vừa thay đổi field mà consumer đang phụ thuộc, dù unit tests của provider vẫn xanh. Cần version hóa contract và liên hệ với artifact/commit thực được triển khai.
+**Consumer-driven contract tests** catch a provider changing a field consumers rely on even when provider unit tests stay green. Version contracts and bind them to actual deployable artifacts/commits.
 
-### 6.2. Tương thích ngược
+### 6.2. Backward Compatibility
 
-Thay đổi an toàn thường theo hướng mở rộng trước:
-
-~~~text
-Bước 1: Provider thêm field tùy chọn hoặc endpoint mới.
-Bước 2: Consumer cũ và mới cùng hoạt động với provider mới.
-Bước 3: Consumer chuyển sang cách dùng mới.
-Bước 4: Quan sát adoption và ngừng sử dụng đường cũ.
-Bước 5: Loại bỏ đường cũ sau khi được chứng minh không còn consumer phụ thuộc.
-~~~
-
-Thay đổi xóa field, thay semantics, đổi kiểu hoặc tăng yêu cầu bắt buộc có thể phá các instance cũ đang chạy song song. Gate cần kiểm tra **các tổ hợp phiên bản có thể tồn tại trong rollout**, không chỉ tổ hợp “mới nhất với mới nhất”.
-
-### 6.3. Integration tests trên môi trường gần thực tế
-
-Một bộ test ngắn nhưng có giá trị:
-
-1. API tạo đơn gọi sang Inventory bằng protocol và auth thật của môi trường test.
-2. Event được publish và consumer nhận đúng schema; lỗi consumer không gây mất message.
-3. Timeout, retry và duplicate request không tạo tác dụng phụ lặp khi không được phép.
-4. Giao dịch qua database được commit/rollback đúng khi dependency lỗi.
-5. Cơ chế health check có thể phát hiện service không sẵn sàng dù process còn chạy.
-
-Kết quả phải gắn với đúng phiên bản artifact và hạ tầng. Nếu test môi trường bị lỗi do dependency test không sẵn sàng, hãy ghi “không xác định” và xử lý riêng; đừng tự động coi test xanh khi bị skip.
-
-## 7. Database migration là gate riêng
-
-Database thường được nhiều phiên bản ứng dụng sử dụng trong giai đoạn rolling update. Đổi schema trước hoặc sau khi đổi code có thể gây lỗi dù mỗi phiên bản riêng lẻ hoạt động.
-
-Phương pháp **expand–migrate–contract**:
+Safe changes expand before contracting:
 
 ~~~text
-Schema hiện tại
-    |
-    v
-EXPAND: thêm bảng/cột/index tương thích
-    |
-    v
-DEPLOY: phiên bản mới đọc được schema cũ/mới
-    |
-    v
-MIGRATE: backfill dữ liệu có kiểm soát
-    |
-    v
-SWITCH: chuyển logic đọc/ghi, quan sát kết quả
-    |
-    v
-CONTRACT: chỉ bỏ cột/đường cũ sau khi không còn consumer
+Step 1: Provider adds an optional field or new endpoint.
+Step 2: Old and new consumers both operate cleanly with the new provider.
+Step 3: Consumers migrate to the new usage.
+Step 4: Monitor adoption and confirm legacy path usage drops.
+Step 5: Retire legacy path once zero dependent consumers remain.
 ~~~
 
-Gate liên quan:
+Removing fields, changing semantics, altering types, or tightening requirements can break older coexisting instances. Gates must test **version combinations that can coexist during rollout**, not merely "latest with latest."
 
-- Migration được version hóa, đã test với dữ liệu và kích thước đại diện.
-- Kết quả preflight cho thấy hệ thống có đủ quyền, dung lượng và thời gian triển khai.
-- Migration dài được chia batch hoặc thực thi ngoài thời gian chặn response theo thiết kế.
-- Có kế hoạch phục hồi dữ liệu và xác nhận backup khi rủi ro yêu cầu.
-- Old/new app có thể cùng chạy trên schema trong giai đoạn quá độ.
-- Step xóa dữ liệu hoặc cột cũ có điều kiện kiểm soát riêng, không tự động chạy trong cùng job canary khi chưa đủ bằng chứng.
+### 6.3. Production-Like Integration Tests
 
-**Rollback image không đảo ngược migration dữ liệu.** Nếu phiên bản mới đã ghi dữ liệu bằng định dạng khác, đưa pod về image cũ có thể tiếp tục gây lỗi. Release record phải xác định những bước nào đảo được, bước nào cần roll-forward, compensation hoặc kế hoạch khôi phục có kiểm soát.
+A concise, high-value suite:
 
-## 8. Triển khai không đồng nghĩa với sẵn sàng phục vụ
+1. Order API calls Inventory using real protocols and test-environment auth.
+2. Events publish and consumers decode schemas; consumer failures do not drop messages.
+3. Timeouts, retries, and duplicate requests cause no unauthorized duplicate side effects.
+4. Database transactions commit/roll back properly when dependencies fail.
+5. Health checks detect unready services even when processes remain alive.
 
-Trước khi chuyển traffic, bộ điều phối phải xác minh:
+Bind results to exact artifact versions and infrastructure. If environment tests fail due to an unavailable dependency, mark them "indeterminate" and triage separately; never count skipped tests as green.
 
-- Pod/process mới đã chạy và không restart liên tục.
-- **Readiness** chứng minh instance nhận traffic được; liveness chỉ nên chỉ ra khi nào cần khởi động lại.
-- Startup probe hoặc timeout khởi động phù hợp với ứng dụng cần warm-up.
-- Service discovery và route trỏ đúng workload mới.
-- Dependencies thiết yếu như database, broker, cache hoặc config service đang trong trạng thái chấp nhận được.
-- Có đủ replica healthy để giữ khả năng phục vụ khi chuyển traffic.
-- Các bước khởi tạo dữ liệu, warm-up cache hoặc migration cần thiết đã hoàn tất.
+## 7. Database Migrations as an Explicit Gate
 
-Ví dụ Kubernetes manifest *minh họa* một phần readiness:
+Databases are often shared across application versions during rolling updates. Changing schemas out of order breaks running code even when each binary works individually.
+
+The **expand–migrate–contract** method:
+
+~~~text
+Current schema
+    |
+    v
+EXPAND: add compatible tables/columns/indexes
+    |
+    v
+DEPLOY: new version handles old/new schemas
+    |
+    v
+MIGRATE: controlled data backfill
+    |
+    v
+SWITCH: flip read/write paths, monitor outcomes
+    |
+    v
+CONTRACT: drop legacy columns/paths only when zero consumers remain
+~~~
+
+Related gates:
+
+- Migrations are versioned and tested against representative data and volumes.
+- Preflight checks verify sufficient permissions, storage, and execution window.
+- Long migrations batch work or execute off the critical response path by design.
+- Data recovery plans and verified backups exist where risk demands.
+- Old and new app binaries coexist smoothly on the schema throughout transition.
+- Destructive steps dropping data or legacy columns have separate gates rather than running automatically inside canary jobs without sufficient evidence.
+
+**Image rollbacks do not reverse data migrations.** If a new version wrote data in a new format, reverting pods to an old image may still fail. Release records must distinguish reversible steps from steps requiring roll-forward, compensation, or controlled restoration.
+
+## 8. Deployed Does Not Mean Ready to Serve
+
+Before shifting traffic, orchestrators must verify:
+
+- New pods/processes stay running without restart loops.
+- **Readiness** proves instances can serve traffic; liveness indicates only when a stuck process needs restarting.
+- Startup probes or boot timeouts accommodate warm-up needs.
+- Service discovery and routes point accurately to new workloads.
+- Essential dependencies—databases, brokers, caches, config services—are healthy.
+- Sufficient healthy replicas exist to absorb traffic shifts.
+- Required data initialization, cache warm-up, or migrations completed.
+
+Illustrative partial Kubernetes readiness manifest:
 
 ~~~yaml
 containers:
@@ -268,146 +268,146 @@ containers:
       failureThreshold: 30
 ~~~
 
-Đây là ví dụ khái niệm: cú pháp image digest phải được thay bằng giá trị thật, endpoint readiness/liveness cần được cấu hình và kiểm tra theo Spring Boot Actuator/ứng dụng cụ thể. Probe phải phản ánh sẵn sàng thật, nhưng không nên biến mọi sự cố downstream ngắn hạn thành vòng restart không cần thiết.
+This is a conceptual snippet: replace image digest placeholders with real values and configure readiness/liveness paths to match Spring Boot Actuator/application specifics. Probes should reflect genuine readiness without turning brief downstream hiccups into cascading restart storms.
 
-## 9. Các chiến lược progressive delivery
+## 9. Progressive Delivery Strategies
 
-Không nhất thiết đưa 100% người dùng tới phiên bản mới ngay khi build xong.
+There is no need to expose 100% of users to a new version the instant a build completes.
 
-| Chiến lược | Cách hoạt động | Đặc điểm cần chú ý |
+| Strategy | How It Works | Key Considerations |
 |---|---|---|
-| **Rolling update** | Thay dần instance cũ bằng instance mới. | Dễ tích hợp orchestrator; một phần traffic gặp phiên bản mới trong quá trình chuyển. |
-| **Blue–green** | Chuẩn bị hai tập môi trường/instance, sau đó chuyển route. | Có khả năng chuyển traffic nhanh; cần chú ý session, state, DB schema và chi phí đôi môi trường. |
-| **Canary** | Cho một phần traffic đi qua phiên bản mới, đo rồi tăng dần. | Quan sát rủi ro trên tập nhỏ; cần đủ số request và mẫu đại diện. |
-| **Feature flag rollout** | Giữ cùng artifact nhưng chỉ bật hành vi cho nhóm người dùng nhất định. | Tách triển khai và mở tính năng; quản lý cờ tồn đọng, cohort và thứ tự side effect. |
-| **Shadow traffic** | Gửi bản sao request để quan sát, thường không dùng kết quả từ shadow. | Không được tạo tác dụng phụ gây trùng, lộ dữ liệu hoặc tăng tải ngoài kiểm soát. |
+| **Rolling update** | Replaces old instances incrementally with new ones. | Easy orchestrator support; partial traffic hits new versions during transition. |
+| **Blue–green** | Prepares two equivalent fleets/environments, then flips routing. | Fast traffic cutover; mind sessions, state, DB schemas, and double-capacity cost. |
+| **Canary** | Routes a small traffic slice to the new version, measures, then ramps up. | Limits blast radius; requires sufficient request volume and representative samples. |
+| **Feature flag rollout** | Keeps one artifact while toggling behavior for targeted cohorts. | Separates deploy from activation; manage flag debt, cohorts, and side-effect ordering. |
+| **Shadow traffic** | Mirrors requests for observation without serving shadow outputs. | Must never cause duplicate side effects, data leaks, or uncontrolled load spikes. |
 
-Một ví dụ canary production:
+Example production canary sequence:
 
 ~~~text
 Stable v1: 100%, Canary v2: 0%
              |
              v
-Stable 95%, Canary 5%   -- Quan sát cửa sổ 10 phút
+Stable 95%, Canary 5%   -- Observe 10-minute window
              |
              v
-Stable 75%, Canary 25%  -- Quan sát cửa sổ 15 phút
+Stable 75%, Canary 25%  -- Observe 15-minute window
              |
              v
-Stable 50%, Canary 50%  -- Quan sát cửa sổ 15 phút
+Stable 50%, Canary 50%  -- Observe 15-minute window
              |
              v
-Stable 0%, Canary 100%  -- Theo dõi sau rollout
+Stable 0%, Canary 100%  -- Post-rollout monitoring
 ~~~
 
-Phần trăm và khoảng thời gian chỉ là **ví dụ chính sách**, phải chọn dựa trên traffic, mức độ rủi ro, thời gian phát hiện lỗi và năng lực rollback. Một service chỉ có vài request mỗi phút có thể cần cửa sổ dài hơn hoặc chiến lược khác.
+Percentages and windows are **policy examples**; choose them based on traffic volume, risk, time-to-detect, and rollback speed. A service handling only a few requests per minute needs longer windows or alternative validation strategies.
 
-## 10. Một promotion gate phải có cấu trúc xác định
+## 10. Promotion Gates Must Be Deterministically Structured
 
-Định nghĩa “canary ổn” là quá mơ hồ. Một chính sách tự động tối thiểu nên có:
+"Canary looks okay" is far too vague. An automated policy needs at minimum:
 
-| Thành phần | Nội dung cần ghi |
+| Component | What to Specify |
 |---|---|
-| **Target** | Service, phiên bản, môi trường, cohort, rollout step và phần traffic. |
-| **Signal** | Availability/success rate, lỗi HTTP/gRPC, p95/p99 latency, saturation, business KPI, sức khỏe dependency. |
-| **Baseline** | So sánh với stable, SLO hoặc lịch sử cùng loại request. |
-| **Threshold** | Ngưỡng tuyệt đối và/hoặc chênh lệch chấp nhận được so với baseline. |
-| **Observation window** | Khoảng thời gian liên tục cần thu thập, ví dụ 10–15 phút. |
-| **Minimum sample** | Số request đủ cho quyết định; có thể theo endpoint/case quan trọng. |
-| **Data freshness** | Dữ liệu telemetry phải mới; collector mất dữ liệu không được đánh dấu tốt. |
-| **Failure action** | Hold, abort, rollback, tắt feature flag, mở incident. |
-| **Unknown action** | Khi sample thiếu hoặc dữ liệu mơ hồ: giữ rollout, điều tra hoặc yêu cầu phê duyệt. |
-| **Owner/evidence** | Chính sách có version, người chịu trách nhiệm, query/kết quả và mã deployment. |
+| **Target** | Service, version, environment, cohort, rollout step, and traffic share. |
+| **Signal** | Availability/success rate, HTTP/gRPC errors, p95/p99 latency, saturation, business KPIs, dependency health. |
+| **Baseline** | Comparison against stable fleet, SLOs, or historical equivalent traffic. |
+| **Threshold** | Absolute caps and/or allowable delta relative to baseline. |
+| **Observation window** | Continuous collection duration, e.g., 10–15 minutes. |
+| **Minimum sample** | Request volume needed to decide; optionally scoped to key endpoints/cases. |
+| **Data freshness** | Telemetry must be recent; silent collector outages must not look healthy. |
+| **Failure action** | Hold, abort, roll back, disable feature flag, open incident. |
+| **Unknown action** | On insufficient samples or ambiguous data: hold rollout, investigate, or require approval. |
+| **Owner/evidence** | Versioned policy, accountable owner, query/results, and deployment ID. |
 
-**Tiêu chí kỹ thuật chỉ là một phần.** Đối với thanh toán, tạo đơn hoặc xác thực, business KPI như tỷ lệ giao dịch được ghi nhận/hoàn tất là tín hiệu quan trọng; container vẫn Ready và 5xx thấp không chứng minh nghiệp vụ đang đúng.
+**Technical metrics are only half the picture.** For payments, checkout, or authentication, business KPIs like successful transaction completion rates are vital signals; Ready containers and low 5xx counts never prove business logic is sound.
 
-### 10.1. Tín hiệu vàng và tín hiệu nghiệp vụ
+### 10.1. Golden Signals and Business Signals
 
-Các metric thường được dùng:
+Common metrics:
 
-- **Latency:** p95 hoặc p99 theo route quan trọng, so sánh với stable và SLO.
-- **Errors:** 5xx, gRPC failures, timeout, circuit breaker opens, retry exhaustion.
-- **Traffic:** tổng số request, traffic share thực tế, phân phối nhóm request.
-- **Saturation:** CPU, memory, pod restarts, thread/connection pool, queue lag, pending jobs.
-- **Business correctness:** số đơn hoàn tất, giao dịch thanh toán thành công, events bị lỗi, sai lệch dữ liệu hoặc duplicate side effects.
-- **User experience:** tỷ lệ client gặp lỗi, tăng thời gian chờ hay fallback bất thường.
+- **Latency:** p95 or p99 on key routes compared with stable and SLOs.
+- **Errors:** 5xx, gRPC failures, timeouts, open circuit breakers, exhausted retries.
+- **Traffic:** total request count, actual traffic share, request mix distribution.
+- **Saturation:** CPU, memory, pod restarts, thread/connection pools, queue lag, pending jobs.
+- **Business correctness:** completed orders, successful charges, failed events, data mismatches, or duplicate side effects.
+- **User experience:** client error rates, elevated wait times, or abnormal fallback triggers.
 
-Không gate trên một metric duy nhất. Nếu response rất nhanh nhưng trả lỗi cho phần lớn người dùng, latency tốt vẫn là kết quả tệ. Nếu canary có error rate thấp nhưng số request quá ít, chưa có đủ bằng chứng.
+Never gate on a single metric. Instant responses returning errors to most users yield great latency yet awful outcomes. A canary with zero errors across three total requests lacks sufficient evidence.
 
-## 11. Ví dụ chính sách promotion 5% → 25%
+## 11. Example 5% → 25% Promotion Policy
 
-Giả sử `order-service` có hai phiên bản:
+Suppose `order-service` runs two versions:
 
-- Stable `v1` phục vụ 95% request.
-- Canary `v2` phục vụ 5% request.
-- Tổng traffic trong cửa sổ 10 phút: khoảng 20.000 request.
-- Traffic canary dự kiến khoảng 1.000 request; traffic thực tế cần đo, không lấy 5% danh nghĩa làm mẫu.
+- Stable `v1` serves 95% of requests.
+- Canary `v2` serves 5% of requests.
+- Total traffic over a 10-minute window: roughly 20,000 requests.
+- Expected canary volume is ~1,000 requests; measure actual traffic rather than trusting nominal 5%.
 
-Ví dụ một bộ tiêu chí giả định:
+Example hypothetical gate rules:
 
-| Điều kiện | Gate tiếp tục | Khi không đạt |
+| Condition | Advance Gate | On Failure |
 |---|---|---|
-| **Sẵn sàng** | Tất cả canary replicas được route đều Ready, không CrashLoop hoặc restart bất thường. | HOLD/ABORT tùy lỗi. |
-| **Số mẫu** | Ít nhất 800 requests canary trong cửa sổ. | HOLD, quan sát thêm. |
-| **Dữ liệu metric** | Dữ liệu không trễ quá mức cho phép, đủ labels phân biệt canary/stable. | HOLD, sửa telemetry. |
-| **Lỗi 5xx** | Canary 5xx ≤ 1% **và** không vượt stable quá 0,5 điểm phần trăm. | ABORT nếu độ tin cậy/khối lượng mẫu phù hợp. |
-| **p95 latency** | Canary p95 ≤ 400 ms **và** không cao hơn stable quá 25%. | HOLD hoặc ABORT theo mức lệch và chính sách. |
-| **Nghiệp vụ** | Không tăng đáng kể tỷ lệ checkout thất bại; không xuất hiện lỗi tính tiền hoặc sai dữ liệu. | ABORT ngay với lỗi correctness nghiêm trọng. |
-| **Rủi ro hạ tầng** | Không có OOM, số connection/queue lag vượt giới hạn hay sự cố cluster liên quan. | HOLD/ABORT. |
-| **Sự cố đang mở** | Không có incident cùng phạm vi làm sai lệch phép đo. | HOLD. |
+| **Readiness** | All routed canary replicas are Ready with no CrashLoops or abnormal restarts. | HOLD/ABORT depending on fault. |
+| **Sample size** | At least 800 canary requests within the window. | HOLD, keep observing. |
+| **Metric freshness** | Data lag within bounds, proper labels distinguishing canary/stable. | HOLD, fix telemetry. |
+| **5xx errors** | Canary 5xx ≤ 1% **and** exceeds stable by ≤ 0.5 percentage points. | ABORT if sample/confidence qualifies. |
+| **p95 latency** | Canary p95 ≤ 400 ms **and** ≤ 25% higher than stable. | HOLD or ABORT per delta and policy. |
+| **Business KPI** | No significant drop in checkout completion; zero pricing/data correctness bugs. | ABORT immediately on severe correctness defects. |
+| **Infrastructure risk** | No OOMs, connection/queue lag saturation, or cluster incidents. | HOLD/ABORT. |
+| **Active incidents** | No concurrent incident skewing measurements in scope. | HOLD. |
 
-Đây là **giá trị minh họa**, không phải tiêu chuẩn chung cho mọi service. Việc kết luận “tăng đáng kể” cần quy tắc thống kê hoặc chỉ tiêu kinh doanh cụ thể. Khi traffic thấp, phép so sánh tỷ lệ lỗi có thể nhiễu: chỉ vài request lỗi đã làm tỷ lệ biến động mạnh. Kết hợp ngưỡng tuyệt đối, baseline và mức mẫu tối thiểu giúp tránh quyết định thiếu căn cứ, nhưng không loại bỏ mọi sai lầm thống kê.
+These are **illustrative values**, not universal standards. Defining "significant increase" requires concrete statistical rules or business thresholds. At low traffic, error rates fluctuate wildly: a couple of errors swing percentages dramatically. Combining absolute caps, baselines, and minimum sample thresholds prevents baseless choices, though it never eliminates all statistical uncertainty.
 
-### Tính đơn giản để hiểu ngưỡng
+### Simple Math to Clarify Thresholds
 
-Giả sử:
+Suppose:
 
 ~~~text
-Stable:  19.000 requests, 57 lỗi 5xx   -> 0,30%
-Canary:  1.000 requests, 12 lỗi 5xx    -> 1,20%
+Stable:  19,000 requests, 57 5xx errors  -> 0.30%
+Canary:  1,000 requests, 12 5xx errors   -> 1.20%
 
-Ngưỡng canary tuyệt đối:              1,00%
-Ngưỡng chênh lệch so với stable:      +0,50 điểm phần trăm
-Thực tế chênh lệch:                    +0,90 điểm phần trăm
+Canary absolute threshold:               1.00%
+Delta threshold vs. stable:             +0.50 percentage points
+Observed delta:                         +0.90 percentage points
 ~~~
 
-Canary **không đạt** cả hai ngưỡng minh họa. Gate có thể abort nếu dữ liệu hợp lệ, traffic tương đương và chính sách coi sự sai lệch này đủ tin cậy. Ngược lại, nếu canary chỉ nhận 20 requests và không lỗi, không nên kết luận “100% thành công, promote được”: thiếu cỡ mẫu.
+The canary **fails** both illustrative checks. The gate can abort assuming valid data, comparable traffic, and policy confidence. Conversely, if canary received only 20 requests with zero errors, never conclude "100% success, promote!": sample size is insufficient.
 
-**Phân biệt điểm phần trăm với tỷ lệ phần trăm:** từ 0,30% lên 1,20% là tăng **0,90 điểm phần trăm**, tương đương tăng 300% tương đối so với 0,30%. Viết rõ đơn vị trong policy và dashboard để tránh lập trình nhầm ngưỡng.
+**Distinguish percentage points from relative percentages:** moving from 0.30% to 1.20% is an increase of **0.90 percentage points**, equivalent to a 300% relative increase over 0.30%. State units explicitly in policies and dashboards to avoid misconfigured thresholds.
 
-### Không đánh đồng traffic stable và canary
+### Avoid Conflating Stable and Canary Traffic
 
-Canary cần nhận các loại request đại diện. Nếu phiên bản mới chỉ được route tới một vùng ít traffic hoặc nhóm tài khoản không dùng tính năng mới, số liệu tốt chưa chứng minh nó sẽ hoạt động khi mở rộng. Kiểm tra:
+Canaries must receive representative traffic. If the new version serves only a quiet region or test accounts skipping new paths, clean numbers fail to predict broad rollout safety. Verify:
 
-- Tỷ lệ các endpoint chủ chốt giữa stable và canary.
-- Khu vực, thiết bị, loại khách hàng, thời điểm và quy mô request.
-- Có phân bổ traffic theo sticky session gây lệch mẫu không?
-- Những đường code quan trọng có được kích hoạt trong cửa sổ không?
-- Lỗi từ phụ thuộc chung có ảnh hưởng cả hai cohort hay không?
+- Endpoint distribution parity between stable and canary.
+- Region, device, client tier, time-of-day, and payload scale parity.
+- Whether sticky sessions skew sample cohorts.
+- Whether critical modified code paths actually executed during the window.
+- Whether a shared downstream outage affects both cohorts equally.
 
-## 12. Ba trạng thái quyết định: PASS, FAIL, UNKNOWN
+## 12. Three Decision States: PASS, FAIL, UNKNOWN
 
-Một gate tự động chỉ có hai trạng thái “pass/fail” thường xử lý sai khi telemetry không đầy đủ. Cách biểu diễn tốt hơn:
+A binary "pass/fail" automated gate mishandles incomplete telemetry. A safer model uses three states:
 
 ~~~text
                         +-----------------------------+
-                        | Kiểm tra prerequisites       |
-                        | build, test, config, health  |
+                        | Check prerequisites         |
+                        | build, tests, config, health|
                         +--------------+--------------+
                                        |
-                            Không đạt? +----> FAIL -> ABORT
+                            Failed?    +----> FAIL -> ABORT
                                        |
                                        v
                         +-----------------------------+
-                        | Thu metric trong time window |
+                        | Collect metrics in window   |
                         +--------------+--------------+
                                        |
-                            Không đủ dữ liệu?
+                            Insufficient data?
                                        +----> UNKNOWN -> HOLD
                                        |
                                        v
                         +-----------------------------+
-                        | Áp ngưỡng và chính sách      |
+                        | Apply thresholds & policy   |
                         +--------------+--------------+
                                        |
                         +--------------+--------------+
@@ -418,21 +418,21 @@ Một gate tự động chỉ có hai trạng thái “pass/fail” thường x�
                     PROMOTE                    ABORT/ROLLBACK
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- **PASS:** tất cả điều kiện bắt buộc được xác nhận và có đủ bằng chứng; có thể tiến.
-- **FAIL:** một hoặc nhiều điều kiện không đạt; dừng, giảm traffic hoặc rollback theo mức độ.
-- **UNKNOWN:** telemetry không đến, chưa đủ traffic, query timeout, service chỉ mới khởi động hoặc có incident làm sai lệch phép đo; **không tự động promote**.
+- **PASS:** all mandatory checks verified with sufficient evidence; safe to advance.
+- **FAIL:** one or more conditions breached; halt, drain traffic, or roll back per severity.
+- **UNKNOWN:** telemetry missing, insufficient traffic, query timeouts, newly booted pods, or skewed measurements from an incident; **never auto-promote**.
 
-Ngoài ba trạng thái của gate, bộ điều phối cần trạng thái rollout như `PENDING`, `RUNNING`, `PAUSED`, `ROLLING_BACK`, `COMPLETED` để tránh kích hoạt lại những hành động không phù hợp.
+Beyond those three gate outcomes, orchestrators track rollout states such as `PENDING`, `RUNNING`, `PAUSED`, `ROLLING_BACK`, and `COMPLETED` to prevent re-triggering conflicting actions.
 
-### Timeout của chính gate
+### Gate Timeouts
 
-Gate cũng không được đợi mãi. Ví dụ chỉ quan sát tối đa 45 phút để đạt 800 request. Nếu hết 45 phút mà vẫn thiếu mẫu, kết quả là UNKNOWN với lý do `INSUFFICIENT_TRAFFIC` và người sở hữu phải chọn tăng thời gian quan sát, chạy kiểm thử bổ sung hoặc hủy rollout. Không được chuyển thành PASS chỉ vì vượt hạn chờ.
+Gates must not wait forever. For instance, wait at most 45 minutes to gather 800 requests. If 45 minutes elapse without sufficient samples, emit UNKNOWN with reason `INSUFFICIENT_TRAFFIC` so the owner decides whether to extend observation, generate synthetic tests, or cancel the rollout. Never flip to PASS merely because a wait timer expired.
 
-## 13. Chính sách dưới dạng dữ liệu, không dựa vào trí nhớ
+## 13. Policy as Data, Not Memory
 
-Một manifest minh họa (pseudo-YAML, **không phải cú pháp trực tiếp của một công cụ**):
+Illustrative manifest (pseudo-YAML, **not direct syntax for any specific tool**):
 
 ~~~yaml
 apiVersion: delivery.example/v1
@@ -474,9 +474,9 @@ steps:
     onUnknown: HOLD_AND_NOTIFY_OWNER
 ~~~
 
-Trong pipeline thật, chính sách cần ràng buộc với release ID, deployment target, endpoint metric, ngôn ngữ query, thời điểm bắt đầu window và policy version. Bộ điều phối chịu trách nhiệm diễn giải các giá trị trên, không dựa vào tên YAML hư cấu. Có thể triển khai bằng GitHub Actions/GitLab CI/Jenkins phối hợp với Kubernetes controller hoặc hệ thống progressive delivery; bộ công cụ cụ thể cần được chọn theo kiến trúc đang dùng.
+Real pipelines bind policies to release IDs, deployment targets, metric endpoints, query languages, window start times, and policy versions. Orchestrators interpret real attributes rather than fictional YAML fields. Implementation can pair GitHub Actions/GitLab CI/Jenkins with Kubernetes controllers or progressive delivery tools chosen to match your architecture.
 
-### 13.1. Hàm ra quyết định độc lập với orchestrator
+### 13.1. Orchestrator-Independent Decision Function
 
 Pseudocode:
 
@@ -517,140 +517,140 @@ evaluate(rollout, policy, metrics):
     return PASS("PROMOTION_ELIGIBLE")
 ~~~
 
-Hàm trên minh họa logic chứ không thay thế việc xét thống kê, sampling và nhiều nhóm request. Chính sách thật nên so sánh giá trị theo đơn vị rõ ràng, tránh lỗi chia cho 0, kiểm tra canary/stable chạy cùng điều kiện, và ghi toàn bộ bằng chứng của quyết định.
+This function illustrates core logic without replacing statistical rigor, sampling analysis, or cohort stratification. Real policies compare values using explicit units, guard against division by zero, ensure canary/stable comparability, and log complete decision evidence.
 
-## 14. Đọc metric đúng cách khi gate tự động
+## 14. Reading Metrics Accurately in Automated Gates
 
-Một số lỗi thường xuất hiện khi nối monitoring vào hệ thống ra quyết định.
+Common pitfalls when wiring monitoring into automated decision engines:
 
-### 14.1. Không có dữ liệu không đồng nghĩa với giá trị bằng 0
+### 14.1. Missing Data Does Not Equal Zero
 
-Một query trả về empty series có thể do service chưa có traffic, tên label sai, scrape lỗi hoặc collector ngừng hoạt động. Nếu evaluator ép empty thành `0 errors`, canary trông khỏe mạnh dù hoàn toàn không có tín hiệu. Phải phân biệt:
+An empty query series might reflect zero traffic, wrong label names, scrape failures, or dead collectors. If evaluators coerce empty series into `0 errors`, canaries look healthy despite zero telemetry. Distinguish:
 
-- Có 0 lỗi trong **N request đã ghi nhận**.
-- Không có request nào.
-- Có request nhưng hệ thống đo không thu được dữ liệu.
-- Dữ liệu chưa cập nhật đủ mới.
+- Zero errors across **N recorded requests**.
+- Zero incoming requests.
+- Requests arrived, yet telemetry failed to record them.
+- Data has not refreshed within freshness bounds.
 
-### 14.2. Tính tỷ lệ trên đúng mẫu số
+### 14.2. Compute Rates Over Matching Denominators
 
-Tỷ lệ lỗi HTTP 5xx nên phản ánh:
+HTTP 5xx error rates should reflect:
 
 ~~~text
 error_rate =
-    số request 5xx của canary trong window
-    --------------------------------------
-    tổng request canary trong cùng window
+    canary 5xx requests in window
+    -----------------------------
+    total canary requests in same window
 ~~~
 
-Cần thống nhất loại request nào được tính: có loại trừ health probes, scrape endpoints, synthetic traffic, request client-cancel hay không. Không so sánh canary có tính health check với stable không tính.
+Standardize which requests count: whether health probes, scrape endpoints, synthetic traffic, or client-canceled requests are excluded. Never compare a canary denominator including health checks against a stable denominator excluding them.
 
-### 14.3. Theo dõi tail latency thay vì trung bình đơn thuần
+### 14.3. Watch Tail Latency Instead of Averages
 
-Latencies thường có phân phối lệch. Một số request rất chậm có thể ảnh hưởng khách hàng dù p50 không đổi. p95/p99 quan trọng nhưng cần lượng traffic đủ lớn. Với histogram metric, cần cấu hình buckets phù hợp mục tiêu latency; tránh tính phân vị từ histogram quá thô rồi dùng để quyết định sát ngưỡng.
+Latencies follow skewed distributions. Slow tail requests degrade user experience even when p50 stays flat. p95/p99 metrics matter, provided request volume is sufficient. For histogram metrics, configure buckets aligned with latency SLOs; avoid estimating percentiles near thresholds from overly coarse buckets.
 
-### 14.4. Độ mới và độ toàn vẹn dữ liệu
+### 14.4. Data Freshness and Integrity
 
-Gate nên xác nhận:
+Gates should verify:
 
-- Có đúng labels phân biệt version/canary/stable.
-- Mốc dữ liệu nằm **sau khi** phiên bản mới sẵn sàng nhận traffic.
-- Query không vô tình lấy kết quả cache cũ trước rollout.
-- Thu thập còn hoạt động ở cả stable lẫn canary.
-- Tỷ lệ telemetry bị drop không tăng bất thường.
-- Số request trong metrics phù hợp traffic thực đo của gateway/mesh.
+- Correct labels separating version/canary/stable.
+- Data timestamps start **after** the new version began receiving traffic.
+- Queries do not read stale pre-rollout caches.
+- Collection remains healthy across both stable and canary fleets.
+- Telemetry drop rates have not spiked unexpectedly.
+- Metric request counts align with gateway/mesh traffic measurements.
 
-Telemetry là bằng chứng vận hành, nhưng có thể bị sai. Việc kiểm tra “dữ liệu đo đáng tin” phải đứng trước việc diễn giải KPI.
+Telemetry is operational evidence, yet telemetry pipelines can break. Verifying "measurement integrity" must precede interpreting KPIs.
 
-## 15. Health gate, readiness và cảnh báo
+## 15. Health Gates, Readiness, and Alerts
 
-Readiness/liveness probes cần có mục đích riêng:
+Probes serve distinct purposes:
 
-- **Startup probe:** cho phép thời gian khởi động/warm-up mà không restart quá sớm.
-- **Readiness probe:** loại instance khỏi luồng traffic nếu chưa thể phục vụ.
-- **Liveness probe:** phát hiện tiến trình bị kẹt trong tình huống thực sự cần restart.
-- **Application smoke test:** kiểm tra một hành trình đơn giản qua các thành phần thiết yếu sau deploy.
-- **Synthetic probe:** chủ động tạo yêu cầu test an toàn để phát hiện lỗi ngay cả khi traffic thật thấp.
+- **Startup probe:** grants warm-up time without premature restarts.
+- **Readiness probe:** removes unready pods from traffic rotation.
+- **Liveness probe:** detects wedged processes requiring genuine restarts.
+- **Application smoke test:** checks one simple journey end-to-end post-deploy.
+- **Synthetic probe:** injects safe test requests to catch failures even during low live traffic.
 
-Không biến liveness thành kiểm tra phụ thuộc tạm thời rồi tạo restart storm. Readiness thành công không chứng minh hành trình tạo đơn hoặc thanh toán đúng. Gate nên kết hợp health kỹ thuật với success rate, business metrics và monitoring của dependency.
+Never turn liveness probes into transient dependency checks that trigger restart storms. Passing readiness does not prove checkout or payment flows work. Gates should blend technical health with success rates, business metrics, and dependency monitoring.
 
-### Dừng rollout khi có incident
+### Halting Rollouts During Active Incidents
 
-Nếu một incident đang ảnh hưởng cùng cluster hoặc dependency, dữ liệu canary có thể bị nhiễu; tuy vậy mở rộng traffic trong lúc đó cũng tăng rủi ro. Chính sách có thể HOLD rollout trong khi incident hoạt động, trừ thay đổi khẩn cấp được phê duyệt theo đường riêng với kiểm soát cụ thể.
+When an incident hits the same cluster or shared dependency, canary signals turn noisy while expanding traffic increases risk. Policies can HOLD rollouts during active incidents—unless an approved emergency fix moves through a dedicated controlled path.
 
-## 16. Giữ an toàn khi tự động rollback
+## 16. Keeping Automated Rollbacks Safe
 
-Rollback là hành động vận hành thực sự, cần xác định điều gì có thể quay lại và điều gì đã thay đổi không thể đảo ngược.
+Rollback is a real operational mutation requiring clarity on what reverts cleanly and what cannot unwind automatically.
 
-### 16.1. Rollback có thể làm gì?
+### 16.1. What Rollback Can Do
 
-- Chuyển traffic từ canary về stable.
-- Thu hồi hoặc giảm bản canary mới để tránh tiếp tục nhận request.
-- Tắt feature flag để ngừng kích hoạt hành vi lỗi.
-- Khôi phục manifest/config version trước nếu đã được quản lý và có thể quay lại an toàn.
+- Route traffic from canary back to stable.
+- Scale down or retire faulty canary pods to stop serving requests.
+- Flip feature flags OFF to halt faulty code branches.
+- Restore prior manifest/config revisions if managed and safely reversible.
 
-### 16.2. Rollback có thể không làm gì?
+### 16.2. What Rollback Cannot Do
 
-- Không hoàn tác database schema/data migration một cách tự nhiên.
-- Không thu hồi một message đã gửi hoặc email đã gửi.
-- Không xóa side effect đã ghi sang payment provider.
-- Không khôi phục cache hoặc dữ liệu đã thay đổi nếu thiếu kế hoạch.
-- Không đảm bảo client cũ sẽ đọc được dữ liệu do phiên bản mới ghi.
+- Automatically undo database schema/data migrations.
+- Recall already-published messages or sent emails.
+- Erase external side effects committed at payment providers.
+- Restore overwritten caches or mutated data without a dedicated plan.
+- Guarantee legacy clients can read data persisted by the new version.
 
-Vì vậy “rollback ready” là gate tiền triển khai: phiên bản cũ phải tương thích với schema hiện tại; schema migration cần expand–contract; mọi side effect quan trọng cần idempotency/compensation. Khi không thể rollback, thiết kế chiến lược roll-forward có điều kiện và cần mức phê duyệt phù hợp.
+Make "rollback readiness" a pre-deploy gate: legacy versions remain compatible with current schemas; migrations use expand–contract; critical side effects enforce idempotency/compensation. Where rollback is impossible, prepare conditional roll-forward plans with appropriate approvals.
 
-### 16.3. Xác nhận rollback thành công
+### 16.3. Verifying Rollback Success
 
-Không chỉ chờ job rollback trả exit code 0. Kiểm tra:
+Never stop at exit code 0 from a rollback command. Verify:
 
-1. Routing đã trở lại phiên bản stable như dự kiến.
-2. Stable replicas Ready và có đủ capacity cho 100% traffic.
-3. Error rate và latency đã trở về trạng thái chấp nhận.
-4. Không còn request mới được chuyển tới phiên bản lỗi.
-5. Các request đang chạy, message đang xử lý hoặc giao dịch chưa xác định được quản lý theo chính sách.
-6. Release record ghi nguyên nhân, timestamp và bằng chứng phục hồi.
+1. Traffic routing genuinely returned to the stable version.
+2. Stable replicas are Ready with sufficient capacity for 100% load.
+3. Error rates and latencies returned to acceptable ranges.
+4. Zero new requests hit the faulty version.
+5. In-flight requests, queued messages, and indeterminate transactions follow recovery policy.
+6. Release records document cause, timestamp, and recovery evidence.
 
-## 17. Feature flags và việc mở tính năng
+## 17. Feature Flags and Feature Activation
 
-Feature flag giúp tách “đã có mã” khỏi “người dùng đang thấy hành vi mới”. Một rollout có thể:
+Feature flags separate "code is deployed" from "users experience new behavior." A rollout can proceed as:
 
 ~~~text
-Deploy image v2 cho 100% pods
+Deploy image v2 to 100% of pods
         |
         v
-Flag OFF: hành vi cũ vẫn phục vụ
+Flag OFF: legacy behavior continues serving
         |
         v
-Flag ON cho nhân viên nội bộ
+Flag ON for internal employees
         |
         v
-Flag ON cho 1% -> 10% -> 50% -> 100%
+Flag ON for 1% -> 10% -> 50% -> 100%
         |
         v
-Dọn cờ khi ổn định
+Clean up flag once stable
 ~~~
 
-Gate mở flag nên đánh giá **hành vi mới** theo cohort, không chỉ so sánh phiên bản image. Nếu version v2 đã chạy 100% nhưng chỉ 1% request có flag ON, metric theo image version sẽ trộn nhóm dùng tính năng với nhóm không dùng.
+Feature activation gates must evaluate **new behavior by cohort**, not merely compare image versions. If v2 runs on 100% of pods while only 1% of requests have the flag ON, image-level metrics dilute feature metrics across the 99% untouched baseline.
 
-Những điều cần cân nhắc:
+Considerations:
 
-- Có theo dõi cohort và segment an toàn, không tạo metric labels cardinality cao hay lộ dữ liệu cá nhân.
-- Flag quyết định trước side effect nhạy cảm; tắt flag có ngừng được hoạt động lỗi chưa?
-- Định nghĩa default nếu dịch vụ feature flag không khả dụng.
-- Không dùng flag đơn giản để bỏ qua migration bắt buộc hoặc bảo đảm dữ liệu không tương thích.
-- Cờ phải có owner, expiry hoặc lịch dọn sau khi rollout hoàn tất.
+- Track cohorts/segments safely without creating high-cardinality labels or leaking PII.
+- Evaluate flags before sensitive side effects; verify flipping OFF actually halts the buggy path.
+- Define fail-safe defaults if the flag service becomes unreachable.
+- Never use flags merely to skip required migrations or mask data incompatibility.
+- Assign owners, expiration dates, and cleanup schedules to every release flag.
 
-## 18. Quản lý thay đổi liên service
+## 18. Managing Cross-Service Changes
 
-Tự động hóa phát hành một microservice có thể độc lập, nhưng những thay đổi tương tác cần điều phối.
+Release automation for one service can run independently, yet cross-service interactions require coordination.
 
-Ví dụ một cải tiến ở Order v5 cần Pricing v8:
+Example: an Order v5 enhancement depends on Pricing v8:
 
 ~~~text
-Pricing v7 -> Pricing v8 (thêm field tùy chọn)
+Pricing v7 -> Pricing v8 (adds optional field)
                    |
                    v
-Contract test: cả Order v4 và v5 đều tương thích
+Contract tests: both Order v4 and v5 compatible
                    |
                    v
 Deploy Pricing v8
@@ -659,37 +659,37 @@ Deploy Pricing v8
 Deploy Order v5
                    |
                    v
-Kiểm tra không còn consumers phụ thuộc cũ
+Confirm zero consumers remain on legacy path
 ~~~
 
-Cần mô hình hóa dependencies theo **khả năng tương thích**, không nhất thiết theo một danh sách “deploy tất cả cùng lúc”. Một service có thể đã sẵn sàng code nhưng chưa được phép promote vì provider chưa đạt phiên bản tương thích, hoặc feature flag của dependency chưa bật.
+Model dependencies via **compatibility readiness** rather than a blanket "deploy everything together" list. A service's code may be ready yet blocked from promotion until a provider reaches a compatible version or a dependency's feature flag turns on.
 
-Các bằng chứng nên gồm:
+Evidence should include:
 
-- Provider/consumer contract matrix cho các phiên bản có thể cùng tồn tại.
-- Thứ tự database schema và event schema changes.
-- Các backward-compatible adapters đang hoạt động.
-- Theo dõi message schema compatibility và retries khi consumer phiên bản cũ vẫn chạy.
-- Kế hoạch phục hồi khi chỉ một phần rollout đa service thành công.
+- Provider/consumer contract matrix covering coexisting versions.
+- Ordering of database schema and event schema migrations.
+- Active backward-compatible adapters.
+- Message schema compatibility and retry behavior while legacy consumers run.
+- Recovery plans if only part of a multi-service rollout succeeds.
 
-Nếu mọi microservice cần phát hành đồng bộ, hệ thống đã tạo coupling về delivery; cân nhắc thay đổi hợp đồng và kiến trúc để cho phép triển khai độc lập hơn.
+If every microservice must release in lockstep, delivery coupling has crept into the system; refactor contracts and boundaries to restore independent deployment.
 
-## 19. Môi trường và cấu hình: promote artifact, kiểm tra config
+## 19. Environments and Configuration: Promote Artifacts, Validate Configs
 
-Cùng image có thể chạy trên staging và production với config khác nhau. Một pipeline phải quản lý:
+The same image runs across staging and production under different configurations. Pipelines must manage:
 
-- Version của deployment manifests hoặc GitOps repository.
-- Environment-specific settings: endpoint, resource limits, replica count, timeout, rate limit, feature flags.
-- Secrets được cấp qua cơ chế có phân quyền, không đưa vào build logs.
-- Network policy, service accounts, quyền database/topic.
-- Cấu hình monitoring/alert và scrape/trace exporter trước khi mở traffic.
-- Hạn chế các cấu hình mâu thuẫn như timeout thấp hơn response duration kỳ vọng hoặc connection pool quá nhỏ.
+- Versions of deployment manifests or GitOps repositories.
+- Environment-specific settings: endpoints, resource limits, replica counts, timeouts, rate limits, feature flags.
+- Secrets injected via access-controlled managers, absent from build logs.
+- Network policies, service accounts, database/topic permissions.
+- Monitoring/alerts and scrape/trace exporters configured before shifting traffic.
+- Guards against conflicting settings, such as client timeouts shorter than expected response durations or undersized connection pools.
 
-Một thay đổi config cũng là thay đổi production và có thể cần gate tương đương đổi code. GitOps có thể dùng trạng thái được khai báo làm nguồn quản lý rollout, nhưng controller “synced” chỉ xác nhận sự khớp cấu hình, không thay thế đo sức khỏe người dùng và business correctness.
+A configuration edit is a production change deserving gates comparable to code edits. GitOps controllers reporting "synced" confirm only declarative state convergence—never user health or business correctness.
 
-## 20. Tự động hóa trong GitHub Actions/GitLab/Jenkins và rollout controller
+## 20. Automation in GitHub Actions/GitLab/Jenkins and Rollout Controllers
 
-Thông thường CI system giỏi build/test/artifact, còn deployment controller hoặc progressive delivery tool giỏi quản lý phần trăm traffic và chiến lược rollback.
+Typically, CI systems excel at building, testing, and publishing artifacts, while deployment controllers or progressive delivery engines excel at shifting traffic percentages and orchestrating rollbacks.
 
 ~~~text
 CI System
@@ -710,11 +710,11 @@ CI System
                    Audit/Release Log
 ~~~
 
-Một workflow dạng pseudocode:
+Pseudocode workflow:
 
 ~~~yaml
-# Đây là sơ đồ YAML minh họa, không dùng trực tiếp
-# làm file workflow cho GitHub Actions hoặc Kubernetes.
+# Illustrative YAML sketch; not directly usable as a
+# GitHub Actions or Kubernetes workflow file.
 pipeline:
   on: merge-to-main
 
@@ -756,36 +756,36 @@ pipeline:
         - post-rollout-observation
 ~~~
 
-Ở hiện thực thực tế, cần đặt điều kiện ràng buộc phiên bản: mỗi stage chỉ xử lý cùng một artifact digest; chuyển đổi trạng thái rollout phải được lưu bền vững; concurrent runs không thay đổi cùng target; quyền publish/prod deploy được tách khỏi quyền sửa mã hoặc xem secrets.
+In real implementations, enforce version bindings: every stage handles the exact same artifact digest; rollout state transitions persist durably; concurrent runs never mutate the same target; publish/production deploy permissions stay separate from code-write or secret-read privileges.
 
-## 21. Phê duyệt thủ công có chọn lọc
+## 21. Selective Manual Approvals
 
-Không phải mọi phát hành đều cần một cuộc họp; cũng không nên để mọi thay đổi có rủi ro cao tự động chạy như thường lệ.
+Not every release warrants a meeting; nor should every high-risk change push automatically without oversight.
 
-Có thể phân cấp:
+Tier by risk:
 
-| Loại thay đổi | Ví dụ | Cách ra quyết định |
+| Change Category | Example | Decision Approach |
 |---|---|---|
-| Rủi ro thấp | Sửa log category, refactor nội bộ, thêm feature flag mặc định OFF | Tự động theo CI, contracts, rollout gates. |
-| Rủi ro trung bình | Đổi timeout, caching, nâng dependency có ảnh hưởng client | Gates chặt hơn, canary dài hơn, người phụ trách trực sẵn. |
-| Rủi ro cao | Thay đổi giao thức lớn, thanh toán, auth, migration phá tương thích | Cần phê duyệt có trách nhiệm, rehearsal và rollback/roll-forward plan rõ. |
-| Thay đổi khẩn | Hotfix khôi phục sự cố production | Đường riêng với quyền hạn và audit; vẫn giữ các kiểm tra tối thiểu liên quan. |
+| Low risk | Updating log categories, internal refactors, adding default-OFF feature flags | Fully automated via CI, contracts, and rollout gates. |
+| Medium risk | Tuning timeouts, caching, bumping client-facing dependencies | Stricter gates, longer canaries, owner actively watching. |
+| High risk | Major protocol shifts, payments, auth, compatibility-breaking migrations | Responsible human approval, rehearsals, clear rollback/roll-forward plans. |
+| Emergency | Hotfixes restoring production incidents | Expedited path with scoped permissions and full audit; retain core minimal checks. |
 
-Phê duyệt phải gắn với **phiên bản cụ thể**, bằng chứng test cụ thể và khoảng thời gian hiệu lực; không phê duyệt một tag mutable rồi sau đó artifact thay đổi. Quyền override gate cần giới hạn, ghi lý do và chịu trách nhiệm; không nên làm nút “force pass” tùy ý.
+Approvals must bind to a **specific version**, concrete test evidence, and a validity window; never approve a mutable tag whose underlying artifact can change. Gate override permissions must be restricted, justified, and audited—never an arbitrary "force pass" button.
 
-## 22. Ghi nhận bằng chứng và khả năng audit
+## 22. Recording Evidence and Auditability
 
-Mỗi lần release nên trả lời được:
+Every release should answer:
 
-1. **Cái gì được phát hành?** Commit, artifact digest, manifest/config versions, feature flags.
-2. **Ai hoặc hệ thống nào khởi tạo?** Trigger, pipeline run, approval, người chủ sở hữu.
-3. **Được triển khai ở đâu?** Environment, region/zone, cluster, namespace, service, cohort.
-4. **Qua những cổng nào?** CI runs, contract tests, migration readiness, security policy, smoke tests.
-5. **Tại sao promote?** Các metric và baseline thực tế, thời gian quan sát, cỡ mẫu, policy version.
-6. **Kết quả là gì?** Đã phục vụ bao nhiêu traffic, lỗi, độ trễ, business KPI, rollback/hold hay hoàn tất.
-7. **Có thay đổi nào được override?** Lý do, thời hạn, người duyệt, kiểm soát thay thế.
+1. **What was released?** Commit, artifact digest, manifest/config versions, feature flags.
+2. **Who or what initiated it?** Trigger, pipeline run, approvers, owning team.
+3. **Where was it deployed?** Environment, region/zone, cluster, namespace, service, cohort.
+4. **Which gates did it clear?** CI runs, contract tests, migration readiness, security policies, smoke tests.
+5. **Why was it promoted?** Observed metrics vs. baseline, observation window, sample size, policy version.
+6. **What was the outcome?** Traffic served, errors, latencies, business KPIs, rollback/hold or completion.
+7. **Were any gates overridden?** Reason, expiration, approver, compensating controls.
 
-Ví dụ một phần audit record:
+Example partial audit record:
 
 ~~~json
 {
@@ -805,122 +805,122 @@ Ví dụ một phần audit record:
 }
 ~~~
 
-Trên production, record cần dùng digest thật, timestamp đúng, số liệu truy được tới metric query và trạng thái điều khiển rollout. Tránh đưa token, payload khách hàng hoặc dữ liệu nhạy cảm vào audit log. Lịch sử audit là chứng cứ kỹ thuật và vận hành, không phải bản sao toàn bộ request.
+In production, records carry real digests, accurate timestamps, traceable links to metric queries, and rollout controller states. Exclude tokens, customer payloads, and sensitive PII from audit logs. Audit trails record technical and operational evidence, not raw request dumps.
 
-## 23. Kiểm thử chính pipeline và đường phục hồi
+## 23. Testing the Pipeline and Recovery Paths Themselves
 
-Một pipeline xanh chưa chắc là pipeline an toàn. Cần thử tình huống gate/rollout gặp sự cố:
+A green pipeline is not automatically a safe pipeline. Test failure modes of gates and rollouts:
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected Behavior |
 |---|---|
-| Unit hoặc contract test thất bại | Artifact không được promote. |
-| Image digest của staging và production không khớp | Dừng, yêu cầu xác nhận lại artifact. |
-| Canary pods không Ready | Không nhận traffic hoặc abort theo chính sách. |
-| Có 0 request canary | UNKNOWN/HOLD, không coi error rate bằng 0 là PASS. |
-| Monitoring query timeout/mất dữ liệu | UNKNOWN/HOLD, không promote. |
-| 5xx hoặc p95 vượt ngưỡng | FAIL, giảm traffic/rollback theo policy. |
-| Business KPI sai dù 5xx bình thường | FAIL nếu correctness gate phát hiện. |
-| Controller bị restart giữa rollout | Khôi phục trạng thái từ release record, không shift traffic lặp. |
-| Hai pipeline chạy cho cùng service | Serialize hoặc cô lập, không trộn số liệu hai rollout. |
-| Rollback khi database đã expand | Stable vẫn tương thích; xác minh phục vụ phục hồi. |
-| DB migration phá schema | Không auto rollback mù; chuyển sang kế hoạch phục hồi chuyên biệt. |
-| Feature flag service mất kết nối | Ứng xử theo default đã thiết kế; không tự bật rộng hơn. |
-| Collector gửi dữ liệu trễ | Chỉ đánh giá khi window đủ và độ mới đạt chuẩn. |
-| Dependency dùng chung gặp incident | HOLD hoặc abort theo chính sách; không tự đánh giá sai canary. |
+| Unit or contract test fails | Artifact is blocked from promotion. |
+| Staging and production image digests differ | Halt and demand artifact re-verification. |
+| Canary pods fail Readiness | Receive zero traffic or abort per policy. |
+| Zero canary requests observed | UNKNOWN/HOLD; never treat 0 errors as PASS. |
+| Monitoring query times out / data missing | UNKNOWN/HOLD; never promote. |
+| 5xx or p95 breaches threshold | FAIL; drain traffic/roll back per policy. |
+| Business KPI drops despite normal 5xx | FAIL when detected by correctness gate. |
+| Controller restarts mid-rollout | Resumes state from persisted release record without duplicating traffic shifts. |
+| Two pipelines run for the same service | Serialized or isolated; never mix rollout metrics. |
+| Rollback with expanded database | Stable remains compatible; verify recovery health. |
+| Schema-breaking DB migration | Avoid blind auto-rollback; switch to dedicated recovery plan. |
+| Feature flag service disconnects | Behaves per designed default; never widens exposure automatically. |
+| Collector delivers delayed metrics | Evaluates only once window and freshness qualify. |
+| Shared dependency hits an incident | HOLD or abort per policy; avoid misdiagnosing canary. |
 
-**Diễn tập rollback** nên được làm trước thay đổi có rủi ro lớn. Biết chạy lệnh chuyển traffic không đủ; phải đo thời gian khôi phục (RTO), chất lượng dữ liệu còn lại, tình trạng request đang chạy và business side effects.
+**Rehearse rollbacks** prior to high-risk changes. Knowing how to run a traffic-shift command is insufficient; measure recovery time (RTO), residual data quality, in-flight request behavior, and business side effects.
 
-### Kiểm thử gate theo fixture
+### Fixture-Based Gate Testing
 
-Với một evaluator có input metrics:
+For a policy evaluator consuming metric inputs:
 
 ~~~text
-Case A: sample đủ, mọi ngưỡng đạt => PASS
-Case B: sample ít, 0 lỗi          => UNKNOWN
-Case C: metric stale              => UNKNOWN
-Case D: 5xx cao và sample đủ      => FAIL
-Case E: rollout version lệch      => FAIL
-Case F: business correctness lỗi  => FAIL
+Case A: sufficient samples, all thresholds met => PASS
+Case B: low samples, 0 errors                  => UNKNOWN
+Case C: stale metrics                          => UNKNOWN
+Case D: high 5xx with sufficient samples       => FAIL
+Case E: rollout version mismatch               => FAIL
+Case F: business correctness failure           => FAIL
 ~~~
 
-Các test này kiểm tra chính sách quyết định, không chỉ kiểm tra tool chạy thành công. Sau unit tests, cần integration test với telemetry và rollout controller thực tế hoặc môi trường mô phỏng tương đương để xác nhận truy vấn và hành động theo ngữ cảnh thật.
+These tests verify decision logic rather than merely checking that tools run. Follow unit tests with integration tests against real or simulated telemetry and rollout controllers to confirm queries and actions work end-to-end.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-1. **Xem CI xanh là đủ để lên production:** bỏ qua traffic và dependency thực tế. Cần gate runtime theo KPI.
-2. **Dùng tag mutable `latest`:** cùng tên image nhưng nội dung khác nhau. Pin digest và ghi provenance.
-3. **Test chỉ với các phiên bản mới nhất:** không phát hiện contract break khi old/new coexist. Kiểm tra version matrix.
-4. **Canary quá ít traffic:** kết luận “0 lỗi” dù gần như không có request. Đặt minimum sample và maximum wait.
-5. **Metric không có dữ liệu được hiểu là 0:** promote sai khi monitoring hỏng. Trạng thái UNKNOWN phải HOLD.
-6. **Dựa duy nhất vào CPU hoặc readiness:** thiếu bằng chứng chức năng người dùng. Thêm application SLI và business correctness.
-7. **Thiếu đường rollback trước release:** khi lỗi mới phát hiện chuyện schema/data không còn tương thích. Thiết kế expand–contract và diễn tập.
-8. **Rollback image coi như rollback transaction:** tác dụng phụ payment/event không biến mất. Dùng idempotency, reconciliation/compensation.
-9. **Mở 100% ngay sau canary 5% một phút:** thiếu thời gian quan sát, dễ lọt lỗi chậm. Chọn window theo hệ thống.
-10. **Một gate không có owner hoặc policy version:** khó trả lời vì sao release được đi tiếp. Lưu quyết định và evidence.
-11. **Cho tất cả thay đổi cần duyệt tay:** làm tắc delivery và tạo thói quen duyệt hình thức. Dùng cơ chế dựa trên rủi ro.
-12. **Phê duyệt thủ công bỏ qua mọi kiểm tra:** rủi ro không có bằng chứng. Override phải hiếm, có lý do, thời hạn và audit.
-13. **Triển khai hai bản cùng lúc khiến số liệu lẫn nhau:** không xác định phiên bản gây lỗi. Cô lập và điều phối concurrency.
-14. **Coi hoàn tất 100% traffic là hết trách nhiệm:** lỗi có thể xuất hiện khi cache hết hạn, batch chạy hoặc traffic tăng. Cần theo dõi hậu triển khai.
+1. **Treating green CI as sufficient for production:** ignores live traffic and real dependencies. Enforce runtime KPI gates.
+2. **Using mutable `latest` tags:** identical names resolve to differing bytes. Pin digests and record provenance.
+3. **Testing only latest versions:** misses contract breaks during mixed-version coexistence. Test version matrices.
+4. **Too little canary traffic:** concluding "0 errors" with almost no requests. Enforce minimum samples and max wait times.
+5. **Treating missing metrics as zero:** promotes blindly when monitoring breaks. Enforce UNKNOWN → HOLD.
+6. **Relying solely on CPU or readiness:** lacks proof of user-facing correctness. Add application SLIs and business invariants.
+7. **Shipping without pre-planned rollbacks:** discovers schema/data incompatibility mid-incident. Design expand–contract and rehearse.
+8. **Equating image rollback with transaction rollback:** payment/event side effects do not vanish. Use idempotency and reconciliation/compensation.
+9. **Jumping to 100% after one minute at 5%:** misses delayed failures. Choose observation windows matched to the system.
+10. **Ungoverned gates lacking owners or policy versions:** impossible to explain why releases advanced. Persist decisions and evidence.
+11. **Forcing manual approval on every change:** bottlenecks delivery and breeds rubber-stamping. Adopt risk-based automation.
+12. **Letting manual overrides bypass all checks:** creates unverified exposure. Keep overrides rare, justified, time-bound, and audited.
+13. **Running concurrent deployments that pollute metrics:** obscures which version broke. Serialize and isolate rollouts.
+14. **Assuming 100% traffic means job done:** bugs surface as caches expire, batches run, or traffic peaks. Keep post-rollout observation active.
 
-## 25. Quy trình xây dựng từ một service đang triển khai thủ công
+## 25. Migration Path from Manual Service Deployments
 
-**Bước 1 — Đặt mục tiêu:** viết rõ SLO/SLI và rủi ro không chấp nhận được của service. Ví dụ: đơn hàng hoàn tất, tỷ lệ lỗi/độ trễ, mất message, trùng payment.
+**Step 1 — Define targets:** document SLOs/SLIs and unacceptable service risks (e.g., lost orders, error/latency budgets, dropped messages, duplicate payments).
 
-**Bước 2 — Xác định hành trình phát hành hiện tại:** từ merge tới production, ai thực hiện, điểm dừng nào, lỗi nào hay xảy ra, nguồn sự thật của image và config.
+**Step 2 — Map current delivery:** trace merge to production—actors, manual stops, recurring failures, and sources of truth for images and configs.
 
-**Bước 3 — Chuẩn hóa artifact:** mỗi commit tạo image bất biến, gắn digest/provenance, không rebuild khi promote. Quản lý secrets riêng.
+**Step 3 — Standardize artifacts:** build immutable images per commit with digests/provenance; never rebuild during promotion. Separate secret management.
 
-**Bước 4 — Tự động kiểm tra đầu nguồn:** compile, unit, contract, integration, security, schema migration và manifests. Phân loại gate bắt buộc so với advisory có điều kiện.
+**Step 4 — Automate upstream checks:** compilation, unit, contract, integration, security, schema migration, and manifest checks. Separate mandatory gates from conditional advisories.
 
-**Bước 5 — Chuẩn hóa readiness/staging:** kiểm tra app sẵn sàng, smoke test đường chính, khả năng đo canary và stable theo version/cohort.
+**Step 5 — Standardize readiness/staging:** verify app readiness, core smoke paths, and version/cohort-level canary vs. stable telemetry.
 
-**Bước 6 — Định nghĩa policy như dữ liệu:** version các ngưỡng, cửa sổ, mẫu tối thiểu, độ mới, hành động PASS/FAIL/UNKNOWN và chủ sở hữu.
+**Step 6 — Express policies as data:** version thresholds, windows, minimum samples, freshness rules, PASS/FAIL/UNKNOWN actions, and owners.
 
-**Bước 7 — Tạo canary nhỏ:** chuyển một phần traffic, lưu thời điểm bắt đầu và theo dõi cả lỗi kỹ thuật lẫn business correctness.
+**Step 7 — Introduce small canaries:** route a narrow slice of traffic, record start time, and watch both technical and business signals.
 
-**Bước 8 — Tự động quyết định:** chỉ promote nếu đủ bằng chứng; hold khi thiếu dữ liệu; abort/rollback khi phát hiện bất thường được định nghĩa.
+**Step 8 — Automate decisions:** promote only on sufficient evidence; hold on indeterminate data; abort/roll back on defined anomalies.
 
-**Bước 9 — Xác nhận phục hồi và audit:** diễn tập rollback, ghi release record và kiểm chứng stable sau rollback; xử lý DB/message side effects riêng.
+**Step 9 — Verify recovery and audits:** rehearse rollbacks, log release records, verify stable health post-rollback; handle DB/message side effects explicitly.
 
-**Bước 10 — Tăng phạm vi thận trọng:** sau khi hệ thống đo đã đáng tin, mở rộng sang các service và môi trường khác; hiệu chỉnh policy bằng dữ liệu incident thật và thay đổi traffic.
+**Step 10 — Expand scope cautiously:** extend to additional services/environments once telemetry proves reliable; tune policies from real incidents and traffic shifts.
 
-Một rollout đã tự động thành công phải chứng minh được **phiên bản nào**, **đang nhận traffic bao nhiêu**, **metric nào cho phép tiếp tục**, và **cách quay lại** nếu điều kiện ngừng được kích hoạt.
+A truly successful automated rollout proves **which version** ran, **how much traffic** it served, **which metrics** justified advancing, and **how to revert** if stop triggers fired.
 
-## 26. Bài tập tình huống
+## 26. Case Study Exercise
 
-Bạn quản lý `checkout-service`. Quy trình hiện tại: merge vào `main` → unit tests → build Docker image → deploy 100% production. Nhóm muốn chuyển sang tự động canary 5% → 25% → 100%.
+You own `checkout-service`. Current pipeline: merge to `main` → unit tests → build Docker image → deploy 100% to production. The team wants automated canary progression 5% → 25% → 100%.
 
-Hệ thống có:
+System context:
 
-- Checkout HTTP gọi Inventory và Payment.
-- Checkout phát event `OrderCreated` cho Notification Worker.
-- Database chứa bảng `orders` được cả v1 và v2 sử dụng.
-- Traffic bình quân 30.000 requests mỗi 15 phút, nhưng một số giờ thấp hơn nhiều.
-- Các metric đã có: request count, 5xx, p95 latency, timeout, queue lag và checkout completion rate.
-- Phiên bản v2 thêm một cột mới và thay đổi format của event `OrderCreated`.
+- Checkout calls Inventory and Payment over HTTP.
+- Checkout emits `OrderCreated` events to Notification Worker.
+- An `orders` database table is shared by v1 and v2 during rollouts.
+- Average traffic is 30,000 requests per 15 minutes, dropping significantly during off-peak hours.
+- Available metrics: request count, 5xx, p95 latency, timeouts, queue lag, and checkout completion rate.
+- Version v2 adds a new column and alters the `OrderCreated` event format.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Điều kiện build/test nào nên chặn trước khi triển khai staging?
-2. Cần kiểm tra tương thích giữa v1/v2 ở database và event như thế nào?
-3. Định nghĩa một gate 5% với cửa sổ thời gian, mẫu tối thiểu, baseline và ba hành động PASS/FAIL/UNKNOWN.
-4. Nếu canary không có request do routing sai, evaluator nên trả gì?
-5. Nếu 5xx không tăng nhưng tỷ lệ checkout completed giảm mạnh, có được promote không?
-6. Nếu v2 được rollback nhưng đã ghi event theo format mới mà Notification Worker cũ không đọc được, bạn cần phương án nào?
-7. Nếu Payment Provider gặp sự cố đồng thời cả stable và canary, phải diễn giải số liệu ra sao?
+1. Which build/test checks should block deployment to staging?
+2. How should compatibility between v1 and v2 be verified across the database and events?
+3. Define a 5% gate specifying observation window, minimum sample, baseline, and PASS/FAIL/UNKNOWN actions.
+4. If routing misconfiguration sends zero requests to canary, what must the evaluator return?
+5. If 5xx stays flat while checkout completion drops sharply, may the gate promote?
+6. If v2 rolls back after emitting new-format events unreadable by old Notification Workers, what plan is required?
+7. If Payment Provider suffers an outage impacting both stable and canary alike, how should metrics be interpreted?
 
-### Hướng triển khai
+### Implementation Guidance
 
-- Trước staging: kiểm tra compile, unit, contract gRPC/HTTP/event, schema compatibility, integration qua Payment mock hoặc sandbox, provenance và chính sách security.
-- Với DB: thêm cột theo expand–contract; cả v1 và v2 phải chạy được khi cùng tồn tại. Với event: version hoặc schema evolution giữ consumer compatibility, rồi mới đổi producer.
-- Gate 5% có thể dùng cửa sổ 10–15 phút và min sample được hiệu chỉnh theo traffic. Bắt buộc có request đủ, metric mới, error rate/latency so sánh stable và checkout completion rate.
-- Routing sai hoặc telemetry rỗng trả UNKNOWN/HOLD; không thể suy ra phiên bản lành mạnh.
-- Correctness regression là lý do FAIL dù availability tốt.
-- Rollback code không xử lý message format đã phát; cần compatible consumer, event versioning, hoặc chiến lược replay/repair rõ.
-- Sự cố dependency chung có thể khiến cả hai nhóm xấu đi; cần tách common-cause incident với regression do v2 và thường HOLD rollout cho đến khi đo được dữ liệu đủ đáng tin.
+- Pre-staging: enforce compilation, unit tests, gRPC/HTTP/event contracts, schema compatibility, integration tests against Payment mocks/sandboxes, provenance, and security policies.
+- DB: add columns via expand–contract so both v1 and v2 run concurrently. Events: use versioning or compatible schema evolution keeping legacy consumers working before changing the producer.
+- The 5% gate can use a 10–15 minute window with traffic-calibrated minimum samples, enforcing sufficient requests, fresh metrics, stable vs. canary error/latency comparisons, and checkout completion rates.
+- Misrouted or empty telemetry returns UNKNOWN/HOLD; never infer health from absent data.
+- Correctness regressions warrant FAIL even when availability looks normal.
+- Code rollbacks do not undo emitted messages; maintain compatible consumers, event versioning, or explicit replay/repair strategies.
+- Shared dependency outages degrade both cohorts; distinguish common-cause incidents from v2 regressions and typically HOLD rollouts until reliable signal returns.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-Tự động hóa phát hành microservices chỉ thật sự an toàn khi **mỗi bước tiến đều có bằng chứng và điều kiện dừng cụ thể**. Build một lần với artifact bất biến; kiểm tra hợp đồng và migration trước sản xuất; triển khai tăng dần bằng canary/feature flag; quan sát đầy đủ từ readiness tới latency, error rate và business correctness.
+Microservice release automation is only genuinely safe when **every step forward rests on concrete evidence and explicit stop criteria**. Build once with immutable artifacts; verify contracts and migrations pre-production; roll out incrementally via canaries/feature flags; observe everything from readiness to latency, error rates, and business correctness.
 
-Một promotion gate có **PASS, FAIL và UNKNOWN**: chỉ PASS khi bằng chứng đủ và đáng tin; FAIL khi rủi ro vượt ngưỡng; UNKNOWN khi chưa thể kết luận thì HOLD. Kết hợp chính sách version hóa, audit và rollback/roll-forward có diễn tập giúp nhóm triển khai thường xuyên mà vẫn kiểm soát được sự cố liên service, dữ liệu và trải nghiệm người dùng.
+Promotion gates return **PASS, FAIL, and UNKNOWN**: PASS only on sufficient, trustworthy evidence; FAIL when risk thresholds breach; UNKNOWN holds rather than guessing. Pairing versioning policies, audit trails, and rehearsed rollback/roll-forward plans lets teams deploy frequently while keeping cross-service, data, and user-experience failures under control.

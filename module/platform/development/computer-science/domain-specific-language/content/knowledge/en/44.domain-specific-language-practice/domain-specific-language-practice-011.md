@@ -1,71 +1,71 @@
-# Đóng gói và tài liệu hóa dự án DSL
+# Packaging and Documenting a DSL Project
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của đóng gói và tài liệu hóa trong vòng đời một project DSL.
-- Tổ chức source, schema, test, example, resource, cấu hình và tài liệu.
-- Thiết kế manifest mô tả tên, version, DSL version, runtime, dependency và entry point.
-- Phân biệt source, generated code, build artifact và package phân phối.
-- Quản lý dependency, lockfile và cấu hình theo môi trường.
-- Tạo build có thể tái tạo và xác định chính xác nội dung package.
-- Viết README, quick start, tutorial, reference, architecture guide và runbook.
-- Tạo ví dụ chạy được, sơ đồ và tài liệu API.
-- Quản lý changelog, semantic versioning và migration guide.
-- Kiểm soát license, checksum, signature, provenance và SBOM.
-- Phân phối, cài đặt, xác minh và nâng cấp package.
-- Bàn giao project để người khác có thể sử dụng và bảo trì độc lập.
+- Explain the role of packaging and documentation in a DSL project's lifecycle.
+- Organize source, schemas, tests, examples, resources, configuration, and documentation.
+- Design a manifest describing name, version, DSL version, runtime, dependencies, and entry points.
+- Distinguish source, generated code, build artifacts, and distribution packages.
+- Manage dependencies, lockfiles, and environment-specific configuration.
+- Produce reproducible builds and specify exact package contents.
+- Write READMEs, quick starts, tutorials, references, architecture guides, and runbooks.
+- Create runnable examples, diagrams, and API documentation.
+- Manage changelogs, semantic versioning, and migration guides.
+- Control licenses, checksums, signatures, provenance, and SBOMs.
+- Distribute, install, verify, and upgrade packages.
+- Hand off a project so others can use and maintain it independently.
 
-## 1. Đóng gói và tài liệu hóa là gì?
+## 1. What are packaging and documentation?
 
-Một project DSL không chỉ gồm các file source. Để người khác sử dụng, triển khai hoặc tiếp tục phát triển, project cần có cấu trúc, metadata, dependency, artifact và tài liệu phù hợp.
+A DSL project consists of more than source files. For others to use, deploy, or continue developing it, the project needs appropriate structure, metadata, dependencies, artifacts, and documentation.
 
-**Đóng gói (packaging)** là quá trình tập hợp các thành phần cần thiết thành một đơn vị có thể lưu trữ, cài đặt, triển khai hoặc phân phối. Package có thể là archive, module, plugin, thư viện, container image hoặc định dạng riêng của DSL runtime.
+**Packaging** is the process of assembling required components into a unit that can be stored, installed, deployed, or distributed. A package may be an archive, module, plugin, library, container image, or a format specific to the DSL runtime.
 
-**Tài liệu hóa (documentation)** là quá trình giải thích mục đích, cách cài đặt, cách sử dụng, cấu trúc, contract, giới hạn và cách bảo trì project.
+**Documentation** is the process of explaining the project's purpose, installation, usage, structure, contracts, limitations, and maintenance.
 
-Một project sẵn sàng bàn giao cần giúp người nhận trả lời được:
-- Project giải quyết vấn đề gì?
-- Cần compiler hoặc runtime version nào?
-- Cần dependency nào?
-- Build và chạy bằng cách nào?
-- Input và output có dạng gì?
-- Cần cấu hình nào?
-- Lỗi thường gặp được xử lý ra sao?
-- Artifact nằm ở đâu và triển khai thế nào?
-- Version mới có ảnh hưởng gì?
-- Ai duy trì project?
+A project ready for handoff must help recipients answer:
+- What problem does the project solve?
+- Which compiler or runtime version is needed?
+- Which dependencies are required?
+- How is it built and run?
+- What shapes do inputs and outputs take?
+- What configuration is needed?
+- How are common errors handled?
+- Where do artifacts live and how are they deployed?
+- What impact do new versions bring?
+- Who maintains the project?
 
-Source có thể chạy trên máy tác giả nhưng vẫn chưa phải một sản phẩm có thể bàn giao nếu thiếu manifest, dependency hoặc hướng dẫn.
+Source that runs on the author's machine is still not a handoff-ready product if it lacks a manifest, dependencies, or instructions.
 
-## 2. Phân biệt source, build output và package
+## 2. Distinguishing source, build output, and packages
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Source | File gốc do nhóm phát triển duy trì | DSL, schema, config template |
-| Build output | Kết quả compile hoặc generate | Bytecode, generated client, query plan |
-| Package | Đơn vị phân phối chứa file cần thiết | ZIP, JAR, module, plugin, image |
+| Source | Original files maintained by the development team | DSL, schemas, config templates |
+| Build output | Compilation or generation results | Bytecode, generated clients, query plans |
+| Package | Distribution unit containing necessary files | ZIP, JAR, module, plugin, image |
 
-Source thường được lưu trong version control. Build output có thể được tạo lại từ source. Package là tập hợp được chọn lọc theo contract phân phối.
+Source is normally stored in version control. Build output can be regenerated from source. A package is a curated collection matching a distribution contract.
 
-### 2.1. Không đưa mọi file trong workspace vào package
+### 2.1. Do not put every workspace file into the package
 
-Workspace có thể chứa file tạm, log, cache, IDE metadata, test fixture nội bộ, secret cục bộ, backup và build output cũ. Package chỉ nên chứa thành phần cần thiết cho mục đích phân phối.
+A workspace can contain temporary files, logs, caches, IDE metadata, internal test fixtures, local secrets, backups, and stale build outputs. Packages should contain only components needed for distribution.
 
-### 2.2. Source package và runtime package
+### 2.2. Source packages and runtime packages
 
-Source package có thể chứa DSL source, schema, examples và metadata để người nhận tiếp tục chỉnh sửa. Runtime package có thể chỉ chứa artifact đã compile, runtime descriptor và resource cần thiết để thực thi.
+A source package can include DSL source, schemas, examples, and metadata so recipients can keep modifying it. A runtime package may contain only compiled artifacts, runtime descriptors, and resources needed for execution.
 
-Một project có thể phát hành cả hai loại.
+A project can publish both types.
 
-### 2.3. Package là một contract
+### 2.3. A package is a contract
 
-Package cần quy định tên, version, platform hoặc runtime được hỗ trợ, entry point, dependency, resource, cách cài đặt, cách cấu hình, compatibility và license. Contract không rõ sẽ buộc consumer suy đoán.
+A package must define name, version, supported platforms or runtimes, entry points, dependencies, resources, installation steps, configuration, compatibility, and license. An unclear contract forces consumers to guess.
 
-## 3. Cấu trúc thư mục dự án
+## 3. Project directory structure
 
-Một cấu trúc minh họa cho project DSL:
+An illustrative layout for a DSL project:
 
 ~~~text
 order-automation/
@@ -109,35 +109,35 @@ order-automation/
 └── build/
 ~~~
 
-Đây là cấu trúc mẫu; tên folder cần theo quy ước toolchain và quy mô project.
+This is a sample structure; folder names should follow toolchain conventions and project scale.
 
-### 3.1. Source DSL
+### 3.1. DSL source
 
-Tổ chức source theo chức năng hoặc bounded context. Schema, rule, workflow và integration có thể nằm trong folder riêng để người đọc hiểu project nhanh.
+Organize source by capability or bounded context. Schemas, rules, workflows, and integrations can sit in separate folders so readers grasp the project quickly.
 
 ### 3.2. Configuration
 
-Tách cấu hình mặc định khỏi profile môi trường. Không đưa secret vào source hoặc file config được commit.
+Separate default configuration from environment profiles. Never commit secrets into source or configuration files.
 
 ### 3.3. Resources
 
-Template, schema ngoài, static file và resource runtime cần được quản lý rõ. Nếu DSL tham chiếu resource, package phải chứa nó hoặc mô tả cách cung cấp.
+Templates, external schemas, static files, and runtime resources must be explicitly managed. If the DSL references a resource, the package must include it or document how to supply it.
 
-### 3.4. Examples và tests
+### 3.4. Examples and tests
 
-Examples nên chạy được bằng dữ liệu giả lập. Tests nên phân biệt unit, integration và fixture để người bảo trì biết mỗi test cần môi trường nào.
+Examples should run using simulated data. Tests should separate unit, integration, and fixtures so maintainers know which environment each test requires.
 
 ### 3.5. Documentation
 
-Đặt tài liệu gần project và version hóa cùng source để docs thay đổi đồng bộ với behavior.
+Keep documentation close to the project and version it with source so docs evolve alongside behavior.
 
 ### 3.6. Build output
 
-Folder build thường được tạo tự động. Có thể loại nó khỏi version control nếu output tái tạo được, nhưng package phát hành phải lấy đúng artifact từ build tương ứng.
+The build folder is typically generated automatically. It can be excluded from version control if output is reproducible, yet released packages must pull exact artifacts from matching builds.
 
-## 4. Manifest và metadata project
+## 4. Project manifest and metadata
 
-Manifest mô tả project cho compiler, package manager hoặc runtime.
+The manifest describes the project to the compiler, package manager, or runtime.
 
 ~~~yaml
 name: order-automation
@@ -163,37 +163,37 @@ package:
     - README.md
 ~~~
 
-### 4.1. Tên và version
+### 4.1. Name and version
 
-Tên project nên ổn định, dễ nhận diện và tuân theo quy ước registry. Version nhận diện một bản phát hành. Changelog cần giải thích điều gì thay đổi giữa các version.
+The project name should be stable, recognizable, and follow registry conventions. Version identifies a release. The changelog must explain what changed between versions.
 
-### 4.2. DSL version và runtime version
+### 4.2. DSL version and runtime version
 
-Version project và version ngôn ngữ không nhất thiết giống nhau. Project 1.2.0 có thể dùng DSL language 3.0 và runtime 6.2. Ghi rõ cả hai để tránh nhầm compatibility.
+Project version and language version need not match. Project 1.2.0 can use DSL language 3.0 and runtime 6.2. State both clearly to avoid compatibility confusion.
 
-### 4.3. Entry point
+### 4.3. Entry points
 
-Entry point chỉ rõ workflow, module hoặc file runtime cần nạp đầu tiên. Project có nhiều entry point cần mô tả cách chọn.
+Entry points identify which workflow, module, or runtime file loads first. Projects with multiple entry points need instructions on choosing among them.
 
 ### 4.4. Dependencies
 
-Dependency cần có tên, version constraint và nguồn phân phối. Với build cần tái lập, dùng lockfile để khóa kết quả resolution.
+Dependencies need names, version constraints, and distribution sources. For reproducible builds, use a lockfile to lock resolution outcomes.
 
 ### 4.5. Package inclusion
 
-Include và exclude rule xác định file nằm trong package. Không nên nén toàn bộ workspace theo mặc định.
+Include and exclude rules determine which files enter the package. Do not archive the entire workspace by default.
 
-### 4.6. Metadata bổ sung
+### 4.6. Additional metadata
 
-Có thể khai báo maintainer, license, repository, documentation URL, supported platform, checksum và build provenance. Chỉ khai báo thông tin có căn cứ.
+Maintainer, license, repository, documentation URL, supported platforms, checksums, and build provenance can be declared. Declare only verified information.
 
-## 5. Quản lý dependency
+## 5. Dependency management
 
-Project DSL có thể phụ thuộc schema, connector, library, runtime extension hoặc package khác.
+A DSL project can depend on schemas, connectors, libraries, runtime extensions, or other packages.
 
-### 5.1. Direct và transitive dependency
+### 5.1. Direct and transitive dependencies
 
-Direct dependency được project khai báo trực tiếp. Transitive dependency được kéo vào bởi dependency khác.
+Direct dependencies are declared explicitly by the project. Transitive dependencies are pulled in by other dependencies.
 
 ~~~text
 order-automation
@@ -202,47 +202,47 @@ order-automation
         └── http-client
 ~~~
 
-Project cần biết dependency nào được yêu cầu trực tiếp và dependency nào được giải quyết gián tiếp.
+A project must know which dependencies are requested directly and which are resolved indirectly.
 
-### 5.2. Version constraint và lockfile
+### 5.2. Version constraints and lockfiles
 
-Constraint cho phép nhận các version trong khoảng tương thích. Nhưng nếu không khóa kết quả resolution, build có thể thay đổi theo thời gian. Lockfile ghi lại phiên bản cụ thể để các máy build cài cùng dependency.
+Constraints allow accepting versions within compatible ranges. Without locking resolution results, builds can drift over time. A lockfile records exact versions so build machines install identical dependencies.
 
-### 5.3. Dependency source
+### 5.3. Dependency sources
 
-Dependency có thể đến từ public registry, private registry, repository nội bộ hoặc local path. Package cần khai báo nguồn và cách xác thực phù hợp.
+Dependencies can come from public registries, private registries, internal repositories, or local paths. Packages must declare sources and proper authentication mechanisms.
 
 ### 5.4. Compatibility
 
-Kiểm tra DSL version, runtime version và extension API tương thích với nhau. Không đóng gói lại dependency mà runtime đã cung cấp nếu điều đó tạo duplicate hoặc xung đột version.
+Verify that DSL version, runtime version, and extension APIs are mutually compatible. Do not bundle dependencies already supplied by the runtime if doing so creates duplicates or version conflicts.
 
-## 6. Cấu hình và môi trường
+## 6. Configuration and environments
 
-Project thường chạy ở development, test, staging và production. Cấu hình cần tách biệt để cùng package có thể triển khai ở nhiều môi trường.
+Projects typically run across development, test, staging, and production. Configuration must be separated so one package deploys across multiple environments.
 
-### 6.1. Defaults và environment profile
+### 6.1. Defaults and environment profiles
 
-Default nên chứa giá trị không nhạy cảm và hợp lý, ví dụ timeout mặc định hoặc tên queue logic. Profile có thể override endpoint, logging level, resource limit hoặc feature flag.
+Defaults should hold non-sensitive, sensible values, such as default timeouts or logical queue names. Profiles can override endpoints, logging levels, resource limits, or feature flags.
 
-### 6.2. Secret
+### 6.2. Secrets
 
-Password, token, API key và private key phải được cấp qua secret manager hoặc cơ chế credential của runtime. Không commit secret vào repository, README, package hoặc build log.
+Passwords, tokens, API keys, and private keys must be supplied via a secret manager or runtime credential mechanism. Never commit secrets into repositories, READMEs, packages, or build logs.
 
-### 6.3. Configuration schema
+### 6.3. Configuration schemas
 
-Mỗi config key nên có tên, kiểu, required/optional, default, mô tả, giá trị hợp lệ, ví dụ và phân loại nhạy cảm.
+Each config key should specify name, type, required/optional, default, description, valid values, examples, and sensitivity classification.
 
 ### 6.4. Validation
 
-CLI hoặc runtime nên validate config trước khi khởi chạy. Lỗi cần chỉ ra key, kiểu mong đợi và cách sửa.
+The CLI or runtime should validate configuration before startup. Errors must identify the key, expected type, and how to fix it.
 
-### 6.5. Tách config khỏi logic
+### 6.5. Separate config from logic
 
-Cấu hình thay đổi theo môi trường nên được tách khỏi logic nghiệp vụ. Không hardcode production URL vào source nếu project cần chạy ở nhiều nơi.
+Environment-varying configuration should be separated from business logic. Do not hardcode production URLs into source if the project runs in multiple places.
 
-## 7. Build và tạo artifact
+## 7. Building and creating artifacts
 
-Build chuyển source DSL và dependency thành artifact có thể thực thi hoặc phân phối.
+Building transforms DSL source and dependencies into executable or distributable artifacts.
 
 ~~~text
 Source + Manifest + Dependencies
@@ -265,61 +265,61 @@ Source + Manifest + Dependencies
 
 ### 7.1. Validation
 
-Kiểm tra manifest, source syntax, type, schema và dependency trước khi đóng gói.
+Check manifest, source syntax, types, schemas, and dependencies before packaging.
 
-### 7.2. Compilation hoặc generation
+### 7.2. Compilation or generation
 
-Compiler có thể tạo bytecode, generated client, query plan, workflow graph hoặc artifact runtime khác.
+The compiler can emit bytecode, generated clients, query plans, workflow graphs, or other runtime artifacts.
 
 ### 7.3. Resource collection
 
-Build cần thu thập resource được tham chiếu trong source. Thiếu resource có thể khiến package compile được nhưng runtime không khởi động.
+The build must gather resources referenced in source. Missing resources can allow compilation to succeed while causing runtime startup failures.
 
 ### 7.4. Package assembly
 
-Đưa source hoặc artifact, manifest, resource và tài liệu cần thiết vào staging directory theo layout đã quy định.
+Copy source or artifacts, manifests, resources, and required documentation into a staging directory following the specified layout.
 
-### 7.5. Archive và naming
+### 7.5. Archives and naming
 
-Archive có thể là ZIP, TAR, JAR hoặc định dạng riêng. Tên file nên chứa project và version, ví dụ:
+Archives can be ZIP, TAR, JAR, or custom formats. Filenames should include project and version, for example:
 
 ~~~text
 order-automation-1.2.0.dslpkg
 ~~~
 
-Nếu artifact có platform-specific variant, tên hoặc metadata cần thể hiện target.
+If artifacts have platform-specific variants, filenames or metadata must reflect the target.
 
-## 8. Build có thể tái tạo
+## 8. Reproducible builds
 
-Reproducible build là khả năng tạo artifact tương đương từ cùng source, dependency, toolchain và cấu hình build đã khai báo.
+A reproducible build is the ability to produce equivalent artifacts from identical declared source, dependencies, toolchain, and build configuration.
 
-### 8.1. Lợi ích
+### 8.1. Benefits
 
-- Xác minh artifact được tạo từ source nào.
-- Điều tra khác biệt giữa hai lần build.
-- Giảm rủi ro dependency thay đổi ngoài dự kiến.
-- Tạo kết quả nhất quán giữa CI và máy developer.
-- Hỗ trợ audit và supply-chain security.
+- Verify which source produced an artifact.
+- Investigate differences between two builds.
+- Reduce risk of unexpected dependency changes.
+- Yield consistent results between CI and developer machines.
+- Support auditing and supply-chain security.
 
-### 8.2. Pin toolchain
+### 8.2. Pin the toolchain
 
-Ghi rõ compiler, runtime, plugin và package manager version. Nếu build phụ thuộc JDK hoặc hệ điều hành, ghi rõ target environment.
+Specify compiler, runtime, plugin, and package manager versions. If builds depend on JDK or OS versions, specify the target environment.
 
-### 8.3. Lock dependency
+### 8.3. Lock dependencies
 
-Dùng lockfile hoặc checksum dependency để cùng manifest không resolve thành tập package khác nhau theo thời gian.
+Use lockfiles or dependency checksums so the same manifest never resolves to different package sets over time.
 
-### 8.4. Chuẩn hóa metadata
+### 8.4. Normalize metadata
 
-Timestamp, absolute path, machine-specific identifier hoặc file ordering có thể khiến archive khác nhau dù source giống nhau. Chuẩn hóa metadata khi toolchain hỗ trợ.
+Timestamps, absolute paths, machine-specific identifiers, or file ordering can make archives differ despite identical source. Normalize metadata where tooling supports it.
 
 ### 8.5. Build provenance
 
-Provenance mô tả source revision, toolchain, pipeline và workflow đã tạo artifact. Đây là bằng chứng hữu ích cho release.
+Provenance describes the source revision, toolchain, pipeline, and workflow that created an artifact. This provides strong release evidence.
 
-## 9. Chọn nội dung package
+## 9. Selecting package contents
 
-Package cần có đủ thông tin cho consumer nhưng không chứa dữ liệu không liên quan.
+A package must include everything consumers need without unrelated clutter.
 
 ~~~text
 order-automation-1.2.0/
@@ -329,10 +329,10 @@ order-automation-1.2.0/
 ├── schemas/
 │   ├── order.schema
 │   └── customer.schema
-├── resources/
-│   └── templates/
 ├── config/
 │   └── defaults.yml
+├── resources/
+│   └── templates/
 ├── docs/
 │   └── README.md
 └── metadata/
@@ -340,105 +340,105 @@ order-automation-1.2.0/
     └── provenance.json
 ~~~
 
-### 9.1. Include và exclude
+### 9.1. Include and exclude
 
-Chỉ include file runtime hoặc người dùng cần. Loại secret, local environment file, temporary output, IDE metadata, cache, test credential, log, backup và unrelated project.
+Include only files needed by the runtime or users. Exclude secrets, local environment files, temporary outputs, IDE metadata, caches, test credentials, logs, backups, and unrelated projects.
 
-### 9.2. Generated artifact
+### 9.2. Generated artifacts
 
-Build phải tạo artifact mới từ source đúng version. Tránh lấy nhầm output cũ còn sót trong folder build.
+Builds must produce fresh artifacts from the right source version. Avoid picking up stale leftovers in the build folder.
 
-### 9.3. Source map và debug metadata
+### 9.3. Source maps and debug metadata
 
-Có thể đưa source map hoặc debug metadata vào package development/staging. Production package cần cân nhắc dung lượng và chính sách thông tin.
+Source maps or debug metadata can be included in development/staging packages. Production packages must weigh size and information policies.
 
-### 9.4. Test fixture
+### 9.4. Test fixtures
 
-Test fixture thường không cần trong runtime package, nhưng có thể có trong source package hoặc test bundle riêng.
+Test fixtures are normally unnecessary in runtime packages, though they can ship in source packages or separate test bundles.
 
-## 10. README: điểm bắt đầu của người dùng
+## 10. README: the user's starting point
 
-README thường là trang đầu tiên người dùng mở. Nó cần giúp họ hiểu project và thực hiện bước đầu tiên.
+The README is usually the first page users open. It must help them understand the project and take their first step.
 
-Một README thực dụng có thể gồm:
-1. Tên và mô tả ngắn.
-2. Vấn đề project giải quyết.
-3. Tính năng chính.
-4. Yêu cầu môi trường.
-5. Cài đặt.
+A practical README may include:
+1. Name and short description.
+2. Problem the project solves.
+3. Key features.
+4. Environment requirements.
+5. Installation.
 6. Quick start.
-7. Cấu hình.
-8. Cách chạy test.
-9. Cấu trúc thư mục.
-10. Link đến tài liệu chi tiết.
-11. License và thông tin hỗ trợ.
+7. Configuration.
+8. How to run tests.
+9. Directory structure.
+10. Links to detailed documentation.
+11. License and support information.
 
-### 10.1. Mô tả rõ mục đích
+### 10.1. Describe purpose clearly
 
-Nói rõ project định nghĩa quy tắc, query hoặc workflow nào và ai sẽ dùng nó.
+State which rules, queries, or workflows the project defines and who will use it.
 
-### 10.2. Prerequisite
+### 10.2. Prerequisites
 
-Nêu compiler/runtime version, quyền truy cập registry, credential reference và dependency cần có.
+Specify compiler/runtime versions, registry access, credential references, and required dependencies.
 
-### 10.3. Quick start chạy được
+### 10.3. Runnable quick start
 
-Quick start cần lệnh và file mẫu chính xác. Người dùng nên có thể copy lệnh và kiểm tra output mong đợi.
+Quick starts need exact commands and sample files. Users should be able to copy commands and check expected outputs.
 
 ### 10.4. Configuration
 
-Liệt kê config key cần thiết, default và cách cấp secret. Không đưa credential thật vào ví dụ.
+List required config keys, defaults, and how to supply secrets. Never include real credentials in examples.
 
 ### 10.5. Troubleshooting
 
-README có thể nêu lỗi phổ biến và liên kết đến hướng dẫn chi tiết thay vì chứa mọi giải thích kỹ thuật.
+The README can highlight common errors and link to detailed guides instead of stuffing all technical explanations inside it.
 
-## 11. Quick start và tutorial
+## 11. Quick starts and tutorials
 
-README giới thiệu project; tutorial dạy người dùng hoàn thành một tác vụ.
+A README introduces the project; a tutorial teaches users to complete a task.
 
-Quick start nên kiểm tra prerequisite, cài package, cung cấp config mẫu, chạy example, quan sát output và chỉ ra bước tiếp theo.
+A quick start should verify prerequisites, install the package, provide sample config, run an example, observe output, and point to next steps.
 
-Tutorial nên đi qua một use case hoàn chỉnh, ví dụ tạo workflow xử lý đơn hàng. Giải thích từng bước, vì sao chọn cấu trúc và kết quả sau khi chạy.
+A tutorial should walk through a complete use case, such as creating an order-processing workflow. Explain each step, why structures were chosen, and post-execution results.
 
-Không nhảy bước: nếu cần environment variable hoặc schema đã tạo trước, phải chỉ rõ cách chuẩn bị. Output mong đợi nên được ghi lại; nếu ID hoặc timestamp động, mô tả phần nào thay đổi.
+Do not skip steps: if environment variables or pre-built schemas are required, explain how to prepare them. Record expected outputs; if IDs or timestamps vary dynamically, clarify which parts change.
 
-## 12. Language, project và API reference
+## 12. Language, project, and API references
 
-Reference là tài liệu tra cứu chính xác, khác với tutorial.
+References are exact lookup documentation, distinct from tutorials.
 
 ### 12.1. Language reference
 
-Mô tả grammar, keyword, type, operator precedence, built-in function, null behavior, error semantics và version availability.
+Document grammar, keywords, types, operator precedence, built-in functions, null behavior, error semantics, and version availability.
 
 ### 12.2. Project reference
 
-Mô tả module, entry point, workflow, rule, schema, connector, configuration, resource và permission.
+Document modules, entry points, workflows, rules, schemas, connectors, configuration, resources, and permissions.
 
 ### 12.3. API reference
 
-Nếu project cung cấp API hoặc extension, ghi operation, method/path, parameter, request/response schema, error code, authentication, rate limit, compatibility và ví dụ.
+If the project exposes APIs or extensions, document operations, methods/paths, parameters, request/response schemas, error codes, authentication, rate limits, compatibility, and examples.
 
 ### 12.4. Config reference
 
-| Key | Type | Required | Default | Mô tả |
+| Key | Type | Required | Default | Description |
 |---|---|---|---|---|
-| billing.endpoint | URL | Có | Không có | Endpoint billing |
-| billing.timeout | Duration | Không | 5 seconds | Thời gian chờ |
-| workflow.maxAttempts | Integer | Không | 3 | Số lần thử tối đa |
-| logging.level | Enum | Không | INFO | Mức log |
+| billing.endpoint | URL | Yes | None | Billing endpoint |
+| billing.timeout | Duration | No | 5 seconds | Timeout duration |
+| workflow.maxAttempts | Integer | No | 3 | Maximum retry attempts |
+| logging.level | Enum | No | INFO | Log level |
 
 ### 12.5. Error reference
 
-Mỗi error code nên có mô tả, nguyên nhân, khả năng retry, hành động đề xuất và thông tin cần cung cấp khi báo sự cố.
+Each error code should include a description, cause, retryability, recommended action, and diagnostic details to attach when reporting incidents.
 
-## 13. Tài liệu kiến trúc
+## 13. Architecture documentation
 
-Architecture document giải thích các thành phần và cách chúng tương tác.
+Architecture docs explain components and how they interact.
 
 ### 13.1. System context
 
-Sơ đồ context cho thấy project nằm giữa hệ thống nào, ai gọi nó và dữ liệu đi qua đâu.
+A context diagram shows which systems surround the project, who calls it, and where data flows.
 
 ~~~text
 Order Application
@@ -451,151 +451,151 @@ Inventory   Payment
  Service     Service
 ~~~
 
-### 13.2. Component và data flow
+### 13.2. Components and data flow
 
-Mô tả parser, compiler, runtime, connector, persistence, scheduler và module quan trọng. Data flow cần nêu dữ liệu vào, transformations, nơi lưu trữ và output.
+Describe the parser, compiler, runtime, connectors, persistence, scheduler, and key modules. Data flows must specify inputs, transformations, storage locations, and outputs.
 
-### 13.3. Sequence diagram
+### 13.3. Sequence diagrams
 
-Dùng sequence diagram cho use case có nhiều participant, ví dụ workflow gọi inventory rồi payment.
+Use sequence diagrams for multi-participant use cases, such as a workflow calling inventory and then payment.
 
-### 13.4. Architecture decision record
+### 13.4. Architecture decision records
 
-Với quyết định quan trọng, ghi bối cảnh, các phương án, quyết định, lý do, hệ quả và điều kiện xem xét lại. Decision record giúp người bảo trì hiểu vì sao project được thiết kế theo cách hiện tại.
+For major decisions, record context, alternatives, decision, rationale, consequences, and revisit conditions. Decision records help maintainers understand why the project is designed as it is.
 
-### 13.5. Giữ sơ đồ đồng bộ
+### 13.5. Keep diagrams in sync
 
-Sơ đồ cần có source hoặc quy trình cập nhật. Sơ đồ cũ có thể tạo hiểu lầm.
+Diagrams need sources or update procedures. Outdated diagrams create misunderstandings.
 
-## 14. Examples và sample project
+## 14. Examples and sample projects
 
-Examples là một phần của documentation và cũng là tài sản có thể đóng gói.
+Examples are both documentation and packageable assets.
 
-- Ví dụ nhỏ tập trung vào một khái niệm.
-- Ví dụ end-to-end kết hợp schema, rule, workflow, config và test.
-- Fixture dùng dữ liệu giả lập.
-- Example nên chạy được tự động trong CI.
-- Sample project có README giải thích mục đích, prerequisite, command và output.
-- Tên ví dụ nên phản ánh mục tiêu như basic-query, retrying-integration hoặc order-fulfillment.
+- Small examples focusing on single concepts.
+- End-to-end examples combining schemas, rules, workflows, configs, and tests.
+- Fixtures using simulated data.
+- Examples that run automatically in CI.
+- Sample projects with READMEs explaining purpose, prerequisites, commands, and outputs.
+- Example names reflecting goals like `basic-query`, `retrying-integration`, or `order-fulfillment`.
 
-Examples nên được kiểm tra theo version DSL tương ứng để tài liệu không trở nên lỗi thời.
+Examples should be tested against matching DSL versions so documentation does not go stale.
 
-## 15. Tài liệu vận hành và troubleshooting
+## 15. Operations and troubleshooting documentation
 
 ### 15.1. Deployment guide
 
-Nêu runtime requirement, environment variable, resource, network access, permission và thứ tự triển khai.
+Specify runtime requirements, environment variables, resources, network access, permissions, and deployment order.
 
-### 15.2. Runbook
+### 15.2. Runbooks
 
-Runbook mô tả triệu chứng, kiểm tra ban đầu, log/metric cần xem, hành động phục hồi, thời điểm escalation và cách xác nhận dịch vụ ổn định.
+Runbooks describe symptoms, initial checks, logs/metrics to inspect, recovery actions, escalation thresholds, and how to confirm service stability.
 
 ### 15.3. Troubleshooting guide
 
-Mỗi mục nên có symptom, nguyên nhân có thể, cách xác minh, cách khắc phục và cách phòng ngừa.
+Each entry should cover symptom, possible causes, verification steps, remediation, and prevention.
 
 ### 15.4. Observability
 
-Ghi tên metric, log field, trace attribute và dashboard cần thiết. Không đưa token hoặc dữ liệu nhạy cảm vào ví dụ log.
+List metric names, log fields, trace attributes, and required dashboards. Never include tokens or sensitive data in log examples.
 
-### 15.5. Backup và recovery
+### 15.5. Backup and recovery
 
-Mô tả dữ liệu cần backup, retention, quy trình restore và cách kiểm tra sau phục hồi.
+Describe data requiring backups, retention, restore procedures, and post-recovery verification.
 
 ### 15.6. Operational limits
 
-Nêu concurrency, timeout, payload size, throughput hoặc quota nếu ảnh hưởng đến vận hành.
+Document concurrency, timeouts, payload sizes, throughput, or quotas when they affect operations.
 
-## 16. Changelog và release notes
+## 16. Changelogs and release notes
 
-Changelog ghi lại thay đổi giữa các version. Release note giải thích tác động của bản phát hành đối với người dùng.
+Changelogs record changes between versions. Release notes explain the impact of a release on users.
 
-Có thể nhóm thay đổi thành Added, Changed, Fixed, Deprecated, Removed và Security.
+Changes can be grouped into Added, Changed, Fixed, Deprecated, Removed, and Security.
 
-Viết theo tác động người dùng thay vì chỉ liệt kê tên class hoặc file. Đánh dấu breaking change, version bị ảnh hưởng và cách chuyển đổi. Nêu known issues, workaround và link migration guide khi cần.
+Write from the perspective of user impact rather than listing class or file names alone. Flag breaking changes, affected versions, and migration steps. Note known issues, workarounds, and links to migration guides when needed.
 
-## 17. Semantic versioning và compatibility
+## 17. Semantic versioning and compatibility
 
-Semantic Versioning thường biểu diễn version theo dạng MAJOR.MINOR.PATCH:
+Semantic Versioning typically expresses versions as `MAJOR.MINOR.PATCH`:
 
-- MAJOR: thay đổi không tương thích.
-- MINOR: thêm chức năng tương thích ngược.
-- PATCH: sửa lỗi tương thích ngược.
+- MAJOR: incompatible changes.
+- MINOR: backward-compatible functionality additions.
+- PATCH: backward-compatible bug fixes.
 
 ### 17.1. Public contract
 
-Nếu project công bố API, cần xác định public surface nào được versioning. Internal implementation không nhất thiết buộc tăng major nếu không thuộc contract.
+If the project publishes APIs, define which public surface is versioned. Internal implementations do not necessarily require bumping major if outside the contract.
 
-### 17.2. Language và runtime version
+### 17.2. Language and runtime versions
 
-Language version có thể được khai báo riêng trong manifest. Compiler mới có thể hỗ trợ nhiều language version. Ghi rõ runtime range được hỗ trợ.
+Language version can be declared separately in the manifest. Newer compilers may support multiple language versions. Clearly specify the supported runtime range.
 
 ### 17.3. Dependency compatibility
 
-Release cần ghi dependency version tối thiểu/tối đa hoặc constraint đã được kiểm chứng.
+Releases must record minimum/maximum dependency versions or verified constraints.
 
 ### 17.4. Deprecation policy
 
-Nêu thời gian hỗ trợ, warning và version dự kiến loại bỏ. Consumer cần đủ thời gian di trú.
+Specify support windows, warnings, and planned removal versions. Consumers need sufficient time to migrate.
 
-## 18. Migration guide và nâng cấp package
+## 18. Migration guides and package upgrades
 
-Khi release thay đổi source hoặc configuration, cần hướng dẫn chuyển đổi:
+When a release changes source or configuration, provide upgrade instructions:
 
-1. Kiểm tra version hiện tại.
-2. Backup source và dữ liệu cần thiết.
-3. Cập nhật dependency.
-4. Chạy migration tool hoặc sửa source.
-5. Validate và compile.
-6. Chạy test.
-7. Triển khai staging.
-8. Theo dõi rồi mới rollout.
+1. Check current version.
+2. Back up source and necessary data.
+3. Update dependencies.
+4. Run migration tools or edit source.
+5. Validate and compile.
+6. Run tests.
+7. Deploy to staging.
+8. Monitor before full rollout.
 
-Đưa ví dụ before/after, thứ tự migration, giới hạn của codemod, điều kiện rollback và trường hợp cần roll-forward. Không hứa tự động chuyển những semantics không thể suy luận.
+Include before/after examples, migration order, codemod limitations, rollback conditions, and roll-forward scenarios. Never promise automated conversion of semantics that cannot be inferred.
 
-## 19. License và third-party notices
+## 19. Licenses and third-party notices
 
-Package phân phối cần có thông tin license phù hợp.
+Distributed packages must carry accurate license information.
 
-- LICENSE nêu điều kiện sử dụng, sao chép, sửa đổi và phân phối project.
-- Third-party dependencies có thể yêu cầu notice hoặc attribution.
-- Không tự suy đoán license khi chưa xác định quyền phân phối.
-- Manifest có thể khai báo license identifier và link nội dung.
-- Hình ảnh, font, dataset và snippet bên ngoài cũng có thể có điều kiện sử dụng.
+- LICENSE states terms for using, copying, modifying, and distributing the project.
+- Third-party dependencies may require notices or attribution.
+- Do not guess licenses when distribution rights have not been verified.
+- Manifests can declare license identifiers and content links.
+- External images, fonts, datasets, and snippets may also carry usage terms.
 
-## 20. Checksum, signature và package integrity
+## 20. Checksums, signatures, and package integrity
 
-Consumer cần xác định package tải về có nguyên vẹn và đến từ nguồn đáng tin hay không.
+Consumers need to verify that downloaded packages are intact and originate from a trusted source.
 
-### 20.1. Checksum
+### 20.1. Checksums
 
-Checksum như SHA-256 giúp phát hiện file bị thay đổi trong quá trình lưu trữ hoặc tải xuống.
+Checksums like SHA-256 detect files altered during storage or download.
 
 ~~~bash
 sha256sum order-automation-1.2.0.dslpkg
 ~~~
 
-Giá trị checksum phải được phân phối qua kênh đáng tin cậy.
+Checksum values must be distributed over a trusted channel.
 
-### 20.2. Digital signature
+### 20.2. Digital signatures
 
-Chữ ký số giúp xác minh package được ký bởi identity tin cậy. Private key cần được bảo vệ trong signing service hoặc hệ thống quản lý key.
+Digital signatures verify that a package was signed by a trusted identity. Private keys must be protected in a signing service or key management system.
 
 ### 20.3. Provenance
 
-Provenance ghi nhận source, commit, build pipeline, toolchain và artifact. Không đặt secret vào package.
+Provenance records source, commit, build pipeline, toolchain, and artifacts. Never embed secrets inside packages.
 
 ## 21. Software Bill of Materials
 
-Software Bill of Materials (SBOM) là danh sách thành phần phần mềm trong artifact.
+A Software Bill of Materials (SBOM) is an inventory of software components inside an artifact.
 
-SBOM có thể ghi package name, version, supplier, dependency relationship, license, hash và identifier như PURL hoặc CPE khi phù hợp.
+An SBOM can record package names, versions, suppliers, dependency relationships, licenses, hashes, and identifiers like PURL or CPE where appropriate.
 
-SBOM giúp biết project chứa dependency nào, hỗ trợ rà soát license, theo dõi lỗ hổng và đánh giá ảnh hưởng khi dependency có sự cố. Nó cần gắn với artifact cụ thể và được tạo lại theo mỗi release.
+An SBOM reveals which dependencies a project contains, aiding license reviews, vulnerability tracking, and impact assessment when a dependency has an incident. It must attach to a specific artifact and be regenerated on every release.
 
-## 22. CI/CD cho đóng gói và tài liệu hóa
+## 22. CI/CD for packaging and documentation
 
-CI/CD giúp build, tạo docs và package được thực hiện nhất quán.
+CI/CD ensures builds, docs, and packaging run consistently.
 
 ~~~text
 Commit
@@ -625,70 +625,70 @@ Generate Checksums / SBOM
 Publish Artifact
 ~~~
 
-### 22.1. Build trên môi trường sạch
+### 22.1. Build in a clean environment
 
-CI nên build từ checkout sạch và dependency lockfile để phát hiện file local bị thiếu.
+CI should build from a clean checkout and dependency lockfile to catch missing local files.
 
-### 22.2. Validate docs và examples
+### 22.2. Validate docs and examples
 
-Có thể kiểm tra link, code fence, generated reference và chạy example trong môi trường test.
+Check links, code fences, generated references, and run examples inside a test environment.
 
 ### 22.3. Package inspection
 
-Liệt kê nội dung archive và xác nhận không có secret, file tạm hoặc artifact cũ.
+List archive contents and verify no secrets, temporary files, or stale artifacts are included.
 
-### 22.4. Artifact retention và approval
+### 22.4. Artifact retention and approval
 
-Lưu artifact theo retention policy và liên kết với commit hoặc release ID. Có thể yêu cầu review trước khi publish package chính thức.
+Retain artifacts per retention policy and tie them to commit or release IDs. Require reviews before publishing official packages.
 
-### 22.5. Không publish artifact chưa được xác minh
+### 22.5. Do not publish unverified artifacts
 
-Pipeline cần kiểm tra build, metadata và điều kiện release trước khi đưa package lên registry.
+The pipeline must verify builds, metadata, and release conditions before pushing packages to registries.
 
-## 23. Phân phối và cài đặt
+## 23. Distribution and installation
 
-Package có thể được phân phối qua registry, repository nội bộ, artifact store hoặc release page.
+Packages can be distributed via registries, internal repositories, artifact stores, or release pages.
 
-### 23.1. Registry và private package
+### 23.1. Registries and private packages
 
-Registry quản lý tên package, version, metadata và access control. Private registry cần authentication qua credential manager hoặc token có scope giới hạn.
+Registries manage package names, versions, metadata, and access control. Private registries require authentication via credential managers or scoped tokens.
 
 ### 23.2. Installation
 
-README cần cung cấp lệnh cài đặt theo đúng toolchain.
+The README must supply installation commands matching the toolchain.
 
 ~~~bash
 dsl package install order-automation@1.2.0
 ~~~
 
-Đây là cú pháp minh họa; CLI thực tế tùy hệ sinh thái.
+This is illustrative syntax; the actual CLI depends on the ecosystem.
 
-### 23.3. Verify sau cài đặt
+### 23.3. Post-install verification
 
-Kiểm tra package version, dependency resolution, entry point và runtime compatibility.
+Check package version, dependency resolution, entry point, and runtime compatibility.
 
 ### 23.4. Offline installation
 
-Nếu môi trường không có internet, hướng dẫn tải artifact, dependency cache và checksum qua kênh nội bộ.
+If environments lack internet access, document how to transfer artifacts, dependency caches, and checksums over internal channels.
 
-### 23.5. Uninstall và upgrade
+### 23.5. Uninstall and upgrade
 
-Mô tả cách gỡ package, cập nhật version và xử lý config hoặc data còn tồn tại sau uninstall.
+Describe how to remove packages, upgrade versions, and handle leftover config or data after uninstallation.
 
-## 24. Quyền truy cập và bảo mật khi phân phối
+## 24. Access control and security during distribution
 
-Package có thể chứa source DSL, schema và logic nghiệp vụ.
+Packages may contain DSL source, schemas, and business logic.
 
-- Registry có thể giới hạn quyền theo team, project hoặc environment.
-- CI nên quét credential vô tình được commit hoặc đóng gói.
-- Consumer có thể xác minh signature, checksum và provenance.
-- Token publish chỉ nên có quyền ghi package cần thiết.
-- Token cài đặt chỉ cần quyền đọc.
-- Không đưa dữ liệu production hoặc thông tin cá nhân vào example và fixture.
+- Registries can restrict permissions by team, project, or environment.
+- CI should scan for accidentally committed or packaged credentials.
+- Consumers can verify signatures, checksums, and provenance.
+- Publish tokens should grant only necessary package write permissions.
+- Install tokens need only read permissions.
+- Never place production data or personal information in examples and fixtures.
 
-## 25. Ví dụ tổng hợp: Order Automation
+## 25. Comprehensive example: Order Automation
 
-Giả sử project có order schema, customer schema, rule phân loại đơn, workflow fulfillment, connector inventory/payment, test fixture và documentation.
+Suppose a project contains order schemas, customer schemas, order classification rules, fulfillment workflow, inventory/payment connectors, test fixtures, and documentation.
 
 ### 25.1. Manifest
 
@@ -708,14 +708,14 @@ dependencies:
 
 ### 25.2. Build
 
-1. Đọc manifest.
-2. Resolve dependency.
-3. Validate schema và DSL source.
-4. Compile workflow và rule.
-5. Thu thập resource.
-6. Tạo runtime bundle.
-7. Đóng gói manifest và docs.
-8. Tạo checksum, SBOM và provenance.
+1. Read manifest.
+2. Resolve dependencies.
+3. Validate schemas and DSL source.
+4. Compile workflows and rules.
+5. Collect resources.
+6. Create runtime bundle.
+7. Package manifest and docs.
+8. Generate checksums, SBOM, and provenance.
 
 ### 25.3. Package layout
 
@@ -742,133 +742,133 @@ order-automation-1.2.0.dslpkg
 
 ### 25.4. README quick start
 
-README hướng dẫn cài runtime tương thích, cài package, cung cấp inventory và payment credential qua secret manager, chọn environment profile, chạy sample order và kiểm tra workflow result cùng trace.
+The README guides installing a compatible runtime, installing the package, supplying inventory and payment credentials via a secret manager, selecting an environment profile, running a sample order, and inspecting workflow results and traces.
 
 ### 25.5. Documentation set
 
-Project cung cấp getting started, architecture, reference cho schema/rule/config/error code, operations và migration guide.
+The project provides getting started, architecture, references for schemas/rules/config/error codes, operations, and a migration guide.
 
 ### 25.6. Release
 
-Khi phát hành version 1.2.0, cập nhật changelog, xác định compatibility, build từ commit đã tag, kiểm tra package content, tạo SBOM/checksum, ký artifact, publish lên registry và lưu provenance.
+When releasing version 1.2.0, update the changelog, verify compatibility, build from the tagged commit, inspect package contents, generate SBOM/checksums, sign the artifact, publish to the registry, and record provenance.
 
 ### 25.7. Consumer verification
 
-Người nhận xác minh checksum hoặc signature, kiểm tra runtime version, cài package vào sandbox, cung cấp config riêng và chạy smoke test.
+Recipients verify checksums or signatures, check the runtime version, install the package in a sandbox, supply their own config, and run smoke tests.
 
-## 26. Checklist bàn giao project
+## 26. Project handoff checklist
 
-### Source và cấu trúc
+### Source and structure
 
-- [ ] Source DSL nằm trong folder có ý nghĩa.
-- [ ] Entry point được khai báo.
-- [ ] Resource được tham chiếu có mặt trong package.
-- [ ] File tạm và secret không bị đóng gói.
-- [ ] Generated artifact được tạo từ đúng source.
+- [ ] DSL source sits in meaningful folders.
+- [ ] Entry points are declared.
+- [ ] Referenced resources are present in the package.
+- [ ] Temporary files and secrets are excluded from packaging.
+- [ ] Generated artifacts are built from the right source.
 
-### Metadata và dependency
+### Metadata and dependencies
 
-- [ ] Project name và version rõ.
-- [ ] DSL language và runtime version được khai báo.
-- [ ] Dependency có constraint hoặc lockfile.
-- [ ] Package inclusion được xác định.
-- [ ] License metadata có căn cứ.
+- [ ] Project name and version are clear.
+- [ ] DSL language and runtime versions are declared.
+- [ ] Dependencies have constraints or lockfiles.
+- [ ] Package inclusion is defined.
+- [ ] License metadata is verified.
 
 ### Documentation
 
-- [ ] README nêu mục đích và prerequisite.
-- [ ] Quick start có thể làm theo.
-- [ ] Example có input và output mong đợi.
-- [ ] Config reference mô tả required/default.
-- [ ] Architecture và data flow được giải thích.
-- [ ] Troubleshooting và operations guide có sẵn.
-- [ ] Changelog và migration guide được cập nhật.
+- [ ] README states purpose and prerequisites.
+- [ ] Quick start can be followed step by step.
+- [ ] Examples include expected inputs and outputs.
+- [ ] Config reference describes required fields and defaults.
+- [ ] Architecture and data flow are explained.
+- [ ] Troubleshooting and operations guides exist.
+- [ ] Changelog and migration guide are updated.
 
-### Build và release
+### Build and release
 
-- [ ] Build chạy từ môi trường sạch.
-- [ ] Package layout ổn định.
-- [ ] Artifact có tên và version rõ.
-- [ ] Checksum hoặc signature được tạo khi cần.
-- [ ] SBOM và provenance gắn với artifact.
-- [ ] CI lưu build và release metadata.
-- [ ] Consumer có cách cài đặt và verify.
+- [ ] Builds run in a clean environment.
+- [ ] Package layout is stable.
+- [ ] Artifacts carry clear names and versions.
+- [ ] Checksums or signatures are generated when needed.
+- [ ] SBOM and provenance are attached to artifacts.
+- [ ] CI stores build and release metadata.
+- [ ] Consumers have ways to install and verify.
 
-## 27. Những lỗi thường gặp
+## 27. Common mistakes
 
-1. Package phụ thuộc file local chỉ có trên máy tác giả.
-2. Manifest thiếu runtime version hoặc dependency constraint.
-3. Lockfile không được cập nhật khiến build khác nhau.
-4. Secret bị đưa vào package.
-5. README không có lệnh chạy được hoặc prerequisite rõ.
-6. Documentation lệch version source.
-7. Package chứa build output cũ.
-8. Không có changelog nên consumer không biết breaking change.
-9. Không có checksum hoặc provenance khi cần xác minh artifact.
-10. Không cài thử package từ archive nên bỏ sót resource bị thiếu.
+1. Packages depend on local files present only on the author's machine.
+2. Manifest lacks runtime version or dependency constraints.
+3. Lockfile is not updated, causing builds to diverge.
+4. Secrets get packaged inside distributions.
+5. README lacks runnable commands or clear prerequisites.
+6. Documentation drifts out of sync with source version.
+7. Package contains stale build outputs.
+8. Missing changelog leaves consumers unaware of breaking changes.
+9. Missing checksums or provenance when artifact verification is needed.
+10. Skipping test installation from the archive, missing omitted resources.
 
-## 28. Quy trình đóng gói và tài liệu hóa
+## 28. Packaging and documentation workflow
 
-1. Xác định consumer và mục đích phân phối.
-2. Chuẩn hóa cấu trúc thư mục.
-3. Xác định source, resource, config và generated artifact.
-4. Tạo manifest với version, entry point và dependency.
-5. Khóa dependency và pin toolchain.
-6. Viết README và quick start.
-7. Viết language/project/API reference.
-8. Tạo architecture, operations và troubleshooting guide.
-9. Cung cấp examples và test fixtures an toàn.
-10. Cập nhật changelog, license và migration guide.
-11. Build từ workspace sạch.
-12. Assemble package theo include/exclude rule.
-13. Kiểm tra package content và metadata.
-14. Tạo checksum, signature, SBOM và provenance khi cần.
-15. Cài thử package trong môi trường sạch.
-16. Phát hành artifact và tài liệu theo cùng version.
-17. Lưu release record và hướng dẫn nâng cấp.
+1. Identify consumers and distribution purpose.
+2. Standardize directory structure.
+3. Identify source, resources, config, and generated artifacts.
+4. Create a manifest with version, entry point, and dependencies.
+5. Lock dependencies and pin the toolchain.
+6. Write README and quick start.
+7. Write language/project/API references.
+8. Create architecture, operations, and troubleshooting guides.
+9. Provide safe examples and test fixtures.
+10. Update changelog, license, and migration guide.
+11. Build from a clean workspace.
+12. Assemble package per include/exclude rules.
+13. Inspect package contents and metadata.
+14. Generate checksums, signatures, SBOM, and provenance when needed.
+15. Test-install the package in a clean environment.
+16. Release artifacts and docs under the same version.
+17. Save release records and upgrade guides.
 
-## 29. Bài tập tự kiểm tra
+## 29. Self-check exercises
 
-### Bài 1: Cấu trúc project
+### Exercise 1: Project structure
 
-Thiết kế folder layout cho DSL project có schema, rules, workflow, integrations, tests, examples và docs. Giải thích lý do phân chia.
+Design a folder layout for a DSL project with schemas, rules, workflows, integrations, tests, examples, and docs. Explain the rationale for the layout.
 
-### Bài 2: Manifest
+### Exercise 2: Manifest
 
-Viết manifest có name, version, languageVersion, runtime, entry point, dependencies và package include list.
+Write a manifest containing name, version, languageVersion, runtime, entry point, dependencies, and package include list.
 
-### Bài 3: Package contents
+### Exercise 3: Package contents
 
-Cho workspace có source, cache, log, secret, tests và generated code. Xác định file nào nên có trong source package và runtime package.
+Given a workspace containing source, caches, logs, secrets, tests, and generated code, determine which files belong in a source package and a runtime package.
 
-### Bài 4: Reproducible build
+### Exercise 4: Reproducible builds
 
-Nêu các yếu tố cần pin hoặc chuẩn hóa để hai lần build từ cùng source tạo artifact tương đương.
+List the elements that must be pinned or normalized so two builds from the same source produce equivalent artifacts.
 
-### Bài 5: README
+### Exercise 5: README
 
-Viết mục lục README và xác định nội dung quick start tối thiểu.
+Draft a README table of contents and define the minimum quick start content.
 
-### Bài 6: Architecture docs
+### Exercise 6: Architecture docs
 
-Vẽ context diagram và sequence diagram cho workflow gọi inventory rồi payment.
+Draw a context diagram and a sequence diagram for a workflow calling inventory and then payment.
 
-### Bài 7: Versioning
+### Exercise 7: Versioning
 
-Một release đổi tên field public và loại bỏ config key cũ. Xác định version phù hợp, changelog và migration guide.
+A release renames a public field and removes an old config key. Determine the appropriate version bump, changelog entry, and migration guide.
 
-### Bài 8: Supply chain
+### Exercise 8: Supply chain
 
-Giải thích vai trò checksum, digital signature, provenance và SBOM. Chỉ ra mỗi loại trả lời câu hỏi nào.
+Explain the roles of checksums, digital signatures, provenance, and SBOMs. Indicate what question each one answers.
 
-### Bài 9: CI/CD
+### Exercise 9: CI/CD
 
-Thiết kế pipeline build package, validate examples, tạo docs, inspect archive và lưu artifact.
+Design a pipeline to build the package, validate examples, build docs, inspect the archive, and store artifacts.
 
-### Bài 10: Bàn giao
+### Exercise 10: Handoff
 
-Lập kế hoạch để developer mới tải package, cài runtime, cấu hình sandbox và chạy sample project mà không cần hỏi tác giả.
+Create a plan enabling a new developer to download the package, install the runtime, configure a sandbox, and run the sample project without asking the author.
 
-## Kết luận
+## Conclusion
 
-Đóng gói và tài liệu hóa biến source DSL thành một project có thể sử dụng, phân phối và bảo trì. Một package đáng tin cậy cần manifest rõ ràng, dependency được quản lý, cấu hình tách khỏi secret, resource đầy đủ và artifact được tạo từ build có thể tái tạo. Tài liệu nên phục vụ nhiều nhu cầu: README giúp bắt đầu, tutorial hướng dẫn tác vụ, reference tra cứu contract, architecture giải thích cấu trúc và runbook hỗ trợ vận hành. Changelog, semantic versioning và migration guide giúp consumer hiểu tác động của release. Checksum, signature, provenance, license và SBOM hỗ trợ xác minh tính toàn vẹn và nguồn gốc package. Cuối cùng, build từ môi trường sạch, kiểm tra nội dung archive và cài thử package giúp phát hiện phụ thuộc chỉ tồn tại trên máy phát triển. Khi các thành phần này được duy trì cùng version của project, việc bàn giao và phát hành DSL trở nên rõ ràng, có thể lặp lại và đáng tin cậy.
+Packaging and documentation turn DSL source into a project that can be used, distributed, and maintained. A reliable package requires a clear manifest, managed dependencies, configuration separated from secrets, complete resources, and artifacts produced by reproducible builds. Documentation should serve varied needs: the README gets users started, tutorials guide tasks, references look up contracts, architecture explains structure, and runbooks support operations. Changelogs, semantic versioning, and migration guides help consumers understand release impact. Checksums, signatures, provenance, licenses, and SBOMs support verifying package integrity and origin. Finally, building in a clean environment, inspecting archive contents, and test-installing packages catch dependencies that exist only on development machines. When these elements are maintained alongside project versions, handing off and releasing a DSL becomes clear, repeatable, and trustworthy.

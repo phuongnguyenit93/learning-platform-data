@@ -1,18 +1,18 @@
-# Payload và kiểu dữ liệu trong DSL API
+# Payloads and Data Types in API DSLs
 
-Một ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) thường trao đổi dữ liệu với ứng dụng, dịch vụ và hệ thống lưu trữ thông qua API. Khi gửi yêu cầu hoặc nhận phản hồi, dữ liệu được tổ chức thành một **payload** có cấu trúc. Payload không chỉ là một chuỗi JSON; nó là hợp đồng mô tả ý nghĩa, kiểu, giới hạn và quy tắc diễn giải dữ liệu giữa bên gửi và bên nhận.
+A Domain-Specific Language (DSL) typically exchanges data with applications, services, and storage systems via APIs. When sending a request or receiving a response, data is organized into a structured **payload**. A payload is not merely a JSON string; it is a contract describing the meaning, types, bounds, and interpretation rules of data between sender and receiver.
 
-**Payload và kiểu dữ liệu** là nền tảng của một API DSL đáng tin cậy. Payload xác định thông tin được truyền đi, còn kiểu dữ liệu xác định mỗi giá trị có hình dạng và semantics nào. Một payload có thể chứa scalar, object, array, enum, ngày giờ, số thập phân, dữ liệu nhị phân hoặc cấu trúc lồng nhau. Nếu hai phía hiểu khác nhau về null, đơn vị tiền tệ, timezone, encoding hoặc version schema, dữ liệu có thể bị sai dù thông điệp vẫn hợp lệ về cú pháp.
+**Payloads and data types** are the foundation of a reliable API DSL. The payload defines the information transmitted, while data types define the shape and semantics of each value. A payload can contain scalars, objects, arrays, enums, dates and times, decimals, binary data, or nested structures. If the two sides interpret `null`, currency units, timezones, encoding, or schema versions differently, data can be corrupted even though the message is syntactically valid.
 
-Trong DSL, kiểu dữ liệu thường được khai báo trong schema hoặc model, sau đó được dùng để kiểm tra input, suy luận kiểu biểu thức, tạo tài liệu API, serialize kết quả và validate payload tại runtime. Hợp đồng dữ liệu rõ ràng giúp compiler phát hiện lỗi sớm, ứng dụng tích hợp ổn định và hệ thống có thể nâng cấp mà không làm hỏng consumer đang hoạt động.
+In a DSL, data types are typically declared in a schema or model, and then used to validate inputs, infer expression types, generate API documentation, serialize results, and validate payloads at runtime. A clear data contract helps compilers catch errors early, keeps application integrations stable, and allows systems to evolve without breaking active consumers.
 
-## 1. Payload là gì?
+## 1. What is a Payload?
 
-### 1.1. Khái niệm
+### 1.1. Concept
 
-Payload là phần dữ liệu nghiệp vụ được gửi trong một thông điệp. Trong API HTTP, payload thường nằm trong request body hoặc response body. Trong message broker, payload là nội dung của message. Trong DSL, payload có thể là input cho một rule, dữ liệu truy vấn, kết quả quyết định hoặc event được phát ra.
+A payload is the business data portion sent within a message. In HTTP APIs, the payload usually resides in the request body or response body. In a message broker, the payload is the content of the message. In a DSL, the payload can be the input to a rule, query data, a decision result, or an emitted event.
 
-Ví dụ request:
+Request example:
 
 ~~~json
 {
@@ -28,11 +28,11 @@ Ví dụ request:
 }
 ~~~
 
-Payload trên chứa định danh khách hàng, tổng tiền, đơn vị tiền tệ và danh sách sản phẩm. Các trường có kiểu và ý nghĩa riêng; consumer cần hiểu đúng trước khi dùng dữ liệu.
+The payload above contains a customer identifier, order total, currency, and a list of products. Each field has its own type and meaning; consumers need to interpret them accurately before using the data.
 
-### 1.2. Payload và envelope
+### 1.2. Payload and envelope
 
-Trong một số giao thức, message có phần envelope chứa metadata truyền tải và phần payload chứa nội dung nghiệp vụ.
+In some protocols, a message has an envelope containing transport metadata and a payload containing the business content.
 
 ~~~json
 {
@@ -50,38 +50,38 @@ Trong một số giao thức, message có phần envelope chứa metadata truy�
 }
 ~~~
 
-Envelope có thể chứa message ID, loại sự kiện, thời điểm, correlation ID, tenant hoặc schema version. Payload chứa dữ liệu cụ thể của nghiệp vụ. Tách hai phần giúp hệ thống xử lý metadata chung mà không phải hiểu mọi cấu trúc nghiệp vụ.
+The envelope can contain a message ID, event type, timestamp, correlation ID, tenant, or schema version. The payload contains the domain-specific data. Separating the two parts lets the system process shared metadata without needing to understand every business structure.
 
-### 1.3. Payload không đồng nghĩa với toàn bộ request
+### 1.3. A payload is not synonymous with the entire request
 
-HTTP request còn có method, path, query parameters, headers và authentication context. Body payload chỉ là một phần của request. Một API có thể lấy version qua header, phân trang qua query parameters và dữ liệu nghiệp vụ qua body.
+An HTTP request also includes a method, path, query parameters, headers, and authentication context. The body payload is only one part of the request. An API might read the version from a header, pagination from query parameters, and business data from the body.
 
-### 1.4. Payload trong các kiểu API
+### 1.4. Payloads across API styles
 
-Payload có thể xuất hiện trong request, response, event, message, command, query result hoặc batch. Mỗi trường hợp có semantics khác nhau. Event thường mô tả điều đã xảy ra, còn command mô tả điều người gửi muốn hệ thống thực hiện.
+Payloads can appear in requests, responses, events, messages, commands, query results, or batches. Each case has different semantics. An event typically describes something that has already happened, whereas a command describes something the sender wants the system to perform.
 
-## 2. Payload contract và schema
+## 2. Payload Contracts and Schemas
 
-### 2.1. Hợp đồng dữ liệu
+### 2.1. Data contract
 
-Payload contract mô tả những gì bên gửi được phép gửi và bên nhận cam kết hiểu. Một contract thường xác định:
-- Tên trường và ý nghĩa.
-- Kiểu dữ liệu.
-- Trường bắt buộc và tùy chọn.
+A payload contract describes what the sender is allowed to transmit and what the receiver commits to understanding. A contract typically specifies:
+- Field names and meanings.
+- Data types.
+- Required and optional fields.
 - Nullability.
-- Miền giá trị hợp lệ.
-- Đơn vị đo và quy tắc làm tròn.
-- Định dạng ngày giờ.
-- Quy tắc encoding.
-- Cấu trúc lồng nhau.
+- Valid value ranges.
+- Units of measurement and rounding rules.
+- Date and time formats.
+- Encoding rules.
+- Nested structures.
 - Schema version.
-- Hành vi khi có trường chưa biết.
+- Behavior when unknown fields are present.
 
 ### 2.2. Schema
 
-Schema là mô tả có cấu trúc của payload. Schema có thể được khai báo bằng cú pháp riêng của DSL, JSON Schema, Protocol Buffers, Avro hoặc một định dạng khác.
+A schema is a structured description of a payload. A schema can be declared using the DSL's own syntax, JSON Schema, Protocol Buffers, Avro, or another format.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ~~~yaml
 type: OrderRequest
@@ -101,21 +101,21 @@ fields:
     minItems: 1
 ~~~
 
-### 2.3. Schema và validation
+### 2.3. Schema and validation
 
-Schema có thể được dùng ở design time để editor gợi ý, compile time để kiểm tra kiểu, build time để xác minh model, runtime để validate dữ liệu và integration time để consumer kiểm tra response hoặc event.
+A schema can be used at design time for editor suggestions, at compile time for type checking, at build time to verify models, at runtime to validate data, and at integration time for consumers to verify responses or events.
 
-Một payload có JSON hợp lệ chưa chắc hợp lệ theo schema. Ví dụ trường quantity có thể là chuỗi thay vì số nguyên, hoặc giá trị currency không nằm trong enum được cho phép.
+A payload with valid JSON is not necessarily valid against the schema. For example, a `quantity` field might be a string instead of an integer, or a `currency` value might not be in the allowed enum.
 
-### 2.4. Schema là một phần của API
+### 2.4. The schema is part of the API
 
-Schema cần được version hóa và phát hành cùng API. Nếu schema thay đổi mà tài liệu hoặc code generator không cập nhật, client có thể tạo payload không còn hợp lệ.
+Schemas need to be versioned and released alongside the API. If a schema changes without updating documentation or code generators, clients may produce payloads that are no longer valid.
 
-## 3. Kiểu dữ liệu nguyên thủy
+## 3. Primitive Data Types
 
 ### 3.1. Boolean
 
-Boolean biểu diễn hai trạng thái true và false. Nó phù hợp với cờ hoặc điều kiện rõ ràng:
+Boolean represents the two states `true` and `false`. It is suitable for explicit flags or conditions:
 
 ~~~json
 {
@@ -124,17 +124,17 @@ Boolean biểu diễn hai trạng thái true và false. Nó phù hợp với c�
 }
 ~~~
 
-Không nên dùng chuỗi như "yes", "no", "true" hoặc "false" nếu contract yêu cầu Boolean. Một số hệ thống có logic ba trạng thái do null hoặc missing; cần phân biệt rõ.
+Strings such as `"yes"`, `"no"`, `"true"`, or `"false"` should not be used when the contract requires a Boolean. Some systems have three-state logic due to `null` or missing; this must be clearly distinguished.
 
 ### 3.2. Integer
 
-Integer biểu diễn số nguyên, thường dùng cho quantity, số lần, chỉ số hoặc ID dạng số. Cần xác định miền giá trị và độ rộng: 32-bit, 64-bit, unsigned nếu định dạng hỗ trợ hoặc số nguyên có độ lớn tùy ý.
+Integer represents whole numbers, commonly used for quantities, counts, indices, or numeric IDs. Value ranges and bit widths must be specified: 32-bit, 64-bit, unsigned if the format supports it, or arbitrary-precision integers.
 
-Không nên giả định mọi consumer đều biểu diễn số nguyên rất lớn chính xác. Trong JavaScript, số nguyên vượt giới hạn an toàn của Number có thể mất chính xác.
+Do not assume every consumer can represent very large integers accurately. In JavaScript, integers exceeding `Number`'s safe integer limit can lose precision.
 
 ### 3.3. Decimal
 
-Decimal biểu diễn số thập phân chính xác theo precision và scale được định nghĩa. Nó phù hợp với tiền tệ, tỷ lệ hoặc đại lượng cần làm tròn có kiểm soát.
+Decimal represents exact decimal numbers according to a defined precision and scale. It is suitable for currency, rates, or quantities requiring controlled rounding.
 
 ~~~json
 {
@@ -142,29 +142,29 @@ Decimal biểu diễn số thập phân chính xác theo precision và scale đ�
 }
 ~~~
 
-Với dữ liệu tài chính, biểu diễn decimal bằng chuỗi có thể tránh việc consumer chuyển qua floating point nhị phân. Contract cần quy định precision, scale và rounding mode.
+For financial data, representing decimals as strings can prevent consumers from converting them into binary floating point. The contract must specify precision, scale, and rounding mode.
 
-### 3.4. Float và Double
+### 3.4. Float and Double
 
-Float và Double thường dùng IEEE 754 floating point. Chúng phù hợp với đo lường hoặc tính toán khoa học có sai số chấp nhận được. Không nên dùng chúng cho tiền tệ nếu cần kết quả chính xác theo đơn vị nhỏ nhất.
+Float and Double typically use IEEE 754 floating point. They are suitable for measurements or scientific calculations where rounding error is acceptable. They should not be used for currency when exact accuracy down to the smallest unit is required.
 
 ### 3.5. String
 
-String biểu diễn văn bản Unicode. Contract cần xác định encoding, độ dài tối đa, có cho phép chuỗi rỗng không, quy tắc trim hoặc normalize, pattern và cách phân biệt chữ hoa chữ thường.
+String represents Unicode text. The contract must specify encoding, maximum length, whether empty strings are allowed, trimming or normalization rules, patterns, and case sensitivity.
 
-### 3.6. Byte và binary
+### 3.6. Bytes and binary
 
-Binary data có thể được truyền bằng base64 trong JSON hoặc qua multipart, binary protocol hay object storage reference. Cần xác định giới hạn kích thước, MIME type và cách xác thực nội dung.
+Binary data can be transmitted as base64 in JSON or via multipart, binary protocols, or object storage references. Size limits, MIME types, and content verification rules must be defined.
 
-### 3.7. Kiểu scalar miền
+### 3.7. Domain scalar types
 
-Không phải mọi giá trị đều nên biểu diễn bằng kiểu nguyên thủy. DSL có thể định nghĩa CustomerId, OrderId, EmailAddress, Money, Percentage, CountryCode hoặc PostalCode. Kiểu miền giúp phân biệt hai chuỗi hoặc số có semantics khác nhau và cho phép kiểm tra constraint chuyên biệt.
+Not every value should be represented as a raw primitive. A DSL can define `CustomerId`, `OrderId`, `EmailAddress`, `Money`, `Percentage`, `CountryCode`, or `PostalCode`. Domain types distinguish two strings or numbers with different semantics and enable checking specialized constraints.
 
-## 4. Kiểu dữ liệu phức hợp
+## 4. Composite Data Types
 
-### 4.1. Object hoặc record
+### 4.1. Object or record
 
-Object chứa tập trường có tên:
+An object contains a set of named fields:
 
 ~~~json
 {
@@ -177,11 +177,11 @@ Object chứa tập trường có tên:
 }
 ~~~
 
-Schema xác định field nào bắt buộc, kiểu từng field và cấu trúc lồng.
+The schema specifies which fields are required, each field's type, and nested structures.
 
-### 4.2. Array và list
+### 4.2. Array and list
 
-Array chứa nhiều phần tử theo thứ tự:
+An array contains multiple ordered elements:
 
 ~~~json
 {
@@ -189,11 +189,11 @@ Array chứa nhiều phần tử theo thứ tự:
 }
 ~~~
 
-Schema cần xác định kiểu phần tử, số lượng tối thiểu/tối đa và có cho phép phần tử trùng hay không nếu uniqueness là một phần contract.
+The schema needs to specify the element type, minimum/maximum count, and whether duplicate elements are allowed if uniqueness is part of the contract.
 
-### 4.3. Map và dictionary
+### 4.3. Map and dictionary
 
-Map ánh xạ key sang value:
+A map associates keys with values:
 
 ~~~json
 {
@@ -204,11 +204,11 @@ Map ánh xạ key sang value:
 }
 ~~~
 
-Trong JSON, key của object là chuỗi. Nếu DSL cần key kiểu số hoặc enum, serializer cần quy định cách chuyển đổi.
+In JSON, object keys are strings. If the DSL needs numeric or enum keys, the serializer must specify how they are converted.
 
 ### 4.4. Tuple
 
-Tuple là nhóm giá trị có vị trí cố định:
+A tuple is a fixed-position group of values:
 
 ~~~json
 [
@@ -218,15 +218,15 @@ Tuple là nhóm giá trị có vị trí cố định:
 ]
 ~~~
 
-Tuple gọn nhưng dễ gây nhầm lẫn nếu consumer không biết thứ tự. Record thường phù hợp hơn cho API công khai vì trường có tên.
+Tuples are compact, but easily cause confusion if consumers do not know the positional order. Records are generally better suited for public APIs because fields are named.
 
-### 4.5. Nested object
+### 4.5. Nested objects
 
-Payload có thể chứa object lồng nhiều cấp. Độ sâu cần được giới hạn để tránh payload quá phức tạp, khó validate hoặc gây cạn tài nguyên.
+Payloads can contain multi-level nested objects. Depth should be capped to avoid overly complex payloads that are hard to validate or cause resource exhaustion.
 
-### 4.6. Union và polymorphic type
+### 4.6. Union and polymorphic types
 
-Union biểu diễn một trong nhiều kiểu:
+A union represents one of several types:
 
 ~~~json
 {
@@ -237,11 +237,11 @@ Union biểu diễn một trong nhiều kiểu:
 }
 ~~~
 
-Discriminator như kind cho biết nhánh đang được sử dụng. Schema cần định nghĩa cách xử lý discriminator không nhận diện để consumer cũ có thể phản hồi an toàn.
+A discriminator such as `kind` indicates which branch is being used. The schema must define how unrecognized discriminators are handled so older consumers can respond safely.
 
-### 4.7. Recursive type
+### 4.7. Recursive types
 
-Một kiểu có thể tham chiếu chính nó, ví dụ cây danh mục:
+A type can reference itself, such as a category tree:
 
 ~~~text
 Category {
@@ -251,17 +251,17 @@ Category {
 }
 ~~~
 
-Recursive payload cần giới hạn độ sâu và kích thước. Schema hoặc serializer phải xử lý chu kỳ tham chiếu nếu mô hình trong bộ nhớ cho phép cycle.
+Recursive payloads require depth and size limits. Schemas or serializers must handle reference cycles if the in-memory model allows cycles.
 
-## 5. Required, optional, nullable và missing
+## 5. Required, Optional, Nullable, and Missing
 
 ### 5.1. Required
 
-Trường required phải xuất hiện trong payload. Nếu không có, validation thất bại. Nếu customerId là required, payload chỉ có orderId sẽ không hợp lệ.
+A required field must appear in the payload. If absent, validation fails. If `customerId` is required, a payload containing only `orderId` will be invalid.
 
 ### 5.2. Optional
 
-Trường optional có thể không xuất hiện. Optional không tự động có nghĩa giá trị null được chấp nhận.
+An optional field may be omitted. Optional does not automatically mean a `null` value is accepted.
 
 ~~~json
 {
@@ -272,7 +272,7 @@ Trường optional có thể không xuất hiện. Optional không tự động 
 
 ### 5.3. Nullable
 
-Trường nullable có thể xuất hiện với giá trị null:
+A nullable field may appear with a `null` value:
 
 ~~~json
 {
@@ -282,18 +282,18 @@ Trường nullable có thể xuất hiện với giá trị null:
 }
 ~~~
 
-### 5.4. Missing khác null
+### 5.4. Missing differs from null
 
-Có ba trạng thái có thể cần phân biệt:
-1. Field không có trong payload.
-2. Field có mặt với giá trị null.
-3. Field có mặt với giá trị cụ thể.
+There are three states that may need to be distinguished:
+1. Field is absent from the payload.
+2. Field is present with value `null`.
+3. Field is present with a concrete value.
 
-Trong API cập nhật, missing có thể nghĩa là giữ nguyên giá trị cũ; null có thể nghĩa là xóa giá trị hiện tại; giá trị cụ thể nghĩa là cập nhật. Nếu hệ thống gộp missing và null, API có thể không biểu diễn được thao tác patch chính xác.
+In update APIs, missing can mean keeping the existing value; `null` can mean clearing the current value; a concrete value means updating. If the system conflates missing and `null`, the API may be unable to express patch operations accurately.
 
-### 5.5. Optional và nullable trong kiểu DSL
+### 5.5. Optional and nullable in DSL types
 
-Có thể biểu diễn:
+Can be represented as:
 
 ~~~text
 note: Optional<String>
@@ -301,21 +301,21 @@ email: Nullable<String>
 nickname: Optional<Nullable<String>>
 ~~~
 
-Tên và semantics cụ thể tùy hệ kiểu. Quan trọng là quy định rõ sự khác biệt giữa không có giá trị và giá trị null.
+Exact names and semantics depend on the type system. What matters is specifying the distinction between the absence of a value and a `null` value.
 
-### 5.6. Default value
+### 5.6. Default values
 
-Một trường có thể có default khi bị thiếu. Cần xác định default được áp dụng ở client, server, compiler hay persistence layer. Nếu nhiều lớp cùng áp dụng, kết quả có thể khác nhau.
+A field may have a default when omitted. It must be specified whether the default is applied at the client, server, compiler, or persistence layer. If multiple layers apply defaults, results can diverge.
 
-### 5.7. Boolean ba trạng thái
+### 5.7. Three-state booleans
 
-Nếu một điều kiện có thể là true, false hoặc unknown, cần dùng kiểu biểu diễn rõ. Không nên ép unknown thành false nếu điều đó làm thay đổi quyết định nghiệp vụ.
+If a condition can be `true`, `false`, or `unknown`, an explicit representation type should be used. Do not coerce `unknown` to `false` if doing so changes business decisions.
 
-## 6. Enum và kiểu miền
+## 6. Enums and Domain Types
 
 ### 6.1. Enum
 
-Enum giới hạn giá trị trong một tập lựa chọn:
+An enum restricts values to a defined set of choices:
 
 ~~~text
 enum OrderStatus {
@@ -327,9 +327,9 @@ enum OrderStatus {
 }
 ~~~
 
-### 6.2. Biểu diễn enum trong payload
+### 6.2. Enum representation in payloads
 
-Enum thường được serialize thành chuỗi ổn định:
+Enums are typically serialized as stable strings:
 
 ~~~json
 {
@@ -337,19 +337,19 @@ Enum thường được serialize thành chuỗi ổn định:
 }
 ~~~
 
-Tránh serialize bằng ordinal hoặc vị trí số nếu thứ tự enum có thể thay đổi giữa phiên bản.
+Avoid serializing by ordinal or numeric position if the enum order might change across versions.
 
-### 6.3. Unknown enum value
+### 6.3. Unknown enum values
 
-Consumer cũ có thể nhận một giá trị enum mới từ producer mới. Contract cần quy định từ chối, giữ raw string, ánh xạ sang UNKNOWN hoặc bỏ qua field nếu an toàn. Với event và API cần tương thích tiến, khả năng giữ unknown value có thể hữu ích.
+An older consumer might receive a new enum value from a newer producer. The contract must specify whether to reject, preserve the raw string, map to `UNKNOWN`, or ignore the field if safe. For events and APIs requiring forward compatibility, preserving unknown values can be useful.
 
-### 6.4. Enum và trạng thái chuyển tiếp
+### 6.4. Enums and state transitions
 
-Enum chỉ mô tả tập giá trị. Quy tắc trạng thái hợp lệ như PENDING chuyển sang PAID cần được mô tả riêng trong state machine hoặc business rules.
+An enum only describes the set of values. Valid transition rules, such as `PENDING` transitioning to `PAID`, must be described separately in a state machine or business rules.
 
-### 6.5. Value object
+### 6.5. Value objects
 
-Value object kết hợp giá trị và invariant:
+A value object combines values and invariants:
 
 ~~~text
 Money {
@@ -358,25 +358,25 @@ Money {
 }
 ~~~
 
-Constructor hoặc validator có thể đảm bảo amount hợp lệ, currency được hỗ trợ và phép toán không trộn đơn vị không tương thích.
+Constructors or validators can ensure the amount is valid, the currency is supported, and operations do not mix incompatible units.
 
-## 7. Số, đơn vị và độ chính xác
+## 7. Numbers, Units, and Precision
 
-### 7.1. Precision và scale
+### 7.1. Precision and scale
 
-Decimal thường được mô tả bằng precision và scale. Ví dụ Decimal(18,2) có tối đa 18 chữ số, trong đó 2 chữ số sau dấu thập phân. Schema cần xác định có làm tròn khi input vượt scale hay từ chối payload.
+Decimals are typically described by precision and scale. For example, `Decimal(18,2)` has at most 18 digits, with 2 digits after the decimal point. The schema must specify whether inputs exceeding the scale are rounded or rejected.
 
-### 7.2. Rounding mode
+### 7.2. Rounding modes
 
-Các cách làm tròn như HALF_UP, HALF_EVEN, FLOOR và CEILING có thể cho kết quả khác nhau. Nếu payload chứa giá trị đã tính, producer và consumer cần thống nhất quy tắc.
+Rounding modes such as `HALF_UP`, `HALF_EVEN`, `FLOOR`, and `CEILING` can produce different results. If a payload contains calculated values, producer and consumer must agree on the rule.
 
 ### 7.3. Currency
 
-Money cần có currency rõ ràng. Không nên giả định mọi amount đều là VND hoặc mọi currency có hai chữ số thập phân.
+`Money` needs an explicit currency. Do not assume every amount is in VND or that every currency has two decimal places.
 
-### 7.4. Unit of measure
+### 7.4. Units of measure
 
-Đại lượng như chiều dài, khối lượng, nhiệt độ hoặc thời lượng cần đơn vị:
+Quantities such as length, weight, temperature, or duration require units:
 
 ~~~json
 {
@@ -389,21 +389,21 @@ Money cần có currency rõ ràng. Không nên giả định mọi amount đề
 
 ### 7.5. Conversion
 
-Chuyển đổi đơn vị cần quy định độ chính xác và thời điểm áp dụng. Currency conversion còn phụ thuộc tỷ giá, nguồn tỷ giá và thời điểm định giá.
+Unit conversions require specifying precision and when they are applied. Currency conversion also depends on exchange rates, rate sources, and valuation timestamps.
 
-### 7.6. Overflow và range
+### 7.6. Overflow and range
 
-Schema có thể đặt minimum, maximum hoặc giới hạn độ lớn. Runtime cần xử lý overflow theo hợp đồng, không để giá trị wrap hoặc mất chính xác âm thầm.
+Schemas can set minimum, maximum, or magnitude bounds. The runtime must handle overflow according to the contract rather than letting values wrap or silently lose precision.
 
-### 7.7. NaN và Infinity
+### 7.7. NaN and Infinity
 
-JSON chuẩn không biểu diễn NaN hoặc Infinity như number thông thường. Nếu hệ thống cần các giá trị này, phải định nghĩa cách mã hóa riêng hoặc từ chối khi serialize.
+Standard JSON does not represent `NaN` or `Infinity` as regular numbers. If the system requires these values, a dedicated encoding must be defined or they must be rejected during serialization.
 
-## 8. Ngày, giờ và thời gian
+## 8. Dates, Times, and Durations
 
 ### 8.1. Date
 
-Date biểu diễn ngày lịch, không nhất thiết gắn timezone:
+`Date` represents a calendar date, not necessarily attached to a timezone:
 
 ~~~json
 {
@@ -413,7 +413,7 @@ Date biểu diễn ngày lịch, không nhất thiết gắn timezone:
 
 ### 8.2. Time
 
-Time biểu diễn thời điểm trong ngày:
+`Time` represents a time of day:
 
 ~~~json
 {
@@ -421,9 +421,9 @@ Time biểu diễn thời điểm trong ngày:
 }
 ~~~
 
-### 8.3. Timestamp hoặc Instant
+### 8.3. Timestamp or Instant
 
-Instant biểu diễn một thời điểm tuyệt đối, thường serialize theo ISO 8601/RFC 3339 với offset hoặc Z:
+`Instant` represents an absolute point in time, typically serialized per ISO 8601/RFC 3339 with an offset or `Z`:
 
 ~~~json
 {
@@ -433,47 +433,47 @@ Instant biểu diễn một thời điểm tuyệt đối, thường serialize t
 
 ### 8.4. Local date-time
 
-Local date-time không có timezone. Nó phù hợp với lịch địa phương nhưng không đủ để xác định một instant nếu không có timezone hoặc quy tắc vùng.
+`Local date-time` has no timezone. It suits local schedules, but is insufficient to determine an instant without a timezone or regional rule.
 
 ### 8.5. Timezone
 
-Timezone như Asia/Ho_Chi_Minh chứa quy tắc lịch sử và daylight saving của vùng. Offset như +07:00 chỉ mô tả độ lệch tại một thời điểm, không thay thế đầy đủ timezone identity.
+A timezone such as `Asia/Ho_Chi_Minh` contains historical and daylight saving rules for a region. An offset like `+07:00` only describes the offset at a point in time and does not fully substitute for a timezone identity.
 
-### 8.6. Khoảng thời gian
+### 8.6. Time spans
 
-Duration biểu diễn độ dài thời gian; Period có thể biểu diễn ngày/tháng/năm theo lịch. Không nên đồng nhất 1 tháng với một số giây cố định.
+`Duration` represents a length of time; `Period` can represent calendar days/months/years. Do not equate 1 month to a fixed number of seconds.
 
-### 8.7. Precision và test
+### 8.7. Precision and testing
 
-Timestamp có thể có precision đến giây, mili giây hoặc nano giây. Producer và consumer cần thống nhất. Nếu rule phụ thuộc thời gian hiện tại, nên truyền thời điểm vào payload hoặc inject clock để kết quả có thể tái hiện.
+Timestamps can have precision to seconds, milliseconds, or nanoseconds. Producer and consumer must agree. If rules depend on the current time, pass the timestamp in the payload or inject a clock so results are reproducible.
 
-## 9. Identifier và dữ liệu nhạy cảm
+## 9. Identifiers and Sensitive Data
 
 ### 9.1. Identifier
 
-ID có thể được biểu diễn bằng string, UUID hoặc kiểu opaque riêng. Consumer không nên suy diễn cấu trúc nội bộ của ID nếu contract chỉ cam kết nó là định danh.
+IDs can be represented as strings, UUIDs, or dedicated opaque types. Consumers should not infer internal structure from an ID if the contract only guarantees it as an identifier.
 
-### 9.2. Strongly typed identifier
+### 9.2. Strongly typed identifiers
 
-CustomerId và OrderId có thể cùng được serialize thành chuỗi nhưng là hai kiểu khác nhau trong DSL. Điều này ngăn việc truyền nhầm ID giữa các miền.
+`CustomerId` and `OrderId` may both serialize as strings, yet be two distinct types in the DSL. This prevents accidentally passing the wrong ID across domains.
 
-### 9.3. Email và số điện thoại
+### 9.3. Email and phone numbers
 
-EmailAddress và PhoneNumber cần validation theo policy. Không nên coi một regex đơn giản là bằng chứng đầy đủ rằng địa chỉ có thể nhận thư hoặc số điện thoại đang hoạt động.
+`EmailAddress` and `PhoneNumber` require validation per policy. A simple regex should not be treated as sufficient proof that an address can receive mail or a phone number is active.
 
 ### 9.4. Personal data
 
-Payload có thể chứa dữ liệu cá nhân. Schema nên phân loại trường nhạy cảm, quy định mục đích sử dụng, quyền truy cập, masking và thời gian lưu trữ.
+Payloads may contain personal data. Schemas should classify sensitive fields and specify intended purpose, access permissions, masking, and retention periods.
 
-### 9.5. Secret và token
+### 9.5. Secrets and tokens
 
-Secret không nên được đưa vào payload nghiệp vụ thông thường hoặc log. Credential cần đi qua cơ chế xác thực và secret management riêng.
+Secrets should not be placed in ordinary business payloads or logs. Credentials must pass through dedicated authentication and secret management mechanisms.
 
-## 10. Binary, file và media payload
+## 10. Binary, File, and Media Payloads
 
 ### 10.1. Base64
 
-JSON có thể mang binary bằng base64:
+JSON can carry binary data using base64:
 
 ~~~json
 {
@@ -483,29 +483,29 @@ JSON có thể mang binary bằng base64:
 }
 ~~~
 
-Base64 làm kích thước dữ liệu tăng và yêu cầu encode/decode. Nó phù hợp với file nhỏ hoặc giao thức yêu cầu một body JSON duy nhất.
+Base64 increases data size and requires encoding/decoding. It fits small files or protocols requiring a single JSON body.
 
 ### 10.2. Multipart
 
-Multipart cho phép gửi metadata và binary part riêng. Cách này phù hợp với file lớn nhưng cần xử lý boundary, streaming và giới hạn từng part.
+Multipart allows sending metadata and binary parts separately. This suits larger files, though it requires handling boundaries, streaming, and per-part limits.
 
-### 10.3. Object storage reference
+### 10.3. Object storage references
 
-Với file lớn, payload có thể chứa object key hoặc URL tạm. Reference cần có thời hạn, quyền truy cập và cơ chế thu hồi.
+For large files, a payload can contain an object key or temporary URL. References need expiration times, access controls, and revocation mechanisms.
 
-### 10.4. MIME type và file name
+### 10.4. MIME types and file names
 
-Content type mô tả loại nội dung nhưng không xác minh nội dung thực tế. Server cần kiểm tra magic bytes hoặc parse file an toàn khi phù hợp. Tên file từ người dùng là dữ liệu không đáng tin cậy; không dùng trực tiếp làm đường dẫn trên filesystem.
+Content types describe the kind of content, but do not verify the actual content. Servers must check magic bytes or parse files safely when appropriate. User-supplied file names are untrusted data; never use them directly as filesystem paths.
 
-### 10.5. Kích thước và streaming
+### 10.5. Size and streaming
 
-Upload lớn nên hỗ trợ streaming, quota, timeout và cancellation. Không đọc toàn bộ file vào bộ nhớ nếu không cần thiết.
+Large uploads should support streaming, quotas, timeouts, and cancellation. Do not read entire files into memory unnecessarily.
 
-## 11. Kiểu dữ liệu trong DSL API
+## 11. Data Types in API DSLs
 
-### 11.1. Khai báo request type
+### 11.1. Declaring request types
 
-Một DSL có thể mô tả request:
+A DSL can describe a request:
 
 ~~~text
 type CreateOrderRequest {
@@ -515,7 +515,7 @@ type CreateOrderRequest {
 }
 ~~~
 
-### 11.2. Khai báo response type
+### 11.2. Declaring response types
 
 ~~~text
 type CreateOrderResponse {
@@ -526,7 +526,7 @@ type CreateOrderResponse {
 }
 ~~~
 
-### 11.3. Khai báo endpoint
+### 11.3. Declaring endpoints
 
 ~~~text
 endpoint POST /orders {
@@ -536,110 +536,110 @@ endpoint POST /orders {
 }
 ~~~
 
-Đây là cú pháp minh họa. DSL thực tế cần định nghĩa mapping giữa type declaration, HTTP status, headers và serialization.
+This syntax is illustrative. A real DSL needs to define mappings between type declarations, HTTP statuses, headers, and serialization.
 
-### 11.4. Request và response khác nhau
+### 11.4. Different request and response types
 
-Không nên dùng cùng một type cho mọi chiều nếu quyền và lifecycle khác nhau. CreateOrderRequest có thể cho phép client gửi items và note, trong khi response chứa orderId, status và createdAt do server tạo.
+Do not use the same type for every direction when permissions and lifecycles differ. `CreateOrderRequest` might allow clients to send `items` and `note`, whereas the response contains server-generated `orderId`, `status`, and `createdAt`.
 
-### 11.5. Command, query và event
+### 11.5. Commands, queries, and events
 
-- Command payload yêu cầu một hành động.
-- Query payload mô tả dữ liệu cần tìm.
-- Event payload mô tả sự kiện đã xảy ra.
+- Command payloads request an action.
+- Query payloads describe the data to retrieve.
+- Event payloads describe an event that has occurred.
 
-Các loại này có thể dùng chung value type nhưng cần phân biệt semantics, idempotency và retry behavior.
+These kinds can share value types, yet need distinct semantics, idempotency, and retry behavior.
 
-### 11.6. Header và body
+### 11.6. Headers and bodies
 
-Thông tin xác thực, content negotiation, correlation ID hoặc idempotency key thường thuộc header hoặc transport metadata. Dữ liệu nghiệp vụ thuộc body. Không nên nhân đôi cùng một thông tin ở nhiều nơi nếu không có quy tắc ưu tiên.
+Authentication details, content negotiation, correlation IDs, or idempotency keys typically belong in headers or transport metadata. Business data belongs in the body. Do not duplicate the same information in multiple places without precedence rules.
 
-## 12. Serialization và deserialization
+## 12. Serialization and Deserialization
 
 ### 12.1. Serialization
 
-Serialization chuyển giá trị trong bộ nhớ thành biểu diễn có thể truyền hoặc lưu trữ, ví dụ JSON, XML hoặc binary format.
+Serialization converts in-memory values into a transmittable or storable representation, such as JSON, XML, or a binary format.
 
 ### 12.2. Deserialization
 
-Deserialization đọc payload và tạo giá trị có kiểu. Nó cần kiểm tra cấu trúc, kiểu, range, encoding và discriminator.
+Deserialization reads a payload and produces typed values. It must verify structure, types, ranges, encodings, and discriminators.
 
 ### 12.3. Mapping
 
-| Kiểu DSL | JSON representation thường gặp |
+| DSL type | Common JSON representation |
 |---|---|
 | Boolean | true/false |
 | Integer | number |
-| Decimal chính xác | string hoặc number theo contract |
+| Exact Decimal | string or number per contract |
 | String | string |
 | Date | ISO date string |
 | Instant | ISO timestamp string |
-| Enum | string ổn định |
+| Enum | stable string |
 | List<T> | array |
 | Record | object |
-| Binary | base64 hoặc reference |
-| Optional<T> | omitted hoặc null theo policy |
+| Binary | base64 or reference |
+| Optional<T> | omitted or null per policy |
 
 ### 12.4. Canonical representation
 
-Nếu cần ký payload hoặc tính hash, hai phía cần canonicalization: thứ tự field, encoding, số thập phân, Unicode normalization và cách biểu diễn null phải được xác định.
+If payloads need signing or hashing, both sides need canonicalization: field ordering, encoding, decimal numbers, Unicode normalization, and `null` representation must be defined.
 
-### 12.5. Unknown fields và duplicate keys
+### 12.5. Unknown fields and duplicate keys
 
-Consumer có thể gặp field mới do producer nâng cấp. Có thể bỏ qua field chưa biết, giữ raw field khi round-trip hoặc từ chối nếu schema yêu cầu strict validation. Chính sách cần phụ thuộc loại API và mức độ an toàn.
+Consumers may encounter new fields due to producer upgrades. Unknown fields can be ignored, preserved for round-tripping, or rejected if the schema requires strict validation. The policy should match the API type and safety requirements.
 
-Một số JSON parser xử lý key trùng bằng cách lấy giá trị đầu hoặc cuối. API nên từ chối duplicate keys nếu có nguy cơ tạo cách diễn giải khác nhau giữa các thành phần.
+Some JSON parsers handle duplicate keys by taking the first or last value. APIs should reject duplicate keys if there is a risk of differing interpretations across components.
 
 ### 12.6. Encoding
 
-JSON thường dùng UTF-8 trong trao đổi API. Hệ thống cần xác định charset và xử lý ký tự Unicode, ký tự kết hợp và ký tự điều khiển đúng cách.
+JSON typically uses UTF-8 in API exchanges. Systems must define character sets and handle Unicode characters, combining characters, and control characters properly.
 
-## 13. Validation payload
+## 13. Payload Validation
 
 ### 13.1. Structural validation
 
-Kiểm tra payload là object, array hay scalar đúng yêu cầu; field bắt buộc có mặt; kiểu field chính xác; cấu trúc lồng đúng và discriminator hợp lệ.
+Checks whether the payload is the required object, array, or scalar; required fields are present; field types are accurate; nesting is valid; and discriminators are valid.
 
 ### 13.2. Constraint validation
 
-Kiểm tra min/max, minLength/maxLength, pattern, minItems/maxItems, uniqueItems, range ngày giờ, precision, scale và enum membership.
+Checks `min`/`max`, `minLength`/`maxLength`, `pattern`, `minItems`/`maxItems`, `uniqueItems`, date/time ranges, precision, scale, and enum membership.
 
 ### 13.3. Semantic validation
 
-Payload có thể đúng schema nhưng sai nghiệp vụ:
-- Currency không được hỗ trợ cho thị trường này.
-- Ngày kết thúc sớm hơn ngày bắt đầu.
-- Quantity bằng zero khi nghiệp vụ yêu cầu số dương.
-- Customer không thuộc tenant đang gọi.
-- Tổng dòng không khớp tổng hóa đơn.
+A payload can satisfy the schema yet be invalid in the domain:
+- Currency is unsupported for this market.
+- End date is earlier than start date.
+- Quantity is zero when business rules require a positive number.
+- Customer does not belong to the calling tenant.
+- Line totals do not match the invoice total.
 
-Semantic validation cần domain model và context, không chỉ JSON schema.
+Semantic validation requires the domain model and context, not just a JSON schema.
 
-### 13.4. Validation theo phase
+### 13.4. Phased validation
 
-Có thể chia:
+Can be divided into:
 1. Parse payload.
-2. Validate cấu trúc.
-3. Chuyển thành kiểu miền.
-4. Kiểm tra invariant.
-5. Kiểm tra authorization.
-6. Thực hiện nghiệp vụ.
+2. Validate structure.
+3. Convert to domain types.
+4. Check invariants.
+5. Check authorization.
+6. Execute business logic.
 
-Thứ tự này giúp không thực hiện side effect trước khi dữ liệu và quyền đã được xác nhận.
+This order prevents executing side effects before data and permissions have been verified.
 
-### 13.5. Fail fast và collect errors
+### 13.5. Fail fast and collect errors
 
-API có thể dừng ở lỗi đầu tiên hoặc trả danh sách lỗi. Với form hoặc batch import, collect errors giúp người dùng sửa nhiều lỗi một lần. Với payload nguy hiểm hoặc quá lớn, fail fast có thể tiết kiệm tài nguyên.
+An API can stop at the first error or return a list of errors. For forms or batch imports, collecting errors lets users fix multiple errors at once. For dangerous or oversized payloads, failing fast can save resources.
 
-### 13.6. Validation client và server
+### 13.6. Client and server validation
 
-Client validation cải thiện trải nghiệm nhưng không thay thế server validation. Client có thể bị bỏ qua hoặc bị sửa đổi; server luôn phải xác minh payload trước khi tin cậy.
+Client validation improves user experience, but does not replace server validation. Clients can be bypassed or modified; the server must always verify payloads before trusting them.
 
-## 14. Error payload
+## 14. Error Payloads
 
-### 14.1. Lỗi có cấu trúc
+### 14.1. Structured errors
 
-API nên trả error payload ổn định thay vì chỉ trả chuỗi thông báo:
+APIs should return stable error payloads instead of just a plain message string:
 
 ~~~json
 {
@@ -659,17 +659,17 @@ API nên trả error payload ổn định thay vì chỉ trả chuỗi thông b�
 }
 ~~~
 
-### 14.2. Error code và message
+### 14.2. Error codes and messages
 
-Error code nên ổn định để client xử lý logic. Message dành cho con người có thể được dịch hoặc thay đổi cách diễn đạt.
+Error codes should be stable for client programmatic handling. Human-readable messages may be translated or reworded.
 
-### 14.3. Không tiết lộ nội bộ
+### 14.3. Do not disclose internals
 
-Không đưa stack trace, SQL, đường dẫn file, secret hoặc chi tiết hệ thống nội bộ vào error payload công khai. Ghi chi tiết vào log có kiểm soát và liên kết bằng correlation ID.
+Do not include stack traces, SQL, file paths, secrets, or internal system details in public error payloads. Record details in controlled logs and link them using a correlation ID.
 
-### 14.4. Lỗi một phần
+### 14.4. Partial errors
 
-Với batch payload, API có thể trả kết quả theo từng item:
+For batch payloads, an API can return per-item results:
 
 ~~~json
 {
@@ -680,25 +680,25 @@ Với batch payload, API có thể trả kết quả theo từng item:
 }
 ~~~
 
-Contract cần quy định batch có atomic hay không và item thất bại có ảnh hưởng item khác không.
+The contract must specify whether the batch is atomic and whether a failed item affects other items.
 
-## 15. Version hóa schema và payload
+## 15. Versioning Schemas and Payloads
 
-### 15.1. Vì sao cần version?
+### 15.1. Why is versioning needed?
 
-Payload là hợp đồng giữa producer và consumer. Khi thêm, đổi hoặc xóa trường, các client cũ có thể bị ảnh hưởng. Version hóa giúp xác định semantics của thông điệp và quản lý migration.
+Payloads are contracts between producers and consumers. When fields are added, changed, or removed, older clients can be affected. Versioning identifies the semantics of a message and manages migrations.
 
-### 15.2. Version trong path
+### 15.2. Version in path
 
-Ví dụ endpoint có thể dùng /api/v1/orders và /api/v2/orders. Path version dễ quan sát nhưng có thể tạo nhiều endpoint cần duy trì.
+For example, endpoints can use `/api/v1/orders` and `/api/v2/orders`. Path versions are easy to observe, but can create multiple endpoints to maintain.
 
-### 15.3. Version trong header
+### 15.3. Version in header
 
-Có thể dùng media type hoặc custom header để chọn version. Cần tài liệu hóa cách negotiation và fallback.
+Media types or custom headers can be used to select versions. Negotiation and fallback behavior must be documented.
 
-### 15.4. Version trong payload
+### 15.4. Version in payload
 
-Event hoặc file có thể chứa schemaVersion:
+Events or files can include `schemaVersion`:
 
 ~~~json
 {
@@ -712,61 +712,61 @@ Event hoặc file có thể chứa schemaVersion:
 
 ### 15.5. Schema registry
 
-Schema registry lưu schema theo subject và version, hỗ trợ kiểm tra tương thích khi publish. Producer và consumer có thể tra schema tương ứng để serialize và deserialize.
+A schema registry stores schemas by subject and version, supporting compatibility checks on publication. Producers and consumers can look up the corresponding schema to serialize and deserialize.
 
-### 15.6. Không nhầm schema version với API version
+### 15.6. Do not confuse schema version with API version
 
-API version có thể bao gồm endpoint, auth và behavior, trong khi schema version chỉ mô tả cấu trúc dữ liệu. Chúng có liên quan nhưng không nhất thiết giống nhau.
+An API version can encompass endpoints, auth, and behavior, whereas a schema version only describes data structure. They are related, but do not necessarily match.
 
-## 16. Tương thích ngược và tiến
+## 16. Backward and Forward Compatibility
 
 ### 16.1. Backward compatibility
 
-Consumer mới có thể đọc payload do producer cũ tạo. Ví dụ consumer mới hỗ trợ một field optional mà payload cũ không có.
+A newer consumer can read payloads produced by an older producer. For example, a newer consumer supports an optional field absent in older payloads.
 
 ### 16.2. Forward compatibility
 
-Consumer cũ có thể đọc payload mới nếu nó bỏ qua field chưa biết và không gặp thay đổi semantics phá vỡ.
+An older consumer can read payloads produced by a newer producer if it ignores unknown fields and encounters no breaking semantic changes.
 
-### 16.3. Thay đổi thường ít phá vỡ hơn
+### 16.3. Changes typically less breaking
 
-- Thêm field optional với default rõ.
-- Thêm metadata không bắt buộc.
-- Mở rộng enum nếu consumer xử lý unknown value.
-- Thêm endpoint mới mà giữ endpoint cũ.
+- Adding an optional field with a clear default.
+- Adding non-required metadata.
+- Expanding an enum if consumers handle unknown values.
+- Adding a new endpoint while keeping the old endpoint.
 
-Tính tương thích phụ thuộc parser, schema policy và cách consumer sử dụng dữ liệu.
+Compatibility depends on parsers, schema policies, and how consumers use the data.
 
-### 16.4. Thay đổi thường phá vỡ
+### 16.4. Changes typically breaking
 
-- Xóa field đang được dùng.
-- Đổi tên field.
-- Đổi kiểu dữ liệu.
-- Đổi required thành optional hoặc ngược lại theo chiều không tương thích.
-- Thay nullability.
-- Thay đơn vị hoặc rounding.
-- Đổi semantics mà không đổi cấu trúc.
-- Thay discriminator hoặc enum code.
+- Removing a field in active use.
+- Renaming a field.
+- Changing a field's data type.
+- Changing required to optional or vice versa in an incompatible direction.
+- Changing nullability.
+- Changing units or rounding.
+- Changing semantics without changing structure.
+- Changing discriminators or enum codes.
 
 ### 16.5. Expand-contract
 
-Một chiến lược migration:
-1. Thêm field mới, giữ field cũ.
-2. Producer ghi cả hai trong giai đoạn chuyển tiếp.
-3. Consumer chuyển sang field mới.
-4. Theo dõi consumer cũ.
-5. Ngừng ghi field cũ khi mọi consumer đã chuyển.
-6. Xóa field cũ trong version major hoặc schema mới.
+A migration strategy:
+1. Add the new field, keeping the old field.
+2. Producer writes both during the transition period.
+3. Consumers switch to the new field.
+4. Monitor older consumers.
+5. Stop writing the old field once all consumers have migrated.
+6. Remove the old field in a major version or new schema.
 
-### 16.6. Compatibility test
+### 16.6. Compatibility tests
 
-Test các cặp producer/consumer version: producer cũ với consumer mới; producer mới với consumer cũ; payload thiếu field optional; payload có field unknown; enum value mới; decimal hoặc timestamp ở precision mới.
+Test producer/consumer version pairs: old producer with new consumer; new producer with old consumer; payloads missing optional fields; payloads with unknown fields; new enum values; decimals or timestamps at new precisions.
 
-## 17. Payload trong event-driven system
+## 17. Payloads in Event-Driven Systems
 
-### 17.1. Event payload
+### 17.1. Event payloads
 
-Event mô tả sự kiện đã xảy ra:
+Events describe occurrences that have happened:
 
 ~~~json
 {
@@ -782,27 +782,27 @@ Event mô tả sự kiện đã xảy ra:
 }
 ~~~
 
-### 17.2. Event immutable
+### 17.2. Immutable events
 
-Event thường được xem là dữ liệu lịch sử bất biến. Khi schema thay đổi, không nên âm thầm sửa event cũ; consumer có thể cần upcaster hoặc adapter để đọc nhiều version.
+Events are typically treated as immutable historical data. When schemas change, old events should not be silently edited; consumers may need upcasters or adapters to read multiple versions.
 
-### 17.3. Command payload
+### 17.3. Command payloads
 
-Command yêu cầu thực hiện hành động. Nó có thể cần idempotency key, actor và deadline. Command thường chịu authorization khác với event.
+Commands request an action to be performed. They may need an idempotency key, actor, and deadline. Commands typically undergo different authorization than events.
 
-### 17.4. Correlation và causation
+### 17.4. Correlation and causation
 
-Correlation ID liên kết các thông điệp trong một workflow. Causation ID chỉ ra thông điệp nào gây ra event hiện tại. Chúng thường thuộc envelope metadata.
+Correlation IDs link messages within a workflow. Causation IDs indicate which message caused the current event. They typically belong to envelope metadata.
 
-### 17.5. Event ordering và duplicate delivery
+### 17.5. Event ordering and duplicate delivery
 
-Nếu thứ tự event quan trọng, cần partition key, sequence number hoặc version aggregate. Timestamp một mình không luôn đủ để xác định thứ tự. Message broker có thể giao event nhiều lần; consumer cần idempotency hoặc deduplication theo event ID khi side effect không được lặp.
+If event order matters, a partition key, sequence number, or aggregate version is needed. Timestamps alone are not always enough to establish order. Message brokers can deliver events more than once; consumers need idempotency or deduplication by event ID when side effects must not repeat.
 
-## 18. Payload lớn và batch
+## 18. Large Payloads and Batches
 
-### 18.1. Batch payload
+### 18.1. Batch payloads
 
-Batch gộp nhiều item để giảm overhead:
+Batches group multiple items to reduce overhead:
 
 ~~~json
 {
@@ -814,151 +814,151 @@ Batch gộp nhiều item để giảm overhead:
 }
 ~~~
 
-### 18.2. Atomic và partial success
+### 18.2. Atomic and partial success
 
-API cần quy định batch là atomic hay từng item độc lập. Nếu một item lỗi, toàn batch rollback hay những item hợp lệ vẫn được xử lý?
+The API must specify whether a batch is atomic or each item is independent. If one item fails, does the entire batch roll back or do valid items still get processed?
 
-### 18.3. Giới hạn kích thước
+### 18.3. Size limits
 
-Đặt giới hạn tổng byte của body, số item, độ sâu JSON, độ dài string, số field và kích thước binary.
+Set limits on total body bytes, item count, JSON depth, string length, field count, and binary size.
 
 ### 18.4. Pagination
 
-Payload response lớn nên hỗ trợ page size, cursor hoặc continuation token. Cursor cần được coi là opaque và có thể hết hạn.
+Large response payloads should support page size, cursors, or continuation tokens. Cursors should be treated as opaque and may expire.
 
-### 18.5. Streaming và compression
+### 18.5. Streaming and compression
 
-Với dữ liệu lớn, streaming tránh giữ toàn bộ body trong memory. Cần hỗ trợ timeout, cancellation, backpressure và giới hạn tổng dữ liệu. Compression giảm kích thước truyền nhưng có thể tạo rủi ro decompression bomb; giới hạn cả kích thước nén và kích thước sau giải nén.
+For large data, streaming avoids holding the entire body in memory. Timeouts, cancellation, backpressure, and total data caps must be supported. Compression reduces transmission size, but can introduce decompression bomb risks; limit both compressed size and decompressed size.
 
-## 19. Bảo mật payload
+## 19. Payload Security
 
-### 19.1. Validate mọi input
+### 19.1. Validate every input
 
-Không tin cậy payload từ client, message broker hoặc file import. Validate cấu trúc, kiểu, miền giá trị và quyền trước khi xử lý.
+Do not trust payloads from clients, message brokers, or file imports. Validate structure, types, value ranges, and permissions before processing.
 
 ### 19.2. Mass assignment
 
-Không ánh xạ trực tiếp mọi field trong payload vào object domain hoặc database entity. Client có thể gửi field nội bộ như isAdmin, approvedBy hoặc balance. Chỉ cho phép field được công bố trong request schema.
+Do not map every field in a payload directly onto a domain object or database entity. Clients could send internal fields such as `isAdmin`, `approvedBy`, or `balance`. Only allow fields exposed in the request schema.
 
 ### 19.3. Injection
 
-Payload có thể chứa dữ liệu dùng trong SQL, expression, template hoặc command. Dùng parameterized query và API an toàn; không nối chuỗi đầu vào thành lệnh thực thi.
+Payloads may contain data used in SQL, expressions, templates, or commands. Use parameterized queries and safe APIs; never concatenate input strings into executable statements.
 
 ### 19.4. Path traversal
 
-File name hoặc path trong payload phải được chuẩn hóa và giới hạn vào vùng lưu trữ cho phép.
+File names or paths in payloads must be normalized and restricted to permitted storage areas.
 
-### 19.5. Oversized và deeply nested payload
+### 19.5. Oversized and deeply nested payloads
 
-Giới hạn kích thước, độ sâu và số phần tử để tránh cạn CPU, memory hoặc stack.
+Limit size, depth, and element counts to prevent exhausting CPU, memory, or stack space.
 
 ### 19.6. Sensitive data
 
-Không log toàn bộ payload mặc định. Mask hoặc loại bỏ token, mật khẩu, dữ liệu thanh toán và thông tin cá nhân.
+Do not log full payloads by default. Mask or omit tokens, passwords, payment data, and personal information.
 
 ### 19.7. Authorization
 
-Payload có thể chứa customerId hoặc tenantId, nhưng việc client gửi một ID không chứng minh họ có quyền truy cập. Server phải xác thực quyền trên resource.
+A payload may contain `customerId` or `tenantId`, but a client sending an ID does not prove they have permission to access it. The server must verify permissions on the resource.
 
-### 19.8. Replay và idempotency
+### 19.8. Replay and idempotency
 
-Với command có side effect, dùng nonce, timestamp, idempotency key hoặc cơ chế chống replay phù hợp.
+For commands with side effects, use nonces, timestamps, idempotency keys, or appropriate replay protection mechanisms.
 
-### 19.9. Content type và parser safety
+### 19.9. Content type and parser safety
 
-Kiểm tra Content-Type, giới hạn parser và từ chối định dạng không được hỗ trợ. Không tự động deserialize kiểu tùy ý từ payload không tin cậy.
+Verify `Content-Type`, bound parsers, and reject unsupported formats. Do not automatically deserialize arbitrary types from untrusted payloads.
 
-## 20. Hiệu năng và tối ưu payload
+## 20. Performance and Payload Optimization
 
-### 20.1. Payload vừa đủ
+### 20.1. Right-sized payloads
 
-Chỉ gửi trường consumer cần. Payload quá rộng làm tăng băng thông, latency, chi phí serialize và rủi ro lộ dữ liệu.
+Send only the fields consumers need. Overly wide payloads increase bandwidth, latency, serialization cost, and data exposure risk.
 
-### 20.2. Projection và denormalization
+### 20.2. Projection and denormalization
 
-API hoặc DSL query có thể hỗ trợ field selection để trả một phần record. Denormalization có thể giảm số request nhưng làm tăng kích thước và nguy cơ dữ liệu không nhất quán.
+APIs or query DSLs can support field selection to return partial records. Denormalization can reduce the number of requests, but increases size and the risk of inconsistent data.
 
-### 20.3. Binary format và compression
+### 20.3. Binary formats and compression
 
-Binary serialization có thể giảm kích thước và tăng tốc parse, nhưng cần schema management và công cụ debug. Compression hữu ích với payload lớn; cần đo CPU và latency sau giải nén.
+Binary serialization can shrink size and speed up parsing, though it requires schema management and debugging tools. Compression helps with large payloads; measure CPU and latency after decompression.
 
-### 20.4. Cache
+### 20.4. Caching
 
-Cache key cần tính đến resource identity, schema version, tenant, authorization và query parameter ảnh hưởng kết quả. Không cache response nhạy cảm theo key thiếu phạm vi.
+Cache keys must account for resource identity, schema version, tenant, authorization, and query parameters affecting results. Do not cache sensitive responses under underspecified keys.
 
-### 20.5. Payload size budget
+### 20.5. Payload size budgets
 
-Có thể đặt ngân sách kích thước cho từng endpoint hoặc event. Theo dõi P50/P95/P99 thay vì chỉ trung bình để phát hiện payload ngoại lệ.
+Size budgets can be set per endpoint or event. Monitor P50/P95/P99 rather than only averages to catch outlier payloads.
 
-## 21. Kiểu dữ liệu và code generation
+## 21. Data Types and Code Generation
 
-### 21.1. Sinh client model
+### 21.1. Generating client models
 
-Từ schema, công cụ có thể sinh class hoặc type cho Java, TypeScript, Kotlin hoặc ngôn ngữ khác. Generated type giúp giảm sai sót tên field và kiểu.
+From a schema, tools can generate classes or types for Java, TypeScript, Kotlin, or other languages. Generated types reduce mistakes in field names and types.
 
-### 21.2. Mapping kiểu
+### 21.2. Type mapping
 
-| DSL type | Java minh họa | TypeScript minh họa |
+| DSL type | Illustrative Java | Illustrative TypeScript |
 |---|---|---|
 | Boolean | boolean/Boolean | boolean |
-| Integer | int/long | number hoặc bigint |
-| Decimal | BigDecimal | string hoặc decimal library |
+| Integer | int/long | number or bigint |
+| Decimal | BigDecimal | string or decimal library |
 | String | String | string |
 | Instant | Instant | string/Date wrapper |
 | List<T> | List<T> | T[] |
-| Optional<T> | Optional<T> | T hoặc undefined theo contract |
+| Optional<T> | Optional<T> | T or undefined per contract |
 | Record | class/record | interface/type |
 | Enum | enum | string union/enum |
 
-Mapping thực tế cần xét nullability và wire format, không chỉ kiểu ngôn ngữ đích.
+Actual mappings must consider nullability and wire format, not only target language types.
 
-### 21.3. Generated validator và documentation
+### 21.3. Generated validators and documentation
 
-Schema có thể sinh validator để kiểm tra required field, range, enum và nested structure. Business rule phức tạp vẫn cần logic riêng. Cùng một schema cũng có thể tạo API reference, ví dụ payload và tài liệu kiểu dữ liệu.
+Schemas can generate validators to check required fields, ranges, enums, and nested structures. Complex business rules still require dedicated logic. The same schema can also produce API references, payload examples, and data type documentation.
 
-### 21.4. Generated code và compatibility
+### 21.4. Generated code and compatibility
 
-Khi schema đổi, generated code cần được tái tạo và kiểm thử. Không sửa tay generated file nếu thay đổi sẽ bị ghi đè ở lần generate tiếp theo.
+When a schema changes, generated code must be regenerated and tested. Do not manually edit generated files if changes will be overwritten on the next generation run.
 
-## 22. Kiểm thử payload và kiểu dữ liệu
+## 22. Testing Payloads and Data Types
 
 ### 22.1. Schema tests
 
-Kiểm tra payload hợp lệ được chấp nhận và payload sai schema bị từ chối với error code đúng.
+Verify valid payloads are accepted and invalid-schema payloads are rejected with the right error codes.
 
 ### 22.2. Boundary tests
 
-Kiểm tra string rỗng và độ dài tối đa; số tại min/max và vượt ngưỡng; decimal có scale đúng và vượt scale; array rỗng, minItems và maxItems; ngày trước, đúng và sau giới hạn; payload đúng và vượt giới hạn byte.
+Test empty strings and max lengths; numbers at min/max and beyond bounds; decimals with exact scale and exceeding scale; empty arrays, `minItems`, and `maxItems`; dates before, on, and after limits; payloads at and exceeding byte limits.
 
 ### 22.3. Null/missing tests
 
-Test riêng field bị bỏ, field null, field có giá trị và default application.
+Separately test omitted fields, `null` fields, populated fields, and default application.
 
-### 22.4. Serialization round trip
+### 22.4. Serialization round-trip
 
-Serialize rồi deserialize một giá trị và so sánh semantics:
+Serialize and then deserialize a value and compare semantics:
 
 ~~~text
 decode(encode(value)) == value
 ~~~
 
-Với kiểu có precision hoặc normalization, equality cần theo contract, không nhất thiết so sánh byte hoặc object identity.
+For types with precision or normalization, equality must follow the contract rather than necessarily comparing bytes or object identity.
 
 ### 22.5. Compatibility tests
 
-Chạy payload từ producer version cũ với consumer version mới và ngược lại theo ma trận được hỗ trợ.
+Run payloads from older producer versions against newer consumer versions and vice versa across the supported matrix.
 
-### 22.6. Fuzz và property-based tests
+### 22.6. Fuzz and property-based tests
 
-Fuzz parser và deserializer với dữ liệu bất thường để phát hiện crash, parser ambiguity, memory exhaustion hoặc lỗi Unicode. Sinh nhiều giá trị hợp lệ theo schema rồi xác nhận serializer/deserializer giữ nguyên dữ liệu và validator không từ chối nhầm.
+Fuzz parsers and deserializers with malformed data to catch crashes, parser ambiguities, memory exhaustion, or Unicode bugs. Generate diverse valid values per schema, then verify serializers/deserializers preserve data and validators do not falsely reject them.
 
-### 22.7. Contract và security tests
+### 22.7. Contract and security tests
 
-Consumer-driven contract test xác nhận producer đáp ứng những trường và semantics mà consumer đang sử dụng. Test bảo mật nên thử field không được phép, payload quá lớn, nested depth cao, duplicate keys, injection string, path traversal và dữ liệu nhạy cảm trong log.
+Consumer-driven contract tests verify producers provide the fields and semantics consumers use. Security tests should try disallowed fields, oversized payloads, high nesting depths, duplicate keys, injection strings, path traversal, and sensitive data in logs.
 
-## 23. Ví dụ tổng hợp: API tạo đơn hàng
+## 23. Comprehensive Example: Order Creation API
 
-### 23.1. Schema miền
+### 23.1. Domain schema
 
 ~~~text
 type Money {
@@ -1001,7 +1001,7 @@ type CreateOrderResponse {
       }
     }
   ],
-  "note": "Giao giờ hành chính"
+  "note": "Deliver during business hours"
 }
 ~~~
 
@@ -1019,13 +1019,13 @@ type CreateOrderResponse {
 }
 ~~~
 
-### 23.4. Validation và idempotency
+### 23.4. Validation and idempotency
 
-Server kiểm tra customerId tồn tại và caller có quyền tạo đơn; items không rỗng; quantity là số nguyên trong miền cho phép; unitPrice có currency hợp lệ; note không vượt giới hạn độ dài. Nếu client retry request do timeout, idempotency key có thể giúp tránh tạo hai đơn hàng.
+The server checks that `customerId` exists and the caller is authorized to place the order; `items` is non-empty; `quantity` is an integer within the allowed range; `unitPrice` has a valid currency; `note` does not exceed the length limit. If the client retries the request due to a timeout, an idempotency key helps avoid creating two orders.
 
-## 24. Ví dụ: payload event OrderPaid
+## 24. Example: OrderPaid Event Payload
 
-### 24.1. Event contract và payload
+### 24.1. Event contract and payload
 
 ~~~text
 event OrderPaid {
@@ -1056,96 +1056,96 @@ event OrderPaid {
 
 ### 24.2. Consumer behavior
 
-Consumer xác minh schema version, event ID, type và quyền truy cập. Nếu nhận event trùng, nó kiểm tra idempotency trước khi thực hiện side effect.
+The consumer verifies the schema version, event ID, type, and access permissions. If a duplicate event arrives, it checks idempotency before executing side effects.
 
 ### 24.3. Schema evolution
 
-Nếu thêm field optional paymentReference, consumer cũ cần bỏ qua field chưa biết hoặc dùng schema version phù hợp. Không đổi amount từ Decimal thành Float mà không có kế hoạch migration.
+If an optional `paymentReference` field is added, older consumers must ignore unknown fields or use an appropriate schema version. Do not change `amount` from `Decimal` to `Float` without a migration plan.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-### 25.1. Chỉ kiểm tra JSON syntax
+### 25.1. Checking only JSON syntax
 
-JSON parse thành công không có nghĩa payload đúng kiểu, đủ field hoặc hợp lệ nghiệp vụ. Cần schema và semantic validation.
+Successful JSON parsing does not mean a payload has the right types, complete fields, or business validity. Schema and semantic validation are required.
 
-### 25.2. Dùng String cho mọi thứ
+### 25.2. Using String for everything
 
-Biểu diễn ngày, tiền, ID và trạng thái bằng chuỗi tùy ý làm mất type safety và khiến mỗi consumer phải tự parse.
+Representing dates, money, IDs, and statuses as arbitrary strings loses type safety and forces each consumer to parse them independently.
 
-### 25.3. Dùng Float cho tiền
+### 25.3. Using Float for money
 
-Floating point có thể tạo sai số. Dùng Decimal hoặc integer theo đơn vị nhỏ nhất với contract rõ.
+Floating point can introduce precision errors. Use `Decimal` or integers in minor units with an explicit contract.
 
-### 25.4. Không phân biệt missing và null
+### 25.4. Not distinguishing missing and null
 
-API update có thể cần hai ý nghĩa khác nhau: không thay đổi field và xóa field. Cần biểu diễn tường minh.
+Update APIs may need two distinct meanings: leave field unchanged and clear field. Represent them explicitly.
 
-### 25.5. Dùng enum ordinal
+### 25.5. Using enum ordinals
 
-Đổi thứ tự enum có thể làm dữ liệu cũ được diễn giải thành trạng thái khác. Dùng string code hoặc numeric code ổn định được công bố.
+Changing enum order can cause old data to be interpreted as a different state. Use string codes or published stable numeric codes.
 
-### 25.6. Không version hóa schema
+### 25.6. Not versioning schemas
 
-Producer và consumer có thể triển khai lệch phiên bản mà không biết payload nào được hỗ trợ.
+Producers and consumers can be deployed on mismatched versions without knowing which payloads are supported.
 
-### 25.7. Cho phép unknown field một cách tùy tiện
+### 25.7. Allowing unknown fields indiscriminately
 
-Bỏ qua field lạ có thể hữu ích, nhưng với field điều khiển quyền hoặc quyết định quan trọng, việc bỏ qua có thể gây hiểu sai. Cần policy theo loại payload.
+Ignoring unknown fields can be useful, but for fields controlling permissions or critical decisions, ignoring them can cause misinterpretation. Set policies by payload kind.
 
-### 25.8. Không giới hạn payload
+### 25.8. Not bounding payloads
 
-Body quá lớn hoặc lồng quá sâu có thể làm cạn tài nguyên. Đặt quota và timeout.
+Oversized or overly deep bodies can exhaust resources. Set quotas and timeouts.
 
-### 25.9. Log toàn bộ payload
+### 25.9. Logging full payloads
 
-Log có thể làm lộ dữ liệu nhạy cảm. Mask hoặc log metadata cần thiết.
+Logs can expose sensitive data. Mask them or log only necessary metadata.
 
-### 25.10. Dùng chung request và response type
+### 25.10. Sharing request and response types
 
-Request và response có quyền ghi, lifecycle và field khác nhau. Tách type giúp tránh client gửi các field chỉ server được phép đặt.
+Requests and responses have different write permissions, lifecycles, and fields. Separating types prevents clients from sending fields only the server should set.
 
-### 25.11. Không kiểm thử tương thích
+### 25.11. Not testing compatibility
 
-Schema thay đổi nhỏ có thể làm hỏng client cũ. Cần compatibility tests và rollout có kiểm soát.
+Small schema changes can break older clients. Run compatibility tests and controlled rollouts.
 
-## 26. Quy trình thiết kế payload contract
+## 26. Workflow for Designing Payload Contracts
 
-Một quy trình thực tế có thể gồm:
-1. Xác định mục đích thông điệp: request, response, command, query, event hay batch.
-2. Xác định consumer và producer: ai tạo, ai đọc, vòng đời dữ liệu ra sao.
-3. Thiết kế shape: scalar, record, array, map, tuple hay union.
-4. Chọn kiểu miền: Money, ID, Date, Instant, enum và các value object.
-5. Xác định required/optional/null: ghi rõ semantics của missing và null.
-6. Đặt constraint: range, length, precision, scale, item count và pattern.
-7. Định nghĩa serialization: JSON, binary, encoding, date format và decimal representation.
-8. Định nghĩa validation: structural, semantic, authorization và error mapping.
-9. Version hóa schema: xác định compatibility policy và migration.
-10. Xem xét bảo mật: dữ liệu nhạy cảm, giới hạn kích thước, injection và replay.
-11. Tạo ví dụ và tài liệu: payload hợp lệ, không hợp lệ và error response.
-12. Sinh type và validator nếu có code generation.
-13. Viết contract test: serialization round trip, boundary và compatibility.
-14. Theo dõi vận hành: payload size, validation error, schema version và consumer adoption.
+A practical workflow can include:
+1. Identify message purpose: request, response, command, query, event, or batch.
+2. Identify consumers and producers: who creates, who reads, and what the data lifecycle is.
+3. Design shape: scalar, record, array, map, tuple, or union.
+4. Choose domain types: `Money`, ID, `Date`, `Instant`, enums, and value objects.
+5. Define required/optional/null: document the semantics of missing and `null`.
+6. Set constraints: range, length, precision, scale, item count, and patterns.
+7. Define serialization: JSON, binary, encoding, date format, and decimal representation.
+8. Define validation: structural, semantic, authorization, and error mapping.
+9. Version the schema: define compatibility policies and migrations.
+10. Review security: sensitive data, size limits, injection, and replay.
+11. Create examples and docs: valid, invalid, and error response payloads.
+12. Generate types and validators if using code generation.
+13. Write contract tests: serialization round-trip, boundaries, and compatibility.
+14. Monitor operations: payload sizes, validation errors, schema versions, and consumer adoption.
 
-## 27. Câu hỏi tự đánh giá
+## 27. Self-Assessment Questions
 
-1. Payload khác envelope và toàn bộ HTTP request như thế nào?
-2. Payload contract cần mô tả những gì ngoài kiểu dữ liệu?
-3. Phân biệt Integer, Decimal và floating point.
-4. Vì sao Money nên chứa cả amount và currency?
-5. Required, optional, nullable và missing khác nhau ra sao?
-6. Vì sao enum không nên serialize bằng ordinal?
-7. Date, LocalDateTime và Instant biểu diễn những khái niệm gì?
-8. Khi nào nên dùng base64, multipart hoặc object storage reference?
-9. Structural validation khác semantic validation như thế nào?
-10. Unknown fields và unknown enum values nên được xử lý ra sao?
-11. Schema version khác API version như thế nào?
-12. Expand-contract giúp thay đổi payload an toàn ra sao?
-13. Vì sao event payload cần event ID và idempotency?
-14. Những giới hạn nào cần đặt cho payload lớn?
-15. Serialization round-trip test xác nhận điều gì?
+1. How does a payload differ from an envelope and from an entire HTTP request?
+2. What must a payload contract describe beyond data types?
+3. Distinguish `Integer`, `Decimal`, and floating point.
+4. Why should `Money` contain both `amount` and `currency`?
+5. How do `required`, `optional`, `nullable`, and `missing` differ?
+6. Why should enums not be serialized by ordinal?
+7. What concepts do `Date`, `LocalDateTime`, and `Instant` represent?
+8. When should base64, multipart, or object storage references be used?
+9. How does structural validation differ from semantic validation?
+10. How should unknown fields and unknown enum values be handled?
+11. How does a schema version differ from an API version?
+12. How does expand-contract help change payloads safely?
+13. Why do event payloads need an event ID and idempotency?
+14. What limits should be placed on large payloads?
+15. What does a serialization round-trip test verify?
 
-## Kết luận
+## Conclusion
 
-Payload là dữ liệu được trao đổi giữa các thành phần, còn kiểu dữ liệu và schema xác định cách diễn giải dữ liệu đó. Một API DSL cần mô tả rõ shape, kiểu scalar và composite, required/optional/nullability, enum, đơn vị, precision, ngày giờ, binary và cấu trúc lồng. Hợp đồng cũng cần quy định serialization, validation, error payload, versioning và khả năng tương thích giữa producer với consumer.
+Payloads are the data exchanged between components, while data types and schemas define how that data is interpreted. An API DSL must clearly describe shape, scalar and composite types, required/optional/nullability, enums, units, precision, dates and times, binary data, and nested structures. The contract also needs to specify serialization, validation, error payloads, versioning, and compatibility between producers and consumers.
 
-Thiết kế payload tốt bắt đầu từ semantics nghiệp vụ, sau đó mới chọn cách biểu diễn trên wire. Kiểu miền giúp tránh nhầm lẫn giữa những giá trị có hình thức giống nhau nhưng ý nghĩa khác nhau. Schema version và compatibility tests giúp thay đổi có kiểm soát; giới hạn kích thước, validation server-side, authorization và masking bảo vệ hệ thống khi nhận dữ liệu không đáng tin cậy. Khi payload contract được tài liệu hóa và kiểm thử như một phần của DSL API, các dịch vụ có thể trao đổi dữ liệu nhất quán, an toàn và dễ nâng cấp.
+Good payload design starts from business semantics and only then chooses the wire representation. Domain types prevent confusion between values that look alike but mean different things. Schema versions and compatibility tests enable controlled evolution; size caps, server-side validation, authorization, and masking protect the system when receiving untrusted data. When payload contracts are documented and tested as part of the API DSL, services can exchange data consistently, safely, and with clean upgrade paths.

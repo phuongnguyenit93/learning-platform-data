@@ -1,127 +1,127 @@
-# Rà soát thay đổi về profile, reactor và hành vi install/deploy khi nâng cấp Maven
+# Reviewing Changes in Profiles, Reactor, and Install/Deploy Behavior When Upgrading Maven
 
-## 1. Vì sao một lần nâng cấp Maven có thể thay kết quả dù không sửa mã Java?
+## 1. Why Can a Maven Upgrade Change Results Without Any Java Code Edits?
 
-Giả sử một dự án có nhiều module, trước đây chạy được với Maven 3.9 và một tập plugin 3.x. Sau khi chuyển Maven runtime, Maven Wrapper hoặc plugins sang dòng mới, nhóm gặp ba hiện tượng:
+Suppose a multi-module project previously built fine with Maven 3.9 and a set of 3.x plugins. After moving the Maven runtime, Maven Wrapper, or plugins to a newer line, the team observes three symptoms:
 
-1. Pipeline dùng `-Pci,legacy` vốn chỉ cảnh báo khi profile `legacy` không tồn tại; Maven mới báo lỗi thay vì bỏ qua.
-2. Một lệnh resume reactor không còn chọn đúng các module như trước, hoặc cách dùng `-pl`, `-am`, `-rf` tạo tập modules khác; một module từng cần `mvn install` để tìm sibling dependency nay có thể được xử lý trong reactor.
-3. Những JAR/POM từng xuất hiện sớm trong `~/.m2/repository` hoặc một remote Maven repository không còn được cài đặt/triển khai vào đúng thời điểm mà script ngoài Maven giả định.
+1. A pipeline passing `-Pci,legacy` previously only warned when profile `legacy` did not exist; the newer Maven fails instead of ignoring it.
+2. A reactor resume command no longer selects the same modules as before, or `-pl`, `-am`, `-rf` yields a different module set; a module that once needed `mvn install` to find a sibling dependency can now be resolved within the reactor.
+3. JARs/POMs that previously appeared early in `~/.m2/repository` or a remote Maven repository are no longer installed/deployed at the exact moment an external script outside Maven expects.
 
-Đây không phải các lỗi của Java compiler. Chúng liên quan tới **mô hình build**: active profiles làm thay effective POM và tập subprojects; reactor điều phối thứ tự và lựa chọn projects; lifecycle goals `install` và `deploy` tạo side effects lên repositories.
+These are not Java compiler bugs. They belong to the **build model**: active profiles alter the effective POM and subproject set; the reactor schedules ordering and project selection; lifecycle goals `install` and `deploy` produce side effects on repositories.
 
-> **Khi nâng cấp Maven, không chỉ hỏi “BUILD SUCCESS không?” mà phải so các active profiles, tập module được build, thứ tự/đồ thị reactor, và artifacts đã install/deploy ở thời điểm nào.** Với hệ thống phát hành, điều kiện quan trọng còn là không publish bất kỳ artifact nào từ build chưa được kiểm đủ.
+> **When upgrading Maven, do not just ask "Did it report `BUILD SUCCESS`?"—compare active profiles, the set of built modules, reactor ordering/graph, and when artifacts were installed/deployed.** For release pipelines, a critical requirement is also never publishing any artifact from an inadequately verified build.
 
-Bài thuộc nhóm **Nâng cấp Maven — Build Tool Maven**. Trọng tâm là quy trình rà soát từ **Maven 3.9.x** sang dòng **Maven 4.0.x (RC hoặc stable mà môi trường thực tế đã chọn)**, đồng thời áp dụng được cho các lần nâng Maven 3 hoặc nâng Maven Install/Deploy Plugins. Tài liệu Apache “Starting with Maven 4” khuyến nghị ba bước: chuẩn bị bản Maven 3.9, thử Maven 4 với thay đổi tối thiểu, sau đó mới sử dụng đặc tính POM 4.1.0. **Không mặc định toàn bộ hành vi Maven 4 áp dụng cho một project chỉ vì tên Maven CLI đã đổi**: plugin version, POM model, profile activation và lệnh chạy đều góp phần quyết định.
+This lesson belongs to **Maven Upgrades — Build Tool Maven**. It focuses on the review process from **Maven 3.9.x** to the **Maven 4.0.x line (RC or stable selected by your actual environment)**, and applies equally to Maven 3 upgrades or Maven Install/Deploy Plugin upgrades. Apache's "Starting with Maven 4" guide recommends three steps: prepare on Maven 3.9, test Maven 4 with minimal changes, and only then adopt POM 4.1.0 features. **Do not assume every Maven 4 behavior applies to a project solely because the Maven CLI binary changed**: plugin versions, POM model, profile activation, and invocation flags all play a role.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xây baseline và matrix so Maven/JDK/plugin versions.
-- Dùng `help:active-profiles` và `help:effective-pom` để kiểm profiles thật.
-- Hiểu việc Maven 4 từ chối profile không tồn tại và cú pháp `-P?optional-id`.
-- Xác định rủi ro `activeByDefault`, settings profiles, activation bằng property/JDK/OS/file.
-- Kiểm tập modules khi root POM có profile thêm `<modules>`, và sự khác nhau giữa `<modules>` và `<subprojects>`.
-- Dùng `-pl`, `-am`, `-amd`, `-rf` và Maven 4 `--resume`/`-r` đúng mục đích.
-- Phân biệt `mvn verify`, `mvn install` và `mvn deploy`, tránh install chỉ để reactor build được.
-- Hiểu `installAtEnd` và `deployAtEnd`: khác nhau giữa plugin 3.x và nhánh plugin/Maven 4, cùng giới hạn không-atomic của deploy.
-- Biết vì sao JAR/POM đã install/deploy có thể gây sai lệch CI, caching và partial releases.
-- Chạy một lab Maven multi-module bằng **Java 17/JUnit 5**, có profile làm đổi output và profile làm đổi tập modules.
-- Kiểm hành vi deploy an toàn bằng một repository `file://` giả lập, **không dùng production credentials**.
-- Viết checklist migration và rollback dựa trên bằng chứng thay vì đoán.
+- Build a baseline and comparison matrix across Maven/JDK/plugin versions.
+- Use `help:active-profiles` and `help:effective-pom` to verify active profiles.
+- Understand Maven 4 rejecting unknown profiles and the `-P?optional-id` syntax.
+- Identify risks of `activeByDefault`, settings profiles, and property/JDK/OS/file activation.
+- Verify module sets when a root POM has a profile adding `<modules>`, and distinguish `<modules>` from `<subprojects>`.
+- Use `-pl`, `-am`, `-amd`, `-rf`, and Maven 4 `--resume`/`-r` properly.
+- Distinguish `mvn verify`, `mvn install`, and `mvn deploy`, avoiding `install` just to make a reactor build.
+- Understand `installAtEnd` and `deployAtEnd`: differences between 3.x plugins and Maven 4-compatible plugins, plus the non-atomic limits of deploy.
+- Recognize why prematurely installed/deployed JARs/POMs skew CI, caching, and partial releases.
+- Run a multi-module **Java 17/JUnit 5** Maven lab containing a profile that changes output and a profile that changes the module set.
+- Safely verify deploy behavior using a local `file://` mock repository, **without production credentials**.
+- Write an evidence-based migration and rollback checklist instead of guessing.
 
-## 2. Cần phân biệt bốn loại “nâng cấp”
+## 2. Distinguish Four Types of "Upgrades"
 
-### 2.1. Maven runtime
+### 2.1. Maven Runtime
 
-Ví dụ dùng Maven Wrapper hoặc binary cài ngoài để chuyển Maven 3.9.x sang Maven 4.0.x. Maven runtime mới có thể thay:
-- model validation, lỗi/warning;
+For example, using Maven Wrapper or an external binary to move from Maven 3.9.x to Maven 4.0.x. A new Maven runtime can alter:
+- model validation, errors/warnings;
 - profile CLI semantics;
 - reactor graph and resume behavior;
-- lifecycle default bindings và scheduling;
-- các thông tin root directory được công bố;
+- default lifecycle bindings and scheduling;
+- exposed root directory properties;
 - Maven Resolver version/transport defaults.
 
-**Maven 4 yêu cầu JDK 17 để chạy**, theo hướng dẫn migration. Maven 3.9 cũng có thể chạy trên Java 17, nên nên chuẩn bị môi trường bằng cách đưa JDK lên 17 ngay khi còn ở Maven 3.
+**Maven 4 requires JDK 17 to run**, per the migration guide. Maven 3.9 can also run on Java 17, so prepare your environment by moving the JDK to 17 while still on Maven 3.
 
-### 2.2. Plugin versions
+### 2.2. Plugin Versions
 
-Maven Install Plugin 3.x và Install Plugin 4.x, Deploy Plugin 3.x và Deploy Plugin 4.x là **các plugin versions khác nhau**, dù cùng command `mvn install`/`mvn deploy`. Nhiều tham số được định nghĩa trong plugin descriptor và có mặc định riêng theo version.
+Maven Install Plugin 3.x vs 4.x and Deploy Plugin 3.x vs 4.x are **different plugin versions**, even under the same `mvn install`/`mvn deploy` commands. Many parameters are defined in the plugin descriptor with version-specific defaults.
 
-Ví dụ đã được tài liệu Apache ghi nhận:
-- **Install Plugin 3.2.0:** `installAtEnd` mặc định `false`.
-- **Deploy Plugin 3.2.0:** `deployAtEnd` mặc định `false`.
-- **Maven 4 migration hướng tới plugin versions tương thích Maven 4:** hai mặc định tương ứng chuyển sang `true`.
+Examples documented by Apache:
+- **Install Plugin 3.2.0:** `installAtEnd` defaults to `false`.
+- **Deploy Plugin 3.2.0:** `deployAtEnd` defaults to `false`.
+- **Maven 4 migration targeting Maven 4-compatible plugin versions:** both defaults shift toward `true`.
 
-Vì vậy **không khẳng định mọi invocation chạy bằng Maven 4 chắc chắn có giá trị true** nếu project vẫn pin plugin 3.x hoặc có cấu hình override. Hãy xác minh goal descriptor, plugin version và effective settings/parameters của **lệnh thực tế**.
+Therefore, **do not claim every invocation under Maven 4 has `true` by default** if the project still pins 3.x plugins or overrides the config. Verify the actual goal descriptor, plugin version, and effective parameters of the **real command**.
 
-### 2.3. POM model 4.0.0 so với 4.1.0
+### 2.3. POM Model 4.0.0 vs 4.1.0
 
-Maven 4 vẫn có thể build nhiều dự án dùng `<modelVersion>4.0.0</modelVersion>`. POM model 4.1.0 cung cấp đặc tính mới như `root="true"`, `<subprojects>`, optional profile declarations, BOM packaging và một số version/model improvements.
+Maven 4 still builds many projects using `<modelVersion>4.0.0</modelVersion>`. POM model 4.1.0 offers new capabilities such as `root="true"`, `<subprojects>`, optional profile declarations, BOM packaging, and model/version improvements.
 
-**Migration an toàn:** giữ model 4.0.0 trong giai đoạn tương thích Maven 3/Maven 4, xử lý warnings và kiểm CI, sau đó mới chuyển sang 4.1.0 nếu đã quyết định không cần Maven 3 nữa. Chuyển sang POM 4.1.0 quá sớm sẽ làm Maven 3 không còn xử lý được project.
+**Safe migration:** keep model 4.0.0 during the Maven 3/Maven 4 compatibility phase, resolve warnings, and test CI before switching to 4.1.0 once Maven 3 support is retired. Switching to POM 4.1.0 prematurely prevents Maven 3 from processing the project.
 
-### 2.4. Settings, Wrapper và môi trường
+### 2.4. Settings, Wrapper, and Environment
 
-Một bản Maven mới có thể vô tình:
-- đọc `settings.xml` khác;
-- dùng local repository khác;
-- thay `JAVA_HOME` hoặc Toolchains;
-- thay mirror/proxy hoặc credentials;
-- hoạt động trên runner/Linux/Windows image khác;
-- dùng plugin version từ Super POM mới.
+A new Maven installation might inadvertently:
+- read a different `settings.xml`;
+- use a different local repository;
+- change `JAVA_HOME` or Toolchains;
+- change mirrors/proxies or credentials;
+- execute on a different runner/Linux/Windows image;
+- pull different plugin versions from a newer Super POM.
 
-**Không quy mọi khác biệt do Maven Core khi bằng chứng chỉ ra CI runtime/settings hoặc plugin versions thay đổi cùng lúc.**
+**Do not blame Maven Core for every difference when evidence shows CI runtime/settings or plugin versions changed at the same time.**
 
-## 3. Baseline: thu thập bằng chứng trước khi chỉnh POM
+## 3. Baseline: Collect Evidence Before Editing POMs
 
-### 3.1. Ma trận kiểm thử
+### 3.1. Test Matrix
 
-Một bảng migration có thể bắt đầu như sau:
+A migration table can start like this:
 
-| Case | Maven | JDK | POM model | Plugin install/deploy | Mục tiêu |
+| Case | Maven | JDK | POM Model | Install/Deploy Plugins | Purpose |
 | --- | --- | --- | --- | --- | --- |
-| A — baseline | Maven 3.9.x đã kiểm | 17 | 4.0.0 | 3.x được pin | Đo hành vi cũ |
-| B — compatibility | Maven 4 được chọn | 17 | 4.0.0 | Giữ plugin 3.x tương thích | Tìm thay đổi Core |
-| C — plugin migration | Maven 4 được chọn | 17 | 4.0.0 | Phiên bản plugin 4.x phù hợp | Tìm thay đổi plugin defaults |
-| D — POM modernization | Maven 4 được chọn | 17+ | 4.1.0 | Plugins đã kiểm | Thử features mới |
+| A — baseline | Verified Maven 3.9.x | 17 | 4.0.0 | Pinned 3.x | Measure existing behavior |
+| B — compatibility | Chosen Maven 4 | 17 | 4.0.0 | Keep compatible 3.x plugins | Isolate Core changes |
+| C — plugin migration | Chosen Maven 4 | 17 | 4.0.0 | Suitable 4.x plugin versions | Isolate plugin default changes |
+| D — POM modernization | Chosen Maven 4 | 17+ | 4.1.0 | Verified plugins | Trial new features |
 
-Không làm cả bốn thay đổi trong một commit. Khi Case B fail, việc tách versions giúp xác định có phải Maven Core/profile/reactor hay không. Nếu Case B pass nhưng Case C fail, tập trung vào plugin compatibility/defaults.
+Do not make all four changes in a single commit. When Case B fails, separating versions pinpoints Maven Core/profile/reactor issues. If Case B passes while Case C fails, focus on plugin compatibility/defaults.
 
-### 3.2. Ghi phiên bản thực tế
+### 3.2. Record Exact Versions
 
 ```bash
 mvn -version
 java -version
 ```
 
-Nếu dùng Maven Wrapper:
+If using Maven Wrapper:
 
 ```bash
 ./mvnw -version
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\mvnw.cmd -version
 ```
 
-`mvn -version` và `./mvnw -version` có thể khác nhau; **CI phải dùng đúng binary/Wrapper mà matrix khai báo**. Ghi version, Java home, OS, locale/encoding, runner image và checksum của Maven distribution khi policy yêu cầu.
+`mvn -version` and `./mvnw -version` can differ; **CI must run the exact binary/Wrapper declared in the matrix**. Record version, Java home, OS, locale/encoding, runner image, and Maven distribution checksums when policy requires.
 
-### 3.3. Kiểm active profiles
+### 3.3. Inspect Active Profiles
 
-Một cách dùng Maven Help Plugin:
+Using Maven Help Plugin:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:active-profiles
 mvn -B -ntp -Pci-strict org.apache.maven.plugins:maven-help-plugin:3.5.1:active-profiles
 ```
 
-Lệnh sẽ cho biết profiles active theo từng project trong reactor. Không giả định chỉ nhìn root POM là đủ: một child có thể có profile của chính nó hoặc settings profile kích hoạt khác.
+This reports active profiles per project in the reactor. Do not assume reading the root POM suffices: a child may define its own profiles or activate settings profiles differently.
 
-Kiểm effective POM khi có profile:
+Inspect effective POM with a profile:
 
 ```bash
 mvn -B -ntp -Pci-strict -pl :app \
@@ -129,59 +129,59 @@ mvn -B -ntp -Pci-strict -pl :app \
   -Doutput=target/effective-app.xml
 ```
 
-Dấu `\` trên dòng lệnh là cách xuống dòng **POSIX shell**; trên PowerShell hãy viết nguyên trên một dòng hoặc dùng backtick continuation đúng chuẩn PowerShell. `target/effective-app.xml` là file phân tích cục bộ. Khi dùng nhiều modules, cần xác định mỗi module có effective POM riêng; so XML đã xử lý profiles/inheritance, không chỉ so raw POM.
+`\` at the end of a line is **POSIX shell** line continuation; in PowerShell, write on a single line or use PowerShell's backtick continuation. `target/effective-app.xml` is a local analysis file. With multiple modules, remember each module has its own effective POM; compare XML after profiles/inheritance rather than comparing raw POMs.
 
-### 3.4. Các dữ kiện nên lưu
+### 3.4. Artifacts and Facts to Preserve
 
-Trong baseline record hoặc CI artifacts:
-- `mvn -version` và profile list;
-- reactor project order/tổng module count;
-- checksum/tên JAR/POM chính và attached artifacts;
-- compilation/test counts; test skipped status;
-- plugin versions Install/Deploy;
-- local repository path và contents mới được install;
-- remote repository target (dùng sandbox khi kiểm);
-- các command flags (`-P`, `-pl`, `-am`, `-rf`, `-T`);
-- log warnings từ model validation và plugin executions.
+In the baseline record or CI artifacts:
+- `mvn -version` and profile list;
+- reactor project order/total module count;
+- checksums/names of main and attached JARs/POMs;
+- compilation/test counts and skipped test status;
+- Install/Deploy plugin versions;
+- local repository path and newly installed contents;
+- remote repository target (use a sandbox when testing);
+- command flags (`-P`, `-pl`, `-am`, `-rf`, `-T`);
+- warnings from model validation and plugin executions.
 
-Khi rollback, bạn cần biết một thay đổi xuất phát từ Maven binary, plugin version, settings, POM model hay nguồn dependency. Không lưu deploy token/SSH secrets trong logs.
+When rolling back, you need to know whether a change came from the Maven binary, plugin version, settings, POM model, or dependency source. Never store deploy tokens/SSH secrets in logs.
 
-## 4. Profile activation khi nâng cấp Maven
+## 4. Profile Activation During Maven Upgrades
 
-### 4.1. Các nguồn profile
+### 4.1. Profile Sources
 
-Maven có profiles trong:
-- `pom.xml` của project hoặc parent;
+Maven reads profiles from:
+- project or parent `pom.xml`;
 - user settings `~/.m2/settings.xml`;
-- global Maven settings tương ứng với bản Maven đã cài.
+- global Maven settings inside the installed Maven distribution.
 
-Profiles có thể được kích hoạt bằng `-P`, `<activeProfiles>` trong settings, `activeByDefault`, JDK/OS/property/file conditions.
+Profiles can be activated via `-P`, `<activeProfiles>` in settings, `activeByDefault`, or JDK/OS/property/file conditions.
 
-**Các profile không được thừa kế nguyên bản như một đối tượng:** Maven Model Builder xử lý active profiles sớm, **chỉ các hiệu ứng phù hợp** như properties/plugins mới được kế thừa vào child POM. Implicit activation của profile thuộc POM nào thì xét trong ngữ cảnh POM đó, không chỉ dựa vào tên profile trùng nhau ở module khác.
+**Profiles are not inherited verbatim as objects:** Maven Model Builder processes active profiles early, and **only resulting effects** like properties/plugins are inherited into child POMs. Implicit activation of a profile is evaluated in the context of the POM declaring it, not simply by matching profile names across modules.
 
-### 4.2. Maven 4 từ chối profile không tồn tại
+### 4.2. Maven 4 Rejects Non-Existent Profiles
 
-Đây là một breaking change dễ gặp trong CI scripts. Ví dụ:
+This is a frequent breaking change in CI scripts. Example:
 
 ```bash
 mvn -B -ntp -Pci-strict,legacy verify
 ```
 
-Nếu project/repo không có profile `legacy`:
-- Maven 3 thường có thể cảnh báo rồi tiếp tục với các profiles tìm được.
-- Maven 4 **không chấp nhận** activation/deactivation của profile không thể resolve, và build fail.
+If the project/repo has no `legacy` profile:
+- Maven 3 typically warns and continues with the profiles found.
+- Maven 4 **rejects** activating/deactivating unresolvable profiles and fails the build.
 
-Nếu một profile thật sự **tùy chọn** trong môi trường chạy, Maven 4 có cú pháp:
+If a profile is genuinely **optional** in an execution environment, Maven 4 offers:
 
 ```bash
 mvn -B -ntp '-Pci-strict,?legacy' verify
 ```
 
-Dấu `?` là yêu cầu optional **chỉ cho tên profile đó**. Cú pháp Maven 4 này không nên được giả định làm việc tương đương trong Maven 3; dùng điều kiện riêng trong CI matrix nếu cần duy trì Maven 3.
+The `?` prefix marks **only that profile name** as optional. Do not assume this Maven 4 syntax works identically in Maven 3; handle conditionals separately in a CI matrix if Maven 3 support continues.
 
-**Khuyến nghị:** Không gắn `?` cho profile bắt buộc như `release-sign` hoặc `security-check` chỉ để build xanh. Nếu thiếu profile quan trọng, phải fail. Optional marker phù hợp một profile hỗ trợ environment tùy chọn, không phải một cách vô hiệu hóa security gate.
+**Recommendation:** never attach `?` to mandatory profiles like `release-sign` or `security-check` just to keep builds green. Missing a critical profile must fail. The optional marker fits optional environment helper profiles, never disabling security gates.
 
-### 4.3. activeByDefault có thể bị tắt bất ngờ
+### 4.3. `activeByDefault` Can Deactivate Unexpectedly
 
 ```xml
 <profiles>
@@ -197,17 +197,17 @@ Dấu `?` là yêu cầu optional **chỉ cho tên profile đó**. Cú pháp Mav
 </profiles>
 ```
 
-Khi một profile khác **trong cùng POM** được activate, profile activeByDefault thường bị deactivated. Vì vậy một lệnh mới có `-Pci-strict` có thể làm default values biến mất nếu dự án đặt mọi cấu hình nền chỉ trong `activeByDefault`.
+When another profile **in the same POM** is activated, `activeByDefault` profiles typically deactivate. Thus a new command adding `-Pci-strict` can cause default values to vanish if the project placed baseline settings inside `activeByDefault`.
 
-Cách an toàn:
-- Đưa giá trị cơ sở cần mọi build vào `<properties>` ngoài profile.
-- Chỉ override những gì thật sự khác trong profiles.
-- Dùng `help:active-profiles` và `help:effective-pom` để so trước/sau nâng cấp.
-- Không coi `activeByDefault` là “bật vĩnh viễn”.
+Safer approach:
+- Put baseline values needed by every build in `<properties>` outside profiles.
+- Override inside profiles only what genuinely differs.
+- Use `help:active-profiles` and `help:effective-pom` to compare before/after upgrades.
+- Never treat `activeByDefault` as "permanently enabled".
 
-### 4.4. Settings profiles và CI
+### 4.4. Settings Profiles and CI
 
-Một settings fragment:
+A settings fragment:
 
 ```xml
 <settings>
@@ -217,17 +217,17 @@ Một settings fragment:
 </settings>
 ```
 
-có thể làm các repository/mirror/credentials behavior khác giữa developer và CI. **Đây chỉ là fragment minh họa**, không phải file settings đầy đủ và không có secrets.
+can make repository/mirror/credential behavior differ between developer machines and CI. **This is only an illustrative fragment**, not a complete settings file and contains no secrets.
 
-Khi kiểm cấu hình:
-- Ghi settings file thực tế (`-s ci-settings.xml` nếu được dùng).
-- Xác nhận profile IDs/activation.
-- Kiểm repository/mirror ID, local repository và pluginRepositories.
-- Đừng dựa vào một property chỉ có trong settings profile để suy rằng project POM profile với cùng ID đã được activate theo đúng cách bạn nghĩ.
+When auditing config:
+- Record the exact settings file used (`-s ci-settings.xml` if passed).
+- Confirm profile IDs/activation.
+- Inspect repository/mirror IDs, local repository, and `pluginRepositories`.
+- Do not infer from a property set in a settings profile that a project POM profile with the same ID was activated as you assumed.
 
-### 4.5. Property, OS, JDK và file activation
+### 4.5. Property, OS, JDK, and File Activation
 
-Một profile có thể dùng:
+A profile can use:
 
 ```xml
 <activation>
@@ -238,77 +238,77 @@ Một profile có thể dùng:
 </activation>
 ```
 
-và được kích hoạt bằng:
+and be activated via:
 
 ```bash
 mvn -Denable.audit=true verify
 ```
 
-Khi nâng JVM/OS/CI, profile activation dựa `<jdk>` hoặc `<os>` có thể đổi dù bạn không chỉnh POM. Tương tự, điều kiện tồn tại file phụ thuộc working directory/filesystem.
+When upgrading JVM/OS/CI, `<jdk>` or `<os>` profile activations can flip without any POM edits. Similarly, file-existence conditions depend on the working directory/filesystem.
 
-Đối với Maven 4 POM model 4.1.0 còn có `<condition>` activation expressions mới; **không copy chúng vào POM 4.0.0 đang cần tương thích Maven 3**. Kiểm docs target version và chạy matrix để chắc profile condition mới không bật sai môi trường.
+Maven 4 POM model 4.1.0 also introduces new `<condition>` activation expressions; **do not copy them into a 4.0.0 POM needing Maven 3 compatibility**. Check target version docs and run a matrix to verify new profile conditions do not trigger in the wrong environment.
 
-### 4.6. Profile order và xung đột properties
+### 4.6. Profile Ordering and Property Conflicts
 
-Khi nhiều active profiles trong cùng POM khai cùng property, thứ tự profile declarations có thể quyết định giá trị kết quả theo Maven Model Builder rules. Không xây business logic nhạy cảm dựa trên xung đột properties giữa nhiều profiles.
+When multiple active profiles in the same POM define the same property, declaration order can decide the resulting value under Maven Model Builder rules. Never build sensitive business logic on property collisions across profiles.
 
-Để giảm rủi ro:
-- Mỗi property quan trọng có ownership rõ.
-- Nếu môi trường khác nhau, đặt distinct profile IDs với mục đích rõ.
-- Ghi explicit `-P` trong CI.
-- So effective POM của từng module, thay vì đoán theo thứ tự CLI flags.
-- Dùng Enforcer hoặc kiểm effective properties trong CI trước khi publish.
+To minimize risk:
+- Assign clear ownership to each important property.
+- Use distinct profile IDs with clear purposes across environments.
+- Pass explicit `-P` flags in CI.
+- Compare each module's effective POM rather than guessing from CLI flag order.
+- Use Enforcer or validate effective properties in CI before publishing.
 
-## 5. Reactor: một lần nâng Maven có thể đổi tập modules được build
+## 5. Reactor: A Maven Upgrade Can Change the Built Module Set
 
-### 5.1. Reactor là gì?
+### 5.1. What Is the Reactor?
 
-Reactor tập hợp subprojects/modules, sắp xếp thứ tự và chạy lifecycle trên các projects đã chọn. Nó xét những quan hệ đã được instantiate như:
-- project dependency của module này vào module kia;
-- parent relationship;
-- plugin/module relationship;
-- build extension;
-- thứ tự khai `<modules>` khi không có ràng buộc khác.
+The Reactor collects subprojects/modules, determines execution order, and runs lifecycles across selected projects. It evaluates instantiated relationships such as:
+- project dependencies from one module to another;
+- parent relationships;
+- plugin/module relationships;
+- build extensions;
+- declared `<modules>` order when no other constraints apply.
 
-Chỉ có `dependencyManagement` không tự tạo dependency edge trong reactor; muốn project B build sau A vì B dùng A, phải có dependency thực trong POM B.
+`dependencyManagement` alone does not create a reactor dependency edge; for project B to build after A because B uses A, B's POM must declare a real dependency on A.
 
-### 5.2. Hai thao tác cần tách
+### 5.2. Separate Two Operations
 
-**Collect/discover:** Maven biết những module nào tồn tại và nằm trong reactor.
+**Collect/discover:** Maven determines which modules exist and belong to the reactor.
 
-**Select:** Maven quyết định module nào được build cho một CLI invocation, dựa vào current directory, `-f`, `-pl`, `-am`, `-amd`, `-rf` và profile modules.
+**Select:** Maven decides which modules run for a given CLI invocation based on current directory, `-f`, `-pl`, `-am`, `-amd`, `-rf`, and profile modules.
 
-Một profile khai thêm module vào root sẽ thay **collection**; `-pl :app` sau đó thay **selection**. Nếu pipeline mới xuất hiện/tắt profile, có thể build thiếu module dù cả hai bản Maven đều báo `BUILD SUCCESS`.
+A profile adding a module at root changes **collection**; `-pl :app` then changes **selection**. If a new pipeline introduces or drops a profile, it may omit modules even though both Maven versions report `BUILD SUCCESS`.
 
-### 5.3. Flags quan trọng
+### 5.3. Important Reactor Flags
 
-| Flag | Mục đích | Rủi ro khi nâng cấp |
+| Flag | Purpose | Upgrade Risk |
 | --- | --- | --- |
-| `-pl :app` | Chọn project theo artifactId | Có thể chỉ chọn app, thiếu upstream artifact |
-| `-pl :app -am` | Chọn app và upstream reactor dependencies | Thường phù hợp hơn build một module độc lập |
-| `-pl :api -amd` | Chọn api và downstream dependents | Tốt để kiểm thay đổi API lan tới app |
-| `-rf :app` | Resume từ app theo thứ tự reactor | Maven 3 có thể thiếu upstream artifact chưa install |
-| `--resume` / `-r` (Maven 4) | Resume previous failed reactor state | Không coi là có trên mọi bản Maven 3 |
-| `-N` | Non-recursive; chỉ project được chọn | Không kiểm cả multi-module build |
-| `-ff` | Fail fast, dừng ở lỗi đầu tiên | Dễ đo nhưng không thấy mọi lỗi độc lập |
-| `-fae` | Fail at end, cố build các module không phụ thuộc lỗi | Không được dùng làm điều kiện publish |
-| `-fn` | Fail never, có thể trả exit code 0 dù build fail | Tuyệt đối không cho release gate |
+| `-pl :app` | Select project by `artifactId` | May select only `app`, missing upstream artifacts |
+| `-pl :app -am` | Select `app` and upstream reactor dependencies | Generally safer than building one module in isolation |
+| `-pl :api -amd` | Select `api` and downstream dependents | Good for checking API change ripple into `app` |
+| `-rf :app` | Resume from `app` in reactor order | Maven 3 may lack uninstalled upstream artifacts |
+| `--resume` / `-r` (Maven 4) | Resume previous failed reactor state | Do not assume present on Maven 3 |
+| `-N` | Non-recursive; selected project only | Does not verify the full multi-module build |
+| `-ff` | Fail fast, stop at first failure | Easy to measure, hides independent failures |
+| `-fae` | Fail at end, build modules independent of failure | Never use as a publish condition |
+| `-fn` | Fail never, can return exit code 0 despite failures | Strictly forbidden for release gates |
 
-Thử CLI từ **root** với `-pl` selectors tường minh. Đừng chỉ so wall time khi một phiên bản thực ra build ít module hơn.
+Test CLI commands from **root** with explicit `-pl` selectors. Never compare wall-clock time alone if one version actually built fewer modules.
 
-### 5.4. Maven 4 cải thiện resume
+### 5.4. Maven 4 Improves Resume
 
-Maven 3 có một trường hợp nổi tiếng: sau khi module app fail, gợi ý `-rf :app` có thể fail ngay vì upstream dependency (api) đã build nhưng chưa `install`, và resume không build lại api. Maven 4 khắc phục vấn đề xử lý `--also-make`/resume trong nhiều tình huống và bổ sung `--resume` (`-r`), nhận biết những subprojects đã build thành công khi resume.
+Maven 3 has a well-known limitation: after `app` fails, the suggested `-rf :app` can fail immediately because an upstream dependency (`api`) was built earlier without `install`, and resuming skips rebuilding `api`. Maven 4 improves `--also-make`/resume handling in many cases and adds `--resume` (`-r`), aware of previously succeeded subprojects when resuming.
 
-Tuy vậy:
-- `-rf :app` vẫn có ý nghĩa **chọn từ một điểm reactor** và có thể bỏ upstream tùy selection.
-- Maven 4 resume cần build state thích hợp; không thay thế việc kiểm source/inputs khi CI container mới.
-- Maven 3 workaround an toàn thường là `mvn -pl :app -am verify` thay vì install tất cả upstream artifacts vào global local repo.
-- `-rf` và `-r` **không phải luôn cùng một chức năng**; đừng thay string đơn giản trong CI scripts mà không có integration test.
+However:
+- `-rf :app` still means **resume from a reactor point** and can omit upstream modules depending on selection.
+- Maven 4 resume relies on valid build state; it does not replace verifying source/inputs in a fresh CI container.
+- A safe Maven 3 workaround is typically `mvn -pl :app -am verify` instead of installing all upstream artifacts into the global local repo.
+- `-rf` and `-r` **are not always equivalent**; do not blindly string-replace in CI scripts without integration tests.
 
-### 5.5. Maven 4 root/subprojects và Model 4.1.0
+### 5.5. Maven 4 Root/Subprojects and Model 4.1.0
 
-Ở Maven 3/POM model 4.0.0:
+In Maven 3/POM model 4.0.0:
 
 ```xml
 <modules>
@@ -317,7 +317,7 @@ Tuy vậy:
 </modules>
 ```
 
-Trong POM model 4.1.0 của Maven 4, có cú pháp:
+In Maven 4 POM model 4.1.0, the syntax is:
 
 ```xml
 <subprojects>
@@ -326,90 +326,90 @@ Trong POM model 4.1.0 của Maven 4, có cú pháp:
 </subprojects>
 ```
 
-**Đây là hai fragments từ hai model versions khác nhau**, không thay thế tự động trong lab Maven 3-compatible. Maven 4 vẫn hỗ trợ `<modules>`, nhưng nó đã được đánh dấu deprecated trong model 4.1.0 và có thể bị loại ở tương lai.
+**These are two fragments from two different model versions**; do not swap them automatically in a Maven 3-compatible lab. Maven 4 still supports `<modules>`, though it is marked deprecated in model 4.1.0 and may be removed in the future.
 
-Root directory có thể được xác định bằng `.mvn` directory hoặc `root="true"` (trên POM model 4.1.0). Maven 4 còn cải thiện nhận diện subprojects khi chạy từ thư mục con và có behavior khác về module auto-discovery cho một số POM 4.1.0 setup. Cần kiểm reactor summary **thật**, không suy từ cây thư mục.
+Root directory can be marked by `.mvn` or `root="true"` (in POM model 4.1.0). Maven 4 also improves subproject detection when invoked from a subdirectory and behaves differently regarding module auto-discovery for certain POM 4.1.0 layouts. Check the **actual** reactor summary rather than inferring from the directory tree.
 
-### 5.6. Concurrent builder
+### 5.6. Concurrent Builder
 
-Maven 4 có lifecycle representation dạng tree với cơ chế phase scheduling chi tiết hơn, và có concurrent builder có thể được bật chủ động (ví dụ `-b concurrent` theo docs). Không giả định một build dùng Maven 4 tự nhiên chạy song song giống mọi kịch bản mặc định.
+Maven 4 introduces a tree-shaped lifecycle representation with finer-grained phase scheduling, plus an opt-in concurrent builder (e.g., `-b concurrent` per docs). Do not assume every Maven 4 build runs concurrently by default in all scenarios.
 
-Nếu thử builder này:
-- kiểm multi-module order và plugin thread safety;
-- tránh shared output directories;
-- so test reports, attached artifacts, install/deploy side effects;
-- tách nó khỏi thí nghiệm profiles và defaults.
+When testing this builder:
+- verify multi-module ordering and plugin thread safety;
+- avoid shared output directories;
+- compare test reports, attached artifacts, and install/deploy side effects;
+- isolate it from profile and default experiments.
 
-Một pipeline có kết quả khác khi bật concurrent builder phải được điều tra về race/state của plugins, không tự quy là bug Maven 4.
+If a pipeline yields different results under the concurrent builder, investigate plugin races/shared state rather than blaming a Maven 4 bug.
 
-## 6. Install và deploy: khác gì với verify?
+## 6. `install` and `deploy`: How Do They Differ from `verify`?
 
-### 6.1. Ba lệnh, ba phạm vi tác động
+### 6.1. Three Commands, Three Scopes of Impact
 
-| Lệnh | Tác dụng chính | Side effects |
+| Command | Primary Effect | Side Effects |
 | --- | --- | --- |
-| `mvn clean verify` | Compile/test/package và verify theo lifecycle | Tạo `target`, không mặc định install/publish |
-| `mvn clean install` | Verify rồi install artifacts của projects vào **local Maven repository** | Thay đổi `~/.m2/repository` (hoặc repo tùy chọn) |
-| `mvn clean deploy` | Verify, install và deploy theo lifecycle/bindings được áp dụng | Có thể upload remote artifacts và thay metadata |
+| `mvn clean verify` | Compile/test/package and verify lifecycle | Creates `target`, does not install/publish by default |
+| `mvn clean install` | Verify then install project artifacts into **local Maven repository** | Modifies `~/.m2/repository` (or configured repo) |
+| `mvn clean deploy` | Verify, install, and deploy per active lifecycle/bindings | Can upload remote artifacts and update metadata |
 
-Với Maven 3 default lifecycle, `deploy` đến sau `install`. Maven 4 dùng lifecycle tree và hỗ trợ một số cách thực hiện deploy mà không cần install như cách sắp xếp truyền thống, nhưng **compatibility default** được thiết kế nhằm giữ tương thích với nhiều Maven 3 projects.
+In Maven 3's default lifecycle, `deploy` follows `install`. Maven 4 uses a lifecycle tree supporting ways to perform deploy without traditional sequential install, yet **compatibility defaults** aim to preserve compatibility for Maven 3 projects.
 
-Vì vậy audit phải **quan sát plugin goals chạy thực tế**, không tự động kết luận “Maven 4 deploy luôn không install”. Với nhiều builds thường ngày, Apache Maven khuyến nghị **`mvn verify` thay cho `mvn clean install`**: reactor tự biết sibling dependencies, tránh ghi local repository nếu không cần.
+Therefore, audits must **observe the actual plugin goals executed**, rather than assuming "Maven 4 deploy never runs install". For routine builds, Apache Maven recommends **`mvn verify` over `mvn clean install`**: the reactor resolves sibling dependencies directly, avoiding unnecessary writes to the local repository.
 
-### 6.2. installAtEnd và deployAtEnd
+### 6.2. `installAtEnd` and `deployAtEnd`
 
-**`installAtEnd`** thuộc Maven Install Plugin; **`deployAtEnd`** thuộc Maven Deploy Plugin.
+**`installAtEnd`** belongs to Maven Install Plugin; **`deployAtEnd`** belongs to Maven Deploy Plugin.
 
-Hai cờ cùng trả lời câu hỏi: “Thực hiện tác động lên repository ngay lúc mỗi module tới lifecycle phase, hay trì hoãn cho tới cuối batch?”
+Both flags answer the same question: "Apply repository side effects immediately as each module reaches that lifecycle phase, or defer until the end of the batch?"
 
-- Khi `installAtEnd=false`, mỗi project có thể được install vào local repository trong own install phase. Nếu module sau fail, những module trước có thể đã được cài.
-- Khi `installAtEnd=true`, install requests được defer, giảm nguy cơ local repo có artifacts của một reactor build chưa toàn bộ thành công.
-- Khi `deployAtEnd=false`, mỗi project có thể upload sớm; module sau fail khiến remote có một phần release.
-- Khi `deployAtEnd=true`, deploy requests được gom rồi gửi khi các project có deploy execution đạt thời điểm batch; giảm nguy cơ publish trước lỗi ở modules trước đó.
+- When `installAtEnd=false`, each project can be installed into the local repository during its own install phase. If a later module fails, earlier modules are already installed.
+- When `installAtEnd=true`, install requests are deferred, reducing the chance of leaving artifacts from an incomplete reactor build in the local repo.
+- When `deployAtEnd=false`, each project can upload early; a later failure leaves a partial release remotely.
+- When `deployAtEnd=true`, deploy requests are queued and sent once participating deploy executions reach the batch point, reducing partial publishes prior to earlier module failures.
 
-### 6.3. Bảng mặc định phải kiểm
+### 6.3. Default Matrix to Verify
 
-| Môi trường/plugin | `installAtEnd` | `deployAtEnd` | Ý nghĩa |
+| Environment / Plugin | `installAtEnd` | `deployAtEnd` | Meaning |
 | --- | --- | --- | --- |
-| Maven Install Plugin 3.2.0 và Deploy Plugin 3.2.0 | `false` mặc định | `false` mặc định | Side effects per module trừ khi override |
-| Plugin/Maven 4 dòng mới theo migration guide | `true` mặc định | `true` mặc định | Deferred by default |
-| POM/CLI khai rõ true/false | Theo cấu hình hiệu lực | Theo cấu hình hiệu lực | Explicit policy có thể override default |
+| Maven Install Plugin 3.2.0 & Deploy Plugin 3.2.0 | `false` default | `false` default | Per-module side effects unless overridden |
+| Newer Maven 4 / plugin line per migration guide | `true` default | `true` default | Deferred by default |
+| POM/CLI explicitly sets `true`/`false` | Per effective config | Per effective config | Explicit policy can override default |
 
-**Chốt:** Mặc định gắn với **plugin implementation và phiên bản được thực thi**. Maven Core có thể cung cấp bindings mới cho plugin major tương ứng. Không so Maven 3 và Maven 4 trong khi vô tình dùng hai phiên bản plugin khác mà không ghi lại.
+**Key point:** defaults are tied to the **executed plugin implementation and version**. Maven Core can also supply updated default bindings for matching major plugins. Do not compare Maven 3 and Maven 4 while inadvertently running two different plugin versions without recording them.
 
-### 6.4. Deploy deferred không phải giao dịch atomic
+### 6.4. Deferred Deploy Is Not an Atomic Transaction
 
-**`deployAtEnd=true` không bảo đảm tất cả-or-không-gì-cả.** Theo tài liệu Deploy Plugin:
-- Một batch có nhiều repositories vẫn có thể deploy tuần tự; lỗi giữa batch để lại artifacts đã upload trước đó.
-- Một số modules không gắn deploy execution có thể chạy sau thời điểm batch flush và vẫn fail.
-- Module cấu hình `deployAtEnd=false` có thể upload sớm, không được “rút lại” bởi việc defer module khác.
-- Registry có immutable release policy; upload một phần có thể không rollback/redeploy được cùng version.
+**`deployAtEnd=true` does not guarantee all-or-nothing.** Per Deploy Plugin documentation:
+- A batch targeting multiple repositories may still deploy sequentially; a mid-batch failure leaves earlier uploaded artifacts behind.
+- Some modules without a deploy execution bound may run after the batch flush and still fail.
+- A module configured with `deployAtEnd=false` can upload early and cannot be "retracted" by deferring other modules.
+- Registries enforce immutable release policies; a partial upload may be impossible to roll back or redeploy under the same version.
 
-**Cần staging/promotion, repository policy, idempotency và manual recovery runbook** cho release nghiêm túc. Đừng viết báo cáo “atomic deploy” chỉ vì Maven có flag at-end.
+**Serious releases need staging/promotion, repository policies, idempotency, and a manual recovery runbook.** Never report "atomic deploy" merely because Maven has an at-end flag.
 
-### 6.5. Vấn đề local install pollution
+### 6.5. Local Install Pollution
 
-`mvn install` đưa artifacts vào local Maven repository. Trong CI/dev:
-- một run fail về sau có thể để lại artifacts đã install từ modules chạy trước;
-- các build sau có thể resolve chúng dù source hiện tại khác hoặc branch khác;
-- test resume Maven 3 có thể “tình cờ thành công” nhờ local repo cũ, khiến thiếu dependency build edge bị che khuất.
+`mvn install` places artifacts in the local Maven repository. In CI/dev:
+- a run failing later can leave installed artifacts from earlier modules behind;
+- subsequent builds can resolve them even when current source or branch differs;
+- a Maven 3 resume test can "accidentally succeed" thanks to stale local repo artifacts, hiding missing dependency build edges.
 
-Để audit:
-- dùng local repo cách ly khi cần;
-- so thời điểm path xuất hiện;
-- không xóa global `~/.m2` để tạo môi trường sạch;
-- dùng `mvn verify` cho regular CI;
-- chỉ dùng install khi thực sự cần tiêu thụ artifacts bên ngoài reactor hoặc để kiểm publish steps.
+To audit:
+- use isolated local repos when needed;
+- check timestamps when paths appear;
+- do not wipe global `~/.m2` just to get a clean environment;
+- use `mvn verify` for regular CI;
+- use `install` only when artifacts must be consumed outside the reactor or to test publish steps.
 
-## 7. Lab Java 17/JUnit 5: profiles và reactor thật
+## 7. Java 17/JUnit 5 Lab: Real Profiles and Reactor
 
-Bài thực hành gồm một parent aggregator, một thư viện `api`, một ứng dụng `app` phụ thuộc `api` và một module `report` chỉ xuất hiện khi bật profile `with-report`. Profile `ci-strict` đổi một property được filter vào resource. Nhờ đó:
-- `ci-strict` làm **đầu ra Java đổi**;
-- `with-report` làm **tập modules đổi**;
-- `-pl/-am/-amd` làm **tập modules chạy đổi**;
-- `installAtEnd/deployAtEnd` có thể được kiểm an toàn ở repository thử nghiệm.
+The lab contains a parent aggregator, an `api` library, an `app` application depending on `api`, and a `report` module present only when profile `with-report` is enabled. Profile `ci-strict` alters a property filtered into a resource. As a result:
+- `ci-strict` changes **Java output**;
+- `with-report` changes the **module set**;
+- `-pl/-am/-amd` changes the **executed module subset**;
+- `installAtEnd/deployAtEnd` can be tested safely in a sandbox repository.
 
-### 7.1. Cây thư mục
+### 7.1. Directory Tree
 
 ```text
 maven-upgrade-review-lab/
@@ -426,9 +426,9 @@ maven-upgrade-review-lab/
     └── pom.xml
 ```
 
-Cấu trúc này dùng **POM model 4.0.0** để test trên Maven 3 và Maven 4. Không tự chuyển sang `<subprojects>` trong lúc vẫn chạy Maven 3.
+This layout uses **POM model 4.0.0** for testing on both Maven 3 and Maven 4. Do not convert to `<subprojects>` while still running Maven 3.
 
-### 7.2. Root pom.xml đầy đủ
+### 7.2. Complete Root `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -506,18 +506,18 @@ Cấu trúc này dùng **POM model 4.0.0** để test trên Maven 3 và Maven 4.
 </project>
 ```
 
-Các điểm chủ đích:
-- Root có `pom` packaging, vừa làm aggregator vừa là parent.
-- Hai modules `api` và `app` luôn có mặt; `report` chỉ được collect khi `with-report` active.
-- `ci-strict` **không** tự thêm module; nó đổi property `demo.mode` từ `base` sang `strict`.
-- Giá trị cơ sở nằm trong `properties` **ngoài** profile, nên không biến mất do `activeByDefault`.
-- Versions Compiler/Resources/Surefire/JAR được pin, giảm khác biệt do Super POM giữa Maven versions.
-- Install/Deploy Plugins **3.2.0** được pin: trong lab, defaults của hai cờ at-end theo tài liệu 3.x là false trừ khi đưa flag/config tường minh.
-- Dùng `pluginManagement` để quản trị versions của default lifecycle plugins; nó không tự thêm một arbitrary goal vào lifecycle.
-- Không có `distributionManagement` trỏ tới production. Thực nghiệm deploy sẽ dùng `altDeploymentRepository` hướng tới folder riêng.
-- `1.0.0-SNAPSHOT` là version lab; không dùng như ví dụ phát hành immutable release thật.
+Deliberate design choices:
+- Root uses `pom` packaging, serving as both aggregator and parent.
+- `api` and `app` are always present; `report` is collected only when `with-report` is active.
+- `ci-strict` does **not** add modules; it switches `demo.mode` from `base` to `strict`.
+- The base value lives in `<properties>` **outside** profiles, so it will not disappear due to `activeByDefault`.
+- Compiler/Resources/Surefire/JAR versions are pinned, reducing Super POM variance across Maven versions.
+- Install/Deploy Plugins **3.2.0** are pinned: in the lab, both at-end flags default to `false` per 3.x docs unless explicitly passed/configured.
+- Uses `pluginManagement` to govern default lifecycle plugin versions; it does not bind arbitrary extra goals.
+- No `distributionManagement` pointing to production. Deploy experiments use `altDeploymentRepository` pointing to a local folder.
+- `1.0.0-SNAPSHOT` is a lab version; never use it as a real immutable release example.
 
-### 7.3. api/pom.xml đầy đủ
+### 7.3. Complete `api/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -535,9 +535,9 @@ Các điểm chủ đích:
 </project>
 ```
 
-`api` không có external dependencies. Module được build trước app do app khai dependency vào api, không phải chỉ do nó đứng trước trong `<modules>`.
+`api` has no external dependencies. It builds before `app` because `app` declares a dependency on `api`, not merely because `api` appears first in `<modules>`.
 
-### 7.4. api/src/main/java/dev/example/upgrade/ApiMarker.java
+### 7.4. `api/src/main/java/dev/example/upgrade/ApiMarker.java`
 
 ```java
 package dev.example.upgrade;
@@ -553,9 +553,9 @@ public final class ApiMarker {
 }
 ```
 
-Đây là class Java 17 hợp lệ, dùng để tạo một dependency edge thật trong reactor. Không có network, random hay dependency ngoài JDK.
+Valid Java 17 class creating a real dependency edge in the reactor. No network, randomness, or non-JDK dependencies.
 
-### 7.5. app/pom.xml đầy đủ
+### 7.5. Complete `app/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -596,17 +596,17 @@ public final class ApiMarker {
 </project>
 ```
 
-`app` phụ thuộc `api` cùng GAV version; Maven reactor có dependency edge thật. JUnit chỉ ở scope test. Resource filtering được bật để nội dung `review.properties` lấy từ `demo.mode`, minh họa profile activation làm output thay đổi.
+`app` depends on `api` at the same GAV version, creating a real reactor edge. JUnit is test scope only. Resource filtering is enabled so `review.properties` resolves `demo.mode`, demonstrating profile activation altering output.
 
-### 7.6. app/src/main/resources/review.properties
+### 7.6. `app/src/main/resources/review.properties`
 
 ```properties
 demo.mode=${demo.mode}
 ```
 
-Maven Resources Plugin sẽ filter property này trong phase `process-resources`. Không dùng `System.getenv()` để đo mode: goal là thử profile/effective POM, không thử environment variables. Khi profile không active, resource chứa `demo.mode=base`; khi active, chứa `demo.mode=strict`.
+Maven Resources Plugin filters this property during `process-resources`. Do not use `System.getenv()` to read the mode: the goal is testing profiles/effective POM, not environment variables. When the profile is inactive, the resource contains `demo.mode=base`; when active, `demo.mode=strict`.
 
-### 7.7. app/src/main/java/dev/example/upgrade/AppMain.java
+### 7.7. `app/src/main/java/dev/example/upgrade/AppMain.java`
 
 ```java
 package dev.example.upgrade;
@@ -656,9 +656,9 @@ public final class AppMain {
 }
 ```
 
-Code chỉ phụ thuộc Java 17 và class `ApiMarker`. Resource được đọc từ classpath; nếu filtering/config sai, method sẽ thấy một giá trị khác/missing. `Properties.load(Reader)` với UTF-8 cho khả năng xử lý Unicode rõ ràng.
+Depends only on Java 17 and `ApiMarker`. The resource is loaded from the classpath; if filtering/config breaks, the method sees a different/missing value. `Properties.load(Reader)` with UTF-8 handles Unicode cleanly.
 
-### 7.8. app/src/test/java/dev/example/upgrade/AppMainTest.java
+### 7.8. `app/src/test/java/dev/example/upgrade/AppMainTest.java`
 
 ```java
 package dev.example.upgrade;
@@ -690,9 +690,9 @@ final class AppMainTest {
 }
 ```
 
-Ba tests bảo đảm API stable, resource được filter thành một mode được hỗ trợ, và application nối đúng thông tin. Test chấp nhận cả `base` và `strict` **có chủ đích** vì bài sẽ chuyển profile để so outputs. Với CI production, thêm assertion về mode kỳ vọng từ release policy để không chấp nhận sai profile một cách vô ý.
+Three tests ensure a stable API, a resource filtered into a recognized mode, and the application combining them properly. Accepting both `base` and `strict` is **intentional** because the exercise toggles profiles to compare outputs. In production CI, assert the exact mode expected by release policy so an unintended profile cannot slip through.
 
-### 7.9. report/pom.xml đầy đủ
+### 7.9. Complete `report/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -710,174 +710,174 @@ Ba tests bảo đảm API stable, resource được filter thành một mode đ�
 </project>
 ```
 
-`report` không khai Java source hoặc test. Mục đích là chứng minh profile có thể thay tập project được reactor collect. Module này vẫn có artifact POM, nên `install`/`deploy` trên toàn reactor có thể ảnh hưởng nó; không coi module “không có code” là “không được publish”.
+`report` declares no Java sources or tests. Its purpose is demonstrating that a profile can change the project set collected by the reactor. This module still has a POM artifact, so full-reactor `install`/`deploy` affects it; never assume a "codeless" module is "not published".
 
-## 8. Chạy lab và xác nhận stdout
+## 8. Running the Lab and Verifying Stdout
 
-### 8.1. Build không profile, không install
+### 8.1. Build Without Profiles, Without Install
 
-Từ root `maven-upgrade-review-lab`:
+From root `maven-upgrade-review-lab`:
 
 ```bash
 mvn -version
 mvn -B -ntp clean verify
 ```
 
-Kỳ vọng Maven build các project root, api và app. Trong app, Surefire chạy 3 tests:
+Maven is expected to build `root`, `api`, and `app`. Inside `app`, Surefire runs 3 tests:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là **tóm tắt log**, không phải toàn bộ console output. Root và api không có JUnit tests, nên không được cộng 3 cho mỗi module.
+This is a **log summary**, not full console output. Root and `api` have no JUnit tests, so do not multiply 3 across every module.
 
-Trên Linux/macOS, chạy:
+On Linux/macOS, run:
 
 ```bash
 java -cp "api/target/classes:app/target/classes" dev.example.upgrade.AppMain
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 value=42;mode=base
 ```
 
-Trên Windows PowerShell/CMD, classpath separator là dấu chấm phẩy:
+On Windows PowerShell/CMD, the classpath separator is a semicolon:
 
 ```powershell
 java -cp "api/target/classes;app/target/classes" dev.example.upgrade.AppMain
 ```
 
-Stdout vẫn là `value=42;mode=base`.
+Stdout remains `value=42;mode=base`.
 
-### 8.2. Bật profile ci-strict
+### 8.2. Enable Profile `ci-strict`
 
 ```bash
 mvn -B -ntp -Pci-strict clean verify
 ```
 
-Sau build, cùng lệnh `java -cp` cho OS của bạn sẽ in:
+After building, the same `java -cp` command for your OS prints:
 
 ```text
 value=42;mode=strict
 ```
 
-Khi không bật profile nữa và chạy lại `clean verify`, output trở về `base`. Đây là bằng chứng **profile activation ảnh hưởng artifact/resource output**, dù Java source file không đổi.
+When disabling the profile and rerunning `clean verify`, output returns to `base`. This proves **profile activation alters artifact/resource output**, even though no Java source file changed.
 
-Nếu output không đổi:
-- kiểm `help:active-profiles` và effective POM;
-- kiểm `app/target/classes/review.properties`;
-- đảm bảo app đang dùng POM parent đúng;
-- xác minh lệnh `java` dùng đúng `target/classes` được build mới, không lấy JAR stale trong `~/.m2`;
-- kiểm CI settings có profile khác override property không.
+If output does not change:
+- check `help:active-profiles` and effective POM;
+- check `app/target/classes/review.properties`;
+- ensure `app` uses the right parent POM;
+- verify `java` runs against freshly built `target/classes`, not a stale JAR in `~/.m2`;
+- check whether CI settings have another profile overriding the property.
 
-### 8.3. Bật profile with-report
+### 8.3. Enable Profile `with-report`
 
 ```bash
 mvn -B -ntp -Pwith-report clean verify
 ```
 
-Maven Reactor Summary lúc này phải có thêm project `report` (packaging pom), ngoài root/api/app. Số projects trong summary **có thêm một**, dù report không cần compile Java.
+The Maven Reactor Summary must now include project `report` (`pom` packaging) alongside root/`api`/`app`. The project count in the summary increases **by one**, even though `report` compiles no Java.
 
-Nếu chỉ chạy không profile, module report **không nằm trong tập `<modules>` active** của root. Đừng nhầm việc directory `report/` tồn tại với việc Maven mặc định build nó ở POM model 4.0.0.
+Without the profile, `report` **is not in root's active `<modules>` set**. Do not confuse the `report/` directory existing on disk with Maven building it by default in POM model 4.0.0.
 
-### 8.4. Bật đồng thời hai profiles
+### 8.4. Enable Both Profiles Simultaneously
 
 ```bash
 mvn -B -ntp -Pci-strict,with-report clean verify
 ```
 
-Kỳ vọng:
-- Tập modules gồm root, api, app, report.
-- Application output là `value=42;mode=strict`.
-- Test module app chạy đúng 3 tests.
-- Không có local install hoặc remote deploy do chỉ chạy `verify`.
+Expectations:
+- Module set includes root, `api`, `app`, and `report`.
+- Application output is `value=42;mode=strict`.
+- `app` runs all 3 tests.
+- No local install or remote deploy occurs because only `verify` ran.
 
-Đó là một test quan trọng: **mỗi profile có thể tác động phần khác nhau của build model**, và interaction của profiles phải được kiểm thay vì so một flag duy nhất.
+This is a vital test: **each profile can affect a different part of the build model**, and profile interactions must be tested rather than testing one flag in isolation.
 
-## 9. Thử chọn module bằng reactor flags
+## 9. Testing Module Selection with Reactor Flags
 
-### 9.1. Chỉ app nhưng vẫn build upstream
+### 9.1. Only `app`, While Still Building Upstream
 
 ```bash
 mvn -B -ntp -pl :app -am clean verify
 ```
 
-Ở root, `-pl :app` chọn app theo artifactId; `-am` kéo các reactor dependencies cần thiết, đặc biệt api. Parent/aggregator có thể được xét theo reactor graph thực. Đây là cách bền vững hơn việc chỉ build `app` rồi trông chờ một JAR api cũ trong local repo.
+At root, `-pl :app` selects `app` by `artifactId`; `-am` pulls required reactor dependencies, specifically `api`. Parent/aggregator projects are included per the real reactor graph. This is far safer than building `app` alone and relying on an old `api` JAR in the local repo.
 
-### 9.2. API thay đổi, kiểm downstream app
+### 9.2. API Changed: Test Downstream `app`
 
 ```bash
 mvn -B -ntp -pl :api -amd verify
 ```
 
-`-amd` chọn api và những reactor projects phụ thuộc nó, nên app được xét. Với một codebase lớn, đây là cách kiểm tác động của API change mà không cần build mọi module không liên quan.
+`-amd` selects `api` and reactor projects depending on it, so `app` is included. In a large codebase, this verifies the impact of an API change without building unrelated modules.
 
-### 9.3. Resume trong Maven 3
+### 9.3. Resume in Maven 3
 
-Sau một failure ở app:
+After a failure in `app`:
 
 ```bash
 mvn -B -ntp -rf :app verify
 ```
 
-Có thể fail vì api chưa được install và không có trong resume reactor selection; trong lần build trước api đã pass nhưng `verify` không ghi JAR lên local repository. Đừng “fix” ngay bằng `mvn install` trên tất cả modules; có thể dùng:
+can fail because `api` was not installed and is absent from the resumed reactor selection; in the previous build `api` passed, yet `verify` did not write its JAR to the local repository. Do not "fix" this immediately with `mvn install` across all modules; instead use:
 
 ```bash
 mvn -B -ntp -pl :app -am verify
 ```
 
-Lệnh có upstream trong cùng reactor, giảm phụ thuộc local artifacts cũ.
+This keeps upstream modules in the same reactor, avoiding reliance on stale local artifacts.
 
-### 9.4. Resume trong Maven 4
+### 9.4. Resume in Maven 4
 
-Maven 4 bổ sung:
+Maven 4 adds:
 
 ```bash
 mvn -B -ntp --resume verify
 ```
 
-hoặc:
+or:
 
 ```bash
 mvn -B -ntp -r verify
 ```
 
-trong context **một reactor đã fail và có state phù hợp**. Đây là minh họa Maven 4 CLI, **không phải lệnh đầu tiên để chạy trong checkout mới chưa có failed build**. Behavior có thể thay theo builder và Maven version; test trên môi trường đang triển khai.
+in the context of **a previously failed reactor with saved state**. This illustrates Maven 4 CLI, **not the first command to run in a fresh checkout without a failed build**. Behavior can vary by builder and Maven version; test in your target environment.
 
-**Không đồng nhất `-r` với `-rf`**. `--resume-from :app` định vị module cụ thể, còn `--resume` có thể dùng thông tin build thất bại trước đó.
+**Do not equate `-r` with `-rf`**. `--resume-from :app` pins a specific starting module, whereas `--resume` uses saved prior failure state.
 
-### 9.5. Non-recursive không chứng minh toàn reactor
+### 9.5. Non-Recursive Does Not Verify the Whole Reactor
 
 ```bash
 mvn -B -ntp -N validate
 ```
 
-chỉ kiểm root project theo chế độ non-recursive. Nếu dùng nó như migration gate, bạn chưa kiểm Java modules, test resources, active profile modules hoặc install/deploy behavior trên toàn reactor.
+checks only the root project in non-recursive mode. Using this as a migration gate leaves Java modules, test resources, active profile modules, and full-reactor install/deploy behavior untested.
 
-## 10. Kiểm hành vi installAtEnd với repository riêng
+## 10. Testing `installAtEnd` with Isolated Repositories
 
-### 10.1. Vì sao phải cách ly local repository?
+### 10.1. Why Isolate the Local Repository?
 
-`mvn install` ghi artifacts vào local repo. Để so `installAtEnd=false` với `true` mà không làm bẩn `~/.m2/repository` người dùng, hãy dùng local repository riêng trong folder lab. Nó có thể tải lại dependencies/plugins, vì vậy lần đầu cần network.
+`mvn install` writes artifacts to the local repo. To compare `installAtEnd=false` vs `true` without polluting user `~/.m2/repository`, use dedicated local repositories inside the lab folder. They will download dependencies/plugins fresh, so network access is required on the first run.
 
-Linux/macOS, từ root:
+Linux/macOS, from root:
 
 ```bash
 mvn -B -ntp -Dmaven.repo.local=./.m2-install-immediate \
   -DinstallAtEnd=false clean install
 ```
 
-Sau đó:
+Then:
 
 ```bash
 mvn -B -ntp -Dmaven.repo.local=./.m2-install-deferred \
   -DinstallAtEnd=true clean install
 ```
 
-Hai lần này đều dự kiến **BUILD SUCCESS** vì project lab không có lỗi và plugin Install 3.2.0 có property `installAtEnd`. Các artifacts thường xuất hiện theo Maven repository layout:
+Both runs are expected to report **BUILD SUCCESS** because the lab project has no errors and Install Plugin 3.2.0 supports `installAtEnd`. Artifacts appear under the Maven repository layout:
 
 ```text
 .m2-install-deferred/dev/example/maven-upgrade-review-lab/1.0.0-SNAPSHOT/...
@@ -885,58 +885,58 @@ Hai lần này đều dự kiến **BUILD SUCCESS** vì project lab không có l
 .m2-install-deferred/dev/example/app/1.0.0-SNAPSHOT/...
 ```
 
-Snapshot filenames/metadata cụ thể do Maven plugin/version quyết định. Kiểm sự tồn tại các artifact POM/JAR, **không hard-code timestamped snapshot filename**.
+Exact snapshot filenames/metadata depend on Maven plugin/version. Verify the presence of POM/JAR artifacts **without hardcoding timestamped snapshot filenames**.
 
-### 10.2. Tạo một lỗi test có kiểm soát trong sandbox
+### 10.2. Create a Controlled Test Failure in Sandbox
 
-Nếu muốn quan sát sự khác nhau khi app fail:
-1. Trên **bản copy của demo** (không làm trên dự án thật), sửa `AppMainTest.apiValueStaysStable()` để tạm thời `assertEquals(41, ApiMarker.value())`. Đây là một test cố ý fail.
-2. Dùng **hai local repositories cách ly, chưa có artifacts của demo**.
-3. Chạy `mvn ... -DinstallAtEnd=false clean install` và ghi lại những artifacts đã được install trước khi app test fail.
-4. Chạy `mvn ... -DinstallAtEnd=true clean install` với một local repo khác.
-5. Kiểm folder `dev/example` trong mỗi repo để xem module nào có artifact.
-6. Hoàn nguyên assertion về **42**, chạy `verify` và xác nhận build xanh.
+To observe the difference when `app` fails:
+1. On a **copy of the demo** (never on a real project), temporarily edit `AppMainTest.apiValueStaysStable()` to `assertEquals(41, ApiMarker.value())`. This is an intentional test failure.
+2. Use **two isolated local repositories containing no demo artifacts yet**.
+3. Run `mvn ... -DinstallAtEnd=false clean install` and record which artifacts were installed before the `app` test failed.
+4. Run `mvn ... -DinstallAtEnd=true clean install` using the other local repo.
+5. Inspect `dev/example` inside each repo to see which modules have artifacts.
+6. Revert the assertion to **42**, run `verify`, and confirm the build is green.
 
-**Kỳ vọng logic:**
-- Immediate install có thể đã cài parent/api khi app fail, dù reactor build không thành công.
-- Deferred install giảm khả năng để lại artifacts mới trước lỗi, vì requests đang chờ tới thời điểm xử lý cuối.
-- Chỉ khẳng định những gì log và repository state **thực tế** cho thấy; khác biệt có thể phụ thuộc plugin version, execution bindings và module ordering.
+**Expected logic:**
+- Immediate install may already install `parent`/`api` before `app` fails, even though the reactor build failed.
+- Deferred install reduces partial artifacts prior to failure, because install requests wait until the end flush point.
+- Report only what logs and repository state **actually** show; differences can depend on plugin version, execution bindings, and module ordering.
 
-Không coi `installAtEnd=true` là một transaction database. Nó điều khiển thời điểm Maven Install Plugin ghi local artifacts, không rollback mọi external side effect trong build.
+Do not treat `installAtEnd=true` as a database transaction. It controls when Maven Install Plugin writes local artifacts, not rolling back external build side effects.
 
 ### 10.3. Windows PowerShell
 
-Một lệnh viết trên một dòng (tránh backslash continuation của Bash):
+Write as a single-line command (avoiding Bash backslash continuation):
 
 ```powershell
 mvn -B -ntp "-Dmaven.repo.local=./.m2-install-deferred" "-DinstallAtEnd=true" clean install
 ```
 
-Kiểm repository trong project:
+Inspect the repository inside the project:
 
 ```powershell
 Get-ChildItem -Path .m2-install-deferred/dev/example -Recurse -File
 ```
 
-Không chạy `Remove-Item -Recurse` trên `$HOME/.m2` để tái tạo môi trường; dùng một thư mục demo rõ tên là đủ.
+Never run `Remove-Item -Recurse` on `$HOME/.m2` to reset the environment; using a clearly named demo directory suffices.
 
-## 11. Kiểm deployAtEnd an toàn bằng file:// repository
+## 11. Safely Testing `deployAtEnd` with a `file://` Repository
 
-### 11.1. Tuyệt đối không dùng registry thật để thử lỗi
+### 11.1. Never Use a Real Registry to Test Failures
 
-Một lần `mvn deploy` không được sandbox có thể publish artifact thật, gây version conflict hoặc để lại partial release. Trong bài chỉ dùng repository `file://` riêng trên máy local. **Không cấu hình secrets hoặc distributionManagement production trong project lab.**
+An unsandboxed `mvn deploy` can publish real artifacts, cause version conflicts, or leave a partial release. In this lesson, use only a local `file://` repository. **Never configure secrets or production `distributionManagement` in a lab project.**
 
-Maven Deploy Plugin 3.2.0 hỗ trợ property `altDeploymentRepository` với format:
+Maven Deploy Plugin 3.2.0 supports `altDeploymentRepository` with the format:
 
 ```text
 repositoryId::repositoryUrl
 ```
 
-Không dùng format lịch sử 2.x `id::layout::url`, vì Deploy Plugin 3.x dùng format `id::url`.
+Do not use the historical 2.x format `id::layout::url`; Deploy Plugin 3.x uses `id::url`.
 
-### 11.2. Linux/macOS — preview repository
+### 11.2. Linux/macOS — Preview Repository
 
-Từ root lab, tạo folder không dùng cho artifact sản xuất:
+From lab root, create a non-production directory:
 
 ```bash
 mkdir -p /tmp/maven-upgrade-preview-repo
@@ -944,342 +944,342 @@ mvn -B -ntp -DaltDeploymentRepository=preview::file:///tmp/maven-upgrade-preview
   -DdeployAtEnd=true clean deploy
 ```
 
-Đây là **demo local** dùng Maven Deploy Plugin đã pin trong root POM. Nó có thể tạo POM/JAR/snapshot metadata dưới folder preview, nhưng không upload ra Internet. `file:///tmp/...` là URI absolute cho Unix. Không copy nguyên URL này vào Windows hoặc production.
+This is a **local demo** using the Maven Deploy Plugin pinned in the root POM. It creates POM/JAR/snapshot metadata under the preview folder without uploading to the Internet. `file:///tmp/...` is an absolute Unix URI; never copy this URL verbatim to Windows or production.
 
-Sau build:
+After building:
 
 ```bash
 find /tmp/maven-upgrade-preview-repo -type f
 ```
 
-Kỳ vọng có artifacts thuộc `dev/example` cho những modules tham gia reactor. Vì version là `SNAPSHOT`, Deploy Plugin có thể dùng timestamped snapshot metadata. **Không đưa ra đường dẫn filename chính xác khi Maven/metadata thay đổi.**
+Expect artifacts under `dev/example` for modules participating in the reactor. Because the version is `SNAPSHOT`, Deploy Plugin may write timestamped snapshot metadata. **Do not hardcode exact filenames when Maven/metadata varies.**
 
-### 11.3. Windows PowerShell — preview repository
+### 11.3. Windows PowerShell — Preview Repository
 
-Tạo trước folder riêng có quyền ghi:
+Create a writable directory first:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "C:\Temp\maven-upgrade-preview-repo"
 mvn -B -ntp '-DaltDeploymentRepository=preview::file:///C:/Temp/maven-upgrade-preview-repo' '-DdeployAtEnd=true' clean deploy
 ```
 
-Dạng URI sử dụng dấu `/` và ổ `C:`. Không đặt spaces trong URL mà chưa encode. Sau khi chạy:
+The URI uses forward slashes `/` and drive `C:`. Do not include unencoded spaces in the URL. Afterward:
 
 ```powershell
 Get-ChildItem -Path "C:\Temp\maven-upgrade-preview-repo" -Recurse -File
 ```
 
-Nếu transport `file://` không được hỗ trợ do runtime/custom extensions/permissions, đó là lỗi sandbox transport — **không chuyển sang Nexus/Maven Central production như workaround**.
+If `file://` transport is unsupported due to runtime/custom extensions/permissions, treat that as a sandbox transport issue—**never switch to production Nexus/Maven Central as a workaround**.
 
-### 11.4. So false với true trong sandbox
+### 11.4. Comparing `false` vs `true` in Sandbox
 
-Để so semantics trên Maven 3/plugin 3.x:
+To compare semantics on Maven 3/plugin 3.x:
 
 ```bash
 mvn -B -ntp -DaltDeploymentRepository=preview::file:///tmp/maven-upgrade-immediate \
   -DdeployAtEnd=false clean deploy
 ```
 
-và một run riêng dùng folder khác:
+and a separate run targeting another directory:
 
 ```bash
 mvn -B -ntp -DaltDeploymentRepository=preview::file:///tmp/maven-upgrade-deferred \
   -DdeployAtEnd=true clean deploy
 ```
 
-Với cả hai run thành công, artifacts cuối cùng có thể tương tự. **Khác biệt chính là thời điểm upload khi có lỗi ở module sau**. Để kiểm, có thể tạo lỗi JUnit có chủ đích như mục 10.2 trên **bản demo** rồi so folder contents/logs; sau đó khôi phục code và chạy `verify`.
+When both succeed, final artifacts may look similar. **The primary difference is upload timing when a later module fails.** To observe this, introduce an intentional JUnit failure as in Section 10.2 on a **demo copy** and compare folder contents/logs; then restore the code and run `verify`.
 
-### 11.5. Nhớ giới hạn at-end
+### 11.5. Remember the Limits of `at-end`
 
-Ngay cả khi `deployAtEnd=true`, nếu remote batch gặp lỗi giữa các uploads, một phần artifacts vẫn có thể tồn tại. Với production registry:
-- kiểm staging/close/release state;
-- xác nhận GAV nào đã hiện hữu;
-- không auto-retry một immutable release GAV;
-- có quy trình publish version mới/rollback promotion theo repository policy;
-- lưu build provenance và approved tag.
+Even with `deployAtEnd=true`, if a remote batch fails mid-upload, partial artifacts can remain. For production registries:
+- check staging/close/release state;
+- verify which GAVs already exist;
+- never auto-retry an immutable release GAV;
+- have a process to publish a new version or roll back staging promotion per repository policy;
+- store build provenance and approved tags.
 
-**Deferred deploy giảm nguy cơ xuất bản nửa chừng trước lỗi reactor, không biến toàn bộ deployment thành atomic transaction.**
+**Deferred deploy reduces partial publication risk prior to reactor errors; it does not make deployment an atomic transaction.**
 
-## 12. Maven 4: rà soát những thay đổi liên quan nhưng không nên gộp tùy tiện
+## 12. Maven 4: Related Changes Not to Combine Arbitrarily
 
-### 12.1. Cấu hình model bị Maven 4 kiểm nghiêm
+### 12.1. Model Configuration Strictly Validated by Maven 4
 
-Maven 3.9 có thể log warnings về duplicate plugin declarations. Maven 4 có thể fail với cấu hình không hợp lệ như cùng `groupId:artifactId` plugin bị khai trùng.
+Maven 3.9 may log warnings on duplicate plugin declarations. Maven 4 can fail on invalid configs such as declaring a plugin with the same `groupId:artifactId` twice.
 
-Trước khi nâng:
-- dọn warnings Maven 3;
-- ghim versions của plugins;
-- so effective POM;
-- chỉ dùng `--fail-on-severity WARN` trong Maven 4 khi team sẵn sàng xử lý warnings thành failures.
+Before upgrading:
+- clear Maven 3 warnings;
+- pin plugin versions;
+- compare effective POMs;
+- enable `--fail-on-severity WARN` in Maven 4 only when ready to turn warnings into failures.
 
-### 12.2. Directory properties bị thay
+### 12.2. Directory Properties Changed
 
-Hướng dẫn migration nêu các properties cũ như `executionRootDirectory` và `multiModuleProjectDirectory` bị deprecated hoặc removed. Maven 4 có public properties mới `project.rootDirectory`, `session.topDirectory` và `session.rootDirectory`.
+The migration guide notes legacy properties such as `executionRootDirectory` and `multiModuleProjectDirectory` are deprecated or removed. Maven 4 provides public properties `project.rootDirectory`, `session.topDirectory`, and `session.rootDirectory`.
 
-Khi scripts/plugins/profiles sử dụng path root:
-- tìm đúng chỗ đang dùng properties cũ;
-- kiểm cách Maven mới xác định root (có `.mvn` hoặc root attribute phù hợp);
-- không tự thay text trong POM model 4.0.0 bằng property chỉ có Maven 4 khi vẫn muốn build bằng Maven 3;
-- test từ root và thư mục con;
-- kiểm `-f` và CI working directory.
+When scripts/plugins/profiles reference root paths:
+- locate exact usages of old properties;
+- verify how the new Maven detects root (`.mvn` or appropriate `root` attribute);
+- do not replace text in a model 4.0.0 POM with Maven 4-only properties while Maven 3 builds remain required;
+- test from both root and subdirectories;
+- test `-f` and CI working directories.
 
-### 12.3. Lifecycle phase pre-/post- thay đổi
+### 12.3. `pre-`/`post-` Lifecycle Phases Changed
 
-Maven 4 có phases `before:integration-test` và `after:integration-test` thay cho cách tên `pre-integration-test`/`post-integration-test` truyền thống; có những aliases/deprecation theo version.
+Maven 4 introduces `before:integration-test` and `after:integration-test` replacing traditional `pre-integration-test`/`post-integration-test` names, with aliases/deprecations varying by version.
 
-Nếu project bind start/stop test database/containers vào pre/post phases:
-- đọc lifecycle migration docs;
-- xác minh Failsafe/integration-test ordering;
-- không đổi phase name giữa chừng khi còn Maven 3 support;
-- có test chứng minh service setup/teardown luôn chạy theo đúng chuỗi;
-- không để deployment bắt đầu trước khi integration tests/after-phase checks hoàn tất.
+If the project binds starting/stopping test databases/containers to pre/post phases:
+- read lifecycle migration docs;
+- verify Failsafe/integration-test ordering;
+- do not rename phases prematurely while Maven 3 support remains;
+- maintain tests proving service setup/teardown executes in exact order;
+- never let deployment begin before integration tests/after-phase checks complete.
 
-### 12.4. Super POM/default plugin versions
+### 12.4. Super POM/Default Plugin Versions
 
-Maven 4 thay Super POM và default plugin bindings. Dự án không pin plugin versions có thể chạy compiler/resources/install/deploy khác mà người sửa chỉ nghĩ mình nâng Maven binary.
+Maven 4 changes Super POM and default plugin bindings. Projects not pinning plugin versions may run different compiler/resources/install/deploy implementations when the operator only intended to swap the Maven binary.
 
-Mở:
+Inspect:
 - `mvn help:effective-pom`;
 - `mvn help:describe -Dplugin=... -Dgoal=... -Ddetail`;
-- build logs và reactor summary.
+- build logs and reactor summary.
 
-Pin plugin version giúp phân lập Core behavior và plugin behavior. **Không tự nâng mọi plugin lên 4.x khi vẫn muốn Maven 3 compatibility**: một số plugin major4 yêu cầu Maven 4.
+Pinning plugin versions isolates Core behavior from plugin behavior. **Do not upgrade every plugin to 4.x while Maven 3 compatibility is still needed**: some 4.x plugins require Maven 4.
 
-### 12.5. Maven 4 model 4.1.0 không phải bước đầu tiên
+### 12.5. Maven 4 Model 4.1.0 Is Not the First Step
 
-Các đặc tính như root attribute, `<subprojects>`, auto versioning và optional profile declarations nằm trong giai đoạn modernize, **sau** khi compat build đã chạy tốt. Nếu bật 4.1.0:
-- tạo branch migration riêng;
-- không quay lại gọi Maven 3 cho source POM;
-- kiểm published Consumer POM tương thích với consumers Maven 3 theo cơ chế Maven 4;
-- rà soát auto-discovery: project con nào xuất hiện thêm?
-- kiểm root detection từ subfolder;
-- so dependencies, BOM/parent coordinates và reactor output.
+Features like the `root` attribute, `<subprojects>`, automatic versioning, and optional profile declarations belong in the modernization phase, **after** compatibility builds succeed. If enabling 4.1.0:
+- create a separate migration branch;
+- stop invoking Maven 3 on the source POM;
+- verify published Consumer POMs remain compatible with Maven 3 consumers per Maven 4's mechanism;
+- audit auto-discovery: did extra subprojects appear?
+- check root detection from subfolders;
+- compare dependencies, BOM/parent coordinates, and reactor output.
 
-## 13. Kiểm CI/CD và quy trình phát hành
+## 13. Reviewing CI/CD and Release Workflows
 
-### 13.1. PR pipeline không nên install/deploy
+### 13.1. PR Pipelines Should Not Install/Deploy
 
-Một PR kiểm code chưa review nên chạy:
+A PR verifying unreviewed code should run:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-kèm `-P`/`-pl` tương ứng với matrix của dự án. Không cấp Maven remote deploy tokens cho PR, không dùng `-DskipTests` làm gate mặc định. Profiles mang tính bảo mật phải tồn tại thật; Maven 4 unknown-profile fail có thể giúp bắt lỗi cấu hình nhưng không thay mọi security checks.
+with `-P`/`-pl` matching the project matrix. Never grant Maven remote deploy tokens to PRs, and never use `-DskipTests` as a default gate. Security-related profiles must actually exist; Maven 4's unknown-profile failure catches typos, though it does not replace security checks.
 
-### 13.2. Release pipeline tách khỏi verification
+### 13.2. Separate Release Pipelines from Verification
 
-Một trình tự phù hợp:
-1. Checkout protected tag/commit đã duyệt.
-2. Dùng Maven Wrapper/JDK/plugin versions đã kiểm.
-3. Xác minh active profiles và reactor module list như baseline release.
-4. Chạy đầy đủ unit/integration tests (`verify` hoặc quality gates tương đương).
-5. Kiểm versions của parent/children và artifact metadata.
-6. Chọn chế độ publish theo **plugin version và at-end policy được duyệt**.
-7. Sử dụng staging repository hoặc registry policy hỗ trợ validation/promotion.
-8. Chỉ publish với credentials scoped đúng registry/job; có provenance/chữ ký theo policy.
-9. Ghi chính xác modules/artifacts đã xuất bản và xử lý partial publication nếu có lỗi.
+A sound sequence:
+1. Check out an approved protected tag/commit.
+2. Use verified Maven Wrapper/JDK/plugin versions.
+3. Confirm active profiles and reactor module list match the release baseline.
+4. Run full unit/integration tests (`verify` or equivalent quality gates).
+5. Verify parent/child versions and artifact metadata.
+6. Select publish mode per **approved plugin version and at-end policy**.
+7. Use a staging repository or registry supporting validation/promotion.
+8. Publish only with credentials scoped to that registry/job; attach provenance/signatures per policy.
+9. Record exact modules/artifacts published and handle partial publications if failures occur.
 
-### 13.3. Vì sao “mvn deploy” trong CI có thể nguy hiểm hơn “mvn verify”?
+### 13.3. Why Can `mvn deploy` in CI Be Riskier Than `mvn verify`?
 
-`deploy` có side effects vượt ngoài workspace. Một plugin version change hoặc profile change có thể:
-- thêm module report chưa từng xuất bản;
-- bỏ module app vì activation condition không còn đúng;
-- publish snapshot thay release;
-- thay repository ID/URL qua `distributionManagement`/profiles;
-- chạy một deploy goal ngoài ý muốn với `deployAtEnd=false`;
-- vô tình truyền token vào PR pipeline.
+`deploy` has side effects beyond the workspace. A plugin version or profile change can:
+- include a `report` module that was never meant to be published;
+- omit `app` because an activation condition stopped matching;
+- publish a snapshot instead of a release;
+- switch repository ID/URL via `distributionManagement`/profiles;
+- run an unintended deploy goal with `deployAtEnd=false`;
+- accidentally pass tokens into PR pipelines.
 
-**Không dựa vào một dòng BUILD SUCCESS để chứng minh artifact set phát hành đúng.** Kiểm inventory của remote registry/staging, GAV và checksums sau publish.
+**Never rely on a single `BUILD SUCCESS` line to prove the published artifact set is right.** Audit remote registry/staging inventory, GAVs, and checksums post-publish.
 
-### 13.4. Phạm vi lệnh chính xác
+### 13.4. Exact Scope of Commands
 
-- `verify` kiểm artifact theo Maven lifecycle.
-- `install` ghi local repo và có thể che lỗi reactor/resume.
-- `deploy` ghi remote repo hoặc `file://` target.
-- `-P` chọn profiles, có thể đổi dependencies/plugins/modules/repo.
-- `-pl/-am/-amd` chọn project graph.
-- `-rf/-r` liên quan resume, không có nghĩa dependency đã được cài.
-- `-T`/concurrent builder có thể đổi interleaving của logs/goals.
-- `-s settings.xml` có thể đổi mirrors/repositories/credentials.
-- `-Dmaven.repo.local` đổi local repository, hữu ích để kiểm pollution.
+- `verify` validates artifacts per the Maven lifecycle.
+- `install` writes to the local repo and can mask reactor/resume errors.
+- `deploy` writes to a remote repo or `file://` target.
+- `-P` selects profiles, potentially changing dependencies/plugins/modules/repos.
+- `-pl/-am/-amd` selects the project graph.
+- `-rf/-r` involves resuming, not guaranteeing dependencies were installed.
+- `-T`/concurrent builder can change log/goal interleaving.
+- `-s settings.xml` can change mirrors/repositories/credentials.
+- `-Dmaven.repo.local` changes the local repository, useful for checking pollution.
 
-Khi audit, lưu **cả command line** chứ không chỉ `mvn -version`.
+When auditing, save **the entire command line**, not only `mvn -version`.
 
-## 14. Bảng triệu chứng và nguyên nhân
+## 14. Symptom and Cause Table
 
-| Triệu chứng sau nâng cấp | Nguyên nhân khả dĩ | Kiểm/khắc phục |
+| Post-Upgrade Symptom | Likely Cause | Check / Fix |
 | --- | --- | --- |
-| Maven 4 fail `-Plegacy` | Profile không tồn tại | Sửa tên; nếu thật optional dùng `-P?legacy` |
-| Profile `activeByDefault` biến mất | Profile khác cùng POM được active | Đưa base properties ra ngoài profile |
-| CI và local chọn repo khác | Settings profiles/mirrors/JDK khác | So effective settings/active profiles |
-| Output vẫn base dù `-Pci-strict` | Profile không active, resource filtering sai | active-profiles, effective POM, target resource |
-| Bật profile nhưng module report mất | with-report không active hoặc selector filter | So reactor summary, `-P` và `-pl` |
-| Build thiếu app dù `verify` pass | Chỉ chọn `-pl :api`, không `-amd` | Kiểm reactor selection |
-| App không resolve api khi `-pl :app` | Thiếu upstream build hoặc local artifact | Thử `-pl :app -am verify` |
-| Maven 3 `-rf :app` fail lần hai | Upstream artifact chưa install | Dùng `-am` hoặc build lại upstream |
-| Maven 4 `-r` không làm gì | Chưa có failed reactor state | Tạo failure scenario và dùng đúng builder |
-| Module thứ tự thay | Dependency edges/profile modules khác | So actual POM dependencies và reactor logs |
-| Maven 4 từ thư mục con build khác | Improved subproject collection/root detection | Kiểm root, `-f`, active model |
-| Maven 4 báo duplicate plugin | Cấu hình POM từng warning | Hợp nhất plugin declarations |
-| Maven 4 lỗi old directory property | Property deprecated/removed | Dùng public root props khi drop Maven 3 |
-| Integration tests không chạy đúng phase | pre/post lifecycle migration | Kiểm bindings và logs |
-| Install không ghi JAR ngay sau api | `installAtEnd=true` | Kiểm plugin defaults/flags và end batch |
-| Local repo có artifact dù build fail | `installAtEnd=false` hoặc install trước failure | Isolated repo và log timing |
-| Remote có chỉ một số modules | `deployAtEnd=false` hoặc partial batch | Kiểm registry state; staging/provenance |
-| deployAtEnd=true nhưng vẫn partial | Batch không atomic, trailing modules | Không tuyên bố rollback toàn bộ |
-| Maven 4 & plugin3 vẫn install per-module | Plugin 3.x default false/pinned | Kiểm version/parameter thực |
-| Publish chậm/timeout sau nâng | More modules, new plugin transport, repo | Kiểm count/URL/timeout/runtime |
-| Install plugin báo incomplete artifact | packaging không tạo main artifact | Sửa packaging/attach artifact hợp lệ |
-| Deploy 401/403 | Credential/server ID/repository ACL | Kiểm settings và distributionManagement |
-| Deploy 409 | GAV tồn tại hoặc immutable policy | Không retry mù; kiểm remote state |
-| Deploy format sai | `id::layout::url` còn từ plugin 2.x | Dùng `id::url` với plugin 3/4 |
-| Build pass với `-fn` dù module fail | Fail-never exit policy | Không dùng cho release gate |
-| Maven4 dùng plugin version lạ | Super POM/defaults mới | Pin plugin versions |
-| File repository không thấy JAR | Deploy chưa chạy, URI/path sai | Kiểm file:// URL và plugin logs |
-| Resume sử dụng JAR cũ | Local repo polluted bởi install trước | Dùng isolated repo và `-am` |
-| SNAPSHOT metadata khác giữa modules | Version/metadata policies khác | Kiểm effective versions, timestamp/registry |
-| Maven4 `-b concurrent` lộ race | Plugin goals không thread-safe | Disable concurrent, sửa plugin state |
+| Maven 4 fails `-Plegacy` | Profile does not exist | Fix name; if truly optional, use `-P?legacy` |
+| `activeByDefault` profile vanishes | Another profile in same POM activated | Move base properties outside profiles |
+| CI and local pick different repos | Different settings profiles/mirrors/JDK | Compare effective settings/active profiles |
+| Output stays `base` despite `-Pci-strict` | Profile inactive or filtering wrong | `active-profiles`, effective POM, target resource |
+| Profile enabled yet `report` missing | `with-report` inactive or selector filtered | Check reactor summary, `-P`, and `-pl` |
+| Build omits `app` despite `verify` pass | Selected only `-pl :api` without `-amd` | Check reactor selection |
+| `app` cannot resolve `api` under `-pl :app` | Missing upstream build or local artifact | Try `-pl :app -am verify` |
+| Maven 3 `-rf :app` fails on second run | Upstream artifact uninstalled | Use `-am` or rebuild upstream |
+| Maven 4 `-r` does nothing | No saved failed reactor state | Create failure scenario and use right builder |
+| Module order changes | Changed dependency edges/profile modules | Check actual POM dependencies and reactor logs |
+| Maven 4 builds differently from subdir | Improved subproject collection/root detection | Check root, `-f`, active model |
+| Maven 4 reports duplicate plugin | POM config previously warned | Merge plugin declarations |
+| Maven 4 fails on old directory property | Deprecated/removed property | Use public root props once dropping Maven 3 |
+| Integration tests skip/misorder phase | pre/post lifecycle migration | Check bindings and logs |
+| Install doesn't write JAR right after `api` | `installAtEnd=true` | Check plugin defaults/flags and end batch |
+| Local repo gets artifacts on failed build | `installAtEnd=false` or earlier install | Isolated repo and log timing |
+| Remote receives only some modules | `deployAtEnd=false` or partial batch | Check registry state; staging/provenance |
+| `deployAtEnd=true` still partial | Non-atomic batch, trailing modules | Never claim whole-batch rollback |
+| Maven 4 + plugin 3 still installs per-module | Plugin 3.x defaults `false`/pinned | Verify actual plugin version/parameter |
+| Publish slows/times out after upgrade | More modules, new transport, repo | Check count/URL/timeout/runtime |
+| Install plugin reports incomplete artifact | Packaging emits no main artifact | Fix packaging/attach valid artifact |
+| Deploy 401/403 | Wrong credential/server ID/repository ACL | Check settings and `distributionManagement` |
+| Deploy 409 | GAV exists or immutable policy | Don't retry blindly; inspect remote state |
+| Invalid deploy format | `id::layout::url` leftover from plugin 2.x | Use `id::url` with plugin 3/4 |
+| Build passes with `-fn` despite module failure | Fail-never exit policy | Never use for release gates |
+| Maven 4 uses unexpected plugin version | New Super POM/defaults | Pin plugin versions |
+| File repo missing JARs | Deploy did not run, wrong URI/path | Check `file://` URL and plugin logs |
+| Resume picks up stale JAR | Local repo polluted by earlier install | Use isolated repo and `-am` |
+| SNAPSHOT metadata differs across modules | Different version/metadata policies | Check effective versions, timestamps/registry |
+| Maven 4 `-b concurrent` exposes race | Non-thread-safe plugin goals | Disable concurrent, fix plugin state |
 
-## 15. Quy trình điều tra theo thứ tự
+## 15. Ordered Investigation Procedure
 
-**Bước 1 — Giữ nguyên evidence:** Lưu logs, Maven/JDK/plugin versions, effective profiles, reactor summary, command line và repository state. Không xóa cache hay overwrite release artifact.
+**Step 1 — Preserve evidence:** Save logs, Maven/JDK/plugin versions, effective profiles, reactor summary, command line, and repository state. Do not wipe caches or overwrite release artifacts.
 
-**Bước 2 — So một trục tại một thời điểm:** Giữ POM model 4.0.0 và plugin3.x khi test Maven runtime; sau đó mới nâng plugin; cuối cùng mới xem POM 4.1.0.
+**Step 2 — Compare one axis at a time:** Keep POM model 4.0.0 and 3.x plugins when testing the Maven runtime; then upgrade plugins; finally inspect POM 4.1.0.
 
-**Bước 3 — Kiểm profiles:** Dùng `help:active-profiles` và `help:effective-pom`. Kiểm profile missing, activeByDefault, root/child/settings, OS/JDK/file conditions.
+**Step 3 — Check profiles:** Run `help:active-profiles` and `help:effective-pom`. Check missing profiles, `activeByDefault`, root/child/settings, OS/JDK/file conditions.
 
-**Bước 4 — Kiểm reactor:** So tập modules với/không với `with-report`, `-pl :app -am`, `-pl :api -amd`; xem changed selection và ordering.
+**Step 4 — Check reactor:** Compare module sets with/without `with-report`, `-pl :app -am`, `-pl :api -amd`; inspect selection and ordering differences.
 
-**Bước 5 — Kiểm lifecycle:** Quan sát `verify/install/deploy` goals và thời điểm install/deploy requests được flush. Kiểm explicit config vs plugin defaults.
+**Step 5 — Check lifecycle:** Observe `verify/install/deploy` goals and when install/deploy requests flush. Compare explicit config vs plugin defaults.
 
-**Bước 6 — Kiểm local repository:** Dùng `-Dmaven.repo.local=./.m2-sandbox` trong lab, kiểm xem artifacts có xuất hiện trước khi toàn reactor pass không.
+**Step 6 — Check local repository:** Use `-Dmaven.repo.local=./.m2-sandbox` in the lab to check whether artifacts appear before the whole reactor passes.
 
-**Bước 7 — Kiểm remote giả lập:** Chạy `deploy` tới repository `file://`, không production; so immediate/deferred bằng các folders riêng.
+**Step 7 — Check mock remote:** Run `deploy` to a `file://` repository, never production; compare immediate vs deferred in separate folders.
 
-**Bước 8 — Kiểm release safety:** Xem profiles/repository policies, tag approvals, artifacts GAV, attached artifacts, checksums và staging status; bảo đảm partial failure có runbook.
+**Step 8 — Check release safety:** Review profiles/repository policies, tag approvals, artifact GAVs, attached artifacts, checksums, and staging status; ensure partial failures have a runbook.
 
-**Bước 9 — Ghi regression tests:** Viết CI matrix để lần nâng Maven sau tiếp tục so active profiles, reactor inventory và at-end behavior.
+**Step 9 — Record regression tests:** Write a CI matrix so future Maven upgrades continuously verify active profiles, reactor inventory, and at-end behavior.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**1.** Vì sao `mvn -version` chưa đủ để tái hiện bug sau nâng cấp? Vì settings, profiles, plugin versions, JDK, POM model và flags còn ảnh hưởng build.
+**1.** Why is `mvn -version` insufficient to reproduce a post-upgrade bug? Because settings, profiles, plugin versions, JDK, POM model, and flags also shape the build.
 
-**2.** Maven 4 chạy `-Punknown` không tìm thấy profile thì sao? **Fail**; nếu thực sự optional có thể dùng `-P?unknown`.
+**2.** What happens when Maven 4 runs `-Punknown` and cannot find the profile? **Fails**; if truly optional, use `-P?unknown`.
 
-**3.** Dùng `-P?release-sign` chỉ để bỏ qua profile thiếu có an toàn không? **Không**, release signing là điều kiện bắt buộc; phải fail nếu thiếu.
+**3.** Is `-P?release-sign` safe just to skip a missing profile? **No**, release signing is mandatory; missing it must fail.
 
-**4.** Một profile activeByDefault bị mất khi kích hoạt ci-strict cùng POM? Đây là **hành vi có chủ đích**; đưa values cơ sở ra ngoài profile.
+**4.** Does an `activeByDefault` profile disappear when `ci-strict` in the same POM is activated? That is **intended behavior**; move base values outside profiles.
 
-**5.** Profiles trong parent được child thừa kế nguyên object không? **Không**; effects của profiles đã active có thể được kế thừa, implicit activation có tính cục bộ.
+**5.** Do children inherit parent profiles as raw objects? **No**; effects of active profiles can be inherited, while implicit activation is evaluated locally.
 
-**6.** Bật `with-report` làm thay điều gì? **Tập modules của reactor**, thêm report packaging pom.
+**6.** What does enabling `with-report` change? **The reactor's module set**, adding `report` (`pom` packaging).
 
-**7.** Bật `ci-strict` làm thay điều gì? **Property/resource output**, từ mode base sang strict.
+**7.** What does enabling `ci-strict` change? **Property/resource output**, shifting mode from `base` to `strict`.
 
-**8.** Khi không có profile, stdout AppMain là gì? **value=42;mode=base**.
+**8.** Without profiles, what is `AppMain` stdout? **`value=42;mode=base`**.
 
-**9.** Khi có ci-strict, stdout AppMain là gì? **value=42;mode=strict**.
+**9.** With `ci-strict`, what is `AppMain` stdout? **`value=42;mode=strict`**.
 
-**10.** `-pl :app -am` khác `-pl :app`? Thêm upstream reactor dependencies để app có thể build cùng api.
+**10.** How does `-pl :app -am` differ from `-pl :app`? It includes upstream reactor dependencies so `app` can build alongside `api`.
 
-**11.** `-pl :api -amd` thích hợp khi nào? Khi cần kiểm downstream modules bị ảnh hưởng bởi API change.
+**11.** When is `-pl :api -amd` appropriate? When testing downstream modules affected by an API change.
 
-**12.** Tại sao Maven 3 `-rf :app` có thể fail dù api vừa pass? Vì api không nằm trong resumed reactor và chưa được install vào local repo.
+**12.** Why can Maven 3 `-rf :app` fail even though `api` just passed? Because `api` is omitted from the resumed reactor and was not installed into the local repo.
 
-**13.** Maven 4 `-r` có giống `-rf :app` không? **Không**; một cái resume previous failure state, cái kia resume từ module chỉ định.
+**13.** Is Maven 4 `-r` identical to `-rf :app`? **No**; one resumes saved prior failure state, while the other resumes from a named module.
 
-**14.** Vì sao `mvn verify` thường nên là default CI build? Vì không ghi artifacts vào local/remote repositories và reactor vẫn quản lý sibling modules.
+**14.** Why should `mvn verify` normally be the default CI build? Because it avoids writing artifacts to local/remote repos while the reactor still resolves sibling modules.
 
-**15.** Install Plugin 3.2.0 có `installAtEnd` mặc định gì? **false** nếu không override.
+**15.** What is Install Plugin 3.2.0's default `installAtEnd`? **`false`** unless overridden.
 
-**16.** Deploy Plugin 3.2.0 có `deployAtEnd` mặc định gì? **false** nếu không override.
+**16.** What is Deploy Plugin 3.2.0's default `deployAtEnd`? **`false`** unless overridden.
 
-**17.** Theo Maven4 migration guide, hai defaults đó hướng tới gì? **true** trong các plugin versions tương ứng Maven 4.
+**17.** Per the Maven 4 migration guide, what do those two defaults move toward? **`true`** in the corresponding Maven 4-compatible plugin versions.
 
-**18.** Nếu đang dùng Maven4 nhưng project vẫn pin Install Plugin 3.2.0, có chắc at-end true không? **Không**; phải kiểm plugin default/config thực tế.
+**18.** If running Maven 4 while the project still pins Install Plugin 3.2.0, is at-end guaranteed `true`? **No**; verify actual plugin defaults/config.
 
-**19.** `deployAtEnd=true` có bảo đảm atomic publish toàn bộ reactor không? **Không**; batch có thể partial, một số modules có thể chạy sau flush.
+**19.** Does `deployAtEnd=true` guarantee an atomic publish across the whole reactor? **No**; batches can be partial, and trailing modules can execute after flush.
 
-**20.** Vì sao không thử `mvn deploy` lên Maven Central production để kiểm lỗi? Vì upload có side effect khó/không thể hoàn tác.
+**20.** Why never test errors by running `mvn deploy` against production Maven Central? Because uploads have irreversible or hard-to-undo side effects.
 
-**21.** Format `altDeploymentRepository` hiện tại là gì? **id::url** với Deploy Plugin 3/4, không dùng layout ở giữa.
+**21.** What is the current `altDeploymentRepository` format? **`id::url`** for Deploy Plugin 3/4, without layout in the middle.
 
-**22.** Vì sao `-fn` nguy hiểm trong release CI? Có thể trả exit code 0 dù một module fail.
+**22.** Why is `-fn` dangerous in release CI? It can return exit code 0 even when a module fails.
 
-**23.** Model `4.1.0` có dùng được để build lại với Maven 3 không? **Không**; nên migrate sau compatibility phase.
+**23.** Can model `4.1.0` be used to build again with Maven 3? **No**; migrate only after the compatibility phase.
 
-**24.** Chỉ đổi `<modules>` thành `<subprojects>` trong POM model 4.0.0 có đúng không? **Không**; `<subprojects>` là feature model 4.1.0.
+**24.** Is changing `<modules>` to `<subprojects>` inside a model 4.0.0 POM valid? **No**; `<subprojects>` is a model 4.1.0 feature.
 
-**25.** Vì sao điều kiện `-Pwith-report` có thể làm phát hành thêm artifact POM? Vì module report packaging pom có lifecycle install/deploy.
+**25.** Why can `-Pwith-report` cause publishing an extra POM artifact? Because `report` (`pom` packaging) participates in `install`/`deploy` lifecycles.
 
-**26.** Khi Maven 4 fail vì duplicate plugin declaration, có nên tắt validation không? **Không**; sửa POM, hợp nhất plugin declarations.
+**26.** When Maven 4 fails due to a duplicate plugin declaration, should you disable validation? **No**; fix the POM by merging plugin declarations.
 
-**27.** Vì sao việc nâng Maven 4 có thể thay các plugin defaults? Vì Super POM/core bindings/plugin versions có thể khác; cần pin versions.
+**27.** Why can upgrading to Maven 4 alter plugin defaults? Because Super POM/core bindings/plugin versions may differ; pin versions.
 
-**28.** Điều gì phải được lưu sau thử deploy file://? Tên GAV, artifact paths, trạng thái uploads, thời điểm flush và các lỗi/partial.
+**28.** What must be saved after testing a `file://` deploy? GAV names, artifact paths, upload statuses, flush timing, and any errors/partials.
 
-## 17. Checklist quyết định go/no-go khi nâng Maven
+## 17. Go/No-Go Decision Checklist for Upgrading Maven
 
-### Trước migration
+### Before Migration
 
-- [ ] Đã chốt Maven 3.9.x/JDK17 baseline có log và checksum.
-- [ ] Maven Wrapper/CI image/JAVA_HOME đã được kiểm.
-- [ ] Các Maven plugins quan trọng có versions tường minh.
-- [ ] Không còn duplicate plugins/malformed POM warnings quan trọng.
-- [ ] Có danh sách profiles mặc định, CI, release và settings profiles.
-- [ ] Đã ghi lại active profiles và effective POM của từng module.
-- [ ] Đã lưu reactor summary và project selections với mọi `-P` quan trọng.
-- [ ] Có snapshots của local/remote artifact states cần audit, không chứa secrets.
-- [ ] `verify` và unit/integration tests chạy đầy đủ trước publish.
+- [ ] Maven 3.9.x/JDK 17 baseline locked with logs and checksums.
+- [ ] Maven Wrapper/CI image/`JAVA_HOME` verified.
+- [ ] Key Maven plugins have explicit pinned versions.
+- [ ] No duplicate plugins or major malformed POM warnings left.
+- [ ] Default, CI, release, and settings profiles inventoried.
+- [ ] Active profiles and each module's effective POM recorded.
+- [ ] Reactor summary and project selections recorded for every key `-P`.
+- [ ] Non-secret snapshots of local/remote artifact states captured for audit.
+- [ ] `verify` and unit/integration tests pass fully prior to publishing.
 
-### Profiles và reactor
+### Profiles and Reactor
 
-- [ ] Không có `-P` trỏ profile thiếu một cách vô ý.
-- [ ] Optional `-P?x` chỉ dùng cho tùy chọn thật, không che gate bảo mật.
-- [ ] Không đặt mọi base config trong `activeByDefault` có thể bị tắt.
-- [ ] Settings/OS/JDK/file activation được kiểm ở CI và developers.
-- [ ] Profile modules xuất hiện/biến mất đúng kỳ vọng.
-- [ ] `-pl/-am/-amd` chọn đủ upstream/downstream modules.
-- [ ] Resume commands đã được thử khi module sau fail.
-- [ ] Không dùng `-N` để khẳng định whole-reactor QA.
-- [ ] Không dùng `-fn` làm condition publish.
-- [ ] Nếu dùng Maven4 concurrent builder, plugins thread safety đã được kiểm.
+- [ ] No `-P` points unintentionally to a missing profile.
+- [ ] Optional `-P?x` used only for genuinely optional flags, never hiding security gates.
+- [ ] Base configs not placed inside `activeByDefault` where they can silently deactivate.
+- [ ] Settings/OS/JDK/file activations checked across CI and developer machines.
+- [ ] Profile modules appear/disappear as expected.
+- [ ] `-pl/-am/-amd` selects all required upstream/downstream modules.
+- [ ] Resume commands tested when a later module fails.
+- [ ] `-N` never used to claim whole-reactor QA.
+- [ ] `-fn` never used as a publish condition.
+- [ ] If using Maven 4 concurrent builder, plugin thread safety verified.
 
-### Install/deploy
+### Install/Deploy
 
-- [ ] Phân biệt chính xác `mvn verify`, `install` và `deploy`.
-- [ ] Install/Deploy Plugin versions thực tế đã được xác nhận.
-- [ ] `installAtEnd`/`deployAtEnd` được chốt explicit hoặc default theo đúng plugin version.
-- [ ] Đã so local repo immediate vs deferred bằng isolated caches.
-- [ ] Đã thử file:// deploy và failure scenario trong sandbox.
-- [ ] Không gọi `deployAtEnd=true` là atomic transaction.
-- [ ] Những modules POM-only/attachments cũng được tính vào artifact inventory.
-- [ ] Publisher secrets không tồn tại trong PR pipeline.
-- [ ] Repository ID, URL, settings server ID và ACL đã được đối chiếu.
-- [ ] Có staging/promotion/partial-deploy recovery; không retry immutable GAV mù.
-- [ ] Release job xác minh protected source/tag, versions và test gates.
-- [ ] Không đưa Maven 4-only POM 4.1.0 vào giai đoạn Maven3 compatibility.
+- [ ] `mvn verify`, `install`, and `deploy` accurately distinguished.
+- [ ] Actual Install/Deploy Plugin versions confirmed.
+- [ ] `installAtEnd`/`deployAtEnd` explicitly fixed or aligned with the exact plugin version default.
+- [ ] Immediate vs deferred local repo compared using isolated caches.
+- [ ] `file://` deploy and failure scenario tested in sandbox.
+- [ ] `deployAtEnd=true` never described as an atomic transaction.
+- [ ] POM-only/attached artifacts included in artifact inventory.
+- [ ] Publisher secrets absent from PR pipelines.
+- [ ] Repository ID, URL, settings server ID, and ACLs cross-checked.
+- [ ] Staging/promotion/partial-deploy recovery in place; never retry immutable GAVs blindly.
+- [ ] Release job verifies protected source/tag, versions, and test gates.
+- [ ] Maven 4-only POM 4.1.0 kept out of the Maven 3 compatibility phase.
 
-### Kết quả
+### Outcomes
 
-- [ ] Cùng source/flags có active profiles và reactor inventory như kỳ vọng.
-- [ ] Java output base/strict trong lab khớp hai cases.
-- [ ] Test count là 3 tại module app; tests không bị skip.
-- [ ] Artifacts từ install/deploy có GAV và scope module đúng.
-- [ ] Không publish trước khi toàn bộ release gates đã pass.
-- [ ] Rủi ro breaking change đã có owner và rollback path.
-- [ ] CI matrix dùng đúng Maven binary mỗi case.
-- [ ] Plugin/CLI/model migration được tách thành các commit nhỏ.
-- [ ] Có báo cáo evidence để review/go-no-go trước production upgrade.
+- [ ] Same source/flags produce expected active profiles and reactor inventory.
+- [ ] `base`/`strict` Java outputs match in both lab cases.
+- [ ] Test count is 3 in `app`; tests are not skipped.
+- [ ] Artifacts from install/deploy match expected GAVs and module scopes.
+- [ ] No publishing before all release gates pass.
+- [ ] Breaking-change risks have assigned owners and rollback paths.
+- [ ] CI matrix runs the exact intended Maven binary per case.
+- [ ] Plugin/CLI/model migrations split into small commits.
+- [ ] Evidence report ready for go/no-go review before production upgrade.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Khi nâng Maven, ba vùng dễ tạo khác biệt dây chuyền là **profiles**, **reactor** và **side effects của install/deploy**. Profiles quyết định effective POM, dependencies và đôi khi cả tập modules. Reactor quyết định dự án nào được build, thứ tự và khả năng resume. Install/Deploy Plugins quyết định khi nào artifact ra khỏi workspace sang local hoặc remote repositories.
+When upgrading Maven, three areas prone to cascading differences are **profiles**, **reactor**, and **install/deploy side effects**. Profiles govern the effective POM, dependencies, and sometimes the module set itself. The reactor governs which projects build, their order, and resume behavior. Install/Deploy Plugins govern when artifacts leave the workspace for local or remote repositories.
 
-Để tránh lỗi khó truy vết, hãy **chốt baseline trên Maven 3.9**, thử Maven 4 với POM 4.0.0 và plugin versions đã pin, kiểm từng profile/module/phase, rồi mới nâng plugins hoặc model 4.1.0. Dùng `mvn verify` làm default build, kiểm `installAtEnd`/`deployAtEnd` theo **plugin version**, và không dùng flag at-end như một đảm bảo atomic publishing. Mọi thay đổi phải được chứng minh bằng logs, reactor summary, effective POM, artifact inventory và sandbox deploy trước khi áp dụng cho release thật.
+To avoid hard-to-trace failures, **lock down the Maven 3.9 baseline**, test Maven 4 with POM 4.0.0 and pinned plugin versions, verify every profile/module/phase, and only then upgrade plugins or model 4.1.0. Use `mvn verify` as the default build, check `installAtEnd`/`deployAtEnd` by **plugin version**, and never treat an at-end flag as an atomic publishing guarantee. Every change must be backed by logs, reactor summaries, effective POMs, artifact inventories, and sandbox deploys before applying to real releases.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Starting with Maven 4: migration guide](https://maven.apache.org/guides/mini/guide-migration-to-mvn4)
 - [Apache Maven — What's new in Maven 4?](https://maven.apache.org/whatsnewinmaven4.html)

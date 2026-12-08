@@ -1,57 +1,57 @@
-# Tomcat cung cấp gì và không bao phủ toàn bộ Jakarta EE như thế nào
+# What Tomcat provides and how it does not cover all of Jakarta EE
 
-Apache Tomcat là một **servlet container** mã nguồn mở dùng để chạy ứng dụng web Java. Tomcat tiếp nhận kết nối HTTP, quản lý vòng đời ứng dụng web, tạo và điều phối servlet, xử lý session, phục vụ trang JSP và hỗ trợ WebSocket. Nhờ vậy, một ứng dụng dùng Servlet API, JSP hoặc các framework web chạy trên Servlet có thể được triển khai dưới dạng WAR trên Tomcat.
+Apache Tomcat is an open-source **servlet container** used to run Java web applications. Tomcat accepts HTTP connections, manages web application lifecycles, creates and dispatches servlets, handles sessions, serves JSP pages, and supports WebSocket. As a result, an application using the Servlet API, JSP, or Servlet-based web frameworks can be deployed as a WAR on Tomcat.
 
-Tuy nhiên, Tomcat chỉ triển khai **một tập con các công nghệ thuộc hệ sinh thái Jakarta EE**. Nó không phải là một bản triển khai đầy đủ của Jakarta EE Platform hay Jakarta EE Web Profile. Các dịch vụ doanh nghiệp như CDI, JPA, EJB, JTA, JMS hoặc Jakarta Batch cần được cung cấp bởi thư viện, dịch vụ bên ngoài hay một application server khác.
+However, Tomcat implements **only a subset of the technologies in the Jakarta EE ecosystem**. It is not a full implementation of the Jakarta EE Platform or the Jakarta EE Web Profile. Enterprise services such as CDI, JPA, EJB, JTA, JMS, or Jakarta Batch must be provided by libraries, external services, or another application server.
 
-Hiểu đúng ranh giới này giúp chọn runtime phù hợp, khai báo dependency chính xác và tránh tình huống ứng dụng biên dịch thành công nhưng thiếu dịch vụ khi chạy trên production.
+Understanding this boundary properly helps you choose the right runtime, declare dependencies accurately, and avoid situations where an application compiles successfully but lacks required services when running in production.
 
-## 1. Đặt Tomcat vào đúng vị trí
+## 1. Placing Tomcat in the right position
 
-### Jakarta EE là một tập hợp đặc tả
+### Jakarta EE is a set of specifications
 
-Jakarta EE định nghĩa các API và quy tắc hành vi chuẩn cho ứng dụng Java phía máy chủ. Một đặc tả mô tả hợp đồng mà ứng dụng có thể sử dụng; một runtime tương thích phải cung cấp phần triển khai tương ứng để ứng dụng thực sự chạy được.
+Jakarta EE defines standard APIs and behavioral rules for server-side Java applications. A specification describes a contract an application can use; a compatible runtime must supply the corresponding implementation for the application to actually run.
 
-Jakarta EE được tổ chức thành các profile có phạm vi khác nhau:
+Jakarta EE is organized into profiles with different scopes:
 
-| Profile | Phạm vi chính | Ví dụ công nghệ |
+| Profile | Primary scope | Example technologies |
 |---|---|---|
-| **Core Profile** | Nền tảng tối thiểu cho các ứng dụng dịch vụ | Dependency Injection Lite, Interceptors, JSON Processing, JSON Binding, RESTful Web Services |
-| **Web Profile** | Core Profile cộng các dịch vụ thường dùng trong ứng dụng web | Servlet, Pages, WebSocket, CDI, Persistence, Transactions, Validation, Security, Faces, Concurrency |
-| **Platform** | Toàn bộ các dịch vụ của Web Profile và các dịch vụ doanh nghiệp mở rộng | Enterprise Beans, Messaging, Mail, Batch, Connectors, XML Web Services |
+| **Core Profile** | Minimal foundation for service applications | Dependency Injection Lite, Interceptors, JSON Processing, JSON Binding, RESTful Web Services |
+| **Web Profile** | Core Profile plus services commonly used in web applications | Servlet, Pages, WebSocket, CDI, Persistence, Transactions, Validation, Security, Faces, Concurrency |
+| **Platform** | All Web Profile services plus extended enterprise services | Enterprise Beans, Messaging, Mail, Batch, Connectors, XML Web Services |
 
-Các profile này là những tập hợp đặc tả có quan hệ bao hàm. Chúng không phải ba tên gọi khác nhau cho cùng một máy chủ. Một runtime có thể hỗ trợ một số đặc tả mà không triển khai toàn bộ một profile.
+These profiles are nested sets of specifications. They are not three different names for the same server. A runtime can support certain specifications without implementing an entire profile.
 
-Tomcat nằm ở lớp web container. Apache mô tả Tomcat là một triển khai mã nguồn mở của **một phần** các công nghệ Jakarta EE. Trọng tâm của nó là Servlet và các công nghệ web liên quan. Vì vậy, việc một ứng dụng chạy được Servlet trên Tomcat không đồng nghĩa ứng dụng đó có sẵn mọi dịch vụ trong Jakarta EE.
+Tomcat sits at the web container layer. Apache describes Tomcat as an open-source implementation of **a portion** of Jakarta EE technologies. Its focus is Servlet and related web technologies. Therefore, an application running Servlets on Tomcat does not imply the application has every Jakarta EE service available out of the box.
 
-### Phân biệt HTTP server, servlet container và application server
+### Distinguishing HTTP server, servlet container, and application server
 
-Ba khái niệm này có vùng chức năng giao nhau nhưng không đồng nghĩa:
+These three concepts have overlapping functional areas but are not synonymous:
 
-- **HTTP server** nhận kết nối HTTP, xử lý giao thức và có thể trả về tài nguyên tĩnh như HTML, CSS, JavaScript hoặc hình ảnh.
-- **Servlet container** bổ sung môi trường thực thi ứng dụng web Java: nạp ứng dụng, tạo servlet, gọi các phương thức vòng đời, quản lý request/response, filter, listener, session và một số dịch vụ web tiêu chuẩn.
-- **Application server** thường cung cấp servlet container cùng nhiều dịch vụ doanh nghiệp khác như CDI, JPA, EJB, JTA, JMS, quản lý tài nguyên và tích hợp hệ thống.
+- **HTTP server** accepts HTTP connections, handles the protocol, and can return static resources such as HTML, CSS, JavaScript, or images.
+- **Servlet container** adds the Java web application runtime environment: loading applications, creating servlets, invoking lifecycle methods, managing requests/responses, filters, listeners, sessions, and certain standard web services.
+- **Application server** typically provides a servlet container alongside many other enterprise services such as CDI, JPA, EJB, JTA, JMS, resource management, and system integration.
 
-Tomcat có connector để nhận HTTP và có thể phục vụ tài nguyên tĩnh, nhưng điểm cốt lõi của nó là servlet container. Nó cung cấp nhiều chức năng hơn một HTTP server thuần túy, đồng thời có phạm vi hẹp hơn một Jakarta EE application server đầy đủ.
+Tomcat has connectors to accept HTTP and can serve static resources, but its core is a servlet container. It provides more functionality than a pure HTTP server, while having a narrower scope than a full Jakarta EE application server.
 
-## 2. Những gì Tomcat cung cấp
+## 2. What Tomcat provides
 
-### 2.1. Môi trường thực thi Servlet
+### 2.1. Servlet execution environment
 
-Servlet là nền tảng của mô hình ứng dụng web Java truyền thống. Tomcat triển khai Servlet API và quản lý vòng đời của các thành phần web trong một ứng dụng.
+Servlets are the foundation of the traditional Java web application model. Tomcat implements the Servlet API and manages the lifecycle of web components within an application.
 
-Khi một ứng dụng web được triển khai, Tomcat đọc cấu hình, tạo web application context, nạp các lớp cần thiết và khởi tạo các thành phần được khai báo. Khi có request phù hợp, container tìm servlet đích, áp dụng filter chain rồi gọi servlet để xử lý request và tạo response.
+When a web application is deployed, Tomcat reads the configuration, creates the web application context, loads required classes, and initializes declared components. When a matching request arrives, the container finds the target servlet, applies the filter chain, and invokes the servlet to process the request and produce a response.
 
-Các khả năng tiêu biểu gồm:
+Typical capabilities include:
 
-- `HttpServlet`, `HttpServletRequest` và `HttpServletResponse` để xử lý HTTP request/response.
-- `Filter` để kiểm tra, bổ sung hoặc biến đổi request/response trước và sau servlet, ví dụ ghi log, kiểm tra header hoặc áp dụng bộ lọc bảo mật.
-- `ServletContextListener` và các listener khác để nhận sự kiện trong vòng đời ứng dụng, session hoặc request.
-- URL mapping bằng annotation như `@WebServlet`, `@WebFilter`, `@WebListener`, hoặc bằng `web.xml`.
-- Request dispatching, multipart upload, asynchronous processing và quản lý session theo phạm vi mà phiên bản Servlet tương ứng quy định.
-- Container-managed security cơ bản thông qua cấu hình constraint, role và cơ chế xác thực được container hỗ trợ.
+- `HttpServlet`, `HttpServletRequest`, and `HttpServletResponse` to process HTTP requests/responses.
+- `Filter` to inspect, augment, or transform requests/responses before and after the servlet—for example logging, header inspection, or applying security filters.
+- `ServletContextListener` and other listeners to receive lifecycle events for the application, sessions, or requests.
+- URL mapping via annotations such as `@WebServlet`, `@WebFilter`, `@WebListener`, or via `web.xml`.
+- Request dispatching, multipart uploads, asynchronous processing, and session management within the scope defined by the corresponding Servlet version.
+- Basic container-managed security through configured constraints, roles, and container-supported authentication mechanisms.
 
-Ví dụ một servlet tối giản:
+Example of a minimal servlet:
 
 ```java
 import jakarta.servlet.annotation.WebServlet;
@@ -72,68 +72,68 @@ public class HelloServlet extends HttpServlet {
 }
 ```
 
-Ứng dụng không tự tạo một HTTP server riêng. Tomcat tạo và quản lý servlet, sau đó gọi `doGet` khi request khớp với đường dẫn `/hello`. Servlet chỉ tập trung vào xử lý nghiệp vụ của request.
+The application does not build its own HTTP server. Tomcat creates and manages the servlet, then invokes `doGet` when a request matches the `/hello` path. The servlet focuses solely on handling request logic.
 
-### 2.2. JSP, Expression Language và Jasper
+### 2.2. JSP, Expression Language, and Jasper
 
-Tomcat hỗ trợ Jakarta Server Pages (JSP, trước đây thường được gọi là JavaServer Pages) và Expression Language (EL). JSP cho phép xây dựng nội dung HTML phía máy chủ với dữ liệu từ ứng dụng; EL giúp truy cập giá trị trong các scope và biểu thức mà không phải viết nhiều mã Java trực tiếp trong trang.
+Tomcat supports Jakarta Server Pages (JSP, previously commonly called JavaServer Pages) and Expression Language (EL). JSP enables building server-side HTML content with application data; EL helps access values in scopes and evaluate expressions without writing extensive raw Java code in pages.
 
-Tomcat sử dụng **Jasper** làm JSP engine. Jasper dịch JSP thành mã Java, biên dịch thành class rồi để container thực thi. Quá trình này thường được kích hoạt tự động khi trang cần được xử lý lần đầu hoặc khi nội dung JSP thay đổi.
+Tomcat uses **Jasper** as its JSP engine. Jasper translates JSP into Java code, compiles it into classes, and lets the container execute them. This process is usually triggered automatically when a page is processed for the first time or when JSP content changes.
 
-Một số điểm cần phân biệt:
+Points to distinguish:
 
-- JSP/Pages và EL là những công nghệ Tomcat hỗ trợ.
-- JSTL (Jakarta Standard Tag Library) là thư viện tag riêng. Nếu ứng dụng cần dùng JSTL, hãy khai báo implementation tương thích trong dependency của ứng dụng; không nên mặc định mọi bản phân phối Tomcat đều đã đóng gói thư viện này.
-- JSP là công nghệ giao diện phía máy chủ. Việc Tomcat hỗ trợ JSP không có nghĩa nó cung cấp các framework giao diện khác như Jakarta Faces.
+- JSP/Pages and EL are technologies Tomcat supports.
+- JSTL (Jakarta Standard Tag Library) is a separate tag library. If an application needs JSTL, declare a compatible implementation in the application's dependencies; do not assume every Tomcat distribution bundles this library.
+- JSP is a server-side view technology. Tomcat supporting JSP does not mean it provides other view frameworks such as Jakarta Faces.
 
 ### 2.3. WebSocket
 
-Tomcat hỗ trợ Jakarta WebSocket để ứng dụng thiết lập kết nối hai chiều giữa client và server. Sau bước HTTP handshake, hai phía có thể trao đổi các message qua kết nối WebSocket đang mở.
+Tomcat supports Jakarta WebSocket so applications can establish bidirectional connections between client and server. After the HTTP handshake step, both sides can exchange messages over the open WebSocket connection.
 
-WebSocket phù hợp với các chức năng như thông báo trực tiếp, trạng thái tiến trình, bảng điều khiển cập nhật liên tục hoặc chat. Tomcat cung cấp endpoint runtime và quản lý kết nối theo đặc tả WebSocket của phiên bản tương ứng. Logic nghiệp vụ, lưu trữ tin nhắn, phân phối sự kiện giữa nhiều instance và cơ chế message broker vẫn thuộc trách nhiệm của ứng dụng hoặc hệ thống tích hợp.
+WebSocket suits features such as live notifications, progress updates, continuously updating dashboards, or chat. Tomcat provides the endpoint runtime and manages connections according to the WebSocket specification for its version. Business logic, message persistence, event distribution across multiple instances, and message broker mechanisms remain the responsibility of the application or integrated systems.
 
-### 2.4. Connector và xử lý kết nối
+### 2.4. Connectors and connection handling
 
-Tomcat có thể lắng nghe kết nối từ client thông qua các connector. Lớp **Coyote** đảm nhiệm phần kết nối và giao thức; connector chuyển request đã được phân tích vào hệ thống xử lý ứng dụng của Tomcat.
+Tomcat can listen for client connections through connectors. The **Coyote** layer handles connections and protocols; the connector passes parsed requests into Tomcat's application processing system.
 
-Tùy phiên bản và cấu hình, Tomcat hỗ trợ các khả năng như:
+Depending on version and configuration, Tomcat supports capabilities such as:
 
-- HTTP/1.1 và HTTP/2.
-- TLS để mã hóa kết nối HTTPS.
-- AJP để tích hợp với một số web server hoặc proxy thông qua connector tương ứng.
-- Nhiều connector, cổng lắng nghe và cấu hình virtual host.
-- Giới hạn kích thước request, timeout, số kết nối và các tham số liên quan đến xử lý I/O.
+- HTTP/1.1 and HTTP/2.
+- TLS to encrypt HTTPS connections.
+- AJP to integrate with certain web servers or proxies through the corresponding connector.
+- Multiple connectors, listening ports, and virtual host configurations.
+- Request size limits, timeouts, connection counts, and I/O handling parameters.
 
-Có connector không có nghĩa Tomcat tự động trở thành một hệ thống edge hoàn chỉnh. Cân bằng tải, CDN, WAF, quản lý chứng thư tập trung, rate limiting ở biên và định tuyến giữa nhiều dịch vụ thường do reverse proxy, load balancer hoặc nền tảng hạ tầng đảm nhiệm.
+Having connectors does not mean Tomcat automatically becomes a complete edge system. Load balancing, CDN, WAF, centralized certificate management, edge rate limiting, and routing across multiple services are typically handled by reverse proxies, load balancers, or infrastructure platforms.
 
-### 2.5. Session và trạng thái ứng dụng web
+### 2.5. Sessions and web application state
 
-Tomcat triển khai cơ chế `HttpSession` để ứng dụng lưu trạng thái gắn với một phiên người dùng. Container có thể liên kết session với client thông qua cookie; URL rewriting là cơ chế dự phòng trong những trường hợp cấu hình cho phép.
+Tomcat implements the `HttpSession` mechanism so applications can store state associated with a user session. The container can bind sessions to clients via cookies; URL rewriting is a fallback mechanism in cases allowed by configuration.
 
-Tomcat có các tùy chọn quản lý và lưu session, bao gồm một số cơ chế persistence và clustering. Tuy nhiên, session trong bộ nhớ của một instance không tự động được chia sẻ cho mọi instance khác. Khi triển khai nhiều node, đội vận hành phải chọn chiến lược phù hợp: sticky session, cơ chế replication được cấu hình, kho session bên ngoài hoặc thiết kế ứng dụng giảm phụ thuộc vào session phía server.
+Tomcat offers session management and storage options, including certain persistence and clustering mechanisms. However, sessions in one instance's memory are not automatically shared across all other instances. When deploying multiple nodes, operations teams must pick a suitable strategy: sticky sessions, configured replication, an external session store, or application design that reduces dependence on server-side sessions.
 
-Không nên coi `HttpSession` là kho dữ liệu bền vững. Dữ liệu nghiệp vụ quan trọng cần được lưu trong database hoặc hệ thống lưu trữ phù hợp.
+Do not treat `HttpSession` as durable data storage. Critical business data should be stored in a database or appropriate storage system.
 
-### 2.6. Authentication, authorization và ranh giới bảo mật
+### 2.6. Authentication, authorization, and security boundaries
 
-Tomcat hỗ trợ các cơ chế bảo mật ở tầng web container. Ứng dụng có thể khai báo security constraint, role và cách xác thực; Tomcat dùng các thành phần như Realm và Authenticator để kiểm tra danh tính, thông tin xác thực và quyền truy cập theo cấu hình.
+Tomcat supports web-container-layer security mechanisms. Applications can declare security constraints, roles, and authentication methods; Tomcat uses components such as Realms and Authenticators to check identities, credentials, and access permissions as configured.
 
-Tomcat cũng hỗ trợ đặc tả Jakarta Authentication (trước đây gắn với tên JASPIC) theo phiên bản tương ứng. Đây là SPI ở mức thấp để tích hợp cơ chế xác thực. Nó không đồng nghĩa Tomcat triển khai toàn bộ Jakarta Security hoặc cung cấp sẵn mọi chính sách bảo mật doanh nghiệp.
+Tomcat also supports the Jakarta Authentication specification (previously associated with the name JASPIC) for its corresponding version. This is a low-level SPI for integrating authentication mechanisms. It does not mean Tomcat implements all of Jakarta Security or provides every enterprise security policy out of the box.
 
-Trong thực tế, ứng dụng thường cần kết hợp nhiều lớp:
+In practice, applications often need multiple combined layers:
 
-- HTTPS/TLS để bảo vệ dữ liệu trên đường truyền.
-- Xác thực người dùng qua hệ thống định danh, chẳng hạn LDAP hoặc Identity Provider.
-- Authorization ở tầng nghiệp vụ để quyết định người dùng có được thực hiện một hành động cụ thể hay không.
-- CSRF protection, kiểm tra input, quản lý secret, audit và các chính sách bảo mật khác ở tầng ứng dụng hoặc hạ tầng.
+- HTTPS/TLS to protect data in transit.
+- User authentication via an identity system, such as LDAP or an Identity Provider.
+- Business-layer authorization to decide whether a user is allowed to perform a specific action.
+- CSRF protection, input validation, secret management, auditing, and other security policies at the application or infrastructure layer.
 
-Tomcat cung cấp nền tảng container để tích hợp và thực thi một phần các chính sách đó; nó không tự thay thế toàn bộ hệ thống IAM hay logic phân quyền của ứng dụng.
+Tomcat provides a container foundation to integrate and enforce part of those policies; it does not replace an entire IAM system or application authorization logic.
 
-### 2.7. JNDI, resource và connection pool
+### 2.7. JNDI, resources, and connection pools
 
-Tomcat có dịch vụ naming/JNDI để ứng dụng tra cứu tài nguyên đã được cấu hình. Một trường hợp phổ biến là đăng ký JDBC `DataSource` dưới một tên JNDI, sau đó ứng dụng tra cứu để lấy connection.
+Tomcat includes a naming/JNDI service so applications can look up configured resources. A common case is registering a JDBC `DataSource` under a JNDI name, which the application then looks up to obtain connections.
 
-Ví dụ tra cứu một `DataSource`:
+Example of looking up a `DataSource`:
 
 ```java
 import javax.naming.InitialContext;
@@ -145,113 +145,113 @@ DataSource dataSource = (DataSource) context.lookup(
         "java:comp/env/jdbc/AppDB");
 
 try (Connection connection = dataSource.getConnection()) {
-    // Thực hiện truy vấn JDBC.
+    // Execute JDBC query.
 }
 ```
 
-Tên `jdbc/AppDB` phải được cấu hình và ánh xạ đúng với resource của ứng dụng trong Tomcat. Ví dụ trên chỉ lấy JDBC connection. Nó không tự tạo `EntityManager`, không cung cấp JPA provider và cũng không tạo transaction manager JTA.
+The name `jdbc/AppDB` must be properly configured and mapped to the application's resource in Tomcat. The example above only acquires a JDBC connection. It does not create an `EntityManager`, provide a JPA provider, or provide a JTA transaction manager.
 
-`javax.naming` và `javax.sql` thuộc Java SE nên vẫn giữ tiền tố `javax` trong ứng dụng chạy trên Tomcat 10/11. Việc chuyển từ Java EE sang Jakarta EE đổi namespace của các API Jakarta, không đổi tất cả package bắt đầu bằng `javax`.
+`javax.naming` and `javax.sql` belong to Java SE, so they retain the `javax` prefix in applications running on Tomcat 10/11. The transition from Java EE to Jakarta EE changed the namespaces of Jakarta APIs, not all packages starting with `javax`.
 
-Tomcat có thể quản lý connection pool cho một `DataSource` đã cấu hình. Connection pool giúp tái sử dụng kết nối và giới hạn số kết nối đồng thời; database driver, database server, schema và logic truy cập dữ liệu vẫn cần được cung cấp riêng.
+Tomcat can manage a connection pool for a configured `DataSource`. Connection pooling reuses connections and caps concurrent connections; the database driver, database server, schema, and data-access logic still must be provided separately.
 
-### 2.8. Triển khai, classloader và vận hành
+### 2.8. Deployment, classloaders, and operations
 
-Tomcat hỗ trợ triển khai ứng dụng web dưới dạng WAR hoặc thư mục ứng dụng đã giải nén. Mỗi ứng dụng có context và classloader riêng theo quy tắc của Tomcat. Việc cô lập classloader giúp nhiều ứng dụng có thể dùng các phiên bản thư viện khác nhau trong một số giới hạn, nhưng không xóa bỏ mọi xung đột tài nguyên hoặc xung đột thư viện.
+Tomcat supports deploying web applications as WAR files or unpacked application directories. Each application has its own context and classloader according to Tomcat's rules. Classloader isolation helps multiple applications use different library versions within certain limits, though it does not eliminate all resource or library conflicts.
 
-Tomcat còn cung cấp các khả năng vận hành như:
+Tomcat also provides operational capabilities such as:
 
-- Cấu hình server, service, engine, host, connector và context.
-- Access log và hệ thống logging của container.
-- JMX để quan sát và quản lý các thành phần được expose.
-- Các công cụ quản trị như Manager App khi được cài đặt và cấu hình.
-- Cấu hình TLS, giới hạn tài nguyên, thread pool, timeout và các tham số hiệu năng.
-- Cơ chế lifecycle để khởi động, dừng, triển khai lại hoặc gỡ ứng dụng.
+- Configuration for server, service, engine, host, connectors, and contexts.
+- Access logs and container logging system.
+- JMX to observe and manage exposed components.
+- Administrative tools such as the Manager App when installed and configured.
+- TLS configuration, resource limits, thread pools, timeouts, and performance parameters.
+- Lifecycle mechanisms to start, stop, redeploy, or undeploy applications.
 
-Đây là các chức năng của runtime Tomcat. Chúng không biến Tomcat thành một nền tảng cung cấp toàn bộ dịch vụ nghiệp vụ như hàng đợi tin nhắn, transaction phân tán hay batch scheduler.
+These are Tomcat runtime capabilities. They do not turn Tomcat into a platform providing full business services such as message queues, distributed transactions, or batch schedulers.
 
-### 2.9. Bản đồ nhanh các năng lực tích hợp
+### 2.9. Quick map of built-in capabilities
 
-| Năng lực | Tomcat cung cấp | Ghi chú |
+| Capability | Provided by Tomcat | Notes |
 |---|---|---|
-| HTTP connector và TLS | Có | Cần cấu hình connector, chứng thư và chính sách triển khai |
-| Servlet, Filter, Listener | Có | Nền tảng chính của Tomcat |
-| JSP/Pages và EL | Có | Jasper xử lý JSP |
-| WebSocket | Có | Theo phiên bản WebSocket tương ứng |
-| `HttpSession` | Có | Quản lý session; chia sẻ giữa node cần cấu hình thêm |
-| Container-managed web security | Có, trong phạm vi container | Realm, role, security constraint và cơ chế xác thực được hỗ trợ |
-| JNDI và JDBC `DataSource` | Có | Cần khai báo resource; không đồng nghĩa có JPA/JTA |
-| Logging, JMX, access log | Có | Cần bật và cấu hình theo môi trường |
-| CDI, JPA, EJB, JMS, JTA | Không có sẵn trong Tomcat core | Cần implementation hoặc runtime khác |
-| JAX-RS, JAX-WS, Faces, Batch | Không có sẵn trong Tomcat core | Có thể tích hợp thư viện phù hợp cho từng công nghệ |
+| HTTP connector and TLS | Yes | Requires connector, certificate, and deployment policy configuration |
+| Servlet, Filter, Listener | Yes | Core foundation of Tomcat |
+| JSP/Pages and EL | Yes | Jasper processes JSPs |
+| WebSocket | Yes | According to the corresponding WebSocket version |
+| `HttpSession` | Yes | Session management; sharing across nodes requires extra configuration |
+| Container-managed web security | Yes, within container scope | Realms, roles, security constraints, and supported authentication mechanisms |
+| JNDI and JDBC `DataSource` | Yes | Requires resource declaration; does not imply JPA/JTA |
+| Logging, JMX, access log | Yes | Must be enabled and configured per environment |
+| CDI, JPA, EJB, JMS, JTA | Not built into Tomcat core | Requires implementations or another runtime |
+| JAX-RS, JAX-WS, Faces, Batch | Not built into Tomcat core | Compatible libraries can be integrated for each technology |
 
-## 3. Những dịch vụ Jakarta EE Tomcat không cung cấp đầy đủ
+## 3. Jakarta EE services Tomcat does not fully provide
 
-Điểm quan trọng là phân biệt **API có thể được thêm vào classpath** với **dịch vụ runtime đã được triển khai**. Một file JAR chứa interface và annotation chỉ giúp mã nguồn biên dịch. Để ứng dụng chạy, phải có implementation thực hiện hợp đồng đó và cung cấp các dịch vụ container mà đặc tả yêu cầu.
+An essential distinction is between **APIs that can be added to the classpath** and **implemented runtime services**. A JAR file containing interfaces and annotations only enables source code to compile. For the application to run, there must be an implementation fulfilling that contract and providing the container services required by the specification.
 
-### 3.1. CDI và Dependency Injection
+### 3.1. CDI and Dependency Injection
 
-CDI (Contexts and Dependency Injection) quản lý bean, scope, injection, event, interceptor và các ngữ cảnh gắn với vòng đời ứng dụng. Tomcat không tích hợp sẵn một CDI container trong Tomcat core.
+CDI (Contexts and Dependency Injection) manages beans, scopes, injection, events, interceptors, and application-lifecycle-bound contexts. Tomcat does not bundle a CDI container inside Tomcat core.
 
-Do đó, khai báo `@Inject` trong ứng dụng Servlet thuần không tự động khiến Tomcat tìm và khởi tạo bean CDI. Nếu ứng dụng cần CDI, cần tích hợp một implementation như Weld và cấu hình nó theo hướng dẫn tương thích với phiên bản Tomcat/Jakarta EE đang dùng. Một lựa chọn khác là dùng framework có cơ chế dependency injection riêng, chẳng hạn Spring.
+Therefore, declaring `@Inject` in a plain Servlet application does not automatically cause Tomcat to discover and instantiate CDI beans. If an application needs CDI, you must integrate an implementation such as Weld and configure it according to compatibility guides for your Tomcat/Jakarta EE version. Another option is using a framework with its own dependency injection mechanism, such as Spring.
 
 ### 3.2. Jakarta Persistence (JPA)
 
-JPA định nghĩa cách ánh xạ object Java với dữ liệu quan hệ, quản lý entity, persistence context, query và `EntityManager`. Tomcat không cung cấp JPA provider mặc định.
+JPA defines how Java objects map to relational data and manages entities, persistence contexts, queries, and `EntityManager`. Tomcat does not provide a default JPA provider.
 
-Ứng dụng muốn dùng JPA phải chọn implementation, ví dụ Hibernate ORM hoặc EclipseLink, khai báo API và provider tương thích, cấu hình persistence unit, JDBC driver và database. Ứng dụng cũng phải quyết định cách quản lý transaction. Việc Tomcat có thể cấp JDBC `DataSource` qua JNDI không có nghĩa Tomcat đã cung cấp JPA.
+An application wishing to use JPA must pick an implementation—such as Hibernate ORM or EclipseLink—declare compatible APIs and providers, and configure the persistence unit, JDBC driver, and database. The application must also decide how transactions are managed. Tomcat being able to supply a JDBC `DataSource` via JNDI does not mean Tomcat provides JPA.
 
 ### 3.3. Enterprise Beans (EJB)
 
-EJB cung cấp mô hình component doanh nghiệp với các dịch vụ container như session bean, message-driven bean, timer và các hành vi liên quan đến transaction hoặc concurrency theo đặc tả.
+EJB provides an enterprise component model with container services such as session beans, message-driven beans, timers, and specification-defined transaction or concurrency behaviors.
 
-Tomcat không có EJB container. Một ứng dụng gọi `@Stateless`, `@Stateful` hoặc dựa vào EJB timer không thể kỳ vọng các annotation đó được Tomcat xử lý như trong một Jakarta EE application server. Nếu cần EJB, hãy chọn runtime có EJB container hoặc thiết kế lại bằng framework và dịch vụ phù hợp.
+Tomcat has no EJB container. An application using `@Stateless`, `@Stateful`, or relying on EJB timers cannot expect Tomcat to process those annotations as a Jakarta EE application server would. If EJB is required, choose a runtime with an EJB container or redesign using suitable frameworks and services.
 
 ### 3.4. Jakarta Transactions (JTA)
 
-JTA định nghĩa API và hợp đồng cho quản lý transaction, bao gồm khả năng phối hợp transaction giữa nhiều tài nguyên trong môi trường hỗ trợ tương ứng. Tomcat không cung cấp transaction manager JTA đầy đủ.
+JTA defines APIs and contracts for transaction management, including coordinating transactions across multiple resources in supporting environments. Tomcat does not provide a full JTA transaction manager.
 
-JDBC vẫn có thể dùng transaction cục bộ thông qua `Connection.setAutoCommit(false)`, `commit()` và `rollback()`. Đây là transaction của một connection/database, không nên nhầm với transaction được điều phối bởi JTA giữa nhiều resource. Nếu ứng dụng cần JTA, cần transaction manager tương thích hoặc application server cung cấp dịch vụ đó.
+JDBC can still use local transactions via `Connection.setAutoCommit(false)`, `commit()`, and `rollback()`. That is a single-connection/single-database transaction and should not be confused with JTA-coordinated transactions across multiple resources. If an application needs JTA, a compatible transaction manager or an application server providing that service is needed.
 
 ### 3.5. Jakarta Messaging (JMS)
 
-JMS định nghĩa API gửi và nhận message qua destination như queue hoặc topic. Tomcat không phải message broker và không tích hợp sẵn JMS provider.
+JMS defines an API for sending and receiving messages through destinations such as queues or topics. Tomcat is not a message broker and does not include a built-in JMS provider.
 
-Ứng dụng cần messaging phải kết nối tới broker hoặc dịch vụ messaging bên ngoài, chẳng hạn Apache ActiveMQ Artemis hoặc một nền tảng message broker khác. Việc thêm JMS API vào dependency chỉ cung cấp kiểu dữ liệu và interface để biên dịch; vẫn cần provider, connection factory, destination và cấu hình kết nối.
+Applications needing messaging must connect to an external broker or messaging service, such as Apache ActiveMQ Artemis or another message broker platform. Adding the JMS API to dependencies only provides data types and interfaces for compilation; a provider, connection factory, destinations, and connection configuration are still required.
 
-### 3.6. REST, SOAP và các framework web cấp cao
+### 3.6. REST, SOAP, and higher-level web frameworks
 
-Tomcat xử lý request thông qua Servlet API, nhưng không tự cung cấp đầy đủ các implementation sau:
+Tomcat handles requests via the Servlet API, but does not automatically provide full implementations for the following:
 
-- **Jakarta RESTful Web Services (JAX-RS):** cần framework như Jersey hoặc RESTEasy nếu muốn triển khai resource theo chuẩn JAX-RS.
-- **Jakarta XML Web Services (JAX-WS):** cần implementation phù hợp nếu ứng dụng cần SOAP web service.
-- **Jakarta Faces:** cần implementation Faces như Mojarra hoặc MyFaces.
-- **Jakarta Validation:** cần implementation Bean Validation, ví dụ Hibernate Validator, cùng cấu hình tích hợp phù hợp.
+- **Jakarta RESTful Web Services (JAX-RS):** requires a framework such as Jersey or RESTEasy to expose resources using JAX-RS standards.
+- **Jakarta XML Web Services (JAX-WS):** requires an appropriate implementation if the application needs SOAP web services.
+- **Jakarta Faces:** requires a Faces implementation such as Mojarra or MyFaces.
+- **Jakarta Validation:** requires a Bean Validation implementation, such as Hibernate Validator, along with appropriate integration configuration.
 
-Điều này không có nghĩa Tomcat không thể chạy REST API. Ứng dụng có thể viết endpoint bằng Servlet, dùng Spring MVC/Spring Web, hoặc triển khai JAX-RS bằng thư viện bổ sung. Khác biệt nằm ở việc framework hay thư viện nào cung cấp chức năng đó và ai chịu trách nhiệm cấu hình, lifecycle, injection và các dịch vụ phụ trợ.
+This does not mean Tomcat cannot run REST APIs. Applications can write endpoints using Servlets, use Spring MVC/Spring Web, or deploy JAX-RS via additional libraries. The difference is which framework or library supplies that capability and who owns configuration, lifecycle, injection, and supporting services.
 
-### 3.7. Các dịch vụ doanh nghiệp khác
+### 3.7. Other enterprise services
 
-Tomcat core cũng không phải implementation mặc định cho nhiều dịch vụ khác trong Jakarta EE, ví dụ:
+Tomcat core is also not a default implementation for many other Jakarta EE services, for example:
 
-- **Jakarta Batch:** mô hình và runtime quản lý batch job.
-- **Jakarta Concurrency:** các dịch vụ concurrency được quản lý trong môi trường Jakarta EE.
-- **Jakarta Mail:** API và implementation gửi/nhận email.
-- **Jakarta Connectors:** kiến trúc kết nối hệ thống thông tin doanh nghiệp.
-- **Jakarta JSON Processing và JSON Binding:** API xử lý và ánh xạ JSON theo đặc tả tương ứng.
-- **Jakarta Security:** API bảo mật ở mức cao hơn; các chức năng xác thực của Servlet container không đồng nghĩa với một implementation Jakarta Security đầy đủ.
+- **Jakarta Batch:** model and runtime for managing batch jobs.
+- **Jakarta Concurrency:** managed concurrency services in Jakarta EE environments.
+- **Jakarta Mail:** API and implementation for sending/receiving email.
+- **Jakarta Connectors:** architecture for connecting to enterprise information systems.
+- **Jakarta JSON Processing and JSON Binding:** APIs for processing and binding JSON per the respective specifications.
+- **Jakarta Security:** higher-level security APIs; Servlet container authentication features do not equate to a full Jakarta Security implementation.
 
-Các thư viện hoặc dịch vụ bên ngoài có thể bổ sung nhiều năng lực này. Khi tích hợp, cần kiểm tra phiên bản API, implementation, namespace `jakarta.*`, cách khởi tạo và cách đóng tài nguyên khi ứng dụng dừng.
+External libraries or services can supply many of these capabilities. When integrating, verify API versions, implementations, the `jakarta.*` namespace, initialization, and how resources are closed when the application stops.
 
-## 4. Vì sao thêm dependency không biến Tomcat thành Jakarta EE server?
+## 4. Why adding dependencies does not turn Tomcat into a Jakarta EE server
 
-Maven hoặc Gradle có thể tải một API JAR để trình biên dịch nhận diện class, interface và annotation. Điều đó chỉ chứng minh dependency có mặt trong quá trình biên dịch; nó chưa chứng minh runtime có implementation.
+Maven or Gradle can download an API JAR so the compiler recognizes classes, interfaces, and annotations. That only proves the dependency is present at compile time; it does not prove an implementation exists at runtime.
 
-Ví dụ, một dự án có thể biên dịch thành công khi khai báo `jakarta.persistence-api`. Nhưng nếu không có JPA provider, ứng dụng sẽ không có implementation để tạo `EntityManagerFactory`, quản lý persistence context hoặc thực thi query. Lỗi có thể xuất hiện lúc khởi động hoặc khi code lần đầu gọi API.
+For example, a project might compile successfully when declaring `jakarta.persistence-api`. Without a JPA provider, however, the application will lack an implementation to create `EntityManagerFactory`, manage persistence contexts, or execute queries. Failures can appear at startup or when code first invokes the API.
 
-Tương tự, khai báo `jakarta.enterprise.cdi-api` không tự tạo CDI container. Một API JAX-RS không tự đăng ký resource endpoint nếu không có implementation và cơ chế tích hợp với Servlet container.
+Similarly, declaring `jakarta.enterprise.cdi-api` does not automatically create a CDI container. A JAX-RS API will not automatically register resource endpoints without an implementation and integration with the Servlet container.
 
-Với API mà Tomcat đã cung cấp, chẳng hạn Servlet API, dependency thường được khai báo ở scope `provided` để ứng dụng biên dịch được nhưng WAR không đóng gói lại API do container quản lý:
+For APIs Tomcat already provides, such as the Servlet API, the dependency is typically declared with `provided` scope so the application compiles without packaging container-managed APIs inside the WAR:
 
 ```xml
 <dependency>
@@ -262,100 +262,100 @@ Với API mà Tomcat đã cung cấp, chẳng hạn Servlet API, dependency thư
 </dependency>
 ```
 
-Ví dụ này phù hợp với Tomcat 11. Với Tomcat 10.1, cần dùng Servlet API 6.0 tương ứng; với Tomcat 9, ứng dụng dùng namespace `javax.servlet` và Servlet API 4.0. Luôn đối chiếu phiên bản API với phiên bản container mục tiêu.
+This example fits Tomcat 11. For Tomcat 10.1, use the corresponding Servlet API 6.0; for Tomcat 9, applications use the `javax.servlet` namespace and Servlet API 4.0. Always match the API version to the target container version.
 
-Không nên thêm toàn bộ `jakarta.jakartaee-api` rồi cho rằng Tomcat sẽ triển khai mọi API trong đó. Một umbrella API có thể giúp mã nguồn tham chiếu nhiều kiểu dữ liệu, nhưng Tomcat vẫn chỉ cung cấp những implementation thuộc phạm vi của nó. Những API không có implementation sẽ vẫn thiếu ở runtime.
+Do not add the entire `jakarta.jakartaee-api` umbrella dependency and assume Tomcat implements every API inside it. An umbrella API lets source code reference many types, yet Tomcat still provides only the implementations within its scope. APIs without implementations will still be missing at runtime.
 
-## 5. Phiên bản Tomcat và namespace `javax`/`jakarta`
+## 5. Tomcat versions and `javax`/`jakarta` namespaces
 
-Phạm vi đặc tả phụ thuộc phiên bản Tomcat. Các nhánh đang được Apache công bố hỗ trợ có thể tóm tắt như sau:
+Specification coverage depends on the Tomcat version. Currently supported Apache release branches can be summarized as follows:
 
-| Nhánh Tomcat | Servlet | Pages/JSP | EL | WebSocket | Java tối thiểu | Namespace chính |
+| Tomcat branch | Servlet | Pages/JSP | EL | WebSocket | Minimum Java | Primary namespace |
 |---|---:|---:|---:|---:|---:|---|
 | 9.0.x | 4.0 | 2.3 | 3.0 | 1.1 | 8 | `javax.*` |
 | 10.1.x | 6.0 | 3.1 | 5.0 | 2.1 | 11 | `jakarta.*` |
 | 11.0.x | 6.1 | 4.0 | 6.0 | 2.2 | 17 | `jakarta.*` |
 
-Tomcat 10 là mốc chuyển đổi quan trọng từ Java EE sang Jakarta EE: nhiều package API đổi tiền tố từ `javax.*` sang `jakarta.*`. Vì vậy, ứng dụng biên dịch cho Tomcat 9 không thể chỉ đổi cấu hình deploy để chạy nguyên trạng trên Tomcat 10/11; thường phải migrate dependency, import, descriptor và thư viện liên quan. Chiều ngược lại cũng vậy: ứng dụng dùng `jakarta.servlet.*` không chạy trực tiếp trên Tomcat 9.
+Tomcat 10 is a major transition milestone from Java EE to Jakarta EE: many API packages changed prefixes from `javax.*` to `jakarta.*`. Therefore, an application compiled for Tomcat 9 cannot simply have its deployment config tweaked to run as-is on Tomcat 10/11; dependencies, imports, descriptors, and related libraries usually must be migrated. The reverse is also true: applications using `jakarta.servlet.*` do not run directly on Tomcat 9.
 
-Khi chọn phiên bản, hãy kiểm tra đồng thời:
+When choosing a version, check all of the following together:
 
-1. Phiên bản Java mà runtime yêu cầu.
-2. Phiên bản Servlet, Pages, EL và WebSocket mà ứng dụng sử dụng.
-3. Namespace `javax.*` hay `jakarta.*` của source code và các thư viện.
-4. Phiên bản của framework, JDBC driver và các implementation bổ sung.
-5. Chính sách hỗ trợ và vòng đời của nhánh Tomcat đang triển khai.
+1. The Java version required by the runtime.
+2. The Servlet, Pages, EL, and WebSocket versions used by the application.
+3. Whether source code and libraries use the `javax.*` or `jakarta.*` namespace.
+4. Versions of frameworks, JDBC drivers, and additional implementations.
+5. Support policy and lifecycle of the Tomcat branch being deployed.
 
-Không nên chọn phiên bản chỉ vì máy phát triển đang chạy được ứng dụng. Runtime ở production phải đáp ứng cùng bộ yêu cầu tương thích.
+Do not choose a version just because the application runs on a developer's machine. The production runtime must satisfy the same compatibility requirements.
 
-## 6. Bổ sung dịch vụ còn thiếu khi vẫn muốn dùng Tomcat
+## 6. Adding missing services when you still want to use Tomcat
 
-Tomcat có thể là nền tảng phù hợp ngay cả khi ứng dụng cần nhiều chức năng hơn Servlet. Điều quan trọng là xác định rõ thành phần nào cung cấp từng dịch vụ và kiểm tra khả năng tích hợp.
+Tomcat can be a fitting platform even when an application needs more functionality than Servlet alone. What matters is clearly identifying which component provides each service and verifying integration.
 
-| Nhu cầu | Hướng bổ sung thường gặp | Điều cần kiểm tra |
+| Need | Common addition | What to check |
 |---|---|---|
-| Dependency injection và bean lifecycle | Spring hoặc CDI implementation như Weld | Cách khởi tạo container, scope và shutdown |
-| ORM/JPA | Hibernate ORM hoặc EclipseLink | Phiên bản Jakarta Persistence, JDBC driver, persistence unit |
-| REST API | Spring MVC, Jersey hoặc RESTEasy | Servlet integration, JSON provider và exception mapping |
-| Bean Validation | Hibernate Validator | Phiên bản Jakarta Validation và EL provider nếu cần |
-| Transaction phân tán | Transaction manager JTA tương thích | Resource enlistment, recovery và cấu hình datasource |
-| Messaging | JMS provider và broker bên ngoài | Connection factory, destination, credentials và retry |
-| SOAP web service | JAX-WS implementation như Apache CXF | Runtime dependency, endpoint publishing và TLS |
-| Email | Jakarta Mail implementation và SMTP server | TLS, authentication, secret và giới hạn gửi |
+| Dependency injection and bean lifecycle | Spring or a CDI implementation such as Weld | Container startup, scopes, and shutdown |
+| ORM/JPA | Hibernate ORM or EclipseLink | Jakarta Persistence version, JDBC driver, persistence unit |
+| REST API | Spring MVC, Jersey, or RESTEasy | Servlet integration, JSON provider, and exception mapping |
+| Bean Validation | Hibernate Validator | Jakarta Validation version and EL provider if needed |
+| Distributed transactions | Compatible JTA transaction manager | Resource enlistment, recovery, and datasource configuration |
+| Messaging | External JMS provider and broker | Connection factory, destinations, credentials, and retries |
+| SOAP web services | JAX-WS implementation such as Apache CXF | Runtime dependencies, endpoint publishing, and TLS |
+| Email | Jakarta Mail implementation and SMTP server | TLS, authentication, secrets, and sending limits |
 
-Không phải mọi ứng dụng đều cần các dịch vụ trên. Với một ứng dụng Spring MVC dùng JDBC, Tomcat cùng JDBC pool và database có thể đã đủ. Nếu ứng dụng cần CDI, JPA, JTA và JMS tích hợp sâu, việc tự ghép nhiều implementation có thể làm tăng chi phí cấu hình và vận hành; một Jakarta EE application server có thể là lựa chọn đơn giản hơn.
+Not every application needs all the services above. For a Spring MVC application using JDBC, Tomcat plus a JDBC pool and database may be enough. If an application relies heavily on deeply integrated CDI, JPA, JTA, and JMS, assembling multiple implementations manually can raise configuration and operational costs; a Jakarta EE application server may be a simpler choice.
 
-Khi tích hợp thư viện vào Tomcat, nên xác định rõ:
+When integrating libraries into Tomcat, clearly establish:
 
-- API và implementation nào nằm trong `WEB-INF/lib`, API nào do container cung cấp.
-- Phiên bản implementation có tương thích với Jakarta namespace và Servlet version của Tomcat không.
-- Ai tạo, quản lý và đóng các tài nguyên như thread pool, scheduler, connection pool, entity manager factory và message consumer.
-- Các dịch vụ cần cấu hình ở cấp ứng dụng, cấp Tomcat hay cấp hạ tầng.
-- Cách triển khai nhiều instance, lưu session, quản lý secret, giám sát và phục hồi sau lỗi.
+- Which APIs and implementations belong in `WEB-INF/lib`, and which APIs are provided by the container.
+- Whether implementation versions are compatible with Tomcat's Jakarta namespace and Servlet version.
+- Who creates, manages, and closes resources such as thread pools, schedulers, connection pools, entity manager factories, and message consumers.
+- Which services must be configured at the application, Tomcat, or infrastructure level.
+- How multiple instances are deployed, sessions are stored, secrets are managed, and monitoring and failure recovery work.
 
-Đặc biệt, tránh đóng gói trùng API do container quản lý với một phiên bản khác trong WAR. Xung đột classloader có thể gây `ClassCastException`, `NoSuchMethodError`, `LinkageError` hoặc lỗi khó tái hiện khi triển khai.
+In particular, avoid bundling a duplicate of a container-managed API at a different version inside the WAR. Classloader conflicts can cause `ClassCastException`, `NoSuchMethodError`, `LinkageError`, or hard-to-reproduce deployment errors.
 
-## 7. Chọn Tomcat hay Jakarta EE application server?
+## 7. Choosing Tomcat or a Jakarta EE application server?
 
-Tomcat thường phù hợp khi:
+Tomcat is usually appropriate when:
 
-- Ứng dụng chủ yếu dùng Servlet, JSP, WebSocket hoặc framework web chạy trên Servlet.
-- Các dịch vụ còn lại đã được framework hoặc hệ thống bên ngoài cung cấp.
-- Đội phát triển muốn runtime gọn, cấu hình rõ và tự quản lý từng thành phần cần thiết.
-- Ứng dụng được thiết kế theo hướng stateless, tích hợp database và các dịch vụ qua giao thức rõ ràng.
+- The application primarily uses Servlet, JSP, WebSocket, or a web framework running on Servlet.
+- Remaining services are already provided by frameworks or external systems.
+- The development team wants a lean runtime with clear configuration and explicit management of each needed component.
+- The application is designed to be stateless, integrating with databases and services over clear protocols.
 
-Một Jakarta EE application server thường phù hợp hơn khi:
+A Jakarta EE application server is usually a better fit when:
 
-- Ứng dụng phụ thuộc nhiều vào CDI, EJB, JPA, JTA, JMS hoặc các dịch vụ nền tảng khác.
-- Cần môi trường chuẩn hóa cung cấp nhiều dịch vụ theo cùng một bộ profile.
-- Ứng dụng cũ được phát triển và kiểm thử cho một application server cụ thể.
-- Chi phí tự tích hợp, quản lý phiên bản và vận hành từng implementation trên Tomcat cao hơn lợi ích của runtime gọn.
+- The application depends heavily on CDI, EJB, JPA, JTA, JMS, or other platform services.
+- A standardized environment providing multiple services under a cohesive profile is needed.
+- Legacy applications were developed and tested for a specific application server.
+- The cost of integrating, versioning, and operating each implementation on Tomcat outweighs the benefit of a lean runtime.
 
-Không có lựa chọn nào tốt cho mọi hệ thống. Hãy bắt đầu từ các API mà mã nguồn thực sự sử dụng, các dịch vụ cần ở runtime và cách hệ thống được vận hành. Nếu ứng dụng chỉ cần Servlet và JDBC, chọn một application server đầy đủ có thể làm tăng số thành phần phải quản lý. Ngược lại, nếu ứng dụng kỳ vọng EJB, CDI và JTA nhưng lại triển khai trên Tomcat thuần, nhóm vận hành sẽ phải tự bổ sung nhiều phần còn thiếu.
+No single option is best for every system. Start from the APIs the source code actually uses, the services needed at runtime, and how the system is operated. If an application needs only Servlet and JDBC, picking a full application server may increase the number of components you must manage. Conversely, if an application expects EJB, CDI, and JTA yet is deployed onto plain Tomcat, the operations team will have to fill in many missing pieces manually.
 
-## 8. Quy trình kiểm tra trước khi triển khai
+## 8. Pre-deployment verification checklist
 
-Trước khi đưa WAR lên Tomcat, có thể dùng checklist sau:
+Before deploying a WAR onto Tomcat, you can use the following checklist:
 
-1. **Liệt kê API ứng dụng sử dụng.** Tìm các package `jakarta.*` hoặc `javax.*` và các framework chính trong dependency tree.
-2. **Đối chiếu với năng lực Tomcat.** Xác định API nào được container cung cấp và API nào cần implementation riêng.
-3. **Kiểm tra phiên bản.** So khớp Java, Tomcat, Servlet, Pages, EL, WebSocket và phiên bản framework.
-4. **Kiểm tra dependency scope.** API do container quản lý thường dùng `provided`; implementation ứng dụng tự mang theo phải được đóng gói hoặc cung cấp ở vị trí đã cấu hình.
-5. **Kiểm tra tài nguyên.** Xác minh JNDI resource, datasource, credentials, TLS, external service và giới hạn kết nối.
-6. **Kiểm tra hành vi lúc khởi động và shutdown.** Đảm bảo framework được khởi tạo, thread và connection được giải phóng, không có lỗi classloader.
-7. **Kiểm thử trên đúng runtime production.** Chạy thử WAR với cùng nhánh Tomcat, Java và cấu hình quan trọng trước khi phát hành.
+1. **List the APIs the application uses.** Inspect `jakarta.*` or `javax.*` packages and major frameworks in the dependency tree.
+2. **Cross-check against Tomcat's capabilities.** Identify which APIs are container-provided and which need separate implementations.
+3. **Verify versions.** Match Java, Tomcat, Servlet, Pages, EL, WebSocket, and framework versions.
+4. **Check dependency scopes.** Container-managed APIs typically use `provided`; application-bundled implementations must be packaged or placed in configured locations.
+5. **Check resources.** Verify JNDI resources, datasources, credentials, TLS, external services, and connection limits.
+6. **Verify startup and shutdown behavior.** Ensure frameworks initialize, threads and connections are released, and no classloader errors occur.
+7. **Test on the exact production runtime.** Run the WAR against the same Tomcat branch, Java version, and key configurations before release.
 
-Một dấu hiệu thường gặp của việc nhầm lẫn phạm vi là ứng dụng chạy được trong IDE hoặc trên một server đầy đủ, nhưng lỗi khi chuyển sang Tomcat. Nguyên nhân thường là môi trường đầu tiên đã cung cấp CDI/JPA/JTA hoặc một thư viện mà Tomcat không có. Vì vậy, kiểm thử trên đúng runtime đích là bước bắt buộc.
+A common sign of scope confusion is an application running in an IDE or on a full server, then failing when moved to Tomcat. The usual reason is that the first environment provided CDI/JPA/JTA or a library that Tomcat does not have. Therefore, testing on the exact target runtime is mandatory.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Tomcat cung cấp môi trường web Java tập trung vào Servlet: connector, vòng đời ứng dụng, Servlet, JSP/EL, WebSocket, session, bảo mật ở tầng web container, JNDI resource và công cụ vận hành. Những năng lực này đủ cho nhiều ứng dụng web, đặc biệt khi kết hợp với framework như Spring và các dịch vụ hạ tầng bên ngoài.
+Tomcat provides a Java web environment focused on Servlet: connectors, application lifecycles, Servlets, JSP/EL, WebSocket, sessions, web-container-layer security, JNDI resources, and operational tooling. These capabilities suffice for many web applications, especially when combined with frameworks like Spring and external infrastructure services.
 
-Tomcat không phải bản triển khai đầy đủ của Jakarta EE. Các dịch vụ như CDI, JPA, EJB, JTA, JMS, JAX-RS, JAX-WS, Faces, Batch hay Mail cần implementation và cấu hình riêng, hoặc cần một application server cung cấp chúng. Hãy phân biệt API dùng để biên dịch với implementation thực sự có mặt khi chạy, đồng thời đối chiếu phiên bản Tomcat với namespace `javax.*`/`jakarta.*` của ứng dụng.
+Tomcat is not a full implementation of Jakarta EE. Services such as CDI, JPA, EJB, JTA, JMS, JAX-RS, JAX-WS, Faces, Batch, or Mail require separate implementations and configurations, or an application server that supplies them. Distinguish between APIs used for compilation and implementations actually present at runtime, and match the Tomcat version with the application's `javax.*`/`jakarta.*` namespace.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat – Which Version Do I Want?](https://tomcat.apache.org/whichversion): bảng ánh xạ phiên bản Tomcat với các đặc tả được hỗ trợ và phiên bản Java tối thiểu.
-- [Apache Tomcat 11 Documentation](https://tomcat.apache.org/tomcat-11.0-doc/): tài liệu cấu hình, connector, web application, monitoring, logging và các tính năng của Tomcat 11.
-- [Jakarta EE Tutorial – Overview](https://jakarta.ee/learn/docs/jakartaee-tutorial/current/intro/overview/overview.html): tổng quan các dịch vụ và profile của Jakarta EE.
-- [Jakarta EE Platform Guide](https://jakarta.ee/learn/specification-guides/jakarta-ee-platform/): phạm vi Core Profile, Web Profile và Platform.
+- [Apache Tomcat – Which Version Do I Want?](https://tomcat.apache.org/whichversion): mapping table of Tomcat versions to supported specifications and minimum Java versions.
+- [Apache Tomcat 11 Documentation](https://tomcat.apache.org/tomcat-11.0-doc/): documentation on configuration, connectors, web applications, monitoring, logging, and Tomcat 11 features.
+- [Jakarta EE Tutorial – Overview](https://jakarta.ee/learn/docs/jakartaee-tutorial/current/intro/overview/overview.html): overview of Jakarta EE services and profiles.
+- [Jakarta EE Platform Guide](https://jakarta.ee/learn/specification-guides/jakarta-ee-platform/): scope of Core Profile, Web Profile, and Platform.

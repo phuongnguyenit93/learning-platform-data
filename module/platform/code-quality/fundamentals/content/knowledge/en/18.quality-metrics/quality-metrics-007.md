@@ -1,263 +1,263 @@
-# Tần suất thay đổi, lịch sử lỗi và vùng cần ưu tiên
+# Change Frequency, Defect History, and Areas to Prioritize
 
-Trong một hệ thống đã tồn tại nhiều năm, không phải mọi phần mã đều có cùng mức rủi ro. Có những lớp gần như không đổi, có những module được sửa trong hầu hết các đợt phát hành, và có những vùng liên tục xuất hiện lỗi hồi quy. Khi nguồn lực review, viết test và refactor có hạn, nhóm cần biết **nên ưu tiên xem xét phần nào trước**.
+In a system that has run for years, not all code carries the same risk. Some classes rarely change, some modules are edited in almost every release, and certain areas suffer recurring regressions. When review, testing, and refactoring capacity are limited, a team needs to know **what to inspect first**.
 
-Tuy nhiên, **tần suất thay đổi cao không tự chứng minh mã kém chất lượng**, cũng như **nhiều lỗi được ghi nhận không tự chứng minh lỗi của từng người hoặc của riêng một file**. Những con số này chỉ hữu ích khi đặt cạnh mức độ quan trọng của nghiệp vụ, loại thay đổi, chất lượng kiểm thử và tác động nếu lỗi xảy ra.
+However, **high change frequency does not automatically prove poor code**, just as **many logged bugs do not automatically point to fault in one person or one file**. These numbers are only helpful alongside business criticality, change type, test quality, and failure impact.
 
-Bài học thuộc chương **Chỉ số chất lượng** của **CODE_QUALITY_FUNDAMENTALS**. Theo mục tiêu của module, việc sử dụng chỉ số cần giúp xây dựng mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Trọng tâm ở đây là dùng **lịch sử thay đổi**, **lịch sử lỗi** và **bối cảnh rủi ro** để nhận diện các *hotspot* — vùng mã đáng được đầu tư kiểm tra và cải thiện — mà không biến số liệu thành một bảng xếp hạng thiếu căn cứ.
+This lesson belongs to the **Quality Metrics** chapter of **CODE_QUALITY_FUNDAMENTALS**. Aligned with the module's goal, metrics should help build source code that is **reliable, understandable, and easy to change**. Here we focus on combining **change history**, **defect history**, and **risk context** to identify *hotspots*—areas worth investing verification and improvement effort—without turning numbers into an unfounded leaderboard.
 
-## 1. Tại sao cần tìm vùng cần ưu tiên?
+## 1. Why Identify Priority Areas?
 
-Giả sử một repository có hàng nghìn tệp Java. Nhóm có thể chọn nhiều cách phân bổ nguồn lực:
+Suppose a repository holds thousands of Java files. A team can allocate effort in several ways:
 
-- Đọc và refactor các lớp dài nhất.
-- Viết thêm test cho tất cả lớp có coverage thấp.
-- Sửa module vừa gây sự cố sản xuất.
-- Tập trung vào mã được sửa thường xuyên và có nhiều lỗi hồi quy.
-- Ưu tiên các luồng quản lý tiền, quyền hoặc dữ liệu nhạy cảm dù số lần sửa không nhiều.
+- Read and refactor the longest classes.
+- Add tests to every class with low coverage.
+- Fix whichever module caused the latest production incident.
+- Focus on code modified often with repeated regressions.
+- Prioritize flows handling money, permissions, or sensitive data even when edited rarely.
 
-Không có cách nào luôn đúng. Một lớp dài nhưng ổn định, ít tác động có thể chưa cấp bách bằng một lớp nhỏ, thay đổi mỗi tuần, ảnh hưởng trực tiếp đến tính tiền và thường xuất hiện lỗi.
+No single heuristic always wins. A long, stable, low-impact class may be far less urgent than a small class edited every week that directly computes billing and repeatedly breaks.
 
-Câu hỏi có ích hơn là:
+A more helpful question is:
 
-> **Vùng mã nào có khả năng khiến nhóm tốn nhiều chi phí hoặc gặp hậu quả nghiêm trọng nếu tiếp tục thay đổi mà không bổ sung kiểm soát?**
+> **Which code area is most likely to cost the team significant effort or cause severe consequences if it keeps changing without stronger controls?**
 
-Cần phối hợp ít nhất ba chiều:
+Combine at least three dimensions:
 
-1. **Mức phơi lộ trước thay đổi:** vùng mã có được sửa hoặc chạm tới thường xuyên không?
-2. **Bằng chứng về vấn đề trong quá khứ:** đã có lỗi, hồi quy, sự cố hoặc khó khăn lặp lại chưa?
-3. **Hậu quả và khả năng kiểm soát:** vùng mã phục vụ nghiệp vụ nào, có test và ranh giới trách nhiệm phù hợp chưa?
+1. **Exposure to change:** is the area edited or touched frequently?
+2. **Evidence of past issues:** have bugs, regressions, incidents, or recurring friction occurred there?
+3. **Consequences and control:** which business capability does it serve, and does it have adequate tests and clear responsibility boundaries?
 
-Ba chiều này không phải công thức bảo đảm dự đoán lỗi tương lai; chúng giúp **xếp thứ tự câu hỏi cần điều tra**.
+These three dimensions are not a formula predicting future defects with certainty; they help **order the questions to investigate**.
 
-## 2. Tần suất thay đổi là gì?
+## 2. What Is Change Frequency?
 
-**Tần suất thay đổi (change frequency)** mô tả mức độ thường xuyên một đơn vị mã được sửa trong một khoảng thời gian xác định. Đơn vị có thể là tệp, class, package, module hoặc thành phần triển khai.
+**Change frequency** describes how often a unit of code is modified within a defined period. The unit may be a file, class, package, module, or deployable component.
 
-Ví dụ: “Trong **90 ngày**, package `com.example.checkout` xuất hiện trong **12 thay đổi đã merge**.” Đây là một quan sát cụ thể hơn câu “checkout thường xuyên thay đổi”.
+Example: "Over **90 days**, package `com.example.checkout` appeared in **12 merged changes**." That is a concrete observation compared to saying "checkout changes all the time."
 
-Có nhiều phép đo liên quan nhưng không đồng nghĩa:
+Related measurements exist, though they are not synonymous:
 
-| Chỉ số | Diễn đạt điều gì? | Hạn chế thường gặp |
+| Metric | What does it express? | Common limitation |
 | --- | --- | --- |
-| **Số commit chạm vào tệp** | Bao nhiêu commit sửa tệp trong thời gian xét | Một tính năng có thể trải qua nhiều commit nhỏ; merge và revert gây nhiễu |
-| **Số PR/change set độc lập** | Bao nhiêu đơn vị thay đổi được review và merge | Cần quy ước gộp commit và xác định PR liên quan |
-| **Số ngày/tuần có thay đổi** | Sự thay đổi phân bố liên tục hay tập trung một đợt | Không cho biết kích thước hay rủi ro thay đổi |
-| **Code churn** | Số dòng thêm, xóa hoặc sửa theo quy ước đo | Format, di chuyển mã, sinh mã tự động có thể làm phồng số |
-| **Số lần đổi hợp đồng public** | Tần suất thay đổi giao diện có người sử dụng | Khó suy hoàn toàn từ diff tệp, cần biết hợp đồng |
-| **Co-change** | Những tệp nào thường phải sửa cùng nhau | Sửa cùng không nhất thiết là phụ thuộc xấu; có thể cùng một tính năng |
-| **Độ mới của thay đổi** | Vùng mã vừa được sửa gần đây tới mức nào | Không tự chứng minh đang có lỗi |
+| **Commits touching a file** | How many commits edited the file in the period | One feature may span many tiny commits; merges and reverts add noise |
+| **Independent PRs / change sets** | How many reviewed and merged units of change | Requires conventions for squashing and linking PRs |
+| **Days/weeks with edits** | Whether edits are continuous or clustered in one burst | Reveals neither edit size nor risk |
+| **Code churn** | Lines added, deleted, or modified under a counting rule | Formatting, file moves, and code generation inflate numbers |
+| **Public contract changes** | How often consumer-facing interfaces change | Hard to infer from file diffs alone without contract tracking |
+| **Co-change** | Files frequently edited together | Changing together isn't necessarily bad coupling; may reflect one feature |
+| **Change recency** | How recently an area was modified | Does not prove a defect exists |
 
-### 2.1. Đặt cửa sổ thời gian trước khi đếm
+### 2.1. Fix the Time Window Before Counting
 
-Các ví dụ về cửa sổ đo:
+Example measurement windows:
 
-- **30 ngày:** phù hợp để xem thay đổi rất gần đây nhưng dễ nhiễu theo sprint.
-- **90 ngày:** có thể phản ánh một vài chu kỳ phát triển, vẫn cần xem mùa vụ.
-- **180 hoặc 365 ngày:** thấy xu hướng dài hơn nhưng có thể trộn nhiều phiên bản và thay đổi cấu trúc.
+- **30 days:** useful for very recent activity, though noisy across sprints.
+- **90 days:** captures several development cycles, still watch seasonality.
+- **180 or 365 days:** reveals longer trends, though mixes multiple releases and structural shifts.
 
-Không có một cửa sổ chuẩn cho mọi dự án. Nhóm bảo trì theo tuần, dự án có phát hành theo quý và sản phẩm có mùa cao điểm cần các lựa chọn khác nhau.
+No single window fits all projects. Weekly maintenance teams, quarterly release cycles, and seasonal products need different choices.
 
-Khi so sánh hai module, phải dùng **cùng cửa sổ, cùng đơn vị và cùng quy tắc đếm**. Nếu một module mới xuất hiện tháng trước còn module khác đã tồn tại hai năm, đếm tổng cả năm có thể làm sai ý nghĩa mức thay đổi.
+When comparing two modules, use the **same window, unit, and counting rules**. If one module was created last month while another has existed for two years, comparing annual totals distorts change levels.
 
-### 2.2. Thay đổi không phải lúc nào cũng là dấu hiệu xấu
+### 2.2. Frequent Change Is Not Always a Bad Sign
 
-Một vùng mã có nhiều thay đổi vì:
+An area changes often because:
 
-- Sản phẩm đang mở rộng đúng kế hoạch.
-- Đội ngũ đang chủ động trả nợ kỹ thuật, thêm test hoặc làm rõ tên.
-- API ngoài thay đổi, buộc adapter được cập nhật thường xuyên.
-- Một dự án đổi tên package hoặc chuẩn hóa formatter hàng loạt.
-- Thường xuyên có bug fix hoặc điều chỉnh gấp sau phát hành.
-- Quy tắc nghiệp vụ thay đổi nhiều nhưng thiết kế vẫn đáp ứng tốt.
+- The product is actively expanding as planned.
+- The team is paying down debt, adding tests, or clarifying names.
+- External APIs change, forcing frequent adapter updates.
+- The project renames packages or standardizes formatting across files.
+- Frequent bug fixes or post-release patches are needed.
+- Business rules evolve rapidly even while the design accommodates them cleanly.
 
-Các nguyên nhân khác nhau đòi hỏi hành động khác nhau. **Đếm thay đổi là điểm bắt đầu để hỏi “vì sao?”, không phải kết luận một đoạn mã đã sai.**
+Different causes call for different responses. **Counting changes is the start of asking "why?", not proof that code is broken.**
 
-## 3. Code churn và sự khác biệt với số commit
+## 3. Code Churn vs. Commit Count
 
-**Code churn** thường dùng để chỉ lượng mã bị thêm/xóa/sửa trong một giai đoạn. Một cách đếm thực dụng là tổng số dòng thêm và xóa trong các diff được chọn; một dòng sửa có thể được công cụ xem như một dòng xóa và một dòng thêm.
+**Code churn** typically refers to the amount of code added/deleted/modified over a period. One pragmatic count sums lines added and deleted across selected diffs; a modified line may be counted by tools as one deletion plus one addition.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Vùng mã | PR thay đổi / 90 ngày | Dòng thêm + xóa | Bối cảnh |
+| Code area | PRs changing / 90 days | Lines added + deleted | Context |
 | --- | ---: | ---: | --- |
-| `checkout/PricingPolicy.java` | 10 | 180 | Nhiều thay đổi quy tắc giá |
-| `reports/Template.java` | 2 | 2.000 | Đổi định dạng hàng loạt một lần |
-| `security/Authorization.java` | 3 | 45 | Sửa ba quy tắc quyền quan trọng |
-| `generated/ApiModels.java` | 12 | 7.000 | Sinh mã theo schema mỗi đợt phát hành |
+| `checkout/PricingPolicy.java` | 10 | 180 | Frequent pricing rule edits |
+| `reports/Template.java` | 2 | 2,000 | One-time bulk reformatting |
+| `security/Authorization.java` | 3 | 45 | Three critical permission rule edits |
+| `generated/ApiModels.java` | 12 | 7,000 | Regenerated from schema each release |
 
-Không thể xếp mức rủi ro chỉ bằng cột “dòng thêm + xóa”:
+You cannot rank risk by the "lines added + deleted" column alone:
 
-- 2.000 dòng của mẫu báo cáo có thể chủ yếu là định dạng.
-- 45 dòng ở mã phân quyền có thể là thay đổi rủi ro cao.
-- Tệp sinh tự động thường không nên được đánh giá như mã viết tay; cần xem schema và generator.
+- 2,000 lines in the report template may be mostly formatting.
+- 45 lines in authorization code may carry very high risk.
+- Generated files should generally not be judged like hand-written code; inspect the schema and generator instead.
 
-**Quy tắc đếm phải được công bố.** Có tính commit merge? Revert? File rename? Dòng comment? Code sinh tự động? Cùng một pull request sửa tệp ba lần được tính là một hay ba thay đổi?
+**Counting rules must be explicit.** Do merge commits count? Reverts? File renames? Comment lines? Generated code? Does one PR touching a file three times count as one change or three?
 
-Nếu không ghi các quy tắc ấy, số liệu qua hai lần đo có thể thay đổi vì cách thu thập chứ không vì chất lượng mã.
+Without recording those rules, numbers shift between runs because of collection changes rather than code quality.
 
-## 4. Lịch sử lỗi cung cấp tín hiệu gì?
+## 4. What Signals Does Defect History Provide?
 
-**Lịch sử lỗi (defect history)** có thể gồm bug được xác nhận, regression, incident sản xuất, lần rollback hoặc thay đổi khắc phục nguyên nhân gốc.
+**Defect history** may include confirmed bugs, regressions, production incidents, rollbacks, or root-cause fixes.
 
-Ví dụ: “Trong 180 ngày qua, luồng checkout có **ba lỗi nghiệp vụ đã xác nhận**, gồm một lần áp sai điều kiện giảm giá và hai lần hồi quy tính phí.” Thông tin này hữu ích hơn “checkout có ba issue”.
+Example: "Over the past 180 days, checkout had **three confirmed business bugs**, including one misapplied discount condition and two fee-calculation regressions." This is far more actionable than "checkout had three issues."
 
-### 4.1. Nên phân loại lỗi theo ảnh hưởng
+### 4.1. Classify Defects by Impact
 
-Các chiều có thể ghi:
+Useful dimensions to record:
 
-- **Loại lỗi:** tính sai, mất dữ liệu, lộ thông tin, phân quyền, lỗi tích hợp, hiệu năng, trải nghiệm.
-- **Mức ảnh hưởng:** số người dùng, dữ liệu liên quan, gián đoạn, khả năng khôi phục.
-- **Nguồn phát hiện:** unit test, CI, staging, production, khách hàng, monitoring.
-- **Tính chất lặp lại:** một nguyên nhân tái phát, lỗi mới hay trường hợp chưa được test.
-- **Thời điểm:** lỗi còn gần đây hay thuộc kiến trúc/phiên bản đã thay thế.
-- **Nguyên nhân gốc:** quy tắc sai, thiếu test, phụ thuộc ngoài đổi hợp đồng, cấu hình, dữ liệu hoặc vận hành.
+- **Defect type:** wrong calculation, data loss, data exposure, authorization, integration failure, performance, UX.
+- **Impact scope:** affected users, affected data, outage duration, recoverability.
+- **Detection source:** unit tests, CI, staging, production, customer reports, monitoring.
+- **Recurrence:** recurring root cause, new bug, or untested scenario.
+- **Recency:** recent issue vs. replaced architecture/version.
+- **Root cause:** wrong rule, missing test, external dependency contract change, configuration, data, or operations.
 
-**Đừng xem mọi issue gắn nhãn bug là lỗi có cùng sức nặng.** Một lỗi giao diện nhỏ không tự tương đương lỗi phân quyền hoặc mất dữ liệu.
+**Never treat every issue labeled "bug" as equal weight.** A minor UI glitch is not equivalent to an authorization bypass or data corruption.
 
-### 4.2. Lỗi thuộc về vùng mã nào?
+### 4.2. Which Code Area Owns a Defect?
 
-Một sự cố thanh toán có thể liên quan:
+A payment incident might involve:
 
-1. Chính sách tính tổng.
-2. Adapter cổng thanh toán.
-3. Quy tắc retry.
-4. Định dạng sự kiện.
-5. Cấu hình timeout ở hạ tầng.
+1. Total-calculation policy.
+2. Payment gateway adapter.
+3. Retry rules.
+4. Event payload formatting.
+5. Infrastructure timeout settings.
 
-Nếu một PR sửa cả năm nơi, đếm sự cố đó thành “năm lỗi độc lập” sẽ phóng đại số lỗi. Ngược lại, gán toàn bộ lỗi cho tệp cuối cùng trong commit sửa có thể che các nguyên nhân khác.
+If one PR touches all five spots, counting that single incident as "five independent bugs" inflates counts. Conversely, blaming the entire bug solely on the last file in the fix commit obscures other contributors.
 
-Có thể lưu **một incident ID duy nhất** cùng danh sách vùng mã liên quan, rồi phân biệt:
+You can store a **unique incident ID** linked to involved code areas, distinguishing:
 
-- **Vùng nguyên nhân gốc đã xác minh.**
-- **Vùng góp phần tạo hậu quả hoặc lan truyền.**
-- **Vùng chỉ được sửa để giảm tác động.**
-- **Vùng chưa đủ bằng chứng liên quan.**
+- **Verified root-cause area.**
+- **Contributing or propagation area.**
+- **Area modified solely for mitigation.**
+- **Area lacking clear causal evidence.**
 
-Với phân tích hotspot, không nhất thiết phải đạt quy trách nhiệm hoàn hảo ở cấp dòng. Nhưng cần tránh biến **số lần sửa lỗi** thành **số lỗi do tệp gây ra** nếu không có bằng chứng tương ứng.
+For hotspot analysis, line-level attribution perfection is unnecessary. Still, avoid turning **files touched in fixes** into **defects caused by each file** without supporting evidence.
 
-### 4.3. Commit có chữ “fix” không tự chứng minh đã sửa bug
+### 4.3. Commits Saying "Fix" Do Not Prove a Bug Fix
 
-Không nên coi mọi commit chứa từ `fix`, `hotfix` hoặc `repair` là một lỗi riêng biệt. “Fix typo”, “fix build script” và “fix security incident” rất khác nhau.
+Do not treat every commit containing `fix`, `hotfix`, or `repair` as a distinct defect. "Fix typo," "fix build script," and "fix security incident" are completely different.
 
-Nguồn dữ liệu nên liên kết **ticket, PR, kết quả review, incident report và regression test** khi có thể. Quy tắc gắn nhãn thủ công cũng cần được hiểu là có nhiễu. Một bug có thể cần nhiều commit; một commit có thể sửa nhiều bug.
+Data pipelines should link **tickets, PRs, review notes, incident reports, and regression tests** where possible. Manual labeling also carries noise: one bug may span multiple commits, and one commit may fix multiple bugs.
 
-### 4.4. Lịch sử sạch chưa chắc là chất lượng cao
+### 4.4. A Clean History Does Not Guarantee High Quality
 
-Một module không có bug được ghi nhận có thể vì:
+A module with zero logged bugs might simply mean:
 
-- Ít người dùng hoặc gần như không chạy.
-- Thiếu logging, monitoring hoặc test để phát hiện lỗi.
-- Người dùng báo lỗi qua kênh khác không được ghi lại.
-- Đội ngũ sửa trực tiếp nhưng không liên kết issue.
-- Module vừa được tạo, chưa trải qua đủ tải và thời gian.
+- Few users or rarely executed paths.
+- Missing logging, monitoring, or tests to detect failures.
+- Users report issues through untracked channels.
+- Teams patch directly without linking issues.
+- The module is brand new and has not faced real load over time.
 
-Đó là **thiếu bằng chứng lỗi**, không phải bằng chứng chắc chắn rằng module không có lỗi. Khi so sánh, nên xem mức độ sử dụng và khả năng quan sát của từng phần.
+That is **absence of defect evidence**, not proof the module is defect-free. When comparing areas, account for usage volume and observability.
 
-## 5. Hotspot: nơi thay đổi và khó khăn có thể giao nhau
+## 5. Hotspots: Where Change Pressure and Difficulty Intersect
 
-Trong phân tích mã nguồn, **hotspot** thường là vùng mã có nhiều thay đổi và có dấu hiệu khó bảo trì hoặc nhiều vấn đề đáng quan tâm. Một số phương pháp kết hợp **change frequency** với **độ phức tạp**; những phương pháp khác bổ sung **lịch sử lỗi**, **chất lượng test** hoặc **mức quan trọng nghiệp vụ**.
+In code analysis, a **hotspot** is generally an area experiencing frequent changes alongside signs of maintenance difficulty or recurring issues. Some approaches pair **change frequency** with **complexity**; others add **defect history**, **test quality**, or **business criticality**.
 
-Không có định nghĩa công thức duy nhất. Trong bài này, ta dùng nghĩa vận hành:
+There is no single universal formula. In this lesson, we use an operational definition:
 
-> **Hotspot là vùng cần điều tra ưu tiên vì có bằng chứng về sự thay đổi lặp lại và/hoặc hậu quả đáng kể, kết hợp các dấu hiệu dễ sai hoặc khó sửa.**
+> **A hotspot is an area needing priority investigation because evidence of repeated change and/or significant consequences intersects with signs that code is error-prone or hard to modify.**
 
 ~~~mermaid
 flowchart TD
-    A[Tần suất thay đổi / churn] --> H[Ứng viên hotspot]
-    B[Lịch sử lỗi đã xác nhận] --> H
-    C[Độ phức tạp và phụ thuộc] --> H
-    D[Chất lượng kiểm thử và quan sát] --> H
-    E[Mức quan trọng nghiệp vụ] --> H
-    H --> F[Review bối cảnh và nguyên nhân]
-    F --> G{Có rủi ro hoặc chi phí đáng xử lý?}
-    G -- Có --> I[Đầu tư test, thiết kế, kiểm soát]
-    G -- Chưa rõ --> J[Thu thập thêm bằng chứng]
-    G -- Không --> K[Ghi lý do, tiếp tục theo dõi]
+    A[Change frequency / churn] --> H[Hotspot candidate]
+    B[Confirmed defect history] --> H
+    C[Complexity and dependencies] --> H
+    D[Test quality and observability] --> H
+    E[Business criticality] --> H
+    H --> F[Review context and root causes]
+    F --> G{Risk or cost worth addressing?}
+    G -- Yes --> I[Invest in tests, design, controls]
+    G -- Unclear --> J[Gather additional evidence]
+    G -- No --> K[Document reason, keep monitoring]
 ~~~
 
-Sơ đồ thể hiện **quy trình ra quyết định**, không phải phép tính cộng chính xác năm con số.
+This diagram illustrates a **decision workflow**, not an arithmetic sum of five numbers.
 
-### 5.1. Mã phức tạp nhưng hiếm đổi
+### 5.1. Complex Code That Rarely Changes
 
-Một lớp có Cyclomatic Complexity cao, ít test và chưa được sửa trong ba năm có thể khó hiểu, nhưng chi phí bảo trì hằng ngày hiện thấp. Nếu không nằm trên luồng quan trọng, nó chưa chắc là ứng viên refactor cấp bách.
+A class with high Cyclomatic Complexity, sparse tests, and zero edits in three years can be hard to read, yet its daily maintenance cost is low. If not on a critical path, it may not be an urgent refactor target.
 
-Tuy nhiên, nếu lớp đó xử lý **phân quyền, giao dịch hoặc dữ liệu nguy hiểm** và hiện không có bằng chứng kiểm chứng, rủi ro vẫn có thể cao **ngay cả khi tần suất thay đổi thấp**. Vì thế không nên dùng change frequency làm điều kiện bắt buộc duy nhất.
+However, if that class governs **authorization, transactions, or dangerous data operations** and lacks verification evidence, risk remains high **even with low change frequency**. Never make change frequency the sole mandatory filter.
 
-### 5.2. Mã thay đổi nhiều nhưng dễ sửa
+### 5.2. Frequently Changed Code That Is Easy to Edit
 
-Một adapter có cấu trúc đơn giản, test hợp đồng tốt và thay đổi định dạng thường xuyên theo yêu cầu sản phẩm có thể có churn cao mà ít lỗi. Giải pháp không nhất thiết là viết lại; có thể chỉ cần theo dõi phiên bản hợp đồng và duy trì test.
+A cleanly structured adapter with strong contract tests updating regularly for product format additions may have high churn yet minimal defects. The right action is not a rewrite—simply keep monitoring contract versions and maintaining tests.
 
-### 5.3. Mã thay đổi nhiều, lỗi lặp lại và test yếu
+### 5.3. Frequently Changed, Defect-Prone, Weakly Tested Code
 
-Đây là ứng viên rõ ràng để điều tra. Nhóm nên hỏi:
+This is a prime candidate for investigation. Ask:
 
-- Quy tắc nghiệp vụ có bị trải ra nhiều lớp không?
-- Các thay đổi có liên tục chạm cùng một nhánh điều kiện không?
-- Có test biên hoặc test lỗi từng xuất hiện chưa?
-- Có phụ thuộc ngoài hoặc trạng thái dùng chung làm thay đổi lan rộng?
-- Nếu sửa một chỗ, những chỗ nào phải được cập nhật cùng?
+- Are business rules scattered across too many layers?
+- Do edits repeatedly touch the same conditional branch?
+- Are boundary tests or tests for past bugs missing?
+- Do external dependencies or shared mutable state widen change ripples?
+- When editing one spot, which other places must update alongside it?
 
-Hotspot không đồng nghĩa **phải refactor lớn ngay**. Có thể bắt đầu bằng **regression test** cho lỗi cũ, thêm test hợp đồng, làm rõ trạng thái hoặc tách một phụ thuộc khó kiểm soát.
+A hotspot does not automatically mean **a major rewrite right away**. Start with **regression tests** for past failures, contract tests, clearer state boundaries, or isolating an unwieldy dependency.
 
-## 6. Ví dụ bảng ưu tiên với dữ liệu minh họa
+## 6. Example Prioritization Table With Illustrative Data
 
-Giả sử nhóm có nguồn lực cải thiện hai vùng mã trong sprint tiếp theo. Bảng dưới là **dữ liệu giả định để luyện lập luận**, không phải kết quả từ một repository thật.
+Suppose a team has capacity to improve two areas next sprint. The table below contains **hypothetical numbers for practicing reasoning**, not measurements from a real repository.
 
-| Vùng mã | PR / 90 ngày | Lỗi xác nhận / 180 ngày | Test và ranh giới | Hậu quả khi sai |
+| Code area | PRs / 90 days | Confirmed defects / 180 days | Tests and boundaries | Impact if wrong |
 | --- | ---: | ---: | --- | --- |
-| **Checkout/Pricing** | 14 | 4, gồm 1 regression nghiêm trọng | Thiếu test đúng ngưỡng giảm giá | Tính sai tiền người dùng |
-| **Catalog/Import** | 11 | 1 | Test parsing khá tốt, phần retry còn thiếu | Dữ liệu nhập chậm hoặc trùng |
-| **Report/Template** | 2 | 0 | Đơn giản, ít thay đổi | Sai định dạng báo cáo thông thường |
-| **Authorization/AccessPolicy** | 3 | 1 | Thiếu test đa tenant | Có thể lộ dữ liệu trái quyền |
-| **Generated/ClientModel** | 18 | 0 | Mã sinh từ schema, có contract test | Sai tương thích nếu schema đổi |
+| **Checkout/Pricing** | 14 | 4, including 1 severe regression | Missing exact discount-threshold tests | Mischarges users |
+| **Catalog/Import** | 11 | 1 | Good parsing tests; retry path gaps | Slow or duplicate imports |
+| **Report/Template** | 2 | 0 | Simple, stable | Minor layout glitches in routine reports |
+| **Authorization/AccessPolicy** | 3 | 1 | Missing multi-tenant tests | Potential cross-tenant data leak |
+| **Generated/ClientModel** | 18 | 0 | Schema-generated, has contract tests | Compatibility breakage on schema edits |
 
-Nếu chỉ xếp theo số PR, `Generated/ClientModel` đứng đầu. Nếu chỉ đếm lỗi, `Checkout/Pricing` đứng đầu, trong khi `Authorization/AccessPolicy` có thể bị đánh giá quá thấp dù hậu quả nghiêm trọng.
+Sorting by PR count alone puts `Generated/ClientModel` first. Sorting by bug count puts `Checkout/Pricing` first while undervaluing `Authorization/AccessPolicy` despite severe risk.
 
-Một quyết định có căn cứ có thể là:
+A reasoned decision would be:
 
-1. **Ưu tiên kiểm tra ngay `Checkout/Pricing`** vì vừa thay đổi nhiều, vừa có lỗi được xác nhận và thiếu test biên ở luồng tiền.
-2. **Kiểm tra `Authorization/AccessPolicy` sớm** vì rủi ro lộ dữ liệu có tác động cao và thiếu test cách ly tenant, dù số thay đổi thấp.
-3. **Xem `Catalog/Import` ở lần cải thiện kế tiếp** nếu retry gây trùng dữ liệu; cần thêm bằng chứng về hậu quả và tần suất.
-4. **Không vội refactor mã sinh tự động**, mà kiểm tra schema, generator và contract test.
-5. **Tiếp tục theo dõi template báo cáo**, trừ khi có yêu cầu mới làm thay đổi mức quan trọng.
+1. **Inspect `Checkout/Pricing` immediately:** combines high churn, confirmed bugs, and missing boundary tests in a money flow.
+2. **Inspect `Authorization/AccessPolicy` early:** high data-leak impact and missing tenant-isolation tests despite low edit count.
+3. **Schedule `Catalog/Import` next** if retries cause duplicate records; gather more impact and frequency evidence.
+4. **Do not refactor generated code directly;** inspect schemas, generators, and contract tests instead.
+5. **Continue monitoring report templates** unless requirements raise their criticality.
 
-Đây là **thứ tự điều tra đề xuất**, không phải xếp hạng “chất lượng cá nhân” hay kết luận toàn bộ mã của module nào tốt/xấu.
+This is a **recommended investigation order**, not an "individual quality ranking" or blanket judgment on entire modules.
 
-## 7. Tránh biến điểm tổng hợp thành sự thật tuyệt đối
+## 7. Avoid Turning Composite Scores Into Absolute Truth
 
-Một nhóm có thể tạo công thức thử nghiệm:
+A team might experiment with a formula:
 
 `priorityScore = w1 × changeFrequency + w2 × defectHistory + w3 × criticality`
 
-Vấn đề là các thành phần khác **đơn vị và thang đo**. Số PR trong 90 ngày không cùng ý nghĩa với số incident trong 180 ngày, còn mức criticality thường là phân loại định tính. Nếu cộng thẳng, giá trị số cao có thể chỉ phản ánh phương pháp chuẩn hóa hoặc trọng số chọn tùy ý.
+The catch is that terms have different **units and scales**. PRs over 90 days do not sit on the same scale as incidents over 180 days, and criticality is usually qualitative. Adding them directly lets arbitrary normalization or weights dictate rankings.
 
-Các điểm cần cân nhắc:
+Key checks:
 
-- **Chuẩn hóa:** dùng cùng khoảng thời gian hoặc mô tả rõ khác biệt; xác định thang của từng chỉ số.
-- **Trọng số:** giải thích vì sao một mức hậu quả được xem trọng hơn số lần sửa mã.
-- **Ngưỡng:** xuất phát từ dữ liệu, SLO, yêu cầu bảo mật và khả năng xử lý, không từ con số đẹp.
-- **Độ tin cậy dữ liệu:** thông tin incident chưa đầy đủ có thể làm score sai.
-- **Độ nhạy:** thay đổi trọng số một chút có làm thứ tự đảo hoàn toàn không?
-- **Kiểm tra của con người:** score gợi ý review, không thay đánh giá mã và nghiệp vụ.
+- **Normalization:** align timeframes or state differences explicitly; define each metric's scale.
+- **Weights:** explain why consequence level outweighs raw edit count.
+- **Thresholds:** base them on data, SLOs, security requirements, and team capacity—not neat round numbers.
+- **Data reliability:** incomplete incident logs skew scores.
+- **Sensitivity:** does nudging a weight flip the entire ranking?
+- **Human verification:** scores prompt reviews; they never replace reading code and business context.
 
-Với một nhóm nhỏ hoặc giai đoạn đầu, **phân loại theo tiêu chí rõ ràng** có thể dễ kiểm tra và giải thích hơn một chỉ số tổng hợp có hai chữ số thập phân.
+For small teams or early stages, **classification with explicit criteria** is often easier to audit and explain than a two-decimal composite score.
 
-## 8. Ví dụ Java 17: biến tiêu chí ưu tiên thành quy tắc có thể đọc
+## 8. Java 17 Example: Making Priority Criteria Explicit and Readable
 
-Giả sử nhóm muốn tạo một báo cáo **triage ban đầu** theo ba nhóm `HIGH`, `MEDIUM`, `LOW`. Quy tắc chỉ dùng dữ liệu đã có và **không tự kết luận mã có bug**.
+Suppose a team wants an **initial triage** report classifying areas into `HIGH`, `MEDIUM`, and `LOW`. Rules rely only on collected signals and **never automatically declare code buggy**.
 
-**Chính sách minh họa:**
+**Illustrative policy:**
 
-- `HIGH` nếu vùng nằm trong luồng nghiệp vụ quan trọng và đã có lỗi được xác nhận gần đây.
-- `HIGH` nếu thay đổi nhiều (**ít nhất 8 PR / 90 ngày**) và có ít nhất **2 lỗi / 180 ngày**.
-- `MEDIUM` nếu thay đổi khá thường (**ít nhất 5 PR / 90 ngày**) và thiếu test có ý nghĩa.
-- `MEDIUM` nếu đã có lỗi được xác nhận nhưng chưa đạt tiêu chí `HIGH`.
-- Các trường hợp khác tạm `LOW`, nhưng vẫn được phép nâng ưu tiên sau review.
+- `HIGH` if in a critical business flow with at least one recent confirmed defect.
+- `HIGH` if changed often (**at least 8 PRs / 90 days**) with at least **2 defects / 180 days**.
+- `MEDIUM` if changed fairly often (**at least 5 PRs / 90 days**) with insufficient tests.
+- `MEDIUM` if it has confirmed defects without meeting `HIGH` criteria.
+- Otherwise tentatively `LOW`, though reviews can still escalate priority.
 
-Các mốc **8, 2, 5** chỉ là số liệu giả định cho ví dụ lập trình. Chúng **không phải ngưỡng chất lượng chuẩn** và không dùng trực tiếp ở hệ thống khác nếu chưa hiệu chỉnh.
+The thresholds **8, 2, 5** are purely hypothetical constants for this programming example. They are **not universal quality standards** and should not be copied elsewhere without calibration.
 
-### 8.1. Dữ liệu đầu vào có hợp đồng rõ ràng
+### 8.1. Inputs With a Clear Contract
 
 ~~~java
 import java.util.Objects;
@@ -283,11 +283,11 @@ record CodeAreaSignals(
 }
 ~~~
 
-Tên trường giữ **đơn vị và cửa sổ thời gian**: người đọc biết đây là số thay đổi đã merge trong 90 ngày và số lỗi đã xác nhận trong 180 ngày.
+Field names preserve **units and time windows**: readers immediately know these are merged changes over 90 days and confirmed defects over 180 days.
 
-Biến `criticalBusinessFlow` là kết quả đánh giá tác động đã được nhóm xác nhận, không phải suy từ tên package. Biến `insufficientTests` cũng là **nhận định có căn cứ** từ test và hợp đồng cụ thể, không đơn giản bằng `coverage < 80%`.
+`criticalBusinessFlow` reflects an impact assessment confirmed by the team, not inferred from package names. `insufficientTests` is likewise an **evidence-based assessment** of tests against contracts, not a simplistic `coverage < 80%`.
 
-### 8.2. Quy tắc triage tường minh
+### 8.2. Explicit Triage Rules
 
 ~~~java
 enum Priority {
@@ -327,15 +327,15 @@ final class HotspotTriage {
 }
 ~~~
 
-Điều này có một ưu điểm: mọi người có thể đọc **vì sao** một vùng được đánh dấu cần review. Một số điểm cần hiểu đúng:
+This brings an important benefit: everyone can read **why** an area was flagged for review. Key caveats to remember:
 
-- Kết quả là **ưu tiên thu thập bằng chứng**, không phải phán quyết lỗi chắc chắn.
-- `LOW` không chứng minh an toàn, nhất là khi lịch sử lỗi chưa được ghi đầy đủ.
-- Nếu có incident nghiêm trọng mà dữ liệu nhập không phản ánh, cần xử lý theo quy trình sự cố, không đợi bộ phân loại.
-- Một vùng có thể được nâng mức ưu tiên bằng review bảo mật hoặc thay đổi nghiệp vụ dù hai đếm lịch sử thấp.
-- Quy tắc cần được xem lại khi kích thước codebase, nhịp thay đổi hoặc cách ghi nhận lỗi đổi.
+- Output means **prioritize gathering evidence**, not a guaranteed verdict of defects.
+- `LOW` does not prove safety, especially when defect tracking is incomplete.
+- If a major incident occurs that input counts miss, follow incident response directly without waiting on the classifier.
+- Security reviews or upcoming business shifts can raise priority even when historical counts are low.
+- Revisit rules when codebase size, release cadence, or defect-logging habits change.
 
-### 8.3. Kiểm thử chính sách triage
+### 8.3. Testing the Triage Policy
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -383,7 +383,7 @@ class HotspotTriageTest {
                 new CodeAreaSignals(
                         "reports", 2, 0, false, false);
 
-        // LOW là mức ưu tiên theo quy tắc, không phải "an toàn tuyệt đối".
+        // LOW is a policy priority level, not "guaranteed safe".
         assertEquals(
                 Priority.LOW,
                 HotspotTriage.classify(signals));
@@ -398,387 +398,387 @@ class HotspotTriageTest {
 }
 ~~~
 
-Test đảm bảo **quy tắc phân loại được thực thi đúng như chính sách đã viết**, không chứng minh chính sách đó là phương pháp dự báo lỗi tối ưu. Muốn chọn ngưỡng và đo hiệu quả thực tế, phải đánh giá trên dữ liệu lịch sử và kết quả review của dự án.
+Tests confirm **classification rules execute as written**, not that this policy is the optimal defect predictor. Selecting real thresholds and measuring effectiveness requires validating against your project's historical data and review outcomes.
 
-### 8.4. Tránh giấu giả thiết trong mã phân tích
+### 8.4. Avoid Hiding Assumptions Inside Analysis Code
 
-Nếu sau này team thay cửa sổ 90 ngày thành 180 ngày nhưng giữ tên `mergedChanges90d`, kết quả có thể bị hiểu sai. Nếu thay cách tính lỗi mà không ghi rõ “confirmed defects”, cùng một con số có thể mang ý nghĩa khác.
+If the team later switches from a 90-day window to 180 days while keeping the name `mergedChanges90d`, outputs become misleading. If defect counting shifts without keeping the "confirmed defects" criterion, the same number changes meaning.
 
-Đối với code thu thập số liệu, nên giữ riêng:
+In metric collection code, separate:
 
-- **Định nghĩa dữ liệu và thời gian lấy mẫu.**
-- **Bước lọc bỏ thay đổi gây nhiễu.**
-- **Các quy tắc đánh giá ưu tiên.**
-- **Kết quả review và quyết định hành động.**
+- **Data definitions and sampling windows.**
+- **Noise filtering steps.**
+- **Prioritization rules.**
+- **Review findings and action decisions.**
 
-Tách các trách nhiệm này giúp thay nguồn dữ liệu hoặc chính sách mà không phải viết lại toàn bộ công cụ.
+Separating these lets you swap data sources or policies without rewriting the entire tool.
 
-## 9. Thu thập dữ liệu thay đổi mà không tự gây nhiễu
+## 9. Collecting Change Data Without Creating Self-Inflicted Noise
 
-Nhóm có thể lấy tín hiệu từ hệ thống quản lý phiên bản và hệ thống quản lý công việc. Với Git, dữ liệu gốc gồm commit, diff, đường dẫn tệp, ngày và thông tin merge; còn PR/ticket chứa ý định và phạm vi thay đổi.
+Teams pull signals from version control and issue trackers. Git offers commits, diffs, file paths, dates, and merge metadata; PRs and tickets carry intent and change scope.
 
-Một hướng xử lý thường có các bước:
+A typical pipeline follows these steps:
 
 ~~~mermaid
 flowchart LR
-    A[Lịch sử Git và PR] --> B[Chuẩn hóa change set]
-    B --> C[Lọc generated/format-only]
-    C --> D[Nhóm theo file, package hoặc module]
-    E[Issue và incident đã xác nhận] --> F[Liên kết nguyên nhân và phạm vi]
-    D --> G[Bảng tín hiệu theo cửa sổ]
+    A[Git and PR history] --> B[Normalize change sets]
+    B --> C[Filter generated/format-only]
+    C --> D[Group by file, package, or module]
+    E[Confirmed issues and incidents] --> F[Link root causes and scope]
+    D --> G[Windowed signal table]
     F --> G
-    G --> H[Đánh giá rủi ro và review]
+    G --> H[Risk assessment and review]
 ~~~
 
-### 9.1. Chuẩn hóa đơn vị thay đổi
+### 9.1. Normalize the Unit of Change
 
-Một pull request có thể gồm 20 commit, nhưng chỉ đại diện **một yêu cầu nghiệp vụ**. Nếu nhóm dùng “số lần thay đổi” để đo mức chạm code, cần quyết định đếm theo PR hay commit và giữ nhất quán.
+One pull request may hold 20 commits yet represent **one business requirement**. When counting "number of changes" to measure code touch frequency, choose PRs or commits consistently.
 
-Một pull request cũng có thể chứa nhiều thay đổi độc lập; không có phép đếm đơn giản nào luôn mô tả đúng tất cả. Vì thế, **cần giữ liên kết đến dữ liệu gốc** để người review đọc chi tiết khi một vùng nổi bật.
+A single PR can also bundle unrelated changes; no simple count captures every nuance. Always **keep links back to raw records** so reviewers can inspect details when an area stands out.
 
-### 9.2. Xử lý rename, move và code sinh tự động
+### 9.2. Handle Renames, Moves, and Generated Code
 
-Tệp di chuyển từ package A sang B có thể bị nhìn như xóa một tệp và thêm tệp mới nếu công cụ không theo dõi rename. Các dự án chuyển package lớn sẽ tạo churn rất cao mà chưa chắc logic đã đổi.
+Moving files from package A to B looks like deleting old files and adding new ones if tools ignore renames. Large package reorganizations generate huge churn without logic changes.
 
-Mã sinh tự động cần được phân tích ở **nguồn tạo ra nó**: schema, template và phiên bản generator. Có thể báo riêng mã sinh thay vì xếp cùng mã viết tay.
+Analyze generated code at **its source**: schemas, templates, and generator versions. Report generated files separately instead of mixing them with hand-written code.
 
-Nếu thay một formatter trên toàn repository, nên đánh dấu đợt đó như **thay đổi định dạng hàng loạt**, để không kết luận mọi package đồng loạt trở thành hotspot nghiệp vụ.
+When applying a repo-wide formatter, tag that event as a **bulk formatting change** so every package does not suddenly register as a business hotspot.
 
-### 9.3. Phân biệt cùng sửa với phụ thuộc bắt buộc
+### 9.3. Distinguish Co-Changes From Bad Coupling
 
-Hai tệp thường xuất hiện cùng PR có thể vì chúng:
+Two files appearing together in PRs might happen because they:
 
-- Cùng thuộc một use case và cần thay đổi đồng thời.
-- Là code và test tương ứng — điều này có thể tốt.
-- Là adapter và hợp đồng cùng đổi phiên bản.
-- Bị gộp trong một refactor/đợt format lớn.
-- Thật sự có sự kết dính không hợp lý giữa những module cần độc lập.
+- Belong to the same use case and naturally update together.
+- Are production code and its matching test—a healthy sign.
+- Are an adapter and contract updating versions together.
+- Were swept into a broad refactor or formatting pass.
+- Truly suffer inappropriate coupling across supposedly independent modules.
 
-Phân tích **co-change** có thể gợi ý nơi cần đọc thêm, nhưng không tự xác nhận thiết kế sai. Hãy kiểm tra chiều phụ thuộc, ranh giới nghiệp vụ và tính chất mỗi thay đổi.
+**Co-change** analysis points out places to inspect, without proving flawed design on its own. Check dependency direction, domain boundaries, and the nature of each edit.
 
-## 10. Ưu tiên sửa gì trong một hotspot?
+## 10. What to Fix First Inside a Hotspot?
 
-Phát hiện một vùng cần ưu tiên là **bắt đầu của công việc**, không phải kết thúc. Cần tìm nguyên nhân khiến thay đổi ở vùng đó rủi ro hoặc tốn chi phí.
+Spotting a priority area is the **start of the work**, not the end. Find out why changes there are risky or expensive.
 
-| Dấu hiệu quan sát | Việc đầu tiên nên xem | Hành động có thể hữu ích |
+| Observed signal | First place to look | Potentially useful action |
 | --- | --- | --- |
-| Lỗi biên lặp lại ở phép tính | Đặc tả, giá trị biên, oracle của test | Thêm regression test và làm rõ điều kiện |
-| Nhiều PR sửa cùng một luồng nghiệp vụ | Trách nhiệm có đang bị phân tán? | Tách policy, đặt hợp đồng rõ, giảm phụ thuộc không cần thiết |
-| Thay đổi nhỏ làm nhiều module cùng lỗi | Cấu trúc phụ thuộc và khả năng tương thích | Củng cố contract test, giảm coupling |
-| Bug xuất hiện khi concurrency tăng | Mutable state, vòng đời object, transaction | Cô lập state, xác nhận đồng bộ và retry |
-| Vùng mã lâu không đổi nhưng rất quan trọng | Bất biến an toàn và bằng chứng test | Review rủi ro, thêm test đặc thù, kiểm tra cấu hình |
-| Churn do schema và mã sinh | Nguồn schema, migration và hợp đồng | Kiểm tra generator, versioning, test tương thích |
-| Thay đổi thường xuyên nhưng ít lỗi | Độ rõ của code, quy trình review và test | Giữ quy trình tốt, chỉ cải thiện nếu có chi phí thực |
+| Repeated boundary bugs in calculations | Specs, boundary values, test oracles | Add regression tests and clarify conditions |
+| Many PRs editing the same business flow | Are responsibilities scattered? | Extract policy, clarify contracts, cut unneeded dependencies |
+| Small edits break multiple modules | Dependency structure and compatibility | Strengthen contract tests, reduce coupling |
+| Bugs appear under higher concurrency | Mutable state, object lifecycle, transactions | Isolate state, verify synchronization and retries |
+| Old code rarely edited yet critical | Safety invariants and test evidence | Risk review, targeted tests, check config |
+| Churn driven by schemas and generated code | Schema source, migrations, contracts | Check generator, versioning, compatibility tests |
+| Frequent edits yet very few defects | Code clarity, review, and test process | Keep good practices; improve only if real friction exists |
 
-### 10.1. Test hồi quy trước refactor lớn
+### 10.1. Write Regression Tests Before Major Refactors
 
-Nếu vùng mã vừa gây lỗi sản xuất, ưu tiên viết một test **tái hiện hành vi sai trên bản lỗi** và **xác nhận bản sửa**. Test cần có dữ liệu, điều kiện và kết quả mong đợi từ đặc tả.
+If an area just caused a production bug, prioritize writing a test that **reproduces the failure on the buggy code** and **verifies the fix**. Use inputs, conditions, and expected values from the specification.
 
-Không nên viết lại toàn bộ module ngay khi vừa có incident. Refactor lớn trong trạng thái thông tin chưa đầy đủ có thể thêm rủi ro mới. Tách cải thiện thành những bước có thể kiểm chứng và triển khai an toàn.
+Do not rewrite an entire module immediately after an incident. Large refactors done with incomplete knowledge introduce new risks. Break improvements into verifiable, safely deployable steps.
 
-### 10.2. Chọn ranh giới refactor dựa trên lý do thay đổi
+### 10.2. Pick Refactor Boundaries Around Reasons to Change
 
-Nếu quy tắc giảm giá đổi mỗi tháng còn adapter database ít đổi, tách quy tắc vào một thành phần có đầu vào/đầu ra rõ có thể giúp giảm phạm vi sửa.
+If discount rules change monthly while the database adapter rarely changes, isolating rules behind clear inputs/outputs narrows edit scope.
 
-Nếu API ngoài đổi thường xuyên, một adapter có hợp đồng ổn định có thể ngăn thay đổi lan tới miền bài toán. Nhưng **thêm interface không tự động tốt**: hãy chỉ tách khi nó làm luồng phụ thuộc và trách nhiệm rõ hơn.
+If an external API changes often, an adapter with a stable contract shields the domain from churn. Still, **adding interfaces is not automatically good**: split only when it clarifies dependency flow and responsibilities.
 
-### 10.3. Đừng xem “giảm churn” là mục tiêu riêng
+### 10.3. Never Make "Lower Churn" a Standalone Target
 
-Có lúc thay đổi là dấu hiệu **tốt**: sửa lỗi đã biết, nâng phiên bản bảo mật, cải thiện quan sát hoặc xóa nợ kỹ thuật. Nếu nhóm bị đánh giá theo số lần chạm tệp, họ có thể ngại sửa phần cần sửa.
+Sometimes change is a **healthy** sign: fixing known bugs, patching security issues, improving observability, or paying down technical debt. If teams are judged on fewer file edits, they may avoid fixing what needs fixing.
 
-Mục tiêu là **giảm chi phí và rủi ro của thay đổi cần thiết**, không phải làm biểu đồ số thay đổi thấp bất kể yêu cầu kinh doanh.
+The goal is **lowering the cost and risk of necessary changes**, not flattening change charts regardless of business needs.
 
-## 11. Kết hợp chất lượng kiểm thử vào ưu tiên
+## 11. Factoring Test Quality Into Prioritization
 
-Một vùng mã thay đổi thường xuyên và có test phù hợp có thể an toàn hơn vùng có cùng tần suất nhưng chỉ có test “không ném ngoại lệ”.
+Frequently edited code with strong tests can be safer than equally active code covered only by "does not throw" tests.
 
-Cần phân biệt:
+Distinguish:
 
-- **Coverage:** mã đã chạy qua những dòng/nhánh nào.
-- **Test oracle:** kết quả mong đợi có bắt nguồn từ quy tắc đúng không.
-- **Regression test:** lỗi thật đã gặp có được bảo vệ không.
-- **Integration/contract test:** phụ thuộc ngoài có được kiểm tra theo hợp đồng không.
-- **Tính ổn định của test:** test có flaky hoặc phụ thuộc dữ liệu môi trường không.
-- **Đường lỗi:** timeout, dữ liệu thiếu, quyền bị từ chối, retry hoặc trạng thái chưa xác định đã được xét chưa.
+- **Coverage:** which lines/branches executed.
+- **Test oracle:** whether expected outputs derive from right rules.
+- **Regression tests:** whether real past bugs are guarded.
+- **Integration/contract tests:** whether external boundaries match contracts.
+- **Test stability:** whether tests flake or depend on environment data.
+- **Failure paths:** whether timeouts, missing data, denied access, retries, and uncertain states are tested.
 
-### 11.1. Coverage thấp có phải ưu tiên ngay không?
+### 11.1. Is Low Coverage Always Urgent?
 
-Tùy mục tiêu và rủi ro. Một file mapper đơn giản có coverage thấp nhưng ít tác động có thể được xử lý sau một API phân quyền có test chỉ chạy bằng tài khoản quản trị.
+It depends on goals and risk. A simple mapper with low coverage and low impact can wait behind an authorization API whose tests only run as admin.
 
-Ngược lại, coverage thấp ở một nhánh mới được sửa nhiều và liên tục hồi quy có thể là tín hiệu rất mạnh để viết thêm test.
+Conversely, low coverage on a newly added, heavily edited, regression-prone branch is a very strong cue to add tests.
 
-### 11.2. Lịch sử lỗi nên tạo ra test cụ thể
+### 11.2. Defect History Should Yield Concrete Tests
 
-Ví dụ hệ thống đã từng sai mức phí ở **đúng ngưỡng**. Khi đánh giá hotspot, một trong những hành động tốt là xác định xem đã có test khẳng định **đúng ngưỡng, dưới ngưỡng, trên ngưỡng** hay chưa, không chỉ thêm một test gọi phương thức.
+Suppose the system once miscalculated fees **right at the threshold**. When inspecting the hotspot, verify whether tests assert **exact threshold, below threshold, and above threshold**, rather than merely adding another method call.
 
-Bằng chứng kiểm thử phải được nối tới **cách lỗi xuất hiện**; tăng số lượng test không phải mục tiêu độc lập.
+Test evidence must connect to **how bugs manifest**; growing raw test count is not an independent goal.
 
-## 12. Mức quan trọng nghiệp vụ có thể đảo thứ tự ưu tiên
+## 12. Business Criticality Can Override Edit Frequency
 
-Một thành phần có ít thay đổi nhưng nắm giữ các khả năng sau có thể cần review trước một hotspot chỉ có nhiều PR:
+Components edited infrequently can still outrank high-PR hotspots if they control:
 
-- Quyết định quyền truy cập dữ liệu người dùng hoặc tenant.
-- Tính toán số tiền thanh toán, hoàn tiền, hạn mức.
-- Ghi hoặc xóa dữ liệu không thể khôi phục dễ dàng.
-- Quản lý khóa, token, xác thực hoặc quyền dịch vụ.
-- Điều phối giao dịch qua nhiều hệ thống có tác dụng phụ.
-- Thao tác trong hệ thống có yêu cầu độ sẵn sàng nghiêm ngặt.
+- Access decisions on user or tenant data.
+- Billing, refund, or credit-limit calculations.
+- Writes or deletes of hard-to-recover data.
+- Keys, tokens, authentication, or service permissions.
+- Multi-system transaction coordination with side effects.
+- Operations in strict-availability systems.
 
-Có thể dùng ma trận đánh giá định tính:
+Use a qualitative evaluation matrix:
 
-| Tần suất chạm | Hậu quả nếu sai thấp | Hậu quả nếu sai cao |
+| Touch frequency | Low impact if wrong | High impact if wrong |
 | --- | --- | --- |
-| **Thấp** | Theo dõi, cải thiện khi có yêu cầu | Review bất biến và kiểm soát theo rủi ro |
-| **Cao** | Làm rõ cấu trúc và giảm chi phí thay đổi | Ưu tiên test, review và cải thiện theo từng bước |
+| **Low** | Monitor; improve when changes arise | Review invariants and controls based on risk |
+| **High** | Clarify structure and lower edit cost | Prioritize tests, reviews, and incremental improvements |
 
-Ma trận này **không ước lượng xác suất lỗi**. Nó chỉ nhắc rằng “ít thay đổi” không xóa bỏ hậu quả nếu phần mã đang bảo vệ tài sản quan trọng.
+This matrix **does not estimate failure probability**. It reminds us that "rarely edited" does not erase severe consequences when code guards critical assets.
 
-Trong đánh giá bảo mật, cần hiểu **rủi ro thực tế theo bối cảnh** chứ không chỉ tên class hoặc điểm static analyzer. Trong đánh giá độ tin cậy, cần thêm quan sát về tải, sự cố, khả năng khôi phục và sự thay đổi của hệ thống ngoài.
+In security reviews, evaluate **real contextual risk** beyond class names or static analyzer scores. In reliability reviews, examine load, incidents, recovery capability, and external system changes.
 
-## 13. Điều chỉnh để tránh thiên lệch khi dùng dữ liệu lịch sử
+## 13. Adjusting for Biases in Historical Data
 
-### 13.1. Thay đổi theo mùa hoặc theo đợt
+### 13.1. Seasonal or Batch Changes
 
-Một module thuế chỉ thay đổi nhiều vào đầu năm hoặc một module báo cáo chỉ hoạt động cuối tháng sẽ có tính chu kỳ. Dùng cửa sổ ngắn không đúng mùa có thể khiến ưu tiên bị sai.
+A tax module heavily edited at year-end or a reporting module active only at month-end behaves cyclically. Short off-season windows skew priorities.
 
-**Giải pháp:** giữ cả xu hướng ngắn và dài hạn, ghi nhận thời điểm các đợt thay đổi có ý nghĩa.
+**Solution:** track both short-term and long-term trends, marking meaningful seasonal change waves.
 
-### 13.2. Tệp lớn tự nhiên bị chạm nhiều hơn
+### 13.2. Large Files Naturally Accumulate More Edits
 
-Tệp hoặc module lớn hơn có nhiều cơ hội xuất hiện trong diff. Nhiều tác giả cùng làm việc cũng có thể khiến số thay đổi tăng, nhưng đó chưa phải bằng chứng thiết kế tệ.
+Larger files or modules have more surface area to appear in diffs. Multiple authors working simultaneously also increase edit counts without proving bad design.
 
-Có thể xem **số thay đổi trên một vùng chức năng** hoặc kết hợp độ lớn, nhưng việc chuẩn hóa theo LOC cũng không đơn giản: 100 dòng điều phối có thể ảnh hưởng rộng hơn 1.000 dòng mã mẫu. Khi xếp hạng, cần review kết quả thay vì dựa hoàn toàn vào tỷ lệ.
+You can view **edits per functional area** alongside size, though dividing by LOC is tricky too: 100 lines of orchestration can carry broader impact than 1,000 lines of boilerplate. Review ranked candidates manually instead of relying blindly on ratios.
 
-### 13.3. Lịch sử lỗi phụ thuộc văn hóa ghi nhận
+### 13.3. Defect History Depends on Logging Culture
 
-Một nhóm ghi đầy đủ lỗi vào issue tracker có thể có số bug cao hơn nhóm âm thầm sửa lỗi. Coi số bug là KPI đánh giá đội ngũ có thể tạo động cơ **không ghi nhận lỗi**, làm dữ liệu kém trung thực.
+A team logging every bug cleanly in an issue tracker can show higher bug counts than a team fixing bugs quietly. Turning bug counts into team KPIs creates pressure **not to log bugs**, poisoning data honesty.
 
-Chỉ số nên phục vụ **học hỏi và phân bổ hỗ trợ**, không dùng để suy luận năng lực cá nhân từ tệp mà họ thường sửa. Vùng mã nhiều người sửa không có nghĩa người sửa nhiều đã tạo ra nhiều lỗi.
+Metrics must serve **learning and support allocation**, never inferring individual competence from files a person edits. Many authors touching a bug-fixed area does not mean those authors caused the bugs.
 
-### 13.4. Sai lệch do thay đổi cấu trúc
+### 13.4. Distortions From Structural Changes
 
-Khi một package bị tách thành ba module, lịch sử trước và sau có thể không so sánh trực tiếp. Một số công cụ theo dõi rename tốt hơn những công cụ khác, nhưng vẫn phải ghi lại mốc thay đổi kiến trúc.
+Splitting one package into three modules breaks direct continuity between before and after history. Some tools track renames better than others, yet architectural milestones still require explicit annotation.
 
-Một biểu đồ “churn của module A giảm” có thể chỉ phản ánh công việc đã được chuyển sang module B.
+A chart showing "Module A churn dropped" might just mean work moved into Module B.
 
-### 13.5. Dữ liệu không quan sát đủ
+### 13.5. Insufficiently Observed Data
 
-Một dịch vụ ít người dùng, ít logging hoặc thiếu monitoring có thể có ít incident hơn dịch vụ được theo dõi kỹ. Số lỗi ghi nhận cần được hiểu cùng **mức sử dụng và năng lực phát hiện**.
+A service with few users, sparse logging, or missing monitoring can log fewer incidents than a closely monitored service. Recorded defects must be read alongside **usage levels and detection capability**.
 
-Nếu không có dữ liệu đại diện, hãy ghi **độ tin cậy thấp** thay vì tự điền số 0 như bằng chứng không có vấn đề.
+When representative data is lacking, mark **low confidence** instead of putting `0` as proof nothing is wrong.
 
-## 14. Phân biệt chỉ số hệ quả, chỉ số dự báo và hành động
+## 14. Lagging Indicators, Leading Signals, and Action
 
-**Chỉ số hệ quả (lagging indicator)** phản ánh điều đã xảy ra: sự cố sản xuất, hồi quy, thời gian sửa lỗi, rollback. Chúng quan trọng nhưng thường xuất hiện **sau khi** người dùng bị ảnh hưởng.
+**Lagging indicators** reflect outcomes after they happen: production incidents, regressions, fix times, rollbacks. They matter, yet arrive **after** users are affected.
 
-**Tín hiệu có thể giúp dự báo/ưu tiên (leading signal)** gồm vùng mã vừa đổi nhiều, sự thay đổi ở hợp đồng quan trọng, test yếu hoặc phụ thuộc chéo. Chúng có thể giúp nhóm hành động sớm, nhưng **không phải lời tiên tri về lỗi tương lai**.
+**Leading signals** include areas changing rapidly, edits to critical contracts, weak tests, or cross-dependencies. They help teams act early, though they are **not prophecies of future bugs**.
 
-Một cách sử dụng hiệu quả:
+An effective workflow:
 
-1. Dùng **lịch sử lỗi** để biết vùng đang gây tổn thất thật.
-2. Dùng **tần suất và kiểu thay đổi** để biết nơi sắp phải sửa hoặc chịu tác động thường xuyên.
-3. Dùng **bằng chứng test và cấu trúc** để xác định rủi ro có thể kiểm soát.
-4. Dùng **mức hậu quả** để quyết định nên đầu tư ở đâu trước.
-5. Sau khi cải thiện, xem **lỗi có ít tái phát hơn, thay đổi có dễ hơn** không — thay vì chỉ xem số dòng code giảm.
+1. Use **defect history** to see where real damage occurred.
+2. Use **change frequency and type** to spot where edits and churn concentrate.
+3. Use **test and structural evidence** to pinpoint controllable risks.
+4. Use **impact severity** to decide where to invest first.
+5. After improvements, check whether **bugs recur less and edits feel safer**—not merely whether LOC dropped.
 
-Ví dụ, giảm Cyclomatic Complexity bằng cách chia một hàm thành mười hàm tên mơ hồ có thể làm điểm tĩnh đẹp hơn nhưng không giảm thời gian sửa lỗi. **Mục tiêu là thay đổi an toàn và hiểu rõ**, không phải một chỉ số đứng riêng.
+For example, lowering Cyclomatic Complexity by splitting one method into ten cryptically named helpers improves static scores without lowering fix times. **The goal is safe, understandable change**, not a standalone metric.
 
-## 15. Quy trình thực tế để chọn vùng cải thiện
+## 15. Practical Process for Selecting Improvement Areas
 
-### Bước 1 — Chốt quyết định cần hỗ trợ
+### Step 1 — Lock Down the Decision to Support
 
-Nhóm muốn ưu tiên **viết test**, **review bảo mật**, **giảm coupling** hay **refactor**? Nếu chưa biết việc muốn quyết định, thu thập nhiều số liệu cũng không tạo giá trị.
+Is the team prioritizing **writing tests**, **security reviews**, **reducing coupling**, or **refactoring**? Without knowing the decision, gathering heaps of numbers adds little value.
 
-Ví dụ: “Trong sprint tới, chúng ta có khả năng bổ sung regression test cho hai vùng mã, nên chọn vùng nào?”
+Example: "Next sprint we have capacity to add regression tests to two code areas—which two should we pick?"
 
-### Bước 2 — Xác định phạm vi và cửa sổ
+### Step 2 — Define Scope and Windows
 
-Chọn repository/module, commit, cửa sổ **90 ngày thay đổi** và **180 ngày lỗi**, cách tính PR, cách nhận diện file rename. Các mốc này là ví dụ minh họa; nhóm phải chọn theo lịch làm việc thật.
+Pick repositories/modules, commits, a **90-day change window** and **180-day defect window**, PR counting rules, and rename handling. These timeframes are illustrative; align with your actual cadence.
 
-### Bước 3 — Làm sạch và kiểm tra nguồn dữ liệu
+### Step 3 — Clean and Audit Data Sources
 
-Đánh dấu generated code, format-only, migration và đợt refactor đặc biệt. Liên kết issue/incident với vùng mã và ghi mức chắc chắn của liên kết.
+Tag generated code, format-only commits, migrations, and special refactors. Link issues/incidents to areas and record confidence in the mapping.
 
-Nếu dữ liệu thiếu, **không giả định bằng 0**; đánh dấu “chưa có dữ liệu đáng tin” để không xếp nhầm vùng vào nhóm rủi ro thấp.
+Where data is missing, **never assume zero**; mark "insufficient reliable data" so poorly observed areas are not misclassified as low risk.
 
-### Bước 4 — Lập danh sách ứng viên
+### Step 4 — Build a Candidate Shortlist
 
-Kết hợp số thay đổi, bug được xác nhận, tác động nghiệp vụ, test yếu và độ phức tạp/coupling. Có thể dùng bảng hoặc quy tắc phân loại tường minh giống ví dụ Java phần 8.
+Combine change counts, confirmed defects, business impact, weak tests, and complexity/coupling. An explicit classification table or rule set like Section 8's Java example works well.
 
-Chỉ coi đây là **danh sách cần xem xét**, không tự động sinh yêu cầu viết lại toàn bộ những phần có điểm cao.
+Treat this strictly as a **list to inspect**, never an automated mandate to rewrite top-scoring areas.
 
-### Bước 5 — Review mã cùng người hiểu miền nghiệp vụ
+### Step 5 — Review Code With Domain Experts
 
-Hỏi vì sao thay đổi thường xuyên, lỗi đến từ đâu, ranh giới có bị lẫn trách nhiệm không và test đang bảo vệ điều gì. Nếu một hotspot chủ yếu do tính năng phát triển nhanh và test tốt, có thể không cần refactor.
+Ask why edits happen often, where bugs originate, whether boundaries mix responsibilities, and what tests currently guard. If a hotspot simply reflects rapid feature delivery backed by strong tests, no refactor may be needed.
 
-### Bước 6 — Chọn một cải thiện nhỏ, có mục tiêu
+### Step 6 — Pick a Small, Targeted Improvement
 
-Ví dụ:
+Examples:
 
-- Thêm regression test cho ngưỡng sai trước đây.
-- Củng cố contract test khi adapter thay đổi phiên bản thường xuyên.
-- Tách một quy tắc giá khỏi luồng I/O để kiểm thử độc lập.
-- Thêm kiểm tra quyền theo đối tượng trên một endpoint có rủi ro.
-- Làm rõ retry/idempotency cho một workflow từng ghi trùng.
-- Ghi quyết định kiến trúc và ranh giới phụ thuộc tránh sửa lan rộng.
+- Add regression tests for a previously broken boundary.
+- Strengthen contract tests where an adapter updates versions frequently.
+- Separate a pricing rule from I/O for independent testing.
+- Add object-level authorization checks on a risky endpoint.
+- Clarify retry/idempotency in a workflow that once double-wrote.
+- Document architectural decisions and dependency boundaries to halt edit sprawl.
 
-### Bước 7 — Đặt tiêu chí hoàn thành đúng bản chất
+### Step 7 — Set Meaningful Completion Criteria
 
-Không chỉ đặt “giảm số finding”. Có thể dùng:
+Avoid "reduce finding count." Prefer criteria like:
 
-- Lỗi cũ được tái hiện bởi test và không còn xảy ra sau sửa.
-- Cập nhật chính sách giá chỉ cần thay tại một nơi được kiểm thử.
-- Không còn phụ thuộc vòng giữa hai package đã thống nhất.
-- Contract test phát hiện thay đổi schema gây lỗi trước triển khai.
-- Incident cùng nguyên nhân không tái diễn trong giai đoạn theo dõi, dù vẫn cần xét mức tải và số thay đổi thực tế.
+- Past bug is reproduced by a test and resolved after the fix.
+- Updating pricing policy touches only one tested location.
+- Agreed circular dependency between two packages is gone.
+- Contract tests catch breaking schema edits prior to deployment.
+- Incidents from the same root cause do not recur over the observation period, accounting for load and edit volume.
 
-### Bước 8 — Đo lại và xem xét rủi ro chuyển chỗ
+### Step 8 — Re-Measure and Watch for Risk Migration
 
-Sau refactor, một phần mã có thể đổi đường dẫn hoặc chuyển trách nhiệm sang class mới. Cần quan sát **toàn luồng**, không chỉ số liệu của tệp cũ. Nếu bug history biến mất khỏi báo cáo chỉ vì đổi tên file, kết luận “đã cải thiện” là không có căn cứ.
+After refactoring, code may move paths or shift responsibilities into new classes. Track **the entire flow**, not just old file paths. If defect history vanishes from a report solely because a file was renamed, claiming "improvement" is unfounded.
 
-## 16. Mẫu ghi nhận một quyết định ưu tiên
+## 16. Template for Recording a Prioritization Decision
 
-Một mẫu ngắn cho phép người bảo trì sau này hiểu **vì sao vùng mã đã được chọn**, và **dữ liệu nào chỉ là giả thiết**.
+A brief note lets future maintainers see **why an area was selected** and **which inputs were assumptions**.
 
 ~~~markdown
-### QUALITY-HOTSPOT-007 — <vùng mã và mục tiêu>
+### QUALITY-HOTSPOT-007 — <code area and goal>
 
-Quyết định cần hỗ trợ:
-- Ví dụ: ưu tiên regression test/refactor trong sprint tiếp theo.
+Decision to support:
+- Example: prioritize regression tests/refactoring in the next sprint.
 
-Phạm vi và nguồn:
+Scope and sources:
 - Repository, commit, module:
-- Cửa sổ thay đổi và quy tắc đếm PR/commit:
-- Cửa sổ lỗi và cách xác nhận incident:
-- Generated code, rename, format-only được xử lý thế nào:
+- Change window and PR/commit counting rules:
+- Defect window and incident verification criteria:
+- How generated code, renames, and format-only edits were handled:
 
-Tín hiệu:
-- Tần suất thay đổi:
-- Code churn / co-change nếu phù hợp:
-- Các lỗi đã xác nhận (đường dẫn ticket/incident):
-- Rủi ro nghiệp vụ và mức độ sử dụng:
-- Bằng chứng test, phụ thuộc và khả năng quan sát:
-- Độ tin cậy và dữ liệu còn thiếu:
+Signals:
+- Change frequency:
+- Code churn / co-change if relevant:
+- Confirmed defects (ticket/incident links):
+- Business risk and usage level:
+- Test evidence, dependencies, and observability:
+- Confidence level and missing data:
 
-Giả thuyết:
-- Nguyên nhân khiến thay đổi dễ sai hoặc khó sửa:
-- Nếu giả thuyết đúng, cải thiện nào có ích?
+Hypothesis:
+- Root cause making edits error-prone or costly:
+- If hypothesis holds, what improvement helps?
 
-Quyết định:
-- Ưu tiên điều tra hoặc cải thiện nào? Vì sao?
-- Vùng chưa chọn và lý do trì hoãn:
-- Người phụ trách và phạm vi thay đổi nhỏ nhất:
+Decision:
+- Which investigation or improvement is prioritized and why?
+- Deferred areas and reasons:
+- Owner and smallest change scope:
 
-Bằng chứng hoàn thành:
-- Test/contract/review/measurement:
-- Hành vi nghiệp vụ phải được giữ:
-- Rủi ro mới hoặc đánh đổi phát sinh:
+Completion evidence:
+- Tests/contracts/reviews/measurements:
+- Business behaviors to preserve:
+- New risks or tradeoffs introduced:
 
-Điều kiện xem lại:
-- Khi số lỗi, cách sử dụng, cơ cấu module hoặc dữ liệu đo thay đổi:
-- Mốc và người chịu trách nhiệm rà soát:
+Revisit triggers:
+- Changes in defect rate, usage, module structure, or measurement data:
+- Review milestone and owner:
 ~~~
 
-Mẫu này không yêu cầu mỗi thay đổi nhỏ phải tạo một biên bản dài. Nó hữu ích với **quyết định có thể gây tranh luận hoặc ảnh hưởng đến nhiều sprint**, khi lịch sử và giả thiết cần được bàn giao.
+This template does not require turning every small edit into a lengthy memo. It pays off for **debated or multi-sprint decisions** where history and assumptions need clean handoff.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-### Tình huống A — Module đổi nhiều nhưng chưa thấy lỗi
+### Scenario A — High Churn Without Observed Bugs
 
-`CatalogAdapter` có 20 PR trong 90 ngày do đối tác cập nhật API. Không ghi nhận lỗi sản xuất, hợp đồng được kiểm thử và phần lớn PR chỉ thêm field không bắt buộc.
+`CatalogAdapter` had 20 PRs in 90 days due to partner API updates. Zero production bugs were logged, contracts are tested, and most PRs add optional fields.
 
-**Câu hỏi:** có nên lập tức viết lại toàn bộ adapter vì churn cao?
+**Question:** Should we immediately rewrite the entire adapter because churn is high?
 
-**Gợi ý:** chưa có đủ căn cứ. Thay đổi cao có thể phản ánh nhịp API ngoài; nên xem contract test, khả năng tương thích và mức công sức mỗi lần nâng phiên bản. Nếu những điều đó tốt, ưu tiên có thể thấp hơn các vùng có lỗi hoặc hậu quả lớn.
+**Hint:** Not enough grounds. High churn may mirror external API cadence; inspect contract tests, compatibility, and effort per version bump. If those hold up well, priority may sit below areas with active bugs or severe impact.
 
-### Tình huống B — Chỉ một lỗi nhưng hậu quả rất nghiêm trọng
+### Scenario B — One Bug With Severe Impact
 
-`AccessPolicy` chỉ sửa hai lần trong nửa năm. Tuy nhiên, một lỗi đã được xác nhận cho phép tài khoản thuộc tenant A đọc dữ liệu tenant B. Test hiện chỉ dùng một tenant.
+`AccessPolicy` had only two edits in six months. Yet one confirmed bug let Tenant A accounts read Tenant B data. Current tests use only one tenant.
 
-**Câu hỏi:** số lần sửa thấp có đủ để hạ ưu tiên không?
+**Question:** Does low edit frequency justify lowering priority?
 
-**Gợi ý:** không. Tác động bảo mật và khoảng trống test làm khu vực này cần ưu tiên cao. Cần kiểm tra mọi đường đọc tương tự và thêm test nhiều tenant, tài khoản được phép/bị từ chối.
+**Hint:** No. Security impact and test gaps place this area at high priority. Audit all similar read paths and add multi-tenant authorized/denied tests.
 
-### Tình huống C — Churn tăng vì formatter
+### Scenario C — Churn Spikes From a Formatter
 
-Sau khi bật một formatter mới, gần như mọi file Java đều có hàng nghìn dòng thay đổi. Báo cáo hotspot tuần đó đột nhiên đánh dấu toàn bộ repository rủi ro cao.
+After enabling a new formatter, nearly every Java file has thousands of changed lines. That week's hotspot report marks the whole repository high risk.
 
-**Câu hỏi:** làm sao sửa cách diễn giải dữ liệu?
+**Question:** How should data interpretation be corrected?
 
-**Gợi ý:** xác định đợt thay đổi định dạng, ghi rõ phương pháp lọc hoặc báo riêng. Không dùng churn do formatting như bằng chứng các quy tắc nghiệp vụ đột nhiên khó bảo trì hơn.
+**Hint:** Identify the formatting pass, document filtering rules, or report separately. Do not treat formatting churn as proof business rules suddenly became unmaintainable.
 
-### Tình huống D — Một incident sửa nhiều file
+### Scenario D — One Incident Touching Multiple Files
 
-Một sự cố tính giá khiến đội ngũ sửa `PricingPolicy`, `CheckoutService`, `OrderController` và test. Công cụ đếm bốn commit/tệp rồi báo “bốn bug”.
+One pricing incident caused edits across `PricingPolicy`, `CheckoutService`, `OrderController`, and tests. A tool counts four commits/files and reports "four bugs."
 
-**Câu hỏi:** lỗi nằm ở cách đếm nào?
+**Question:** Where is the counting error?
 
-**Gợi ý:** số file sửa và số incident không cùng đơn vị. Cần giữ incident ID, phân biệt nguyên nhân gốc và nơi cần thay đổi để khắc phục, không nhân số lỗi theo file/commit.
+**Hint:** Edited file count and incident count are different units. Track by unique incident ID, distinguish root cause from fix locations, and avoid multiplying bug counts by files/commits.
 
-### Tình huống E — Coverage cao, hồi quy vẫn lặp lại
+### Scenario E — High Coverage, Recurring Regressions
 
-Một package tính phí có branch coverage cao nhưng hai lần sai ở ngưỡng miễn phí vận chuyển vì test chỉ dùng số thấp hơn và cao hơn ngưỡng.
+A fee package has high branch coverage yet failed twice at the free-shipping threshold because tests only checked amounts well below and above it.
 
-**Câu hỏi:** nên đầu tư ở đâu trước khi refactor lớn?
+**Question:** Where should effort go before a big refactor?
 
-**Gợi ý:** bổ sung test dựa trên đặc tả ở đúng ngưỡng, dưới ngưỡng và trên ngưỡng; xem oracle của test. Coverage cao không chứng minh dữ liệu biên đã được kiểm tra.
+**Hint:** Add specification-driven tests right at, below, and above the threshold; review test oracles. High coverage does not prove boundaries were tested.
 
-### Tình huống F — Số bug ít vì thiếu monitoring
+### Scenario F — Few Bugs Due to Missing Monitoring
 
-Một worker mới xử lý hàng đợi không có dashboard lỗi, không theo dõi dead-letter và chưa liên kết retry thất bại với ticket. Báo cáo hiển thị `confirmedDefects = 0`.
+A new queue worker lacks an error dashboard, dead-letter monitoring, or ticket links for failed retries. The report shows `confirmedDefects = 0`.
 
-**Câu hỏi:** có nên gán ưu tiên `LOW` không?
+**Question:** Should it receive `LOW` priority?
 
-**Gợi ý:** không nên suy ra an toàn từ dữ liệu thiếu. Ghi mức tin cậy thấp, xác định khả năng quan sát và các tình huống lỗi quan trọng trước khi quyết định. Có thể cần bổ sung monitoring và integration test làm bước đầu.
+**Hint:** Never infer safety from missing data. Mark low confidence, assess observability and critical failure modes first. Adding monitoring and integration tests may be the first step.
 
-### Tình huống G — Hai người chạm nhiều mã bị đánh giá cá nhân
+### Scenario G — Frequent Contributors Graded Individually
 
-Một module đang đổi kiến trúc có nhiều PR và lỗi hồi quy. Quản lý muốn dùng bảng hotspot để xếp hạng lập trình viên sửa nhiều file nhất là người làm việc kém.
+A module undergoing architectural changes has many PRs and regressions. A manager wants to use the hotspot table to flag developers touching the most files as low performers.
 
-**Câu hỏi:** điều gì sai trong cách sử dụng chỉ số?
+**Question:** What is wrong with this metric usage?
 
-**Gợi ý:** số lần chạm file và số lỗi được báo cáo phản ánh công việc, phạm vi, quy trình và bối cảnh, không trực tiếp đo năng lực cá nhân. Dùng dữ liệu để nhận diện hệ thống cần cải thiện và phân bổ hỗ trợ, tránh tạo động cơ che giấu lỗi hoặc ngại sửa phần khó.
+**Hint:** File touches and logged bugs reflect task scope, workflow, and history—not individual ability. Use data to locate system improvements and allocate support, avoiding incentives to hide bugs or shun hard tasks.
 
-## 18. Những ngộ nhận thường gặp
+## 18. Common Misconceptions
 
-**“File thay đổi nhiều chắc là code xấu.”** Không. Nó có thể là vùng phát triển nhanh, có test tốt và trách nhiệm rõ. Cần xem nguyên nhân thay đổi và tác động thật.
+**"Frequently edited files must be bad code."** No. It may be an actively growing feature with strong tests and clear boundaries. Inspect change drivers and real impact.
 
-**“Không có bug được báo nghĩa là không có bug.”** Không. Thiếu sử dụng, thiếu quan sát hoặc thiếu văn hóa ghi nhận có thể che nhiều lỗi.
+**"Zero reported bugs means zero bugs."** No. Low usage, poor monitoring, or weak reporting culture can hide many issues.
 
-**“Cứ cộng số commit và số bug là có risk score.”** Không đủ. Thang đo, thời gian, độ tin cậy và hậu quả rất khác nhau. Một điểm tổng hợp cần được giải thích và kiểm chứng.
+**"Adding commit count and bug count gives a risk score."** Insufficient. Scales, timeframes, reliability, and impact differ vastly. Composite scores require clear justification and validation.
 
-**“Cùng xuất hiện trong PR là phụ thuộc kiến trúc xấu.”** Chưa chắc. Code và test thường phải thay cùng nhau; một use case hợp lý cũng có nhiều lớp liên quan.
+**"Appearing together in PRs proves bad architectural coupling."** Not necessarily. Code and tests belong together; one coherent use case also spans related layers.
 
-**“File có nhiều bug fix tức là tác giả tệp đó gây nhiều bug.”** Không. Bug fix có thể khắc phục lỗi từ dữ liệu, hệ thống ngoài hoặc quyết định kiến trúc cũ. Không suy năng lực cá nhân từ số đếm này.
+**"Files with many bug fixes mean the file's author writes buggy code."** No. Fixes may address external data, partner changes, or legacy design choices. Never infer personal skill from these counts.
 
-**“Coverage cao thì vùng được ưu tiên đã an toàn.”** Không. Test có thể chạy qua mã nhưng thiếu oracle, dữ liệu biên hoặc kiểm tra tích hợp.
+**"High coverage means a prioritized area is already safe."** No. Tests may execute lines without sound oracles, boundary data, or integration checks.
 
-**“Thứ hạng hotspot là thứ tự refactor bắt buộc.”** Không. Nó là thứ tự điều tra; có vùng chỉ cần thêm test, có vùng chưa cần thay đổi.
+**"Hotspot rank is a mandatory refactoring order."** No. It is an investigation order; some areas only need tests, and some need no code changes at all.
 
-**“Giảm LOC, churn hoặc Cyclomatic Complexity chứng minh cải thiện.”** Không riêng lẻ. Phải giữ hành vi và quan sát xem thay đổi có thực sự dễ và ít lỗi hơn không.
+**"Lower LOC, churn, or Cyclomatic Complexity proves improvement."** Not on their own. Behavior must hold, and real edits must actually become easier and less error-prone.
 
-**“Mã cũ ít sửa luôn nên bỏ qua.”** Không nếu nó giữ dữ liệu quan trọng hoặc có rủi ro cao; hậu quả có thể quan trọng hơn tần suất sửa.
+**"Old, rarely touched code can always be ignored."** Not if it guards vital assets or high risks; impact can outweigh edit frequency.
 
-**“Số liệu từ các tool luôn so sánh trực tiếp được.”** Không. Phải hiểu định nghĩa, phiên bản, phạm vi và cách gắn lỗi của từng nguồn.
+**"Metrics from different tools are always directly comparable."** No. Understand each source's definitions, versions, scopes, and bug attribution rules.
 
-**“Có thể dùng một bảng metric để thay review nghiệp vụ.”** Không. Người hiểu hệ thống phải xác định tài sản, hợp đồng và hậu quả khi sai, những điều nhiều công cụ không tự suy ra.
+**"A metric table can replace business review."** No. People who know the system must define critical assets, contracts, and failure impact—things automated tools cannot infer.
 
-**“Sau khi chia module, hotspot cũ biến mất thì vấn đề đã được giải quyết.”** Không chắc. Có thể chỉ đổi nơi đặt mã; phải theo dõi toàn bộ trách nhiệm qua chuyển đổi.
+**"Once a module splits and the old hotspot vanishes, the problem is solved."** Not necessarily. Code may merely have relocated; track the full responsibility across the transition.
 
-## 19. Checklist khi dùng lịch sử thay đổi và lỗi để ưu tiên
+## 19. Checklist for Prioritizing With Change and Defect History
 
-- **Quyết định:** bảng số liệu dùng để chọn review, test, refactor hay xử lý bảo mật?
-- **Phạm vi:** đo file, class, package, module hay luồng nghiệp vụ?
-- **Thời gian:** có cùng cửa sổ và định nghĩa đếm rõ cho mỗi phép đo?
-- **Nguồn Git:** có xử lý merge, rename, revert, generated code và format-only?
-- **Nguồn lỗi:** bug đã xác nhận, incident và PR có được liên kết đúng, không đếm trùng?
-- **Độ tin cậy:** số 0 là thật sự không ghi nhận lỗi hay thiếu dữ liệu?
-- **Bối cảnh:** có xem mức sử dụng, loại thay đổi, yêu cầu nghiệp vụ và hậu quả khi sai?
-- **Kiểm thử:** coverage có đi kèm oracle, trường hợp biên và test tích hợp thích hợp?
-- **Cấu trúc:** churn hoặc co-change có phản ánh coupling và trách nhiệm bị trộn thật không?
-- **Ưu tiên:** tiêu chí có giải thích được, tránh trọng số tùy ý và kết luận tuyệt đối?
-- **Hành động:** đã chọn một cải thiện có mục tiêu và bảo vệ hành vi bằng test?
-- **Đánh giá lại:** có theo dõi lỗi tái phát, chi phí thay đổi và các rủi ro chuyển sang nơi khác?
-- **Đạo đức sử dụng:** chỉ số có được dùng để cải thiện hệ thống, không làm méo hành vi ghi nhận lỗi hoặc đánh giá phiến diện cá nhân?
+- **Decision:** is the table guiding reviews, testing, refactoring, or security work?
+- **Scope:** measuring files, classes, packages, modules, or business flows?
+- **Timeframe:** consistent windows and counting definitions for every metric?
+- **Git sources:** handling merges, renames, reverts, generated code, and format-only passes?
+- **Defect sources:** confirmed bugs, incidents, and PRs linked accurately without double-counting?
+- **Confidence:** does `0` mean zero verified incidents or missing observability?
+- **Context:** considering usage volume, change types, domain rules, and failure consequences?
+- **Testing:** does coverage pair with strong oracles, boundary cases, and appropriate integration tests?
+- **Structure:** does churn or co-change reflect true coupling and mixed responsibilities?
+- **Prioritization:** explainable criteria free of arbitrary weights and absolute verdicts?
+- **Action:** targeted improvement chosen and protected by behavioral tests?
+- **Re-evaluation:** tracking recurring defects, edit cost, and risks shifted elsewhere?
+- **Ethics:** using metrics to improve systems without distorting bug reporting or unfairly judging individuals?
 
-**Tần suất thay đổi và lịch sử lỗi là những tín hiệu giúp tìm vùng đáng đầu tư, không phải thước đo đầy đủ của chất lượng mã.** Khi đặt chúng bên cạnh mức quan trọng nghiệp vụ, ranh giới trách nhiệm và bằng chứng kiểm thử, nhóm có thể chọn đúng nơi cần cải thiện, với thay đổi nhỏ và kết quả có thể kiểm chứng. Đó là cách dùng **chỉ số chất lượng** để giúp mã trong **CODE_QUALITY_FUNDAMENTALS** ngày càng **đáng tin cậy, dễ hiểu và dễ thay đổi**, thay vì chỉ làm một biểu đồ trông đẹp hơn.
+**Change frequency and defect history are signals for finding worthwhile investments, not complete measures of code quality.** Placed alongside business criticality, responsibility boundaries, and testing evidence, they help teams pick the right spots to improve with small, verifiable changes. That is how **quality metrics** help code in **CODE_QUALITY_FUNDAMENTALS** become **reliable, understandable, and easy to change**, rather than just making charts look prettier.

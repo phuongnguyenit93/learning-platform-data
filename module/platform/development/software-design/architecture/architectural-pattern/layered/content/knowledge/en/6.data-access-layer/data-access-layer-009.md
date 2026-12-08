@@ -1,57 +1,57 @@
-# Chuyển lỗi lưu trữ thành lỗi có ý nghĩa với tầng gọi
+# Translating Storage Errors into Errors Meaningful to the Caller
 
-Khi ứng dụng đọc hoặc ghi dữ liệu, cơ sở dữ liệu và thư viện persistence có thể phát sinh nhiều loại lỗi: vi phạm ràng buộc, xung đột cập nhật đồng thời, mất kết nối, hết thời gian chờ hoặc lỗi cấu hình. Những lỗi này thường mang chi tiết của SQL, JDBC, JPA hay hệ quản trị cơ sở dữ liệu. Tầng gọi cần hiểu điều gì đã xảy ra với thao tác nghiệp vụ để quyết định phản hồi, thử lại hay yêu cầu người dùng xử lý.
+When an application reads or writes data, the database and persistence libraries can raise many kinds of errors: constraint violations, concurrent update conflicts, lost connections, timeouts, or configuration errors. These errors usually carry SQL, JDBC, JPA, or database-engine details. The caller needs to understand what happened to the business operation in order to decide how to respond, whether to retry, or whether to ask the user to take action.
 
-Trong phạm vi SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED, mục tiêu là học tổ chức phần mềm theo kiến trúc phân tầng. Với chương **Tầng truy cập dữ liệu**, bài học này tập trung vào ranh giới chuyển đổi lỗi: tầng truy cập dữ liệu nhận biết lỗi công nghệ lưu trữ, chuyển chúng thành kết quả hoặc ngoại lệ có ý nghĩa đối với hợp đồng mà tầng ứng dụng sử dụng. Tầng ứng dụng và tầng trình bày tiếp tục chịu trách nhiệm diễn giải ý nghĩa của lỗi theo ca sử dụng và giao thức bên ngoài.
+Within the scope of `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, the goal is to learn how to organize software with layered architecture. For the **Data Access Layer** chapter, this lesson focuses on the error translation boundary: the data access layer recognizes storage-technology errors and converts them into results or exceptions meaningful to the contract used by the application layer. The application and presentation layers remain responsible for interpreting those errors in terms of the use case and external protocol.
 
-## 1. Vì sao cần chuyển đổi lỗi tại ranh giới lưu trữ?
+## 1. Why Translate Errors at the Storage Boundary?
 
-Giả sử một ca sử dụng tạo đơn hàng gọi repository để lưu dữ liệu. Khi cơ sở dữ liệu báo vi phạm unique constraint, driver có thể trả mã lỗi riêng của nhà cung cấp; Hibernate có thể bọc lỗi đó trong exception của mình; Spring có thể dịch tiếp thành một exception thuộc họ DataAccessException. Nếu exception công nghệ này đi thẳng qua mọi tầng, service ứng dụng và controller sẽ phải biết chi tiết về JPA, Hibernate hoặc SQL.
+Suppose an order creation use case calls a repository to persist data. When the database reports a unique constraint violation, the driver may return a vendor-specific error code; Hibernate may wrap it in its own exception; Spring may further translate it into an exception in the `DataAccessException` hierarchy. If this technical exception passes straight through every layer, application services and controllers end up coupled to JPA, Hibernate, or SQL details.
 
-Điều đó tạo ra một số vấn đề:
+This creates several problems:
 
-- Tầng ứng dụng phụ thuộc vào công nghệ lưu trữ và khó thay adapter.
-- Tầng trình bày có thể vô tình trả tên bảng, câu SQL, địa chỉ máy chủ hoặc thông báo nội bộ cho client.
-- Cùng một tình huống nghiệp vụ có thể được xử lý khác nhau ở các endpoint vì mỗi controller tự bắt exception riêng.
-- Chính sách thử lại dễ bị áp dụng sai, chẳng hạn thử lại lỗi dữ liệu không hợp lệ hoặc bỏ qua xung đột cập nhật.
+- The application layer becomes coupled to the storage technology, making adapters hard to swap.
+- The presentation layer might accidentally expose table names, SQL statements, server hostnames, or internal messages to clients.
+- The same business situation may be handled inconsistently across endpoints as each controller catches different exceptions.
+- Retry policies are easily misapplied, such as retrying invalid-data errors or ignoring update conflicts.
 
-Tầng truy cập dữ liệu nên che giấu chi tiết công nghệ và đưa ra một hợp đồng lỗi ổn định. Hợp đồng đó có thể là kết quả có kiểu, ngoại lệ theo ngữ nghĩa hoặc kết hợp cả hai. Điều quan trọng là tầng gọi biết thao tác thất bại theo cách nào và có thể xử lý ra sao.
+The data access layer should hide technical details and expose a stable error contract. That contract can use typed result values, semantic exceptions, or a combination of both. What matters is that the caller knows how the operation failed and how it can respond.
 
 ~~~mermaid
 flowchart LR
     DB["Database / JDBC / JPA"]
-    TECH["Lỗi công nghệ<br/>SQLState, vendor code,<br/>Hibernate exception"]
-    ADAPTER["Data access adapter<br/>phân loại và chuyển đổi"]
-    CONTRACT["Hợp đồng lỗi ổn định<br/>AlreadyExists / Conflict /<br/>Unavailable / StorageFailure"]
+    TECH["Technical errors<br/>SQLState, vendor code,<br/>Hibernate exception"]
+    ADAPTER["Data access adapter<br/>classifies and translates"]
+    CONTRACT["Stable error contract<br/>AlreadyExists / Conflict /<br/>Unavailable / StorageFailure"]
     APP["Application use case"]
     API["Presentation / HTTP"]
     DB --> TECH --> ADAPTER --> CONTRACT --> APP --> API
 ~~~
 
-Mũi tên mô tả hướng thông tin lỗi được truyền lên. Nó không có nghĩa tầng truy cập dữ liệu được quyền quyết định mã HTTP. Adapter biết thao tác lưu trữ thất bại vì lý do gì; tầng ứng dụng biết ý nghĩa của lý do đó đối với ca sử dụng; tầng trình bày biết cách biểu diễn kết quả theo giao thức.
+The arrows show the direction error information propagates upward. It does not mean the data access layer gets to decide HTTP status codes. The adapter knows why the storage operation failed; the application layer knows what that reason means for the use case; the presentation layer knows how to represent the outcome according to the protocol.
 
-## 2. Phân biệt lỗi lưu trữ với kết quả nghiệp vụ
+## 2. Distinguishing Storage Errors from Business Outcomes
 
-Không phải mọi tình huống không có dữ liệu hoặc không thể lưu đều là lỗi kỹ thuật.
+Not every case where data is missing or cannot be saved is a technical error.
 
-Ví dụ, phương thức tìm đơn hàng có thể trả về Optional.empty khi mã đơn hàng không tồn tại. Đây là một kết quả bình thường của truy vấn. Tầng ứng dụng quyết định trường hợp đó có nghĩa là “không tìm thấy đơn hàng” trong ca sử dụng hiện tại hay không.
+For example, an order lookup method can return `Optional.empty` when an order ID does not exist. That is a normal query result. The application layer decides whether that means "order not found" in the current use case.
 
-Ngược lại, nếu truy vấn không thể chạy vì mất kết nối cơ sở dữ liệu, đó là lỗi hạ tầng. Nếu cập nhật thất bại vì version của bản ghi đã thay đổi bởi một giao dịch khác, đó là xung đột đồng thời. Nếu một unique constraint cụ thể bị vi phạm, đó có thể là một xung đột có ý nghĩa nghiệp vụ, chẳng hạn mã đơn hàng đã được sử dụng.
+Conversely, if a query cannot run because the database connection dropped, that is an infrastructure failure. If an update fails because the record's version was changed by another transaction, that is a concurrency conflict. If a specific unique constraint is violated, it may represent a conflict with business meaning, such as an order ID already being used.
 
-| Tình huống | Ý nghĩa ở ranh giới dữ liệu | Tầng gọi có thể làm gì |
+| Situation | Meaning at the data boundary | What the caller can do |
 |---|---|---|
-| Không tìm thấy bản ghi | Trả về kết quả rỗng như Optional.empty | Quyết định có chuyển thành NotFound cho ca sử dụng hay không |
-| Vi phạm unique constraint đã biết | Giá trị định danh hoặc khóa nghiệp vụ đã tồn tại | Báo xung đột hoặc yêu cầu chọn giá trị khác |
-| Optimistic locking thất bại | Bản ghi đã được thay đổi sau lần đọc trước | Yêu cầu tải lại, hợp nhất hoặc thử lại toàn bộ thao tác nếu phù hợp |
-| Kết nối hoặc dịch vụ lưu trữ tạm thời không khả dụng | Không thể hoàn thành thao tác do tài nguyên lưu trữ | Có thể thử lại có giới hạn nếu thao tác an toàn |
-| Lỗi mapping, schema hoặc câu lệnh không mong đợi | Adapter hoặc cấu hình lưu trữ có vấn đề | Báo lỗi hệ thống, ghi log và điều tra |
-| Dữ liệu đầu vào vi phạm quy tắc nghiệp vụ trước khi lưu | Yêu cầu không hợp lệ | Trả lỗi nghiệp vụ; không cần giả vờ đây là lỗi cơ sở dữ liệu |
+| Record not found | Return an empty result such as `Optional.empty` | Decide whether to turn it into NotFound for the use case |
+| Known unique constraint violation | Identifier or business key already exists | Report conflict or ask for a different value |
+| Optimistic locking failure | Record was modified after being read | Ask to reload, merge, or retry the entire operation if appropriate |
+| Connection or storage service temporarily unavailable | Unable to complete operation due to storage resource | Perform bounded retries if the operation is safe |
+| Unexpected mapping, schema, or statement error | Adapter or storage configuration issue | Report system error, log, and investigate |
+| Input data violates business rules before saving | Invalid request | Return business error; do not pretend it is a database error |
 
-Một khóa ngoại bị vi phạm không tự động có nghĩa là “khách hàng không tồn tại”. Nó có thể xuất hiện do dữ liệu bị xóa giữa lúc kiểm tra và lúc ghi, do mapping sai hoặc do lỗi lập trình. Chỉ chuyển thành lỗi nghiệp vụ cụ thể khi adapter có đủ căn cứ nhận biết constraint và hợp đồng của ca sử dụng xác định ý nghĩa đó.
+A foreign key violation does not automatically mean "customer does not exist." It can happen because data was deleted between checking and writing, due to incorrect mapping, or due to a programming bug. Only translate it into a specific business error when the adapter has sufficient evidence to identify the exact constraint and the use case contract defines that meaning.
 
-## 3. Thiết kế hợp đồng lỗi mà tầng ứng dụng có thể hiểu
+## 3. Designing an Error Contract the Application Layer Can Understand
 
-Hợp đồng của repository nên mô tả khả năng lưu trữ ở mức nghiệp vụ mà tầng ứng dụng cần, không đưa kiểu exception của nhà cung cấp cơ sở dữ liệu vào chữ ký. Ví dụ:
+The repository contract should describe persistence capabilities at the business level needed by the application layer, without putting database-vendor exception types in its signatures. For example:
 
 ~~~java
 public interface OrderRepository {
@@ -61,7 +61,7 @@ public interface OrderRepository {
 }
 ~~~
 
-Nếu thao tác thất bại, adapter có thể ném các ngoại lệ theo ngữ nghĩa. Các ngoại lệ này thuộc lớp hợp đồng mà tầng ứng dụng biết:
+If an operation fails, the adapter can throw semantic exceptions. These exceptions belong to the contract package known to the application layer:
 
 ~~~java
 public class OrderAlreadyExistsException extends RuntimeException {
@@ -89,32 +89,32 @@ public class OrderStorageFailureException extends RuntimeException {
 }
 ~~~
 
-Các lớp ngoại lệ trong ví dụ có thể được đặt trong package hợp đồng ứng dụng hoặc package dùng chung được quản lý rõ ràng. Tên và số lượng ngoại lệ cần phản ánh những trường hợp tầng gọi thực sự có thể xử lý. Không nên tạo hàng chục lớp ngoại lệ chỉ để đổi tên từng mã lỗi SQL.
+The exception classes in the example can live in the application contract package or a clearly governed shared package. Names and counts of exceptions should reflect the cases the caller can actually handle. Avoid creating dozens of exception classes just to rename every SQL error code.
 
-Khi chuyển đổi, hãy giữ exception gốc làm cause. Cause giúp ghi log và điều tra nguyên nhân kỹ thuật mà không bắt tầng gọi phải phụ thuộc vào kiểu cụ thể đó. Thông điệp của ngoại lệ mới nên mô tả tình huống ở mức hợp đồng, không nhúng thông tin nhạy cảm như mật khẩu kết nối, câu SQL hoặc hostname.
+When translating, preserve the original exception as the `cause`. The cause supports logging and technical root-cause investigation without forcing the caller to depend on that specific technical type. The new exception's message should describe the situation at the contract level and never embed sensitive data such as connection passwords, SQL statements, or hostnames.
 
-Một số thao tác có thể dùng kiểu kết quả thay cho exception. Ví dụ, tìm theo ID có thể trả Optional; một lệnh có khả năng bị từ chối theo quy tắc thường xuyên có thể trả một kiểu kết quả gồm Success hoặc Rejected. Lỗi hạ tầng bất ngờ thường vẫn phù hợp với exception. Hãy chọn cách biểu diễn dựa trên việc tình huống đó là kết quả dự kiến của ca sử dụng hay là sự cố khiến thao tác không thể hoàn tất.
+Some operations can use result types instead of exceptions. For instance, lookup by ID can return `Optional`; a command that can routinely be rejected by business rules can return a result type with `Success` or `Rejected`. Unexpected infrastructure failures usually still suit exceptions. Choose the representation based on whether the condition is an expected outcome of the use case or a failure preventing the operation from completing.
 
-## 4. Nhận biết và phân loại exception từ Spring/JPA
+## 4. Recognizing and Classifying Spring/JPA Exceptions
 
-Trong ứng dụng Java dùng Spring, các tầng persistence có thể phát sinh exception từ JDBC, JPA provider hoặc Hibernate. Spring cung cấp họ DataAccessException để chuẩn hóa nhiều lỗi truy cập dữ liệu thành các loại runtime exception độc lập tương đối với nhà cung cấp.
+In Java applications using Spring, persistence layers can throw exceptions from JDBC, the JPA provider, or Hibernate. Spring provides the `DataAccessException` family to normalize many data access failures into relatively vendor-independent runtime exceptions.
 
-Một số loại thường gặp:
+Common types include:
 
-- **DataIntegrityViolationException:** thao tác vi phạm ràng buộc dữ liệu, chẳng hạn unique, not-null hoặc foreign key. Kiểu này chưa đủ để kết luận chính xác đó là lỗi trùng mã.
-- **DuplicateKeyException:** biểu thị lỗi khóa bị trùng trong các adapter có thể nhận diện tình huống đó.
-- **OptimisticLockingFailureException:** cập nhật hoặc xóa thất bại vì dữ liệu đã thay đổi theo cơ chế khóa lạc quan.
-- **TransientDataAccessException:** lỗi được phân loại là có tính tạm thời; một số trường hợp có thể thử lại.
-- **DataAccessResourceFailureException:** tài nguyên truy cập dữ liệu gặp lỗi, chẳng hạn kết nối hoặc tài nguyên lưu trữ không sẵn sàng.
-- **DataAccessException:** lớp cơ sở cho nhiều lỗi truy cập dữ liệu của Spring; nếu chỉ biết đến loại tổng quát này, không nên tự suy diễn nguyên nhân nghiệp vụ.
+- **`DataIntegrityViolationException`:** the operation violated a data constraint such as unique, not-null, or foreign key. This type alone is not enough to conclude specifically that a duplicate key occurred.
+- **`DuplicateKeyException`:** indicates a duplicate key error in adapters capable of identifying that condition.
+- **`OptimisticLockingFailureException`:** an update or delete failed because the data changed under optimistic locking.
+- **`TransientDataAccessException`:** an error classified as transient; some cases may be retried.
+- **`DataAccessResourceFailureException`:** a data access resource failed, such as an unavailable connection or storage resource.
+- **`DataAccessException`:** base class for many Spring data access errors; if only this generic type is known, do not guess at a business cause.
 
-Với các bean repository được cấu hình exception translation, Spring có thể chuyển exception của persistence provider thành exception thuộc họ DataAccessException. Spring Data cũng sử dụng các kiểu exception đã được chuẩn hóa cho nhiều thao tác repository. Cơ chế cụ thể phụ thuộc cách cấu hình ứng dụng và loại API persistence đang dùng.
+For repository beans configured with exception translation, Spring can translate persistence-provider exceptions into `DataAccessException` subtypes. Spring Data also uses standardized exception types for many repository operations. Exact behavior depends on application configuration and the persistence API in use.
 
-Không nên bắt mọi RuntimeException rồi chuyển thành OrderStorageUnavailableException. NullPointerException, lỗi mapping trong mã adapter hoặc lỗi lập trình không phải bằng chứng rằng cơ sở dữ liệu tạm thời ngừng hoạt động. Chỉ phân loại các loại lỗi mà adapter nhận diện được; các lỗi không xác định phải giữ nguyên ngữ cảnh và đi qua xử lý lỗi hệ thống phù hợp.
+Do not catch every `RuntimeException` and convert it into `OrderStorageUnavailableException`. A `NullPointerException`, a mapper bug in adapter code, or a programming error is not evidence that the database is temporarily down. Only classify errors the adapter can reliably identify; unknown errors should keep their context and flow through general system error handling.
 
-## 5. Ví dụ chuyển đổi lỗi trong JPA adapter
+## 5. Error Translation Example in a JPA Adapter
 
-Giả sử tầng ứng dụng gọi OrderRepository, còn adapter dùng Spring Data JPA để lưu entity. Adapter có thể gọi saveAndFlush khi cần phát hiện sớm một số lỗi constraint trong phạm vi phương thức:
+Suppose the application layer calls `OrderRepository`, while the adapter uses Spring Data JPA to save entities. The adapter can call `saveAndFlush` when early detection of certain constraint errors inside the method scope is needed:
 
 ~~~java
 @Repository
@@ -154,58 +154,58 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-Đây là ví dụ minh họa; cần import các exception Spring tương ứng và triển khai OrderConstraintClassifier theo công nghệ lưu trữ thực tế. Classifier phải nhận diện constraint đã biết bằng metadata đáng tin cậy như tên constraint, mã lỗi hoặc SQLState phù hợp với driver. Không nên dò chuỗi thông báo lỗi tự do vì thông điệp có thể thay đổi theo phiên bản, ngôn ngữ hoặc nhà cung cấp.
+This is an illustrative example; import the corresponding Spring exceptions and implement `OrderConstraintClassifier` according to the actual storage technology. The classifier must identify known constraints using reliable metadata such as constraint names, error codes, or driver-appropriate `SQLState`. Avoid matching free-form error message strings because wording can change across versions, locales, or vendors.
 
-Điểm quan trọng trong đoạn mã:
+Key points in this snippet:
 
-1. Optimistic locking được bắt trước nhóm lỗi tạm thời tổng quát để chuyển thành xung đột cập nhật có ý nghĩa.
-2. DataIntegrityViolationException chỉ được chuyển thành OrderAlreadyExistsException khi classifier xác nhận đúng unique constraint liên quan đến mã đơn hàng.
-3. Các lỗi integrity khác không bị gán nhầm thành trùng mã. Chúng được giữ ở nhóm lỗi lưu trữ tổng quát hoặc có thể được phân loại riêng nếu hợp đồng thật sự cần.
-4. Lỗi tài nguyên và lỗi tạm thời được chuyển thành lỗi lưu trữ không khả dụng; tầng gọi có thể cân nhắc retry theo chính sách.
-5. Lỗi DataAccessException chưa nhận diện được giữ nguyên cause và được biểu diễn là lỗi lưu trữ tổng quát.
+1. Optimistic locking is caught before broader transient errors so it translates into a meaningful update conflict.
+2. `DataIntegrityViolationException` only becomes `OrderAlreadyExistsException` when the classifier confirms the exact unique constraint tied to the order ID.
+3. Other integrity errors are not mislabeled as duplicate IDs. They stay in the general storage failure category, or can be classified separately if the contract truly requires it.
+4. Resource and transient failures translate into storage-unavailable errors; callers may consider retrying per policy.
+5. Unrecognized `DataAccessException` errors preserve their cause and are represented as general storage failures.
 
-Không phải dự án nào cũng cần classifier tùy chỉnh. Nếu Spring Data hoặc driver đã cung cấp một exception đủ cụ thể và ổn định cho tình huống cần xử lý, có thể dùng trực tiếp ở adapter rồi chuyển sang ngoại lệ hợp đồng. Nếu adapter không thể phân biệt an toàn, hãy dùng nhóm lỗi tổng quát thay vì đoán.
+Not every project needs a custom classifier. If Spring Data or the driver already raises a sufficiently specific and stable exception for the scenario being handled, the adapter can catch it directly and translate it to the contract exception. If the adapter cannot distinguish safely, fall back to the general error category instead of guessing.
 
-## 6. Lưu ý về lỗi xuất hiện khi flush hoặc commit
+## 6. Beware of Errors Occurring at Flush or Commit Time
 
-Một điểm dễ bỏ sót là thao tác save không phải lúc nào cũng thực hiện SQL ngay. Với JPA, entity có thể chỉ được đưa vào persistence context; câu lệnh SQL được gửi khi flush. Một số constraint chỉ được kiểm tra khi flush hoặc khi transaction commit.
+An easily missed detail is that `save` does not always execute SQL immediately. With JPA, an entity may only be registered in the persistence context; SQL statements are emitted during flush. Some constraints are only checked on flush or when the transaction commits.
 
-Gọi saveAndFlush có thể buộc persistence context đồng bộ sớm và làm cho nhiều lỗi xuất hiện ngay trong phương thức repository. Tuy vậy, flush **không đồng nghĩa với commit**. Transaction vẫn có thể thất bại sau đó do constraint trì hoãn, lỗi kết nối, deadlock hoặc vấn đề từ transaction manager.
+Calling `saveAndFlush` forces early synchronization of the persistence context and surfaces many errors directly inside the repository method. However, **flush is not the same as commit**. A transaction can still fail later due to deferred constraints, connection failures, deadlocks, or transaction manager issues.
 
-Nếu transaction được đặt bằng @Transactional trên application service, Spring thường gọi phương thức qua proxy. Phương thức service có thể đã chạy xong phần thân; sau đó proxy mới commit transaction. Vì thế, try/catch bên trong phần thân phương thức không bắt được mọi lỗi chỉ xuất hiện tại thời điểm commit.
+When `@Transactional` is placed on an application service, Spring usually invokes the method through a proxy. The service method body can finish executing, and only then does the proxy commit the transaction. Consequently, a `try/catch` inside the service method body will not catch errors that only occur at commit time.
 
-Có hai cách tổ chức thường gặp:
+Two common ways to organize this:
 
-- Giữ transaction khai báo ở application service và có một ranh giới bên ngoài proxy để chuyển các lỗi commit đã nhận diện. Lớp xử lý HTTP có thể ánh xạ lỗi hợp đồng đã chuyển đổi, đồng thời có fallback an toàn cho lỗi transaction chưa phân loại.
-- Dùng một transaction boundary rõ ràng, chẳng hạn TransactionTemplate, rồi đặt việc chuyển đổi lỗi ở bên ngoài lời gọi execute. Khối try/catch bao quanh execute có thể nhìn thấy cả lỗi trong callback lẫn lỗi phát sinh khi commit do template thực hiện.
+- Keep declarative transactions on the application service and place a boundary outside the proxy to translate recognized commit errors. The HTTP handling layer can map translated contract exceptions while maintaining a safe fallback for unclassified transaction errors.
+- Use an explicit transaction boundary, such as `TransactionTemplate`, and perform error translation outside the `execute` call. A `try/catch` wrapping `execute` sees both errors inside the callback and errors raised when the template commits.
 
-Không nên thêm @Transactional ở nhiều lớp một cách tùy tiện. Hãy xác định ai sở hữu transaction, propagation nào được dùng và exception được chuyển đổi ở ranh giới nào. Nếu commit thất bại sau khi phương thức repository đã trả về, adapter không thể tự bắt lỗi đó bằng catch quanh riêng lệnh save.
+Do not sprinkle `@Transactional` across multiple layers arbitrarily. Clarify who owns the transaction, what propagation is used, and at which boundary exceptions are translated. If commit fails after the repository method has already returned, the adapter cannot catch that error by wrapping only the `save` call.
 
-## 7. Tầng ứng dụng diễn giải lỗi theo ca sử dụng
+## 7. The Application Layer Interprets Errors by Use Case
 
-Ngoại lệ do adapter tạo ra là hợp đồng mà tầng ứng dụng có thể sử dụng. Tầng ứng dụng quyết định ý nghĩa của chúng đối với hành động đang thực hiện.
+Exceptions produced by the adapter form a contract the application layer can act upon. The application layer decides what they mean for the action in progress.
 
-Ví dụ, nếu tạo đơn hàng với một mã do hệ thống cấp và mã đó đã tồn tại, tầng ứng dụng có thể chuyển tình huống thành kết quả từ chối vì xung đột. Nếu lỗi lưu trữ tạm thời xảy ra, tầng ứng dụng có thể để exception truyền lên để một chính sách retry ở ranh giới thích hợp xử lý. Nếu một truy vấn trả Optional.empty, tầng ứng dụng có thể ném OrderNotFoundException vì ca sử dụng yêu cầu đơn hàng phải tồn tại.
+For example, if creating an order with a system-generated ID encounters an already-existing ID, the application layer can turn that into a conflict rejection. If a transient storage error occurs, the application layer can let the exception propagate so a retry policy at the appropriate boundary can handle it. If a query returns `Optional.empty`, the application layer can throw `OrderNotFoundException` because the use case requires the order to exist.
 
-Không nên biến một lỗi kỹ thuật thành lỗi nghiệp vụ chỉ để làm response dễ đọc. Ví dụ, database không khả dụng không có nghĩa là đơn hàng không tồn tại; lỗi foreign key không luôn có nghĩa là khách hàng đã bị xóa; timeout không chứng minh thao tác ghi chưa xảy ra.
+Never turn a technical failure into a business outcome just to make the response look friendlier. For instance, an unavailable database does not mean the order does not exist; a foreign key error does not always mean the customer was deleted; a timeout does not prove the write did not occur.
 
-Một thao tác có thể thất bại ở phía client nhưng đã commit thành công ở phía server nếu kết nối bị mất ngay sau commit. Đây là trạng thái kết quả không chắc chắn. Với lệnh tạo đơn hàng hoặc thanh toán, idempotency key hoặc một mã yêu cầu duy nhất được lưu cùng kết quả có thể giúp client gửi lại mà không tạo tác động trùng lặp.
+An operation can fail on the client side while still committing successfully on the server if the connection drops right after commit. This is an uncertain-outcome state. For commands like creating an order or payment, an idempotency key or unique request ID stored alongside the result allows the client to retry safely without duplicating side effects.
 
-## 8. Ánh xạ lỗi hợp đồng sang HTTP
+## 8. Mapping Contract Errors to HTTP
 
-Tầng truy cập dữ liệu không nên phụ thuộc vào HttpStatus. Sau khi lỗi đã mang ý nghĩa của ca sử dụng, tầng trình bày có thể chuyển nó thành response theo hợp đồng API:
+The data access layer should not depend on `HttpStatus`. Once an error carries use-case meaning, the presentation layer can map it to a response according to the API contract:
 
-| Lỗi mà tầng ứng dụng hiểu | Phản hồi HTTP thường phù hợp | Ý nghĩa với client |
+| Error understood by the application layer | Typical HTTP response | Meaning to client |
 |---|---|---|
-| OrderAlreadyExistsException | 409 Conflict | Mã đơn hàng đã được sử dụng; cần chọn mã khác hoặc tra cứu đơn đã tạo |
-| OrderWriteConflictException | 409 Conflict; đôi khi 412 Precondition Failed nếu dùng điều kiện HTTP | Dữ liệu đã thay đổi; cần tải lại trước khi cập nhật |
-| OrderStorageUnavailableException | 503 Service Unavailable | Dịch vụ tạm thời không thể hoàn tất thao tác; có thể thử lại theo hướng dẫn |
-| OrderStorageFailureException | 500 Internal Server Error | Có lỗi máy chủ; client không được nhận chi tiết kỹ thuật |
-| OrderNotFoundException từ tầng ứng dụng | 404 Not Found | Tài nguyên được yêu cầu không tồn tại |
+| `OrderAlreadyExistsException` | `409 Conflict` | Order ID already used; pick another ID or look up the existing order |
+| `OrderWriteConflictException` | `409 Conflict`; sometimes `412 Precondition Failed` when using HTTP preconditions | Data changed concurrently; reload before updating |
+| `OrderStorageUnavailableException` | `503 Service Unavailable` | Service temporarily unable to complete operation; may retry per guidance |
+| `OrderStorageFailureException` | `500 Internal Server Error` | Server error; client must not receive technical details |
+| `OrderNotFoundException` from application layer | `404 Not Found` | Requested resource does not exist |
 
-Mã HTTP cụ thể phụ thuộc hợp đồng API. Ví dụ, một xung đột cập nhật có thể dùng 412 nếu client gửi If-Match và điều kiện không còn đúng. Một lỗi nghiệp vụ khác có thể dùng 422 nếu API đã chọn cách biểu diễn đó. Điều quan trọng là cùng một loại tình huống phải có cách phản hồi nhất quán.
+The exact HTTP status code depends on the API contract. For example, an update conflict might use `412` if the client sent `If-Match` and the precondition no longer holds. Another business error might use `422` if the API chose that representation. What matters is responding consistently for the same class of situation.
 
-Ví dụ với Spring MVC:
+Example with Spring MVC:
 
 ~~~java
 @RestControllerAdvice
@@ -215,14 +215,14 @@ public class ApiExceptionHandler {
     ResponseEntity<ApiError> handleDuplicate(OrderAlreadyExistsException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(new ApiError("ORDER_ALREADY_EXISTS",
-                               "Mã đơn hàng đã tồn tại"));
+                               "Order ID already exists"));
     }
 
     @ExceptionHandler(OrderWriteConflictException.class)
     ResponseEntity<ApiError> handleConflict(OrderWriteConflictException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(new ApiError("ORDER_WRITE_CONFLICT",
-                               "Đơn hàng đã thay đổi; hãy tải lại dữ liệu"));
+                               "Order has changed; please reload data"));
     }
 
     @ExceptionHandler(OrderStorageUnavailableException.class)
@@ -230,58 +230,58 @@ public class ApiExceptionHandler {
             OrderStorageUnavailableException ex) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
             .body(new ApiError("STORAGE_UNAVAILABLE",
-                               "Dịch vụ tạm thời không khả dụng"));
+                               "Service is temporarily unavailable"));
     }
 }
 ~~~
 
-Ví dụ chỉ trình bày một số trường hợp. Trong hệ thống thật, cần có handler cho lỗi lưu trữ tổng quát và lỗi không mong đợi, đồng thời ghi log phía máy chủ. Response không nên chứa SQL, tên bảng, tên máy chủ, stack trace, thông tin đăng nhập hoặc thông điệp thô từ driver.
+This example shows only a subset of cases. A real system needs handlers for general storage failures and unexpected errors, as well as server-side logging. Responses must never contain SQL, table names, hostnames, stack traces, credentials, or raw driver messages.
 
-## 9. Retry: chỉ thử lại khi hiểu rõ tính chất lỗi
+## 9. Retries: Retry Only When You Understand the Failure Nature
 
-Một số lỗi có thể tự hết sau một khoảng thời gian, chẳng hạn database tạm thời mất kết nối hoặc giao dịch bị deadlock. Tuy nhiên, retry không phải phản xạ mặc định cho mọi exception.
+Some errors clear up on their own after a brief delay, such as a temporary database disconnect or a transaction deadlock. However, retrying should not be a default reflex for every exception.
 
-| Nhóm lỗi | Có nên retry tự động? | Lưu ý |
+| Error group | Should it be retried automatically? | Notes |
 |---|---|---|
-| Validation hoặc vi phạm quy tắc dữ liệu cố định | Không | Dữ liệu đầu vào phải được sửa |
-| Unique constraint đã xác nhận | Không | Thử lại cùng dữ liệu thường tiếp tục thất bại |
-| Optimistic locking conflict | Có điều kiện | Thường phải đọc lại, hợp nhất và chạy lại toàn bộ thao tác nghiệp vụ |
-| Timeout hoặc lỗi tài nguyên tạm thời | Có thể | Dùng số lần giới hạn, backoff và jitter |
-| Lỗi mapping/schema hoặc lỗi không xác định | Không tự động | Cần điều tra; retry có thể làm tăng tải mà không giải quyết nguyên nhân |
+| Validation or fixed data-rule violations | No | Input data must be corrected |
+| Confirmed unique constraint violation | No | Retrying the same data will usually keep failing |
+| Optimistic locking conflict | Conditionally | Usually requires re-reading, merging, and re-running the whole business operation |
+| Timeout or transient resource failure | Possibly | Use bounded attempts, backoff, and jitter |
+| Mapping/schema error or unknown error | Do not retry automatically | Needs investigation; retries can add load without fixing the cause |
 
-Retry nên được đặt ở tầng có đủ ngữ cảnh để biết toàn bộ thao tác có thể thực hiện lại an toàn hay không. Với transaction, thường phải retry toàn bộ đơn vị công việc trong transaction mới, không chỉ gọi lại một câu lệnh save sau khi transaction cũ đã rollback.
+Retries should live in a layer with enough context to know whether the entire operation can be re-executed safely. With transactions, you usually must retry the entire unit of work in a new transaction, not merely re-invoke a single `save` statement after the previous transaction rolled back.
 
-Một chính sách retry nên có số lần tối đa, khoảng chờ tăng dần, jitter và giới hạn tổng thời gian. Tránh retry đồng thời ở nhiều tầng vì số lần thử có thể nhân lên ngoài dự kiến. Với thao tác không idempotent, cần idempotency key hoặc cơ chế chống xử lý trùng trước khi tự động thử lại.
+A retry policy should define maximum attempts, increasing wait intervals, jitter, and a total time limit. Avoid stacking retries at multiple layers simultaneously, as attempt counts can multiply unexpectedly. For non-idempotent operations, require an idempotency key or deduplication mechanism before retrying automatically.
 
-Đặc biệt, khi kết nối bị ngắt trong lúc commit, ứng dụng có thể không biết transaction đã được commit hay chưa. Không nên kết luận rằng thao tác chắc chắn thất bại rồi tạo một bản ghi mới. Hãy thiết kế mã yêu cầu duy nhất, tra cứu trạng thái hoặc cơ chế khử trùng lặp phù hợp với nghiệp vụ.
+In particular, when a connection drops during commit, the application may not know whether the transaction committed. Never assume the operation definitely failed and create a duplicate record. Design unique request IDs, state lookups, or deduplication suited to the business.
 
-## 10. Kiểm thử việc chuyển đổi lỗi
+## 10. Testing Error Translation
 
-Kiểm thử cần xác nhận cả hai điều: adapter phân loại lỗi đúng và tầng gọi nhận được hợp đồng ổn định.
+Tests must verify both that the adapter classifies errors accurately and that the caller receives a stable contract.
 
-| Loại kiểm thử | Cách thực hiện | Điều cần xác nhận |
+| Test type | How it is done | What to verify |
 |---|---|---|
-| Unit test cho classifier | Cung cấp các exception mẫu với constraint hoặc mã lỗi đã biết | Chỉ constraint được hỗ trợ mới được phân loại thành lỗi nghiệp vụ tương ứng |
-| Unit test cho adapter | Mock Spring Data repository để ném các exception cụ thể | Adapter chuyển đúng sang OrderAlreadyExists, OrderWriteConflict, OrderStorageUnavailable hoặc OrderStorageFailure |
-| Integration test persistence | Dùng database kiểm thử để vi phạm unique/FK hoặc optimistic locking | Exception thực tế được Spring/JPA phát sinh và adapter xử lý đúng |
-| Test tầng ứng dụng | Dùng repository giả lập ném ngoại lệ hợp đồng | Ca sử dụng phản ứng đúng và không phụ thuộc exception của Hibernate |
-| MVC test | Gọi endpoint khi use case ném từng ngoại lệ hợp đồng | HTTP status, error code và nội dung response nhất quán |
-| Transaction test | Tạo lỗi chỉ xuất hiện khi flush hoặc commit | Ranh giới xử lý nhận được lỗi đúng thời điểm và transaction được rollback theo mong đợi |
+| Unit test for classifier | Feed sample exceptions with known constraints or error codes | Only supported constraints classify into corresponding business errors |
+| Unit test for adapter | Mock Spring Data repository to throw specific exceptions | Adapter translates accurately to `OrderAlreadyExists`, `OrderWriteConflict`, `OrderStorageUnavailable`, or `OrderStorageFailure` |
+| Persistence integration test | Use a test database to trigger unique/FK violations or optimistic locking | Real exceptions raised by Spring/JPA are handled properly by the adapter |
+| Application-layer test | Use a mock/fake repository throwing contract exceptions | Use case reacts properly without depending on Hibernate exceptions |
+| MVC test | Call endpoints when use cases throw each contract exception | Consistent HTTP status, error code, and response body |
+| Transaction test | Trigger errors that only appear at flush or commit | Error-handling boundary catches the error at the right time and transaction rolls back as expected |
 
-Mock một DataAccessException trong unit test không chứng minh database thật sẽ phát sinh đúng loại exception đó. Với các quy tắc phụ thuộc constraint, SQLState, lock hoặc hành vi commit, cần ít nhất một integration test dùng database tương thích với môi trường triển khai.
+Mocking a `DataAccessException` in a unit test does not prove the real database raises that exact exception type. For rules relying on constraints, `SQLState`, locks, or commit behavior, include at least one integration test running against a database compatible with deployment.
 
-Kiểm thử cũng nên xác nhận rằng cause gốc vẫn được giữ để điều tra và response bên ngoài không để lộ thông tin nội bộ. Không nên kiểm tra nội dung thông điệp vendor cụ thể như một hợp đồng công khai của ứng dụng.
+Tests should also confirm that the original `cause` is preserved for diagnostics and that external responses leak no internal details. Do not assert on specific vendor message strings as a public application contract.
 
-## 11. Checklist khi thêm một phép chuyển đổi lỗi
+## 11. Checklist When Adding an Error Translation
 
-Trước khi thêm catch hoặc tạo exception mới, hãy trả lời:
+Before adding a `catch` block or creating a new exception, answer:
 
-- Lỗi này là kết quả nghiệp vụ dự kiến hay sự cố của công nghệ lưu trữ?
-- Adapter có đủ bằng chứng để phân loại chính xác không, hay đang suy đoán từ thông điệp lỗi?
-- Tên lỗi mới có diễn đạt điều tầng gọi cần biết và có giữ cause gốc không?
-- Lỗi có thể xuất hiện trong save, flush hay chỉ khi commit?
-- Tầng nào sở hữu retry và thao tác có idempotent không?
-- Tầng trình bày đã ánh xạ lỗi theo hợp đồng API mà không tiết lộ chi tiết lưu trữ chưa?
-- Có kiểm thử xác nhận exception thực tế từ provider/database và hành vi rollback không?
+- Is this error an expected business outcome or a storage-technology failure?
+- Does the adapter have solid evidence to classify it accurately, or is it guessing from an error message?
+- Does the new error name convey what the caller needs to know, and does it preserve the original `cause`?
+- Can the error surface during `save`, `flush`, or only upon `commit`?
+- Which layer owns retries, and is the operation idempotent?
+- Does the presentation layer map the error per the API contract without leaking storage details?
+- Are there tests verifying real provider/database exceptions and rollback behavior?
 
-Một thiết kế tốt giữ cho tầng truy cập dữ liệu chịu trách nhiệm hiểu công nghệ lưu trữ, tầng ứng dụng chịu trách nhiệm hiểu ca sử dụng, và tầng trình bày chịu trách nhiệm biểu diễn kết quả ra bên ngoài. Khi ranh giới này rõ ràng, có thể thay đổi JPA, JDBC hoặc hệ quản trị cơ sở dữ liệu mà không buộc toàn bộ ứng dụng phải học lại cách xử lý từng mã lỗi của nhà cung cấp.
+A good design keeps the data access layer responsible for understanding storage technologies, the application layer responsible for understanding use cases, and the presentation layer responsible for external representation. When this boundary is clear, you can change JPA, JDBC, or the database engine without forcing the entire application to relearn vendor-specific error codes.

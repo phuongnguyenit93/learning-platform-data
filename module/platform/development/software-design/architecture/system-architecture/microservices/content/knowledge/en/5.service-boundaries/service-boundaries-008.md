@@ -1,282 +1,282 @@
-# Gộp lại dịch vụ khi ranh giới làm tăng chi phí không cần thiết
+# Consolidating Services When Boundaries Add Unnecessary Overhead
 
-> **Chủ đề:** Software Design Architecture System Architecture Microservices  
-> **Nhánh kiến thức:** Ranh giới dịch vụ  
-> **Mục tiêu:** Nhận diện khi việc phân tách thành nhiều dịch vụ đang làm hệ thống khó thay đổi, tốn công vận hành hoặc giảm độ tin cậy; đánh giá có nên gộp lại hay không; và thực hiện việc gộp có kiểm soát, vẫn bảo vệ những ranh giới nghiệp vụ quan trọng.
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Knowledge Area:** Service Boundaries  
+> **Objective:** Recognize when splitting into multiple services is making the system harder to change, costlier to operate, or less reliable; evaluate whether to merge; and execute controlled consolidation while protecting critical business boundaries.
 
-## 1. Bối cảnh: chia nhỏ là một quyết định, không phải đích đến
+## 1. Context: Splitting Is a Decision, Not a Destination
 
-Một hệ thống có nhiều microservice không tự động tốt hơn một hệ thống ít dịch vụ. Giá trị của ranh giới dịch vụ nằm ở việc nó tạo ra sự **độc lập hữu ích**: sở hữu rõ ràng, thay đổi và triển khai độc lập, giới hạn lỗi, mở rộng tải hoặc bảo vệ một miền nghiệp vụ riêng. Mỗi ranh giới chạy qua mạng cũng kéo theo chi phí giao tiếp, quản trị hợp đồng, kiểm thử, triển khai, vận hành, quan sát và xử lý dữ liệu phân tán.
+A system with more microservices is not automatically better than one with fewer services. A service boundary's value lies in creating **useful independence**: clear ownership, independent change and deployment, fault containment, workload scaling, or protection of a distinct business domain. Every boundary crossing the network also brings costs in communication, contract governance, testing, deployment, operations, observability, and distributed data handling.
 
-Trong những hệ thống đã phân rã quá mức, một tác vụ đơn giản phải đi qua nhiều API, nhiều pipeline và nhiều nhóm. Lúc đó, dịch vụ có thể tách riêng về tiến trình nhưng vẫn **gắn chặt về nghiệp vụ và chu kỳ thay đổi**. Nếu lợi ích độc lập nhỏ hơn chi phí, gộp lại một số dịch vụ có thể là quyết định kiến trúc hợp lý.
+In overly decomposed systems, a simple task must cross multiple APIs, pipelines, and teams. Services may be separate processes yet remain **tightly coupled in business logic and change cycles**. When independence benefits are smaller than overhead costs, merging some services back together can be a sound architectural decision.
 
-**Gộp dịch vụ** ở đây là hợp nhất một hoặc nhiều đơn vị triển khai/vận hành thành một đơn vị phù hợp hơn, đồng thời chủ động thiết kế lại cách các module và trách nhiệm tương tác. Gộp không nhất thiết biến mọi thứ thành “một khối code không cấu trúc”, và cũng không buộc xóa các **bounded context** đã được xác định đúng. Có thể giữ các context thành những module rõ hợp đồng trong một ứng dụng **modular monolith**.
+**Service consolidation** here means combining one or more deployment/operational units into a more suitable unit while deliberately redesigning how modules and responsibilities interact. Merging does not necessarily turn everything into an “unstructured ball of code,” nor does it require erasing well-defined **bounded contexts**. Contexts can remain modules with explicit contracts inside a **modular monolith**.
 
-### Kết quả mong đợi sau bài học
+### Expected Learning Outcomes
 
-Người học có thể:
+Learners will be able to:
 
-- Phân biệt ranh giới miền nghiệp vụ, ranh giới module, ranh giới tiến trình và ranh giới đội ngũ.
-- Nhận biết những chi phí phát sinh khi dịch vụ tách rời nhưng phải thay đổi hoặc vận hành cùng nhau.
-- Dùng bằng chứng về coupling, độ trễ, độ tin cậy, dữ liệu, release và ownership để đánh giá ứng viên gộp.
-- So sánh gộp dịch vụ với các lựa chọn nhẹ hơn như sửa API, giảm lời gọi mạng, caching hoặc thiết kế lại luồng.
-- Lập kế hoạch migration, bảo đảm tương thích, quản lý dữ liệu, rollout, giám sát và rollback.
-- Tránh phá vỡ những ranh giới cần thiết cho bảo mật, tải, vòng đời dữ liệu hoặc khả năng chịu lỗi.
+- Distinguish business domain boundaries, module boundaries, process boundaries, and team boundaries.
+- Identify costs incurred when services are split separately yet must change or operate together.
+- Use evidence on coupling, latency, reliability, data, releases, and ownership to evaluate merge candidates.
+- Compare merging services against lighter alternatives like revising APIs, reducing network calls, caching, or redesigning flows.
+- Plan migrations, compatibility guarantees, data management, rollouts, monitoring, and rollbacks.
+- Avoid breaking boundaries required for security, load, data lifecycles, or fault tolerance.
 
-## 2. Bốn loại ranh giới cần tách bạch
+## 2. Four Kinds of Boundaries to Keep Distinct
 
-Trước khi tranh luận “có nên gộp hai service?”, phải xác định đang nói đến ranh giới nào.
+Before debating “should we merge two services?”, clarify which boundary is under discussion.
 
-| Loại ranh giới | Ý nghĩa | Ví dụ | Có bắt buộc trùng ranh giới deploy? |
+| Boundary Type | Meaning | Example | Must Match Deploy Boundary? |
 | --- | --- | --- | --- |
-| **Bounded context** | Phạm vi một mô hình/ngôn ngữ nghiệp vụ có nghĩa nhất quán | Payments, Ordering, Inventory | Không |
-| **Module/package** | Ranh giới phụ thuộc trong mã nguồn và API nội bộ | commerce.pricing, commerce.promotion | Không |
-| **Process/deployable** | Đơn vị được build, chạy, scale, triển khai và theo dõi | pricing-service, promotion-service | Chính là ranh giới deploy |
-| **Team/ownership** | Nhóm quyết định và chịu trách nhiệm thay đổi/vận hành | Commerce team, Payment team | Không, nhưng cần khớp trách nhiệm thực tế |
+| **Bounded context** | Scope where a domain model/language has consistent meaning | Payments, Ordering, Inventory | No |
+| **Module/package** | Dependency boundary in source code and internal APIs | `commerce.pricing`, `commerce.promotion` | No |
+| **Process/deployable** | Unit built, run, scaled, deployed, and monitored | `pricing-service`, `promotion-service` | Is the deploy boundary itself |
+| **Team/ownership** | Group deciding and accountable for changes/operations | Commerce team, Payment team | No, though must align with real accountability |
 
-Một bounded context có thể nằm trong cùng tiến trình với context khác mà vẫn giữ dữ liệu, quy tắc và ngôn ngữ tách biệt qua module. Ngược lại, tách hai tiến trình không đảm bảo tách được coupling nếu chúng dùng chung bảng, chuyển tiếp yêu cầu qua nhau hoặc luôn release cùng nhau.
+One bounded context can share a process with another context while keeping data, rules, and language separated via modules. Conversely, splitting two processes does not remove coupling if they share tables, bounce requests back and forth, or always release together.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
+Before:
  [Pricing service] <---HTTP---> [Promotion service]
           \                 /
-            cùng 1 team
-            cùng đợt release
+            same 1 team
+            same release cycle
 
-Sau:
+After:
  [Commerce deployable]
      |-- Pricing module
      |-- Promotion module
-     |-- Contract nội bộ rõ ràng
+     |-- Clear internal contract
 
-Các bounded context có thể vẫn được giữ riêng
-trong một đơn vị triển khai.
+Bounded contexts can still remain distinct
+within a single deployment unit.
 ~~~
 
-**Số lượng service không phải chỉ số chất lượng kiến trúc.** Câu hỏi quan trọng là độ độc lập đạt được có xứng đáng với chi phí phân tán hay không.
+**Service count is not an architectural quality metric.** The real question is whether the achieved independence justifies the distributed overhead.
 
-## 3. Những chi phí ranh giới dịch vụ thường tạo ra
+## 3. Costs Commonly Created by Service Boundaries
 
-### 3.1. Chi phí giao tiếp và độ trễ
+### 3.1. Communication and Latency Costs
 
-Một lời gọi trong cùng tiến trình thường đơn giản hơn một lần gọi qua mạng. Khi chuyển qua ranh giới tiến trình, hệ thống có thêm serialization, authentication, service discovery, network hop, timeout, retry, circuit breaker, tracing và handling các trường hợp “không biết phía kia đã xử lý hay chưa”.
+An in-process call is typically simpler than a network call. Crossing a process boundary adds serialization, authentication, service discovery, network hops, timeouts, retries, circuit breakers, tracing, and handling cases of “not knowing whether the other side already processed the request.”
 
-Nếu một luồng phải gọi tuần tự A → B → C → D, thời gian phản hồi chịu ảnh hưởng từ tất cả bước. Khi các bước có sự cố hoặc tăng độ trễ cùng lúc, tail latency có thể xấu đi rõ rệt. Cache hoặc lời gọi song song có thể giảm một phần chi phí, nhưng không thay thế việc xem lại sự cần thiết của các ranh giới.
+If a flow must sequentially call A → B → C → D, response time suffers across all steps. When steps degrade or spike in latency together, tail latency can worsen sharply. Caching or parallel calls mitigate part of the cost, yet do not replace revisiting whether the boundaries are necessary.
 
-Ví dụ giả định: một request tiêu tốn trung bình 35 ms tại A, 50 ms tại B, 40 ms tại C và 60 ms tại D, chưa kể mạng. Nếu tất cả bắt buộc gọi **tuần tự** thì đường xử lý này đã có khoảng 185 ms xử lý nội bộ; tối ưu một service riêng lẻ không giải quyết triệt để độ dài chuỗi phụ thuộc. Con số chỉ là minh họa, không phải công thức trực tiếp để suy ra p95 hoặc p99.
+Hypothetical example: a request averages 35 ms in A, 50 ms in B, 40 ms in C, and 60 ms in D, excluding networking. If all must run **sequentially**, this execution path already spends around 185 ms on internal processing; tuning one individual service will not cure the dependency chain length. These numbers illustrate the point only and are not a direct formula for p95 or p99.
 
-### 3.2. Chi phí độ tin cậy và xử lý lỗi
+### 3.2. Reliability and Error-Handling Costs
 
-Giả sử một luồng bắt buộc bốn thành phần đều hoạt động; nếu từng thành phần độc lập có độ sẵn sàng 99,5% và ta tạm giả định các lỗi **độc lập**, xác suất cả bốn cùng sẵn sàng khoảng:
+Suppose a flow requires four components all to be up; if each independently has 99.5% availability and we temporarily assume **independent** failures, the probability all four are available together is roughly:
 
 \[
-0{,}995^4 \approx 98{,}01\%
+0.995^4 \approx 98.01\%
 \]
 
-Đây là mô hình minh họa để thấy tác động của chuỗi phụ thuộc, không phải dự đoán availability thực tế: lỗi thường có tương quan, có cache/fallback, thay đổi tải và nhiều loại request. Điểm cốt lõi là một dịch vụ tưởng như nhỏ có thể trở thành điểm phụ thuộc bắt buộc của nhiều giao dịch.
+This is an illustrative model showing dependency chain effects, not a real-world availability forecast: faults are often correlated, systems use caches/fallbacks, loads vary, and request types differ. The core point is that a seemingly minor service can become a mandatory failure dependency for many transactions.
 
-Tách nhiều tiến trình cũng khiến các tình huống khó hơn: nhận response trễ, retry tạo trùng thao tác, idempotency, mạng phân vùng, xử lý lỗi từng phần, phát event nhưng consumer chưa xử lý, hoặc rollback nhiều bước.
+Splitting processes also complicates scenarios: delayed responses, retries creating duplicate actions, idempotency, network partitions, partial failures, emitted events not yet processed by consumers, or multi-step rollbacks.
 
-### 3.3. Chi phí phát triển và phối hợp
+### 3.3. Development and Coordination Costs
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-- Một user story luôn sửa đồng thời hai hoặc ba repo.
-- Đội ngũ không dám release A trước khi B chạy phiên bản tương thích.
-- Một thay đổi nhỏ phải tạo API contract, mock, integration test, stage test và nhiều pull request.
-- Ownership không tách được: cùng một nhóm chịu trách nhiệm tất cả các service nhưng phải duy trì nhiều on-call dashboard, alert, CI/CD.
-- Khi cần debug phải ghép log và trace từ nhiều ứng dụng cho một quy tắc nghiệp vụ duy nhất.
+- One user story consistently edits two or three repositories simultaneously.
+- Teams dare not release A before B runs a matching version.
+- A minor change requires API contracts, mocks, integration tests, staging tests, and multiple pull requests.
+- Ownership cannot be separated: one team owns all the services yet maintains multiple on-call dashboards, alerts, and CI/CD pipelines.
+- Debugging requires stitching logs and traces across multiple applications for a single business rule.
 
-**Triển khai độc lập** có giá trị khi các nhóm thật sự có thể thay đổi độc lập. Nếu một cặp service luôn đi cùng một release, phần độc lập trên sơ đồ chưa tạo ra ích lợi.
+**Independent deployment** has value when teams can genuinely change independently. If a service pair always travels in the same release, independence on the diagram yields no benefit.
 
-### 3.4. Chi phí dữ liệu và nhất quán
+### 3.4. Data and Consistency Costs
 
-Khi một quy tắc nghiệp vụ cần dữ liệu từ hai service, nhóm thường phải chọn giữa đồng bộ từ xa, chấp nhận eventual consistency, projection dữ liệu hoặc luồng bù. Mỗi cách có chi phí riêng.
+When one business rule needs data from two services, teams must choose between remote synchronous reads, eventual consistency, data projections, or compensating flows. Each choice carries cost.
 
-Ví dụ: tính giá cuối cùng cho giỏ hàng cần giá cơ sở, mức giảm áp dụng, điều kiện voucher và ngưỡng miễn phí vận chuyển. Nếu cùng một quyết định nghiệp vụ mà dữ liệu bị chia rời không có lý do rõ ràng, việc điều phối giữa nhiều service có thể gây race condition hoặc khiến người dùng nhận giá không nhất quán.
+For example, calculating a cart's final price needs base prices, applicable discounts, voucher rules, and free-shipping thresholds. If data for one business decision are split without good reason, coordinating across services can trigger race conditions or show users inconsistent prices.
 
-Tuy nhiên, **khó nhất quán không mặc nhiên có nghĩa phải gộp**. Có trường hợp nhiều chủ sở hữu dữ liệu độc lập là yêu cầu đúng của miền nghiệp vụ; cần đổi quy trình, luồng sự kiện hoặc định nghĩa giao dịch thay vì xóa ranh giới.
+However, **consistency difficulty does not automatically imply merging**. Sometimes multiple independent data owners are genuinely required by the business domain; adjust workflows, event flows, or transaction definitions rather than erasing boundaries.
 
-### 3.5. Chi phí vận hành và hạ tầng
+### 3.5. Operational and Infrastructure Costs
 
-Mỗi service thường cần image, môi trường chạy, cấu hình, secret, health check, autoscaling, dashboard, alert, log, tracing, pipeline và chính sách phân quyền riêng. Chi phí này có thể nhỏ với nền tảng đã tự động hóa tốt, nhưng rất lớn với đội chưa có năng lực platform engineering.
+Every service typically requires its own image, runtime environment, configurations, secrets, health checks, autoscaling, dashboards, alerts, logs, tracing, pipelines, and authorization policies. This cost can be small on a well-automated platform, yet heavy for teams without platform engineering maturity.
 
-Gộp có thể giảm một số chi phí cố định. Tuy nhiên, nếu sau gộp cả khối phải scale để xử lý một chức năng tiêu thụ tài nguyên lớn, chi phí compute có thể tăng. Vì vậy phải đo cả **chi phí trước và sau**, không lấy số lượng container làm proxy duy nhất.
+Merging can cut fixed overhead. However, if merging forces scaling an entire monolith to serve one resource-heavy function, compute costs can rise. Measure **cost before and after**, rather than treating container count as the sole proxy.
 
-## 4. Dấu hiệu ranh giới hiện tại có thể đang không phù hợp
+## 4. Signs Current Boundaries May Be Unsuitable
 
-Không có một ngưỡng chung áp dụng cho mọi sản phẩm. Nên xem **mẫu hình nhiều bằng chứng cùng xuất hiện**, không quyết định chỉ từ một metric.
+No universal threshold fits every product. Look for a **pattern of multiple converging signals**, rather than deciding from one metric.
 
-| Dấu hiệu quan sát | Có thể chỉ ra điều gì | Bằng chứng nên tìm |
+| Observed Sign | What It May Indicate | Evidence to Gather |
 | --- | --- | --- |
-| Hai service thường xuyên sửa cùng một yêu cầu nghiệp vụ | Coupling về chu kỳ thay đổi | Git history, issue, release notes, PR liên quan |
-| Chuỗi gọi đồng bộ nhiều hop trong một request | Chi phí độ trễ, điểm lỗi phụ thuộc | Distributed tracing, service map, p95/p99 |
-| A gọi B rồi B gọi ngược A để hoàn thành một quyết định | Ranh giới có vòng phụ thuộc hoặc thiếu nguồn quyết định | Call graph, sequence diagram, incident |
-| Hai service được deploy cùng lúc và ít khi độc lập | Lợi ích triển khai độc lập chưa xuất hiện | Deployment logs, calendar, change history |
-| Cùng một team sở hữu cả hai, trực on-call và quản lý lỗi chung | Overhead của nhiều đơn vị vận hành | Ownership map, lịch on-call, runbook |
-| Hai service cần transaction xuyên mạng cho phần lớn use case | Ranh giới cắt ngang một bất biến nghiệp vụ | Quy tắc business, transaction trace, lỗi đền bù |
-| Có nhiều event chỉ để chuyển tiếp ngay một lệnh sang service khác | Độ phức tạp phân tán chưa tạo ích lợi | Message flows, event schema, tỷ lệ consumer |
-| Đối tượng nghiệp vụ bị chia tùy tiện thành nhiều “CRUD service” | Phân rã theo bảng/danh từ hơn là hành vi | Domain model, command ownership |
-| Thời gian khôi phục sự cố tăng vì phụ thuộc vòng tròn | Trách nhiệm vận hành khó phân định | Postmortem, MTTR, escalation log |
+| Two services frequently edited for the same business demand | Change-cycle coupling | Git history, issues, release notes, related PRs |
+| Multi-hop synchronous call chains within one request | Latency overhead, dependent failure points | Distributed tracing, service maps, p95/p99 |
+| A calls B and B calls back into A to finish one decision | Cyclic dependency or missing decision authority | Call graphs, sequence diagrams, incidents |
+| Two services deploy simultaneously and rarely independently | Independent deployment value has not materialized | Deployment logs, calendars, change histories |
+| Same team owns both, shares on-call and error management | Overhead of multiple operational units | Ownership maps, on-call schedules, runbooks |
+| Two services require cross-network transactions for most use cases | Boundary cuts across a business invariant | Business rules, transaction traces, compensation errors |
+| Many events exist solely to immediately forward commands | Distributed complexity without benefit | Message flows, event schemas, consumer counts |
+| Business objects arbitrarily split into “CRUD services” | Decomposed by tables/nouns rather than behavior | Domain models, command ownership |
+| Incident recovery time grows due to circular dependencies | Operational accountability is hard to pin down | Postmortems, MTTR, escalation logs |
 
-Ngược lại, một chuỗi gọi API dài có thể do thiết kế aggregation chưa tốt. Cần phân biệt vấn đề **ranh giới service** với vấn đề **cách tương tác**.
+Conversely, a long API call chain can stem from poor aggregation design. Distinguish a **service boundary** issue from an **interaction design** issue.
 
-### Những câu hỏi kiểm chứng ban đầu
+### Initial Diagnostic Questions
 
-1. Điều gì yêu cầu hai dịch vụ phải độc lập hôm nay? Lý do ấy còn hiệu lực không?
-2. Nếu gộp hai deployment, chức năng nào sẽ mất khả năng scale hoặc release riêng?
-3. Quy tắc nghiệp vụ nào thực sự cần transaction cùng chỗ?
-4. Các phần có dùng một ngôn ngữ miền thống nhất hay vẫn thuộc những context khác nhau?
-5. Một lỗi trong phần A có thể làm sập phần B sau gộp không? Cần giới hạn tài nguyên bằng cơ chế nào?
-6. Có yêu cầu pháp lý, phân quyền, lưu trữ hoặc kiểm toán khiến phải giữ ranh giới chạy riêng không?
-7. Nếu chưa gộp, có cách giảm phần lớn chi phí bằng sửa API, cache, event flow hoặc ownership không?
+1. What requires these two services to be independent today? Does that reason still hold?
+2. If the two deployments merge, which functions lose separate scaling or releasing?
+3. Which business rules truly need co-located transactions?
+4. Do the parts share one domain language or still belong to different contexts?
+5. Could a fault in part A bring down part B after merging? What resource limits are needed?
+6. Do regulatory, permission, retention, or audit mandates require keeping separate runtimes?
+7. Without merging yet, could most overhead be eliminated by revising APIs, caches, event flows, or ownership?
 
-## 5. Khi nào không nên gộp
+## 5. When Not to Merge
 
-Việc gộp chỉ hợp lý nếu lợi ích ròng rõ ràng và rủi ro có thể kiểm soát. Những trường hợp cần giữ độc lập hoặc đánh giá đặc biệt thận trọng:
+Merging makes sense only when net benefits are clear and risks are controllable. Cases requiring keeping independence or exercising extra caution:
 
-- **Nhu cầu scale khác biệt:** xử lý video, machine learning inference hoặc dữ liệu streaming cần nhiều CPU/GPU trong khi API nghiệp vụ nhẹ, có yêu cầu latency khác.
-- **Giới hạn lỗi quan trọng:** hệ thống gửi thông báo hoặc tính report có thể bị nghẽn và không được làm sập luồng thanh toán.
-- **Ranh giới bảo mật/tuân thủ:** Payment có vùng kiểm soát dữ liệu thẻ, secret và quyền truy cập riêng. Gộp vào ứng dụng chung có thể mở rộng phạm vi cần kiểm soát.
-- **Vòng đời triển khai độc lập đã được chứng minh:** hai team có roadmap, release cadence và SLA khác nhau, thậm chí phụ thuộc nhau nhưng qua hợp đồng ổn định.
-- **Khác biệt rõ về ngôn ngữ và quy tắc nghiệp vụ:** việc hợp nhất code làm một mô hình chung sẽ phá tính đúng của bounded context.
-- **Quy mô tổ chức hoặc nhiều tenant:** yêu cầu cô lập hiệu năng, vùng dữ liệu hoặc thay đổi ở các đơn vị kinh doanh.
-- **Tải giao tiếp thấp và vận hành đã tối ưu:** không có chi phí đủ lớn để biện minh cho một cuộc migration nhiều rủi ro.
+- **Divergent scaling profiles:** video processing, ML inference, or data streaming consume heavy CPU/GPU whereas lightweight business APIs have different latency needs.
+- **Critical fault isolation:** notification delivery or report generation can back up and must never crash payment processing.
+- **Security/compliance boundaries:** Payment isolates card data, secrets, and strict access controls. Merging into a shared app can widen compliance scope.
+- **Proven independent release lifecycles:** two teams have different roadmaps, release cadences, and SLAs, interacting through stable contracts.
+- **Sharp differences in domain language and rules:** forcing code into one shared model corrupts bounded context correctness.
+- **Organizational scale or multi-tenancy:** demands performance isolation, data residency, or independent change across business units.
+- **Low communication load and already-optimized operations:** no cost large enough to justify a risky migration.
 
-Đôi khi đúng là giữ hai deployable nhưng cải thiện contract, batching, caching hoặc chuyển một bước sang xử lý không đồng bộ. Nên so sánh lựa chọn đó bằng cùng hệ tiêu chí với phương án gộp.
+Sometimes the right answer is keeping two deployables while improving contracts, batching, caching, or making a step asynchronous. Evaluate that alternative under the exact same criteria as merging.
 
-## 6. Khung quyết định dựa trên bằng chứng
+## 6. Evidence-Based Decision Framework
 
-Một đánh giá có thể thực hiện qua năm chiều: **business coupling, deployment coupling, runtime coupling, data consistency, operational cost**.
+Evaluate across five dimensions: **business coupling, deployment coupling, runtime coupling, data consistency, operational cost**.
 
-### 6.1. Business coupling
+### 6.1. Business Coupling
 
-Hỏi:
+Ask:
 
-- Các quy tắc và thuật ngữ có thay đổi cùng nhau không?
-- Cùng người/nhóm nghiệp vụ quyết định tính đúng đắn không?
-- Có chung hành trình nghiệp vụ cốt lõi hay chỉ thường dùng dữ liệu của nhau?
-- Hợp nhất có khiến một context phải dùng mô hình không đúng của context khác không?
+- Do rules and terms change together?
+- Does the same business person/group validate correctness?
+- Do they share a core business journey or merely reference each other's data?
+- Would merging force one context to adopt another context's ill-fitting model?
 
-Nếu cùng một quyết định nghiệp vụ liên tục bị cắt ngang hai process và không có chủ thể sở hữu rõ ràng, đó là dấu hiệu mạnh để xem lại ranh giới.
+If a single business decision continually straddles two processes with no clear owner, that is a strong sign to revisit boundaries.
 
-### 6.2. Deployment coupling
+### 6.2. Deployment Coupling
 
-Đo trong một khoảng đại diện (ví dụ 8–12 tuần hoặc một vài release cycle, tùy nhịp sản phẩm):
+Measure over a representative period (e.g., 8–12 weeks or several release cycles, matching product rhythm):
 
-- Tỷ lệ thay đổi ở A buộc B phải thay đổi cùng.
-- Số deployment A/B độc lập so với deployment phối hợp.
-- Số contract break hoặc incident do version lệch.
-- Lead time từ lúc thay đổi được chấp thuận tới lúc chạy sản xuất.
-- Số team và handoff cần có cho một user story.
+- Share of changes in A forcing edits in B.
+- Independent A/B deployments versus coordinated deployments.
+- Contract breaks or version-mismatch incidents.
+- Lead time from approved change to running in production.
+- Teams and handoffs needed for one user story.
 
-Không coi “hai repo cùng merge một ngày” là bằng chứng đủ mạnh: các thay đổi có thể độc lập về nghiệp vụ. Cần xác định quan hệ nhân quả.
+Do not treat “two repos merged on the same day” as sufficient evidence: changes might be business-independent. Establish causal links.
 
-### 6.3. Runtime coupling
+### 6.3. Runtime Coupling
 
-Tìm trên trace thực tế:
+Inspect real traces:
 
-- Phần trăm request của A bắt buộc gọi B.
-- Số hop tuần tự ở critical path, fan-out và timeout.
-- Latency theo endpoint, p95/p99 và service dependency.
-- Số lần retry, lỗi transitive, failover và degraded mode.
-- Tỷ trọng network/serialization so với thời gian xử lý nghiệp vụ.
+- Percentage of A's requests that must call B.
+- Sequential hops on the critical path, fan-out, and timeouts.
+- Per-endpoint latency, p95/p99, and service dependencies.
+- Retries, transitive errors, failovers, and degraded modes.
+- Share of network/serialization time versus business processing time.
 
-Không cộng trực tiếp các p95 cá thể để khẳng định p95 của chuỗi. Ưu tiên trace end-to-end và phân tích phân phối thực tế.
+Never sum individual p95s directly to claim chain p95. Rely on end-to-end traces and actual distribution analysis.
 
-### 6.4. Data và consistency coupling
+### 6.4. Data and Consistency Coupling
 
-Hỏi:
+Ask:
 
-- Quy tắc bất biến phải cập nhật nguyên tử qua A/B thường xuyên đến đâu?
-- Service nào sở hữu dữ liệu gốc của từng thực thể?
-- B có chỉ là bản sao CRUD của A mà không có quyết định nghiệp vụ riêng?
-- Những luồng bù/saga hiện tại xuất hiện do nhu cầu miền nghiệp vụ hay do ranh giới triển khai tùy ý?
-- Đang có shared database hoặc join trực tiếp xuyên sở hữu không?
+- How often must invariants update atomically across A/B?
+- Which service owns canonical data for each entity?
+- Is B merely a CRUD copy of A with no business decisions of its own?
+- Do current compensation/saga flows arise from real domain needs or arbitrary deployment splits?
+- Are there shared databases or direct cross-ownership joins?
 
-Một cơ sở dữ liệu dùng chung không mặc nhiên có nghĩa nên gộp service. Có thể cần sửa quyền sở hữu dữ liệu, bổ sung API/projection hoặc di chuyển từng capability.
+A shared database does not automatically mean merging services. You may need to fix data ownership, add APIs/projections, or migrate specific capabilities.
 
-### 6.5. Operational coupling
+### 6.5. Operational Coupling
 
-Theo dõi:
+Track:
 
-- Chi phí hạ tầng, môi trường và tài nguyên tối thiểu cho từng service.
-- Công duy trì pipeline, secret, dashboard, alert và dependency update.
-- Số incident cần cùng nhiều nhóm xử lý; MTTR thực tế.
-- Mức độ dễ thực hiện rollback và tìm nguyên nhân lỗi.
-- Chi phí phát triển và vận hành do việc đồng bộ phiên bản.
+- Minimum infrastructure, environment, and resource costs per service.
+- Effort maintaining pipelines, secrets, dashboards, alerts, and dependency updates.
+- Incidents needing multiple teams together; actual MTTR.
+- Ease of executing rollbacks and root-cause analysis.
+- Development and operational cost of version synchronization.
 
-Định lượng cần tránh “giả chính xác”. Có thể dùng điểm định tính kèm bằng chứng, nhưng không coi điểm số là công thức bắt buộc.
+Quantification should avoid “false precision.” Qualitative scores backed by evidence work well, without treating numerical scores as a binding formula.
 
-### 6.6. Ma trận quyết định tham khảo
+### 6.6. Reference Decision Matrix
 
-| Tiêu chí | Khả năng nghiêng về gộp | Khả năng nghiêng về giữ riêng |
+| Criterion | Likely Favors Merging | Likely Favors Keeping Separate |
 | --- | --- | --- |
-| Thay đổi nghiệp vụ | Luôn cùng thay đổi, cùng chủ quyết định | Thay đổi và release độc lập rõ ràng |
-| Runtime | Nhiều lời gọi đồng bộ trên critical path | Giao tiếp ít, ổn định, chịu trễ tốt |
-| Data | Một bất biến bị cắt ngang hai service liên tục | Hai nguồn sự thật và lifecycle khác biệt |
-| Vận hành | Overhead lớn hơn lợi ích cô lập | On-call, SLO và trách nhiệm độc lập hiệu quả |
-| Scale | Mức tải gần tương tự | Có một phần cần scale cực khác biệt |
-| Fault isolation | Lỗi thường lan qua cả hai vì phụ thuộc chặt | Có thể cô lập lỗi thành công khi tách |
-| Security | Không có miền tin cậy khác biệt đáng kể | Có kiểm soát bảo mật/tuân thủ riêng |
+| Business changes | Always change together, same decision owner | Clearly independent changes and releases |
+| Runtime | Heavy synchronous calls on critical path | Low, stable traffic; tolerates delay well |
+| Data | One invariant continually cut across two services | Two distinct sources of truth and lifecycles |
+| Operations | Overhead exceeds isolation gains | Independent on-call, SLOs, and ownership work well |
+| Scale | Very similar load profiles | One part needs vastly different scaling |
+| Fault isolation | Failures routinely propagate across both due to tight coupling | Failures are successfully isolated when separated |
+| Security | No significant trust-boundary differences | Distinct security/compliance controls |
 
-Mọi kết luận nên dựa trên bối cảnh cụ thể và phải ghi rõ giả định.
+All conclusions must fit concrete context and explicitly document assumptions.
 
-## 7. So sánh chi phí tổng thể trước khi chọn phương án
+## 7. Comparing Total Cost Before Picking an Option
 
-Có thể dùng một mô hình suy nghĩ thay vì chỉ đếm dịch vụ:
+Use a mental model rather than simply counting services:
 
 ~~~text
-Tổng chi phí kiến trúc theo thời gian
-  = chi phí vận hành
-  + chi phí thay đổi và phối hợp
-  + tổn thất do lỗi/độ trễ
-  + chi phí dữ liệu và tính nhất quán
-  + chi phí chuyển đổi/di trú
-  + chi phí mất những lợi ích độc lập
+Total architectural cost over time
+  = operational cost
+  + change and coordination cost
+  + failure/latency losses
+  + data and consistency cost
+  + migration/transition cost
+  + cost of lost independence benefits
 ~~~
 
-Trong đánh giá, nên phân tách **chi phí một lần** (migration) và **chi phí lặp lại** (CI/CD, hỗ trợ on-call, latency, incident, phát triển chức năng). Một phương án gộp có thể tiết kiệm mỗi tháng nhưng quá rủi ro nếu phá cơ chế cô lập mà sản phẩm thật sự cần.
+Separate **one-time costs** (migration) from **recurring costs** (CI/CD, on-call load, latency, incidents, feature development). A merge may save monthly overhead yet prove too risky if it destroys isolation the product truly relies on.
 
-### Ví dụ định lượng mang tính giả định
+### Hypothetical Quantitative Example
 
-Giả sử hai service **Pricing** và **Promotion** do một team duy trì:
+Suppose **Pricing** and **Promotion** are maintained by one team:
 
-| Chỉ số giả định trong 90 ngày | Quan sát |
+| Hypothetical 90-Day Metric | Observation |
 | --- | --- |
-| Các user story làm thay đổi cả Pricing và Promotion | 21/25 story liên quan định giá |
-| Đợt release phải phối hợp hai service | 14/16 đợt |
-| Request tính tổng tiền phải gọi qua cả hai | 93% |
-| Incident có liên quan lỗi tích hợp/version giữa hai service | 5 incident |
-| Hai service có yêu cầu bảo mật và scale tương đương | Đúng trong phạm vi đo |
-| Lợi ích về team ownership độc lập | Chưa có, cùng một team |
+| User stories changing both Pricing and Promotion | 21/25 pricing-related stories |
+| Releases requiring coordination of both services | 14/16 releases |
+| Checkout total requests calling both | 93% |
+| Incidents linked to integration/version bugs between them | 5 incidents |
+| Security and scaling requirements are comparable | True within measured scope |
+| Independent team ownership benefit | None yet; single team |
 
-Các số này **không phải dữ liệu thực tế**. Chúng thể hiện một tình huống có nhiều bằng chứng tương hợp cho phương án hợp nhất deployable. Nhưng trước khi gộp, vẫn cần chứng minh SLO không xấu đi, không phát sinh nghẽn tài nguyên, module giữ được quy tắc riêng và có đường di chuyển dữ liệu an toàn.
+These numbers **are not real-world data**. They depict a scenario with converging evidence favoring deployable consolidation. Even then, before merging, verify SLOs will not degrade, no resource contention will arise, modules keep separate rules, and a safe data migration path exists.
 
-Một business case thực tế nên ghi *baseline → phương án A/B/C → chỉ số kỳ vọng → rủi ro → điều kiện dừng*, không chỉ nêu “giảm từ hai service xuống một”.
+A real business case should document *baseline → options A/B/C → expected metrics → risks → stop conditions*, rather than merely stating “reduce two services to one.”
 
-## 8. Những phương án cần so sánh trước khi hợp nhất
+## 8. Alternatives to Compare Before Consolidating
 
-Giữa trạng thái hiện tại và gộp toàn bộ có nhiều mức can thiệp.
+Between the status quo and a full merge lie several levels of intervention.
 
-| Phương án | Cách làm | Khi phù hợp | Giới hạn |
+| Option | Approach | When Suitable | Limitations |
 | --- | --- | --- | --- |
-| Giữ service, sửa API | Hợp nhất endpoint nhiều lần gọi, batch request, giảm chatty calls | Coupling chính là giao tiếp kém hiệu quả | Vẫn có runtime/deployment boundary |
-| Giữ service, thay cách truyền dữ liệu | Cache, projection, async event, query model | Có thể chịu eventual consistency hoặc dữ liệu đọc lặp | Thêm invalidation/schema complexity |
-| Giữ service, tối ưu platform | Template, shared observability, CI/CD, version policy | Overhead vận hành do thiếu tự động hóa | Không chữa business coupling |
-| Gộp triển khai nhưng vẫn module hóa | Một deployable, các module có API nội bộ rõ | Team chung, release luôn cùng, cần giảm chi phí phân tán | Scale/release không còn riêng |
-| Gộp cả ranh giới mô hình | Một module/aggregate hoặc một quy tắc chủ sở hữu | Ranh giới nghiệp vụ cũ thực sự sai | Có thể tạo mô hình quá lớn nếu kết luận vội |
-| Giữ một ranh giới, sửa ownership | Xác lập team và trách nhiệm, hợp đồng | Hai domain độc lập nhưng team/process đang rối | Không giảm số process |
+| Keep services, fix APIs | Combine multi-call endpoints, batch requests, cut chatty calls | Coupling stems mainly from inefficient communication | Runtime/deployment boundary remains |
+| Keep services, change data flow | Caches, projections, async events, query models | Eventual consistency or read caching is acceptable | Adds invalidation/schema complexity |
+| Keep services, optimize platform | Templates, shared observability, CI/CD, version policies | Operational overhead stems from lacking automation | Does not cure business coupling |
+| Merge deployment, keep modular | One deployable, modules with clear internal APIs | Shared team, lockstep releases, need lower distributed cost | Independent scale/release is lost |
+| Merge model boundaries too | One module/aggregate or one owning rule set | Old business boundaries were genuinely wrong | Risks oversized models if decided hastily |
+| Keep one boundary, fix ownership | Establish team, accountability, and contracts | Two independent domains tangled by team/process chaos | Does not reduce process count |
 
-Không nên “gộp để hết gọi mạng” rồi tạo các import chéo, dùng bảng chung và một module khổng lồ không kiểm soát. Gộp tiến trình có thể là hợp lý, nhưng **phụ thuộc mã nguồn phải tiếp tục có hướng và luật rõ ràng**.
+Never “merge to stop network calls” and then allow cross-imports, shared tables, and one giant uncontrolled module. Merging processes can make sense, yet **source-code dependencies must remain directional and governed by rules**.
 
-## 9. Ví dụ chính: gộp Pricing và Promotion trong nền tảng thương mại điện tử
+## 9. Main Example: Consolidating Pricing and Promotion in an E-Commerce Platform
 
-### 9.1. Hiện trạng
+### 9.1. Current State
 
-Sơ đồ giả định:
+Hypothetical diagram:
 
 ~~~text
              [Checkout API]
@@ -284,22 +284,22 @@ Sơ đồ giả định:
                    v
             [Pricing service]
                    |
-           HTTP: áp dụng voucher
+           HTTP: apply voucher
                    v
            [Promotion service]
                    |
-            HTTP: lấy giá gốc
+            HTTP: fetch base price
                    v
             [Pricing service]
 ~~~
 
-Pricing sở hữu bảng giá; Promotion sở hữu các điều kiện giảm giá. Nhưng một số quy tắc tính tổng tiền cần cả giá và khuyến mãi để quyết định. Có vòng gọi, thêm biến động do timeout, đồng thời mọi thay đổi nghiệp vụ định giá thường kéo theo chỉnh sửa cả hai service. Cả hai do một Commerce team trực on-call và triển khai.
+Pricing owns price lists; Promotion owns discount eligibility rules. Yet certain total-calculation rules need both price and promotion details to decide. Call loops exist, adding timeout variance, while nearly every pricing business change modifies both services. One Commerce team covers on-call and deployments for both.
 
-**Vấn đề không chỉ là hai service**: vòng gọi cho thấy chưa rõ nơi nào chịu trách nhiệm quyết định “giá thanh toán cuối cùng”. Cần xác định điều đó trước khi chọn cách gộp.
+**The issue is not merely two services**: the call cycle reveals ambiguity over who owns the “final payable price” decision. Resolve that before choosing how to merge.
 
-### 9.2. Ranh giới đích
+### 9.2. Target Boundaries
 
-Một thiết kế ứng viên:
+A candidate design:
 
 ~~~text
 [Checkout API]
@@ -311,27 +311,27 @@ Một thiết kế ứng viên:
    |     |                    |           |
    |     v                    v           |
    | Pricing module    Promotion module   |
-   |  (giá cơ sở)      (điều kiện ưu đãi) |
+   |  (base price)     (promo conditions) |
    |     \                    /           |
    |      v                  v            |
    |     Quote/Price Decision             |
    +--------------------------------------+
 
-Bên ngoài nhìn thấy hợp đồng báo giá ổn định.
-Module bên trong có trách nhiệm và dependency rõ.
+External callers see a stable quote contract.
+Internal modules have clear responsibilities and dependencies.
 ~~~
 
-Các lựa chọn cần chốt trong domain:
+Domain choices to finalize:
 
-- Ai chịu trách nhiệm xác định **số tiền cuối cùng** và thuật ngữ “báo giá có hiệu lực”?
-- Giá đã báo cho khách được giữ bao lâu? Giá mới có ảnh hưởng đơn đã đặt không?
-- Một voucher được áp dụng nhiều lần không? Điều kiện giới hạn usage áp dụng tại thời điểm nào?
-- Có cần snapshot kết quả tính giá gắn vào Order trước khi chuyển sang Payment không?
-- Tính năng khuyến mãi có phải bounded context thật sự độc lập hay là một policy trong Pricing?
+- Who is accountable for determining the **final amount** and defining an “effective quote”?
+- How long are quoted prices held for customers? Do new prices affect already-placed orders?
+- Can one voucher apply multiple times? At which moment do usage limits apply?
+- Is a locked pricing snapshot needed on Order before passing to Payment?
+- Is promotions a genuinely distinct bounded context or a policy within Pricing?
 
-Nếu Promotion có mô hình nghiệp vụ riêng đủ mạnh, có thể giữ **Promotion module** bên trong cùng deployable và giao tiếp qua interface. Việc gộp hạ tầng không buộc xóa ngôn ngữ và bất biến của Promotion.
+If Promotion has a sufficiently distinct domain model, keep a **Promotion module** inside the same deployable communicating through interfaces. Infrastructure consolidation does not require erasing Promotion's language and invariants.
 
-### 9.3. Cấu trúc module ví dụ bằng Java
+### 9.3. Example Java Module Structure
 
 ~~~text
 commerce/
@@ -357,7 +357,7 @@ commerce/
     http/
 ~~~
 
-Trong cùng process, application service phối hợp hai module qua interface đã định nghĩa:
+Inside the same process, the application service coordinates both modules via defined interfaces:
 
 ~~~java
 public final class QuoteService {
@@ -378,352 +378,352 @@ public final class QuoteService {
 }
 ~~~
 
-Đây là pseudo-implementation để minh họa hướng phụ thuộc. Quy tắc voucher dùng nhiều lần, bất biến thanh toán và transaction boundary cần thiết kế riêng. Code dùng interface nội bộ, không yêu cầu service Pricing gọi HTTP sang Promotion rồi gọi ngược.
+This is a pseudo-implementation illustrating dependency direction. Multi-use voucher rules, payment invariants, and transaction boundaries require dedicated design. The code uses internal interfaces rather than Pricing making HTTP calls to Promotion and back.
 
-### 9.4. Cần đo điều gì sau gộp?
+### 9.4. What to Measure After Merging?
 
-- Latency của **tính tổng tiền end-to-end**, không chỉ đo một phương thức Java.
-- Số lỗi do timeout/contract mismatch và retry trong luồng báo giá.
-- Lead time và số deployment cần thiết cho một tính năng giá/khuyến mãi.
-- Chi phí bộ nhớ/CPU của deployable mới khi có chiến dịch lớn.
-- Độ độc lập thay đổi giữa pricing và promotion module qua module boundary checks.
-- Tính đúng của giá báo, thứ tự áp dụng giảm giá, rounding và trường hợp voucher hết hạn.
+- **End-to-end price calculation** latency, not just one Java method call.
+- Errors from timeouts/contract mismatches and retries in the quoting flow.
+- Lead time and deployment count needed for a pricing/promotion feature.
+- Memory/CPU cost of the new deployable during major campaigns.
+- Independence of change between pricing and promotion modules via module boundary checks.
+- Correctness of quoted prices, discount application order, rounding, and expired-voucher cases.
 
-Nếu một chiến dịch voucher tạo tải rất khác báo giá thông thường, nên cân nhắc tách riêng khâu phân tích chiến dịch hoặc tính toán nặng trong nền/background. Gộp không có nghĩa mọi workload bắt buộc chạy trong một luồng đồng bộ.
+If a voucher campaign generates load markedly different from regular quoting, consider keeping campaign analytics or heavy computation in a separate background worker. Merging does not mean every workload must run in one synchronous thread.
 
-## 10. Phản ví dụ: vì sao có cặp service vẫn nên giữ tách
+## 10. Counterexamples: Why Some Service Pairs Should Stay Split
 
-### 10.1. Ordering và Payments
+### 10.1. Ordering and Payments
 
-Ordering cần biết khoản thanh toán đã được chấp nhận, nhưng Payments sở hữu việc tương tác với cổng thanh toán, hoàn tiền, đối soát và quyền truy cập vào dữ liệu nhạy cảm. Hai context có thể có tiêu chuẩn bảo mật, quy trình kiểm toán, runbook và failure mode rất khác nhau.
+Ordering needs to know whether payment was accepted, yet Payments owns payment-gateway interactions, refunds, reconciliation, and access to sensitive data. Both contexts can have vastly different security standards, audit processes, runbooks, and failure modes.
 
-Ngay cả khi một luồng đặt hàng luôn gọi Payments, đây chưa phải căn cứ đủ để gộp. Một lựa chọn tốt có thể là:
+Even when every ordering flow calls Payments, that alone is insufficient grounds to merge. A better option can be:
 
-- Ordering phát lệnh yêu cầu thanh toán qua hợp đồng rõ ràng.
-- Payments ghi nhận kết quả thực và công bố event phù hợp.
-- Ordering phản ứng và cập nhật trạng thái đơn.
-- Khi kết quả tạm thời chưa rõ, UI phản ánh trạng thái chờ/đối soát.
-- Thử lại và hủy phải có idempotency/timeout rõ ràng.
+- Ordering issues payment requests through an explicit contract.
+- Payments records real outcomes and emits appropriate events.
+- Ordering reacts and updates order state.
+- While outcomes are temporarily uncertain, the UI displays pending/reconciling status.
+- Retries and cancellations have explicit idempotency/timeouts.
 
-Điều cần sửa có thể là giao thức và quy tắc kết thúc đơn, không phải ranh giới triển khai.
+What needs fixing may be the protocol and order-completion rules, not deployment boundaries.
 
-### 10.2. Reporting và luồng giao dịch
+### 10.2. Reporting and Transactional Flows
 
-Reporting đọc rất nhiều dữ liệu và chấp nhận độ trễ, còn Checkout phải phản hồi trong vài trăm mili giây. Việc gộp reporting nặng vào checkout có thể gây cạnh tranh CPU/connection pool và khuếch đại sự cố. Nếu chỉ vì hai nhóm dùng cùng dữ liệu mà gộp, hệ thống có thể tệ hơn.
+Reporting reads huge datasets and tolerates lag, while Checkout must respond in hundreds of milliseconds. Merging heavy reporting into checkout causes CPU/connection-pool contention and amplifies incidents. Merging just because two teams use the same data can worsen the system.
 
-Giải pháp thường là dữ liệu projection/read model, bất đồng bộ hoặc kho phân tích tách biệt.
+Typical remedies are data projections/read models, async pipelines, or a separate analytical warehouse.
 
-## 11. Quy trình gộp dịch vụ có kiểm soát
+## 11. Controlled Service Consolidation Process
 
-Quá trình migration phải được thiết kế như một sự thay đổi có thể quan sát, dừng lại và khôi phục được. Không nên đổi toàn bộ API, database và runtime cùng lúc nếu có thể đi theo từng bước.
+Migrations must be designed as observable, pausable, and recoverable changes. Never swap all APIs, databases, and runtimes at once when incremental steps are possible.
 
-### Giai đoạn 1 — Xác định vấn đề và baseline
+### Phase 1 — Define the Problem and Baseline
 
-Thu thập số liệu trước khi thay đổi:
+Gather data before changing anything:
 
-1. Danh sách capability, API, consumer, job, event, database, secret và các service phụ thuộc.
-2. Đường đi end-to-end của các use case quan trọng.
-3. Release cadence, lead time, tần suất thay đổi phối hợp, incident và MTTR.
-4. p50/p95/p99, error rate, throughput, CPU, memory, queue lag.
-5. Chi phí vận hành hiện tại, các SLO và giới hạn bảo mật.
-6. Điều kiện thành công/điều kiện dừng và người chịu trách nhiệm cutover.
+1. Inventory of capabilities, APIs, consumers, jobs, events, databases, secrets, and service dependencies.
+2. End-to-end paths of critical use cases.
+3. Release cadence, lead time, coordinated-change frequency, incidents, and MTTR.
+4. p50/p95/p99, error rates, throughput, CPU, memory, queue lag.
+5. Current operational costs, SLOs, and security boundaries.
+6. Success/stop criteria and the person accountable for cutover.
 
-**Không ghi “microservice quá nhiều” thành vấn đề**; viết một phát biểu có thể kiểm chứng, chẳng hạn: “Luồng báo giá có ba hop đồng bộ bắt buộc, nhóm Commerce phải phối hợp release 80% thay đổi về giá và gặp lỗi version mismatch nhiều lần”.
+**Never write “too many microservices” as the problem statement**; write a verifiable statement, such as: “The quoting flow has three mandatory synchronous hops; the Commerce team coordinates releases on 80% of pricing changes and suffered multiple version-mismatch bugs.”
 
-### Giai đoạn 2 — Làm rõ miền nghiệp vụ và ranh giới đích
+### Phase 2 — Clarify Business Domains and Target Boundaries
 
-Tổ chức workshop với kỹ sư và chuyên gia nghiệp vụ; sử dụng Event Storming, context mapping hoặc các luồng use case có dữ liệu thật:
+Run workshops with engineers and domain experts; use Event Storming, context mapping, or use case flows with real data:
 
-- Xác định command, event, quy tắc, aggregate và invariant.
-- Chỉ rõ source of truth cho từng khái niệm.
-- Tách **hợp nhất deployable** khỏi **hợp nhất domain model**.
-- Xác định package/module API, chiều phụ thuộc và chủ sở hữu.
-- Khoanh dữ liệu sẽ di chuyển và phần nào giữ nguyên.
+- Identify commands, events, rules, aggregates, and invariants.
+- Designate the source of truth for each concept.
+- Separate **deployable consolidation** from **domain model consolidation**.
+- Define package/module APIs, dependency directions, and owners.
+- Scope which data will migrate and which will stay put.
 
-Một kết quả có thể là một deployable gồm hai module riêng schema; hoặc một module chung vì thật sự chỉ có một mô hình nghiệp vụ. Hai phương án không tương đương.
+One outcome might be one deployable hosting two schema-separated modules; another might be one unified module because there truly is only one business model. The two options are not equivalent.
 
-### Giai đoạn 3 — Lập inventory hợp đồng hiện hữu
+### Phase 3 — Inventory Existing Contracts
 
-Không chỉ liệt kê các REST endpoint đã biết. Cần bao gồm:
+Do not list only known REST endpoints. Include:
 
-| Loại hợp đồng | Ví dụ | Điểm cần kiểm |
+| Contract Type | Example | What to Check |
 | --- | --- | --- |
-| API đồng bộ | POST /quotes, GET /prices | Client nào gọi, timeout, version, auth, error semantics |
-| Async event | PriceChanged, PromotionActivated | Producer/consumer, schema, replay, ordering |
-| Batch/job | Đồng bộ bảng giá theo ngày | Lịch chạy, retry, idempotency |
-| Data access | Bảng giá, voucher usage | Data owner, transaction, retention, migration |
-| Operational contract | Health check, metric, log, alert | Dashboard, on-call, runbook |
-| Security boundary | OAuth scope, secret, network policy | Quyền truy cập và kiểm soát tuân thủ |
+| Synchronous API | `POST /quotes`, `GET /prices` | Callers, timeouts, versions, auth, error semantics |
+| Async events | `PriceChanged`, `PromotionActivated` | Producers/consumers, schemas, replay, ordering |
+| Batches/jobs | Daily price-list sync | Schedules, retries, idempotency |
+| Data access | Price tables, voucher usage | Data owners, transactions, retention, migrations |
+| Operational contracts | Health checks, metrics, logs, alerts | Dashboards, on-call, runbooks |
+| Security boundaries | OAuth scopes, secrets, network policies | Access rights and compliance controls |
 
-Trong thực tế, consumer “vô hình” như báo cáo, ETL, automation hoặc script tích hợp thường là nguồn rủi ro. Không chỉ đọc code trong hai service mà cần xác nhận những client đang dùng hợp đồng công khai.
+In practice, “invisible” consumers such as reports, ETLs, automations, or integration scripts are major risk sources. Do not read only the two services' codebases; verify all clients consuming published contracts.
 
-### Giai đoạn 4 — Tạo cấu trúc module mới và giữ hợp đồng bên ngoài
+### Phase 4 — Build the New Module Structure While Preserving External Contracts
 
-Một chiến lược ít rủi ro là xây **đơn vị triển khai mới với API tương thích**, chuyển dần logic của từng phần vào module có interface rõ. Duy trì contract cũ trong một thời gian qua gateway hoặc adapter nếu client chưa thể đổi.
+A low-risk strategy is building the **new deployment unit with compatible APIs**, gradually migrating each part's logic into modules with explicit interfaces. Maintain legacy contracts temporarily via gateway or adapters if clients cannot switch yet.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client A/B
    |
    v
 API Gateway
-   |             giai đoạn chuyển tiếp
+   |             transition phase
    +-- /prices ------> Commerce / Pricing module
    +-- /promotions --> Commerce / Promotion module
 
 Internal:
    Pricing API <-> Application orchestration <-> Promotion API
-   Không gọi HTTP vòng giữa 2 module
+   No circular HTTP calls between the 2 modules
 ~~~
 
-Sau khi client cập nhật, có thể đơn giản hóa API/public contract; không cần xóa một endpoint chỉ vì service cũ đã biến mất.
+Once clients update, public APIs/contracts can be simplified; never delete an endpoint solely because the old service disappeared.
 
-**Định nghĩa rõ module interface:** một module chỉ công bố những thao tác mà context khác được phép dùng. Không truy cập trực tiếp class hoặc bảng “nội bộ” của module khác chỉ vì đang cùng JVM.
+**Define module interfaces explicitly:** a module exposes only operations other contexts are allowed to call. Never directly access “internal” classes or tables of another module just because they share a JVM.
 
-### Giai đoạn 5 — Thiết kế kế hoạch di chuyển dữ liệu
+### Phase 5 — Design the Data Migration Plan
 
-Đây thường là phần khó nhất. Cần nắm nguồn sự thật và cách chuyển quyền ghi:
+This is usually the hardest part. Establish sources of truth and write-authority transfers:
 
-- Chọn nơi chứa dữ liệu đích: cùng database nhưng tách schema, database riêng, hoặc hợp nhất cấu trúc khi thực sự đúng miền.
-- Xác định các bảng/record thuộc quyền sở hữu của từng module.
-- Thiết lập mapping ID, khóa duy nhất, encoding, rounding số tiền và ràng buộc dữ liệu.
-- Chọn phương án snapshot + catch-up/CDC hoặc di chuyển có cửa sổ bảo trì, tùy lượng dữ liệu và downtime cho phép.
-- Xác nhận cách xử lý sự kiện, job, webhook đang chạy khi cutover.
-- Có phương án đối soát: record count, checksum hợp lý, tổng tiền, invariant nghiệp vụ và các bản ghi ngoại lệ.
+- Choose target data storage: same database with separate schemas, dedicated databases, or merged structures where genuinely domain-aligned.
+- Identify tables/records owned by each module.
+- Establish ID mappings, unique keys, encodings, money rounding, and data constraints.
+- Choose snapshot + catch-up/CDC or maintenance-window migration, depending on volume and allowed downtime.
+- Confirm handling of in-flight events, jobs, and webhooks during cutover.
+- Define reconciliation: record counts, sensible checksums, total amounts, business invariants, and exception records.
 
-**Không tạo hai writer độc lập cho cùng một sự thật mà thiếu cơ chế bảo vệ.** Dual-write trực tiếp giữa hai database dễ dẫn đến tình trạng một bên thành công, bên còn lại thất bại. Nếu phải đồng bộ trong thời gian chuyển tiếp, cần định rõ nguồn ghi chính, chiến lược replication, idempotency, reconciliation và tiến trình chuyển quyền sở hữu.
+**Never create two independent writers for the same fact without safeguards.** Direct dual-writes between two databases easily diverge when one side fails. If transitional syncing is required, designate the primary writer, replication strategy, idempotency, reconciliation, and ownership handoff sequence.
 
-Gộp process không tự động đòi hỏi gộp toàn bộ bảng dữ liệu. Giữ schema/ownership riêng trong modular monolith có thể giúp giảm coupling mã nguồn và dễ tách lại sau này.
+Consolidating processes does not automatically require merging all database tables. Keeping separate schemas/ownership inside a modular monolith cuts source coupling and eases future re-extraction.
 
-### Giai đoạn 6 — Di chuyển hành vi từng lát nhỏ
+### Phase 6 — Migrate Behavior in Small Vertical Slices
 
-Chọn một vertical slice có phạm vi kiểm soát được, ví dụ tính giá cho giỏ không có voucher, rồi đến các loại khuyến mãi. Mỗi lát cần giữ hợp đồng và hành vi tương thích đã thống nhất.
+Pick a controllable vertical slice—for example, pricing carts without vouchers, then promotion types. Each slice must preserve agreed contracts and compatible behavior.
 
-Một thứ tự tham khảo:
+Reference sequence:
 
-1. Đưa logic nghiệp vụ tương đương vào module mới và xây adapter tương thích.
-2. Chạy kiểm tra đặc tính quan trọng và so sánh kết quả dựa trên dữ liệu/kịch bản thật đã ẩn danh.
-3. Với thao tác **đọc thuần túy**, cân nhắc shadow read và so sánh mà không ảnh hưởng kết quả gửi người dùng.
-4. Với thao tác **ghi hoặc có tác dụng phụ**, không shadow-write tùy tiện; dùng dữ liệu thử hoặc cơ chế kiểm soát nghiêm ngặt để tránh tính tiền/giữ hàng hai lần.
-5. Chuyển một tỷ lệ traffic nhỏ hoặc một nhóm client khi có cơ chế routing tương ứng.
-6. Theo dõi latency, lỗi, sai lệch dữ liệu và resource contention trước khi mở rộng.
+1. Implement equivalent business logic in the new module and build compatibility adapters.
+2. Run critical property checks and compare outcomes on anonymized real scenarios/data.
+3. For **pure reads**, consider shadow reads and diffing without affecting user responses.
+4. For **writes or side effects**, never shadow-write casually; use test data or strict controls to prevent double-charging or double-reserving stock.
+5. Shift a small traffic share or client cohort via routing mechanisms.
+6. Monitor latency, errors, data drift, and resource contention before expanding.
 
-Không nên gộp tất cả endpoint trong một cutover lớn nếu có thể giảm rủi ro bằng bước chuyển tiếp.
+Do not merge all endpoints in one giant cutover when staged transitions reduce risk.
 
-### Giai đoạn 7 — Cutover, giám sát và sẵn sàng phục hồi
+### Phase 7 — Cutover, Monitoring, and Recovery Readiness
 
-Thiết lập trước:
+Set up beforehand:
 
-- **Feature flag/routing switch** cho mỗi tuyến quan trọng, với quyền thao tác rõ.
-- Dashboard so sánh hệ thống cũ/mới: business success, p95/p99, error rate, CPU, memory, queue lag, bất biến dữ liệu.
-- Alert riêng cho tác vụ hậu cutover, không chỉ theo dõi HTTP 5xx.
-- Điểm dừng khi sai lệch giá, double charge, lỗi không thể khôi phục hoặc vượt SLO.
-- Runbook cho timeout, retry, reconcile và sự cố hạ tầng.
+- **Feature flags/routing switches** per critical route, with clear operator permissions.
+- Comparison dashboards for old vs. new systems: business success, p95/p99, error rates, CPU, memory, queue lag, data invariants.
+- Alerts tailored to post-cutover tasks, not just HTTP 5xx.
+- Stop triggers for price discrepancies, double charges, unrecoverable errors, or SLO breaches.
+- Runbooks for timeouts, retries, reconciliation, and infrastructure faults.
 
-**Rollback code không đồng nghĩa rollback dữ liệu.** Nếu đã chuyển nguồn ghi hoặc đổi schema không tương thích, quay về binary cũ có thể sai. Với các migration khó đảo ngược, cần ưu tiên tương thích theo mô hình **expand → migrate → contract** hoặc có hướng **forward recovery** đã thử nghiệm.
+**Code rollback does not equal data rollback.** Once write authority moved or incompatible schemas changed, reverting to old binaries can corrupt state. For hard-to-reverse migrations, prioritize compatibility via **expand → migrate → contract** or tested **forward recovery** paths.
 
-### Giai đoạn 8 — Decommission có bằng chứng
+### Phase 8 — Evidence-Based Decommissioning
 
-Sau khi traffic và consumer đã chuyển:
+After traffic and consumers move:
 
-- Xác minh không còn client, job hoặc event consumer đang sử dụng endpoint cũ.
-- Chờ hết thời gian retry, TTL, backlog và retention phù hợp.
-- Đối soát lần cuối dữ liệu đã chuyển và trạng thái các message chưa xử lý.
-- Chuyển dashboard/on-call/runbook, xóa cấu hình bí mật không dùng nữa theo quy trình.
-- Chỉ tắt service và giải phóng hạ tầng khi các phụ thuộc đã được kiểm chứng.
-- Cập nhật sơ đồ kiến trúc, catalog service và ADR.
+- Verify no clients, jobs, or event consumers still call legacy endpoints.
+- Wait out retry windows, TTLs, backlogs, and relevant retention periods.
+- Run final reconciliation on migrated data and unprocessed message states.
+- Hand over dashboards/on-call/runbooks and revoke unused secrets per procedure.
+- Shut down old services and release infrastructure only once dependencies are verified gone.
+- Update architecture diagrams, service catalogs, and ADRs.
 
-Nếu service cũ bị tắt quá sớm, lỗi có thể chỉ lộ ra ở batch cuối tháng hoặc ở client chạy phiên bản cũ.
+Shutting down old services too early can surface bugs only during month-end batch runs or on outdated client versions.
 
-## 12. Kiểm soát chất lượng module sau khi gộp
+## 12. Controlling Module Quality After Consolidation
 
-Một modular monolith là lựa chọn hữu ích khi giữ được **modularity thật**, không chỉ đặt code vào những thư mục khác nhau.
+A modular monolith works well only when preserving **true modularity**, not just placing files in different folders.
 
-### Hướng phụ thuộc và API công khai
+### Dependency Direction and Public APIs
 
-Ví dụ quy ước:
+Example convention:
 
 ~~~text
-commerce.pricing.api       <- application sử dụng
-commerce.pricing.internal  <- chỉ pricing truy cập
+commerce.pricing.api       <- used by application
+commerce.pricing.internal  <- accessed only by pricing
 
-commerce.promotion.api     <- application sử dụng
-commerce.promotion.internal<- chỉ promotion truy cập
+commerce.promotion.api     <- used by application
+commerce.promotion.internal<- accessed only by promotion
 
-Không cho promotion.internal import pricing.internal
-Không cho checkout đọc trực tiếp bảng voucher
+Disallow promotion.internal importing pricing.internal
+Disallow checkout reading voucher tables directly
 ~~~
 
-Có thể áp dụng package visibility, module boundaries, ArchUnit hoặc kiểm tra dependency graph trong CI để ngăn import nội bộ xuyên module. Mục đích là làm **coupling hiển thị và có luật**, không tự động tái tạo distributed architecture trong một process.
+Enforce package visibility, module boundaries, ArchUnit, or CI dependency-graph checks to block cross-module internal imports. The aim is making **coupling visible and rule-governed**, not blindly recreating distributed architecture inside one process.
 
-### Chỉ rõ transaction boundary
+### Explicit Transaction Boundaries
 
-Việc dùng cùng process và database có thể giúp một số hành động trở thành transaction cục bộ. Nhưng không nên gom mọi command từ nhiều context vào một transaction lớn. Quy tắc miền nghiệp vụ nào cần bất biến tức thời thì đưa vào ranh giới phù hợp; thao tác bên ngoài (payment gateway, email) vẫn cần timeout, retry và xử lý failure riêng.
+Sharing a process and database can make certain actions local transactions. Still, never wrap commands from many contexts into one massive transaction. Put business rules needing immediate invariants inside appropriate boundaries; external calls (payment gateways, emails) still need separate timeouts, retries, and failure handling.
 
-Một transaction dài giữ lock hoặc gọi mạng có thể gây nghẽn toàn deployable. Gộp service không giải quyết được tất cả dạng consistency.
+A long transaction holding locks while making network calls can stall the whole deployable. Merging services does not solve every consistency concern.
 
-### Kiểm soát tài nguyên
+### Resource Control
 
-Khi nhiều module chung JVM/process, cần chú ý:
+When modules share a JVM/process, watch:
 
-- Thread pool, connection pool và memory dùng chung.
-- Workload chậm hoặc batch nặng chiếm tài nguyên của API nhạy latency.
-- Garbage collection, cold start và kích thước artifact.
-- Cơ chế giới hạn concurrency, bulkhead ở mức luồng/worker, backpressure.
-- Scale toàn deployable khi chỉ một module tăng tải.
+- Shared thread pools, connection pools, and memory.
+- Slow workloads or heavy batches starving latency-sensitive APIs.
+- Garbage collection, cold starts, and artifact size.
+- Concurrency limits, thread/worker-level bulkheads, and backpressure.
+- Scaling the entire deployable when only one module sees a load spike.
 
-Nếu một phần đòi hỏi cô lập mạnh, có thể giữ nó là worker/process riêng mà vẫn thuộc cùng codebase hoặc ownership; không nhất thiết tạo lại toàn bộ dịch vụ phân tán như trước.
+If one piece needs strong isolation, keep it as a separate worker/process within the same codebase or ownership, rather than rebuilding the full distributed service stack.
 
-### Trách nhiệm thay đổi
+### Change Accountability
 
-Trong team chung, vẫn có thể định người phụ trách kỹ thuật cho module pricing/promotion. Việc gộp không xóa code review, API version discipline, telemetry hay kỷ luật thay đổi hợp đồng.
+Inside a shared team, technical stewards can still be assigned for pricing and promotion modules. Merging does not erase code reviews, API versioning discipline, telemetry, or contract-change rigor.
 
-## 13. Anti-pattern trong quá trình gộp
+## 13. Anti-Patterns During Consolidation
 
-| Anti-pattern | Vì sao nguy hiểm | Cách tránh |
+| Anti-Pattern | Why Dangerous | How to Avoid |
 | --- | --- | --- |
-| **Big-bang merge** toàn bộ code, dữ liệu, API trong một lần | Khó tìm nguyên nhân và rollback | Migration theo lát, adapter tương thích, checkpoint |
-| **Shared-everything monolith** sau khi gộp | Mất ranh giới trách nhiệm, sửa đâu ảnh hưởng đó | Module API, data owner, dependency rule |
-| **Ẩn API call bằng gọi phương thức nhưng giữ logic vòng** | Coupling nghiệp vụ vẫn tồn tại, chỉ bớt network | Thiết kế lại nơi ra quyết định và hướng phụ thuộc |
-| **Xóa event vì “giờ cùng process”** | Consumer khác vẫn cần hợp đồng hoặc audit | Inventory tất cả producer/consumer trước |
-| **Dual-write không điều phối** | Dữ liệu lệch khi một bên ghi lỗi | Chọn source of truth, outbox/CDC/reconciliation khi cần |
-| **Dùng transaction để ôm cả external call** | Lock dài và kết quả bất định khi mạng lỗi | Tách giao dịch cục bộ khỏi thao tác ngoài |
-| **Đo thành công bằng giảm pod/container** | Có thể tăng latency, tải hoặc chi phí thay đổi | Đo business outcome, SLO, lead time, run cost |
-| **Bỏ qua security boundary cũ** | Mở rộng quyền truy cập và phạm vi rủi ro | Threat model, phân quyền theo module/process phù hợp |
-| **Không gỡ endpoint/job cũ** | Duy trì trùng logic và rò chi phí lâu dài | Danh sách consumer, thời hạn decommission, ownership |
-| **Gộp theo sơ đồ tổ chức tạm thời** | Team thay đổi làm thiết kế nhanh lỗi thời | Dựa trên cohesion nghiệp vụ và mức độc lập cần thiết |
+| **Big-bang merge** of all code, data, APIs at once | Hard to isolate root causes and roll back | Migrate in slices, compatible adapters, checkpoints |
+| **Shared-everything monolith** post-merge | Responsibility boundaries vanish; edits ripple everywhere | Module APIs, data owners, dependency rules |
+| **Hiding API calls behind method calls while keeping cyclic logic** | Business coupling stays intact, just minus network | Redesign decision points and dependency direction |
+| **Deleting events because “same process now”** | Other consumers still depend on contracts or audits | Inventory all producers/consumers first |
+| **Uncoordinated dual-writes** | Data diverge when one write fails | Pick source of truth, use outbox/CDC/reconciliation as needed |
+| **Wrapping external calls inside DB transactions** | Long locks and indeterminate states on network errors | Separate local transactions from external calls |
+| **Measuring success by fewer pods/containers** | May worsen latency, load, or cost of change | Measure business outcomes, SLOs, lead time, run cost |
+| **Ignoring prior security boundaries** | Expands privileges and risk surface | Threat models, module/process-level access controls |
+| **Leaving legacy endpoints/jobs unretired** | Duplicates logic and leaks long-term maintenance cost | Consumer lists, sunset dates, clear ownership |
+| **Merging around temporary org charts** | Team reshuffles quickly make architecture obsolete | Base on business cohesion and required independence |
 
-## 14. Kế hoạch đánh giá minh họa theo 4 tuần
+## 14. Illustrative 4-Week Evaluation Plan
 
-Đây là lịch giả định để lập kế hoạch, không phải thời gian bắt buộc cho mọi dự án:
+This is a hypothetical planning schedule, not a mandatory timeline for all projects:
 
-| Giai đoạn | Hoạt động | Điều kiện chuyển bước |
+| Phase | Activities | Gate to Next Step |
 | --- | --- | --- |
-| Tuần 1: quan sát | Thu thập trace, incident, coupling release, contract inventory | Có phát biểu vấn đề và baseline đủ tin cậy |
-| Tuần 2: thiết kế | Workshop domain, chọn ranh giới đích, ADR, plan dữ liệu | Hiểu data owner, external consumer, recovery path |
-| Tuần 3: thử nghiệm | Chuyển một vertical slice, chạy đối chiếu, benchmark và security review | Hành vi đúng, SLO không xấu, có cách dừng |
-| Tuần 4: rollout nhỏ | Routing/canary, monitoring, đối soát dữ liệu, chuẩn bị decommission | Không còn sai lệch trọng yếu; có bằng chứng ổn định |
+| Week 1: Observe | Collect traces, incidents, release coupling, contract inventory | Clear problem statement and reliable baseline |
+| Week 2: Design | Domain workshops, pick target boundaries, ADR, data plan | Known data owners, external consumers, recovery paths |
+| Week 3: Pilot | Migrate one vertical slice, run diffs, benchmarks, security review | Correct behavior, SLOs intact, stop switch verified |
+| Week 4: Small rollout | Routing/canary, monitoring, data reconciliation, decommission prep | No material drift; stability evidence collected |
 
-Với hệ thống thanh toán, dữ liệu lớn hoặc hợp đồng nhiều đối tác, tiến trình có thể cần nhiều tháng. Không dùng lịch mẫu để ép bỏ kiểm tra kỹ thuật quan trọng.
+For payment systems, large datasets, or multi-partner contracts, the process may span months. Never use sample schedules to skip critical engineering checks.
 
-## 15. Mẫu ADR cho quyết định gộp dịch vụ
+## 15. Sample ADR for a Service Merge Decision
 
 ~~~markdown
-# ADR: Hợp nhất deployable Pricing và Promotion
+# ADR: Consolidating Pricing and Promotion Deployables
 
-## Bối cảnh
-- Pricing và Promotion do cùng Commerce team sở hữu.
-- Trong 90 ngày, đa số tính năng tính giá cần sửa cả hai.
-- Đường xử lý quote có HTTP dependency bắt buộc giữa hai service.
-- Vẫn cần giữ riêng quy tắc giá cơ sở và điều kiện khuyến mãi.
+## Context
+- Pricing and Promotion are owned by the same Commerce team.
+- Over 90 days, most pricing features required editing both.
+- Quoting path has mandatory HTTP dependencies between the two services.
+- Base pricing rules and promotion eligibility rules must remain distinct.
 
-## Lựa chọn
-- Hợp nhất thành Commerce deployable.
-- Giữ Pricing module và Promotion module, mỗi module có API nội bộ.
-- Một Quote Application Service chịu trách nhiệm tổng hợp quyết định báo giá.
-- Giữ endpoint công khai tương thích trong giai đoạn migration.
-- Chuyển quyền ghi và dữ liệu theo kế hoạch có đối soát.
+## Decision
+- Consolidate into the Commerce deployable.
+- Keep Pricing module and Promotion module, each with internal APIs.
+- A Quote Application Service composes the final quote decision.
+- Maintain compatible public endpoints during migration.
+- Transfer write authority and data under a reconciled plan.
 
-## Phương án đã so sánh
-A. Giữ hai service và batch/cache.
-B. Gộp deployable nhưng giữ hai module.
-C. Hợp nhất toàn bộ domain model vào một module.
+## Alternatives Compared
+A. Keep two services and add batching/caching.
+B. Merge deployables while keeping two modules.
+C. Merge all domain models into one module.
 
-## Lý do
-Chọn B vì giảm runtime/deployment coupling trong khi bảo vệ
-ngôn ngữ và các quy tắc chưa thật sự đồng nhất.
+## Rationale
+Chose B because it cuts runtime/deployment coupling while protecting
+distinct languages and rules that are not yet unified.
 
-## Hệ quả và rủi ro
-- Mất khả năng triển khai Pricing/Promotion riêng.
-- Workload promotion có thể ảnh hưởng latency báo giá.
-- Cần kỷ luật dependency và giới hạn tài nguyên trong process.
+## Consequences and Risks
+- Loss of separate Pricing/Promotion deployments.
+- Promotion workloads may impact quoting latency.
+- Requires dependency discipline and in-process resource limits.
 
-## Thước đo thành công
-- Latency, error rate của báo giá đạt SLO đã thỏa thuận.
-- Giảm các release bắt buộc phối hợp và lỗi contract mismatch.
-- Không phát sinh lỗi double apply voucher hoặc sai tổng tiền.
-- Chi phí duy trì vận hành giảm sau khi decommission.
+## Success Metrics
+- Quoting latency and error rates meet agreed SLOs.
+- Fewer forced coordinated releases and contract-mismatch bugs.
+- Zero double-applied vouchers or wrong order totals.
+- Lower operational maintenance cost after decommissioning.
 
-## Phục hồi
-Có routing switch, migration tương thích và runbook xử lý dữ liệu.
-Không được rollback binary cũ sau khi đã chuyển source of truth
-nếu chưa xác nhận khả năng tương thích dữ liệu.
+## Recovery
+Routing switches, compatible migrations, and data-handling runbooks ready.
+Do not roll back to old binaries after source-of-truth cutover
+without verifying data compatibility.
 
-## Điều kiện xem lại
-Team/scale/compliance thay đổi, hoặc một module cần cô lập
-về tài nguyên hay lịch triển khai có bằng chứng rõ.
+## Review Conditions
+Team/scale/compliance changes, or one module shows clear evidence
+of needing resource or release-cadence isolation.
 ~~~
 
-Một ADR tốt ghi cả **mất mát** khi gộp. Điều đó giúp người sau hiểu tại sao kiến trúc hiện tại có hình dạng ấy và điều kiện nào sẽ dẫn đến việc tách lại.
+A good ADR records **what is given up** by merging. That helps future engineers understand why the architecture looks this way and what conditions would trigger re-splitting.
 
-## 16. Bài tập tình huống
+## 16. Case Study Exercise
 
-Một sản phẩm SaaS quản lý thuê bao có bốn dịch vụ:
+A subscription-management SaaS product has four services:
 
-1. **Plan service:** định nghĩa gói và hạn mức.
-2. **Discount service:** tính ưu đãi theo gói và chiến dịch.
-3. **Subscription service:** quản lý trạng thái đăng ký/gia hạn.
-4. **Billing service:** tạo hóa đơn, kết nối nhà cung cấp thanh toán.
+1. **Plan service:** defines plans and quotas.
+2. **Discount service:** computes discounts by plan and campaign.
+3. **Subscription service:** manages signup and renewal states.
+4. **Billing service:** generates invoices and connects to payment providers.
 
-Các số liệu giả định:
+Hypothetical metrics:
 
-- Plan và Discount cùng một team, hơn 75% thay đổi về gói cần sửa cả hai.
-- Subscription cần gọi Plan, rồi Discount để tính mức phí gia hạn.
-- Billing phải duy trì kiểm soát quyền và đối soát riêng.
-- Mùa khuyến mãi có nhiều truy vấn về ưu đãi nhưng số giao dịch thanh toán ít thay đổi.
-- Đã từng có lỗi gia hạn vì Subscription nhìn thấy giá mới và discount cũ.
+- Plan and Discount share one team; over 75% of plan changes require editing both.
+- Subscription must call Plan, then Discount to calculate renewal fees.
+- Billing must maintain isolated permissions and separate reconciliation.
+- Promotional seasons bring heavy discount lookups while payment transaction counts barely shift.
+- A past renewal bug occurred because Subscription saw a new price paired with an old discount.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những tín hiệu nào ủng hộ việc gộp Plan và Discount? Tín hiệu nào chưa đủ?
-2. Có nên gộp Billing vào cùng deployable không? Vì sao?
-3. Bất biến nghiệp vụ nào cần được xác định khi tính phí gia hạn?
-4. Phương án giữ các service nhưng đổi API/query model có đủ không? Cần đo điều gì?
-5. Hãy đề xuất target architecture, module API và owner cho kết quả tính phí.
-6. Liệt kê ít nhất năm bước migration, bao gồm data owner, compatibility, rollout và recovery.
-7. Viết ba metric thành công và hai điều kiện dừng rollout.
+1. Which signals support merging Plan and Discount? Which signals are insufficient?
+2. Should Billing be merged into the same deployable? Why?
+3. Which business invariants must be defined when calculating renewal fees?
+4. Would keeping the services separate and changing APIs/query models suffice? What should be measured?
+5. Propose a target architecture, module APIs, and the owner of the fee calculation outcome.
+6. List at least five migration steps covering data ownership, compatibility, rollout, and recovery.
+7. Write three success metrics and two rollout stop conditions.
 
-### Một hướng giải thích
+### One Possible Explanation
 
-Có thể hợp nhất Plan và Discount trong một **Subscription Catalog deployable** với các module riêng, nhưng chỉ sau khi thống nhất ai chịu trách nhiệm tạo **quote gia hạn cố định tại một thời điểm**. Subscription có thể yêu cầu quote từ ranh giới công khai duy nhất thay vì tự ghép dữ liệu của hai service và chịu nguy cơ version lệch.
+Plan and Discount could merge inside a **Subscription Catalog deployable** with separate modules, yet only after agreeing who is responsible for producing a **point-in-time locked renewal quote**. Subscription can request a quote from a single published boundary rather than combining data from two services and risking version skew.
 
-Billing thường nên tiếp tục độc lập nếu sở hữu điều kiện bảo mật, đối soát và failure mode khác biệt. Tuy nhiên, không thể kết luận chỉ từ tên dịch vụ; phải xác minh hợp đồng dữ liệu, SLO, ownership và các quy tắc thực tế.
+Billing should generally stay independent if it owns distinct security controls, reconciliation, and failure modes. However, never conclude from service names alone; verify data contracts, SLOs, ownership, and real rules.
 
-Một hướng khác là giữ hai service Plan/Discount nhưng triển khai API tính giá thống nhất và projection dữ liệu có version. So sánh hai lựa chọn qua cùng metric về latency, change coupling, sai lệch tính phí và chi phí vận hành.
+Another option is keeping Plan/Discount separate while introducing a unified pricing API and versioned data projections. Compare both options using the same metrics for latency, change coupling, pricing discrepancies, and operational cost.
 
-## 17. Checklist khi đưa quyết định vào dự án
+## 17. Project Implementation Checklist
 
-**Trước quyết định**
+**Before the decision**
 
-- [ ] Mô tả chi phí cụ thể do ranh giới gây ra bằng số liệu hoặc sự cố.
-- [ ] Phân biệt coupling nghiệp vụ, runtime, deployment, dữ liệu và tổ chức.
-- [ ] Đã hỏi lý do chính đáng để tiếp tục giữ ranh giới: scale, bảo mật, resilience, ownership.
-- [ ] Đã so sánh ít nhất một phương án nhẹ hơn gộp deployable.
-- [ ] Đã xác nhận bounded context và data owner, không chỉ nhìn tên repository.
+- [ ] Described concrete costs caused by boundaries using metrics or incidents.
+- [ ] Distinguished business, runtime, deployment, data, and organizational coupling.
+- [ ] Questioned valid reasons to keep boundaries: scaling, security, resilience, ownership.
+- [ ] Compared at least one lighter alternative to deployable consolidation.
+- [ ] Confirmed bounded contexts and data owners, rather than looking solely at repository names.
 
-**Trước migration**
+**Before migration**
 
-- [ ] Có inventory API, event, job, consumer, database và external integration.
-- [ ] Có ranh giới module, hợp đồng nội bộ và hướng phụ thuộc rõ.
-- [ ] Có baseline SLO và mục tiêu đo lường thay đổi.
-- [ ] Có kế hoạch chuyển dữ liệu, xử lý in-flight request và rollback/forward recovery.
-- [ ] Có hướng duy trì tương thích cho client không thể cập nhật tức thời.
-- [ ] Có kiểm soát security, resource contention và triển khai từng lát.
+- [ ] Inventoried APIs, events, jobs, consumers, databases, and external integrations.
+- [ ] Defined module boundaries, internal contracts, and dependency directions.
+- [ ] Recorded baseline SLOs and change measurement targets.
+- [ ] Prepared data migration, in-flight request handling, and rollback/forward-recovery plans.
+- [ ] Provided compatibility paths for clients unable to update immediately.
+- [ ] Controlled security, resource contention, and slice-by-slice rollout.
 
-**Trong và sau rollout**
+**During and after rollout**
 
-- [ ] Đã đối chiếu kết quả nghiệp vụ tại các luồng quan trọng.
-- [ ] Đã giám sát latency end-to-end, error rate, throughput, tài nguyên và incident.
-- [ ] Có điều kiện dừng/canary switch vận hành được.
-- [ ] Không còn dual writer hoặc consumer treo sau cutover.
-- [ ] Đã decommission đúng hạn các thành phần không còn dùng.
-- [ ] ADR, service catalog, runbook và ownership được cập nhật.
+- [ ] Reconciled business outcomes across critical flows.
+- [ ] Monitored end-to-end latency, error rates, throughput, resources, and incidents.
+- [ ] Tested operational stop conditions and canary switches.
+- [ ] Verified zero remaining dual writers or stalled consumers post-cutover.
+- [ ] Decommissioned unused components on schedule.
+- [ ] Updated ADRs, service catalogs, runbooks, and ownership records.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Ranh giới service là một công cụ tạo quyền tự chủ và giới hạn thay đổi, nhưng cũng là điểm phát sinh chi phí phân tán.** Khi các service thường xuyên thay đổi cùng nhau, gọi đồng bộ liên tục, chia cắt một quyết định nghiệp vụ và tiêu tốn quá nhiều công vận hành, nên nghiêm túc xem xét gộp.
+**Service boundaries are a tool for creating autonomy and containing change, yet also a source of distributed overhead.** When services repeatedly change together, chat synchronously, fragment a single business decision, and consume excessive operational effort, consolidation merits serious evaluation.
 
-Quyết định tốt thường là **đơn giản hóa triển khai nhưng vẫn giữ cấu trúc miền nghiệp vụ**: hợp nhất deployable khi hợp lý, bảo vệ module boundary, nguồn sở hữu dữ liệu và hợp đồng công khai. Đưa ra quyết định bằng bằng chứng về thời gian thay đổi, độ trễ, mức độ tin cậy, quy tắc nghiệp vụ và chi phí tổng thể; sau đó migration từng bước với monitoring và phương án phục hồi.
+Good decisions often **simplify deployment while preserving domain structure**: consolidate deployables where justified, while protecting module boundaries, data ownership, and public contracts. Decide using evidence on change lead time, latency, reliability, business rules, and total cost; then migrate incrementally with monitoring and recovery plans.
 
-Kiến trúc được phép tiến hóa. Tách khi lợi ích độc lập vượt chi phí; gộp khi chi phí ranh giới vượt lợi ích và có thể bảo vệ những ràng buộc quan trọng bằng một thiết kế đơn giản hơn.
+Architecture is allowed to evolve. Split when independence benefits exceed costs; merge when boundary costs exceed benefits and critical constraints can be protected with a simpler design.

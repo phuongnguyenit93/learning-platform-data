@@ -1,50 +1,50 @@
-# Response type: phân biệt mức truy cập response của Fetch và kiểu dữ liệu của XMLHttpRequest
+# Response Type: Distinguishing Fetch's Response Access Level from XMLHttpRequest's Data Type
 
-> **Chương:** Fetch và XMLHttpRequest  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Fetch and XMLHttpRequest  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking with CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-Khi nhận response từ server, JavaScript cần biết hai điều khác nhau: browser cho phép script nhìn thấy những phần nào của response, và ứng dụng muốn đọc phần body dưới dạng dữ liệu gì. Fetch biểu diễn câu hỏi thứ nhất bằng thuộc tính **Response.type**. XMLHttpRequest biểu diễn câu hỏi thứ hai chủ yếu bằng **XMLHttpRequest.responseType**.
+When receiving a response from a server, JavaScript needs to know two different things: which parts of the response the browser allows the script to see, and what data type the application wants to read the body as. Fetch represents the first question with the **`Response.type`** property. XMLHttpRequest represents the second question primarily with **`XMLHttpRequest.responseType`**.
 
-Hai thuộc tính có tên gần giống nhau nhưng không thể thay thế cho nhau. Response.type phản ánh cách Fetch lọc response theo ranh giới same-origin, CORS và redirect. XMLHttpRequest.responseType yêu cầu browser chuyển body thành text, JSON object, Document, Blob hoặc ArrayBuffer. Việc chọn JSON hay Blob không cấp quyền đọc dữ liệu cross-origin; CORS vẫn quyết định quyền đó.
+These two similarly named properties are not interchangeable. `Response.type` reflects how Fetch filters responses along same-origin, CORS, and redirect boundaries. `XMLHttpRequest.responseType` asks the browser to convert the body into text, a JSON object, a `Document`, a `Blob`, or an `ArrayBuffer`. Selecting JSON or `Blob` does not grant permission to read cross-origin data; CORS still governs that permission.
 
-Bài này phân tích sáu giá trị Response.type, header nào được JavaScript nhìn thấy, opaque response và manual redirect, cách phân biệt HTTP error với network/CORS error, cách đọc body an toàn và cách đối chiếu với responseType của XHR. Lab hai origin localhost giúp quan sát từng trường hợp bằng DevTools.
+This lesson analyzes the six `Response.type` values, which headers JavaScript can see, opaque responses and manual redirects, how to distinguish HTTP errors from network/CORS errors, how to read bodies safely, and how to map this against XHR's `responseType`. A two-origin localhost lab lets you observe each case with DevTools.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Response.type mô tả response filtering, không phải MIME type hoặc định dạng body.
-2. Phân biệt basic, cors, default, error, opaque và opaqueredirect.
-3. Giải thích vì sao opaque response có status 0, headers rỗng và body null.
-4. Phân biệt network/CORS failure làm Fetch reject với HTTP 4xx/5xx trả về một Response bình thường.
-5. Hiểu CORS-safelisted response headers, Access-Control-Expose-Headers và header bị cấm như Set-Cookie.
-6. Dự đoán response type theo request mode và redirect mode.
-7. Dùng Response body methods và xử lý body stream chỉ đọc một lần.
-8. Phân biệt Response.type của Fetch với XMLHttpRequest.responseType.
-9. Chọn responseType phù hợp cho text, JSON, document, Blob và ArrayBuffer.
-10. Chẩn đoán lỗi bằng Network, Console và lab hai origin.
+1. Explain that `Response.type` describes response filtering, not MIME type or body format.
+2. Distinguish `basic`, `cors`, `default`, `error`, `opaque`, and `opaqueredirect`.
+3. Explain why an opaque response has status `0`, empty headers, and a `null` body.
+4. Distinguish network/CORS failures that cause Fetch to reject from HTTP 4xx/5xx returning a normal `Response`.
+5. Understand CORS-safelisted response headers, `Access-Control-Expose-Headers`, and forbidden headers like `Set-Cookie`.
+6. Predict response type based on request mode and redirect mode.
+7. Use `Response` body methods and handle single-read body streams.
+8. Distinguish Fetch's `Response.type` from `XMLHttpRequest.responseType`.
+9. Choose the appropriate `responseType` for text, JSON, document, `Blob`, and `ArrayBuffer`.
+10. Diagnose errors using Network, Console, and a two-origin lab.
 
-## 1. Hai khái niệm cùng tên “type” nhưng khác nhiệm vụ
+## 1. Two concepts sharing the name "type" with different responsibilities
 
-### 1.1 Response.type của Fetch là phân loại bảo mật
+### 1.1 Fetch's `Response.type` is a security classification
 
-Fetch trả về một đối tượng Response. Thuộc tính type cho biết browser đã cung cấp response cho JavaScript qua lớp lọc nào.
+Fetch returns a `Response` object. The `type` property indicates which filtering layer the browser applied when exposing the response to JavaScript.
 
-Ví dụ:
+Example:
 
 ~~~js
 const response = await fetch('/api/profile');
 
-console.log(response.type); // "basic" nếu response same-origin
+console.log(response.type); // "basic" if same-origin response
 console.log(response.status);
 console.log(response.headers.get('content-type'));
 ~~~
 
-Nếu request thành công tới một origin khác bằng CORS, type thường là cors. Nếu request cross-origin dùng no-cors, type có thể là opaque. Những giá trị này nói về mức độ response được expose cho script, không nói body là JSON hay ảnh.
+If a request to another origin succeeds via CORS, `type` is typically `cors`. If a cross-origin request uses `no-cors`, `type` may be `opaque`. These values describe how much of the response is exposed to scripts, not whether the body is JSON or an image.
 
-### 1.2 XMLHttpRequest.responseType chọn cách biểu diễn body
+### 1.2 `XMLHttpRequest.responseType` selects the body representation
 
-Với XHR:
+With XHR:
 
 ~~~js
 const xhr = new XMLHttpRequest();
@@ -54,96 +54,96 @@ xhr.responseType = 'json';
 
 xhr.onload = () => {
   console.log(xhr.responseType); // "json"
-  console.log(xhr.response);     // JavaScript object nếu parse thành công
+  console.log(xhr.response);     // JavaScript object if parsing succeeds
 };
 
 xhr.send();
 ~~~
 
-responseType là lựa chọn của ứng dụng về cách browser diễn giải response body. Nó không cho biết request là same-origin hay CORS, và không thay đổi allowlist header mà JavaScript được phép đọc.
+`responseType` is the application's choice for how the browser interprets the response body. It does not indicate whether the request is same-origin or CORS, and does not change the allowlist of headers JavaScript is permitted to read.
 
-### 1.3 Content-Type là khái niệm thứ ba
+### 1.3 `Content-Type` is a third concept
 
-HTTP response có header Content-Type, ví dụ:
+An HTTP response has a `Content-Type` header, for example:
 
 ~~~http
 Content-Type: application/json; charset=utf-8
 ~~~
 
-Content-Type mô tả media type của representation. Response.type mô tả cách browser expose response. XHR.responseType mô tả kiểu JavaScript muốn nhận.
+`Content-Type` describes the media type of the representation. `Response.type` describes how the browser exposes the response. `XHR.responseType` describes the JavaScript type the application wants to receive.
 
-| Thuộc tính | Trả lời câu hỏi | Ví dụ |
+| Property | Question it answers | Examples |
 |---|---|---|
-| Response.type | Browser đã lọc response theo ranh giới nào? | basic, cors, opaque |
-| XMLHttpRequest.responseType | Body được chuyển thành kiểu dữ liệu nào? | json, blob, arraybuffer |
-| HTTP Content-Type | Server nói body thuộc media type nào? | application/json, image/png |
+| `Response.type` | Across which boundary did the browser filter the response? | `basic`, `cors`, `opaque` |
+| `XMLHttpRequest.responseType` | Into which data type is the body converted? | `json`, `blob`, `arraybuffer` |
+| HTTP `Content-Type` | What media type does the server say the body is? | `application/json`, `image/png` |
 
-Không suy luận Response.type từ Content-Type. Một response JSON có thể là basic, cors hoặc opaque tùy request và chính sách browser.
+Do not infer `Response.type` from `Content-Type`. A JSON response can be `basic`, `cors`, or `opaque` depending on the request and browser policies.
 
-## 2. Sáu giá trị Response.type
+## 2. The six values of `Response.type`
 
-Fetch Standard định nghĩa sáu giá trị: basic, cors, default, error, opaque và opaqueredirect.
+The Fetch Standard defines six values: `basic`, `cors`, `default`, `error`, `opaque`, and `opaqueredirect`.
 
-### 2.1 basic: response được expose trong same-origin context
+### 2.1 `basic`: response exposed in a same-origin context
 
-Một request same-origin thông thường nhận response type basic:
+A normal same-origin request receives a response with type `basic`:
 
 ~~~js
 const response = await fetch('/api/status');
 
 console.log(response.type); // "basic"
-console.log(response.status); // Ví dụ 200
-console.log(response.ok); // true nếu status trong khoảng 200–299
+console.log(response.status); // e.g., 200
+console.log(response.ok); // true if status is in 200–299
 console.log(await response.json());
 ~~~
 
-Với basic response, JavaScript nhìn thấy phần lớn response headers, ngoại trừ các forbidden response-header names. Set-Cookie và Set-Cookie2 không được expose cho script, kể cả khi response cùng origin.
+With a `basic` response, JavaScript sees most response headers, except forbidden response-header names. `Set-Cookie` and `Set-Cookie2` are not exposed to scripts, even when the response is same-origin.
 
-Basic không có nghĩa mọi dữ liệu server trả về đều an toàn. Ứng dụng vẫn cần kiểm tra status, Content-Type, schema, quyền truy cập và dữ liệu đầu vào trước khi sử dụng.
+`basic` does not mean all data returned by the server is safe. The application still needs to validate status, `Content-Type`, schema, access permissions, and input data before using it.
 
-### 2.2 cors: response cross-origin đã vượt qua CORS
+### 2.2 `cors`: cross-origin response that passed CORS
 
-Một request tới origin khác có thể trả response type cors khi server cho phép request theo CORS:
+A request to another origin can return a `cors` response when the server permits the request via CORS:
 
 ~~~js
 const response = await fetch('https://api.example.net/public-data');
 
-console.log(response.type); // "cors" nếu CORS thành công
+console.log(response.type); // "cors" if CORS succeeds
 console.log(response.status);
 console.log(response.headers.get('content-type'));
 ~~~
 
-CORS response chỉ expose các CORS-safelisted response headers và các header được server công khai bằng Access-Control-Expose-Headers.
+A `cors` response exposes only CORS-safelisted response headers and headers explicitly exposed by the server using `Access-Control-Expose-Headers`.
 
-Các response headers được safelist mặc định gồm:
+The default safelisted response headers include:
 
-- Cache-Control.
-- Content-Language.
-- Content-Length.
-- Content-Type.
-- Expires.
-- Last-Modified.
-- Pragma.
+- `Cache-Control`.
+- `Content-Language`.
+- `Content-Length`.
+- `Content-Type`.
+- `Expires`.
+- `Last-Modified`.
+- `Pragma`.
 
-Nếu server muốn JavaScript đọc thêm header tùy chỉnh, server có thể trả:
+If the server wants JavaScript to read additional custom headers, it can return:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
 Access-Control-Expose-Headers: X-Request-Id, X-RateLimit-Remaining
 ~~~
 
-Sau đó script có thể đọc:
+Then the script can read:
 
 ~~~js
 console.log(response.headers.get('x-request-id'));
 console.log(response.headers.get('x-ratelimit-remaining'));
 ~~~
 
-Access-Control-Expose-Headers không thể làm Set-Cookie trở nên đọc được. Set-Cookie là forbidden response-header name và luôn bị ẩn khỏi JavaScript.
+`Access-Control-Expose-Headers` cannot make `Set-Cookie` readable. `Set-Cookie` is a forbidden response-header name and is always hidden from JavaScript.
 
-### 2.3 default: response được tạo bằng JavaScript
+### 2.3 `default`: response constructed in JavaScript
 
-Một Response được tạo trực tiếp bằng constructor có type default:
+A `Response` created directly via the constructor has type `default`:
 
 ~~~js
 const response = new Response(
@@ -159,13 +159,13 @@ console.log(response.status); // 200
 console.log(await response.json());
 ~~~
 
-default thường xuất hiện với Response do ứng dụng hoặc Service Worker tạo ra. Nó không phải nhãn cho một HTTP response cross-origin đã vượt CORS. Đừng dùng default để kết luận request đến server có cùng origin.
+`default` commonly appears on `Response` objects created by an application or Service Worker. It is not a label for a cross-origin HTTP response that passed CORS. Do not use `default` to conclude a server request was same-origin.
 
-Response.json(), Response.redirect() và các API tạo Response cũng cần được hiểu theo ngữ cảnh đối tượng được tạo; type của Response được tạo bằng JavaScript thường là default trừ khi thuật toán quy định một loại khác.
+`Response.json()`, `Response.redirect()`, and other `Response`-creating APIs should likewise be understood in the context of the created object; the type of a JavaScript-created `Response` is typically `default` unless the algorithm specifies another type.
 
-### 2.4 error: Response lỗi được tạo tường minh
+### 2.4 `error`: explicitly constructed error `Response`
 
-Có thể tạo error response bằng:
+An error response can be created using:
 
 ~~~js
 const response = Response.error();
@@ -175,9 +175,9 @@ console.log(response.status); // 0
 console.log(response.body); // null
 ~~~
 
-Đây là một Response object có type error. Tuy nhiên, khi một request fetch thật gặp network error, lỗi CORS hoặc bị abort, Promise fetch thường reject thay vì resolve thành Response.error().
+This is a `Response` object of type `error`. However, when an actual `fetch` request encounters a network error, CORS error, or abort, the `fetch` Promise normally rejects rather than resolving to `Response.error()`.
 
-Ví dụ:
+Example:
 
 ~~~js
 try {
@@ -188,11 +188,11 @@ try {
 }
 ~~~
 
-Vì vậy, không chờ fetch trả về response.type === 'error' để xử lý lỗi mạng. Dùng try/catch để bắt Promise rejection.
+Therefore, do not wait for `fetch` to return `response.type === 'error'` to handle network errors. Use `try`/`catch` to catch Promise rejections.
 
-### 2.5 opaque: response cross-origin ở mode no-cors
+### 2.5 `opaque`: cross-origin response in `no-cors` mode
 
-Khi request cross-origin dùng mode no-cors, browser có thể trả một opaque filtered response:
+When a cross-origin request uses `no-cors` mode, the browser can return an opaque filtered response:
 
 ~~~js
 const response = await fetch('https://cdn.example.net/public-file', {
@@ -202,62 +202,62 @@ const response = await fetch('https://cdn.example.net/public-file', {
 console.log(response.type); // "opaque"
 console.log(response.status); // 0
 console.log(response.ok); // false
-console.log(response.headers); // Headers rỗng
+console.log(response.headers); // Empty Headers
 console.log(response.body); // null
 ~~~
 
-Opaque response che giấu status, headers và body. JavaScript không thể đọc nội dung qua text(), json(), blob() hoặc arrayBuffer() vì body được expose là null.
+An opaque response hides status, headers, and body. JavaScript cannot read the content via `text()`, `json()`, `blob()`, or `arrayBuffer()` because `body` is exposed as `null`.
 
-Opaque không có nghĩa server thật sự trả HTTP status 0. Server có thể đã trả 200, 404 hoặc response khác; browser cố ý không tiết lộ thông tin đó cho script.
+`opaque` does not mean the server actually returned HTTP status 0. The server may have returned 200, 404, or another response; the browser intentionally withholds that information from the script.
 
-Không dùng no-cors để “sửa” lỗi CORS nếu ứng dụng cần đọc dữ liệu. no-cors chỉ giới hạn request vào một tập method/header được phép và làm response opaque. Nó không cấp quyền đọc response.
+Do not use `no-cors` to "fix" CORS errors if the application needs to read data. `no-cors` only restricts the request to a permitted set of methods/headers and makes the response opaque. It does not grant permission to read the response.
 
-### 2.6 opaqueredirect: redirect ở chế độ manual
+### 2.6 `opaqueredirect`: redirect in `manual` mode
 
-Khi request đặt redirect: 'manual' và server trả redirect, Fetch expose một opaqueredirect response:
+When a request sets `redirect: 'manual'` and the server returns a redirect, Fetch exposes an `opaqueredirect` response:
 
 ~~~js
 const response = await fetch('https://api.example.net/redirect', {
   redirect: 'manual'
 });
 
-console.log(response.type); // "opaqueredirect" khi nhận redirect
+console.log(response.type); // "opaqueredirect" on redirect
 console.log(response.status); // 0
-console.log(response.headers); // Headers rỗng
+console.log(response.headers); // Empty Headers
 console.log(response.body); // null
 ~~~
 
-JavaScript không thể đọc status 302 hoặc header Location từ response này. Đây là giới hạn có chủ đích để giữ quy tắc redirect và origin boundary.
+JavaScript cannot read status 302 or the `Location` header from this response. This is an intentional restriction to preserve redirect rules and origin boundaries.
 
-Nếu cần nhận response cuối cùng, để redirect mặc định là follow:
+If you need the final response, leave `redirect` at its default `follow`:
 
 ~~~js
 const response = await fetch('https://api.example.net/redirect');
 
 console.log(response.redirected);
-console.log(response.url); // URL cuối cùng nếu request hoàn tất
+console.log(response.url); // Final URL if request completes
 ~~~
 
-Nếu cần tự điều khiển redirect cross-origin ở tầng ứng dụng, thiết kế endpoint/API phía server để trả một URL hoặc dữ liệu điều hướng có thể đọc qua CORS. Không cố đọc Location từ opaqueredirect.
+If the application needs to control cross-origin redirects at the application layer, design a server-side endpoint/API that returns a URL or navigation data readable via CORS. Do not attempt to read `Location` from `opaqueredirect`.
 
-### 2.7 Bảng tổng hợp
+### 2.7 Summary table
 
-| Response.type | Trường hợp thường gặp | status / ok | Headers và body |
+| `Response.type` | Common scenario | `status` / `ok` | Headers and body |
 |---|---|---|---|
-| basic | Request same-origin | Status HTTP thật; ok theo 2xx | Headers được expose trừ forbidden response headers; body đọc được |
-| cors | Cross-origin request vượt CORS | Status HTTP thật; ok theo 2xx | Safelist và header được expose; body đọc được |
-| default | Response được tạo bằng JavaScript | Theo ResponseInit | Theo Response object được tạo |
-| error | Response.error() | status 0; ok false | Headers rỗng, body null |
-| opaque | Cross-origin no-cors | status 0; ok false | Headers rỗng, body null |
-| opaqueredirect | Redirect với redirect: manual | status 0; ok false | Headers rỗng, body null |
+| `basic` | Same-origin request | Real HTTP status; `ok` per 2xx | Headers exposed except forbidden response headers; body readable |
+| `cors` | Cross-origin request passing CORS | Real HTTP status; `ok` per 2xx | Safelisted and exposed headers; body readable |
+| `default` | Response constructed in JavaScript | Per `ResponseInit` | Per the constructed `Response` object |
+| `error` | `Response.error()` | `status` 0; `ok` false | Empty headers, `null` body |
+| `opaque` | Cross-origin `no-cors` | `status` 0; `ok` false | Empty headers, `null` body |
+| `opaqueredirect` | Redirect with `redirect: manual` | `status` 0; `ok` false | Empty headers, `null` body |
 
-Đừng chỉ nhìn response.ok để kết luận request thất bại. Opaque response có ok false vì status bị lọc thành 0, trong khi request có thể đã tải resource thành công ở tầng browser. Hãy xem response.type và mục đích của request.
+Do not look solely at `response.ok` to conclude a request failed. An opaque response has `ok` equal to `false` because its status is filtered to `0`, even though the request may have successfully fetched the resource at the browser layer. Check `response.type` and the request's purpose.
 
-## 3. Request mode quyết định mức response exposure
+## 3. Request mode determines response exposure level
 
-### 3.1 cors
+### 3.1 `cors`
 
-cors là mode thường dùng cho Fetch cross-origin. Browser gửi request theo quy tắc CORS; server cần trả Access-Control-Allow-Origin phù hợp.
+`cors` is the standard mode for cross-origin Fetch requests. The browser sends the request per CORS rules; the server must return an appropriate `Access-Control-Allow-Origin`.
 
 ~~~js
 const response = await fetch('https://api.example.net/items', {
@@ -265,13 +265,13 @@ const response = await fetch('https://api.example.net/items', {
 });
 ~~~
 
-Nếu request là simple request, browser có thể gửi trực tiếp rồi kiểm tra CORS headers trên response. Nếu request cần preflight, browser gửi OPTIONS trước để kiểm tra method/header được phép.
+If the request is a simple request, the browser can send it directly and then inspect the CORS headers on the response. If the request requires a preflight, the browser sends `OPTIONS` first to verify allowed methods/headers.
 
-Nếu CORS thất bại, JavaScript thường chỉ nhận Promise rejection dạng TypeError; script không được đọc response lỗi của server.
+If CORS fails, JavaScript typically receives only a `TypeError` Promise rejection; the script cannot read the server's error response.
 
-### 3.2 same-origin
+### 3.2 `same-origin`
 
-same-origin yêu cầu URL phải cùng origin. Nếu URL cross-origin, Fetch thất bại:
+`same-origin` requires the URL to share the same origin. If the URL is cross-origin, Fetch fails:
 
 ~~~js
 await fetch('https://api.example.net/items', {
@@ -279,11 +279,11 @@ await fetch('https://api.example.net/items', {
 });
 ~~~
 
-Mode này hữu ích khi ứng dụng chỉ chấp nhận endpoint cùng origin. Nó không phải cách yêu cầu server cấp CORS.
+This mode is useful when an application only accepts same-origin endpoints. It is not a way to ask the server to grant CORS.
 
-### 3.3 no-cors
+### 3.3 `no-cors`
 
-no-cors giới hạn method và request headers vào các giá trị safelisted. Với request cross-origin thành công, response được expose dưới dạng opaque:
+`no-cors` restricts methods and request headers to safelisted values. For a successful cross-origin request, the response is exposed as `opaque`:
 
 ~~~js
 const response = await fetch('https://cdn.example.net/image.png', {
@@ -291,15 +291,15 @@ const response = await fetch('https://cdn.example.net/image.png', {
 });
 ~~~
 
-Không thể dùng no-cors để đọc JSON, custom header, status hoặc body. Nếu cần đọc response, hãy cấu hình CORS tại server đích và dùng mode cors.
+`no-cors` cannot be used to read JSON, custom headers, status, or body. If reading the response is required, configure CORS on the target server and use `cors` mode.
 
-### 3.4 navigate
+### 3.4 `navigate`
 
-navigate là mode đặc biệt được browser dùng cho điều hướng document. JavaScript không thể tùy ý đặt Request.mode thành navigate để lấy quyền đọc response của navigation. Việc điều hướng do browser quản lý và chịu các quy tắc navigation riêng.
+`navigate` is a special mode used by the browser for document navigations. JavaScript cannot arbitrarily set `Request.mode` to `navigate` to gain permission to read navigation responses. Navigation is managed by the browser and governed by separate navigation rules.
 
-### 3.5 Mode không quyết định body parser
+### 3.5 Mode does not choose the body parser
 
-Mode cors không đồng nghĩa body là JSON. Mode no-cors không đồng nghĩa body là ảnh. Sau khi response được expose, ứng dụng vẫn chọn cách đọc body theo định dạng thực tế:
+`cors` mode does not mean the body is JSON. `no-cors` mode does not mean the body is an image. Once the response is exposed, the application still selects how to read the body according to its actual format:
 
 ~~~js
 const response = await fetch('/api/items');
@@ -319,13 +319,13 @@ if (contentType.includes('application/json')) {
 }
 ~~~
 
-Content-Type là tín hiệu để chọn parser; không dùng Response.type thay cho Content-Type.
+`Content-Type` is the signal for choosing a parser; do not use `Response.type` in place of `Content-Type`.
 
-## 4. CORS response filtering và response headers
+## 4. CORS response filtering and response headers
 
-### 4.1 Basic response cũng có header bị ẩn
+### 4.1 `basic` responses also hide certain headers
 
-Một basic response expose headers ngoại trừ các forbidden response-header names. Ví dụ:
+A `basic` response exposes headers except forbidden response-header names. For example:
 
 ~~~js
 const response = await fetch('/session');
@@ -334,11 +334,11 @@ console.log(response.headers.get('content-type'));
 console.log(response.headers.get('set-cookie')); // null
 ~~~
 
-Server có thể gửi Set-Cookie để browser xử lý cookie theo quy tắc cookie, nhưng JavaScript không được đọc giá trị Set-Cookie từ response.
+The server may send `Set-Cookie` for the browser to process according to cookie rules, yet JavaScript cannot read the `Set-Cookie` value from the response.
 
-### 4.2 CORS response chỉ expose danh sách cho phép
+### 4.2 `cors` responses expose only the allowed list
 
-Server trả:
+Server returns:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
@@ -347,32 +347,32 @@ X-Request-Id: req-2026-001
 X-Internal-Trace: node-17
 ~~~
 
-Script có thể đọc X-Request-Id nhưng không đọc X-Internal-Trace vì header đó chưa được expose:
+The script can read `X-Request-Id` but not `X-Internal-Trace` because that header was not exposed:
 
 ~~~js
 console.log(response.headers.get('x-request-id')); // req-2026-001
 console.log(response.headers.get('x-internal-trace')); // null
 ~~~
 
-Việc header có xuất hiện trong DevTools Network không đồng nghĩa JavaScript có quyền đọc header đó. DevTools hiển thị dữ liệu ở góc độ developer; Fetch API áp dụng response filtering trước khi expose cho script.
+The fact that a header appears in DevTools Network does not mean JavaScript has permission to read it. DevTools displays data from the developer-tools perspective, whereas the Fetch API applies response filtering before exposing it to scripts.
 
-### 4.3 Wildcard trong Access-Control-Expose-Headers
+### 4.3 Wildcard in `Access-Control-Expose-Headers`
 
-Server có thể dùng:
+The server can use:
 
 ~~~http
 Access-Control-Expose-Headers: *
 ~~~
 
-Trong trường hợp request không dùng credentials, wildcard có thể có nghĩa expose tất cả response headers không bị cấm. Với credentialed request, dấu * không hoạt động như wildcard tổng quát; nó được hiểu như tên header cụ thể. Hãy liệt kê rõ header cần expose khi request có credentials.
+For requests not using credentials, a wildcard can mean exposing all non-forbidden response headers. For credentialed requests, `*` does not act as a general wildcard; it is treated as a literal header name. List the headers to expose explicitly when requests carry credentials.
 
-Set-Cookie và Set-Cookie2 vẫn không được expose dù có wildcard.
+`Set-Cookie` and `Set-Cookie2` remain unexposed even with a wildcard.
 
-### 4.4 Credential không quyết định Response.type
+### 4.4 Credentials do not determine `Response.type`
 
-Request có credentials vẫn có thể tạo basic hoặc cors response. Response.type phụ thuộc cách request được thực hiện và response được lọc, không phải chỉ dựa vào việc có cookie.
+A request with credentials can still produce a `basic` or `cors` response. `Response.type` depends on how the request is made and how the response is filtered, not merely on whether cookies are present.
 
-Với credentialed CORS request:
+For a credentialed CORS request:
 
 ~~~js
 const response = await fetch('https://api.example.net/account', {
@@ -381,7 +381,7 @@ const response = await fetch('https://api.example.net/account', {
 });
 ~~~
 
-Server cần origin cụ thể, không dùng wildcard:
+The server needs a specific origin, not a wildcard:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
@@ -389,25 +389,25 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Cookie còn chịu SameSite, Secure, third-party cookie policy và các điều kiện browser khác. CORS cho phép script đọc response; nó không tự cấp cookie hoặc đăng nhập.
+Cookies remain subject to `SameSite`, `Secure`, third-party cookie policies, and other browser conditions. CORS permits scripts to read the response; it does not automatically supply cookies or authentication.
 
-## 5. Redirect và Response.type
+## 5. Redirects and `Response.type`
 
-### 5.1 follow là hành vi mặc định
+### 5.1 `follow` is the default behavior
 
-Fetch mặc định follow redirect. Khi request chuyển từ URL A sang URL B và hoàn tất, Response thường mô tả response cuối cùng:
+Fetch defaults to following redirects. When a request moves from URL A to URL B and completes, `Response` typically describes the final response:
 
 ~~~js
 const response = await fetch('/legacy-endpoint');
 
-console.log(response.redirected); // true nếu đã follow redirect
-console.log(response.url); // URL cuối cùng
+console.log(response.redirected); // true if a redirect was followed
+console.log(response.url); // final URL
 console.log(response.type);
 ~~~
 
-Với redirect cross-origin, CORS phải hợp lệ trong chuỗi redirect theo quy tắc Fetch. Một endpoint đầu tiên có CORS nhưng endpoint đích không cho phép origin vẫn có thể khiến request thất bại.
+For cross-origin redirects, CORS must be valid across the redirect chain per Fetch rules. An initial endpoint with CORS where the destination endpoint does not allow the origin can still cause the request to fail.
 
-### 5.2 manual che response redirect
+### 5.2 `manual` hides redirect responses
 
 ~~~js
 const response = await fetch('/redirect', {
@@ -417,9 +417,9 @@ const response = await fetch('/redirect', {
 console.log(response.type);
 ~~~
 
-Khi nhận redirect, script có thể thấy opaqueredirect thay vì status và Location. Đây là hành vi thiết kế, không phải lỗi server.
+When receiving a redirect, the script may observe `opaqueredirect` instead of the status and `Location`. This is by design, not a server bug.
 
-### 5.3 error từ redirect: 'error'
+### 5.3 `error` from `redirect: 'error'`
 
 ~~~js
 try {
@@ -427,36 +427,36 @@ try {
     redirect: 'error'
   });
 } catch (error) {
-  console.log('Redirect bị từ chối:', error.name);
+  console.log('Redirect rejected:', error.name);
 }
 ~~~
 
-Nếu request gặp redirect và policy yêu cầu error, Fetch reject. Ứng dụng không nhận một Response 3xx để tự xử lý.
+If the request encounters a redirect and the policy specifies `error`, Fetch rejects. The application does not receive a 3xx `Response` to handle itself.
 
-### 5.4 Redirect không đồng nghĩa HTTP error
+### 5.4 Redirects are not HTTP errors
 
-Redirect 301, 302, 303, 307 và 308 là các status HTTP hợp lệ. Với redirect mặc định, browser có thể follow rồi trả response cuối cùng. Với manual, browser có thể trả opaqueredirect. Với error, Promise reject.
+Redirects 301, 302, 303, 307, and 308 are valid HTTP statuses. With the default `follow`, the browser can follow and return the final response. With `manual`, the browser can return `opaqueredirect`. With `error`, the Promise rejects.
 
-## 6. Đọc body của Fetch Response
+## 6. Reading the Fetch `Response` body
 
-### 6.1 Response type và body parser độc lập
+### 6.1 Response type and body parser are independent
 
-Sau khi response được expose, chọn method theo representation:
+Once a response is exposed, choose a method matching the representation:
 
-| Method | Kết quả |
+| Method | Result |
 |---|---|
-| response.text() | Promise trả string |
-| response.json() | Promise parse JSON thành JavaScript value |
-| response.blob() | Promise trả Blob |
-| response.arrayBuffer() | Promise trả ArrayBuffer |
-| response.formData() | Promise trả FormData khi body phù hợp |
-| response.bytes() | Promise trả Uint8Array trên browser hỗ trợ |
+| `response.text()` | Promise returning a string |
+| `response.json()` | Promise parsing JSON into a JavaScript value |
+| `response.blob()` | Promise returning a `Blob` |
+| `response.arrayBuffer()` | Promise returning an `ArrayBuffer` |
+| `response.formData()` | Promise returning `FormData` when the body is appropriate |
+| `response.bytes()` | Promise returning a `Uint8Array` on supporting browsers |
 
-Các method đọc body bất đồng bộ. Nếu body không phải định dạng mong đợi, parser có thể reject. Ví dụ response.json() reject nếu body không parse được JSON.
+Body-reading methods are asynchronous. If the body is not in the expected format, the parser can reject. For instance, `response.json()` rejects if the body cannot be parsed as JSON.
 
-### 6.2 Body chỉ đọc được một lần
+### 6.2 A body can only be read once
 
-Body của Response là stream. Sau khi đọc bằng json(), text() hoặc blob(), bodyUsed trở thành true và không thể đọc lại body gốc:
+A `Response` body is a stream. After reading with `json()`, `text()`, or `blob()`, `bodyUsed` becomes `true` and the original body cannot be read again:
 
 ~~~js
 const response = await fetch('/api/data');
@@ -464,10 +464,10 @@ const response = await fetch('/api/data');
 const data = await response.json();
 console.log(data);
 
-// Gọi response.text() sau đó sẽ thất bại vì body đã được tiêu thụ.
+// Calling response.text() afterward fails because the body has already been consumed.
 ~~~
 
-Nếu cần hai cách đọc, clone response trước khi tiêu thụ:
+If two ways of reading are needed, clone the response before consuming:
 
 ~~~js
 const response = await fetch('/api/data');
@@ -480,11 +480,11 @@ const rawText = await copy.text();
 console.log(data, rawText);
 ~~~
 
-Không clone response quá nhiều lần nếu body lớn. Các nhánh stream có thể làm tăng buffering và bộ nhớ.
+Do not clone responses excessively when bodies are large. Branched streams can increase buffering and memory usage.
 
-### 6.3 Kiểm tra status trước khi parse
+### 6.3 Check status before parsing
 
-Fetch không reject chỉ vì server trả 404 hoặc 500:
+Fetch does not reject merely because the server returned 404 or 500:
 
 ~~~js
 const response = await fetch('/api/missing');
@@ -494,23 +494,23 @@ console.log(response.status); // 404
 console.log(response.ok); // false
 ~~~
 
-Promise vẫn resolve với Response. Ứng dụng phải kiểm tra response.ok hoặc status trước khi xử lý như dữ liệu thành công.
+The Promise still resolves with a `Response`. The application must check `response.ok` or `status` before treating it as successful data.
 
-Ngược lại, lỗi DNS, TLS, CORS, network hoặc abort có thể làm Promise reject và không có Response để kiểm tra.
+Conversely, DNS, TLS, CORS, network, or abort errors can cause the Promise to reject with no `Response` to inspect.
 
-### 6.4 Không đọc body opaque
+### 6.4 Do not read opaque bodies
 
-Opaque response có body null. Không gọi json() hoặc text() rồi kỳ vọng lấy nội dung. Nếu cần dữ liệu, thay endpoint để hỗ trợ CORS hoặc chuyển việc tải sang một backend cùng origin có quyền phù hợp.
+Opaque responses have a `null` body. Do not call `json()` or `text()` expecting to retrieve content. If data is needed, change the endpoint to support CORS or route the fetch through a same-origin backend with proper authorization.
 
-### 6.5 Không đưa response HTML thẳng vào DOM
+### 6.5 Do not insert response HTML directly into the DOM
 
-Ngay cả khi response.type là basic hoặc cors, body vẫn có thể chứa HTML không tin cậy. Đừng đưa response text vào innerHTML nếu chưa sanitize. Dùng textContent khi cần hiển thị văn bản; nếu cần rich HTML, dùng sanitizer chuyên dụng và allowlist.
+Even when `response.type` is `basic` or `cors`, the body can still contain untrusted HTML. Do not assign response text to `innerHTML` without sanitizing. Use `textContent` when displaying plain text; if rich HTML is needed, use a dedicated sanitizer with an allowlist.
 
-## 7. XMLHttpRequest.responseType chi tiết
+## 7. `XMLHttpRequest.responseType` in detail
 
-### 7.1 Giá trị mặc định
+### 7.1 Default value
 
-XHR có responseType mặc định là chuỗi rỗng. Chuỗi rỗng có nghĩa hành vi text:
+XHR's default `responseType` is the empty string. An empty string means text behavior:
 
 ~~~js
 const xhr = new XMLHttpRequest();
@@ -519,9 +519,9 @@ xhr.open('GET', '/api/message');
 console.log(xhr.responseType); // ""
 ~~~
 
-Khi response hoàn tất, xhr.response thường là string. Có thể dùng xhr.responseText để đọc văn bản.
+When the response completes, `xhr.response` is typically a string. You can use `xhr.responseText` to read the text.
 
-### 7.2 text
+### 7.2 `text`
 
 ~~~js
 const xhr = new XMLHttpRequest();
@@ -537,9 +537,9 @@ xhr.onload = () => {
 xhr.send();
 ~~~
 
-responseText chỉ dùng được khi responseType là chuỗi rỗng hoặc text. Nếu responseType là json, blob, arraybuffer hoặc document, truy cập responseText có thể ném InvalidStateError.
+`responseText` can only be used when `responseType` is the empty string or `text`. If `responseType` is `json`, `blob`, `arraybuffer`, or `document`, accessing `responseText` can throw `InvalidStateError`.
 
-### 7.3 json
+### 7.3 `json`
 
 ~~~js
 const xhr = new XMLHttpRequest();
@@ -549,7 +549,7 @@ xhr.responseType = 'json';
 
 xhr.onload = () => {
   if (xhr.status >= 200 && xhr.status < 300) {
-    console.log(xhr.response); // Object, Array hoặc primitive JSON
+    console.log(xhr.response); // Object, Array, or JSON primitive
   } else {
     console.error('HTTP', xhr.status);
   }
@@ -558,11 +558,11 @@ xhr.onload = () => {
 xhr.send();
 ~~~
 
-Browser parse JSON thành JavaScript value. Nếu response không phải JSON hợp lệ hoặc không thể parse, xhr.response thường là null. Kiểm tra status và response trước khi dùng như object.
+The browser parses JSON into a JavaScript value. If the response is not valid JSON or cannot be parsed, `xhr.response` is typically `null`. Check `status` and `response` before using it as an object.
 
-### 7.4 blob
+### 7.4 `blob`
 
-Blob phù hợp với file hoặc binary data cần lưu, hiển thị hoặc chuyển thành object URL:
+`Blob` suits files or binary data that need to be saved, displayed, or converted into an object URL:
 
 ~~~js
 const xhr = new XMLHttpRequest();
@@ -580,11 +580,11 @@ xhr.onload = () => {
 xhr.send();
 ~~~
 
-Khi không còn sử dụng object URL, gọi URL.revokeObjectURL() để giải phóng tài nguyên.
+When the object URL is no longer in use, call `URL.revokeObjectURL()` to release resources.
 
-### 7.5 arraybuffer
+### 7.5 `arraybuffer`
 
-ArrayBuffer phù hợp khi ứng dụng cần thao tác byte:
+`ArrayBuffer` fits when the application needs byte-level manipulation:
 
 ~~~js
 const xhr = new XMLHttpRequest();
@@ -602,11 +602,11 @@ xhr.onload = () => {
 xhr.send();
 ~~~
 
-ArrayBuffer không tự giải mã ảnh, audio hoặc text. Nó chỉ chứa bytes; ứng dụng cần decoder hoặc API phù hợp.
+`ArrayBuffer` does not automatically decode images, audio, or text. It only holds bytes; the application needs a decoder or appropriate API.
 
-### 7.6 document
+### 7.6 `document`
 
-responseType document yêu cầu browser parse response thành HTML Document hoặc XMLDocument tùy MIME type và môi trường:
+`responseType` `document` asks the browser to parse the response into an HTML `Document` or `XMLDocument` depending on MIME type and environment:
 
 ~~~js
 const xhr = new XMLHttpRequest();
@@ -622,11 +622,11 @@ xhr.onload = () => {
 xhr.send();
 ~~~
 
-Giá trị này chủ yếu dùng trong Window context; không phải lựa chọn cho mọi worker context. Nội dung document tải về vẫn phải được coi là dữ liệu không tin cậy nếu được đưa vào trang hiện tại. Việc parse thành Document không tự làm sạch HTML hoặc loại bỏ mọi rủi ro XSS.
+This value is primarily used in `Window` contexts; it is not an option for every worker context. Fetched document content must still be treated as untrusted data if inserted into the current page. Parsing into a `Document` does not sanitize HTML or eliminate XSS risks.
 
-### 7.7 Thiết lập responseType đúng thời điểm
+### 7.7 Setting `responseType` at the right time
 
-Đặt responseType sau open() và trước send():
+Set `responseType` after `open()` and before `send()`:
 
 ~~~js
 xhr.open('GET', '/api/data', true);
@@ -634,47 +634,47 @@ xhr.responseType = 'json';
 xhr.send();
 ~~~
 
-Không đợi request chuyển sang LOADING hoặc DONE rồi mới đổi responseType. Việc thay đổi trong trạng thái không phù hợp có thể ném InvalidStateError.
+Do not wait until the request enters `LOADING` or `DONE` to change `responseType`. Changing it in an invalid state can throw `InvalidStateError`.
 
-Synchronous XHR trong Window context có giới hạn nghiêm ngặt; cố thay đổi responseType cho synchronous request có thể ném InvalidAccessError. Không dùng synchronous XHR trong code giao diện mới. XHR không được hỗ trợ trong Service Worker.
+Synchronous XHR in a `Window` context has strict limitations; attempting to change `responseType` for a synchronous request can throw `InvalidAccessError`. Do not use synchronous XHR in new UI code. XHR is not supported in Service Workers.
 
-### 7.8 responseText và response khác nhau
+### 7.8 `responseText` vs. `response`
 
-- xhr.response là giá trị theo responseType.
-- xhr.responseText chỉ hợp lệ khi responseType là "" hoặc text.
-- xhr.responseXML là giao diện cũ để truy cập XML document trong các trường hợp tương thích.
-- xhr.responseURL cho biết URL cuối cùng sau redirect khi có.
+- `xhr.response` is the value according to `responseType`.
+- `xhr.responseText` is only valid when `responseType` is `""` or `text`.
+- `xhr.responseXML` is the legacy interface for accessing XML documents in compatibility cases.
+- `xhr.responseURL` gives the final URL after redirects when available.
 
-Không đọc responseText khi đã chọn json hoặc blob. Dùng xhr.response theo kiểu đã khai báo.
+Do not read `responseText` after selecting `json` or `blob`. Use `xhr.response` matching the declared type.
 
-## 8. Fetch Response.type và XHR responseType: đối chiếu
+## 8. Fetch `Response.type` vs. XHR `responseType`: comparison
 
-| Khía cạnh | Fetch | XMLHttpRequest |
+| Aspect | Fetch | XMLHttpRequest |
 |---|---|---|
-| Thuộc tính type | response.type phân loại response filtering | Không có thuộc tính tương đương |
-| Chọn kiểu body | Gọi json(), text(), blob(), arrayBuffer()... | Đặt xhr.responseType trước send() |
-| CORS | mode cors và CORS response filtering | CORS được áp dụng tự động cho request cross-origin |
-| no-cors opaque | Có thể nhận opaque response với status 0/body null | Không có tùy chọn no-cors tương đương cho ứng dụng |
-| CORS failure | Promise fetch reject | Thường phát error event; status thường là 0 |
-| HTTP 404/500 | Promise resolve; kiểm tra response.status/ok | load event vẫn có thể xảy ra; kiểm tra xhr.status |
-| Body đọc lại | Stream một lần; clone trước nếu cần nhiều nhánh | response đã được browser tạo theo responseType |
-| Redirect manual | Có thể nhận opaqueredirect | XHR tự xử lý redirect; không expose manual redirect response theo cách này |
-| Hủy request | AbortController | xhr.abort() |
-| Tiến trình tải | Stream/API và các cơ chế progress phù hợp | progress event có sẵn |
+| Type property | `response.type` classifies response filtering | No equivalent property |
+| Selecting body type | Call `json()`, `text()`, `blob()`, `arrayBuffer()`... | Set `xhr.responseType` before `send()` |
+| CORS | `cors` mode and CORS response filtering | CORS enforced automatically for cross-origin requests |
+| `no-cors` opaque | Can receive an opaque response with status 0/`null` body | No equivalent `no-cors` option for applications |
+| CORS failure | `fetch` Promise rejects | Typically fires `error` event; status is usually 0 |
+| HTTP 404/500 | Promise resolves; check `response.status`/`ok` | `load` event can still fire; check `xhr.status` |
+| Re-reading body | Single-use stream; `clone` first if multiple branches needed | `response` already created by browser per `responseType` |
+| Manual redirect | Can receive `opaqueredirect` | XHR handles redirects automatically; does not expose a manual redirect response this way |
+| Cancelling request | `AbortController` | `xhr.abort()` |
+| Download progress | Stream/API and suitable progress mechanisms | Built-in `progress` event |
 
-Điểm cốt lõi: Fetch Response.type là ranh giới bảo mật của response; XHR responseType là lựa chọn representation. Đặt xhr.responseType = 'json' không làm request cross-origin vượt CORS. Đặt fetch mode = 'cors' cũng không tự parse JSON; ứng dụng vẫn gọi response.json().
+Core takeaway: Fetch `Response.type` is the security boundary of the response; XHR `responseType` is a representation choice. Setting `xhr.responseType = 'json'` does not make a cross-origin request bypass CORS. Setting fetch `mode = 'cors'` does not automatically parse JSON either; the application still calls `response.json()`.
 
-## 9. CORS failure, HTTP error và status 0
+## 9. CORS failure, HTTP error, and status 0
 
-### 9.1 Ba tình huống khác nhau
+### 9.1 Three different situations
 
-| Tình huống | Fetch | XHR |
+| Situation | Fetch | XHR |
 |---|---|---|
-| Server trả HTTP 404 | Resolve Response, status 404, ok false | load event có thể chạy, status 404 |
-| CORS check thất bại | Reject Promise, thường TypeError | error event; status thường 0 |
-| Network/TLS/DNS failure | Reject Promise | error event; status thường 0 |
+| Server returns HTTP 404 | Resolves `Response`, status 404, `ok` false | `load` event may run, status 404 |
+| CORS check fails | Rejects Promise, typically `TypeError` | `error` event; status typically 0 |
+| Network/TLS/DNS failure | Rejects Promise | `error` event; status typically 0 |
 
-Status 0 trong Fetch thường xuất hiện trên opaque, opaqueredirect hoặc error response object. Status 0 trong XHR còn có thể xuất hiện trước khi request hoàn tất hoặc khi request thất bại. Không diễn giải status 0 là một HTTP status do server gửi.
+Status `0` in Fetch typically appears on `opaque`, `opaqueredirect`, or `error` response objects. Status `0` in XHR can also appear before a request completes or when a request fails. Do not interpret status `0` as an HTTP status sent by the server.
 
 ### 9.2 Fetch error handling
 
@@ -689,7 +689,7 @@ async function loadJson(url) {
   }
 
   if (response.type === 'opaque' || response.type === 'opaqueredirect') {
-    throw new Error('Browser không expose response để ứng dụng đọc.');
+    throw new Error('Browser did not expose the response for the application to read.');
   }
 
   if (!response.ok) {
@@ -700,7 +700,7 @@ async function loadJson(url) {
 }
 ~~~
 
-Trong ứng dụng thực tế, không nên gộp tất cả lỗi vào một thông báo nếu người dùng cần biết cách khắc phục. Ghi log phân loại an toàn, không ghi token hoặc dữ liệu cá nhân.
+In real applications, do not collapse all errors into a single message if users need actionable guidance. Log categorized errors safely without logging tokens or personal data.
 
 ### 9.3 XHR error handling
 
@@ -730,25 +730,25 @@ function loadJsonWithXhr(url) {
 }
 ~~~
 
-XHR không cho script biết nguyên nhân CORS chi tiết qua response body; browser cố ý che response không được phép đọc. Hãy xem Console và Network để chẩn đoán cấu hình server.
+XHR does not reveal detailed CORS failure causes to scripts via a response body; the browser intentionally hides responses that are not permitted to be read. Inspect Console and Network to diagnose server configuration.
 
-## 10. Cách kiểm tra response type trong DevTools
+## 10. How to inspect response type in DevTools
 
 ### 10.1 Network panel
 
-Chọn request và kiểm tra:
+Select the request and inspect:
 
-- Request URL và origin.
-- Request mode hoặc thông tin CORS liên quan nếu DevTools hiển thị.
-- Status code và redirect chain.
-- Response headers trên Network.
-- Initiator và loại tài nguyên.
-- Lỗi CORS trong Console.
-- Response body mà DevTools có thể hiển thị.
+- Request URL and origin.
+- Request mode or related CORS information if shown by DevTools.
+- Status code and redirect chain.
+- Response headers in Network.
+- Initiator and resource type.
+- CORS errors in Console.
+- Response body that DevTools can display.
 
-DevTools có thể hiển thị header mà JavaScript không được phép đọc. Đây không phải mâu thuẫn: DevTools có quyền quan sát ở tầng developer tools, còn Fetch API trả filtered response cho trang.
+DevTools may display headers that JavaScript is not permitted to read. This is not a contradiction: DevTools has developer-level visibility, while the Fetch API returns a filtered response to the page.
 
-### 10.2 Log Response metadata
+### 10.2 Logging `Response` metadata
 
 ~~~js
 function inspectResponse(response) {
@@ -767,9 +767,9 @@ function inspectResponse(response) {
 }
 ~~~
 
-Với opaque hoặc opaqueredirect, nhiều trường sẽ rỗng hoặc bằng 0. Không dùng những trường đó để suy luận server đã trả response gì.
+For `opaque` or `opaqueredirect`, many fields will be empty or zero. Do not use those fields to infer what response the server returned.
 
-### 10.3 Log XHR metadata
+### 10.3 Logging XHR metadata
 
 ~~~js
 function inspectXhr(xhr) {
@@ -783,18 +783,18 @@ function inspectXhr(xhr) {
 }
 ~~~
 
-Chỉ đọc response sau khi trạng thái phù hợp, thường trong load hoặc loadend. getAllResponseHeaders() và getResponseHeader() cũng chịu quy tắc CORS; header không được expose sẽ không xuất hiện trong kết quả.
+Only read the response after reaching an appropriate state, typically inside `load` or `loadend`. `getAllResponseHeaders()` and `getResponseHeader()` are also governed by CORS rules; unexposed headers will not appear in their results.
 
-## 11. Thực hành: quan sát Response.type và XHR.responseType bằng Node.js
+## 11. Practice: observing `Response.type` and `XHR.responseType` with Node.js
 
-Lab tạo hai origin khác nhau theo port:
+The lab creates two different origins by port:
 
-- Trang ứng dụng: localhost:3000.
-- API/resource server: localhost:3001.
+- App page: `localhost:3000`.
+- API/resource server: `localhost:3001`.
 
-Hai port khác nhau nên là hai origin khác nhau. Server API có các endpoint CORS thành công, CORS nhưng không expose header tùy chỉnh, endpoint không có CORS và redirect. Lab chỉ dùng dữ liệu giả.
+Different ports mean different origins. The API server provides endpoints for successful CORS, CORS without exposed custom headers, an endpoint without CORS, and a redirect. The lab uses mock data only.
 
-### 11.1 Cấu trúc thư mục
+### 11.1 Directory structure
 
 ~~~text
 response-type-lab/
@@ -804,7 +804,7 @@ response-type-lab/
     app.js
 ~~~
 
-### 11.2 Tạo file server.mjs
+### 11.2 Create `server.mjs`
 
 ~~~js
 import { createServer } from 'node:http';
@@ -945,11 +945,11 @@ apiServer.listen(3001, 'localhost', () => {
 });
 ~~~
 
-### 11.3 Tạo file public/index.html
+### 11.3 Create `public/index.html`
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -958,18 +958,18 @@ apiServer.listen(3001, 'localhost', () => {
 </head>
 <body>
   <main>
-    <h1>Fetch Response.type và XHR responseType</h1>
-    <p>Trang chạy tại localhost:3000; API chạy tại localhost:3001.</p>
+    <h1>Fetch Response.type and XHR responseType</h1>
+    <p>Page runs at localhost:3000; API runs at localhost:3001.</p>
 
     <section>
       <h2>Fetch</h2>
       <button id="basic">Same-origin basic</button>
       <button id="cors">CORS response</button>
-      <button id="cors-limited">CORS headers bị giới hạn</button>
+      <button id="cors-limited">CORS headers limited</button>
       <button id="opaque">no-cors opaque</button>
       <button id="redirect-follow">Redirect follow</button>
       <button id="redirect-manual">Redirect manual</button>
-      <button id="constructed">Constructed/default và error</button>
+      <button id="constructed">Constructed/default and error</button>
     </section>
 
     <section>
@@ -979,15 +979,15 @@ apiServer.listen(3001, 'localhost', () => {
     </section>
 
     <section>
-      <h2>Kết quả</h2>
-      <pre id="output">Chưa có thao tác.</pre>
+      <h2>Results</h2>
+      <pre id="output">No action yet.</pre>
     </section>
   </main>
 </body>
 </html>
 ~~~
 
-### 11.4 Tạo file public/app.js
+### 11.4 Create `public/app.js`
 
 ~~~js
 const output = document.querySelector('#output');
@@ -1151,198 +1151,198 @@ document.querySelector('#xhr-cors-fail').addEventListener('click', () => {
 });
 ~~~
 
-### 11.5 Chạy lab
+### 11.5 Run the lab
 
-Từ thư mục response-type-lab:
+From the `response-type-lab` directory:
 
 ~~~bash
 node server.mjs
 ~~~
 
-Mở:
+Open:
 
 ~~~text
 http://localhost:3000
 ~~~
 
-Không cần cài package ngoài; lab dùng Node.js built-in HTTP server. Hai port tạo hai origin để browser áp dụng CORS.
+No external packages are required; the lab uses Node.js's built-in HTTP server. Two ports create two origins so the browser enforces CORS.
 
-### 11.6 Thử basic response
+### 11.6 Test the `basic` response
 
-Bấm Same-origin basic.
+Click **Same-origin basic**.
 
-Kết quả mong đợi:
+Expected results:
 
-- type là basic.
-- status là 200 và ok là true.
-- X-Internal-Trace có thể đọc được vì đây là same-origin response và header không thuộc nhóm bị cấm.
-- Body chứa JSON từ endpoint cùng origin.
+- `type` is `basic`.
+- `status` is 200 and `ok` is `true`.
+- `X-Internal-Trace` is readable because this is a same-origin response and the header is not forbidden.
+- The body contains JSON from the same-origin endpoint.
 
-### 11.7 Thử CORS response
+### 11.7 Test the `CORS` response
 
-Bấm CORS response.
+Click **CORS response**.
 
-Kết quả mong đợi:
+Expected results:
 
-- type là cors.
-- status là 200.
-- X-Debug-Id đọc được vì server có Access-Control-Expose-Headers.
-- X-Internal-Trace là null vì server không expose header đó.
-- Body đọc được vì CORS thành công.
+- `type` is `cors`.
+- `status` is 200.
+- `X-Debug-Id` is readable because the server includes `Access-Control-Expose-Headers`.
+- `X-Internal-Trace` is `null` because the server did not expose that header.
+- The body is readable because CORS succeeded.
 
-Bấm CORS headers bị giới hạn. Response vẫn có type cors và body đọc được, nhưng X-Debug-Id không được expose nên script nhận null.
+Click **CORS headers limited**. The response still has type `cors` and a readable body, but `X-Debug-Id` is not exposed so the script receives `null`.
 
-### 11.8 Thử opaque response
+### 11.8 Test the `opaque` response
 
-Bấm no-cors opaque.
+Click **no-cors opaque**.
 
-Kết quả mong đợi:
+Expected results:
 
-- type là opaque.
-- status là 0 và ok là false.
-- headers không có giá trị để script đọc.
-- bodyIsNull là true.
+- `type` is `opaque`.
+- `status` is 0 and `ok` is `false`.
+- `headers` has no readable values for scripts.
+- `bodyIsNull` is `true`.
 
-Server có thể đã trả 200, nhưng browser không expose status hoặc body. Đây không phải cách tải JSON cross-origin.
+The server may have returned 200, yet the browser does not expose status or body. This is not the way to fetch cross-origin JSON.
 
-### 11.9 Thử redirect
+### 11.9 Test redirects
 
-Bấm Redirect follow. Browser follow 302 đến /cors-final; response cuối có type cors và body đọc được.
+Click **Redirect follow**. The browser follows 302 to `/cors-final`; the final response has type `cors` and a readable body.
 
-Bấm Redirect manual. Kết quả mong đợi là opaqueredirect, status 0, headers rỗng và body null. Script không đọc được Location từ response này.
+Click **Redirect manual**. Expected results are `opaqueredirect`, status `0`, empty headers, and `null` body. The script cannot read `Location` from this response.
 
-### 11.10 Thử Response tạo bằng JavaScript
+### 11.10 Test JavaScript-constructed `Response`
 
-Bấm Constructed/default và error.
+Click **Constructed/default and error**.
 
-- new Response(...) tạo response type default.
-- Response.error() tạo response type error, status 0 và body null.
+- `new Response(...)` creates a response with type `default`.
+- `Response.error()` creates a response with type `error`, status `0`, and `null` body.
 
-Đối chiếu với lỗi mạng thật: Fetch reject Promise thay vì resolve thành Response.error().
+Contrast with real network errors: Fetch rejects the Promise rather than resolving to `Response.error()`.
 
-### 11.11 Thử XHR responseType
+### 11.11 Test XHR `responseType`
 
-Bấm XHR responseType=json.
+Click **XHR responseType=json**.
 
-- xhr.responseType là json.
-- xhr.response là JavaScript object sau khi parse.
-- X-Debug-Id đọc được do server expose header.
-- X-Internal-Trace không đọc được vì chưa expose.
+- `xhr.responseType` is `json`.
+- `xhr.response` is the parsed JavaScript object.
+- `X-Debug-Id` is readable because the server exposed the header.
+- `X-Internal-Trace` is unreadable because it was not exposed.
 
-Bấm XHR CORS failure. XHR phát error event và status thường là 0. JavaScript không đọc được response body hoặc status HTTP thật của endpoint.
+Click **XHR CORS failure**. XHR fires the `error` event and status is typically `0`. JavaScript cannot read the response body or the endpoint's real HTTP status.
 
-### 11.12 Dừng lab
+### 11.12 Stop the lab
 
-Sau khi thử nghiệm, dừng Node server bằng Ctrl+C trong terminal. Lab chỉ dùng dữ liệu demo, không có tài khoản hoặc thông tin cá nhân.
+After testing, stop the Node server with `Ctrl+C` in the terminal. The lab uses only demo data, with no accounts or personal information.
 
-## 12. Chẩn đoán lỗi thường gặp
+## 12. Common error diagnosis
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Response.type là opaque | Request cross-origin dùng no-cors | Cấu hình CORS và dùng cors nếu cần đọc body |
-| status bằng 0 và body null | Opaque, opaqueredirect hoặc error response | Kiểm tra response.type; phân biệt Promise reject |
-| CORS response có status 200 nhưng header tùy chỉnh là null | Header chưa nằm trong Access-Control-Expose-Headers | Thêm header cần expose ở server |
-| DevTools thấy Set-Cookie nhưng script nhận null | Set-Cookie là forbidden response-header name | Xử lý cookie qua browser cookie mechanism, không đọc bằng JavaScript |
-| Fetch reject nhưng server có log 200 | CORS check thất bại hoặc lỗi ở redirect chain | Kiểm tra ACAO, credentials và redirect từng bước |
-| Fetch 404 không vào catch | HTTP error là Response hợp lệ | Kiểm tra response.ok hoặc status |
-| redirect manual không đọc được Location | Response type là opaqueredirect | Dùng follow hoặc thiết kế API trả URL có thể đọc |
-| response.json() reject | Body không phải JSON hợp lệ hoặc stream lỗi | Kiểm tra Content-Type và nội dung thực tế |
-| response.text() chạy lần hai thất bại | Body đã được tiêu thụ | Clone trước khi đọc nhiều lần |
-| XHR response là null với responseType=json | JSON không parse được hoặc request chưa hoàn tất/thất bại | Kiểm tra status, readyState và response body server |
-| Đọc responseText ném InvalidStateError | responseType không phải text hoặc chuỗi rỗng | Dùng xhr.response theo responseType |
-| XHR status bằng 0 | Request chưa hoàn tất, CORS/network failure hoặc abort | Kiểm tra load/error/abort/timeout và readyState |
-| XHR CORS response không có custom header | Server chưa expose header | Thêm Access-Control-Expose-Headers |
-| XHR document response null | MIME type hoặc context không phù hợp | Kiểm tra Content-Type và môi trường Window |
-| responseType đổi quá muộn | Request đã vào trạng thái không cho đổi | Đặt sau open() và trước send() |
+| `Response.type` is `opaque` | Cross-origin request used `no-cors` | Configure CORS and use `cors` if reading the body is required |
+| `status` is `0` and `body` is `null` | `opaque`, `opaqueredirect`, or `error` response | Check `response.type`; distinguish from Promise rejection |
+| CORS response has status 200 but custom header is `null` | Header is not in `Access-Control-Expose-Headers` | Add the required exposed header on the server |
+| DevTools shows `Set-Cookie` but script gets `null` | `Set-Cookie` is a forbidden response-header name | Handle cookies via the browser cookie mechanism, do not read from JavaScript |
+| Fetch rejects while server logs 200 | CORS check failed or error in redirect chain | Check ACAO, credentials, and each redirect step |
+| Fetch 404 does not enter `catch` | HTTP error is a valid `Response` | Check `response.ok` or `status` |
+| `redirect: 'manual'` cannot read `Location` | Response type is `opaqueredirect` | Use `follow` or design an API returning a readable URL |
+| `response.json()` rejects | Body is not valid JSON or stream error | Check `Content-Type` and actual payload |
+| Calling `response.text()` a second time fails | Body has already been consumed | Clone before reading multiple times |
+| XHR `response` is `null` with `responseType=json` | JSON could not be parsed or request incomplete/failed | Check `status`, `readyState`, and server response body |
+| Reading `responseText` throws `InvalidStateError` | `responseType` is not `text` or empty string | Use `xhr.response` per `responseType` |
+| XHR `status` is `0` | Request not finished, CORS/network failure, or abort | Check `load`/`error`/`abort`/`timeout` and `readyState` |
+| XHR CORS response lacks custom header | Server has not exposed the header | Add `Access-Control-Expose-Headers` |
+| XHR `document` response is `null` | MIME type or context incompatible | Check `Content-Type` and `Window` environment |
+| `responseType` changed too late | Request already entered a state disallowing changes | Set after `open()` and before `send()` |
 
-## 13. Ma trận kiểm thử Response type
+## 13. Response type test matrix
 
-| ID | Request/Response | Điều kiện | Kết quả mong đợi |
+| ID | Request/Response | Condition | Expected result |
 |---|---|---|---|
-| R01 | Fetch same-origin | Endpoint trả 200 | basic |
-| R02 | Fetch cross-origin | CORS thành công | cors |
-| R03 | Fetch cross-origin | mode no-cors | opaque |
-| R04 | Fetch redirect | redirect follow | Response cuối cùng; redirected true |
-| R05 | Fetch redirect | redirect manual | opaqueredirect khi nhận redirect |
-| R06 | Response constructor | new Response() | default |
-| R07 | Response.error() | Tạo response lỗi tường minh | error |
-| R08 | Fetch HTTP 404 | Server trả 404 | Promise resolve, ok false |
-| R09 | Fetch CORS failure | ACAO không hợp lệ/thiếu | Promise reject |
-| R10 | CORS response custom header | Không expose header | headers.get() trả null |
-| R11 | CORS response custom header | Expose header | JavaScript đọc được header |
-| R12 | Fetch body | Đọc text rồi đọc json | Lần đọc thứ hai thất bại |
-| R13 | XHR responseType=json | JSON hợp lệ | xhr.response là object |
-| R14 | XHR responseType=json | JSON sai định dạng | xhr.response thường là null |
-| R15 | XHR responseType=blob | Binary response | xhr.response là Blob |
-| R16 | XHR responseType=arraybuffer | Binary response | xhr.response là ArrayBuffer |
-| R17 | XHR CORS failure | Server thiếu ACAO | error event, status thường 0 |
-| R18 | XHR responseText | responseType=json | InvalidStateError khi đọc responseText |
+| R01 | Same-origin Fetch | Endpoint returns 200 | `basic` |
+| R02 | Cross-origin Fetch | CORS succeeds | `cors` |
+| R03 | Cross-origin Fetch | `mode: "no-cors"` | `opaque` |
+| R04 | Redirect Fetch | `redirect: "follow"` | Final response; `redirected` true |
+| R05 | Redirect Fetch | `redirect: "manual"` | `opaqueredirect` on redirect |
+| R06 | `Response` constructor | `new Response()` | `default` |
+| R07 | `Response.error()` | Explicitly create error response | `error` |
+| R08 | Fetch HTTP 404 | Server returns 404 | Promise resolves, `ok` false |
+| R09 | Fetch CORS failure | Invalid/missing ACAO | Promise rejects |
+| R10 | CORS response custom header | Header not exposed | `headers.get()` returns `null` |
+| R11 | CORS response custom header | Header exposed | JavaScript can read header |
+| R12 | Fetch body | Read `text` then read `json` | Second read fails |
+| R13 | XHR `responseType=json` | Valid JSON | `xhr.response` is an object |
+| R14 | XHR `responseType=json` | Malformed JSON | `xhr.response` is typically `null` |
+| R15 | XHR `responseType=blob` | Binary response | `xhr.response` is a `Blob` |
+| R16 | XHR `responseType=arraybuffer` | Binary response | `xhr.response` is an `ArrayBuffer` |
+| R17 | XHR CORS failure | Server lacks ACAO | `error` event, status typically 0 |
+| R18 | XHR `responseText` | `responseType=json` | `InvalidStateError` when reading `responseText` |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Response.type mô tả điều gì?
+**Question 1.** What does `Response.type` describe?
 
-**Đáp án:** Nó mô tả cách browser expose/ lọc response cho JavaScript theo các quy tắc Fetch và origin, không phải MIME type hoặc kiểu dữ liệu body.
+**Answer:** It describes how the browser exposes/filters a response to JavaScript under Fetch and origin rules, not the MIME type or body data type.
 
-**Câu 2.** basic và cors khác nhau thế nào?
+**Question 2.** How do `basic` and `cors` differ?
 
-**Đáp án:** basic thường là response same-origin và expose hầu hết header trừ forbidden response headers; cors là response cross-origin vượt CORS và chỉ expose header safelist cùng header được server cho phép.
+**Answer:** `basic` is typically a same-origin response exposing most headers except forbidden response headers; `cors` is a cross-origin response passing CORS and exposes only safelisted headers plus headers permitted by the server.
 
-**Câu 3.** Vì sao opaque response có status 0?
+**Question 3.** Why does an `opaque` response have status `0`?
 
-**Đáp án:** Browser cố ý lọc status, headers và body để script không suy luận response cross-origin được tải bằng no-cors.
+**Answer:** The browser intentionally filters status, headers, and body so scripts cannot inspect cross-origin responses loaded via `no-cors`.
 
-**Câu 4.** Opaque response có nghĩa server trả HTTP status 0 không?
+**Question 4.** Does an `opaque` response mean the server returned HTTP status 0?
 
-**Đáp án:** Không. Status 0 là giá trị được expose sau filtering; server có thể đã trả status HTTP bình thường.
+**Answer:** No. Status `0` is the value exposed after filtering; the server may have returned a normal HTTP status.
 
-**Câu 5.** Fetch network error khác Response.error() thế nào?
+**Question 5.** How does a Fetch network error differ from `Response.error()`?
 
-**Đáp án:** Response.error() tạo một Response có type error. Network/CORS failure của fetch thường làm Promise reject, không resolve thành Response.
+**Answer:** `Response.error()` creates a `Response` with type `error`. A network/CORS failure in `fetch` normally causes the Promise to reject rather than resolving to a `Response`.
 
-**Câu 6.** Access-Control-Expose-Headers dùng để làm gì?
+**Question 6.** What is `Access-Control-Expose-Headers` used for?
 
-**Đáp án:** Nó cho phép JavaScript đọc thêm response headers ngoài CORS-safelisted response headers; không thể expose Set-Cookie.
+**Answer:** It lets JavaScript read additional response headers beyond CORS-safelisted response headers; it cannot expose `Set-Cookie`.
 
-**Câu 7.** Vì sao redirect manual có thể trả opaqueredirect?
+**Question 7.** Why can `redirect: 'manual'` return `opaqueredirect`?
 
-**Đáp án:** Browser che status và Location của redirect để giữ ranh giới bảo mật và quy tắc redirect; ứng dụng không thể đọc response 302 như response thông thường.
+**Answer:** The browser hides the redirect status and `Location` to preserve security boundaries and redirect rules; applications cannot read a 302 response like a normal response.
 
-**Câu 8.** XMLHttpRequest.responseType khác Response.type ở đâu?
+**Question 8.** How does `XMLHttpRequest.responseType` differ from `Response.type`?
 
-**Đáp án:** responseType chọn cách biểu diễn body thành text, JSON, Document, Blob hoặc ArrayBuffer. Response.type phân loại mức response được expose cho script.
+**Answer:** `responseType` selects the body representation as text, JSON, `Document`, `Blob`, or `ArrayBuffer`. `Response.type` classifies the level of response exposure granted to scripts.
 
-**Câu 9.** Vì sao Fetch không tự reject khi server trả 404?
+**Question 9.** Why does Fetch not automatically reject when the server returns 404?
 
-**Đáp án:** 404 là HTTP response hợp lệ. Promise fetch resolve với Response và ứng dụng phải kiểm tra response.ok hoặc response.status.
+**Answer:** 404 is a valid HTTP response. The `fetch` Promise resolves with a `Response`, and the application must inspect `response.ok` or `response.status`.
 
-**Câu 10.** Vì sao XHR status 0 cần được chẩn đoán theo event?
+**Question 10.** Why must XHR status `0` be diagnosed via events?
 
-**Đáp án:** Nó có thể xuất hiện khi request chưa hoàn tất hoặc khi network/CORS/abort failure xảy ra; không phải HTTP status do server gửi.
+**Answer:** It can occur before a request completes or when network/CORS/abort failures happen; it is not an HTTP status sent by the server.
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-Trước khi xử lý response trong ứng dụng, hãy kiểm tra:
+Before processing a response in an application, check:
 
-1. **Response filtering:** xác định basic, cors, opaque, opaqueredirect, default hoặc error.
-2. **Request mode:** hiểu cors, same-origin và no-cors; không dùng no-cors để đọc dữ liệu.
-3. **CORS:** server trả ACAO đúng origin và ACAC phù hợp nếu có credentials.
-4. **Header exposure:** khai báo Access-Control-Expose-Headers cho custom header cần đọc.
-5. **Forbidden headers:** không cố đọc Set-Cookie hoặc Set-Cookie2 từ JavaScript.
-6. **Status:** phân biệt HTTP 4xx/5xx với network/CORS rejection.
-7. **Redirect:** chọn follow/manual/error theo nhu cầu và hiểu opaqueredirect.
-8. **Body parser:** chọn json/text/blob/arrayBuffer theo Content-Type và contract API.
-9. **Body lifecycle:** clone response trước khi cần đọc nhiều lần.
-10. **XHR responseType:** đặt sau open() và trước send(); dùng response thay cho responseText khi không phải text.
-11. **XHR errors:** xử lý load, error, abort và timeout riêng.
-12. **Data safety:** validate schema và sanitize HTML trước khi đưa vào DOM.
-13. **Credentials:** không giả định CORS tự cấp cookie hoặc authentication.
-14. **Observability:** dùng DevTools Network/Console và log metadata không chứa secret.
-15. **Regression:** kiểm tra same-origin, CORS, no-cors, redirect, HTTP error và network failure trên browser mục tiêu.
+1. **Response filtering:** identify `basic`, `cors`, `opaque`, `opaqueredirect`, `default`, or `error`.
+2. **Request mode:** understand `cors`, `same-origin`, and `no-cors`; do not use `no-cors` to read data.
+3. **CORS:** server returns matching ACAO origin and ACAC if credentials are used.
+4. **Header exposure:** declare `Access-Control-Expose-Headers` for custom headers that must be read.
+5. **Forbidden headers:** do not try to read `Set-Cookie` or `Set-Cookie2` from JavaScript.
+6. **Status:** distinguish HTTP 4xx/5xx from network/CORS rejections.
+7. **Redirects:** choose `follow`/`manual`/`error` per requirements and understand `opaqueredirect`.
+8. **Body parser:** pick `json`/`text`/`blob`/`arrayBuffer` per `Content-Type` and API contract.
+9. **Body lifecycle:** clone the response beforehand if multiple reads are needed.
+10. **XHR `responseType`:** set after `open()` and before `send()`; use `response` instead of `responseText` when not text.
+11. **XHR errors:** handle `load`, `error`, `abort`, and `timeout` separately.
+12. **Data safety:** validate schemas and sanitize HTML before inserting into the DOM.
+13. **Credentials:** do not assume CORS automatically grants cookies or authentication.
+14. **Observability:** use DevTools Network/Console and log metadata without secrets.
+15. **Regression:** test same-origin, CORS, `no-cors`, redirects, HTTP errors, and network failures on target browsers.
 
-**Ghi nhớ:** Response.type của Fetch là thông tin về ranh giới response mà browser cho JavaScript nhìn thấy. XMLHttpRequest.responseType là lựa chọn kiểu dữ liệu của body. Hãy xử lý CORS trước khi đọc response, phân biệt opaque với network error, kiểm tra HTTP status và chỉ parse body theo representation thực tế.
+**Key takeaway:** Fetch's `Response.type` indicates the response boundary the browser exposes to JavaScript. `XMLHttpRequest.responseType` is the body data-type choice. Handle CORS before reading responses, distinguish `opaque` from network errors, check HTTP statuses, and parse bodies only according to their actual representations.
 
-## Tài liệu tham khảo
+## References
 
 - [WHATWG — Fetch Standard: Responses and filtered responses](https://fetch.spec.whatwg.org/#responses)
 - [MDN — Response.type](https://developer.mozilla.org/en-US/docs/Web/API/Response/type)
@@ -1353,4 +1353,3 @@ Trước khi xử lý response trong ứng dụng, hãy kiểm tra:
 - [MDN — XMLHttpRequest](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest)
 - [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)
 - [MDN — Forbidden response header name](https://developer.mozilla.org/en-US/docs/Glossary/Forbidden_response_header_name)
-

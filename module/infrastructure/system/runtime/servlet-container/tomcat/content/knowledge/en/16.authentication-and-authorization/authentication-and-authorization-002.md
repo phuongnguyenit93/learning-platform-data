@@ -1,23 +1,23 @@
-# Security constraint trong web.xml
+# Security Constraints in web.xml
 
-Một ứng dụng web Java thường có cả tài nguyên công khai và những URL chỉ dành cho người dùng đã xác thực hoặc có vai trò phù hợp. Nếu chỉ kiểm tra quyền trong từng servlet, lập trình viên rất dễ bỏ sót một endpoint, một HTTP method, một JSP hoặc một đường dẫn mới được bổ sung. **Security constraint** trong WEB-INF/web.xml cho phép khai báo chính sách bảo vệ URL ở tầng Servlet container: Tomcat xem xét URL, HTTP method, yêu cầu xác thực, vai trò và mức bảo vệ kết nối trước khi chuyển request vào ứng dụng.
+A Java web application typically includes both public resources and URLs reserved for authenticated users or users with appropriate roles. If permission checks are placed only inside individual servlets, developers can easily miss an endpoint, an HTTP method, a JSP, or a newly added path. **Security constraint** in `WEB-INF/web.xml` allows declaring URL protection policies at the Servlet container layer: Tomcat evaluates the URL, HTTP method, authentication requirements, roles, and connection protection level before dispatching the request into the application.
 
-Security constraint là cơ chế **declarative security** trong Jakarta Servlet, không phải một thư viện phân quyền riêng của Tomcat. Tomcat triển khai các quy tắc đó và liên kết chúng với cơ chế xác thực do login-config chỉ định, cùng Realm cung cấp thông tin tài khoản/vai trò. Quy tắc có thể áp dụng cho servlet, JSP, tài nguyên tĩnh hoặc endpoint được định tuyến qua một servlet chung; điều quan trọng là URL pattern và method thực sự khớp request.
+Security constraint is a **declarative security** mechanism in Jakarta Servlet, not a proprietary Tomcat authorization library. Tomcat implements those rules and links them to the authentication mechanism specified by `login-config`, along with a Realm that supplies account/role information. Rules can apply to servlets, JSPs, static resources, or endpoints routed through a front servlet; what matters is that the URL pattern and method actually match the request.
 
-Bài học thuộc chương **Xác thực và phân quyền** của module RUNTIME_SERVLET_CONTAINER_TOMCAT. Trong phạm vi vận hành Apache Tomcat như servlet container Java, người học cần nối kiến thức về Context, connector, vòng đời Servlet, WAR, classloader và TLS với thiết kế bảo vệ tài nguyên, logging, triển khai và xử lý sự cố production.
+This lesson belongs to the **Authentication and Authorization** chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module. Within the scope of operating Apache Tomcat as a Java servlet container, learners need to connect knowledge of Contexts, connectors, Servlet lifecycle, WARs, classloaders, and TLS with resource protection design, logging, deployment, and production troubleshooting.
 
-Mục tiêu sau bài học: đọc và viết security-constraint đúng cấu trúc; phân biệt yêu cầu xác thực, kiểm tra vai trò và yêu cầu HTTPS; tránh HTTP method chưa được bảo vệ; hiểu mối liên hệ với Tomcat Realm; kiểm thử quyền truy cập một cách có hệ thống.
+Learning goals after this lesson: read and write well-structured `security-constraint` blocks; distinguish authentication requirements, role checks, and HTTPS requirements; avoid uncovered HTTP methods; understand the relationship with Tomcat Realms; and test access control systematically.
 
-## 1. Security constraint nằm ở đâu trong kiến trúc?
+## 1. Where do security constraints sit in the architecture?
 
-Một URL như /inventory/admin/reports có thể được xử lý theo chuỗi:
+A URL such as `/inventory/admin/reports` may be processed through this chain:
 
 ~~~text
 Client
   |
   | HTTP(S)
   v
-Reverse proxy / Load balancer (nếu có)
+Reverse proxy / Load balancer (if present)
   |
   v
 Tomcat Connector
@@ -26,11 +26,11 @@ Tomcat Connector
 Engine -> Host -> Context /inventory
   |
   v
-Security constraints của Context
-  |-- URL pattern + HTTP method có được bảo vệ không?
-  |-- Transport có đáp ứng yêu cầu không?
-  |-- Người dùng đã xác thực chưa?
-  |-- Principal có role phù hợp không?
+Context security constraints
+  |-- Are URL pattern + HTTP method protected?
+  |-- Does transport satisfy the requirement?
+  |-- Is the user authenticated?
+  |-- Does the Principal have the required role?
   |
   v
 Filter chain -> Servlet / JSP / static resource
@@ -39,24 +39,24 @@ Filter chain -> Servlet / JSP / static resource
 HTTP response
 ~~~
 
-Sơ đồ mang tính khái niệm: quá trình nhận dạng tài nguyên, xác thực, điều hướng sang HTTPS và các callback của container có thể khác về chi tiết theo loại authentication/connector. Điểm cốt lõi là security constraint do container thực thi, không phụ thuộc vào việc mỗi servlet tự gọi một hàm kiểm tra role.
+This diagram is conceptual: resource identification, authentication, HTTPS redirection, and container callbacks can differ in detail depending on authentication/connector types. The core point is that security constraints are enforced by the container, independent of whether each servlet manually calls a role-check function.
 
-Các thành phần liên quan:
+Components involved:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| WEB-INF/web.xml | Khai báo URL pattern, HTTP method, vai trò, transport guarantee và login-config |
-| Security constraint | Liên kết tài nguyên với chính sách truy cập |
-| Authenticator của Tomcat | Thực hiện cơ chế xác thực BASIC, FORM, CLIENT-CERT hoặc cơ chế được hỗ trợ |
-| Realm | Xác nhận identity và ánh xạ người dùng đến role phù hợp |
-| Connector/TLS | Tiếp nhận HTTP hoặc HTTPS; có thể chuyển hướng sang secure connector |
-| Ứng dụng/Filter | Thực hiện logic nghiệp vụ, kiểm tra quyền chi tiết đến từng đối tượng và các bảo vệ bổ sung |
+| `WEB-INF/web.xml` | Declares URL patterns, HTTP methods, roles, transport guarantees, and `login-config` |
+| Security constraint | Binds resources to an access policy |
+| Tomcat Authenticator | Executes BASIC, FORM, CLIENT-CERT, or other supported authentication mechanisms |
+| Realm | Verifies identity and maps the user to appropriate roles |
+| Connector/TLS | Accepts HTTP or HTTPS; can redirect to a secure connector |
+| Application/Filter | Executes business logic, fine-grained per-object permission checks, and additional protections |
 
-Security constraint không tạo tài khoản người dùng, không lưu password và không tự cấp role. Nó định nghĩa chính sách mà Tomcat dùng khi đánh giá một request.
+A security constraint does not create user accounts, store passwords, or grant roles on its own. It defines the policy Tomcat uses when evaluating a request.
 
-## 2. Cấu trúc security-constraint trong web.xml
+## 2. Structure of a security-constraint in web.xml
 
-Một security-constraint gồm những thành phần chính:
+A `security-constraint` consists of these core elements:
 
 ~~~xml
 <security-constraint>
@@ -75,21 +75,21 @@ Một security-constraint gồm những thành phần chính:
 </security-constraint>
 ~~~
 
-| Phần tử | Chức năng | Bắt buộc trong mỗi constraint? |
+| Element | Function | Required in every constraint? |
 |---|---|---|
-| security-constraint | Khối gắn chính sách với tài nguyên | Có |
-| web-resource-collection | Chọn URL và HTTP method cần áp dụng | Có ít nhất một collection |
-| web-resource-name | Tên mô tả tập tài nguyên | Có trong collection |
-| url-pattern | Đường dẫn tương đối với Context cần bảo vệ | Có ít nhất một pattern trong collection |
-| http-method / http-method-omission | Lọc theo phương thức HTTP | Không; bỏ cả hai thì áp dụng mọi method |
-| auth-constraint | Yêu cầu quyền truy cập theo role hoặc chặn hoàn toàn | Không; bỏ đi nghĩa là không áp điều kiện xác thực/role từ constraint đó |
-| user-data-constraint | Yêu cầu transport NONE, INTEGRAL hoặc CONFIDENTIAL | Không; bỏ đi nghĩa là không áp bảo đảm transport từ constraint đó |
+| `security-constraint` | Block attaching a policy to resources | Yes |
+| `web-resource-collection` | Selects URLs and HTTP methods to apply to | At least one collection required |
+| `web-resource-name` | Descriptive name for the resource collection | Required inside a collection |
+| `url-pattern` | Path relative to the Context to protect | At least one pattern required in a collection |
+| `http-method` / `http-method-omission` | Filters by HTTP method | No; omitting both applies to all methods |
+| `auth-constraint` | Requires role-based access or blocks access entirely | No; omitting it means this constraint imposes no auth/role condition |
+| `user-data-constraint` | Requires `NONE`, `INTEGRAL`, or `CONFIDENTIAL` transport | No; omitting it means this constraint imposes no transport guarantee |
 
-Trong một security-constraint có thể có nhiều web-resource-collection. Tuy nhiên, khi chính sách khác nhau cho nhiều URL, nên tách khối constraint thành những khối dễ hiểu và dễ kiểm thử hơn.
+A single `security-constraint` may contain multiple `web-resource-collection` blocks. However, when policies differ across URLs, splitting constraints into separate blocks makes them easier to understand and test.
 
-### 2.1. Ví dụ đầy đủ: chỉ ADMIN truy cập /admin/*
+### 2.1. Complete example: ADMIN-only access to /admin/*
 
-Với Tomcat 10.1 (Jakarta Servlet 6.0), một WEB-INF/web.xml tối giản:
+For Tomcat 10.1 (Jakarta Servlet 6.0), a minimal `WEB-INF/web.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -127,77 +127,77 @@ Với Tomcat 10.1 (Jakarta Servlet 6.0), một WEB-INF/web.xml tối giản:
 </web-app>
 ~~~
 
-Trong ví dụ này, request đến /inventory/admin/reports được Tomcat bảo vệ nếu WAR có context path /inventory:
+In this example, a request to `/inventory/admin/reports` is protected by Tomcat if the WAR has context path `/inventory`:
 
-- Mọi HTTP method khớp /admin/* đều chịu constraint vì không khai báo http-method.
-- Người dùng phải được xác thực và có role ADMIN.
-- Kết nối phải đáp ứng yêu cầu CONFIDENTIAL.
-- BASIC là cơ chế challenge/đăng nhập qua HTTP.
-- Role ADMIN phải được gán cho principal qua Realm hoặc cơ chế xác thực tương ứng.
+- Every HTTP method matching `/admin/*` is governed by the constraint because no `http-method` is declared.
+- The user must be authenticated and hold the `ADMIN` role.
+- The connection must satisfy the `CONFIDENTIAL` requirement.
+- `BASIC` is the HTTP challenge/login mechanism.
+- The `ADMIN` role must be assigned to the principal via a Realm or corresponding authentication mechanism.
 
-**Lưu ý:** realm-name trong login-config là tên realm hiển thị hoặc tên miền xác thực theo cơ chế HTTP; nó **không** trực tiếp chỉ định tên class hoặc vị trí cấu hình Tomcat Realm. Realm thực tế được cấu hình ở tầng Engine/Host/Context theo kiến trúc hệ thống.
+**Note:** `realm-name` in `login-config` is the display realm name or authentication protection space in the HTTP mechanism; it **does not** directly specify the class name or configuration location of the Tomcat Realm. The actual Realm is configured at the Engine/Host/Context level according to the system architecture.
 
-### 2.2. Phạm vi của một web.xml
+### 2.2. Scope of a web.xml
 
-WEB-INF/web.xml nằm trong một web application. Nó không tự bảo vệ các URL thuộc ứng dụng khác trên cùng Tomcat instance.
+`WEB-INF/web.xml` lives inside a single web application. It does not automatically protect URLs belonging to other applications on the same Tomcat instance.
 
-Ví dụ:
+Example:
 
 ~~~text
 Tomcat
 ├── Context /inventory
-│   └── WEB-INF/web.xml  -> bảo vệ /admin/*
+│   └── WEB-INF/web.xml  -> protects /admin/*
 └── Context /portal
-    └── WEB-INF/web.xml  -> chính sách độc lập
+    └── WEB-INF/web.xml  -> independent policy
 ~~~
 
-URL pattern /admin/* trong web.xml của Inventory ứng với /inventory/admin/* trên HTTP, không phải /admin/* tại root server và cũng không phải /portal/admin/*. Không thêm context path /inventory vào url-pattern trừ khi đó thực sự là một phần đường dẫn bên trong ứng dụng.
+The URL pattern `/admin/*` in Inventory's `web.xml` corresponds to `/inventory/admin/*` over HTTP, not `/admin/*` at the server root and not `/portal/admin/*`. Do not prepend the `/inventory` context path to `url-pattern` unless it is genuinely part of the path inside the application.
 
-## 3. web-resource-collection: URL nào được bảo vệ?
+## 3. web-resource-collection: which URLs are protected?
 
-web-resource-collection mô tả tập tài nguyên HTTP chịu constraint. Container đối chiếu URL pattern và HTTP method để xác định request có thuộc tập đó không.
+`web-resource-collection` describes the set of HTTP resources subject to a constraint. The container evaluates the URL pattern and HTTP method to determine whether a request falls into that set.
 
-Các dạng URL pattern quen thuộc:
+Familiar URL pattern forms:
 
-| Pattern | Ý nghĩa thường dùng | Ví dụ |
+| Pattern | Common meaning | Example |
 |---|---|---|
-| /admin/* | Nhánh URL bắt đầu từ /admin theo quy tắc path-prefix mapping | /admin/reports, /admin/users |
-| /reports/export | Một đường dẫn chính xác | /reports/export |
-| *.jsp | Các URL có phần mở rộng .jsp theo quy tắc extension mapping | /views/status.jsp |
-| /* | Phạm vi rộng của ứng dụng | /, /api/orders, /admin |
+| `/admin/*` | URL branch starting with `/admin` per path-prefix mapping rules | `/admin/reports`, `/admin/users` |
+| `/reports/export` | An exact path | `/reports/export` |
+| `*.jsp` | URLs with the `.jsp` extension per extension mapping rules | `/views/status.jsp` |
+| `/*` | Broad scope across the application | `/`, `/api/orders`, `/admin` |
 
-Pattern cần tuân theo ngữ nghĩa URL mapping của Servlet, **không phải biểu thức chính quy**. Một pattern kiểu /admin/** hoặc /admin/[0-9]+ không tự có nghĩa như Ant matcher hoặc regex trong một framework.
+Patterns must follow Servlet URL mapping semantics, **not regular expressions**. A pattern like `/admin/**` or `/admin/[0-9]+` does not carry Ant-matcher or framework regex semantics automatically.
 
-### 3.1. Context path, path parameter và URL normalization
+### 3.1. Context paths, path parameters, and URL normalization
 
-Tomcat áp security constraint lên URL theo quy tắc mapping/normalization của Servlet container. Reverse proxy có thể xử lý URL khác Tomcat, đặc biệt với encoded path, path parameter hoặc ký tự bất thường. Nếu proxy có rule chặn URL riêng nhưng Tomcat hiểu một đường dẫn tương đương khác, có thể phát sinh policy mismatch.
+Tomcat applies security constraints to URLs according to Servlet container mapping/normalization rules. A reverse proxy may process URLs differently from Tomcat, especially with encoded paths, path parameters, or unusual characters. If the proxy has its own URL-blocking rules while Tomcat interprets an equivalent path differently, a policy mismatch can arise.
 
-Với ứng dụng nhạy cảm:
+For sensitive applications:
 
-- Đặt constraint trong Tomcat cho tài nguyên nội bộ thay vì chỉ dựa vào rule của proxy.
-- Đồng nhất cách proxy và Tomcat chuyển tiếp đường dẫn, path parameter và encoding.
-- Kiểm thử path dễ nhầm: slash, dấu chấm, encoded segment và pathInfo.
-- Không cho phép upload hoặc static file path tùy ý vượt ra ngoài tập URL đã thiết kế.
+- Place constraints in Tomcat for internal resources rather than relying solely on proxy rules.
+- Align how the proxy and Tomcat forward paths, path parameters, and encoding.
+- Test ambiguous paths: slashes, dots, encoded segments, and `pathInfo`.
+- Do not allow arbitrary upload or static file paths to escape the designed URL set.
 
-### 3.2. URL pattern không thay thế phân quyền dữ liệu
+### 3.2. URL patterns do not replace data-level authorization
 
-Constraint /api/orders/* có thể yêu cầu role USER, nhưng không xác nhận người dùng A có quyền xem đơn hàng của người B. Quyền theo object/tenant/resource ID vẫn phải được kiểm tra trong tầng nghiệp vụ hoặc một policy engine đáng tin cậy.
+A constraint `/api/orders/*` can require the `USER` role, but it does not verify whether user A is allowed to view user B's order. Object/tenant/resource-ID permissions still must be checked in the business layer or a trusted policy engine.
 
-Khai báo role ở URL là một lớp bảo vệ, không giải quyết toàn bộ vấn đề IDOR hoặc multi-tenant authorization.
+Declaring roles on URLs is one protective layer; it does not solve IDOR or multi-tenant authorization on its own.
 
-## 4. Auth-constraint: ba trạng thái không được nhầm
+## 4. Auth-constraint: three states not to confuse
 
-Một lỗi cấu hình nghiêm trọng là coi bỏ auth-constraint và khai báo auth-constraint rỗng là cùng một hành vi.
+A serious configuration mistake is treating an omitted `auth-constraint` and an empty `auth-constraint` as the same behavior.
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| Không có auth-constraint | Constraint này không yêu cầu xác thực/role; có thể chỉ yêu cầu transport |
-| Có auth-constraint nhưng không chứa role-name | Không cho ai truy cập tài nguyên tương ứng; access precluded |
-| Có auth-constraint chứa role-name | Chỉ cho principal có role phù hợp (hoặc theo special role) truy cập |
+| No `auth-constraint` | This constraint requires no authentication/role; it may only enforce transport |
+| `auth-constraint` present with no `role-name` | No one is allowed to access the corresponding resources; access precluded |
+| `auth-constraint` containing `role-name` | Only principals with a matching role (or per special role rules) may access |
 
-### 4.1. Không có auth-constraint
+### 4.1. No auth-constraint
 
-Ví dụ chỉ bắt buộc HTTPS:
+Example requiring HTTPS only:
 
 ~~~xml
 <security-constraint>
@@ -211,9 +211,9 @@ Ví dụ chỉ bắt buộc HTTPS:
 </security-constraint>
 ~~~
 
-Đây **không** phải chính sách yêu cầu đăng nhập. Tài nguyên vẫn có thể truy cập không cần xác thực, miễn đáp ứng yêu cầu transport.
+This is **not** a login-requiring policy. The resource remains accessible without authentication as long as the transport requirement is satisfied.
 
-### 4.2. Auth-constraint rỗng: chặn mọi truy cập
+### 4.2. Empty auth-constraint: blocks all access
 
 ~~~xml
 <security-constraint>
@@ -225,11 +225,11 @@ Ví dụ chỉ bắt buộc HTTPS:
 </security-constraint>
 ~~~
 
-Theo Servlet specification, auth-constraint không chứa role-name có nghĩa không một người dùng nào được phép truy cập những request thuộc constraint đó. Kết quả điển hình là HTTP 403, kể cả khi client đã xác thực thành công và có các role khác.
+Per the Servlet specification, an `auth-constraint` with no `role-name` means no user is permitted to access requests matching that constraint. The typical result is HTTP 403, even when the client has authenticated successfully and holds other roles.
 
-Đây có thể là cách khóa một nhánh URL hoàn toàn, nhưng đừng dùng khi mục đích là “mọi người đã đăng nhập được truy cập”.
+This can be used to lock down a URL branch completely, but never use it when the intent is "any logged-in user may access."
 
-### 4.3. Auth-constraint có role-name
+### 4.3. Auth-constraint with role-name
 
 ~~~xml
 <auth-constraint>
@@ -238,16 +238,16 @@ Theo Servlet specification, auth-constraint không chứa role-name có nghĩa k
 </auth-constraint>
 ~~~
 
-Principal chỉ cần có ít nhất một trong các role được phép. Một tài khoản không có ADMIN hoặc SUPPORT bị từ chối dù username/password đúng.
+The principal only needs at least one of the allowed roles. An account without `ADMIN` or `SUPPORT` is denied even with a valid username/password.
 
-### 4.4. Ý nghĩa đặc biệt của * và **
+### 4.4. Special meaning of * and **
 
-Servlet specification quy định hai role-name đặc biệt:
+The Servlet specification defines two special `role-name` values:
 
-- **\***: đại diện tập các security role được khai báo trong ứng dụng. Không có nghĩa “mọi người trên Internet”, và theo cấu hình mặc định tuân chuẩn của Tomcat không đơn giản là mọi tài khoản đã đăng nhập.
-- **\*\***: đại diện cho **mọi người dùng đã xác thực**, không phụ thuộc role, theo quy tắc của Servlet specification.
+- **\***: represents the set of security roles declared in the application. It does not mean "anyone on the Internet," and under Tomcat's default spec-compliant configuration it does not simply mean any logged-in account.
+- **\*\***: represents **any authenticated user**, regardless of role, per the Servlet specification rules.
 
-Ví dụ chỉ cần xác thực:
+Example requiring authentication only:
 
 ~~~xml
 <security-constraint>
@@ -261,15 +261,15 @@ Ví dụ chỉ cần xác thực:
 </security-constraint>
 ~~~
 
-Không cố ý khai báo application security-role có tên ** nếu muốn dùng ngữ nghĩa đặc biệt “any authenticated user”; trường hợp khai báo một role thực sự mang tên đó có các quy tắc riêng. Khi kiểm thử, phân biệt anonymous, authenticated no-role và authenticated with-role.
+Do not intentionally declare an application `security-role` named `**` if you want the special "any authenticated user" semantics; declaring an actual role with that name triggers distinct rules. When testing, distinguish anonymous, authenticated no-role, and authenticated with-role users.
 
-Tomcat Realm có thuộc tính mở rộng như allRolesMode cho việc diễn giải wildcard *, nhưng thay đổi đó là quyết định đặc thù của Tomcat. Muốn cấu hình có thể mang sang container khác, nên tuân theo ngữ nghĩa trong Servlet specification.
+Tomcat Realms provide extension attributes such as `allRolesMode` for interpreting the `*` wildcard, but changing that is a Tomcat-specific decision. To keep configurations portable across containers, adhere to the Servlet specification semantics.
 
-## 5. HTTP method: tránh lộ những đường đi chưa được bảo vệ
+## 5. HTTP methods: avoiding exposed unprotected paths
 
-Một security-constraint bảo vệ cặp **URL pattern + HTTP method**. Nếu không khai báo http-method hay http-method-omission trong web-resource-collection, constraint áp dụng cho **mọi HTTP method**, kể cả những method mở rộng mà container có thể nhận diện.
+A `security-constraint` protects a **URL pattern + HTTP method** pair. If neither `http-method` nor `http-method-omission` is declared in `web-resource-collection`, the constraint applies to **all HTTP methods**, including extension methods the container may recognize.
 
-Đây thường là lựa chọn an toàn và dễ hiểu nhất nếu toàn bộ nhánh URL có cùng chính sách:
+This is usually the safest and clearest choice when an entire URL branch shares one policy:
 
 ~~~xml
 <web-resource-collection>
@@ -278,9 +278,9 @@ Một security-constraint bảo vệ cặp **URL pattern + HTTP method**. Nếu 
 </web-resource-collection>
 ~~~
 
-### 5.1. Chỉ liệt kê GET là một lỗi phổ biến
+### 5.1. Listing only GET is a common mistake
 
-Ví dụ:
+Example:
 
 ~~~xml
 <security-constraint>
@@ -295,13 +295,13 @@ Ví dụ:
 </security-constraint>
 ~~~
 
-Constraint này **chỉ bảo vệ GET** ở pattern đã nêu. Nếu không có constraint khác, các phương thức POST, PUT, DELETE, HEAD, OPTIONS hoặc method mở rộng có thể trở thành **uncovered HTTP methods**.
+This constraint **protects only GET** on the stated pattern. Without another constraint, `POST`, `PUT`, `DELETE`, `HEAD`, `OPTIONS`, or extension methods can become **uncovered HTTP methods**.
 
-Không dựa vào giả định “servlet chỉ viết doGet nên HEAD chắc chắn cũng được bảo vệ”: đối chiếu security constraint theo HTTP method là một bước riêng, còn HttpServlet có thể hỗ trợ HEAD theo cơ chế xử lý doGet. Việc không bảo vệ HEAD có thể tạo hành vi khác dự kiến.
+Do not assume "the servlet only implements `doGet`, so `HEAD` is surely protected too": evaluating security constraints by HTTP method is a separate step, while `HttpServlet` can support `HEAD` via its `doGet` handling mechanism. Leaving `HEAD` unprotected can produce unintended behavior.
 
-### 5.2. http-method-omission là gì?
+### 5.2. What is http-method-omission?
 
-http-method-omission có nghĩa là constraint áp dụng cho tất cả phương thức **ngoại trừ** method được nêu.
+`http-method-omission` means the constraint applies to all methods **except** the listed method.
 
 ~~~xml
 <security-constraint>
@@ -314,57 +314,57 @@ http-method-omission có nghĩa là constraint áp dụng cho tất cả phươn
 </security-constraint>
 ~~~
 
-Ví dụ trên chặn mọi method khác GET, nhưng **GET không được constraint này bảo vệ**. Nếu GET cần xác thực, phải có constraint khác áp dụng cho GET. Tránh trộn http-method và http-method-omission trong cùng web-resource-collection; hãy chia các collection/constraint theo ngữ nghĩa mà schema hỗ trợ.
+The example above blocks every method other than `GET`, yet **GET is not protected by this constraint**. If `GET` needs authentication, another constraint must apply to `GET`. Avoid mixing `http-method` and `http-method-omission` inside the same `web-resource-collection`; split collections/constraints according to the schema's semantics.
 
 ### 5.3. deny-uncovered-http-methods
 
-Servlet specification hỗ trợ phần tử cấp web-app:
+The Servlet specification supports the `web-app`-level element:
 
 ~~~xml
 <deny-uncovered-http-methods />
 ~~~
 
-Khi cờ này được đặt, những method không được bảo vệ bởi các constraint kết hợp tại một URL pattern đã bị constrain sẽ bị container từ chối với HTTP 403.
+When this flag is set, methods not covered by combined constraints at an already constrained URL pattern are rejected by the container with HTTP 403.
 
-**Quan trọng:** cờ này không biến mọi URL công khai của ứng dụng thành URL cần xác thực. Nó chỉ giúp từ chối các method bị bỏ trống trong chính sách của các URL pattern có constraint. Không coi nó là giải pháp thay cho việc thiết kế chính sách rõ ràng.
+**Important:** this flag does not turn every public URL of the application into an authenticated URL. It only rejects methods left uncovered in policies on constrained URL patterns. Do not treat it as a replacement for designing clear policies.
 
-Ví dụ mong muốn cho /reports/*:
+Desired policy example for `/reports/*`:
 
-| Method | Chính sách dự kiến |
+| Method | Expected policy |
 |---|---|
-| GET | Role REPORTER |
-| HEAD | Role REPORTER hoặc policy riêng nhất quán |
-| POST | Chặn nếu không hỗ trợ |
-| PUT / PATCH / DELETE | Chặn nếu không hỗ trợ |
-| OPTIONS | Đánh giá xử lý CORS/preflight và chính sách rõ ràng |
-| Method khác | Chặn nếu không được thiết kế hỗ trợ |
+| `GET` | `REPORTER` role |
+| `HEAD` | `REPORTER` role or consistent dedicated policy |
+| `POST` | Block if unsupported |
+| `PUT` / `PATCH` / `DELETE` | Block if unsupported |
+| `OPTIONS` | Evaluate CORS/preflight handling and explicit policy |
+| Other methods | Block if not designed to be supported |
 
-Cách đơn giản hơn trong nhiều hệ thống là bảo vệ **mọi method** của nhánh /reports/* theo role, rồi để servlet/filter/router từ chối phương thức không hỗ trợ. Nếu cần policy khác nhau theo method, hãy khai báo đầy đủ các trường hợp và thử nghiệm với method thật.
+A simpler approach in many systems is to protect **every method** under `/reports/*` by role, then let the servlet/filter/router reject unsupported methods. If per-method policies are needed, declare every case completely and test with real methods.
 
-### 5.4. Những gì cần kiểm thử
+### 5.4. What to test
 
-- GET có bị yêu cầu đăng nhập khi chưa có principal không?
-- HEAD có cùng chính sách mà ứng dụng mong muốn không?
-- POST/PUT/PATCH/DELETE có bị chặn khi không có role phù hợp không?
-- OPTIONS có bị ảnh hưởng đến CORS preflight không?
-- Các method không hỗ trợ trả kết quả phù hợp 403/405/501 tùy rule và tầng xử lý không?
+- Does `GET` require login when no principal is present?
+- Does `HEAD` follow the policy the application expects?
+- Are `POST`/`PUT`/`PATCH`/`DELETE` blocked without the appropriate role?
+- Is `OPTIONS` affecting CORS preflight?
+- Do unsupported methods return 403/405/501 as expected depending on rules and handling layers?
 
-Không dùng 405 (Method Not Allowed) như bằng chứng rằng security-constraint đã hoạt động. 405 có thể chỉ là servlet/router không có handler cho method đó; nếu sau này có handler mới, phương thức vốn uncovered có thể bị lộ.
+Do not use 405 (Method Not Allowed) as proof that `security-constraint` worked. A 405 may simply mean the servlet/router has no handler for that method; if a handler is added later, the previously uncovered method could be exposed.
 
-## 6. Nhiều constraint trùng URL: quy tắc kết hợp
+## 6. Multiple constraints on overlapping URLs: combining rules
 
-Một web application có thể định nghĩa nhiều security-constraint chồng lấn. Đặc tả Servlet có quy tắc **combining constraints** cho một cặp URL pattern và HTTP method. Đừng giả định container đơn giản chọn block cuối trong web.xml.
+A web application can define multiple overlapping `security-constraint` blocks. The Servlet specification defines rules for **combining constraints** for a URL pattern and HTTP method pair. Never assume the container simply picks the last block in `web.xml`.
 
-Những điểm cần nhớ khi nhiều constraint áp dụng cho cùng pattern/method:
+Key points when multiple constraints apply to the same pattern/method:
 
-- Các role được phép từ những auth-constraint chứa role thường được **hợp** với nhau.
-- Nếu một constraint không có auth-constraint, tổ hợp trong tình huống được đặc tả có thể cho phép truy cập **không xác thực**; đừng nghĩ thêm role ở block khác luôn thu hẹp được.
-- Nếu có auth-constraint **rỗng** áp dụng, nó có thể áp đặt nghĩa deny-all trong tổ hợp.
-- Role đặc biệt ** có thể làm điều kiện role trở thành “bất kỳ người dùng đã xác thực”.
-- User-data-constraint cũng được kết hợp theo quy tắc của Servlet specification, không phải luôn “constraint nghiêm ngặt nhất thắng”.
-- Khi nhiều URL pattern khác nhau cùng có vẻ khớp một request, phải xét quy tắc URL pattern **best match** trước khi đánh giá policy của pattern đó.
+- Permitted roles from `auth-constraint` blocks containing roles are typically **unioned**.
+- If one constraint has no `auth-constraint`, the combination under specified conditions may allow **unauthenticated** access; do not assume adding roles in another block always narrows it.
+- If an **empty** `auth-constraint` applies, it can impose deny-all semantics in the combination.
+- The special role `**` can turn the role requirement into "any authenticated user."
+- `user-data-constraint` is also combined according to Servlet specification rules, not always "strictest constraint wins."
+- When multiple distinct URL patterns seem to match a request, URL pattern **best match** rules must be evaluated before applying that pattern's policy.
 
-Ví dụ hai constraint độc lập trên cùng /reports/*:
+Example of two independent constraints on the same `/reports/*`:
 
 ~~~xml
 <security-constraint>
@@ -388,15 +388,15 @@ Ví dụ hai constraint độc lập trên cùng /reports/*:
 </security-constraint>
 ~~~
 
-Với pattern và method cùng áp dụng, tập role được phép gồm AUDITOR **hoặc** ADMIN, không phải yêu cầu đồng thời cả hai role.
+With the same pattern and method applying, the allowed roles are `AUDITOR` **or** `ADMIN`, not requiring both simultaneously.
 
-Nếu chính sách thực sự cần điều kiện AND của nhiều quyền, ownership, tenant hoặc trạng thái nghiệp vụ, phải thực hiện ở tầng phân quyền ứng dụng phù hợp. web.xml chỉ biểu diễn những constraint mà Servlet specification hỗ trợ.
+If a policy truly requires an AND condition across multiple permissions, ownership, tenants, or business state, implement it in the appropriate application authorization layer. `web.xml` expresses only the constraints supported by the Servlet specification.
 
-Một cấu hình có nhiều pattern chồng lấn cần được kiểm tra cả case “best match” và case method coverage. Thực tế production nên giảm sự chồng lấn không cần thiết để người vận hành đọc cấu hình và dự đoán quyền truy cập dễ hơn.
+Configurations with overlapping patterns must be tested for both "best match" and method-coverage cases. In production, reduce unnecessary overlap so operators can read the configuration and predict access easily.
 
-## 7. User-data-constraint: bảo vệ đường truyền
+## 7. User-data-constraint: protecting the transport
 
-user-data-constraint không quyết định ai được phép truy cập. Nó mô tả mức bảo đảm cho **kênh truyền dữ liệu**.
+`user-data-constraint` does not decide who is allowed access. It describes the guarantee required for the **data transport channel**.
 
 ~~~xml
 <user-data-constraint>
@@ -404,19 +404,19 @@ user-data-constraint không quyết định ai được phép truy cập. Nó m�
 </user-data-constraint>
 ~~~
 
-Ba giá trị:
+Three values:
 
-| Giá trị | Ý nghĩa đặc tả | Cách hiểu khi vận hành Tomcat |
+| Value | Specification meaning | Operational meaning in Tomcat |
 |---|---|---|
-| NONE | Không yêu cầu bảo đảm transport đặc biệt | Có thể chấp nhận HTTP thường |
-| INTEGRAL | Yêu cầu bảo đảm tính toàn vẹn trong truyền tải | Thường cần secure transport theo triển khai |
-| CONFIDENTIAL | Yêu cầu bảo mật nội dung khi truyền tải | Thường yêu cầu HTTPS/TLS |
+| `NONE` | No special transport guarantee required | Plain HTTP may be accepted |
+| `INTEGRAL` | Requires data integrity in transit | Typically requires secure transport depending on deployment |
+| `CONFIDENTIAL` | Requires confidentiality of contents in transit | Typically requires HTTPS/TLS |
 
-INTEGRAL và CONFIDENTIAL không thay thế xác thực người dùng hoặc kiểm tra role. Một URL công khai cũng có thể bắt buộc HTTPS để bảo vệ cookie và dữ liệu truyền tải.
+`INTEGRAL` and `CONFIDENTIAL` do not replace user authentication or role checks. A public URL may also mandate HTTPS to protect cookies and data in transit.
 
-### 7.1. Chuyển hướng từ HTTP sang HTTPS
+### 7.1. Redirecting from HTTP to HTTPS
 
-Với Tomcat trực tiếp nhận HTTP và HTTPS, có thể cấu hình hai connector theo topology thực tế:
+When Tomcat directly receives HTTP and HTTPS, two connectors can be configured according to actual topology:
 
 ~~~xml
 <Connector
@@ -437,46 +437,46 @@ Với Tomcat trực tiếp nhận HTTP và HTTPS, có thể cấu hình hai conn
 </Connector>
 ~~~
 
-Ví dụ chỉ thể hiện vị trí các thuộc tính liên quan; certificate, private key, TLS protocol, cipher và quyền file phải được cấu hình thực tế theo hướng dẫn TLS của Tomcat. Không đưa private key vào repository.
+This example only shows where the relevant attributes live; certificates, private keys, TLS protocols, ciphers, and file permissions must be configured according to Tomcat's TLS documentation. Never store private keys in the repository.
 
-Khi request tới HTTP Connector khớp một security-constraint yêu cầu secure transport, Tomcat có thể chuyển hướng sang port redirectPort. Nếu cổng HTTPS không hoạt động hoặc DNS/proxy mapping sai, client sẽ không truy cập được. Đừng coi redirectPort là cách “bật HTTPS”: nó chỉ chỉ định cổng đích cho điều hướng trong trường hợp tương ứng.
+When a request arrives at the HTTP Connector matching a `security-constraint` that requires secure transport, Tomcat can redirect to `redirectPort`. If the HTTPS port is down or DNS/proxy mapping is wrong, clients will fail to connect. Do not mistake `redirectPort` for "enabling HTTPS": it only specifies the target port for redirection when applicable.
 
-### 7.2. TLS kết thúc tại reverse proxy
+### 7.2. TLS termination at a reverse proxy
 
-Một topology phổ biến:
+A common topology:
 
 ~~~text
-Browser -- HTTPS --> Reverse proxy -- HTTP nội bộ --> Tomcat
+Browser -- HTTPS --> Reverse proxy -- internal HTTP --> Tomcat
 ~~~
 
-Trong mô hình này, Tomcat có thể nhìn request upstream là HTTP mặc dù browser đã kết nối HTTPS tới proxy. Nếu Tomcat vẫn đánh giá request là không secure, constraint CONFIDENTIAL có thể tạo redirect loop hoặc redirect về cổng/hostname sai.
+In this model, Tomcat may see the upstream request as HTTP even though the browser connected over HTTPS to the proxy. If Tomcat still evaluates the request as insecure, a `CONFIDENTIAL` constraint can trigger a redirect loop or redirect to the wrong port/hostname.
 
-Hãy thiết kế rõ cách truyền thông tin scheme/host gốc từ **proxy đáng tin cậy** đến Tomcat. Các cơ chế có thể liên quan đến connector proxy settings, RemoteIpValve hoặc việc tách connector nhận traffic secure/insecure. Chỉ tin forwarded headers từ địa chỉ proxy được phép; đừng để client Internet tự giả mạo X-Forwarded-Proto và khiến Tomcat coi một request thường là secure.
+Explicitly design how the original scheme/host is communicated from a **trusted proxy** to Tomcat. Mechanisms can involve connector proxy settings, `RemoteIpValve`, or separating connectors for secure vs. insecure traffic. Trust forwarded headers only from authorized proxy addresses; never let Internet clients forge `X-Forwarded-Proto` and trick Tomcat into treating a plain request as secure.
 
-Bên cạnh đó:
+Additionally:
 
-- Kênh proxy–Tomcat phải được giới hạn mạng hoặc bảo vệ TLS/mTLS theo yêu cầu.
-- Backend Connector không nên bị truy cập trực tiếp từ Internet để bỏ qua lớp proxy.
-- Các redirect phải được kiểm tra bằng hostname public, không chỉ localhost.
-- Cookie session phải có thuộc tính Secure/HttpOnly phù hợp và được xử lý nhất quán với TLS termination.
-- Rule ở reverse proxy và constraint ở Tomcat cần có cùng cách hiểu URL/normalization.
+- The proxy–Tomcat channel must be network-restricted or protected with TLS/mTLS as required.
+- The backend Connector should not be directly reachable from the Internet to bypass the proxy.
+- Redirects must be tested using the public hostname, not just `localhost`.
+- Session cookies must carry appropriate `Secure`/`HttpOnly` attributes and be handled consistently with TLS termination.
+- Reverse proxy rules and Tomcat constraints must share the same URL/normalization behavior.
 
-### 7.3. CONFIDENTIAL không thay thế những biện pháp khác
+### 7.3. CONFIDENTIAL does not replace other controls
 
-HTTPS bảo vệ dữ liệu khi truyền, nhưng không ngăn người dùng đã xác thực truy cập dữ liệu của người khác, không tự chống CSRF/XSS và không thay thế cấu hình session cookie an toàn. Cần kết hợp phân quyền nghiệp vụ, validation, CSRF protection, session management và logging.
+HTTPS protects data in transit, but it does not stop an authenticated user from accessing another user's data, does not prevent CSRF/XSS by itself, and does not replace secure session cookie configuration. Combine business authorization, validation, CSRF protection, session management, and logging.
 
-## 8. login-config: Tomcat xác thực người dùng bằng cách nào?
+## 8. login-config: how does Tomcat authenticate users?
 
-login-config chỉ định cơ chế **authentication** cho container-managed security của ứng dụng. Các cơ chế tiêu biểu:
+`login-config` specifies the **authentication** mechanism for the application's container-managed security. Typical mechanisms:
 
-| auth-method | Đặc điểm | Lưu ý |
+| `auth-method` | Characteristics | Notes |
 |---|---|---|
-| BASIC | HTTP Authorization header và challenge WWW-Authenticate | Chỉ sử dụng qua HTTPS trên mạng không tin cậy; client có thể gửi credential mỗi request |
-| FORM | Form HTML với action j_security_check và session | Cần thiết kế trang đăng nhập/lỗi, cookie và CSRF protection cho hành động nghiệp vụ |
-| CLIENT-CERT | Xác thực bằng chứng thư client qua TLS | Cần cấu hình client certificate validation và ánh xạ principal/role |
-| DIGEST | HTTP Digest authentication | Khả năng hỗ trợ/client và mức độ an toàn cần được cân nhắc; không ưu tiên cho thiết kế mới |
+| `BASIC` | HTTP `Authorization` header and `WWW-Authenticate` challenge | Use only over HTTPS on untrusted networks; clients may send credentials on every request |
+| `FORM` | HTML form with `j_security_check` action and session | Requires login/error page design, cookies, and CSRF protection for business actions |
+| `CLIENT-CERT` | Authentication via client certificate over TLS | Requires client certificate validation and principal/role mapping |
+| `DIGEST` | HTTP Digest authentication | Client support and security strength must be weighed; not preferred for new designs |
 
-Tomcat có thể hỗ trợ các cách xác thực khác qua Valve/Authenticator/SSO hoặc framework bên ngoài. Những cơ chế đó không đồng nghĩa web.xml tự xử lý OAuth2/OIDC bearer token; cần có giải pháp integration riêng.
+Tomcat may support other authentication methods via Valves/Authenticators/SSO or external frameworks. Those mechanisms do not mean `web.xml` handles OAuth2/OIDC bearer tokens natively; a separate integration solution is needed.
 
 ### 8.1. BASIC authentication
 
@@ -487,11 +487,11 @@ Tomcat có thể hỗ trợ các cách xác thực khác qua Valve/Authenticator
 </login-config>
 ~~~
 
-Khi truy cập URL được bảo vệ mà chưa có credential, container thường trả HTTP 401 cùng WWW-Authenticate challenge. Người dùng đã xác thực nhưng thiếu role cần thiết thường nhận HTTP 403. Dùng HTTPS vì BASIC mã hóa credential theo định dạng vận chuyển, không mã hóa bí mật thay cho TLS.
+When accessing a protected URL without credentials, the container typically returns HTTP 401 with a `WWW-Authenticate` challenge. An authenticated user lacking the required role usually receives HTTP 403. Use HTTPS because BASIC encodes credentials for transport rather than encrypting secrets in place of TLS.
 
 ### 8.2. FORM authentication
 
-Trong web.xml:
+In `web.xml`:
 
 ~~~xml
 <login-config>
@@ -503,89 +503,89 @@ Trong web.xml:
 </login-config>
 ~~~
 
-Một trang login.jsp tối giản đặt tại **root của Context**:
+A minimal `login.jsp` placed at the **Context root**:
 
 ~~~jsp
 <%@ page contentType="text/html; charset=UTF-8" %>
 <!DOCTYPE html>
-<html lang="vi">
-<head><meta charset="UTF-8"><title>Đăng nhập</title></head>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Sign In</title></head>
 <body>
   <form method="post" action="j_security_check">
-    <label>Tài khoản
+    <label>Username
       <input type="text" name="j_username" autocomplete="username">
     </label>
-    <label>Mật khẩu
+    <label>Password
       <input type="password" name="j_password"
              autocomplete="current-password">
     </label>
-    <button type="submit">Đăng nhập</button>
+    <button type="submit">Sign In</button>
   </form>
 </body>
 </html>
 ~~~
 
-Form sử dụng các tên trường j_username và j_password mà container mong đợi. Với trang login.jsp đặt ở root, action tương đối j_security_check giải quyết trong Context tương ứng; nếu đổi vị trí trang, hãy xây dựng URL submit theo context path chính xác. Form ví dụ chỉ minh họa cơ chế đăng nhập, không phải mẫu giao diện production hoàn chỉnh.
+The form uses the field names `j_username` and `j_password` expected by the container. With `login.jsp` at the root, the relative action `j_security_check` resolves within the Context; if you relocate the page, construct the submit URL using the exact context path. This sample form illustrates only the login mechanism, not a complete production UI template.
 
-**Tránh bảo vệ trang login và error page bằng cùng constraint bắt buộc đăng nhập**, gây vòng lặp. Hai trang này cần có thể phục vụ khi người dùng chưa xác thực. Tuy vậy, không được cho phép trang login ghi thông tin nhạy cảm ra log hoặc đi qua HTTP thường.
+**Avoid protecting the login page and error page with the same constraint requiring login**, which causes a loop. Both pages must be servable while the user is unauthenticated. Still, never allow the login page to log sensitive data or travel over plain HTTP.
 
-Với FORM auth, status/redirect tùy bước đăng nhập và trạng thái session có thể khác BASIC: không áp tiêu chí “mọi request chưa login phải trả 401” cho FORM. Hãy kiểm tra chuyển hướng tới login page, submit credential, quay lại URL đã yêu cầu và trạng thái 403 cho người thiếu quyền.
+With FORM auth, status codes and redirects vary by login step and session state compared to BASIC: do not apply a rule like "every unauthenticated request must return 401" to FORM. Verify the redirect to the login page, credential submission, return to the requested URL, and 403 status for unauthorized users.
 
-## 9. security-role và Tomcat Realm
+## 9. security-role and Tomcat Realm
 
-security-role khai báo **vai trò logic của ứng dụng**:
+`security-role` declares the **logical roles of the application**:
 
 ~~~xml
 <security-role>
-    <description>Người quản trị Inventory</description>
+    <description>Inventory Administrator</description>
     <role-name>ADMIN</role-name>
 </security-role>
 
 <security-role>
-    <description>Người xem báo cáo</description>
+    <description>Report Viewer</description>
     <role-name>REPORTER</role-name>
 </security-role>
 ~~~
 
-Nó **không** tạo ra tài khoản ADMIN hoặc REPORTER. Tomcat cần một Realm hoặc cơ chế tương đương để xác thực identity và ánh xạ các role.
+It **does not** create `ADMIN` or `REPORTER` accounts. Tomcat needs a Realm or equivalent mechanism to authenticate identities and map roles.
 
-### 9.1. Realm là gì?
+### 9.1. What is a Realm?
 
-Realm trong Tomcat là thành phần tích hợp với nguồn danh tính/vai trò, chẳng hạn user database, JDBC/DataSource, LDAP/JNDI hoặc cơ chế tùy chỉnh. Realm có thể đặt ở phạm vi Engine, Host hoặc Context tùy nhu cầu chia sẻ và cô lập.
+A Realm in Tomcat is a component integrating with an identity/role source, such as a user database, JDBC/DataSource, LDAP/JNDI, or a custom mechanism. A Realm can be placed at Engine, Host, or Context scope depending on sharing and isolation requirements.
 
-Ví dụ mang tính cấu trúc:
+Structural example:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.UserDatabaseRealm"
        resourceName="UserDatabase" />
 ~~~
 
-Ví dụ này chỉ minh họa loại Realm; UserDatabase Resource phải tồn tại và được cấu hình đúng trong Tomcat nếu sử dụng. Với production, thường cần hệ thống danh tính có chính sách mật khẩu, rotation, phân quyền và audit được quản lý tập trung.
+This example only illustrates the Realm type; the `UserDatabase` Resource must exist and be configured properly in Tomcat if used. Production environments typically require an identity system with centrally managed password policies, rotation, authorization, and auditing.
 
-Không coi file tomcat-users.xml chứa tài khoản mẫu là cơ sở xác thực production mặc định. Không ghi credential thật vào lesson, log, source repository hoặc command line khi kiểm thử.
+Do not treat a `tomcat-users.xml` file containing sample accounts as a default production authentication backend. Never place real credentials into lessons, logs, source repositories, or command lines during testing.
 
-### 9.2. Role phải khớp chính xác
+### 9.2. Roles must match exactly
 
-Nếu security-constraint yêu cầu ADMIN nhưng Realm chỉ cấp role admin hoặc MANAGER, người dùng có thể xác thực thành công mà vẫn bị từ chối 403. Role name cần thống nhất theo hợp đồng ứng dụng, đồng thời mapping principal-to-role phải được kiểm tra ở runtime.
+If `security-constraint` requires `ADMIN` while the Realm only grants `admin` or `MANAGER`, a user may authenticate successfully yet still be denied with 403. Role names must agree with the application contract, and principal-to-role mapping must be verified at runtime.
 
-Khi debug, kiểm tra:
+When debugging, check:
 
-1. Request có principal đã xác thực hay chưa?
-2. Principal thuộc Realm/identity provider nào?
-3. Realm gán những role nào cho principal?
-4. Role-name trong web.xml có khớp không?
-5. Có mapping group-to-role hoặc security-role-ref làm thay đổi tên gọi không?
+1. Does the request have an authenticated principal?
+2. Which Realm/identity provider does the principal come from?
+3. Which roles does the Realm assign to the principal?
+4. Does `role-name` in `web.xml` match?
+5. Is there a group-to-role mapping or `security-role-ref` altering the name?
 
-### 9.3. security-role-ref và isUserInRole
+### 9.3. security-role-ref and isUserInRole
 
-Trong servlet code, có thể kiểm tra:
+In servlet code, you can check:
 
 ~~~java
 Principal user = request.getUserPrincipal();
 boolean allowed = request.isUserInRole("REPORT_VIEWER");
 ~~~
 
-Để ánh xạ role alias REPORT_VIEWER của một servlet sang application role REPORTER, khai báo trong phần tử servlet:
+To map a servlet's `REPORT_VIEWER` role alias to the application role `REPORTER`, declare it inside the `servlet` element:
 
 ~~~xml
 <servlet>
@@ -598,13 +598,13 @@ boolean allowed = request.isUserInRole("REPORT_VIEWER");
 </servlet>
 ~~~
 
-Role reference được dùng để liên kết role mà mã servlet gọi với role logic được triển khai. Nó không phải cơ chế tự động biến một người dùng không có quyền thành ADMIN. Với kiểm tra ở lớp nghiệp vụ hoặc framework khác, phải hiểu rõ context và mapping role mà framework áp dụng.
+A role reference links the role name called by servlet code to the deployed logical role. It does not automatically elevate an unprivileged user to `ADMIN`. For checks in the business layer or another framework, understand the context and role mapping applied by that framework.
 
-## 10. Security constraint và @ServletSecurity
+## 10. Security constraints and @ServletSecurity
 
-Servlet API cũng hỗ trợ bảo mật khai báo bằng annotation @ServletSecurity hoặc cấu hình programmatic ServletRegistration.setServletSecurity. Những cách này có quan hệ với security-constraint trong web.xml.
+The Servlet API also supports declarative security via the `@ServletSecurity` annotation or programmatic `ServletRegistration.setServletSecurity`. These relate directly to `security-constraint` in `web.xml`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.servlet.annotation.HttpConstraint;
@@ -621,44 +621,44 @@ public class ExportReportServlet extends HttpServlet {
 }
 ~~~
 
-Điểm cần lưu ý:
+Points to note:
 
-- Annotation không thay thế ngữ nghĩa của URL pattern và HTTP method.
-- Constraint trong deployment descriptor có quyền ưu tiên đối với các pattern được mô tả chính xác theo quy tắc của Servlet specification; không suy luận rằng annotation luôn ghi đè web.xml.
-- Nếu có security constraint thuộc cả web.xml, annotation và framework, phải xác định policy hiệu lực chứ không chỉ nhìn một file.
-- Annotation có thể gắn với servlet mapping cụ thể; policy bảo vệ thêm đường dẫn khác cần được khai báo đầy đủ.
+- Annotations do not alter the semantics of URL patterns and HTTP methods.
+- Constraints in the deployment descriptor take precedence for the exact patterns described according to Servlet specification rules; do not assume annotations always override `web.xml`.
+- If security constraints exist in `web.xml`, annotations, and a framework, determine the effective policy rather than reading only one file.
+- Annotations attach to specific servlet mappings; policies protecting additional paths must be declared completely.
 
-Trong môi trường nhiều framework, nên chọn rõ nơi sở hữu chính sách truy cập cấp URL. Đừng tạo ba bộ rule trùng nhau nhưng không nhất quán rồi giả định chúng sẽ tự hợp nhất theo cách an toàn.
+In multi-framework environments, choose a clear owner for URL-level access policies. Do not maintain three overlapping, inconsistent rule sets and assume they will merge safely on their own.
 
-## 11. Container-managed security và Spring Security/API gateway
+## 11. Container-managed security vs. Spring Security/API gateways
 
-Ứng dụng Spring MVC, Jakarta Faces hoặc REST framework có thể thêm lớp authentication/authorization ở Filter hoặc security middleware riêng. Mối quan hệ với web.xml cần được thiết kế có chủ đích.
+Spring MVC, Jakarta Faces, or REST frameworks may add authentication/authorization layers in a Filter or dedicated security middleware. Their relationship with `web.xml` must be designed intentionally.
 
-### 11.1. Khi nào ưu tiên security-constraint?
+### 11.1. When to prefer security-constraint?
 
-Security-constraint phù hợp khi:
+`security-constraint` fits when:
 
-- Ứng dụng sử dụng container-managed BASIC/FORM/CLIENT-CERT.
-- Muốn có policy URL/role khai báo tại Servlet deployment descriptor.
-- Phần lớn endpoint cần quy tắc role đơn giản và thống nhất.
-- JSP/servlet cũ dùng Realm và request.isUserInRole.
-- Muốn thêm một lớp bảo vệ ở container cho những đường dẫn không nên phơi bày.
+- The application uses container-managed BASIC/FORM/CLIENT-CERT.
+- You want declarative URL/role policies in the Servlet deployment descriptor.
+- Most endpoints need simple, uniform role rules.
+- Legacy JSP/servlets rely on a Realm and `request.isUserInRole`.
+- You want an added container layer blocking paths that should never be exposed.
 
-### 11.2. Khi nào cần cơ chế ứng dụng?
+### 11.2. When are application mechanisms needed?
 
-Các tình huống thường đòi hỏi giải pháp khác hoặc bổ sung:
+Situations often requiring another or additional solution:
 
-- OAuth2/OIDC, JWT bearer token hoặc API key do framework xử lý.
-- Quyền động theo đơn hàng, tenant, project hoặc trạng thái dữ liệu.
-- Attribute-based access control và policy theo domain.
-- Xác thực đa yếu tố, risk-based access hoặc session federation.
-- API có quy tắc authorization riêng cho từng thao tác nghiệp vụ.
+- OAuth2/OIDC, JWT bearer tokens, or API keys handled by a framework.
+- Dynamic permissions per order, tenant, project, or data state.
+- Attribute-based access control and domain policies.
+- Multi-factor authentication, risk-based access, or session federation.
+- APIs with custom authorization rules per business action.
 
-**Không giả định** Realm của Tomcat tự nhận JWT hợp lệ chỉ vì Spring Security đã kiểm tra bearer token. Container security và framework security có thể sử dụng hai nguồn principal/role khác nhau. Nếu cần phối hợp, phải thiết kế và kiểm thử cách chuyển identity giữa các lớp đó.
+**Do not assume** Tomcat's Realm automatically accepts a valid JWT just because Spring Security validated the bearer token. Container security and framework security can use two separate principal/role sources. If coordination is needed, design and test how identity is bridged between layers.
 
-### 11.3. Defense in depth nhưng không mâu thuẫn
+### 11.3. Defense in depth without conflicts
 
-Một kiến trúc có thể có:
+An architecture may look like:
 
 ~~~text
 CDN / Reverse proxy: TLS, WAF, rate limit
@@ -667,162 +667,162 @@ Tomcat: Container-managed constraints
         |
 Application security filter: API authentication
         |
-Business service: kiểm tra ownership/tenant/action
+Business service: ownership/tenant/action checks
 ~~~
 
-Các lớp này nên bổ sung cho nhau. Nếu Tomcat yêu cầu BASIC nhưng ứng dụng chỉ phát JWT, client có thể bị container từ chối trước khi đến filter JWT. Nếu proxy chỉ bảo vệ /admin mà Tomcat thực tế có thêm đường dẫn tương đương do path normalization, chính sách có thể bị bỏ qua.
+These layers should complement one another. If Tomcat demands BASIC while the application only issues JWTs, clients may be rejected by the container before reaching the JWT filter. If the proxy protects only `/admin` while Tomcat exposes an equivalent path via path normalization, policy can be bypassed.
 
-Hãy viết sơ đồ trách nhiệm và test xuyên suốt đường request thay vì giả định các lớp security luôn tự động tương thích.
+Document the responsibility diagram and test end-to-end across the request path instead of assuming security layers are automatically compatible.
 
-## 12. Kết quả HTTP thường gặp
+## 12. Common HTTP outcomes
 
-Khi request thuộc constraint, các tình huống chính:
+When a request hits a constraint, primary cases include:
 
-| Tình huống | Kết quả thường gặp với BASIC | Giải thích |
+| Scenario | Typical outcome with BASIC | Explanation |
 |---|---|---|
-| URL không có constraint yêu cầu auth | Request có thể được xử lý như tài nguyên public | Không mặc định cần đăng nhập |
-| URL cần role nhưng client chưa xác thực | 401 và WWW-Authenticate | Container yêu cầu xác thực |
-| Credential sai | 401 hoặc challenge lại | Không xác thực được principal |
-| Credential đúng, thiếu role | 403 | Đã xác thực nhưng không đủ quyền |
-| Auth-constraint rỗng | 403 | Access precluded |
-| Đủ role, đúng transport | Request tới servlet/JSP | Kết quả cuối phụ thuộc nghiệp vụ |
-| HTTP nhưng yêu cầu CONFIDENTIAL | Redirect tới HTTPS hoặc từ chối nếu không đáp ứng được | Phụ thuộc connector/proxy/topology |
-| URL/method không khớp constraint | Không bị constraint đó bảo vệ | Có thể có rule khác hoặc app logic |
+| URL has no auth-requiring constraint | Request may be handled as a public resource | Login is not required by default |
+| URL requires role and client is unauthenticated | 401 and `WWW-Authenticate` | Container requests authentication |
+| Invalid credentials | 401 or re-challenge | Principal could not be authenticated |
+| Valid credentials, missing role | 403 | Authenticated but insufficient privileges |
+| Empty `auth-constraint` | 403 | Access precluded |
+| Sufficient role, valid transport | Request reaches servlet/JSP | Final outcome depends on business logic |
+| HTTP when `CONFIDENTIAL` required | Redirect to HTTPS or reject if unable | Depends on connector/proxy/topology |
+| URL/method does not match constraint | Not protected by that constraint | Another rule or app logic may apply |
 
-Với FORM authentication, container thường chuyển hướng đến login page và duy trì thông tin request gốc theo cơ chế FORM. Không yêu cầu mọi request chưa đăng nhập trả 401 như BASIC. Với CLIENT-CERT, kết quả còn phụ thuộc TLS handshake, chain validation và ánh xạ chứng thư tới principal.
+With FORM authentication, the container typically redirects to the login page and preserves the original request per FORM rules. Do not expect every unauthenticated request to return 401 as in BASIC. With CLIENT-CERT, results also depend on the TLS handshake, chain validation, and certificate-to-principal mapping.
 
-Một response HTTP 403 không xác định duy nhất nguồn lỗi: nó có thể do auth-constraint rỗng, principal thiếu role, deny-uncovered-http-methods, ứng dụng, reverse proxy hoặc WAF. Phải đối chiếu tầng trả response và log.
+An HTTP 403 response does not uniquely identify a single failure source: it could come from an empty `auth-constraint`, missing principal role, `deny-uncovered-http-methods`, the application, the reverse proxy, or a WAF. Correlate the responding layer and logs.
 
-## 13. Kiểm thử security-constraint có hệ thống
+## 13. Systematic testing of security-constraint
 
-Không chỉ thử một request đăng nhập thành công. Cần bao phủ cả request **không có credential**, **credential sai**, **người dùng đã xác thực nhưng không có role**, **người dùng đủ role**, HTTP method khác và kết nối HTTP/HTTPS.
+Do not test only a single successful login request. Cover requests **with no credentials**, **wrong credentials**, **authenticated user without the role**, **user with the role**, other HTTP methods, and HTTP/HTTPS connections.
 
-### 13.1. Ma trận test cho /admin/*
+### 13.1. Test matrix for /admin/*
 
-Giả sử security-constraint yêu cầu ADMIN và CONFIDENTIAL, login-config là BASIC:
+Assuming `security-constraint` requires `ADMIN` and `CONFIDENTIAL`, and `login-config` is `BASIC`:
 
-| Kịch bản | URL/method | Identity | Kỳ vọng |
+| Scenario | URL/method | Identity | Expected |
 |---|---|---|---|
-| Anonymous | HTTPS GET /admin/reports | Chưa xác thực | 401 challenge |
-| Sai credential | HTTPS GET /admin/reports | Không hợp lệ | 401 |
-| Đủ xác thực, thiếu role | HTTPS GET /admin/reports | REPORTER | 403 |
-| Đủ quyền | HTTPS GET /admin/reports | ADMIN | Đi qua bảo vệ container; response do ứng dụng quyết định |
-| Method khác | HTTPS POST /admin/reports | Anonymous | Vẫn phải bị ràng buộc bởi constraint |
-| Method khác, đủ quyền | HTTPS HEAD /admin/reports | ADMIN | Không vượt qua policy; status cụ thể tùy handler |
-| Transport chưa đủ | HTTP GET /admin/reports | Bất kỳ | Chuyển tới HTTPS hoặc bị từ chối theo cấu hình |
-| Public | HTTPS GET /public/info | Anonymous | Không bị constraint /admin/* yêu cầu auth |
-| Bị khóa hoàn toàn | HTTPS GET /internal/keys | ADMIN | 403 nếu /internal/* có auth-constraint rỗng |
+| Anonymous | HTTPS GET `/admin/reports` | Unauthenticated | 401 challenge |
+| Wrong credentials | HTTPS GET `/admin/reports` | Invalid | 401 |
+| Authenticated, missing role | HTTPS GET `/admin/reports` | `REPORTER` | 403 |
+| Authorized | HTTPS GET `/admin/reports` | `ADMIN` | Passes container protection; response decided by app |
+| Other method | HTTPS POST `/admin/reports` | Anonymous | Must still be bound by the constraint |
+| Other method, authorized | HTTPS HEAD `/admin/reports` | `ADMIN` | Does not bypass policy; exact status depends on handler |
+| Insufficient transport | HTTP GET `/admin/reports` | Any | Redirects to HTTPS or denied per config |
+| Public | HTTPS GET `/public/info` | Anonymous | Not required to authenticate by `/admin/*` constraint |
+| Completely blocked | HTTPS GET `/internal/keys` | `ADMIN` | 403 if `/internal/*` has an empty `auth-constraint` |
 
-Ma trận này nên được triển khai thành integration test trên chính WAR, Tomcat và Realm ở môi trường staging. Dùng account/role test, không dùng credential production.
+This matrix should be automated as integration tests against the actual WAR, Tomcat, and Realm in staging. Use test accounts/roles, never production credentials.
 
-### 13.2. Thử bằng curl
+### 13.2. Testing with curl
 
-Giả sử Context là /inventory và HTTPS Connector trực tiếp dùng cổng 8443:
+Assuming Context `/inventory` and a direct HTTPS Connector on port 8443:
 
 ~~~bash
-# Kiểm tra anonymous: BASIC thường trả 401 + WWW-Authenticate.
+# Test anonymous: BASIC usually returns 401 + WWW-Authenticate.
 curl -i https://localhost:8443/inventory/admin/reports
 
-# Kiểm tra tài khoản thử nghiệm; curl nhắc nhập password.
+# Test with test account; curl prompts for password.
 curl -i --user admin-test \
   https://localhost:8443/inventory/admin/reports
 
-# Kiểm tra HTTP -> HTTPS theo cấu hình connector.
+# Test HTTP -> HTTPS per connector configuration.
 curl -i http://localhost:8080/inventory/admin/reports
 
-# Kiểm tra riêng HTTP HEAD; không dùng HEAD làm proxy cho GET.
+# Test HTTP HEAD separately; do not use HEAD as a proxy for GET.
 curl -I https://localhost:8443/inventory/admin/reports
 ~~~
 
-Với certificate nội bộ, phải cung cấp CA trust phù hợp cho curl và client. Không dùng tùy chọn bỏ xác minh TLS như một cấu hình vận hành chính thức chỉ để test qua được.
+With internal certificates, supply the appropriate CA trust to curl and clients. Never disable TLS verification as an operational norm just to make tests pass.
 
-Nếu thử qua reverse proxy, dùng hostname public và cổng thực tế thay localhost. So sánh response trực tiếp từ Tomcat trong mạng quản trị với response qua proxy để tìm chênh lệch về redirect, Host header, scheme và role.
+When testing behind a reverse proxy, use the public hostname and real port instead of `localhost`. Compare direct Tomcat responses in an admin network against proxied responses to spot discrepancies in redirects, `Host` header, scheme, and roles.
 
-**Thận trọng khi test method thay đổi trạng thái:** chỉ dùng endpoint và dữ liệu staging. Không gửi POST/DELETE vào endpoint production chỉ để thử security constraint nếu có khả năng làm thay đổi dữ liệu.
+**Caution when testing state-changing methods:** use staging endpoints and data only. Never send `POST`/`DELETE` to production endpoints just to probe security constraints if it can mutate data.
 
-### 13.3. Test từng HTTP method
+### 13.3. Testing each HTTP method
 
-Với URL có constraint chỉ liệt kê GET, bổ sung test HEAD/POST/OPTIONS/PUT để tìm lỗ hổng uncovered method. Nếu bật deny-uncovered-http-methods, thử ít nhất một method không được liệt kê và xác minh nó thực sự bị từ chối tại URL pattern tương ứng.
+For URLs whose constraint lists only `GET`, add tests for `HEAD`/`POST`/`OPTIONS`/`PUT` to uncover exposed methods. If `deny-uncovered-http-methods` is enabled, test at least one unlisted method and verify it is actually denied at that URL pattern.
 
-Với CORS, browser có thể gửi OPTIONS preflight trước khi request thật. Nếu security constraint chặn OPTIONS mà hạ tầng không có cách xử lý preflight phù hợp, trình duyệt có thể báo lỗi CORS. Không giải quyết bằng cách mở toàn bộ /api/* vô điều kiện; hãy thiết kế rule cho OPTIONS một cách rõ ràng, nhất quán với Origin/method/header được phép.
+With CORS, browsers may send an `OPTIONS` preflight before the real request. If a security constraint blocks `OPTIONS` and infrastructure lacks proper preflight handling, the browser may report a CORS error. Do not fix this by opening all of `/api/*` unconditionally; design explicit `OPTIONS` rules consistent with allowed `Origin`/methods/headers.
 
-### 13.4. Test các biến thể URL
+### 13.4. Testing URL variants
 
-Kiểm tra cả:
+Also check:
 
-- /admin và /admin/ (theo mapping thực tế).
-- /admin/users và /admin/users/123.
-- Context path có prefix proxy hoặc rewrite.
-- Encoded URL, path parameter, duplicate slash và URL normalization.
-- JSP được forward/include và static resources dưới các nhánh nhạy cảm.
-- Các servlet mapping khác nhau cùng xử lý một nhóm endpoint.
+- `/admin` and `/admin/` (per actual mapping).
+- `/admin/users` and `/admin/users/123`.
+- Context paths with proxy prefixes or rewrites.
+- Encoded URLs, path parameters, duplicate slashes, and URL normalization.
+- Forwarded/included JSPs and static resources under sensitive branches.
+- Different servlet mappings handling the same endpoint group.
 
-Không dựa vào assumption rằng internal forward hoặc mã nghiệp vụ gọi tài nguyên theo cách nội bộ sẽ luôn kích hoạt lại constraint như một HTTP request mới từ client. Ràng buộc bảo mật vẫn phải được thiết kế ở đúng lớp, đặc biệt khi một endpoint công khai có thể truy cập logic đặc quyền.
+Do not rely on the assumption that an internal forward or business code invoking a resource internally will always re-trigger constraints like a fresh HTTP request from a client. Security controls must still be designed at the proper layer, particularly when a public endpoint can reach privileged logic.
 
-## 14. Troubleshooting khi cấu hình không đạt kỳ vọng
+## 14. Troubleshooting when configuration misses expectations
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Truy cập /admin không cần đăng nhập | URL pattern không khớp, method uncovered hoặc policy không được nạp | Kiểm tra Context path, web.xml đã deploy, method và mapping |
-| Tất cả tài khoản đều nhận 403 | auth-constraint rỗng, role không khớp hoặc Realm không cấp role | Đọc XML, security-role và Realm mapping |
-| Anonymous nhận 401 là đúng, nhưng người dùng hợp lệ vẫn 401 | Credential/provider/Realm xác thực lỗi | Kiểm tra auth-method, Realm, user store và log |
-| Người dùng xác thực nhưng bị 403 | Principal không có role được khai báo | Kiểm tra role thực tế, chữ hoa/thường, group mapping |
-| Sau chuyển sang HTTPS bị redirect loop | Tomcat không thấy scheme gốc của request qua proxy | Kiểm tra TLS termination, trusted proxy, redirectPort |
-| Redirect sang cổng hoặc hostname nội bộ | Cấu hình Connector/proxy không phản ánh URL public | Kiểm tra host/scheme/port và response Location |
-| FORM login lặp lại hoặc không trở về URL | Login page bị constrain, cookie/session không được duy trì | Kiểm tra path login, session cookie và redirect |
-| BASIC hoạt động nhưng framework JWT request bị 401 | Container yêu cầu BASIC trước khi filter framework xử lý token | Xác định lớp sở hữu authentication |
-| HEAD/POST truy cập được dù GET bị bảo vệ | web-resource-collection liệt kê thiếu method | Xem http-method/omission và deny-uncovered |
-| Có rule cho /api/* nhưng endpoint con vẫn lộ | URL normalization/mapping khác, request ở Context khác | Kiểm tra Host/Context/URL best match và proxy rewrite |
-| Sau thêm một constraint URL công khai bị đổi trạng thái | Quy tắc combining constraints hoặc pattern trùng nhau | Kiểm tra tất cả constraint trên URL/method |
-| CORS preflight thất bại | OPTIONS bị container yêu cầu credential hoặc từ chối | Thiết kế riêng policy CORS và security cho preflight |
-| UserDatabaseRealm hoạt động local nhưng không production | Resource/Realm chưa được cấu hình hoặc cấp role sai | Kiểm tra scope Engine/Host/Context và nguồn danh tính |
+| Accessing `/admin` requires no login | URL pattern mismatch, uncovered method, or policy not loaded | Check Context path, deployed `web.xml`, methods, and mappings |
+| All accounts receive 403 | Empty `auth-constraint`, role mismatch, or Realm grants no roles | Inspect XML, `security-role`, and Realm mapping |
+| Anonymous gets 401 as expected, but valid users also get 401 | Credential/provider/Realm authentication failure | Check `auth-method`, Realm, user store, and logs |
+| User authenticates but receives 403 | Principal lacks declared role | Check actual roles, case sensitivity, group mapping |
+| Redirect loop after enabling HTTPS | Tomcat does not see original request scheme via proxy | Check TLS termination, trusted proxy, `redirectPort` |
+| Redirects to internal port or hostname | Connector/proxy config does not reflect public URL | Check host/scheme/port and response `Location` |
+| FORM login loops or fails to return to URL | Login page constrained, session cookie not preserved | Check login path, session cookie, and redirects |
+| BASIC works but framework JWT requests get 401 | Container demands BASIC before framework filter handles token | Determine which layer owns authentication |
+| HEAD/POST accessible though GET is protected | `web-resource-collection` lists insufficient methods | Check `http-method`/`omission` and `deny-uncovered` |
+| Rule exists for `/api/*` yet sub-endpoints leak | Different URL normalization/mapping, request hits another Context | Check Host/Context/URL best match and proxy rewrites |
+| Adding one constraint alters a public URL's behavior | Constraint-combining rules or overlapping patterns | Inspect all constraints on the URL/method |
+| CORS preflight fails | `OPTIONS` requires credentials or is denied by container | Design explicit CORS and security policies for preflight |
+| `UserDatabaseRealm` works locally but not in production | Resource/Realm unconfigured or wrong roles granted | Check Engine/Host/Context scope and identity source |
 
-### 14.1. Xác nhận đúng WAR và web.xml
+### 14.1. Verifying the actual WAR and web.xml
 
-Trong Tomcat, nhiều instance có thể dùng CATALINA_BASE khác nhau. Xác nhận file web.xml mà ứng dụng thực sự đang chạy:
+In Tomcat, multiple instances may use different `CATALINA_BASE` directories. Confirm the `web.xml` file the application is actually running:
 
 ~~~text
 $CATALINA_BASE/webapps/inventory/WEB-INF/web.xml
 ~~~
 
-Nếu deploy từ WAR, hãy kiểm tra nội dung của artifact đã phát hành, không chỉ file trong thư mục source. Một WAR đã giải nén có thể là bản cũ hoặc được Tomcat tái tạo sau redeploy.
+When deploying from a WAR, inspect the contents of the released artifact, not just the file in the source directory. An unpacked WAR may be stale or regenerated by Tomcat after redeployment.
 
-Trong quá trình điều tra, so sánh checksum WAR, thời điểm deploy, log Context và instance/pod đang nhận traffic. Không xóa work/temp hoặc sửa file đang chạy trước khi thu thập bằng chứng.
+During investigations, compare WAR checksums, deployment timestamps, Context logs, and which instance/pod is serving traffic. Do not clear `work`/`temp` or edit live files before collecting evidence.
 
-### 14.2. Xác định tầng trả 401/403/redirect
+### 14.2. Identifying which layer returns 401/403/redirect
 
-Phân biệt response phát sinh từ:
+Distinguish responses originating from:
 
-- Reverse proxy hoặc WAF.
+- Reverse proxy or WAF.
 - Tomcat Authenticator/Realm.
-- Filter của framework.
-- Servlet/controller nghiệp vụ.
+- Framework filter.
+- Business servlet/controller.
 
-Dùng access log, application log, correlation ID và log của proxy. Không log Authorization header, password, session cookie hoặc token. Một response 403 từ proxy không chứng minh role mapping trong Tomcat sai; ngược lại, 403 từ Tomcat không nói được quy tắc WAF đã hoạt động.
+Use access logs, application logs, correlation IDs, and proxy logs. Never log Authorization headers, passwords, session cookies, or tokens. A 403 from the proxy does not prove Tomcat role mapping is wrong; conversely, a 403 from Tomcat does not prove WAF rules triggered.
 
-### 14.3. Khi Tomcat còn chạy nhưng Context không start
+### 14.3. When Tomcat is running but the Context fails to start
 
-XML web.xml không hợp lệ, deployment descriptor sai namespace/schema, filter/servlet/listener khởi tạo lỗi hoặc Realm không sẵn sàng có thể khiến Context lỗi. Tomcat process và Connector vẫn có thể đang lắng nghe.
+Invalid `web.xml` XML, wrong deployment descriptor namespace/schema, filter/servlet/listener initialization errors, or an unavailable Realm can cause a Context failure. The Tomcat process and Connector may still be listening.
 
-Hãy tìm exception gốc trong log localhost/catalina và log ứng dụng. Nếu web.xml không parse được, sửa đúng cấu trúc deployment descriptor và deploy lại; không kết luận chỉ từ thông báo “Server startup” của toàn instance.
+Look for the root exception in `localhost`/`catalina` logs and application logs. If `web.xml` fails to parse, fix the deployment descriptor structure and redeploy; do not rely solely on the instance-wide "Server startup" message.
 
-## 15. Case study: bảo vệ API báo cáo Inventory
+## 15. Case study: protecting the Inventory reporting API
 
-Yêu cầu giả định:
+Hypothetical requirements:
 
-- /public/* được truy cập không cần đăng nhập nhưng phải dùng HTTPS.
-- /reports/* chỉ dành cho REPORTER và ADMIN.
-- /admin/* chỉ dành cho ADMIN.
-- /internal/* không được truy cập qua HTTP client.
-- Không để method uncovered trên những URL có security constraint.
+- `/public/*` is accessible without login but must use HTTPS.
+- `/reports/*` is restricted to `REPORTER` and `ADMIN`.
+- `/admin/*` is restricted to `ADMIN`.
+- `/internal/*` must not be accessible by any HTTP client.
+- No uncovered methods on URLs with security constraints.
 
-WEB-INF/web.xml tham khảo (rút gọn phần khai báo namespace):
+Reference `WEB-INF/web.xml` (namespace declaration abbreviated):
 
 ~~~xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
          version="6.0">
 
-    <!-- Public nhưng phải dùng TLS. -->
+    <!-- Public but must use TLS. -->
     <security-constraint>
         <web-resource-collection>
             <web-resource-name>Public HTTPS</web-resource-name>
@@ -833,7 +833,7 @@ WEB-INF/web.xml tham khảo (rút gọn phần khai báo namespace):
         </user-data-constraint>
     </security-constraint>
 
-    <!-- Role REPORTER hoặc ADMIN. -->
+    <!-- Role REPORTER or ADMIN. -->
     <security-constraint>
         <web-resource-collection>
             <web-resource-name>Reports</web-resource-name>
@@ -848,7 +848,7 @@ WEB-INF/web.xml tham khảo (rút gọn phần khai báo namespace):
         </user-data-constraint>
     </security-constraint>
 
-    <!-- Chỉ ADMIN. -->
+    <!-- ADMIN only. -->
     <security-constraint>
         <web-resource-collection>
             <web-resource-name>Administration</web-resource-name>
@@ -862,7 +862,7 @@ WEB-INF/web.xml tham khảo (rút gọn phần khai báo namespace):
         </user-data-constraint>
     </security-constraint>
 
-    <!-- Không client nào được phép truy cập. -->
+    <!-- No client allowed to access. -->
     <security-constraint>
         <web-resource-collection>
             <web-resource-name>Internal blocked</web-resource-name>
@@ -887,79 +887,79 @@ WEB-INF/web.xml tham khảo (rút gọn phần khai báo namespace):
 </web-app>
 ~~~
 
-Mỗi collection không liệt kê method nên policy áp dụng cho mọi method tại pattern liên quan; deny-uncovered-http-methods được giữ như một guardrail cho trường hợp sau này có rule method-specific. Với tài nguyên ở nhánh /internal/*, container chặn truy cập, nhưng nếu ứng dụng có chức năng đặc quyền tương tự qua endpoint công khai khác, vẫn phải bảo vệ ở tầng nghiệp vụ.
+Each collection omits methods so the policy applies to all methods on the corresponding pattern; `deny-uncovered-http-methods` is kept as a guardrail in case method-specific rules are added later. For resources under `/internal/*`, the container blocks access, though if the application exposes similar privileged functionality through another public endpoint, it must still be protected at the business layer.
 
-Kết quả mong đợi sau khi chạy với Realm đúng:
+Expected results when running with a properly configured Realm:
 
 | Request | Anonymous | REPORTER | ADMIN |
 |---|---|---|---|
-| HTTPS /public/info | Cho tới application | Cho tới application | Cho tới application |
-| HTTPS /reports/monthly | Yêu cầu login | Cho tới application | Cho tới application |
-| HTTPS /admin/config | Yêu cầu login | 403 | Cho tới application |
-| HTTPS /internal/debug | 403 | 403 | 403 |
+| HTTPS `/public/info` | Reaches application | Reaches application | Reaches application |
+| HTTPS `/reports/monthly` | Login required | Reaches application | Reaches application |
+| HTTPS `/admin/config` | Login required | 403 | Reaches application |
+| HTTPS `/internal/debug` | 403 | 403 | 403 |
 
-“Cho tới application” không có nghĩa HTTP 200 được bảo đảm: endpoint có thể trả 404, 405 hoặc lỗi nghiệp vụ. Đây chỉ là kết quả của tầng authorization.
+"Reaches application" does not guarantee HTTP 200: the endpoint may return 404, 405, or a business error. It indicates only the authorization layer outcome.
 
-Ví dụ cũng chưa giải quyết quyền xem báo cáo theo tenant, giới hạn xuất dữ liệu, CSRF đối với các thao tác thay đổi state, rate limiting, hay token/API authentication. Những yêu cầu đó cần thiết kế và kiểm thử riêng.
+This example also does not address per-tenant report visibility, export limits, CSRF on state-changing operations, rate limiting, or token/API authentication. Those requirements need separate design and testing.
 
-## 16. Những lỗi cấu hình cần tránh
+## 16. Configuration mistakes to avoid
 
-**Nhầm auth-constraint rỗng với cho phép mọi người:** đây là deny-all, không phải allow-all.
+**Confusing empty auth-constraint with allowing everyone:** it is deny-all, not allow-all.
 
-**Dùng wildcard * cho anonymous:** * liên quan các role được khai báo, không có nghĩa “mọi Internet user”.
+**Using wildcard * for anonymous:** `*` relates to declared roles, not "all Internet users."
 
-**Bảo vệ GET nhưng bỏ HEAD/POST/OPTIONS:** một constraint có http-method GET không tự bảo vệ các method khác.
+**Protecting GET while omitting HEAD/POST/OPTIONS:** a constraint specifying `http-method` `GET` does not protect other methods.
 
-**Chỉ đặt CONFIDENTIAL mà cho rằng người dùng đã đăng nhập:** transport guarantee không xác thực người dùng.
+**Setting only CONFIDENTIAL and assuming users are logged in:** transport guarantee does not authenticate users.
 
-**Khai báo security-role nhưng không cấu hình Realm:** role logic không tự tạo tài khoản hoặc gán membership.
+**Declaring security-role without configuring a Realm:** logical roles do not create accounts or assign memberships.
 
-**Thêm context path vào url-pattern trong web.xml:** dễ khiến rule không khớp vì URL pattern được định nghĩa tương đối với Context.
+**Prepending the context path to url-pattern in web.xml:** causes rules not to match because URL patterns are defined relative to the Context.
 
-**Dựa vào tên file hoặc thư mục thay vì URL hiệu lực:** reverse proxy rewrite, servlet mapping hoặc Context deployment có thể làm đường dẫn thực tế khác dự đoán.
+**Relying on file or directory names instead of effective URLs:** reverse proxy rewrites, servlet mappings, or Context deployment can make actual paths differ from expectations.
 
-**Quên nguyên tắc combining:** nhiều constraint trùng nhau không hoạt động như các câu lệnh if chạy tuần tự.
+**Forgetting combining rules:** overlapping constraints do not execute sequentially like `if` statements.
 
-**Dùng chỉ security constraint cho quyền theo đối tượng:** role USER chưa nói người đó sở hữu một order, report hay tenant nào.
+**Using only security constraints for object permissions:** a `USER` role does not specify which order, report, or tenant a user owns.
 
-**Chỉ kiểm tra bằng tài khoản ADMIN:** tài khoản quyền cao có thể che lấp lỗi phân quyền của REPORTER hoặc anonymous.
+**Testing only with an ADMIN account:** high-privilege accounts can mask authorization bugs for `REPORTER` or anonymous users.
 
-**Coi login-config tự cấu hình Tomcat Realm:** authentication mechanism và user store/role mapping là hai phần khác nhau.
+**Assuming login-config configures the Tomcat Realm:** the authentication mechanism and the user store/role mapping are two separate things.
 
-**Tin tất cả forwarded headers:** một client có thể giả mạo thông tin scheme hoặc IP nếu proxy trust không được cấu hình chặt.
+**Trusting all forwarded headers:** clients can spoof scheme or IP information unless proxy trust is strictly configured.
 
-## 17. Checklist trước khi triển khai production
+## 17. Pre-production checklist
 
-- [ ] Xác định đúng WAR, WEB-INF/web.xml, Tomcat instance, CATALINA_BASE và Context path.
-- [ ] Từng URL pattern đã được kiểm tra theo quy tắc Servlet, không coi là regex.
-- [ ] Từng HTTP method được bảo vệ; không có uncovered method ngoài chủ đích.
-- [ ] Đã cân nhắc deny-uncovered-http-methods như guardrail.
-- [ ] Phân biệt đúng thiếu auth-constraint, auth-constraint rỗng và auth-constraint có role.
-- [ ] Wildcard * và ** được dùng đúng ngữ nghĩa và đã được thử với user không có role.
-- [ ] Những constraint trùng URL/method đã được đánh giá theo combining rules.
-- [ ] Role được khai báo rõ và gán qua Realm/identity provider phù hợp.
-- [ ] login-config phù hợp client (BASIC, FORM, CLIENT-CERT hoặc cách được hỗ trợ).
-- [ ] Trang login/error của FORM không tự gây redirect loop.
-- [ ] Các tài nguyên cần CONFIDENTIAL thực sự sử dụng HTTPS/TLS.
-- [ ] Đã thử redirectPort, TLS termination và proxy Host/scheme trong topology thật.
-- [ ] Không có đường truy cập backend trực tiếp để bỏ qua các biện pháp proxy.
-- [ ] Test anonymous, credential sai, đúng nhưng thiếu role, đủ role.
-- [ ] Test GET, HEAD, POST, OPTIONS, các method được ứng dụng hỗ trợ và URL biến thể.
-- [ ] JSP, static files, forward/include và controller nghiệp vụ được đánh giá trong threat model.
-- [ ] Kiểm tra ownership/tenant/object permission vẫn thực hiện ở tầng business logic.
-- [ ] Session cookie, CSRF, logging, rate limit và secret được bảo vệ theo chính sách.
-- [ ] Có automated integration test, canary/rollback và bằng chứng log không lộ credential.
+- [ ] Verify the exact WAR, `WEB-INF/web.xml`, Tomcat instance, `CATALINA_BASE`, and Context path.
+- [ ] Verify every URL pattern under Servlet rules, not as regex.
+- [ ] Protect every HTTP method; ensure no unintended uncovered methods exist.
+- [ ] Consider `deny-uncovered-http-methods` as a guardrail.
+- [ ] Properly distinguish missing `auth-constraint`, empty `auth-constraint`, and role-based `auth-constraint`.
+- [ ] Use wildcards `*` and `**` with exact semantics and test with role-less users.
+- [ ] Evaluate constraints with overlapping URLs/methods under combining rules.
+- [ ] Declare roles explicitly and assign them via an appropriate Realm/identity provider.
+- [ ] Match `login-config` to the client (`BASIC`, `FORM`, `CLIENT-CERT`, or supported mechanism).
+- [ ] Ensure FORM login/error pages do not cause redirect loops.
+- [ ] Ensure resources requiring `CONFIDENTIAL` genuinely use HTTPS/TLS.
+- [ ] Test `redirectPort`, TLS termination, and proxy Host/scheme in the real topology.
+- [ ] Ensure no direct backend access path bypasses proxy controls.
+- [ ] Test anonymous, wrong credentials, valid credentials missing role, and valid role.
+- [ ] Test `GET`, `HEAD`, `POST`, `OPTIONS`, supported app methods, and URL variants.
+- [ ] Evaluate JSPs, static files, forward/include, and business controllers in the threat model.
+- [ ] Keep ownership/tenant/object permission checks in business logic.
+- [ ] Protect session cookies, CSRF, logging, rate limits, and secrets per policy.
+- [ ] Maintain automated integration tests, canary/rollback, and proof that logs do not leak credentials.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official references
 
-- [Jakarta Servlet 6.0 Specification - Chương 13 Security](https://jakarta.ee/specifications/servlet/6.0/jakarta-servlet-spec-6.0.html): role, declarative security, combining constraints, transport, HTTP method coverage và deny-uncovered-http-methods.
-- [Jakarta Servlet 6.0 Specification (PDF)](https://jakarta.ee/specifications/servlet/6.0/jakarta-servlet-spec-6.0.pdf): đặc tả nền tảng và các ví dụ kết hợp constraint.
-- [Apache Tomcat 10.1 - Realm Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/realm-howto.html): container-managed authentication và user/role store.
-- [Apache Tomcat 10.1 - Realm Component](https://tomcat.apache.org/tomcat-10.1-doc/config/realm.html): thuộc tính Realm và cách ánh xạ vai trò.
-- [Apache Tomcat 10.1 - Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): bảo vệ ứng dụng, session và proxy/Tomcat security.
-- [Apache Tomcat 10.1 - HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): redirectPort, scheme và secure.
-- [Apache Tomcat 10.1 - SSL/TLS Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html): TLS connector và redirect cho secure resources.
+- [Jakarta Servlet 6.0 Specification - Chapter 13 Security](https://jakarta.ee/specifications/servlet/6.0/jakarta-servlet-spec-6.0.html): roles, declarative security, combining constraints, transport, HTTP method coverage, and `deny-uncovered-http-methods`.
+- [Jakarta Servlet 6.0 Specification (PDF)](https://jakarta.ee/specifications/servlet/6.0/jakarta-servlet-spec-6.0.pdf): foundational specification and constraint-combining examples.
+- [Apache Tomcat 10.1 - Realm Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/realm-howto.html): container-managed authentication and user/role stores.
+- [Apache Tomcat 10.1 - Realm Component](https://tomcat.apache.org/tomcat-10.1-doc/config/realm.html): Realm attributes and role mapping.
+- [Apache Tomcat 10.1 - Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): securing applications, sessions, and proxy/Tomcat security.
+- [Apache Tomcat 10.1 - HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): `redirectPort`, `scheme`, and `secure`.
+- [Apache Tomcat 10.1 - SSL/TLS Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html): TLS connector and redirects for secure resources.
 
-Các cấu hình trong bài lấy Tomcat 10.1 và Jakarta Servlet 6.0 làm ví dụ. Với Tomcat 9, deployment descriptor dùng thế hệ Java EE/Servlet và namespace tương ứng; với Tomcat 11, cần đối chiếu Servlet specification và schema đúng phiên bản. Không chép nguyên web.xml của một nhánh sang nhánh khác rồi bỏ qua kiểm tra tương thích.
+The configurations in this lesson use Tomcat 10.1 and Jakarta Servlet 6.0 as examples. For Tomcat 9, deployment descriptors use the corresponding Java EE/Servlet generation and namespaces; for Tomcat 11, check the exact Servlet specification and schema version. Never copy `web.xml` directly from one branch to another without checking compatibility.
 
-**Kết luận:** Security constraint trong web.xml là cơ chế khai báo bảo vệ URL/method ở tầng Servlet container. Nó kết hợp web-resource-collection, auth-constraint và user-data-constraint với login-config và Realm để thực thi chính sách. Thiết kế an toàn đòi hỏi hiểu rõ sự khác biệt giữa anonymous, authenticated và authorized; tránh method không được bảo vệ; kiểm tra transport khi dùng reverse proxy; và bổ sung phân quyền dữ liệu ở tầng nghiệp vụ. Một cấu hình chỉ được coi là đúng khi đã kiểm thử cả trường hợp **phải được cho phép** và **bắt buộc bị từ chối**.
+**Conclusion:** Security constraints in `web.xml` are the declarative mechanism for protecting URLs and methods at the Servlet container layer. They combine `web-resource-collection`, `auth-constraint`, and `user-data-constraint` with `login-config` and a Realm to enforce policy. Secure design requires distinguishing anonymous, authenticated, and authorized states; avoiding uncovered methods; verifying transport behind reverse proxies; and adding data-level authorization in the business layer. A configuration is only proven correct after testing both cases that **must be allowed** and cases that **must be denied**.

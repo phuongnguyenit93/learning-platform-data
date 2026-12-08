@@ -1,14 +1,14 @@
-# Trao đổi artifact qua configuration và variant trong Gradle multi-project build
+# Exchanging Artifacts via Configurations and Variants in a Gradle Multi-Project Build
 
-Trong một Gradle **multi-project build**, project `:producer` có thể tạo một JAR, ZIP, báo cáo, dữ liệu sinh từ schema hoặc một tệp cấu hình mà `:consumer` cần sử dụng. Cách dễ nghĩ nhất là cho consumer đọc thẳng đường dẫn `../producer/build/...` hoặc gọi `dependsOn(":producer:someTask")`. Nhưng cách đó khiến hai project **phụ thuộc vào tên task, bố cục output nội bộ và thứ tự build**. Khi producer đổi task/output, consumer dễ hỏng; khi bật Configuration Cache hoặc song song hóa build, thao tác truy cập Project/task của project khác còn làm tăng rủi ro unsafe cross-project access.
+In a Gradle **multi-project build**, project `:producer` may create a JAR, ZIP, report, schema-generated data, or a configuration file that `:consumer` needs to use. The easiest idea that comes to mind is having the consumer read `../producer/build/...` directly or call `dependsOn(":producer:someTask")`. Yet doing so couples both projects to **task names, internal output layouts, and build ordering**. Whenever the producer renames a task or output, the consumer breaks; when Configuration Cache or parallel builds are enabled, accessing another project's `Project`/tasks also increases the risk of unsafe cross-project access.
 
-Gradle có cơ chế tốt hơn: **producer công bố artifact qua một consumable configuration (outgoing variant); consumer khai báo project dependency rồi resolve qua một resolvable configuration (incoming variant request)**. Gradle chọn artifact tương thích dựa vào **attributes**, đồng thời có thể tự nối task tạo output.
+Gradle provides a better mechanism: **the producer publishes artifacts via a consumable configuration (outgoing variant); the consumer declares a project dependency and resolves via a resolvable configuration (incoming variant request)**. Gradle picks a compatible artifact based on **attributes**, while automatically wiring the output-producing task.
 
-Bài Knowledge thuộc phần **Build nhiều dự án** của *Build Tool Gradle*. Bạn sẽ phân biệt ba vai trò của configuration, artifact và variant; hiểu attribute matching, compatibility/disambiguation, capabilities và Java API/runtime variants; thực hành **producer có hai ZIP variants debug/release và Java 17 consumer đọc variant đã chọn**; tìm hiểu task dependencies tự động, lazy resolution, Gradle CLI diagnostics, cách dùng Gradle Module Metadata khi xuất bản ra ngoài build và các anti-pattern cần tránh.
+This Knowledge lesson belongs to the **Multi-Project Builds** section of *Build Tool Gradle*. You will distinguish the three configuration roles, artifacts, and variants; understand attribute matching, compatibility/disambiguation, capabilities, and Java API/runtime variants; practice with **a producer offering two ZIP variants (`debug`/`release`) and a Java 17 consumer reading the selected variant**; explore automatic task dependencies, lazy resolution, Gradle CLI diagnostics, using Gradle Module Metadata when publishing outside the build, and anti-patterns to avoid.
 
-## 1. Vấn đề: cần output của project khác nhưng không muốn “chọc vào build/”
+## 1. The Problem: Needing Another Project's Output Without Reaching into `build/`
 
-Giả sử:
+Suppose:
 
 ~~~text
 multi-project/
@@ -19,34 +19,34 @@ multi-project/
     └── build.gradle.kts
 ~~~
 
-Producer có task tạo ZIP:
+Producer has a task creating a ZIP:
 
 ~~~text
 producer/build/bundles/shared-bundle-debug.zip
 ~~~
 
-Consumer cần ZIP để chạy một bước kiểm tra. Cách **không nên dùng**:
+Consumer needs the ZIP to run a verification step. The **wrong approach**:
 
 ~~~kotlin
-// Ví dụ sai về kiến trúc, không copy vào build.
+// Architecturally wrong example; do not copy into a build.
 tasks.register<Copy>("receiveBundle") {
     from("../producer/build/bundles/shared-bundle-debug.zip")
     into(layout.buildDirectory.dir("received"))
 }
 ~~~
 
-Lý do:
+Reasons:
 
-1. Đường dẫn tới output của project khác được hard-code.
-2. Gradle không tự biết **task nào sản xuất file đó** chỉ từ một chuỗi đường dẫn.
-3. Nếu chạy `./gradlew :consumer:receiveBundle` trong clean checkout, file producer có thể chưa tồn tại.
-4. Consumer phải biết producer chọn tên archive, version/classifier, layout và task internals thế nào.
-5. Khi producer thay artifact từ ZIP thành JAR hoặc có debug/release variants, consumer buộc phải sửa code riêng.
-6. Với những output phức tạp, người viết dễ thêm `dependsOn(":producer:makeDebugBundle")` thủ công và tạo tight coupling giữa subprojects.
+1. The path to another project's output is hardcoded.
+2. Gradle cannot infer **which task produces that file** from a plain path string.
+3. Running `./gradlew :consumer:receiveBundle` on a clean checkout fails because the producer file does not exist yet.
+4. Consumer must know how producer picks archive names, version/classifier, layout, and task internals.
+5. When producer switches from a ZIP to a JAR or introduces `debug`/`release` variants, consumer is forced to rewrite its own code.
+6. With complex outputs, authors often add manual `dependsOn(":producer:makeDebugBundle")`, creating tight coupling between subprojects.
 
-**Thiết kế nên dùng:** producer xuất một **hợp đồng artifact** gồm attribute và file do task tạo; consumer yêu cầu hợp đồng đó bằng dependency. Tên task/output path được giấu bên trong producer.
+**Recommended design:** producer publishes an **artifact contract** consisting of attributes and a task-generated file; consumer requests that contract through a dependency. Task names and output paths stay encapsulated inside the producer.
 
-## 2. Đọc sơ đồ trước khi xem DSL
+## 2. Read the Diagram Before Looking at the DSL
 
 ~~~text
                   :producer
@@ -80,26 +80,26 @@ Lý do:
             Java 17 program reads ZIP
 ~~~
 
-Đổi consumer request thành `demo.bundle.mode = release` sẽ chọn **release variant**, không cần thay tên task của producer trong consumer code.
+Changing the consumer request to `demo.bundle.mode = release` selects the **release variant**, without changing any producer task name in consumer code.
 
-**Hai chiều của configuration không giống nhau:** producer nói “tôi *cung cấp* những variants nào”; consumer nói “tôi *cần* loại variant nào”. Gradle là bên đối chiếu.
+**The two sides of configurations are asymmetric:** the producer states “which variants do I *provide*?”; the consumer states “which kind of variant do I *need*?”. Gradle matches them.
 
-## 3. Configuration có ba vai trò, không còn là một “túi” dùng cho mọi việc
+## 3. Configurations Have Three Roles, Not One “Catch-All” Bucket
 
-Gradle hiện đại phân biệt:
+Modern Gradle distinguishes:
 
-| Vai trò | Gradle API | Flags về mặt ý nghĩa | Ví dụ tiêu chuẩn |
+| Role | Gradle API | Semantic Flags | Standard Examples |
 | --- | --- | --- | --- |
-| **Declarable / dependency scope** | `configurations.dependencyScope("...")` | `canBeDeclared=true`; không resolve/consume | `implementation`, `api`, `testImplementation` |
-| **Resolvable / incoming** | `configurations.resolvable("...")` | `canBeResolved=true`; không declare/consume | `compileClasspath`, `runtimeClasspath` |
-| **Consumable / outgoing** | `configurations.consumable("...")` | `canBeConsumed=true`; không declare/resolve | `apiElements`, `runtimeElements` |
+| **Declarable / dependency scope** | `configurations.dependencyScope("...")` | `canBeDeclared=true`; not resolvable/consumable | `implementation`, `api`, `testImplementation` |
+| **Resolvable / incoming** | `configurations.resolvable("...")` | `canBeResolved=true`; not declarable/consumable | `compileClasspath`, `runtimeClasspath` |
+| **Consumable / outgoing** | `configurations.consumable("...")` | `canBeConsumed=true`; not declarable/resolvable | `apiElements`, `runtimeElements` |
 
-Ba factory `dependencyScope`, `resolvable` và `consumable` được tài liệu Gradle hiện tại trình bày là **incubating APIs**. Với Gradle 9.x hiện hành chúng là cách biểu đạt rõ ý định; khi làm việc trên Wrapper cũ phải đối chiếu Gradle API version thực tế.
+The three factories `dependencyScope`, `resolvable`, and `consumable` are documented in current Gradle as **incubating APIs**. On current Gradle 9.x they clearly express intent; when working with an older Wrapper, verify against the actual Gradle API version.
 
-Một configuration **nên có duy nhất một vai trò**. Đối với configuration tạo thủ công bằng API cũ, xác định rõ:
+A configuration **should have exactly one role**. For configurations created manually via the legacy API, specify the flags explicitly:
 
 ~~~kotlin
-// Mảnh tương đương cách cũ, không cần khi dùng factory ở trên.
+// Equivalent legacy fragment; unnecessary when using the factories above.
 val outgoing = configurations.create("outgoingExample") {
     isCanBeResolved = false
     isCanBeConsumed = true
@@ -107,9 +107,9 @@ val outgoing = configurations.create("outgoingExample") {
 }
 ~~~
 
-Không tạo configuration với cả ba flags true rồi vừa `dependencies.add(...)`, vừa `resolve()`, vừa `artifacts.add(...)` như các tutorial cũ: Gradle đang tiến tới loại bỏ các cách sử dụng role mơ hồ.
+Never create a configuration with all three flags set to `true` and simultaneously call `dependencies.add(...)`, `resolve()`, and `artifacts.add(...)` as in old tutorials: Gradle is phasing out ambiguous configuration roles.
 
-### So sánh cách Java plugin phân tầng
+### Comparing how the Java plugin layers configurations
 
 ~~~text
 implementation    (declarable)
@@ -122,13 +122,13 @@ implementation    (declarable)
 apiElements / runtimeElements  (consumable variants)
 ~~~
 
-Sơ đồ khái niệm: plugin Java/Java Library có cấu trúc inheritance/variant metadata chi tiết hơn, nhưng điểm cốt lõi là **`implementation` để khai báo dependency; `compileClasspath` để resolve; `runtimeElements` để cung cấp**.
+Conceptual diagram: the Java / Java Library plugins have finer inheritance and variant metadata details, yet the core principle is **`implementation` declares dependencies; `compileClasspath` resolves; `runtimeElements` provides**.
 
-Bạn **không nên tự viết lại `implementation`, `compileClasspath`, `apiElements`** nếu Java plugin đã tạo chúng. Chỉ xây custom configurations khi có artifact/usage thực sự khác với những gì plugin cung cấp.
+You **should not manually recreate `implementation`, `compileClasspath`, or `apiElements`** when the Java plugin already creates them. Only build custom configurations when an artifact/usage genuinely differs from what the plugin provides.
 
-## 4. Artifact khác configuration và variant
+## 4. Artifacts vs. Configurations vs. Variants
 
-**Artifact:** một file hoặc directory được một task tạo và Gradle có thể theo dõi, chẳng hạn:
+**Artifact:** a file or directory produced by a task and tracked by Gradle, such as:
 
 ~~~text
 build/bundles/shared-bundle-debug.zip
@@ -136,9 +136,9 @@ build/libs/producer.jar
 build/reports/schema-report.json
 ~~~
 
-**Configuration:** một container có vai trò, dependencies, artifacts, attributes và các thông tin liên quan. Một **consumable configuration** có thể công bố **outgoing variant** của một project.
+**Configuration:** a container having a role, dependencies, artifacts, attributes, and related metadata. A **consumable configuration** can expose an **outgoing variant** of a project.
 
-**Variant:** một lựa chọn cụ thể của component với **attributes, artifacts, dependencies và capabilities**. Ví dụ producer có:
+**Variant:** a specific selection of a component with **attributes, artifacts, dependencies, and capabilities**. For instance, the producer has:
 
 ~~~text
 Variant A: bundle mode debug
@@ -150,48 +150,48 @@ Variant B: bundle mode release
     artifact: shared-bundle-release.zip
 ~~~
 
-Consumer yêu cầu `demo.bundle.mode=release` và Gradle sẽ chọn B khi matching rules cho phép. **Tên của variant/configuration** như `debugBundleElements` là chi tiết của producer; **attribute** mới là contract để consumer yêu cầu điều mình cần.
+Consumer requests `demo.bundle.mode=release` and Gradle selects B when matching rules permit. **The name of the variant/configuration** such as `debugBundleElements` is a producer detail; the **attribute** is the contract the consumer uses to request what it needs.
 
-Với Java libraries, `apiElements` và `runtimeElements` là variants có sẵn do plugin cung cấp. Với một ZIP custom, bạn có thể công bố custom variant riêng.
+For Java libraries, `apiElements` and `runtimeElements` are built-in variants provided by the plugin. For a custom ZIP, you publish your own custom variant.
 
-## 5. Attribute matching diễn ra ở bước nào?
+## 5. When Does Attribute Matching Happen?
 
-Khi consumer resolve `selectedBundle`:
+When consumer resolves `selectedBundle`:
 
-1. Gradle đọc dependencies được khai báo, ví dụ `project(":producer")`.
-2. Xác định các **consumable variants** producer đưa ra.
-3. Đối chiếu **attributes của consumer** với attributes của từng producer variant.
-4. Loại các variants không tương thích; nếu có nhiều variant hợp lệ, dùng disambiguation rules/chọn phương án phù hợp.
-5. Chọn artifacts và dependency graph của variant.
-6. Khi task yêu cầu file collection đó, Gradle có thể thực thi task producer để tạo artifacts trước.
+1. Gradle reads declared dependencies, such as `project(":producer")`.
+2. Identifies the **consumable variants** offered by the producer.
+3. Matches **consumer attributes** against the attributes of each producer variant.
+4. Eliminates incompatible variants; if multiple valid variants match, applies disambiguation rules to pick one.
+5. Selects the variant's artifacts and dependency graph.
+6. When a task requests that file collection, Gradle executes the producer task first to build the artifacts.
 
-Ví dụ:
+Example:
 
-| Consumer request | Producer debug variant | Producer release variant | Kết quả |
+| Consumer Request | Producer Debug Variant | Producer Release Variant | Result |
 | --- | --- | --- | --- |
-| `mode=debug` | `mode=debug` | `mode=release` | Chọn debug |
-| `mode=release` | `mode=debug` | `mode=release` | Chọn release |
-| `mode=staging` | `mode=debug` | `mode=release` | Không có variant tương thích, trừ khi định nghĩa compatibility rule |
-| Không đặt mode attribute | Hai variants mang mode khác nhau | Cả hai có thể là candidates | Có thể mơ hồ; cần khai báo nhu cầu/chiến lược disambiguation |
+| `mode=debug` | `mode=debug` | `mode=release` | Selects debug |
+| `mode=release` | `mode=debug` | `mode=release` | Selects release |
+| `mode=staging` | `mode=debug` | `mode=release` | No compatible variant unless a compatibility rule is defined |
+| No mode attribute set | Two variants with different modes | Both may be candidates | Ambiguous; must declare intent or disambiguation strategy |
 
-**Attributes không chỉ là nhãn hiển thị.** Chúng có tên và kiểu dữ liệu. Cùng tên nhưng khai báo kiểu không tương thích (`String` so với `Named` chẳng hạn) có thể làm matching fail hoặc phát sinh lỗi metadata. Với custom attribute, producer/consumer phải thống nhất **tên, kiểu và ý nghĩa**.
+**Attributes are not just display labels.** They have names and data types. Two attributes with the same name but incompatible types (`String` vs. `Named`, for example) can cause matching failures or metadata errors. For custom attributes, producer and consumer must agree on **name, type, and meaning**.
 
-## 6. Các attributes tiêu chuẩn và custom
+## 6. Standard and Custom Attributes
 
-Gradle cung cấp những attributes dùng rộng rãi:
+Gradle provides widely used standard attributes:
 
-| Attribute | Ví dụ giá trị | Vai trò |
+| Attribute | Example Values | Role |
 | --- | --- | --- |
-| `Usage.USAGE_ATTRIBUTE` | `java-api`, `java-runtime` | Artifact dùng để compile API hay chạy runtime |
-| `Category.CATEGORY_ATTRIBUTE` | `library`, `documentation`, `platform` | Loại component |
-| `LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE` | `jar`, `classes`, `resources` | Hình thức đóng gói của Java library |
-| `Bundling.BUNDLING_ATTRIBUTE` | `external`, `embedded`, `shadowed` | Dependencies được đóng gói kiểu nào |
-| `TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE` | `17` | JVM compatibility được Gradle Java ecosystem sử dụng |
-| Custom `demo.bundle.mode` | `debug`, `release` | Ý nghĩa riêng của ZIP contract trong ví dụ |
+| `Usage.USAGE_ATTRIBUTE` | `java-api`, `java-runtime` | Whether artifact is for compile API or runtime execution |
+| `Category.CATEGORY_ATTRIBUTE` | `library`, `documentation`, `platform` | Component category |
+| `LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE` | `jar`, `classes`, `resources` | Packaging format of a Java library |
+| `Bundling.BUNDLING_ATTRIBUTE` | `external`, `embedded`, `shadowed` | How dependencies are bundled |
+| `TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE` | `17` | JVM compatibility used by the Gradle Java ecosystem |
+| Custom `demo.bundle.mode` | `debug`, `release` | Custom meaning of the ZIP contract in this example |
 
-Nên dùng attributes tiêu chuẩn khi nghĩa của chúng phù hợp. Ví dụ library runtime JAR có thể biểu diễn bằng `Usage.JAVA_RUNTIME` và `LibraryElements.JAR`. Với ZIP chứa một file data mode, không nên tự gắn `java-runtime` chỉ vì dự án dùng Java 17: đó **không phải Java runtime library**.
+Use standard attributes when their semantics fit. For instance, a library runtime JAR uses `Usage.JAVA_RUNTIME` and `LibraryElements.JAR`. For a ZIP containing a data mode file, do not attach `java-runtime` just because the project uses Java 17: it is **not a Java runtime library**.
 
-Trong ví dụ, ta dùng một custom attribute:
+In the example, we use a custom attribute:
 
 ~~~kotlin
 import org.gradle.api.attributes.Attribute
@@ -200,20 +200,20 @@ val bundleModeAttribute =
     Attribute.of("demo.bundle.mode", String::class.java)
 ~~~
 
-Đoạn này là **mảnh khai báo**, phải được dùng nhất quán ở cả producer và consumer. Tên thuộc namespace của tổ chức trong dự án thật để tránh collision với các plugins khác.
+This is a **declaration fragment** that must be used consistently by both producer and consumer. In real projects, namespace the name under your organization to avoid collisions with other plugins.
 
-## 7. Ví dụ hoàn chỉnh: debug/release ZIP variants, consumer chọn bằng property
+## 7. Complete Example: `debug`/`release` ZIP Variants Selected by Consumer Property
 
-### 7.1. Yêu cầu
+### 7.1. Requirements
 
-- Gradle Wrapper dùng phiên bản **Gradle 9.x hỗ trợ `consumable` / `resolvable` / `dependencyScope`**.
-- JDK 17 có sẵn làm Java toolchain; phiên bản JDK chạy Gradle phải tương thích với Wrapper.
-- Không cần Maven Central, external Gradle plugins hoặc thư viện ngoài cho demo.
-- Một shell hỗ trợ chạy `./gradlew` hoặc `gradlew.bat`.
+- Gradle Wrapper running a **Gradle 9.x version supporting `consumable` / `resolvable` / `dependencyScope`**.
+- JDK 17 available as the Java toolchain; the JDK running Gradle must be compatible with the Wrapper.
+- No Maven Central, external Gradle plugins, or third-party libraries needed for the demo.
+- A shell capable of running `./gradlew` or `gradlew.bat`.
 
-Bài này cố ý tạo ZIP từ **các file dữ liệu** thay vì JAR từ Java bytecode, để tập trung vào **cross-project artifact sharing**. Consumer có một chương trình Java 17 dùng `java.util.zip.ZipFile` để đọc đúng ZIP đã được Gradle chọn.
+This lesson deliberately builds ZIPs from **data files** rather than JARs from Java bytecode, keeping the focus on **cross-project artifact sharing**. The consumer includes a Java 17 program using `java.util.zip.ZipFile` to read the exact ZIP selected by Gradle.
 
-### 7.2. Cây thư mục
+### 7.2. Directory tree
 
 ~~~text
 variant-sharing-demo/
@@ -231,7 +231,7 @@ variant-sharing-demo/
     └── src/main/java/demo/consumer/InspectBundle.java
 ~~~
 
-Không có `build.gradle.kts` ở root vẫn hợp lệ: settings khai báo hai subprojects; mỗi project có script riêng. **Không tạo file output trong `producer/build/` bằng tay**; task `Zip` sẽ làm việc đó.
+Having no root `build.gradle.kts` is valid: settings declares the two subprojects, and each project has its own script. **Do not manually create output files in `producer/build/`**; the `Zip` task handles that.
 
 ### 7.3. Root `settings.gradle.kts`
 
@@ -241,37 +241,37 @@ rootProject.name = "variant-sharing-demo"
 include("producer", "consumer")
 ~~~
 
-Sau đó Gradle nhận các project paths `:producer` và `:consumer`.
+Gradle then recognizes project paths `:producer` and `:consumer`.
 
-### 7.4. Data source của producer
+### 7.4. Producer data sources
 
-Tạo file:
+Create file:
 
 ~~~text
 producer/src/bundles/debug/channel.txt
 ~~~
 
-với nội dung (một dòng, có thể có newline cuối file):
+with content (one line, optional trailing newline):
 
 ~~~text
 debug
 ~~~
 
-Tạo file:
+Create file:
 
 ~~~text
 producer/src/bundles/release/channel.txt
 ~~~
 
-với nội dung:
+with content:
 
 ~~~text
 release
 ~~~
 
-Tập tin `channel.txt` được đóng vào ZIP dưới đường dẫn `payload/channel.txt`. Cả hai variants có cùng **file layout**, nhưng chứa **giá trị khác nhau**; vì vậy consumer có thể kiểm tra variant đúng bằng việc đọc nội dung file đã giải nén trên luồng ZIP.
+`channel.txt` is packaged into the ZIP at path `payload/channel.txt`. Both variants share the same **file layout**, yet carry **different values**; thus the consumer can verify the selected variant by reading the extracted entry from the ZIP stream.
 
-### 7.5. Producer `build.gradle.kts` — toàn bộ file
+### 7.5. Producer `build.gradle.kts` — complete file
 
 ~~~kotlin
 import org.gradle.api.attributes.Attribute
@@ -279,7 +279,7 @@ import org.gradle.api.attributes.Attribute
 val bundleModeAttribute =
     Attribute.of("demo.bundle.mode", String::class.java)
 
-// Tạo hai ZIP artifacts từ hai bộ dữ liệu.
+// Create two ZIP artifacts from two datasets.
 val debugZip = tasks.register<Zip>("makeDebugBundle") {
     archiveBaseName.set("shared-bundle")
     archiveVersion.set("")
@@ -302,14 +302,14 @@ val releaseZip = tasks.register<Zip>("makeReleaseBundle") {
     }
 }
 
-// Dùng cùng attribute schema cho cả hai outgoing variants.
+// Use the same attribute schema for both outgoing variants.
 dependencies {
     attributesSchema {
         attribute(bundleModeAttribute)
     }
 }
 
-// Chỉ có vai trò consumable, không resolve trong producer.
+// Consumable role only; not resolved inside producer.
 configurations.consumable("debugBundleElements") {
     attributes {
         attribute(bundleModeAttribute, "debug")
@@ -322,29 +322,29 @@ configurations.consumable("releaseBundleElements") {
     }
 }
 
-// TaskProvider<Zip> được gắn làm artifact:
-// Gradle giữ mối liên kết builtBy tới nhiệm vụ tạo ZIP.
+// TaskProvider<Zip> attached as artifact:
+// Gradle preserves the builtBy link to the ZIP-producing task.
 artifacts {
     add("debugBundleElements", debugZip)
     add("releaseBundleElements", releaseZip)
 }
 ~~~
 
-Đây là một **producer Gradle Kotlin DSL build file hoàn chỉnh** với Gradle 9.x. Không cần `java` plugin ở producer vì không có Java source trong producer: `Zip` là Gradle task type có sẵn. Nếu sau này producer tạo JAR từ source Java, áp dụng Java plugin và dùng `tasks.register<Jar>`/`from(sourceSets.main.get().output)` theo bài toán.
+This is a **complete producer Gradle Kotlin DSL build file** for Gradle 9.x. No `java` plugin is needed in producer since producer has no Java sources: `Zip` is a built-in Gradle task type. If a producer later builds a JAR from Java sources, apply the Java plugin and use `tasks.register<Jar>` / `from(sourceSets.main.get().output)` as appropriate.
 
-**Từng đoạn thực hiện gì?**
+**What does each part do?**
 
-1. `Attribute.of("demo.bundle.mode", String::class.java)` xác định tên+kiểu của variant key.
-2. `makeDebugBundle` tạo `build/bundles/shared-bundle-debug.zip`.
-3. `makeReleaseBundle` tạo `build/bundles/shared-bundle-release.zip`.
-4. `archiveVersion.set("")` bỏ version suffix, để archive names ổn định và dễ đọc trong demo.
-5. `dependencies.attributesSchema.attribute(...)` đăng ký custom attribute tại project.
-6. `configurations.consumable(...)` tạo hai outgoing configurations, mỗi configuration có một giá trị attribute riêng.
-7. `artifacts.add(..., debugZip/releaseZip)` gắn **TaskProvider** làm artifact: Gradle biết file tạo từ task nào, không chỉ một string path.
+1. `Attribute.of("demo.bundle.mode", String::class.java)` defines the name and type of the variant key.
+2. `makeDebugBundle` generates `build/bundles/shared-bundle-debug.zip`.
+3. `makeReleaseBundle` generates `build/bundles/shared-bundle-release.zip`.
+4. `archiveVersion.set("")` omits the version suffix so archive names stay stable and readable in the demo.
+5. `dependencies.attributesSchema.attribute(...)` registers the custom attribute in the project.
+6. `configurations.consumable(...)` creates two outgoing configurations, each carrying a distinct attribute value.
+7. `artifacts.add(..., debugZip/releaseZip)` attaches a **TaskProvider** as the artifact: Gradle knows which task creates the file, not merely a string path.
 
-**Không tự thêm `dependsOn(":producer:makeDebugBundle")` ở consumer.** Hợp đồng artifact đã cho Gradle dữ liệu để nối producer task khi resolving artifact.
+**Do not add `dependsOn(":producer:makeDebugBundle")` in the consumer.** The artifact contract already gives Gradle the metadata to wire the producer task when resolving the artifact.
 
-### 7.6. Consumer `build.gradle.kts` — toàn bộ file
+### 7.6. Consumer `build.gradle.kts` — complete file
 
 ~~~kotlin
 import org.gradle.api.attributes.Attribute
@@ -366,7 +366,7 @@ application {
 val bundleModeAttribute =
     Attribute.of("demo.bundle.mode", String::class.java)
 
-// -PbundleMode=release chọn release; mặc định chọn debug.
+// -PbundleMode=release selects release; defaults to debug.
 val requestedMode = providers.gradleProperty("bundleMode").orElse("debug")
 
 dependencies {
@@ -375,11 +375,11 @@ dependencies {
     }
 }
 
-// 1) Chỗ chỉ để khai báo project dependency.
+// 1) Bucket solely for declaring the project dependency.
 val bundleDependencies =
     configurations.dependencyScope("bundleDependencies")
 
-// 2) Chỗ dùng để resolve artifact đã chọn.
+// 2) Configuration used to resolve the selected artifact.
 val selectedBundle = configurations.resolvable("selectedBundle") {
     extendsFrom(bundleDependencies.get())
 
@@ -392,34 +392,34 @@ dependencies {
     add("bundleDependencies", project(":producer"))
 }
 
-// Sync luôn giữ destination khớp đúng artifact set hiện tại.
-// Khi đổi debug -> release, ZIP cũ trong received được dọn.
+// Sync always keeps the destination matching the current artifact set.
+// Switching debug -> release cleans out the old ZIP in received.
 val receiveBundle = tasks.register<Sync>("receiveBundle") {
     from(selectedBundle)
     into(layout.buildDirectory.dir("received"))
 }
 
-// Java application đọc ZIP ở consumer/build/received.
+// Java application reads the ZIP at consumer/build/received.
 tasks.named<JavaExec>("run") {
     dependsOn(receiveBundle)
 }
 ~~~
 
-Đây là **consumer Gradle Kotlin DSL build file đầy đủ**. `application` plugin cung cấp Java source compilation, `run` task và `mainClass` extension. Không cần repo bên ngoài vì consumer chỉ khai báo một **project dependency** tới `:producer`.
+This is a **complete consumer Gradle Kotlin DSL build file**. The `application` plugin provides Java source compilation, the `run` task, and the `mainClass` extension. No external repository is needed because consumer declares only a **project dependency** on `:producer`.
 
-**Tách hai consumer configurations là cố ý:**
+**Splitting the two consumer configurations is intentional:**
 
-- `bundleDependencies` (`dependencyScope`): chỉ chứa declaration `project(":producer")`.
-- `selectedBundle` (`resolvable`): kế thừa dependencies từ bucket, có attributes `demo.bundle.mode`.
-- `from(selectedBundle)` trong `Sync`: Gradle resolve variant và lấy file(s) khi task cần.
+- `bundleDependencies` (`dependencyScope`): holds only the `project(":producer")` declaration.
+- `selectedBundle` (`resolvable`): inherits dependencies from the bucket and carries the `demo.bundle.mode` attribute.
+- `from(selectedBundle)` in `Sync`: Gradle resolves the variant and fetches the file(s) when the task needs them.
 
-Việc `selectedBundle` được khai báo **resolvable** không có nghĩa bạn nên đưa thêm dependencies trực tiếp vào đó: giữ **declaration riêng**, resolution riêng giúp config roles rõ ràng và thuận với Gradle hiện đại.
+Even though `selectedBundle` is declared **resolvable**, do not add dependencies directly to it: keeping **declaration separate** from resolution keeps configuration roles clean and aligned with modern Gradle.
 
-**Tại sao dùng `Sync` thay `Copy`?** Nếu chạy debug rồi release, `Copy` vào cùng thư mục có thể để lại hai ZIP; chương trình minh họa muốn thư mục `received` chứa đúng **một** artifact đã chọn. `Sync` cập nhật destination cho khớp input files, loại các file không còn thuộc tập đầu vào.
+**Why use `Sync` instead of `Copy`?** If you run debug and then release, `Copy` into the same directory can leave both ZIPs behind; the demo program expects the `received` directory to contain strictly **one** selected artifact. `Sync` updates the destination to match the input files, removing any files no longer in the input set.
 
-### 7.7. Java 17 program trong consumer
+### 7.7. Java 17 program in consumer
 
-Tạo `consumer/src/main/java/demo/consumer/InspectBundle.java`:
+Create `consumer/src/main/java/demo/consumer/InspectBundle.java`:
 
 ~~~java
 package demo.consumer;
@@ -475,13 +475,13 @@ public final class InspectBundle {
 }
 ~~~
 
-**Mã Java chạy độc lập** nếu đã có ZIP với entry `payload/channel.txt` trong đường dẫn `build/received` và Java 17. `Files.list` + `Stream.toList()` được Java 17 hỗ trợ. `ZipFile` đọc ZIP theo chuẩn JDK, không cần thư viện thứ ba.
+**This Java code runs standalone** given Java 17 and a ZIP containing `payload/channel.txt` under `build/received`. `Files.list` + `Stream.toList()` are supported in Java 17. `ZipFile` reads ZIPs via the standard JDK without third-party libraries.
 
-`application` plugin chạy `JavaExec` với working directory mặc định là **consumer project directory**, phù hợp với `Path.of("build", "received")`. Nếu code được gọi trực tiếp từ IDE/Java CLI với working directory khác, phải đặt đúng current directory hoặc truyền đường dẫn file qua argument.
+The `application` plugin runs `JavaExec` with the default working directory set to the **consumer project directory**, matching `Path.of("build", "received")`. If invoked directly from an IDE or Java CLI with a different working directory, set the proper current directory or pass the path via an argument.
 
-### 7.8. Chạy debug variant — không build producer thủ công
+### 7.8. Running the debug variant — without manually building the producer
 
-Từ root, Linux/macOS:
+From root, Linux/macOS:
 
 ~~~bash
 ./gradlew :consumer:run --quiet
@@ -493,24 +493,24 @@ Windows PowerShell:
 .\gradlew.bat :consumer:run --quiet
 ~~~
 
-**Stdout chính xác do Java Main in ra**:
+**Exact stdout printed by Java Main**:
 
 ~~~text
 Selected variant: debug
 ~~~
 
-Gradle có thể in thêm logs/warnings tùy phiên bản, nhưng chuỗi trên là nội dung `System.out.println`. Gradle sẽ:
+Gradle may print additional logs/warnings depending on version, while the line above is the `System.out.println` output. Gradle will:
 
-1. Cấu hình hai subprojects.
-2. Consumer yêu cầu `demo.bundle.mode=debug`.
-3. Resolver chọn `debugBundleElements` của producer.
-4. Từ artifact `debugZip`, Gradle biết cần `:producer:makeDebugBundle`.
-5. `:consumer:receiveBundle` lấy ZIP qua `selectedBundle`, đồng bộ tới `consumer/build/received`.
-6. `:consumer:run` chạy Java 17 program và đọc `payload/channel.txt`.
+1. Configure both subprojects.
+2. Consumer requests `demo.bundle.mode=debug`.
+3. Resolver selects producer's `debugBundleElements`.
+4. From artifact `debugZip`, Gradle knows `:producer:makeDebugBundle` is needed.
+5. `:consumer:receiveBundle` fetches the ZIP via `selectedBundle` and syncs it to `consumer/build/received`.
+6. `:consumer:run` executes the Java 17 program and reads `payload/channel.txt`.
 
-Không có dòng nào trong consumer trực tiếp đọc `producer/build/bundles/...` hay gọi task producer theo tên.
+No line in consumer directly reads `producer/build/bundles/...` or calls a producer task by name.
 
-### 7.9. Chạy release variant từ cùng consumer
+### 7.9. Running the release variant from the same consumer
 
 ~~~bash
 ./gradlew :consumer:run -PbundleMode=release --quiet
@@ -522,15 +522,15 @@ Windows:
 .\gradlew.bat :consumer:run -PbundleMode=release --quiet
 ~~~
 
-**Stdout Java**:
+**Java stdout**:
 
 ~~~text
 Selected variant: release
 ~~~
 
-`-PbundleMode=release` là Gradle **project property**; consumer đọc bằng `providers.gradleProperty("bundleMode")`. Gradle request từ `debug` đổi sang `release`, match outgoing variant mới, và `Sync` loại ZIP debug còn dư.
+`-PbundleMode=release` is a Gradle **project property**; consumer reads it via `providers.gradleProperty("bundleMode")`. Gradle switches the request from `debug` to `release`, matches the new outgoing variant, and `Sync` removes the leftover debug ZIP.
 
-Bạn có thể so sánh:
+You can compare:
 
 ~~~text
 Debug selected:
@@ -540,21 +540,21 @@ Release selected:
 consumer/build/received/shared-bundle-release.zip
 ~~~
 
-Hai dòng tên file trên là **cấu trúc kỳ vọng sau mỗi lần Sync**, không phải các tệp cùng tồn tại sau lần release. Gradle không cần copy toàn bộ cả hai artifacts vào consumer trong một invocation.
+These two filenames show the **expected layout after each Sync**, not two files coexisting after the release run. Gradle does not need to copy both artifacts into consumer in one invocation.
 
-### 7.10. Thử lỗi có chủ đích: không có variant
+### 7.10. Intentional error test: no matching variant
 
 ~~~bash
 ./gradlew :consumer:receiveBundle -PbundleMode=staging
 ~~~
 
-Producer chỉ cung cấp `debug` và `release`. Vì vậy khi consumer yêu cầu `staging`, Gradle phải báo **không tìm được variant phù hợp** (dạng diagnostic có thể khác theo Gradle version). Không nên tạo ZIP mặc định im lặng trong trường hợp này: yêu cầu một contract không được producer cung cấp là lỗi kiến trúc/khai báo.
+Producer provides only `debug` and `release`. Therefore, when consumer requests `staging`, Gradle reports **no matching variant found** (diagnostic formatting may vary by Gradle version). Never silently produce a default ZIP in this case: requesting an unprovided contract is an architectural/declaration error.
 
-Nếu muốn `staging` fallback sang `debug`, bạn phải thiết kế **compatibility rule** hoặc normalize request trước khi resolve và tài liệu hóa rõ semantics; **không tự fallback bằng string path** tới một file tình cờ tồn tại.
+If you want `staging` to fall back to `debug`, design a **compatibility rule** or normalize the request prior to resolution and document the behavior explicitly; **never fall back via a string path** to whatever file happens to exist.
 
-## 8. Kiểm chứng variant model bằng Gradle CLI
+## 8. Verifying the Variant Model with the Gradle CLI
 
-Từ root:
+From root:
 
 ~~~bash
 ./gradlew :producer:outgoingVariants --all
@@ -563,24 +563,24 @@ Từ root:
 ./gradlew :consumer:receiveBundle --dry-run
 ~~~
 
-Kết quả mong đợi về **nội dung**, không hứa một định dạng log byte-for-byte:
+Expected **semantic** results, without promising a byte-for-byte log format:
 
-| Lệnh | Bạn kiểm tra được gì? |
+| Command | What You Verify |
 | --- | --- |
-| `:producer:outgoingVariants --all` | Hai variants `debugBundleElements` / `releaseBundleElements`, attribute và ZIP artifacts |
-| `:consumer:resolvableConfigurations --configuration selectedBundle` | Consumer configuration có vai trò resolvable và requested attribute |
-| `:consumer:dependencies --configuration selectedBundle` | Project dependency `:producer` trong graph |
-| `:consumer:receiveBundle --dry-run` | Task graph có task producer tạo ZIP và consumer Sync tương ứng |
-| `:consumer:dependencyInsight --configuration selectedBundle --dependency producer` | Đường selection/resolution trong trường hợp tool có thể chọn dependency để phân tích |
+| `:producer:outgoingVariants --all` | Both `debugBundleElements` / `releaseBundleElements` variants, attributes, and ZIP artifacts |
+| `:consumer:resolvableConfigurations --configuration selectedBundle` | Consumer configuration has the resolvable role and requested attribute |
+| `:consumer:dependencies --configuration selectedBundle` | Project dependency `:producer` in the graph |
+| `:consumer:receiveBundle --dry-run` | Task graph includes the producer ZIP task and consumer `Sync` task |
+| `:consumer:dependencyInsight --configuration selectedBundle --dependency producer` | Selection/resolution path when the tool can select the dependency for inspection |
 
-**`--dry-run` không tạo ZIP hoặc copy tệp**: chỉ quan sát scheduling. Khi output files chưa tồn tại, phải chạy task thật để xác minh artifact content và stdout Java.
+**`--dry-run` neither builds ZIPs nor copies files**: it only observes scheduling. When output files do not exist yet, run the real task to verify artifact contents and Java stdout.
 
-### Đọc outgoing variant khác đọc incoming configuration
+### Reading outgoing variants vs. incoming configurations
 
 Producer:
 
 ~~~text
-outgoingVariants -> tôi cung cấp gì?
+outgoingVariants -> what do I provide?
   debugBundleElements: demo.bundle.mode=debug -> ZIP
   releaseBundleElements: demo.bundle.mode=release -> ZIP
 ~~~
@@ -588,19 +588,19 @@ outgoingVariants -> tôi cung cấp gì?
 Consumer:
 
 ~~~text
-resolvableConfigurations -> tôi yêu cầu gì?
+resolvableConfigurations -> what do I request?
   selectedBundle: demo.bundle.mode=release
 ~~~
 
-Nếu user gặp `No matching variant`, **so sánh hai báo cáo**, đừng chỉ xem tên task hoặc `implementation` dependencies.
+When someone encounters `No matching variant`, **compare these two reports** instead of looking only at task names or `implementation` dependencies.
 
-## 9. Dependency từ artifact tự động làm nhiệm vụ ordering
+## 9. Artifact Dependencies Handle Ordering Automatically
 
-Trong demo producer:
+In the producer demo:
 
 ~~~kotlin
 val debugZip = tasks.register<Zip>("makeDebugBundle") {
-    // output ZIP...
+    // ZIP output...
 }
 
 artifacts {
@@ -608,7 +608,7 @@ artifacts {
 }
 ~~~
 
-Điểm quan trọng là `debugZip` là một **TaskProvider<Zip>**, không phải chuỗi `"/producer/build/bundles/file.zip"`. Khi task output được publish như artifact, Gradle có metadata để biết **artifact được build bởi task nào**.
+Crucially, `debugZip` is a **`TaskProvider<Zip>`**, not a string `"/producer/build/bundles/file.zip"`. When a task output is published as an artifact, Gradle retains the metadata knowing **which task builds the artifact**.
 
 Consumer:
 
@@ -619,20 +619,20 @@ val receiveBundle = tasks.register<Sync>("receiveBundle") {
 }
 ~~~
 
-`selectedBundle` là một Gradle configuration có dependency tới producer. Khi dùng làm file collection input của `Sync`, Gradle có thể kéo task sản xuất artifact vào graph. Vì vậy không cần:
+`selectedBundle` is a Gradle configuration holding the dependency on producer. Passed as a file collection input to `Sync`, Gradle pulls the artifact-producing task into the graph. Therefore, you do not need:
 
 ~~~kotlin
-// Tránh ở consumer:
+// Avoid in consumer:
 dependsOn(":producer:makeDebugBundle")
 ~~~
 
-Điều này khác với `tasks.named<JavaExec>("run") { dependsOn(receiveBundle) }` trong demo: đó là **dependency cùng project** giữa Java runtime task và bước nhận ZIP, được dùng vì Java application tự đọc một path trên disk khi chạy; nếu không nối `run` với `receiveBundle`, Gradle không thể tự biết từ Java source rằng trước khi run cần đồng bộ ZIP.
+This differs from `tasks.named<JavaExec>("run") { dependsOn(receiveBundle) }` in the demo: that is a **within-project dependency** between the Java runtime task and the ZIP-receiving step, needed because the Java application reads a path on disk at runtime; without wiring `run` to `receiveBundle`, Gradle cannot infer from Java source code alone that the ZIP must be synced before running.
 
-**Phân biệt:** cross-project task wiring nên xuất phát từ artifact dependency; within-project task wiring vẫn có thể cần khi một task không lấy Provider/FileCollection của output trực tiếp.
+**Distinction:** cross-project task wiring should arise from artifact dependencies; within-project task wiring can still be necessary when a task does not take an output `Provider`/`FileCollection` directly.
 
-## 10. Lazy configuration và khi nào artifact thực sự được resolve
+## 10. Lazy Configuration and When Artifacts Actually Resolve
 
-Các APIs:
+APIs:
 
 ~~~kotlin
 tasks.register<Zip>("makeDebugBundle") { ... }
@@ -641,19 +641,19 @@ configurations.dependencyScope("bundleDependencies")
 configurations.resolvable("selectedBundle") { ... }
 ~~~
 
-đều hỗ trợ mô hình khai báo/lazy tốt hơn cách truy cập `tasks.getByName` hoặc gọi `configurations["..."].files` ngay trong configuration phase.
+all support a declarative/lazy model better than calling `tasks.getByName` or `configurations["..."].files` directly during the configuration phase.
 
-**Không chủ động resolve configuration trong build script để in đường dẫn file:**
+**Do not eagerly resolve a configuration in a build script to print file paths:**
 
 ~~~kotlin
-// Phản ví dụ:
+// Anti-pattern:
 val filesNow = configurations["selectedBundle"].files
 println(filesNow)
 ~~~
 
-Dạng này có thể khởi động resolution sớm trong configuration phase, làm giảm khả năng Configuration Cache/parallel configuration, và có thể gây unsafe access khi tác động tới project khác.
+This triggers resolution prematurely during configuration, hurts Configuration Cache and parallel configuration, and can cause unsafe access across projects.
 
-Hãy cung cấp configuration/FileCollection cho task input:
+Pass the configuration/`FileCollection` as a task input:
 
 ~~~kotlin
 tasks.register<Sync>("receiveBundle") {
@@ -662,28 +662,28 @@ tasks.register<Sync>("receiveBundle") {
 }
 ~~~
 
-Hoặc trong custom task type, mô hình hóa một `@InputFiles` / `ConfigurableFileCollection` property rồi lấy file lúc task action chạy; không đọc metadata/file outputs của producer trong configuration script của consumer.
+Or in a custom task type, model an `@InputFiles` / `ConfigurableFileCollection` property and read files when the task action runs; never inspect producer metadata or file outputs inside the consumer's configuration script.
 
-### Vấn đề “safe across projects”
+### The “safe across projects” issue
 
-Gradle cảnh báo unsafe cross-project configuration resolution nếu consumer truy cập `project(":producer").configurations...` rồi resolve nó trực tiếp từ build script hoặc task của consumer. **Project dependency** là API an toàn hơn vì Gradle tự quản lý graph và access boundaries.
+Gradle warns about unsafe cross-project configuration resolution if a consumer reaches into `project(":producer").configurations...` and resolves it directly from the consumer's build script or task. A **project dependency** is the safer API because Gradle manages the graph and access boundaries.
 
-Không cần viết:
+Never write:
 
 ~~~kotlin
-// Phản ví dụ, tránh trong consumer:
+// Anti-pattern; avoid in consumer:
 val producerFiles =
     project(":producer").configurations["debugBundleElements"].files
 ~~~
 
-Trong multi-project build hiện đại, hướng này có thể gây lỗi/deprecation và làm phá encapsulation: consumer đang chạm **nội bộ project model của producer** thay vì tuyên bố dependency.
+In modern multi-project builds, this can error/deprecate and breaks encapsulation: the consumer is reaching into **the producer's internal project model** instead of declaring a dependency.
 
-## 11. Vì sao cấu hình “chỉ tên” không đủ?
+## 11. Why “Name-Only” Configuration Selection Is Not Enough
 
-Legacy code đôi khi viết:
+Legacy code sometimes writes:
 
 ~~~kotlin
-// Cách cũ, KHÔNG nên dùng cho build mới.
+// Legacy approach; DO NOT use for new builds.
 dependencies {
     add(
         "bundleDependencies",
@@ -697,22 +697,22 @@ dependencies {
 }
 ~~~
 
-Ý tưởng là consumer chỉ thẳng tên configuration của producer. Cách này **làm lộ tên configuration nội bộ**, hạn chế khả năng producer đổi cấu trúc và bỏ qua lợi ích variant-aware selection. Gradle hướng dẫn **ưu tiên attributes** cho các consumable/resolvable configurations; cách chọn trực tiếp configuration theo tên đã bị loại bỏ ở một số đường resolution của Maven/Ivy và không phải hướng phát triển cho project dependencies mới.
+The idea is having the consumer point directly to the producer's configuration name. This **exposes internal configuration names**, limits the producer's ability to evolve, and bypasses variant-aware selection. Gradle recommends **preferring attributes** for consumable/resolvable configurations; direct selection by configuration name has been removed in several Maven/Ivy resolution paths and is not the direction for new project dependencies.
 
-Cũng **không tạo consumable configuration không có attribute** rồi hy vọng Gradle chắc chắn chọn nó chỉ vì “producer chỉ có một variant”. Theo tài liệu Gradle Best Practices, thiếu attributes làm dependency resolution mong manh, có thể báo không tìm được variant.
+Also **do not create an unattributed consumable configuration** hoping Gradle will pick it just because “the producer has only one variant”. Per Gradle Best Practices, omitting attributes makes dependency resolution fragile and can cause no-variant errors.
 
-Trong demo, chính `demo.bundle.mode` giúp Gradle match **ý định** thay vì tên implementation.
+In the demo, `demo.bundle.mode` lets Gradle match **intent** rather than an implementation name.
 
-## 12. Compatibility và disambiguation: khi nào cần rules?
+## 12. Compatibility and Disambiguation: When Are Rules Needed?
 
-Một attribute matching engine có hai loại rules quan trọng:
+An attribute matching engine has two key rule types:
 
-- **Compatibility:** consumer yêu cầu giá trị A, producer cung cấp B, vậy B có được chấp nhận không?
-- **Disambiguation:** nếu nhiều producer variants **đều tương thích**, nên chọn variant nào?
+- **Compatibility:** consumer requests value A, producer offers B—is B acceptable?
+- **Disambiguation:** if multiple producer variants **are all compatible**, which one should be picked?
 
-Ví dụ với Java target version, Gradle có built-in rules để consumer Java 17 không tự chọn variant build cho Java cao hơn không tương thích. Với custom `demo.bundle.mode`, demo giữ matching **chính xác**: debug ≠ release. Đây là cách dễ hiểu và an toàn nhất cho artifact có nội dung khác nhau.
+For example, with Java target versions, Gradle has built-in rules so a Java 17 consumer will not pick an incompatible variant compiled for a higher Java version. With custom `demo.bundle.mode`, the demo keeps **exact** matching: `debug != release`. This is the clearest and safest approach for artifacts with distinct contents.
 
-Nếu phát sinh yêu cầu:
+If a requirement arises:
 
 ~~~text
 consumer asks: staging
@@ -720,30 +720,30 @@ producer offers: debug, release
 policy: staging may use debug but must never silently use release
 ~~~
 
-thì đó là **một quy tắc nghiệp vụ** cần được thiết kế rõ. Có hai lựa chọn:
+that is a **business rule** requiring explicit design. Two options exist:
 
-1. Normalize project property `bundleMode=staging` thành `debug` **trước khi tạo requested attribute**, ghi rõ behavior.
-2. Viết custom `AttributeCompatibilityRule<T>` và nếu nhiều candidates, `AttributeDisambiguationRule<T>` để thực thi policy.
+1. Normalize project property `bundleMode=staging` to `debug` **before creating the requested attribute**, documenting the behavior clearly.
+2. Implement a custom `AttributeCompatibilityRule<T>` and, if multiple candidates apply, `AttributeDisambiguationRule<T>` to enforce the policy.
 
-Không nên thêm compatibility rule chỉ để che lỗi gõ sai `-PbundleMode=relase`. Default fail rõ ràng giúp phát hiện cấu hình sai nhanh hơn.
+Never add a compatibility rule just to mask typos like `-PbundleMode=relase`. Clear default failures catch misconfigurations faster.
 
-### Lưu ý kiểu của custom attribute
+### Note on custom attribute types
 
 ~~~kotlin
 Attribute.of("demo.bundle.mode", String::class.java)
 ~~~
 
-và:
+and:
 
 ~~~kotlin
 Attribute.of("demo.bundle.mode", SomeNamedType::class.java)
 ~~~
 
-**không phải cùng schema** dù tên giống. Khi publish artifacts ra repository kèm Gradle Module Metadata, custom attribute values/types cần tương thích với consumer build tool ecosystem. Với use case đơn giản trong một multi-project build, String đủ để minh họa.
+do **not share the same schema** despite having the same name. When publishing artifacts to a repository with Gradle Module Metadata, custom attribute values/types must be compatible with the consumer build tool ecosystem. For simple intra-multi-project cases, `String` suffices to illustrate the mechanics.
 
-## 13. Java Library: variant sharing diễn ra sẵn mà không cần custom ZIP
+## 13. Java Library: Variant Sharing Works Out of the Box Without Custom ZIPs
 
-Với project `:library`:
+With project `:library`:
 
 ~~~kotlin
 plugins {
@@ -751,7 +751,7 @@ plugins {
 }
 ~~~
 
-Gradle tự có outgoing variants:
+Gradle automatically provides outgoing variants:
 
 ~~~text
 apiElements
@@ -774,17 +774,17 @@ dependencies {
 }
 ~~~
 
-Đây là mô hình **project dependency tiêu chuẩn**. Gradle Java plugins tự thiết lập compile/runtime configurations, usages, attributes và task graph:
+This is the **standard project dependency** model. Gradle's Java plugins set up compile/runtime configurations, usages, attributes, and the task graph:
 
-- `compileJava` của consumer cần Java API-compatible variant của library.
-- `run` / runtimeClasspath cần runtime-compatible variant của library.
-- Nếu library thêm external runtime dependencies, runtime variant công bố chúng phù hợp.
+- Consumer's `compileJava` needs the Java API-compatible variant of the library.
+- `run` / `runtimeClasspath` needs the runtime-compatible variant of the library.
+- If the library adds external runtime dependencies, the runtime variant publishes them properly.
 
-**Không phải mọi project dependency đều phải tự tạo `consumable`/`resolvable`.** Khi cần JAR/classes của Java library, dùng conventions chuẩn. Chỉ xây custom variant khi artifact có ý nghĩa riêng (ZIP dữ liệu, instrumented JAR, generated schema, test fixtures, docs, platform-specific resource).
+**Not every project dependency requires creating `consumable`/`resolvable` manually.** When you just need JARs/classes of a Java library, use standard conventions. Build custom variants only for artifacts with distinct semantics (data ZIPs, instrumented JARs, generated schemas, test fixtures, docs, platform-specific resources).
 
-## 14. Feature variants và capabilities khác custom ZIP variant như thế nào?
+## 14. How Do Feature Variants and Capabilities Differ from Custom ZIP Variants?
 
-Java Library plugin hỗ trợ **feature variants** để một thư viện có các phần chức năng tùy chọn. Ví dụ:
+The Java Library plugin supports **feature variants** so a library can offer optional functionality. For example:
 
 ~~~kotlin
 plugins {
@@ -798,9 +798,9 @@ java {
 }
 ~~~
 
-Đây là **mảnh build script**: source set và feature được khai báo, nhưng muốn có code thật phải thêm `src/jsonSupport/java` và dependencies phù hợp. Gradle có thể tạo variants như `jsonSupportApiElements` và `jsonSupportRuntimeElements`, với **capability riêng**.
+This is a **build script fragment**: source set and feature are declared, while actual code requires adding `src/jsonSupport/java` and appropriate dependencies. Gradle creates variants like `jsonSupportApiElements` and `jsonSupportRuntimeElements` with a distinct **capability**.
 
-Consumer có thể yêu cầu capability:
+A consumer can request the capability:
 
 ~~~kotlin
 dependencies {
@@ -812,65 +812,65 @@ dependencies {
 }
 ~~~
 
-Ở đây capability coordinate **chỉ minh họa**; phải khớp group/module name/version và cấu hình feature thực của project. Với feature mặc định, Gradle thường dùng tên main module + hậu tố theo kebab-case feature name.
+Here the capability coordinate is **illustrative only**; it must match the project's actual `group`, module name, `version`, and feature configuration. For default features, Gradle typically uses the main module name plus a kebab-case suffix of the feature name.
 
-**Phân biệt:**
+**Distinction:**
 
-| Cơ chế | Mục tiêu |
+| Mechanism | Purpose |
 | --- | --- |
-| Custom ZIP debug/release variants | Chọn **một loại artifact** theo attribute `demo.bundle.mode` |
-| Java `apiElements`/`runtimeElements` | Chọn variant của cùng Java library theo usage compile/runtime |
-| Java feature variant | Yêu cầu **tính năng bổ sung** cùng library, thường qua capability |
-| Artifact transform | Biến artifact từ loại này sang loại khác theo attribute (ví dụ JAR → processed JAR) |
-| Classifier dependency | Yêu cầu file gắn classifier cố định, ít semantics hơn variant-aware matching |
+| Custom `debug`/`release` ZIP variants | Select **one artifact kind** via `demo.bundle.mode` attribute |
+| Java `apiElements`/`runtimeElements` | Select compile vs. runtime variant of the same Java library |
+| Java feature variant | Request an **optional feature** of the same library, usually via capability |
+| Artifact transform | Transform an artifact from one kind to another by attributes (e.g., JAR → processed JAR) |
+| Classifier dependency | Request a file with a fixed classifier; less semantic than variant-aware matching |
 
-**Capability** không đồng nghĩa attribute. Capability biểu diễn “module/feature này cung cấp chức năng gì” và có thể phát hiện conflicts giữa các implementations; attribute biểu diễn **đặc tính** của variant mà consumer mong muốn. Một dependency có thể cần cả hai.
+**Capability** is not synonymous with attribute. Capability expresses “what functionality this module/feature provides” and can detect conflicts between implementations; attribute expresses **characteristics** of a variant desired by the consumer. A dependency may need both.
 
-### Publish feature variants
+### Publishing feature variants
 
-Nếu dùng `maven-publish` và `from(components["java"])`, Gradle Module Metadata giữ feature variants/capabilities rõ hơn Maven POM. Maven-only consumers thường nhận metadata “lossy” hơn, nên cần kiểm tra khả năng tương thích khi dùng library bên ngoài multi-project build.
+When using `maven-publish` with `from(components["java"])`, Gradle Module Metadata preserves feature variants and capabilities far better than Maven POMs. Maven-only consumers receive “lossier” metadata, so check compatibility when publishing libraries outside a multi-project build.
 
-## 15. Artifact transform và `ArtifactView`: khi nào cần?
+## 15. Artifact Transforms and `ArtifactView`: When Are They Needed?
 
-Một use case khác: producer chỉ cung cấp JAR thông thường, consumer cần **instrumented JAR** hoặc giải nén ZIP theo quy tắc. Có thể chọn:
+Another use case: the producer only supplies a normal JAR, while the consumer needs an **instrumented JAR** or an extracted ZIP following specific rules. Options:
 
-- Producer thực sự tạo một outgoing variant mới và đăng ký artifact của task, như trong demo.
-- Hoặc dùng **artifact transform** để Gradle biến đầu vào có attribute A thành output có attribute B, với cache/incremental semantics của transform phù hợp.
-- Consumer có thể dùng **ArtifactView** để yêu cầu artifacts theo attributes bổ sung mà không phải ép mọi file dependencies có cùng hình thức.
+- Have the producer create a new outgoing variant and register the task artifact, as in the demo.
+- Or use an **artifact transform** so Gradle converts inputs with attribute A into outputs with attribute B, with transform caching/incremental semantics.
+- Consumers can use an **`ArtifactView`** to request/filter artifacts by additional attributes without forcing all dependencies into the same shape.
 
-**Khi nào nên dùng variant producer?** Khi producer là bên có hiểu biết và chịu trách nhiệm về artifact đặc thù, ví dụ debug/release ZIP do chính producer tạo.
+**When to use a producer variant?** When the producer owns and knows how to construct the specialized artifact, such as the `debug`/`release` ZIPs built by the producer itself.
 
-**Khi nào dùng transform?** Khi quá trình chuyển đổi mang tính general-purpose cho nhiều dependencies, ví dụ một transform chuẩn hóa JARs hoặc xử lý artifact thành dạng khác dựa trên input type. Artifact transform cần được đăng ký với from/to attributes và action implementation đúng Gradle API; nó **không phải** thay thế cho mọi custom task.
+**When to use a transform?** When the transformation is general-purpose across many dependencies—for example, normalizing JARs or converting artifacts based on input type. An artifact transform must be registered with `from`/`to` attributes and a valid Gradle API action implementation; it is **not** a drop-in replacement for every custom task.
 
-Một `ArtifactView` giúp chọn/lọc artifact files theo attributes hoặc component filters, nhưng vẫn phải hiểu parent resolvable configuration và Gradle variant matching. Đừng giải quyết một lỗi thiếu artifact bằng cách gọi `zipTree` trực tiếp lên một path trong producer.
+An `ArtifactView` lets you select/filter artifact files by attributes or component filters, though you still need to understand its parent resolvable configuration and Gradle variant matching. Never solve a missing-artifact error by calling `zipTree` directly on a producer path.
 
-## 16. Task outputs, Gradle dependency graph và caching
+## 16. Task Outputs, the Gradle Dependency Graph, and Caching
 
-Một artifact được tiêu thụ có hai lớp quan trọng:
+A consumed artifact has two essential layers:
 
-1. **Danh tính/variant contract**: Gradle biết consumer muốn loại artifact nào.
-2. **Task provenance**: Gradle biết file đó được tạo bởi task nào.
+1. **Identity / variant contract**: Gradle knows what kind of artifact the consumer wants.
+2. **Task provenance**: Gradle knows which task creates the file.
 
-Trong demo, `Zip` task có inputs `src/bundles/debug` hoặc `src/bundles/release` và archive output do task quản lý. `artifacts.add("...", taskProvider)` gắn output với consumable variant. `Sync.from(selectedBundle)` sử dụng file collection chứa dependency provenance.
+In the demo, the `Zip` task has `src/bundles/debug` or `src/bundles/release` as inputs and a task-managed archive output. `artifacts.add("...", taskProvider)` binds the output to the consumable variant. `Sync.from(selectedBundle)` consumes a file collection that retains dependency provenance.
 
-Lợi ích:
+Benefits:
 
-- Không cần hard-code cross-project task names.
-- Chạy consumer task có thể build producer artifact đúng lúc.
-- Gradle xác định task order dựa trên dependency graph.
-- Up-to-date checks theo task inputs/outputs giúp tránh chạy lại khi không cần.
-- Khi attribute đổi debug → release, dependency graph trỏ đúng producer task mới.
-- Có thể cải thiện Configuration Cache/parallelism so với truy cập model project khác trong task actions.
+- No hardcoding cross-project task names.
+- Running the consumer task builds the producer artifact just in time.
+- Gradle determines task ordering from the dependency graph.
+- Up-to-date checks via task inputs/outputs skip unnecessary reruns.
+- Switching attributes `debug → release` redirects the dependency graph to the new producer task.
+- Can improve Configuration Cache and parallelism compared to reading another project's model inside task actions.
 
-**Không suy rằng mọi custom task tự cacheable chỉ vì nó có outputs.** Task type, inputs/outputs, determinism và Gradle Build Cache config quyết định cacheability. `Zip`/`Sync` có tracking semantics tiêu chuẩn; custom task dùng `doLast` với file paths ngầm có thể cần khai báo `@InputFiles`/`@OutputFile` để Gradle quản lý đúng.
+**Do not assume every custom task is automatically cacheable just because it has outputs.** Task type, inputs/outputs, determinism, and Gradle Build Cache settings govern cacheability. `Zip`/`Sync` have standard tracking semantics; custom tasks using `doLast` with implicit paths may need `@InputFiles`/`@OutputFile` annotations for Gradle to track them properly.
 
-### Nguy cơ truy cập artifact quá sớm
+### Risk of accessing artifacts too early
 
-Nếu tại configuration time bạn gọi `selectedBundle.get().files` và xử lý file đó bằng Java File API trước khi task producer chạy, file có thể không tồn tại hoặc Gradle resolve dependency graph quá sớm. Hãy truyền Provider/FileCollection tới task và xử lý khi task được thực thi.
+If during configuration time you call `selectedBundle.get().files` and inspect that file via Java File APIs before the producer task runs, the file may not exist yet or Gradle will resolve the dependency graph prematurely. Pass `Provider`/`FileCollection` into tasks and process files during task execution.
 
-## 17. Khi cần chia sẻ directory thay vì ZIP
+## 17. When Sharing a Directory Instead of a ZIP
 
-Một task codegen có thể tạo:
+A codegen task might create:
 
 ~~~text
 producer/build/generated/schema/
@@ -878,21 +878,21 @@ producer/build/generated/schema/
     manifest.txt
 ~~~
 
-Có thể xuất bản directory dưới một consumable configuration thông qua artifact có `builtBy` hoặc Gradle task output provider hợp lệ. Consumer nên yêu cầu artifact theo attributes mô tả **directory type** và gắn vào `Copy`/`Sync`/custom task input.
+You can expose a directory on a consumable configuration via an artifact with `builtBy` or a valid Gradle task output provider. The consumer should request the artifact using attributes describing a **directory type** and pass it into `Copy`/`Sync`/custom task inputs.
 
-Những điều cần quyết định:
+Questions to settle:
 
-- Artifact contract là **directory** hay archive file?
-- Có nhiều files trong directory và có cần preserve relative paths?
-- Generated files có deterministic và không ghi ngoài output root không?
-- Task producing directory đã khai báo outputs rõ chưa?
-- Gradle consumer có cần build artifact **khi không có source code** như một task báo cáo?
+- Is the artifact contract a **directory** or an archive file?
+- Are there multiple files inside the directory, and must relative paths be preserved?
+- Are generated files deterministic and confined to the output root?
+- Has the directory-producing task declared its outputs explicitly?
+- Does the consumer need Gradle to build the artifact **even without Java source code**, like a reporting task?
 
-Đối với bài học chạy được, ZIP là một dạng artifact rõ ràng và ổn định hơn cho việc minh họa tệp được trao đổi. Không tự copy directory từ project khác bằng `file("../producer/build/generated")` rồi gọi `dependsOn` thủ công.
+For a runnable lesson, a ZIP is a clearer, more stable artifact format for illustrating file exchange. Do not manually copy directories from another project via `file("../producer/build/generated")` and `dependsOn`.
 
-## 18. Configuration inheritance bằng `extendsFrom`
+## 18. Configuration Inheritance via `extendsFrom`
 
-Ở consumer, demo dùng:
+In the consumer, the demo uses:
 
 ~~~kotlin
 val bundleDependencies =
@@ -903,9 +903,9 @@ val selectedBundle = configurations.resolvable("selectedBundle") {
 }
 ~~~
 
-`extendsFrom` nghĩa selectedBundle có thể kế thừa dependency declarations, constraints, exclude rules/artifacts/capabilities phù hợp từ bucket. Nó **không** làm thay đổi flags vai trò của configuration và **không kế thừa attributes**.
+`extendsFrom` means `selectedBundle` inherits dependency declarations, constraints, exclude rules, and matching artifacts/capabilities from the bucket. It **does not** alter configuration role flags and **does not inherit attributes**.
 
-Nếu dùng:
+When adding:
 
 ~~~kotlin
 dependencies {
@@ -913,13 +913,13 @@ dependencies {
 }
 ~~~
 
-thì dependency nằm ở declarable bucket, consumer resolution thông qua `selectedBundle`. Không cần khai báo cùng dependency một lần nữa ở selectedBundle.
+the dependency sits in the declarable bucket, while consumer resolution happens through `selectedBundle`. There is no need to declare the same dependency again on `selectedBundle`.
 
-**Chỉ extendsFrom các configurations thuộc cùng project.** Đừng tìm cách `extendsFrom(project(":producer").configurations["..."])`. Khi cần trao đổi giữa projects, dùng **project dependency**, không dùng configuration inheritance xuyên project.
+**Only `extendsFrom` configurations within the same project.** Never attempt `extendsFrom(project(":producer").configurations["..."])`. To exchange artifacts across projects, use a **project dependency**, not cross-project configuration inheritance.
 
-## 19. Attribute contract là public interface của build logic
+## 19. Attribute Contracts Are the Public Interface of Build Logic
 
-Một custom attribute như:
+A custom attribute such as:
 
 ~~~text
 demo.bundle.mode
@@ -927,60 +927,60 @@ demo.bundle.mode
   allowed: debug | release
 ~~~
 
-là **hợp đồng sử dụng artifact**. Nếu team thay `debug` thành `development` một cách im lặng, consumer build đã biết attribute cũ có thể fail. Cách quản lý tốt:
+is an **artifact consumption contract**. If a team silently renames `debug` to `development`, consumers expecting the old attribute will fail. Best practices:
 
-- Đặt tên thuộc namespace ổn định, tránh conflict với Gradle/third-party plugin attributes.
-- Văn bản hóa value set, kiểu dữ liệu, ý nghĩa artifact và compatibilities.
-- Giữ các variants có semantics độc lập; không dùng `release` để chỉ bất kỳ ZIP nào tiện nhất.
-- Nếu cần deprecate variant, có migration path hoặc compatibility rule có kiểm soát.
-- Tách cấu hình người dùng (`-PbundleMode`) khỏi attribute contract bằng normalization/validation khi phù hợp.
-- Với nhiều projects dùng chung contract, đưa attribute definition vào **convention plugin** hoặc build logic library thay vì copy tên string lung tung.
+- Namespace names stably to avoid collisions with Gradle or third-party plugin attributes.
+- Document allowed value sets, data types, artifact semantics, and compatibility rules.
+- Keep variants semantically distinct; do not reuse `release` to mean whichever ZIP happens to be handy.
+- When deprecating a variant, provide a controlled migration path or compatibility rule.
+- Separate user-facing input (`-PbundleMode`) from the attribute contract via normalization/validation when appropriate.
+- When multiple projects share the contract, place attribute definitions in a **convention plugin** or shared build-logic library instead of copy-pasting strings everywhere.
 
-**Lưu ý:** ví dụ viết Attribute.of hai lần ở producer và consumer để bài học tự chạy với hai scripts riêng. Trong monorepo lớn, nên dùng một plugin/build-logic shared API để giảm typo/kiểu sai.
+**Note:** the example defines `Attribute.of` twice—in producer and consumer—so the lesson runs standalone with just two scripts. In a large monorepo, share it via a plugin/build-logic API to prevent typos or type mismatches.
 
-## 20. Chẩn đoán: `No matching variant`
+## 20. Diagnosis: `No matching variant`
 
-Một lỗi quen thuộc:
+A familiar error:
 
 ~~~text
 No matching variant of project :producer was found.
 The consumer was configured to find ...
 ~~~
 
-Đó là **dạng thông báo minh họa**, không hứa từng dòng của Gradle logs. Khi gặp lỗi, kiểm tra:
+This is an **illustrative message format**, not a verbatim guarantee of Gradle's log output. When encountering it, check:
 
-1. Producer có consumable configuration không?
-2. Configuration đã gắn artifact chưa?
-3. Producer có attributes nào? Dùng `:producer:outgoingVariants --all`.
-4. Consumer yêu cầu attributes nào? Dùng `:consumer:resolvableConfigurations --configuration selectedBundle`.
-5. Attribute key có **cùng tên và kiểu** ở producer/consumer không?
-6. Giá trị `debug`, `release` có viết đúng, kể cả chữ hoa/thường không?
-7. Consumer có đang yêu cầu Java runtime usage trong khi producer chỉ cung cấp ZIP data variant không?
-8. Có multiple compatible variants khiến resolver không phân biệt được không?
-9. Có capability yêu cầu sai hoặc conflict capability với dependency khác không?
-10. Với external modules, Gradle Module Metadata/POM của artifact có thực sự công bố variant đó không?
+1. Does the producer have a consumable configuration?
+2. Is an artifact attached to that configuration?
+3. Which attributes does producer publish? Run `:producer:outgoingVariants --all`.
+4. Which attributes does consumer request? Run `:consumer:resolvableConfigurations --configuration selectedBundle`.
+5. Do attribute keys have the **exact same name and type** on producer and consumer?
+6. Are values like `debug` and `release` spelled identically, including case?
+7. Is consumer requesting Java runtime usage when producer only publishes a ZIP data variant?
+8. Are multiple variants compatible, leaving the resolver unable to disambiguate?
+9. Is a wrong capability requested or conflicting with another dependency?
+10. For external modules, does the Gradle Module Metadata/POM actually publish that variant?
 
-Không sửa bằng cách chọn bừa `targetConfiguration` hoặc hard-code output path mà chưa hiểu attribute mismatch.
+Do not hack around attribute mismatches by arbitrarily picking `targetConfiguration` or hardcoding output paths without understanding why matching failed.
 
-## 21. Chẩn đoán: artifact không được tạo trước consumer task
+## 21. Diagnosis: Artifact Not Built Before the Consumer Task
 
-Nếu consumer báo không tìm được file mà đáng ra producer tạo:
+If the consumer reports a missing file that the producer was supposed to build:
 
-- Đã gắn **task provider** hoặc output provider có `builtBy` vào outgoing artifact chưa?
-- Có lỡ viết `artifacts.add("debugBundleElements", file("build/bundles/..."))` thay vì publish task output khiến Gradle không biết task producing file?
-- `Sync.from(selectedBundle)` có dùng configuration đúng, hay chỉ đọc string path?
-- Producer ZIP task có đúng inputs và output directory không?
-- Task bị `SKIPPED`/`NO-SOURCE` vì source directory rỗng hoặc sai path không?
-- `receiveBundle` được chạy trực tiếp hay `run` không có dependency đến receiveBundle?
-- Có thay đổi filename classifier/version nhưng consumer vẫn tìm fixed name không?
+- Was a **task provider** or output provider with `builtBy` attached to the outgoing artifact?
+- Did someone accidentally write `artifacts.add("debugBundleElements", file("build/bundles/..."))` instead of publishing a task output, leaving Gradle unaware of the producing task?
+- Does `Sync.from(selectedBundle)` use the configuration directly, or just a string path?
+- Does the producer ZIP task have proper inputs and output directory?
+- Was the task `SKIPPED`/`NO-SOURCE` because its source directory was empty or mispathed?
+- Was `receiveBundle` invoked directly, or did `run` lack a dependency on `receiveBundle`?
+- Were filename classifiers/versions changed while the consumer still expects a hardcoded name?
 
-Trong demo, producer Zip task dùng `archiveBaseName`, `archiveVersion=""`, `archiveClassifier` và `destinationDirectory` rõ ràng; consumer không quan tâm đến tên này vì Gradle resolve artifact. Java demo có thể xác định ZIP bằng liệt kê folder after Sync và yêu cầu đúng một file.
+In the demo, the producer `Zip` task explicitly sets `archiveBaseName`, `archiveVersion=""`, `archiveClassifier`, and `destinationDirectory`; consumer never cares about the filename because Gradle resolves the artifact. The Java demo locates the ZIP by listing the directory after `Sync` and asserting exactly one file exists.
 
-## 22. Chẩn đoán: chỉ “có configuration” nhưng không resolve được
+## 22. Diagnosis: Having a Configuration Yet Being Unable to Resolve It
 
-Một configuration có tên `bundleDependencies` là **declarable bucket**, không được dùng như file collection task input để resolve. Một configuration `debugBundleElements` là **consumable outgoing**, không được consumer đọc trực tiếp bằng cách resolve nó trong producer.
+A configuration named `bundleDependencies` is a **declarable bucket** and cannot be passed as a resolvable file collection input to a task. A configuration named `debugBundleElements` is **consumable outgoing** and must not be resolved directly by the consumer inside the producer.
 
-Khi muốn lấy artifacts, phải có **resolvable configuration** ở consumer:
+To retrieve artifacts, the consumer needs a **resolvable configuration**:
 
 ~~~kotlin
 val selectedBundle = configurations.resolvable("selectedBundle") {
@@ -991,17 +991,17 @@ val selectedBundle = configurations.resolvable("selectedBundle") {
 }
 ~~~
 
-Dùng rõ ba vai trò tránh lỗi Gradle kiểu:
+Separating the three roles prevents Gradle errors like:
 
 ~~~text
 Resolving dependency configuration 'implementation' is not allowed.
 ~~~
 
-hoặc những cảnh báo về resolution trên configuration không được dùng cho mục đích đó. Dòng trên là **dạng lỗi minh họa**, không phải output được chạy trong demo.
+or warnings about resolving a configuration not meant for resolution. The line above is an **illustrative error message**, not output produced by the demo.
 
-## 23. Không nhầm variant với Gradle project selection
+## 23. Do Not Confuse Variants with Gradle Project Selection
 
-Một multi-project build có thể có:
+A multi-project build might have:
 
 ~~~text
 :library
@@ -1009,151 +1009,151 @@ Một multi-project build có thể có:
 :ui
 ~~~
 
-Đó là **project paths**. Mỗi project có thể có nhiều **variants**:
+Those are **project paths**. Each project can offer multiple **variants**:
 
 ~~~text
 :library
     apiElements
     runtimeElements
-    debugInstrumentedElements (nếu tự tạo)
+    debugInstrumentedElements (if custom-defined)
 ~~~
 
-Consumer dependency:
+A consumer dependency:
 
 ~~~kotlin
 implementation(project(":library"))
 ~~~
 
-chọn **project component**; Gradle vẫn phải chọn **variant phù hợp** từ project đó theo consumer attributes. Lệnh:
+selects the **project component**; Gradle still has to select the **appropriate variant** from that project using consumer attributes. The command:
 
 ~~~bash
 ./gradlew :library:outgoingVariants
 ~~~
 
-giúp thấy lựa chọn. `project(":library")` không đồng nghĩa “lấy tệp JAR ở build/libs/ tùy ý” và cũng không tự buộc Gradle chọn `runtimeElements` trong mọi context.
+reveals the choices. `project(":library")` does not mean “grab an arbitrary JAR from `build/libs/`”, nor does it always force Gradle to select `runtimeElements` in every context.
 
-## 24. Artifact exchange so với Maven Publish
+## 24. Artifact Exchange vs. Maven Publish
 
-Demo trao đổi ZIP **trong cùng một multi-project build**:
+The demo exchanges ZIPs **within the same multi-project build**:
 
 ~~~text
 project dependency -> consumer resolves producer outgoing variant
 ~~~
 
-Không cần Maven repository, GAV hay `maven-publish`. Gradle thấy producer và consumer trong cùng settings build và chọn variant trực tiếp.
+No Maven repository, GAV coordinates, or `maven-publish` is needed. Gradle sees both producer and consumer inside the same settings build and selects variants directly.
 
-Nếu muốn dự án **khác repository/build** tiêu thụ artifact, cần xuất bản module qua một repository/metadata format phù hợp:
+If projects in **other repositories/builds** must consume the artifact, publish the module via an appropriate repository/metadata format:
 
-- `maven-publish` có thể publish SoftwareComponent/JAR variants nếu được mô hình hóa vào publication.
-- Gradle Module Metadata lưu variants/capabilities tốt hơn Maven POM.
-- Một **ad-hoc consumable configuration** không tự biến thành Maven published variant chỉ vì nó tồn tại trong project. Phải tích hợp đúng vào publishable SoftwareComponent hoặc tạo publication/artifact logic phù hợp.
-- Với Java feature variants, Gradle Java plugin hỗ trợ đăng ký feature và công bố chúng qua `components["java"]` khi dùng publishing plugin.
+- `maven-publish` can publish `SoftwareComponent`/JAR variants when modeled in a publication.
+- Gradle Module Metadata preserves variants and capabilities better than Maven POMs.
+- An **ad-hoc consumable configuration** does not automatically become a Maven-published variant just by existing in a project. It must be integrated into a publishable `SoftwareComponent` or custom publication/artifact logic.
+- For Java feature variants, the Gradle Java plugin supports registering features and publishing them via `components["java"]` with the publishing plugin.
 
-Không nói “đã tạo `configurations.consumable` là Maven Central tự thấy ZIP”. **Trong cùng build** và **giữa builds qua repository** là hai cơ chế phân phối khác nhau.
+Do not claim “creating `configurations.consumable` makes Maven Central see the ZIP”. **Intra-build** and **cross-build via repositories** are two distinct distribution mechanisms.
 
-## 25. Bảng lựa chọn API theo mục tiêu
+## 25. API Selection Guide by Goal
 
-| Nhu cầu | Cơ chế nên ưu tiên |
+| Need | Preferred Mechanism |
 | --- | --- |
-| Java project `:app` dùng code của `:library` | `implementation(project(":library"))`, Java plugin variants |
-| Consumer cần ZIP/report/codegen artifact đặc thù từ producer | Custom consumable variant + resolvable configuration + attributes |
-| Có nhiều ZIP debug/release | Hai variants với `demo.bundle.mode` attributes |
-| Nhiều projects chia sẻ attribute definitions | Convention plugin / build logic chung |
-| Java library có feature tùy chọn | `java.registerFeature` + capabilities/feature variants |
-| File có thể tự sinh từ artifact chung bằng một phép biến đổi | Artifact transform |
-| Consumer chỉ cần copy artifact đầu vào | `Copy`/`Sync` từ resolved configuration, không hard-code file |
-| Consumer chạy app dựa vào file đã copy | Task dependency cùng project giữa `run` và `receiveBundle` |
-| Cần đóng gói public release cho người ngoài build | Publishing plugin + publishable component + metadata |
-| Cần xem producer mang những gì | `outgoingVariants` |
-| Cần xem consumer đòi hỏi những gì | `resolvableConfigurations` |
-| Cần xem dependency graph | `dependencies` và `dependencyInsight` |
+| Java project `:app` uses code from `:library` | `implementation(project(":library"))`, Java plugin variants |
+| Consumer needs a special ZIP/report/codegen artifact from producer | Custom consumable variant + resolvable configuration + attributes |
+| Multiple `debug`/`release` ZIPs | Two variants with `demo.bundle.mode` attributes |
+| Multiple projects share attribute definitions | Convention plugin / shared build logic |
+| Java library has optional features | `java.registerFeature` + capabilities/feature variants |
+| File can be derived from a common artifact via transformation | Artifact transform |
+| Consumer only needs to copy input artifacts | `Copy`/`Sync` from a resolved configuration, never hardcoded paths |
+| Consumer runs an app relying on copied files | Same-project task dependency between `run` and `receiveBundle` |
+| Public release packaging for external builds | Publishing plugin + publishable component + metadata |
+| Inspect what producer exposes | `outgoingVariants` |
+| Inspect what consumer requests | `resolvableConfigurations` |
+| Inspect dependency graph | `dependencies` and `dependencyInsight` |
 
-## 26. Bài tập và câu hỏi tự kiểm tra
+## 26. Exercises and Self-Check Questions
 
-**Câu 1.** `implementation`, `runtimeClasspath` và `runtimeElements` tương ứng ba vai trò nào?
+**Q1.** Which three roles do `implementation`, `runtimeClasspath`, and `runtimeElements` correspond to?
 
-**Đáp:** Declarable, resolvable và consumable. Java plugin quản lý chúng; không nên resolve `implementation` trực tiếp.
+**Answer:** Declarable, resolvable, and consumable. The Java plugin manages them; never resolve `implementation` directly.
 
-**Câu 2.** Tại sao `from("../producer/build/output.zip")` ở consumer là anti-pattern?
+**Q2.** Why is `from("../producer/build/output.zip")` in a consumer an anti-pattern?
 
-**Đáp:** Nó hard-code producer layout, không tự giữ task dependency provenance và tạo coupling; clean build có thể thiếu file.
+**Answer:** It hardcodes the producer's layout, loses task dependency provenance, and creates coupling; clean builds can fail with missing files.
 
-**Câu 3.** Producer có variants `mode=debug` và `mode=release`. Consumer yêu cầu `mode=debug` thì Gradle chọn thế nào?
+**Q3.** Producer has variants `mode=debug` and `mode=release`. Consumer requests `mode=debug`; how does Gradle choose?
 
-**Đáp:** Resolver đối chiếu attributes và chọn outgoing variant debug tương thích; không dựa vào tên task producer.
+**Answer:** The resolver matches attributes and selects the compatible debug outgoing variant without relying on producer task names.
 
-**Câu 4.** Vì sao `artifacts.add("debugBundleElements", debugZip)` tốt hơn thêm một string filename?
+**Q4.** Why is `artifacts.add("debugBundleElements", debugZip)` better than adding a filename string?
 
-**Đáp:** `debugZip` là TaskProvider, Gradle có thể liên kết file output với task producing nó và xây dependency graph chính xác.
+**Answer:** `debugZip` is a `TaskProvider`, allowing Gradle to link the output file to the producing task and build an accurate dependency graph.
 
-**Câu 5.** `selectedBundle` có thể được cấu hình vừa `canBeResolved=true` vừa `canBeConsumed=true` cho tiện không?
+**Q5.** Should `selectedBundle` be configured with both `canBeResolved=true` and `canBeConsumed=true` for convenience?
 
-**Đáp:** Không nên. Configuration hiện đại nên có một vai trò rõ ràng. Producer consumable, consumer resolvable; dependency declarations ở bucket riêng.
+**Answer:** No. Modern configurations should each have one clear role. Producer is consumable, consumer is resolvable; dependency declarations sit in a separate bucket.
 
-**Câu 6.** Nếu chạy release sau debug và dùng `Copy`, chuyện gì có thể xảy ra?
+**Q6.** If you run `release` after `debug` using `Copy`, what can happen?
 
-**Đáp:** ZIP debug cũ có thể còn trong destination. `Sync` giúp giữ destination khớp chính xác selected artifacts.
+**Answer:** The stale debug ZIP can remain in the destination folder. `Sync` keeps the destination matching only the currently selected artifacts.
 
-**Câu 7.** `extendsFrom` có tự kế thừa attributes từ parent configuration không?
+**Q7.** Does `extendsFrom` inherit attributes from the parent configuration?
 
-**Đáp:** Không. Nó truyền dependency declarations/constraints và một số thông tin liên quan, nhưng không truyền attributes hay role flags.
+**Answer:** No. It propagates dependency declarations/constraints and related metadata, but not attributes or role flags.
 
-**Câu 8.** Consumer có thể lấy cấu hình của producer bằng `project(":producer").configurations[...]` rồi resolve trong task action không?
+**Q8.** Can a consumer fetch a producer's configuration via `project(":producer").configurations[...]` and resolve it in a task action?
 
-**Đáp:** Không nên. Đây là unsafe cross-project access theo Gradle; dùng project dependency + resolver của chính consumer.
+**Answer:** No. That is unsafe cross-project access according to Gradle; use a project dependency and the consumer's own resolver.
 
-**Câu 9.** Debug và release ZIP có cần xuất bản lên Maven repo trong demo không?
+**Q9.** Do the `debug` and `release` ZIPs need to be published to a Maven repo in the demo?
 
-**Đáp:** Không. Đây là cross-project artifact exchange trong cùng build; consumer dùng `project(":producer")` trực tiếp.
+**Answer:** No. This is cross-project artifact exchange inside the same build; consumer uses `project(":producer")` directly.
 
-**Câu 10.** Nếu muốn external consumer biết feature variants, chỉ tạo `consumable` config là đủ chưa?
+**Q10.** To expose feature variants to external consumers, is creating a `consumable` configuration alone enough?
 
-**Đáp:** Chưa. Phải tích hợp variant vào publishable component và xuất bản metadata phù hợp; Gradle Module Metadata biểu đạt giàu hơn Maven POM.
+**Answer:** No. You must integrate the variant into a publishable component and publish proper metadata; Gradle Module Metadata captures richer details than Maven POMs.
 
-**Câu 11.** Khi `mode=staging` không có producer variant, có nên tự dùng release ZIP path để khỏi lỗi không?
+**Q11.** When `mode=staging` has no producer variant, should you fall back to the release ZIP path to avoid errors?
 
-**Đáp:** Không. Cần fail rõ hoặc định nghĩa compatibility/normalization policy có tài liệu và tests.
+**Answer:** No. Either fail loudly or define a documented, tested compatibility/normalization policy.
 
-**Câu 12.** `maxParallelForks` hay `--parallel` có thay cho variant matching không?
+**Q12.** Do `maxParallelForks` or `--parallel` replace variant matching?
 
-**Đáp:** Không. Chúng liên quan scheduling/parallel test or tasks, còn variant matching chọn **artifact đúng contract**.
+**Answer:** No. Those control task/test scheduling and parallelism, whereas variant matching selects **the artifact matching the contract**.
 
-**Câu 13.** Feature variant dùng capability khác attribute thế nào?
+**Q13.** How does a feature variant's capability differ from an attribute?
 
-**Đáp:** Capability biểu diễn chức năng của component và giúp detect conflicts/optional features; attribute biểu diễn đặc tính một variant để match consumer request.
+**Answer:** A capability expresses what functionality a component provides and detects conflicts/optional features; an attribute describes characteristics of a variant to match consumer requests.
 
-**Câu 14.** Nếu consumer cần `runtimeElements` của `:library`, có nên chỉ tên đó trực tiếp không?
+**Q14.** If a consumer needs `:library`'s `runtimeElements`, should it specify that name directly?
 
-**Đáp:** Thông thường không. Java plugin đã cấu hình `runtimeClasspath` attributes; dùng project dependency và để Gradle chọn variant tự động.
+**Answer:** Normally no. The Java plugin already configures `runtimeClasspath` attributes; use a project dependency and let Gradle pick the variant automatically.
 
-## 27. Checklist review một cross-project artifact contract
+## 27. Checklist for Reviewing a Cross-Project Artifact Contract
 
-- [ ] Producer và consumer thuộc đúng settings build; `include("producer", "consumer")` hợp lệ.
-- [ ] Producer có task tạo artifact với inputs/outputs được mô hình rõ.
-- [ ] Outgoing artifact gắn vào consumable configuration bằng task/output provider có provenance.
-- [ ] Consumable configuration không được dùng làm nơi resolve dependencies.
-- [ ] Dependency declarations ở declarable bucket, resolution ở resolvable config.
-- [ ] Attributes được định nghĩa cùng name/type và giá trị hợp lệ tại producer/consumer.
-- [ ] Không dùng hard-coded path `../producer/build/...` ở consumer.
-- [ ] Không lấy `Project.configurations` của project khác rồi resolve bằng tay.
-- [ ] Không gọi `dependsOn` task của producer nếu artifact dependency đã đủ.
-- [ ] Consumer task nhận FileCollection/Provider để Gradle bảo toàn task graph.
-- [ ] Nếu chuyển variant trong cùng output directory, dùng `Sync` hoặc cleanup rõ ràng.
-- [ ] Có diagnostics `outgoingVariants`, `resolvableConfigurations`, dependency graph.
-- [ ] Có negative test cho variant thiếu hoặc không tương thích.
-- [ ] Không tự gắn Java usage/category attributes cho ZIP không phải Java library.
-- [ ] Biết khi nào dùng Java component chuẩn thay custom variant.
-- [ ] Biết phân biệt project dependency và xuất bản ra Maven/Gradle metadata.
-- [ ] Chạy clean build và consumer test với ít nhất hai attribute values.
+- [ ] Producer and consumer belong to the same settings build; `include("producer", "consumer")` is valid.
+- [ ] Producer has an artifact-creating task with explicitly modeled inputs/outputs.
+- [ ] Outgoing artifacts are attached to a consumable configuration via a task/output provider carrying provenance.
+- [ ] Consumable configurations are never used to resolve dependencies.
+- [ ] Dependency declarations stay in a declarable bucket; resolution happens in a resolvable config.
+- [ ] Attributes share identical names/types and valid values across producer and consumer.
+- [ ] No hardcoded `../producer/build/...` paths in the consumer.
+- [ ] Never grab another project's `Project.configurations` to resolve manually.
+- [ ] Never call `dependsOn` on a producer task when an artifact dependency suffices.
+- [ ] Consumer tasks take `FileCollection`/`Provider` so Gradle preserves the task graph.
+- [ ] When switching variants into the same output directory, use `Sync` or clean explicitly.
+- [ ] Diagnostics via `outgoingVariants`, `resolvableConfigurations`, and dependency graphs are verified.
+- [ ] Negative tests exist for missing or incompatible variants.
+- [ ] Never attach Java usage/category attributes to a non-Java-library ZIP.
+- [ ] Understand when to use standard Java components vs. custom variants.
+- [ ] Distinguish project dependencies from publishing Maven/Gradle metadata.
+- [ ] Run clean builds and consumer tests with at least two attribute values.
 
-## 28. Tài liệu chính thức
+## 28. Official Documentation
 
 - [Gradle — How to Share Artifacts Between Projects](https://docs.gradle.org/current/userguide/how_to_share_outputs_between_projects.html): producer consumable variants, consumer declarable/resolvable configurations, attributes, task output artifacts.
-- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): ba roles declarable/resolvable/consumable, factory APIs, `extendsFrom` và unsafe resolution.
-- [Gradle — Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): variant-aware resolution, compatibility/disambiguation và diagnostics.
+- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): three roles (`declarable`/`resolvable`/`consumable`), factory APIs, `extendsFrom`, and unsafe resolution.
+- [Gradle — Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): variant-aware resolution, compatibility/disambiguation, and diagnostics.
 - [Gradle — Variants and Attributes](https://docs.gradle.org/current/userguide/variant_attributes.html): standard/custom attributes, compatibility rules, matching.
-- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): luôn công bố attributes, tránh chỉ configuration names và unsafe patterns.
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/declaring_dependencies_between_subprojects.html): `project(":...")` dependencies và task order.
-- [Gradle — Creating Feature Variants](https://docs.gradle.org/current/userguide/how_to_create_feature_variants_of_a_library.html): Java feature variants, capabilities và metadata publishing.
-- [Gradle — Artifact Resolution](https://docs.gradle.org/current/userguide/artifact_resolution.html): resolvable configurations, artifacts và Gradle API.
-- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): metadata cho variants/capabilities khi xuất bản artifacts ngoài build.
+- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): always publish attributes, avoid naming configurations directly and unsafe patterns.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/declaring_dependencies_between_subprojects.html): `project(":...")` dependencies and task ordering.
+- [Gradle — Creating Feature Variants](https://docs.gradle.org/current/userguide/how_to_create_feature_variants_of_a_library.html): Java feature variants, capabilities, and metadata publishing.
+- [Gradle — Artifact Resolution](https://docs.gradle.org/current/userguide/artifact_resolution.html): resolvable configurations, artifacts, and Gradle APIs.
+- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): metadata for variants/capabilities when publishing artifacts outside the build.

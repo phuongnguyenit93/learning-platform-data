@@ -1,99 +1,99 @@
 # Parallel state change race
 
-## 1. Hai hành động hợp lệ riêng lẻ có thể tạo ra kết quả trái phép
+## 1. Two individually valid actions can produce an illegal outcome
 
-Trong chương **Race Conditions** của module bảo vệ logic nghiệp vụ, *parallel state change race* là tình huống nhiều luồng cùng kiểm tra hoặc thay đổi trạng thái liên quan, khiến kết quả cuối cùng vi phạm quy tắc mà từng luồng tưởng rằng mình đã kiểm tra đúng.
+In the **Race Conditions** chapter of the business logic security module, a *parallel state change race* is a situation where multiple threads or requests concurrently inspect or modify related state, causing the final outcome to violate a rule that each thread believed it had checked properly.
 
-Ví dụ, một đơn xuất kho đang ở `READY`. Khách hàng được hủy khi đơn chưa được tiếp nhận xuất; nhân viên kho được yêu cầu xuất khi đơn còn sẵn sàng. Hai hành động chạy đồng thời:
+For example, a fulfillment shipment is in `READY`. The customer may cancel while the shipment has not yet been accepted for dispatch; the warehouse staff may request dispatch while the shipment is still ready. Two actions run concurrently:
 
 ```text
-Luồng A: đọc READY → chấp nhận hủy → hoàn lại phần giữ hàng.
-Luồng B: đọc READY → chấp nhận xuất → gửi yêu cầu tới hệ thống kho.
+Thread A: reads READY → accepts cancellation → releases inventory reservation.
+Thread B: reads READY → accepts dispatch → sends request to warehouse system.
 ```
 
-Nếu cả hai đều hoàn tất, khách hàng có thể đã được hủy hoặc hoàn quyền lợi trong khi hàng vẫn được giao. Giá trị cuối của cột `state` có thể chỉ còn `CANCELLED`, nhưng hiệu ứng của luồng xuất kho đã thoát ra ngoài.
+If both finish, the customer may have been canceled or refunded while the goods are still shipped. The final value of the `state` column might simply read `CANCELLED`, yet the dispatch effect has already escaped externally.
 
-Đây là lỗ hổng nghiệp vụ dù cả hai người gọi đều có tài khoản hợp lệ. Vấn đề không chỉ là “ghi đè dữ liệu”; vấn đề là hai hành động loại trừ nhau cùng nhận được quyền tạo hiệu ứng.
+This is a business logic vulnerability even though both callers hold valid accounts. The issue is not merely "overwriting data"; the issue is two mutually exclusive actions both earning the right to produce an effect.
 
-Bài học tập trung vào invariant, state machine, transaction, quyền theo đối tượng, idempotency và kiểm thử các lịch chạy cạnh tranh. Các ví dụ dùng Java và database giao dịch ở mức minh họa, không phụ thuộc một framework cụ thể.
+This lesson focuses on invariants, state machines, transactions, object-level permissions, idempotency, and testing concurrent execution schedules. Examples use Java and a transactional database illustratively without depending on a specific framework.
 
-## 2. Phân biệt các lỗi đồng thời thường bị gom chung
+## 2. Distinguishing concurrency bugs often grouped together
 
-| Hiện tượng | Ví dụ | Invariant cần bảo vệ |
+| Phenomenon | Example | Invariant to protect |
 |---|---|---|
-| Lost update | Hai luồng lưu object cũ, bản lưu sau đè bản trước | Không mất thay đổi hợp lệ hoặc ghi đè trạng thái đã tiến xa hơn |
-| Check-then-act | Hai luồng cùng thấy `READY`, đều thực hiện hành động | Chỉ hành động còn hợp lệ tại điểm phân xử được chấp nhận |
-| TOCTOU | Quyền hoặc trạng thái đổi giữa lúc kiểm tra và lúc dùng | Dữ kiện kiểm tra phải còn hợp lệ trong ranh giới quyết định |
-| Write skew | Hai request khác nhau cùng tiêu thụ một nguồn lực chung | Invariant chung không bị phá dù mỗi bản ghi riêng đều hợp lệ |
-| ABA | Trạng thái đi từ `READY` sang trạng thái khác rồi về `READY` | Request cũ không được áp dụng vào một vòng đời mới chỉ vì tên trạng thái giống nhau |
-| Callback đến muộn | Worker trả kết quả cho một tác vụ đã bị thay thế | Kết quả chỉ áp dụng cho đúng intent, phiên bản và vòng xử lý |
+| Lost update | Two threads save stale objects, later save overwrites earlier | Never lose valid changes or overwrite a further-advanced state |
+| Check-then-act | Two threads both see `READY`, both perform action | Only an action still valid at the arbitration point is accepted |
+| TOCTOU | Permission or state changes between check and use | Checked facts must remain valid across the decision boundary |
+| Write skew | Two distinct requests both consume a shared resource | Shared invariant holds even if each individual record looks valid |
+| ABA | State moves from `READY` to another state and back to `READY` | Old request must not apply to a new lifecycle merely because state name matches |
+| Late callback | Worker returns outcome for a task already superseded | Outcome applies only to the matching intent, version, and processing cycle |
 
-Một cơ chế có thể giải quyết một phần nhưng bỏ sót phần khác. Ví dụ, unique constraint cho idempotency key giúp chống gửi lại cùng command; nó không tự phân xử giữa một lệnh hủy và một lệnh xuất có hai key khác nhau.
+One mechanism may solve part of the problem while missing another. For instance, a unique constraint on idempotency keys prevents resending the same command; it does not arbitrate between a cancel command and a dispatch command with two different keys.
 
-## 3. Viết invariant và định nghĩa điểm phân xử
+## 3. Write invariants and define the arbitration point
 
-Với ví dụ đơn xuất kho, giả sử nghiệp vụ chọn quy tắc: từ cùng một trạng thái sẵn sàng và phiên bản, chỉ một nhánh hủy hoặc tiếp nhận xuất được chấp nhận.
+For the shipment example, assume the business chooses the rule: from the same ready state and version, only one branch—cancellation or dispatch acceptance—may be accepted.
 
-| Mã | Invariant |
+| Code | Invariant |
 |---|---|
-| R1 | Một đơn không được vừa chấp nhận hủy thông thường vừa chấp nhận xuất từ cùng một phiên bản `READY` |
-| R2 | Mọi chuyển trạng thái phải đi theo cạnh hợp lệ và quyền phù hợp với đối tượng |
-| R3 | Command cho phiên bản cũ không tự chuyển sang phiên bản mới |
-| R4 | Trạng thái đơn, phần giữ hàng, kết quả command và intent/outbox liên quan phải commit nhất quán trong ranh giới đã chọn |
-| R5 | Chỉ bên thắng quyết định mới được tạo intent tương ứng |
-| R6 | Retry cùng ý định không tạo thêm hiệu ứng; command khác vẫn phải chịu điều kiện trạng thái |
-| R7 | Worker cũ hoặc callback cũ không được ghi đè vòng xử lý hiện tại |
-| R8 | Kết quả chưa rõ không được suy thành “chưa có hiệu ứng” để thực hiện lại mù quáng |
-| R9 | Invariant trên tài nguyên chung vẫn đúng, kể cả khi các command nhắm tới hai đơn khác nhau |
+| R1 | One shipment must not accept both normal cancellation and dispatch from the same `READY` version |
+| R2 | Every state transition must follow a valid edge with appropriate object-level permissions |
+| R3 | A command targeting an old version must not silently carry over to a new version |
+| R4 | Shipment state, inventory reservation, command result, and related intent/outbox must commit consistently within the chosen boundary |
+| R5 | Only the winner of the decision may create the corresponding intent |
+| R6 | Retrying the same intent creates no extra effect; different commands remain subject to state preconditions |
+| R7 | Stale workers or late callbacks must not overwrite the current processing cycle |
+| R8 | An unknown outcome must not be interpreted as "no effect" for blind re-execution |
+| R9 | Shared-resource invariants hold even when commands target two different shipments |
 
-### 3.1. Điểm quyết định phải có ý nghĩa thực tế
+### 3.1. The decision point must have real meaning
 
-Có thể chọn transaction commit chuyển `READY → DISPATCH_REQUESTED` là điểm hệ thống chấp nhận yêu cầu xuất. Transaction commit chuyển `READY → CANCELLED` là điểm chấp nhận hủy thông thường.
+You can choose the transaction commit transitioning `READY → DISPATCH_REQUESTED` as the point where the system accepts a dispatch request, and the transaction commit transitioning `READY → CANCELLED` as the point accepting a normal cancellation.
 
-Hai transaction phải được phân xử sao cho không thể cùng commit hai nhánh đó cho cùng phiên bản nguồn. Sau điểm chấp nhận xuất, hủy phải đi qua quy trình khác nếu nghiệp vụ cho phép; không ghi đè thẳng về `CANCELLED`.
+The two transactions must be arbitrated so both cannot commit for the same source version. After dispatch acceptance, cancellation must follow a different workflow if permitted by business rules; never overwrite directly to `CANCELLED`.
 
-“Request đến trước” cần được định nghĩa rõ nếu dùng trong yêu cầu sản phẩm. Người dùng bấm nút trước, HTTP đến proxy trước và transaction commit trước là ba thời điểm khác nhau. Nếu hệ thống dùng thứ tự phân xử tại database, phải mô tả kết quả theo thứ tự đó, không hứa ưu tiên theo thời điểm bấm nút mà kiến trúc không bảo đảm.
+"First request to arrive" must be clearly defined if used in product requirements. User clicking first, HTTP arriving at a proxy first, and transaction committing first are three different moments. If the system uses database arbitration order, describe outcomes by that order rather than promising button-click priority the architecture does not guarantee.
 
-### 3.2. Trạng thái cuối chưa đủ chứng minh an toàn
+### 3.2. Final state alone does not prove safety
 
-Sau cuộc đua, chỉ kiểm tra `state IN ('CANCELLED', 'DISPATCH_REQUESTED')` chưa đủ. Cần kiểm tra cả lịch sử chuyển trạng thái, reservation, command receipt, intent và hiệu ứng bên ngoài.
+After a race, checking only `state IN ('CANCELLED', 'DISPATCH_REQUESTED')` is insufficient. You must inspect state transition history, reservations, command receipts, intents, and external effects.
 
-Một trạng thái `CANCELLED` vẫn có thể che giấu một lệnh xuất đã gửi trước khi bị ghi đè. Quy tắc an toàn phải ngăn hoặc điều phối hiệu ứng, không chỉ chọn một nhãn cuối cùng.
+A `CANCELLED` state can still hide a dispatch command already sent before being overwritten. Safety rules must prevent or coordinate effects, not just pick a final label.
 
-## 4. Thiết kế state machine trước khi xử lý exception
+## 4. Design the state machine before handling exceptions
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> READY: Đủ điều kiện và giữ hàng thành công
-    READY --> CANCELLED: Hủy được chấp nhận
-    READY --> DISPATCH_REQUESTED: Tiếp nhận yêu cầu xuất
-    DISPATCH_REQUESTED --> DISPATCHING: Kho tiếp nhận xử lý
-    DISPATCHING --> SHIPPED: Xác nhận đã xuất/giao cho vận chuyển
-    DISPATCH_REQUESTED --> RECONCILING: Kết quả ngoài hệ thống chưa rõ
-    DISPATCHING --> RECONCILING: Mất xác nhận thực thi
-    RECONCILING --> SHIPPED: Đối soát xác nhận đã xuất
-    RECONCILING --> DISPATCH_FAILED: Xác nhận chưa thể hoàn tất
+    DRAFT --> READY: Eligible and reservation succeeded
+    READY --> CANCELLED: Cancellation accepted
+    READY --> DISPATCH_REQUESTED: Dispatch request accepted
+    DISPATCH_REQUESTED --> DISPATCHING: Warehouse accepted processing
+    DISPATCHING --> SHIPPED: Confirmed dispatched/handed to carrier
+    DISPATCH_REQUESTED --> RECONCILING: External outcome unknown
+    DISPATCHING --> RECONCILING: Execution confirmation lost
+    RECONCILING --> SHIPPED: Reconciliation confirmed shipped
+    RECONCILING --> DISPATCH_FAILED: Confirmed unable to complete
 ```
 
-Sơ đồ minh họa một phần vòng đời; việc sửa, thử lại hoặc yêu cầu dừng xuất cần các cạnh riêng theo nghiệp vụ. Không tạo đường tổng quát “mọi trạng thái → trạng thái client gửi”.
+This diagram illustrates part of the lifecycle; edits, retries, or stopping dispatch require distinct business edges. Never create a generic "any state → client-sent state" route.
 
-| Command | Trạng thái nguồn | Kết quả được chấp nhận | Điều kiện bổ sung |
+| Command | Source state | Accepted outcome | Additional conditions |
 |---|---|---|---|
-| `CANCEL_READY_SHIPMENT` | `READY` | `CANCELLED` | Có quyền hủy; đúng phiên bản; chưa tiếp nhận xuất |
-| `REQUEST_DISPATCH` | `READY` | `DISPATCH_REQUESTED` | Có quyền xuất; giữ hàng còn hợp lệ; đúng dữ liệu giao nhận |
-| `CONFIRM_DISPATCH_ACCEPTED` | `DISPATCH_REQUESTED` | `DISPATCHING` | Kết quả từ nguồn tin cậy, đúng dispatch intent |
-| `CONFIRM_SHIPPED` | Trạng thái chờ xác nhận phù hợp | `SHIPPED` | Đúng intent; kết quả đã được xác minh và chống lặp |
-| `RECONCILE_DISPATCH` | `RECONCILING` | Kết quả theo bằng chứng | Không suy đoán từ timeout; có quyền/nguồn đối soát |
+| `CANCEL_READY_SHIPMENT` | `READY` | `CANCELLED` | Cancel permission; matching version; dispatch not yet accepted |
+| `REQUEST_DISPATCH` | `READY` | `DISPATCH_REQUESTED` | Dispatch permission; reservation still valid; valid delivery data |
+| `CONFIRM_DISPATCH_ACCEPTED` | `DISPATCH_REQUESTED` | `DISPATCHING` | Outcome from trusted source, matching dispatch intent |
+| `CONFIRM_SHIPPED` | Appropriate awaiting-confirmation state | `SHIPPED` | Matching intent; verified and deduplicated outcome |
+| `RECONCILE_DISPATCH` | `RECONCILING` | Outcome per evidence | Do not guess from timeout; authorized/valid reconciliation source |
 
-Các tên command giúp tách hành động và quyền rõ hơn một endpoint `PATCH /shipments/{id}` cho phép sửa trường `status` tùy ý.
+Named commands separate actions and permissions far more clearly than a `PATCH /shipments/{id}` endpoint allowing arbitrary edits to a `status` field.
 
-## 5. Vì sao các cách bảo vệ đơn giản thường thất bại?
+## 5. Why naive protections usually fail
 
-### 5.1. Kiểm tra rồi lưu một entity cũ
+### 5.1. Checking and then saving a stale entity
 
 ```java
-// Ví dụ không an toàn khi thiếu cơ chế phân xử.
+// Unsafe example lacking an arbitration mechanism.
 Shipment shipment = repository.find(id);
 if (shipment.state() == READY) {
     warehouseClient.dispatch(shipment);
@@ -102,53 +102,53 @@ if (shipment.state() == READY) {
 }
 ```
 
-Luồng hủy có thể đổi trạng thái sau `find` nhưng trước `dispatch`. Lời gọi kho đã tạo hiệu ứng trước khi database quyết định bên nào được thắng. Một lần `save` thất bại phía sau không hoàn tác được lời gọi mạng.
+The cancel flow can change state after `find` but before `dispatch`. The warehouse call already produced an effect before the database decided who won. A failed `save` afterward cannot undo the network call.
 
-### 5.2. Chỉ thêm `@Transactional`
+### 5.2. Adding `@Transactional` alone
 
-Transaction có thể gom các thay đổi database thành một đơn vị commit, nhưng không mặc định làm mọi đoạn đọc-kiểm tra-ghi trở nên tuần tự. Cần cơ chế phân xử tương ứng với invariant và mức cô lập thực tế.
+A transaction groups database changes into one commit unit, but does not by default serialize every read-check-write sequence. You need an arbitration mechanism matching the invariant and actual isolation level.
 
-Hai transaction vẫn có thể cùng đọc một trạng thái cũ nếu không có khóa, cập nhật có điều kiện hoặc cơ chế tương đương. Lời gọi ngoài database cũng không tự rollback theo transaction Java.
+Two transactions can still both read an old state without locking, conditional updates, or an equivalent mechanism. External calls outside the database also do not roll back with a Java transaction.
 
-### 5.3. Khóa trong bộ nhớ của một instance
+### 5.3. In-memory locks in a single instance
 
-`synchronized`, mutex hoặc map khóa trong một process chỉ điều phối các luồng đi qua đúng process đó. Instance khác, worker khác hoặc công cụ quản trị có thể không tham gia.
+`synchronized`, mutexes, or lock maps within one process coordinate only threads passing through that exact process. Other instances, workers, or admin tools may not participate.
 
-Cơ chế khóa phân tán cũng cần quy tắc hết hạn, chủ sở hữu và fencing phù hợp. Không thể coi việc “đã lấy một lock có TTL” là bảo đảm mọi nơi lưu dữ liệu sẽ từ chối worker cũ.
+Distributed locking mechanisms also require proper expiration, ownership, and fencing rules. Having "acquired a lock with TTL" cannot be treated as a guarantee that every data store will reject stale workers.
 
-### 5.4. Chỉ tăng version lúc đổi tên trạng thái
+### 5.4. Incrementing version only when changing state name
 
-Nếu địa chỉ giao hàng hoặc reservation bị sửa ở bảng con nhưng version nguồn không đổi, command cũ có thể vẫn vượt kiểm tra version. Phiên bản phải bao phủ những thay đổi ảnh hưởng tới ý nghĩa hoặc tiền điều kiện của hành động, hoặc các phụ thuộc đó phải có phiên bản/khóa riêng được kiểm tra.
+If a shipping address or reservation is edited in a child table without changing the root version, an old command may still pass the version check. Versions must cover changes affecting action meaning or preconditions, or those dependencies must have their own checked versions/locks.
 
-## 6. Phương án A: khóa đối tượng rồi quyết định trong transaction
+## 6. Approach A: lock the object then decide inside the transaction
 
-Một luồng dùng pessimistic locking có thể là:
+A pessimistic locking flow can look like:
 
-1. Xác thực subject, tenant và command.
-2. Bảo vệ dữ kiện quyền cần thiết theo cơ chế nhất quán của hệ thống.
-3. Khóa shipment theo tenant và ID.
-4. Nhận diện replay đã commit; không thực hiện lại hiệu ứng.
-5. Với command mới, kiểm tra trạng thái nguồn, phiên bản và quyền theo đối tượng.
-6. Khóa reservation và tài nguyên liên quan theo thứ tự thống nhất.
-7. Kiểm tra invariant hiện hành, áp dụng chuyển trạng thái và thay đổi nội bộ.
-8. Ghi command result, audit và outbox trong cùng transaction.
-9. Commit rồi mới để worker thực hiện giao thức ngoài hệ thống.
+1. Authenticate subject, tenant, and command.
+2. Protect necessary permission facts under the system's consistency mechanism.
+3. Lock the shipment by tenant and ID.
+4. Detect already-committed replay; do not re-execute effects.
+5. For a new command, check source state, version, and object-level permissions.
+6. Lock the reservation and related resources in a consistent order.
+7. Check current invariants, apply state transition and internal changes.
+8. Save command result, audit, and outbox in the same transaction.
+9. Commit before letting a worker run external protocols.
 
-Trong mô hình này, luồng thứ hai phải đợi bản ghi shipment. Khi có thể tiếp tục, nó đánh giá trạng thái đã được phân xử, thay vì dùng entity đã đọc từ trước.
+In this model, the second thread must wait on the shipment record. When allowed to proceed, it evaluates the already-arbitrated state rather than using a pre-read entity.
 
-Khóa cần được giữ trong transaction ngắn chứa quyết định và thay đổi, không phải trong thời gian gọi API kho hoặc chờ người dùng xác nhận. Các đường sửa/hủy/worker cập nhật cùng đối tượng phải tuân theo cơ chế và thứ tự khóa tương thích.
+Locks must be held only during the short transaction containing the decision and changes, not while calling warehouse APIs or waiting for user confirmation. Edit/cancel/worker paths updating the same object must follow compatible locking mechanisms and ordering.
 
-### 6.1. Quyền cũng có thể thay đổi đồng thời
+### 6.1. Permissions can also change concurrently
 
-Khóa shipment không tự khóa membership, ủy quyền hoặc policy. Nếu yêu cầu là thu hồi quyền đã commit phải chặn lần chấp nhận hành động tiếp theo, luồng đổi quyền và luồng hành động cần chung cơ chế phân xử thích hợp.
+Locking the shipment does not automatically lock memberships, delegations, or policies. If the requirement is that a committed permission revocation must block subsequent action acceptance, permission-change flows and action flows need an appropriate shared arbitration mechanism.
 
-Có thể dùng guard quyền, khóa các dữ kiện liên quan hoặc một giao thức version có bảo đảm rõ. Guard chỉ đúng khi mọi đường thay đổi ảnh hưởng tới quyền đều tham gia; một kết quả role cũ lấy từ cache không trở thành quyền hiện hành chỉ vì shipment đã được khóa.
+You can use permission guards, lock related facts, or use a version protocol with clear guarantees. A guard is correct only when every path altering permissions participates; a stale role read from cache does not become current permission simply because the shipment is locked.
 
-Không cho service account của worker tự mở rộng quyền thay cho người yêu cầu. Phân biệt quyền hạ tầng để thực thi công việc với quyền nghiệp vụ đã được cấp và còn hiệu lực theo policy.
+Do not let a worker's service account expand permissions on behalf of the requester. Distinguish infrastructure authority to execute jobs from business authority granted to and still valid for the principal per policy.
 
-## 7. Phương án B: cập nhật có điều kiện và compare-and-set
+## 7. Approach B: conditional updates and compare-and-set
 
-Với chuyển trạng thái đơn giản, có thể phân xử bằng một cập nhật có điều kiện. SQL minh họa, cần điều chỉnh theo schema và database thực tế:
+For simple state transitions, arbitration can use a conditional update. Illustrative SQL, to be adapted to actual schema and database:
 
 ```sql
 UPDATE shipment
@@ -161,7 +161,7 @@ WHERE tenant_id = :tenant_id
   AND version = :expected_version;
 ```
 
-Luồng hủy cũng cập nhật với điều kiện nguồn `READY` và đúng phiên bản:
+The cancel flow also updates conditional on source `READY` and matching version:
 
 ```sql
 UPDATE shipment
@@ -173,39 +173,39 @@ WHERE tenant_id = :tenant_id
   AND version = :expected_version;
 ```
 
-Chỉ cập nhật đúng một dòng mới được coi là giành được chuyển trạng thái. Trong một cơ chế database phân xử cập nhật có điều kiện đúng, hai nhánh không thể cùng thắng cho cùng phiên bản nguồn.
+Only updating exactly one row counts as winning the state transition. In a database engine properly arbitrating conditional updates, both branches cannot win for the same source version.
 
-Nếu số dòng cập nhật là 0, không được tự ghi đè trạng thái bằng một câu lệnh không có điều kiện. Phải xử lý như không giành được quyền chuyển: có thể đối tượng đã đổi, command đã cũ hoặc đối tượng không nhìn thấy trong tenant. Chỉ giải thích chi tiết sau khi kiểm tra quyền xem phù hợp.
+If the updated row count is 0, never overwrite state with an unconditional statement. Handle it as failing to win the transition: the object may have changed, the command may be stale, or the object is invisible in the tenant. Reveal details only after appropriate view-permission checks.
 
-### 7.1. Cập nhật state chưa phải toàn bộ transaction
+### 7.1. Updating state is not the whole transaction
 
-Câu SQL trên chưa kiểm tra reservation, quyền, hạn sử dụng hoặc các điều kiện liên bảng. Nếu bên thắng cần đổi reservation và tạo outbox, tất cả phải nằm trong ranh giới transaction nhất quán. Nếu các bước sau thất bại trước commit, không để state đã đổi độc lập.
+The SQL above does not check reservations, permissions, expiration, or cross-table conditions. If the winner must update a reservation and emit an outbox record, all must sit within a consistent transaction boundary. If later steps fail before commit, do not leave the state changed on its own.
 
-Bên thua không được tạo intent hay gọi kho. Có thể chuẩn bị một ID nội bộ trước khi tranh chấp, nhưng chỉ intent đã commit của bên thắng mới được thực thi.
+The loser must not create an intent or call the warehouse. An internal ID may be prepared prior to contention, but only the winner's committed intent may be executed.
 
-### 7.2. ABA: cùng tên trạng thái, khác vòng đời
+### 7.2. ABA: same state name, different lifecycle
 
 ```text
-Lúc đọc: READY, version 17.
-Sau đó: READY → một bước xử lý khác → READY, version 19.
-Command cũ: yêu cầu xuất dựa trên version 17.
+At read time: READY, version 17.
+Later: READY → another processing step → READY, version 19.
+Old command: requests dispatch based on version 17.
 ```
 
-Chỉ kiểm tra `state='READY'` có thể chấp nhận command cũ. Kiểm tra version hoặc một định danh vòng xử lý ngăn việc coi hai lần `READY` là cùng tiền điều kiện.
+Checking only `state='READY'` can accept the old command. Checking version or a processing-cycle identifier prevents treating two occurrences of `READY` as the same precondition.
 
-Version phải được cập nhật hoặc được kiểm tra cùng các tham chiếu bất biến khi dữ liệu ảnh hưởng quyết định thay đổi. Không tự động thay `expectedVersion=17` thành 19 để làm một ý định cũ thành công.
+Version must update or be checked alongside invariant references whenever data affecting decisions changes. Do not silently rewrite `expectedVersion=17` to 19 to make a stale intent succeed.
 
-## 8. Mã giả Java: chuyển trạng thái và ghi ý định cùng commit
+## 8. Java pseudocode: state transition and intent write in the same commit
 
-Ví dụ dưới đây chọn phương án khóa shipment. Đây là mã giả để thể hiện trách nhiệm, không phải mã có thể sao chép chạy ngay.
+The example below chooses the shipment-locking approach. This is pseudocode to demonstrate responsibilities, not copy-and-run code.
 
-Giả định:
+Assumptions:
 
-- Shipment, reservation, command ledger, audit và outbox ở cùng database giao dịch.
-- Các luồng thay đổi quyền và dữ liệu liên quan tuân thủ cơ chế bảo vệ/thứ tự khóa tương thích.
-- `command.kind()` là enum hành động đã được server cho phép, không phải tên state tùy ý từ client.
-- Kiểm tra quyền hành động được tách khỏi kiểm tra trạng thái nguồn, để replay có thể trả receipt mà không thực hiện lại.
-- Các thay đổi tồn kho bổ sung, nếu có, cũng được khóa và ghi trong transaction này theo invariant tương ứng.
+- Shipment, reservation, command ledger, audit, and outbox reside in the same transactional database.
+- Paths changing permissions and related data follow compatible guard mechanisms and lock ordering.
+- `command.kind()` is a server-permitted action enum, not an arbitrary state name from the client.
+- Action permission checks are separated from source state checks so replay can return a receipt without re-executing.
+- Additional inventory changes, if any, are also locked and written in this transaction per matching invariants.
 
 ```java
 TransitionReceipt handle(
@@ -265,180 +265,180 @@ TransitionReceipt handle(
 }
 ```
 
-`protectCurrentFacts` là trách nhiệm miền giả định: bảo vệ dữ kiện quyền cần thiết trong ranh giới quyết định. Nó không phải tên một API Java tiêu chuẩn và không được triển khai bằng cách đọc một role cũ rồi coi như đã khóa quyền.
+`protectCurrentFacts` is a hypothetical domain responsibility: protecting required permission facts inside the decision boundary. It is not a standard Java API name and must not be implemented by reading a stale role and pretending permissions are locked.
 
-`claimOrLoadWithinTransaction` phải phân xử bằng cơ chế database phù hợp và phát hiện cùng key nhưng fingerprint khác. Nếu một lỗi constraint làm transaction không còn dùng được, rollback rồi xử lý bằng transaction hợp lệ; không tiếp tục ghi trong transaction đã thất bại.
+`claimOrLoadWithinTransaction` must arbitrate using an appropriate database mechanism and detect the same key with a different fingerprint. If a constraint error renders the transaction unusable, roll back and handle in a valid transaction; do not keep writing in a failed transaction.
 
-`recordUniqueDispatchEffect` ràng buộc intent với định danh hiệu ứng xuất kho ổn định. Không chỉ unique theo số lần retry hoặc version kỹ thuật rồi mặc định đã ngăn mọi lần xuất lặp. Nếu nghiệp vụ cho phép nhiều đợt giao, mỗi đợt cần định danh thao tác riêng được kiểm soát.
+`recordUniqueDispatchEffect` binds the intent to a stable dispatch effect identifier. Relying solely on uniqueness by retry count or technical version does not automatically prevent duplicate dispatches. If the business allows multiple shipments/waves, each wave needs its own controlled operation identifier.
 
-Nếu transaction rollback, reservation, state, receipt và outbox cùng không có hiệu lực. Nếu commit thành công nhưng response bị mất, retry cùng command có thể nhận receipt đã lưu. Không có lời gọi kho trực tiếp trước khi transaction quyết định bên thắng.
+If the transaction rolls back, reservation, state, receipt, and outbox all have no effect. If commit succeeds but the response is lost, retrying the same command can retrieve the stored receipt. No direct warehouse calls happen before the transaction decides the winner.
 
-## 9. Idempotency, xung đột và retry
+## 9. Idempotency, conflicts, and retries
 
-### 9.1. Hai bài toán khác nhau
+### 9.1. Two distinct problems
 
 ```text
-Cùng command bị gửi lại:
-  → idempotency để không tạo thêm hiệu ứng.
+Same command resent:
+  → idempotency to avoid creating extra effects.
 
-Hai command khác nhau cùng cạnh tranh trạng thái:
-  → state machine + khóa/CAS để phân xử điều kiện chấp nhận.
+Two different commands racing for state:
+  → state machine + lock/CAS to arbitrate acceptance conditions.
 ```
 
-Một lệnh hủy và một lệnh xuất có key khác nhau không phải duplicate. Cả hai vẫn phải tranh chấp cùng điều kiện nguồn. Ngược lại, khóa row mà không có idempotency có thể khiến client không biết lần trước đã commit hay chưa khi mất response.
+A cancel command and a dispatch command with different keys are not duplicates. Both still must compete for the same source conditions. Conversely, locking rows without idempotency leaves clients unsure whether the prior attempt committed when responses are lost.
 
-Khóa idempotency nên được phân vùng theo tenant, chủ thể và hành động. Fingerprint phải chứa shipment ID, expected version và các trường thay đổi ý nghĩa. Cùng key nhưng đổi đối tượng, hành động hoặc payload là xung đột, không trả nhầm receipt của yêu cầu cũ.
+Idempotency keys should be partitioned by tenant, principal, and action. Fingerprints must include shipment ID, expected version, and fields altering semantics. Same key with a different target, action, or payload is a conflict—never wrongly return the old request's receipt.
 
-### 9.2. Khi nào có thể retry tự động?
+### 9.2. When is automatic retry safe?
 
-| Tình huống | Hành vi phù hợp |
+| Situation | Appropriate behavior |
 |---|---|
-| Transaction chắc chắn rollback do lỗi tạm thời | Có thể retry có giới hạn sau khi nạp và kiểm tra lại điều kiện |
-| Bên khác đã chuyển sang nhánh loại trừ | Trả xung đột trạng thái; không tự ghi đè kết quả bên thắng |
-| Nội dung hoặc version liên quan thay đổi | Yêu cầu xem lại hoặc áp dụng quy tắc retry đã được xác định rõ |
-| Cùng command đã commit | Trả receipt theo quyền hiện tại, không lặp hiệu ứng |
-| Cùng key nhưng payload khác | Từ chối xung đột idempotency |
-| Timeout sau lệnh commit | Đối soát command ledger/state từ nguồn có thẩm quyền |
-| Kết quả kho bên ngoài chưa rõ | Đối soát theo intent/effect ID trước khi quyết định gửi lại |
+| Transaction definitely rolled back due to transient error | May retry up to a limit after re-loading and re-checking conditions |
+| Another party already moved to an exclusive branch | Return state conflict; never overwrite the winner's result |
+| Related content or version changed | Require review or follow explicitly defined retry rules |
+| Same command already committed | Return receipt per current permissions, do not repeat effect |
+| Same key with different payload | Reject idempotency conflict |
+| Timeout after commit command | Reconcile command ledger/state from authoritative source |
+| External warehouse outcome unknown | Reconcile by intent/effect ID before deciding to resend |
 
-Retry kỹ thuật không được biến một ý định cũ thành ý định mới. Ví dụ, người dùng hủy đơn phiên bản 17 có thể chưa biết địa chỉ, phí hoặc điều kiện đã đổi ở phiên bản 18. Không thay version trong request một cách âm thầm.
+Technical retries must not turn an old intent into a new intent. For example, a user canceling order version 17 may not know that the address, fees, or terms changed in version 18. Do not silently bump the version in the request.
 
-### 9.3. Không đối soát bằng một lần đọc có thể cũ
+### 9.3. Do not reconcile from a potentially stale read
 
-Nếu database đã commit nhưng client mất phản hồi, đọc replica đang trễ có thể chưa thấy command result. Điều đó không chứng minh thao tác chưa xảy ra.
+If the database committed but the client lost the response, reading a lagging replica may not show the command result yet. That does not prove the operation failed to occur.
 
-Đường đối soát cần bảo đảm đọc phù hợp với quyết định tiếp theo. Nếu chưa xác định được kết quả, giữ trạng thái chưa rõ hoặc trả thông tin đang đối soát; không yêu cầu người dùng tạo key mới để “thử lại cho chắc”.
+The reconciliation path needs read guarantees appropriate for the next decision. If the outcome cannot yet be determined, keep an unknown status or report reconciling; never tell the user to invent a new key to "retry just in case".
 
-Replay vẫn phải kiểm tra quyền xem kết quả hiện tại. Việc biết một key hoặc operation ID không phải bằng chứng được đọc thông tin đơn.
+Replay must still check permission to view the current result. Knowing a key or operation ID is not proof of authorization to read order details.
 
-## 10. Nhiều đối tượng và invariant chung
+## 10. Multiple objects and shared invariants
 
-### 10.1. Reservation phải đi cùng quyết định của shipment
+### 10.1. Reservations must move together with shipment decisions
 
-Nếu hủy chỉ đổi shipment nhưng không trả phần giữ hàng, hệ thống có thể khóa hàng không cần thiết. Nếu trả phần giữ hàng commit trước khi quyết định hủy, luồng xuất có thể tiếp tục dựa trên một reservation không còn tồn tại.
+If canceling updates only the shipment without releasing the reservation, the system may needlessly lock stock. If releasing the reservation commits before the cancel decision, dispatch could proceed against a nonexistent reservation.
 
-Với dữ liệu cùng database, chuyển trạng thái shipment và reservation trong cùng transaction. Khóa các đối tượng theo thứ tự thống nhất trên mọi workflow, chẳng hạn guard quyền → shipment → reservation → các dòng tồn kho theo khóa đã sắp xếp.
+When data shares one database, transition shipment and reservation states in the same transaction. Lock objects in a consistent order across all workflows, such as permission guard → shipment → reservation → inventory rows ordered by sorted key.
 
-Thứ tự cụ thể tùy mô hình, nhưng không để một luồng giữ stock rồi chờ shipment trong khi luồng khác giữ shipment rồi chờ stock mà không có chiến lược xử lý. Deadlock vẫn có thể xuất hiện ở hệ thống phức tạp; xử lý transaction bị hủy bằng retry toàn đơn vị khi còn hợp lệ.
+Exact order depends on the model, but never let one flow hold stock waiting for shipment while another holds shipment waiting for stock without a mitigation strategy. Deadlocks can still occur in complex systems; handle aborted transactions with whole-unit retries when still valid.
 
-### 10.2. Hai shipment khác nhau vẫn có thể đua trên cùng tồn kho
+### 10.2. Two different shipments can still race for the same stock
 
-Mỗi shipment được khóa đúng nhưng cả hai cùng cần đơn vị hàng cuối. Khóa riêng từng shipment không bảo vệ số lượng chung.
+Each shipment is properly locked, yet both need the last unit of inventory. Locking shipments individually does not protect the shared quantity.
 
-Nếu khả năng xuất phụ thuộc một lượng tồn kho chung, phải phân xử tại nguồn lực đó bằng khóa, cập nhật có điều kiện hoặc cơ chế bảo vệ invariant tương ứng. Một câu kiểm tra `available > 0` trước transaction không đủ.
+If dispatch eligibility depends on a shared inventory pool, arbitrate at that resource via locks, conditional updates, or an equivalent invariant-protection mechanism. A pre-transaction `available > 0` check is insufficient.
 
-Nếu reservation đã thực sự giữ hàng trước khi đơn vào `READY`, cần chứng minh việc giữ đó được thực hiện nguyên tử và luồng hủy/xuất không thể dùng cùng phần giữ theo hai cách loại trừ. Chỉ đặt tên bảng là `reservation` không tạo ra bảo đảm này.
+If a reservation truly reserved stock before the order entered `READY`, you must prove that reservation was atomic and that cancel/dispatch flows cannot consume the same reservation in two mutually exclusive ways. Simply naming a table `reservation` does not create that guarantee.
 
-### 10.3. Phụ thuộc nằm ngoài aggregate
+### 10.3. Dependencies outside the aggregate
 
-Địa chỉ giao hàng, trạng thái hồ sơ hoặc quyền sở hữu có thể nằm ở bảng khác. Có thể dùng snapshot bất biến được chấp nhận cho hành động, kiểm tra version của các phụ thuộc hoặc khóa chúng theo yêu cầu nghiệp vụ.
+Shipping addresses, profile status, or ownership may reside in separate tables. You can use an immutable snapshot accepted for the action, check dependency versions, or lock them as required by business rules.
 
-Không suy rằng version của root đã bao phủ mọi phụ thuộc nếu có đường cập nhật bảng con không đổi version root. Mức cô lập giao dịch mạnh hơn cũng không thay thế việc xác định rõ dữ kiện nào ảnh hưởng invariant và cách xử lý transaction xung đột.
+Do not assume the root version covers all dependencies if child-table updates exist that do not update the root version. Stronger transaction isolation levels also do not replace clearly identifying which facts affect invariants and handling transaction conflicts.
 
-## 11. Worker cũ, callback muộn và trạng thái bị hồi sinh
+## 11. Stale workers, late callbacks, and resurrected states
 
-### 11.1. Worker không được lưu lại toàn bộ snapshot cũ
+### 11.1. Workers must not save entire stale snapshots
 
-Worker đọc shipment ở version 17, thực hiện một tác vụ chậm rồi gọi `save` toàn entity có `state=READY`. Trong thời gian đó, đơn đã bị hủy hoặc chuyển sang một vòng xử lý mới. Lần lưu cũ có thể hồi sinh trạng thái hoặc ghi đè dữ liệu mới.
+A worker reads a shipment at version 17, runs a slow task, and calls `save` on the full entity holding `state=READY`. Meanwhile, the order was canceled or moved to a new processing cycle. The stale save can resurrect the old state or overwrite newer data.
 
-Worker cần gửi một command/kết quả cụ thể, gắn intent và version/vòng phù hợp. Backend kiểm tra cạnh chuyển trạng thái và các định danh trước khi áp dụng. Tránh cập nhật toàn bộ entity theo snapshot cũ.
+Workers must send a specific command/result tied to the matching intent and version/cycle. The backend validates the transition edge and identifiers before applying. Avoid saving whole entities from stale snapshots.
 
-### 11.2. Lease và fencing token
+### 11.2. Leases and fencing tokens
 
-Lease hết hạn chỉ cho bộ điều phối biết có thể giao lại việc. Worker cũ có thể vẫn đang chạy. Fencing token hoặc epoch tăng đơn điệu giúp phân biệt lần xử lý hiện hành với lần cũ, nhưng nơi thực sự ghi dữ liệu phải kiểm tra token theo cơ chế nguyên tử phù hợp.
+An expired lease only tells the coordinator it may reassign work. The old worker may still be running. A fencing token or monotonically increasing epoch distinguishes the current processing attempt from old ones, but the actual data writer must verify the token atomically.
 
-Ví dụ, cập nhật kết quả có thể yêu cầu cùng lúc đúng `active_dispatch_id`, `worker_epoch`, phiên bản và trạng thái nguồn. Một lần kiểm tra epoch lúc bắt đầu job không ngăn được worker cũ ghi sau khi quyền xử lý đã đổi.
+For instance, recording results may simultaneously require matching `active_dispatch_id`, `worker_epoch`, version, and source state. Checking the epoch once at job start does not stop an old worker from writing after processing authority changed.
 
-Nếu hiệu ứng ở hệ thống ngoài, fencing chỉ có tác dụng ở đó khi hệ thống đích tham gia kiểm tra hoặc có một gateway thực thi bảo đảm tương ứng. Token nằm trong log của ứng dụng không tự ngăn kho thực hiện một lời gọi cũ.
+If the effect hits an external system, fencing works there only when the target system participates in checking or a gateway enforces equivalent guarantees. A token sitting in application logs does not stop the warehouse from executing a stale call.
 
-### 11.3. Callback cũ có thể chứa bằng chứng hiệu ứng thật
+### 11.3. Old callbacks can contain evidence of real effects
 
-Một callback không khớp vòng hiện tại không được phép đổi trạng thái hiện hành tùy ý. Tuy nhiên, nếu callback cho biết hàng thực sự đã được xuất, không nên chỉ bỏ qua và khẳng định chưa có hiệu ứng.
+A callback mismatched with the current cycle must not arbitrarily alter current state. However, if the callback reveals goods were actually dispatched, do not simply discard it and claim no effect occurred.
 
-Có thể ghi nhận bằng chứng ngoài theo intent gốc, chống lặp callback và đưa vào quy trình đối soát. Tách việc “không cho ghi đè state hiện tại” khỏi việc “không quan tâm hiệu ứng cũ đã xảy ra”.
+Record external evidence under the original intent, deduplicate callbacks, and route to reconciliation. Separate "preventing overwrites to current state" from "ignoring old effects that actually happened".
 
-Callback phải được xác thực theo giao thức tích hợp và nội dung cần được kiểm tra. Chỉ có một `shipmentId` hoặc `success=true` trong payload không đủ để cập nhật `SHIPPED`.
+Callbacks must be authenticated per integration protocol and contents verified. A `shipmentId` or `success=true` in a payload alone is insufficient to mark `SHIPPED`.
 
-## 12. Ranh giới giữa database và hệ thống bên ngoài
+## 12. The boundary between database and external systems
 
-### 12.1. Outbox bảo vệ điều gì?
+### 12.1. What does an outbox protect?
 
-Outbox ghi cùng transaction với quyết định giúp không mất ý định gửi sau khi database commit. Nó cũng giúp bên thua cuộc đua không để lại lệnh ngoài transaction.
+Writing an outbox in the same transaction as the decision prevents losing send intent after database commit. It also stops the race loser from leaving behind commands outside the transaction.
 
-Nhưng relay có thể gửi lại nếu mất xác nhận. Hệ thống kho cần xử lý idempotent theo định danh hiệu ứng ổn định hoặc cung cấp cơ chế tra cứu/đối soát phù hợp.
+Yet relays can redeliver if acknowledgments are lost. The warehouse system must handle idempotently by stable effect identifier or provide appropriate lookup/reconciliation mechanisms.
 
-Không thể kết luận “hàng chỉ được xuất một lần” chỉ từ việc bảng outbox có một dòng. Cần bảo vệ cả bước nhận, thực thi và phản hồi của hệ thống tạo hiệu ứng thực tế.
+You cannot conclude "goods were dispatched only once" purely from seeing one row in the outbox table. You must protect intake, execution, and response handling at the system producing the actual effect.
 
-### 12.2. Hủy sau khi đã tiếp nhận xuất là nghiệp vụ khác
+### 12.2. Canceling after dispatch acceptance is a different business operation
 
-Khi `DISPATCH_REQUESTED` đã commit, endpoint hủy thông thường không được đổi thẳng đơn thành `CANCELLED` rồi trả reservation như thể chưa có intent.
+Once `DISPATCH_REQUESTED` commits, the normal cancel endpoint must not flip the order straight to `CANCELLED` and release the reservation as if no intent existed.
 
-Nếu nghiệp vụ cho phép dừng xuất, cần một quy trình yêu cầu dừng: xác định intent, gửi yêu cầu phù hợp, theo dõi phản hồi và xử lý khi không còn dừng được. Không hiển thị đã hủy hoàn tất trong lúc kho còn có thể xuất hàng.
+If business policy permits halting dispatch, build a stop-request workflow: identify the intent, send the appropriate request, track responses, and handle cases where stopping is no longer possible. Never display fully canceled while the warehouse might still ship the goods.
 
-Ngay cả khi worker kiểm tra trạng thái ngay trước lời gọi mạng, vẫn có khoảng thời gian giữa kiểm tra và hiệu ứng ngoài. Muốn bảo đảm mạnh hơn phải có giao thức phân xử ở hệ thống đích; không dùng một lần kiểm tra cuối như bằng chứng đã loại bỏ mọi cuộc đua phân tán.
+Even if the worker checks state right before the network call, a window still exists between check and external effect. Stronger guarantees require an arbitration protocol at the target system; never treat one final check as proof every distributed race is eliminated.
 
-### 12.3. Compensation không phải rollback quá khứ
+### 12.3. Compensation is not rolling back the past
 
-Nếu hàng đã giao cho đơn vị vận chuyển, đổi state trong database không đưa hàng trở lại kho. Có thể cần thu hồi, trả hàng hoặc điều chỉnh khác theo nghiệp vụ, với quyền, invariant và định danh chống lặp riêng.
+If goods were handed to the carrier, changing database state does not bring goods back to the warehouse. You may need recall, return, or another business adjustment with its own permissions, invariants, and deduplication identifiers.
 
-Không xóa command ledger hoặc sửa lịch sử để “chạy lại từ đầu”. Điều đó làm mất bằng chứng đã chấp nhận hiệu ứng và có thể mở đường thực hiện lặp.
+Never delete the command ledger or rewrite history to "start over from scratch". Doing so destroys evidence of accepted effects and can open paths to duplicate execution.
 
-## 13. Kiểm thử cuộc đua có kiểm soát
+## 13. Testing races under controlled schedules
 
-Thiết lập một shipment `READY`, version 17, một reservation hợp lệ và hai principal có quyền tương ứng. Kiểm thử qua cùng service/transaction thực tế mà sản phẩm sử dụng, không chỉ qua một object Java trong bộ nhớ.
+Set up a shipment in `READY`, version 17, a valid reservation, and two principals with appropriate permissions. Test through the real service/transaction stack used in production, not merely an in-memory Java object.
 
-### 13.1. Lịch chạy tối thiểu
+### 13.1. Minimal schedule
 
-| Bước | Luồng hủy | Luồng xuất |
+| Step | Cancel flow | Dispatch flow |
 |---|---|---|
-| 1 | Chuẩn bị command version 17 | Chuẩn bị command version 17 |
-| 2 | Cùng được cho phép đi vào vùng tranh chấp | Cùng được cho phép đi vào vùng tranh chấp |
-| 3 | Cố giành chuyển trạng thái | Cố giành chuyển trạng thái |
-| 4 | Một bên commit; bên kia chờ/thua theo cơ chế | Không được dùng snapshot cũ để vượt bên thắng |
-| 5 | Kiểm tra kết quả, reservation, receipt, intent và outbox | Không chỉ kiểm tra state cuối |
+| 1 | Prepare version 17 command | Prepare version 17 command |
+| 2 | Both allowed into contention zone | Both allowed into contention zone |
+| 3 | Attempt to win transition | Attempt to win transition |
+| 4 | One commits; other waits/loses per mechanism | Must not bypass winner with stale snapshot |
+| 5 | Verify outcome, reservation, receipt, intent, outbox | Do not check final state alone |
 
-Với CAS, có thể đặt barrier sau bước đọc dữ liệu cũ và trước cập nhật có điều kiện để chứng minh cả hai cùng thử trên version 17. Với khóa row, đặt điểm điều phối phù hợp để một bên giữ khóa còn bên kia đang chờ; không buộc cả hai cùng vượt qua barrier sau khi đã lấy cùng một khóa độc quyền, vì test có thể tự treo.
+With CAS, place a barrier after reading stale data and before conditional update to prove both try on version 17. With row locks, place coordination points appropriately so one holds the lock while the other waits; do not force both past a barrier after acquiring the same exclusive lock, or the test can hang itself.
 
-Cần hai transaction và kết nối thực sự độc lập. Một test vô tình dùng chung transaction hoặc pool chỉ có một kết nối có thể không tạo được lịch chạy cần kiểm tra. Tránh dựa vào `sleep` ngẫu nhiên làm bằng chứng chính.
+Two truly independent transactions and connections are required. A test accidentally sharing a transaction or using a single-connection pool may fail to produce the schedule under test. Avoid relying on random `sleep` delays as primary evidence.
 
-### 13.2. Các thuộc tính phải khẳng định
+### 13.2. Properties that must hold
 
-- Chỉ một nhánh trực tiếp từ cùng `READY`/version được chấp nhận commit.
-- Bên thua không tạo intent xuất và không giải phóng reservation trái kết quả bên thắng.
-- Version và lịch sử chuyển trạng thái phản ánh đúng quyết định.
-- Nếu hủy thắng, không có outbox xuất đã commit cho command thua.
-- Nếu xuất thắng, hủy thông thường không trả kết quả đã hủy hoàn tất.
-- Retry cùng command không tạo thêm quyết định hoặc hiệu ứng.
+- Only one direct branch from the same `READY`/version is accepted for commit.
+- The loser creates no dispatch intent and does not release reservations contrary to the winner's outcome.
+- Version and state transition history accurately reflect the decision.
+- If cancel wins, no committed dispatch outbox exists for the losing command.
+- If dispatch wins, normal cancel does not report fully canceled.
+- Retrying the same command creates no extra decisions or effects.
 
-### 13.3. Ma trận tình huống
+### 13.3. Scenario matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 |---|---|
-| Hủy và xuất cùng nguồn/phiên bản | Không cùng được chấp nhận hai nhánh loại trừ |
-| Đảo bên giành khóa/commit trước | Cả hai thứ tự đều tuân state machine |
-| Hai request xuất cùng idempotency key | Một hiệu ứng được tiếp nhận, receipt phù hợp |
-| Hai request xuất khác key | Không vượt điều kiện nguồn để tạo thêm xuất kho |
-| Cùng key nhưng đổi shipment hoặc version | Phát hiện xung đột payload, không trả receipt nhầm |
-| Sửa địa chỉ hoặc reservation đua với xuất | Phiên bản/phụ thuộc được kiểm tra theo policy |
-| `READY` cũ và `READY` của vòng mới | Command cũ bị chặn bởi version/vòng tương ứng |
-| Thu hồi quyền trước điểm chấp nhận | Hành động sau bị chặn theo cơ chế quyền đã cam kết |
-| Hai instance xử lý cùng đơn | Cơ chế phân xử vẫn hiệu lực ngoài một process |
-| Lỗi sau đổi state nhưng trước commit | State, reservation, receipt và outbox không lệch nhau |
-| Mất response sau commit | Đối soát được kết quả; không dùng key mới để tạo lại hiệu ứng |
-| Relay gửi message lặp | Hệ thống đích/đối soát không tạo hiệu ứng ngoài hợp đồng |
-| Kho thực hiện nhưng response timeout | Giữ kết quả chưa rõ và đối soát theo effect ID |
-| Worker cũ ghi sau đổi epoch | Nơi ghi từ chối kết quả không còn quyền áp dụng |
-| Callback cũ báo hiệu ứng đã xảy ra | Không ghi đè sai state; có bằng chứng và luồng đối soát |
-| Hai đơn cùng cần lượng hàng cuối | Invariant tồn kho chung vẫn được bảo vệ |
-| Người khác tenant đổi shipment ID | Không đổi trạng thái hoặc nhận metadata vượt quyền |
+| Cancel and dispatch on same source/version | Two exclusive branches never both accepted |
+| Reverse which side locks/commits first | Both orderings obey state machine |
+| Two dispatch requests, same idempotency key | One effect accepted, matching receipt |
+| Two dispatch requests, different keys | Cannot bypass source conditions to create extra dispatch |
+| Same key, changed shipment or version | Payload conflict detected, no wrong receipt returned |
+| Address edit or reservation racing with dispatch | Versions/dependencies checked per policy |
+| Old `READY` vs new cycle's `READY` | Old command blocked by version/cycle |
+| Permission revoked before acceptance point | Subsequent action blocked per committed permission mechanism |
+| Two instances handling same shipment | Arbitration holds outside one process |
+| Error after state change before commit | State, reservation, receipt, and outbox stay consistent |
+| Lost response after commit | Reconciles outcome; no new key created to re-trigger effect |
+| Relay delivers duplicate messages | Target/reconciliation creates no out-of-contract effect |
+| Warehouse executes but response times out | Keeps unknown outcome and reconciles by effect ID |
+| Stale worker writes after epoch bump | Write point rejects unauthorized outcome |
+| Late callback reports effect occurred | Does not wrongly overwrite state; recorded as evidence and reconciled |
+| Two shipments needing last stock unit | Shared inventory invariant remains protected |
+| Cross-tenant user alters shipment ID | Cannot alter state or leak metadata |
 
-Đặt lỗi trước commit, sau commit nhưng trước response, sau gửi message và sau hệ thống kho đã tạo hiệu ứng. Các điểm lỗi này dẫn đến quyết định retry khác nhau; một mock luôn lỗi trước khi tạo hiệu ứng không kiểm tra được tình huống kết quả chưa rõ.
+Inject errors before commit, after commit before response, after sending messages, and after the warehouse creates an effect. These failure points drive different retry decisions; a mock always failing before creating an effect cannot test unknown-outcome handling.
 
-## 14. Audit và quan sát kết quả tranh chấp
+## 14. Audits and observing contention outcomes
 
-Audit nên có tenant, subject, action, shipment ID, trạng thái nguồn/đích, expected version, committed version, command/operation ID, effect ID và worker epoch khi liên quan.
+Audits should capture tenant, subject, action, shipment ID, source/target state, expected version, committed version, command/operation ID, effect ID, and worker epoch when applicable.
 
-Phân biệt rõ:
+Clearly distinguish:
 
 ```text
 TRANSITION_ATTEMPTED
@@ -449,28 +449,28 @@ DISPATCH_EFFECT_CONFIRMED
 DISPATCH_OUTCOME_UNKNOWN
 ```
 
-Một `TRANSITION_COMMITTED` không khẳng định hàng đã xuất. Một `TRANSITION_CONFLICT` không đồng nghĩa người gọi không có quyền. Lý do tranh chấp, thiếu quyền và lỗi hệ thống cần được phân biệt để điều tra và trả phản hồi đúng.
+`TRANSITION_COMMITTED` does not confirm goods shipped. `TRANSITION_CONFLICT` does not mean the caller lacked permission. Contention reasons, permission denials, and system errors must be separated for investigation and accurate responses.
 
-Sự kiện commit nên được ghi cùng transaction phù hợp. Các lần bị từ chối hoặc rollback cần đường ghi không biến mất theo transaction nghiệp vụ. Không ghi credential tích hợp, token hoặc toàn bộ dữ liệu người nhận hàng vào log.
+Committed events should be recorded within the matching transaction. Rejected or rolled-back attempts need a log path that does not vanish with the business transaction. Do not log integration credentials, tokens, or full recipient details.
 
-Theo dõi số lần tranh chấp trên cùng đối tượng, retry liên tục với nhiều key, chuyển trạng thái sai cạnh, callback không khớp intent và độ trễ đối soát. Nhiều xung đột có thể là lỗi client hoặc dấu hiệu lạm dụng; một lần tạo hiệu ứng trái state machine cũng có thể cần xử lý nghiêm túc.
+Monitor conflict counts on the same object, repeated retries with multiple keys, illegal edge transitions, intent-mismatched callbacks, and reconciliation lag. High conflict rates may signal client bugs or abuse; even a single effect violating the state machine may require serious investigation.
 
-Khi điều tra, nối lịch sử state với command, reservation và intent. Timestamp từ nhiều service không tự tạo một thứ tự tuyệt đối; dùng version, ID liên kết và các điểm commit đã xác nhận để tái dựng kết quả.
+During investigation, correlate state history with commands, reservations, and intents. Timestamps across multiple services do not automatically form an absolute order; use versions, linked IDs, and verified commit points to reconstruct outcomes.
 
-## 15. Bài tập thiết kế
+## 15. Design exercise
 
-Một hệ thống cho phép khách hàng hủy đơn khi `READY`, còn nhân viên kho có thể nhấn “Xuất hàng”. Cả hai endpoint đều đọc entity, kiểm tra state rồi `save`. Endpoint xuất gọi kho ngay trước khi lưu; endpoint hủy trả reservation rồi gửi email thành công. Hệ thống có ba instance và worker tự retry khi timeout.
+A system lets customers cancel an order while `READY`, while warehouse staff can click "Ship order". Both endpoints read the entity, check state, then `save`. The dispatch endpoint calls the warehouse right before saving; the cancel endpoint releases the reservation and sends a success email. The system runs three instances and workers auto-retry on timeouts.
 
-Hãy thiết kế lại để đáp ứng:
+Redesign it to satisfy:
 
-1. Hủy và xuất không cùng thắng từ cùng một phiên bản nguồn.
-2. Cập nhật shipment, reservation, command result và intent/outbox không lệch nhau sau lỗi.
-3. Command cũ không áp dụng vào nội dung hoặc vòng `READY` mới.
-4. Retry và message lặp không tạo thêm hiệu ứng xuất hàng.
-5. Hủy sau khi đã tiếp nhận xuất đi qua một quy trình có kết quả trung thực.
-6. Worker/callback cũ không ghi đè trạng thái hiện hành, nhưng bằng chứng hiệu ứng thật vẫn được đối soát.
-7. Hai đơn cùng tranh chấp hàng cuối vẫn giữ invariant tồn kho.
+1. Cancel and dispatch cannot both win from the same source version.
+2. Updates to shipment, reservation, command result, and intent/outbox never diverge after failures.
+3. Stale commands never apply to new content or a new `READY` cycle.
+4. Retries and duplicate messages never create extra dispatch effects.
+5. Canceling after dispatch acceptance goes through a workflow with honest outcomes.
+6. Old workers/callbacks never overwrite current state, yet real-effect evidence is still reconciled.
+7. Two shipments competing for the last item preserve inventory invariants.
 
-Một hướng giải phù hợp là chọn điểm chấp nhận tại transaction commit; khóa aggregate hoặc dùng CAS có điều kiện; bảo vệ các phụ thuộc liên quan; dùng command ledger và effect ID ổn định; ghi outbox cùng commit; đồng thời thiết kế giao thức đối soát với kho.
+A suitable solution chooses the transaction commit as the acceptance point; locks the aggregate or uses conditional CAS; protects related dependencies; uses a command ledger and stable effect IDs; writes outbox in the same commit; and designs a reconciliation protocol with the warehouse.
 
-Thiết kế đạt yêu cầu phải trả lời được: **“Điều gì phân xử hai thay đổi loại trừ nhau, và vì sao bên thua không còn khả năng tạo hiệu ứng nghiệp vụ?”** Câu trả lời cần nằm trong điều kiện chuyển trạng thái, transaction và giao thức thực thi, không chỉ trong giá trị state cuối cùng.
+A satisfactory design must be able to answer: **"What arbitrates two mutually exclusive changes, and why can the loser no longer create a business effect?"** The answer must reside in transition conditions, transactions, and execution protocols—not merely in the final state value.

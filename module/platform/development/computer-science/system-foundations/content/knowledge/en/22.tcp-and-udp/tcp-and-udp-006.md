@@ -1,539 +1,539 @@
-# Cửa sổ trượt, bộ đệm nhận và điều khiển luồng
+# Sliding Window, Receive Buffer, and Flow Control
 
-## 1. Vì sao TCP cần cửa sổ trượt?
+## 1. Why Does TCP Need a Sliding Window?
 
-TCP cung cấp một luồng byte tin cậy giữa hai đầu cuối. Ứng dụng có thể ghi dữ liệu vào socket và nhận dữ liệu ở đầu kia theo đúng thứ tự byte, kể cả khi segment bị mất, đến trùng hoặc đến sai thứ tự. Để thực hiện điều đó, TCP phải theo dõi byte nào đã gửi, byte nào đã được xác nhận và bao nhiêu dữ liệu có thể tiếp tục truyền.
+TCP provides a reliable byte stream between two endpoints. An application can write data to a socket and receive data at the other end in the exact byte order, even if segments are lost, duplicated, or arrive out of order. To achieve this, TCP must track which bytes have been sent, which bytes have been acknowledged, and how much more data can continue to be transmitted.
 
-Nếu sender chỉ gửi một segment rồi chờ ACK mới gửi segment tiếp theo, đường truyền thường không được sử dụng hết công suất. Trong khi một segment đang đi qua mạng, sender có thể tiếp tục gửi các byte khác nếu receiver còn đủ bộ đệm và mạng còn khả năng tiếp nhận.
+If the sender only transmitted one segment and waited for an ACK before sending the next segment, the network path would generally be underutilized. While one segment is traversing the network, the sender can continue transmitting other bytes if the receiver still has sufficient buffer space and the network has capacity.
 
-**Cửa sổ trượt (sliding window)** cho phép sender có nhiều byte đang trên đường truyền cùng lúc. Khi ACK xác nhận các byte cũ, giới hạn cửa sổ dịch về phía trước và sender có thể gửi thêm byte mới. Cơ chế này giúp tăng thông lượng mà vẫn giới hạn lượng dữ liệu chưa được xác nhận.
+A **sliding window** allows the sender to have multiple bytes in flight on the network at once. As ACKs confirm older bytes, the window boundaries slide forward and the sender can transmit new bytes. This mechanism increases throughput while bounding the amount of unacknowledged data.
 
-**Điều khiển luồng (flow control)** bảo vệ receiver khỏi bị sender gửi nhanh hơn khả năng tiếp nhận và tiêu thụ dữ liệu. Trong TCP, receiver quảng bá lượng bộ đệm nhận còn có thể sử dụng thông qua trường Window trong TCP header. Sender phải tôn trọng giới hạn này.
+**Flow control** protects the receiver from being sent data faster than it can receive and consume it. In TCP, the receiver advertises how much usable receive buffer remains via the Window field in the TCP header. The sender must honor this limit.
 
-Chủ đề thuộc chương TCP và UDP của Computer Science System Foundations. Nó kết nối TCP byte stream, sequence number, ACK, socket buffer, điều khiển tắc nghẽn và khác biệt giữa TCP với UDP để giải thích cách dữ liệu đi qua mạng mà không làm tràn bộ đệm ở đầu nhận.
+This topic belongs to the TCP and UDP chapter of Computer Science System Foundations. It connects the TCP byte stream, sequence numbers, ACKs, socket buffers, congestion control, and the differences between TCP and UDP to explain how data flows across a network without overflowing the receiving buffer.
 
-## 2. Sequence number và ACK trong TCP
+## 2. Sequence Numbers and ACKs in TCP
 
-TCP đánh số theo **byte**, không đánh số theo segment. Mỗi byte trong luồng dữ liệu có một sequence number. Sequence number đầu tiên của một kết nối được chọn từ Initial Sequence Number (ISN) và không nhất thiết bắt đầu từ 0.
+TCP numbers by **byte**, not by segment. Every byte in the data stream has a sequence number. The initial sequence number of a connection is chosen from the Initial Sequence Number (ISN) and does not necessarily start at 0.
 
-Receiver thường gửi ACK tích lũy (cumulative ACK). Giá trị ACK cho biết sequence number của byte tiếp theo mà receiver đang chờ theo thứ tự. Ví dụ:
+The receiver normally sends cumulative ACKs. The ACK value indicates the sequence number of the next byte the receiver is waiting for in order. For example:
 
-- **ACK = 1001** nghĩa là receiver đã nhận liên tục mọi byte đến 1000 và đang chờ byte 1001.
-- Nếu segment chứa byte 1001–1500 bị mất, receiver có thể tiếp tục nhận và lưu các byte đến sau, nhưng ACK tích lũy vẫn là 1001 cho đến khi khoảng trống được lấp.
-- Khi byte 1001–1500 được truyền lại và nhận thành công, ACK có thể nhảy lên 2001 nếu mọi byte tiếp theo đã có sẵn theo thứ tự.
+- **ACK = 1001** means the receiver has contiguously received all bytes up to 1000 and is waiting for byte 1001.
+- If the segment containing bytes 1001–1500 is lost, the receiver can continue receiving and storing later bytes, yet the cumulative ACK remains 1001 until the gap is filled.
+- When bytes 1001–1500 are retransmitted and received successfully, the ACK can jump to 2001 if all subsequent bytes are already available in order.
 
-### 2.1. Vì sao ACK tích lũy hữu ích?
+### 2.1. Why Are Cumulative ACKs Useful?
 
-ACK tích lũy giúp sender biết một tiền tố liên tục của luồng byte đã được receiver nhận. Sender có thể giải phóng hoặc tái sử dụng phần bộ đệm gửi tương ứng khi dữ liệu đã được xác nhận, tùy cơ chế triển khai.
+Cumulative ACKs let the sender know that a contiguous prefix of the byte stream has been received by the receiver. The sender can release or reuse the corresponding portion of its send buffer once data is acknowledged, depending on implementation mechanisms.
 
-ACK tích lũy không nói đầy đủ mọi segment ngoài thứ tự đã đến. TCP có thể dùng **Selective Acknowledgment (SACK)** để receiver thông báo thêm các khối byte đã nhận ngoài khoảng liên tục. Sender nhờ đó truyền lại đúng vùng thiếu hiệu quả hơn thay vì gửi lại nhiều dữ liệu đã đến.
+Cumulative ACKs do not fully describe every out-of-order segment that has arrived. TCP can use **Selective Acknowledgment (SACK)** so the receiver can additionally report blocks of bytes received outside the contiguous interval. This lets the sender retransmit only the missing ranges more efficiently instead of resending data that already arrived.
 
-### 2.2. ACK và cửa sổ nhận cùng xuất hiện trong TCP header
+### 2.2. ACK and Receive Window Appear Together in the TCP Header
 
-Một TCP segment có thể mang đồng thời:
+A single TCP segment can carry both:
 
-- Acknowledgment Number: byte tiếp theo receiver mong đợi.
-- Window: lượng dữ liệu receiver hiện có thể tiếp nhận thêm, theo đơn vị byte sau khi áp dụng Window Scale nếu đã thương lượng.
+- Acknowledgment Number: the next byte the receiver expects.
+- Window: the amount of additional data the receiver can currently accept, in bytes after applying Window Scale if negotiated.
 
-ACK cho biết tiến độ nhận theo thứ tự; Window cho biết giới hạn tiếp nhận còn lại. Hai trường có vai trò khác nhau dù thường được cập nhật cùng nhau.
+ACK reports in-order reception progress; Window reports remaining reception capacity. The two fields serve different roles even though they are often updated together.
 
-## 3. Bộ đệm gửi và bộ đệm nhận
+## 3. Send Buffer and Receive Buffer
 
-TCP dùng bộ đệm ở cả hai đầu kết nối. Cần phân biệt bộ đệm của socket với cửa sổ giao thức.
+TCP uses buffers at both ends of a connection. Distinguish socket buffers from protocol windows.
 
-### 3.1. Send buffer ở phía gửi
+### 3.1. Send Buffer on the Sending Side
 
-Khi ứng dụng gọi hàm send() hoặc write() trên TCP socket, dữ liệu thường được đưa vào send buffer của kernel. TCP có thể chia luồng byte thành các segment và truyền đi theo khả năng của cửa sổ cùng điều kiện mạng.
+When an application calls send() or write() on a TCP socket, data is typically placed into the kernel's send buffer. TCP can split the byte stream into segments and transmit them according to window limits and network conditions.
 
-Send buffer có thể giữ:
+The send buffer can hold:
 
-- Dữ liệu ứng dụng đã ghi nhưng chưa được truyền.
-- Dữ liệu đã truyền nhưng chưa được ACK, cần giữ lại để có thể retransmit.
-- Metadata phục vụ quản lý sequence number và truyền lại.
+- Data the application has written but that has not yet been transmitted.
+- Data already transmitted but not yet ACKed, kept so it can be retransmitted if needed.
+- Metadata for managing sequence numbers and retransmissions.
 
-Ứng dụng ghi vào socket thành công không có nghĩa toàn bộ dữ liệu đã đến receiver. Nó thường chỉ có nghĩa kernel đã chấp nhận một lượng dữ liệu vào hàng đợi gửi.
+A successful write to a socket does not mean all data has reached the receiver. It usually only means the kernel accepted an amount of data into the send queue.
 
-### 3.2. Receive buffer ở phía nhận
+### 3.2. Receive Buffer on the Receiving Side
 
-Kernel receiver lưu dữ liệu TCP nhận được trong receive buffer của socket cho đến khi ứng dụng gọi hàm recv() hoặc thao tác tương đương để đọc.
+The receiver's kernel stores incoming TCP data in the socket's receive buffer until the application calls recv() or an equivalent operation to read it.
 
-Receive buffer có thể chứa:
+The receive buffer may contain:
 
-- Byte đã nhận đúng thứ tự và đang chờ ứng dụng đọc.
-- Byte đã nhận ngoài thứ tự, đang chờ khoảng trống trước đó được lấp.
-- Trạng thái quản lý luồng byte và metadata liên quan.
+- Bytes received in order waiting for the application to read.
+- Bytes received out of order waiting for an earlier gap to be filled.
+- Stream management state and related metadata.
 
-Khi ứng dụng đọc dữ liệu, vùng đệm được giải phóng dần. Receiver có thể quảng bá cửa sổ lớn hơn để sender tiếp tục gửi.
+As the application reads data, buffer space is gradually freed. The receiver can advertise a larger window so the sender can continue sending.
 
-### 3.3. Bộ đệm không đồng nghĩa với cửa sổ
+### 3.3. Buffers Are Not Synonymous with Windows
 
-Receive buffer là tài nguyên bộ nhớ mà kernel dành cho socket. Receive window là giới hạn giao thức receiver quảng bá cho sender. Trong mô hình đơn giản, cửa sổ quảng bá phản ánh dung lượng nhận còn trống; trong triển khai thực tế, việc tính toán còn phụ thuộc accounting, dữ liệu ngoài thứ tự, chính sách quản lý bộ nhớ và thuật toán TCP của hệ điều hành.
+The receive buffer is kernel memory allocated to the socket. The receive window is the protocol limit the receiver advertises to the sender. In a simple model, the advertised window reflects available receive capacity; in real implementations, the calculation also depends on memory accounting, out-of-order data, memory management policies, and OS TCP algorithms.
 
-Send buffer cũng không giống send window. Send buffer là nơi kernel giữ dữ liệu; send window là phạm vi sequence number mà sender được phép đưa lên mạng theo giới hạn flow control và congestion control.
+Similarly, the send buffer is not the send window. The send buffer is where the kernel holds data; the send window is the range of sequence numbers the sender is permitted to put onto the network under flow control and congestion control limits.
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng gửi"] --> B["TCP send buffer"]
-    B --> C["Cửa sổ gửi và truyền segment"]
-    C --> D["Mạng IP"]
+    A["Sending application"] --> B["TCP send buffer"]
+    B --> C["Send window and segment transmission"]
+    C --> D["IP network"]
     D --> E["TCP receive buffer"]
-    E --> F["Ứng dụng nhận"]
-    F -->|"recv() giải phóng byte"| E
+    E --> F["Receiving application"]
+    F -->|"recv() frees bytes"| E
     E -->|"ACK + advertised window"| C
 ~~~
 
-## 4. Cách cửa sổ trượt hoạt động
+## 4. How the Sliding Window Works
 
-Sender theo dõi các mốc sequence number:
+The sender tracks sequence number milestones:
 
-- **SND.UNA**: sequence number nhỏ nhất đã gửi nhưng chưa được ACK.
-- **SND.NXT**: sequence number tiếp theo sẽ gửi.
-- **SND.WND**: cửa sổ gửi được quảng bá bởi receiver, sau khi tính Window Scale nếu có.
+- **SND.UNA**: the lowest sequence number sent but not yet ACKed.
+- **SND.NXT**: the next sequence number to be sent.
+- **SND.WND**: the send window advertised by the receiver, after applying Window Scale if any.
 
-Receiver theo dõi:
+The receiver tracks:
 
-- **RCV.NXT**: sequence number tiếp theo đang mong đợi theo thứ tự.
-- **RCV.WND**: lượng byte có thể nhận thêm mà receiver quảng bá.
+- **RCV.NXT**: the next expected sequence number in order.
+- **RCV.WND**: the number of additional bytes the receiver advertises it can accept.
 
-Có thể hình dung cửa sổ nhận bắt đầu tại RCV.NXT và kéo dài RCV.WND byte. Khi receiver nhận liên tục thêm byte, RCV.NXT tiến về phía trước. Khi ứng dụng đọc dữ liệu và buffer có chỗ trống, RCV.WND có thể tăng.
+You can picture the receive window starting at RCV.NXT and spanning RCV.WND bytes. As the receiver contiguously receives more bytes, RCV.NXT advances forward. As the application reads data and frees buffer space, RCV.WND can increase.
 
-### 4.1. Ví dụ từng bước
+### 4.1. Step-by-Step Example
 
-Giả sử để minh họa, receiver đang chờ byte 1001 và quảng bá cửa sổ 4000 byte:
+For illustration, suppose the receiver is waiting for byte 1001 and advertises a 4000-byte window:
 
 ~~~text
 ACK = 1001
 Advertised window = 4000
-Phạm vi có thể nhận: byte 1001 đến 5000
+Acceptable range: bytes 1001 through 5000
 ~~~
 
-Sender có thể gửi các segment trong phạm vi đó nếu congestion window và các giới hạn khác cũng cho phép. Giả sử receiver nhận liên tục byte 1001–2000:
+The sender can transmit segments within that range if the congestion window and other limits also permit. Suppose the receiver contiguously receives bytes 1001–2000:
 
 ~~~text
-ACK mới = 2001
-Phạm vi nhận bắt đầu tại byte 2001
+New ACK = 2001
+Acceptable range starts at byte 2001
 ~~~
 
-Nếu dung lượng nhận còn trống vẫn là 4000 byte, cửa sổ mới có thể kết thúc ở byte 6000. Cạnh trái và cạnh phải của cửa sổ cùng dịch về phía trước; vì vậy gọi là cửa sổ trượt.
+If free receive capacity remains 4000 bytes, the new window can end at byte 6000. Both the left edge and right edge of the window shift forward together; hence the name sliding window.
 
-### 4.2. Cửa sổ gửi nhìn từ sender
+### 4.2. The Send Window from the Sender's Perspective
 
-Sender có thể phân chia luồng byte thành các vùng:
+The sender can partition the byte stream into regions:
 
-1. Đã được ACK: có thể loại khỏi vùng cần retransmit.
-2. Đã gửi nhưng chưa được ACK: đang bay trên mạng (in flight).
-3. Được phép gửi nhưng chưa gửi: nằm trong cửa sổ gửi khả dụng.
-4. Chưa được phép gửi: nằm ngoài giới hạn cửa sổ hiện tại.
+1. Already ACKed: can be removed from retransmission retention.
+2. Sent but not yet ACKed: currently in flight on the network.
+3. Permitted to send but not yet sent: inside the available send window.
+4. Not yet permitted to send: beyond the current window limit.
 
-Mỗi ACK tiến lên có thể mở chỗ cho byte mới. Nếu ACK bị mất, một ACK tích lũy sau đó có thể xác nhận nhiều byte cùng lúc. Nếu dữ liệu bị mất, sender cần retransmit theo cơ chế TCP.
+Each advancing ACK can open room for new bytes. If an ACK is lost, a later cumulative ACK can confirm multiple bytes at once. If data is lost, the sender must retransmit per TCP mechanisms.
 
 ~~~mermaid
 flowchart LR
-    A["Đã ACK"] --> B["Đã gửi, chờ ACK"]
-    B --> C["Được phép gửi tiếp"]
-    C --> D["Ngoài cửa sổ hiện tại"]
-    B -. "ACK tiến lên" .-> A
-    C -. "cửa sổ trượt" .-> B
+    A["ACKed"] --> B["Sent, awaiting ACK"]
+    B --> C["Allowed to send next"]
+    C --> D["Beyond current window"]
+    B -. "ACK advances" .-> A
+    C -. "window slides" .-> B
 ~~~
 
-## 5. Advertised receive window và flow control
+## 5. Advertised Receive Window and Flow Control
 
-Receiver quảng bá **receive window** (rwnd) trong trường Window của TCP header. Trường này cho sender biết còn bao nhiêu byte receiver sẵn sàng tiếp nhận bắt đầu từ byte tiếp theo đang mong đợi.
+The receiver advertises **receive window** (rwnd) in the Window field of the TCP header. This field tells the sender how many bytes the receiver is willing to accept starting from the next expected byte.
 
-Trong mô hình đơn giản:
+In a simple model:
 
 ~~~text
-rwnd = dung lượng receive buffer còn có thể dùng
+rwnd = usable remaining receive buffer capacity
 ~~~
 
-Sender không được có lượng dữ liệu chưa ACK vượt quá giới hạn receive window. Điều này ngăn sender lấp đầy buffer của receiver nhanh hơn mức receiver có thể hấp thụ.
+The sender must not have unacknowledged data exceeding the receive window limit. This prevents the sender from filling the receiver's buffer faster than the receiver can absorb it.
 
-### 5.1. Ví dụ receiver chậm
+### 5.1. Slow Receiver Example
 
-Giả sử ứng dụng nhận chỉ đọc 10 KiB mỗi giây trong khi sender có thể truyền 100 KiB mỗi giây. Dữ liệu sẽ tích lũy trong receive buffer.
+Suppose the receiving application reads only 10 KiB per second while the sender can transmit 100 KiB per second. Data will accumulate in the receive buffer.
 
 ~~~text
-Sender gửi:           100 KiB/s
-Ứng dụng nhận đọc:     10 KiB/s
-Tốc độ tăng buffer:    xấp xỉ 90 KiB/s
+Sender transmits:      100 KiB/s
+Receiving app reads:    10 KiB/s
+Buffer growth rate:    approx. 90 KiB/s
 ~~~
 
-Khi buffer gần đầy, receiver quảng bá rwnd nhỏ dần. Sender phải giảm lượng byte đang gửi chưa được xác nhận vào phạm vi receiver cho phép. Khi ứng dụng đọc thêm dữ liệu và giải phóng bộ đệm, receiver có thể quảng bá cửa sổ lớn hơn.
+As the buffer nears capacity, the receiver advertises progressively smaller rwnd values. The sender must reduce its unacknowledged bytes in flight to stay within what the receiver allows. When the application reads more data and frees buffer space, the receiver can advertise a larger window.
 
-Flow control không buộc ứng dụng phải đọc theo một tốc độ cụ thể. Nó cung cấp phản hồi để sender không áp đảo tài nguyên nhận.
+Flow control does not force the application to read at a particular rate. It provides feedback so the sender does not overwhelm the receiver's resources.
 
-### 5.2. Cửa sổ bằng 0
+### 5.2. Zero Window
 
-Nếu receive buffer không còn chỗ phù hợp để nhận thêm dữ liệu, receiver có thể quảng bá **zero window** (rwnd bằng 0). Sender dừng truyền dữ liệu mới thông thường vào luồng cho đến khi receiver mở cửa sổ trở lại, nhưng vẫn cần cơ chế thăm dò để tránh bế tắc nếu thông báo mở cửa sổ bị mất.
+If the receive buffer has no suitable space to accept additional data, the receiver can advertise a **zero window** (rwnd equal to 0). The sender stops sending new normal stream data until the receiver reopens the window, yet still needs a probing mechanism to avoid deadlock if the window-opening update is lost.
 
-Zero window là tín hiệu flow control, không nhất thiết là kết nối đã hỏng. Ứng dụng receiver có thể đang bận, bị treo, không đọc socket hoặc buffer bị lấp bởi dữ liệu đã nhận.
+Zero window is a flow control signal, not necessarily a sign that the connection is broken. The receiving application may simply be busy, stalled, not reading the socket, or the buffer may be full of already-received data.
 
-## 6. Flow control khác congestion control
+## 6. Flow Control Differs from Congestion Control
 
-TCP có hai giới hạn quan trọng, giải quyết hai vấn đề khác nhau:
+TCP has two crucial limits solving two different problems:
 
-- **Receive window (rwnd)**: giới hạn do receiver quảng bá để bảo vệ bộ đệm nhận.
-- **Congestion window (cwnd)**: giới hạn do sender duy trì để kiểm soát lượng dữ liệu đang bay trên mạng, tránh làm mạng quá tải.
+- **Receive window (rwnd)**: limit advertised by the receiver to protect the receive buffer.
+- **Congestion window (cwnd)**: limit maintained by the sender to control the amount of in-flight data in the network, avoiding network overload.
 
-Lượng dữ liệu chưa ACK (FlightSize) bị giới hạn bởi cả hai. Mô hình đơn giản thường dùng:
+Unacknowledged data in flight (FlightSize) is bounded by both. A simple model commonly uses:
 
 ~~~text
 effective send window = min(rwnd, cwnd)
 usable bytes now = max(0, min(rwnd, cwnd) - FlightSize)
 ~~~
 
-Trong đó:
+Where:
 
-- rwnd là giới hạn từ receiver.
-- cwnd là giới hạn từ thuật toán congestion control.
-- FlightSize là lượng byte đã gửi nhưng chưa được xác nhận.
+- rwnd is the limit from the receiver.
+- cwnd is the limit from the congestion control algorithm.
+- FlightSize is the amount of bytes sent but not yet acknowledged.
 
-Các chi tiết thực tế còn phụ thuộc sequence number, recovery state, pacing và thuật toán TCP đang dùng, nhưng công thức trên thể hiện hai ràng buộc độc lập.
+Real-world details also depend on sequence numbers, recovery state, pacing, and the active TCP algorithm, yet the formula above expresses the two independent constraints.
 
-### 6.1. Ví dụ so sánh
+### 6.1. Comparison Examples
 
-| Tình huống | rwnd | cwnd | Giới hạn chi phối |
+| Scenario | rwnd | cwnd | Governing Limit |
 |---|---:|---:|---|
-| Receiver có buffer nhỏ | 32 KiB | 512 KiB | Flow control |
-| Mạng đang tắc nghẽn | 1 MiB | 24 KiB | Congestion control |
-| Receiver và mạng đều cho phép nhiều | 1 MiB | 512 KiB | Cửa sổ nhỏ hơn là 512 KiB |
-| Receiver quảng bá zero window | 0 | 512 KiB | Flow control dừng dữ liệu mới |
+| Receiver has small buffer | 32 KiB | 512 KiB | Flow control |
+| Network is congested | 1 MiB | 24 KiB | Congestion control |
+| Both receiver and network allow plenty | 1 MiB | 512 KiB | Smaller window is 512 KiB |
+| Receiver advertises zero window | 0 | 512 KiB | Flow control stops new data |
 
-Nếu rwnd lớn nhưng cwnd nhỏ, sender vẫn phải giới hạn dữ liệu vì mạng đang có nguy cơ tắc nghẽn. Nếu cwnd lớn nhưng rwnd nhỏ, sender phải tôn trọng receiver.
+If rwnd is large but cwnd is small, the sender must still cap data because the network risks congestion. If cwnd is large but rwnd is small, the sender must respect the receiver.
 
-### 6.2. Hai cơ chế phản ứng với hai loại áp lực
+### 6.2. Two Mechanisms Responding to Two Kinds of Pressure
 
-Flow control quan sát khả năng tiếp nhận của một đầu cuối. Congestion control suy luận khả năng chịu tải của đường mạng dựa trên tín hiệu như mất gói, ACK, RTT và ECN khi được hỗ trợ.
+Flow control observes the reception capacity of one endpoint. Congestion control infers the carrying capacity of the network path based on signals such as packet loss, ACKs, RTT, and ECN when supported.
 
-Tăng receive buffer có thể giảm tình trạng receiver thường xuyên quảng bá cửa sổ nhỏ, nhưng không sửa được nghẽn mạng. Tăng congestion window cũng không giúp nếu receiver đã quảng bá zero window.
+Increasing the receive buffer can reduce how often the receiver advertises small windows, but it cannot fix network congestion. Increasing the congestion window also will not help if the receiver has already advertised a zero window.
 
-## 7. ACK, window update và thời điểm cửa sổ trượt
+## 7. ACKs, Window Updates, and When the Window Slides
 
-TCP thường mang thông tin cửa sổ trong các segment có ACK. Receiver có thể cập nhật ACK và advertised window khi:
+TCP normally carries window information inside segments containing ACKs. The receiver can update its ACK and advertised window when:
 
-- Nhận được dữ liệu mới.
-- Nhận được segment ngoài thứ tự.
-- Ứng dụng đọc dữ liệu và giải phóng receive buffer.
-- Trạng thái buffer thay đổi khiến cửa sổ có thể mở rộng.
+- New data is received.
+- Out-of-order segments are received.
+- The application reads data and frees the receive buffer.
+- Buffer state changes in a way that allows the window to expand.
 
-Không phải mọi thay đổi nhỏ của buffer đều tạo một window update riêng. Hệ điều hành có thể trì hoãn hoặc gộp cập nhật để tránh gửi quá nhiều segment nhỏ.
+Not every tiny buffer change generates a separate window update. The operating system may delay or coalesce updates to avoid sending too many small segments.
 
-### 7.1. Cửa sổ co lại
+### 7.1. Shrinking the Window
 
-Trong TCP, receiver không nên tùy tiện làm cửa sổ đã quảng bá co lại theo cách khiến dữ liệu sender đã gửi nằm ngoài giới hạn mới. TCP có quy tắc xử lý window update và sender cần theo dõi giới hạn đã được quảng bá.
+In TCP, a receiver should not arbitrarily shrink an already-advertised window in a way that leaves data the sender already sent outside the new limit. TCP has rules for handling window updates, and the sender must track the advertised limit.
 
-Trong thực tế, receiver thường cố gắng giữ cạnh phải của cửa sổ không lùi. Việc thu hồi cửa sổ đã quảng bá có thể gây phức tạp cho sender và thường được tránh bằng chính sách buffer phù hợp.
+In practice, receivers generally try not to move the right edge of the window backward. Retracting an advertised window creates complexity for the sender and is usually avoided through proper buffer policies.
 
 ### 7.2. Delayed ACK
 
-Receiver có thể trì hoãn ACK trong một khoảng ngắn để gộp xác nhận, thay vì gửi ACK riêng cho từng segment. Điều này giảm số lượng packet nhưng có thể ảnh hưởng độ trễ nếu sender chờ ACK để tiếp tục.
+The receiver may delay an ACK for a short period to combine acknowledgments, rather than sending a separate ACK for every segment. This reduces packet count, though it can affect latency if the sender waits for an ACK to proceed.
 
-Delayed ACK không có nghĩa receiver không nhận dữ liệu; dữ liệu có thể đã nằm trong receive buffer trong khi ACK chưa được gửi.
+A delayed ACK does not mean the receiver did not receive the data; data may already sit in the receive buffer while the ACK has not yet been sent.
 
-### 7.3. Window update không nhất thiết mang dữ liệu ứng dụng
+### 7.3. Window Updates Do Not Have to Carry Application Data
 
-Khi ứng dụng đọc socket và giải phóng buffer, receiver có thể gửi ACK/window update chỉ để thông báo cửa sổ mới. Segment đó có thể không mang payload. Sender dùng thông tin mới để quyết định có thể gửi thêm bao nhiêu byte.
+When an application reads from the socket and frees buffer space, the receiver can send an ACK/window update solely to announce the new window. That segment may carry no payload. The sender uses the new information to decide how many additional bytes it can send.
 
-## 8. Zero window và persist timer
+## 8. Zero Window and Persist Timer
 
-Khi receiver quảng bá cửa sổ bằng 0, sender phải dừng gửi dữ liệu mới thông thường. Tuy nhiên, nếu window update tiếp theo bị mất, sender có thể chờ vô thời hạn trong khi receiver đã có chỗ trống. Để tránh bế tắc, TCP sử dụng **persist timer**.
+When the receiver advertises a window of 0, the sender must stop sending new normal data. However, if the subsequent window update is lost, the sender could wait indefinitely even though the receiver now has space. To prevent deadlock, TCP uses a **persist timer**.
 
-Khi persist timer hết hạn, sender gửi một **zero-window probe** để kiểm tra trạng thái cửa sổ của receiver. Receiver phản hồi bằng ACK và thông tin Window hiện tại. Nếu cửa sổ vẫn bằng 0, sender tiếp tục chờ; nếu cửa sổ đã mở, sender có thể tiếp tục truyền theo các giới hạn hiện hành.
+When the persist timer expires, the sender transmits a **zero-window probe** to check the receiver's window state. The receiver replies with an ACK and current Window information. If the window is still 0, the sender keeps waiting; if the window has reopened, the sender can resume transmitting within current limits.
 
-Persist timer khác retransmission timer:
+The persist timer differs from the retransmission timer:
 
-- Retransmission timer theo dõi dữ liệu đã gửi nhưng chưa được ACK.
-- Persist timer xử lý tình huống receiver quảng bá zero window và sender cần biết khi nào cửa sổ mở lại.
+- The retransmission timer tracks data already sent but not yet ACKed.
+- The persist timer handles the case where the receiver advertised zero window and the sender needs to know when the window reopens.
 
-Probe không phải cách gửi luồng dữ liệu bình thường vượt qua giới hạn receiver. Nó là cơ chế thăm dò nhỏ để giữ cho hai đầu kết nối có cơ hội đồng bộ lại trạng thái cửa sổ.
+Probing is not a way to push normal data past the receiver's limit. It is a small probing mechanism giving both ends a chance to resynchronize window state.
 
-### 8.1. Ví dụ zero-window
+### 8.1. Zero-Window Example
 
 ~~~text
-1. Receiver buffer gần đầy.
-2. Receiver gửi ACK với Window = 0.
-3. Sender dừng gửi dữ liệu mới.
-4. Ứng dụng receiver đọc dữ liệu, giải phóng buffer.
-5. Receiver gửi Window Update, nhưng segment này bị mất.
-6. Persist timer phía sender hết hạn.
-7. Sender gửi zero-window probe.
-8. Receiver trả ACK với Window > 0.
-9. Sender tiếp tục truyền trong giới hạn mới.
+1. Receiver buffer nears full.
+2. Receiver sends ACK with Window = 0.
+3. Sender stops sending new data.
+4. Receiving application reads data, freeing buffer space.
+5. Receiver sends Window Update, but this segment is lost.
+6. Persist timer on sender expires.
+7. Sender sends zero-window probe.
+8. Receiver replies with ACK where Window > 0.
+9. Sender resumes transmitting within the new limit.
 ~~~
 
-Trong packet capture, zero-window kéo dài thường là dấu hiệu ứng dụng nhận đọc dữ liệu quá chậm, bị treo, hoặc receive buffer quá nhỏ so với tốc độ dữ liệu đến. Cần kiểm tra cả phía ứng dụng và cấu hình socket trước khi kết luận mạng bị lỗi.
+In packet captures, prolonged zero-window periods usually indicate that the receiving application reads data too slowly, is stalled, or has a receive buffer too small for the incoming data rate. Check both the application and socket configuration before concluding the network is faulty.
 
-## 9. Silly Window Syndrome và segment quá nhỏ
+## 9. Silly Window Syndrome and Tiny Segments
 
-**Silly Window Syndrome (SWS)** là tình trạng TCP truyền hoặc quảng bá các lượng dữ liệu rất nhỏ, làm tăng tỷ lệ header so với payload và giảm hiệu quả truyền.
+**Silly Window Syndrome (SWS)** is a condition where TCP transmits or advertises very small amounts of data, increasing the header-to-payload ratio and degrading transmission efficiency.
 
-SWS có thể xuất hiện theo hai hướng:
+SWS can arise from either direction:
 
-- Receiver quảng bá cửa sổ tăng từng lượng rất nhỏ khi ứng dụng chỉ đọc một vài byte mỗi lần.
-- Sender gửi nhiều segment nhỏ khi ứng dụng ghi từng lượng nhỏ, dù có thể gom dữ liệu lại.
+- The receiver advertises tiny window increments when the application reads only a few bytes at a time.
+- The sender transmits many small segments when the application writes small chunks, even when data could be coalesced.
 
-Các segment nhỏ làm tăng chi phí xử lý packet, header, interrupt hoặc CPU, trong khi thông lượng hữu ích không tăng tương ứng.
+Small segments increase packet processing overhead, headers, interrupts, or CPU cost, without a corresponding increase in useful throughput.
 
-### 9.1. Clark's solution ở phía nhận
+### 9.1. Clark's Solution on the Receiving Side
 
-Một cách tránh receiver quảng bá những cửa sổ tăng rất nhỏ là **Clark's solution**: receiver trì hoãn việc mở rộng advertised window cho đến khi có đủ dung lượng trống, chẳng hạn đủ một MSS hoặc một phần đáng kể của receive buffer, tùy thuật toán.
+One way to keep the receiver from advertising tiny window increases is **Clark's solution**: the receiver delays expanding the advertised window until sufficient free space is available, such as enough for one MSS or a significant fraction of the receive buffer, depending on the algorithm.
 
-Mục tiêu là không thông báo cho sender một cửa sổ nhỏ đến mức chỉ cho phép gửi một vài byte. Khi buffer trống đủ lớn, receiver quảng bá một lần mở rộng hữu ích hơn.
+The goal is to avoid notifying the sender of a window so small it only permits sending a few bytes. Once enough buffer space is free, the receiver advertises a more useful expansion at once.
 
-### 9.2. Nagle algorithm ở phía gửi
+### 9.2. Nagle's Algorithm on the Sending Side
 
-**Nagle algorithm** giúp giảm segment nhỏ bằng cách:
+**Nagle's algorithm** helps reduce small segments by:
 
-- Nếu chưa có dữ liệu chưa ACK, sender có thể gửi lượng dữ liệu nhỏ đang có.
-- Nếu vẫn còn dữ liệu đã gửi nhưng chưa được ACK, sender gom các lần ghi nhỏ và chờ thêm dữ liệu hoặc ACK trước khi gửi tiếp, theo điều kiện của thuật toán.
+- If no unACKed data is outstanding, the sender can send the small amount of data available.
+- If previously sent data is still unACKed, the sender coalesces small writes and waits for more data or an ACK before sending again, subject to the algorithm's conditions.
 
-Nagle nhằm giảm số lượng segment nhỏ. Nó không phải flow control và không thay thế congestion control.
+Nagle aims to reduce the number of small segments. It is not flow control and does not replace congestion control.
 
-Nagle có thể tương tác với delayed ACK làm tăng độ trễ cho một số giao thức request-response nhỏ: sender chờ ACK để gửi phần dữ liệu tiếp theo, trong khi receiver trì hoãn ACK để gom xác nhận. Với ứng dụng nhạy độ trễ, cần đo thực tế và có thể dùng TCP_NODELAY để tắt Nagle cho socket phù hợp. Tắt Nagle không có nghĩa nên gửi mọi byte thành một packet riêng; ứng dụng vẫn nên gom dữ liệu hợp lý.
+Nagle can interact with delayed ACKs to increase latency in certain small request-response protocols: the sender waits for an ACK to send the next piece of data, while the receiver delays the ACK to coalesce acknowledgments. For latency-sensitive applications, measure in practice and consider TCP_NODELAY to disable Nagle on appropriate sockets. Disabling Nagle does not mean every byte should be sent as a separate packet; the application should still batch data sensibly.
 
-### 9.3. So sánh các cơ chế
+### 9.3. Comparing the Mechanisms
 
-| Cơ chế | Phía áp dụng | Mục tiêu |
+| Mechanism | Side Applied | Goal |
 |---|---|---|
-| Clark's solution | Receiver | Tránh quảng bá cửa sổ tăng quá nhỏ |
-| Nagle algorithm | Sender | Tránh gửi nhiều segment nhỏ khi còn dữ liệu chưa ACK |
-| Delayed ACK | Receiver | Gộp xác nhận, giảm số ACK |
-| Flow control | Receiver và sender phối hợp | Không làm tràn receive buffer |
-| Congestion control | Sender | Điều tiết tải đưa vào mạng |
+| Clark's solution | Receiver | Avoid advertising tiny window increments |
+| Nagle's algorithm | Sender | Avoid sending many tiny segments while unACKed data remains |
+| Delayed ACK | Receiver | Coalesce acknowledgments, reduce ACK count |
+| Flow control | Receiver and sender together | Avoid overflowing the receive buffer |
+| Congestion control | Sender | Regulate load placed onto the network |
 
-## 10. Window Scale và cửa sổ lớn
+## 10. Window Scale and Large Windows
 
-Trường Window cơ bản trong TCP header có độ rộng 16 bit, nên nếu không có mở rộng, giá trị quảng bá tối đa là 65.535 byte. Với đường truyền tốc độ cao và RTT lớn, giới hạn này có thể quá nhỏ để giữ đủ dữ liệu đang bay trên mạng.
+The base Window field in the TCP header is 16 bits wide, so without extensions, the maximum advertised value is 65,535 bytes. On high-speed paths with high RTT, this limit can be too small to keep enough data in flight on the network.
 
-**TCP Window Scale option** cho phép hai đầu thương lượng hệ số dịch cửa sổ trong quá trình bắt tay kết nối:
+The **TCP Window Scale option** allows both ends to negotiate a window shift factor during connection handshake:
 
-- Mỗi đầu cuối gửi Window Scale option trong SYN.
-- Hệ số dịch mà một đầu gửi áp dụng cho trường Window trong các segment mà chính đầu đó gửi sau khi bắt tay.
-- Hệ số dịch có giá trị từ 0 đến 14.
-- Window Scale không được áp dụng cho trường Window trong các segment SYN.
+- Each endpoint sends the Window Scale option in SYN.
+- The shift count sent by an endpoint applies to the Window field in segments that same endpoint sends after the handshake.
+- The shift count ranges from 0 to 14.
+- Window Scale is not applied to the Window field in SYN segments themselves.
 
-Giá trị cửa sổ thực tế được tính bằng cách dịch trái trường Window 16 bit theo số bit đã thương lượng. Với hệ số dịch tối đa 14, cửa sổ có thể xấp xỉ 1 GiB, lớn hơn nhiều so với 65.535 byte.
+The actual window value is calculated by left-shifting the 16-bit Window field by the negotiated bit count. With the maximum shift count of 14, the window can reach roughly 1 GiB, far larger than 65,535 bytes.
 
-### 10.1. Ví dụ Window Scale
+### 10.1. Window Scale Example
 
-Giả sử trường Window trong một ACK có giá trị 30.000 và hệ số dịch của phía gửi ACK là 7:
+Suppose the Window field in an ACK has value 30,000 and the ACK sender's shift count is 7:
 
 ~~~text
-Advertised window = 30.000 × 2^7
-                  = 3.840.000 byte
+Advertised window = 30,000 × 2^7
+                  = 3,840,000 bytes
 ~~~
 
-Sender phải diễn giải trường Window theo hệ số đã thương lượng cho hướng quảng bá đó. Hai chiều của kết nối có thể có hệ số dịch khác nhau vì mỗi đầu cuối tự quảng bá cửa sổ nhận của mình.
+The sender must interpret the Window field using the negotiated shift count for that advertising direction. The two directions of a connection can have different shift counts because each endpoint advertises its own receive window.
 
-Window Scale chỉ mở rộng cách biểu diễn receive window. Nó không tự tăng dung lượng bộ đệm, không làm mạng nhanh hơn và không thay thế congestion control. Nếu receive buffer thực tế nhỏ, receiver vẫn quảng bá cửa sổ nhỏ dù đã thương lượng Window Scale.
+Window Scale only expands how the receive window is represented. It does not automatically increase buffer memory, make the network faster, or replace congestion control. If the actual receive buffer is small, the receiver still advertises a small window even when Window Scale is negotiated.
 
-## 11. Bandwidth-delay product và kích thước cửa sổ
+## 11. Bandwidth-Delay Product and Window Sizing
 
-Để sử dụng hết một đường truyền, TCP thường cần có đủ dữ liệu đang bay trong mạng. Đại lượng **Bandwidth-Delay Product (BDP)** ước lượng lượng dữ liệu cần có trên đường truyền:
+To fully utilize a network path, TCP generally needs enough data in flight on the network. The **Bandwidth-Delay Product (BDP)** estimates the amount of data needed on the path:
 
 \[
 BDP = Bandwidth \times RTT
 \]
 
-Trong đó:
+Where:
 
-- Bandwidth là tốc độ truyền của đường mạng, tính bằng bit/giây.
-- RTT là thời gian khứ hồi, tính bằng giây.
-- BDP là lượng dữ liệu, thường đổi sang byte để so sánh với cửa sổ TCP.
+- Bandwidth is the transmission rate of the network path, in bits per second.
+- RTT is the round-trip time, in seconds.
+- BDP is an amount of data, typically converted to bytes for comparison with TCP windows.
 
-Nếu cửa sổ hiệu dụng nhỏ hơn BDP, sender có thể phải chờ ACK trước khi đưa thêm dữ liệu lên mạng, khiến đường truyền không được sử dụng hết công suất.
+If the effective window is smaller than the BDP, the sender may have to wait for ACKs before putting more data onto the network, leaving the path underutilized.
 
-### 11.1. Ví dụ tính BDP
+### 11.1. BDP Calculation Example
 
-Giả sử đường truyền có tốc độ 100 Mbit/s và RTT là 80 ms:
+Suppose a path has a speed of 100 Mbit/s and an RTT of 80 ms:
 
 ~~~text
-BDP = 100.000.000 bit/s × 0,08 s
-    = 8.000.000 bit
-    = 1.000.000 byte
+BDP = 100,000,000 bit/s × 0.08 s
+    = 8,000,000 bits
+    = 1,000,000 bytes
     ≈ 1 MB
 ~~~
 
-Để giữ đường truyền hoạt động gần công suất tối đa trong điều kiện lý tưởng, cần có khoảng 1 MB dữ liệu đang bay. Nếu cửa sổ hiệu dụng chỉ 64 KiB:
+To keep the path operating near maximum capacity under ideal conditions, roughly 1 MB of in-flight data is needed. If the effective window is only 64 KiB:
 
 ~~~text
-Throughput tối đa xấp xỉ
-    = 65.536 byte × 8 / 0,08 s
-    ≈ 6,55 Mbit/s
+Approximate maximum throughput
+    = 65,536 bytes × 8 / 0.08 s
+    ≈ 6.55 Mbit/s
 ~~~
 
-Đây là ước lượng đơn giản, bỏ qua header, mất gói, thời gian xử lý và các giới hạn khác. Nó cho thấy một cửa sổ quá nhỏ có thể giới hạn thông lượng ngay cả khi đường mạng có băng thông cao.
+This is a simplified estimate ignoring headers, packet loss, processing time, and other constraints. It shows that an overly small window can cap throughput even on a high-bandwidth network.
 
-### 11.2. Throughput bị giới hạn bởi cửa sổ nhỏ hơn
+### 11.2. Throughput Is Limited by the Smaller Window
 
-Trong mô hình đơn giản, thông lượng tối đa có thể ước lượng:
+In a simple model, maximum throughput can be estimated as:
 
 \[
 Throughput \lesssim \frac{\min(rwnd, cwnd)}{RTT}
 \]
 
-Đơn vị ở vế phải là byte/giây nếu cửa sổ tính bằng byte. Công thức nhấn mạnh rằng cả flow control và congestion control đều có thể giới hạn lượng dữ liệu đang bay.
+The right-hand side is in bytes per second if the windows are in bytes. The formula emphasizes that both flow control and congestion control can limit in-flight data.
 
-Tăng receive window vượt xa BDP không nhất thiết làm kết nối nhanh hơn. Nó chỉ tạo khả năng giữ nhiều dữ liệu hơn; sender vẫn cần congestion control, pacing và đường mạng đủ năng lực.
+Increasing the receive window far beyond the BDP does not necessarily make a connection faster. It only creates capacity to hold more data; the sender still requires congestion control, pacing, and sufficient network capacity.
 
-## 12. Điều chỉnh socket buffer và tự động tối ưu
+## 12. Tuning Socket Buffers and Autotuning
 
-Hệ điều hành thường cho phép cấu hình send buffer và receive buffer của socket bằng các tùy chọn như SO_SNDBUF và SO_RCVBUF. Ứng dụng hoặc quản trị viên có thể điều chỉnh chúng khi có yêu cầu thông lượng, RTT hoặc mô hình tiêu thụ dữ liệu đặc biệt.
+Operating systems typically allow configuring a socket's send buffer and receive buffer using options like SO_SNDBUF and SO_RCVBUF. Applications or administrators can tune them for special throughput, RTT, or data-consumption patterns.
 
-### 12.1. Receive buffer quá nhỏ
+### 12.1. Receive Buffer Too Small
 
-Nếu receive buffer quá nhỏ so với tốc độ dữ liệu đến và độ trễ mạng:
+If the receive buffer is too small relative to the incoming data rate and network latency:
 
-- Receiver có thể thường xuyên quảng bá rwnd nhỏ.
-- Sender không giữ được đủ dữ liệu đang bay để lấp đầy BDP.
-- Thông lượng có thể thấp dù băng thông đường mạng còn dư.
-- Receiver có thể quảng bá zero window khi ứng dụng đọc chậm.
+- The receiver may frequently advertise a small rwnd.
+- The sender cannot keep enough data in flight to fill the BDP.
+- Throughput can remain low even though network bandwidth is still available.
+- The receiver may advertise zero window when the application reads slowly.
 
-### 12.2. Receive buffer quá lớn
+### 12.2. Receive Buffer Too Large
 
-Buffer lớn hơn có thể hấp thụ burst dữ liệu, nhưng cũng có chi phí:
+A larger buffer can absorb data bursts, but it also has costs:
 
-- Tiêu thụ nhiều RAM khi có nhiều socket.
-- Có thể giữ dữ liệu chờ ứng dụng lâu hơn, làm tăng độ trễ hàng đợi.
-- Có thể che giấu việc ứng dụng nhận đang xử lý chậm.
-- Không giải quyết tắc nghẽn trên mạng hoặc lỗi ứng dụng.
+- High RAM consumption when many sockets exist.
+- Can hold data waiting for the application longer, increasing queuing delay.
+- Can mask the fact that the receiving application is processing slowly.
+- Does not solve network congestion or application bugs.
 
-Mục tiêu không phải đặt buffer lớn nhất có thể mà là đủ để hỗ trợ BDP và burst hợp lý trong giới hạn bộ nhớ của máy.
+The goal is not to set the largest possible buffer, but one large enough to support the BDP and reasonable bursts within machine memory limits.
 
-### 12.3. TCP receive buffer autotuning
+### 12.3. TCP Receive Buffer Autotuning
 
-Nhiều hệ điều hành hiện đại có cơ chế tự điều chỉnh TCP receive buffer dựa trên điều kiện kết nối và hành vi ứng dụng. Autotuning giúp tránh phải chọn một kích thước cố định phù hợp cho mọi RTT và băng thông.
+Many modern operating systems feature automatic TCP receive buffer sizing based on connection conditions and application behavior. Autotuning avoids picking one fixed size suited for all RTTs and bandwidths.
 
-Tuy nhiên, autotuning vẫn chịu giới hạn hệ thống, cấu hình socket, chính sách quản lý bộ nhớ và hành vi ứng dụng. Khi chẩn đoán, cần kiểm tra giá trị thực tế được hệ điều hành cấp và advertised window trên packet capture, không chỉ nhìn giá trị cấu hình mà ứng dụng yêu cầu.
+However, autotuning remains subject to system limits, socket configurations, memory management policies, and application behavior. When diagnosing issues, check the actual buffer granted by the OS and the advertised window in packet captures, not just the configured value requested by the application.
 
-## 13. UDP không có flow control ở tầng transport
+## 13. UDP Has No Transport-Layer Flow Control
 
-UDP là giao thức datagram không kết nối. Mỗi lần gửi tạo một datagram riêng; UDP không duy trì sequence number, ACK tích lũy, receive window hay cơ chế truyền lại tin cậy như TCP.
+UDP is a connectionless datagram protocol. Each send creates a separate datagram; UDP does not maintain sequence numbers, cumulative ACKs, a receive window, or reliable retransmission like TCP.
 
-Vì vậy, UDP **không cung cấp flow control ở tầng transport**. Sender có thể gửi datagram nhanh hơn khả năng ứng dụng nhận xử lý. Nếu receive queue của socket đầy, datagram mới có thể bị loại bỏ.
+Therefore, UDP **does not provide transport-layer flow control**. A sender can transmit datagrams faster than the receiving application can process them. If the socket's receive queue fills up, new datagrams may be dropped.
 
-### 13.1. So sánh TCP và UDP
+### 13.1. Comparing TCP and UDP
 
-| Đặc điểm | TCP | UDP |
+| Characteristic | TCP | UDP |
 |---|---|---|
-| Kiểu dữ liệu | Luồng byte | Datagram |
-| ACK ở tầng transport | Có | Không |
-| Sequence number | Có, đánh số byte | Không có cơ chế thứ tự tương đương |
-| Receive window | Có, receiver quảng bá | Không |
-| Flow control | Có | Không |
-| Congestion control | TCP có cơ chế điều khiển tắc nghẽn | Ứng dụng/giao thức chạy trên UDP phải tự xử lý nếu cần |
-| Khi ứng dụng nhận chậm | rwnd có thể giảm về 0 để điều tiết sender | Receive queue có thể đầy và datagram bị drop |
+| Data model | Byte stream | Datagrams |
+| Transport-layer ACK | Yes | No |
+| Sequence numbers | Yes, byte-numbered | No equivalent ordering mechanism |
+| Receive window | Yes, advertised by receiver | No |
+| Flow control | Yes | No |
+| Congestion control | TCP has congestion control | Application/protocol over UDP must handle if needed |
+| When receiving app is slow | rwnd can drop to 0 to throttle sender | Receive queue can fill and datagrams get dropped |
 
-### 13.2. Ứng dụng UDP có thể tự xây dựng backpressure
+### 13.2. UDP Applications Can Build Their Own Backpressure
 
-Nếu ứng dụng dùng UDP nhưng cần tránh làm tràn bộ đệm nhận, nó có thể triển khai giao thức ở tầng ứng dụng:
+If an application uses UDP yet needs to avoid overflowing the receive buffer, it can implement an application-layer protocol:
 
-- Receiver gửi thông báo credit hoặc số lượng datagram/byte còn có thể nhận.
-- Sender giới hạn tốc độ gửi theo credit.
-- Receiver xác nhận các message quan trọng nếu ứng dụng cần độ tin cậy.
-- Hai đầu dùng sequence number ở tầng ứng dụng để phát hiện mất, trùng hoặc sai thứ tự.
-- Sender dùng rate limiting, pacing và congestion control phù hợp với đường mạng.
+- The receiver sends credit messages or reports how many datagrams/bytes it can still accept.
+- The sender limits its send rate according to credits.
+- The receiver acknowledges important messages if the application requires reliability.
+- Both endpoints use application-layer sequence numbers to detect lost, duplicate, or out-of-order messages.
+- The sender uses rate limiting, pacing, and congestion control appropriate for the path.
 
-Các cơ chế này là logic của giao thức ứng dụng, không phải bảo đảm sẵn có của UDP.
+These mechanisms are application-protocol logic, not built-in guarantees from UDP.
 
-### 13.3. QUIC chạy trên UDP nhưng có flow control
+### 13.3. QUIC Runs Over UDP Yet Has Flow Control
 
-QUIC sử dụng UDP làm phương tiện truyền datagram, nhưng tự triển khai các chức năng transport như stream, ACK, retransmission, congestion control và flow control ở tầng QUIC. Vì vậy, nói UDP không có flow control không có nghĩa mọi giao thức dùng UDP đều không thể điều tiết luồng; chính giao thức chạy phía trên có thể cung cấp cơ chế đó.
+QUIC uses UDP as a datagram transport medium, while implementing transport features such as streams, ACKs, retransmission, congestion control, and flow control at the QUIC layer. Thus, saying UDP has no flow control does not mean no protocol running on UDP can regulate flow; the protocol running on top can provide that mechanism.
 
-## 14. Quan sát và chẩn đoán cửa sổ TCP
+## 14. Observing and Diagnosing TCP Windows
 
-Khi một kết nối chậm, cần xác định giới hạn đến từ receiver, congestion control, mất gói hay ứng dụng. Chỉ nhìn throughput thấp không đủ để kết luận.
+When a connection is slow, you must identify whether the bottleneck comes from the receiver, congestion control, packet loss, or the application. Observing low throughput alone is not enough to draw a conclusion.
 
-### 14.1. Dấu hiệu trong packet capture
+### 14.1. Clues in Packet Captures
 
-Wireshark hoặc công cụ phân tích packet có thể giúp nhận diện:
+Wireshark or packet analysis tools can help identify:
 
-- **Window size / calculated window size**: cửa sổ receiver quảng bá sau khi áp dụng Window Scale.
-- **Zero Window**: receiver báo không còn cửa sổ nhận.
-- **Window Update**: receiver thông báo cửa sổ đã mở rộng.
-- **Window Full**: sender đã sử dụng hết cửa sổ receiver quảng bá.
-- **Duplicate ACK / SACK**: có thể cho thấy segment đến ngoài thứ tự hoặc mất dữ liệu.
-- **Retransmission**: sender truyền lại dữ liệu chưa được xác nhận.
+- **Window size / calculated window size**: the window advertised by the receiver after applying Window Scale.
+- **Zero Window**: the receiver reports no remaining receive window.
+- **Window Update**: the receiver announces that the window has expanded.
+- **Window Full**: the sender has used up the entire window advertised by the receiver.
+- **Duplicate ACK / SACK**: may indicate out-of-order segments or lost data.
+- **Retransmission**: the sender retransmits unacknowledged data.
 
-Một zero-window kéo dài thường hướng điều tra về ứng dụng nhận hoặc receive buffer. Nhiều retransmission và RTT tăng có thể chỉ ra vấn đề mạng hoặc congestion control; không nên quy mọi hiện tượng cho flow control.
+A prolonged zero window usually directs investigation toward the receiving application or receive buffer. Frequent retransmissions and rising RTT may point to network issues or congestion control; do not blame everything on flow control.
 
-### 14.2. Công cụ hệ thống
+### 14.2. System Tools
 
-Trên Linux, lệnh sau hiển thị thông tin TCP chi tiết cho các socket:
+On Linux, the following command shows detailed TCP information for sockets:
 
 ~~~bash
 ss -tin
 ~~~
 
-Tùy phiên bản kernel và iproute2, đầu ra có thể có các trường như RTT, congestion window, số segment retransmit và thông tin receive space. Tên trường và mức chi tiết thay đổi theo nền tảng.
+Depending on the kernel and iproute2 version, output may include fields such as RTT, congestion window, retransmission counts, and receive space info. Field names and detail levels vary by platform.
 
-Có thể kết hợp:
+You can combine:
 
-- Thống kê socket và trạng thái kết nối.
-- Metric ứng dụng về tốc độ gọi recv/send và độ dài hàng đợi.
-- CPU, memory pressure và lịch sử GC nếu ứng dụng có runtime quản lý bộ nhớ.
-- Packet capture ở hai đầu hoặc tại điểm mạng phù hợp.
+- Socket statistics and connection states.
+- Application metrics for recv/send call rates and queue depths.
+- CPU, memory pressure, and GC history if the application uses a managed runtime.
+- Packet captures at both ends or at appropriate network points.
 
-### 14.3. Trình tự điều tra
+### 14.3. Investigation Sequence
 
-1. Xác định hướng kết nối nào đang chậm và ứng dụng nào là sender/receiver.
-2. Kiểm tra advertised window của receiver có thường xuyên nhỏ hoặc bằng 0 không.
-3. Kiểm tra ứng dụng nhận có đọc socket đều đặn hay bị chặn ở xử lý phía sau.
-4. So sánh rwnd với cwnd và FlightSize nếu có telemetry.
-5. Kiểm tra RTT, retransmission, duplicate ACK, SACK và dấu hiệu congestion.
-6. Đối chiếu receive buffer thực tế, giới hạn bộ nhớ và BDP.
-7. Thử thay đổi buffer hoặc cách đọc theo từng bước rồi đo lại.
+1. Identify which connection direction is slow and which application is sender/receiver.
+2. Check whether the receiver's advertised window is frequently small or 0.
+3. Check whether the receiving application reads the socket steadily or is blocked on downstream processing.
+4. Compare rwnd with cwnd and FlightSize if telemetry is available.
+5. Check RTT, retransmissions, duplicate ACKs, SACK, and signs of congestion.
+6. Cross-check actual receive buffers, memory limits, and BDP.
+7. Adjust buffer sizes or reading patterns incrementally and measure again.
 
-## 15. Những lỗi hiểu và thiết kế thường gặp
+## 15. Common Misconceptions and Design Mistakes
 
-| Cách hiểu hoặc cách làm sai | Hệ quả | Cách cải thiện |
+| Misconception or Mistake | Consequence | Improvement |
 |---|---|---|
-| Đồng nhất receive buffer với receive window | Hiểu sai dung lượng bộ nhớ và giới hạn giao thức | Phân biệt socket buffer với rwnd được quảng bá |
-| Nghĩ ACK chỉ xác nhận một segment | Bỏ qua ACK tích lũy và sequence number theo byte | Đọc ACK như byte tiếp theo đang chờ |
-| Nghĩ cửa sổ lớn luôn làm mạng nhanh hơn | Có thể tăng RAM và hàng đợi mà không tăng năng lực đường truyền | So sánh cửa sổ hiệu dụng với BDP và cwnd |
-| Nhầm flow control với congestion control | Tăng buffer nhưng mạng vẫn nghẽn, hoặc tăng cwnd khi receiver đã đầy | Xác định rwnd và cwnd đang giới hạn |
-| Xem zero window là kết nối đã chết | Có thể chẩn đoán sai một receiver đang bận hoặc không đọc socket | Kiểm tra ứng dụng nhận và persist/window update |
-| Cho rằng UDP tự điều tiết khi receiver chậm | Datagram có thể bị drop khi queue đầy | Xây dựng backpressure, pacing và congestion control ở tầng ứng dụng |
-| Tắt Nagle cho mọi socket | Có thể tăng số segment nhỏ và overhead | Chỉ tắt khi đo thấy lợi ích độ trễ; gom dữ liệu ở ứng dụng |
-| Cấu hình SO_RCVBUF mà không đo | Có thể tiêu thụ nhiều RAM hoặc không giải quyết bottleneck | Đo rwnd, BDP, tốc độ đọc và memory pressure |
+| Equating receive buffer with receive window | Misunderstanding memory capacity and protocol limits | Distinguish socket buffer from advertised rwnd |
+| Thinking ACK confirms only one segment | Ignoring cumulative ACKs and byte-level sequence numbers | Read ACK as the next expected byte |
+| Thinking a larger window always makes the network faster | May increase RAM usage and queuing without increasing path capacity | Compare effective window against BDP and cwnd |
+| Confusing flow control with congestion control | Increasing buffers while network stays congested, or raising cwnd when receiver is full | Identify whether rwnd or cwnd is limiting |
+| Treating zero window as a dead connection | Misdiagnosing a busy receiver or app not reading the socket | Check receiving app and persist/window updates |
+| Assuming UDP throttles itself when receiver is slow | Datagrams may be dropped when queue fills | Build backpressure, pacing, and congestion control at app layer |
+| Disabling Nagle on every socket | May increase tiny segments and overhead | Disable only when latency benefit is measured; coalesce in app |
+| Configuring SO_RCVBUF without measuring | May consume excess RAM without fixing bottleneck | Measure rwnd, BDP, read rate, and memory pressure |
 
-## 16. Quy trình thiết kế và kiểm tra flow control
+## 16. Flow Control Design and Verification Checklist
 
-Khi thiết kế ứng dụng TCP hoặc UDP, hãy trả lời:
+When designing a TCP or UDP application, answer:
 
-1. Ứng dụng có đọc dữ liệu từ socket liên tục hay có thể bị chặn bởi xử lý khác?
-2. Receive buffer cần đủ cho burst và BDP ở RTT mục tiêu hay không?
-3. Cửa sổ có thường xuyên về 0 hoặc nhỏ hơn MSS không?
-4. Sender bị giới hạn bởi rwnd hay cwnd?
-5. Ứng dụng có cần backpressure ở tầng nghiệp vụ không?
-6. Nếu dùng UDP, cơ chế nào giới hạn tốc độ và xử lý datagram bị mất?
-7. Có cần Window Scale để hỗ trợ cửa sổ lớn không?
-8. Có cần SACK hoặc cơ chế phục hồi mất dữ liệu khác?
-9. Telemetry nào cho biết receiver chậm, mạng nghẽn hay ứng dụng xử lý chậm?
-10. Việc tăng buffer có làm tăng hàng đợi và độ trễ không?
+1. Does the application read data from the socket continuously, or can it be blocked by other work?
+2. Is the receive buffer large enough for bursts and the BDP at the target RTT?
+3. Does the window frequently drop to 0 or smaller than MSS?
+4. Is the sender constrained by rwnd or cwnd?
+5. Does the application need business-layer backpressure?
+6. If using UDP, what mechanism limits sending rate and handles lost datagrams?
+7. Is Window Scale needed to support large windows?
+8. Are SACK or other loss recovery mechanisms needed?
+9. What telemetry shows whether the receiver is slow, the network is congested, or the app is processing slowly?
+10. Does increasing buffer size increase queuing and latency?
 
-Với TCP, hãy để cơ chế flow control và congestion control cùng hoạt động; đừng xem chúng là một tùy chọn có thể thay thế nhau. Với UDP, nếu tốc độ sender có thể vượt năng lực receiver, giao thức ứng dụng phải có cách điều tiết hoặc chấp nhận chính sách mất datagram rõ ràng.
+With TCP, let flow control and congestion control operate together; do not view them as interchangeable options. With UDP, if sender speed can exceed receiver capacity, the application protocol must include rate regulation or an explicit datagram-drop policy.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. TCP đánh số theo byte hay theo segment?
-2. ACK tích lũy cho biết điều gì?
-3. Send buffer khác send window như thế nào?
-4. Receive buffer khác advertised receive window ở điểm nào?
-5. Vì sao cửa sổ trượt giúp tăng thông lượng?
-6. rwnd và cwnd khác nhau về nguồn gốc và mục tiêu ra sao?
-7. Sender có thể gửi bao nhiêu byte mới khi đã có FlightSize?
-8. Zero window có nghĩa kết nối đã hỏng không?
-9. Persist timer giải quyết tình huống nào?
-10. Clark's solution và Nagle algorithm xử lý SWS ở phía nào?
-11. Window Scale được thương lượng khi nào và mở rộng điều gì?
-12. BDP giúp chọn kích thước cửa sổ như thế nào?
-13. Vì sao receive buffer quá lớn không tự động làm throughput tăng?
-14. UDP xử lý thế nào khi ứng dụng nhận chậm?
-15. QUIC có flow control dù chạy trên UDP bằng cách nào?
+1. Does TCP number bytes or segments?
+2. What does a cumulative ACK tell you?
+3. How does the send buffer differ from the send window?
+4. How does the receive buffer differ from the advertised receive window?
+5. Why does a sliding window help increase throughput?
+6. How do rwnd and cwnd differ in origin and goal?
+7. How many new bytes can a sender transmit given an existing FlightSize?
+8. Does a zero window mean the connection is broken?
+9. What scenario does the persist timer solve?
+10. Which side do Clark's solution and Nagle's algorithm address for SWS?
+11. When is Window Scale negotiated and what does it expand?
+12. How does BDP help choose window sizes?
+13. Why does an overly large receive buffer not automatically increase throughput?
+14. How does UDP behave when the receiving application is slow?
+15. How does QUIC achieve flow control despite running on UDP?
 
-**Gợi ý trả lời:** TCP đánh số byte; ACK là byte tiếp theo được mong đợi; send buffer lưu dữ liệu chờ gửi hoặc chờ ACK còn send window là giới hạn sequence number được phép gửi; receive buffer là bộ nhớ kernel còn rwnd là giới hạn giao thức quảng bá; cửa sổ trượt cho phép nhiều byte đang bay; rwnd bảo vệ receiver còn cwnd bảo vệ mạng; lượng mới bị giới hạn bởi cửa sổ hiệu dụng trừ FlightSize; zero window không nhất thiết là lỗi kết nối; persist timer thăm dò khi cửa sổ bằng 0; Clark's solution ở receiver và Nagle ở sender; Window Scale được thương lượng trong SYN để mở rộng trường Window 16 bit; BDP ước lượng lượng dữ liệu cần đang bay; buffer quá lớn tốn RAM và có thể tăng độ trễ; UDP có thể drop datagram khi receive queue đầy; QUIC tự triển khai ACK, flow control và congestion control phía trên UDP.
+**Answer Hints:** TCP numbers bytes; ACK is the next expected byte; send buffer stores data waiting to send or be ACKed whereas send window is the permitted sequence range; receive buffer is kernel memory whereas rwnd is the advertised protocol limit; sliding window allows multiple bytes in flight; rwnd protects the receiver while cwnd protects the network; new bytes are limited by effective window minus FlightSize; zero window does not necessarily indicate a broken connection; persist timer probes when window is 0; Clark's solution is on the receiver and Nagle is on the sender; Window Scale is negotiated in SYN to extend the 16-bit Window field; BDP estimates the amount of data needed in flight; overly large buffers consume RAM and can add latency; UDP may drop datagrams when the receive queue fills; QUIC implements ACKs, flow control, and congestion control on top of UDP.
 
-## 18. Kết luận
+## 18. Summary
 
-Cửa sổ trượt cho phép TCP truyền nhiều byte trước khi nhận ACK, trong khi sequence number và ACK tích lũy duy trì thứ tự của luồng byte. Receive buffer lưu dữ liệu ở kernel; advertised receive window (rwnd) thông báo lượng dữ liệu receiver còn có thể tiếp nhận. Sender đồng thời phải tôn trọng congestion window (cwnd), nên lượng dữ liệu đang bay bị giới hạn bởi cửa sổ nhỏ hơn. Zero window, persist timer, Window Scale và các kỹ thuật tránh segment nhỏ giúp TCP hoạt động hiệu quả trong nhiều điều kiện khác nhau. UDP không có flow control ở tầng transport, vì vậy ứng dụng dùng UDP phải tự xây dựng backpressure hoặc điều tiết tốc độ khi cần bảo vệ receiver. Thiết kế đúng cần xem xét buffer, BDP, RTT, tốc độ ứng dụng và tín hiệu congestion cùng nhau.
+A sliding window allows TCP to transmit multiple bytes before receiving ACKs, while sequence numbers and cumulative ACKs preserve the order of the byte stream. The receive buffer holds data in the kernel; the advertised receive window (rwnd) announces how much more data the receiver can accept. Simultaneously, the sender must respect the congestion window (cwnd), so in-flight data is capped by the smaller window. Zero windows, the persist timer, Window Scale, and techniques to avoid tiny segments help TCP operate effectively across diverse conditions. UDP has no transport-layer flow control, so applications using UDP must build backpressure or rate regulation themselves when protecting the receiver is required. Sound design considers buffers, BDP, RTT, application speed, and congestion signals together.

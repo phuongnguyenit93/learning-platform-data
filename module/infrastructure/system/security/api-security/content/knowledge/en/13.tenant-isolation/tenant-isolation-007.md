@@ -1,135 +1,135 @@
-# Xóa tenant và thu hồi credential liên quan
+# Tenant Deletion and Revocation of Associated Credentials
 
-Xóa tenant là quy trình kết thúc một tenant và thu hồi mọi khả năng truy cập vào dữ liệu, API, dịch vụ và tài nguyên được cấp cho tenant đó. Đây không chỉ là thao tác `DELETE` trên một bảng. Một tenant có thể còn phiên đăng nhập, refresh token, API key, OAuth grant, service account, webhook secret, chứng thư client, URL tải tệp đã ký, job đang chờ, kết nối tích hợp và bản sao dữ liệu trong cache hoặc hệ thống phụ.
+Tenant deletion is the process of terminating a tenant and revoking all access to data, APIs, services, and resources granted to that tenant. It is not merely a `DELETE` statement on a single table. A tenant may still have active login sessions, refresh tokens, API keys, OAuth grants, service accounts, webhook secrets, client certificates, signed file download URLs, pending jobs, integration connections, and data copies in caches or downstream systems.
 
-Nếu chỉ xóa bản ghi tenant mà credential vẫn còn hiệu lực, một client cũ có thể tiếp tục gọi API hoặc một worker có thể tiếp tục xử lý dữ liệu. Nếu chỉ thu hồi credential mà không fence routing và tác vụ bất đồng bộ, request đã xác thực trước đó vẫn có thể ghi dữ liệu sau khi quá trình xóa bắt đầu. Vì vậy, quy trình an toàn cần có thứ tự rõ ràng: xác minh yêu cầu, chặn truy cập mới, thu hồi credential, xử lý workload đang chạy, áp dụng chính sách lưu giữ/xóa dữ liệu, xác minh kết quả và giữ tombstone để ngăn tenant cũ được kích hoạt ngoài ý muốn.
+If you delete only the tenant record while credentials remain valid, an old client can keep calling APIs or a worker can keep processing data. If you revoke only credentials without fencing routing and asynchronous tasks, previously authenticated requests can still write data after deletion begins. Therefore, a safe process needs a clear sequence: verify the request, block new access, revoke credentials, drain in-flight workloads, apply data retention/erasure policies, verify outcomes, and keep a tombstone to prevent the old tenant from being reactivated unintentionally.
 
-Trong API Security, tenant deletion là một luồng nghiệp vụ đặc quyền cao. Nó cần function authorization, kiểm tra quyền trên đúng tenant, phê duyệt phù hợp, audit và kiểm thử trước/sau khi thực hiện. Người gọi biết `tenantId` không có nghĩa họ được quyền xóa tenant đó.
+In API Security, tenant deletion is a highly privileged business flow. It requires function authorization, permission checks on the specific tenant, appropriate approvals, auditing, and pre/post-execution testing. Knowing `tenantId` does not mean a caller is authorized to delete that tenant.
 
-## 1. Phân biệt deactivation, offboarding và data erasure
+## 1. Distinguishing Deactivation, Offboarding, and Data Erasure
 
-Trước khi thiết kế API, hãy xác định chính xác yêu cầu “xóa tenant” có nghĩa gì. Các thao tác dưới đây khác nhau:
+Before designing the API, define precisely what "delete tenant" means. The following operations differ:
 
-| Thao tác | Mục đích | Kết quả |
+| Operation | Purpose | Result |
 |---|---|---|
-| Deactivation / suspension | Tạm ngừng tenant | Chặn hoặc giới hạn truy cập; dữ liệu và credential có thể vẫn được giữ để khôi phục |
-| Offboarding | Kết thúc quan hệ sử dụng dịch vụ | Thu hồi quyền, tích hợp và workload; xử lý dữ liệu theo chính sách đã thỏa thuận |
-| Logical deletion | Đánh dấu tenant đã xóa trong hệ thống | Tenant không còn được phục vụ; dữ liệu có thể còn trong giai đoạn retention |
-| Data erasure | Xóa dữ liệu khỏi các hệ thống nằm trong phạm vi | Xóa hoặc làm mất khả năng truy cập dữ liệu theo chính sách và yêu cầu áp dụng |
-| Cryptographic erasure | Hủy khóa mã hóa riêng của tenant | Dữ liệu được mã hóa bằng khóa đó không còn giải mã được nếu không tồn tại bản sao khóa khác |
+| Deactivation / suspension | Temporarily pause a tenant | Blocks or limits access; data and credentials may be retained for restoration |
+| Offboarding | End service relationship | Revokes permissions, integrations, and workloads; handles data per agreed policy |
+| Logical deletion | Mark tenant as deleted in the system | Tenant is no longer served; data may remain during retention period |
+| Data erasure | Remove data from in-scope systems | Deletes or renders data inaccessible per policy and applicable requirements |
+| Cryptographic erasure | Destroy tenant-specific encryption keys | Data encrypted with those keys becomes undecryptable if no other key copies exist |
 
-Không được coi `deleted_at` có giá trị là bằng chứng rằng dữ liệu đã bị xóa vật lý. Cũng không được hủy khóa hoặc xóa dữ liệu ngay khi nhận request nếu tenant đang có legal hold, nghĩa vụ lưu trữ hoặc yêu cầu điều tra. Chính sách retention, legal hold, data residency và hợp đồng cần được xác định bởi owner có thẩm quyền trước khi thực hiện bước không thể đảo ngược.
+Do not treat a non-null `deleted_at` column as proof that data has been physically erased. Likewise, do not destroy keys or erase data immediately upon receiving a request if the tenant is under a legal hold, retention mandate, or active investigation. Retention, legal hold, data residency, and contractual rules must be confirmed by an authorized owner before irreversible steps execute.
 
-Một thiết kế thường dùng là chặn truy cập ngay, chuyển tenant sang trạng thái `DELETION_PENDING`, sau đó thực hiện các công việc thu hồi và xóa theo workflow bất đồng bộ có thể theo dõi.
+A common design is blocking access immediately, transitioning the tenant to `DELETION_PENDING`, and executing revocation and erasure via a trackable asynchronous workflow.
 
-## 2. Inventory mọi credential và điểm truy cập của tenant
+## 2. Inventorying All Tenant Credentials and Access Points
 
-Không thể thu hồi những credential mà hệ thống không biết đến. Hãy duy trì inventory có liên kết tới tenant, owner, mục đích, thời hạn và trạng thái. Các nhóm thường gặp gồm:
+You cannot revoke credentials the system does not know about. Maintain an inventory linked to tenant, owner, purpose, expiration, and status. Common categories include:
 
-| Nhóm | Ví dụ | Hành động khi xóa tenant |
+| Category | Examples | Action Upon Tenant Deletion |
 |---|---|---|
-| User sessions | Session cookie, access/refresh token, remember-me token | Thu hồi session và refresh token family; vô hiệu hóa phiên phía server |
-| API credentials | API key, personal access token, client secret | Revoke key/grant; xóa hoặc vô hiệu hóa hash/secret reference |
-| OAuth grants | Consent, refresh grant, client registration riêng tenant | Thu hồi grant và token liên quan; disable client registration nếu chỉ dùng cho tenant đó |
-| Service identities | Service account, workload identity, robot user | Disable principal, thu hồi role và credential |
-| Webhook credentials | Signing secret, callback token | Ngừng gửi/nhận webhook và thu hồi secret |
-| mTLS / certificates | Client certificate, private key reference | Revoke certificate hoặc binding và cập nhật trust store theo cơ chế hỗ trợ |
-| Cloud/integration access | IAM role, storage access key, database credential | Thu hồi policy/grant và secret riêng tenant |
-| File access | Pre-signed URL, download token, share link | Revoke nếu hỗ trợ; nếu không, chờ hết TTL ngắn đã thiết kế và chặn tại gateway/storage proxy |
-| Encryption keys | Tenant data-encryption key hoặc key-encryption key | Disable/hủy theo retention và quy trình phê duyệt |
-| Internal jobs | Export job, scheduled task, queue consumer grant | Hủy, drain hoặc cách ly job; thu hồi quyền thực thi |
+| User sessions | Session cookies, access/refresh tokens, remember-me tokens | Revoke sessions and refresh token families; invalidate server-side sessions |
+| API credentials | API keys, personal access tokens, client secrets | Revoke keys/grants; delete or disable hashes/secret references |
+| OAuth grants | Consents, refresh grants, tenant-specific client registrations | Revoke grants and related tokens; disable client registrations exclusive to the tenant |
+| Service identities | Service accounts, workload identities, robot users | Disable principals, revoke roles and credentials |
+| Webhook credentials | Signing secrets, callback tokens | Stop sending/receiving webhooks and revoke secrets |
+| mTLS / certificates | Client certificates, private key references | Revoke certificates or bindings and update trust stores per supported mechanism |
+| Cloud/integration access | IAM roles, storage access keys, database credentials | Revoke tenant-specific policies/grants and secrets |
+| File access | Pre-signed URLs, download tokens, share links | Revoke if supported; otherwise wait for designed short TTLs and block at gateway/storage proxy |
+| Encryption keys | Tenant data-encryption keys or key-encryption keys | Disable/destroy per retention and approval workflow |
+| Internal jobs | Export jobs, scheduled tasks, queue consumer grants | Cancel, drain, or isolate jobs; revoke execution permissions |
 
-Inventory phải bao gồm credential do hệ thống phát hành và credential mà tenant đã kết nối với nhà cung cấp bên ngoài. Ví dụ tenant có thể cấu hình OAuth integration với CRM, cloud storage hoặc payment provider. Hệ thống cần xóa token lưu giữ và gọi API revoke của nhà cung cấp nếu giao thức hỗ trợ. Nếu không có API revoke, cần ghi rõ giới hạn và hướng dẫn owner/tenant thực hiện bước cần thiết.
+The inventory must cover both system-issued credentials and credentials the tenant connected to external providers. For example, a tenant may have configured OAuth integrations with a CRM, cloud storage, or payment provider. The system should delete stored tokens and call provider revocation APIs where supported. Where no revocation API exists, document the limitation and guide the owner/tenant through required steps.
 
-Không lưu raw secret trong inventory. Chỉ lưu ID, fingerprint, secret-manager reference, loại credential, tenant, trạng thái, ngày hết hạn và thông tin cần để thu hồi. Raw credential chỉ được truy cập qua secret manager theo quyền tối thiểu.
+Never store raw secrets in the inventory. Store only IDs, fingerprints, secret-manager references, credential types, tenant, status, expiration dates, and metadata required for revocation. Raw credentials should be accessed only through a secret manager under least privilege.
 
-## 3. Luồng xóa tenant có kiểm soát
+## 3. Controlled Tenant Deletion Flow
 
-Một state machine giúp các service và worker biết tenant đang ở giai đoạn nào và hành động nào được phép. Ví dụ:
+A state machine helps services and workers determine what stage a tenant is in and which actions are allowed. Example:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu xóa tenant] --> B[Xác minh caller, tenant ownership và approval]
-    B --> C{Yêu cầu hợp lệ?}
-    C -->|Không| X[Từ chối và audit]
-    C -->|Có| D[DELETION_REQUESTED]
-    D --> E[Fence tenant: chặn API và ghi mới]
+    A[Receive tenant deletion request] --> B[Verify caller, tenant ownership, and approval]
+    B --> C{Valid request?}
+    C -->|No| X[Reject and audit]
+    C -->|Yes| D[DELETION_REQUESTED]
+    D --> E[Fence tenant: block APIs and new writes]
     E --> F[ACCESS_FENCED]
     F --> G[Revoke sessions, keys, grants, service identities]
     G --> H[CREDENTIALS_REVOKED]
-    H --> I[Cancel/drain jobs, webhook và integration]
+    H --> I[Cancel/drain jobs, webhooks, and integrations]
     I --> J[WORKLOADS_DRAINED]
-    J --> K[Retention/legal hold và data disposition]
-    K --> L[Erase dữ liệu, index, file và key theo policy]
-    L --> M[Reconcile và verify]
-    M --> N{Bằng chứng đầy đủ?}
-    N -->|Không| O[BLOCKED / RETRY / MANUAL REVIEW]
+    J --> K[Retention/legal hold and data disposition]
+    K --> L[Erase data, indexes, files, and keys per policy]
+    L --> M[Reconcile and verify]
+    M --> N{Sufficient evidence?}
+    N -->|No| O[BLOCKED / RETRY / MANUAL REVIEW]
     O --> M
-    N -->|Có| P[DELETED + TOMBSTONE]
+    N -->|Yes| P[DELETED + TOMBSTONE]
 ```
 
-Trình tự cụ thể phụ thuộc hệ thống, nhưng nguyên tắc quan trọng là **fence trước, thu hồi credential ngay sau đó, rồi mới dọn workload và dữ liệu**. Không đợi xóa xong database mới chặn API. Nếu không thể thu hồi một loại credential ngay lập tức, phải có biện pháp bù để mọi request của tenant bị từ chối ở server.
+Specific steps depend on the system, but the crucial principle is **fence first, revoke credentials immediately after, and only then clean up workloads and data**. Never wait until database deletion finishes before blocking APIs. If a particular credential type cannot be revoked instantaneously, implement compensating controls so all tenant requests are rejected at the server.
 
-## 4. Xác minh quyền yêu cầu xóa tenant
+## 4. Verifying Authorization to Request Tenant Deletion
 
-Endpoint xóa tenant có tác động lớn và thường không thể hoàn tác. Trước khi bắt đầu, server cần kiểm tra:
+Tenant deletion endpoints have high impact and are typically irreversible. Before starting, the server must verify:
 
-- Caller đã được xác thực bằng credential hợp lệ.
-- Caller có permission riêng, ví dụ `tenants:delete` hoặc `tenants:offboard`.
-- Caller có quyền trên đúng tenant, không chỉ có quyền gọi chức năng chung.
-- Người yêu cầu có vai trò phù hợp theo hợp đồng hoặc quy trình quản trị tenant.
-- Tenant ID được lấy từ path/request đã được đối chiếu với quyền của caller; không tin `tenantId` tự khai trong body.
-- Có step-up authentication, xác nhận lại ý định hoặc approval độc lập nếu mức ảnh hưởng yêu cầu.
-- Không có điều kiện chặn đã biết như legal hold, migration đang chạy hoặc giao dịch chưa hoàn tất mà policy yêu cầu xử lý trước.
+- The caller is authenticated with valid credentials.
+- The caller holds a dedicated permission, e.g., `tenants:delete` or `tenants:offboard`.
+- The caller has permissions on that exact tenant, not merely general function access.
+- The requester holds an appropriate role per contract or tenant governance procedures.
+- The tenant ID from path/request matches the caller's permissions; never trust a self-declared `tenantId` in the body.
+- Step-up authentication, re-confirmation of intent, or independent approval is present if warranted by impact.
+- No known blockers exist, such as legal holds, active migrations, or unfinished transactions requiring resolution first per policy.
 
-Ví dụ ma trận quyết định:
+Example decision matrix:
 
-| Actor | Tenant | Điều kiện | Kết quả |
+| Actor | Tenant | Condition | Outcome |
 |---|---|---|---|
-| Tenant owner | Tenant của mình | Đã xác thực lại và đáp ứng điều kiện hợp đồng | Có thể yêu cầu offboarding |
-| Tenant owner | Tenant khác | Bất kỳ | Từ chối |
-| Support agent | Tenant được giao hỗ trợ | Có quyền hỗ trợ nhưng không có quyền xóa | Từ chối thao tác xóa |
-| Platform administrator | Tenant bất kỳ | Có permission đặc quyền và approval theo policy | Cho phép theo quy trình kiểm soát |
-| Service account | Tenant trong phạm vi job | Chỉ được cấp quyền cleanup cụ thể | Chỉ thực hiện action được cấp |
-| Anonymous | Bất kỳ tenant | Chưa xác thực | Từ chối |
+| Tenant owner | Own tenant | Re-authenticated and meets contractual terms | May request offboarding |
+| Tenant owner | Another tenant | Any | Reject |
+| Support agent | Assigned tenant | Has support permissions but lacks delete permission | Reject deletion |
+| Platform administrator | Any tenant | Holds privileged permission and policy approval | Allow via controlled workflow |
+| Service account | Scoped tenant | Granted specific cleanup permission only | Execute granted actions only |
+| Anonymous | Any tenant | Unauthenticated | Reject |
 
-Nếu xóa tenant cần hai người phê duyệt, không để cùng một principal vừa yêu cầu vừa tự phê duyệt. Lưu danh tính người yêu cầu, người phê duyệt, lý do và thời điểm. Không cho support agent dùng một endpoint tiện ích có quyền rộng để bỏ qua workflow quản trị.
+If tenant deletion requires two-person approval, never allow the same principal to both request and self-approve. Record requester identity, approver identity, justification, and timestamp. Never let support agents use a broadly privileged utility endpoint to bypass governance workflows.
 
-## 5. Fence tenant ngay khi yêu cầu được chấp nhận
+## 5. Fencing the Tenant Immediately Upon Request Acceptance
 
-Sau khi xác minh, bước đầu tiên là đánh dấu tenant không còn nhận traffic thông thường. Một trạng thái control-plane như `DELETION_PENDING` hoặc `ACCESS_FENCED` phải được mọi entry point có liên quan hiểu thống nhất.
+Once verified, the first step is marking the tenant so it no longer accepts normal traffic. A control-plane state like `DELETION_PENDING` or `ACCESS_FENCED` must be understood consistently across all relevant entry points.
 
-Ví dụ metadata:
+Example metadata:
 
 | tenant_id | lifecycle_state | authz_version | routing_version | deletion_requested_at |
 |---|---|---:|---:|---|
 | `tenant-A` | `ACTIVE` | 18 | 12 | `NULL` |
 | `tenant-B` | `ACCESS_FENCED` | 31 | 4 | `2026-11-18T09:00:00Z` |
 
-Khi fence:
+When fencing:
 
-- Từ chối request API mới của tenant theo tenant context đã xác minh.
-- Chặn tạo session, refresh token, API key, OAuth grant và service identity mới.
-- Chặn ghi dữ liệu mới, tạo job, upload file hoặc đăng ký webhook.
-- Dừng hoặc hạn chế traffic từ các client/integration đã biết.
-- Vô hiệu hóa cache membership/routing/authorization cũ hoặc tăng version để các node nhận biết.
-- Ngăn tenant được kích hoạt lại bằng một request cập nhật profile hoặc một tenant ID cũ.
+- Reject new API requests for the tenant based on the verified tenant context.
+- Block creation of new sessions, refresh tokens, API keys, OAuth grants, and service identities.
+- Block new data writes, job creation, file uploads, or webhook registrations.
+- Stop or throttle traffic from known clients/integrations.
+- Invalidate stale membership/routing/authorization caches or bump versions so nodes observe the change.
+- Prevent the tenant from being reactivated by a profile update request or reuse of an old tenant ID.
 
-Việc fence cần được thực thi ở server/gateway và các service liên quan. Chỉ ẩn tenant khỏi danh sách giao diện không đủ. Nếu JWT tự chứa claim và resource server không tra trạng thái tenant, token cũ vẫn có thể được chấp nhận đến khi hết hạn. Với tenant deletion, cần có cơ chế kiểm tra trạng thái tenant/revocation version tại các thao tác quan trọng, hoặc access token TTL ngắn kết hợp denylist/introspection phù hợp.
+Fencing must be enforced at the server/gateway and relevant services. Simply hiding the tenant in the UI is insufficient. If JWTs are self-contained and resource servers do not check tenant status, old tokens will still be accepted until expiration. For tenant deletion, implement tenant status/revocation-version checks on critical operations, or short access token TTLs combined with appropriate denylists/introspection.
 
-Nếu control plane không truy cập được, endpoint nhạy cảm phải fail closed. Không fallback sang tenant mặc định hoặc coi tenant không tìm thấy là tenant active.
+If the control plane is unreachable, sensitive endpoints must fail closed. Never fall back to a default tenant or treat a missing tenant as active.
 
-## 6. Thu hồi access token, refresh token và session
+## 6. Revoking Access Tokens, Refresh Tokens, and Sessions
 
-Các loại token có hành vi thu hồi khác nhau:
+Different token types have different revocation behaviors:
 
-- **Refresh token opaque được lưu server-side:** đánh dấu revoked hoặc thu hồi toàn bộ token family của tenant; mọi lần refresh tiếp theo bị từ chối.
-- **Access token opaque:** introspection/resource server có thể kiểm tra trạng thái active và từ chối sau khi grant/session bị revoke.
-- **JWT access token tự chứa:** chữ ký hợp lệ vẫn có thể được xác minh sau khi tenant bị xóa. Muốn thu hồi sớm cần kiểm tra tenant/session status, token version, `jti` denylist hoặc cơ chế introspection; nếu không, token có thể còn hiệu lực đến `exp`.
-- **Session cookie:** xóa cookie phía client không đủ; server phải thu hồi session ID hoặc session family trong kho session.
-- **Remember-me/device token:** phải có inventory và trạng thái revoke riêng, không giả định logout thông thường đã xử lý hết.
+- **Server-stored opaque refresh tokens:** mark revoked or revoke the tenant's entire token family; all subsequent refresh attempts fail.
+- **Opaque access tokens:** introspection/resource servers can check active status and reject once the grant/session is revoked.
+- **Self-contained JWT access tokens:** valid signatures can still pass verification after tenant deletion. Early revocation requires checking tenant/session status, token versions, `jti` denylists, or introspection; otherwise tokens remain valid until `exp`.
+- **Session cookies:** clearing cookies client-side is insufficient; the server must revoke the session ID or session family in the session store.
+- **Remember-me/device tokens:** require dedicated inventory and revocation state; do not assume standard logout clears everything.
 
-Ví dụ, khi tenant B chuyển sang `ACCESS_FENCED`, resource server có thể kiểm tra trạng thái tenant trước khi thực hiện thao tác nhạy cảm:
+For example, when tenant B enters `ACCESS_FENCED`, the resource server can verify tenant state before sensitive operations:
 
 ```java
 TenantLifecycle lifecycle = tenantLifecycleService.getState(
@@ -143,124 +143,124 @@ authorizationService.requirePermission("invoices:read");
 return invoiceService.findVisibleToCurrentPrincipal(invoiceId);
 ```
 
-Đây là pseudocode; trạng thái có thể được cache ngắn hạn hoặc đẩy qua revocation event. Cache cần có invalidation/version để việc fence có hiệu lực trong khoảng thời gian đã cam kết. Với dữ liệu và hành động có rủi ro cao, không nên dựa vào cache dài hạn của trạng thái tenant.
+This is pseudocode; state can be short-lived cached or pushed via revocation events. Caches need invalidation/versioning so fencing takes effect within the committed SLA. For high-risk data and actions, avoid relying on long-lived caches of tenant status.
 
-## 7. Thu hồi API key, OAuth grant và client registration
+## 7. Revoking API Keys, OAuth Grants, and Client Registrations
 
-API key thường tồn tại lâu và có thể được dùng bởi script hoặc hệ thống tích hợp mà không có người dùng tương tác. Khi xóa tenant:
+API keys are often long-lived and used by scripts or integrations without interactive users. Upon tenant deletion:
 
-1. Liệt kê tất cả key thuộc tenant, kể cả key đã hết hạn nhưng còn lưu trong hệ thống quản lý.
-2. Đánh dấu key là revoked trong kho kiểm tra phía server.
-3. Vô hiệu hóa key ở gateway, API management hoặc service xác minh key.
-4. Xóa secret reference khỏi secret manager theo retention và khả năng điều tra.
-5. Thu hồi OAuth grant, consent và refresh token family của client integration.
-6. Disable client registration riêng tenant nếu không còn mục đích sử dụng.
-7. Xác minh key cũ không thể gọi endpoint hoặc tạo credential mới.
+1. Enumerate all keys belonging to the tenant, including expired keys still stored in the management system.
+2. Mark keys as revoked in the server-side verification store.
+3. Disable keys at gateways, API management layers, or key-verification services.
+4. Remove secret references from secret managers per retention and investigative needs.
+5. Revoke OAuth grants, consents, and refresh token families for integration clients.
+6. Disable tenant-specific client registrations if no longer needed.
+7. Verify old keys cannot invoke endpoints or mint new credentials.
 
-Nếu API key được hash, giữ hash/revocation record đủ lâu để nhận diện key cũ và từ chối nó. Xóa ngay mọi dấu vết nhận diện có thể khiến hệ thống không phân biệt được key đã bị revoke với key không tồn tại, đồng thời làm giảm khả năng audit. Raw key không được lưu để phục hồi.
+If API keys are hashed, retain hashes/revocation records long enough to recognize and reject old keys. Immediately deleting every trace can prevent the system from distinguishing a revoked key from a nonexistent key, while reducing auditability. Raw keys must never be stored for recovery.
 
-Đối với OAuth, thu hồi grant ở authorization server và kiểm tra các token đã cấp. Một access token JWT không tự biến mất chỉ vì grant đã bị revoke. Resource server cần cơ chế kiểm tra trạng thái hoặc giới hạn thời gian hiệu lực để ngăn token cũ truy cập dữ liệu tenant đã fence.
+For OAuth, revoke grants at the authorization server and check issued tokens. A JWT access token does not vanish merely because its grant was revoked. Resource servers need status checks or bounded lifetimes to prevent old tokens from accessing a fenced tenant's data.
 
-## 8. Thu hồi service account, workload identity và quyền cloud
+## 8. Revoking Service Accounts, Workload Identities, and Cloud Permissions
 
-Tenant có thể có service account để đồng bộ dữ liệu, chạy báo cáo hoặc gọi API đối tác. Các principal này thường không đi qua luồng đăng nhập người dùng và dễ bị bỏ sót.
+Tenants may have service accounts for data synchronization, reporting, or partner API calls. These principals bypass user login flows and are easily overlooked.
 
-Inventory và thu hồi:
+Inventory and revoke:
 
-- Disable service account hoặc robot user thuộc tenant.
-- Xóa role binding, group membership và permission grant.
-- Revoke client secret, private key, API key và credential được lưu trong secret manager.
-- Thu hồi IAM role/policy cho object storage, queue, database, analytics hoặc cloud resource riêng tenant.
-- Thu hồi workload identity federation binding, certificate hoặc trust relationship.
-- Dừng scheduled task, integration worker và webhook delivery.
-- Xác minh principal không còn quyền truy cập thông qua group hoặc policy kế thừa.
+- Disable tenant-owned service accounts or robot users.
+- Remove role bindings, group memberships, and permission grants.
+- Revoke client secrets, private keys, API keys, and credentials stored in secret managers.
+- Revoke IAM roles/policies for tenant-specific object storage, queues, databases, analytics, or cloud resources.
+- Revoke workload identity federation bindings, certificates, or trust relationships.
+- Stop scheduled tasks, integration workers, and webhook deliveries.
+- Verify principals retain no access through groups or inherited policies.
 
-Nếu credential được chia sẻ giữa nhiều tenant, không thu hồi credential dùng chung theo cách làm gián đoạn tenant khác. Hãy thu hồi binding/grant riêng tenant trước. Nếu phát hiện secret dùng chung đã bị lộ hoặc không thể giới hạn quyền theo tenant, cần một kế hoạch xoay vòng có phối hợp, đánh giá phạm vi ảnh hưởng và cập nhật mọi consumer liên quan.
+If a credential is shared across multiple tenants, do not revoke the shared credential in a way that disrupts other tenants. Revoke tenant-specific bindings/grants first. If a shared secret is found to be compromised or cannot be scoped per tenant, execute a coordinated rotation plan, assess blast radius, and update all affected consumers.
 
-## 9. Webhook, integration và credential ở hệ thống bên ngoài
+## 9. Webhooks, Integrations, and External System Credentials
 
-Webhook thường có hai chiều:
+Webhooks are often bidirectional:
 
-- Hệ thống gửi event tới endpoint do tenant cấu hình.
-- Tenant hoặc đối tác gửi callback/webhook vào API của hệ thống.
+- The system sends events to tenant-configured endpoints.
+- The tenant or partners send callbacks/webhooks into the system's APIs.
 
-Khi offboarding:
+During offboarding:
 
-- Ngừng lên lịch gửi event mới cho tenant.
-- Hủy hoặc đánh dấu các delivery đang retry; không gửi tiếp sau thời điểm fence trừ khi policy yêu cầu.
-- Thu hồi signing secret và callback token của tenant.
-- Xóa hoặc disable endpoint registration, subscription và OAuth integration.
-- Gọi API revoke/disconnect của provider nếu được hỗ trợ.
-- Xác minh webhook cũ không thể tạo tác vụ hoặc làm thay đổi dữ liệu tenant đã đóng.
+- Stop scheduling new event deliveries for the tenant.
+- Cancel or mark retrying deliveries; stop sending after fencing unless policy dictates otherwise.
+- Revoke tenant signing secrets and callback tokens.
+- Delete or disable endpoint registrations, subscriptions, and OAuth integrations.
+- Call provider revoke/disconnect APIs if supported.
+- Verify old webhooks cannot trigger tasks or alter closed tenant data.
 
-Với webhook inbound, server phải xác minh chữ ký bằng secret/certificate đúng tenant và kiểm tra trạng thái tenant trước khi xử lý event. Không chỉ xác minh chữ ký rồi bỏ qua lifecycle state. Một webhook có chữ ký hợp lệ nhưng thuộc tenant đã bị fence vẫn phải bị từ chối hoặc cách ly theo policy.
+For inbound webhooks, the server must verify signatures using the right tenant's secret/certificate and check tenant status before processing events. Never verify the signature and ignore lifecycle state. A validly signed webhook belonging to a fenced tenant must still be rejected or quarantined per policy.
 
-Không gửi dữ liệu xóa tenant cho callback URL tùy ý mà không xác minh quyền và hợp đồng tích hợp. Việc thông báo offboarding tới provider nên dùng danh sách endpoint đã được phê duyệt và có audit.
+Never send tenant deletion notifications to arbitrary callback URLs without verifying authorization and integration contracts. Outbound offboarding notifications to providers should use approved endpoint lists and be audited.
 
-## 10. Xử lý job, queue, export và kết nối đang chạy
+## 10. Handling In-Flight Jobs, Queues, Exports, and Connections
 
-Sau khi fence, vẫn có thể tồn tại request đã vào hệ thống, transaction đang chạy, job trong queue hoặc worker đã lấy message. Cần một giai đoạn drain có giới hạn:
+After fencing, in-flight requests, active transactions, queued jobs, or messages already picked up by workers may still exist. Use a bounded drain phase:
 
-- Từ chối job mới cho tenant.
-- Hủy scheduled job và recurring task.
-- Cancel job chưa bắt đầu; đánh dấu job không còn hợp lệ nếu worker nhận sau đó.
-- Với job đang chạy, cho hoàn tất nếu an toàn hoặc yêu cầu dừng tại checkpoint.
-- Kiểm tra tenant lifecycle state ngay trước khi worker đọc/ghi dữ liệu hoặc tạo side effect.
-- Dừng export/download và thu hồi link truy cập theo khả năng hệ thống.
-- Xử lý dead-letter queue và retry queue; không để message cũ tự chạy lại sau khi tenant đã xóa.
-- Đóng connection pool hoặc credential riêng tenant khi không còn transaction hợp lệ.
+- Reject new jobs for the tenant.
+- Cancel scheduled jobs and recurring tasks.
+- Cancel unstarted jobs; mark jobs invalid if picked up by workers afterward.
+- For running jobs, allow safe completion or request termination at checkpoints.
+- Check tenant lifecycle state right before workers read/write data or trigger side effects.
+- Stop exports/downloads and revoke access links as supported by the system.
+- Process dead-letter queues and retry queues; prevent stale messages from re-executing after tenant deletion.
+- Close tenant-specific connection pools or credentials once no valid transactions remain.
 
-Message nên chứa tenant reference và job ID, nhưng không mang quyền tự khai hoặc raw credential. Worker cần xác thực service identity và tra cứu trạng thái tenant từ control plane. Không tin message cũ chỉ vì nó được tạo trước khi tenant bị fence.
+Messages should carry a tenant reference and job ID, never self-asserted permissions or raw credentials. Workers must authenticate service identities and query tenant status from the control plane. Never trust an old message merely because it was created prior to fencing.
 
-Với job đã tạo file export, cần xác định file thuộc retention nào, ai được phép tải và khi nào phải xóa. Một pre-signed URL có thể tiếp tục hoạt động đến khi hết hạn nếu object storage không hỗ trợ revoke. Có thể giảm thời gian bằng TTL ngắn, xóa/đổi quyền object hoặc đặt download proxy kiểm tra tenant state.
+For jobs that already produced export files, determine applicable retention, who may download them, and when they must be deleted. A pre-signed URL may keep working until expiration if object storage does not support revocation. Shorten exposure with brief TTLs, deleting/re-ACLing objects, or placing a download proxy that checks tenant state.
 
-## 11. Xử lý dữ liệu: retention, xóa và cryptographic erasure
+## 11. Data Disposition: Retention, Erasure, and Cryptographic Erasure
 
-Sau khi access đã bị fence và workload được xử lý, thực hiện data disposition theo chính sách đã phê duyệt. Lập inventory theo hệ thống:
+Once access is fenced and workloads have drained, execute data disposition per approved policy. Inventory by system:
 
-| Vị trí dữ liệu | Việc cần làm |
+| Data Location | Required Action |
 |---|---|
-| Primary database | Xóa hoặc ẩn danh dữ liệu tenant theo retention; kiểm tra foreign key và shared records |
-| Read replica/materialized view | Xác minh thay đổi xóa được áp dụng; không để replica tiếp tục phục vụ dữ liệu |
-| Object storage | Xóa object/prefix thuộc tenant; kiểm tra versioning và multipart upload còn dang dở |
-| Search index | Xóa document và cập nhật alias/index; xác minh query không còn trả kết quả |
-| Cache | Invalidate key theo tenant/object và cache routing/authorization |
-| Analytics/data warehouse | Xóa hoặc xử lý dữ liệu theo retention và khả năng truy vết nguồn |
-| Queue/dead-letter | Xóa hoặc cách ly message chứa dữ liệu tenant theo policy |
-| Export/staging | Xóa file tạm, bản tải xuống do hệ thống quản lý và artifact không còn cần |
-| Logs/audit | Giữ phần bắt buộc theo retention; loại bỏ dữ liệu không cần hoặc áp dụng pseudonymization theo policy |
-| Backups | Áp dụng expiry/retention; ghi nhận thời điểm bản sao cuối cùng hết hạn |
+| Primary database | Delete or anonymize tenant data per retention; verify foreign keys and shared records |
+| Read replicas/materialized views | Verify deletions propagate; prevent replicas from continuing to serve data |
+| Object storage | Delete tenant objects/prefixes; check versioning and incomplete multipart uploads |
+| Search indexes | Delete documents and update aliases/indexes; confirm queries return zero results |
+| Caches | Invalidate keys per tenant/object as well as routing/authorization caches |
+| Analytics/data warehouses | Delete or process data per retention and lineage traceability |
+| Queues/dead-letter queues | Purge or quarantine messages containing tenant data per policy |
+| Exports/staging | Delete temporary files, managed downloads, and unneeded artifacts |
+| Logs/audits | Retain required compliance records; strip unneeded data or apply pseudonymization per policy |
+| Backups | Apply expiry/retention; record when the final copy expires |
 
-Không xóa dữ liệu shared reference đang được tenant khác sử dụng. Trước khi xóa record, cần kiểm tra quan hệ ownership, foreign key, shared object và dữ liệu đã được chia sẻ hợp lệ. Một file object dùng chung có thể cần xóa association của tenant thay vì xóa nội dung gốc.
+Never delete shared reference data actively used by another tenant. Before deleting records, verify ownership relations, foreign keys, shared objects, and legitimately shared data. Shared file objects may require removing the tenant's association rather than deleting the underlying content.
 
-### Cryptographic erasure
+### Cryptographic Erasure
 
-Nếu mỗi tenant có data-encryption key riêng hoặc key-encryption key riêng, hủy khóa có thể làm dữ liệu đã mã hóa không thể giải mã. Tuy nhiên, cần xác minh:
+If each tenant has a dedicated data-encryption key or key-encryption key, destroying the key can render encrypted data undecryptable. However, verify:
 
-- Mọi bản sao khóa, backup, replica và escrow đã được xử lý theo policy.
-- Không có dữ liệu plaintext hoặc bản export chưa mã hóa còn tồn tại.
-- Key không được dùng chung với tenant khác.
-- Hành động hủy khóa đã được phê duyệt và có audit.
-- Việc hủy khóa không vi phạm legal hold hoặc retention bắt buộc.
+- All key copies, backups, replicas, and escrows are handled per policy.
+- No plaintext data or unencrypted exports remain.
+- Keys are not shared with other tenants.
+- Key destruction is approved and audited.
+- Key destruction does not violate legal holds or mandatory retention.
 
-Cryptographic erasure không tự động xóa object hoặc metadata. Nó chỉ có tác dụng khi mọi bản sao dữ liệu cần bảo vệ thực sự phụ thuộc vào khóa đã hủy và không còn đường giải mã khác.
+Cryptographic erasure does not automatically remove objects or metadata. It works only when every data copy needing protection truly depends on the destroyed key and no alternative decryption path exists.
 
-## 12. Backups, replicas và thời hạn xóa cuối cùng
+## 12. Backups, Replicas, and Final Expiration Deadlines
 
-Backup thường là immutable hoặc được quản lý theo chu kỳ retention. Không phải hệ thống nào cũng có thể xóa chọn lọc một tenant khỏi từng backup. Vì vậy, chính sách cần xác định rõ:
+Backups are often immutable or managed under retention schedules. Not every system can selectively scrub one tenant from every backup. Therefore, policy must clarify:
 
-- Backup nào chứa dữ liệu tenant và thời hạn giữ từng loại.
-- Có thể xóa chọn lọc hay phải chờ backup hết hạn.
-- Backup restore phải áp dụng tombstone/deletion ledger trước khi mở traffic.
-- Dữ liệu đã xóa không được hồi sinh sau disaster recovery hoặc restore môi trường.
-- Bản backup có legal hold được quản lý và giới hạn truy cập như thế nào.
-- Khi hết retention, có bằng chứng về việc xóa hoặc hủy khóa theo quy trình không.
+- Which backups contain tenant data and each backup type's retention window.
+- Whether selective deletion is possible or expiration must be awaited.
+- That backup restores must apply tombstones/deletion ledgers before opening traffic.
+- That deleted data must never resurrect after disaster recovery or environment restores.
+- How backups under legal hold are managed and access-restricted.
+- Whether evidence exists showing procedural deletion or key destruction once retention expires.
 
-Một rủi ro quan trọng là restore backup cũ sau khi tenant đã xóa. Nếu chỉ xóa tenant khỏi database hiện tại mà không có deletion ledger/tombstone độc lập, bản ghi có thể xuất hiện trở lại. Hệ thống restore cần replay danh sách tenant đã xóa và các sự kiện thu hồi trước khi cho phép request truy cập dữ liệu.
+A major risk is restoring an old backup after a tenant has been deleted. Without an independent deletion ledger/tombstone, deleting the tenant only from the live database allows records to reappear. Restore pipelines must replay the deleted-tenant list and revocation events before allowing data requests.
 
-## 13. Tombstone ngăn tenant bị tạo lại ngoài ý muốn
+## 13. Tombstones to Prevent Unintended Tenant Recreation
 
-Sau khi xóa dữ liệu chính, nên giữ một tombstone tối thiểu để ngăn ID cũ được tái sử dụng hoặc tenant bị khôi phục bởi một job cũ. Tombstone có thể gồm:
+After primary data erasure, retain a minimal tombstone to prevent old IDs from being reused or restored by stale jobs. A tombstone might look like:
 
 ```json
 {
@@ -275,15 +275,15 @@ Sau khi xóa dữ liệu chính, nên giữ một tombstone tối thiểu để 
 }
 ```
 
-Đây là ví dụ metadata, không phải payload cố định. Chỉ giữ các trường tối thiểu cần cho chống tái kích hoạt, audit và phục hồi. Tombstone không nên chứa raw credential hoặc dữ liệu cá nhân không cần thiết.
+This is illustrative metadata, not a fixed schema. Retain only the minimal fields required to block reactivation, support auditing, and safeguard restores. Tombstones should not contain raw credentials or unnecessary personal data.
 
-Mọi luồng tạo tenant mới cần bảo đảm ID cũ không được cấp lại nếu tombstone còn hiệu lực. Nếu sản phẩm cho phép khôi phục tenant, đó phải là workflow riêng với permission, approval, kiểm tra dữ liệu và phát hành credential mới. Không tái kích hoạt refresh token, API key hoặc service account cũ.
+All tenant creation flows must ensure old IDs cannot be reallocated while a tombstone exists. If the product permits tenant restoration, it must be an explicit separate workflow with permissions, approvals, data verification, and freshly issued credentials. Never reactivate old refresh tokens, API keys, or service accounts.
 
-## 14. Thiết kế workflow idempotent và có thể tiếp tục
+## 14. Designing an Idempotent, Resumable Workflow
 
-Tenant deletion thường gồm nhiều bước phân tán và có thể bị gián đoạn. Mỗi bước cần idempotent: chạy lại không tạo credential mới, không xóa nhầm tenant khác và không làm hỏng trạng thái đã hoàn thành.
+Tenant deletion spans distributed steps and can be interrupted. Every step must be idempotent: re-running must not mint new credentials, delete another tenant by mistake, or corrupt completed states.
 
-Một bản ghi workflow có thể có:
+A workflow record might look like:
 
 ```sql
 CREATE TABLE tenant_deletion_job (
@@ -303,9 +303,9 @@ ON tenant_deletion_job (tenant_id)
 WHERE state NOT IN ('COMPLETED', 'CANCELLED');
 ```
 
-Đây là schema minh họa; cần điều chỉnh cú pháp partial index theo database và định nghĩa state terminal. Tạo deletion job và phát event khởi chạy nên dùng transaction/outbox để tránh tình trạng trạng thái đã đổi nhưng event không được gửi, hoặc event được gửi hai lần.
+This is an illustrative schema; adapt partial index syntax to your database and define terminal states. Creating the deletion job and emitting the trigger event should use a transaction/outbox so state changes never happen without emitting the event, nor do duplicate events fire.
 
-Ví dụ pseudocode cho bước tiếp nhận:
+Pseudocode example for request intake:
 
 ```java
 @Transactional
@@ -329,13 +329,13 @@ DeletionAccepted requestDeletion(TenantId tenantId, Principal actor) {
 }
 ```
 
-Đây là pseudocode. `findForUpdate` hoặc compare-and-swap cần ngăn hai request đồng thời tạo hai workflow. Việc fence tenant và tạo outbox event phải commit cùng transaction. Các worker sau đó xử lý từng bước với idempotency key, retry policy, dead-letter handling và checkpoint.
+This is pseudocode. `findForUpdate` or compare-and-swap must prevent two concurrent requests from spawning duplicate workflows. Fencing the tenant and inserting the outbox event must commit in the same transaction. Downstream workers process each step with idempotency keys, retry policies, dead-letter handling, and checkpoints.
 
-Không giữ một transaction database mở trong suốt quá trình xóa tất cả hệ thống. Mỗi bước phân tán cần trạng thái, timeout, retry và cách phục hồi riêng. Nếu một provider không thể thu hồi credential, workflow chuyển sang `BLOCKED` hoặc `MANUAL_REVIEW`, không đánh dấu `COMPLETED` giả tạo.
+Never hold a single database transaction open while deleting across external systems. Each distributed step needs its own state, timeout, retries, and recovery path. If a provider fails to revoke credentials, transition the workflow to `BLOCKED` or `MANUAL_REVIEW` rather than falsely marking it `COMPLETED`.
 
-## 15. API response và thông báo trạng thái xóa
+## 15. API Responses and Deletion Status Reporting
 
-Endpoint có thể tiếp nhận yêu cầu bất đồng bộ:
+The endpoint can accept requests asynchronously:
 
 ```http
 POST /api/tenants/{tenantId}/deletion-requests
@@ -348,9 +348,9 @@ Content-Type: application/json
 }
 ```
 
-Nếu request hợp lệ và workflow đã được tạo, API có thể trả `202 Accepted` cùng `deletionId` và trạng thái ban đầu. Không trả raw credential, storage location, thông tin nội bộ hoặc chi tiết provider. Endpoint status chỉ cho caller có quyền xem workflow tương ứng.
+If valid and the workflow is created, the API can return `202 Accepted` with `deletionId` and initial status. Never return raw credentials, storage locations, internal details, or provider internals. Restrict status endpoints to callers authorized to view that workflow.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -361,95 +361,95 @@ Ví dụ:
 }
 ```
 
-Hãy phân biệt “đã nhận yêu cầu”, “đã chặn truy cập”, “đã thu hồi credential” và “đã hoàn tất xóa dữ liệu”. Không trả `200 Deleted` ngay khi chỉ tạo workflow. Nếu cần hỗ trợ khách hàng, cung cấp trạng thái và thời hạn dự kiến theo policy mà không tiết lộ chi tiết vận hành nhạy cảm.
+Distinguish "request accepted," "access fenced," "credentials revoked," and "data erasure completed." Never return `200 Deleted` immediately when only creating the workflow. If customer support visibility is needed, expose status and policy-based estimated timelines without disclosing sensitive operational internals.
 
-## 16. Audit, cảnh báo và xử lý lỗi
+## 16. Auditing, Alerting, and Error Handling
 
-Tenant deletion là hành động cần truy vết đầy đủ. Audit event nên ghi:
+Tenant deletion requires full traceability. Audit events should record:
 
-- Tenant reference và deletion ID.
-- Principal yêu cầu, principal phê duyệt và service identity thực thi.
-- Permission/policy được kiểm tra và kết quả.
-- Lý do, thời điểm và correlation ID.
-- Mỗi loại credential được revoke, kết quả từ provider và thời điểm xác nhận.
-- Job/queue được drain hoặc cancel.
-- Kết quả xóa database, file, index, cache, key và backup retention.
-- Ngoại lệ, bước bị chặn, người xử lý và quyết định tiếp theo.
+- Tenant reference and deletion ID.
+- Requesting principal, approving principal, and executing service identity.
+- Evaluated permissions/policies and outcomes.
+- Justification, timestamp, and correlation ID.
+- Each credential type revoked, provider response, and confirmation timestamp.
+- Jobs/queues drained or canceled.
+- Erasure results for databases, files, indexes, caches, keys, and backup retention.
+- Exceptions, blocked steps, handler, and next action.
 
-Không ghi access token, refresh token, API key, private key, secret hoặc dữ liệu tenant đầy đủ vào audit. Chỉ ghi credential ID/fingerprint và kết quả revoke.
+Never log access tokens, refresh tokens, API keys, private keys, secrets, or full tenant data in audits. Log only credential IDs/fingerprints and revocation outcomes.
 
-Alert khi:
+Alert when:
 
-- Tenant đã fence nhưng vẫn có request ghi thành công.
-- Credential bị revoke nhưng tiếp tục được chấp nhận ở một service.
-- Job cũ chạy lại sau khi tenant đã xóa.
-- Provider revoke thất bại hoặc key chưa được thu hồi.
-- Tenant xuất hiện trở lại sau restore/replication.
-- Một operator cố xóa tenant ngoài phạm vi được giao hoặc bỏ qua approval.
-- Workflow bị kẹt quá thời hạn ở một state.
+- A fenced tenant still sees successful write requests.
+- A revoked credential continues to be accepted by a service.
+- Stale jobs re-execute after tenant deletion.
+- Provider revocation fails or keys remain unrevoked.
+- A deleted tenant reappears after restore/replication.
+- An operator attempts to delete a tenant outside their assigned scope or skips approval.
+- A workflow remains stuck in a state past its SLA.
 
-Khi một bước thất bại, giữ tenant ở trạng thái không phục vụ và retry/đưa vào manual review theo runbook. Không tự chuyển tenant về `ACTIVE` chỉ vì một provider không phản hồi. Việc mở lại tenant cần workflow khôi phục riêng và được phê duyệt.
+When a step fails, keep the tenant in a non-serving state and retry or escalate to manual review per runbook. Never automatically revert a tenant to `ACTIVE` simply because a provider timed out. Reopening a tenant requires a separate approved restoration workflow.
 
-## 17. Kiểm thử tenant deletion và credential revocation
+## 17. Testing Tenant Deletion and Credential Revocation
 
-Test cần xác minh cả quyền yêu cầu xóa, hiệu lực fence và mọi loại credential liên quan. Dùng tenant A và B để bảo đảm thao tác xóa A không tác động B.
+Tests must verify deletion authorization, fencing effectiveness, and every associated credential type. Use tenants A and B to verify deleting A never impacts B.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Caller thiếu `tenants:delete` | Từ chối; không tạo deletion job và không fence tenant |
-| Owner yêu cầu xóa tenant của người khác | Từ chối theo object authorization |
-| Request hợp lệ được chấp nhận | Tenant chuyển sang state fence và event được ghi qua outbox |
-| Request lặp với cùng idempotency key | Không tạo nhiều workflow hoặc revoke side effect trùng |
-| Access token cũ của tenant đã fence | API từ chối theo tenant/session status hoặc cơ chế revocation đã thiết kế |
-| Refresh token cũ | Không thể cấp access/refresh token mới |
-| API key hoặc OAuth grant cũ | Không gọi được API hoặc cấp credential mới |
-| Service account/workload identity | Không còn quyền trên tài nguyên tenant sau revoke |
-| Webhook inbound đã ký hợp lệ | Bị từ chối/cách ly nếu tenant đã fence |
-| Webhook outbound đang retry | Không gửi tiếp sau khi policy yêu cầu dừng |
-| Queue job cũ | Worker kiểm tra lifecycle và không thực hiện side effect trái phép |
-| Signed URL đã phát hành | Hành vi revoke/TTL được xác minh; không tải được sau thời điểm policy cam kết |
-| Cache/routing cũ | Không cho request đi qua hoặc truy cập dữ liệu tenant đã fence |
-| Xóa dữ liệu tenant A | Tenant B và shared data hợp lệ không bị ảnh hưởng |
-| Restore backup cũ | Tombstone/deletion ledger được áp dụng trước khi mở traffic |
-| Credential provider revoke thất bại | Workflow không báo hoàn tất; có retry/manual review và alert |
-| Legal hold/retention áp dụng | Dữ liệu được giữ đúng phạm vi, nhưng tenant vẫn bị chặn truy cập |
-| Workflow chạy lại sau crash | Bước đã hoàn tất không gây side effect sai hoặc làm sống lại credential |
+| Caller lacks `tenants:delete` | Rejected; no deletion job created and tenant not fenced |
+| Owner requests deletion of another's tenant | Rejected per object authorization |
+| Valid request accepted | Tenant transitions to fenced state and event written via outbox |
+| Duplicate request with same idempotency key | Does not spawn multiple workflows or duplicate revocation side effects |
+| Old access token of fenced tenant | API rejects per tenant/session status or designed revocation mechanism |
+| Old refresh token | Cannot mint new access/refresh tokens |
+| Old API key or OAuth grant | Cannot call APIs or obtain new credentials |
+| Service account/workload identity | Loses access to tenant resources after revocation |
+| Validly signed inbound webhook | Rejected/quarantined if tenant is fenced |
+| Retrying outbound webhook | Stops delivering once policy mandates halt |
+| Old queued job | Worker checks lifecycle state and triggers no unauthorized side effects |
+| Issued signed URL | Revocation/TTL behavior verified; cannot download past committed policy window |
+| Stale cache/routing | Requests cannot pass through or access fenced tenant data |
+| Erasing tenant A data | Tenant B and legitimate shared data remain unaffected |
+| Restoring old backup | Tombstone/deletion ledger applied before traffic opens |
+| Credential provider revocation failure | Workflow does not report completion; retries/manual review and alerts fire |
+| Legal hold/retention active | Data retained strictly within scope while tenant access stays blocked |
+| Workflow replays after crash | Completed steps cause no wrong side effects or credential resurrection |
 
-Test integration cần đi qua API, token validation, gateway/resource server, token store, job worker và các adapter/provider giả lập. Chỉ test hàm `revoke()` riêng không chứng minh mọi endpoint thực sự từ chối credential cũ.
+Integration tests should exercise APIs, token validation, gateways/resource servers, token stores, job workers, and mocked provider adapters. Testing a standalone `revoke()` method does not prove every endpoint actually rejects old credentials.
 
-## 18. Xác minh hoàn tất và giữ bằng chứng
+## 18. Completion Verification and Evidence Retention
 
-Không đánh dấu tenant `DELETED` chỉ vì tất cả worker đã trả về thành công. Cần có tiêu chí hoàn tất rõ:
+Do not mark a tenant `DELETED` solely because all workers returned success. Define explicit completion criteria:
 
-- Tenant bị fence ở mọi API entry point và service có liên quan.
-- Không thể refresh hoặc sử dụng credential tenant đã thu hồi.
-- Service account, webhook, integration và cloud grant riêng tenant đã bị disable/revoke hoặc có ngoại lệ được phê duyệt.
-- Job đang chạy, queue, scheduled task và retry đã được xử lý.
-- Database, object storage, search, cache và analytics đã được xử lý theo disposition.
-- Key được hủy khi policy cho phép; backup có retention/expiry được ghi nhận.
-- Tombstone/deletion ledger được lưu ở control plane và sẽ được áp dụng khi restore.
-- Không còn request ghi hoặc side effect hợp lệ sau thời điểm fence.
-- Audit/evidence đủ để chứng minh từng bước và các ngoại lệ còn lại.
+- Tenant is fenced across every relevant API entry point and service.
+- Revoked tenant credentials cannot be refreshed or used.
+- Tenant-specific service accounts, webhooks, integrations, and cloud grants are disabled/revoked or have approved exceptions.
+- In-flight jobs, queues, scheduled tasks, and retries have been drained/handled.
+- Databases, object storage, search, caches, and analytics have completed disposition.
+- Keys are destroyed where policy allows; backups have documented retention/expiration.
+- Tombstone/deletion ledger is stored in the control plane and enforced on restores.
+- Zero valid write requests or side effects occurred after the fencing timestamp.
+- Audits/evidence suffice to prove each step and any remaining exceptions.
 
-Kết quả có thể là `COMPLETED_WITH_RETENTION` nếu dữ liệu phải được giữ trong backup hoặc legal hold theo policy. Trạng thái này cần nói rõ tenant không còn truy cập được dù một số bản sao dữ liệu vẫn còn trong thời hạn lưu giữ. Không tuyên bố xóa vật lý hoàn toàn nếu chỉ mới logical delete hoặc đang chờ backup hết hạn.
+The outcome may be `COMPLETED_WITH_RETENTION` if data must remain in backups or under legal hold per policy. This state should make clear the tenant is inaccessible even though copies remain during retention. Never claim complete physical erasure if only logical deletion occurred or backups have yet to expire.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-- [ ] Phân biệt deactivation, offboarding, logical deletion và data erasure.
-- [ ] Xác minh caller, permission, tenant ownership và approval trước khi tạo workflow.
-- [ ] Có inventory cho session, token, API key, OAuth grant, service account, webhook, certificate, IAM và key.
-- [ ] Fence tenant ở control plane và mọi API entry point trước khi cleanup.
-- [ ] Thu hồi refresh token family, session và grant; xử lý rõ giới hạn revoke của JWT access token.
-- [ ] Thu hồi API key, service identity, cloud permission và integration credential.
-- [ ] Ngừng webhook, scheduled task, export và queue job; worker kiểm tra tenant lifecycle trước side effect.
-- [ ] Áp dụng retention/legal hold trước khi xóa database, file, index, analytics hoặc encryption key.
-- [ ] Xử lý backup/restore bằng tombstone hoặc deletion ledger.
-- [ ] Workflow idempotent, có state machine, outbox, retry, checkpoint và manual review.
-- [ ] Không để shared credential hoặc shared data của tenant khác bị thu hồi/xóa nhầm.
-- [ ] Có audit, alert và evidence cho từng bước thu hồi/xóa.
-- [ ] Test credential cũ, job cũ, cache cũ, cross-tenant và restore scenario.
-- [ ] Chỉ đánh dấu hoàn tất khi tiêu chí verify đạt; ghi rõ retention hoặc ngoại lệ còn tồn tại.
+- [ ] Distinguish deactivation, offboarding, logical deletion, and data erasure.
+- [ ] Verify caller, permissions, tenant ownership, and approvals before starting the workflow.
+- [ ] Maintain an inventory of sessions, tokens, API keys, OAuth grants, service accounts, webhooks, certificates, IAM, and encryption keys.
+- [ ] Fence the tenant in the control plane and at all API entry points before cleanup.
+- [ ] Revoke refresh token families, sessions, and grants; explicitly address JWT access token revocation limits.
+- [ ] Revoke API keys, service identities, cloud permissions, and integration credentials.
+- [ ] Stop webhooks, scheduled tasks, exports, and queue jobs; workers verify tenant lifecycle before side effects.
+- [ ] Apply retention/legal holds before erasing databases, files, indexes, analytics, or encryption keys.
+- [ ] Handle backups/restores using tombstones or deletion ledgers.
+- [ ] Build idempotent workflows with state machines, outboxes, retries, checkpoints, and manual review.
+- [ ] Prevent shared credentials or shared data belonging to other tenants from being revoked/deleted by mistake.
+- [ ] Provide auditing, alerting, and evidence for every revocation/erasure step.
+- [ ] Test stale credentials, stale jobs, stale caches, cross-tenant isolation, and restore scenarios.
+- [ ] Mark complete only after verification criteria pass; record any active retention or exceptions.
 
-## Kết luận
+## Conclusion
 
-Xóa tenant an toàn là một workflow kết thúc quyền truy cập và xử lý dữ liệu trên toàn bộ hệ thống. Hãy xác minh quyền yêu cầu, fence tenant trước, thu hồi session/token/API key/OAuth grant/service identity và integration credential, sau đó drain job và áp dụng chính sách retention/xóa dữ liệu. Tombstone, deletion ledger, workflow idempotent và kiểm thử credential cũ giúp ngăn tenant hoặc quyền truy cập sống lại sau retry hay restore. Chỉ báo hoàn tất khi có bằng chứng cho từng lớp; nếu backup hoặc legal hold vẫn giữ dữ liệu, trạng thái phải phản ánh đúng giới hạn đó.
+Secure tenant deletion is an end-to-end workflow terminating access and data processing across the entire system. Verify deletion authority, fence the tenant first, revoke sessions/tokens/API keys/OAuth grants/service identities and integration credentials, then drain jobs and enforce retention/erasure policies. Tombstones, deletion ledgers, idempotent workflows, and stale-credential testing prevent tenants or access rights from resurrecting after retries or restores. Report completion only with evidence across every layer; if backups or legal holds retain copies, the final state must accurately reflect those boundaries.

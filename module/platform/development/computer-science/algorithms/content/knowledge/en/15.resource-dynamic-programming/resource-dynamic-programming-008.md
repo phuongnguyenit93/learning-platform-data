@@ -1,88 +1,88 @@
-# Trạng thái theo sức chứa và trạng thái theo tổng giá trị
+# Capacity-Indexed State vs. Value-Indexed State
 
-## 1. Hai trục trạng thái trong quy hoạch động tài nguyên
+## 1. Two State Axes in Resource-Based Dynamic Programming
 
-Khi áp dụng **quy hoạch động (dynamic programming, DP)**, cùng một bài toán tối ưu có thể được mô hình hóa bằng những **trạng thái khác nhau**. Đối với bài toán ba lô 0/1, có hai hướng rất hữu ích:
+When applying **dynamic programming (DP)**, the same optimization problem can be modeled using **different state choices**. For the 0/1 knapsack problem, two perspectives are especially useful:
 
-- **DP theo sức chứa (capacity-indexed):** nếu giới hạn trọng lượng là c, **giá trị lớn nhất** của một tập món hợp lệ là bao nhiêu?
-- **DP theo tổng giá trị (value-indexed):** nếu muốn đạt **đúng giá trị v**, **trọng lượng nhỏ nhất** phải mang là bao nhiêu?
+- **Capacity-indexed DP:** given weight limit c, what is the **maximum value** of a valid item subset?
+- **Value-indexed DP:** to achieve **exact value v**, what is the **minimum weight** that must be carried?
 
-Hai câu hỏi không giống nhau, nhưng có thể dùng để giải cùng mục tiêu: **tối đa hóa tổng giá trị với tổng trọng lượng không vượt quá W**. Đổi trục trạng thái không chỉ là đổi tên mảng; nó thay đổi **ý nghĩa ô, phép tối ưu, giá trị khởi tạo, điều kiện lấy đáp án và cách truy vết**.
+These two questions are not identical, yet both solve the same objective: **maximizing total value while keeping total weight at most W**. Swapping the state axis is not merely renaming an array; it changes **cell meaning, optimization operator, initialization, answer extraction, and reconstruction**.
 
-Việc chọn trục thường nhằm giảm số trạng thái: nếu W nhỏ, trục sức chứa thuận lợi; nếu W rất lớn nhưng tổng giá trị các món nhỏ, trục giá trị thường hiệu quả hơn.
+Choosing the axis usually aims to minimize state count: when W is small, capacity-indexed DP is favorable; when W is huge while the sum of item values is small, value-indexed DP is often far more efficient.
 
-## 2. Bài toán ba lô 0/1 và hợp đồng dữ liệu
+## 2. The 0/1 Knapsack Problem and Data Contract
 
-Có n món hàng, đánh số từ 0 tới n−1. Món i có:
-- Trọng lượng nguyên dương \(w_i>0\).
-- Giá trị nguyên không âm \(v_i\ge0\).
-- Có thể chọn **tối đa một lần**.
+There are n items, indexed 0 to n−1. Item i has:
+- Positive integer weight \(w_i>0\).
+- Nonnegative integer value \(v_i\ge0\).
+- **At most one** copy can be selected.
 
-Ba lô có sức chứa nguyên \(W\ge0\). Tìm một tập chỉ số S sao cho:
+The knapsack has integer capacity \(W\ge0\). Find an index subset S such that:
 
 \[
 \sum_{i\in S}w_i\le W
 \]
 
-và tối đa hóa:
+maximizing:
 
 \[
 \operatorname{value}(S)=\sum_{i\in S}v_i.
 \]
 
-Tập rỗng luôn hợp lệ, giá trị 0, trọng lượng 0. Đầu vào có thể không có món nào. Nếu có nhiều tập có cùng giá trị tối ưu, đề có thể chấp nhận bất kỳ tập nào hoặc đưa thêm tiêu chí phụ; ta phải xác định điều đó khi xây dựng thuật toán truy vết.
+The empty set is always valid, with value 0 and weight 0. The input may contain zero items. When multiple subsets share the same optimal value, a problem may accept any of them or impose a secondary criterion; you must clarify that when designing reconstruction.
 
-**Ví dụ xuyên suốt:**
+**Running example:**
 
-| Chỉ số món | Trọng lượng | Giá trị |
+| Item index | Weight | Value |
 |---|---:|---:|
 | 0 | 2 | 3 |
 | 1 | 3 | 4 |
 | 2 | 4 | 5 |
 | 3 | 5 | 8 |
 
-Với W=8, chọn các món **1 và 3** được trọng lượng 3+5=8 và giá trị 4+8=12. Đây là **giá trị tối ưu**; cả hai hướng DP đều phải ra 12.
+With W=8, selecting items **1 and 3** gives weight 3+5=8 and value 4+8=12. This is the **optimal value**; both DP axes must return 12.
 
-**Phạm vi:** các công thức và mã Java bên dưới là cho **0/1 knapsack**. Với ba lô được dùng mỗi món không giới hạn, trọng lượng âm, giá trị âm hoặc nhiều ràng buộc tài nguyên, cần thiết kế lại hợp đồng và trạng thái, không sao chép nguyên xi công thức.
+**Scope:** the formulas and Java code below apply to **0/1 knapsack**. For unbounded items, negative weights, negative values, or multiple resource constraints, redesign the contract and state rather than copying formulas verbatim.
 
-## 3. DP theo sức chứa: tối đa giá trị dưới một ngưỡng tài nguyên
+## 3. Capacity-Indexed DP: Maximizing Value Under a Resource Bound
 
-### 3.1. Định nghĩa trạng thái
+### 3.1. State Definition
 
-Đặt:
+Define:
 
 \[
-C[i][c]=\text{giá trị lớn nhất chọn từ i món đầu, với tổng trọng lượng KHÔNG QUÁ c}.
+C[i][c]=\text{maximum value from the first i items, with total weight AT MOST c}.
 \]
 
-Miền \(0\le i\le n,\;0\le c\le W\).
+Domain \(0\le i\le n,\;0\le c\le W\).
 
-Từ “**không quá c**” rất quan trọng: một tập nặng 6 vẫn hợp lệ ở trạng thái c=8. Không được nhầm C[i][c] là giá trị cao nhất của tập **nặng đúng c**, vì bài toán đó có cơ sở và trạng thái không thể đạt khác.
+The phrase "**at most c**" is crucial: a subset weighing 6 is valid in state c=8. Never confuse C[i][c] with the max value of a subset **weighing exactly c**, which requires different base cases and unreachable markers.
 
-### 3.2. Khởi tạo
+### 3.2. Initialization
 
-Không có món thì giá trị tốt nhất bằng 0 dù sức chứa là bao nhiêu:
+With no items, the best value is 0 regardless of capacity:
 
 \[
 C[0][c]=0.
 \]
 
-Do các món có trọng lượng dương, sức chứa 0 không thể chứa món nào:
+Because all item weights are positive, capacity 0 cannot hold any item:
 
 \[
 C[i][0]=0.
 \]
 
-Một bảng long[][] trong Java mặc định bằng 0 nên cơ sở này thuận tiện, với điều kiện cách định nghĩa trạng thái vẫn là **không quá sức chứa**.
+Java's default zero-initialization of `long[][]` handles this cleanly, provided the state semantics remain **at most capacity**.
 
-### 3.3. Công thức truy hồi
+### 3.3. Recurrence Relation
 
-Xét món thứ i theo cách đánh số 1-based của công thức, có trọng lượng w_i và giá trị v_i. Mọi tập hợp lệ thuộc đúng một trong hai trường hợp:
+Consider the i-th item (using 1-based indexing in the recurrence), with weight w_i and value v_i. Every valid subset falls into exactly one of two cases:
 
-1. **Bỏ món i:** dùng i−1 món đầu, giá trị tối đa \(C[i-1][c]\).
-2. **Lấy món i:** chỉ hợp lệ khi \(w_i\le c\); phần còn lại là lời giải cho i−1 món và sức chứa \(c-w_i\), giá trị \(v_i+C[i-1][c-w_i]\).
+1. **Skip item i:** use the first i−1 items, max value \(C[i-1][c]\).
+2. **Take item i:** valid only when \(w_i\le c\); the remainder solves for the first i−1 items and capacity \(c-w_i\), giving value \(v_i+C[i-1][c-w_i]\).
 
-Do đó:
+Hence:
 
 \[
 C[i][c]=
@@ -92,81 +92,81 @@ C[i-1][c],&w_i>c,\\
 \end{cases}
 \]
 
-Đáp án:
+Answer:
 
 \[
 \boxed{C[n][W]}.
 \]
 
-Cả hai nhánh đều phải dựa trên **hàng i−1**. Nếu nhánh lấy dùng C[i][c−w_i], ta có thể lấy món i lần thứ hai, làm sai bài toán 0/1.
+Both branches must read **row i−1**. If the take branch read C[i][c−w_i], item i could be taken a second time, violating 0/1.
 
-### 3.4. Chứng minh cấu trúc con tối ưu
+### 3.4. Proof of Optimal Substructure
 
-Giả sử một lời giải tối ưu của trạng thái (i,c):
-- Nếu **không lấy** món i mà tập các món trước đó không tối ưu cho C[i−1][c], ta có thể thay nó bằng một tập tốt hơn, vẫn hợp lệ và cải thiện tổng giá trị. Mâu thuẫn với tối ưu.
-- Nếu **có lấy** món i, khi bỏ món này phần còn lại nặng không quá c−w_i. Nếu phần còn lại chưa tối ưu cho C[i−1][c−w_i], thay bằng phần tối ưu hơn rồi thêm lại món i sẽ tạo lời giải hợp lệ tốt hơn. Cũng mâu thuẫn.
+Consider an optimal solution for state (i,c):
+- If it **skips** item i while the preceding items are not optimal for C[i−1][c], replacing them with a better subset stays feasible and increases total value—contradicting optimality.
+- If it **takes** item i, removing item i leaves a subset weighing at most c−w_i. If that remainder is not optimal for C[i−1][c−w_i], replacing it with an optimal remainder and re-adding item i produces a strictly better valid solution—also a contradiction.
 
-Hai trường hợp bao phủ mọi tập có thể chọn, nên lấy max là đúng. Điều kiện cơ sở đúng; bằng quy nạp theo i, toàn bảng C được tính đúng.
+These two cases cover every selectable subset, so taking `max` is valid. Base cases hold; by induction on i, the entire table C is exact.
 
-### 3.5. Bảng minh họa W=8
+### 3.5. Illustrative Table for W=8
 
-| Sau khi xét | c=0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| After considering | c=0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 0 món | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Món 0: (2,3) | 0 | 0 | 3 | 3 | 3 | 3 | 3 | 3 | 3 |
-| Món 1: (3,4) | 0 | 0 | 3 | 4 | 4 | 7 | 7 | 7 | 7 |
-| Món 2: (4,5) | 0 | 0 | 3 | 4 | 5 | 7 | 8 | 9 | 9 |
-| Món 3: (5,8) | 0 | 0 | 3 | 4 | 5 | 8 | 8 | 11 | **12** |
+| 0 items | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Item 0: (2,3) | 0 | 0 | 3 | 3 | 3 | 3 | 3 | 3 | 3 |
+| Item 1: (3,4) | 0 | 0 | 3 | 4 | 4 | 7 | 7 | 7 | 7 |
+| Item 2: (4,5) | 0 | 0 | 3 | 4 | 5 | 7 | 8 | 9 | 9 |
+| Item 3: (5,8) | 0 | 0 | 3 | 4 | 5 | 8 | 8 | 11 | **12** |
 
-Ví dụ C[4][8]=max(C[3][8],8+C[3][3])=max(9,8+4)=12.
+For example, C[4][8]=max(C[3][8],8+C[3][3])=max(9,8+4)=12.
 
-**Truy vết:** đi từ (i=n,c=W) về hàng 0. Nếu C[i][c] bằng C[i−1][c], có thể bỏ món i−1; nếu khác, nhánh lấy là bắt buộc để giữ giá trị tối ưu, ghi món i−1 rồi giảm c đi trọng lượng của món đó. Đi tiếp về i−1. Sau khi kết thúc, đảo danh sách chỉ số đã chọn. Quy tắc ưu tiên **bỏ món khi hai nhánh hòa** là một tie-break hợp lệ.
+**Reconstruction:** walk from (i=n,c=W) back to row 0. If C[i][c] equals C[i−1][c], item i−1 can be skipped; otherwise, taking it is required to preserve the optimal value—record item i−1 and decrease c by its weight. Continue to i−1. Afterward, reverse the list of chosen indices. Preferring to **skip on ties** is a valid tie-breaking rule.
 
-## 4. DP theo tổng giá trị: tối thiểu trọng lượng để đạt đúng giá trị
+## 4. Value-Indexed DP: Minimizing Weight for an Exact Value
 
-### 4.1. Đổi câu hỏi và trục chỉ số
+### 4.1. Swapping the Question and Index Axis
 
-Đặt tổng giá trị của tất cả món:
+Let the sum of all item values be:
 
 \[
 V=\sum_{i=0}^{n-1}v_i.
 \]
 
-Với giá trị nguyên không âm, tổng giá trị của một tập món nằm trong khoảng 0..V. Đặt:
+With nonnegative integer values, any subset's total value lies in 0..V. Define:
 
 \[
-M[i][v]=\text{trọng lượng NHỎ NHẤT để đạt ĐÚNG tổng giá trị v bằng i món đầu}.
+M[i][v]=\text{MINIMUM weight required to achieve EXACT total value v using the first i items}.
 \]
 
-Nếu không thể đạt đúng v, gán M[i][v]=**INF** (vô cùng/không đạt được).
+If exact value v cannot be achieved, set M[i][v]=**INF** (infinity/unreachable).
 
-**Sự khác biệt trọng tâm:**
-- C hỏi **max value** khi tài nguyên dùng **không quá c**.
-- M hỏi **min weight** để đạt **đúng v**.
+**Core differences:**
+- C asks for **max value** with resource usage **at most c**.
+- M asks for **min weight** to hit **exact v**.
 
-Nếu đổi “đúng v” thành “ít nhất v”, ý nghĩa trạng thái đã khác và phải tự chứng minh lại công thức; không được trộn lẫn hai định nghĩa.
+Changing "exact v" to "at least v" changes state semantics and requires re-proving the recurrence; never mix the two definitions.
 
-### 4.2. Khởi tạo: INF là thiết yếu
+### 4.2. Initialization: INF Is Essential
 
-Khi chưa có món nào, chỉ giá trị 0 có thể đạt:
+With zero items, only value 0 is reachable:
 
 \[
 M[0][0]=0,\qquad
 M[0][v>0]=INF.
 \]
 
-Không khởi tạo cả hàng bằng 0 như capacity DP! Nếu M[0][5]=0 thì bảng sẽ giả vờ có thể tạo giá trị 5 với trọng lượng 0 mà không chọn món nào.
+Do not zero-initialize the whole row like capacity DP! Setting M[0][5]=0 would pretend value 5 is achievable at weight 0 without taking any items.
 
-INF chỉ biểu thị **không thể đạt trạng thái**. Khi lập trình, phải **kiểm tra trạng thái nguồn khác INF trước khi cộng trọng lượng** để tránh overflow.
+INF strictly denotes **unreachable state**. In code, always **check that the source state is not INF before adding weight** to prevent overflow.
 
-### 4.3. Công thức truy hồi
+### 4.3. Recurrence Relation
 
-Ở món thứ i (theo công thức 1-based), xét hai trường hợp:
+At item i (1-based in the formula), consider two cases:
 
-- **Không lấy:** trọng lượng tốt nhất để đạt đúng v từ i−1 món trước là M[i−1][v].
-- **Có lấy:** nếu v≥v_i và M[i−1][v−v_i] đạt được, trọng lượng là \(w_i+M[i-1][v-v_i]\).
+- **Skip:** the best weight for exact v using the first i−1 items is M[i−1][v].
+- **Take:** if v≥v_i and M[i−1][v−v_i] is reachable, the weight is \(w_i+M[i-1][v-v_i]\).
 
-Vì mục tiêu của bảng này là **trọng lượng nhỏ nhất**, công thức là:
+Since this table minimizes **weight**, the recurrence is:
 
 \[
 M[i][v]=\min\Bigl(
@@ -175,137 +175,137 @@ M[i][v]=\min\Bigl(
 \Bigr),
 \]
 
-với nhánh lấy được coi là INF nếu v<v_i hoặc M[i−1][v−v_i]=INF.
+where the take branch is treated as INF if v<v_i or M[i−1][v−v_i]=INF.
 
-Lưu ý cả hai nhánh dựa trên **i−1**, vì một món chỉ được chọn một lần. Mỗi ô lưu trọng lượng nhỏ nhất cho **tổng giá trị chính xác v**, không lưu giá trị lớn nhất.
+Note both branches read **i−1**, since each item can be taken at most once. Every cell stores minimum weight for **exact total value v**, not maximum value.
 
-### 4.4. Từ M trở lại mục tiêu sức chứa W
+### 4.4. From M Back to the Capacity Target W
 
-Giá trị v đạt được trong sức chứa W **khi và chỉ khi**:
+Value v is achievable within capacity W **if and only if**:
 
 \[
 M[n][v]\le W.
 \]
 
-Do đó đáp án ban đầu là:
+Hence the original answer is:
 
 \[
 \boxed{v^*=\max\{v\in[0,V]\mid M[n][v]\le W\}}.
 \]
 
-Có thể duyệt v từ V xuống 0 và lấy giá trị đầu tiên thỏa điều kiện. V=0 luôn khả thi qua tập rỗng nên phép tìm có kết quả.
+We can scan v down from V to 0 and take the first value satisfying the condition. Since v=0 is always reachable via the empty set, the search always succeeds.
 
-**Không trả M[n][V]**: ô đó là **trọng lượng nhỏ nhất để lấy đúng tổng giá trị của tất cả món**, không phải giá trị tối ưu dưới W. Nó có thể lớn hơn W.
+**Never return M[n][V]**: that cell is the **minimum weight to achieve the sum of all item values**, not the optimal value under W. It can easily exceed W.
 
-### 4.5. Chứng minh tính đúng
+### 4.5. Proof of Correctness
 
-Mọi tập món đạt đúng v trong i món đầu phải thuộc một trong hai nhóm:
-1. Không lấy món i: trọng lượng ít nhất M[i−1][v].
-2. Có lấy món i: bỏ món i ra sẽ đạt đúng v−v_i bằng i−1 món trước; phần còn lại phải nhẹ nhất có thể, nếu không ta thay bằng phần nhẹ hơn mà không làm đổi giá trị v và cải thiện tổng trọng lượng.
+Every subset of the first i items achieving exact value v belongs to one of two groups:
+1. Skips item i: weight is at least M[i−1][v].
+2. Takes item i: removing item i leaves exact value v−v_i from the first i−1 items; that remainder must be as light as possible, otherwise replacing it with a lighter subset preserves value v and reduces total weight.
 
-Chọn min của hai nhóm cho trọng lượng nhỏ nhất để đạt v. Cơ sở đúng, nên quy nạp theo i cho M chính xác. Mà một giá trị v đạt được dưới W tương đương trọng lượng nhỏ nhất của nó không vượt W, nên:
+Taking the min of both groups yields the minimum weight to reach v. Base cases hold, so induction on i proves M is exact. Since value v is achievable under W iff its minimum weight is at most W:
 
 \[
 \boxed{C[n][W]=\max\{v\mid M[n][v]\le W\}}.
 \]
 
-Hai hướng có **cùng giá trị tối ưu cuối cùng**, dù bảng lưu hai loại kết quả khác nhau.
+Both axes produce the **same final optimal value**, even though their tables store different quantities.
 
-### 4.6. Truy vết trên trục giá trị
+### 4.6. Reconstruction on the Value Axis
 
-Đầu tiên tìm v*. Bắt đầu tại (i=n, v=v*):
-- Nếu M[i][v]==M[i−1][v], có thể bỏ món i−1 mà vẫn giữ trọng lượng nhỏ nhất.
-- Nếu khác, nhánh lấy tạo giá trị tối ưu cho trạng thái, ghi món i−1 và cập nhật v←v−v_{i−1}.
-- Mỗi bước giảm i; cuối cùng v phải trở về 0 khi i=0. Đảo danh sách chỉ số để xuất theo thứ tự tăng.
+First find v*. Start at (i=n, v=v*):
+- If M[i][v]==M[i−1][v], item i−1 can be skipped while maintaining minimum weight.
+- Otherwise, taking item i−1 achieved the state's optimal weight; record item i−1 and update v←v−v_{i−1}.
+- Decrement i at each step; v must reach 0 when i=0. Reverse the recorded indices to output in ascending order.
 
-Khác với capacity DP, truy vết ở đây **giảm giá trị còn cần đạt**, không giảm sức chứa. Nếu có nhiều tập cùng giá trị tốt nhất nhưng trọng lượng khác nhau, hướng M sẽ khôi phục một tập có **trọng lượng nhỏ nhất** để đạt v*, còn hướng C chỉ cần bảo đảm giá trị cao nhất trong W.
+Unlike capacity DP, reconstruction here **decreases remaining required value**, not remaining capacity. When multiple subsets share the same optimal value but differ in weight, axis M reconstructs a subset of **minimum weight** achieving v*, whereas axis C only guarantees maximum value within W.
 
-## 5. Ví dụ các trạng thái M cho cùng dữ liệu
+## 5. Example M States for the Same Data
 
-Với w=[2,3,4,5], v=[3,4,5,8], W=8, V=20, một số giá trị ở hàng M[4][v] là:
+With w=[2,3,4,5], v=[3,4,5,8], W=8, V=20, selected entries of row M[4][v] are:
 
-| Giá trị v chính xác | Tập món ví dụ | M[4][v] | Thỏa W=8? |
+| Exact value v | Example subset | M[4][v] | Fits W=8? |
 |---|---|---:|---|
-| 0 | {} | 0 | Có |
-| 1 | Không có | INF | Không |
-| 3 | {0} | 2 | Có |
-| 4 | {1} | 3 | Có |
-| 5 | {2} | 4 | Có |
-| 7 | {0,1} | 5 | Có |
-| 8 | {3} | 5 | Có |
-| 9 | {1,2} | 7 | Có |
-| 11 | {0,3} | 7 | Có |
-| 12 | {1,3} | 8 | **Có — tối ưu** |
-| 13 | {2,3} | 9 | Không |
-| 17 | {1,2,3} | 12 | Không |
-| 20 | {0,1,2,3} | 14 | Không |
+| 0 | {} | 0 | Yes |
+| 1 | None | INF | No |
+| 3 | {0} | 2 | Yes |
+| 4 | {1} | 3 | Yes |
+| 5 | {2} | 4 | Yes |
+| 7 | {0,1} | 5 | Yes |
+| 8 | {3} | 5 | Yes |
+| 9 | {1,2} | 7 | Yes |
+| 11 | {0,3} | 7 | Yes |
+| 12 | {1,3} | 8 | **Yes — optimal** |
+| 13 | {2,3} | 9 | No |
+| 17 | {1,2,3} | 12 | No |
+| 20 | {0,1,2,3} | 14 | No |
 
-Đây là **các trạng thái tiêu biểu**, không phải toàn bộ hàng. M[4][17]=12 vì tổng giá trị 4+5+8=17 cần các món 1,2,3, nặng 3+4+5=12. Tập {0,1,3} chỉ có giá trị 3+4+8=15, **không** được nhầm thành 17.
+These are **representative states**, not the entire row. M[4][17]=12 because value 4+5+8=17 uses items 1,2,3 weighing 3+4+5=12. Subset {0,1,3} only has value 3+4+8=15—do **not** mistake it for 17.
 
-Tìm từ v=20 xuống cho tới giá trị thỏa M[4][v]≤8; giá trị lớn nhất như vậy là **12**. C[4][8] cũng bằng 12.
+Scanning down from v=20 for the first value satisfying M[4][v]≤8 finds **12**. C[4][8] also equals 12.
 
-### Tại sao không giữ tất cả các tập đạt cùng giá trị?
+### Why Not Keep All Subsets Achieving the Same Value?
 
-Với một giá trị v cố định, nếu tập A nặng 6 còn tập B nặng 9, thì A luôn ít nhất cũng thuận lợi bằng B khi ta chỉ còn điều kiện giới hạn trọng lượng. Vì thế chỉ cần giữ **trọng lượng nhỏ nhất** của mỗi v; đó là nguyên lý loại những trạng thái bị thống trị trong mô hình này.
+For a fixed value v, if subset A weighs 6 and subset B weighs 9, then A is always at least as advantageous as B when weight is the only remaining constraint. Thus keeping only the **minimum weight** per v suffices; this is dominance pruning in this model.
 
-Nếu còn một điều kiện khác như số món, màu sắc hay giới hạn từng nhóm, chỉ giữ trọng lượng nhỏ nhất có thể **không đủ**. Khi đó trạng thái phải bao gồm thông tin ràng buộc bổ sung; không áp dụng mô hình này ngoài phạm vi đã đặc tả.
+If another constraint exists—such as item count, color, or per-group limit—keeping only minimum weight may be **insufficient**. The state must then carry the extra constraint info; never apply this model outside its stated assumptions.
 
-## 6. So sánh số trạng thái và tiêu chí chọn hướng
+## 6. Comparing State Counts and Criteria for Choosing an Axis
 
-Có n món, sức chứa W và tổng giá trị V=Σv_i. Với **bảng hai chiều**:
+Given n items, capacity W, and total value V=Σv_i. For **two-dimensional tables**:
 
-| Hướng | Trục thứ hai | Nội dung mỗi ô | Thời gian | Bộ nhớ bảng |
+| Axis | Second dimension | Cell content | Time | Table space |
 |---|---|---|---|---|
-| Sức chứa | c=0..W | Max value với trọng lượng ≤c | O(nW) | O(nW) |
-| Tổng giá trị | v=0..V | Min weight đạt đúng v | O(nV) | O(nV) |
+| Capacity | c=0..W | Max value with weight ≤c | O(nW) | O(nW) |
+| Total value | v=0..V | Min weight for exact v | O(nV) | O(nV) |
 
-Ví dụ đang xét:
-- Capacity: (n+1)(W+1)=5×9=**45 ô**.
-- Value: (n+1)(V+1)=5×21=**105 ô**.
+In our running example:
+- Capacity: (n+1)(W+1)=5×9=**45 cells**.
+- Value: (n+1)(V+1)=5×21=**105 cells**.
 
-Ở đây trục sức chứa ngắn hơn.
+Here the capacity axis is smaller.
 
-Một ví dụ ngược lại:
-- Trọng lượng [400,600,700].
-- Giá trị [5,6,7].
+An opposite example:
+- Weights [400,600,700].
+- Values [5,6,7].
 - W=1000; V=18.
 
-Hướng capacity dùng (3+1)(1000+1)=**4004 ô**; hướng value dùng (3+1)(18+1)=**76 ô**. Hướng giá trị tiết kiệm hơn rất nhiều. Đáp án tối ưu là chọn món [0,1], trọng lượng 1000, giá trị 5+6=**11**.
+Capacity axis uses (3+1)(1000+1)=**4004 cells**; value axis uses (3+1)(18+1)=**76 cells**. The value axis is dramatically smaller. The optimal answer picks items [0,1], weight 1000, value 5+6=**11**.
 
-**Cách chọn:**
-1. Nếu **W vừa phải**, thường chọn capacity DP vì công thức đơn giản, trực tiếp.
-2. Nếu **W rất lớn nhưng tổng V nhỏ**, chọn value DP vì số cột theo V+1 thay vì W+1.
-3. Nếu cần danh sách món, tính cả **chi phí truy vết**; không chỉ nhìn độ dài mảng nén 1D.
-4. Nếu cả W và V đều rất lớn, cả hai hướng có thể quá tốn kém; xem thêm meet-in-the-middle nếu n nhỏ, các trạng thái Pareto, thuật toán xấp xỉ hoặc cấu trúc riêng của bài toán.
+**Selection rules:**
+1. If **W is moderate**, usually choose capacity DP for simplicity and directness.
+2. If **W is huge while total V is small**, choose value DP so columns scale with V+1 instead of W+1.
+3. If an item list is needed, account for **reconstruction space** too; do not look only at 1D array length.
+4. If both W and V are huge, both axes may be too expensive; consider meet-in-the-middle for small n, Pareto states, approximation algorithms, or problem-specific structure.
 
-**Không nhầm V với giá trị lớn nhất của một món:** V là **tổng giá trị tất cả món**. Dãy có nhiều món cùng giá trị nhỏ vẫn có thể tạo V lớn.
+**Do not confuse V with the max value of a single item:** V is the **sum of all item values**. Many items with small individual values can still produce a large V.
 
-### Vì sao gọi là giả đa thức?
+### Why Is It Called Pseudo-Polynomial?
 
-O(nW) và O(nV) là thời gian **giả đa thức (pseudo-polynomial)**. Nếu các số được ghi bằng nhị phân, W cần O(log W) bit để biểu diễn nhưng thuật toán theo sức chứa có thể lặp O(W) lần trên mỗi món. Tương tự, tổng giá trị V có thể rất lớn so với số bit của các v_i.
+O(nW) and O(nV) are **pseudo-polynomial** time. In binary, W takes O(log W) bits to encode yet capacity DP can iterate O(W) times per item. Similarly, total value V can be huge relative to the bit-length of individual v_i.
 
-Không được khẳng định thuật toán là đa thức theo **độ dài biểu diễn nhị phân** trong mọi trường hợp. Tuy vậy, nếu W hoặc V nhỏ theo ràng buộc đầu vào, chúng rất thực dụng.
+Never claim these algorithms are polynomial in **binary input size** for all inputs. Still, when either W or V is small under the input constraints, they are very practical.
 
-## 7. Tối ưu bộ nhớ còn một chiều: phải duyệt giảm
+## 7. Compressing to One Dimension: Must Scan Descending
 
-Hai hướng đều có các chuyển trạng thái chỉ sử dụng **hàng trước i−1**. Nếu chỉ cần giá trị tối ưu cuối, có thể dùng một mảng 1D, nhưng thứ tự duyệt là điểm dễ sai nhất.
+Both axes have transitions reading only the **previous row i−1**. When only the final optimal value is needed, a single 1D array works, yet scan direction is the easiest place to make a bug.
 
-### 7.1. Nén hướng sức chứa
+### 7.1. Compressing the Capacity Axis
 
-Khởi tạo best[c]=0 với 0≤c≤W, sau đó với từng món (w,v):
+Initialize best[c]=0 for 0≤c≤W, then for each item (w,v):
 
 ~~~text
 for c = W down to w:
     best[c] = max(best[c], best[c-w] + v)
 ~~~
 
-**Tại sao giảm dần?** Khi đang cập nhật best[c], chỉ số c−w<c chưa được sửa trong vòng duyệt giảm của món hiện tại. Do đó best[c−w] vẫn đại diện cho các món **trước** món đang xét, không tạo việc dùng món đó hai lần.
+**Why descending?** When updating best[c], index c−w<c has not yet been touched in the descending loop for the current item. Hence best[c−w] still represents items **before** the current one, preventing double-use.
 
-Phản ví dụ nếu duyệt tăng: chỉ một món (w=2,v=3), W=4. Sau khi ghi best[2]=3, vòng tăng tới c=4 có thể tính best[4]=best[2]+3=6, tức lấy một món hai lần. Đáp án đúng của ba lô 0/1 là 3.
+Ascending counterexample: one item (w=2,v=3), W=4. After writing best[2]=3, ascending to c=4 computes best[4]=best[2]+3=6, using one item twice. The right 0/1 answer is 3.
 
-### 7.2. Nén hướng tổng giá trị
+### 7.2. Compressing the Value Axis
 
-Khởi tạo minWeight[0]=0, minWeight[v>0]=INF. Với mỗi món (w, value):
+Initialize minWeight[0]=0, minWeight[v>0]=INF. For each item (w, value):
 
 ~~~text
 for v = V down to value:
@@ -316,31 +316,31 @@ for v = V down to value:
         )
 ~~~
 
-Cũng duyệt **giảm dần** để không dùng món hiện tại nhiều lần. Với value=0 và w>0, lấy món chỉ tăng trọng lượng mà không tăng giá trị, nên nhánh lấy không thể cải thiện minWeight[v] và bỏ món là hợp lý.
+Again scan **descending** to avoid reusing the current item. If value=0 and w>0, taking the item adds weight with zero value gain, so the take branch cannot improve minWeight[v] and skipping is natural.
 
-Không cộng vào INF khi thực hiện phép chuyển. Nếu dùng Long.MAX_VALUE làm INF, phép cộng Long.MAX_VALUE+w có thể tràn sang âm trong Java nếu không kiểm tra.
+Never add to INF during a transition. If `Long.MAX_VALUE` represents INF, `Long.MAX_VALUE+w` overflows negative in Java without an explicit check.
 
-### 7.3. Nén bảng không tự giữ được thông tin truy vết
+### 7.3. Table Compression Loses Reconstruction Data Directly
 
-Bảng 1D liên tục **ghi đè** giá trị của các lớp i trước đó. Nếu chỉ còn mảng cuối, không thể áp dụng nguyên thuật toán so sánh hàng i với hàng i−1 để tìm món được lấy.
+A 1D array continuously **overwrites** values from earlier layers i. Once only the final array remains, you cannot compare row i with row i−1 to recover chosen items.
 
-Muốn in tập món, cần:
-- Giữ bảng 2D để truy vết rõ ràng; hoặc
-- Lưu quyết định/nguồn gốc theo các lớp trạng thái bằng một thiết kế đúng; hoặc
-- Chấp nhận tính lại một số trạng thái khi khôi phục nghiệm.
+To output items, you must either:
+- Keep the 2D table for clear traceback; or
+- Store per-layer decisions/provenance using a sound design; or
+- Accept recomputing certain states during reconstruction.
 
-**Đừng ghi “O(W) bộ nhớ và truy vết được trực tiếp”** chỉ vì đã nén bảng. O(W) hay O(V) là bộ nhớ cho **giá trị DP**, chưa tính thông tin bổ sung nếu bài yêu cầu khôi phục tập món.
+**Do not claim "O(W) memory with direct reconstruction"** merely because the value table was compressed. O(W) or O(V) covers **DP values**, excluding auxiliary data required to reconstruct items.
 
-## 8. Java 17+ độc lập: cài đặt cả hai hướng
+## 8. Standalone Java 17+: Implementing Both Axes
 
-Chương trình dưới đây cài đặt **hai bảng 2D** để minh họa phép chuyển và truy vết chính xác. Nó trả về:
-- Giá trị tối ưu.
-- Tổng trọng lượng của tập món khôi phục.
-- Danh sách chỉ số món đã chọn (0-based, tăng dần).
+The program below implements **both 2D tables** to demonstrate exact transitions and reconstruction. It returns:
+- Optimal value.
+- Total weight of the reconstructed item subset.
+- Chosen item indices (0-based, ascending).
 
-Trong trường hợp hòa, mã ưu tiên **bỏ món xét sau** nếu có thể đạt cùng mục tiêu nhờ các món trước. Số long được sử dụng cho giá trị tích lũy và trọng lượng tối ưu, có kiểm tra tràn bằng Math.addExact. Ví dụ vẫn giả định kích thước bảng đủ nhỏ để cấp phát trong RAM.
+On ties, the code prefers **skipping later items** when earlier items achieve the same target. `long` stores accumulated values and optimal weights, checked against overflow with `Math.addExact`. The demo still assumes table dimensions fit in RAM.
 
-Lưu thành **KnapsackStateAxesDemo.java**:
+Save as **KnapsackStateAxesDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -503,7 +503,7 @@ public final class KnapsackStateAxesDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac -encoding UTF-8 KnapsackStateAxesDemo.java
@@ -521,139 +521,139 @@ Tie, skip later item: value=3, weight=2, items=[0]
 Zero-value item: value=5, weight=2, items=[1]
 ~~~
 
-### Diễn giải kết quả
+### Explaining the Output
 
-**By capacity** và **By value** đều cho giá trị 12 từ món 1 và 3. Đó là nghiệm duy nhất đạt giá trị lớn nhất trong bộ mẫu nên cả hai hướng truy vết cùng ra chỉ số [1,3].
+**By capacity** and **By value** both give value 12 from items 1 and 3. That is the unique optimal subset in this sample, so both reconstructions yield `[1,3]`.
 
-**Large capacity** cho 11 với món [0,1], tổng trọng lượng 1000. Đây là ví dụ nên chọn trục tổng giá trị khi V nhỏ hơn W rất nhiều.
+**Large capacity** yields 11 with items `[0,1]`, total weight 1000. This illustrates choosing the value axis when V is much smaller than W.
 
-**Zero capacity** chỉ chọn được tập rỗng vì mọi món nặng dương.
+**Zero capacity** can only pick the empty set since all items have positive weight.
 
-**Tie, skip later item** có hai món giống nhau nhưng sức chứa chỉ cho phép một món. Khi truy vết, bỏ món cuối nếu hàng trước vẫn cho cùng giá trị, nên chọn [0].
+**Tie, skip later item** has two identical items while capacity only allows one. Reconstruction skips the later item when the previous row matches, picking `[0]`.
 
-**Zero-value item** không có lý do chọn món nặng 1 mà giá trị 0 trong bảng trọng lượng tối thiểu; chỉ món chỉ số 1 được chọn, đạt giá trị 5 với trọng lượng 2.
+**Zero-value item** has no reason to pick the weight-1 zero-value item in minimum-weight DP; only index 1 is taken, giving value 5 at weight 2.
 
-### Chi tiết cần chú ý trong code
+### Code Details Worth Noting
 
-- Hàm validate từ chối đầu vào null, độ dài không bằng nhau, sức chứa âm, trọng lượng không dương hoặc giá trị âm. Mảng rỗng được phép.
-- Bảng capacity khởi tạo toàn 0 **phù hợp với trạng thái không quá c**. Bảng value dùng Arrays.fill(inf) và chỉ đặt M[0][0]=0.
-- Hàm byValue **không cộng vào INF**. Nó xét nhánh lấy chỉ khi M[i−1][v−value] khác inf.
-- Math.addExact báo lỗi nếu phép cộng long tràn, thay vì âm thầm cho kết quả sai.
-- Vòng truy vết byCapacity giảm c khi lấy món, còn byValue giảm remainingValue; cả hai luôn giảm i.
-- Các danh sách được đảo về thứ tự chỉ số tăng và trả dưới dạng List.copyOf.
-- Trường hợp tổng giá trị quá lớn so với chỉ số int được từ chối. Tuy nhiên ngay cả một bảng có số cột nằm trong int vẫn có thể **không vừa RAM**: mã học thuật này không hứa cấp phát thành công cho mọi kích thước.
+- `validate` rejects null inputs, mismatched lengths, negative capacity, nonpositive weights, or negative values. Empty arrays are allowed.
+- The capacity table's all-zero initialization **fits the at-most c state**. The value table uses `Arrays.fill(inf)` and sets only `M[0][0]=0`.
+- `byValue` **never adds to INF**. It evaluates the take branch only when `M[i−1][v−value]` differs from `inf`.
+- `Math.addExact` throws on `long` overflow instead of returning silently corrupted values.
+- `byCapacity` reconstruction decrements `c` when taking an item, whereas `byValue` decrements `remainingValue`; both always decrement `i`.
+- Lists are reversed into ascending index order and returned via `List.copyOf`.
+- Total values too large for `int` array indexing are rejected. Still, even a table whose column count fits in `int` may **exceed available RAM**: this educational code does not guarantee allocation success for arbitrary sizes.
 
-## 9. Bất biến và chứng minh truy vết
+## 9. Invariants and Reconstruction Proofs
 
-### Truy vết C
+### Reconstructing C
 
-Ở trạng thái (i,c), ta cần dựng một tập trong i món đầu đạt đúng **giá trị tối ưu C[i][c]**, dùng không quá c trọng lượng.
+At state `(i,c)`, we must build a subset of the first i items achieving **exact optimal value C[i][c]** using at most c weight.
 
-- Nếu C[i][c]=C[i−1][c], bỏ món cuối vẫn đạt cùng giá trị, nên giảm i là an toàn.
-- Nếu khác, theo công thức thì nhánh lấy món cuối phải đạt giá trị tối ưu. Ghi món i−1, giảm c đi trọng lượng món và giảm i.
-- Với i=0, chỉ còn tập rỗng; các món đã ghi từ lớn tới nhỏ được đảo lại.
+- If `C[i][c]=C[i−1][c]`, skipping the last item preserves the same value, so decrementing i is safe.
+- Otherwise, by the recurrence, taking the last item must achieve the optimal value. Record item i−1, subtract its weight from c, and decrement i.
+- At i=0, only the empty set remains; reverse the collected items.
 
-Chỉ số món giảm ở mỗi bước, không một món nào được lấy hai lần; tổng trọng lượng không vượt W và tổng giá trị bằng C[n][W].
+Item indices decrease strictly, so no item is taken twice; total weight never exceeds W, and total value equals C[n][W].
 
-### Truy vết M
+### Reconstructing M
 
-Trước tiên tìm v* lớn nhất có M[n][v*]≤W. Ở trạng thái (i,v), ta cần đạt **đúng v** với trọng lượng nhỏ nhất M[i][v] bằng i món đầu.
+First find the largest v* with `M[n][v*]≤W`. At state `(i,v)`, we must achieve **exact v** with minimum weight `M[i][v]` using the first i items.
 
-- Nếu M[i][v]=M[i−1][v], bỏ món cuối vẫn đạt v với trọng lượng nhỏ nhất.
-- Nếu khác, nhánh lấy là phương án tốt nhất. Ghi món cuối, giảm v đi giá trị món đó.
-- Khi i=0, v phải bằng 0 vì M[0][v>0]=INF.
+- If `M[i][v]=M[i−1][v]`, skipping the last item still reaches v at minimum weight.
+- Otherwise, taking is the optimal choice. Record the last item and subtract its value from v.
+- When i=0, v must be 0 since `M[0][v>0]=INF`.
 
-Tập cuối có giá trị v*, trọng lượng đúng bằng M[n][v*] và không vượt W. Hướng M còn bảo đảm tập được khôi phục có **trọng lượng nhỏ nhất** trong những tập đạt giá trị v*; hướng C không cam kết thêm tiêu chí trọng lượng khi có nhiều tập tối ưu.
+The final set has value v* and weight `M[n][v*]≤W`. Axis M also guarantees the recovered set has **minimum weight** among all subsets achieving value v*; axis C makes no secondary weight commitment among tied optimal subsets.
 
-Đây là lý do **hai chương trình có thể in các tập món khác nhau nhưng vẫn cùng đúng** nếu chúng có cùng giá trị tối ưu và đều hợp lệ.
+This explains why **two correct programs can print different item sets yet both be right** if they share the optimal value and satisfy all constraints.
 
-## 10. Kiểm thử độc lập và những trường hợp biên
+## 10. Independent Testing and Edge Cases
 
-Một cách kiểm thử hữu ích với n nhỏ là **brute force** qua tất cả \(2^n\) tập con:
-1. Tính tổng trọng lượng và giá trị của từng tập.
-2. Loại tập có trọng lượng >W.
-3. Lấy giá trị lớn nhất của các tập còn lại.
-4. Đối chiếu với C[n][W] và giá trị v lớn nhất có M[n][v]≤W.
+A useful small-n check is **brute force** over all \(2^n\) subsets:
+1. Compute each subset's total weight and value.
+2. Discard subsets with weight >W.
+3. Take the maximum value among valid subsets.
+4. Compare with C[n][W] and the largest v having M[n][v]≤W.
 
-Ngoài so **giá trị trả về**, hãy kiểm tra danh sách món được truy vết: mỗi chỉ số thuộc [0,n), không lặp, tổng trọng lượng ≤W và tổng giá trị bằng số tối ưu.
+Beyond comparing the **returned value**, validate the reconstructed item list: each index lies in `[0,n)`, no duplicates, total weight ≤W, and total value equals the optimum.
 
-Các ca cần thử:
-- **n=0**, W=0 và W>0: kết quả 0, danh sách rỗng.
-- **W=0** với các món nặng dương: chỉ tập rỗng.
-- **Một món vừa hoặc không vừa**: chọn hoặc bỏ chính xác.
-- **Món có v=0**: hướng M không phải chọn nó khi trọng lượng dương.
-- **Hai món cùng trọng lượng/giá trị**: kết quả tối ưu cho phép nhiều tập, nhưng không lặp một món.
-- **W lớn, V nhỏ**: chọn hướng theo tổng giá trị.
-- **W nhỏ, V lớn**: chọn hướng theo sức chứa.
-- **Giá trị chính xác không đạt được**: M[i][v] phải INF, không bị khởi tạo nhầm bằng 0.
-- **Số liệu lớn**: kiểm tra tràn cộng, kích thước cấp phát và tính giả đa thức.
-- **Dữ liệu ngẫu nhiên nhỏ**: so cả hai DP với brute force để phát hiện lỗi chuyển trạng thái.
+Cases to test:
+- **n=0**, W=0 and W>0: value 0, empty list.
+- **W=0** with positive-weight items: empty set only.
+- **Single item fitting or not fitting**: taken or skipped accurately.
+- **Item with v=0**: axis M avoids taking it when weight is positive.
+- **Two items with identical weight/value**: multiple optimal sets exist, yet no item is repeated.
+- **Large W, small V**: choose the value-indexed axis.
+- **Small W, large V**: choose the capacity-indexed axis.
+- **Unreachable exact values**: `M[i][v]` must be INF, never mistakenly zero-initialized.
+- **Large numbers**: check addition overflow, allocation size, and pseudo-polynomial scaling.
+- **Small random inputs**: compare both DPs against brute force to catch transition bugs.
 
-Thời gian brute force tăng theo hàm mũ nên chỉ dùng **kiểm thử và xác minh** khi n nhỏ, không phải thay thế hai thuật toán DP cho bộ dữ liệu lớn.
+Brute force runs in exponential time, so use it solely for **testing and verification** on small n, never as a substitute for DP on large inputs.
 
-## 11. Khi cả W và V quá lớn
+## 11. When Both W and V Are Too Large
 
-Việc đổi từ trục sức chứa sang trục giá trị **không** giải quyết mọi đầu vào. Nếu W và V đều rất lớn, có thể cân nhắc:
-- **Meet-in-the-middle** khi n tương đối nhỏ: chia các món làm hai nhóm, liệt kê các tập con trong từng nhóm rồi phối hợp.
-- **Pareto frontier** của các trạng thái trọng lượng–giá trị không bị trạng thái khác thống trị, nếu dữ liệu thực tế cho phép giảm số trạng thái.
-- **FPTAS/xấp xỉ theo giá trị** trong một số phiên bản ba lô 0/1: làm tròn hoặc co tỉ lệ giá trị để giảm V, sau đó dùng value-indexed DP; đổi lại kết quả có sai số được giới hạn theo một chứng minh xấp xỉ. Không được khẳng định nó vẫn là nghiệm **chính xác** sau làm tròn.
-- Quy tắc nhánh-cận hoặc khai thác cấu trúc riêng khi bài toán có thêm giới hạn.
+Switching from capacity to value axis **does not** solve every input. When both W and V are huge, consider:
+- **Meet-in-the-middle** when n is relatively small: split items into two halves, enumerate subsets in each half, and combine them.
+- **Pareto frontier** of undominated weight–value states when practical inputs keep state counts small.
+- **FPTAS / value-based approximation** for certain 0/1 knapsack variants: round or scale item values to shrink V, then run value-indexed DP; in exchange, the result carries a bounded approximation error per an approximation proof. Never claim it remains an **exact** solution after rounding.
+- Branch-and-bound or exploiting special structure when extra constraints exist.
 
-Tất cả các lựa chọn này cần được phân tích theo chính n, W, V và yêu cầu chất lượng nghiệm; không có lời hứa rằng một phương pháp luôn tốt nhất.
+All such options must be analyzed against n, W, V, and solution-quality requirements; no single method is universally best.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-1. **Nhầm C[i][c] là “dùng đúng c”** dù khởi tạo hàng 0 bằng 0. Trong bài này C cho tổng trọng lượng **không quá c**.
-2. **Nhầm M[i][v] là “đạt ít nhất v”.** Công thức đã nêu dành cho **đúng v**.
-3. **Khởi tạo mọi ô M bằng 0.** Giá trị dương không thể đạt khi chưa có món phải là INF.
-4. **Cộng số vào INF** mà không kiểm tra, làm tràn số và chọn nhánh sai.
-5. **Trả M[n][V] như đáp án.** Ô này là trọng lượng tối thiểu để đạt V, không phải giá trị tối ưu với W.
-6. **Quên bước quét v lớn nhất** sao cho M[n][v]≤W.
-7. **Dùng hàng i thay vì i−1 ở nhánh lấy**, vô tình cho phép dùng một món nhiều lần.
-8. **Duyệt tăng khi nén 1D**, tạo ra unbounded knapsack thay vì 0/1.
-9. **Dùng max(v_i) làm cận chỉ số M** thay vì \(\sum_i v_i\).
-10. **So sánh giá trị mà quên kiểm tra trọng lượng** khi truy vết tập món.
-11. **Cho rằng hai hướng phải khôi phục cùng một tập.** Chỉ **giá trị tối ưu** được bảo đảm bằng nhau nếu không có ràng buộc tie.
-12. **Nén 1D nhưng vẫn đòi truy vết như có bảng 2D.** Thông tin của các hàng trước đã bị ghi đè.
-13. **Không xét W=0, n=0 hoặc v_i=0.** Đây là những ca kiểm tra định nghĩa trạng thái/cơ sở.
-14. **Cho phép trọng lượng hoặc giá trị ngoài hợp đồng** mà không sửa truy hồi và miền trạng thái.
-15. **Coi O(nW), O(nV) là đa thức theo số bit** của mọi đầu vào.
-16. **Không xét giới hạn RAM**, dù số phép tính và kiểu chỉ số trên lý thuyết vẫn hợp lệ.
-17. **Dùng phép làm tròn cho value DP rồi tuyên bố kết quả chính xác.** Cần phân tích sai số nếu dùng xấp xỉ.
-18. **Không tách tối ưu giá trị và tối ưu trọng lượng phụ.** Hướng C không tự tối ưu tie theo trọng lượng.
+1. **Confusing C[i][c] with "using exact c"** while initializing row 0 to 0. Here C tracks total weight **at most c**.
+2. **Confusing M[i][v] with "reaching at least v".** The stated recurrence is for **exact v**.
+3. **Initializing every cell of M to 0.** Unreachable positive values before any items must be INF.
+4. **Adding to INF** unchecked, causing overflow and picking invalid branches.
+5. **Returning M[n][V] as the answer.** That cell is the minimum weight to hit V, not the optimal value within W.
+6. **Forgetting to scan for the largest v** with M[n][v]≤W.
+7. **Reading row i instead of i−1 in the take branch**, accidentally permitting item reuse.
+8. **Scanning ascending in 1D compression**, turning 0/1 into unbounded knapsack.
+9. **Using max(v_i) as the column bound of M** instead of \(\sum_i v_i\).
+10. **Comparing values while forgetting to check weights** during reconstruction.
+11. **Assuming both axes must reconstruct the exact same subset.** Only the **optimal value** is guaranteed equal without a tie-breaking spec.
+12. **Compressing to 1D yet expecting 2D-style reconstruction.** Previous rows have been overwritten.
+13. **Skipping W=0, n=0, or v_i=0.** These test state and base-case definitions directly.
+14. **Allowing out-of-contract weights or values** without updating recurrences and state domains.
+15. **Treating O(nW), O(nV) as polynomial in bit-length** for arbitrary inputs.
+16. **Ignoring RAM limits**, even when operation counts and index types fit theoretically.
+17. **Rounding values for value DP and claiming exact results.** Approximation requires error analysis.
+18. **Conflating value optimality with secondary weight optimality.** Axis C does not automatically break ties toward lighter weight.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** Hai trạng thái C[i][c] và M[i][v] khác nhau ở điểm nào?
+**Question 1.** How do states C[i][c] and M[i][v] differ?
 
-**Đáp án:** C lưu **giá trị lớn nhất** với tổng trọng lượng **không quá c**. M lưu **trọng lượng nhỏ nhất** để đạt **đúng giá trị v**, hoặc INF khi không đạt được.
+**Answer:** C stores the **maximum value** with total weight **at most c**. M stores the **minimum weight** to reach **exact value v**, or INF if unreachable.
 
-**Câu 2.** Vì sao C[0][5]=0 nhưng M[0][5]=INF?
+**Question 2.** Why is C[0][5]=0 yet M[0][5]=INF?
 
-**Đáp án:** Không có món nào thì giá trị tối ưu dưới sức chứa 5 là 0. Nhưng không thể đạt **đúng giá trị 5** khi chưa có món.
+**Answer:** With no items, the optimal value under capacity 5 is 0. Yet achieving **exact value 5** with zero items is impossible.
 
-**Câu 3.** Đọc đáp án từ bảng M như thế nào?
+**Question 3.** How do we read the answer from table M?
 
-**Đáp án:** Tìm v lớn nhất có M[n][v]≤W. Không được trả trọng lượng M[n][V] làm giá trị tối ưu.
+**Answer:** Find the largest v with M[n][v]≤W. Never return weight M[n][V] as the optimal value.
 
-**Câu 4.** Khi W=1.000.000 và V=200, bảng nào ít cột hơn?
+**Question 4.** When W=1,000,000 and V=200, which table has fewer columns?
 
-**Đáp án:** Value-indexed có V+1=201 cột, capacity-indexed có W+1=1.000.001 cột. Nếu các điều kiện khác giống nhau, value-indexed là ứng viên tốt hơn về số trạng thái.
+**Answer:** Value-indexed has V+1=201 columns, whereas capacity-indexed has W+1=1,000,001 columns. All else equal, value-indexed is far better in state count.
 
-**Câu 5.** Vì sao vòng lặp mảng 1D phải đi từ chỉ số lớn xuống nhỏ trong bài 0/1?
+**Question 5.** Why must 1D DP loops go from high index down to low index in 0/1 knapsack?
 
-**Đáp án:** Để nhánh lấy đọc **giá trị của trạng thái trước khi xử lý món hiện tại**, tránh sử dụng món ấy nhiều lần.
+**Answer:** So the take branch reads **the state from before the current item was processed**, preventing repeated use of that item.
 
-**Câu 6.** Nếu hai DP cùng trả giá trị 12 nhưng in hai tập món khác nhau thì đã chắc có lỗi chưa?
+**Question 6.** If both DPs return value 12 yet output different item sets, is there definitely a bug?
 
-**Đáp án:** Chưa. Nếu cả hai tập hợp lệ và đều có giá trị 12 tối ưu, chúng có thể khác nhau do tie-break; yêu cầu chỉ một nghiệm tối ưu không buộc cùng tập.
+**Answer:** Not necessarily. If both sets are valid and achieve the optimal value 12, they may simply reflect different tie-breaks; asking for one optimal solution does not require uniqueness.
 
-**Câu 7.** Hai hướng có độ phức tạp gì với bảng đầy đủ?
+**Question 7.** What are the full-table complexities of both axes?
 
-**Đáp án:** Theo sức chứa O(nW) thời gian và O(nW) bộ nhớ; theo giá trị O(nV) thời gian và O(nV) bộ nhớ, với V là tổng giá trị tất cả món. Chúng có thể là giả đa thức.
+**Answer:** Capacity-indexed takes O(nW) time and O(nW) space; value-indexed takes O(nV) time and O(nV) space, where V is the sum of all item values. Both can be pseudo-polynomial.
 
-**Câu 8.** Trường hợp nào nên cân nhắc phương pháp khác thay vì đổi trục?
+**Question 8.** When should you consider another approach instead of swapping axes?
 
-**Đáp án:** Khi cả W và V đều lớn đến mức số trạng thái không vừa thời gian hoặc RAM, cần xem n và cân nhắc gặp ở giữa, các trạng thái Pareto, xấp xỉ hoặc cấu trúc riêng.
+**Answer:** When both W and V are so large that neither table fits time or RAM limits; examine n and consider meet-in-the-middle, Pareto states, approximation, or domain structure.
 
-**Ghi nhớ:** Với **0/1 knapsack**, hướng sức chứa lưu **max value dưới ngưỡng c**, hướng tổng giá trị lưu **min weight đạt đúng v**, rồi tìm v lớn nhất không vượt W về trọng lượng. Chọn trục có **miền số học khả thi**, giữ đúng điều kiện cơ sở, không cộng vào INF và **duyệt giảm khi nén DP một chiều**.
+**Takeaway:** For **0/1 knapsack**, capacity-indexed DP stores **max value under capacity c**, while value-indexed DP stores **min weight reaching exact value v** and scans for the largest v with weight at most W. Choose the axis with a **feasible arithmetic range**, preserve base cases, never add to INF, and **scan descending when compressing DP to one dimension**.

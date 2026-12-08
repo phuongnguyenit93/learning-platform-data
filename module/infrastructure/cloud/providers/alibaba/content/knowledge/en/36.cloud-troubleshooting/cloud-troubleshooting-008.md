@@ -1,90 +1,90 @@
-# Database hết kết nối, tăng lock hoặc chậm truy vấn
+# Database Out of Connections, Rising Locks, or Slow Queries
 
-> **Chương:** Khắc phục sự cố  
-> **Module:** `CLOUD_PROVIDERS_ALIBABA` — xây dựng và vận hành hệ thống trên Alibaba Cloud, từ RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless, tích hợp sự kiện, giám sát, bảo mật và chi phí.  
-> **Đề bài:** Phân tích và khôi phục ba nhóm sự cố thường gặp: **cạn kết nối**, **lock/deadlock tăng**, **truy vấn chậm**. Trọng tâm là **ApsaraDB RDS for MySQL** với Java/Spring Boot/HikariCP; bổ sung khác biệt quan trọng của **RDS for PostgreSQL**, **PolarDB for MySQL**, và những điểm cần kiểm tra khi workload chạy trên ACK/ECS/SAE. Các ID, ngưỡng và số liệu dưới đây chỉ là ví dụ.
+> **Chapter:** Troubleshooting  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA` — building and operating systems on Alibaba Cloud, from RAM, VPC, ECS, OSS, and databases through containers, serverless, event integration, monitoring, security, and cost.  
+> **Topic:** Analyzing and recovering three common failure modes: **connection exhaustion**, **rising locks/deadlocks**, and **slow queries**. Primary focus is **ApsaraDB RDS for MySQL** with Java/Spring Boot/HikariCP; also covers key differences for **RDS for PostgreSQL**, **PolarDB for MySQL**, and checks when workloads run on ACK/ECS/SAE. All IDs, thresholds, and figures below are examples only.
 
-Khi một API đặt hàng trả HTTP 503, có thể log Spring Boot chứa `SQLTransientConnectionException`, đồng thời trên RDS MySQL hiển thị `Too many connections`, hàng trăm sessions ở trạng thái chờ khóa và rất nhiều slow SQL. Nếu chỉ tăng `max_connections` hoặc restart database mà không điều tra vì sao session bị giữ lâu, sự cố dễ lặp lại, đôi khi còn nghiêm trọng hơn.
+When an ordering API returns HTTP 503, Spring Boot logs may show `SQLTransientConnectionException`, while RDS MySQL shows `Too many connections`, hundreds of sessions waiting on locks, and surges of slow SQL. Simply raising `max_connections` or restarting the database without investigating why sessions are held so long often makes the outage recur, sometimes worse than before.
 
-Cách chẩn đoán hiệu quả là đi theo tuyến **người dùng → HTTP request → application threads/connection pool → network/DB endpoint → database sessions → transaction/locks/SQL → CPU/IO/storage**. Phải tách triệu chứng của app khỏi trạng thái server, ghi bằng chứng theo thời gian, chỉ thay đổi cấu hình khi biết tác động. **Backup/restore, restart, KILL session, schema migration và index build không phải biện pháp thử ngẫu nhiên trên production.**
+Effective diagnosis follows the path **user → HTTP request → application threads/connection pool → network/DB endpoint → database sessions → transactions/locks/SQL → CPU/IO/storage**. Separate app symptoms from server state, collect timestamped evidence, and change configurations only when you know their impact. **Backup/restore, restarts, KILLing sessions, schema migrations, and index builds are never random trial-and-error measures in production.**
 
-## 1. Mục tiêu và tình huống xuyên suốt
+## 1. Objectives and Running Scenario
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt lỗi hết slot database, hết connection trong pool, lỗi DNS/VPC/TLS, failover và authentication.
-2. Đo connection usage, active/idle/waiting sessions, pool pending, QPS/TPS, CPU/IOPS, transaction age và lock waits.
-3. Phân biệt **row lock**, **metadata lock**, **lock wait timeout** và **deadlock**; xác định transaction giữ khóa và request bị chặn.
-4. Tra RDS Monitoring and Alerts, DAS Sessions/Lock Analysis/Slow Query Logs/Performance Insight/SQL Explorer, ARMS và SLS.
-5. Dùng SQL chỉ đọc cho MySQL/PostgreSQL, đọc `EXPLAIN` an toàn và lập kế hoạch tối ưu SQL/index.
-6. Tính connection pool budget theo số replica và điều chỉnh backpressure/retry thay vì mở đồng thời vô hạn.
-7. Chọn biện pháp giảm tác động và khắc phục gốc, theo dõi phục hồi bằng SLO và giao dịch nghiệp vụ.
-8. Thực hành tạo lock contention, slow SQL và pool saturation trong **sandbox**, rồi xác minh runbook.
+1. Distinguish database server slot exhaustion, local connection pool exhaustion, DNS/VPC/TLS failures, failovers, and authentication errors.
+2. Measure connection usage, active/idle/waiting sessions, pool pending counts, QPS/TPS, CPU/IOPS, transaction age, and lock waits.
+3. Distinguish **row locks**, **metadata locks**, **lock wait timeouts**, and **deadlocks**; identify blocking transactions and blocked requests.
+4. Inspect RDS Monitoring and Alerts, DAS Sessions/Lock Analysis/Slow Query Logs/Performance Insight/SQL Explorer, ARMS, and SLS.
+5. Run read-only SQL diagnostics on MySQL/PostgreSQL, interpret `EXPLAIN` safely, and plan SQL/index optimizations.
+6. Size connection pool budgets across replica counts and tune backpressure/retries rather than opening unbounded concurrent connections.
+7. Select mitigations and root-cause fixes, then verify recovery via SLOs and business transactions.
+8. Rehearse lock contention, slow SQL, and pool saturation in a **sandbox**, and verify the runbook.
 
-**Tình huống:** `orders-api` (Spring Boot) chạy trên ACK và kết nối ApsaraDB RDS MySQL qua private VPC endpoint. HPA tăng từ 6 lên 18 Pod khi có chiến dịch bán hàng; mỗi Pod giữ pool 20 connections. Một background job mở transaction dài và cập nhật hàng nghìn đơn; các requests khác phải chờ khóa. App trả 503 do Hikari chờ mượn connection quá hạn. CPU RDS chỉ 55%, nhưng connection và active sessions tăng nhanh. Kỹ sư phải xác định **đâu là nút thắt gốc** trước khi đổi pool size hoặc tăng instance.
+**Scenario:** `orders-api` (Spring Boot) runs on ACK and connects to ApsaraDB RDS MySQL over a private VPC endpoint. During a flash campaign, HPA scales from 6 to 18 Pods; each Pod holds a pool of 20 connections. A background job opens a long transaction updating thousands of orders; incoming requests block waiting on locks. The app returns 503 because Hikari times out borrowing connections. RDS CPU is only 55%, yet connections and active sessions climb fast. Engineers must pinpoint the **primary bottleneck** before changing pool sizes or upgrading the instance.
 
-## 2. Nhận diện triệu chứng trước khi can thiệp
+## 2. Identifying Symptoms Before Intervening
 
-| Triệu chứng | Điểm xảy ra | Giả thuyết đầu tiên | Bằng chứng phải tìm |
+| Symptom | Where It Occurs | First Hypothesis | Evidence to Gather |
 | --- | --- | --- | --- |
-| MySQL `ERROR 1040 (HY000): Too many connections` | Database server từ chối connection | `max_connections` hết | Server limit, `Threads_connected`, sessions theo host/user |
-| MySQL `max_user_connections` exceeded | Database giới hạn một account | User bị giới hạn riêng | Account/quota, sessions theo user |
-| Hikari `Connection is not available, request timed out` | Pool trong một JVM | Pool không còn connection khả dụng | Pool active, idle, pending, acquire time, transaction duration |
-| `Communications link failure` / connect timeout | Driver/network | VPC/SG/DNS/TLS, DB failover hoặc network loss | Endpoint, TCP/TLS, RDS events, app exceptions |
-| MySQL `Lock wait timeout exceeded` (1205) | Database transaction chờ lock | Blocker giữ khóa quá lâu | Waiter/blocker, transaction age, SQL |
-| MySQL `Deadlock found when trying to get lock` (1213) | InnoDB phát hiện vòng chờ | Các transaction khóa tài nguyên khác thứ tự | Deadlock graph, SQL pattern và transaction logic |
-| `Waiting for table metadata lock` | Metadata/DDL lock | DDL gặp transaction mở lâu | Processlist, MDL, migration/DDL gần đây |
-| Slow query tăng + CPU/IOPS cao | Engine/storage | Scan/join/sort/index hoặc capacity limit | Slow SQL digest, EXPLAIN, rows examined, CPU, disk |
-| Slow query tăng + CPU bình thường + active sessions chờ | Transaction lock | Lock contention | Lock waits, blocker age và session list |
-| HTTP p95 tăng mà SQL execution logs bình thường | App/network/pool | Chờ connection hoặc gọi service khác | ARMS trace phân rã latency, Hikari pending |
-| PostgreSQL SQLSTATE `53300` | PostgreSQL hết connection slots | Max connections/reserved slots | `pg_stat_activity`, `max_connections` |
-| PostgreSQL SQLSTATE `40P01` | PostgreSQL deadlock | Vòng chờ lock | `pg_blocking_pids`, server logs |
-| PostgreSQL SQLSTATE `55P03` | Lock không sẵn sàng | `NOWAIT` hoặc `lock_timeout` | Session wait/DDL timeline |
+| MySQL `ERROR 1040 (HY000): Too many connections` | Database server rejects connection | `max_connections` exhausted | Server limit, `Threads_connected`, sessions by host/user |
+| MySQL `max_user_connections` exceeded | Database caps one account | Per-user quota hit | Account/quota settings, sessions by user |
+| Hikari `Connection is not available, request timed out` | Pool inside one JVM | No free connection in local pool | Pool active, idle, pending, acquire time, transaction duration |
+| `Communications link failure` / connect timeout | Driver/network | VPC/SG/DNS/TLS, DB failover, or packet loss | Endpoint, TCP/TLS, RDS events, app exceptions |
+| MySQL `Lock wait timeout exceeded` (1205) | DB transaction waiting on lock | Blocker holds lock too long | Waiter/blocker, transaction age, SQL |
+| MySQL `Deadlock found when trying to get lock` (1213) | InnoDB detects wait cycle | Transactions lock resources in conflicting orders | Deadlock graph, SQL pattern, and transaction logic |
+| `Waiting for table metadata lock` | Metadata/DDL lock | DDL blocked by long-running open transaction | Processlist, MDL, recent migrations/DDL |
+| Rising slow queries + high CPU/IOPS | Engine/storage | Full scans/joins/sorts/missing index or capacity limit | Slow SQL digest, `EXPLAIN`, rows examined, CPU, disk |
+| Rising slow queries + normal CPU + waiting active sessions | Transaction locks | Lock contention | Lock waits, blocker age, and session list |
+| HTTP p95 rises while SQL execution logs look normal | App/network/pool | Waiting to borrow connections or calling external services | ARMS trace breakdown, Hikari pending |
+| PostgreSQL SQLSTATE `53300` | PostgreSQL out of connection slots | `max_connections`/reserved slots | `pg_stat_activity`, `max_connections` |
+| PostgreSQL SQLSTATE `40P01` | PostgreSQL deadlock | Lock cycle | `pg_blocking_pids`, server logs |
+| PostgreSQL SQLSTATE `55P03` | Lock unavailable | `NOWAIT` or `lock_timeout` | Session waits/DDL timeline |
 
-**Hai câu hỏi phải tách:** "Database còn slot kết nối không?" và "Ứng dụng có mượn được connection từ pool của chính nó không?". Một Pod có thể cạn pool trong khi RDS còn 70% connection slots; ngược lại, tổng pool của mọi Pod có thể lớn hơn DB limit.
+**Two questions must stay separate:** "Does the database still have connection slots?" and "Can the application borrow a connection from its own pool?" One Pod can exhaust its local pool while RDS has 70% free slots; conversely, total max pools across all Pods can exceed the DB server limit.
 
-### 2.1. Vòng khuếch đại phổ biến
+### 2.1. Common Amplification Loop
 
 ~~~mermaid
 flowchart TD
-    A["Transaction giữ lock quá lâu"] --> B["Nhiều UPDATE/SELECT FOR UPDATE chờ"]
-    B --> C["Connection được giữ lâu"]
-    C --> D["Hikari active/pending tăng"]
-    D --> E["API timeout và retry"]
-    E --> F["Request load / Pod / threads tăng"]
+    A["Transaction holds locks too long"] --> B["Many UPDATE/SELECT FOR UPDATE wait"]
+    B --> C["Connections held longer"]
+    C --> D["Hikari active/pending rise"]
+    D --> E["API timeouts and retries"]
+    E --> F["Higher request load / Pods / threads"]
     F --> B
-    C --> G["RDS total sessions tăng"]
-    G --> H["Có thể chạm max_connections"]
-    H --> I["New connection từ chối"]
+    C --> G["Total RDS sessions climb"]
+    G --> H["May hit max_connections"]
+    H --> I["New connections rejected"]
 ~~~
 
-Khi **lock chờ** là nguyên nhân gốc, mở thêm nhiều connections có thể làm tăng hàng chờ. Khi **slow scan** làm query chậm, tình trạng tương tự xảy ra dù không có deadlock. **Retry vô hạn** thường khuếch đại sự cố.
+When **lock contention** is the root cause, opening more connections merely lengthens the wait queue. When **slow table scans** drag down queries, the same pile-up happens without deadlocks. **Unbounded retries** routinely amplify the outage.
 
-## 3. Runbook phản ứng trong 15 phút đầu
+## 3. First-15-Minutes Response Runbook
 
-1. **Xác định phạm vi:** Có bao nhiêu API/services bị ảnh hưởng? Chỉ writer hay reader? Có giao dịch đặt hàng/thanh toán thất bại hoặc dữ liệu bị sai không? Mở incident với severity phù hợp.
-2. **Ghi mốc:** UTC timestamp, RDS instance/cluster ID, engine/version/region, account, VPC, endpoint đang dùng, application release, số Pod/instance, change ticket.
-3. **Xem health RDS:** Instance status, maintenance/failover events, storage exhausted, alarms, network/security changes. Xem dashboard trước khi mở quá nhiều SQL diagnostic sessions trên DB đang đầy.
-4. **Đọc metric cùng thời điểm:** Connections, running sessions, slow queries, lock waits, deadlocks, CPU, memory, IOPS, QPS/TPS, replica lag; Hikari active/idle/pending và HTTP p95/5xx.
-5. **Khoanh lỗi:** Từ log app phân biệt server 1040, pool timeout, lock timeout 1205, deadlock 1213, JDBC connect timeout, permission 1045; với PostgreSQL dùng SQLSTATE.
-6. **Đọc bằng chứng SQL có quyền:** Processlist/transaction age/lock graph/slow SQL digest; nếu DB quá tải ưu tiên tính năng DAS/console đã có.
-7. **So timeline:** Deploy mới, HPA scale-out, batch/ETL, DDL Flyway/Liquibase, new index, RDS parameter change, DB proxy/failover, security group modification.
-8. **Ổn định tải:** Dừng hoặc hoãn batch non-critical; giới hạn retry và concurrency, giảm số writers đồng thời. Thay đổi phải có owner/approval.
-9. **Chỉ tác động blocker khi có bằng chứng:** `KILL QUERY`, `KILL CONNECTION`, `pg_cancel_backend` hoặc `pg_terminate_backend` có thể gây rollback, lỗi giao dịch hoặc tác dụng phụ; không thao tác theo `TIME` dài nhất một cách mù quáng.
-10. **Xác minh phục hồi:** Pending pool giảm, lock waits/slow SQL giảm, số transaction hợp lệ tăng, 5xx/p95 trở lại SLO, không có retry storm hoặc lỗi dữ liệu.
+1. **Scope impact:** How many APIs/services are failing? Writer only or reader too? Are orders/payments failing or data corrupting? Open an incident at the right severity.
+2. **Record context:** UTC timestamp, RDS instance/cluster ID, engine/version/region, account, VPC, active endpoint, app release, Pod/instance count, change tickets.
+3. **Check RDS health:** Instance status, maintenance/failover events, storage exhaustion, alarms, network/security changes. Check dashboards before opening heavy SQL diagnostic sessions on a saturated DB.
+4. **Capture aligned metrics:** Connections, running sessions, slow queries, lock waits, deadlocks, CPU, memory, IOPS, QPS/TPS, replica lag; Hikari active/idle/pending and HTTP p95/5xx.
+5. **Classify error:** Separate server 1040, pool timeout, lock timeout 1205, deadlock 1213, JDBC connect timeout, and auth 1045 from app logs (or SQLSTATE on PostgreSQL).
+6. **Read authorized SQL evidence:** Processlist/transaction age/lock graph/slow SQL digests; when DB is overloaded, favor existing DAS/console views.
+7. **Correlate timeline:** New deploys, HPA scale-outs, batch/ETL runs, Flyway/Liquibase DDL, new indexes, RDS parameter changes, DB proxy/failovers, SG edits.
+8. **Stabilize load:** Pause or defer non-critical batches; cap retries and concurrency, reduce concurrent writers. Changes require owner/approval.
+9. **Act on blockers only with proof:** `KILL QUERY`, `KILL CONNECTION`, `pg_cancel_backend`, or `pg_terminate_backend` can trigger rollbacks, transaction errors, or side effects; never blindly kill whichever `TIME` looks longest.
+10. **Verify recovery:** Pool pending drops, lock waits/slow SQL decline, valid transactions rise, 5xx/p95 return to SLO, no retry storms or data errors.
 
-| Chỉ số kết hợp | Điều cần nghĩ tới |
+| Combined Signals | What to Suspect |
 | --- | --- |
-| `Threads_connected` gần max, nhiều `Sleep`, CPU thấp | Pool quá lớn, session không trả/không đóng, autoscaling |
-| Connected gần max, active cao, nhiều lock wait | Transactions giữ khóa, connection bị giữ khi chờ |
-| Connected vừa, CPU/IOPS cao, rows examined lớn | SQL/index/capacity |
-| Connected/CPU bình thường, một Pod pending rất cao | Local pool saturation hoặc leak |
-| Nhiều lỗi cùng thời điểm failover | DNS/connection lifecycle/reconnect storm |
-| Slow logs không thấy vấn đề, HTTP chậm | Pool acquisition, network, gọi API khác, sampling/threshold |
+| `Threads_connected` near max, many `Sleep`, low CPU | Oversized pools, unclosed/idle sessions, autoscaling |
+| Connected near max, high active, heavy lock waits | Long lock-holding transactions pinning connections |
+| Moderate connected, high CPU/IOPS, huge `rows_examined` | SQL/index/capacity bottleneck |
+| Connected/CPU normal, one Pod has huge pending | Local pool saturation or connection leak |
+| Error burst aligned with failover | DNS/connection lifecycle/reconnect storm |
+| Slow logs look clean, HTTP still slow | Pool acquisition, network, external API calls, or sampling/threshold |
 
-Không suy ra nguyên nhân chỉ từ một metric: `Sleep` là trạng thái bình thường của idle pooled connections; CPU thấp cũng **không loại trừ** lock contention.
+Never infer cause from one metric: `Sleep` is normal for idle pooled connections; low CPU also **never rules out** lock contention.
 
-## 4. Bản đồ quan sát trên Alibaba Cloud
+## 4. Alibaba Cloud Observability Map
 
 ~~~mermaid
 flowchart LR
@@ -99,30 +99,30 @@ flowchart LR
     D --> S
 ~~~
 
-| Dịch vụ/công cụ | Dữ liệu cần xem | Lưu ý |
+| Service/Tool | What to Inspect | Notes |
 | --- | --- | --- |
-| **RDS Monitoring and Alerts** | Connections, CPU, memory, IOPS, storage, QPS/TPS, replica metrics | Tên metric khác theo engine/edition và sampling |
-| **Database Autonomy Service (DAS)** | Sessions, Slow Query Logs, Lock Analysis, Performance Insight | Không phải tính năng nào cũng có ở mọi region/edition |
-| **SQL Explorer and Audit** | SQL audit, account/client source và query stats | Có điều kiện DAS Enterprise Edition, quyền/chi phí |
-| **PolarDB Quick Diagnostics** | Sessions, lock/deadlock, SQL performance theo node | Phân biệt writer/read-only node và cluster endpoint |
-| **CloudMonitor** | RDS/compute/network alarms | Không có toàn bộ SQL transaction graph |
-| **ARMS** | Distributed traces, JDBC timing, external calls | Phụ thuộc instrumentation và sampling |
-| **SLS** | App/database logs khi được tích hợp | Tránh log SQL literal chứa PII/password |
-| **ActionTrail/CI-CD** | Change history, scale/deploy, quyền, network | Không chỉ ra mọi transaction chạy bên trong DB |
+| **RDS Monitoring and Alerts** | Connections, CPU, memory, IOPS, storage, QPS/TPS, replica metrics | Metric names vary by engine/edition and sampling |
+| **Database Autonomy Service (DAS)** | Sessions, Slow Query Logs, Lock Analysis, Performance Insight | Feature availability varies by region/edition |
+| **SQL Explorer and Audit** | SQL audit, account/client source, and query stats | Requires DAS Enterprise Edition, permissions, and cost budget |
+| **PolarDB Quick Diagnostics** | Per-node sessions, locks/deadlocks, SQL performance | Distinguish writer vs read-only nodes and cluster endpoints |
+| **CloudMonitor** | RDS/compute/network alarms | Lacks full internal SQL transaction graphs |
+| **ARMS** | Distributed traces, JDBC timing, external calls | Depends on instrumentation and sampling |
+| **SLS** | App/database logs when integrated | Avoid logging raw SQL literals with PII/passwords |
+| **ActionTrail/CI-CD** | Change history, scale/deploy events, IAM, networking | Does not inspect internal DB transactions |
 
-Theo tài liệu chính thức cập nhật 2026, **DAS Lock Analysis** hỗ trợ MySQL/PolarDB MySQL theo gói và region; **DAS Performance Insight New** cần điều kiện về engine, bộ nhớ và `performance_schema`; **SQL Explorer and Audit** của RDS MySQL yêu cầu DAS Enterprise ở vùng hỗ trợ. Không giả định mọi menu xuất hiện trong Basic Edition hoặc mọi region.
+Per official docs updated 2026, **DAS Lock Analysis** supports MySQL/PolarDB MySQL on eligible plans and regions; **DAS Performance Insight New** requires matching engine, memory, and `performance_schema`; **SQL Explorer and Audit** for RDS MySQL requires DAS Enterprise in supported regions. Never assume every menu exists in Basic Edition or every region.
 
-## 5. MySQL: kiểm tra connection limits, session và áp lực
+## 5. MySQL: Checking Connection Limits, Sessions, and Pressure
 
-### 5.1. Hai giới hạn không được nhầm
+### 5.1. Two Limits Never to Confuse
 
-- `max_connections`: tổng giới hạn server; vượt sẽ tạo `ERROR 1040`.
-- `max_user_connections` hoặc quota của từng account: một user có thể bị từ chối dù toàn instance còn slot.
+- `max_connections`: global server limit; exceeding it throws `ERROR 1040`.
+- `max_user_connections` or per-account quotas: one DB user can be rejected while the instance still has global slots.
 
-Tài liệu RDS MySQL tháng 8/2026 mô tả hai tham số có thể điều chỉnh qua console/API ở các instance áp dụng; **tăng số connection đòi hỏi thêm memory**, và không giải quyết transaction/SQL chậm.
+August 2026 RDS MySQL docs note both parameters are tunable via console/API on applicable instances; **raising connection limits consumes extra memory** and will not fix slow transactions or SQL.
 
 ~~~sql
--- Chỉ đọc. Chạy từ connection đã được cấp quyền.
+-- Read-only. Run from an authorized connection.
 SELECT
     @@GLOBAL.max_connections AS max_connections,
     @@GLOBAL.max_user_connections AS default_max_user_connections;
@@ -133,21 +133,21 @@ SHOW GLOBAL STATUS LIKE 'Connections';
 SHOW GLOBAL STATUS LIKE 'Aborted_connects';
 ~~~
 
-Cách đọc:
+How to read:
 
-- `Threads_connected` = số session hiện mở, gồm session `Sleep`.
-- `Threads_running` = số thread đang chạy/chờ nội bộ, khác số transaction thành công.
-- `Connections` = bộ đếm cộng dồn connection attempts, **không** phải concurrent connections.
-- `Aborted_connects` hỗ trợ theo dõi lỗi kết nối; cần xem log/metric bổ sung để biết nguyên nhân.
-- Giới hạn per-user thực tế có thể khác mặc định; kiểm tra account configuration cùng DBA.
+- `Threads_connected` = currently open sessions, including `Sleep` sessions.
+- `Threads_running` = threads actively executing/waiting internally, distinct from successful TPS.
+- `Connections` = cumulative counter of connection attempts, **not** concurrent connections.
+- `Aborted_connects` helps track failed connection attempts; pair with logs/metrics to pinpoint causes.
+- Actual per-user limits may override the global default; check account settings with the DBA.
 
-### 5.2. Tổng hợp sessions
+### 5.2. Summarizing Sessions
 
 ~~~sql
--- SHOW PROCESSLIST có thể hiện SQL text; hạn chế chia sẻ raw output.
+-- SHOW PROCESSLIST may display SQL text; restrict sharing raw output.
 SHOW FULL PROCESSLIST;
 
--- Gom theo database account, host và trạng thái.
+-- Group by database account, host, and command state.
 SELECT
     USER AS db_user,
     HOST AS client_host,
@@ -160,22 +160,22 @@ ORDER BY session_count DESC
 LIMIT 30;
 ~~~
 
-Để thấy session của người khác cần quyền phù hợp. Nếu có DB proxy, IP/port trong `PROCESSLIST` có thể là của proxy, không phải Pod. `TIME` phản ánh thời gian ở trạng thái hiện tại, **không** luôn là transaction age. Kết hợp logs/trace với app release và DB user để tìm nguồn.
+Viewing other users' sessions requires appropriate privileges. Behind a DB proxy, `PROCESSLIST` IP/ports reflect the proxy rather than individual Pods. `TIME` measures seconds in the current command state, **not** always transaction age. Correlate logs/traces with app releases and DB accounts to trace the origin.
 
-### 5.3. Nếu server đã cạn kết nối và không login được
+### 5.3. When the Server Is Out of Connections and Rejects Logins
 
-- Dùng **RDS console/DAS Sessions/monitoring** trước để xác nhận 1040 và scope.
-- Xem gần thời điểm đó có HPA/ACK scale-out, batch job, failover/reconnect storm hay deployment mới không.
-- Tạm chặn **retries vô hạn**, giảm tạo connections mới, hoãn batch ít quan trọng hoặc giới hạn request concurrency.
-- Nếu có công cụ quản lý session, chỉ kết thúc **session được xác nhận** và được phê duyệt; một session `Sleep` vẫn có thể đang giữ transaction/lock.
-- Chỉ xem xét tăng instance specification/connection limit sau khi có đủ memory/slot headroom và sửa được nguyên nhân kéo dài connection.
-- Đo lại DB connections, pool pending, transaction success và p95/5xx.
+- Use **RDS console/DAS Sessions/monitoring** first to confirm 1040 and scope.
+- Check recent HPA/ACK scale-outs, batch jobs, failover/reconnect storms, or deploys.
+- Curb **unbounded retries**, slow new connection creation, pause low-priority batches, or cap request concurrency.
+- Using session management tools, terminate only **verified, approved sessions**; a `Sleep` session may still hold an open transaction and locks.
+- Consider upgrading instance specs or `max_connections` only after confirming memory/slot headroom and fixing whatever holds connections open.
+- Re-verify DB connections, pool pending counts, transaction success, and p95/5xx.
 
-**Không restart database hoặc `KILL` tất cả connections như bước đầu.** Hành động diện rộng có thể làm failover, rollback transaction hàng loạt hoặc bão reconnect.
+**Never restart the database or `KILL` all connections as a first step.** Broad resets can trigger failover, massive rollbacks, or reconnect storms.
 
-## 6. Spring Boot/HikariCP: tính budget pool theo số Pod
+## 6. Spring Boot/HikariCP: Sizing Pool Budgets Across Pods
 
-Một `HikariDataSource` nằm trong **mỗi JVM/Pod**. Nếu 18 Pod, mỗi pool tối đa 20 connections, upper bound từ API là **360 connections**; thêm 4 batch workers × 10 = **40**, tổng tối đa **400** chưa gồm DBA, monitoring và dịch vụ khác. RDS có `max_connections=300` là rủi ro cấu hình, không cần chờ đạt 400 mới điều tra.
+One `HikariDataSource` lives in **each JVM/Pod**. With 18 Pods and max pool 20 each, the API's upper bound is **360 connections**; add 4 batch workers × 10 = **40**, reaching **400 max** before DBA, monitoring, or other services. Setting `max_connections=300` on RDS is already a configuration hazard—do not wait until hitting 400 to investigate.
 
 ~~~text
 possible_connections =
@@ -184,16 +184,16 @@ possible_connections =
   + admin_monitoring_and_other_clients
 ~~~
 
-Đây là **upper bound**, không phải số đang mở. Nhưng khi HPA scale-out hoặc failover gây reconnect, upper bound có ý nghĩa để đặt guardrail.
+This is an **upper bound**, not steady-state usage. Still, during HPA scale-out or failover reconnects, upper bounds serve as critical guardrails.
 
-| Triệu chứng | DB server | Pool một Pod | Ý nghĩa |
+| Symptom | DB Server | Pod Pool | Meaning |
 | --- | --- | --- | --- |
-| `Threads_connected` gần `max_connections` | Gần hết slots | Nhiều Pod đang mở connection | Budget tổng hoặc server capacity |
-| DB connections chỉ ~40% max | Còn slots | Active=max, pending tăng | **Pool local** đang tắc |
-| DB connections vừa | Lock waits cao | Active=max | Session bị giữ do lock |
-| DB connections thấp | Không đạt TCP/TLS | Pending/connect errors | Network/proxy/failover |
+| `Threads_connected` near `max_connections` | Nearly out of slots | Many Pods opening connections | Total budget or server capacity |
+| DB connections only ~40% of max | Slots available | Active=max, pending rising | **Local pool** bottleneck |
+| Moderate DB connections | High lock waits | Active=max | Sessions pinned waiting on locks |
+| Low DB connections | Unreachable over TCP/TLS | Pending/connect errors | Network/proxy/failover |
 
-### 6.1. Cấu hình ví dụ
+### 6.1. Example Configuration
 
 ~~~yaml
 spring:
@@ -214,61 +214,61 @@ spring:
     open-in-view: false
 ~~~
 
-Giá trị Hikari timeout/lifetime trong YAML mẫu tính bằng **milliseconds**; endpoint `example.invalid` và secret placeholders không chạy được nếu chưa thay bằng nguồn bí mật được phép (ví dụ secret injection/KMS). Không commit password vào Git.
+Hikari timeouts/lifetimes in the sample YAML are in **milliseconds**; `example.invalid` and secret placeholders must be replaced via approved secret injection/KMS. Never commit passwords to Git.
 
-- `maximum-pool-size` chọn theo concurrency hữu ích và CPU/IOPS của RDS, không tăng để che query chậm.
-- `minimum-idle` phải xét số replica HPA; 30 Pod × min idle 10 tạo hàng trăm idle connections.
-- `connection-timeout` là giới hạn **chờ borrow từ pool**, không phải SQL execution timeout.
-- `max-lifetime` cần nhỏ hơn vòng đời connection tại DB/proxy/network, nhưng không quá ngắn gây tạo lại liên tục.
-- `keepalive-time` có tác dụng cho connection idle theo điều kiện Hikari, không sửa route/SG.
-- `spring.jpa.open-in-view=false` tránh kéo dài persistence context qua web layer; kiểm tra lazy-loading và transaction design.
-- `leak-detection-threshold` chỉ bật tạm khi cần điều tra; log giữ connection lâu **không phải bằng chứng chắc chắn leak**.
+- Size `maximum-pool-size` for useful concurrency and RDS CPU/IOPS, never to mask slow queries.
+- Account for HPA replicas in `minimum-idle`; 30 Pods × min-idle 10 maintains 300 idle connections.
+- `connection-timeout` bounds **waiting to borrow from the pool**, not SQL execution duration.
+- `max-lifetime` should stay shorter than DB/proxy/network connection lifetimes, without being so short it churns connections nonstop.
+- `keepalive-time` refreshes idle connections per Hikari rules; it cannot fix broken routes/SGs.
+- `spring.jpa.open-in-view=false` prevents holding persistence contexts across the web layer; audit lazy loading and transaction boundaries.
+- Enable `leak-detection-threshold` only temporarily for debugging; a long-borrow warning **does not automatically prove a code leak**.
 
-### 6.2. Vì sao connection bị giữ quá lâu?
+### 6.2. Why Are Connections Held Too Long?
 
-- JDBC `Connection`, `Statement`, `ResultSet` không được đóng đúng cách; code thiếu `try-with-resources`.
-- `@Transactional` bao một cuộc gọi HTTP/S3/OSS/SMTP hoặc xử lý file kéo dài.
-- Dùng streaming cursor/lazy loading giữ connection trong lúc serialization.
-- Batch transaction quá lớn, giữ khóa tới cuối.
-- Tạo `DataSource` mới theo request, không quản lý vòng đời pool.
-- Network read timeout/retries kéo dài trong transaction.
-- Self-invocation trong Spring làm `@Transactional` không hoạt động như mong đợi; có thể commit/rollback ngoài dự kiến.
+- Unclosed JDBC `Connection`, `Statement`, or `ResultSet` objects lacking `try-with-resources`.
+- `@Transactional` wrapping slow HTTP/S3/OSS/SMTP calls or heavy file processing.
+- Streaming cursors or lazy loading holding connections open during JSON serialization.
+- Oversized batch transactions holding locks until commit.
+- Instantiating a new `DataSource` per request outside managed pool lifecycles.
+- Long network read timeouts/retries inside an active transaction.
+- Spring self-invocation bypassing `@Transactional` proxies, causing unexpected commit/rollback scopes.
 
-Một nguyên tắc triển khai: thực hiện I/O bên ngoài transaction khi nghiệp vụ cho phép; khi cần bảo đảm consistency giữa database và event, dùng **transactional outbox/idempotency** thay vì giữ DB transaction để chờ API đối tác. Với JDBC thuần, luôn đóng resource theo phạm vi và đo duration của transaction.
+Implementation rule: perform external I/O outside database transactions whenever business semantics permit; when consistency between DB state and events is mandatory, use **transactional outbox/idempotency** rather than holding DB transactions across external API calls. With raw JDBC, scope resources strictly and measure transaction durations.
 
-## 7. MySQL: tăng lock, lock wait timeout và deadlock
+## 7. MySQL: Rising Locks, Lock Wait Timeouts, and Deadlocks
 
-### 7.1. Bốn hiện tượng khác nhau
+### 7.1. Four Distinct Phenomena
 
-| Hiện tượng | Giải thích | Biểu hiện | Cách xử lý ưu tiên |
+| Phenomenon | Explanation | Symptom | Priority Remediation |
 | --- | --- | --- | --- |
-| **Row lock wait** | Transaction A giữ lock, B phải chờ cùng bản ghi/index range | Active sessions chờ, `Lock wait timeout` | Tìm blocker, rút ngắn transaction, index/SQL |
-| **Metadata lock (MDL)** | Một câu DDL cần khóa metadata nhưng transaction/SQL khác chưa thả | `Waiting for table metadata lock`, traffic xếp hàng | Kiểm tra DDL và transaction đang mở, lịch deploy |
-| **Deadlock** | Transaction A chờ B và B chờ A; không thể tự đi tiếp | InnoDB chọn victim, lỗi 1213 | Chuẩn hóa lock order, retry *có giới hạn* |
-| **Long-running transaction** | Transaction chưa commit/rollback dù query hiện tại có thể `Sleep` | Row versions/lock giữ lâu, nhiều waiters | Tìm transaction age, sửa code/job, điều tra owner |
+| **Row lock wait** | Transaction A holds lock; B waits on same row/index range | Active sessions waiting, `Lock wait timeout` | Find blocker, shorten transaction, fix index/SQL |
+| **Metadata lock (MDL)** | DDL needs metadata lock blocked by open transaction/SQL | `Waiting for table metadata lock`, piling traffic | Inspect DDL and open transactions, schedule migrations |
+| **Deadlock** | Transaction A waits on B and B waits on A; unresolvable cycle | InnoDB picks a victim, error 1213 | Standardize lock ordering, *bounded* transaction retries |
+| **Long-running transaction** | Uncommitted/unrolled-back transaction even if session shows `Sleep` | Row versions/locks held long, many waiters | Inspect transaction age, fix code/job, locate owner |
 
-**Đợi khóa không đồng nghĩa deadlock.** Trong lock wait thông thường, transaction có thể đi tiếp khi blocker commit. Deadlock là chu trình chờ, engine chọn một transaction rollback để phá chu trình. Cũng không đồng nhất **deadlock count tăng** với database bị sập: ứng dụng phải kiểm tra retry semantics và tần suất.
+**Waiting on a lock is not a deadlock.** In a normal lock wait, waiting transactions proceed once the blocker commits. A deadlock is a circular wait where the engine aborts one transaction to break the cycle. Nor does a **rising deadlock count** equal a crashed DB: verify application retry semantics and frequency.
 
-### 7.2. Vì sao index ảnh hưởng lock contention?
+### 7.2. Why Indexes Affect Lock Contention
 
-Một câu `UPDATE orders SET status='PAID' WHERE external_ref=?` không có index phù hợp có thể phải đọc nhiều dòng, kéo dài thời gian thực thi và phạm vi lock theo execution plan/engine isolation. Một lệnh update hàng loạt trong một transaction giữ lock đến commit, chặn nhiều requests ngắn khác.
+An `UPDATE orders SET status='PAID' WHERE external_ref=?` lacking a suitable index can scan many rows, stretching execution time and lock scope per the execution plan and isolation level. Bulk updates in a single transaction hold locks until commit, stalling short concurrent requests.
 
-Các biện pháp gốc cần đánh giá:
+Root-cause measures to evaluate:
 
-- Tạo index chọn lọc theo predicate/join/order của query **sau khi đo plan/traffic/write overhead**.
-- Chia DML batch lớn thành các transaction nhỏ hơn có giới hạn và checkpoint.
-- Luôn cập nhật các bản ghi theo **thứ tự nhất quán** khi nhiều transaction cùng chạm bảng/row (giảm một loại deadlock).
-- Giữ transaction càng ngắn càng tốt; không gọi remote API trong transaction khi có thể tránh.
-- Dùng isolation/locking pattern phù hợp business semantics; không hạ isolation tùy tiện để "hết khóa".
-- Thiết kế **optimistic concurrency/version** hoặc queue serialization khi dữ liệu tranh chấp cao.
-- Định kỳ kiểm tra DDL: `ALTER TABLE`/migration có thể chờ MDL rồi chặn cả truy vấn đến sau.
+- Add selective indexes matching query predicates/joins/sorts **after measuring plan, traffic, and write overhead**.
+- Chunk large DML batches into smaller bounded, checkpointed transactions.
+- Always update records in a **consistent order** when multiple transactions touch overlapping rows/tables (eliminating a common deadlock class).
+- Keep transactions as short as possible; keep remote API calls out of transactions wherever feasible.
+- Choose isolation/locking patterns fitting business semantics; never weaken isolation recklessly just to "stop locking."
+- Use **optimistic concurrency/versioning** or serialized queues for hot-contention rows.
+- Audit DDL schedules: `ALTER TABLE`/migrations waiting on MDL can queue all subsequent queries.
 
-### 7.3. SQL chỉ đọc để tìm transaction và lock wait
+### 7.3. Read-Only SQL to Find Active Transactions and Lock Waits
 
-Áp dụng cho MySQL tương thích có `information_schema.innodb_trx`; cần quyền xem theo RDS và phiên bản:
+Applies to compatible MySQL versions with `information_schema.innodb_trx`, subject to RDS privileges and version:
 
 ~~~sql
--- Snapshot transaction đang mở: TRX_QUERY có thể NULL ở session idle.
+-- Snapshot of open transactions: TRX_QUERY may be NULL on idle sessions.
 SELECT
     trx_id,
     trx_mysql_thread_id AS connection_id,
@@ -282,7 +282,7 @@ ORDER BY trx_started
 LIMIT 30;
 ~~~
 
-Đối với **MySQL 8.0**, có thể đọc mối quan hệ blocking qua `performance_schema.data_lock_waits` khi `performance_schema` và instruments phù hợp:
+On **MySQL 8.0**, inspect blocking relationships via `performance_schema.data_lock_waits` when `performance_schema` and instruments are enabled:
 
 ~~~sql
 SELECT
@@ -298,10 +298,10 @@ LEFT JOIN performance_schema.threads AS blockers
 LIMIT 50;
 ~~~
 
-Nếu instance có **MySQL sys schema** và quyền tương ứng, view `sys.innodb_lock_waits` có thể thuận tiện hơn:
+If the **MySQL sys schema** is available with permissions, `sys.innodb_lock_waits` is often more convenient:
 
 ~~~sql
--- Tên cột/view và tính năng phải đối chiếu version/permissions.
+-- Verify column/view names and access against exact version/permissions.
 SELECT
     wait_age,
     waiting_pid,
@@ -314,61 +314,61 @@ ORDER BY wait_age DESC
 LIMIT 20;
 ~~~
 
-**Không áp dụng nguyên cú pháp trên MySQL 5.7.** Với phiên bản cũ, engine có thể dùng `information_schema.innodb_lock_waits`, `innodb_locks` và `innodb_trx`; cách join và quyền khác MySQL 8.0. DAS Lock Analysis có thể cung cấp graph dễ hiểu hơn khi có tính năng/region hỗ trợ.
+**Do not run this exact syntax on MySQL 5.7.** Older versions used `information_schema.innodb_lock_waits`, `innodb_locks`, and `innodb_trx`, with different joins and permissions than MySQL 8.0. DAS Lock Analysis provides a clearer visual graph where supported by edition/region.
 
-**Các giới hạn khi đọc dữ liệu:**
+**Data reading caveats:**
 
-- Một blocker có thể **`Sleep`** nhưng transaction chưa commit; đừng chỉ lọc `COMMAND='Query'`.
-- Một waiting thread có thể chờ một **metadata lock** (DDL) không xuất hiện trong data row lock view; cần kiểm tra `performance_schema.metadata_locks`/DAS/DDL timeline.
-- `trx_query`/`blocking_query` có thể NULL, bị cắt hoặc chứa literal nhạy cảm; log phải được redaction.
-- Snapshot query là **ảnh chụp tại một thời điểm**, lock graph có thể đổi rất nhanh; cần metric và vài mẫu quan sát khi an toàn.
+- A blocker can sit in **`Sleep`** while holding an uncommitted transaction; never filter solely on `COMMAND='Query'`.
+- A thread waiting on a **metadata lock** (DDL) will not appear in InnoDB row-lock views; inspect `performance_schema.metadata_locks`, DAS, and DDL timelines.
+- `trx_query`/`blocking_query` may be NULL, truncated, or contain sensitive literals; redact logs.
+- Snapshot queries show a **point in time**, and lock graphs shift rapidly; sample safely alongside metrics.
 
-### 7.4. Thu thập deadlock evidence
+### 7.4. Capturing Deadlock Evidence
 
 ~~~sql
--- Đầu ra có thể dài và chứa SQL/data literals.
--- Cần đặc quyền phù hợp; chỉ đọc.
+-- Output can be large and contain SQL/data literals.
+-- Requires appropriate privileges; read-only.
 SHOW ENGINE INNODB STATUS;
 ~~~
 
-Trong `LATEST DETECTED DEADLOCK`, đọc transaction IDs, SQL statements, lock mode, index/table và transaction nào bị rollback. DAS **Recent Deadlock Analysis** có thể phân tích **deadlock gần nhất**, không phải toàn bộ quá khứ. Muốn xem trend/log chi tiết thường cần bật tính năng log/edition tương ứng.
+Under `LATEST DETECTED DEADLOCK`, inspect transaction IDs, SQL statements, lock modes, indexes/tables, and which transaction was rolled back. DAS **Recent Deadlock Analysis** inspects the **most recent deadlock**, not complete history. Historical trends/details usually require enabling appropriate logging/editions.
 
-Khi ứng dụng nhận MySQL error **1213**, transaction bị chọn làm victim phải được xử lý như **rollback** và **retry toàn bộ thao tác có thể lặp an toàn**, không chỉ retry một câu UPDATE trong transaction hỏng. Đặt **retry có giới hạn, backoff+jitter**, giữ idempotency key cho nghiệp vụ tạo đơn/thanh toán và ghi log lỗi đủ để điều tra.
+When an app hits MySQL error **1213**, the victim transaction was **rolled back** and must **safely retry the entire logical transaction**, not merely re-run one `UPDATE` on a broken transaction. Enforce **bounded retries, backoff+jitter**, idempotency keys for orders/payments, and diagnostic logging.
 
-Ví dụ ranh giới retry:
+Retry boundary example:
 
 ~~~text
-Client gửi createOrder(orderKey=K)
-  -> Application begin transaction
-  -> UPDATE / INSERT có xung đột
-  -> MySQL deadlock (1213), transaction rollback
-  -> App retry có giới hạn với cùng orderKey=K
-  -> Đảm bảo unique constraint/idempotency xử lý một đơn duy nhất
+Client calls createOrder(orderKey=K)
+  -> Application begins transaction
+  -> Conflicting UPDATE / INSERT
+  -> MySQL deadlock (1213), transaction rolls back
+  -> App runs bounded retry with identical orderKey=K
+  -> Unique constraint/idempotency ensures single order creation
 ~~~
 
-**Không retry vô hạn**, và không gộp toàn bộ lỗi SQL vào nhánh retry: syntax error, permission error, invalid schema hay dữ liệu bị vi phạm ràng buộc phải fail rõ để sửa, không tạo tải lặp.
+**Never retry infinitely**, and never lump every SQL error into retry logic: syntax errors, permission denials, invalid schemas, and constraint violations must fail loudly instead of generating useless load.
 
-### 7.5. Quy tắc trước khi kết thúc blocker
+### 7.5. Rules Before Terminating a Blocker
 
-Khi `blocking_connection` là một session nghi ngờ, cần xác nhận:
+When `blocking_connection` is suspected, confirm:
 
-1. Transaction bắt đầu lúc nào, đang giữ những lock gì, đang xử lý request/job của ai?
-2. Dữ liệu đã ghi trong transaction sẽ rollback nếu terminate? Rollback mất bao lâu?
-3. Có batch/retry nào tự chạy lại và nắm lock lần nữa không?
-4. Có thể hoãn **waiting DDL** thay vì hủy transaction nghiệp vụ không?
-5. DBA/on-call và business owner đã phê duyệt mức gián đoạn chưa?
-6. Có backup, audit log và cảnh báo sau can thiệp không?
+1. When did the transaction start, what locks does it hold, and which request/job owns it?
+2. What written data will roll back if terminated, and how long will rollback take?
+3. Will a batch scheduler or retry immediately re-run and grab the same lock?
+4. Can you defer a **waiting DDL** instead of aborting a live business transaction?
+5. Have the DBA/on-call and business owner approved the disruption?
+6. Are backups, audit logs, and post-action alerts ready?
 
-Lệnh `KILL QUERY <id>` và `KILL CONNECTION <id>` (MySQL) có tác động **khác nhau**; tùy engine/trạng thái, dừng câu SQL không đồng nghĩa đóng toàn bộ transaction và giải phóng mọi lock. Không đưa lệnh kill tự động vào playbook không có xác minh.
+MySQL's `KILL QUERY <id>` and `KILL CONNECTION <id>` have **different effects**; depending on state, killing the active statement may not close the transaction or release all locks. Never put unverified automated kill commands into playbooks.
 
-## 8. RDS PostgreSQL: session, lock và query chậm theo semantics khác
+## 8. RDS PostgreSQL: Different Semantics for Sessions, Locks, and Slow Queries
 
-**Không dùng câu truy vấn `INNODB_TRX` của MySQL trên PostgreSQL**. Engine có SQLSTATE, catalog và khả năng theo dõi riêng.
+**Never run MySQL's `INNODB_TRX` queries on PostgreSQL.** PostgreSQL has its own SQLSTATEs, system catalogs, and observability views.
 
-### 8.1. Kiểm tra connection limit và session
+### 8.1. Checking Connection Limits and Sessions
 
 ~~~sql
--- PostgreSQL; chỉ đọc.
+-- PostgreSQL; read-only.
 SHOW max_connections;
 
 SELECT
@@ -395,14 +395,14 @@ ORDER BY xact_start NULLS LAST
 LIMIT 30;
 ~~~
 
-Trong PostgreSQL, `max_connections` không hoàn toàn là số slot cho mọi ordinary role: còn **reserved connections/privileged slots** tùy version và cấu hình. Lỗi `too many clients already` (SQLSTATE 53300) có thể xảy ra **trước** khi đếm sessions của riêng một database bằng global max. `pg_stat_activity` cho biết nhiều database trong cùng instance; bộ lọc `current_database()` chỉ lấy một DB.
+In PostgreSQL, `max_connections` is not 100% open to ordinary roles: **reserved/superuser slots** are carved out by version and configuration. `too many clients already` (SQLSTATE 53300) can happen **before** per-database session counts hit the global max. `pg_stat_activity` spans all databases in the instance; filtering `current_database()` scopes to one DB.
 
-Đặc biệt, session **`idle in transaction`** khác session `idle`. `idle in transaction` có thể giữ snapshot/locks trong lúc không chạy SQL, gây bloat và chặn DDL. Kiểm tra timeout như `idle_in_transaction_session_timeout` theo chính sách và hiệu ứng lên ứng dụng, không đổi production tùy ý.
+Crucially, **`idle in transaction`** differs from `idle`. `idle in transaction` holds snapshots/locks while running no SQL, causing table bloat and blocking DDL. Check settings like `idle_in_transaction_session_timeout` against org policy and app impact rather than tweaking production casually.
 
-### 8.2. Tìm blocker bằng `pg_blocking_pids`
+### 8.2. Finding Blockers with `pg_blocking_pids`
 
 ~~~sql
--- PostgreSQL, chỉ đọc. Query text chỉ xem với quyền thích hợp.
+-- PostgreSQL, read-only. Inspect query text only with proper authorization.
 SELECT
     a.pid,
     a.usename,
@@ -418,38 +418,38 @@ ORDER BY a.xact_start NULLS LAST
 LIMIT 30;
 ~~~
 
-Chú ý:
+Notes:
 
-- `pg_blocking_pids` trả về process IDs đang chặn; dùng kết hợp `pg_locks`, session owner và SQL text khi điều tra.
-- `wait_event_type='Lock'` là một dấu hiệu; process có thể chờ I/O hoặc thứ khác, cần đọc `wait_event`.
-- `query_sample` có thể chứa dữ liệu thật; không gửi nguyên văn ra kênh không được bảo vệ.
-- Khi SQLSTATE `40P01` (deadlock) xảy ra, PostgreSQL hủy một transaction và app phải retry theo business contract.
-- SQLSTATE `55P03` có thể xuất hiện khi `NOWAIT`/`lock_timeout` khiến không lấy được lock, **không có nghĩa deadlock**.
+- `pg_blocking_pids` returns blocking process IDs; cross-check `pg_locks`, session owners, and SQL text.
+- `wait_event_type='Lock'` is one signal; processes can also wait on I/O or other events—check `wait_event`.
+- `query_sample` may expose live data; never post verbatim to unsecured channels.
+- On SQLSTATE `40P01` (deadlock), PostgreSQL aborts one transaction and the app must retry per business contract.
+- SQLSTATE `55P03` indicates `NOWAIT`/`lock_timeout` failed to acquire a lock—**not necessarily a deadlock**.
 
-### 8.3. DDL lock queue cascade
+### 8.3. DDL Lock Queue Cascade
 
-Ví dụ một session giữ transaction đọc/ghi trên bảng `orders`, một migration chạy `ALTER TABLE orders ...` cần khóa mạnh và phải chờ. Những query tới sau có thể xếp hàng **sau DDL đang chờ**, dù bản thân query đó trước đây chạy song song bình thường.
+Suppose a session holds a read/write transaction on `orders`, and a migration runs `ALTER TABLE orders ...` needing an exclusive lock. Incoming queries pile up **behind the waiting DDL** even though those queries previously ran concurrently without issue.
 
-Tài liệu RDS PostgreSQL năm 2026 mô tả hiện tượng này và đề xuất đặt `lock_timeout` ngắn cho DDL, thử lại có giới hạn trong cửa sổ bảo trì. Một **mẫu thử trong sandbox**:
+2026 RDS PostgreSQL docs describe this cascade and recommend short `lock_timeout` settings on DDL with bounded retries inside maintenance windows. A **sandbox sample**:
 
 ~~~sql
--- Chỉ thực hành trên bảng sandbox, không chạy DDL này ở production.
+-- Practice only on sandbox tables; never run this DDL in production.
 BEGIN;
 SET LOCAL lock_timeout = '500ms';
 ALTER TABLE lab_orders ADD COLUMN note TEXT;
 COMMIT;
 ~~~
 
-Lệnh `SET LOCAL` có phạm vi transaction. Nếu lock không có trong 500 ms, PostgreSQL có thể hủy statement để tránh DDL đứng chặn một hàng dài; transaction lỗi phải ROLLBACK trước khi retry. Ngưỡng phải đo từ workload thực, không áp 500 ms cho mọi hệ.
+`SET LOCAL` scopes to the current transaction. If the lock is not acquired within 500 ms, PostgreSQL aborts the DDL statement so it does not stall a massive queue; roll back the failed transaction before retrying. Measure thresholds against real workloads rather than blindly applying 500 ms everywhere.
 
-**Đừng tự động `pg_terminate_backend` với autovacuum hoặc người dùng** khi chưa hiểu ảnh hưởng. Có thể dùng `pg_cancel_backend` cho câu query trong trường hợp được phê duyệt, nhưng hủy query/connection không thay thế sửa transaction hoặc DDL design.
+**Never automatically run `pg_terminate_backend` on autovacuum or active users** without understanding consequences. Approved `pg_cancel_backend` calls can cancel queries, yet canceling queries/connections never replaces fixing transaction or DDL design.
 
-### 8.4. Thống kê câu SQL của PostgreSQL
+### 8.4. PostgreSQL Statement Statistics
 
-Nếu instance được cấu hình extension `pg_stat_statements` và account đủ quyền:
+If `pg_stat_statements` is enabled and the account has access:
 
 ~~~sql
--- Chỉ có sau khi extension/tính năng được cho phép.
+-- Available only when the extension/feature is enabled.
 SELECT
     queryid,
     calls,
@@ -462,36 +462,36 @@ ORDER BY total_exec_time DESC
 LIMIT 20;
 ~~~
 
-Tên cột/tính năng khác theo PostgreSQL version; phiên bản cũ dùng các tên như `total_time` thay vì `total_exec_time`. Nếu extension chưa bật, dùng RDS Logs/Slow Query Logs, engine metrics, `pg_stat_activity` và những tính năng DAS phù hợp. Không tự bật extension hay log tất cả SQL trên production khi chưa có kế hoạch overhead/bảo mật.
+Column names vary by PostgreSQL version; older releases use `total_time` instead of `total_exec_time`. If unavailable, rely on RDS Logs/Slow Query Logs, engine metrics, `pg_stat_activity`, and DAS features. Never enable extensions or full SQL logging in production without evaluating overhead and security.
 
-## 9. Slow SQL: tìm câu nào thật sự gây tải
+## 9. Slow SQL: Finding What Actually Drives Load
 
-### 9.1. Slow log của RDS MySQL không phải toàn bộ bức tranh
+### 9.1. RDS MySQL Slow Logs Are Not the Full Picture
 
-Trên RDS MySQL, các câu SQL vượt ngưỡng `long_query_time` có thể xuất hiện trong **Slow Query Logs** của RDS/DAS. Tài liệu RDS MySQL cập nhật 2026 mô tả giá trị mặc định thường là **1 giây** và có `log_queries_not_using_indexes` tùy cấu hình.
+On RDS MySQL, statements exceeding `long_query_time` appear in **Slow Query Logs** in RDS/DAS. 2026 RDS MySQL docs note the default threshold is often **1 second**, with `log_queries_not_using_indexes` configurable.
 
-- `SQL template/digest` gom các câu cùng cấu trúc khác literal để tìm workload nặng.
-- `Execution count`: Query 20 ms nhưng chạy 200.000 lần có thể tạo tải lớn hơn một query 5 giây chạy một lần.
-- `Total execution time`: Tổng thời gian CPU/wait từ nhiều executions, giúp xếp hạng tối ưu.
-- `Rows examined / rows sent`: Tỷ lệ rất lớn có thể gợi ý scan/filter không hiệu quả.
-- `Lock wait time`: Phải tách wait khỏi scan/CPU; không phải mọi slow query cần index mới.
-- `Top clients/users`: Nguồn nào phát sinh SQL, liên kết với release/batch.
-- `Timestamps`: Time zone session/DB/system và thời điểm start/end có thể khác theo engine version.
+- `SQL template/digest` groups identical query shapes ignoring literals to pinpoint heavy workloads.
+- `Execution count`: a 20 ms query called 200,000 times generates more total load than a single 5-second query.
+- `Total execution time`: aggregate CPU/wait time across calls, useful for prioritizing fixes.
+- `Rows examined / rows sent`: huge ratios suggest inefficient scans or filtering.
+- `Lock wait time`: separate lock waiting from scan/CPU time; not every slow query needs a new index.
+- `Top clients/users`: trace which app release or batch generates the SQL.
+- `Timestamps`: session/DB/system timezones and start/end reporting can differ across engine versions.
 
-**Các giới hạn:** Slow log chỉ ghi theo ngưỡng/cài đặt, có thể bị trễ, truncate SQL hoặc thiếu events trong tải cực cao. DAS SQL Explorer and Audit cung cấp dữ liệu chi tiết hơn ở edition hỗ trợ; không tự kết luận "không thấy slow SQL" nghĩa mọi truy vấn đều nhanh.
+**Limitations:** slow logs filter by thresholds, can lag, truncate long SQL, or drop events under extreme load. DAS SQL Explorer and Audit gives richer visibility on supported editions; never conclude "no slow SQL in slow logs" proves every query is fast.
 
-### 9.2. Đọc thời điểm và đơn vị đúng
+### 9.2. Aligning Units and Timing
 
-Ví dụ một truy vấn chạy `900 ms` lặp 100 lần trong request; tổng DB wall time có thể nhiều giây dù không câu nào vượt `long_query_time=1s`. Ngược lại, nếu một query bị giữ 10 giây do MDL, thêm index cũng không giải quyết blocker.
+A query averaging `900 ms` executed 100 times per request consumes massive DB wall time while every single query stays below `long_query_time=1s`. Conversely, a query stalled 10 seconds behind an MDL will not speed up from an index.
 
-Tài liệu RDS MySQL lưu ý thống kê slow log có thể dùng **seconds**, còn một số full SQL statistics dùng **milliseconds**. Không gộp biểu đồ khác đơn vị rồi so thẳng.
+RDS MySQL docs note slow logs may report **seconds** while full SQL statistics report **milliseconds**. Never compare charts with mismatched units side by side.
 
-### 9.3. Truy vấn `EXPLAIN` đúng cách
+### 9.3. Using `EXPLAIN` Properly
 
-Chạy trên DB test hoặc production trong phạm vi có quyền và giới hạn tải, ưu tiên `EXPLAIN` **không thực thi** để đọc ước lượng plan:
+On a test DB or authorized/throttled production, prefer non-executing `EXPLAIN` to inspect estimated plans:
 
 ~~~sql
--- Đọc kế hoạch dự kiến, không chạy câu SELECT như một workload.
+-- Inspect estimated plan without running the SELECT as heavy workload.
 EXPLAIN
 SELECT id, status, created_at
 FROM orders
@@ -500,18 +500,18 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-Các trường cần xem: `type`, `possible_keys`, `key`, `rows`, `Extra` (ví dụ `Using filesort` hoặc `Using temporary`) hoặc plan JSON. Với query trên, có thể cân nhắc index phù hợp như `(user_id, created_at)` **sau khi đo selectivity, cardinality, tốc độ write và kích thước index**.
+Inspect `type`, `possible_keys`, `key`, `rows`, `Extra` (e.g., `Using filesort` or `Using temporary`), or JSON plans. For this query, consider a composite index like `(user_id, created_at)` **after evaluating selectivity, cardinality, write overhead, and index size**.
 
-- `EXPLAIN ANALYZE` (MySQL 8.0, PostgreSQL) **thực sự chạy** câu query; có thể tốn thời gian, tài nguyên, giữ lock hoặc gây tác dụng phụ đối với DML. Không dùng trên query phá dữ liệu production để "xem plan".
-- Query plan thay đổi theo bind parameters, statistics, table size, optimizer và cache; cần so plan của lúc tốt/xấu.
-- Một index mới tăng overhead ghi, disk và DDL lock; review trước khi tạo.
-- `ANALYZE TABLE`/`ANALYZE` có tác động đến statistics và tải; chỉ làm có kế hoạch, không phải lệnh chữa mọi query chậm.
-- Không tự động chạy `OPTIMIZE TABLE`, rebuild index hoặc `ALTER TABLE` trên table lớn giữa sự cố nếu chưa biết lock/IO impact.
+- `EXPLAIN ANALYZE` (MySQL 8.0, PostgreSQL) **actually executes** the query; it consumes time/resources, acquires locks, and triggers DML side effects. Never run it on destructive production DML just to "peek at the plan."
+- Plans shift with bind values, table statistics, data volume, optimizer versions, and caches; compare good vs bad periods.
+- Every new index increases write overhead, disk usage, and DDL locking; review before adding.
+- `ANALYZE TABLE`/`ANALYZE` affects statistics and load; schedule carefully rather than treating it as a cure-all.
+- Never run `OPTIMIZE TABLE`, index rebuilds, or large `ALTER TABLE` commands mid-outage without knowing lock/IO impact.
 
-### 9.4. MySQL Performance Schema digest (nếu bật)
+### 9.4. MySQL Performance Schema Digests (If Enabled)
 
 ~~~sql
--- Đọc số liệu cộng dồn kể từ khi instrumentation/reset.
+-- Cumulative counters since instrumentation started or last reset.
 SELECT
     DIGEST_TEXT,
     COUNT_STAR AS calls,
@@ -525,26 +525,26 @@ ORDER BY SUM_TIMER_WAIT DESC
 LIMIT 20;
 ~~~
 
-Đơn vị các timer trong Performance Schema thường là **picoseconds**; chia `10^12` để ra giây, `10^9` để ra mili-giây. View chỉ có dữ liệu nếu instrumentation có bật và có quyền; số liệu có thể bị giới hạn/reset/truncate theo cấu hình, không phải dữ liệu lịch sử vô hạn. Nếu instance không cho bật Performance Schema, dùng DAS/slow log và metrics có sẵn.
+Performance Schema timers are normally in **picoseconds**; divide by $10^{12}$ for seconds and $10^9$ for milliseconds. Data exists only when instrumentation is enabled and permitted; tables may cap/reset/truncate rows rather than keeping infinite history. If Performance Schema is unavailable, rely on DAS/slow logs and existing metrics.
 
-### 9.5. Phân loại slow SQL trước khi sửa
+### 9.5. Classify Slow SQL Before Fixing
 
-| Triệu chứng | Bằng chứng | Hướng khắc phục |
+| Symptom | Evidence | Remediation Direction |
 | --- | --- | --- |
-| Scan nhiều rows, trả ít rows | `rows_examined≫rows_sent`, full scan | Index/predicate/query rewrite, partition khi hợp lý |
-| Nhiều executions rất nhỏ | Calls cao, total time cao | Batch/N+1 fix, caching đúng semantics, giảm round trips |
-| Sort/temp disk nhiều | `Using filesort`/temp table, IOPS | Composite index, phân trang, memory/plan tuning |
-| Lock wait time cao | Blocking graph, CPU vừa/thấp | Rút ngắn transaction/DDL, lock order |
-| DB CPU/IOPS sát giới hạn | RDS resource metrics cao | Giảm scan/requests, scale specification nếu cần |
-| DB execution ổn nhưng app p95 cao | Pool pending/network spans | Hikari/pool/network/remote dependencies |
-| Query chỉ chậm sau deploy | SQL digest/plan khác, data growth | Regression review, revert query/plan theo change |
-| Read replica lag | Lag cao/reader overload | Workload routing, lag-aware reads, writer consistency |
+| Scans many rows, returns few | `rows_examined >> rows_sent`, full scan | Indexes/predicates/query rewrites, partitioning where appropriate |
+| Many tiny executions | High calls, high total time | Batching/N+1 fixes, semantically safe caching, fewer round trips |
+| Heavy sort/temp disk | `Using filesort`/temp tables, high IOPS | Composite indexes, keyset pagination, memory/plan tuning |
+| High lock wait time | Blocking graph, low/moderate CPU | Shorten transactions/DDL, consistent lock order |
+| DB CPU/IOPS near limit | High RDS resource metrics | Cut scans/requests, scale specs if justified |
+| DB execution fast yet app p95 high | Pool pending/network spans | Hikari/pool/network/external dependencies |
+| Slow only after deploy | Different SQL digest/plan, data growth | Regression review, revert query/plan per change |
+| Read replica lag | High lag/overloaded reader | Workload routing, lag-aware reads, writer consistency |
 
-Khi query tốn thời gian do lock, **tìm blocker trước**, không tự động tạo index. Khi query nhanh riêng lẻ nhưng request gọi 100 lần, **giảm số round trips** có thể hiệu quả hơn tăng DB size.
+When a query stalls on locks, **find the blocker first** instead of blindly adding indexes. When individual queries are fast yet one request runs 100 of them, **cutting round trips** beats upsizing the database.
 
-## 10. Phân rã latency: pool, network hay SQL?
+## 10. Breaking Down Latency: Pool, Network, or SQL?
 
-Một HTTP request chậm có thể chờ **mượn connection**, **kết nối TCP/TLS**, **network round trips**, **lock**, **SQL execution** hoặc **đọc result set**. Hãy đo riêng từng phần.
+An HTTP request can stall on **borrowing a connection**, **TCP/TLS handshakes**, **network round trips**, **locks**, **SQL execution**, or **reading result sets**. Measure each segment separately.
 
 ~~~mermaid
 sequenceDiagram
@@ -565,112 +565,112 @@ sequenceDiagram
     A-->>C: Response
 ~~~
 
-| Timeout | Cấp | Cần nhớ |
+| Timeout | Layer | Key Note |
 | --- | --- | --- |
-| Hikari `connectionTimeout` | JVM pool | Thời gian chờ **mượn** connection, không phải SQL execution |
-| Driver `connectTimeout` | TCP/JDBC | Thời gian thiết lập connection |
-| Driver `socketTimeout` | Network read | Có thể hết thời gian khi DB/route chậm |
-| Statement/query timeout | SQL client/DB | Thời gian chạy statement |
-| MySQL `innodb_lock_wait_timeout` | InnoDB row locks | Khác tham số metadata `lock_wait_timeout` |
-| PostgreSQL `lock_timeout` | PostgreSQL lock acquire | Khác `statement_timeout` |
-| PostgreSQL `idle_in_transaction_session_timeout` | PostgreSQL transaction idle | Có thể cắt session giữ transaction lâu |
-| ALB/HTTP/client timeout | End-to-end request | Có thể client bỏ cuộc dù DB vẫn đang chạy |
+| Hikari `connectionTimeout` | JVM pool | Time spent waiting to **borrow** a connection, not SQL execution |
+| Driver `connectTimeout` | TCP/JDBC | Time to establish TCP connection |
+| Driver `socketTimeout` | Network read | Fires if DB/network stalls mid-response |
+| Statement/query timeout | SQL client/DB | Time spent running the statement |
+| MySQL `innodb_lock_wait_timeout` | InnoDB row locks | Distinct from metadata `lock_wait_timeout` |
+| PostgreSQL `lock_timeout` | PostgreSQL lock acquire | Distinct from `statement_timeout` |
+| PostgreSQL `idle_in_transaction_session_timeout` | PostgreSQL idle transaction | Terminates sessions holding open transactions too long |
+| ALB/HTTP/client timeout | End-to-end request | Client may drop while DB keeps running |
 
-Thiết kế các timeout theo **SLO và retry budget**. Giảm timeout mà không có backoff/idempotency có thể làm tăng số request vô ích; tăng timeout để che lock có thể giữ connection đến hết pool.
+Align timeouts with **SLOs and retry budgets**. Shrinking timeouts without backoff/idempotency multiplies wasted work; raising timeouts to hide locks holds connections until the pool dries up.
 
-### 10.1. Khi lỗi do endpoint/VPC/failover thay vì SQL
+### 10.1. When Errors Come from Endpoint/VPC/Failover Instead of SQL
 
-- Kiểm tra RDS event, primary/replica switchover, maintenance, network/SG/whitelist changes.
-- Xác định app dùng đúng **private VPC endpoint** ở region/VPC có route phù hợp; không mở public database để xử lý tạm mà không đánh giá bảo mật.
-- Kiểm tra DNS caching của JVM/containers, TLS truststore, chứng chỉ và credential rotation.
-- Nếu qua DB proxy, phân biệt front-end client sessions và backend sessions; pooling có thể thay đổi session semantics.
-- Kiểm tra request traffic retry/backoff sau failover, tránh toàn bộ Pod reconnect cùng một lúc.
-- TCP connect thành công chưa chứng minh SQL/auth hợp lệ; dùng kiểm tra đọc đơn giản với quyền thấp từ vị trí mạng tương đương ứng dụng.
+- Check RDS events, primary/replica switchovers, maintenance, and network/SG/whitelist changes.
+- Confirm the app uses the exact **private VPC endpoint** in a routed region/VPC; never open public DB access as a quick fix without security review.
+- Check JVM/container DNS caching, TLS truststores, certificates, and credential rotations.
+- Behind a DB proxy, separate front-end client sessions from backend sessions; pooling alters session semantics.
+- Verify post-failover retry/backoff so all Pods do not reconnect simultaneously.
+- Successful TCP connect does not prove SQL/auth works; run a simple low-privilege read test from an equivalent network position.
 
-## 11. PolarDB, database proxy và các giới hạn engine
+## 11. PolarDB, Database Proxies, and Engine Boundaries
 
-| Nền tảng | Điểm đặc thù |
+| Platform | Distinguishing Features |
 | --- | --- |
-| **ApsaraDB RDS MySQL** | `max_connections`, processlist, InnoDB locks, RDS/DAS metrics theo edition |
-| **PolarDB for MySQL** | Cluster endpoint, writer và read-only nodes, proxy/pooling, Quick Diagnostics |
-| **RDS PostgreSQL** | `pg_stat_activity`, `pg_blocking_pids`, SQLSTATE, autovacuum và PostgreSQL lock modes |
-| **MySQL self-managed trên ECS** | Quyền OS/mysqld logs, filesystem, binlogs, tuning khác managed RDS |
-| **Database proxy** | Session mapping/pooling ảnh hưởng theo dõi IP và prepared statements |
+| **ApsaraDB RDS MySQL** | `max_connections`, processlist, InnoDB locks, RDS/DAS metrics by edition |
+| **PolarDB for MySQL** | Cluster endpoints, writer and read-only nodes, proxy/pooling, Quick Diagnostics |
+| **RDS PostgreSQL** | `pg_stat_activity`, `pg_blocking_pids`, SQLSTATEs, autovacuum, and PostgreSQL lock modes |
+| **Self-managed MySQL on ECS** | Direct OS/`mysqld` logs, filesystem, binlogs, tuning different from managed RDS |
+| **Database proxy** | Session mapping/pooling affects client IP visibility and prepared statements |
 
-Theo tài liệu PolarDB tháng 8/2026, Quick Diagnostics cung cấp thông tin sessions theo user/source/database, transaction duration, query state và quản lý session. Một proxy dùng **transaction-level pooling** có thể giữ/pin backend connection trong những trường hợp dùng temporary tables, user variables hoặc session-level prepared statements; không tự thay session pooling như một cách "sửa SQL chậm".
+Per August 2026 PolarDB docs, Quick Diagnostics surfaces sessions by user/source/database, transaction duration, query state, and session controls. Proxies using **transaction-level pooling** can pin backend connections when using temp tables, user variables, or session-level prepared statements; never toggle session pooling blindly as a "slow SQL fix."
 
-**Các điều kiện cần kiểm tra:** DAS Lock Analysis/Performance Insight yêu cầu region/engine/edition/performance_schema phù hợp; `performance_schema.data_lock_waits` của MySQL 8 không tồn tại giống như vậy ở MySQL 5.7; Postgres không dùng InnoDB. Mọi câu SQL cần được lựa chọn theo engine/version.
+**Checks to verify:** DAS Lock Analysis/Performance Insight requires matching region/engine/edition/`performance_schema`; MySQL 8's `performance_schema.data_lock_waits` does not exist identically in MySQL 5.7; PostgreSQL does not use InnoDB. Always match SQL diagnostics to the exact engine and version.
 
-## 12. Biện pháp giảm tải theo mức rủi ro
+## 12. Load-Shedding Measures by Risk Level
 
-| Biện pháp | Khi phù hợp | Rủi ro cần quản trị |
+| Measure | When Appropriate | Risk to Manage |
 | --- | --- | --- |
-| Khoanh vùng và lấy evidence | Luôn luôn | Hạn chế SQL diagnostics nặng khi RDS đã quá tải |
-| Hoãn batch non-critical | Một job giữ lock/đấu I/O | Cần checkpoint/resume; tránh mất công việc |
-| Giới hạn API concurrency/retries | Retry storm, pool saturation | Có thể giảm throughput, cần giữ luồng quan trọng |
-| Sửa pool budget/HPA | Tổng max connections các replica vượt DB budget | Pool quá nhỏ lại tăng pending |
-| Rút transaction, giảm batch size | Row locks dài, DDL chặn | Bảo đảm transaction boundaries, idempotency |
-| Tối ưu SQL/index | Rows scanned cao, slow query digest nặng | DDL có thể gây lock/write overhead/chi phí |
-| DAS SQL throttling nếu hỗ trợ | Một SQL template gây tải lớn | Có thể làm chậm/chặn nghiệp vụ |
-| Kết thúc **session cụ thể** | Blocker được xác minh, được phê duyệt | Rollback, retry storm, mất tiến độ batch |
-| Scale RDS/đổi `max_connections` | Capacity giới hạn thực đã chứng minh | Memory, giá, cấu hình/failover |
-| Restart/failover thủ công | Phương án cuối trong sự cố nghiêm trọng | Gây gián đoạn toàn dịch vụ, không sửa lỗi code |
+| Isolate & gather evidence | Always | Avoid heavy diagnostic SQL on already saturated RDS |
+| Defer non-critical batches | One job holds locks/saturates I/O | Needs checkpoint/resume to prevent lost work |
+| Cap API concurrency/retries | Retry storms, pool saturation | Lowers peak throughput; protect critical paths |
+| Adjust pool budget/HPA | Sum of replica max pools exceeds DB budget | Too-small pools spike borrow waits |
+| Shorten transactions, shrink batches | Long row locks, blocking DDL | Preserve transaction boundaries and idempotency |
+| Tune SQL/indexes | High rows scanned, heavy slow digests | DDL locking, write overhead, cost |
+| DAS SQL throttling (if supported) | One SQL digest saturates instance | Can slow/reject business traffic |
+| Terminate **specific session** | Verified blocker with approval | Rollbacks, retry storms, lost batch progress |
+| Scale RDS / tune `max_connections` | Proven genuine capacity shortfall | Memory, cost, config/failover impact |
+| Manual restart/failover | Last resort in severe incidents | Full service disruption; leaves code bugs unfixed |
 
-Các hành động `KILL QUERY`/`KILL CONNECTION` của MySQL hoặc `pg_cancel_backend`/`pg_terminate_backend` của PostgreSQL phải theo **runbook DBA**, biết transaction sẽ bị ảnh hưởng và có approval. Dừng câu query không phải lúc nào cũng giải phóng toàn bộ khóa nếu transaction vẫn mở. Với transaction lớn, rollback có thể mất thời gian.
+MySQL `KILL QUERY`/`KILL CONNECTION` or PostgreSQL `pg_cancel_backend`/`pg_terminate_backend` must follow the **DBA runbook** with impact assessment and approval. Stopping one statement does not always release locks if the transaction stays open, and large rollbacks take time.
 
-### 12.1. Ba kịch bản điển hình
+### 12.1. Three Typical Scenarios
 
-**Kịch bản A — Server connection gần full, nhiều idle sessions.** Xem tổng pool budget (replicas × max), HPA events và `Sleep` sessions. Thử giảm `minimum-idle`/max pool hoặc batch concurrency sau kiểm thử; giữ DBA/admin headroom. Nếu query/lock vẫn chậm thì sửa gốc, không chỉ cắt pool.
+**Scenario A — Server connections near full, many idle sessions.** Check total pool budget (replicas × max), HPA events, and `Sleep` sessions. Test lowering `minimum-idle`/max pool or batch concurrency while preserving DBA headroom. If queries/locks remain slow, fix the root cause rather than merely shrinking pools.
 
-**Kịch bản B — Một batch transaction chặn 100 requests.** Ghi blocker/transaction age, xác minh owner và data touched. Tạm ngăn batch mới, quyết định chờ/commit/rollback/terminate theo người phụ trách. Sau ổn định, chia transaction nhỏ hơn, thêm indexes hợp lý và đặt lock ordering.
+**Scenario B — One batch transaction blocks 100 requests.** Record blocker/transaction age, confirm owner and touched rows. Pause new batches and decide commit/rollback/terminate with the owner. Once stable, chunk transactions, add selective indexes, and enforce lock ordering.
 
-**Kịch bản C — CPU/IOPS cao, SQL quét nhiều rows.** Thu SQL digest/plan và baseline, thử rewrite/index tại staging có data shape giống production, kiểm tra read/write tradeoff, rollout có maintenance policy và đo lại business SLO. Nếu RDS vẫn resource-saturated sau tối ưu, cân nhắc scale đúng bottleneck.
+**Scenario C — High CPU/IOPS, SQL scanning many rows.** Capture SQL digests/plans and baselines, test rewrites/indexes in staging with production-like data shapes, weigh read/write trade-offs, roll out under maintenance rules, and re-measure business SLIs. Scale RDS only if load remains saturated post-tuning.
 
-## 13. Dashboard và cảnh báo chủ động
+## 13. Dashboards and Proactive Alerting
 
-| Tầng | Metric/cảnh báo | Lý do |
+| Layer | Metrics / Alerts | Reason |
 | --- | --- | --- |
-| HTTP/business | 5xx, p95/p99, order success, payment flow, queue lag | Đo tác động tới khách hàng |
-| HikariCP | Active, idle, pending, borrow latency, timeout count | Biết Pod nào bị cạn pool |
-| DB connection | Threads_connected/active/max, by user/host, errors | Phân biệt server saturation và local pool |
-| Locks | Waiters/blockers, transaction age, deadlocks, MDL waits | Phát hiện lock chain sớm |
-| SQL | Slow log count, SQL digest total time, rows examined | Xếp hạng truy vấn gây tải |
-| DB resources | CPU, memory, IOPS/storage, TPS/QPS, replication lag | Biết giới hạn công suất hoặc đọc replica bị trễ |
-| Network/changes | TCP resets, failover, route/SG, HPA/release markers | Liên kết thời điểm lỗi và thay đổi |
+| HTTP/business | 5xx, p95/p99, order success, payment flow, queue lag | Measure customer impact |
+| HikariCP | Active, idle, pending, borrow latency, timeout count | Spot which Pod exhausted its pool |
+| DB connections | `Threads_connected`/active/max by user/host, errors | Separate server saturation from local pools |
+| Locks | Waiters/blockers, transaction age, deadlocks, MDL waits | Catch lock chains early |
+| SQL | Slow log counts, SQL digest total time, rows examined | Rank load-driving queries |
+| DB resources | CPU, memory, IOPS/storage, TPS/QPS, replication lag | Spot capacity caps or lagging read replicas |
+| Network/changes | TCP resets, failovers, route/SG, HPA/release markers | Correlate timing with changes |
 
-Ví dụ **ngưỡng khởi tạo** cần hiệu chỉnh theo baseline:
+Illustrative **starting thresholds** to calibrate against baselines:
 
-- Connection utilization duy trì **70–80%** và tăng nhanh, kèm pending/5xx hoặc cạn headroom.
-- Hikari pending kéo dài và borrow p95 tăng; không chỉ alert mỗi khi active=max một lần.
-- Transaction tuổi quá yêu cầu của nghiệp vụ (ví dụ >30 giây) hoặc số waiters tăng liên tục.
-- Deadlock rate cao hơn baseline sau một release.
-- Slow SQL total time hoặc rows examined tăng trong khi QPS không đổi.
-- CPU/IOPS đụng trần kèm p95 xấu; không tự coi CPU cao là sự cố khi SLO vẫn đạt.
-- Lỗi JDBC/TLS/connect tăng đồng thời sau failover hoặc secret rotation.
+- Connection utilization sustained at **70–80%** and climbing, paired with pending/5xx or shrinking headroom.
+- Sustained Hikari pending counts and rising borrow p95—avoid alerting on a single transient `active=max`.
+- Transaction age exceeding business bounds (e.g., >30s) or steadily climbing waiter counts.
+- Deadlock rate spiking above baseline post-release.
+- Slow SQL total time or `rows_examined` climbing at constant QPS.
+- CPU/IOPS hitting ceilings alongside degraded p95—do not auto-page on high CPU while SLOs pass.
+- Synchronized JDBC/TLS/connect errors right after failover or secret rotation.
 
-Không có **một ngưỡng dùng chung** cho mọi RDS instance; phải tính traffic, engine, connection cap, nửa đêm/ngày cao điểm và độ trễ thu thập telemetry. Bảo vệ query text/literals trong SQL Explorer, processlist, traces, logs bằng redaction và RBAC.
+No **single universal threshold** fits every RDS instance; account for traffic, engine, connection caps, peak vs off-peak windows, and telemetry lag. Protect query text/literals in SQL Explorer, processlists, traces, and logs via redaction and RBAC.
 
-## 14. Incident mẫu: pool hết do transaction giữ khóa
+## 14. Sample Incident: Pool Exhausted by Lock-Holding Transaction
 
-### 14.1. Timeline giả lập
+### 14.1. Simulated Timeline
 
-| Thời điểm UTC+7 | Quan sát | Diễn giải |
+| Time (UTC+7) | Observation | Interpretation |
 | --- | --- | --- |
-| 10:00 | Deploy mới, HPA 6 → 18 Pod | Upper bound connection tăng |
-| 10:03 | Batch `settlement-reconcile` mở transaction UPDATE dài | Có thể tạo row locks |
-| 10:05 | RDS 270/300 connections; CPU 55% | Không phải CPU saturation rõ ràng |
-| 10:06 | Nhiều lock waits >15 giây | Có wait graph |
-| 10:07 | Hikari active=max, pending tăng | Pool bị giữ connection |
-| 10:08 | HTTP 5xx 8%, order p95 8 giây | Business impact nghiêm trọng |
-| 10:10 | DBA xác minh blocker và tạm ngừng batch theo quy trình | Cần xét commit/rollback |
-| 10:15 | Waits/pending giảm, order API phục hồi | Giả thuyết được củng cố |
+| 10:00 | New deploy, HPA scales 6 → 18 Pods | Connection upper bound rises |
+| 10:03 | Batch `settlement-reconcile` opens long UPDATE transaction | Potential row locks |
+| 10:05 | RDS 270/300 connections; CPU 55% | Not obvious CPU saturation |
+| 10:06 | Multiple lock waits >15 seconds | Wait graph forming |
+| 10:07 | Hikari active=max, pending climbing | Connections pinned waiting |
+| 10:08 | HTTP 5xx 8%, order p95 8 seconds | Severe business impact |
+| 10:10 | DBA verifies blocker and pauses batch per procedure | Assess commit/rollback |
+| 10:15 | Waits/pending drop, order API recovers | Hypothesis supported |
 
-Root cause không nên ghi đơn thuần "thiếu connection" khi evidence cho thấy **transaction batch giữ lock, pool bị cạn như hậu quả**. HPA pool budget lớn là **contributing factor**; không có cảnh báo transaction age là **detection gap**.
+Root cause should not simply read "insufficient connections" when evidence shows **a batch transaction held locks, exhausting the pool as a consequence**. Oversized HPA pool budgets were a **contributing factor**, and missing transaction-age alerts were a **detection gap**.
 
-### 14.2. Biên bản incident
+### 14.2. Incident Record
 
 ~~~yaml
-# Dữ liệu giả lập; không phải API RDS/DAS.
+# Simulated record; not an RDS/DAS API format.
 incident_id: INC-20261129-ORDERS-DB
 service: orders-api
 database:
@@ -700,26 +700,26 @@ prevent:
 status: pending_post_incident_review
 ~~~
 
-Một incident record thật phải dẫn tới metrics snapshot, query digest đã che PII, release IDs, approved actions, người thực thi và bằng chứng phục hồi. Không coi trùng thời điểm là quan hệ nhân quả nếu chưa xác minh transaction/lock graph.
+Real incident records must link to metric snapshots, PII-redacted query digests, release IDs, approved actions, operators, and recovery proof. Never treat coincidence in timestamps as causation without verifying transaction/lock graphs.
 
-## 15. Bài thực hành: tạo và xử lý tình huống trong sandbox
+## 15. Hands-On Lab: Reproducing and Resolving Scenarios in a Sandbox
 
-**Mục tiêu:** Tái hiện lock wait, quan sát session và đọc `EXPLAIN` mà **không gây tác động lên production**. Chỉ sử dụng một RDS/ECS hoặc MySQL/PostgreSQL sandbox được phép, bảng giả, dữ liệu không nhạy cảm và account riêng. Nếu không có quyền tạo môi trường tính phí, phân tích mẫu logs/SQL/diagrams trên giấy; ghi `not_executed` cho thao tác chưa chạy.
+**Goal:** reproduce lock waits, inspect sessions, and read `EXPLAIN` **without impacting production**. Use only an authorized RDS/ECS or MySQL/PostgreSQL sandbox, dummy tables, non-sensitive data, and a dedicated account. If lacking permissions for paid environments, analyze sample logs/SQL/diagrams on paper and mark unexecuted steps `not_executed`.
 
-### 15.1. Chuẩn bị
+### 15.1. Preparation
 
-1. Một MySQL 8 sandbox hoặc môi trường test tương đương với ít nhất **hai sessions riêng** (Session A, Session B), quyền tạo bảng trong schema thử nghiệm.
-2. App Spring Boot test sử dụng HikariCP hoặc một script tạo vài connections; **không** tăng request vào RDS production.
-3. Có quyền xem `SHOW GLOBAL STATUS` và những performance-schema/sys views được phép; nếu không có, dùng ảnh minh họa/DAS console.
-4. Đặt một `lab_id`, thời điểm UTC, owner, timebox 15 phút, script cleanup và budget cho tài nguyên cloud.
-5. Ghi số liệu baseline: connections, QPS, CPU, lock waits, app p95, Hikari active/idle/pending. Không mở nhiều clients nếu instance test đang dùng chung.
+1. One MySQL 8 sandbox or equivalent test instance with at least **two separate sessions** (Session A, Session B) and table creation rights in a test schema.
+2. A test Spring Boot app using HikariCP or a small connection-holding script—**never** drive extra requests against production RDS.
+3. Access to `SHOW GLOBAL STATUS` and permitted performance-schema/sys views (or DAS console screenshots if unavailable).
+4. Set a `lab_id`, UTC window, owner, 15-minute timebox, cleanup script, and cloud budget.
+5. Capture baseline metrics: connections, QPS, CPU, lock waits, app p95, Hikari active/idle/pending. Avoid heavy concurrency on shared test instances.
 
-### 15.2. Lab A — Tạo row lock wait trên MySQL
+### 15.2. Lab A — Inducing Row Lock Wait on MySQL
 
-**Chỉ chạy trong schema sandbox**, không dùng tên bảng `orders` production. Chuẩn bị một bảng test nhỏ:
+**Run strictly in the sandbox schema**; never use the production `orders` table name. Set up a small test table:
 
 ~~~sql
--- Chỉ chạy trên schema thử nghiệm có thể xóa; đây là DDL/DML có thay đổi.
+-- Run only in a disposable test schema; mutating DDL/DML.
 CREATE TABLE lab_lock_orders (
     id BIGINT PRIMARY KEY,
     user_id BIGINT NOT NULL,
@@ -730,7 +730,7 @@ INSERT INTO lab_lock_orders (id, user_id, status)
 VALUES (1, 100, 'NEW'), (2, 100, 'NEW');
 ~~~
 
-**Session A** giữ khóa trên row `id=1`:
+**Session A** locks row `id=1`:
 
 ~~~sql
 START TRANSACTION;
@@ -739,11 +739,11 @@ UPDATE lab_lock_orders
 SET status = 'PROCESSING'
 WHERE id = 1;
 
--- Giữ transaction mở trong thời gian lab có kiểm soát.
+-- Hold transaction open briefly within controlled lab window.
 SELECT CONNECTION_ID() AS session_a_id;
 ~~~
 
-**Session B** ở terminal/connection khác cố cập nhật cùng row:
+**Session B** in a second terminal tries updating the same row:
 
 ~~~sql
 SET SESSION innodb_lock_wait_timeout = 3;
@@ -753,51 +753,51 @@ UPDATE lab_lock_orders
 SET status = 'DONE'
 WHERE id = 1;
 
--- Có thể nhận MySQL 1205 sau khoảng 3 giây.
--- Dù UPDATE lỗi, vẫn đóng transaction ở session này:
+-- Expect MySQL 1205 after ~3 seconds.
+-- Even after UPDATE errors, close the transaction in this session:
 ROLLBACK;
 ~~~
 
-Trong lúc B chờ, một người quan sát thứ ba (nếu có) hoặc RDS/DAS console có thể xem session/lock graph. Sau khi ghi bằng chứng, **Session A phải kết thúc**:
+While B waits, a third observer (or RDS/DAS console) inspects the session/lock graph. Once evidence is recorded, **Session A must close**:
 
 ~~~sql
 ROLLBACK;
 
--- Khi chắc chắn không còn transaction lab đang mở,
--- kiểm tra dữ liệu trong sandbox:
+-- Only after confirming no lab transactions remain open,
+-- verify sandbox table state:
 SELECT * FROM lab_lock_orders ORDER BY id;
 ~~~
 
-**Bài học:** `UPDATE` ở B có thể fail vì row lock của A dù CPU database thấp; nếu B có nhiều requests tương tự, pool kết nối sẽ đầy vì các connection bị giữ trong lúc chờ. MySQL `innodb_lock_wait_timeout` tính cho các **InnoDB row lock waits** theo cấu hình; đây không phải giải pháp tổng quát cho metadata lock.
+**Lesson:** Session B's `UPDATE` fails on Session A's row lock even with low DB CPU; under high concurrency, connection pools fill up while threads wait. MySQL's `innodb_lock_wait_timeout` governs **InnoDB row lock waits** per configuration, not metadata locks.
 
-### 15.3. Lab B — Phân biệt deadlock với lock wait
+### 15.3. Lab B — Distinguishing Deadlocks from Lock Waits
 
-**Không cần cố tạo deadlock hàng loạt.** Vẽ hai transaction giả định:
+**No need to trigger mass deadlocks.** Diagram two hypothetical transactions:
 
 ~~~text
 Transaction A: UPDATE row 1 -> UPDATE row 2
 Transaction B: UPDATE row 2 -> UPDATE row 1
 
-Tại thời điểm cả hai giữ lock đầu và chờ lock thứ hai:
+When both hold their first lock and request the second:
   A waits for B
-  B waits for A  => cycle, database chọn victim.
+  B waits for A  => cycle; database aborts a victim.
 ~~~
 
-Trên DB test, có thể chạy có kiểm soát bằng hai sessions nếu được phép, nhưng không cần thao tác này để đạt mục tiêu bài. Câu hỏi: vì sao MySQL 1213 khác 1205? Vì sao thứ tự khóa bản ghi nhất quán và retry transaction có idempotency làm giảm rủi ro?
+In a test DB, you may run this safely across two sessions if allowed, though it is optional for learning goals. Questions: why does MySQL 1213 differ from 1205? Why do consistent lock ordering and idempotent transaction retries mitigate the risk?
 
-### 15.4. Lab C — Truy vấn và index trong sandbox
+### 15.4. Lab C — Queries and Indexes in the Sandbox
 
-Dùng bảng test `lab_lock_orders` của bước A. Trước khi thay index:
+Use `lab_lock_orders` from Lab A. Before adding an index:
 
 ~~~sql
--- Chỉ đọc plan, không thực thi workload phân tích lớn.
+-- Inspect plan only; do not run heavy analytical loads.
 EXPLAIN
 SELECT id, status
 FROM lab_lock_orders
 WHERE user_id = 100
 ORDER BY id DESC;
 
--- Chỉ sandbox: tạo index để so sánh plan.
+-- Sandbox only: add index to compare plans.
 CREATE INDEX idx_lab_lock_orders_user_id_id
 ON lab_lock_orders (user_id, id);
 
@@ -808,14 +808,14 @@ WHERE user_id = 100
 ORDER BY id DESC;
 ~~~
 
-Với **bảng chỉ hai rows**, optimizer có thể chọn scan dù đã tạo index; đây là kết quả bình thường, không đủ để kết luận index vô dụng. Bài lab nhấn mạnh **đọc execution plan**, không phải ép optimizer chọn index. Nếu muốn đo performance, dùng dataset test đủ đại diện, giới hạn tải và so số lần thực thi/CPU/IO/latency.
+On a **two-row table**, the optimizer may still pick a full scan despite the index—that is normal and does not mean the index is useless. This lab teaches **reading execution plans**, not forcing index selection on toy tables. To benchmark performance, use a representative test dataset with bounded load and compare executions, CPU, IO, and latency.
 
-### 15.5. Lab D — PostgreSQL lock wait (tùy chọn)
+### 15.5. Lab D — PostgreSQL Lock Wait (Optional)
 
-Trong một PostgreSQL sandbox riêng, tạo bảng `lab_pg_orders`, sau đó:
+In an isolated PostgreSQL sandbox, create `lab_pg_orders`:
 
 ~~~sql
--- Setup trong test database:
+-- Setup inside test database:
 CREATE TABLE lab_pg_orders (
     id BIGINT PRIMARY KEY,
     status TEXT NOT NULL
@@ -828,7 +828,7 @@ INSERT INTO lab_pg_orders VALUES (1, 'NEW');
 ~~~sql
 BEGIN;
 UPDATE lab_pg_orders SET status = 'PROCESSING' WHERE id = 1;
--- Giữ giao dịch mở chỉ trong thời gian diễn tập.
+-- Keep transaction open strictly during rehearsal.
 ~~~
 
 **Session B:**
@@ -837,154 +837,152 @@ UPDATE lab_pg_orders SET status = 'PROCESSING' WHERE id = 1;
 BEGIN;
 SET LOCAL lock_timeout = '1000ms';
 UPDATE lab_pg_orders SET status = 'DONE' WHERE id = 1;
--- Nhận SQLSTATE 55P03 khi không lấy được lock.
+-- Expect SQLSTATE 55P03 when lock cannot be acquired.
 ROLLBACK;
 ~~~
 
-Tại session quan sát, dùng `pg_stat_activity` và `pg_blocking_pids` ở mục 8, sau đó **ROLLBACK Session A**. Tránh để transaction lab mở vô hạn và kéo theo autovacuum bloat.
+From an observer session, run `pg_stat_activity` and `pg_blocking_pids` from Section 8, then **ROLLBACK Session A**. Never leave lab transactions open indefinitely, as they block autovacuum and cause bloat.
 
-### 15.6. Lab E — Mô phỏng pool saturation
+### 15.6. Lab E — Simulating Pool Saturation
 
-Không cần làm đầy RDS bằng hàng trăm connections. Trong một Spring Boot test environment:
+No need to flood RDS with hundreds of connections. In a test Spring Boot environment:
 
-1. Đặt pool `maximum-pool-size=2` chỉ trong **test profile** và dùng hai tác vụ giữ connection có timebox (hoặc mock JDBC test).
-2. Gửi vài requests song song có deadline; theo dõi `hikaricp.connections.active`, `idle`, `pending` và timeout logs.
-3. Kiểm tra DB `Threads_connected` vẫn có thể thấp hơn `max_connections` dù app báo timeout.
-4. Thả connections, xác minh pending giảm và request phục hồi; không để test giữ transaction production.
-5. Giải thích tại sao tăng pool từ 2 lên 100 **không phải giải pháp** nếu query đang bị lock/timeout.
-6. Trả pool/config về test baseline, lưu kết quả không có credentials.
+1. Set `maximum-pool-size=2` strictly in a **test profile** and run two timeboxed tasks holding connections (or a mock JDBC test).
+2. Send several parallel requests with deadlines; observe `hikaricp.connections.active`, `idle`, `pending`, and timeout logs.
+3. Verify DB `Threads_connected` stays below `max_connections` even while the app reports timeouts.
+4. Release the connections and verify pending drops and requests recover; never hold transactions open in production.
+5. Explain why raising the pool from 2 to 100 **fails to solve** queries blocked by locks/timeouts.
+6. Reset pool/config to baseline and save outputs without credentials.
 
-### 15.7. Ma trận kiểm thử
+### 15.7. Test Matrix
 
-| ID | Dữ kiện | Kết luận/đáp ứng đúng |
+| ID | Fact Pattern | Correct Conclusion / Response |
 | --- | --- | --- |
-| T01 | MySQL 1040, connected gần max | Phát hiện server connection exhaustion |
-| T02 | MySQL per-user limit, global còn slot | Không tự nâng global max |
-| T03 | RDS 40% connections, Hikari pending tăng | Xác định local pool/busy connections |
-| T04 | HPA replica tăng 3 lần, max pool không đổi | Tính lại global connection upper bound |
-| T05 | Batch giữ lock, CPU thấp, HTTP timeout | Tìm blocker/transaction age thay vì scale CPU |
-| T06 | MySQL 1205 | Lock wait timeout, không gắn nhãn deadlock |
-| T07 | MySQL 1213 | Deadlock; chỉ retry business transaction có idempotency |
-| T08 | MySQL MDL wait sau Flyway DDL | Điều tra DDL + transaction, không chỉ row lock view |
-| T09 | Postgres `idle in transaction` lâu | Kiểm tra blockers và timeout policy |
-| T10 | Postgres `40P01` vs `55P03` | Phân biệt deadlock và lock-not-available |
-| T11 | SQL rows examined lớn nhưng rows sent thấp | Review plan/index/cardinality |
-| T12 | App chậm, DB SQL time thấp | Đo Hikari borrow và network/external calls |
-| T13 | Slow log không có query >1s, app p95 cao | Không coi là bằng chứng DB ổn toàn diện |
-| T14 | RDS failover, mọi Pod reconnect cùng lúc | Kiểm tra DNS/backoff/pool lifecycle |
-| T15 | Query đã được tối ưu nhưng 5xx không giảm | Tiếp tục kiểm tra pool/network/remaining dependencies |
-| T16 | `KILL` blocker không có owner/approval | Không thực hiện; xin DBA xác minh |
-| T17 | Lab kết thúc nhưng Session A chưa ROLLBACK | Lab không được coi PASS |
-| T18 | RDS cost tăng sau scale, lỗi SQL vẫn còn | Không coi scale là RCA fix |
+| T01 | MySQL 1040, connected near max | Identify server connection exhaustion |
+| T02 | MySQL per-user limit hit, global slots remain | Do not blindly raise global max |
+| T03 | RDS at 40% connections, Hikari pending rising | Identify local pool saturation/busy connections |
+| T04 | HPA replicas triple, max pool unchanged | Recalculate global connection upper bound |
+| T05 | Batch holds locks, low CPU, HTTP timeouts | Find blocker/transaction age instead of scaling CPU |
+| T06 | MySQL 1205 | Lock wait timeout—do not mislabel as deadlock |
+| T07 | MySQL 1213 | Deadlock; retry idempotent business transaction only |
+| T08 | MySQL MDL wait after Flyway DDL | Inspect DDL + open transactions, not just row-lock views |
+| T09 | Postgres long `idle in transaction` | Inspect blockers and timeout policies |
+| T10 | Postgres `40P01` vs `55P03` | Separate deadlock from lock-not-available |
+| T11 | High `rows_examined`, low `rows_sent` | Review plan/index/cardinality |
+| T12 | App slow, DB SQL time low | Measure Hikari borrow wait and network/external calls |
+| T13 | Slow log shows no query >1s, app p95 high | Do not treat as proof DB is completely healthy |
+| T14 | RDS failover, all Pods reconnect simultaneously | Check DNS/backoff/pool lifecycle |
+| T15 | Queries tuned yet 5xx persists | Check pools/network/remaining dependencies |
+| T16 | `KILL` blocker without owner/approval | Refuse; seek DBA verification |
+| T17 | Lab finished with Session A still open | Lab FAILS acceptance |
+| T18 | RDS bill rises post-scale, SQL error remains | Scaling is not an RCA fix |
 
-### 15.8. Tiêu chí nghiệm thu
+### 15.8. Acceptance Criteria
 
-- Có sơ đồ **request → pool → DB → locks/SQL** và bảng phân biệt các lỗi kết nối.
-- Có output MySQL global status/processlist (hoặc dữ liệu mô phỏng), tính được ratio và pool upper bound.
-- Có quan sát **waiter vs blocker** trong sandbox hoặc giải thích graph bằng bằng chứng mẫu.
-- Phân biệt được row lock, metadata lock, deadlock, long transaction và tình huống query chậm thuần CPU/IO.
-- Có `EXPLAIN` và giải thích vì sao một plan có thể khác giữa bảng nhỏ và bảng thực tế.
-- Có ít nhất một dashboard/incident report với thời điểm, engine, app release, metrics và action owner.
-- Có biện pháp giảm ảnh hưởng với mức rủi ro, rollback và kiểm tra order success; không sử dụng `KILL ALL`/restart mặc định.
-- Có kết quả dọn lab: transaction rollback, test connections đóng, resource tạm không phát phí ngoài dự kiến.
-- Nếu chưa thực thi, ghi `not_executed`, không tự tuyên bố dữ liệu/ứng dụng đã phục hồi.
+- Diagram **request → pool → DB → locks/SQL** and table distinguishing connection failures.
+- Capture MySQL global status/processlist (or simulated outputs), computing utilization ratios and pool upper bounds.
+- Observe **waiter vs blocker** in sandbox or walk through lock graphs with sample evidence.
+- Distinguish row locks, metadata locks, deadlocks, long transactions, and pure CPU/IO slow queries.
+- Run `EXPLAIN` and explain why query plans differ between toy tables and production datasets.
+- Produce at least one dashboard/incident report with timestamps, engine, app release, metrics, and action owners.
+- Specify risk-tiered mitigations, rollbacks, and order-success verification—no default `KILL ALL` or restarts.
+- Document lab cleanup: rolled-back transactions, closed test connections, and zero stray billable resources.
+- Mark unexecuted steps `not_executed` rather than claiming live recovery.
 
-## 16. Runbook theo triệu chứng để người trực sử dụng
+## 16. Symptom-Based On-Call Runbooks
 
-### 16.1. Runbook C01 — `Too many connections` / lỗi pool
+### 16.1. Runbook C01 — `Too many connections` / Pool Failures
 
-1. Xác định lỗi **server**, **per-user** hay **Hikari borrow timeout** qua error code và metrics.
-2. Ghi max connections, Threads_connected/Running, user/host session counts, Hikari active/pending/total, Pod replicas và cron jobs.
-3. Kiểm tra event failover/reconnect và lỗi auth/network trước khi đổi `max_connections`.
-4. Nếu nhiều idle connections do scale, điều chỉnh pool budget/HPA/batch dưới phê duyệt.
-5. Nếu active connections giữ lâu vì lock/SQL, chuyển sang L01/Q01; không tăng connections để che.
-6. Đo lại connection utilization, timeout count, p95 và business success.
-7. Ghi root cause, giới hạn future replicas × pool, headroom và cảnh báo.
+1. Separate **server limit**, **per-user limit**, and **Hikari borrow timeout** via error codes and metrics.
+2. Record `max_connections`, `Threads_connected`/`Running`, user/host session counts, Hikari active/pending/total, Pod replicas, and cron jobs.
+3. Check failover/reconnect events and auth/network errors before modifying `max_connections`.
+4. If idle sessions grew from scaling, adjust pool budgets/HPA/batches with approval.
+5. If active connections are pinned by locks/SQL, branch to L01/Q01—never raise connections to hide it.
+6. Re-verify connection utilization, timeout counts, p95, and business success.
+7. Document root cause, future replicas × pool limits, headroom, and alerts.
 
-### 16.2. Runbook L01 — Lock/deadlock tăng
+### 16.2. Runbook L01 — Rising Locks/Deadlocks
 
-1. Đối chiếu MySQL 1205/1213, PostgreSQL 40P01/55P03, MDL/row lock, số waiters.
-2. Lấy blocker graph/transaction age và mốc DDL/batch; đọc dữ liệu nhạy cảm bằng quyền giới hạn.
-3. Tạm giữ batch/DDL mới, **không** rollback production toàn diện.
-4. DBA xác định owner và tác động dừng blocker; ưu tiên commit/rollback có kiểm soát theo nghiệp vụ.
-5. Khi deadlock, app xử lý victim transaction và retry có giới hạn/idempotent.
-6. Kiểm tra recovery: wait time, pending pool, p95, số giao dịch thành công.
-7. Tạo corrective action: transaction duration, row ordering, DDL maintenance, indexes và tests.
+1. Check MySQL 1205/1213, PostgreSQL 40P01/55P03, MDL vs row locks, and waiter counts.
+2. Capture blocker graphs/transaction ages and DDL/batch timestamps using scoped privileges.
+3. Pause new batches/DDL—**never** blindly roll back all production traffic.
+4. DBA confirms owner and impact of clearing the blocker; prefer controlled commit/rollback per business logic.
+5. For deadlocks, verify app handles victim rollbacks with bounded idempotent retries.
+6. Verify recovery: wait times, pool pending, p95, and completed transactions.
+7. File corrective actions: shorter transactions, consistent row ordering, DDL maintenance gates, indexes, and tests.
 
-### 16.3. Runbook Q01 — Slow SQL tăng
+### 16.3. Runbook Q01 — Rising Slow SQL
 
-1. Chốt engine/version, time range, release/version, region và tính năng slow logs có sẵn.
-2. Gom SQL digest theo **total execution time, count, scanned rows, lock time**, không chỉ một câu chậm nhất.
-3. So SQL/server CPU/IOPS với pool/network metrics và lock waits.
-4. Dùng `EXPLAIN` trên query được redaction, kiểm tra indexes/cardinality/join/limit.
-5. Ưu tiên sửa query, batching, transaction và N+1; tạo index có review/DDL impact trong staging trước.
-6. Nếu capacity thực thiếu, cân nhắc đổi spec hoặc chia tải đọc với consistency chính xác.
-7. Đo baseline sau deploy: slow SQL rate, total DB time, latency p95, error budget và chi phí.
+1. Lock in engine/version, time window, app release/version, region, and available slow log features.
+2. Rank SQL digests by **total execution time, call count, scanned rows, and lock time**, not just the single slowest query.
+3. Compare SQL/server CPU/IOPS against pool/network metrics and lock waits.
+4. Run `EXPLAIN` on redacted queries, inspecting indexes/cardinality/joins/limits.
+5. Prioritize query/batch/transaction/N+1 fixes; stage new indexes with DDL impact review first.
+6. If capacity is genuinely insufficient, evaluate spec upgrades or read routing with strict consistency checks.
+7. Measure post-deploy baseline: slow SQL rate, total DB time, p95 latency, error budget, and cost.
 
-## 17. Phòng ngừa, chi phí và SLO hậu kiểm
+## 17. Prevention, Cost, and Post-Fix SLO Verification
 
-| Giải pháp lâu dài | Mục tiêu | Trade-off |
+| Long-Term Solution | Goal | Trade-Off |
 | --- | --- | --- |
-| Pool sizing theo tổng replica | Không cạn DB slots khi HPA scale | Pool quá nhỏ gây borrow wait |
-| Transaction ngắn và tách remote calls | Ít lock/connection hold time | Cần outbox/saga/idempotency |
-| Index hợp lý | Giảm scanned rows và IOPS | Tốn storage/IO write, DDL risk |
-| Read routing/replicas | Giảm tải SELECT lên writer | Replication lag, read-your-writes |
-| Backpressure/rate limit | Chặn overload và retry storm | Giảm peak throughput |
-| DAS/SQL Explorer/ARMS | Xác định chính xác vấn đề | Edition/region, phí audit/log và retention |
-| RDS scaling | Có thêm CPU/RAM/IO/connection headroom | Tăng giá, đổi cấu hình có thể gián đoạn |
-| SLO và capacity test định kỳ | Phát hiện regression trước production | Cần sandbox và dữ liệu đại diện |
+| Pool sizing by total replicas | Avoid exhausting DB slots during HPA scale | Too-small pools increase borrow waits |
+| Short transactions, externalized I/O | Cut lock/connection hold times | Requires outbox/saga/idempotency |
+| Selective indexes | Reduce scanned rows and IOPS | Storage/write IO overhead, DDL risk |
+| Read routing/replicas | Offload SELECTs from writer | Replication lag, read-your-writes caveats |
+| Backpressure/rate limits | Prevent overload and retry storms | Caps peak throughput |
+| DAS/SQL Explorer/ARMS | Pinpoint exact issues quickly | Edition/region availability, audit/log/retention fees |
+| RDS scaling | Add CPU/RAM/IO/connection headroom | Higher cost; resizing may disrupt connections |
+| Regular SLO & capacity tests | Catch regressions pre-production | Needs sandbox and representative data |
 
-Sau incident, lưu những mục: **RCA được xác nhận**, change timeline, evidence retention, corrective actions có owner/date, test load/canary, rule cảnh báo và **hiệu quả chi phí**. Một RDS lớn hơn mà vẫn có transaction giữ khóa 20 phút không chứng minh tối ưu.
+Post-incident, retain: **confirmed RCA**, change timeline, evidence retention links, corrective actions with owners/dates, load/canary tests, alert rules, and **cost efficiency**. Upgrading to a larger RDS that still suffers 20-minute lock-holding transactions proves nothing about optimization.
 
-## 18. Những sai lầm phổ biến
+## 18. Common Mistakes
 
-1. Đồng nhất Hikari borrow timeout với MySQL server hết connection.
-2. Coi mọi session `Sleep` là connection leak.
-3. Tăng `max_connections` mà bỏ qua memory và upper bound replicas × pool.
-4. Tăng Hikari pool để che SQL/transaction chậm, gây quá tải nhiều hơn.
-5. Không tính batch/jobs/admin connections chung trên RDS instance.
-6. Thấy CPU thấp rồi kết luận database khỏe, bỏ qua lock wait.
-7. Coi lock wait timeout và deadlock là cùng một loại lỗi.
-8. Retry tất cả SQL errors vô hạn, tạo trùng đơn hàng/thanh toán.
-9. Chạy `KILL` hàng loạt hoặc reboot RDS như thao tác đầu tiên.
-10. Xem blocker chỉ theo `TIME` mà không xem transaction age/owner.
-11. Không điều tra MDL/DDL; chỉ quan sát InnoDB row lock views.
-12. Chạy migration `ALTER TABLE` lớn vào giờ cao điểm mà không có lock timeout.
-13. Sao chép cú pháp MySQL sang PostgreSQL hoặc ngược lại.
-14. Chạy `EXPLAIN ANALYZE` trên DML production mà không biết nó **thực thi** câu lệnh.
-15. Tạo index trực tiếp trên bảng lớn, không tính write overhead/DDL lock.
-16. So seconds từ slow log với milliseconds từ full SQL statistics mà không đổi đơn vị.
-17. Nghĩ slow log không có bản ghi thì mọi query đều nhanh.
-18. Không đối chiếu endpoint private/public, DB proxy, DNS/TLS và failover.
-19. Dùng một sample query làm bằng chứng, không nhìn total execution count.
-20. Không đo Hikari pending/acquire time, chỉ nhìn `Threads_connected`.
-21. Log raw SQL literals/connection strings chứa dữ liệu nhạy cảm.
-22. Tắt monitoring/audit để giảm chi phí nhưng không còn bằng chứng RCA.
-23. Ký resolved khi instance Running mà order success/p95 chưa phục hồi.
-24. Không giảm bão retry hoặc job nguồn khiến sự cố tái diễn.
-25. Kết thúc lab mà không rollback các transactions hoặc xóa test resources.
+1. Equating Hikari borrow timeouts with MySQL server connection exhaustion.
+2. Treating every `Sleep` session as a connection leak.
+3. Raising `max_connections` while ignoring memory overhead and `replicas × pool` bounds.
+4. Enlarging Hikari pools to mask slow SQL/transactions, worsening server overload.
+5. Omitting batch/job/admin connections from the RDS connection budget.
+6. Seeing low CPU and declaring the database healthy despite lock waits.
+7. Treating lock wait timeouts and deadlocks as identical errors.
+8. Retrying all SQL errors endlessly, creating duplicate orders/payments.
+9. Running mass `KILL` commands or rebooting RDS as a first step.
+10. Picking blockers solely by `TIME` without checking transaction age/owner.
+11. Ignoring MDL/DDL while inspecting only InnoDB row-lock views.
+12. Running huge `ALTER TABLE` migrations at peak traffic without `lock_timeout`.
+13. Copying MySQL syntax into PostgreSQL or vice versa.
+14. Running `EXPLAIN ANALYZE` on production DML unaware it **executes** the statement.
+15. Adding indexes straight onto giant tables without accounting for write overhead/DDL locks.
+16. Comparing slow-log seconds against full-SQL-stat milliseconds without unit conversion.
+17. Assuming empty slow logs mean every query is fast.
+18. Skipping checks on private/public endpoints, DB proxies, DNS/TLS, and failovers.
+19. Focusing on one slow query sample while ignoring total execution counts.
+20. Monitoring only `Threads_connected` without Hikari pending/acquire times.
+21. Logging raw SQL literals or credentialed connection strings.
+22. Disabling monitoring/audits to cut costs at the expense of RCA visibility.
+23. Marking resolved because the instance is Running while order success/p95 remains degraded.
+24. Failing to stop upstream retry storms or offending batch jobs, causing instant recurrence.
+25. Leaving a lab without rolling back open transactions or deleting test resources.
 
-## 19. Tài liệu Alibaba Cloud và cơ sở dữ liệu tham khảo
+## 19. Alibaba Cloud and Database References
 
-Các khả năng RDS/DAS/PolarDB thay đổi theo **engine, version, edition, region và thời điểm**; luôn đối chiếu giao diện và quyền đang có trước khi chạy production:
+RDS/DAS/PolarDB capabilities vary by **engine, version, edition, region, and date**; always verify against the live console and permissions before production changes:
 
-- [ApsaraDB RDS — Too many connections](https://www.alibabacloud.com/help/en/rds/support/what-do-i-do-if-the-number-of-connections-to-an-apsaradb-rds-for-mysql-instance-reaches-the-upper-limit): chẩn đoán `ERROR 1040` và connection saturation.
-- [ApsaraDB RDS MySQL — Modify max connections](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/modify-the-parameters-that-specify-the-maximum-number-of-connections-to-an-apsaradb-rds-for-mysql-instance): `max_connections`, `max_user_connections` và tác động bộ nhớ.
-- [ApsaraDB RDS MySQL — Troubleshoot slow SQL](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/troubleshoot-slow-sql-statements-on-an-apsaradb-rds-for-mysql-instance): phân biệt capacity, lock, query và network.
-- [ApsaraDB RDS MySQL — Slow log analysis](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-slow-query-analysis-feature-for-an-apsaradb-rds-for-mysql-instance): ngưỡng log, SQL templates, rows examined và retention.
-- [ApsaraDB RDS MySQL — SQL Explorer and Audit](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-sql-explorer-and-audit-feature-on-an-apsaradb-rds-for-mysql-instance): audit log, data sources, DAS Enterprise prerequisites.
-- [DAS — Other lock analysis](https://www.alibabacloud.com/help/en/das/user-guide/other-lock-analysis): row/transaction blocking và metadata lock graph.
+- [ApsaraDB RDS — Too many connections](https://www.alibabacloud.com/help/en/rds/support/what-do-i-do-if-the-number-of-connections-to-an-apsaradb-rds-for-mysql-instance-reaches-the-upper-limit): diagnosing `ERROR 1040` and connection saturation.
+- [ApsaraDB RDS MySQL — Modify max connections](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/modify-the-parameters-that-specify-the-maximum-number-of-connections-to-an-apsaradb-rds-for-mysql-instance): `max_connections`, `max_user_connections`, and memory impact.
+- [ApsaraDB RDS MySQL — Troubleshoot slow SQL](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/troubleshoot-slow-sql-statements-on-an-apsaradb-rds-for-mysql-instance): separating capacity, locks, queries, and networking.
+- [ApsaraDB RDS MySQL — Slow log analysis](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-slow-query-analysis-feature-for-an-apsaradb-rds-for-mysql-instance): log thresholds, SQL templates, rows examined, and retention.
+- [ApsaraDB RDS MySQL — SQL Explorer and Audit](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-sql-explorer-and-audit-feature-on-an-apsaradb-rds-for-mysql-instance): audit logs, data sources, DAS Enterprise prerequisites.
+- [DAS — Other lock analysis](https://www.alibabacloud.com/help/en/das/user-guide/other-lock-analysis): row/transaction blocking and metadata lock graphs.
 - [DAS — Deadlock analysis](https://www.alibabacloud.com/help/en/das/user-guide/deadlock-analysis-1): recent/full deadlocks, engine and edition limits.
-- [DAS — Performance Insight](https://www.alibabacloud.com/help/en/das/user-guide/performance-insight-8): MySQL performance_schema, SQL digests và supported engines.
-- [DAS — Slow query logs](https://www.alibabacloud.com/help/en/das/user-guide/slow-query-logs-1): MySQL slow query log trong DAS.
-- [PolarDB for MySQL — Quick Diagnostics/Session Management](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/session-management): user/source/session state và diagnostics.
-- [PolarDB for MySQL — Connection pools](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/connection-pools): session/transaction pooling và giới hạn.
-- [PolarDB for MySQL — Performance Insight](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/performance-insight): phân tích active sessions/SQL performance.
-- [ApsaraDB RDS PostgreSQL — View logs](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/view-the-logs-of-an-apsaradb-rds-for-postgresql-instance): PostgreSQL errors/slow logs.
-- [ApsaraDB RDS PostgreSQL — DDL lock and timeout](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/rds-postgresql-second-level-field-ddl-best-practice): DDL lock cascade và timeout.
-- [ApsaraDB RDS PostgreSQL — Development and O&M recommendations](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/development-and-o-and-m-recommendations-for-apsaradb-rds-for-postgresql): transaction safety, lock timeout, explain.
-- [MySQL 8.0 — Performance Schema lock tables](https://dev.mysql.com/doc/refman/8.0/en/performance-schema-lock-tables.html): các bảng metadata/data locks.
+- [DAS — Performance Insight](https://www.alibabacloud.com/help/en/das/user-guide/performance-insight-8): MySQL `performance_schema`, SQL digests, and supported engines.
+- [DAS — Slow query logs](https://www.alibabacloud.com/help/en/das/user-guide/slow-query-logs-1): MySQL slow query logs in DAS.
+- [PolarDB for MySQL — Quick Diagnostics/Session Management](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/session-management): user/source/session state and diagnostics.
+- [PolarDB for MySQL — Connection pools](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/connection-pools): session/transaction pooling and limits.
+- [PolarDB for MySQL — Performance Insight](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/performance-insight): active session and SQL performance analysis.
+- [ApsaraDB RDS PostgreSQL — View logs](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/view-the-logs-of-an-apsaradb-rds-for-postgresql-instance): PostgreSQL error/slow logs.
+- [ApsaraDB RDS PostgreSQL — DDL lock and timeout](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/rds-postgresql-second-level-field-ddl-best-practice): DDL lock cascades and timeouts.
+- [ApsaraDB RDS PostgreSQL — Development and O&M recommendations](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/development-and-o-and-m-recommendations-for-apsaradb-rds-for-postgresql): transaction safety, lock timeouts, explain.
+- [MySQL 8.0 — Performance Schema lock tables](https://dev.mysql.com/doc/refman/8.0/en/performance-schema-lock-tables.html): metadata/data lock tables.
 - [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity`, `pg_stat_statements`, lock views.
 - [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP): pool sizing, timeouts, maxLifetime, leak detection.
-
-

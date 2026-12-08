@@ -1,59 +1,59 @@
-# Bất biến nghiệp vụ trong từng đối tượng và trong một aggregate
+# Business Invariants in Individual Objects and Within an Aggregate
 
-Trong Domain-Driven Design (DDD), mô hình miền phải bảo đảm các quy tắc nghiệp vụ luôn đúng tại những ranh giới mà doanh nghiệp cam kết tính nhất quán. Những điều kiện đó được gọi là **invariant (bất biến)**. Một bất biến có thể thuộc về một Value Object, một Entity hoặc toàn bộ Aggregate. Xác định đúng phạm vi của nó giúp đặt quy tắc đúng chỗ và tránh để nhiều thành phần cùng sửa dữ liệu theo những cách không nhất quán.
+In Domain-Driven Design (DDD), the domain model must ensure that business rules always hold at the boundaries where the business commits to consistency. These conditions are called **invariants**. An invariant may belong to a Value Object, an Entity, or an entire Aggregate. Identifying its proper scope helps place the rule in the right spot and prevents multiple components from modifying data in inconsistent ways.
 
-Bất biến trở nên đặc biệt quan trọng khi nhiều yêu cầu được xử lý đồng thời. Hai khách hàng có thể cùng đặt đơn vị hàng cuối cùng; hai nhân viên có thể cùng duyệt một hồ sơ; hai giao dịch có thể cùng sử dụng một hạn mức. Nếu mô hình chỉ kiểm tra dữ liệu khi đọc mà không kiểm soát cập nhật đồng thời, mỗi yêu cầu riêng lẻ có thể hợp lệ nhưng kết quả kết hợp lại vi phạm quy tắc nghiệp vụ.
+Invariants become especially critical when multiple requests are processed concurrently. Two customers may simultaneously place an order for the last unit in stock; two staff members may approve the same dossier at the same time; two transactions may draw against the same credit limit concurrently. If the model only checks data on read without controlling concurrent updates, each individual request may appear valid while the combined outcome violates the business rule.
 
-Bài học này trình bày cách nhận diện invariant trong từng đối tượng và trong một Aggregate, cách Aggregate Root bảo vệ ranh giới nhất quán, và cách xử lý cạnh tranh cập nhật bằng transaction, optimistic locking, pessimistic locking và các biện pháp bảo vệ ở cơ sở dữ liệu. Ví dụ xuyên suốt sử dụng nghiệp vụ giữ hàng trong kho để minh họa điều kiện không được cam kết vượt quá số lượng thực có.
+This lesson explains how to identify invariants within individual objects and within an Aggregate, how the Aggregate Root protects the consistency boundary, and how to handle update contention using transactions, optimistic locking, pessimistic locking, and database-level safeguards. A running example of reserving warehouse inventory is used to illustrate the rule that commitments must not exceed actual stock on hand.
 
-## 1. Invariant là gì?
+## 1. What is an Invariant?
 
-### 1.1. Bất biến là điều kiện phải luôn đúng
+### 1.1. An invariant is a condition that must always hold true
 
-Invariant là một điều kiện mà mô hình miền phải bảo đảm trong suốt vòng đời của đối tượng hoặc tại ranh giới nhất quán mà Aggregate chịu trách nhiệm.
+An invariant is a condition that the domain model must guarantee throughout an object's lifecycle or at the consistency boundary for which an Aggregate is responsible.
 
-Ví dụ:
+Examples:
 
-- Số lượng trong một dòng đơn hàng phải lớn hơn 0.
-- Số tiền của một khoản thanh toán không được âm.
-- Ngày kết thúc của một khoảng thời gian phải sau ngày bắt đầu.
-- Một tài khoản không được chi tiêu vượt quá hạn mức khả dụng.
-- Tổng số lượng hàng đã giữ không được vượt quá số lượng hàng hiện có.
-- Một đơn hàng đã giao không thể quay lại trạng thái Nháp.
+- The quantity on an order line must be greater than 0.
+- The amount of a payment must not be negative.
+- The end date of a date range must be after its start date.
+- An account must not spend beyond its available limit.
+- The total reserved quantity must not exceed the quantity currently on hand.
+- A shipped order cannot revert to Draft status.
 
-Invariant không chỉ là điều kiện kiểm tra ở giao diện. Nó phải được bảo vệ dù hành động đến từ REST API, batch job, message consumer, tác vụ quản trị hay một luồng xử lý khác.
+An invariant is not merely a validation check in the user interface. It must be enforced regardless of whether an action originates from a REST API, a batch job, a message consumer, an administrative task, or any other processing flow.
 
-### 1.2. Phân biệt invariant với validation và business rule
+### 1.2. Distinguishing invariants from validation and business rules
 
-Các khái niệm có liên hệ nhưng không hoàn toàn giống nhau:
+These concepts are related but not identical:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Input validation | Kiểm tra dữ liệu đầu vào có đúng định dạng và cấu trúc | Mã đơn không được để trống |
-| Business rule | Quy tắc quyết định một hành động hoặc kết quả nghiệp vụ | Chỉ khách hàng đủ điều kiện mới được mua trả góp |
-| Invariant | Điều kiện phải luôn được duy trì trong phạm vi mô hình | Tổng số lượng giữ không vượt quá tồn kho |
-| Authorization | Kiểm tra người thực hiện có quyền làm hành động hay không | Chỉ quản lý được duyệt yêu cầu hoàn tiền |
-| Process rule | Quy tắc điều phối nhiều bước hoặc nhiều bên tham gia | Chỉ khởi tạo giao hàng sau khi đơn được xác nhận |
+| Input validation | Checks whether input data has a valid format and structure | Order code must not be blank |
+| Business rule | A rule that determines a business action or outcome | Only eligible customers may purchase on installments |
+| Invariant | A condition that must always be maintained within the model's scope | Total reserved quantity must not exceed stock on hand |
+| Authorization | Checks whether the actor has permission to perform the action | Only a manager may approve a refund request |
+| Process rule | A rule coordinating multiple steps or multiple participants | Only initiate shipment after the order is confirmed |
 
-Một business rule có thể được thực hiện như invariant nếu nó phải luôn đúng trong phạm vi một đối tượng hoặc Aggregate. Một số quy tắc khác chỉ áp dụng khi một hành động cụ thể xảy ra, hoặc cần phối hợp nhiều Aggregate, nên không thể đặt tất cả vào cùng một Entity.
+A business rule can be implemented as an invariant if it must always hold within a single object or Aggregate. Other rules apply only when a specific action occurs, or require coordinating multiple Aggregates, so they cannot all be placed into a single Entity.
 
-### 1.3. Bất biến được đánh giá tại ranh giới nào?
+### 1.3. At which boundary are invariants evaluated?
 
-Trong một phương thức, mô hình có thể thực hiện nhiều bước cập nhật nội bộ. Có thể xuất hiện trạng thái trung gian trong lúc xử lý, miễn là trạng thái đó không bị quan sát từ bên ngoài và hành động kết thúc thành công với invariant được bảo đảm. Nếu có lỗi, thay đổi phải được hủy hoặc không được lưu.
+Within a method, the model may perform multiple internal update steps. Intermediate states may temporarily exist during execution, provided those states are never observed from the outside and the action completes successfully with all invariants satisfied. If an error occurs, the changes must be rolled back or not persisted.
 
-Với Aggregate, điều quan trọng là invariant phải đúng khi một thao tác nghiệp vụ hoàn tất và Aggregate được lưu. Các đối tượng bên ngoài không được nhìn thấy một Aggregate đang ở trạng thái nửa chừng.
+For an Aggregate, what matters is that its invariants hold when a business operation finishes and the Aggregate is saved. External objects must never observe an Aggregate in a half-updated state.
 
-Ví dụ, khi xác nhận giữ hàng, hệ thống có thể tạo một Reservation và cập nhật số lượng đã giữ. Hai thay đổi này phải được xem như một thao tác nhất quán. Nếu chỉ tạo Reservation mà không cập nhật số lượng, hoặc ngược lại, mô hình có thể ghi nhận một cam kết sai.
+For example, when confirming a stock reservation, the system may create a Reservation and update the reserved quantity. These two changes must be treated as one consistent operation. If only the Reservation is created without updating the quantity, or vice versa, the model may record an invalid commitment.
 
-## 2. Bất biến trong từng đối tượng
+## 2. Invariants in Individual Objects
 
-Một đối tượng cần tự bảo vệ những điều kiện thuộc về ý nghĩa và trạng thái của chính nó. DDD thường sử dụng Value Object và Entity để thể hiện những trách nhiệm này.
+An object should protect the conditions that belong to its own meaning and state. DDD typically uses Value Objects and Entities to express these responsibilities.
 
-### 2.1. Value Object bảo vệ tính hợp lệ của giá trị
+### 2.1. Value Objects protect value validity
 
-Value Object được xác định bằng các thuộc tính cấu thành giá trị và thường bất biến. Điều kiện hợp lệ nên được kiểm tra khi tạo đối tượng.
+A Value Object is defined by the attributes that constitute its value and is usually immutable. Validity conditions should be checked when the object is created.
 
-Ví dụ, Quantity biểu diễn một số lượng không âm:
+For example, `Quantity` represents a non-negative quantity:
 
 ~~~java
 public record Quantity(int value) {
@@ -84,21 +84,21 @@ public record Quantity(int value) {
 }
 ~~~
 
-Quantity tự bảo vệ invariant value không âm. Bên gọi không cần nhớ kiểm tra số âm ở mọi nơi.
+`Quantity` protects the non-negative value invariant itself. Callers do not have to remember to check for negative numbers everywhere.
 
-Tuy nhiên, số lượng yêu cầu giữ hàng thường phải lớn hơn 0. Đây là một khái niệm chặt hơn Quantity không âm. Có thể dùng một Value Object riêng như PositiveQuantity, hoặc kiểm tra điều kiện lớn hơn 0 tại hành vi nghiệp vụ nhận yêu cầu. Chọn cách nào tùy vào việc điều kiện đó có ý nghĩa độc lập và được tái sử dụng trong miền hay không.
+However, a requested reservation quantity typically must be greater than 0. That is a stricter concept than a non-negative `Quantity`. You can use a dedicated Value Object such as `PositiveQuantity`, or check the greater-than-0 condition in the business behavior that receives the request. Which approach to choose depends on whether that condition has independent domain meaning and is reused across the domain.
 
-### 2.2. Entity bảo vệ trạng thái và chuyển đổi hợp lệ
+### 2.2. Entities protect valid state and transitions
 
-Entity có danh tính và vòng đời. Nó thường bảo vệ các chuyển đổi trạng thái thuộc trách nhiệm của mình.
+An Entity has an identity and a lifecycle. It typically protects the state transitions within its own responsibility.
 
-Ví dụ, một Reservation có thể có ba trạng thái:
+For example, a `Reservation` may have three states:
 
-- ACTIVE: đang giữ hàng.
-- RELEASED: đã giải phóng hàng.
-- FULFILLED: hàng đã được xuất theo giữ chỗ.
+- ACTIVE: actively holding stock.
+- RELEASED: stock has been released.
+- FULFILLED: stock has been dispatched against the reservation.
 
-Một Reservation đã giải phóng không thể được giải phóng lần nữa như thể nó vẫn còn hoạt động. Một Reservation đã hoàn tất không thể quay lại trạng thái đang giữ.
+A released Reservation cannot be released again as if it were still active. A fulfilled Reservation cannot revert to the active holding state.
 
 ~~~java
 public enum ReservationStatus {
@@ -161,88 +161,88 @@ public final class Reservation {
 }
 ~~~
 
-Reservation tự bảo vệ quy tắc chuyển trạng thái của nó. Nhưng nó không thể tự bảo đảm tổng số lượng giữ trong kho không vượt quá tồn kho, vì điều kiện đó phụ thuộc vào nhiều Reservation và số lượng hàng của kho. Quy tắc tổng thể cần được bảo vệ ở phạm vi rộng hơn.
+`Reservation` protects its own state transition rules. However, it cannot by itself guarantee that total reserved quantity in the warehouse does not exceed stock on hand, because that condition depends on multiple Reservations and the warehouse's stock level. That overall rule must be protected at a broader scope.
 
-### 2.3. Constructor và factory là điểm khởi đầu, không phải toàn bộ giải pháp
+### 2.3. Constructors and factories are the starting point, not the entire solution
 
-Constructor hoặc factory nên tạo đối tượng ở trạng thái hợp lệ. Sau khi tạo, mọi hành vi công khai vẫn phải giữ invariant.
+A constructor or factory should create objects in a valid state. After creation, every public behavior must continue to preserve invariants.
 
-Nếu một Entity có setter công khai cho trạng thái, bên ngoài có thể bỏ qua các bước chuyển đổi hợp lệ. Nếu một Value Object chứa collection mutable và trả collection đó ra ngoài, bên gọi có thể thay đổi giá trị sau khi constructor đã kiểm tra.
+If an Entity exposes a public setter for its status, external code can bypass valid transition steps. If a Value Object holds a mutable collection and returns that collection directly, callers can mutate the values after the constructor has already validated them.
 
-Cần chú ý cả quá trình tải dữ liệu từ cơ sở dữ liệu. ORM có thể sử dụng constructor, reflection hoặc cơ chế mapping riêng. Dù cách tải khác nhau, mô hình vẫn cần phát hiện dữ liệu cũ không hợp lệ và không cho phép những hành vi tiếp theo làm sai lệch thêm trạng thái.
+You also need to pay attention to loading data from the database. An ORM may use constructors, reflection, or custom mapping mechanisms. Regardless of how objects are hydrated, the model still needs to detect invalid legacy data and prevent subsequent actions from corrupting the state further.
 
-## 3. Bất biến ở cấp độ Aggregate
+## 3. Aggregate-Level Invariants
 
-### 3.1. Aggregate là ranh giới nhất quán
+### 3.1. An Aggregate is a consistency boundary
 
-Aggregate là một cụm đối tượng miền được xem như một đơn vị nhất quán. Aggregate Root là đối tượng gốc mà mã bên ngoài sử dụng để yêu cầu thay đổi cụm.
+An Aggregate is a cluster of domain objects treated as a single unit of consistency. The Aggregate Root is the root object through which external code requests changes to the cluster.
 
-Aggregate Root có trách nhiệm bảo vệ invariant liên quan đến các thành phần bên trong. Những đối tượng con không nên được sửa trực tiếp từ bên ngoài để tránh bỏ qua quy tắc của toàn cụm.
+The Aggregate Root is responsible for protecting invariants that involve its internal components. Child objects should not be modified directly from the outside, so that rules across the entire cluster cannot be bypassed.
 
-Ví dụ một Order Aggregate có thể gồm:
+For example, an Order Aggregate may consist of:
 
-- Order là Aggregate Root.
-- OrderLine là các thành phần bên trong.
-- Order kiểm tra đơn có dòng hàng hay không trước khi xác nhận.
-- Order kiểm soát việc thêm, sửa và xóa dòng hàng.
-- Các OrderLine không được thay đổi độc lập làm tổng tiền hoặc trạng thái đơn mất nhất quán.
+- `Order` as the Aggregate Root.
+- `OrderLine` as the internal components.
+- `Order` checks whether the order has any lines before confirming.
+- `Order` controls adding, updating, and removing lines.
+- Individual `OrderLine` instances must not be mutated independently in ways that make the order total or status inconsistent.
 
-### 3.2. Aggregate Root là cổng vào của thay đổi
+### 3.2. The Aggregate Root is the entry point for change
 
-Bên ngoài nên gọi hành vi trên Aggregate Root:
+External code should invoke behavior on the Aggregate Root:
 
 ~~~java
 order.changeQuantity(productId, 3);
 order.confirm();
 ~~~
 
-Thay vì lấy một dòng hàng rồi sửa trực tiếp:
+Rather than fetching an order line and mutating it directly:
 
 ~~~java
 orderLine.setQuantity(3);
 ~~~
 
-Cách thứ hai có thể bỏ qua điều kiện như chỉ đơn Nháp mới được sửa, số lượng phải dương hoặc giá trị tổng đơn phải được tính lại.
+The second approach can bypass conditions such as allowing edits only on Draft orders, requiring positive quantities, or recalculating the order total.
 
-Aggregate Root cần kiểm soát các tham chiếu đến đối tượng con. Không trả về collection mutable hoặc cho phép đối tượng bên ngoài giữ một tham chiếu có thể sửa đến trạng thái nội bộ.
+The Aggregate Root needs to control references to child objects. Never return mutable collections or allow external objects to hold a modifiable reference to internal state.
 
-### 3.3. Chỉ đưa vào Aggregate những gì cần nhất quán cùng nhau
+### 3.3. Include in an Aggregate only what must be consistent together
 
-Không nên gom mọi đối tượng liên quan đến một quy trình vào một Aggregate lớn. Hãy hỏi:
+Do not lump every object involved in a workflow into one large Aggregate. Ask:
 
-- Những dữ liệu nào phải thay đổi cùng nhau?
-- Bất biến nào cần được bảo đảm trong một thao tác?
-- Nếu một phần thay đổi mà phần khác chưa cập nhật, nghiệp vụ có chấp nhận được không?
-- Ai là người sở hữu quyết định?
-- Mức độ tranh chấp cập nhật có cao không?
+- Which data must change together?
+- Which invariants must be guaranteed within a single operation?
+- If one part changes while another has not updated yet, is that acceptable to the business?
+- Who owns the decision?
+- Is update contention high?
 
-Aggregate càng lớn, mỗi thao tác càng phải tải và có thể khóa nhiều dữ liệu. Nó cũng làm tăng khả năng nhiều người dùng cùng cập nhật một Root. Aggregate quá nhỏ lại có thể khiến invariant bị phân tán và phải điều phối phức tạp.
+The larger the Aggregate, the more data each operation must load and potentially lock. It also increases the likelihood of multiple users updating the same Root concurrently. Conversely, an Aggregate that is too small can fragment invariants and require complex coordination.
 
-Ranh giới tốt là ranh giới bảo vệ được các bất biến cần thiết với chi phí phối hợp hợp lý.
+A good boundary is one that protects the necessary invariants at a reasonable coordination cost.
 
-## 4. Ví dụ: giữ hàng trong kho không được vượt tồn kho
+## 4. Example: Reserving Warehouse Stock Without Exceeding Stock on Hand
 
-Giả sử một kho có 10 đơn vị hàng. Một số đơn vị có thể đã được giữ cho khách, phần còn lại là khả dụng để nhận yêu cầu mới.
+Suppose a warehouse has 10 units of an item. Some units may already be reserved for customers, while the remainder is available for new requests.
 
-Định nghĩa:
+Definitions:
 
-- onHand: số lượng hàng thực tế đang được ghi nhận trong kho.
-- reserved: tổng số lượng đang được giữ bởi các Reservation còn hoạt động.
-- available: số lượng có thể giữ thêm.
+- `onHand`: the actual quantity currently recorded in the warehouse.
+- `reserved`: the total quantity currently held by active Reservations.
+- `available`: the quantity available for additional reservations.
 
-Ta có:
+We have:
 
 \[
 available = onHand - reserved
 \]
 
-Bất biến chính:
+The core invariant:
 
 \[
 0 \le reserved \le onHand
 \]
 
-Và mọi yêu cầu giữ hàng mới phải thỏa mãn:
+And every new reservation request must satisfy:
 
 \[
 requestedQuantity > 0
@@ -252,20 +252,20 @@ requestedQuantity > 0
 requestedQuantity \le available
 \]
 
-Nếu hai khách hàng cùng yêu cầu số hàng cuối cùng, việc kiểm tra đơn thuần trên dữ liệu đã đọc có thể khiến cả hai cùng được chấp nhận. Phần concurrency sẽ được phân tích ở các phần sau.
+If two customers simultaneously request the last remaining units, checking only against read data can allow both to be accepted. The concurrency aspects will be analyzed in the later sections.
 
-### 4.1. Chọn Aggregate theo đơn vị tồn kho
+### 4.1. Choosing an Aggregate by inventory unit
 
-Giả sử doanh nghiệp quản lý tồn kho theo SKU và kho vật lý. Có thể xác định một Stock Aggregate cho mỗi cặp SKU và Warehouse.
+Suppose the business manages inventory by SKU and physical warehouse. You can define one `Stock` Aggregate per `(SKU, Warehouse)` pair.
 
-Ví dụ:
+Examples:
 
-- Stock(SKU-01, HCM-WH): tồn kho của sản phẩm SKU-01 tại kho HCM.
-- Stock(SKU-01, DN-WH): tồn kho cùng sản phẩm tại kho Đà Nẵng.
+- `Stock(SKU-01, HCM-WH)`: inventory of product `SKU-01` at the HCM warehouse.
+- `Stock(SKU-01, DN-WH)`: inventory of the same product at the Da Nang warehouse.
 
-Cách phân chia này giúp mỗi Aggregate sở hữu quy tắc giữ hàng trong phạm vi một loại hàng tại một kho. Nếu một đơn đặt nhiều SKU, việc giữ hàng có thể liên quan nhiều Aggregate; khi đó cần một quy trình điều phối phù hợp nếu nghiệp vụ yêu cầu kết quả tổng thể.
+This partitioning lets each Aggregate own the reservation rules for one item type at one warehouse. If an order contains multiple SKUs, reserving stock may involve multiple Aggregates; in that case, an appropriate coordination process is required if the business demands an all-or-nothing outcome.
 
-### 4.2. Mô hình Stock Aggregate
+### 4.2. Modeling the Stock Aggregate
 
 ~~~java
 public final class Stock {
@@ -405,7 +405,7 @@ public final class Stock {
 }
 ~~~
 
-Trong mã triển khai, đặt Reservation thành lớp lồng riêng tư bên trong Stock để mã bên ngoài không thể sửa trạng thái của nó trực tiếp:
+In the implementation, make `Reservation` a private nested class inside `Stock` so external code cannot mutate its state directly:
 
 ~~~java
 private static final class Reservation {
@@ -460,7 +460,7 @@ private static final class Reservation {
 }
 ~~~
 
-Enum trạng thái:
+Status enum:
 
 ~~~java
 public enum ReservationStatus {
@@ -470,112 +470,112 @@ public enum ReservationStatus {
 }
 ~~~
 
-Ví dụ lược bỏ import và constructor của InsufficientStockException. Trong triển khai thật, Reservation nên được lồng hoặc giới hạn truy cập để mã bên ngoài không thể sửa nó ngoài Aggregate Root. Các collection nội bộ cũng không được trả ra dưới dạng có thể thay đổi.
+The example omits imports and the constructor of `InsufficientStockException`. In a real implementation, `Reservation` should be nested or access-restricted so external code cannot modify it outside the Aggregate Root. Internal collections must also never be returned in mutable form.
 
-### 4.3. Những invariant được Stock bảo vệ
+### 4.3. Invariants protected by Stock
 
-| Invariant | Phạm vi | Cách bảo vệ |
+| Invariant | Scope | Protection mechanism |
 |---|---|---|
-| Tồn kho thực tế không âm | Stock | Constructor và receive/fulfill |
-| Số lượng Reservation phải dương | Reservation | Constructor |
-| Reservation chỉ được chuyển từ ACTIVE | Reservation | release/fulfill kiểm tra trạng thái |
-| Mỗi Reservation ID chỉ xuất hiện một lần trong Stock | Stock | reserve kiểm tra trùng ID |
-| Tổng số lượng giữ không vượt tồn kho | Stock Aggregate | reserve và ensureInvariant |
-| Số lượng khả dụng không âm | Stock Aggregate | Tính từ onHand trừ reserved |
+| Actual stock on hand is non-negative | Stock | Constructor and `receive`/`fulfill` |
+| Reservation quantity must be positive | Reservation | Constructor |
+| Reservation can only transition from ACTIVE | Reservation | `release`/`fulfill` status check |
+| Each Reservation ID appears only once per Stock | Stock | `reserve` checks duplicate ID |
+| Total reserved quantity does not exceed stock on hand | Stock Aggregate | `reserve` and `ensureInvariant` |
+| Available quantity is non-negative | Stock Aggregate | Computed as `onHand` minus `reserved` |
 
-Điều kiện tổng số lượng giữ không vượt tồn kho là invariant cấp Aggregate vì nó phụ thuộc vào nhiều Reservation và số lượng của Stock. Một Reservation riêng lẻ không đủ thông tin để tự bảo đảm điều kiện đó.
+The condition that total reserved quantity must not exceed stock on hand is an Aggregate-level invariant because it depends on multiple Reservations and the `Stock` quantity. An individual `Reservation` does not have enough information to enforce that condition on its own.
 
-### 4.4. Một thao tác phải cập nhật nhất quán
+### 4.4. An operation must update consistently
 
-Khi fulfill một Reservation, hai thay đổi cần đi cùng nhau:
+When fulfilling a Reservation, two changes must happen together:
 
-1. Reservation chuyển từ ACTIVE sang FULFILLED.
-2. onHand giảm theo số lượng đã xuất.
+1. `Reservation` transitions from `ACTIVE` to `FULFILLED`.
+2. `onHand` decreases by the dispatched quantity.
 
-Sau khi thao tác hoàn tất, số lượng đã giữ giảm tương ứng và tồn kho thực tế cũng giảm. Số lượng khả dụng được tính lại theo dữ liệu mới.
+Once the operation completes, the reserved quantity decreases accordingly and actual stock on hand also decreases. Available quantity is recalculated from the updated data.
 
-Trong hệ thống lưu trữ, thay đổi trạng thái Reservation và số lượng onHand cần được commit trong cùng transaction của Stock Aggregate. Nếu một phần ghi thành công còn phần khác thất bại, dữ liệu có thể vi phạm invariant.
+In the persistence layer, changing the `Reservation` status and updating `onHand` must be committed in the same transaction for the `Stock` Aggregate. If one write succeeds while the other fails, the data can violate the invariant.
 
-## 5. Phân biệt invariant của đối tượng và invariant của Aggregate
+## 5. Distinguishing Object Invariants from Aggregate Invariants
 
-| Cấp độ | Điều kiện được bảo vệ | Ví dụ | Chủ thể bảo vệ |
+| Level | Condition protected | Example | Protector |
 |---|---|---|---|
-| Value Object | Giá trị riêng lẻ hợp lệ | Quantity không âm, Money có currency | Constructor và hành vi của Value Object |
-| Entity | Trạng thái và vòng đời hợp lệ | Reservation chỉ được giải phóng khi ACTIVE | Entity |
-| Aggregate | Quan hệ giữa nhiều thành phần luôn hợp lệ | Tổng Reservation ACTIVE không vượt onHand | Aggregate Root |
-| Nhiều Aggregate | Quy tắc phối hợp giữa các đơn vị nhất quán độc lập | Một đơn chỉ được thực hiện khi tất cả mặt hàng đã được giữ | Application Service, Process Manager hoặc chính sách điều phối |
+| Value Object | Individual value is valid | `Quantity` is non-negative, `Money` has currency | Value Object constructor and behaviors |
+| Entity | Valid state and lifecycle | `Reservation` can only be released while ACTIVE | Entity |
+| Aggregate | Relationships across multiple components remain valid | Sum of ACTIVE Reservations does not exceed `onHand` | Aggregate Root |
+| Multiple Aggregates | Coordination rules across independent consistency units | An order is fulfilled only once all items have been reserved | Application Service, Process Manager, or coordination policy |
 
-Không nên đưa một invariant nhiều Aggregate vào một Entity chỉ vì muốn có một nơi kiểm tra. Cần xác định ai sở hữu từng quyết định và mức nhất quán nào thực sự cần thiết.
+Do not push a cross-Aggregate invariant into a single Entity just to have one place to check it. Identify who owns each decision and what level of consistency is genuinely needed.
 
-## 6. Vì sao kiểm tra trước khi ghi chưa đủ khi có đồng thời?
+## 6. Why Pre-Write Checks Are Not Enough Under Concurrency
 
-### 6.1. Race condition là gì?
+### 6.1. What is a race condition?
 
-Race condition xảy ra khi kết quả phụ thuộc vào thứ tự hoặc thời điểm các thao tác đồng thời diễn ra.
+A race condition occurs when the outcome depends on the order or timing of concurrent operations.
 
-Giả sử kho còn 3 đơn vị khả dụng. Hai yêu cầu A và B cùng muốn giữ 2 đơn vị.
+Suppose a warehouse has 3 units available. Two requests A and B both want to reserve 2 units.
 
 ~~~text
-Thời điểm     Yêu cầu A                 Yêu cầu B
+Time          Request A                  Request B
 ---------------------------------------------------------
-T1            Đọc available = 3
-T2                                     Đọc available = 3
-T3            Kiểm tra 2 <= 3
-T4                                     Kiểm tra 2 <= 3
-T5            Ghi reserved = 2
-T6                                     Ghi reserved = 2
+T1            Read available = 3
+T2                                       Read available = 3
+T3            Check 2 <= 3
+T4                                       Check 2 <= 3
+T5            Write reserved = 2
+T6                                       Write reserved = 2
 ---------------------------------------------------------
-Kết quả mong đợi: chỉ một yêu cầu giữ được 2 đơn vị.
-Nếu ghi đè hoặc cộng sai: hệ thống có thể cam kết vượt tồn kho.
+Expected result: only one request reserves 2 units.
+If overwritten or added incorrectly: the system may overcommit beyond stock.
 ~~~
 
-Cả A và B đều kiểm tra đúng trên dữ liệu mà chúng đọc được. Nhưng dữ liệu đó đã cũ khi thao tác còn lại commit. Kiểm tra trong code đơn lẻ không bảo vệ được invariant trước cập nhật đồng thời.
+Both A and B checked accurately against the data they read. However, that data became stale by the time the other operation committed. Checking in isolated application code does not protect invariants against concurrent updates.
 
-### 6.2. Lost update và overselling
+### 6.2. Lost update and overselling
 
-Một lỗi có thể xảy ra khi cả hai transaction đọc cùng giá trị rồi ghi đè kết quả của nhau. Đây là lost update.
+One failure happens when both transactions read the same value and overwrite each other's result. This is a lost update.
 
-Một lỗi khác xảy ra khi hệ thống ghi nhận hai Reservation độc lập, mỗi Reservation đều hợp lệ theo snapshot riêng, nhưng tổng số lượng giữ vượt tồn kho. Đây là overselling.
+Another failure happens when the system records two independent Reservations—each valid against its own snapshot—such that total reserved quantity exceeds stock on hand. This is overselling.
 
-Cần kiểm soát cạnh tranh tại nơi lưu trữ và tại ranh giới Aggregate, không chỉ ở giao diện hoặc application service.
+Contention must be controlled at the persistence layer and at the Aggregate boundary, not only in the UI or application service.
 
-### 6.3. Invariant phải được kiểm tra lại trên trạng thái mới nhất
+### 6.3. Invariants must be re-evaluated on the latest state
 
-Khi một thao tác phát hiện xung đột, không được tự động tiếp tục với kết quả đã tính trên dữ liệu cũ.
+When an operation detects a conflict, it must not blindly proceed with results computed from stale data.
 
-Cách xử lý đúng thường là:
+The proper handling flow is typically:
 
-1. Phát hiện transaction không còn cập nhật được phiên bản đã đọc.
-2. Hủy transaction hiện tại.
-3. Tải lại Aggregate mới nhất.
-4. Thực hiện lại hành vi và kiểm tra invariant.
-5. Nếu điều kiện không còn thỏa mãn, trả kết quả nghiệp vụ từ chối.
+1. Detect that the transaction can no longer update the version it read.
+2. Abort the current transaction.
+3. Reload the latest Aggregate.
+4. Re-execute the behavior and check invariants.
+5. If the condition no longer holds, return a business rejection.
 
-Việc retry cần giới hạn số lần và phân biệt lỗi cạnh tranh tạm thời với lỗi nghiệp vụ. Không lặp vô hạn khi kho thực sự không còn đủ hàng.
+Retries must be bounded and must distinguish transient contention errors from business failures. Do not loop indefinitely when the warehouse genuinely lacks sufficient stock.
 
-## 7. Optimistic Locking — khóa lạc quan
+## 7. Optimistic Locking
 
-### 7.1. Ý tưởng
+### 7.1. Core idea
 
-Optimistic locking giả định xung đột không xảy ra thường xuyên. Nhiều transaction có thể đọc cùng một Aggregate, nhưng khi ghi, hệ thống kiểm tra phiên bản dữ liệu có còn giống lúc đọc hay không.
+Optimistic locking assumes conflicts are infrequent. Multiple transactions may read the same Aggregate, but at write time the system verifies whether the data version still matches the version that was read.
 
-Một Aggregate có thể có trường version:
+An Aggregate can include a `version` field:
 
 ~~~java
 public class StockRecord {
     private long version;
-    // Các thuộc tính tồn kho được lưu trữ
+    // Persisted stock attributes
 }
 ~~~
 
-Với ORM như JPA, có thể dùng:
+With an ORM such as JPA, you can use:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Khi lưu, ORM tạo thao tác cập nhật tương đương:
+When saving, the ORM generates an update equivalent to:
 
 ~~~sql
 UPDATE stock
@@ -583,45 +583,45 @@ SET on_hand = ?, reserved = ?, version = version + 1
 WHERE stock_id = ? AND version = ?;
 ~~~
 
-Nếu một transaction đã cập nhật phiên bản trước, câu lệnh của transaction còn lại không cập nhật được dòng nào. ORM có thể phát sinh lỗi optimistic locking.
+If another transaction has already updated the version, the remaining transaction's statement updates zero rows. The ORM raises an optimistic locking exception.
 
-### 7.2. Diễn biến khi hai yêu cầu cùng giữ hàng
+### 7.2. Execution flow when two requests reserve concurrently
 
-Giả sử cả A và B đọc Stock ở version 7:
+Suppose both A and B read `Stock` at version 7:
 
-- A giữ hàng và commit thành công, version tăng lên 8.
-- B cố lưu với điều kiện version vẫn là 7.
-- Không có dòng nào khớp version 7, nên B nhận xung đột.
-- B rollback, tải lại Stock ở version 8.
-- B thử giữ hàng lại; Aggregate kiểm tra số lượng khả dụng mới và có thể từ chối.
+- A reserves stock and commits successfully, incrementing the version to 8.
+- B attempts to save with the condition that version is still 7.
+- Zero rows match version 7, so B encounters a conflict.
+- B rolls back and reloads `Stock` at version 8.
+- B retries the reservation; the Aggregate checks the new available quantity and may reject it.
 
-Optimistic locking bảo vệ việc cập nhật không ghi đè lên phiên bản mà transaction khác đã thay đổi. Hành vi miền sau khi tải lại mới là nơi quyết định yêu cầu còn hợp lệ hay không.
+Optimistic locking prevents an update from overwriting a version modified by another transaction. The domain behavior executed after reloading is what decides whether the request is still valid.
 
-### 7.3. Khi nào phù hợp?
+### 7.3. When is it appropriate?
 
-Optimistic locking thường phù hợp khi:
+Optimistic locking is generally suitable when:
 
-- Xung đột cập nhật không quá thường xuyên.
-- Transaction ngắn.
-- Có thể tải lại và thử lại thao tác.
-- Người dùng không phải chờ khóa trong thời gian dài.
-- Aggregate có thể được cập nhật theo phiên bản.
+- Update conflicts are relatively rare.
+- Transactions are short.
+- The operation can reload and retry.
+- Users do not have to wait on locks for long periods.
+- The Aggregate can be updated with versioning.
 
-Nó không loại bỏ xung đột. Nó phát hiện xung đột và yêu cầu ứng dụng xử lý.
+It does not eliminate conflicts. It detects them and requires the application to handle them.
 
-### 7.4. Không retry một cách mù quáng
+### 7.4. Do not retry blindly
 
-Một lần giữ hàng bị xung đột không có nghĩa chỉ cần gửi lại câu lệnh SQL cũ. Khi tải lại Aggregate, số lượng khả dụng có thể đã thay đổi.
+A reservation encountering a conflict does not mean simply resending the previous SQL statement. After reloading the Aggregate, the available quantity may have changed.
 
-Retry phải gọi lại hành vi miền trên trạng thái mới nhất. Nếu điều kiện không còn đúng, kết quả cần là từ chối nghiệp vụ, không phải tiếp tục ghi.
+A retry must re-invoke domain behavior against the latest state. If the condition no longer holds, the outcome must be a business rejection rather than continuing to write.
 
-## 8. Pessimistic Locking — khóa bi quan
+## 8. Pessimistic Locking
 
-### 8.1. Ý tưởng
+### 8.1. Core idea
 
-Pessimistic locking khóa bản ghi hoặc tài nguyên trong khi transaction đang xử lý. Transaction khác muốn cập nhật cùng tài nguyên phải chờ hoặc nhận lỗi tùy cấu hình.
+Pessimistic locking locks a record or resource while a transaction is processing. Other transactions attempting to update the same resource must wait or fail depending on configuration.
 
-Trong cơ sở dữ liệu quan hệ, một truy vấn có thể sử dụng SELECT ... FOR UPDATE để khóa dòng:
+In relational databases, a query can use `SELECT ... FOR UPDATE` to lock rows:
 
 ~~~sql
 SELECT stock_id, on_hand, reserved
@@ -630,53 +630,53 @@ WHERE stock_id = ?
 FOR UPDATE;
 ~~~
 
-Transaction tải dữ liệu và giữ khóa cho đến khi commit hoặc rollback. Những transaction khác cần khóa cùng dòng phải chờ.
+The transaction loads the data and holds the lock until commit or rollback. Other transactions needing to lock the same row must wait.
 
-### 8.2. Khi nào phù hợp?
+### 8.2. When is it appropriate?
 
-Pessimistic locking có thể phù hợp khi:
+Pessimistic locking can be suitable when:
 
-- Xung đột xảy ra thường xuyên.
-- Tài nguyên có mức cạnh tranh cao.
-- Chi phí retry lớn.
-- Cần tuần tự hóa thao tác trên một Aggregate.
-- Transaction ngắn và có thể giữ khóa trong thời gian kiểm soát được.
+- Conflicts occur frequently.
+- The resource experiences high contention.
+- Retry cost is high.
+- Operations on an Aggregate need to be serialized.
+- Transactions are short and lock duration can be kept under control.
 
-Ví dụ, một kho có một mặt hàng rất khan hiếm và nhiều yêu cầu đồng thời có thể cần cơ chế khóa phù hợp để tránh retry liên tục.
+For instance, a warehouse with a very scarce item receiving many concurrent requests may require an appropriate locking mechanism to avoid constant retries.
 
-### 8.3. Rủi ro của khóa bi quan
+### 8.3. Risks of pessimistic locking
 
-Khóa làm giảm khả năng xử lý song song. Nếu transaction giữ khóa quá lâu, các yêu cầu khác phải chờ, throughput giảm và có thể xảy ra deadlock.
+Locking reduces concurrency. If a transaction holds a lock for too long, other requests must wait, throughput drops, and deadlocks can occur.
 
-Cần:
+You should:
 
-- Giữ transaction ngắn.
-- Không gọi dịch vụ bên ngoài khi đang giữ khóa cơ sở dữ liệu nếu có thể tránh.
-- Khóa các tài nguyên theo thứ tự nhất quán khi phải khóa nhiều dòng.
-- Thiết lập timeout phù hợp.
-- Theo dõi thời gian chờ và deadlock.
-- Có chiến lược retry cho deadlock hoặc lỗi khóa tạm thời.
+- Keep transactions short.
+- Avoid calling external services while holding database locks whenever possible.
+- Lock resources in a consistent order when locking multiple rows.
+- Configure appropriate timeouts.
+- Monitor lock wait times and deadlocks.
+- Have a retry strategy for deadlocks or transient lock errors.
 
-Không dùng khóa bi quan chỉ để che giấu một Aggregate được thiết kế quá rộng.
+Do not use pessimistic locking merely to hide an Aggregate designed with overly broad boundaries.
 
-## 9. So sánh Optimistic và Pessimistic Locking
+## 9. Comparing Optimistic and Pessimistic Locking
 
-| Tiêu chí | Optimistic Locking | Pessimistic Locking |
+| Criterion | Optimistic Locking | Pessimistic Locking |
 |---|---|---|
-| Cách hoạt động | Phát hiện xung đột khi ghi | Ngăn transaction khác sửa tài nguyên đang khóa |
-| Cơ chế thường gặp | Version / compare-and-swap | Row lock, SELECT FOR UPDATE |
-| Xung đột | Transaction có thể rollback và retry | Transaction khác chờ hoặc timeout |
-| Phù hợp | Xung đột thấp đến vừa, transaction ngắn | Xung đột cao hoặc cần tuần tự hóa rõ |
-| Chi phí | Có thể phải thực hiện lại công việc | Có thể tăng thời gian chờ và giảm throughput |
-| Rủi ro | Retry sai có thể dùng lại dữ liệu cũ | Deadlock, lock contention, giữ khóa lâu |
+| How it works | Detects conflicts at write time | Prevents other transactions from modifying locked resources |
+| Common mechanism | Version / compare-and-swap | Row lock, `SELECT FOR UPDATE` |
+| On conflict | Transaction may roll back and retry | Other transactions wait or time out |
+| Best suited for | Low-to-moderate contention, short transactions | High contention or when explicit serialization is needed |
+| Cost | May have to redo work | May increase wait times and reduce throughput |
+| Risk | Incorrect retry may reuse stale data | Deadlocks, lock contention, holding locks too long |
 
-Không có cơ chế tốt nhất cho mọi hệ thống. Hãy đo mức độ tranh chấp, thời gian transaction và hậu quả nghiệp vụ trước khi chọn.
+There is no single best mechanism for every system. Measure contention levels, transaction duration, and business consequences before choosing.
 
-## 10. Cơ sở dữ liệu là lớp bảo vệ bổ sung
+## 10. The Database as an Additional Layer of Protection
 
-### 10.1. Constraint giúp bảo vệ dữ liệu trước lỗi đồng thời
+### 10.1. Constraints help protect data against concurrency bugs
 
-Một số invariant có thể được biểu diễn bằng constraint:
+Some invariants can be expressed using constraints:
 
 ~~~sql
 ALTER TABLE stock
@@ -692,17 +692,17 @@ ADD CONSTRAINT chk_reserved_not_over_on_hand
 CHECK (reserved <= on_hand);
 ~~~
 
-Constraint là hàng rào cuối cùng giúp cơ sở dữ liệu từ chối trạng thái vi phạm. Nó không thay thế mô hình miền vì database constraint không diễn đạt đầy đủ lý do nghiệp vụ, hành vi, quyền hạn hoặc sự kiện cần phát ra.
+Constraints act as a last line of defense allowing the database to reject invalid states. They do not replace the domain model because database constraints cannot fully express business reasons, behaviors, permissions, or events to be emitted.
 
-### 10.2. Unique constraint bảo vệ tính duy nhất
+### 10.2. Unique constraints protect uniqueness
 
-Nếu mỗi Reservation ID phải duy nhất trong phạm vi một Stock, cơ sở dữ liệu có thể có unique constraint trên cặp stock_id và reservation_id.
+If each Reservation ID must be unique within a Stock, the database can enforce a unique constraint on the `(stock_id, reservation_id)` pair.
 
-Kiểm tra trùng trong code giúp trả thông báo dễ hiểu, nhưng hai transaction đồng thời vẫn có thể cùng vượt qua kiểm tra trước khi ghi. Unique constraint xử lý cuộc đua ở nơi lưu trữ.
+Checking duplicates in code provides user-friendly messages, but two concurrent transactions can both pass the pre-write check. A unique constraint resolves the race at the storage layer.
 
-### 10.3. Cập nhật có điều kiện
+### 10.3. Conditional updates
 
-Với một số mô hình đơn giản, có thể dùng một câu lệnh cập nhật nguyên tử có điều kiện:
+For simpler models, an atomic conditional update statement can be used:
 
 ~~~sql
 UPDATE stock
@@ -711,124 +711,124 @@ WHERE stock_id = :stockId
   AND on_hand - reserved >= :quantity;
 ~~~
 
-Nếu số dòng cập nhật là 1, yêu cầu giữ hàng đã được chấp nhận ở cấp dữ liệu. Nếu là 0, điều kiện không còn đúng hoặc bản ghi không tồn tại.
+If 1 row is updated, the reservation request was accepted at the data level. If 0 rows are updated, the condition no longer holds or the record does not exist.
 
-Cách này cần được tích hợp cẩn thận với việc tạo Reservation và version của Aggregate trong cùng transaction. Nếu cập nhật số lượng thành công nhưng không ghi được Reservation, dữ liệu vẫn có thể sai. Không được xem một câu SQL đơn lẻ là giải pháp đầy đủ cho mọi invariant của Aggregate.
+This approach must be integrated carefully with creating the `Reservation` and updating the Aggregate's version within the same transaction. If the quantity update succeeds but the Reservation fails to save, the data can still become inconsistent. A single SQL statement must not be treated as a complete solution for every Aggregate invariant.
 
-### 10.4. Tránh để nhiều nơi cùng ghi trực tiếp
+### 10.4. Avoid multiple uncoordinated direct write paths
 
-Nếu API, batch job và message consumer đều cập nhật trực tiếp cột reserved theo các cách khác nhau, quy tắc sẽ bị phân tán. Hãy có một chủ sở hữu rõ ràng cho hành vi giữ hàng và bảo đảm mọi đường ghi đều tuân theo hợp đồng đó.
+If an API, a batch job, and a message consumer all update the `reserved` column directly in different ways, the rules become fragmented. Establish a clear owner for reservation behavior and ensure all write paths follow that contract.
 
-## 11. Transaction và tính nhất quán của Aggregate
+## 11. Transactions and Aggregate Consistency
 
-### 11.1. Một thao tác Aggregate nên được lưu nguyên tử
+### 11.1. An Aggregate operation should be persisted atomically
 
-Khi một hành vi thay đổi nhiều thành phần trong Aggregate, các thay đổi cần được commit hoặc rollback cùng nhau.
+When a behavior modifies multiple components within an Aggregate, those changes must commit or roll back together.
 
-Ví dụ fulfill một Reservation:
+For example, fulfilling a Reservation:
 
-- Chuyển Reservation từ ACTIVE sang FULFILLED.
-- Giảm onHand.
-- Bảo đảm reserved không vượt onHand.
-- Ghi nhận sự kiện nghiệp vụ tương ứng nếu cần.
+- Transition `Reservation` from `ACTIVE` to `FULFILLED`.
+- Decrease `onHand`.
+- Ensure `reserved` does not exceed `onHand`.
+- Record the corresponding business event if needed.
 
-Nếu chỉ một phần được lưu, trạng thái Aggregate có thể mất nhất quán.
+If only part of the change is saved, the Aggregate state can become inconsistent.
 
-### 11.2. Transaction boundary thường bao quanh một Aggregate
+### 11.2. Transaction boundaries usually enclose one Aggregate
 
-DDD khuyến khích Aggregate là ranh giới nhất quán cho các invariant cần bảo vệ đồng bộ. Một use case thường tải một Aggregate, gọi hành vi và lưu nó trong một transaction.
+DDD encourages treating an Aggregate as the consistency boundary for invariants that must be protected synchronously. A use case typically loads one Aggregate, invokes a behavior, and persists it within one transaction.
 
-Không nên mở một transaction kéo dài xuyên qua nhiều dịch vụ bên ngoài. Giao tiếp mạng có thể chậm, timeout hoặc thất bại; giữ khóa database trong thời gian đó dễ gây tắc nghẽn.
+Do not hold a transaction open across calls to external services. Network communication can be slow, time out, or fail; holding database locks during that time easily causes bottlenecks.
 
-### 11.3. Không nhầm transaction database với quy trình nghiệp vụ dài
+### 11.3. Do not confuse a database transaction with a long-running business process
 
-Một đơn hàng có thể cần giữ hàng, ủy quyền thanh toán, xác nhận đơn và tạo giao hàng. Đây là quy trình đi qua nhiều Aggregate hoặc Bounded Context.
+An order may require reserving stock, authorizing payment, confirming the order, and creating a shipment. That is a process spanning multiple Aggregates or Bounded Contexts.
 
-Không nhất thiết phải khóa tất cả dữ liệu và giữ một transaction duy nhất cho toàn bộ quy trình. Thay vào đó, mỗi Aggregate bảo vệ invariant của nó; một Process Manager hoặc Saga điều phối các bước và hành động bù trừ khi cần.
+It is not necessary to lock all data and maintain a single transaction for the entire process. Instead, each Aggregate protects its own invariants; a Process Manager or Saga coordinates the steps and runs compensating actions when needed.
 
-## 12. Invariant giữa nhiều Aggregate và eventual consistency
+## 12. Cross-Aggregate Invariants and Eventual Consistency
 
-### 12.1. Khi quy tắc vượt qua ranh giới Aggregate
+### 12.1. When a rule crosses Aggregate boundaries
 
-Giả sử một đơn hàng có ba SKU ở hai kho. Mỗi Stock Aggregate có thể giữ hàng độc lập. Nhưng doanh nghiệp muốn xác nhận toàn bộ đơn chỉ khi tất cả dòng hàng đều được giữ.
+Suppose an order contains three SKUs across two warehouses. Each `Stock` Aggregate can reserve inventory independently. However, the business wants the entire order confirmed only if all order lines are reserved.
 
-Đây là quy tắc phối hợp nhiều Aggregate. Order không nên tự sửa dữ liệu của Stock; Stock cũng không nên tự xác nhận đơn thương mại.
+This is a cross-Aggregate coordination rule. `Order` should not directly mutate `Stock` data; `Stock` should not confirm commercial orders either.
 
-Một quy trình điều phối có thể:
+A coordination process can:
 
-1. Gửi yêu cầu giữ hàng cho từng Stock Aggregate.
-2. Thu thập kết quả giữ hàng.
-3. Nếu tất cả thành công, tiếp tục xác nhận đơn.
-4. Nếu một phần thất bại, giải phóng những Reservation đã tạo theo chính sách.
-5. Ghi nhận kết quả cuối cùng của quy trình.
+1. Send reservation requests to each `Stock` Aggregate.
+2. Collect the reservation outcomes.
+3. If all succeed, proceed to confirm the order.
+4. If some fail, release the Reservations already created according to policy.
+5. Record the final outcome of the process.
 
-### 12.2. Eventual consistency có thể phù hợp
+### 12.2. Eventual consistency can be appropriate
 
-Khi các Aggregate cập nhật độc lập, có thể tồn tại một khoảng thời gian mà một bên đã thay đổi còn bên khác chưa nhận được thông tin.
+When Aggregates update independently, there can be a window during which one side has changed while another side has not yet received the update.
 
-Đây là eventual consistency nếu hệ thống có cơ chế truyền, retry và xử lý sự kiện để các bản chiếu hoặc trạng thái liên quan hội tụ theo thời gian.
+This is eventual consistency if the system has mechanisms for delivery, retry, and event processing so that projections or related states converge over time.
 
-Cần xác định:
+You must define:
 
-- Trạng thái chờ có ý nghĩa gì?
-- Bao lâu thì phải có kết quả?
-- Khi một bước không phản hồi thì xử lý thế nào?
-- Có thể hủy hoặc bù trừ không?
-- Người dùng nhìn thấy trạng thái nào trong lúc chờ?
+- What does the pending state mean?
+- How long until an outcome must be reached?
+- How is an unresponsive step handled?
+- Can it be canceled or compensated?
+- What status does the user see while waiting?
 
-Eventual consistency không có nghĩa chấp nhận dữ liệu sai vô thời hạn. Quy trình phải có trách nhiệm xử lý trạng thái treo và kết quả đến muộn.
+Eventual consistency does not mean accepting corrupt data indefinitely. The process must take responsibility for handling stuck states and late-arriving outcomes.
 
-### 12.3. Dùng Saga hoặc Process Manager để điều phối
+### 12.3. Use a Saga or Process Manager to coordinate
 
-Saga hoặc Process Manager theo dõi tiến trình nhiều bước, gửi lệnh tiếp theo và xử lý hành động bù trừ.
+A Saga or Process Manager tracks multi-step progress, dispatches the next command, and handles compensating actions.
 
-Ví dụ, nếu giữ được hàng ở kho A nhưng không giữ được hàng ở kho B, Process Manager có thể yêu cầu giải phóng Reservation ở kho A. Việc giải phóng cũng là một hành vi nghiệp vụ và có thể cần xử lý retry.
+For example, if stock is reserved at warehouse A but fails at warehouse B, the Process Manager can request releasing the Reservation at warehouse A. Releasing is itself a business behavior and may require retry handling.
 
-Saga không tạo ra một invariant toàn cục được bảo đảm nguyên tử. Nó quản lý tiến trình để hệ thống đạt kết quả nhất quán theo thời gian và chính sách đã định nghĩa.
+A Saga does not create an atomically enforced global invariant. It manages progress so the system reaches a consistent outcome over time according to defined policies.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-### Chỉ kiểm tra invariant ở giao diện
+### Checking invariants only in the UI
 
-Một API hoặc job khác có thể bỏ qua giao diện. Invariant phải được bảo vệ trong mô hình và tại nơi lưu trữ phù hợp.
+Another API or job can bypass the UI. Invariants must be protected in the model and at the appropriate storage layer.
 
-### Đặt mọi quy tắc vào Aggregate Root
+### Putting every rule inside the Aggregate Root
 
-Aggregate Root bảo vệ invariant của Aggregate, nhưng không cần chứa mọi quy tắc của doanh nghiệp. Quy tắc phối hợp nhiều Aggregate có thể thuộc Application Service, Domain Service hoặc Process Manager.
+The Aggregate Root protects invariants of its Aggregate, but it does not need to contain every business rule of the enterprise. Rules coordinating multiple Aggregates may belong in an Application Service, Domain Service, or Process Manager.
 
-### Aggregate quá lớn
+### Overly large Aggregates
 
-Một Aggregate quá lớn làm tăng lock contention, tải dữ liệu và khả năng xung đột. Chỉ gom những đối tượng cần bảo đảm nhất quán cùng nhau.
+An Aggregate that is too large increases lock contention, data loading overhead, and conflict probability. Group only the objects that must remain consistent together.
 
-### Aggregate quá nhỏ
+### Overly small Aggregates
 
-Nếu một invariant cần nhiều đối tượng nhưng các đối tượng bị chia thành nhiều Aggregate, hệ thống phải phối hợp phức tạp và có thể để lộ trạng thái trung gian mà nghiệp vụ không chấp nhận.
+If an invariant requires multiple objects that are split across multiple Aggregates, the system must perform complex coordination and may expose intermediate states unacceptable to the business.
 
-### Nghĩ rằng transaction tự giải quyết mọi race condition
+### Assuming transactions automatically solve all race conditions
 
-Transaction cung cấp cơ chế cô lập và commit, nhưng kết quả phụ thuộc isolation level, câu truy vấn và chiến lược khóa. Hai transaction có thể cùng đọc một snapshot hợp lệ rồi ghi các thay đổi xung đột nếu không có kiểm soát phù hợp.
+Transactions provide isolation and atomic commits, but the outcome depends on isolation levels, queries, and locking strategies. Two transactions can still read the same valid snapshot and write conflicting changes without proper controls.
 
-### Retry mà không tải lại dữ liệu
+### Retrying without reloading data
 
-Retry một câu lệnh dựa trên trạng thái cũ có thể lặp lại cùng lỗi hoặc phá invariant. Cần tải lại Aggregate và gọi hành vi trên dữ liệu mới.
+Retrying a command based on stale state can repeat the same error or break invariants. You must reload the Aggregate and invoke behavior on fresh data.
 
-### Dùng pessimistic lock cho toàn bộ quy trình
+### Holding pessimistic locks across an entire workflow
 
-Giữ khóa trong lúc gọi payment gateway hoặc dịch vụ vận chuyển có thể làm nghẽn hệ thống. Hãy giữ transaction ngắn và điều phối bước bên ngoài bằng message hoặc process manager.
+Holding locks while calling a payment gateway or shipping service can stall the system. Keep transactions short and coordinate external steps using messages or a process manager.
 
-### Cho rằng database constraint thay thế mô hình miền
+### Assuming database constraints replace the domain model
 
-Constraint bảo vệ dữ liệu, nhưng không diễn đạt đầy đủ ngôn ngữ và hành vi nghiệp vụ. Mô hình miền vẫn cần sở hữu quyết định.
+Constraints protect data, but they do not express domain language and behavior. The domain model still needs to own the decision.
 
-### Phát event trước khi transaction commit
+### Publishing events before transaction commit
 
-Nếu event được gửi đi nhưng transaction lưu Aggregate rollback, hệ thống bên ngoài có thể tin rằng một sự việc đã xảy ra dù dữ liệu chưa được ghi. Cần cơ chế phát event an toàn sau commit, thường cân nhắc Transactional Outbox.
+If an event is published but the transaction saving the Aggregate rolls back, external systems may believe something occurred even though the data was never persisted. You need a safe post-commit event publishing mechanism, often via the Transactional Outbox.
 
-## 14. Kiểm thử invariant và concurrency
+## 14. Testing Invariants and Concurrency
 
-### 14.1. Unit test cho invariant của đối tượng
+### 14.1. Unit tests for object invariants
 
-Kiểm tra Value Object từ chối giá trị không hợp lệ:
+Verify that Value Objects reject invalid values:
 
 ~~~java
 @Test
@@ -840,7 +840,7 @@ void quantityCannotBeNegative() {
 }
 ~~~
 
-Kiểm tra Reservation không thể chuyển trạng thái lần thứ hai:
+Verify that `Reservation` cannot transition state a second time:
 
 ~~~java
 @Test
@@ -856,7 +856,7 @@ void releasedReservationCannotBeFulfilled() {
 }
 ~~~
 
-### 14.2. Unit test cho invariant của Aggregate
+### 14.2. Unit tests for Aggregate invariants
 
 ~~~java
 @Test
@@ -876,24 +876,24 @@ void stockCannotReserveMoreThanAvailable() {
 }
 ~~~
 
-Test này kiểm tra hành vi quan sát được: yêu cầu thứ hai bị từ chối và trạng thái Stock vẫn hợp lệ.
+This test verifies observable behavior: the second request is rejected and `Stock` remains in a valid state.
 
-### 14.3. Kiểm thử concurrency ở cấp tích hợp
+### 14.3. Integration testing concurrency
 
-Unit test tuần tự không chứng minh hệ thống an toàn khi hai transaction cùng chạy. Cần integration test với database và transaction thực tế để xác nhận:
+Sequential unit tests do not prove the system is safe when two transactions run concurrently. Integration tests with a real database and real transactions are needed to verify:
 
-- Hai transaction cùng đọc một version.
-- Một transaction commit trước.
-- Transaction còn lại gặp optimistic lock conflict hoặc phải chờ khóa.
-- Sau khi tải lại, invariant vẫn đúng.
-- Tổng số lượng giữ không vượt tồn kho.
-- Kết quả của yêu cầu thua cuộc được trả rõ ràng.
+- Two transactions read the same version.
+- One transaction commits first.
+- The other transaction hits an optimistic lock conflict or waits on a lock.
+- After reloading, invariants still hold.
+- Total reserved quantity never exceeds stock on hand.
+- The losing request returns a clear outcome.
 
-Có thể dùng hai thread và barrier/latch để đồng bộ thời điểm đọc, sau đó cho cả hai cùng gọi reserve. Kiểm tra kết quả cuối cùng trong database, không chỉ trạng thái trong bộ nhớ của từng thread.
+You can use two threads and a barrier/latch to synchronize the read phase, then have both invoke `reserve`. Verify the final state in the database, not just the in-memory state of each thread.
 
-### 14.4. Kiểm thử property-based
+### 14.4. Property-based testing
 
-Với invariant số lượng, có thể sinh nhiều chuỗi thao tác ngẫu nhiên như receive, reserve, release và fulfill. Sau mỗi thao tác thành công, xác nhận:
+For quantity invariants, you can generate random sequences of operations such as `receive`, `reserve`, `release`, and `fulfill`. After each successful operation, verify:
 
 \[
 onHand \ge 0
@@ -903,68 +903,67 @@ onHand \ge 0
 0 \le reserved \le onHand
 \]
 
-Các thao tác không hợp lệ phải bị từ chối mà không để lại trạng thái sai. Property-based testing hữu ích khi có nhiều tổ hợp hành vi và trạng thái.
+Invalid operations must be rejected without leaving corrupted state. Property-based testing is useful when there are many combinations of behaviors and states.
 
-## 15. Bài tập thực hành: bảo vệ hạn mức ví điện tử
+## 15. Hands-On Exercise: Protecting E-Wallet Limits
 
-Một ví điện tử có số dư khả dụng và các giao dịch đang chờ. Chính sách giả định:
+An e-wallet has an available balance and pending transactions. Assumed policies:
 
-- Số dư khả dụng không được âm.
-- Một giao dịch chi tiêu phải có số tiền dương.
-- Tổng số tiền đang giữ cho các giao dịch chờ không được vượt quá số dư hiện có.
-- Một khoản giữ chỉ được giải phóng hoặc hoàn tất một lần.
-- Hai yêu cầu chi tiêu đồng thời không được cùng sử dụng phần số dư cuối cùng.
+- Available balance must not be negative.
+- A spending transaction must have a positive amount.
+- Total held amount for pending transactions must not exceed the current balance.
+- A hold may be released or captured only once.
+- Two concurrent spend requests must not both consume the remaining balance.
 
-Hãy thực hiện:
+Perform the following tasks:
 
-1. Xác định invariant thuộc Money, Transaction và Wallet Aggregate.
-2. Xác định Wallet là Aggregate Root hay cần một ranh giới khác.
-3. Mô tả hành vi hold, release và capture.
-4. Vẽ state transition cho một khoản giữ tiền.
-5. Mô tả race condition khi hai yêu cầu cùng chi tiêu số dư cuối.
-6. Chọn optimistic locking hoặc pessimistic locking và giải thích.
-7. Xác định constraint ở database có thể hỗ trợ bảo vệ dữ liệu.
-8. Viết unit test cho invariant và integration test cho hai yêu cầu đồng thời.
+1. Identify the invariants belonging to `Money`, `Transaction`, and the `Wallet` Aggregate.
+2. Determine whether `Wallet` is the Aggregate Root or if a different boundary is needed.
+3. Describe the `hold`, `release`, and `capture` behaviors.
+4. Draw the state transition diagram for a hold.
+5. Describe the race condition when two requests concurrently spend the remaining balance.
+6. Choose optimistic locking or pessimistic locking and explain why.
+7. Identify database constraints that can help protect the data.
+8. Write unit tests for invariants and integration tests for two concurrent requests.
 
-### 15.1. Gợi ý phân tích
+### 15.1. Analysis hints
 
-Một cách phân chia có thể là:
+One possible breakdown:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Money | Giá trị tiền và loại tiền hợp lệ |
-| Wallet | Số dư và tổng số tiền đang giữ |
-| Transaction | Vòng đời của một yêu cầu chi tiêu |
-| Wallet Aggregate Root | Bảo đảm số tiền đang giữ không vượt số dư |
-| Application Service | Tải Wallet, gọi hold/release/capture và lưu transaction |
-| Database | Version, constraint và transaction để bảo vệ cập nhật đồng thời |
+| `Money` | Monetary amount and valid currency |
+| `Wallet` | Balance and total held amount |
+| `Transaction` | Lifecycle of a spend request |
+| `Wallet` Aggregate Root | Ensures held amount does not exceed balance |
+| Application Service | Loads `Wallet`, invokes `hold`/`release`/`capture`, and persists the transaction |
+| Database | Version, constraints, and transactions to protect concurrent updates |
 
-Nếu nhiều Wallet hoặc nhiều hệ thống thanh toán tham gia một giao dịch, không nên cố giữ tất cả trong một Aggregate. Cần thiết kế quy trình điều phối, trạng thái chờ và bù trừ theo chính sách.
+If multiple Wallets or multiple payment systems participate in a single transaction, avoid forcing them all into one Aggregate. Design a coordination process, pending states, and compensation according to policy.
 
-## 16. Checklist thiết kế invariant và concurrency
+## 16. Invariant and Concurrency Design Checklist
 
-Trước khi hoàn thành một Aggregate, hãy kiểm tra:
+Before finalizing an Aggregate, verify:
 
-- Đã liệt kê các invariant từ ngôn ngữ và ví dụ nghiệp vụ.
-- Mỗi invariant có phạm vi sở hữu rõ ràng.
-- Value Object bảo vệ tính hợp lệ của giá trị ngay khi tạo.
-- Entity bảo vệ trạng thái và chuyển đổi hợp lệ.
-- Aggregate Root là cổng vào cho thay đổi đối tượng con.
-- Không để lộ collection hoặc tham chiếu mutable làm mất quyền kiểm soát.
-- Các thay đổi cần nhất quán cùng nhau được lưu trong một transaction.
-- Đã xác định khả năng có hai yêu cầu đồng thời trên cùng Aggregate.
-- Đã chọn optimistic hoặc pessimistic locking theo mức tranh chấp.
-- Retry luôn tải lại dữ liệu và đánh giá lại invariant.
-- Constraint database hỗ trợ các điều kiện có thể biểu diễn ở tầng lưu trữ.
-- Các quy tắc nhiều Aggregate có cơ chế điều phối và bù trừ.
-- Event chỉ được công bố theo cơ chế an toàn sau commit.
-- Có unit test cho invariant và integration test cho concurrency.
+- Invariants have been enumerated from ubiquitous language and business examples.
+- Each invariant has clear ownership and scope.
+- Value Objects enforce value validity upon creation.
+- Entities protect state and valid transitions.
+- The Aggregate Root acts as the entry point for changes to child objects.
+- Mutable collections or references are not exposed in ways that break encapsulation.
+- Changes that must be consistent together are persisted within one transaction.
+- The possibility of concurrent requests targeting the same Aggregate has been evaluated.
+- Optimistic or pessimistic locking has been chosen based on contention levels.
+- Retries always reload data and re-evaluate invariants.
+- Database constraints reinforce conditions expressible at the storage layer.
+- Cross-Aggregate rules have coordination and compensation mechanisms.
+- Events are published safely only after commit.
+- Both invariant unit tests and concurrency integration tests exist.
 
-## Kết luận
+## Conclusion
 
-Invariant xác định những điều kiện mà mô hình miền phải luôn bảo đảm. Value Object bảo vệ giá trị riêng lẻ, Entity bảo vệ vòng đời và trạng thái, còn Aggregate Root bảo vệ các quy tắc liên quan đến nhiều đối tượng trong cùng một ranh giới nhất quán.
+Invariants define the conditions that the domain model must always uphold. Value Objects protect individual values, Entities protect lifecycle and state, and Aggregate Roots protect rules spanning multiple objects within one consistency boundary.
 
-Khi có nhiều yêu cầu đồng thời, việc kiểm tra điều kiện trên dữ liệu đã đọc là chưa đủ. Hệ thống cần transaction, kiểm soát phiên bản hoặc khóa phù hợp, constraint ở database và cơ chế retry dựa trên trạng thái mới nhất. Với quy tắc vượt qua nhiều Aggregate, hãy dùng điều phối và eventual consistency theo chính sách nghiệp vụ thay vì mở một transaction dài cho toàn bộ quy trình.
+When concurrent requests arrive, checking conditions against read data is not enough. The system needs transactions, appropriate versioning or locking, database constraints, and retry logic evaluated on the latest state. For rules spanning multiple Aggregates, use coordination and eventual consistency according to business policy instead of holding a long-running transaction across the entire workflow.
 
-Thiết kế tốt bắt đầu từ câu hỏi: điều gì phải luôn đúng, ai chịu trách nhiệm bảo vệ nó và tại thời điểm nào hệ thống cam kết kết quả? Khi trả lời rõ ba câu hỏi đó, đội phát triển có thể chọn ranh giới Aggregate và cơ chế concurrency phù hợp với nghiệp vụ.
-
+Good design starts with three questions: what must always be true, who is responsible for protecting it, and at what point does the system commit the outcome? Answering those clearly enables the team to choose the right Aggregate boundaries and concurrency mechanisms for the business.

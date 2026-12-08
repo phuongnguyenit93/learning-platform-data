@@ -1,49 +1,49 @@
-# Giới hạn bucket, bộ nhớ và lỗi circuit breaker
+# Bucket Limits, Memory, and Circuit Breaker Errors
 
-## 1. Vì sao aggregation có thể làm Elasticsearch thiếu bộ nhớ?
+## 1. Why can aggregations cause Elasticsearch to run out of memory?
 
-Aggregation giúp trả lời câu hỏi như doanh thu theo ngày, số sản phẩm theo thương hiệu, số khách hàng duy nhất hoặc phân bố đơn hàng theo nhiều chiều. Một truy vấn có thể tạo ra nhiều bucket, và mỗi bucket có thể chứa các sub-aggregation để tính thêm số liệu.
+Aggregations answer questions such as daily revenue, products per brand, unique customer counts, or order distributions across multiple dimensions. A single query can produce many buckets, and each bucket can contain sub-aggregations to compute additional metrics.
 
-Ví dụ, một dashboard muốn thống kê:
+For example, a dashboard might request:
 
-- 2.000 thương hiệu.
-- Mỗi thương hiệu chia theo 365 ngày.
-- Mỗi ngày tiếp tục chia theo 20 khu vực.
-- Mỗi bucket tính thêm average price và top documents.
+- 2,000 brands.
+- Each brand broken down across 365 days.
+- Each day further split across 20 regions.
+- Each bucket also computing average price and top documents.
 
-Số bucket có thể tăng theo tích của các chiều phân nhóm. Dù request chỉ đặt size bằng 0 và không trả search hits, Elasticsearch vẫn phải tạo cấu trúc dữ liệu để tính aggregation. Một request như vậy có thể tiêu thụ nhiều heap, CPU, network và thời gian reduce giữa các shard.
+Bucket counts can multiply across the grouping dimensions. Even when a request sets `size: 0` and returns no search hits, Elasticsearch still has to allocate data structures to compute the aggregations. Such a request can consume substantial heap, CPU, network bandwidth, and shard-reduction time.
 
-Elasticsearch có hai lớp bảo vệ quan trọng:
+Elasticsearch provides two key layers of protection:
 
-- **search.max_buckets:** giới hạn tổng số aggregation buckets được phép xuất hiện trong một search response.
-- **Circuit breakers:** theo dõi ước lượng bộ nhớ của một số hoạt động và từ chối thao tác khi vượt giới hạn để bảo vệ JVM heap.
+- **`search.max_buckets`:** limits the total number of aggregation buckets allowed in a single search response.
+- **Circuit breakers:** track estimated memory usage of specific operations and reject operations that exceed limits to protect the JVM heap.
 
-Hai cơ chế này có liên quan nhưng không thay thế nhau. Một request có thể vượt bucket limit dù heap vẫn còn; ngược lại, một request có ít bucket vẫn có thể tiêu tốn nhiều bộ nhớ do fielddata, cardinality, sub-aggregations, concurrent requests hoặc dữ liệu trung gian.
+These two mechanisms are related but do not replace each other. A request can exceed the bucket limit even when heap is still available; conversely, a request with few buckets can still consume heavy memory due to fielddata, cardinality, sub-aggregations, concurrent requests, or intermediate buffers.
 
-Bài thuộc chương **Aggregation nâng cao** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối bucket aggregations, terms, date histogram, cardinality, composite pagination, JVM heap, shard, circuit breaker và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Advanced Aggregations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects bucket aggregations, `terms`, `date_histogram`, `cardinality`, `composite` pagination, JVM heap, shards, circuit breakers, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Ước lượng cách số bucket tăng khi lồng nhiều bucket aggregations.
-2. Giải thích giới hạn search.max_buckets và lỗi too_many_buckets_exception.
-3. Chọn size và shard_size hợp lý cho terms aggregation.
-4. Dùng composite aggregation để duyệt tập bucket lớn theo từng trang.
-5. Giới hạn date histogram, histogram và các bucket rỗng.
-6. Phân biệt fielddata, global ordinals và request memory.
-7. Nhận biết fielddata, request và parent circuit breakers.
-8. Đọc circuit_breaking_exception và thống kê breaker.
-9. Xử lý aggregation memory pressure mà không tùy tiện tăng breaker limit.
-10. Thiết kế REST API, benchmark và kiểm thử aggregation có giới hạn.
+1. Estimate how bucket counts grow when nesting multiple bucket aggregations.
+2. Explain the `search.max_buckets` limit and `too_many_buckets_exception`.
+3. Choose reasonable `size` and `shard_size` values for `terms` aggregations.
+4. Use `composite` aggregations to paginate large bucket sets page by page.
+5. Bound `date_histogram`, `histogram`, and empty buckets.
+6. Distinguish fielddata, global ordinals, and request memory.
+7. Identify fielddata, request, and parent circuit breakers.
+8. Read `circuit_breaking_exception` and breaker statistics.
+9. Mitigate aggregation memory pressure without arbitrarily raising breaker limits.
+10. Design REST APIs, benchmark, and test bounded aggregations.
 
-**Nguyên tắc chính:** kiểm soát số bucket trước khi request chạy, giới hạn phạm vi document và cardinality, phân trang bucket khi cần duyệt nhiều giá trị, đồng thời theo dõi heap và breaker. Đừng dùng circuit breaker như cơ chế kiểm soát workload duy nhất.
+**Core principle:** bound bucket counts before requests run, limit document scope and cardinality, paginate buckets when scanning many values, and monitor heap and breakers. Never treat circuit breakers as the sole workload-control mechanism.
 
-## 2. Bucket là gì và vì sao số lượng tăng nhanh?
+## 2. What is a bucket and why does the count grow quickly?
 
-### 2.1. Bucket aggregation tạo tập document
+### 2.1. Bucket aggregations group documents
 
-Bucket aggregation chia document thành các nhóm theo một tiêu chí. Mỗi bucket thường có key và doc_count; có thể chứa sub-aggregations để tính thêm metric hoặc tạo bucket con.
+Bucket aggregations divide documents into groups by a criterion. Each bucket typically has a `key` and `doc_count`, and can contain sub-aggregations to compute metrics or build child buckets.
 
-Ví dụ terms aggregation theo category:
+Example `terms` aggregation by category:
 
 ~~~json
 {
@@ -59,15 +59,15 @@ Ví dụ terms aggregation theo category:
 }
 ~~~
 
-Nếu có 6 category phù hợp, aggregation có thể trả 6 buckets. Mỗi bucket có key category và doc_count.
+If 6 categories match, the aggregation returns 6 buckets. Each bucket has a category `key` and `doc_count`.
 
-Một số aggregation tạo một bucket duy nhất, như filter, nested hoặc global. Một số aggregation tạo nhiều bucket, như terms, filters, date_histogram, histogram, range, significant_terms và composite.
+Some aggregations create a single bucket, such as `filter`, `nested`, or `global`. Others create multiple buckets, such as `terms`, `filters`, `date_histogram`, `histogram`, `range`, `significant_terms`, and `composite`.
 
-Metric aggregation như sum, avg, min, max, stats và cardinality không tạo bucket con theo cùng cách, nhưng vẫn có thể dùng bộ nhớ để tích lũy hoặc ước lượng giá trị.
+Metric aggregations such as `sum`, `avg`, `min`, `max`, `stats`, and `cardinality` do not create child buckets in the same way, though they can still use memory to accumulate or estimate values.
 
-### 2.2. Sub-aggregations nhân số bucket
+### 2.2. Sub-aggregations multiply bucket counts
 
-Giả sử mỗi category có một terms aggregation theo brand:
+Suppose each category contains a `terms` aggregation by brand:
 
 ~~~json
 {
@@ -91,65 +91,65 @@ Giả sử mỗi category có một terms aggregation theo brand:
 }
 ~~~
 
-Nếu có 100 category và mỗi category có 50 brand, riêng bucket brand con có thể lên tới 5.000. Cộng thêm các bucket category cha và những sub-aggregation khác, tổng bucket response còn cao hơn.
+With 100 categories and 50 brands per category, child brand buckets alone can reach 5,000. Adding parent category buckets and other sub-aggregations pushes the total response bucket count even higher.
 
-Nếu thêm date histogram 365 ngày bên dưới mỗi brand, số bucket có thể tăng theo nhiều bậc:
+Adding a 365-day `date_histogram` beneath each brand scales buckets by orders of magnitude:
 
 ~~~text
-100 category
-  × 50 brand mỗi category
-  × 365 ngày mỗi brand
-  = 1.825.000 bucket ngày
+100 categories
+  × 50 brands per category
+  × 365 days per brand
+  = 1,825,000 daily buckets
 ~~~
 
-Đây là ước lượng worst-case để nhận diện nguy cơ. Số bucket thực tế phụ thuộc document có dữ liệu cho từng tổ hợp, cách aggregation tạo bucket và giới hạn từng nhánh.
+This is a worst-case estimate to identify risk. Actual bucket counts depend on how many combinations have documents, how aggregations generate buckets, and per-branch limits.
 
-### 2.3. Bucket count khác document count
+### 2.3. Bucket count vs. document count
 
-Một document có thể thuộc nhiều bucket nếu field là multi-valued. Ví dụ một sản phẩm có tags audio, sale và bluetooth có thể được tính trong ba bucket tag.
+A document can belong to multiple buckets if a field is multi-valued. For instance, a product with tags `audio`, `sale`, and `bluetooth` is counted in three tag buckets.
 
-Vì vậy:
+Therefore:
 
-- Tổng doc_count của các bucket có thể lớn hơn số document.
-- Bucket count là số nhóm được tạo, không phải số document.
-- Sub-aggregation tạo bucket riêng bên trong từng bucket cha.
-- Một aggregation response nhỏ về hits vẫn có thể chứa hàng nghìn buckets.
+- The sum of `doc_count` across buckets can exceed the document count.
+- Bucket count is the number of groups created, not the number of documents.
+- Sub-aggregations create separate buckets inside each parent bucket.
+- An aggregation response with zero hits can still hold thousands of buckets.
 
-Không cộng doc_count của các bucket rồi mặc định đó là số document duy nhất.
+Do not sum `doc_count` across buckets and assume it equals unique documents.
 
-### 2.4. Bucket count và memory không tỷ lệ tuyệt đối
+### 2.4. Bucket count and memory are not strictly proportional
 
-Hai request cùng tạo 10.000 buckets có thể dùng bộ nhớ khác nhau vì:
+Two requests both creating 10,000 buckets can use different amounts of memory due to:
 
-- Key dài hay ngắn.
-- Cardinality và kiểu field.
-- Có sub-aggregations hay không.
-- Có top_hits, scripted_metric hoặc cardinality hay không.
-- Có bao nhiêu shard tham gia và lượng dữ liệu trung gian cần reduce.
-- Số request chạy đồng thời.
-- Segment count, global ordinals và cache state.
+- Key length.
+- Field cardinality and field type.
+- Presence of sub-aggregations.
+- Use of `top_hits`, `scripted_metric`, or `cardinality`.
+- Number of participating shards and intermediate reduction state.
+- Concurrent request volume.
+- Segment counts, global ordinals, and cache state.
 
-Do đó, search.max_buckets là giới hạn cấu trúc response, không phải một công thức dự đoán chính xác heap.
+Hence, `search.max_buckets` is a structural response limit, not an exact formula predicting JVM heap consumption.
 
 ## 3. search.max_buckets
 
-### 3.1. Giới hạn tổng bucket trong một response
+### 3.1. Limiting total buckets in a single response
 
-Elasticsearch có cluster setting:
+Elasticsearch exposes a cluster setting:
 
 ~~~http
 GET /_cluster/settings?include_defaults=true&flat_settings=true
 ~~~
 
-Tìm setting:
+Look for:
 
 ~~~text
 search.max_buckets
 ~~~
 
-Trong Elasticsearch hiện hành, giá trị mặc định là **65.536 buckets** cho một response. Setting này là dynamic và có thể được điều chỉnh ở cấp cluster. Request cố gắng trả nhiều bucket hơn giới hạn sẽ bị từ chối.
+In current Elasticsearch versions, the default is **65,536 buckets** per response. This setting is dynamic and adjustable at the cluster level. Requests attempting to return more buckets than the limit are rejected.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration:
 
 ~~~http
 PUT /_cluster/settings
@@ -162,11 +162,11 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ trên giảm giới hạn xuống 20.000 để minh họa cách cấu hình. Giá trị phù hợp phụ thuộc heap, số node, shard, concurrency và workload. Không sao chép một con số vào production mà không benchmark.
+The example lowers the limit to 20,000 to illustrate configuration syntax. Suitable values depend on heap, node count, shards, concurrency, and workload. Never copy a number into production without benchmarking.
 
-### 3.2. Lỗi too_many_buckets_exception
+### 3.2. too_many_buckets_exception
 
-Khi aggregation tạo quá nhiều buckets, request có thể bị từ chối với lỗi có dạng:
+When an aggregation creates too many buckets, the request may be rejected with an error like:
 
 ~~~json
 {
@@ -178,46 +178,46 @@ Khi aggregation tạo quá nhiều buckets, request có thể bị từ chối v
 }
 ~~~
 
-Thông điệp thực tế có thể khác theo phiên bản và cấu hình, nhưng loại lỗi cho biết request vượt giới hạn bucket.
+Exact wording varies by version and configuration, though the error type shows the request exceeded the bucket limit.
 
-Đây là lỗi thiết kế hoặc giới hạn request. Nó khác với circuit_breaking_exception:
+This is a query-design or request-limit error. It differs from `circuit_breaking_exception`:
 
-- too_many_buckets_exception: số bucket vượt giới hạn response.
-- circuit_breaking_exception: ước lượng bộ nhớ của hoạt động vượt giới hạn breaker.
+- `too_many_buckets_exception`: bucket count exceeded the response limit.
+- `circuit_breaking_exception`: estimated memory usage exceeded a breaker limit.
 
-Tăng search.max_buckets có thể làm request được chấp nhận nhưng cũng cho phép response tạo nhiều cấu trúc hơn. Nếu heap không đủ, request sau đó vẫn có thể gặp circuit breaker hoặc gây áp lực JVM.
+Raising `search.max_buckets` may allow the request to pass validation, but it also allows larger response trees. If heap is insufficient, requests can still trip a circuit breaker or strain the JVM.
 
-### 3.3. Đếm cả bucket cha và bucket con
+### 3.3. Counting both parent and child buckets
 
-Khi đánh giá giới hạn, không chỉ nhìn size của aggregation ngoài cùng. Cần tính:
+When evaluating against the limit, do not look only at the outermost aggregation's `size`. Include:
 
-- Bucket cha.
-- Bucket con trong từng bucket cha.
-- Các nhánh aggregation song song.
-- Bucket do filters hoặc range tạo ra.
-- Bucket rỗng được tạo bởi date histogram/histogram khi cấu hình min_doc_count và bounds.
-- Bucket nested trong nhiều tầng.
+- Parent buckets.
+- Child buckets inside every parent bucket.
+- Parallel aggregation branches.
+- Buckets created by `filters` or `range`.
+- Empty buckets generated by `date_histogram`/`histogram` with `min_doc_count` and bounds.
+- Multi-level nested buckets.
 
-Ví dụ 3 nhánh terms độc lập với size 10.000 không có nghĩa mỗi nhánh được phép 65.536 buckets; tổng số buckets của toàn response vẫn phải nằm trong giới hạn.
+For instance, 3 independent `terms` branches each with `size: 10,000` do not each get 65,536 buckets; the total bucket count across the entire response must stay within the limit.
 
-### 3.4. Giới hạn bucket không giới hạn mọi bộ nhớ nội bộ
+### 3.4. Bucket limits do not bound all internal memory
 
-search.max_buckets bảo vệ số bucket được trả trong response. Nó không trực tiếp giới hạn:
+`search.max_buckets` caps the number of buckets returned in the response. It does not directly limit:
 
-- Số giá trị global ordinals được tải lên heap.
-- Mọi cấu trúc trung gian trên từng shard.
-- Memory của mọi concurrent requests.
-- Toàn bộ fielddata cache.
-- Kích thước _source được đọc ở fetch phase.
-- Mọi object do script hoặc runtime field tạo ra.
+- Global ordinals loaded into heap.
+- All per-shard intermediate structures.
+- Memory across concurrent requests.
+- Total fielddata cache usage.
+- `_source` size loaded during the fetch phase.
+- Objects allocated by scripts or runtime fields.
 
-Vì vậy, request dưới bucket limit vẫn có thể tiêu thụ nhiều memory. Cần quan sát breaker stats và workload thực tế.
+Thus, requests well under the bucket limit can still consume heavy memory. Monitor breaker stats and realistic workloads.
 
-## 4. Thiết kế terms aggregation để kiểm soát cardinality
+## 4. Designing terms aggregations to control cardinality
 
-### 4.1. size là số bucket trả về
+### 4.1. size is the number of returned buckets
 
-Terms aggregation mặc định trả tối đa 10 term buckets. Có thể tăng size:
+`terms` aggregation defaults to returning at most 10 term buckets. You can raise `size`:
 
 ~~~json
 {
@@ -233,26 +233,26 @@ Terms aggregation mặc định trả tối đa 10 term buckets. Có thể tăng
 }
 ~~~
 
-size lớn hơn tạo nhiều bucket trong response và thường tăng bộ nhớ để thu thập, reduce và giữ dữ liệu cho các sub-aggregations.
+A larger `size` returns more buckets and typically increases memory needed to collect, reduce, and maintain state for sub-aggregations.
 
-Không đặt size bằng một con số cực lớn chỉ để “lấy tất cả”. Nếu cần duyệt mọi giá trị cardinality cao, composite aggregation thường phù hợp hơn.
+Never set `size` to an enormous number just to "get everything." When scanning high-cardinality values, `composite` aggregation is usually much more appropriate.
 
-### 4.2. shard_size là số candidate mỗi shard gửi lên
+### 4.2. shard_size is the number of candidates each shard sends
 
-Terms aggregation chạy phân tán. Mỗi shard chọn các term candidate cục bộ rồi gửi về coordinating node để reduce.
+`terms` aggregation runs distributedly. Each shard picks local candidate terms and sends them to the coordinating node for reduction.
 
-- size: số bucket cuối cùng muốn nhận trong response.
-- shard_size: số candidate term mỗi shard thu thập/gửi để hỗ trợ chọn top buckets toàn cục.
+- `size`: final number of buckets desired in the response.
+- `shard_size`: number of candidate terms each shard collects/sends to improve global top-bucket selection.
 
-Mặc định shard_size thường được tính theo công thức:
+Default `shard_size` is typically computed as:
 
 ~~~text
 shard_size = size × 1.5 + 10
 ~~~
 
-Giá trị thực tế có thể thay đổi theo phiên bản hoặc cấu hình. shard_size lớn hơn có thể cải thiện độ chính xác top buckets, đặc biệt khi phân bố term khác nhau giữa các shard. Nhưng nó cũng tăng dữ liệu trung gian, network và memory trên shard/coordinating node.
+Exact behavior can vary by version or configuration. A larger `shard_size` can improve top-bucket accuracy—especially when term distributions differ across shards—at the expense of more intermediate data, network transfer, and shard/coordinator memory.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -270,24 +270,24 @@ Ví dụ:
 }
 ~~~
 
-Chỉ tăng shard_size khi có bằng chứng count/top terms đang thiếu chính xác. Đừng tăng cả size và shard_size một cách đồng thời mà không biết phần nào đang gây chi phí.
+Only increase `shard_size` when you observe count or top-term inaccuracy. Do not raise both `size` and `shard_size` simultaneously without knowing which one drives cost.
 
-### 4.3. Vì sao terms count có thể xấp xỉ?
+### 4.3. Why can terms counts be approximate?
 
-Mỗi shard chỉ gửi một tập candidate. Một term có thể có tần suất trung bình trên từng shard nên không lọt top local, nhưng khi cộng toàn cluster lại đáng lẽ thuộc top global. Nếu shard không gửi term đó, coordinating node không thể cộng đầy đủ count.
+Each shard sends only a subset of candidates. A term can have moderate frequency on individual shards—missing every shard's local top list—yet belong in the global top list when summed across the cluster. If shards omit that term, the coordinator cannot include all of its counts.
 
-Các trường cần quan sát:
+Fields to inspect:
 
-- doc_count: số document được báo cho bucket.
-- doc_count_error_upper_bound: cận trên sai số count trong những trường hợp Elasticsearch có thể tính.
-- sum_other_doc_count: số document thuộc những bucket không được trả trong top size.
-- show_term_doc_count_error: bật thông tin sai số theo bucket trong trường hợp hỗ trợ.
+- `doc_count`: document count reported for the bucket.
+- `doc_count_error_upper_bound`: upper bound on count error in configurations where Elasticsearch can compute it.
+- `sum_other_doc_count`: total document counts across buckets omitted from the top `size`.
+- `show_term_doc_count_error`: enables per-bucket error reporting where supported.
 
-Không mặc định mọi terms doc_count là exact. Đặc biệt, thứ tự bucket theo sub-aggregation hoặc metric có thể có semantics và sai số riêng; đọc tài liệu về order trước khi dựa vào top bucket cho báo cáo.
+Do not assume every `terms` `doc_count` is exact. In particular, ordering buckets by sub-aggregations or metrics has specific semantics and error characteristics; consult ordering documentation before relying on top buckets for reports.
 
-### 4.4. Giảm candidate bằng query và filter
+### 4.4. Narrowing candidates with queries and filters
 
-Nếu dashboard chỉ thống kê một tenant, trạng thái và khoảng thời gian cụ thể, hãy giới hạn document nền trước:
+If a dashboard only summarizes a specific tenant, status, and time window, narrow the baseline documents first:
 
 ~~~json
 {
@@ -319,28 +319,28 @@ Nếu dashboard chỉ thống kê một tenant, trạng thái và khoảng thờ
 }
 ~~~
 
-Filter context không đóng góp vào relevance score nhưng thu hẹp tập document mà aggregation xử lý. Điều kiện tenant và quyền truy cập phải được xây ở backend.
+Filter context does not affect relevance scoring while shrinking the document set evaluated by aggregations. Tenant and permission filters must always be constructed on the backend.
 
-### 4.5. Chọn aggregation đúng với cardinality
+### 4.5. Choosing the right aggregation for cardinality
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable choice |
 |---|---|
-| Top 10 thương hiệu phổ biến | terms size nhỏ |
-| Top category trong một tenant | Query filter + terms |
-| Danh sách trạng thái cố định | filters aggregation |
-| Nhóm giá cố định | range hoặc filters aggregation |
-| Số giá trị customer_id duy nhất ước lượng | cardinality |
-| Duyệt toàn bộ tổ hợp category + brand | composite |
-| Tổng doanh thu theo category | terms + sum |
-| Lấy vài document đại diện mỗi bucket | top_hits giới hạn nhỏ hoặc top_metrics |
+| Top 10 popular brands | `terms` with small `size` |
+| Top categories within a tenant | Query filter + `terms` |
+| Fixed list of statuses | `filters` aggregation |
+| Fixed price brackets | `range` or `filters` aggregation |
+| Estimated distinct `customer_id` count | `cardinality` |
+| Scan all category + brand combinations | `composite` |
+| Total revenue per category | `terms` + `sum` |
+| Retrieve a few representative documents per bucket | Small `top_hits` or `top_metrics` |
 
-Nếu danh sách giá trị đã biết và nhỏ, filters aggregation có thể rõ nghĩa hơn terms. Nếu cần mọi tổ hợp nhiều field, composite giúp duyệt bucket theo trang.
+When the list of values is known and small, `filters` aggregation can be clearer than `terms`. When all multi-field combinations are needed, `composite` paginates buckets page by page.
 
-## 5. Cardinality aggregation và ngân sách bộ nhớ
+## 5. Cardinality aggregation and memory budgets
 
-### 5.1. Cardinality là distinct count ước lượng
+### 5.1. Cardinality is an approximate distinct count
 
-Cardinality aggregation ước lượng số giá trị duy nhất của một field:
+The `cardinality` aggregation estimates the number of unique values for a field:
 
 ~~~json
 {
@@ -355,13 +355,13 @@ Cardinality aggregation ước lượng số giá trị duy nhất của một f
 }
 ~~~
 
-Elasticsearch sử dụng HyperLogLog++ để ước lượng distinct count. Cơ chế này tiết kiệm bộ nhớ hơn cách giữ một hash set đầy đủ của mọi giá trị duy nhất, nhưng kết quả là xấp xỉ.
+Elasticsearch uses HyperLogLog++ to estimate distinct counts. This uses far less memory than holding a complete hash set of every unique value, though the result is approximate.
 
-Không dùng cardinality nếu nghiệp vụ yêu cầu exact distinct count. Hãy cân nhắc cách đếm chính xác phù hợp, ví dụ composite pagination trên các giá trị duy nhất hoặc một nguồn dữ liệu/warehouse chuyên cho báo cáo.
+Do not use `cardinality` when the business requires exact distinct counts. Choose an exact counting strategy, such as `composite` pagination over unique values or a dedicated reporting store/warehouse.
 
 ### 5.2. precision_threshold
 
-Có thể điều chỉnh precision_threshold:
+You can tune `precision_threshold`:
 
 ~~~json
 {
@@ -377,25 +377,25 @@ Có thể điều chỉnh precision_threshold:
 }
 ~~~
 
-precision_threshold điều khiển trade-off giữa bộ nhớ và độ chính xác. Mặc định hiện hành là 3.000; giá trị tối đa được hỗ trợ là 40.000. Tăng threshold có thể cải thiện độ chính xác cho cardinality thấp/trung bình nhưng tiêu thụ nhiều bộ nhớ hơn.
+`precision_threshold` trades off memory for accuracy. The current default is 3,000; the maximum supported value is 40,000. Raising the threshold improves accuracy at low-to-moderate cardinalities while consuming more memory.
 
-Tài liệu Elasticsearch mô tả mức tiêu thụ bộ nhớ gần đúng tỷ lệ với threshold, khoảng threshold × 8 bytes cho cấu trúc tương ứng. Đây là ước lượng triển khai, không phải cam kết tổng heap cho toàn request; shard, số aggregation và phiên bản ảnh hưởng thực tế.
+Elasticsearch documentation describes memory usage as roughly proportional to `threshold × 8` bytes for the underlying structure. This is an implementation estimate, not a guarantee of total heap for the entire request; shard count, concurrent aggregations, and version all affect real usage.
 
-Không đặt threshold 40.000 cho mọi request theo thói quen. Chọn threshold dựa trên độ chính xác nghiệp vụ và benchmark.
+Do not set `precision_threshold` to 40,000 on every request out of habit. Choose it based on business accuracy requirements and benchmarks.
 
-### 5.3. Không nhầm cardinality với terms size
+### 5.3. Do not confuse cardinality with terms size
 
-- terms tạo bucket cho từng giá trị được trả.
-- cardinality trả một số ước lượng distinct count, không tạo một bucket cho mỗi giá trị.
-- composite tạo các bucket theo từng trang để có thể duyệt nhiều giá trị/tổ hợp.
+- `terms` builds a bucket for each returned value.
+- `cardinality` returns a single estimated distinct count without building per-value buckets.
+- `composite` builds paginated buckets to traverse many values or combinations.
 
-Nếu chỉ cần số khách hàng duy nhất, cardinality thường nhẹ hơn việc trả hàng trăm nghìn terms buckets. Nếu cần danh sách từng khách hàng, cardinality không thay thế composite.
+If you only need the number of unique customers, `cardinality` is far lighter than returning hundreds of thousands of `terms` buckets. If you need the list of individual customers, `cardinality` cannot replace `composite`.
 
-## 6. Date histogram và histogram có thể tạo bucket rỗng
+## 6. Date histograms and histograms can emit empty buckets
 
-### 6.1. Khoảng thời gian quyết định số bucket
+### 6.1. Interval choice determines bucket count
 
-Date histogram chia thời gian thành các khoảng:
+`date_histogram` divides time into intervals:
 
 ~~~json
 {
@@ -411,18 +411,18 @@ Date histogram chia thời gian thành các khoảng:
 }
 ~~~
 
-Một ngày tạo một bucket cho mỗi ngày có dữ liệu. Nếu query bao phủ nhiều năm, số bucket có thể lên tới hàng nghìn. Khi lồng thêm category hoặc brand, số bucket tăng theo từng nhóm.
+Daily buckets create one bucket per day containing data. If a query spans many years, bucket counts reach thousands. Nesting `category` or `brand` inside multiplies buckets across every group.
 
-Chọn interval phù hợp với màn hình:
+Pick intervals aligned with the screen:
 
-- Dashboard 7 ngày: theo giờ hoặc ngày.
-- Dashboard 90 ngày: theo ngày hoặc tuần.
-- Báo cáo nhiều năm: theo tháng hoặc quý.
-- Phân tích tổng quan: interval thô hơn trước, drill-down khi người dùng chọn phạm vi nhỏ.
+- 7-day dashboard: hourly or daily.
+- 90-day dashboard: daily or weekly.
+- Multi-year report: monthly or quarterly.
+- Overview analytics: coarser intervals first, drilling down when users narrow the range.
 
-### 6.2. min_doc_count và extended_bounds
+### 6.2. min_doc_count and extended_bounds
 
-min_doc_count = 0 có thể yêu cầu trả cả bucket rỗng trong phạm vi bounds. extended_bounds có thể mở rộng phạm vi bucket được tạo, kể cả khi không có document ở các khoảng đó.
+`min_doc_count = 0` emits empty buckets within the data range. `extended_bounds` extends generated buckets to the specified edges even when no documents exist there.
 
 ~~~json
 {
@@ -451,11 +451,11 @@ min_doc_count = 0 có thể yêu cầu trả cả bucket rỗng trong phạm vi 
 }
 ~~~
 
-Request này dự kiến tạo 30 bucket ngày kể cả ngày không có đơn. Nếu extended_bounds kéo dài nhiều năm ở interval nhỏ, bucket count có thể tăng mạnh.
+This request emits 30 daily buckets even on orderless days. If `extended_bounds` spans multiple years at a small interval, bucket counts can explode.
 
-### 6.3. hard_bounds để giới hạn phạm vi bucket
+### 6.3. hard_bounds to cap bucket range
 
-hard_bounds có thể giới hạn bucket được tạo trong một khoảng cứng:
+`hard_bounds` restricts generated buckets within a strict range:
 
 ~~~json
 {
@@ -475,9 +475,9 @@ hard_bounds có thể giới hạn bucket được tạo trong một khoảng c�
 }
 ~~~
 
-extended_bounds giúp tạo đủ bucket ở hai đầu phạm vi; hard_bounds ngăn tạo bucket ngoài phạm vi được phép. Chúng phục vụ hai mục đích khác nhau.
+`extended_bounds` pads empty buckets out to the desired range boundaries; `hard_bounds` prevents generating buckets outside allowed boundaries. They serve two distinct purposes.
 
-### 6.4. Histogram số cũng cần interval hợp lý
+### 6.4. Numeric histograms also need reasonable intervals
 
 ~~~json
 {
@@ -488,21 +488,21 @@ extended_bounds giúp tạo đủ bucket ở hai đầu phạm vi; hard_bounds n
 }
 ~~~
 
-Interval nhỏ tạo nhiều bucket. Với giá trị trải từ 0 đến 100 triệu, interval 1.000 có thể tạo khoảng 100.000 khoảng giá trước khi tính các chiều khác. Dùng range aggregation với các dải giá nghiệp vụ cố định nếu không cần histogram chi tiết.
+Small intervals produce many buckets. For values spanning 0 to 100 million, an interval of 1,000 can generate roughly 100,000 price buckets before even counting nested dimensions. Use `range` aggregation with fixed business brackets when granular histograms are unnecessary.
 
-## 7. Composite aggregation: phân trang bucket cardinality cao
+## 7. Composite aggregation: paginating high-cardinality buckets
 
-### 7.1. Khi nào cần composite?
+### 7.1. When is composite needed?
 
-Terms aggregation phù hợp lấy top buckets. Nếu cần duyệt tất cả giá trị hoặc mọi tổ hợp nhiều field, tăng terms size lên hàng trăm nghìn không phải chiến lược tốt.
+`terms` aggregation is built for top buckets. If you need all values or all combinations across multiple fields, raising `terms.size` into the hundreds of thousands is a poor strategy.
 
-Composite aggregation tạo bucket từ nhiều value sources và hỗ trợ phân trang bằng after_key. Mỗi response chỉ trả số bucket theo size đã chọn.
+`composite` aggregation constructs buckets from multiple value sources and supports pagination via `after_key`. Each response returns at most `size` buckets.
 
-Composite aggregation có chi phí riêng và cần load test trước khi triển khai production. Phân trang giúp kiểm soát kích thước mỗi response, nhưng không biến việc duyệt toàn bộ cardinality thành công việc miễn phí.
+`composite` has its own cost and must be load-tested before production rollout. Pagination bounds each response size, without making a full scan of high-cardinality combinations free.
 
-### 7.2. Trang đầu
+### 7.2. First page
 
-Ví dụ nhóm theo category rồi brand:
+Example grouping by `category` then `brand`:
 
 ~~~json
 {
@@ -535,11 +535,11 @@ Ví dụ nhóm theo category rồi brand:
 }
 ~~~
 
-size = 100 yêu cầu tối đa 100 composite buckets trong response. Mỗi bucket có key gồm category và brand cùng doc_count.
+`size = 100` requests up to 100 composite buckets per response. Each bucket carries a composite key of `category` and `brand` plus `doc_count`.
 
-### 7.3. Trang tiếp theo dùng after_key
+### 7.3. Next page using after_key
 
-Response có thể trả:
+The response may return:
 
 ~~~json
 {
@@ -577,7 +577,7 @@ Response có thể trả:
 }
 ~~~
 
-Request kế tiếp gửi lại cùng sources và size, thêm after bằng đúng object after_key:
+The subsequent request repeats the same `sources` and `size`, adding `after` set to the exact `after_key` object:
 
 ~~~json
 {
@@ -614,38 +614,38 @@ Request kế tiếp gửi lại cùng sources và size, thêm after bằng đún
 }
 ~~~
 
-Luôn dùng after_key do Elasticsearch trả về. Nó thường là key của bucket cuối nhưng không được bảo đảm luôn trùng; không tự suy ra after từ bucket cuối.
+Always use the `after_key` returned by Elasticsearch. It often matches the last bucket's key, though that is not guaranteed; never infer `after` from the last bucket.
 
-### 7.4. Chọn page size
+### 7.4. Choosing page size
 
-- Bắt đầu với 100 hoặc 500 buckets mỗi page.
-- Đo latency, memory, response bytes và số page.
-- Chỉ tăng size khi page hiện tại ổn định và workload cần giảm round trips.
-- Tránh page size cực lớn.
-- Giữ nguyên sources, thứ tự, query và các tham số trong toàn bộ lượt duyệt.
-- Nếu dữ liệu thay đổi trong khi duyệt và cần snapshot nhất quán, đánh giá PIT cùng search request theo khả năng hỗ trợ của phiên bản đang dùng.
+- Start with 100 or 500 buckets per page.
+- Measure latency, memory, response bytes, and page count.
+- Only raise `size` when pages are stable and the workload needs fewer round trips.
+- Avoid huge page sizes.
+- Keep `sources`, order, query, and parameters constant across the entire scan.
+- If data changes during traversal and a consistent snapshot is needed, evaluate PIT on search requests per your version's support.
 
-Composite aggregation hỗ trợ sub-aggregations, nhưng các sub-aggregations vẫn tạo thêm công việc và dữ liệu trên từng bucket. Không đặt thêm terms size lớn bên dưới composite mà không tính tổng bucket và memory.
+`composite` supports sub-aggregations, though they add computation and payload per bucket. Do not nest large `terms` aggregations beneath `composite` without calculating total buckets and memory.
 
-### 7.5. Composite không phải terms có after
+### 7.5. Composite is not terms with after
 
-Composite có semantics riêng:
+`composite` has distinct semantics:
 
 | Terms | Composite |
 |---|---|
-| Tập trung vào top buckets theo order | Tập trung duyệt bucket theo key |
-| size chọn số bucket top | size chọn số bucket của trang |
-| shard_size ảnh hưởng candidate từ shard | after_key dùng tiếp tục trang |
-| Có thể có doc_count error phân tán | Được thiết kế để phân trang bucket |
-| Phù hợp facet top N | Phù hợp export/scan các tổ hợp |
+| Focuses on top buckets by order | Focuses on scanning buckets by key |
+| `size` selects top bucket count | `size` selects page bucket count |
+| `shard_size` tunes shard candidates | `after_key` continues to the next page |
+| Can have distributed `doc_count` error | Designed for bucket pagination |
+| Suits top-N facets | Suits exporting/scanning combinations |
 
-Không dùng composite chỉ vì muốn top 10 brand; terms đơn giản hơn. Không dùng terms size cực lớn để export mọi brand; composite phù hợp hơn.
+Do not pick `composite` just for top 10 brands; `terms` is simpler. Do not set a huge `terms.size` to export all brands; `composite` fits better.
 
-## 8. Pipeline aggregations không xóa chi phí bucket cha
+## 8. Pipeline aggregations do not eliminate parent bucket costs
 
-### 8.1. bucket_sort chỉ xử lý buckets đã được tạo
+### 8.1. bucket_sort only processes already-created buckets
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -676,53 +676,53 @@ Ví dụ:
 }
 ~~~
 
-bucket_sort chạy sau các non-pipeline aggregations. Nó chỉ sắp xếp và cắt các bucket mà parent aggregation đã trả. Trong ví dụ, terms vẫn phải tìm và xử lý tối đa 1.000 bucket trước khi bucket_sort giữ lại 5 bucket.
+`bucket_sort` runs after non-pipeline aggregations. It only sorts and truncates buckets already returned by the parent aggregation. Here `terms` still finds and processes up to 1,000 buckets before `bucket_sort` keeps 5.
 
-Do đó, không đặt terms size = 50.000 rồi nghĩ bucket_sort size = 10 sẽ chỉ tốn tài nguyên cho 10 bucket.
+Never set `terms.size = 50,000` assuming `bucket_sort.size = 10` will only cost 10 buckets' worth of resources.
 
-### 8.2. bucket_selector cũng là post-processing
+### 8.2. bucket_selector is also post-processing
 
-bucket_selector lọc buckets theo điều kiện pipeline sau khi parent buckets và các metric liên quan đã được tính. Nó có thể làm response gọn nhưng không ngăn parent aggregation tạo bucket ban đầu.
+`bucket_selector` filters buckets using a pipeline condition after parent buckets and associated metrics have already been computed. It trims the response without stopping the parent aggregation from building initial buckets.
 
-Nếu mục tiêu là giảm công việc, hãy giảm candidate, cardinality hoặc số khoảng; đừng dựa vào pipeline filter để tiết kiệm toàn bộ chi phí.
+When the goal is lowering computation cost, reduce candidates, cardinality, or intervals; do not rely on pipeline filters to save upstream work.
 
-### 8.3. Sub-aggregation nặng
+### 8.3. Heavy sub-aggregations
 
-Một terms aggregation có 100 bucket cha, mỗi bucket chứa top_hits size 10 và thêm nested terms size 50 có thể tạo lượng dữ liệu lớn. Cân nhắc:
+A `terms` aggregation with 100 parent buckets, each holding `top_hits` of size 10 plus a nested `terms` of size 50, generates substantial data. Consider:
 
-- Chỉ dùng top_hits khi thật sự cần full document hits trong mỗi bucket.
-- Dùng top_metrics nếu chỉ cần vài giá trị field từ document đứng đầu.
-- Giới hạn size của top_hits và _source.
-- Không lồng terms aggregation lớn ở nhiều tầng.
-- Tính số buckets dự kiến trước khi triển khai.
+- Use `top_hits` only when full document hits per bucket are genuinely needed.
+- Use `top_metrics` when only a few metric fields from the top document are needed.
+- Cap `top_hits` `size` and `_source` fields.
+- Avoid nesting large `terms` aggregations across multiple levels.
+- Calculate expected bucket counts before deploying.
 
-## 9. Fielddata, global ordinals và memory của aggregation
+## 9. Fielddata, global ordinals, and aggregation memory
 
-### 9.1. Keyword field và global ordinals
+### 9.1. Keyword fields and global ordinals
 
-Terms aggregation trên keyword field thường sử dụng global ordinals để nhóm giá trị hiệu quả. Global ordinals là cấu trúc ánh xạ term qua các segment của shard và có thể được giữ trong heap.
+`terms` aggregations on `keyword` fields typically use global ordinals to group values efficiently. Global ordinals map terms across all segments of a shard and may reside in JVM heap.
 
-Fielddata cache bao gồm fielddata và global ordinals. Việc xây global ordinals trên field có cardinality lớn có thể tạo chi phí heap và refresh latency đáng kể.
+The fielddata cache covers both fielddata and global ordinals. Building global ordinals on high-cardinality fields can incur significant heap usage and refresh latency.
 
-Để theo dõi, dùng:
+To monitor:
 
 ~~~http
 GET /_cat/fielddata?v&bytes=mb
 ~~~
 
-Hoặc:
+Or:
 
 ~~~http
 GET /_nodes/stats/indices/fielddata?fields=brand,category,customer_id
 ~~~
 
-Không phải cứ field keyword có cardinality cao là sai; nhưng cần biết aggregation có thực sự cần field đó và chi phí global ordinals ra sao.
+High-cardinality `keyword` fields are not inherently wrong, though you should verify that aggregations genuinely need that field and understand its global ordinals footprint.
 
-### 9.2. Text field và fielddata
+### 9.2. Text fields and fielddata
 
-Terms aggregation trên text field thường bị vô hiệu theo mặc định. Nếu bật fielddata, Elasticsearch có thể nạp các analyzed terms vào heap.
+`terms` aggregations on `text` fields are disabled by default. Enabling `fielddata` loads analyzed terms into heap.
 
-Ví dụ mapping:
+Example mapping:
 
 ~~~json
 {
@@ -733,94 +733,94 @@ Ví dụ mapping:
 }
 ~~~
 
-Cấu hình này có thể làm heap tăng mạnh, nhất là field có nhiều token và document lớn. Với facet theo giá trị nguyên vẹn như brand, category, SKU, nên dùng keyword field hoặc keyword multi-field thay vì bật fielddata cho text.
+This configuration can drive sharp heap growth, especially on fields with many tokens and large documents. For faceting on intact values such as brand, category, or SKU, use a `keyword` field or `keyword` multi-field instead of enabling `fielddata` on `text`.
 
-### 9.3. eager_global_ordinals là trade-off
+### 9.3. eager_global_ordinals is a trade-off
 
-Có thể bật eager_global_ordinals trên field keyword để xây global ordinals trong quá trình refresh thay vì đợi truy vấn đầu tiên cần dùng. Điều này có thể giảm độ trễ search đầu tiên sau refresh nhưng chuyển chi phí sang refresh/indexing và vẫn cần memory để giữ ordinals.
+You can enable `eager_global_ordinals` on a `keyword` field to build global ordinals during refresh rather than waiting for the first query that needs them. This reduces latency on the first post-refresh search while shifting cost to refresh/indexing, and still uses memory to hold the ordinals.
 
-Không bật cho mọi field. Chỉ cân nhắc trên field có aggregation thường xuyên và đo refresh latency, heap và search latency.
+Do not enable it on every field. Consider it only for frequently aggregated fields and measure refresh latency, heap, and search latency.
 
-## 10. Circuit breakers trong Elasticsearch
+## 10. Circuit breakers in Elasticsearch
 
-### 10.1. Circuit breaker là gì?
+### 10.1. What is a circuit breaker?
 
-Circuit breaker theo dõi ước lượng memory của một số hoạt động. Nếu thao tác mới có nguy cơ vượt giới hạn, Elasticsearch từ chối request thay vì tiếp tục sử dụng heap và có thể làm node gặp OutOfMemoryError.
+Circuit breakers track estimated memory usage for specific operations. If a new operation risks exceeding the limit, Elasticsearch rejects the request rather than allocating further heap and risking an `OutOfMemoryError`.
 
-Circuit breakers không theo dõi mọi allocation trong JVM. Chúng là cơ chế bảo vệ có giới hạn, không phải cam kết node sẽ không bao giờ thiếu bộ nhớ.
+Circuit breakers do not track every allocation in the JVM. They are bounded safety guards, not an absolute guarantee that a node will never run out of memory.
 
-Các breaker quan trọng khi xử lý aggregation:
+Key breakers for aggregations:
 
-- **Request breaker:** theo dõi cấu trúc bộ nhớ theo request, ví dụ một số cấu trúc dùng để tính aggregation.
-- **Fielddata breaker:** theo dõi ước lượng bộ nhớ cần để nạp fielddata/global ordinals.
-- **Parent breaker:** giới hạn tổng bộ nhớ được theo dõi bởi các breaker con hoặc mức sử dụng bộ nhớ thực tùy cấu hình.
-- **In-flight requests breaker:** theo dõi bộ nhớ cho request đang được đọc từ network layer; có liên quan tới payload lớn.
+- **Request breaker:** tracks per-request memory structures, such as structures allocated to compute aggregations.
+- **Fielddata breaker:** tracks estimated memory required to load fielddata and global ordinals.
+- **Parent breaker:** caps total memory tracked across child breakers or real memory usage depending on configuration.
+- **In-flight requests breaker:** tracks memory for requests currently being read from the network layer; relevant to large payloads.
 
 ### 10.2. Request circuit breaker
 
-Request breaker bảo vệ các cấu trúc dữ liệu tồn tại trong quá trình xử lý một request, chẳng hạn memory để tính một số aggregations.
+The request breaker protects data structures allocated during single-request execution, such as memory for computing aggregations.
 
-Setting chính:
+Key settings:
 
 ~~~text
 indices.breaker.request.limit
 indices.breaker.request.overhead
 ~~~
 
-Giới hạn mặc định hiện hành thường là 60% JVM heap. Đây là giá trị cấu hình mặc định của Elasticsearch, không phải quota riêng cho mỗi request và không có nghĩa một request luôn được phép sử dụng 60% heap. Nhiều request đồng thời có thể cùng gây áp lực lên parent breaker.
+The current default limit is typically 60% of JVM heap. This is an Elasticsearch default setting, not a dedicated per-request quota, and does not mean any single request is always allowed 60% of heap. Concurrent requests also contribute toward the parent breaker.
 
-Nếu một aggregation request cần quá nhiều memory, request breaker có thể từ chối nó.
+If a single aggregation request demands too much memory, the request breaker can reject it.
 
 ### 10.3. Fielddata circuit breaker
 
-Fielddata breaker bảo vệ memory cần thiết để nạp fielddata vào cache:
+The fielddata breaker protects memory needed to load fielddata into cache:
 
 ~~~text
 indices.breaker.fielddata.limit
 indices.breaker.fielddata.overhead
 ~~~
 
-Giới hạn mặc định hiện hành thường là 40% JVM heap. Nếu việc nạp fielddata/global ordinals làm vượt ngưỡng ước lượng, thao tác bị từ chối.
+The current default limit is typically 40% of JVM heap. If loading fielddata or global ordinals would breach the estimated limit, the operation is rejected.
 
-Đây là lý do không nên bật fielddata trên text field chỉ để tiện làm terms aggregation hoặc sort.
+This is another reason never to enable `fielddata` on `text` fields merely for `terms` aggregations or sorting.
 
 ### 10.4. Parent circuit breaker
 
-Parent breaker kiểm soát tổng mức memory được theo dõi. Khi use_real_memory = true, default limit hiện hành thường là 95% JVM heap; khi false, default thường là 70%.
+The parent breaker controls total tracked memory. When `use_real_memory = true`, the current default limit is typically 95% of JVM heap; when `false`, typically 70%.
 
-Setting:
+Settings:
 
 ~~~text
 indices.breaker.total.use_real_memory
 indices.breaker.total.limit
 ~~~
 
-Parent breaker là lớp bảo vệ tổng thể. Các breaker con không phải các phần heap được chia cứng và độc lập; tổng hoạt động trên node có thể khiến parent breaker trip ngay cả khi một breaker con riêng lẻ chưa đạt giới hạn của nó.
+The parent breaker acts as an overall ceiling. Child breakers are not isolated, dedicated heap partitions; combined activity on a node can trip the parent breaker even before any individual child breaker hits its own limit.
 
 ### 10.5. In-flight requests breaker
 
-In-flight requests breaker bảo vệ memory dùng để đọc request từ network:
+The in-flight requests breaker protects memory used while reading requests from the network:
 
 ~~~text
 network.breaker.inflight_requests.limit
 network.breaker.inflight_requests.overhead
 ~~~
 
-Payload search hoặc bulk rất lớn có thể góp phần gây áp lực ở tầng này. Giảm request body, giới hạn số document/field, batch nhỏ hơn và kiểm soát concurrency là các cách xử lý thực tế.
+Very large search or bulk payloads add pressure here. Shrink request bodies, bound document/field counts, use smaller batches, and control concurrency as practical mitigations.
 
-### 10.6. Các giá trị mặc định chỉ là điểm khởi đầu
+### 10.6. Defaults are only starting points
 
-Các giá trị breaker có thể thay đổi theo phiên bản, cấu hình và môi trường managed. Hãy kiểm tra cluster thực tế bằng Cluster Settings API và tài liệu của phiên bản đang chạy.
+Breaker defaults can vary by version, configuration, and managed environment. Inspect your actual cluster via the Cluster Settings API and your version's documentation.
 
-Không cộng 60% request + 40% fielddata + 95% parent rồi kết luận tổng heap được cấp phát như vậy. Các breaker có phạm vi theo dõi khác nhau và parent breaker kiểm soát mức tổng.
+Never sum 60% request + 40% fielddata + 95% parent and assume that represents allocated heap. Breakers track overlapping or distinct scopes while the parent breaker governs the overall limit.
 
-## 11. Nhận biết circuit_breaking_exception
+## 11. Recognizing circuit_breaking_exception
 
-### 11.1. Response lỗi thường gặp
+### 11.1. Typical error response
 
-Khi breaker trip, Elasticsearch thường từ chối request với HTTP 429 và error type circuit_breaking_exception.
+When a breaker trips, Elasticsearch typically rejects the request with HTTP 429 and error type `circuit_breaking_exception`.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -834,76 +834,76 @@ Ví dụ:
 }
 ~~~
 
-Tên breaker trong reason có thể là parent, request, fielddata hoặc loại khác. Các trường và cách trình bày cụ thể phụ thuộc phiên bản.
+The breaker name in `reason` may be `parent`, `request`, `fielddata`, or another breaker. Exact fields and formatting depend on version.
 
-Thông tin hữu ích:
+Useful details:
 
-- Breaker nào đã trip.
-- Ước lượng memory sau thao tác.
-- Giới hạn memory.
-- Real usage nếu breaker có theo dõi.
-- Bytes mới được reserve.
-- Node và request pattern tại thời điểm lỗi.
+- Which breaker tripped.
+- Estimated memory after the operation.
+- Memory limit.
+- Real usage if tracked by that breaker.
+- New bytes reserved.
+- Node and request pattern at the time of failure.
 
-### 11.2. Không retry vô hạn
+### 11.2. Do not retry indefinitely
 
-Nếu một request aggregation quá lớn bị từ chối, gửi lại y nguyên ngay lập tức thường tạo cùng lỗi và làm tải tăng thêm.
+If an oversized aggregation request is rejected, immediately resending the identical payload usually triggers the same failure and adds cluster load.
 
-Ứng dụng nên:
+Applications should:
 
-1. Nhận diện circuit_breaking_exception.
-2. Ghi log request fingerprint, aggregation shape và node/breaker nếu có.
-3. Trả lỗi có thể xử lý cho client hoặc chuyển sang truy vấn ít tốn kém hơn.
-4. Không tự động retry liên tục.
-5. Chỉ retry có giới hạn và backoff khi có cơ sở cho rằng áp lực tạm thời đã giảm.
-6. Theo dõi tỷ lệ breaker trip và heap pressure.
+1. Detect `circuit_breaking_exception`.
+2. Log the request fingerprint, aggregation shape, and node/breaker if available.
+3. Return a handled error to the client or fall back to a lighter query.
+4. Avoid tight automatic retry loops.
+5. Retry only with bounded backoff when temporary pressure is likely to have eased.
+6. Monitor breaker trip rates and heap pressure.
 
-### 11.3. Circuit breaker khác too_many_buckets_exception
+### 11.3. Circuit breaker vs. too_many_buckets_exception
 
-| Lỗi | Nguyên nhân | Hướng xử lý chính |
+| Error | Cause | Primary fix |
 |---|---|---|
-| too_many_buckets_exception | Vượt search.max_buckets | Giảm số bucket hoặc phân trang composite |
-| circuit_breaking_exception | Ước lượng memory vượt breaker | Giảm memory/request pressure và concurrency |
-| search_phase_execution_exception | Lỗi trong query/aggregation phase | Đọc root cause và shard failures |
-| timeout | Không hoàn tất trong thời gian cho phép | Tối ưu query, giới hạn phạm vi, điều chỉnh deadline có chủ đích |
-| rejected_execution_exception | Thread pool/queue từ chối công việc | Giảm concurrency, xử lý backpressure và kiểm tra cluster load |
+| `too_many_buckets_exception` | Exceeded `search.max_buckets` | Reduce bucket count or paginate with `composite` |
+| `circuit_breaking_exception` | Estimated memory exceeded breaker | Reduce memory/request pressure and concurrency |
+| `search_phase_execution_exception` | Failure during query/aggregation phase | Inspect root cause and shard failures |
+| `timeout` | Did not finish within allowed time | Optimize query, narrow scope, set intentional deadlines |
+| `rejected_execution_exception` | Thread pool/queue rejected work | Reduce concurrency, apply backpressure, check cluster load |
 
-Đừng thay đổi breaker limit để chữa too_many_buckets_exception. Đừng chỉ giảm search.max_buckets nếu lỗi thật sự là fielddata hoặc request memory.
+Do not adjust breaker limits to fix `too_many_buckets_exception`. Do not merely lower `search.max_buckets` when the real issue is fielddata or request memory.
 
-## 12. Chẩn đoán memory và breaker
+## 12. Diagnosing memory and breakers
 
-### 12.1. Xem breaker statistics
+### 12.1. View breaker statistics
 
 ~~~http
 GET /_nodes/stats/breaker
 ~~~
 
-Các trường quan trọng trong từng breaker:
+Key fields per breaker:
 
-- estimated_size_in_bytes: memory đang được ước lượng.
-- limit_size_in_bytes: giới hạn của breaker.
-- overhead: hệ số nhân ước lượng.
-- tripped: số lần breaker đã từ chối thao tác.
+- `estimated_size_in_bytes`: currently estimated memory.
+- `limit_size_in_bytes`: breaker threshold.
+- `overhead`: estimation multiplier.
+- `tripped`: number of times the breaker has rejected operations.
 
-So sánh giữa các node để tìm node chịu áp lực cao. Một node có nhiều shard hoặc dữ liệu skew có thể trip thường xuyên hơn node khác.
+Compare across nodes to spot hotspots. A node holding more shards or skewed data can trip more often than others.
 
-### 12.2. Xem JVM heap
+### 12.2. View JVM heap
 
 ~~~http
 GET /_nodes/stats/jvm
 ~~~
 
-Theo dõi:
+Monitor:
 
-- heap_used_percent.
-- heap_used_in_bytes.
-- heap_max_in_bytes.
+- `heap_used_percent`.
+- `heap_used_in_bytes`.
+- `heap_max_in_bytes`.
 - Garbage collection count/time.
-- Các chỉ số JVM liên quan theo phiên bản.
+- Version-specific JVM metrics.
 
-Heap pressure tăng kéo dài có thể làm search latency tăng, GC liên tục và breaker trip. Đừng chỉ nhìn một snapshot; theo dõi chuỗi thời gian trong lúc chạy workload đại diện.
+Sustained high heap pressure drives up search latency, triggers frequent GC, and trips breakers. Never judge from a single snapshot; observe time series under representative workloads.
 
-### 12.3. Xem fielddata và global ordinals
+### 12.3. View fielddata and global ordinals
 
 ~~~http
 GET /_cat/fielddata?v&bytes=mb
@@ -913,26 +913,26 @@ GET /_cat/fielddata?v&bytes=mb
 GET /_nodes/stats/indices/fielddata?fields=*
 ~~~
 
-Tìm field có memory cao bất thường. Đối chiếu với mapping và query aggregation đang sử dụng field đó.
+Identify fields with unusually high memory consumption. Cross-reference with mappings and the aggregation queries using those fields.
 
-### 12.4. Xem cluster settings
+### 12.4. View cluster settings
 
 ~~~http
 GET /_cluster/settings?include_defaults=true&flat_settings=true
 ~~~
 
-Kiểm tra các setting như:
+Inspect settings such as:
 
-- search.max_buckets.
-- indices.breaker.request.limit.
-- indices.breaker.fielddata.limit.
-- indices.breaker.total.limit.
-- indices.breaker.total.use_real_memory.
-- network.breaker.inflight_requests.limit.
+- `search.max_buckets`.
+- `indices.breaker.request.limit`.
+- `indices.breaker.fielddata.limit`.
+- `indices.breaker.total.limit`.
+- `indices.breaker.total.use_real_memory`.
+- `network.breaker.inflight_requests.limit`.
 
-Một số setting là static, một số dynamic; không thay đổi bằng API nếu tài liệu phiên bản hoặc quyền triển khai không cho phép.
+Some settings are static, others dynamic; do not alter settings via API unless version documentation and deployment permissions allow.
 
-### 12.5. Theo dõi node và shard
+### 12.5. Monitor nodes and shards
 
 ~~~http
 GET /_cat/nodes?v&h=name,heap.percent,ram.percent,cpu,load_1m
@@ -942,89 +942,89 @@ GET /_cat/nodes?v&h=name,heap.percent,ram.percent,cpu,load_1m
 GET /_cat/shards?v
 ~~~
 
-Đánh giá:
+Assess:
 
-- Heap trên từng node.
-- Số shard trên node.
-- Shard lớn hoặc lệch dữ liệu.
-- Search queue và rejections qua node stats/thread pool.
-- Indexing/merge activity cùng thời điểm aggregation chạy.
-- Request fan-out tới bao nhiêu shard.
+- Heap per node.
+- Shard count per node.
+- Oversized or skewed shards.
+- Search queues and rejections via node stats / thread pools.
+- Indexing/merge activity concurrent with aggregations.
+- How many shards a request fans out to.
 
-Một aggregation query gửi tới nhiều shard có thể cần reduce nhiều dữ liệu trung gian ở coordinating node. Thiết kế shard và concurrency ảnh hưởng trực tiếp tới chi phí.
+An aggregation fanning out across many shards requires reducing substantial intermediate state on the coordinating node. Shard design and concurrency directly govern cost.
 
-## 13. Cách giảm bucket và memory pressure
+## 13. How to reduce bucket and memory pressure
 
-### 13.1. Giảm cardinality ở đầu vào
+### 13.1. Reduce input cardinality
 
-- Filter theo tenant, status, thời gian và loại document.
-- Chỉ aggregate trên field có ý nghĩa cho dashboard.
-- Tránh bucket theo ID ngẫu nhiên hoặc giá trị gần như duy nhất nếu không cần.
-- Chuẩn hóa dữ liệu trước khi index.
-- Dùng keyword/numeric/date field đúng mục đích.
-- Giữ danh sách dimension hiển thị ở UI có giới hạn.
+- Filter by tenant, status, time range, and document type.
+- Aggregate only on fields meaningful to the dashboard.
+- Avoid bucketing on random IDs or near-unique values unless necessary.
+- Normalize data before indexing.
+- Use `keyword`, numeric, and `date` fields properly.
+- Keep UI-exposed dimension lists bounded.
 
-### 13.2. Giảm kích thước bucket tree
+### 13.2. Shrink the bucket tree
 
-- Giảm terms.size.
-- Chỉ thêm sub-aggregation thật sự cần.
-- Không lồng nhiều terms size lớn.
-- Dùng range hoặc filters cho các nhóm nghiệp vụ cố định.
-- Dùng date interval thô hơn ở dashboard tổng quan.
-- Giới hạn extended_bounds và hard_bounds.
-- Không tạo hàng nghìn bucket rỗng khi UI chỉ hiển thị vài tuần.
+- Reduce `terms.size`.
+- Add only sub-aggregations that are genuinely needed.
+- Do not nest multiple large `terms` levels.
+- Use `range` or `filters` for fixed business groups.
+- Use coarser date intervals on overview dashboards.
+- Bound `extended_bounds` and `hard_bounds`.
+- Avoid emitting thousands of empty buckets when the UI only renders a few weeks.
 
-### 13.3. Phân trang thay vì lấy toàn bộ
+### 13.3. Paginate instead of fetching everything
 
-Dùng composite khi cần duyệt toàn bộ giá trị/tổ hợp. Chọn page size nhỏ vừa phải, copy after_key và giữ query/sources cố định. Đừng giữ tất cả buckets trong memory của ứng dụng nếu có thể xử lý/ghi từng trang theo luồng.
+Use `composite` when scanning all values or combinations. Pick a modest page size, preserve `after_key`, and keep queries/sources constant. Avoid holding all buckets in application memory if pages can be streamed or written incrementally.
 
-Composite vẫn tốn tài nguyên; load test và giới hạn concurrency cho export.
+`composite` still consumes resources; load-test and limit concurrency for export jobs.
 
-### 13.4. Chọn metric phù hợp
+### 13.4. Choose appropriate metrics
 
-- Dùng cardinality cho distinct count ước lượng khi sai số được chấp nhận.
-- Dùng sum/avg/min/max thay vì scripted_metric nếu công thức đơn giản.
-- Dùng top_metrics thay top_hits khi chỉ cần vài field metric từ document đại diện.
-- Tránh lưu toàn bộ document vào state của scripted_metric.
-- Đặt precision_threshold hợp lý.
-- Không bật fielddata trên text nếu keyword subfield đáp ứng yêu cầu.
+- Use `cardinality` for approximate distinct counts when tolerance permits.
+- Use `sum`/`avg`/`min`/`max` instead of `scripted_metric` for simple formulas.
+- Use `top_metrics` instead of `top_hits` when only a few metric fields from the representative document are needed.
+- Avoid storing entire documents in `scripted_metric` state.
+- Set reasonable `precision_threshold` values.
+- Never enable `fielddata` on `text` if a `keyword` subfield meets the need.
 
-### 13.5. Giới hạn concurrency
+### 13.5. Cap concurrency
 
-Ngay cả khi một request đơn lẻ nằm dưới breaker limit, nhiều aggregation requests đồng thời có thể làm tổng memory vượt ngưỡng.
+Even when a single request stays under breaker limits, concurrent aggregation requests can push combined memory past thresholds.
 
-Ứng dụng nên:
+Applications should:
 
-- Giới hạn số dashboard/export requests đồng thời.
-- Dùng queue hoặc semaphore cho tác vụ analytics nặng.
-- Đặt timeout và cancellation.
-- Áp rate limit theo tenant/user.
-- Tách workload search tương tác khỏi batch analytics nếu cần.
-- Giới hạn kích thước request và số aggregation branches.
-- Dùng backpressure khi cluster bắt đầu trả 429/rejections.
+- Cap concurrent dashboard/export requests.
+- Use queues or semaphores for heavy analytics jobs.
+- Enforce timeouts and cancellation.
+- Apply per-tenant or per-user rate limits.
+- Isolate interactive search workloads from batch analytics if necessary.
+- Bound request size and aggregation branch counts.
+- Apply backpressure when the cluster begins returning 429s or rejections.
 
-### 13.6. Không tăng breaker limit như bước đầu tiên
+### 13.6. Do not raise breaker limits as the first step
 
-Tăng request/fielddata/parent breaker limit có thể cho phép thao tác sử dụng thêm heap và làm giảm khoảng an toàn trước OutOfMemoryError.
+Raising request, fielddata, or parent breaker limits lets operations consume more heap and narrows the safety margin before `OutOfMemoryError`.
 
-Trước khi thay đổi limit, phải xác định:
+Before changing limits, identify:
 
-- Loại breaker trip.
-- Request và aggregation gây lỗi.
-- Heap usage trong thời gian dài.
-- Số request đồng thời.
-- Số shard tham gia.
-- Global ordinals/fielddata đang dùng.
-- Node có đủ RAM và heap sizing phù hợp không.
-- Workload có thể giảm bucket hoặc phân trang không.
+- Which breaker tripped.
+- Which request and aggregation triggered the error.
+- Sustained heap usage over time.
+- Concurrent request counts.
+- Participating shard counts.
+- Active global ordinals/fielddata usage.
+- Whether nodes have adequate RAM and proper heap sizing.
+- Whether the workload can reduce buckets or paginate.
 
-Nếu workload hợp lệ nhưng cluster thiếu capacity, giải pháp có thể là tăng tài nguyên/nodes hoặc điều chỉnh kiến trúc. Không che giấu query không giới hạn bằng cách tăng breaker.
+If a legitimate workload outgrows cluster capacity, scale nodes/resources or adjust architecture. Never mask unbounded queries by raising breakers.
 
-## 14. REST lab: kiểm soát bucket và quan sát breaker
+## 14. REST lab: controlling buckets and observing breakers
 
-Lab dùng index riêng với dữ liệu giả. Cần Elasticsearch endpoint HTTPS và API key có quyền tạo index, bulk index, search và đọc node stats/cluster settings nếu muốn làm phần chẩn đoán. Không cố tình gây OutOfMemoryError hoặc làm breaker trip trên cluster dùng chung.
+This lab uses a dedicated index with mock data. You need an Elasticsearch HTTPS endpoint and an API key with permissions to create indices, bulk index, search, and read node stats/cluster settings for diagnostics. Never intentionally trigger an `OutOfMemoryError` or trip breakers on a shared cluster.
 
-### 14.1. Chuẩn bị
+### 14.1. Setup
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -1032,9 +1032,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_agg_limits_008"
 ~~~
 
-Các giá trị là placeholder. Không commit API key hoặc đưa secret vào URL/log. Nếu index trùng tên đã tồn tại, chọn tên khác; không xóa index không rõ quyền sở hữu.
+These values are placeholders. Never commit API keys or put secrets in URLs/logs. If an index with that name already exists, choose another name; never delete indices you do not own.
 
-### 14.2. Tạo mapping
+### 14.2. Create mapping
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1058,7 +1058,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-### 14.3. Nạp dữ liệu mẫu
+### 14.3. Index sample data
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1093,9 +1093,9 @@ curl --fail-with-body --silent --show-error \
 NDJSON
 ~~~
 
-Nếu bulk response không có lỗi và cả 12 thao tác thành công, _count dự kiến là 12.
+If the bulk response reports no errors and all 12 operations succeed, `_count` is expected to be 12.
 
-### 14.4. Terms aggregation có giới hạn
+### 14.4. Bounded terms aggregation
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1131,9 +1131,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả chỉ có document tenant-a và paid. Category dự kiến gồm electronics, home và sports. Sub-aggregation brand được tính trong từng category. Vì corpus nhỏ nên số bucket thấp.
+Results include only `tenant-a` and `paid` documents. Categories are expected to be `electronics`, `home`, and `sports`. The `by_brand` sub-aggregation runs inside each category. Because the corpus is small, bucket counts stay low.
 
-### 14.5. So sánh cardinality với terms
+### 14.5. Comparing cardinality with terms
 
 Cardinality:
 
@@ -1160,13 +1160,13 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả ước lượng distinct customer_id trong tenant-a. Trong fixture nhỏ, kết quả có thể trùng chính xác với số khách hàng duy nhất, nhưng API vẫn có semantics ước lượng.
+The result estimates distinct `customer_id` values in `tenant-a`. In a small fixture, the estimate may match the exact unique customer count, yet the API retains approximate semantics.
 
-Nếu dùng terms để trả mọi customer_id, request sẽ tạo một bucket cho mỗi giá trị và có thể không phù hợp khi dữ liệu lớn.
+Using `terms` to return every `customer_id` would create one bucket per value and would not scale well on large datasets.
 
-### 14.6. Composite pagination theo category + brand
+### 14.6. Composite pagination by category + brand
 
-Trang đầu:
+First page:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1203,7 +1203,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Với fixture này, trang đầu bắt đầu từ các tổ hợp theo thứ tự key category rồi brand. Copy object after_key trong response vào request sau:
+With this fixture, the first page begins with combinations ordered by `category` then `brand`. Copy the `after_key` object from the response into the next request:
 
 ~~~json
 {
@@ -1240,9 +1240,9 @@ Với fixture này, trang đầu bắt đầu từ các tổ hợp theo thứ t�
 }
 ~~~
 
-after trong ví dụ minh họa trang tiếp theo sau key electronics/delta. Trong thực hành, dùng đúng after_key của response trước; không suy ra giá trị từ bucket cuối nếu response cung cấp after_key khác.
+`after` in this example illustrates continuing after `electronics`/`delta`. In practice, use the exact `after_key` from the prior response; never infer a value from the last bucket if the response supplies a different `after_key`.
 
-### 14.7. Date histogram giới hạn một tháng
+### 14.7. Date histogram bounded to one month
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1279,9 +1279,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Response có thể chứa 30 daily buckets, kể cả ngày không có document. Thử mở rộng bounds thành nhiều năm và quan sát bucket count; không tạo workload lớn trên cluster dùng chung.
+The response returns 30 daily buckets, including days with no documents. Try widening bounds to several years and observe bucket count; avoid generating heavy load on shared clusters.
 
-### 14.8. Đọc breaker stats và fielddata
+### 14.8. Reading breaker stats and fielddata
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1301,9 +1301,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-So sánh estimated_size_in_bytes với limit_size_in_bytes và quan sát tripped. Không cố tình hạ breaker limit hoặc tạo hàng trăm nghìn buckets để làm cluster trip.
+Compare `estimated_size_in_bytes` against `limit_size_in_bytes` and observe `tripped`. Never intentionally lower breaker limits or create hundreds of thousands of buckets to trip a shared cluster.
 
-### 14.9. Đọc search.max_buckets
+### 14.9. Reading search.max_buckets
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1311,11 +1311,11 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Tìm search.max_buckets và đối chiếu với thiết kế aggregation. Setting có thể nằm trong defaults nếu chưa được ghi thành persistent/transient override.
+Locate `search.max_buckets` and check it against your aggregation design. The setting may sit under `defaults` if no persistent/transient override has been set.
 
-### 14.10. Dọn index lab
+### 14.10. Cleaning up the lab index
 
-Chỉ chạy khi xác nhận index do bạn tạo và không còn cần:
+Run only after confirming you created the index and no longer need it:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1323,13 +1323,13 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lệnh này xóa toàn bộ index. Không chạy trên index nghiệp vụ hoặc index dùng chung.
+This command deletes the entire index. Never run it on business or shared indices.
 
-## 15. Java và Spring Data Elasticsearch
+## 15. Java and Spring Data Elasticsearch
 
-### 15.1. Thiết kế aggregation request theo ngân sách
+### 15.1. Designing aggregation requests with a budget
 
-Ở tầng ứng dụng, không nhận tùy ý terms size, composite page size, precision_threshold hoặc số tầng aggregation từ client. Định nghĩa giới hạn theo endpoint:
+At the application layer, never accept arbitrary `terms` sizes, `composite` page sizes, `precision_threshold` values, or aggregation depths from clients. Define per-endpoint budgets:
 
 ~~~java
 public record AggregationLimits(
@@ -1340,7 +1340,7 @@ public record AggregationLimits(
 ) {}
 ~~~
 
-Ví dụ validation:
+Validation example:
 
 ~~~java
 public void validate(AggregationRequest request, AggregationLimits limits) {
@@ -1358,34 +1358,34 @@ public void validate(AggregationRequest request, AggregationLimits limits) {
 }
 ~~~
 
-Đây là pseudocode minh họa. API cụ thể phụ thuộc DTO và Elasticsearch Java API Client version. Backend cần validate trước khi gửi request tới cluster.
+This is illustrative pseudocode. Exact APIs depend on your DTOs and Elasticsearch Java API Client version. The backend must validate before sending requests to the cluster.
 
-### 15.2. Tách interactive analytics và export
+### 15.2. Separating interactive analytics from exports
 
-Một endpoint dashboard thường cần top 10 category và vài metric. Một job export có thể cần duyệt hàng trăm nghìn tổ hợp category/brand.
+A dashboard endpoint typically needs the top 10 categories and a few metrics. An export job may need to scan hundreds of thousands of category/brand combinations.
 
-Không nên dùng cùng một request shape:
+Do not use the same request shape for both:
 
-- Dashboard: terms size nhỏ, date range ngắn, timeout ngắn và response gọn.
-- Export: composite pagination, page size giới hạn, checkpoint after_key, concurrency thấp và thời gian chạy có kiểm soát.
-- Báo cáo chính xác: xác định semantics count, tránh metric ước lượng nếu không được chấp nhận.
+- Dashboard: small `terms` size, short date range, short timeout, and compact response.
+- Export: `composite` pagination, bounded page size, `after_key` checkpoints, low concurrency, and controlled runtime.
+- Exact reports: clarify count semantics and avoid approximate metrics when unacceptable.
 
-### 15.3. Xử lý breaker exception
+### 15.3. Handling breaker exceptions
 
-Ứng dụng cần nhận diện:
+Applications must detect:
 
-- HTTP 429 và error type circuit_breaking_exception.
-- HTTP 400 và too_many_buckets_exception.
-- Timeout và shard failures.
-- Rejected execution hoặc overload.
+- HTTP 429 with error type `circuit_breaking_exception`.
+- HTTP 400 with `too_many_buckets_exception`.
+- Timeouts and shard failures.
+- Rejected execution or overload errors.
 
-Không catch tất cả thành response rỗng. Log có cấu trúc gồm endpoint, aggregation type, bucket limits, page size, tenant scope và error type; tránh log dữ liệu nhạy cảm.
+Do not swallow all exceptions into empty responses. Emit structured logs containing endpoint, aggregation type, bucket limits, page size, tenant scope, and error type; avoid logging sensitive data.
 
-Với breaker exception, không retry ngay cùng payload vô hạn. Có thể trả lỗi tạm thời hoặc chuyển sang truy vấn đơn giản hơn theo chính sách sản phẩm.
+For breaker exceptions, never immediately retry the exact same payload in a loop. Return a graceful temporary error or degrade to a simpler query per product policy.
 
-### 15.4. Composite cursor trong Java
+### 15.4. Composite cursors in Java
 
-Lưu after_key nguyên vẹn từ response để dùng cho trang tiếp theo:
+Store `after_key` intact from the response for the next page:
 
 ~~~java
 public record AggregationCursor(
@@ -1396,175 +1396,175 @@ public record AggregationCursor(
 ) {}
 ~~~
 
-Cursor cần được ký hoặc mã hóa nếu gửi cho client. Backend xác minh query fingerprint, tenant, quyền và thời hạn trước khi dùng after_key.
+Cursors must be signed or encrypted if exposed to clients. The backend verifies query fingerprint, tenant, permissions, and expiration before using `after_key`.
 
-Không tự dựng after_key từ bucket cuối. Không cho client sửa nguồn bucket, thứ tự hoặc tenant filter giữa các trang.
+Never synthesize `after_key` from the last bucket. Never allow clients to alter bucket sources, ordering, or tenant filters between pages.
 
 ### 15.5. Spring Data Elasticsearch
 
-Spring Data có các abstraction cho aggregation, nhưng khả năng biểu diễn composite, after_key và một số aggregation nâng cao phụ thuộc phiên bản. Khi cần kiểm soát chi tiết, có thể dùng Elasticsearch Java API Client trong repository adapter hoặc native query API tương thích.
+Spring Data provides aggregation abstractions, though support for `composite`, `after_key`, and advanced aggregations varies by version. When fine-grained control is needed, use the Elasticsearch Java API Client inside a repository adapter or a compatible native query API.
 
-Kiểm tra request JSON thực tế:
+Verify the serialized JSON request:
 
-- terms size và shard_size.
-- composite sources, size và after.
-- date histogram interval/bounds.
-- precision_threshold.
-- size=0 nếu không cần hits.
-- filter tenant/time range.
-- response buckets và after_key.
-- lỗi breaker và timeout.
+- `terms` `size` and `shard_size`.
+- `composite` `sources`, `size`, and `after`.
+- `date_histogram` intervals and bounds.
+- `precision_threshold`.
+- `size=0` when hits are unneeded.
+- Tenant and time-range filters.
+- Response `buckets` and `after_key`.
+- Breaker and timeout error handling.
 
-Không giả định repository abstraction tự áp giới hạn bucket theo chính sách ứng dụng.
+Do not assume repository abstractions automatically enforce application bucket budgets.
 
-## 16. Benchmark và vận hành
+## 16. Benchmarking and operations
 
-### 16.1. Ma trận benchmark
+### 16.1. Benchmark matrix
 
-| Run | Aggregation | Mục tiêu |
+| Run | Aggregation | Goal |
 |---|---|---|
-| A | terms size 10 | Baseline top buckets |
-| B | terms size 100 | Tác động tăng bucket response |
-| C | terms size 100 + shard_size tăng | Độ chính xác và chi phí candidate |
-| D | cardinality threshold 1000 | Distinct count với memory có giới hạn |
-| E | cardinality threshold 10000 | Đánh đổi precision và memory |
-| F | composite size 100 | Chi phí phân trang bucket |
-| G | date_histogram day trong 30 ngày | Bucket count theo thời gian |
-| H | date_histogram hour trong 365 ngày | Tình huống bucket explosion |
-| I | terms + top_hits | Tác động fetch và sub-aggregation |
-| J | cùng request với concurrency tăng | Tác động parent/request breaker |
+| A | `terms` size 10 | Baseline top buckets |
+| B | `terms` size 100 | Impact of larger bucket responses |
+| C | `terms` size 100 + higher `shard_size` | Accuracy vs. candidate cost |
+| D | `cardinality` threshold 1000 | Distinct count with bounded memory |
+| E | `cardinality` threshold 10000 | Precision vs. memory trade-off |
+| F | `composite` size 100 | Bucket pagination cost |
+| G | `date_histogram` day over 30 days | Time-series bucket count |
+| H | `date_histogram` hour over 365 days | Bucket explosion scenario |
+| I | `terms` + `top_hits` | Fetch phase and sub-aggregation impact |
+| J | Same request under rising concurrency | Parent/request breaker pressure |
 
-Giữ nguyên corpus, mapping, shard count và query nền khi so sánh. Chạy warm-up, lặp nhiều lần và ghi median/p95/p99.
+Keep corpus, mapping, shard count, and baseline query constant during comparisons. Run warm-ups, repeat runs, and record median/p95/p99.
 
-### 16.2. Metrics cần theo dõi
+### 16.2. Metrics to monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Search took và client latency | Thời gian xử lý và thời gian người dùng chờ |
-| Buckets returned | Kích thước bucket response |
-| Request breaker estimated/limit | Áp lực memory theo request |
-| Fielddata breaker estimated/limit | Áp lực fielddata/global ordinals |
-| Parent breaker estimated/limit | Áp lực memory tổng |
-| Breaker tripped count | Số lần thao tác bị từ chối |
-| JVM heap used percent | Áp lực heap tổng |
-| GC count/time | Chi phí thu gom rác |
-| Fielddata/global ordinals memory | Field nào chiếm heap |
-| Response bytes | Chi phí serialize/network |
-| Shard count/fan-out | Công việc phân tán |
-| Query concurrency | Tác động của nhiều request cùng lúc |
-| Rejections | Dấu hiệu queue/thread pool quá tải |
+| Search `took` and client latency | Server processing time and end-user wait time |
+| Buckets returned | Bucket response size |
+| Request breaker estimated/limit | Per-request memory pressure |
+| Fielddata breaker estimated/limit | Fielddata/global ordinals pressure |
+| Parent breaker estimated/limit | Overall tracked memory pressure |
+| Breaker tripped count | Number of rejected operations |
+| JVM heap used percent | Overall heap pressure |
+| GC count/time | Garbage collection overhead |
+| Fielddata/global ordinals memory | Which fields occupy heap |
+| Response bytes | Serialization and network cost |
+| Shard count/fan-out | Distributed execution fan-out |
+| Query concurrency | Impact of simultaneous requests |
+| Rejections | Signs of queue/thread pool saturation |
 
-Không chỉ benchmark request đơn lẻ. Production thường có nhiều user chạy dashboard, export và search đồng thời.
+Never benchmark single requests in isolation. Production routinely sees multiple users running dashboards, exports, and searches concurrently.
 
-### 16.3. Slow logs và Profile API
+### 16.3. Slow logs and Profile API
 
-Search slow logs có thể giúp tìm request aggregation tốn thời gian. Profile API có thể phân tích chi tiết query/aggregation execution trong một request, nhưng profiling có overhead và không phải công cụ đo production latency đại diện.
+Search slow logs help pinpoint expensive aggregation requests. The Profile API breaks down execution time across query and aggregation components inside a single request, though profiling adds overhead and is not representative of production latency.
 
-Dùng Profile để xác định nhánh aggregation nào tốn thời gian; dùng node stats và breaker stats để quan sát memory; sau đó benchmark lại không bật profile.
+Use Profile to identify which aggregation branch is expensive; use node stats and breaker stats to observe memory; then re-benchmark with profiling disabled.
 
-### 16.4. Ngưỡng vận hành
+### 16.4. Operational thresholds
 
-Không có một ngưỡng breaker hoặc heap chung cho mọi cluster. Thiết lập cảnh báo dựa trên:
+There is no single breaker or heap threshold that fits every cluster. Set alerts based on:
 
-- Heap pressure tăng kéo dài.
-- Breaker trip tăng theo thời gian.
-- Request breaker gần limit trong giờ cao điểm.
-- Fielddata/global ordinals tăng đột biến sau mapping hoặc query change.
-- Search latency p95/p99 vượt SLO.
-- Rejections và thread pool queue tăng.
-- Node mất cân bằng shard hoặc tải.
+- Sustained high heap pressure.
+- Rising breaker trip counts over time.
+- Request breaker approaching limits during peak hours.
+- Sudden jumps in fielddata/global ordinals after mapping or query changes.
+- Search p95/p99 latency breaching SLOs.
+- Rising rejections and thread pool queues.
+- Shard or load imbalance across nodes.
 
-Nếu heap pressure cao kéo dài, ưu tiên tìm workload và memory source trước khi thay breaker limit.
+When heap pressure remains high, diagnose the workload and memory sources before touching breaker limits.
 
-## 17. Các lỗi thường gặp
+## 17. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| too_many_buckets_exception | Tổng bucket vượt search.max_buckets | Giảm size, bớt tầng, giới hạn interval hoặc composite |
-| circuit_breaking_exception từ request breaker | Cấu trúc aggregation/request quá lớn | Giảm cardinality, sub-aggregations và concurrency |
-| fielddata breaker trip | Text fielddata hoặc global ordinals lớn | Dùng keyword field, giảm field cardinality hoặc cache pressure |
-| parent breaker trip | Tổng heap pressure từ nhiều hoạt động | Tìm node/workload, giảm concurrency và memory |
-| terms count thiếu chính xác | shard_size/candidate local không đủ | Tăng shard_size có kiểm soát hoặc đổi cách đếm |
-| terms response quá lớn | size quá cao | Giảm size hoặc dùng composite |
-| date histogram tạo hàng chục nghìn bucket | Interval quá nhỏ, bounds quá rộng | Tăng interval, giới hạn range và bounds |
-| cardinality tiêu thụ nhiều memory | precision_threshold cao hoặc nhiều agg đồng thời | Giảm threshold và số aggregation |
-| aggregation text field chậm | Fielddata phải nạp vào heap | Dùng keyword subfield |
-| bucket_sort không giảm memory | Parent buckets đã được tạo trước pipeline | Giảm parent size |
-| size=0 vẫn circuit breaker | Aggregation vẫn tạo bucket và cấu trúc memory | Giảm aggregation complexity |
-| request đơn chạy được nhưng concurrent request lỗi | Tổng memory vượt parent breaker | Giới hạn concurrency và backpressure |
-| composite export quá chậm | Quá nhiều page hoặc page size không phù hợp | Benchmark page size, query filter và index design |
-| heap tăng sau refresh | Global ordinals được xây lại hoặc fielddata tăng | Theo dõi refresh, field usage và eager ordinals |
+| `too_many_buckets_exception` | Total buckets exceeded `search.max_buckets` | Lower `size`, trim nesting levels, widen intervals, or use `composite` |
+| `circuit_breaking_exception` from request breaker | Oversized aggregation/request structure | Reduce cardinality, sub-aggregations, and concurrency |
+| Fielddata breaker trips | Heavy `text` fielddata or large global ordinals | Use `keyword` fields, reduce cardinality or cache pressure |
+| Parent breaker trips | Combined heap pressure from multiple activities | Identify hotspot nodes/workloads, reduce concurrency and memory |
+| Inaccurate `terms` counts | Insufficient `shard_size` / local candidates | Increase `shard_size` carefully or change counting approach |
+| Oversized `terms` response | `size` set too high | Lower `size` or switch to `composite` |
+| `date_histogram` creates tens of thousands of buckets | Interval too fine, bounds too wide | Widen interval, restrict range and bounds |
+| `cardinality` uses heavy memory | High `precision_threshold` or many concurrent aggs | Lower threshold and concurrent aggregation counts |
+| Aggregation on `text` field is slow | Fielddata loaded into heap | Use a `keyword` subfield |
+| `bucket_sort` does not reduce memory | Parent buckets already built before pipeline | Reduce parent `size` |
+| `size=0` still trips circuit breaker | Aggregations still allocate buckets and memory structures | Simplify aggregation complexity |
+| Single request works, concurrent requests fail | Combined memory exceeds parent breaker | Cap concurrency and apply backpressure |
+| `composite` export too slow | Too many pages or suboptimal page size | Benchmark page size, query filters, and index design |
+| Heap spikes after refresh | Global ordinals rebuilt or fielddata grew | Monitor refreshes, field usage, and eager ordinals |
 
-### 17.1. Trình tự chẩn đoán
+### 17.1. Diagnostic sequence
 
-1. Phân loại lỗi: too_many_buckets_exception hay circuit_breaking_exception.
-2. Xem search.max_buckets và tổng bucket tree dự kiến.
-3. Kiểm tra terms size, shard_size và số tầng sub-aggregations.
-4. Kiểm tra date histogram interval, min_doc_count và bounds.
-5. Kiểm tra cardinality precision_threshold và số aggregation đồng thời.
-6. Đọc _nodes/stats/breaker để xác định breaker trip.
-7. Đọc JVM stats, fielddata stats và heap pressure.
-8. Xác định node/shard và query pattern gây áp lực.
-9. Giảm bucket, candidate, sub-aggregation hoặc concurrency.
-10. Benchmark lại trên workload đại diện trước khi thay cluster settings.
+1. Classify the error: `too_many_buckets_exception` vs. `circuit_breaking_exception`.
+2. Inspect `search.max_buckets` and the expected total bucket tree.
+3. Check `terms.size`, `shard_size`, and sub-aggregation nesting depth.
+4. Check `date_histogram` interval, `min_doc_count`, and bounds.
+5. Check `cardinality` `precision_threshold` and concurrent aggregation counts.
+6. Read `_nodes/stats/breaker` to identify which breaker tripped.
+7. Read JVM stats, fielddata stats, and heap pressure.
+8. Pinpoint the nodes/shards and query patterns driving pressure.
+9. Reduce buckets, candidates, sub-aggregations, or concurrency.
+10. Re-benchmark on representative workloads before changing cluster settings.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-check exercises
 
-1. Phân biệt bucket count với document count.
-2. Nếu terms size=100, mỗi bucket có date_histogram 365 ngày, số bucket ngày tối đa theo ước lượng là bao nhiêu?
-3. search.max_buckets giới hạn điều gì và mặc định hiện hành là bao nhiêu?
-4. Vì sao size=0 không làm aggregation miễn phí?
-5. Phân biệt terms size và shard_size.
-6. Vì sao terms doc_count có thể xấp xỉ khi chạy trên nhiều shard?
-7. sum_other_doc_count và doc_count_error_upper_bound cho biết điều gì?
-8. Khi nào nên dùng filters aggregation thay terms?
-9. Vì sao cardinality là lựa chọn tốt hơn terms khi chỉ cần distinct count ước lượng?
-10. precision_threshold ảnh hưởng memory và accuracy như thế nào?
-11. extended_bounds và hard_bounds khác nhau thế nào?
-12. Vì sao date_histogram theo giờ trên nhiều năm có thể gây bucket explosion?
-13. Composite aggregation giải quyết use case nào mà terms size lớn không phù hợp?
-14. Vì sao phải dùng after_key trả về thay vì key của bucket cuối?
-15. bucket_sort có giảm công việc tạo parent buckets không?
-16. Phân biệt request, fielddata và parent circuit breakers.
-17. circuit_breaking_exception thường trả HTTP status nào?
-18. Vì sao không nên retry ngay cùng một aggregation request sau breaker trip?
-19. Cách theo dõi breaker và fielddata memory bằng Node Stats API là gì?
-20. Thiết kế chính sách giới hạn aggregation cho dashboard và export khác nhau như thế nào?
+1. Distinguish bucket count from document count.
+2. If `terms.size = 100` and each bucket holds a 365-day `date_histogram`, what is the estimated maximum number of daily buckets?
+3. What does `search.max_buckets` limit and what is its current default?
+4. Why doesn't `size=0` make aggregations free?
+5. Distinguish `terms` `size` and `shard_size`.
+6. Why can `terms` `doc_count` be approximate across multiple shards?
+7. What do `sum_other_doc_count` and `doc_count_error_upper_bound` tell you?
+8. When should `filters` aggregation be used instead of `terms`?
+9. Why is `cardinality` better than `terms` when only an approximate distinct count is needed?
+10. How does `precision_threshold` affect memory and accuracy?
+11. How do `extended_bounds` and `hard_bounds` differ?
+12. Why can an hourly `date_histogram` spanning multiple years cause bucket explosion?
+13. Which use case does `composite` aggregation solve where a huge `terms.size` is unsuitable?
+14. Why must you use the returned `after_key` rather than the last bucket's key?
+15. Does `bucket_sort` reduce the work of creating parent buckets?
+16. Distinguish the request, fielddata, and parent circuit breakers.
+17. Which HTTP status does `circuit_breaking_exception` typically return?
+18. Why shouldn't you immediately retry the exact same aggregation request after a breaker trip?
+19. How do you monitor breaker and fielddata memory using the Node Stats API?
+20. How should aggregation budget policies differ between dashboards and exports?
 
-## 19. Checklist trước khi phát hành aggregation nặng
+## 19. Pre-release checklist for heavy aggregations
 
-- [ ] Đã ước lượng số bucket cha, con và các nhánh song song.
-- [ ] Tổng bucket dự kiến nằm dưới search.max_buckets với headroom.
-- [ ] Terms size chỉ đủ số bucket UI cần.
-- [ ] shard_size chỉ tăng khi cần cải thiện độ chính xác.
-- [ ] Đã đánh giá doc_count_error_upper_bound và sum_other_doc_count.
-- [ ] Query nền lọc tenant, trạng thái và khoảng thời gian phù hợp.
-- [ ] Không aggregate trên text field bằng fielddata nếu keyword phù hợp.
-- [ ] Cardinality precision_threshold được chọn theo yêu cầu accuracy.
-- [ ] Date histogram interval, min_doc_count và bounds được giới hạn.
-- [ ] Composite dùng page size vừa phải và after_key nguyên vẹn.
-- [ ] Không dựa vào bucket_sort/bucket_selector để tránh tạo parent buckets.
-- [ ] top_hits và nested sub-aggregations có giới hạn.
-- [ ] Đã benchmark nhiều request đồng thời.
-- [ ] Đã theo dõi request, fielddata và parent breaker stats.
-- [ ] Đã theo dõi JVM heap, GC và shard skew.
-- [ ] Có xử lý riêng cho too_many_buckets_exception và circuit_breaking_exception.
-- [ ] Không retry vô hạn cùng request khi breaker trip.
-- [ ] Không tăng breaker limits trước khi hiểu memory source và capacity.
-- [ ] Export lớn được phân trang và có concurrency limit.
-- [ ] Có regression tests cho bucket counts, after_key và error paths.
+- [ ] Estimated parent buckets, child buckets, and parallel branches.
+- [ ] Expected total buckets sit comfortably below `search.max_buckets` with headroom.
+- [ ] `terms.size` matches only the buckets the UI needs.
+- [ ] `shard_size` is increased only when accuracy requires it.
+- [ ] `doc_count_error_upper_bound` and `sum_other_doc_count` have been evaluated.
+- [ ] Baseline query filters tenant, status, and time range appropriately.
+- [ ] Not aggregating on `text` fields with `fielddata` when `keyword` fits.
+- [ ] `cardinality` `precision_threshold` is chosen per accuracy requirements.
+- [ ] `date_histogram` interval, `min_doc_count`, and bounds are capped.
+- [ ] `composite` uses a moderate page size and intact `after_key`.
+- [ ] Not relying on `bucket_sort`/`bucket_selector` to avoid creating parent buckets.
+- [ ] `top_hits` and nested sub-aggregations are bounded.
+- [ ] Benchmarked under concurrent requests.
+- [ ] Monitored request, fielddata, and parent breaker stats.
+- [ ] Monitored JVM heap, GC, and shard skew.
+- [ ] Dedicated error handling exists for `too_many_buckets_exception` and `circuit_breaking_exception`.
+- [ ] No infinite retries of identical payloads after breaker trips.
+- [ ] Breaker limits are not raised before understanding memory sources and capacity.
+- [ ] Large exports are paginated with concurrency limits.
+- [ ] Regression tests cover bucket counts, `after_key`, and error paths.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official references
 
-- [Elasticsearch — Search settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/search-settings): search.max_buckets và các giới hạn search.
-- [Elasticsearch — Circuit breaker settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/circuit-breaker-settings): parent, request, fielddata và các breaker settings.
-- [Elasticsearch — Circuit breaker errors](https://www.elastic.co/docs/troubleshoot/elasticsearch/circuit-breaker-errors): error response và cách chẩn đoán.
-- [Elasticsearch — High JVM memory pressure](https://www.elastic.co/docs/troubleshoot/elasticsearch/high-jvm-memory-pressure): xử lý heap pressure và query aggregation nặng.
-- [Elasticsearch — Terms aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-terms-aggregation): size, shard_size, count accuracy và fielddata.
-- [Elasticsearch — Cardinality aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-metrics-cardinality-aggregation): HyperLogLog++, precision_threshold và memory trade-off.
-- [Elasticsearch — Composite aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation): bucket pagination, sources và after_key.
-- [Elasticsearch — Bucket sort aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-pipeline-bucket-sort-aggregation): pipeline execution sau parent buckets.
+- [Elasticsearch — Search settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/search-settings): `search.max_buckets` and search limits.
+- [Elasticsearch — Circuit breaker settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/circuit-breaker-settings): parent, request, fielddata, and other breaker settings.
+- [Elasticsearch — Circuit breaker errors](https://www.elastic.co/docs/troubleshoot/elasticsearch/circuit-breaker-errors): error responses and diagnostics.
+- [Elasticsearch — High JVM memory pressure](https://www.elastic.co/docs/troubleshoot/elasticsearch/high-jvm-memory-pressure): handling heap pressure and heavy aggregation queries.
+- [Elasticsearch — Terms aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-terms-aggregation): `size`, `shard_size`, count accuracy, and fielddata.
+- [Elasticsearch — Cardinality aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-metrics-cardinality-aggregation): HyperLogLog++, `precision_threshold`, and memory trade-offs.
+- [Elasticsearch — Composite aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation): bucket pagination, sources, and `after_key`.
+- [Elasticsearch — Bucket sort aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-pipeline-bucket-sort-aggregation): pipeline execution after parent buckets.
 - [Elasticsearch — Field data cache settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/field-data-cache-settings): fielddata/global ordinals cache.
-- [Elasticsearch — Get node statistics API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats): breaker, JVM và fielddata metrics.
+- [Elasticsearch — Get node statistics API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats): breaker, JVM, and fielddata metrics.
 
-**Ghi nhớ:** search.max_buckets giới hạn số bucket của response; circuit breakers bảo vệ memory được ước lượng ở các hoạt động khác nhau. Hãy giảm cardinality, size và số tầng bucket, giới hạn date ranges, dùng composite để duyệt bucket lớn, theo dõi fielddata/global ordinals và breaker stats, rồi mới cân nhắc thay đổi capacity của cluster.
+**Takeaway:** `search.max_buckets` limits total buckets per response; circuit breakers guard estimated memory across different operations. Reduce cardinality, sizes, and bucket nesting depth, cap date ranges, use `composite` to scan large bucket sets, monitor fielddata/global ordinals and breaker stats, and only then evaluate adjusting cluster capacity.

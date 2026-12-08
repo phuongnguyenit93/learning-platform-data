@@ -1,18 +1,18 @@
-# EVAL, EVALSHA và bộ nhớ đệm script trong Redis
+# EVAL, EVALSHA, and the Script Cache in Redis
 
-Redis thực thi từng lệnh như `GET`, `SET`, `INCR` hoặc `SADD` một cách nguyên tử ở phạm vi lệnh, nhưng nghiệp vụ thường gồm **đọc điều kiện rồi cập nhật nhiều giá trị**. Nếu Java gửi `GET`, tự kiểm tra kết quả và sau đó gọi `SET` hay `INCR`, hai request đồng thời có thể nhìn thấy cùng trạng thái cũ và ghi đè lẫn nhau. Lua scripting cung cấp một cách thực hiện nhiều bước **trên Redis server trong một lần gọi**, không để lệnh từ client khác xen vào giữa.
+Redis executes individual commands like `GET`, `SET`, `INCR`, or `SADD` atomically at the command level, but business logic often involves **conditional reads followed by updating multiple values**. If Java sends `GET`, evaluates the result itself, and then calls `SET` or `INCR`, two concurrent requests can observe the same stale state and overwrite each other. Lua scripting provides a way to perform multiple steps **on the Redis server in a single call**, without commands from other clients interleaving.
 
-Ba khái niệm trọng tâm của bài là:
+The three core concepts of this lesson are:
 
-- **`EVAL`:** gửi **nguyên nội dung Lua script** cho Redis và thực thi ngay.
-- **`EVALSHA`:** gửi **SHA1 của script** đã có trong bộ nhớ đệm ở Redis, tránh gửi lại toàn bộ mã Lua.
-- **Script cache:** vùng nhớ Redis dùng để nhận diện và giữ các script đã nạp; cache **có thể mất hoặc thay đổi**, vì vậy ứng dụng phải xử lý `NOSCRIPT`.
+- **`EVAL`:** sends **the full Lua script content** to Redis and executes it immediately.
+- **`EVALSHA`:** sends **the SHA1 of a script** already present in the Redis script cache, avoiding resending the full Lua code.
+- **Script cache:** the Redis memory area used to identify and retain loaded scripts; the cache **can be lost or changed**, so applications must handle `NOSCRIPT`.
 
-Bài nằm trong chương **Lua và Functions** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`. Nội dung liên hệ với counter, Hash/Set, TTL, giao dịch, Redis Cluster, Java client, persistence/replication và chẩn đoán hiệu năng. Sau bài, bạn cần biết viết một script đơn giản, truyền key và tham số đúng, sử dụng `SCRIPT LOAD`/`EVALSHA`, hiểu ý nghĩa của cache và thiết kế fallback/retry an toàn.
+This lesson belongs to the **Lua and Functions** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. Its content connects to counters, Hashes/Sets, TTL, transactions, Redis Cluster, Java clients, persistence/replication, and performance diagnostics. After this lesson, you should be able to write a simple script, pass keys and arguments properly, use `SCRIPT LOAD`/`EVALSHA`, understand cache semantics, and design safe fallback/retry behavior.
 
-## 1. Vì sao dùng Lua khi Redis đã có MULTI/EXEC?
+## 1. Why Use Lua When Redis Already Has MULTI/EXEC?
 
-Giả sử hệ thống giữ số chỗ còn lại của khóa học ở key `edu:course:42:seats`. Nghiệp vụ là **chỉ giảm số chỗ khi giá trị vẫn lớn hơn 0**:
+Suppose a system tracks remaining seats for a course in key `edu:course:42:seats`. The business rule is **decrement seats only when the value is still greater than 0**:
 
 ```text
 Client A                         Redis                         Client B
@@ -22,9 +22,9 @@ Client A                         Redis                         Client B
    |<--------- 0 ---------------|--------------- -1 --------->|
 ```
 
-Đây là minh họa race condition của chuỗi lệnh **không được bảo vệ**: cả hai client đọc thấy 1, rồi cùng giảm, dẫn đến âm. `MULTI/EXEC` cho phép xếp nhiều lệnh chạy liên tiếp nhưng **không tự cho Java lấy kết quả `GET` rồi rẽ nhánh trong lúc các lệnh đang queue**. `WATCH` có thể giải quyết bằng optimistic locking và retry; Lua script là lựa chọn khác khi logic ngắn gọn, thao tác trên các key hợp lệ và cần ra quyết định ngay trong Redis.
+This illustrates a race condition in an **unprotected** command sequence: both clients read 1, then both decrement, driving the count negative. `MULTI/EXEC` lets you queue multiple commands to run consecutively, but it **does not allow Java to inspect the `GET` result and branch while commands are being queued**. `WATCH` can address this via optimistic locking and retries; a Lua script is another option when the logic is concise, operates on valid keys, and needs a decision made directly inside Redis.
 
-Ví dụ Lua:
+Lua example:
 
 ```lua
 local remaining = tonumber(redis.call('GET', KEYS[1]) or '0')
@@ -34,50 +34,50 @@ end
 return redis.call('DECR', KEYS[1])
 ```
 
-Redis thực thi đoạn mã như **một script**, không xen `DECR` của client khác vào giữa bước đọc–kiểm tra–ghi. Tuy nhiên, mã trên chỉ là ý tưởng: nếu key chứa chuỗi không phải số, `tonumber` trả nil và phép so sánh sẽ lỗi. Phần sau sẽ bổ sung kiểm tra đầu vào và kiểu dữ liệu.
+Redis executes this block as **one script**, without interleaving another client's `DECR` between the read–check–write steps. However, the code above only illustrates the idea: if the key holds a non-numeric string, `tonumber` returns nil and the comparison will fail. Later sections add input and type validation.
 
-| Cơ chế | Điểm mạnh | Giới hạn cần nhớ |
+| Mechanism | Strengths | Limits to remember |
 | --- | --- | --- |
-| Lệnh Redis riêng lẻ | Đơn giản, thường tối ưu khi đã có lệnh đúng nhu cầu | Không bảo vệ nhiều bước đọc–sửa–ghi ở client |
-| `MULTI/EXEC` | Chạy các lệnh queue theo thứ tự, không bị xen giữa | Không tự rollback lỗi runtime; không rẽ nhánh theo kết quả queue |
-| `WATCH` + `MULTI/EXEC` | Kiểm tra thay đổi trước commit, retry khi xung đột | Thêm round trip và logic retry; contention có thể cao |
-| **Lua `EVAL`/`EVALSHA`** | Đọc, kiểm tra, ghi trong một lần xử lý server-side | Phải quản lý mã, cache, thời gian chạy, lỗi, slot Cluster |
-| Redis Functions `FCALL` | Logic server-side được quản lý như thư viện function | Vòng đời/triển khai khác script cache; không phải thay thế tức thời mọi script |
+| Individual Redis commands | Simple, usually optimal when a command matches the exact need | Does not protect multi-step client-side read–modify–write |
+| `MULTI/EXEC` | Runs queued commands sequentially without interleaving | No auto-rollback on runtime errors; no branching on queued results |
+| `WATCH` + `MULTI/EXEC` | Checks for changes before commit, retries on conflict | Extra round trips and retry logic; contention can be high |
+| **Lua `EVAL`/`EVALSHA`** | Read, check, and write in one server-side execution | Must manage code, cache, runtime, errors, and Cluster slots |
+| Redis Functions `FCALL` | Server-side logic managed as function libraries | Lifecycle/deployment differs from script cache; not an instant drop-in for every script |
 
-Chọn Lua khi logic cần nhiều bước nhưng vẫn **ngắn, có độ trễ dự đoán được, dữ liệu và key phù hợp**. Không đưa truy vấn mạng ngoài Redis, xử lý file hoặc công việc CPU nặng vào Lua chỉ để giảm số lượt gọi Java.
+Choose Lua when logic needs multiple steps yet remains **short, with predictable latency, and suitable data and keys**. Do not put external network queries, file I/O, or heavy CPU work into Lua just to reduce Java calls.
 
-## 2. Cú pháp EVAL, EVALSHA và thứ tự tham số
+## 2. Syntax of EVAL, EVALSHA, and Argument Order
 
-Hai lệnh có cú pháp:
+The two commands have the syntax:
 
 ```text
 EVAL    script numkeys [key ...] [arg ...]
 EVALSHA sha1   numkeys [key ...] [arg ...]
 ```
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `script` | Nội dung mã Lua gửi tới server | `"return 1 + 2"` |
-| `sha1` | Chuỗi SHA1 định danh nội dung script đã cache | Giá trị Redis trả từ `SCRIPT LOAD` |
-| `numkeys` | Số đối số tiếp theo được đưa vào `KEYS` | `1`, `2` hoặc `0` |
-| `key` | Key Redis script cần truy cập, truyền riêng biệt | `lab:lua:counter` |
-| `arg` | Tham số nghiệp vụ, **không phải Redis key** | `5`, `active` |
+| `script` | Lua code body sent to server | `"return 1 + 2"` |
+| `sha1` | SHA1 string identifying cached script content | Value Redis returns from `SCRIPT LOAD` |
+| `numkeys` | Number of subsequent arguments placed into `KEYS` | `1`, `2`, or `0` |
+| `key` | Redis key the script needs to access, passed separately | `lab:lua:counter` |
+| `arg` | Business parameter, **not a Redis key** | `5`, `active` |
 
-Ví dụ chỉ trả một số, không truy cập key:
+Example returning just a number without accessing keys:
 
 ```redis
 EVAL "return 1 + 2" 0
 ```
 
-Redis trả số nguyên **3**. Số `0` cho biết không có key, chứ không phải chỉ định database hay TTL.
+Redis returns the integer **3**. The `0` indicates zero keys, not a database index or TTL.
 
-Ví dụ nhận một key và hai tham số:
+Example taking one key and two arguments:
 
 ```redis
 EVAL "return {KEYS[1],ARGV[1],ARGV[2]}" 1 lab:lua:counter 5 source-a
 ```
 
-Kết quả có ba phần tử tương ứng:
+The result has three corresponding elements:
 
 ```text
 KEYS[1] = "lab:lua:counter"
@@ -85,22 +85,22 @@ ARGV[1] = "5"
 ARGV[2] = "source-a"
 ```
 
-Redis Lua dùng **chỉ số mảng bắt đầu từ 1**. `ARGV[1]` là **chuỗi** `"5"`, không phải số 5 cho tới khi Lua gọi `tonumber(ARGV[1])`. Đây là lỗi phổ biến khi dùng phép tính số học hoặc so sánh.
+Redis Lua uses **1-based array indexing**. `ARGV[1]` is the **string** `"5"`, not the number 5 until Lua calls `tonumber(ARGV[1])`. This is a common bug in arithmetic or comparisons.
 
-### Vì sao phải phân biệt KEYS và ARGV?
+### Why Must KEYS and ARGV Be Separated?
 
-Các key mà script truy cập cần được **khai báo như key arguments** và sử dụng qua `KEYS`. Redis Cluster, công cụ kiểm tra key và cơ chế routing dựa vào danh sách này. Không truyền một tên Redis key tùy ý trong `ARGV` rồi gọi `redis.call('GET', ARGV[1])`; server/client có thể không định tuyến hoặc kiểm tra slot chính xác, và script trở nên khó vận hành.
+Keys accessed by a script must be **declared as key arguments** and used through `KEYS`. Redis Cluster, key-inspection tools, and routing mechanisms rely on this list. Do not pass an arbitrary Redis key name inside `ARGV` and then call `redis.call('GET', ARGV[1])`; the server/client may fail to route or validate slots properly, and the script becomes hard to operate.
 
 ```text
 EVAL <Lua> 2 edu:v1:{course42}:seats edu:v1:{course42}:members student:7
              └──────── KEYS[1] ─────┘ └────── KEYS[2] ──────┘ └─ ARGV[1] ┘
 ```
 
-Ký hiệu `<Lua>` trong dòng minh họa là placeholder, không phải lệnh có thể chạy nguyên xi. Với Redis Cluster, hai key ví dụ có cùng hash tag `{course42}` nên rơi vào cùng slot.
+`<Lua>` in the illustration line is a placeholder, not a command to run literally. For Redis Cluster, the two example keys share the hash tag `{course42}` so they map to the same slot.
 
-## 3. redis.call, redis.pcall và kiểu phản hồi
+## 3. redis.call, redis.pcall, and Reply Types
 
-Trong Lua Redis, dùng các hàm để gọi lệnh Redis:
+Inside Redis Lua, use these functions to run Redis commands:
 
 ```lua
 local value = redis.call('GET', KEYS[1])
@@ -108,11 +108,11 @@ local count = redis.call('INCR', KEYS[2])
 return {value, count}
 ```
 
-- **`redis.call`:** khi lệnh Redis trả lỗi, Lua phát sinh lỗi và script dừng ở vị trí đó.
-- **`redis.pcall`:** nhận lỗi dưới dạng một giá trị có thể kiểm tra, cho phép script quyết định xử lý tiếp.
-- **`return`:** trả dữ liệu cho client, với quy tắc chuyển đổi giữa Lua và RESP của Redis.
+- **`redis.call`:** when the Redis command returns an error, Lua raises an error and the script stops at that point.
+- **`redis.pcall`:** catches the error as an inspectable value, allowing the script to decide how to proceed.
+- **`return`:** returns data to the client, following conversion rules between Lua and Redis RESP.
 
-Ví dụ kiểm tra lỗi mà không làm script crash:
+Example checking an error without crashing the script:
 
 ```lua
 local result = redis.pcall('INCR', KEYS[1])
@@ -122,11 +122,11 @@ end
 return result
 ```
 
-Nếu `KEYS[1]` đang chứa `abc`, `INCR` không thể chuyển nội dung thành số nguyên; `redis.pcall` giúp phát hiện. **`pcall` không làm Redis rollback các lệnh ghi trước đó**; nó chỉ thay đổi cách Lua tiếp nhận lỗi.
+If `KEYS[1]` holds `abc`, `INCR` cannot parse it as an integer; `redis.pcall` lets you detect this. **`pcall` does not make Redis roll back earlier write commands**; it only changes how Lua receives the error.
 
-### Kiểu nil khi GET key vắng mặt
+### nil/false Behavior When GET Hits a Missing Key
 
-Với các phản hồi dạng bulk null trong Lua Redis, `redis.call('GET', key)` thường chuyển thành **`false`**, không phải chuỗi rỗng. Ví dụ:
+For bulk null replies in Redis Lua, `redis.call('GET', key)` typically converts to **`false`**, not an empty string. Example:
 
 ```lua
 local raw = redis.call('GET', KEYS[1])
@@ -136,11 +136,11 @@ end
 return tonumber(raw) or redis.error_reply('ERR invalid integer')
 ```
 
-Kiểu kết quả và cơ chế chuyển đổi có chi tiết khác nhau giữa RESP2/RESP3 và kiểu dữ liệu; khi đưa sang Java, cần kiểm thử `nil`, số nguyên, String, mảng và error reply. Không mặc định Lua `nil`, Lua `false` và chuỗi `"false"` đều chuyển thành cùng một kiểu Java.
+Result types and conversion mechanics have subtle differences between RESP2/RESP3 and data types; when bridging to Java, test `nil`, integers, Strings, arrays, and error replies. Do not assume Lua `nil`, Lua `false`, and the string `"false"` all map to the same Java type.
 
-## 4. EVAL: gửi nội dung mã và chạy ngay
+## 4. EVAL: Sending Code and Running Immediately
 
-`EVAL` là điểm bắt đầu đơn giản nhất để thực hành, vì không cần biết SHA1 trước:
+`EVAL` is the simplest starting point for practice, since you do not need to know the SHA1 ahead of time:
 
 ```redis
 DEL lab:lua:counter
@@ -149,173 +149,173 @@ EVAL "return redis.call('INCR', KEYS[1])" 1 lab:lua:counter
 GET lab:lua:counter
 ```
 
-Hai lần `EVAL` lần lượt trả **1** và **2**, còn `GET` trả chuỗi `"2"`. Script thực sự gọi `INCR` **trên server**; Java không cần tự gửi từng bước đọc và ghi.
+The two `EVAL` calls return **1** and **2** respectively, and `GET` returns the string `"2"`. The script actually calls `INCR` **on the server**; Java does not have to send separate read and write steps.
 
-Một script có thể nhận tham số gia tăng:
+A script can accept an increment argument:
 
 ```redis
 EVAL "return redis.call('INCRBY', KEYS[1], tonumber(ARGV[1]))" 1 lab:lua:counter 5
 GET lab:lua:counter
 ```
 
-Trong dữ liệu tiếp nối trên, `INCRBY` trả **7**, còn `GET` trả `"7"`. Đây là ví dụ khi `ARGV[1]` cần được chuyển số. Code production phải xác thực input và xử lý số vượt giới hạn; việc `tonumber` trả nil khi input không hợp lệ có thể khiến lỗi xuất hiện trong lúc thực thi.
+Continuing from the state above, `INCRBY` returns **7**, and `GET` returns `"7"`. This shows when `ARGV[1]` must be converted to a number. Production code must validate inputs and handle out-of-range numbers; `tonumber` returning nil on invalid input can trigger runtime errors.
 
-### EVAL có tự cache script không?
+### Does EVAL Automatically Cache Scripts?
 
-Redis nhận diện script bằng **SHA1 của chính nội dung mã**. Trong các phiên bản Redis thích hợp, script đã được `EVAL` chạy có thể được lưu trong script cache để gọi lại qua `EVALSHA` mà không phải truyền mã lần nữa. Nhưng không nên xem cache là bộ nhớ bền vững: Redis 7.4 trở lên còn có cơ chế **loại bớt script nạp tự động bằng EVAL/EVAL_RO** theo chiến lược LRU khi số script tăng.
+Redis identifies scripts by **the SHA1 of the code body itself**. In applicable Redis versions, a script run via `EVAL` can be saved in the script cache for re-invocation with `EVALSHA` without retransmitting the code. However, do not treat the cache as durable storage: Redis 7.4 and later also support **evicting scripts automatically loaded by EVAL/EVAL_RO** using an LRU policy as script count grows.
 
-**Không tạo một mã Lua mới cho mỗi request** bằng cách nhúng ID học viên, số tiền hoặc timestamp trực tiếp vào source:
+**Do not generate a brand-new Lua script per request** by embedding student IDs, amounts, or timestamps directly into the source:
 
 ```text
-Không nên:
+Avoid:
 EVAL "return redis.call('INCRBY','course:42:views',1)" 0
 EVAL "return redis.call('INCRBY','course:43:views',1)" 0
 
-Nên:
+Prefer:
 EVAL "return redis.call('INCRBY',KEYS[1],tonumber(ARGV[1]))" 1 course:42:views 1
 EVAL "return redis.call('INCRBY',KEYS[1],tonumber(ARGV[1]))" 1 course:43:views 1
 ```
 
-Hai ví dụ ở phần “Không nên” là lời gọi minh họa cách **source thay đổi theo key**; chúng không phải quy ước hợp lệ để đưa mọi Redis key vào mã. Cách “Nên” chỉ có **một mã Lua bất biến**, còn key và giá trị được truyền qua `KEYS`/`ARGV`. Điều đó làm SHA ổn định, cache dễ quản lý và Redis Cluster có cơ hội định tuyến đúng.
+The two examples under "Avoid" illustrate **source changing per key**; they are not valid practice for hardcoding Redis keys into code. The "Prefer" approach keeps **a single immutable Lua body**, passing keys and values via `KEYS`/`ARGV`. That keeps the SHA stable, makes the cache manageable, and lets Redis Cluster route properly.
 
-## 5. SCRIPT LOAD: nạp trước và lấy SHA1
+## 5. SCRIPT LOAD: Preloading and Obtaining SHA1
 
-`SCRIPT LOAD` đăng ký một script vào bộ nhớ đệm của Redis **mà không thực thi nó**, sau đó trả về SHA1:
+`SCRIPT LOAD` registers a script in Redis's cache **without executing it**, then returns its SHA1:
 
 ```redis
 SCRIPT LOAD "return redis.call('INCR', KEYS[1])"
 ```
 
-Redis trả một chuỗi SHA1 dài **40 ký tự hexadecimal**, được tính từ **đúng các byte mã Lua**. SHA1 không chứa thông tin của `KEYS`/`ARGV`; các tham số được truyền ở lần gọi thực thi.
+Redis returns a **40-character hexadecimal SHA1 string**, computed from **the exact bytes of the Lua code**. The SHA1 contains no information about `KEYS`/`ARGV`; parameters are passed at invocation time.
 
-Sau `SCRIPT LOAD`, gọi:
-
-```text
-EVALSHA <sha1-thực-tế> 1 lab:lua:counter
-```
-
-Đây là **mẫu lệnh có placeholder**: thay `<sha1-thực-tế>` bằng chuỗi SHA1 Redis vừa trả; không đưa dấu `<`/`>` vào lệnh thật. Ví dụ nếu server trả `aaaaaaaa...`, phải copy **đúng 40 ký tự**, không tự rút gọn.
-
-### SCRIPT EXISTS kiểm tra cache
+After `SCRIPT LOAD`, call:
 
 ```text
-SCRIPT EXISTS <sha1-thực-tế>
+EVALSHA <actual-sha1> 1 lab:lua:counter
 ```
 
-Lệnh trả một số nguyên **1** nếu SHA hiện có trong cache trên Redis server được hỏi, **0** nếu không. `SCRIPT EXISTS` hỗ trợ kiểm tra nhiều SHA một lần; kết quả trả về theo đúng thứ tự danh sách SHA.
+This is a **command template with a placeholder**: replace `<actual-sha1>` with the SHA1 string Redis just returned; do not include `<`/`>` in the real command. For example, if the server returns `aaaaaaaa...`, copy **all 40 characters** without truncating.
 
-**Một điểm quan trọng:** `SCRIPT LOAD` chỉ chứng minh Redis đã lưu/biên dịch mã Lua; nó không chứng minh script chạy thành công trên mọi dữ liệu. Chẳng hạn `SCRIPT LOAD "return redis.call('INCR', KEYS[1])"` có thể thành công, nhưng `EVALSHA` vẫn lỗi nếu key chứa giá trị không phải số nguyên.
+### SCRIPT EXISTS to Inspect the Cache
 
-## 6. EVALSHA: gọi script bằng SHA1
+```text
+SCRIPT EXISTS <actual-sha1>
+```
 
-Lệnh:
+The command returns integer **1** if the SHA is currently in the cache on the queried Redis server, and **0** otherwise. `SCRIPT EXISTS` supports checking multiple SHAs at once; results are returned in the exact order of the SHA list.
+
+**An important point:** `SCRIPT LOAD` only proves Redis stored/compiled the Lua code; it does not prove the script will succeed on all data. For instance, `SCRIPT LOAD "return redis.call('INCR', KEYS[1])"` succeeds, yet `EVALSHA` will still error if the key holds a non-integer value.
+
+## 6. EVALSHA: Calling a Script by SHA1
+
+Command:
 
 ```text
 EVALSHA sha1 numkeys [key ...] [arg ...]
 ```
 
-Khi Redis đã có script tương ứng trong cache, `EVALSHA` thực hiện **chính mã Lua đó** như `EVAL`, nhưng request không phải gửi lại source Lua. Đó là lợi ích chính: giảm bytes truyền trên mạng và tránh parse/compile lại source trong những trường hợp cache hit.
+When Redis already has the corresponding script in cache, `EVALSHA` runs **that exact Lua code** just like `EVAL`, without resending the Lua source in the request. That is the main benefit: fewer bytes over the network and avoiding re-parsing/recompiling source on cache hits.
 
-Một quy trình ứng dụng:
+An application flow:
 
 ```mermaid
 flowchart TD
-    A["Java giữ source Lua + SHA1"] --> B["EVALSHA sha keys args"]
-    B --> C{"Redis có script trong cache?"}
-    C -->|"Có"| D["Thực thi script"]
-    C -->|"Không: NOSCRIPT"| E["SCRIPT LOAD source"]
-    E --> F["Lấy lại SHA1 / kiểm tra"]
-    F --> G["EVALSHA sha keys args lần nữa"]
+    A["Java holds Lua source + SHA1"] --> B["EVALSHA sha keys args"]
+    B --> C{"Script in Redis cache?"}
+    C -->|"Yes"| D["Execute script"]
+    C -->|"No: NOSCRIPT"| E["SCRIPT LOAD source"]
+    E --> F["Retrieve SHA1 / verify"]
+    F --> G["Retry EVALSHA sha keys args"]
     G --> D
-    D --> H["Kiểm tra result và side effects"]
+    D --> H["Check result and side effects"]
 ```
 
-Có thể tải trước lúc khởi động ứng dụng hoặc thực hiện **lazy loading khi nhận `NOSCRIPT`**. Cần lưu ý một số yếu tố:
+You can preload at application startup or perform **lazy loading on `NOSCRIPT`**. Keep several factors in mind:
 
-1. **SHA1 xác định bằng source byte-for-byte.** Thêm dấu cách, newline, đổi dấu quote hoặc chỉnh sửa comment có thể sinh SHA khác dù mục đích nghiệp vụ giống nhau.
-2. **SHA1 không đồng nghĩa script được bảo đảm hiện diện trên mọi node Redis.**
-3. **SCRIPT LOAD không có side effect nghiệp vụ** của chính nội dung script; nó chỉ nạp mã, nên thường phù hợp để retry khi `NOSCRIPT`.
-4. **EVALSHA không thay đổi logic xử lý lỗi**: lỗi runtime của Lua vẫn có thể xảy ra; việc giảm payload không biến script thành rollback transaction.
-5. **EVALSHA không thể được dùng với SHA bịa hoặc nội dung chưa từng có trên server**; khi thiếu, Redis trả lỗi `NOSCRIPT`.
+1. **SHA1 is determined byte-for-byte from source.** Adding a space, newline, changing quotes, or editing a comment produces a different SHA even if business intent is unchanged.
+2. **A SHA1 does not guarantee the script is present on every Redis node.**
+3. **`SCRIPT LOAD` has no business side effects** from the script body itself; it only loads code, so it is generally safe to retry on `NOSCRIPT`.
+4. **`EVALSHA` does not change error-handling semantics**: Lua runtime errors can still occur; shrinking the payload does not turn a script into a rollback transaction.
+5. **`EVALSHA` cannot be used with a fabricated SHA or source never seen by the server**; when missing, Redis returns a `NOSCRIPT` error.
 
-### Vì sao không cần SCRIPT EXISTS trước mọi EVALSHA?
+### Why Skip SCRIPT EXISTS Before Every EVALSHA?
 
-Lối viết:
+Writing:
 
 ```text
 SCRIPT EXISTS sha
-Nếu có thì EVALSHA sha ...
+If present then EVALSHA sha ...
 ```
 
-tạo thêm một round trip và vẫn có **race condition về vòng đời cache**: sau khi kiểm tra, script có thể bị xóa do `SCRIPT FLUSH`, failover hoặc thay đổi node. Vì thế trong đa số trường hợp, **gọi `EVALSHA` trước, bắt `NOSCRIPT` rồi nạp lại** đơn giản và hiệu quả hơn kiểm tra cache ở mọi request.
+adds an extra round trip and still has a **cache-lifecycle race condition**: after the check, the script could be cleared by `SCRIPT FLUSH`, failover, or routing to another node. Therefore, in most cases, **calling `EVALSHA` first, catching `NOSCRIPT`, and reloading** is simpler and more efficient than checking cache before every request.
 
-## 7. NOSCRIPT: mất cache và cách phục hồi an toàn
+## 7. NOSCRIPT: Cache Misses and Safe Recovery
 
-`NOSCRIPT No matching script. Please use EVAL.` báo rằng **script SHA đó chưa có trong cache của server đang phục vụ**. Nó không tự chứng minh source Lua sai; chỉ là **cache miss**.
+`NOSCRIPT No matching script. Please use EVAL.` reports that **the script SHA is not in the serving server's cache**. By itself, it does not mean the Lua source is wrong; it is simply a **cache miss**.
 
-Các nguyên nhân thực tế:
+Real-world causes:
 
-- Ứng dụng vừa deploy source Lua mới, Redis chưa được nạp SHA mới.
-- Redis restart hoặc chuyển sang node khác sau failover.
-- Có quản trị viên chạy `SCRIPT FLUSH`.
-- Trong Cluster, request tới một node chưa từng nạp script đó.
-- Redis có cơ chế eviction script được nạp qua `EVAL` ở các phiên bản mới.
-- Java client đang dùng SHA của source khác phiên bản với mã đã được nạp.
+- The application just deployed new Lua source, and Redis has not yet loaded the new SHA.
+- Redis restarted or switched to another node after failover.
+- An administrator ran `SCRIPT FLUSH`.
+- In Cluster, the request hit a node that had never loaded that script.
+- Newer Redis versions evict scripts loaded via `EVAL`.
+- The Java client is using a SHA from a different source version than what was loaded.
 
-### Quy trình fallback được đề xuất
+### Recommended Fallback Flow
 
 ```text
-1. Java gửi EVALSHA của một script đã được đăng ký trong source control.
-2. Nếu thành công -> dùng kết quả.
-3. Nếu lỗi thật sự là NOSCRIPT:
-     a. SCRIPT LOAD chính script source tương ứng với SHA đó.
-     b. Nhận SHA1 từ Redis.
-     c. Gửi lại EVALSHA với KEYS/ARGV ban đầu.
-4. Nếu script trả lỗi khác NOSCRIPT:
-     không mặc định load/retry, mà phân loại lỗi runtime/ACL/cluster.
+1. Java sends EVALSHA for a script registered in source control.
+2. If successful -> use the result.
+3. If the error is specifically NOSCRIPT:
+     a. SCRIPT LOAD the exact script source matching that SHA.
+     b. Receive SHA1 from Redis.
+     c. Resend EVALSHA with the original KEYS/ARGV.
+4. If the script returns an error other than NOSCRIPT:
+     do not blindly load/retry; classify runtime/ACL/cluster errors.
 ```
 
-**Không làm fallback `EVALSHA` → `EVAL` bừa bãi khi gặp mọi exception.** Nếu Redis đã nhận và chạy script rồi mạng mới mất phản hồi, client có thể không biết side effect đã xảy ra. Retry bằng `EVAL` có thể **tăng counter lần nữa** hoặc thực hiện công việc hai lần.
+**Do not blindly fall back `EVALSHA` → `EVAL` on every exception.** If Redis already received and executed the script and the network dropped the reply, the client may not know whether side effects occurred. Retrying with `EVAL` could **increment a counter again** or perform the work twice.
 
-`NOSCRIPT` từ server cho biết lần gọi `EVALSHA` bị từ chối vì cache không có script, nên **nội dung script đó chưa chạy trong lần gọi này**. Đây là trường hợp riêng cho phép nạp lại rồi thử thực thi; không áp dụng cùng logic cho timeout.
+`NOSCRIPT` from the server indicates the `EVALSHA` call was rejected because the cache lacked the script, so **the script body did not run on this call**. This is the specific case that allows reloading and re-executing; do not apply the same logic to timeouts.
 
-### Preload hay lazy load?
+### Preload vs. Lazy Load?
 
-| Chiến lược | Ưu điểm | Đánh đổi |
+| Strategy | Pros | Trade-offs |
 | --- | --- | --- |
-| Preload bằng `SCRIPT LOAD` lúc deployment | Giảm cache miss ở request đầu tiên; biết SHA trước | Cần nạp đúng node/instance; sau failover vẫn có thể thiếu |
-| Lazy load khi `NOSCRIPT` | Không cần quản lý nạp thủ công trên mọi node từ đầu | Request đầu sau cache miss thêm round trip; cần xử lý concurrent reload |
-| Kết hợp preload và NOSCRIPT fallback | Khởi động nhanh cho hot path, vẫn chịu được đổi node/cache | Phức tạp code/observability hơn một chút |
+| Preload with `SCRIPT LOAD` at deployment | Reduces cache misses on first requests; SHA known upfront | Must load onto the right nodes/instances; can still be missing after failover |
+| Lazy load on `NOSCRIPT` | No manual upfront loading across every node | First request after cache miss pays an extra round trip; must handle concurrent reloads |
+| Combined preload and `NOSCRIPT` fallback | Warm startup on hot paths while tolerating node/cache changes | Slightly more code/observability complexity |
 
-Trong ứng dụng có nhiều instance Java, nhiều request cùng gặp cache miss có thể **cùng `SCRIPT LOAD`** một source. Vì load cùng source mang tính lặp được, thường không gây side effect nghiệp vụ; tuy vậy có thể giảm request thừa bằng cơ chế single-flight nội bộ theo node/script khi cần.
+In a multi-instance Java application, concurrent requests hitting a cache miss may **all run `SCRIPT LOAD`** on the same source. Since loading identical source is repeatable and normally has no business side effects, it is usually harmless; however, redundant requests can be reduced with a local per-node/per-script single-flight mechanism if needed.
 
-## 8. Bộ nhớ đệm script tồn tại bao lâu?
+## 8. How Long Does the Script Cache Last?
 
-**Script cache không phải kho lưu trữ dữ liệu bền vững** và không có SLA rằng SHA sẽ luôn khả dụng. Vòng đời phải được hiểu theo **server** và **kiểu nạp**:
+**The script cache is not durable storage**, and there is no SLA guaranteeing a SHA remains available forever. Its lifecycle must be understood per **server** and **load mode**:
 
-| Sự kiện | Tác động cần chuẩn bị |
+| Event | Impact to prepare for |
 | --- | --- |
-| `EVAL` chạy source chưa có cache | Redis có thể đưa source vào cache để `EVALSHA` dùng lại |
-| `SCRIPT LOAD` cùng source | Đưa source vào cache và trả SHA tương ứng |
-| `SCRIPT EXISTS sha` | Cho biết **trạng thái hiện tại**, không phải cam kết về tương lai |
-| `SCRIPT FLUSH` | Xóa script cache của server; `EVALSHA` có thể bắt đầu trả `NOSCRIPT` |
-| Restart/replacement/failover | Ứng dụng phải chịu được việc node mới không có mã đã nạp |
-| Redis 7.4+ eviction của mã được nạp tự động bằng `EVAL`/`EVAL_RO` | Có thể loại script không còn được dùng thường xuyên; xem chỉ số `evicted_scripts` khi phiên bản hỗ trợ |
+| `EVAL` runs uncached source | Redis may place source in cache for `EVALSHA` reuse |
+| `SCRIPT LOAD` with same source | Places source in cache and returns corresponding SHA |
+| `SCRIPT EXISTS sha` | Reports **current state**, not a future guarantee |
+| `SCRIPT FLUSH` | Clears server script cache; `EVALSHA` may start returning `NOSCRIPT` |
+| Restart/replacement/failover | Application must tolerate the new node lacking loaded scripts |
+| Redis 7.4+ eviction of scripts auto-loaded via `EVAL`/`EVAL_RO` | Less-used scripts may be evicted; inspect `evicted_scripts` where supported |
 
-Trong các phiên bản cũ hơn, các script nạp bằng `EVAL` có thể tích tụ nếu ứng dụng sinh source động cho từng request. Từ Redis 7.4, một số script loại này có thể được Redis eviction theo LRU khi số lượng tăng, nhưng **đó không phải lý do để tạo vô hạn script khác nhau**: mỗi source biến đổi vẫn gây parse, memory, chi phí cache churn và khó chẩn đoán.
+In older versions, scripts loaded via `EVAL` could accumulate if an app generated dynamic source per request. Starting in Redis 7.4, some of these scripts can be evicted by LRU as count grows, but **that is no excuse to generate infinite distinct scripts**: each varying source still causes parsing, memory use, cache churn, and harder diagnostics.
 
-**Đừng hiểu sai một điều quan trọng:** Redis có thể ghi lại **tác động ghi dữ liệu** của script qua cơ chế persistence/replication, nhưng **không vì thế mà nguồn Lua trong script cache trở thành một artifact triển khai bền vững**. Ứng dụng cần giữ script trong source control, package hoặc cơ chế deployment riêng.
+**Do not misunderstand one key point:** Redis can record the **data write effects** of a script via persistence/replication, yet **that does not make Lua source in the script cache a durable deployment artifact**. Applications must keep scripts in source control, packages, or a dedicated deployment mechanism.
 
-Khi Redis có nhiều node, script cache là trạng thái gắn với nơi đã nạp. Trong Redis Cluster, kiểm thử `SCRIPT EXISTS` hoặc `SCRIPT LOAD` ở một node **không chứng minh** mọi node khác đã có SHA đó. Thiết kế Java client nên xử lý cache miss ở đúng đích được định tuyến.
+When Redis has multiple nodes, the script cache is state local to where it was loaded. In Redis Cluster, checking `SCRIPT EXISTS` or running `SCRIPT LOAD` on one node **does not prove** every other node already holds that SHA. Java client designs must handle cache misses at the actual routed target.
 
-## 9. Dùng script để kiểm tra và thay đổi trong một lần gọi
+## 9. Using a Script to Check and Modify in One Call
 
-Ví dụ bài toán “tăng counter khi chưa vượt một giới hạn”. Để tránh sai kiểu và lỗi runtime sau side effect, ta **kiểm tra trước khi ghi**:
+Consider the problem "increment a counter if it has not exceeded a limit." To prevent wrong types and runtime errors after side effects, **check before writing**:
 
 ```lua
--- KEYS[1]: counter String, có thể chưa tồn tại.
--- ARGV[1]: step nguyên dương.
--- ARGV[2]: limit nguyên không âm.
+-- KEYS[1]: String counter, may not exist yet.
+-- ARGV[1]: positive integer step.
+-- ARGV[2]: non-negative integer limit.
 
 local step = tonumber(ARGV[1])
 local limit = tonumber(ARGV[2])
@@ -342,17 +342,17 @@ if not current or current < 0 or current ~= math.floor(current)
 end
 
 if current + step > limit then
-    return 0 -- không tăng vì vượt giới hạn
+    return 0 -- do not increment because limit would be exceeded
 end
 
 return redis.call('INCRBY', KEYS[1], step)
 ```
 
-Những giới hạn mẫu (1.000.000 cho step, 1.000.000.000 cho counter/limit) cố ý nằm trong miền dễ tính toán để minh họa. Với hệ thống thực, phải chọn miền số phù hợp với lệnh `INCRBY` (số nguyên 64 bit), độ chính xác số của Lua và yêu cầu nghiệp vụ; không lấy con số ví dụ làm cấu hình mặc định.
+These sample bounds (1,000,000 for step, 1,000,000,000 for counter/limit) are intentionally well within easy arithmetic range for illustration. In real systems, choose numeric bounds matching `INCRBY` (64-bit signed integers), Lua's numeric precision, and business rules; do not copy example numbers blindly as defaults.
 
-### Thực hành bằng EVAL một dòng
+### Practicing with One-Line EVAL
 
-Với `redis-cli`, script ngắn có thể viết ngay trên một dòng:
+With `redis-cli`, a short script can be written on a single line:
 
 ```redis
 DEL lab:lua:bounded
@@ -362,22 +362,22 @@ EVAL "local x=tonumber(redis.call('GET',KEYS[1]) or '0'); local delta=tonumber(A
 GET lab:lua:bounded
 ```
 
-Kết quả lần lượt: **2**, **4**, **0**; `GET` trả **"4"**. Giá trị `0` ở đây được script sử dụng làm trạng thái **không cập nhật vì vượt giới hạn**, không phải lỗi Redis.
+Results in order: **2**, **4**, **0**; `GET` returns `"4"`. Here, `0` is used by the script as a status meaning **not updated because the limit was exceeded**, not a Redis error.
 
-Khối lệnh một dòng chỉ nhằm thực hành nhanh; chưa xử lý đầy đủ số thập phân, sai kiểu Redis, overflow hay kiểm tra trước mọi lỗi có thể xảy ra. Khi dùng thực, đóng gói **một source ổn định** (ví dụ phiên bản Lua dài phía trên), tự kiểm thử và dùng `EVALSHA` để không lặp source trong request.
+The one-liner is only for quick hands-on practice; it does not fully handle decimals, wrong Redis types, overflows, or pre-checking all possible errors. In real usage, package **a stable source** (like the longer Lua version above), write tests, and use `EVALSHA` so the source is not repeated per request.
 
-### Cần phân biệt kết quả lệnh với trạng thái nghiệp vụ
+### Distinguishing Command Errors from Business Status
 
-- Redis error reply: lỗi thực thi/cấu hình, không được tự coi là “hết hạn mức”.
-- Script trả `0`: giá trị nghiệp vụ “không thay đổi” theo contract đã viết.
-- Script trả số dương: giá trị counter mới.
-- Timeout: **không biết chắc** Redis đã chạy script hay chưa; cần idempotency nếu muốn retry.
+- Redis error reply: execution/configuration failure; must not be treated as "quota exhausted."
+- Script returns `0`: business status "unchanged" per the defined contract.
+- Script returns a positive number: new counter value.
+- Timeout: **uncertain** whether Redis ran the script; idempotency is needed if retrying.
 
-## 10. Script chạy nguyên tử nhưng KHÔNG tự rollback khi lỗi
+## 10. Scripts Run Atomically, But Do NOT Auto-Rollback on Error
 
-Redis xử lý một Lua script như một đơn vị **không bị các lệnh client khác xen vào giữa** khi đang thực thi. Tuy nhiên, nếu script đã ghi một key rồi gặp lỗi ở lệnh sau, Redis **không tự đảo ngược các thay đổi đã ghi**.
+Redis processes a Lua script as a unit **without commands from other clients interleaving** during execution. However, if a script writes one key and then encounters an error in a later command, Redis **does not automatically undo the earlier writes**.
 
-Thí nghiệm trên Redis lab:
+Lab experiment:
 
 ```redis
 DEL lab:lua:partial:a lab:lua:partial:b
@@ -387,57 +387,57 @@ GET lab:lua:partial:a
 GET lab:lua:partial:b
 ```
 
-`LPUSH` vào String `"hello"` báo lỗi `WRONGTYPE`. Nhưng `SET` phía trước đã chạy, vì vậy `GET lab:lua:partial:a` trả **"written"** và `GET lab:lua:partial:b` vẫn là **"hello"**.
+`LPUSH` on the String `"hello"` fails with `WRONGTYPE`. Yet the earlier `SET` already ran, so `GET lab:lua:partial:a` returns **"written"** and `GET lab:lua:partial:b` remains **"hello"**.
 
-| Thuộc tính | Lua script Redis |
+| Property | Redis Lua script |
 | --- | --- |
-| Không bị client khác xen vào giữa | **Có**, khi Redis thực thi script |
-| Đọc–kiểm tra–ghi cùng một lần thực thi | **Có**, nếu script thiết kế đúng |
-| Tự rollback mọi thay đổi khi lỗi runtime | **Không** |
-| Giao dịch phân tán với database ngoài Redis | **Không** |
-| Thực thi không giới hạn thời gian mà không ảnh hưởng Redis | **Không** |
+| Un-interleaved with other clients | **Yes**, while Redis executes the script |
+| Read–check–write in one execution | **Yes**, if the script is designed properly |
+| Auto-rollback all changes on runtime error | **No** |
+| Distributed transaction with external databases | **No** |
+| Unbounded execution time without impacting Redis | **No** |
 
-**Cách xử lý:** kiểm tra dữ liệu đầu vào và kiểu key trước các lệnh ghi; hạn chế thao tác lỗi sau side effect; phân loại script error khác với `NOSCRIPT`; có cơ chế đối soát dữ liệu nếu script thực hiện nhiều tác vụ. Một lời gọi `redis.pcall` có thể bắt lỗi để script trả thông tin rõ hơn, **không tạo rollback**.
+**Mitigation:** validate input data and key types before write commands; minimize error-prone operations after side effects; distinguish script errors from `NOSCRIPT`; provide reconciliation if a script performs multiple mutations. Calling `redis.pcall` lets a script catch an error to return clearer info, **not create rollback**.
 
-Lua/Redis Functions không thay thế việc thiết kế transaction nghiệp vụ khi đồng thời có SQL, Kafka, HTTP callback hoặc thanh toán.
+Lua/Redis Functions do not replace business transaction design when SQL, Kafka, HTTP callbacks, or payments are also involved.
 
-## 11. SCRIPT EXISTS, SCRIPT FLUSH và SCRIPT KILL: thao tác quản trị
+## 11. SCRIPT EXISTS, SCRIPT FLUSH, and SCRIPT KILL: Administrative Operations
 
-Các lệnh quản trị script cache:
+Script cache administration commands:
 
-| Lệnh | Mục đích | Cảnh báo |
+| Command | Purpose | Warning |
 | --- | --- | --- |
-| `SCRIPT LOAD source` | Nạp source và lấy SHA1, **không chạy** | Không chứng minh script thành công trên dữ liệu thật |
-| `SCRIPT EXISTS sha [sha ...]` | Kiểm tra SHA hiện có ở server đang hỏi | Kết quả có thể thay đổi khi cache bị flush/restart |
-| `SCRIPT FLUSH` | Xóa script cache ở server; có thể có tùy chọn `ASYNC`/`SYNC` theo phiên bản | Có thể làm dịch vụ khác gặp `NOSCRIPT` |
-| `SCRIPT KILL` | Cố gắng kết thúc script chạy lâu trong những điều kiện được Redis cho phép | Không dùng như cơ chế rollback |
-| `INFO stats` | Đọc một số metric server, có thể gồm `evicted_scripts` ở phiên bản hỗ trợ | Không phải nhật ký script lỗi từng request |
+| `SCRIPT LOAD source` | Loads source and returns SHA1, **does not execute** | Does not prove script succeeds on real data |
+| `SCRIPT EXISTS sha [sha ...]` | Checks whether SHAs currently exist on the queried server | Result can change on flush/restart |
+| `SCRIPT FLUSH` | Clears server script cache; may support `ASYNC`/`SYNC` depending on version | Can cause `NOSCRIPT` in other services |
+| `SCRIPT KILL` | Attempts to stop a long-running script under Redis-permitted conditions | Not a rollback mechanism |
+| `INFO stats` | Reads server metrics, potentially including `evicted_scripts` where supported | Not a per-request script error log |
 
-`SCRIPT FLUSH` là thao tác **quản trị phạm vi server**, không chỉ xóa script của một client hay key. Không dùng trên production để kiểm thử cache miss. Trong lab container riêng có thể dùng để mô phỏng `NOSCRIPT`:
+`SCRIPT FLUSH` is a **server-wide administrative operation**, not scoped to a single client or key. Do not run it in production to test cache misses. In a private lab container, you can use it to simulate `NOSCRIPT`:
 
 ```redis
 SCRIPT FLUSH
 ```
 
-Sau đó mọi SHA đã nạp trước trên server đó cần được nạp lại nếu gọi `EVALSHA`. Các Redis Functions được quản lý qua `FUNCTION` là cơ chế khác, không nên coi `SCRIPT FLUSH` như lệnh triển khai/xóa Redis Functions.
+Afterward, any SHA previously loaded on that server must be reloaded when calling `EVALSHA`. Redis Functions managed via `FUNCTION` are a separate mechanism; do not treat `SCRIPT FLUSH` as a command to deploy or delete Redis Functions.
 
-### Script chạy lâu và SCRIPT KILL
+### Long-Running Scripts and SCRIPT KILL
 
-Một script chạy lâu có thể làm Redis xử lý các request khác chậm hoặc bị chặn, vì Redis phải giữ tính nguyên tử. Redis có cơ chế ngưỡng thời gian script và các lệnh quản trị để điều tra. `SCRIPT KILL` chỉ có thể kết thúc script trong những trường hợp an toàn theo quy tắc Redis, thường là khi script **chưa thực hiện thao tác ghi**; nếu đã ghi, việc dừng tùy tiện có thể phá vỡ trạng thái. Không sử dụng `SHUTDOWN NOSAVE` hay biện pháp phá hủy dữ liệu như “cách sửa” cho bài lab bình thường.
+A long-running script can slow down or block other requests because Redis must preserve atomicity. Redis provides script duration thresholds and admin commands for investigation. `SCRIPT KILL` can stop a script only when safe under Redis rules, typically when the script **has not executed any write operations**; once it has written, stopping it arbitrarily could corrupt state. Never use `SHUTDOWN NOSAVE` or destructive actions as a "fix" in a normal lab.
 
-Viết script **ngắn, có giới hạn dữ liệu, không quét hàng triệu key/member trong vòng lặp**. Script chạy nguyên tử nhưng **không phải được phép chiếm Redis CPU vô hạn**.
+Write scripts that are **short, data-bounded, and never scan millions of keys/members in a loop**. Scripts run atomically, but **they do not have permission to monopolize Redis CPU indefinitely**.
 
-## 12. Redis Cluster: key declaration và cache theo node
+## 12. Redis Cluster: Key Declaration and Per-Node Caching
 
-Redis Cluster gán mỗi key vào một **hash slot**. Một script thao tác nhiều key cần tuân thủ ràng buộc định tuyến của Cluster; với những key khác slot, Redis có thể báo `CROSSSLOT` hoặc lỗi liên quan. Vì vậy:
+Redis Cluster assigns every key to a **hash slot**. A multi-key script must obey Cluster routing constraints; when keys reside in different slots, Redis may return `CROSSSLOT` or related errors. Therefore:
 
-1. Truyền tên key thông qua **`KEYS`**, đặt `numkeys` chính xác.
-2. Trong một script đa key, nhóm những key cần thao tác cùng nhau vào **cùng hash slot**.
-3. Không xây key tùy ý từ chuỗi `ARGV`/tên field rồi truy cập key không khai báo.
-4. Chỉ gửi các tham số nghiệp vụ như số lượng hoặc ID cần ghi **làm `ARGV`**.
-5. Có phương án handle `NOSCRIPT` trên **node được Redis Cluster client định tuyến đến**, không chỉ trên node mà ứng dụng preload lúc startup.
+1. Pass key names through **`KEYS`**, setting `numkeys` accurately.
+2. In a multi-key script, group keys that must be operated on together into **the same hash slot**.
+3. Do not construct arbitrary keys from `ARGV` strings/field names and access undeclared keys.
+4. Send only business parameters such as quantities or record IDs **as `ARGV`**.
+5. Handle `NOSCRIPT` on **the node routed to by the Redis Cluster client**, not only on the node where the app preloaded at startup.
 
-Ví dụ tên key cùng slot:
+Example of same-slot key names:
 
 ```text
 edu:v1:tenant:acme:course:{42}:seats
@@ -445,55 +445,55 @@ edu:v1:tenant:acme:course:{42}:enrolled
 edu:v1:tenant:acme:course:{42}:reservation
 ```
 
-Hash tag `{42}` làm các key cùng slot. Tuy nhiên, trong hệ thống nhiều tenant, có thể cần tag chứa cả tenant và course, ví dụ `{acme:course42}`, để tránh hai tenant dùng chung một đơn vị phân vùng logic. **Không gom tất cả key của mọi course/tenant vào cùng một tag** chỉ để gọi Lua thuận tiện: một slot nóng có thể trở thành điểm nghẽn.
+The hash tag `{42}` places all three keys in the same slot. In a multi-tenant system, however, you may want the tag to include both tenant and course, e.g., `{acme:course42}`, so two tenants do not share a single logical partition unit. **Do not lump all keys across all courses/tenants into one tag** just to make Lua convenient: a hot slot can become a bottleneck.
 
-Cache script **không tự đồng bộ như một khóa dữ liệu người dùng** giữa mọi node; khi reshard/failover, script cần được xử lý lại ở node mới. Client nên xác định tính năng Cluster của phiên bản thư viện đang dùng trước khi chọn chiến lược preload hay lazy fallback.
+The script cache **is not automatically synchronized like user data keys** across every node; on resharding or failover, scripts must be handled again on the new node. Clients should check Cluster capabilities of their library version before choosing preload vs. lazy fallback strategies.
 
-## 13. Script cache, persistence, replica và failover
+## 13. Script Cache, Persistence, Replicas, and Failover
 
-Cần phân biệt **mã lệnh** với **tác động của mã lên dữ liệu**:
+Distinguish **the script code** from **the data effects of the code**:
 
-| Thành phần | Đối tượng | Ý nghĩa với khôi phục |
+| Component | Target | Recovery implication |
 | --- | --- | --- |
-| Lua source trong repo/ứng dụng | Mã có phiên bản | Nơi đáng tin để nạp lại bằng `SCRIPT LOAD` |
-| SHA1 ở Java | Định danh mã source | Có thể tính trước nhưng **không bảo đảm server cache hit** |
-| Script cache Redis | Mã Lua server đang giữ | Có thể bị flush, eviction, restart, đổi node |
-| Kết quả ghi Redis từ script | Dữ liệu Redis thường | Được bảo vệ theo persistence/replication **đã cấu hình** |
-| Redis Functions | Thư viện được triển khai qua `FUNCTION LOAD` và gọi `FCALL` | Vòng đời khác script cache; phù hợp khi cần quản lý logic server-side có cấu trúc |
+| Lua source in repo/app | Versioned code | Reliable source to reload via `SCRIPT LOAD` |
+| SHA1 in Java | Source code identifier | Precomputable, but **does not guarantee a server cache hit** |
+| Redis script cache | Lua code held by server | Subject to flush, eviction, restart, node changes |
+| Redis writes from script | Standard Redis data | Protected according to **configured** persistence/replication |
+| Redis Functions | Libraries deployed via `FUNCTION LOAD` and called via `FCALL` | Lifecycle differs from script cache; fits structured server-side logic management |
 
-Trên Redis hiện đại, tác động ghi của script được truyền/ghi nhận theo cơ chế phù hợp với replication và persistence thay vì dựa vào giả định mọi replica luôn giữ cùng source trong cache. Vì thế **đừng đánh đồng việc dữ liệu đã được replicate với việc `EVALSHA` sẽ thành công ở mọi node**.
+In modern Redis, script write effects are propagated/recorded through replication and persistence mechanisms rather than relying on an assumption that every replica always keeps the same source in cache. Thus **do not equate data being replicated with `EVALSHA` succeeding on every node**.
 
-Khi Redis failover, có thể xảy ra hai vấn đề độc lập:
+When Redis fails over, two independent issues can occur:
 
-- **Code miss:** server mới thiếu script SHA → `NOSCRIPT` → có thể nạp lại source.
-- **Data freshness/durability:** dữ liệu vừa ghi trên primary cũ có thể chưa được replica mới nhận hoặc lưu bền theo cấu hình → yêu cầu chính sách consistency, failover và retry **riêng**.
+- **Code miss:** the new server lacks the script SHA → `NOSCRIPT` → source can be reloaded.
+- **Data freshness/durability:** writes just performed on the old primary may not have reached the new replica or been persisted per configuration → requires **separate** consistency, failover, and retry policies.
 
-Việc nạp lại script chỉ giải quyết **code miss**, không tự giải quyết mất dữ liệu, read-after-write hoặc exactly-once trong nghiệp vụ.
+Reloading a script only resolves **code misses**; it does not resolve data loss, read-after-write guarantees, or business exactly-once semantics.
 
-## 14. Lua script và Redis Functions khác nhau như thế nào?
+## 14. How Do Lua Scripts and Redis Functions Differ?
 
-Chủ đề trực tiếp của bài là **EVAL/EVALSHA và script cache**. Redis Functions cung cấp cách đóng gói logic server-side thành **thư viện** với vòng đời riêng:
+This lesson's direct topic is **EVAL/EVALSHA and the script cache**. Redis Functions provide a way to package server-side logic into **libraries** with their own lifecycle:
 
-| Tiêu chí | `EVAL` / `EVALSHA` | Redis Functions |
+| Criterion | `EVAL` / `EVALSHA` | Redis Functions |
 | --- | --- | --- |
-| Cách khai báo | Mã Lua dạng String | Function được đăng ký trong library |
-| Cách gọi | `EVAL script...` hoặc `EVALSHA sha...` | `FCALL name numkeys ...` |
-| Khả năng lưu mã | Script cache, không mặc định bền vững | Functions được quản lý như dữ liệu/logic server-side có thể lưu bền theo tính năng |
-| Deploy | App giữ source, preload hoặc `NOSCRIPT` fallback | Triển khai library bằng `FUNCTION LOAD` |
-| Sự cố thường gặp | `NOSCRIPT`, lệch SHA, cache miss | Function/library chưa được deploy hoặc thay đổi phiên bản |
-| Quy tắc chạy | Nguyên tử nhưng không tự rollback lỗi runtime | Vẫn cần thiết kế side effect, thời gian chạy và key slot |
+| Declaration style | Lua code as a String | Functions registered inside a library |
+| Invocation | `EVAL script...` or `EVALSHA sha...` | `FCALL name numkeys ...` |
+| Code storage | Script cache, not durable by default | Functions are managed as server-side data/logic that can be persisted by the feature |
+| Deployment | App keeps source, preloads or falls back on `NOSCRIPT` | Deploy library using `FUNCTION LOAD` |
+| Common failures | `NOSCRIPT`, SHA mismatch, cache miss | Function/library not deployed or version mismatch |
+| Execution rules | Atomic without auto-rollback on runtime errors | Still must design side effects, runtime bounds, and key slots |
 
-Functions có từ Redis 7.0 và phù hợp với những ứng dụng muốn quản lý tập hàm server-side với quy trình triển khai rõ ràng. Nhưng không có nghĩa “Functions luôn tốt hơn Lua script” trong mọi tình huống: một ứng dụng đã có script ổn định, nhỏ và fallback tốt có thể tiếp tục dùng `EVALSHA` hợp lý.
+Functions arrived in Redis 7.0 and fit applications wanting to manage server-side function sets with an explicit deployment process. That does not mean "Functions are always better than Lua scripts" in every situation: an application with small, stable scripts and solid fallback handling can reasonably continue using `EVALSHA`.
 
-**Không gọi `EVALSHA` bằng tên Function**, và cũng không gọi `FCALL` bằng SHA1 script: đây là **hai cơ chế định danh khác nhau**.
+**Do not call `EVALSHA` with a Function name**, and do not call `FCALL` with a script SHA1: they are **two distinct identification mechanisms**.
 
-## 15. Tích hợp Java: load, evalsha, fallback theo NOSCRIPT
+## 15. Java Integration: Load, EVALSHA, and NOSCRIPT Fallback
 
-Jedis, Lettuce và Spring Data Redis đều có những API liên quan đến scripting, nhưng **tên hàm, kiểu response, cách quản lý SHA và exception** thay đổi theo phiên bản. Ví dụ dưới đây là **pseudocode** minh họa kiến trúc, không phải mã Java có thể biên dịch nguyên xi.
+Jedis, Lettuce, and Spring Data Redis all offer scripting APIs, though **method names, reply types, SHA management, and exceptions** vary by version. The snippet below is **pseudocode** illustrating the architecture, not verbatim compilable Java.
 
 ```java
-// Pseudocode: Script source nằm trong resource/version control,
-// KHÔNG tạo bằng cách nối input của request vào mã Lua.
+// Pseudocode: Script source lives in resources/version control,
+// NEVER built by concatenating request input into Lua code.
 String source = scriptRegistry.read("bounded-counter-v1.lua");
 String sha = sha1OfExactUtf8Source(source);
 
@@ -513,49 +513,49 @@ try {
 }
 
 long valueOrStatus = decodeRedisInteger(reply);
-// 0 là trạng thái từ chối cập nhật theo contract script;
-// số dương là counter mới.
+// 0 is the business rejection status per script contract;
+// positive numbers are the new counter value.
 ```
 
-`NoScriptException`, `scriptRegistry`, `decodeRedisInteger` và các hàm tên `evalsha`/`scriptLoad` là **placeholder kiến trúc**. Khi dùng Jedis thật, tùy phiên bản bạn có thể dùng class `JedisPooled` hoặc kết nối Cluster và API script khác; Lettuce/Spring Data Redis có contract của riêng chúng. Không copy pseudocode vào dự án mà bỏ qua dependency và behavior của từng bản SDK.
+`NoScriptException`, `scriptRegistry`, `decodeRedisInteger`, and `evalsha`/`scriptLoad` are **architectural placeholders**. With real Jedis, depending on version you may use `JedisPooled` or Cluster connections and different script APIs; Lettuce/Spring Data Redis have their own contracts. Do not copy pseudocode into a project without checking your SDK dependencies and behavior.
 
-### Phân loại lỗi theo khả năng retry
+### Classifying Errors by Retryability
 
-| Tình huống | Script đã chạy chưa? | Retry ra sao? |
+| Situation | Has the script run? | How to retry? |
 | --- | --- | --- |
-| `NOSCRIPT` được Redis trả trực tiếp | **Chưa chạy nội dung Lua trong lần gọi đó** | Nạp bằng `SCRIPT LOAD`, gọi lại một lần |
-| Lỗi parse Lua khi `SCRIPT LOAD` | **Chưa chạy** | Sửa source, không retry cùng mã vô hạn |
-| Script báo `ERR invalid input` trước ghi | **Không có ghi nếu script được thiết kế đúng** | Sửa input, không coi là cache miss |
-| Script gặp lỗi runtime sau một lệnh ghi | **Có thể đã ghi một phần** | Không retry mù quáng, đối soát/điều tra |
-| Timeout/disconnect trong lúc `EVALSHA` | **Không rõ** script đã hoàn tất chưa | Xác minh trạng thái, idempotency trước khi retry |
-| `CROSSSLOT`/ACL error | Lỗi routing/quyền | Sửa key slot/cấu hình quyền, không chỉ tải lại script |
+| `NOSCRIPT` returned directly by Redis | **Lua body did not execute on this call** | Load via `SCRIPT LOAD`, call again once |
+| Lua parse error during `SCRIPT LOAD` | **Did not run** | Fix source; do not retry the same broken code forever |
+| Script returns `ERR invalid input` before writing | **No writes if script is designed properly** | Fix input; do not treat as cache miss |
+| Script hits runtime error after a write command | **May have partially written** | Do not retry blindly; reconcile/investigate |
+| Timeout/disconnect during `EVALSHA` | **Unknown** whether script completed | Verify state and ensure idempotency before retrying |
+| `CROSSSLOT`/ACL error | Routing/permission error | Fix key slots/permissions; reloading script will not help |
 
-Một script viết đúng phải có **contract trả về rõ ràng**, phân biệt trạng thái nghiệp vụ bình thường với lỗi hạ tầng. Trong ứng dụng Java nhiều instance, có thể ghi metric riêng cho `NOSCRIPT`, số lần `SCRIPT LOAD`, lỗi Lua runtime, timeout và latency p95/p99.
+A well-written script must have a **clear return contract**, separating normal business statuses from infrastructure errors. In multi-instance Java apps, emit dedicated metrics for `NOSCRIPT`, `SCRIPT LOAD` counts, Lua runtime errors, timeouts, and p95/p99 latency.
 
-## 16. Một script đáng tin cần được kiểm thử ra sao?
+## 16. How Should a Reliable Script Be Tested?
 
-Tối thiểu phải kiểm thử:
+At a minimum, test:
 
-1. **Key tồn tại/không tồn tại:** xử lý giá trị GET nil/false đúng.
-2. **Sai kiểu:** String/List/Hash/Set không bị đọc như kiểu khác khi đã có side effect.
-3. **ARGV không hợp lệ:** chuỗi rỗng, số âm, số thập phân, overflow, Unicode và giá trị không tin cậy.
-4. **Giới hạn đồng thời:** nhiều client cùng gọi script có bảo đảm điều kiện nghiệp vụ không?
-5. **Cache miss:** sau `SCRIPT FLUSH` trong lab, `EVALSHA` nhận `NOSCRIPT` và reload đúng source.
-6. **Failover/Cluster:** node khác chưa có SHA, các key trong script có cùng slot?
-7. **Lỗi sau side effect:** có thể phát hiện và đối soát không? Không giả định rollback.
-8. **Performance:** script chạy trên key rất lớn có gây block server?
-9. **TTL:** script có dùng `SET`, `EXPIRE` hoặc lệnh ghi theo đúng chính sách TTL? Ví dụ `SET` có thể làm mất TTL key cũ nếu không dùng các tùy chọn phù hợp.
-10. **Idempotency:** retry sau timeout có gây tăng counter/ghi event lặp?
+1. **Present/missing keys:** `GET` nil/false values handled properly.
+2. **Wrong types:** String/List/Hash/Set keys are not treated as another type after side effects have started.
+3. **Invalid ARGV:** empty strings, negative numbers, decimals, overflows, Unicode, and untrusted values.
+4. **Concurrency bounds:** multiple clients calling the script concurrently preserve business invariants.
+5. **Cache miss:** after `SCRIPT FLUSH` in a lab, `EVALSHA` receives `NOSCRIPT` and reloads the right source.
+6. **Failover/Cluster:** another node lacks the SHA; keys in the script share a slot.
+7. **Errors after side effects:** detectable and reconcilable without assuming rollback.
+8. **Performance:** running on very large keys does not block the server.
+9. **TTL:** does the script use `SET`, `EXPIRE`, or write commands following the right TTL policy? For example, `SET` can strip an existing key's TTL if appropriate options are omitted.
+10. **Idempotency:** retrying after a timeout does not double-increment counters or duplicate events.
 
-### Không để một script tạo quá nhiều thay đổi chưa kiểm soát
+### Do Not Let One Script Perform Unbounded Mutations
 
-Script có thể lặp `SADD`, `HSET`, `ZADD` hoặc `XADD` trong cùng một lời gọi. Mỗi vòng lặp có thể góp thêm chi phí CPU, memory và số lượng side effect. Đặt giới hạn kích thước đầu vào và số vòng lặp; nếu cần xử lý hàng triệu phần tử, cân nhắc phân batch ở tầng ứng dụng và cơ chế đảm bảo tiến độ.
+A script can loop over `SADD`, `HSET`, `ZADD`, or `XADD` in a single call. Each iteration adds CPU cost, memory overhead, and side effects. Bound input sizes and iteration counts; if processing millions of elements, batch at the application layer with progress checkpoints.
 
-Nếu cần gọi dịch vụ HTTP, truy cập file, tạo thread hoặc ngủ chờ bên ngoài trong script, **đó không phải workload phù hợp của Lua trong Redis**. Redis script chạy trong môi trường sandbox giới hạn, chủ yếu để thao tác dữ liệu Redis và tính toán ngắn.
+If you need to call HTTP services, read files, spawn threads, or sleep waiting on external events inside a script, **that is not a suitable workload for Redis Lua**. Redis scripts run in a restricted sandbox mainly for Redis data manipulation and brief computations.
 
-## 17. Bài lab Redis CLI: EVAL → LOAD → EVALSHA → NOSCRIPT
+## 17. Redis CLI Lab: EVAL → LOAD → EVALSHA → NOSCRIPT
 
-Thực hành này **chỉ dành cho Redis riêng**. Có thể dùng container Redis 7.4:
+This exercise is **for a dedicated private Redis instance only**. You can use a Redis 7.4 container:
 
 ```bash
 docker pull redis:7.4
@@ -564,9 +564,9 @@ docker exec redis-lua-cache-lab redis-cli PING
 docker exec -it redis-lua-cache-lab redis-cli
 ```
 
-Không publish cổng Redis ra host; việc dùng image 7.4 giúp quan sát script eviction trên bản có khả năng hỗ trợ. Nếu container cùng tên đã tồn tại, xác minh nó là lab do bạn sở hữu trước khi dừng hoặc thay đổi. Sau dòng `docker exec -it... redis-cli`, các khối `redis` dưới đây chạy trong phiên CLI tương tác.
+Do not publish Redis ports to the host; using the 7.4 image lets you observe script eviction where supported. If a container with the same name already exists, verify it is a lab you own before stopping or modifying it. After `docker exec -it... redis-cli`, the `redis` blocks below run inside the interactive CLI session.
 
-### Bài A — EVAL trực tiếp
+### Exercise A — Direct EVAL
 
 ```redis
 DEL lab:lua:exercise:counter
@@ -575,55 +575,55 @@ EVAL "return redis.call('INCRBY',KEYS[1],tonumber(ARGV[1]))" 1 lab:lua:exercise:
 GET lab:lua:exercise:counter
 ```
 
-Kết quả: lần lượt **3**, **5** và `"5"`. Script text không thay đổi giữa hai lần; chỉ tham số `ARGV[1]` thay đổi.
+Results: **3**, **5**, and `"5"` respectively. The script text does not change between calls; only `ARGV[1]` changes.
 
-### Bài B — SCRIPT LOAD và dùng SHA thật
+### Exercise B — SCRIPT LOAD and Using the Real SHA
 
 ```redis
 SCRIPT LOAD "return redis.call('INCRBY',KEYS[1],tonumber(ARGV[1]))"
 ```
 
-**Copy chính xác** chuỗi SHA1 40 ký tự trong kết quả. Sau đó thay placeholder:
+**Copy the exact** 40-character SHA1 string from the output. Then substitute the placeholder:
 
 ```text
-SCRIPT EXISTS <SHA1-vừa-nhận>
-EVALSHA <SHA1-vừa-nhận> 1 lab:lua:exercise:counter 4
+SCRIPT EXISTS <SHA1-received>
+EVALSHA <SHA1-received> 1 lab:lua:exercise:counter 4
 GET lab:lua:exercise:counter
 ```
 
-Kỳ vọng `SCRIPT EXISTS` trả **1**, `EVALSHA` trả **9**, `GET` trả `"9"`. Ba dòng trên chứa placeholder, nên cần **thay bằng SHA thật** trước khi chạy.
+Expect `SCRIPT EXISTS` to return **1**, `EVALSHA` to return **9**, and `GET` to return `"9"`. These three lines contain placeholders, so **replace them with the real SHA** before running.
 
-### Bài C — Mô phỏng cache miss bằng SCRIPT FLUSH (CHỈ LAB)
+### Exercise C — Simulating a Cache Miss with SCRIPT FLUSH (LAB ONLY)
 
-Trên Redis lab riêng, ghi lại SHA ở bài B rồi chạy:
+On your private lab Redis, note the SHA from Exercise B and run:
 
 ```redis
 SCRIPT FLUSH
 ```
 
-Sau đó:
+Then:
 
 ```text
-SCRIPT EXISTS <SHA1-vừa-nhận>
-EVALSHA <SHA1-vừa-nhận> 1 lab:lua:exercise:counter 1
+SCRIPT EXISTS <SHA1-received>
+EVALSHA <SHA1-received> 1 lab:lua:exercise:counter 1
 ```
 
-Kỳ vọng `SCRIPT EXISTS` trả **0** và `EVALSHA` báo **`NOSCRIPT`**. Vì lần EVALSHA này chưa chạy nội dung Lua, counter vẫn là **9**. Tiếp tục:
+Expect `SCRIPT EXISTS` to return **0** and `EVALSHA` to report **`NOSCRIPT`**. Because this `EVALSHA` call never executed the Lua body, the counter remains **9**. Continue:
 
 ```redis
 SCRIPT LOAD "return redis.call('INCRBY',KEYS[1],tonumber(ARGV[1]))"
 ```
 
-Lệnh trả lại **cùng SHA1** do source không đổi. Chạy:
+This returns **the exact same SHA1** because the source is unchanged. Run:
 
 ```text
-EVALSHA <SHA1-vừa-nhận> 1 lab:lua:exercise:counter 1
+EVALSHA <SHA1-received> 1 lab:lua:exercise:counter 1
 GET lab:lua:exercise:counter
 ```
 
-Kỳ vọng kết quả là **10** và `"10"`. `SCRIPT FLUSH` không xóa giá trị `lab:lua:exercise:counter`; nó chỉ xóa script cache. **Không chạy SCRIPT FLUSH trên Redis production/dùng chung.**
+Expect **10** and `"10"`. `SCRIPT FLUSH` does not delete the value of `lab:lua:exercise:counter`; it only clears the script cache. **Never run `SCRIPT FLUSH` on production or shared Redis.**
 
-### Bài D — Script có lỗi sau một lần ghi
+### Exercise D — Script Error After a Write
 
 ```redis
 DEL lab:lua:exercise:partial-a lab:lua:exercise:partial-b
@@ -633,9 +633,9 @@ GET lab:lua:exercise:partial-a
 GET lab:lua:exercise:partial-b
 ```
 
-Kỳ vọng `EVAL` báo lỗi `WRONGTYPE` ở `LPUSH`; `partial-a` vẫn là `"written"` và `partial-b` là `"string-value"`. Bài này cho thấy **script không rollback thay đổi đã ghi**, dù script thực thi nguyên tử theo nghĩa không xen kẽ.
+Expect `EVAL` to return `WRONGTYPE` on `LPUSH`; `partial-a` stays `"written"` and `partial-b` stays `"string-value"`. This demonstrates that **scripts do not roll back earlier writes**, even though they execute atomically without interleaving.
 
-### Bài E — Bộ nhớ đệm và metric
+### Exercise E — Cache and Metrics
 
 ```redis
 INFO stats
@@ -643,62 +643,62 @@ SCRIPT LOAD "return 123"
 SCRIPT LOAD "return 123"
 ```
 
-Hai lần `SCRIPT LOAD` cùng nội dung trả **cùng SHA1**. `INFO stats` trên các Redis có hỗ trợ có thể cho biết số lượng script bị eviction (như `evicted_scripts`), nhưng chỉ số đó không nhất thiết tăng trong lab nhỏ này; không coi `0` là bằng chứng “cache luôn giữ mã mãi mãi”.
+Two `SCRIPT LOAD` calls with identical bodies return **the same SHA1**. `INFO stats` on supported Redis versions can report evicted script counts (such as `evicted_scripts`), though that metric will not necessarily increment in this small lab; do not take `0` as proof that "the cache keeps scripts forever."
 
-### Dọn key thực hành
+### Cleaning Up Practice Keys
 
 ```redis
 UNLINK lab:lua:counter lab:lua:bounded lab:lua:partial:a lab:lua:partial:b lab:lua:exercise:counter lab:lua:exercise:partial-a lab:lua:exercise:partial-b
 ```
 
-Chỉ gỡ các key lab được chỉ định. Không dùng `FLUSHALL`/`FLUSHDB`; không dùng lại `SCRIPT FLUSH` trên server khác vì cache có thể được ứng dụng khác chia sẻ. Thoát CLI bằng `exit`, sau đó dừng container lab bạn đã tạo bằng `docker stop redis-lua-cache-lab` từ terminal host.
+Only remove the specified lab keys. Do not run `FLUSHALL`/`FLUSHDB`; do not reuse `SCRIPT FLUSH` on other servers where caches may be shared with other apps. Exit the CLI with `exit`, then stop the lab container you created with `docker stop redis-lua-cache-lab` from your host terminal.
 
-## 18. Lỗi thường gặp và hướng khắc phục
+## 18. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely cause | Resolution |
 | --- | --- | --- |
-| `ERR unknown command 'EVAL'` | Redis server/tài khoản không hỗ trợ hoặc không cho phép lệnh | Kiểm tra phiên bản, `COMMAND INFO EVAL` và ACL |
-| `NOSCRIPT No matching script` | SHA chưa có ở node hiện tại | Nạp lại source chính xác bằng `SCRIPT LOAD` |
-| SHA khác nhau dù logic trông giống nhau | Khác whitespace/newline/comment/encoding của source | So sánh **byte source**, chuẩn hóa resource Lua |
-| `EVAL` báo lỗi thiếu key | `numkeys` không khớp danh sách key truyền vào | Kiểm tra vị trí KEYS/ARGV và cú pháp |
-| `ARGV[1]` tính toán sai | ARGV là chuỗi, input không convert/validate | `tonumber`, kiểm tra nil, miền giá trị |
-| `WRONGTYPE` trong Lua | Key đang chứa kiểu khác | Kiểm tra `TYPE` trước ghi, schema và namespace |
-| Có key đã ghi dù script báo lỗi | Script không có rollback runtime | Đối soát, viết lại thứ tự validate trước side effect |
-| Script lỗi `CROSSSLOT` | Đọc/ghi nhiều key khác hash slot trong Cluster | Chọn key cùng tag/slot, khai báo KEYS |
-| Sau failover liên tục bị NOSCRIPT | Server mới chưa có cache hoặc source/SHA không nhất quán | Fallback theo node, preload có kiểm soát |
-| Timeout EVALSHA rồi retry tăng counter hai lần | Lần đầu có thể đã chạy thành công | Idempotency, truy vấn trạng thái nghiệp vụ |
-| Redis chậm khi chạy script | Script dài, vòng lặp lớn, key quá lớn | Rút ngắn, giới hạn input, đo p95/p99 |
-| Cache tăng do mỗi request một source khác nhau | Nhúng dữ liệu vào Lua text | Giữ script ổn định, truyền KEYS/ARGV |
-| SCRIPT EXISTS trả 1 nhưng EVALSHA vẫn lỗi NOSCRIPT | Cache bị thay đổi/đổi node sau kiểm tra | Bắt NOSCRIPT ngay ở EVALSHA, không dựa vào precheck |
-| Không tìm thấy mã sau restart | Script cache không phải persistent deployment | Giữ source trong repo, tải lại |
+| `ERR unknown command 'EVAL'` | Redis server/account does not support or allow the command | Check version, `COMMAND INFO EVAL`, and ACLs |
+| `NOSCRIPT No matching script` | SHA not present on current node | Reload exact source via `SCRIPT LOAD` |
+| Different SHAs despite seemingly identical logic | Differing whitespace/newlines/comments/encoding in source | Compare **source bytes**, normalize Lua resource |
+| `EVAL` reports missing key error | `numkeys` does not match key arguments passed | Check `KEYS`/`ARGV` positions and syntax |
+| `ARGV[1]` miscalculates | `ARGV` values are strings; input not converted/validated | Use `tonumber`, check nil and bounds |
+| `WRONGTYPE` in Lua | Key holds a different type | Check `TYPE` before writing; verify schema and namespace |
+| Key written even though script errored | Scripts have no runtime rollback | Reconcile; reorder validation before side effects |
+| Script fails with `CROSSSLOT` | Reading/writing keys in different Cluster hash slots | Choose same tag/slot keys, declare in `KEYS` |
+| Repeated `NOSCRIPT` after failover | New server lacks cache or source/SHA mismatch | Handle per-node fallback and controlled preload |
+| `EVALSHA` timeout followed by retry increments counter twice | First call may have succeeded | Idempotency and business state lookup |
+| Redis slow while running script | Long script, large loops, huge keys | Shorten script, bound inputs, measure p95/p99 |
+| Cache grows due to distinct source per request | Embedding data into Lua text | Keep script immutable, pass `KEYS`/`ARGV` |
+| `SCRIPT EXISTS` returns 1 yet `EVALSHA` fails with `NOSCRIPT` | Cache cleared or routed to another node after check | Catch `NOSCRIPT` directly on `EVALSHA`; skip precheck |
+| Code missing after restart | Script cache is not persistent deployment | Keep source in repo and reload |
 
-## 19. Câu hỏi tự kiểm tra và bài tập
+## 19. Self-Check Questions and Exercises
 
-1. `EVAL` khác `EVALSHA` ở đối số đầu tiên như thế nào? Hai lệnh khác nhau về khả năng thực hiện thao tác Redis trong script không?
-2. Trong `EVAL script 2 key1 key2 5`, `KEYS[1]`, `KEYS[2]` và `ARGV[1]` nhận những giá trị gì?
-3. Vì sao nên dùng `KEYS` thay vì nhét tên Redis key vào `ARGV` hoặc hard-code trong source Lua?
-4. `SCRIPT LOAD` có chạy các lệnh `INCR` chứa trong source hay không? Lệnh này trả về gì?
-5. Vì sao thay một ký tự comment hoặc dấu xuống dòng trong script có thể sinh SHA khác?
-6. Nếu `SCRIPT EXISTS` trả 1, có thể bảo đảm `EVALSHA` sau đó luôn chạy thành công không? Tại sao?
-7. Khi `EVALSHA` trả `NOSCRIPT`, ứng dụng nên nạp lại như thế nào? Trường hợp nào không được fallback cùng cách?
-8. Sau khi Java timeout chờ `EVALSHA` với `INCRBY`, tại sao retry ngay có thể khiến counter tăng hai lần?
-9. Script gọi `SET key1 value` rồi `LPUSH key2 item` bị `WRONGTYPE`. Redis có rollback `SET` không?
-10. `redis.call` và `redis.pcall` xử lý lỗi khác nhau thế nào? `pcall` có tự rollback không?
-11. Nếu một script cần ghi hai key trên Redis Cluster, bạn kiểm tra điều gì về hash slot và `numkeys`?
-12. Vì sao source Lua không nên được xây bằng cách nối giá trị request vào mã, mà nên dùng `KEYS`/`ARGV`?
-13. Script cache và Redis Functions khác nhau về cách gọi, vòng đời và cách triển khai thế nào?
-14. Một script chạy 500 ms trên hot key có thể ảnh hưởng latency của request Redis khác như thế nào?
-15. Hãy đề xuất contract trả về cho script “đặt chỗ nếu còn chỗ”: phân biệt thành công, hết chỗ, lỗi sai kiểu, timeout và retry.
-16. Vì sao Redis 7.4 có eviction script nạp bằng EVAL không đồng nghĩa Java được bỏ xử lý `NOSCRIPT`?
+1. How does `EVAL` differ from `EVALSHA` in its first argument? Do the two commands differ in what Redis operations the script can perform?
+2. In `EVAL script 2 key1 key2 5`, what values do `KEYS[1]`, `KEYS[2]`, and `ARGV[1]` receive?
+3. Why should you use `KEYS` instead of putting Redis key names in `ARGV` or hardcoding them in Lua source?
+4. Does `SCRIPT LOAD` execute `INCR` commands inside the source? What does it return?
+5. Why can changing a comment character or a newline in a script produce a different SHA?
+6. If `SCRIPT EXISTS` returns 1, is `EVALSHA` guaranteed to succeed afterward? Why or why not?
+7. When `EVALSHA` returns `NOSCRIPT`, how should the application reload? When must you not fall back the same way?
+8. After a Java timeout waiting on `EVALSHA` with `INCRBY`, why might an immediate retry increment the counter twice?
+9. A script runs `SET key1 value` then hits `WRONGTYPE` on `LPUSH key2 item`. Does Redis roll back `SET`?
+10. How do `redis.call` and `redis.pcall` handle errors differently? Does `pcall` auto-rollback?
+11. If a script needs to write two keys in Redis Cluster, what do you check regarding hash slots and `numkeys`?
+12. Why should Lua source never be constructed by concatenating request values into code instead of using `KEYS`/`ARGV`?
+13. How do the script cache and Redis Functions differ in invocation, lifecycle, and deployment?
+14. How can a 500 ms script on a hot key affect the latency of other Redis requests?
+15. Propose a return contract for a "reserve if available" script distinguishing success, sold out, wrong-type error, timeout, and retry.
+16. Why does Redis 7.4's eviction of `EVAL`-loaded scripts not mean Java can omit `NOSCRIPT` handling?
 
-**Ghi nhớ:** `EVAL` gửi **source Lua và thực thi**, còn `EVALSHA` gọi lại **bằng SHA1** khi source đã có trong **script cache Redis**. `SCRIPT LOAD` nạp trước và trả SHA; `SCRIPT EXISTS` kiểm tra trạng thái hiện tại; `NOSCRIPT` nghĩa là cache thiếu mã và có thể nạp lại. Mã Lua phải **ổn định**, dùng `KEYS` cho key và `ARGV` cho giá trị, chú ý Redis Cluster cùng slot. Script xử lý nhiều bước **không bị lệnh khác xen vào**, nhưng **không tự rollback nếu lỗi sau khi đã ghi**. Ứng dụng Java cần phân biệt cache miss với lỗi runtime/timeout, kiểm tra input trước ghi, dùng idempotency khi retry và coi source Lua trong repo là bản quản lý lâu dài, không coi script cache là nơi lưu bền vững.
+**Key takeaway:** `EVAL` sends **Lua source and executes it**, whereas `EVALSHA` invokes **by SHA1** when the source is already in the **Redis script cache**. `SCRIPT LOAD` preloads and returns the SHA; `SCRIPT EXISTS` checks current cache presence; `NOSCRIPT` means the cache lacks the code and it can be reloaded. Lua code must be **immutable**, using `KEYS` for keys and `ARGV` for values, respecting same-slot rules in Redis Cluster. Scripts process multiple steps **without other commands interleaving**, yet **do not auto-rollback if an error occurs after writing**. Java applications must separate cache misses from runtime errors and timeouts, validate inputs before writing, use idempotency on retries, and treat Lua source in version control—not the script cache—as the long-term source of truth.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Redis programmability — giới thiệu Lua và Functions](https://redis.io/docs/latest/develop/programmability/).
-- [EVAL — cú pháp, KEYS và ARGV](https://redis.io/docs/latest/commands/eval/).
-- [EVALSHA — gọi script đã cache](https://redis.io/docs/latest/commands/evalsha/).
-- [SCRIPT LOAD — nạp script và tính SHA1](https://redis.io/docs/latest/commands/script-load/).
-- [SCRIPT EXISTS — kiểm tra script cache](https://redis.io/docs/latest/commands/script-exists/).
-- [SCRIPT FLUSH — xóa bộ nhớ đệm script](https://redis.io/docs/latest/commands/script-flush/).
-- [Scripting with Lua — logic server-side và điều kiện vận hành](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+- [Redis programmability — introduction to Lua and Functions](https://redis.io/docs/latest/develop/programmability/).
+- [EVAL — syntax, KEYS, and ARGV](https://redis.io/docs/latest/commands/eval/).
+- [EVALSHA — calling a cached script](https://redis.io/docs/latest/commands/evalsha/).
+- [SCRIPT LOAD — loading a script and computing SHA1](https://redis.io/docs/latest/commands/script-load/).
+- [SCRIPT EXISTS — checking the script cache](https://redis.io/docs/latest/commands/script-exists/).
+- [SCRIPT FLUSH — clearing the script cache](https://redis.io/docs/latest/commands/script-flush/).
+- [Scripting with Lua — server-side logic and operational considerations](https://redis.io/docs/latest/develop/programmability/eval-intro/).

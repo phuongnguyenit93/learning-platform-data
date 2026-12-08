@@ -1,53 +1,53 @@
-# Thiết kế khóa, nhóm tiêu thụ và phân vùng thông điệp
+# Designing Keys, Consumer Groups, and Message Partitions
 
-Redis Streams lưu thông điệp trong một cấu trúc dữ liệu gắn với khóa Redis. Consumer group bổ sung cơ chế phân phối thông điệp và theo dõi những bản ghi đã giao nhưng chưa được xác nhận. Khi tải tăng, ứng dụng thường chia một luồng nghiệp vụ thành nhiều Stream, gọi là các phân vùng logic.
+Redis Streams stores messages in a data structure attached to a Redis key. Consumer groups add a mechanism for distributing messages and tracking records that have been delivered but not yet acknowledged. As load grows, applications often split one business stream into multiple Streams, called logical partitions.
 
-Ba quyết định phải đi cùng nhau là: thông điệp thuộc khóa Stream nào, các bên tiêu thụ dùng nhóm nào, và quy tắc nào đưa một thông điệp vào một phân vùng. Chúng quyết định khả năng mở rộng, phạm vi thứ tự, cách phục hồi sau lỗi và chi phí vận hành. Bài học dùng hệ thống xử lý sự kiện đơn hàng để nối các quyết định này thành một thiết kế cụ thể.
+Three decisions must go together: which Stream key a message belongs to, which groups consumers use, and what rule routes a message to a partition. They determine scalability, ordering scope, failure recovery, and operational cost. This lesson uses an order-event processing system to connect these decisions into a concrete design.
 
-## 1. Mô hình xử lý và các đơn vị cần phân biệt
+## 1. Processing Model and Units to Distinguish
 
-Giả sử dịch vụ đơn hàng phát ra `OrderCreated`, `OrderPaid` và `OrderCancelled`. Dịch vụ thanh toán và dịch vụ phân tích đều cần đọc các sự kiện đó.
+Suppose the order service emits `OrderCreated`, `OrderPaid`, and `OrderCancelled`. Both the billing service and the analytics service need to read those events.
 
-| Khái niệm | Ý nghĩa trong thiết kế | Ví dụ |
+| Concept | Meaning in Design | Example |
 |---|---|---|
-| Luồng nghiệp vụ | Tập sự kiện có cùng mục đích và hợp đồng dữ liệu | Các sự kiện vòng đời đơn hàng |
-| Phân vùng logic | Một phần của luồng, được ứng dụng ánh xạ vào một Stream | Phân vùng `p07` |
-| Khóa Stream | Địa chỉ vật lý của một Redis Stream | `msg:{prod|commerce|orders|v1|p07}:stream` |
-| Consumer group | Tiến độ đọc và sổ theo dõi giao việc của một bên tiêu thụ trên một Stream | `billing-v1` |
-| Consumer | Danh tính worker bên trong một group | `billing-pod-a-worker-1` |
-| Message ID của Stream | Vị trí bản ghi trong một Stream | `1795900000000-0` |
-| Event ID nghiệp vụ | Danh tính ổn định của sự kiện qua các lần gửi lại | `evt-order-815-paid-1` |
+| Business stream | Set of events sharing a purpose and data contract | Order lifecycle events |
+| Logical partition | A slice of the stream, mapped by the application to one Stream | Partition `p07` |
+| Stream key | Physical address of a Redis Stream | `msg:{prod|commerce|orders|v1|p07}:stream` |
+| Consumer group | Read progress and delivery ledger of one consumer side on one Stream | `billing-v1` |
+| Consumer | Worker identity inside a group | `billing-pod-a-worker-1` |
+| Stream message ID | Position of a record within a Stream | `1795900000000-0` |
+| Business event ID | Stable identity of an event across resends | `evt-order-815-paid-1` |
 
-Trong một group, các consumer cạnh tranh nhận thông điệp mới. Nếu có hai group `billing-v1` và `analytics-v1`, mỗi group có thể đọc toàn bộ các bản ghi còn được giữ lại, theo tiến độ riêng của mình. Một thông điệp được xác nhận trong `billing-v1` không làm nó được xác nhận trong `analytics-v1`.
+Within a group, consumers compete to receive new messages. If there are two groups `billing-v1` and `analytics-v1`, each group can read all retained records at its own pace. A message acknowledged in `billing-v1` does not mark it acknowledged in `analytics-v1`.
 
-Nhóm có cùng tên trên hai Stream vẫn là hai đối tượng độc lập. Redis không tự hợp nhất chúng thành một group toàn cục, không tự cân bằng phân vùng và không có cơ chế phân công phân vùng giống một số hệ thống broker chuyên dụng.
+Groups with the same name on two Streams are still two independent objects. Redis does not automatically merge them into a global group, does not rebalance partitions, and has no partition-assignment mechanism like some dedicated broker systems.
 
 ```mermaid
 flowchart LR
-    P[Producer đơn hàng] --> R[Chọn phân vùng theo orderId]
+    P[Order Producer] --> R[Select partition by orderId]
     R --> S0[Stream p00]
     R --> S1[Stream p01]
-    S0 --> B0[Group billing-v1 trên p00]
-    S1 --> B1[Group billing-v1 trên p01]
-    S0 --> A0[Group analytics-v1 trên p00]
-    S1 --> A1[Group analytics-v1 trên p01]
+    S0 --> B0[Group billing-v1 on p00]
+    S1 --> B1[Group billing-v1 on p01]
+    S0 --> A0[Group analytics-v1 on p00]
+    S1 --> A1[Group analytics-v1 on p01]
     B0 --> W0[Billing workers]
     B1 --> W0
     A0 --> W1[Analytics workers]
     A1 --> W1
 ```
 
-Redis Pub/Sub phù hợp với thông báo tức thời khi không cần giữ lịch sử hoặc sổ giao nhận. Streams phù hợp hơn khi cần đọc lại, theo dõi việc chưa hoàn tất và phục hồi consumer. Tuy nhiên, dùng Streams không tự tạo ra cam kết không mất dữ liệu: mức bảo vệ còn phụ thuộc vào lưu bền, replication, thời điểm xác nhận của producer và cách xử lý của ứng dụng.
+Redis Pub/Sub fits instant notifications when history or a delivery ledger is not needed. Streams fits better when replay, tracking unfinished work, and consumer recovery are required. However, using Streams does not automatically create a zero-loss guarantee: protection still depends on persistence, replication, producer confirmation timing, and application handling.
 
-## 2. Thiết kế tên khóa từ nhu cầu vận hành
+## 2. Designing Key Names from Operational Needs
 
-Một quy ước có thể dùng cho hệ thống ví dụ là:
+A convention you can use for the example system is:
 
 ```text
 msg:{<environment>|<domain>|<topic>|<routing-version>|<partition>}:stream
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 msg:{prod|commerce|orders|v1|p07}:stream
@@ -55,141 +55,141 @@ msg:{prod|commerce|orders|v1|p07}:dlq:billing-v1
 msg:{prod|commerce|orders|v1|p07}:dedup:billing-v1:evt-order-815-paid-1
 ```
 
-Các thành phần có vai trò khác nhau:
+Each component plays a distinct role:
 
-- `environment` ngăn lẫn dữ liệu giữa môi trường khi chúng có thể gặp nhau trong cùng hệ Redis.
-- `domain` và `topic` thể hiện chủ sở hữu và nghiệp vụ, giúp tìm đúng khóa khi điều tra.
-- `routing-version` xác định thế hệ quy tắc phân vùng; không nhất thiết trùng phiên bản schema của payload.
-- `partition` xác định Stream cần đọc, số liệu cần theo dõi và phạm vi cần phục hồi.
-- Hậu tố phân biệt Stream chính, Stream lỗi và dữ liệu phụ trợ.
+- `environment` prevents mixing data across environments if they share a Redis system.
+- `domain` and `topic` show ownership and business area, helping locate the right key during investigations.
+- `routing-version` identifies the generation of the partitioning rule; it does not necessarily match the payload schema version.
+- `partition` identifies the Stream to read, metrics to monitor, and scope to recover.
+- Suffixes distinguish the main Stream, error Stream, and auxiliary data.
 
-Không đưa token, email, số điện thoại hoặc dữ liệu bí mật vào tên khóa. Tên khóa thường xuất hiện trong log, công cụ giám sát và phiên chẩn đoán. Nếu dùng ID do người dùng cung cấp, cần chuẩn hóa hoặc mã hóa để tránh dấu phân cách và dấu ngoặc nhọn làm thay đổi quy ước đặt khóa.
+Do not put tokens, emails, phone numbers, or secret data in key names. Key names frequently appear in logs, monitoring tools, and diagnostic sessions. If using user-supplied IDs, normalize or encode them to prevent delimiters and braces from altering the key-naming convention.
 
-### 2.1. Hash tag và phạm vi thao tác nhiều khóa
+### 2.1. Hash Tags and Multi-Key Operation Scope
 
-Trong Redis Cluster, tên khóa được ánh xạ vào một hash slot. Với hash tag hợp lệ, Redis chỉ dùng phần nằm trong cặp `{...}` được nhận diện để tính slot. Vì thế ba khóa ví dụ ở trên cùng slot do có cùng tag `prod|commerce|orders|v1|p07`.
+In Redis Cluster, a key name is mapped to a hash slot. With a valid hash tag, Redis uses only the portion inside the recognized `{...}` pair to compute the slot. Therefore, the three example keys above share a slot because they share the tag `prod|commerce|orders|v1|p07`.
 
-Việc đặt Stream chính và dữ liệu phụ trợ cùng slot có ích khi một thao tác cần tác động đến nhiều khóa, chẳng hạn ghi vào DLQ rồi xác nhận thông điệp gốc bằng transaction hoặc Lua. Các khóa cùng slot là điều kiện cần cho các thao tác nhiều khóa đó trong Cluster.
+Co-locating the main Stream and auxiliary data in the same slot helps when an operation must touch multiple keys, such as writing to a DLQ and acknowledging the original message via a transaction or Lua. Keys sharing a slot are a prerequisite for such multi-key operations in Cluster.
 
-Ngược lại, nếu mọi phân vùng đều dùng tag `{orders}`, tất cả khóa sẽ cùng slot. Có nhiều tên Stream nhưng tải vẫn tập trung vào cùng một slot và node chủ tại thời điểm đó. Đây không phải cách phân tán tải ghi lên nhiều node.
+Conversely, if every partition uses the tag `{orders}`, all keys land in the same slot. You get multiple Stream names, yet write load concentrates on the same slot and primary node at that time. That is not a way to distribute write load across multiple nodes.
 
-Hai tag khác nhau cũng có thể cùng hash slot. Tag là đầu vào của hàm băm, không phải ID slot và không bảo đảm mỗi phân vùng nằm trên một node riêng. Phân bố tải thực tế phải được kiểm tra trong Cluster đang chạy.
+Two different tags can also hash to the same slot. A tag is input to the hash function, not a slot ID, and does not guarantee each partition sits on a separate node. Actual load distribution must be verified in the running Cluster.
 
-### 2.2. TTL có thể xóa cả hệ thống theo dõi của một Stream
+### 2.2. TTL Can Delete a Stream's Entire Tracking State
 
-TTL áp dụng lên toàn bộ khóa Stream. Khi khóa hết hạn, các bản ghi, consumer group và pending entries gắn với Stream đó cũng mất. Vì vậy, không đặt TTL ngắn cho Stream đang hoạt động chỉ để giới hạn dung lượng.
+TTL applies to the entire Stream key. When the key expires, all records, consumer groups, and pending entries attached to that Stream are also lost. Therefore, do not set a short TTL on an active Stream just to cap storage.
 
-Để giới hạn lịch sử, sử dụng chính sách trim phù hợp với nhu cầu đọc lại và thời gian phục hồi. TTL thường phù hợp hơn với dữ liệu phụ trợ có vòng đời rõ ràng, như một dấu chống lặp có thời hạn. Ngay cả khi đó, thời hạn phải bao phủ khoảng thời gian mà cùng sự kiện còn có thể được phát lại.
+To bound history, use a trimming policy suited to replay needs and recovery time. TTL is usually better suited for auxiliary data with a clear lifecycle, such as a time-bounded deduplication marker. Even then, the lifetime must cover the period during which the same event can still be replayed.
 
-## 3. Thiết kế consumer group theo quyền sở hữu nghiệp vụ
+## 3. Designing Consumer Groups by Business Ownership
 
-Nguyên tắc thực dụng là một group cho một tiến trình nghiệp vụ độc lập cần nhận mọi sự kiện thuộc phạm vi của nó. Các instance triển khai của cùng tiến trình chia sẻ group để chia tải.
+A pragmatic rule is one group per independent business process that needs to receive every event within its scope. Deployment instances of the same process share that group to split load.
 
-| Nhu cầu | Thiết kế phù hợp | Hệ quả |
+| Need | Suitable Design | Consequence |
 |---|---|---|
-| Nhiều worker thanh toán chia việc | Cùng `billing-v1`, consumer khác nhau | Một thông điệp mới được giao cho một consumer trong group |
-| Thanh toán và phân tích cùng nhận sự kiện | Hai group độc lập | Tiến độ và xác nhận độc lập |
-| Thay một pod thanh toán | Giữ nguyên group, đổi consumer identity | Lịch sử group tiếp tục tồn tại |
-| Chạy một đợt replay độc lập | Group riêng, điểm bắt đầu được chọn rõ ràng | Không sửa tiến độ group đang phục vụ |
-| Chuyển sang một pipeline có tác dụng phụ mới | Thiết kế group và cutover rõ ràng | Có thể phát sinh xử lý lại nếu cả hai pipeline cùng hoạt động |
+| Multiple billing workers sharing work | Same `billing-v1`, different consumers | Each new message is delivered to one consumer in the group |
+| Billing and analytics both receiving events | Two independent groups | Independent progress and acknowledgements |
+| Replacing a billing pod | Keep the group, change consumer identity | Group history continues to exist |
+| Running an independent replay | Dedicated group, explicitly chosen start point | Does not alter the serving group's progress |
+| Migrating to a pipeline with new side effects | Clear group and cutover design | Reprocessing may occur if both pipelines run concurrently |
 
-Không tạo group mới cho mỗi lần khởi động ứng dụng nếu các instance cần chia việc. Mỗi group mới có thể đọc lại lịch sử và tạo thêm tác dụng phụ. Cũng không đặt hai dịch vụ có trách nhiệm khác nhau vào cùng group nếu cả hai đều cần thấy từng sự kiện: khi đó chúng sẽ chia thông điệp cho nhau.
+Do not create a new group on every application startup if instances need to share work. Every new group can re-read history and produce extra side effects. Also do not place two services with different responsibilities into the same group if both need to see every event: otherwise they will split messages between each other.
 
-Consumer name nên phân biệt được instance và worker thực sự đang chạy. Hai tiến trình dùng chung tên làm thông tin pending và quan sát vận hành bị gộp, gây khó xác định ai đang xử lý. Tên gắn với lần chạy giúp chẩn đoán sự cố, nhưng cần dọn consumer cũ một cách có kiểm soát để tránh danh sách phình to.
+Consumer names should distinguish actual running instances and workers. Two processes sharing a name merge their pending info and operational visibility, making it hard to tell who is processing what. Run-scoped names aid incident diagnosis, but old consumers must be cleaned up in a controlled manner to prevent the list from growing unbounded.
 
-Không dùng `XGROUP DELCONSUMER` như lệnh dọn rác vô điều kiện. Nếu consumer còn pending, việc xóa consumer có thể làm các pending entry đó không còn đường claim theo cách thông thường. Hãy xử lý hoặc chuyển quyền sở hữu pending trước, xác minh lại rồi mới xóa consumer không còn cần thiết.
+Do not use `XGROUP DELCONSUMER` as an unconditional garbage-collection command. If a consumer still has pending entries, deleting the consumer can leave those pending entries without a normal claim path. Process or transfer ownership of pending entries first, verify, and only then delete consumers no longer needed.
 
-## 4. Chọn điểm bắt đầu của group có chủ đích
+## 4. Choosing a Group's Starting Point Deliberately
 
-Tạo group trước khi triển khai consumer. Ví dụ với một phân vùng:
+Create groups before deploying consumers. Example for one partition:
 
 ```redis
 XGROUP CREATE msg:{prod|commerce|orders|v1|p07}:stream billing-v1 0 MKSTREAM
 XGROUP CREATE msg:{prod|commerce|orders|v1|p07}:stream analytics-v1 $ MKSTREAM
 ```
 
-- `0` cho phép group đọc từ đầu phần lịch sử hiện còn trong Stream.
-- `$` đặt điểm bắt đầu ở cuối Stream tại lúc tạo group; group sẽ nhận các bản ghi được thêm sau đó.
-- `MKSTREAM` tạo Stream rỗng nếu khóa chưa tồn tại.
+- `0` lets the group read from the beginning of the history currently retained in the Stream.
+- `$` sets the starting point to the end of the Stream at group creation time; the group will receive records added afterward.
+- `MKSTREAM` creates an empty Stream if the key does not exist yet.
 
-Đọc từ đầu không khôi phục được những bản ghi đã bị trim hoặc mất trước đó. Đọc từ cuối cũng không phải lựa chọn an toàn mặc định: nếu producer đã phát sự kiện trước khi group được tạo, group bắt đầu ở `$` sẽ bỏ qua phần lịch sử đó.
+Reading from the start does not recover records previously trimmed or lost. Reading from the end is also not a safe default: if a producer already emitted events before the group was created, a group starting at `$` skips that history.
 
-Tên group phải được tạo trên từng Stream phân vùng. Với 16 phân vùng và hai pipeline, cần quản lý 32 đối tượng group. Quá trình khởi tạo nên có tính lặp lại an toàn: phân biệt lỗi group đã tồn tại với lỗi kết nối, sai kiểu dữ liệu hoặc lỗi quyền. Không bắt mọi lỗi rồi coi như khởi tạo thành công.
+The group name must be created on every partitioned Stream. With 16 partitions and two pipelines, 32 group objects must be managed. Initialization should be idempotently repeatable: distinguish "group already exists" errors from connection, wrong-type, or permission errors. Do not catch all errors and treat initialization as succeeded.
 
-Không dùng việc xóa và tạo lại group như cơ chế khôi phục thường xuyên. Hành động đó loại bỏ trạng thái đọc và pending hiện tại, có thể tạo xử lý lại hoặc bỏ qua thông điệp tùy điểm bắt đầu mới.
+Do not use deleting and recreating a group as a routine recovery mechanism. That action discards current read state and pending entries, potentially causing reprocessing or skipped messages depending on the new start point.
 
-## 5. Luồng giao nhận bình thường và Pending Entries List
+## 5. Normal Delivery Flow and the Pending Entries List
 
-Producer thêm một sự kiện:
+Producer adds an event:
 
 ```redis
 XADD msg:{prod|commerce|orders|v1|p07}:stream * eventId evt-order-815-paid-1 eventType OrderPaid schemaVersion 1 orderId order-815 occurredAt 2026-11-29T10:15:00Z payload "{\"amount\":420000,\"currency\":\"VND\"}"
 ```
 
-`*` yêu cầu Redis sinh message ID. Các field như `eventId`, `eventType`, `schemaVersion`, `orderId` là hợp đồng dữ liệu do ứng dụng định nghĩa; Redis không tự kiểm tra chúng. Ví dụ trên dùng cú pháp chuỗi của `redis-cli`. Java client nên truyền field và value qua API của client, không tự ghép chuỗi lệnh.
+`*` tells Redis to generate the message ID. Fields like `eventId`, `eventType`, `schemaVersion`, and `orderId` are an application-defined data contract; Redis does not validate them. The example uses `redis-cli` string syntax. A Java client should pass fields and values via the client's API rather than concatenating command strings.
 
-Một worker nhận các thông điệp mới chưa giao trong group:
+A worker receives new undelivered messages in the group:
 
 ```redis
 XREADGROUP GROUP billing-v1 billing-pod-a-worker-1 COUNT 20 BLOCK 2000 STREAMS msg:{prod|commerce|orders|v1|p07}:stream >
 ```
 
-Ký hiệu `>` ở đây yêu cầu thông điệp mới của group. Khi được giao theo chế độ thông thường, bản ghi được thêm vào Pending Entries List, viết tắt là PEL, của group và được gắn với consumer nhận nó.
+The `>` symbol requests new messages for the group. When delivered in normal mode, the record is added to the group's Pending Entries List, abbreviated PEL, and assigned to the receiving consumer.
 
-Sau khi hoàn thành xử lý nghiệp vụ:
+After business processing completes:
 
 ```redis
 XACK msg:{prod|commerce|orders|v1|p07}:stream billing-v1 1795900000000-0
 ```
 
-ID trong lệnh xác nhận phải lấy từ kết quả đọc thực tế; ID trên chỉ minh họa hình dạng. `XACK` loại mục pending của group, không xóa bản ghi khỏi Stream và không tác động tới pending của group khác.
+The ID in the ack command must come from the actual read result; the ID above only illustrates the format. `XACK` removes the group's pending entry, does not delete the record from the Stream, and does not affect pending entries of other groups.
 
-Quy trình cần có ba bước rõ ràng:
+The flow needs three clear steps:
 
-1. Nhận message ID cùng envelope và payload.
-2. Thực hiện hoặc xác định đã hoàn tất tác dụng phụ nghiệp vụ.
-3. Xác nhận đúng message ID trong đúng Stream và đúng group.
+1. Receive the message ID along with the envelope and payload.
+2. Execute or confirm completion of the business side effect.
+3. Acknowledge the exact message ID in the right Stream and right group.
 
-Nếu xác nhận trước bước 2 rồi tiến trình chết, group có thể mất cơ hội xử lý lại tác dụng phụ chưa hoàn tất. Nếu bước 2 thành công nhưng tiến trình chết trước bước 3, thông điệp có thể được giao lại. Thiết kế thông thường cần chấp nhận việc giao ít nhất một lần và làm tác dụng phụ có tính idempotent.
+If you acknowledge before step 2 and the process dies, the group may lose the chance to retry the unfinished side effect. If step 2 succeeds but the process dies before step 3, the message may be redelivered. Standard design must accept at-least-once delivery and make side effects idempotent.
 
-Tránh `NOACK` với các công việc cần phục hồi: khi bỏ theo dõi pending, ứng dụng từ bỏ phần quan trọng của cơ chế giao lại sau lỗi.
+Avoid `NOACK` for work requiring recovery: skipping pending tracking gives up a critical part of failure redelivery.
 
-## 6. Event ID, idempotency và ranh giới transaction
+## 6. Event ID, Idempotency, and Transaction Boundaries
 
-Message ID của Stream phù hợp để xác định một bản ghi trong một Stream. Nó không thay thế event ID nghiệp vụ trong mọi tình huống. Một producer bị timeout có thể gửi lại cùng sự kiện bằng một `XADD *` khác, tạo hai message ID cho cùng một hành động nghiệp vụ.
+A Stream message ID works well to identify a record within one Stream. It does not replace a business event ID in every situation. A producer experiencing a timeout can resend the same event with another `XADD *`, creating two message IDs for the same business action.
 
-Vì vậy, producer nên giữ nguyên `eventId` qua các lần thử gửi cùng sự kiện. Consumer dùng khóa idempotency gắn với bên xử lý, chẳng hạn cặp `(billing-v1, eventId)`.
+Therefore, producers should preserve `eventId` across send attempts for the same event. Consumers use an idempotency key tied to the handler, such as the pair `(billing-v1, eventId)`.
 
-Nếu tác dụng phụ nằm trong cơ sở dữ liệu quan hệ, một mẫu xử lý là:
+If the side effect lives in a relational database, one processing pattern is:
 
 ```text
 BEGIN DATABASE TRANSACTION
-    thử ghi (handler, eventId) vào bảng processed_event có unique constraint
-    nếu đã tồn tại: không thực hiện lại thay đổi nghiệp vụ
-    nếu chưa tồn tại: cập nhật nghiệp vụ trong cùng transaction
+    attempt to insert (handler, eventId) into processed_event table with unique constraint
+    if already exists: do not re-apply business change
+    if not yet present: apply business update in same transaction
 COMMIT
-XACK đúng Stream, group và message ID
+XACK exact Stream, group, and message ID
 ```
 
-Unique constraint và transaction của cơ sở dữ liệu giúp tránh hai consumer cùng áp dụng một sự kiện. Nếu xác nhận Redis thất bại sau commit, lần xử lý lại nhận ra event ID đã hoàn tất rồi xác nhận lại.
+The database's unique constraint and transaction prevent two consumers from applying the same event. If the Redis ack fails after commit, the retry recognizes the event ID is already complete and acknowledges again.
 
-Một khóa Redis được tạo bằng `SET ... NX EX ...` không tự giải quyết tính nguyên tử giữa Redis và một cơ sở dữ liệu bên ngoài. Nếu đánh dấu đã xử lý rồi chết trước khi cập nhật cơ sở dữ liệu, công việc có thể bị bỏ sót. Nếu cập nhật trước rồi mới tạo dấu mà chết ở giữa, tác dụng phụ có thể lặp lại.
+A Redis key created with `SET ... NX EX ...` does not by itself solve atomicity between Redis and an external database. If you mark processed and die before updating the database, work can be missed. If you update first and die before writing the marker, the side effect can repeat.
 
-Tương tự, Lua hoặc transaction Redis chỉ bao trùm trạng thái trong Redis và phải tuân theo giới hạn slot của Cluster. Chúng không biến một lệnh gọi API thanh toán bên ngoài thành một phần của transaction Redis. Với API hỗ trợ idempotency key, nên truyền event ID hoặc ID thao tác ổn định cho API đó.
+Similarly, Lua or Redis transactions only cover state inside Redis and must obey Cluster slot limits. They do not turn an external payment API call into part of a Redis transaction. For APIs supporting idempotency keys, pass the event ID or a stable operation ID to that API.
 
-Cửa sổ giữ dấu idempotency phải bao phủ retry, thời gian ngừng dịch vụ và replay được cho phép. Nếu có thể replay lịch sử sáu tháng nhưng dấu chống lặp chỉ tồn tại một ngày, cần một cơ chế nghiệp vụ khác để ngăn áp dụng lại thay đổi đã hoàn tất.
+The idempotency marker retention window must cover retries, outages, and allowed replays. If six months of history can be replayed while the deduplication marker lives for only one day, another business mechanism is needed to prevent re-applying completed changes.
 
-## 7. Phân vùng bằng một khóa nghiệp vụ ổn định
+## 7. Partitioning by a Stable Business Key
 
-Giả sử yêu cầu là các sự kiện của cùng một đơn hàng phải vào cùng một Stream. Chọn `orderId` làm routing key, rồi tính:
+Suppose the requirement is that events for the same order go to the same Stream. Choose `orderId` as the routing key, then compute:
 
 ```text
 partition = stableHash(orderId) mod partitionCount
 ```
 
-Hàm băm, encoding, số phân vùng và cách định dạng partition phải được quy định chung cho mọi producer. Nếu mỗi dịch vụ tự chọn một cách, cùng `orderId` có thể đi vào nhiều Stream.
+The hash function, encoding, partition count, and partition formatting must be standardized across all producers. If each service picks its own way, the same `orderId` can land in different Streams.
 
-Ví dụ Java dưới đây dùng SHA-256 để thể hiện một hợp đồng xác định, không phụ thuộc seed ngẫu nhiên của tiến trình:
+The Java example below uses SHA-256 to express a deterministic contract independent of process-random seeds:
 
 ```java
 import java.math.BigInteger;
@@ -227,139 +227,139 @@ public final class OrderPartitioner {
 }
 ```
 
-Ví dụ dùng SHA-256 cho tính rõ ràng của hợp đồng. Có thể chọn hàm băm khác nếu các producer thống nhất thuật toán và có bộ dữ liệu kiểm chứng chung. Không dùng `Math.abs(hash) % n` một cách tùy tiện: giá trị nhỏ nhất của kiểu số nguyên có thể vẫn âm sau `abs`.
+The example uses SHA-256 for contract clarity. Another hash function can be chosen if producers agree on the algorithm and share test vectors. Do not casually use `Math.abs(hash) % n`: the minimum integer value can still remain negative after `abs`.
 
-Cũng phải quy định `orderId` có phân biệt hoa thường hay không, có chuẩn hóa Unicode hay không và có chứa khoảng trắng hợp lệ hay không. Chỉ trim hoặc chuyển chữ thường nếu hợp đồng nghiệp vụ cho phép; thay đổi chuẩn hóa cũng có thể thay đổi phân vùng.
+You must also specify whether `orderId` is case-sensitive, Unicode-normalized, and whether valid whitespace is allowed. Only trim or lowercase if the business contract allows it; changing normalization can also change the partition.
 
-### 7.1. Lựa chọn routing key quyết định điểm nóng
+### 7.1. Routing Key Choice Determines Hot Spots
 
-| Routing key | Điều giữ được cùng nhau | Rủi ro chính |
+| Routing Key | What Stays Together | Main Risk |
 |---|---|---|
-| `orderId` | Mọi sự kiện một đơn hàng | Một đơn hàng cực nóng vẫn nằm ở một phân vùng |
-| `customerId` | Sự kiện của một khách hàng | Khách hàng lớn có thể gây lệch tải |
-| `tenantId` | Toàn bộ sự kiện của một tenant | Một tenant lớn có thể chiếm phần lớn lưu lượng |
-| ID ngẫu nhiên mỗi sự kiện | Phân tán tương đối đều | Sự kiện của cùng thực thể bị tách, khó giữ thứ tự |
+| `orderId` | All events of one order | One extremely hot order still sits on one partition |
+| `customerId` | Events of one customer | A large customer can cause load skew |
+| `tenantId` | All events of one tenant | One large tenant can dominate traffic |
+| Random ID per event | Relatively even spread | Events of the same entity are split, hard to preserve order |
 
-Nếu chỉ cần thứ tự theo đơn hàng, dùng `tenantId` có thể gom quá nhiều công việc không liên quan vào cùng một nơi. Với tenant lớn, có thể băm cặp `(tenantId, orderId)` để phân tán theo đơn hàng, rồi quản lý hạn mức tenant ở một tầng riêng.
+If you only need per-order ordering, using `tenantId` may pack too much unrelated work into one place. For large tenants, you can hash the pair `(tenantId, orderId)` to spread across orders, and manage tenant quotas at a separate layer.
 
-Tạo một Stream cho từng tenant đem lại khả năng tách chính sách giữ dữ liệu và quyền sở hữu, nhưng số lượng khóa, group, vòng đọc và số liệu theo dõi có thể tăng rất nhanh. Đây là đánh đổi vận hành cần tính bằng số tenant thực tế và số pipeline, không phải quy ước nên áp dụng cho mọi hệ thống.
+Creating one Stream per tenant isolates retention policies and ownership, but the number of keys, groups, read loops, and metrics can grow rapidly. That is an operational trade-off to calculate using actual tenant counts and pipeline counts, not a blanket convention for every system.
 
-## 8. Cùng phân vùng chưa bảo đảm thứ tự hoàn tất
+## 8. Same Partition Does Not Guarantee Completion Order
 
-Stream có thứ tự bản ghi theo message ID. ID được sinh tại một Stream không tạo ra thứ tự toàn cục giữa các Stream. `occurredAt` trong payload cũng không buộc Redis sắp xếp lại bản ghi theo thời gian nghiệp vụ.
+A Stream orders records by message ID. IDs generated in one Stream do not establish a global order across Streams. `occurredAt` in the payload also does not force Redis to reorder records by business time.
 
-Ngay trong một Stream, consumer group có thể giao hai thông điệp liên tiếp cho hai consumer khác nhau. Consumer nhận bản ghi sau có thể hoàn thành trước. Retry và claim pending cũng có thể đưa sự kiện cũ quay lại sau khi một sự kiện mới đã được xử lý.
+Even within one Stream, a consumer group can deliver two consecutive messages to two different consumers. The consumer receiving the later record may finish first. Retries and pending claims can also bring an older event back after a newer event has already been processed.
 
-Ví dụ:
+Example:
 
 ```text
 Stream:      OrderCreated(1) -> OrderPaid(2)
-Consumer A:  nhận (1), xử lý chậm
-Consumer B:  nhận (2), hoàn tất trước A
+Consumer A:  receives (1), processes slowly
+Consumer B:  receives (2), finishes before A
 ```
 
-Nếu ứng dụng cần thứ tự xử lý nghiêm ngặt theo phân vùng, phải có một cơ chế bảo đảm chỉ một worker có quyền xử lý tuần tự phân vùng đó tại một thời điểm. Khi chuyển quyền, cần giải quyết pending và công việc đang chạy trước khi tiếp tục phần mới. Redis consumer group tự nó không cung cấp độc quyền phân vùng này.
+If the application needs strict per-partition processing order, there must be a mechanism ensuring only one worker has sequential processing rights for that partition at a time. When transferring ownership, resolve pending and in-flight work before continuing with new records. Redis consumer groups alone do not provide this partition exclusivity.
 
-Nếu dùng lease để điều phối worker, thời hạn lease không tự dừng worker cũ đang treo rồi tỉnh lại. Với tác dụng phụ nhạy cảm, có thể cần fencing token được hệ thống đích kiểm tra, hoặc kiểm tra phiên bản nghiệp vụ để loại bỏ cập nhật cũ.
+If using leases to coordinate workers, lease expiration does not automatically stop a stalled old worker that wakes up. For sensitive side effects, you may need a fencing token checked by the target system, or business version checks to reject stale updates.
 
-Một lựa chọn khác là cho phép đọc song song nhưng kiểm soát theo thực thể: event chứa `aggregateVersion`, consumer chỉ áp dụng phiên bản kế tiếp, giữ hoặc thử lại sự kiện đến sớm, và bỏ qua phiên bản đã áp dụng. Khi đó phải có chính sách cho khoảng trống phiên bản, thời gian chờ và sự kiện bị mất.
+Another option is allowing parallel reads while enforcing per-entity control: events carry `aggregateVersion`, and the consumer only applies the next version, holds or retries early events, and ignores already applied versions. In that case, you need policies for version gaps, wait timeouts, and missing events.
 
-Ngay cả một consumer duy nhất cũng có thể phá thứ tự nếu nó đưa cả batch vào một thread pool rồi xác nhận theo thứ tự hoàn tất. Mô hình chạy trong Java phải phù hợp với yêu cầu thứ tự đã chọn.
+Even a single consumer can break ordering if it submits an entire batch to a thread pool and acknowledges in completion order. The execution model in Java must match the chosen ordering requirement.
 
-## 9. Đọc nhiều phân vùng trên Redis Cluster
+## 9. Reading Multiple Partitions on Redis Cluster
 
-Một lệnh `XREADGROUP` có thể mô tả nhiều Stream, nhưng trên Redis Cluster các khóa trong cùng lệnh phải cùng slot. Những Stream dùng hash tag phân vùng khác nhau thường không đáp ứng điều kiện này. Đặt tất cả về một tag để đọc chung lại làm mất mục tiêu phân tán tải.
+A single `XREADGROUP` command can specify multiple Streams, but on Redis Cluster all keys in the same command must share the same slot. Streams using different partition hash tags normally do not satisfy this condition. Putting them all under one tag just to read together defeats the goal of spreading load.
 
-Thiết kế phổ biến là:
+Common designs are:
 
-- Duy trì danh sách phân vùng và Stream tương ứng trong cấu hình hoặc tầng điều phối.
-- Đọc từng Stream bằng vòng đọc riêng hoặc phân công một worker quản lý một tập phân vùng.
-- Dùng Redis client hỗ trợ Cluster và xử lý đúng thay đổi topology.
-- Dành kết nối phù hợp cho lệnh blocking; không dùng một kết nối đang bị chặn để mong xử lý đồng thời mọi tác vụ khác.
-- Giới hạn số message đang xử lý và số batch được nhận thêm theo năng lực downstream.
+- Maintain the list of partitions and corresponding Streams in configuration or a coordination layer.
+- Read each Stream with its own read loop or assign one worker to manage a set of partitions.
+- Use a Cluster-aware Redis client and handle topology changes properly.
+- Dedicate appropriate connections for blocking commands; do not use a blocked connection expecting it to serve all other concurrent operations.
+- Limit in-flight messages and newly fetched batches according to downstream capacity.
 
-Số vòng đọc không nhất thiết bằng số thread hệ điều hành nếu client dùng I/O bất đồng bộ, nhưng vẫn phải tính số kết nối bị chiếm bởi lệnh blocking. Trong ứng dụng Java, cần kiểm tra cách client đang dùng quản lý connection, reconnect, timeout và command retry.
+The number of read loops does not have to equal OS thread count if the client uses asynchronous I/O, but you must still account for connections occupied by blocking commands. In Java applications, inspect how the chosen client manages connections, reconnects, timeouts, and command retries.
 
-`COUNT` là giới hạn số bản ghi lấy về trong một lần đọc, không phải số tác vụ được phép chạy đồng thời. Batch lớn giúp giảm chi phí gọi Redis nhưng làm tăng số pending và thời gian chờ trong bộ nhớ của worker. Khi downstream chậm, ứng dụng nên ngừng nhận thêm hoặc giảm tốc độ nhận, thay vì tiếp tục tích lũy công việc đang bay.
+`COUNT` limits the number of records fetched per read, not the number of tasks allowed to run concurrently. Large batches reduce Redis call overhead but increase pending counts and worker in-memory wait time. When downstream slows down, the application should stop fetching more or slow down reads instead of accumulating in-flight work.
 
-## 10. Phục hồi pending và xử lý thông điệp lỗi
+## 10. Pending Recovery and Poison Message Handling
 
-Worker chết sau khi nhận thông điệp sẽ để lại pending. Các lần `XREADGROUP ... >` tiếp theo không tự lấy lại toàn bộ pending cũ. Cần có đường phục hồi riêng.
+A worker crashing after receiving a message leaves it pending. Subsequent `XREADGROUP ... >` calls do not automatically re-fetch old pending entries. A separate recovery path is required.
 
-Quan sát tổng quan pending:
+Inspect pending overview:
 
 ```redis
 XPENDING msg:{prod|commerce|orders|v1|p07}:stream billing-v1
 ```
 
-Xem một số mục cụ thể:
+Inspect specific entries:
 
 ```redis
 XPENDING msg:{prod|commerce|orders|v1|p07}:stream billing-v1 - + 20
 ```
 
-Với Redis hỗ trợ `XAUTOCLAIM` từ phiên bản 6.2, có thể chuyển những mục đã idle đủ lâu cho consumer đang phục hồi:
+With Redis supporting `XAUTOCLAIM` since version 6.2, entries idle long enough can be transferred to a recovering consumer:
 
 ```redis
 XAUTOCLAIM msg:{prod|commerce|orders|v1|p07}:stream billing-v1 billing-pod-b-worker-1 60000 0-0 COUNT 20
 ```
 
-`60000` là ngưỡng idle 60 giây trong ví dụ, không phải timeout đúng cho mọi hệ thống. Chọn ngưỡng theo thời gian xử lý hợp lệ, khoảng dừng của JVM, sự cố mạng và thời gian chờ downstream. Ngưỡng quá thấp có thể khiến một thông điệp bị claim trong khi worker cũ vẫn đang xử lý.
+`60000` is a 60-second idle threshold in the example, not the right timeout for every system. Choose the threshold based on valid processing time, JVM pauses, network glitches, and downstream timeouts. Too low a threshold can cause a message to be claimed while the old worker is still processing it.
 
-Kết quả có cursor để tiếp tục quét. Vòng phục hồi cần dùng cursor trả về và xử lý hết lượt quét theo giao thức của lệnh; không giả định một lần gọi sẽ tìm thấy mọi pending cần phục hồi. Cấu trúc kết quả có khác biệt giữa các phiên bản Redis, vì vậy cần dùng API client tương thích với máy chủ.
+The result includes a cursor to continue scanning. The recovery loop must use the returned cursor and complete the scan according to the command protocol; do not assume one call finds every recoverable pending entry. Result structures vary across Redis versions, so use a client API compatible with the server.
 
-Claim chỉ đổi quyền sở hữu pending trong Redis. Nó không hủy tác vụ đang chạy ở consumer trước đó. Vì thế idempotency vẫn cần thiết dù đã có một chiến lược claim.
+Claiming only changes pending ownership in Redis. It does not cancel an in-progress task on the previous consumer. Hence idempotency remains necessary even with a claim strategy.
 
-Với sự kiện lỗi lặp lại, cần quy định:
+For repeatedly failing events, specify:
 
-1. Lỗi tạm thời nào được retry và khoảng cách retry.
-2. Khi nào coi là lỗi cần điều tra, dựa trên số lần giao, tuổi sự kiện và loại lỗi.
-3. Dữ liệu nào được ghi vào dead-letter stream: event ID, Stream và ID nguồn, group, lỗi, số lần thử, thời điểm và payload đã kiểm soát dữ liệu nhạy cảm.
-4. Ai có quyền sửa nguyên nhân, phát lại và theo dõi kết quả.
+1. Which transient errors are retried and at what retry intervals.
+2. When an error is deemed to require investigation, based on delivery count, event age, and error type.
+3. Which data is written to the dead-letter stream: event ID, source Stream and ID, group, error, attempt count, timestamps, and sensitive-data-scrubbed payload.
+4. Who is authorized to fix the root cause, replay, and track outcomes.
 
-Khi chuyển sang DLQ rồi xác nhận bản gốc, hai thao tác cần tránh tình huống xác nhận xong nhưng chưa lưu được bản lỗi. Có thể dùng transaction hoặc script trên các khóa cùng slot để nhóm thao tác Redis. Tuy nhiên, transaction Redis không rollback các lệnh khác khi một lệnh gặp lỗi lúc thực thi; cần bảo đảm kiểu khóa, quyền và xử lý kết quả phù hợp trước khi coi việc chuyển đã thành công.
+When moving to a DLQ and then acknowledging the original, the two operations must avoid acknowledging without having saved the failed record. You can use a transaction or script on keys in the same slot to group the Redis operations. However, Redis transactions do not roll back other commands if one command fails at execution time; ensure proper key types, permissions, and result checking before considering the transfer complete.
 
-DLQ cũng cần chống ghi trùng theo event ID hoặc ID nguồn, chính sách giữ dữ liệu và đường replay. Đặt DLQ dưới cùng hash tag của phân vùng giúp phối hợp thao tác, nhưng đồng thời đặt tải ghi DLQ lên cùng slot; cần tính cả tải lỗi trong năng lực của phân vùng.
+The DLQ also needs deduplication by event ID or source ID, a retention policy, and a replay path. Placing the DLQ under the same partition hash tag facilitates coordinated operations, while placing DLQ write load on the same slot; include failure load in the partition's capacity budget.
 
-## 11. Số phân vùng và chiến lược thay đổi
+## 11. Partition Count and Rescaling Strategy
 
-Không có số phân vùng đúng cho mọi hệ thống. Cần xem tốc độ phát sự kiện, thời gian xử lý, yêu cầu thứ tự, độ lệch theo routing key, số nhóm độc lập và giới hạn kết nối.
+There is no single right partition count for all systems. Consider event ingress rate, processing time, ordering requirements, routing-key skew, number of independent groups, and connection limits.
 
-Ví dụ một pipeline nhận 8.000 sự kiện mỗi giây, mỗi tác vụ chiếm trung bình 2 ms trong một worker xử lý tuần tự. Năng lực lý thuyết của một worker là 500 sự kiện mỗi giây; 16 worker chỉ vừa chạm mức trung bình, chưa có dư địa cho biến động, retry hoặc downstream chậm. Nếu mỗi phân vùng chỉ được xử lý tuần tự bởi một worker, số phân vùng còn giới hạn mức song song đạt được.
+For example, a pipeline receives 8,000 events per second, with each task taking 2 ms on average in a sequentially processing worker. One worker's theoretical capacity is 500 events per second; 16 workers barely hit the average with no headroom for bursts, retries, or slow downstream calls. If each partition is processed sequentially by only one worker, the partition count also caps achievable parallelism.
 
-Các phép tính trên chỉ là ước lượng sơ bộ. Phải đo với phân bố kích thước payload, độ trễ đuôi, tác dụng phụ thực và cấu hình persistence/replication dự kiến. Một phân vùng lớn hơn số còn lại có thể trở thành nút thắt dù tổng năng lực trông vẫn đủ.
+The calculations above are only rough estimates. Measure with actual payload size distributions, tail latency, real side effects, and intended persistence/replication settings. One partition larger than the rest can become a bottleneck even when total capacity looks sufficient.
 
-Thay `partitionCount` trong công thức modulo làm nhiều routing key đổi phân vùng. Ví dụ sự kiện cũ của một đơn hàng còn ở `v1/p03`, trong khi sự kiện mới đã vào `v2/p11`; hai worker có thể xử lý đồng thời và phá thứ tự.
+Changing `partitionCount` in the modulo formula shifts many routing keys to different partitions. For instance, an older event for an order may remain in `v1/p03`, while a newer event goes to `v2/p11`; two workers could process concurrently and break ordering.
 
-Một phương án chuyển đổi có kiểm soát là:
+A controlled migration approach is:
 
-1. Tạo thế hệ khóa `v2`, các group và consumer cần thiết.
-2. Xác định ranh giới chuyển producer; nếu cần thứ tự nghiêm ngặt, tạm dừng hoặc điều phối việc chuyển theo thực thể.
-3. Hoàn tất dữ liệu `v1` trước ranh giới, bao gồm pending và retry theo chính sách đã định.
-4. Cho phép xử lý phần mới khi điều kiện chuyển đã được đáp ứng.
-5. Theo dõi hai thế hệ và chỉ thu hồi `v1` sau cửa sổ phục hồi đã cam kết.
+1. Create the `v2` key generation along with required groups and consumers.
+2. Define the producer cutover boundary; if strict ordering is required, pause or coordinate entity cutover.
+3. Drain `v1` data before the boundary, including pending entries and retries per defined policy.
+4. Enable processing of the new generation once transition conditions are met.
+5. Monitor both generations and decommission `v1` only after the committed recovery window.
 
-Consistent hashing hoặc bảng ánh xạ virtual bucket có thể giảm số routing key phải chuyển, nhưng vẫn cần quy trình chuyển dữ liệu và quyền xử lý. Chúng không tự giải quyết các thông điệp còn đang xử lý ở phân vùng cũ.
+Consistent hashing or a virtual-bucket mapping table can reduce how many routing keys move, but still requires a data and ownership migration procedure. They do not automatically resolve messages still in flight on old partitions.
 
-## 12. Giữ dữ liệu theo tốc độ của các group
+## 12. Retaining Data to Match Group Pace
 
-Giới hạn Stream phải dựa vào nhu cầu của group chậm nhất cần được bảo vệ, thời gian ngừng tối đa và khoảng replay. Một ví dụ giới hạn độ dài gần đúng:
+Stream limits must account for the slowest protected group, maximum outage duration, and replay window. An example of approximate length bounding:
 
 ```redis
 XADD msg:{prod|commerce|orders|v1|p07}:stream MAXLEN ~ 1000000 * eventId evt-order-816-created-1 eventType OrderCreated orderId order-816
 ```
 
-`MAXLEN ~` cho phép trim gần đúng để thuận lợi hơn về chi phí, không phải giới hạn byte chính xác. Một triệu bản ghi nhỏ và một triệu bản ghi chứa payload lớn có mức dùng bộ nhớ rất khác nhau.
+`MAXLEN ~` allows approximate trimming for better efficiency, and is not an exact byte limit. One million small records and one million records with large payloads use vastly different amounts of memory.
 
-Trim có thể xóa payload của các bản ghi vẫn còn pending hoặc chưa được một group đọc tới. PEL và lịch sử Stream là hai phần trạng thái khác nhau; còn mục pending không bảo đảm payload gốc vẫn còn. Consumer và vòng phục hồi phải xử lý được trường hợp payload đã biến mất, đồng thời phát tín hiệu vận hành vì khả năng phục hồi đã bị ảnh hưởng.
+Trimming can delete payloads of records still pending or not yet read by a slow group. The PEL and Stream history are two separate pieces of state; having a pending entry does not guarantee the original payload still exists. Consumers and recovery loops must handle missing payloads while emitting an operational signal because recovery capability has been impacted.
 
-Chính sách nên trả lời được: nếu một pipeline dừng 12 giờ, dữ liệu có còn đủ để bắt kịp không; nếu backlog kéo dài hơn cửa sổ giữ dữ liệu, hệ thống sẽ lấy lại sự kiện từ đâu. Trong những hệ thống cần lưu lịch sử lâu dài, có thể cần kho sự kiện hoặc nguồn sự thật bên ngoài Redis.
+The policy should answer: if a pipeline stops for 12 hours, will enough data remain to catch up; if a backlog outlasts the retention window, where will the system re-fetch events from. Systems needing long-term history may require an event store or source of truth outside Redis.
 
-Không dùng `XDEL` sau mỗi `XACK` nếu group khác vẫn cần bản ghi. Một group xử lý xong không có quyền suy ra mọi group đều đã hoàn tất. Dọn dữ liệu là trách nhiệm của chính sách giữ dữ liệu đã thống nhất.
+Do not call `XDEL` after every `XACK` if other groups still need the record. One group finishing does not imply all groups are done. Data cleanup is the responsibility of the agreed retention policy.
 
-## 13. Quan sát theo phân vùng và theo group
+## 13. Observability by Partition and by Group
 
-Các lệnh sau cung cấp những góc nhìn khác nhau:
+The following commands provide different views:
 
 ```redis
 XINFO STREAM msg:{prod|commerce|orders|v1|p07}:stream
@@ -368,33 +368,33 @@ XINFO CONSUMERS msg:{prod|commerce|orders|v1|p07}:stream billing-v1
 XPENDING msg:{prod|commerce|orders|v1|p07}:stream billing-v1
 ```
 
-Các chỉ số cần nối với nhau:
+Metrics to correlate:
 
-| Chỉ số | Điều cần hiểu | Hướng điều tra |
+| Metric | What to Understand | Investigation Direction |
 |---|---|---|
-| Tốc độ ghi theo phân vùng | Phân bố đầu vào có đều không | Routing key nóng hoặc sai thuật toán |
-| Backlog chưa giao của group | Consumer có theo kịp đầu vào không | Năng lực worker, lỗi đọc, downtime |
-| Pending count | Bao nhiêu bản ghi đã giao nhưng chưa xác nhận | Công việc đang chạy, worker chết, lỗi xác nhận |
-| Tuổi pending lớn nhất | Công việc nào bị giữ quá lâu | Treo downstream, thiếu vòng claim, thông điệp lỗi |
-| Tốc độ xác nhận và retry | Có tạo ra tiến triển hữu ích không | Retry storm hoặc idempotency bị bỏ sót |
-| Độ trễ nghiệp vụ | Sự kiện mất bao lâu để tạo tác dụng phụ | Hàng đợi trước xử lý và thời gian xử lý |
-| Bộ nhớ và chi phí lệnh | Redis có chịu được tải dự kiến không | Payload lớn, retention dài, số group/consumer lớn |
+| Write rate per partition | Is ingress evenly distributed? | Hot routing key or wrong algorithm |
+| Undelivered group backlog | Are consumers keeping up with ingress? | Worker capacity, read errors, downtime |
+| Pending count | How many records are delivered but unacked? | In-flight work, dead workers, ack failures |
+| Oldest pending age | Is any job stuck too long? | Downstream hang, missing claim loop, poison message |
+| Ack and retry rate | Is useful progress being made? | Retry storm or missing idempotency |
+| Business latency | How long does an event take to apply side effects? | Pre-processing queuing and processing time |
+| Memory and command cost | Can Redis sustain expected load? | Large payloads, long retention, too many groups/consumers |
 
-Group lag trong `XINFO GROUPS` có thể không tính được trong một số trạng thái hoặc cách đặt vị trí đọc. Không coi mọi giá trị thiếu là backlog bằng không. `XLEN` cũng không phải số việc còn lại của một group: nó đếm bản ghi đang giữ trong Stream, bao gồm những bản ghi đã xử lý.
+Group lag in `XINFO GROUPS` may be uncomputable in certain states or read-position configurations. Do not treat every missing value as zero backlog. `XLEN` is also not the remaining work of a group: it counts records retained in the Stream, including already-processed ones.
 
-Message ID sinh tự động phản ánh thời điểm ghi vào Redis theo cơ chế của Stream, còn `occurredAt` phản ánh thời điểm nghiệp vụ do producer khai báo. Chọn mốc đo rõ ràng và tính đến sai lệch đồng hồ khi đo độ trễ xuyên dịch vụ.
+Auto-generated message IDs reflect Redis insertion time per Stream mechanics, while `occurredAt` reflects producer-declared business time. Choose clear measurement anchors and account for clock skew when measuring cross-service latency.
 
-## 14. Kịch bản tự kiểm tra thiết kế
+## 14. Design Self-Verification Scenarios
 
-Trước khi đưa pipeline vào phục vụ, có thể dùng các tình huống sau để kiểm tra tính nhất quán của thiết kế:
+Before putting the pipeline into service, use these scenarios to verify design consistency:
 
-- Hai worker cùng group nhận một tập thông điệp: tổng các bản ghi mới được chia giữa chúng, không phải mỗi worker đều nhận toàn bộ.
-- Hai group độc lập cùng hoạt động: xác nhận ở group này không làm mất công việc ở group kia.
-- Worker bị dừng sau khi cập nhật nghiệp vụ nhưng trước `XACK`: worker khác phục hồi và không áp dụng tác dụng phụ lần hai.
-- Một tác vụ hợp lệ chạy lâu hơn ngưỡng claim: hệ thống vẫn an toàn khi có xử lý chồng lấn.
-- Một tenant hoặc order chiếm phần lớn lưu lượng: chỉ số theo phân vùng làm lộ điểm nóng.
-- Redis Cluster chuyển slot: client nối lại đúng nơi, không tự đổi routing key hay tạo một thế hệ Stream ngoài ý muốn.
-- Group dừng lâu và Stream tiếp tục bị trim: hệ thống phát hiện thiếu dữ liệu và đi theo quy trình phục hồi đã định.
-- Đổi số phân vùng: sự kiện cùng thực thể không được áp dụng sai thứ tự trong thời gian chuyển.
+- Two workers in the same group receive a set of messages: total new records are split between them rather than each worker receiving all of them.
+- Two independent groups operate concurrently: acknowledging in one group does not drop work in the other.
+- A worker is stopped after business update but before `XACK`: another worker recovers it without applying the side effect a second time.
+- A valid task runs longer than the claim threshold: the system stays safe under overlapping execution.
+- One tenant or order accounts for most traffic: per-partition metrics expose the hot spot.
+- Redis Cluster moves a slot: the client reconnects to the right place without changing routing keys or creating unintended Stream generations.
+- A group stalls for a long time while the Stream continues trimming: the system detects missing data and follows the defined recovery procedure.
+- Partition count changes: events for the same entity are not applied out of order during migration.
 
-Một thiết kế hoàn chỉnh phải mô tả được quy ước khóa, routing key, hợp đồng băm, số phân vùng, tên group, điểm bắt đầu, giới hạn song song, idempotency, claim, DLQ và retention. Khi những quyết định đó nhất quán, Redis Streams có thể cung cấp một nền tảng xử lý thông điệp rõ ràng, có khả năng phục hồi và mở rộng trong phạm vi đã xác định.
+A complete design must specify the key convention, routing key, hash contract, partition count, group names, starting positions, concurrency limits, idempotency, claiming, DLQ, and retention. When those decisions align, Redis Streams provides a clear, recoverable, and scalable message-processing foundation within defined bounds.

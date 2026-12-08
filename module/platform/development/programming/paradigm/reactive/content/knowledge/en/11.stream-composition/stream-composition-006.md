@@ -1,45 +1,45 @@
-# `concat` và `merge`: nối tiếp hoặc trộn nhiều nguồn
+# `concat` and `merge`: Sequential Concatenation or Merging Multiple Sources
 
-Một pipeline reactive thường cần lấy dữ liệu từ nhiều Publisher: hồ sơ khách hàng từ một dịch vụ, lịch sử giao dịch từ dịch vụ khác, hoặc sự kiện từ nhiều thiết bị. Khi kết hợp các nguồn, ta cần quyết định dữ liệu sẽ được phát theo từng nguồn nối tiếp hay được trộn theo thời điểm các nguồn phát tín hiệu. Trong Project Reactor, `concat` và `merge` giải quyết hai nhu cầu khác nhau này.
+A reactive pipeline often needs data from multiple Publishers: a customer profile from one service, transaction history from another service, or events from multiple devices. When combining sources, we must decide whether data is emitted source by source sequentially or interleaved as the sources emit signals. In Project Reactor, `concat` and `merge` address these two distinct needs.
 
-`concat` tiêu thụ từng nguồn theo thứ tự: nguồn hiện tại phải hoàn tất rồi nguồn kế tiếp mới được đăng ký. `merge` đăng ký nhiều nguồn và chuyển các phần tử xuống downstream khi chúng đến, vì vậy các phần tử từ các nguồn có thể xen kẽ. Chọn đúng toán tử ảnh hưởng đến thứ tự dữ liệu, thời điểm đăng ký, lỗi, tài nguyên và khả năng xử lý đồng thời.
+`concat` consumes each source in order: the current source must complete before the next source is subscribed. `merge` subscribes to multiple sources and forwards elements downstream as they arrive, so elements from different sources may interleave. Choosing the right operator affects data ordering, subscription timing, errors, resources, and concurrency capability.
 
-Chủ đề này thuộc chương **Ghép luồng** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi ghép luồng, hãy xác định thứ tự nghiệp vụ có bắt buộc hay không, các nguồn có thể chạy đồng thời không và điều gì cần xảy ra nếu một nguồn thất bại.
+This topic belongs to the **Stream Composition** chapter of REACTIVE_PROGRAMMING. The module teaches reactive thinking via asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; it also practices Mono, Flux, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. When composing streams, determine whether business order is mandatory, whether sources can run concurrently, and what should happen if one source fails.
 
-## Hai cách kết hợp nhiều Publisher
+## Two ways to combine multiple Publishers
 
-Giả sử có hai nguồn A và B:
+Suppose we have two sources A and B:
 
 ```text
-Nguồn A:  A1 ───── A2 ───── A3 ──|
-Nguồn B:  B1 ── B2 ──────────────|
+Source A:  A1 ───── A2 ───── A3 ──|
+Source B:  B1 ── B2 ──────────────|
 ```
 
-Với `concat`, toàn bộ phần tử của A được phát trước, sau đó mới tới B:
+With `concat`, all elements of A are emitted first, followed by B:
 
 ```text
 concat:   A1 ───── A2 ───── A3 ── B1 ── B2 ──|
 ```
 
-Với `merge`, các phần tử được chuyển tiếp theo thời điểm chúng đến từ các nguồn:
+With `merge`, elements are forwarded as they arrive from the sources:
 
 ```text
 merge:    A1 ── B1 ── B2 ── A2 ───── A3 ──|
 ```
 
-Sơ đồ `merge` chỉ minh họa một cách xen kẽ có thể xảy ra. Thứ tự tương đối giữa A và B phụ thuộc thời điểm mỗi nguồn phát, lịch thực thi và tốc độ xử lý. Nếu không có quy tắc đồng bộ riêng, không nên dựa vào một thứ tự xen kẽ cố định.
+The `merge` diagram merely illustrates one possible interleaving. The relative order between A and B depends on each source's emission timing, execution schedule, and processing speed. Without explicit synchronization rules, you should not rely on a fixed interleaving order.
 
-| Tiêu chí | `concat` | `merge` |
+| Criterion | `concat` | `merge` |
 |---|---|---|
-| Đăng ký nguồn | Đăng ký lần lượt; nguồn sau bắt đầu khi nguồn trước hoàn tất | Đăng ký các nguồn để chúng có thể phát đồng thời |
-| Thứ tự giữa các nguồn | Giữ nguyên thứ tự nguồn | Xen kẽ theo thời điểm tín hiệu đến |
-| Nguồn đang hoạt động | Thường chỉ một nguồn được tiêu thụ tại một thời điểm | Có thể có nhiều nguồn đang hoạt động cùng lúc |
-| Khi nguồn đầu tiên chậm hoặc không kết thúc | Các nguồn sau phải chờ | Các nguồn khác vẫn có thể phát |
-| Trường hợp phù hợp | Các bước phụ thuộc nhau hoặc cần thứ tự nguồn rõ ràng | Các nguồn độc lập và có thể tiêu thụ xen kẽ |
+| Source subscription | Subscribes one after another; next source starts when previous completes | Subscribes to sources so they can emit concurrently |
+| Order across sources | Preserves source order | Interleaved by signal arrival time |
+| Active sources | Typically only one source is consumed at a time | Multiple sources can be active simultaneously |
+| When first source is slow or non-terminating | Subsequent sources must wait | Other sources can still emit |
+| Suitable use cases | Dependent steps or when explicit source order is required | Independent sources that can be consumed interleaved |
 
-## Nối tiếp các nguồn bằng `Flux.concat`
+## Concatenating sources sequentially with `Flux.concat`
 
-`Flux.concat` nhận nhiều Publisher và tạo một Flux phát lần lượt các phần tử của từng nguồn. Nguồn thứ hai chỉ được đăng ký sau khi nguồn thứ nhất hoàn tất; nguồn thứ ba chỉ được đăng ký sau khi nguồn thứ hai hoàn tất, cứ tiếp tục như vậy.
+`Flux.concat` takes multiple Publishers and creates a Flux that emits elements of each source one after another. The second source is subscribed only after the first source completes; the third source is subscribed only after the second source completes, and so on.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -52,7 +52,7 @@ Flux<String> workflow = Flux.concat(first, second);
 workflow.subscribe(System.out::println);
 ```
 
-Kết quả:
+Output:
 
 ```text
 validate
@@ -61,22 +61,22 @@ charge
 send-receipt
 ```
 
-Thứ tự nguồn được giữ rõ ràng. Đây là cách phù hợp khi các bước nghiệp vụ phải chạy tuần tự, chẳng hạn chỉ bắt đầu thu tiền sau khi xác thực và cấp quyền hoàn tất. Trong ví dụ, `Flux.just` là nguồn đồng bộ và hữu hạn; với nguồn bất đồng bộ, quy tắc đăng ký tuần tự vẫn được áp dụng.
+Source order is clearly preserved. This is suitable when business steps must run sequentially, such as only starting to charge after validation and authorization complete. In the example, `Flux.just` is a synchronous, finite source; with asynchronous sources, the sequential subscription rule still applies.
 
-### Dùng `concatWith` để nối thêm một nguồn
+### Using `concatWith` to append another source
 
-Khi đã có một Flux và muốn nối thêm một Publisher ở cuối, có thể dùng `concatWith`:
+When you already have a Flux and want to append another Publisher at the end, you can use `concatWith`:
 
 ```java
 Flux<String> events = Flux.just("CREATED", "PAID")
     .concatWith(Flux.just("PACKED", "SHIPPED"));
 ```
 
-`concatWith` thể hiện quan hệ nối tiếp ngay tại nơi khai báo pipeline. Nó hữu ích khi ghép một luồng chính với một nguồn bổ sung, chẳng hạn phát các bản ghi đã đọc từ cache trước rồi mới đọc tiếp từ nguồn dự phòng. Hãy đảm bảo việc chờ nguồn đầu tiên hoàn tất là đúng với yêu cầu nghiệp vụ.
+`concatWith` expresses sequential concatenation right at the pipeline declaration site. It is useful when combining a primary stream with an additional source, such as emitting records read from cache first and then reading from a fallback source. Ensure waiting for the first source to complete matches business requirements.
 
-### `concat` với `Mono` và `Flux`
+### `concat` with `Mono` and `Flux`
 
-`Mono<T>` cũng là Publisher, nên có thể nối với `Flux<T>` nếu kiểu phần tử tương thích:
+`Mono<T>` is also a Publisher, so it can be concatenated with `Flux<T>` if element types are compatible:
 
 ```java
 Mono<String> currentStatus = loadCurrentStatus();
@@ -85,11 +85,11 @@ Flux<String> statusHistory = loadStatusHistory();
 Flux<String> allStatuses = Flux.concat(currentStatus, statusHistory);
 ```
 
-Nếu `currentStatus` hoàn tất mà không phát phần tử, `concat` tiếp tục với `statusHistory`. Nếu Mono phát một giá trị, giá trị đó được phát trước lịch sử. Kiểu trả về là `Flux` vì tổng hợp có thể chứa nhiều phần tử.
+If `currentStatus` completes without emitting an element, `concat` moves on to `statusHistory`. If the Mono emits a value, that value is emitted before the history. The return type is `Flux` because the combined stream can contain multiple elements.
 
-## Điều gì xảy ra nếu một nguồn trong `concat` bị lỗi?
+## What happens if a source in `concat` errors?
 
-Theo mặc định, lỗi từ nguồn đang được tiêu thụ kết thúc toàn bộ chuỗi `concat`. Các nguồn phía sau chưa được đăng ký sẽ không được chạy:
+By default, an error from the currently consumed source terminates the entire `concat` chain. Subsequent sources that have not yet been subscribed will not run:
 
 ```java
 Flux<String> sequence = Flux.concat(
@@ -99,9 +99,9 @@ Flux<String> sequence = Flux.concat(
 );
 ```
 
-Subscriber nhận `step-1`, sau đó nhận `onError`. `step-3` không được đăng ký. Đây thường là hành vi phù hợp với workflow mà bước sau phụ thuộc vào kết quả thành công của bước trước.
+The Subscriber receives `step-1`, then receives `onError`. `step-3` is not subscribed. This is generally the right behavior for workflows where later steps depend on the successful outcome of earlier steps.
 
-Nếu muốn tiếp tục tiêu thụ các nguồn còn lại rồi mới chuyển lỗi xuống downstream, Reactor cung cấp biến thể `concatDelayError`:
+If you want to continue consuming the remaining sources before forwarding the error downstream, Reactor provides the `concatDelayError` variant:
 
 ```java
 Flux<String> sequence = Flux.concatDelayError(
@@ -111,11 +111,11 @@ Flux<String> sequence = Flux.concatDelayError(
 );
 ```
 
-Với chính sách trì hoãn lỗi, các nguồn tiếp theo vẫn được tiêu thụ; lỗi được chuyển xuống sau khi các nguồn đã được xử lý. Chỉ dùng cách này nếu việc tiếp tục sau lỗi là an toàn. Ví dụ, nếu `step-2` là bước cấp quyền bắt buộc, chạy `step-3` sau khi bước đó thất bại có thể vi phạm nghiệp vụ.
+With the delayed-error policy, subsequent sources are still consumed; the error is forwarded downstream after the sources have been processed. Only use this approach if continuing after an error is safe. For example, if `step-2` is a mandatory authorization step, running `step-3` after that step fails can violate business rules.
 
-## Trộn các nguồn bằng `Flux.merge`
+## Merging sources with `Flux.merge`
 
-`Flux.merge` kết hợp nhiều Publisher và chuyển tiếp phần tử khi chúng phát ra. Các nguồn được đăng ký để có thể hoạt động cùng lúc; phần tử từ nguồn nhanh có thể xuất hiện trước phần tử từ nguồn chậm:
+`Flux.merge` combines multiple Publishers and forwards elements as they are emitted. Sources are subscribed so they can operate simultaneously; elements from a faster source can appear before elements from a slower source:
 
 ```java
 import java.time.Duration;
@@ -134,26 +134,26 @@ Flux<String> marketFeed = Flux.merge(prices, alerts);
 marketFeed.subscribe(System.out::println);
 ```
 
-Hai nguồn `interval` phát theo nhịp riêng. `merge` chuyển các tín hiệu đến từ cả hai nguồn vào một Flux. Kết quả có thể xen kẽ `price-0`, `alert-0`, `price-1` hoặc một thứ tự khác tùy thời điểm phát và lập lịch. Không nên kiểm thử ví dụ bất đồng bộ này bằng cách kỳ vọng một thứ tự xen kẽ cố định.
+The two `interval` sources emit on their own schedules. `merge` forwards incoming signals from both sources into a single Flux. The result can interleave `price-0`, `alert-0`, `price-1`, or another order depending on emission timing and scheduling. Do not test this asynchronous example by expecting a fixed interleaving order.
 
-`merge` giữ thứ tự phát bên trong từng nguồn: nếu một Publisher phát `A1` rồi `A2`, downstream không nhận `A2` trước `A1` từ chính Publisher đó. Điều không được bảo đảm là thứ tự tương đối giữa các nguồn khác nhau.
+`merge` preserves emission order within each individual source: if one Publisher emits `A1` then `A2`, downstream will not receive `A2` before `A1` from that same Publisher. What is not guaranteed is the relative order between different sources.
 
-### Dùng `mergeWith` để kết hợp thêm một Publisher
+### Using `mergeWith` to combine an additional Publisher
 
-Tương tự `concatWith`, `mergeWith` kết hợp Flux hiện tại với một Publisher khác theo cách trộn:
+Similar to `concatWith`, `mergeWith` combines the current Flux with another Publisher in a merged fashion:
 
 ```java
 Flux<String> notifications = emailNotifications()
     .mergeWith(pushNotifications());
 ```
 
-Nếu email và push notification phát độc lập, các phần tử được chuyển xuống khi đến. Nếu nghiệp vụ cần nhóm email trước rồi mới đến push notification, `mergeWith` không phù hợp; hãy dùng `concatWith` hoặc một quy tắc điều phối khác.
+If email and push notifications emit independently, elements are forwarded as they arrive. If business rules require the email group first and then push notifications, `mergeWith` is unsuitable; use `concatWith` or another coordination rule.
 
-## `merge` không tự động tạo song song
+## `merge` does not automatically create parallelism
 
-`merge` cho phép nhiều Publisher đang hoạt động và trộn tín hiệu của chúng. Tuy nhiên, điều đó không đồng nghĩa mọi phép tính CPU trong các nguồn sẽ tự chạy trên nhiều thread. Nếu các nguồn đều đồng bộ và chạy trên thread gọi subscription, việc ghép chúng không tự tạo pool luồng hay tăng số lõi được sử dụng.
+`merge` allows multiple Publishers to be active and merges their signals. However, that does not mean all CPU computations in those sources automatically run on multiple threads. If the sources are synchronous and run on the subscribing thread, merging them does not create a thread pool or increase the number of CPU cores used.
 
-Muốn thực hiện công việc trên scheduler khác, hãy cấu hình nguồn hoặc ranh giới thực thi một cách tường minh:
+To run work on another scheduler, explicitly configure the sources or execution boundaries:
 
 ```java
 Flux<Result> combined = Flux.merge(
@@ -162,21 +162,21 @@ Flux<Result> combined = Flux.merge(
 );
 ```
 
-Ví dụ giả định hai phương thức trả về Publisher có công việc blocking cần cô lập. `subscribeOn` chuyển việc bắt đầu subscription của từng nguồn sang scheduler phù hợp; `merge` kết hợp kết quả khi chúng đến. Với phép tính CPU-bound, cân nhắc `Schedulers.parallel()` và chia công việc thành các phần độc lập. Không nên chuyển scheduler một cách máy móc: mỗi ranh giới có chi phí và các nguồn bên ngoài vẫn có giới hạn kết nối hoặc concurrency riêng.
+The example assumes two methods returning Publishers that have blocking work needing isolation. `subscribeOn` shifts starting the subscription of each source onto an appropriate scheduler; `merge` combines results as they arrive. For CPU-bound computations, consider `Schedulers.parallel()` and split work into independent parts. Do not switch schedulers mechanically: every boundary has overhead, and external sources still have their own connection or concurrency limits.
 
-## Thứ tự đăng ký và tác động với nguồn nóng
+## Subscription timing and impact on hot sources
 
-Sự khác biệt giữa `concat` và `merge` đặc biệt quan trọng khi nguồn là hot Publisher hoặc đại diện cho callback đang phát liên tục.
+The difference between `concat` and `merge` is especially important when a source is a hot Publisher or represents a continuously emitting callback.
 
-Với `concat`, nguồn thứ hai chưa được đăng ký cho đến khi nguồn đầu tiên hoàn tất. Nếu nguồn thứ hai là hot và phát sự kiện trước thời điểm đăng ký, những sự kiện đó có thể bị bỏ lỡ. `concat` không tự lưu lại lịch sử của một hot source.
+With `concat`, the second source is not subscribed until the first source completes. If the second source is hot and emits events prior to subscription time, those events can be missed. `concat` does not automatically retain history of a hot source.
 
-Với `merge`, các nguồn được đăng ký sớm để có thể phát xen kẽ. Điều này giảm khoảng thời gian chờ đăng ký đối với nguồn thứ hai, nhưng không bảo đảm nhận được sự kiện đã phát trước khi subscription thực sự được thiết lập. Nếu cần dữ liệu lịch sử, nguồn phải hỗ trợ replay hoặc lưu trữ sự kiện.
+With `merge`, sources are subscribed early so they can emit interleaved. This reduces the wait before subscribing to the second source, though it does not guarantee receiving events emitted before the subscription is actually established. If historical data is needed, the source must support replay or event storage.
 
-Ví dụ, nối một nguồn trạng thái liên tục sau một tác vụ tải dữ liệu ban đầu có thể bỏ lỡ thay đổi trạng thái xảy ra trong lúc tác vụ ban đầu chạy. Nếu không được phép mất sự kiện, hãy đăng ký nguồn sự kiện sớm, lưu tạm dữ liệu hoặc thiết kế một cơ chế đồng bộ giữa snapshot và event stream. Không thể giải quyết vấn đề này chỉ bằng cách đổi tên toán tử.
+For example, concatenating a continuous state stream after an initial data-loading task can miss state changes that occurred while the initial task was running. If losing events is unacceptable, subscribe to the event stream early, buffer data temporarily, or design a synchronization mechanism between the snapshot and the event stream. This issue cannot be solved simply by swapping operator names.
 
-## Xử lý lỗi khi trộn nguồn
+## Error handling when merging sources
 
-Theo mặc định, `merge` chuyển lỗi từ một nguồn xuống downstream và hủy các nguồn còn lại. Đây là hành vi fail-fast:
+By default, `merge` forwards an error from any source downstream and cancels the remaining sources. This is fail-fast behavior:
 
 ```java
 Flux<String> combined = Flux.merge(
@@ -186,9 +186,9 @@ Flux<String> combined = Flux.merge(
 );
 ```
 
-Khi nguồn lỗi được quan sát, Subscriber nhận `onError`; các subscription nguồn còn lại bị hủy. Một số phần tử từ nguồn khác có thể đã được phát trước khi lỗi được xử lý, vì các nguồn hoạt động cùng lúc. Không nên dựa vào thứ tự chính xác của những phần tử cạnh thời điểm lỗi.
+Once the failing source is observed, the Subscriber receives `onError`; remaining source subscriptions are cancelled. Some elements from other sources may already have been emitted before the error is handled, since sources operate concurrently. Do not rely on the exact ordering of elements around the error moment.
 
-Nếu muốn tiếp tục nhận dữ liệu từ các nguồn khác và trì hoãn lỗi đến khi chúng hoàn tất, có thể dùng `mergeDelayError`:
+If you want to keep receiving data from other sources and delay the error until they complete, you can use `mergeDelayError`:
 
 ```java
 Flux<String> combined = Flux.mergeDelayError(
@@ -199,9 +199,9 @@ Flux<String> combined = Flux.mergeDelayError(
 );
 ```
 
-Tham số đầu tiên là prefetch được dùng cho mỗi nguồn trong overload này. `mergeDelayError` tiếp tục tiêu thụ các nguồn còn lại rồi mới báo lỗi; nếu nhiều nguồn lỗi, Reactor có thể tổng hợp các lỗi. Chính sách trì hoãn hữu ích khi mỗi nguồn độc lập và kết quả từ các nguồn còn lại vẫn có giá trị. Với dữ liệu cần tính nhất quán toàn cục, hãy quyết định rõ liệu có thể trả một phần kết quả hay phải thất bại toàn bộ.
+The first parameter is the prefetch used for each source in this overload. `mergeDelayError` continues consuming the remaining sources before reporting the error; if multiple sources error, Reactor can aggregate the errors. The delayed policy is useful when each source is independent and results from remaining sources still carry value. For data requiring global consistency, decide clearly whether partial results may be returned or the whole operation must fail.
 
-Có thể xử lý lỗi riêng cho từng nguồn trước khi ghép:
+Errors can be handled individually for each source prior to merging:
 
 ```java
 Flux<String> combined = Flux.merge(
@@ -212,22 +212,22 @@ Flux<String> combined = Flux.merge(
 );
 ```
 
-Ở đây, lỗi của nguồn chính được chuyển sang nguồn dự phòng; lỗi của nguồn phụ được chuyển thành luồng rỗng. Khi xử lý lỗi trước `merge`, các chính sách được gắn với từng nguồn và không nhất thiết làm kết thúc toàn bộ luồng. Chỉ bỏ qua lỗi bằng `Flux.empty()` khi nghiệp vụ cho phép mất dữ liệu của nguồn đó.
+Here, errors from the primary feed fall back to an alternative feed; errors from the secondary feed turn into an empty stream. When handling errors before `merge`, policies are attached to each source and do not necessarily terminate the entire stream. Only swallow errors with `Flux.empty()` when business logic permits losing that source's data.
 
-## Backpressure khi kết hợp nhiều nguồn
+## Backpressure when combining multiple sources
 
-`concat` và `merge` đều là toán tử Reactive Streams và phối hợp demand với upstream. Tuy nhiên, cách chúng tiêu thụ nguồn khác nhau:
+`concat` and `merge` are both Reactive Streams operators and coordinate demand with upstream. However, the way they consume sources differs:
 
-- `concat` tập trung demand vào nguồn đang được tiêu thụ; nguồn sau chỉ tham gia khi nguồn trước hoàn tất.
-- `merge` phải điều phối demand từ nhiều nguồn và có thể giữ phần tử đang chờ từ từng nguồn trong hàng đợi nội bộ. Prefetch và số nguồn đang hoạt động ảnh hưởng lượng dữ liệu có thể được giữ tạm thời.
+- `concat` focuses demand on the source currently being consumed; subsequent sources only participate when the preceding source completes.
+- `merge` must coordinate demand across multiple sources and may hold pending elements from each source in internal queues. Prefetch and the number of active sources affect how much data may be buffered temporarily.
 
-Nếu có nhiều nguồn phát nhanh, `merge` có thể tạo áp lực lên downstream và sử dụng bộ nhớ cho các phần tử chờ. Hãy giới hạn số nguồn được ghép cùng lúc khi danh sách nguồn lớn, kiểm soát prefetch/concurrency ở các toán tử liên quan và chọn chính sách buffer phù hợp. Backpressure không thay thế việc giới hạn số kết nối hoặc giới hạn công việc đang chạy bên ngoài pipeline.
+If there are many fast-emitting sources, `merge` can create pressure on downstream and consume memory for pending elements. Limit the number of concurrently merged sources when the source list is large, control prefetch/concurrency on related operators, and choose appropriate buffering policies. Backpressure does not replace limiting connection counts or in-flight work outside the pipeline.
 
-Với nguồn push-only không hỗ trợ demand, adapter cần buffer có giới hạn hoặc chính sách drop/latest/error rõ ràng. Nếu không, việc ghép nhiều nguồn chỉ chuyển chênh lệch tốc độ thành hàng đợi tăng dần.
+With push-only sources that do not support demand, the adapter needs a bounded buffer or explicit drop/latest/error policy. Otherwise, merging multiple sources merely turns rate mismatches into growing queues.
 
-## Khi ghép nhiều Publisher được tạo động
+## Composing dynamically created Publishers
 
-Trong ứng dụng, danh sách Publisher có thể được tạo từ một tập ID hoặc từ kết quả truy vấn. Khi cần nối tuần tự danh sách Publisher, có thể dùng `Flux.concat` trên một Publisher phát các Publisher con. Khi cần trộn các nguồn con, có thể dùng `Flux.merge`:
+In applications, a list of Publishers may be created from a set of IDs or query results. When you need to concatenate a stream of Publishers sequentially, you can use `Flux.concat` over a Publisher emitting inner Publishers. When you need to merge inner sources, you can use `Flux.merge`:
 
 ```java
 Flux<Flux<Event>> feeds = accountIds()
@@ -237,13 +237,13 @@ Flux<Event> sequential = Flux.concat(feeds);
 Flux<Event> interleaved = Flux.merge(feeds);
 ```
 
-`sequential` đăng ký từng feed sau khi feed trước hoàn tất. `interleaved` đăng ký các feed để chúng có thể phát xen kẽ. Với số lượng account lớn, không nên mặc định mở tất cả nguồn cùng lúc. Dùng overload có giới hạn concurrency hoặc `flatMap` với concurrency phù hợp khi cần giới hạn số Publisher con hoạt động đồng thời.
+`sequential` subscribes to each feed after the previous feed completes. `interleaved` subscribes to the feeds so they can emit interleaved. With a large number of accounts, do not open all sources simultaneously by default. Use an overload with a concurrency limit or `flatMap` with an appropriate concurrency when you need to bound concurrently active inner Publishers.
 
-Nếu mỗi nguồn con phát vô hạn, `concat` sẽ không bao giờ chuyển sang nguồn tiếp theo. Đây có thể là hành vi đúng nếu nguồn đầu tiên là ưu tiên tuyệt đối, nhưng thường không phù hợp khi muốn theo dõi nhiều stream liên tục. `merge` phù hợp hơn cho nhiều nguồn dài hạn độc lập, với giới hạn tài nguyên được thiết kế rõ ràng.
+If each inner source emits indefinitely, `concat` will never move to the next source. This may be the right behavior if the first source has absolute priority, yet it is usually unsuitable when monitoring multiple continuous streams. `merge` fits multiple independent long-lived sources better, with explicitly designed resource bounds.
 
-## Kiểm thử `concat` và `merge` bằng `StepVerifier`
+## Testing `concat` and `merge` with `StepVerifier`
 
-Với `concat`, thứ tự đầu ra là một phần của hợp đồng mong đợi, nên test có thể xác nhận chính xác chuỗi phần tử:
+With `concat`, output order is part of the expected contract, so tests can assert the exact sequence of elements:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -265,7 +265,7 @@ class CompositionTest {
 }
 ```
 
-Với `merge` của các nguồn bất đồng bộ, không nên kỳ vọng một thứ tự xen kẽ cụ thể. Nếu chỉ quan tâm tất cả phần tử đều xuất hiện, hãy xác nhận số lượng và tập giá trị:
+With `merge` over asynchronous sources, do not expect a specific interleaving order. If you only care that all elements appear, assert the count and set of values:
 
 ```java
 import java.util.HashSet;
@@ -294,34 +294,34 @@ class MergeCompositionTest {
 }
 ```
 
-Ví dụ dùng các nguồn đồng bộ để kiểm tra tập phần tử mà không phụ thuộc thứ tự xen kẽ. Với nguồn bất đồng bộ, có thể dùng `TestPublisher`, virtual time hoặc scheduler kiểm thử để điều khiển thời điểm phát. Hãy kiểm thử thêm các trường hợp một nguồn lỗi, một nguồn không bao giờ hoàn tất, downstream hủy và một nguồn phát nhanh hơn nguồn còn lại.
+The example uses synchronous sources to check the set of elements without depending on interleaving order. With asynchronous sources, you can use `TestPublisher`, virtual time, or test schedulers to control emission timing. Also test cases where one source errors, one source never completes, downstream cancels, and one source emits faster than the other.
 
-Nếu thứ tự nghiệp vụ giữa các nguồn thực sự quan trọng, hãy thể hiện thứ tự đó bằng `concat` hoặc bằng dữ liệu có sequence/timestamp và bước sắp xếp có chủ đích. Đừng viết test ép `merge` phải luôn cho ra một thứ tự mà hợp đồng không bảo đảm.
+If business ordering between sources truly matters, express that order with `concat` or with data carrying sequence/timestamp fields and an intentional sorting step. Do not write tests that force `merge` to always produce an order its contract does not guarantee.
 
-## Những lỗi thiết kế thường gặp
+## Common design mistakes
 
-**Dùng `concat` cho nhiều nguồn không bao giờ hoàn tất.** Nguồn đầu tiên có thể chiếm luồng mãi mãi, khiến các nguồn sau không bao giờ được đăng ký. Với các nguồn sự kiện dài hạn độc lập, cân nhắc `merge`.
+**Using `concat` for multiple sources that never complete.** The first source can occupy the stream forever, causing subsequent sources to never be subscribed. For independent long-lived event sources, consider `merge`.
 
-**Dùng `merge` khi cần thứ tự nghiệp vụ cố định.** Các nguồn có thể xen kẽ theo thời điểm phát. Nếu bước B chỉ được chạy sau khi bước A hoàn tất, hãy dùng `concat` hoặc một workflow tuần tự.
+**Using `merge` when a fixed business order is needed.** Sources can interleave according to emission timing. If step B must only run after step A completes, use `concat` or a sequential workflow.
 
-**Cho rằng `merge` tự tạo song song.** Nó kết hợp nhiều Publisher nhưng không tự chuyển mọi công việc sang thread riêng. Hãy điều khiển scheduler ở đúng nguồn hoặc ranh giới cần thiết.
+**Assuming `merge` automatically creates parallelism.** It combines multiple Publishers but does not automatically move all work onto separate threads. Control schedulers at the right sources or boundaries where needed.
 
-**Cho rằng `merge` bảo đảm thứ tự giữa các nguồn.** Nó giữ thứ tự nội bộ của từng nguồn nhưng không quy định thứ tự xen kẽ giữa các nguồn độc lập.
+**Assuming `merge` guarantees order across sources.** It preserves internal order within each source, but does not enforce interleaving order across independent sources.
 
-**Quên nguồn hot khi dùng `concat`.** Nguồn phía sau chưa được đăng ký trong lúc nguồn trước đang chạy, nên sự kiện phát sớm có thể bị bỏ lỡ nếu không có replay hoặc lưu trữ.
+**Forgetting hot sources when using `concat`.** Subsequent sources are not yet subscribed while earlier sources are running, so early-emitted events can be missed without replay or storage.
 
-**Trì hoãn lỗi mà không xem xét nghiệp vụ.** `concatDelayError` và `mergeDelayError` cho phép tiếp tục các nguồn khác, nhưng kết quả một phần có thể không hợp lệ nếu các bước phụ thuộc nhau.
+**Delaying errors without reviewing business semantics.** `concatDelayError` and `mergeDelayError` allow other sources to continue, yet partial results may be invalid if steps depend on each other.
 
-**Ghép quá nhiều nguồn cùng lúc.** `merge` có thể tạo nhiều subscription hoạt động và nhiều hàng đợi nội bộ. Giới hạn concurrency, prefetch và tài nguyên nguồn theo tải thực tế.
+**Merging too many sources at once.** `merge` can create many active subscriptions and internal queues. Limit concurrency, prefetch, and source resources according to realistic load.
 
-## Tự kiểm tra
+## Self-check
 
-1. Với hai nguồn A và B, `concat(A, B)` đăng ký B vào thời điểm nào? Điều gì xảy ra nếu A không bao giờ hoàn tất?
-2. Vì sao `merge(A, B)` có thể phát `B1` trước `A1` dù A được truyền vào trước?
-3. `merge` giữ loại thứ tự nào và không bảo đảm loại thứ tự nào?
-4. Nếu nguồn thứ hai là hot Publisher và chỉ được đăng ký sau khi nguồn thứ nhất hoàn tất, dữ liệu nào có thể bị bỏ lỡ?
-5. So sánh hành vi lỗi mặc định của `concat` và `merge` với các biến thể trì hoãn lỗi.
-6. Vì sao ghép nhiều Publisher không tự động làm phép tính CPU chạy song song?
-7. Khi test `merge` với các nguồn bất đồng bộ, vì sao nên xác nhận tập giá trị hoặc số lượng thay vì một thứ tự xen kẽ cố định?
+1. Given two sources A and B, when does `concat(A, B)` subscribe to B? What happens if A never completes?
+2. Why can `merge(A, B)` emit `B1` before `A1` even though A is passed first?
+3. What kind of ordering does `merge` preserve, and what kind of ordering does it not guarantee?
+4. If the second source is a hot Publisher and is only subscribed after the first source completes, what data can be missed?
+5. Compare the default error behavior of `concat` and `merge` with their delay-error variants.
+6. Why does merging multiple Publishers not automatically make CPU computations run in parallel?
+7. When testing `merge` with asynchronous sources, why should you assert the set of values or count instead of a fixed interleaving order?
 
-Khi phân biệt được nối tiếp với trộn, bạn có thể chọn `concat` để giữ thứ tự nguồn và điều kiện hoàn tất, hoặc chọn `merge` để tiêu thụ các nguồn độc lập theo thời điểm phát, đồng thời kiểm soát lỗi, demand và tài nguyên trong pipeline Reactor.
+Once you distinguish sequential concatenation from merging, you can choose `concat` to preserve source order and completion conditions, or choose `merge` to consume independent sources as they emit, while controlling errors, demand, and resources in your Reactor pipeline.

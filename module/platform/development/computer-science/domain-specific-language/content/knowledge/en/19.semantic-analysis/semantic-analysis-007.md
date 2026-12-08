@@ -1,8 +1,8 @@
-# Cảnh báo và lỗi
+# Warnings and Errors
 
-Trong ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), một chương trình có thể đúng cú pháp nhưng vẫn không hợp lệ về ý nghĩa. Parser xác nhận văn bản tuân theo grammar; bước kiểm tra ngữ nghĩa (semantic analysis) tiếp tục kiểm tra tên, kiểu, quan hệ, quyền và các quy tắc của miền. Khi phát hiện vấn đề, hệ thống cần thông báo cho người viết bằng **lỗi (error)** hoặc **cảnh báo (warning)**. Những thông báo này thường được gọi chung là **chẩn đoán (diagnostics)**.
+In a Domain-Specific Language (DSL), a program can be syntactically valid yet still semantically invalid. The parser verifies that the text conforms to the grammar; semantic analysis continues by checking names, types, relationships, permissions, and domain rules. When problems are detected, the system must notify the author via **errors** or **warnings**. These messages are commonly referred to collectively as **diagnostics**.
 
-Ví dụ, parser có thể chấp nhận khai báo:
+For example, the parser may accept the declaration:
 
 ```text
 policy giao_hang {
@@ -12,97 +12,97 @@ policy giao_hang {
 }
 ```
 
-Cấu trúc trên có thể đúng grammar, nhưng `NOII_THANH` có thể là tên vùng chưa được khai báo. Đây là lỗi phân giải tham chiếu hoặc lỗi ngữ nghĩa. Nếu người viết khai báo một vùng không được sử dụng, hệ thống có thể đưa ra cảnh báo để nhắc xem lại cấu hình. Nếu một quy tắc sắp bị loại bỏ nhưng vẫn được dùng, hệ thống cũng có thể cảnh báo về khả năng không tương thích trong phiên bản tương lai.
+The structure above may conform to the grammar, yet `NOII_THANH` may be an undeclared region name. That is a reference-resolution or semantic error. If the author declares a region that is never used, the system might emit a warning reminding them to review the configuration. If a soon-to-be-removed rule is still used, the system can also warn about potential incompatibility in future versions.
 
-Chẩn đoán tốt giúp người dùng biết vấn đề nằm ở đâu, vì sao nó quan trọng và có thể sửa bằng cách nào. Trong DSL, điều này đặc biệt quan trọng vì người dùng thường là chuyên gia miền, không nhất thiết là lập trình viên compiler. Thông báo cần dùng thuật ngữ quen thuộc của miền, phân biệt lỗi ngăn chương trình được chấp nhận với cảnh báo chỉ ra rủi ro, và giữ đủ thông tin để IDE, build tool hoặc pipeline tự động xử lý.
+Good diagnostics tell users where the problem lies, why it matters, and how to fix it. In a DSL, this is especially important because users are often domain experts rather than compiler engineers. Messages should use familiar domain terminology, distinguish errors that prevent acceptance from warnings indicating risks, and retain enough metadata for IDEs, build tools, or pipelines to process automatically.
 
-## 1. Chẩn đoán trong kiểm tra ngữ nghĩa
+## 1. Diagnostics in semantic analysis
 
-**Chẩn đoán** là một bản ghi có cấu trúc mô tả vấn đề, vị trí liên quan và mức độ nghiêm trọng. Chẩn đoán có thể được tạo bởi lexer, parser, name resolver, type checker, domain validator hoặc runtime. Trong bài này, trọng tâm là những vấn đề được phát hiện khi kiểm tra ngữ nghĩa.
+A **diagnostic** is a structured record describing an issue, its associated location, and its severity level. Diagnostics may be emitted by the lexer, parser, name resolver, type checker, domain validator, or runtime. In this article, the focus is on issues discovered during semantic analysis.
 
-Kiểm tra ngữ nghĩa thường diễn ra sau khi parser đã tạo AST hoặc mô hình cú pháp. Hệ thống có thể phân giải tên, suy luận kiểu, xác minh tham chiếu, kiểm tra ràng buộc và đánh giá các quy tắc miền có thể xác định tĩnh.
+Semantic checking typically runs after the parser constructs an AST or syntactic model. The system can resolve names, infer types, validate references, check constraints, and evaluate statically determinable domain rules.
 
-### 1.1. Vì sao cần phân biệt lỗi và cảnh báo?
+### 1.1. Why distinguish errors and warnings?
 
-Không phải mọi vấn đề đều có cùng mức độ. Một tham chiếu đến tài nguyên không tồn tại có thể khiến chương trình không thể thực thi đúng; đó là lỗi. Một thuộc tính tùy chọn chưa được đặt có thể vẫn hợp lệ nhưng đáng chú ý; đó có thể là cảnh báo. Một khai báo đã được chấp nhận nhưng ít được dùng có thể chỉ cần thông tin.
+Not every issue carries the same impact. Referencing a non-existent resource may prevent the program from executing properly; that is an error. Leaving an optional attribute unset may still be valid yet noteworthy; that can be a warning. An accepted declaration that is rarely used might warrant only an informational note.
 
-Nếu mọi vấn đề đều bị coi là lỗi, DSL trở nên quá nghiêm ngặt và khó sử dụng. Nếu mọi vấn đề chỉ là cảnh báo, chương trình không hợp lệ có thể đi vào runtime và gây hỏng dữ liệu. Mức độ cần phản ánh hậu quả thực tế và hợp đồng của ngôn ngữ.
+If every issue is treated as an error, the DSL becomes overly rigid and frustrating. If every issue is merely a warning, invalid programs can reach runtime and corrupt data. Severity should reflect actual consequences and the language contract.
 
-### 1.2. Chẩn đoán không phải exception
+### 1.2. Diagnostics are not exceptions
 
-Chẩn đoán thường là dữ liệu mà compiler hoặc validator thu thập để trình bày cho người dùng. Exception là cơ chế điều khiển luồng hoặc báo sự cố trong quá trình thực thi phần mềm. Một lỗi ngữ nghĩa của chương trình DSL không nhất thiết phải được triển khai bằng cách ném exception.
+Diagnostics are data collected by a compiler or validator to present to the user. Exceptions are a control-flow or failure-signaling mechanism during software execution. A semantic error in a DSL program does not have to be implemented by throwing an exception.
 
-Ví dụ, validator có thể thu thập mười lỗi độc lập trong một lượt phân tích và trả về một danh sách diagnostics. Việc ném exception ở lỗi đầu tiên sẽ khiến người dùng chỉ thấy một vấn đề và phải lặp lại quá trình nhiều lần.
+For example, a validator can gather ten independent errors in a single pass and return a list of diagnostics. Throwing an exception on the first error forces the user to fix one issue at a time and repeat the run many times.
 
-### 1.3. Chẩn đoán có thể xuất hiện ở nhiều giai đoạn
+### 1.3. Diagnostics can arise across multiple stages
 
-Một pipeline DSL có thể phát sinh thông báo ở các giai đoạn:
+A DSL pipeline can emit messages at various stages:
 
-- Lexer: ký tự hoặc literal không hợp lệ.
-- Parser: cấu trúc văn bản không đúng grammar.
-- Name resolution: tên biến, lớp, hàm hoặc tài nguyên không được tìm thấy.
-- Type checking: kiểu toán hạng, tham số hoặc kết quả không tương thích.
-- Semantic validation: vi phạm quy tắc cấu trúc hoặc quy tắc miền.
-- Runtime: dữ liệu thực tế hoặc môi trường thực thi làm thao tác thất bại.
+- Lexer: invalid characters or malformed literals.
+- Parser: text structure violating the grammar.
+- Name resolution: variable, class, function, or resource name not found.
+- Type checking: incompatible operand, parameter, or result types.
+- Semantic validation: violated structural or domain rules.
+- Runtime: actual data or execution environment causing an operation to fail.
 
-Mỗi giai đoạn nên gắn chẩn đoán với nguồn phát sinh và giữ mã lỗi ổn định để người dùng cũng như công cụ có thể phân loại.
+Each stage should tag diagnostics with their source and maintain stable error codes so both users and tools can classify them.
 
-## 2. Phân loại mức độ chẩn đoán
+## 2. Diagnostic severity levels
 
-Các mức phổ biến là error, warning, information và hint. Một dự án có thể dùng tên khác, nhưng cần định nghĩa rõ mức độ và ảnh hưởng của chúng.
+Common levels are error, warning, information, and hint. A project may use different names, provided their levels and effects are clearly defined.
 
-| Mức độ | Ý nghĩa | Ảnh hưởng thường gặp |
+| Severity | Meaning | Typical impact |
 |---|---|---|
-| Error | Chương trình vi phạm điều kiện bắt buộc | Không được build hoặc thực thi ở chế độ nghiêm ngặt |
-| Warning | Có rủi ro, cấu hình đáng ngờ hoặc khả năng lỗi trong tương lai | Có thể tiếp tục nếu chính sách cho phép |
-| Information | Thông tin hữu ích về chương trình hoặc hành vi | Không chặn build |
-| Hint | Gợi ý cải thiện hoặc cách viết khác | Không chặn build |
+| Error | Program violates a mandatory condition | Cannot build or execute in strict mode |
+| Warning | Risk, questionable configuration, or future error potential | May proceed if policy allows |
+| Information | Helpful details about the program or behavior | Does not block build |
+| Hint | Suggestion for improvement or alternative phrasing | Does not block build |
 
 ### 2.1. Error
 
-Error biểu thị một vi phạm khiến chương trình không đáp ứng hợp đồng ngữ nghĩa. Ví dụ:
+An error indicates a violation preventing the program from fulfilling its semantic contract. Examples:
 
-- Dùng tên tài nguyên không tồn tại.
-- Gán giá trị `Date` cho thuộc tính yêu cầu `Money`.
-- Khai báo hai định danh duy nhất trùng nhau trong cùng phạm vi.
-- Tham chiếu một phần tử không được phép truy cập.
-- Vi phạm invariant bắt buộc của mô hình.
-- Gọi hàm với đối số không thỏa chữ ký kiểu.
+- Using a non-existent resource name.
+- Assigning a `Date` value to an attribute requiring `Money`.
+- Declaring two duplicate unique identifiers in the same scope.
+- Referencing an inaccessible element.
+- Violating a mandatory model invariant.
+- Calling a function with arguments not matching its type signature.
 
-Thông thường, nếu có error chưa được xử lý, compiler không sinh artifact thực thi hoặc build pipeline đánh dấu thất bại. Một số editor vẫn tiếp tục phân tích để hiển thị thêm lỗi và hỗ trợ autocomplete.
+Normally, if unresolved errors remain, the compiler produces no executable artifacts or the build pipeline fails. Some editors still continue analysis to surface additional errors and support autocomplete.
 
 ### 2.2. Warning
 
-Warning biểu thị một tình huống đáng chú ý nhưng chưa nhất thiết làm chương trình không hợp lệ. Ví dụ:
+A warning indicates a notable situation that does not necessarily invalidate the program. Examples:
 
-- Biến hoặc khai báo không được sử dụng.
-- Giá trị cấu hình khác xa khoảng thường gặp.
-- Quy tắc bị che khuất bởi một quy tắc có ưu tiên cao hơn.
-- Một API hoặc thuộc tính đã bị đánh dấu deprecated.
-- Cấu hình có thể gây chi phí cao hoặc hành vi khó dự đoán.
-- Một nhánh có vẻ không thể được kích hoạt.
+- Unused variable or declaration.
+- Configuration value far outside typical ranges.
+- Rule shadowed by a higher-priority rule.
+- An API or attribute marked deprecated.
+- Configuration likely to incur high cost or unpredictable behavior.
+- A branch that appears impossible to trigger.
 
-Warning nên có căn cứ và giải thích được hậu quả. Không nên dùng warning để diễn đạt một điều kiện bắt buộc mà compiler thực sự cần từ chối.
+Warnings should have a sound basis and explain their consequences. Do not use a warning to express a mandatory condition that the compiler actually must reject.
 
 ### 2.3. Information
 
-Information cung cấp dữ liệu giúp người dùng hiểu kết quả phân tích, chẳng hạn “quy tắc này áp dụng cho 12 loại tài nguyên” hoặc “giá trị mặc định 30 phút đang được sử dụng”. Thông tin không nhất thiết yêu cầu hành động.
+Information provides data helping users understand analysis outcomes—such as "this rule applies to 12 resource types" or "the default value of 30 minutes is being used". Informational messages do not necessarily require action.
 
 ### 2.4. Hint
 
-Hint thường gợi ý cách viết gọn, dễ đọc hoặc nhất quán hơn. Ví dụ, DSL có thể gợi ý dùng cú pháp literal tiền tệ chuyên biệt thay cho một lời gọi chuyển đổi dài. Hint nên có mức độ nhẹ và không tạo cảm giác chương trình đang sai.
+Hints typically suggest cleaner, more readable, or more consistent phrasing. For example, a DSL might suggest using dedicated currency literal syntax instead of a verbose conversion call. Hints should stay lightweight and avoid implying the program is broken.
 
-### 2.5. Severity và mức ưu tiên hiển thị
+### 2.5. Severity vs. display priority
 
-Severity phản ánh mức độ ảnh hưởng về ngữ nghĩa. Priority có thể dùng để sắp xếp thông báo theo mức độ cấp thiết hoặc khả năng người dùng cần xử lý ngay. Hai khái niệm này không nhất thiết giống nhau: một warning có thể có ưu tiên hiển thị cao nếu nó liên quan đến dữ liệu sắp bị mất.
+Severity reflects semantic impact. Priority can be used to sort messages by urgency or likelihood of requiring immediate attention. The two are not identical: a warning may warrant high display priority if it involves impending data loss.
 
-## 3. Lỗi ngữ nghĩa và các nhóm thường gặp
+## 3. Semantic errors and common categories
 
-Lỗi ngữ nghĩa phát sinh khi cấu trúc chương trình đã parse được nhưng vi phạm quy tắc về ý nghĩa. Có thể phân loại theo loại hợp đồng bị vi phạm.
+Semantic errors arise when a program's structure parses cleanly yet violates rules of meaning. They can be categorized by the contract violated.
 
-### 3.1. Lỗi phân giải tên
+### 3.1. Name resolution errors
 
-Tên được dùng nhưng không tồn tại trong phạm vi có thể truy cập:
+A name is used but does not exist in an accessible scope:
 
 ```text
 policy giao_hang {
@@ -111,176 +111,176 @@ policy giao_hang {
 }
 ```
 
-Nếu mô hình chỉ khai báo `NOI_THANH`, tên `NOII_THANH` không thể được phân giải. Đây là lỗi tham chiếu. Hệ thống có thể gợi ý tên gần giống nhưng không nên tự thay thế khi có nhiều ứng viên.
+If the model declares only `NOI_THANH`, `NOII_THANH` cannot be resolved. This is a reference error. The system can suggest close matches, but should not auto-replace when multiple candidates exist.
 
-### 3.2. Lỗi kiểu
+### 3.2. Type errors
 
-Một thao tác nhận giá trị không tương thích:
+An operation receives an incompatible value:
 
 ```text
 don_hang.tong_tien + don_hang.ngay_tao
 ```
 
-Nếu `tong_tien` có kiểu `Money` và `ngay_tao` có kiểu `Date`, phép cộng không hợp lệ nếu DSL không định nghĩa thao tác đó.
+If `tong_tien` has type `Money` and `ngay_tao` has type `Date`, addition is invalid unless the DSL explicitly defines that operation.
 
-### 3.3. Lỗi trùng lặp
+### 3.3. Duplicate errors
 
-Hai khai báo cùng tên trong phạm vi yêu cầu tính duy nhất có thể gây xung đột:
+Two declarations sharing a name in a scope requiring uniqueness can conflict:
 
 ```text
 variable phi_giao_hang = 30000 VND
 variable phi_giao_hang = 45000 VND
 ```
 
-Nếu DSL không cho phép khai báo lại, compiler cần chỉ ra cả khai báo đầu và khai báo sau để người dùng biết vị trí xung đột.
+If the DSL forbids redeclaration, the compiler should point to both the first and second declarations so the user sees the conflict.
 
-### 3.4. Lỗi quan hệ và tham chiếu mô hình
+### 3.4. Relationship and model reference errors
 
-Một quan hệ có thể trỏ đến đối tượng không tồn tại, sai loại hoặc không thỏa bội số. Ví dụ đơn hàng yêu cầu đúng một khách hàng nhưng không có tham chiếu khách hàng hợp lệ.
+A relationship may point to a non-existent object, the wrong kind, or violate multiplicity—for example, an order requiring exactly one customer while lacking a valid customer reference.
 
-### 3.5. Lỗi ràng buộc miền
+### 3.5. Domain constraint errors
 
-Giá trị đúng kiểu vẫn có thể vi phạm quy tắc miền:
+A well-typed value may still violate a domain rule:
 
 ```text
 khoi_luong = -2 kg
 ```
 
-`-2 kg` vẫn là một giá trị có kiểu `Weight`, nhưng có thể vi phạm invariant khối lượng phải lớn hơn 0.
+`-2 kg` still has type `Weight`, yet violates the invariant that weight must be greater than 0.
 
-### 3.6. Lỗi quyền và khả năng
+### 3.6. Permission and capability errors
 
-Một DSL workflow có thể tham chiếu thao tác mà vai trò hiện tại không được phép thực hiện. Đây là lỗi ngữ nghĩa về quyền nếu quyền được xác định trong mô hình tĩnh; nếu quyền phụ thuộc danh tính runtime, hệ thống có thể phải kiểm tra lại khi chạy.
+A workflow DSL might reference an operation that the current role is not permitted to perform. This is a semantic permission error if permissions are defined in the static model; if permissions depend on runtime identity, the system may have to re-check at runtime.
 
-### 3.7. Lỗi cấu hình không nhất quán
+### 3.7. Configuration inconsistency errors
 
-Hai phần cấu hình có thể mâu thuẫn, chẳng hạn timeout của bước con dài hơn deadline toàn workflow hoặc hai chính sách cùng sở hữu một phạm vi mà không có quy tắc ưu tiên. Đây thường là lỗi hoặc warning tùy hợp đồng DSL.
+Two configuration settings can contradict one another, such as a sub-step timeout exceeding the overall workflow deadline, or two policies claiming the same scope without priority rules. Depending on the DSL contract, these are errors or warnings.
 
-## 4. Warning ngữ nghĩa thường gặp
+## 4. Common semantic warnings
 
-Warning không chỉ là lỗi nhẹ. Nó có thể chỉ ra hành vi hợp lệ nhưng đáng ngờ, khó bảo trì hoặc có nguy cơ gây bất ngờ.
+Warnings are not merely minor errors. They can highlight valid yet suspicious, hard-to-maintain, or potentially surprising behavior.
 
-### 4.1. Khai báo không được sử dụng
+### 4.1. Unused declarations
 
-Một biến, hàm, policy hoặc thuộc tính được khai báo nhưng không có tham chiếu. Điều này có thể là dấu hiệu mã thừa, cấu hình bỏ quên hoặc phần đang phát triển.
+A variable, function, policy, or attribute is declared without being referenced. This can indicate dead code, forgotten settings, or work in progress.
 
-Không phải khai báo nào không được sử dụng cũng là vấn đề. Một API công khai hoặc entry point có thể được gọi từ bên ngoài nên không xuất hiện tham chiếu nội bộ. Validator cần phân biệt phạm vi public với private.
+Not every unreferenced declaration is a problem. A public API or entry point may be invoked externally and thus show no internal references. The validator must distinguish public from private scope.
 
-### 4.2. Giá trị mặc định được dùng ngầm
+### 4.2. Implicit default values
 
-Nếu người dùng bỏ qua một thuộc tính và runtime áp dụng mặc định, có thể phát thông tin hoặc warning khi giá trị mặc định ảnh hưởng đáng kể đến hành vi.
+If a user omits an attribute and the runtime applies a default, an informational note or warning can be emitted when that default significantly affects behavior.
 
-Ví dụ, một policy không khai báo `retry_count` nên dùng mặc định 3 lần. Nếu đây là lựa chọn quan trọng, thông báo có thể giúp người dùng nhận ra hành vi thực tế.
+For example, a policy omitting `retry_count` defaults to 3 attempts. If that choice is critical, a notice helps the user recognize the actual runtime behavior.
 
-### 4.3. Cấu hình không hiệu quả
+### 4.3. Ineffective configuration
 
-Một rule có thể hợp lệ nhưng không bao giờ được kích hoạt vì điều kiện bị một rule trước đó bao phủ hoàn toàn. Đây là ứng viên warning về rule unreachable hoặc shadowed.
+A rule may be valid yet never fire because its condition is completely covered by a preceding rule. This is a candidate for an unreachable or shadowed rule warning.
 
-### 4.4. API hoặc cú pháp sắp bị loại bỏ
+### 4.4. Deprecated APIs or syntax
 
-Khi một thuộc tính hoặc hàm đã deprecated, compiler có thể cảnh báo để người dùng chuyển sang cách mới trước khi phiên bản sau loại bỏ nó.
+When an attribute or function is deprecated, the compiler can warn users to migrate to the newer form before a future release removes it.
 
-### 4.5. Chuyển đổi có nguy cơ mất dữ liệu
+### 4.5. Potentially lossy conversions
 
-Một chuyển đổi kiểu được phép nhưng có thể làm tròn, cắt bớt hoặc mất thông tin có thể phát warning. Ví dụ chuyển `Decimal` sang `Integer` hoặc chuyển `DateTime` thành `Date`.
+An allowed type conversion that may round, truncate, or drop data can emit a warning—for example, converting `Decimal` to `Integer` or `DateTime` to `Date`.
 
-### 4.6. Phạm vi cấu hình quá rộng
+### 4.6. Overly broad configuration scope
 
-Một policy có thể áp dụng cho toàn bộ tài nguyên khi người viết có lẽ định giới hạn cho một nhóm nhỏ. Nếu hệ thống có đủ thông tin để nhận diện, nó có thể cảnh báo về phạm vi tác động rộng.
+A policy might apply to all resources when the author likely intended a smaller subset. If the system has enough context to recognize this, it can warn about the broad impact scope.
 
-### 4.7. Điều kiện luôn đúng hoặc luôn sai
+### 4.7. Always-true or always-false conditions
 
-Nếu phân tích tĩnh chứng minh một điều kiện luôn đúng hoặc luôn sai, warning có thể giúp người viết phát hiện nhánh thừa hoặc rule không có tác dụng. Cần tránh warning dựa trên phỏng đoán yếu khi điều kiện phụ thuộc dữ liệu runtime.
+If static analysis proves a condition is always true or always false, a warning helps authors spot redundant branches or no-op rules. Avoid warnings based on weak guesses when conditions depend on runtime data.
 
-## 5. Phân biệt lỗi ngữ nghĩa với lỗi cú pháp và lỗi runtime
+## 5. Distinguishing semantic errors from syntax and runtime errors
 
-Phân loại đúng giúp thông báo xuất hiện ở giai đoạn thích hợp và tránh đổ lỗi cho sai thành phần.
+Proper classification ensures diagnostics appear at the right stage and prevents blaming the wrong component.
 
-| Loại | Ví dụ | Thời điểm phát hiện thường gặp |
+| Kind | Example | Typical detection stage |
 |---|---|---|
-| Lỗi từ vựng | Chuỗi không đóng | Lexing |
-| Lỗi cú pháp | Thiếu dấu `}` | Parsing |
-| Lỗi phân giải tên | Tham chiếu `NOII_THANH` chưa khai báo | Semantic analysis |
-| Lỗi kiểu | Cộng `Money` với `Date` | Type checking |
-| Lỗi ràng buộc miền | Khối lượng âm | Semantic validation hoặc runtime |
-| Lỗi môi trường | Dịch vụ tỷ giá không phản hồi | Runtime |
+| Lexical error | Unclosed string | Lexing |
+| Syntax error | Missing `}` | Parsing |
+| Name resolution error | Undeclared reference `NOII_THANH` | Semantic analysis |
+| Type error | Adding `Money` and `Date` | Type checking |
+| Domain constraint error | Negative weight | Semantic validation or runtime |
+| Environment error | Exchange-rate service unresponsive | Runtime |
 
-### 5.1. Một cấu trúc có thể đúng cú pháp nhưng sai ngữ nghĩa
+### 5.1. Valid syntax, invalid semantics
 
-Parser chỉ xác nhận cấu trúc theo grammar. Nó có thể chấp nhận `area = NOII_THANH` vì `NOII_THANH` là một identifier hợp lệ. Name resolver mới biết tên đó không tồn tại trong registry vùng.
+The parser checks structure solely against the grammar. It accepts `area = NOII_THANH` because `NOII_THANH` is a valid identifier. Only the name resolver knows that the name does not exist in the region registry.
 
-### 5.2. Một giá trị có thể đúng kiểu nhưng sai miền
+### 5.2. Valid type, invalid domain
 
-`-2 kg` có kiểu `Weight`; kiểm tra kiểu không nhất thiết từ chối. Domain validator kiểm tra điều kiện `weight > 0` và phát hiện vi phạm.
+`-2 kg` has type `Weight`; type checking does not necessarily reject it. The domain validator checks `weight > 0` and catches the violation.
 
-### 5.3. Một lỗi runtime không thể luôn phát hiện tĩnh
+### 5.3. Runtime errors cannot always be caught statically
 
-Nếu giá trị được nạp từ API hoặc database, compiler có thể không biết trước dịch vụ có trả dữ liệu hợp lệ hay không. Chương trình cần kiểm tra runtime và báo lỗi tích hợp nếu dữ liệu không đáp ứng hợp đồng.
+If values are loaded from an API or database, the compiler cannot know ahead of time whether the service will return valid data. The program must enforce runtime checks and report integration errors if incoming data violates the contract.
 
-## 6. Pipeline tạo và xử lý diagnostics
+## 6. Diagnostic generation and processing pipeline
 
-Một pipeline semantic analysis có thể thu thập chẩn đoán từ nhiều bộ kiểm tra, sau đó chuẩn hóa và sắp xếp trước khi trả về cho người dùng.
+A semantic analysis pipeline can collect diagnostics from multiple checkers, then normalize and sort them before returning them to the user.
 
 ```mermaid
 flowchart TD
-    A[AST và mô hình] --> B[Name resolution]
+    A[AST and model] --> B[Name resolution]
     B --> C[Type checking]
-    C --> D[Kiểm tra quan hệ và ràng buộc]
-    D --> E[Phân tích tính nhất quán]
+    C --> D[Relationship and constraint checks]
+    D --> E[Consistency analysis]
     E --> F[Diagnostic collector]
-    F --> G[Deduplicate và gắn vị trí]
-    G --> H[Sắp xếp theo severity / location]
-    H --> I[IDE, CLI hoặc build report]
+    F --> G[Deduplicate and attach locations]
+    G --> H[Sort by severity / location]
+    H --> I[IDE, CLI or build report]
 ```
 
-### 6.1. Các bộ kiểm tra độc lập
+### 6.1. Independent checkers
 
-Mỗi analyzer nên chịu trách nhiệm cho một nhóm quy tắc rõ ràng. Name resolver không nên tự kiểm tra mọi invariant miền; type checker không nên quyết định quyền runtime nếu quyền phụ thuộc người dùng đang đăng nhập.
+Each analyzer should be responsible for a well-defined rule set. The name resolver should not enforce every domain invariant; the type checker should not decide runtime permissions if permissions depend on the logged-in user.
 
 ### 6.2. Diagnostic collector
 
-Collector nhận chẩn đoán từ các analyzer và chuẩn hóa định dạng. Nó có thể gắn mã nguồn, severity, source span, related locations và metadata phục vụ IDE.
+The collector gathers diagnostics from analyzers and normalizes their format. It can attach source identifiers, severity, source spans, related locations, and IDE metadata.
 
-### 6.3. Phân tích phụ thuộc
+### 6.3. Dependent analysis
 
-Một số analyzer cần kết quả của bước trước. Type checking thường cần name resolution thành công; kiểm tra quan hệ cần biết lớp và kiểu của hai đầu tham chiếu. Pipeline cần quy định thứ tự và cách xử lý node đã lỗi.
+Some analyzers rely on outputs from earlier steps. Type checking usually needs name resolution to succeed; relationship checks need to know the classes and types of both reference endpoints. The pipeline must define execution order and how errored nodes are handled.
 
-### 6.4. Tiếp tục sau lỗi
+### 6.4. Continuing after errors
 
-Một lỗi không nên luôn khiến mọi analyzer dừng ngay. Nếu một khai báo độc lập bị lỗi, các phần khác vẫn có thể được kiểm tra. Tuy nhiên, analyzer phải tránh suy luận dựa trên dữ liệu chưa đáng tin cậy và tránh tạo hàng loạt lỗi thứ cấp.
+One error should not always halt all analyzers immediately. If one independent declaration fails, other sections can still be checked. However, analyzers must avoid drawing conclusions from unreliable data and avoid generating cascades of secondary errors.
 
-### 6.5. Chế độ strict và editor
+### 6.5. Strict mode vs. editor mode
 
-Chế độ build có thể yêu cầu không có error và có thể coi một số warning là lỗi theo chính sách dự án. Chế độ editor thường ưu tiên thu thập nhiều diagnostics để hỗ trợ người dùng sửa mã. Cùng một analyzer có thể dùng trong cả hai chế độ, nhưng chính sách trình bày và điều kiện chấp nhận khác nhau.
+Build mode may require zero errors and treat certain warnings as errors per project policy. Editor mode typically prioritizes collecting many diagnostics to help users fix code. Both modes can share the same analyzers while differing in presentation policy and acceptance thresholds.
 
-## 7. Cấu trúc của một diagnostic
+## 7. Structure of a diagnostic
 
-Không nên lưu chẩn đoán chỉ dưới dạng chuỗi văn bản. Một cấu trúc dữ liệu có trường rõ ràng giúp IDE, CLI, log và công cụ tự động dùng lại thông tin mà không phải phân tích ngược câu chữ.
+Never store diagnostics solely as plain text strings. A structured data record with clear fields lets IDEs, CLIs, logs, and automated tools reuse information without reverse-parsing prose.
 
-### 7.1. Các trường cơ bản
+### 7.1. Core fields
 
-Một diagnostic thường có:
+A diagnostic typically includes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `code` | Mã ổn định của quy tắc hoặc loại vấn đề |
-| `severity` | Error, warning, information hoặc hint |
-| `message` | Mô tả ngắn gọn cho người dùng |
-| `source` | Analyzer hoặc thành phần phát hiện |
-| `range` | Vị trí bắt đầu và kết thúc trong nguồn |
-| `relatedInformation` | Vị trí hoặc thông tin liên quan |
-| `tags` | Ví dụ deprecated hoặc unnecessary |
-| `help` | Tài liệu hoặc hướng dẫn bổ sung |
-| `fixes` | Các đề xuất sửa nếu có |
+| `code` | Stable identifier for the rule or issue category |
+| `severity` | Error, warning, information, or hint |
+| `message` | Concise user-facing description |
+| `source` | Analyzer or component that detected the issue |
+| `range` | Start and end position in source |
+| `relatedInformation` | Related locations or supplementary info |
+| `tags` | E.g., `deprecated` or `unnecessary` |
+| `help` | Additional documentation or guidance |
+| `fixes` | Suggested edits if available |
 
-### 7.2. Ví dụ cấu trúc
+### 7.2. Example structure
 
 ```json
 {
   "code": "DSL-SEM-021",
   "severity": "error",
   "source": "name-resolver",
-  "message": "Không tìm thấy vùng giao hàng 'NOII_THANH'.",
+  "message": "Delivery area 'NOII_THANH' was not found.",
   "range": {
     "startLine": 4,
     "startColumn": 12,
@@ -288,90 +288,90 @@ Một diagnostic thường có:
     "endColumn": 22
   },
   "relatedInformation": [],
-  "help": "Kiểm tra tên vùng đã khai báo trong registry."
+  "help": "Check the area names declared in the registry."
 }
 ```
 
-Đây là cấu trúc minh họa, không phải schema bắt buộc. Một ứng dụng có thể dùng LSP Diagnostic, JSON riêng hoặc kiểu dữ liệu nội bộ.
+This structure is illustrative, not a mandatory schema. An application may use LSP Diagnostic, custom JSON, or an internal data type.
 
-### 7.3. Mã lỗi ổn định
+### 7.3. Stable error codes
 
-Mã lỗi nên ổn định qua các phiên bản trong phạm vi mà công cụ bên ngoài phụ thuộc vào nó. Câu chữ có thể được cải thiện hoặc dịch sang ngôn ngữ khác, nhưng mã giúp test, suppression và tích hợp không phải phụ thuộc vào nội dung thông báo.
+Error codes should remain stable across versions as long as external tools depend on them. Wording can be refined or translated, while stable codes keep tests, suppressions, and integrations decoupled from exact message text.
 
-### 7.4. Source và analyzer
+### 7.4. Source and analyzer
 
-Trường `source` cho biết chẩn đoán đến từ `type-checker`, `domain-validator`, `deprecation-analyzer` hoặc thành phần khác. Điều này hữu ích khi người dùng cần lọc thông báo hoặc nhóm phát triển muốn điều tra một quy tắc.
+The `source` field indicates whether a diagnostic came from `type-checker`, `domain-validator`, `deprecation-analyzer`, or another component. This helps when users filter messages or engineering teams investigate a rule.
 
-## 8. Vị trí nguồn và thông tin liên quan
+## 8. Source locations and related information
 
-Một thông báo đúng nhưng không chỉ được vị trí vẫn khó sửa. Semantic analyzer cần giữ liên kết giữa AST/model và văn bản nguồn.
+An accurate message without a pinpoint location is still hard to fix. The semantic analyzer must maintain links between the AST/model and source text.
 
 ### 8.1. Source span
 
-Source span là khoảng vị trí của node hoặc token trong tệp nguồn. Nó thường có offset bắt đầu và kết thúc, hoặc dòng/cột bắt đầu và kết thúc.
+A source span is the positional range of a node or token in a source file. It usually stores start/end offsets or start/end line and column pairs.
 
-Ví dụ, nếu `NOII_THANH` không được phân giải, range nên bao phủ chính identifier đó thay vì toàn bộ khai báo `policy`.
+For example, if `NOII_THANH` fails to resolve, the range should cover that identifier specifically rather than the entire `policy` declaration.
 
-### 8.2. Vị trí chính và vị trí liên quan
+### 8.2. Primary location and related locations
 
-Một lỗi trùng khai báo cần chỉ vị trí khai báo thứ hai và liên kết đến khai báo đầu tiên. Một lỗi vi phạm quan hệ có thể cần chỉ cả hai đầu tham chiếu. `relatedInformation` giúp trình bày nhiều vị trí trong một chẩn đoán.
+A duplicate declaration error should point to the second declaration and link back to the first declaration. A relationship violation may need to show both ends of the reference. `relatedInformation` enables presenting multiple locations within a single diagnostic.
 
-### 8.3. AST được sinh hoặc biến đổi
+### 8.3. Generated or transformed ASTs
 
-Nếu AST được tạo từ nhiều tệp, macro hoặc include, node có thể không có một vị trí nguồn trực tiếp. Hệ thống cần giữ source map hoặc origin chain để người dùng biết vấn đề bắt nguồn từ tệp nào và đoạn nào.
+If an AST is constructed from multiple files, macros, or includes, a node may lack a direct single source position. The system must maintain source maps or origin chains so users know which file and segment produced the issue.
 
-### 8.4. Vị trí tổng hợp
+### 8.4. Synthetic locations
 
-Một số lỗi liên quan đến giá trị mặc định hoặc node do compiler sinh ra. Khi không có đoạn văn bản tương ứng, có thể gắn lỗi vào khai báo chứa giá trị đó hoặc hiển thị như diagnostic cấp tệp. Không nên tạo vị trí giả khiến người dùng nhảy đến sai dòng.
+Some errors involve default values or compiler-synthesized nodes. When no corresponding source snippet exists, attach the error to the enclosing declaration or surface it as a file-level diagnostic. Never fabricate fake positions that jump users to the wrong line.
 
-### 8.5. Dòng và cột trong Unicode
+### 8.5. Lines and columns in Unicode
 
-DSL có thể chứa ký tự Unicode và dấu tiếng Việt. Hệ thống cần thống nhất cột được tính theo byte, code point hay UTF-16 code unit, đặc biệt khi tích hợp với editor hoặc Language Server Protocol. Nếu các thành phần dùng quy ước khác nhau, vị trí gạch chân sẽ lệch.
+A DSL can contain Unicode characters and Vietnamese diacritics. The system must standardize whether columns are measured in bytes, code points, or UTF-16 code units—especially when integrating with editors or the Language Server Protocol. Mismatched conventions across components shift underline highlights off target.
 
-## 9. Viết thông điệp lỗi rõ ràng
+## 9. Writing clear error messages
 
-Thông điệp cần giúp người dùng hiểu vấn đề ngay cả khi họ không biết thuật ngữ nội bộ của compiler.
+Messages should help users grasp the issue even if they do not know internal compiler terminology.
 
-### 9.1. Nêu vấn đề trước
+### 9.1. State the problem first
 
-Nên viết “Không tìm thấy vùng giao hàng `NOII_THANH`” thay vì “Resolution failure at symbol node”. Câu đầu nói trực tiếp điều người dùng cần sửa.
+Write "Delivery area `NOII_THANH` was not found" rather than "Resolution failure at symbol node". The opening sentence directly tells the user what needs fixing.
 
-### 9.2. Nêu kỳ vọng và thực tế
+### 9.2. State expected vs. actual
 
-Với lỗi kiểu, thông báo nên nói rõ kiểu mong đợi và kiểu nhận được:
-
-```text
-Không thể gán Date cho thuộc tính tong_tien.
-Kiểu mong đợi: Money<VND>
-Kiểu thực tế: Date
-```
-
-### 9.3. Giải thích tác động
-
-Với warning, hãy nói vì sao tình huống đáng chú ý:
+For type errors, clearly state both the expected type and the actual type:
 
 ```text
-Quy tắc 'mien_phi_vung_A' không thể được kích hoạt vì quy tắc
-'mien_phi_tat_ca' có cùng điều kiện và được xét trước.
+Cannot assign Date to attribute tong_tien.
+Expected type: Money<VND>
+Actual type: Date
 ```
 
-### 9.4. Dùng thuật ngữ nhất quán
+### 9.3. Explain the impact
 
-Nếu tài liệu dùng “vùng giao hàng”, không nên lúc khác gọi cùng khái niệm là “khu vực”, “region” hoặc “zone” mà không giải thích. Tên miền nhất quán giúp người dùng nhận diện vấn đề.
+For warnings, explain why the situation deserves attention:
 
-### 9.5. Tránh đổ lỗi hoặc phán xét
+```text
+Rule 'mien_phi_vung_A' can never trigger because rule
+'mien_phi_tat_ca' shares the same condition and runs first.
+```
 
-Thông báo nên mô tả trạng thái chương trình, không đánh giá người viết. “Thuộc tính này chưa được khai báo” rõ ràng hơn “Bạn viết sai thuộc tính”.
+### 9.4. Use consistent terminology
 
-### 9.6. Phân biệt message và help
+If documentation uses "delivery area", avoid calling the same concept "region", "zone", or "sector" elsewhere without explanation. Consistent domain naming helps users recognize the issue.
 
-Message nên ngắn, mô tả vấn đề chính. Help hoặc documentation có thể giải thích chi tiết quy tắc, cách sửa và ví dụ. Không nên nhồi toàn bộ tài liệu vào một dòng thông báo.
+### 9.5. Avoid blaming or judging
 
-## 10. Related information và lỗi liên quan
+Messages should describe program state, not critique the author. "This attribute has not been declared" is clearer than "You mistyped the attribute".
 
-Một lỗi ngữ nghĩa có thể phụ thuộc vào nhiều khai báo hoặc nguồn dữ liệu. Chỉ vị trí hiện tại có thể không đủ để giải thích.
+### 9.6. Separate message and help
 
-### 10.1. Khai báo trùng lặp
+`message` should stay brief and describe the core issue. `help` or documentation can elaborate on the rule, fix steps, and examples. Never cram an entire manual into a single message line.
+
+## 10. Related information and linked errors
+
+A semantic error can depend on multiple declarations or data sources. A single location alone may be insufficient to explain why.
+
+### 10.1. Duplicate declarations
 
 ```text
 variable retry_count = 3
@@ -379,60 +379,60 @@ variable retry_count = 3
 variable retry_count = 5
 ```
 
-Chẩn đoán chính có thể nằm ở khai báo thứ hai, còn related information trỏ đến khai báo đầu tiên:
+The primary diagnostic can sit on the second declaration, while `relatedInformation` points to the first:
 
 ```text
-Tên 'retry_count' đã được khai báo trong phạm vi này.
-Khai báo trước nằm tại config.dsl:2:1.
+Name 'retry_count' is already declared in this scope.
+Previous declaration is at config.dsl:2:1.
 ```
 
-### 10.2. Vi phạm quan hệ
+### 10.2. Relationship violations
 
-Nếu một đối tượng tham chiếu đến đối tượng khác sai kiểu, chẩn đoán có thể chỉ tham chiếu sai và liên kết đến định nghĩa kiểu đích.
+If one object references another of the wrong type, the diagnostic can point to the bad reference and link to the target type definition.
 
-### 10.3. Vi phạm invariant nhiều thuộc tính
+### 10.3. Multi-attribute invariant violations
 
-Một ràng buộc có thể phụ thuộc `start_time` và `end_time`. Khi `end_time` nhỏ hơn `start_time`, thông báo nên chỉ cả hai giá trị để người dùng hiểu quan hệ gây lỗi.
+A constraint may depend on `start_time` and `end_time`. When `end_time` precedes `start_time`, the message should point to both values so users see the conflicting relationship.
 
-### 10.4. Chuỗi nguyên nhân
+### 10.4. Causal chains
 
-Một lỗi có thể dẫn đến nhiều lỗi thứ cấp. Ví dụ, tên lớp không phân giải được khiến type checker không biết kiểu của thuộc tính, rồi nhiều phép toán tiếp theo không thể kiểm tra. Diagnostics nên liên kết lỗi thứ cấp với nguyên nhân gốc hoặc giảm thông báo lặp.
+One error can trigger multiple downstream errors. For example, an unresolved class name prevents the type checker from knowing attribute types, causing many subsequent operations to fail checking. Diagnostics should link secondary errors to the root cause or suppress repetitive reports.
 
-## 11. Quick fix và gợi ý sửa
+## 11. Quick fixes and repair suggestions
 
-Một số chẩn đoán có thể đi kèm hành động sửa nhanh. Quick fix giúp người dùng sửa lỗi trong editor mà không phải tự tìm cú pháp thay thế.
+Some diagnostics can include quick-fix actions, enabling users to resolve errors directly in the editor without hunting for replacement syntax.
 
-### 11.1. Gợi ý tên gần giống
+### 11.1. Suggesting close names
 
-Nếu `NOII_THANH` gần với `NOI_THANH` và chỉ có một ứng viên hợp lệ, IDE có thể gợi ý thay tên. Nếu có nhiều ứng viên, nên trình bày danh sách lựa chọn.
+If `NOII_THANH` closely resembles `NOI_THANH` and only one valid candidate exists, the IDE can suggest renaming it. If multiple candidates match, present a list of choices.
 
-### 11.2. Thêm khai báo còn thiếu
+### 11.2. Adding missing declarations
 
-Khi tên được tham chiếu chưa tồn tại, một quick fix có thể tạo khai báo mẫu. Tuy nhiên, cần biết đúng phạm vi và loại khai báo; không nên tự tạo đối tượng nghiệp vụ chỉ dựa trên một tên chưa biết.
+When a referenced name does not exist, a quick fix might generate a stub declaration. However, scope and declaration kind must be unambiguous; never synthesize domain objects blindly from an unknown name.
 
-### 11.3. Thay API deprecated
+### 11.3. Replacing deprecated APIs
 
-Nếu API cũ có API mới tương đương, compiler có thể cung cấp một edit chuyển đổi. Cần bảo đảm chuyển đổi giữ nguyên ý nghĩa và không làm mất tham số.
+If an old API has an equivalent replacement, the compiler can offer a migration edit. Ensure the rewrite preserves meaning and does not drop parameters.
 
-### 11.4. Chuyển đổi kiểu tường minh
+### 11.4. Explicit type conversions
 
-Với warning về chuyển đổi mất dữ liệu, quick fix có thể thêm hàm chuyển đổi hoặc chú thích làm tròn. Hành động này cần thể hiện chính sách cụ thể thay vì tự chọn một quy tắc không rõ.
+For lossy-conversion warnings, a quick fix can insert a conversion function or rounding annotation. This action must express a concrete policy rather than picking an arbitrary rule.
 
-### 11.5. Code action không phải auto-fix vô điều kiện
+### 11.5. Code actions are not unconditional auto-fixes
 
-Một diagnostic có thể có nhiều code actions. Người dùng chọn hành động phù hợp. Auto-fix chỉ nên áp dụng tự động khi phép sửa chắc chắn, ít tác động và được cấu hình cho phép.
+A diagnostic may offer multiple code actions, letting the user pick the appropriate one. Auto-fixes should run automatically only when the edit is guaranteed safe, narrow in impact, and explicitly enabled by configuration.
 
-### 11.6. Mô hình hóa edit
+### 11.6. Modeling edits
 
-Một code action thường chứa một hoặc nhiều text edit: tệp, range và nội dung thay thế. Nếu có nhiều edit phụ thuộc nhau, nên áp dụng như một thay đổi nguyên tử để tránh trạng thái trung gian sai.
+A code action usually consists of one or more text edits: file, range, and replacement text. If multiple edits depend on one another, apply them atomically to avoid leaving a broken intermediate state.
 
-## 12. Warning có thể nâng thành error
+## 12. Warnings that can be promoted to errors
 
-Một tổ chức có thể muốn quy định một số warning phải được xử lý trước khi build hoặc phát hành. Cơ chế này thường được gọi là warnings-as-errors.
+An organization may require certain warnings to be addressed prior to building or releasing. This mechanism is commonly called `warnings-as-errors`.
 
-### 12.1. Chính sách severity
+### 12.1. Severity policy
 
-Severity mặc định do DSL hoặc analyzer xác định. Dự án có thể cấu hình mức độ cho một số mã cảnh báo, ví dụ:
+Default severities are defined by the DSL or analyzer. Projects can configure severity overrides for specific warning codes, for example:
 
 ```text
 diagnostics {
@@ -442,198 +442,198 @@ diagnostics {
 }
 ```
 
-Cú pháp trên chỉ minh họa. Một toolchain có thể dùng file cấu hình riêng.
+This syntax is illustrative; toolchains may use separate configuration files.
 
-### 12.2. Không thay đổi bản chất quy tắc
+### 12.2. Do not alter the underlying rule's nature
 
-Nâng warning thành error là chính sách chấp nhận của dự án. Nó không có nghĩa quy tắc ngữ nghĩa nền tảng đã thay đổi. IDE vẫn có thể hiển thị nguồn gốc cảnh báo và mức severity hiệu lực.
+Promoting a warning to an error is a project acceptance policy. It does not mean the underlying semantic rule changed. The IDE can still show the warning's origin alongside its effective severity.
 
-### 12.3. Tác động đến build
+### 12.3. Build impact
 
-Build có thể thất bại nếu còn warning thuộc nhóm bị nâng cấp. CI nên in rõ warning nào đã bị coi là error theo cấu hình để người dùng hiểu vì sao build không thành công.
+A build can fail if any promoted warnings remain. CI should print clearly which warnings were treated as errors under policy so users understand why the build failed.
 
-### 12.4. Tránh nâng tất cả warning một cách thiếu chọn lọc
+### 12.4. Avoid promoting all warnings indiscriminately
 
-Nếu quá nhiều warning không quan trọng bị nâng thành error, nhóm có thể bắt đầu bỏ qua hoặc tắt cảnh báo. Nên ưu tiên những warning có rủi ro rõ và có đường sửa khả thi.
+If too many minor warnings become build-breaking errors, teams may start ignoring or disabling warnings altogether. Prioritize warnings that carry clear risk and have practical fixes.
 
-## 13. Suppression và quản lý cảnh báo
+## 13. Suppression and warning management
 
-Có trường hợp warning là có chủ đích. Hệ thống có thể cho phép suppression (bỏ qua có kiểm soát), nhưng cần giới hạn phạm vi và lưu lý do.
+Sometimes a warning is intentional. The system may allow **suppression** (controlled ignoring), provided scope is bounded and reasons are recorded.
 
-### 13.1. Suppression theo mã
+### 13.1. Suppression by code
 
-Người dùng có thể tắt một loại warning cụ thể trong phạm vi dự án. Cấu hình nên tham chiếu mã diagnostic ổn định, không dựa vào chuỗi thông báo.
+Users can disable a specific warning category at the project level. Configuration should reference stable diagnostic codes rather than message prose.
 
-### 13.2. Suppression tại vị trí
+### 13.2. Local suppression
 
-Một annotation hoặc directive có thể bỏ qua warning cho một khai báo:
+An annotation or directive can suppress a warning on a single declaration:
 
 ```text
-@suppress("DSL-WARN-012", reason = "Tương thích hệ thống cũ")
+@suppress("DSL-WARN-012", reason = "Legacy system compatibility")
 policy legacy_shipping {
     ...
 }
 ```
 
-Đây là cú pháp minh họa. DSL cần xác định suppression áp dụng cho node nào, có kế thừa vào node con hay không và cách kiểm tra mã warning tồn tại.
+This syntax is illustrative. The DSL must define which nodes suppression applies to, whether it propagates to child nodes, and how unknown warning codes are caught.
 
-### 13.3. Suppression có lý do
+### 13.3. Justified suppression
 
-Yêu cầu ghi lý do giúp người xem hiểu vì sao cảnh báo được bỏ qua. Với hệ thống quản lý thay đổi, có thể yêu cầu mã ticket hoặc người chịu trách nhiệm.
+Requiring a reason helps reviewers understand why a warning was bypassed. Change-management workflows may also require a ticket ID or owner.
 
-### 13.4. Không che error bắt buộc
+### 13.4. Never suppress mandatory errors
 
-Không nên cho phép suppression biến một lỗi an toàn hoặc lỗi ngữ nghĩa bắt buộc thành chương trình hợp lệ nếu điều đó phá vỡ hợp đồng DSL. Nếu cần ngoại lệ, phải có cơ chế được đặc tả rõ và có quyền phù hợp.
+Do not allow suppression to turn a safety violation or mandatory semantic error into an accepted program if doing so breaks the DSL contract. If exceptions are ever needed, they must use a strictly specified mechanism with proper authorization.
 
-### 13.5. Theo dõi suppression cũ
+### 13.5. Tracking stale suppressions
 
-Một suppression có thể không còn cần thiết sau khi mã được sửa. Analyzer hoặc công cụ riêng có thể cảnh báo suppression không còn tác dụng để nhóm dọn dẹp cấu hình.
+A suppression may become unnecessary once the underlying code is fixed. The analyzer or a separate check can flag unused suppressions so teams clean up stale configuration.
 
-## 14. Diagnostic trong IDE và Language Server
+## 14. Diagnostics in IDEs and Language Servers
 
-IDE cần chẩn đoán cập nhật nhanh, có vị trí chính xác và có thể tương tác. Một giao thức phổ biến là Language Server Protocol (LSP), trong đó server gửi danh sách diagnostics cho client.
+IDEs require fast-updating, accurately positioned, interactive diagnostics. A widely used protocol is the Language Server Protocol (LSP), where a server pushes diagnostic lists to the client.
 
-### 14.1. Công bố diagnostics
+### 14.1. Publishing diagnostics
 
-Language server thường phân tích tệp khi nội dung thay đổi và gửi diagnostics gắn với URI tài liệu. Mỗi diagnostic có range, severity, code, source và message.
+A language server typically analyzes files upon edits and publishes diagnostics tied to document URIs. Each diagnostic includes `range`, `severity`, `code`, `source`, and `message`.
 
-### 14.2. Cập nhật và xóa lỗi cũ
+### 14.2. Updating and clearing resolved errors
 
-Khi người dùng sửa tệp, server cần công bố tập diagnostics mới. Nếu một lỗi đã được sửa, lỗi cũ phải biến mất khỏi editor. Cần tránh chỉ thêm lỗi mới mà không thay thế kết quả trước đó.
+When a user edits a file, the server must publish the refreshed diagnostic set. Once an error is fixed, the old diagnostic must disappear from the editor. Never append new errors without replacing prior results.
 
-### 14.3. Diagnostic liên quan nhiều tệp
+### 14.3. Multi-file diagnostics
 
-Một lỗi có thể bắt nguồn từ module khác. Server có thể chỉ ra vị trí trong tệp hiện tại và thông tin liên quan ở tệp định nghĩa. Với workspace lớn, cần quản lý việc cập nhật diagnostics khi dependency thay đổi.
+An error may stem from another module. The server can flag the location in the current file and link related information in the defining file. In large workspaces, manage diagnostic updates whenever dependencies change.
 
 ### 14.4. Code actions
 
-IDE có thể yêu cầu code actions tại một vị trí hoặc diagnostic cụ thể. Server trả về các lựa chọn như thêm import, sửa tên, chuyển API hoặc thêm thuộc tính bắt buộc.
+The IDE can request code actions at a specific cursor range or diagnostic. The server returns options such as adding an import, fixing a typo, migrating an API, or inserting a required attribute.
 
-### 14.5. Diagnostic không đồng bộ
+### 14.5. Asynchronous diagnostics
 
-Semantic analysis có thể mất thời gian. Nếu người dùng sửa tệp trong lúc phân tích, kết quả cũ không nên ghi đè kết quả mới. Có thể gắn version của tài liệu hoặc generation id cho mỗi lượt phân tích và chỉ công bố kết quả phù hợp.
+Semantic analysis can take time. If the user keeps editing while analysis runs, stale results must never overwrite newer ones. Tag each analysis run with a document version or generation ID and publish results only if they still match.
 
-## 15. Diagnostic trong CLI, build và CI
+## 15. Diagnostics in CLI, build, and CI
 
-Không phải người dùng DSL nào cũng làm việc trong IDE. CLI và CI cần cách trình bày có thể đọc bằng người và máy.
+Not every DSL user works inside an IDE. CLI and CI workflows require both human-readable and machine-readable output.
 
-### 15.1. Định dạng terminal
+### 15.1. Terminal formatting
 
-CLI có thể hiển thị:
+A CLI can display:
 
 ```text
-shipping.dsl:4:12: error DSL-SEM-021: Không tìm thấy vùng 'NOII_THANH'.
+shipping.dsl:4:12: error DSL-SEM-021: Area 'NOII_THANH' was not found.
   4 |     area = NOII_THANH
     |            ^^^^^^^^^^
-    = help: Kiểm tra tên vùng đã khai báo trong registry.
+    = help: Check the area names declared in the registry.
 ```
 
-Thông tin tệp, dòng, cột và đoạn nguồn giúp người dùng tìm đúng vị trí.
+File, line, column, and source snippet help users locate the exact spot.
 
-### 15.2. Định dạng máy đọc được
+### 15.2. Machine-readable formats
 
-CI có thể cần JSON, SARIF hoặc định dạng riêng để tích hợp với dashboard. Khi xuất định dạng máy đọc được, cần giữ mã lỗi, severity, vị trí và related information.
+CI pipelines may require JSON, SARIF, or custom schemas for dashboard integration. Machine-readable output must preserve error codes, severities, locations, and related information.
 
-### 15.3. Exit code
+### 15.3. Exit codes
 
-CLI nên có exit code rõ ràng. Ví dụ, build thất bại nếu có error hoặc warning được cấu hình thành error. Chỉ in chữ “error” nhưng trả exit code 0 có thể khiến CI hiểu nhầm build thành công.
+The CLI must return clear exit codes. For example, fail the build when errors or promoted warnings exist. Printing "error" while exiting with code `0` can trick CI into treating a broken build as passing.
 
-### 15.4. Tóm tắt kết quả
+### 15.4. Result summaries
 
-Build report có thể tóm tắt số error, warning và info, đồng thời liệt kê các diagnostic chi tiết. Tóm tắt không được thay thế thông tin vị trí và mã lỗi cần để sửa.
+A build report can summarize counts of errors, warnings, and informational messages alongside detailed diagnostics. Summaries must never replace the locations and error codes needed to resolve issues.
 
-### 15.5. Kết quả tái lập
+### 15.5. Reproducible output
 
-Với cùng source, dependency và cấu hình, thứ tự diagnostics nên ổn định. Điều này giúp log CI dễ so sánh và tránh thay đổi không cần thiết trong pull request.
+Given identical source, dependencies, and configuration, diagnostic ordering should be deterministic. This makes CI logs comparable and prevents spurious diffs in pull requests.
 
-## 16. Chống lỗi dây chuyền và chẩn đoán trùng lặp
+## 16. Preventing error cascades and duplicate diagnostics
 
-Một lỗi ngữ nghĩa có thể làm nhiều bước sau không thể đưa ra kết luận. Nếu không kiểm soát, người dùng nhận quá nhiều thông báo không giúp ích.
+One semantic error can block subsequent stages from reaching conclusions. Without controls, users receive overwhelming, unhelpful noise.
 
-### 16.1. Phân biệt lỗi gốc và lỗi phụ thuộc
+### 16.1. Distinguishing root errors from dependent errors
 
-Ví dụ, tên `khach_hnag` không được phân giải. Các biểu thức `khach_hnag.ten` và `khach_hnag.ma` đều có thể tạo lỗi tiếp theo. Hệ thống có thể báo lỗi gốc một lần rồi đánh dấu các node phụ thuộc là unresolved để tránh lặp lại cùng thông báo.
+For instance, the name `khach_hnag` fails to resolve. Both `khach_hnag.ten` and `khach_hnag.ma` could generate follow-up errors. The system can report the root error once and mark dependent nodes as unresolved to avoid repeating the same failure.
 
-### 16.2. Error symbol hoặc unknown type
+### 16.2. Error symbols or unknown types
 
-Compiler có thể dùng một kiểu hoặc symbol đặc biệt để biểu diễn kết quả chưa xác định. Analyzer tiếp theo nhận biết trạng thái đó và không phát thêm lỗi nếu nó chỉ là hệ quả trực tiếp của lỗi trước.
+The compiler can use a dedicated symbol or type to represent an undetermined result. Downstream analyzers recognize that sentinel and refrain from emitting additional errors that are mere direct consequences of the earlier failure.
 
 ### 16.3. Deduplication
 
-Hai analyzer có thể phát cùng một vấn đề tại cùng source range. Collector có thể loại bỏ bản trùng dựa trên mã, vị trí và nguồn, hoặc gộp chúng thành một diagnostic có liên kết.
+Two analyzers might report the same issue on the same source range. The collector can deduplicate entries based on code, location, and source, or merge them into a single diagnostic with linked details.
 
-Không nên gộp hai vấn đề khác nhau chỉ vì chúng nằm gần nhau. Deduplication cần dựa trên danh tính và ngữ nghĩa của chẩn đoán.
+Never merge two distinct issues merely because they sit nearby. Deduplication must rely on diagnostic identity and semantics.
 
-### 16.4. Giới hạn số thông báo
+### 16.4. Capping message counts
 
-Một chương trình hỏng có thể tạo ra hàng nghìn diagnostics. Công cụ có thể giới hạn số thông báo, nhóm theo tệp hoặc analyzer và cho biết còn bao nhiêu vấn đề chưa hiển thị.
+A severely broken program can trigger thousands of diagnostics. Tooling can cap emitted messages, group them by file or analyzer, and report how many additional issues were omitted.
 
-### 16.5. Giữ lỗi gốc dễ thấy
+### 16.5. Keeping root causes prominent
 
-Nếu lỗi gốc khiến nhiều lỗi phụ thuộc, nên ưu tiên hiển thị lỗi gốc trước. Điều này giúp người dùng sửa nguyên nhân thay vì xử lý từng triệu chứng.
+When a root error spawns multiple secondary errors, prioritize displaying the root error first so users fix the underlying cause rather than chasing symptoms.
 
-## 17. Warning dựa trên phân tích tĩnh
+## 17. Warnings based on static analysis
 
-Một số warning không phát sinh từ vi phạm trực tiếp mà từ phân tích hành vi hoặc cấu trúc chương trình.
+Some warnings arise not from direct violations, but from analyzing program behavior or structure.
 
-### 17.1. Unused declaration
+### 17.1. Unused declarations
 
-Khai báo không được tham chiếu có thể là mã thừa. Analyzer cần xét entry point, API public, reflection hoặc cơ chế plugin trước khi cảnh báo.
+Unreferenced declarations may indicate dead code. Analyzers should check entry points, public APIs, reflection, or plugin hooks before warning.
 
-### 17.2. Unreachable rule
+### 17.2. Unreachable rules
 
-Nếu một rule luôn bị rule có ưu tiên cao hơn chặn, nó có thể không bao giờ được áp dụng. Phân tích này cần mô hình chính xác về thứ tự và điều kiện rule.
+If a rule is always shadowed by a higher-priority rule, it may never take effect. Detecting this requires an accurate model of rule ordering and conditions.
 
-### 17.3. Dead branch
+### 17.3. Dead branches
 
-Nếu điều kiện có thể chứng minh luôn false, nhánh tương ứng không thể chạy. Với điều kiện phụ thuộc dữ liệu runtime, analyzer nên tránh kết luận chắc chắn.
+If a condition can be proven always false, its branch cannot run. For conditions depending on runtime data, analyzers should avoid overconfident claims.
 
-### 17.4. Shadowed declaration
+### 17.4. Shadowed declarations
 
-Một biến cục bộ có thể che khuất tên ở phạm vi ngoài. Đây có thể là hành vi hợp lệ, nhưng dễ gây nhầm nếu hai tên có ý nghĩa miền khác nhau.
+A local variable may shadow an outer-scope name. Although valid, this can confuse readers when the two names carry distinct domain meanings.
 
-### 17.5. Cấu hình đáng ngờ
+### 17.5. Suspicious configurations
 
-Một timeout bằng 0, retry vô hạn hoặc phạm vi tài nguyên quá rộng có thể là dấu hiệu cấu hình sai. Warning cần dựa trên quy tắc được tài liệu hóa hoặc heuristic có thể giải thích.
+A zero timeout, infinite retries, or overly broad resource scopes can signal misconfiguration. Warnings should rely on documented rules or explainable heuristics.
 
-### 17.6. Deprecated element
+### 17.6. Deprecated elements
 
-Khi một thành phần sắp bị loại bỏ, warning nên nêu phiên bản thay đổi, lựa chọn thay thế và mốc thời gian nếu có. Điều này hỗ trợ di trú dần.
+When a feature is scheduled for removal, warnings should state the version of change, the replacement option, and any timeline to assist gradual migration.
 
-## 18. Cấu hình và phân loại diagnostics
+## 18. Configuring and classifying diagnostics
 
-Một dự án DSL có thể cần điều chỉnh cách hiển thị hoặc chấp nhận warning theo môi trường phát triển, kiểm thử và production.
+A DSL project may need to adjust how warnings are displayed or enforced across development, testing, and production environments.
 
-### 18.1. Mức severity mặc định
+### 18.1. Default severity levels
 
-Mỗi quy tắc nên có severity mặc định do nhóm phát triển ngôn ngữ công bố. Không nên để mỗi analyzer tự chọn tùy ý mà không có chính sách chung.
+Every rule should have a default severity published by the language team. Do not let individual analyzers pick severities arbitrarily without a shared policy.
 
-### 18.2. Override theo dự án
+### 18.2. Project-level overrides
 
-Dự án có thể nâng hoặc hạ một số warning tùy nhu cầu. Việc override cần được lưu trong cấu hình có phiên bản để mọi thành viên và CI dùng cùng chính sách.
+Projects can promote or demote certain warnings as needed. Overrides should live in version-controlled configuration so all team members and CI enforce the same policy.
 
-### 18.3. Profile kiểm tra
+### 18.3. Checking profiles
 
-Có thể định nghĩa các profile:
+Profiles can be defined such as:
 
-- **Development:** Hiển thị nhiều warning và hint để hỗ trợ cải thiện.
-- **CI:** Dùng severity nghiêm ngặt, có thể nâng warning quan trọng thành error.
-- **Migration:** Tập trung vào deprecated API và thay đổi tương thích.
-- **Editor:** Ưu tiên phản hồi nhanh, giữ các diagnostics có ích khi mã chưa hoàn chỉnh.
+- **Development:** surfaces more warnings and hints to support code improvement.
+- **CI:** enforces strict severities, promoting critical warnings to errors.
+- **Migration:** focuses on deprecated APIs and compatibility changes.
+- **Editor:** prioritizes fast feedback, retaining helpful diagnostics while code is incomplete.
 
-Tên profile và mức độ cụ thể tùy dự án. Cần tránh để profile làm thay đổi ý nghĩa của một chương trình mà không được ghi nhận trong build configuration.
+Exact profile names and levels vary by project. Ensure profiles never silently alter a program's meaning without being recorded in build configuration.
 
-### 18.4. Suppression có phạm vi
+### 18.4. Scoped suppressions
 
-Suppression có thể áp dụng cho một dòng, một khai báo, một tệp hoặc toàn dự án. Phạm vi càng rộng thì càng cần lý do và quản lý chặt.
+Suppressions may apply to a line, declaration, file, or entire project. Broader scopes demand stronger justification and stricter governance.
 
-### 18.5. Không làm mất mã diagnostic
+### 18.5. Preserving diagnostic codes
 
-Ngay cả khi severity bị thay đổi hoặc thông báo bị suppression, hệ thống nên giữ khả năng truy xuất mã gốc để báo cáo và phân tích xu hướng.
+Even when severity is overridden or a message is suppressed, the system should retain access to the original diagnostic code for reporting and trend tracking.
 
-## 19. Ví dụ tổng hợp: diagnostics cho DSL giao hàng
+## 19. Comprehensive example: diagnostics for a delivery DSL
 
-Giả sử mô hình miền khai báo:
+Suppose a domain model declares:
 
 ```text
 enum DeliveryArea {
@@ -648,7 +648,7 @@ class ShippingPolicy {
 }
 ```
 
-Người dùng viết:
+A user writes:
 
 ```text
 policy giao_hang {
@@ -659,164 +659,164 @@ policy giao_hang {
 }
 ```
 
-Giả sử `base_fee` yêu cầu `Money<VND>`, vùng phải thuộc enum `DeliveryArea`, khối lượng phải dương và `retry_count` không phải thuộc tính được mô hình khai báo.
+Assume `base_fee` requires `Money<VND>`, `area` must belong to enum `DeliveryArea`, weight must be positive, and `retry_count` is not a declared model attribute.
 
-### 19.1. Diagnostics có thể phát sinh
+### 19.1. Diagnostics emitted
 
-| Mã minh họa | Severity | Vấn đề |
+| Illustrative code | Severity | Issue |
 |---|---|---|
-| `DSL-SEM-101` | Error | `String` không tương thích với `Money<VND>` |
-| `DSL-SEM-102` | Error | Không tìm thấy giá trị enum `NOII_THANH` |
-| `DSL-SEM-103` | Error | `max_weight` vi phạm invariant phải lớn hơn 0 |
-| `DSL-SEM-104` | Error hoặc warning | Thuộc tính `retry_count` không được khai báo, tùy DSL có cho phép extension hay không |
+| `DSL-SEM-101` | Error | `String` is incompatible with `Money<VND>` |
+| `DSL-SEM-102` | Error | Enum value `NOII_THANH` not found |
+| `DSL-SEM-103` | Error | `max_weight` violates invariant requiring value > 0 |
+| `DSL-SEM-104` | Error or warning | Undeclared attribute `retry_count`, depending on whether extensions are allowed |
 
-### 19.2. Chẩn đoán có gợi ý
+### 19.2. Diagnostics with suggestions
 
-Với `NOII_THANH`, nếu `NOI_THANH` là ứng viên duy nhất gần giống, hệ thống có thể gợi ý sửa tên. Với `base_fee`, có thể gợi ý dùng literal `30000 VND` thay cho chuỗi. Với `max_weight`, thông báo cần nói giá trị phải dương và trỏ vào `-5 kg`.
+For `NOII_THANH`, if `NOI_THANH` is the sole close match, the system can suggest renaming it. For `base_fee`, it can suggest using the literal `30000 VND` instead of a string. For `max_weight`, the message should state that the value must be positive and point to `-5 kg`.
 
-### 19.3. Error và warning trong cùng chương trình
+### 19.3. Errors and warnings in the same program
 
-Giả sử policy còn có một rule cũ đã deprecated nhưng vẫn hợp lệ. Hệ thống có thể phát warning cho rule cũ, đồng thời phát error cho những vấn đề khiến policy không hợp lệ. Người dùng cần thấy rõ warning không phải nguyên nhân duy nhất làm build thất bại.
+Suppose the policy also uses a legacy rule that is deprecated yet still valid. The system can emit a warning for the deprecated rule alongside errors for invalidating issues. Users should clearly see that the warning is not the sole reason the build failed.
 
-### 19.4. Kết quả build
+### 19.4. Build outcome
 
-Ở chế độ build nghiêm ngặt, ba error chắc chắn làm chương trình không được chấp nhận. Vấn đề `retry_count` tùy thuộc hợp đồng DSL: nếu mọi thuộc tính phải được khai báo trước, đó là error; nếu mô hình cho phép metadata mở rộng, nó có thể hợp lệ hoặc cần analyzer riêng.
+In strict build mode, the three errors definitely reject the program. The `retry_count` issue depends on the DSL contract: if all attributes must be pre-declared, it is an error; if the model permits extensible metadata, it may be valid or handled by a dedicated analyzer.
 
-## 20. Kiểm thử hệ thống cảnh báo và lỗi
+## 20. Testing warning and error systems
 
-Diagnostics cần được kiểm thử như một phần của hợp đồng ngôn ngữ. Chỉ kiểm tra rằng compiler thất bại là chưa đủ; cần kiểm tra loại thông báo, vị trí và nội dung.
+Diagnostics must be tested as part of the language contract. Verifying only that the compiler fails is insufficient; check diagnostic kind, location, and content.
 
-### 20.1. Kiểm thử từng quy tắc
+### 20.1. Testing individual rules
 
-Với mỗi semantic rule, chuẩn bị:
+For every semantic rule, prepare:
 
-- Trường hợp hợp lệ không phát lỗi.
-- Trường hợp vi phạm phát đúng mã lỗi.
-- Trường hợp chỉ đáng cảnh báo phát đúng warning.
-- Trường hợp biên để xác định ranh giới severity.
+- Valid cases emitting no diagnostics.
+- Violating cases emitting the exact expected error code.
+- Warning-worthy cases emitting the right warning.
+- Boundary cases verifying severity thresholds.
 
-### 20.2. Kiểm thử source range
+### 20.2. Testing source ranges
 
-Xác minh range bao phủ đúng identifier, literal, toán tử hoặc khai báo liên quan. Kiểm tra Unicode và vị trí nhiều dòng.
+Verify that ranges accurately cover the relevant identifier, literal, operator, or declaration. Test Unicode text and multi-line spans.
 
-### 20.3. Kiểm thử related information
+### 20.3. Testing related information
 
-Với duplicate declaration, xác minh vị trí khai báo thứ hai là vị trí chính và khai báo đầu tiên được liên kết. Với lỗi quan hệ, xác minh cả hai đầu tham chiếu được chỉ ra.
+For duplicate declarations, verify that the second declaration is the primary location and the first is linked. For relationship errors, verify that both reference endpoints are pointed to.
 
-### 20.4. Kiểm thử severity policy
+### 20.4. Testing severity policies
 
-Kiểm tra warning mặc định, warning được nâng thành error, suppression theo phạm vi và profile CI. Cùng một source với cùng cấu hình phải tạo kết quả ổn định.
+Test default warnings, promoted warnings-as-errors, scoped suppressions, and CI profiles. Identical source and configuration must yield deterministic results.
 
-### 20.5. Kiểm thử lỗi dây chuyền
+### 20.5. Testing error cascades
 
-Tạo một lỗi gốc kéo theo nhiều lỗi phụ thuộc. Xác minh hệ thống không phát quá nhiều diagnostics trùng lặp và lỗi gốc vẫn nổi bật.
+Create a root error that affects multiple downstream usages. Verify the system avoids flooding duplicate diagnostics and keeps the root error prominent.
 
-### 20.6. Kiểm thử quick fix
+### 20.6. Testing quick fixes
 
-Với mỗi code action, kiểm tra edit được áp dụng vào đúng range và kết quả sau sửa có ý nghĩa mong đợi. Không nên chỉ kiểm tra rằng nút quick fix xuất hiện.
+For each code action, verify the edit applies to the exact range and produces the expected valid semantics afterward. Never test only that a quick-fix button appears.
 
-### 20.7. Kiểm thử CLI và CI
+### 20.7. Testing CLI and CI
 
-Xác minh định dạng đầu ra, exit code, số lượng diagnostics và khả năng đọc bằng công cụ máy. Cần kiểm tra build không thành công khi có error theo chính sách.
+Verify output formatting, exit codes, diagnostic counts, and machine readability. Confirm builds fail whenever policy-designated errors occur.
 
-### 20.8. Kiểm thử ổn định và hiệu năng
+### 20.8. Testing determinism and performance
 
-Phân tích lại cùng chương trình nhiều lần cần cho cùng diagnostics theo thứ tự ổn định. Với tệp lớn, số lượng lỗi nhiều hoặc cấu trúc lồng sâu, collector và analyzer cần hoạt động trong giới hạn tài nguyên hợp lý.
+Re-analyzing the same program repeatedly must emit identical diagnostics in stable order. On large files, high error counts, or deeply nested structures, the collector and analyzers must stay within reasonable resource limits.
 
-## 21. Những sai lầm thường gặp
+## 21. Common mistakes
 
-### 21.1. Dùng error cho mọi vấn đề
+### 21.1. Treating every issue as an error
 
-Nếu unused variable hoặc cách viết chưa tối ưu đều bị coi là error, người dùng khó phân biệt vi phạm bắt buộc với đề xuất cải thiện. Severity cần phản ánh hậu quả.
+If unused variables and suboptimal phrasing are all marked as errors, users cannot tell mandatory violations apart from improvement tips. Severity must match real consequences.
 
-### 21.2. Dùng warning cho vi phạm bắt buộc
+### 21.2. Treating mandatory violations as warnings
 
-Một tham chiếu bắt buộc nhưng không tồn tại không nên chỉ là warning nếu runtime không thể xác định đối tượng cần dùng. Điều này khiến chương trình không hợp lệ lọt qua build.
+A required yet missing reference must not be merely a warning if the runtime cannot resolve the target object. Doing so lets broken programs slip past builds.
 
-### 21.3. Thông báo không có vị trí
+### 21.3. Messages without locations
 
-Một lỗi chỉ nêu “invalid model” buộc người dùng tự tìm vùng sai. Cần gắn source range hoặc vị trí mô hình tương ứng.
+An error saying only "invalid model" forces users to hunt for the mistake. Always attach source ranges or corresponding model locations.
 
-### 21.4. Phụ thuộc vào nội dung message
+### 21.4. Relying on message prose
 
-Test hoặc tool tích hợp không nên nhận diện loại lỗi bằng cách so sánh câu chữ. Dùng mã lỗi ổn định và trường dữ liệu có cấu trúc.
+Tests and integrations should never identify error types by matching message wording. Rely on stable error codes and structured fields.
 
-### 21.5. Phát quá nhiều lỗi dây chuyền
+### 21.5. Emitting excessive cascading errors
 
-Một lỗi phân giải tên có thể khiến nhiều lỗi kiểu tiếp theo xuất hiện. Cần giữ trạng thái unknown/error và liên kết nguyên nhân.
+One name-resolution failure can cause dozens of follow-on type errors. Track `unknown`/`error` states and link back to root causes.
 
-### 21.6. Quick fix đoán ý định
+### 21.6. Quick fixes that guess intent
 
-Tự đổi tên, chuyển kiểu hoặc xóa cấu hình mà không đủ căn cứ có thể làm thay đổi nghiệp vụ. Quick fix nên là lựa chọn có thể xem trước và kiểm tra.
+Automatically renaming, converting types, or deleting settings without solid evidence can alter business semantics. Quick fixes should be previewable, verifiable options.
 
-### 21.7. Suppression quá rộng
+### 21.7. Overly broad suppressions
 
-Tắt toàn bộ analyzer để tránh một warning sẽ che cả những lỗi quan trọng. Nên suppression theo mã và phạm vi hẹp.
+Disabling an entire analyzer to silence one warning hides critical errors. Scope suppressions by code and minimal region.
 
-### 21.8. Severity khác nhau giữa local và CI
+### 21.8. Mismatched severities between local and CI
 
-Nếu máy cá nhân bỏ qua warning nhưng CI nâng nó thành error mà không có cấu hình chung, kết quả build khó dự đoán. Cấu hình diagnostics cần được chia sẻ và quản lý phiên bản.
+If local environments ignore warnings while CI promotes them to errors without shared configuration, build outcomes become unpredictable. Share and version diagnostic configuration.
 
-### 21.9. Coi warning là bằng chứng chắc chắn
+### 21.9. Treating warnings as certainty
 
-Phân tích tĩnh có giới hạn. Một điều kiện có vẻ không thể xảy ra có thể phụ thuộc dữ liệu runtime mà analyzer chưa biết. Thông báo cần thể hiện mức độ chắc chắn và tránh khẳng định quá mức.
+Static analysis has limits. A condition that looks unreachable may depend on runtime data unknown to the analyzer. Phrasing should reflect certainty without overstating claims.
 
-## 22. Nguyên tắc thiết kế diagnostics cho DSL
+## 22. Principles for designing DSL diagnostics
 
-Một hệ thống diagnostics hữu ích cần nhất quán từ quy tắc ngữ nghĩa đến cách hiển thị.
+A useful diagnostic system should be consistent from semantic rules through presentation.
 
-### 22.1. Định nghĩa severity theo hậu quả
+### 22.1. Define severity by consequences
 
-Hãy xác định chương trình có còn đáp ứng hợp đồng ngôn ngữ hay không, có thể thực thi an toàn hay không và người dùng có cần hành động trước khi tiếp tục hay không.
+Determine whether the program still fulfills the language contract, can run safely, and requires user intervention before proceeding.
 
-### 22.2. Mỗi quy tắc có mã ổn định
+### 22.2. Assign every rule a stable code
 
-Mã giúp test, suppression, CI và tài liệu tham chiếu. Không tái sử dụng mã cũ cho một ý nghĩa khác.
+Codes support tests, suppressions, CI, and documentation cross-links. Never reuse an old code for a different meaning.
 
-### 22.3. Giữ vị trí và nguồn gốc
+### 22.3. Preserve locations and provenance
 
-Mỗi diagnostic nên trỏ đến đoạn nguồn hoặc phần tử mô hình liên quan. Nếu có nhiều vị trí, hãy dùng related information.
+Every diagnostic should point to the relevant source span or model element. Use `relatedInformation` when multiple locations participate.
 
-### 22.4. Thông điệp hướng đến người dùng miền
+### 22.4. Tailor messages to domain users
 
-Mô tả vấn đề bằng khái niệm của DSL, bổ sung kiểu hoặc tên nội bộ khi cần. Giữ thuật ngữ nhất quán với tài liệu ngôn ngữ.
+Describe issues using DSL domain concepts, supplementing with types or internal names when needed. Keep terminology aligned with language documentation.
 
-### 22.5. Kiểm soát lỗi dây chuyền
+### 22.5. Control error cascades
 
-Analyzer cần nhận biết node chưa phân giải hoặc đã lỗi để tránh lặp lại cùng nguyên nhân. Collector nên có cơ chế gộp và sắp xếp hợp lý.
+Analyzers must recognize unresolved or errored nodes to avoid repeating the same root cause. The collector should support sensible merging and sorting.
 
-### 22.6. Tách phát hiện khỏi chính sách chấp nhận
+### 22.6. Separate detection from acceptance policy
 
-Analyzer xác định vấn đề; cấu hình dự án quyết định severity hiệu lực, suppression và điều kiện build. Tách hai phần giúp cùng một quy tắc được dùng trong IDE và CI.
+Analyzers detect problems; project configuration governs effective severity, suppression, and build gates. Separating the two lets the same rules serve both IDEs and CI.
 
-### 22.7. Gợi ý sửa có căn cứ
+### 22.7. Keep repair suggestions well-founded
 
-Quick fix nên bảo toàn ý nghĩa hoặc nói rõ lựa chọn có thể làm thay đổi hành vi. Người dùng cần có khả năng xem trước và từ chối.
+Quick fixes should preserve meaning or clearly note options that alter behavior. Users must be able to preview and reject edits.
 
-### 22.8. Hỗ trợ con người và công cụ
+### 22.8. Support both humans and tooling
 
-Diagnostics nên có cả message dễ đọc và cấu trúc máy đọc được. Không nên buộc IDE hoặc CI phải phân tích câu văn để tìm mã lỗi, vị trí hoặc severity.
+Diagnostics should provide both readable messages and machine-readable fields. Never force IDEs or CI to parse English prose to extract codes, locations, or severities.
 
-## 23. Thuật ngữ cần nhớ
+## 23. Key terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Diagnostic | Bản ghi có cấu trúc mô tả lỗi, cảnh báo hoặc thông tin |
-| Error | Vi phạm khiến chương trình không đáp ứng điều kiện hợp lệ |
-| Warning | Tình huống đáng chú ý nhưng chưa nhất thiết làm chương trình không hợp lệ |
-| Information | Thông tin hữu ích về kết quả phân tích hoặc hành vi |
-| Hint | Gợi ý cải thiện cách viết hoặc cấu hình |
-| Severity | Mức độ nghiêm trọng của chẩn đoán |
-| Source Span / Range | Vị trí bắt đầu và kết thúc của vùng liên quan trong nguồn |
-| Related Information | Vị trí hoặc thông tin bổ sung liên quan đến diagnostic |
-| Diagnostic Code | Mã ổn định nhận diện một loại vấn đề |
-| Quick Fix / Code Action | Hành động sửa được công cụ đề xuất |
-| Suppression | Cơ chế bỏ qua một diagnostic trong phạm vi xác định |
-| Warnings as Errors | Chính sách nâng một số hoặc tất cả warning thành error |
-| Error Cascade | Chuỗi lỗi thứ cấp phát sinh từ một lỗi gốc |
-| Deduplication | Loại bỏ hoặc gộp các diagnostics trùng lặp |
-| Semantic Analysis | Giai đoạn kiểm tra ý nghĩa chương trình sau parsing |
-| Domain Validation | Kiểm tra các ràng buộc và quy tắc riêng của miền |
-| LSP Diagnostic | Định dạng chẩn đoán được trao đổi giữa language server và editor |
+| Diagnostic | Structured record describing an error, warning, or informational note |
+| Error | Violation preventing the program from meeting validity requirements |
+| Warning | Notable condition that does not necessarily invalidate the program |
+| Information | Helpful details about analysis results or behavior |
+| Hint | Suggestion to improve phrasing or configuration |
+| Severity | Seriousness level of a diagnostic |
+| Source Span / Range | Start and end position of the relevant region in source |
+| Related Information | Additional locations or context linked to a diagnostic |
+| Diagnostic Code | Stable identifier for an issue category |
+| Quick Fix / Code Action | Repair edit suggested by tooling |
+| Suppression | Mechanism to ignore a diagnostic within a defined scope |
+| Warnings as Errors | Policy promoting some or all warnings to errors |
+| Error Cascade | Chain of secondary errors triggered by a single root error |
+| Deduplication | Removing or merging duplicate diagnostics |
+| Semantic Analysis | Stage checking program meaning after parsing |
+| Domain Validation | Checking domain-specific constraints and rules |
+| LSP Diagnostic | Diagnostic format exchanged between a language server and an editor |
 
-Cảnh báo và lỗi là giao diện quan trọng giữa semantic analyzer với người sử dụng DSL. Error phải chỉ ra vi phạm làm chương trình không đáp ứng hợp đồng; warning phải nêu rủi ro hoặc tình huống đáng chú ý mà không phóng đại mức độ; information và hint hỗ trợ hiểu hoặc cải thiện chương trình. Khi diagnostics có mã ổn định, severity rõ ràng, source range chính xác, thông tin liên quan và gợi ý sửa có căn cứ, cùng một kết quả phân tích có thể phục vụ IDE, CLI, CI và công cụ quản trị mà vẫn nhất quán.
+Warnings and errors form the primary interface between a semantic analyzer and DSL users. Errors must identify contract violations that disqualify a program; warnings must highlight risks or noteworthy conditions without overstating severity; information and hints help users understand or refine their code. When diagnostics carry stable codes, clear severities, exact source ranges, related information, and grounded fix suggestions, the same analysis results consistently serve IDEs, CLIs, CI pipelines, and governance tools.

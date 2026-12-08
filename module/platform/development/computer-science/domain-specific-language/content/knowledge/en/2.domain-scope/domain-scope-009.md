@@ -1,34 +1,34 @@
-# Điều DSL không bao phủ
+# What a DSL Does Not Cover
 
-Ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL) được tạo ra để diễn đạt công việc trong một miền bài toán xác định. Phạm vi hẹp là đặc điểm tạo nên giá trị của DSL: người dùng làm việc với những khái niệm gần với lĩnh vực của họ, thay vì phải dùng một ngôn ngữ tổng quát để biểu đạt mọi thao tác.
+A Domain-Specific Language (DSL) is created to express work within a defined problem domain. A narrow scope is what gives a DSL its value: users work with concepts close to their field instead of having to use a general-purpose language to express every operation.
 
-Tuy nhiên, một miền bài toán trong thực tế thường nằm bên trong một hệ thống lớn hơn. Một DSL có thể mô tả truy vấn dữ liệu, bố cục giao diện, quy tắc định tuyến hoặc cấu hình hạ tầng, nhưng ứng dụng vẫn cần giao tiếp với hệ thống khác, xác thực người dùng, xử lý lỗi, vận hành, giám sát và đáp ứng yêu cầu của tổ chức. Những phần này có thể nằm ngoài phạm vi mà DSL được thiết kế để giải quyết.
+However, a real-world problem domain usually sits inside a larger system. A DSL may describe data queries, UI layouts, routing rules, or infrastructure configurations, yet the application still needs to communicate with other systems, authenticate users, handle errors, operate, monitor, and meet organizational requirements. These parts may lie outside the scope the DSL was designed to address.
 
-Hiểu rõ **điều DSL không bao phủ** giúp sử dụng ngôn ngữ đúng mục đích, tránh kỳ vọng quá mức và thiết kế ranh giới tích hợp hợp lý. Không có nghĩa mọi DSL đều thiếu những khả năng này. Một DSL có thể mở rộng sang các phần lân cận, nhưng khi đó cần xác định rõ ngữ nghĩa, trách nhiệm và chi phí của phần mở rộng.
+Understanding **what a DSL does not cover** helps use the language for its intended purpose, avoid unrealistic expectations, and design sensible integration boundaries. This does not mean every DSL lacks all of these capabilities. A DSL can extend into adjacent areas, provided the semantics, responsibilities, and costs of those extensions are clearly defined.
 
-## 1. Phạm vi miền là ranh giới của DSL
+## 1. Domain Scope Is the Boundary of the DSL
 
-Một DSL thường được thiết kế quanh ba yếu tố:
+A DSL is usually designed around three elements:
 
-- **Khái niệm miền:** những đối tượng mà người dùng quan tâm, chẳng hạn bảng, cột, đơn hàng, tài nguyên máy chủ, tuyến đường hoặc thành phần giao diện.
-- **Quy tắc miền:** các điều kiện và quan hệ hợp lệ, chẳng hạn điều kiện lọc dữ liệu, phụ thuộc giữa tài nguyên hoặc quy tắc bố cục.
-- **Thao tác miền:** những việc người dùng có thể yêu cầu, chẳng hạn truy vấn, tạo tài nguyên, áp dụng kiểu hoặc chạy một bước trong quy trình.
+- **Domain concepts:** objects users care about, such as tables, columns, orders, server resources, routes, or UI components.
+- **Domain rules:** valid conditions and relationships, such as data filtering conditions, dependencies between resources, or layout rules.
+- **Domain operations:** actions users can request, such as querying, provisioning resources, applying styles, or running a workflow step.
 
-Các yếu tố này xác định điều gì có ý nghĩa trong DSL. Câu lệnh nằm ngoài phạm vi có thể không có cú pháp tương ứng, không có cách diễn giải được định nghĩa hoặc không thể được bộ thực thi xử lý.
+These elements determine what is meaningful in the DSL. Statements outside that scope may lack corresponding syntax, lack defined interpretation, or be unprocessable by the execution engine.
 
-Ví dụ, SQL cung cấp ngôn ngữ để định nghĩa và thao tác dữ liệu trong các hệ quản trị cơ sở dữ liệu. Nó có thể truy vấn đơn hàng, cập nhật trạng thái và định nghĩa ràng buộc dữ liệu. Nhưng một câu lệnh SQL thông thường không mô tả đầy đủ màn hình mà khách hàng nhìn thấy, quy trình hỗ trợ khách hàng, cách triển khai ứng dụng web hay cách nhân viên xử lý một trường hợp tranh chấp.
+For example, SQL provides a language to define and manipulate data in database management systems. It can query orders, update statuses, and define data constraints. Yet an ordinary SQL statement does not fully describe the screen a customer sees, customer support workflows, how a web application is deployed, or how staff handle a dispute.
 
-Một DSL tốt không cần bao phủ mọi hoạt động của tổ chức sử dụng nó. Nó cần giải quyết tốt phần việc đã chọn và cung cấp ranh giới rõ ràng để phần còn lại được xử lý bởi công cụ hoặc thành phần phù hợp.
+A good DSL does not need to cover every activity of the organization using it. It needs to solve its chosen slice of work well and provide clear boundaries so the rest is handled by appropriate tools or components.
 
-## 2. DSL không thay thế ngôn ngữ lập trình đa dụng
+## 2. A DSL Does Not Replace a General-Purpose Programming Language
 
-Ngôn ngữ lập trình đa dụng (General-Purpose Programming Language — GPL) được thiết kế để giải quyết nhiều loại bài toán. Chúng thường cung cấp cấu trúc dữ liệu, hàm, mô-đun, điều khiển luồng, xử lý lỗi, nhập xuất và cơ chế tích hợp thư viện.
+General-Purpose Programming Languages (GPLs) are designed to solve a wide variety of problems. They typically provide data structures, functions, modules, control flow, error handling, I/O, and library integration mechanisms.
 
-DSL có thể biểu đạt một phần công việc rất hiệu quả, nhưng thường không cung cấp toàn bộ khả năng cần thiết để xây dựng một hệ thống hoàn chỉnh.
+A DSL can express a portion of work very effectively, yet usually does not provide all capabilities required to build a complete system.
 
-### 2.1. Ví dụ: SQL và ứng dụng quản lý đơn hàng
+### 2.1. Example: SQL and an Order Management Application
 
-SQL có thể diễn đạt việc lấy các đơn hàng chưa thanh toán:
+SQL can express fetching unpaid orders:
 
 ~~~sql
 SELECT order_id, customer_id, total
@@ -36,22 +36,22 @@ FROM orders
 WHERE status = 'PENDING';
 ~~~
 
-Câu truy vấn xác định dữ liệu cần lấy. Để xây dựng chức năng hoàn chỉnh cho nhân viên xử lý đơn hàng, ứng dụng vẫn cần những phần việc khác:
+The query specifies the data to retrieve. To build a complete feature for order-processing staff, the application still needs other parts:
 
-- Xác thực nhân viên và kiểm tra quyền truy cập.
-- Hiển thị danh sách đơn hàng trên giao diện.
-- Cho phép người dùng chọn một đơn hàng và xác nhận thao tác.
-- Gọi dịch vụ thanh toán hoặc dịch vụ vận chuyển nếu quy trình yêu cầu.
-- Xử lý thời gian chờ, lỗi mạng và phản hồi không hợp lệ.
-- Ghi nhận lịch sử thao tác và thông báo kết quả.
+- Authenticating staff and checking access permissions.
+- Displaying the order list in a user interface.
+- Allowing users to select an order and confirm an action.
+- Calling a payment service or shipping service if the workflow requires it.
+- Handling timeouts, network errors, and invalid responses.
+- Recording action history and notifying outcomes.
 
-SQL có thể tham gia vào một số phần của hệ thống, chẳng hạn lưu quyền, ghi lịch sử hoặc cập nhật dữ liệu. Tuy nhiên, truy vấn SQL không tự tạo ra toàn bộ trải nghiệm và quy trình nghiệp vụ nói trên. Ứng dụng cần một ngôn ngữ đa dụng, framework hoặc các dịch vụ chuyên trách để phối hợp những thành phần đó.
+SQL can participate in parts of the system, such as storing permissions, recording history, or updating data. However, SQL queries do not by themselves produce the entire user experience and business workflow above. The application needs a general-purpose language, framework, or dedicated services to coordinate those components.
 
-### 2.2. DSL và ngôn ngữ chủ
+### 2.2. DSLs and Host Languages
 
-Một số DSL được nhúng trong một ngôn ngữ lập trình đa dụng. Ngôn ngữ đa dụng đó thường được gọi là **ngôn ngữ chủ (host language)**. Người dùng viết phần mô tả miền bằng cú pháp DSL, sau đó dùng ngôn ngữ chủ để kết nối, điều khiển hoặc mở rộng hành vi.
+Some DSLs are embedded in a general-purpose programming language. That general-purpose language is often called the **host language**. Users write domain descriptions using DSL syntax, then use the host language to connect, control, or extend behavior.
 
-Ví dụ Kotlin DSL của Gradle:
+Example of Gradle's Kotlin DSL:
 
 ~~~kotlin
 tasks.register("packageApp") {
@@ -63,17 +63,17 @@ tasks.register("packageApp") {
 }
 ~~~
 
-Gradle DSL mô tả task và quan hệ phụ thuộc. Phần thân doLast chứa mã Kotlin thực thi khi task chạy. Khi cần xử lý logic phức tạp, người viết có thể sử dụng khả năng của Kotlin hoặc gọi một công cụ chuyên dụng.
+Gradle DSL describes tasks and dependency relationships. The `doLast` body contains Kotlin code executed when the task runs. When complex logic is needed, authors can use Kotlin capabilities or invoke a specialized tool.
 
-Cách kết hợp này giúp DSL tập trung vào miền xây dựng phần mềm, còn ngôn ngữ chủ đảm nhiệm những logic tổng quát. Tuy nhiên, nó cũng có nghĩa người dùng cần hiểu ranh giới giữa cú pháp DSL và mã của ngôn ngữ chủ.
+This combination keeps the DSL focused on the software build domain while the host language handles general-purpose logic. However, it also means users need to understand the boundary between DSL syntax and host-language code.
 
-## 3. DSL không tự giải quyết những miền bài toán lân cận
+## 3. A DSL Does Not Automatically Solve Adjacent Problem Domains
 
-Một hệ thống thực tế thường kết hợp nhiều miền. DSL được tạo ra cho một miền không mặc nhiên hiểu các khái niệm và quy tắc của miền khác.
+A real system typically combines multiple domains. A DSL created for one domain does not implicitly understand the concepts and rules of another domain.
 
-### 3.1. Ví dụ: CSS và giao diện ứng dụng
+### 3.1. Example: CSS and Application Interfaces
 
-CSS mô tả cách trình bày phần tử giao diện:
+CSS describes how UI elements are presented:
 
 ~~~css
 .notice {
@@ -83,47 +83,47 @@ CSS mô tả cách trình bày phần tử giao diện:
 }
 ~~~
 
-Quy tắc này điều chỉnh khoảng cách, đường viền và góc của một thành phần. Nó không tự quyết định:
+This rule adjusts spacing, border, and corner radius of a component. It does not by itself decide:
 
-- Người dùng hiện tại có được xem thông báo hay không.
-- Nội dung thông báo lấy từ cơ sở dữ liệu nào.
-- Khi nào thông báo được tạo hoặc gửi.
-- Người dùng đã đọc thông báo hay chưa.
-- Cần gọi API nào để cập nhật trạng thái.
+- Whether the current user is allowed to see the notice.
+- Which database supplies the notice content.
+- When the notice is created or sent.
+- Whether the user has read the notice yet.
+- Which API needs to be called to update status.
 
-Những công việc đó thuộc về logic ứng dụng, dữ liệu và dịch vụ phía máy chủ. CSS có thể tương tác với HTML và JavaScript trong một trang web, nhưng mỗi công nghệ vẫn có vai trò và ngữ nghĩa riêng.
+Those tasks belong to application logic, data, and server-side services. CSS can interact with HTML and JavaScript in a web page, yet each technology retains its own role and semantics.
 
-### 3.2. Ví dụ: DSL hạ tầng và hành vi ứng dụng
+### 3.2. Example: Infrastructure DSLs and Application Behavior
 
-Một công cụ quản lý hạ tầng có thể dùng cấu hình khai báo để mô tả máy chủ, mạng và tài nguyên lưu trữ cần có. Công cụ có thể lập kế hoạch tạo hoặc cập nhật những tài nguyên đó.
+An infrastructure management tool can use declarative configuration to describe required servers, networks, and storage resources. The tool can plan creating or updating those resources.
 
-Điều này không đồng nghĩa ứng dụng được triển khai trên máy chủ sẽ tự hoạt động đúng. Những việc như xử lý yêu cầu nghiệp vụ, kiểm tra dữ liệu đầu vào, quản lý phiên đăng nhập, gửi email hay tính toán kết quả vẫn thuộc về ứng dụng và các dịch vụ của nó.
+This does not guarantee that the application deployed on those servers will operate correctly on its own. Tasks such as handling business requests, validating input data, managing login sessions, sending emails, or computing results still belong to the application and its services.
 
-Tương tự, cấu hình hạ tầng có thể mô tả số lượng máy chủ hoặc quy tắc cân bằng tải, nhưng không tự chứng minh rằng mã ứng dụng không có lỗi hoặc rằng trải nghiệm người dùng đáp ứng yêu cầu nghiệp vụ.
+Similarly, infrastructure configuration can specify server counts or load-balancing rules, yet cannot by itself prove that application code is bug-free or that user experience meets business requirements.
 
-### 3.3. Khi một DSL mở rộng sang miền khác
+### 3.3. When a DSL Extends into Another Domain
 
-Có thể mở rộng DSL để hỗ trợ thêm khái niệm của miền lân cận. Chẳng hạn một công cụ triển khai có thể cung cấp cả cấu hình máy chủ, mạng, biến môi trường và bước chạy lệnh sau triển khai.
+A DSL can be extended to support concepts from an adjacent domain. For example, a deployment tool might provide configuration for servers, networks, environment variables, and post-deployment command steps.
 
-Khi mở rộng, cần xác định:
+When extending, determine:
 
-- Khái niệm mới thuộc miền nào và có quan hệ gì với khái niệm hiện tại.
-- Thành phần nào chịu trách nhiệm thực thi.
-- Quy tắc nào được kế thừa và quy tắc nào cần định nghĩa riêng.
-- Cách báo lỗi khi hai phần cấu hình xung đột.
-- Người dùng cần biết những kiến thức nào để sử dụng phần mở rộng.
+- Which domain the new concepts belong to and how they relate to existing concepts.
+- Which component is responsible for execution.
+- Which rules are inherited and which need separate definition.
+- How errors are reported when two configuration sections conflict.
+- What knowledge users need in order to use the extension.
 
-Nếu liên tục thêm chức năng không liên quan, DSL sẽ mất tính tập trung và trở nên khó học, khó kiểm thử, khó bảo trì.
+Continuously adding unrelated capabilities causes a DSL to lose focus and become hard to learn, hard to test, and hard to maintain.
 
-## 4. DSL không tự bảo đảm chất lượng phi chức năng
+## 4. A DSL Does Not Automatically Guarantee Non-Functional Qualities
 
-DSL thường giúp diễn đạt chức năng của miền, nhưng một hệ thống còn phải đáp ứng các yêu cầu phi chức năng (non-functional requirements), chẳng hạn hiệu năng, bảo mật, độ tin cậy, khả năng mở rộng, khả năng quan sát và khả năng phục hồi.
+DSLs generally help express functional aspects of a domain, yet a system must also satisfy non-functional requirements such as performance, security, reliability, scalability, observability, and resilience.
 
-Một số DSL có thể cung cấp cấu hình liên quan đến các yêu cầu này. Ví dụ, DSL hạ tầng có thể cho phép chọn số bản sao của dịch vụ; DSL truy vấn có thể biểu đạt giới hạn kết quả; DSL định tuyến có thể cấu hình thời gian chờ. Dù vậy, việc có một thuộc tính cấu hình không đồng nghĩa hệ thống đã được bảo đảm chất lượng tương ứng.
+Some DSLs can provide configuration related to these requirements. For example, an infrastructure DSL may allow choosing service replica counts; a query DSL may express result limits; a routing DSL may configure timeouts. Even so, having a configuration property does not mean the system is automatically guaranteed the corresponding quality.
 
-### 4.1. Hiệu năng
+### 4.1. Performance
 
-Một truy vấn có cú pháp hợp lệ vẫn có thể chạy chậm do dữ liệu lớn, chỉ mục không phù hợp, thống kê lỗi thời hoặc kế hoạch thực thi không tốt.
+A syntactically valid query can still run slowly due to large data volumes, unsuitable indexes, stale statistics, or poor execution plans.
 
 ~~~sql
 SELECT *
@@ -131,189 +131,189 @@ FROM transactions
 WHERE customer_id = 12345;
 ~~~
 
-Câu truy vấn diễn đạt đúng mục tiêu lọc dữ liệu, nhưng hiệu năng phụ thuộc vào cấu trúc bảng, số lượng bản ghi, chỉ mục, thống kê và cách hệ quản trị cơ sở dữ liệu thực thi. DSL truy vấn không tự đảm bảo truy vấn sẽ đáp ứng một ngưỡng thời gian cụ thể.
+The query expresses the filtering goal accurately, yet performance depends on table structure, record count, indexes, statistics, and how the database management system executes it. A query DSL does not by itself guarantee that a query meets a specific latency threshold.
 
-Cần đo đạc trên dữ liệu và môi trường gần với thực tế, phân tích kế hoạch thực thi và tối ưu ở đúng thành phần.
+It is necessary to measure against realistic data and environments, analyze execution plans, and optimize at the right component.
 
-### 4.2. Bảo mật
+### 4.2. Security
 
-Một cấu hình có thể hợp lệ về cú pháp nhưng vẫn cấp quyền quá rộng. Một truy vấn có thể trả về dữ liệu đúng yêu cầu kỹ thuật nhưng không nên được người dùng hiện tại xem.
+A configuration can be syntactically valid yet grant overly broad permissions. A query can return technically accurate data that the current user should not be allowed to view.
 
-Ví dụ, điều kiện lọc theo trạng thái đơn hàng không thay thế việc kiểm tra người dùng có quyền truy cập đơn hàng đó hay không. Việc xác thực và phân quyền cần được thực hiện ở tầng có trách nhiệm, chẳng hạn ứng dụng, dịch vụ định danh hoặc chính sách bảo mật của cơ sở dữ liệu.
+For example, filtering by order status does not replace checking whether the user has permission to access that order. Authentication and authorization must be enforced at the responsible layer, such as the application, identity service, or database security policies.
 
-DSL có thể cung cấp cách mô tả chính sách bảo mật, nhưng hệ thống vẫn phải kiểm tra cách chính sách được áp dụng, phạm vi tác động và khả năng vượt quyền.
+A DSL can provide ways to describe security policies, yet the system must still verify how policies are enforced, their blast radius, and potential privilege bypasses.
 
-### 4.3. Độ tin cậy và khả năng phục hồi
+### 4.3. Reliability and Resilience
 
-Một DSL có thể mô tả số bản sao, thời gian chờ hoặc chính sách thử lại. Nhưng khả năng phục hồi còn phụ thuộc vào trạng thái của dịch vụ, dữ liệu, mạng, vùng lỗi và cách xử lý khi thao tác chỉ thành công một phần.
+A DSL may describe replica counts, timeouts, or retry policies. Yet resilience also depends on the state of services, data, networks, failure domains, and how partial failures are handled.
 
-Ví dụ, tự động thử lại một yêu cầu thanh toán có thể gây thu tiền hai lần nếu dịch vụ không hỗ trợ cơ chế chống xử lý trùng lặp. Chỉ thêm một cấu hình retry không giải quyết được toàn bộ vấn đề. Cần có thiết kế phù hợp về tính lặp an toàn, mã giao dịch, trạng thái và xử lý kết quả không chắc chắn.
+For example, automatically retrying a payment request can charge twice if the service lacks idempotency mechanisms. Simply adding a retry configuration does not solve the whole problem. Proper design for idempotency, transaction keys, state tracking, and handling uncertain outcomes is required.
 
-### 4.4. Khả năng quan sát và vận hành
+### 4.4. Observability and Operations
 
-Cấu hình mô tả hệ thống không thay thế việc thu thập log, metric, trace, cảnh báo và quy trình phản ứng sự cố. Một dịch vụ có thể được triển khai thành công nhưng vẫn khó vận hành nếu không có tín hiệu để phát hiện lỗi hoặc không có hướng dẫn xử lý.
+Configuration describing a system does not replace collecting logs, metrics, traces, alerts, and incident response procedures. A service can be deployed successfully yet remain hard to operate if there are no signals to detect failures or runbooks to resolve them.
 
-Những yêu cầu này cần được thiết kế cùng hệ thống. DSL có thể hỗ trợ cấu hình một phần, nhưng trách nhiệm vận hành còn liên quan đến nền tảng và con người.
+These requirements must be designed alongside the system. A DSL may support configuring part of them, yet operational responsibility also involves the platform and people.
 
-## 5. DSL không tự hiểu đầy đủ ngữ cảnh nghiệp vụ
+## 5. A DSL Does Not Automatically Understand Full Business Context
 
-DSL chỉ có thể xử lý những khái niệm, dữ liệu và quy tắc đã được định nghĩa hoặc được cung cấp cho bộ thực thi. Nó không tự suy luận đầy đủ ý định của tổ chức hay giải quyết mọi trường hợp ngoại lệ trong hoạt động thực tế.
+A DSL can process only the concepts, data, and rules that have been defined or supplied to the execution engine. It does not automatically infer organizational intent or resolve every exception in actual operations.
 
-Ví dụ, một quy tắc có thể biểu diễn rằng đơn hàng trên một mức tiền nhất định cần được phê duyệt. Nhưng để xác định quy tắc đó có phù hợp hay không, tổ chức còn phải làm rõ:
+For example, a rule may express that orders above a certain amount require approval. Yet to determine whether that rule is appropriate, the organization must still clarify:
 
-- Mức tiền được tính trước hay sau thuế và giảm giá.
-- Ai có thẩm quyền phê duyệt.
-- Đơn hàng có nhiều loại tiền tệ được quy đổi theo tỷ giá nào.
-- Điều gì xảy ra khi người phê duyệt vắng mặt.
-- Có ngoại lệ nào dành cho khách hàng hoặc loại sản phẩm đặc biệt.
-- Quy định nào cần lưu lại để phục vụ kiểm toán.
+- Whether the amount is calculated before or after tax and discounts.
+- Who has authority to approve.
+- Which exchange rate converts multi-currency orders.
+- What happens when the approver is absent.
+- Whether exceptions exist for special customers or product categories.
+- Which details must be retained for audit purposes.
 
-Nếu các khái niệm này chưa được định nghĩa, DSL không thể tự tạo ra một chính sách chính xác. Người thiết kế cần làm rõ yêu cầu với chuyên gia miền và chuyển các quyết định đó thành quy tắc có thể kiểm tra.
+If these concepts are not yet defined, a DSL cannot invent an accurate policy on its own. Designers must clarify requirements with domain experts and turn those decisions into verifiable rules.
 
-### 5.1. Dữ liệu đầu vào có thể không đầy đủ hoặc sai
+### 5.1. Input Data May Be Incomplete or Wrong
 
-DSL có thể kiểm tra cấu trúc và kiểu dữ liệu, nhưng dữ liệu hợp lệ về mặt hình thức chưa chắc đúng về nghiệp vụ.
+A DSL can check structure and data types, yet formally valid data is not necessarily business-valid.
 
-Ví dụ, một trường ngày có thể chứa giá trị ngày hợp lệ nhưng lại là ngày giao hàng trước ngày đặt hàng. Một mã khách hàng có thể đúng định dạng nhưng không tồn tại trong hệ thống. Một đơn hàng có thể có tổng tiền hợp lệ nhưng không khớp với các dòng chi tiết.
+For example, a date field may contain a valid date that is nonetheless a delivery date earlier than the order date. A customer code may match the expected format yet not exist in the system. An order may have a valid total amount that does not match its line items.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Kiểm tra cú pháp:** câu lệnh có tuân theo cấu trúc ngôn ngữ không?
-- **Kiểm tra kiểu và cấu trúc:** giá trị có đúng kiểu, đúng trường và đúng định dạng không?
-- **Kiểm tra ràng buộc miền:** dữ liệu có thỏa mãn quy tắc nghiệp vụ không?
-- **Kiểm tra ngữ cảnh:** thao tác có phù hợp với trạng thái hiện tại và quyền của người thực hiện không?
+- **Syntax checking:** does the statement follow the language's structure?
+- **Type and structural checking:** do values match expected types, fields, and formats?
+- **Domain constraint checking:** does data satisfy business rules?
+- **Contextual checking:** is the operation appropriate given current state and user permissions?
 
-Một DSL có thể hỗ trợ nhiều mức kiểm tra, nhưng phạm vi kiểm tra phải được định nghĩa rõ. Không nên coi việc phân tích cú pháp thành công là bằng chứng dữ liệu hay nghiệp vụ đã đúng.
+A DSL can support multiple validation levels, yet the validation scope must be clearly defined. Successful parsing must never be treated as proof that data or business logic is correct.
 
-## 6. DSL không tự quản lý mọi tác động bên ngoài
+## 6. A DSL Does Not Automatically Manage All External Effects
 
-Khi thực thi, một chương trình DSL có thể cần tương tác với cơ sở dữ liệu, hệ thống tệp, API, mạng, hàng đợi thông điệp hoặc dịch vụ của bên thứ ba. DSL thường mô tả yêu cầu ở mức miền, còn việc giao tiếp thực tế do bộ thực thi, thư viện hoặc nền tảng đảm nhiệm.
+During execution, a DSL program may need to interact with databases, filesystems, APIs, networks, message queues, or third-party services. A DSL typically describes requirements at the domain level, while actual communication is handled by the execution engine, libraries, or platform.
 
-Những vấn đề có thể nằm ngoài phạm vi của DSL gồm:
+Issues that may lie outside a DSL's scope include:
 
-- Thông tin xác thực và vòng đời của khóa truy cập.
-- Kết nối mạng, DNS, proxy và chứng chỉ TLS.
-- Giới hạn tốc độ, hạn mức và chi phí của dịch vụ bên ngoài.
-- Thời gian chờ, thử lại và xử lý phản hồi không xác định.
-- Tính nhất quán giữa nhiều hệ thống.
-- Việc một thao tác đã xảy ra ở hệ thống ngoài nhưng kết quả phản hồi bị thất lạc.
+- Credentials and lifecycle of access keys.
+- Network connectivity, DNS, proxies, and TLS certificates.
+- Rate limits, quotas, and costs of external services.
+- Timeouts, retries, and handling indeterminate responses.
+- Consistency across multiple systems.
+- Cases where an operation took place on an external system but the response was lost.
 
-Ví dụ, một DSL quy trình có thể mô tả bước gửi yêu cầu đến dịch vụ vận chuyển. Câu lệnh đó không tự bảo đảm dịch vụ vận chuyển đang hoạt động, thông tin đăng nhập còn hiệu lực hoặc yêu cầu không bị xử lý hai lần.
+For example, a workflow DSL may describe a step sending a request to a shipping service. That statement does not by itself ensure the shipping service is up, credentials are valid, or the request is not processed twice.
 
-Cần xác định thành phần nào quản lý kết nối, lỗi, bảo mật và tính nhất quán. Nếu DSL che giấu toàn bộ những chi tiết này, tài liệu của nó vẫn phải giải thích hành vi khi hệ thống ngoài gặp sự cố.
+It is necessary to determine which component manages connectivity, errors, security, and consistency. Even if a DSL hides all of these details, its documentation must still explain behavior when external systems fail.
 
-## 7. DSL không tự xác định ranh giới giao dịch và tính nhất quán
+## 7. A DSL Does Not Automatically Define Transaction Boundaries and Consistency
 
-Trong các hệ thống có nhiều thao tác liên quan, kết quả đúng còn phụ thuộc vào cách các thao tác được phối hợp.
+In systems with multiple related operations, correct outcomes also depend on how operations are coordinated.
 
-Ví dụ, một quy trình đặt hàng có thể gồm:
+For example, an ordering workflow may include:
 
-1. Tạo đơn hàng.
-2. Giữ hàng trong kho.
-3. Thu tiền.
-4. Tạo yêu cầu vận chuyển.
-5. Gửi thông báo cho khách hàng.
+1. Creating the order.
+2. Reserving inventory.
+3. Collecting payment.
+4. Creating a shipping request.
+5. Sending a customer notification.
 
-Nếu bước thu tiền thành công nhưng bước tạo vận chuyển thất bại, hệ thống phải quyết định giữ đơn hàng ở trạng thái nào, có hoàn tiền hay thử lại, và làm sao tránh tạo hai yêu cầu vận chuyển.
+If payment collection succeeds while creating the shipment fails, the system must decide which state to keep the order in, whether to refund or retry, and how to avoid creating duplicate shipping requests.
 
-Một DSL có thể mô tả thứ tự các bước hoặc một số chính sách giao dịch. Nhưng khả năng bảo đảm tính nguyên tử, cô lập, nhất quán và bền vững phụ thuộc vào mô hình giao dịch và nền tảng thực thi. Giao dịch cơ sở dữ liệu thường chỉ bao phủ một ranh giới tài nguyên nhất định; nó không tự động tạo thành giao dịch nguyên tử trên nhiều dịch vụ độc lập.
+A DSL may describe step ordering or certain transaction policies. Yet guarantees of atomicity, isolation, consistency, and durability depend on the transaction model and execution platform. A database transaction typically covers only a single resource boundary; it does not automatically form an atomic transaction across multiple independent services.
 
-Với quy trình phân tán, hệ thống có thể cần cơ chế như saga, thao tác bù, khóa chống trùng lặp, outbox hoặc xử lý sự kiện. Việc chọn cơ chế phù hợp là quyết định kiến trúc và nghiệp vụ, không chỉ là vấn đề cú pháp DSL.
+For distributed workflows, the system may need mechanisms such as sagas, compensating actions, idempotency keys, outbox patterns, or event processing. Choosing the right mechanism is an architectural and business decision, not merely a DSL syntax issue.
 
-## 8. DSL không tự thay thế kiểm thử, tài liệu và quy trình phát triển
+## 8. A DSL Does Not Replace Testing, Documentation, and Development Workflows
 
-Một DSL có thể giúp mô tả yêu cầu nhất quán và cho phép kiểm tra cấu hình. Tuy nhiên, nó không tự chứng minh toàn bộ hệ thống hoạt động đúng.
+A DSL can help express requirements consistently and enable configuration checks. However, it does not by itself prove that the entire system operates correctly.
 
-Cần xem xét các hoạt động bổ trợ:
+Supporting activities must be considered:
 
-- **Kiểm thử đơn vị:** kiểm tra logic hoặc thành phần ở phạm vi nhỏ.
-- **Kiểm thử tích hợp:** kiểm tra tương tác giữa DSL, bộ thực thi và hệ thống bên ngoài.
-- **Kiểm thử đầu cuối:** xác minh quy trình thực tế từ đầu đến cuối.
-- **Kiểm tra bảo mật:** xác minh quyền, dữ liệu nhạy cảm và các đường truy cập.
-- **Kiểm tra hiệu năng:** đo thời gian phản hồi, thông lượng và mức sử dụng tài nguyên.
-- **Quản lý phiên bản:** theo dõi thay đổi của DSL, cấu hình và ngữ nghĩa.
-- **Tài liệu vận hành:** giải thích cách triển khai, giám sát và khôi phục khi có lỗi.
+- **Unit testing:** verifying logic or components in small scope.
+- **Integration testing:** verifying interactions among the DSL, execution engine, and external systems.
+- **End-to-end testing:** verifying actual workflows from start to finish.
+- **Security testing:** verifying permissions, sensitive data protection, and access paths.
+- **Performance testing:** measuring response times, throughput, and resource utilization.
+- **Version management:** tracking changes to the DSL, configurations, and semantics.
+- **Operational documentation:** explaining how to deploy, monitor, and recover from failures.
 
-Ví dụ, cấu hình CI có thể mô tả các bước chạy kiểm thử, nhưng bản thân cấu hình không bảo đảm các kiểm thử đó bao phủ đủ trường hợp. Một cấu hình triển khai có thể hợp lệ nhưng vẫn gây gián đoạn nếu thay đổi không tương thích với phiên bản ứng dụng hoặc dữ liệu hiện có.
+For example, CI configuration can describe steps for running tests, yet the configuration itself does not guarantee those tests cover enough cases. A deployment configuration may be valid yet still cause outages if changes are incompatible with the application version or existing data.
 
-DSL là một phần của quy trình phát triển. Chất lượng cuối cùng cần được xác minh bằng kiểm thử và vận hành thực tế.
+A DSL is part of the development process. Final quality must be verified through testing and real-world operation.
 
-## 9. Những dấu hiệu cho thấy một yêu cầu nằm ngoài DSL
+## 9. Signs That a Requirement Lies Outside the DSL
 
-Khi sử dụng DSL, có thể nhận biết yêu cầu vượt khỏi phạm vi hiện tại qua một số dấu hiệu:
+When using a DSL, requirements exceeding the current scope can be recognized through several signs:
 
-| Dấu hiệu | Vấn đề có thể gặp | Hướng xử lý |
+| Sign | Potential issue | Remedy |
 | --- | --- | --- |
-| Cần khái niệm không tồn tại trong DSL | Không có cách diễn đạt có ngữ nghĩa rõ ràng | Xem xét mở rộng DSL nếu khái niệm thuộc miền |
-| Phải viết nhiều đoạn mã vòng quanh một cấu hình đơn giản | DSL thiếu điểm tích hợp hoặc khả năng mở rộng phù hợp | Dùng API, plugin hoặc ngôn ngữ chủ |
-| Cùng một DSL bị dùng để điều khiển nhiều miền không liên quan | Phạm vi ngôn ngữ quá rộng và khó hiểu | Chia thành DSL nhỏ hoặc xác định ranh giới mô-đun |
-| Câu lệnh hợp lệ nhưng kết quả sai về nghiệp vụ | Thiếu ràng buộc hoặc thiếu ngữ cảnh | Bổ sung quy tắc miền và kiểm tra dữ liệu |
-| Cấu hình thành công nhưng hệ thống vẫn không đáp ứng yêu cầu vận hành | Thiếu kiểm tra phi chức năng hoặc năng lực nền tảng | Bổ sung giám sát, kiểm thử và chính sách vận hành |
-| Không thể xử lý lỗi của hệ thống ngoài | Trách nhiệm tích hợp chưa rõ | Định nghĩa timeout, retry, bù trừ và xử lý trạng thái không chắc chắn |
-| Người dùng phải thường xuyên thoát khỏi DSL để viết mã tổng quát | DSL không còn phù hợp với phần lớn tác vụ đang yêu cầu | Cân nhắc dùng ngôn ngữ đa dụng hoặc thiết kế lại ranh giới |
+| Need a concept absent from the DSL | No expression with clear semantics exists | Consider extending the DSL if the concept belongs to the domain |
+| Must write extensive workaround code around a simple config | DSL lacks suitable integration points or extensibility | Use an API, plugin, or host language |
+| Same DSL is used to drive multiple unrelated domains | Language scope is too broad and hard to understand | Split into smaller DSLs or define module boundaries |
+| Valid statement yields business-wrong results | Missing constraints or missing context | Add domain rules and data validation |
+| Configuration succeeds yet system fails operational requirements | Missing non-functional checks or platform capacity | Add monitoring, testing, and operational policies |
+| Cannot handle external system failures | Integration responsibilities are unclear | Define timeouts, retries, compensation, and indeterminate-state handling |
+| Users frequently escape the DSL to write general-purpose code | DSL no longer fits the majority of requested tasks | Consider a general-purpose language or redesign boundaries |
 
-Không phải mọi dấu hiệu đều yêu cầu mở rộng DSL. Nếu yêu cầu chỉ là một thao tác hiếm gặp và thuộc trách nhiệm của thành phần khác, gọi API hoặc dùng một công cụ chuyên biệt thường hợp lý hơn.
+Not every sign calls for extending the DSL. If a requirement is a rare operation belonging to another component's responsibility, calling an API or using a specialized tool is often more reasonable.
 
-## 10. Cách thiết kế ranh giới DSL
+## 10. How to Design DSL Boundaries
 
-Khi xây dựng DSL, cần xác định phạm vi ngay từ đầu và ghi lại những phần được hỗ trợ, những phần được ủy quyền và những phần nằm ngoài mục tiêu.
+When building a DSL, define scope from the beginning and document what is supported, what is delegated, and what lies outside its goals.
 
-### 10.1. Xác định người dùng và công việc chính
+### 10.1. Identify Users and Primary Tasks
 
-Trả lời các câu hỏi:
+Answer the following questions:
 
-- Ai sẽ viết và đọc DSL?
-- Họ đang giải quyết công việc nào?
-- Những khái niệm nào xuất hiện thường xuyên?
-- Kết quả nào cần được kiểm tra hoặc thực thi?
-- Những thao tác nào cần quyền hạn đặc biệt?
+- Who will write and read the DSL?
+- What tasks are they solving?
+- Which concepts appear frequently?
+- What outputs need to be validated or executed?
+- Which operations require special permissions?
 
-Một DSL cho chuyên viên phân tích dữ liệu có thể ưu tiên truy vấn và biến đổi dữ liệu. DSL cho kỹ sư hạ tầng có thể ưu tiên tài nguyên và phụ thuộc. Không nên đưa toàn bộ cú pháp của ngôn ngữ đa dụng vào DSL chỉ vì có thể làm được.
+A DSL for data analysts may prioritize queries and data transformations. A DSL for infrastructure engineers may prioritize resources and dependencies. Do not bring an entire general-purpose language's syntax into a DSL simply because it is possible.
 
-### 10.2. Viết rõ phần hỗ trợ và phần không hỗ trợ
+### 10.2. Explicitly Document Supported and Unsupported Parts
 
-Tài liệu ngôn ngữ nên nêu rõ:
+Language documentation should clearly state:
 
-- Các đối tượng, câu lệnh và kiểu dữ liệu được hỗ trợ.
-- Các ràng buộc và quy tắc đánh giá.
-- Các hành động có tác động phụ.
-- Các giới hạn về tài nguyên, môi trường và tích hợp.
-- Cách xử lý cú pháp hoặc tính năng không được hỗ trợ.
-- Những trách nhiệm được giao cho host language, runtime hoặc dịch vụ khác.
+- Supported objects, statements, and data types.
+- Constraints and evaluation rules.
+- Actions with side effects.
+- Limits regarding resources, environments, and integration.
+- How unsupported syntax or features are handled.
+- Responsibilities delegated to the host language, runtime, or other services.
 
-Thông báo lỗi cần chỉ ra vị trí và nguyên nhân để người dùng biết câu lệnh sai cú pháp, sai kiểu, vi phạm quy tắc miền hay yêu cầu một khả năng không tồn tại.
+Error messages should indicate location and cause so users know whether a statement has a syntax error, type error, domain rule violation, or requests a nonexistent capability.
 
-### 10.3. Chọn cơ chế mở rộng phù hợp
+### 10.3. Choose Suitable Extension Mechanisms
 
-Có một số cách kết nối DSL với phần còn lại của hệ thống:
+There are several ways to connect a DSL with the rest of the system:
 
-**Dùng API hoặc thư viện:** DSL giữ phạm vi nhỏ; ứng dụng gọi API để thực hiện những tác vụ tổng quát hoặc thuộc miền khác.
+**Use APIs or libraries:** keep the DSL scope small; the application calls APIs to perform general-purpose tasks or tasks in other domains.
 
-**Nhúng DSL trong ngôn ngữ chủ:** dùng cú pháp DSL cho phần mô tả miền và ngôn ngữ chủ cho logic điều khiển, tích hợp hoặc xử lý ngoại lệ.
+**Embed the DSL in a host language:** use DSL syntax for domain descriptions and the host language for control logic, integration, or exception handling.
 
-**Dùng plugin hoặc extension:** cho phép bổ sung khả năng theo mô-đun, có hợp đồng rõ ràng về kiểu dữ liệu, vòng đời và quyền thực thi.
+**Use plugins or extensions:** allow adding capabilities modularly, with clear contracts for data types, lifecycle, and execution permissions.
 
-**Kết hợp nhiều DSL:** mỗi DSL phụ trách một miền, sau đó được điều phối bởi một lớp tích hợp hoặc quy trình cấp cao hơn.
+**Combine multiple DSLs:** each DSL handles one domain, and an integration layer or higher-level workflow coordinates them.
 
-Không có cơ chế nào phù hợp với mọi hệ thống. Lựa chọn phụ thuộc vào người dùng, mức độ phức tạp, yêu cầu an toàn và cách triển khai.
+No single mechanism fits every system. The choice depends on users, complexity, safety requirements, and deployment approach.
 
-### 10.4. Tránh mở rộng vô hạn
+### 10.4. Avoid Unbounded Expansion
 
-Mỗi tính năng mới đều làm tăng chi phí thiết kế cú pháp, định nghĩa ngữ nghĩa, kiểm thử, tài liệu và tương thích ngược. Trước khi thêm một khả năng, hãy xác định:
+Every new feature adds design cost for syntax, semantic definition, testing, documentation, and backward compatibility. Before adding a capability, determine:
 
-- Có nhiều người dùng cần khả năng này không?
-- Nó có thuộc cùng miền bài toán không?
-- Có thể giải quyết bằng API hoặc plugin hiện có không?
-- Nó có tạo ra cách diễn đạt mơ hồ hoặc xung đột không?
-- Bộ thực thi có thể hỗ trợ và kiểm thử hành vi đó một cách đáng tin cậy không?
+- Do many users need this capability?
+- Does it belong to the same problem domain?
+- Can it be solved with existing APIs or plugins?
+- Does it create ambiguous expressions or conflicts?
+- Can the execution engine reliably support and test that behavior?
 
-Một DSL tập trung với ranh giới tốt thường dễ học và duy trì hơn một DSL cố gắng trở thành công cụ cho mọi việc.
+A focused DSL with good boundaries is generally easier to learn and maintain than a DSL attempting to become a tool for everything.
 
-## 11. Ví dụ tổng hợp: DSL truy vấn trong hệ thống thương mại điện tử
+## 11. Comprehensive Example: Query DSL in an E-Commerce System
 
-Giả sử nhóm phát triển xây dựng một DSL nội bộ cho nhân viên phân tích dữ liệu. DSL cho phép chọn tập dữ liệu, lọc đơn hàng, nhóm theo khách hàng và tính tổng doanh thu.
+Suppose a development team builds an internal DSL for data analysts. The DSL allows selecting datasets, filtering orders, grouping by customer, and summing revenue.
 
-Một mô tả giả định có thể như sau:
+A hypothetical description might look like this:
 
 ~~~text
 dataset orders
@@ -323,27 +323,26 @@ calculate revenue = sum(total)
 sort by revenue descending
 ~~~
 
-DSL này có thể bao phủ việc truy xuất và tổng hợp dữ liệu đơn hàng. Để hệ thống sử dụng được trong môi trường thật, còn nhiều trách nhiệm cần xử lý:
+This DSL can cover querying and aggregating order data. For the system to be usable in a real environment, many responsibilities remain to be handled:
 
-| Trách nhiệm | DSL truy vấn có thể làm gì? | Thành phần thường đảm nhiệm |
+| Responsibility | What can the query DSL do? | Component typically responsible |
 | --- | --- | --- |
-| Chọn và tổng hợp dữ liệu | Diễn đạt tập dữ liệu, điều kiện và phép tính | Bộ thực thi truy vấn và cơ sở dữ liệu |
-| Xác thực người dùng | Có thể tham chiếu vai trò hoặc chính sách nếu được thiết kế | Hệ thống định danh và phân quyền |
-| Bảo vệ dữ liệu nhạy cảm | Có thể hỗ trợ quy tắc lọc hoặc che dữ liệu | Lớp bảo mật, chính sách dữ liệu và cơ sở dữ liệu |
-| Hiển thị báo cáo | Không phải mục tiêu chính của DSL truy vấn | Ứng dụng báo cáo hoặc giao diện |
-| Lập lịch chạy báo cáo | Có thể mô tả tham số lịch nếu DSL hỗ trợ | Bộ lập lịch hoặc hệ thống workflow |
-| Gửi báo cáo qua email | Có thể yêu cầu một hành động nếu có tích hợp | Dịch vụ email và bộ điều phối |
-| Theo dõi lỗi và hiệu năng | Có thể cung cấp thông tin thực thi | Hệ thống log, metric, trace và giám sát |
+| Selecting and aggregating data | Express datasets, conditions, and calculations | Query execution engine and database |
+| User authentication | May reference roles or policies if designed to | Identity and access control system |
+| Protecting sensitive data | May support filtering or masking rules | Security layer, data policies, and database |
+| Rendering reports | Not the primary goal of a query DSL | Reporting application or UI |
+| Scheduling report runs | May describe schedule parameters if supported by DSL | Scheduler or workflow system |
+| Emailing reports | May request an action if integrated | Email service and orchestrator |
+| Tracking errors and performance | May emit execution telemetry | Logging, metrics, tracing, and monitoring systems |
 
-Bảng trên phân biệt khả năng diễn đạt với trách nhiệm thực thi. Một sản phẩm có thể tích hợp tất cả chức năng vào cùng giao diện, nhưng điều đó không làm cho chúng tự động thuộc về ngữ nghĩa của DSL truy vấn.
+The table above separates expressive capability from execution responsibility. A product may integrate all these features into a single interface, yet that does not automatically make them part of the query DSL's semantics.
 
-Nếu nhóm quyết định bổ sung cú pháp gửi báo cáo qua email, cần xác định rõ đây là một phần mở rộng của DSL hay một bước trong DSL workflow riêng. Cần quy định người dùng nào được phép gửi, địa chỉ nhận được kiểm tra ra sao, dữ liệu nhạy cảm được xử lý thế nào và hành vi khi dịch vụ email lỗi. Chỉ thêm một từ khóa send không giải quyết những yêu cầu này.
+If the team decides to add syntax for emailing reports, they must clearly decide whether this is an extension of the DSL or a step in a separate workflow DSL. They must specify which users are permitted to send, how recipient addresses are validated, how sensitive data is handled, and how failures in the email service behave. Simply adding a `send` keyword does not address these requirements.
 
-## 12. Kết luận
+## 12. Conclusion
 
-DSL có giá trị vì tập trung vào một miền bài toán và cung cấp cách diễn đạt gần với khái niệm của miền đó. Phạm vi của nó không mặc nhiên bao gồm toàn bộ logic ứng dụng, các miền nghiệp vụ lân cận, yêu cầu phi chức năng, tích hợp hệ thống, vận hành và quyết định của con người.
+A DSL is valuable because it focuses on a single problem domain and provides expressions close to that domain's concepts. Its scope does not implicitly encompass all application logic, adjacent business domains, non-functional requirements, system integration, operations, and human decisions.
 
-Một DSL có thể mở rộng hoặc kết hợp với ngôn ngữ đa dụng, API, plugin và các DSL khác. Khi làm vậy, cần chỉ rõ ai chịu trách nhiệm cho từng phần, ngữ nghĩa nào được bảo đảm và giới hạn nào vẫn tồn tại.
+A DSL can be extended or combined with general-purpose languages, APIs, plugins, and other DSLs. When doing so, clearly state who is responsible for each part, which semantics are guaranteed, and which limits remain.
 
-Khi gặp một yêu cầu mới, hãy xác định nó có thuộc miền mà DSL phục vụ hay không, DSL có đủ thông tin để diễn đạt chính xác hay không, và thành phần nào chịu trách nhiệm thực thi. Nếu yêu cầu nằm ngoài phạm vi, hãy chuyển nó đến công cụ hoặc thành phần phù hợp; chỉ mở rộng DSL khi khả năng mới thực sự phục vụ miền và có thể được định nghĩa, kiểm thử, duy trì rõ ràng.
-
+When encountering a new requirement, determine whether it belongs to the domain the DSL serves, whether the DSL has sufficient information to express it accurately, and which component is responsible for execution. If the requirement lies outside scope, route it to the appropriate tool or component; extend the DSL only when the new capability truly serves the domain and can be clearly defined, tested, and maintained.

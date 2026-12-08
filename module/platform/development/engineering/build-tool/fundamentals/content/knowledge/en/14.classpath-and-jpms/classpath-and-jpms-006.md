@@ -1,21 +1,21 @@
-# Tài nguyên trên classpath và khác biệt với tệp ngoài hệ thống
+# Classpath Resources and How They Differ from External Filesystem Files
 
-Ứng dụng Java thường cần đọc dữ liệu ngoài mã nguồn: file cấu hình mặc định, thông điệp, template, schema, ảnh, file SQL hoặc dữ liệu mẫu cho kiểm thử. Một số dữ liệu được đóng gói cùng ứng dụng trong thư mục tài nguyên và JAR; một số khác nằm bên ngoài ứng dụng, chẳng hạn file cấu hình do người vận hành cung cấp trên máy chủ.
+Java applications often need to read data outside source code: default configuration files, messages, templates, schemas, images, SQL scripts, or sample test data. Some data is packaged with the application inside resource directories and JARs; other data resides outside the application, such as configuration files supplied by operators on a server.
 
-Hai loại dữ liệu này có cách truy cập khác nhau. **Tài nguyên trên classpath (classpath resource)** được tìm thông qua class loader hoặc module chứa lớp. **Tệp ngoài hệ thống (external filesystem file)** được truy cập bằng đường dẫn của hệ điều hành qua API như `Path` và `Files`. Nhầm lẫn hai khái niệm thường dẫn đến lỗi chỉ xuất hiện sau khi đóng gói JAR, lỗi đường dẫn khi chạy từ thư mục khác hoặc không thể cập nhật cấu hình sau khi triển khai.
+These two kinds of data are accessed differently. **Classpath resources** are located through a class loader or the module containing a class. **External filesystem files** are accessed using OS paths via APIs such as `Path` and `Files`. Confusing the two concepts commonly leads to bugs that appear only after packaging a JAR, path errors when launching from a different working directory, or configurations that cannot be updated after deployment.
 
-## 1. Tài nguyên là gì và được đặt ở đâu?
+## 1. What are resources and where are they placed?
 
-Tài nguyên là dữ liệu mà chương trình cần sử dụng nhưng không phải mã nguồn Java được biên dịch thành `.class`. Ví dụ:
+Resources are data that a program needs to use other than Java source code compiled into `.class` files. Examples include:
 
-- `application.properties` hoặc `messages.properties`.
-- File JSON, XML, YAML hoặc CSV chứa dữ liệu khởi tạo.
-- Template HTML, email hoặc báo cáo.
-- Schema JSON, XSD, file SQL và migration script.
-- Hình ảnh, biểu tượng, font hoặc dữ liệu nhị phân.
-- File cấu hình mặc định và dữ liệu fixture dùng trong kiểm thử.
+- `application.properties` or `messages.properties`.
+- JSON, XML, YAML, or CSV files containing initialization data.
+- HTML, email, or report templates.
+- JSON or XSD schemas, SQL files, and migration scripts.
+- Images, icons, fonts, or binary data.
+- Default configuration files and fixture data used in tests.
 
-Trong dự án Java dùng quy ước Gradle Java plugin hoặc Maven, tài nguyên thường nằm trong các thư mục:
+In a Java project following Gradle Java plugin or Maven conventions, resources typically reside in:
 
 ```text
 src/
@@ -33,21 +33,21 @@ src/
         └── fixtures/sample-user.json
 ```
 
-`src/main/resources` chứa tài nguyên của ứng dụng chính. `src/test/resources` chứa tài nguyên dành cho kiểm thử. Build tool sao chép các tài nguyên này vào thư mục đầu ra tương ứng để chúng xuất hiện trên classpath của source set.
+`src/main/resources` holds resources for the main application. `src/test/resources` holds resources for tests. Build tools copy these resources into the corresponding output directories so they appear on the source set's classpath.
 
-Với Gradle Java plugin, đầu ra mặc định thường là:
+With the Gradle Java plugin, default outputs are typically:
 
 ```text
 build/
-├── classes/java/main/       # Các file .class của mã nguồn chính
-├── resources/main/          # Tài nguyên chính đã được xử lý
-├── classes/java/test/       # Các file .class của mã nguồn kiểm thử
-└── resources/test/          # Tài nguyên kiểm thử đã được xử lý
+├── classes/java/main/       # .class files of main source code
+├── resources/main/          # Processed main resources
+├── classes/java/test/       # .class files of test source code
+└── resources/test/          # Processed test resources
 ```
 
-Với Maven, tài nguyên chính thường được sao chép vào `target/classes`, còn tài nguyên kiểm thử vào `target/test-classes`. Các thư mục đầu ra có thể thay đổi nếu build được cấu hình khác.
+With Maven, main resources are usually copied into `target/classes`, and test resources into `target/test-classes`. Output directories may change if the build is configured differently.
 
-Khi đóng gói JAR, các tài nguyên chính thường được đưa vào archive cùng với bytecode. Ví dụ:
+When packaging a JAR, main resources are typically placed into the archive alongside bytecode. For example:
 
 ```text
 order-service-1.0.0.jar
@@ -63,34 +63,34 @@ order-service-1.0.0.jar
     └── welcome.html
 ```
 
-Trong JAR, tài nguyên nằm ở đường dẫn tương đối tính từ gốc archive. Chúng không còn nhất thiết là những file riêng lẻ trong một thư mục mà chương trình có thể sửa trực tiếp.
+Inside a JAR, resources reside at paths relative to the archive root. They are no longer necessarily individual files in a directory that the program can modify directly.
 
-## 2. Classpath resource khác tệp hệ thống như thế nào?
+## 2. How do classpath resources differ from filesystem files?
 
-| Đặc điểm | Tài nguyên trên classpath | Tệp ngoài hệ thống |
+| Characteristic | Classpath resource | External filesystem file |
 |---|---|---|
-| Cách định vị | Tên tài nguyên được tìm qua class loader hoặc module | Đường dẫn `Path` của hệ điều hành |
-| API thường dùng | `Class.getResource`, `ClassLoader.getResource`, `getResourceAsStream` | `Path`, `Files`, `File` |
-| Nguồn dữ liệu | Thư mục classpath, JAR hoặc module | Thư mục, ổ đĩa, volume hoặc filesystem được mount |
-| Khi đóng gói JAR | Có thể nằm bên trong JAR | Thường vẫn nằm ở vị trí bên ngoài do môi trường triển khai quản lý |
-| Khả năng ghi | Thông thường chỉ đọc; không nên giả định ghi được | Có thể đọc/ghi nếu quyền và filesystem cho phép |
-| Phụ thuộc thư mục làm việc | Không cần dựa vào current working directory | Đường dẫn tương đối thường phụ thuộc current working directory |
-| Mục đích phù hợp | Mặc định, template, schema, dữ liệu bất biến đi cùng ứng dụng | Cấu hình triển khai, dữ liệu thay đổi, log, upload và file do người dùng cung cấp |
+| How located | Resource name looked up via class loader or module | OS `Path` |
+| Common APIs | `Class.getResource`, `ClassLoader.getResource`, `getResourceAsStream` | `Path`, `Files`, `File` |
+| Data source | Classpath directories, JARs, or modules | Directories, disks, volumes, or mounted filesystems |
+| When packaged in JAR | May live inside the JAR | Typically remains in an external location managed by the deployment environment |
+| Writability | Normally read-only; do not assume writability | Readable/writable if permissions and filesystem allow |
+| Working directory dependence | Does not need to rely on current working directory | Relative paths usually depend on current working directory |
+| Suitable purpose | Defaults, templates, schemas, immutable data shipped with the app | Deployment config, mutable data, logs, uploads, and user-supplied files |
 
-Ví dụ, `config/defaults.json` nằm trong `src/main/resources` là tài nguyên classpath. Còn `/etc/order-service/application.properties` trên máy Linux là file hệ thống bên ngoài. Dù cả hai đều là file văn bản, cách tìm và vòng đời của chúng khác nhau.
+For instance, `config/defaults.json` in `src/main/resources` is a classpath resource. Meanwhile, `/etc/order-service/application.properties` on a Linux machine is an external filesystem file. Even though both are text files, how they are located and their lifecycles differ.
 
-Một nguyên tắc dễ nhớ: nếu dữ liệu được đóng gói như một phần của ứng dụng và chỉ cần đọc, hãy xem nó như resource. Nếu dữ liệu do người triển khai hoặc người dùng quản lý bên ngoài artifact, hãy truy cập bằng filesystem path.
+An easy rule to remember: if data is packaged as part of the application and only needs to be read, treat it as a resource. If data is managed by operators or users outside the artifact, access it via a filesystem path.
 
-## 3. Tìm tài nguyên bằng Class
+## 3. Locating resources using Class
 
 ### 3.1. `Class.getResource`
 
-`Class.getResource(String name)` tìm tài nguyên theo vị trí của lớp được gọi. Cách diễn giải tên phụ thuộc vào ký tự đầu tiên:
+`Class.getResource(String name)` searches for a resource relative to the class on which it is called. How the name is interpreted depends on its first character:
 
-- Nếu tên bắt đầu bằng `/`, đường dẫn được tính từ gốc resource/classpath.
-- Nếu tên không bắt đầu bằng `/`, đường dẫn được tính tương đối với package của lớp.
+- If the name starts with `/`, the path is resolved from the resource/classpath root.
+- If the name does not start with `/`, the path is resolved relative to the class's package.
 
-Giả sử lớp nằm ở package `com.example.config`:
+Suppose the class is in package `com.example.config`:
 
 ```java
 package com.example.config;
@@ -103,20 +103,20 @@ public class Settings {
 }
 ```
 
-Hai lời gọi tìm hai vị trí khác nhau:
+The two calls search two different locations:
 
-| Lời gọi | Đường dẫn được tìm |
+| Call | Path searched |
 |---|---|
 | `Settings.class.getResource("defaults.properties")` | `com/example/config/defaults.properties` |
-| `Settings.class.getResource("/config/defaults.properties")` | `config/defaults.properties` từ gốc resource |
+| `Settings.class.getResource("/config/defaults.properties")` | `config/defaults.properties` from the resource root |
 
-Nếu file nằm tại `src/main/resources/com/example/config/defaults.properties`, lời gọi tương đối đầu tiên phù hợp. Nếu file nằm tại `src/main/resources/config/defaults.properties`, lời gọi bắt đầu bằng `/` phù hợp.
+If the file is at `src/main/resources/com/example/config/defaults.properties`, the first relative call matches. If the file is at `src/main/resources/config/defaults.properties`, the call starting with `/` matches.
 
-`getResource` trả về `URL` nếu tìm thấy, hoặc `null` nếu không có resource tương ứng. Vì vậy cần xử lý trường hợp thiếu tài nguyên thay vì giả định luôn tìm thấy.
+`getResource` returns a `URL` if found, or `null` if no matching resource exists. Therefore, always handle the missing-resource case rather than assuming it is always found.
 
-### 3.2. Đọc dữ liệu bằng `getResourceAsStream`
+### 3.2. Reading data with `getResourceAsStream`
 
-Nếu mục tiêu là đọc nội dung, `Class.getResourceAsStream` thường thuận tiện hơn vì trả về `InputStream`:
+If your goal is to read content, `Class.getResourceAsStream` is often more convenient because it returns an `InputStream`:
 
 ```java
 package com.example.config;
@@ -143,9 +143,9 @@ public class Settings {
 }
 ```
 
-`try-with-resources` bảo đảm stream được đóng ngay cả khi đọc dữ liệu xảy ra exception. Nếu resource không tồn tại, `getResourceAsStream` trả về `null`, vì vậy ví dụ kiểm tra và báo lỗi rõ ràng.
+`try-with-resources` ensures the stream is closed even if an exception occurs while reading. If the resource does not exist, `getResourceAsStream` returns `null`, so the example checks for it and reports a clear error.
 
-Với file văn bản UTF-8, nên dùng `InputStreamReader` và chỉ định charset rõ ràng:
+For UTF-8 text files, use `InputStreamReader` with an explicit charset:
 
 ```java
 import java.io.BufferedReader;
@@ -167,13 +167,13 @@ public String readTemplate() throws IOException {
 }
 ```
 
-Với dữ liệu nhị phân như ảnh hoặc file PDF, giữ dữ liệu dưới dạng byte stream hoặc byte array; không chuyển tùy tiện sang `String`.
+For binary data such as images or PDF files, keep the data as a byte stream or byte array; do not arbitrarily convert it to a `String`.
 
-## 4. Tìm tài nguyên bằng ClassLoader
+## 4. Locating resources using ClassLoader
 
 ### 4.1. `ClassLoader.getResource`
 
-`ClassLoader.getResource(String name)` tìm resource bằng tên tính từ gốc classpath. Khác với `Class.getResource`, tên truyền vào không dùng dấu `/` ở đầu.
+`ClassLoader.getResource(String name)` searches for a resource by a name resolved from the classpath root. Unlike `Class.getResource`, the name passed in must not have a leading `/`.
 
 ```java
 ClassLoader loader = Thread.currentThread().getContextClassLoader();
@@ -184,7 +184,7 @@ if (url == null) {
 }
 ```
 
-Nếu dùng `Settings.class.getClassLoader()`, resource cũng được tìm theo tên từ gốc classpath:
+If using `Settings.class.getClassLoader()`, the resource is also looked up by name from the classpath root:
 
 ```java
 var loader = Settings.class.getClassLoader();
@@ -192,56 +192,56 @@ try (var input = loader.getResourceAsStream("config/defaults.properties")) {
     if (input == null) {
         throw new IllegalStateException("Missing config/defaults.properties");
     }
-    // Đọc input stream
+    // Read input stream
 }
 ```
 
-Không thêm dấu `/` đầu tên resource khi gọi `ClassLoader.getResource` hoặc `getResourceAsStream`. Ví dụ `"config/defaults.properties"` là cách viết phù hợp; `"/config/defaults.properties"` thường sẽ không tìm thấy như mong muốn.
+Do not add a leading `/` to the resource name when calling `ClassLoader.getResource` or `getResourceAsStream`. For example, `"config/defaults.properties"` is the right form; `"/config/defaults.properties"` will typically not be found as intended.
 
-### 4.2. Chọn Class hay ClassLoader?
+### 4.2. Choosing Class or ClassLoader?
 
-| API | Cách viết tên | Phạm vi tìm kiếm |
+| API | Name syntax | Search scope |
 |---|---|---|
-| `SomeClass.class.getResource("name")` | Tương đối với package của lớp | Resource theo ngữ cảnh lớp |
-| `SomeClass.class.getResource("/path/name")` | Từ gốc resource | Resource theo ngữ cảnh lớp |
-| `classLoader.getResource("path/name")` | Luôn từ gốc classpath, không có `/` đầu | Resource mà class loader có thể nhìn thấy |
+| `SomeClass.class.getResource("name")` | Relative to the class's package | Resource in the class's context |
+| `SomeClass.class.getResource("/path/name")` | From the resource root | Resource in the class's context |
+| `classLoader.getResource("path/name")` | Always from the classpath root, no leading `/` | Resources visible to that class loader |
 
-Nếu resource thuộc về một lớp cụ thể, `SomeClass.class.getResourceAsStream(...)` thường dễ đọc vì tên tương đối có thể đi cùng package của lớp. Nếu đang viết framework hoặc cần tìm resource theo quy ước class loader, API `ClassLoader` có thể phù hợp.
+If a resource belongs to a specific class, `SomeClass.class.getResourceAsStream(...)` is often easier to read because relative names stay anchored to the class's package. If you are writing a framework or need to look up resources by class loader conventions, the `ClassLoader` API may be appropriate.
 
-`Thread.currentThread().getContextClassLoader()` thường được dùng trong framework, container hoặc thư viện cần dùng class loader do môi trường gọi cung cấp. Trong ứng dụng đơn giản, class loader của một lớp cụ thể thường dễ dự đoán hơn. Không nên thay class loader tùy tiện khi chưa hiểu môi trường nạp lớp.
+`Thread.currentThread().getContextClassLoader()` is commonly used in frameworks, containers, or libraries that need to use the class loader supplied by the calling environment. In simple applications, a specific class's loader is usually more predictable. Avoid changing class loaders arbitrarily without understanding the class-loading environment.
 
-## 5. Vì sao không nên chuyển mọi classpath resource thành File?
+## 5. Why you should not convert every classpath resource into a File
 
-Khi chạy từ IDE, resource thường nằm trong một thư mục như `build/resources/main` hoặc `target/classes`. Khi đó URL có thể dùng giao thức `file:` và có thể chuyển thành `Path`. Nhưng sau khi đóng gói, resource có thể nằm bên trong JAR:
+When running from an IDE, resources often reside in a directory such as `build/resources/main` or `target/classes`. In that case, the URL may use the `file:` protocol and can be converted to a `Path`. However, once packaged, the resource may live inside a JAR:
 
 ```text
 jar:file:/opt/apps/order-service.jar!/config/defaults.properties
 ```
 
-Đây là URL với giao thức `jar:`, không phải một đường dẫn file độc lập mà `new File(...)` có thể mở trực tiếp.
+This is a URL with the `jar:` protocol, not a standalone file path that `new File(...)` can open directly.
 
-Ví dụ dễ gây lỗi:
+Error-prone example:
 
 ```java
-// Không an toàn cho resource nằm trong JAR
+// Unsafe for resources residing inside a JAR
 var url = getClass().getResource("/config/defaults.properties");
 File file = new File(url.getFile());
 ```
 
-Đoạn mã có thể chạy trong IDE nhưng thất bại sau khi ứng dụng được đóng gói. Ngay cả khi URL dùng `file:`, `url.getFile()` còn có thể chứa ký tự đã encode hoặc khoảng trắng; không nên tự phân tích chuỗi URL thành đường dẫn.
+This code may run in the IDE yet fail after the application is packaged. Even when the URL uses `file:`, `url.getFile()` may contain encoded characters or spaces; do not manually parse URL strings into file paths.
 
-Nếu chỉ cần đọc nội dung, hãy dùng stream:
+If you only need to read the contents, use a stream:
 
 ```java
 try (var input = getClass().getResourceAsStream("/config/defaults.properties")) {
     if (input == null) {
         throw new IllegalStateException("Resource not found");
     }
-    // Đọc dữ liệu trực tiếp từ stream
+    // Read data directly from the stream
 }
 ```
 
-Nếu thực sự cần một `Path` để gọi API yêu cầu đường dẫn file, trước tiên phải biết resource có phải file vật lý hay không. Với URL `file:`, chuyển qua URI:
+If you genuinely need a `Path` to pass to an API requiring a filesystem path, first check whether the resource is a physical file. For `file:` URLs, convert via URI:
 
 ```java
 var url = getClass().getResource("/config/defaults.properties");
@@ -251,19 +251,19 @@ if (url == null) {
 
 if ("file".equals(url.getProtocol())) {
     var path = java.nio.file.Paths.get(url.toURI());
-    // Có thể dùng path với Files khi resource là file vật lý
+    // Can use path with Files when the resource is a physical file
 } else {
-    // Ví dụ URL jar: - đọc qua stream hoặc dùng API phù hợp với archive
+    // e.g. jar: URL - read via stream or use archive-appropriate APIs
 }
 ```
 
-Với resource nằm trong JAR, có thể dùng `JarFile` hoặc `FileSystem` của NIO nếu thật sự cần thao tác theo đường dẫn trong archive. Tuy nhiên, đọc bằng stream vẫn là cách đơn giản và ít phụ thuộc cách đóng gói nhất.
+For resources inside a JAR, you can use `JarFile` or an NIO `FileSystem` if you truly must operate on paths inside an archive. Nevertheless, reading via a stream remains the simplest approach and depends least on packaging format.
 
-## 6. Tệp ngoài hệ thống: Path và Files
+## 6. External filesystem files: Path and Files
 
-### 6.1. Đường dẫn tuyệt đối và tương đối
+### 6.1. Absolute and relative paths
 
-Tệp ngoài hệ thống được định vị bằng đường dẫn của filesystem. Java hiện đại khuyến khích dùng `Path` và `Files` thay vì bắt đầu với `File`.
+External filesystem files are located by filesystem paths. Modern Java encourages using `Path` and `Files` rather than starting with `File`.
 
 ```java
 import java.nio.file.Path;
@@ -272,19 +272,19 @@ Path absolute = Path.of("/etc/order-service/application.properties");
 Path relative = Path.of("config/application.properties");
 ```
 
-Đường dẫn tuyệt đối xác định vị trí từ gốc filesystem hoặc volume tương ứng. Đường dẫn tương đối được phân giải theo thư mục làm việc hiện tại của tiến trình (current working directory), không phải tự động theo package của lớp hoặc vị trí JAR.
+An absolute path identifies a location from the filesystem root or corresponding volume. A relative path is resolved against the process's current working directory, not automatically against a class's package or the JAR's location.
 
-Có thể quan sát thư mục làm việc hiện tại:
+You can check the current working directory:
 
 ```java
 System.out.println(System.getProperty("user.dir"));
 ```
 
-Nếu chương trình được khởi chạy từ các thư mục khác nhau, `Path.of("config/app.properties")` có thể trỏ đến các file khác nhau. Đây là nguyên nhân phổ biến khiến chương trình chạy được trong IDE nhưng không tìm thấy file khi chạy từ service manager hoặc container.
+If a program is launched from different directories, `Path.of("config/app.properties")` can point to different files. This is a common reason why a program works in an IDE yet cannot find a file when run from a service manager or container.
 
-### 6.2. Đọc file bằng Files
+### 6.2. Reading files with Files
 
-Với file văn bản nhỏ:
+For small text files:
 
 ```java
 import java.io.IOException;
@@ -296,22 +296,22 @@ Path configPath = Path.of("/etc/order-service/application.properties");
 String content = Files.readString(configPath, StandardCharsets.UTF_8);
 ```
 
-Với file lớn hoặc cần xử lý theo dòng, có thể dùng `Files.newBufferedReader`:
+For large files or line-by-line processing, use `Files.newBufferedReader`:
 
 ```java
 try (var reader = Files.newBufferedReader(configPath, StandardCharsets.UTF_8)) {
     String line;
     while ((line = reader.readLine()) != null) {
-        // Xử lý từng dòng
+        // Process each line
     }
 }
 ```
 
-Với dữ liệu nhị phân, có thể dùng `Files.newInputStream`, `Files.readAllBytes` hoặc các API phù hợp với kích thước file. Tránh đọc toàn bộ file lớn vào bộ nhớ nếu không cần thiết.
+For binary data, use `Files.newInputStream`, `Files.readAllBytes`, or APIs suitable for the file size. Avoid loading entire large files into memory unnecessarily.
 
-### 6.3. Kiểm tra và ghi file
+### 6.3. Checking and writing files
 
-Filesystem file có thể được tạo, sửa hoặc xóa nếu quyền truy cập cho phép:
+Filesystem files can be created, modified, or deleted if permissions allow:
 
 ```java
 Path output = Path.of("var/reports/result.txt");
@@ -319,9 +319,9 @@ Files.createDirectories(output.getParent());
 Files.writeString(output, "Build completed\n", StandardCharsets.UTF_8);
 ```
 
-Đường dẫn tương đối ở ví dụ trên vẫn phụ thuộc working directory. Với ứng dụng production, nên lấy thư mục output từ cấu hình rõ ràng hoặc một thư mục dữ liệu do môi trường triển khai cấp.
+The relative path in the example above still depends on the working directory. For production applications, obtain the output directory from explicit configuration or a data directory supplied by the deployment environment.
 
-Trước khi đọc hoặc ghi, có thể kiểm tra:
+Before reading or writing, you can check:
 
 ```java
 if (!Files.exists(configPath)) {
@@ -333,20 +333,20 @@ if (!Files.isReadable(configPath)) {
 }
 ```
 
-Kiểm tra trước không loại bỏ hoàn toàn lỗi I/O vì file hoặc quyền truy cập có thể thay đổi giữa lúc kiểm tra và lúc mở. Vẫn cần xử lý `IOException` ở thao tác thực tế.
+Pre-checking does not eliminate all I/O errors because the file or its permissions can change between the check and opening it. You still need to handle `IOException` on the actual operation.
 
-## 7. Chọn resource hay external file cho cấu hình ứng dụng?
+## 7. Choosing resources or external files for application configuration?
 
-Một ứng dụng thường cần cả hai loại:
+An application often needs both:
 
-- **Cấu hình mặc định** đi kèm ứng dụng, ví dụ timeout mặc định hoặc tên logger. Có thể đặt trong `src/main/resources`.
-- **Cấu hình theo môi trường triển khai** do người vận hành cung cấp, ví dụ URL database, cổng lắng nghe hoặc feature flag. Thường nên đặt bên ngoài JAR.
+- **Default configuration** shipped with the application, such as default timeouts or logger names. This can live in `src/main/resources`.
+- **Environment-specific configuration** supplied by operators, such as database URLs, listening ports, or feature flags. This should usually live outside the JAR.
 
-Nếu đóng gói mọi cấu hình vào JAR, mỗi lần đổi URL database hoặc giới hạn bộ nhớ có thể phải build và phát hành lại artifact. Ngược lại, nếu đưa mọi template và schema bất biến ra ngoài filesystem, triển khai sẽ phải quản lý thêm nhiều file rời.
+If all configuration is packaged inside the JAR, every database URL change or memory limit adjustment may require rebuilding and releasing the artifact. Conversely, placing all immutable templates and schemas on the external filesystem forces deployments to manage many separate files.
 
-Một cách thiết kế phổ biến là đóng gói cấu hình mặc định làm resource, sau đó cho phép external file hoặc tham số môi trường ghi đè các giá trị cần thay đổi.
+A common design is to package default configuration as a resource, then allow an external file or environment arguments to override values that need to change.
 
-Ví dụ với properties:
+Example with properties:
 
 ```java
 import java.io.IOException;
@@ -359,7 +359,7 @@ public final class AppConfiguration {
     public static Properties load() throws IOException {
         Properties properties = new Properties();
 
-        // 1. Nạp cấu hình mặc định đi kèm ứng dụng
+        // 1. Load default configuration bundled with the application
         try (InputStream input = AppConfiguration.class.getResourceAsStream(
                 "/application-defaults.properties")) {
             if (input == null) {
@@ -369,7 +369,7 @@ public final class AppConfiguration {
             properties.load(input);
         }
 
-        // 2. Nếu có đường dẫn cấu hình ngoài, nạp đè lên mặc định
+        // 2. If an external configuration path is set, load it to override defaults
         String externalConfig = System.getProperty("app.config");
         if (externalConfig != null && !externalConfig.isBlank()) {
             Path path = Path.of(externalConfig);
@@ -386,15 +386,15 @@ public final class AppConfiguration {
 }
 ```
 
-Chạy ứng dụng với file cấu hình bên ngoài:
+Running the application with an external configuration file:
 
 ```bash
 java -Dapp.config=/etc/order-service/application.properties -jar order-service.jar
 ```
 
-Trong ví dụ, file resource cung cấp giá trị mặc định. Nếu property `app.config` được truyền, file ngoài được nạp sau và có thể ghi đè các key trùng. Cách này giúp một artifact có thể chạy ở nhiều môi trường mà không cần đóng gói lại.
+In this example, the resource file provides default values. If the `app.config` property is passed, the external file is loaded afterward and can override matching keys. This allows a single artifact to run across environments without repackaging.
 
-`Properties.load(InputStream)` dùng cách diễn giải ký tự theo quy ước ISO-8859-1 và escape Unicode của định dạng properties truyền thống. Nếu file `.properties` được lưu UTF-8 và cần đọc đúng UTF-8, hãy dùng `Reader`:
+`Properties.load(InputStream)` interprets characters using the traditional ISO-8859-1 and Unicode-escape convention of properties files. If a `.properties` file is saved in UTF-8 and needs to be read as UTF-8, use a `Reader`:
 
 ```java
 try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -402,31 +402,31 @@ try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
 }
 ```
 
-Với resource UTF-8, bọc `InputStream` trong `InputStreamReader` với `StandardCharsets.UTF_8` tương tự. Cần thống nhất encoding khi tạo file và khi đọc.
+For UTF-8 resources, similarly wrap `InputStream` in `InputStreamReader` with `StandardCharsets.UTF_8`. Keep encoding consistent between file creation and reading.
 
-## 8. Tài nguyên trên classpath trong JAR và nhiều thư viện
+## 8. Classpath resources in JARs and across multiple libraries
 
-### 8.1. Classpath có thể gồm thư mục và JAR
+### 8.1. A classpath can contain directories and JARs
 
-Classpath không chỉ là một thư mục duy nhất. Nó có thể chứa nhiều thư mục đầu ra và nhiều JAR. Ví dụ khi chạy Java:
+A classpath is not just a single directory. It can contain multiple output directories and multiple JARs. For example, when running Java:
 
 ```bash
 java -cp "build/classes/java/main:build/resources/main:lib/*" com.example.Main
 ```
 
-Trên Windows, dấu phân cách các phần tử classpath là `;` thay cho `:`:
+On Windows, the classpath entry separator is `;` instead of `:`:
 
 ```bat
 java -cp "build\classes\java\main;build\resources\main;lib\*" com.example.Main
 ```
 
-Khi chạy với `-jar`, Java dùng JAR được chỉ định làm executable archive và các thiết lập classpath phù hợp từ manifest hoặc cơ chế đóng gói. Không nên giả định các tham số `-cp` bên ngoài sẽ được kết hợp theo cách giống lệnh chạy class thông thường khi dùng `-jar`.
+When running with `-jar`, Java uses the specified JAR as an executable archive along with the appropriate classpath settings from the manifest or packaging mechanism. Do not assume external `-cp` arguments will be combined the same way as when running a regular main class with `-jar`.
 
-### 8.2. Resource trùng tên
+### 8.2. Duplicate resource names
 
-Nhiều JAR có thể chứa resource cùng tên, ví dụ `META-INF/services/...` hoặc `config/defaults.properties`. Khi dùng `ClassLoader.getResource`, thông thường một URL đầu tiên theo thứ tự tìm kiếm sẽ được trả về. Thứ tự classpath hoặc class loader có thể ảnh hưởng kết quả.
+Multiple JARs can contain a resource with the same name, such as `META-INF/services/...` or `config/defaults.properties`. When calling `ClassLoader.getResource`, the first matching URL in search order is normally returned. Classpath or class loader order can affect the result.
 
-Nếu cần liệt kê mọi resource cùng tên, có thể dùng `getResources`:
+If you need to list all resources sharing a name, use `getResources`:
 
 ```java
 var loader = Thread.currentThread().getContextClassLoader();
@@ -437,21 +437,21 @@ while (resources.hasMoreElements()) {
 }
 ```
 
-Điều này hữu ích với cơ chế service provider hoặc plugin discovery. Nếu ứng dụng tự đặt một file cấu hình chung tên giống file của thư viện, kết quả có thể phụ thuộc thứ tự tìm kiếm. Nên chọn tên resource có namespace rõ ràng, ví dụ `com/example/order/config/defaults.properties`.
+This is useful for service providers or plugin discovery. If an application uses a generic config filename matching a library's file, the result can depend on search order. Choose clearly namespaced resource names, such as `com/example/order/config/defaults.properties`.
 
-### 8.3. Resource trong executable/fat JAR
+### 8.3. Resources in executable/fat JARs
 
-Một số plugin framework đóng gói dependency vào executable JAR theo cấu trúc riêng. Resource có thể nằm trong archive lồng nhau hoặc được cung cấp bởi class loader đặc biệt. Dùng `getResourceAsStream` giúp code ít phụ thuộc vào cấu trúc archive hơn việc cố tạo `File` từ URL.
+Some framework plugins package dependencies into an executable JAR with a custom layout. Resources may sit inside nested archives or be served by a custom class loader. Using `getResourceAsStream` keeps your code less coupled to archive layout than trying to construct a `File` from a URL.
 
-Khi dùng thư viện hoặc framework có class loader riêng, nên tuân theo API resource mà framework cung cấp nếu nó có quy ước riêng. Tránh giả định resource luôn nằm trong JAR phẳng hoặc luôn có giao thức `file:`.
+When using a library or framework with its own class loader, follow the resource APIs provided by that framework if it has specific conventions. Avoid assuming resources always live in a flat JAR or always have the `file:` protocol.
 
-## 9. Tài nguyên trong Java Platform Module System (JPMS)
+## 9. Resources in the Java Platform Module System (JPMS)
 
-Classpath và module path có mô hình đóng gói khác nhau. Khi ứng dụng dùng JPMS, resource có thể thuộc một named module thay vì chỉ là một phần tử classpath không tên.
+The classpath and module path have different packaging models. When an application uses JPMS, resources can belong to a named module rather than simply being an entry on an unnamed classpath.
 
-### 9.1. Resource thuộc module
+### 9.1. Resources belonging to a module
 
-Một module có thể chứa resource cùng package với các lớp:
+A module can contain resources in the same package as its classes:
 
 ```text
 src/main/java/
@@ -461,7 +461,7 @@ src/main/java/
     └── defaults.properties
 ```
 
-Trong lớp thuộc module đó, có thể tìm resource tương đối:
+Within a class in that module, you can look up the resource relatively:
 
 ```java
 package com.example.orders;
@@ -472,7 +472,7 @@ public class OrderService {
             if (input == null) {
                 throw new IllegalStateException("defaults.properties not found");
             }
-            // Đọc resource thuộc module này
+            // Read resource belonging to this module
         } catch (java.io.IOException e) {
             throw new RuntimeException(e);
         }
@@ -480,11 +480,11 @@ public class OrderService {
 }
 ```
 
-Khi resource thuộc named module, quy tắc đóng gói module có thể ảnh hưởng đến khả năng truy cập từ module khác. Resource nằm trong package của module không mặc nhiên trở thành tài nguyên công khai chỉ vì file JAR chứa nó.
+When a resource belongs to a named module, module encapsulation rules can affect access from other modules. A resource inside a module's package does not automatically become publicly accessible simply because a JAR file contains it.
 
-### 9.2. `exports` và `opens` không có cùng mục đích
+### 9.2. `exports` and `opens` do not serve the same purpose
 
-Trong `module-info.java`:
+In `module-info.java`:
 
 ```java
 module com.example.orders {
@@ -493,10 +493,10 @@ module com.example.orders {
 }
 ```
 
-- `exports` cho phép module khác truy cập các kiểu public trong package được export theo quy tắc JPMS.
-- `opens` cho phép truy cập sâu bằng reflection vào package ở runtime và cũng có ý nghĩa đối với việc truy cập resource theo quy tắc module.
+- `exports` allows other modules to access public types in the exported package under JPMS rules.
+- `opens` allows deep reflective access to the package at runtime and also governs resource access under module rules.
 
-Nếu một module khác cần đọc resource nằm trong package của module `com.example.orders`, package đó có thể cần được mở cho module gọi. Có thể mở cho một module cụ thể thay vì mở rộng cho tất cả:
+If another module needs to read a resource located inside a package of `com.example.orders`, that package may need to be opened to the calling module. You can open it to a specific module rather than to all modules:
 
 ```java
 module com.example.orders {
@@ -504,11 +504,11 @@ module com.example.orders {
 }
 ```
 
-Chỉ dùng `opens` cho package cần thiết. `exports` không phải cách thay thế để mở resource hoặc hỗ trợ deep reflection.
+Use `opens` only for the necessary packages. `exports` is not a substitute for opening resources or enabling deep reflection.
 
-### 9.3. Module API để đọc resource
+### 9.3. Module API for reading resources
 
-`Module` cung cấp `getResourceAsStream(String name)` để truy cập resource theo module. Tên resource được truyền theo đường dẫn tương đối trong module, không thêm dấu `/` ở đầu:
+`Module` provides `getResourceAsStream(String name)` to access resources by module. The resource name is passed as a relative path inside the module, without a leading `/`:
 
 ```java
 Module module = OrderService.class.getModule();
@@ -517,17 +517,17 @@ try (var input = module.getResourceAsStream("com/example/orders/defaults.propert
     if (input == null) {
         throw new IllegalStateException("Module resource not found");
     }
-    // Đọc dữ liệu
+    // Read data
 }
 ```
 
-Với resource thuộc package, khả năng truy cập từ module khác chịu các quy tắc encapsulation và package openness của JPMS. Code trong chính module có thể truy cập resource của module mình; khi chia sẻ resource qua ranh giới module, cần thiết kế `opens` và quyền truy cập có chủ đích.
+For resources inside packages, access from other modules is subject to JPMS encapsulation and package openness rules. Code inside the module itself can access its own module's resources; when sharing resources across module boundaries, design `opens` and access permissions intentionally.
 
-## 10. Tùy chỉnh thư mục resource trong Gradle và Maven
+## 10. Customizing resource directories in Gradle and Maven
 
 ### 10.1. Gradle sourceSets
 
-Java plugin mặc định dùng `src/main/resources` và `src/test/resources`, nhưng có thể cấu hình thêm thư mục:
+The Java plugin uses `src/main/resources` and `src/test/resources` by default, though additional directories can be configured:
 
 ```groovy
 sourceSets {
@@ -539,9 +539,9 @@ sourceSets {
 }
 ```
 
-Khi build, tài nguyên từ các thư mục được khai báo sẽ được xử lý và đưa vào resource output của source set. Nếu thêm nhiều thư mục có file trùng đường dẫn tương đối, cần xác định quy tắc xử lý để tránh kết quả phụ thuộc thứ tự hoặc gây lỗi duplicate theo cấu hình.
+During a build, resources from the declared directories are processed and placed into the source set's resource output. If multiple directories contain files with the same relative path, define handling rules to avoid order-dependent results or duplicate errors depending on configuration.
 
-Có thể cấu hình task xử lý resource, ví dụ chỉ đưa một số file vào output:
+You can configure the resource processing task—for example, excluding certain files from the output:
 
 ```groovy
 tasks.named('processResources') {
@@ -551,7 +551,7 @@ tasks.named('processResources') {
 
 ### 10.2. Maven resources
 
-Maven mặc định dùng `src/main/resources` và `src/test/resources`. Có thể cấu hình thư mục khác trong `pom.xml`:
+Maven uses `src/main/resources` and `src/test/resources` by default. You can configure other directories in `pom.xml`:
 
 ```xml
 <build>
@@ -568,13 +568,13 @@ Maven mặc định dùng `src/main/resources` và `src/test/resources`. Có th�
 </build>
 ```
 
-Maven Resources Plugin sao chép resource vào output directory theo cấu hình. `filtering` có thể thay thế placeholder bằng property trong lúc build. Chỉ bật filtering cho file văn bản cần thay thế; không nên áp dụng bừa bãi cho ảnh, font, archive hoặc dữ liệu nhị phân vì nội dung có thể bị biến đổi.
+The Maven Resources Plugin copies resources into the output directory according to configuration. `filtering` can substitute placeholders with properties during the build. Enable filtering only for text files requiring substitution; do not apply it indiscriminately to images, fonts, archives, or binary data, as their contents can be corrupted.
 
-Gradle cũng có cơ chế xử lý resource và thay thế nội dung qua CopySpec, chẳng hạn `expand`. Cần xác định rõ file nào được xử lý và giá trị nào được đưa vào artifact. Nếu cùng một JAR được phát hành cho nhiều môi trường, việc nhúng cấu hình môi trường cụ thể vào resource lúc build có thể làm giảm khả năng tái sử dụng artifact.
+Gradle also provides resource processing and substitution mechanisms via `CopySpec`, such as `expand`. Clearly specify which files are processed and which values are baked into the artifact. If the same JAR is released across multiple environments, baking environment-specific values into resources at build time reduces artifact reusability.
 
-## 11. Kiểm thử resource
+## 11. Testing resources
 
-Tài nguyên trong `src/test/resources` được đưa vào test runtime classpath. Test có thể đọc fixture bằng chính các API resource:
+Resources in `src/test/resources` are placed on the test runtime classpath. Tests can read fixtures using the same resource APIs:
 
 ```java
 package com.example;
@@ -598,69 +598,69 @@ class OrderServiceTest {
 }
 ```
 
-Không nên viết test chỉ dựa vào đường dẫn như `src/test/resources/fixtures/sample-user.json`. Đường dẫn đó có thể tồn tại trong checkout của source code nhưng không phản ánh cách ứng dụng sẽ tìm resource khi chạy từ test classpath hoặc JAR.
+Do not write tests that rely solely on paths like `src/test/resources/fixtures/sample-user.json`. That path may exist in a source checkout, yet it does not reflect how the application locates resources when running from the test classpath or a JAR.
 
-Nếu muốn kiểm tra artifact cuối cùng có chứa resource, cần kiểm tra nội dung JAR hoặc chạy integration test với artifact đã đóng gói. Test resource trong classpath kiểm thử không tự chứng minh resource đó đã được đưa vào JAR chính.
+To verify that the final artifact contains a resource, inspect the JAR contents or run an integration test against the packaged artifact. Finding a resource on the test classpath does not automatically prove that the resource was included in the main JAR.
 
-## 12. Các lỗi thường gặp và cách xử lý
+## 12. Common errors and how to fix them
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra hoặc sửa |
+| Symptom | Possible cause | How to check or fix |
 |---|---|---|
-| `getResource` trả về `null` | Sai tên, sai chữ hoa/thường, resource chưa được copy hoặc dùng nhầm quy tắc đường dẫn | Kiểm tra file trong resource output/JAR và cách dùng dấu `/` |
-| Chạy trong IDE được nhưng JAR không tìm thấy resource | Code chuyển URL thành `File`, hoặc resource không được đóng gói | Dùng `getResourceAsStream`; kiểm tra nội dung JAR |
-| File cấu hình không được tìm thấy khi chạy từ service | Dùng đường dẫn tương đối phụ thuộc working directory | Truyền đường dẫn tuyệt đối hoặc cấu hình thư mục rõ ràng |
-| `FileNotFoundException` với đường dẫn có khoảng trắng | Tự lấy `URL.getFile()` rồi tạo `File` | Nếu resource, đọc stream; nếu URL `file:`, chuyển qua URI |
-| Resource trả về nội dung cũ | Đang đọc resource đóng gói trong JAR hoặc build output chưa cập nhật | Xác định nguồn resource, rebuild khi cần hoặc chuyển cấu hình thay đổi ra ngoài |
-| Resource trùng tên được lấy từ thư viện khác | Nhiều classpath entry chứa cùng tên | Dùng namespace riêng hoặc `getResources` để liệt kê |
-| JPMS không cho module khác đọc resource | Package chứa resource chưa mở cho caller | Xem module-info và mở đúng package/module nếu cần |
-| Ký tự tiếng Việt bị lỗi | Charset khi đọc không khớp encoding file | Dùng UTF-8 tường minh với Reader hoặc API tương ứng |
-| File ảnh hoặc font bị hỏng sau build | Resource nhị phân bị filtering/expand | Tắt filtering cho file nhị phân |
+| `getResource` returns `null` | Wrong name, wrong letter case, resource not copied, or wrong leading `/` rule | Inspect the resource in output/JAR and verify leading `/` usage |
+| Works in IDE but JAR cannot find resource | Code converts URL to `File`, or resource was not packaged | Use `getResourceAsStream`; inspect JAR contents |
+| Config file not found when run as a service | Using relative path dependent on working directory | Pass absolute path or explicit directory config |
+| `FileNotFoundException` on paths with spaces | Taking `URL.getFile()` directly to construct a `File` | For resources, read via stream; for `file:` URLs, convert via URI |
+| Resource returns stale content | Reading resource packaged inside JAR or stale build output | Verify resource source, rebuild if needed, or move mutable config outside |
+| Resource with duplicate name loaded from another library | Multiple classpath entries contain the same name | Use a distinct namespace or `getResources` to list them |
+| JPMS prevents another module from reading a resource | Package containing resource is not open to caller | Check `module-info` and open the right package/module if needed |
+| Vietnamese characters are garbled | Read charset does not match file encoding | Use explicit UTF-8 with `Reader` or corresponding API |
+| Image or font files corrupted after build | Binary resources went through filtering/expand | Disable filtering for binary files |
 
-Khi resource bị thiếu, hãy xác định nó thuộc source set nào, được copy vào output nào và có nằm trong artifact không. Sau đó kiểm tra tên resource và API lookup. Đừng bắt đầu bằng việc thay đổi hàng loạt đường dẫn trong mã nguồn.
+When a resource is missing, determine which source set it belongs to, which output directory it gets copied to, and whether it is present in the artifact. Then verify the resource name and lookup API. Do not start by changing paths wholesale across the source code.
 
-## 13. Quy trình chẩn đoán resource không tìm thấy
+## 13. Workflow for diagnosing missing resources
 
-Có thể lần lượt kiểm tra:
+You can check step by step:
 
-1. **Xác định loại dữ liệu:** resource được đóng gói hay file do môi trường triển khai cung cấp?
-2. **Xác định vị trí nguồn:** file nằm trong `src/main/resources`, `src/test/resources` hay thư mục ngoài project?
-3. **Kiểm tra output build:** Gradle có copy vào `build/resources/main` hoặc Maven có copy vào `target/classes` không?
-4. **Kiểm tra artifact:** nếu lỗi chỉ xảy ra khi chạy JAR, liệt kê nội dung JAR và xác nhận đường dẫn resource.
-5. **Kiểm tra quy tắc tên:** `Class.getResource` có tên tương đối/absolute đúng không; `ClassLoader.getResource` có bỏ dấu `/` đầu không?
-6. **Kiểm tra module:** nếu dùng JPMS, package có bị encapsulate đối với caller không?
-7. **Kiểm tra filesystem:** nếu là file ngoài, in đường dẫn đã phân giải và `user.dir`, rồi kiểm tra quyền truy cập.
+1. **Identify the data type:** is it a packaged resource or a file supplied by the deployment environment?
+2. **Locate the source file:** is the file in `src/main/resources`, `src/test/resources`, or a directory outside the project?
+3. **Inspect build output:** did Gradle copy it to `build/resources/main` or did Maven copy it to `target/classes`?
+4. **Inspect the artifact:** if the error only happens when running the JAR, list the JAR contents and verify the resource path.
+5. **Check naming rules:** does `Class.getResource` use the right relative/absolute name; does `ClassLoader.getResource` omit any leading `/`?
+6. **Check modules:** if using JPMS, is the package encapsulated against the caller?
+7. **Check the filesystem:** if it is an external file, print the resolved path and `user.dir`, then verify permissions.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
-# Gradle: chạy xử lý resource
+# Gradle: run resource processing
 ./gradlew processResources
 
-# Maven: xử lý resource chính qua phase process-resources
+# Maven: process main resources via the process-resources phase
 ./mvnw process-resources
 
-# Liệt kê nội dung JAR
+# List JAR contents
 jar tf build/libs/order-service-1.0.0.jar
 ```
 
-Tên và đường dẫn JAR thực tế phụ thuộc cấu hình dự án. Với Maven, JAR thường nằm trong `target/`; với Gradle Java plugin, thường nằm trong `build/libs/`.
+The actual JAR name and path depend on project configuration. With Maven, JARs are usually in `target/`; with the Gradle Java plugin, they are usually in `build/libs/`.
 
-## 14. Bảo mật và vận hành khi đọc file bên ngoài
+## 14. Security and operations when reading external files
 
-File ngoài hệ thống thường do người vận hành hoặc người dùng cung cấp, vì vậy cần xem xét quyền truy cập và tính hợp lệ của đường dẫn.
+External filesystem files are typically supplied by operators or users, so access permissions and path validity must be considered.
 
-- Không tin tưởng đường dẫn tùy ý từ request hoặc dữ liệu người dùng. Cần kiểm soát thư mục gốc được phép truy cập và ngăn path traversal.
-- Không ghi token, mật khẩu hoặc khóa riêng vào resource mặc định được đóng gói trong JAR.
-- Hạn chế quyền đọc/ghi của file cấu hình và thư mục dữ liệu theo tài khoản chạy ứng dụng.
-- Xử lý trường hợp file không tồn tại, không đọc được hoặc nội dung không hợp lệ bằng thông báo rõ ràng.
-- Không ghi toàn bộ nội dung cấu hình nhạy cảm vào log khi chẩn đoán.
-- Nếu file có thể được thay đổi trong lúc ứng dụng chạy, xác định chính sách reload và đồng bộ thay vì giả định nội dung không đổi.
+- Do not trust arbitrary paths from requests or user input. Restrict accessible root directories and prevent path traversal.
+- Do not embed tokens, passwords, or private keys into default resources packaged inside JARs.
+- Restrict read/write permissions on configuration files and data directories to the application's service account.
+- Handle missing files, unreadable files, or invalid contents with clear error messages.
+- Do not dump entire sensitive configuration contents into diagnostic logs.
+- If a file can change while the application is running, define a reload and synchronization policy instead of assuming immutable contents.
 
-Đối với resource classpath, xem chúng như dữ liệu đi kèm artifact và thường bất biến trong suốt vòng đời chạy. Đối với external file, xác định ai sở hữu file, ai có thể thay đổi nó và ứng dụng phản ứng thế nào khi file đổi.
+Treat classpath resources as data shipped with the artifact and typically immutable throughout the runtime lifecycle. For external files, identify who owns the file, who can modify it, and how the application reacts when it changes.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercise
 
-Một ứng dụng `order-service` có cấu trúc:
+An `order-service` application has the structure:
 
 ```text
 src/main/resources/
@@ -672,17 +672,17 @@ src/test/resources/
 └── fixtures/order-created.json
 ```
 
-Khi triển khai, nhóm vận hành cung cấp file `/etc/order-service/application.properties`. Hãy xác định:
+At deployment, the operations team supplies `/etc/order-service/application.properties`. Determine:
 
-1. `application-defaults.properties`, `receipt.html` và `order.json` nên được truy cập bằng API nào?
-2. `fixtures/order-created.json` xuất hiện trên classpath nào?
-3. Vì sao không nên tạo `File` trực tiếp từ URL của `receipt.html`?
-4. Nếu dùng `Class.getResource` từ lớp `com.example.receipt.ReceiptRenderer`, tên tương đối nào trỏ đến resource cùng package và tên nào trỏ từ gốc?
-5. Nếu dùng `ClassLoader.getResource`, có nên thêm dấu `/` đầu tên resource không?
-6. File cấu hình bên ngoài nên được đọc bằng `Path`/`Files` hay class loader? Vì sao?
-7. Làm thế nào để cấu hình ngoài ghi đè giá trị mặc định trong resource?
-8. Nếu ứng dụng chuyển sang JPMS và module khác cần đọc resource trong package nội bộ, cần xem xét quy tắc nào?
+1. Which API should be used to access `application-defaults.properties`, `receipt.html`, and `order.json`?
+2. Which classpath does `fixtures/order-created.json` appear on?
+3. Why should you not create a `File` directly from the URL of `receipt.html`?
+4. If using `Class.getResource` from `com.example.receipt.ReceiptRenderer`, what relative name points to a resource in the same package and what name points from the root?
+5. If using `ClassLoader.getResource`, should you add a leading `/` to the resource name?
+6. Should the external configuration file be read using `Path`/`Files` or a class loader? Why?
+7. How can the external configuration override default values in the resource?
+8. If the application migrates to JPMS and another module needs to read a resource in an internal package, which rules must be considered?
 
-Có thể tự kiểm chứng bằng cách đọc resource trong test, chạy `./gradlew processResources` hoặc `./mvnw process-resources`, đóng gói JAR rồi dùng `jar tf` để xem resource có nằm trong artifact hay không. Hãy thử chạy từ một working directory khác để quan sát sự khác biệt giữa resource lookup và đường dẫn filesystem tương đối.
+You can verify this yourself by reading resources in a test, running `./gradlew processResources` or `./mvnw process-resources`, packaging the JAR, and running `jar tf` to see whether the resources are inside the artifact. Try launching from a different working directory to observe the difference between resource lookups and relative filesystem paths.
 
-Khi thiết kế cách đọc dữ liệu trong Java, hãy xác định trước dữ liệu đó thuộc về artifact hay thuộc về môi trường triển khai. Resource classpath phù hợp với dữ liệu mặc định, bất biến và được đóng gói cùng ứng dụng; `Path` và `Files` phù hợp với file bên ngoài có vị trí và vòng đời do hệ thống vận hành quản lý. Chọn đúng mô hình giúp chương trình chạy ổn định từ IDE, classpath, JAR và môi trường production.
+When designing how data is read in Java, first identify whether that data belongs to the artifact or to the deployment environment. Classpath resources suit default, immutable data packaged with the application; `Path` and `Files` suit external files whose location and lifecycle are managed by operations. Choosing the right model keeps programs working reliably across IDEs, classpaths, JARs, and production environments.

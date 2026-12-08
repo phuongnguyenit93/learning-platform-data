@@ -1,125 +1,125 @@
-# Mã hóa dữ liệu trên OSS, cloud disk và database trên Alibaba Cloud
+# Encrypting Data on OSS, Cloud Disks, and Databases on Alibaba Cloud
 
-## 1. Mục tiêu bài học và bối cảnh
+## 1. Lesson Objectives and Context
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học thiết kế và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, bảo mật, giám sát và kiểm soát chi phí. Bài thuộc chương **Bảo vệ dữ liệu và bí mật**, tập trung vào mã hóa **dữ liệu lưu trữ (data at rest)** trên **Object Storage Service (OSS)**, **ECS cloud disk** và **managed database** như ApsaraDB RDS.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners design and operate applications on Alibaba Cloud spanning accounts, RAM, VPC, ECS, OSS, databases, containers, serverless, security, monitoring, and cost control. This lesson belongs to the **Data and Secrets Protection** chapter and focuses on **data-at-rest** encryption across **Object Storage Service (OSS)**, **ECS cloud disks**, and **managed databases** such as ApsaraDB RDS.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt mã hóa **at rest**, **in transit** và **in use**; xác định loại rủi ro được giảm thiểu.
-2. Giải thích cơ chế **envelope encryption** và vai trò của **Key Management Service (KMS)**, data encryption key (DEK), key encryption key (KEK) và customer master key (CMK).
-3. Cấu hình và xác minh **SSE-OSS**, **SSE-KMS**, hiểu khi nào cần **client-side encryption**, đặc biệt đối với object cũ.
-4. Tạo **encrypted ECS disk**, xử lý disk chưa mã hóa bằng snapshot/image và kiểm tra mã hóa sau restore.
-5. Phân biệt mã hóa **cloud disk của RDS** với **Transparent Data Encryption (TDE)** và mã hóa cấp cột/ứng dụng; đọc được giới hạn theo database engine, edition và version.
-6. Thiết kế quyền sử dụng key, giám sát, chi phí, backup/restore và quy trình tránh mất dữ liệu khi khóa KMS bị vô hiệu hóa hoặc xóa.
+1. Distinguish encryption **at rest**, **in transit**, and **in use**, and identify which risks each mitigates.
+2. Explain **envelope encryption** and the roles of **Key Management Service (KMS)**, data encryption keys (DEKs), key encryption keys (KEKs), and customer master keys (CMKs).
+3. Configure and verify **SSE-OSS** and **SSE-KMS**, and know when **client-side encryption** is required, especially regarding legacy objects.
+4. Provision **encrypted ECS disks**, convert unencrypted disks via snapshots/images, and verify encryption after restore.
+5. Distinguish **RDS cloud disk encryption** from **Transparent Data Encryption (TDE)** and column/application-level encryption; interpret limits by database engine, edition, and version.
+6. Design key usage permissions, monitoring, costs, backup/restore, and procedures to prevent data loss if a KMS key is disabled or deleted.
 
-**Tình huống xuyên suốt:** dịch vụ Java Spring Boot `order-service` chạy trên ECS hoặc ACK; hóa đơn và ảnh sản phẩm nằm trong OSS; file import tạm nằm trên cloud disk; dữ liệu đơn hàng nằm trong RDS MySQL. Doanh nghiệp cần bảo vệ dữ liệu trước truy cập trái phép ở tầng lưu trữ, đồng thời vẫn cho phép ứng dụng hợp lệ đọc/ghi và có khả năng khôi phục sau sự cố.
+**Running scenario:** the Java Spring Boot service `order-service` runs on ECS or ACK; invoices and product images live in OSS; temporary import files sit on cloud disks; order data resides in RDS MySQL. The enterprise needs storage-layer protection against unauthorized access while allowing valid applications to read/write and recover after incidents.
 
-> Nguyên tắc: mã hóa lưu trữ là một lớp phòng thủ. Người có quyền đọc object hoặc thực hiện truy vấn database vẫn có thể nhận dữ liệu rõ. Mã hóa phải đi kèm RAM policy, xác thực, phân quyền, TLS, bảo vệ mạng, logging và backup.
+> Principle: storage encryption is one defense layer. Someone authorized to read objects or run database queries can still receive plaintext. Encryption must be paired with RAM policies, authentication, authorization, TLS, network protection, logging, and backups.
 
-## 2. Mã hóa giải quyết rủi ro nào?
+## 2. Which Risks Does Encryption Mitigate?
 
-| Rủi ro | Biện pháp chủ đạo | Vẫn phải bổ sung |
+| Risk | Primary Measure | Still Must Add |
 | --- | --- | --- |
-| Bản sao disk, snapshot, image hoặc object bị tiếp cận trực tiếp | OSS SSE, encrypted cloud disk, TDE | Kiểm soát chia sẻ và vòng đời snapshot/backup |
-| Dữ liệu bị nghe lén khi truyền tới OSS/RDS | HTTPS, TLS và xác minh endpoint | Mã hóa at rest tại nơi nhận |
-| Ứng dụng bị chiếm và gọi API đọc dữ liệu có quyền | Phân quyền ứng dụng, RAM/DB least privilege | Audit, hạn chế egress, phát hiện bất thường |
-| SQL injection, IDOR, thông tin khách hàng bị đọc qua SQL hợp lệ | Prepared statements, object-level authorization | TDE không ngăn được dữ liệu trả về hợp lệ |
-| Lộ tài khoản quản trị/key | IAM/RAM, role tạm thời, MFA, KMS key policy | Rotation, thu hồi credentials, audit |
-| Xóa hoặc disable key đang dùng | Danh mục tài nguyên phụ thuộc key, deletion protection, quy trình change | Restore test và quản lý backup key |
-| Xóa nhầm, ransomware, lỗi ứng dụng | Snapshot, backup, versioning, replication, PITR khi sản phẩm hỗ trợ | Encryption **không phải** bản sao khôi phục |
+| Direct access to disk copies, snapshots, images, or objects | OSS SSE, encrypted cloud disks, TDE | Controls over snapshot/backup sharing and lifecycle |
+| Traffic eavesdropping in transit to OSS/RDS | HTTPS, TLS, and endpoint verification | Encryption at rest at the destination |
+| Compromised app calling APIs with valid permissions | App authorization, RAM/DB least privilege | Auditing, egress limits, anomaly detection |
+| SQL injection, IDOR, customer data read via valid SQL | Prepared statements, object-level authorization | TDE does not block authorized query results |
+| Compromised admin/key accounts | IAM/RAM, temporary roles, MFA, KMS key policies | Rotation, credential revocation, auditing |
+| Deleting or disabling an active key | Resource-to-key dependency inventory, deletion protection, change workflows | Restore testing and key backup management |
+| Accidental deletion, ransomware, app bugs | Snapshots, backups, versioning, replication, PITR where supported | Encryption **is not** a recovery backup |
 
-### 2.1. Ba trạng thái dữ liệu
+### 2.1. Three Data States
 
-- **At rest:** ciphertext lưu trên object/block storage/database file; ví dụ SSE-KMS, mã hóa ESSD hoặc TDE.
-- **In transit:** dữ liệu đi qua mạng được bảo vệ bằng HTTPS/TLS và xác minh chứng chỉ/định danh máy chủ.
-- **In use:** dữ liệu đã được giải mã trong bộ nhớ hoặc được database/ứng dụng xử lý; SSE và TDE thông thường không giữ plaintext bị che khỏi chính thành phần được phép xử lý.
+- **At rest:** ciphertext stored on object/block storage/database files—for example, SSE-KMS, ESSD encryption, or TDE.
+- **In transit:** data crossing networks protected by HTTPS/TLS and server certificate/identity verification.
+- **In use:** data decrypted in memory or processed by the database/application; standard SSE and TDE do not hide plaintext from authorized processing components.
 
 ```mermaid
 flowchart LR
-    Client["Ứng dụng Java / người dùng"] -->|"TLS/HTTPS"| Service["OSS hoặc RDS API/Engine"]
-    Service -->|"Mã hóa trước khi lưu"| Disk[("Object, block storage hoặc DB files")]
-    Disk -->|"Giải mã khi được phép"| Service
-    Service -->|"Plaintext cho người gọi hợp lệ"| Client
-    KMS["KMS / key management"] -. "Bảo vệ data key" .-> Service
+    Client["Java app / user"] -->|"TLS/HTTPS"| Service["OSS or RDS API/Engine"]
+    Service -->|"Encrypt before saving"| Disk[("Object, block storage, or DB files")]
+    Disk -->|"Decrypt when authorized"| Service
+    Service -->|"Plaintext for valid callers"| Client
+    KMS["KMS / key management"] -. "Protects data keys" .-> Service
 ```
 
-Với dữ liệu nhạy cảm mà bên lưu trữ không được thấy plaintext, cân nhắc **client-side encryption** trước upload hoặc mã hóa cột phía ứng dụng. Cần đánh giá khả năng tìm kiếm, sắp xếp, truy vấn, key rotation và restore, vì các chức năng này có thể trở nên khó hơn.
+For sensitive data where the storage provider must never see plaintext, consider **client-side encryption** before upload or application-side column encryption. Evaluate impacts on search, sorting, querying, key rotation, and restores, as these become significantly harder.
 
-## 3. Envelope encryption và KMS
+## 3. Envelope Encryption and KMS
 
-Để mã hóa nhiều dữ liệu lớn, dịch vụ lưu trữ thường không dùng trực tiếp một CMK để mã hóa toàn bộ nội dung. Thay vào đó:
+To encrypt large volumes of data, storage services rarely encrypt every byte directly with a CMK. Instead:
 
-1. Sinh **DEK**: khóa đối xứng dùng để mã hóa các byte dữ liệu.
-2. Mã hóa DEK bằng **KEK**, thường là một KMS key/CMK phù hợp.
-3. Lưu **ciphertext** và **encrypted DEK** (hoặc metadata tương đương) bên cạnh tài nguyên.
-4. Khi dữ liệu được đọc, thành phần có quyền sử dụng KMS giải mã DEK rồi giải mã dữ liệu ở tầng được thiết kế.
+1. Generate a **DEK**: a symmetric key encrypting actual data bytes.
+2. Encrypt the DEK with a **KEK**, usually an appropriate KMS key/CMK.
+3. Store **ciphertext** and the **encrypted DEK** (or equivalent metadata) alongside the resource.
+4. When reading data, an authorized component uses KMS to unwrap the DEK and then decrypts data at the designated layer.
 
 ```mermaid
 flowchart TD
-    Plain["Plaintext"] --> Enc["Encrypt với DEK"]
+    Plain["Plaintext"] --> Enc["Encrypt with DEK"]
     DEK["Data encryption key (DEK)"] --> Enc
-    Enc --> Cipher["Ciphertext lưu trữ"]
+    Enc --> Cipher["Stored ciphertext"]
     KEK["KMS key / CMK (KEK)"] --> Wrap["Wrap DEK"]
     DEK --> Wrap
     Wrap --> EDEK["Encrypted DEK"]
-    Cipher --> Read["Read có quyền"]
+    Cipher --> Read["Authorized read"]
     EDEK --> Read
-    KEK -. "KMS cho phép unwrap" .-> Read
+    KEK -. "KMS permits unwrap" .-> Read
 ```
 
-Đây là **mô hình khái niệm**; luồng chi tiết khác nhau giữa OSS, ECS và database. Điểm chung là quyền truy cập dữ liệu và quyền sử dụng khóa có thể là **hai ranh giới riêng**.
+This is a **conceptual model**; exact details differ across OSS, ECS, and databases. The shared principle is that data access permissions and key usage permissions can act as **two distinct boundaries**.
 
-### 3.1. Service-managed key so với customer-managed key
+### 3.1. Service-Managed Keys vs. Customer-Managed Keys
 
-| Tiêu chí | Service-managed key | Customer-managed KMS key / CMK |
+| Criterion | Service-Managed Key | Customer-Managed KMS Key / CMK |
 | --- | --- | --- |
-| Quản lý | Dịch vụ cloud quản lý vòng đời | Doanh nghiệp kiểm soát key, policy và một phần lifecycle |
-| Thiết lập | Đơn giản, thường được console tạo/tích hợp sẵn | Chọn/tạo key đúng region, ủy quyền service role |
-| Khả năng xóa/tắt | Service key thường không cho user tự xóa/tắt | Có thể bị disable hoặc schedule deletion |
-| Phù hợp | Nhu cầu mã hóa cơ bản | Tuân thủ, key isolation, audit và lifecycle control |
-| Rủi ro vận hành | Ít sai sót khi quản trị key | Mất quyền giải mã khi policy sai, key mất hiệu lực hoặc bị xóa |
-| Chi phí | Có lựa chọn miễn phí | Tùy loại key, KMS instance và số API operations |
+| Management | Cloud service manages lifecycle | Enterprise controls keys, policies, and parts of lifecycle |
+| Setup | Simple, often auto-created/integrated via console | Select/create key in exact region, authorize service roles |
+| Disable/delete | Service keys typically cannot be deleted/disabled by users | Can be disabled or scheduled for deletion |
+| Suitable for | Baseline encryption needs | Compliance, key isolation, auditing, and lifecycle control |
+| Operational risk | Fewer key-management errors | Loss of decryption access on bad policies, expired/disabled/deleted keys |
+| Cost | Free options available | Depends on key type, KMS instance, and API operation counts |
 
-Đừng nhầm "customer-managed key" với "key chỉ tồn tại trên máy của khách hàng". KMS key được lưu và quản trị trong dịch vụ KMS; nếu tự giữ vật liệu khóa hoặc dùng BYOK, còn phải hiểu chính sách nhập/xoay vòng key material.
+Never confuse "customer-managed key" with "key existing only on customer premises". KMS keys reside and are managed inside KMS; if bringing your own material (BYOK), you must also understand key material import and rotation policies.
 
-**Quy tắc vùng:** resource ở region nào cần key tương thích ở region đó. Sao chép dữ liệu sang region khác không có nghĩa key, policy, quyền decrypt và bản sao backup tự trở nên khả dụng ở đích.
+**Regional rule:** resources in a given region require compatible keys in that same region. Replicating data to another region does not automatically make keys, policies, decrypt rights, or backups usable at the destination.
 
-### 3.2. Tính sẵn sàng của key là tính sẵn sàng của dữ liệu
+### 3.2. Key Availability Is Data Availability
 
-Khóa được dùng để mã hóa OSS object, disk, snapshot hoặc DB **là một phụ thuộc sản xuất**. Nếu CMK bị disable, chờ xóa, hết hiệu lực do cấu hình/phí hoặc bị xóa vật liệu key, hệ thống có thể không giải mã được dữ liệu. Với ECS, tài liệu cảnh báo mất khả năng truy cập disk/snapshot/image; với RDS MySQL TDE, khóa không khả dụng có thể chặn restore hoặc làm instance không lên được sau restart.
+Keys encrypting OSS objects, disks, snapshots, or DBs are **production dependencies**. If a CMK is disabled, pending deletion, inactive due to billing/config, or loses key material, the system may fail to decrypt data. For ECS, docs warn of losing access to disks/snapshots/images; for RDS MySQL TDE, an unavailable key can block restores or prevent instances from booting after restarts.
 
-Trước khi đổi hoặc xóa key, phải biết **những resource nào đang dùng key đó**, kiểm tra key association, có kế hoạch restore và có người phê duyệt theo quy trình. Xóa key không phải cách thử nghiệm xóa dữ liệu an toàn.
+Before altering or deleting a key, identify **which resources depend on it**, inspect key associations, prepare a restore plan, and obtain formal change approval. Deleting a key is never a safe way to test data deletion.
 
-## 4. OSS: SSE-OSS, SSE-KMS và client-side encryption
+## 4. OSS: SSE-OSS, SSE-KMS, and Client-Side Encryption
 
-### 4.1. Ba cách bảo vệ object
+### 4.1. Three Ways to Protect Objects
 
-**SSE-OSS (Server-Side Encryption with OSS-managed keys):** OSS mã hóa object bằng AES-256 trước khi lưu, tự quản lý key và tự giải mã khi `GetObject` hợp lệ. Phù hợp với dữ liệu cần mã hóa mặc định, triển khai đơn giản, không có yêu cầu tự quản lý CMK.
+**SSE-OSS (Server-Side Encryption with OSS-managed keys):** OSS encrypts objects with AES-256 before writing, manages keys itself, and decrypts transparently on valid `GetObject` calls. Fits baseline encryption needs with simple rollout and no custom CMK governance.
 
-**SSE-KMS:** OSS dùng key được KMS quản lý; có thể là default service key hoặc CMK chỉ định. Phù hợp khi cần kiểm soát, audit và quản trị key. Người/role thao tác với object mã hóa SSE-KMS cần đủ quyền OSS **và** quyền KMS liên quan theo tài liệu sản phẩm.
+**SSE-KMS:** OSS uses KMS-managed keys, either a default service key or a specified CMK. Fits when key control, auditing, and governance are required. Principals working with SSE-KMS objects need sufficient OSS permissions **plus** relevant KMS permissions per product docs.
 
-**Client-side encryption:** SDK/ứng dụng mã hóa object **trước khi upload**, lưu ciphertext và encrypted data-key metadata trên OSS, giải mã sau khi download tại client. Phù hợp khi muốn dữ liệu không đi vào OSS ở dạng rõ; cần quản trị key/metadata chặt chẽ vì mất chúng có thể khiến object không thể giải mã.
+**Client-side encryption:** the SDK/application encrypts objects **before uploading**, stores ciphertext and encrypted data-key metadata on OSS, and decrypts locally after downloading. Fits when plaintext must never reach OSS; requires strict key/metadata management because losing them renders objects undecryptable.
 
-| Tính chất | SSE-OSS | SSE-KMS | Client-side encryption |
+| Property | SSE-OSS | SSE-KMS | Client-Side Encryption |
 | --- | --- | --- | --- |
-| Nơi thực hiện encryption | OSS | OSS với key do KMS quản lý | Ứng dụng trước khi gửi |
-| Ai giải mã khi có quyền | OSS tự giải mã | OSS + KMS permission | Client |
-| Ai quản lý key | OSS | Service key hoặc CMK của tổ chức | Client / KMS kết hợp ứng dụng |
-| Bảo vệ metadata object | Không được coi là mã hóa riêng metadata | **Không mã hóa metadata** cùng nội dung object | Theo định dạng SDK, metadata giải mã phải được bảo toàn |
-| Độ phức tạp | Thấp | Trung bình | Cao |
-| Rủi ro đáng chú ý | OSS read quyền quá rộng | Sai quyền KMS, key bị disable | Mất key hoặc encrypted metadata |
+| Where encryption happens | OSS | OSS using KMS-managed key | Application before upload |
+| Who decrypts when permitted | OSS automatically | OSS + KMS permissions | Client |
+| Who manages keys | OSS | Service key or enterprise CMK | Client / KMS + application |
+| Object metadata protection | Not treated as separate metadata encryption | **Does not encrypt metadata** alongside object body | Per SDK format; decryption metadata must be preserved |
+| Complexity | Low | Medium | High |
+| Notable risk | Overly broad OSS read rights | Wrong KMS permissions, disabled key | Lost keys or encrypted metadata |
 
-**Chú ý:** Object key, tên tệp, custom metadata, HTTP headers có thể tiết lộ thông tin; không để mật khẩu, số giấy tờ, token hoặc số thẻ vào tên object và metadata chỉ vì đã bật SSE-KMS.
+**Note:** Object keys, filenames, custom metadata, and HTTP headers can expose information; never embed passwords, ID numbers, tokens, or card numbers in object names or metadata merely because SSE-KMS is enabled.
 
-### 4.2. Bật bucket default encryption
+### 4.2. Enabling Bucket Default Encryption
 
-Trong **OSS Console**, chọn đúng region/bucket, mở phần **Data Security / Server-side Encryption** (tên menu có thể đổi theo phiên bản UI), chọn một phương thức:
+In the **OSS Console**, select the region/bucket, open **Data Security / Server-side Encryption** (menu names vary by UI version), and choose a method:
 
-- **SSE-OSS / AES256** nếu chỉ cần mã hóa server-side mặc định.
-- **SSE-KMS / KMS** và default service key hoặc CMK theo chính sách quản trị khóa.
+- **SSE-OSS / AES256** if default server-side encryption suffices.
+- **SSE-KMS / KMS** and either the default service key or a CMK per key governance policy.
 
-Có thể cấu hình bằng `PutBucketEncryption`. Payload XML ví dụ cho SSE-KMS (cần request OSS API được ký đúng; đây **không phải lệnh HTTP hoàn chỉnh**):
+This can also be configured via `PutBucketEncryption`. Example XML payload for SSE-KMS (requires a properly signed OSS API request; **not a complete HTTP command**):
 
 ```xml
 <ServerSideEncryptionRule>
@@ -130,7 +130,7 @@ Có thể cấu hình bằng `PutBucketEncryption`. Payload XML ví dụ cho SSE
 </ServerSideEncryptionRule>
 ```
 
-Với SSE-OSS:
+For SSE-OSS:
 
 ```xml
 <ServerSideEncryptionRule>
@@ -140,39 +140,39 @@ Với SSE-OSS:
 </ServerSideEncryptionRule>
 ```
 
-`KMSMasterKeyID` chỉ dùng với thuật toán `KMS`; cần key hợp lệ cùng region và role/identity được cấp quyền thích hợp. Một object vẫn có thể chỉ định phương thức mã hóa riêng khi upload/copy và **giá trị cấp object có thể ghi đè bucket default**. Vì thế policy mặc định chỉ là bước đầu, cần kiểm tra từng nhóm object quan trọng.
+`KMSMasterKeyID` applies only with algorithm `KMS`; it requires a valid key in the same region and appropriately authorized roles/identities. Individual objects can still specify encryption options on upload/copy, and **object-level settings can override bucket defaults**. Therefore, default policies are only step one—audit critical object groups individually.
 
-### 4.3. Mã hóa riêng một request upload
+### 4.3. Encrypting a Single Upload Request
 
-Trong `PutObject` có thể dùng header tương ứng:
+`PutObject` accepts corresponding headers:
 
 ```http
-# Phương thức SSE-OSS
+# SSE-OSS method
 x-oss-server-side-encryption: AES256
 ```
 
 ```http
-# Phương thức SSE-KMS
+# SSE-KMS method
 x-oss-server-side-encryption: KMS
 x-oss-server-side-encryption-key-id: YOUR_KMS_KEY_ID
 ```
 
-Các đoạn này minh họa **header**, không đủ để thực hiện upload nếu thiếu endpoint, chữ ký, body và các header chuẩn. Trong ứng dụng thực tế, ưu tiên SDK/OSS API tương thích. Không đưa AccessKey vào mã nguồn hoặc ví dụ commit lên Git.
+These snippets illustrate **headers** only and are insufficient to upload without endpoint, signature, body, and standard headers. In real apps, prefer compatible SDKs/OSS APIs. Never embed AccessKeys in source code or Git examples.
 
-### 4.4. Dữ liệu cũ không tự mã hóa lại
+### 4.4. Legacy Data Is Not Automatically Re-Encrypted
 
-**Điểm cần nhớ nhất về OSS:** thay đổi/bật default encryption của bucket **không áp dụng ngược cho object đã tồn tại**. Muốn mã hóa object cũ, phải lập kế hoạch `CopyObject`/re-upload/overwrite với encryption mới rồi **kiểm tra object sau xử lý**.
+**The most critical OSS fact:** enabling or changing a bucket's default encryption **does not retroactively apply to existing objects**. To encrypt old objects, plan `CopyObject`/re-upload/overwrite with the new encryption setting and **verify objects afterward**.
 
-Nếu bucket bật **Versioning**, cần cân nhắc cả các version cũ, bản sao lifecycle/replication và quyền đọc từng version. Đừng xóa bản gốc trước khi xác nhận checksum, metadata, version và khả năng giải mã của bản mới. Khi replication xuyên region, kiểm tra key và policy của cả hai bucket, quy tắc giữ encryption scheme và quyền KMS.
+If bucket **Versioning** is enabled, account for older versions, lifecycle/replication copies, and version read permissions. Never delete originals before confirming checksums, metadata, versions, and decryptability of new copies. For cross-region replication, verify keys and policies on both buckets, encryption-preservation rules, and KMS permissions.
 
-### 4.5. Xác minh OSS encryption đúng cách
+### 4.5. Verifying OSS Encryption Properly
 
-Hai mức cần kiểm:
+Check two levels:
 
-1. **Cấu hình mặc định:** `GetBucketEncryption` hoặc console cho biết bucket hiện dùng `KMS`/`AES256`; chưa chứng minh các object lịch sử.
-2. **Thuộc tính object thực tế:** `HeadObject` hoặc response `GetObject` với header `x-oss-server-side-encryption` và key ID nếu có.
+1. **Default configuration:** `GetBucketEncryption` or console confirms bucket uses `KMS`/`AES256`; does not prove legacy objects.
+2. **Actual object attributes:** `HeadObject` or `GetObject` response headers `x-oss-server-side-encryption` and key ID if present.
 
-Ví dụ phản hồi **giả lập**:
+**Simulated** response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -180,35 +180,35 @@ x-oss-server-side-encryption: KMS
 x-oss-server-side-encryption-key-id: YOUR_KMS_KEY_ID
 ```
 
-Bằng chứng audit phải lấy từ response thật. Thử download bằng role có quyền và role thiếu quyền. Với SSE-KMS và CMK tự quản, cần thử phân biệt **OSS access denied** và **KMS decrypt permission denied**; không cấp `kms:*` rộng để khắc phục lỗi test.
+Audit evidence must come from real responses. Test downloads with an authorized role and a role lacking permissions. With SSE-KMS and custom CMKs, distinguish **OSS access denied** from **KMS decrypt permission denied**; never grant broad `kms:*` to silence test errors.
 
-**Giới hạn quan trọng:** SSE là mã hóa **ở tầng lưu trữ**. Nếu bucket bị công khai `GetObject` hoặc role đọc object có quyền quá rộng, chủ thể hợp lệ tại tầng OSS vẫn có thể nhận plaintext. Bucket policy/RAM và private access vẫn cần thiết.
+**Important limitation:** SSE operates **at the storage tier**. If a bucket exposes public `GetObject` or a reader role is overly broad, valid OSS-tier callers still receive plaintext. Bucket policies/RAM and private access remain essential.
 
-### 4.6. Khi nào chọn client-side encryption?
+### 4.6. When to Choose Client-Side Encryption
 
-Chọn khi yêu cầu nghiệp vụ hoặc chính sách đòi dữ liệu **đã được mã hóa trước khi đến cloud provider**, ví dụ tệp cực nhạy cảm. Alibaba Cloud có OSS SDK hỗ trợ mã hóa phía client theo envelope encryption. Khi dùng:
+Choose when business or policy requires data **already encrypted before reaching the cloud provider**, such as ultra-sensitive files. Alibaba Cloud's OSS SDK supports client-side envelope encryption. When using it:
 
-- Mỗi object có DEK và metadata giải mã liên quan, cần backup/bảo vệ.
-- CMK của client hoặc KMS-managed CMK cần được quản trị, xoay vòng và kiểm tra khôi phục.
-- Không tự viết định dạng mật mã, IV/nonce, mode AES hay crypto protocol mới khi đã có SDK được hỗ trợ.
-- Thử download/decrypt, copy object và migration với metadata đúng trước khi chấp nhận vận hành.
-- Vẫn dùng HTTPS để bảo vệ authentication headers và các thông tin metadata trên đường truyền.
+- Each object carries a DEK and decryption metadata that must be backed up/protected.
+- Client CMKs or KMS-managed CMKs require lifecycle governance, rotation, and recovery testing.
+- Never invent custom cryptographic formats, IV/nonce schemes, AES modes, or protocols when supported SDKs exist.
+- Test downloading/decrypting, copying objects, and migrations with metadata intact before operational sign-off.
+- Still enforce HTTPS to protect authentication headers and metadata in transit.
 
-## 5. ECS cloud disk encryption
+## 5. ECS Cloud Disk Encryption
 
-Cloud disk là block storage sử dụng bởi ECS. Khi bật **disk encryption**, hệ thống mã hóa dữ liệu lưu trên disk với data key được KMS bảo vệ, đồng thời giải mã tự động cho filesystem/ứng dụng hợp lệ. Không cần sửa code Java để đọc/ghi file trên encrypted disk.
+Cloud disks provide block storage for ECS. Enabling **disk encryption** encrypts data at rest on the disk using data keys protected by KMS, while transparently decrypting for authorized filesystems/applications. No Java code changes are needed to read/write files on encrypted disks.
 
-### 5.1. Tạo system disk và data disk mã hóa
+### 5.1. Creating Encrypted System and Data Disks
 
-Tại ECS Console, trong quá trình tạo instance hoặc tạo standalone disk:
+In the ECS Console, during instance creation or standalone disk creation:
 
-1. Chọn đúng **region**, **zone**, instance family và loại disk có hỗ trợ encryption.
-2. Bật **Encryption** trên **System Disk** và/hoặc **Data Disk** cần bảo vệ.
-3. Chọn service key `alias/acs/ecs` hoặc một customer-managed KMS key được phép dùng.
-4. Nếu dùng CMK, cấp ủy quyền cho ECS theo hướng dẫn, ví dụ service role `AliyunECSDiskEncryptDefaultRole`.
-5. Tạo tài nguyên, xác minh thuộc tính `Encrypted`, key ID và đọc/ghi file trên disk bình thường.
+1. Choose the right **region**, **zone**, instance family, and encryption-capable disk category.
+2. Enable **Encryption** on the **System Disk** and/or **Data Disks** to protect.
+3. Select service key `alias/acs/ecs` or an authorized customer-managed KMS key.
+4. If using a CMK, authorize ECS as instructed, e.g., service role `AliyunECSDiskEncryptDefaultRole`.
+5. Provision resources, verify `Encrypted` attribute and key ID, and confirm normal disk reads/writes.
 
-Các API như `RunInstances` hoặc `CreateDisk` có tham số `Encrypted` và `KMSKeyId`. Ví dụ **sơ đồ tham số**, không phải request API đầy đủ:
+APIs like `RunInstances` or `CreateDisk` accept `Encrypted` and `KMSKeyId` parameters. **Parameter schematic** (not a complete API request):
 
 ```text
 CreateDisk:
@@ -218,116 +218,116 @@ CreateDisk:
   DiskCategory = <supported-ESSD-category>
 ```
 
-Theo tài liệu ECS tháng 10/2026, encrypted disks áp dụng cho **ESSD-series** phù hợp và có giới hạn instance type, region. Cần tra lại loại disk và khả năng sử dụng CMK ở region hiện hành; không giả định mọi cloud disk, local disk hay ECS family đều dùng được cùng cấu hình.
+Per October 2026 ECS documentation, encrypted disks apply to supported **ESSD-series** disks and have instance-type and region restrictions. Check current region support for disk categories and CMKs; do not assume all cloud disks, local disks, or ECS families share identical capabilities.
 
-### 5.2. Disk hiện hữu chưa mã hóa phải chuyển thế nào?
+### 5.2. How to Convert Existing Unencrypted Disks
 
-Một **ECS cloud disk chưa mã hóa không thể được bật encryption trực tiếp tại chỗ**. Quy trình thay thế:
+An **unencrypted ECS cloud disk cannot have encryption enabled in place**. Replacement workflow:
 
-**Data disk:**
+**Data disks:**
 
-1. Quiesce ứng dụng hoặc đưa filesystem về trạng thái nhất quán để tránh snapshot sai.
-2. Tạo snapshot của disk cũ.
-3. Copy snapshot thành **encrypted snapshot**, chọn KMS key phù hợp.
-4. Tạo **encrypted disk mới** từ encrypted snapshot.
-5. Attach, mount, kiểm tra dữ liệu và quyền trên ECS test, sau đó chuyển đổi trong maintenance window.
-6. Chỉ xóa disk cũ khi đã có bằng chứng backup và rollback.
+1. Quiesce the application or flush the filesystem to a consistent state before snapshotting.
+2. Create a snapshot of the old disk.
+3. Copy the snapshot into an **encrypted snapshot**, selecting the target KMS key.
+4. Create a **new encrypted disk** from the encrypted snapshot.
+5. Attach, mount, verify data and permissions on a test ECS, then cut over during a maintenance window.
+6. Delete the old disk only after backup and rollback evidence exist.
 
-**System disk:**
+**System disks:**
 
-1. Tạo custom image từ instance.
-2. Copy image và chọn encryption.
-3. Khởi tạo ECS mới hoặc thay thế system disk từ image mã hóa theo quy trình được hỗ trợ.
-4. Kiểm tra boot, driver, application, secrets, network và smoke test.
+1. Create a custom image from the instance.
+2. Copy the image with encryption enabled.
+3. Launch a new ECS or replace the system disk from the encrypted image via supported workflows.
+4. Verify boot, drivers, applications, secrets, networking, and smoke tests.
 
-Disk **đã mã hóa không thể chuyển thành chưa mã hóa ngay trên chính resource đó**. Khi cần trạng thái khác, phải tạo bản sao theo quy trình hỗ trợ và đánh giá hậu quả bảo mật.
+An **already-encrypted disk cannot be converted back to unencrypted in place**. Changing encryption state requires creating a copy via supported procedures and evaluating security consequences.
 
-### 5.3. Snapshot, image, copy và key lifecycle
+### 5.3. Snapshots, Images, Copies, and Key Lifecycle
 
-Snapshot của encrypted cloud disk thường được mã hóa; các disk/image tạo từ snapshot mã hóa cũng phải được xác minh encryption/key riêng. Khi copy/share cross-region hoặc cross-account:
+Snapshots of encrypted cloud disks are typically encrypted; disks/images created from encrypted snapshots must also have their encryption/keys verified separately. When copying/sharing cross-region or cross-account:
 
-- Xem key nào được chọn tại đích, quyền service role/CMK và khả năng copy encrypted snapshot.
-- Xác minh **restore** từ snapshot đã mã hóa; có snapshot không đồng nghĩa dữ liệu còn giải mã được khi key mất.
-- Giữ key/source snapshots theo retention cần thiết, tránh tắt key khi vẫn có bản sao phụ thuộc.
-- Kiểm tra tính nhất quán ứng dụng, đặc biệt database chạy bên trong ECS tự quản lý.
+- Check which key is selected at the destination, service role/CMK permissions, and encrypted snapshot copy support.
+- Test **restoring** from encrypted snapshots; having a snapshot does not guarantee decryptability if the key is lost.
+- Retain keys and source snapshots throughout required retention periods; never disable keys while dependent copies exist.
+- Verify application consistency, especially for self-managed databases running inside ECS.
 
 ```mermaid
 flowchart LR
   D["Encrypted ECS disk"] --> S["Encrypted snapshot"]
   S --> Copy["Encrypted snapshot copy"]
   Copy --> New["New encrypted disk"]
-  K["KMS key / policy"] -. "Cần cho giải mã" .-> D
-  K -. "Cần cho phục hồi" .-> New
+  K["KMS key / policy"] -. "Needed for decryption" .-> D
+  K -. "Needed for recovery" .-> New
 ```
 
-Disk encryption không giữ plaintext bí mật trước người có quyền root trên ECS đang chạy, không bảo vệ HTTP traffic tự động và không mã hóa file khi ứng dụng copy nó sang object storage chưa bật SSE.
+Disk encryption does not hide plaintext from someone with root access on a running ECS, does not automatically protect HTTP traffic, and does not encrypt files when an app copies them to an unencrypted OSS bucket.
 
-## 6. Database: cloud disk encryption, TDE và column encryption
+## 6. Databases: Cloud Disk Encryption, TDE, and Column Encryption
 
-ApsaraDB RDS là dịch vụ managed. Hai cơ chế chính bảo vệ **dữ liệu khi lưu** là:
+ApsaraDB RDS is a managed service. Two primary mechanisms protect **data at rest**:
 
-- **RDS cloud disk encryption:** mã hóa block storage chứa dữ liệu DB. Ứng dụng và database engine không cần thay đổi cú pháp query.
-- **Transparent Data Encryption (TDE):** database engine mã hóa dữ liệu file trước khi ghi xuống storage; có thể áp cho database/table/index tùy engine và edition.
+- **RDS cloud disk encryption:** encrypts block storage holding DB files. Applications and DB engines require no query syntax changes.
+- **Transparent Data Encryption (TDE):** database engine encrypts data files before writing to storage; applies at database/table/index level depending on engine and edition.
 
-Ngoài ra còn có **TLS/SSL** bảo vệ kết nối ứng dụng–DB và **mã hóa cột/always-confidential** trong những tính năng DB nhất định.
+Additionally, **TLS/SSL** protects app–DB network connections and **column/always-confidential encryption** exists in specific DB features.
 
-| Cơ chế | Tầng áp dụng | Đơn vị bảo vệ | App query hợp lệ nhận plaintext? | Lưu ý |
+| Mechanism | Layer Applied | Protection Unit | Valid App Queries Receive Plaintext? | Notes |
 | --- | --- | --- | --- | --- |
-| RDS cloud disk encryption | Block storage | Toàn bộ data disk của instance | Có | Snapshot, loại disk và key tùy instance; không phải TDE |
-| RDS MySQL TDE | Database engine | Bảng được bật mã hóa | Có | Bật TDE instance chưa tự xử lý mọi bảng cũ |
-| RDS PostgreSQL TDE | Database engine | Bảng/index theo hỗ trợ | Có | Yêu cầu engine/minor/cloud disk tương thích |
-| RDS SQL Server TDE | Database engine | Database được chọn | Có | Certificate/key hierarchy và disable behavior khác MySQL |
-| Column/client-side encryption | Field hoặc payload | Cột/giá trị được chọn | Tùy thiết kế giải mã | Có thể thay driver/ứng dụng và cách truy vấn |
-| TLS/SSL connection | Network transport | Phiên kết nối | Có sau TLS | Phải xác thực certificate và hostname |
+| RDS cloud disk encryption | Block storage | Entire instance data disk | Yes | Snapshots, disk types, and keys vary by instance; not TDE |
+| RDS MySQL TDE | Database engine | Tables enabled for encryption | Yes | Enabling instance TDE does not auto-encrypt existing tables |
+| RDS PostgreSQL TDE | Database engine | Tables/indexes as supported | Yes | Requires compatible engine/minor version/cloud disk |
+| RDS SQL Server TDE | Database engine | Selected databases | Yes | Certificate/key hierarchy and disable behavior differ from MySQL |
+| Column/client-side encryption | Field or payload | Selected columns/values | Depends on decryption design | May alter drivers/apps and querying capabilities |
+| TLS/SSL connection | Network transport | Connection session | Yes after TLS | Must validate certificate and hostname |
 
-### 6.1. RDS cloud disk encryption
+### 6.1. RDS Cloud Disk Encryption
 
-Đối với RDS MySQL sử dụng cloud disk, tài liệu tháng 8/2026 nêu mã hóa disk có AES-256, không cần sửa code và **snapshot backups kế thừa encryption**. Tuy nhiên có điều kiện cần đọc **trước khi kích hoạt**:
+For RDS MySQL on cloud disks, August 2026 docs specify AES-256 disk encryption with no code changes and **snapshot backups inheriting encryption**. Read conditions **before enabling**:
 
-- Primary instance phải có loại storage được hỗ trợ; có ràng buộc đối với read-only instances đang gắn.
-- Với **general-purpose instance**, thường chỉ hỗ trợ service-managed key; **dedicated instance** có thêm lựa chọn customer-managed keys theo giới hạn hiện hành.
-- Có thể bật disk encryption cho một số **instance hiện hữu** nếu đáp ứng điều kiện. Quá trình bật trên instance đang chạy hoặc đổi key có thể gây gián đoạn ngắn; cần bảo đảm tự kết nối lại.
-- **Không thể disable disk encryption** sau khi đã bật.
-- Theo hướng dẫn sản phẩm hiện tại, sau khi bật disk encryption trên RDS MySQL có các giới hạn với **point-in-time backup** và **download backup files**. Phải đối chiếu yêu cầu PITR/backup của hệ thống trước khi bật; không suy rằng mọi hình thức backup vẫn giữ nguyên.
-- Nếu khóa KMS trả phí hết hiệu lực hoặc bị disable/delete, RDS có thể không khả dụng.
+- Primary instance must use a supported storage type; constraints apply when read-only instances are attached.
+- **General-purpose instances** typically support only service-managed keys; **dedicated instances** add customer-managed key options within current limits.
+- Disk encryption can be enabled on certain **existing instances** if eligible. Enabling on a running instance or changing keys can cause brief disruption; ensure automatic reconnection.
+- **Disk encryption cannot be disabled** once enabled.
+- Under current product guidance, enabling disk encryption on RDS MySQL imposes limits on **point-in-time backups** and **downloading backup files**. Check PITR/backup requirements beforehand; never assume all backup capabilities stay identical.
+- If a paid KMS key expires or is disabled/deleted, RDS may become unavailable.
 
-Do các giới hạn này khác theo engine, edition và bản cập nhật, không dùng một playbook chung cho mọi RDS. Đối với hệ thống đã có read replicas hoặc yêu cầu PITR nghiêm ngặt, hãy xác minh điều kiện và khả năng phục hồi **trước** thay đổi.
+Because limits vary by engine, edition, and updates, do not reuse one playbook across all RDS flavors. For systems with read replicas or strict PITR needs, verify constraints and recoverability **before** making changes.
 
-### 6.2. TDE của RDS MySQL: cấu hình và phạm vi
+### 6.2. RDS MySQL TDE: Configuration and Scope
 
-Tài liệu Alibaba Cloud tháng 9/2026 nêu TDE cho **MySQL 5.6/5.7/8.0** với minor engine từ mức quy định, chủ yếu **High-availability Edition** hoặc **Cluster Edition**; service phải được phép truy cập KMS. Điểm quan trọng:
+September 2026 Alibaba Cloud docs state TDE applies to **MySQL 5.6/5.7/8.0** at qualifying minor engine versions, primarily **High-availability Edition** or **Cluster Edition**; the service must be authorized to access KMS. Key facts:
 
-1. Trong **RDS Console → Instance → Data Security → TDE**, bật TDE theo engine/edition hỗ trợ và chọn service key hoặc CMK phù hợp.
-2. **Việc bật TDE có thể khởi động lại/chuyển đổi primary instance**, gây gián đoạn ngắn; lập maintenance window và bật reconnect logic.
-3. **TDE sau khi bật trên RDS MySQL không thể tắt và key đã chọn không thể thay theo tài liệu**. Không áp kết luận này cho SQL Server và các engine khác.
-4. **Bảng MySQL đã tồn tại không tự được mã hóa** khi chỉ bật trạng thái TDE; cần chạy DDL riêng theo cú pháp engine.
+1. In **RDS Console → Instance → Data Security → TDE**, enable TDE per supported engine/edition and choose a service key or appropriate CMK.
+2. **Enabling TDE can restart/switch over the primary instance**, causing brief disruption; schedule a maintenance window and enable reconnect logic.
+3. **Once enabled on RDS MySQL, TDE cannot be disabled and the chosen key cannot be changed per documentation.** Do not extrapolate this to SQL Server or other engines.
+4. **Existing MySQL tables are not automatically encrypted** when enabling instance-level TDE; run engine-specific DDL explicitly.
 
-Ví dụ với RDS MySQL **5.7/8.0 đã bật TDE**:
+Example on **TDE-enabled** RDS MySQL **5.7/8.0**:
 
 ```sql
--- Chỉ chạy khi instance, bảng và engine đáp ứng điều kiện.
--- Thực hiện ở staging; đánh giá lock/CPU/I/O và backup trước DDL.
+-- Run only when instance, table, and engine meet prerequisites.
+-- Test in staging; evaluate locks/CPU/I/O and back up before DDL.
 ALTER TABLE shopdb.orders ENCRYPTION='Y';
 
--- Kiểm tra thuộc tính bảng sau thao tác.
+-- Verify table attributes afterward.
 SHOW CREATE TABLE shopdb.orders;
 ```
 
-Với MySQL 5.6, Alibaba Cloud dùng cú pháp `ALTER TABLE ... ENGINE=InnoDB, BLOCK_FORMAT=ENCRYPTED`. Không sao chép DDL này sang PostgreSQL, SQL Server hoặc database chưa kích hoạt TDE.
+For MySQL 5.6, Alibaba Cloud uses `ALTER TABLE ... ENGINE=InnoDB, BLOCK_FORMAT=ENCRYPTED`. Never copy this DDL onto PostgreSQL, SQL Server, or instances where TDE is not enabled.
 
-TDE bảo vệ file/bản sao dữ liệu được chọn nhưng người dùng SQL có quyền hợp lệ vẫn đọc được rows dưới dạng rõ. Không dùng TDE để thay prepared statements, database least privilege, RBAC trong ứng dụng, phân vùng VPC hay khóa kết nối.
+TDE protects selected data files/copies, yet authorized SQL users still read plaintext rows. Never treat TDE as a substitute for prepared statements, database least privilege, application RBAC, VPC segmentation, or connection security.
 
-### 6.3. Khác biệt theo engine
+### 6.3. Differences Across Engines
 
-**RDS PostgreSQL:** TDE có điều kiện về PostgreSQL major/minor, dùng cloud disk và phiên bản có hỗ trợ. Tài liệu 2026 nêu yêu cầu PostgreSQL 10 trở lên, minor phù hợp và read-only replicas cũng phải đáp ứng điều kiện. Phạm vi mã hóa bảng/index, cú pháp và cách bật khác MySQL.
+**RDS PostgreSQL:** TDE has PostgreSQL major/minor version, cloud disk, and edition requirements. 2026 docs cite PostgreSQL 10+, qualifying minor versions, and read-only replicas also meeting requirements. Table/index scope, syntax, and activation differ from MySQL.
 
-**RDS SQL Server:** TDE vận hành ở database engine SQL Server và có key hierarchy riêng (service master key, database master key, certificate/key). Một số kịch bản hỗ trợ disable TDE bằng giải mã lại database, nhưng việc này tốn CPU/I/O và có thể kéo dài; không suy rằng MySQL cũng tắt TDE được.
+**RDS SQL Server:** TDE operates within the SQL Server engine with its own key hierarchy (service master key, database master key, certificate/key). Some scenarios allow disabling TDE by re-decrypting the database, though this consumes heavy CPU/I/O and time; do not assume MySQL can disable TDE likewise.
 
-**PolarDB:** cũng có TDE nhưng là dịch vụ/cơ chế cấu hình theo cluster và engine. Dùng tài liệu PolarDB riêng; không dùng quy trình RDS để thao tác trực tiếp.
+**PolarDB:** also offers TDE with cluster- and engine-specific configuration mechanics. Consult dedicated PolarDB docs rather than applying RDS procedures directly.
 
-### 6.4. TLS cho kết nối Java Spring Boot đến RDS
+### 6.4. TLS for Java Spring Boot Connections to RDS
 
-Một ví dụ `application.yml` dùng **MySQL Connector/J** với mục tiêu xác minh certificate/hostname:
+Example `application.yml` using **MySQL Connector/J** aimed at verifying certificate and hostname:
 
 ```yaml
 spring:
@@ -337,248 +337,247 @@ spring:
     password: ${DB_PASSWORD}
 ```
 
-Đây là ví dụ minh họa: hostname là placeholder. Với RDS thật phải sử dụng **endpoint có certificate khớp**, CA/truststore đáng tin cậy và tùy chọn JDBC đúng phiên bản. `sslMode=VERIFY_IDENTITY` yêu cầu xác minh cả server identity; cấu hình sẽ lỗi nếu chứng chỉ/hostname/truststore không phù hợp. Cần thử staging trước khi bật tùy chọn ép TLS trên RDS production.
+This is an illustrative example: the hostname is a placeholder. Production RDS requires an **endpoint with a matching certificate**, trusted CA/truststore, and version-appropriate JDBC options. `sslMode=VERIFY_IDENTITY` enforces full server identity verification and fails if cert/hostname/truststore mismatch. Test in staging before enforcing TLS on production RDS.
 
-Đồng thời:
+Additionally:
 
-- Dùng private endpoint, IP allowlist/security group giới hạn vào workload.
-- Cấp database user đúng quyền; không dùng root/admin để phục vụ request thường.
-- Đọc credentials từ Secrets Manager/secret injection hoặc cơ chế triển khai phù hợp, không ghi plaintext vào repository.
-- Luân chuyển credential theo quy trình không gây gián đoạn, giám sát failed login và connection errors.
-- Đảm bảo backup/restore và audit của RDS theo yêu cầu tuân thủ.
+- Use private endpoints and IP allowlists/security groups scoped to workloads.
+- Grant DB users minimal privileges; never use root/admin for normal requests.
+- Read credentials from Secrets Manager/secret injection or secure deployment tooling; never commit plaintext to repositories.
+- Rotate credentials via zero-disruption workflows; monitor failed logins and connection errors.
+- Align RDS backups/restores and auditing with compliance requirements.
 
-## 7. Thiết kế hệ thống đơn hàng có mã hóa từng lớp
+## 7. Designing a Layered Encrypted Ordering System
 
 ```mermaid
 flowchart TB
-  Web["Người dùng"] -->|"HTTPS"| ALB["ALB / API Gateway"]
+  Web["Users"] -->|"HTTPS"| ALB["ALB / API Gateway"]
   ALB --> App["Spring Boot order-service<br/>ECS/ACK"]
   App -->|"OSS API over TLS"| OSS[("OSS private bucket<br/>SSE-KMS invoices")]
-  App -->|"Database TLS"| RDS[("RDS MySQL<br/>TDE hoặc disk encryption")]
+  App -->|"Database TLS"| RDS[("RDS MySQL<br/>TDE or disk encryption")]
   App -->|"Read/write files"| Disk[("ECS encrypted ESSD")]
-  KMS["KMS key / service keys"] -. "Protect keys" .-> OSS
+  KMS["KMS keys / service keys"] -. "Protect keys" .-> OSS
   KMS -. "Protect keys" .-> Disk
   KMS -. "Protect keys" .-> RDS
   Logs["ActionTrail / KMS audit / SLS / Cloud Config"] -. "Observability" .-> OSS
   Logs -. "Observability" .-> RDS
 ```
 
-Với **hóa đơn** cần kiểm soát key riêng: OSS SSE-KMS, bucket private, RAM role đọc/ghi `invoices/*` và hạn chế KMS key. Với **ảnh công khai**: SSE-OSS có thể đủ cho at-rest, nhưng cần quyết định quyền tải công khai và CDN một cách độc lập. Với **disk tạm**, bật encrypted ESSD từ khi tạo instance. Với **RDS**, chọn disk encryption hay TDE dựa trên engine/version, yêu cầu backup/DR, granularity và khả năng dừng dịch vụ.
+For **invoices** needing dedicated key control: OSS SSE-KMS, private bucket, RAM role reading/writing `invoices/*`, and scoped KMS key access. For **public images**: SSE-OSS may suffice at rest, while public read policies and CDN are decided independently. For **temporary disks**, enable encrypted ESSD at instance creation. For **RDS**, choose disk encryption or TDE based on engine/version, backup/DR rules, granularity, and downtime tolerance.
 
-**Không có cơ chế nào thay vai trò của cơ chế khác:** TLS của ALB không bảo đảm data file trên RDS mã hóa; TDE trên RDS không bảo vệ object OSS; OSS SSE-KMS không bảo đảm application log chứa hóa đơn trên ECS disk đã mã hóa.
+**No single mechanism replaces another:** ALB TLS does not encrypt RDS data files; RDS TDE does not protect OSS objects; OSS SSE-KMS does not encrypt application logs holding invoice data on an ECS disk.
 
-### 7.1. Bảng quản lý ranh giới và quyền
+### 7.1. Boundary and Permission Matrix
 
-| Resource mẫu | Người cần sử dụng | Encryption | Quyền tối thiểu | Khôi phục |
+| Sample Resource | Authorized Users | Encryption | Least Privilege | Recovery |
 | --- | --- | --- | --- | --- |
-| `oss://shop-invoices/invoices/*` | `order-service`, bộ phận hóa đơn | SSE-KMS với CMK | OSS read/write đúng prefix + KMS access cần thiết | Download/decrypt và restore bản đã version |
-| `oss://shop-images/*` | uploader, người xem được phép | SSE-OSS | Upload hạn chế, policy đọc theo nghiệp vụ | Object replication / versioning |
-| `ecs-order-data` | ứng dụng trên ECS | Encrypted ESSD | Chỉ instance/role và OS principals thích hợp | Snapshot encrypted → disk test |
-| `rds-shop-mysql` | order-service | TDE hoặc RDS disk encryption | DB account chỉ đủ query, key service role | DB backup/restore test |
-| KMS CMK của hóa đơn | Storage service và security admin | Key governance | key-use theo workload, admin quản lý lifecycle | Key still available khi restore |
+| `oss://shop-invoices/invoices/*` | `order-service`, billing team | SSE-KMS with CMK | OSS read/write on prefix + required KMS access | Download/decrypt and restore versioned copies |
+| `oss://shop-images/*` | Uploader, authorized viewers | SSE-OSS | Restricted uploads, business read policy | Object replication / versioning |
+| `ecs-order-data` | Application on ECS | Encrypted ESSD | Instance/role and OS principals only | Encrypted snapshot → test disk |
+| `rds-shop-mysql` | `order-service` | TDE or RDS disk encryption | Query-scoped DB account, key service role | DB backup/restore test |
+| Invoice KMS CMK | Storage service and security admin | Key governance | Workload key-use, admin manages lifecycle | Key stays available during restore |
 
-Các đường dẫn và tên trong bảng là **minh họa**, không phải tài nguyên thật. Trong môi trường sản xuất, bổ sung region, key ID, owner, retention, key state, account và ngày restore test gần nhất.
+Paths and names in the table are **illustrative**, not real resources. In production, add region, key ID, owner, retention, key state, account, and last restore test date.
 
-## 8. Vận hành key: quyền, rotation, deletion và audit
+## 8. Key Operations: Permissions, Rotation, Deletion, and Auditing
 
-### 8.1. Tách nhiệm vụ
+### 8.1. Separation of Duties
 
-- **Application identity:** chỉ có quyền dùng object/disk/database phục vụ nghiệp vụ; nếu SSE-KMS/CMK cần thêm KMS permission, chỉ cấp mức cần thiết.
-- **Key administrator:** quản lý key lifecycle, policy, rotation và dependency, không mặc nhiên được đọc toàn bộ dữ liệu nghiệp vụ.
-- **Security auditor:** xem cấu hình và audit logs, không tự có quyền `kms:Decrypt` hoặc `oss:GetObject` cho mọi dữ liệu.
-- **Backup operator:** đủ quyền restore tới môi trường kiểm thử và sử dụng key tương ứng theo quy trình, không có quyền xóa toàn bộ backup.
+- **Application identity:** access only needed objects/disks/databases; if SSE-KMS/CMK requires KMS permissions, grant only the minimum needed.
+- **Key administrator:** manages key lifecycle, policies, rotation, and dependencies, without default permission to read business data.
+- **Security auditor:** inspects configs and audit logs, without automatic `kms:Decrypt` or `oss:GetObject` across all data.
+- **Backup operator:** restores to test environments and uses keys per process, without permission to wipe all backups.
 
-Sử dụng RAM roles hoặc STS temporary credentials thay vì AccessKey dài hạn. Với ECS CMK, ủy quyền service role `AliyunECSDiskEncryptDefaultRole` theo console; với RDS và OSS, dùng service role/permissions riêng phù hợp từng thao tác.
+Use RAM roles or STS temporary credentials instead of long-lived AccessKeys. For ECS CMKs, authorize service role `AliyunECSDiskEncryptDefaultRole` per console guidance; for RDS and OSS, use service roles/permissions tailored to each operation.
 
-### 8.2. Rotation không đồng nghĩa mã hóa lại tất cả byte
+### 8.2. Rotation Does Not Re-Encrypt Every Byte
 
-Một đợt rotation có thể thay phiên bản bảo vệ DEK hoặc tạo key mới cho dữ liệu mới; việc di chuyển **dữ liệu cũ** sang key mới có thể cần re-encryption/copy theo đặc tính service. Vì vậy runbook cần ghi:
+A rotation may switch the DEK-protecting version or issue a new key for future writes; migrating **historical data** to a new key may require re-encryption/copying depending on service mechanics. Runbooks must record:
 
-1. Key IDs và dữ liệu/tài nguyên nào đang phụ thuộc mỗi key.
-2. Cách rotate hỗ trợ trong đúng service.
-3. Mức độ thay đổi key trên object, snapshot, disk, DB backups và cross-region replica.
-4. Ai được phép bật/tắt/revoke quyền key, change window và rollback.
-5. Kết quả thử giải mã/restore sau khi rotate.
+1. Key IDs and which data/resources depend on each key.
+2. Supported rotation mechanics in that exact service.
+3. How key changes affect objects, snapshots, disks, DB backups, and cross-region replicas.
+4. Who can enable/disable/revoke key permissions, change windows, and rollbacks.
+5. Post-rotation decryption/restore verification results.
 
-### 8.3. Cảnh báo nghiêm trọng: disable hoặc xóa CMK
+### 8.3. Critical Alert: Disabling or Deleting a CMK
 
-KMS cho phép **schedule deletion** cho key do người dùng quản lý; key khi đã vào trạng thái chờ xóa không thể thực hiện crypto operations. Khi hoàn tất xóa key vĩnh viễn, dữ liệu dùng key đó thường không còn khả năng giải mã.
+KMS supports **scheduling deletion** for user-managed keys; once pending deletion, keys cannot perform cryptographic operations. Once permanently deleted, data depending on that key generally becomes permanently undecryptable.
 
-**Runbook khi thấy key có trạng thái Disabled / Pending Deletion:**
+**Runbook when a key enters Disabled / Pending Deletion:**
 
-1. Đánh giá key ID, region, thay đổi do principal nào thực hiện từ ActionTrail/KMS audit.
-2. Dừng các thao tác phá hủy tiếp theo, báo owner/đội vận hành.
-3. Tìm toàn bộ bucket objects, disks, snapshots, images và DB/backup phụ thuộc.
-4. Theo chính sách khôi phục, kích hoạt lại key hoặc hủy lịch xóa nếu còn trong khoảng cho phép và có thẩm quyền.
-5. Thử một request `GetObject` SSE-KMS, mount disk snapshot và restore DB trên môi trường test.
-6. Kiểm tra dữ liệu và cập nhật control/alert ngăn tái diễn.
+1. Identify key ID, region, and acting principal from ActionTrail/KMS audit logs.
+2. Halt further destructive actions; notify owner/operations team.
+3. Inventory all dependent bucket objects, disks, snapshots, images, and DBs/backups.
+4. Per recovery policy, re-enable the key or cancel scheduled deletion while within the waiting window and authorized.
+5. Verify a `GetObject` SSE-KMS request, disk snapshot mount, and DB restore in a test environment.
+6. Audit data integrity and add controls/alerts to prevent recurrence.
 
-Không thử xóa key thật để chứng minh DR; nên mô phỏng **thiếu quyền decrypt** bằng role test, để dữ liệu production không bị nguy hiểm.
+Never delete a real key to prove DR; simulate **missing decrypt permissions** using a test role so production data is never endangered.
 
-## 9. Backup, replication và khả năng phục hồi
+## 9. Backups, Replication, and Recoverability
 
-Mã hóa và sao lưu là hai mục tiêu khác nhau: bản backup chỉ có ích khi **tồn tại, toàn vẹn và giải mã/restore được**.
+Encryption and backup serve different goals: a backup is useful only when it **exists, is intact, and can be decrypted/restored**.
 
-| Loại dữ liệu | Đầu vào backup | Bằng chứng cần có |
+| Data Type | Backup Input | Required Evidence |
 | --- | --- | --- |
-| OSS SSE-KMS | Object hiện hành và versions cần giữ | Restore hoặc download bằng role hợp lệ; metadata và key còn hiệu lực |
-| ECS encrypted disk | Snapshot, image và bản copy | Tạo disk mới, attach và so sánh hash/file |
-| RDS TDE | DB backup hoặc snapshot hỗ trợ | Restore vào instance test, query thử và xác minh key |
-| RDS disk encrypted | Snapshot backup theo edition/cơ chế | Tạo instance khôi phục; xem giới hạn PITR/download backup |
-| Client-side encrypted object | Ciphertext + encrypted DEK metadata + key | Client decrypt và kiểm tra checksum đúng |
+| OSS SSE-KMS | Active objects and retained versions | Restored or downloaded by valid role; metadata and key remain active |
+| ECS encrypted disk | Snapshots, images, and copies | New disk created, attached, and files/hashes verified |
+| RDS TDE | Supported DB backups or snapshots | Restored to test instance, queried, and key verified |
+| RDS disk encrypted | Snapshot backups per edition/mechanics | Restored instance created; PITR/download limits reviewed |
+| Client-side encrypted object | Ciphertext + encrypted DEK metadata + key | Client decrypts and validates checksums |
 
-**Cross-region/cross-account:** không giả định key được sao chép cùng object/disk. Xem lựa chọn key tại region/account đích, quyền của người nhận và các giới hạn chia sẻ/copy. Đặc biệt, RDS MySQL TDE cross-region restore phụ thuộc loại storage; cross-region backup có thể được hỗ trợ trong khi restore ở một số cấu hình lại bị giới hạn.
+**Cross-region/cross-account:** never assume keys replicate automatically alongside objects/disks. Check key selection in destination region/account, recipient permissions, and copy/sharing limits. In particular, RDS MySQL TDE cross-region restores depend on storage type; cross-region backups may be supported while restores in certain configurations are restricted.
 
-**RPO/RTO:** thiết kế giá trị mục tiêu riêng cho hệ thống. Nếu key không hoạt động hoặc quyền KMS bị thu hồi, thời gian khôi phục có thể tăng nhiều hơn dự tính dù backup hoàn chỉnh.
+**RPO/RTO:** define tailored targets for your system. If a key is inactive or KMS permissions are revoked, recovery time can spike far beyond projections even when backups are intact.
 
-## 10. Hiệu năng, chi phí và kiểm toán
+## 10. Performance, Cost, and Auditing
 
-### 10.1. Hiệu năng và gián đoạn
+### 10.1. Performance and Disruption
 
-| Lớp | Tác động cần đo | Ví dụ rủi ro vận hành |
+| Layer | Impact to Measure | Operational Risk Examples |
 | --- | --- | --- |
-| OSS SSE-OSS | Thời gian upload/download, request failures | Object cũ chưa mã hóa; bucket policy sai |
-| OSS SSE-KMS | KMS permission, chi phí API/key, latency | `AccessDenied` do key không hoạt động |
-| OSS client-side encryption | CPU, RAM, streaming, metadata size | SDK thiếu key, không giải mã sau copy |
-| ECS encrypted disk | I/O và startup, snapshot restore | Disk không mount khi key không khả dụng |
-| RDS disk encryption | Restart/switchover theo trạng thái instance, backup limits | Read replica và PITR không đáp ứng chính sách |
-| RDS MySQL TDE | CPU, DDL trên bảng lớn, thời gian switchover | Connection timeout, DDL lock |
+| OSS SSE-OSS | Upload/download latency, request failures | Old objects still unencrypted; bad bucket policy |
+| OSS SSE-KMS | KMS permissions, API/key costs, latency | `AccessDenied` from inactive key |
+| OSS client-side encryption | CPU, RAM, streaming, metadata overhead | SDK lacks key, undecryptable post-copy |
+| ECS encrypted disk | I/O and boot times, snapshot restores | Disk fails to mount when key unavailable |
+| RDS disk encryption | Restart/switchover per instance state, backup limits | Read replicas and PITR fail policy expectations |
+| RDS MySQL TDE | CPU, DDL on large tables, switchover duration | Connection timeouts, DDL locks |
 
-TDE của RDS MySQL có thể làm tăng CPU và gây chuyển đổi instance; không dùng con số overhead cố định để hứa hiệu năng. Đo p95/p99 latency, CPU, memory/I/O và thời gian kết nối lại trên staging có tải đại diện.
+RDS MySQL TDE can increase CPU usage and cause instance switchovers; never promise fixed overhead percentages. Measure p95/p99 latency, CPU, memory/I/O, and reconnection time in staging under representative load.
 
-### 10.2. Chi phí
+### 10.2. Cost
 
-OSS SSE-OSS thường miễn phí phần mã hóa, nhưng OSS storage/request/transfer vẫn tính theo thông thường. OSS SSE-KMS với custom CMK hoặc KMS instance có thể phát sinh phí; default service key có chính sách phí khác. Encrypted ECS disk thường dùng cùng cách tính phí disk với disk thường, trong khi KMS key loại tự quản có thể phát sinh phí riêng theo gói. RDS disk encryption và TDE có thể không thu phụ phí riêng cho thao tác encryption nhưng vẫn có chi phí RDS capacity, backup, CPU/I/O và KMS paid key. Kiểm tra **bảng giá mới nhất theo region, edition và key type**, không suy ra miễn phí toàn bộ vì một tùy chọn "Encrypt" hiển thị giá 0.
+OSS SSE-OSS encryption is typically free, though standard OSS storage/request/transfer fees apply. OSS SSE-KMS with custom CMKs or KMS instances can incur fees; default service keys have separate pricing terms. Encrypted ECS disks generally share standard disk pricing, while self-managed KMS keys can incur separate subscription/call charges. RDS disk encryption and TDE may add no separate encryption surcharge, yet RDS capacity, backup, CPU/I/O, and paid KMS key fees still apply. Check the **latest pricing by region, edition, and key type**—never assume zero total cost simply because an "Encrypt" checkbox shows price 0.
 
-### 10.3. Audit và phát hiện drift
+### 10.3. Auditing and Drift Detection
 
-- **Cloud Config:** kiểm tra bucket có default encryption phù hợp; rule `oss-default-encryption-kms` giám sát yêu cầu SSE-KMS trên bucket, nhưng **không chứng minh object cũ** đã mã hóa.
-- **ActionTrail:** kiểm tra thay đổi encryption settings, IAM/RAM permissions, KMS key lifecycle, backup/snapshot sharing.
-- **KMS Security Audit:** theo tính năng/gói để giám sát key access, lỗi decrypt và bất thường.
-- **OSS logs / RDS audit:** liên kết hành vi đọc dữ liệu và database queries.
-- **Asset inventory:** lập danh sách encryption status, key ID, region, retention, owner và ngày restore test.
+- **Cloud Config:** checks buckets for proper default encryption; rule `oss-default-encryption-kms` monitors bucket SSE-KMS requirements, yet **does not prove old objects** are encrypted.
+- **ActionTrail:** audits encryption setting changes, IAM/RAM permissions, KMS key lifecycle, and backup/snapshot sharing.
+- **KMS Security Audit:** monitors key access, decryption errors, and anomalies per feature/tier.
+- **OSS logs / RDS audit:** correlates data reads and database queries.
+- **Asset inventory:** tracks encryption status, key ID, region, retention, owner, and last restore test date.
 
-Mẫu cảnh báo: bucket mới được tạo thiếu encryption policy, CMK được đặt lịch xóa, KMS permission failures tăng, RDS connection errors tăng sau bật TDE, encrypted snapshot được chia sẻ ra ngoài account không mong muốn.
+Sample alerts: new bucket lacks encryption policy, CMK scheduled for deletion, KMS permission failures spike, RDS connection errors spike after enabling TDE, or encrypted snapshot shared outside allowed accounts.
 
-## 11. Bài thực hành từng bước
+## 11. Step-by-Step Hands-on Lab
 
-### 11.1. Đầu vào
+### 11.1. Inputs
 
-Giả sử ba resource trong **môi trường thử nghiệm**:
+Assume three resources in a **test environment**:
 
-- OSS bucket `shop-invoices-lab` có object `invoices/sample.pdf` (file giả) và vài object cũ chưa mã hóa.
-- ECS data disk `disk-order-lab` cho service import/export tạm; một disk mới và một disk cũ chưa bật encryption.
-- RDS MySQL instance `rds-shop-lab` chứa bảng `shopdb.orders` giả lập, engine/version/edition được ghi rõ.
+- OSS bucket `shop-invoices-lab` with object `invoices/sample.pdf` (dummy file) and several older unencrypted objects.
+- ECS data disk `disk-order-lab` for a temporary import/export service; one new disk and one older unencrypted disk.
+- RDS MySQL instance `rds-shop-lab` holding a dummy `shopdb.orders` table, with engine/version/edition documented.
 
-**Không dùng dữ liệu khách hàng thật hoặc KMS key production** cho lab.
+**Never use real customer data or production KMS keys** for labs.
 
-### 11.2. Phần A – OSS
+### 11.2. Part A – OSS
 
-1. Kiểm tra region, bucket ACL/policy và encryption rule hiện tại.
-2. Chọn SSE-OSS hoặc SSE-KMS theo yêu cầu key management; bật bucket default encryption bằng console/SDK.
-3. Upload object mới, dùng `HeadObject` để xem `x-oss-server-side-encryption` và key ID (nếu có).
-4. Chọn object upload **trước thời điểm bật rule**; chứng minh nó chưa tự thay đổi encryption.
-5. Copy/re-upload object cũ theo phương án an toàn; đọc metadata lại và so checksum.
-6. Thử download với role được cấp và role thiếu quyền, ghi loại lỗi cụ thể.
+1. Check region, bucket ACL/policy, and current encryption rule.
+2. Choose SSE-OSS or SSE-KMS per key management needs; enable bucket default encryption via console/SDK.
+3. Upload a new object and use `HeadObject` to inspect `x-oss-server-side-encryption` and key ID (if applicable).
+4. Pick an object uploaded **before enabling the rule**; prove it did not automatically encrypt.
+5. Copy/re-upload the old object safely; re-read metadata and compare checksums.
+6. Test downloading with an authorized role and a lacking role, recording exact error types.
 
-**Kết quả nộp:** bucket rule, metadata object mới/cũ, kết quả thử permissions, một đoạn giải thích tại sao bucket default policy không đủ làm bằng chứng toàn bộ object đã mã hóa.
+**Deliverables:** bucket rule, old/new object metadata, permission test results, and a short explanation of why a bucket default policy does not prove all objects are encrypted.
 
-### 11.3. Phần B – ECS
+### 11.3. Part B – ECS
 
-1. Tạo **encrypted ESSD** bằng service key hoặc CMK phù hợp region.
-2. Xem thuộc tính disk `Encrypted`, key ID, type, region; attach vào ECS test và ghi file dữ liệu giả.
-3. Snapshot disk, tạo encrypted disk mới từ snapshot, attach vào ECS khác hoặc volume test.
-4. So sánh checksum/nội dung sau restore, ghi lại vai trò của KMS key trong quy trình.
-5. Viết runbook chuyển disk cũ chưa mã hóa: snapshot → encrypted snapshot copy → encrypted disk → chuyển mount và verify.
+1. Create an **encrypted ESSD** using a service key or region-appropriate CMK.
+2. Inspect disk `Encrypted`, key ID, type, and region attributes; attach to a test ECS and write dummy data files.
+3. Snapshot the disk, create a new encrypted disk from the snapshot, and attach to another ECS or test volume.
+4. Compare checksums/contents post-restore and document the KMS key's role in the workflow.
+5. Write a runbook migrating an unencrypted disk: snapshot → encrypted snapshot copy → encrypted disk → remount and verify.
 
-**Kết quả nộp:** thuộc tính disk/snapshot và bằng chứng restore hoặc quy trình migration có downtime/rollback rõ ràng.
+**Deliverables:** disk/snapshot attributes and restore evidence or migration procedure with clear downtime/rollback steps.
 
-### 11.4. Phần C – RDS
+### 11.4. Part C – RDS
 
-1. Ghi engine version, minor version, edition, loại storage, number of read replicas và yêu cầu PITR/backup.
-2. So sánh tính phù hợp của RDS disk encryption và TDE; chỉ chọn tính năng mà instance lab hỗ trợ.
-3. Với TDE MySQL được hỗ trợ, bật TDE ở staging và chạy DDL mã hóa **bảng giả lập** theo đúng version.
-4. Kiểm tra table/instance encryption status, kết nối Java qua TLS và thử query dữ liệu.
-5. Thực hiện backup/restore theo cơ chế hỗ trợ, ghi lại giới hạn PITR/download backup nếu chọn disk encryption.
-6. Đo thời gian gián đoạn, retry/reconnect và hiệu năng khi thao tác.
+1. Record engine version, minor version, edition, storage type, number of read replicas, and PITR/backup needs.
+2. Compare suitability of RDS disk encryption vs. TDE; choose only features supported by the lab instance.
+3. For supported MySQL TDE, enable TDE in staging and run encryption DDL on the **dummy table** per exact version syntax.
+4. Verify table/instance encryption status, connect from Java over TLS, and run test queries.
+5. Perform backup/restore per supported mechanics; note PITR/backup download restrictions if disk encryption was selected.
+6. Measure outage duration, retry/reconnect behavior, and performance during the operation.
 
-**Kết quả nộp:** bảng điều kiện hỗ trợ, trạng thái encryption, kết quả truy vấn và restore test.
+**Deliverables:** support matrix, encryption status, query outputs, and restore test report.
 
-### 11.5. Phần D – Key governance
+### 11.5. Part D – Key Governance
 
-Thiết kế bảng:
+Build this table:
 
-| Resource | Region | Mã hóa | Key ID/type | Ai được decrypt | Backup/key dependency | Owner |
+| Resource | Region | Encryption | Key ID/type | Who Can Decrypt | Backup/Key Dependency | Owner |
 | --- | --- | --- | --- | --- | --- | --- |
-| OSS hóa đơn | ... | SSE-KMS | ... | ... | ... | ... |
+| OSS invoices | ... | SSE-KMS | ... | ... | ... | ... |
 | ECS disk | ... | Encrypted disk | ... | ... | ... | ... |
 | RDS | ... | Disk encryption/TDE | ... | ... | ... | ... |
 
-Nêu cách xử lý hai sự cố: **`KMS AccessDenied`** khi đọc OSS object và **CMK Pending Deletion** khi snapshot/backup vẫn phụ thuộc key. Mô tả cách tìm nguyên nhân, khôi phục quyền/trạng thái key theo đúng thẩm quyền và kiểm tra restore sau khắc phục.
+Describe handling two incidents: **`KMS AccessDenied`** when reading an OSS object and **CMK Pending Deletion** while snapshots/backups still depend on the key. Detail root-cause isolation, authorized restoration of permissions/key state, and post-fix restore checks.
 
-### 11.6. Tiêu chí đánh giá
+### 11.6. Evaluation Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing Standard |
 | --- | --- |
-| Hiểu lý thuyết | Phân biệt at-rest, in-transit, in-use, SSE-OSS, SSE-KMS, TDE, disk encryption |
-| OSS | Có bằng chứng cho object mới và phương án xử lý object cũ |
-| ECS | Giải thích và xác minh encrypted disk + snapshot/restore |
-| Database | Lựa chọn đúng engine/edition và biết giới hạn TDE/disk encryption |
-| Quản lý khóa | Biết key dependency, least privilege và rủi ro xóa CMK |
-| Khôi phục | Có restore test hoặc kế hoạch restore có thể thực thi |
-| Chi phí | Phân biệt phí tài nguyên chính và phí KMS/key/operations |
+| Theoretical understanding | Distinguishes at-rest, in-transit, in-use, SSE-OSS, SSE-KMS, TDE, and disk encryption |
+| OSS | Shows evidence for new objects and a plan for old objects |
+| ECS | Explains and verifies encrypted disks + snapshot/restore |
+| Database | Picks right engine/edition and understands TDE/disk encryption limits |
+| Key management | Understands key dependencies, least privilege, and CMK deletion risks |
+| Recovery | Provides restore test or executable restore plan |
+| Cost | Distinguishes primary resource fees from KMS/key/operation fees |
 
-### 11.7. Câu hỏi tự kiểm tra
+### 11.7. Self-Check Questions
 
-1. Vì sao bật SSE-KMS hôm nay không đủ để kết luận mọi object cũ trong bucket đều đã được mã hóa?
-2. Người có quyền `GetObject` phù hợp trên bucket dùng SSE-OSS có nhận được plaintext hay không?
-3. Client-side encryption khác SSE-KMS về **nơi mã hóa** và **nơi giải mã** thế nào?
-4. Tại sao không thể bật encryption trực tiếp cho một ECS data disk chưa mã hóa đang tồn tại?
-5. Encrypted disk và encrypted snapshot phụ thuộc KMS key ra sao khi cần restore?
-6. RDS cloud disk encryption khác TDE của RDS MySQL về tầng bảo vệ và phạm vi dữ liệu như thế nào?
-7. Tại sao bật TDE trên MySQL instance chưa đủ để bảo đảm mọi bảng cũ mã hóa?
-8. Vì sao bắt buộc đọc giới hạn backup/PITR của RDS trước khi bật disk encryption?
-9. Nếu JDBC đã bật TLS nhưng không xác minh certificate của server, còn nguy cơ gì?
-10. Vì sao một backup mã hóa có thể vô dụng nếu CMK đã bị xóa?
-11. Key rotation có đồng nghĩa tự động re-encrypt toàn bộ dữ liệu cũ không?
-12. Cần kiểm tra gì khi copy encrypted snapshot/object sang region khác?
+1. Why is enabling SSE-KMS today insufficient to prove all older objects in the bucket are encrypted?
+2. Does a caller with proper `GetObject` permission on an SSE-OSS bucket receive plaintext?
+3. How does client-side encryption differ from SSE-KMS in **where encryption happens** and **where decryption happens**?
+4. Why can't encryption be toggled directly on an existing unencrypted ECS data disk?
+5. How do encrypted disks and encrypted snapshots depend on KMS keys during restores?
+6. How does RDS cloud disk encryption differ from RDS MySQL TDE in protection layer and data scope?
+7. Why is enabling TDE on a MySQL instance insufficient to encrypt all existing tables?
+8. Why is reading RDS backup/PITR limits mandatory before enabling disk encryption?
+9. If JDBC enables TLS without verifying the server certificate, what risk remains?
+10. Why can an encrypted backup become useless if its CMK was deleted?
+11. Does key rotation automatically re-encrypt all historical data?
+12. What must be checked when copying encrypted snapshots/objects to another region?
 
-## 12. Sai lầm thường gặp và cách tránh
+## 12. Common Misconceptions and How to Avoid Them
 
-**Nhầm 1 – "Đã bật bucket encryption thì tất cả object đều encrypted".** Hãy kiểm tra object mới và object cũ. Object cũ cần copy/re-upload; với versioning cần xét cả version lịch sử.
+**Myth 1 – "Enabling bucket encryption encrypts all objects."** Check both new and old objects. Old objects require copy/re-upload; with versioning, handle historical versions too.
 
-**Nhầm 2 – "Có KMS nên không cần cấp RAM đúng quyền".** KMS bảo vệ key; OSS, ECS và RDS vẫn cần IAM/RAM, database privileges, bucket policy, private network và TLS.
+**Myth 2 – "Having KMS means no need for careful RAM permissions."** KMS protects keys; OSS, ECS, and RDS still require IAM/RAM, DB privileges, bucket policies, private networking, and TLS.
 
-**Nhầm 3 – "TDE bảo mật dữ liệu trước cả user SQL hợp lệ".** TDE bảo vệ data file ở tầng database, nhưng query đã được cấp phép nhận plaintext; chống IDOR/SQL injection và kiểm soát quyền vẫn nằm trong ứng dụng/database.
+**Myth 3 – "TDE hides data even from valid SQL users."** TDE protects data files at the DB storage layer, yet authorized queries receive plaintext; IDOR/SQL injection defenses and privilege controls remain in the app/database.
 
-**Nhầm 4 – "Snapshot xong là chắc chắn restore được".** Nếu key mất hiệu lực, restore vẫn có thể thất bại. Cần restore test với quyền và key tương ứng.
+**Myth 4 – "Having a snapshot guarantees successful restores."** If the key becomes inactive, restores can fail. Test restores with matching permissions and active keys.
 
-**Nhầm 5 – "RDS và ECS disk encryption giống nhau nên quy trình như nhau".** ECS không chuyển trực tiếp disk cũ bằng một switch; RDS có thể hỗ trợ bật trên instance cũ nhưng đi kèm edition/replica/backup constraints và gián đoạn.
+**Myth 5 – "RDS and ECS disk encryption work the same way."** ECS cannot flip an existing disk with one switch; RDS may support enabling on existing instances, subject to edition/replica/backup constraints and disruption.
 
-**Nhầm 6 – "KMS key rotation là xóa key cũ rồi tạo key mới".** Xóa key có thể phá hủy quyền giải mã đối với encrypted data keys và backup. Rotation phải theo API/lifecycle của đúng sản phẩm.
+**Myth 6 – "KMS key rotation means deleting the old key and making a new one."** Deleting keys destroys decryption capability for encrypted data keys and backups. Rotate via product-specific APIs/lifecycles.
 
-**Nhầm 7 – "TLS đúng là không cần kiểm tra hostname".** TLS thiếu server identity verification có thể không chống được kẻ giả mạo endpoint; cấu hình CA/truststore đúng.
+**Myth 7 – "TLS means no hostname verification needed."** TLS without server identity validation fails to stop endpoint spoofing; configure proper CAs/truststores.
 
-**Nhầm 8 – "Mã hóa miễn phí toàn bộ".** Service-key có thể không thu phí, nhưng OSS/DB/storage/backup/network vẫn được tính, còn CMK/KMS trả phí tùy loại.
+**Myth 8 – "Encryption is completely free."** Service keys may have zero surcharge, yet OSS/DB/storage/backup/network charges still apply, and custom CMKs/KMS instances carry their own fees.
 
-## 13. Tài liệu chính thức Alibaba Cloud
+## 13. Official Alibaba Cloud Documentation
 
-Các đường dẫn sau hỗ trợ kiểm chứng cách cấu hình, giới hạn theo region/edition, tính năng cập nhật và giá:
+The following links help verify configuration steps, regional/edition limits, updated features, and pricing:
 
-1. [OSS – Data encryption](https://www.alibabacloud.com/help/en/oss/user-guide/data-encryption/): SSE-OSS, SSE-KMS, client-side encryption và TLS.
-2. [OSS – Server-side encryption](https://www.alibabacloud.com/help/en/oss/user-guide/server-side-encryption-8): quyền KMS, object cũ và bucket default.
-3. [OSS – PutBucketEncryption](https://www.alibabacloud.com/help/en/oss/developer-reference/putbucketencryption): API và XML rule.
-4. [OSS – Client-side encryption](https://www.alibabacloud.com/help/en/oss/user-guide/client-side-encryption): bảo vệ key và metadata khi mã hóa tại client.
-5. [ECS – Disk encryption](https://www.alibabacloud.com/help/en/ecs/user-guide/encryption-overview): tạo encrypted disk, chuyển disk cũ qua snapshot/image và giới hạn.
-6. [ECS – Encryption-related permissions](https://www.alibabacloud.com/help/en/ecs/user-guide/encryption-related-permissions): service key và role cho CMK.
-7. [RDS – Data encryption](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/data-encryption): TLS, TDE, cloud disk và always-confidential.
-8. [RDS MySQL – Disk encryption](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-the-disk-encryption-feature-for-an-apsaradb-rds-for-mysql-instance): instance, read replica, backup/PITR và key.
-9. [RDS MySQL – Configure TDE](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-tde-for-an-apsaradb-rds-for-mysql-instance): điều kiện, gián đoạn và DDL bảng.
-10. [RDS PostgreSQL – TDE](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/tde/): khả năng TDE theo engine.
-11. [RDS SQL Server – TDE](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-sql-server/configure-tde-for-an-apsaradb-rds-for-sql-server-instance): bảo vệ database và disable.
-12. [KMS – Cloud services integrated with KMS](https://www.alibabacloud.com/help/en/kms/key-management-service/alibaba-cloud-services-that-can-be-integrated-with-kms): key support theo service.
-13. [KMS – Key management FAQ](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/key-management-faq): key deletion và mất khả năng decrypt.
-14. [Cloud Config – OSS default encryption with KMS](https://www.alibabacloud.com/help/en/cloud-config/latest/oss-default-encryption-kms): đánh giá configuration drift của bucket.
+1. [OSS – Data encryption](https://www.alibabacloud.com/help/en/oss/user-guide/data-encryption/): SSE-OSS, SSE-KMS, client-side encryption, and TLS.
+2. [OSS – Server-side encryption](https://www.alibabacloud.com/help/en/oss/user-guide/server-side-encryption-8): KMS permissions, legacy objects, and bucket defaults.
+3. [OSS – PutBucketEncryption](https://www.alibabacloud.com/help/en/oss/developer-reference/putbucketencryption): API and XML rule.
+4. [OSS – Client-side encryption](https://www.alibabacloud.com/help/en/oss/user-guide/client-side-encryption): protecting keys and metadata when encrypting client-side.
+5. [ECS – Disk encryption](https://www.alibabacloud.com/help/en/ecs/user-guide/encryption-overview): creating encrypted disks, converting old disks via snapshots/images, and limits.
+6. [ECS – Encryption-related permissions](https://www.alibabacloud.com/help/en/ecs/user-guide/encryption-related-permissions): service keys and roles for CMKs.
+7. [RDS – Data encryption](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/data-encryption): TLS, TDE, cloud disks, and always-confidential features.
+8. [RDS MySQL – Disk encryption](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-the-disk-encryption-feature-for-an-apsaradb-rds-for-mysql-instance): instances, read replicas, backup/PITR, and keys.
+9. [RDS MySQL – Configure TDE](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-tde-for-an-apsaradb-rds-for-mysql-instance): prerequisites, disruption, and table DDL.
+10. [RDS PostgreSQL – TDE](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/tde/): TDE capabilities by engine.
+11. [RDS SQL Server – TDE](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-sql-server/configure-tde-for-an-apsaradb-rds-for-sql-server-instance): database protection and disabling.
+12. [KMS – Cloud services integrated with KMS](https://www.alibabacloud.com/help/en/kms/key-management-service/alibaba-cloud-services-that-can-be-integrated-with-kms): key support per service.
+13. [KMS – Key management FAQ](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/key-management-faq): key deletion and loss of decryption.
+14. [Cloud Config – OSS default encryption with KMS](https://www.alibabacloud.com/help/en/cloud-config/latest/oss-default-encryption-kms): evaluating bucket configuration drift.
 
-**Thông điệp thực hành:** chọn mã hóa theo đúng ranh giới và loại dữ liệu, cấu hình cho **dữ liệu mới lẫn dữ liệu đã tồn tại**, kiểm chứng encryption bằng thuộc tính resource/object thật, giữ KMS key khả dụng trong suốt retention và thường xuyên thử giải mã/restore. Một cờ `Encrypted` trên console là điểm bắt đầu của kiểm soát, không phải bằng chứng đã bảo vệ toàn bộ vòng đời dữ liệu.
-
+**Practical takeaway:** choose encryption tailored to boundaries and data types, configure it for **both new and existing data**, verify encryption using actual resource/object attributes, keep KMS keys active across the full retention lifecycle, and test decryption/restores regularly. An `Encrypted` flag in the console is the start of control—not proof of full-lifecycle data protection.

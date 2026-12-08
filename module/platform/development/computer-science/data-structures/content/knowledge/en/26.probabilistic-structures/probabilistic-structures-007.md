@@ -1,143 +1,143 @@
-# Cuckoo filter và lưu dấu vân tay của khóa
+# Cuckoo Filters and Storing Key Fingerprints
 
-> **Chương:** Cấu trúc xác suất
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Probabilistic Structures
+> **Course:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Cuckoo filter là cấu trúc xác suất dùng để trả lời câu hỏi một khóa có khả năng thuộc tập dữ liệu hay không. Thay vì lưu toàn bộ khóa, filter lưu một dấu vân tay (*fingerprint*) ngắn trong một trong hai bucket ứng viên. Nhờ đó, filter tiết kiệm bộ nhớ và hỗ trợ xóa phần tử, nhưng có thể trả lời “có thể tồn tại” cho một khóa chưa từng được thêm.
+A Cuckoo filter is a probabilistic structure used to answer whether a key likely belongs to a dataset. Instead of storing the full key, the filter stores a short *fingerprint* in one of two candidate buckets. Consequently, the filter saves memory and supports element deletion, yet may return “possibly present” for a key that was never added.
 
-Ý tưởng cốt lõi kết hợp **hashing**, **bucket**, **fingerprint** và **cuckoo kicking**. Mỗi khóa có một fingerprint và hai vị trí hợp lệ. Khi cả hai bucket đầy, filter đẩy một fingerprint cũ sang vị trí thay thế của nó. Việc chọn số bit fingerprint, số slot mỗi bucket và tải bảng ảnh hưởng trực tiếp tới xác suất dương tính giả, khả năng chèn và bộ nhớ.
+The core idea combines **hashing**, **buckets**, **fingerprints**, and **cuckoo kicking**. Each key has one fingerprint and two valid positions. When both buckets are full, the filter kicks an existing fingerprint to its alternate location. Choosing fingerprint bit width, slots per bucket, and table load directly impacts false-positive probability, insertion success, and memory usage.
 
-Bài học đặt Cuckoo filter trong nhóm cấu trúc dữ liệu xác suất của `COMPUTER_SCIENCE_DATA_STRUCTURES`. Module còn học mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; ở đây ta tập trung vào bất biến của bucket, thao tác và độ phức tạp thời gian/bộ nhớ để hiểu khi nào fingerprint là lựa chọn phù hợp. `SPECIAL_NOTE` được cung cấp rỗng nên bài không thêm ràng buộc riêng.
+This lesson situates the Cuckoo filter within the probabilistic data structures group of `COMPUTER_SCIENCE_DATA_STRUCTURES`. The module also covers arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; here we focus on bucket invariants, operations, and time/space complexity to understand when fingerprints are the right choice. `SPECIAL_NOTE` is provided empty, so no extra custom constraints apply.
 
-## 1. Bài toán membership gần đúng
+## 1. The Approximate Membership Problem
 
-Cho tập khóa `S` và một khóa truy vấn `x`. Cấu trúc membership cần trả lời liệu `x` có thuộc `S` hay không.
+Given a set of keys `S` and a query key `x`, a membership structure must answer whether `x` belongs to `S`.
 
-Một cấu trúc membership chính xác luôn trả lời đúng nhưng có thể cần lưu toàn bộ khóa hoặc thông tin tương đương. Cấu trúc membership xác suất chấp nhận một loại sai số để giảm bộ nhớ:
+An exact membership structure always answers accurately, yet may need to store full keys or equivalent metadata. A probabilistic membership structure accepts a defined error pattern to reduce memory:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| Âm tính (*negative*) | Cấu trúc khẳng định khóa không có trong tập |
-| Dương tính (*positive*) | Cấu trúc nói khóa có thể có trong tập |
-| Dương tính giả (*false positive*) | Khóa không có trong tập nhưng cấu trúc trả positive |
-| Âm tính giả (*false negative*) | Khóa đã thêm thành công nhưng cấu trúc trả negative |
+| Negative | The structure asserts the key is not in the set |
+| Positive | The structure says the key might be in the set |
+| False positive | Key is absent from the set, yet the structure returns positive |
+| False negative | Key was inserted successfully, yet the structure returns negative |
 
-Trong giai đoạn chỉ insert, nếu mọi insert thành công và trạng thái không bị hỏng, filter không tạo false negative cho khóa đã thêm. Khi có delete, fingerprint collision có thể khiến thao tác xóa loại nhầm slot; vì vậy bảo đảm không false negative sau delete cần metadata định vị hoặc hợp đồng xóa được quản lý chặt. False positive vẫn có thể xảy ra do hai khóa khác nhau tạo cùng fingerprint và cùng khớp một bucket ứng viên.
+In an append-only phase, if every insert succeeds and state is uncorrupted, the filter produces no false negatives for added keys. When deletions occur, fingerprint collisions can cause a deletion to remove the wrong slot; thus preserving no-false-negatives after deletions requires locating metadata or a tightly managed deletion contract. False positives can still occur when two distinct keys produce the same fingerprint and share a candidate bucket.
 
-Cuckoo filter phù hợp khi ứng dụng cần kiểm tra membership nhanh, chấp nhận xác suất false positive nhỏ và có thể quản lý ràng buộc collision khi xóa. Nó không lưu giá trị đi kèm khóa, không trả lại khóa gốc và không thay thế một map chính xác; nếu cần xóa chính xác từng khóa, phải giữ metadata định vị bổ sung.
+A Cuckoo filter fits when an application needs fast membership checks, accepts a small false-positive probability, and can manage collision constraints during deletion. It does not store values associated with keys, cannot recover original keys, and does not replace an exact map; if exact per-key deletion is needed, additional locating metadata must be kept.
 
-### 1.1. Ví dụ sử dụng
+### 1.1. Usage Example
 
-Một dịch vụ có thể lưu dấu vân tay của các mã nội dung đã xử lý. Khi nhận mã mới, filter kiểm tra nhanh:
+A service can store fingerprints of processed content IDs. Upon receiving a new ID, the filter performs a fast check:
 
-- Nếu trả negative, filter không tìm thấy fingerprint trong hai bucket; trong chế độ chỉ insert và không có trạng thái bị xóa nhầm, đây là căn cứ xác nhận mã chưa được thêm.
-- Nếu trả positive, mã có thể đã tồn tại; ứng dụng kiểm tra kho dữ liệu chính xác trước khi quyết định.
+- If negative, the filter finds no matching fingerprint in either bucket; in append-only mode without mistaken deletions, this confirms the ID has not been added.
+- If positive, the ID might already exist; the application queries the exact data store before deciding.
 
-Filter giảm số lần truy cập kho chính xác, nhưng positive chỉ là tín hiệu cần kiểm tra thêm.
+The filter reduces accesses to the exact store, while a positive answer is merely a signal to verify further.
 
-## 2. Fingerprint: lưu dấu thay vì lưu khóa
+## 2. Fingerprints: Storing a Mark Instead of the Key
 
-Fingerprint là một biểu diễn ngắn được tính từ khóa bằng hàm băm:
+A fingerprint is a short representation computed from a key via a hash function:
 
 `fp(x)=H(x) mod 2^f`
 
-với `f` là số bit fingerprint. Nếu `f=12`, mỗi fingerprint chỉ dùng 12 bit, có `2^12` giá trị có thể.
+where `f` is the number of fingerprint bits. If `f=12`, each fingerprint uses only 12 bits, giving `2^12` possible values.
 
-Hai khóa khác nhau có thể có cùng fingerprint. Filter không thể phân biệt chúng chỉ từ dấu vân tay, vì vậy membership có tính gần đúng. Tăng `f` làm giảm khả năng trùng fingerprint nhưng tăng bộ nhớ trên mỗi slot.
+Two distinct keys can share the same fingerprint. The filter cannot tell them apart solely from the fingerprint, making membership approximate. Increasing `f` reduces fingerprint collisions while increasing memory per slot.
 
-### 2.1. Fingerprint không phải khóa đã mã hóa
+### 2.1. Fingerprints Are Not Encrypted Keys
 
-Fingerprint không cho phép khôi phục khóa gốc. Nó là phần rút gọn của đầu ra hash, không phải bản mã có thể giải mã. Khi cần hiển thị dữ liệu, truy xuất giá trị hoặc xác minh quyền sở hữu khóa, ứng dụng vẫn cần kho dữ liệu gốc.
+A fingerprint does not allow recovering the original key. It is a truncated hash digest, not decryptable ciphertext. Whenever displaying data, retrieving values, or verifying key ownership is needed, the application still requires the original data store.
 
-### 2.2. Phân biệt ba loại cấu trúc
+### 2.2. Distinguishing Three Structure Types
 
-| Cấu trúc | Lưu gì? | Trả lời | Điểm nổi bật |
+| Structure | What It Stores | Answer | Notable Feature |
 |---|---|---|---|
-| Hash set/map chính xác | Khóa, có thể kèm giá trị | Chính xác | Có thể tra cứu và lấy giá trị |
-| Bloom filter | Các bit đánh dấu từ nhiều hash | Membership gần đúng | Không hỗ trợ xóa phần tử đơn giản trong biến thể cơ bản |
-| Cuckoo filter | Fingerprint trong bucket | Membership gần đúng | Hỗ trợ xóa bằng cách loại fingerprint khỏi bucket ứng viên |
+| Exact hash set/map | Keys, optionally with values | Exact | Supports lookup and value retrieval |
+| Bloom filter | Marker bits from multiple hashes | Approximate membership | Does not support simple element deletion in basic variant |
+| Cuckoo filter | Fingerprints in buckets | Approximate membership | Supports deletion by removing a fingerprint from candidate buckets |
 
-Cuckoo filter dùng ý tưởng cuckoo hashing để định vị và di chuyển fingerprint, nhưng không phải bảng băm lưu nguyên khóa. Mục tiêu chính của nó là membership nhỏ gọn.
+A Cuckoo filter borrows the cuckoo hashing idea to locate and relocate fingerprints, yet it is not a hash table storing full keys. Its primary purpose is compact membership.
 
-## 3. Bucket và hai vị trí hợp lệ
+## 3. Buckets and Two Valid Positions
 
-Một bucket chứa tối đa `b` fingerprint. Có `m` bucket nên bảng có `m b` slot. Với khóa `x`, filter tính fingerprint `fp(x)`, bucket đầu `i_1` và bucket thay thế `i_2`.
+A bucket holds up to `b` fingerprints. With `m` buckets, the table has `m b` slots. For key `x`, the filter computes fingerprint `fp(x)`, primary bucket `i_1`, and alternate bucket `i_2`.
 
-Cách xây dựng thường dùng:
+Common construction:
 
 `i_1 = H_idx(x) mod m`
 
 `i_2 = i_1 XOR (H_alt(fp(x)) mod m)`
 
-Nếu `m` là lũy thừa của 2, có thể dùng bit mask để lấy phần dư. Điểm quan trọng là độ lệch thay thế được tính chỉ từ fingerprint, nhờ đó có thể tìm bucket còn lại khi một fingerprint bị đẩy khỏi bucket hiện tại.
+If `m` is a power of 2, bit masking can compute remainders. The crucial property is that the alternate offset is computed solely from the fingerprint, allowing the other bucket to be located when a fingerprint is evicted from its current bucket.
 
-### 3.1. Tính chất đảo ngược của XOR
+### 3.1. Reversibility of XOR
 
-Đặt `Delta=H_alt(fp(x)) mod m`. Khi đó:
+Let `Delta=H_alt(fp(x)) mod m`. Then:
 
 `i_2=i_1 XOR Delta`
 
-và:
+and:
 
 `i_2 XOR Delta = (i_1 XOR Delta) XOR Delta = i_1`.
 
-XOR cùng một giá trị hai lần đưa ta về chỉ số ban đầu. Vì vậy, nếu fingerprint đang nằm ở một trong hai bucket, filter có thể tính bucket còn lại mà không cần biết khóa gốc.
+XORing the same value twice returns the original index. Therefore, if a fingerprint resides in either bucket, the filter can compute the other bucket without knowing the original key.
 
-Nếu bucket count không là lũy thừa của 2, không thể tùy tiện thay XOR bằng modulo rồi vẫn giả định phép đảo ngược này. Bài này chọn bucket count lũy thừa 2 để công thức đơn giản.
+If the bucket count is not a power of 2, you cannot arbitrarily replace XOR with modulo and assume this reversibility. This lesson selects a power-of-2 bucket count to keep the formula clean.
 
-### 3.2. Tách miền hash
+### 3.2. Domain Separation for Hashes
 
-Trong cài đặt thực tế, nên dùng miền hash riêng cho từng mục đích, ví dụ `fp || key`, `idx || key` và `alt || fingerprint`. Điều này giúp đầu ra fingerprint, chỉ số bucket đầu và offset thay thế không dùng chung một ngữ nghĩa hash.
+In real implementations, use distinct hash domains for each purpose, such as `fp || key`, `idx || key`, and `alt || fingerprint`. This ensures fingerprint outputs, primary bucket indices, and alternate offsets do not share hash semantics.
 
-Hash cần phân bố đều. Nếu khóa đến từ nguồn đối kháng, nên cân nhắc hàm băm có khóa bí mật để giảm khả năng đối thủ cố ý tạo cụm bucket hoặc chuỗi kick dài.
+Hashes must distribute uniformly. If keys come from adversarial sources, consider keyed hashes using a secret key to reduce the risk of adversaries intentionally causing bucket clustering or long kick chains.
 
-## 4. Các thao tác của Cuckoo filter
+## 4. Cuckoo Filter Operations
 
 ### 4.1. Lookup
 
-Để kiểm tra khóa `x`:
+To check key `x`:
 
-1. Tính `fp(x)`.
-2. Tính hai bucket `i_1` và `i_2`.
-3. So fingerprint với các slot trong cả hai bucket.
-4. Nếu có slot trùng, trả “có thể tồn tại”; nếu không, trả “không tồn tại”.
+1. Compute `fp(x)`.
+2. Compute the two buckets `i_1` and `i_2`.
+3. Compare the fingerprint against slots in both buckets.
+4. If any slot matches, return “possibly present”; otherwise, return “absent”.
 
-Mỗi bucket có `b` slot, nên lookup kiểm tra tối đa `2b` slot. Với `b` cố định, số phép so sánh là hằng số và không phụ thuộc trực tiếp vào số khóa đã lưu.
+Each bucket has `b` slots, so lookup inspects at most `2b` slots. With `b` fixed, the number of comparisons is constant and does not depend directly on the number of stored keys.
 
-### 4.2. Insert khi còn slot trống
+### 4.2. Insert When an Empty Slot Exists
 
-Tính fingerprint và hai bucket ứng viên. Nếu một trong hai bucket có slot rỗng, đặt fingerprint vào đó. Nếu cả hai có chỗ, có thể chọn bucket ít đầy hơn hoặc chọn theo quy tắc cài đặt.
+Compute the fingerprint and two candidate buckets. If either bucket has an empty slot, place the fingerprint there. If both have room, pick the less loaded bucket or follow an implementation rule.
 
-### 4.3. Cuckoo kicking khi cả hai bucket đầy
+### 4.3. Cuckoo Kicking When Both Buckets Are Full
 
-Nếu cả hai bucket đều đầy:
+If both buckets are full:
 
-1. Chọn một trong hai bucket ứng viên.
-2. Chọn một slot trong bucket đó.
-3. Đưa fingerprint mới vào slot và lấy fingerprint cũ ra.
-4. Tính bucket thay thế của fingerprint vừa bị đẩy.
-5. Nếu bucket thay thế còn chỗ, đặt fingerprint vào đó.
-6. Nếu bucket thay thế cũng đầy, tiếp tục đẩy một fingerprint khác.
+1. Pick one of the two candidate buckets.
+2. Pick a slot inside that bucket.
+3. Place the new fingerprint into the slot and evict the old fingerprint.
+4. Compute the alternate bucket of the evicted fingerprint.
+5. If that alternate bucket has space, place the evicted fingerprint there.
+6. If that alternate bucket is also full, evict another fingerprint and continue.
 
-Quá trình này gọi là *cuckoo kicking*. Mỗi fingerprint luôn phải nằm trong một trong hai bucket hợp lệ của chính nó. Đây là bất biến vị trí cần duy trì sau mỗi lần di chuyển.
+This process is called *cuckoo kicking*. Every fingerprint must always reside in one of its own two valid buckets. This is the placement invariant that must hold after every relocation.
 
-### 4.4. Giới hạn kick và thất bại chèn
+### 4.4. Kick Limit and Insertion Failure
 
-Đặt giới hạn `L` lần kick để thuật toán không chạy vô hạn khi gặp chuỗi di chuyển dài hoặc chu trình. Nếu hết giới hạn mà không tìm được slot, insert phải báo thất bại.
+Set a limit `L` on kicks so the algorithm does not loop indefinitely on long relocation chains or cycles. If the limit expires without finding a slot, insertion must report failure.
 
-Cài đặt cần giữ nguyên mọi fingerprint cũ khi thất bại. Có thể ghi log các lần đổi slot và rollback, dùng stash nhỏ, hoặc dựng lại bảng lớn hơn từ nguồn khóa gốc. Không được bỏ fingerprint cuối cùng đang bị đẩy ra; nếu làm vậy, một khóa đã lưu trước đó có thể trở thành false negative.
+Implementations must preserve all existing fingerprints upon failure. You can log slot swaps and roll back, use a small stash, or rebuild a larger table from original keys. Never drop the final evicted fingerprint; doing so could turn a previously stored key into a false negative.
 
-Cuckoo filter chỉ lưu fingerprint nên không thể tự khôi phục tất cả khóa gốc để resize. Ứng dụng cần giữ nguồn khóa bên ngoài nếu muốn xây lại filter sau khi chèn thất bại.
+Because a Cuckoo filter stores only fingerprints, it cannot recover all original keys to resize itself. The application needs an external source of keys if it intends to rebuild the filter after an insertion failure.
 
 ### 4.5. Delete
 
-Để xóa khóa, tính fingerprint và hai bucket ứng viên như lookup, tìm một slot có fingerprint tương ứng rồi đánh dấu slot đó rỗng. Xóa một slot làm số mục lưu giảm một.
+To delete a key, compute its fingerprint and two candidate buckets as in lookup, find one slot containing the matching fingerprint, and mark that slot empty. Deleting a slot decrements the item count by one.
 
-Delete có giới hạn do collision: nếu gọi xóa một khóa chưa từng thêm nhưng fingerprint của nó khớp slot của khóa khác trong bucket ứng viên, thao tác có thể xóa nhầm fingerprint đó. Hai khóa khác nhau nhưng có cùng fingerprint và bucket ứng viên giao nhau cũng tạo ra sự mơ hồ về slot thuộc về khóa nào. Muốn bảo đảm xóa chính xác, ứng dụng cần giữ metadata định vị hoặc dùng một cấu trúc có thêm thông tin phân biệt.
+Deletion has collision limits: if delete is called for a key that was never added yet its fingerprint matches another key's slot in a candidate bucket, the operation can delete that other key's fingerprint by mistake. Two distinct keys sharing both a fingerprint and an overlapping candidate bucket also create ambiguity over which key owns a slot. To guarantee exact deletion, the application must maintain locating metadata or use a structure carrying distinguishing information.
 
-Bản tham khảo bên dưới lưu một slot cho mỗi lần insert. Nếu ứng dụng cần ngữ nghĩa set và có thể insert cùng khóa nhiều lần, cần quy định rõ cách xử lý trùng lặp; filter chỉ lưu fingerprint không tự biết số lần thêm theo khóa gốc.
+The reference implementation below consumes one slot per `insert`. If an application wants set semantics and may insert the same key repeatedly, it must define duplicate handling rules; a filter storing only fingerprints cannot tell how many times an original key was added.
 
-## 5. Pseudocode cho các thao tác
+## 5. Pseudocode for Operations
 
 ```text
 FINGERPRINT(x):
@@ -189,13 +189,13 @@ DELETE(x):
     return NOT_FOUND
 ```
 
-Bất biến của filter là mọi fingerprint đã chèn thành công phải nằm trong một trong hai bucket ứng viên của khóa tạo ra nó. Mỗi lần kick chỉ di chuyển fingerprint giữa hai vị trí hợp lệ; không được làm rơi fingerprint khi chuỗi kick kết thúc.
+The filter invariant is that every successfully inserted fingerprint must reside in one of the two candidate buckets of the key that produced it. Each kick only moves a fingerprint between its two valid locations; no fingerprint may be dropped when a kick chain ends.
 
-## 6. Cài đặt Python tham khảo
+## 6. Reference Python Implementation
 
-Ví dụ sau dùng Python 3.10 trở lên và chỉ nhận khóa kiểu `bytes`. Ứng dụng có thể mã hóa chuỗi bằng UTF-8 trước khi gọi. Bucket count luôn là lũy thừa của 2 để phép XOR tìm bucket thay thế có thể đảo ngược.
+The example below uses Python 3.10+ and accepts only `bytes` keys. Applications can UTF-8 encode strings before calling. The bucket count is always a power of 2 so XOR alternate-bucket lookups remain reversible.
 
-Cài đặt dùng BLAKE2b để tạo hash 64 bit có miền tách biệt; `random.Random` chỉ chọn bucket/slot khi kick để ví dụ có thể tái lập. Đây là bản tham khảo để hiểu thuật toán, không phải thư viện đã tối ưu cho môi trường production. Với đầu vào đối kháng, nên dùng hash có khóa bí mật.
+The implementation uses BLAKE2b to produce domain-separated 64-bit hashes; `random.Random` selects buckets/slots during kicking so the example is reproducible. This is a reference implementation for understanding the algorithm, not a production-optimized library. For adversarial inputs, use a secret-keyed hash.
 
 ```python
 from __future__ import annotations
@@ -330,7 +330,7 @@ class CuckooFilter:
                 self.size += 1
                 return True
 
-        # Không tìm được chỗ: hoàn tác mọi lần thay slot.
+        # No space found: revert all slot swaps.
         for bucket_index, slot, old_value in reversed(swaps):
             self.buckets[bucket_index][slot] = old_value
 
@@ -349,7 +349,7 @@ class CuckooFilter:
         return True
 
 
-# Ví dụ sử dụng
+# Usage example
 filter_ = CuckooFilter(
     capacity=100,
     bucket_size=4,
@@ -366,219 +366,219 @@ for key in keys:
 for key in keys:
     assert filter_.contains(key)
 
-# Xóa một fingerprint khớp trong hai bucket ứng viên.
+# Remove one matching fingerprint in the two candidate buckets.
 deleted = filter_.delete(b"alice")
 assert deleted
 
 print("load factor:", round(filter_.load_factor, 3))
 ```
 
-### 6.1. Vì sao cần rollback?
+### 6.1. Why Is Rollback Needed?
 
-Mỗi lần kick ghi lại `(bucket_index, slot, old_value)`. Nếu hết giới hạn kick mà vẫn chưa tìm được slot, duyệt log theo thứ tự ngược và khôi phục giá trị cũ. Vì thế insert thất bại không làm mất fingerprint đã tồn tại, cũng không tăng `size`.
+Each kick records `(bucket_index, slot, old_value)`. If the kick limit runs out without finding a slot, walking the log in reverse restores the old values. Thus a failed insert neither loses any existing fingerprint nor increments `size`.
 
-Nếu tìm được slot trống, fingerprint cuối cùng được đặt vào đó và chuỗi di chuyển hoàn tất. Khi đó số slot được chiếm tăng đúng một, nên `size` chỉ tăng một lần.
+If an empty slot is found, the final fingerprint is placed there and the relocation chain completes. Occupied slots increase by exactly one, so `size` increments once.
 
-### 6.2. Ý nghĩa kết quả của API
+### 6.2. API Return Semantics
 
-- `insert(key) == True`: fingerprint của lần thêm này đã được đặt thành công.
-- `insert(key) == False`: không tìm được vị trí trong giới hạn kick; bảng không đổi.
-- `contains(key) == True`: khóa có thể đã được thêm; đây không phải bằng chứng tuyệt đối.
-- `contains(key) == False`: khóa không có fingerprint trong hai bucket ứng viên.
-- `delete(key) == True`: đã xóa một fingerprint trùng trong hai bucket ứng viên; cần caller quản lý lịch sử thêm/xóa để hạn chế xóa nhầm do collision.
+- `insert(key) == True`: the fingerprint for this insertion was placed successfully.
+- `insert(key) == False`: no slot found within the kick limit; table is unchanged.
+- `contains(key) == True`: key might have been added; this is not absolute proof.
+- `contains(key) == False`: key has no matching fingerprint in either candidate bucket.
+- `delete(key) == True`: removed one matching fingerprint in the two candidate buckets; callers must track add/delete history to curb accidental deletion from collisions.
 
-Bản tham khảo không tự khử trùng lặp khi insert: mỗi lần insert thành công lưu thêm một slot. Điều này giúp mô hình hóa số lần thêm, nhưng ứng dụng dùng semantics của set nên tự quản lý duplicate bằng nguồn dữ liệu chính xác bên ngoài. Không nên dựa vào contains để xác nhận tuyệt đối rằng khóa đã tồn tại vì contains có false positive.
+The reference code does not deduplicate on insert: each successful insert occupies one more slot. This models insertion counts, while applications wanting set semantics should manage duplicates via an external exact source. Do not rely on `contains` to confirm with certainty that a key exists because `contains` has false positives.
 
-## 7. Xác suất false positive và chọn fingerprint
+## 7. False-Positive Probability and Choosing Fingerprint Size
 
-Lookup chỉ so fingerprint ở hai bucket ứng viên. Nếu mỗi slot đang chứa một fingerprint độc lập, phân bố đều trên `2^f` giá trị, xác suất một fingerprint ngẫu nhiên khớp ít nhất một trong tối đa `2b` slot xấp xỉ:
+Lookup only compares fingerprints across two candidate buckets. If every slot holds an independent fingerprint distributed uniformly over `2^f` values, the probability that a random fingerprint matches at least one of up to `2b` slots is approximately:
 
 `p_fp = 1 - (1 - 2^{-f})^{2b}`.
 
-Khi `2b/2^f` nhỏ, có thể dùng gần đúng:
+When `2b/2^f` is small, use the approximation:
 
 `p_fp ≈ 2b/2^f`.
 
-Đây là mô hình gần đúng với giả định hash phân bố đều và các fingerprint đủ độc lập. Nếu một hoặc cả hai bucket chưa đầy, số slot có thể khớp ít hơn; nếu hash không đều hoặc đầu vào có cấu trúc đặc biệt, xác suất thực tế có thể khác.
+This is an approximate model assuming uniform hashes and sufficiently independent fingerprints. If one or both buckets are not full, fewer slots can match; if hashes are skewed or inputs have special structure, observed probabilities can differ.
 
-### 7.1. Chọn số bit theo mục tiêu lỗi
+### 7.1. Choosing Bit Width from an Error Target
 
-Nếu muốn false positive không vượt quá mục tiêu `epsilon` theo xấp xỉ trên, chọn:
+To keep false positives at or below target `epsilon` under the approximation above, choose:
 
 `f >= ceil(log2(2b/epsilon))`.
 
-Ví dụ bucket có `b=4` slot và mục tiêu khoảng `epsilon=0.001`:
+For example, with `b=4` slots per bucket and target roughly `epsilon=0.001`:
 
 `f >= ceil(log2(8/0.001)) = ceil(log2(8000)) = 13`.
 
-Fingerprint 13 bit cho xác suất xấp xỉ `8/8192 ≈ 0.000977` theo mô hình này. Tăng fingerprint lên 16 bit giảm xác suất xấp xỉ còn `8/65536 ≈ 0.000122`, nhưng tăng số bit lưu trên mỗi slot.
+A 13-bit fingerprint gives an approximate probability of `8/8192 ≈ 0.000977` under this model. Increasing fingerprint width to 16 bits lowers the approximate probability to `8/65536 ≈ 0.000122`, at the cost of more bits stored per slot.
 
-Không nên chọn fingerprint chỉ dựa trên một ví dụ. Hãy xác định trước false positive cho phép, bucket size, tải bảng và mức độ độc lập của hash.
+Do not pick fingerprint size from a single example alone. Determine allowable false positives, bucket size, table load, and hash independence upfront.
 
-### 7.2. Số slot và tải bảng
+### 7.2. Slot Count and Table Load
 
-Gọi `alpha` là hệ số tải:
+Let `alpha` be the load factor:
 
 `alpha = number_of_stored_fingerprints / (m * b)`.
 
-Tải càng cao, bảng càng tiết kiệm slot trên mỗi mục nhưng càng khó tìm vị trí khi insert phải kick. Cuckoo filter có thể gặp chuỗi kick dài hoặc insert thất bại trước khi mọi slot đều đầy. Vì vậy cần giới hạn kick và có kế hoạch cho stash hoặc rebuild.
+Higher load uses fewer slots per item yet makes finding free slots during kicking harder. A Cuckoo filter can hit long kick chains or insertion failures before all slots are full. Thus a kick limit and a plan for a stash or rebuild are needed.
 
-Trong code tham khảo, `target_load` dùng để ước lượng số bucket ban đầu. Đây là mục tiêu cấp phát, không phải lời hứa rằng mọi chuỗi insert đều thành công tới đúng ngưỡng đó.
+In the reference code, `target_load` estimates the initial bucket count. It is an allocation target, not a promise that every insertion sequence succeeds right up to that threshold.
 
-### 7.3. Ước lượng bộ nhớ trên mỗi khóa
+### 7.3. Memory Estimate per Key
 
-Nếu mỗi slot lưu `f` bit và tỷ lệ lấp đầy là `alpha`, chi phí fingerprint lý tưởng trên mỗi mục xấp xỉ:
+If each slot stores `f` bits and occupancy is `alpha`, ideal fingerprint cost per entry is approximately:
 
 `bits_per_item ≈ f/alpha`.
 
-Ví dụ `f=13` và `alpha=0.90` cho khoảng `14.44` bit trên mỗi fingerprint, chưa tính metadata, padding, seed, stash và overhead của cấu trúc triển khai.
+For instance, `f=13` and `alpha=0.90` give roughly `14.44` bits per fingerprint, excluding metadata, padding, seeds, stashes, and implementation overhead.
 
-Code Python dùng list, integer và object nên bộ nhớ thực tế lớn hơn nhiều so với biểu diễn bit-packed. Cài đặt hiệu năng cao thường lưu fingerprint trong mảng số nguyên có độ rộng cố định hoặc vùng nhớ đóng gói.
+The Python code uses lists, integers, and objects, so actual memory is much larger than a bit-packed representation. High-performance implementations typically pack fingerprints into fixed-width integer arrays or tightly packed memory regions.
 
-## 8. Bất biến và tính đúng của thao tác
+## 8. Invariants and Operational Correctness
 
-Một Cuckoo filter cần giữ các bất biến sau:
+A Cuckoo filter must maintain these invariants:
 
-1. Mỗi fingerprint được lưu trong một trong hai bucket ứng viên của khóa đã tạo ra nó.
-2. Mỗi bucket có không quá `b` slot được chiếm.
-3. Insert thành công tăng số mục lưu đúng một.
-4. Insert thất bại không làm mất fingerprint đã có và không tăng số mục lưu.
-5. Lookup kiểm tra cả hai bucket ứng viên.
-6. Delete chỉ loại một slot fingerprint trùng, theo hợp đồng xóa mà ứng dụng chấp nhận.
+1. Every fingerprint is stored in one of the two candidate buckets of the key that produced it.
+2. Each bucket has at most `b` occupied slots.
+3. Successful `insert` increments stored item count by exactly one.
+4. Failed `insert` loses no existing fingerprint and does not increment item count.
+5. `Lookup` inspects both candidate buckets.
+6. `Delete` removes only one matching fingerprint slot, under the deletion contract accepted by the application.
 
-### 8.1. Vì sao lookup không bỏ sót khóa đã thêm?
+### 8.1. Why Does Lookup Never Miss a Successfully Added Key?
 
-Khi insert thành công, fingerprint ban đầu được đặt vào một trong hai bucket hợp lệ. Nếu phải kick, mỗi lần fingerprint bị đẩy sẽ chuyển sang bucket thay thế tính từ fingerprint đó. Do tính đảo ngược của XOR, vị trí mới vẫn là bucket ứng viên hợp lệ.
+On a successful `insert`, the initial fingerprint is placed into one of its two valid buckets. When kicked, each evicted fingerprint moves to the alternate bucket computed from that fingerprint. Due to XOR reversibility, the new location remains a valid candidate bucket.
 
-Vì vậy, sau chuỗi kick thành công, fingerprint của khóa vẫn nằm trong một trong hai bucket mà lookup của chính khóa đó kiểm tra. Do đó lookup không bỏ sót khóa đã thêm thành công, miễn là filter không bị xóa nhầm hoặc hỏng trạng thái.
+Thus, after a successful kick chain, the key's fingerprint still lies in one of the two buckets checked by that key's lookup. Lookup therefore never misses a successfully inserted key, assuming no mistaken deletions or corrupted state.
 
-### 8.2. Vì sao rollback cần đi theo thứ tự ngược?
+### 8.2. Why Must Rollback Proceed in Reverse Order?
 
-Một chuỗi kick có thể chạm lại cùng bucket hoặc cùng slot. Log lưu trạng thái cũ của từng lần thay. Khôi phục theo thứ tự ngược đảm bảo lần thay gần nhất được hoàn tác trước; sau đó các lần thay trước mới được khôi phục. Nếu khôi phục theo thứ tự xuôi, một giá trị trung gian có thể ghi đè trạng thái ban đầu.
+A kick chain may revisit the same bucket or slot. The log records the old state of each swap. Restoring in reverse order ensures the most recent swap is undone first, followed by earlier swaps. Restoring in forward order could let an intermediate value overwrite the original state.
 
-### 8.3. False positive không phải bằng chứng khóa tồn tại
+### 8.3. False Positives Are Not Proof a Key Exists
 
-Nếu lookup trả positive, filter chỉ tìm thấy một fingerprint trùng trong bucket ứng viên. Khóa khác có thể đã tạo fingerprint đó. Ứng dụng cần xác minh với kho chính xác nếu quyết định sau đó có chi phí hoặc hậu quả quan trọng.
+If lookup returns positive, the filter merely found a matching fingerprint in a candidate bucket. Another key may have generated that fingerprint. The application must verify against an exact store whenever downstream decisions carry significant cost or consequences.
 
-## 9. Độ phức tạp thời gian và bộ nhớ
+## 9. Time and Space Complexity
 
-Gọi `b` là số slot mỗi bucket, `L` là giới hạn kick, `m` là số bucket và `n` là số fingerprint đang lưu.
+Let `b` be slots per bucket, `L` the kick limit, `m` the bucket count, and `n` the number of stored fingerprints.
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 |---|---:|
-| Tính fingerprint và hai bucket | Phụ thuộc độ dài khóa; hash một khóa dài `s` byte tốn `O(s)` |
-| Lookup | `O(b)` để kiểm tra tối đa hai bucket |
-| Delete | `O(b)` để tìm slot trong hai bucket |
-| Insert không kick | `O(b)` để tìm slot trống |
-| Insert có kick | Tối đa `O(Lb)` với cách quét bucket đơn giản |
-| Bộ nhớ fingerprint | `O(mbf)` bit |
-| Bộ nhớ theo số mục | `O(nf/alpha)` bit, bỏ qua metadata |
+| Compute fingerprint and two buckets | Depends on key length; hashing an `s`-byte key takes `O(s)` |
+| Lookup | `O(b)` to inspect at most two buckets |
+| Delete | `O(b)` to locate a slot across two buckets |
+| Insert without kick | `O(b)` to find an empty slot |
+| Insert with kicks | At most `O(Lb)` with simple bucket scanning |
+| Fingerprint memory | `O(mbf)` bits |
+| Memory by item count | `O(nf/alpha)` bits, ignoring metadata |
 
-Khi `b` và `L` là hằng số, lookup, delete và insert có giới hạn số bước là hằng số sau khi tính hash. Insert có thể thất bại do chuỗi kick chạm chu trình hoặc bảng gần đầy; thất bại không đồng nghĩa mọi slot đã được lấp đầy.
+When `b` and `L` are constants, lookup, delete, and insert have constant step bounds after hashing. Insertion can fail if a kick chain hits a cycle or the table nears full; failure does not imply every slot is occupied.
 
-### 9.1. So với Bloom filter
+### 9.1. Comparison with Bloom Filters
 
-| Tiêu chí | Bloom filter cơ bản | Cuckoo filter |
+| Criterion | Basic Bloom Filter | Cuckoo Filter |
 |---|---|---|
-| Đơn vị lưu | Bit trong bit array | Fingerprint trong bucket |
-| Lookup | Kiểm tra nhiều bit | Kiểm tra hai bucket |
-| False positive | Có | Có |
-| False negative khi chỉ insert | Không, nếu vận hành đúng | Không, nếu insert thành công và trạng thái không hỏng |
-| Xóa một mục | Không có trong biến thể cơ bản | Có thao tác delete, nhưng cần quản lý collision |
-| Insert khi gần đầy | Có thể tiếp tục nhưng FPR tăng | Có thể gặp kick dài hoặc insert thất bại |
-| Dữ liệu khôi phục | Không lưu khóa | Không lưu khóa |
+| Storage unit | Bits in a bit array | Fingerprints in buckets |
+| Lookup | Check multiple bits | Check two buckets |
+| False positive | Yes | Yes |
+| False negative when append-only | No, if operated properly | No, if insert succeeds and state is uncorrupted |
+| Delete one entry | Absent in basic variant | Has `delete`, requires collision management |
+| Insert near full | Continues working, FPR rises | May hit long kicks or insertion failure |
+| Recovering data | Does not store keys | Does not store keys |
 
-Cuckoo filter hữu ích khi cần xóa và muốn kiểm tra membership bằng số lần truy cập bucket nhỏ. Bloom filter có thể phù hợp hơn nếu chỉ thêm, không xóa và cần cấu trúc đơn giản. Không có cấu trúc nào luôn thắng; so sánh theo false positive mục tiêu, số lần cập nhật, bộ nhớ và chi phí triển khai.
+Cuckoo filters are useful when deletion is needed and you want membership checks with a small number of bucket accesses. Bloom filters can fit better if append-only without deletion and simplicity is preferred. Neither wins universally; compare target false positives, update volume, memory, and implementation cost.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 |---|---|---|
-| Dùng fingerprint quá ngắn | False positive tăng | Chọn f theo epsilon và bucket size |
-| Chỉ kiểm tra bucket đầu | Bỏ sót fingerprint đang ở bucket thay thế | Lookup cả hai bucket |
-| Tính alternate index từ khóa gốc trong lúc kick | Không thể tìm bucket thay thế của fingerprint bị đẩy khi không có khóa | Tính offset chỉ từ fingerprint |
-| Không giữ tính đảo ngược của alternate index | Fingerprint có thể đi tới bucket mà lookup không kiểm tra | Dùng công thức XOR với m là lũy thừa 2 |
-| Đẩy vô hạn | Insert có thể không kết thúc | Giới hạn max kicks |
-| Bỏ fingerprint cuối khi hết lượt kick | Tạo false negative cho khóa cũ | Rollback hoặc giữ stash |
-| Tăng size ở mỗi lần kick | Bộ đếm mục lưu sai | Chỉ tăng size một lần khi insert thành công |
-| Gọi delete cho khóa không chắc đã thêm | Có thể xóa nhầm fingerprint trùng | Quản lý lịch sử insert/delete hoặc metadata định vị |
-| Coi positive là chắc chắn tồn tại | Quyết định nghiệp vụ sai khi có false positive | Xác minh bằng kho chính xác |
-| Resize chỉ từ fingerprint | Không thể dựng lại khóa gốc | Giữ nguồn dữ liệu gốc bên ngoài |
+| Using too-short fingerprints | False positives spike | Choose `f` from `epsilon` and bucket size |
+| Checking only the first bucket | Misses fingerprints kicked to alternate bucket | Lookup both buckets |
+| Computing alternate index from original key during kicks | Cannot locate alternate bucket of evicted fingerprint without the key | Compute offset solely from the fingerprint |
+| Breaking alternate index reversibility | Fingerprint moves to a bucket lookup never checks | Use XOR with power-of-2 `m` |
+| Unlimited kicking | Insertion may never terminate | Cap `max_kicks` |
+| Dropping the last evicted fingerprint on kick exhaustion | Causes false negatives for older keys | Rollback or keep a stash |
+| Incrementing `size` on every kick | Stored item counter becomes wrong | Increment `size` once when insert succeeds |
+| Calling `delete` on unverified keys | Can mistakenly remove colliding fingerprints | Track add/delete history or locating metadata |
+| Treating positive as guaranteed existence | Wrong business decisions on false positives | Verify against exact store |
+| Resizing solely from fingerprints | Cannot rebuild original keys | Keep original data source externally |
 
-## 11. Khi nào nên dùng Cuckoo filter?
+## 11. When Should You Use a Cuckoo Filter?
 
-Cuckoo filter là lựa chọn đáng cân nhắc khi:
+A Cuckoo filter is worth considering when:
 
-- Ứng dụng cần membership gần đúng và chấp nhận false positive có kiểm soát.
-- Cần xóa mục, điều mà Bloom filter cơ bản không hỗ trợ trực tiếp.
-- Khóa gốc được lưu ở hệ thống khác; filter chỉ làm lớp kiểm tra nhanh.
-- Dữ liệu có thể được băm ổn định và phân bố tốt.
-- Có thể chọn trước dung lượng, fingerprint bits, bucket size và chính sách khi insert thất bại.
+- The application needs approximate membership and tolerates controlled false positives.
+- Entry deletion is required, which basic Bloom filters do not directly support.
+- Original keys live in another system; the filter only acts as a fast screening layer.
+- Data can be stably and uniformly hashed.
+- Capacity, fingerprint bits, bucket size, and insert-failure policies can be planned upfront.
 
-Không nên dùng filter làm nguồn sự thật duy nhất nếu false positive gây hậu quả nghiêm trọng, nếu cần khôi phục khóa gốc, hoặc nếu phải hỗ trợ xóa chính xác mà không có metadata bổ sung. Với yêu cầu membership chính xác, dùng hash set/map hoặc cấu trúc lưu khóa phù hợp.
+Do not use the filter as the sole source of truth if false positives have severe consequences, if original keys must be recovered, or if exact deletion without extra metadata is mandatory. For exact membership requirements, use a hash set/map or an appropriate key-storing structure.
 
-## 12. Bài tập tự luyện và gợi ý
+## 12. Practice Exercises and Hints
 
-**Bài 1 — Fingerprint.** Nếu fingerprint có 10 bit, có bao nhiêu giá trị có thể?
+**Exercise 1 — Fingerprints.** If a fingerprint has 10 bits, how many possible values exist?
 
-*Gợi ý:* `2^10=1024`.
+*Hint:* `2^10=1024`.
 
-**Bài 2 — Số bucket.** Có 64 bucket, mỗi bucket 4 slot. Tổng số slot là bao nhiêu?
+**Exercise 2 — Bucket Slots.** There are 64 buckets with 4 slots each. What is the total slot count?
 
-*Gợi ý:* `64*4=256`.
+*Hint:* `64*4=256`.
 
-**Bài 3 — Alternate index.** Nếu `i_1=6` và `Delta=3`, tính `i_2` theo XOR.
+**Exercise 3 — Alternate Index.** If `i_1=6` and `Delta=3`, compute `i_2` using XOR.
 
-*Gợi ý:* `6 XOR 3 = 5`.
+*Hint:* `6 XOR 3 = 5`.
 
-**Bài 4 — Đảo ngược XOR.** Với kết quả ở Bài 3, XOR tiếp với 3 thu lại chỉ số nào?
+**Exercise 4 — Reversing XOR.** Taking the result from Exercise 3 and XORing again with 3 yields which index?
 
-*Gợi ý:* 6, vì XOR cùng giá trị hai lần trả về đầu vào.
+*Hint:* 6, because XORing the same value twice returns the input.
 
-**Bài 5 — Lookup.** Vì sao phải kiểm tra cả hai bucket ứng viên?
+**Exercise 5 — Lookup.** Why must both candidate buckets be checked?
 
-*Gợi ý:* Fingerprint có thể đang ở bucket đầu hoặc đã bị kick sang bucket thay thế.
+*Hint:* The fingerprint may sit in the primary bucket or may have been kicked to the alternate bucket.
 
-**Bài 6 — False positive.** Một khóa chưa từng insert nhưng fingerprint trùng một slot trong bucket ứng viên. Lookup trả gì?
+**Exercise 6 — False Positive.** A key was never inserted, yet its fingerprint matches a slot in a candidate bucket. What does lookup return?
 
-*Gợi ý:* Positive giả; filter nói “có thể tồn tại”.
+*Hint:* False positive; the filter says “possibly present”.
 
-**Bài 7 — Ước lượng FPR.** Với `b=4` và `f=12`, xấp xỉ `2b/2^f` là bao nhiêu?
+**Exercise 7 — Estimating FPR.** With `b=4` and `f=12`, what is the approximation `2b/2^f`?
 
-*Gợi ý:* `8/4096≈0.001953`, tức khoảng 0.195%.
+*Hint:* `8/4096≈0.001953`, or about 0.195%.
 
-**Bài 8 — Chọn fingerprint.** Với bucket size 4 và mục tiêu false positive xấp xỉ 0.001, cần tối thiểu bao nhiêu bit theo công thức gần đúng?
+**Exercise 8 — Choosing Fingerprint Size.** With bucket size 4 and target false-positive rate roughly 0.001, how many bits are needed minimally by the approximation formula?
 
-*Gợi ý:* `ceil(log2(8/0.001))=13` bit.
+*Hint:* `ceil(log2(8/0.001))=13` bits.
 
-**Bài 9 — Kick.** Vì sao fingerprint bị đẩy phải đi tới alternate bucket của chính nó?
+**Exercise 9 — Kicking.** Why must an evicted fingerprint move to its own alternate bucket?
 
-*Gợi ý:* Hai bucket đó là hai vị trí hợp lệ mà lookup của khóa gốc kiểm tra.
+*Hint:* Those two buckets are the exact valid locations inspected by the original key's lookup.
 
-**Bài 10 — Giới hạn kick.** Nếu hết max kicks mà không tìm được slot, tại sao không được bỏ fingerprint đang bị đẩy?
+**Exercise 10 — Kick Limit.** If `max_kicks` runs out without finding a slot, why must the currently evicted fingerprint not be discarded?
 
-*Gợi ý:* Nó đại diện cho một khóa cũ đã insert; bỏ nó sẽ tạo false negative.
+*Hint:* It represents a previously inserted key; dropping it causes a false negative.
 
-**Bài 11 — Rollback.** Vì sao cần hoàn tác log theo thứ tự ngược?
+**Exercise 11 — Rollback.** Why must the log be reverted in reverse order?
 
-*Gợi ý:* Các lần thay có thể chạm lại cùng slot; đảo ngược thứ tự khôi phục chính xác trạng thái trước insert.
+*Hint:* Swaps may touch the same slot multiple times; reversing order accurately restores pre-insert state.
 
-**Bài 12 — Delete.** Vì sao delete một khóa không tồn tại có thể làm mất fingerprint của khóa khác?
+**Exercise 12 — Deletion.** Why can deleting an absent key wipe out another key's fingerprint?
 
-*Gợi ý:* Fingerprint và bucket ứng viên có thể trùng; filter không giữ khóa gốc để phân biệt.
+*Hint:* Fingerprints and candidate buckets can collide; the filter does not retain original keys to distinguish them.
 
-**Bài 13 — Load factor.** Khi tải bảng tăng, vì sao insert dễ gặp chuỗi kick dài hơn?
+**Exercise 13 — Load Factor.** As table load increases, why do inserts hit longer kick chains more easily?
 
-*Gợi ý:* Ít slot trống hơn nên fingerprint bị đẩy phải tiếp tục tìm chỗ trong các bucket đầy.
+*Hint:* Fewer empty slots remain, so evicted fingerprints keep hopping across full buckets.
 
-**Bài 14 — So sánh Bloom.** Khi ứng dụng chỉ thêm mục và không bao giờ xóa, Bloom filter có thể là lựa chọn nào?
+**Exercise 14 — Comparing Bloom.** When an application only appends items and never deletes, how does a Bloom filter compare?
 
-*Gợi ý:* Có thể đơn giản hơn; cần so sánh bộ nhớ và FPR theo workload.
+*Hint:* It may be simpler; compare memory and FPR for the workload.
 
-**Bài 15 — Kiểm thử.** Vì sao không nên viết test khẳng định mọi khóa chưa insert đều trả negative?
+**Exercise 15 — Testing.** Why should you not write a test asserting every uninserted key returns negative?
 
-*Gợi ý:* Cấu trúc cho phép false positive; test cần kiểm tra khóa đã insert không bị bỏ sót và đo tỷ lệ positive giả trên mẫu phù hợp.
+*Hint:* The structure allows false positives; tests should verify inserted keys are never missed and measure the false-positive rate on an appropriate sample.
 
 ---
 
-**Điểm cần nắm:** Cuckoo filter lưu fingerprint ngắn thay cho khóa gốc. Mỗi khóa có hai bucket ứng viên; alternate index được tính từ fingerprint bằng XOR để có thể tìm lại vị trí còn lại khi kick. Lookup kiểm tra cả hai bucket, insert đặt fingerprint vào slot trống hoặc đẩy fingerprint khác theo chuỗi có giới hạn, và delete loại một slot khớp. Số bit fingerprint quyết định false positive; với bucket size b, xác suất gần đúng là 2b/2^f. Bất biến quan trọng là mọi fingerprint đã insert thành công luôn nằm trong một bucket ứng viên hợp lệ và insert thất bại phải rollback hoặc giữ stash. Filter tiết kiệm bộ nhớ và hỗ trợ xóa, nhưng chỉ trả membership gần đúng, không lưu khóa gốc và cần quản lý cẩn thận collision khi delete.
+**Key Points:** A Cuckoo filter stores short fingerprints in place of original keys. Each key has two candidate buckets; the alternate index is computed from the fingerprint via XOR so the other location can be found during kicking. Lookup checks both buckets, insert places the fingerprint into an empty slot or relocates other fingerprints along a bounded chain, and delete removes one matching slot. Fingerprint bit count governs false positives; with bucket size b, the approximate probability is `2b/2^f`. The critical invariant is that every successfully inserted fingerprint always stays in a valid candidate bucket, and failed inserts must roll back or keep a stash. The filter saves memory and supports deletion, yet returns only approximate membership, does not store original keys, and requires careful collision management when deleting.

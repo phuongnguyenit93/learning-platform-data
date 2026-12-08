@@ -1,39 +1,39 @@
-# Context path, cổng, địa chỉ bind và trang lỗi
+# Context Path, Port, Bind Address, and Error Pages
 
-Khi dùng **Spring Boot với Embedded Apache Tomcat**, ứng dụng có thể chạy bằng lệnh `java -jar` mà không cần triển khai WAR thủ công vào thư mục `webapps`. Sự tiện lợi này không làm biến mất các khái niệm của Tomcat: **Connector** vẫn mở socket để lắng nghe HTTP, **Context** vẫn có context path, Spring MVC `DispatcherServlet` vẫn ánh xạ request tới Controller, và lỗi vẫn đi qua nhiều lớp xử lý của servlet container, Spring MVC hoặc reverse proxy.
+When using **Spring Boot with Embedded Apache Tomcat**, an application can run via `java -jar` without manually deploying a WAR into `webapps`. This convenience does not eliminate Tomcat's concepts: the **Connector** still opens a socket to listen for HTTP, the **Context** still has a context path, Spring MVC's `DispatcherServlet` still maps requests to Controllers, and errors still pass through multiple handling layers across the servlet container, Spring MVC, or reverse proxies.
 
-Bốn cấu hình dễ nhầm nhất khi vận hành là:
+Four of the most easily confused operational settings are:
 
-- **`server.port`:** Tomcat lắng nghe trên cổng TCP nào?
-- **`server.address`:** Tomcat bind lên địa chỉ/interface nào?
-- **`server.servlet.context-path`:** ứng dụng có URL prefix nào trong servlet container?
-- **Trang lỗi/`/error`:** khi không tìm thấy URL, code ném exception hay Connector từ chối request, thành phần nào tạo HTTP status và response body?
+- **`server.port`:** which TCP port does Tomcat listen on?
+- **`server.address`:** which address/interface does Tomcat bind to?
+- **`server.servlet.context-path`:** which URL prefix does the app occupy inside the servlet container?
+- **Error pages/`/error`:** when a URL is not found, code throws an exception, or the Connector rejects a request, which component produces the HTTP status and response body?
 
-Đây không chỉ là các tham số làm đẹp URL. Cấu hình sai có thể gây `Connection refused`, 404 hàng loạt sau reverse proxy, lộ cổng ứng dụng ra Internet, redirect HTTP thay vì HTTPS, lộ stack trace qua response lỗi hoặc để health endpoint không thể truy cập từ orchestrator.
+These are not merely URL cosmetics. Misconfiguration can cause `Connection refused`, widespread 404s behind a reverse proxy, unintended Internet exposure of application ports, HTTP redirects instead of HTTPS, leaked stack traces in error responses, or health endpoints unreachable by orchestrators.
 
-**Phạm vi phiên bản:** phần thực hành chính sử dụng **Spring Boot 4.2.x**, Spring MVC, **Embedded Tomcat 11.x / Servlet 6.1** và Java 17+. Phần so sánh trình bày Spring Boot **3.5.x** với Tomcat 10.1/Servlet 6.0. Đặc biệt, Boot 4 dùng các thuộc tính **`spring.web.error.*`**, còn Boot 3 dùng **`server.error.*`**; không được sao chép cấu hình lỗi giữa hai nhánh mà không kiểm tra metadata/properties của phiên bản đang chạy.
+**Version scope:** the main hands-on section uses **Spring Boot 4.2.x**, Spring MVC, **Embedded Tomcat 11.x / Servlet 6.1**, and Java 17+. The comparison section covers Spring Boot **3.5.x** with Tomcat 10.1/Servlet 6.0. Specifically, Boot 4 uses **`spring.web.error.*`** properties whereas Boot 3 uses **`server.error.*`**; never copy error configuration between the two branches without verifying metadata/properties for the running version.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Mô tả đường đi **client → proxy → Tomcat Connector → Servlet Context → Spring MVC Controller**.
-- Phân biệt port, bind address, context path, DispatcherServlet path và URL public sau reverse proxy.
-- Cấu hình `server.port`, `server.address` và `server.servlet.context-path` bằng YAML, properties, command line và environment variables.
-- Đọc đúng ý nghĩa của `server.port=0`, `server.port=-1` và trường hợp không khai báo port.
-- Giải thích sự khác nhau giữa bind `127.0.0.1`, `0.0.0.0`, IP cụ thể và network namespace của Docker/Kubernetes.
-- Tính đúng URL Actuator trên cùng cổng và trên management port riêng.
-- Phân biệt **404 từ MVC**, **400 từ Tomcat parser**, **502/504 từ proxy**, **401/403 từ security** và **500 do exception**.
-- Tùy biến HTML error page theo status và JSON error response với `@RestControllerAdvice`/`ProblemDetail`.
-- Dùng đúng `spring.web.error.*` trên Boot 4 và `server.error.*` trên Boot 3.
-- Hiểu `ErrorPageRegistrar` và giới hạn của error dispatch sau khi response đã commit.
-- Cấu hình trust chain của `X-Forwarded-*` khi TLS kết thúc tại proxy.
-- Chẩn đoán bind failure, sai URL prefix, sai HTTP scheme, lộ endpoint quản trị và lỗi trang lỗi.
-- Thực hiện smoke test, kiểm thử negative cases và lập checklist deploy an toàn.
+- Describe the path **client → proxy → Tomcat Connector → Servlet Context → Spring MVC Controller**.
+- Distinguish port, bind address, context path, `DispatcherServlet` path, and public URL behind a reverse proxy.
+- Configure `server.port`, `server.address`, and `server.servlet.context-path` via YAML, properties, command line, and environment variables.
+- Interpret `server.port=0`, `server.port=-1`, and omitted port configurations accurately.
+- Explain the differences among binding `127.0.0.1`, `0.0.0.0`, a specific IP, and Docker/Kubernetes network namespaces.
+- Calculate exact Actuator URLs on the shared main port vs. a separate management port.
+- Distinguish **404 from MVC**, **400 from Tomcat parser**, **502/504 from proxy**, **401/403 from security**, and **500 from exceptions**.
+- Customize status-specific HTML error pages and JSON error responses using `@RestControllerAdvice`/`ProblemDetail`.
+- Use `spring.web.error.*` properly on Boot 4 and `server.error.*` on Boot 3.
+- Understand `ErrorPageRegistrar` and the limitations of error dispatch once a response is committed.
+- Configure the `X-Forwarded-*` trust chain when TLS terminates at a proxy.
+- Diagnose bind failures, wrong URL prefixes, wrong HTTP schemes, exposed admin endpoints, and error page bugs.
+- Execute smoke tests, negative test cases, and create a safe deployment checklist.
 
-## 1. Bốn tầng quyết định một URL có hoạt động hay không
+## 1. Four Layers Determining Whether a URL Works
 
-Ví dụ người dùng truy cập:
+Suppose a user accesses:
 
 ~~~text
 https://shop.example.test/catalog/items/42
@@ -41,10 +41,10 @@ https://shop.example.test/catalog/items/42
    |        |             |       +-- @GetMapping("/items/{id}")
    |        |             +---------- Context path /catalog
    |        +------------------------ Public hostname (DNS/proxy)
-   +-------------------------------- HTTPS do reverse proxy hoặc Tomcat phục vụ
+   +-------------------------------- HTTPS served by reverse proxy or Tomcat
 ~~~
 
-Một topology production có thể là:
+A production topology might look like:
 
 ~~~text
 Browser
@@ -53,8 +53,8 @@ Browser
   v
 Reverse proxy / Load balancer
   |
-  | HTTP :8080 qua private network
-  | Forwarded / X-Forwarded-* đã được proxy chuẩn hóa
+  | HTTP :8080 over private network
+  | Forwarded / X-Forwarded-* normalized by proxy
   v
 Embedded Tomcat Connector 10.20.0.11:8080
   |
@@ -64,46 +64,46 @@ Embedded Tomcat Connector 10.20.0.11:8080
               |
               +-- @GetMapping("/items/{id}")
                     |
-                    +-- JSON response hoặc exception/error handling
+                    +-- JSON response or exception/error handling
 ~~~
 
-Để request thành công, **tất cả** các lớp phải thống nhất: địa chỉ và cổng kết nối thật, proxy routing/rewrite, context path, servlet mapping và Spring MVC route. Đổi `server.port` không đổi context path; đổi `context-path` không tự đổi public port hoặc cấu hình Nginx; sửa `@GetMapping` cũng không mở thêm một Connector.
+For a request to succeed, **every** layer must agree: actual target IP and port, proxy routing/rewrites, context path, servlet mapping, and Spring MVC route. Changing `server.port` does not change the context path; changing `context-path` does not automatically change the public port or Nginx config; editing `@GetMapping` does not open another Connector.
 
-### 1.1. Bảng các khái niệm dễ nhầm
+### 1.1. Table of Easily Confused Concepts
 
-| Khái niệm | Ví dụ | Ai cấu hình? |
+| Concept | Example | Who Configures It? |
 |---|---|---|
-| Public scheme/host/port | `https://shop.example.test:443` | DNS, reverse proxy/LB và TLS policy |
-| Backend bind address | `127.0.0.1` hoặc `0.0.0.0` | `server.address`/Tomcat Connector |
+| Public scheme/host/port | `https://shop.example.test:443` | DNS, reverse proxy/LB, and TLS policy |
+| Backend bind address | `127.0.0.1` or `0.0.0.0` | `server.address`/Tomcat Connector |
 | Backend listening port | `8080` | `server.port`/Connector |
-| Servlet context path | `/catalog` | `server.servlet.context-path` hoặc external container |
-| DispatcherServlet mapping | `/` hoặc `/api` | Spring MVC/`spring.mvc.servlet.path` |
+| Servlet context path | `/catalog` | `server.servlet.context-path` or external container |
+| `DispatcherServlet` mapping | `/` or `/api` | Spring MVC/`spring.mvc.servlet.path` |
 | Controller mapping | `/items/{id}` | `@GetMapping`/`@RequestMapping` |
-| Default error handler path | `/error` | Boot error handling; thuộc tính theo version |
+| Default error handler path | `/error` | Boot error handling; property varies by version |
 | Actuator base path | `/actuator` | `management.endpoints.web.base-path` |
 
-## 2. Version matrix: Boot 4 và Boot 3 không dùng một bảng thuộc tính lỗi
+## 2. Version Matrix: Boot 4 and Boot 3 Do Not Share One Error Property Table
 
-| Khía cạnh | Spring Boot 3.5.x | Spring Boot 4.x |
+| Aspect | Spring Boot 3.5.x | Spring Boot 4.x |
 |---|---|---|
-| Runtime servlet điển hình | Tomcat 10.1, Servlet 6.0 | Tomcat 11.0, Servlet 6.1 |
-| Java tối thiểu | Java 17 | Java 17 |
-| Web MVC starter phổ biến | `spring-boot-starter-web` | `spring-boot-starter-webmvc` (**web** cũ deprecated) |
-| Context path | `server.servlet.context-path` | Giữ nguyên |
-| Port/bind | `server.port`, `server.address` | Giữ nguyên |
+| Typical servlet runtime | Tomcat 10.1, Servlet 6.0 | Tomcat 11.0, Servlet 6.1 |
+| Minimum Java | Java 17 | Java 17 |
+| Common Web MVC starter | `spring-boot-starter-web` | `spring-boot-starter-webmvc` (old **web** deprecated) |
+| Context path | `server.servlet.context-path` | Unchanged |
+| Port/bind | `server.port`, `server.address` | Unchanged |
 | Default error path | `server.error.path` | `spring.web.error.path` |
 | Include error message | `server.error.include-message` | `spring.web.error.include-message` |
 | Include stack trace | `server.error.include-stacktrace` | `spring.web.error.include-stacktrace` |
 | Whitelabel page | `server.error.whitelabel.enabled` | `spring.web.error.whitelabel.enabled` |
-| ErrorPageRegistrar Java package | `org.springframework.boot.web.server` | `org.springframework.boot.web.error` |
+| `ErrorPageRegistrar` Java package | `org.springframework.boot.web.server` | `org.springframework.boot.web.error` |
 
-Điểm khác biệt **không chỉ là đổi namespace `javax.servlet` sang `jakarta.servlet`** (chuyển đổi này đã diễn ra trước Boot 3). Spring Boot 4 modular hóa nhiều module, đổi tên starter và chuyển một số packages/properties. Nếu tài liệu hoặc blog dùng `server.error.*`, hãy kiểm tra nó viết cho Boot 3 hay 4 trước khi áp dụng; property không được bind vào nơi mong đợi có thể khiến bạn nghĩ đã tắt hiển thị stack trace nhưng thực tế vẫn dùng default.
+The difference **is not just `javax.servlet` changing to `jakarta.servlet`** (that migration happened earlier in Boot 3). Spring Boot 4 modularized several modules, renamed starters, and relocated certain packages and properties. Whenever a guide or blog uses `server.error.*`, check whether it was written for Boot 3 or 4 before applying it; an unbound property can leave you thinking stack traces are disabled while defaults remain active.
 
-Trong các ví dụ sau, **không trộn Boot 3.5 và Boot 4 trong cùng một project**. Nếu hệ thống đang chạy Boot 3.5, giữ dependency/properties đúng nhánh và dùng bảng chuyển đổi này như hướng dẫn migration, không nâng Tomcat độc lập lên 11 khi framework chưa hỗ trợ.
+In the following examples, **do not mix Boot 3.5 and Boot 4 in the same project**. If your system runs Boot 3.5, keep dependencies and properties on that branch and use this conversion table as a migration guide rather than independently bumping Tomcat to 11 before the framework supports it.
 
-## 3. Project Maven mẫu: Spring Boot + Embedded Tomcat
+## 3. Sample Maven Project: Spring Boot + Embedded Tomcat
 
-Trong **project thực hành riêng**, tạo cấu trúc:
+In a **separate practice project**, create the layout:
 
 ~~~text
 spring-boot-url-lab/
@@ -113,7 +113,7 @@ spring-boot-url-lab/
   src/main/resources/public/error/404.html
 ~~~
 
-`pom.xml` cho Spring Boot 4.2.0 (một bản cụ thể để học, không thay thế chính sách patch):
+`pom.xml` for Spring Boot 4.2.0 (a specific learning release, not a substitute for patch policy):
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -156,9 +156,9 @@ spring-boot-url-lab/
 </project>
 ~~~
 
-`spring-boot-starter-webmvc` kéo theo Spring MVC và Embedded Tomcat theo dependency management của Boot. **Không** đồng thời ép version riêng của `tomcat-embed-core` nếu chưa có lý do và compatibility test; điều đó có thể tạo mismatch Servlet API/Catalina internals. Nếu dự án đã có Spring Boot BOM, hãy để BOM điều khiển versions và cập nhật bản vá theo support matrix của tổ chức.
+`spring-boot-starter-webmvc` pulls in Spring MVC and Embedded Tomcat via Boot dependency management. **Do not** simultaneously force a custom `tomcat-embed-core` version without justification and compatibility tests; doing so can create Servlet API/Catalina internals mismatches. When a project uses the Spring Boot BOM, let the BOM govern versions and apply patches per your organization's support matrix.
 
-### 3.1. Một Controller để kiểm chứng URL và lỗi
+### 3.1. A Controller to Verify URLs and Errors
 
 `CatalogApplication.java`:
 
@@ -187,7 +187,7 @@ public class CatalogApplication {
 
     @RestController
     static class CatalogController {
-        // Mapping KHÔNG tự kèm /catalog: Context đã xử lý prefix đó.
+        // Mapping does NOT include /catalog itself: Context already handles that prefix.
         @GetMapping("/hello")
         public Map<String, String> hello() {
             return Map.of("message", "Hello from Spring Boot Tomcat");
@@ -212,7 +212,7 @@ public class CatalogApplication {
         public ResponseEntity<ProblemDetail> notFound(
                 ItemNotFoundException ignored) {
             ProblemDetail body = ProblemDetail.forStatusAndDetail(
-                    HttpStatus.NOT_FOUND, "Mặt hàng không tồn tại");
+                    HttpStatus.NOT_FOUND, "Item does not exist");
             body.setTitle("Item not found");
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(body);
         }
@@ -220,9 +220,9 @@ public class CatalogApplication {
 }
 ~~~
 
-Điểm quan trọng: `@GetMapping("/hello")` là **mapping trong web application**, trong khi `/catalog` đến từ container context path; nếu viết `@GetMapping("/catalog/hello")` nữa thì URL thực có thể thành `/catalog/catalog/hello`. `@RestControllerAdvice` xử lý **ngoại lệ của controller được chỉ định**, không phải mọi HTTP 400/404 đến từ Connector hay proxy.
+Key point: `@GetMapping("/hello")` is an **in-application mapping**, whereas `/catalog` comes from the container context path; writing `@GetMapping("/catalog/hello")` as well would produce `/catalog/catalog/hello`. `@RestControllerAdvice` handles **exceptions from targeted controllers**, not every HTTP 400/404 coming from the Connector or proxy.
 
-### 3.2. Cấu hình application.yml theo Boot 4
+### 3.2. `application.yml` Configuration for Boot 4
 
 ~~~yaml
 # application.yml - Spring Boot 4.x
@@ -242,20 +242,20 @@ spring:
         enabled: true
 ~~~
 
-Hai placeholders `${HTTP_PORT:8080}`, `${HTTP_BIND_ADDRESS:127.0.0.1}` lấy giá trị từ environment nếu có, dùng giá trị sau dấu `:` nếu không có. Trong **lab local**, `127.0.0.1` là lựa chọn hạn chế truy cập. Trong container hoặc khi LB kết nối từ host khác, giá trị bind phải được chọn theo topology (mục 7 và 20); đừng chép nguyên `127.0.0.1` vào container production rồi thắc mắc Pod Service không kết nối được.
+The two placeholders `${HTTP_PORT:8080}` and `${HTTP_BIND_ADDRESS:127.0.0.1}` read from the environment if defined, falling back to the value after `:` otherwise. In a **local lab**, `127.0.0.1` restricts access. In containers or when an LB connects from another host, pick the bind address per topology (sections 7 and 20); do not copy `127.0.0.1` blindly into production containers and wonder why the Pod Service fails to connect.
 
-Thử chạy:
+Try running:
 
 ~~~bash
-# Chỉ trong project lab có pom.xml và hai source files trên.
+# Only inside the lab project containing pom.xml and the two source files above.
 mvn spring-boot:run
 
-# Hoặc đóng gói rồi chạy JVM, không cần Tomcat standalone.
+# Or package and run via JVM without needing standalone Tomcat.
 mvn package
 java -jar target/spring-boot-url-lab-1.0.0-SNAPSHOT.jar
 ~~~
 
-Ở terminal khác:
+In another terminal:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/catalog/hello
@@ -264,91 +264,91 @@ curl -i http://127.0.0.1:8080/catalog/items/99
 curl -i http://127.0.0.1:8080/hello
 ~~~
 
-Kỳ vọng: hai đường đầu trả 200 và JSON; item 99 trả 404 cùng ProblemDetail do `ApiErrorAdvice` tạo; `/hello` thiếu context path nên thường là 404 từ phía container. Các headers, body và kiểu media type thực tế còn phụ thuộc Content Negotiation và auto-configuration.
+Expected: the first two return 200 and JSON; item 99 returns 404 with `ProblemDetail` produced by `ApiErrorAdvice`; `/hello` lacks the context path and usually returns 404 from the container side. Exact headers, body, and media type also depend on Content Negotiation and auto-configuration.
 
-**Không tuyên bố đoạn ví dụ đã được biên dịch/chạy trong tài liệu này**: các lệnh là hướng dẫn cho project lab riêng; cần chạy/test trên bản Spring Boot/JDK mà môi trường sử dụng.
+**Do not claim these sample snippets were compiled/executed inside this document**: commands are instructions for a separate lab project; run and test on the exact Spring Boot/JDK version your environment uses.
 
-## 4. Cổng server.port: nơi lắng nghe TCP, không phải prefix URL
+## 4. `server.port`: TCP Listener, Not a URL Prefix
 
-Spring Boot servlet web application có default HTTP port **8080** nếu không bị override. Khi Tomcat khởi tạo Connector, giá trị `server.port` định nghĩa port cho request chính của ứng dụng.
+A Spring Boot servlet web application defaults to HTTP port **8080** unless overridden. When Tomcat initializes its Connector, `server.port` defines the port for the application's primary traffic.
 
 ~~~properties
 server.port=8080
 ~~~
 
-hoặc:
+or:
 
 ~~~yaml
 server:
   port: 9090
 ~~~
 
-| Cấu hình | Tác dụng | Ví dụ kiểm tra |
+| Configuration | Effect | Verification Example |
 |---|---|---|
-| Không khai báo | Thông thường HTTP `8080` | `http://localhost:8080/...` |
-| `server.port=9090` | Lắng nghe `9090` | `http://localhost:9090/...` |
-| `server.port=0` | OS cấp cổng còn trống khi bind | Lấy port thực sau khi server start |
-| `server.port=-1` | Tắt HTTP endpoints nhưng giữ WebApplicationContext | Không có HTTP listening port chính |
-| `spring.main.web-application-type=none` | Không khởi tạo web server | Dùng cho CLI/worker, khác `server.port=-1` |
+| Omitted | Typically HTTP `8080` | `http://localhost:8080/...` |
+| `server.port=9090` | Listens on `9090` | `http://localhost:9090/...` |
+| `server.port=0` | OS allocates a free port at bind time | Retrieve actual port after server start |
+| `server.port=-1` | Disables HTTP endpoints while keeping `WebApplicationContext` | No primary HTTP listening port |
+| `spring.main.web-application-type=none` | Does not start a web server | Used for CLI/workers; differs from `server.port=-1` |
 
-### 4.1. Random port để chạy integration test
+### 4.1. Random Port for Running Integration Tests
 
-`server.port=0` nhờ hệ điều hành chọn port tại thời điểm bind, tránh xung đột khi test song song. **Không** dự đoán port sẽ là 8080 hoặc 0 sau startup; lấy từ `WebServerInitializedEvent` hoặc `WebServerApplicationContext.getWebServer().getPort()`, hoặc trong integration test qua cơ chế random port của Spring Boot.
+`server.port=0` asks the operating system to pick a port at bind time, avoiding conflicts when tests run in parallel. **Do not** assume the port will stay 8080 or 0 after startup; retrieve it from `WebServerInitializedEvent`, `WebServerApplicationContext.getWebServer().getPort()`, or via Spring Boot's random port test annotation.
 
 ~~~properties
-# Test-only; port thực được cấp lúc khởi động.
+# Test-only; actual port is allocated at startup.
 server.port=0
 ~~~
 
-Sử dụng cổng 0 trong production không thuận tiện nếu LB/service discovery không biết port thực. Với Kubernetes, thường giữ một port backend ổn định và cấu hình Service/containerPort/probes nhất quán.
+Using port 0 in production is inconvenient if the LB/service discovery does not learn the actual port dynamically. In Kubernetes, keep a stable backend port and align Service/`containerPort`/probes consistently.
 
-### 4.2. Tắt HTTP nhưng giữ application context?
+### 4.2. Disabling HTTP While Keeping Application Context?
 
-Với `server.port=-1`, Spring Boot vẫn có thể tạo **web-aware application context**, nhưng không mở Connector HTTP chính. Điều này phù hợp một số integration tests nhưng khác `spring.main.web-application-type=none`: cấu hình sau không tạo web server. Nếu cần background worker không phục vụ HTTP, chọn chế độ phù hợp thay vì dùng `-1` như cách “ẩn admin API”.
+With `server.port=-1`, Spring Boot can still create a **web-aware application context**, yet opens no primary HTTP Connector. This fits certain integration tests yet differs from `spring.main.web-application-type=none`: the latter creates no web server at all. If you need a background worker serving no HTTP, choose the right mode rather than using `-1` as a way to "hide an admin API."
 
-### 4.3. Đổi port trong runtime?
+### 4.3. Changing Port at Runtime?
 
-Đổi file `application.yml` khi process đã chạy **không đồng nghĩa** Tomcat tự rebind Connector. Trong cấu hình Boot thông thường, giá trị được bind lúc khởi động ứng dụng. Thay port cần kế hoạch restart/rolling deployment và đồng bộ Service/LB/probes, tránh hiển thị readiness xanh trước khi mạng đã route tới cổng mới.
+Editing `application.yml` while a process is running **does not** make Tomcat automatically rebind its Connector. In standard Boot configs, the value is bound when the application starts. Changing ports requires a planned restart/rolling deployment synchronized with Service/LB/probes, avoiding turning readiness green before traffic routes to the new port.
 
-## 5. server.address: bind vào network interface nào?
+## 5. `server.address`: Which Network Interface to Bind?
 
-`server.address` xác định **local address mà Connector bind** khi lắng nghe. Nó không giống hostname public trong URL, không điều khiển DNS và cũng không tự tạo reverse proxy.
+`server.address` specifies **the local address the Connector binds to** when listening. It is not the public hostname in URLs, does not manage DNS, and does not create a reverse proxy.
 
-| Giá trị | Ý nghĩa thông thường | Lưu ý |
+| Value | Typical Meaning | Notes |
 |---|---|---|
-| `127.0.0.1` | Chỉ loopback IPv4 trong **network namespace của tiến trình** | Host khác/container khác thường không kết nối trực tiếp được |
-| `0.0.0.0` | Các IPv4 interfaces hiện có theo OS | Có thể bị mở rộng exposure nếu firewall/publish port không bảo vệ |
-| IP private cụ thể | Bind đúng một interface/private address | IP phải tồn tại trong namespace; pod IP có thể thay đổi |
-| `::1` | Loopback IPv6 | Cần stack IPv6 và client phù hợp |
-| Không khai báo | Để server/OS chọn default listen address | Không coi đây là bảo đảm “chỉ local” |
+| `127.0.0.1` | IPv4 loopback only inside the **process's network namespace** | Other hosts/containers normally cannot connect directly |
+| `0.0.0.0` | All available IPv4 interfaces per OS | May widen exposure unless protected by firewalls/port publishing |
+| Specific private IP | Binds a single interface/private address | IP must exist inside the namespace; pod IPs can change |
+| `::1` | IPv6 loopback | Requires IPv6 stack and matching clients |
+| Omitted | Lets server/OS pick default listen address | Do not assume this guarantees "local only" |
 
-### 5.1. Đừng nhầm bind address với Host header
+### 5.1. Do Not Confuse Bind Address with the `Host` Header
 
 ~~~text
 Connector bind 127.0.0.1:8080
     Request Host: shop.example.test
 ~~~
 
-Tomcat vẫn có thể nhận `Host: shop.example.test` từ một client kết nối **qua 127.0.0.1**, vì bind address thuộc **socket**, còn HTTP Host header thuộc **protocol request**. Giá trị header từ client không tự đáng tin. Không dùng `server.address=shop.example.test` để “xác thực host public”: nếu tên đó resolve ra IP không thuộc máy, startup có thể thất bại; nếu resolve được, nó vẫn không bảo vệ khỏi header spoofing.
+Tomcat can still receive `Host: shop.example.test` from a client connecting **via 127.0.0.1**, because bind address belongs to the **socket**, whereas the HTTP `Host` header belongs to the **protocol request**. Client-supplied header values are not inherently trustworthy. Never set `server.address=shop.example.test` to "validate public host": if that name resolves to an IP not owned by the machine, startup fails; if it does resolve, it still provides zero defense against header spoofing.
 
-### 5.2. Port khác bind address khác network policy
+### 5.2. Port Differs from Bind Address Differs from Network Policy
 
-`server.port=8080` không cho biết ứng dụng có public hay không. `server.address=0.0.0.0` có thể cần thiết để container nhận traffic từ Docker/Kubernetes Service, nhưng **phải có** firewall/ingress network policy/TLS/auth đúng. `server.address=127.0.0.1` bảo vệ phạm vi truy cập trong một namespace; nếu có sidecar cùng namespace, sidecar vẫn có thể gọi loopback. Không xem IP bind là biện pháp authorization thay thế.
+`server.port=8080` says nothing about whether the app is public. `server.address=0.0.0.0` may be necessary for a container to accept traffic from Docker/Kubernetes Services, yet **must** be paired with proper firewalls/ingress network policies/TLS/auth. `server.address=127.0.0.1` restricts reachability within one namespace; if a sidecar shares that namespace, the sidecar can still call loopback. Never treat bind IP as an authorization substitute.
 
-### 5.3. Xác minh socket thực
+### 5.3. Verifying the Actual Socket
 
-Trên Linux nơi được phép chẩn đoán:
+On Linux where diagnostics are authorized:
 
 ~~~bash
-# Chỉ là ví dụ, dùng ss hoặc công cụ tương đương trên OS thực tế.
+# Example only; use ss or equivalent tool on the target OS.
 ss -ltnp | grep ':8080'
 ~~~
 
-Nếu thấy `127.0.0.1:8080` thì chỉ loopback IPv4; nếu thấy `0.0.0.0:8080` thì listen trên mọi IPv4 interface. Kết quả lệnh được nhìn trong **namespace đang chạy lệnh**. Bên trong container, chạy `ss` trên host không phải lúc nào hiển thị giống socket của container; tra namespace/container runtime khi cần.
+Seeing `127.0.0.1:8080` means IPv4 loopback only; seeing `0.0.0.0:8080` means listening on all IPv4 interfaces. Command output reflects the **namespace where the command runs**. With containers, running `ss` on the host does not always show container sockets; inspect the container namespace/runtime when needed.
 
-## 6. Context path: tiền tố ứng dụng do Servlet container quản lý
+## 6. Context Path: Application Prefix Managed by the Servlet Container
 
-`server.servlet.context-path=/catalog` đặt Context của ứng dụng dưới `/catalog`:
+`server.servlet.context-path=/catalog` mounts the application's Context under `/catalog`:
 
 ~~~yaml
 server:
@@ -356,58 +356,58 @@ server:
     context-path: /catalog
 ~~~
 
-| Controller mapping | Context path | URL backend hoàn chỉnh |
+| Controller Mapping | Context Path | Full Backend URL |
 |---|---|---|
-| `@GetMapping("/hello")` | Không có/`""` | `/hello` |
+| `@GetMapping("/hello")` | None/`""` | `/hello` |
 | `@GetMapping("/hello")` | `/catalog` | `/catalog/hello` |
 | `@GetMapping("/items/{id}")` | `/catalog` | `/catalog/items/42` |
 | `@GetMapping("/")` | `/catalog` | `/catalog/` |
 
-**Context path không phải cổng hoặc đường dẫn thư mục vật lý**. Nó là phần prefix URL của web application bên trong Tomcat; khi Servlet được gọi, `request.getContextPath()` phản ánh Context thực. Giá trị root context thường là chuỗi rỗng, **không** đặt `/` trong mọi tình huống theo thói quen khi cấu hình properties.
+**Context path is neither a port nor a physical directory path.** It is the URL prefix of the web application inside Tomcat; when a Servlet runs, `request.getContextPath()` reflects the active Context. The root context value is normally an empty string—do **not** habitually put `/` when configuring properties in all scenarios.
 
-### 6.1. Vì sao tăng prefix hai lần gây 404?
+### 6.1. Why Adding the Prefix Twice Causes 404
 
 ~~~java
-// Sai nếu context-path đã là /catalog mà public URL muốn là /catalog/hello:
+// Wrong if context-path is already /catalog and the desired public URL is /catalog/hello:
 @GetMapping("/catalog/hello")
-// Kết quả có thể thành /catalog/catalog/hello.
+// Result can become /catalog/catalog/hello.
 ~~~
 
-Nếu đổi `server.servlet.context-path` sang `/v2`, các route trong application vẫn là `/hello`, nhưng URL bên ngoài trở thành `/v2/hello`. Cần đồng bộ reverse proxy, OAuth redirect URI, callback/webhook, client SDK, SPA assets, cookie paths, CORS và health probes. Không coi context path là “thay đổi nội bộ không ảnh hưởng client”.
+If you change `server.servlet.context-path` to `/v2`, application routes remain `/hello`, while external URLs become `/v2/hello`. You must update reverse proxies, OAuth redirect URIs, callbacks/webhooks, client SDKs, SPA assets, cookie paths, CORS, and health probes. Never treat context path as an "internal change invisible to clients."
 
-### 6.2. Context path không phải Spring MVC DispatcherServlet path
+### 6.2. Context Path Is Not Spring MVC `DispatcherServlet` Path
 
-Hai thuộc tính có mục đích khác nhau:
+These two properties serve different roles:
 
 ~~~properties
 server.servlet.context-path=/catalog
 spring.mvc.servlet.path=/api
 ~~~
 
-Trong cấu hình phù hợp, mapping controller `/items/42` có thể được phục vụ dưới `/catalog/api/items/42`. `/catalog` do container quản lý, `/api` là mapping prefix của `DispatcherServlet`. Tuy nhiên, Spring Boot/Spring MVC mặc định dùng `PathPatternParser`, có hạn chế khi kết hợp với non-root servlet path; tài liệu khuyến cáo kiểm tra chiến lược `spring.mvc.pathmatch.matching-strategy` hoặc tránh phối hợp không cần thiết.
+In a compatible configuration, controller mapping `/items/42` may be served at `/catalog/api/items/42`. `/catalog` is container-managed, while `/api` is the `DispatcherServlet` mapping prefix. However, Spring Boot/Spring MVC defaults to `PathPatternParser`, which has constraints when combined with non-root servlet paths; documentation recommends verifying `spring.mvc.pathmatch.matching-strategy` or avoiding unnecessary combinations.
 
-Nếu yêu cầu chỉ là public URL prefix, thường nên dùng **một** context path hoặc prefix MVC đã chọn, không cấu hình cả hai rồi dựa vào may mắn để có endpoint đúng. `spring.webflux.base-path` thuộc **WebFlux**, không phải cách thay thế trực tiếp `server.servlet.context-path` cho Spring MVC/Tomcat.
+If you only need a public URL prefix, usually pick **either** a context path or an MVC prefix rather than configuring both and hoping endpoints resolve properly. `spring.webflux.base-path` belongs to **WebFlux**, not a direct substitute for `server.servlet.context-path` in Spring MVC/Tomcat.
 
-## 7. Externalized config, environment variables và độ ưu tiên
+## 7. Externalized Config, Environment Variables, and Precedence
 
-Boot hỗ trợ externalized configuration từ `application.properties`, `application.yml`, profile-specific files, environment, Java system properties và command-line args. Một số ví dụ:
+Boot supports externalized configuration from `application.properties`, `application.yml`, profile-specific files, environment, Java system properties, and command-line args. Examples:
 
 ~~~bash
-# Kế thừa application.yml; command-line option có ưu tiên theo chuẩn Boot.
+# Inherits application.yml; command-line options take precedence per Boot rules.
 java -jar target/spring-boot-url-lab-1.0.0-SNAPSHOT.jar \
   --server.port=9090 \
   --server.servlet.context-path=/inventory
 ~~~
 
 ~~~bash
-# Linux shell; biến môi trường dùng relaxed binding.
+# Linux shell; environment variables use relaxed binding.
 export SERVER_PORT=9090
 export SERVER_ADDRESS=127.0.0.1
 export SERVER_SERVLET_CONTEXT_PATH=/inventory
 java -jar target/spring-boot-url-lab-1.0.0-SNAPSHOT.jar
 ~~~
 
-Trên Windows PowerShell, cách set biến khác:
+On Windows PowerShell, variable syntax differs:
 
 ~~~powershell
 $env:SERVER_PORT = "9090"
@@ -415,12 +415,12 @@ $env:SERVER_SERVLET_CONTEXT_PATH = "/inventory"
 java -jar target/spring-boot-url-lab-1.0.0-SNAPSHOT.jar
 ~~~
 
-**Chú ý thứ tự:** nếu `application.yml` dùng placeholder `${HTTP_PORT:8080}` thì biến `HTTP_PORT` ảnh hưởng giá trị tại chỗ; nếu đồng thời có `SERVER_PORT` hoặc `--server.port=...`, kết quả theo **precedence** của Spring Environment. Đừng khẳng định giá trị cuối dựa trên một file khi triển khai dùng Helm/ConfigMap/secrets/CLI/profile; phải xác minh startup config trên instance thật qua **đường an toàn**, tránh mở `/actuator/env` công khai vì có thể chứa cấu hình nhạy cảm.
+**Watch precedence:** if `application.yml` uses placeholder `${HTTP_PORT:8080}`, then `HTTP_PORT` supplies that inline value; if `SERVER_PORT` or `--server.port=...` also exists, the outcome follows Spring `Environment` **precedence**. Do not assert final values from a single file when deployments involve Helm/ConfigMaps/secrets/CLI/profiles; verify startup config on the live instance through a **safe channel**, avoiding public `/actuator/env` since it can contain sensitive settings.
 
-### 7.1. Profile dev/prod
+### 7.1. Dev/Prod Profiles
 
 ~~~yaml
-# application-dev.yml - CHỈ DEV
+# application-dev.yml - DEV ONLY
 server:
   port: 8080
   address: 127.0.0.1
@@ -429,7 +429,7 @@ server:
 ~~~
 
 ~~~yaml
-# application-prod.yml - triển khai qua private mạng/container
+# application-prod.yml - deployed via private network/container
 server:
   port: 8080
   address: 0.0.0.0
@@ -437,34 +437,34 @@ server:
     context-path: /catalog
 ~~~
 
-Hai file trên là **ví dụ trong project lab**, không phải file cần viết trong repo bài học. Chỉ kích hoạt đúng profile qua pipeline, ví dụ `SPRING_PROFILES_ACTIVE=prod`. Binding ra mọi IPv4 interfaces trong container **phải** đi cùng network policy, TLS/proxy và không public trực tiếp.
+These two files are **examples for a lab project**, not files to write into the lesson repository. Activate the intended profile through the pipeline, e.g., `SPRING_PROFILES_ACTIVE=prod`. Binding all IPv4 interfaces in a container **must** be accompanied by network policies, TLS/proxies, and no direct public exposure.
 
-## 8. Ma trận URL: thay đổi một lớp không tự đổi ba lớp khác
+## 8. URL Matrix: Changing One Layer Does Not Automatically Change the Other Three
 
-Giả sử Controller luôn có:
+Suppose the Controller always has:
 
 ~~~java
 @GetMapping("/hello")
 public String hello() { return "hello"; }
 ~~~
 
-Những URL backend hợp lệ phụ thuộc đồng thời vào cấu hình:
+Valid backend URLs depend simultaneously on configuration:
 
-| `server.address` | `server.port` | `context-path` | URL gọi từ **cùng namespace/máy** |
+| `server.address` | `server.port` | `context-path` | URL Called from **Same Namespace/Host** |
 |---|---:|---|---|
 | `127.0.0.1` | 8080 | `""` | `http://127.0.0.1:8080/hello` |
 | `127.0.0.1` | 8080 | `/catalog` | `http://127.0.0.1:8080/catalog/hello` |
 | `127.0.0.1` | 9090 | `/catalog` | `http://127.0.0.1:9090/catalog/hello` |
-| `0.0.0.0` | 8080 | `/catalog` | Client gọi **IP/hostname thực**, không gọi `0.0.0.0` như địa chỉ đích |
-| IP private được bind | 8080 | `/catalog` | `http://<IP-private>:8080/catalog/hello` từ mạng được phép |
+| `0.0.0.0` | 8080 | `/catalog` | Client calls **actual IP/hostname**, not `0.0.0.0` as target address |
+| Specific bound private IP | 8080 | `/catalog` | `http://<private-IP>:8080/catalog/hello` from permitted networks |
 
-`0.0.0.0` là **địa chỉ bind wildcard**, không phải DNS host cho client. Khi một test từ host chạy được nhưng từ pod khác lại thất bại, cần kiểm tra **interface, network namespace, firewall, Service targetPort và ingress**, không chỉ Spring Controller.
+`0.0.0.0` is a **wildcard bind address**, not a DNS host for clients. When a test works from localhost yet fails from another pod, inspect **interfaces, network namespaces, firewalls, Service `targetPort`, and ingress**, not just the Spring Controller.
 
-## 9. Actuator: endpoint quản trị có thể có đường dẫn khác ứng dụng
+## 9. Actuator: Admin Endpoints Can Have Different Paths from the App
 
-Khi thêm Spring Boot Actuator dependency và bật endpoint cần thiết, URL mặc định là `/actuator/{id}`, chẳng hạn `/actuator/health`. Nhưng URL hoàn chỉnh phụ thuộc vào cổng quản trị riêng hay dùng chung với ứng dụng.
+When adding the Spring Boot Actuator dependency and enabling endpoints, the default URL is `/actuator/{id}`, such as `/actuator/health`. Yet the complete URL depends on whether a separate management port or shared app port is used.
 
-### 9.1. Management dùng cùng cổng với ứng dụng
+### 9.1. Management Sharing the Application Port
 
 ~~~yaml
 server:
@@ -478,16 +478,16 @@ management:
       base-path: /actuator
 ~~~
 
-Nếu management dùng **cùng cổng**, URL thường là:
+When management shares the **same port**, URLs normally look like:
 
 ~~~text
-Ứng dụng: http://127.0.0.1:8080/catalog/hello
-Actuator: http://127.0.0.1:8080/catalog/actuator/health
+Application: http://127.0.0.1:8080/catalog/hello
+Actuator:    http://127.0.0.1:8080/catalog/actuator/health
 ~~~
 
-`management.endpoints.web.base-path` khi đó tương đối với `server.servlet.context-path` trên servlet stack. Đừng sửa health probe thành `/actuator/health` mà quên prefix `/catalog` nếu probe đi vào cùng cổng.
+Here `management.endpoints.web.base-path` is relative to `server.servlet.context-path` on the servlet stack. Do not point a health probe to `/actuator/health` forgetting the `/catalog` prefix when probing the shared port.
 
-### 9.2. Management dùng cổng riêng
+### 9.2. Management Using a Separate Port
 
 ~~~yaml
 server:
@@ -505,35 +505,35 @@ management:
       base-path: /actuator
 ~~~
 
-Trong mô hình này:
+In this model:
 
 ~~~text
-Ứng dụng:   http://<backend-ip>:8080/catalog/hello
-Management: http://127.0.0.1:9001/actuator/health
+Application: http://<backend-ip>:8080/catalog/hello
+Management:  http://127.0.0.1:9001/actuator/health
 ~~~
 
-Khi có `management.server.port` riêng, management base path tương đối với `management.server.base-path`, **không phải** `server.servlet.context-path` của main server. Thuộc tính `management.server.address` chỉ có thể dùng để bind địa chỉ khác khi **management port cũng khác** main port, theo tài liệu Actuator.
+With a separate `management.server.port`, the management base path is relative to `management.server.base-path`, **not** the main server's `server.servlet.context-path`. Property `management.server.address` can bind a different address only when the **management port also differs** from the main port, per Actuator docs.
 
-**Bảo mật:** `management.server.address=127.0.0.1` có thể thích hợp cho sidecar/local scrape, nhưng nếu Kubernetes readiness probe đi từ node tới **Pod IP**, probe có thể không kết nối được port chỉ nghe loopback. Không public management endpoint chỉ để health checker dễ gọi; hãy thiết kế mạng và endpoint exposure/authorization theo topology thật.
+**Security:** `management.server.address=127.0.0.1` suits a sidecar or local scrape, yet if a Kubernetes readiness probe hits **Pod IP** from the node, the probe may fail to reach a loopback-only port. Never expose management endpoints publicly just to make health checks easier; design networking and endpoint exposure/authorization to match actual topology.
 
-### 9.3. Đừng lẫn `server.port=-1` với `management.server.port=-1`
+### 9.3. Do Not Confuse `server.port=-1` with `management.server.port=-1`
 
-- `server.port=-1`: không mở HTTP Connector chính; không tự bảo đảm không có management connector khác.
-- `management.server.port=-1`: vô hiệu hóa HTTP management endpoints theo tài liệu Actuator, không đồng nghĩa tắt main application port.
-- `management.endpoints.web.exposure.*`: kiểm soát **endpoint management nào được expose**, không phải cổng ứng dụng `/catalog`.
+- `server.port=-1`: does not open the primary HTTP Connector; does not guarantee no separate management connector exists.
+- `management.server.port=-1`: disables HTTP management endpoints per Actuator docs; does not disable the main application port.
+- `management.endpoints.web.exposure.*`: controls **which management endpoints are exposed**, not the `/catalog` application port.
 
-Thực hành an toàn thường chỉ expose các endpoint thật sự cần, ưu tiên health/readiness và metrics qua mạng quản trị được bảo vệ; tránh công khai `env`, `configprops`, `heapdump`, `loggers` hoặc operations có thể tiết lộ secret/điều chỉnh runtime.
+Safe practice exposes only genuinely needed endpoints, favoring health/readiness and metrics on a secured management network; avoid exposing `env`, `configprops`, `heapdump`, `loggers`, or runtime-mutating operations publicly.
 
-## 10. Reverse proxy và context path: giữ prefix hay bỏ prefix?
+## 10. Reverse Proxy and Context Path: Preserve Prefix or Strip Prefix?
 
-Giả sử người dùng yêu cầu:
+Suppose users request:
 
 ~~~text
 Public URL:  https://shop.example.test/catalog/hello
 Backend URL: http://127.0.0.1:8080/catalog/hello
 ~~~
 
-Nếu Backend Tomcat **đã** có `server.servlet.context-path=/catalog`, reverse proxy phải giữ `/catalog` trong URL gửi vào backend. Ví dụ Nginx **minh họa**, chưa bao gồm TLS/server block/các security headers cần thiết:
+If Backend Tomcat **already** sets `server.servlet.context-path=/catalog`, the reverse proxy must preserve `/catalog` when forwarding upstream. Illustrative Nginx snippet (omitting TLS, server block, and required security headers):
 
 ~~~nginx
 location /catalog/ {
@@ -542,73 +542,73 @@ location /catalog/ {
 }
 ~~~
 
-Với `proxy_pass` **không có URI suffix** như ví dụ, Nginx chuyển nguyên URI phù hợp tới upstream theo semantics rewrite của nó; `/catalog/hello` thường được giữ. Cần kiểm tra Nginx config thật và cả `location /catalog` (không có slash cuối) khi thiết kế redirect canonical path.
+With `proxy_pass` having **no URI suffix** as shown, Nginx passes the original URI intact to upstream per its rewrite rules; `/catalog/hello` is normally preserved. Check full Nginx config including `location /catalog` (without trailing slash) when designing canonical path redirects.
 
-Mô hình thứ hai:
+Second model:
 
 ~~~text
 Public URL:  /catalog/hello
-Proxy loại /catalog trước khi gửi tới backend
+Proxy strips /catalog before sending to backend
 Backend URL: /hello
 Backend context path: "" (root)
 ~~~
 
-Ở đây, nếu Boot vẫn cấu hình `server.servlet.context-path=/catalog`, backend sẽ nhìn `/hello`, **không khớp Context** và thường trả 404. Hai mô hình đều có thể đúng, nhưng không được **vừa strip prefix ở proxy vừa đòi Tomcat có prefix đó**.
+Here, if Boot still sets `server.servlet.context-path=/catalog`, the backend sees `/hello`, **fails to match Context**, and returns 404. Both models are valid, yet you must never **both strip the prefix at the proxy and expect Tomcat to require that prefix**.
 
-### 10.1. URL public không nhất thiết là URL backend
+### 10.1. Public URL Is Not Necessarily the Backend URL
 
-Ví dụ có SSL termination:
+Example with SSL termination:
 
 ~~~text
 Browser --> HTTPS shop.example.test:443 /catalog/hello
 Proxy   --> HTTP 10.20.0.11:8080 /catalog/hello
 ~~~
 
-`server.port=8080` là **backend port**, không phải public port 443. Cấu hình `server.servlet.context-path=/catalog` là **backend Context**, không phải quy tắc Nginx tự động biết. Nếu application sinh absolute redirect sang `http://10.20.0.11:8080` hoặc bỏ `/catalog`, hãy kiểm tra **forwarded headers/trust**, host/scheme/port reconstruction và cách code tạo URL, không đổi `server.port` thành 443 tùy tiện.
+`server.port=8080` is the **backend port**, not public port 443. `server.servlet.context-path=/catalog` is the **backend Context**, not a rule Nginx auto-discovers. If the app emits absolute redirects to `http://10.20.0.11:8080` or drops `/catalog`, inspect **forwarded headers/trust**, host/scheme/port reconstruction, and URL generation code—do not arbitrarily change `server.port` to 443.
 
-### 10.2. X-Forwarded-Prefix là metadata, không phải phép rewrite mặc định
+### 10.2. `X-Forwarded-Prefix` Is Metadata, Not an Automatic Rewrite
 
-`X-Forwarded-Prefix` có thể giúp application hiểu public prefix trong một số cách xử lý forwarded headers, nhưng nó **không buộc proxy tự strip URI** và không thay đổi Catalina Context path một cách thần kỳ. Nếu proxy và ứng dụng cùng thêm prefix, redirect có thể thành `/catalog/catalog/login`. Chỉ dùng header từ một proxy đã xác thực, kiểm thử với client cố tình gửi header giả mạo và xem redirect thực tế.
+`X-Forwarded-Prefix` can inform the application of a public prefix under certain forwarded-header handlers, yet it **does not force the proxy to strip URIs** nor magically alter the Catalina Context path. If both proxy and app prepend prefixes, redirects can become `/catalog/catalog/login`. Accept the header only from verified proxies, test with clients attempting forged headers, and verify actual redirects.
 
-## 11. Trang lỗi: lỗi có thể phát sinh ở nhiều tầng
+## 11. Error Pages: Errors Can Originate at Many Layers
 
-| Lỗi từ đâu? | Ví dụ | Ai thường trả response? | Có chạy Spring `/error` không? |
+| Error Source | Example | Typical Responder | Runs Spring `/error`? |
 |---|---|---|---|
-| Proxy/LB | Không kết nối upstream, connect/read timeout, TLS handshake fail | Nginx/LB, thường 502/503/504 | **Không**, vì request không đi vào Spring Boot |
-| Tomcat Connector/parser | HTTP request line sai, header quá lớn, protocol invalid | Tomcat HTTP parser/Connector | Không bảo đảm đi qua DispatcherServlet/error handling Boot |
-| Spring Security | Chưa xác thực hoặc không đủ quyền | Security filters/entry point/access denied | Theo Security setup; không luôn qua Boot `/error` |
-| MVC routing | Không có Controller hoặc static resource phù hợp | Spring MVC/Servlet error dispatch | Thường có thể đi vào Boot error machinery |
-| MVC validation/conversion | Dữ liệu request sai, type mismatch | MVC exception resolvers hoặc app advice | Có thể được xử lý trước `/error` |
-| Business exception | `ItemNotFoundException` | `@ExceptionHandler` hoặc `@ControllerAdvice` | Nếu handler trả response thì không cần `/error` |
-| Unhandled exception | NullPointerException/DB failure | Error dispatch/Boot default handler nếu chưa committed | Có thể đi `/error` |
-| Response đã committed | Streaming gửi một phần body rồi lỗi | Không thể thay HTTP status/headers đã gửi | Error page có thể không hiển thị được |
+| Proxy/LB | Upstream unreachable, connect/read timeout, TLS handshake failure | Nginx/LB, usually 502/503/504 | **No**, request never reached Spring Boot |
+| Tomcat Connector/parser | Malformed HTTP request line, oversized header, invalid protocol | Tomcat HTTP parser/Connector | Not guaranteed to pass `DispatcherServlet`/Boot error handling |
+| Spring Security | Unauthenticated or insufficient permissions | Security filters/entry point/access denied | Depends on Security setup; not always via Boot `/error` |
+| MVC routing | No matching Controller or static resource | Spring MVC/Servlet error dispatch | Typically enters Boot error machinery |
+| MVC validation/conversion | Invalid request data, type mismatch | MVC exception resolvers or app advice | May be handled before `/error` |
+| Business exception | `ItemNotFoundException` | `@ExceptionHandler` or `@ControllerAdvice` | If handler returns response, `/error` is skipped |
+| Unhandled exception | `NullPointerException`/DB failure | Error dispatch/Boot default handler if uncommitted | May route to `/error` |
+| Committed response | Streaming sent partial body then failed | Cannot change already-sent HTTP status/headers | Error page may fail to render |
 
-**Không dùng một cơ chế để giải quyết tất cả tầng lỗi.** Ví dụ thêm `error/404.html` sẽ không đổi trang 502 của reverse proxy, và `@RestControllerAdvice` không thể “bắt” request HTTP malformed bị Tomcat từ chối trước khi tạo servlet request hợp lệ.
+**Never rely on one mechanism to handle all error layers.** Adding `error/404.html` will not change a reverse proxy's 502 page, and `@RestControllerAdvice` cannot "catch" malformed HTTP requests rejected by Tomcat before building a valid servlet request.
 
-### 11.1. Status code có ý nghĩa riêng
+### 11.1. Status Codes Carry Distinct Meanings
 
-- **400**: request không hợp lệ ở parser/validation/client contract.
-- **401**: client chưa được xác thực theo scheme phù hợp.
-- **403**: đã có danh tính nhưng không được phép hoặc bị policy từ chối.
-- **404**: resource hoặc route không tồn tại/không muốn công bố.
-- **405**: path có thể tồn tại nhưng HTTP method không được hỗ trợ.
-- **500**: lỗi nội bộ không xử lý được.
-- **503**: dịch vụ tạm thời không sẵn sàng, có thể do overload/drain.
-- **502/504**: thường do reverse proxy khi backend không trả response hợp lệ hoặc quá deadline.
+- **400**: invalid request at parser/validation/client contract.
+- **401**: client unauthenticated per required scheme.
+- **403**: authenticated identity lacks permission or rejected by policy.
+- **404**: resource or route does not exist / intentionally hidden.
+- **405**: path may exist, yet HTTP method is unsupported.
+- **500**: unhandled internal server error.
+- **503**: service temporarily unavailable, e.g., overload/draining.
+- **502/504**: typically generated by reverse proxy when backend returns invalid response or exceeds deadline.
 
-Đừng biến exception thành `200 OK` kèm chuỗi “error” để “thân thiện”: client, retry logic và metrics sẽ hiểu thành công. Đừng biến **mọi exception** thành 400: lỗi lập trình/DB là lỗi phía server, phải giữ semantics 5xx và log internal trace ở nơi được bảo vệ.
+Do not turn exceptions into `200 OK` with an `"error"` string to look "friendly": clients, retries, and metrics will misread it as success. Do not map **every exception** to 400: coding/DB failures are server errors and must preserve 5xx semantics with internal traces logged safely.
 
-## 12. Default error handling của Spring Boot
+## 12. Spring Boot Default Error Handling
 
-Với servlet application có Spring MVC và error auto-configuration, Boot đăng ký cơ chế xử lý lỗi mặc định ở **`/error`** (bên trong Context) và có thể đưa request từ Servlet error dispatch tới `BasicErrorController`. Thường:
+In a servlet app with Spring MVC and error auto-configuration, Boot registers a default error handler at **`/error`** (inside the Context) and can route Servlet error dispatches to `BasicErrorController`. Typically:
 
-- Client muốn **HTML** (`Accept: text/html`) có thể thấy whitelabel error page nếu chưa cấu hình trang khác.
-- Client muốn **JSON** (`Accept: application/json`) nhận một response machine-readable với status/details phù hợp.
-- `@ExceptionHandler`/`@ControllerAdvice` có thể xử lý exception **trước khi** cần global error page.
-- Trang và JSON cụ thể phụ thuộc Boot version, content negotiation, Spring MVC/Security configuration.
+- Clients wanting **HTML** (`Accept: text/html`) may receive the whitelabel error page if no custom page is configured.
+- Clients wanting **JSON** (`Accept: application/json`) receive a machine-readable response with appropriate status/details.
+- `@ExceptionHandler`/`@ControllerAdvice` can handle exceptions **before** a global error page is needed.
+- Exact page/JSON shape depends on Boot version, content negotiation, and Spring MVC/Security configuration.
 
 ~~~bash
-# Boot lab server có context path /catalog.
+# Boot lab server with context path /catalog.
 curl -i -H 'Accept: application/json' \
   http://127.0.0.1:8080/catalog/unknown
 
@@ -616,57 +616,57 @@ curl -i -H 'Accept: text/html' \
   http://127.0.0.1:8080/catalog/unknown
 ~~~
 
-URL handler error mặc định về mặt **public path** thường là `/catalog/error` khi Context path `/catalog`. Nhưng **người dùng không nên gọi `/error` trực tiếp như endpoint nghiệp vụ**; đó là nơi Boot xử lý error dispatch và request attributes của container. Một direct GET `/catalog/error` không mô phỏng chính xác mọi đường lỗi 404/500.
+The default error handler's **public path** is usually `/catalog/error` under Context path `/catalog`. However, **users should not invoke `/error` directly as a business endpoint**; it exists for container error dispatches and request error attributes. A direct `GET /catalog/error` does not accurately simulate 404/500 error paths.
 
-### 12.1. Content negotiation và exception resolution
+### 12.1. Content Negotiation and Exception Resolution
 
-Với `@RestControllerAdvice`, một lỗi domain có thể được trả `ProblemDetail` mà không tới `BasicErrorController`. Một số lỗi validation/missing resource có thể được Spring MVC resolvers xử lý, trong khi lỗi parser 400 không vào MVC. Do đó **không** giả định hai request cùng status 404 luôn có body, headers hoặc content type giống nhau.
+With `@RestControllerAdvice`, a domain error can return `ProblemDetail` without hitting `BasicErrorController`. Certain validation/missing-resource errors are handled by Spring MVC resolvers, while 400 parser errors never enter MVC. Therefore **never** assume two 404 requests always share identical body, headers, or content type.
 
-## 13. Trang HTML tùy chỉnh theo status: /error/404.html
+## 13. Custom HTML Error Page by Status: `/error/404.html`
 
-Muốn trang HTML thân thiện cho người dùng trình duyệt, Spring Boot hỗ trợ đặt static HTML dưới thư mục `error` trong một trong những static locations:
+To present friendly HTML pages to browser users, Spring Boot supports placing static HTML under an `error` directory inside static resource locations:
 
 ~~~text
 src/main/resources/public/error/404.html
 src/main/resources/public/error/5xx.html
 ~~~
 
-Hoặc template view trong `src/main/resources/templates/error/404.html`/`5xx.html` khi có template engine phù hợp. Với tên status cụ thể, ví dụ `404.html`; với nhóm status, có thể dùng `4xx.html`/`5xx.html`.
+Or template views under `src/main/resources/templates/error/404.html`/`5xx.html` when a template engine is present. Specific statuses use names like `404.html`; status groups can use `4xx.html`/`5xx.html`.
 
-Ví dụ **file lab** `public/error/404.html`:
+Example **lab file** `public/error/404.html`:
 
 ~~~html
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Không tìm thấy trang</title>
+    <title>Page Not Found</title>
 </head>
 <body>
-    <h1>Không tìm thấy trang</h1>
-    <p>Đường dẫn này không tồn tại hoặc đã thay đổi.</p>
-    <a href="/catalog/">Quay lại ứng dụng</a>
+    <h1>Page Not Found</h1>
+    <p>This path does not exist or has changed.</p>
+    <a href="/catalog/">Back to application</a>
 </body>
 </html>
 ~~~
 
-Trong lab context path cố định là `/catalog`, link trên phù hợp; trong sản phẩm deploy dưới nhiều base paths, **đừng hardcode `/catalog/`** nếu path có thể thay đổi qua environment/proxy. Có thể dùng template engine, helper tạo context-relative link hoặc URL public do app config quản lý.
+In a lab with fixed context path `/catalog`, that link works; in production apps deployed under varying base paths, **do not hardcode `/catalog/`** if the path changes via environment/proxy. Use a template engine, context-relative link helper, or app-configured public URL.
 
-### 13.1. Các điều kiện để custom HTML hoạt động
+### 13.1. Conditions for Custom HTML to Work
 
-1. Có MVC/error auto-configuration tương ứng trên classpath.
-2. File nằm trong static resources được đóng gói đúng, ví dụ `public/error/404.html`.
-3. HTTP request thực sự vào đường error handling của Boot.
-4. Client chấp nhận HTML theo Content Negotiation.
-5. Security không vô tình chặn error dispatch/static resource.
-6. Không có một `ErrorController` tùy chỉnh khác ghi đè toàn bộ hành vi.
+1. Corresponding MVC/error auto-configuration exists on the classpath.
+2. File resides in properly packaged static resources, e.g., `public/error/404.html`.
+3. HTTP request actually enters Boot's error handling path.
+4. Client accepts HTML per Content Negotiation.
+5. Security does not inadvertently block error dispatches or static resources.
+6. No custom `ErrorController` overrides all behavior.
 
-Trang 404.html không tự làm các endpoint 404 trả JSON đẹp cho API client; API thường cần error contract riêng. Khi tạo trang lỗi có CSS/JS, nhớ đường dẫn static assets có context path và có thể bị fail nếu chính resource service đang gặp sự cố.
+A `404.html` page does not make 404 endpoints return clean JSON for API clients; APIs need their own error contract. When styling error pages with CSS/JS, remember asset paths include context path and may fail if the asset service itself is down.
 
-## 14. JSON error contract với @RestControllerAdvice và ProblemDetail
+## 14. JSON Error Contract with `@RestControllerAdvice` and `ProblemDetail`
 
-Với REST API, trả một response ổn định thường quan trọng hơn HTML. Ví dụ trong mục 3:
+For REST APIs, returning a consistent response usually matters more than HTML. Example from section 3:
 
 ~~~java
 @RestControllerAdvice
@@ -674,38 +674,38 @@ static class ApiErrorAdvice {
     @ExceptionHandler(ItemNotFoundException.class)
     ResponseEntity<ProblemDetail> notFound(ItemNotFoundException ex) {
         ProblemDetail body = ProblemDetail.forStatusAndDetail(
-                HttpStatus.NOT_FOUND, "Mặt hàng không tồn tại");
+                HttpStatus.NOT_FOUND, "Item does not exist");
         body.setTitle("Item not found");
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(body);
     }
 }
 ~~~
 
-Đây là **fragment nhắc lại logic trong class đầy đủ**, không phải class riêng có thể paste và biên dịch một mình. `ProblemDetail` theo RFC 9457 thường có các trường `type`, `title`, `status`, `detail` và có thể có `instance`.
+This is a **fragment repeating the logic from the full class**, not a standalone compilable file. `ProblemDetail` per RFC 9457 typically includes `type`, `title`, `status`, `detail`, and optionally `instance`.
 
-Một response minh họa:
+Illustrative response:
 
 ~~~json
 {
   "type": "about:blank",
   "title": "Item not found",
   "status": 404,
-  "detail": "Mặt hàng không tồn tại"
+  "detail": "Item does not exist"
 }
 ~~~
 
-**Không trả nguyên message từ SQL/JDBC/stack trace cho client.** Error response có thể thêm một `requestId` an toàn để hỗ trợ khách hàng, nhưng không đưa JWT, session ID, SQL query, password, đường dẫn nội bộ hoặc correlation token mang đặc quyền vào body. Để nguyên nhân trong application logs/traces có quyền truy cập hạn chế.
+**Never return raw SQL/JDBC messages or stack traces to clients.** Error responses can include a safe `requestId` for customer support, yet never expose JWTs, session IDs, SQL queries, passwords, internal file paths, or privileged correlation tokens in the body. Keep root causes inside access-restricted application logs/traces.
 
-### 14.1. Không phải mọi 404 đều chạy Advice domain
+### 14.1. Not Every 404 Triggers Domain Advice
 
-- `/catalog/items/99` ném `ItemNotFoundException` → advice có thể tạo ProblemDetail.
-- `/catalog/typo` không có handler → Boot/Spring resource routing, có thể vào global error route.
-- `/typo` thiếu `/catalog` → request có thể không vào Context.
-- `/catalog/items/42` nhưng gửi method không phù hợp → 405 theo Spring MVC.
+- `/catalog/items/99` throws `ItemNotFoundException` → advice can generate `ProblemDetail`.
+- `/catalog/typo` has no handler → Boot/Spring resource routing, likely entering global error route.
+- `/typo` omits `/catalog` → request may never enter the Context.
+- `/catalog/items/42` with an unsupported HTTP method → 405 from Spring MVC.
 
-Nếu muốn một JSON error schema thống nhất cho **mọi loại 404**, cần thiết kế handling MVC errors, security errors, servlet error dispatch và cả proxy (khi có) theo cùng contract, không chỉ viết một exception handler.
+To enforce one consistent JSON error schema across **all 404 sources**, coordinate MVC error handling, security errors, servlet error dispatches, and proxies (when present) under one contract rather than writing a single exception handler.
 
-## 15. Thuộc tính lỗi Spring Boot 4 và cách chuyển từ Boot 3
+## 15. Spring Boot 4 Error Properties and Migrating from Boot 3
 
 **Spring Boot 4.x:**
 
@@ -722,7 +722,7 @@ spring:
         enabled: true
 ~~~
 
-**Spring Boot 3.5.x — chỉ dùng trong project Boot 3:**
+**Spring Boot 3.5.x — use only in Boot 3 projects:**
 
 ~~~yaml
 server:
@@ -736,21 +736,21 @@ server:
       enabled: true
 ~~~
 
-Các cấu hình trên có mục đích tương đương, **nhưng khác prefix**. Giữ mặc định `never` với message/stacktrace/binding details trong môi trường production để giảm rủi ro lộ implementation details, dữ liệu validation hoặc thông tin nhạy cảm. Nếu cần chi tiết debug, bật logging/tracing ở backend với quyền phù hợp, không gửi trực tiếp toàn bộ exception cho client.
+These two configurations serve equivalent purposes, **yet use different prefixes**. Keep `never` for message/stacktrace/binding details in production to prevent leaking implementation details, validation inputs, or sensitive info. When debugging details are needed, enable backend logging/tracing under proper access controls rather than shipping full exceptions to clients.
 
-| Thuộc tính (Boot 4) | Mặc định theo docs Boot 4 | Tác dụng |
+| Property (Boot 4) | Default per Boot 4 Docs | Effect |
 |---|---|---|
-| `spring.web.error.path` | `/error` | URI nội bộ của error controller |
-| `spring.web.error.include-exception` | `false` | Có thêm tên exception trong response không |
-| `spring.web.error.include-message` | `never` | Khi nào include message |
-| `spring.web.error.include-binding-errors` | `never` | Khi nào include validation/binding errors |
-| `spring.web.error.include-stacktrace` | `never` | Khi nào include trace |
-| `spring.web.error.include-path` | `always` | Khi nào include path trong default error attributes |
-| `spring.web.error.whitelabel.enabled` | `true` | Có bật view lỗi mặc định ở browser không |
+| `spring.web.error.path` | `/error` | Internal URI of the error controller |
+| `spring.web.error.include-exception` | `false` | Whether to include exception class name in response |
+| `spring.web.error.include-message` | `never` | When to include error message |
+| `spring.web.error.include-binding-errors` | `never` | When to include validation/binding errors |
+| `spring.web.error.include-stacktrace` | `never` | When to include stack trace |
+| `spring.web.error.include-path` | `always` | When to include request path in default error attributes |
+| `spring.web.error.whitelabel.enabled` | `true` | Whether to enable default browser error view |
 
-Giá trị `include-message` và `include-stacktrace` có những chế độ kiểm soát có/không hoặc theo request parameter tùy phiên bản. **Không** bật `always` hoặc chế độ cho phép client yêu cầu stack trace trong production để tiện sửa lỗi. Một attacker có thể cố ý tạo hàng loạt request sai, thu message/trace và suy ra class, SQL, hệ thống file, tên service hoặc thông tin nội bộ.
+`include-message` and `include-stacktrace` have modes toggling always/never or request-parameter triggers depending on version. **Never** set `always` or allow clients to request stack traces via query parameters in production for convenience. Attackers can deliberately fire malformed requests, harvest messages/traces, and map classes, SQL, filesystems, service names, or internal structure.
 
-### 15.1. Đổi đường dẫn error không tạo URL public mới cho mọi lỗi
+### 15.1. Changing Error Path Does Not Create a New Public URL for All Errors
 
 ~~~properties
 # Spring Boot 4.x
@@ -758,21 +758,21 @@ spring.web.error.path=/failure
 server.servlet.context-path=/catalog
 ~~~
 
-Trong cấu hình servlet, đường nội bộ của error controller có thể là `/catalog/failure`, **không** phải `/failure` trên cùng main host. Việc thay này không làm Nginx tự đổi trang 502, không tự biến một Controller mapping bị thiếu thành handler mới và không khiến Spring Boot bắt được mọi lỗi Connector parser. Nếu app có `@GetMapping("/failure")` hoặc security rule trùng đường này, cần đánh giá xung đột.
+In a servlet setup, the internal error controller path becomes `/catalog/failure`, **not** `/failure` on the main host. Changing this does not alter Nginx's 502 page, turn missing Controller mappings into handlers, or let Spring Boot catch Connector parser errors. If the app has a `@GetMapping("/failure")` or security rule matching that path, check for collisions.
 
-### 15.2. Tắt whitelabel không có nghĩa tắt error handling
+### 15.2. Disabling Whitelabel Does Not Disable Error Handling
 
 ~~~properties
 spring.web.error.whitelabel.enabled=false
 ~~~
 
-Thuộc tính này tắt **HTML whitelabel view mặc định** trên Boot 4. Spring Boot vẫn có thể xử lý error dispatch/JSON; browser có thể nhìn trang lỗi của servlet container nếu không có custom view. Để có trải nghiệm tốt và kiểm soát thông tin, nên cung cấp `error/404.html`/`5xx.html` hoặc view `error` phù hợp **trước khi** tắt whitelabel trên production. Nó không giải quyết việc gửi exception detail trong JSON; cần kiểm soát các thuộc tính include tương ứng.
+This property turns off **the default HTML whitelabel view** on Boot 4. Spring Boot still performs error dispatch/JSON handling; browsers may see the servlet container's fallback error page if no custom view exists. For clean UX and controlled disclosure, provide `error/404.html`/`5xx.html` or an `error` view **before** disabling whitelabel in production. This does not stop exception details in JSON; control those via the corresponding `include-*` properties.
 
-## 16. ErrorPageRegistrar: đăng ký trang lỗi ở tầng servlet container
+## 16. `ErrorPageRegistrar`: Registering Error Pages at the Servlet Container Layer
 
-Trang lỗi MVC không phải lựa chọn duy nhất. Spring Boot hỗ trợ `ErrorPageRegistrar` để đăng ký `ErrorPage` ở embedded servlet container, hữu ích khi đường xử lý không đi qua Spring MVC hoặc cần mapping lỗi container.
+MVC error pages are not the only option. Spring Boot supports `ErrorPageRegistrar` to register `ErrorPage` entries on the embedded servlet container, useful when execution does not pass through Spring MVC or requires container error mapping.
 
-Ví dụ **Spring Boot 4.x**:
+Example **Spring Boot 4.x**:
 
 ~~~java
 package com.example.catalog;
@@ -794,61 +794,61 @@ public class ContainerErrorPageConfiguration {
 }
 ~~~
 
-**Ví dụ này chỉ đăng ký mapping**, không tự tạo response handler. Trong project thật, `/errors/503` cần có Servlet/Controller hoặc resource phù hợp; hãy trả đúng status 503, tránh loop chuyển qua error path khác và kiểm thử bằng tình huống thật phát sinh `sendError(503)` hoặc container error dispatch. Đừng đặt mapping tùy tiện vào `/error` nếu Boot đã quản lý chung đường đó, dễ tạo routing conflict.
+**This example only registers the mapping**; it does not create the response handler. In a real project, `/errors/503` needs a matching Servlet/Controller or resource; return status 503 properly, avoid redirect/dispatch loops through other error paths, and test with scenarios actually triggering `sendError(503)` or container error dispatch. Do not map arbitrarily onto `/error` if Boot manages that path, as routing conflicts can arise.
 
-Trong **Boot 3.5**, ba type `ErrorPage`, `ErrorPageRegistrar` và `ErrorPageRegistry` thuộc package `org.springframework.boot.web.server`; trên **Boot 4**, các type này thuộc `org.springframework.boot.web.error`. Cấu hình Java copy từ bài viết cũ có thể báo không tìm thấy class ngay ở bước biên dịch.
+In **Boot 3.5**, `ErrorPage`, `ErrorPageRegistrar`, and `ErrorPageRegistry` live in package `org.springframework.boot.web.server`; in **Boot 4**, they live in `org.springframework.boot.web.error`. Java configuration copied from older posts can fail immediately at compilation with class-not-found errors.
 
-### 16.1. Error dispatch và Filter
+### 16.1. Error Dispatch and Filters
 
-Servlet container có các dispatcher types như `REQUEST`, `FORWARD`, `INCLUDE`, `ASYNC` và `ERROR`. Một Filter đăng ký cho `REQUEST` không nhất thiết chạy trong đường dispatch tới trang lỗi:
+The Servlet container defines dispatcher types such as `REQUEST`, `FORWARD`, `INCLUDE`, `ASYNC`, and `ERROR`. A Filter registered for `REQUEST` does not automatically run during dispatch to the error page:
 
 ~~~java
-// Ví dụ về một trong các dispatcher types, không phải setup Filter hoàn chỉnh.
+// Example of one dispatcher type, not a complete Filter setup.
 jakarta.servlet.DispatcherType.ERROR
 ~~~
 
-Khi dùng `FilterRegistrationBean` để áp dụng security/correlation/request context trong error dispatch, phải thiết lập dispatcher types có chủ đích. Đừng bật tất cả dispatcher types trên mọi Filter mà không kiểm tra recursion, duplicated audit logs hoặc security rules; cũng đừng bỏ qua `ERROR` nếu cần bảo đảm error handler được bảo vệ và có request ID.
+When using `FilterRegistrationBean` to apply security/correlation/request context during error dispatches, set dispatcher types intentionally. Do not enable every dispatcher type on every Filter without checking for recursion, duplicate audit logs, or security rules; conversely, do not omit `ERROR` if error handlers need security enforcement and request IDs.
 
-### 16.2. Boot executable JAR so với deploy WAR bên ngoài
+### 16.2. Boot Executable JAR vs. External WAR Deployment
 
-Khi chạy embedded Tomcat, Boot có thể đăng ký error pages trực tiếp với servlet container. Khi **deploy WAR lên Tomcat standalone**, Boot sử dụng cơ chế error-page filter/forward theo tài liệu để xử lý các giới hạn của việc đăng ký error pages trong container ngoài. Một response **đã commit** thì không thể đơn giản forward sang một trang HTML khác mà giữ nguyên semantics; error filter không phải phép hồi phục dữ liệu đã gửi.
+When running embedded Tomcat, Boot registers error pages directly with the servlet container. When **deploying a WAR to standalone Tomcat**, Boot uses an error-page filter/forward mechanism per documentation to handle container registration constraints externally. A **committed** response cannot simply forward to an HTML page and preserve error status semantics; an error filter cannot undo bytes already flushed to the client.
 
-## 17. Trang lỗi production: tránh lộ dữ liệu và sai HTTP semantics
+## 17. Production Error Pages: Avoiding Data Leaks and Broken HTTP Semantics
 
-**Một trang lỗi tốt cần:**
+**A good error page must:**
 
-1. Giữ đúng HTTP status, không làm mọi lỗi thành 200.
-2. Có message công khai đủ ngắn, không tiết lộ stack trace/SQL/credentials.
-3. Có correlation/request ID không bí mật để tra logs.
-4. Không chứa nội dung request body, cookie, Authorization header hoặc thông tin cá nhân raw.
-5. Hoạt động ngay cả khi database/template engine/downstream đang lỗi; error page tĩnh thường đáng tin hơn error view phải gọi thêm DB.
-6. Không tự redirect vô hạn sang trang lỗi cũng đang fail.
-7. Có bản HTML hợp với browser và bản machine-readable hợp với API client.
-8. Được kiểm tra qua URL public thật (HTTPS, context path, Host header) và qua backend trực tiếp khi được phép.
+1. Preserve accurate HTTP status codes—never convert every error into 200.
+2. Provide a brief public message without leaking stack traces/SQL/credentials.
+3. Include a non-secret correlation/request ID for log lookup.
+4. Exclude request bodies, cookies, `Authorization` headers, or raw personal data.
+5. Work even when databases, template engines, or downstream services fail; static error pages are far more reliable than error views calling the DB.
+6. Avoid infinite redirects to an error path that is also failing.
+7. Provide HTML for browsers and machine-readable bodies for API clients.
+8. Be verified through both the real public URL (HTTPS, context path, `Host` header) and direct backend calls where authorized.
 
-### 17.1. Đừng dựa vào body lỗi để đếm lỗi
+### 17.1. Do Not Count Errors Solely from Error Body Hits
 
-Proxy có thể trả `502` trước khi đến Tomcat; Tomcat có thể trả `400` trước DispatcherServlet; application advice có thể trả `404` dạng ProblemDetail; Spring Boot có thể trả `500` qua `/error`. Một dashboard chỉ đếm số lần gọi `/error` sẽ bỏ sót nhiều lỗi. Cần kết hợp **proxy access logs, Tomcat access log/GlobalRequestProcessor metrics, Spring MVC observations và application logs** theo cùng time window.
+Proxies can return `502` before reaching Tomcat; Tomcat can return `400` before `DispatcherServlet`; application advice can return `404` as `ProblemDetail`; Spring Boot can return `500` through `/error`. A dashboard counting only hits to `/error` will miss many failures. Correlate **proxy access logs, Tomcat access logs/`GlobalRequestProcessor` metrics, Spring MVC observations, and application logs** across the same time window.
 
-### 17.2. Streaming và committed response
+### 17.2. Streaming and Committed Responses
 
-Nếu server đã gửi HTTP 200 và một phần body cho client, rồi phát sinh lỗi sau đó (SSE/streaming/large download), không thể hợp lệ đổi status thành 500 trên chính response đã commit. Dùng protocol/application-level error signaling phù hợp với loại streaming, log failure và giám sát client disconnect. Một trang `5xx.html` không có khả năng “thay” phần response đã gửi đi.
+If the server already flushed HTTP 200 and part of the body to the client and an error occurs mid-stream (SSE/streaming/large download), it cannot validly change the status to 500 on that already-committed response. Use protocol/application-level error signaling matching the stream type, log the failure, and monitor client disconnects. A `5xx.html` page cannot "replace" bytes already transmitted.
 
-### 17.3. 404 không phải lúc nào cũng là lỗi hệ thống
+### 17.3. 404 Is Not Always an Application Fault
 
-Một bot có thể dò `/wp-admin` vào ứng dụng Java, tạo nhiều HTTP 404 nhưng không làm ứng dụng lỗi nghiệp vụ. Ngược lại, một route sai do đổi context path có thể tạo **404 hàng loạt cho user**. Khi phân tích phải tách:
+A bot scanning `/wp-admin` against a Java app generates many HTTP 404s without indicating a business failure. Conversely, a broken route after changing context path can trigger **widespread user-facing 404s**. When analyzing, separate:
 
-- 404 hợp lệ do resource không tồn tại.
-- 404 do client/SDK dùng base URL cũ.
-- 404 do proxy path rewriting sai.
-- 404 do Controller mapping hoặc WAR context path không khớp.
-- 404 do security cố ý ẩn tài nguyên.
+- Legitimate 404s for non-existent resources.
+- 404s from clients/SDKs using stale base URLs.
+- 404s from broken proxy path rewriting.
+- 404s from mismatched Controller mappings or WAR context paths.
+- 404s from security intentionally hiding protected resources.
 
-Đừng biến tất cả 404 thành 500 để “dễ thấy trên alert”: điều đó phá HTTP semantics và có thể kích hoạt retries không cần thiết.
+Never turn all 404s into 500s just to "spot them easily on alerts": that breaks HTTP semantics and can trigger unwanted client retries.
 
-## 18. Forwarded headers, HTTPS termination và nguy cơ spoofing
+## 18. Forwarded Headers, HTTPS Termination, and Spoofing Risks
 
-Khi proxy nhận HTTPS public và kết nối HTTP backend, Tomcat có thể nhìn:
+When a proxy accepts public HTTPS and connects to backend HTTP, Tomcat sees:
 
 ~~~text
 request.getScheme()     -> "http"
@@ -856,30 +856,30 @@ request.getServerPort() -> 8080
 request.getRemoteAddr() -> proxy private IP
 ~~~
 
-Nhưng browser muốn:
+Yet the browser expects:
 
 ~~~text
 https://shop.example.test/catalog/hello
 ~~~
 
-Spring Boot có `server.forward-headers-strategy` để tích hợp xử lý `Forwarded` và `X-Forwarded-*`:
+Spring Boot offers `server.forward-headers-strategy` to integrate handling for `Forwarded` and `X-Forwarded-*`:
 
-| Giá trị | Khái niệm | Phù hợp |
+| Value | Concept | Appropriate When |
 |---|---|---|
-| `none` | Không dùng cơ chế tự động xử lý forwarded headers của Boot | Khi không có trusted proxy hoặc đã cấu hình thủ công hoàn toàn |
-| `native` | Dùng hỗ trợ của web server, với Tomcat là cơ chế như `RemoteIpValve` | Khi muốn Tomcat xử lý IP/scheme theo trust proxies |
-| `framework` | Dùng cơ chế của Spring Framework, ví dụ `ForwardedHeaderFilter` cho servlet | Khi cần hỗ trợ framework-level forwarding và đã bảo vệ trust boundary |
+| `none` | Do not use Boot's automatic forwarded-header handling | No trusted proxy exists or manual config handles everything |
+| `native` | Use web server's native support, e.g., Tomcat's `RemoteIpValve` | Letting Tomcat normalize IP/scheme for trusted proxies |
+| `framework` | Use Spring Framework's mechanism, e.g., `ForwardedHeaderFilter` | Needing framework-level forwarding with protected trust boundaries |
 
 ~~~properties
-# Ví dụ Boot sau proxy tin cậy; chỉ bật khi edge sanitize forwarded headers.
+# Example Boot behind trusted proxy; enable only when edge sanitizes forwarded headers.
 server.forward-headers-strategy=native
 ~~~
 
-**Quan trọng:** bật forwarded headers không tự làm header trở nên đáng tin. Nếu ứng dụng có thể bị truy cập trực tiếp từ Internet và client tự gửi `X-Forwarded-Proto: https` hoặc `X-Forwarded-Host: evil.example`, redirect/link/cookie behavior có thể bị ảnh hưởng. Cần firewall/private upstream, proxy **xóa và ghi đè** headers do client gửi, và trên Tomcat phải giới hạn trusted proxy sources.
+**Important:** turning on forwarded headers does not make incoming headers trustworthy. If an app can be hit directly from the Internet and a client sends `X-Forwarded-Proto: https` or `X-Forwarded-Host: evil.example`, redirects, links, and cookies can be corrupted. Enforce firewalls/private upstreams, configure the proxy to **strip and overwrite** client headers, and restrict Tomcat's trusted proxy sources.
 
-### 18.1. Tomcat RemoteIpValve và internal proxies
+### 18.1. Tomcat `RemoteIpValve` and Internal Proxies
 
-Spring Boot có một số properties dưới `server.tomcat.remoteip.*` cho Tomcat khi chọn strategy phù hợp. Ví dụ:
+Spring Boot exposes properties under `server.tomcat.remoteip.*` for Tomcat when using the corresponding strategy. Example:
 
 ~~~properties
 server.forward-headers-strategy=native
@@ -887,33 +887,33 @@ server.tomcat.remoteip.remote-ip-header=x-forwarded-for
 server.tomcat.remoteip.protocol-header=x-forwarded-proto
 ~~~
 
-`server.tomcat.remoteip.internal-proxies` cấu hình **regex** cho IP của proxies tin cậy theo Boot/Tomcat integration của nhánh tương ứng. **Không** đặt rỗng chỉ để “tin mọi proxy” trong production; danh sách mặc định có thể rộng hơn topology thật. Nếu có LB nhiều hop, phải test `X-Forwarded-For` chain, client IP và `Host`/scheme/port đúng qua toàn bộ đường đi.
+`server.tomcat.remoteip.internal-proxies` configures a **regex** for trusted proxy IPs per the branch's Boot/Tomcat integration. **Never** set it empty just to "trust every proxy" in production; even defaults may be broader than your real topology. With multi-hop LBs, test the `X-Forwarded-For` chain, client IP, and `Host`/scheme/port across the full path.
 
-Không lấy giá trị `%{X-Forwarded-For}i` trong access log làm **client IP đã xác minh**; đó chỉ là chuỗi header request nếu không có trust processing. IP dùng cho audit/rate limiting/security phải tuân cùng trust chain.
+Do not take `%{X-Forwarded-For}i` from access logs as a **verified client IP**; without trust processing, it is merely a raw request header string. IPs used for auditing, rate limiting, and security must follow the same trust chain.
 
-### 18.2. Redirect/cookie sau proxy
+### 18.2. Redirects and Cookies Behind a Proxy
 
-Sai scheme/host thường biểu hiện bằng:
+Wrong scheme/host usually manifests as:
 
-- Redirect từ `https://...` sang `http://internal-ip:8080`.
-- OAuth/OIDC callback URL sai public hostname.
-- Browser báo cookie `Secure` không được gửi/đăng nhập vòng lặp.
-- Link đến trang lỗi hoặc assets bị thiếu `/catalog` hoặc bị lặp prefix.
-- CORS/preflight failures sau khi chuyển domain/port.
+- Redirecting from `https://...` to `http://internal-ip:8080`.
+- OAuth/OIDC callback URLs carrying the wrong public hostname.
+- Browsers refusing `Secure` cookies / login loops.
+- Links to error pages or assets missing `/catalog` or doubling the prefix.
+- CORS/preflight failures after domain/port changes.
 
-Để sửa, xác định ai **terminate TLS**, ai rewrite URL, ai đặt forwarded headers, và Boot/Tomcat xử lý chúng ở đâu. Không “sửa nhanh” bằng cách hardcode public host/scheme ở mọi Controller hay bỏ kiểm tra TLS certificate.
+To fix, determine who **terminates TLS**, who rewrites URLs, who sets forwarded headers, and where Boot/Tomcat processes them. Never "quick-fix" by hardcoding public host/scheme across Controllers or disabling TLS certificate checks.
 
-## 19. TLS trên Tomcat và port public là hai câu chuyện
+## 19. TLS on Tomcat vs. Public Port Are Two Different Stories
 
 ~~~text
-Phương án A:
+Option A:
 Browser HTTPS:443 -> Proxy TLS termination -> Tomcat HTTP:8080 private
 
-Phương án B:
-Browser HTTPS:8443 -> Tomcat HTTPS Connector:8443 trực tiếp
+Option B:
+Browser HTTPS:8443 -> Tomcat HTTPS Connector:8443 directly
 ~~~
 
-Với Tomcat nhận HTTPS thật, Spring Boot có `server.ssl.*` hoặc **SSL bundles**. Ví dụ chỉ minh họa cách tham chiếu đến bundle đã được tạo/kiểm soát riêng:
+When Tomcat accepts direct HTTPS, Spring Boot supports `server.ssl.*` or **SSL bundles**. Illustrative example referencing an externally managed/created bundle:
 
 ~~~yaml
 server:
@@ -922,19 +922,19 @@ server:
     bundle: web-tls
 ~~~
 
-`web-tls` phải tồn tại và trỏ đến certificate/private key đúng. Một dòng `server.ssl.bundle` không tự tạo certificate; cấu hình TLS phải được kiểm tra bằng HTTPS client xác minh hostname/CA/certificate. Khi dùng SSL bundle, không trộn với các thuộc tính keystore/PEM discrete dưới `server.ssl` theo cách không được Boot hỗ trợ.
+`web-tls` must exist and point to valid certificates/private keys. A `server.ssl.bundle` line does not create a certificate; verify TLS with an HTTPS client checking hostname/CA/certificate. When using an SSL bundle, do not mix discrete keystore/PEM properties under `server.ssl` in ways Boot does not support.
 
-### 19.1. Bind loopback không tự mã hóa lưu lượng
+### 19.1. Binding Loopback Does Not Encrypt Traffic
 
-`server.address=127.0.0.1` giới hạn interface lắng nghe nhưng **không** mã hóa payload HTTP; giữa proxy và Tomcat ở khác host cần đánh giá TLS nội bộ, mTLS, private network hoặc VPN theo trust requirements. Nếu `server.port=8443` mà không bật SSL, port vẫn có thể là **HTTP plaintext** trên số 8443. Port là một con số, không phải bằng chứng TLS đã hoạt động.
+`server.address=127.0.0.1` restricts the listening interface yet **does not** encrypt HTTP payloads; between a proxy and Tomcat on separate hosts, evaluate internal TLS, mTLS, private networking, or VPNs per trust requirements. Setting `server.port=8443` without enabling SSL still serves **plaintext HTTP** on port 8443. A port number is not proof of TLS.
 
-## 20. Docker và Kubernetes: bind address bên trong container
+## 20. Docker and Kubernetes: Bind Address Inside Containers
 
-Một lỗi phổ biến: ứng dụng chạy được khi gọi `curl localhost` **bên trong container**, nhưng Docker `-p` hoặc Kubernetes Service báo `Connection refused`. Nguyên nhân có thể là Spring Boot chỉ bind `127.0.0.1` **của container**, trong khi NAT/Pod networking truy cập thông qua địa chỉ interface khác.
+A common pitfall: `curl localhost` works **inside the container**, yet Docker `-p` or a Kubernetes Service hits `Connection refused`. Often Spring Boot bound `127.0.0.1` **inside the container**, while NAT/Pod networking connects via another interface address.
 
-### 20.1. Docker local lab
+### 20.1. Local Docker Lab
 
-Ví dụ image `catalog-lab:local` đã được build hợp lệ:
+Assuming a validly built `catalog-lab:local` image:
 
 ~~~bash
 docker run --rm \
@@ -944,18 +944,18 @@ docker run --rm \
   catalog-lab:local
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `HTTP_BIND_ADDRESS` là tên biến do `application.yml` mẫu sử dụng; Boot bind lên mọi IPv4 interface **bên trong container**.
-- `-p 127.0.0.1:8080:8080` của Docker publish **chỉ trên loopback host** (nếu runtime/network mode hỗ trợ và được cấu hình đúng).
-- Hai lựa chọn có ý nghĩa **khác nhau**, không hề mâu thuẫn.
-- Nếu đổi Docker publish thành `-p 8080:8080`, trên nhiều host cấu hình port có thể mở ra nhiều interfaces: phải có firewall/policy tương ứng.
+- `HTTP_BIND_ADDRESS` is the variable read by our sample `application.yml`; Boot binds all IPv4 interfaces **inside the container**.
+- Docker's `-p 127.0.0.1:8080:8080` publishes **only on the host loopback** (when runtime/network mode supports it and is configured properly).
+- The two choices mean **different things** and do not conflict.
+- Switching Docker publish to `-p 8080:8080` on many hosts exposes the port across interfaces: enforce firewall/policies accordingly.
 
-Đừng khẳng định một cổng chỉ nghe localhost bên trong container sẽ được truy cập từ Docker host nhờ `-p`. Test **cả** `curl` bên trong container và từ vị trí thực của health checker/proxy/client.
+Never assume a port listening only on localhost inside a container is reachable from the Docker host via `-p`. Test **both** `curl` inside the container and from the actual health checker/proxy/client vantage point.
 
 ### 20.2. Kubernetes Deployment/Service
 
-Ví dụ **fragment** của container trong Deployment (không phải toàn bộ manifest):
+Illustrative container **fragment** inside a Deployment (not a complete manifest):
 
 ~~~yaml
 containers:
@@ -977,53 +977,53 @@ containers:
       periodSeconds: 10
 ~~~
 
-Đây chỉ là **readiness demo** dùng `/catalog/hello`. Production cần endpoint kiểm tra readiness được thiết kế riêng, không gọi query DB nặng, không tạo session và không trả 200 khi node đang drain. `containerPort` là metadata về port container; nó **không tự đổi `server.port`** và cũng không tự cho phép Ingress/Service kết nối nếu `targetPort`, firewall hoặc bind address sai.
+This is solely a **readiness demo** using `/catalog/hello`. Production requires a dedicated readiness endpoint that does not run heavy DB queries, does not create sessions, and stops returning 200 while draining. `containerPort` is container port metadata; it **does not change `server.port`** nor permit Ingress/Service traffic if `targetPort`, firewall, or bind address is wrong.
 
-**Khác nhau giữa ba mạng:**
+**Differences across the three network layers:**
 
 ~~~text
-Tomcat trong Pod:      0.0.0.0:8080  (listen trong namespace Pod)
-Kubernetes Service:    ClusterIP:80 -> PodIP:8080
-Ingress/LB ngoài:      HTTPS:443 -> Service
+Tomcat in Pod:       0.0.0.0:8080  (listens inside Pod namespace)
+Kubernetes Service:  ClusterIP:80 -> PodIP:8080
+External Ingress/LB: HTTPS:443 -> Service
 ~~~
 
-`server.port=8080` không phải port public 443. Nếu đổi container port thành 9090 mà Service vẫn trỏ `targetPort=8080`, Pod có thể báo Running nhưng request từ client lỗi. Nếu health probe gọi `/actuator/health` trong khi Actuator thực ở `/catalog/actuator/health` hoặc cổng quản trị 9001, readiness sẽ fail dù Controller vẫn chạy.
+`server.port=8080` is not public port 443. Changing container port to 9090 while the Service still points `targetPort=8080` can leave the Pod Running while client requests fail. If a health probe calls `/actuator/health` when Actuator actually sits at `/catalog/actuator/health` or admin port 9001, readiness fails even though the Controller is up.
 
-### 20.3. Multi-container Pod và loopback
+### 20.3. Multi-Container Pods and Loopback
 
-Các containers trong cùng Pod chia sẻ network namespace, nên sidecar có thể gọi loopback của Pod. Nếu `management.server.address=127.0.0.1` và `management.server.port=9001`, sidecar trong Pod có thể đọc metrics/health, nhưng một probe từ node/network khác tới **PodIP:9001** có thể không kết nối được. Chọn cách đặt probe theo network semantics thật, không bỏ ràng buộc bind chỉ để làm xanh dashboard.
+Containers in the same Pod share a network namespace, so a sidecar can call Pod loopback. With `management.server.address=127.0.0.1` and `management.server.port=9001`, a sidecar in the Pod can read metrics/health, yet a node/network probe targeting **PodIP:9001** cannot connect. Place probes according to real network semantics rather than relaxing bind restrictions just to make dashboards green.
 
-## 21. Deploy WAR vào Tomcat standalone khác chạy Embedded JAR
+## 21. Deploying a WAR to Standalone Tomcat vs. Running an Embedded JAR
 
-Spring Boot có thể được đóng gói thành **executable JAR** (Embedded Tomcat) hoặc **WAR** triển khai vào một Tomcat standalone tương thích. Các properties mạng/context không có cùng thẩm quyền trong hai mô hình.
+Spring Boot can be packaged as an **executable JAR** (Embedded Tomcat) or a **WAR** deployed onto a compatible standalone Tomcat. Network and context properties do not carry the same authority in both models.
 
-| Cấu hình | Executable JAR / Embedded Tomcat | WAR trong external Tomcat |
+| Configuration | Executable JAR / Embedded Tomcat | WAR in External Tomcat |
 |---|---|---|
-| `server.port` | Boot cấu hình listening port của Embedded Connector | **External Tomcat `server.xml`** kiểm soát cổng thực |
-| `server.address` | Boot kiểm soát bind address của Embedded Connector | External Tomcat Connector/OS config quyết định |
-| `server.servlet.context-path` | Boot đặt context path của embedded app | Thường do WAR name/Context descriptor/Host deploy xác định |
-| Error pages | Boot có thể đăng ký error page ở embedded server | Có thể dùng error page filter/forward, chịu giới hạn Servlet response commit |
-| TLS/Connector | Boot config hoặc framework customizer | Tomcat server config, proxy và external ops |
+| `server.port` | Boot configures Embedded Connector listening port | **External Tomcat `server.xml`** controls actual port |
+| `server.address` | Boot controls Embedded Connector bind address | External Tomcat Connector/OS config decides |
+| `server.servlet.context-path` | Boot sets embedded app context path | Usually determined by WAR name/Context descriptor/Host deploy |
+| Error pages | Boot registers error pages on embedded server | Uses error page filter/forward, subject to Servlet committed-response limits |
+| TLS/Connector | Boot config or framework customizer | Tomcat server config, proxy, and external ops |
 
-Ví dụ một WAR tên `catalog.war` thường được deploy dưới Context `/catalog` nếu Host auto-deploy theo quy tắc thông thường; `ROOT.war` có thể là root Context. Nhưng Context có thể được định nghĩa bằng descriptor và external Tomcat có policy riêng. Không sửa `server.servlet.context-path` trong WAR rồi kỳ vọng thay được mọi Context path do external container quản lý.
+For instance, a WAR named `catalog.war` usually deploys under Context `/catalog` under standard Host auto-deploy rules; `ROOT.war` becomes the root Context. Still, Context descriptors and external Tomcat policies can override this. Do not edit `server.servlet.context-path` inside a WAR expecting it to alter every Context path managed by an external container.
 
-**Điểm kiểm tra:** khi một app vừa chạy JAR dưới `/catalog` vừa được deploy WAR dưới `/catalog`, đừng thấy URL giống nhau mà nghĩ quyền điều khiển port/Context/error handling giống nhau. Tài liệu/hợp đồng triển khai phải ghi rõ **ai sở hữu Tomcat container** và nguồn cấu hình có hiệu lực.
+**Check point:** when the same app runs both as a JAR under `/catalog` and a WAR under `/catalog`, do not let identical URLs fool you into assuming identical control over ports/Context/error handling. Deployment docs and contracts must state explicitly **who owns the Tomcat container** and which config source governs runtime.
 
-## 22. Observability: biết chính xác lỗi ở port/path nào
+## 22. Observability: Knowing Exactly Which Port/Path Failed
 
-Để điều tra nhanh, cần các trường có thể nối client → proxy → Tomcat → MVC:
+For rapid triage, correlate fields along client → proxy → Tomcat → MVC:
 
-- Public URL (scheme/host/path), backend node, listening port và context path thực.
-- HTTP method, response status, latency, trace/request ID đã kiểm soát.
+- Public URL (scheme/host/path), backend node, listening port, and actual context path.
+- HTTP method, response status, latency, and controlled trace/request ID.
 - Proxy upstream connect/read status, retry count, upstream host.
-- Tomcat access log/Connector request counts và lỗi parsing/connection.
-- Spring MVC Controller route hoặc exception category, không chỉ message.
-- Artifact version, Spring Boot/Tomcat version, active profile và lúc khởi động.
-- Số request lỗi theo status/route, không chỉ số lần `/error` được gọi.
+- Tomcat access log/Connector request counts and parsing/connection errors.
+- Spring MVC Controller route or exception category, not just message text.
+- Artifact version, Spring Boot/Tomcat version, active profile, and startup timestamp.
+- Error request counts by status/route, not just `/error` invocation counts.
 
-### 22.1. Access log Tomcat trong Spring Boot
+### 22.1. Tomcat Access Logs in Spring Boot
 
-Ví dụ cho Boot 4 chạy embedded Tomcat 11:
+Example for Boot 4 running embedded Tomcat 11:
 
 ~~~yaml
 server:
@@ -1033,217 +1033,217 @@ server:
       pattern: "%a %t %m %U %s %B %{ms}T"
 ~~~
 
-`%{ms}T` là elapsed time tính theo **mili giây** trên Tomcat 10.1/11; khác việc copy `%D` từ tài liệu Tomcat 9 (ở Tomcat 9 `%D` dùng mili giây, còn Tomcat 10.1/11 dùng micro giây). Mẫu trên cố ý không ghi query string, cookie hoặc Authorization header. Tuy nhiên `%U` vẫn có thể chứa dữ liệu nhạy cảm nếu ứng dụng đặt token/user ID trong URL path; cân nhắc masking/retention.
+`%{ms}T` reports elapsed time in **milliseconds** on Tomcat 10.1/11; do not blindly copy `%D` from Tomcat 9 docs (in Tomcat 9 `%D` is milliseconds, whereas in Tomcat 10.1/11 it is microseconds). The pattern intentionally omits query strings, cookies, and `Authorization` headers. Still, `%U` can contain sensitive data if the app puts tokens/user IDs in URL paths; consider masking and retention.
 
-Tomcat AccessLogValve không tự dùng logger ứng dụng để ghi file; trong container, phải bảo đảm platform thu gom **file access log** chứ không chỉ đọc stdout. Nếu proxy chặn request trước Tomcat, nó sẽ **không có** dòng Tomcat access log tương ứng.
+Tomcat `AccessLogValve` does not use the application logger to write files; in containers, ensure the platform collects **access log files** rather than reading stdout alone. If a proxy rejects a request before Tomcat, **no** matching Tomcat access log line will exist.
 
-### 22.2. Errors trong metrics khác access logs
+### 22.2. Errors in Metrics vs. Access Logs
 
-- `spring.mvc`/HTTP server observations có thể thống kê request đã xử lý bởi app; không chắc thấy TCP handshake failures.
-- Tomcat Connector có counter riêng, ví dụ MBeans `Catalina:type=GlobalRequestProcessor,*`.
-- Reverse proxy có 502/504 ngay cả khi Tomcat không trả status 502/504.
-- Một exception đã được `@ControllerAdvice` xử lý có thể cần thêm instrumentation phù hợp để metric nhận diện exception như kỳ vọng.
+- `spring.mvc`/HTTP server observations count requests handled by the app; they may miss TCP handshake failures.
+- Tomcat Connectors maintain their own counters, e.g., MBeans `Catalina:type=GlobalRequestProcessor,*`.
+- Reverse proxies record 502/504 even when Tomcat never returned 502/504.
+- Exceptions caught by `@ControllerAdvice` may need proper instrumentation so metrics classify exceptions as expected.
 
-Sau khi đổi context path, lưu cả **route template** và **public path**. Tránh gắn raw URL/user ID làm high-cardinality metric label hoặc để lộ PII trong logs.
+After changing context path, record both **route template** and **public path**. Avoid attaching raw URLs/user IDs as high-cardinality metric labels or leaking PII in logs.
 
-## 23. Smoke tests: xác minh cả đường thành công và đường lỗi
+## 23. Smoke Tests: Verifying Both Success Paths and Error Paths
 
-Với project lab ở `127.0.0.1:8080`, Context `/catalog`:
+For the lab project on `127.0.0.1:8080`, Context `/catalog`:
 
 ~~~bash
-# 200 + JSON từ Controller.
+# 200 + JSON from Controller.
 curl --silent --show-error --include \
   http://127.0.0.1:8080/catalog/hello
 
-# 200 + JSON từ item 42.
+# 200 + JSON from item 42.
 curl --silent --show-error --include \
   http://127.0.0.1:8080/catalog/items/42
 
-# 404 từ domain exception, body dạng ProblemDetail.
+# 404 from domain exception, ProblemDetail body.
 curl --silent --show-error --include \
   -H 'Accept: application/json' \
   http://127.0.0.1:8080/catalog/items/99
 
-# 404 từ URL chưa đăng ký trong Context.
+# 404 from unregistered URL inside Context.
 curl --silent --show-error --include \
   -H 'Accept: text/html' \
   http://127.0.0.1:8080/catalog/not-found
 
-# 404 vì thiếu context path.
+# 404 due to missing context path.
 curl --silent --show-error --include \
   http://127.0.0.1:8080/hello
 
-# 405 khi controller chỉ hỗ trợ GET.
+# 405 when controller supports GET only.
 curl --silent --show-error --include -X POST \
   http://127.0.0.1:8080/catalog/hello
 ~~~
 
-**Kiểm thử phải xác minh status**, `Content-Type`, dữ liệu công khai an toàn và consistency, không chỉ thấy một body có chữ “error”. Với custom HTML, dùng `Accept: text/html`; với JSON, dùng `Accept: application/json`. Không kỳ vọng JSON mặc định trùng chính xác với `ProblemDetail` tự viết nếu chưa chuẩn hóa toàn bộ error contract.
+**Tests must check status**, `Content-Type`, safe public fields, and consistency, not merely whether a body contains the word "error." For custom HTML, pass `Accept: text/html`; for JSON, pass `Accept: application/json`. Do not expect default Boot JSON to match custom `ProblemDetail` payloads unless the entire error contract is standardized.
 
-### 23.1. Test port/address
+### 23.1. Testing Port/Address
 
-1. Đổi `HTTP_PORT=0` trong **lab test**, lấy port động từ Spring Boot runtime/log và gọi đúng port đó.
-2. Thử port đã bị process khác bind; xác minh startup fail với `BindException` và supervisor không báo ready.
-3. Bind `127.0.0.1` rồi gọi từ network namespace khác; dự kiến không kết nối được.
-4. Bind `0.0.0.0` trong container lab đã có firewall/publish giới hạn; thử từ Docker host hoặc Pod network.
-5. Đổi context path thành `/inventory` và xác minh URL cũ `/catalog/hello` không còn mapping.
-6. Nếu Actuator được bật, kiểm tra endpoint same port vs separate management port theo ma trận mục 9.
+1. Set `HTTP_PORT=0` in a **lab test**, read the dynamic port from Spring Boot runtime/logs, and call that exact port.
+2. Test starting on a port already bound by another process; confirm startup fails with `BindException` and the supervisor does not mark it ready.
+3. Bind `127.0.0.1` and call from another network namespace; confirm connection fails as expected.
+4. Bind `0.0.0.0` in a lab container with restricted firewall/publish rules; test from Docker host or Pod network.
+5. Change context path to `/inventory` and verify the old URL `/catalog/hello` no longer maps.
+6. If Actuator is enabled, verify same-port vs. separate-management-port endpoints against section 9's matrix.
 
-### 23.2. Test qua reverse proxy
+### 23.2. Testing Through a Reverse Proxy
 
-1. Gọi **public HTTPS URL**, xác minh response đúng và không lộ internal host/port trong `Location`.
-2. Kiểm tra proxy có giữ `/catalog` hay strip prefix, backend Context có khớp không.
-3. Gửi request với forwarded headers giả mạo **chỉ trong staging được phép**, xác minh edge proxy loại/ghi đè.
-4. Nếu trả 502/504, xem proxy logs trước; không mong Boot `/error` tự hiển thị trang 502 của LB.
-5. Kiểm tra TLS certificate thực, cookie `Secure`/redirects và chính sách HSTS phù hợp.
-6. Test route 404 và 500 trong lab, xác nhận trang lỗi không gửi stack trace/secrets.
+1. Call the **public HTTPS URL**, verifying responses succeed and `Location` headers never leak internal host/port.
+2. Verify whether the proxy keeps `/catalog` or strips the prefix, and ensure backend Context matches.
+3. Send forged forwarded headers **only in authorized staging**, verifying the edge proxy strips/overwrites them.
+4. If returning 502/504, inspect proxy logs first; do not expect Boot `/error` to render the LB's 502 page.
+5. Inspect real TLS certificates, `Secure` cookies/redirects, and appropriate HSTS policies.
+6. Test 404 and 500 routes in the lab, confirming error pages leak neither stack traces nor secrets.
 
-## 24. Bảng troubleshooting theo triệu chứng
+## 24. Symptom-Based Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/giải quyết |
+| Symptom | Common Causes | Verification / Resolution |
 |---|---|---|
-| `Connection refused` vào `:8080` | Port khác, process chưa start, bind loopback, wrong namespace | Xem startup logs, `ss -ltnp`, `server.port/address` có hiệu lực |
-| `BindException: Address already in use` | Cổng đang bị process khác chiếm | Chọn port khác, không kill nhầm process; dùng port 0 trong test |
-| Boot log started nhưng LB báo 502 | Bind loopback trong container, Service targetPort sai, firewall | Check PodIP/backend IP và network policy |
-| `/hello` trả 404 nhưng `/catalog/hello` chạy | Có context path `/catalog` | Sửa client URL/proxy path; không đổi Controller tùy tiện |
-| `/catalog/catalog/hello` mới chạy | Vừa đặt context path vừa hardcode prefix trong Controller | Xóa mapping prefix bị lặp |
-| Sau Nginx có 404 hàng loạt | Proxy strip `/catalog` nhưng Boot vẫn đòi context path | Chọn một mô hình rewrite rõ ràng |
-| 404 chỉ xảy ra trên WAR external | Context do external Tomcat quản lý khác embedded | Kiểm tra WAR/context descriptor/Host config |
-| Swagger/assets/link lỗi sau đổi prefix | Hardcode absolute asset URLs hoặc OAuth callbacks cũ | Test public URLs, link generation và base path |
-| Boot 4 vẫn dùng error behavior mặc định dù đổi `server.error.*` | Sai property prefix của Boot 3 | Chuyển sang `spring.web.error.*` |
-| Boot 3 không nhận `spring.web.error.*` | Dùng tài liệu Boot 4 cho Boot 3 | Dùng `server.error.*` trên Boot 3 |
-| 404 HTML custom không xuất hiện | File sai static location, Accept JSON, Security/filter chặn, lỗi ở proxy | Kiểm tra `public/error/404.html` và request stage |
-| Client thấy stack trace/message | Đã bật include-message/stacktrace hoặc Controller trả exception raw | Đặt `never`, thay bằng message công khai, kiểm tra logs |
-| Disable whitelabel nhưng xuất hiện Tomcat HTML | Không có error view thay thế | Thêm `error/404.html`/`5xx.html` hoặc view `error` |
-| 502/504 không vào `/error` | Proxy tạo response trước Spring Boot | Xử lý phía proxy/upstream, quan sát network |
-| 400 không có JSON như advice | Tomcat parser từ chối trước DispatcherServlet | Kiểm tra protocol/header limits và access/error logs |
-| OAuth redirect sang `http://:8080` | Chưa xử lý forwarded scheme/host/port hoặc proxy không sanitize | Cấu hình trust chain và URL public |
-| `/catalog/actuator/health` 404 | Actuator chưa thêm/enabled hoặc management dùng port riêng | Kiểm tra dependency, management server port/base path |
-| Actuator chỉ truy cập từ sidecar | `management.server.address=127.0.0.1` | Kiểm tra network namespace và probe location |
-| Cùng URL nhận 401/403 thay vì 404 | Spring Security chặn trước MVC/error | Kiểm tra filter chain/auth policy, không vô hiệu security để sửa URL |
-| Test `server.port=0` cố gọi 8080 | Đang dùng ephemeral port | Lấy actual local port sau start |
-| Error response trả HTTP 200 | Advice/Controller tự trả body nhưng không đặt status | Trả đúng `ResponseEntity.status`/`@ResponseStatus` |
+| `Connection refused` on `:8080` | Different port, process not started, loopback bind, wrong namespace | Inspect startup logs, `ss -ltnp`, effective `server.port/address` |
+| `BindException: Address already in use` | Port already held by another process | Pick another port, do not kill unrelated processes; use port 0 in tests |
+| Boot logs started yet LB reports 502 | Loopback bind inside container, wrong Service `targetPort`, firewall | Check PodIP/backend IP and network policies |
+| `/hello` returns 404 while `/catalog/hello` works | Context path `/catalog` is active | Fix client URL/proxy path; do not arbitrarily edit Controller |
+| Only `/catalog/catalog/hello` works | Context path set while prefix hardcoded in Controller | Remove duplicated prefix in Controller mapping |
+| Widespread 404s behind Nginx | Proxy strips `/catalog` yet Boot still requires context path | Pick one consistent rewrite model |
+| 404 occurs only on external WAR | External Tomcat manages Context differently from embedded | Check WAR/context descriptor/Host config |
+| Swagger/assets/links break after prefix change | Hardcoded absolute asset URLs or old OAuth callbacks | Test public URLs, link generation, and base path |
+| Boot 4 keeps default error behavior despite `server.error.*` | Wrong Boot 3 property prefix | Switch to `spring.web.error.*` |
+| Boot 3 ignores `spring.web.error.*` | Boot 4 docs applied to Boot 3 | Use `server.error.*` on Boot 3 |
+| Custom 404 HTML fails to appear | Wrong static folder, JSON `Accept`, Security/filter block, proxy error | Check `public/error/404.html` and request stage |
+| Client sees stack trace/message | Enabled `include-message/stacktrace` or Controller returns raw exception | Set `never`, use safe public message, inspect logs |
+| Whitelabel disabled yet Tomcat HTML appears | No fallback error view provided | Add `error/404.html`/`5xx.html` or an `error` view |
+| 502/504 never reaches `/error` | Proxy generated error before Spring Boot | Troubleshoot proxy/upstream and network path |
+| 400 lacks Advice JSON | Tomcat parser rejected before `DispatcherServlet` | Check protocol/header limits and access/error logs |
+| OAuth redirects to `http://:8080` | Forwarded scheme/host/port unhandled or unsanitized by proxy | Fix trust chain and public URL reconstruction |
+| `/catalog/actuator/health` returns 404 | Actuator missing/disabled or separate management port | Check dependency, management port/base path |
+| Actuator reachable only from sidecar | `management.server.address=127.0.0.1` | Check network namespace and probe location |
+| Same URL returns 401/403 instead of 404 | Spring Security blocks before MVC/error | Check filter chain/auth policy; never disable security to debug URLs |
+| Test with `server.port=0` calls 8080 | Using ephemeral port | Read actual local port after startup |
+| Error response returns HTTP 200 | Advice/Controller returns body without setting status | Set `ResponseEntity.status`/`@ResponseStatus` properly |
 
-### 24.1. Trình tự điều tra không đoán mò
+### 24.1. Evidence-Based Investigation Order (No Guessing)
 
-1. Ghi chính xác **public URL** (scheme, Host, port, path), status và thời điểm UTC.
-2. Xác định response từ proxy hay Tomcat: response headers, proxy access/error logs, upstream status.
-3. Xem Pod/VM/process đang listen địa chỉ/cổng nào, `server.port/address` đã bind thực tế.
-4. Xác định `server.servlet.context-path` và `spring.mvc.servlet.path` có đang áp dụng không.
-5. Tính ra URL controller thực, không tự đoán từ tên `@RestController`.
-6. Nếu lỗi 404, đối chiếu no-context, wrong-prefix, no-mapping, static resource và security paths.
-7. Nếu lỗi JSON/HTML, kiểm tra `Accept`, custom error resources, `@ControllerAdvice` và Boot major version.
-8. Nếu qua proxy, kiểm tra URI rewrite, forwarded headers, TLS termination và cookie/redirects.
-9. Nếu Actuator lỗi, tách management port/base path/exposure khỏi main server.
-10. Sau sửa, test 200, 404, 405, 500 (trong lab), readiness, log/metrics và rollback path.
+1. Record exact **public URL** (scheme, `Host`, port, path), status, and UTC timestamp.
+2. Determine whether the proxy or Tomcat responded: response headers, proxy access/error logs, upstream status.
+3. Inspect which address/port the Pod/VM/process actually listens on (`server.port/address`).
+4. Verify whether `server.servlet.context-path` and `spring.mvc.servlet.path` apply.
+5. Compute the real controller URL instead of guessing from the `@RestController` class name.
+6. For 404s, check missing context, wrong prefix, missing mapping, static resources, and security paths.
+7. For JSON/HTML errors, check `Accept`, custom error resources, `@ControllerAdvice`, and Boot major version.
+8. Behind a proxy, check URI rewrites, forwarded headers, TLS termination, and cookies/redirects.
+9. For Actuator errors, isolate management port/base path/exposure from the main server.
+10. After fixing, test 200, 404, 405, 500 (in lab), readiness, logs/metrics, and rollback path.
 
-## 25. Bài thực hành tổng hợp: thay port, path, bind và trang lỗi
+## 25. Comprehensive Lab Exercise: Changing Port, Path, Bind, and Error Pages
 
-**Môi trường:** JDK 17+, Maven phù hợp, Spring Boot 4.2.x lab, không đụng production. Mỗi lần thay đổi chỉ trong project thực hành, không chỉnh các file cấu hình vận hành của đội khác.
+**Environment:** JDK 17+, compatible Maven, Spring Boot 4.2.x lab, never touching production. Keep all edits inside the practice project rather than modifying operational config files of other teams.
 
-### Pha A — xác minh đường đi cơ bản
+### Phase A — Verify the Baseline Path
 
-1. Tạo project Maven và Java class ở mục 3, thêm `application.yml` đã nêu.
-2. Chạy `mvn spring-boot:run`, xác minh Tomcat thực sự listen `127.0.0.1:8080`.
-3. Gọi `/catalog/hello`, `/catalog/items/42` và `/catalog/items/99`.
-4. Ghi lại status, `Content-Type`, JSON/body và dữ liệu không nên lộ.
-5. Gọi `/hello`, giải thích vì sao không có Context ở đường này.
-6. Gọi `POST /catalog/hello`, phân biệt lỗi method 405 với lỗi mapping 404.
+1. Create the Maven project and Java class from section 3, adding the listed `application.yml`.
+2. Run `mvn spring-boot:run`, confirming Tomcat actually listens on `127.0.0.1:8080`.
+3. Call `/catalog/hello`, `/catalog/items/42`, and `/catalog/items/99`.
+4. Record status, `Content-Type`, JSON/body, and verify no sensitive fields leak.
+5. Call `/hello`, explaining why no Context matches at that path.
+6. Call `POST /catalog/hello`, distinguishing method error 405 from mapping error 404.
 
-### Pha B — thay port và context path
+### Phase B — Change Port and Context Path
 
-1. Chạy với `--server.port=9090 --server.servlet.context-path=/inventory`.
-2. Kiểm tra `/inventory/hello` hoạt động, URL cũ `/catalog/hello` không còn đúng.
-3. Đặt `server.port=0` trong một **lần chạy test riêng**, lấy actual port từ startup/runtime.
-4. Đặt `server.address=127.0.0.1`, thử kết nối từ máy hoặc container khác để thấy giới hạn network.
-5. Trong Docker lab có publish port kiểm soát, override bind thành `0.0.0.0` và xác minh từ Docker host.
-6. Ghi rõ ba đầu vào khác nhau: public port, backend port và servlet context path.
+1. Run with `--server.port=9090 --server.servlet.context-path=/inventory`.
+2. Verify `/inventory/hello` works and old `/catalog/hello` no longer matches.
+3. Set `server.port=0` in a **separate test run**, capture the actual port from startup/runtime, and call it.
+4. Set `server.address=127.0.0.1` and try connecting from another machine or container to observe network boundaries.
+5. In a Docker lab with controlled port publishing, override bind to `0.0.0.0` and verify from the Docker host.
+6. Document the three distinct inputs: public port, backend port, and servlet context path.
 
-### Pha C — trang lỗi và Content Negotiation
+### Phase C — Error Pages and Content Negotiation
 
-1. Tạo `src/main/resources/public/error/404.html` như mục 13.
-2. Gửi request tới đường không tồn tại với `Accept: text/html` rồi `Accept: application/json`.
-3. So sánh với lỗi domain `/items/99` do `@RestControllerAdvice` trả.
-4. Đổi `spring.web.error.whitelabel.enabled=false` sau khi đã có custom page; quan sát sự khác biệt.
-5. Thử `spring.web.error.path=/failure` trong lab, test một request thực sự gây error dispatch.
-6. Kiểm tra response không chứa stack trace, SQL URL, session ID hay internal host.
-7. Nếu có proxy lab, thử làm backend không sẵn sàng để tạo 502/504; xác nhận **proxy** trả error chứ không phải Spring Boot.
-8. Khôi phục config gốc, giữ bảng kết quả trước/sau.
+1. Create `src/main/resources/public/error/404.html` as in section 13.
+2. Send requests to a non-existent path with `Accept: text/html` then `Accept: application/json`.
+3. Compare with domain error `/items/99` returned by `@RestControllerAdvice`.
+4. Change `spring.web.error.whitelabel.enabled=false` after adding the custom page; observe the difference.
+5. Try `spring.web.error.path=/failure` in the lab and trigger a real error dispatch.
+6. Verify responses contain no stack traces, SQL URLs, session IDs, or internal hosts.
+7. If using a proxy lab, take the backend down to produce 502/504; confirm the **proxy** returns the error rather than Spring Boot.
+8. Restore original config and save the before/after table.
 
-### 25.1. Bảng học viên cần điền
+### 25.1. Worksheet Table
 
-| Tình huống | URL gọi | HTTP status thực tế | Component tạo response | Nguyên nhân/giải thích |
+| Scenario | Called URL | Actual HTTP Status | Response-Generating Component | Cause / Explanation |
 |---|---|---|---|---|
-| GET thành công | `/catalog/hello` | ... | MVC Controller | ... |
-| Context bị thiếu | `/hello` | ... | Tomcat/Context mapping | ... |
-| Item không tồn tại | `/catalog/items/99` | ... | Advice/ProblemDetail | ... |
-| Không có route | `/catalog/nope` | ... | MVC/error handling | ... |
-| POST vào GET-only | `/catalog/hello` | ... | Spring MVC | ... |
+| Successful GET | `/catalog/hello` | ... | MVC Controller | ... |
+| Missing context | `/hello` | ... | Tomcat/Context mapping | ... |
+| Item does not exist | `/catalog/items/99` | ... | Advice/`ProblemDetail` | ... |
+| No matching route | `/catalog/nope` | ... | MVC/error handling | ... |
+| POST to GET-only | `/catalog/hello` | ... | Spring MVC | ... |
 | Port 9090 | `:9090/inventory/hello` | ... | Connector/MVC | ... |
-| Bind loopback, gọi từ pod khác | PodIP:8080 | ... | Network/TCP | ... |
-| Proxy backend lỗi | Public URL | ... | Proxy/LB | ... |
+| Loopback bind, called from another pod | PodIP:8080 | ... | Network/TCP | ... |
+| Proxy backend down | Public URL | ... | Proxy/LB | ... |
 
-Mục tiêu là **giải thích được lỗi xảy ra ở tầng nào**, không phải chỉ sửa đến khi mọi đường dẫn đều trả 200.
+The objective is **explaining which layer generated each error**, not merely tweaking paths until everything returns 200.
 
-## 26. Checklist production
+## 26. Production Checklist
 
-- [ ] Xác định app là **Spring MVC/Servlet trên Embedded Tomcat**, không nhầm với WebFlux/Netty hoặc external WAR.
-- [ ] Ghi Spring Boot, Java, Tomcat/Servlet versions; biết Boot 4 dùng `spring.web.error.*` và starter `webmvc`.
-- [ ] `server.port` khớp service discovery, containerPort, Service targetPort và LB backend config.
-- [ ] `server.address` bind đúng network interface; không để cổng nội bộ public ngoài ý muốn.
-- [ ] Cổng/quy tắc firewall/network policy đã được kiểm tra từ network namespace của client/probe thực tế.
-- [ ] `server.servlet.context-path` khớp public URL contract, Controller mappings, assets, login redirects và OAuth callbacks.
-- [ ] Không đồng thời thêm prefix trong `@RequestMapping` và context path một cách vô ý.
-- [ ] Nếu dùng `spring.mvc.servlet.path`, đã kiểm thử tương thích path matching và static/error routes.
-- [ ] Có thiết kế proxy **giữ hoặc strip prefix** rõ ràng; không dựa vào `X-Forwarded-Prefix` để chữa rewrite sai.
-- [ ] Trust chain của `Forwarded`/`X-Forwarded-*` có nguồn tin cậy, edge sanitize headers và network ACL.
-- [ ] SSL/TLS public được cấu hình thực và kiểm tra certificate/hostname; `server.port=443` không được coi là TLS.
-- [ ] Actuator path/port/address được tính riêng, đúng với health probes, không expose endpoint nguy hiểm.
-- [ ] Nếu management bind loopback, đã kiểm tra probe/sidecar có thể truy cập từ network namespace phù hợp.
-- [ ] 404 HTML custom đặt đúng `public/error/404.html` hoặc template `error/404`, có test `Accept: text/html`.
-- [ ] API errors có schema rõ, giữ đúng status và không lộ exception/stack trace/credentials.
-- [ ] `spring.web.error.include-message` và `include-stacktrace` giữ nguyên `never` trừ trường hợp debug có kiểm soát.
-- [ ] Không coi `spring.web.error.whitelabel.enabled=false` là thay thế cho custom error handling.
-- [ ] Đã test 400 parser, 401/403 security, 404 routing, 405 method, 500 app, 502/504 proxy theo đúng tầng.
-- [ ] Nếu có ErrorPageRegistrar/Filter, `ERROR` dispatcher và response-committed behavior được kiểm thử.
-- [ ] Có startup/readiness/termination/drain policy khi đổi port, context path hoặc backend route.
-- [ ] Access/proxy/application logs và metrics được nối bằng timestamp/request ID an toàn; không ghi raw cookie/token.
-- [ ] Config cuối được xác minh trên **instance thật**; không chỉ dựa vào một `application.yml` khi có env/CLI/profiles.
-- [ ] Có smoke tests cho cả localhost, network nội bộ và public HTTPS URL trước khi rollout hết fleet.
-- [ ] Có canary, rollback và người chịu trách nhiệm với mọi thay đổi URL/network/error contract.
+- [ ] Confirmed app runs **Spring MVC/Servlet on Embedded Tomcat**, not confused with WebFlux/Netty or external WAR.
+- [ ] Recorded Spring Boot, Java, and Tomcat/Servlet versions; confirmed Boot 4 uses `spring.web.error.*` and `webmvc` starter.
+- [ ] `server.port` matches service discovery, `containerPort`, Service `targetPort`, and LB backend config.
+- [ ] `server.address` binds the intended network interface without exposing internal ports publicly.
+- [ ] Port/firewall/network policy rules verified from the client's and probe's real network namespaces.
+- [ ] `server.servlet.context-path` aligns with public URL contracts, Controller mappings, assets, login redirects, and OAuth callbacks.
+- [ ] No accidental prefix duplication between `@RequestMapping` and context path.
+- [ ] If using `spring.mvc.servlet.path`, tested path matching compatibility and static/error routes.
+- [ ] Explicit proxy **prefix preservation or stripping** model; not relying on `X-Forwarded-Prefix` to patch broken rewrites.
+- [ ] `Forwarded`/`X-Forwarded-*` trust chain uses trusted sources, edge header sanitization, and network ACLs.
+- [ ] Public SSL/TLS properly configured with verified certs/hostname; `server.port=443` alone is not treated as TLS.
+- [ ] Actuator path/port/address calculated separately, aligned with health probes, and dangerous endpoints hidden.
+- [ ] If management binds loopback, verified probes/sidecars connect from the appropriate network namespace.
+- [ ] Custom 404 HTML placed in `public/error/404.html` or `error/404` template, tested with `Accept: text/html`.
+- [ ] API errors follow an explicit schema, preserve statuses, and expose no exceptions/stack traces/credentials.
+- [ ] `spring.web.error.include-message` and `include-stacktrace` remain `never` unless debugging under strict controls.
+- [ ] `spring.web.error.whitelabel.enabled=false` is not treated as a substitute for custom error handling.
+- [ ] Tested 400 parser, 401/403 security, 404 routing, 405 method, 500 app, and 502/504 proxy at their respective layers.
+- [ ] Tested `ERROR` dispatcher and committed-response behavior if using `ErrorPageRegistrar`/Filters.
+- [ ] Startup/readiness/termination/drain policy covers port, context path, or backend route changes.
+- [ ] Access/proxy/application logs and metrics correlate via safe timestamps/request IDs without logging raw cookies/tokens.
+- [ ] Final effective config verified on **live instances**, not assumed from one `application.yml` when env/CLI/profiles exist.
+- [ ] Smoke tests run against localhost, internal network, and public HTTPS URLs before full fleet rollout.
+- [ ] Canary, rollback, and owner designated for every URL/network/error contract change.
 
-## 27. Những ngộ nhận cần tránh
+## 27. Misconceptions to Avoid
 
-- **“Đổi `server.port` là đổi public port.”** Sai nếu có reverse proxy/LB: public port thường do edge quyết định.
-- **“`server.address=0.0.0.0` là địa chỉ client phải gọi.”** Sai: đó là wildcard bind, client dùng IP/hostname thực.
-- **“`127.0.0.1` trong Docker nghĩa là Docker host.”** Sai: loopback thuộc network namespace của container.
-- **“Context path là một phần `@GetMapping`.”** Sai: container context prefix và MVC route là hai cấp khác nhau.
-- **“`spring.mvc.servlet.path` thay thế `server.servlet.context-path` hoàn toàn.”** Sai: nó điều khiển mapping của DispatcherServlet.
-- **“Boot 4 dùng `server.error.include-stacktrace` như Boot 3.”** Sai: Boot 4 dùng `spring.web.error.include-stacktrace`.
-- **“Tắt whitelabel là mọi lỗi hết lộ dữ liệu.”** Sai: còn error JSON, custom advice và proxy response.
-- **“Đặt `error/404.html` bắt được lỗi 404 ở mọi nơi.”** Sai: proxy, Tomcat parser và các dispatcher/filter có phạm vi khác nhau.
-- **“Status 404 luôn là lỗi ứng dụng.”** Sai: có thể route cũ, bot, proxy path rewrite hoặc trạng thái auth ẩn tài nguyên.
-- **“Trang lỗi có thể thay response đã gửi một nửa.”** Sai: response committed không thể đổi headers/status đã phát.
-- **“Đặt cổng 8443 là bật HTTPS.”** Sai: cần TLS config/certificate thật.
-- **“`X-Forwarded-For` là IP người dùng đáng tin.”** Sai nếu chưa có proxy trust processing.
-- **“Actuator luôn ở `/actuator/health` trên main port.”** Sai khi có context path hoặc management port riêng.
-- **“`server.port=-1` đồng nghĩa không có app context.”** Sai: khác `web-application-type=none`.
-- **“External WAR đọc `server.port` để đổi port Tomcat standalone.”** Sai: external Tomcat Connector quyết định.
-- **“Chạy `mvn spring-boot:run` thành công là production ready.”** Sai: còn TLS, access controls, readiness, performance, audit và deploy strategy.
+- **"Changing `server.port` changes the public port."** False behind a reverse proxy/LB: the edge usually decides the public port.
+- **"`server.address=0.0.0.0` is the address clients should call."** False: that is a wildcard bind; clients connect via real IP/hostname.
+- **"`127.0.0.1` in Docker means the Docker host."** False: loopback belongs to the container's network namespace.
+- **"Context path is part of `@GetMapping`."** False: container context prefix and MVC route sit at two distinct layers.
+- **"`spring.mvc.servlet.path` replaces `server.servlet.context-path` completely."** False: it governs `DispatcherServlet` mapping.
+- **"Boot 4 uses `server.error.include-stacktrace` like Boot 3."** False: Boot 4 uses `spring.web.error.include-stacktrace`.
+- **"Disabling whitelabel stops all error data leaks."** False: error JSON, custom advice, and proxy responses also matter.
+- **"Adding `error/404.html` catches 404s everywhere."** False: proxies, Tomcat parsers, and dispatchers/filters have different scopes.
+- **"Status 404 is always an app bug."** False: it can stem from stale routes, bots, proxy rewrites, or auth hiding resources.
+- **"Error pages can replace a half-sent response."** False: committed responses cannot alter already-sent headers/status.
+- **"Setting port 8443 enables HTTPS."** False: real TLS configuration/certificates are required.
+- **"`X-Forwarded-For` is a trustworthy client IP."** False without proxy trust processing.
+- **"Actuator is always at `/actuator/health` on the main port."** False when a context path or separate management port is configured.
+- **"`server.port=-1` means no application context."** False: it differs from `web-application-type=none`.
+- **"An external WAR reads `server.port` to change standalone Tomcat's port."** False: external Tomcat's Connector decides.
+- **"Running `mvn spring-boot:run` successfully means production-ready."** False: TLS, access controls, readiness, performance, auditing, and deploy strategy are still needed.
 
-## 28. Tổng kết
+## 28. Summary
 
-- **`server.port`** chọn cổng lắng nghe của Embedded Tomcat; **`server.address`** chọn interface bind; **`server.servlet.context-path`** chọn tiền tố URL của web application. Chúng giải quyết **ba câu hỏi khác nhau**.
-- Controller `@GetMapping("/hello")` trong Context `/catalog` thường có backend URL `/catalog/hello`; public URL có thể có scheme/host/port khác do reverse proxy quyết định.
-- Với Spring MVC, cần phân biệt Context path với `spring.mvc.servlet.path` và với `management.endpoints.web.base-path` của Actuator.
-- Boot 4 dùng `spring.web.error.*`; Boot 3.5 dùng `server.error.*`. Cấu hình lỗi phải đọc theo **major version**, không sao chép máy móc.
-- Custom error pages theo `public/error/404.html` giúp trải nghiệm trình duyệt; `@RestControllerAdvice`/`ProblemDetail` giúp API có schema rõ, nhưng không kiểm soát mọi lỗi parser/proxy/security.
-- Reverse proxy phải có mô hình rewrite prefix nhất quán, forwarded headers được sanitize và trusted proxies được hạn chế.
-- Trong Docker/Kubernetes, bind loopback bên trong container khác với host publish/Service networking; test từ **điểm nhìn thực của client**.
-- Chạy Boot dưới dạng executable JAR/Embedded Tomcat khác deploy WAR vào external Tomcat ở nguồn điều khiển Connector, context path và error handling.
-- Giữ đúng HTTP status, không gửi stack trace/secrets ra client, test cả 200 và lỗi, và luôn xác minh tình trạng thực qua socket, logs, proxy và health metrics.
+- **`server.port`** chooses Embedded Tomcat's listening port; **`server.address`** chooses the bind interface; **`server.servlet.context-path`** chooses the web application URL prefix. They answer **three separate questions**.
+- A Controller `@GetMapping("/hello")` inside Context `/catalog` normally has backend URL `/catalog/hello`; the public URL may differ in scheme/host/port as governed by the reverse proxy.
+- In Spring MVC, distinguish Context path from `spring.mvc.servlet.path` and Actuator's `management.endpoints.web.base-path`.
+- Boot 4 uses `spring.web.error.*`; Boot 3.5 uses `server.error.*`. Always consult error configuration for your **major version** rather than copying blindly.
+- Custom error pages at `public/error/404.html` improve browser UX; `@RestControllerAdvice`/`ProblemDetail` give APIs a clear schema, yet neither controls parser/proxy/security rejections.
+- Reverse proxies need a consistent prefix rewrite model, sanitized forwarded headers, and restricted trusted proxies.
+- In Docker/Kubernetes, container-internal loopback binding differs from host port publishing and Service networking; test from the **client's actual vantage point**.
+- Running Boot as an executable JAR/Embedded Tomcat differs from deploying a WAR onto external Tomcat in who controls Connectors, context paths, and error handling.
+- Preserve accurate HTTP statuses, keep stack traces/secrets away from clients, test both 200 and error cases, and verify live state via sockets, logs, proxies, and health metrics.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot 4 — Servlet Web Applications: Embedded Servlet Container, Error Handling, Custom Error Pages](https://docs.spring.io/spring-boot/4.0/reference/web/servlet.html)
 - [Spring Boot 4 — Common Application Properties](https://docs.spring.io/spring-boot/4.0/appendix/application-properties/index.html)
@@ -1257,4 +1257,4 @@ Mục tiêu là **giải thích được lỗi xảy ra ở tầng nào**, khôn
 - [Apache Tomcat 11 — HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html)
 - [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457)
 
-Khi vận hành Spring Boot với Embedded Tomcat, **đường dẫn chính xác và ranh giới mạng chính xác là một phần của tính đúng đắn và bảo mật**. Biết phân biệt cổng, địa chỉ bind, servlet context, MVC route, proxy public URL và tầng tạo trang lỗi giúp sửa 404/502/504 dựa trên bằng chứng, không “chữa” bằng cách mở cổng, xóa context path hoặc phơi thông tin lỗi ra Internet.
+When operating Spring Boot with Embedded Tomcat, **accurate paths and accurate network boundaries are part of correctness and security**. Distinguishing port, bind address, servlet context, MVC route, proxy public URL, and error-generating layer lets you resolve 404/502/504 issues with evidence instead of "fixing" them by opening ports, deleting context paths, or exposing error internals to the Internet.

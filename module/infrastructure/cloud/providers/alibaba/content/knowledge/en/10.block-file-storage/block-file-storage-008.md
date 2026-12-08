@@ -1,50 +1,50 @@
-# NAS, giao thức truy cập và mount target trên Alibaba Cloud
+# NAS, Access Protocols, and Mount Targets on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Ứng dụng Orders chạy trên hai máy ECS ở hai Availability Zone (AZ). Mỗi máy có thể xử lý yêu cầu tải ảnh hóa đơn hoặc đọc file báo cáo. Nếu ảnh chỉ nằm trên system disk của ECS A, một request được ALB chuyển đến ECS B sẽ không tìm thấy file. Đưa file vào một thư mục chia sẻ qua mạng giúp cả hai máy nhìn thấy cùng tập tin mà không phải copy thủ công sau mỗi lần ghi.
+An Orders application runs on two ECS instances across two Availability Zones (AZs). Either machine may handle requests to upload invoice images or read report files. If images are written only to the system disk of ECS A, a request routed by ALB to ECS B will not find the file. Placing files in a network-shared directory allows both machines to see the same files without manual copying after every write.
 
-**File Storage NAS (Network Attached Storage)** của Alibaba Cloud cung cấp hệ thống lưu trữ tệp được quản lý, truy cập qua giao thức NFS hoặc SMB. Ứng dụng sử dụng cú pháp đọc/ghi file và thư mục quen thuộc, trong khi NAS quản lý dung lượng và hạ tầng lưu trữ. Tuy nhiên, thiết kế đúng còn đòi hỏi chọn **loại file system, giao thức, mount target, đường truyền VPC và quyền truy cập**.
+Alibaba Cloud **File Storage NAS (Network Attached Storage)** provides managed file storage accessed via NFS or SMB. Applications use familiar file and directory read/write semantics while NAS manages storage capacity and infrastructure. However, proper design also requires choosing the right **file system type, protocol, mount target, VPC network path, and access permissions**.
 
-Trong chương **Lưu trữ khối và tệp** của module **CLOUD_PROVIDERS_ALIBABA**, bài này tập trung vào:
+Within the **Block and File Storage** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson focuses on:
 
-- Lựa chọn NAS so với cloud disk của ECS và Object Storage Service (OSS).
-- Phân biệt General-purpose NAS và Extreme NAS; chọn NFSv3, NFSv4.0 hoặc SMB theo client.
-- Hiểu quan hệ **file system → mount target → VPC/vSwitch → ECS/ACK/client → thư mục mount**.
-- Mount NAS trên ECS Linux/Windows và xác minh dữ liệu được nhìn thấy giữa hai máy.
-- Tách kiểm soát truy cập mạng, permission group, quyền POSIX/Windows, RAM và mã hóa.
-- Thiết kế dùng chung file qua nhiều AZ, tính hiệu năng, backup, monitoring và chi phí.
-- Phát hiện lỗi mount, permission denied, stale mount, thiếu kết nối và sai cấu hình khởi động.
+- Choosing NAS compared to ECS cloud disks and Object Storage Service (OSS).
+- Distinguishing General-purpose NAS from Extreme NAS; selecting NFSv3, NFSv4.0, or SMB based on clients.
+- Understanding the relationship **file system → mount target → VPC/vSwitch → ECS/ACK/client → mount directory**.
+- Mounting NAS on Linux/Windows ECS and verifying file visibility across two machines.
+- Separating network access controls, permission groups, POSIX/Windows permissions, RAM, and encryption.
+- Designing multi-AZ file sharing, estimating performance, backups, monitoring, and costs.
+- Troubleshooting mount failures, permission denied errors, stale mounts, missing connectivity, and boot misconfigurations.
 
-**Mục tiêu không phải dựng NFS server trên một ECS.** NAS là dịch vụ quản lý file system; ECS chỉ đóng vai trò client truy cập qua mount target.
+**The goal is not building an NFS server on an ECS instance.** NAS is a managed file system service; ECS acts solely as a client accessing it via a mount target.
 
-## 2. Khi nào nên dùng NAS thay vì ESSD/cloud disk hoặc OSS?
+## 2. When Should You Use NAS Instead of ESSD/Cloud Disks or OSS?
 
-Ba hình thức lưu trữ phục vụ các cách sử dụng khác nhau:
+The three storage models serve distinct usage patterns:
 
-| Tiêu chí | Cloud disk / ESSD (block) | File Storage NAS (file) | OSS (object) |
+| Criterion | Cloud Disk / ESSD (block) | File Storage NAS (file) | OSS (object) |
 | --- | --- | --- | --- |
-| Giao diện chính | Block device được OS format thành filesystem | NFS/SMB, hiện như thư mục hoặc ổ mạng | Object API, bucket/key |
-| Ví dụ truy cập | `/dev/vdb`, filesystem trên disk | `/mnt/orders-shared/invoice.pdf` | `oss://orders-files/invoices/123.pdf` |
-| Đa máy cùng đọc dữ liệu | Tùy tính năng multi-attach và filesystem/locking, không tự có chia sẻ an toàn | Một file system có thể được nhiều client mount đồng thời | Nhiều client gọi API đọc/ghi object |
-| Tình huống phù hợp | System disk, DB cần block I/O, filesystem cục bộ | Home directory, ứng dụng legacy, file chia sẻ, PV container | Ảnh/video, tài liệu bền vững, archive, static objects |
-| Độ hạt dữ liệu | Block | File/directory | Object |
-| Quyền dữ liệu | OS/filesystem và quyền tài nguyên disk | Permission group + POSIX UID/GID/ACL hoặc SMB/AD ACL | RAM, bucket policy, object ACL, signed request |
-| Khả năng truy cập ứng dụng | Thường cần attach/mount vào host | Client cần mạng đến mount target và mount | SDK/HTTP API, phù hợp ứng dụng cloud-native |
+| Primary interface | Block device formatted by OS into a filesystem | NFS/SMB, presented as directory or network drive | Object API, bucket/key |
+| Access example | `/dev/vdb`, filesystem on disk | `/mnt/orders-shared/invoice.pdf` | `oss://orders-files/invoices/123.pdf` |
+| Multi-machine concurrent reads | Conditional on multi-attach and filesystem/locking; not safe by default | One file system mountable by many clients concurrently | Multiple clients calling object read/write APIs |
+| Suitable scenarios | System disks, DBs needing block I/O, local filesystems | Home directories, legacy apps, shared files, container PVs | Images/videos, durable documents, archives, static objects |
+| Data granularity | Block | File/directory | Object |
+| Data permissions | OS/filesystem and disk resource controls | Permission groups + POSIX UID/GID/ACL or SMB/AD ACLs | RAM, bucket policies, object ACLs, signed requests |
+| App accessibility | Typically requires host attach/mount | Client needs network path to mount target and mount | SDK/HTTP API, ideal for cloud-native apps |
 
-Nếu ứng dụng có thể gọi OSS SDK trực tiếp để lưu ảnh hoặc xuất báo cáo, **OSS thường là lựa chọn tự nhiên cho dữ liệu object**, không nhất thiết cần NAS. Nếu ứng dụng cũ sử dụng `open()`, `fopen()`, thư mục chung hoặc công cụ yêu cầu filesystem POSIX/Windows, NAS giúp giảm sửa mã nguồn.
+If an application can call the OSS SDK directly to store images or export reports, **OSS is usually the natural fit for object data**, avoiding unnecessary NAS overhead. If a legacy application uses `open()`, `fopen()`, shared directories, or tools requiring a POSIX/Windows filesystem, NAS minimizes code rewrites.
 
-**Không thay database transaction bằng việc cho nhiều ECS cùng ghi file DB trên NAS** khi engine không hỗ trợ rõ. NAS cung cấp file share, không tự giải quyết lock giao dịch, tính nhất quán của database hoặc cơ chế replica.
+**Do not replace database transactions by having multiple ECS instances write DB files onto NAS** unless the engine explicitly supports it. NAS provides file sharing; it does not resolve transactional locks, database consistency, or replication mechanics.
 
-## 3. Các thành phần của kiến trúc NAS
+## 3. Components of NAS Architecture
 
 ```mermaid
 flowchart TD
-    subgraph R["Một Alibaba Cloud Region"]
+    subgraph R["One Alibaba Cloud Region"]
       subgraph V["VPC orders-prod: 10.42.0.0/16"]
         A["ECS app-a / AZ A\n10.42.0.20"]
         B["ECS app-b / AZ B\n10.42.1.20"]
-        M["NAS Mount Target\nDNS name + permission group\nvSwitch trong VPC"]
+        M["NAS Mount Target\nDNS name + permission group\nvSwitch in VPC"]
         A -->|"NFS/SMB"| M
         B -->|"NFS/SMB"| M
       end
@@ -53,94 +53,94 @@ flowchart TD
     end
 ```
 
-Mỗi lớp giải quyết một vấn đề riêng:
+Each layer addresses a distinct concern:
 
-| Khái niệm | Bản chất | Ai cấu hình? |
+| Concept | Nature | Who Configures It? |
 | --- | --- | --- |
-| **NAS file system** | Không gian file/thư mục chứa dữ liệu và metadata | Tạo loại NAS, storage class, protocol, encryption |
-| **Mount target** | Endpoint mạng để compute truy cập file system, được hiển thị dưới dạng tên miền NAS | Chọn VPC, vSwitch và permission group |
-| **Permission group** | Tập quy tắc IP/CIDR và quyền truy cập liên kết với mount target | Cho phép nguồn truy cập, read-only/read-write, squash theo NFS |
-| **ECS/ACK/FC client** | Compute truy cập file qua giao thức hỗ trợ | Chọn network, mount path, user/identity |
-| **Client mount point** | Đường dẫn cục bộ như `/mnt/orders-shared` hoặc `Z:` | Mount command, fstab hoặc drive mapping |
-| **NAS access point** | Cơ chế truy cập khác với mount target, hỗ trợ policy/đường dẫn cho General-purpose NFS | Dùng nếu cần phân quyền ở cấp ứng dụng qua access point |
+| **NAS file system** | File/directory namespace holding data and metadata | Select NAS type, storage class, protocol, encryption |
+| **Mount target** | Network endpoint for compute to reach the file system, exposed as a NAS domain name | Select VPC, vSwitch, and permission group |
+| **Permission group** | Set of IP/CIDR rules and access permissions linked to a mount target | Allow source clients, read-only/read-write, NFS squash rules |
+| **ECS/ACK/FC client** | Compute accessing files via supported protocols | Configure network, mount path, user/identity |
+| **Client mount point** | Local path such as `/mnt/orders-shared` or `Z:` | Mount command, `fstab`, or drive mapping |
+| **NAS access point** | Access mechanism distinct from mount targets supporting app-scoped policies/paths for General-purpose NFS | Use when isolating app-level access via access points |
 
-**Không nhầm “mount target” và “mount directory”.** Mount target là endpoint dịch vụ, ví dụ `<file-system-id>.<region>.nas.aliyuncs.com`. Mount directory là đường dẫn mà máy client đặt NAS vào, ví dụ `/mnt/orders-shared`. Nhiều ECS có thể dùng cùng một mount target nhưng chọn các mount directory khác nhau trên từng máy.
+**Do not confuse "mount target" with "mount directory."** A mount target is a service endpoint such as `<file-system-id>.<region>.nas.aliyuncs.com`. A mount directory is the local path where a client mounts NAS, such as `/mnt/orders-shared`. Multiple ECS instances can share the same mount target while mounting onto different local directories.
 
-### 3.1. Quan hệ Region, VPC và Availability Zone
+### 3.1. Region, VPC, and Availability Zone relationships
 
-Trường hợp đơn giản nhất là NAS và ECS cùng Region, mount target trong **cùng VPC** với ECS. VPC route, DNS, Security Group và permission group phải cho phép client đi đến endpoint NAS.
+The simplest topology places NAS and ECS in the same Region with the mount target in the **same VPC** as ECS. VPC routes, DNS, Security Groups, and permission groups must allow clients to reach the NAS endpoint.
 
-Theo tài liệu Alibaba Cloud, **General-purpose NAS hỗ trợ client mount qua các AZ trong cùng Region**, vì vậy ECS AZ A và ECS AZ B có thể cùng truy cập một file system nếu kết nối mạng và quyền hợp lệ. Với **Extreme NAS**, nên để compute và NAS cùng AZ để tránh giảm hiệu năng. Đây là khuyến nghị về placement/latency, không phải cam kết mọi topology multi-AZ có cùng độ trễ.
+Per Alibaba Cloud documentation, **General-purpose NAS supports cross-AZ client mounting within the same Region**, allowing ECS in AZ A and ECS in AZ B to access the same file system given valid networking and permissions. For **Extreme NAS**, place compute and NAS in the same AZ to avoid performance degradation. This is a placement/latency recommendation, not a promise that all multi-AZ topologies share identical latency.
 
-Kết nối từ **VPC khác trong cùng Region** có thể dùng mount target bổ sung trong VPC đích (trong hạn mức) hoặc thiết kế CEN/PrivateLink theo tính năng hỗ trợ. Không kết luận hai VPC tự thông nhau chỉ vì nằm trong một account. Truy cập từ IDC/on-prem hoặc liên Region cần hướng dẫn chuyên biệt, routing, DNS, bảo mật và đánh giá độ trễ; không xem việc mount qua Internet công khai là lựa chọn mặc định.
+Connectivity from **another VPC in the same Region** can use an additional mount target in the target VPC (within quota) or supported CEN/PrivateLink designs. Never assume two VPCs automatically route to each other simply because they belong to the same account. On-premises/IDC or cross-Region access requires specialized guidance, routing, DNS, security, and latency evaluation; never treat mounting over the public Internet as a default pattern.
 
-## 4. Lựa chọn General-purpose NAS và Extreme NAS
+## 4. Choosing Between General-Purpose NAS and Extreme NAS
 
-Alibaba Cloud NAS có các dòng sản phẩm với đặc tính khác nhau:
+Alibaba Cloud NAS offers product lines with distinct properties:
 
-| Tiêu chí | General-purpose NAS | Extreme NAS |
+| Criterion | General-Purpose NAS | Extreme NAS |
 | --- | --- | --- |
-| Định hướng | Chia sẻ file đa mục đích, scale dung lượng linh hoạt, Linux/Windows tùy protocol | I/O/độ trễ thấp cho workload hiệu năng cao |
-| Loại hiệu năng | Capacity, Premium/Performance hoặc các cấp đang hỗ trợ theo Region | Standard/Advanced và cấu hình theo sản phẩm |
-| Giao thức | NFSv3/NFSv4.0 hoặc SMB cho file system tương ứng | **NFSv3**, không hỗ trợ SMB |
-| Client phổ biến | ECS, container, FC, PAI khi có hỗ trợ mount | Linux workload cần hiệu năng, placement gần dữ liệu |
-| Đa AZ | General-purpose cho phép cross-zone mount | Ưu tiên cùng AZ để tránh giảm hiệu năng |
-| Mô hình tính dung lượng | Thông thường theo lượng dữ liệu thực sử dụng | Thường theo **dung lượng được cấp (provisioned)** và thời gian |
-| Ví dụ | Chia sẻ tài liệu, home directory, web assets, container volume | HPC/CI/CD và workload đòi hỏi latency cao theo tiêu chí dịch vụ |
+| Focus | Multi-purpose file sharing, flexible capacity scaling, Linux/Windows per protocol | Low-latency / high-I/O performance workloads |
+| Performance tiers | Capacity, Premium/Performance, or currently supported regional tiers | Standard/Advanced and product-specific specs |
+| Protocols | NFSv3/NFSv4.0 or SMB for matching file systems | **NFSv3** only; SMB not supported |
+| Common clients | ECS, containers, FC, PAI where mount is supported | Performance-sensitive Linux workloads placed close to data |
+| Multi-AZ | General-purpose permits cross-zone mounts | Prefer same AZ to avoid performance loss |
+| Capacity billing model | Normally billed by actual used capacity | Typically billed by **provisioned capacity** and duration |
+| Examples | Document sharing, home directories, web assets, container volumes | HPC/CI/CD and latency-sensitive workloads per service specs |
 
-**Lưu ý:** Tên storage class, giới hạn dung lượng, thông lượng và tính năng mã hóa/lifecycle có thể thay đổi theo Region và thời điểm. Trước khi mua, dùng danh mục sản phẩm NAS hiện hành để kiểm tra nhu cầu IOPS, throughput, file count, latency và chi phí.
+**Note:** storage class names, capacity limits, throughput, and encryption/lifecycle features vary by Region and release. Before purchasing, consult the current NAS product catalog to check IOPS, throughput, file count, latency, and cost.
 
-### 4.1. Một file system có dùng cả NFS và SMB không?
+### 4.1. Can one file system use both NFS and SMB?
 
-Trong quy trình tạo General-purpose NAS, bạn chọn loại giao thức cho file system. Không nên giả định một file system tạo theo NFS đồng thời có thể được mount bằng SMB chỉ bằng đổi cổng hoặc command. Nếu ứng dụng Windows cần SMB còn ứng dụng Linux cần NFS với semantics khác, phải xác định thiết kế phù hợp: tách file system/đồng bộ dữ liệu, hoặc dùng **SMB client trên Linux** khi mục tiêu là cùng chia sẻ SMB và tính năng hỗ trợ.
+When creating a General-purpose NAS, you choose the protocol type for the file system. Do not assume an NFS file system can simultaneously be mounted via SMB just by changing ports or commands. If Windows apps need SMB while Linux apps need NFS with different semantics, design accordingly: separate file systems with data sync, or use an **SMB client on Linux** when sharing the same SMB target and supported by features.
 
-### 4.2. Chọn storage class qua yêu cầu thật
+### 4.2. Choosing a storage class from real requirements
 
-Ví dụ một thư mục chia sẻ tài liệu Office có mức ghi không cao có thể ưu tiên General-purpose Capacity NAS. Một hệ thống build hoặc pipeline AI có nhiều client và yêu cầu I/O lớn có thể cần cấp hiệu năng khác. **Không dùng dung lượng 1 TiB làm bằng chứng chắc chắn thông lượng đạt ngưỡng X**: cần kiểm tra tier, khả năng mở rộng theo dung lượng, giới hạn theo file size, client concurrency và kết quả benchmark.
+For instance, an Office document share with light writes may favor General-purpose Capacity NAS. A build cluster or AI pipeline with many clients and heavy I/O may need a higher performance tier. **Never treat 1 TiB of capacity as proof that throughput reaches threshold X**: check tier specs, capacity-based scaling, file-size limits, client concurrency, and benchmark results.
 
-## 5. Giao thức NFSv3, NFSv4.0 và SMB
+## 5. Protocols: NFSv3, NFSv4.0, and SMB
 
-### 5.1. NFS: giao thức filesystem cho Linux
+### 5.1. NFS: filesystem protocol for Linux
 
-Alibaba Cloud General-purpose NAS hỗ trợ **NFSv3 và NFSv4.0**; Extreme NAS chỉ hỗ trợ **NFSv3**. Tài liệu hiện hành thường khuyến nghị NFSv3 để tối ưu hiệu năng thông dụng. Khi nhiều Linux ECS cần thao tác đồng thời trên cùng file và dựa vào **file/range locking**, cân nhắc NFSv4.0 theo khuyến nghị của NAS và cơ chế locking của ứng dụng.
+Alibaba Cloud General-purpose NAS supports **NFSv3 and NFSv4.0**; Extreme NAS supports only **NFSv3**. Current documentation generally recommends NFSv3 for common performance workloads. When multiple Linux ECS instances must modify the same file concurrently and rely on **file/range locking**, consider NFSv4.0 per NAS guidance and application locking behavior.
 
-| Khía cạnh | NFSv3 | NFSv4.0 |
+| Aspect | NFSv3 | NFSv4.0 |
 | --- | --- | --- |
-| Phạm vi hỗ trợ NAS | General-purpose và Extreme | General-purpose |
-| Locking | Cơ chế riêng, phụ thuộc NLM/thiết lập mount | Hỗ trợ locking tích hợp và range locking |
-| Tình huống | Chia sẻ file Linux thông thường, throughput | Nhiều client sửa file chung cần semantics locking phù hợp |
-| Mount option thường gặp | `vers=3,nolock` trong ví dụ Alibaba Cloud | `vers=4,minorversion=0` |
-| Lưu ý hiệu năng | Thường được Alibaba Cloud khuyến nghị | Cần benchmark với ứng dụng và concurrency thực |
+| NAS support scope | General-purpose and Extreme | General-purpose |
+| Locking | Separate mechanism, relies on NLM/mount setup | Integrated stateful locking and range locking |
+| Use case | Standard Linux file sharing, throughput | Multiple clients editing shared files needing locking semantics |
+| Common mount options | `vers=3,nolock` in Alibaba Cloud examples | `vers=4,minorversion=0` |
+| Performance notes | Generally recommended by Alibaba Cloud | Must benchmark with real apps and concurrency |
 
-Tùy bản NFS, yêu cầu lock và loại NAS, cần chọn các mount options phù hợp. **Đừng dùng `nolock` cho workload thực sự cần NFSv3 locking** mà không kiểm tra hiệu ứng. Cũng không được suy ra NFSv4.0 giúp nhiều ứng dụng tùy ý ghi vào một file mà không cần quy tắc cạnh tranh dữ liệu.
+Select mount options matching NFS version, locking needs, and NAS type. **Never use `nolock` for workloads genuinely needing NFSv3 locking** without testing consequences. Nor should you assume NFSv4.0 allows arbitrary concurrent writes to one file without application contention rules.
 
-### 5.2. SMB: giao thức chia sẻ tệp cho Windows
+### 5.2. SMB: file sharing protocol for Windows
 
-**SMB (Server Message Block)** phù hợp Windows ECS và hệ thống có ứng dụng yêu cầu share như `\\server\share`. General-purpose NAS hỗ trợ SMB **2.1 trở lên** theo tài liệu NAS; Extreme NAS không hỗ trợ SMB. Windows thường dùng ổ mạng `Z:` hoặc UNC path.
+**SMB (Server Message Block)** suits Windows ECS and applications expecting shares like `\\server\share`. General-purpose NAS supports SMB **2.1 and above** per NAS docs; Extreme NAS does not support SMB. Windows typically maps drive letters like `Z:` or uses UNC paths.
 
-Các đặc điểm cần kiểm tra:
+Key details to verify:
 
-- Truy cập qua **TCP 445** từ client đến mount target.
-- Đường dẫn chia sẻ mặc định trong ví dụ Alibaba Cloud là `\\<mount-target>\myshare`; thành phần `myshare` là share name của NAS.
-- Quyền thao tác file có thể liên quan ACL, Active Directory (AD) và cách đăng nhập theo kiến trúc đã bật.
-- Khi OS yêu cầu SMB signing hoặc security features mới, có thể cần xác nhận tương thích với phiên bản NAS; **không tùy tiện tắt SMB signing hoặc bật insecure guest logon trên Production** chỉ để mount cho nhanh, vì đó là thay đổi mức bảo vệ hệ thống.
+- Access over **TCP 445** from client to mount target.
+- Default share path in Alibaba Cloud examples is `\\<mount-target>\myshare`, where `myshare` is the NAS share name.
+- File access rights may involve ACLs, Active Directory (AD), and login models per architecture.
+- When newer OSes enforce SMB signing or security defaults, verify compatibility with the NAS version; **never casually disable SMB signing or enable insecure guest logon in Production** just to make mounting quick, as doing so lowers system security posture.
 
-**Windows application và Linux application cùng đọc một NAS SMB** có thể triển khai khi client Linux dùng SMB/CIFS và phiên bản/tính năng hỗ trợ, nhưng kiểm tra case sensitivity, ACL, tên file, locking và encoding. Không mặc định tính năng POSIX/NFS và SMB tương đương hoàn toàn.
+**Windows and Linux applications reading the same SMB NAS** can work when Linux uses SMB/CIFS under supported versions/features, yet check case sensitivity, ACLs, filenames, locking, and encoding. Never assume POSIX/NFS and SMB behave identically.
 
-### 5.3. Bảng chọn giao thức nhanh
+### 5.3. Quick protocol selection table
 
-| Yêu cầu | Khuyến nghị ban đầu | Kiểm tra thêm |
+| Requirement | Initial Recommendation | Additional Checks |
 | --- | --- | --- |
-| Hai ECS Linux chia sẻ output | General-purpose NAS NFSv3 | Quyền UID/GID, độ trễ và mount options |
-| Nhiều tiến trình Linux cần file locking/range locking | General-purpose NAS NFSv4.0 | App concurrency, locking behavior và benchmark |
-| Windows ECS chia sẻ tài liệu | General-purpose NAS SMB | TCP 445, SMB security/ACL, tài khoản Windows |
-| Linux + Windows cùng một thư mục chia sẻ | NAS SMB với client phù hợp | Tính tương thích SMB/CIFS của Linux và Windows |
-| Workload latency thấp, Linux | Extreme NAS NFSv3 | AZ placement, provisioned capacity/chi phí |
-| Ứng dụng dùng object API thay vì filesystem | OSS, không bắt buộc NAS | IAM/OSS policy và object semantics |
+| Two Linux ECS instances sharing outputs | General-purpose NAS NFSv3 | UID/GID permissions, latency, and mount options |
+| Multiple Linux processes needing file/range locking | General-purpose NAS NFSv4.0 | App concurrency, locking behavior, and benchmarks |
+| Windows ECS sharing documents | General-purpose NAS SMB | TCP 445, SMB security/ACL, Windows accounts |
+| Linux + Windows sharing the same folder | SMB NAS with compatible clients | Linux/Windows SMB/CIFS compatibility |
+| Low-latency Linux workload | Extreme NAS NFSv3 | AZ placement, provisioned capacity/cost |
+| App uses object API instead of filesystem | OSS rather than NAS | IAM/OSS policies and object semantics |
 
-## 6. Mount target: endpoint, vị trí mạng và giới hạn
+## 6. Mount Targets: Endpoints, Network Placement, and Limits
 
-**Mount target** là địa chỉ truy cập file system trong một môi trường mạng. Sau khi tạo NAS, bạn sử dụng hoặc tạo mount target rồi chọn VPC, vSwitch và **permission group** gắn vào endpoint đó.
+A **mount target** is the access address of a file system inside a network environment. After creating NAS, you use or create a mount target and attach a VPC, vSwitch, and **permission group** to that endpoint.
 
 ```text
 NAS File System: nas-orders (NFS)
@@ -153,115 +153,115 @@ NAS File System: nas-orders (NFS)
    |       +-- ECS A (AZ A) /mnt/orders
    |       +-- ECS B (AZ B) /mnt/orders
    |
-   +-- Mount target #2 (nếu loại/quota cho phép):
+   +-- Mount target #2 (if type/quota allows):
            VPC shared-services
            Permission Group: shared-read-only
 ```
 
-### 6.1. Mount target được tạo như thế nào?
+### 6.1. How are mount targets created?
 
-Trong NAS Console:
+In the NAS Console:
 
-1. Chọn Region và File System List, mở đúng NAS file system.
-2. Mở **Mount Targets** và chọn **Add Mount Target** nếu chưa có endpoint phù hợp.
-3. Chọn **VPC Network**, VPC, vSwitch và permission group.
-4. Tạo endpoint; copy chính xác **mount target address** do console cung cấp.
-5. Kiểm tra client ECS cùng VPC hoặc có mạng liên kết được hỗ trợ; DNS phân giải được address.
+1. Select the Region and File System List, and open the target NAS file system.
+2. Open **Mount Targets** and click **Add Mount Target** if no suitable endpoint exists.
+3. Choose **VPC Network**, VPC, vSwitch, and permission group.
+4. Create the endpoint; copy the exact **mount target address** returned by the console.
+5. Verify client ECS instances are in the same VPC (or supported connected network) and can resolve DNS.
 
-Theo hướng dẫn bắt đầu nhanh, General-purpose NAS có thể tự tạo mount target mặc định khi file system được tạo; Extreme NAS có thể yêu cầu thêm thủ công. Dù ở trường hợp nào, không dựa vào tên DNS tự đoán từ file system ID: lấy **giá trị thực tế** trong console/API để mount.
+Per quick-start docs, General-purpose NAS can auto-create a default mount target when the file system is created; Extreme NAS may require manual creation. Either way, never guess the DNS name from the file system ID: copy the **actual value** from the console/API.
 
-### 6.2. Hạn mức cần nhớ
+### 6.2. Quotas to remember
 
-Tài liệu **Manage mount targets** cập nhật tháng 9/2026 nêu:
+**Manage mount targets** docs updated September 2026 state:
 
-- General-purpose NAS: **tối đa hai mount targets** trên mỗi file system.
-- Extreme NAS tạo trước ngày 19/01/2024: **một** mount target.
-- Extreme NAS tạo từ ngày 19/01/2024: **tối đa hai** mount targets.
+- General-purpose NAS: **up to two mount targets** per file system.
+- Extreme NAS created before 19/01/2024: **one** mount target.
+- Extreme NAS created on or after 19/01/2024: **up to two** mount targets.
 
-Hạn mức và khả năng đặc biệt có thể thay đổi theo edition/tài khoản; nếu cần số lượng nhiều hơn, dùng hướng dẫn hỗ trợ chính thức hoặc thiết kế kết nối VPC phù hợp. Không nghĩ “hai mount targets” nghĩa mỗi NAS chỉ mount được cho hai ECS: **nhiều client cùng sử dụng một endpoint** là tình huống bình thường.
+Quotas and special capabilities vary by edition/account; if more are needed, follow official support channels or appropriate VPC connectivity designs. Never confuse "two mount targets" with "only two ECS instances can mount": **many clients sharing a single endpoint** is normal.
 
-### 6.3. Mount target là biên giới mạng và policy
+### 6.3. Mount targets are network and policy boundaries
 
-Một mount target chọn **một permission group**; cùng permission group có thể được tái dùng cho nhiều mount targets. Thêm endpoint vào VPC không tự mở file cho tất cả client nếu permission group/routing/Security Group chặn. Ngược lại, **permission group mặc định VPC có thể cấp phép rộng cho toàn bộ IP trong VPC**, nên Production nên thay bằng nhóm quyền giới hạn nguồn thật.
+Each mount target binds **one permission group**; the same permission group can be reused across multiple mount targets. Adding an endpoint to a VPC does not expose files to all clients if blocked by permission groups, routing, or Security Groups. Conversely, the **default VPC permission group can grant broad access across all VPC IPs**, so Production should replace it with a tightly scoped custom group.
 
-**Mount target không phải đối tượng đổi protocol bằng một flag.** Protocol của file system, cổng dịch vụ và phần mềm client phải khớp.
+**Mount targets do not switch protocols via a flag.** File system protocol, service ports, and client software must match.
 
-## 7. Chuẩn bị VPC, Security Group và permission group
+## 7. Preparing VPC, Security Groups, and Permission Groups
 
-### 7.1. Mạng trước khi mount
+### 7.1. Networking before mounting
 
-Với ECS Linux `10.42.0.20` và ECS thứ hai `10.42.1.20`:
+With Linux ECS `10.42.0.20` and a second ECS `10.42.1.20`:
 
-| Kiểm tra | Điều kiện đúng |
+| Check | Valid Condition |
 | --- | --- |
-| Region | ECS và NAS theo topology được hỗ trợ, thông thường cùng Region |
-| VPC | Endpoint và ECS ở cùng VPC, hoặc có kết nối cross-VPC được thiết kế riêng |
-| DNS | ECS phân giải được domain của mount target thành địa chỉ truy cập được |
-| Route | Đường đi và đường về hợp lệ, không có định tuyến chồng lấn |
-| Security Group / NACL | Không chặn TCP cần dùng đến mount target |
-| Permission group NAS | CIDR nguồn của cả hai ECS được phép, đúng RO/RW |
-| OS firewall | Không chặn traffic client đến NFS/SMB |
-| Local client | Có NFS tools hoặc SMB client phù hợp |
+| Region | ECS and NAS follow a supported topology, normally the same Region |
+| VPC | Endpoint and ECS in the same VPC, or explicitly engineered cross-VPC connectivity |
+| DNS | ECS resolves the mount target domain to a reachable IP |
+| Route | Forward and return paths valid without overlapping routes |
+| Security Group / NACL | Does not block TCP ports needed to reach the mount target |
+| NAS permission group | Source CIDRs of both ECS instances allowed with proper RO/RW |
+| OS firewall | Does not block client NFS/SMB traffic |
+| Local client | Compatible NFS tools or SMB client installed |
 
-### 7.2. Cổng mạng
+### 7.2. Network ports
 
-| Protocol | Cổng dịch vụ thường gặp | Lưu ý |
+| Protocol | Common Service Ports | Notes |
 | --- | --- | --- |
-| NFS | TCP **2049** | NFS dữ liệu; cần xác định port phụ theo NAS/protocol |
-| NFSv3 RPC | TCP **111** theo tài liệu NAS | RPC bind/mount/locking khi áp dụng |
-| SMB | TCP **445** | Cần cho kết nối SMB Windows |
+| NFS | TCP **2049** | NFS data; check auxiliary ports per NAS/protocol |
+| NFSv3 RPC | TCP **111** per NAS docs | RPC bind/mount/locking where applicable |
+| SMB | TCP **445** | Required for Windows SMB connections |
 
-Không áp dụng một danh sách “mở tất cả mọi port” cho mọi VPC. Alibaba Cloud NAS công bố các port thực tế cho từng loại NAS; ngoài Security Group còn phải xét permission group và đường route. Chỉ mở từ **client IP/CIDR được duyệt** đến endpoint cần thiết, không phơi TCP 445/2049 công khai ra Internet.
+Never apply an "open all ports" rule across every VPC. Alibaba Cloud NAS documents the exact ports per NAS type; check both Security Groups, permission groups, and routes. Open ports strictly from **approved client IPs/CIDRs** to required endpoints—never expose TCP 445/2049 publicly to the Internet.
 
-### 7.3. Phân quyền NAS qua permission group
+### 7.3. NAS authorization via permission groups
 
-Trong NAS Console → **Permission Groups**, tạo nhóm `orders-prod-nas-rw`, chọn VPC và thêm rule theo địa chỉ IP/CIDR:
+In NAS Console → **Permission Groups**, create `orders-prod-nas-rw`, select the VPC, and add IP/CIDR rules:
 
-| Nguồn | Mức truy cập mong muốn | Chính sách ví dụ |
+| Source | Desired Access | Example Policy |
 | --- | --- | --- |
-| `10.42.0.0/24` (app-a) | Read/Write | Các ECS trong subnet ứng dụng A |
-| `10.42.1.0/24` (app-b) | Read/Write | Các ECS trong subnet ứng dụng B |
-| `10.42.30.0/24` (analytics) | Read-only nếu có nhu cầu | Chỉ đọc file báo cáo |
-| Mọi mạng khác | Không có allow rule | Không được mount qua endpoint theo thiết kế |
+| `10.42.0.0/24` (app-a) | Read/Write | ECS instances in app subnet A |
+| `10.42.1.0/24` (app-b) | Read/Write | ECS instances in app subnet B |
+| `10.42.30.0/24` (analytics) | Read-only if needed | Read-only access to reports |
+| All other networks | No allow rule | Cannot mount through endpoint per design |
 
-Ví dụ là **ma trận thiết kế**, không phải cấu hình API thực thi. Hạn chế CIDR theo danh sách client thật thay vì mở toàn bộ `10.42.0.0/16` nếu không cần.
+This is a **design matrix**, not an API config snippet. Scope CIDRs to actual client subnets rather than opening the entire `10.42.0.0/16` unnecessarily.
 
-Với **NFS**, permission group còn có lựa chọn liên quan ánh xạ/root squash theo tính năng hỗ trợ. Chọn mức bảo vệ chặn root client bị dùng như root NAS khi cần; không bật **no_squash** một cách rộng rãi chỉ để chữa lỗi `chown`. Với **SMB**, kết hợp permission group với ACL/AD khi cấu hình theo tài liệu hỗ trợ.
+For **NFS**, permission groups also configure user mapping / root squash options where supported. Enable protection blocking client root from acting as NAS root when appropriate; never broadly set **`no_squash`** merely to work around `chown` errors. For **SMB**, combine permission groups with ACLs/AD per supported guides.
 
-### 7.4. RAM khác permission group và OS file permissions
+### 7.4. RAM differs from permission groups and OS file permissions
 
-- **RAM** kiểm soát quyền quản trị API NAS: tạo/xóa file system, sửa permission group, tạo mount target và thao tác với backup.
-- **Permission group** kiểm soát **client mạng** nào được NAS chấp nhận và mức quyền RO/RW tương ứng.
-- **POSIX UID/GID, mode bits, ACL hoặc Windows ACL** kiểm soát user/process đọc/ghi file **sau khi** mount thành công.
-- **Security Group** kiểm soát network traffic từ ECS/ENI; không thay thế quyền file.
+- **RAM** governs NAS control-plane APIs: creating/deleting file systems, editing permission groups, creating mount targets, managing backups.
+- **Permission groups** govern which **network clients** NAS accepts and their RO/RW access.
+- **POSIX UID/GID, mode bits, ACLs, or Windows ACLs** govern which users/processes read/write files **after** mounting succeeds.
+- **Security Groups** govern network traffic at the ECS/ENI; they do not replace file permissions.
 
-Một ECS có RAM Role `AdministratorAccess` **không đương nhiên đọc được mọi file NAS** nếu nguồn mạng bị chặn hoặc user process thiếu quyền filesystem. Ngược lại, IP được phép mount không có nghĩa ứng dụng tự có quyền quản lý NAS bằng OpenAPI.
+An ECS instance holding a `AdministratorAccess` RAM Role **cannot automatically read all NAS files** if blocked at the network layer or lacking filesystem permissions. Conversely, an IP allowed to mount does not grant an app permission to manage NAS via OpenAPI.
 
-## 8. Thực hành NFSv3 trên ECS Linux
+## 8. Hands-On NFSv3 on Linux ECS
 
-### 8.1. Chuẩn bị
+### 8.1. Preparation
 
-Giả sử đã có:
+Assume:
 
 ```text
 NAS type: General-purpose NAS, NFS protocol
-Region: cùng Region với ECS lab
+Region: same Region as lab ECS
 Mount target address: <mount-target>.nas.aliyuncs.com
-ECS A: Alibaba Cloud Linux, thuộc VPC phù hợp
-ECS B: Alibaba Cloud Linux, thuộc cùng VPC
+ECS A: Alibaba Cloud Linux, in target VPC
+ECS B: Alibaba Cloud Linux, in same VPC
 Local mount directory: /mnt/orders-shared
 ```
 
-Ký hiệu `<mount-target>.nas.aliyuncs.com` chỉ là placeholder; **phải lấy tên đầy đủ do NAS Console trả về**, không thêm ký tự ngoặc nhọn khi chạy lệnh.
+`<mount-target>.nas.aliyuncs.com` is a placeholder only; **always use the exact hostname returned by the NAS Console**, without angle brackets when running commands.
 
-Trên ECS dùng Alibaba Cloud Linux/CentOS/RHEL:
+On Alibaba Cloud Linux/CentOS/RHEL ECS:
 
 ```bash
 sudo yum install -y nfs-utils
 sudo mkdir -p /mnt/orders-shared
 ```
 
-Trên ECS Ubuntu/Debian:
+On Ubuntu/Debian ECS:
 
 ```bash
 sudo apt-get update
@@ -269,32 +269,32 @@ sudo apt-get install -y nfs-common
 sudo mkdir -p /mnt/orders-shared
 ```
 
-Sau khi xác nhận TCP/2049, quyền NAS và đường mạng, mount General-purpose NAS bằng NFSv3:
+After verifying TCP/2049, NAS permissions, and networking, mount General-purpose NAS using NFSv3:
 
 ```bash
-# Thay DNS name trong ví dụ bằng mount target address thực tế.
+# Replace DNS name in this example with your actual mount target address.
 sudo mount -t nfs \
   -o vers=3,nolock,proto=tcp,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport \
   file-system-id.region.nas.aliyuncs.com:/ \
   /mnt/orders-shared
 ```
 
-Đây là ví dụ theo tài liệu Alibaba Cloud cho **General-purpose NAS NFSv3**. Các tham số:
+This follows Alibaba Cloud's example for **General-purpose NAS NFSv3**. Parameters:
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `vers=3` | Chọn NFSv3 |
-| `nolock` | Không sử dụng NFSv3 lock manager theo cấu hình ví dụ; xem yêu cầu app |
-| `proto=tcp` | Sử dụng TCP |
-| `rsize=1048576,wsize=1048576` | Kích thước block request/response đọc/ghi đề xuất |
-| `hard` | Client tiếp tục retry I/O khi server tạm không trả lời thay vì trả lỗi quá sớm |
-| `timeo=600` | Giá trị timeout theo đơn vị của NFS client, không phải 600 giây |
-| `retrans=2` | Số lần retransmission theo cơ chế client |
-| `noresvport` | Cho phép cổng nguồn không đặc quyền, hỗ trợ phục hồi kết nối |
+| `vers=3` | Select NFSv3 |
+| `nolock` | Disables NFSv3 lock manager in this sample config; check app requirements |
+| `proto=tcp` | Use TCP |
+| `rsize=1048576,wsize=1048576` | Recommended read/write request/response block size |
+| `hard` | Client keeps retrying I/O when server is temporarily unresponsive instead of failing prematurely |
+| `timeo=600` | Timeout value in NFS client units (deciseconds), not 600 seconds |
+| `retrans=2` | Client retransmission count |
+| `noresvport` | Allows non-privileged source ports, aiding connection recovery |
 
-**Hệ quả quan trọng của `hard`:** khi NAS/network không sẵn sàng, tiến trình đọc/ghi có thể **bị treo chờ I/O**; đây là trade-off để tránh báo lỗi ghi/đọc thiếu an toàn. Cần thiết kế timeout giám sát ở tầng ứng dụng và runbook xử lý mount bị gián đoạn. Không chuyển sang `soft` chỉ để làm lệnh trả về nhanh khi dữ liệu cần tính toàn vẹn.
+**Important consequence of `hard`:** if NAS or the network becomes unavailable, reading/writing processes can **block waiting on I/O**; this trade-off prevents unsafe silent write/read failures. Implement application-level timeout monitoring and runbooks for mount disruptions. Never switch to `soft` merely to make commands return fast when data integrity matters.
 
-### 8.2. Kiểm tra mount
+### 8.2. Verifying the mount
 
 ```bash
 findmnt /mnt/orders-shared
@@ -303,26 +303,26 @@ mount | grep orders-shared
 stat /mnt/orders-shared
 ```
 
-Kiểm thử ghi/đọc bằng **file riêng chỉ dùng trong lab**:
+Test read/write using a **dedicated lab-only file**:
 
 ```bash
-# Chỉ chạy khi thư mục lab dành riêng đã được cấp quyền ghi.
+# Run only when the dedicated lab directory has write permissions.
 echo "from ecs-a" | sudo tee /mnt/orders-shared/nas-lab-check.txt
 cat /mnt/orders-shared/nas-lab-check.txt
 ```
 
-Trên ECS B, mount **cùng file system** rồi:
+On ECS B, mount the **same file system** and run:
 
 ```bash
 cat /mnt/orders-shared/nas-lab-check.txt
 echo "from ecs-b" | sudo tee -a /mnt/orders-shared/nas-lab-check.txt
 ```
 
-Trở lại ECS A, đọc lại nội dung để xác nhận cùng dataset. **Không cho hai process cùng ghi append vào cùng file như cách chứng minh khả năng khóa/atomicity của ứng dụng**; lab chỉ thực hiện các thao tác tuần tự có kiểm soát.
+Return to ECS A and read again to confirm the shared dataset. **Never have two processes concurrently append to the same file to "prove" locking/atomicity**; this lab executes sequential controlled steps only.
 
-### 8.3. Trường hợp NFSv4.0
+### 8.3. NFSv4.0 case
 
-Nếu ứng dụng cần NFSv4.0 và file system thuộc General-purpose NAS, thay mount options:
+If the application needs NFSv4.0 on General-purpose NAS, update mount options:
 
 ```bash
 sudo mount -t nfs \
@@ -331,11 +331,11 @@ sudo mount -t nfs \
   /mnt/orders-shared
 ```
 
-Không dùng `vers=4.1` hoặc `4.2` chỉ vì OS client hỗ trợ: NAS General-purpose tài liệu hiện tại quy định **NFSv4.0**. Kiểm chứng ứng dụng dùng file locks, caching và retry phù hợp; NFS locking không tự giải quyết mọi xung đột ghi file.
+Do not use `vers=4.1` or `4.2` simply because the OS client supports them: current General-purpose NAS docs specify **NFSv4.0**. Verify app file locks, caching, and retries; NFS locking alone does not resolve all write conflicts.
 
-### 8.4. Extreme NAS có cú pháp khác
+### 8.4. Extreme NAS uses different syntax
 
-Đối với **Extreme NAS**, chỉ sử dụng NFSv3 và đường export theo ví dụ là `:/share`, khác `:/` của General-purpose NAS:
+For **Extreme NAS**, only NFSv3 is supported and the sample export path is `:/share`, different from General-purpose NAS's `:/`:
 
 ```bash
 sudo mount -t nfs \
@@ -344,23 +344,23 @@ sudo mount -t nfs \
   /mnt/orders-shared
 ```
 
-Những hostname ở ba lệnh đều là **mẫu định dạng**, không phải endpoint đang hoạt động. Nếu lệnh báo `access denied` hoặc `No such file or directory`, phải đối chiếu loại NAS và export path trước khi thay permission group.
+All hostnames in these three commands are **format templates**, not live endpoints. If a mount fails with `access denied` or `No such file or directory`, verify NAS type and export path before editing permission groups.
 
-## 9. Mount tự động và an toàn khi ECS khởi động lại
+## 9. Automatic and Safe Mounting Across ECS Reboots
 
-Manual mount không đảm bảo còn sau reboot. Với Linux, có thể dùng `/etc/fstab` hoặc chức năng **one-click mount** của NAS Console.
+Manual mounts do not survive reboots. On Linux, use `/etc/fstab` or the NAS Console's **one-click mount**.
 
-### 9.1. Ví dụ /etc/fstab
+### 9.1. `/etc/fstab` example
 
-Sau khi đã thử **manual mount thành công**, thêm dòng sau vào `/etc/fstab` của ECS General-purpose NAS NFSv3:
+After verifying a **successful manual mount**, add this line to `/etc/fstab` for General-purpose NAS NFSv3:
 
 ```fstab
 file-system-id.region.nas.aliyuncs.com:/ /mnt/orders-shared nfs vers=3,nolock,proto=tcp,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,_netdev,noresvport 0 0
 ```
 
-`_netdev` giúp hệ thống nhận biết đây là filesystem cần mạng; số `0 0` không chạy dump/fsck như local disk. Với systemd, cần kiểm tra dependency vào network-online và chính sách boot failure của tổ chức; một số tình huống cần automount hoặc cơ chế retry để tránh ứng dụng khởi động trước khi NAS sẵn sàng.
+`_netdev` informs the OS that this filesystem requires networking; `0 0` skips dump/`fsck` unlike local disks. With systemd, check `network-online` dependencies and your organization's boot-failure policy; some setups benefit from automount or retry wrappers so apps don't start before NAS is ready.
 
-**Đừng reboot ngay sau khi thêm fstab mà không kiểm tra.** Sao lưu cấu hình, chạy phép kiểm tra trong lab:
+**Never reboot right after editing `fstab` without testing first.** Back up the config and test safely in the lab:
 
 ```bash
 sudo umount /mnt/orders-shared
@@ -368,107 +368,107 @@ sudo mount -a -t nfs
 findmnt /mnt/orders-shared
 ```
 
-`umount` phải thực hiện khi không còn tiến trình đang dùng thư mục. Trong Production, tháo mount có thể làm ứng dụng lỗi: lên lịch bảo trì và dùng một máy test trước.
+`umount` requires no active processes holding the directory open. In Production, unmounting can break live apps: schedule maintenance and validate on a test machine first.
 
-### 9.2. One-click mount trên NAS Console
+### 9.2. One-click mount in the NAS Console
 
-Alibaba Cloud hỗ trợ **one-click mount cho NFS trên Linux ECS cùng VPC**; yêu cầu ECS `Running` và Cloud Assistant theo điều kiện OS. Có thể cấu hình tự động mount khi ECS restart. Chức năng này **không áp dụng cho SMB trên Windows** và không phải cách chuẩn để mount cross-VPC.
+Alibaba Cloud supports **one-click mount for NFS on Linux ECS within the same VPC**; requires ECS `Running` and Cloud Assistant per OS conditions. It can configure automatic remounting on ECS restart. This feature **does not apply to SMB on Windows** and is not the standard path for cross-VPC mounts.
 
-Nếu ECS được tạo tự động qua Auto Scaling, User Data/Cloud Assistant hoặc IaC phải bảo đảm lệnh mount/permission được áp dụng cho **mọi instance mới**, không chỉ ECS tạo ban đầu.
+When ECS instances launch via Auto Scaling, ensure User Data/Cloud Assistant or IaC applies mount commands and permissions to **every new instance**, not only the initial instance.
 
-### 9.3. Mount vào thư mục đang có dữ liệu
+### 9.3. Mounting over a directory containing existing data
 
-Khi mount NAS lên một thư mục Linux đã chứa file, dữ liệu local **bị che tạm thời** bởi filesystem đang mount, chứ không tự di chuyển lên NAS. Sau unmount, file local có thể xuất hiện lại. Đây là nguyên nhân phổ biến khiến đội vận hành tưởng “mất dữ liệu” hoặc container đọc nhầm phiên bản.
+Mounting NAS onto a Linux directory that already contains files **temporarily shadows** the local data underneath the mounted filesystem rather than migrating it onto NAS. Unmounting reveals the local files again. This frequently tricks teams into thinking "data disappeared" or causes containers to read stale local copies.
 
-**Quy trình an toàn:** tạo thư mục mount trống, xác nhận `findmnt` trước khi ứng dụng ghi, sao chép/migrate dữ liệu có kiểm soát, rồi mới cập nhật đường dẫn của ứng dụng.
+**Safe procedure:** create an empty mount directory, verify `findmnt` before apps write, migrate/copy data deliberately, and only then point applications to the path.
 
-## 10. Mount SMB trên Windows ECS
+## 10. Mounting SMB on Windows ECS
 
-**Điều kiện:** General-purpose NAS với giao thức SMB, Windows ECS cùng VPC/Region theo cấu hình lab, mount target address thực tế, permission group cho phép IP ECS, kết nối TCP/445 hoạt động.
+**Prerequisites:** General-purpose NAS with SMB protocol, Windows ECS in the same VPC/Region per lab setup, actual mount target address, permission group allowing the ECS IP, and working TCP/445 connectivity.
 
-Ví dụ dùng Command Prompt trên Windows:
+Example using Windows Command Prompt:
 
 ```bat
-REM Thay hostname bằng mount target thực tế; myshare là tên share theo NAS.
+REM Replace hostname with the actual mount target; myshare is the NAS share name.
 net use Z: \\file-system-id.region.nas.aliyuncs.com\myshare
 net use
 ```
 
-Với Windows Server hiện đại, tài liệu NAS đề cập `New-SmbGlobalMapping` khi cần map drive cho nhiều user/process:
+On modern Windows Server, NAS docs mention `New-SmbGlobalMapping` when mapping drives across multiple users/processes:
 
 ```powershell
 New-SmbGlobalMapping -LocalPath "Z:" -RemotePath "\\file-system-id.region.nas.aliyuncs.com\myshare" -Persistent $true
 Get-SmbGlobalMapping
 ```
 
-Lệnh hiển thị ở đây là ví dụ; khi sử dụng phải thay đúng domain NAS và xem quyền chạy PowerShell. Không ghi password dạng plain text vào script khởi động, source code hoặc user data. Khi SMB dùng AD/ACL, sử dụng cơ chế nhận diện/credential được tổ chức chấp thuận và theo hướng dẫn NAS.
+Commands shown here are examples; substitute the real NAS domain and verify PowerShell execution privileges. Never write plaintext passwords in startup scripts, source code, or user data. When SMB uses AD/ACLs, follow organization-approved identity/credential mechanisms and NAS documentation.
 
-**Cảnh báo an toàn:** Một số phiên bản Windows Server mới có các mặc định như bắt buộc SMB signing và từ chối insecure guest. Tài liệu NAS có nêu thao tác thay đổi chính sách tương thích, nhưng **việc tắt SMB signing hoặc bật guest access làm thay đổi mức bảo vệ của hệ thống**. Chỉ thực hiện sau đánh giá an ninh, trong môi trường được phê duyệt; cân nhắc kiến trúc AD, phiên bản protocol hoặc giải pháp khác nếu không đáp ứng yêu cầu.
+**Security warning:** Some newer Windows Server versions enforce defaults like mandatory SMB signing and blocking insecure guest logons. While NAS docs mention compatibility workarounds, **disabling SMB signing or enabling guest access weakens system security**. Only adjust after security review in approved environments; consider AD architecture, protocol versions, or alternative designs when requirements conflict.
 
-Kiểm tra trạng thái mapping, quyền đọc/ghi và ứng dụng thật. Mapping tạo trong phiên đăng nhập của Administrator không nhất thiết hiển thị cho một Windows service khác; cần xác nhận bối cảnh user/service đang chạy.
+Verify mapping status, read/write rights, and actual app behavior. A drive mapped inside an interactive Administrator session is not automatically visible to a separate Windows service; verify under the exact service account context.
 
-## 11. Mount target và NAS access point: không phải một
+## 11. Mount Targets vs. NAS Access Points: Not the Same Thing
 
-Một tính năng nâng cao của NAS là **access point**. Nó hữu ích khi một file system có nhiều ứng dụng/dataset và cần giới hạn thư mục gốc/identity theo phạm vi ứng dụng.
+An advanced NAS feature is **access points**. They are useful when multiple applications/datasets share one file system and need scoped root directories or identities per application.
 
-| Thành phần | Mount target thông thường | NAS access point |
+| Component | Standard Mount Target | NAS Access Point |
 | --- | --- | --- |
-| Đối tượng | NAS file system theo endpoint VPC | Phương án truy cập có cấu hình ứng dụng/namespace |
-| Hỗ trợ | General-purpose, Extreme theo protocol/quota | **General-purpose NAS NFS** |
-| Điều khiển | Permission group, mạng, POSIX/ACL | Có thể thêm access point policy/RAM và access directory |
-| Vận chuyển mã hóa | Theo cấu hình và tính năng NAS/client | **Bắt buộc NFS encryption in transit** khi ECS mount access point |
-| Công cụ mount | OS NFS client/SMB client | `alinas` hoặc công cụ được Alibaba Cloud hỗ trợ |
-| Dùng khi | Nhiều ECS cùng tin cậy trong VPC, quyền theo client IP | Nhiều ứng dụng cần mức quyền tách biệt hơn |
+| Target | NAS file system via VPC endpoint | Application/namespace-scoped access configuration |
+| Support | General-purpose, Extreme per protocol/quota | **General-purpose NAS NFS** |
+| Controls | Permission groups, networking, POSIX/ACLs | Adds access point policies/RAM and root access directories |
+| Encrypted transport | Per NAS/client config and features | **Mandates NFS encryption in transit** when ECS mounts an access point |
+| Mount tool | OS NFS client / SMB client | `alinas` or Alibaba Cloud-supported client tools |
+| When to use | Trusted ECS group in VPC with client-IP rules | Multiple apps requiring stricter isolation |
 
-Không lấy lệnh `mount -t nfs` thông thường của mount target để thay cho thủ tục **access point + RAM policy + TLS**. NAS access point yêu cầu OS, Region và công cụ mount được hỗ trợ; kiểm tra tài liệu chức năng hiện hành.
+Do not copy ordinary `mount -t nfs` mount-target commands to replace the **access point + RAM policy + TLS** workflow. NAS access points have specific OS, Region, and mount-tool prerequisites; consult current feature docs.
 
-Ví dụ **dòng fstab cho access point** theo tài liệu (chỉ dùng sau khi cấu hình access point thực và client `alinas`):
+Example **`fstab` line for an access point** from documentation (use only after configuring a real access point and the `alinas` client):
 
 ```fstab
 access-point:/ /mnt/nas-ap alinas _netdev,tls,vers=3,ram 0 0
 ```
 
-Dòng trên chỉ minh họa loại cơ chế; `access-point` phải thay bằng endpoint access point thực, policy RAM phải hợp lệ, và không dùng làm mẫu cho SMB/Extreme NAS.
+This line merely illustrates the mechanism; replace `access-point` with the real access point endpoint, ensure valid RAM policies, and never apply to SMB or Extreme NAS.
 
-## 12. Chia sẻ file giữa ECS, container và dịch vụ khác
+## 12. Sharing Files Across ECS, Containers, and Other Services
 
-### 12.1. Hai ECS sau Application Load Balancer
+### 12.1. Two ECS instances behind an Application Load Balancer
 
-Trong bài toán Orders, ALB chuyển HTTP request đến ECS A hoặc ECS B. Nếu cả hai cùng mount `/mnt/orders-shared`, ứng dụng có thể lưu file vào cùng dataset.
+In the Orders scenario, ALB routes HTTP requests to ECS A or ECS B. When both mount `/mnt/orders-shared`, apps access the same dataset.
 
-Tuy nhiên, cần thiết kế:
+However, you still must design:
 
-- **Tên file duy nhất** để hai request không ghi đè nhau, ví dụ `invoices/<orderId>/<version>.pdf`.
-- **Quy trình ghi an toàn**: viết file tạm, flush/close, sau đó rename theo semantics được hỗ trợ, không để client khác đọc file còn đang ghi dở.
-- **Quyền theo user**: UID/GID của process `orders-api` trên hai ECS phải tương thích với quyền thư mục NAS.
-- **Giám sát network share**: một backend bị mất NAS phải báo lỗi readiness phù hợp thay vì âm thầm ghi file vào thư mục local khi mount biến mất.
-- **Cân nhắc OSS** nếu đây thực chất là tập object như ảnh và PDF, vì OSS có cơ chế riêng cho durability, lifecycle và truy cập bằng API.
+- **Unique filenames** so concurrent requests do not overwrite each other, e.g., `invoices/<orderId>/<version>.pdf`.
+- **Safe write workflow**: write to a temp file, flush/close, then rename per supported semantics so consumers never read partial files.
+- **User permissions**: `orders-api` process UID/GID on both ECS instances must match NAS directory ownership/permissions.
+- **Network share health monitoring**: a backend that loses its NAS mount must fail readiness checks instead of silently writing to the local directory beneath the missing mount.
+- **Evaluate OSS** if the files are truly independent objects like images and PDFs, as OSS offers dedicated durability, lifecycle, and API access.
 
 ### 12.2. Kubernetes/ACK
 
-ACK có thể tích hợp NAS qua cơ chế StorageClass/PersistentVolume/PersistentVolumeClaim và CSI driver được hỗ trợ. Việc một Pod có `PersistentVolumeClaim` không tự bảo đảm đúng quyền và được đặt ở AZ phù hợp.
+ACK integrates NAS via StorageClass/PersistentVolume/PersistentVolumeClaim and supported CSI drivers. Having a `PersistentVolumeClaim` on a Pod does not automatically guarantee right permissions or AZ placement.
 
 ```mermaid
 flowchart LR
-    P1["Pod A / node AZ A"] --> PVC["PVC / PV qua NAS CSI"]
-    P2["Pod B / node AZ B"] --> PVC
+    P1["Pod A / AZ A node"] --> PVC["PVC / PV via NAS CSI"]
+    P2["Pod B / AZ B node"] --> PVC
     PVC --> MT["NAS Mount Target"]
     MT --> F["General-purpose NAS filesystem"]
 ```
 
-Khi dùng nhiều Pod đọc/ghi chung, cần kiểm tra access mode PV, POSIX UID/GID, SecurityContext, fsgroup, lock và behavior của CSI version. Không mặc định mọi StatefulSet có thể dùng cùng thư mục RWX mà không có cơ chế concurrency.
+When multiple Pods read/write concurrently, verify PV access modes, POSIX UID/GID, `SecurityContext`, `fsGroup`, locks, and CSI driver version behavior. Never assume any StatefulSet can safely share an RWX directory without application concurrency controls.
 
-### 12.3. Function Compute, PAI và IDC
+### 12.3. Function Compute, PAI, and IDC
 
-NAS có thể được dùng bởi FC/PAI và các dịch vụ khác theo tính năng tích hợp. Trường hợp on-premises cần kết nối private qua Express Connect/VPN/CEN theo hướng dẫn NAS và xây dựng mạng hai chiều cùng DNS; không mở public mount target cho Internet.
+NAS can serve FC/PAI and other services per integration features. On-premises/IDC connectivity requires private links via Express Connect/VPN/CEN per NAS guides with bidirectional routing and DNS; never expose public mount targets to the Internet.
 
-**Mạng và quyền** phải được kiểm tra riêng ở mỗi dịch vụ: FC cần VPC config và quyền mount phù hợp; PAI có yêu cầu storage/dataset; IDC có khác biệt latency và MTU. Không suy ra một lệnh mount Linux trên ECS được dùng nguyên vẹn cho mọi dịch vụ.
+**Networking and permissions** must be checked independently per service: FC needs VPC configuration and mount permissions; PAI has its own storage/dataset requirements; IDC introduces different latency and MTU considerations. Never copy an ECS Linux mount command verbatim onto every service.
 
-## 13. Quyền POSIX, SMB ACL và kiểm soát bảo mật dữ liệu
+## 13. POSIX Permissions, SMB ACLs, and Data Security Controls
 
-### 13.1. Quyền file khác quyền mount
+### 13.1. File permissions differ from mount permissions
 
-Một client có thể mount NFS thành công nhưng không tạo file trong một thư mục nếu UID/GID không được phép. Ví dụ:
+A client can successfully mount NFS yet fail to create files inside a folder if UID/GID lacks rights. Example:
 
 ```text
 NAS permission group:
@@ -480,128 +480,128 @@ NAS file:
 ECS process:
   uid=2001, gid=2001
 
-Kết quả:
-  Network mount thành công
-  Nhưng process có thể bị permission denied khi ghi /reports
+Result:
+  Network mount succeeds
+  Yet process gets permission denied writing /reports
 ```
 
-Hãy xác minh user/process ID và ACL bằng `id`, `ls -ln`, `stat`, `getfacl` nếu có. Thay đổi owner/quyền phải được phê duyệt để tránh vô tình mở toàn bộ dataset.
+Verify user/process IDs and ACLs with `id`, `ls -ln`, `stat`, and `getfacl` where available. Ownership/permission changes must follow approval to avoid inadvertently opening the whole dataset.
 
-### 13.2. RAM, encryption at rest và encryption in transit
+### 13.2. RAM, encryption at rest, and encryption in transit
 
-Alibaba Cloud NAS hỗ trợ mã hóa dữ liệu lưu trữ theo các phương án được sản phẩm hỗ trợ, bao gồm NAS-managed key hoặc KMS/customer-managed key với những điều kiện riêng. **Encryption at rest** bảo vệ dữ liệu được lưu trên backend, không tự biến kết nối NFSv3 từ ECS thành kênh mã hóa.
+Alibaba Cloud NAS supports encryption at rest per product options, including NAS-managed keys or KMS/customer-managed keys under specific conditions. **Encryption at rest** protects stored data on the backend; it does not encrypt NFSv3 traffic from ECS over the network.
 
-Nếu cần mã hóa khi truyền qua mạng, kiểm tra cơ chế **NFS encryption in transit/access point**, SMB security và phiên bản dịch vụ; không chỉ bật tùy chọn encrypt lúc tạo file system rồi kết luận đã có TLS end-to-end. Với NFS access point, tài liệu yêu cầu kết nối có TLS.
+If network transport encryption is required, check **NFS encryption in transit/access points**, SMB security, and service versions; never tick "encrypt at rest" at creation and assume end-to-end TLS exists. NFS access points specifically require TLS connections per docs.
 
-KMS key bị vô hiệu hóa hoặc bị xóa có thể khiến dữ liệu mã hóa không truy cập được; cần quản trị lifecycle key, phân quyền RAM và phương án backup phù hợp.
+Disabling or deleting a KMS key can make encrypted data inaccessible; govern key lifecycles, RAM policies, and backups properly.
 
-### 13.3. Thực hành least privilege
+### 13.3. Least-privilege practices
 
-1. Tạo permission group riêng theo môi trường, tránh dùng nhóm mở rộng mặc định trên Production.
-2. Chỉ cấp network access cho CIDR thực sự cần; theo dõi tăng/giảm ECS hoặc thay IP do Auto Scaling.
-3. Đặt quyền filesystem theo user service và thư mục, không để `0777` cho tất cả nếu không có lý do.
-4. Không cấp NFS root/no_squash rộng khi có thể dùng root squash hoặc ánh xạ user phù hợp.
-5. Ghi log các thay đổi mount target, permission group, backup và key theo quyền RAM.
-6. Bảo vệ thông tin nhạy cảm trong NAS; không dùng NAS làm nơi thả secret cho mọi máy trong VPC.
+1. Create separate permission groups per environment; avoid wide defaults in Production.
+2. Grant network access strictly to required client CIDRs; track ECS scale-out/in or Auto Scaling IP changes.
+3. Scope filesystem permissions by service account and directory; avoid `0777` everywhere without justification.
+4. Avoid broad NFS `no_squash` when `root_squash` or proper user mapping suffices.
+5. Audit changes to mount targets, permission groups, backups, and keys via RAM/ActionTrail.
+6. Protect sensitive data inside NAS; never use NAS as a shared drop-box for secrets across every VPC host.
 
-## 14. Hiệu năng, khả năng chia sẻ và đa AZ
+## 14. Performance, Sharing, and Multi-AZ
 
-### 14.1. Latency và I/O profile
+### 14.1. Latency and I/O profile
 
-NAS đi qua mạng, nên độ trễ phụ thuộc đường kết nối, AZ, protocol, client kernel, số lần thao tác metadata, kích thước file và mức sử dụng hệ thống. Các workload nhiều **file rất nhỏ** có thể tốn thời gian vào metadata operations; còn workload tuần tự đọc file lớn chú trọng throughput.
+Because NAS travels over the network, latency depends on network paths, AZs, protocol, client kernel, metadata operation counts, file sizes, and load. Workloads with **many tiny files** can spend most time on metadata operations, whereas sequential large-file reads depend on throughput.
 
-| Workload | Metric cần đo | Hướng tối ưu |
+| Workload | Metrics to Measure | Optimization Direction |
 | --- | --- | --- |
-| Nhiều client đọc file lớn | MB/s, latency, concurrency | Đúng NAS tier, NFS mount options, bandwidth |
-| Hàng triệu file nhỏ | IOPS và metadata latency | Tổ chức thư mục hợp lý, hạn chế thao tác list/stat thừa |
-| Nhiều writer cùng file | Lock wait, lỗi ghi đè, retry | NFSv4.0 hoặc app-level locking theo nhu cầu |
-| Web app đa AZ | p95 I/O, lỗi mount, read/write success | General-purpose cross-zone, thử lỗi mạng và readiness |
-| Container PV | Pod mount time, permission errors | CSI config, mount target đúng VPC, UID/GID |
-| Dữ liệu backup/archives | Storage used, cost, restore time | Capacity tier, lifecycle/recycle/backup policy |
+| Many clients reading large files | MB/s, latency, concurrency | Proper NAS tier, NFS mount options, bandwidth |
+| Millions of small files | IOPS and metadata latency | Clean directory hierarchy, avoid excessive `list`/`stat` |
+| Multiple writers on same file | Lock waits, overwrite errors, retries | NFSv4.0 or app-level locking as needed |
+| Multi-AZ web app | p95 I/O, mount errors, read/write success | General-purpose cross-zone, test network faults and readiness |
+| Container PV | Pod mount time, permission errors | CSI config, mount target in right VPC, UID/GID |
+| Backups/archives | Storage used, cost, restore time | Capacity tier, lifecycle/recycle/backup policies |
 
-Theo tài liệu Alibaba Cloud, NFSv3 thường là lựa chọn hiệu năng tốt cho General-purpose NAS nếu không cần locking đặc biệt, và Extreme NAS nên cùng AZ với compute để tránh suy giảm hiệu năng. Tuy nhiên, **benchmark đúng workload** mới cho biết lựa chọn phù hợp.
+Per Alibaba Cloud docs, NFSv3 typically offers better performance for General-purpose NAS when specialized locking isn't needed, and Extreme NAS should sit in the same AZ as compute to prevent latency penalties. Still, **benchmarking your actual workload** determines the right choice.
 
-### 14.2. HA không đồng nghĩa có backup
+### 14.2. HA does not mean backups exist
 
-General-purpose NAS có khả năng được client ở nhiều AZ truy cập, giúp ECS đa AZ dùng chung dataset. Nhưng:
+General-purpose NAS allows clients across multiple AZs to share a single dataset. Yet:
 
-- Nếu ai đó vô tình xóa file, lỗi vẫn ảnh hưởng tất cả client.
-- Ransomware/credential bị lộ có thể mã hóa hoặc sửa dữ liệu share.
-- Một application bug có thể ghi file sai dù hạ tầng NAS còn khỏe.
-- Kết nối mạng đến mount target và DNS vẫn có thể gặp lỗi cục bộ.
-- Đường đi từ ECS đến NAS không thay thế chiến lược DR khi mất cả Region.
+- Accidental deletion immediately affects all clients.
+- Ransomware or leaked credentials can encrypt or corrupt the share.
+- An application bug can write bad files even while NAS hardware is healthy.
+- Network links to mount targets and DNS can still suffer local faults.
+- Multi-AZ access from ECS does not replace a regional DR strategy when an entire Region fails.
 
-Cần cấu hình **snapshot/recycle bin/Cloud Backup** theo khả năng của loại NAS, lịch retention và kiểm thử restore. Nếu có yêu cầu DR đa Region, phải thiết kế cơ chế replication/backup riêng và kiểm tra RPO/RTO, không dựa vào việc hai ECS cùng mount một NAS.
+Configure **snapshots/recycle bin/Cloud Backup** per NAS type capabilities, set retention schedules, and test restores. For cross-Region DR, build independent replication/backup workflows and verify RPO/RTO rather than relying on two ECS instances mounting one NAS.
 
-## 15. Tính phí và kiểm soát dung lượng
+## 15. Billing and Capacity Control
 
-NAS thường được tính theo **lượng dữ liệu và loại file system**, nhưng cách tính khác nhau:
+NAS typically bills by **data volume and file system type**, though billing mechanics differ:
 
-| Khoản mục | Khi nào phát sinh | Cách kiểm soát |
+| Line Item | When Incurred | How to Control |
 | --- | --- | --- |
-| General-purpose NAS | Dung lượng sử dụng thực tế; biểu phí phân tầng theo Region/tier | Theo dõi lượng dữ liệu, số lượng phiên bản file, retention |
-| Extreme NAS | Dung lượng **provisioned** và thời gian, có thể tính phí khi mới tạo | Chỉ cấp dung lượng/công suất cần, dọn lab sau test |
-| Storage classes IA/Archive | Theo lifecycle và đặc tính truy xuất/khôi phục nếu bật | Xem minimum retention, retrieval và access pattern |
-| Snapshot/recycle bin | Dữ liệu giữ lại và tính phí tính năng theo bảng giá | Giới hạn retention, tránh giữ dữ liệu tạm vô hạn |
-| Cloud Backup | Backup storage/requests theo chính sách | Định lịch và thử restore, theo dõi vault size |
-| Network và compute | ECS, cross-zone/VPC, VPN/CEN, route, log và monitoring theo dịch vụ | Tính tổng cost ứng dụng, không chỉ NAS |
+| General-purpose NAS | Actual used capacity; tiered rates by Region/tier | Track data volume, file versions, retention |
+| Extreme NAS | **Provisioned** capacity and duration, billed from creation | Provision only needed capacity/performance; clean up labs |
+| IA/Archive storage classes | Lifecycle and retrieval/restore fees if enabled | Check minimum retention, retrieval fees, access patterns |
+| Snapshots / recycle bin | Retained data and feature pricing per rate card | Cap retention; avoid keeping temp junk indefinitely |
+| Cloud Backup | Backup storage/requests per policy | Schedule and test restores; monitor vault size |
+| Network and compute | ECS, cross-zone/VPC, VPN/CEN, routes, logs, monitoring | Calculate total application cost, not NAS alone |
 
-Theo tài liệu 2026, **General-purpose NAS** thường chỉ phát sinh phí lưu trữ khi ghi dữ liệu; **Extreme NAS** tính phí từ dung lượng đã cấp ngay khi tạo. Resource plan/SCU có thể được dùng để bù phí theo điều kiện và Region.
+Per 2026 documentation, **General-purpose NAS** generally bills storage only when data is written; **Extreme NAS** bills provisioned capacity from creation time. Resource plans/SCUs can offset charges subject to terms and Region.
 
-Ví dụ dự toán minh họa:
+Illustrative budget example:
 
 ```text
-Tổng data share hiện tại: 350 GiB
-Tăng trưởng dự kiến:       30 GiB/tháng
-Retention recycle/backup:  theo chính sách thực
+Current shared data:       350 GiB
+Projected monthly growth:   30 GiB/month
+Recycle/backup retention:  per actual policy
 
-Month 1 cần dự trù storage khoảng:
-350 + 30 = 380 GiB (chưa cộng bản sao/backup)
+Month 1 storage estimate:
+350 + 30 = 380 GiB (excluding copies/backups)
 
-Monthly cost ≈ GiB billable theo giờ × unit price theo tier/Region
-             + phí backup/snapshot/restore/network liên quan
+Monthly cost ≈ hourly billable GiB × regional/tier unit rate
+             + related backup/snapshot/restore/network charges
 ```
 
-Không tính General-purpose NAS bằng cách nhân **kích thước provisioned** như Extreme NAS. Một file system gần trống không có phí lưu trữ giống file system đã ghi đầy dữ liệu, và chính sách lifecycle/backup có thể làm chi phí khác dự đoán.
+Do not calculate General-purpose NAS by multiplying **provisioned size** as with Extreme NAS. A nearly empty General-purpose file system does not incur the same storage fee as a full one, though lifecycle and backup settings can shift total charges.
 
-## 16. Khắc phục sự cố mount
+## 16. Troubleshooting Mounts
 
-### 16.1. Chuỗi điều tra theo lớp
+### 16.1. Layer-by-layer investigation flow
 
 ```text
-File system tồn tại, trạng thái hợp lệ?
-  -> Có mount target đúng VPC/vSwitch?
-  -> ECS phân giải DNS mount target?
-  -> Có route và port TCP cần thiết?
-  -> Permission group cho phép client IP?
-  -> Client đúng NFS/SMB version và export/share path?
-  -> Mount thành công?
-  -> UID/GID/ACL cho phép app đọc/ghi?
-  -> Dữ liệu có thực sự nằm trên NAS?
+File system exists and is healthy?
+  -> Mount target exists in right VPC/vSwitch?
+  -> ECS resolves mount target DNS?
+  -> Network routes and required TCP ports open?
+  -> Permission group permits client IP?
+  -> Client uses matching NFS/SMB version and export/share path?
+  -> Mount succeeded?
+  -> UID/GID/ACLs permit app read/write?
+  -> Data actually resides on NAS (not shadowed local folder)?
 ```
 
-### 16.2. Bảng lỗi thường gặp
+### 16.2. Common errors table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/cách xử lý |
+| Symptom | Possible Cause | Checks / Resolution |
 | --- | --- | --- |
-| `No such file or directory` khi mount | Sai export path, NAS subdirectory chưa tồn tại, sai loại NAS | General-purpose dùng `:/`, Extreme dùng `:/share` theo lệnh mẫu; tạo subdir trước |
-| `access denied by server while mounting` | IP/CIDR không nằm trong permission group, export path sai | Đối chiếu địa chỉ ECS, rule RO/RW, tên share |
-| `Connection timed out` | Route, Security Group, NACL, firewall hoặc mount target không thông | Test DNS + TCP/2049/111 (NFS), TCP/445 (SMB) |
-| `unknown filesystem type nfs` | Thiếu NFS client utilities | Cài `nfs-utils` hoặc `nfs-common` |
-| Windows báo không tìm thấy share | Sai UNC `myshare`, TCP 445 bị chặn, mapping trong user khác | Test `Test-NetConnection`, kiểm tra UNC và context Windows |
-| Mount được, app `Permission denied` | POSIX UID/GID/ACL, SMB AD hoặc root squash | `id`, `stat`, `ls -ln`, kiểm tra policy filesystem |
-| App ghi vào NAS nhưng ECS khác không thấy | Hai client mount khác filesystem/subdirectory, hoặc một máy mất mount | So DNS name, `findmnt`, file ID và local mount path |
-| Dữ liệu local biến mất sau mount | Mount che thư mục đã có file | Xác minh `findmnt` và unmount trong lab để kiểm tra local data |
-| Boot ECS bị treo | fstab thiếu `_netdev`, network chưa sẵn, NAS không reachable | Test manual trước, cân nhắc systemd automount/retry |
-| Lệnh `ls`/I/O bị treo | NFS hard mount trong lúc mất mạng hoặc NAS chậm | Kiểm tra network, metrics, dmesg; không force unmount khi ứng dụng còn ghi |
-| NFSv4.0 báo operation not permitted | Kernel/hostname trùng hoặc cấu hình v4/lock | Đối chiếu FAQ NFSv4.0, host identity và mount option |
-| Windows lỗi SMB signing/guest | Cấu hình security OS mới không tương thích mặc định | Đánh giá giải pháp được tổ chức chấp thuận; không vô hiệu bảo mật tùy tiện |
-| Chi phí NAS vẫn tăng sau xóa ECS | File system, backup, snapshot hoặc provisioned capacity còn tồn tại | Xem NAS/billing, retention và phụ thuộc trước khi xóa |
+| `No such file or directory` on mount | Wrong export path, missing NAS subdir, wrong NAS type | General-purpose uses `:/`, Extreme uses `:/share` in sample cmds; create subdir first |
+| `access denied by server while mounting` | IP/CIDR missing from permission group, wrong export path | Cross-check ECS IP, RO/RW rules, share name |
+| `Connection timed out` | Route, Security Group, NACL, firewall, or unreachable mount target | Test DNS + TCP/2049/111 (NFS), TCP/445 (SMB) |
+| `unknown filesystem type nfs` | Missing NFS client utilities | Install `nfs-utils` or `nfs-common` |
+| Windows cannot find share | Wrong UNC `myshare`, TCP 445 blocked, mapped under different user | Run `Test-NetConnection`, verify UNC and Windows user context |
+| Mounted yet app gets `Permission denied` | POSIX UID/GID/ACLs, SMB AD, or root squash | Check `id`, `stat`, `ls -ln`, and filesystem policies |
+| App writes to NAS yet other ECS doesn't see it | Clients mounted different filesystems/subdirs, or one lost its mount | Compare DNS names, `findmnt`, file IDs, and local mount paths |
+| Local data vanished after mount | Mount shadowed existing directory files | Check `findmnt` and unmount in lab to inspect local data |
+| ECS boot hangs | `fstab` missing `_netdev`, network unready, NAS unreachable | Test manually first; consider systemd automount/retries |
+| `ls`/I/O hangs | NFS hard mount during network outage or slow NAS | Check network, metrics, `dmesg`; avoid force unmount while app writes |
+| NFSv4.0 reports operation not permitted | Duplicate kernel/hostnames or v4/lock config | Consult NFSv4.0 FAQ, host identity, and mount options |
+| Windows SMB signing/guest errors | Modern OS security defaults incompatible with config | Evaluate org-approved fix; never disable security casually |
+| NAS costs keep rising after ECS deletion | File system, backups, snapshots, or provisioned capacity remain | Audit NAS/billing, retention, and dependencies before deleting |
 
-### 16.3. Lệnh chẩn đoán Linux
+### 16.3. Linux diagnostic commands
 
 ```bash
-# Chỉ đọc để chẩn đoán.
+# Read-only diagnostics.
 getent hosts file-system-id.region.nas.aliyuncs.com
 findmnt /mnt/orders-shared
 df -hT /mnt/orders-shared
@@ -609,11 +609,11 @@ mount | grep nfs
 id
 ls -ldn /mnt/orders-shared
 
-# Có thể kiểm tra đường TCP nếu hệ điều hành có công cụ.
+# Test TCP connectivity if tool is installed.
 nc -zv file-system-id.region.nas.aliyuncs.com 2049
 ```
 
-Với Windows:
+On Windows:
 
 ```powershell
 Resolve-DnsName file-system-id.region.nas.aliyuncs.com
@@ -621,15 +621,15 @@ Test-NetConnection file-system-id.region.nas.aliyuncs.com -Port 445
 Get-SmbGlobalMapping
 ```
 
-**Lưu ý:** `nc` thành công chỉ chứng minh đường TCP tới port mở, **không chứng minh file permissions hoặc NFS protocol hoạt động**. Khi ứng dụng đang ghi, tuyệt đối không thử `umount -f` hoặc xóa mount target trên Production nếu chưa đánh giá tính toàn vẹn dữ liệu.
+**Note:** `nc` succeeding proves only that the TCP port is open—**it does not prove file permissions or NFS protocol calls work**. Never try `umount -f` or delete a mount target in Production while applications are actively writing without assessing data integrity first.
 
-## 17. Bài thực hành: thư mục hóa đơn chung cho hai ECS
+## 17. Practical Exercise: Shared Invoice Directory for Two ECS Instances
 
-### 17.1. Bối cảnh lab
+### 17.1. Lab context
 
-Nhóm phát triển có hai Linux ECS `orders-a`, `orders-b` ở hai AZ trong cùng VPC. Cần chia sẻ thư mục `/mnt/orders-shared` để cả hai máy có thể đọc các file hóa đơn. Không dùng dữ liệu khách hàng thật; lab tạo một General-purpose NAS NFS file system và **mount target với permission group giới hạn**.
+A development team has two Linux ECS instances `orders-a` and `orders-b` in two AZs inside the same VPC. They need to share `/mnt/orders-shared` so both machines can read invoice files. Using no real customer data, the lab creates a General-purpose NAS NFS file system and a **mount target with a scoped permission group**.
 
-Đầu vào minh họa:
+Illustrative inputs:
 
 ```text
 VPC:          10.42.0.0/16
@@ -637,74 +637,74 @@ ECS A:        10.42.0.20  (AZ A)
 ECS B:        10.42.1.20  (AZ B)
 Allowed CIDR: 10.42.0.0/24, 10.42.1.0/24
 NAS type:     General-purpose
-Protocol:     NFSv3 (hoặc NFSv4.0 nếu lab kiểm thử locking)
-Mount target: lấy từ NAS Console
+Protocol:     NFSv3 (or NFSv4.0 if lab tests locking)
+Mount target: obtained from NAS Console
 Mount path:   /mnt/orders-shared
 ```
 
-### 17.2. Các nhiệm vụ
+### 17.2. Tasks
 
-1. **Giải thích lựa chọn:** vì sao NAS phù hợp file share trên hai ECS; đối chiếu trường hợp nên dùng OSS hoặc ESSD.
-2. **Chọn loại NAS:** General-purpose/Extreme, NFS/SMB và lý do chọn General-purpose NFS cho Linux ECS đa AZ.
-3. **Tạo NAS:** chọn Region, tier, protocol và encryption theo lab; tạo file system và mount target trong VPC. Ghi mount target DNS address.
-4. **Cấp quyền mạng:** tạo permission group chỉ cho phép `10.42.0.0/24`, `10.42.1.0/24` có RW; không mở CIDR quá rộng. Xem xét SG/NACL và TCP liên quan.
-5. **Mount ECS A/B:** cài NFS client, dùng lệnh mount chính thức, kiểm tra `findmnt` và `df -hT`; đọc/ghi file kiểm chứng tuần tự.
-6. **Quyền filesystem:** tạo thư mục `/invoices` với UID/GID và mode phù hợp ứng dụng; xác minh user không được phép bị từ chối.
-7. **Tính bền vững:** cấu hình fstab/_netdev trên một máy lab, kiểm thử mount lại sau restart trong thời gian được phép.
-8. **Thử lỗi:** tạm thời chặn TCP trong lab hoặc chỉnh permission group để quan sát lỗi; khôi phục ngay theo runbook. **Không xóa NAS đang chứa dữ liệu thật.**
-9. **Hiệu năng:** đo đọc/ghi một file lớn và một lô file nhỏ; ghi nhận khác biệt mà không kết luận toàn hệ thống chỉ từ một phép thử.
-10. **Backup và chi phí:** đề xuất retention cho recycle bin/snapshot/Cloud Backup, đo dung lượng và lập bảng tính phí General-purpose NAS so với Extreme NAS.
+1. **Justify choice:** explain why NAS suits file sharing across two ECS instances; contrast with when OSS or ESSD is preferred.
+2. **Choose NAS type:** General-purpose vs. Extreme, NFS vs. SMB, and why General-purpose NFS fits multi-AZ Linux ECS.
+3. **Create NAS:** select Region, tier, protocol, and encryption per lab; create file system and mount target in VPC. Record mount target DNS address.
+4. **Network permissions:** create a permission group allowing RW only for `10.42.0.0/24` and `10.42.1.0/24`; avoid overly broad CIDRs. Review SG/NACL and required TCP ports.
+5. **Mount ECS A/B:** install NFS client, run official mount commands, inspect `findmnt` and `df -hT`, and perform sequential read/write verification.
+6. **Filesystem permissions:** create `/invoices` with app-aligned UID/GID and mode; confirm unauthorized users are denied.
+7. **Persistence:** configure `fstab`/`_netdev` on one lab host and test remount after an authorized restart.
+8. **Fault injection:** temporarily block TCP in the lab or adjust the permission group to observe failure; restore immediately per runbook. **Never delete a NAS holding real data.**
+9. **Performance:** measure reading/writing one large file and a batch of small files; document differences without generalizing to the entire system from one run.
+10. **Backup and cost:** propose retention for recycle bin/snapshots/Cloud Backup, measure usage, and build a General-purpose NAS vs. Extreme NAS cost sheet.
 
-### 17.3. Bảng nghiệm thu
+### 17.3. Acceptance table
 
-| Test | Thao tác | Kết quả mong đợi |
+| Test | Action | Expected Result |
 | --- | --- | --- |
-| T01 | Kiểm tra file system và mount target | Đúng Region, VPC, loại NFS và permission group |
-| T02 | ECS A mount root của NAS | `findmnt` hiển thị nguồn NAS thực |
-| T03 | ECS B mount cùng NAS | Nhìn thấy file được ECS A tạo |
-| T04 | ECS B ghi file khác, ECS A đọc | Nội dung hợp lệ, không nhầm local disk |
-| T05 | Client ngoài CIDR thử mount trong lab | Bị từ chối đúng chính sách |
-| T06 | User không có quyền thư mục thử ghi | Bị POSIX permission/ACL chặn |
-| T07 | ECS restart và remount | Mount tồn tại khi hệ thống trở lại; app khởi động đúng |
-| T08 | Chặn TCP/2049 có kiểm soát | Ghi nhận lỗi/timeout, khôi phục mạng và đọc/ghi lại |
-| T09 | Backup/restore file test | Khôi phục từ cơ chế NAS đã chọn, file đúng nội dung |
-| T10 | Thu dọn tài nguyên | Không xóa dữ liệu cần giữ; không còn phí lab ngoài retention |
+| T01 | Inspect file system and mount target | Right Region, VPC, NFS type, and permission group |
+| T02 | ECS A mounts NAS root | `findmnt` displays real NAS source |
+| T03 | ECS B mounts same NAS | Sees file created by ECS A |
+| T04 | ECS B writes another file, ECS A reads | Valid contents, not confused with local disk |
+| T05 | Client outside CIDR attempts mount in lab | Rejected per policy |
+| T06 | User lacking directory perms attempts write | Blocked by POSIX permissions/ACL |
+| T07 | ECS restarts and remounts | Mount survives reboot; app starts cleanly |
+| T08 | Controlled TCP/2049 block | Error/timeout observed; restored and read/write resumes |
+| T09 | Backup/restore test file | Restored via selected NAS mechanism; content matches |
+| T10 | Clean up resources | Preserves needed data; no lingering lab charges past retention |
 
-**Đầu ra:** sơ đồ NAS/VPC/ECS, thông số file system/mount target, bảng permission group, lệnh mount và kết quả, bằng chứng hai ECS nhìn thấy cùng file, log lỗi, kế hoạch backup/restore và ước lượng chi phí. Nếu không có tài khoản/quota phù hợp, nộp phương án thiết kế cùng lệnh và ma trận kiểm thử ở dạng dự kiến, **không gọi kết quả giả lập là kết quả đã đo**.
+**Deliverables:** NAS/VPC/ECS diagram, file system/mount target specs, permission group table, mount commands and outputs, evidence both ECS instances see the same files, error logs, backup/restore plan, and cost estimate. Without a lab account/quota, submit the design plan, commands, and expected test matrix—**never present simulated results as measured cloud outputs**.
 
-## 18. Checklist Production
+## 18. Production Checklist
 
-- [ ] Chọn đúng NAS hay OSS/ESSD theo kiểu dữ liệu và API truy cập.
-- [ ] Đúng file system type, storage class, NFS/SMB protocol, Region và AZ placement.
-- [ ] Có mount target DNS thực trong VPC/vSwitch phù hợp, nằm trong quota.
-- [ ] Security Group/NACL/route chỉ cho client cần thiết tới port NAS phù hợp.
-- [ ] Permission group giới hạn IP/CIDR, RO/RW và root squash theo rủi ro.
-- [ ] Client cài đúng NFS/SMB version; export path chuẩn (`:/`, `:/share`, `myshare`).
-- [ ] UID/GID/ACL, user process và folder ownership đáp ứng nghiệp vụ.
-- [ ] Mount thử thành công trước khi cấu hình fstab/automatic mount và reboot.
-- [ ] App không âm thầm ghi vào local directory khi mount chưa sẵn sàng.
-- [ ] Có kiểm thử multi-client, đồng thời ghi/đọc, locking và restore dữ liệu.
-- [ ] Có mã hóa at rest/in transit theo yêu cầu, KMS key lifecycle và policy RAM.
-- [ ] Có giám sát capacity, IOPS, throughput, lỗi client, trạng thái backup và chi phí.
-- [ ] Có owner, lịch retention/recycle/backup, kế hoạch DR và rollback khi đổi storage class.
-- [ ] Chỉ xóa mount target/file system khi đã unmount client, xác nhận backup và hết phụ thuộc.
+- [ ] Confirmed NAS over OSS/ESSD based on data type and access APIs.
+- [ ] Verified file system type, storage class, NFS/SMB protocol, Region, and AZ placement.
+- [ ] Confirmed real mount target DNS inside right VPC/vSwitch within quota.
+- [ ] Security Groups/NACLs/routes allow only required clients to appropriate NAS ports.
+- [ ] Permission group restricts IP/CIDR, RO/RW, and root squash proportional to risk.
+- [ ] Clients use matching NFS/SMB versions and exact export paths (`:/`, `:/share`, `myshare`).
+- [ ] UID/GID/ACLs, process users, and folder ownership align with business needs.
+- [ ] Manual mount verified before configuring `fstab`/automatic mount and rebooting.
+- [ ] App fails readiness instead of silently writing to a local directory when mount is absent.
+- [ ] Tested multi-client access, concurrent read/writes, locking, and data restore.
+- [ ] Configured encryption at rest/in transit as required, KMS key lifecycle, and RAM policies.
+- [ ] Monitoring covers capacity, IOPS, throughput, client errors, backup status, and cost.
+- [ ] Assigned owner, retention/recycle/backup schedules, DR plan, and storage-class rollback plan.
+- [ ] Delete mount targets/file systems only after unmounting clients, verifying backups, and clearing dependencies.
 
-## 19. Tài liệu Alibaba Cloud tham khảo
+## 19. Alibaba Cloud References
 
-Những trang sau giúp kiểm tra giới hạn và lệnh chính thức cho Region/loại NAS đang dùng:
+The pages below help verify official limits and commands for your Region and NAS type:
 
-- [NAS — Mount scenarios and decision](https://www.alibabacloud.com/help/en/nas/user-guide/usage-notes) — cùng VPC, protocol, loại client và giới hạn.
-- [NAS — Terms and architecture](https://www.alibabacloud.com/help/en/nas/product-overview/terms) — file system, mount target, permission group, access point.
-- [NAS — Create a file system](https://www.alibabacloud.com/help/en/nas/user-guide/create-a-file-system) — chọn class, NFS/SMB, encryption và recycle bin.
-- [NAS — Manage mount targets](https://www.alibabacloud.com/help/en/nas/user-guide/manage-mount-targets) — VPC/vSwitch, endpoint, quota và các cổng NAS.
-- [NAS — Mount an NFS file system on Linux ECS](https://www.alibabacloud.com/help/en/nas/user-guide/mount-an-nfs-file-system-on-a-linux-ecs-instance) — lệnh NFSv3/v4.0, Extreme NAS và fstab.
+- [NAS — Mount scenarios and decision](https://www.alibabacloud.com/help/en/nas/user-guide/usage-notes) — same-VPC rules, protocols, client types, and limits.
+- [NAS — Terms and architecture](https://www.alibabacloud.com/help/en/nas/product-overview/terms) — file systems, mount targets, permission groups, access points.
+- [NAS — Create a file system](https://www.alibabacloud.com/help/en/nas/user-guide/create-a-file-system) — choosing classes, NFS/SMB, encryption, and recycle bin.
+- [NAS — Manage mount targets](https://www.alibabacloud.com/help/en/nas/user-guide/manage-mount-targets) — VPC/vSwitch, endpoints, quotas, and NAS ports.
+- [NAS — Mount an NFS file system on Linux ECS](https://www.alibabacloud.com/help/en/nas/user-guide/mount-an-nfs-file-system-on-a-linux-ecs-instance) — NFSv3/v4.0 commands, Extreme NAS, and `fstab`.
 - [NAS — Mount SMB on Windows](https://www.alibabacloud.com/help/en/nas/user-guide/mount-smb-protocol-file-system-on-windows-system) — drive mapping, `myshare`, Windows.
-- [NAS — One-click mount on Linux ECS](https://www.alibabacloud.com/help/en/nas/user-guide/mount-a-file-system-on-an-ecs-instance-by-using-the-nas-console) — điều kiện cùng VPC và Cloud Assistant.
-- [NAS — Manage permission groups](https://www.alibabacloud.com/help/en/nas/security-and-compliance/manage-a-permission-group) — CIDR, read/write và quyền NFS.
-- [NAS — Access point overview](https://www.alibabacloud.com/help/en/nas/user-guide/access-point-overview/) — truy cập NFS được mã hóa và access point policy.
-- [NAS — NAS mount FAQ](https://www.alibabacloud.com/help/en/nas/user-guide/other-issues) — khác AZ, file bị che, lỗi kernel NFSv4.0.
-- [NAS — Troubleshoot mount failures](https://www.alibabacloud.com/help/en/nas/user-guide/fix-mount-issues) — DNS/network/permission group và export path.
-- [NAS — Billing FAQ](https://www.alibabacloud.com/help/en/nas/product-overview/billing-faq) — phí General-purpose và Extreme.
-- [NAS — Back up General-purpose NAS](https://www.alibabacloud.com/help/en/nas/user-guide/back-up-files-from-a-general-purpose-nas-file-system) — lịch backup và restore.
+- [NAS — One-click mount on Linux ECS](https://www.alibabacloud.com/help/en/nas/user-guide/mount-a-file-system-on-an-ecs-instance-by-using-the-nas-console) — same-VPC and Cloud Assistant requirements.
+- [NAS — Manage permission groups](https://www.alibabacloud.com/help/en/nas/security-and-compliance/manage-a-permission-group) — CIDRs, read/write, and NFS rules.
+- [NAS — Access point overview](https://www.alibabacloud.com/help/en/nas/user-guide/access-point-overview/) — encrypted NFS access and access point policies.
+- [NAS — NAS mount FAQ](https://www.alibabacloud.com/help/en/nas/user-guide/other-issues) — cross-AZ, shadowed files, NFSv4.0 kernel notes.
+- [NAS — Troubleshoot mount failures](https://www.alibabacloud.com/help/en/nas/user-guide/fix-mount-issues) — DNS/network/permission groups and export paths.
+- [NAS — Billing FAQ](https://www.alibabacloud.com/help/en/nas/product-overview/billing-faq) — General-purpose vs. Extreme billing.
+- [NAS — Back up General-purpose NAS](https://www.alibabacloud.com/help/en/nas/user-guide/back-up-files-from-a-general-purpose-nas-file-system) — backup schedules and restores.
 
-**Ghi chú:** Tên máy, CIDR, mount target, đường dẫn và chi phí trong bài là ví dụ. Chế độ protocol, quota mount target, tier, encryption, cổng và giá có thể khác theo Region và thời điểm. Trước triển khai Production, xác minh với tài liệu NAS hiện hành và kiểm thử đúng luồng ứng dụng trong môi trường được phép; **một mount thành công chưa đủ để bảo đảm quyền file, khả năng chịu lỗi và an toàn dữ liệu**.
+**Note:** hostnames, CIDRs, mount targets, paths, and costs in this lesson are illustrative examples. Protocol modes, mount target quotas, tiers, encryption, ports, and pricing can differ by Region and release. Before Production deployment, verify current NAS documentation and test the full application flow in an authorized environment; **a successful mount alone does not guarantee file permissions, fault tolerance, or data safety**.

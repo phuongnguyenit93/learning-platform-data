@@ -1,182 +1,182 @@
-# Kết hợp marker tường minh với giới hạn phạm vi
+# Combining Explicit Markers with Scope Restrictions
 
-## 1. Vì sao chỉ dùng marker hoặc chỉ dùng phạm vi thường chưa đủ?
+## 1. Why Are Markers Alone or Scope Alone Usually Not Enough?
 
-Trong **Aspect-Oriented Programming (AOP)**, một **pointcut** xác định tập **join point** mà advice có thể can thiệp. Với những cơ chế AOP cho phép chọn điểm dựa trên annotation/metadata, ta có thể đánh dấu trực tiếp một method hoặc type bằng một **marker** để nói rằng chúng thuộc một concern. Đồng thời, ta có thể giới hạn phạm vi chọn theo module, package, type role, API boundary, component hoặc ngữ cảnh thực thi.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** specifies the set of **join points** an advice can intercept. With AOP mechanisms supporting selection by annotations/metadata, we can directly tag a method or type with a **marker** to declare it belongs to a concern. Simultaneously, we can restrict selection scope by module, package, type role, API boundary, component, or execution context.
 
-Hai chiều này giải quyết **hai câu hỏi khác nhau**:
+These two dimensions answer **two different questions**:
 
-- **Marker tường minh:** “Điểm này được người sở hữu code tuyên bố thuộc concern nào?” Ví dụ `@ObservedOperation` biểu thị một operation cần metrics/tracing.
-- **Giới hạn phạm vi (scope restriction):** “Aspect này được phép hoặc được thiết kế hoạt động ở khu vực nào của chương trình?” Ví dụ chỉ trong một module công khai, các API thuộc role giao dịch, hoặc các objects thuộc trust boundary xác định.
+- **Explicit marker:** "Did the code owner declare that this point belongs to the concern?" For example, `@ObservedOperation` indicates an operation needing metrics/tracing.
+- **Scope restriction:** "In which region of the program is this aspect permitted or designed to operate?" For example, only within a public module, APIs belonging to a transactional role, or objects inside a defined trust boundary.
 
-Nếu chỉ chọn theo marker, một method debug hoặc helper nội bộ vô tình gắn annotation giống method nghiệp vụ có thể bị advice xử lý, khiến logging quá nhiều, rò dữ liệu hoặc retry sai. Nếu chỉ chọn theo package/role, aspect có thể chạm tới mọi method trong vùng, kể cả health check, getter, helper, hoặc lệnh có semantics hoàn toàn khác. **Kết hợp cả hai** cho phép biểu diễn chính sách rõ hơn.
+If selecting by marker alone, a debug method or internal helper accidentally given the same annotation as a business method could be processed by advice, causing excessive logging, data leaks, or bad retries. If selecting solely by package/role, the aspect could touch every method in that region, including health checks, getters, helpers, or commands with completely different semantics. **Combining both** expresses policies much more cleanly.
 
-> **Quy tắc tư duy:** `SELECT = MARKED && IN_SCOPE && SUPPORTED_JOIN_POINT && NOT_EXCLUDED`. Mỗi điều kiện là một phần của hợp đồng selection, không phải một lời đảm bảo rằng method chắc chắn đã được intercept hoặc policy nghiệp vụ đã đúng.
+> **Mental rule:** `SELECT = MARKED && IN_SCOPE && SUPPORTED_JOIN_POINT && NOT_EXCLUDED`. Each condition is part of the selection contract, not a guarantee that the method is already intercepted or that the business policy is sound.
 
-Ví dụ về tập được chọn:
+Example of the selected set:
 
-| Join point | Có `@ObservedOperation`? | Thuộc scope công bố? | Có được chọn? |
+| Join Point | Has `@ObservedOperation`? | In Published Scope? | Selected? |
 | --- | --- | --- | --- |
-| `BillingApi.charge()` | Có | Có | **Có**, nếu join point được công cụ hỗ trợ. |
-| `BillingApi.health()` | Không | Có | Không. |
-| `InternalMaintenance.cleanup()` | Có | Không | Không. |
-| `OtherService.ping()` | Không | Không | Không. |
+| `BillingApi.charge()` | Yes | Yes | **Yes**, if the join point is supported by the tool. |
+| `BillingApi.health()` | No | Yes | No. |
+| `InternalMaintenance.cleanup()` | Yes | No | No. |
+| `OtherService.ping()` | No | No | No. |
 
-### Sau bài học bạn có thể
+### After This Lesson You Will Be Able To
 
-1. Phân biệt marker annotation, type-level scope, package/module scope, call/execution join point và runtime contextual filter.
-2. Viết mô hình logic cho các điều kiện **AND / OR / NOT** mà không mắc lỗi precedence.
-3. Hiểu `@Retention`, `@Target`, vị trí annotation trong interface/class và giới hạn `@Inherited`.
-4. Thiết kế explicit positive selection đi kèm giới hạn domain/module, tránh overmatching từ wildcard.
-5. Tránh bỏ sót do selector thiếu metadata, do proxy bypass hoặc do scope di chuyển theo refactor.
-6. Phân tích trade-off: interface role vs package; declaration scope vs runtime scope; annotation trên API vs implementation.
-7. Bảo vệ security, retry, caching và audit trước những thay đổi ngoài ý muốn của matched set.
-8. Chạy ví dụ Java 17 dùng JDK dynamic proxy, với ba trường hợp **đủ cả hai điều kiện / chỉ scope / chỉ marker**.
-9. Lập positive/negative coverage tests, test error paths, nested flows và async để chứng minh sự đúng đắn.
-10. Có checklist để review việc thêm, xóa, đổi marker hoặc di chuyển một class sang scope khác.
+1. Distinguish marker annotations, type-level scope, package/module scope, call/execution join points, and runtime contextual filters.
+2. Model logical **AND / OR / NOT** conditions without precedence bugs.
+3. Understand `@Retention`, `@Target`, annotation placement on interfaces/classes, and `@Inherited` limits.
+4. Design explicit positive selection paired with domain/module limits, avoiding overmatching from wildcards.
+5. Avoid omissions caused by missing selector metadata, proxy bypass, or scope shifting during refactors.
+6. Analyze trade-offs: interface role vs package; declaration scope vs runtime scope; annotations on API vs implementation.
+7. Protect security, retries, caching, and audits from unintended changes to the matched set.
+8. Run a Java 17 example using a JDK dynamic proxy, with three cases: **both conditions / scope only / marker only**.
+9. Build positive/negative coverage tests, error-path tests, nested flows, and async tests to prove correctness.
+10. Have a checklist to review adding, removing, changing markers, or moving a class to another scope.
 
-**Phạm vi bài:** Những nguyên lý Aspect/AOP cơ bản và nâng cao nói chung. Cú pháp pointcut, annotation lookup và giới hạn join-point kinds phụ thuộc công cụ; các sơ đồ matcher dưới đây là **giả mã khái niệm** trừ khi được ghi là Java 17 chạy được.
+**Lesson scope:** general basic and advanced Aspect/AOP principles. Pointcut syntax, annotation lookup, and join-point kind limits depend on the tool; the matcher sketches below are **conceptual pseudocode** unless marked as runnable Java 17.
 
-## 2. Mô hình toán học cho selection: giao giữa hai tập
+## 2. Mathematical Model for Selection: Intersection of Sets
 
-Gọi:
-- \(J\): tập join points mà công cụ AOP có thể thấy.
-- \(M\): tập join points có marker theo **metadata lookup rule** đã chọn.
-- \(S\): tập join points trong phạm vi được phép.
-- \(E\): tập join points cần loại trừ tường minh.
-- \(C\): tập join points có thể thực sự được can thiệp trên những đường gọi hiện có.
+Let:
+- \(J\): the set of join points visible to the AOP tool.
+- \(M\): the set of join points carrying the marker per the chosen **metadata lookup rule**.
+- \(S\): the set of join points within the permitted scope.
+- \(E\): the set of join points to exclude explicitly.
+- \(C\): the set of join points that can actually be intercepted along existing call paths.
 
-Tập dự kiến:
+Intended set:
 
 \[
 P = J \cap M \cap S \setminus E
 \]
 
-Tập **thực tế advice nhận** còn phụ thuộc cơ chế interception:
+The set **actually received by advice** also depends on the interception mechanism:
 
 \[
 A = P \cap C
 \]
 
-Với một proxy, `C` thường bao gồm các invocations đi **qua đúng proxy**, không tự gồm direct target calls và self-invocation. Với một cơ chế weaving, `C` lại chịu phạm vi class/join-point weaving và runtime artifact.
+With a proxy, `C` usually includes invocations passing **through the right proxy**, not automatically including direct target calls and self-invocations. With a weaving mechanism, `C` is bounded by class/join-point weaving scope and runtime artifacts.
 
-Điều kiện `MARKED && IN_SCOPE` vẫn chỉ là **mô hình selection**; nó không tự bảo đảm mọi caller đều qua aspect.
+The condition `MARKED && IN_SCOPE` is still only a **selection model**; it does not guarantee every caller goes through the aspect.
 
-### 2.1. Marker là positive intent
+### 2.1. Markers Are Positive Intent
 
-Marker có thể là annotation đặt trên method/type, một named role đã được công bố, hay metadata được quản trị. Trong ví dụ Java, marker là annotation thật để minh họa tính tường minh:
- 
+A marker can be an annotation placed on a method/type, a published named role, or governed metadata. In the Java example, the marker is a real annotation to illustrate explicitness:
+
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.METHOD)
 @interface ObservedOperation { }
 ~~~
 
-Đây là **đoạn minh họa**; cần imports và enclosing context để biên dịch. Khi compiler thấy marker trên declaration, người đọc source có thể hiểu rằng operation này được chọn cho observability theo convention của dự án.
+This is an **illustrative snippet**; imports and enclosing context are needed to compile. When the compiler sees the marker on a declaration, readers of the source understand that this operation is opted in for observability under project convention.
 
-### 2.2. Scope là một ranh giới độc lập
+### 2.2. Scope Is an Independent Boundary
 
-Scope không nên được hiểu mơ hồ là “mọi thứ có cùng marker”. Nó có thể là:
-- Một API/interface role ổn định.
-- Một module đã được xác nhận theo ownership.
-- Một package boundary thực sự được enforce.
-- Một set của các target types.
-- Một tập join-point kinds có ý nghĩa (execution thay vì call).
-- Một dynamic control flow được hỗ trợ bởi engine.
-- Một policy chỉ được phép áp ở một nơi tin cậy.
+Scope should not be defined vaguely as "everything with the same marker." It can be:
+- A stable API/interface role.
+- A module confirmed by ownership.
+- A genuinely enforced package boundary.
+- A set of target types.
+- A meaningful set of join-point kinds (execution rather than call).
+- A dynamic control flow supported by the engine.
+- A policy allowed to apply only in a trusted location.
 
-Một type có marker vẫn có thể **ngoài scope**. Ngược lại, một method trong scope vẫn bị loại nếu không đánh dấu.
+A type with a marker can still be **out of scope**. Conversely, an in-scope method is still excluded if unmarked.
 
-### 2.3. Exclusion không nên thay cho positive boundary
+### 2.3. Exclusions Should Not Replace Positive Boundaries
 
-Có thể định nghĩa một danh sách rất dài `NOT helper && NOT logger && NOT health && ...`. Nhưng nếu positive selector là “mọi method trong application”, một component mới có thể vô tình bị chọn trước khi được xem xét. Dùng **positive intent + scope đủ hẹp**, rồi thêm exclusions cho những ngoại lệ đã được xác định.
+You can define a very long list `NOT helper && NOT logger && NOT health && ...`. Yet if the positive selector is "every method in the application," a newly added component can accidentally be selected before review. Use **positive intent + sufficiently narrow scope**, then add exclusions for identified exceptions.
 
-## 3. Những đơn vị phạm vi thường dùng
+## 3. Common Scope Units
 
-| Phạm vi | Ví dụ | Ưu điểm | Cẩn trọng |
+| Scope | Example | Pros | Cautions |
 | --- | --- | --- | --- |
-| **API interface** | `BillingApi`. | Compile-time role rõ, đổi implementation không nhất thiết đổi scope. | Proxy/execution matching và inherited metadata phải kiểm tra. |
-| **Type annotation** | `@BusinessBoundary` trên interface/class. | Chủ đích explicit; di chuyển package ít ảnh hưởng. | Annotation cũng cần governance. |
-| **Module** | Chỉ thuộc module nghiệp vụ được công bố. | Phù hợp ownership/deployment. | Module graph, classloading, exports/opens. |
-| **Package** | `com.example.billing.api`. | Dễ diễn đạt khi package thật là architecture boundary. | Rename/move và overmatching. |
-| **Subtype relationship** | Implement một role interface. | Tập trung vào capability. | Có thể quá rộng nếu interface đa mục đích. |
-| **Join-point kind** | Chỉ method execution. | Ngăn nhầm call với execution hoặc field access. | Engine support khác nhau. |
-| **Dynamic context** | Bên trong logical `checkout()` flow. | Gắn với operation đang diễn ra. | Async, nesting, ThreadLocal/context propagation. |
-| **Tenant/request policy** | Tenant được xác thực ở trusted entrypoint. | Context-aware. | Không lấy security context từ untrusted marker/headers. |
+| **API interface** | `BillingApi`. | Clear compile-time role; swapping implementations does not necessarily change scope. | Proxy/execution matching and inherited metadata must be verified. |
+| **Type annotation** | `@BusinessBoundary` on interface/class. | Explicit intent; moving packages has minimal impact. | Annotations also require governance. |
+| **Module** | Only within published business modules. | Aligns with ownership/deployment. | Module graph, classloading, exports/opens. |
+| **Package** | `com.example.billing.api`. | Easy to express when packages are true architectural boundaries. | Renames/moves and overmatching. |
+| **Subtype relationship** | Implements a role interface. | Focuses on capability. | Can become too broad if the interface is multi-purpose. |
+| **Join-point kind** | Method execution only. | Prevents confusing call with execution or field access. | Engine support varies. |
+| **Dynamic context** | Inside logical `checkout()` flow. | Tied to the ongoing operation. | Async, nesting, `ThreadLocal`/context propagation. |
+| **Tenant/request policy** | Tenant authenticated at trusted entrypoint. | Context-aware. | Do not take security context from untrusted markers/headers. |
 
-### 3.1. Type-level scope không đồng nghĩa per-instance aspect scope
+### 3.1. Type-Level Scope Does Not Mean Per-Instance Aspect Scope
 
-Một type được đánh dấu `@BusinessBoundary` nghĩa là selector nhận diện một **loại API**; nó không có nghĩa mỗi object của type tạo ra một aspect instance mới. Việc aspect state là singleton/per-target/per-flow/per-invocation là **instantiation model** độc lập.
+A type marked `@BusinessBoundary` means the selector recognizes a **kind of API**; it does not mean every object of that type spawns a new aspect instance. Whether aspect state is singleton/per-target/per-flow/per-invocation is an independent **instantiation model**.
 
-### 3.2. Package scope cần bằng chứng kiến trúc
+### 3.2. Package Scope Needs Architectural Evidence
 
-`com.example.billing.*` có thể là chính sách hợp lý nếu package được quản trị như boundary và có architecture tests. Nhưng nếu package chỉ là nơi tiện để lưu file, dùng nó làm security/audit boundary có thể giòn. Khi class bị di chuyển, cần regression test chứng minh matched set không đổi hoặc đổi có chủ đích.
+`com.example.billing.*` can be a sound policy if the package is governed as a boundary with architecture tests. However, if packages are merely convenient folders, using them as security/audit boundaries is brittle. When classes move, regression tests are needed to prove the matched set stayed unchanged or changed intentionally.
 
-### 3.3. Module scope khác Java package name
+### 3.3. Module Scope Differs from Java Package Names
 
-Java module system có thể kiểm soát exports/opens, còn package là namespace. Một matcher nhìn package có thể vẫn nhận tên type, nhưng reflection/bytecode weaving có thể chịu module access limitations. **“Khớp tên”** và **“có thể thực thi advice”** là hai điều khác nhau.
+The Java module system controls `exports`/`opens`, whereas packages are namespaces. A matcher looking at packages may still see type names, yet reflection/bytecode weaving can hit module access limits. **"Matching a name"** and **"being able to execute advice"** are two different things.
 
-## 4. Marker tường minh là một contract, không phải phép màu
+## 4. Explicit Markers Are a Contract, Not Magic
 
-Một marker `@ObservedOperation` trả lời “developer **muốn** operation này được đo”. Nó không tự nói:
-- Method có an toàn để retry không?
-- Có được phép ghi toàn bộ arguments không?
-- Authorization đã thực sự diễn ra ở trusted boundary chưa?
-- Method là synchronous hay async?
-- Một call qua proxy có đi tới method được marked không?
-- Annotations có được đặt đúng nơi engine lookup không?
-- Log sink fail thì có được làm business call fail không?
+An `@ObservedOperation` marker answers "the developer **wants** this operation measured." It does not tell you:
+- Is the method safe to retry?
+- Is logging all arguments permitted?
+- Did authorization actually occur at a trusted boundary?
+- Is the method synchronous or async?
+- Do calls via proxy reach the marked method?
+- Are annotations placed where the engine looks them up?
+- If the log sink fails, may it fail the business call?
 
-### 4.1. Marker nên có một ý nghĩa hẹp
+### 4.1. Markers Should Have Narrow Meaning
 
-Nếu marker `@Managed` đồng thời bật tracing, cache, retry, masking, transaction và audit, thêm annotation tại một method mới có thể kích hoạt rất nhiều side effects. Hãy ưu tiên một vocabulary riêng cho từng policy:
+If a `@Managed` marker simultaneously enables tracing, caching, retries, masking, transactions, and audits, adding the annotation to a new method triggers many side effects at once. Prefer a dedicated vocabulary per policy:
 - `@ObservedOperation`: observation.
-- `@AuditedMutation`: event audit theo hợp đồng.
-- `@RetryAllowed`: chỉ khi operation được xác nhận idempotent/eligible.
-- `@Sensitive`: policy xử lý thông tin cần masking.
+- `@AuditedMutation`: audit event per contract.
+- `@RetryAllowed`: only when the operation is confirmed idempotent/eligible.
+- `@Sensitive`: policy handling data needing masking.
 
-Những tên trên là ví dụ thiết kế, không phải API chuẩn AOP. Marker **phải có documentation và tests** cho semantics cụ thể.
+These names are design examples, not standard AOP APIs. Markers **must have documentation and tests** for their exact semantics.
 
-### 4.2. Marker có thể là class-level hoặc method-level
+### 4.2. Markers Can Be Class-Level or Method-Level
 
-- **Class-level:** mọi operations của một type có thể được xem là candidates. Dễ quản trị theo role nhưng có nguy cơ quá rộng.
-- **Method-level:** developer chọn từng operation. Granular hơn nhưng có rủi ro quên đánh dấu.
-- **Parameter-level:** hữu ích cho masking/binding argument metadata, nhưng không tự có nghĩa cả method được chọn.
-- **Type-use annotation:** mô tả kiểu sử dụng tại vị trí hợp lệ, không nhất thiết là một join-point selector.
+- **Class-level:** all operations of a type may be considered candidates. Easy to govern by role, yet risks being too broad.
+- **Method-level:** developers opt in individual operations. More granular, yet risks forgetting to annotate.
+- **Parameter-level:** useful for masking/binding argument metadata, though it does not select the whole method automatically.
+- **Type-use annotation:** describes the type used at a valid site, not necessarily a join-point selector.
 
-Nếu muốn cả type và method xác nhận, có thể dùng hai markers: ví dụ `@BusinessBoundary` ở interface, `@ObservedOperation` ở method. Đây chính là mẫu **AND** trong bài.
+If you want both type and method confirmation, you can use two markers: e.g., `@BusinessBoundary` on the interface, `@ObservedOperation` on the method. That is the **AND** pattern in this lesson.
 
-### 4.3. Marker thiếu có phải fail-closed?
+### 4.3. Must Missing Markers Fail Closed?
 
-Phụ thuộc concern:
-- Metrics optional: thiếu marker có thể chỉ dẫn tới không đo, nhưng phải phát hiện bằng coverage test.
-- Audit bắt buộc: thiếu marker có thể là vi phạm hợp đồng nghiêm trọng; cần lint/test hoặc đặt enforcement ở trusted owner.
-- Authorization: tuyệt đối không coi sự có mặt của marker là **toàn bộ** trust boundary. Caller có thể đi đường bypass interceptor.
+Depends on the concern:
+- Optional metrics: missing a marker may simply omit measurement, though coverage tests should catch it.
+- Mandatory audit: missing a marker can be a severe contract breach; lint/tests or enforcement by a trusted owner is needed.
+- Authorization: never treat the marker's presence as the **entire** trust boundary. Callers might take paths bypassing the interceptor.
 
-Marker mang **intent**, không thay domain/security invariants.
+Markers carry **intent**, not replacements for domain/security invariants.
 
-## 5. Java annotation: Retention, Target, Inherited và metadata lookup
+## 5. Java Annotations: Retention, Target, Inherited, and Metadata Lookup
 
-Khi chọn theo **marker AND phạm vi**, không chỉ hỏi “có annotation không?” mà phải định nghĩa rõ **marker nằm ở đâu** và **scope được đánh giá trên type nào**. Nếu hai phép tra cứu dùng hai declaration khác nhau, phép giao `M ∩ S` có thể chọn sai tập join point.
+When selecting by **marker AND scope**, do not only ask "is the annotation present?" — define clearly **where the marker sits** and **on which type scope is evaluated**. If the two lookups inspect different declarations, the intersection `M ∩ S` can select the wrong set of join points.
 
-| Quy tắc | Câu hỏi cần quyết định cho phép giao marker/scope |
+| Rule | Question to Decide for Marker/Scope Intersection |
 | --- | --- |
-| `RetentionPolicy` | Matcher chạy bằng reflection (`RUNTIME`) hay dùng source/classfile ở bước weaving? |
-| `@Target` | Marker đặt trên method, type hay parameter? Scope marker có cùng cấp với operation marker không? |
-| `@Inherited` | Có dựa vào superclass type không? **Không** tự thừa kế method/interface annotations. |
-| Method lookup | Proxy cung cấp `Method` trên interface hay execution matcher thấy implementation method? |
-| Repeatable/meta markers | Consumer có chủ động unpack repeatable annotations và tìm meta-annotations không? |
+| `RetentionPolicy` | Does the matcher run via reflection (`RUNTIME`) or use source/classfiles at weaving time? |
+| `@Target` | Is the marker on method, type, or parameter? Is the scope marker at the same level as the operation marker? |
+| `@Inherited` | Does it rely on a superclass type? Does **not** auto-inherit method/interface annotations. |
+| Method lookup | Does the proxy provide an interface `Method` or does an execution matcher see the implementation method? |
+| Repeatable/meta markers | Does the consumer actively unpack repeatable annotations and search meta-annotations? |
 
-Ví dụ, nếu `@ObservedOperation` đặt ở **interface method** nhưng matcher chỉ kiểm `implementationMethod.isAnnotationPresent(...)`, giá trị “marker” có thể false dù use case được đánh dấu đúng contract. Cần quy định và test **interface → implementation lookup** theo chiều đã chọn; Java reflection không tự merge một bộ annotation duy nhất của mọi interface, superclass và override. Tương tự, một type-level scope marker đặt trên interface không tự thành annotation trên concrete implementation.
+For instance, if `@ObservedOperation` is placed on an **interface method** yet the matcher only checks `implementationMethod.isAnnotationPresent(...)`, the "marker" check can evaluate to false even though the use case was annotated per contract. Specify and test **interface → implementation lookup** in the chosen direction; Java reflection does not auto-merge a unified annotation set across all interfaces, superclasses, and overrides. Similarly, a type-level scope marker on an interface does not automatically become an annotation on the concrete implementation.
 
-**Thiết kế thực tế:** chốt method đang xét, resolve marker + scope thành hai giá trị Boolean theo cùng một chính sách metadata, sau đó áp `AND` (và exclusions) có kiểm thử. Không đánh đồng annotation hợp lệ với **coverage** của AOP engine; dù điều kiện đúng, lời gọi direct target vẫn có thể bypass một delegation proxy.
+**Practical design:** pinpoint the method under consideration, resolve marker + scope into two Booleans under the same metadata policy, then apply `AND` (and exclusions) with tests. Do not equate valid annotations with AOP engine **coverage**; even when the condition is true, direct target calls can still bypass a delegation proxy.
 
-## 6. Kết hợp Boolean: AND, OR, NOT cho pointcut
+## 6. Boolean Combinations: AND, OR, NOT for Pointcuts
 
-Mô hình:
+Model:
 
 ~~~text
-# Giả mã, không phải cú pháp chuẩn của một AOP engine.
+# Pseudocode, not standard syntax of any specific AOP engine.
 select(
     isMethodExecution
     AND hasMarker(ObservedOperation)
@@ -185,16 +185,16 @@ select(
 )
 ~~~
 
-### 6.1. Các trường hợp sử dụng
+### 6.1. Use Cases
 
-- **AND:** chỉ chọn method được annotated **và** thuộc approved boundary.
-- **OR:** chấp nhận một trong các scopes đã được công bố, ví dụ `BillingApi OR ShippingApi`.
-- **NOT:** loại một method/role đặc biệt, ví dụ `healthCheck` hoặc `TelemetryExporter`.
-- **Context predicate:** chỉ kích hoạt khi có một flow context hợp lệ, theo khả năng engine.
+- **AND:** select only methods that are annotated **and** inside the approved boundary.
+- **OR:** accept any of the published scopes, e.g. `BillingApi OR ShippingApi`.
+- **NOT:** exclude a specific method/role, e.g. `healthCheck` or `TelemetryExporter`.
+- **Context predicate:** activate only when a valid flow context exists, per engine capabilities.
 
-### 6.2. Dấu ngoặc rất quan trọng
+### 6.2. Parentheses Matter Greatly
 
-Hai công thức này không tương đương:
+These two formulas are not equivalent:
 
 ~~~text
 (MARKED AND BILLING) OR SHIPPING
@@ -202,34 +202,34 @@ Hai công thức này không tương đương:
 MARKED AND (BILLING OR SHIPPING)
 ~~~
 
-Công thức đầu **chọn mọi method trong SHIPPING** dù không marked; công thức thứ hai đòi marker ở cả hai scopes. Một selector bị sai thứ tự `AND/OR` có thể gây **overmatching** nghiêm trọng.
+The first formula **selects every method in SHIPPING** even if unmarked; the second requires the marker in both scopes. A selector with mistaken `AND/OR` precedence can cause severe **overmatching**.
 
-Vì cú pháp và precedence của các pointcut languages khác nhau, hãy dùng grouping tường minh và viết tests cho cả positive/negative cases, không rely vào trí nhớ về precedence.
+Because syntax and precedence vary across pointcut languages, use explicit grouping and write both positive/negative tests instead of relying on memory about precedence.
 
-### 6.3. Overmatching và undermatching đều nguy hiểm
+### 6.3. Both Overmatching and Undermatching Are Dangerous
 
-- **Overmatching:** một retry advice áp vào command không idempotent; logging đọc secrets; transaction scope mở sai.
-- **Undermatching:** telemetry thiếu, audit bắt buộc không được emit, authorization policy bị bypass nếu đây là nơi duy nhất enforce.
-- **Matching sai đơn vị:** metrics tưởng đo một logical operation nhưng thực tế đếm helper attempts; async task success bị ghi khi method return stage.
+- **Overmatching:** retry advice applied to non-idempotent commands; logging reading secrets; transaction scopes opening wrongly.
+- **Undermatching:** missing telemetry, mandatory audits not emitted, authorization policies bypassed if this is the sole enforcement point.
+- **Matching the wrong unit:** metrics meant to measure one logical operation actually counting helper attempts; async task success recorded when the method returns a stage.
 
-Định nghĩa **đơn vị quan sát** trước khi hoàn thiện selector.
+Define the **unit of observation** before finalizing the selector.
 
-## 7. Ví dụ Java 17 runnable: method marker AND interface scope
+## 7. Runnable Java 17 Example: Method Marker AND Interface Scope
 
-Ví dụ này cho thấy cách tổ hợp hai dấu hiệu selection trên **JDK dynamic proxy**. Nó là ví dụ về **AOP-like interception** trong Java thuần, không mô phỏng mọi kiểu weaving.
+This example demonstrates combining two selection signals on a **JDK dynamic proxy**. It is an example of **AOP-like interception** in plain Java, not simulating every weaving style.
 
-Điều kiện để ghi `ADVICE` là:
-1. Interface view truyền vào proxy có `@BusinessArea` ở **type level**.
-2. Interface method có `@ObservedOperation` ở **method level**.
+Conditions for recording `ADVICE`:
+1. The interface view passed to the proxy has `@BusinessArea` at the **type level**.
+2. The interface method has `@ObservedOperation` at the **method level**.
 
-Chúng ta chuẩn bị ba test cases:
-- `BillingApi.charge`: **marker có + scope có**, được quan sát.
-- `BillingApi.health`: **marker không + scope có**, không được quan sát.
-- `InternalApi.cleanup`: **marker có + scope không**, không được quan sát.
+We prepare three test cases:
+- `BillingApi.charge`: **marker yes + scope yes**, observed.
+- `BillingApi.health`: **marker no + scope yes**, not observed.
+- `InternalApi.cleanup`: **marker yes + scope no**, not observed.
 
-Thêm một lỗi target `charge("BAD")` để kiểm tra marker logic vẫn áp trên failure path và handler truyền lại exception gốc.
+We also add a target failure `charge("BAD")` to verify marker logic still applies on the failure path and the handler forwards the original exception.
 
-Tạo file **`MarkerScopeDemo.java`**:
+Create the file **`MarkerScopeDemo.java`**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -367,14 +367,14 @@ public class MarkerScopeDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac MarkerScopeDemo.java
 java MarkerScopeDemo
 ~~~
 
-**Stdout kỳ vọng, đúng thứ tự:**
+**Expected stdout, in exact order:**
 
 ~~~text
 ADVICE before charge
@@ -392,58 +392,58 @@ ERROR=bad id
 SELECTED=2
 ~~~
 
-### 7.1. Vì sao `charge("A")` được chọn?
+### 7.1. Why Is `charge("A")` Selected?
 
-`observed(BillingApi.class,...)` xác nhận `BillingApi` có `@BusinessArea` nên `inScope=true`. Khi client gọi `billing.charge("A")`, JDK proxy handler nhận interface `Method` có `@ObservedOperation`, nên `selected=true`. Handler tăng `matches`, in dòng before, gọi target, rồi in after. Caller nhận đúng `PAID:A`.
+`observed(BillingApi.class,...)` confirms `BillingApi` has `@BusinessArea`, so `inScope=true`. When the client calls `billing.charge("A")`, the JDK proxy handler receives the interface `Method` carrying `@ObservedOperation`, so `selected=true`. The handler increments `matches`, prints the before line, invokes the target, and prints after. The caller receives `PAID:A`.
 
-Không có điều kiện nào dựa vào tên package/concrete class `BillingTarget`; đối tượng mới implement `BillingApi` có thể đi qua cùng policy của factory nếu giữ hợp đồng interface ấy.
+Nothing relies on package names or concrete class `BillingTarget`; a new object implementing `BillingApi` passes through the same factory policy as long as it preserves that interface contract.
 
-### 7.2. Vì sao `health()` bị loại dù cùng scope?
+### 7.2. Why Is `health()` Excluded Despite Being in Scope?
 
-`BillingApi` ở trong scope, nhưng method `health` **không có marker**. `inScope && marked` là false. Proxy vẫn **delegate bình thường** tới target, in `TARGET health`, nhưng không có dòng advice. Đây là negative case chứng minh **scope đơn lẻ không đủ**.
+`BillingApi` is in scope, yet the `health` method **has no marker**. `inScope && marked` is false. The proxy still **delegates normally** to the target, printing `TARGET health`, without any advice lines. This is a negative test proving **scope alone is not enough**.
 
-### 7.3. Vì sao `cleanup()` bị loại dù có marker?
+### 7.3. Why Is `cleanup()` Excluded Despite Having the Marker?
 
-`InternalApi.cleanup` có marker, nhưng `InternalApi` **không** có `@BusinessArea`. Vì thế `inScope=false`; dù method được annotated, `selected=false`. Target vẫn chạy, nhưng không có instrumentation. Đây là negative case chứng minh **marker đơn lẻ không đủ**.
+`InternalApi.cleanup` has the marker, yet `InternalApi` **lacks** `@BusinessArea`. Thus `inScope=false`; even though the method is annotated, `selected=false`. The target still runs, but without instrumentation. This is a negative test proving **marker alone is not enough**.
 
-### 7.4. Vì sao `SELECTED=2`?
+### 7.4. Why Is `SELECTED=2`?
 
-Có hai invocations được chọn: `billing.charge("A")` và `billing.charge("BAD")`. `health()` và `internal.cleanup()` không được chọn. Bộ đếm tăng **trước** khi gọi target, nên nó phản ánh **attempted selected calls**, không phải số lần thành công.
+Two invocations were selected: `billing.charge("A")` and `billing.charge("BAD")`. `health()` and `internal.cleanup()` were not selected. The counter increments **before** calling the target, so it reflects **attempted selected calls**, not successful completions.
 
-Muốn phân biệt success và failure, dùng counters riêng trong đường return/throw, đặt policy đo rõ theo business logic.
+To distinguish successes from failures, use separate counters on the return/throw paths and set clear measurement policies per business logic.
 
-### 7.5. Lỗi từ target có còn nguyên loại không?
+### 7.5. Does the Target Error Preserve Its Type?
 
-Khi target ném `IllegalArgumentException("bad id")`, reflective `Method.invoke` bọc exception trong `InvocationTargetException`. Handler lấy cause, in log failure rồi `throw cause`, nên caller bắt được `IllegalArgumentException`. Điều kiện selection không thay hợp đồng lỗi của target.
+When the target throws `IllegalArgumentException("bad id")`, reflective `Method.invoke` wraps the exception in `InvocationTargetException`. The handler extracts the cause, prints the failure log, and `throw cause`, so the caller catches `IllegalArgumentException`. Selection conditions do not alter the target's error contract.
 
-### 7.6. Code này giới hạn được điều gì?
+### 7.6. What Are the Limits of This Code?
 
-Nó giới hạn **instrumentation ở interface proxy boundary**, không thay class `BillingTarget` hay `InternalTarget`. Nếu caller giữ target và gọi trực tiếp, handler không chạy. Nếu target tự gọi `this.charge(...)`, invocation ấy cũng không bắt buộc đi qua proxy. Nó không dùng bytecode weaving hay pointcut DSL của một AOP engine.
+It restricts **instrumentation to the interface proxy boundary**, without modifying `BillingTarget` or `InternalTarget`. If a caller holds the target and calls it directly, the handler does not run. If the target calls `this.charge(...)`, that invocation also does not automatically go through the proxy. It does not use bytecode weaving or an AOP engine's pointcut DSL.
 
-### 7.7. Những giả định quan trọng của demo
+### 7.7. Key Assumptions of the Demo
 
-- Chỉ có một interface trong mỗi proxy, nên method-resolution không có ambiguity do duplicated methods từ nhiều interfaces.
-- Annotation lookup cố ý chỉ đọc **declaration trên interface** được pass vào `observed`, không merge implementation annotations.
-- `BillingApi` và `InternalApi` là public nested interfaces, `@BusinessArea` và `@ObservedOperation` có runtime retention.
-- `Object.equals/hashCode/toString` được xử lý theo **identity của proxy**; đó là một policy ví dụ, không đồng nghĩa target/proxy có cùng identity.
-- `selectedCount` dùng `AtomicInteger`, phù hợp aggregate count nếu nhiều threads gọi proxy. Target tự nó vẫn có thể không thread-safe trong tình huống khác.
-- `method.invoke` còn có thể ném một số lỗi khác ngoài `InvocationTargetException`, ví dụ lỗi access/argument setup; code tập trung vào exceptions từ business target.
-- Code không tự enforce authorization, audit persistence, retries, transactions hoặc async completion.
-- Một marker type không tự trở thành một aspect instance scope; `inScope` là Boolean captured trong factory per view, không phải task context.
-- Không chứng minh mọi engine có cùng annotation inheritance hoặc pointcut syntax.
+- Each proxy has only one interface, so method resolution has no ambiguity from duplicate methods across multiple interfaces.
+- Annotation lookup intentionally reads only **declarations on the interface** passed to `observed`, without merging implementation annotations.
+- `BillingApi` and `InternalApi` are public nested interfaces, and `@BusinessArea` and `@ObservedOperation` have runtime retention.
+- `Object.equals/hashCode/toString` are handled by **proxy identity**; that is an example policy and does not mean target and proxy share the same identity.
+- `selectedCount` uses `AtomicInteger`, suitable for aggregate counting if multiple threads invoke the proxy. The target itself may still not be thread-safe in other situations.
+- `method.invoke` can throw errors other than `InvocationTargetException`, such as access/argument-setup errors; the code focuses on exceptions from the business target.
+- The code does not enforce authorization, durable audits, retries, transactions, or async completion.
+- A marker type does not become an aspect instance scope; `inScope` is a Boolean captured in the factory per view, not a task context.
+- It does not prove every engine shares the same annotation inheritance or pointcut syntax.
 
-## 8. Thiết kế ranh giới theo interface vs theo package
+## 8. Designing Boundaries by Interface vs by Package
 
-Ở ví dụ, scope là marker trên `BillingApi`. Một dự án khác có thể giới hạn theo package hoặc module đã được kiến trúc hóa:
+In the example, scope is a marker on `BillingApi`. Another project might restrict by architecturally governed packages or modules:
 
 ~~~text
-# Giả mã
+# Pseudocode
 hasMethodMarker(ObservedOperation)
 AND declaredInModule("billing-api")
 AND isSupportedMethodExecution()
 ~~~
 
-Nếu concern áp vào nhiều modules, có thể dùng:
+If the concern applies across multiple modules, you can use:
 
 ~~~text
 hasMethodMarker(ObservedOperation)
@@ -454,138 +454,138 @@ AND (
 AND NOT isTelemetryInfrastructure()
 ~~~
 
-### 8.1. Khi package-based scope hợp lý
+### 8.1. When Package-Based Scope Makes Sense
 
-Nếu `com.acme.billing.api` là namespace được review như public boundary, có architecture tests ngăn implementation code lọt vào, scope theo package có thể có ý nghĩa bền vững. Nhưng cần:
-- Quy tắc package ownership rõ.
-- Test rename/move.
-- Kiểm include/exclude trên subpackages.
-- Không coi package matching là authorization boundary.
-- Lưu ý class/module loader khi runtime introspection.
+If `com.acme.billing.api` is a namespace reviewed as a public boundary with architecture tests preventing implementation code from leaking in, package-based scope can be durable. However, you need:
+- Clear package ownership rules.
+- Rename/move tests.
+- Include/exclude checks on subpackages.
+- Not treating package matching as an authorization boundary.
+- Attention to class/module loaders during runtime introspection.
 
-### 8.2. Khi interface-based scope hợp lý
+### 8.2. When Interface-Based Scope Makes Sense
 
-Nếu nhiều concrete implementations thay đổi thường xuyên nhưng cùng một `BillingApi`, type role được compiler kiểm có thể ổn định hơn tên implementation package. Mark `BillingApi` thay vì từng concrete class giúp tách semantic intent khỏi công cụ xây dựng implementation.
+If concrete implementations change often while sharing `BillingApi`, a compiler-checked type role can be more stable than implementation package names. Marking `BillingApi` instead of each concrete class decouples semantic intent from how implementations are built.
 
-### 8.3. Khi type marker trên implementation phù hợp
+### 8.3. When a Type Marker on the Implementation Fits
 
-Nếu concern chỉ áp vào một số implementation dù chúng cùng interface, marker trên **implementation class** có thể phù hợp. Nhưng selection rule phải tra class của target một cách tường minh; nếu handler chỉ xét `view.isAnnotationPresent`, annotation trên implementation không được tự nhìn thấy.
+If a concern applies only to certain implementations even though they share an interface, a marker on the **implementation class** may fit. However, the selection rule must explicitly inspect the target's class; if the handler only checks `view.isAnnotationPresent`, annotations on implementations will not be seen automatically.
 
-Không có “annotation ở mọi nơi đều tự merge”; cần chọn **source of truth**.
+There is no "annotations everywhere auto-merge"; choose a **source of truth**.
 
-### 8.4. Không suy equality của các scopes
+### 8.4. Do Not Assume Scopes Are Equivalent
 
-Một object có thể implements `BillingApi` nhưng được dùng bên ngoài workflow billing. Type scope dựa interface sẽ vẫn chọn nó trong mọi proxy call tương ứng. Nếu policy thực sự phụ thuộc **dynamic context**, thêm một điều kiện context có vòng đời rõ, không hi vọng type annotation tự phản ánh caller đang chạy trong flow nào.
+An object may implement `BillingApi` yet be used outside the billing workflow. An interface-based type scope will still select it on every corresponding proxy call. If policy actually depends on **dynamic context**, add a context condition with a clear lifecycle rather than hoping a type annotation reflects which flow the caller is running in.
 
-## 9. Phân biệt static scope và runtime context scope
+## 9. Distinguishing Static Scope from Runtime Context Scope
 
-**Static scope** thường là điều kiện về khai báo/type/module/package, có thể được quyết định khi build/load hoặc proxy creation. **Dynamic scope** dựa vào execution context như active business flow, principal đã xác thực hoặc trạng thái runtime.
+**Static scope** is typically a condition on declarations/types/modules/packages, decidable at build/load time or proxy creation. **Dynamic scope** relies on execution context such as an active business flow, authenticated principal, or runtime state.
 
-Ví dụ:
+Example:
 
 ~~~text
-# Giả mã
+# Pseudocode
 methodMarked(ObservedOperation)
 AND inOwnedBillingModule()
 AND inControlFlow(CheckoutOperation)
 ~~~
 
-Ở đây:
-1. Marker biểu thị một operation có thể được quan sát.
-2. Module/type scope chặn những code không thuộc billing.
-3. Dynamic flow predicate cho phép chỉ những lần gọi nằm trong checkout scope.
+Here:
+1. The marker indicates an observable operation.
+2. Module/type scope blocks non-billing code.
+3. The dynamic flow predicate allows only calls inside the checkout scope.
 
-### 9.1. Dynamic scope có thể vượt thread boundaries?
+### 9.1. Can Dynamic Scope Cross Thread Boundaries?
 
-Một synchronous control-flow scope dựa call stack không nhất thiết tự sống qua `CompletableFuture` và executor. Nếu một logical request tiếp tục ở thread khác, phải có explicit context propagation hoặc tính năng của engine được thiết kế cho async.
+A synchronous control-flow scope based on the call stack does not automatically survive across `CompletableFuture` and executors. If a logical request continues on another thread, explicit context propagation or engine features designed for async are needed.
 
-### 9.2. ThreadLocal không đồng nghĩa logical request
+### 9.2. `ThreadLocal` Does Not Mean Logical Request
 
-Nếu dùng `ThreadLocal` lưu current flow, cần restore/remove bằng `try/finally`; thread pool có thể reuse thread cho request khác. Với nested contexts, chỉ `remove()` ở inner scope có thể làm mất outer context; dùng stack hoặc lưu previous value. Với async tasks, capture immutable snapshot và restore ở worker.
+If using `ThreadLocal` to store the current flow, restore/remove it in `try/finally`; thread pools reuse threads across different requests. With nested contexts, simply calling `remove()` in the inner scope can wipe out the outer context; use a stack or save the previous value. For async tasks, capture an immutable snapshot and restore it on the worker.
 
-### 9.3. Dynamic runtime predicate có race không?
+### 9.3. Can Dynamic Runtime Predicates Have Races?
 
-Nếu policy phụ thuộc mutable shared state như `currentTenant` trong singleton aspect, hai requests có thể ghi đè. Dữ liệu từng invocation phải đúng scope; bảo mật/authorization cần trusted source. Đừng đưa input chưa xác thực vào context rồi coi nó là bằng chứng quyền.
+If policy depends on mutable shared state like `currentTenant` in a singleton aspect, two requests can overwrite each other. Per-invocation data must be properly scoped; security/authorization requires a trusted source. Do not put unauthenticated input into context and treat it as proof of privilege.
 
-### 9.4. Đo đúng thời điểm
+### 9.4. Measuring at the Right Moment
 
-Một around advice chọn method `submitAsync` có thể return `CompletionStage` ngay. Điều kiện match quyết định một **method invocation**, không tự nghĩa completion của stage đã thành công. Nếu concern cần đo task outcome, phải hook completion theo hợp đồng và xử lý cancellation/error/ownership phù hợp.
+An around advice selecting `submitAsync` may return `CompletionStage` immediately. The match condition governs a **method invocation**, not whether the stage completed successfully. If the concern needs to measure task outcomes, hook completion per contract and handle cancellation/error/ownership appropriately.
 
-## 10. Join-point kind: cần giới hạn cả loại điểm được can thiệp
+## 10. Join-Point Kind: Also Restrict the Kind of Intercepted Point
 
-Marker và scope không đủ nếu chúng chọn sai **loại join point**.
+Marker and scope are not enough if they select the wrong **kind of join point**.
 
-Một số mô hình AOP phân biệt:
-- **Call:** điểm mã gọi method.
-- **Execution:** điểm method body thực hiện.
-- **Constructor/initialization:** theo khả năng engine.
-- **Field get/set:** theo khả năng engine.
-- **Handler/exception-related:** theo khả năng engine.
+Some AOP models distinguish:
+- **Call:** the code site calling the method.
+- **Execution:** when the method body runs.
+- **Constructor/initialization:** per engine capabilities.
+- **Field get/set:** per engine capabilities.
+- **Handler/exception-related:** per engine capabilities.
 
-Nếu marker ở method, nó được dùng để chọn **call** hay **execution**? Một engine có thể nhìn interface method tại proxy call; một weaver có thể nhìn implementation execution; một reflection-based interception có metadata khác.
+If a marker is on a method, is it used to select **call** or **execution**? One engine may inspect the interface method at a proxy call; a weaver may inspect implementation execution; reflection-based interception has different metadata.
 
-### 10.1. Bao gồm root hay descendants?
+### 10.1. Include Only the Root or Descendants Too?
 
-Nếu marker chỉ ở root `checkout()`, chọn call/execution của root khác chọn mọi methods trong dynamic flow bên dưới root. Điều kiện `within checkout cflow` cần support riêng, không phải annotation `@ObservedOperation` tự làm mọi descendants mang marker.
+If the marker is only on root `checkout()`, selecting calls/executions of the root differs from selecting all methods in the dynamic flow beneath the root. A `within checkout cflow` condition needs separate support; an `@ObservedOperation` annotation does not automatically mark all descendants.
 
-### 10.2. Không match ngoài supported set
+### 10.2. No Matching Outside the Supported Set
 
-Nếu một selector trông đúng nhưng engine không intercept `private`, `static`, `final`, constructors hoặc direct field reads theo mô hình hiện tại, advice không thể tự chạy ở đó. Thay đổi marker không biến một join point không được hỗ trợ thành được hỗ trợ.
+If a selector looks right yet the engine does not intercept `private`, `static`, `final`, constructors, or direct field reads under the current model, advice cannot run there automatically. Changing a marker does not turn an unsupported join point into a supported one.
 
-### 10.3. Proxy và weaving có khả năng khác
+### 10.3. Proxies and Weaving Have Different Capabilities
 
-JDK interface proxy chỉ xử lý method invocations thông qua proxy interface; source/bytecode weaving có thể thấy những join-point kinds khác tùy engine. Phải dựa vào artifact cuối và documentation của công cụ, không suy từ một demo proxy cho mọi weaving strategy.
+JDK interface proxies only handle method invocations passing through the proxy interface; source/bytecode weaving can see other join-point kinds depending on the engine. Rely on final artifacts and tool documentation rather than extrapolating from a proxy demo to all weaving strategies.
 
-## 11. Tránh scope quá rộng: quan sát thôi cũng có chi phí
+## 11. Avoiding Overly Broad Scope: Even Observation Has a Cost
 
-Một marker trên method nội bộ có thể được copy-paste lên mọi helpers. Nếu scope được khai là cả module, advice có thể được chạy dày đặc:
-- Metrics tăng cardinality.
-- Logger ghi trùng event hoặc lộ dữ liệu đầu vào.
-- Stack traces thêm nhiều frames.
-- Trace span tree trở nên nhiễu.
-- System I/O và allocation tăng.
-- Bất cứ instrumentation error nào có thể ảnh hưởng target nếu không được cô lập.
+A marker on an internal method can get copy-pasted onto all helpers. If scope is declared as an entire module, advice can run heavily:
+- Metrics grow in cardinality.
+- Loggers emit duplicate events or expose input data.
+- Stack traces gain extra frames.
+- Trace span trees become noisy.
+- System I/O and allocations increase.
+- Any instrumentation error can impact the target if not isolated.
 
-### 11.1. Positive selection cần theo đơn vị đo
+### 11.1. Positive Selection Should Match the Unit of Measurement
 
-Nếu muốn đếm **logical business operations**, marker nên ở public use-case boundary. Nếu muốn đếm **storage attempts**, marker nên ở attempt boundary. Đừng đặt cả hai cùng một event name mà không phân biệt.
+If wanting to count **logical business operations**, the marker belongs at the public use-case boundary. If wanting to count **storage attempts**, the marker belongs at the attempt boundary. Do not give both the same event name without distinguishing them.
 
-### 11.2. Negative exclusions nên là hợp đồng
+### 11.2. Negative Exclusions Should Be Contractual
 
-Ví dụ một module telemetry có method `exportMetrics()` có marker do dùng chung helper annotations, nhưng aspect logging `exportMetrics()` lại gọi chính exporter có thể recursion. Exclude module/type infrastructure một cách tường minh, hoặc đặt marker semantics đủ hẹp để instrumentation methods không là candidates.
+For example, a telemetry module has `exportMetrics()` marked due to shared helper annotations, yet an aspect logging `exportMetrics()` calls the exporter itself, risking recursion. Exclude infrastructure modules/types explicitly, or keep marker semantics narrow enough that instrumentation methods are not candidates.
 
-### 11.3. Exclusion theo tên helper có thể giòn
+### 11.3. Excluding by Helper Name Can Be Brittle
 
-`NOT *Helper` dựa naming convention có thể bỏ nhầm một business operation. Tốt hơn là có interface/tag `InstrumentationInfrastructure` hoặc thuộc tính module ownership được công bố. Nếu vẫn dùng tên/package, quản trị refactor và có negative tests.
+`NOT *Helper` based on naming conventions can accidentally skip a business operation. Better to have an `InstrumentationInfrastructure` interface/tag or published module ownership attribute. If still using names/packages, govern refactors and write negative tests.
 
-## 12. Marker không thay được authorization/security invariant
+## 12. Markers Cannot Replace Authorization/Security Invariants
 
-Một điểm đặc biệt quan trọng: **annotation chỉ là metadata**, không phải chứng chỉ quyền.
+One especially important point: **annotations are only metadata**, not privilege certificates.
 
-Giả sử `@ProtectedOperation` đánh dấu method cần quyền. Nếu implementation có một đường gọi trực tiếp bypass proxy, rule `marker && scope` không bao phủ đường đó. Nếu một developer quên marker, policy có thể không chạy. Nếu dữ liệu tenant nằm trong request header không xác thực, marker không biến giá trị ấy thành trusted principal.
+Suppose `@ProtectedOperation` marks a method requiring permission. If the implementation has a direct call path bypassing the proxy, the `marker && scope` rule does not cover that path. If a developer forgets the marker, the policy may not run. If tenant data sits in an unauthenticated request header, the marker does not turn that value into a trusted principal.
 
-### 12.1. Thiết kế fail-safe boundary
+### 12.1. Designing Fail-Safe Boundaries
 
-- Đặt security invariant tại trusted entrypoint/domain boundary phù hợp.
-- Quản trị tập protected operations bằng static analysis/contract tests.
-- Khi một operation mới được thêm, phải xác nhận authorization policy.
-- Verify direct-target/internal calls không làm bypass invariant.
-- Nếu advice có thể short-circuit, kiểm ordering với cache/fallback.
-- Không coi package name hay `@ProtectedOperation` đơn lẻ là proof of authorization.
+- Place security invariants at the appropriate trusted entrypoint/domain boundary.
+- Govern the set of protected operations with static analysis/contract tests.
+- When adding a new operation, verify its authorization policy.
+- Verify direct-target/internal calls cannot bypass invariants.
+- If advice can short-circuit, check ordering with caching/fallbacks.
+- Do not treat package names or `@ProtectedOperation` alone as proof of authorization.
 
-### 12.2. Scope không đồng nghĩa tenant isolation
+### 12.2. Scope Does Not Mean Tenant Isolation
 
-Một type `BillingApi` có thể phục vụ nhiều tenants. Type-level scope không biết mỗi caller thuộc tenant nào. Tenant/principal context phải được xác thực và propagate đúng, không lưu vào shared singleton field rồi áp cho mọi invocations.
+A `BillingApi` type can serve many tenants. Type-level scope does not know which tenant each caller belongs to. Tenant/principal context must be authenticated and propagated properly, not stored in a shared singleton field applied across all invocations.
 
-### 12.3. Audit bắt buộc khác debug logging
+### 12.3. Mandatory Audits Differ from Debug Logging
 
-Nếu audit là regulatory/business contract phải bền vững, chỉ “advice ghi log khi marker match” chưa đủ. Cần xác định event ghi ở **trước hay sau commit**, durability, error handling, idempotency và outbox/transaction boundary. Pointcut chỉ giúp chọn điểm can thiệp; nó không tự định nghĩa độ tin cậy của event.
+If auditing is a regulatory/business contract requiring durability, "advice logs when marker matches" is not enough. Specify whether events record **before or after commit**, durability, error handling, idempotency, and outbox/transaction boundaries. Pointcuts only help pick interception sites; they do not define event reliability.
 
-## 13. Khi nhiều aspects dùng chung marker và scope
+## 13. When Multiple Aspects Share the Same Marker and Scope
 
-Giả sử `@ObservedOperation` được Trace và Metrics cùng đọc. Đây thường là reuse hợp lý. Nhưng nếu thêm Retry, Cache, Audit và Authorization vào cùng matcher, side effects có thể đổi mạnh.
+Suppose `@ObservedOperation` is read by both Trace and Metrics. That is often reasonable reuse. Yet adding Retry, Cache, Audit, and Authorization onto the same matcher can drastically change side effects.
 
-Một chuỗi advice:
+An advice chain:
 
 ~~~text
 Auth(
@@ -599,73 +599,73 @@ Auth(
 )
 ~~~
 
-chỉ là sơ đồ minh họa: thứ tự thực do công cụ/hợp đồng quyết định. Với một marker `@Observed` cho mọi tầng, việc thêm một annotation có thể vô tình bật retry cho operation không idempotent.
+is merely an illustrative diagram: actual order is decided by the tool/contract. With a single `@Observed` marker for all layers, adding one annotation could accidentally enable retries on a non-idempotent operation.
 
-### 13.1. Tách vocabulary quan sát với biến đổi
+### 13.1. Separate Observation Vocabulary from Mutation
 
-- Observer: tracing/metrics/logging; lý tưởng bảo toàn result/error.
-- Transformer: cache/fallback/argument normalization; thay outcomes theo policy.
-- Executor-control: retry/timeout; có thể tăng số attempts hoặc đổi timing.
-- Enforcer: authorization/validation; có thể reject inputs.
+- Observers: tracing/metrics/logging; ideally preserve results/errors.
+- Transformers: cache/fallback/argument normalization; alter outcomes per policy.
+- Execution-controllers: retry/timeout; can increase attempts or shift timing.
+- Enforcers: authorization/validation; can reject inputs.
 
-Các loại này không nên dùng một marker “bật tất cả” mà thiếu phân biệt eligibility.
+These categories should not share a single "enable all" marker without distinguishing eligibility.
 
-### 13.2. Ordering và short-circuit
+### 13.2. Ordering and Short-Circuiting
 
-Với `Auth(Cache(Target))`, authorization có thể chạy trước cache. Với `Cache(Auth(Target))`, một cache hit có thể skip inner authorization. Do đó `MARKED && IN_SCOPE` không đảm bảo **thứ tự** hoặc **độ phủ khi advice short-circuit**.
+With `Auth(Cache(Target))`, authorization runs before caching. With `Cache(Auth(Target))`, a cache hit can skip inner authorization. Thus `MARKED && IN_SCOPE` guarantees neither **ordering** nor **coverage when advice short-circuits**.
 
-### 13.3. Return/throw contracts
+### 13.3. Return/Throw Contracts
 
-Một logging advice ở marker/scope đúng nhưng tự throw `IOException` từ log sink hoặc swallow target exception vẫn vi phạm hợp đồng quan sát. Scope đúng chỉ giải quyết **chọn đâu**, không giải quyết **làm gì**.
+A logging advice matching the right marker/scope that throws `IOException` from a log sink or swallows a target exception still violates the observation contract. Correct scope only solves **where to select**, not **what to do**.
 
-### 13.4. Logical vs attempt metrics
+### 13.4. Logical vs Attempt Metrics
 
-`Metrics(Retry(Target))` có thể đếm một logical call; `Retry(Metrics(Target))` có thể đếm mỗi attempt. Trong bài demo, `SELECTED=2` là số lần **intercepted marked-in-scope invocations** bao gồm một lỗi, không phải số success.
+`Metrics(Retry(Target))` can count one logical call; `Retry(Metrics(Target))` can count each attempt. In the demo, `SELECTED=2` is the count of **intercepted marked-in-scope invocations** including one error, not the success count.
 
-## 14. Refactor và evolution của annotations/scopes
+## 14. Refactoring and Evolution of Annotations/Scopes
 
-Giới hạn phạm vi có thể được định nghĩa bằng interface hoặc annotation thay vì tên package, nhưng **contract vẫn tiến hóa**.
+Scope restrictions can be defined via interfaces or annotations instead of package names, yet **contracts still evolve**.
 
-### 14.1. Khi đổi tên/move implementation
+### 14.1. When Renaming/Moving Implementations
 
-Nếu scope được neo vào `BillingApi`, một implementation mới vẫn được chọn khi caller dùng đúng interface proxy. Đây là ưu điểm của semantic boundary. Nhưng một implementation method mới không nằm trong interface sẽ không tự được proxy expose.
+If scope is anchored to `BillingApi`, a new implementation is still selected when callers use the right interface proxy. This is an advantage of semantic boundaries. However, a new implementation method absent from the interface is not automatically exposed by the proxy.
 
-### 14.2. Khi chuyển marker
+### 14.2. When Moving Markers
 
-Chuyển `@ObservedOperation` từ interface method sang implementation method có thể làm selector cũ mất match. Một migration cần thay metadata-resolution policy hoặc giữ annotation tương thích trong quá trình chuyển.
+Moving `@ObservedOperation` from an interface method to an implementation method can break matches for the old selector. A migration must either update the metadata-resolution policy or keep compatible annotations during transition.
 
-### 14.3. Khi đổi interface scope
+### 14.3. When Changing Interface Scope
 
-Bỏ `@BusinessArea` khỏi `BillingApi` khiến mọi method marker trong interface này không còn được chọn ở ví dụ. Đây là thay đổi hành vi của instrumentation, không phải một refactor thuần type name.
+Removing `@BusinessArea` from `BillingApi` causes all method markers in that interface to stop matching in the example. That is a behavioral change to instrumentation, not a pure type-name refactor.
 
-### 14.4. Khi thêm implementation mới
+### 14.4. When Adding a New Implementation
 
-Một contract test nên tạo implementation thứ hai cùng interface view, xác nhận các method marker vẫn được quan sát. Đổi package/name của implementation không nên vô tình làm mất matched set nếu scope không dựa tên class.
+A contract test should create a second implementation of the same interface view, confirming marked methods remain observed. Changing the implementation's package/name should not accidentally drop the matched set if scope does not rely on class names.
 
-### 14.5. Khi thêm overload
+### 14.5. When Adding Overloads
 
-Nếu thêm `charge(ChargeRequest)` mà quên marker, nó không được chọn, dù cùng tên. Điều này có thể đúng hoặc sai tùy contract. Nếu thay pointcut bằng name wildcard để “tự bắt mọi overload”, rủi ro overmatching tăng. Hãy đặt marker trên đúng declaration và test.
+If adding `charge(ChargeRequest)` and forgetting the marker, it is not selected despite sharing the name. That may be right or wrong per contract. Replacing the pointcut with a name wildcard to "auto-catch all overloads" increases overmatching risk. Put markers on exact declarations and test.
 
-### 14.6. Với generic erasure, bridge/synthetic methods
+### 14.6. Generics, Bridge, and Synthetic Methods
 
-Generics/covariant overrides có thể tạo bridge methods khi biên dịch. Một runtime matcher trên implementation `getDeclaredMethods()` có thể thấy synthetic/bridge methods; một weaver có thể match chúng theo quy tắc khác. Không mặc định một source method tương ứng một join point trong mọi toolchain. Test với generic interface implementations nếu metrics phải không trùng lặp.
+Generics/covariant overrides can generate bridge methods on compilation. A runtime matcher scanning implementation `getDeclaredMethods()` can see synthetic/bridge methods; a weaver can match them under different rules. Do not assume one source method equals one join point across every toolchain. Test with generic interface implementations if metrics must avoid double counting.
 
-## 15. Cấu trúc pointcut tái sử dụng được
+## 15. Reusable Pointcut Structure
 
-Một thiết kế bền vững thường tách **vocabulary** khỏi **implementation pattern**.
+A durable design usually separates **vocabulary** from **implementation patterns**.
 
-### 15.1. Định nghĩa terms
+### 15.1. Define Terms
 
-Ví dụ:
-- `BusinessBoundary`: API boundary do domain team công bố.
-- `ObservedOperation`: operation cần đo.
-- `ApprovedModule`: module được công cụ cho phép instrument.
-- `InfrastructureExclusion`: telemetry exporter, framework helper và setup paths cần loại.
+Examples:
+- `BusinessBoundary`: API boundary published by the domain team.
+- `ObservedOperation`: operation needing measurement.
+- `ApprovedModule`: module permitted by tooling to be instrumented.
+- `InfrastructureExclusion`: telemetry exporters, framework helpers, and setup paths to exclude.
 
-### 15.2. Biểu diễn thành selector chung
+### 15.2. Express as a Shared Selector
 
 ~~~text
-# Giả mã
+# Pseudocode
 NamedPointcut ObservedBusinessOperation =
     hasMethodMarker(ObservedOperation)
     AND hasTypeRole(BusinessBoundary)
@@ -674,343 +674,343 @@ NamedPointcut ObservedBusinessOperation =
     AND NOT isInstrumentationInfrastructure()
 ~~~
 
-Nhiều advices quan sát có thể reuse named selector, nhưng vẫn phải có **policy riêng** cho logging fields, sampling, counters và lifecycle.
+Multiple observation advices can reuse the named selector, while still having **individual policies** for logged fields, sampling, counters, and lifecycles.
 
-### 15.3. Một named pointcut không chữa được predicate sai
+### 15.3. A Named Pointcut Cannot Fix a Bad Predicate
 
-Nếu `withinApprovedModule` hiện thực bằng wildcard `*.impl.*` sai về mặt kiến trúc, đưa nó vào named pointcut chỉ tập trung hóa sự giòn. Dùng architecture tests và owner review để đảm bảo phần “scope” diễn đạt đúng nghĩa.
+If `withinApprovedModule` is implemented with an architecturally broken `*.impl.*` wildcard, putting it inside a named pointcut only centralizes fragility. Use architecture tests and owner reviews to ensure the "scope" part expresses its intended meaning.
 
-### 15.4. Quyền sở hữu
+### 15.4. Ownership
 
-Đội domain xác định operation nào là boundary; đội observability có thể quản lý marker semantics; đội platform quản lý engine/toolchain; đội security quản lý trusted authorization. Những owners cần thống nhất **thay đổi marker và scope sẽ tác động tới hệ nào**.
+The domain team defines which operations are boundaries; the observability team may manage marker semantics; the platform team manages engines/toolchains; the security team manages trusted authorization. Owners must agree on **which systems are affected by marker and scope changes**.
 
-## 16. Thứ tự ưu tiên khi áp dụng giới hạn phạm vi
+## 16. Precedence Order When Applying Scope Restrictions
 
-Một procedure có thể dùng khi review:
+A procedure to use during reviews:
 
-1. **Xác định concern:** chọn metrics, audit, retry hay security?
-2. **Xác định logical unit:** request, operation, attempt, internal call, async completion?
-3. **Chọn marker:** method/type annotation hay explicit role?
-4. **Chọn phạm vi:** stable interface, module, package được enforce hoặc dynamic scope.
-5. **Chọn join-point kind:** call/execution/other, theo engine hỗ trợ.
-6. **Chọn exclusions:** helpers, health, telemetry sinks, nested/recursive calls.
-7. **Định nghĩa lookup:** interface method vs implementation, annotation inheritance.
-8. **Định nghĩa lifecycle:** advice scope, task scope, context cleanup.
-9. **Định nghĩa order:** cache/retry/auth/metric nesting.
-10. **Định nghĩa failure policy:** target error transparency, instrumentation failures.
-11. **Test positive & negative coverage** trên artifact thực.
-12. **Quan sát drift** khi refactor/upgrade.
+1. **Identify the concern:** metrics, audit, retry, or security?
+2. **Identify the logical unit:** request, operation, attempt, internal call, async completion?
+3. **Choose the marker:** method/type annotation or explicit role?
+4. **Choose the scope:** stable interface, module, enforced package, or dynamic scope.
+5. **Choose the join-point kind:** call/execution/other, per engine support.
+6. **Choose exclusions:** helpers, health, telemetry sinks, nested/recursive calls.
+7. **Define lookup:** interface method vs implementation, annotation inheritance.
+8. **Define lifecycle:** advice scope, task scope, context cleanup.
+9. **Define order:** cache/retry/auth/metric nesting.
+10. **Define failure policy:** target error transparency, instrumentation failures.
+11. **Test positive & negative coverage** on the real artifact.
+12. **Monitor drift** across refactors/upgrades.
 
-Đừng đảo thứ tự: bắt đầu bằng một wildcard “match hết” rồi mới suy ra nó đại diện business contract nào thường dẫn đến scope không rõ.
+Do not invert the order: starting with a "match everything" wildcard and then figuring out what business contract it represents usually yields vague scopes.
 
-## 17. Ma trận test bắt buộc cho marker kết hợp scope
+## 17. Mandatory Test Matrix for Marker Combined with Scope
 
-| Test case | Marker | Scope | Kỳ vọng |
+| Test Case | Marker | Scope | Expectation |
 | --- | --- | --- | --- |
-| Business operation chuẩn | Có | Có | Được chọn; advice chạy qua đường intercept đúng. |
-| Health check trong business interface | Không | Có | Không chọn. |
-| Internal helper có annotation | Có | Không | Không chọn. |
-| External class không annotation | Không | Không | Không chọn. |
-| Thêm implementation cùng interface | Có trên interface method | Có trên interface | Giữ selection khi qua đúng proxy/view. |
-| Annotation chỉ nằm trên implementation | Có ở implementation | Tùy | Theo metadata lookup rule đã công bố. |
-| Rename package implementation | Không thay marker | Không thay scope semantic | Không đổi intended matches. |
-| Chuyển type sang module khác | Có | Thay đổi | Được review, không silently overmatch. |
-| Thêm overload chưa marked | Không ở overload | Có | Không chọn trừ policy khác. |
-| Generic bridge method | Tùy metadata | Có | Không double count ngoài contract. |
-| Direct target call | Có metadata | Có | Xác minh có/không intercept theo mechanism. |
-| Self-invocation | Có metadata | Có | Không giả định handler thấy nếu không qua proxy. |
-| Around advice skip | Có | Có | Scope/side effects và inner policy đúng. |
-| Target throw | Có | Có | Lỗi không bị nuốt; cleanup đúng. |
-| Async future fail | Có | Có | Phân biệt method-return và task-completion. |
-| Retry nhiều attempts | Có | Có | Metric đo đúng đơn vị attempt/logical call. |
-| Nested flow | Có | Có, theo flow | Không trộn context của parent/child. |
-| Reused worker thread | Có | Theo task | Context cũ không rò sang request mới. |
-| Multiple aspects | Có | Có | Ordering/side effects đúng. |
-| Untrusted caller giả marker-like data | Không liên quan Java declaration | Tùy | Không trở thành authorization. |
+| Standard business operation | Yes | Yes | Selected; advice runs via proper interception path. |
+| Health check in business interface | No | Yes | Not selected. |
+| Annotated internal helper | Yes | No | Not selected. |
+| Unannotated external class | No | No | Not selected. |
+| Add implementation of same interface | Yes on interface method | Yes on interface | Retains selection through right proxy/view. |
+| Annotation only on implementation | Yes on impl | Depends | Follows published metadata lookup rule. |
+| Rename implementation package | Marker unchanged | Scope semantics unchanged | Intended matches unchanged. |
+| Move type to another module | Yes | Changes | Reviewed, no silent overmatching. |
+| Add unmarked overload | No on overload | Yes | Not selected unless policy specifies otherwise. |
+| Generic bridge method | Depends on metadata | Yes | No double counting outside contract. |
+| Direct target call | Metadata present | Yes | Verify intercepted or not per mechanism. |
+| Self-invocation | Metadata present | Yes | Do not assume handler sees it if not via proxy. |
+| Around advice skips | Yes | Yes | Scope/side effects and inner policy accurate. |
+| Target throws | Yes | Yes | Error not swallowed; cleanup proper. |
+| Async future fails | Yes | Yes | Distinguish method return from task completion. |
+| Retried multiple attempts | Yes | Yes | Metric counts exact attempt/logical unit. |
+| Nested flow | Yes | Yes, per flow | Does not mix parent/child contexts. |
+| Reused worker thread | Yes | Per task | Old context does not leak into new request. |
+| Multiple aspects | Yes | Yes | Ordering/side effects accurate. |
+| Untrusted caller spoofing marker-like data | Unrelated to Java declaration | Depends | Never becomes authorization. |
 
-### 17.1. Positive tests không đủ
+### 17.1. Positive Tests Are Not Enough
 
-Nếu chỉ assert `billing.charge("A")` có log, matcher `selected = inScope || marked` cũng có thể pass positive test. Phải assert cả hai negative cases:
-- Có scope nhưng không marker.
-- Có marker nhưng không scope.
+If you only assert `billing.charge("A")` produces logs, a buggy matcher `selected = inScope || marked` would also pass the positive test. Assert both negative cases:
+- In scope without marker.
+- Marked without scope.
 
-Điều này phát hiện lỗi **OR thay vì AND** rất hiệu quả.
+This catches **OR instead of AND** bugs very effectively.
 
-### 17.2. Error path là một phần của selection contract
+### 17.2. Error Paths Are Part of the Selection Contract
 
-Method lỗi vẫn là một selected invocation nếu marker/scope đúng. Nếu counter định nghĩa “attempts”, nó vẫn phải đếm failure. Nếu counter định nghĩa “success”, chỉ đếm bình thường sau target completion. Không nhập nhằng hai semantics.
+A failing method is still a selected invocation if marker/scope match. If a counter is defined as "attempts," it must still count failures. If defined as "successes," increment only normally after target completion. Never blur the two semantics.
 
-### 17.3. Test metadata đúng nơi
+### 17.3. Test Metadata in the Right Place
 
-Dùng reflection/JDK proxy để xác minh interface method annotation khi đó là rule. Nếu engine match implementation method, cần fixture annotation chỉ trên interface, chỉ trên target và trên cả hai để so.
+Use reflection/JDK proxies to verify interface method annotations when that is the rule. If an engine matches implementation methods, use fixtures annotated only on interface, only on target, and on both to compare.
 
-### 17.4. Test scope thực thi
+### 17.4. Test Execution Scope
 
-Một selector Boolean tính true không tự chứng minh advice chạy. Integration tests phải gọi qua proxy hoặc woven artifact thực. Nếu security policy bắt buộc, assert cả đường direct target/internals theo trust boundary.
+A Boolean selector evaluating to true does not prove advice runs. Integration tests must invoke via the proxy or real woven artifact. If security policy is mandatory, assert direct target/internal paths too per the trust boundary.
 
-### 17.5. Test tương tác advice chain
+### 17.5. Test Advice Chain Interactions
 
-Thử một cache hit skip inner advice, một retry ném rồi thành công và một observer throws. Xác minh policy quan trọng không bị bỏ qua, side effects không bị lặp ngoài ý định, exceptions được bảo toàn.
+Test a cache hit skipping inner advice, a retry that throws then succeeds, and a throwing observer. Verify critical policies are not bypassed, side effects do not repeat unexpectedly, and exceptions are preserved.
 
-## 18. Performance và chi phí metadata selection
+## 18. Performance and Cost of Metadata Selection
 
-### 18.1. Không thể kết luận annotation matcher luôn chậm
+### 18.1. Do Not Conclude Annotation Matchers Are Always Slow
 
-Một số engines resolve pointcut ở compile/load time; một proxy interceptor khác đọc `Method.isAnnotationPresent` tại mỗi invocation; một implementation có thể cache method metadata. Overhead phụ thuộc engine, runtime, số join points, advice body, contention và allocation.
+Some engines resolve pointcuts at compile/load time; another proxy interceptor reads `Method.isAnnotationPresent` per invocation; another implementation caches method metadata. Overhead depends on the engine, runtime, join-point count, advice body, contention, and allocations.
 
-### 18.2. Càng narrow scope, càng giảm noise
+### 18.2. Narrower Scope Reduces Noise
 
-Một positive interface scope giới hạn candidates trước khi gọi advice. Điều này có thể giảm log/metric event volume, recursion và cardinality. Nhưng chỉ tối ưu khi **đúng contract**; không cắt bớt operations bắt buộc để làm biểu đồ nhẹ hơn.
+A positive interface scope restricts candidates before calling advice. This can reduce log/metric event volume, recursion, and cardinality. Optimize only when **faithful to the contract**; never drop mandatory operations just to make charts lighter.
 
-### 18.3. Cache annotation metadata khi cần
+### 18.3. Cache Annotation Metadata When Needed
 
-Nếu custom interceptor đọc annotation nhiều lần, có thể cache `Method -> Descriptor` hoặc thông tin theo interface view. Nhưng lưu `Method/Class` keys trong global strong-reference cache có thể giữ classloaders lâu hơn khi plugin unload. Cần owner/eviction và tránh cache key quá rộng.
+If a custom interceptor reads annotations repeatedly, you can cache `Method -> Descriptor` or details per interface view. Yet storing `Method`/`Class` keys in a global strong-reference cache can retain classloaders longer when plugins unload. Ownership/eviction and avoiding overly broad cache keys are needed.
 
-### 18.4. Lỗi chính thường ở advice body, không ở predicate
+### 18.4. Main Bottlenecks Usually Sit in Advice Bodies, Not Predicates
 
-Một advice ghi JSON của toàn bộ payload có thể đắt hơn một annotation lookup. `@ObservedOperation` không nên mặc định nghĩa “log toàn bộ parameters/results”. Áp allowlist fields, sampling, bounded queue và dữ liệu được sanitize.
+An advice serializing JSON of entire payloads can be far more expensive than an annotation lookup. `@ObservedOperation` should not mean "log all parameters/results" by default. Apply field allowlists, sampling, bounded queues, and sanitized data.
 
-### 18.5. Metric đo đúng đơn vị
+### 18.5. Metrics Must Measure the Right Unit
 
-Một method được marker trong scope có thể chạy nhiều lần do retry. Nếu metric tag `logical_operations` nhưng đặt advice bên trong retry, số đếm sai dù selector hoàn toàn đúng. Test unit of measure và advice order.
+A marked in-scope method can execute multiple times due to retries. If a metric is tagged `logical_operations` while the advice sits inside retry, counts are wrong even though the selector is 100% accurate. Test units of measure and advice order.
 
-## 19. Kịch bản thất bại và cách chẩn đoán
+## 19. Failure Scenarios and How to Diagnose Them
 
-### Tình huống A — Marker có mà advice không chạy
+### Scenario A — Marker Exists Yet Advice Does Not Run
 
-Kiểm tra lần lượt:
-1. Marker nằm ở interface/implementation đúng lookup site chưa?
-2. `@Retention` có phù hợp pha xử lý metadata không?
-3. Type/module/package có thuộc scope được allow không?
-4. `AND/OR/NOT` có grouping sai không?
-5. Join-point kind có được hỗ trợ không?
-6. Class/proxy có thật sự được instrument không?
-7. Caller có đi trực tiếp target hoặc self-call không?
-8. Engine runtime có nạp đúng artifact/configuration không?
+Check in order:
+1. Is the marker on the interface/implementation at the right lookup site?
+2. Does `@Retention` match the metadata processing stage?
+3. Is the type/module/package inside the allowed scope?
+4. Is `AND/OR/NOT` grouped incorrectly?
+5. Is the join-point kind supported?
+6. Is the class/proxy actually instrumented?
+7. Did the caller invoke the target directly or via self-call?
+8. Did the runtime engine load the right artifact/configuration?
 
-### Tình huống B — Advice chạy quá rộng
+### Scenario B — Advice Runs Too Broadly
 
-- Có dùng `OR` thay `AND`?
-- Scope quá rộng như `all public methods`?
-- Marker type-level có implicit áp mọi methods theo công cụ?
-- Một meta-annotation/composed rule match cả methods ngoài ý định?
-- Một target implements nhiều interfaces/roles?
-- Có nhầm interface `@BusinessArea` với runtime flow điều kiện?
-- Exclusion của telemetry/exporter bị thiếu?
-- Generated/bridge methods đang double count?
+- Was `OR` used instead of `AND`?
+- Is scope overly broad like `all public methods`?
+- Does a type-level marker implicitly apply to all methods per the tool?
+- Does a meta-annotation/composed rule match unintended methods?
+- Does a target implement multiple interfaces/roles?
+- Was an interface `@BusinessArea` confused with a runtime flow condition?
+- Is telemetry/exporter exclusion missing?
+- Are generated/bridge methods double counting?
 
-### Tình huống C — Advice hoạt động nhưng nghiệp vụ sai
+### Scenario C — Advice Runs Yet Business Behavior Breaks
 
-- Around advice có return/rethrow đúng contract không?
-- Log/metrics sink có thể ném exception che lỗi target?
-- Retry/cache/fallback được bật bởi marker không phù hợp?
-- Nested precedence có làm authorization bị skip?
-- Shared context có bị race giữa threads?
-- Async completion có bị ghi nhận ở method-return?
-- Một policy dựa input tenant chưa xác thực?
+- Does around advice return/rethrow per contract?
+- Can the log/metrics sink throw an exception masking a target error?
+- Were retry/cache/fallback enabled by an inappropriate marker?
+- Did nested precedence skip authorization?
+- Did shared context race across threads?
+- Was async completion recorded at method-return?
+- Did a policy rely on an unauthenticated tenant input?
 
-Những câu hỏi này phân biệt lỗi **selection**, lỗi **interception coverage** và lỗi **advice behavior**.
+These questions separate **selection** bugs, **interception coverage** bugs, and **advice behavior** bugs.
 
-## 20. Lộ trình nâng cấp một pointcut giòn
+## 20. Migration Path from a Brittle Pointcut
 
-Giả sử hiện tại aspect chọn `com.example.legacy.internal.*.do*`. Muốn đổi sang marker + scope, nên đi có kiểm soát:
+Suppose an aspect currently selects `com.example.legacy.internal.*.do*`. To migrate to marker + scope cleanly, proceed methodically:
 
-### Bước 1 — Inventory và phân loại
+### Step 1 — Inventory and Classification
 
-Liệt kê các methods hiện được match và tại sao chúng thuộc concern. Phân biệt public operation, helper, event handler, storage attempt. Nếu chỉ có công cụ tính match set, vẫn cần kiểm các **actual invocations**.
+List currently matched methods and why they belong to the concern. Distinguish public operations, helpers, event handlers, and storage attempts. Even with a tool computing the match set, verify **actual invocations**.
 
-### Bước 2 — Xác lập semantic vocabulary
+### Step 2 — Establish Semantic Vocabulary
 
-Chọn `@ObservedOperation` cho những operations có ý nghĩa đo. Chọn type/module role `BusinessArea` cho phạm vi được phép. Công bố rằng selection mới là **giao** của hai điều kiện, không phải hợp.
+Pick `@ObservedOperation` for operations worth measuring. Pick type/module role `BusinessArea` for permitted scope. Publish that new selection is the **intersection** of both conditions, not the union.
 
-### Bước 3 — Đánh dấu source có review
+### Step 3 — Annotate Source Under Review
 
-Gắn marker tại interface method hoặc implementation method theo lookup rule được kiểm. Đánh dấu type/interface scope ở nơi có owner. Đừng tự động mass-annotate mọi method chỉ vì nó từng match wildcard cũ.
+Attach markers on interface methods or implementation methods per the tested lookup rule. Mark type/interface scope where an owner exists. Do not mass-annotate every method automatically just because it matched the old wildcard.
 
-### Bước 4 — Viết golden coverage set
+### Step 4 — Write a Golden Coverage Set
 
-Xác nhận:
-- Operations bắt buộc có marker và scope.
-- Methods ngoài policy bị loại.
-- Internal methods không được annotate chỉ để giữ log cũ.
-- Trường hợp cùng name/overload/refactor vẫn được xử lý.
-- Security/audit mandatory paths có enforcement riêng.
+Verify:
+- Mandatory operations have both marker and scope.
+- Out-of-policy methods are excluded.
+- Internal methods are not annotated solely to keep old logs.
+- Same-name/overload/refactor cases are handled.
+- Mandatory security/audit paths have separate enforcement.
 
-### Bước 5 — So sánh hai selectors ở môi trường test
+### Step 5 — Compare Both Selectors in a Test Environment
 
-Chỉ so **read-only match diagnostics** nếu advice gây side effects. Bật cả hai production advices có thể làm duplicate audit, retry hoặc metrics. Review khác biệt match sets theo nghiệp vụ, không chỉ đặt mục tiêu match 100% cũ.
+Compare **read-only match diagnostics** only if advice causes side effects. Enabling both production advices can duplicate audits, retries, or metrics. Review differences in matched sets by business intent rather than aiming for a blind 100% match with the old set.
 
-### Bước 6 — Chuyển dần và test runtime
+### Step 6 — Cut Over Gradually and Test Runtime
 
-Chạy integration tests trên artifact thật, gồm proxy/weaving, classloaders, interface/implementation metadata, exception paths, async và concurrency. Xác nhận error contracts và ordering vẫn đúng.
+Run integration tests on the real artifact, including proxies/weaving, classloaders, interface/implementation metadata, exception paths, async, and concurrency. Verify error contracts and ordering stay intact.
 
-### Bước 7 — Theo dõi drift và bỏ wildcard cũ
+### Step 7 — Monitor Drift and Remove Old Wildcards
 
-Sau deployment, theo dõi số selected calls, missing instrumentation, unexpected names, event volume và error changes. Gỡ legacy selector khi đủ bằng chứng, không giữ hai cơ chế trái nghĩa lâu dài.
+After deployment, monitor selected call counts, missing instrumentation, unexpected names, event volumes, and error shifts. Remove the legacy selector once sufficient evidence exists rather than keeping two conflicting mechanisms long-term.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-**“Có annotation là đủ chọn mọi nơi.”** Không nếu cần giới hạn architecture/trust scope.
+**"Having an annotation is enough to select everywhere."** Not if architectural/trust scope restrictions are needed.
 
-**“Nằm trong package đúng là đủ.”** Không nếu chỉ những operations marked mới có nghĩa.
+**"Being in the right package is enough."** Not if only marked operations are meaningful.
 
-**“Dùng `OR` hay `AND` khác nhau không đáng kể.”** Sai; `OR` có thể mở phạm vi rất rộng.
+**"Using `OR` vs `AND` makes little difference."** False; `OR` can widen scope drastically.
 
-**“Type-level marker luôn xuất hiện trên method declaration.”** Không; placement và metadata lookup khác nhau.
+**"Type-level markers always appear on method declarations."** No; placement and metadata lookup differ.
 
-**“`@Inherited` truyền interface method marker xuống mọi implementation method.”** Không.
+**"`@Inherited` propagates interface method markers down to all implementation methods."** No.
 
-**“Runtime reflection thấy mọi annotation dù retention SOURCE.”** Không.
+**"Runtime reflection sees all annotations even with `SOURCE` retention."** No.
 
-**“Marker đồng nghĩa security authorization đã được thực thi.”** Không; nó chỉ là metadata về intent.
+**"A marker means security authorization was enforced."** No; it is only intent metadata.
 
-**“Pointcut matcher match tức advice chắc chắn chạy.”** Không; còn proxy/weaving coverage và call path.
+**"Pointcut matcher matching means advice is guaranteed to run."** No; proxy/weaving coverage and call paths still govern.
 
-**“Một proxy chọn interface method cũng sẽ đọc annotation trên implementation method.”** Không tự động.
+**"A proxy selecting an interface method also reads annotations on the implementation method."** Not automatically.
 
-**“Đổi package implementation không ảnh hưởng package selector.”** Có thể làm mất match nếu scope hardcode package.
+**"Renaming an implementation package does not affect package selectors."** It can break matches if scope hardcodes packages.
 
-**“Trong scope thì mọi overload đều nên match.”** Không nếu mỗi overload có semantics riêng và marker chỉ áp một declaration.
+**"Within scope, every overload should match."** Not if overloads have different semantics and the marker applies to only one declaration.
 
-**“Có annotation thì có thể retry non-idempotent command.”** Không; retry eligibility cần hợp đồng riêng.
+**"Having an annotation makes retrying non-idempotent commands safe."** No; retry eligibility needs its own contract.
 
-**“Annotation scope tự biểu thị per-request state.”** Không; type marker và task context là hai khái niệm.
+**"Annotation scope represents per-request state by itself."** No; type markers and task contexts are different concepts.
 
-**“ThreadLocal tự đi theo async logical operation.”** Không; cần propagation.
+**"`ThreadLocal` automatically follows async logical operations."** No; explicit propagation is needed.
 
-**“`@Observed` có nghĩa log mọi arguments.”** Không; cần data minimization/privacy policy.
+**"`@Observed` means log all arguments."** No; data minimization/privacy policies are required.
 
-**“Một positive test chứng minh predicate AND đúng.”** Không; cần hai negative cases theo từng điều kiện.
+**"One positive test proves an `AND` predicate is right."** No; two negative cases testing each condition are needed.
 
-**“Logger lỗi nên biến target success thành failure.”** Chỉ nếu đó là policy được công bố; best-effort observer không nên phá business result.
+**"A failing logger should turn target success into failure."** Only if that is a published policy; best-effort observers should not break business results.
 
-**“Hai aspects cùng marker có cùng ordering.”** Không; phải khai precedence riêng.
+**"Two aspects sharing a marker share the same ordering."** No; precedence must be declared separately.
 
-**“Những methods generated/bridge không quan trọng.”** Có thể ảnh hưởng reflection và double count; cần test.
+**"Generated/bridge methods do not matter."** They can affect reflection and double counting; test them.
 
-**“Chỉ cần sửa wildcard tên package khi migrate.”** Không; cần định nghĩa scope semantics và ownership.
+**"Just fixing package name wildcards is enough when migrating."** No; scope semantics and ownership must be defined.
 
-## 22. Bài tập vận dụng kèm đáp án
+## 22. Applied Exercises with Answers
 
-### Câu 1 — Marker đúng, scope sai
+### Question 1 — Right Marker, Wrong Scope
 
-Một `DebugApi.cleanup()` có `@ObservedOperation` nhưng không thuộc business module. Theo `MARKED && IN_SCOPE`, advice có chạy không?
+`DebugApi.cleanup()` has `@ObservedOperation` yet does not belong to the business module. Under `MARKED && IN_SCOPE`, does advice run?
 
-**Đáp án:** Không, giả sử không có selector bổ sung. Marker là điều kiện cần nhưng chưa đủ.
+**Answer:** No, assuming no extra selector exists. The marker is a necessary condition, not sufficient by itself.
 
-### Câu 2 — Scope đúng, marker thiếu
+### Question 2 — Right Scope, Missing Marker
 
-`BillingApi.health()` thuộc `@BusinessArea` nhưng không `@ObservedOperation`. Kết quả?
+`BillingApi.health()` belongs to `@BusinessArea` without `@ObservedOperation`. Outcome?
 
-**Đáp án:** Không được chọn. Đây là negative test xác nhận giới hạn không tự kéo tất cả methods vào advice.
+**Answer:** Not selected. This is a negative test confirming scope does not pull all methods into advice automatically.
 
-### Câu 3 — Sửa AND thành OR
+### Question 3 — Changing AND to OR
 
-Predicate được đổi thành `MARKED || IN_SCOPE`. Có nguy cơ gì?
+The predicate is changed to `MARKED || IN_SCOPE`. What is the risk?
 
-**Đáp án:** Mọi method trong scope hoặc mọi method marked ngoài scope có thể được chọn, gây overmatching, metric noise và side effects của policies khác.
+**Answer:** Every method in scope or every marked method outside scope can be selected, causing overmatching, metric noise, and side effects from other policies.
 
-### Câu 4 — Annotation interface
+### Question 4 — Interface Annotation
 
-Marker nằm trên `BillingApi.charge`, target implementation override không khai annotation. Java reflection trên implementation method có tự tìm marker interface không?
+The marker sits on `BillingApi.charge`, and the target implementation override omits the annotation. Does Java reflection on the implementation method find the interface marker automatically?
 
-**Đáp án:** Không mặc định. Trong demo handler đọc `Method` ở interface view nên thấy. Engine khác phải có lookup rule tường minh.
+**Answer:** Not by default. In the demo, the handler reads the `Method` on the interface view so it sees it. Other engines must define explicit lookup rules.
 
-### Câu 5 — Thay implementation
+### Question 5 — Swapping Implementations
 
-Team đổi `OldBillingImpl` thành `NewBillingImpl`, cả hai implement `BillingApi`. Selector trong demo có đổi không?
+The team replaces `OldBillingImpl` with `NewBillingImpl`, both implementing `BillingApi`. Does the demo selector change?
 
-**Đáp án:** Không nếu vẫn proxy qua cùng interface view; điều kiện dựa `BillingApi` và method annotation, không dựa concrete class.
+**Answer:** No, as long as calls pass through the same interface proxy view; the condition inspects `BillingApi` and method annotations, not concrete classes.
 
-### Câu 6 — Direct-target call
+### Question 6 — Direct-Target Call
 
-Một caller giữ `BillingTarget` gốc và gọi `charge`, không qua proxy. Marker và scope đủ chưa?
+A caller holds raw `BillingTarget` and calls `charge`, bypassing the proxy. Are marker and scope enough?
 
-**Đáp án:** Chưa để handler chạy; đó là lỗi hoặc giới hạn **interception coverage**, không phải predicate.
+**Answer:** Not enough to make the handler run; that is a bug or limitation in **interception coverage**, not the predicate.
 
-### Câu 7 — Exception
+### Question 7 — Exception
 
-`billing.charge("BAD")` có marker và scope, target throw. Nếu counter đếm selected attempts, có cộng không?
+`billing.charge("BAD")` has both marker and scope, and the target throws. If a counter counts selected attempts, does it increment?
 
-**Đáp án:** Có. Demo đếm trước invocation, `SELECTED=2` gồm success A và failure BAD.
+**Answer:** Yes. The demo increments before invocation, yielding `SELECTED=2` covering success `A` and failure `BAD`.
 
-### Câu 8 — Runtime retention
+### Question 8 — Runtime Retention
 
-Một handler dùng `Method.isAnnotationPresent` nhưng annotation khai `@Retention(SOURCE)`. Kỳ vọng có marker ở runtime?
+A handler uses `Method.isAnnotationPresent`, yet the annotation declares `@Retention(SOURCE)`. Expect the marker at runtime?
 
-**Đáp án:** Không. Cần runtime retention cho reflection-based selection.
+**Answer:** No. `RUNTIME` retention is needed for reflection-based selection.
 
-### Câu 9 — Authorization
+### Question 9 — Authorization
 
-Một method thiếu marker bảo mật và không match advice, nhưng vẫn xử lý dữ liệu nhạy cảm. Giải pháp có thể là “cho phép” mặc định không?
+A method lacks a security marker and matches no advice, yet handles sensitive data. Can the fallback solution be "allow" by default?
 
-**Đáp án:** Không mặc định. Cần trusted security enforcement và contract/architecture tests bắt buộc coverage.
+**Answer:** Not by default. Trusted security enforcement and mandatory contract/architecture tests covering coverage are required.
 
-### Câu 10 — Async metric
+### Question 10 — Async Metric
 
-Một selected method trả future pending. Advice after-return ghi success khi nhận future. Nó có đo task completion không?
+A selected method returns a pending future. After-returning advice logs success upon receiving the future. Does it measure task completion?
 
-**Đáp án:** Không; đó chỉ là successful method return-handle. Muốn đo task outcome phải hook completion.
+**Answer:** No; that is merely a successful method return-handle. Measuring task outcome requires hooking completion.
 
-### Câu 11 — `cflow` và type scope
+### Question 11 — `cflow` and Type Scope
 
-Một join point có marker/type scope nhưng không nằm trong checkout flow hiện hành. Nếu selector còn `AND inFlow(checkout)`, nó có match không?
+A join point has both marker and type scope yet is not inside the active checkout flow. If the selector also has `AND inFlow(checkout)`, does it match?
 
-**Đáp án:** Không. Context predicate là điều kiện thứ ba phải đúng; engine cần hỗ trợ và propagation phù hợp.
+**Answer:** No. The context predicate is a third condition that must hold; the engine needs proper support and propagation.
 
-### Câu 12 — Named pointcut
+### Question 12 — Named Pointcut
 
-Trace và Metrics dùng cùng named pointcut `ObservedBusinessOperation`. Team thêm Retry dùng luôn tên ấy. Điều gì cần review?
+Trace and Metrics share the named pointcut `ObservedBusinessOperation`. The team adds Retry using that exact same name. What needs review?
 
-**Đáp án:** Marker chỉ mô tả observability, không bảo đảm target idempotent. Retry cần eligibility, attempt/failure policy và ordering riêng.
+**Answer:** The marker only describes observability; it does not guarantee targets are idempotent. Retry needs separate eligibility, attempt/failure policies, and ordering.
 
-### Câu 13 — Nhãn log
+### Question 13 — Log Labels
 
-Một method `charge` được retry ba lần. Advice metric ở trong retry ghi ba events. Đây có phải bug?
+A `charge` method is retried three times. A metric advice inside retry records three events. Is this a bug?
 
-**Đáp án:** Nếu metric là **attempts** thì có thể đúng; nếu là **logical charge operations** thì sai. Đặt selector/order theo đơn vị đo.
+**Answer:** If the metric measures **attempts**, it can be right; if it measures **logical charge operations**, it is wrong. Set selector/ordering to match the unit of measure.
 
-### Câu 14 — Metadata qua module
+### Question 14 — Metadata Across Modules
 
-Marker và scope đúng, nhưng runtime không truy cập được method do module access constraint. Có nên bỏ qua warning?
+Marker and scope match, yet runtime cannot access the method due to module access constraints. Should the warning be ignored?
 
-**Đáp án:** Không. Matching và ability-to-intercept là hai giai đoạn; cần chỉnh toolchain/boundary hợp lệ hoặc dùng wrapper/API phù hợp.
+**Answer:** No. Matching and ability-to-intercept are two stages; adjust toolchain/boundaries validly or use an appropriate wrapper/API.
 
-## 23. Checklist review trước khi triển khai
+## 23. Pre-Deployment Review Checklist
 
-1. **Intent:** Marker có diễn đạt một concern duy nhất và rõ không?
-2. **Placement:** Annotation ở method/interface/class nào?
-3. **Retention:** Metadata có sẵn ở pha công cụ dùng không?
-4. **Target:** Annotation `@Target` có đúng nơi khai báo không?
-5. **Lookup:** Tool đọc interface declaration hay implementation/target?
-6. **Type scope:** Có role/API boundary được công bố không?
-7. **Module scope:** Package/module có phải architecture boundary thực không?
-8. **Dynamic scope:** Có phụ thuộc request/control-flow context và có propagation đúng không?
-9. **Logic:** Dùng `AND`, `OR`, `NOT` với grouping tường minh?
-10. **Exclusions:** Helpers/exporters/health checks được loại có chủ đích?
-11. **Join point:** Call/execution/constructor/field join point nào được hỗ trợ?
-12. **Proxy:** Caller có đi qua đúng proxy không?
-13. **Weaving:** Binary/classloader artifact thực sự được weave chưa?
-14. **Self-invocation:** Internal calls có được chọn không, theo cơ chế nào?
-15. **Generics:** Overloads/bridges/synthetic methods có gây mismatch không?
-16. **Concurrency:** Shared aspect state có race, visibility hoặc giữ args/results?
-17. **Async:** Method return khác task completion, có lifecycle đúng?
-18. **Errors:** Result/exception của target có bị masking không?
-19. **Ordering:** Retry/cache/auth/metrics có precedence và semantics rõ?
-20. **Security:** Trusted enforcement có thể bị bypass do thiếu marker/scope không?
-21. **Positive test:** Method marked và in-scope được instrument?
-22. **Negative tests:** Marked ngoài scope và unmarked trong scope đều không instrument?
-23. **Refactor test:** Đổi class/package implementation không phá intended match?
-24. **Migration:** Marker/type/module change có versioning và rollout?
-25. **Diagnostics:** Có đo missing/extra selected invocations?
-26. **Performance:** Advice overhead, metric cardinality, logging rate và p99 hợp lý?
-27. **Privacy:** Không tự log secrets chỉ vì marker tồn tại?
-28. **Ownership:** Ai duyệt việc thêm/bỏ marker và scope?
-29. **Fallback:** Khi metadata thiếu, policy fail-safe thế nào?
-30. **Rollback:** Có thể thu hẹp/disable an toàn khi overmatching phát sinh?
+1. **Intent:** Does the marker express a single, clear concern?
+2. **Placement:** On which method/interface/class is the annotation placed?
+3. **Retention:** Is metadata available at the stage the tool uses?
+4. **Target:** Does annotation `@Target` match declaration sites?
+5. **Lookup:** Does the tool read interface declarations or implementations/targets?
+6. **Type scope:** Is there a published role/API boundary?
+7. **Module scope:** Is package/module a real architectural boundary?
+8. **Dynamic scope:** Does it depend on request/control-flow context with proper propagation?
+9. **Logic:** Are `AND`, `OR`, `NOT` used with explicit grouping?
+10. **Exclusions:** Are helpers/exporters/health checks excluded intentionally?
+11. **Join point:** Which call/execution/constructor/field join points are supported?
+12. **Proxy:** Do callers pass through the right proxy?
+13. **Weaving:** Have binary/classloader artifacts genuinely been woven?
+14. **Self-invocation:** Are internal calls selected or not, by which mechanism?
+15. **Generics:** Do overloads/bridges/synthetic methods cause mismatches?
+16. **Concurrency:** Does shared aspect state have races, visibility issues, or retain args/results?
+17. **Async:** Method return differs from task completion; is lifecycle handled right?
+18. **Errors:** Are target results/exceptions masked?
+19. **Ordering:** Do retry/cache/auth/metrics have clear precedence and semantics?
+20. **Security:** Can trusted enforcement be bypassed by missing markers/scope?
+21. **Positive test:** Are marked and in-scope methods instrumented?
+22. **Negative tests:** Are marked out-of-scope and unmarked in-scope methods uninstrumented?
+23. **Refactor test:** Does renaming/moving implementation classes/packages preserve intended matches?
+24. **Migration:** Do marker/type/module changes have versioning and rollout plans?
+25. **Diagnostics:** Are missing/extra selected invocations measured?
+26. **Performance:** Are advice overhead, metric cardinality, log rate, and p99 reasonable?
+27. **Privacy:** Are secrets prevented from being logged simply because a marker exists?
+28. **Ownership:** Who approves adding/removing markers and scopes?
+29. **Fallback:** When metadata is missing, how does the policy fail safely?
+30. **Rollback:** Can scope be narrowed/disabled safely if overmatching occurs?
 
-## Kết luận
+## Conclusion
 
-**Kết hợp marker tường minh với giới hạn phạm vi** giúp pointcut vừa có **ý định rõ ở từng join point**, vừa có **ranh giới áp dụng được quản trị**. Công thức `MARKED && IN_SCOPE` tránh hai sai lầm phổ biến: chọn mọi thứ có cùng annotation ở bất cứ đâu, hoặc chọn mọi operation chỉ vì nó nằm cùng package/type. Khi cần, thêm ràng buộc join-point kind, exclusions và dynamic context theo ngữ nghĩa được công bố.
+**Combining explicit markers with scope restrictions** gives pointcuts both **clear intent at each join point** and **governed application boundaries**. The formula `MARKED && IN_SCOPE` avoids two common mistakes: selecting everything sharing an annotation anywhere, or selecting every operation merely for sitting in the same package/type. When needed, add join-point kind constraints, exclusions, and dynamic context per published semantics.
 
-Tuy nhiên, một selector đúng vẫn chưa chứng minh advice thật sự chạy hoặc an toàn: phải xác minh proxy/weaving coverage, metadata lookup, direct/self calls, order của các aspects, error/result contracts, privacy và security boundary. Java 17 demo dùng ba tình huống đối chứng để chứng minh predicate AND và failure path; còn các hệ thống lớn nên bổ sung **architecture governance, positive/negative coverage tests, refactor tests và runtime integration verification**. Mục tiêu không phải thêm annotation càng nhiều càng tốt, mà là để **mỗi marker có nghĩa**, **mỗi scope có owner** và **mỗi policy chạy đúng nơi, đúng lúc, đúng hợp đồng**.
+However, an accurate selector still does not prove advice actually runs or is safe: verify proxy/weaving coverage, metadata lookup, direct/self calls, aspect ordering, error/result contracts, privacy, and security boundaries. The Java 17 demo uses three contrasting scenarios to prove the `AND` predicate and failure path; larger systems should add **architecture governance, positive/negative coverage tests, refactor tests, and runtime integration verification**. The goal is not adding as many annotations as possible, but ensuring **every marker has meaning**, **every scope has an owner**, and **every policy runs in the right place, at the right time, under the right contract**.

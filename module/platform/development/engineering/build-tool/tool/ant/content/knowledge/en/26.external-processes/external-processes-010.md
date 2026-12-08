@@ -1,51 +1,51 @@
-# Sử dụng ant-contrib như phần mở rộng và đánh giá chi phí bảo trì
+# Using ant-contrib as an Extension and Evaluating Maintenance Costs
 
-Apache Ant cung cấp các task và datatype cơ bản để biên dịch, sao chép, đóng gói, kiểm tra điều kiện và điều phối build. Khi build file cần thêm vòng lặp, nhánh điều kiện phức tạp, xử lý chuỗi bằng regex hoặc một số thao tác điều khiển khác, có thể cân nhắc thư viện mở rộng **Ant-Contrib**.
+Apache Ant provides core tasks and datatypes for compiling, copying, packaging, checking conditions, and orchestrating builds. When a build file needs loops, complex conditional branches, regex string manipulation, or additional control flow operations, you can consider the **Ant-Contrib** extension library.
 
-Ant-Contrib bổ sung các task như `if`, `for`, `foreach`, `propertyregex`, `trycatch`, `math` và một số tiện ích khác. Các task này giúp biểu diễn một số quy trình gọn hơn, nhưng Ant-Contrib là dependency bên ngoài Ant core. Dự án phải cung cấp JAR, nạp task đúng cách, cố định phiên bản và bảo đảm mọi máy phát triển cũng như CI có cùng cấu hình.
+Ant-Contrib adds tasks such as `if`, `for`, `foreach`, `propertyregex`, `trycatch`, `math`, and several other utilities. These tasks allow expressing certain workflows more concisely, but Ant-Contrib is an external dependency outside Ant core. The project must supply the JAR, load tasks properly, pin the version, and ensure every developer machine and CI environment shares the same setup.
 
-Vì vậy, quyết định sử dụng Ant-Contrib cần cân bằng lợi ích của cú pháp bổ sung với chi phí phân phối, tương thích, tài liệu hóa và bảo trì lâu dài. Với thao tác đơn giản, task có sẵn trong Ant thường dễ triển khai và ít phụ thuộc hơn. Với logic lặp hoặc điều kiện thực sự phức tạp, Ant-Contrib có thể làm build file dễ hiểu hơn nếu được sử dụng có giới hạn.
+Consequently, deciding to use Ant-Contrib requires balancing the convenience of extra syntax against distribution, compatibility, documentation, and long-term maintenance costs. For simple operations, built-in Ant tasks are usually easier to deploy and carry fewer dependencies. For genuinely complex loops or conditionals, Ant-Contrib can make build files easier to understand if used with clear limits.
 
-## 1. Ant-Contrib là gì?
+## 1. What Is Ant-Contrib?
 
-Ant-Contrib là một tập hợp task mở rộng cho Apache Ant. Nó không phải thành phần mặc định của Ant distribution. Các task của thư viện được nạp vào Ant thông qua `taskdef` hoặc cơ chế Antlib.
+Ant-Contrib is a collection of extension tasks for Apache Ant. It is not a default part of the Ant distribution. The library's tasks are loaded into Ant via `taskdef` or the Antlib mechanism.
 
-Một số task thường gặp:
+Some commonly encountered tasks:
 
-| Task | Công dụng |
+| Task | Purpose |
 |---|---|
-| `if` | Thực thi một nhóm task theo condition, có nhánh `then`, `elseif` và `else` |
-| `for` | Lặp qua danh sách, Path hoặc resource collection và chạy một chuỗi task cho mỗi phần tử |
-| `foreach` | Gọi một target Ant cho từng giá trị trong danh sách hoặc tập hợp |
-| `propertyregex` | Tạo property từ chuỗi bằng biểu thức chính quy |
-| `trycatch` | Bắt lỗi build trong một khối task và chạy phần xử lý lỗi hoặc finally |
-| `math` | Tính toán số học và lưu kết quả vào property |
-| `switch` | Chọn một nhánh xử lý theo giá trị |
-| `osfamily` | Kiểm tra họ hệ điều hành theo các giá trị mà task hỗ trợ |
-| `outofdate` | Xác định resource cần cập nhật dựa trên quan hệ giữa đầu vào và đầu ra |
+| `if` | Executes a group of tasks based on a condition, with `then`, `elseif`, and `else` branches |
+| `for` | Iterates over a list, Path, or resource collection and runs a sequence of tasks per element |
+| `foreach` | Calls an Ant target for each value in a list or collection |
+| `propertyregex` | Creates a property from a string using regular expressions |
+| `trycatch` | Catches build errors inside a task block and runs error-handling or finally sections |
+| `math` | Performs arithmetic calculations and stores the result in a property |
+| `switch` | Selects a processing branch by value |
+| `osfamily` | Checks the operating system family against values supported by the task |
+| `outofdate` | Determines which resources need updating based on input-output relationships |
 
-Danh sách task và thuộc tính cụ thể phụ thuộc phiên bản Ant-Contrib. Trước khi dùng, hãy kiểm tra tài liệu của đúng phiên bản JAR được dự án cung cấp; không giả định mọi ví dụ trên Internet tương thích với mọi bản Ant-Contrib.
+The exact list of tasks and attributes depends on the Ant-Contrib version. Before using them, consult the documentation for the exact JAR version provided by your project; do not assume every example on the Internet is compatible with every Ant-Contrib release.
 
-### 1.1. Ant-Contrib không thay thế Ant core
+### 1.1. Ant-Contrib Does Not Replace Ant Core
 
-Ant core vẫn chịu trách nhiệm thực thi target, dependency, property, task và datatype. Ant-Contrib bổ sung một số khả năng điều khiển hoặc tiện ích vào môi trường đó.
+Ant core remains responsible for executing targets, dependencies, properties, tasks, and datatypes. Ant-Contrib adds extra control or utility capabilities to that environment.
 
-Ví dụ, Ant core đã có:
+For instance, Ant core already includes:
 
-- `<condition>` để đặt property khi condition đúng.
-- Thuộc tính `if` và `unless` trên target để bật/tắt target theo sự tồn tại của property.
-- `<macrodef>` để định nghĩa chuỗi task có thể tái sử dụng.
-- `<subant>` để chạy một target trên nhiều build file.
-- `<apply>` để áp dụng một chương trình cho resource collection.
-- `<available>`, `<uptodate>`, `<checksum>` và nhiều condition khác để kiểm tra trạng thái tệp.
+- `<condition>` to set properties when conditions are true.
+- `if` and `unless` attributes on targets to enable/disable targets based on property existence.
+- `<macrodef>` to define reusable sequences of tasks.
+- `<subant>` to run a target across multiple build files.
+- `<apply>` to apply a program to a resource collection.
+- `<available>`, `<uptodate>`, `<checksum>`, and many other conditions to inspect file states.
 
-Vì vậy, không cần thêm Ant-Contrib chỉ để thực hiện một phép kiểm tra đơn giản hoặc gọi một nhóm target có sẵn. Hãy xác định trước khả năng của Ant core, sau đó mới quyết định có cần task mở rộng hay không.
+Therefore, do not add Ant-Contrib solely to perform a simple check or invoke an existing set of targets. Assess Ant core's capabilities first, then decide whether extension tasks are truly needed.
 
-## 2. Cài đặt và nạp Ant-Contrib
+## 2. Installing and Loading Ant-Contrib
 
-Ant cần tìm thấy JAR Ant-Contrib trên classpath khi đọc build file. Một cách rõ ràng là giữ JAR trong thư mục công cụ của dự án và khai báo `taskdef`.
+Ant must find the Ant-Contrib JAR on the classpath when reading the build file. A clean approach is keeping the JAR in a project tools directory and declaring `taskdef`.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 workspace/
@@ -56,7 +56,7 @@ workspace/
 └── modules/
 ```
 
-Khai báo classpath và task definitions:
+Declare the classpath and task definitions:
 
 ```xml
 <path id="ant.contrib.classpath">
@@ -67,13 +67,13 @@ Khai báo classpath và task definitions:
          classpathref="ant.contrib.classpath"/>
 ```
 
-Sau khi `taskdef` được xử lý, build file có thể gọi các task được đăng ký bằng tên như `<if>`, `<for>` hoặc `<propertyregex>`.
+Once `taskdef` is processed, the build file can invoke registered tasks by names such as `<if>`, `<for>`, or `<propertyregex>`.
 
-JAR trong ví dụ là đường dẫn minh họa. Dự án cần chọn một phiên bản Ant-Contrib cụ thể, đặt đúng file JAR vào vị trí đã thống nhất và cung cấp nó cho mọi máy build. Không tải phiên bản mới nhất một cách không kiểm soát ở mỗi lần chạy.
+The JAR in the example is an illustrative path. The project must pick a specific Ant-Contrib version, place the exact JAR file in an agreed location, and supply it to all build machines. Do not download the latest version uncontrollably on every run.
 
-### 2.1. Nạp task qua Antlib namespace
+### 2.1. Loading Tasks via Antlib Namespace
 
-Ant-Contrib cũng có thể được nạp qua Antlib. Cách này giúp phân biệt task mở rộng với task core bằng namespace:
+Ant-Contrib can also be loaded via Antlib. This helps distinguish extension tasks from core tasks using a namespace:
 
 ```xml
 <project name="antcontrib-demo"
@@ -99,19 +99,19 @@ Ant-Contrib cũng có thể được nạp qua Antlib. Cách này giúp phân bi
 </project>
 ```
 
-Trong cách này, task Ant-Contrib được gọi với tiền tố `ac:`. Hãy giữ cách nạp nhất quán trong toàn dự án; tránh trộn task cùng tên từ nhiều phiên bản hoặc nhiều cách đăng ký khác nhau.
+With this approach, Ant-Contrib tasks are invoked with the `ac:` prefix. Keep the loading mechanism consistent across the entire project; avoid mixing tasks of the same name from different versions or registration methods.
 
-### 2.2. Đặt taskdef ở đâu?
+### 2.2. Where to Place taskdef?
 
-Nếu nhiều target trong một build file dùng Ant-Contrib, hãy đặt `path` và `taskdef` ở cấp project để task có sẵn khi cần. Nếu chỉ một nhóm build dùng extension, có thể gom phần khai báo vào một tệp XML dùng chung và import vào các project liên quan.
+If multiple targets in a build file use Ant-Contrib, place `path` and `taskdef` at the project level so tasks are available when needed. If only a group of builds uses the extension, gather the declarations into a shared XML file and import it into relevant projects.
 
-Không đặt `taskdef` trong target được gọi sau khi task mở rộng đã cần dùng. Ant phải biết task trước khi phân tích và thực thi phần tử đó. Cấu hình bootstrap cần có sẵn từ đầu build.
+Do not place `taskdef` inside a target invoked after extension tasks are already needed. Ant must know about the task before parsing and executing those elements. Bootstrap configuration must be available from the beginning of the build.
 
-## 3. Dùng task `if` cho nhánh điều kiện
+## 3. Using the `if` Task for Conditional Branches
 
-Task `if` của Ant-Contrib cho phép đặt nhiều task trong nhánh `then` hoặc `else` ngay tại vị trí cần rẽ nhánh.
+Ant-Contrib's `if` task allows placing multiple tasks inside `then` or `else` branches right where branching is needed.
 
-Ví dụ:
+Example:
 
 ```xml
 <if>
@@ -127,11 +127,11 @@ Ví dụ:
 </if>
 ```
 
-Condition `<equals>` được đánh giá; nếu đúng, các task trong `<then>` chạy, còn nếu sai, các task trong `<else>` chạy.
+The `<equals>` condition is evaluated; if true, tasks in `<then>` run, and if false, tasks in `<else>` run.
 
-### 3.1. Dùng `elseif`
+### 3.1. Using `elseif`
 
-Khi có nhiều trường hợp, task hỗ trợ nhánh `elseif`:
+When multiple cases exist, the task supports `elseif` branches:
 
 ```xml
 <if>
@@ -151,11 +151,11 @@ Khi có nhiều trường hợp, task hỗ trợ nhánh `elseif`:
 </if>
 ```
 
-Với các nhánh đơn giản, hãy cân nhắc dùng `<condition>` để đặt property rồi dùng target `if`/`unless`. Cách đó dùng Ant core và phù hợp khi quyết định chỉ bật/tắt toàn bộ target.
+For simple branches, consider using `<condition>` to set a property and then `if`/`unless` on targets. That uses Ant core and fits when the decision merely enables/disables an entire target.
 
-### 3.2. Thay thế bằng Ant core khi chỉ cần bật/tắt target
+### 3.2. Replacing with Ant Core When Only Toggling Targets
 
-Ví dụ không cần Ant-Contrib:
+Example without Ant-Contrib:
 
 ```xml
 <condition property="is.release">
@@ -171,13 +171,13 @@ Ví dụ không cần Ant-Contrib:
 </target>
 ```
 
-Nếu logic chỉ điều khiển một target, cách này thường dễ hiểu và không thêm dependency. Task `if` của Ant-Contrib đáng cân nhắc khi nhiều nhánh task cần nằm tại cùng một vị trí trong luồng thực thi, tránh tạo nhiều target phụ chỉ để mô tả một nhánh nhỏ.
+If logic only controls a target, this style is usually easier to follow and adds no dependencies. Ant-Contrib's `if` task is worth considering when multiple task branches belong at the same spot in an execution flow, avoiding creating extra helper targets just to represent a small branch.
 
-## 4. Lặp qua danh sách bằng task `for`
+## 4. Iterating Over a List with the `for` Task
 
-Ant-Contrib `for` chạy một khối `<sequential>` cho từng phần tử. Nó phù hợp khi cần thực hiện cùng một nhóm task cho nhiều giá trị.
+Ant-Contrib `for` runs a `<sequential>` block for each element. It fits when the same group of tasks must run across multiple values.
 
-Ví dụ:
+Example:
 
 ```xml
 <for list="core,service,cli" param="module" delimiter=",">
@@ -188,11 +188,11 @@ Ví dụ:
 </for>
 ```
 
-`param` đặt tên biến thay thế trong khối lặp. Cú pháp `@{module}` được Ant-Contrib thay bằng giá trị hiện tại trước khi chạy các task trong `<sequential>`.
+`param` names the substitution variable inside the loop block. The `@{module}` syntax is replaced by Ant-Contrib with the current value before running the tasks inside `<sequential>`.
 
-### 4.1. Lặp qua danh sách được truyền từ dòng lệnh
+### 4.1. Iterating Over a List Passed from the Command Line
 
-Có thể đưa danh sách vào Ant property:
+You can put the list into an Ant property:
 
 ```xml
 <property name="selected.modules" value="core,service,cli"/>
@@ -206,17 +206,17 @@ Có thể đưa danh sách vào Ant property:
 </target>
 ```
 
-Người chạy có thể thay danh sách:
+The caller can override the list:
 
 ```bash
 ant -Dselected.modules=core,cli prepare-modules
 ```
 
-Hãy kiểm soát khoảng trắng và dấu phân cách trong danh sách. Nếu tên phần tử có chứa dấu phân cách hoặc khoảng trắng có ý nghĩa, nên dùng Path/FileSet hoặc một định dạng đầu vào rõ ràng thay vì chuỗi CSV tự ghép.
+Watch whitespace and delimiters in lists. If element names contain delimiters or meaningful whitespace, use a `Path`/`FileSet` or an explicit input format instead of a hand-assembled CSV string.
 
-### 4.2. Lặp qua FileSet hoặc Path
+### 4.2. Iterating Over a FileSet or Path
 
-Task `for` có thể nhận một resource collection, chẳng hạn FileSet:
+The `for` task can accept a resource collection, such as a `FileSet`:
 
 ```xml
 <for param="source.file">
@@ -231,11 +231,11 @@ Task `for` có thể nhận một resource collection, chẳng hạn FileSet:
 </for>
 ```
 
-Mỗi lượt lặp nhận một phần tử của collection. Với thao tác có thể áp dụng trực tiếp cho toàn bộ resource collection, hãy cân nhắc task core như `<copy>`, `<delete>`, `<checksum>` hoặc `<apply>` thay vì lặp thủ công từng tệp.
+Each iteration receives one element from the collection. For operations that apply directly to the whole resource collection, consider core tasks like `<copy>`, `<delete>`, `<checksum>`, or `<apply>` instead of manually looping over every file.
 
-### 4.3. Dùng `for` để gọi target module
+### 4.3. Using `for` to Invoke Module Targets
 
-Một ví dụ thường gặp là chạy cùng target trên một danh sách module:
+A common example is running the same target across a list of modules:
 
 ```xml
 <for list="core,service,cli" param="module" delimiter=",">
@@ -249,18 +249,18 @@ Một ví dụ thường gặp là chạy cùng target trên một danh sách mo
 </for>
 ```
 
-Với nhiều build file, `<subant>` của Ant core thường là lựa chọn trực tiếp và ít phụ thuộc hơn. Dùng `for` khi mỗi module cần tham số hoặc quy trình riêng mà `<subant>` khó biểu diễn.
+Across multiple build files, Ant core's `<subant>` is usually a more direct choice with fewer dependencies. Use `for` when each module needs custom parameters or workflows that `<subant>` struggles to express.
 
-## 5. Phân biệt `for` và `foreach`
+## 5. Distinguishing `for` and `foreach`
 
-Hai task đều lặp qua nhiều giá trị, nhưng cách điều khiển khác nhau:
+Both tasks iterate over multiple values, yet their control mechanisms differ:
 
-| Task | Cách hoạt động | Phù hợp khi |
+| Task | How It Works | Suitable When |
 |---|---|---|
-| `for` | Chạy một khối task lồng `<sequential>` cho mỗi phần tử | Các thao tác lặp cần nằm ngay trong luồng hiện tại |
-| `foreach` | Gọi một target Ant cho mỗi phần tử và truyền giá trị qua property | Mỗi phần tử cần chạy một target có sẵn hoặc muốn tách logic thành target riêng |
+| `for` | Runs a nested `<sequential>` task block for each item | Repeated operations belong directly inside the current flow |
+| `foreach` | Invokes an Ant target for each item and passes the value via a property | Each item needs to run an existing target or logic should live in a separate target |
 
-Ví dụ `foreach`:
+Example of `foreach`:
 
 ```xml
 <target name="clean-selected-modules">
@@ -280,13 +280,13 @@ Ví dụ `foreach`:
 </target>
 ```
 
-`foreach` phù hợp khi logic cho mỗi phần tử đủ lớn để tách thành target. Tuy nhiên, việc gọi target nhiều lần có thể làm luồng build khó theo dõi hơn, đặc biệt nếu target phụ thuộc vào property có tính bất biến. Hãy giữ tên property truyền vào riêng và tránh dùng lại một property đã được thiết lập trước đó với kỳ vọng giá trị sẽ thay đổi qua mỗi vòng.
+`foreach` fits when per-item logic is large enough to extract into a target. However, invoking targets repeatedly can make build flow harder to trace, especially when targets rely on immutable properties. Keep passed property names dedicated and avoid reusing a previously set property expecting its value to change on every iteration.
 
-## 6. Biến đổi chuỗi bằng `propertyregex`
+## 6. Transforming Strings with `propertyregex`
 
-Task `propertyregex` tạo một Ant property từ chuỗi đầu vào thông qua biểu thức chính quy. Nó có thể dùng để thay ký tự, trích một phần chuỗi hoặc chuẩn hóa tên.
+The `propertyregex` task creates an Ant property from an input string via a regular expression. It can replace characters, extract a substring, or normalize names.
 
-Ví dụ chuyển tên module thành slug:
+Example turning a module name into a slug:
 
 ```xml
 <property name="module.name" value="Customer Service API"/>
@@ -300,11 +300,11 @@ Ví dụ chuyển tên module thành slug:
 <echo message="Module slug: ${module.slug}"/>
 ```
 
-Kết quả là `Customer-Service-API` nếu regex thay các chuỗi ký tự không phải chữ/số bằng dấu gạch nối.
+The result is `Customer-Service-API` when the regex replaces sequences of non-alphanumeric characters with hyphens.
 
-### 6.1. Trích một phần chuỗi bằng group
+### 6.1. Extracting Part of a String with Groups
 
-Có thể dùng capture group để lấy một phần của giá trị:
+You can use capture groups to extract part of a value:
 
 ```xml
 <propertyregex property="app.major.version"
@@ -313,19 +313,19 @@ Có thể dùng capture group để lấy một phần của giá trị:
                select="\1"/>
 ```
 
-Giá trị `app.major.version` là `2`. `select` chọn nội dung capture group; `replace` dùng khi muốn tạo chuỗi mới từ mẫu. Hãy kiểm tra cú pháp và các thuộc tính của task theo phiên bản Ant-Contrib được pin trong dự án.
+`app.major.version` gets the value `2`. `select` picks the capture group content; `replace` is used when constructing a new string from a pattern. Check task syntax and attributes for the Ant-Contrib version pinned in your project.
 
-### 6.2. Giới hạn của property bất biến
+### 6.2. Limitations of Immutable Properties
 
-Ant property có quy tắc first definition wins. Nếu `module.slug` đã tồn tại trước khi task chạy, task có thể không thay đổi giá trị đó trừ khi được cấu hình cho phép override theo phiên bản task.
+Ant properties follow the first-definition-wins rule. If `module.slug` already exists before the task runs, the task may not alter that value unless configured to allow overriding per task version.
 
-Đặc biệt, không nên lặp `propertyregex` nhiều lần để ghi các kết quả khác nhau vào cùng một property rồi kỳ vọng giá trị cập nhật. Hãy dùng tên property riêng, hoặc dùng một cơ chế xử lý dữ liệu khác nếu cần biến mutable.
+In particular, do not run `propertyregex` repeatedly in a loop writing different results to the same property expecting the value to update. Use distinct property names, or use a different data-processing mechanism if mutable variables are needed.
 
-## 7. Bắt lỗi bằng `trycatch`
+## 7. Catching Errors with `trycatch`
 
-Ant-Contrib cung cấp `trycatch` để chạy một nhóm task, bắt lỗi build và thực hiện phần xử lý khi có lỗi. Nó có thể hữu ích khi một bước tùy chọn được phép thất bại nhưng build cần thu thập thông tin hoặc chạy cleanup.
+Ant-Contrib provides `trycatch` to run a group of tasks, catch build errors, and run error-handling logic. It can be useful when an optional step is allowed to fail yet the build must gather information or run cleanup.
 
-Ví dụ:
+Example:
 
 ```xml
 <trycatch property="optional.step.error">
@@ -342,25 +342,25 @@ Ví dụ:
 </trycatch>
 ```
 
-Nếu phần `try` phát sinh lỗi được task bắt, nội dung `catch` được thực thi và thông tin lỗi có thể được lưu vào property đã chỉ định. Phần `finally` được dùng cho thao tác cần thực hiện sau khối try/catch.
+If the `try` block raises an error caught by the task, the `catch` block executes and error details may be stored in the specified property. The `finally` section is used for operations that must run after the try/catch block.
 
-### 7.1. Không nuốt lỗi bắt buộc
+### 7.1. Do Not Swallow Mandatory Errors
 
-`trycatch` có thể khiến build tiếp tục sau lỗi. Điều đó nguy hiểm nếu bước được bắt lỗi là compile, test bắt buộc, ký artifact hoặc publish. Chỉ bắt lỗi khi có chính sách xử lý rõ ràng.
+`trycatch` can allow the build to proceed after an error. That is dangerous if the caught step is compilation, mandatory tests, artifact signing, or publishing. Only catch errors when there is an explicit handling policy.
 
-Nếu bước bắt buộc thất bại, hãy ghi log rồi ném lại lỗi hoặc làm target thất bại theo cơ chế phù hợp. Không biến lỗi thành thông báo `optional` chỉ để pipeline màu xanh.
+If a mandatory step fails, log it and rethrow the error or fail the target appropriately. Do not turn a failure into an `optional` notice solely to keep a pipeline green.
 
-### 7.2. Dùng finally cho cleanup có giới hạn
+### 7.2. Using finally for Scoped Cleanup
 
-`finally` có thể dọn tài nguyên tạm hoặc ghi thông báo, nhưng thao tác cleanup nên giới hạn trong thư mục và tiến trình do build sở hữu. Không xóa thư mục dùng chung hoặc kill tiến trình chỉ dựa trên tên chung nếu không xác định được PID/run tương ứng.
+`finally` can clean temporary resources or print messages, but cleanup actions should stay scoped to directories and processes owned by the build. Do not delete shared directories or kill processes by generic name alone without identifying the corresponding PID/run.
 
-Nếu cleanup cần chạy ngay cả khi Ant target thất bại, hãy thiết kế phạm vi try/catch và các target cleanup sao cho lỗi ban đầu vẫn được giữ lại. Một cleanup lỗi không nên che mất lỗi gốc của test hoặc package.
+If cleanup must run even when an Ant target fails, design the try/catch scope and cleanup targets so the original error is preserved. A cleanup failure should not mask the root error from tests or packaging.
 
-## 8. Một số task Ant-Contrib khác
+## 8. Other Ant-Contrib Tasks
 
 ### 8.1. `math`
 
-Task `math` thực hiện phép tính số học và lưu kết quả vào property. Ví dụ:
+The `math` task performs arithmetic operations and stores the result in a property. Example:
 
 ```xml
 <math result="next.port"
@@ -370,103 +370,103 @@ Task `math` thực hiện phép tính số học và lưu kết quả vào prope
       datatype="int"/>
 ```
 
-Ví dụ tạo `next.port` bằng `base.port + 10`. Hãy kiểm tra datatype và cú pháp operation được phiên bản task hỗ trợ. Nếu chỉ cần giá trị cố định, không cần thêm task tính toán; hãy khai báo property trực tiếp.
+This example creates `next.port` equal to `base.port + 10`. Check the datatypes and operation syntax supported by your task version. If only a fixed value is needed, do not add a calculation task; declare the property directly.
 
 ### 8.2. `switch`
 
-`switch` chọn một khối theo giá trị biểu thức. Nó hữu ích khi có nhiều trường hợp rời rạc và muốn tránh chuỗi `if/elseif` dài. Với một vài nhánh đơn giản, condition core hoặc các target `if`/`unless` thường đủ.
+`switch` selects a block by expression value. It is helpful when there are many discrete cases and you want to avoid long `if/elseif` chains. For a few simple branches, core conditions or `if`/`unless` targets usually suffice.
 
 ### 8.3. `outofdate`
 
-`outofdate` hỗ trợ quyết định một tập đầu vào có cần được xử lý lại dựa trên các đầu ra tương ứng hay không. Task này có thể giúp mô tả một số quy trình incremental, nhưng Ant core cũng có các cơ chế như `<uptodate>` và task compile/copy vốn đã xét thời gian sửa đổi.
+`outofdate` helps determine whether an input set needs reprocessing based on corresponding outputs. This task can express certain incremental workflows, though Ant core also provides mechanisms like `<uptodate>` and compile/copy tasks that already check modification timestamps.
 
-Trước khi dùng `outofdate`, hãy xác định rõ quan hệ giữa source và output. Nếu task core đã thể hiện được dependency đó, dùng cơ chế core sẽ giảm số khái niệm mà người bảo trì cần học.
+Before using `outofdate`, clearly establish the relationship between sources and outputs. If core tasks already express that dependency, using core mechanisms reduces the number of concepts maintainers have to learn.
 
 ### 8.4. `osfamily`
 
-Task `osfamily` kiểm tra hệ điều hành thuộc họ nào và có thể đặt property theo kết quả. Nó hữu ích khi cần chọn một công cụ hoặc script riêng cho Windows, Unix hoặc họ hệ điều hành được hỗ trợ.
+The `osfamily` task checks which family the operating system belongs to and can set a property based on the result. It is useful when selecting a separate tool or script for Windows, Unix, or supported OS families.
 
-Ant core cũng có condition `<os>` và property hệ thống liên quan. Hãy so sánh trước khi thêm task mở rộng chỉ để kiểm tra một hệ điều hành.
+Ant core also has the `<os>` condition and related system properties. Compare them before adding an extension task just to check an operating system.
 
-## 9. So sánh Ant-Contrib với khả năng Ant core
+## 9. Comparing Ant-Contrib Against Ant Core Capabilities
 
-Trước khi thêm dependency, hãy xem thao tác có thể biểu diễn bằng Ant core hay không.
+Before adding a dependency, check whether the operation can be expressed in Ant core.
 
-| Nhu cầu | Ant core có thể dùng | Khi Ant-Contrib hữu ích |
+| Need | Ant Core Option | When Ant-Contrib Is Useful |
 |---|---|---|
-| Bật/tắt một target | `<condition>` và thuộc tính target `if`/`unless` | Cần nhiều nhánh task ngay tại một vị trí |
-| Lặp qua nhiều build file | `<subant>` | Mỗi phần tử cần logic khác nhau ngoài việc gọi cùng target |
-| Tái sử dụng một chuỗi task | `<macrodef>` | Cần kết hợp lặp/điều kiện và tham số theo từng phần tử |
-| Xử lý nhiều tệp | FileSet, Path, `<copy>`, `<delete>`, `<checksum>`, `<apply>` | Mỗi tệp cần luồng task phức tạp và khác nhau |
-| Kiểm tra tệp tồn tại | `<available>` | Thường không cần Ant-Contrib |
-| Kiểm tra đầu ra cũ | `<uptodate>` hoặc task có hỗ trợ incremental | Cần quy tắc out-of-date phức tạp theo tập resource |
-| Biến đổi chuỗi đơn giản | Property, `<pathconvert>`, filter hoặc task core phù hợp | Cần regex trích/thay chuỗi trong property |
-| Tính toán số học | Có thể truyền giá trị từ CI hoặc dùng script đã quản lý | Cần biểu thức số học ngắn trong build file |
-| Bắt lỗi và nhánh cleanup | Target fail/cleanup, wrapper script hoặc cơ chế CI | Cần try/catch cục bộ với chính sách tiếp tục rõ ràng |
+| Enable/disable a target | `<condition>` and target `if`/`unless` attributes | Multiple task branches needed at one exact spot |
+| Iterate over multiple build files | `<subant>` | Each item needs distinct logic beyond calling the same target |
+| Reuse a sequence of tasks | `<macrodef>` | Need to combine loops/conditionals and per-item arguments |
+| Process multiple files | FileSet, Path, `<copy>`, `<delete>`, `<checksum>`, `<apply>` | Each file needs a complex, varying task flow |
+| Check file existence | `<available>` | Usually no Ant-Contrib needed |
+| Check stale outputs | `<uptodate>` or tasks with incremental support | Complex out-of-date rules across resource sets needed |
+| Simple string transforms | Properties, `<pathconvert>`, filters, or core tasks | Regex extraction/replacement in properties needed |
+| Arithmetic calculations | Pass values from CI or use a managed script | Short arithmetic expressions needed inside build file |
+| Error catching and cleanup branches | Fail/cleanup targets, wrapper scripts, or CI mechanisms | Local try/catch with explicit continuation policy needed |
 
-Không có quy tắc rằng Ant-Contrib luôn tốt hơn hoặc luôn xấu hơn. Tiêu chí là độ rõ ràng của build, khả năng tái lập và tổng chi phí mà dependency mới tạo ra.
+There is no universal rule that Ant-Contrib is always better or always worse. The criteria are build clarity, reproducibility, and the total cost introduced by the new dependency.
 
-## 10. Chi phí bảo trì khi thêm Ant-Contrib
+## 10. Maintenance Costs of Adding Ant-Contrib
 
-Một task ngắn có thể làm build file gọn hơn, nhưng dependency mới kéo theo một số trách nhiệm dài hạn.
+A short task can make a build file more concise, yet a new dependency brings several long-term responsibilities.
 
-### 10.1. Phân phối JAR và bootstrap
+### 10.1. JAR Distribution and Bootstrap
 
-Ant-Contrib không nằm sẵn trong mọi bản cài Ant. Máy phát triển, runner CI và môi trường phát hành đều phải có đúng JAR. Nếu `taskdef` cần JAR trước khi build có thể chạy các target khác, dự án phải giải quyết bước bootstrap đó.
+Ant-Contrib is not included out of the box in every Ant installation. Developer machines, CI runners, and release environments must all have the exact JAR. If `taskdef` requires the JAR before the build can run other targets, the project must solve that bootstrap step.
 
-Ví dụ, không thể kỳ vọng một target dùng task Ant-Contrib để tải chính JAR Ant-Contrib khi task đó chưa được nạp. Cần có cách cung cấp dependency trước khi Ant phân tích task mở rộng, chẳng hạn:
+For instance, you cannot expect a target using an Ant-Contrib task to download the Ant-Contrib JAR itself when that task has not been loaded yet. There must be a way to supply the dependency before Ant parses extension tasks, such as:
 
-- Đặt JAR đã pin trong thư mục công cụ được quản lý cùng repository.
-- Cài JAR vào một vị trí Ant dùng chung đã được chuẩn hóa trong image CI.
-- Dùng script bootstrap bên ngoài Ant để tải và xác minh JAR trước khi chạy build.
-- Dùng một build launcher riêng có classpath được cấu hình rõ.
+- Checking the pinned JAR into a tools directory managed alongside the repository.
+- Installing the JAR into a standardized shared Ant location in the CI image.
+- Using a bootstrap script outside Ant to download and verify the JAR prior to running the build.
+- Using a dedicated build launcher with an explicitly configured classpath.
 
-Không tải binary không cố định từ một URL thay đổi theo thời gian. Nếu JAR được tải trong bootstrap, hãy xác minh checksum và nguồn tải.
+Do not download an unpinned binary from a mutable URL on every run. If a JAR is downloaded during bootstrap, verify its checksum and download source.
 
-### 10.2. Tương thích phiên bản Ant và Java
+### 10.2. Ant and Java Version Compatibility
 
-Task mở rộng có thể dựa trên API hoặc hành vi của Ant ở một phiên bản cụ thể. Một JAR chạy được trên máy lập trình viên chưa chắc chạy được trên runner CI có Ant hoặc JDK khác.
+Extension tasks may rely on Ant APIs or behaviors from a specific version. A JAR that works on a developer's machine may fail on a CI runner with a different Ant or JDK version.
 
-Hãy ghi rõ:
+Document clearly:
 
-- Phiên bản Ant được hỗ trợ.
-- Phiên bản Ant-Contrib được sử dụng.
-- Phiên bản JDK được dùng để chạy Ant.
-- Các task mở rộng thực sự được sử dụng.
-- Cách kiểm tra tương thích khi nâng cấp.
+- Supported Ant version.
+- Ant-Contrib version in use.
+- JDK version used to run Ant.
+- Which extension tasks are actually used.
+- How compatibility is tested during upgrades.
 
-Ant-Contrib có lịch sử phát hành lâu; không nên giả định mọi task đều được cập nhật cùng nhịp với Ant core hoặc JDK mới. Hãy kiểm tra artifact, tài liệu và thử nghiệm trên toolchain mục tiêu trước khi nâng cấp.
+Ant-Contrib has a long release history; do not assume every task is updated at the same pace as Ant core or newer JDKs. Inspect artifacts, documentation, and test on the target toolchain before upgrading.
 
-### 10.3. Chi phí hiểu và debug
+### 10.3. Cognitive and Debugging Overhead
 
-Người mới tham gia dự án cần biết task nào thuộc Ant core và task nào đến từ Ant-Contrib. Khi gặp lỗi `taskdef`, classpath hoặc lỗi trong task mở rộng, họ phải kiểm tra thêm JAR, phiên bản và cấu hình nạp.
+Newcomers to the project need to distinguish which tasks belong to Ant core and which come from Ant-Contrib. When hitting `taskdef`, classpath, or extension-task errors, they must also inspect the JAR, version, and loading configuration.
 
-Các task điều khiển như `if`, `for` và `trycatch` cũng có thể làm build file giống một ngôn ngữ lập trình tổng quát. Nếu lạm dụng, logic build trở nên khó theo dõi, đặc biệt khi kết hợp property bất biến, `antcall`, target dependency và nested sequential.
+Control tasks like `if`, `for`, and `trycatch` can also turn a build file into something resembling a general-purpose programming language. If overused, build logic becomes hard to trace, especially when combined with immutable properties, `antcall`, target dependencies, and nested `sequential` blocks.
 
-Hãy giữ vòng lặp và nhánh điều kiện ngắn, đặt tên property có ý nghĩa và tách quy trình lớn thành target hoặc macro có trách nhiệm rõ ràng.
+Keep loops and conditional branches short, give properties meaningful names, and split large workflows into targets or macros with clear responsibilities.
 
-### 10.4. Bảo mật và chuỗi cung ứng
+### 10.4. Security and Supply Chain
 
-Ant-Contrib là một dependency thực thi mã trong tiến trình build. JAR phải được lấy từ nguồn đáng tin, được quét theo chính sách dependency của tổ chức và có phiên bản/checksum xác định.
+Ant-Contrib is a dependency that executes code inside the build process. The JAR must originate from a trusted source, be scanned under your organization's dependency policies, and have a pinned version/checksum.
 
-Không dùng một JAR không rõ nguồn chỉ vì nó chứa task cần thiết. Hãy xem xét license, lịch sử cập nhật, lỗ hổng đã công bố và khả năng thay thế. Nếu dự án bị giới hạn dependency bên thứ ba, hãy xác nhận Ant-Contrib được phép sử dụng trước khi đưa vào build.
+Do not adopt an unverified JAR merely because it contains a needed task. Review its license, maintenance history, known vulnerabilities, and alternatives. If the project restricts third-party dependencies, confirm Ant-Contrib is approved before introducing it into the build.
 
-## 11. Cách giới hạn phạm vi Ant-Contrib
+## 11. How to Constrain Ant-Contrib Scope
 
-Nếu quyết định dùng Ant-Contrib, hãy đặt một số quy ước để chi phí bảo trì không lan rộng:
+If you decide to use Ant-Contrib, set conventions so maintenance costs do not spread:
 
-1. Pin một phiên bản duy nhất trong toàn workspace.
-2. Nạp task tại một vị trí chung, tránh mỗi module tự chọn JAR khác nhau.
-3. Ghi rõ task nào cần extension và vì sao Ant core chưa đáp ứng đủ.
-4. Không dùng extension cho những thao tác một target `if`/`unless` hoặc `<subant>` đã giải quyết tốt.
-5. Giữ các khối `for` ngắn và không lồng nhiều cấp nếu có thể tách thành target hoặc macro.
-6. Không bắt lỗi bắt buộc chỉ để pipeline tiếp tục.
-7. Kiểm tra build trên cùng phiên bản Ant/JDK ở máy phát triển và CI.
-8. Khi bỏ một task mở rộng, xóa cả khai báo `taskdef`, JAR và hướng dẫn bootstrap không còn cần thiết.
+1. Pin a single version across the entire workspace.
+2. Load tasks from one central location rather than letting each module pick different JARs.
+3. Document which tasks require the extension and why Ant core is insufficient.
+4. Do not use the extension for operations well served by an `if`/`unless` target or `<subant>`.
+5. Keep `for` blocks short and avoid deep nesting if they can be extracted into targets or macros.
+6. Do not catch mandatory failures just to let the pipeline continue.
+7. Test builds on the exact same Ant/JDK versions locally and in CI.
+8. When removing an extension task's usage, remove the `taskdef`, JAR, and obsolete bootstrap instructions as well.
 
-### 11.1. Tạo một điểm nạp extension dùng chung
+### 11.1. Creating a Single Shared Extension Entry Point
 
-Có thể gom classpath và taskdef vào một tệp `build/extensions.xml`:
+You can gather the classpath and `taskdef` into a `build/extensions.xml` file:
 
 ```xml
 <project name="build-extensions">
@@ -479,20 +479,20 @@ Có thể gom classpath và taskdef vào một tệp `build/extensions.xml`:
 </project>
 ```
 
-Build file sử dụng extension import cấu hình này:
+Build files using the extension import this configuration:
 
 ```xml
 <property name="workspace.dir" location="${basedir}"/>
 <import file="${workspace.dir}/build/extensions.xml"/>
 ```
 
-Nếu child nằm sâu trong `modules/<name>`, cần tính `workspace.dir` chính xác từ vị trí module hoặc truyền nó từ root. Không giả định `${basedir}` trong child là workspace root.
+If a child sits deeper under `modules/<name>`, calculate `workspace.dir` accurately from the module's location or pass it from the root. Do not assume `${basedir}` inside a child equals the workspace root.
 
-Tệp extension chung giúp quản lý một nơi, nhưng nó cũng làm mọi project import phụ thuộc vào JAR đó. Chỉ import vào những build thực sự sử dụng task mở rộng nếu muốn child còn có thể chạy độc lập mà không cần dependency không liên quan.
+A shared extension file centralizes management, yet also couples every importing project to that JAR. Only import it in builds that actually use extension tasks if you want child builds to run standalone without unrelated dependencies.
 
-## 12. Ví dụ tổng hợp: dùng Ant-Contrib có giới hạn
+## 12. Comprehensive Example: Using Ant-Contrib in a Controlled Scope
 
-Ví dụ sau sử dụng một task `if` để chọn profile và `for` để chạy target chuẩn bị cho các module được chọn. Root vẫn giữ thứ tự build phụ thuộc ở các target chính; vòng lặp chỉ dùng cho thao tác độc lập.
+The following example uses an `if` task to pick a profile and `for` to run a preparation step across selected modules. The root keeps dependency-ordered builds for main targets; the loop is used only for independent operations.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -534,52 +534,52 @@ Ví dụ sau sử dụng một task `if` để chọn profile và `for` để ch
 </project>
 ```
 
-Ví dụ chỉ minh họa việc nạp extension và dùng task. Nếu chỉ cần tạo thư mục cho một danh sách module, có thể tổ chức bằng FileSet, `<mkdir>` hoặc target `prepare` riêng mà không cần Ant-Contrib. Giá trị của extension xuất hiện khi nhiều task cần xử lý từng phần tử với logic điều kiện hoặc tham số phức tạp hơn.
+This example merely demonstrates loading the extension and calling its tasks. If you only need to create directories for a list of modules, you could organize it with a FileSet, `<mkdir>`, or a separate `prepare` target without Ant-Contrib. The value of the extension emerges when multiple tasks must process each element with more complex conditional logic or parameters.
 
-## 13. Khi nào nên tránh Ant-Contrib?
+## 13. When Should Ant-Contrib Be Avoided?
 
-Nên tránh hoặc trì hoãn thêm dependency nếu:
+Avoid or defer adding the dependency if:
 
-- Build chỉ cần vài target có điều kiện đơn giản.
-- Có thể dùng `<subant>` để gọi target trên nhiều module.
-- FileSet/Path và task core đã xử lý được cả resource collection.
-- Dự án cần chạy trong môi trường Ant tối giản hoặc bị hạn chế binary bên thứ ba.
-- Không có người chịu trách nhiệm pin phiên bản, bootstrap và kiểm tra tương thích.
-- Task mở rộng làm logic khó hiểu hơn so với target hoặc script ngắn có kiểm soát.
-- Dependency không được cập nhật hoặc không có nguồn phân phối đáng tin cậy.
+- The build only needs a few simple conditional targets.
+- `<subant>` can invoke targets across multiple modules.
+- FileSet/Path and core tasks already handle the entire resource collection.
+- The project must run in a minimal Ant environment or restricts third-party binaries.
+- Nobody is responsible for version pinning, bootstrap, and compatibility testing.
+- Extension tasks make logic harder to follow than targets or a short controlled script.
+- The dependency is unmaintained or lacks a trustworthy distribution source.
 
-Nếu cần một quy trình điều khiển phức tạp với nhiều vòng lặp, trạng thái và xử lý lỗi, hãy cân nhắc chuyển phần orchestration sang script hoặc công cụ build phù hợp hơn thay vì tiếp tục mở rộng `build.xml` thành một chương trình tổng quát.
+If you need a complex orchestration workflow with extensive loops, state, and error handling, consider moving orchestration to a script or a more suitable build tool rather than continuing to expand `build.xml` into a general-purpose program.
 
-## 14. Các lỗi thường gặp
+## 14. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ant báo không tìm thấy task `if`, `for` hoặc `propertyregex` | Ant-Contrib JAR chưa được nạp hoặc `taskdef` sai resource | Kiểm tra JAR, classpath và resource `net/sf/antcontrib/antcontrib.properties` |
-| Không tìm thấy lớp của Ant-Contrib | JAR sai đường dẫn hoặc thiếu dependency | Kiểm tra classpath của `taskdef` và phiên bản JAR |
-| Task chạy trên local nhưng thất bại trên CI | CI không có JAR hoặc dùng phiên bản Ant/JDK khác | Cố định dependency và toolchain trong môi trường build |
-| `for` không thay giá trị phần tử | Sai tên `param` hoặc dùng `${property}` thay vì cú pháp `@{param}` | Kiểm tra tên tham số và cách thay thế trong sequential |
-| `foreach` chạy target nhưng property không đổi | Property có tính bất biến hoặc tham số truyền không đúng | Dùng property riêng theo lượt hoặc chuyển logic sang `for` với `@{param}` |
-| `propertyregex` không tạo kết quả | Regex không khớp hoặc property đã được thiết lập trước | Kiểm tra input, regex, group và chính sách override |
-| `trycatch` khiến build xanh dù bước bắt buộc lỗi | Catch đã nuốt lỗi mà không báo thất bại lại | Chỉ bắt lỗi tùy chọn; với lỗi bắt buộc hãy rethrow hoặc fail target |
-| Build file khó hiểu sau khi thêm nhiều task mở rộng | Dùng Ant-Contrib cho mọi nhánh/lặp và lồng nhiều cấp | Quay lại task core, macro hoặc target có trách nhiệm nhỏ |
-| Nâng cấp Ant làm task mở rộng lỗi | Extension không tương thích với phiên bản Ant/JDK mới | Kiểm tra release notes, pin version và chạy kiểm thử trên toolchain mục tiêu |
-| Không thể bootstrap JAR extension | Build cần taskdef trước khi chạy task tải dependency | Cung cấp JAR trước Ant qua script/image hoặc vị trí công cụ được quản lý |
+| Ant reports `if`, `for`, or `propertyregex` task not found | Ant-Contrib JAR not loaded or `taskdef` points to wrong resource | Check JAR, classpath, and `net/sf/antcontrib/antcontrib.properties` resource |
+| Ant-Contrib class not found | Wrong JAR path or missing dependency | Check `taskdef` classpath and JAR version |
+| Task runs locally yet fails in CI | CI lacks the JAR or uses a different Ant/JDK version | Pin dependencies and toolchain in the build environment |
+| `for` does not substitute item value | Wrong `param` name or using `${property}` instead of `@{param}` syntax | Check parameter name and substitution syntax inside `sequential` |
+| `foreach` runs target yet property stays unchanged | Property immutability or wrong parameter passing | Use per-iteration distinct properties or switch logic to `for` with `@{param}` |
+| `propertyregex` produces no output | Regex does not match or property was already set | Check input, regex, capture group, and override policy |
+| `trycatch` leaves build green despite mandatory step error | `catch` swallowed the error without re-failing | Only catch optional failures; for mandatory errors rethrow or fail the target |
+| Build file becomes hard to follow after adding many extension tasks | Used Ant-Contrib for every branch/loop with deep nesting | Fall back to core tasks, macros, or focused targets |
+| Upgrading Ant breaks extension tasks | Extension incompatible with new Ant/JDK version | Review release notes, pin versions, and test on target toolchain |
+| Cannot bootstrap extension JAR | Build needs `taskdef` before running dependency-download task | Supply the JAR before Ant via script/image or managed tool location |
 
-## 15. Checklist quyết định và sử dụng Ant-Contrib
+## 15. Decision and Usage Checklist for Ant-Contrib
 
-- [ ] Đã xác định task Ant-Contrib cụ thể cần dùng và lợi ích của nó.
-- [ ] Đã kiểm tra khả năng tương đương trong Ant core.
-- [ ] Đã chọn phiên bản Ant-Contrib và nguồn JAR đáng tin cậy.
-- [ ] JAR được cung cấp cho mọi máy phát triển và CI.
-- [ ] `taskdef` hoặc Antlib namespace được khai báo đúng và tập trung.
-- [ ] Phiên bản Ant, Ant-Contrib và JDK được ghi nhận trong tài liệu build.
-- [ ] Các khối `if`, `for`, `foreach` hoặc `trycatch` đủ ngắn để dễ theo dõi.
-- [ ] Không lạm dụng property bất biến như biến mutable trong vòng lặp.
-- [ ] Lỗi của bước bắt buộc không bị nuốt trong `trycatch`.
-- [ ] Build được kiểm tra trên môi trường CI giống toolchain mục tiêu.
-- [ ] Có kế hoạch cập nhật hoặc thay thế extension nếu không còn được duy trì.
-- [ ] Khi không còn task nào dùng extension, đã loại bỏ JAR và cấu hình nạp.
+- [ ] Identified the specific Ant-Contrib tasks needed and their benefit.
+- [ ] Checked equivalent capabilities in Ant core.
+- [ ] Chosen a specific Ant-Contrib version and trusted JAR source.
+- [ ] Provided the JAR to all developer machines and CI runners.
+- [ ] Declared `taskdef` or Antlib namespace properly and centrally.
+- [ ] Documented Ant, Ant-Contrib, and JDK versions in build documentation.
+- [ ] Kept `if`, `for`, `foreach`, or `trycatch` blocks short and easy to follow.
+- [ ] Avoided abusing immutable properties as mutable variables inside loops.
+- [ ] Ensured errors from mandatory steps are not swallowed inside `trycatch`.
+- [ ] Tested the build in a CI environment matching the target toolchain.
+- [ ] Planned to update or replace the extension if it becomes unmaintained.
+- [ ] Removed the JAR and loading configuration once no tasks use the extension.
 
-Ant-Contrib có thể làm một số build Ant dễ diễn đạt hơn, nhất là khi cần lặp và rẽ nhánh tại chỗ. Đổi lại, dự án phải quản lý thêm một dependency và hiểu thêm một tập task ngoài Ant core. Hãy dùng extension khi lợi ích về độ rõ ràng thực sự lớn hơn chi phí phân phối, tương thích và đào tạo người bảo trì; với các thao tác đơn giản, ưu tiên khả năng sẵn có của Ant để build dễ tái lập trên nhiều môi trường.
+Ant-Contrib can make some Ant builds easier to express, particularly when inline loops and branching are needed. In return, the project must manage an extra dependency and understand an additional task set beyond Ant core. Use the extension when clarity gains genuinely outweigh distribution, compatibility, and maintainer onboarding costs; for straightforward operations, prefer Ant's built-in capabilities so builds stay reproducible across environments.
 
-Tài liệu tham khảo: [Ant-Contrib Project Documentation](https://ant-contrib.sourceforge.net/), [Apache Ant Manual — Tasks](https://ant.apache.org/manual/tasksoverview.html) và [Apache Ant Manual — MacroDef](https://ant.apache.org/manual/Tasks/macrodef.html).
+References: [Ant-Contrib Project Documentation](https://ant-contrib.sourceforge.net/), [Apache Ant Manual — Tasks](https://ant.apache.org/manual/tasksoverview.html), and [Apache Ant Manual — MacroDef](https://ant.apache.org/manual/Tasks/macrodef.html).

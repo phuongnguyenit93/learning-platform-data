@@ -1,60 +1,60 @@
-# Khả năng can thiệp thư viện ngoài và giới hạn sở hữu mã trong các thời điểm weaving AOP
+# Ability to Intercept External Libraries and Code Ownership Limits Across AOP Weaving Times
 
-## 1. Đặt vấn đề: AOP có can thiệp được vào mã không do mình viết không?
+## 1. Problem Statement: Can AOP Intercept Code We Did Not Write?
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP)**, một **aspect** chứa logic xử lý mối quan tâm xuyên suốt (ghi log, đo thời gian, kiểm toán, giám sát lỗi, kiểm tra chính sách...). Một **pointcut** lựa chọn các **join point** thuộc mô hình can thiệp của công cụ; **advice** được kết hợp vào đường thực thi tương ứng thông qua **weaving** hoặc interception.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** contains logic for a cross-cutting concern (logging, timing, auditing, error monitoring, policy checks, etc.). A **pointcut** selects **join points** within the tool's interception model; **advice** is combined into the corresponding execution path through **weaving** or interception.
 
-Một vấn đề thực tế xuất hiện ngay khi ứng dụng gọi thư viện từ bên thứ ba:
+A practical question immediately arises when an application calls a third-party library:
 
-> Ta không có mã nguồn và không thể sửa class của thư viện. Vậy có thể thêm logging, tracing hoặc kiểm tra điều kiện vào các lời gọi của thư viện bằng AOP không?
+> We do not have the source code and cannot edit the library's classes. Can we still add logging, tracing, or condition checks to calls involving that library using AOP?
 
-**Câu trả lời là: có thể trong nhiều trường hợp, nhưng không phải luôn luôn.** Khả năng phụ thuộc đồng thời vào:
+**The answer is: yes in many cases, though not always.** Capability depends simultaneously on:
 
-1. **Loại join point cần quan sát**: vị trí gọi thư viện ở mã của ta, hay phần thân phương thức nằm trong thư viện?
-2. **Thời điểm weaving**: lúc biên dịch, lúc nạp lớp, hay trong đường gọi runtime.
-3. **Phạm vi mã có thể xử lý**: chỉ mã ứng dụng hay bao gồm thư viện đã biên dịch.
-4. **Quyền truy cập và tính tương thích kỹ thuật**: class loader, module, quyền biến đổi, bytecode, native code, cấu hình agent.
-5. **Quyền sở hữu và quyền sử dụng**: ta được phép sửa/phân phối lại artifact hay chỉ được phép sử dụng thông qua API?
-6. **Tác động đến hợp đồng thư viện**: return value, exception, thread safety, hiệu năng, nâng cấp phiên bản và tính an toàn.
+1. **The kind of join point to observe**: the call site in our code, or the method body inside the library?
+2. **Weaving timing**: compile time, class-load time, or along runtime call paths.
+3. **Code scope that can be processed**: only application code, or including already-compiled library binaries.
+4. **Access permissions and technical compatibility**: class loaders, modules, transformation permissions, bytecode, native code, agent config.
+5. **Ownership and usage rights**: are we allowed to modify/redistribute the artifact, or only use it via its API?
+6. **Impact on library contracts**: return values, exceptions, thread safety, performance, version upgrades, and safety.
 
-Mục tiêu bài là xây cách đánh giá **có căn cứ** khi một aspect cần chạm tới hành vi thư viện ngoài, không mặc định rằng “có pointcut là can thiệp được mọi class”.
+The goal of this lesson is to build a **well-grounded** way to evaluate when an aspect must touch external library behavior, without assuming "having a pointcut intercepts every class."
 
-Bài trình bày **AOP tổng quát từ cơ bản đến nâng cao**; những ví dụ Java 17 mô tả một số giới hạn và công cụ ở tầng JVM, không xem một cách triển khai cụ thể là định nghĩa chung của AOP.
+This lesson presents **general AOP from basic to advanced**; Java 17 examples illustrate specific limits and tools at the JVM layer, without treating one concrete implementation as the universal definition of AOP.
 
-## 2. “Sở hữu mã” có nhiều nghĩa khác nhau
+## 2. "Code Ownership" Has Multiple Meanings
 
-Khi nói “không sở hữu mã nguồn thư viện”, cần phân biệt các tầng:
+When saying "we do not own the library source code," distinguish these layers:
 
-| Tầng | Ta có thể có | Điều chưa chắc có |
+| Layer | What We May Have | What We Do Not Necessarily Have |
 | --- | --- | --- |
-| **Mã nguồn** | Chỉ JAR/.class đã biên dịch | Quyền sửa source hoặc xem triển khai nội bộ |
-| **Artifact** | Quyền tải, chạy, lưu cache | Quyền sửa tệp gốc và phân phối bản sửa |
-| **Môi trường chạy** | Quyền cấu hình ứng dụng/JVM của mình | Quyền instrument tiến trình do bên khác quản lý |
-| **Đường gọi** | Có thể đổi chỗ ứng dụng tạo đối tượng và gọi API | Không kiểm soát lời gọi nội bộ trong thư viện |
-| **Class loader/module** | Có thể cấu hình một số lớp nạp | Không mở được mọi ranh giới module hoặc loader |
-| **Hợp đồng API** | Dùng public API/documented extension | Không được phụ thuộc private internals không ổn định |
-| **Giấy phép & chính sách** | Có quyền sử dụng theo license | Không mặc nhiên có quyền biến đổi, đóng gói lại hoặc phân phối |
+| **Source code** | Only compiled JAR/`.class` | Right to edit source or view internal implementation |
+| **Artifact** | Right to download, run, cache | Right to modify original files and distribute modified builds |
+| **Runtime environment** | Right to configure our own app/JVM | Right to instrument processes managed by third parties |
+| **Call path** | Can change where our app creates objects and calls APIs | No control over internal calls inside the library |
+| **Class loader/module** | Can configure some loading setup | Cannot open every module or loader boundary |
+| **API contract** | Uses public APIs/documented extensions | Must not depend on unstable private internals |
+| **License & policy** | Usage rights under license | No automatic right to transform, repackage, or redistribute |
 
-**Không có source không đồng nghĩa không can thiệp được**, vì nhiều kỹ thuật hoạt động trên bytecode hoặc lời gọi. Nhưng **có thể sửa bytecode về mặt kỹ thuật không đồng nghĩa được quyền làm vậy về mặt pháp lý hoặc chính sách**.
+**Lacking source does not mean lacking interception ability**, because many techniques operate on bytecode or call sites. However, **being technically able to modify bytecode does not mean having legal or policy permission to do so**.
 
-Nếu thư viện chứa mã do tổ chức khác quản lý, cần kiểm tra hợp đồng cấp phép, điều khoản phân phối, kiểm soát an ninh và trách nhiệm hỗ trợ. Bài không thay thế tư vấn pháp lý; mục tiêu là xác định những rủi ro phải đánh giá.
+If a library contains code managed by another organization, check licensing agreements, distribution terms, security controls, and support obligations. This lesson is not a substitute for legal advice; the goal is identifying risks that must be evaluated.
 
-## 3. Ba câu hỏi trước khi chọn kỹ thuật
+## 3. Three Questions Before Choosing a Technique
 
-Trước khi quyết định phải “dệt” thư viện ngoài, hãy tách ba mục tiêu:
+Before deciding to "weave" an external library, separate three goals:
 
-**A. Muốn quan sát lời gọi từ mã mình tới thư viện?**
+**A. Want to observe calls from our code to the library?**
 
 ```text
 Application -> library.execute()
        ^
        |
-Điểm gọi thuộc mã ứng dụng
+Call site in application code
 ```
 
-Ta có thể quan sát ở **ranh giới của ứng dụng**, ví dụ qua wrapper/proxy hoặc weaving vào call site của ứng dụng, mà **không cần** thay phần thân `library.execute()`.
+We can observe at the **application boundary**, such as via a wrapper/proxy or weaving at application call sites, **without needing** to alter `library.execute()`'s body.
 
-**B. Muốn can thiệp mọi lần thực thi của phương thức bên trong thư viện?**
+**B. Want to intercept every execution of methods inside the library?**
 
 ```text
 Application ---> Library.publicMethod()
@@ -63,103 +63,103 @@ Application ---> Library.publicMethod()
                      +-- Library.internalCall()
 ```
 
-Nếu muốn advice chạy cả khi thư viện tự gọi method của nó, nhiều cơ chế chỉ chặn qua proxy ở ứng dụng sẽ **không đủ**. Có thể cần weaving/instrumentation ở lớp thư viện, nếu kỹ thuật và quyền sử dụng cho phép.
+If advice must run even when the library calls its own methods, many mechanisms intercepting only via an application-side proxy will **not suffice**. Weaving/instrumentation on library classes may be needed, if technically and legally permitted.
 
-**C. Muốn quan sát một tác vụ ngoài JVM hoặc ngoài tiến trình?**
+**C. Want to observe work outside the JVM or outside the process?**
 
 ```text
 Application JVM -> HTTP/IPC -> Remote Vendor Service
 ```
 
-Weaving class Java trong ứng dụng **không tự can thiệp** vào mã chạy ở máy chủ bên thứ ba. Ta chỉ có thể quan sát request/response tại ranh giới client của mình, trừ khi có quyền triển khai công cụ trên hệ thống đích.
+Weaving Java classes in the application **does not automatically intervene** in code running on a third-party server. We can observe requests/responses only at our client boundary unless authorized to deploy tooling on the target system.
 
-Ba mục tiêu khác nhau về phạm vi kiểm soát, chứng cứ và kỹ thuật.
+These three goals differ in control scope, evidence, and technique.
 
-## 4. Join point nằm ở phía gọi hay phía được gọi?
+## 4. Does the Join Point Sit on the Caller Side or Callee Side?
 
-Đây là nền tảng của bài.
+This is foundational to the lesson.
 
-**Method-call join point** mô tả một vị trí gọi phương thức. Nếu vị trí gọi nằm trong mã ứng dụng do ta build, bộ dệt hỗ trợ call join point có thể can thiệp ngay tại đó ngay cả khi **đích là thư viện ngoài**.
+A **method-call join point** describes a location invoking a method. If the invocation site lies in application code we build, a weaver supporting call join points can intervene right there even when **the target is an external library**.
 
-**Method-execution join point** mô tả ranh giới phần thân phương thức được chạy. Nếu phần thân thuộc class thư viện, muốn chèn advice vào execution đó có thể cần có bytecode lớp thư viện trong phạm vi weaving.
+A **method-execution join point** describes the boundary of executing the method body. If that body belongs to a library class, injecting advice into that execution may require having the library class bytecode within weaving scope.
 
 ```text
-Ứng dụng của ta                     JAR bên thứ ba
+Our Application                     Third-Party JAR
 +------------------------+          +------------------------+
 | Checkout.placeOrder()  |          | Gateway.send()         |
 |                        |          |                        |
-|  gateway.send(data) ---+--------->| thực thi send(data)    |
+|  gateway.send(data) ---+--------->| executes send(data)    |
 |          ^             |          |       ^                |
 |       call site        |          |    execution           |
 +------------------------+          +------------------------+
 ```
 
-Trong công cụ hỗ trợ cả hai loại, pointcut chọn **call** có thể hoạt động ở bên trái còn chọn **execution** cần đánh giá phạm vi biến đổi bên phải.
+In tools supporting both kinds, a pointcut selecting **call** can operate on the left, while selecting **execution** requires evaluating transformation scope on the right.
 
-Đừng suy diễn rằng mọi ngôn ngữ/công cụ AOP có cả call và execution join point. Có công cụ chỉ hỗ trợ những lời gọi đi qua interface/proxy hoặc một tập phương thức cụ thể.
+Do not infer that every AOP language/tool offers both call and execution join points. Some tools only support calls passing through interfaces/proxies or a specific subset of methods.
 
-### 4.1. Lời gọi nội bộ là ca dễ bỏ sót
+### 4.1. Internal Calls Are Easy to Miss
 
-Nếu thư viện gọi `this.internalMethod()` trong cùng đối tượng, một proxy đặt **bên ngoài** thư viện có thể chỉ thấy lời gọi entry từ ứng dụng, không thấy từng lời gọi bên trong.
+If the library invokes `this.internalMethod()` on the same object, a proxy placed **outside** the library may only see the entry call from the application, missing individual internal calls.
 
-Ngược lại, weaving trực tiếp tại execution của method nội bộ có thể quan sát được nếu loại điểm đó được hỗ trợ và class tương ứng đã được xử lý.
+Conversely, weaving directly at execution of the internal method can observe it if that point kind is supported and the corresponding class was processed.
 
-Vì vậy phải xác định **điều muốn bao phủ là entry boundary hay toàn bộ internal execution** trước khi viết pointcut.
+Therefore, decide whether **coverage aims at the entry boundary or all internal executions** before writing pointcuts.
 
-## 5. So sánh theo các thời điểm weaving
+## 5. Comparison Across Weaving Times
 
-| Thời điểm/cách can thiệp | Có cần source thư viện? | Có cần sửa bytecode thư viện? | Khả năng và giới hạn tiêu biểu |
+| Timing/Interception Approach | Needs Library Source? | Needs Modifying Library Bytecode? | Typical Capabilities and Limits |
 | --- | --- | --- | --- |
-| **Compile-time weaving từ source** | Thường cần source hoặc biểu diễn đầu vào thích hợp | Có thể sinh artifact đã dệt | Hạn chế nếu không có quyền build lại thư viện |
-| **Binary/post-compile weaving** | Không nhất thiết | Có, nếu dệt trực tiếp artifact thư viện | Phải kiểm tra license, chữ ký số, tương thích bytecode, phân phối |
-| **Load-time weaving** | Không nhất thiết | Biến đổi bytes khi nạp, có thể không sửa JAR trên đĩa | Phụ thuộc agent/class loader/module, thời điểm và phạm vi lớp |
-| **Runtime proxy/interception** | Không | Thường không | Chỉ chặn lời gọi đi qua proxy/interceptor; không tự thấy mọi lời gọi nội bộ |
-| **Runtime class retransformation** | Không nhất thiết | Thay định nghĩa trong VM khi được hỗ trợ | Có giới hạn khả năng, loại lớp và thay đổi cấu trúc |
-| **API hook/callback do thư viện cung cấp** | Không | Không | Ổn định hơn nếu API thiết kế cho mở rộng, nhưng chỉ trong phạm vi hook |
-| **Quan sát tại network/IPC boundary** | Không | Không | Thấy tương tác client, không thấy internals dịch vụ từ xa |
+| **Compile-time weaving from source** | Usually needs source or suitable input representation | Can emit woven artifact | Limited without rights to rebuild the library |
+| **Binary/post-compile weaving** | Not necessarily | Yes, if weaving library artifact directly | Must check licenses, digital signatures, bytecode compatibility, distribution |
+| **Load-time weaving** | Not necessarily | Transforms bytes on load; may leave JAR on disk intact | Depends on agent/class loader/modules, timing, and class scope |
+| **Runtime proxy/interception** | No | Usually no | Intercepts only calls through proxy/interceptor; misses internal calls automatically |
+| **Runtime class retransformation** | Not necessarily | Replaces definition in VM when supported | Constrained in capabilities, class types, and structural changes |
+| **Library-provided API hooks/callbacks** | No | No | More stable if API is designed for extension, but limited to hook scope |
+| **Observing at network/IPC boundary** | No | No | Sees client interaction, misses remote service internals |
 
-Đây là bảng **năng lực khái quát**, không phải cam kết một công cụ cụ thể thực hiện được mọi ô. Một giải pháp compile-time có thể hỗ trợ đầu vào bytecode; một công cụ runtime có thể tạo subclass proxy; khả năng thật phải đối chiếu tài liệu và thử nghiệm.
+This is a table of **general capabilities**, not a guarantee that one specific tool handles every cell. A compile-time solution may accept bytecode inputs; a runtime tool may generate subclass proxies; check actual capabilities in tool docs and tests.
 
-### 5.1. Từ “không được sửa source” đến “không được sửa artifact”
+### 5.1. From "Cannot Edit Source" to "Cannot Edit Artifact"
 
-Có source hay không khác với có quyền phân phối bản JAR đã thay đổi. Một tổ chức có thể cho phép chạy agent/instrumentation trong môi trường kiểm thử của mình, nhưng cấm xuất bản lại thư viện dưới dạng đã sửa. Không được đồng nhất “không cần source” với “không có ràng buộc bản quyền”.
+Having source differs from having the right to redistribute a modified JAR. An organization may permit running an agent/instrumentation in its own test environment while forbidding republishing a library in modified form. Never equate "no source needed" with "no copyright/licensing constraints."
 
-## 6. Compile-time weaving khi thư viện không do ta build
+## 6. Compile-Time Weaving When the Library Is Not Built by Us
 
-Nếu chỉ build **mã ứng dụng**, trình biên dịch có thể nhìn các call site của ứng dụng nhưng không nhất thiết có quyền biến đổi phần thân bên trong JAR của nhà cung cấp.
+If building only **application code**, the compiler can see application call sites yet does not necessarily have permission to alter method bodies inside a vendor JAR.
 
-Có ba tình huống:
+Three situations exist:
 
-1. **Chỉ dệt mã ứng dụng:** có thể chèn logic ở những join point thuộc mã của ta, như lời gọi tới API vendor nếu mô hình hỗ trợ.
-2. **Đưa bytecode thư viện vào bước binary weaving:** có thể thay class thư viện mà không có source nếu công cụ và quyền sử dụng cho phép.
-3. **Thư viện đã được nhà cung cấp dệt trước:** ta nhận artifact đã dệt sẵn, lúc đó cần xem rõ những advice nào đã có và có xung đột với instrumentation khác không.
+1. **Weaving only application code:** logic can be injected at join points in our own code, such as calls to vendor APIs if supported by the model.
+2. **Feeding library bytecode into a binary weaving step:** library classes can be modified without source if tool and usage rights allow.
+3. **Library pre-woven by the vendor:** we receive an already-woven artifact; check clearly which advice already exists and whether it conflicts with other instrumentation.
 
-Các hệ quả cần kiểm tra:
+Consequences to verify:
 
-- Bản thư viện sau biến đổi có thể không khớp checksum/chữ ký số của bản phát hành gốc.
-- Cần bảo đảm classpath/modulepath chứa **bản đã dệt** chứ không lẫn bản gốc.
-- Phải giữ tài liệu phiên bản và quy trình tái lập build.
-- Khi nhà cung cấp cập nhật JAR, có thể phải dệt lại và chạy lại kiểm thử.
-- Một transform làm thay đổi ABI hoặc hành vi có thể làm mất khả năng hỗ trợ từ nhà cung cấp.
+- The transformed library may fail to match checksums/digital signatures of the original release.
+- Ensure classpath/modulepath holds the **woven version** without mixing in the original.
+- Maintain version documentation and reproducible build procedures.
+- When the vendor updates the JAR, re-weaving and re-testing may be required.
+- A transformation altering ABI or behavior may void vendor support.
 
-### 6.1. Rủi ro signed JAR
+### 6.1. Signed JAR Risks
 
-Một JAR có chữ ký số có thể chứa metadata xác minh nội dung. Sửa các entry đã ký mà không xử lý quy trình ký phù hợp có thể làm xác minh chữ ký thất bại hoặc vi phạm chính sách phân phối. Không nên tự coi “đã zip/JAR lại được” là artifact còn hợp lệ.
+A digitally signed JAR can contain content-verification metadata. Modifying signed entries without proper re-signing workflows can cause signature verification failures or violate distribution policies. Never assume "it re-zipped/re-JARed fine" means the artifact remains valid.
 
-Nếu cần biến đổi trực tiếp, hãy quản lý provenance: bản gốc, hash, bước transform, bản sau transform, bản ký/phê duyệt phù hợp và quyền được làm việc đó.
+If direct transformation is needed, manage provenance: original build, hash, transform step, transformed build, proper signing/approval, and authorization to perform it.
 
-### 6.2. Không chỉ là vấn đề cú pháp pointcut
+### 6.2. Not Just a Pointcut Syntax Issue
 
-Một pointcut đúng vẫn vô tác dụng nếu **lớp thư viện không nằm trong tập đầu vào weaving**. Ngược lại, dệt quá rộng có thể chạm vào nhiều class của thư viện mà người phát triển không chủ ý, làm tăng rủi ro về hiệu năng và tương thích.
+A syntactically valid pointcut still has no effect if **library classes are not in the weaving input set**. Conversely, overly broad weaving may touch vendor classes unintentionally, raising performance and compatibility risks.
 
-## 7. Load-time weaving: can thiệp tại lúc nạp lớp
+## 7. Load-Time Weaving: Intervening at Class Load Time
 
-Trên JVM, cơ chế instrumentation có thể đăng ký transformer và nhận bytecode của class trước khi class được định nghĩa. Đây là một con đường để áp dụng hành vi vào bytecode thư viện **mà không sửa JAR trên đĩa**.
+On the JVM, instrumentation mechanisms can register transformers and receive class bytecode before a class is defined. This is one route to applying behavior to library bytecode **without modifying the JAR on disk**.
 
-Pipeline khái niệm:
+Conceptual pipeline:
 
 ```text
-Vendor library JAR (bytes gốc)
+Vendor library JAR (original bytes)
              |
              v
         Class loader
@@ -169,10 +169,10 @@ Vendor library JAR (bytes gốc)
              |
      +-------+--------+
      |                |
- Không chọn       Chọn class
+Not selected     Selected class
      |                |
      v                v
- Giữ bytes       Sinh bytes đã biến đổi
+ Keep bytes     Emit transformed bytes
      |                |
      +-------+--------+
              |
@@ -180,67 +180,67 @@ Vendor library JAR (bytes gốc)
      JVM define class
              |
              v
-   Đường thực thi có hiệu lực
+   Effective execution path
 ```
 
-Đây là mô hình khái niệm. Một số công cụ thay đổi cấu trúc bytecode ngay tại điểm nạp; công cụ khác dùng phương án dispatch/tracking riêng.
+This is a conceptual model. Some tools rewrite bytecode structure at load time; others use dedicated dispatch/tracking mechanisms.
 
-### 7.1. Khả năng của Java instrumentation
+### 7.1. Capabilities of Java Instrumentation
 
-Java 17 cung cấp API `java.lang.instrument.Instrumentation` và `ClassFileTransformer`. Agent có thể đăng ký transformer để xử lý class definition; một số môi trường hỗ trợ tái biến đổi hoặc định nghĩa lại class.
+Java 17 provides the `java.lang.instrument.Instrumentation` and `ClassFileTransformer` APIs. An agent can register a transformer to process class definitions; some environments support retransformation or redefinition of classes.
 
-**Không phải mọi class đang chạy đều có thể sửa**, và không phải mọi thay đổi class đều hợp lệ. API cung cấp các phép kiểm tra khả năng như `isModifiableClass`, `isRetransformClassesSupported`; khi thao tác không được hỗ trợ có thể phát sinh lỗi phù hợp.
+**Not every running class can be modified**, and not every class change is valid. The API exposes capability checks such as `isModifiableClass` and `isRetransformClassesSupported`; unsupported operations can throw corresponding errors.
 
-Trong những giới hạn tái biến đổi, thay đổi cấu trúc class như thêm/xóa trường hay phương thức có thể bị cấm dù thay đổi thân method được cho phép theo các ràng buộc cụ thể. Không suy rằng “agent attach thành công” nghĩa là có thể thực hiện mọi transform.
+Within retransformation limits, structural class changes such as adding/removing fields or methods may be forbidden even when method body edits are allowed under specific constraints. Do not infer "agent attached successfully" means every transformation is possible.
 
-### 7.2. Thời điểm nạp có thể quyết định kết quả
+### 7.2. Load Timing Can Determine the Outcome
 
-Một class đã được nạp trước khi agent/transformer được kích hoạt có thể không nhận advice giống một class nạp sau. Nếu muốn tác động lên lớp đã nạp, cần xác minh **có hỗ trợ retransformation/redefinition** và cấu hình yêu cầu khả năng đó.
+A class already loaded before the agent/transformer activates may not receive advice like a class loaded afterward. To affect already-loaded classes, verify **retransformation/redefinition support** and configure requesting that capability.
 
-Không nên khẳng định hệ thống luôn có thể retroactively sửa mọi class. Điều kiện thực tế phụ thuộc JVM, agent manifest, loại class, trạng thái và loại thay đổi bytecode.
+Never assert a system can always retroactively patch every class. Reality depends on the JVM, agent manifest, class kind, state, and bytecode change kind.
 
-### 7.3. Tệp JAR gốc không nhất thiết là bytecode runtime
+### 7.3. The Original JAR Is Not Necessarily Runtime Bytecode
 
-Khi dùng load-time weaving, `javap` trên thư viện gốc có thể không cho thấy lệnh advice vì transform chỉ được áp dụng khi class được nạp. Muốn kiểm tra mã thực, cần log transformer, bytecode dump hoặc công cụ chẩn đoán được môi trường hỗ trợ.
+With load-time weaving, running `javap` on the original library may show no advice instructions because transformation happens only when classes load. To inspect actual code, use transformer logs, bytecode dumps, or environment-supported diagnostic tools.
 
-## 8. Runtime proxy: can thiệp khi kiểm soát đường gọi
+## 8. Runtime Proxy: Intervening When Controlling the Call Path
 
-Proxy phù hợp khi ứng dụng **có quyền thay đổi cách lấy và gọi đối tượng thư viện**, đặc biệt nếu thư viện công bố giao diện rõ ràng.
+Proxies fit when the application **controls how library objects are obtained and invoked**, especially if the library exposes clean interfaces.
 
 ```text
 App -> VendorInterface proxy -> interceptor -> VendorImplementation
 ```
 
-**Ưu điểm:**
+**Advantages:**
 
-- Không đụng source hay class file của thư viện.
-- Có thể bao quanh lời gọi của ứng dụng để đo thời gian, log, audit hoặc chuyển lỗi.
-- Dễ tách logic quan sát khỏi đối tượng vendor và kiểm thử với fake.
-- Thường ít rủi ro hơn biến đổi bytecode nội bộ.
+- Leaves library source and class files untouched.
+- Can wrap application calls for timing, logging, auditing, or error translation.
+- Easy to separate observation logic from vendor objects and test with fakes.
+- Generally lower risk than internal bytecode transformation.
 
-**Giới hạn:**
+**Limits:**
 
-- Caller phải thực sự sử dụng **proxy**.
-- Lời gọi trực tiếp tới target không đi qua proxy sẽ bị bỏ qua.
-- Lời gọi nội bộ từ target tới method khác trên `this` thường không đi qua proxy.
-- Một proxy chỉ hiện thực giao diện được chọn không phải subclass của class vendor.
-- Không tự chặn mọi constructor, static method, final method hay field access.
-- Một số API không thiết kế bằng giao diện hoặc không cho thay thế instance theo cách ứng dụng cần.
+- Callers must actually use the **proxy**.
+- Direct calls to the target bypassing the proxy are missed.
+- Internal calls from the target to other methods on `this` usually bypass the proxy.
+- An interface proxy implements chosen interfaces rather than subclassing the vendor class.
+- Does not automatically intercept constructors, static methods, final methods, or field access.
+- Some APIs are not interface-based or do not permit swapping instances as the application requires.
 
-Trong Java, **JDK dynamic proxy tạo instance của lớp thực thi các interface đã khai báo**; không thể dùng nó như một giải pháp chung để bao mọi class không có giao diện. Các công cụ khác có thể tạo subclass proxy, nhưng lại có giới hạn riêng khi class/method không thể override, constructor phức tạp hoặc cấu trúc class không cho subclass.
+In Java, **JDK dynamic proxies create instances implementing declared interfaces**; they cannot be used as a universal solution to wrap classes without interfaces. Other tools can create subclass proxies, yet carry their own limits when classes/methods cannot be overridden, constructors are complex, or class structure forbids subclassing.
 
-## 9. Ví dụ Java 17 đầy đủ: can thiệp thư viện ngoài mà không sửa mã vendor
+## 9. Complete Java 17 Example: Intercepting an External Library Without Modifying Vendor Code
 
-Ta mô phỏng một thư viện của nhà cung cấp bằng **hai tệp riêng**, sau đó một ứng dụng dùng JDK dynamic proxy để chặn những lời gọi đi qua giao diện. Đây là ví dụ **chạy được bằng Java 17**, không phải một engine AOP tổng quát.
+We simulate a vendor library using **two separate files**, and an application using JDK dynamic proxies to intercept calls going through the interface. This example is **runnable with Java 17**, not a general AOP engine.
 
-Mục tiêu quan sát:
+Observation goals:
 
-- Lời gọi qua proxy có các bước trước/sau.
-- Lời gọi trực tiếp tới vendor không có advice.
-- Lời gọi nội bộ trên `this` của vendor không được proxy nhìn thấy.
-- Ngoại lệ do vendor ném có thể được handler gỡ lớp bọc reflection và truyền về caller.
+- Calls through the proxy have before/after steps.
+- Direct calls to the vendor have no advice.
+- Internal calls on `this` inside the vendor are unseen by the proxy.
+- Exceptions thrown by the vendor can be unwrapped from reflection wrappers by the handler and propagated to the caller.
 
-### 9.1. Mã “thư viện ngoài” — tệp `VendorGateway.java`
+### 9.1. "External Library" Code — `VendorGateway.java`
 
 ```java
 public interface VendorGateway {
@@ -248,7 +248,7 @@ public interface VendorGateway {
 }
 ```
 
-### 9.2. Triển khai “thư viện ngoài” — tệp `VendorClient.java`
+### 9.2. "External Library" Implementation — `VendorClient.java`
 
 ```java
 public final class VendorClient implements VendorGateway {
@@ -267,9 +267,9 @@ public final class VendorClient implements VendorGateway {
 }
 ```
 
-`VendorClient` ở đây được đánh dấu `final` để minh họa rằng ứng dụng **không cần subclass** khi dùng proxy giao diện. Lời gọi `internal` là lời gọi trực tiếp trên đối tượng vendor và `send` bên trong cũng chạy trên cùng đối tượng đó.
+`VendorClient` is marked `final` here to illustrate that the application **does not need to subclass** when using an interface proxy. Calling `internal` is a direct call on the vendor object, and `send` inside it runs on that same object as well.
 
-### 9.3. Mã ứng dụng — tệp `ThirdPartyInterceptionDemo.java`
+### 9.3. Application Code — `ThirdPartyInterceptionDemo.java`
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -311,16 +311,16 @@ public class ThirdPartyInterceptionDemo {
 }
 ```
 
-### 9.4. Cách biên dịch và chạy
+### 9.4. Compiling and Running
 
-Đặt cả ba tệp trong một thư mục, dùng JDK 17 hoặc cao hơn:
+Place all three files in one directory, using JDK 17 or higher:
 
 ```bash
 javac VendorGateway.java VendorClient.java ThirdPartyInterceptionDemo.java
 java ThirdPartyInterceptionDemo
 ```
 
-Đầu ra xác định:
+Deterministic output:
 
 ```text
 advice:before:A
@@ -337,35 +337,35 @@ advice:error:D:IllegalArgumentException
 caller:caught:negative amount
 ```
 
-### 9.5. Giải thích các đường gọi
+### 9.5. Explaining the Call Paths
 
-1. `intercepted.send("A",20)`: caller đi qua proxy, nên có `advice:before` và `advice:after`.
-2. `vendor.send("B",30)`: caller gọi **trực tiếp** target, không qua proxy nên không có advice.
-3. `vendor.internal("C",40)`: ứng dụng gọi helper trực tiếp; từ bên trong target có `this.send(...)`, vẫn không đi qua proxy, nên không có advice.
-4. `intercepted.send("D",-1)`: có before advice; vendor ném `IllegalArgumentException`; `Method.invoke` bọc trong `InvocationTargetException`; handler lấy cause và ném lại lỗi gốc để caller bắt.
+1. `intercepted.send("A",20)`: caller goes through the proxy, producing `advice:before` and `advice:after`.
+2. `vendor.send("B",30)`: caller calls the target **directly**, bypassing the proxy, so no advice runs.
+3. `vendor.internal("C",40)`: app calls the helper directly; inside the target `this.send(...)` runs without passing through the proxy, so no advice runs.
+4. `intercepted.send("D",-1)`: before advice runs; vendor throws `IllegalArgumentException`; `Method.invoke` wraps it in `InvocationTargetException`; handler extracts the cause and rethrows the original error for the caller to catch.
 
-**Điểm giới hạn cần hiểu:** ở ca (3), ứng dụng có thể chủ động tạo wrapper cho `internal` nếu cần quan sát lời gọi **entry** của ứng dụng. Nhưng điều đó không tự tạo interception cho mọi lời gọi nội bộ trong thư viện.
+**Limitation to understand:** in case (3), the application can explicitly create a wrapper for `internal` if it needs to observe **entry** calls from the app. However, that does not automatically intercept internal calls inside the library.
 
-### 9.6. Vì sao đây không phải weaving bytecode?
+### 9.6. Why Is This Not Bytecode Weaving?
 
-- Không thay đổi `VendorClient.class`.
-- Không biên dịch pointcut DSL.
-- Không chặn mọi cuộc gọi tới `VendorClient.send` trên VM.
-- Không xem được mọi constructor/field/private method của vendor.
-- Chỉ những caller dùng `intercepted` mới được chuyển qua handler.
+- Does not modify `VendorClient.class`.
+- Does not compile a pointcut DSL.
+- Does not intercept all VM-wide calls to `VendorClient.send`.
+- Cannot see vendor constructors/fields/private methods.
+- Only callers using `intercepted` are routed through the handler.
 
-Ví dụ thể hiện **quyền kiểm soát đường gọi**, chứ không thể chứng minh một công cụ AOP có thể can thiệp vào bytecode thư viện ngoài.
+The example demonstrates **call-path control**, not proof that an AOP tool can intervene in external library bytecode.
 
-## 10. Mô phỏng thư viện được đóng gói thành JAR
+## 10. Simulating a Library Packaged as a JAR
 
-Trong dự án thực tế, mã vendor thường được phân phối dưới dạng JAR. Ví dụ trên có thể được chia ranh giới build:
+In real projects, vendor code is typically distributed as a JAR. The example above can be split along build boundaries:
 
 ```text
 VendorGateway.java + VendorClient.java -> vendor.jar
-ThirdPartyInterceptionDemo.java        -> app dùng vendor.jar
+ThirdPartyInterceptionDemo.java        -> app using vendor.jar
 ```
 
-Các lệnh mang tính minh họa trên JDK 17, chạy từ thư mục có đủ hai tệp vendor:
+Illustrative commands on JDK 17, run from a directory containing both vendor files:
 
 ```bash
 javac VendorGateway.java VendorClient.java
@@ -373,23 +373,23 @@ jar --create --file vendor.jar VendorGateway.class VendorClient.class
 javac -cp vendor.jar ThirdPartyInterceptionDemo.java
 ```
 
-Chạy trên hệ điều hành dùng dấu hai chấm phân cách classpath:
+Run on operating systems using a colon classpath separator:
 
 ```bash
 java -cp ".:vendor.jar" ThirdPartyInterceptionDemo
 ```
 
-Trên Windows, dấu phân cách classpath thường là dấu chấm phẩy:
+On Windows, the classpath separator is typically a semicolon:
 
 ```text
 java -cp ".;vendor.jar" ThirdPartyInterceptionDemo
 ```
 
-Ở ví dụ mô phỏng, có thể còn class file vendor trong thư mục làm việc sau bước build; điều này không thay đổi việc proxy **không sửa** vendor. Để bảo đảm phép thử đóng gói thuần túy, hãy thực hiện với một thư mục ứng dụng sạch chỉ chứa JAR và mã app. **Không dùng ví dụ này làm hướng dẫn repack thư viện thương mại khi chưa kiểm tra quyền sử dụng.**
+In this simulation, vendor class files might remain in the working directory after building; that does not change that the proxy **did not alter** the vendor. To ensure a clean packaging test, run from a clean app directory containing only the JAR and app code. **Do not treat this example as instructions for repackaging commercial libraries without checking usage rights.**
 
-## 11. Khi thư viện không cung cấp interface
+## 11. When the Library Provides No Interface
 
-Giả sử chỉ có:
+Suppose there is only:
 
 ```java
 public final class VendorUtility {
@@ -399,369 +399,369 @@ public final class VendorUtility {
 }
 ```
 
-Đây là mảnh code minh họa, không có `main`.
+This is an illustrative code snippet, without `main`.
 
-Với JDK dynamic proxy, ta **không thể trực tiếp biến `VendorUtility` thành một proxy cùng kiểu class** theo cách như ví dụ giao diện vì proxy JDK hiện thực interface.
+With JDK dynamic proxies, we **cannot directly turn `VendorUtility` into a proxy of the same class type** as in the interface example because JDK proxies implement interfaces.
 
-Những lựa chọn thay thế ở mức thiết kế:
+Design-level alternatives:
 
-1. **Application-owned adapter:** định nghĩa interface của mình và triển khai bằng một adapter gọi `VendorUtility.normalize`. Advice có thể quan sát lời gọi qua adapter.
-2. **Wrapper/facade:** chuyển mọi nơi trong ứng dụng gọi thư viện về một đầu mối.
-3. **Hook/callback chính thức:** nếu vendor có API extension được hỗ trợ.
-4. **Bytecode weaving/instrumentation:** chỉ khi khả năng kỹ thuật và quyền sử dụng phù hợp.
-5. **Boundary observation:** quan sát đầu vào/đầu ra ở nơi ứng dụng tiếp xúc với thư viện.
+1. **Application-owned adapter:** define your own interface and implement it with an adapter calling `VendorUtility.normalize`. Advice can observe calls through the adapter.
+2. **Wrapper/facade:** route all application calls to the library through one central entrypoint.
+3. **Official hooks/callbacks:** if the vendor provides supported extension APIs.
+4. **Bytecode weaving/instrumentation:** only when technical capability and usage rights align.
+5. **Boundary observation:** observe inputs/outputs where the application meets the library.
 
-Adapter không can thiệp vào lời gọi mà code khác vẫn gọi trực tiếp `VendorUtility`. Để áp dụng chính sách nhất quán, kiến trúc ứng dụng phải thực sự chuyển những đường gọi quan trọng qua adapter.
+An adapter does not intercept calls where other code still invokes `VendorUtility` directly. To enforce consistent policies, application architecture must genuinely route critical call paths through the adapter.
 
-### 11.1. Final class và final method
+### 11.1. Final Classes and Final Methods
 
-Vì class `final` không thể được subclass thông thường, các proxy dựa trên subclass sẽ gặp giới hạn. Tương tự, phương thức `final` không thể override trong subclass.
+Because `final` classes cannot be subclassed normally, subclass-based proxies face limits. Similarly, `final` methods cannot be overridden in subclasses.
 
-Tuy nhiên, **đây không phải hạn chế chung của tất cả bytecode instrumentation**: một bộ biến đổi class có quyền và năng lực phù hợp có thể dùng đường khác không phụ thuộc override. Đừng kết luận “final method thì mọi AOP đều bất lực”.
+However, **this is not a universal limitation of all bytecode instrumentation**: a class transformer with proper permissions and capabilities can use approaches independent of overriding. Do not conclude "final method means all AOP is powerless."
 
-### 11.2. Constructor và static method
+### 11.2. Constructors and Static Methods
 
-JDK dynamic proxy không biến constructor hoặc static method trên class vendor thành lời gọi giao diện thông thường qua proxy. Nếu cần quan sát các điểm này, phải xét mô hình join point và khả năng weaving khác, hoặc đặt một factory/adapter thuộc quyền ứng dụng.
+JDK dynamic proxies do not turn constructors or static methods on vendor classes into regular interface calls through a proxy. If observing these points is needed, evaluate other join point models and weaving capabilities, or place an application-owned factory/adapter.
 
-## 12. Lớp và thành viên không công khai: ranh giới truy cập
+## 12. Non-Public Classes and Members: Access Boundaries
 
-Các thành viên `private`, package-private, protected và internal implementation làm việc can thiệp khó hơn so với API public.
+`private`, package-private, `protected` members, and internal implementations make interception harder than public APIs.
 
-Có những vấn đề khác nhau cần tránh trộn lẫn:
+Distinct issues not to conflate:
 
-- **Java access control:** mã ứng dụng có quyền gọi trực tiếp thành viên hay không?
-- **Reflection access:** có được phép truy cập sâu vào thành viên không?
-- **JPMS/module encapsulation:** package có được export/open cho module liên quan không?
-- **Instrumentation permission/capability:** class có modifiable và transform hợp lệ không?
-- **Runtime calling model:** lời gọi thực tế có qua một đường interception được quản lý không?
+- **Java access control:** does application code have permission to call the member directly?
+- **Reflection access:** is deep access to the member allowed?
+- **JPMS/module encapsulation:** is the package exported/opened to the relevant module?
+- **Instrumentation permission/capability:** is the class modifiable and transformation valid?
+- **Runtime calling model:** do actual calls traverse a managed interception path?
 
-Một engine biến đổi bytecode không nhất thiết dùng reflection để gọi private method; ngược lại, việc reflection báo `InaccessibleObjectException` không tự chứng minh mọi kỹ thuật can thiệp khác đều bất khả thi.
+A bytecode transformation engine does not necessarily use reflection to invoke private methods; conversely, reflection throwing `InaccessibleObjectException` does not prove all other interception techniques are impossible.
 
-**Cách đúng là kiểm tra từng ranh giới theo công cụ đang dùng**, không suy kết luận từ một từ khóa `private` duy nhất.
+**The right approach is verifying each boundary for the specific tool in use**, rather than inferring conclusions from the single keyword `private`.
 
-### 12.1. Java module system (JPMS)
+### 12.1. Java Module System (JPMS)
 
-Một thư viện có thể nằm trong named module với quy tắc `exports` và `opens` rõ ràng. Package được export cho phép truy cập public API theo quan hệ module tương ứng; mở package phục vụ deep reflection theo phạm vi xác định. Hai khái niệm không giống nhau.
+A library may reside in a named module with explicit `exports` and `opens` rules. Exported packages allow public API access under module rules; opening packages serves deep reflection within defined scopes. The two concepts are not identical.
 
-Trên môi trường có module encapsulation, một giải pháp AOP dùng reflection sâu có thể cần cấu hình mở package hợp lệ hoặc cơ chế instrumentation tương ứng. Việc thay đổi chính sách module có tác động bảo mật và bảo trì, không nên tự ý mở toàn bộ module.
+In environments enforcing module encapsulation, an AOP solution using deep reflection may need valid package-opening configuration or corresponding instrumentation mechanisms. Changing module policies impacts security and maintainability; do not casually open entire modules.
 
-Một Java agent có thể sử dụng một số API instrumentation liên quan module, nhưng không phải có agent là “vượt qua mọi rào cản” tự động. Phải kiểm tra quyền, module readability, access và hạn chế của VM.
+A Java agent can use certain module-related instrumentation APIs, yet having an agent does not "automatically bypass every barrier." Check permissions, module readability, access, and VM limits.
 
-## 13. Class loader và phạm vi khả kiến của thư viện ngoài
+## 13. Class Loaders and Visibility Scope of External Libraries
 
-Một lớp Java không chỉ được định danh bởi tên đầy đủ; **class loader định nghĩa** cũng quan trọng đối với identity của class trong JVM.
+A Java class is identified not solely by its fully qualified name; the **defining class loader** also matters for class identity inside the JVM.
 
-Hai bản class cùng tên do hai loader khác nhau định nghĩa có thể không tương đương ở runtime. Điều này tác động tới:
+Two versions of a class with the same name defined by two different loaders may not be equivalent at runtime. This affects:
 
-- Loader nhìn thấy interface nào để tạo proxy.
-- Loader có tải được advice/helper class không.
-- Một agent có thấy và biến đổi mọi loader thích hợp không.
-- Một plugin được nạp động có mang một bản vendor library riêng không.
-- Nguy cơ `ClassCastException`, `LinkageError` hoặc xung đột phiên bản.
+- Which interfaces a loader sees to construct a proxy.
+- Whether the loader can load advice/helper classes.
+- Whether an agent sees and transforms all appropriate loaders.
+- Whether a dynamically loaded plugin carries its own copy of a vendor library.
+- Risks of `ClassCastException`, `LinkageError`, or version conflicts.
 
-### 13.1. Thư viện ở plugin hoặc container
+### 13.1. Libraries in Plugins or Containers
 
-Một ứng dụng plugin có thể dùng loader riêng cho mỗi plugin. Nếu advice helper chỉ có ở class loader ứng dụng chính, bytecode đã biến đổi trong plugin có thể tham chiếu tới loại helper mà plugin không nhìn thấy, gây lỗi liên kết.
+A plugin application may use a separate loader per plugin. If advice helpers reside only in the main application class loader, transformed bytecode inside a plugin may reference helper types invisible to the plugin, causing linkage errors.
 
-Đây là lý do **weaving được một class không đồng nghĩa class đó sẽ chạy thành công**: các tham chiếu do bộ dệt chèn thêm cũng phải thỏa ràng buộc truy cập và nạp lớp.
+This is why **being able to weave a class does not mean that class will execute successfully**: references injected by the weaver must also satisfy access and class-loading constraints.
 
-### 13.2. Lớp nạp bởi bootstrap loader
+### 13.2. Classes Loaded by the Bootstrap Loader
 
-Một số lớp nền tảng Java được nạp bởi bootstrap loader hoặc cơ chế đặc biệt. Instrumentation có thể có hỗ trợ và đường khai báo phụ trợ riêng, nhưng không thể mặc định tất cả lớp nền tảng đều được phép biến đổi hoặc mọi helper class có thể được tìm thấy từ bootstrap context.
+Some core Java classes are loaded by the bootstrap loader or special mechanisms. Instrumentation may have support and auxiliary configuration paths, yet one cannot assume all foundational classes may be transformed or that every helper class is visible from the bootstrap context.
 
-Với các lớp lõi, rủi ro tác động lan rộng tới toàn JVM đặc biệt lớn. Chỉ instrument khi có mục tiêu rõ, công cụ được hỗ trợ và kiểm thử tương thích nghiêm ngặt.
+For core classes, the blast radius across the entire JVM is especially high. Instrument only with clear goals, supported tooling, and rigorous compatibility testing.
 
-## 14. Thư viện native/JNI và mã ngoài JVM
+## 14. Native/JNI Libraries and Code Outside the JVM
 
-Nếu thư viện Java gọi native method hoặc chuyển sang mã C/C++ thông qua JNI/FFI, AOP Java có thể can thiệp tại **ranh giới Java** nhưng không tự chèn advice vào từng instruction native.
+If a Java library calls native methods or transitions to C/C++ via JNI/FFI, Java AOP can intervene at the **Java boundary** but cannot automatically inject advice into individual native instructions.
 
 ```text
 Java application
     |
     v
-Java wrapper (có thể can thiệp)
+Java wrapper (interceptable)
     |
     v
 JNI/native bridge
     |
     v
-Native library (không tự động nằm trong join-point model Java)
+Native library (not automatically in Java join-point model)
 ```
 
-Để quan sát chi tiết bên trong mã native cần công cụ phù hợp với runtime/native layer và quyền triển khai tương ứng. Tương tự, một lời gọi HTTP tới dịch vụ vendor bên ngoài chỉ cung cấp điểm đo ở phía client khi ta không kiểm soát tiến trình server.
+Observing details inside native code requires tools suited to the runtime/native layer and corresponding deployment rights. Similarly, an HTTP call to an external vendor service provides client-side measurement points only when we do not control the server process.
 
-Không nên mô tả một Java pointcut là “chặn được mọi hàm của thư viện ngoài” khi một phần quan trọng nằm ngoài mô hình join point hỗ trợ.
+Do not describe a Java pointcut as "intercepting every function of an external library" when a major portion lies outside the supported join point model.
 
-## 15. Quản trị rủi ro khi biến đổi artifact do bên thứ ba sở hữu
+## 15. Risk Governance When Transforming Third-Party-Owned Artifacts
 
-Đụng trực tiếp bytecode vendor có rủi ro cao hơn việc dùng public API qua wrapper.
+Directly touching vendor bytecode carries higher risk than using public APIs via wrappers.
 
-### 15.1. Giấy phép, chữ ký số và provenance
+### 15.1. Licenses, Digital Signatures, and Provenance
 
-Các câu hỏi phải có đáp án:
+Questions requiring answers:
 
-1. Quyền sử dụng có cho phép **sửa bản cài** trong môi trường của mình không?
-2. Có được **phân phối lại** một JAR đã biến đổi không?
-3. Nếu artifact có chữ ký số, bước biến đổi ảnh hưởng xác minh như thế nào?
-4. Ai chịu trách nhiệm cung cấp bản vá bảo mật/phiên bản mới?
-5. Có thể truy được hash của bản gốc và bản đã dệt không?
-6. Có quy trình kiểm duyệt các thay đổi ở bytecode hoặc cấu hình agent không?
+1. Does the license permit **modifying the installation** in our own environment?
+2. Is **redistributing** a transformed JAR allowed?
+3. If the artifact is digitally signed, how does transformation affect verification?
+4. Who is responsible for providing security patches and new versions?
+5. Can hashes of the original and woven builds be traced?
+6. Is there an approval workflow for changes in bytecode or agent configuration?
 
-Không cần biến mọi lựa chọn thành tranh luận pháp lý phức tạp: **nếu wrapper theo public API đã đáp ứng đầy đủ yêu cầu, không nên biến đổi artifact bên thứ ba chỉ vì có thể làm được**.
+Do not turn every choice into a complex legal debate: **if a public-API wrapper fully meets requirements, do not transform a third-party artifact merely because you technically can**.
 
-### 15.2. Hỗ trợ của nhà cung cấp và nâng cấp phiên bản
+### 15.2. Vendor Support and Version Upgrades
 
-Một pointcut vào private method `processInternal` có thể hoạt động trên một bản thư viện rồi bị hỏng khi nhà cung cấp refactor. Phần API public có versioning thường ổn định hơn các chi tiết nội bộ.
+A pointcut targeting a private method `processInternal` may work on one library release and break when the vendor refactors. Versioned public APIs are usually more stable than internal details.
 
-Với mỗi lần nâng cấp vendor:
+On every vendor upgrade:
 
-- So sánh chữ ký và cấu trúc bytecode nếu đang instrument nội bộ.
-- Kiểm tra những shadow đã được weaving còn tồn tại không.
-- Kiểm thử tính đúng đắn, hiệu năng và ngoại lệ.
-- Xác minh các quyền truy cập module/class loader.
-- Lưu báo cáo thay đổi tập join point.
-- Cập nhật cấu hình hoặc bỏ instrumentation không cần thiết.
+- Compare signatures and bytecode structures if instrumenting internals.
+- Check whether previously woven shadows still exist.
+- Test correctness, performance, and exceptions.
+- Verify module/class loader permissions.
+- Save a report of changed join point sets.
+- Update configuration or remove unnecessary instrumentation.
 
-## 16. Chi phí của các phương án: không chỉ runtime overhead
+## 16. Costs of Approaches: Beyond Runtime Overhead
 
-| Phương án | Chi phí chạy | Chi phí build/deploy | Chi phí bảo trì |
+| Approach | Runtime Cost | Build/Deploy Cost | Maintenance Cost |
 | --- | --- | --- | --- |
-| Wrapper/adapter | Một tầng gọi/logic phụ trợ | Thường thấp | Phải chuyển mọi caller cần thiết |
-| Interface proxy | Dispatcher và advice theo invocation | Cấu hình tạo/thay thế instance | Quản lý việc bypass và hợp đồng interface |
-| Compile/binary weaving | Có thể tối ưu tốt hoặc có guard runtime | Build/artifact phức tạp hơn | Reweave khi nâng cấp vendor |
-| Load-time weaving | Chi phí transform lúc load + runtime advice | Agent/loader/module/config | Chẩn đoán khi lớp không được dệt |
-| Retransformation | Chi phí/giới hạn VM và chuyển đổi | Quản trị agent attach/lifecycle | Khó bảo đảm mọi class/mọi trạng thái |
-| Network boundary tracing | Phụ thuộc handler/client | Cấu hình client/transport | Không quan sát được internals |
+| Wrapper/adapter | One extra call layer/helper logic | Typically low | Must migrate all necessary callers |
+| Interface proxy | Dispatcher and advice per invocation | Setup to create/substitute instances | Managing bypasses and interface contracts |
+| Compile/binary weaving | Can optimize well or have runtime guards | More complex build/artifacts | Re-weave on vendor upgrades |
+| Load-time weaving | Transform cost on load + runtime advice | Agent/loader/module/config | Diagnosing unwoven classes |
+| Retransformation | VM limits and conversion cost | Managing agent attach/lifecycle | Hard to guarantee all classes/states |
+| Network boundary tracing | Depends on client/handler | Client/transport config | Cannot observe internals |
 
-Chi phí thực tế phải **đo** chứ không suy từ nhãn kỹ thuật. Một proxy cho điểm nóng có thể tạo overhead đáng kể; một transformer chèn quá nhiều advice cũng có thể gây chi phí lớn. Ngược lại, wrapper đơn giản có thể giúp tách điểm can thiệp rõ và dễ kiểm thử.
+Real costs must be **measured**, not guessed from technical labels. A proxy on a hot spot can introduce significant overhead; a transformer injecting too much advice can also be expensive. Conversely, a simple wrapper can make interception boundaries explicit and easy to test.
 
-### 16.1. Static match và dynamic guard
+### 16.1. Static Matches and Dynamic Guards
 
-Nếu pointcut chọn thư viện theo tên method nhưng còn điều kiện theo tham số/đối tượng runtime, một phần logic có thể được xác định trước, phần còn lại phải kiểm tra trên mỗi invocation phù hợp.
+If a pointcut selects a library by method name yet also checks runtime parameter/object conditions, part of the logic can be decided upfront while the rest must be checked on each matching invocation.
 
-Đừng dùng `cached=true` theo chữ ký cho mọi lần chạy khi kết quả phụ thuộc giá trị tham số. Ví dụ số tiền 20 và 20.000 trên cùng method phải được phân biệt nếu chính sách yêu cầu ngưỡng.
+Do not set `cached=true` by signature across all runs when outcomes depend on argument values. For instance, amounts of 20 and 20,000 on the same method must be distinguished if policy enforces a threshold.
 
-## 17. Lỗi thường thấy khi áp AOP vào thư viện ngoài
+## 17. Common Mistakes When Applying AOP to External Libraries
 
-**Lỗi 1 — “Không có source thì AOP không làm được gì.”** Sai. Call-site weaving, binary/load-time instrumentation, proxy hoặc wrapper có thể phù hợp mà không sửa source vendor.
+**Mistake 1 — "Without source, AOP can do nothing."** False. Call-site weaving, binary/load-time instrumentation, proxies, or wrappers can work without modifying vendor source.
 
-**Lỗi 2 — “Có pointcut thì chạm được mọi method trong JAR.”** Sai. Phải xét mô hình join point, phạm vi weaving, loader, module và quyền truy cập.
+**Mistake 2 — "Having a pointcut touches every method in the JAR."** False. Join point model, weaving scope, loaders, modules, and access permissions all matter.
 
-**Lỗi 3 — “Proxy bao được mọi lời gọi nội bộ.”** Không. Proxy giao diện chỉ thấy các lời gọi đi qua đối tượng proxy; target tự gọi trên `this` có thể không đi qua nó.
+**Mistake 3 — "A proxy wraps every internal call."** No. Interface proxies only see calls passing through the proxy object; target self-calls on `this` may bypass it.
 
-**Lỗi 4 — “Final class nghĩa mọi cơ chế AOP đều không can thiệp.”** Không. Final cản subclass/override nhưng không tự loại bỏ mọi kỹ thuật bytecode instrumentation.
+**Mistake 4 — "A final class means no AOP mechanism can intervene."** No. `final` blocks subclassing/overriding, not all bytecode instrumentation techniques.
 
-**Lỗi 5 — “Agent đã chạy thì mọi class đã nạp đều có advice.”** Không. Phải xét lúc agent/transformer kích hoạt và khả năng retransformation.
+**Mistake 5 — "Once an agent is running, every loaded class has advice."** No. Check when the agent/transformer activated and retransformation support.
 
-**Lỗi 6 — “Sửa signed JAR rồi đóng gói lại là ổn.”** Chưa chắc. Chữ ký và chính sách phân phối có thể không còn hợp lệ.
+**Mistake 6 — "Modifying a signed JAR and repackaging is fine."** Not guaranteed. Signatures and distribution policies may become invalid.
 
-**Lỗi 7 — “Dùng reflection là truy cập được mọi private method.”** Không. Access rules, JPMS và cấu hình runtime có thể hạn chế.
+**Mistake 7 — "Using reflection accesses every private method."** No. Access rules, JPMS, and runtime config can restrict it.
 
-**Lỗi 8 — “Chặn wrapper Java nghĩa thấy được mọi hoạt động native.”** Không. Native code nằm ngoài mô hình Java join point thông thường.
+**Mistake 8 — "Wrapping Java calls means seeing all native activity."** No. Native code lies outside standard Java join point models.
 
-**Lỗi 9 — “Biến đổi vendor method không ảnh hưởng hỗ trợ/bảo hành.”** Không thể khẳng định. Cần đọc điều khoản và đánh giá trách nhiệm khi xảy ra sự cố.
+**Mistake 9 — "Transforming vendor methods does not affect support/warranty."** Cannot assert this. Read terms and assess liability when incidents occur.
 
-**Lỗi 10 — “Nhìn thấy log của một lần gọi chứng minh đầy đủ coverage.”** Không. Cần kiểm tra cả các đường gọi trực tiếp, nội bộ, static, async và các phiên bản thư viện khác.
+**Mistake 10 — "Seeing one log line from a call proves full coverage."** No. Verify direct calls, internal calls, static calls, async paths, and other library versions.
 
-## 18. Kiểm thử trước khi tuyên bố can thiệp thành công
+## 18. Testing Before Claiming Interception Succeeded
 
-Một bộ kiểm thử nên bao gồm **những nơi advice phải chạy** và **những nơi không được chạy**.
+A test suite should cover **places where advice must run** and **places where it must not run**.
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 | --- | --- |
-| Lời gọi ứng dụng qua proxy | Advice chạy đúng số lần |
-| Lời gọi trực tiếp target | Không bị nhầm là đi qua proxy |
-| Lời gọi nội bộ `this.method()` | Hành vi đúng giới hạn công cụ |
-| Method overload | Không chọn thừa hoặc bỏ sót chữ ký |
-| Final/static/constructor | Có/không theo khả năng từng kỹ thuật |
-| Phương thức private | Không mặc định có thể truy cập |
-| Class nạp trước transformer | Có cần/cho phép retransformation không |
-| Class loader khác nhau | Helper/advice có thể được liên kết đúng không |
-| Named module | Quyền export/open/readability phù hợp không |
-| JAR signed | Artifact có còn hợp lệ theo chính sách không |
-| Method ném ngoại lệ | Caller thấy lỗi/cause đúng hợp đồng |
-| Advice hậu xử lý ném lỗi | Không nhầm business thất bại khi đã có side effect |
-| Nhiều aspect cùng khớp | Thứ tự có hiệu lực đúng |
-| Hot path đồng thời | Không trộn context, không chi phí quá mức |
-| Nâng cấp vendor JAR | Báo cáo tập điểm khớp thay đổi |
-| Thư viện native hoặc remote | Ranh giới Java/client được hiểu đúng |
+| App call via proxy | Advice runs the right number of times |
+| Direct call to target | Not mistakenly assumed to go through proxy |
+| Internal call `this.method()` | Behavior matches tool limits |
+| Overloaded methods | Neither over-matches nor misses signatures |
+| Final/static/constructor | Supported or not per the specific technique |
+| Private methods | Not assumed accessible by default |
+| Class loaded before transformer | Is retransformation needed/permitted |
+| Different class loaders | Can helpers/advice link properly |
+| Named module | Export/open/readability permissions appropriate |
+| Signed JAR | Artifact still valid under policy |
+| Method throws exception | Caller sees error/cause per contract |
+| Post-processing advice throws | Business failure not confused when side effects occurred |
+| Multiple aspects match | Effective ordering is correct |
+| Concurrent hot path | No context mixing, no excessive overhead |
+| Vendor JAR upgrade | Report changes in matched points |
+| Native or remote library | Java/client boundary understood accurately |
 
-### 18.1. Chứng cứ ba tầng
+### 18.1. Three-Layer Evidence
 
-Muốn chắc chắn không bỏ sót, hãy thu thập:
+To avoid missing gaps, collect:
 
-1. **Tầng cấu trúc:** pointcut chọn shadow nào, class nào được đưa vào weaving.
-2. **Tầng triển khai:** transform/proxy/adapter có được cài đặt và kết nối đúng không.
-3. **Tầng runtime:** các invocation thực tế có đi qua advice, guard và continuation đúng như chính sách không.
+1. **Structural layer:** which shadows the pointcut selects, which classes enter weaving.
+2. **Deployment layer:** whether transformers/proxies/adapters are properly installed and wired.
+3. **Runtime layer:** whether real invocations pass through advice, guards, and continuations per policy.
 
-Một báo cáo pointcut khớp tĩnh không đủ nếu lời gọi bypass proxy. Một log runtime từ một đường gọi cũng không chứng minh tất cả phương thức trong JAR đã được weaving.
+A static pointcut match report is insufficient if calls bypass proxies. A runtime log from one call path also fails to prove every method in the JAR was woven.
 
-## 19. Chẩn đoán khi advice không chạy ở thư viện vendor
+## 19. Diagnosing When Advice Fails to Run in a Vendor Library
 
-Áp dụng quy trình theo thứ tự:
+Follow this sequence:
 
-1. **Tái hiện chính xác đường gọi:** client đi qua proxy hay gọi trực tiếp?
-2. **Xác định điểm muốn can thiệp:** call site ở app, execution ở vendor, hay native/remote boundary?
-3. **Kiểm tra cú pháp pointcut và chữ ký:** declaring type, overload, modifier, subtype và annotation.
-4. **Xác minh phạm vi weaving:** app-only, JAR bên ngoài, package/class cụ thể.
-5. **Kiểm tra class loader/module:** class đang chạy có đến từ loader khác, module không mở, hay class bị trùng không?
-6. **Kiểm tra thời điểm nạp:** class đã nạp trước transformer hoặc không thuộc tập retransformation?
-7. **Kiểm tra quyền/kỹ thuật sửa class:** class có modifiable, bytecode hợp lệ, classpath helper đầy đủ không?
-8. **Kiểm tra guard động:** tham số, runtime type hoặc ngữ cảnh có làm pointcut trượt không?
-9. **Kiểm tra advice khác:** outer around advice có thể ngăn `proceed` đến pointcut trong.
-10. **Đọc log và report của weaver:** không nhầm “không có log” với “không weaving”.
-11. **Giảm thành ví dụ tối thiểu:** kiểm tra một lần qua proxy và một lần bypass.
-12. **Đối chiếu build/version:** đúng JAR vendor và đúng cấu hình agent chưa?
+1. **Reproduce the exact call path:** does the client go through a proxy or call directly?
+2. **Identify the desired point:** app call site, vendor execution, or native/remote boundary?
+3. **Check pointcut syntax and signatures:** declaring type, overloads, modifiers, subtypes, and annotations.
+4. **Verify weaving scope:** app-only, external JARs, specific packages/classes.
+5. **Check class loaders/modules:** did the running class come from another loader, unopened module, or duplicate class?
+6. **Check load timing:** was the class loaded before the transformer or excluded from retransformation?
+7. **Check class modification rights/mechanics:** is the class modifiable, bytecode valid, and helper classpath complete?
+8. **Check dynamic guards:** did parameters, runtime types, or context cause the pointcut to miss?
+9. **Check other advice:** an outer around advice may block `proceed` from reaching inner pointcuts.
+10. **Read weaver logs and reports:** do not confuse "no logs" with "no weaving."
+11. **Reduce to minimal repro:** test one call via proxy and one bypass call.
+12. **Verify build/versions:** right vendor JAR and right agent configuration?
 
-**Không chữa lỗi bằng cách mở rộng wildcard vô hạn.** Nếu vấn đề là class loader hoặc đường gọi không qua trung gian, pointcut rộng hơn thường không giải quyết được và còn gây can thiệp thừa.
+**Do not fix errors by expanding wildcards indefinitely.** If the issue is class loaders or unproxied call paths, broader pointcuts won't solve it and will cause unintended interception.
 
-## 20. Ma trận lựa chọn theo nhu cầu và quyền kiểm soát
+## 20. Selection Matrix by Need and Control
 
-Một bảng quyết định thực tế:
+A practical decision table:
 
-| Mục tiêu | Kiểm soát được gì? | Lựa chọn nên xem trước | Khi cần phương án mạnh hơn |
+| Goal | What Do You Control? | First Option to Consider | When Stronger Options Are Needed |
 | --- | --- | --- | --- |
-| Đo thời gian mọi lần app gọi vendor API | Chỗ app tạo/gọi client | Wrapper, interface proxy | Call-site weaving nếu nhiều đường khó thay |
-| Quan sát private helper của vendor | Chỉ có JAR | Kiểm tra public API/hook trước | Bytecode weaving nếu thật sự cần và được phép |
-| Chặn external SDK static utility | Mã gọi trong app | Application-owned facade | Call-site/bytecode weaving có kiểm chứng |
-| Theo dõi thư viện được nạp khi chạy | Quyền JVM/agent | Load-time instrumentation phù hợp | Retransform nếu cần và được hỗ trợ |
-| Áp policy trên microservice vendor ở máy khác | Chỉ kiểm soát client | Client interceptor/network telemetry | Cần quyền ở server mới quan sát internals |
-| Can thiệp class final | Có interface public | JDK interface proxy | Bytecode instrumentation hoặc adapter khi phù hợp |
-| Can thiệp trên module đóng | Quyền ứng dụng hạn chế | Public API/adapter | Cấu hình module/agent được phê duyệt |
-| Duy trì qua nâng cấp vendor thường xuyên | Chỉ API ổn định | Facade/adapter có kiểm thử | Instrument internals chỉ khi có năng lực bảo trì |
+| Time all app calls to vendor API | Where app creates/calls client | Wrapper, interface proxy | Call-site weaving if many paths are hard to change |
+| Observe vendor private helper | Only have the JAR | Check public APIs/hooks first | Bytecode weaving if truly needed and permitted |
+| Intercept external SDK static utility | Call code in app | Application-owned facade | Verified call-site/bytecode weaving |
+| Monitor runtime-loaded libraries | JVM/agent privileges | Suitable load-time instrumentation | Retransform if needed and supported |
+| Enforce policy on vendor microservice on another host | Only control client | Client interceptor/network telemetry | Server access needed to observe internals |
+| Intercept a `final` class | Has public interface | JDK interface proxy | Bytecode instrumentation or adapter when appropriate |
+| Intervene in a closed module | Limited app privileges | Public API/adapter | Approved module/agent configuration |
+| Survive frequent vendor upgrades | Only stable API | Tested facade/adapter | Instrument internals only with maintenance capacity |
 
-**Lựa chọn ưu tiên thường là ít xâm lấn nhất nhưng vẫn đủ phạm vi chính sách.** Nếu public API/hook đáp ứng yêu cầu, đó thường là phương án dễ nâng cấp hơn việc dệt vào private implementation.
+**The preferred choice is usually the least invasive option that still meets policy scope.** If public APIs/hooks satisfy requirements, they are typically easier to upgrade than weaving into private implementations.
 
-## 21. Một số trường hợp nâng cao cần cân nhắc
+## 21. Advanced Considerations
 
-### 21.1. Multi-release JAR và biến thể runtime
+### 21.1. Multi-Release JARs and Runtime Variants
 
-Một số artifact Java có các phiên bản class khác nhau cho những mức Java khác nhau. Khi kiểm tra bytecode và xây matcher, cần xác định **class thực sự được JVM chọn**. Dệt nhầm biến thể hoặc kiểm thử trên JDK khác production có thể tạo kết luận sai.
+Some Java artifacts include different class versions for different Java levels. When inspecting bytecode and building matchers, identify **the class actually selected by the JVM**. Weaving the wrong variant or testing on a different JDK than production can yield false conclusions.
 
-### 21.2. Method bridge/synthetic do compiler sinh
+### 21.2. Compiler-Generated Bridge/Synthetic Methods
 
-Generic types và đa hình có thể làm Java compiler sinh các method bridge/synthetic. Weaver nhìn vào bytecode có thể thấy nhiều method hơn người đọc source dự đoán. Nếu advice áp vào cả bridge và target một cách không phù hợp, có thể quan sát log thừa hoặc thời gian bị đo lặp.
+Generics and polymorphism can cause the Java compiler to generate bridge/synthetic methods. A weaver inspecting bytecode may see more methods than someone reading source expects. If advice applies improperly to both the bridge and the target, duplicate logs or double-counted timings may appear.
 
-Không có quy tắc chung rằng mọi weaver đều tự loại những method đó; phải xem model/matcher của công cụ và kiểm thử.
+There is no universal rule that every weaver filters out such methods automatically; check the tool's model/matchers and test.
 
-### 21.3. Thư viện dùng callback
+### 21.3. Callback-Based Libraries
 
-Một vendor library có thể gọi callback do ứng dụng cung cấp. Khi đó điểm callback nằm trong mã **do ta sở hữu**, nên đôi khi có thể áp advice ngay trên callback để quan sát sự kiện mà không sửa JAR vendor.
+A vendor library may invoke callbacks supplied by the application. That callback point sits in code **we own**, so advice can sometimes be applied right on the callback to observe events without modifying the vendor JAR.
 
-Nhưng callback chỉ cho thông tin mà API cung cấp. Nó không biến mọi thao tác nội bộ thành sự kiện có thể nhìn thấy.
+However, callbacks expose only information provided by the API. They do not turn every internal operation into an observable event.
 
-### 21.4. Thư viện hoạt động bất đồng bộ
+### 21.4. Asynchronous Libraries
 
-Khi API trả `Future` hoặc `CompletableFuture`, method return không đồng nghĩa công việc bên trong đã hoàn tất. Proxy chỉ đo thời gian gọi `submit()` có thể bỏ qua thời gian task chạy về sau. Nếu cần đo completion, phải gắn logic vào stage phù hợp hoặc dùng hook của API, giữ ngữ cảnh và lỗi đúng vòng đời.
+When an API returns `Future` or `CompletableFuture`, method return does not mean internal work is finished. A proxy measuring only the `submit()` call may miss the task's actual execution time later. To measure completion, attach logic to the appropriate stage or use API hooks, preserving context and errors across the lifecycle.
 
-### 21.5. Hot instrumentation và thay đổi đang chạy
+### 21.5. Hot Instrumentation and In-Flight Changes
 
-Định nghĩa lại hoặc retransformation class lúc JVM đang chạy có những hạn chế ngữ nghĩa và tác động đến frame đang hoạt động. Không mặc định mọi lời gọi đang chạy lập tức đổi sang mã mới; cần hiểu hợp đồng runtime đối với active frames và xác minh khả năng trên JVM đích.
+Redefining or retransforming classes while the JVM runs carries semantic constraints and impacts active frames. Do not assume already-running calls immediately switch to new code; understand runtime contracts for active frames and verify capabilities on the target JVM.
 
-### 21.6. Nhiều bộ biến đổi cùng tác động một lớp
+### 21.6. Multiple Transformers Acting on the Same Class
 
-Profiler, coverage agent, security instrumentation và AOP weaver có thể cùng xử lý một class. **Thứ tự transformer** và tính tương thích của bytecode sau từng bước có thể ảnh hưởng kết quả. Cần quan sát thứ tự áp dụng, kiểm tra có nhân đôi instrumentation hay làm hỏng stack map/verification không, và tránh giả định một transformer luôn hoạt động độc lập.
+Profilers, coverage agents, security instrumentation, and AOP weavers may all process the same class. **Transformer ordering** and bytecode compatibility after each step can affect results. Observe application order, check for doubled instrumentation or corrupted stack maps/verification, and avoid assuming a transformer runs in isolation.
 
-## 22. Bảo mật và trách nhiệm khi can thiệp code không thuộc mình
+## 22. Security and Responsibility When Intercepting Unowned Code
 
-Instrumenting thư viện không chỉ là vấn đề kỹ thuật. Một advice có thể:
+Instrumenting libraries is not merely technical. Advice can:
 
-- Truy cập dữ liệu trước khi thư viện bảo vệ/che đi.
-- Ghi log tham số nhạy cảm hoặc token.
-- Làm thay đổi luồng xác thực/ủy quyền.
-- Nuốt ngoại lệ của cơ chế bảo mật.
-- Thay đổi kết quả phương thức theo cách caller không mong đợi.
-- Thêm dependency dễ xung đột hoặc tạo cơ chế nạp code mới.
-- Làm sai thông tin kiểm toán hoặc ảnh hưởng hiệu năng toàn ứng dụng.
+- Access data before the library protects or masks it.
+- Log sensitive parameters or tokens.
+- Alter authentication/authorization flows.
+- Swallow exceptions from security mechanisms.
+- Change method outcomes in ways callers do not expect.
+- Introduce conflicting dependencies or new code-loading paths.
+- Distort audit records or degrade application-wide performance.
 
-Vì vậy cần quy định **ai được sửa cấu hình weaving**, **những module/class nào được phép can thiệp**, **review/test ra sao**, **log được phép lưu gì** và **cách rollback/disable** khi gặp sự cố.
+Therefore, define **who may edit weaving configuration**, **which modules/classes may be intercepted**, **review/testing standards**, **what logs may retain**, and **how to rollback/disable** during incidents.
 
-Một pointcut rộng vào thư viện mật mã hoặc bảo mật có thể tác động tới nhiều luồng trọng yếu. Không nên can thiệp các thành phần nhạy cảm chỉ vì engine cho phép; phải có mục đích chính đáng, phạm vi rõ và kiểm chứng an toàn.
+A broad pointcut into cryptographic or security libraries can impact critical flows. Do not instrument sensitive components simply because the engine allows it; require a valid purpose, clear scope, and safety verification.
 
-## 23. Bài tập tự luyện
+## 23. Self-Practice Exercises
 
-**1.** Ứng dụng gọi thư viện ngoài qua một interface public, chỉ cần log các lời gọi do ứng dụng phát ra. Có cần sửa JAR không?
+**1.** The app calls an external library through a public interface and only needs to log calls issued by the app. Must the JAR be modified?
 
-Không nhất thiết. Có thể dùng adapter/proxy hoặc cơ chế can thiệp vào call site do ứng dụng sở hữu, miễn tất cả đường gọi mong muốn thực sự đi qua ranh giới đó.
+Not necessarily. An adapter/proxy or call-site interception in app-owned code can work, provided all intended call paths pass through that boundary.
 
-**2.** Vendor method tự gọi `this.internalMethod()`. Vì sao JDK dynamic proxy không tự thấy lời gọi nội bộ?
+**2.** A vendor method calls `this.internalMethod()`. Why doesn't a JDK dynamic proxy automatically see that internal call?
 
-Vì lời gọi ấy thực hiện trên đối tượng target, không chuyển qua proxy mà ứng dụng tạo ở bên ngoài.
+Because that call executes directly on the target object without passing through the external proxy created by the app.
 
-**3.** Một class `final` có thể được quan sát qua JDK interface proxy không?
+**3.** Can a `final` class be observed through a JDK interface proxy?
 
-Có thể, nếu class triển khai interface phù hợp và ứng dụng sử dụng proxy của interface đó. Final class không thể subclass theo Java thông thường, nhưng proxy giao diện không cần subclass target.
+Yes, if the class implements a suitable interface and the app uses a proxy of that interface. A final class cannot be subclassed in standard Java, yet an interface proxy does not subclass the target.
 
-**4.** Một Java agent được kích hoạt sau khi class vendor đã nạp. Có thể khẳng định class đó sẽ được weave không?
+**4.** A Java agent activates after vendor classes have already loaded. Can we assert those classes will be woven?
 
-Không. Phải kiểm tra khả năng retransformation/redefinition, cấu hình agent và class có modifiable hay không.
+No. Check retransformation/redefinition capability, agent config, and whether the classes are modifiable.
 
-**5.** Tệp JAR gốc chưa có lệnh advice khi xem bằng `javap`. Điều đó chứng minh load-time weaving không chạy không?
+**5.** The original JAR shows no advice instructions under `javap`. Does that prove load-time weaving isn't running?
 
-Không. Class có thể được biến đổi khi nạp. Cần quan sát bytecode/runtime report đúng thời điểm.
+No. Classes can be transformed at load time. Inspect runtime bytecode/reports at the right phase.
 
-**6.** Một thư viện nằm trong named module không mở private package. Có thể mặc định reflection vào mọi private field không?
+**6.** A library lives in a named module that does not open private packages. Can we assume reflection can read every private field?
 
-Không. Module encapsulation và access rules có thể ngăn deep reflection. Cần dùng public API hoặc cấu hình được cho phép; bytecode instrumentation là một vấn đề năng lực khác, không phải “tự động vượt quyền”.
+No. Module encapsulation and access rules can block deep reflection. Use public APIs or authorized configs; bytecode instrumentation is a separate capability, not "automatic permission bypass."
 
-**7.** Ứng dụng Java gọi một dịch vụ vendor qua HTTP. AOP trong ứng dụng có nhìn thấy private method ở server không?
+**7.** A Java app calls a vendor service over HTTP. Can AOP in the app see private methods on the server?
 
-Không, vì mã ấy chạy ở tiến trình bên ngoài. Ta có thể quan sát client request/response; muốn instrument server cần quyền trên hệ thống server và công cụ tương ứng.
+No, because that code executes in an external process. We can observe client requests/responses; instrumenting the server requires access and tooling on the server system.
 
-**8.** Vì sao cần xem license trước khi phân phối JAR vendor đã dệt?
+**8.** Why check licenses before redistributing a woven vendor JAR?
 
-Vì việc có thể biến đổi về kỹ thuật không xác nhận quyền sửa hoặc phân phối lại. Artifact signed, hỗ trợ nhà cung cấp và trách nhiệm cập nhật cũng có thể bị ảnh hưởng.
+Because technical ability to transform does not grant rights to modify or redistribute. Signed artifacts, vendor support, and update obligations can also be affected.
 
-**9.** Khi nâng cấp thư viện, pointcut vẫn hợp cú pháp nhưng advice biến mất. Những nguyên nhân nào nên kiểm tra?
+**9.** After upgrading a library, the pointcut remains syntactically valid yet advice disappears. Which causes should be checked?
 
-Đổi method signature, đổi loader/module, class khác được runtime chọn, thay đổi phạm vi weaving, điều kiện động, việc gọi không đi qua proxy, hoặc private implementation đã refactor.
+Changed method signatures, changed loader/module, different class picked at runtime, weaving scope changes, dynamic predicates, calls bypassing proxies, or refactored internal implementations.
 
-**10.** Nếu muốn ghi trace một lần cho mỗi thao tác vendor, tại sao không tự động dệt cả mọi private helper?
+**10.** If you want to record one trace per vendor operation, why shouldn't you automatically weave every private helper?
 
-Có thể tạo log thừa và chi phí không cần thiết; một thao tác public gọi nhiều helper, dẫn tới đếm sai số sự kiện. Cần chọn ranh giới nghiệp vụ phù hợp và kiểm thử số lần advice chạy.
+It can create excessive logs and needless overhead; one public operation calls multiple helpers, causing miscounted events. Pick an appropriate business boundary and test advice execution counts.
 
-## 24. Checklist áp dụng trước khi can thiệp thư viện ngoài
+## 24. Pre-Interception Checklist for External Libraries
 
-- [ ] Xác định chính xác **điểm call hay execution** cần can thiệp.
-- [ ] Biết thư viện chạy trong cùng JVM hay tiến trình ngoài.
-- [ ] Xác định chỉ cần quan sát lời gọi từ app hay cả hoạt động nội bộ.
-- [ ] Đánh giá quyền sở hữu source/artifact/runtime và điều khoản cấp phép.
-- [ ] Ưu tiên public hook, adapter hoặc proxy khi đủ yêu cầu.
-- [ ] Đã kiểm tra công cụ hỗ trợ loại join point cần thiết.
-- [ ] Đã kiểm tra phạm vi weaving của các class thư viện.
-- [ ] Với load-time weaving, xác minh thời điểm class được nạp và transformer.
-- [ ] Với retransformation, kiểm tra capability và giới hạn thay đổi class.
-- [ ] Kiểm tra Java module, class loader và khả năng nạp helper.
-- [ ] Kiểm tra final/private/static/constructor theo cơ chế thực tế, không suy chung.
-- [ ] Xác minh signed JAR, hash, phiên bản và provenance nếu đổi artifact.
-- [ ] Có kiểm thử qua proxy và trực tiếp target.
-- [ ] Có kiểm thử self-invocation và internal call nếu thuộc phạm vi mong muốn.
-- [ ] Có test overload, override, bridge/synthetic và phiên bản vendor mới khi liên quan.
-- [ ] Kiểm tra return, exception, cause và side effect vẫn đúng hợp đồng.
-- [ ] Không log dữ liệu nhạy cảm từ vendor args/result.
-- [ ] Có số đo overhead cho hot path và tải đồng thời.
-- [ ] Có rollback hoặc cách tắt instrumentation khi phát sinh lỗi.
-- [ ] Có báo cáo những class/join point đã được xử lý và những đường không bao phủ.
+- [ ] Identify precisely whether **call or execution** points need interception.
+- [ ] Know whether the library runs in the same JVM or an external process.
+- [ ] Determine whether only app-side calls or internal operations must be observed.
+- [ ] Evaluate source/artifact/runtime ownership and licensing terms.
+- [ ] Prefer public hooks, adapters, or proxies when sufficient.
+- [ ] Verify the tool supports the needed join point kinds.
+- [ ] Verify weaving scope covers the library classes.
+- [ ] For load-time weaving, verify class load timing and transformers.
+- [ ] For retransformation, check capability and class change limits.
+- [ ] Check Java modules, class loaders, and helper loading visibility.
+- [ ] Test `final`/`private`/`static`/constructors per the actual mechanism without generalizing.
+- [ ] Verify signed JARs, hashes, versions, and provenance if artifacts are modified.
+- [ ] Test both proxy calls and direct target calls.
+- [ ] Test self-invocation and internal calls if within desired scope.
+- [ ] Test overloads, overrides, bridge/synthetic methods, and new vendor versions where relevant.
+- [ ] Verify returns, exceptions, causes, and side effects still honor contracts.
+- [ ] Avoid logging sensitive data from vendor args/results.
+- [ ] Measure overhead on hot paths and under concurrent load.
+- [ ] Have rollback or a way to disable instrumentation on errors.
+- [ ] Document which classes/join points are covered and which paths remain uncovered.
 
-## 25. Tài liệu tham khảo cho các khả năng JVM cụ thể
+## 25. References for Specific JVM Capabilities
 
-Các nguồn dưới đây mô tả **API Java SE 17**, không phải một đặc tả chung của mọi AOP engine:
+The sources below describe **Java SE 17 APIs**, not a general specification across all AOP engines:
 
-- [Java 17 — `Proxy`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): dynamic proxy theo interface và các điều kiện module/loader.
-- [Java 17 — `ClassFileTransformer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): bytecode transform khi định nghĩa/nạp, redefine, retransform.
-- [Java 17 — `Instrumentation`](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): agent instrumentation, capability và giới hạn retransformation.
-- [Java 17 — Gói `java.lang.instrument`](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/package-summary.html): cơ chế agent và cấu hình liên quan.
+- [Java 17 — `Proxy`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): interface-based dynamic proxies and module/loader conditions.
+- [Java 17 — `ClassFileTransformer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): bytecode transformation at definition/load, redefinition, and retransformation.
+- [Java 17 — `Instrumentation`](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): agent instrumentation, capabilities, and retransformation limits.
+- [Java 17 — `java.lang.instrument` Package](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/package-summary.html): agent mechanisms and related configuration.
 
-Khi áp dụng với một công cụ AOP thật, cần đối chiếu thêm tài liệu chính thức của **chính công cụ ấy** về pointcut, loại join point, thứ tự advice, phạm vi weaving và tương thích bytecode.
+When applying a real AOP tool, consult **that tool's official documentation** on pointcuts, join point kinds, advice ordering, weaving scope, and bytecode compatibility.
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Giới hạn sở hữu mã không đồng nhất với giới hạn khả năng can thiệp.** Ta có thể quan sát hành vi của thư viện ngoài bằng wrapper, proxy, call-site weaving, biến đổi bytecode hoặc instrumentation — nhưng mỗi lựa chọn yêu cầu một mức kiểm soát khác nhau đối với đường gọi, lớp được nạp, artifact hoặc runtime.
+**Code ownership limits are not identical to interception capability limits.** Behavior of external libraries can be observed via wrappers, proxies, call-site weaving, bytecode transformation, or instrumentation—yet each option demands a different level of control over call paths, loaded classes, artifacts, or runtimes.
 
-Để chọn đúng phương án, hãy luôn làm rõ ba ranh giới:
+To make the right choice, always clarify three boundaries:
 
-1. **Ranh giới kỹ thuật:** điểm nào thuộc mô hình join point và phạm vi weaving có thật.
-2. **Ranh giới kiểm soát:** ứng dụng sở hữu call site, class loader, JVM, artifact hay chỉ có public API.
-3. **Ranh giới trách nhiệm:** giấy phép, bảo mật, tương thích, hỗ trợ nhà cung cấp và hành vi nghiệp vụ khi advice hoạt động.
+1. **Technical boundary:** which points actually belong to the join point model and weaving scope.
+2. **Control boundary:** does the application own call sites, class loaders, the JVM, artifacts, or only public APIs.
+3. **Responsibility boundary:** licenses, security, compatibility, vendor support, and business behavior while advice runs.
 
-Phương án tốt là phương án **ít xâm lấn nhất nhưng đủ phạm vi yêu cầu**, có thể chứng minh bằng kiểm thử dương/âm, có khả năng truy vết phiên bản và không dựa vào giả định rằng một pointcut có thể tự động kiểm soát toàn bộ mã bên ngoài.
+The best approach is **the least invasive one that satisfies required scope**, verifiable with positive/negative tests, version-traceable, and free from the assumption that a pointcut automatically controls all external code.

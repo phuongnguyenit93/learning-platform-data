@@ -1,15 +1,15 @@
-# Tham chiếu task giữa các included build trong Gradle Composite Build
+# Referencing Tasks Across Included Builds in Gradle Composite Builds
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Gradle, một **multi-project build** gồm nhiều project chung một build, còn **composite build** kết hợp nhiều **Gradle build độc lập** qua **includeBuild(...)**. Mỗi included build có settings.gradle(.kts), project hierarchy, task graph, repositories và logic cấu hình riêng. Bạn có thể muốn root build điều phối những task ở một hoặc nhiều included builds, chẳng hạn:
+In Gradle, a **multi-project build** consists of multiple projects within one build, whereas a **composite build** combines multiple **independent Gradle builds** via **includeBuild(...)**. Each included build has its own settings.gradle(.kts), project hierarchy, task graph, repositories, and configuration logic. You may want a root build to orchestrate tasks in one or more included builds, for example:
 
-- Chạy **:tools:validateStamp** ở included build tools.
-- Chạy **:product:app:run** ở included build product.
-- Định nghĩa một root task **runProduct** để người dùng chỉ cần gọi ./gradlew runProduct.
-- Gộp nhiều bước kiểm tra thành một task trong build điều phối, mà không biến tất cả included builds thành subprojects.
+- Run **:tools:validateStamp** in included build tools.
+- Run **:product:app:run** in included build product.
+- Define a root task **runProduct** so users only need to run ./gradlew runProduct.
+- Aggregate multiple verification steps into one task in the orchestrating build without turning all included builds into subprojects.
 
-Gradle cung cấp API chính thức:
+Gradle provides the official API:
 
 ~~~groovy
 tasks.register('runProduct') {
@@ -17,32 +17,32 @@ tasks.register('runProduct') {
 }
 ~~~
 
-**gradle.includedBuild('product')** trả về một **IncludedBuild**; **task(':app:run')** tạo **TaskReference** tới task bên trong build đó. **dependsOn** chấp nhận TaskReference và Gradle đưa task tương ứng vào task graph của composite. Đây không phải **TaskProvider** của project hiện tại và không phải cách truy cập để chỉnh sửa trực tiếp task của build khác.
+**gradle.includedBuild('product')** returns an **IncludedBuild**; **task(':app:run')** creates a **TaskReference** pointing to the task inside that build. **dependsOn** accepts a TaskReference, and Gradle places the corresponding task into the composite's task graph. This is not a **TaskProvider** of the current project, nor is it an accessor to directly mutate tasks in the other build.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **subproject** và **included build**, cùng không gian tên của build path/task path.
-2. Viết **includeBuild(...)** trong settings và hiểu đường dẫn tương đối so với settings directory.
-3. Dùng **gradle.includedBuild(name).task(path)** và **gradle.includedBuilds** để tạo task dependencies an toàn.
-4. Phân biệt cách gọi CLI **:build-name:subproject:task** và internal path **:subproject:task**.
-5. Hiểu **TaskReference**, **TaskProvider**, **Task**, **ProjectDependency** và **external module dependency** khác nhau thế nào.
-6. Dùng **dependsOn** để bảo đảm task được chạy, phân biệt nó với **mustRunAfter/shouldRunAfter** chỉ điều phối thứ tự.
-7. Xây dựng composite lab chạy được với **hai included builds** và **ứng dụng Java 17**.
-8. Hiểu vì sao root task có hai dependsOn không bảo đảm thứ tự giữa hai dependencies.
-9. Chẩn đoán lỗi **unknown included build name**, **unknown task path**, **namespace collision** và cấu hình composite thiếu.
-10. Biết khi nào cần **dependency substitution**/artifact contract thay vì cố chuyển task output qua TaskReference.
-11. Nắm các giới hạn về configuration isolation, command-line tasks, configuration cache và CI.
-12. Dùng cả **Groovy DSL** và **Kotlin DSL**, cùng checklist kiểm tra trong dự án thật.
+1. Distinguish **subproject** and **included build**, along with build path/task path namespaces.
+2. Write **includeBuild(...)** in settings and understand paths relative to the settings directory.
+3. Use **gradle.includedBuild(name).task(path)** and **gradle.includedBuilds** to create safe task dependencies.
+4. Distinguish CLI invocation **:build-name:subproject:task** from internal path **:subproject:task**.
+5. Understand how **TaskReference**, **TaskProvider**, **Task**, **ProjectDependency**, and **external module dependency** differ.
+6. Use **dependsOn** to ensure a task executes, distinguishing it from **mustRunAfter/shouldRunAfter**, which only control ordering.
+7. Build a runnable composite lab with **two included builds** and a **Java 17 application**.
+8. Understand why a root task with two dependsOn entries does not guarantee ordering between those two dependencies.
+9. Diagnose **unknown included build name**, **unknown task path**, **namespace collision**, and missing composite configuration errors.
+10. Know when to use **dependency substitution**/artifact contracts instead of trying to pass task outputs via TaskReference.
+11. Understand limitations around configuration isolation, command-line tasks, configuration cache, and CI.
+12. Use both **Groovy DSL** and **Kotlin DSL**, plus a checklist for real projects.
 
-Ví dụ chính dùng **Gradle Groovy DSL** và **Java 17+**. Lab dùng các core Gradle plugins và không có dependency bên ngoài như JUnit, vì vậy việc compile Java source không cần Maven Central. Nếu Gradle Wrapper chưa được cache, máy vẫn có thể cần tải Gradle distribution; cần một Gradle version tương thích với Java 17.
+The primary example uses **Gradle Groovy DSL** and **Java 17+**. The lab uses core Gradle plugins and has no external dependencies such as JUnit, so compiling Java sources does not require Maven Central. If the Gradle Wrapper is not cached yet, the machine may still need to download the Gradle distribution; a Gradle version compatible with Java 17 is required.
 
 ---
 
-## 1. Phân biệt multi-project build và composite build
+## 1. Distinguishing Multi-Project Builds and Composite Builds
 
-### 1.1. Multi-project build
+### 1.1. Multi-Project Build
 
-Trong một multi-project build:
+In a multi-project build:
 
 ~~~text
 my-build/
@@ -61,7 +61,7 @@ rootProject.name = 'my-build'
 include 'app', 'library'
 ~~~
 
-**:app** và **:library** là **subprojects** trong cùng một build. Từ app, bạn có thể khai báo:
+**:app** and **:library** are **subprojects** in the same build. From app, you can declare:
 
 ~~~groovy
 dependencies {
@@ -69,11 +69,11 @@ dependencies {
 }
 ~~~
 
-vì :library nằm trong project hierarchy của build hiện tại.
+because :library lives inside the current build's project hierarchy.
 
-### 1.2. Composite build
+### 1.2. Composite Build
 
-Trong composite:
+In a composite:
 
 ~~~text
 composite-root/
@@ -98,50 +98,50 @@ includeBuild 'tools'
 includeBuild 'product'
 ~~~
 
-**tools** và **product** là **included builds**, không phải subprojects **:tools** và **:product** của root. Chúng có settings files riêng. **product** lại có subproject **:app** bên trong build product.
+**tools** and **product** are **included builds**, not root subprojects **:tools** and **:product**. They have their own settings files. **product** in turn has subproject **:app** inside the product build.
 
-**Sai**: trong root dùng **project(':product:app')** như một Project object. Project path được giải quyết trong hierarchy của root build, không nhảy qua ranh giới included build.
+**Wrong**: using **project(':product:app')** in the root as a Project object. Project paths resolve within the root build's hierarchy and do not cross included build boundaries.
 
-**Đúng** khi cần một task: dùng **gradle.includedBuild('product').task(':app:run')**.
+**Right** when you need a task: use **gradle.includedBuild('product').task(':app:run')**.
 
-**Đúng** khi cần code library thuộc included build: dùng module coordinates và dependency substitution, được giải thích ở phần 9.
+**Right** when you need library code from an included build: use module coordinates and dependency substitution, explained in section 9.
 
-### 1.3. So sánh nhanh
+### 1.3. Quick Comparison
 
-| Tiêu chí | Multi-project | Composite |
+| Criterion | Multi-project | Composite |
 | --- | --- | --- |
-| Đơn vị được include | Project qua **include(...)** | Build qua **includeBuild(...)** |
-| Settings | Các subprojects chung một settings | Mỗi included build có settings riêng |
-| Project path trong root | **project(':library')** hợp lệ nếu include | Không có **project(':product:app')** chỉ vì includeBuild |
-| Project dependency | **implementation project(':library')** | External coordinates + substitution khi cần code |
-| Tham chiếu task từ root | **tasks.named(...)** hoặc task path của project cùng build | **gradle.includedBuild(...).task(...)** |
-| Cấu hình project khác | Có một số APIs trong cùng build, nhưng nên tránh coupling | Không cấu hình trực tiếp Project/Task của included build |
-| Repositories và version catalogs | Theo settings/conventions của build | Không tự chia sẻ giữa các builds |
-| Task CLI | **:app:run** | **:product:app:run** từ composite root |
-| Dùng thích hợp | Các module có cùng lifecycle/settings | Các build phát triển độc lập, build logic hoặc co-development |
+| Included unit | Project via **include(...)** | Build via **includeBuild(...)** |
+| Settings | Subprojects share one settings file | Each included build has its own settings |
+| Project path in root | **project(':library')** valid if included | No **project(':product:app')** merely from includeBuild |
+| Project dependency | **implementation project(':library')** | External coordinates + substitution when code is needed |
+| Referencing task from root | **tasks.named(...)** or same-build project task path | **gradle.includedBuild(...).task(...)** |
+| Configuring another project | APIs exist within the same build, though coupling should be avoided | Cannot directly configure Project/Task of an included build |
+| Repositories and version catalogs | Per the build's settings/conventions | Not automatically shared across builds |
+| CLI task | **:app:run** | **:product:app:run** from composite root |
+| Best suited for | Modules sharing lifecycle/settings | Independently developed builds, build logic, or co-development |
 
-### 1.4. Một included build vẫn có thể là multi-project
+### 1.4. An Included Build Can Still Be Multi-Project
 
-Composite không có nghĩa mỗi included build chỉ có một project. Nếu **product/settings.gradle** chứa:
+Composite does not mean every included build has only one project. If **product/settings.gradle** contains:
 
 ~~~groovy
 rootProject.name = 'product'
 include 'app'
 ~~~
 
-thì **product** vừa là một independent Gradle build, vừa có một subproject **:app**. Lệnh ở root composite:
+then **product** is both an independent Gradle build and contains a subproject **:app**. The command from the composite root:
 
 ~~~bash
 ./gradlew :product:app:run
 ~~~
 
-được Gradle hiểu bằng cách phân giải **build-tree path**; còn **task(':app:run')** bên trong IncludedBuild API nhận **task path nội bộ của product build**.
+is understood by Gradle by resolving the **build-tree path**, while **task(':app:run')** inside the IncludedBuild API takes the **task path internal to the product build**.
 
 ---
 
-## 2. Khai báo includeBuild chính xác
+## 2. Declaring includeBuild Accurately
 
-### 2.1. Đường dẫn includeBuild là filesystem directory
+### 2.1. The includeBuild Path Is a Filesystem Directory
 
 Root **settings.gradle**:
 
@@ -151,36 +151,36 @@ includeBuild 'tools'
 includeBuild 'product'
 ~~~
 
-**includeBuild('tools')** tham chiếu thư mục tools/ tính từ thư mục chứa root settings.gradle. Nó **không** phải project path và không tự đọc một JAR.
+**includeBuild('tools')** points to the tools/ directory relative to the directory containing the root settings.gradle. It is **not** a project path and does not read a JAR directly.
 
-Đường dẫn ngoài root cũng hợp lệ:
+Paths outside the root are also valid:
 
 ~~~groovy
 includeBuild '../shared-tools'
 ~~~
 
-Nhưng hardcode absolute path kiểu **/home/alice/work/shared-tools** làm build không portable. Trong monorepo, nên dùng relative paths rõ và đảm bảo các thư mục được checkout đầy đủ.
+However, hardcoding absolute paths like **/home/alice/work/shared-tools** makes builds non-portable. In a monorepo, use clear relative paths and ensure directories are fully checked out.
 
-### 2.2. Included build có settings và build script riêng
+### 2.2. Included Builds Have Separate Settings and Build Scripts
 
-Ví dụ **tools/settings.gradle**:
+Example **tools/settings.gradle**:
 
 ~~~groovy
 rootProject.name = 'tools'
 ~~~
 
-Ví dụ **product/settings.gradle**:
+Example **product/settings.gradle**:
 
 ~~~groovy
 rootProject.name = 'product'
 include 'app'
 ~~~
 
-Root **composite-root/settings.gradle** không dùng **include 'tools', 'product'** để khai báo chúng như subprojects. Hãy dùng **includeBuild** khi thực sự muốn giữ ranh giới builds.
+Root **composite-root/settings.gradle** does not use **include 'tools', 'product'** to declare them as subprojects. Use **includeBuild** when you truly want to preserve build boundaries.
 
-### 2.3. Included build name và namespace
+### 2.3. Included Build Name and Namespace
 
-Gradle sử dụng một **build path/name** để phân biệt included builds trong build tree. Tài liệu Gradle hiện đại mô tả build path thường được suy ra từ thư mục included build, và bạn có thể đổi tên để tránh xung đột:
+Gradle uses a **build path/name** to distinguish included builds in the build tree. Modern Gradle docs note the build path is typically derived from the included build's directory, and you can rename it to avoid collisions:
 
 ~~~groovy
 includeBuild('tools') {
@@ -188,48 +188,48 @@ includeBuild('tools') {
 }
 ~~~
 
-Lúc này từ including build dùng:
+Then from the including build use:
 
 ~~~groovy
 gradle.includedBuild('shared-tools').task(':help')
 ~~~
 
-và CLI build-tree path:
+and CLI build-tree path:
 
 ~~~bash
 ./gradlew :shared-tools:help
 ~~~
 
-**Không tiếp tục dùng 'tools'** trong includedBuild(name) nếu đã đổi tên build path theo cấu hình hiện hành. Nên đồng bộ tên giữa settings, build script và CI.
+**Stop using 'tools'** in includedBuild(name) once you rename the build path in this configuration. Keep the name aligned across settings, build scripts, and CI.
 
-### 2.4. Các tên phải duy nhất
+### 2.4. Names Must Be Unique
 
-Gradle yêu cầu **unique build paths** và không để included build path đụng namespace của một project trong root build. Ví dụ root đã có project **:tools**, lại thêm included build path **:tools**, có thể gây collision.
+Gradle requires **unique build paths** and does not allow an included build path to collide with a project path in the root build. For example, if the root already has project **:tools** and you add an included build with path **:tools**, a collision occurs.
 
-Giải pháp:
-- Đổi tên included build path bằng **name = 'aux-tools'**.
-- Hoặc đổi project path nếu kiến trúc cho phép.
-- Đừng cố xử lý collision bằng việc dựa vào task abbreviation; abbreviation không thay unique identity requirement.
+Solutions:
+- Rename the included build path via **name = 'aux-tools'**.
+- Or rename the project path if architecture allows.
+- Do not try to work around collisions using task abbreviations; abbreviations do not bypass the unique identity requirement.
 
-### 2.5. Lựa chọn --include-build trên CLI
+### 2.5. CLI `--include-build` Option
 
-Gradle có CLI:
+Gradle offers a CLI flag:
 
 ~~~bash
 ./gradlew --include-build ../shared-tools help
 ~~~
 
-Đây là cách tạo composite **cho invocation hiện tại** và hỗ trợ dependency substitution. Nhưng nếu build script cố định tham chiếu **gradle.includedBuild('shared-tools')**, CI cần một build name luôn có mặt. Khi đó, đưa includeBuild vào settings thường dễ tái lập và dễ review hơn.
+This creates a composite **for the current invocation** and supports dependency substitution. However, if a build script statically references **gradle.includedBuild('shared-tools')**, CI needs that build name to always be present. In that case, putting includeBuild in settings is more reproducible and easier to review.
 
-**Plugin builds** có thể cần khai báo **includeBuild(...) trong pluginManagement** để cung cấp plugin được áp qua plugins DSL. Đây là use case riêng, không phải cách mặc định để tham chiếu mọi task Java.
+**Plugin builds** may need **includeBuild(...) inside pluginManagement** to supply plugins applied via the plugins DSL. That is a separate use case, not the default way to reference arbitrary Java tasks.
 
 ---
 
-## 3. IncludedBuild và TaskReference API
+## 3. IncludedBuild and TaskReference API
 
-### 3.1. Truy cập included build qua Gradle object
+### 3.1. Accessing an Included Build via the Gradle Object
 
-Trong root build.gradle:
+In root build.gradle:
 
 ~~~groovy
 def productBuild = gradle.includedBuild('product')
@@ -240,28 +240,28 @@ tasks.register('runProduct') {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **gradle** là Gradle instance của build đang cấu hình.
-- **includedBuild('product')** trả về **IncludedBuild**.
-- **task(':app:run')** trả về **TaskReference**.
-- **dependsOn** chấp nhận TaskReference, nên khi gọi runProduct Gradle thực thi task được tham chiếu theo graph.
+- **gradle** is the Gradle instance of the build being configured.
+- **includedBuild('product')** returns an **IncludedBuild**.
+- **task(':app:run')** returns a **TaskReference**.
+- **dependsOn** accepts TaskReference, so invoking runProduct makes Gradle execute the referenced task in the graph.
 
-### 3.2. TaskReference không phải TaskProvider
+### 3.2. TaskReference Is Not TaskProvider
 
-Các APIs khác nhau:
+Different APIs:
 
-| Đối tượng | Ví dụ | Nó đại diện cho gì? |
+| Object | Example | What does it represent? |
 | --- | --- | --- |
-| **Task** | Một task đã được realized trong project hiện tại | Task object có actions, properties, inputs/outputs |
-| **TaskProvider** | tasks.named('build') | Provider của task được Gradle quản lý trong TaskContainer hiện tại |
-| **TaskReference** | gradle.includedBuild('product').task(':app:run') | Reference tới task của một included build |
-| **ProjectDependency** | project(':library') | Dependency tới project trong cùng build |
-| **ModuleDependency** | 'com.example:library:1.0' | Module coordinates được resolution/substitution |
+| **Task** | A realized task in the current project | Task object with actions, properties, inputs/outputs |
+| **TaskProvider** | tasks.named('build') | Provider of a task managed by Gradle in the current TaskContainer |
+| **TaskReference** | gradle.includedBuild('product').task(':app:run') | Reference to a task in an included build |
+| **ProjectDependency** | project(':library') | Dependency on a project within the same build |
+| **ModuleDependency** | 'com.example:library:1.0' | Module coordinates subject to resolution/substitution |
 
-**TaskReference** giúp tạo task dependency mà không expose Task object của included build sang root. Nó **không được dùng như một TaskProvider để gọi configure/get/outputs** của task bên kia.
+**TaskReference** lets you create task dependencies without exposing the included build's Task object to the root. It **cannot be used as a TaskProvider to call configure/get/outputs** on the task in the other build.
 
-### 3.3. Cú pháp đúng trong Groovy DSL
+### 3.3. Valid Syntax in Groovy DSL
 
 ~~~groovy
 tasks.register('runProduct') {
@@ -269,7 +269,7 @@ tasks.register('runProduct') {
 }
 ~~~
 
-Hoặc dạng method call rõ ràng:
+Or explicit method-call style:
 
 ~~~groovy
 tasks.register('runProduct') {
@@ -279,9 +279,9 @@ tasks.register('runProduct') {
 }
 ~~~
 
-Cả hai biểu đạt cùng ý nghĩa: task runProduct phụ thuộc task **:app:run** trong included build product.
+Both express the same meaning: task runProduct depends on task **:app:run** in included build product.
 
-### 3.4. Cú pháp đúng trong Kotlin DSL
+### 3.4. Valid Syntax in Kotlin DSL
 
 ~~~kotlin
 tasks.register("runProduct") {
@@ -289,112 +289,112 @@ tasks.register("runProduct") {
 }
 ~~~
 
-Đây là đối ứng trực tiếp với Groovy. Dùng **TaskReference** như tham số dependsOn, không cần lấy Task object từ included build.
+This directly mirrors Groovy. Pass the **TaskReference** as an argument to dependsOn without retrieving a Task object from the included build.
 
-### 3.5. Các properties chính của IncludedBuild
+### 3.5. Main Properties of IncludedBuild
 
-API **IncludedBuild** có:
+The **IncludedBuild** API provides:
 
-- **name**: tên included build.
-- **projectDir**: thư mục root của included build.
-- **task(path)**: reference tới task trong build ấy.
+- **name**: the included build's name.
+- **projectDir**: the root directory of the included build.
+- **task(path)**: reference to a task within that build.
 
-**gradle.includedBuilds** trả collection các included builds được biết trong build hiện tại. Không nên nhầm danh sách này với **allprojects**, **subprojects** hay những projects thuộc một included build khác.
+**gradle.includedBuilds** returns the collection of included builds known to the current build. Do not confuse this list with **allprojects**, **subprojects**, or projects belonging to another included build.
 
-### 3.6. Khi tên không khớp
+### 3.6. When Names Do Not Match
 
-Nếu bạn viết:
+If you write:
 
 ~~~groovy
 gradle.includedBuild('unknown-build').task(':help')
 ~~~
 
-nhưng chưa include một build tên unknown-build, Gradle có thể ném **UnknownDomainObjectException** từ includedBuild(name). Lỗi này nói về **build name không tồn tại**, không phải nhiệm vụ help của Gradle bị thiếu.
+without having included a build named unknown-build, Gradle may throw **UnknownDomainObjectException** from includedBuild(name). This error means **the build name does not exist**, not that Gradle's help task is missing.
 
-Vì thế khi debug, kiểm tra settings.gradle và **includeBuild name** trước khi kiểm tra task path.
+Therefore, when debugging, check settings.gradle and the **includeBuild name** before checking the task path.
 
 ---
 
-## 4. Hai lớp đường dẫn task: CLI và IncludedBuild.task
+## 4. Two Layers of Task Paths: CLI and IncludedBuild.task
 
-Đây là quy tắc quan trọng nhất để tránh tham chiếu sai task.
+This is the most important rule to avoid referencing the wrong task.
 
-Giả sử composite root include **product**, và product include subproject **app**.
+Suppose composite root includes **product**, and product includes subproject **app**.
 
-### 4.1. Đường dẫn dùng trên CLI từ composite root
+### 4.1. Path Used on the CLI from Composite Root
 
 ~~~bash
 ./gradlew :product:app:run
 ~~~
 
-Ý nghĩa:
+Meaning:
 
 ~~~text
-:product   = build path/name của included build
-:app       = project path trong product build
-:run       = task name trong project app
+:product   = build path/name of the included build
+:app       = project path inside the product build
+:run       = task name in project app
 ~~~
 
-### 4.2. Đường dẫn truyền vào IncludedBuild.task
+### 4.2. Path Passed to IncludedBuild.task
 
 ~~~groovy
 gradle.includedBuild('product').task(':app:run')
 ~~~
 
-Bên trong **task(':app:run')**, đường dẫn đã được tính **tương đối với root của included build product**, dưới dạng absolute project task path. **Không thêm prefix product lần thứ hai**.
+Inside **task(':app:run')**, the path is already evaluated **relative to the root of included build product**, as an absolute project task path. **Do not add the product prefix a second time**.
 
-Sai:
+Wrong:
 
 ~~~groovy
 gradle.includedBuild('product').task(':product:app:run')
 ~~~
 
-Vì included build product không có project con **:product** trong hierarchy của nó.
+Because included build product does not have a child project **:product** inside its own hierarchy.
 
-### 4.3. Task root của included build
+### 4.3. Root Task of an Included Build
 
-Build **tools** có task ở root tên writeStamp.
+Build **tools** has a root task named writeStamp.
 
-CLI từ composite root:
+CLI from composite root:
 
 ~~~bash
 ./gradlew :tools:writeStamp
 ~~~
 
-API trong root build script:
+API in root build script:
 
 ~~~groovy
 gradle.includedBuild('tools').task(':writeStamp')
 ~~~
 
-Một cách nhớ: **CLI cần build prefix**, còn **IncludedBuild.task() đã biết build prefix qua includedBuild(name)**.
+A mnemonic: **CLI needs the build prefix**, whereas **IncludedBuild.task() already knows the build prefix via includedBuild(name)**.
 
-### 4.4. Khi included build có nhiều subprojects
+### 4.4. When an Included Build Has Multiple Subprojects
 
-Nếu **product/settings.gradle**:
+If **product/settings.gradle** has:
 
 ~~~groovy
 rootProject.name = 'product'
 include 'app', 'shared'
 ~~~
 
-Task **:shared:compileJava** trong product build được root tham chiếu bằng:
+Task **:shared:compileJava** in the product build is referenced from root by:
 
 ~~~groovy
 gradle.includedBuild('product').task(':shared:compileJava')
 ~~~
 
-và trên CLI:
+and on the CLI:
 
 ~~~bash
 ./gradlew :product:shared:compileJava
 ~~~
 
-Ví dụ này chỉ chạy nếu shared có Java plugin và task compileJava thực sự tồn tại.
+This example only runs if shared applies the Java plugin and task compileJava actually exists.
 
-### 4.5. Không lấy subproject bằng project() xuyên build
+### 4.5. Do Not Grab Subprojects Across Builds with project()
 
-Sai:
+Wrong:
 
 ~~~groovy
 dependencies {
@@ -402,17 +402,17 @@ dependencies {
 }
 ~~~
 
-**:product:app** là build-tree path cho CLI, nhưng không phải project path thuộc root build. Muốn dùng library từ included build, hãy dựa vào **external module coordinates + dependency substitution**. Muốn chạy task của nó, dùng **TaskReference**.
+**:product:app** is a build-tree path for CLI, not a project path belonging to the root build. To consume a library from an included build, rely on **external module coordinates + dependency substitution**. To run one of its tasks, use **TaskReference**.
 
 ---
 
-## 5. Lab chạy được: composite root + tools + product
+## 5. Runnable Lab: Composite Root + tools + product
 
-Lab có ba Gradle builds: **composite-root** (build điều phối), **tools** (included build gốc có task ghi/kiểm tra file), **product** (included build có subproject app Java 17).
+The lab has three Gradle builds: **composite-root** (orchestrating build), **tools** (root-only included build with file write/verify tasks), and **product** (included build with a Java 17 app subproject).
 
-Hai included builds **độc lập về tác vụ**. Product Java app không đọc file tools tạo, nên root có thể dependsOn cả hai mà không áp đặt thứ tự giữa chúng. Đây là thiết kế có chủ đích để làm rõ semantics của **dependsOn**.
+The two included builds are **task-independent**. The product Java app does not read the file created by tools, so root can depend on both without imposing ordering between them. This is intentional to clarify **dependsOn** semantics.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ~~~text
 composite-task-lab/
@@ -435,7 +435,7 @@ composite-task-lab/
         └── src/main/java/lab/app/Main.java
 ~~~
 
-**Wrapper** phải được Gradle tạo hoặc lấy từ project tin cậy; đây là file thực tế bắt buộc khi chạy **./gradlew**. Không tự chế gradle-wrapper.jar. JDK 17 phải có sẵn hoặc toolchain auto-provisioning được cấu hình; bản lab dưới đây giả định JDK17 đã có.
+The **Wrapper** must be generated by Gradle or taken from a trusted project; it is a real file required to run **./gradlew**. Do not fabricate gradle-wrapper.jar. JDK 17 must be available or toolchain auto-provisioning configured; the lab below assumes JDK 17 is present.
 
 ### 5.2. composite-task-lab/settings.gradle
 
@@ -446,7 +446,7 @@ includeBuild 'tools'
 includeBuild 'product'
 ~~~
 
-Đừng thay **includeBuild** bằng **include 'tools', 'product'**, vì điều đó tạo một multi-project build khác kiến trúc.
+Do not replace **includeBuild** with **include 'tools', 'product'**, as that creates a multi-project build with a different architecture.
 
 ### 5.3. tools/settings.gradle
 
@@ -454,7 +454,7 @@ includeBuild 'product'
 rootProject.name = 'tools'
 ~~~
 
-Build này có root project tools, không có subproject bắt buộc.
+This build has root project tools and requires no subprojects.
 
 ### 5.4. tools/build.gradle
 
@@ -498,38 +498,38 @@ tasks.register('validateStamp') {
 }
 ~~~
 
-Giải thích:
-- **writeStamp** là task root của included build tools, dùng Gradle **layout.buildDirectory.file** thay vì hardcode output path trong code của root.
-- **outputs.file** khai báo output để Gradle áp dụng up-to-date checks thích hợp.
-- **validateStamp** phụ thuộc writeStamp **trong cùng build tools**, do đó có thứ tự nội bộ rõ.
-- **inputs.file** chỉ ra dữ liệu validateStamp đọc.
-- Không có dự án root composite truy cập trực tiếp đối tượng Task của tools.
+Explanation:
+- **writeStamp** is a root task of included build tools, using Gradle **layout.buildDirectory.file** rather than hardcoding an output path from the root.
+- **outputs.file** declares the output so Gradle applies proper up-to-date checks.
+- **validateStamp** depends on writeStamp **within the same tools build**, establishing clear internal ordering.
+- **inputs.file** declares the data validateStamp reads.
+- No project in the composite root directly accesses the Task object of tools.
 
-File sinh ra trong build tools:
+File generated inside the tools build:
 
 ~~~text
 tools/build/generated/stamp.txt
 ~~~
 
-Nội dung đúng là:
+Exact contents:
 
 ~~~text
 STAMP_OK
 ~~~
 
-Với lần chạy mới từ trạng thái chưa có output, writeStamp in:
+On a clean run with no prior output, writeStamp prints:
 
 ~~~text
 Tools: stamp created
 ~~~
 
-Với lần chạy sau, **writeStamp có thể UP-TO-DATE** và không in dòng này nữa. **validateStamp** vẫn có thể in:
+On subsequent runs, **writeStamp may be UP-TO-DATE** and no longer print that line. **validateStamp** can still print:
 
 ~~~text
 Tools: stamp verified
 ~~~
 
-Không so khớp toàn bộ Gradle console output byte-for-byte vì trạng thái UP-TO-DATE và task order có thể khác theo môi trường.
+Do not compare the entire Gradle console output byte-for-byte because UP-TO-DATE states and task order can vary by environment.
 
 ### 5.5. product/settings.gradle
 
@@ -539,7 +539,7 @@ rootProject.name = 'product'
 include 'app'
 ~~~
 
-**app** là subproject thuộc included build product. Build này có thể được mở/chạy độc lập bằng Gradle cài tại máy hoặc Wrapper riêng nếu tổ chức trang bị; composite root wrapper không tự tạo Wrapper file bên trong product.
+**app** is a subproject belonging to included build product. This build can be opened/run standalone via a locally installed Gradle or its own Wrapper if provided; the composite root wrapper does not automatically generate Wrapper files inside product.
 
 ### 5.6. product/build.gradle
 
@@ -549,7 +549,7 @@ plugins {
 }
 ~~~
 
-Đây là root build script tối thiểu cho product. Subproject app sẽ tự áp application plugin.
+This is a minimal root build script for product. Subproject app applies the application plugin itself.
 
 ### 5.7. product/app/build.gradle
 
@@ -574,7 +574,7 @@ application {
 }
 ~~~
 
-**application plugin** tạo **:app:run** trong included build product. **options.release=17** bảo đảm Java 17 target. Các core plugins không cần Maven Central.
+The **application plugin** creates **:app:run** inside included build product. **options.release=17** ensures a Java 17 target. Core plugins require no Maven Central access.
 
 ### 5.8. product/app/src/main/java/lab/app/Main.java
 
@@ -591,7 +591,7 @@ public final class Main {
 }
 ~~~
 
-Class Java 17 hợp lệ, không có imports ngoài JDK. Tên file, package và mainClass đã khớp.
+Valid Java 17 class with no imports outside the JDK. Filename, package, and mainClass match.
 
 ### 5.9. composite-task-lab/build.gradle
 
@@ -644,94 +644,94 @@ tasks.register('fullDemo') {
 }
 ~~~
 
-Điểm cốt lõi:
-- **appRun, appClasses, stampValidation** là TaskReference, không phải Project/Task objects.
-- **runProduct** phụ thuộc task :app:run của product.
-- **verifyIncludedBuilds** phụ thuộc task :validateStamp của tools **và** :app:classes của product.
-- **fullDemo** phụ thuộc hai root tasks; không cố cấu hình task nội bộ của product hoặc tools.
-- Product app không phụ thuộc file tools tạo, vì vậy không có data race khi hai branches được chạy song song.
+Key takeaways:
+- **appRun, appClasses, stampValidation** are TaskReferences, not Project/Task objects.
+- **runProduct** depends on product's :app:run task.
+- **verifyIncludedBuilds** depends on tools' :validateStamp task **and** product's :app:classes task.
+- **fullDemo** depends on two root tasks; it never attempts to configure internal tasks of product or tools.
+- The product app does not depend on the file created by tools, so there is no data race when the two branches run in parallel.
 
-### 5.10. Chạy trực tiếp task của included build từ root
+### 5.10. Running an Included Build Task Directly from Root
 
-Tại composite-task-lab:
+From composite-task-lab:
 
 ~~~bash
 ./gradlew :tools:writeStamp
 ~~~
 
-Khi output chưa có, phần stdout của task:
+When output does not yet exist, task stdout:
 
 ~~~text
 Tools: stamp created
 ~~~
 
-Tạo file tools/build/generated/stamp.txt chứa **STAMP_OK**.
+Creates tools/build/generated/stamp.txt containing **STAMP_OK**.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :tools:validateStamp
 ~~~
 
-Stdout task khi kiểm tra thành công:
+Task stdout on successful verification:
 
 ~~~text
 Tools: stamp verified
 ~~~
 
-Chạy ứng dụng:
+Run the application:
 
 ~~~bash
 ./gradlew :product:app:run
 ~~~
 
-Stdout của Java main chính xác:
+Exact Java main stdout:
 
 ~~~text
 App: composite build OK
 ~~~
 
-Gradle còn có task logs và BUILD SUCCESSFUL; ba khối stdout trên chỉ nêu những dòng do code trong lab in.
+Gradle also prints task logs and BUILD SUCCESSFUL; the three stdout blocks above show only lines printed by the lab's code.
 
-### 5.11. Chạy root task tham chiếu included build
+### 5.11. Running a Root Task Referencing an Included Build
 
 ~~~bash
 ./gradlew runProduct
 ~~~
 
-Phần output có ý nghĩa:
+Meaningful output lines:
 
 ~~~text
 App: composite build OK
 Root: product run complete
 ~~~
 
-Vì runProduct **dependsOn appRun**, Java app được chạy trước root doLast. Log Gradle task names còn xuất hiện nhưng không nằm trong hai dòng minh họa.
+Because runProduct **dependsOn appRun**, the Java app runs before the root doLast. Gradle task name logs will also appear, omitted from the two illustrative lines.
 
-### 5.12. Chạy root task phụ thuộc hai included builds
+### 5.12. Running a Root Task Depending on Two Included Builds
 
 ~~~bash
 ./gradlew verifyIncludedBuilds
 ~~~
 
-Output quan sát gồm (không cam kết thứ tự giữa nhánh compile product và stamp validation):
+Observed output includes (with no ordering guarantee between the product compile branch and stamp validation):
 
 ~~~text
 Tools: stamp verified
 Root: verification complete
 ~~~
 
-**Root: verification complete** được in sau khi cả hai dependencies hoàn thành thành công. Task **:product:app:classes** không in stdout của Main vì nó chỉ compile classes, không chạy app.
+**Root: verification complete** is printed after both dependencies succeed. Task **:product:app:classes** prints no Main stdout because it only compiles classes rather than running the app.
 
-Khi chạy từ trạng thái sạch, tools writeStamp cũng có thể in **Tools: stamp created**, còn Gradle hiển thị compilation task logs.
+From a clean state, tools writeStamp will also print **Tools: stamp created**, and Gradle displays compilation task logs.
 
-### 5.13. Chạy toàn bộ demo
+### 5.13. Running the Full Demo
 
 ~~~bash
 ./gradlew fullDemo
 ~~~
 
-Các dòng từ code root/app/tools có thể gồm:
+Lines from root/app/tools code can include:
 
 ~~~text
 Tools: stamp verified
@@ -741,11 +741,11 @@ Root: product run complete
 Root: full demo complete
 ~~~
 
-**Không dùng đoạn trên như thứ tự stdout bắt buộc**: hai root prerequisite tasks của fullDemo và các dependencies của chúng có thể được Gradle lập lịch theo thứ tự khác, đặc biệt nếu bật parallel execution. Điều chắc chắn là **Root: full demo complete** chỉ in sau khi cả hai root tasks phụ thuộc đã hoàn thành thành công.
+**Do not treat the snippet above as a mandatory stdout order**: the two root prerequisite tasks of fullDemo and their dependencies may be scheduled by Gradle in a different order, especially if parallel execution is enabled. What is guaranteed is that **Root: full demo complete** prints only after both dependent root tasks have succeeded.
 
 ### 5.14. Windows PowerShell
 
-Từ thư mục composite-task-lab:
+From composite-task-lab:
 
 ~~~powershell
 .\gradlew.bat :tools:writeStamp
@@ -756,11 +756,11 @@ Từ thư mục composite-task-lab:
 .\gradlew.bat fullDemo
 ~~~
 
-Java source và Groovy build scripts là như nhau trên Windows. Nếu máy báo không tìm được JDK17 toolchain, chạy **.\gradlew.bat -q javaToolchains** để kiểm tra installation; không thay task path để chữa JDK problem.
+Java sources and Groovy build scripts are identical on Windows. If the machine reports no JDK 17 toolchain found, run **.\gradlew.bat -q javaToolchains** to inspect installations; do not alter task paths to fix a JDK issue.
 
-### 5.15. Biên dịch Main.java độc lập với javac
+### 5.15. Compiling Main.java Standalone with javac
 
-Nếu muốn xác nhận mã Java không phụ thuộc Gradle, tại root lab:
+To confirm the Java code does not depend on Gradle, from the lab root:
 
 Linux/macOS:
 
@@ -779,19 +779,19 @@ javac --release 17 -encoding UTF-8 -d out product\app\src\main\java\lab\app\Main
 java -cp out lab.app.Main
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 App: composite build OK
 ~~~
 
-Đây là chương trình Java 17 **runnable độc lập**. Nó kiểm tra source code và output, nhưng **không chứng minh composite task references đã được cấu hình đúng**; phần đó phải xác minh bằng Gradle commands.
+This is a **standalone runnable** Java 17 program. It verifies source code and output, but **does not prove composite task references are configured properly**; that must be verified using the Gradle commands.
 
 ---
 
-## 6. dependsOn, mustRunAfter và shouldRunAfter khác nhau ra sao?
+## 6. How Do dependsOn, mustRunAfter, and shouldRunAfter Differ?
 
-### 6.1. dependsOn tạo task dependency
+### 6.1. dependsOn Creates a Task Dependency
 
 ~~~groovy
 tasks.register('runProduct') {
@@ -799,11 +799,11 @@ tasks.register('runProduct') {
 }
 ~~~
 
-Khi yêu cầu runProduct, Gradle phải đưa :app:run vào graph. Nếu :app:run còn phụ thuộc compileJava/classes, những prerequisites đó cũng được thực hiện.
+When requesting runProduct, Gradle must include :app:run in the graph. If :app:run depends on compileJava/classes, those prerequisites are also executed.
 
-### 6.2. mustRunAfter chỉ là ràng buộc thứ tự
+### 6.2. mustRunAfter Is Only an Ordering Constraint
 
-Task API của Gradle chấp nhận **TaskReference** cho task ordering:
+Gradle's Task API accepts a **TaskReference** for task ordering:
 
 ~~~groovy
 tasks.register('announce') {
@@ -815,15 +815,15 @@ tasks.register('announce') {
 }
 ~~~
 
-Nếu **announce** và **product :app:run** cùng có mặt trong task graph, Gradle bắt announce chạy sau appRun. Nhưng lệnh:
+If **announce** and **product :app:run** are both present in the task graph, Gradle forces announce to run after appRun. However, running:
 
 ~~~bash
 ./gradlew announce
 ~~~
 
-không tự kéo appRun vào graph chỉ vì mustRunAfter. Muốn chạy app trước announce một cách tất yếu, dùng **dependsOn**.
+does not pull appRun into the graph merely because of mustRunAfter. To ensure the app necessarily runs before announce, use **dependsOn**.
 
-### 6.3. shouldRunAfter có tính mềm hơn
+### 6.3. shouldRunAfter Is Softer
 
 ~~~groovy
 tasks.register('announce') {
@@ -831,11 +831,11 @@ tasks.register('announce') {
 }
 ~~~
 
-Nó chỉ định ưu tiên thứ tự khi cả hai tasks cùng được lên lịch; Gradle có thể bỏ qua ưu tiên này trong một số tình huống scheduling, ví dụ để tránh deadlock/cycle khi ràng buộc mềm không thể thỏa.
+It indicates an ordering preference when both tasks are scheduled; Gradle can ignore this preference in some scheduling situations, e.g., to avoid a deadlock/cycle when a soft constraint cannot be satisfied.
 
-**shouldRunAfter không kéo task khác vào graph**. Không dùng nó để bảo đảm file producer tồn tại.
+**shouldRunAfter does not pull another task into the graph**. Never use it to ensure a producer file exists.
 
-### 6.4. Hai dependencies không có thứ tự lẫn nhau
+### 6.4. Two Dependencies Have No Ordering Between Each Other
 
 ~~~groovy
 tasks.register('verifyIncludedBuilds') {
@@ -846,30 +846,30 @@ tasks.register('verifyIncludedBuilds') {
 }
 ~~~
 
-Gradle bảo đảm verifyIncludedBuilds chỉ chạy sau cả hai tasks. **Nó không bảo đảm tools task chạy trước product task hoặc ngược lại.**
+Gradle guarantees verifyIncludedBuilds only runs after both tasks. **It does not guarantee the tools task runs before the product task or vice versa.**
 
-Vì thế lab thiết kế hai nhánh không chia sẻ dữ liệu. Nếu product thật sự cần output do tools sinh trước, chỉ liệt kê cả hai trong dependsOn của root task **không đủ để mô hình hóa một input→output dependency trực tiếp giữa chúng**.
+That is why the lab designed the two branches not to share data. If product truly needed output generated first by tools, merely listing both in dependsOn of a root task **is not sufficient to model a direct input→output dependency between them**.
 
-### 6.5. Khi task B cần output của task A thuộc build khác
+### 6.5. When Task B Needs Output from Task A in Another Build
 
-Đừng tạo một chuỗi dependsOn ở root rồi đoán đó là dependency artifact. Những lựa chọn đúng hơn:
+Do not build a chain of dependsOn at the root and treat it as an artifact dependency. Better options:
 
-- Đóng output thành **module/artifact được publish hoặc được included build expose qua dependency substitution**, khi nó là library hoặc một component có coordinates.
-- Tách tool generation và consumer vào cùng build, dùng **TaskProvider/Provider<File>** hoặc consumable configuration với producer provenance.
-- Tạo một contract artifact/repository được quản lý rõ, với version, hash, inputs và lifecycle, thay vì đường dẫn tùy tiện vào build/ của bên kia.
-- Nếu thực sự cần orchestration hai giai đoạn, dùng CI workflow có stage dependencies rõ, đồng thời vẫn định nghĩa output artifacts và nơi consumer tải; **không gọi hai Gradle commands liên tiếp trong một Exec task rồi nghĩ có task dependency đầy đủ**.
+- Package the output as a **module/artifact published or exposed by the included build via dependency substitution**, when it is a library or component with coordinates.
+- Place tool generation and consumer in the same build, using **TaskProvider/Provider<File>** or a consumable configuration with producer provenance.
+- Create a well-managed contract artifact/repository with version, hash, inputs, and lifecycle, rather than pointing arbitrarily into the other build's build/ directory.
+- If two-stage orchestration is truly required, use a CI workflow with explicit stage dependencies while still defining output artifacts and consumer fetch locations; **do not invoke two Gradle commands sequentially inside an Exec task and assume you have full task dependencies**.
 
-Quan trọng: **IncludedBuild.task(path) là reference để scheduling, không phải API xuất file outputs** cho consumer.
+Important: **IncludedBuild.task(path) is a reference for scheduling, not an API to export file outputs** to consumers.
 
-### 6.6. finalizedBy và cleanup
+### 6.6. finalizedBy and Cleanup
 
-Gradle có Task.finalizedBy để gắn cleanup/finisher tasks. Nhưng với included build, không nên coi một TaskReference như Task object có thể thêm arbitrary finalizer bên trong included build. Nếu cần cleanup của chính tools, hãy định nghĩa và cấu hình cleanup **trong tools/build.gradle**. Root có thể gọi một task entrypoint hợp lệ của tools; included build tự quản lifecycle nội bộ.
+Gradle provides Task.finalizedBy to attach cleanup/finisher tasks. However, with an included build, do not treat a TaskReference like a Task object where you can attach arbitrary finalizers inside the included build. If tools itself needs cleanup, define and configure cleanup **inside tools/build.gradle**. Root can invoke a valid entrypoint task of tools; the included build manages its internal lifecycle.
 
 ---
 
-## 7. Dùng gradle.includedBuilds khi cần nhiều build
+## 7. Using gradle.includedBuilds When Multiple Builds Are Needed
 
-### 7.1. Danh sách included builds
+### 7.1. Listing Included Builds
 
 Gradle API:
 
@@ -877,11 +877,11 @@ Gradle API:
 def builds = gradle.includedBuilds
 ~~~
 
-Trả collection các **IncludedBuild** được build hiện tại biết tới. Không trộn với **subprojects** hay toàn bộ nested project hierarchy.
+Returns the collection of **IncludedBuild** instances known to the current build. Do not confuse with **subprojects** or the entire nested project hierarchy.
 
-### 7.2. Tham chiếu cùng một task path từ mọi included build
+### 7.2. Referencing the Same Task Path Across All Included Builds
 
-Gradle docs đưa ví dụ Groovy spread operator. Trong lab, mọi Gradle build đều có core **help** task:
+Gradle docs show the Groovy spread operator example. In the lab, every Gradle build has the core **help** task:
 
 ~~~groovy
 tasks.register('helpIncluded') {
@@ -898,17 +898,17 @@ tasks.register("helpIncluded") {
 }
 ~~~
 
-Dùng:
+Run:
 
 ~~~bash
 ./gradlew helpIncluded
 ~~~
 
-Mục đích là minh họa **map IncludedBuild → TaskReference**. Các help tasks của included builds có thể in nhiều đoạn help output; đó là bình thường.
+The purpose is to demonstrate **mapping IncludedBuild → TaskReference**. Included builds' help tasks may print multiple blocks of help output; that is normal.
 
-### 7.3. Không dùng tên task chỉ có ở một build cho tất cả
+### 7.3. Do Not Use a Task Name Existing Only in One Build for All Builds
 
-Sai về thiết kế:
+Design error:
 
 ~~~groovy
 tasks.register('runEverything') {
@@ -916,9 +916,9 @@ tasks.register('runEverything') {
 }
 ~~~
 
-Trong lab, **tools** không có subproject :app và không có :app:run. Khi Gradle resolve/exe task references, build tools có thể báo **task path not found**. Muốn chạy :app:run, chỉ chọn **gradle.includedBuild('product')**.
+In the lab, **tools** has no :app subproject and no :app:run. When Gradle resolves/executes task references, the tools build will report **task path not found**. To run :app:run, select only **gradle.includedBuild('product')**.
 
-### 7.4. Khi tên tasks khác nhau
+### 7.4. When Task Names Differ
 
 ~~~groovy
 tasks.register('verifyExplicit') {
@@ -929,54 +929,54 @@ tasks.register('verifyExplicit') {
 }
 ~~~
 
-Cách khai báo tường minh phù hợp hơn khi builds có cấu trúc khác nhau. Không dùng wildcard task names rồi tự bỏ qua các builds không có task.
+Explicit declarations are better when builds have different structures. Do not rely on wildcard task names expecting builds lacking the task to silently skip them.
 
-### 7.5. Không dùng gradle.includedBuilds làm scanner toàn filesystem
+### 7.5. Do Not Use gradle.includedBuilds as a Filesystem Scanner
 
-Collection này chỉ phản ánh builds đã được include trong invocation/settings. Nó **không đi quét mọi thư mục con** hay tìm Gradle projects chưa khai báo. Nếu có một repo mới cần điều phối, phải include đúng trong settings và kiểm soát unique build path.
+This collection reflects only builds included in the invocation/settings. It **does not scan all subdirectories** or discover undeclared Gradle projects. If a new repository needs orchestration, include it properly in settings and ensure a unique build path.
 
 ---
 
-## 8. Task path, build path và namespace collision
+## 8. Task Paths, Build Paths, and Namespace Collisions
 
-### 8.1. Task path có hai hệ quy chiếu
+### 8.1. Task Paths Have Two Frames of Reference
 
-| Mục đích | Ví dụ | Cách hiểu |
+| Purpose | Example | Interpretation |
 | --- | --- | --- |
-| Include directory | includeBuild 'product' | Đường dẫn thư mục từ settings |
-| Build path/name | product | Định danh included build trong build tree |
-| Internal project path | :app | Subproject của product |
-| Internal task path | :app:run | Task của project :app trong product |
-| Build-tree CLI path | :product:app:run | Đường dẫn đầy đủ từ composite root |
-| IncludedBuild API | includedBuild('product').task(':app:run') | Name + internal task path, không lặp prefix |
+| Include directory | includeBuild 'product' | Directory path from settings |
+| Build path/name | product | Identity of included build in the build tree |
+| Internal project path | :app | Subproject of product |
+| Internal task path | :app:run | Task of project :app inside product |
+| Build-tree CLI path | :product:app:run | Full path from composite root |
+| IncludedBuild API | includedBuild('product').task(':app:run') | Name + internal task path, no repeated prefix |
 
-### 8.2. Root task và included root task có thể cùng tên
+### 8.2. Root Tasks and Included Root Tasks Can Share the Same Name
 
-Root có **:help**, tools cũng có **:help**. Chúng là hai task identities:
+Root has **:help**, and tools also has **:help**. They are two separate task identities:
 
 ~~~bash
 ./gradlew :help
 ./gradlew :tools:help
 ~~~
 
-Trong API:
+In the API:
 
 ~~~groovy
 gradle.includedBuild('tools').task(':help')
 ~~~
 
-không trả root help task. Điều này là chủ ý: task paths được phân biệt bởi build identity.
+does not return the root help task. This is intentional: task paths are scoped by build identity.
 
-### 8.3. Collision vì included build name trùng root subproject
+### 8.3. Collision When Included Build Name Matches a Root Subproject
 
-Ví dụ root:
+Example root:
 
 ~~~groovy
 include 'tools'
 includeBuild 'tools-build'
 ~~~
 
-Nếu tools-build được đặt build name tools, namespace có thể trùng root project :tools. Hãy dùng:
+If tools-build were given build name tools, its namespace would collide with root project :tools. Use:
 
 ~~~groovy
 includeBuild('tools-build') {
@@ -984,29 +984,29 @@ includeBuild('tools-build') {
 }
 ~~~
 
-rồi tham chiếu **gradle.includedBuild('aux-tools')**.
+and then reference **gradle.includedBuild('aux-tools')**.
 
-### 8.4. CLI abbreviation không thay identity
+### 8.4. CLI Abbreviations Do Not Replace Identity
 
-Gradle hỗ trợ viết tắt build/project/task paths trong một số trường hợp nếu không mơ hồ. Tuy nhiên trong scripts/CI, dùng **fully qualified paths** và **exact names** để ổn định khi repository thêm tasks mới.
+Gradle supports abbreviating build/project/task paths in some situations when unambiguous. However, in scripts/CI, use **fully qualified paths** and **exact names** so automation stays stable as repositories add new tasks.
 
-Ví dụ ưu tiên:
+Preferred example:
 
 ~~~bash
 ./gradlew :product:app:run
 ~~~
 
-thay vì viết tắt tên trong automation.
+rather than abbreviated names in automation.
 
 ---
 
-## 9. Task reference khác dependency substitution
+## 9. Task Reference vs. Dependency Substitution
 
-Composite build thường được giới thiệu với **dependency substitution**: build consumer khai báo dependency theo **group:name:version**, Gradle tự dùng project từ included build thay artifact đã publish khi coordinates phù hợp.
+Composite builds are often introduced alongside **dependency substitution**: the consumer build declares a dependency by **group:name:version**, and Gradle automatically uses the project from an included build instead of a published artifact when coordinates match.
 
-Điều này **khác hoàn toàn** với việc root task phụ thuộc một task của included build.
+This is **completely different** from a root task depending on a task of an included build.
 
-### 9.1. Khi cần thực thi một công việc
+### 9.1. When You Need to Execute Work
 
 ~~~groovy
 tasks.register('runProduct') {
@@ -1014,11 +1014,11 @@ tasks.register('runProduct') {
 }
 ~~~
 
-Mục đích là **chạy task**, không đưa product classes lên compiler classpath của root.
+The goal is to **execute a task**, not place product classes onto the root's compiler classpath.
 
-### 9.2. Khi cần dùng code của included build
+### 9.2. When You Need Code from an Included Build
 
-Trong root consumer build có Java plugin, ví dụ:
+In a root consumer build with the Java plugin, e.g.:
 
 ~~~groovy
 dependencies {
@@ -1026,9 +1026,9 @@ dependencies {
 }
 ~~~
 
-Nếu settings include một build có project **group='org.example'**, **project.name='shared-utils'**, Gradle có thể thay module dependency bằng local project theo default substitution.
+If settings includes a build whose project has **group='org.example'** and **project.name='shared-utils'**, Gradle can replace the module dependency with the local project via default substitution.
 
-**Không dùng**:
+**Do not use**:
 
 ~~~groovy
 dependencies {
@@ -1036,11 +1036,11 @@ dependencies {
 }
 ~~~
 
-nếu shared-utils chỉ là **included build**, không phải subproject trong cùng build. Cách này thường gây **UnknownProjectException**.
+if shared-utils is only an **included build**, not a subproject in the same build. That generally throws **UnknownProjectException**.
 
-### 9.3. Ví dụ substitution tối thiểu (một tình huống riêng)
+### 9.3. Minimal Substitution Example (Separate Scenario)
 
-Cấu trúc ý tưởng:
+Conceptual layout:
 
 ~~~text
 consumer/
@@ -1087,11 +1087,11 @@ dependencies {
 }
 ~~~
 
-Đây là **fragment dependency substitution**, chưa có source files nên không phải một app runnable độc lập. Nó cho thấy **module coordinates** được dùng cho code dependencies. Để sử dụng thực tế, producer phải có class code và consumer có Java source cần dependency, cả hai builds phải có plugin/compatibility phù hợp.
+This is a **dependency substitution fragment**, lacking source files and therefore not a standalone runnable app. It illustrates that **module coordinates** are used for code dependencies. For real use, the producer must have class code, the consumer must have Java source needing the dependency, and both builds must have compatible plugins.
 
-### 9.4. Explicit dependency substitution khi coordinates khác
+### 9.4. Explicit Dependency Substitution When Coordinates Differ
 
-Gradle thường suy ra substitution từ **project.group:project.name**. Nếu published coordinates không khớp, có thể khai báo trong **consumer settings.gradle**:
+Gradle usually infers substitution from **project.group:project.name**. If published coordinates do not match, you can declare in **consumer settings.gradle**:
 
 ~~~groovy
 includeBuild('../shared-utils') {
@@ -1101,11 +1101,11 @@ includeBuild('../shared-utils') {
 }
 ~~~
 
-Đây là một fragment alternative, không dùng đồng thời với includeBuild cùng path lần nữa trong ví dụ trước. **project(':')** ở đây thuộc included build được cấu hình trong substitution block, không phải root consumer.
+This is an alternative fragment; do not use it concurrently alongside another includeBuild for the same path from the previous example. **project(':')** here belongs to the included build configured inside the substitution block, not the root consumer.
 
-### 9.5. TaskReference không phải artifact dependency
+### 9.5. TaskReference Is Not an Artifact Dependency
 
-Không có cú pháp hợp lệ như:
+There is no valid syntax such as:
 
 ~~~groovy
 dependencies {
@@ -1113,11 +1113,11 @@ dependencies {
 }
 ~~~
 
-để thay một Java library dependency đầy đủ. TaskReference không có group/name/version, API/runtime variants hoặc transitive dependency metadata. Muốn library code, dùng module coordinates hoặc trong cùng build project dependency; muốn chạy một task, dùng TaskReference trong dependsOn.
+to replace a full Java library dependency. TaskReference has no group/name/version, API/runtime variants, or transitive dependency metadata. For library code, use module coordinates or same-build project dependencies; to run a task, use TaskReference inside dependsOn.
 
-### 9.6. Một build logic plugin cũng có ranh giới riêng
+### 9.6. Build Logic Plugins Also Have Their Own Boundary
 
-Ví dụ để dùng convention plugin được định nghĩa trong included build, khai báo trong **settings.gradle**:
+For instance, to use a convention plugin defined in an included build, declare in **settings.gradle**:
 
 ~~~groovy
 pluginManagement {
@@ -1125,41 +1125,41 @@ pluginManagement {
 }
 ~~~
 
-Rồi project áp plugin bằng **plugins { id 'org.example.conventions' }** nếu included plugin build thực sự công bố plugin id đó. Đây là **plugin resolution**, không phải việc root gọi một task tùy ý của build-logic.
+Then a project applies the plugin via **plugins { id 'org.example.conventions' }** if the included plugin build exposes that plugin id. This is **plugin resolution**, not the root invoking an arbitrary task in build-logic.
 
-Không tự thêm task dependency tới build-logic:jar chỉ để plugins DSL tìm được plugin; Gradle có cơ chế plugin resolution riêng.
+Do not manually add a task dependency on build-logic:jar just for the plugins DSL to find the plugin; Gradle has its own plugin resolution mechanism.
 
 ---
 
-## 10. Cách kiểm tra task graph đúng
+## 10. How to Inspect the Task Graph Properly
 
-### 10.1. Kiểm tra included builds đã được nhận
+### 10.1. Verify Included Builds Were Recognized
 
-Từ composite root:
+From the composite root:
 
 ~~~bash
 ./gradlew projects
 ~~~
 
-Tài liệu/console Gradle cho thông tin về builds/projects đã được include theo phiên bản. Nếu không chắc tên task, gọi trực tiếp help hoặc tasks của included build theo CLI build-tree path.
+Gradle documentation/console shows builds/projects included according to version. If unsure of task names, invoke help or tasks on the included build directly via the CLI build-tree path.
 
 ~~~bash
 ./gradlew :tools:tasks --all
 ./gradlew :product:app:tasks --all
 ~~~
 
-Với lab, cần thấy **writeStamp**, **validateStamp** trong tools và **run**, **classes**, **compileJava** ở product app.
+In the lab, you should see **writeStamp** and **validateStamp** in tools, and **run**, **classes**, and **compileJava** in product app.
 
-### 10.2. Kiểm tra task existence trước khi đoán thứ tự
+### 10.2. Verify Task Existence Before Assuming Order
 
 ~~~bash
 ./gradlew :tools:help
 ./gradlew :product:app:help
 ~~~
 
-Hai lệnh chứng minh build-tree paths resolution thành công; chúng không chứng minh :app:run chạy hay stamp được tạo.
+These two commands verify build-tree path resolution succeeds; they do not prove :app:run executes or that the stamp is created.
 
-### 10.3. Xem graph bằng --dry-run
+### 10.3. Inspect the Graph with `--dry-run`
 
 ~~~bash
 ./gradlew runProduct --dry-run
@@ -1167,96 +1167,96 @@ Hai lệnh chứng minh build-tree paths resolution thành công; chúng không 
 ./gradlew fullDemo --dry-run
 ~~~
 
-**--dry-run không thực thi actions**: nó chỉ hiển thị tasks sẽ được schedule. Không có stamp.txt mới, không có stdout Java Main thực tế, không có bytecode mới.
+**--dry-run does not execute actions**: it only displays tasks that will be scheduled. No new stamp.txt is written, no real Java Main stdout appears, and no new bytecode is emitted.
 
-### 10.4. Chạy thực tế với --info
+### 10.4. Run for Real with `--info`
 
 ~~~bash
 ./gradlew runProduct --info
 ./gradlew verifyIncludedBuilds --info
 ~~~
 
-**--info** giúp xem thông tin task scheduling, up-to-date checks, Java toolchain selection. Khi chia sẻ log cho bên ngoài, phải lọc thông tin nhạy cảm nếu build thực có repository credentials/paths nội bộ.
+**--info** lets you inspect task scheduling, up-to-date checks, and Java toolchain selection. When sharing logs externally, scrub sensitive information if real builds contain internal repository credentials/paths.
 
-### 10.5. Kiểm tra bản chất độc lập của included builds
+### 10.5. Verify Independence of Included Builds
 
-Lệnh:
+Command:
 
 ~~~bash
 ./gradlew :tools:validateStamp
 ~~~
 
-không cần chạy product app. Lệnh:
+does not need to run the product app. Command:
 
 ~~~bash
 ./gradlew :product:app:run
 ~~~
 
-không cần chạy tools writeStamp. Đây là đặc điểm của lab: hai included builds được điều phối bởi root khi cần, nhưng tự thân không bị ghép artifact data graph không cần thiết.
+does not need to run tools writeStamp. This is by design in the lab: both included builds are orchestrated by root when needed, yet are not coupled together by unnecessary artifact data graph edges.
 
-### 10.6. Dùng --exclude-task có đầy đủ path
+### 10.6. Use `--exclude-task` with Full Path
 
-Tài liệu Gradle nêu khi exclude included build task từ CLI, dùng **fully qualified task path**. Ví dụ:
+Gradle docs note that when excluding an included build task from the CLI, use the **fully qualified task path**. For example:
 
 ~~~bash
 ./gradlew fullDemo --exclude-task :product:app:run
 ~~~
 
-**Đây chỉ là thử nghiệm điều tra**, không phải phương án xác minh fullDemo đã chạy đúng; khi exclude task quan trọng, kết quả có thể không còn đáp ứng mục đích run application. Không đưa --exclude-task vào CI để che một task lỗi.
+**This is purely an investigative experiment**, not a way to verify fullDemo works properly; when excluding an essential task, the run no longer meets the goal of running the application. Do not put --exclude-task into CI to hide a failing task.
 
 ---
 
-## 11. Cấu hình độc lập: thuộc tính nào không được chia sẻ?
+## 11. Independent Configuration: Which Properties Are Not Shared?
 
-Gradle docs nhấn mạnh included builds **được cấu hình độc lập**. Một root build không mặc nhiên đẩy repositories, pluginManagement, dependency versions hoặc custom build properties trong root gradle.properties sang included builds.
+Gradle docs emphasize that included builds **are configured independently**. A root build does not implicitly push repositories, pluginManagement, dependency versions, or custom build properties from root gradle.properties into included builds.
 
-### 11.1. Repository và plugin management
+### 11.1. Repositories and Plugin Management
 
-Nếu tools/product cần external dependencies, mỗi build cần repository/configuration phù hợp. Ví dụ chỉ root đặt **repositories { mavenCentral() }** không làm included build tự có Maven Central.
+If tools/product need external dependencies, each build needs appropriate repositories/configuration. For instance, putting **repositories { mavenCentral() }** only in root does not automatically give an included build Maven Central.
 
-Tương tự, plugin IDs/versions catalog của root không tự trở thành version catalog của included build khác. Để chia sẻ policy, dùng convention plugins hoặc cấu hình được quản trị rõ.
+Similarly, plugin IDs/version catalogs in root do not automatically become the version catalog of another included build. To share policies, use convention plugins or explicitly governed configuration.
 
 ### 11.2. gradle.properties
 
-Custom property trong **root gradle.properties** không tự xuất hiện ở included build. Property truyền qua **-P** trên command line có thể được truyền xuống composite theo Gradle semantics; Gradle runtime properties đặc biệt có cách áp dụng chung theo invocation.
+Custom properties in **root gradle.properties** do not automatically appear in included builds. Properties passed via **-P** on the command line can propagate down the composite per Gradle semantics; special Gradle runtime properties apply invocation-wide under their own rules.
 
-Đừng làm included build phụ thuộc ngầm vào biến mà chỉ một developer có trong root gradle.properties. Tài liệu hóa mỗi build hoặc dùng môi trường/cơ chế plugin chung được chấp thuận.
+Do not make an included build implicitly depend on a variable that only one developer has in root gradle.properties. Document each build or use approved shared environment/plugin mechanisms.
 
-### 11.3. TaskReference không phá ranh giới configuration
+### 11.3. TaskReference Does Not Break Configuration Boundaries
 
-Một đoạn:
+An expression like:
 
 ~~~groovy
 gradle.includedBuild('product').task(':app:run')
 ~~~
 
-không trao quyền cho root sửa:
+does not grant root permission to modify:
 
-- application.mainClass của product.
-- compileJava.options.release trong product.
+- product's application.mainClass.
+- compileJava.options.release inside product.
 - product.repositories.
-- Test task maxHeapSize của included build.
-- Output directory của task app:run.
+- Test task maxHeapSize of the included build.
+- Output directory of task app:run.
 
-Muốn thay những thứ đó, sửa build script/plugin của **product** hoặc thiết kế một extension/convention/plugin được áp bên đó. Giữ ranh giới cấu hình giúp composite builds hoạt động độc lập và có cơ hội tận dụng caching/parallelism.
+To change those, edit **product**'s build script/plugins or design an extension/convention/plugin applied on that side. Respecting configuration boundaries keeps composite builds independent and preserves opportunities for caching/parallelism.
 
-### 11.4. Composite root không luôn cần source code
+### 11.4. Composite Root Does Not Always Need Source Code
 
-Một root chỉ điều phối tasks có thể chỉ áp **base** plugin, như lab. Nó không cần compileJava, implementation configuration hay application.mainClass. Tránh áp Java plugin cho root chỉ để tạo task điều phối included builds.
+A root build that only orchestrates tasks may apply only the **base** plugin, like in the lab. It does not need compileJava, an implementation configuration, or application.mainClass. Avoid applying the Java plugin to the root solely to create orchestration tasks for included builds.
 
-### 11.5. Ranh giới bảo mật
+### 11.5. Security Boundaries
 
-Nếu included build lấy plugins từ plugin repositories hoặc chạy arbitrary Gradle tasks, chúng có thể thực thi build logic với quyền môi trường đang dùng. **includeBuild không phải sandbox bảo mật**. Kiểm tra trust của repository included build và không truyền credentials không cần thiết.
+If included builds fetch plugins from plugin repositories or run arbitrary Gradle tasks, they execute build logic with the current environment's permissions. **includeBuild is not a security sandbox**. Verify trust in included build repositories and avoid passing unnecessary credentials.
 
-TaskReference chỉ là cơ chế scheduling, không tự kiểm chứng nội dung source build.
+TaskReference is merely a scheduling mechanism and does not audit the contents of the source build.
 
 ---
 
-## 12. Khi nhiều included builds có task cùng tên
+## 12. When Multiple Included Builds Have Tasks with the Same Name
 
-### 12.1. Cùng tên task nhưng khác build
+### 12.1. Same Task Name, Different Builds
 
-Giả sử tools và product root đều có task **:help**. Dùng:
+Suppose tools and product root both have task **:help**. Use:
 
 ~~~groovy
 tasks.register('allHelp') {
@@ -1267,9 +1267,9 @@ tasks.register('allHelp') {
 }
 ~~~
 
-Gradle phân biệt bằng identity của từng IncludedBuild. Task names giống nhau không gây collision nếu build paths duy nhất.
+Gradle distinguishes them by each IncludedBuild's identity. Identical task names cause no collision when build paths are unique.
 
-### 12.2. Pattern cho một task phổ biến
+### 12.2. Pattern for a Common Task
 
 ~~~groovy
 tasks.register('helpIncluded') {
@@ -1277,11 +1277,11 @@ tasks.register('helpIncluded') {
 }
 ~~~
 
-Chỉ phù hợp khi mọi included builds có task path **:help**. Với task custom như **:validateStamp**, đừng nhân lên mọi build khi các build không cung cấp task ấy.
+Only appropriate when all included builds have task path **:help**. For custom tasks like **:validateStamp**, do not fan out across all builds if some builds do not define that task.
 
-### 12.3. Có thể dùng map/filter chọn build theo tên
+### 12.3. Using map/filter to Select Builds by Name
 
-Ví dụ trong root Groovy DSL:
+Example in root Groovy DSL:
 
 ~~~groovy
 def selected = gradle.includedBuilds.findAll {
@@ -1293,17 +1293,17 @@ tasks.register('selectedHelp') {
 }
 ~~~
 
-Đây là fragment cho lab, dùng API IncludedBuild.name; mọi build được chọn đều có help. Cách này có ích khi monorepo có nhiều included builds nhưng root chỉ muốn điều phối một nhóm có chính sách được khai báo.
+This is a lab fragment using the IncludedBuild.name API; every selected build has help. This pattern helps when a monorepo has many included builds and root only wants to orchestrate a subset following a declared policy.
 
-**Không dùng build directory glob** để tìm names mà chưa được include; đó không phải Gradle included build discovery.
+**Do not use build directory globs** to guess names of un-included builds; that is not Gradle included-build discovery.
 
 ---
 
-## 13. Điều phối publishing, verification và release tasks
+## 13. Orchestrating Publishing, Verification, and Release Tasks
 
-### 13.1. Tạo một root verification entrypoint
+### 13.1. Creating a Root Verification Entrypoint
 
-Root có thể phụ thuộc Test/check tasks của included builds:
+Root can depend on Test/check tasks of included builds:
 
 ~~~groovy
 tasks.register('checkComposite') {
@@ -1316,26 +1316,26 @@ tasks.register('checkComposite') {
 }
 ~~~
 
-Trong lab, **:app:check** là task lifecycle từ Java plugin của application project. **Nó có thể không chạy bài test nào** vì lab không có src/test/java. Vì vậy checkComposite thành công không có nghĩa đã có unit test coverage; nó chỉ xác nhận những tasks hiện hữu hoàn thành theo cấu hình.
+In the lab, **:app:check** is a lifecycle task from the application project's Java plugin. **It may run no tests** because the lab has no src/test/java. Thus checkComposite succeeding does not prove unit test coverage exists; it only confirms existing tasks completed as configured.
 
-### 13.2. Không giả định mọi included build có :check
+### 13.2. Do Not Assume Every Included Build Has :check
 
-Một included build có thể chỉ áp một plugin tùy chỉnh, không có task :check mà bạn mong đợi. Nếu viết **gradle.includedBuilds*.task(':check')** nhưng một build không có :check, build sẽ lỗi. Hãy liệt kê explicit paths cho mỗi included build theo hợp đồng kiểm tra đã biết.
+An included build might apply only a custom plugin and lack the :check task you expect. Writing **gradle.includedBuilds*.task(':check')** when one build lacks :check will fail the build. List explicit paths for each included build per its known verification contract.
 
-### 13.3. CI có thể gọi root entrypoint
+### 13.3. CI Can Invoke the Root Entrypoint
 
-Ví dụ:
+For example:
 
 ~~~bash
 ./gradlew verifyIncludedBuilds
 ./gradlew runProduct
 ~~~
 
-CI không cần tự đi vào từng included directory nếu root task đã mô tả dependencies rõ. Nhưng root task phải được review để chắc rằng nó kéo đúng tests/builds/artifacts; một task orchestration bị thiếu dependency có thể báo xanh dù bỏ qua một build.
+CI does not have to cd into each included directory when root tasks declare dependencies clearly. However, root tasks must be reviewed to ensure they pull in the intended tests/builds/artifacts; an orchestration task missing a dependency can report green while skipping a build.
 
-### 13.4. Publishing từ nhiều builds
+### 13.4. Publishing from Multiple Builds
 
-Gradle docs có mẫu root task phụ thuộc cùng publish task path trong mọi included builds:
+Gradle docs show a pattern where a root task depends on the same publish task path across all included builds:
 
 ~~~groovy
 tasks.register('publishDeps') {
@@ -1345,66 +1345,66 @@ tasks.register('publishDeps') {
 }
 ~~~
 
-**Đây là ví dụ minh họa từ tài liệu**, không runnable trong lab vì tools và product chưa áp maven-publish, chưa định nghĩa publications/repositories. Nếu dùng thật, mỗi included build phải có task path đúng, credentials riêng và policy release thích hợp.
+**This is an illustrative example from the docs**, not runnable in the lab because tools and product do not apply maven-publish or define publications/repositories. In real usage, each included build must have the right task path, credentials, and release policy.
 
-**Publish nhiều builds không là transaction nguyên tử**. Nếu một included build publish thành công rồi build khác thất bại, bạn có thể bị trạng thái release dở dang. Cần versioning, promotion/repository staging, checksums, rollback/cleanup strategy và CI controls.
+**Publishing multiple builds is not an atomic transaction**. If one included build publishes successfully and another fails, you can end up in a partially released state. You need versioning, repository staging/promotion, checksums, rollback/cleanup strategies, and CI controls.
 
-### 13.5. Task reference không tự truyền output file
+### 13.5. Task Reference Does Not Transfer Output Files
 
-Dù root:
+Even though root does:
 
 ~~~groovy
 dependsOn gradle.includedBuild('tools').task(':writeStamp')
 ~~~
 
-nó chỉ bảo đảm task được thực thi trước root task phụ thuộc. Nếu root muốn đọc file stamp, vẫn phải có một **input contract/path hoặc artifact mechanism** được khai báo đúng. Không giả định TaskReference có thuộc tính **outputFile** hoặc **archiveFile** để lấy qua IncludedBuild API.
+that only guarantees the task executes before the dependent root task. If root wants to read the stamp file, there must still be a properly declared **input contract/path or artifact mechanism**. Do not assume TaskReference exposes an **outputFile** or **archiveFile** property through the IncludedBuild API.
 
-Một giải pháp output sharing bền vững là để producer công bố library/artifact versioned, consumer dùng module dependency/substitution, hoặc đặt producer/consumer task outputs trong cùng build và dùng Provider API. Đừng dựa vào raw path phía bên kia như một API ổn định.
+A durable output-sharing solution is having the producer publish a versioned library/artifact with the consumer using a module dependency/substitution, or placing producer/consumer tasks in the same build using the Provider API. Do not rely on raw paths into the other build's directory as a stable API.
 
 ---
 
-## 14. Performance, caching và cấu hình
+## 14. Performance, Caching, and Configuration
 
-### 14.1. Included builds có tính độc lập
+### 14.1. Included Builds Maintain Independence
 
-Mỗi included build giữ settings/repositories/build logic riêng và Gradle có thể cấu hình/thực thi task graph của nhiều builds trong một invocation. Điều này cho phép tổ chức monorepo theo domain/ownership, nhưng cũng có overhead khi quá nhiều builds được include mà không cần thiết.
+Each included build keeps its own settings/repositories/build logic, and Gradle can configure/execute the task graphs of multiple builds within one invocation. This lets you organize a monorepo by domain/ownership, though including too many builds unnecessarily adds overhead.
 
-### 14.2. TaskReference không yêu cầu eagerly realize Task khác
+### 14.2. TaskReference Does Not Force Eager Task Realization
 
-**IncludedBuild.task(path)** cung cấp TaskReference để Gradle kết nối task dependency. Nó không tương đương việc root gọi **otherProject.tasks.getByName(...)** và truy cập Task object sớm. Đây là cách thích hợp khi root chỉ muốn điều phối.
+**IncludedBuild.task(path)** gives a TaskReference for Gradle to wire a task dependency. It is not equivalent to the root calling **otherProject.tasks.getByName(...)** and eagerly realizing Task objects. This is the right pattern when root only orchestrates.
 
-### 14.3. Configuration cache
+### 14.3. Configuration Cache
 
-Khi bật configuration cache, tránh các pattern không được hỗ trợ như đọc Gradle/Project mutable model tùy tiện trong **doLast** hoặc triển khai cross-project configuration. Tạo TaskReferences trong configuration phase như lab, rồi đưa chúng vào **dependsOn**, là hướng thiết kế rõ hơn.
+When configuration cache is enabled, avoid unsupported patterns like arbitrarily reading mutable Gradle/Project models inside **doLast** or performing cross-project configuration. Creating TaskReferences during the configuration phase as in the lab and passing them to **dependsOn** is the cleaner design.
 
-Ví dụ không nên làm:
+Example of what NOT to do:
 
 ~~~groovy
 tasks.register('runProduct') {
     doLast {
-        // Không phải cách đúng để chạy task ở included build.
+        // Not the right way to run a task in an included build.
         gradle.includedBuild('product').task(':app:run')
     }
 }
 ~~~
 
-Dòng trong doLast chỉ yêu cầu một reference, **không tự lập lịch hay thực thi task**; tại thời điểm task action chạy, task graph đã được xác định. Cách đúng là **dependsOn reference** tại configuration.
+That line inside doLast merely requests a reference; **it does not schedule or execute the task** because by the time a task action runs, the task graph is already fixed. The right way is **dependsOn reference** during configuration.
 
-### 14.4. Incremental và UP-TO-DATE
+### 14.4. Incremental and UP-TO-DATE
 
-Trong tools task, **outputs.file(stampFile)** giúp Gradle có dữ liệu output để làm up-to-date checking. Chạy writeStamp nhiều lần không nhất thiết in lại “stamp created”. Vì vậy khi kiểm chứng lab, xét trạng thái task và nội dung file, không chỉ stdout của task doLast.
+In the tools task, **outputs.file(stampFile)** gives Gradle output metadata for up-to-date checking. Running writeStamp multiple times will not necessarily reprint “stamp created”. Therefore, when verifying the lab, inspect task states and file contents, not just doLast stdout.
 
-### 14.5. Parallel execution và thứ tự
+### 14.5. Parallel Execution and Ordering
 
-Nếu root task phụ thuộc hai included builds độc lập, Gradle có thể thực thi các nhánh trong thứ tự khác nhau hoặc song song theo khả năng. Không dùng thứ tự log làm API và không dựa vào “Gradle tình cờ chạy tools trước product” để đảm bảo sản phẩm hợp lệ.
+If a root task depends on two independent included builds, Gradle can execute those branches in varying order or in parallel when possible. Never treat log order as an API and never rely on “Gradle happened to run tools before product” for correctness.
 
-### 14.6. Một included build xuất hiện trong nhiều composite invocations
+### 14.6. One Included Build Appearing in Multiple Composite Invocations
 
-Tài liệu Gradle cảnh báo nhiều composite invocations chạy song song mà cùng include một build có thể gây vấn đề về project locking; không giả định Gradle chia sẻ lock toàn cục cho shared included build giữa các invocations. CI nên điều phối workspace và state để tránh cùng ghi vào build directory của included build từ nhiều jobs/processes độc lập.
+Gradle documentation warns that multiple composite invocations running concurrently while including the same build can cause project locking issues; do not assume Gradle shares a global lock for a shared included build across separate invocations. CI should coordinate workspaces and state to prevent multiple independent jobs/processes from writing to the same included build directory simultaneously.
 
-### 14.7. Không tự chạy Gradle bên trong Gradle nếu có API
+### 14.7. Do Not Run Gradle Inside Gradle When an API Exists
 
-Anti-pattern:
+Antipattern:
 
 ~~~groovy
 tasks.register('runProduct') {
@@ -1416,15 +1416,15 @@ tasks.register('runProduct') {
 }
 ~~~
 
-Cách này làm nested Gradle invocation, thêm overhead, khó quản lý cache/parallel scheduling/error propagation, không thể hiện task dependency thực sự. Với composite task đã có API chính thức, dùng **dependsOn gradle.includedBuild(...).task(...)**.
+This creates a nested Gradle invocation, adds overhead, complicates caching/parallel scheduling/error propagation, and fails to express a real task dependency. For composite tasks, an official API exists: use **dependsOn gradle.includedBuild(...).task(...)**.
 
-Đoạn anti-pattern còn phụ thuộc OS và có thể không chạy trên Windows. Không dùng nó làm script của lab.
+The antipattern is also OS-dependent and may fail on Windows. Never use it in the lab scripts.
 
 ---
 
-## 15. Kotlin DSL đầy đủ cho root và settings
+## 15. Complete Kotlin DSL for Root and Settings
 
-Nếu chuyển lab sang Kotlin DSL, cấu trúc builds vẫn tương tự nhưng mỗi file settings.gradle/build.gradle được thay bằng settings.gradle.kts/build.gradle.kts. **Không để đồng thời hai settings files với nội dung mâu thuẫn**.
+To switch the lab to Kotlin DSL, the build structure stays the same while each settings.gradle/build.gradle is replaced with settings.gradle.kts/build.gradle.kts. **Never leave both Groovy and Kotlin settings files in the same directory with conflicting contents**.
 
 ### 15.1. Root settings.gradle.kts
 
@@ -1490,7 +1490,7 @@ tasks.register("helpIncluded") {
 }
 ~~~
 
-Các **TaskReference** trong Kotlin DSL được truyền nguyên vẹn vào dependsOn, không cần ép kiểu TaskProvider.
+**TaskReferences** in Kotlin DSL can be passed directly into dependsOn without casting to TaskProvider.
 
 ### 15.3. tools/build.gradle.kts
 
@@ -1563,7 +1563,7 @@ application {
 }
 ~~~
 
-product/build.gradle.kts có thể chỉ là:
+product/build.gradle.kts can simply be:
 
 ~~~kotlin
 plugins {
@@ -1571,9 +1571,9 @@ plugins {
 }
 ~~~
 
-Java source **product/app/src/main/java/lab/app/Main.java** không đổi; chạy **./gradlew runProduct** và **./gradlew fullDemo** như Groovy DSL.
+The Java source **product/app/src/main/java/lab/app/Main.java** does not change; run **./gradlew runProduct** and **./gradlew fullDemo** just as with Groovy DSL.
 
-### 15.6. Đổi tên included build trong Kotlin DSL
+### 15.6. Renaming an Included Build in Kotlin DSL
 
 ~~~kotlin
 includeBuild("tools") {
@@ -1581,60 +1581,60 @@ includeBuild("tools") {
 }
 ~~~
 
-Khi đó root build.gradle.kts dùng **gradle.includedBuild("aux-tools")** chứ không dùng "tools", và CLI dùng **:aux-tools:writeStamp**.
+Then root build.gradle.kts uses **gradle.includedBuild("aux-tools")** instead of "tools", and CLI uses **:aux-tools:writeStamp**.
 
 ---
 
-## 16. Troubleshooting theo thông báo và triệu chứng
+## 16. Troubleshooting by Error Message and Symptom
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| **Included build not found** | Sai name hoặc thiếu includeBuild | Kiểm tra settings và tên included build |
-| **UnknownDomainObjectException** tại includedBuild(name) | Không có IncludedBuild với tên đó | Dùng đúng build path/name hoặc cấu hình includeBuild |
-| **Task not found** ở product | task(':product:app:run') lặp build prefix | Đổi thành task(':app:run') |
-| **Task not found :app:run** | product chưa include app hoặc chưa áp application plugin | Xem product/settings.gradle, app/build.gradle |
-| **project(':product:app') không tồn tại** | Nhầm composite với multi-project | Dùng IncludedBuild task reference hoặc module coords/substitution |
-| **Cannot resolve implementation project(':tools')** | tools là included build, không phải subproject | Dùng external coordinates nếu cần code |
-| Root task chạy nhưng included task không chạy | Dùng shouldRunAfter thay dependsOn hoặc chỉ gọi reference trong doLast | Đặt dependsOn trong task configuration |
-| TaskReference không có configure() | Nó không phải TaskProvider | Cấu hình task trong included build của nó |
-| TaskReference không có outputs.files | Không expose Task object/outputs | Dùng artifact contract hoặc project dependency |
-| FullDemo outputs không cùng thứ tự | Hai dependencies độc lập | Không dựa vào log order; model data dependencies đúng |
-| Stamp không in “created” lần hai | Task UP-TO-DATE | Kiểm tra file hoặc clean output đúng mục đích |
-| Không thấy Main stdout khi chạy :app:classes | classes chỉ compile | Dùng :app:run |
-| App JDK/toolchain not found | Thiếu JDK17 hoặc resolver | Cài toolchain hoặc cấu hình provisioning |
-| CLI :product:app:run thất bại | Build path hoặc project/task path sai | Dùng :product:app:tasks --all |
-| Build name collision | Included path trùng root project hoặc included build khác | Đổi includeBuild name |
-| --include-build trên CLI nhưng script không thấy tên | Included build không được cấu hình như dự kiến | Dùng settings includeBuild ổn định và đúng name |
-| Plugin trong build-logic không resolve | Chưa include plugin build đúng pluginManagement phase | Đưa pluginManagement.includeBuild vào settings |
-| CI root có Maven Central nhưng included không | Builds có config độc lập | Cấu hình repositories trong từng build |
-| Project property root không thấy ở included | Custom gradle.properties không tự chia sẻ | CLI -P/environment/convention plugin theo policy |
-| gradle.includedBuilds*.task(':publish') fail | Một included build thiếu task cùng tên | Chọn explicit known task paths |
-| Build chạy hai included builds tuần tự một cách tình cờ | Không có true dependency edge giữa chúng | Không dựa vào thứ tự quan sát; thiết kế artifact dependency |
-| File output không xuất hiện ở root | TaskReference chỉ scheduling, không expose outputs | Xuất bản artifact hoặc đặt contract rõ |
-| Nested Gradle invocation gây cache/lock issues | Exec gọi Gradle trong Gradle | Dùng TaskReference và một invocation |
-| Các composite jobs cùng ghi output directory | Shared included build giữa parallel invocations | CI workspace isolation/locks có kiểm soát |
-| Code của included build không có trong compile classpath | Task dependency không phải module dependency | Dùng group:name:version và substitution |
-| Thay build name làm hỏng CLI | Hardcode old path | Cập nhật includedBuild(name) và CI references |
-| gradle.tasks.named(':product:app:run') không tìm thấy | TaskContainer local không quản lý included task | gradle.includedBuild('product').task(':app:run') |
+| **Included build not found** | Wrong name or missing includeBuild | Check settings and included build name |
+| **UnknownDomainObjectException** at includedBuild(name) | No IncludedBuild with that name | Use exact build path/name or configure includeBuild |
+| **Task not found** in product | task(':product:app:run') repeated build prefix | Change to task(':app:run') |
+| **Task not found :app:run** | product did not include app or lacks application plugin | Check product/settings.gradle, app/build.gradle |
+| **project(':product:app') does not exist** | Confusing composite with multi-project | Use IncludedBuild task reference or module coords/substitution |
+| **Cannot resolve implementation project(':tools')** | tools is an included build, not a subproject | Use external coordinates if code is needed |
+| Root task runs yet included task does not | Used shouldRunAfter instead of dependsOn or called reference in doLast | Put dependsOn in task configuration |
+| TaskReference lacks configure() | It is not a TaskProvider | Configure the task inside its own included build |
+| TaskReference lacks outputs.files | Does not expose Task object/outputs | Use an artifact contract or project dependency |
+| FullDemo outputs appear in different order | Two independent dependencies | Never rely on log order; model true data dependencies |
+| Stamp does not print “created” second time | Task UP-TO-DATE | Check file contents or clean outputs purposefully |
+| Missing Main stdout when running :app:classes | classes only compiles | Run :app:run |
+| App JDK/toolchain not found | Missing JDK 17 or resolver | Install toolchain or configure provisioning |
+| CLI :product:app:run fails | Wrong build path or project/task path | Run :product:app:tasks --all |
+| Build name collision | Included path collides with root project or another included build | Rename includeBuild name |
+| `--include-build` on CLI yet script cannot find name | Included build not configured as expected | Use stable settings includeBuild with proper name |
+| Plugin in build-logic does not resolve | Plugin build not included in pluginManagement phase | Put pluginManagement.includeBuild in settings |
+| CI root has Maven Central yet included lacks it | Builds have independent configs | Configure repositories in each build |
+| Root project property invisible in included | Custom gradle.properties not shared | CLI -P / environment / convention plugin per policy |
+| gradle.includedBuilds*.task(':publish') fails | One included build lacks that task name | Select explicit known task paths |
+| Build accidentally runs two included builds sequentially | No real dependency edge between them | Do not rely on observed order; model artifact dependency |
+| Output file does not appear in root | TaskReference only schedules, does not expose outputs | Publish artifact or define clear contract |
+| Nested Gradle invocation causes cache/lock issues | Exec running Gradle inside Gradle | Use TaskReference in a single invocation |
+| Composite jobs overwrite same output directory | Shared included build across parallel invocations | CI workspace isolation / controlled locks |
+| Included build code missing from compile classpath | Task dependency is not a module dependency | Use group:name:version and substitution |
+| Renaming build breaks CLI | Hardcoded old path | Update includedBuild(name) and CI references |
+| gradle.tasks.named(':product:app:run') not found | Local TaskContainer does not manage included tasks | gradle.includedBuild('product').task(':app:run') |
 
-### 16.1. Chuỗi debug hiệu quả
+### 16.1. Effective Debugging Sequence
 
-1. Kiểm tra composite root **settings.gradle** có includeBuild đúng thư mục.
-2. Xác nhận included build tự có **settings.gradle** và project path mong muốn.
-3. Dùng **./gradlew :product:app:tasks --all** để kiểm tra task có tồn tại.
-4. Dùng CLI fully qualified path chạy task trực tiếp.
-5. Chuyển task path thành reference dạng **includedBuild(name).task(':internal:path')**.
-6. Kiểm tra root **dependsOn** thay vì mustRunAfter/shouldRunAfter.
-7. Dùng **--dry-run** xem graph, rồi chạy thật để kiểm chứng stdout/artifact.
-8. Nếu lỗi là classpath/dependency, dùng dependency substitution chứ không thêm một task reference.
-9. Nếu lỗi là task output/data dependency, thiết kế producer/consumer contract thay vì chỉ thêm hai independent prerequisites.
-10. Kiểm tra build name collisions, toolchain và configuration isolation nếu vẫn lỗi.
+1. Check composite root **settings.gradle** has includeBuild pointing to the right directory.
+2. Confirm the included build has its own **settings.gradle** and desired project path.
+3. Run **./gradlew :product:app:tasks --all** to verify the task exists.
+4. Use the fully qualified CLI path to run the task directly.
+5. Translate the task path to **includedBuild(name).task(':internal:path')**.
+6. Verify root uses **dependsOn** rather than mustRunAfter/shouldRunAfter.
+7. Run **--dry-run** to inspect the graph, then run for real to verify stdout/artifacts.
+8. If the error involves classpath/dependencies, use dependency substitution instead of adding a task reference.
+9. If the error involves task output/data dependencies, design a producer/consumer contract rather than adding two independent prerequisites.
+10. Check build name collisions, toolchains, and configuration isolation if issues persist.
 
 ---
 
-## 17. Bài tập thực hành có đáp án
+## 17. Practice Exercises with Answers
 
-### Bài 1 — Included build và subproject
+### Exercise 1 — Included Build vs. Subproject
 
 Root settings:
 
@@ -1642,157 +1642,157 @@ Root settings:
 includeBuild 'product'
 ~~~
 
-Có thể viết **implementation project(':product')** không?
+Can you write **implementation project(':product')**?
 
-**Đáp án:** không, trừ khi root đồng thời có một subproject thật sự tên :product. includeBuild không đưa product vào root Project hierarchy. Với code dependency dùng external coordinates/substitution; với task dùng IncludedBuild.task.
+**Answer:** No, unless the root also happens to have a real subproject named :product. includeBuild does not add product to the root Project hierarchy. For code dependencies use external coordinates/substitution; for tasks use IncludedBuild.task.
 
-### Bài 2 — Đường dẫn đúng
+### Exercise 2 — Exact Path
 
-CLI từ root là **:product:app:run**. Trong API phải viết gì?
+CLI from root is **:product:app:run**. What must you write in the API?
 
-**Đáp án:** **gradle.includedBuild('product').task(':app:run')**, không được lặp prefix product.
+**Answer:** **gradle.includedBuild('product').task(':app:run')**, without repeating the product prefix.
 
-### Bài 3 — Included root task
+### Exercise 3 — Included Root Task
 
-CLI là **:tools:writeStamp**. API?
+CLI is **:tools:writeStamp**. API?
 
-**Đáp án:** **gradle.includedBuild('tools').task(':writeStamp')**.
+**Answer:** **gradle.includedBuild('tools').task(':writeStamp')**.
 
-### Bài 4 — TaskReference có thể configure JavaExec không?
+### Exercise 4 — Can TaskReference Configure JavaExec?
 
-**Đáp án:** không. Nó không phải TaskProvider hoặc Task object; chỉnh **app:run** trong product/app/build.gradle hay convention plugin được áp ở đó.
+**Answer:** No. It is not a TaskProvider or Task object; configure **app:run** inside product/app/build.gradle or a convention plugin applied there.
 
-### Bài 5 — Root dependsOn hai included tasks
+### Exercise 5 — Root dependsOn Two Included Tasks
 
-Có chắc A chạy trước B?
+Is A guaranteed to run before B?
 
-**Đáp án:** không. Chắc chắn root dependent task chạy sau cả hai khi cả hai thành công. Dependencies độc lập không có order guarantee lẫn nhau.
+**Answer:** No. What is guaranteed is that the root dependent task runs after both once both succeed. Independent dependencies have no ordering guarantee relative to each other.
 
-### Bài 6 — mustRunAfter kéo task vào graph?
+### Exercise 6 — Does mustRunAfter Pull a Task into the Graph?
 
-**Đáp án:** không. Nó áp thứ tự khi cả hai tasks cùng có mặt trong graph. dependsOn mới tạo task dependency.
+**Answer:** No. It only enforces ordering when both tasks are present in the graph. dependsOn is what creates a task dependency.
 
-### Bài 7 — shouldRunAfter là hard guarantee?
+### Exercise 7 — Is shouldRunAfter a Hard Guarantee?
 
-**Đáp án:** không. Nó mềm hơn mustRunAfter, có thể bị bỏ qua khi cần.
+**Answer:** No. It is softer than mustRunAfter and can be ignored when needed.
 
-### Bài 8 — Một build không có :publish
+### Exercise 8 — One Build Lacks :publish
 
-Có thể gọi **gradle.includedBuilds*.task(':publish')**?
+Can you invoke **gradle.includedBuilds*.task(':publish')**?
 
-**Đáp án:** chỉ khi mọi included builds tương ứng đều có :publish. Không được giả định task custom có mặt trong tất cả builds.
+**Answer:** Only if every included build actually defines :publish. Never assume a custom task exists in all builds.
 
-### Bài 9 — TaskReference có file output cho consumer không?
+### Exercise 9 — Does TaskReference Provide Output Files to Consumers?
 
-**Đáp án:** không. IncludedBuild.task trả reference để scheduling. Nếu cần artifacts qua build boundary, dùng dependency/artifact contract đúng hoặc tái cấu trúc.
+**Answer:** No. IncludedBuild.task returns a scheduling reference. If artifacts must cross a build boundary, use a proper dependency/artifact contract or restructure.
 
-### Bài 10 — CLI --dry-run có tạo file stamp không?
+### Exercise 10 — Does CLI `--dry-run` Create the Stamp File?
 
-**Đáp án:** không. Dry-run chỉ hiển thị task scheduling. Phải chạy thật mới có output.
+**Answer:** No. Dry-run only displays task scheduling. You must run for real to produce outputs.
 
-### Bài 11 — Java class Main in gì?
+### Exercise 11 — What Does Java Class Main Print?
 
-Với source lab không đổi, chạy **./gradlew :product:app:run**.
+With unchanged lab sources, run **./gradlew :product:app:run**.
 
-**Đáp án:** stdout do Java code in **App: composite build OK**.
+**Answer:** Java stdout prints **App: composite build OK**.
 
-### Bài 12 — Vì sao :product:app:classes không in Java main?
+### Exercise 12 — Why Does :product:app:classes Not Print Java Main?
 
-**Đáp án:** classes/compileJava chỉ compile nguồn, không thực thi main method. Dùng :app:run.
+**Answer:** classes/compileJava only compiles sources without executing the main method. Run :app:run.
 
-### Bài 13 — includeBuild khác include?
+### Exercise 13 — How Does includeBuild Differ from include?
 
-**Đáp án:** includeBuild thêm một Gradle build riêng; include thêm project vào hiện tại. Chúng có project/task namespace và config khác nhau.
+**Answer:** includeBuild adds a separate Gradle build; include adds a project to the current build. They have distinct project/task namespaces and configurations.
 
-### Bài 14 — Build name rename
+### Exercise 14 — Build Name Rename
 
-Root settings đặt **includeBuild('tools') { name = 'aux-tools' }**. API?
+Root settings sets **includeBuild('tools') { name = 'aux-tools' }**. API?
 
-**Đáp án:** **gradle.includedBuild('aux-tools').task(':writeStamp')**. CLI path **:aux-tools:writeStamp**.
+**Answer:** **gradle.includedBuild('aux-tools').task(':writeStamp')**. CLI path **:aux-tools:writeStamp**.
 
-### Bài 15 — Shared repository config?
+### Exercise 15 — Shared Repository Config?
 
-Root khai báo Maven Central thì product tự có Maven Central không?
+If root declares Maven Central, does product automatically get Maven Central?
 
-**Đáp án:** không. Included builds được cấu hình độc lập; product cần repositories riêng nếu có external modules.
+**Answer:** No. Included builds are configured independently; product needs its own repositories if it uses external modules.
 
-### Bài 16 — Plugin build được include ra sao?
+### Exercise 16 — How Should a Plugin Build Be Included?
 
-**Đáp án:** nếu định dùng plugin từ included build cho plugins DSL, Gradle docs khuyến nghị include plugin build trong **pluginManagement** ở settings; không cần phụ thuộc thủ công vào plugin jar task.
+**Answer:** If using a plugin from an included build in the plugins DSL, Gradle docs recommend including the plugin build inside **pluginManagement** in settings; no need to manually depend on a plugin jar task.
 
-### Bài 17 — Code dependency vs task dependency
+### Exercise 17 — Code Dependency vs. Task Dependency
 
-Root muốn dùng class từ included build trong compileJava.
+Root wants to use a class from an included build in compileJava.
 
-**Đáp án:** dependency theo **group:name:version** với composite substitution; không phải **dependsOn includedBuild.task(':jar')** đơn độc.
+**Answer:** Declare a dependency by **group:name:version** with composite substitution; not a standalone **dependsOn includedBuild.task(':jar')**.
 
-### Bài 18 — Build khác tự bị thay đổi configuration?
+### Exercise 18 — Can Another Build's Configuration Be Mutated?
 
-Root gọi TaskReference tới product:run có thể sửa JDK product sang 21 không?
+Can root calling a TaskReference to product:run change product's JDK to 21?
 
-**Đáp án:** không. TaskReference không expose configuration. Product tự quản toolchain và tasks.
+**Answer:** No. TaskReference does not expose configuration. Product manages its own toolchains and tasks.
 
-### Bài 19 — Included build ngoài root
+### Exercise 19 — Included Build Outside Root
 
-**includeBuild('../shared-tools')** được tính relative với đâu?
+**includeBuild('../shared-tools')** is resolved relative to what?
 
-**Đáp án:** thư mục chứa root settings.gradle(.kts).
+**Answer:** The directory containing root settings.gradle(.kts).
 
-### Bài 20 — Nhiều composite CI jobs cùng dùng một included build directory
+### Exercise 20 — Multiple Composite CI Jobs Using One Included Build Directory
 
-Có cần lưu ý gì?
+Anything to watch out for?
 
-**Đáp án:** có. Gradle docs cảnh báo shared included builds giữa parallel Gradle invocations có thể có locking conflicts. Dùng workspace isolation hoặc CI synchronization phù hợp.
+**Answer:** Yes. Gradle docs warn that shared included builds across parallel Gradle invocations can experience locking conflicts. Use workspace isolation or appropriate CI synchronization.
 
-### Bài 21 — Composite task thành công mà chưa chạy tests
+### Exercise 21 — Composite Task Succeeds Without Running Tests
 
-**Đáp án:** xem root task có dependsOn đúng test/check tasks thực sự không. Nếu chỉ gọi :app:classes như lab thì mới chứng minh compile, không chứng minh unit/integration tests tồn tại hay pass.
+**Answer:** Check whether the root task dependsOn actual test/check tasks. Calling only :app:classes as in the lab proves compilation, not that unit/integration tests exist or pass.
 
-### Bài 22 — Khi nào không dùng cross-build TaskReference?
+### Exercise 22 — When Not to Use Cross-Build TaskReference?
 
-**Đáp án:** khi mục tiêu là tiêu thụ artifact/module versioned, cần transitive metadata/variants, hoặc cần output property để modeling inputs. Hãy dùng dependency model/production contract, không lạm dụng task scheduling.
+**Answer:** When the goal is consuming a versioned artifact/module, needing transitive metadata/variants, or modeling input/output properties. Use a dependency model/production contract instead of overusing task scheduling.
 
 ---
 
-## 18. Checklist trước khi merge vào CI
+## 18. Pre-Merge CI Checklist
 
-- [ ] Included build được khai báo đúng bằng **includeBuild** trong settings.
-- [ ] Included build có settings file và project/task hierarchy đúng.
-- [ ] Build name/path không đụng root project paths hoặc included builds khác.
-- [ ] Task reference dùng **gradle.includedBuild(name).task(':internal:path')**.
-- [ ] Không lặp build prefix trong path truyền vào task(...).
-- [ ] CLI từ root dùng fully qualified build-tree paths.
-- [ ] Không nhầm **TaskReference** với Task/TaskProvider.
-- [ ] Root task dùng **dependsOn** cho công việc bắt buộc.
-- [ ] **mustRunAfter/shouldRunAfter** không bị dùng thay dependsOn.
-- [ ] Hai prerequisite tasks độc lập không bị giả định có thứ tự.
-- [ ] Nếu cần output task xuyên build, có artifact/data contract thay vì raw path.
-- [ ] Nếu cần code của included build, dùng coordinates/substitution.
-- [ ] Không dùng **project(':included-build:module')** xuyên build boundary.
-- [ ] Không truy cập **otherProject.tasks** để cấu hình included builds.
-- [ ] Không tạo nested Gradle invocation trong Exec khi TaskReference đủ dùng.
-- [ ] Không giả định root repositories/gradle.properties được chia sẻ.
-- [ ] Plugin builds được include đúng pluginManagement khi cần.
-- [ ] Mọi task path trong gradle.includedBuilds map đều tồn tại ở builds được chọn.
-- [ ] Task graph đã được xem bằng dry-run, sau đó chạy thật.
-- [ ] Java toolchain và Gradle Wrapper tương thích với CI runner.
-- [ ] Tests có thực sự chạy nếu root task tên verify/check?
-- [ ] Outputs được khai báo inputs/outputs cho incremental/up-to-date behavior.
-- [ ] CI không sử dụng cùng build directory của included build trong nhiều jobs không phối hợp.
-- [ ] Changes build name/settings được phản ánh trong scripts/CI.
-- [ ] Không dùng task orchestration như bằng chứng dependency substitution đã hoạt động.
-- [ ] Không coi BUILD SUCCESSFUL khi không có tests là chứng chỉ chất lượng.
+- [ ] Included build is properly declared with **includeBuild** in settings.
+- [ ] Included build has its own settings file and valid project/task hierarchy.
+- [ ] Build name/path does not collide with root project paths or other included builds.
+- [ ] Task reference uses **gradle.includedBuild(name).task(':internal:path')**.
+- [ ] Build prefix is not duplicated in the path passed to task(...).
+- [ ] CLI invocations from root use fully qualified build-tree paths.
+- [ ] **TaskReference** is not confused with Task/TaskProvider.
+- [ ] Root tasks use **dependsOn** for mandatory work.
+- [ ] **mustRunAfter/shouldRunAfter** are not used in place of dependsOn.
+- [ ] Two independent prerequisite tasks are not assumed to run in a fixed order.
+- [ ] Cross-build task outputs use an artifact/data contract rather than raw paths.
+- [ ] Cross-build code consumption uses coordinates/substitution.
+- [ ] **project(':included-build:module')** is not used across build boundaries.
+- [ ] **otherProject.tasks** is not accessed to configure included builds.
+- [ ] Nested Gradle invocations via Exec are avoided when TaskReference suffices.
+- [ ] Root repositories/gradle.properties are not assumed to be shared.
+- [ ] Plugin builds are included in pluginManagement when needed.
+- [ ] Every task path in gradle.includedBuilds mapping exists in the selected builds.
+- [ ] Task graph was inspected with dry-run, then actually executed.
+- [ ] Java toolchains and Gradle Wrapper are compatible with the CI runner.
+- [ ] Tests actually execute if a root task is named verify/check.
+- [ ] Tasks declare inputs/outputs for incremental/up-to-date behavior.
+- [ ] CI does not use the same included build directory across uncoordinated concurrent jobs.
+- [ ] Build name/settings changes are reflected in scripts/CI.
+- [ ] Task orchestration is not treated as proof that dependency substitution worked.
+- [ ] BUILD SUCCESSFUL with no tests is not treated as quality sign-off.
 
-## Tài liệu chính thức của Gradle
+## Official Gradle Documentation
 
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): includeBuild, task CLI, gradle.includedBuild(...).task(...), gradle.includedBuilds, dependency substitution, build identity và limitations.
-- [Gradle — IncludedBuild API](https://docs.gradle.org/current/javadoc/org/gradle/api/initialization/IncludedBuild.html): name, projectDir và task(path) trả TaskReference.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): includeBuild, task CLI, gradle.includedBuild(...).task(...), gradle.includedBuilds, dependency substitution, build identity, and limitations.
+- [Gradle — IncludedBuild API](https://docs.gradle.org/current/javadoc/org/gradle/api/initialization/IncludedBuild.html): name, projectDir, and task(path) returning TaskReference.
 - [Gradle — Gradle API](https://docs.gradle.org/current/javadoc/org/gradle/api/invocation/Gradle.html): includedBuild(String), getIncludedBuilds(), build identity.
-- [Gradle — Task API](https://docs.gradle.org/current/javadoc/org/gradle/api/Task.html): dependsOn, mustRunAfter, shouldRunAfter, TaskReference trong dependency/ordering.
-- [Gradle — Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds_intermediate.html): so sánh multi-project và included build/buil​d-logic.
-- [Gradle — Dependency Substitution](https://docs.gradle.org/current/userguide/resolution_rules.html): module coordinates, project substitution và variant-aware resolution.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): JavaExec task run và mainClass.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java version selection theo toolchain.
-- [Gradle — Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): JDK và Gradle Wrapper versions.
+- [Gradle — Task API](https://docs.gradle.org/current/javadoc/org/gradle/api/Task.html): dependsOn, mustRunAfter, shouldRunAfter, TaskReference in dependencies/ordering.
+- [Gradle — Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds_intermediate.html): comparing multi-project and included builds/build-logic.
+- [Gradle — Dependency Substitution](https://docs.gradle.org/current/userguide/resolution_rules.html): module coordinates, project substitution, and variant-aware resolution.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): JavaExec task run and mainClass.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java version selection via toolchains.
+- [Gradle — Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): JDK and Gradle Wrapper versions.
 
-**Kết luận:** Để một build điều phối task của included build khác, dùng **gradle.includedBuild('tên-build').task(':đường-dẫn-bên-trong')** và đưa **TaskReference** vào **dependsOn**. Phân biệt rõ **build-tree path trên CLI** với **task path nội bộ**, và đừng xem TaskReference như TaskProvider để đọc outputs hay chỉnh cấu hình của build khác. Khi cần **code/artifact dependencies**, dùng dependency substitution hoặc hợp đồng artifact thích hợp; khi cần **chạy công việc**, dùng task reference. Một composite build tốt giữ các builds độc lập về cấu hình và tạo quan hệ đúng trong graph, không chỉ dựa vào thứ tự lệnh hoặc vị trí thư mục.
+**Conclusion:** For one build to orchestrate a task in another included build, use **gradle.includedBuild('build-name').task(':internal-path')** and pass the **TaskReference** to **dependsOn**. Clearly distinguish **build-tree paths on the CLI** from **internal task paths**, and never treat TaskReference like a TaskProvider to read outputs or mutate configuration in the other build. When you need **code/artifact dependencies**, use dependency substitution or an appropriate artifact contract; when you need to **execute work**, use a task reference. A well-structured composite build keeps builds independently configured and expresses proper relationships in the graph rather than relying on command order or directory placement.

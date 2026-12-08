@@ -1,130 +1,130 @@
-# Ngăn lỗi lan rộng và giữ trạng thái nhất quán
+# Preventing Failure Propagation and Keeping State Consistent
 
-Giả sử người dùng đặt mua một sản phẩm còn đúng một chiếc trong kho. Hệ thống trừ tồn kho, gọi cổng thanh toán, cập nhật trạng thái đơn hàng rồi gửi thông báo. Nếu cổng thanh toán chậm hoặc một câu lệnh lưu dữ liệu thất bại giữa chừng, điều gì sẽ xảy ra? Đơn có thể được báo thành công dù chưa thanh toán; tồn kho có thể bị trừ hai lần; hoặc lỗi của một dịch vụ ngoài khiến toàn bộ yêu cầu bị treo.
+Suppose a user orders a product with only one unit left in stock. The system deducts inventory, calls the payment gateway, updates the order status, and sends a notification. If the payment gateway is slow or a data-saving statement fails mid-way, what happens? The order might be marked successful without payment; inventory might be deducted twice; or an external service failure could leave the entire request hanging.
 
-**Độ tin cậy của mã nguồn không chỉ là ít phát sinh lỗi; nó còn là khả năng giới hạn tác động của lỗi và giữ dữ liệu ở trạng thái hợp lệ khi lỗi xảy ra.** Đây là một thuộc tính quan trọng trong `CODE_QUALITY_FUNDAMENTALS`: mã đáng tin cậy phải cho người bảo trì thấy rõ bất biến nghiệp vụ, ranh giới lỗi và hành vi khôi phục. Các quy tắc này đồng thời giúp mã dễ hiểu và dễ thay đổi mà không tạo ra lỗi dây chuyền.
+**Code reliability is not just about producing fewer bugs; it is also the ability to limit the impact of failures and keep data in a valid state when errors occur.** This is a core quality in `CODE_QUALITY_FUNDAMENTALS`: reliable code must make business invariants, failure boundaries, and recovery behavior clear to maintainers. These practices also make code easier to understand and change without triggering cascading failures.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện lỗi bị lan rộng giữa các thành phần và trạng thái không nhất quán do xử lý dở dang.
-- Xác định bất biến (*invariant*) và ranh giới cần bảo vệ khi cập nhật dữ liệu.
-- Áp dụng kiểm tra đầu vào, giao dịch, giới hạn thời gian, cô lập phụ thuộc và xử lý lỗi có chủ đích.
-- Hiểu vai trò, giới hạn của retry, idempotency, outbox và cơ chế bù trừ.
-- Viết tình huống kiểm thử để xác nhận hệ thống vẫn có hành vi đúng khi một bước thất bại.
+- Identify failure propagation across components and inconsistent state caused by partial processing.
+- Define invariants and boundaries that must be protected when updating data.
+- Apply input validation, transactions, timeouts, dependency isolation, and deliberate error handling.
+- Understand the role and limits of retries, idempotency, outbox, and compensation mechanisms.
+- Write test scenarios to confirm the system still behaves properly when a step fails.
 
-## 1. Hai dạng tác hại cần ngăn chặn
+## 1. Two Forms of Harm to Prevent
 
-### Lỗi lan rộng (*failure propagation*)
+### Failure propagation
 
-Lỗi lan rộng xảy ra khi một sự cố trong thành phần A làm các thành phần không trực tiếp liên quan cũng không thể phục vụ công việc của mình. Ví dụ:
+Failure propagation occurs when an incident in component A prevents unrelated components from doing their jobs. For example:
 
-1. Dịch vụ gửi email phản hồi rất chậm.
-2. Luồng tạo đơn hàng đợi gửi email đồng bộ, không có thời hạn chờ.
-3. Các luồng xử lý yêu cầu bị chiếm giữ ngày càng nhiều.
-4. Hệ thống không còn đủ tài nguyên để nhận đơn mới, dù cơ sở dữ liệu và quy tắc đặt hàng vẫn hoạt động.
+1. The email service responds very slowly.
+2. The order-creation thread waits synchronously on sending email, with no timeout.
+3. Request-handling threads become increasingly occupied.
+4. The system runs out of resources to accept new orders, even though the database and ordering rules are still healthy.
 
-Sự cố ban đầu ở chức năng phụ đã trở thành sự cố của chức năng chính. Một số hình thức lan rộng phổ biến gồm timeout dây chuyền, chiếm hết thread/connection, hàng đợi tăng không giới hạn, retry dồn dập, lỗi runtime bị ném xuyên qua các tầng không có xử lý phù hợp và dữ liệu lỗi truyền sang hệ thống khác.
+The initial issue in a secondary feature becomes an outage of the primary feature. Common forms of propagation include cascading timeouts, thread/connection exhaustion, unbounded queue growth, retry storms, runtime exceptions propagating unchecked across layers without proper handling, and corrupted data flowing into other systems.
 
-### Trạng thái không nhất quán (*inconsistent state*)
+### Inconsistent state
 
-Trạng thái không nhất quán là trạng thái vi phạm quy tắc mà hệ thống cần duy trì. Ví dụ:
+Inconsistent state is a state that violates rules the system must uphold. Examples:
 
-- Tồn kho còn lại là `-1` dù ứng dụng không cho phép bán quá số lượng hiện có.
-- Đơn hàng mang trạng thái `PAID` nhưng không có bằng chứng thanh toán hợp lệ.
-- Tiền đã trừ ở tài khoản nguồn nhưng chưa ghi tăng vào tài khoản đích.
-- Một mã yêu cầu được xử lý hai lần, tạo hai lệnh thu tiền.
+- Remaining stock is `-1` even though the application forbids selling beyond available quantity.
+- An order has status `PAID` with no valid payment evidence.
+- Money is debited from the source account without being credited to the destination account.
+- A single request ID is processed twice, creating two charge commands.
 
-Hệ thống có thể bị không nhất quán **ngay cả khi mọi thành phần đều chạy nhanh**: chỉ cần thứ tự cập nhật sai, thiếu transaction, kiểm tra cạnh tranh không nguyên tử hoặc xử lý lặp mà không nhận ra.
+A system can become inconsistent **even when every component runs fast**: wrong update ordering, missing transactions, non-atomic concurrency checks, or unrecognized duplicate processing are enough.
 
-| Góc nhìn | Lỗi lan rộng | Trạng thái không nhất quán |
+| Perspective | Failure propagation | Inconsistent state |
 | --- | --- | --- |
-| Câu hỏi chính | “Một lỗi có kéo hỏng chức năng khác không?” | “Sau lỗi, dữ liệu còn thỏa quy tắc không?” |
-| Ví dụ | Gửi email chậm làm nghẽn tạo đơn | Đơn được đánh dấu giao thành công khi chưa trừ kho |
-| Biện pháp thường dùng | Timeout, cô lập tài nguyên, giới hạn tải, degrade có kiểm soát | Bất biến, transaction, chuyển trạng thái hợp lệ, idempotency |
-| Rủi ro nếu xử lý sai | Mất khả dụng trên phạm vi rộng | Sai dữ liệu, khó đối soát, mất niềm tin |
+| Core question | "Does one failure drag down other features?" | "After a failure, does the data still satisfy the rules?" |
+| Example | Slow email sending stalls order creation | Order is marked shipped without deducting inventory |
+| Common safeguards | Timeouts, resource isolation, load limiting, controlled degradation | Invariants, transactions, valid state transitions, idempotency |
+| Risk if mishandled | Widespread unavailability | Corrupted data, hard reconciliation, loss of trust |
 
-Hai vấn đề liên quan nhau nhưng cần phân tích riêng. Timeout ngăn một lời gọi treo quá lâu, **không tự hoàn tác** các thay đổi mà lời gọi đã thực hiện. Transaction giúp nhiều thao tác dữ liệu cùng thành công hoặc cùng thất bại, **không tự bảo vệ** ứng dụng khỏi cạn tài nguyên do quá nhiều yêu cầu đồng thời.
+These two issues are related but require separate analysis. A timeout prevents a call from hanging indefinitely; it **does not automatically undo** changes the call already made. A transaction ensures multiple data operations succeed or fail together; it **does not automatically protect** the application from resource exhaustion under too many concurrent requests.
 
-## 2. Bắt đầu từ bất biến và ranh giới nghiệp vụ
+## 2. Start from Invariants and Business Boundaries
 
-Một **bất biến** là điều kiện phải đúng tại các thời điểm quan sát hợp lệ của hệ thống. Ví dụ với kho hàng:
+An **invariant** is a condition that must hold at valid observation points in the system. Examples for inventory:
 
-- Số lượng khả dụng không âm.
-- Mỗi mã yêu cầu giữ hàng chỉ ghi nhận một lần.
-- Tổng số lượng khả dụng và số lượng đã giữ không vượt nguồn hàng được quản lý (nếu không có nghiệp vụ nhập/xuất bổ sung).
+- Available quantity is non-negative.
+- Each reservation request ID is recorded at most once.
+- The sum of available and reserved quantities does not exceed managed supply (absent restocking/adjustment operations).
 
-Với đơn hàng:
+For orders:
 
-- Đơn `CANCELED` không thể được giao.
-- Chuyển sang `PAID` cần dựa vào kết quả thanh toán đã được xác nhận.
-- Mọi thay đổi trạng thái đều phải tuân theo những chuyển trạng thái được cho phép.
+- A `CANCELED` order cannot be shipped.
+- Transitioning to `PAID` requires confirmed payment results.
+- Every state change must follow allowed state transitions.
 
-Hãy diễn đạt bất biến dưới dạng có thể kiểm chứng, thay vì ghi chung chung “dữ liệu phải đúng”. Từ đó, xác định **ranh giới nhất quán**: những thay đổi nào buộc phải được chấp nhận hoặc từ chối như một đơn vị?
+Express invariants in verifiable form rather than writing vaguely "data must be correct." From there, determine the **consistency boundary**: which changes must be accepted or rejected as a single unit?
 
-Ví dụ, khi chuyển 200.000 đồng giữa hai tài khoản ở **cùng một cơ sở dữ liệu hỗ trợ transaction**, việc trừ và cộng tiền nên thuộc cùng một transaction. Ngược lại, ghi đơn hàng vào database và gửi email qua mạng là hai hệ thống độc lập; một database transaction không làm cho email tự động được hoàn tác.
+For example, when transferring 200,000 VND between two accounts in the **same transactional database**, debiting and crediting should belong to the same transaction. Conversely, saving an order to the database and sending an email over the network involve two independent systems; a database transaction does not automatically unsend an email.
 
-Một công thức rà soát hữu ích:
+A useful review formula:
 
-> Trước thao tác, bất biến nào phải đúng? Sau khi thao tác thành công, bất biến nào phải đúng? Nếu thất bại ở **bất kỳ bước nào**, hệ thống được phép ở trạng thái nào?
+> Before the operation, which invariants must hold? After a successful operation, which invariants must hold? If **any step** fails, what states is the system allowed to be in?
 
-Không phải mọi dữ liệu liên quan đều cần nhất quán tức thời. Ví dụ trạng thái đơn hàng là nguồn sự thật quan trọng, còn số lượt xem sản phẩm có thể cập nhật muộn. Việc chọn mức nhất quán phải bắt nguồn từ yêu cầu nghiệp vụ và hậu quả khi thông tin chậm đồng bộ.
+Not all related data requires immediate consistency. For example, order status is a critical source of truth, whereas product view counts can be updated later. Choosing the level of consistency must derive from business requirements and the consequences of delayed synchronization.
 
-## 3. Kiểm tra tại ranh giới và xử lý lỗi minh bạch
+## 3. Boundary Checks and Transparent Error Handling
 
-Giới hạn tác hại của lỗi bắt đầu từ việc không cho dữ liệu không hợp lệ đi sâu vào các bước có tác dụng phụ.
+Limiting error impact starts by preventing invalid data from reaching steps with side effects.
 
-### Validate trước khi thay đổi trạng thái
+### Validate before changing state
 
-Một thao tác đặt hàng cần kiểm tra dữ liệu bắt buộc, số lượng dương, mã sản phẩm hợp lệ và quyền thực hiện trước khi ghi đơn, trừ kho hoặc gửi thông báo. Việc validate sớm giúp lỗi rõ nguyên nhân và tránh cập nhật dở dang.
+An order operation must validate required fields, positive quantities, valid product codes, and permissions before writing the order, deducting stock, or sending notifications. Early validation clarifies the failure cause and avoids partial updates.
 
-Tuy nhiên, **kiểm tra trước rồi cập nhật sau** có thể vẫn sai khi nhiều yêu cầu chạy đồng thời. Hai request cùng nhìn thấy một sản phẩm còn hàng rồi đều trừ kho. Với dữ liệu chia sẻ, điều kiện kiểm tra và thao tác ghi cần được đồng bộ hoặc thực hiện nguyên tử ở tầng lưu trữ.
+However, **check-then-update** can still fail under concurrent requests. Two requests may both see one item in stock and both deduct inventory. For shared data, the condition check and the write operation must be synchronized or executed atomically at the storage layer.
 
-### Không “nuốt” lỗi để tạo vẻ thành công
+### Do not "swallow" errors to fake success
 
-Ví dụ cách xử lý nguy hiểm:
+Example of dangerous handling:
 
 ```java
 try {
     paymentGateway.charge(payment);
 } catch (Exception ignored) {
-    // Cho đơn hàng tiếp tục như đã thanh toán.
+    // Let the order proceed as if paid.
 }
 order.markPaid();
 ```
 
-Lỗi thanh toán đã bị biến thành trạng thái `PAID` sai. Một cách thiết kế rõ hơn là chỉ đánh dấu đã thanh toán khi nhận được xác nhận hợp lệ; với lỗi chưa xác định kết quả, ghi trạng thái chờ đối soát:
+A payment error has been turned into a false `PAID` status. A clearer design only marks the order paid upon receiving valid confirmation; for errors with an undetermined outcome, record a pending-reconciliation status:
 
 ```text
-Yêu cầu thu tiền
+Charge request
     |
-    +-- Xác nhận thành công --> PAID
+    +-- Confirmed success --> PAID
     |
-    +-- Bị từ chối rõ ràng --> PAYMENT_FAILED
+    +-- Explicitly declined --> PAYMENT_FAILED
     |
-    +-- Timeout / kết quả không rõ --> PAYMENT_PENDING_RECONCILIATION
+    +-- Timeout / unclear outcome --> PAYMENT_PENDING_RECONCILIATION
 ```
 
-Timeout chỉ cho biết phía gọi chưa nhận được kết quả đúng hạn. Cổng thanh toán **có thể đã thực hiện thu tiền** trước khi kết nối bị ngắt. Vì vậy, từ timeout không thể kết luận “chưa thu tiền” để tự ý gửi lại một lệnh mới.
+A timeout only indicates the caller did not receive a result in time. The payment gateway **may already have charged the card** before the connection dropped. Thus, you cannot conclude "not charged" from a timeout and blindly issue a new command.
 
-### Phân biệt lỗi theo cách khôi phục
+### Distinguish errors by recovery approach
 
-| Loại lỗi | Ví dụ | Hành vi thường phù hợp |
+| Error type | Example | Typically appropriate behavior |
 | --- | --- | --- |
-| Đầu vào không hợp lệ | Số lượng đặt bằng 0 | Từ chối sớm, trả thông báo có ý nghĩa |
-| Xung đột nghiệp vụ | Không đủ tồn kho | Không ghi một phần; trả kết quả xung đột |
-| Phụ thuộc tạm thời không khả dụng | Dịch vụ phụ bị gián đoạn | Timeout, thử lại có giới hạn nếu thao tác an toàn |
-| Kết quả bên ngoài không xác định | Timeout sau khi gửi yêu cầu thanh toán | Giữ trạng thái chưa chắc chắn, tra cứu hoặc đối soát |
-| Lỗi lập trình/bất biến | Trạng thái không thể xảy ra | Báo lỗi rõ, ghi log phù hợp, tránh che giấu bằng giá trị mặc định |
+| Invalid input | Order quantity equals 0 | Reject early, return a meaningful message |
+| Business conflict | Insufficient stock | Do not partially write; return conflict result |
+| Dependency temporarily unavailable | Auxiliary service disrupted | Timeout, bounded retry if operation is safe |
+| External outcome unknown | Timeout after sending payment request | Keep uncertain status, query or reconcile |
+| Programming/invariant bug | Impossible state encountered | Report clearly, log properly, avoid hiding with default values |
 
-Ngoại lệ nên được xử lý ở nơi có đủ thông tin để đưa ra quyết định. Một tầng repository thường không nên bắt mọi `Exception` rồi trả `null`, vì tầng nghiệp vụ sẽ khó phân biệt “không tìm thấy” với “database không hoạt động”. Khi chuyển ngoại lệ sang kiểu lỗi ứng dụng, giữ lại nguyên nhân gốc để phục vụ chẩn đoán.
+Exceptions should be handled where enough context exists to make a decision. A repository layer usually should not catch every `Exception` and return `null`, because the business layer cannot distinguish "not found" from "database down." When translating exceptions to application error types, preserve the root cause for diagnostics.
 
-Các tài nguyên như `Connection`, `ResultSet`, stream hoặc file cần được đóng đúng cách bằng `try-with-resources`; tránh để lỗi giữa chừng giữ mãi kết nối và gây lan rộng do cạn pool.
+Resources like `Connection`, `ResultSet`, streams, or files must be properly closed using `try-with-resources`; avoid letting mid-way errors hold connections open indefinitely and trigger pool-exhaustion propagation.
 
-## 4. Giữ trạng thái bộ nhớ nhất quán khi có lỗi
+## 4. Keeping In-Memory State Consistent on Error
 
-Xét dịch vụ giữ hàng trong **một tiến trình Java**. Nếu sửa `available` trước rồi mới tạo bản ghi giữ hàng, một ngoại lệ khi ghi bản ghi có thể khiến số lượng tồn kho giảm mà không biết hàng được giữ cho ai.
+Consider an inventory reservation service inside **a single Java process**. If you update `available` first and then create the reservation record, an exception while saving the record can leave inventory reduced without knowing who reserved it.
 
-Một thiết kế nhỏ, dễ kiểm chứng là **chuẩn bị trạng thái mới đầy đủ rồi thay thế một lần**:
+A small, verifiable design is to **prepare the complete new state and replace it atomically**:
 
 ```java
 import java.util.HashMap;
@@ -154,7 +154,7 @@ final class StockService {
             if (previousQuantity != quantity) {
                 throw new IllegalStateException("Request ID reused with different quantity");
             }
-            return; // Cùng request ID và cùng nội dung: không giữ hàng lần hai.
+            return; // Same request ID and same content: do not reserve a second time.
         }
 
         if (current.available() < quantity) {
@@ -178,25 +178,25 @@ final class StockService {
 }
 ```
 
-Đoạn mã sử dụng Java 17. Một lần giữ hàng có ba tính chất quan trọng:
+This snippet uses Java 17. A single reservation has three key properties:
 
-1. **Kiểm tra bất biến:** số lượng yêu cầu phải dương và không vượt tồn kho.
-2. **Chuẩn bị trước khi công bố:** tạo bản sao dữ liệu và `StockState` mới trước khi gán `state`. Ngoại lệ thông thường trong giai đoạn chuẩn bị không làm đổi trạng thái đang dùng.
-3. **Đồng bộ truy cập:** `synchronized` bao phủ cả kiểm tra và cập nhật, tránh hai thread cùng giữ vượt số lượng còn lại.
+1. **Invariant check:** requested quantity must be positive and not exceed available stock.
+2. **Prepare before publishing:** create a copy of the data and a new `StockState` before assigning `state`. Ordinary exceptions during preparation leave the active state untouched.
+3. **Synchronized access:** `synchronized` covers both check and update, preventing two threads from reserving beyond remaining stock.
 
-Việc dùng `Map.copyOf` giúp bản đồ đã lưu trong trạng thái mới không bị sửa từ bên ngoài. Với một `requestId` xuất hiện lần hai, hàm trả về mà không trừ thêm hàng; nếu cùng ID nhưng số lượng khác, hàm từ chối vì không thể coi hai yêu cầu là một.
+Using `Map.copyOf` prevents external modification of the map stored in the new state. For a duplicate `requestId`, the method returns without deducting more stock; if the same ID arrives with a different quantity, it rejects because the two requests cannot be treated as one.
 
-**Giới hạn:** trạng thái này chỉ ở bộ nhớ của một đối tượng trong một tiến trình. Khởi động lại ứng dụng sẽ mất dữ liệu; nhiều instance không chia sẻ cùng khóa `synchronized`. Để bảo vệ tồn kho thật khi có nhiều máy chủ, cần cơ chế nguyên tử tại nơi lưu trữ chung, chẳng hạn transaction và câu lệnh cập nhật có điều kiện trong database.
+**Limitation:** this state lives only in memory of one object in one process. Restarting the app loses data; multiple instances do not share the same `synchronized` lock. To protect real stock across multiple servers, you need atomic mechanisms at shared storage, such as transactions and conditional update statements in the database.
 
-## 5. Giao dịch database: cập nhật cùng thành công hoặc cùng thất bại
+## 5. Database Transactions: All-or-Nothing Updates
 
-Với hai số dư trong cùng database giao dịch, mục tiêu là:
+For two balances in the same transactional database, the goals are:
 
-- Không trừ tiền nếu tài khoản nguồn không đủ số dư.
-- Không chỉ trừ một bên khi tài khoản đích không tồn tại.
-- Nếu transaction thất bại trước khi commit, những thay đổi trong transaction phải được rollback.
+- Do not debit if the source account has insufficient balance.
+- Do not debit only one side if the destination account does not exist.
+- If the transaction fails before commit, changes within the transaction must be rolled back.
 
-Ví dụ Java với JDBC và một bảng `accounts(id, balance_vnd)`:
+Java example using JDBC and a table `accounts(id, balance_vnd)`:
 
 ```java
 import java.sql.Connection;
@@ -255,125 +255,125 @@ final class TransferService {
 }
 ```
 
-Ý chính nằm ở ba chỗ:
+The main ideas lie in three points:
 
-- Hai lệnh `UPDATE` dùng **cùng connection và transaction**.
-- Phép trừ có điều kiện `balance_vnd >= ?` được database đánh giá tại thời điểm cập nhật, tránh kiểu kiểm tra số dư bằng `SELECT` rồi ghi độc lập trong một luồng cạnh tranh.
-- Nếu một bước không thực hiện được, thao tác ném lỗi và yêu cầu `rollback()`; chỉ công bố thành công sau `commit()`.
+- Both `UPDATE` statements use the **same connection and transaction**.
+- The conditional deduction `balance_vnd >= ?` is evaluated by the database at update time, avoiding a `SELECT` balance check followed by an independent write in a concurrent flow.
+- If any step fails, the operation throws an error and calls `rollback()`; success is only declared after `commit()`.
 
-Đây là ví dụ minh họa nguyên lý, cần thêm các biện pháp theo hệ quản trị cơ sở dữ liệu và yêu cầu thực tế: dùng kiểu tiền có giới hạn rõ ràng (ví dụ `DECIMAL/NUMERIC`), ràng buộc `CHECK` khi được hỗ trợ, chính sách khóa/độ cô lập thích hợp, xử lý deadlock và lỗi kết nối, bản ghi giao dịch để đối soát, và bảo vệ khỏi xử lý trùng yêu cầu. Không nên dựa duy nhất vào điều kiện kiểm tra trong Java để thực thi bất biến đồng thời.
+This example illustrates the principle; production code needs additional safeguards depending on the DBMS and requirements: bounded monetary types (such as `DECIMAL/NUMERIC`), `CHECK` constraints where supported, appropriate locking/isolation levels, deadlock and connection-error handling, transaction ledger records for reconciliation, and protection against duplicate request processing. Do not rely solely on Java-level checks to enforce concurrent invariants.
 
-**Lưu ý về kết quả không chắc chắn:** nếu kết nối mất ngay khi gửi `commit()`, phía ứng dụng có thể không biết database đã commit thành công hay chưa. Không nên tự động chạy lại lệnh chuyển tiền như một lệnh hoàn toàn mới. Cần định danh yêu cầu duy nhất và đối soát kết quả đã ghi.
+**Note on uncertain outcomes:** if the connection drops right when sending `commit()`, the application may not know whether the database committed successfully. Do not automatically rerun the transfer as a brand-new command. You need a unique request identifier and reconciliation of recorded outcomes.
 
-Transaction của một database cũng **không tự bao trùm** email, HTTP call, message broker hay database khác. Giữ connection và transaction mở trong lúc gọi mạng lâu có thể khóa dữ liệu, chiếm connection và làm hệ thống kém tin cậy.
+A single database transaction also **does not automatically span** emails, HTTP calls, message brokers, or other databases. Holding a connection and transaction open during long network calls can lock data, tie up connections, and degrade reliability.
 
-## 6. Kiểm soát ranh giới lỗi giữa các thành phần
+## 6. Controlling Error Boundaries Between Components
 
-### 6.1. Timeout: không chờ vô hạn
+### 6.1. Timeout: never wait forever
 
-Mỗi lời gọi tới dịch vụ ngoài cần có thời hạn phù hợp với ngân sách thời gian của yêu cầu phía trên. Nên cân nhắc timeout kết nối, timeout đọc phản hồi và timeout cho toàn bộ công việc, theo khả năng của thư viện sử dụng.
+Each call to an external service needs a deadline suited to the upstream request's time budget. Consider connection timeout, read/response timeout, and overall task timeout, as supported by the client library.
 
-Nếu hệ thống có ngân sách 2 giây để trả kết quả, lời gọi phụ thuộc không thể dùng một timeout 10 giây mà vẫn kỳ vọng đáp ứng mục tiêu đó. Hãy dành thời gian cho xử lý nội bộ và trường hợp thất bại.
+If a system has a 2-second budget to respond, a dependency call cannot use a 10-second timeout and still expect to meet that target. Leave time for internal processing and failure paths.
 
-Timeout ngăn phía gọi chờ vô hạn nhưng **không chắc đã hủy công việc bên ngoài**. Cần phân biệt “tôi không nhận được kết quả” với “phía kia chắc chắn chưa thực hiện”.
+A timeout stops the caller from waiting forever, yet **does not guarantee the external work was canceled**. Distinguish "I did not receive a result" from "the other side definitely did not execute."
 
-### 6.2. Giới hạn tài nguyên và cô lập tải
+### 6.2. Resource limits and load isolation
 
-Một chức năng phụ bị chậm không nên sử dụng hết thread, connection hay bộ nhớ dành cho chức năng chính. Những kỹ thuật thường dùng:
+A slow secondary feature must not exhaust threads, connections, or memory meant for core features. Common techniques:
 
-- Pool thực thi hoặc semaphore riêng cho lời gọi có rủi ro cao (*bulkhead*).
-- Giới hạn số công việc đồng thời và độ dài hàng đợi; từ chối sớm khi quá tải.
-- Giới hạn số lần thử lại và số lời gọi đang chờ.
-- Phân tách xử lý tác dụng phụ không thiết yếu sang công việc bất đồng bộ có giám sát.
+- Dedicated execution pools or semaphores for high-risk calls (*bulkhead*).
+- Limits on concurrent work and queue depth; fail fast under overload.
+- Limits on retry counts and in-flight calls.
+- Offloading non-essential side effects to monitored asynchronous work.
 
-Ví dụ: gửi email xác nhận có thể dùng hàng đợi để việc tạo đơn không phải đợi nhà cung cấp email. Nhưng hàng đợi cũng cần giới hạn dung lượng, chính sách xử lý khi đầy và cách theo dõi thông báo chưa gửi. Chuyển sang bất đồng bộ **không tự xóa rủi ro**; nó chuyển rủi ro sang bước vận hành khác.
+For example, sending confirmation emails can use a queue so order creation does not wait on the email provider. Yet the queue also needs capacity limits, a policy when full, and monitoring for unsent messages. Moving work to async **does not eliminate risk**; it shifts risk to another operational step.
 
-### 6.3. Circuit breaker và suy giảm chức năng có kiểm soát
+### 6.3. Circuit breaker and controlled degradation
 
-Nếu một phụ thuộc liên tục thất bại, *circuit breaker* có thể tạm ngừng gọi mới trong một khoảng thời gian và thử phục hồi có kiểm soát. Cơ chế này hữu ích khi lỗi lặp gây tốn tài nguyên, nhưng cần ngưỡng, thời gian mở và đo lường dựa vào đặc tính thực tế. Nó không thay thế timeout hoặc thiết kế đúng trạng thái.
+If a dependency fails repeatedly, a *circuit breaker* can temporarily stop new calls for a cooldown period and probe recovery safely. This helps when repeated failures waste resources, though thresholds, open durations, and metrics must reflect real behavior. It does not replace timeouts or proper state design.
 
-*Graceful degradation* là giữ lại phần chức năng có thể phục vụ an toàn. Chẳng hạn, nếu dịch vụ gợi ý sản phẩm lỗi, trang sản phẩm vẫn có thể hiển thị mà không có gợi ý. Ngược lại, nếu không xác minh được thanh toán, **không được mặc định coi thanh toán thành công** để tiếp tục giao hàng.
+*Graceful degradation* means preserving the portion of functionality that can still be served safely. For instance, if the product recommendation service fails, the product page can still render without recommendations. Conversely, if payment cannot be verified, **you must not assume payment succeeded** and proceed to ship.
 
-Quy tắc quyết định là: chức năng nào mang tính bổ trợ có thể bỏ qua, và chức năng nào bắt buộc phải thành công để bảo vệ bất biến nghiệp vụ?
+The decision rule is: which auxiliary features can be skipped, and which features must succeed to protect business invariants?
 
-## 7. Retry: phục hồi lỗi tạm thời nhưng không nhân đôi tác dụng phụ
+## 7. Retry: Recovering from Transient Errors Without Duplicating Side Effects
 
-Retry có ích khi lỗi có khả năng thoáng qua, như quá tải ngắn hạn hoặc kết nối bị gián đoạn. Tuy nhiên, mỗi lần thử lại tăng tải lên phụ thuộc đang gặp sự cố. Retry thiếu giới hạn có thể tạo “bão retry”, khiến một lỗi nhỏ trở thành lỗi lan rộng.
+Retries help when errors are likely transient, such as brief overload or momentary network drops. However, each retry adds load to an already struggling dependency. Unbounded retries can trigger a "retry storm," turning a minor glitch into cascading failure.
 
-Một chính sách retry có trách nhiệm cần xác định:
+A responsible retry policy must define:
 
-1. **Lỗi nào có thể thử lại:** ví dụ phản hồi quá tải tạm thời; không thử lại đầu vào sai hay lỗi nghiệp vụ chắc chắn.
-2. **Có an toàn khi lặp thao tác không:** truy vấn đọc và yêu cầu tạo thanh toán có tính chất rất khác.
-3. **Số lần và thời gian tối đa:** mỗi tầng không nên tự nhân số lần retry mà không xét tổng ngân sách.
-4. **Khoảng cách giữa các lần:** thường dùng backoff tăng dần và jitter để tránh nhiều client thử lại cùng lúc.
-5. **Kết quả cuối cùng:** nếu hết số lần thử, ghi trạng thái phù hợp, báo lỗi rõ và có cơ chế đối soát khi cần.
+1. **Which errors are retryable:** e.g., temporary overload responses; do not retry bad input or definite business rejections.
+2. **Is repeating the operation safe:** read queries and payment-creation requests have very different properties.
+3. **Maximum attempts and total duration:** layers must not multiply retry counts independently without considering the total budget.
+4. **Delay between attempts:** typically exponential backoff with jitter to prevent clients from retrying in lockstep.
+5. **Final outcome:** once attempts are exhausted, record an appropriate status, report the error clearly, and provide reconciliation when needed.
 
-| Hoạt động | Retry có an toàn? | Lý do |
+| Operation | Is retry safe? | Reason |
 | --- | --- | --- |
-| Đọc dữ liệu không gây tác dụng phụ | Thường có, trong ngân sách | Lặp phép đọc thường không tạo thêm giao dịch |
-| Yêu cầu thanh toán mới, không có khóa chống trùng | Không nên retry mù | Kết quả lần đầu có thể đã thành công |
-| Gửi lệnh giữ hàng bằng ID duy nhất được lưu bền vững | Có thể, nếu server hỗ trợ idempotency thật sự | Lần lặp trả về kết quả của yêu cầu ban đầu |
-| Gửi email | Có thể gửi trùng nếu thử lại | Cần quyết định yêu cầu tránh trùng ở mức nghiệp vụ |
-| Lỗi dữ liệu nhập không hợp lệ | Không | Thử lại cùng dữ liệu không giải quyết nguyên nhân |
+| Side-effect-free data read | Usually yes, within budget | Repeating reads generally creates no extra transactions |
+| New payment request without dedup key | Do not blindly retry | The first attempt may have already succeeded |
+| Stock reservation with durably stored unique ID | Possibly, if server truly supports idempotency | Repeats return the original request's outcome |
+| Sending email | May send duplicates on retry | Must decide business tolerance for duplicates |
+| Invalid input error | No | Retrying the same data does not fix the cause |
 
-### Idempotency: lặp lại mà không thực hiện tác dụng phụ lần nữa
+### Idempotency: repeating without re-applying side effects
 
-Một thao tác *idempotent* khi thực hiện lặp với cùng định danh và nội dung yêu cầu có hiệu quả nghiệp vụ như một lần thực hiện. Ví dụ:
+An operation is *idempotent* when repeating it with the same identifier and request content has the same business effect as executing it once. Example:
 
 ```text
 POST /payments
 Idempotency-Key: checkout-8fa2
 Amount: 200000 VND
 
-Lần 1: xử lý thanh toán và lưu kết quả cho khóa checkout-8fa2
-Lần 2: nhận lại cùng khóa + cùng nội dung -> trả kết quả đã ghi
-Lần 3: cùng khóa nhưng số tiền khác -> từ chối xung đột
+Attempt 1: process payment and store result for key checkout-8fa2
+Attempt 2: receive same key + same payload -> return stored result
+Attempt 3: same key but different amount -> reject conflict
 ```
 
-Để bảo đảm tính chất này trong nhiều instance, khóa idempotency, trạng thái và kết quả phải được lưu **bền vững** ở phía xử lý, với ràng buộc duy nhất và thao tác nguyên tử phù hợp. Chỉ kiểm tra `if (seenIds.contains(id))` ở bộ nhớ từng máy là không đủ.
+To guarantee this property across multiple instances, the idempotency key, status, and result must be stored **durably** on the processing side, with unique constraints and atomic operations. Checking `if (seenIds.contains(id))` in per-instance memory alone is insufficient.
 
-Idempotency cần được thiết kế từ đầu đến cuối khi thao tác tác động hệ thống khác: bên gọi có thể lặp, mạng có thể mất phản hồi, hàng đợi có thể phát lại và bên nhận cần nhận diện thông điệp đã xử lý. “Exactly once” theo nghĩa không thể có bất kỳ lần xử lý lặp nào giữa các hệ thống thường không phải điều có thể giả định chỉ nhờ dùng message broker.
+Idempotency must be designed end-to-end when operations affect other systems: callers can retry, networks can drop responses, queues can redeliver, and receivers must recognize already-processed messages. "Exactly once" in the sense that duplicate delivery across systems is impossible usually cannot be assumed merely by using a message broker.
 
-## 8. Nhất quán khi công việc vượt qua nhiều hệ thống
+## 8. Consistency When Work Spans Multiple Systems
 
-### Vấn đề gửi sự kiện sau khi lưu dữ liệu
+### The problem of publishing events after saving data
 
-Xét đoạn xử lý:
+Consider these steps:
 
 ```text
-1. COMMIT đơn hàng vào database
-2. Publish OrderCreated lên message broker
+1. COMMIT order to database
+2. Publish OrderCreated to message broker
 ```
 
-Nếu tiến trình dừng sau bước 1, đơn hàng đã tồn tại nhưng sự kiện không được gửi. Đảo thứ tự cũng không giải quyết được: nếu gửi sự kiện trước rồi lưu đơn hàng thất bại, bên nhận có thể xử lý một đơn chưa tồn tại.
+If the process crashes after step 1, the order exists yet no event is published. Reversing the order does not solve it either: if the event is published first and saving the order fails, consumers may process a non-existent order.
 
 ### Transactional outbox
 
-Một lựa chọn thường dùng là lưu bản ghi nghiệp vụ và bản ghi thông điệp vào **cùng một transaction trong một database**:
+A common option is saving the business record and the message record in the **same transaction in one database**:
 
 ```text
-Transaction database:
+Database transaction:
   +-- INSERT orders (...)
   +-- INSERT outbox_messages (event_id, payload, status)
   +-- COMMIT
 
-Worker độc lập:
-  +-- Đọc thông điệp chưa gửi
-  +-- Gửi sang broker
-  +-- Đánh dấu đã gửi
+Independent worker:
+  +-- Read unsent messages
+  +-- Send to broker
+  +-- Mark as sent
 
 Consumer:
-  +-- Dùng event_id để nhận diện xử lý lặp
-  +-- Cập nhật dữ liệu của mình
+  +-- Use event_id to detect duplicate processing
+  +-- Update its own data
 ```
 
-Nhờ transaction, hoặc cả đơn hàng và sự kiện chờ gửi cùng được lưu, hoặc cả hai cùng không được lưu. Worker có thể gửi lại khi gặp lỗi. Nhưng nếu broker đã nhận sự kiện rồi worker hỏng trước khi đánh dấu đã gửi, sự kiện **có thể được gửi lần nữa**. Vì thế consumer vẫn cần xử lý trùng an toàn.
+Thanks to the transaction, either both the order and the pending event are saved, or neither is. The worker can resend on error. Yet if the broker receives the event and the worker crashes before marking it sent, the event **may be sent again**. Therefore, consumers still need safe deduplication.
 
-Outbox tăng độ tin cậy nhưng thêm công việc: worker, theo dõi backlog, retry, xử lý thông điệp lỗi và dọn dữ liệu theo chính sách lưu giữ. Chỉ nên đưa cơ chế này vào khi có nhu cầu thực sự bảo đảm liên kết giữa cập nhật dữ liệu và phát thông điệp.
+Outbox improves reliability but adds operational work: workers, backlog monitoring, retries, dead-letter handling, and cleanup per retention policy. Introduce it only when there is a real need to tie data updates to event publication.
 
-### Quy trình nhiều bước và bù trừ
+### Multi-step workflows and compensation
 
-Khi một giao dịch nghiệp vụ trải qua nhiều dịch vụ độc lập, ta không thể mặc nhiên dùng một transaction database để rollback toàn bộ. Có thể mô hình hóa quy trình với các trạng thái trung gian và hành động bù trừ (*compensation*):
+When a business transaction spans multiple independent services, you cannot simply use one database transaction to roll back everything. You can model the workflow with intermediate states and *compensation* actions:
 
 ```text
 ORDER_CREATED
@@ -381,32 +381,32 @@ ORDER_CREATED
     v
 STOCK_RESERVED
     |
-    +-- Thanh toán thành công --> PAID --> FULFILLMENT_READY
+    +-- Payment succeeded --> PAID --> FULFILLMENT_READY
     |
-    +-- Thanh toán bị từ chối --> RELEASE_STOCK --> CANCELED
+    +-- Payment declined --> RELEASE_STOCK --> CANCELED
     |
-    +-- Kết quả chưa rõ --> PAYMENT_PENDING_RECONCILIATION
+    +-- Outcome unclear --> PAYMENT_PENDING_RECONCILIATION
 ```
 
-Đây là một phác thảo của quy trình kiểu *Saga*. Bù trừ không phải phép “quay ngược thời gian”: việc hoàn tiền có thể thất bại hoặc bị trì hoãn, và gửi email đã tới khách hàng thì không thể thu hồi. Quy trình phải lưu đủ trạng thái để tiếp tục, thử lại có kiểm soát và đối soát khi cần.
+This outlines a *Saga*-style workflow. Compensation is not "turning back time": refunds can fail or be delayed, and an email delivered to a customer cannot be recalled. The workflow must persist enough state to resume, retry under control, and reconcile when needed.
 
-**Nhất quán cuối cùng** (*eventual consistency*) là chấp nhận một số thành phần cập nhật lệch thời điểm nhưng hội tụ về trạng thái đúng theo cơ chế đồng bộ. Điều này không cho phép vi phạm mọi bất biến: các ràng buộc quan trọng như không bán âm tồn kho hoặc không ghi nhận thanh toán khi chưa xác thực vẫn cần được bảo vệ tại điểm sở hữu dữ liệu.
+**Eventual consistency** accepts that some components update at different times while converging toward a valid state via synchronization mechanisms. This does not permit violating every invariant: critical constraints such as never overselling stock or never marking an unverified payment as paid must still be enforced at the data owner.
 
-## 9. Chuyển trạng thái rõ ràng để chặn sai lệch nghiệp vụ
+## 9. Explicit State Transitions to Block Business Drift
 
-Với quy trình đơn hàng, hãy định nghĩa những chuyển trạng thái được phép. Ví dụ:
+For an order workflow, define allowed state transitions. Example:
 
-| Trạng thái hiện tại | Sự kiện hợp lệ | Trạng thái tiếp theo |
+| Current state | Valid event | Next state |
 | --- | --- | --- |
-| `CREATED` | Giữ hàng thành công | `STOCK_RESERVED` |
-| `STOCK_RESERVED` | Thanh toán được xác nhận | `PAID` |
-| `STOCK_RESERVED` | Thanh toán bị từ chối | `CANCEL_PENDING_RELEASE` |
-| `CANCEL_PENDING_RELEASE` | Giải phóng hàng thành công | `CANCELED` |
-| `PAID` | Bàn giao cho vận chuyển thành công | `FULFILLING` |
+| `CREATED` | Stock reserved successfully | `STOCK_RESERVED` |
+| `STOCK_RESERVED` | Payment confirmed | `PAID` |
+| `STOCK_RESERVED` | Payment declined | `CANCEL_PENDING_RELEASE` |
+| `CANCEL_PENDING_RELEASE` | Stock released successfully | `CANCELED` |
+| `PAID` | Handed off to shipping successfully | `FULFILLING` |
 
-Hệ thống cần từ chối chuyển thẳng `CREATED → FULFILLING` nếu nghiệp vụ bắt buộc giữ hàng và thanh toán trước đó. Trạng thái `CANCEL_PENDING_RELEASE` cho biết đang có công việc bù trừ; ghi ngay `CANCELED` trước khi giải phóng hàng thành công có thể che giấu phần việc chưa hoàn tất.
+The system must reject jumping directly from `CREATED → FULFILLING` if business rules require reservation and payment first. State `CANCEL_PENDING_RELEASE` indicates compensation work is underway; writing `CANCELED` immediately before releasing stock can hide unfinished work.
 
-Khi nhiều worker hoặc nhiều request cùng cố cập nhật một đơn, dùng cơ chế kiểm soát đồng thời như phiên bản bản ghi (*optimistic locking*), update có điều kiện theo trạng thái hoặc transaction với khóa phù hợp. Ví dụ:
+When multiple workers or requests attempt to update the same order concurrently, use concurrency controls like record versioning (*optimistic locking*), state-conditional updates, or transactions with appropriate locks. Example:
 
 ```sql
 UPDATE orders
@@ -416,28 +416,28 @@ WHERE id = :order_id
   AND version = :expected_version;
 ```
 
-Chỉ số dòng cập nhật bằng 1 cho thấy điều kiện chuyển trạng thái đã khớp. Nếu bằng 0, cần đọc lại và xác định đó là yêu cầu lặp, xung đột hay trạng thái không hợp lệ. Đây là mô tả logic: cú pháp tham số `:order_id` phụ thuộc công cụ truy cập database.
+Only an updated row count of 1 confirms the transition condition matched. If it is 0, re-read and determine whether it was a duplicate request, conflict, or invalid state. This is a logical illustration: parameter syntax like `:order_id` depends on the database access library.
 
-Không nên sửa trạng thái chỉ bằng lệnh cập nhật không điều kiện từ dữ liệu client gửi lên. Client có thể giữ phiên bản cũ hoặc gửi yêu cầu hai lần, trong khi trạng thái thật đã thay đổi.
+Do not overwrite state with unconditional updates using values sent by the client. A client may hold an old version or send the request twice after the real state has moved on.
 
-## 10. Quan sát và kiểm thử khả năng chịu lỗi
+## 10. Observing and Testing Fault Tolerance
 
-Hành vi khi thành công chỉ là một phần của chất lượng mã. Một hệ thống đáng tin cậy cần được kiểm tra ở các điểm có thể thất bại.
+Success-path behavior is only part of code quality. A reliable system must be tested at points where failure can occur.
 
-### Ma trận tình huống kiểm thử
+### Test scenario matrix
 
-| Điểm gây lỗi | Điều cần xác nhận |
+| Failure point | What to verify |
 | --- | --- |
-| Dữ liệu đặt hàng sai | Không tạo bản ghi hay trừ kho; lỗi trả về rõ ràng |
-| Hai request giữ cùng sản phẩm cuối cùng | Tối đa một request thành công; tồn kho không âm |
-| Một bước trong transaction chuyển tiền thất bại | Không chỉ trừ tài khoản nguồn |
-| Timeout sau khi gửi lệnh thanh toán | Không tự đánh dấu thành công hoặc gửi thanh toán mới thiếu kiểm soát |
-| Gửi thông điệp outbox thất bại | Thông điệp còn được lưu để thử lại |
-| Consumer nhận cùng sự kiện hai lần | Tác dụng phụ nghiệp vụ không nhân đôi |
-| Dịch vụ gợi ý sản phẩm ngừng hoạt động | Các chức năng cốt lõi vẫn hoạt động trong mức tải cho phép |
-| Cạn giới hạn xử lý của dịch vụ phụ | Có từ chối/giảm tải có kiểm soát, không nghẽn toàn bộ ứng dụng |
+| Invalid order data | No records created or stock deducted; clear error returned |
+| Two requests reserving the last item | At most one request succeeds; stock never goes negative |
+| One step in transfer transaction fails | Source account is not debited alone |
+| Timeout after sending payment command | Not marked paid automatically and no uncontrolled duplicate charge sent |
+| Outbox message publishing fails | Message remains stored for retry |
+| Consumer receives same event twice | Business side effects are not duplicated |
+| Product recommendation service goes down | Core features continue operating within acceptable load |
+| Downstream capacity limit exhausted | Controlled rejection/load shedding occurs without stalling the whole app |
 
-Ví dụ kiểm thử hành vi cơ bản cho `StockService` (JUnit 5):
+Basic behavioral test example for `StockService` (JUnit 5):
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -469,68 +469,68 @@ class StockServiceTest {
 }
 ```
 
-Các test này xác minh bất biến trong một luồng. Để đánh giá cạnh tranh, bổ sung kiểm thử đồng thời có phối hợp điểm bắt đầu và xác nhận tổng số lần giữ hàng không vượt số lượng ban đầu. Với lưu trữ thật, dùng test tích hợp trên hệ quản trị thực tế để kiểm tra transaction, độ cô lập, khóa và các ràng buộc; không thể suy luận toàn bộ hành vi cạnh tranh chỉ từ unit test mock.
+These tests verify invariants on a single thread. To evaluate contention, add concurrency tests with a synchronized starting point and verify total reserved quantity never exceeds initial stock. For real storage, use integration tests against an actual DBMS to test transactions, isolation levels, locks, and constraints; concurrency behavior cannot be inferred solely from mock unit tests.
 
-### Log, metric và truy vết
+### Logs, metrics, and tracing
 
-Khi xảy ra lỗi, cần đủ thông tin để xác định công đoạn nào thất bại và liệu nghiệp vụ đã hoàn tất hay chưa:
+When failures happen, you need enough information to identify which stage failed and whether the business operation completed:
 
-- Gắn `requestId`, `orderId`, `eventId` hoặc correlation ID phù hợp giữa các tầng.
-- Theo dõi tỷ lệ timeout, lỗi theo phụ thuộc, số retry, độ dài hàng đợi, số thông điệp outbox chưa gửi và thời gian xử lý.
-- Ghi trạng thái nghiệp vụ trước và sau chuyển đổi quan trọng, cùng nguyên nhân từ chối.
-- Đặt cảnh báo cho tồn đọng hoặc bất biến bị vi phạm; đừng chỉ đếm lỗi HTTP 500.
+- Propagate `requestId`, `orderId`, `eventId`, or an appropriate correlation ID across layers.
+- Track timeout rates, error rates per dependency, retry counts, queue depth, unsent outbox messages, and processing latency.
+- Record business state before and after key transitions, along with rejection reasons.
+- Alert on backlogs or invariant violations; do not only count HTTP 500 errors.
 
-Không ghi mật khẩu, mã truy cập, số thẻ thanh toán hay dữ liệu nhạy cảm vào log. Cũng không cần log cùng một ngoại lệ đầy đủ ở mọi tầng: chọn nơi xử lý hoặc ranh giới thích hợp để ghi, giữ correlation ID và nguyên nhân gốc để tránh nhiễu.
+Never log passwords, access tokens, payment card numbers, or sensitive personal data. Nor do you need to log the full exception at every layer: choose the appropriate handler or boundary to log, preserving the correlation ID and root cause to avoid noise.
 
-## 11. Những cách sửa lỗi tưởng đúng nhưng làm hệ thống kém tin cậy
+## 11. Seemingly Helpful Fixes That Reduce Reliability
 
-**Bắt `Exception` rồi trả kết quả mặc định “thành công”.** Đây là cách che giấu lỗi và làm sai trạng thái. Chỉ dùng fallback nếu giá trị thay thế được nghiệp vụ cho phép và người gọi có thể hiểu ý nghĩa của nó.
+**Catching `Exception` and returning a default "success".** This hides failures and corrupts state. Use fallbacks only when the substitute value is permitted by business rules and callers understand its meaning.
 
-**Retry mọi lỗi vô thời hạn.** Điều này tăng tải, che giấu lỗi lập trình và có thể nhân đôi tác dụng phụ. Chọn lỗi có khả năng phục hồi, ngân sách và khóa chống trùng phù hợp.
+**Retrying every error indefinitely.** This increases load, masks bugs, and can duplicate side effects. Choose recoverable errors, retry budgets, and deduplication keys carefully.
 
-**Gọi HTTP ngoài trong transaction dài.** Trong lúc chờ mạng, transaction có thể giữ khóa và connection, gây tác động dây chuyền. Tách bước ngoài thành trạng thái và luồng phối hợp riêng khi cần.
+**Making external HTTP calls inside long transactions.** While waiting on the network, the transaction can hold locks and connections, causing cascading impact. Separate external steps into explicit states and coordination workflows when needed.
 
-**Chỉ kiểm tra điều kiện trong Java rồi tin rằng dữ liệu luôn đúng.** Với nhiều tiến trình, bất biến phải được bảo vệ tại điểm chung sở hữu dữ liệu bằng câu lệnh nguyên tử, khóa, transaction hoặc ràng buộc database.
+**Checking conditions only in Java and trusting data stays valid.** Across multiple processes, invariants must be enforced at the shared data owner via atomic statements, locks, transactions, or database constraints.
 
-**Giả định “gửi một lần” nghĩa là “xử lý một lần”.** Khi kết nối mất sau khi phía nhận đã xử lý, phía gửi có thể gửi lại. Cần thiết kế idempotency cho thao tác có tác dụng phụ.
+**Assuming "send once" means "process once."** When connections drop after the receiver has processed a request, the sender may resend. Design idempotency for operations with side effects.
 
-**Đánh đồng timeout với thất bại chắc chắn.** Với thanh toán hay chuyển tiền, kết quả có thể chưa xác định. Cần trạng thái đối soát thay vì tự động thực hiện lại.
+**Equating timeout with definite failure.** For payments or transfers, the outcome may be undetermined. Use a reconciliation state instead of automatically retrying as new.
 
-**Đồng bộ mọi dữ liệu bằng mọi giá.** Không phải mọi phép cập nhật đều cần transaction phân tán. Cần xác định dữ liệu nào phải nhất quán tức thời và dữ liệu nào được cập nhật muộn theo quy tắc rõ ràng.
+**Synchronizing all data at all costs.** Not every update requires distributed transactions. Identify which data must be immediately consistent and which can converge eventually under explicit rules.
 
-## 12. Thực hành ra quyết định theo mức độ rủi ro
+## 12. Risk-Based Decision Practice
 
-Khi đánh giá một luồng nghiệp vụ, có thể làm theo trình tự:
+When evaluating a business flow, follow this sequence:
 
-1. **Liệt kê tác dụng phụ:** ghi database, giữ hàng, thu tiền, gửi sự kiện, thông báo.
-2. **Viết bất biến:** điều gì không được xảy ra dù có lỗi giữa chừng.
-3. **Đánh dấu ranh giới:** thao tác nào chung transaction; phụ thuộc nào là HTTP hoặc message broker; thành phần nào có thể chậm hay ngừng hoạt động.
-4. **Chọn cơ chế tối thiểu phù hợp:** validate, đồng bộ/cập nhật nguyên tử, transaction, timeout, giới hạn tải, trạng thái trung gian, idempotency.
-5. **Định nghĩa cách khôi phục:** retry khi an toàn, đối soát khi kết quả chưa rõ, bù trừ khi một bước đã cam kết ở hệ thống khác.
-6. **Kiểm thử theo điểm gây lỗi:** tiêm lỗi vào từng bước và xác minh bất biến, phản hồi, log và khả năng tiếp tục xử lý.
+1. **List side effects:** database writes, stock reservations, payments, events, notifications.
+2. **Write down invariants:** what must never happen even if something fails mid-way.
+3. **Mark boundaries:** which operations share a transaction; which dependencies are HTTP or message brokers; which components can slow down or go offline.
+4. **Pick the minimal suitable safeguards:** validation, synchronization/atomic updates, transactions, timeouts, load limits, intermediate states, idempotency.
+5. **Define recovery:** safe retries, reconciliation for unclear outcomes, compensation when an external step already committed.
+6. **Test at failure points:** inject faults at each step and verify invariants, responses, logs, and resumability.
 
-Không phải ứng dụng nhỏ nào cũng cần circuit breaker, Saga hay outbox. Nếu cập nhật chỉ nằm trong một database, transaction và bất biến rõ ràng có thể giải quyết phần lớn vấn đề. Nếu có nhiều dịch vụ bên ngoài hoặc cần bảo đảm sự kiện đi cùng dữ liệu, những cơ chế phức tạp hơn có thể mang lại giá trị. **Độ phức tạp của cơ chế phải tương xứng với rủi ro và hậu quả của lỗi.**
+Not every small app needs circuit breakers, Sagas, or outbox tables. If updates live within a single database, transactions and clear invariants may solve most issues. When multiple external services are involved or events must stay consistent with data updates, heavier mechanisms can pay off. **The complexity of the mechanism must match the risk and impact of failure.**
 
-### Câu hỏi vận dụng
+### Applied questions
 
-**Tình huống A:** API tạo đơn ghi đơn hàng thành công nhưng email xác nhận thất bại. Yêu cầu nghiệp vụ chỉ bắt buộc lưu đơn; email có thể gửi muộn. Bạn sẽ giữ email trong luồng đồng bộ hay chuyển sang cơ chế có khả năng gửi lại? Nếu chuyển, nơi nào lưu công việc chưa gửi và làm sao tránh gửi trùng ngoài ý muốn?
+**Scenario A:** The order-creation API saves the order successfully, but the confirmation email fails. Business rules only require saving the order; the email can be sent later. Will you keep email in the synchronous flow or move it to a retryable mechanism? If moved, where is unsent work stored and how do you avoid unintended duplicate emails?
 
-**Tình huống B:** Người dùng nhấn “Thanh toán” hai lần. Lần đầu timeout, lần thứ hai trả thành công. Bạn có bằng chứng chắc chắn lần đầu chưa thu tiền không? Cần lưu và truyền định danh nào để tra cứu, đối soát và chống thu hai lần?
+**Scenario B:** A user clicks "Pay" twice. The first attempt times out; the second returns success. Do you have definite proof the first did not charge? Which identifiers must be stored and transmitted to query, reconcile, and prevent double charging?
 
-**Tình huống C:** Hai server cùng đọc “còn một sản phẩm”, rồi đều chấp nhận giữ hàng. Vì sao `synchronized` trên từng server không đủ? Bạn sẽ dùng câu lệnh cập nhật có điều kiện hoặc cơ chế đồng thời nào tại điểm lưu dữ liệu chung?
+**Scenario C:** Two servers simultaneously read "1 item left," and both accept reservations. Why is `synchronized` on each server insufficient? Which conditional update or concurrency control would you use at the shared data store?
 
-**Tình huống D:** Dịch vụ gợi ý sản phẩm trả lỗi liên tục. Khi nào có thể ẩn vùng gợi ý, khi nào cần giới hạn số request tới phụ thuộc, và chỉ số nào cho thấy lỗi đã lan sang chức năng đặt hàng?
+**Scenario D:** The recommendation service returns errors continuously. When can the recommendation block be hidden, when should requests to the dependency be limited, and which metrics show the fault is propagating to order placement?
 
-Với mỗi tình huống, hãy phác thảo trạng thái trước, tác dụng phụ đã hoàn tất, điểm lỗi và trạng thái chấp nhận được sau lỗi. Cách trả lời cần dựa trên bất biến nghiệp vụ và bằng chứng về rủi ro, thay vì chọn một design pattern theo thói quen.
+For each scenario, outline the prior state, completed side effects, failure point, and acceptable post-failure state. Answers should rest on business invariants and risk evidence rather than picking a design pattern by habit.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Để mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi, cần làm rõ **phần nào được phép thất bại**, **phần nào bắt buộc giữ nhất quán** và **cách hệ thống tiếp tục khi kết quả chưa chắc chắn**.
+To make source code reliable, understandable, and easy to change, clarify **what is allowed to fail**, **what must remain consistent**, and **how the system proceeds when outcomes are uncertain**.
 
-- Ngăn lỗi lan rộng bằng ranh giới rõ, timeout, giới hạn tải và suy giảm chức năng an toàn.
-- Giữ trạng thái nhất quán bằng bất biến, thao tác nguyên tử, transaction và chuyển trạng thái hợp lệ.
-- Dùng retry có giới hạn và idempotency cho thao tác có thể được gửi lặp.
-- Với nhiều hệ thống, thiết kế trạng thái trung gian, cơ chế đối soát và phát lại an toàn; transaction của một database không thể bảo đảm cho mọi tác dụng phụ bên ngoài.
-- Kiểm thử các điểm thất bại và trường hợp cạnh tranh, bởi “chạy đúng khi mọi thứ đều hoạt động” chưa đủ để đánh giá độ tin cậy.
+- Prevent failure propagation with clear boundaries, timeouts, load limits, and safe graceful degradation.
+- Keep state consistent with invariants, atomic operations, transactions, and valid state transitions.
+- Use bounded retries and idempotency for operations that may be resent.
+- Across multiple systems, design intermediate states, reconciliation, and safe replay; a single database transaction cannot cover all external side effects.
+- Test failure points and contention cases, because "working when everything succeeds" is not enough to judge reliability.
 
-Thiết kế tốt giúp một lỗi nhỏ **dừng lại ở đúng ranh giới của nó** và để lại trạng thái mà hệ thống có thể giải thích, kiểm chứng và phục hồi.
+Good design stops a small fault **right at its boundary** and leaves behind a state the system can explain, verify, and recover from.

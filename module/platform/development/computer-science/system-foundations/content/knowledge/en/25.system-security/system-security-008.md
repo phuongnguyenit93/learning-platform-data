@@ -1,40 +1,40 @@
-# Tranh chấp TOCTOU và thao tác với tài nguyên không đáng tin
+# TOCTOU Races and Operating on Untrusted Resources
 
-Một chương trình thường phải kiểm tra tài nguyên trước khi sử dụng: xác minh file có tồn tại, người dùng có quyền ghi, đường dẫn nằm trong thư mục cho phép, process còn sống, bản ghi vẫn ở trạng thái hợp lệ hoặc địa chỉ mạng thuộc danh sách tin cậy. Nguy hiểm xuất hiện khi trạng thái được kiểm tra có thể thay đổi trước lúc chương trình thật sự sử dụng tài nguyên.
+A program often needs to check a resource before using it: verifying that a file exists, the user has write permission, a path lies within an allowed directory, a process is still alive, a record remains in a valid state, or a network address belongs to a trusted list. Danger arises when the checked state can change before the program actually uses the resource.
 
-Lỗi này gọi là **TOCTOU (Time Of Check To Time Of Use)**: trạng thái hoặc danh tính tài nguyên tại thời điểm kiểm tra khác với trạng thái hoặc tài nguyên tại thời điểm sử dụng. Kẻ tấn công có thể thay file bằng symbolic link, đổi directory entry, thay DNS record, giành một PID vừa được tái sử dụng hoặc cập nhật bản ghi giữa hai thao tác.
+This bug is called **TOCTOU (Time Of Check To Time Of Use)**: the state or identity of a resource at check time differs from the state or resource at use time. An attacker can replace a file with a symbolic link, swap a directory entry, alter a DNS record, claim a newly reused PID, or update a record between the two operations.
 
-TOCTOU là một dạng race condition. Lỗi không nhất thiết cần nhiều thread trong cùng chương trình: một process khác, user khác, job nền, client mạng hoặc thành phần quản trị có thể thay đổi trạng thái dùng chung đúng vào khoảng thời gian giữa check và use.
+TOCTOU is a form of race condition. The bug does not necessarily require multiple threads inside the same program: another process, another user, a background job, a network client, or an administrative component can alter shared state right in the window between check and use.
 
-Bài học quan trọng là **kiểm tra một tên hoặc một trạng thái rồi dùng lại tên đó không bảo đảm bạn đang sử dụng chính tài nguyên đã kiểm tra**. Thiết kế an toàn cần gắn thao tác kiểm tra với một handle hoặc một giao dịch ổn định, dùng API nguyên tử khi có thể và giới hạn khả năng thay đổi tài nguyên trong suốt thời gian xử lý.
+The key lesson is that **checking a name or state and then reusing that name does not guarantee you are using the same resource you checked**. Secure design must bind the check to a stable handle or transaction, use atomic APIs where possible, and restrict the ability to modify the resource throughout processing.
 
-## 1. TOCTOU là gì?
+## 1. What Is TOCTOU?
 
-Một thao tác có thể được chia thành hai bước:
+An operation can be split into two steps:
 
-1. **Check:** xác minh điều kiện bảo mật hoặc tính hợp lệ.
-2. **Use:** thực hiện hành động dựa trên kết quả kiểm tra.
+1. **Check:** verify a security condition or validity.
+2. **Use:** perform an action based on the check result.
 
-Nếu trạng thái có thể bị thay đổi giữa hai bước, kết quả check có thể không còn đúng khi use xảy ra.
+If state can be changed between the two steps, the check result may no longer hold when the use occurs.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Ứng dụng
-    participant R as Tài nguyên dùng chung
-    participant X as Tiến trình khác
-    A->>R: Check: stat(path), kiểm tra quyền
-    R-->>A: File hợp lệ
-    Note over A,R: Khoảng thời gian TOCTOU
-    X->>R: Thay directory entry bằng symlink
-    A->>R: Use: open(path) rồi ghi
-    R-->>A: Mở nhầm đối tượng
+    participant A as Application
+    participant R as Shared resource
+    participant X as Another process
+    A->>R: Check: stat(path), verify permissions
+    R-->>A: Valid file
+    Note over A,R: TOCTOU window
+    X->>R: Replace directory entry with symlink
+    A->>R: Use: open(path) then write
+    R-->>A: Opens wrong object
 ~~~
 
-Khoảng thời gian giữa check và use đôi khi chỉ vài micro giây, nhưng một tiến trình khác có thể lặp thao tác thay thế liên tục để tăng xác suất thắng race. Tốc độ nhỏ không làm lỗi biến mất.
+The window between check and use is sometimes only a few microseconds, yet another process can repeat the replacement continuously to increase its odds of winning the race. A small window does not eliminate the bug.
 
-### Ví dụ đơn giản
+### Simple Example
 
-Một chương trình kiểm tra file có thể ghi rồi mở lại bằng đường dẫn:
+A program checks whether a file is writable and then reopens it by path:
 
 ~~~c
 if (access(path, W_OK) == 0) {
@@ -46,102 +46,102 @@ if (access(path, W_OK) == 0) {
 }
 ~~~
 
-Giả sử tại thời điểm kiểm tra, đường dẫn trỏ đến file tạm hợp lệ. Ngay sau đó, attacker thay file đó bằng symbolic link trỏ đến một file nhạy cảm mà tiến trình có quyền ghi. Lệnh mở file phân giải đường dẫn lại và có thể mở file khác. Cờ O_TRUNC còn làm file đích bị cắt ngắn ngay khi mở thành công.
+Suppose at check time the path points to a valid temporary file. Immediately afterward, an attacker replaces that file with a symbolic link pointing to a sensitive file the process has permission to write. The open call re-resolves the path and can open the other file. The `O_TRUNC` flag also truncates the target file immediately upon opening.
 
-Kết quả kiểm tra quyền của đối tượng thứ nhất không bảo vệ thao tác trên đối tượng thứ hai.
+The permission check result on the first object does not protect the operation on the second object.
 
-### Điều kiện để có TOCTOU
+### Conditions for TOCTOU
 
-- Có ít nhất hai thao tác tách rời: check và use.
-- Cả hai thao tác dựa vào tên, ID hoặc trạng thái có thể thay đổi.
-- Có tác nhân khác có khả năng thay đổi trạng thái trong khoảng giữa.
-- Chương trình không giữ được một tham chiếu ổn định hoặc không thực hiện check và use nguyên tử.
+- There are at least two separate operations: check and use.
+- Both operations rely on a mutable name, ID, or state.
+- Another actor has the ability to alter that state in the interval between them.
+- The program does not hold a stable reference or does not perform check and use atomically.
 
-Nếu tài nguyên không thể thay đổi trong khoảng thời gian đó, hoặc check và use nằm trong cùng một thao tác nguyên tử được hệ thống bảo đảm, race này không hình thành theo cách trên.
+If the resource cannot change during that interval, or check and use are combined into a single atomic operation guaranteed by the system, this race does not form in that manner.
 
-## 2. Vì sao kiểm tra đường dẫn rồi mở lại là nguy hiểm?
+## 2. Why Checking a Path and Reopening It Is Dangerous
 
-Trong filesystem, đường dẫn là một chuỗi tên được phân giải qua nhiều directory entry. Nó không phải định danh bất biến của file.
+In a filesystem, a path is a sequence of names resolved through multiple directory entries. It is not an immutable identifier of a file.
 
-Ví dụ đường dẫn:
+Example path:
 
 ~~~text
 /srv/app/uploads/report.txt
 ~~~
 
-Kernel lần lượt tìm các thành phần thư mục rồi tìm entry cuối cùng. Một tiến trình có quyền sửa thư mục có thể đổi entry report.txt, thay một thành phần đường dẫn bằng symbolic link hoặc rename thư mục trong khi ứng dụng đang xử lý.
+The kernel sequentially looks up each directory component and then the final entry. A process with write permission on a directory can swap the `report.txt` entry, replace a path component with a symbolic link, or rename a directory while the application is processing.
 
-### Symbolic link race
+### Symbolic Link Race
 
-Symbolic link chứa một đường dẫn khác. Khi chương trình mở symlink thông thường, kernel tiếp tục phân giải đường dẫn đích.
+A symbolic link contains another path. When a program opens a symlink normally, the kernel continues resolving the target path.
 
-Một tình huống điển hình:
+A typical scenario:
 
-1. Ứng dụng gọi lstat() để xác nhận report.txt là file thường.
-2. Attacker xóa hoặc đổi tên entry đó.
-3. Attacker tạo symlink cùng tên trỏ đến file khác.
-4. Ứng dụng gọi open("report.txt", ...).
-5. Kernel phân giải symlink mới.
+1. The application calls `lstat()` to confirm `report.txt` is a regular file.
+2. The attacker deletes or renames that entry.
+3. The attacker creates a symlink of the same name pointing to another file.
+4. The application calls `open("report.txt", ...)`.
+5. The kernel resolves the new symlink.
 
-lstat() đã kiểm tra đúng entry ở thời điểm check, nhưng không khóa entry đó cho lần mở sau.
+`lstat()` checked the right entry at check time, yet did not lock that entry for the subsequent open.
 
-### Kiểm tra canonical path cũng có thể bị race
+### Checking a Canonical Path Can Also Race
 
-Một cách thường gặp là gọi realpath() để chuẩn hóa đường dẫn, xác nhận kết quả nằm trong thư mục cho phép rồi mở lại chuỗi đường dẫn. Nếu attacker có thể thay đổi directory entry hoặc symlink sau realpath(), lần mở sau có thể đi đến đối tượng khác.
+A common pattern calls `realpath()` to normalize a path, confirms the result lies within an allowed directory, and then reopens the path string. If an attacker can alter a directory entry or symlink after `realpath()`, the subsequent open can reach a different object.
 
-Canonicalization giúp phát hiện một số path traversal, nhưng tự nó không giữ nguyên danh tính đối tượng. Không nên coi chuỗi đường dẫn đã chuẩn hóa là một handle bảo đảm an toàn.
+Canonicalization helps catch certain path traversals, yet by itself does not preserve object identity. A normalized path string should not be treated as a handle guaranteeing safety.
 
-### Kiểm tra quyền bằng access()
+### Checking Permissions with `access()`
 
-access() kiểm tra quyền theo danh tính thực (real UID/GID) trong khi thao tác mở file thông thường thường dùng effective credentials. Ngoài khác biệt về danh tính, access() và open() vẫn là hai lần phân giải/kiểm tra tách rời. Vì vậy, mẫu access() rồi open() vừa có thể kiểm tra sai ngữ cảnh quyền, vừa tạo TOCTOU.
+`access()` checks permissions using the real identity (real UID/GID), whereas ordinary file opens generally use effective credentials. Aside from the identity difference, `access()` and `open()` are still two separate resolution/check steps. Thus, the `access()`-then-`open()` pattern both can check the wrong privilege context and creates a TOCTOU race.
 
-Hãy thử trực tiếp thao tác cần làm và xử lý lỗi từ thao tác đó. Nếu cần kiểm tra thuộc tính của đối tượng đã mở, hãy dùng fstat() trên descriptor vừa nhận.
+Attempt the needed operation directly and handle errors from that operation. If attributes of the opened object need checking, use `fstat()` on the returned descriptor.
 
-## 3. Tác động bảo mật
+## 3. Security Impact
 
-TOCTOU có thể ảnh hưởng nhiều thuộc tính an toàn:
+TOCTOU can affect multiple security properties:
 
-| Thuộc tính | Tác động có thể xảy ra |
+| Property | Possible Impact |
 |---|---|
-| Integrity | Ghi đè cấu hình, binary, dữ liệu hoặc file của người dùng khác. |
-| Confidentiality | Đọc file nhạy cảm thay vì file được phép. |
-| Availability | Cắt ngắn, xóa, thay thế hoặc khóa tài nguyên quan trọng. |
-| Authorization | Vượt qua kiểm tra quyền vì đối tượng tại thời điểm use khác đối tượng đã được kiểm tra. |
-| Isolation | Tác động sang thư mục, tenant, container hoặc process khác. |
+| Integrity | Overwriting configurations, binaries, data, or another user's files. |
+| Confidentiality | Reading sensitive files instead of the permitted file. |
+| Availability | Truncating, deleting, replacing, or locking critical resources. |
+| Authorization | Bypassing permission checks because the object at use time differs from the checked object. |
+| Isolation | Crossing into another directory, tenant, container, or process. |
 
-Mức độ ảnh hưởng phụ thuộc quyền của tiến trình. Một service chạy với quyền cao nhưng xử lý đường dẫn do người dùng kiểm soát có thể biến lỗi race nhỏ thành ghi file tùy ý với quyền service.
+Severity depends on the process's privileges. A highly privileged service handling user-controlled paths can turn a small race into arbitrary file writes with the service's privileges.
 
-## 4. Nguyên tắc thiết kế để tránh TOCTOU
+## 4. Design Principles to Avoid TOCTOU
 
-Các nguyên tắc sau giúp giảm khoảng cách giữa kiểm tra và sử dụng:
+The following principles reduce the gap between check and use:
 
-1. **Ưu tiên thao tác nguyên tử:** dùng một syscall hoặc một câu lệnh có điều kiện thay cho check rồi act.
-2. **Giữ handle ổn định:** mở tài nguyên trước, sau đó kiểm tra và sử dụng qua cùng descriptor/handle.
-3. **Neo đường dẫn vào thư mục tin cậy:** dùng directory file descriptor và API tương đối như openat().
-4. **Chặn symlink và path escape:** dùng cờ phù hợp như O_NOFOLLOW hoặc openat2() với resolve restrictions.
-5. **Không dùng tên tạm dự đoán được:** tạo file tạm bằng API tạo duy nhất và quyền truy cập riêng tư.
-6. **Giảm quyền ghi của attacker:** đặt thư mục staging ở chế độ riêng tư và chỉ cho đúng thành phần sửa đổi.
-7. **Giữ nội dung ổn định:** nếu nội dung có thể bị sửa sau khi mở, dùng lock có giao thức, snapshot hoặc bản sao riêng để validate và process cùng một dữ liệu.
-8. **Kiểm tra lại tại ranh giới tin cậy:** sau khi mở hoặc nhận handle, xác minh loại đối tượng, owner, mode, kích thước và chính sách cần thiết.
-9. **Không nhầm atomicity với durability:** thao tác đổi tên nguyên tử không tự bảo đảm dữ liệu đã bền vững sau mất điện.
-10. **Thiết kế lỗi có chủ đích:** khi phát hiện trạng thái thay đổi hoặc không thể giữ điều kiện, từ chối thao tác an toàn thay vì tiếp tục với kết quả check cũ.
+1. **Prefer atomic operations:** use a single syscall or conditional statement instead of check-then-act.
+2. **Hold a stable handle:** open the resource first, then inspect and use via the same descriptor/handle.
+3. **Anchor paths to a trusted directory:** use a directory file descriptor and relative APIs like `openat()`.
+4. **Block symlinks and path escapes:** use appropriate flags such as `O_NOFOLLOW` or `openat2()` with resolve restrictions.
+5. **Never use predictable temporary filenames:** create temp files via unique-creation APIs with private permissions.
+6. **Reduce attacker write access:** place staging directories in private mode writable only by the authorized component.
+7. **Keep contents stable:** if contents can be modified after opening, use coordinated locks, snapshots, or private copies so validation and processing read the exact same data.
+8. **Re-verify at trust boundaries:** after opening or receiving a handle, verify object type, owner, mode, size, and required policy.
+9. **Do not confuse atomicity with durability:** an atomic rename does not automatically guarantee data survives power loss.
+10. **Fail intentionally:** when state changes or conditions cannot be maintained, abort safely rather than continuing with stale check results.
 
-Không có một cờ duy nhất giải quyết mọi dạng TOCTOU. Cần chọn biện pháp theo loại tài nguyên và mô hình đối thủ.
+No single flag solves every form of TOCTOU. Select countermeasures based on resource type and adversary model.
 
-## 5. Mở file trước, kiểm tra trên descriptor sau
+## 5. Open the File First, Check on the Descriptor Afterward
 
-Một hướng tốt là mở đối tượng một lần rồi kiểm tra chính đối tượng được mở:
+A solid approach opens the object once and inspects the opened object itself:
 
-1. Mở file bằng API hạn chế symlink phù hợp.
-2. Nhận file descriptor.
-3. Gọi fstat(fd) để kiểm tra loại file; kiểm tra owner, mode và kích thước nếu policy yêu cầu.
-4. Đọc/ghi qua chính fd, không mở lại đường dẫn.
+1. Open the file using appropriate symlink-restricting APIs.
+2. Receive the file descriptor.
+3. Call `fstat(fd)` to verify file type; check owner, mode, and size if policy requires.
+4. Read/write through that same `fd`; never reopen the path.
 
-fstat() truy vấn object được descriptor tham chiếu, do đó một thay đổi tên trong thư mục không khiến descriptor chuyển sang file khác.
+`fstat()` queries the object referenced by the descriptor, so renaming entries in a directory will not switch the descriptor to a different file.
 
-### Ví dụ C với openat()
+### C Example with `openat()`
 
-Đoạn sau giả định dirfd đã được mở tới thư mục gốc tin cậy, còn name chỉ là một tên entry đơn lẻ, không chứa dấu /:
+The following snippet assumes `dirfd` has already been opened to a trusted root directory, and `name` is a single entry name containing no `/` characters:
 
 ~~~c
 #include <errno.h>
@@ -174,40 +174,40 @@ int open_regular_file_at(int dirfd, const char *name) {
         return -1;
     }
 
-    return fd; /* Caller sở hữu fd và phải close(). */
+    return fd; /* Caller owns fd and must close(). */
 }
 ~~~
 
-Ở đây:
+Here:
 
-- openat() phân giải tên tương đối từ dirfd.
-- O_NOFOLLOW từ chối symlink ở thành phần cuối cùng.
-- O_CLOEXEC tránh vô tình để descriptor lọt sang chương trình mới qua execve().
-- O_NONBLOCK tránh treo khi mở một số loại FIFO trong lúc chưa biết loại file; với file thường, cờ này không làm thay đổi cách đọc thông thường.
-- fstat() kiểm tra chính object đã mở.
+- `openat()` resolves the name relative to `dirfd`.
+- `O_NOFOLLOW` rejects a symlink at the final component.
+- `O_CLOEXEC` avoids accidentally leaking the descriptor to a new program across `execve()`.
+- `O_NONBLOCK` avoids hanging when opening certain FIFOs before the file type is known; for regular files, this flag does not change normal reading behavior.
+- `fstat()` inspects the exact object opened.
 
-Ví dụ này giả định dirfd trỏ tới thư mục do service kiểm soát, nơi user không tin cậy không thể tạo device node hoặc thay đổi policy của thư mục; name chỉ là tên entry đơn lẻ. O_NOFOLLOW không tự chặn symlink ở các thành phần thư mục trung gian của một đường dẫn nhiều cấp. O_NONBLOCK tránh chờ vô hạn khi mở FIFO nhưng không loại bỏ mọi side effect có thể có khi mở device node. Nếu nhận đường dẫn tương đối phức tạp từ nguồn không tin cậy, cần kiểm soát từng thành phần hoặc dùng openat2() với resolve policy phù hợp.
+This example assumes `dirfd` points to a service-controlled directory where untrusted users cannot create device nodes or alter directory policy, and `name` is a single entry name. `O_NOFOLLOW` does not automatically block symlinks in intermediate directory components of a multi-level path. `O_NONBLOCK` avoids blocking indefinitely on FIFOs, yet does not eliminate all side effects of opening device nodes. If accepting multi-segment relative paths from untrusted sources, check each component or use `openat2()` with an appropriate resolve policy.
 
-### Vì sao không mở rồi đóng, sau đó mở lại?
+### Why Not Open, Close, and Reopen?
 
-Nếu chương trình làm:
+If a program does:
 
-1. open() file.
-2. fstat() kiểm tra file.
-3. close().
-4. open() lại cùng path để xử lý.
+1. `open()` file.
+2. `fstat()` to inspect file.
+3. `close()`.
+4. `open()` the same path again to process.
 
-thì bước 4 vẫn có thể mở đối tượng khác. Cần giữ descriptor từ lúc kiểm tra đến hết quá trình sử dụng.
+then step 4 can still open a different object. Keep the descriptor from check time all the way through the end of usage.
 
-### Descriptor cũng có lifetime
+### Descriptors Also Have Lifetimes
 
-Giữ descriptor ổn định chỉ có ích khi ownership của descriptor được quản lý đúng. Nếu thread khác đóng descriptor trong lúc thread hiện tại đang dùng, số FD đó có thể được kernel tái sử dụng cho một socket hoặc file khác. Hãy đồng bộ quyền sở hữu descriptor và không chia sẻ một số nguyên FD trần mà thiếu hợp đồng lifetime.
+Holding a stable descriptor helps only when descriptor ownership is properly managed. If another thread closes the descriptor while the current thread is using it, that FD number can be reused by the kernel for another socket or file. Synchronize descriptor ownership and never share a bare integer FD without a lifetime contract.
 
-## 6. Directory file descriptor và openat()
+## 6. Directory File Descriptors and `openat()`
 
-openat(dirfd, path, ...) cho phép phân giải đường dẫn tương đối từ một directory descriptor. Cách này giúp ứng dụng neo thao tác vào một thư mục đã mở, thay vì phụ thuộc vào current working directory hoặc phân giải một đường dẫn tuyệt đối từ gốc filesystem mỗi lần. Nếu path là đường dẫn tuyệt đối, dirfd bị bỏ qua; thành phần .. cũng có thể đi lên khỏi thư mục neo. Vì vậy, openat() đơn lẻ không phải sandbox cho một path tùy ý.
+`openat(dirfd, path, ...)` resolves a path relative to a directory descriptor. This lets applications anchor operations to an opened directory instead of relying on the current working directory or resolving an absolute path from the filesystem root every time. If `path` is absolute, `dirfd` is ignored; `..` components can also ascend out of the anchored directory. Thus, `openat()` alone is not a sandbox for an arbitrary path.
 
-Ví dụ mở thư mục dữ liệu:
+Example opening a data directory:
 
 ~~~c
 int dirfd = open(
@@ -226,29 +226,29 @@ int filefd = openat(
 );
 ~~~
 
-Directory descriptor tiếp tục tham chiếu đến directory object đã mở ngay cả khi tên đường dẫn của thư mục bị rename. Tuy nhiên, entry bên trong thư mục vẫn có thể thay đổi nếu attacker có quyền ghi vào thư mục đó. Vì vậy, cần kết hợp quyền thư mục, kiểm tra trên descriptor và thao tác nguyên tử.
+A directory descriptor continues referencing the opened directory object even if the directory's path name is renamed. However, entries inside the directory can still change if an attacker has write permission on that directory. Therefore, combine directory permissions, descriptor checks, and atomic operations.
 
-### Walk từng thành phần đường dẫn
+### Walking Each Path Component
 
-Nếu không có openat2(), có thể mở từng thành phần bằng openat() với O_DIRECTORY | O_NOFOLLOW, rồi dùng descriptor của thư mục con làm dirfd cho bước kế tiếp. Mỗi thành phần được kiểm tra và mở trước khi đi sâu hơn.
+When `openat2()` is unavailable, each component can be opened using `openat()` with `O_DIRECTORY | O_NOFOLLOW`, using each subdirectory descriptor as `dirfd` for the next step. Each component is checked and opened before descending further.
 
-Không nên ghép chuỗi dir + "/" + untrusted_path rồi cho rằng nó bị giới hạn trong thư mục gốc. Chuỗi có .., absolute path hoặc symlink có thể làm thao tác thoát khỏi thư mục dự kiến.
+Do not concatenate `dir + "/" + untrusted_path` and assume it stays inside the root directory. Strings with `..`, absolute paths, or symlinks can escape the intended directory.
 
-## 7. openat2() và resolve restrictions trên Linux
+## 7. `openat2()` and Resolve Restrictions on Linux
 
-Linux cung cấp openat2() để kiểm soát cách kernel phân giải đường dẫn. Ứng dụng truyền cấu trúc open_how, trong đó trường resolve có thể giới hạn path traversal.
+Linux provides `openat2()` to control how the kernel resolves paths. The application passes an `open_how` struct whose `resolve` field can constrain path traversal.
 
-Một số cờ quan trọng:
+Important flags:
 
-- RESOLVE_BENEATH: không cho đường dẫn thoát ra ngoài directory descriptor bằng absolute path hoặc ..; symlink không được phép dẫn ra ngoài.
-- RESOLVE_IN_ROOT: xử lý directory descriptor như root tạm thời cho lần phân giải đó, với semantics gần như một root directory riêng.
-- RESOLVE_NO_SYMLINKS: không đi qua symlink ở bất kỳ thành phần nào.
-- RESOLVE_NO_MAGICLINKS: chặn magic link như một số entry trong /proc.
-- RESOLVE_NO_XDEV: không đi qua mount point hoặc bind mount khác.
+- `RESOLVE_BENEATH`: forbids escaping the directory descriptor via absolute paths or `..`; symlinks are not allowed to lead outside.
+- `RESOLVE_IN_ROOT`: treats the directory descriptor as a temporary root for that resolution, with semantics similar to a private root directory.
+- `RESOLVE_NO_SYMLINKS`: forbids traversing symlinks in any component.
+- `RESOLVE_NO_MAGICLINKS`: blocks magic links such as certain entries in `/proc`.
+- `RESOLVE_NO_XDEV`: forbids crossing mount points or bind mounts.
 
-Các cờ có thể kết hợp theo chính sách. Không nên bật RESOLVE_NO_XDEV nếu ứng dụng hợp lệ cần đi qua mount con; không nên dùng RESOLVE_IN_ROOT và RESOLVE_BENEATH như hai cách đồng nghĩa.
+Flags can be combined per policy. Do not enable `RESOLVE_NO_XDEV` if legitimate usage must cross submounts; do not treat `RESOLVE_IN_ROOT` and `RESOLVE_BENEATH` as synonyms.
 
-### Ví dụ khái niệm với openat2()
+### Conceptual Example with `openat2()`
 
 ~~~c
 #define _GNU_SOURCE
@@ -275,29 +275,29 @@ int open_beneath(int dirfd, const char *relative_path) {
 }
 ~~~
 
-openat2() được hỗ trợ từ Linux 5.6. Chương trình cần xử lý trường hợp kernel không hỗ trợ syscall, header hoặc cờ cần dùng không có, hay filesystem/runtime có giới hạn. Không nên tự động fallback sang một cách phân giải yếu hơn mà không đánh giá lại chính sách bảo mật.
+`openat2()` is supported from Linux 5.6 onward. Programs must handle cases where the kernel lacks the syscall, headers or flags are absent, or filesystems/runtimes impose limits. Do not silently fall back to a weaker resolution method without re-evaluating security policy.
 
-## 8. O_NOFOLLOW, O_EXCL và giới hạn của chúng
+## 8. `O_NOFOLLOW`, `O_EXCL`, and Their Limitations
 
-Các cờ mở file giúp giảm một số race nhưng mỗi cờ có phạm vi riêng.
+File open flags mitigate certain races, yet each has its own scope.
 
-| Cờ | Tác dụng | Giới hạn |
+| Flag | Effect | Limitations |
 |---|---|---|
-| O_NOFOLLOW | Không theo symbolic link ở thành phần cuối của path. | Không chặn symlink ở các thành phần trước đó. |
-| O_CREAT + O_EXCL | Tạo mới nếu tên chưa tồn tại; thất bại nếu entry đã có. | Cần thư mục cha an toàn; semantics có khác biệt trên một số filesystem/network FS. |
-| O_CLOEXEC | Đặt close-on-exec ngay khi tạo FD. | Ngăn kế thừa qua exec, không ngăn process khác thay đổi file. |
-| O_DIRECTORY | Yêu cầu đối tượng mở là directory. | Không tự bảo vệ các thành phần đường dẫn trước đó. |
-| O_PATH | Lấy descriptor tham chiếu path object trên Linux mà không mở nội dung thông thường. | Không thay thế mọi quyền truy cập; các thao tác tiếp theo có giới hạn riêng. |
+| `O_NOFOLLOW` | Does not follow a symbolic link at the final path component. | Does not block symlinks in preceding components. |
+| `O_CREAT` + `O_EXCL` | Creates a new file if the name does not exist; fails if entry exists. | Requires a safe parent directory; semantics can differ on some filesystems/network FSes. |
+| `O_CLOEXEC` | Sets close-on-exec atomically upon FD creation. | Prevents inheritance across `exec`, does not prevent other processes from altering the file. |
+| `O_DIRECTORY` | Requires the opened object to be a directory. | Does not protect preceding path components by itself. |
+| `O_PATH` | Obtains a descriptor referencing a path object on Linux without ordinary content open. | Does not replace all access checks; subsequent operations have specific limits. |
 
-### O_NOFOLLOW không chặn hard link
+### `O_NOFOLLOW` Does Not Block Hard Links
 
-Hard link là một directory entry khác cùng tham chiếu một inode; nó không phải symbolic link. O_NOFOLLOW không ngăn mở hard link. Nếu ứng dụng không muốn chấp nhận file do user khác sở hữu, cần kiểm tra st_uid, mode, loại file, filesystem hoặc dùng một thư mục riêng tư với quyền phù hợp.
+A hard link is another directory entry referencing the same inode; it is not a symbolic link. `O_NOFOLLOW` does not prevent opening a hard link. If an application must not accept files owned by other users, check `st_uid`, mode, file type, filesystem, or use a private directory with tight permissions.
 
-Linux có một số cơ chế như fs.protected_hardlinks để hạn chế hard link tới file mà người tạo không sở hữu hoặc không có quyền phù hợp, nhưng không nên dựa duy nhất vào một thiết lập hệ thống này.
+Linux has mechanisms like `fs.protected_hardlinks` to restrict creating hard links to files the creator does not own or have suitable rights to, yet one should not rely solely on a single system setting.
 
-### O_CREAT + O_EXCL để tạo mới
+### `O_CREAT` + `O_EXCL` for New File Creation
 
-Nếu cần một tên file mới và không muốn ghi đè entry hiện có, dùng thao tác tạo độc quyền:
+When needing a new filename without overwriting an existing entry, use exclusive creation:
 
 ~~~c
 int fd = openat(
@@ -308,28 +308,28 @@ int fd = openat(
 );
 ~~~
 
-Nếu entry đã tồn tại, thao tác thất bại thay vì mở đối tượng do người khác đặt sẵn. Tên cần được tạo trong thư mục mà attacker không thể thay directory entry tùy ý.
+If the entry already exists, the call fails instead of opening an object pre-placed by someone else. The name should be created in a directory where attackers cannot arbitrarily alter directory entries.
 
-## 9. File tạm và thao tác ghi an toàn
+## 9. Temporary Files and Safe Writes
 
-File tạm thường được dùng khi nhận upload, tạo báo cáo hoặc cập nhật cấu hình. Tạo tên dễ đoán rồi kiểm tra trước khi mở là mẫu nguy hiểm.
+Temporary files are commonly used when receiving uploads, generating reports, or updating configurations. Picking a predictable name and checking before opening is a dangerous pattern.
 
-### Không dùng tên tạm dễ đoán
+### Avoid Predictable Temp Filenames
 
-Tránh các mẫu:
+Avoid patterns such as:
 
-- /tmp/report.tmp
-- /tmp/report-<pid>.tmp
-- Tên dựa trên timestamp ngắn hoặc counter dễ đoán.
-- tmpnam() hoặc tự tạo tên rồi gọi open().
+- `/tmp/report.tmp`
+- `/tmp/report-<pid>.tmp`
+- Names based on coarse timestamps or predictable counters.
+- `tmpnam()` or manually generating a name and calling `open()`.
 
-Attacker có thể tạo trước symlink hoặc file cùng tên để chuyển hướng thao tác.
+Attackers can pre-create a symlink or file with the same name to redirect the operation.
 
-### Dùng API tạo file tạm an toàn
+### Use Safe Temp-File Creation APIs
 
-Trên POSIX, mkstemp() tạo file duy nhất bằng cách thay mẫu XXXXXX và mở file với chế độ độc quyền phù hợp. Trên Linux, O_TMPFILE có thể tạo file tạm không có tên trong directory entry nếu filesystem hỗ trợ.
+On POSIX, `mkstemp()` creates a unique file by replacing an `XXXXXX` template and opens it with appropriate exclusive flags. On Linux, `O_TMPFILE` can create an unnamed temporary file without a directory entry if the filesystem supports it.
 
-Ví dụ Python:
+Python example:
 
 ~~~python
 import tempfile
@@ -349,127 +349,127 @@ with tempfile.NamedTemporaryFile(
     data = temporary.read()
 ~~~
 
-Thư mục đích phải có quyền truy cập phù hợp, tốt nhất chỉ service sở hữu có thể ghi. Không đặt file tạm trong thư mục chia sẻ mà attacker có thể đổi entry tùy ý nếu ứng dụng còn thao tác với path sau đó.
+The target directory must have proper permissions, ideally writable only by the owning service. Do not place temporary files in shared directories where attackers can swap entries arbitrarily if the application later operates on paths.
 
-### Quy trình cập nhật file an toàn
+### Safe File Update Workflow
 
-Khi cần thay nội dung file cấu hình:
+When replacing a configuration file's contents:
 
-1. Mở thư mục cha tin cậy bằng directory descriptor.
-2. Tạo file tạm mới với tên duy nhất trong cùng filesystem và quyền tối thiểu.
-3. Ghi toàn bộ nội dung vào descriptor.
-4. Kiểm tra nội dung trước khi công bố.
-5. fsync() file nếu cần durability.
-6. Dùng renameat() hoặc thao tác replace phù hợp để công bố tên mới một cách nguyên tử. Nếu không được phép ghi đè tên đã tồn tại, dùng cơ chế no-replace như renameat2() với RENAME_NOREPLACE trên Linux hoặc một quy trình tạo độc quyền tương ứng.
-7. fsync() thư mục cha nếu cần bảo đảm thay đổi tên được lưu bền vững.
+1. Open the trusted parent directory via a directory descriptor.
+2. Create a new temp file with a unique name on the same filesystem and minimal permissions.
+3. Write the full contents to the descriptor.
+4. Validate contents before publishing.
+5. Call `fsync()` on the file if durability is needed.
+6. Use `renameat()` or an appropriate replace call to publish the new name atomically. If overwriting an existing name is disallowed, use a no-replace mechanism such as `renameat2()` with `RENAME_NOREPLACE` on Linux or an equivalent exclusive creation workflow.
+7. Call `fsync()` on the parent directory if the name update must survive power loss.
 
-Rename nguyên tử giúp reader mở tên đích thấy phiên bản cũ hoặc phiên bản mới, thay vì file bị ghi dở giữa chừng, khi nguồn và đích nằm trên cùng filesystem và thao tác được filesystem hỗ trợ. Nó không tự bảo đảm dữ liệu đã được lưu bền vững nếu mất điện; đó là lý do cần đồng bộ file và thư mục theo yêu cầu durability. Thư mục cha phải được bảo vệ khỏi việc attacker thay entry; nếu không, một thao tác publish sau cùng vẫn có thể nhắm tới tên không còn đúng như dự kiến.
+Atomic rename ensures readers opening the target name observe either the old version or the new version rather than a half-written file, provided source and destination are on the same filesystem and the filesystem supports the operation. It does not automatically guarantee durability across power loss; that is why file and directory syncing is needed when durability is required. The parent directory must be protected from entry tampering; otherwise a final publish step could still target an unexpected entry.
 
-### Atomicity không khóa nội dung sau khi mở
+### Atomicity Does Not Freeze Contents After Open
 
-Một reader đã mở file cũ trước rename có thể tiếp tục đọc inode cũ. Một reader mở tên sau rename sẽ thấy phiên bản mới. Đây là hành vi hữu ích, nhưng nếu một writer khác còn giữ descriptor cũ và tiếp tục ghi, nội dung inode cũ vẫn có thể thay đổi. Rename chỉ thay đổi directory entry, không biến inode thành immutable.
+A reader that opened the old file before rename can keep reading the old inode. A reader opening the name after rename sees the new version. This is useful behavior, yet if another writer still holds the old descriptor and continues writing, the old inode's contents can still change. Rename changes only the directory entry, not turning an inode immutable.
 
-## 10. Validate nội dung và sử dụng cùng một snapshot
+## 10. Validate Contents and Process the Exact Same Snapshot
 
-Giữ cùng file descriptor bảo vệ danh tính object nhưng không tự đóng băng nội dung. Một process khác có thể ghi, truncate hoặc thay đổi vùng dữ liệu của cùng file qua descriptor khác.
+Holding the same file descriptor protects object identity, yet does not freeze contents automatically. Another process may write, truncate, or modify data regions of the same file via another descriptor.
 
-Ví dụ:
+Example:
 
-1. Service mở file upload và kiểm tra magic bytes.
-2. Service quay lại sau đó để parse file.
-3. Một writer khác sửa nội dung file giữa hai lần đọc.
-4. Parser xử lý nội dung chưa được kiểm tra.
+1. Service opens an uploaded file and checks magic bytes.
+2. Service returns later to parse the file.
+3. Another writer alters file contents between the two reads.
+4. Parser processes unvalidated contents.
 
-Đây là race trên nội dung dù descriptor vẫn trỏ tới cùng inode.
+This is a content race even though the descriptor still points to the same inode.
 
-### Các cách giữ snapshot ổn định
+### Ways to Keep a Stable Snapshot
 
-- Chuyển file hoàn tất vào vùng staging riêng tư mà attacker không thể sửa, rồi chỉ xử lý bản đã bàn giao.
-- Nếu phải copy từ nguồn có thể bị sửa, cần khóa hoặc giao thức bàn giao bảo đảm writer không tiếp tục thay đổi nguồn trong lúc copy; nếu không, bản sao có thể chứa dữ liệu pha trộn từ nhiều thời điểm.
-- Trong lúc copy, giới hạn kích thước và xác thực định dạng; sau copy chỉ xử lý bản staging đã được cố định.
-- Dùng file immutable hoặc snapshot mechanism do filesystem/storage cung cấp khi phù hợp.
-- Dùng memfd_create() và file seals trên Linux cho một số workflow cần buffer/file-like object không bị thay đổi sau khi seal.
-- Dùng lock hoặc protocol phối hợp nếu tất cả writer đều đáng tin và bắt buộc tuân theo cùng giao thức.
+- Move the completed file into a private staging area attackers cannot modify, and process only the handed-off copy.
+- If copying from a source that could be modified, use locking or a handoff protocol ensuring the writer does not mutate the source mid-copy; otherwise the copy may mix data from different times.
+- During copying, enforce size limits and validate format; afterward, process only the stabilized staging copy.
+- Use immutable files or snapshot mechanisms provided by the filesystem/storage where suitable.
+- Use `memfd_create()` and file seals on Linux for workflows needing a buffer/file-like object immutable after sealing.
+- Use locks or cooperative protocols if all writers are trusted and forced to follow the same protocol.
 
-File lock thông thường trên Unix thường là advisory. Một writer không tuân thủ lock vẫn có thể sửa file. Vì vậy, lock không phải biện pháp chống attacker có quyền ghi trực tiếp nếu attacker không tham gia giao thức.
+Ordinary file locks on Unix are typically advisory. A writer that ignores the lock can still modify the file. Therefore, locks are not a barrier against attackers with direct write access who do not participate in the protocol.
 
-### Hash có giải quyết được không?
+### Does Hashing Solve This?
 
-Hash giúp xác định nội dung tại thời điểm tính hash, nhưng nếu ứng dụng tính hash rồi đọc lại từ nguồn có thể thay đổi, TOCTOU vẫn còn. Hãy hash bản sao đã giữ ổn định rồi parse chính bản sao đó; hoặc dùng một storage protocol bảo đảm version/content-addressed object bất biến.
+Hashing identifies contents at the moment the hash was computed, yet if the application computes a hash and then re-reads from a mutable source, TOCTOU remains. Hash a stabilized copy and parse that exact copy, or use a storage protocol guaranteeing immutable versioned/content-addressed objects.
 
-## 11. Path traversal và archive extraction
+## 11. Path Traversal and Archive Extraction
 
-Path traversal xảy ra khi dữ liệu đầu vào chứa thành phần đường dẫn làm ứng dụng truy cập ra ngoài thư mục dự kiến. Các chuỗi như ../secret.txt, absolute path hoặc dấu phân cách theo nền tảng có thể vượt qua kiểm tra đơn giản.
+Path traversal happens when input contains path components causing the application to access outside the intended directory. Strings like `../secret.txt`, absolute paths, or platform-specific separators can bypass naive checks.
 
-TOCTOU có thể kết hợp với path traversal:
+TOCTOU can combine with path traversal:
 
-- Ứng dụng chuẩn hóa tên archive entry.
-- Attacker thay symlink trong thư mục đích.
-- Ứng dụng mở đường dẫn đã kiểm tra bằng path string.
+- Application normalizes archive entry names.
+- Attacker swaps a symlink inside the destination directory.
+- Application opens the checked path via path string.
 
-### Rủi ro khi giải nén archive
+### Archive Extraction Risks
 
-Archive không đáng tin có thể chứa:
+Untrusted archives can contain:
 
-- Tên file tuyệt đối.
-- Thành phần ..
-- Symbolic link trỏ ra ngoài thư mục giải nén.
-- Hard link tới file khác.
-- Device node hoặc loại entry không được phép.
-- Rất nhiều file nhỏ hoặc file nén có tỉ lệ giải nén cực lớn.
-- Tên trùng nhau, khác nhau chỉ bởi chữ hoa/thường hoặc Unicode normalization.
+- Absolute filenames.
+- `..` components.
+- Symbolic links pointing outside the extraction directory.
+- Hard links to other files.
+- Device nodes or disallowed entry types.
+- Huge numbers of small files or compressed files with extreme decompression ratios.
+- Colliding names differing only by letter case or Unicode normalization.
 
-### Quy trình giải nén an toàn
+### Safe Archive Extraction Workflow
 
-1. Tạo thư mục staging riêng tư với quyền chỉ service truy cập.
-2. Chuẩn hóa và kiểm tra từng entry theo quy tắc của nền tảng.
-3. Từ chối absolute path, .., drive prefix, UNC path và tên không hợp lệ.
-4. Chỉ cho phép loại entry cần thiết, thường là regular file và directory.
-5. Từ chối symlink, hard link và device entry nếu không có nhu cầu đã được đánh giá.
-6. Tạo file mới bằng API độc quyền tương đối với directory descriptor.
-7. Áp dụng giới hạn số entry, tổng kích thước sau giải nén, kích thước từng file và độ sâu thư mục.
-8. Chỉ công bố kết quả sau khi toàn bộ nội dung được kiểm tra thành công.
+1. Create a private staging directory accessible only by the service.
+2. Normalize and validate each entry according to platform rules.
+3. Reject absolute paths, `..`, drive prefixes, UNC paths, and invalid names.
+4. Allow only needed entry types, usually regular files and directories.
+5. Reject symlinks, hard links, and device entries unless an evaluated need exists.
+6. Create new files via exclusive APIs relative to a directory descriptor.
+7. Enforce limits on entry count, total extracted size, individual file size, and directory depth.
+8. Publish results only after all contents pass checks.
 
-Không nên chỉ ghép destination + entry_name rồi kiểm tra prefix chuỗi. Prefix string không mô tả chính xác ranh giới path trên mọi nền tảng và không chống được symlink race.
+Do not simply concatenate `destination + entry_name` and check a string prefix. String prefixes do not accurately represent path boundaries across platforms and do not defend against symlink races.
 
-## 12. TOCTOU ngoài filesystem
+## 12. TOCTOU Outside the Filesystem
 
-Nguyên tắc check-use áp dụng cho mọi tài nguyên có trạng thái thay đổi được.
+The check-use principle applies to any resource with mutable state.
 
-### PID reuse
+### PID Reuse
 
-Một chương trình có thể đọc /proc/<pid>/status, xác minh process có tên mong đợi rồi gọi kill(pid, signal). Nếu process kết thúc và PID được tái sử dụng giữa hai thao tác, signal có thể gửi tới process khác.
+A program might read `/proc/<pid>/status`, verify the process has the expected name, and call `kill(pid, signal)`. If the process exits and the PID is reused between the two steps, the signal can be sent to an unrelated process.
 
-Trên Linux, pidfd_open() tạo file descriptor tham chiếu tới một process cụ thể; pidfd_send_signal() gửi signal qua descriptor đó. Sau khi pidfd đã được lấy, nó tiếp tục tham chiếu cùng process dù PID số nguyên có thể được tái sử dụng. Tuy nhiên, nếu ứng dụng kiểm tra một PID rồi mới gọi pidfd_open(), race tái sử dụng PID vẫn có thể xảy ra trước lúc lấy handle. Khi tạo process mới, ưu tiên nhận pidfd ngay lúc tạo bằng cơ chế như clone3() với CLONE_PIDFD hoặc lấy pidfd từ supervisor đáng tin cậy. Cần kiểm tra phiên bản kernel và xử lý lỗi khi API không có.
+On Linux, `pidfd_open()` creates a file descriptor referencing a specific process; `pidfd_send_signal()` sends a signal via that descriptor. Once a `pidfd` is acquired, it keeps referencing the same process even if the integer PID is reused. However, if an application inspects a PID and only afterward calls `pidfd_open()`, a PID-reuse race can still occur before acquiring the handle. When spawning a new process, prefer obtaining a `pidfd` atomically at creation time via mechanisms like `clone3()` with `CLONE_PIDFD` or obtaining it from a trusted supervisor. Check kernel versions and handle errors when the API is unavailable.
 
-### DNS rebinding và địa chỉ mạng
+### DNS Rebinding and Network Addresses
 
-Một service kiểm tra hostname resolve thành IP thuộc danh sách cho phép, rồi gọi HTTP client bằng hostname đó. Nếu client resolve DNS lần nữa khi kết nối, kết quả có thể khác. Attacker có thể thay đổi DNS response giữa check và connect.
+A service checks that a hostname resolves to an allowed IP, then calls an HTTP client with that hostname. If the client re-resolves DNS when connecting, the result can differ. An attacker can change DNS responses between check and connect.
 
-Biện pháp:
+Countermeasures:
 
-- Resolve và kiểm tra tất cả địa chỉ theo policy.
-- Kết nối tới địa chỉ đã kiểm tra thay vì để client resolve lại tùy ý; vẫn giữ hostname gốc cho TLS SNI, chứng thư và HTTP Host header.
-- Sau khi kết nối, kiểm tra peer address bằng API socket phù hợp trước khi gửi dữ liệu nhạy cảm.
-- Giữ TLS hostname verification theo hostname dự kiến; không tắt xác thực chứng thư chỉ vì đã kiểm tra IP.
-- Kiểm tra lại đích sau mỗi HTTP redirect.
-- Áp dụng egress firewall/network policy để giới hạn địa chỉ mà service có thể kết nối.
+- Resolve and check all returned addresses against policy.
+- Connect to the checked address directly instead of letting the client re-resolve arbitrarily; preserve the original hostname for TLS SNI, certificate validation, and HTTP `Host` header.
+- After connecting, inspect the peer address via appropriate socket APIs before sending sensitive data.
+- Keep TLS hostname verification against the expected hostname; never disable certificate validation just because the IP was checked.
+- Re-check destinations after every HTTP redirect.
+- Apply egress firewall/network policies to constrain reachable addresses.
 
-Một hostname có thể trả nhiều địa chỉ IPv4/IPv6. Chính sách phải xử lý tất cả kết quả, tránh chỉ kiểm tra một địa chỉ rồi client chọn địa chỉ khác.
+A single hostname can return multiple IPv4/IPv6 addresses. Policy must evaluate all results rather than checking one address while the client picks another.
 
-### Database check-then-update
+### Database Check-Then-Update
 
-Một ứng dụng đọc bản ghi thấy status = pending, sau đó ở câu lệnh riêng mới cập nhật thành approved. Một worker khác có thể thay đổi trạng thái giữa hai thao tác.
+An application reads a record showing `status = pending`, then in a separate statement updates it to `approved`. Another worker can alter the status between the two operations.
 
-Thay vì:
+Instead of:
 
 ~~~sql
 SELECT status FROM jobs WHERE id = 42;
--- Ứng dụng kiểm tra status ở đây.
+-- Application checks status here.
 UPDATE jobs SET status = 'approved' WHERE id = 42;
 ~~~
 
-hãy gắn điều kiện vào chính thao tác cập nhật:
+embed the condition into the update statement itself:
 
 ~~~sql
 UPDATE jobs
@@ -480,56 +480,56 @@ WHERE id = 42
   AND version = 7;
 ~~~
 
-Sau đó kiểm tra số hàng được cập nhật. Nếu không có hàng nào, trạng thái đã thay đổi hoặc điều kiện không còn đúng. Với nhiều thao tác phụ thuộc, dùng transaction và mức isolation/locking phù hợp; vẫn cần hiểu giới hạn của transaction khi có external side effect.
+Then check the number of updated rows. If zero rows changed, the state moved or the condition no longer held. For multiple dependent operations, use transactions and appropriate isolation/locking levels; still understand transaction limits when external side effects exist.
 
-### Kiểm tra quyền rồi dùng object
+### Checking Permissions Then Using an Object
 
-Một service kiểm tra user có quyền truy cập object ID, rồi thực hiện thao tác sau khi object được chuyển tenant hoặc đổi owner. Có thể giải quyết bằng transaction, row-level locking, version check hoặc đưa authorization predicate vào câu lệnh thao tác cuối cùng.
+A service verifies a user has access to an object ID, then acts after the object has been moved across tenants or changed owners. Solve this using transactions, row-level locking, version checks, or embedding the authorization predicate into the final mutating statement.
 
-Đừng chỉ xác thực một ID rồi dùng lại trong một context có thể thay đổi quyền sở hữu.
+Do not merely validate an ID and reuse it in a context where ownership can change.
 
-## 13. Atomic operation, lock và transaction
+## 13. Atomic Operations, Locks, and Transactions
 
-Một cách xử lý tốt là chuyển điều kiện và hành động thành một thao tác nguyên tử hoặc một transaction có ranh giới rõ ràng.
+A good approach turns condition and action into a single atomic operation or a clearly bounded transaction.
 
-### Atomic create
+### Atomic Creation
 
-Tạo file mới bằng O_CREAT | O_EXCL thay vì kiểm tra exists() rồi mới tạo. Tạo thư mục bằng mkdir() thay vì kiểm tra trước xem thư mục có tồn tại. Nếu thao tác trả EEXIST, xử lý trạng thái xung đột.
+Create new files with `O_CREAT | O_EXCL` instead of checking `exists()` and then creating. Create directories with `mkdir()` instead of checking beforehand whether the directory exists. If the call returns `EEXIST`, handle the conflict state.
 
-### Compare-and-swap
+### Compare-and-Swap
 
-Trong bộ nhớ chia sẻ, atomic compare-and-swap thay đổi giá trị chỉ khi nó vẫn bằng giá trị kỳ vọng. Đây là cách kết hợp check và update ở một primitive nguyên tử. Tuy nhiên, phải xem xét ABA problem: giá trị có thể đổi A → B → A khiến phép so sánh thấy A nhưng không biết trạng thái đã thay đổi. Version counter hoặc tagged pointer có thể giúp phát hiện.
+In shared memory, atomic compare-and-swap changes a value only if it still equals the expected value. This combines check and update in a single atomic primitive. However, consider the ABA problem: a value may change A -> B -> A, causing the comparison to match A without noticing intermediate changes. Version counters or tagged pointers help detect this.
 
-### Mutex và lock
+### Mutexes and Locks
 
-Lock có thể bảo vệ một vùng critical section nếu mọi actor có khả năng sửa trạng thái đều tuân thủ cùng giao thức. Lock trong process không bảo vệ được file hoặc database nếu process khác không dùng lock đó.
+Locks protect a critical section if every actor capable of mutating state follows the same protocol. In-process locks do not protect files or databases if another process does not use those locks.
 
-Với filesystem, advisory lock chỉ hữu ích khi tất cả writer hợp tác. Với database, transaction và row lock do database quản lý thường phù hợp hơn cho cập nhật đồng thời bản ghi.
+On filesystems, advisory locks help only when all writers cooperate. On databases, database-managed transactions and row locks are normally better suited for concurrent record updates.
 
-### Transaction và external side effect
+### Transactions and External Side Effects
 
-Transaction có thể làm nhiều thao tác database thành một đơn vị commit/rollback. Nhưng nếu transaction gọi email, HTTP API hoặc ghi file bên ngoài, các side effect đó không tự rollback theo database. Cần idempotency key, outbox pattern, saga hoặc quy trình bù trừ phù hợp.
+Transactions turn multiple database operations into a single commit/rollback unit. Yet if a transaction triggers emails, HTTP APIs, or external file writes, those side effects do not automatically roll back with the database. Use idempotency keys, the outbox pattern, sagas, or suitable compensation workflows.
 
-## 14. Tài nguyên không đáng tin trong upload và xử lý file
+## 14. Untrusted Resources in File Uploads and Processing
 
-File upload là một ranh giới tin cậy quan trọng. Tên file, phần mở rộng, MIME type và metadata do client gửi đều có thể giả mạo.
+File upload is a critical trust boundary. Client-sent filenames, extensions, MIME types, and metadata can all be spoofed.
 
-### Không tin tên file từ client
+### Do Not Trust Client Filenames
 
-Không dùng tên do client cung cấp làm path trực tiếp trên filesystem. Tạo ID ngẫu nhiên hoặc định danh do server cấp, lưu tên gốc như metadata đã được encode/escape. Tên hiển thị không nên điều khiển vị trí lưu file.
+Do not use client-supplied names directly as filesystem paths. Generate random IDs or server-assigned identifiers, storing the original name as encoded/escaped metadata. Display names must not dictate file storage locations.
 
-### Kiểm tra nhiều lớp
+### Multi-Layer Validation
 
-- Giới hạn kích thước request và kích thước file sau giải nén.
-- Kiểm tra nội dung thực tế bằng parser phù hợp, không chỉ dựa vào extension.
-- Đưa file vào thư mục staging không thể được thực thi hoặc phục vụ công khai.
-- Quét malware nếu mô hình triển khai yêu cầu.
-- Chuyển dữ liệu đã xác thực sang vùng lưu trữ chính bằng thao tác publish có kiểm soát.
-- Không để file đang upload bị worker khác xử lý trước khi hoàn tất.
+- Limit request size and post-extraction file sizes.
+- Inspect actual content with an appropriate parser, not just extensions.
+- Place files in a staging directory that cannot be executed or served publicly.
+- Scan for malware if the deployment model requires it.
+- Move validated data to primary storage via a controlled publish step.
+- Do not allow in-progress uploads to be picked up by workers before completion.
 
-### Trạng thái upload
+### Upload States
 
-Một workflow có thể dùng trạng thái:
+A workflow can use explicit states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -544,165 +544,165 @@ stateDiagram-v2
     Quarantined --> [*]
 ~~~
 
-Worker chỉ xử lý file ở trạng thái Accepted, và chỉ sau khi nội dung đã được cố định trong staging. Trạng thái phải được cập nhật bằng thao tác nguyên tử hoặc transaction để hai worker không cùng nhận một job ngoài ý muốn.
+Workers must process files only in the `Accepted` state, and only after contents are stabilized in staging. State transitions must use atomic updates or transactions so two workers do not unintentionally claim the same job.
 
-## 15. Windows và các tài nguyên dựa trên handle
+## 15. Windows and Handle-Based Resources
 
-Windows cũng có các race khi kiểm tra path rồi mở lại. File path có thể chứa reparse point như symbolic link, junction hoặc mount point.
+Windows also exhibits races when checking a path and reopening it. File paths can contain reparse points such as symbolic links, junctions, or mount points.
 
-### Handle-based workflow
+### Handle-Based Workflow
 
-Thay vì xác minh chuỗi path rồi mở lại, hãy mở handle với flags và sharing mode phù hợp, sau đó truy vấn thông tin qua handle như file ID, loại file và thuộc tính. API như GetFileInformationByHandle() và GetFinalPathNameByHandle() có thể hỗ trợ kiểm tra object đang được tham chiếu.
+Instead of validating a path string and reopening, open a handle with appropriate flags and sharing modes, then query metadata via the handle such as file ID, file type, and attributes. APIs like `GetFileInformationByHandle()` and `GetFinalPathNameByHandle()` help verify the referenced object.
 
-FILE_FLAG_OPEN_REPARSE_POINT cho phép mở reparse point cuối cùng thay vì tự động theo nó trong một số tình huống. Nó không tự giải quyết mọi reparse point ở các thành phần trước đó; cần kiểm soát cả quá trình phân giải.
+`FILE_FLAG_OPEN_REPARSE_POINT` opens the final reparse point rather than automatically following it in certain cases. It does not resolve reparse points in earlier path components automatically; control the entire resolution path.
 
-### Share modes
+### Share Modes
 
-CreateFile() nhận các cờ share read/write/delete. Việc không cho phép chia sẻ một số quyền có thể ngăn process khác mở file để sửa hoặc xóa trong thời gian handle còn mở, tùy cách các handle khác được tạo. Đây là một phần của concurrency policy, không phải thay thế kiểm tra danh tính và quyền.
+`CreateFile()` accepts read/write/delete share flags. Disallowing certain sharing rights can prevent other processes from opening the file to modify or delete it while the handle stays open, depending on how other handles are opened. This is part of concurrency policy, not a replacement for identity and authorization checks.
 
-### Thay thế file
+### File Replacement
 
-Các API như ReplaceFile() hoặc MoveFileEx() hỗ trợ một số workflow thay file, nhưng cần hiểu semantics, filesystem và yêu cầu durability cụ thể. Không nên giả định mọi thao tác rename/replace trên mọi nền tảng có cùng bảo đảm.
+APIs like `ReplaceFile()` or `MoveFileEx()` support certain file replacement workflows, though exact semantics, filesystem behavior, and durability requirements must be understood. Never assume every rename/replace call across platforms provides identical guarantees.
 
-## 16. Kiểm thử và tái hiện TOCTOU
+## 16. Testing and Reproducing TOCTOU
 
-TOCTOU thường khó tái hiện vì race phụ thuộc timing. Một test chỉ chạy một lần có thể không phát hiện lỗi.
+TOCTOU is often hard to reproduce because races depend on timing. Running a test once may fail to uncover the bug.
 
-### Kiểm thử có phối hợp
+### Coordinated Testing
 
-Tạo hai tiến trình:
+Create two processes:
 
-- Process A thực hiện check, rồi chờ một barrier trước khi use.
-- Process B thay đổi directory entry hoặc trạng thái tài nguyên sau barrier.
-- Process A tiếp tục use.
+- Process A performs the check, then waits at a barrier before use.
+- Process B swaps the directory entry or resource state after the barrier.
+- Process A proceeds to use.
 
-Barrier giúp tái hiện chính xác khoảng check-use mà không phải dựa vào timing ngẫu nhiên.
+A barrier reliably reproduces the check-use window without relying on random timing.
 
-### Stress test
+### Stress Testing
 
-Sau test có phối hợp, lặp lại thao tác dưới tải đồng thời:
+After coordinated tests, repeat operations under concurrent load:
 
-- Thay symlink và rename file liên tục trong thư mục thử nghiệm.
-- Tạo/xóa entry cạnh tranh với worker xử lý upload.
-- Chạy nhiều worker cùng cập nhật một bản ghi versioned.
-- Thay đổi DNS response trong môi trường mô phỏng được kiểm soát.
+- Repeatedly swap symlinks and rename files inside a test directory.
+- Create/delete entries racing against an upload-processing worker.
+- Run multiple workers concurrently updating a versioned record.
+- Vary DNS responses inside a controlled mock environment.
 
-Chỉ thực hiện thử nghiệm trong thư mục và môi trường kiểm thử. Không dùng file hệ thống thật hoặc dữ liệu production để tạo race.
+Run experiments only in test directories and test environments. Never use real system files or production data to trigger races.
 
-### Điều cần xác minh
+### What to Verify
 
-- Không có file ngoài thư mục gốc bị đọc/ghi.
-- Không có symlink hoặc reparse point thoát khỏi vùng cho phép.
-- File được xử lý là cùng object hoặc cùng snapshot đã được kiểm tra.
-- Tạo file độc quyền không ghi đè entry hiện có.
-- Chỉ một worker chuyển trạng thái job thành công khi điều kiện yêu cầu single owner.
-- Lỗi và cancellation không để lại file staging hoặc lock ngoài dự kiến.
-- Log có đủ thông tin để biết thao tác nào bị từ chối và vì sao.
+- No file outside the root directory is read or written.
+- No symlink or reparse point escapes the allowed region.
+- The processed file is the exact same object or snapshot that was validated.
+- Exclusive creation never overwrites existing entries.
+- Only one worker transitions a job when single-owner semantics are required.
+- Errors and cancellations leave no stray staging files or unexpected locks.
+- Logs capture enough information to know which operation was denied and why.
 
-## 17. Quan sát và xử lý sự cố
+## 17. Observability and Incident Handling
 
-Khi nghi có TOCTOU, hãy tìm chuỗi thao tác thay vì chỉ xem một lỗi đơn lẻ.
+When suspecting TOCTOU, look at the sequence of operations rather than a single isolated error.
 
-### Dấu hiệu đáng chú ý
+### Warning Signs
 
-- File đích hoặc inode thay đổi giữa log check và log use.
-- Service có quyền cao ghi vào thư mục mà user không tin cậy có thể sửa.
-- Có symlink, hard link hoặc reparse point bất ngờ.
-- Một process khác có thể rename hoặc unlink file trong lúc xử lý.
-- Một hostname resolve ra địa chỉ khác giữa validation và connection.
-- Cập nhật database không có điều kiện version/state ở câu lệnh cuối.
-- Worker xử lý cùng một job hoặc file nhiều lần.
+- Target file or inode changes between check logs and use logs.
+- A high-privilege service writes into a directory writable by untrusted users.
+- Unexpected symlinks, hard links, or reparse points appear.
+- Another process can rename or unlink files during processing.
+- A hostname resolves to different addresses between validation and connection.
+- Database updates lack version/state conditions in the final statement.
+- Workers process the same job or file multiple times.
 
-### Logging có ích
+### Useful Logging
 
-Ghi lại:
+Record:
 
-- Request/job ID và actor thực hiện.
-- Directory hoặc object ID đã mở.
-- File type, owner, device/inode hoặc file ID nếu phù hợp.
-- Version của bản ghi và kết quả compare-and-swap.
-- Peer address thực tế sau khi kết nối.
-- Kết quả thao tác nguyên tử và lỗi hệ thống.
+- Request/job ID and acting principal.
+- Opened directory or object ID.
+- File type, owner, device/inode, or file ID if appropriate.
+- Record version and compare-and-swap outcome.
+- Actual peer address after connecting.
+- Atomic operation outcomes and system errors.
 
-Không log nội dung bí mật, token, dữ liệu cá nhân hoặc đường dẫn có thể chứa thông tin nhạy cảm nếu không cần thiết. Log cần hỗ trợ điều tra nhưng không tạo thêm kênh rò rỉ.
+Do not log secrets, tokens, personal data, or paths that may reveal sensitive details unnecessarily. Logs should aid investigation without creating a new leak channel.
 
-## 18. Các cách làm sai thường gặp
+## 18. Common Anti-Patterns
 
-- **stat() rồi open() cùng path:** entry có thể bị thay giữa hai lần phân giải.
-- **access() rồi fopen():** vừa có khác biệt real/effective credentials, vừa có race check-use.
-- **realpath() rồi mở lại chuỗi:** chuẩn hóa tên không giữ ổn định object.
-- **Chỉ dùng O_NOFOLLOW:** cờ này chủ yếu bảo vệ thành phần cuối, không tự chặn symlink ở mọi thành phần hoặc hard link.
-- **Kiểm tra prefix chuỗi:** không đủ để chống path traversal, separator khác nền tảng và symlink.
-- **Dùng file name tạm dễ đoán:** attacker có thể tạo entry trước.
-- **Mở file, kiểm tra, đóng rồi mở lại:** lần mở thứ hai có thể trỏ tới object khác.
-- **Hash file rồi đọc lại path:** nội dung có thể đổi sau khi hash.
-- **Dùng advisory lock như rào chắn trước attacker:** actor không hợp tác có thể bỏ qua lock.
-- **Tin DNS chỉ resolve một lần:** HTTP client có thể resolve lại hoặc redirect tới host khác.
-- **Kiểm tra PID rồi signal PID:** PID có thể được tái sử dụng.
-- **Dùng transaction cho DB rồi giả định email/file cũng rollback:** external side effect nằm ngoài transaction.
+- **`stat()` then `open()` on the same path:** the entry can change between the two resolutions.
+- **`access()` then `fopen()`:** mixes real/effective credential differences with a check-use race.
+- **`realpath()` then reopening the string:** normalizing a name does not keep the object stable.
+- **Relying solely on `O_NOFOLLOW`:** protects mainly the final component; does not block earlier symlinks or hard links.
+- **Checking string prefixes:** insufficient against path traversal, cross-platform separators, and symlinks.
+- **Predictable temp filenames:** attackers can pre-place entries.
+- **Open, inspect, close, reopen:** the second open can target a different object.
+- **Hash a file then re-read by path:** contents can change after hashing.
+- **Treating advisory locks as a barrier against attackers:** uncooperative actors can ignore locks.
+- **Trusting DNS resolved once:** HTTP clients may re-resolve or redirect to another host.
+- **Checking a PID then signaling the PID:** the PID may have been reused.
+- **Using a DB transaction and assuming emails/files roll back too:** external side effects sit outside the transaction.
 
-## 19. Quy trình xử lý tài nguyên không đáng tin
+## 19. Workflow for Handling Untrusted Resources
 
-Một quy trình tổng quát:
+A general workflow:
 
-1. **Xác định nguồn đầu vào:** ai kiểm soát path, hostname, ID, file, archive hoặc metadata?
-2. **Xác định quyền của tiến trình:** nếu bị khai thác, process có thể đọc/ghi tài nguyên nào?
-3. **Mở hoặc nhận handle an toàn:** dùng directory FD, file handle, socket hoặc transaction có lifetime rõ.
-4. **Giới hạn phạm vi:** chặn path escape, symlink, reparse point, mount crossing hoặc địa chỉ mạng không cho phép.
-5. **Kiểm tra object thực tế:** dùng fstat(), file ID, getpeername() hoặc điều kiện transaction trên chính đối tượng đang giữ.
-6. **Giữ ổn định trạng thái:** snapshot, staging riêng, lock có giao thức hoặc version check.
-7. **Thực hiện use qua cùng handle/transaction:** tránh quay lại phân giải tên không tin cậy.
-8. **Công bố kết quả nguyên tử:** dùng rename, exclusive create, conditional update hoặc commit.
-9. **Cleanup:** đóng handle, xóa staging, rollback transaction và giải phóng lock theo đúng owner.
-10. **Ghi log và kiểm thử:** quan sát kết quả dưới concurrency và các nhánh lỗi.
+1. **Identify input sources:** who controls paths, hostnames, IDs, files, archives, or metadata?
+2. **Identify process privileges:** if exploited, which resources can the process read or write?
+3. **Acquire a safe handle:** use directory FDs, file handles, sockets, or transactions with clear lifetimes.
+4. **Constrain scope:** block path escapes, symlinks, reparse points, mount crossings, or disallowed network addresses.
+5. **Inspect the actual object:** use `fstat()`, file IDs, `getpeername()`, or transaction predicates on the held object itself.
+6. **Stabilize state:** snapshots, private staging, coordinated locks, or version checks.
+7. **Perform use through the same handle/transaction:** avoid re-resolving untrusted names.
+8. **Publish results atomically:** use rename, exclusive create, conditional update, or commit.
+9. **Cleanup:** close handles, remove staging, roll back transactions, and release locks under proper ownership.
+10. **Log and test:** observe outcomes under concurrency and failure branches.
 
-## 20. Checklist rà soát bảo mật
+## 20. Security Review Checklist
 
-- [ ] Không dùng mẫu check-then-open trên cùng path không tin cậy.
-- [ ] Tài nguyên được mở trước khi kiểm tra thuộc tính nhạy cảm.
-- [ ] Kiểm tra metadata qua descriptor/handle đang sử dụng.
-- [ ] Directory gốc được mở và giữ bằng directory FD/handle tin cậy.
-- [ ] Path traversal, absolute path và thành phần .. được xử lý theo policy.
-- [ ] Symlink, magic link, hard link và mount crossing được xem xét riêng.
-- [ ] File tạm được tạo bằng API an toàn trong thư mục riêng tư.
-- [ ] Tạo mới dùng thao tác độc quyền thay cho exists-then-create.
-- [ ] Nội dung được validate và process từ cùng snapshot.
-- [ ] Mọi descriptor/handle có owner và lifetime rõ ràng.
-- [ ] Database update dùng transaction, version hoặc điều kiện nguyên tử.
-- [ ] PID và network peer được xác minh bằng tham chiếu ổn định.
-- [ ] Redirect và DNS resolution được kiểm tra theo từng đích thực tế.
-- [ ] Advisory lock không bị coi là rào chắn với actor không hợp tác.
-- [ ] Rename/replace được đánh giá riêng về atomicity và durability.
-- [ ] Có test đồng thời, test barrier và stress test trong môi trường riêng.
-- [ ] Logging đủ phục vụ điều tra nhưng không làm lộ bí mật.
+- [ ] No check-then-open pattern on the same untrusted path.
+- [ ] Resources are opened before checking sensitive attributes.
+- [ ] Metadata is inspected via the active descriptor/handle.
+- [ ] Root directories are opened and held via trusted directory FDs/handles.
+- [ ] Path traversal, absolute paths, and `..` components are handled per policy.
+- [ ] Symlinks, magic links, hard links, and mount crossings are evaluated separately.
+- [ ] Temp files are created via safe APIs inside private directories.
+- [ ] New creations use exclusive operations rather than exists-then-create.
+- [ ] Contents are validated and processed from the exact same snapshot.
+- [ ] Every descriptor/handle has clear ownership and lifetime.
+- [ ] Database updates use transactions, versions, or atomic conditions.
+- [ ] PIDs and network peers are verified via stable references.
+- [ ] Redirects and DNS resolution are checked for each actual destination.
+- [ ] Advisory locks are not treated as security barriers against uncooperative actors.
+- [ ] Rename/replace calls are evaluated separately for atomicity and durability.
+- [ ] Concurrency tests, barrier tests, and stress tests run in isolated environments.
+- [ ] Logging aids investigation without leaking secrets.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. TOCTOU là gì? Vì sao nó là một dạng race condition?
-2. Vì sao stat() rồi open() cùng một path có thể thao tác trên hai file khác nhau?
-3. access() có thể khác open() về danh tính được dùng để kiểm tra quyền như thế nào?
-4. fstat(fd) giải quyết vấn đề gì so với stat(path)?
-5. Vì sao giữ cùng file descriptor vẫn chưa bảo đảm nội dung file bất biến?
-6. O_NOFOLLOW bảo vệ thành phần nào của đường dẫn?
-7. O_CREAT + O_EXCL ngăn kiểu race nào?
-8. Directory FD giúp neo đường dẫn vào thư mục tin cậy như thế nào?
-9. RESOLVE_BENEATH và RESOLVE_NO_SYMLINKS của openat2() có vai trò gì?
-10. Vì sao canonical path hoặc prefix string không đủ để ngăn path traversal?
-11. Hard link khác symbolic link ở điểm nào?
-12. Tại sao file tạm cần tên ngẫu nhiên và thư mục riêng tư?
-13. Rename nguyên tử khác durability như thế nào?
-14. Vì sao hash rồi mở lại path vẫn có thể bị TOCTOU?
-15. DNS rebinding có thể làm sai lệch kết quả kiểm tra địa chỉ ra sao?
-16. pidfd giúp tránh PID reuse như thế nào?
-17. Database conditional update khác SELECT rồi UPDATE ở điểm nào?
-18. Vì sao advisory lock không đủ nếu attacker không tuân thủ lock?
-19. Làm thế nào thiết kế quy trình giải nén archive chống path traversal và symlink?
-20. Cần những test nào để tái hiện và phát hiện TOCTOU?
+1. What is TOCTOU? Why is it a form of race condition?
+2. Why can `stat()` followed by `open()` on the same path operate on two different files?
+3. How can `access()` differ from `open()` in the identity used for permission checks?
+4. What problem does `fstat(fd)` solve compared to `stat(path)`?
+5. Why does holding the same file descriptor still not guarantee file contents are immutable?
+6. Which path component does `O_NOFOLLOW` protect?
+7. What race does `O_CREAT | O_EXCL` prevent?
+8. How does a directory FD anchor paths into a trusted directory?
+9. What roles do `RESOLVE_BENEATH` and `RESOLVE_NO_SYMLINKS` in `openat2()` play?
+10. Why are canonical paths or string prefixes insufficient to prevent path traversal?
+11. How does a hard link differ from a symbolic link?
+12. Why do temp files need random names and private directories?
+13. How does atomic rename differ from durability?
+14. Why can hashing and then reopening a path still suffer from TOCTOU?
+15. How can DNS rebinding invalidate address validation results?
+16. How does `pidfd` help avoid PID reuse?
+17. How does a database conditional update differ from `SELECT` followed by `UPDATE`?
+18. Why are advisory locks insufficient if an attacker ignores locks?
+19. How do you design an archive extraction flow resistant to path traversal and symlinks?
+20. Which tests are needed to reproduce and detect TOCTOU?
 
-Nếu có thể giải thích vì sao tên tài nguyên có thể đổi giữa check và use, giữ một handle ổn định, giới hạn path resolution, xử lý nội dung có thể bị sửa và dùng thao tác nguyên tử cho cập nhật trạng thái, bạn đã có nền tảng để thiết kế chương trình an toàn trước TOCTOU.
+If you can explain why a resource name can change between check and use, hold a stable handle, constrain path resolution, handle mutable contents, and use atomic operations for state updates, you have the foundation to design programs resilient against TOCTOU.
 
-## Kết luận
+## Conclusion
 
-TOCTOU xuất hiện khi chương trình dựa vào một kết quả kiểm tra cũ để thao tác với tài nguyên có thể đã thay đổi. Trong filesystem, path là tên được phân giải lại chứ không phải định danh bất biến; symlink, rename, hard link và path traversal có thể khiến thao tác sau cùng tác động lên object khác. Ngay cả khi giữ cùng descriptor, nội dung file vẫn có thể bị writer khác sửa nếu không có snapshot hoặc giao thức đồng bộ.
+TOCTOU arises when a program relies on a stale check result to operate on a resource that may have changed. In filesystems, paths are re-resolved names rather than immutable identifiers; symlinks, renames, hard links, and path traversal can redirect the final operation to a different object. Even while holding the same descriptor, file contents can still be altered by another writer without snapshots or synchronization protocols.
 
-Thiết kế an toàn ưu tiên thao tác nguyên tử, mở tài nguyên qua directory descriptor tin cậy, kiểm tra bằng fstat() hoặc handle tương ứng và sử dụng chính handle đó đến hết vòng đời. Với dữ liệu không tin cậy, cần staging riêng tư, giới hạn path và kích thước, xác thực nội dung trên cùng snapshot rồi mới publish. Cùng nguyên tắc áp dụng cho PID, DNS, database và các tài nguyên đồng thời khác: giữ danh tính ổn định, ràng buộc điều kiện với thao tác cuối và kiểm thử dưới concurrency.
+Secure design prioritizes atomic operations, opening resources via trusted directory descriptors, checking via `fstat()` or corresponding handles, and using that same handle for the entire lifecycle. For untrusted data, use private staging, path and size limits, and validate contents on the exact same snapshot before publishing. The same principle applies to PIDs, DNS, databases, and other concurrent resources: keep identities stable, bind conditions to the final operation, and test under concurrency.

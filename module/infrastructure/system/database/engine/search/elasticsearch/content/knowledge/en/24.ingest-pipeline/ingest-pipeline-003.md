@@ -1,157 +1,157 @@
-# Grok, Dissect, Split và xử lý dữ liệu dạng chuỗi
+# Grok, Dissect, Split, and String Data Processing
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Ingest pipeline** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, dữ liệu đưa vào Elasticsearch thường đến từ log ứng dụng, access log, event stream, file CSV hoặc hệ thống tích hợp. Dữ liệu ban đầu có thể chỉ là một chuỗi dài, trong khi truy vấn và aggregation cần các field riêng như IP, HTTP method, status code, thời gian, service, tag hoặc duration.
+In the **Ingest pipeline** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, data sent into Elasticsearch often originates from application logs, access logs, event streams, CSV files, or integrated systems. Initially, the data might be just a single long string, whereas queries and aggregations require separate fields such as IP, HTTP method, status code, timestamp, service, tag, or duration.
 
-Ingest pipeline cho phép xử lý document ngay trong luồng index. Ba processor thường gặp khi tách chuỗi là:
+Ingest pipelines allow processing documents directly in the indexing flow. Three common processors for splitting strings are:
 
-- **Grok:** phân tích chuỗi theo pattern dựa trên regular expression và named capture.
-- **Dissect:** tách chuỗi theo delimiter cố định, không dùng regex.
-- **Split:** chia một chuỗi thành mảng theo separator là regular expression.
+- **Grok:** parses strings using regular-expression-based patterns and named captures.
+- **Dissect:** splits strings by fixed delimiters without using regex.
+- **Split:** splits a string into an array using a regular expression separator.
 
-Sau khi tách, các processor như lowercase, uppercase, trim, gsub, convert, date, rename, remove và set giúp chuẩn hóa dữ liệu để mapping và truy vấn hoạt động đúng.
+After extraction, processors such as `lowercase`, `uppercase`, `trim`, `gsub`, `convert`, `date`, `rename`, `remove`, and `set` normalize the data so mappings and queries function accurately.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ingest pipeline và thứ tự thực thi processor.
-2. Chọn Grok, Dissect hoặc Split theo cấu trúc dữ liệu.
-3. Viết Grok pattern với built-in pattern, named capture và custom pattern.
-4. Tách log có delimiter ổn định bằng Dissect.
-5. Chia danh sách chuỗi thành array bằng Split.
-6. Chuẩn hóa chữ hoa/thường, khoảng trắng và ký tự không mong muốn.
-7. Chuyển kiểu dữ liệu và parse timestamp sau khi tách chuỗi.
-8. Xử lý field thiếu, parse failure và lỗi ở từng processor.
-9. Kiểm thử pipeline bằng _simulate trước khi index dữ liệu.
-10. Thiết kế pipeline dễ bảo trì, quan sát và tích hợp với Java/Spring Data Elasticsearch.
+1. Explain ingest pipelines and processor execution order.
+2. Choose Grok, Dissect, or Split based on data structure.
+3. Write Grok patterns with built-in patterns, named captures, and custom patterns.
+4. Split logs with stable delimiters using Dissect.
+5. Split delimited string lists into arrays using Split.
+6. Normalize casing, whitespace, and unwanted characters.
+7. Convert data types and parse timestamps after splitting strings.
+8. Handle missing fields, parse failures, and per-processor errors.
+9. Test pipelines using `_simulate` before indexing data.
+10. Design maintainable, observable pipelines and integrate them with Java/Spring Data Elasticsearch.
 
-Các ví dụ dùng Elasticsearch REST API trong Kibana Dev Tools. Một số option có thể khác theo phiên bản Elasticsearch; hãy kiểm tra API reference của đúng phiên bản cluster trước khi triển khai.
+The examples use Elasticsearch REST APIs in Kibana Dev Tools. Some options may vary by Elasticsearch version; consult the API reference for your exact cluster version before deploying.
 
-## 1. Ingest pipeline và xử lý chuỗi
+## 1. Ingest pipelines and string processing
 
-### 1.1. Vấn đề của dữ liệu dạng chuỗi
+### 1.1. The problem with string-formatted data
 
-Một access log có thể chỉ là một field:
+An access log might be a single field:
 
 ```text
 203.0.113.10 - - [29/Nov/2026:09:30:00 +0700] "GET /products/42 HTTP/1.1" 200 1536
 ```
 
-Nếu lưu nguyên chuỗi vào field message, Elasticsearch vẫn có thể tìm kiếm toàn văn, nhưng các câu hỏi vận hành sẽ khó hơn:
+If stored as a raw string in a `message` field, Elasticsearch can still perform full-text search, but operational questions become much harder:
 
-- Có bao nhiêu request trả HTTP 500?
-- IP nào tạo nhiều request nhất?
-- Endpoint nào có response lớn?
-- Request mất bao nhiêu thời gian?
-- Lưu lượng phân bố theo phút hoặc giờ thế nào?
+- How many requests returned HTTP 500?
+- Which IP generated the most requests?
+- Which endpoint had large responses?
+- How long did requests take?
+- How is traffic distributed by minute or hour?
 
-Để trả lời, cần tách các phần thành field có kiểu dữ liệu phù hợp, ví dụ client.ip, http.request.method, url.path, http.response.status_code, http.response.body.bytes và @timestamp.
+To answer these, components must be extracted into fields with appropriate data types, such as `client.ip`, `http.request.method`, `url.path`, `http.response.status_code`, `http.response.body.bytes`, and `@timestamp`.
 
-### 1.2. Ingest pipeline là gì?
+### 1.2. What is an ingest pipeline?
 
-Ingest pipeline là một chuỗi processor được Elasticsearch thực thi trên document trước khi document được index. Mỗi processor nhận document hiện tại, đọc hoặc thay đổi field rồi chuyển kết quả cho processor kế tiếp.
+An ingest pipeline is a sequence of processors executed by Elasticsearch on a document before the document is indexed. Each processor receives the current document, reads or modifies fields, and passes the result to the next processor.
 
 ```mermaid
 flowchart LR
-    A["Document đầu vào"] --> B["Processor 1"]
+    A["Input document"] --> B["Processor 1"]
     B --> C["Processor 2"]
     C --> D["Processor 3"]
-    D --> E["Mapping và index"]
-    B -. "lỗi" .-> F["on_failure"]
-    C -. "lỗi" .-> G["on_failure"]
+    D --> E["Mapping and index"]
+    B -. "error" .-> F["on_failure"]
+    C -. "error" .-> G["on_failure"]
 ```
 
-Pipeline có thể được chỉ định trong request index, đặt làm index.default_pipeline hoặc index.final_pipeline trong settings. Default pipeline được dùng khi request không chỉ định pipeline khác. Final pipeline được thực thi như bước cuối theo cấu hình index.
+A pipeline can be specified in the index request, or configured as `index.default_pipeline` or `index.final_pipeline` in index settings. The default pipeline is used when the request does not specify another pipeline. The final pipeline runs as the last step per index configuration.
 
-Pipeline xử lý dữ liệu ingest. Nó không phải query-time analyzer và không tự chạy lại trên những document đã index từ trước.
+Pipelines process ingest-time data. They are not query-time analyzers and do not automatically re-run on documents that were already indexed earlier.
 
-### 1.3. Processor chạy theo thứ tự
+### 1.3. Processors run in order
 
-Ví dụ chuỗi:
+Example sequence:
 
-1. Tách message thành các field.
-2. Chuẩn hóa log.level.
-3. Chuyển status từ chuỗi thành integer.
-4. Parse event_time thành @timestamp.
-5. Tách tags_csv thành mảng.
-6. Loại field tạm không cần lưu.
+1. Extract `message` into fields.
+2. Normalize `log.level`.
+3. Convert `status` from string to integer.
+4. Parse `event_time` into `@timestamp`.
+5. Split `tags_csv` into an array.
+6. Remove temporary fields that do not need to be stored.
 
-Thứ tự quan trọng. Nếu convert chạy trước khi tách status, field có thể chưa tồn tại. Nếu split chạy trước khi chuẩn hóa delimiter, mảng có thể chứa phần tử không mong muốn.
+Order matters. If `convert` runs before `status` is extracted, the field may not exist yet. If `split` runs before normalizing delimiters, the array may contain unwanted elements.
 
-### 1.4. Ingest pipeline và analyzer khác nhau thế nào?
+### 1.4. How do ingest pipelines differ from analyzers?
 
-| Cơ chế | Thời điểm | Mục tiêu |
+| Mechanism | Timing | Goal |
 |---|---|---|
-| Ingest pipeline | Trước khi index document | Tạo/sửa field, parse chuỗi, chuẩn hóa dữ liệu |
-| Analyzer | Khi index text hoặc phân tích query | Tokenize, lowercase, stemming, stop words |
-| Query DSL | Khi tìm kiếm | Lọc, so khớp, xếp hạng document |
+| Ingest pipeline | Before indexing the document | Create/modify fields, parse strings, normalize data |
+| Analyzer | When indexing text or analyzing queries | Tokenize, lowercase, stem, remove stop words |
+| Query DSL | When searching | Filter, match, rank documents |
 
-Grok/Dissect/Split tạo ra field mới hoặc biến đổi giá trị. Analyzer xử lý token bên trong field text. Hai cơ chế có thể bổ sung cho nhau nhưng không thay thế nhau.
+Grok/Dissect/Split create new fields or transform values. Analyzers process tokens inside `text` fields. Both mechanisms complement each other but do not replace each other.
 
-## 2. Chọn Grok, Dissect hay Split
+## 2. Choosing Grok, Dissect, or Split
 
-### 2.1. Grok: pattern linh hoạt
+### 2.1. Grok: flexible patterns
 
-Grok phù hợp khi chuỗi có cấu trúc nhưng các phần có độ dài hoặc nội dung thay đổi. Nó dùng regular expression thông qua các pattern đặt tên.
+Grok works well when a string has structure, yet its parts vary in length or content. It uses regular expressions via named patterns.
 
-Ví dụ:
+Example:
 
 ```text
 203.0.113.10 - - [29/Nov/2026:09:30:00 +0700] "GET /products/42 HTTP/1.1" 200 1536
 ```
 
-IP, timestamp, method, path và status có hình dạng khác nhau. Grok có thể mô tả từng thành phần bằng pattern như IP, HTTPDATE, WORD, NOTSPACE và NUMBER.
+The IP, timestamp, method, path, and status have different shapes. Grok can describe each component using patterns such as `IP`, `HTTPDATE`, `WORD`, `NOTSPACE`, and `NUMBER`.
 
-Ưu điểm:
-- Phù hợp log có cấu trúc bán cố định.
-- Có built-in patterns cho IP, date, number, HTTP và nhiều dạng phổ biến.
-- Có thể tạo custom pattern cho format nội bộ.
-- Có thể chuyển kiểu dữ liệu ngay trong named capture.
+Advantages:
+- Fits semi-structured logs.
+- Includes built-in patterns for IPs, dates, numbers, HTTP, and many common formats.
+- Allows custom patterns for internal formats.
+- Supports inline type conversion inside named captures.
 
-Đánh đổi:
-- Regex phức tạp khó đọc và bảo trì.
-- Pattern có thể tốn CPU nếu quá rộng hoặc có backtracking lớn.
-- Cần kiểm thử trên dữ liệu thật và các biến thể.
+Trade-offs:
+- Complex regexes are hard to read and maintain.
+- Patterns can be CPU-intensive if overly broad or prone to heavy backtracking.
+- Must be tested against real data and format variations.
 
-### 2.2. Dissect: delimiter cố định
+### 2.2. Dissect: fixed delimiters
 
-Dissect phù hợp khi chuỗi có delimiter ổn định và thứ tự trường không thay đổi.
+Dissect works well when strings have stable delimiters and fixed field ordering.
 
-Ví dụ:
+Example:
 
 ```text
 2026-11-29T09:30:00+07:00 INFO catalog-api 200 34 request completed successfully
 ```
 
-Có thể tách bằng pattern:
+It can be split using the pattern:
 
 ```text
 %{event_time} %{log_level} %{service_name} %{status} %{duration_ms} %{detail}
 ```
 
-Mỗi khoảng trắng đóng vai trò delimiter. Phần cuối detail nhận nội dung còn lại sau delimiter trước nó. Dissect không cần regex để nhận diện kiểu IP, timestamp hay number; nó chỉ tách các phần theo mẫu và giữ chúng dưới dạng chuỗi để processor tiếp theo chuyển kiểu.
+Each space acts as a delimiter. The final `detail` captures the remaining content after the delimiter before it. Dissect does not need regex to recognize IPs, timestamps, or numbers; it simply splits segments according to the template and keeps them as strings for subsequent processors to convert.
 
-Ưu điểm:
-- Nhanh và dễ đọc với format delimiter ổn định.
-- Ít phức tạp hơn regex.
-- Thích hợp log do hệ thống nội bộ kiểm soát.
+Advantages:
+- Fast and readable for formats with stable delimiters.
+- Less complex than regex.
+- Suitable for logs controlled by internal systems.
 
-Đánh đổi:
-- Nhạy với delimiter và thứ tự trường.
-- Không phù hợp khi cấu trúc thay đổi nhiều hoặc field có delimiter không escape.
-- Không tự nhận diện kiểu dữ liệu.
+Trade-offs:
+- Sensitive to delimiters and field order.
+- Unsuitable when structure varies widely or fields contain unescaped delimiters.
+- Does not infer data types automatically.
 
-### 2.3. Split: một chuỗi thành array
+### 2.3. Split: one string into an array
 
-Split phù hợp khi một field chứa danh sách được phân cách bằng dấu phẩy, dấu chấm phẩy hoặc separator khác.
+Split works well when a field contains a list separated by commas, semicolons, or another separator.
 
-Ví dụ:
+Example:
 
 ```text
 Elasticsearch, Search, Database
 ```
 
-Split có thể biến chuỗi thành array:
+Split can turn the string into an array:
 
 ```json
 {
@@ -163,26 +163,26 @@ Split có thể biến chuỗi thành array:
 }
 ```
 
-Nếu có khoảng trắng quanh phần tử, kết hợp trim hoặc foreach để chuẩn hóa chúng.
+If whitespace surrounds elements, combine with `trim` or `foreach` to normalize them.
 
-### 2.4. Bảng lựa chọn
+### 2.4. Selection guide
 
-| Tình huống | Processor nên thử | Lý do |
+| Scenario | Recommended processor | Reason |
 |---|---|---|
-| Apache/Nginx log có cấu trúc nhưng biến thể | Grok | Pattern nhận diện nhiều định dạng |
-| Log nội bộ có delimiter và thứ tự cố định | Dissect | Tách theo delimiter, không cần regex |
-| Danh sách tag phân cách bằng dấu phẩy | Split | Tạo array trực tiếp |
-| Chuỗi hỗn hợp có một phần regex và một phần delimiter | Kết hợp processor | Dùng đúng công cụ cho từng bước |
-| Chỉ cần đổi chữ hoa/thường | lowercase/uppercase | Không cần parser |
-| Chỉ cần loại khoảng trắng đầu/cuối | trim | Chuẩn hóa chuỗi đơn giản |
+| Structured Apache/Nginx logs with variations | Grok | Patterns recognize varied formats |
+| Internal logs with fixed delimiters and order | Dissect | Splits by delimiter without regex |
+| Comma-separated tag lists | Split | Directly produces an array |
+| Mixed strings with both regex and delimiter segments | Combine processors | Use the right tool for each step |
+| Only changing casing | lowercase/uppercase | No parser needed |
+| Only trimming leading/trailing spaces | trim | Simple string normalization |
 
-Không có yêu cầu phải dùng cả ba processor trong cùng pipeline. Chọn parser theo cấu trúc đầu vào; có thể ghép chúng nếu mỗi processor xử lý một phần khác nhau của document.
+There is no requirement to use all three processors in the same pipeline. Choose parsers based on input structure; you can combine them if each processor handles a distinct part of the document.
 
 ## 3. Grok processor
 
-### 3.1. Cấu trúc cấu hình
+### 3.1. Configuration structure
 
-Một Grok processor cơ bản:
+A basic Grok processor:
 
 ```json
 {
@@ -195,42 +195,42 @@ Một Grok processor cơ bản:
 }
 ```
 
-Các thành phần:
-- field: field chứa chuỗi cần parse.
-- patterns: danh sách pattern thử theo thứ tự.
-- pattern_definitions: custom pattern do ứng dụng định nghĩa.
-- ignore_missing: bỏ qua nếu field không tồn tại hoặc null.
-- trace_match: thêm thông tin pattern đã match để hỗ trợ debug.
-- on_failure: danh sách processor xử lý khi Grok thất bại.
+Components:
+- `field`: field containing the string to parse.
+- `patterns`: list of patterns tried in order.
+- `pattern_definitions`: custom patterns defined by the application.
+- `ignore_missing`: skip if the field does not exist or is `null`.
+- `trace_match`: add information about which pattern matched to aid debugging.
+- `on_failure`: list of processors to run when Grok fails.
 
-Mỗi pattern thường dùng cú pháp %{PATTERN:field_name}. Pattern có thể ghi vào field lồng nhau bằng tên có dấu chấm, ví dụ client.ip.
+Each pattern typically uses the syntax `%{PATTERN:field_name}`. Patterns can write to nested fields using dotted names, such as `client.ip`.
 
 ### 3.2. Built-in patterns
 
-Elasticsearch cung cấp nhiều Grok pattern thông dụng. Một số pattern thường gặp:
+Elasticsearch provides many common Grok patterns. Some frequently used ones:
 
-| Pattern | Dữ liệu nhận diện |
+| Pattern | Matched data |
 |---|---|
-| IP | IPv4 hoặc IPv6 |
-| IPV4 | IPv4 |
-| IPV6 | IPv6 |
-| WORD | Một từ |
-| DATA | Một chuỗi ngắn, không tham lam |
-| GREEDYDATA | Phần chuỗi còn lại, tham lam |
-| NOTSPACE | Chuỗi không có khoảng trắng |
-| NUMBER | Số |
-| INT | Số nguyên |
-| LOGLEVEL | Mức log phổ biến |
-| TIMESTAMP_ISO8601 | Timestamp theo ISO 8601 |
-| HTTPDATE | Ngày trong HTTP log |
-| URIPATH | URI path |
-| URIPARAM | URI query parameter |
+| `IP` | IPv4 or IPv6 |
+| `IPV4` | IPv4 |
+| `IPV6` | IPv6 |
+| `WORD` | A single word |
+| `DATA` | A short, non-greedy string |
+| `GREEDYDATA` | Remaining string, greedy |
+| `NOTSPACE` | String without whitespace |
+| `NUMBER` | Number |
+| `INT` | Integer |
+| `LOGLEVEL` | Common log levels |
+| `TIMESTAMP_ISO8601` | ISO 8601 timestamp |
+| `HTTPDATE` | Date in HTTP logs |
+| `URIPATH` | URI path |
+| `URIPARAM` | URI query parameters |
 
-Danh sách pattern phụ thuộc bộ Grok patterns của phiên bản. Kiểm tra pattern cụ thể thay vì giả định mọi pattern đều có mặt trên mọi bản cài.
+The available patterns depend on the version's Grok pattern library. Verify specific patterns rather than assuming every pattern exists on all installations.
 
-### 3.3. Named capture
+### 3.3. Named captures
 
-Named capture đặt kết quả match vào field:
+Named captures assign matched results into fields:
 
 ```text
 %{IP:client.ip}
@@ -238,13 +238,13 @@ Named capture đặt kết quả match vào field:
 %{NUMBER:http.response.status_code}
 ```
 
-Với tên field dạng dotted path, Elasticsearch tạo cấu trúc object tương ứng khi index nếu không có xung đột mapping.
+With dotted field names, Elasticsearch creates the corresponding nested object structure when indexing if there is no mapping conflict.
 
-Tên field nên thống nhất với schema của hệ thống. Nếu đã dùng ECS, cân nhắc tên như client.ip, http.request.method, http.response.status_code và event.original.
+Field names should be consistent with your system schema. If using ECS, consider names like `client.ip`, `http.request.method`, `http.response.status_code`, and `event.original`.
 
-### 3.4. Grok pattern cho Apache access log
+### 3.4. Grok pattern for Apache access logs
 
-Tạo pipeline:
+Create the pipeline:
 
 ```http
 PUT /_ingest/pipeline/apache-grok-003
@@ -271,18 +271,18 @@ PUT /_ingest/pipeline/apache-grok-003
 }
 ```
 
-Pattern tách:
-- IP client.
-- Timestamp trong dấu ngoặc vuông.
+The pattern extracts:
+- Client IP.
+- Timestamp inside square brackets.
 - HTTP method.
 - URL path.
 - HTTP version.
-- Status code dạng integer.
-- Response bytes dạng long.
+- Status code as integer.
+- Response bytes as long.
 
-Date processor parse chuỗi timestamp thành kiểu date trong @timestamp. Timestamp mẫu có offset +0700, nên kết quả được chuẩn hóa về thời điểm tương ứng theo UTC khi hiển thị trong response.
+The `date` processor parses the timestamp string into a `date` type in `@timestamp`. The sample timestamp has offset `+0700`, so the result is normalized to the corresponding UTC instant when shown in the response.
 
-### 3.5. Kiểm thử bằng simulate
+### 3.5. Testing with simulate
 
 ```http
 POST /_ingest/pipeline/apache-grok-003/_simulate
@@ -297,20 +297,20 @@ POST /_ingest/pipeline/apache-grok-003/_simulate
 }
 ```
 
-Kết quả cần có các field:
-- client.ip: 203.0.113.10.
-- http.request.method: GET.
-- url.path: /products/42.
-- http.version: 1.1.
-- http.response.status_code: 200 dạng số.
-- http.response.body.bytes: 1536 dạng số.
-- @timestamp: thời điểm parse từ timestamp gốc.
+The result should contain:
+- `client.ip`: `203.0.113.10`.
+- `http.request.method`: `GET`.
+- `url.path`: `/products/42`.
+- `http.version`: `1.1`.
+- `http.response.status_code`: `200` as a number.
+- `http.response.body.bytes`: `1536` as a number.
+- `@timestamp`: instant parsed from the original timestamp.
 
-_simulate chạy thử pipeline trên document mẫu và trả kết quả xử lý; nó không ghi document vào index.
+`_simulate` tests the pipeline on sample documents and returns the processed result; it does not write documents to an index.
 
-### 3.6. Nhiều pattern cho nhiều biến thể
+### 3.6. Multiple patterns for multiple variations
 
-Một log source có thể phát ra nhiều format. patterns cho phép thử lần lượt:
+A log source can emit multiple formats. `patterns` lets you try them sequentially:
 
 ```json
 {
@@ -324,13 +324,13 @@ Một log source có thể phát ra nhiều format. patterns cho phép thử l�
 }
 ```
 
-Pattern nên được sắp xếp từ cụ thể tới tổng quát. Nếu pattern tổng quát đứng trước, nó có thể match sớm và tạo field ít hữu ích hơn.
+Patterns should be ordered from specific to general. If a general pattern comes first, it may match early and extract less useful fields.
 
-Không dùng một pattern GREEDYDATA quá rộng làm phương án đầu tiên nếu mục tiêu là parse chi tiết.
+Do not place an overly broad `GREEDYDATA` pattern first if the goal is detailed parsing.
 
 ### 3.7. Custom pattern definitions
 
-Khi format nội bộ có token riêng, định nghĩa pattern dùng lại:
+When internal formats have custom tokens, define reusable patterns:
 
 ```http
 PUT /_ingest/pipeline/app-grok-003
@@ -352,46 +352,46 @@ PUT /_ingest/pipeline/app-grok-003
 }
 ```
 
-APP_LEVEL và APP_SERVICE là pattern do ứng dụng đặt tên. Khi dùng custom pattern, giữ regex đơn giản, có tên rõ nghĩa và có test cho dữ liệu hợp lệ lẫn không hợp lệ.
+`APP_LEVEL` and `APP_SERVICE` are application-defined patterns. When using custom patterns, keep regexes simple, use meaningful names, and test both valid and invalid inputs.
 
-### 3.8. Chuyển kiểu ngay trong Grok
+### 3.8. Inline type conversion in Grok
 
-Grok hỗ trợ type conversion trong named capture:
+Grok supports type conversion inside named captures:
 
 ```text
 %{NUMBER:http.response.status_code:int}
 %{NUMBER:http.response.body.bytes:long}
 ```
 
-Điều này giúp field được tạo với kiểu số ngay từ kết quả Grok. Chỉ dùng kiểu chuyển đổi khi pattern chắc chắn nhận dữ liệu hợp lệ; nếu không, processor có thể thất bại.
+This creates fields directly with numeric types from Grok's output. Only use inline conversion when the pattern is guaranteed to match valid values; otherwise, the processor may fail.
 
-Các kiểu chuyển đổi được hỗ trợ cần được xác minh theo phiên bản Elasticsearch. Với logic chuyển đổi phức tạp, có thể parse thành string trước rồi dùng convert processor riêng để dễ kiểm soát lỗi.
+Supported conversion types should be verified for your Elasticsearch version. For complex conversion logic, parse as a string first and use a separate `convert` processor for clearer error control.
 
-### 3.9. Pattern anchoring và dữ liệu thừa
+### 3.9. Pattern anchoring and trailing data
 
-Dùng ^ và $ khi muốn pattern match toàn bộ chuỗi. Nếu không anchor, regex có thể match một phần trong chuỗi và để lại phần đầu/cuối chưa được kiểm tra, tùy cấu trúc pattern.
+Use `^` and `$` when you want a pattern to match the entire string. Without anchors, regexes may match only part of a string and leave leading or trailing text unchecked, depending on the pattern.
 
-Nếu nguồn log có prefix/suffix mới, cập nhật pattern hoặc thêm biến thể có chủ đích. Đừng vội dùng GREEDYDATA để nuốt mọi phần dư vì có thể che giấu thay đổi format.
+If a log source adds new prefixes or suffixes, update the pattern or add intentional variants. Do not hastily use `GREEDYDATA` to swallow leftovers, as that can mask format changes.
 
-### 3.10. Hiệu năng và regex
+### 3.10. Performance and regex
 
-Grok sử dụng regex; pattern phức tạp có thể tốn CPU. Một số lưu ý:
-- Ưu tiên pattern cụ thể, giới hạn phạm vi match.
-- Tránh nhiều nhánh lồng nhau không cần thiết.
-- Hạn chế GREEDYDATA xuất hiện nhiều lần trong cùng pattern.
-- Đặt pattern phổ biến trước pattern hiếm khi dùng nhiều pattern.
-- Kiểm thử với chuỗi dài và input lỗi.
-- Đo ingest throughput trước khi triển khai diện rộng.
+Grok relies on regex; complex patterns can be CPU-expensive. Keep these points in mind:
+- Prefer specific patterns that bound what they match.
+- Avoid unnecessary nested alternations.
+- Limit multiple occurrences of `GREEDYDATA` in the same pattern.
+- Place common patterns before rare ones when using multiple patterns.
+- Test with long strings and malformed inputs.
+- Measure ingest throughput before wide deployment.
 
-Nếu format có delimiter cố định, Dissect thường là lựa chọn gọn hơn.
+If the format has fixed delimiters, Dissect is usually a leaner choice.
 
 ## 4. Dissect processor
 
-### 4.1. Cách hoạt động
+### 4.1. How it works
 
-Dissect tách chuỗi dựa trên delimiter được viết trực tiếp trong pattern. Các phần capture được đánh dấu bằng %{field}.
+Dissect splits strings based on delimiters written directly in the pattern. Captured sections are marked with `%{field}`.
 
-Ví dụ input:
+Example input:
 
 ```text
 2026-11-29T09:30:00+07:00 INFO catalog-api 200 34 request completed successfully
@@ -403,9 +403,9 @@ Pattern:
 %{event_time} %{log_level} %{service_name} %{status} %{duration_ms} %{detail}
 ```
 
-Các khoảng trắng trong pattern là delimiter. Phần cuối detail nhận nội dung còn lại sau delimiter trước nó.
+The spaces in the pattern are delimiters. The final `detail` receives the remaining content after the preceding delimiter.
 
-### 4.2. Cấu hình Dissect processor
+### 4.2. Configuring the Dissect processor
 
 ```http
 PUT /_ingest/pipeline/app-dissect-003
@@ -447,9 +447,9 @@ PUT /_ingest/pipeline/app-dissect-003
 }
 ```
 
-trim_values: both loại khoảng trắng ở đầu/cuối giá trị được capture. Dissect không tự chuyển status thành integer hoặc duration_ms thành long; hai processor convert đảm nhiệm việc đó.
+`trim_values: "both"` removes leading and trailing whitespace from captured values. Dissect does not automatically turn `status` into an integer or `duration_ms` into a long; the two `convert` processors handle that.
 
-### 4.3. Simulate Dissect
+### 4.3. Simulating Dissect
 
 ```http
 POST /_ingest/pipeline/app-dissect-003/_simulate
@@ -464,20 +464,20 @@ POST /_ingest/pipeline/app-dissect-003/_simulate
 }
 ```
 
-Kết quả mong đợi:
-- event_time: chuỗi timestamp gốc.
-- log_level: info.
-- service_name: catalog-api.
-- status: integer 200.
-- duration_ms: long 34.
-- detail: request completed successfully.
-- @timestamp: date được parse từ ISO 8601.
+Expected output:
+- `event_time`: original timestamp string.
+- `log_level`: `info`.
+- `service_name`: `catalog-api`.
+- `status`: integer `200`.
+- `duration_ms`: long `34`.
+- `detail`: `request completed successfully`.
+- `@timestamp`: date parsed from ISO 8601.
 
-### 4.4. Delimiter phải ổn định
+### 4.4. Delimiters must be stable
 
-Dissect phù hợp khi delimiter và thứ tự field được kiểm soát. Nếu message có thể chứa delimiter, cần escape delimiter ở nguồn hoặc chọn format có cấu trúc tốt hơn.
+Dissect works well when delimiters and field order are controlled. If a message can contain the delimiter, escape the delimiter at the source or choose a better-structured format.
 
-Ví dụ nếu delimiter là dấu gạch đứng:
+For example, if the delimiter is a pipe:
 
 ```text
 2026-11-29T09:30:00Z|INFO|catalog-api|request completed
@@ -489,44 +489,44 @@ Pattern:
 %{event_time}|%{log_level}|%{service_name}|%{detail}
 ```
 
-Dấu gạch đứng trong Dissect pattern là delimiter literal, không phải toán tử OR regex.
+The pipe character in a Dissect pattern is a literal delimiter, not a regex OR operator.
 
-### 4.5. Capture nhiều phần vào cùng field
+### 4.5. Capturing multiple parts into the same field
 
-Dissect có key modifier để xử lý một số cấu trúc nâng cao. Modifier + dùng để append các phần capture tiếp theo vào cùng một field:
+Dissect has key modifiers to handle some advanced structures. The `+` modifier appends subsequent captures into the same field:
 
 ```text
 %{first} %{+full_name} %{+full_name}
 ```
 
-Với input:
+With input:
 
 ```text
 event Nguyen Van
 ```
 
-Các phần capture có thể được ghép vào full_name. Có thể cấu hình append_separator để chỉ định chuỗi nối giữa các phần append; nếu không, giá trị mặc định là chuỗi rỗng.
+The captured parts can be joined into `full_name`. You can configure `append_separator` to specify the joining string between appended parts; otherwise, the default is an empty string.
 
-Modifier ? dùng để bỏ qua phần capture. Các modifier nâng cao cần được thử trên ví dụ thực tế và phiên bản cluster vì pattern trở nên khó đọc hơn nếu lạm dụng.
+The `?` modifier skips a captured segment. Advanced modifiers should be tested on real examples and your cluster version because patterns become harder to read if overused.
 
-### 4.6. Khi Dissect thất bại
+### 4.6. When Dissect fails
 
-Các nguyên nhân phổ biến:
-- Thiếu delimiter.
-- Field có delimiter bất ngờ.
-- Thứ tự trường thay đổi.
-- Input bị truncate.
-- Pattern không phản ánh format thực.
+Common causes:
+- Missing delimiter.
+- A field contains an unexpected delimiter.
+- Field order changed.
+- Input was truncated.
+- Pattern does not reflect the actual format.
 
-Dissect là parser theo cấu trúc. Nếu format thay đổi tùy ý, hãy dùng Grok hoặc chuẩn hóa format ở nguồn.
+Dissect is a structural parser. If formats change arbitrarily, use Grok or standardize the format at the source.
 
 ## 5. Split processor
 
-### 5.1. Từ chuỗi sang mảng
+### 5.1. From string to array
 
-Split chia một field string thành array dựa trên separator regex.
+Split divides a string field into an array based on a regex separator.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /_ingest/pipeline/split-tags-003
@@ -564,13 +564,13 @@ Output:
 }
 ```
 
-Split giữ phần tử như được tách. Nếu có khoảng trắng quanh mỗi phần tử, hãy chuẩn hóa chúng sau đó.
+Split keeps elements as separated. If whitespace surrounds each element, normalize them afterward.
 
-### 5.2. Separator là regular expression
+### 5.2. Separator is a regular expression
 
-separator là regex, không phải lúc nào cũng là một ký tự literal. Dấu phẩy đơn giản có thể dùng trực tiếp. Nếu delimiter là ký tự đặc biệt trong regex, cần escape đúng lớp JSON và regex.
+`separator` is a regex, not always a literal character. A simple comma can be used directly. If the delimiter is a special regex character, escape it properly across both JSON and regex layers.
 
-Ví dụ split theo dấu phẩy hoặc dấu chấm phẩy:
+For example, splitting by comma or semicolon:
 
 ```json
 {
@@ -582,11 +582,11 @@ Ví dụ split theo dấu phẩy hoặc dấu chấm phẩy:
 }
 ```
 
-Với separator phức tạp, hãy kiểm tra escaping trong JSON string và thử bằng _simulate.
+For complex separators, verify escaping in JSON strings and test with `_simulate`.
 
-### 5.3. Trim từng phần tử bằng foreach
+### 5.3. Trimming each element with foreach
 
-trim xử lý chuỗi. Khi field là array, dùng foreach để áp dụng processor cho từng phần tử:
+`trim` operates on strings. When a field is an array, use `foreach` to apply the processor to each element:
 
 ```http
 PUT /_ingest/pipeline/split-tags-trim-003
@@ -613,11 +613,11 @@ PUT /_ingest/pipeline/split-tags-trim-003
 }
 ```
 
-_ingest._value đại diện giá trị phần tử hiện tại trong foreach. Sau bước này, các tag không còn khoảng trắng thừa ở đầu/cuối.
+`_ingest._value` represents the current element's value inside `foreach`. After this step, tags no longer have leading or trailing whitespace.
 
-### 5.4. Split theo nhiều loại separator
+### 5.4. Splitting by multiple delimiter types
 
-Ví dụ dữ liệu có thể dùng dấu phẩy, dấu chấm phẩy hoặc dấu gạch đứng:
+For example, data might use commas, semicolons, or pipes:
 
 ```json
 {
@@ -629,26 +629,26 @@ Ví dụ dữ liệu có thể dùng dấu phẩy, dấu chấm phẩy hoặc d�
 }
 ```
 
-Regex này cho phép khoảng trắng tùy chọn quanh delimiter. Dấu gạch đứng nằm ngoài character class nên được escape thành \\| trong JSON string để trở thành delimiter literal trong regex.
+This regex allows optional whitespace around delimiters. Because the pipe sits outside a character class, it is escaped as `\\|` in the JSON string to act as a literal delimiter in the regex.
 
-Chỉ dùng regex tổng quát khi format nguồn thực sự cho phép nhiều delimiter. Nếu delimiter có ý nghĩa trong giá trị, việc split có thể làm hỏng dữ liệu.
+Only use general regexes when the source format genuinely permits multiple delimiters. If a literal delimiter has meaning inside values, splitting may corrupt the data.
 
-### 5.5. Trường hợp field rỗng hoặc thiếu
+### 5.5. Empty or missing fields
 
-Cần xác định rõ hành vi nghiệp vụ khi field không có:
-- Field không tồn tại.
-- Field là null.
-- Chuỗi rỗng.
-- Chuỗi chỉ có delimiter.
-- Có phần tử rỗng ở đầu/cuối.
+Define clear business behavior when the field is absent:
+- Field does not exist.
+- Field is `null`.
+- Empty string.
+- String containing only delimiters.
+- Empty elements at the start/end.
 
-ignore_missing: true hữu ích khi field có thể không tồn tại hoặc null. Nó không có nghĩa là mọi lỗi parse đều được bỏ qua. Với giá trị rỗng, hãy quyết định có giữ array rỗng, loại field hay ghi nhận lỗi bằng pipeline logic phù hợp.
+`ignore_missing: true` is helpful when the field may be missing or `null`. It does not mean all parse errors are ignored. For empty values, decide whether to keep an empty array, drop the field, or record an error with appropriate pipeline logic.
 
-## 6. Chuẩn hóa chuỗi sau khi parse
+## 6. Normalizing strings after parsing
 
-### 6.1. Lowercase và uppercase
+### 6.1. Lowercase and uppercase
 
-lowercase chuyển chuỗi thành chữ thường; uppercase chuyển thành chữ hoa.
+`lowercase` converts a string to lowercase; `uppercase` converts it to uppercase.
 
 ```http
 PUT /_ingest/pipeline/normalize-level-003
@@ -670,11 +670,11 @@ PUT /_ingest/pipeline/normalize-level-003
 }
 ```
 
-Chuẩn hóa casing giúp giá trị keyword nhất quán, ví dụ INFO, Info và info không bị phân tán thành nhiều term khác nhau.
+Normalizing casing keeps keyword values consistent—for example, preventing `INFO`, `Info`, and `info` from splitting into separate terms.
 
-### 6.2. Trim khoảng trắng
+### 6.2. Trimming whitespace
 
-trim loại bỏ khoảng trắng ở hai đầu chuỗi:
+`trim` removes whitespace from both ends of a string:
 
 ```json
 {
@@ -685,11 +685,11 @@ trim loại bỏ khoảng trắng ở hai đầu chuỗi:
 }
 ```
 
-Trim không xóa khoảng trắng giữa các từ. Nếu cần gộp nhiều khoảng trắng liên tiếp, dùng gsub.
+`trim` does not remove spaces between words. To collapse consecutive spaces, use `gsub`.
 
-### 6.3. Gsub và regex replacement
+### 6.3. Gsub and regex replacement
 
-gsub thay thế các phần khớp regex trong chuỗi:
+`gsub` replaces regex matches in a string:
 
 ```json
 {
@@ -701,19 +701,19 @@ gsub thay thế các phần khớp regex trong chuỗi:
 }
 ```
 
-Ví dụ trên gộp chuỗi whitespace liên tiếp thành một dấu cách. Cần thận trọng khi chạy trước Dissect: nếu delimiter format phụ thuộc chính xác số dấu cách hoặc tab, chuẩn hóa có thể làm thay đổi cấu trúc cần parse.
+The example above collapses consecutive whitespace into a single space. Be careful when running this before Dissect: if the delimiter format relies on exact numbers of spaces or tabs, normalization may alter the structure to be parsed.
 
-### 6.4. Thứ tự normalize và parse
+### 6.4. Order of normalization and parsing
 
-Có hai hướng:
-- Normalize trước khi parse nếu biến thể chỉ là khoảng trắng/casing không ảnh hưởng cấu trúc.
-- Parse trước rồi normalize field riêng nếu mỗi field có quy tắc khác nhau.
+There are two approaches:
+- Normalize before parsing if variations are just whitespace or casing that do not affect structure.
+- Parse first and then normalize individual fields if each field has different rules.
 
-Không lowercase toàn bộ message trước Grok nếu dữ liệu có case-sensitive token hoặc cần giữ nguyên nội dung gốc. Có thể giữ message nguyên bản và chỉ chuẩn hóa field đã capture.
+Do not lowercase the entire `message` before Grok if the data contains case-sensitive tokens or if you need to preserve the original content. Keep the original `message` intact and normalize only the captured fields.
 
-### 6.5. Split và foreach với lowercase
+### 6.5. Split and foreach with lowercase
 
-Nếu cần chuẩn hóa cả array:
+If an entire array needs normalization:
 
 ```json
 {
@@ -728,19 +728,19 @@ Nếu cần chuẩn hóa cả array:
 }
 ```
 
-Có thể kết hợp trim rồi lowercase trong một nested pipeline/foreach sequence tùy cấu hình. Hãy kiểm tra thứ tự để khoảng trắng được loại trước khi chuẩn hóa casing.
+You can combine `trim` followed by `lowercase` in a nested pipeline/`foreach` sequence depending on configuration. Check the order so whitespace is removed before casing normalization.
 
-## 7. Chuyển kiểu và parse ngày
+## 7. Type conversion and date parsing
 
-### 7.1. Vì sao cần kiểu dữ liệu đúng?
+### 7.1. Why are proper data types needed?
 
-Nếu status được lưu thành text/keyword, aggregation số và range query sẽ không hoạt động như field integer. Nếu timestamp chỉ là string, date histogram không thể dùng nó như field date.
+If `status` is stored as `text`/`keyword`, numeric aggregations and range queries will not behave like an `integer` field. If a timestamp is only a string, a date histogram cannot use it as a `date` field.
 
-Sau khi parse chuỗi, hãy chuyển field sang kiểu phù hợp trước khi index.
+After parsing strings, convert fields to appropriate types before indexing.
 
 ### 7.2. Convert processor
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -751,19 +751,19 @@ Ví dụ:
 }
 ```
 
-Một số kiểu thường dùng:
-- integer
-- long
-- float
-- double
-- boolean
-- string
+Common types:
+- `integer`
+- `long`
+- `float`
+- `double`
+- `boolean`
+- `string`
 
-Chỉ chuyển kiểu khi dữ liệu đầu vào hợp lệ. Chuỗi unknown không thể chuyển thành integer; nếu không xử lý lỗi, pipeline có thể thất bại.
+Convert types only when input data is valid. A string like `"unknown"` cannot be converted to an integer; without error handling, the pipeline may fail.
 
 ### 7.3. Date processor
 
-Date processor parse chuỗi ngày theo một hoặc nhiều format:
+The `date` processor parses date strings according to one or more formats:
 
 ```json
 {
@@ -775,7 +775,7 @@ Date processor parse chuỗi ngày theo một hoặc nhiều format:
 }
 ```
 
-Có thể dùng format tùy chỉnh nếu nguồn không theo ISO 8601:
+Custom formats can be used if the source is not ISO 8601:
 
 ```json
 {
@@ -788,35 +788,35 @@ Có thể dùng format tùy chỉnh nếu nguồn không theo ISO 8601:
 }
 ```
 
-Nếu timestamp có timezone offset, parser sử dụng offset đó để xác định thời điểm. Nếu nguồn không chứa timezone, cần cấu hình timezone theo hợp đồng dữ liệu thay vì dựa vào timezone mặc định của máy.
+If the timestamp has a timezone offset, the parser uses that offset to determine the instant. If the source contains no timezone, configure `timezone` per the data contract rather than relying on the machine's default timezone.
 
-### 7.4. Giữ raw field
+### 7.4. Preserving raw fields
 
-Trong giai đoạn triển khai, nên giữ lại chuỗi nguồn như message hoặc event.original để:
-- Điều tra lỗi parse.
-- So sánh field đã tách với input.
-- Điều chỉnh pattern khi log format thay đổi.
-- Phục vụ audit.
+During rollout, keep the original source string such as `message` or `event.original` to:
+- Investigate parse errors.
+- Compare extracted fields against the input.
+- Adjust patterns when log formats change.
+- Support auditing.
 
-Chỉ remove raw field khi có lý do rõ ràng về dung lượng và vẫn còn nguồn dữ liệu có thể truy xuất.
+Only remove raw fields when there is a clear storage justification and another retrievable source of truth still exists.
 
-## 8. Quản lý lỗi: ignore_missing, ignore_failure và on_failure
+## 8. Error management: ignore_missing, ignore_failure, and on_failure
 
 ### 8.1. ignore_missing
 
-ignore_missing: true cho phép processor bỏ qua khi field được chỉ định không tồn tại hoặc null, tùy processor.
+`ignore_missing: true` allows a processor to skip when the specified field is missing or `null`, depending on the processor.
 
-Nó phù hợp với field tùy chọn. Nó không bỏ qua lỗi khi field tồn tại nhưng sai định dạng.
+It is appropriate for optional fields. It does not ignore errors when the field exists but has an invalid format.
 
 ### 8.2. ignore_failure
 
-ignore_failure: true yêu cầu pipeline bỏ qua lỗi của processor đó và tiếp tục. Dùng khi lỗi ở bước đó không làm document mất giá trị nghiệp vụ.
+`ignore_failure: true` tells the pipeline to ignore errors from that processor and continue. Use it when a failure in that step does not strip the document of business value.
 
-Không bật hàng loạt cho mọi processor vì lỗi parse có thể bị che giấu và dữ liệu sai vẫn được index.
+Do not enable it across every processor indiscriminately, as parse errors can be hidden and invalid data will still be indexed.
 
-### 8.3. on_failure ở processor
+### 8.3. Processor-level on_failure
 
-Có thể gắn handler trực tiếp vào processor:
+You can attach a handler directly to a processor:
 
 ```http
 PUT /_ingest/pipeline/dissect-with-failure-003
@@ -840,11 +840,11 @@ PUT /_ingest/pipeline/dissect-with-failure-003
 }
 ```
 
-Nếu Dissect thất bại, on_failure đặt field lỗi để quan sát. Document có thể tiếp tục qua pipeline sau khi handler hoàn tất.
+If Dissect fails, `on_failure` sets an error field for observability. The document can continue through the pipeline once the handler completes.
 
-### 8.4. on_failure ở cấp pipeline
+### 8.4. Pipeline-level on_failure
 
-Pipeline có thể khai báo on_failure chung để xử lý lỗi không được processor xử lý riêng:
+A pipeline can declare a shared `on_failure` to handle errors not handled locally by individual processors:
 
 ```json
 {
@@ -867,36 +867,36 @@ Pipeline có thể khai báo on_failure chung để xử lý lỗi không đư�
 }
 ```
 
-Nếu không có handler phù hợp và processor thất bại, thao tác index có thể bị lỗi. Cần quyết định rõ document lỗi nên bị từ chối, đưa vào dead-letter index hoặc được index cùng trạng thái parse error.
+If no appropriate handler exists and a processor fails, the index operation may error out. Explicitly decide whether failed documents should be rejected, sent to a dead-letter index, or indexed with a parse error status.
 
-### 8.5. Phân biệt các cách xử lý
+### 8.5. Distinguishing handling strategies
 
-| Cấu hình | Khi nào áp dụng | Hệ quả |
+| Setting | When applied | Consequence |
 |---|---|---|
-| ignore_missing | Field không tồn tại/null | Bỏ qua processor cho field thiếu |
-| ignore_failure | Processor phát sinh lỗi | Bỏ qua lỗi và tiếp tục |
-| on_failure | Processor/pipeline thất bại | Chạy các processor xử lý lỗi |
-| Không cấu hình handler | Processor thất bại | Pipeline/index request có thể thất bại |
+| `ignore_missing` | Field does not exist / is `null` | Skips processor for missing field |
+| `ignore_failure` | Processor throws an error | Ignores error and continues |
+| `on_failure` | Processor/pipeline fails | Executes error-handling processors |
+| No handler configured | Processor fails | Pipeline/index request may fail |
 
-Nên ghi lại lỗi có cấu trúc, ví dụ ingest.error, event.kind hoặc tags, để có thể lọc và theo dõi tỷ lệ parse failure.
+Record structured errors such as `ingest.error`, `event.kind`, or `tags` so parse failure rates can be filtered and monitored.
 
-### 8.6. Không biến lỗi thành dữ liệu thành công
+### 8.6. Do not turn errors into fake success data
 
-Nếu Grok không parse được log, không nên tự gán status mặc định 200 hoặc timestamp hiện tại rồi coi document hợp lệ. Giữ raw message, đánh dấu lỗi và đưa vào quy trình sửa dữ liệu.
+If Grok fails to parse a log, do not assign a default status of `200` or the current timestamp and treat the document as valid. Keep the raw message, mark the error, and route it to a data remediation process.
 
-## 9. Kết hợp Grok, Dissect, Split và processor chuẩn hóa
+## 9. Combining Grok, Dissect, Split, and normalization processors
 
-### 9.1. Pipeline có nhiều bước
+### 9.1. Multi-step pipeline
 
-Một pipeline có thể:
-1. Dùng Dissect tách format log ổn định.
-2. Dùng lowercase để chuẩn hóa log level.
-3. Dùng convert cho status và duration.
-4. Dùng date để parse timestamp.
-5. Dùng Split cho tag CSV.
-6. Dùng foreach + trim cho từng tag.
+A pipeline can:
+1. Use Dissect to split a stable log format.
+2. Use `lowercase` to normalize the log level.
+3. Use `convert` for status and duration.
+4. Use `date` to parse the timestamp.
+5. Use Split for CSV tags.
+6. Use `foreach` + `trim` for each tag.
 
-Ví dụ pipeline hoàn chỉnh:
+Complete pipeline example:
 
 ```http
 PUT /_ingest/pipeline/app-events-003
@@ -978,9 +978,9 @@ PUT /_ingest/pipeline/app-events-003
 }
 ```
 
-Pipeline giữ message gốc để debug. Các field parse được thêm vào document; lỗi ở Dissect hoặc Date được ghi vào ingest.error.
+The pipeline retains the original `message` for debugging. Parsed fields are added to the document; errors in Dissect or Date are recorded in `ingest.error`.
 
-### 9.2. Simulate pipeline hoàn chỉnh
+### 9.2. Simulating the complete pipeline
 
 ```http
 POST /_ingest/pipeline/app-events-003/_simulate
@@ -1002,17 +1002,17 @@ POST /_ingest/pipeline/app-events-003/_simulate
 }
 ```
 
-Kết quả cần xác nhận:
-- log_level thành info và warn.
-- status là số nguyên.
-- duration_ms là số nguyên dài.
-- @timestamp là date.
-- tags là array không còn khoảng trắng ở đầu/cuối.
-- message vẫn giữ nguyên nội dung đầu vào.
+Verify the results:
+- `log_level` becomes `info` and `warn`.
+- `status` is an integer.
+- `duration_ms` is a long.
+- `@timestamp` is a date.
+- `tags` is an array without leading or trailing whitespace.
+- `message` keeps the original input content.
 
-### 9.3. Conditional processor
+### 9.3. Conditional processors
 
-Có thể dùng if để chỉ chạy processor khi điều kiện đúng. Ví dụ chỉ parse khi message tồn tại:
+You can use `if` to run a processor only when a condition holds. For example, normalize only when `log_level` exists:
 
 ```json
 {
@@ -1023,26 +1023,26 @@ Có thể dùng if để chỉ chạy processor khi điều kiện đúng. Ví d
 }
 ```
 
-Điều kiện được đánh giá bằng Painless trong ingest context. Giữ biểu thức ngắn và kiểm tra null rõ ràng; không dùng script phức tạp để thay thế parser chuyên dụng.
+Conditions are evaluated using Painless in the ingest context. Keep expressions concise with explicit null checks; do not use complex scripts to replace dedicated parsers.
 
 ### 9.4. Pipeline processor
 
-Một pipeline có thể gọi pipeline khác bằng processor pipeline. Điều này cho phép tách parser theo nguồn log và tái sử dụng bước chuẩn hóa chung.
+A pipeline can invoke another pipeline using the `pipeline` processor. This lets you separate parsers by log source while reusing common normalization steps.
 
-Ví dụ khái niệm:
-- apache-grok-003: chỉ parse Apache.
-- app-dissect-003: chỉ parse application log.
-- normalize-common-003: chuẩn hóa field chung.
+Conceptual example:
+- `apache-grok-003`: parses Apache logs only.
+- `app-dissect-003`: parses application logs only.
+- `normalize-common-003`: normalizes common fields.
 
-Khi gọi pipeline con, quản lý version và failure behavior cẩn thận để tránh vòng gọi lặp hoặc xử lý cùng field nhiều lần.
+When invoking sub-pipelines, carefully manage versions and failure behavior to avoid cyclic calls or processing the same field multiple times.
 
-## 10. Thực hành: xây pipeline xử lý ba dạng chuỗi
+## 10. Hands-on lab: building pipelines for three string formats
 
-Bài lab dùng Kibana Dev Tools Console. Tạo pipeline riêng cho Grok, Dissect và Split; sau đó index một event qua pipeline kết hợp. Tên tài nguyên có hậu tố 003 để tránh va chạm với dữ liệu khác.
+This lab uses the Kibana Dev Tools Console. Create separate pipelines for Grok, Dissect, and Split; then index an event through the combined pipeline. Resource names use the `003` suffix to avoid colliding with other data.
 
 ### 10.1. Preflight
 
-Kiểm tra các tài nguyên trước khi tạo:
+Check resources before creating them:
 
 ```http
 GET /_ingest/pipeline/apache-grok-003
@@ -1051,11 +1051,11 @@ GET /_ingest/pipeline/app-events-003
 HEAD /es-lab-ingest-003
 ```
 
-Nếu tài nguyên đã tồn tại, chọn tên khác và thay thống nhất trong request. Không xóa pipeline/index đang được hệ thống khác sử dụng.
+If a resource already exists, choose another name and update it consistently across requests. Do not delete pipelines or indices used by other systems.
 
 ### 10.2. T01 — Grok parse Apache log
 
-Tạo pipeline Grok như mục 3.4 rồi chạy simulate:
+Create the Grok pipeline as shown in section 3.4, then run simulate:
 
 ```http
 POST /_ingest/pipeline/apache-grok-003/_simulate
@@ -1076,16 +1076,16 @@ POST /_ingest/pipeline/apache-grok-003/_simulate
 ```
 
 Expected:
-- Hai document được parse.
-- client.ip lần lượt là 203.0.113.10 và 198.51.100.8.
-- http.request.method lần lượt là GET và POST.
-- Status code là số 200 và 201.
-- Response bytes là số 1536 và 512.
-- Timestamp có offset +0700 được chuẩn hóa về UTC.
+- Both documents are parsed.
+- `client.ip` is `203.0.113.10` and `198.51.100.8` respectively.
+- `http.request.method` is `GET` and `POST` respectively.
+- Status codes are numeric `200` and `201`.
+- Response bytes are numeric `1536` and `512`.
+- Timestamps with `+0700` offset are normalized to UTC.
 
 ### 10.3. T02 — Dissect application log
 
-Tạo pipeline app-dissect-003 như mục 4.2 rồi simulate:
+Create the `app-dissect-003` pipeline as shown in section 4.2, then simulate:
 
 ```http
 POST /_ingest/pipeline/app-dissect-003/_simulate
@@ -1106,15 +1106,15 @@ POST /_ingest/pipeline/app-dissect-003/_simulate
 ```
 
 Expected:
-- service_name: catalog-api, search-api.
-- log_level: info, warn.
-- status: 200, 503 dạng integer.
-- duration_ms: 34, 120 dạng long.
-- detail: phần thông điệp còn lại sau các delimiter.
+- `service_name`: `catalog-api`, `search-api`.
+- `log_level`: `info`, `warn`.
+- `status`: `200`, `503` as integers.
+- `duration_ms`: `34`, `120` as longs.
+- `detail`: the remaining message after the delimiters.
 
 ### 10.4. T03 — Split tag CSV
 
-Tạo pipeline:
+Create the pipeline:
 
 ```http
 PUT /_ingest/pipeline/split-tags-003
@@ -1159,13 +1159,13 @@ POST /_ingest/pipeline/split-tags-003/_simulate
 ```
 
 Expected array:
-- Elasticsearch
-- Search
-- Database
+- `Elasticsearch`
+- `Search`
+- `Database`
 
-### 10.5. T04 — Pipeline tổng hợp
+### 10.5. T04 — Combined pipeline
 
-Tạo pipeline app-events-003 như mục 9.1 và chạy:
+Create the `app-events-003` pipeline as shown in section 9.1 and run:
 
 ```http
 POST /_ingest/pipeline/app-events-003/_simulate
@@ -1187,11 +1187,11 @@ POST /_ingest/pipeline/app-events-003/_simulate
 }
 ```
 
-Kiểm tra từng field sau mỗi processor. Nếu detail nhận sai phần còn lại, xem lại delimiter trong Dissect pattern. Nếu tag còn khoảng trắng, kiểm tra foreach và _ingest._value.
+Inspect each field after every processor. If `detail` captures the wrong remainder, review delimiters in the Dissect pattern. If tags still have spaces, check `foreach` and `_ingest._value`.
 
 ### 10.6. T05 — Parse failure
 
-Gửi input không đúng format:
+Send an improperly formatted input:
 
 ```http
 POST /_ingest/pipeline/app-events-003/_simulate
@@ -1208,16 +1208,16 @@ POST /_ingest/pipeline/app-events-003/_simulate
 ```
 
 Expected:
-- Dissect không tạo đủ field.
-- ingest.error được đặt thành dissect_parse_failed.
-- Các processor sau có ignore_missing tiếp tục an toàn.
-- message gốc vẫn được giữ lại.
+- Dissect does not produce all fields.
+- `ingest.error` is set to `dissect_parse_failed`.
+- Subsequent processors with `ignore_missing` continue safely.
+- Original `message` is preserved.
 
-Đây là ví dụ về việc đánh dấu lỗi parse mà vẫn giữ document để điều tra. Với dữ liệu không được phép index nếu parse thất bại, hãy để pipeline thất bại hoặc route document sang dead-letter index theo chính sách vận hành.
+This demonstrates marking parse errors while retaining the document for investigation. For data that must not be indexed if parsing fails, let the pipeline fail or route the document to a dead-letter index according to operational policy.
 
-### 10.7. T06 — Tạo index với default pipeline
+### 10.7. T06 — Creating an index with a default pipeline
 
-Sau khi kiểm thử pipeline, tạo index:
+After testing the pipeline, create the index:
 
 ```http
 PUT /es-lab-ingest-003
@@ -1247,9 +1247,9 @@ PUT /es-lab-ingest-003
 }
 ```
 
-Index sẽ chạy app-events-003 khi request không chỉ định pipeline khác.
+The index will run `app-events-003` whenever a request does not specify another pipeline.
 
-### 10.8. T07 — Index document qua default pipeline
+### 10.8. T07 — Indexing a document through the default pipeline
 
 ```http
 POST /es-lab-ingest-003/_doc
@@ -1259,7 +1259,7 @@ POST /es-lab-ingest-003/_doc
 }
 ```
 
-Kiểm tra document:
+Check the document:
 
 ```http
 GET /es-lab-ingest-003/_search
@@ -1273,16 +1273,16 @@ GET /es-lab-ingest-003/_search
 ```
 
 Expected:
-- Document có log_level=info.
-- status=200 là integer.
-- duration_ms=34 là long.
-- @timestamp là date.
-- tags là array keyword.
-- message và tags_csv gốc vẫn tồn tại.
+- Document has `log_level=info`.
+- `status=200` is an integer.
+- `duration_ms=34` is a long.
+- `@timestamp` is a date.
+- `tags` is a `keyword` array.
+- Original `message` and `tags_csv` still exist.
 
-### 10.9. T08 — Đếm theo status và service
+### 10.9. T08 — Counting by status and service
 
-Sau khi index thêm một vài event, aggregation có thể dùng field đã parse:
+After indexing a few more events, aggregations can use the parsed fields:
 
 ```http
 GET /es-lab-ingest-003/_search
@@ -1303,9 +1303,9 @@ GET /es-lab-ingest-003/_search
 }
 ```
 
-Nếu field status bị mapping thành text/keyword, kết quả vẫn có thể group theo term nhưng range query và phép tính số sẽ không có semantics mong muốn. Vì vậy, kiểm tra mapping và giá trị sau pipeline.
+If `status` were mapped as `text`/`keyword`, results might still group by term, but range queries and numeric calculations would not have the expected semantics. Therefore, check both mappings and values after the pipeline.
 
-### 10.10. T09 — Xử lý nhiều delimiter trong Split
+### 10.10. T09 — Handling multiple delimiters in Split
 
 ```http
 PUT /_ingest/pipeline/split-labels-003
@@ -1342,9 +1342,9 @@ POST /_ingest/pipeline/split-labels-003/_simulate
 }
 ```
 
-Expected labels gồm search, database, observability, security. Nếu delimiter literal có ý nghĩa trong dữ liệu, không dùng pattern này vì regex sẽ tách tại mọi delimiter khớp.
+Expected `labels` include `search`, `database`, `observability`, `security`. If literal delimiters carry meaning inside data values, do not use this pattern because the regex will split at every matching delimiter.
 
-### 10.11. T10 — Kiểm tra field thiếu
+### 10.11. T10 — Testing missing fields
 
 ```http
 POST /_ingest/pipeline/split-tags-003/_simulate
@@ -1359,209 +1359,209 @@ POST /_ingest/pipeline/split-tags-003/_simulate
 }
 ```
 
-Với ignore_missing: true, Split được bỏ qua khi tags_csv không tồn tại. Document không nên bị từ chối chỉ vì field tag tùy chọn bị thiếu.
+With `ignore_missing: true`, Split is skipped when `tags_csv` does not exist. The document should not be rejected merely because an optional tag field is missing.
 
-### 10.12. Bảng kiểm tra lab
+### 10.12. Lab verification table
 
-| Test | Mục tiêu | Kết quả cần xác nhận |
+| Test | Objective | What to verify |
 |---|---|---|
-| T01 | Grok Apache | IP, method, path, status, bytes và timestamp |
-| T02 | Dissect application log | Field tách đúng, status/duration đúng kiểu |
-| T03 | Split tag CSV | Array đã trim |
-| T04 | Pipeline tổng hợp | Processor chạy đúng thứ tự |
-| T05 | Parse failure | Có ingest.error, giữ message gốc |
-| T06 | Default pipeline | Index settings tham chiếu pipeline đúng |
-| T07 | Index qua pipeline | Document đã parse xuất hiện trong index |
-| T08 | Aggregation | Group theo status và service |
-| T09 | Multi delimiter | Split theo comma/semicolon/pipe |
-| T10 | Missing field | Bỏ qua field tùy chọn đúng cấu hình |
+| T01 | Grok Apache | IP, method, path, status, bytes, and timestamp |
+| T02 | Dissect application log | Fields split cleanly, status/duration have proper types |
+| T03 | Split tag CSV | Trimmed array |
+| T04 | Combined pipeline | Processors run in the right order |
+| T05 | Parse failure | `ingest.error` present, original message retained |
+| T06 | Default pipeline | Index settings reference the correct pipeline |
+| T07 | Index via pipeline | Parsed document appears in the index |
+| T08 | Aggregation | Group by status and service |
+| T09 | Multi delimiter | Split by comma/semicolon/pipe |
+| T10 | Missing field | Optional field skipped per configuration |
 
-Các request lab cần được chạy theo thứ tự: tạo pipeline, simulate, tạo index, index document rồi kiểm tra search/aggregation. _simulate không tạo index và không thay thế bước xác minh mapping.
+Lab requests should be executed in order: create pipelines, simulate, create index, index documents, then check search/aggregations. `_simulate` does not create an index and does not replace mapping verification.
 
-## 11. Vận hành và quản lý pipeline
+## 11. Pipeline operations and management
 
-### 11.1. Đặt pipeline trong index settings
+### 11.1. Setting pipelines in index settings
 
-index.default_pipeline hữu ích khi mọi document của index cần cùng quy tắc ingest. Nếu một request chỉ định pipeline khác, request pipeline có thể thay default pipeline theo semantics của Elasticsearch.
+`index.default_pipeline` is useful when every document in an index needs the same ingest rules. If a request specifies another pipeline, the request pipeline can override the default pipeline per Elasticsearch semantics.
 
-index.final_pipeline dùng cho bước xử lý cuối cùng áp dụng theo cấu hình index. Hãy kiểm tra thứ tự và hành vi khi kết hợp default, request và final pipeline trên phiên bản đang dùng.
+`index.final_pipeline` is used for final processing steps applied per index settings. Verify the exact ordering and behavior when combining default, request, and final pipelines on your version.
 
-### 11.2. Kiểm tra pipeline đã lưu
+### 11.2. Inspecting stored pipelines
 
-Lấy pipeline:
+Get a pipeline:
 
 ```http
 GET /_ingest/pipeline/app-events-003
 ```
 
-Liệt kê pipeline:
+List pipelines:
 
 ```http
 GET /_ingest/pipeline
 ```
 
-Kiểm tra pipeline trước khi cập nhật để tránh thay đổi nhầm tài nguyên đang được nhiều index sử dụng.
+Inspect a pipeline before updating it to avoid inadvertently modifying a resource used by multiple indices.
 
-### 11.3. Cập nhật pipeline
+### 11.3. Updating pipelines
 
-Khi thay đổi pattern hoặc thứ tự processor, cập nhật pipeline bằng PUT /_ingest/pipeline/<id>. Pipeline mới sẽ được dùng cho các request ingest sau khi cập nhật được cluster chấp nhận.
+When changing patterns or processor order, update the pipeline via `PUT /_ingest/pipeline/<id>`. The new pipeline will be used for ingest requests once accepted by the cluster.
 
-Nên version hóa pipeline name khi thay đổi lớn, ví dụ app-events-v1, app-events-v2, để có thể kiểm thử và rollback dễ hơn.
+Version pipeline names for major changes—such as `app-events-v1`, `app-events-v2`—so testing and rollback are easier.
 
-### 11.4. Reindex dữ liệu cũ
+### 11.4. Reindexing older data
 
-Pipeline không tự xử lý lại document đã tồn tại. Nếu muốn parse lại dữ liệu cũ:
-- Dùng Reindex API với dest.pipeline.
-- Ghi sang index mới rồi kiểm tra kết quả.
-- Dùng alias cutover nếu cần đổi index phục vụ đọc.
-- Giữ index cũ trong thời gian rollback.
+Pipelines do not automatically reprocess existing documents. To reparse historical data:
+- Use the Reindex API with `dest.pipeline`.
+- Write to a new index and verify the results.
+- Use an alias cutover if you need to switch the read index.
+- Keep the old index during the rollback window.
 
-Không reindex đè lên index production khi chưa đánh giá xung đột ID, mapping và khả năng rollback.
+Do not reindex directly over a production index without evaluating ID collisions, mappings, and rollback capabilities.
 
 ### 11.5. Pipeline versioning
 
-Quản lý:
+Track:
 - Pipeline ID/version.
 - Parser format version.
 - Source system version.
-- Thời điểm cập nhật.
-- Bộ mẫu log kiểm thử.
-- Tỷ lệ parse success/failure.
+- Update timestamp.
+- Sample log test fixtures.
+- Parse success/failure rates.
 
-Một thay đổi nhỏ trong regex có thể làm thay đổi cách parse hàng triệu document. Nên có regression samples để phát hiện trước khi rollout.
+A small regex change can alter how millions of documents are parsed. Maintain regression samples to catch issues before rollout.
 
-### 11.6. Throughput và backpressure
+### 11.6. Throughput and backpressure
 
-Processor phức tạp làm tăng thời gian ingest. Theo dõi:
+Complex processors increase ingest time. Monitor:
 - Indexing throughput.
-- Ingest processor time và count.
+- Ingest processor time and count.
 - Bulk request latency.
-- Tỷ lệ lỗi pipeline.
-- Queue/rejection và thread pool liên quan.
-- CPU của ingest nodes.
+- Pipeline failure rate.
+- Related queue/rejections and thread pools.
+- CPU on ingest nodes.
 
-Nếu Grok là bottleneck, xem lại pattern và cân nhắc Dissect khi format ổn định. Nếu pipeline gọi enrichment processor bên ngoài hoặc lookup lớn, cân nhắc tách xử lý trước Elasticsearch.
+If Grok becomes a bottleneck, review patterns and consider Dissect when formats are stable. If a pipeline invokes external enrichment processors or heavy lookups, consider moving processing upstream of Elasticsearch.
 
-### 11.7. Ingest node
+### 11.7. Ingest nodes
 
-Elasticsearch có thể cấu hình node chuyên xử lý ingest. Khi workload parse lớn, phân bổ ingest role và tài nguyên phù hợp. Tuy nhiên, không nên thêm node chỉ dựa trên số lượng processor; hãy đo CPU, latency và throughput thực tế.
+Elasticsearch can configure nodes dedicated to ingest processing. When parsing workloads are heavy, allocate ingest roles and resources appropriately. However, do not add nodes based solely on processor count; measure actual CPU, latency, and throughput.
 
-## 12. Thiết kế parser dễ bảo trì
+## 12. Designing maintainable parsers
 
-### 12.1. Giữ raw input
+### 12.1. Preserving raw input
 
-Giữ field gốc giúp tái xử lý khi parser thay đổi. Với log, message hoặc event.original là nơi lưu nội dung ban đầu.
+Keeping the original field allows reprocessing when parsers change. For logs, `message` or `event.original` is the place to store original content.
 
-Nếu cần xóa raw field vì dung lượng, hãy chắc chắn dữ liệu gốc đã được lưu ở nơi khác và có thể truy xuất.
+If raw fields must be removed due to storage constraints, make sure original data is stored elsewhere and remains retrievable.
 
-### 12.2. Tách parser theo nguồn
+### 12.2. Separating parsers by source
 
-Không nên dùng một Grok pattern khổng lồ cho mọi nguồn. Tách pipeline theo log type:
+Do not build one giant Grok pattern for every source. Separate pipelines by log type:
 - Apache access.
 - Nginx access.
-- Application log.
-- Audit event.
-- Network/security event.
+- Application logs.
+- Audit events.
+- Network/security events.
 
-Có thể dùng pipeline processor để gọi parser chuyên biệt rồi gọi pipeline normalize chung.
+You can use the `pipeline` processor to invoke a specialized parser and then call a shared normalization pipeline.
 
-### 12.3. Schema field nhất quán
+### 12.3. Consistent field schemas
 
-Hai hệ thống có thể đặt tên khác nhau cho cùng một khái niệm. Chuẩn hóa về schema dùng chung:
-- client.ip
-- service.name
-- log.level
-- http.request.method
-- http.response.status_code
-- event.duration
-- @timestamp
+Two systems may name the same concept differently. Standardize on a shared schema:
+- `client.ip`
+- `service.name`
+- `log.level`
+- `http.request.method`
+- `http.response.status_code`
+- `event.duration`
+- `@timestamp`
 
-Nếu dùng ECS, kiểm tra tên và kiểu field theo phiên bản ECS phù hợp. Không tự đặt field có cùng tên nhưng kiểu khác giữa các index.
+If using ECS, verify field names and types against the appropriate ECS version. Do not assign the same field name different types across indices.
 
-### 12.4. Không để mapping động tạo kiểu sai
+### 12.4. Preventing dynamic mapping from guessing wrong types
 
-Nếu field lần đầu xuất hiện dưới dạng string, dynamic mapping có thể tạo mapping text/keyword. Các document sau không thể tự đổi field đó thành integer chỉ vì pipeline convert.
+If a field first appears as a string, dynamic mapping may create a `text`/`keyword` mapping. Subsequent documents cannot automatically turn that field into an `integer` simply because a pipeline uses `convert`.
 
-Tạo mapping tường minh cho field quan trọng trước khi ingest. Kiểm tra mapping bằng:
+Declare explicit mappings for important fields before ingesting. Inspect mappings with:
 
 ```http
 GET /es-lab-ingest-003/_mapping
 ```
 
-### 12.5. Tách lỗi parse khỏi lỗi index
+### 12.5. Separating parse errors from indexing errors
 
-Parse failure và mapping/index failure là hai loại lỗi khác nhau:
-- Parse failure: parser không nhận dạng được chuỗi.
-- Conversion failure: chuỗi không chuyển được sang kiểu yêu cầu.
-- Mapping failure: giá trị không tương thích mapping hiện tại.
-- Indexing failure: shard, quota hoặc hạ tầng từ chối ghi.
+Parse failures and mapping/indexing failures are two different categories:
+- Parse failure: parser cannot recognize the string.
+- Conversion failure: string cannot convert to the requested type.
+- Mapping failure: value is incompatible with the current mapping.
+- Indexing failure: shard, quota, or infrastructure rejects the write.
 
-Gắn lỗi parse vào field riêng giúp phân tích dữ liệu. Lỗi mapping/index vẫn cần xử lý ở response của bulk/index API.
+Attaching parse errors to a dedicated field helps analyze data. Mapping/indexing errors still must be handled from the bulk/index API response.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common errors and diagnosis
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Grok không match | Pattern không phản ánh format thực | Kiểm tra raw message và pattern theo từng phần |
-| Grok match sai field | Pattern quá tổng quát hoặc thiếu anchor | Dùng pattern cụ thể, thêm ^ và $ |
-| Grok tốn CPU | Regex phức tạp/backtracking | Đơn giản hóa pattern, giới hạn input |
-| Dissect thiếu field | Delimiter hoặc thứ tự không đúng | So sánh input với pattern theo từng delimiter |
-| Dissect cắt nhầm message | Nội dung có chứa delimiter | Escape delimiter ở nguồn hoặc đổi format |
-| Split không tách như mong muốn | Separator là regex và escaping sai | Kiểm tra regex cùng JSON escaping |
-| Array còn khoảng trắng | Chưa trim từng phần tử | Dùng foreach + trim |
-| Convert thất bại | Chuỗi không phải số hợp lệ | Validate hoặc gắn on_failure |
-| Date parse lỗi | Format/locale/timezone không đúng | Kiểm tra timestamp mẫu và date format |
-| Field không xuất hiện | Field nguồn thiếu hoặc ignore_missing | Kiểm tra input và ignore_missing |
-| Lỗi bị che giấu | ignore_failure bật quá rộng | Ghi error field hoặc bỏ ignore_failure |
-| Pipeline không chạy | Index không gắn pipeline hoặc request override | Kiểm tra request param và index settings |
-| Document cũ không thay đổi | Pipeline chỉ chạy khi ingest | Reindex dữ liệu cũ qua pipeline |
-| Mapping conflict | Field đã được map kiểu khác | Tạo mapping đúng từ đầu hoặc index mới |
-| Bulk HTTP 200 nhưng item lỗi | Một số item bị từ chối | Kiểm tra errors và từng items[] |
-| Processor chạy sai thứ tự | Tách/convert/date đặt không đúng | Sắp xếp theo dependency field |
+| Grok does not match | Pattern does not reflect actual format | Check raw message and pattern piece by piece |
+| Grok matches wrong fields | Pattern too broad or missing anchors | Use specific patterns and add `^` and `$` |
+| Grok uses high CPU | Complex regex / backtracking | Simplify pattern and bound inputs |
+| Dissect missing fields | Wrong delimiters or field order | Compare input against pattern delimiter by delimiter |
+| Dissect splits message wrongly | Content contains the delimiter | Escape delimiter at source or change format |
+| Split does not split as expected | Separator is regex and escaping is wrong | Check regex along with JSON escaping |
+| Array still has spaces | Elements were not trimmed | Use `foreach` + `trim` |
+| Convert fails | String is not a valid number | Validate or attach `on_failure` |
+| Date parse error | Incorrect format/locale/timezone | Check sample timestamps and date format |
+| Field does not appear | Source field missing or `ignore_missing` | Check input and `ignore_missing` |
+| Errors are hidden | `ignore_failure` enabled too broadly | Record error field or remove `ignore_failure` |
+| Pipeline does not run | Index has no pipeline attached or request overrides it | Check request params and index settings |
+| Old documents unchanged | Pipelines run only at ingest time | Reindex old data through the pipeline |
+| Mapping conflict | Field already mapped to a different type | Create proper mapping upfront or use a new index |
+| Bulk HTTP 200 but items fail | Individual items rejected | Check `errors` and each `items[]` entry |
+| Processors run in wrong order | Split/convert/date placed incorrectly | Order according to field dependencies |
 
-### Checklist trước khi triển khai
+### Pre-deployment checklist
 
 ```text
-[ ] Đã xác định format và biến thể của từng nguồn dữ liệu?
-[ ] Chọn Grok, Dissect hay Split đúng với cấu trúc?
-[ ] Grok pattern có anchor và không quá tham lam?
-[ ] Dissect delimiter có ổn định và không xuất hiện bất ngờ trong value?
-[ ] Split separator đã được kiểm tra như regex?
-[ ] Array đã trim/normalize nếu cần?
-[ ] Field số và ngày được convert đúng kiểu?
-[ ] Mapping quan trọng được khai báo tường minh?
-[ ] Raw message được giữ để debug hoặc có bản nguồn khác?
-[ ] ignore_missing chỉ dùng cho field tùy chọn?
-[ ] ignore_failure không che lỗi parse quan trọng?
-[ ] on_failure ghi nhận lỗi đủ để điều tra?
-[ ] Đã chạy _simulate với input hợp lệ và lỗi?
-[ ] Đã kiểm tra bulk item-level errors?
-[ ] Pipeline đã được version hóa và có regression samples?
-[ ] Đã đo throughput và ingest processor time?
-[ ] Có kế hoạch reindex cho dữ liệu cũ nếu parser thay đổi?
+[ ] Have formats and variations for each data source been identified?
+[ ] Was Grok, Dissect, or Split chosen appropriately for the structure?
+[ ] Are Grok patterns anchored and non-greedy where needed?
+[ ] Are Dissect delimiters stable and absent unexpectedly inside values?
+[ ] Has the Split separator been verified as a regex?
+[ ] Have arrays been trimmed/normalized if necessary?
+[ ] Are numeric and date fields converted to proper types?
+[ ] Are important mappings declared explicitly?
+[ ] Is the raw message preserved for debugging or stored at another source?
+[ ] Is ignore_missing used only for optional fields?
+[ ] Does ignore_failure avoid masking important parse errors?
+[ ] Does on_failure capture enough error details for investigation?
+[ ] Has _simulate been run with both valid and invalid inputs?
+[ ] Have bulk item-level errors been tested?
+[ ] Is the pipeline versioned and backed by regression samples?
+[ ] Have throughput and ingest processor time been measured?
+[ ] Is there a reindex plan for older data if parsers change?
 ```
 
-## 14. Tích hợp Java / Spring Data Elasticsearch
+## 14. Java / Spring Data Elasticsearch integration
 
-Trong ứng dụng Java, có thể tạo ingest pipeline bằng Elasticsearch Java API Client hoặc quản lý pipeline bằng deployment script. Spring Data Elasticsearch tập trung vào thao tác document/search; ingest pipeline vẫn là tính năng của Elasticsearch cluster.
+In Java applications, you can create ingest pipelines using the Elasticsearch Java API Client or manage pipelines via deployment scripts. Spring Data Elasticsearch focuses on document/search operations; ingest pipelines remain an Elasticsearch cluster feature.
 
-Một luồng triển khai:
-1. Tạo pipeline qua API quản trị khi deploy.
-2. Tạo index template/mapping với field type rõ ràng.
-3. Gửi document qua index/bulk request có chỉ định pipeline hoặc dùng default pipeline.
-4. Kiểm tra item-level bulk errors.
-5. Đọc document đã parse để xác minh schema.
-6. Version hóa pipeline cùng application release.
+A deployment flow:
+1. Create pipelines through the management API during deployment.
+2. Create index templates/mappings with clear field types.
+3. Send documents via index/bulk requests specifying a pipeline or relying on a default pipeline.
+4. Check item-level bulk errors.
+5. Read parsed documents to verify the schema.
+6. Version pipelines alongside application releases.
 
-### 14.1. Tách quản lý pipeline khỏi business code
+### 14.1. Separating pipeline management from business code
 
-Không nên hard-code một regex dài trong nhiều service. Đặt pipeline definition trong cấu hình triển khai hoặc module quản trị schema, có version và sample test.
+Do not hard-code long regexes inside multiple services. Keep pipeline definitions in deployment configurations or a schema management module, complete with versions and sample tests.
 
-Ứng dụng chỉ cần gửi raw document và định tuyến đúng pipeline/index. Khi format thay đổi, cập nhật pipeline và test fixture tập trung.
+Applications simply send raw documents and route them to the right pipeline/index. When formats change, update pipelines and test fixtures centrally.
 
-### 14.2. Index request với pipeline
+### 14.2. Index requests with pipelines
 
-Ví dụ về ý tưởng request:
+Conceptual request example:
 
 ```http
 POST /es-lab-ingest-003/_doc?pipeline=app-events-003
@@ -1571,11 +1571,11 @@ POST /es-lab-ingest-003/_doc?pipeline=app-events-003
 }
 ```
 
-Request parameter pipeline chỉ định pipeline cho thao tác ingest đó. Nếu index đã có default pipeline, cần hiểu rõ precedence của request pipeline và final pipeline theo phiên bản cluster.
+The `pipeline` request parameter specifies the pipeline for that ingest operation. If the index already has a default pipeline, understand the precedence of request pipelines and final pipelines for your cluster version.
 
 ### 14.3. Java API Client
 
-Pseudo code minh họa:
+Illustrative pseudocode:
 
 ```java
 Map<String, Object> document = Map.of(
@@ -1592,73 +1592,72 @@ IndexRequest<Map<String, Object>> request =
 client.index(request);
 ```
 
-Tên type/import có thể khác theo phiên bản Java API Client. Đây là pseudo code định hướng; hãy dùng dependency đúng với cluster và kiểm tra compile trong dự án.
+Type/import names may vary by Java API Client version. This is directional pseudocode; use the dependency matching your cluster and verify compilation in your project.
 
-### 14.4. Kiểm thử tích hợp
+### 14.4. Integration testing
 
-Nên có test với:
-- Một log hợp lệ cho mỗi format.
-- Chuỗi có field rỗng.
-- Chuỗi có delimiter trong nội dung.
-- Timestamp có timezone offset.
-- Số không hợp lệ.
-- Field tùy chọn bị thiếu.
-- Input quá dài hoặc bị truncate.
-- Format version cũ và mới.
-- Pipeline failure handler.
-- Mapping conflict và bulk item error.
+Tests should cover:
+- One valid log per format.
+- Strings with empty fields.
+- Strings containing delimiters inside content.
+- Timestamps with timezone offsets.
+- Invalid numbers.
+- Missing optional fields.
+- Overly long or truncated inputs.
+- Old and new format versions.
+- Pipeline failure handlers.
+- Mapping conflicts and bulk item errors.
 
-Test pipeline bằng _simulate giúp kiểm tra parser độc lập với việc ghi vào index. Integration test vẫn cần xác minh mapping, default pipeline và index response.
+Testing pipelines with `_simulate` validates parsers independently of index writes. Integration tests are still required to verify mappings, default pipelines, and index responses.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Ingest pipeline chạy ở thời điểm nào trong vòng đời document?
-2. Grok khác Dissect ở cách nhận diện ranh giới như thế nào?
-3. Khi nào nên dùng Split?
-4. Grok named capture có vai trò gì?
-5. Built-in pattern IP, HTTPDATE và NUMBER nhận diện dữ liệu gì?
-6. Vì sao nên dùng ^ và $ trong pattern khi cần match toàn chuỗi?
-7. pattern_definitions dùng để làm gì?
-8. Dissect có tự chuyển chuỗi số thành integer không?
-9. Vì sao delimiter của Dissect cần ổn định?
-10. separator của Split được hiểu như regex hay literal?
-11. Vì sao cần foreach khi trim từng phần tử array?
-12. lowercase, uppercase, trim và gsub giải quyết việc gì?
-13. Vì sao cần convert status và duration sang kiểu số?
-14. Date processor dùng để làm gì?
-15. ignore_missing khác ignore_failure như thế nào?
-16. on_failure xử lý lỗi processor ra sao?
-17. _simulate có ghi document vào index không?
-18. Pipeline có tự xử lý lại document cũ không?
-19. Vì sao cần giữ raw message?
-20. Cần kiểm tra gì trước khi đưa Grok/Dissect/Split vào production?
+1. At what stage in a document's lifecycle does an ingest pipeline run?
+2. How does Grok differ from Dissect in recognizing boundaries?
+3. When should Split be used?
+4. What is the role of Grok named captures?
+5. What data do built-in patterns `IP`, `HTTPDATE`, and `NUMBER` recognize?
+6. Why should `^` and `$` be used in patterns when matching an entire string?
+7. What is `pattern_definitions` used for?
+8. Does Dissect automatically convert numeric strings to integers?
+9. Why must Dissect delimiters be stable?
+10. Is Split's `separator` interpreted as regex or literal?
+11. Why is `foreach` needed when trimming each array element?
+12. What problems do `lowercase`, `uppercase`, `trim`, and `gsub` solve?
+13. Why should `status` and `duration` be converted to numeric types?
+14. What is the `date` processor used for?
+15. How does `ignore_missing` differ from `ignore_failure`?
+16. How does `on_failure` handle processor errors?
+17. Does `_simulate` write documents to an index?
+18. Do pipelines automatically reprocess older documents?
+19. Why should the raw message be kept?
+20. What should be checked before deploying Grok/Dissect/Split to production?
 
-**Đáp án định hướng:**
+**Guided answers:**
 
-1. Trước khi document được index.
-2. Grok dùng regex pattern; Dissect dùng delimiter cố định.
-3. Khi một field chứa danh sách được phân cách và cần chuyển thành array.
-4. Đưa phần match vào field có tên xác định.
-5. IP, HTTP date và số.
-6. Để kiểm tra toàn bộ chuỗi, tránh match một phần ngoài ý muốn.
-7. Định nghĩa regex pattern riêng để tái sử dụng.
-8. Không; cần convert processor hoặc type conversion trong Grok.
-9. Vì Dissect phụ thuộc delimiter và thứ tự trường.
+1. Before the document is indexed.
+2. Grok uses regex patterns; Dissect uses fixed delimiters.
+3. When a field contains a delimited list that needs to be converted into an array.
+4. Assigns the matched portion into a field with a specified name.
+5. IP addresses, HTTP dates, and numbers.
+6. To validate the entire string and avoid unintended partial matches.
+7. Defining custom regex patterns for reuse.
+8. No; a `convert` processor or Grok inline type conversion is required.
+9. Because Dissect relies on delimiters and field ordering.
 10. Regex.
-11. Vì trim cần chạy trên từng giá trị trong array.
-12. Chuẩn hóa casing, khoảng trắng đầu/cuối và thay thế pattern.
-13. Để range query, aggregation và phép tính có kiểu đúng.
-14. Parse chuỗi thời gian thành field date.
-15. Missing bỏ qua field thiếu; ignore_failure bỏ qua lỗi processor.
-16. Chạy các processor handler khi bước xử lý thất bại.
-17. Không; nó chỉ trả kết quả mô phỏng.
-18. Không; cần reindex qua pipeline.
-19. Để debug, audit và cập nhật parser.
-20. Format, pattern, delimiter, mapping, lỗi, simulate, bulk errors, throughput và kế hoạch rollback.
+11. Because `trim` needs to run on each individual value inside the array.
+12. Normalizing casing, leading/trailing spaces, and replacing patterns.
+13. So range queries, aggregations, and arithmetic have the right types.
+14. Parsing time strings into a `date` field.
+15. `ignore_missing` skips missing fields; `ignore_failure` ignores processor errors.
+16. Runs handler processors when a processing step fails.
+17. No; it only returns the simulated result.
+18. No; older documents require reindexing through the pipeline.
+19. For debugging, auditing, and updating parsers.
+20. Formats, patterns, delimiters, mappings, errors, simulate, bulk errors, throughput, and rollback plans.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-**Grok dùng regex để parse format linh hoạt; Dissect tách theo delimiter cố định; Split biến một chuỗi danh sách thành array.** Sau khi tách, dùng lowercase, trim, gsub, convert và date để chuẩn hóa field trước khi index.
+**Grok uses regex to parse flexible formats; Dissect splits by fixed delimiters; Split turns a delimited list string into an array.** After splitting, use `lowercase`, `trim`, `gsub`, `convert`, and `date` to normalize fields before indexing.
 
-Pipeline chạy theo thứ tự nên cần thiết kế theo dependency của field. Kiểm tra với _simulate, xử lý field thiếu và parse failure có chủ đích, giữ raw input để điều tra, khai báo mapping tường minh và theo dõi lỗi ở từng bulk item. Khi parser thay đổi, dữ liệu cũ chỉ được xử lý lại qua một quy trình reindex được kiểm soát. Trong Java/Spring Data Elasticsearch, quản lý pipeline như một phần của schema/deployment và giữ business service tập trung vào gửi document cùng kiểm tra kết quả ingest.
-
+Pipelines execute sequentially, so design them around field dependencies. Test with `_simulate`, handle missing fields and parse failures intentionally, keep raw inputs for investigation, declare explicit mappings, and monitor errors per bulk item. When parsers change, existing data is only reprocessed through a controlled reindex workflow. In Java/Spring Data Elasticsearch, manage pipelines as part of schema/deployment and keep business services focused on sending documents and checking ingest results.

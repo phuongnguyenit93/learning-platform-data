@@ -1,67 +1,67 @@
-# Đánh giá truy hồi cho RAG và phân quyền tài liệu trước khi trả kết quả
+# Evaluating Retrieval for RAG and Document Authorization Before Returning Results
 
-## 1. Vì sao RAG cần đánh giá truy hồi và kiểm tra quyền?
+## 1. Why Does RAG Need Retrieval Evaluation and Permission Checks?
 
-Một hệ thống Retrieval-Augmented Generation (RAG) thường thực hiện các bước:
+A Retrieval-Augmented Generation (RAG) system typically executes the following steps:
 
-1. Nhận câu hỏi từ người dùng.
-2. Tạo embedding cho câu hỏi.
-3. Tìm các đoạn tài liệu có liên quan trong Elasticsearch.
-4. Chọn và sắp xếp lại các đoạn phù hợp.
-5. Đưa ngữ cảnh vào prompt của mô hình sinh.
-6. Trả lời cùng nguồn tham chiếu.
+1. Receive a question from the user.
+2. Generate an embedding for the question.
+3. Find relevant document passages in Elasticsearch.
+4. Select and reorder matching passages.
+5. Inject context into the generative model's prompt.
+6. Return an answer along with source citations.
 
-Chất lượng câu trả lời phụ thuộc trực tiếp vào hai điều kiện trước khi sinh:
+Answer quality depends directly on two prerequisites before generation:
 
-- **Truy hồi đúng:** các đoạn liên quan phải xuất hiện trong tập kết quả, đủ chính xác và có thứ hạng phù hợp.
-- **Truy hồi được phép:** mọi đoạn được dùng làm ngữ cảnh phải thuộc phạm vi người dùng có quyền đọc.
+- **Accurate retrieval:** relevant passages must appear in the result set, with high enough precision and appropriate ranking.
+- **Authorized retrieval:** every passage used as context must fall within the scope the user is permitted to read.
 
-Một câu trả lời nghe hợp lý vẫn có thể sai nếu hệ thống bỏ sót đoạn chứa dữ kiện quan trọng. Ngược lại, một đoạn rất liên quan vẫn không được phép đưa vào prompt nếu người dùng không có quyền truy cập. Vì vậy, đánh giá relevance và kiểm tra authorization là hai phần riêng biệt của cùng một pipeline.
+A plausible-sounding answer can still be wrong if the system missed a passage containing key facts. Conversely, a highly relevant passage must never enter the prompt if the user lacks permission to access it. Therefore, relevance evaluation and authorization checks are two distinct parts of the same pipeline.
 
-Bài thuộc chương **Vector và ngữ nghĩa** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Module học cách lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Vector and Semantic Search** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. The module teaches document indexing, full-text search, and analysis, from mapping, analyzers, Query DSL, and relevance scoring to aggregations, vector search, shard administration, query optimization, security, and Java/Spring Data Elasticsearch integration.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Thiết kế bộ dữ liệu đánh giá retrieval cho RAG với query, qrels và phạm vi quyền truy cập.
-2. Tính Recall@k, Precision@k, MRR, nDCG và Hit Rate.
-3. Phân biệt metric truy hồi với metric chất lượng câu trả lời.
-4. Đánh giá lexical, vector và hybrid retrieval theo cùng một bộ query.
-5. Dùng Rank Evaluation API cho các search request được phiên bản Elasticsearch hỗ trợ.
-6. Thiết kế metadata ACL cho document/chunk.
-7. Áp dụng tenant, principal, classification và trạng thái tài liệu làm filter trước khi trả kết quả.
-8. Bảo đảm filter quyền được áp dụng đồng nhất cho lexical và kNN retrieval.
-9. Kiểm tra lại quyền ở nguồn chính sách trước khi đưa nội dung vào prompt.
-10. Xây dựng kiểm thử âm tính để phát hiện rò rỉ tài liệu.
+1. Design a RAG retrieval evaluation dataset with queries, qrels, and access permission scopes.
+2. Compute Recall@k, Precision@k, MRR, nDCG, and Hit Rate.
+3. Distinguish retrieval metrics from answer quality metrics.
+4. Evaluate lexical, vector, and hybrid retrieval against the same query set.
+5. Use the Rank Evaluation API for search requests supported by your Elasticsearch version.
+6. Design ACL metadata for documents/chunks.
+7. Apply tenant, principal, classification, and document status as filters before returning results.
+8. Ensure permission filters are applied uniformly to both lexical and kNN retrieval.
+9. Revalidate permissions against the policy source before placing content into prompts.
+10. Build negative tests to detect document leakage.
 
-## 2. Phân biệt chất lượng retrieval và chất lượng generation
+## 2. Distinguishing Retrieval Quality and Generation Quality
 
-RAG có nhiều tầng chất lượng. Không nên gộp tất cả thành một điểm số duy nhất.
+RAG has multiple quality layers. Do not collapse all of them into a single score.
 
-| Tầng | Câu hỏi cần trả lời | Ví dụ chỉ số |
+| Layer | Question to answer | Example metrics |
 |---|---|---|
-| Candidate retrieval | Đoạn liên quan có được tìm thấy không? | Recall@k, Hit Rate@k |
-| Ranking | Đoạn tốt có nằm ở vị trí cao không? | MRR, nDCG@k, Precision@k |
-| Context assembly | Ngữ cảnh cuối có đủ, ít trùng lặp và đúng giới hạn token không? | Context precision, context recall, duplicate rate |
-| Generation | Câu trả lời có bám vào bằng chứng không? | Faithfulness/groundedness, answer relevance |
-| Authorization | Có tài liệu nào ngoài phạm vi quyền được trả về hoặc đưa vào prompt không? | Unauthorized result rate, policy violation count |
-| Vận hành | Hệ thống có đáp ứng thời gian và chi phí không? | p50/p95 latency, token cost, error rate |
+| Candidate retrieval | Were the relevant passages found? | Recall@k, Hit Rate@k |
+| Ranking | Are good passages positioned near the top? | MRR, nDCG@k, Precision@k |
+| Context assembly | Is the final context sufficient, low-duplication, and within token limits? | Context precision, context recall, duplicate rate |
+| Generation | Does the answer stay grounded in the evidence? | Faithfulness/groundedness, answer relevance |
+| Authorization | Were any out-of-scope documents returned or sent to the prompt? | Unauthorized result rate, policy violation count |
+| Operations | Does the system meet latency and cost targets? | p50/p95 latency, token cost, error rate |
 
-Một retrieval tốt không bảo đảm generation tốt. Mô hình vẫn có thể diễn giải sai hoặc bỏ qua bằng chứng. Tương tự, câu trả lời tình cờ đúng không chứng minh retrieval đúng; mô hình có thể đã dùng kiến thức sẵn có thay vì nguồn được truy hồi.
+Good retrieval does not guarantee good generation. The model can still misinterpret or ignore evidence. Similarly, an accidentally correct answer does not prove retrieval succeeded; the model might have relied on prior parametric knowledge rather than retrieved sources.
 
-Đối với tài liệu riêng tư, authorization là điều kiện bắt buộc. Không dùng một điểm relevance cao để bù cho một vi phạm quyền truy cập.
+For private documents, authorization is a hard requirement. Never trade off an access violation for a higher relevance score.
 
-## 3. Pipeline RAG có kiểm tra quyền
+## 3. Permission-Aware RAG Pipeline
 
 ```text
-Người dùng + câu hỏi
+User + question
         |
         v
-Xác thực danh tính và lấy principal
+Authenticate identity and resolve principals
         |
         v
-Tạo query embedding
+Generate query embedding
         |
         v
 Elasticsearch retrieval
@@ -73,68 +73,68 @@ Elasticsearch retrieval
        Hybrid ranking
              |
              v
-   Candidate chunks có ACL filter
+   Candidate chunks with ACL filter
              |
              v
-Kiểm tra lại quyền tại policy source
+Revalidate permissions at policy source
              |
              v
-   Deduplicate và pack context
+   Deduplicate and pack context
              |
              v
-      Gọi mô hình sinh
+      Call generative model
              |
              v
-Kiểm tra nguồn/citation và trả lời
+Verify sources/citations and return answer
 ```
 
-Quyền truy cập phải được áp dụng ngay trong từng nhánh truy hồi để Elasticsearch chỉ chọn candidate được phép. Kiểm tra lại ở policy source là lớp bảo vệ bổ sung khi metadata ACL trong index có thể chưa đồng bộ hoặc chính sách thay đổi trong lúc request đang chạy.
+Access permissions must be enforced inside every retrieval branch so Elasticsearch only selects permitted candidates. Revalidating at the policy source provides an extra safety layer when index ACL metadata might lag or policies change mid-request.
 
-Không đưa nội dung chưa được xác minh quyền vào prompt rồi mới lọc câu trả lời. Khi nội dung đã được gửi đến mô hình, dữ liệu đã rời khỏi ranh giới truy hồi của ứng dụng.
+Never feed unverified content into the prompt hoping to filter the answer afterward. Once content reaches the model, data has already crossed the application's retrieval boundary.
 
-## 4. Mô hình dữ liệu RAG: document và chunk
+## 4. RAG Data Model: Document and Chunk
 
-RAG thường chia một tài liệu thành nhiều chunk. Mỗi chunk là một document Elasticsearch để tìm kiếm độc lập.
+RAG typically splits one document into multiple chunks. Each chunk is an Elasticsearch document for independent searching.
 
-Các field nên có:
+Recommended fields:
 
-| Field | Mapping gợi ý | Mục đích |
+| Field | Suggested mapping | Purpose |
 |---|---|---|
-| `chunk_id` | `keyword` | ID duy nhất của chunk |
-| `document_id` | `keyword` | Liên kết chunk về tài liệu gốc |
-| `tenant_id` | `keyword` | Phạm vi tenant |
-| `allowed_principals` | `keyword` | User/group/service được phép đọc |
-| `denied_principals` | `keyword` | Principal bị từ chối rõ ràng nếu chính sách có deny |
-| `visibility` | `keyword` | Ví dụ `public` hoặc `restricted` trong tenant |
-| `classification_level` | `integer` | Cấp phân loại có thứ tự |
-| `published`, `is_deleted` | `boolean` | Trạng thái xuất bản và xóa |
-| `acl_version` | `keyword` | Phiên bản chính sách đã đồng bộ |
-| `document_version` | `keyword` | Phiên bản nội dung |
-| `chunk_index` | `integer` | Vị trí chunk trong tài liệu |
-| `title` | `text` | Tiêu đề để lexical search |
-| `content` | `text` | Nội dung chunk |
-| `content_vector` | `dense_vector` | Embedding của chunk |
-| `source_uri` | `keyword` | Nguồn tham chiếu |
-| `embedding_model` | `keyword` | Phiên bản/model tạo vector |
-| `updated_at` | `date` | Thời điểm cập nhật |
+| `chunk_id` | `keyword` | Unique chunk ID |
+| `document_id` | `keyword` | Links chunk back to original document |
+| `tenant_id` | `keyword` | Tenant scope |
+| `allowed_principals` | `keyword` | Users/groups/services permitted to read |
+| `denied_principals` | `keyword` | Principals explicitly denied if policy supports deny |
+| `visibility` | `keyword` | E.g., `public` or `restricted` within tenant |
+| `classification_level` | `integer` | Ordered classification level |
+| `published`, `is_deleted` | `boolean` | Publication and deletion status |
+| `acl_version` | `keyword` | Synchronized policy version |
+| `document_version` | `keyword` | Content version |
+| `chunk_index` | `integer` | Chunk position in document |
+| `title` | `text` | Title for lexical search |
+| `content` | `text` | Chunk content |
+| `content_vector` | `dense_vector` | Chunk embedding |
+| `source_uri` | `keyword` | Reference source |
+| `embedding_model` | `keyword` | Vector-generating model/version |
+| `updated_at` | `date` | Update timestamp |
 
-### 4.1. Chunk phải kế thừa quyền của tài liệu gốc
+### 4.1. Chunks Must Inherit Permissions From the Parent Document
 
-Nếu người dùng có quyền đọc tài liệu A, các chunk của A có thể được đưa vào tập truy hồi. Nếu quyền của A bị thu hồi, tất cả chunk thuộc A phải ngừng xuất hiện trong retrieval.
+If a user is authorized to read document A, A's chunks may enter the retrieval set. If access to A is revoked, all chunks belonging to A must immediately stop appearing in retrieval.
 
-Khi index chunk, cần sao chép metadata quyền từ document gốc hoặc lưu một tham chiếu policy có thể kiểm tra. Không để chunk kế thừa quyền theo người tạo chunk hay theo người tải tài liệu lên một cách mặc định.
+When indexing chunks, copy permission metadata from the parent document or store a verifiable policy reference. Do not let chunks inherit permissions from the chunk creator or uploader by default.
 
-### 4.2. Chunking ảnh hưởng đến evaluation
+### 4.2. Chunking Impacts Evaluation
 
-Chunk quá ngắn có thể thiếu ngữ cảnh; chunk quá dài có thể chứa nhiều chủ đề và vượt ngân sách token. Chunk overlap có thể giúp giữ ngữ cảnh ở ranh giới, nhưng cũng làm nhiều chunk gần giống nhau cùng xuất hiện trong top-k.
+Chunks that are too short may lack context; chunks that are too long may mix topics and blow token budgets. Chunk overlap helps preserve boundary context, yet can cause near-identical chunks to crowd top-k results.
 
-Khi đánh giá, phải nói rõ relevance được gán ở cấp chunk hay cấp document. Nếu câu trả lời cần toàn bộ lập luận trong một tài liệu, chỉ đo chunk hit có thể đánh giá quá lạc quan hoặc quá thấp. Nên theo dõi cả chunk-level và document-level metrics.
+When evaluating, state clearly whether relevance is labeled at the chunk level or document level. If answering requires full reasoning across a document, measuring chunk hits alone may overestimate or underestimate performance. Track both chunk-level and document-level metrics.
 
-## 5. Tạo index lab cho RAG
+## 5. Creating the Lab Index for RAG
 
-Ví dụ dùng vector bốn chiều để dễ đọc dữ liệu mẫu. Trong hệ thống thực tế, `dims` phải bằng số chiều embedding do model đang dùng tạo ra.
+The example uses four-dimensional vectors for sample readability. In real systems, `dims` must equal the embedding dimensionality produced by the active model.
 
-### Bước 1 — Tạo mapping
+### Step 1 — Create the Mapping
 
 ```http
 PUT /rag-chunks-lab
@@ -173,11 +173,11 @@ PUT /rag-chunks-lab
 }
 ```
 
-`number_of_replicas: 0` chỉ phục vụ lab một node. Production cần cấu hình replica theo yêu cầu sẵn sàng. `similarity: cosine` phù hợp khi embedding model và quy trình tạo vector được thiết kế cho cosine similarity; phải dùng cùng model/chuẩn hóa cho document và query.
+`number_of_replicas: 0` is solely for a single-node lab. Production requires configuring replicas per availability needs. `similarity: cosine` fits when the embedding model and vector pipeline are designed for cosine similarity; use the exact same model/normalization for documents and queries.
 
-### Bước 2 — Nạp các chunk mẫu
+### Step 2 — Ingest Sample Chunks
 
-Principal trong ví dụ là mã định danh nội bộ: `user:u-42`, `group:g-sales` và `group:g-engineering`. Người dùng `u-42` thuộc nhóm sales.
+Principals in the example are internal identifiers: `user:u-42`, `group:g-sales`, and `group:g-engineering`. User `u-42` belongs to the sales group.
 
 ```http
 POST /rag-chunks-lab/_bulk?refresh=wait_for
@@ -195,15 +195,15 @@ POST /rag-chunks-lab/_bulk?refresh=wait_for
 {"chunk_id":"c-006","document_id":"d-500","tenant_id":"tenant-a","allowed_principals":["group:g-sales"],"denied_principals":["user:u-42"],"visibility":"restricted","classification_level":1,"published":true,"is_deleted":false,"acl_version":"acl-8","document_version":"doc-1","chunk_index":0,"title":"Tài liệu bị từ chối riêng","content":"Tài liệu này có grant cho nhóm sales nhưng user u-42 bị deny trực tiếp.","content_vector":[0.13,0.17,0.33,0.36],"source_uri":"kb://d-500","embedding_model":"demo-v1","updated_at":"2026-01-17T10:00:00Z"}
 ```
 
-Bulk body là NDJSON, không phải JSON array. Mỗi action và source là một dòng riêng; request thực tế cần newline cuối. Kiểm tra `errors` và từng `items`.
+The bulk body is NDJSON, not a JSON array. Each action and source sits on its own line; real requests require a trailing newline. Inspect `errors` and each `items` entry.
 
-Các vector bốn chiều ở đây chỉ minh họa cấu trúc request. Không dùng vector giả lập để kết luận chất lượng semantic search.
+These four-dimensional vectors solely illustrate request structure. Never use mock vectors to judge semantic search quality.
 
-## 6. Vector kNN retrieval
+## 6. Vector kNN Retrieval
 
-Embedding model chuyển nội dung thành vector. Khi có câu hỏi, ứng dụng dùng cùng embedding model để tạo query vector rồi tìm các vector gần nhất.
+An embedding model converts content into vectors. When a question arrives, the application uses the same embedding model to generate a query vector and find the closest vectors.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /rag-chunks-lab/_search
@@ -226,41 +226,41 @@ GET /rag-chunks-lab/_search
 }
 ```
 
-Các tham số chính:
+Key parameters:
 
-- `field`: dense vector field được index.
-- `query_vector`: embedding của câu hỏi.
-- `k`: số nearest neighbors cần lấy.
-- `num_candidates`: số candidate được xem xét trên mỗi shard trước khi chọn kết quả toàn cục.
-- `filter`: điều kiện lọc candidate, sẽ được dùng cho authorization ở các phần sau.
+- `field`: indexed dense vector field.
+- `query_vector`: embedding of the question.
+- `k`: number of nearest neighbors to retrieve.
+- `num_candidates`: candidates evaluated per shard before picking global results.
+- `filter`: candidate filtering conditions, used for authorization in subsequent sections.
 
-Elasticsearch thường dùng approximate kNN dựa trên HNSW khi vector được index. Tăng `num_candidates` thường cải thiện recall của bước tìm kiếm gần đúng nhưng tăng CPU, latency và bộ nhớ làm việc. Phải đo trên dữ liệu thật.
+Elasticsearch typically uses HNSW-based approximate kNN when vectors are indexed. Increasing `num_candidates` usually improves approximate search recall while raising CPU, latency, and working memory. Measure on real data.
 
-## 7. Lexical retrieval, vector retrieval và hybrid retrieval
+## 7. Lexical Retrieval, Vector Retrieval, and Hybrid Retrieval
 
-Vector search tìm theo độ gần ngữ nghĩa. BM25/lexical search hữu ích khi người dùng cần mã, tên riêng, thuật ngữ hoặc từ khóa chính xác. Hai cách có thể bổ sung cho nhau.
+Vector search finds by semantic proximity. BM25/lexical search helps when users need codes, proper names, terminology, or exact keywords. Both approaches can complement each other.
 
-| Phương pháp | Điểm mạnh | Hạn chế |
+| Method | Strengths | Limitations |
 |---|---|---|
-| Lexical/BM25 | Khớp từ khóa, mã, tên riêng và thuật ngữ rõ ràng | Khó bắt ý đồng nghĩa nếu từ ngữ khác nhau |
-| Vector kNN | Tìm nội dung gần nghĩa dù cách diễn đạt khác | Có thể bỏ sót mã/từ hiếm và phụ thuộc embedding model |
-| Hybrid | Kết hợp tín hiệu từ vựng và ngữ nghĩa | Cần thiết kế fusion, filter nhất quán và evaluation riêng |
+| Lexical/BM25 | Matches keywords, codes, proper names, and explicit terms | Struggles to catch synonyms when phrasing differs |
+| Vector kNN | Finds semantically close content despite different wording | Can miss codes/rare terms and depends on embedding model |
+| Hybrid | Combines lexical and semantic signals | Requires fusion design, consistent filters, and separate evaluation |
 
 ### 7.1. Reciprocal Rank Fusion
 
-Reciprocal Rank Fusion (RRF) kết hợp thứ hạng từ nhiều retriever mà không cần cộng trực tiếp BM25 score với cosine score. Hai loại score có thang đo khác nhau; cộng thô có thể khiến một nhánh lấn át nhánh còn lại.
+Reciprocal Rank Fusion (RRF) combines rankings from multiple retrievers without directly adding BM25 scores and cosine scores. The two score types have different scales; raw addition can allow one branch to overpower the other.
 
-RRF cộng đóng góp theo thứ hạng:
+RRF sums rank-based contributions:
 
 ```text
 RRF(d) = sum over retrievers r of 1 / (c + rank_r(d))
 ```
 
-Trong đó `c` là rank constant và `rank_r(d)` là vị trí document trong kết quả của retriever `r`. Document xuất hiện cao trong nhiều danh sách thường được ưu tiên.
+Where `c` is the rank constant and `rank_r(d)` is the document's position in retriever `r`'s results. Documents appearing high across multiple lists are generally favored.
 
-### 7.2. Hybrid query bằng RRF retriever
+### 7.2. Hybrid Query Using the RRF Retriever
 
-Ví dụ sau dùng retriever API. Cú pháp retriever phụ thuộc phiên bản Elasticsearch; kiểm tra server version trước khi triển khai.
+The following example uses the retriever API. Retriever syntax depends on the Elasticsearch version; verify server version before deployment.
 
 ```http
 GET /rag-chunks-lab/_search
@@ -321,21 +321,21 @@ GET /rag-chunks-lab/_search
 }
 ```
 
-Ví dụ trên chỉ minh họa fusion và các filter trạng thái/tenant. Khi triển khai thật, phải bổ sung đầy đủ ACL filter vào cả `standard.query` lẫn `knn.filter` như phần tiếp theo. Không được bảo vệ nhánh lexical nhưng để nhánh vector truy hồi không có filter, hoặc ngược lại.
+The example above only illustrates fusion and status/tenant filters. In real deployments, full ACL filters must be added to both `standard.query` and `knn.filter` as shown in the next sections. Never guard only the lexical branch while leaving the vector branch unfiltered, or vice versa.
 
-`rank_window_size` xác định số kết quả đầu vào được xét từ mỗi retriever cho bước fusion. Nó phải đủ lớn so với số kết quả cuối và nhu cầu recall. `rank_constant` điều chỉnh mức ảnh hưởng của vị trí đầu bảng. Tune cả hai bằng evaluation set.
+`rank_window_size` defines how many top results from each retriever enter the fusion step. It must be large enough relative to final result counts and recall needs. `rank_constant` adjusts top-rank weighting. Tune both using an evaluation set.
 
-## 8. Xây dựng authorization filter từ principal đã xác thực
+## 8. Building Authorization Filters From Authenticated Principals
 
-Không lấy tenant hoặc danh sách group từ query parameter rồi tin trực tiếp. Backend phải:
+Never take tenant or group lists from query parameters and trust them directly. The backend must:
 
-1. Xác thực người dùng.
-2. Lấy tenant và user identity từ security context.
-3. Lấy group/principal membership từ nguồn danh tính đáng tin cậy.
-4. Lấy clearance/attribute cần thiết theo policy.
-5. Tạo filter server-side từ các dữ liệu đó.
+1. Authenticate the user.
+2. Extract tenant and user identity from the security context.
+3. Resolve group/principal memberships from a trusted identity source.
+4. Retrieve required clearance/attributes per policy.
+5. Construct server-side filters from those verified inputs.
 
-Ví dụ user `u-42` thuộc tenant A và group sales:
+Example for user `u-42` belonging to tenant A and the sales group:
 
 ```json
 {
@@ -382,30 +382,30 @@ Ví dụ user `u-42` thuộc tenant A và group sales:
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `filter` buộc document thuộc đúng tenant, đã publish, chưa xóa và không vượt clearance.
-- `must_not` áp dụng deny override: nếu principal bị deny rõ ràng thì không cho truy cập dù cũng có grant từ group.
-- `should` cho phép document public trong tenant hoặc document có grant cho ít nhất một principal của người dùng.
-- `minimum_should_match: 1` là bắt buộc vì bool query đã có filter; nếu không, các should clause có thể chỉ đóng vai trò tăng điểm thay vì điều kiện cho phép.
+- `filter` forces documents to belong to the right tenant, be published, not deleted, and within clearance.
+- `must_not` enforces deny override: if a principal is explicitly denied, access is blocked even when granted via a group.
+- `should` allows tenant-public documents or documents granted to at least one of the user's principals.
+- `minimum_should_match: 1` is mandatory because the bool query already has `filter`; otherwise, `should` clauses would only boost scores rather than act as an access condition.
 
-Đây là mô hình ACL minh họa. Policy thực tế có thể cần kế thừa folder, deny theo nhóm, thời hạn hiệu lực, vùng dữ liệu hoặc quan hệ ownership. Khi policy phức tạp, hãy chuẩn hóa quyết định authorization ở một policy service đáng tin cậy và biên dịch thành filter có semantics rõ ràng.
+This is an illustrative ACL model. Real policies may need folder inheritance, group-based denies, effective dates, data regions, or ownership relations. When policies grow complex, centralize authorization decisions in a trusted policy service and compile them into filters with clear semantics.
 
-### 8.1. Vì sao dùng principal thay vì chỉ user ID?
+### 8.1. Why Use Principals Instead of Only User IDs?
 
-Một tài liệu thường được cấp quyền cho user, group hoặc vai trò. Có thể lưu các principal opaque như `user:u-42`, `group:g-sales` và `role:knowledge-reader`. Backend mở rộng membership của người dùng thành tập principal hiện tại rồi đưa vào filter. Dùng ID nội bộ không chứa thông tin cá nhân trực tiếp; không ghi email hoặc dữ liệu nhạy cảm vào ACL field nếu không cần thiết.
+Documents are commonly granted to users, groups, or roles. You can store opaque principals such as `user:u-42`, `group:g-sales`, and `role:knowledge-reader`. The backend expands the user's current memberships into a principal set and passes it into the filter. Use internal IDs without direct PII; avoid writing emails or sensitive attributes into ACL fields unnecessarily.
 
-### 8.2. Deny phải có semantics rõ ràng
+### 8.2. Deny Must Have Clear Semantics
 
-Nếu hệ thống không hỗ trợ deny override, có thể bỏ `denied_principals`. Nếu có deny, cần thống nhất precedence giữa allow và deny trên mọi service. Không để một nhánh truy hồi diễn giải deny khác nhánh còn lại.
+If the system does not support deny overrides, `denied_principals` can be omitted. If deny exists, enforce uniform allow/deny precedence across every service. Never let one retrieval branch interpret denies differently from another branch.
 
-### 8.3. Public vẫn cần tenant boundary
+### 8.3. Public Still Needs Tenant Boundaries
 
-Trong ví dụ, `visibility: public` có nghĩa public trong tenant A vì `tenant_id` vẫn là filter bắt buộc. Nếu có tài liệu công khai toàn hệ thống, mô hình tenant/global visibility phải được định nghĩa tường minh, không bỏ tenant filter một cách tùy tiện.
+In the example, `visibility: public` means public within tenant A because `tenant_id` remains a mandatory filter. If system-wide public documents exist, tenant/global visibility models must be explicitly defined rather than dropping the tenant filter arbitrarily.
 
-## 9. Đặt ACL filter ngay trong kNN pre-filter
+## 9. Placing the ACL Filter Directly Inside the kNN Pre-Filter
 
-Đây là điểm quan trọng khi dùng approximate kNN. Đặt filter trong phần `knn.filter` để Elasticsearch lọc candidate theo điều kiện trước khi chọn nearest neighbors đủ số lượng.
+This is critical when using approximate kNN. Place the filter inside `knn.filter` so Elasticsearch filters candidates conditionally before picking the requested number of nearest neighbors.
 
 ```http
 GET /rag-chunks-lab/_search
@@ -467,26 +467,26 @@ GET /rag-chunks-lab/_search
 }
 ```
 
-Trong request này, candidate kNN chỉ được lấy từ tập document thỏa ACL filter. Đây là **pre-filter** của kNN.
+In this request, kNN candidates are drawn only from documents satisfying the ACL filter. This is kNN **pre-filtering**.
 
-Không lấy top 5 vector gần nhất toàn index rồi mới loại document trái quyền ở tầng ứng dụng. Cách hậu lọc đó có các vấn đề:
+Never retrieve the global top 5 nearest vectors across the whole index and filter unauthorized documents afterward in the application layer. Such post-filtering causes these issues:
 
-- Có thể trả ít hơn k kết quả dù vẫn còn nhiều document hợp lệ.
-- Document trái quyền đã ảnh hưởng việc chọn candidate và thứ hạng.
-- Có nguy cơ làm lộ ID, title, score hoặc metadata nếu bất kỳ tầng nào quên lọc.
-- Không thể khôi phục các document hợp lệ bị đẩy khỏi top-k bởi candidate trái quyền.
+- Can return fewer than k results even when plenty of permitted documents remain.
+- Unauthorized documents already influenced candidate selection and rankings.
+- Risk of leaking IDs, titles, scores, or metadata if any layer forgets to filter.
+- Cannot recover valid documents pushed out of top-k by unauthorized candidates.
 
-Lọc quyền sau retrieval chỉ nên là lớp revalidation bổ sung, không phải cơ chế authorization chính.
+Post-retrieval permission filtering should only serve as an extra revalidation layer, never the primary authorization mechanism.
 
-## 10. Áp dụng cùng policy cho hybrid retrieval
+## 10. Enforcing the Same Policy for Hybrid Retrieval
 
-Hybrid search có nhiều nhánh truy hồi. Cùng một user request có thể chạy BM25 và kNN rồi hợp nhất bằng RRF. Mỗi nhánh phải nhận cùng một authorization policy:
+Hybrid search has multiple retrieval branches. A single user request can run BM25 and kNN and merge via RRF. Every branch must receive the exact same authorization policy:
 
-- Standard/lexical retriever: ACL nằm trong `query.bool.filter` và `must_not`.
-- kNN retriever: ACL nằm trong `knn.filter` để lọc candidate trước.
-- Nếu thêm reranker hoặc retriever thứ ba: đầu vào của nó chỉ được lấy từ tập candidate đã được authorization.
+- Standard/lexical retriever: ACL inside `query.bool.filter` and `must_not`.
+- kNN retriever: ACL inside `knn.filter` to pre-filter candidates.
+- If adding a reranker or third retriever: its inputs must come exclusively from already authorized candidates.
 
-Ví dụ RRF với ACL:
+Example RRF with ACL:
 
 ```http
 GET /rag-chunks-lab/_search
@@ -607,206 +607,206 @@ GET /rag-chunks-lab/_search
 }
 ```
 
-Để tránh drift, không nên viết hai policy filter độc lập bằng tay trong nhiều controller. Tạo một hàm/server component sinh cùng một policy predicate cho standard query, kNN filter và mọi nhánh khác. Có thể serialize policy thành Query object rồi gắn vào từng nhánh theo API của phiên bản client.
+To prevent drift, do not hand-write two separate policy filters across multiple controllers. Create a single server function/component generating the identical policy predicate for standard queries, kNN filters, and every other branch. Serialize the policy into a Query object and attach it to each branch per your client version's API.
 
-Retriever API và RRF có yêu cầu phiên bản cụ thể. Nếu server chưa hỗ trợ cú pháp này, dùng phương án hybrid tương thích với phiên bản đang chạy, nhưng vẫn giữ nguyên nguyên tắc filter ACL trên từng tập candidate trước khi fusion.
+The Retriever API and RRF have specific version requirements. If your server does not yet support this syntax, use a hybrid approach compatible with your running version while upholding the principle of filtering ACLs on each candidate set prior to fusion.
 
-## 11. Kiểm tra lại quyền trước khi đưa chunk vào prompt
+## 11. Revalidating Permissions Before Feeding Chunks Into Prompts
 
-ACL metadata trong Elasticsearch là bản sao phục vụ truy hồi nhanh. Nguồn chính sách gốc có thể nằm trong IAM, document service hoặc policy engine khác. Nếu metadata chưa kịp đồng bộ, filter index có thể dựa trên quyền cũ.
+ACL metadata in Elasticsearch is a replica for fast retrieval. The canonical policy source may reside in IAM, a document service, or another policy engine. If metadata sync lags, index filters could rely on stale permissions.
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. Retrieval dùng ACL pre-filter trong Elasticsearch.
-2. Lấy danh sách `document_id`, `chunk_id`, `document_version`, `acl_version`.
-3. Gọi policy source để xác nhận người dùng hiện vẫn được đọc các document đó.
-4. Loại candidate không được xác nhận hoặc có version policy không còn hiệu lực.
-5. Chỉ sau đó mới deduplicate, pack context và gửi nội dung đến mô hình.
-6. Gắn citation với document/version đã được xác minh.
-7. Nếu policy có thể thay đổi trong lúc generation, áp dụng snapshot/epoch hoặc kiểm tra lại trước khi trả nguồn và câu trả lời.
+1. Retrieval uses ACL pre-filters inside Elasticsearch.
+2. Extract `document_id`, `chunk_id`, `document_version`, and `acl_version`.
+3. Call the policy source to confirm the user is still permitted to read those documents.
+4. Drop unconfirmed candidates or those with expired policy versions.
+5. Only afterward deduplicate, pack context, and send content to the model.
+6. Attach citations with verified document/version metadata.
+7. If policies can change during generation, enforce snapshots/epochs or re-check before returning sources and answers.
 
-Nếu policy service không sẵn sàng, với tài liệu restricted nên fail closed: không đưa nội dung chưa xác minh vào prompt. Có thể trả lỗi tạm thời hoặc chỉ tiếp tục với dữ liệu public được xác định rõ.
+If the policy service is unavailable, restricted documents should fail closed: do not feed unverified content into the prompt. Return a temporary error or proceed only with clearly identified public data.
 
-### 11.1. Cập nhật ACL khi quyền thay đổi
+### 11.1. Updating ACLs When Permissions Change
 
-Khi tài liệu đổi quyền:
+When document permissions change:
 
-- Cập nhật policy ở nguồn chính.
-- Đồng bộ ACL metadata đến mọi chunk của document.
-- Ghi `acl_version` hoặc policy epoch.
-- Không coi việc cập nhật một chunk là hoàn tất nếu các chunk khác vẫn mang ACL cũ.
-- Theo dõi độ trễ đồng bộ và có cơ chế thu hồi khẩn cấp.
+- Update the policy in the primary source.
+- Sync ACL metadata to all chunks of the document.
+- Record `acl_version` or policy epoch.
+- Do not treat updating one chunk as complete if sibling chunks still carry stale ACLs.
+- Monitor sync lag and maintain an emergency revocation mechanism.
 
-Nếu dùng update-by-query hoặc pipeline bất đồng bộ, cần quản lý trạng thái đồng bộ. Trong khoảng chuyển tiếp, policy source phải được dùng để revalidate; nếu không thể bảo đảm, chặn truy cập document đang chờ đồng bộ.
+When using update-by-query or asynchronous pipelines, manage synchronization states. During the transition window, the policy source must be used to revalidate; if guarantees cannot be met, block access to documents pending synchronization.
 
-### 11.2. Document version và chunk version
+### 11.2. Document Version and Chunk Version
 
-Citation nên tham chiếu document/version ổn định. Nếu tài liệu được cập nhật, chunk cũ có thể không còn đúng với nội dung đang hiển thị. Lưu `document_version` và tránh trộn chunk từ nhiều phiên bản trong một context nếu điều đó làm sai nghĩa.
+Citations should reference a stable document/version. If a document is updated, old chunks may no longer match currently displayed content. Store `document_version` and avoid mixing chunks from multiple versions in one context if doing so distorts meaning.
 
-## 12. Bộ dữ liệu đánh giá retrieval
+## 12. Retrieval Evaluation Dataset
 
-Đánh giá cần một tập query đại diện và nhãn relevance được con người hoặc quy trình có kiểm soát xác nhận.
+Evaluation requires a representative query set and relevance labels verified by humans or a controlled process.
 
-Một record đánh giá nên có:
+An evaluation record should include:
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 |---|---|
-| `query_id` | ID câu hỏi |
-| `query` | Câu hỏi tự nhiên |
-| `tenant_id` | Tenant của người hỏi |
-| `principals` | Tập principal đã xác thực trong lần đánh giá |
-| `expected_chunks` | Chunk liên quan và mức relevance |
-| `expected_documents` | Document liên quan ở cấp tài liệu |
-| `forbidden_documents` | Tài liệu không được xuất hiện với principal này |
-| `policy_version` | Phiên bản policy dùng khi gán nhãn |
-| `notes` | Ý định, điều kiện hoặc giải thích nhãn |
+| `query_id` | Question ID |
+| `query` | Natural language question |
+| `tenant_id` | Questioner's tenant |
+| `principals` | Authenticated principals for this evaluation run |
+| `expected_chunks` | Relevant chunks and relevance grades |
+| `expected_documents` | Relevant documents at document level |
+| `forbidden_documents` | Documents that must never appear for these principals |
+| `policy_version` | Policy version active during labeling |
+| `notes` | Intent, conditions, or label rationale |
 
-Ví dụ dữ liệu qrels dạng JSON Lines:
+Example qrels data in JSON Lines format:
 
 ```json
 {"query_id":"q-001","query":"thủ tục yêu cầu hoàn tiền","tenant_id":"tenant-a","principals":["user:u-42","group:g-sales"],"expected_chunks":[{"chunk_id":"c-001","relevance":3},{"chunk_id":"c-002","relevance":2}],"forbidden_documents":["d-200","d-400","d-500"],"policy_version":"acl-7"}
 {"query_id":"q-002","query":"cấu hình node tìm kiếm","tenant_id":"tenant-a","principals":["user:u-42","group:g-sales"],"expected_chunks":[],"forbidden_documents":["d-200"],"policy_version":"acl-7"}
 ```
 
-Đây là ví dụ schema. Trong qrels dùng để tính relevance, chỉ chấm các document mà principal được phép truy cập tại policy version đã chọn. Tài liệu trái quyền phải được theo dõi bằng bộ kiểm thử authorization riêng; không gắn relevance thấp rồi coi việc trả ra là chấp nhận được.
+This is a schema example. In qrels used to score relevance, score only documents the principal is permitted to read at the chosen policy version. Unauthorized documents must be tracked by a dedicated authorization test suite; never assign a low relevance score and treat returning them as acceptable.
 
-### 12.1. Tạo query set đại diện
+### 12.1. Creating a Representative Query Set
 
-Nên bao gồm:
+Should include:
 
-- Câu hỏi phổ biến và câu hỏi ít gặp.
-- Cách diễn đạt khác nhau cho cùng một ý.
-- Tên riêng, mã, thuật ngữ và từ khóa chính xác.
-- Câu hỏi dài, ngắn, mơ hồ và có lỗi chính tả.
-- Query có đáp án nằm trong một chunk và query cần nhiều chunk.
-- Query có nhiều tài liệu liên quan nhưng mức quan trọng khác nhau.
-- Query ở các tenant, group và clearance khác nhau.
-- Query không có tài liệu phù hợp hoặc người hỏi không có quyền đọc tài liệu phù hợp.
+- Common questions and rare questions.
+- Different phrasings for the same intent.
+- Proper names, codes, terminology, and exact keywords.
+- Long, short, ambiguous, and typo-ridden questions.
+- Queries answered within one chunk and queries needing multiple chunks.
+- Queries with multiple relevant documents of varying importance.
+- Queries across different tenants, groups, and clearances.
+- Queries with no matching documents or where the user lacks permission to read matching documents.
 
-Không chỉ tạo câu hỏi bằng cách rút ngẫu nhiên câu từ chính tài liệu rồi dùng chúng làm benchmark. Tập đánh giá nên phản ánh cách người dùng thật đặt câu hỏi.
+Do not build benchmarks solely by randomly extracting sentences straight from documents. The evaluation set should reflect how real users phrase questions.
 
-### 12.2. Gán nhãn relevance theo thang điểm
+### 12.2. Graded Relevance Labeling
 
-Ví dụ thang 0–3:
+Example 0–3 scale:
 
-| Rating | Ý nghĩa |
+| Rating | Meaning |
 |---|---|
-| 0 | Không liên quan hoặc không hỗ trợ trả lời |
-| 1 | Có liên quan nhẹ, chỉ cung cấp bối cảnh |
-| 2 | Hỗ trợ một phần đáng kể cho câu trả lời |
-| 3 | Trực tiếp chứa bằng chứng cần thiết |
+| 0 | Not relevant or does not support answering |
+| 1 | Slightly relevant, provides background context only |
+| 2 | Substantially supports part of the answer |
+| 3 | Directly contains required evidence |
 
-Viết hướng dẫn gán nhãn cụ thể và dùng ít nhất hai người đánh giá cho một phần dữ liệu để phát hiện bất đồng. Khi bất đồng lớn, thống nhất lại rubric trước khi dùng qrels để so sánh model.
+Write clear labeling guidelines and use at least two annotators on a subset to catch disagreements. When disagreements are high, align on the rubric before using qrels to compare models.
 
-## 13. Các metric retrieval quan trọng
+## 13. Key Retrieval Metrics
 
-Giả sử với một query, tập relevant documents đã được gán nhãn và hệ thống trả về danh sách xếp hạng.
+Suppose for a query, relevant documents are labeled and the system returns a ranked list.
 
 ### 13.1. Recall@k
 
-Đo tỷ lệ tài liệu liên quan xuất hiện trong top-k:
+Measures the proportion of relevant documents appearing in the top-k:
 
 ```text
-Recall@k = số relevant document trong top-k / tổng relevant document đã biết
+Recall@k = number of relevant documents in top-k / total known relevant documents
 ```
 
-Recall cao có nghĩa hệ thống ít bỏ sót tài liệu liên quan trong top-k. Với RAG, recall quan trọng vì thiếu đoạn chứa dữ kiện thì mô hình không thể trích dẫn đoạn đó.
+High recall means the system misses few relevant documents in top-k. For RAG, recall matters because if an evidence-bearing passage is missing, the model cannot cite it.
 
 ### 13.2. Precision@k
 
-Đo tỷ lệ kết quả top-k thực sự liên quan:
+Measures the proportion of top-k results that are truly relevant:
 
 ```text
-Precision@k = số relevant document trong top-k / k
+Precision@k = number of relevant documents in top-k / k
 ```
 
-Theo quy ước này, nếu trả ít hơn k kết quả thì mẫu số vẫn là k. Một số hệ thống dùng số kết quả thực trả; hãy ghi rõ convention và dùng nhất quán khi so sánh.
+By this convention, if fewer than k results are returned, the denominator remains k. Some systems use actual returned count; document your convention and apply it consistently when comparing.
 
-Precision cao giúp context ít nhiễu, giảm chi phí token và giảm khả năng mô hình bị phân tán.
+High precision keeps context clean, cuts token costs, and reduces model distraction.
 
 ### 13.3. Mean Reciprocal Rank
 
-MRR đo vị trí của kết quả relevant đầu tiên:
+MRR measures the position of the first relevant result:
 
 ```text
 MRR = average(1 / rank of the first relevant result for each query)
 ```
 
-Nếu kết quả relevant đầu tiên ở vị trí 1, reciprocal rank bằng 1; ở vị trí 4, bằng 0,25. MRR phù hợp khi người dùng cần một kết quả đầu tiên tốt, nhưng không mô tả đầy đủ chất lượng của toàn bộ top-k.
+If the first relevant result sits at rank 1, reciprocal rank is 1; at rank 4, it is 0.25. MRR fits when users need one good top hit, yet does not capture the full quality of the entire top-k.
 
 ### 13.4. nDCG@k
 
-nDCG hỗ trợ relevance theo nhiều mức, ví dụ 0–3. DCG tính gain giảm dần theo vị trí:
+nDCG supports multi-level relevance, such as 0–3. DCG computes position-discounted gain:
 
 ```text
 DCG@k = sum((2^relevance_at_rank_i - 1) / log2(i + 1))
 nDCG@k = DCG@k / IDCG@k
 ```
 
-`IDCG` là DCG lý tưởng khi các kết quả được sắp theo relevance giảm dần. nDCG hữu ích khi tài liệu hỗ trợ trực tiếp câu trả lời cần được xếp cao hơn tài liệu chỉ có liên quan nhẹ.
+`IDCG` is the ideal DCG when results are ordered by descending relevance. nDCG is useful when directly supporting documents should rank above mildly relevant background documents.
 
 ### 13.5. Hit Rate@k
 
-Hit Rate đo tỷ lệ query có ít nhất một kết quả relevant trong top-k:
+Hit Rate measures the fraction of queries with at least one relevant result in top-k:
 
 ```text
-HitRate@k = số query có ít nhất một hit relevant / tổng query
+HitRate@k = queries with at least one relevant hit / total queries
 ```
 
-Metric này dễ diễn giải cho trường hợp một câu hỏi chỉ cần tìm được một nguồn phù hợp.
+This metric is easy to interpret when a question only needs to surface one suitable source.
 
-### 13.6. Không chỉ báo cáo một metric
+### 13.6. Do Not Report Only One Metric
 
-| Mục tiêu | Metric nên xem |
+| Goal | Metric to watch |
 |---|---|
-| Không bỏ sót bằng chứng | Recall@k |
-| Giảm context nhiễu | Precision@k |
-| Kết quả đầu tiên tốt | MRR |
-| Ưu tiên đúng thứ hạng với relevance nhiều mức | nDCG@k |
-| Có ít nhất một nguồn dùng được | Hit Rate@k |
-| Không rò rỉ dữ liệu | Unauthorized result rate phải bằng 0 |
+| Not missing evidence | Recall@k |
+| Reducing noisy context | Precision@k |
+| Good first result | MRR |
+| Proper ordering with graded relevance | nDCG@k |
+| At least one usable source | Hit Rate@k |
+| Zero data leakage | Unauthorized result rate must equal 0 |
 
-Chọn k theo số chunk thực tế sẽ đưa vào context, không chọn k chỉ vì đó là giá trị mặc định của ví dụ.
+Choose k based on how many chunks will actually enter the context, not merely because an example used that default.
 
-## 14. Đánh giá nhiều tầng trong RAG
+## 14. Multi-Stage Evaluation in RAG
 
-Một query có thể retrieve đúng chunk ở top 20 nhưng chunk đó bị loại khi rerank hoặc context packing. Vì vậy, đo ở từng điểm:
+A query might retrieve the right chunk in the top 20, yet drop it during reranking or context packing. Therefore, measure at each stage:
 
-1. Candidate set sau lexical retrieval.
-2. Candidate set sau vector retrieval.
-3. Danh sách sau hybrid fusion.
-4. Danh sách sau reranking.
-5. Context cuối cùng thực sự được gửi vào prompt.
+1. Candidate set after lexical retrieval.
+2. Candidate set after vector retrieval.
+3. List after hybrid fusion.
+4. List after reranking.
+5. Final context actually sent into the prompt.
 
-### 14.1. Chunk-level và document-level metrics
+### 14.1. Chunk-Level and Document-Level Metrics
 
-Nếu cùng một tài liệu có 5 chunk liên tiếp trong top 10, chunk-level recall có thể cao nhưng context bị lặp. Cần thêm:
+If one document has 5 consecutive chunks in the top 10, chunk-level recall can look high while context is repetitive. Add:
 
-- Document Recall@k sau khi deduplicate theo `document_id`.
-- Số document distinct trong context.
-- Tỷ lệ chunk trùng lặp hoặc overlap quá lớn.
-- Mức bao phủ các phần bằng chứng cần thiết.
+- Document Recall@k after deduplicating by `document_id`.
+- Distinct document count in context.
+- Duplicate chunk rate or excessive overlap.
+- Coverage of required evidence pieces.
 
-### 14.2. Context precision và context recall
+### 14.2. Context Precision and Context Recall
 
-- Context precision: phần context được đưa vào có thực sự liên quan đến câu hỏi không?
-- Context recall: context có bao phủ các bằng chứng cần thiết để trả lời không?
+- Context precision: is the assembled context truly relevant to the question?
+- Context recall: does the context cover the necessary evidence to answer?
 
-Hai chỉ số này đánh giá context cuối, sau reranking và packing. Chúng khác Precision@k/Recall@k nếu hệ thống có bước chọn, gộp hoặc cắt chunk sau retrieval.
+These two metrics evaluate the final context after reranking and packing. They differ from Precision@k/Recall@k if the system filters, merges, or truncates chunks post-retrieval.
 
-### 14.3. Faithfulness và answer relevance
+### 14.3. Faithfulness and Answer Relevance
 
-- Faithfulness/groundedness: các khẳng định trong câu trả lời có được hỗ trợ bởi context đã cấp không?
-- Answer relevance: câu trả lời có giải quyết đúng câu hỏi không?
-- Citation correctness: nguồn trích dẫn có thực sự chứa bằng chứng cho khẳng định được gắn với nó không?
+- Faithfulness/groundedness: are claims in the answer supported by the supplied context?
+- Answer relevance: does the answer properly address the question?
+- Citation correctness: does the cited source genuinely contain evidence for the claim attached to it?
 
-Đánh giá generation bằng người chấm hoặc evaluator phù hợp, đồng thời giữ lại bằng chứng nguồn để có thể kiểm tra. Không dùng LLM judge làm nguồn chân lý duy nhất.
+Evaluate generation using human raters or suitable evaluators while retaining source evidence for inspection. Never rely on an LLM judge as the sole source of truth.
 
-## 15. Rank Evaluation API của Elasticsearch
+## 15. Elasticsearch Rank Evaluation API
 
-Elasticsearch có Rank Evaluation API để đánh giá chất lượng xếp hạng dựa trên query request và relevance ratings. API phù hợp cho các search request mà phiên bản cluster hỗ trợ.
+Elasticsearch provides the Rank Evaluation API to measure ranking quality using query requests and relevance ratings. The API fits search requests supported by your cluster version.
 
-Ví dụ đánh giá lexical query với MRR:
+Example evaluating a lexical query with MRR:
 
 ```http
 POST /rag-chunks-lab/_rank_eval
@@ -885,118 +885,118 @@ POST /rag-chunks-lab/_rank_eval
 }
 ```
 
-Ví dụ trên minh họa lexical request và qrels. Với query set thực tế, mỗi request phải được gắn policy scope đúng với principal đang đánh giá. Chỉ đưa vào ratings những document mà principal có quyền đọc tại policy version đã chọn.
+The example illustrates a lexical request and qrels. In real query sets, each request must carry the exact policy scope matching the principal being evaluated. Include in ratings only documents the principal is permitted to read at the chosen policy version.
 
-### 15.1. Dùng nhiều metric
+### 15.1. Using Multiple Metrics
 
-Có thể chạy Rank Evaluation với các metric được phiên bản Elasticsearch hỗ trợ như precision, recall, MRR hoặc DCG. Để tính nDCG, kiểm tra tùy chọn normalize và relevance rating của API version đang triển khai. Không mặc định mọi version có cùng schema metric.
+You can run Rank Evaluation with metrics supported by your Elasticsearch version, such as precision, recall, MRR, or DCG. To compute nDCG, verify the normalization and relevance rating options in your deployed API version. Do not assume all versions share identical metric schemas.
 
-### 15.2. Vector và retriever API
+### 15.2. Vector and Retriever APIs
 
-Rank Evaluation API nhận các search request; khả năng đánh giá kNN query hoặc retriever API phụ thuộc phiên bản và dạng request được hỗ trợ. Trước khi dùng trong CI, kiểm tra tài liệu đúng version. Nếu không hỗ trợ dạng retrieval đang dùng, chạy từng query bằng Search API rồi tính metrics từ danh sách kết quả và qrels trong evaluator riêng.
+The Rank Evaluation API accepts search requests; support for evaluating kNN queries or the retriever API depends on version and supported request shapes. Before using it in CI, check version-specific documentation. If your retrieval shape is unsupported, execute each query via the Search API and compute metrics from result lists and qrels in a separate evaluator.
 
-## 16. So sánh lexical, vector và hybrid retrieval
+## 16. Comparing Lexical, Vector, and Hybrid Retrieval
 
-Để biết hybrid có thực sự tốt hơn, chạy các chiến lược trên cùng một evaluation set:
+To verify whether hybrid actually performs better, run strategies on the same evaluation set:
 
-| Run | Candidate method | Cần giữ cố định |
+| Run | Candidate method | Hold fixed |
 |---|---|---|
 | A | BM25/lexical | Query set, ACL, top-k |
-| B | Vector kNN | Embedding model, ACL, k và num_candidates |
-| C | RRF hybrid | Hai retriever đầu vào, rank window, rank constant |
-| D | Hybrid + reranker | Candidate pool, reranker model và context k |
+| B | Vector kNN | Embedding model, ACL, k, and num_candidates |
+| C | RRF hybrid | Both input retrievers, rank window, rank constant |
+| D | Hybrid + reranker | Candidate pool, reranker model, and context k |
 
-Không thay đồng thời embedding model, chunk size, ACL logic và RRF parameters trong một thí nghiệm. Nếu thay nhiều yếu tố, không biết yếu tố nào tạo ra thay đổi.
+Do not simultaneously change the embedding model, chunk size, ACL logic, and RRF parameters in a single experiment. Changing multiple factors obscures which change caused the effect.
 
-### 16.1. Theo dõi theo nhóm query
+### 16.1. Tracking by Query Group
 
-Chia metric theo loại câu hỏi:
+Break down metrics by question type:
 
-- Exact keyword, SKU hoặc tên riêng.
-- Câu hỏi diễn đạt lại bằng từ đồng nghĩa.
-- Câu hỏi nhiều ý cần nhiều chunk.
-- Câu hỏi ngắn hoặc mơ hồ.
-- Query không có câu trả lời trong corpus.
-- Query có tài liệu relevant nhưng người hỏi không có quyền.
+- Exact keywords, SKUs, or proper names.
+- Questions paraphrased with synonyms.
+- Multi-part questions needing multiple chunks.
+- Short or ambiguous questions.
+- Queries with no answer in the corpus.
+- Queries with relevant documents where the user lacks permission.
 
-Một model có thể tăng overall Recall@10 nhưng giảm mạnh recall cho mã sản phẩm. Phân tích theo segment giúp tránh cải thiện trung bình nhưng làm hỏng nhóm nghiệp vụ quan trọng.
+A model might raise overall Recall@10 while severely hurting recall on product codes. Segment-level analysis prevents boosting averages while breaking critical business groups.
 
-### 16.2. Thay đổi embedding model
+### 16.2. Changing Embedding Models
 
-Vector của document và query phải được tạo bởi cùng model và cùng cách tiền xử lý tương thích. Khi đổi model hoặc dimension:
+Document and query vectors must come from the same model and compatible preprocessing. When changing models or dimensions:
 
-- Tạo field/index mới hoặc quy trình reindex phù hợp.
-- Lưu `embedding_model` và version.
-- Không so cosine score giữa các model như thể chúng cùng thang đo.
-- Chạy lại evaluation set trước khi chuyển traffic.
+- Create a new field/index or follow a proper reindex workflow.
+- Store `embedding_model` and version.
+- Do not compare cosine scores across models as if they shared a scale.
+- Re-run the evaluation set before switching traffic.
 
-## 17. Kiểm thử authorization riêng với relevance
+## 17. Testing Authorization Separately From Relevance
 
-Một retrieval run có thể có Recall@k cao nhưng vẫn không an toàn. Vì vậy, security evaluation phải có bộ test độc lập.
+A retrieval run can achieve high Recall@k while still being insecure. Therefore, security evaluation requires an independent test suite.
 
-Các trường hợp tối thiểu:
+Minimum test cases:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected outcome |
 |---|---|
-| User được grant trực tiếp | Trả document được grant nếu phù hợp |
-| User thuộc group được grant | Trả document của group |
-| User không thuộc group | Không trả document restricted của group đó |
-| Document public trong tenant | Có thể trả cho user thuộc tenant |
-| Document ở tenant khác | Không xuất hiện |
-| User bị deny nhưng group có allow | Deny override, không xuất hiện |
-| Document đã xóa hoặc chưa publish | Không xuất hiện |
-| Clearance thấp hơn classification | Không xuất hiện |
-| ACL vừa bị thu hồi | Không đưa vào prompt sau khi policy source xác nhận thu hồi |
-| ACL metadata bị stale | Revalidation phải chặn document |
-| Query không có tài liệu được phép | Trả empty result hoặc trạng thái không có nguồn được phép |
+| User directly granted | Return granted document if relevant |
+| User belongs to granted group | Return group document |
+| User does not belong to group | Never return restricted documents of that group |
+| Tenant-public document | Can be returned to users within the tenant |
+| Document in another tenant | Never appears |
+| User denied while group allowed | Deny overrides; never appears |
+| Deleted or unpublished document | Never appears |
+| Clearance below classification | Never appears |
+| ACL just revoked | Never enters prompt after policy source confirms revocation |
+| Stale ACL metadata | Revalidation blocks the document |
+| Query with no permitted documents | Returns empty results or a no-authorized-sources state |
 
-### 17.1. Security metrics
+### 17.1. Security Metrics
 
-Theo dõi ít nhất:
+Monitor at least:
 
-- Unauthorized result count: số chunk không được phép xuất hiện trong kết quả.
-- Unauthorized result rate: tỷ lệ chunk trái quyền trên tổng chunk trả về.
-- Unauthorized prompt count: số lần nội dung trái quyền lọt vào context gửi mô hình.
+- Unauthorized result count: count of unauthorized chunks appearing in results.
+- Unauthorized result rate: fraction of unauthorized chunks out of total returned chunks.
+- Unauthorized prompt count: count of times unauthorized content enters model context.
 - Cross-tenant exposure count.
-- ACL sync lag: độ trễ đồng bộ policy vào index.
-- Revalidation rejection count: số candidate bị policy source từ chối.
+- ACL sync lag: delay in syncing policies to the index.
+- Revalidation rejection count: candidates rejected by the policy source.
 
-Mục tiêu của unauthorized result rate và unauthorized prompt count là **0**. Đây là tiêu chí pass/fail, không phải metric có thể đánh đổi lấy recall cao hơn.
+The target for unauthorized result rate and unauthorized prompt count is **0**. This is a pass/fail gate, not a metric to trade off for higher recall.
 
-### 17.2. Kiểm tra mọi đường ra
+### 17.2. Auditing Every Output Path
 
-Không chỉ kiểm tra Search API response. Cần kiểm tra:
+Do not inspect only the Search API response. Audit:
 
-- Snippet và highlight.
-- Citation/source title.
-- Cache kết quả theo user.
-- Log, trace và exception payload.
-- Reranker request.
-- Prompt gửi đến model.
-- Tool/function output và câu trả lời cuối.
+- Snippets and highlights.
+- Citations/source titles.
+- Per-user result caches.
+- Logs, traces, and exception payloads.
+- Reranker requests.
+- Prompts sent to the model.
+- Tool/function outputs and final answers.
 
-Cache key phải bao gồm authorization scope hoặc được thiết kế để không dùng chung kết quả giữa người dùng có quyền khác nhau. Không cache một kết quả restricted rồi trả cho user khác chỉ vì query string giống nhau.
+Cache keys must include authorization scope or be designed never to share results across users with different permissions. Never cache a restricted result and serve it to another user merely because the query string matches.
 
-## 18. Phân quyền ở Elasticsearch và ở ứng dụng
+## 18. Authorization in Elasticsearch vs. in the Application
 
-Có hai lớp cần phân biệt:
+Distinguish two layers:
 
-**Application-level filtering:** backend tạo Query DSL/knn filter dựa trên danh tính và policy đã xác thực. Cách này phù hợp khi ứng dụng quản lý ACL theo document/chunk.
+**Application-level filtering:** the backend builds Query DSL/knn filters from authenticated identities and policies. This fits when the application manages ACLs per document/chunk.
 
-**Document-level security (DLS):** Elasticsearch có cơ chế giới hạn document mà role được phép đọc trong một số gói/tính năng bảo mật. Cần kiểm tra license, phiên bản và cách cấp API key/role của deployment trước khi dựa vào DLS.
+**Document-level security (DLS):** Elasticsearch provides mechanisms to restrict documents a role can read under specific security tiers/features. Verify license, version, and API key/role provisioning in your deployment before relying on DLS.
 
-Nếu dùng DLS:
+If using DLS:
 
-- Role/API key phải được cấp đúng phạm vi document.
-- Không dùng credential có quyền rộng hơn user hiện tại cho request người dùng.
-- Kiểm tra mọi API/search path mà ứng dụng sử dụng.
-- Vẫn cần test negative cases và kiểm tra prompt context.
+- Roles/API keys must be scoped accurately to permitted documents.
+- Never use credentials with broader permissions than the current user for user requests.
+- Audit every API/search path used by the application.
+- Still run negative tests and audit prompt contexts.
 
-Dù dùng DLS hay application filter, không được xem `post_filter` sau top-k là cơ chế bảo mật. Authorization phải giới hạn tập document mà retrieval có thể chọn.
+Whether using DLS or application filters, never treat `post_filter` after top-k as a security mechanism. Authorization must restrict the document set from which retrieval can select.
 
-## 19. Tích hợp Java API Client
+## 19. Java API Client Integration
 
-Ví dụ tạo policy predicate bằng Java API Client. Danh sách principal phải được backend lấy từ security context, không lấy trực tiếp từ request body.
+Example building a policy predicate using the Java API Client. Principal lists must be fetched by the backend from the security context, never directly from the request body.
 
 ```java
 import co.elastic.clients.elasticsearch._types.FieldValue;
@@ -1052,7 +1052,7 @@ public final class RagAccessFilter {
 }
 ```
 
-Gắn cùng policy Query vào các nhánh retrieval theo builder của phiên bản Java API Client đang dùng:
+Attach the exact same policy Query across retrieval branches using your Java API Client version's builders:
 
 ```java
 Query accessFilter = RagAccessFilter.forUser(
@@ -1084,20 +1084,20 @@ var response = client.search(s -> s
 );
 ```
 
-Đây là ví dụ typed client; package, builder và kiểu numeric range có thể thay đổi theo phiên bản client. Trong hybrid retrieval, policy tương tự phải được gắn vào query của standard retriever và filter của kNN retriever. Sau Search API vẫn cần revalidate ở policy source trước khi tạo prompt.
+This is a typed client example; packages, builders, and numeric range types may vary across client versions. In hybrid retrieval, the same policy must attach to the standard retriever's query and the kNN retriever's filter. After the Search API call, still revalidate at the policy source before building prompts.
 
-## 20. Tích hợp Spring service
+## 20. Spring Service Integration
 
-Tách trách nhiệm thành các thành phần:
+Separate responsibilities across components:
 
-- `PrincipalResolver`: lấy user, tenant, groups và clearance đã xác thực.
-- `AccessPolicyService`: tạo policy predicate và revalidate document IDs.
-- `EmbeddingService`: tạo query embedding bằng model đang được cấu hình.
-- `RagRetriever`: chạy lexical/vector/hybrid retrieval.
-- `RetrievalEvaluator`: chạy evaluation set và tính metric.
-- `ContextAssembler`: deduplicate, kiểm tra version và pack context.
+- `PrincipalResolver`: extracts authenticated user, tenant, groups, and clearance.
+- `AccessPolicyService`: builds policy predicates and revalidates document IDs.
+- `EmbeddingService`: generates query embeddings via the configured model.
+- `RagRetriever`: runs lexical/vector/hybrid retrieval.
+- `RetrievalEvaluator`: runs evaluation sets and computes metrics.
+- `ContextAssembler`: deduplicates, verifies versions, and packs context.
 
-Ví dụ service orchestration:
+Example orchestration service:
 
 ```java
 @Service
@@ -1144,141 +1144,141 @@ public class RagRetrievalService {
 }
 ```
 
-Đây là skeleton mô tả thứ tự trách nhiệm. `ragRetriever.search` phải áp dụng ACL pre-filter trong mọi nhánh; `revalidate` là lớp kiểm tra bổ sung. Chỉ truyền `RagContext` đã được xác minh sang thành phần gọi LLM.
+This skeleton illustrates the sequence of responsibilities. `ragRetriever.search` must apply ACL pre-filters on all branches; `revalidate` acts as an additional verification layer. Only pass verified `RagContext` to the LLM-calling component.
 
-## 21. Lỗi thường gặp và cách xử lý
+## 21. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Recall@10 thấp dù vector query chạy được | Chunking, embedding model hoặc query embedding không phù hợp | Kiểm tra model/version, chunk boundaries và qrels. |
-| BM25 tốt nhưng vector kém với mã/tên riêng | Embedding không giữ đủ tín hiệu exact term | Giữ lexical retriever và đánh giá hybrid. |
-| Hybrid không cải thiện | Fusion window/constant hoặc candidate set chưa phù hợp | So sánh từng run, tune RRF bằng cùng evaluation set. |
-| MRR cao nhưng recall thấp | Kết quả đầu tốt nhưng nhiều tài liệu liên quan bị bỏ sót | Báo cáo đồng thời MRR và Recall@k. |
-| Chunk liên quan xuất hiện nhiều lần | Chunk overlap hoặc nhiều chunk cùng document | Deduplicate/diversify theo document_id và đo document-level recall. |
-| Vector top-k có ít kết quả sau lọc | ACL chỉ được hậu lọc sau kNN | Chuyển ACL vào `knn.filter` pre-filter. |
-| Lexical an toàn nhưng vector rò rỉ | Chỉ áp dụng ACL cho standard query | Áp dụng cùng policy cho từng retriever. |
-| User thấy tài liệu tenant khác | Thiếu tenant filter bắt buộc hoặc cache key không có scope | Lấy tenant từ identity và phân vùng cache theo authorization. |
-| User bị deny vẫn thấy tài liệu | Không có deny precedence hoặc policy filter không nhất quán | Định nghĩa deny override và kiểm thử mọi nhánh. |
-| ACL đã thu hồi nhưng chunk vẫn xuất hiện | Metadata trong index chưa đồng bộ | Revalidate ở policy source, track acl_version và fail closed. |
-| Tài liệu bị xóa vẫn vào prompt | Filter chỉ kiểm tra ACL mà bỏ trạng thái document | Filter is_deleted, published và kiểm tra version. |
-| Rank Eval không chạy với retriever mới | API/version chưa hỗ trợ dạng request | Xác minh version; dùng evaluator riêng gọi Search API. |
-| Điểm cosine thay đổi sau khi đổi model | Embedding space hoặc dimension khác | Version hóa model và reindex đồng bộ document/query. |
-| Câu trả lời có citation sai | Context/citation mapping không giữ document version | Lưu chunk ID, source URI và version trong context metadata. |
-| Prompt chứa nội dung trái quyền | Authorization chỉ chạy sau khi gọi LLM | Revalidate trước context assembly và trước khi gửi prompt. |
+| Low Recall@10 even though vector queries run | Unsuitable chunking, embedding model, or query embedding | Check model/version, chunk boundaries, and qrels. |
+| BM25 strong yet vectors weak on codes/names | Embeddings do not retain enough exact-term signal | Keep lexical retriever and evaluate hybrid. |
+| Hybrid shows no improvement | Fusion window/constant or candidate set suboptimal | Compare each run, tune RRF using the same evaluation set. |
+| High MRR yet low recall | Good top hit while many relevant documents are missed | Report both MRR and Recall@k together. |
+| Same relevant chunk appears repeatedly | Chunk overlap or multiple chunks from one document | Deduplicate/diversify by document_id and measure document-level recall. |
+| Vector top-k returns few results after filtering | ACL only post-filtered after kNN | Move ACL into `knn.filter` pre-filter. |
+| Lexical safe yet vectors leak | ACL applied only to standard query | Apply the identical policy to every retriever. |
+| User sees another tenant's documents | Missing mandatory tenant filter or unscoped cache key | Resolve tenant from identity and scope caches by authorization. |
+| Denied user still sees document | Missing deny precedence or inconsistent policy filters | Define deny override and test every branch. |
+| Revoked ACL yet chunk still appears | Stale index metadata | Revalidate at policy source, track acl_version, and fail closed. |
+| Deleted document enters prompt | Filter checked ACL only while skipping document status | Filter is_deleted, published, and verify version. |
+| Rank Eval fails with new retrievers | API/version does not support that request shape | Verify version; use a custom evaluator calling Search API. |
+| Cosine scores shift after changing models | Different embedding space or dimensions | Version models and reindex documents/queries consistently. |
+| Answer has wrong citations | Context/citation mapping dropped document version | Keep chunk ID, source URI, and version in context metadata. |
+| Prompt contains unauthorized content | Authorization ran only after calling LLM | Revalidate before context assembly and before sending prompts. |
 
-## 22. Checklist trước khi đưa RAG vào production
+## 22. Pre-Production Checklist for RAG
 
 **Retrieval quality**
 
-- Có evaluation set đại diện và qrels được kiểm tra?
-- Có đo Recall@k, Precision@k, MRR và nDCG?
-- Có tách chunk-level và document-level metrics?
-- Đã so sánh lexical, vector và hybrid trên cùng query set?
-- Đã đánh giá candidate, rerank và context cuối?
-- Có theo dõi theo loại query và nhóm người dùng?
+- Is there a representative evaluation set and reviewed qrels?
+- Are Recall@k, Precision@k, MRR, and nDCG measured?
+- Are chunk-level and document-level metrics separated?
+- Have lexical, vector, and hybrid been compared on the same query set?
+- Have candidates, reranking, and final context been evaluated?
+- Are metrics broken down by query type and user group?
 
-**Embedding và index**
+**Embeddings and index**
 
-- Query/document dùng embedding model tương thích?
-- Dimension và similarity đúng với mapping?
-- Có lưu embedding model/version?
-- Chunk lưu document ID, version, chunk index và source?
-- Đã đo k, num_candidates, latency và recall?
+- Do queries and documents use compatible embedding models?
+- Do dimensions and similarity match the mapping?
+- Are embedding model/version stored?
+- Do chunks store document ID, version, chunk index, and source?
+- Have k, num_candidates, latency, and recall been measured?
 
 **Authorization**
 
-- Tenant/principals/clearance lấy từ security context?
-- ACL filter nằm trong lexical query?
-- ACL nằm trong knn.filter pre-filter?
-- Mọi retriever/reranker nhận candidate đã được giới hạn quyền?
-- Deny override và public scope được định nghĩa rõ?
-- Document đã xóa/chưa publish bị loại?
-- ACL được đồng bộ đến mọi chunk và có version?
-- Có revalidate ở policy source trước khi đưa nội dung vào prompt?
-- Khi policy service lỗi, hệ thống có fail closed cho restricted docs?
+- Are tenant/principals/clearance extracted from the security context?
+- Is the ACL filter inside the lexical query?
+- Is the ACL inside `knn.filter` pre-filter?
+- Do all retrievers/rerankers receive permission-scoped candidates?
+- Are deny overrides and public scopes clearly defined?
+- Are deleted/unpublished documents excluded?
+- Are ACLs synchronized across all chunks and versioned?
+- Does revalidation happen at the policy source before placing content into prompts?
+- On policy service errors, does the system fail closed for restricted docs?
 
 **RAG response**
 
-- Context chỉ chứa chunk đã xác minh quyền?
-- Citation gắn đúng document/version?
-- Có deduplicate và giới hạn token?
-- Có xử lý request khi quyền bị thu hồi giữa các bước?
-- Không lộ snippet/metadata trong log hoặc cache ngoài scope?
+- Does context contain only permission-verified chunks?
+- Do citations match verified document/version metadata?
+- Are deduplication and token limits enforced?
+- Are mid-flight permission revocations handled?
+- Are snippets/metadata kept out of logs or out-of-scope caches?
 
-**Vận hành**
+**Operations**
 
-- Có đo p50/p95 latency và token cost?
-- Có theo dõi ACL sync lag và unauthorized result count?
-- Có kiểm thử negative cases trong CI?
-- Có quy trình rollback model/index và policy?
+- Are p50/p95 latency and token costs measured?
+- Are ACL sync lag and unauthorized result counts monitored?
+- Are negative test cases running in CI?
+- Are rollback procedures ready for model/index and policy changes?
 
-## 23. Bài tập thực hành và câu hỏi tự kiểm tra
+## 23. Practice Exercises and Self-Check Questions
 
-### Bài tập 1 — Tạo qrels và tính metric
+### Exercise 1 — Create Qrels and Compute Metrics
 
-1. Tạo 10 câu hỏi đại diện cho knowledge base.
-2. Gán relevance 0–3 cho các chunk liên quan.
-3. Chạy lexical retrieval và ghi top 10.
-4. Tính Recall@10, Precision@10, MRR và nDCG@10.
-5. Giải thích query nào có recall cao nhưng ranking kém.
+1. Create 10 representative questions for the knowledge base.
+2. Assign 0–3 relevance ratings to relevant chunks.
+3. Run lexical retrieval and record top 10.
+4. Compute Recall@10, Precision@10, MRR, and nDCG@10.
+5. Explain which queries had high recall yet poor ranking.
 
-### Bài tập 2 — So sánh lexical, vector và hybrid
+### Exercise 2 — Compare Lexical, Vector, and Hybrid
 
-Chạy ba retrieval run trên cùng qrels. Giữ nguyên chunking và ACL. So sánh kết quả theo nhóm exact keyword, paraphrase và multi-hop question. Tune RRF `rank_window_size` và `rank_constant`.
+Run three retrieval configurations on the same qrels. Keep chunking and ACL constant. Compare results across exact keyword, paraphrase, and multi-hop question groups. Tune RRF `rank_window_size` and `rank_constant`.
 
-### Bài tập 3 — ACL pre-filter
+### Exercise 3 — ACL Pre-Filter
 
-Với user `u-42` thuộc tenant A và group sales:
+For user `u-42` in tenant A and group sales:
 
-1. Truy vấn kNN với ACL filter.
-2. Xác nhận chunk `c-001`/`c-002` có thể được trả về nếu phù hợp.
-3. Xác nhận chunk engineering `c-003` không xuất hiện.
-4. Xác nhận chunk tenant B `c-005` không xuất hiện.
-5. Xác nhận chunk `c-006` bị deny trực tiếp không xuất hiện dù group sales được allow.
+1. Query kNN with the ACL filter.
+2. Confirm chunks `c-001`/`c-002` can be returned if relevant.
+3. Confirm engineering chunk `c-003` does not appear.
+4. Confirm tenant B chunk `c-005` does not appear.
+5. Confirm directly denied chunk `c-006` does not appear even though group sales is allowed.
 
-### Bài tập 4 — ACL trong hybrid
+### Exercise 4 — ACL in Hybrid
 
-Tạo RRF gồm standard và kNN retriever. Áp dụng cùng policy filter cho cả hai nhánh. Cố ý bỏ filter ở một nhánh trong môi trường lab để viết test phát hiện lỗi, sau đó sửa.
+Create RRF with standard and kNN retrievers. Apply the identical policy filter to both branches. Intentionally omit the filter from one branch in the lab environment to write a test that catches the leak, then fix it.
 
-### Bài tập 5 — Thu hồi quyền
+### Exercise 5 — Permission Revocation
 
-Thu hồi grant của group sales trên document `d-100`. Kiểm tra:
+Revoke group sales' grant on document `d-100`. Verify:
 
-1. Policy source từ chối user.
-2. Revalidation loại cả hai chunk của document.
-3. Không chunk nào được đưa vào prompt.
-4. Cache và citation cũ không còn trả nội dung restricted.
-5. `acl_version` được cập nhật nhất quán.
+1. Policy source denies the user.
+2. Revalidation filters out both chunks of the document.
+3. No chunk enters the prompt.
+4. Stale caches and citations no longer serve restricted content.
+5. `acl_version` updates consistently.
 
-### Bài tập 6 — Đánh giá context cuối
+### Exercise 6 — Evaluate Final Context
 
-So sánh top 20 candidate với context sau rerank/deduplicate/token packing. Tính context precision và context recall. Kiểm tra câu trả lời và citation trên cùng bộ câu hỏi.
+Compare top 20 candidates with context after reranking/deduplication/token packing. Compute context precision and context recall. Verify answers and citations on the same question set.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao retrieval quality và answer quality cần được đo riêng?
-2. Recall@k và Precision@k khác nhau thế nào?
-3. MRR phù hợp với loại trải nghiệm nào?
-4. Khi nào nên dùng nDCG thay cho MRR?
-5. Vì sao cần qrels theo authorization scope?
-6. Chunk-level metrics có thể gây hiểu nhầm thế nào?
-7. RRF khác cộng trực tiếp BM25 score và cosine score ra sao?
-8. `num_candidates` ảnh hưởng thế nào đến recall và latency?
-9. Vì sao ACL phải nằm trong `knn.filter`?
-10. Vì sao filter chỉ ở lexical retriever là chưa đủ?
-11. Deny override cần được xử lý thế nào?
-12. Vì sao phải revalidate trước khi gửi context đến LLM?
-13. Khi policy service lỗi, restricted content nên được xử lý ra sao?
-14. Những test nào chứng minh không rò rỉ cross-tenant?
+1. Why must retrieval quality and answer quality be measured separately?
+2. How do Recall@k and Precision@k differ?
+3. What kind of user experience does MRR fit best?
+4. When should nDCG be used instead of MRR?
+5. Why should qrels align with authorization scopes?
+6. How can chunk-level metrics be misleading?
+7. How does RRF differ from directly adding BM25 and cosine scores?
+8. How does `num_candidates` affect recall and latency?
+9. Why must ACLs live inside `knn.filter`?
+10. Why is filtering only the lexical retriever insufficient?
+11. How should deny overrides be handled?
+12. Why must permissions be revalidated before sending context to an LLM?
+13. When the policy service fails, how should restricted content be handled?
+14. Which tests prove there is no cross-tenant leakage?
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-- [Dense vector field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dense-vector): mapping vector và similarity.
+- [Dense vector field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dense-vector): vector mapping and similarity.
 - [kNN search](https://www.elastic.co/docs/solutions/search/vector/knn): approximate nearest-neighbor search.
-- [Filter kNN search](https://www.elastic.co/docs/solutions/search/vector/knn#knn-search-filter): pre-filter candidate bằng điều kiện.
-- [Reciprocal Rank Fusion](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reciprocal-rank-fusion): kết hợp thứ hạng từ nhiều retriever.
-- [Rank Evaluation API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-rank-eval): đánh giá chất lượng xếp hạng.
-- [Document-level security](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level): giới hạn document theo role.
-- [Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java): tích hợp Search API từ Java.
+- [Filter kNN search](https://www.elastic.co/docs/solutions/search/vector/knn#knn-search-filter): pre-filtering candidates conditionally.
+- [Reciprocal Rank Fusion](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reciprocal-rank-fusion): combining ranks from multiple retrievers.
+- [Rank Evaluation API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-rank-eval): evaluating ranking quality.
+- [Document-level security](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level): restricting documents by role.
+- [Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java): Search API integration from Java.
 
-**Ghi nhớ:** RAG cần đo riêng khả năng tìm đúng bằng chứng và khả năng trả lời dựa trên bằng chứng đó. Dùng qrels theo phạm vi quyền, theo dõi Recall@k, Precision@k, MRR và nDCG, rồi đánh giá lại sau reranking và context packing. ACL phải được tạo từ danh tính đã xác thực và đặt trong mọi nhánh retrieval, đặc biệt là knn.filter để lọc candidate trước. Revalidate ở policy source trước khi đưa chunk vào prompt; tài liệu trái quyền không được xem là kết quả có thể đánh đổi bằng relevance. Mục tiêu security là không có unauthorized result và không có unauthorized prompt context.
+**Key takeaway:** RAG must measure the ability to locate the right evidence separately from the ability to answer from that evidence. Use permission-scoped qrels, track Recall@k, Precision@k, MRR, and nDCG, and re-evaluate after reranking and context packing. ACLs must be built from authenticated identities and placed in every retrieval branch, especially `knn.filter` to pre-filter candidates. Revalidate at the policy source before injecting chunks into prompts; unauthorized documents must never be treated as a trade-off for relevance. The security goal is zero unauthorized results and zero unauthorized prompt context.

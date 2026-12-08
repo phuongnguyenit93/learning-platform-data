@@ -1,26 +1,26 @@
-# Kiểm tra áp lực ngược bằng bên tiêu thụ chậm có kiểm soát
+# Testing Backpressure with a Controlled Slow Consumer
 
-Trong **REACTIVE_PROGRAMMING**, `Publisher` phát dữ liệu bất đồng bộ cho `Subscriber` theo hợp đồng Reactive Streams. Khi consumer xử lý chậm hơn nguồn phát, pipeline cần kiểm soát lượng phần tử được yêu cầu, số tác vụ đang chạy và lượng dữ liệu đang chờ. Backpressure giúp consumer báo nhu cầu qua `request(n)`, nhưng muốn biết pipeline có thực sự tuân thủ nhu cầu hay không, ta cần kiểm thử với một consumer chậm có chủ đích và quan sát được.
+In **REACTIVE_PROGRAMMING**, a `Publisher` emits data asynchronously to a `Subscriber` under the Reactive Streams contract. When a consumer processes slower than the emitting source, the pipeline must control the number of requested elements, running tasks, and pending data volume. Backpressure lets the consumer signal demand via `request(n)`, yet to verify whether a pipeline truly obeys demand, you need to test with an intentionally slow and observable consumer.
 
-Một kiểm thử tốt phải trả lời được: consumer yêu cầu bao nhiêu phần tử, upstream nhận yêu cầu đó ra sao, có bao nhiêu công việc đồng thời, phần tử có bị tích tụ hoặc mất không, và pipeline kết thúc thế nào khi consumer tiếp tục yêu cầu hoặc hủy đăng ký. Bài này sử dụng Reactor và `StepVerifier` để tạo tải chậm một cách xác định, không phụ thuộc vào tốc độ máy hay thời gian chờ thực.
+A thorough test must answer: how many elements does the consumer request, how does upstream receive those requests, how much concurrent work runs, are elements accumulated or lost, and how does the pipeline terminate when the consumer keeps requesting or cancels its subscription. This lesson uses Reactor and `StepVerifier` to create slow load deterministically without depending on machine speed or real wall-clock waits.
 
-## 1. Vì sao cần một consumer chậm có kiểm soát?
+## 1. Why is a controlled slow consumer needed?
 
-Nếu producer phát 1.000 phần tử mỗi giây trong khi mỗi consumer chỉ xử lý 100 phần tử mỗi giây, backlog có xu hướng tăng khoảng 900 phần tử mỗi giây nếu không có cơ chế điều tiết hoặc loại bỏ dữ liệu. Một bài kiểm thử chỉ chạy với consumer nhanh có thể không bộc lộ lỗi này.
+If a producer emits 1,000 elements per second while each consumer processes only 100 elements per second, the backlog tends to grow by about 900 elements per second unless throttling or data dropping exists. A test running only with a fast consumer may fail to expose this bug.
 
-Ta cần làm chậm consumer theo cách có thể lặp lại. Có hai khía cạnh cần kiểm tra riêng:
+You need to slow the consumer down in a repeatable way. Two distinct aspects must be tested separately:
 
-- **Demand:** Subscriber yêu cầu một phần tử hay một lô phần tử; Publisher không được phát vượt số lượng còn được yêu cầu.
-- **Thời gian xử lý:** mỗi phần tử mất một khoảng thời gian xác định để xử lý; pipeline cần tránh tạo quá nhiều tác vụ đang chờ hoặc đang chạy cùng lúc.
+- **Demand:** whether the Subscriber requests one element or a batch; the Publisher must not emit more than the remaining requested amount.
+- **Processing time:** each element takes a deterministic duration to process; the pipeline must avoid spawning too many pending or simultaneously running tasks.
 
-Hai khía cạnh có liên quan nhưng không đồng nhất. `request(1)` kiểm soát số phần tử được phép phát theo giao thức. Một tác vụ xử lý mất 100 ms phản ánh năng lực xử lý theo thời gian. Backpressure không phải bộ giới hạn tốc độ theo giây; một consumer có thể yêu cầu nhiều phần tử cùng lúc dù từng phần tử cần thời gian xử lý.
+The two aspects are related yet distinct. `request(1)` controls the element count allowed by the protocol. A processing task taking 100 ms reflects time-based processing capacity. Backpressure is not a per-second rate limiter; a consumer can request many elements at once even though each element takes time to process.
 
-## 2. Không dùng `Thread.sleep` để giả lập consumer chậm
+## 2. Do not use `Thread.sleep` to simulate a slow consumer
 
-Một cách dễ nghĩ đến là đặt `Thread.sleep` bên trong `map` hoặc callback `onNext`. Cách này chặn thread đang thực thi pipeline. Trong ứng dụng Reactor, thread đó có thể là thread event loop hoặc scheduler dùng chung; việc chặn nó làm sai lệch kết quả và có thể gây ảnh hưởng đến các tác vụ khác.
+An obvious temptation is placing `Thread.sleep` inside `map` or an `onNext` callback. Doing so blocks the thread executing the pipeline. In a Reactor application, that thread may be an event-loop or shared scheduler thread; blocking it skews results and can affect other tasks.
 
 ```java
-// Không nên dùng để mô phỏng xử lý chậm trong pipeline reactive.
+// Should not be used to simulate slow processing in a reactive pipeline.
 Flux<Integer> blocked = Flux.range(1, 10)
     .map(value -> {
         try {
@@ -33,11 +33,11 @@ Flux<Integer> blocked = Flux.range(1, 10)
     });
 ```
 
-Để mô phỏng một công việc bất đồng bộ mất thời gian, hãy dùng Publisher có độ trễ như `Mono.delay`. Khi đó, thread không phải nằm ngủ trong thời gian chờ; pipeline tiếp tục theo dõi tín hiệu hoàn tất của công việc. Kết hợp `concatMap` với `prefetch` nhỏ để điều khiển số công việc đồng thời và lượng phần tử được lấy trước.
+To simulate a time-consuming asynchronous task, use a delayed Publisher such as `Mono.delay`. That way, the thread does not sleep while waiting; the pipeline simply tracks the task's completion signal. Combine `concatMap` with a small `prefetch` to control concurrent tasks and pre-fetched element counts.
 
-## 3. Quan sát demand và dữ liệu được phát
+## 3. Observing demand and emitted data
 
-Reactor cung cấp `doOnRequest` để quan sát số lượng phần tử được yêu cầu đi qua một vị trí trong pipeline. `doOnNext` quan sát các phần tử phát ra tại vị trí đặt toán tử.
+Reactor provides `doOnRequest` to observe the number of elements requested passing a point in the pipeline. `doOnNext` observes elements emitted at the operator's position.
 
 ```java
 Flux<Integer> source = Flux.range(1, 5)
@@ -45,9 +45,9 @@ Flux<Integer> source = Flux.range(1, 5)
     .doOnNext(value -> log.info("Upstream emitted: {}", value));
 ```
 
-Vị trí đặt `doOnRequest` có ý nghĩa. Đặt nó gần nguồn để quan sát demand mà nguồn nhận được; đặt ở downstream của một toán tử điều tiết để quan sát demand tại ranh giới đó. Các toán tử như `limitRate`, `publishOn`, `flatMap` hoặc `concatMap` có thể thay đổi cách demand được chia nhỏ, prefetch hoặc truyền lên upstream. Vì vậy, số lượng được ghi nhận ở hai vị trí khác nhau có thể khác nhau mà không đồng nghĩa có vi phạm giao thức.
+Where `doOnRequest` is placed matters. Place it near the source to observe demand received by the source; place it downstream of a throttling operator to observe demand at that boundary. Operators such as `limitRate`, `publishOn`, `flatMap`, or `concatMap` can alter how demand is split, prefetched, or propagated upstream. Consequently, numbers recorded at two different positions can differ without indicating a protocol violation.
 
-Trong môi trường kiểm thử, có thể ghi các yêu cầu vào một danh sách hoặc bộ đếm thay vì phụ thuộc vào log:
+In a test environment, you can record requests into a list or counter instead of relying on logs:
 
 ```java
 List<Long> requests = new ArrayList<>();
@@ -56,11 +56,11 @@ Flux<Integer> source = Flux.range(1, 3)
     .doOnRequest(requests::add);
 ```
 
-Sau khi chạy kiểm thử, ta có thể xác nhận nguồn đã nhận các yêu cầu như mong đợi. Nên quan sát cả demand và `onNext`; chỉ đo số phần tử cuối cùng không cho biết consumer đã điều tiết nguồn theo cách nào.
+After running the test, you can assert that the source received the expected requests. Observe both demand and `onNext`; measuring only final element counts does not tell you how the consumer throttled the source.
 
-## 4. Kiểm tra demand từng phần tử với StepVerifier
+## 4. Testing element-by-element demand with StepVerifier
 
-`StepVerifier` cho phép khởi tạo subscription với demand ban đầu bằng 0 rồi yêu cầu thêm dữ liệu theo từng bước. Đây là cách kiểm tra trực tiếp hợp đồng backpressure mà không cần tạo độ trễ thời gian.
+`StepVerifier` allows starting a subscription with initial demand of 0 and then requesting data step by step. This directly verifies the backpressure contract without introducing time delays.
 
 ```java
 List<Long> requests = new ArrayList<>();
@@ -81,18 +81,18 @@ StepVerifier.create(source, 0)
 assertEquals(List.of(1L, 1L, 1L), requests);
 ```
 
-Kiểm thử này xác nhận:
+This test verifies:
 
-1. Subscriber đăng ký nhưng chưa yêu cầu dữ liệu, nên nguồn không được phát `onNext`.
-2. Mỗi lần Subscriber yêu cầu thêm một phần tử, nguồn phát tối đa một phần tử theo demand mới.
-3. Sau phần tử thứ ba, nguồn hữu hạn phát `onComplete`.
-4. Các yêu cầu được quan sát ở vị trí `doOnRequest` đúng với ba lần yêu cầu riêng lẻ.
+1. The Subscriber subscribes without requesting data, so the source must not emit `onNext`.
+2. Each time the Subscriber requests one more element, the source emits at most one element per the new demand.
+3. After the third element, the finite source emits `onComplete`.
+4. Requests observed at `doOnRequest` match the three individual requests.
 
-`StepVerifier.create(source, 0)` đặt demand ban đầu bằng 0. Nếu bỏ tham số này, StepVerifier mặc định yêu cầu một lượng lớn dữ liệu để kiểm tra thuận tiện; khi đó bài kiểm thử không còn thể hiện consumer yêu cầu từng phần tử.
+`StepVerifier.create(source, 0)` sets initial demand to 0. If this parameter is omitted, StepVerifier requests a large amount by default for convenience; the test then no longer demonstrates an element-by-element consumer.
 
-## 5. Mô phỏng công việc xử lý chậm bằng concatMap
+## 5. Simulating slow processing with concatMap
 
-Để mô phỏng mỗi phần tử cần 100 ms xử lý bất đồng bộ, có thể chuyển mỗi phần tử thành một `Mono.delay` rồi trả lại phần tử sau khi tác vụ hoàn tất:
+To simulate each element requiring 100 ms of asynchronous processing, transform each element into a `Mono.delay` and then return the element when the task completes:
 
 ```java
 Flux<Integer> slowConsumer = Flux.range(1, 3)
@@ -103,15 +103,15 @@ Flux<Integer> slowConsumer = Flux.range(1, 3)
     );
 ```
 
-`concatMap` subscribe vào inner Publisher theo thứ tự và chỉ xử lý một inner Publisher tại một thời điểm. Tham số `prefetch = 1` giới hạn số phần tử outer được lấy trước cho toán tử. Đây là mô hình hữu ích cho consumer tuần tự như ghi tuần tự vào một thiết bị hoặc xử lý một luồng bản ghi theo thứ tự.
+`concatMap` subscribes to inner Publishers in order and processes only one inner Publisher at a time. The parameter `prefetch = 1` limits how many outer elements are pre-fetched for the operator. This is a useful model for sequential consumers such as writing sequentially to a device or processing a stream of records in order.
 
-Độ trễ ở đây là công việc bất đồng bộ mô phỏng, không phải `Thread.sleep`. Nó không chặn thread trong 100 ms. Khi một inner Publisher hoàn tất, `concatMap` mới tiếp tục xử lý phần tử kế tiếp theo quy tắc của nó.
+The delay here is simulated asynchronous work, not `Thread.sleep`. It does not block a thread for 100 ms. Only when an inner Publisher completes does `concatMap` move on to the next element per its rules.
 
-`prefetch = 1` là cấu hình tại toán tử `concatMap`, không phải cam kết rằng toàn bộ hệ thống chỉ giữ đúng một phần tử. Các tầng khác có thể có buffer hoặc prefetch riêng. Khi kiểm thử hệ thống thật, cần quan sát cả các ranh giới có queue và các dependency phía sau.
+`prefetch = 1` is a configuration on the `concatMap` operator, not a guarantee that the entire system holds strictly one element. Other layers may have their own buffers or prefetch. When testing real systems, observe buffered boundaries and downstream dependencies as well.
 
-## 6. Kiểm thử thời gian xử lý bằng virtual time
+## 6. Testing processing duration with virtual time
 
-Không nên bắt một unit test phải chờ đồng hồ thật nhiều giây chỉ để kiểm tra độ trễ. `StepVerifier.withVirtualTime` cho phép tiến thời gian ảo để kiểm thử các toán tử dựa trên scheduler.
+Do not force a unit test to wait several wall-clock seconds just to verify delays. `StepVerifier.withVirtualTime` allows advancing virtual time to test scheduler-based operators.
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -133,13 +133,13 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Supplier truyền vào `withVirtualTime` tạo pipeline bên trong môi trường virtual scheduler. Ba phần tử lần lượt xuất hiện sau các khoảng 100 ms ảo. Kiểm thử này xác nhận consumer tuần tự không hoàn tất phần tử tiếp theo trước khi khoảng xử lý của phần tử hiện tại kết thúc.
+The Supplier passed to `withVirtualTime` constructs the pipeline inside the virtual scheduler environment. The three elements appear sequentially after 100 ms virtual intervals. This test confirms that the sequential consumer does not complete the next element before the current element's processing interval finishes.
 
-Virtual time phù hợp với `Mono.delay`, `Flux.interval`, `delayElements`, `timeout` và các toán tử sử dụng scheduler được hỗ trợ. Nó không làm cho một lời gọi blocking tùy ý như JDBC đồng bộ hoặc `Thread.sleep` chạy nhanh hơn; những thao tác đó vẫn cần được thay bằng nguồn bất đồng bộ hoặc kiểm thử riêng.
+Virtual time works with `Mono.delay`, `Flux.interval`, `delayElements`, `timeout`, and operators using supported schedulers. It does not speed up arbitrary blocking calls like synchronous JDBC or `Thread.sleep`; those operations still need to be replaced with asynchronous sources or tested separately.
 
-## 7. Đo số công việc đang xử lý đồng thời
+## 7. Measuring concurrent in-flight work
 
-Khi kiểm tra consumer chậm, ngoài thời gian phát phần tử, ta thường cần biết có bao nhiêu tác vụ đang chạy cùng lúc. Có thể dùng bộ đếm trong kiểm thử để đo số inner Publisher đang hoạt động:
+When testing a slow consumer, beyond emission timing, you often need to know how many tasks run simultaneously. You can use counters inside the test to measure active inner Publishers:
 
 ```java
 AtomicInteger inFlight = new AtomicInteger();
@@ -166,29 +166,29 @@ assertEquals(1, maxInFlight.get());
 assertEquals(0, inFlight.get());
 ```
 
-Trong ví dụ, mỗi inner Publisher tăng bộ đếm khi được subscribe và giảm bộ đếm khi kết thúc. Vì `concatMap` chạy từng inner Publisher một, giá trị lớn nhất của `inFlight` là 1. Sau khi luồng hoàn tất, không còn tác vụ nào đang hoạt động.
+In this example, each inner Publisher increments the counter on subscribe and decrements it on termination. Because `concatMap` runs one inner Publisher at a time, the peak `inFlight` value is 1. After the stream completes, no active tasks remain.
 
-Trong một kiểm thử thực tế, cần bảo đảm pipeline được tạo bên trong supplier của `withVirtualTime` để các scheduler được thay bằng virtual scheduler đúng lúc. Nếu muốn dùng lại pipeline đã tạo trước đó, hãy kiểm tra kỹ scheduler mà nguồn đã giữ; pipeline có thể đã chụp scheduler thực từ trước.
+In a real test, ensure the pipeline is created inside the `withVirtualTime` supplier so schedulers are swapped for the virtual scheduler in time. If reusing a pre-built pipeline, inspect which scheduler the source captured; the pipeline may have already bound a real scheduler earlier.
 
-## 8. Phân biệt demand, prefetch, concurrency và rate limit
+## 8. Distinguishing demand, prefetch, concurrency, and rate limit
 
-Các khái niệm này thường bị gọi chung là “giới hạn tải”, nhưng chúng kiểm soát những khía cạnh khác nhau:
+These concepts are often lumped together as "load limiting," yet they control different aspects:
 
-| Cơ chế | Kiểm soát điều gì? | Ví dụ |
+| Mechanism | What does it control? | Example |
 |---|---|---|
-| Demand | Số phần tử Subscriber cho phép Publisher phát | `request(1)` |
-| Prefetch | Số phần tử một toán tử lấy trước từ upstream | `concatMap(mapper, 1)` |
-| Concurrency | Số inner Publisher/tác vụ có thể hoạt động đồng thời | `flatMap(mapper, 8)` |
-| Rate limit | Số thao tác được phép trong một đơn vị thời gian | 100 request/giây |
-| Buffer capacity | Số phần tử có thể chờ tại một ranh giới | Queue tối đa 500 phần tử |
+| Demand | Number of elements the Subscriber permits the Publisher to emit | `request(1)` |
+| Prefetch | Number of elements an operator pre-fetches from upstream | `concatMap(mapper, 1)` |
+| Concurrency | Number of inner Publishers/tasks that can be active simultaneously | `flatMap(mapper, 8)` |
+| Rate limit | Number of operations permitted per unit of time | 100 requests/second |
+| Buffer capacity | Number of elements that can wait at a boundary | Queue max 500 elements |
 
-Ví dụ, `flatMap(this::callRemote, 8)` giới hạn tối đa tám inner Publisher hoạt động đồng thời ở toán tử đó. Nó không có nghĩa dịch vụ ngoài chỉ nhận tám request mỗi giây. Nếu mỗi request hoàn tất rất nhanh, số request mỗi giây vẫn có thể cao. Ngược lại, một rate limiter không tự giới hạn số phần tử đang nằm trong các queue khác.
+For example, `flatMap(this::callRemote, 8)` limits at most eight concurrently active inner Publishers on that operator. It does not mean the external service receives only eight requests per second. If each request finishes very fast, requests per second can still be high. Conversely, a rate limiter does not automatically bound elements sitting in other queues.
 
-Khi kiểm thử, cần xác định rõ điều kiện đang kiểm tra. Nếu mục tiêu là chứng minh nguồn không phát vượt demand, hãy điều khiển `request(n)` bằng StepVerifier. Nếu mục tiêu là giới hạn tác vụ đồng thời, hãy đo `inFlight`. Nếu mục tiêu là quota theo thời gian, cần kiểm thử rate limiter với clock hoặc scheduler có thể kiểm soát.
+When testing, be clear about the condition under test. If the goal is proving the source does not emit beyond demand, drive `request(n)` with StepVerifier. If the goal is bounding concurrent tasks, measure `inFlight`. If the goal is a time-based quota, test the rate limiter with a controllable clock or scheduler.
 
-## 9. Kiểm tra hành vi khi consumer hủy đăng ký
+## 9. Testing behavior when the consumer cancels subscription
 
-Một consumer chậm có thể quyết định dừng xử lý vì hết thời gian chờ, người dùng hủy yêu cầu hoặc ứng dụng đóng. Khi đó cần xác minh subscription được hủy và công việc upstream được dừng hoặc giải phóng theo hợp đồng của nguồn.
+A slow consumer may stop processing due to a timeout, user cancellation, or application shutdown. In that case, verify that the subscription is cancelled and upstream work is stopped or released per the source's contract.
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -204,33 +204,33 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ```
 
-Ví dụ yêu cầu một phần tử, nhận tick đầu tiên rồi hủy subscription. `doOnCancel` cho phép quan sát yêu cầu hủy đi qua vị trí đặt toán tử. Với tài nguyên như file, socket hoặc cursor, cần xác minh thêm callback giải phóng tài nguyên được gọi khi hủy.
+The example requests one element, receives the first tick, and then cancels the subscription. `doOnCancel` lets you observe the cancellation request passing through the operator's position. For resources such as files, sockets, or cursors, also verify that resource-release callbacks run on cancellation.
 
-Hủy đăng ký không phát `onComplete` đến Subscriber. Nó là tín hiệu điều khiển từ downstream lên upstream. Vì vậy, kiểm thử cancellation cần dùng `thenCancel()` hoặc một cơ chế hủy tương đương, không chờ `verifyComplete()`.
+Cancellation does not emit `onComplete` to the Subscriber. It is a control signal from downstream to upstream. Thus, cancellation tests must use `thenCancel()` or an equivalent cancellation mechanism, not wait for `verifyComplete()`.
 
-## 10. Các lỗi kiểm thử thường gặp
+## 10. Common testing mistakes
 
-| Lỗi | Vì sao gây hiểu nhầm? | Cách làm tốt hơn |
+| Mistake | Why is it misleading? | Better practice |
 |---|---|---|
-| Dùng consumer không giới hạn demand | Test mặc định có thể yêu cầu gần như toàn bộ dữ liệu ngay | Dùng `StepVerifier.create(source, 0)` và `thenRequest(n)` |
-| Dùng `Thread.sleep` | Chặn thread và làm test phụ thuộc tải máy | Dùng `Mono.delay` và `withVirtualTime` |
-| Chỉ kiểm tra phần tử đầu ra | Không biết demand đã truyền lên nguồn ra sao | Gắn `doOnRequest` ở các ranh giới cần quan sát |
-| Nhầm `prefetch` với concurrency | Một toán tử có thể giữ phần tử chờ trong khi tác vụ khác đang chạy | Đo riêng số phần tử chờ và `inFlight` |
-| Nhầm demand với rate limit | `request(n)` không mang đơn vị thời gian | Kiểm thử rate limiter riêng theo clock |
-| Bỏ qua cancellation | Tác vụ hoặc tài nguyên có thể tiếp tục tồn tại sau khi downstream dừng | Kiểm tra `doOnCancel`, `doFinally` và giải phóng tài nguyên |
-| Dùng nguồn không hỗ trợ backpressure nhưng kỳ vọng nó tự chậm lại | Nguồn có thể tiếp tục phát độc lập với demand | Kiểm tra adapter và chính sách buffer/drop/error tại ranh giới |
+| Using an unbounded-demand consumer | Default tests may request nearly all data immediately | Use `StepVerifier.create(source, 0)` and `thenRequest(n)` |
+| Using `Thread.sleep` | Blocks threads and makes tests depend on machine load | Use `Mono.delay` and `withVirtualTime` |
+| Checking only output elements | Reveals nothing about how demand propagated to the source | Attach `doOnRequest` at boundaries you need to observe |
+| Confusing `prefetch` with concurrency | An operator can hold waiting elements while other tasks run | Measure pending elements and `inFlight` separately |
+| Confusing demand with rate limit | `request(n)` carries no time unit | Test rate limiters separately against a clock |
+| Ignoring cancellation | Tasks or resources may persist after downstream stops | Verify `doOnCancel`, `doFinally`, and resource cleanup |
+| Using a non-backpressure source and expecting it to slow down | The source can keep emitting independently of demand | Test the adapter and buffer/drop/error policy at the boundary |
 
-## 11. Checklist cho một bài kiểm thử consumer chậm
+## 11. Checklist for a slow-consumer test
 
-Trước khi xem một bài kiểm thử là đủ, hãy xác nhận:
+Before considering a test sufficient, verify:
 
-1. Nguồn kiểm thử có tuân thủ Reactive Streams hay là nguồn nóng không thể điều tiết?
-2. Demand ban đầu là bao nhiêu và bài test yêu cầu thêm dữ liệu ở thời điểm nào?
-3. `doOnRequest` được đặt ở đâu để quan sát đúng ranh giới cần kiểm tra?
-4. Công việc chậm được mô phỏng bằng Publisher bất đồng bộ hay bằng thao tác blocking?
-5. Prefetch và concurrency có được đặt theo mục tiêu kiểm thử không?
-6. Test có đo số tác vụ đang chạy và số phần tử được phát không?
-7. Khi hoàn tất, lỗi hoặc cancellation, subscription và tài nguyên có được giải phóng không?
-8. Thời gian được kiểm soát bằng virtual time khi có thể, tránh phụ thuộc vào thời gian thực không cần thiết?
+1. Does the test source comply with Reactive Streams or is it a hot unthrottlable source?
+2. What is the initial demand, and when does the test request more data?
+3. Where is `doOnRequest` placed to observe the exact boundary under test?
+4. Is slow work simulated with an asynchronous Publisher rather than blocking operations?
+5. Are prefetch and concurrency set according to the test's objective?
+6. Does the test measure running tasks and emitted element counts?
+7. On completion, error, or cancellation, are subscriptions and resources released?
+8. Is time controlled with virtual time whenever possible, avoiding unnecessary real-time waits?
 
-Một consumer chậm có kiểm soát giúp tái tạo chênh lệch tốc độ và kiểm chứng hành vi của pipeline một cách ổn định. Kết hợp demand từng phần tử, xử lý bất đồng bộ tuần tự, quan sát request, đo concurrency và kiểm thử cancellation giúp xác định rõ nơi backpressure đang có hiệu lực, nơi còn buffer hoặc prefetch, và liệu hệ thống có tiếp tục giữ tài nguyên sau khi downstream dừng hay không.
+A controlled slow consumer reliably reproduces rate mismatches and verifies pipeline behavior. Combining element-by-element demand, sequential async processing, request observation, concurrency measurement, and cancellation testing clarifies where backpressure holds, where buffers or prefetch remain, and whether the system retains resources after downstream stops.

@@ -1,33 +1,33 @@
-# Giới hạn thời gian, lỗi script và SCRIPT KILL trong Redis
+# Time Limits, Script Errors, and SCRIPT KILL in Redis
 
-> **Chương:** Lua và Functions  
-> **Chủ đề:** Giới hạn thời gian thực thi Lua/Redis Functions, trạng thái `BUSY`, cơ chế dừng bằng `SCRIPT KILL` hoặc `FUNCTION KILL`, lỗi runtime và tính nguyên tử, phòng ngừa script chạy lâu, quan sát sự cố và tích hợp Java Jedis.  
-> **Bối cảnh:** Module `DATABASE_ENGINE_KEY_VALUE_REDIS` học Redis như kho khóa–giá trị và các cấu trúc String, Hash, Set, Sorted Set, Streams, TTL, replication, clustering, client Java và chẩn đoán hiệu năng. Bài này làm rõ giới hạn khi đưa logic nhiều lệnh vào một script chạy phía Redis.
+> **Chapter:** Lua and Functions  
+> **Topic:** Execution time limits for Lua/Redis Functions, the `BUSY` state, stopping mechanisms via `SCRIPT KILL` or `FUNCTION KILL`, runtime errors and atomicity, preventing long-running scripts, incident observability, and Java Jedis integration.  
+> **Context:** The `DATABASE_ENGINE_KEY_VALUE_REDIS` module covers Redis as a key–value store with Strings, Hashes, Sets, Sorted Sets, Streams, TTL, replication, clustering, Java clients, and performance diagnostics. This lesson clarifies the limits of placing multi-command logic inside a server-side Redis script.
 
-Redis Lua scripting cho phép gửi một đoạn chương trình tới server thông qua `EVAL`/`EVALSHA` hoặc triển khai Redis Functions rồi gọi bằng `FCALL`. Nhờ đó, các bước đọc, kiểm tra điều kiện và ghi có thể được thực thi như **một đơn vị không bị lệnh từ client khác chen vào giữa**. Đây là cách rất hữu ích để đặt quota, giữ tồn kho, cập nhật bộ đếm có điều kiện và xử lý race condition mà chuỗi `GET → SET` riêng lẻ không giải quyết được.
+Redis Lua scripting lets you send a program snippet to the server via `EVAL`/`EVALSHA` or deploy Redis Functions and invoke them with `FCALL`. Read, conditional-check, and write steps can thus execute as **one unit without commands from other clients interleaving**. This is very useful for quotas, stock reservations, conditional counters, and race conditions that separate `GET → SET` sequences cannot solve.
 
-Nhưng lợi thế đó cũng tạo nguy cơ: **trong lúc script đang chạy, Redis không xử lý lệnh bình thường từ client khác**. Nếu script vô tình thực hiện hàng triệu vòng lặp, quét một collection quá lớn hoặc không có điều kiện dừng, toàn bộ Redis instance chịu ảnh hưởng. Khi vượt ngưỡng cảnh báo thời gian, Redis có thể trả lỗi `BUSY` cho các kết nối khác, nhưng **không tự động kết thúc script**. Một script đã ghi dữ liệu cũng **không thể bị `SCRIPT KILL` dừng một cách an toàn**.
+Yet that same strength introduces a hazard: **while a script is running, Redis does not process normal commands from other clients**. If a script accidentally runs millions of iterations, scans a huge collection, or lacks a stopping condition, the entire Redis instance suffers. Once a warning threshold is exceeded, Redis returns `BUSY` to other connections, **but does not automatically terminate the script**. A script that has already written data also **cannot be safely stopped by `SCRIPT KILL`**.
 
-Đây là bài học về **tính đúng đắn và xử lý sự cố**, không phải hướng dẫn tạo script gây treo server. Các bài thực hành ở cuối **không tạo vòng lặp vô hạn, không chạy script kéo dài, không thay cấu hình toàn cục và không thực thi `SHUTDOWN NOSAVE`**.
+This is a lesson on **correctness and incident handling**, not a guide to hanging servers. The practice exercises at the end **do not create infinite loops, run long scripts, alter global configuration, or execute `SHUTDOWN NOSAVE`**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Redis scripting/Functions thực thi nguyên tử theo nghĩa **cô lập**, nhưng **không tự rollback** khi script đã ghi dữ liệu rồi gặp lỗi.
-2. Hiểu ngưỡng `busy-reply-threshold` mặc định khoảng 5.000 ms và ý nghĩa của lỗi `BUSY`.
-3. Phân biệt **timeout phía Java**, **Redis busy threshold** và **thời gian xử lý thực tế** của script.
-4. Xác định khi nào `SCRIPT KILL` thành công, khi nào nhận `NOTBUSY` hoặc `UNKILLABLE`.
-5. Phân biệt `SCRIPT KILL` cho `EVAL`/`EVALSHA` với `FUNCTION KILL` cho `FCALL` (Redis 7.0+).
-6. Giải thích khác biệt `redis.call`, `redis.pcall`, lỗi biên dịch và lỗi runtime.
-7. Thiết kế script có giới hạn input, kiểm tra đầy đủ trước ghi và chi phí tính toán có thể dự đoán.
-8. Xây runbook phản ứng khi Redis `BUSY` mà không vô tình làm mất dữ liệu.
-9. Vận dụng `KEYS`/`ARGV`, Redis Cluster same-slot, ACL, persistence và monitoring.
-10. Viết ứng dụng Java Jedis có giới hạn thời gian, phân loại lỗi và idempotency cho trạng thái kết quả không rõ ràng.
+1. Explain that Redis scripting/Functions run atomically in the sense of **isolation**, yet **do not auto-rollback** if a script writes data and then errors.
+2. Understand `busy-reply-threshold` (default ~5,000 ms) and the meaning of `BUSY` errors.
+3. Distinguish **Java-side timeouts**, **Redis busy threshold**, and **actual script execution time**.
+4. Determine when `SCRIPT KILL` succeeds versus when it returns `NOTBUSY` or `UNKILLABLE`.
+5. Distinguish `SCRIPT KILL` for `EVAL`/`EVALSHA` from `FUNCTION KILL` for `FCALL` (Redis 7.0+).
+6. Explain the differences between `redis.call`, `redis.pcall`, compile errors, and runtime errors.
+7. Design scripts with input bounds, thorough pre-write validation, and predictable compute costs.
+8. Build a runbook for responding to Redis `BUSY` without accidentally losing data.
+9. Apply `KEYS`/`ARGV`, Redis Cluster same-slot rules, ACLs, persistence, and monitoring.
+10. Write Java Jedis code with timeouts, error classification, and idempotency for unknown outcomes.
 
-## 2. Lua script chạy ở đâu và vì sao nó có thể chặn Redis?
+## 2. Where Do Lua Scripts Run and Why Can They Block Redis?
 
-Redis chạy script bên trong server, nơi các lệnh Redis được thực thi. Một lần `EVAL` có thể gọi nhiều lệnh qua `redis.call`:
+Redis executes scripts inside the server where Redis commands execute. A single `EVAL` can issue multiple commands via `redis.call`:
 
 ```lua
 local value = redis.call('GET', KEYS[1])
@@ -37,11 +37,11 @@ end
 return tonumber(value)
 ```
 
-Đó là **một lệnh EVAL từ phía client** nhưng có thể bao gồm nhiều thao tác đọc/ghi nội bộ.
+From the client's perspective, that is **one `EVAL` command**, yet internally it may perform many reads and writes.
 
-### 2.1. Atomicity theo nghĩa không chen lệnh
+### 2.1. Atomicity as Non-Interleaving
 
-Ví dụ client A chạy:
+For example, client A runs:
 
 ```text
 EVAL:
@@ -52,152 +52,152 @@ EVAL:
     end
 ```
 
-Trong lúc script A thực thi, client B không thể thực thi một lệnh Redis bình thường xen vào giữa hai lệnh `DECRBY` và `INCRBY`. Do đó script có thể loại bỏ race condition giữa hai thao tác khi **tất cả điều kiện và cập nhật liên quan đều nằm trong script**.
+While script A runs, client B cannot run a normal Redis command between `DECRBY` and `INCRBY`. Thus scripts eliminate race conditions between the two updates when **all relevant conditions and mutations live inside the script**.
 
-### 2.2. Mặt trái: mọi client khác phải đợi
+### 2.2. The Flip Side: Every Other Client Must Wait
 
 ```mermaid
 sequenceDiagram
     participant A as Client A
     participant R as Redis
     participant B as Client B
-    A->>R: EVAL script dài
-    Note over R: Thực thi Lua, không xử lý lệnh bình thường khác
+    A->>R: EVAL long script
+    Note over R: Executes Lua; does not process normal commands
     B->>R: GET session
-    Note over B,R: GET phải chờ
-    Note over R: Vượt busy-reply-threshold
-    R-->>B: BUSY (thay vì kết quả GET)
-    Note over R: Script vẫn đang chạy
-    R-->>A: Kết quả EVAL hoặc lỗi khi script kết thúc
+    Note over B,R: GET must wait
+    Note over R: busy-reply-threshold exceeded
+    R-->>B: BUSY (instead of GET result)
+    Note over R: Script is still running
+    R-->>A: EVAL result or error when script finishes
 ```
 
-Vì vậy, “đẩy toàn bộ xử lý sang Lua” không phải giải pháp tăng throughput vô hạn. **Các script ngắn, có giới hạn** thường hữu ích; **vòng lặp dài, tính toán nặng hoặc quét vô hạn** là rủi ro availability nghiêm trọng.
+Therefore, "pushing all processing into Lua" is not an unlimited throughput trick. **Short, bounded scripts** are helpful; **long loops, heavy computation, or unbounded scans** are severe availability risks.
 
-## 3. Ba loại “timeout” không được nhầm lẫn
+## 3. Three Types of "Timeouts" Not to Confuse
 
-| Cơ chế | Nơi phát hiện | Hậu quả | Có dừng script trên server? |
+| Mechanism | Where detected | Consequence | Stops server script? |
 | --- | --- | --- | --- |
-| Command/socket timeout ở Jedis | Client Java | Client có thể bỏ kết nối hoặc báo timeout | **Không mặc định** |
-| `busy-reply-threshold` | Redis server | Ghi log cảnh báo và trả `BUSY` cho đa số lệnh khác khi vượt ngưỡng | **Không** |
-| `SCRIPT KILL`/`FUNCTION KILL` | Redis server qua lệnh quản trị | Cố dừng script/function đang chạy khi **chưa ghi dữ liệu** | **Có điều kiện** |
-| `SHUTDOWN NOSAVE` | Redis server | Dừng server mà không chạy quy trình lưu snapshot bình thường | Dừng cả Redis; rất nguy hiểm |
+| Command/socket timeout in Jedis | Java client | Client may drop connection or report timeout | **Not by default** |
+| `busy-reply-threshold` | Redis server | Logs warning and returns `BUSY` to most other commands once exceeded | **No** |
+| `SCRIPT KILL`/`FUNCTION KILL` | Redis server via admin command | Attempts to stop running script/function if **no writes yet** | **Conditionally** |
+| `SHUTDOWN NOSAVE` | Redis server | Stops server without normal snapshot save | Stops entire Redis; very dangerous |
 
-**Không có nghĩa:** thiết lập ngưỡng 5 giây tức Redis bảo đảm bất cứ `EVAL` nào cũng kết thúc trong 5 giây. Ngưỡng này là cơ chế **phát hiện/cho phép xử lý tình huống busy**, không phải đồng hồ tự rollback.
+**It does not mean** a 5-second threshold guarantees any `EVAL` finishes within 5 seconds. The threshold is a mechanism to **detect and allow handling a busy condition**, not an auto-rollback timer.
 
-### 3.1. Ví dụ timeout client không biết kết quả
+### 3.1. Example of a Client Timeout with Unknown Outcome
 
 ```text
-T = 0 ms: Java gửi EVAL giữ stock.
-T = 900 ms: Redis hoàn tất ghi stock.
-T = 1000 ms: Client mất kết nối/trả timeout trước khi đọc kết quả.
-T = 1200 ms: Ứng dụng định retry.
+T = 0 ms: Java sends stock-reservation EVAL.
+T = 900 ms: Redis finishes writing stock.
+T = 1000 ms: Client drops connection / times out before reading reply.
+T = 1200 ms: Application plans to retry.
 ```
 
-Ứng dụng không thể suy ra “Redis chưa làm gì” từ timeout. Nếu script đã thành công, retry mà không có idempotency có thể giữ hàng **lần thứ hai**.
+The application cannot deduce from a timeout that "Redis did nothing." If the script already succeeded, retrying without idempotency can reserve inventory **a second time**.
 
-Trong tình huống đó, error type nên là **EXECUTION_OUTCOME_UNKNOWN**, không tự động xem như business conflict.
+In that case, the error category should be **`EXECUTION_OUTCOME_UNKNOWN`**, not automatically treated as a business conflict.
 
-## 4. Cấu hình busy-reply-threshold và lịch sử tên gọi
+## 4. Configuring busy-reply-threshold and Historical Naming
 
-Redis hiện hành dùng tham số cấu hình:
+Current Redis uses the configuration parameter:
 
 ```redis
 CONFIG GET busy-reply-threshold
 ```
 
-Giá trị mặc định phổ biến theo tài liệu Redis là **5.000 milliseconds (5 giây)**.
+The standard default in Redis documentation is **5,000 milliseconds (5 seconds)**.
 
-Những tài liệu cũ có thể nói tới `lua-time-limit`; khi vận hành cần kiểm tra **tên cấu hình mà đúng phiên bản/edition đang chạy hỗ trợ**. Trên một số hệ thống managed Redis, `CONFIG GET` hoặc `CONFIG SET` bị hạn chế theo policy — user ứng dụng không nên được cấp quyền quản trị chỉ để đo timeout.
+Older docs may refer to `lua-time-limit`; in operations, check **the configuration name supported by your exact running Redis version/edition**. On some managed Redis offerings, `CONFIG GET` or `CONFIG SET` is restricted by policy—application users should not be granted admin privileges just to inspect timeouts.
 
-### 4.1. Điều gì xảy ra khi vượt ngưỡng?
+### 4.1. What Happens When the Threshold Is Exceeded?
 
-Khi script chạy lâu hơn ngưỡng:
+When a script runs longer than the threshold:
 
-1. Redis ghi thông tin cảnh báo script chậm vào log.
-2. Redis chuyển sang phục vụ một số yêu cầu điều khiển khẩn cấp.
-3. Đa số lệnh Redis khác, kể cả các lệnh đọc thường ngày, có thể nhận `BUSY`.
-4. Script đang chạy **tiếp tục chạy**, không tự bị hủy.
-5. Nếu script kết thúc bình thường, Redis thoát trạng thái busy và xử lý lệnh trở lại.
+1. Redis logs a slow-script warning.
+2. Redis switches to accepting only limited emergency control commands.
+3. Most other Redis commands, including routine reads, receive `BUSY`.
+4. The running script **keeps running**; it is not auto-killed.
+5. Once the script finishes normally, Redis exits the busy state and resumes normal command handling.
 
-Một thông báo thường gặp:
+A typical message:
 
 ```text
 BUSY Redis is busy running a script.
 You can only call SCRIPT KILL or SHUTDOWN NOSAVE.
 ```
 
-Với Redis Function, thông báo có thể nêu `FUNCTION KILL` thay cho `SCRIPT KILL`.
+For Redis Functions, the message may mention `FUNCTION KILL` instead of `SCRIPT KILL`.
 
-### 4.2. Tăng ngưỡng không chữa script bị treo
+### 4.2. Raising the Threshold Does Not Fix a Hung Script
 
-Nâng ngưỡng từ 5.000 lên 60.000 ms chỉ khiến các client phải đợi lâu hơn trước khi thấy lỗi `BUSY`. Nó không loại bỏ vòng lặp vô hạn hoặc giảm chi phí CPU.
+Raising the threshold from 5,000 to 60,000 ms only forces clients to wait longer before seeing `BUSY`. It does not eliminate infinite loops or lower CPU cost.
 
-Giảm ngưỡng cũng không làm Redis tự cưỡng bức hủy script; chỉ thay đổi khi nào Redis báo tình trạng script chậm. Hãy tối ưu giới hạn công việc, partition và thời gian thực thi **ở thiết kế script** trước khi cân nhắc đổi cấu hình hệ thống.
+Lowering the threshold does not make Redis force-terminate scripts either; it only changes when Redis reports the slow-script state. Fix work bounds, partitioning, and execution time **in the script design** before considering configuration changes.
 
-**Không tự thực hiện `CONFIG SET` trong bài thực hành**: đây là thay đổi ảnh hưởng toàn Redis instance và cần chính sách quản trị riêng.
+**Do not run `CONFIG SET` in lab exercises**: it mutates the entire Redis instance and requires explicit admin policy.
 
-## 5. SCRIPT KILL: cú pháp và phạm vi
+## 5. SCRIPT KILL: Syntax and Scope
 
-Cú pháp:
+Syntax:
 
 ```redis
 SCRIPT KILL
 ```
 
-Đây là lệnh điều khiển script Lua đang thực thi qua `EVAL`, `EVALSHA` và biến thể có hỗ trợ tương ứng. Nó không nhận SHA, ID script hay tên key làm tham số.
+This is a control command for a currently executing Lua script started via `EVAL`, `EVALSHA`, or supported variants. It takes no SHA, script ID, or key name argument.
 
-`SCRIPT KILL` có từ Redis 2.6, thuộc nhóm lệnh scripting. Trong điều kiện cho phép, nó dừng script đang chạy lâu mà **chưa thực hiện bất kỳ thao tác ghi dữ liệu nào**.
+Available since Redis 2.6, `SCRIPT KILL` stops a long-running script under allowed conditions **when it has not executed any data writes**.
 
-### 5.1. Tại sao chỉ dừng trước khi script ghi?
+### 5.1. Why Stop Only Before the Script Writes?
 
-Một script có thể đã thực hiện:
+A script might have run:
 
 ```lua
 redis.call('SET', KEYS[1], 'reserved')
--- Sau đó vô tình rơi vào tác vụ rất dài.
+-- Then accidentally entered a very long task.
 ```
 
-Nếu Redis hủy nó ngay lập tức, client khác có thể thấy trạng thái chỉ được viết **một phần** của logic nhiều bước. Redis bảo vệ hợp đồng không cho lệnh từ client khác chen vào giữa các bước script bằng cách **từ chối kill an toàn sau khi đã ghi**.
+If Redis aborted it immediately, other clients would see only **partial** writes of a multi-step operation. Redis protects its non-interleaving contract by **refusing safe kill once writes have occurred**.
 
-Do đó:
+Hence:
 
-- Script **chưa thực hiện ghi**: thường có thể `SCRIPT KILL` khi đang trong trạng thái có thể kill.
-- Script đã thực hiện **một thao tác ghi**: `SCRIPT KILL` từ chối.
-- Script được gọi bằng phiên bản chỉ đọc `EVAL_RO` trên bản hỗ trợ: nếu script tuân thủ read-only, nó không thể ghi, nên khả năng kill an toàn rõ ràng hơn.
-- Dừng Redis bằng `SHUTDOWN NOSAVE` là tình huống khẩn cấp hoàn toàn khác, **không phải một cách rollback script**.
+- Script **has not written**: can usually be stopped with `SCRIPT KILL` while killable.
+- Script has executed **a write operation**: `SCRIPT KILL` refuses.
+- Script called via read-only `EVAL_RO` on supported versions: if truly read-only, it cannot write, making safe kill much clearer.
+- Stopping Redis via `SHUTDOWN NOSAVE` is a completely different emergency measure, **not a way to roll back a script**.
 
-### 5.2. Một lệnh SCRIPT KILL không nhắm tùy ý một client
+### 5.2. SCRIPT KILL Cannot Target an Arbitrary Client
 
-Redis thực thi một script đang chạy tại một thời điểm trên node tương ứng. `SCRIPT KILL` tác động tới **script đang thực thi trên node được kết nối**, không cho phép chỉ định “kill script theo orderId” hay “kill script của tenant X” bằng đối số.
+Redis executes one running script at a time on a given node. `SCRIPT KILL` acts on **the script currently executing on the connected node**, with no arguments to specify "kill script by orderId" or "kill tenant X's script."
 
-Với Redis Cluster, cần xác định **đúng node/shard** đang bị busy; gửi `SCRIPT KILL` tới một node khác có thể nhận `NOTBUSY` dù một shard đang quá tải.
+In Redis Cluster, you must target **the exact busy node/shard**; sending `SCRIPT KILL` to a different node returns `NOTBUSY` even while another shard is stuck.
 
-## 6. Các kết quả của SCRIPT KILL: OK, NOTBUSY và UNKILLABLE
+## 6. SCRIPT KILL Outcomes: OK, NOTBUSY, and UNKILLABLE
 
-| Kết quả | Ý nghĩa | Hành động đề xuất |
+| Result | Meaning | Recommended action |
 | --- | --- | --- |
-| `OK` | Đã dừng script đang chạy và đủ điều kiện dừng | Đối soát request đã thất bại; sửa script trước khi chạy lại |
-| `NOTBUSY` | Không có script/function nào đang thực thi trên node đó | Kiểm tra node, thời điểm và trạng thái; có thể script đã kết thúc |
-| `UNKILLABLE` | Script đã ghi dữ liệu, hoặc điều kiện replication khiến không thể dừng an toàn | Không lặp kill vô hạn; thực hiện runbook quản trị |
-| `NOPERM` | Tài khoản thiếu quyền gọi lệnh | Chuyển cho operator có quyền, không cấp quyền tùy tiện |
-| Kết nối lỗi/timeout | Không biết phản hồi lệnh có được xử lý không | Kiểm tra Redis health/log khi an toàn |
+| `OK` | Stopped the running script eligible for termination | Reconcile the failed request; fix script before re-running |
+| `NOTBUSY` | No script/function is currently running on that node | Verify node, timing, and state; script may have already finished |
+| `UNKILLABLE` | Script already wrote data, or replication state prevents safe stop | Do not loop kill forever; follow admin runbook |
+| `NOPERM` | Account lacks permission for the command | Escalate to an authorized operator; do not grant broad perms casually |
+| Connection error/timeout | Unknown whether command was processed | Check Redis health/logs safely |
 
-### 6.1. NOTBUSY không phải dấu “hệ thống không có lỗi”
+### 6.1. NOTBUSY Does Not Mean "Nothing Went Wrong"
 
-Có thể script chậm đã vừa kết thúc trước khi operator kịp gửi `SCRIPT KILL`:
+A slow script may have just finished right before an operator issued `SCRIPT KILL`:
 
 ```text
-08:00:00  EVAL bắt đầu
-08:00:05  Redis vào trạng thái BUSY
-08:00:07  EVAL kết thúc bình thường
-08:00:08  Operator gửi SCRIPT KILL → NOTBUSY
+08:00:00  EVAL starts
+08:00:05  Redis enters BUSY state
+08:00:07  EVAL finishes normally
+08:00:08  Operator sends SCRIPT KILL → NOTBUSY
 ```
 
-`NOTBUSY` chỉ cho biết **không còn script đang chạy tại thời điểm lệnh đến node đó**. Nó không chứng minh request trước đó thành công, không có ghi dữ liệu, hay không có tác động latency.
+`NOTBUSY` only tells you **no script was running at the instant the command reached that node**. It does not prove the earlier request succeeded cleanly, wrote nothing, or caused no latency impact.
 
-### 6.2. UNKILLABLE là dấu hiệu cần nâng mức xử lý
+### 6.2. UNKILLABLE Is a High-Severity Escalation Signal
 
-Thông báo thường gặp:
+Typical message:
 
 ```text
 UNKILLABLE Sorry the script already executed write commands
@@ -205,67 +205,67 @@ against the dataset. You can either wait the script termination
 or kill the server in a hard way using the SHUTDOWN NOSAVE command.
 ```
 
-Hãy xem đây là **một cảnh báo sự cố mức cao**, không phải hướng dẫn tự động chạy `SHUTDOWN NOSAVE`. Nếu tiến trình dừng đột ngột, các ghi chưa được persist có thể mất; khả năng phục hồi/replication còn phụ thuộc cấu hình và topology. Quyết định dừng server cần thẩm quyền vận hành, đánh giá data loss, HA/failover và tình trạng backup.
+Treat this as **a high-severity incident alert**, not an instruction to automatically run `SHUTDOWN NOSAVE`. An abrupt process stop can lose unpersisted writes, and recovery/replication behavior depends on configuration and topology. Stopping the server requires operational authority and assessment of data loss, HA/failover, and backup state.
 
-Trên replica, một script thực thi trong ngữ cảnh replication từ primary cũng có thể không được phép kill; xem log và thông tin role/replication thay vì đoán rằng mọi `UNKILLABLE` chỉ do ghi dữ liệu tại node đó.
+On a replica, a script executing in the replication stream from a primary may also be unkillable; inspect logs and role/replication status rather than assuming every `UNKILLABLE` was caused by local writes.
 
-## 7. Khi nào cần FUNCTION KILL thay vì SCRIPT KILL?
+## 7. When Is FUNCTION KILL Needed Instead of SCRIPT KILL?
 
-Redis 7.0 giới thiệu **Redis Functions**: code được nạp như library trên server và gọi qua `FCALL` hoặc `FCALL_RO`.
+Redis 7.0 introduced **Redis Functions**: code loaded as server libraries and called via `FCALL` or `FCALL_RO`.
 
-| API thực thi | Lệnh gọi | Lệnh cố dừng |
+| Execution API | Invocation command | Stop command |
 | --- | --- | --- |
 | Eval script | `EVAL`, `EVALSHA` | `SCRIPT KILL` |
-| Eval read-only script | `EVAL_RO`, `EVALSHA_RO` | `SCRIPT KILL` |
+| Read-only eval script | `EVAL_RO`, `EVALSHA_RO` | `SCRIPT KILL` |
 | Redis Function | `FCALL` | `FUNCTION KILL` |
-| Redis Function read-only | `FCALL_RO` | `FUNCTION KILL` |
+| Read-only Redis Function | `FCALL_RO` | `FUNCTION KILL` |
 
-Cú pháp:
+Syntax:
 
 ```redis
 FUNCTION KILL
 ```
 
-Tương tự `SCRIPT KILL`, nó chỉ có thể dừng function đang chạy **nếu chưa có ghi dữ liệu**, nhằm bảo toàn tính cô lập. Một function dài có thể gây `BUSY`, và `FUNCTION KILL` là đường xử lý cho trường hợp đó.
+Like `SCRIPT KILL`, it can stop a running function **only if no data writes have occurred**, preserving isolation. A long function can trigger `BUSY`, and `FUNCTION KILL` is the corresponding control command.
 
-Để xem thông tin function khi Redis đã phục vụ lệnh bình thường trở lại:
+To inspect function info once Redis resumes serving normal commands:
 
 ```redis
 FUNCTION STATS
 FUNCTION LIST
 ```
 
-`FUNCTION STATS` có thể hiển thị thông tin function đang chạy và thời gian thực thi tùy trạng thái/phiên bản. Nhưng khi node vẫn ở trạng thái `BUSY`, các lệnh kiểm tra thông thường cũng có thể bị từ chối; **không dựa vào việc có thể chạy FUNCTION STATS giữa lúc node đang treo**.
+`FUNCTION STATS` can display the active function and elapsed duration depending on state and version. While the node is still `BUSY`, normal inspection commands may also be rejected; **do not count on running `FUNCTION STATS` during a lockup**.
 
-### 7.1. Functions được lưu quản lý khác script cache
+### 7.1. Functions Are Managed Differently from Script Cache
 
-`EVAL`/`EVALSHA` sử dụng script cache theo SHA và ứng dụng cần xử lý `NOSCRIPT` nếu cache mất khi restart/failover/flush (Redis 7.4+ còn có cơ chế eviction cho script tải qua EVAL). Redis Functions được quản lý theo library và có vòng đời/persistence khác; không dùng `SCRIPT FLUSH` làm biện pháp dừng `FCALL` đang chạy.
+`EVAL`/`EVALSHA` use the SHA script cache, requiring apps to handle `NOSCRIPT` after restarts/failovers/flushes (and Redis 7.4+ adds eviction for `EVAL`-loaded scripts). Redis Functions are managed by library with a separate lifecycle and persistence; never run `SCRIPT FLUSH` to stop an active `FCALL`.
 
-**Phân biệt:** `SCRIPT FLUSH` xóa cache script, `FUNCTION FLUSH` xóa function libraries; cả hai **không phải thao tác thay thế `SCRIPT KILL` hoặc `FUNCTION KILL` khi xử lý BUSY**, và có thể phá vỡ các ứng dụng đang dùng.
+**Distinction:** `SCRIPT FLUSH` clears the script cache, while `FUNCTION FLUSH` clears function libraries; **neither replaces `SCRIPT KILL` or `FUNCTION KILL` during a `BUSY` incident**, and both can break live applications.
 
-## 8. Lỗi Lua: lỗi biên dịch, lỗi runtime và lỗi lệnh Redis
+## 8. Lua Errors: Compile Errors, Runtime Errors, and Redis Command Errors
 
-Không phải mọi thông báo lỗi từ `EVAL` đều có cùng hậu quả lên dữ liệu.
+Not every error from `EVAL` leaves the same effect on data.
 
-| Loại | Ví dụ | Có thể đã sửa dữ liệu? |
+| Category | Example | Might data already be modified? |
 | --- | --- | --- |
-| Lỗi cú pháp Lua trước thực thi | Thiếu `end`, cấu trúc Lua sai | Không thực thi phần thân script |
-| Lỗi gọi lệnh Redis trước ghi | `GET` trên key sai kiểu | Thường chưa ghi nếu chưa có bước ghi khác |
-| Lỗi sau một số lệnh ghi | `SET` thành công rồi `INCR` sai kiểu | **Có**, dữ liệu đã ghi vẫn tồn tại |
-| `redis.pcall` bắt lỗi | Command trả lỗi nhưng script tiếp tục quyết định | Có thể có ghi từ trước hoặc sau lỗi |
-| Script chạy quá ngưỡng BUSY | Vẫn đang chạy | Không thể kết luận chưa ghi |
-| `SCRIPT KILL` thành công | Script chưa ghi trước khi bị dừng | Không có ghi từ script bị kill |
-| Timeout ở Java | Client không nhận phản hồi | **Không thể biết** nếu không kiểm tra trạng thái |
+| Lua syntax error before execution | Missing `end`, invalid Lua syntax | Script body never ran |
+| Redis command error before writes | `GET` on wrong key type | Usually no writes if no earlier write step |
+| Error after prior write commands | `SET` succeeded then `INCR` hit wrong type | **Yes**, earlier writes remain |
+| `redis.pcall` catches error | Command errored yet script kept deciding | Writes could happen before or after the error |
+| Script exceeded `BUSY` threshold | Still running | Cannot assume nothing was written |
+| `SCRIPT KILL` succeeded | Script had not written before stopping | No writes from the killed script |
+| Timeout in Java | Client received no reply | **Impossible to know** without checking state |
 
-### 8.1. redis.call và redis.pcall
+### 8.1. redis.call and redis.pcall
 
-Hai API gọi Redis command từ Lua:
+Two Lua APIs for calling Redis commands:
 
 ```lua
 local value = redis.call('GET', KEYS[1])
 ```
 
-`redis.call` trả reply khi command thành công; nếu Redis command gặp lỗi runtime, nó làm **script phát sinh lỗi** trả cho client (trừ khi code Lua sử dụng cơ chế bắt lỗi phù hợp).
+`redis.call` returns the reply on success; if the Redis command hits a runtime error, it causes **the script to raise an error** back to the client (unless Lua catches it via a suitable mechanism).
 
 ```lua
 local reply = redis.pcall('INCR', KEYS[1])
@@ -275,86 +275,86 @@ end
 return reply
 ```
 
-`redis.pcall` trả về một **error reply object** để script tự xử lý, thay vì tự ném lỗi như `redis.call`. **Bắt lỗi không hoàn tác** những lệnh ghi đã chạy trước đó.
+`redis.pcall` returns an **error reply object** for the script to handle instead of throwing immediately like `redis.call`. **Catching an error does not undo** writes executed earlier.
 
-### 8.2. Script có tính nguyên tử cô lập, không phải rollback như SQL
+### 8.2. Scripts Provide Isolated Atomicity, Not SQL-Style Rollback
 
-Đây là khác biệt rất quan trọng:
+This distinction is vital:
 
 ```lua
-redis.call('SET', KEYS[1], 'done')       -- Ghi đã thành công.
-redis.call('INCR', KEYS[2])             -- Có thể lỗi nếu key không phải integer.
+redis.call('SET', KEYS[1], 'done')       -- Write already succeeded.
+redis.call('INCR', KEYS[2])             -- May fail if key is not an integer.
 return 1
 ```
 
-Nếu `INCR` lỗi, client nhận lỗi `EVAL` nhưng `KEYS[1]` **vẫn có giá trị done**. Redis không tự rollback `SET` chỉ vì script kết thúc với lỗi.
+If `INCR` fails, the client sees an `EVAL` error, yet `KEYS[1]` **still holds `done`**. Redis does not automatically roll back `SET` just because the script exited with an error.
 
-**Kết luận:** `EVAL` có tính nguyên tử theo nghĩa **không interleave với client khác**; nó **không phải transaction có rollback toàn bộ các thay đổi nếu gặp runtime error**.
+**Conclusion:** `EVAL` is atomic in the sense of **no interleaving with other clients**; it is **not a transaction with full rollback on runtime errors**.
 
-### 8.3. Sai lầm phổ biến
+### 8.3. Common Mistake
 
 ```text
 try {
     eval(script);
 } catch (Exception e) {
-    // SAI: mặc định cho rằng không có gì đã được ghi.
+    // WRONG: assuming nothing was written.
     retryWithoutChecking();
 }
 ```
 
-Điều đúng hơn là phân loại **lỗi trước ghi có chứng cứ**, **lỗi sau ghi có thể xảy ra**, **không rõ đã thực thi hay chưa**, rồi thực hiện reconciliation/idempotency tương ứng.
+Properly classify **provably pre-write errors**, **possible post-write errors**, and **unknown execution outcomes**, then apply reconciliation or idempotency accordingly.
 
-## 9. Bài thực hành an toàn: chứng minh lỗi sau ghi không rollback
+## 9. Safe Practice Lab: Proving Post-Write Errors Do Not Roll Back
 
-Thí nghiệm này chạy nhanh, chỉ ghi key có tiền tố `lab:lua:006:` và không có vòng lặp kéo dài.
+This experiment runs fast, touches only `lab:lua:006:` keys, and contains no long loops.
 
-### 9.1. Chuẩn bị một key sẽ gây lỗi INCR
+### 9.1. Prepare a Key That Will Fail INCR
 
 ```redis
 SET lab:lua:006:bad-counter "not-a-number"
 DEL lab:lua:006:marker
 ```
 
-### 9.2. Chạy script có hai thao tác
+### 9.2. Run a Two-Operation Script
 
 ```redis
 EVAL "redis.call('SET', KEYS[1], 'done'); return redis.call('INCR', KEYS[2])" 2 lab:lua:006:marker lab:lua:006:bad-counter
 ```
 
-Kết quả: script trả lỗi kiểu **value is not an integer or out of range** khi `INCR`, nhưng câu lệnh `SET` trước nó đã chạy.
+Outcome: the script returns an error like **value is not an integer or out of range** on `INCR`, yet the earlier `SET` already executed.
 
-### 9.3. Đọc lại kết quả
+### 9.3. Inspect the Result
 
 ```redis
 GET lab:lua:006:marker
 GET lab:lua:006:bad-counter
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 marker      = "done"
 bad-counter = "not-a-number"
 ```
 
-Nếu giả định “script Redis bị lỗi thì không có ghi nào được thực hiện”, bạn đã có một bug có thể gây sai nghiệp vụ.
+Assuming "if a Redis script errors, nothing was written" introduces a bug that corrupts business state.
 
-**Bài học thiết kế:** đọc/validate hết dữ liệu và các điều kiện có thể thất bại trước khi thực hiện lệnh ghi đầu tiên.
+**Design lesson:** read and validate all data and failure-prone conditions before issuing the first write command.
 
-## 10. Validate-first: giảm rủi ro ghi một phần
+## 10. Validate-First: Reducing Partial-Write Risk
 
-Thiết kế script nên tách hai giai đoạn logic:
+Script design should split logic into two phases:
 
 ```text
-Giai đoạn 1: Xác thực KEYS, ARGV, kiểu dữ liệu, miền giá trị, điều kiện.
-Giai đoạn 2: Thực hiện các ghi ngắn, đã biết trước và trả kết quả.
+Phase 1: Validate KEYS, ARGV, data types, value ranges, and conditions.
+Phase 2: Perform short, predetermined writes and return result.
 ```
 
-Ví dụ giữ tồn kho:
+Inventory reservation example:
 
 ```lua
 -- KEYS[1] = stock; KEYS[2] = reserved
--- ARGV[1] = quantity (số nguyên dương, giới hạn bởi ứng dụng)
+-- ARGV[1] = quantity (positive integer, bounded by app)
 if #KEYS ~= 2 or #ARGV ~= 1 then
     return redis.error_reply('ERR INVALID_ARGUMENT_COUNT')
 end
@@ -367,7 +367,7 @@ end
 local stockRaw = redis.call('GET', KEYS[1])
 local reservedRaw = redis.call('GET', KEYS[2])
 
--- Nếu stock không tồn tại, không tự tạo stock với giá trị 0.
+-- If stock is missing, do not initialize it to 0.
 if not stockRaw or not string.match(stockRaw, '^%d+$') then
     return redis.error_reply('ERR INVALID_STOCK')
 end
@@ -380,72 +380,72 @@ end
 local stock = tonumber(stockRaw)
 local reserved = tonumber(reserveText)
 
--- Giới hạn để tránh mất độ chính xác của Lua number và tràn số.
+-- Bounds to prevent Lua number precision loss and overflow.
 if not stock or not reserved or
    stock > 1000000000 or reserved > 1000000000 then
     return redis.error_reply('ERR VALUE_OUT_OF_RANGE')
 end
 
 if stock < qty then
-    return 0 -- Không đủ hàng; chưa ghi dữ liệu.
+    return 0 -- Insufficient stock; no writes performed.
 end
 
--- Mọi input cần kiểm tra đã được kiểm tra trước ghi đầu tiên.
+-- All checkable inputs were validated before the first write.
 redis.call('DECRBY', KEYS[1], qty)
 redis.call('INCRBY', KEYS[2], qty)
 return 1
 ```
 
-Điểm mạnh:
-- Không lặp qua tập dữ liệu lớn.
-- Kiểm tra count/format/range trước thao tác ghi.
-- Dùng `DECRBY` và `INCRBY` nguyên tử tại server.
-- Hai key được truyền rõ qua `KEYS`.
-- Trả `0` cho điều kiện không đủ hàng, khác lỗi validation.
+Strengths:
+- No iteration over large collections.
+- Validates counts, formats, and ranges before writing.
+- Uses server-atomic `DECRBY` and `INCRBY`.
+- Both keys passed explicitly via `KEYS`.
+- Returns `0` for insufficient stock, distinct from validation errors.
 
-**Giới hạn:** script trên chỉ minh họa một điều kiện tồn kho trong Redis. Nó chưa có `reservationId`/idempotency, không xử lý database ngoài Redis và không cam kết durability tuyệt đối qua failover. Không dùng nó cho nghiệp vụ thanh toán khi chưa thiết kế transaction, ownership và reconciliation.
+**Limitations:** this script only demonstrates one inventory check in Redis. It lacks `reservationId`/idempotency, does not handle external databases, and does not guarantee absolute durability across failovers. Do not use it for payment flows without designing transactions, ownership, and reconciliation.
 
-### 10.1. Lua number và độ chính xác
+### 10.1. Lua Numbers and Precision
 
-Lua 5.1 trong Redis sử dụng kiểu `number` mà nhiều phép tính đại diện bằng double; số nguyên quá lớn có thể mất độ chính xác. Đừng `tonumber` trên amount/ID 64-bit rồi tự cộng trừ và cho rằng luôn chính xác đến từng đơn vị. Với counter Redis số nguyên, dùng lệnh `INCRBY`/`DECRBY` và xác thực miền giá trị an toàn; với tiền cần nguồn dữ liệu có giao dịch và kiểu số chính xác.
+Lua 5.1 in Redis uses a `number` type commonly backed by double-precision floats; huge integers can lose precision. Never `tonumber` 64-bit amounts/IDs and do arithmetic expecting exact unit precision everywhere. For Redis integer counters, use `INCRBY`/`DECRBY` with safe range checks; for money, rely on transactional stores and exact numeric types.
 
-### 10.2. Validate-first giảm rủi ro, không bảo đảm rollback
+### 10.2. Validate-First Reduces Risk, Does Not Guarantee Rollback
 
-Ngay cả khi kiểm tra toàn bộ input, vẫn có những nguyên nhân môi trường làm ghi thất bại: ACL, OOM, hết quota, failover, error của một command, thay đổi phiên bản hoặc lỗi code. Nếu có nhiều ghi và một lệnh muộn bất ngờ lỗi, Redis không rollback các lệnh sớm. Bản thân code Lua cần được kiểm thử và giữ phạm vi giao dịch nhỏ.
+Even after checking every input, environmental failures can still interrupt writes: ACLs, OOM, quota limits, failover, command errors, version changes, or code bugs. If multiple writes run and a late command unexpectedly fails, Redis does not roll back earlier ones. Test Lua code thoroughly and keep transaction scope small.
 
-## 11. Vì sao script dài thường xuất hiện?
+## 11. Why Do Long Scripts Happen?
 
-Một số anti-pattern:
+Common anti-patterns:
 
-| Anti-pattern | Cách gây nghẽn | Cách sửa |
+| Anti-pattern | How it causes bottlenecks | Fix |
 | --- | --- | --- |
-| `while true do ... end` | Không có điều kiện kết thúc | Cấm vòng lặp không hữu hạn; có budget |
-| Duyệt mọi phần tử của Set khổng lồ | Số phần tử lớn hơn dự đoán | Phân trang ở client, dùng batch giới hạn |
-| `KEYS *` trong script | Quét keyspace, chặn Redis | Dùng key được định danh rõ, cấu trúc index phù hợp |
-| `HGETALL` trên Hash rất lớn | Materialize nhiều dữ liệu vào Lua | `HMGET` field cần, hoặc chia Hash |
-| `SMEMBERS` rồi xử lý từng member | Lua CPU/bộ nhớ tỷ lệ số member | Bounded slices, cấu trúc chỉ mục |
-| Script có vòng lặp theo tham số người dùng | Người dùng có thể yêu cầu 1 tỷ lần lặp | Giới hạn số lượng và deadline |
-| Dồn việc của cả ngày vào một `EVAL` | Thời gian chạy/CPU quá lớn | Chia thành các job nhỏ ở application |
-| Gọi lệnh nhiều lần bên trong Lua | Chi phí nội bộ cộng dồn | Dùng Redis command phù hợp hoặc batch |
-| Xử lý chuỗi lớn trong Lua | CPU, bộ nhớ và GC | Xử lý bên ngoài Redis hoặc stream/chunk |
+| `while true do ... end` | No exit condition | Forbid unbounded loops; enforce budgets |
+| Iterating every element of a giant Set | Element count exceeds expectations | Client-side pagination, bounded batches |
+| `KEYS *` inside script | Scans keyspace, blocks Redis | Explicit key names, dedicated index structures |
+| `HGETALL` on a huge Hash | Materializes massive data into Lua | `HMGET` needed fields, or shard the Hash |
+| `SMEMBERS` then processing each member | Lua CPU/memory scales with member count | Bounded slices, indexed structures |
+| Loop count controlled by user argument | User can request 1 billion iterations | Bound counts and deadlines |
+| Cramming a whole day's batch into one `EVAL` | Excessive runtime/CPU | Split into small jobs in the application |
+| Many commands inside a Lua loop | Accumulated internal overhead | Use bulk Redis commands or batching |
+| Heavy string processing in Lua | CPU, memory, and GC pressure | Process outside Redis or stream/chunk |
 
-### 11.1. Redis script không phải background worker
+### 11.1. A Redis Script Is Not a Background Worker
 
-Mọi tính toán Lua trong `EVAL`/`FCALL` nằm trên đường xử lý lệnh Redis. Nếu cần tổng hợp dữ liệu hàng triệu dòng, gọi HTTP, xử lý ML embedding hoặc tạo báo cáo nặng, hãy dùng worker ngoài Redis rồi ghi kết quả tóm tắt/command ngắn vào Redis.
+All Lua computation in `EVAL`/`FCALL` sits directly on Redis's command execution path. If you need to aggregate millions of rows, call HTTP, compute ML embeddings, or build heavy reports, use an external worker and write concise summaries/commands to Redis.
 
-Redis scripting phù hợp cho **logic quyết định nhỏ, nguyên tử**, không phải nơi chứa cả một pipeline xử lý dữ liệu dài.
+Redis scripting fits **small, atomic decision logic**, not whole data-processing pipelines.
 
-### 11.2. Batch và cursor cũng cần được thiết kế đúng
+### 11.2. Batches and Cursors Also Require Proper Design
 
-Nếu phải xử lý 100.000 member, thay một script duyệt 100.000 member bằng nhiều lượt **mỗi lượt giới hạn 100 hoặc 1.000 phần tử**, kèm checkpoint ở application là một hướng thường phù hợp. Tuy nhiên, chia thành nhiều script nghĩa là **toàn bộ batch lớn không còn nguyên tử như một đơn vị**; cần idempotency và xử lý state giữa các batch.
+If 100,000 members must be processed, replacing a 100,000-item script with multiple passes of **100 or 1,000 items each** plus application-side checkpoints is usually appropriate. However, splitting across multiple script calls means **the overall batch is no longer atomic as a single unit**; idempotency and intermediate state handling are needed.
 
-`SCAN`/`HSCAN`/`SSCAN` giúp duyệt nhiều vòng nhưng không cung cấp snapshot bất biến khi collection thay đổi; ứng dụng phải chịu được phần tử lặp/thiếu theo contract và dùng cơ chế checkpoint phù hợp.
+`SCAN`/`HSCAN`/`SSCAN` enable multi-step traversal without providing an immutable snapshot over a mutating collection; applications must tolerate duplicates or skipped items per contract and maintain proper checkpoints.
 
-## 12. Thiết kế giới hạn thời gian bằng giới hạn công việc
+## 12. Enforcing Time Limits by Bounding Work
 
-Lý tưởng không phải “Redis tự kill script sau 5 giây”, mà là **script không có đường đi nào tiêu thụ quá nhiều công việc**.
+The ideal is not "Redis kills scripts after 5 seconds," but **"no execution path in the script can consume excessive work."**
 
-Ví dụ budget theo input:
+Input-budget example:
 
 ```lua
 local maxItems = 200
@@ -455,7 +455,7 @@ if not count or count < 0 or count > maxItems or
     return redis.error_reply('ERR TOO_MANY_ITEMS')
 end
 
--- Ví dụ minh họa vòng lặp hữu hạn, không truy cập Redis.
+-- Illustrative bounded loop without Redis access.
 local sum = 0
 for i = 1, count do
     sum = sum + i
@@ -463,179 +463,179 @@ end
 return sum
 ```
 
-Tuy vậy, giới hạn theo **số vòng lặp** chưa đủ nếu mỗi vòng gọi một lệnh `O(N)` hoặc xử lý payload lớn. Budget nên xét:
+Still, bounding **loop iterations** is not enough if each iteration runs an `O(N)` command or processes huge payloads. Budgets should cover:
 
-1. Giới hạn số key được truyền.
-2. Giới hạn số phần tử/field đọc.
-3. Giới hạn độ dài String/payload.
-4. Giới hạn số lệnh Redis bên trong script.
-5. Độ phức tạp từng lệnh Redis được gọi.
-6. Giới hạn số lần gọi script đồng thời ở tầng ứng dụng.
-7. Deadline tổng của một request và giới hạn retry.
-8. Benchmark theo dữ liệu lớn nhất chứ không chỉ dữ liệu demo.
+1. Maximum number of keys passed.
+2. Maximum number of elements/fields read.
+3. Maximum String/payload length.
+4. Maximum number of Redis commands inside the script.
+5. Time complexity of every Redis command invoked.
+6. Concurrency limits on script invocations at the app layer.
+7. Overall request deadline and retry limits.
+8. Benchmarks on worst-case data, not just toy demo data.
 
-### 12.1. Đặt guard trước khi thực hiện thao tác đắt
+### 12.1. Guarding Before Expensive Operations
 
 ```lua
 local count = redis.call('SCARD', KEYS[1])
 if count > 500 then
     return redis.error_reply('ERR SET_TOO_LARGE')
 end
--- Chỉ từ đây mới cân nhắc đọc member và xử lý.
+-- Only from here consider reading members and processing.
 ```
 
-`SCARD` đọc cardinality nhanh giúp tránh `SMEMBERS` khi Set quá lớn. Nhưng giữa guard và lệnh đọc trong **cùng script**, không có client khác chen vào; đó là lợi thế của tính cô lập Lua. Script vẫn phải giới hạn nội dung xử lý và bộ nhớ.
+`SCARD` reads cardinality in O(1) to avoid `SMEMBERS` on huge Sets. Between the guard and the read inside **the same script**, no other client can interleave—a benefit of Lua isolation. The script must still bound processing and memory.
 
-## 13. Read-only scripts và EVAL_RO
+## 13. Read-Only Scripts and EVAL_RO
 
-Redis 7.0+ cung cấp `EVAL_RO`/`EVALSHA_RO` để thực thi script với hợp đồng **không ghi dữ liệu**:
+Redis 7.0+ provides `EVAL_RO`/`EVALSHA_RO` to run scripts under a **no-writes** contract:
 
 ```redis
 EVAL_RO "return redis.call('GET', KEYS[1])" 1 lab:lua:006:marker
 ```
 
-Ưu điểm:
-- Nếu script cố ghi, Redis trả lỗi vì lệnh ghi không được phép trong read-only script.
-- Script read-only không làm thay đổi dataset, nên nếu bị chậm/busy, có thể được dừng an toàn bằng `SCRIPT KILL` theo ngữ nghĩa tương ứng.
-- Tùy cấu hình Redis, read-only script có thể được gọi ở replica.
+Benefits:
+- If the script attempts to write, Redis returns an error because write commands are forbidden in read-only scripts.
+- Read-only scripts do not mutate the dataset, so if they become slow/`BUSY`, they can be stopped safely with `SCRIPT KILL` under standard semantics.
+- Depending on Redis setup, read-only scripts may be routed to replicas.
 
-**Không suy ra** read-only script luôn rẻ: một script chỉ đọc nhưng quét triệu phần tử vẫn có thể làm Redis `BUSY` và ảnh hưởng availability.
+**Do not assume** read-only scripts are always cheap: a read-only script scanning millions of items can still push Redis into `BUSY` and hurt availability.
 
-### 13.1. Vì sao không chỉ “cam kết code không ghi”?
+### 13.1. Why Not Just Rely on a Team Promise Not to Write?
 
-Với `EVAL`, một refactor vô tình thêm lệnh `SET` có thể khiến script trước đây an toàn để kill trở thành `UNKILLABLE` nếu chạy quá lâu sau lần ghi. Dùng `EVAL_RO`/`FCALL_RO` giúp server **kiểm tra hợp đồng chỉ đọc** thay vì hoàn toàn dựa vào quy ước nhóm.
+With `EVAL`, an accidental refactor adding a `SET` turns a previously safely killable script into `UNKILLABLE` if it hangs after writing. Using `EVAL_RO`/`FCALL_RO` lets the server **enforce the read-only contract** rather than relying solely on team discipline.
 
-Cần xác minh đúng version, ACL và flag của script/function trên server mục tiêu. Một function được đánh dấu `no-writes` cũng có ràng buộc tương ứng.
+Check exact versions, ACLs, and script/function flags on the target server. A function flagged `no-writes` carries matching enforcement.
 
-## 14. SCRIPT KILL không thay thế cancel request trong Java
+## 14. SCRIPT KILL Does Not Replace Request Cancellation in Java
 
-Một endpoint Java có thể có request timeout 2 giây nhưng script chạy 8 giây. Nếu client tự hủy Future/connection tại giây 2, Redis không nhất thiết được yêu cầu kill. Script vẫn chạy cho đến khi hoàn tất hoặc có sự cố/điều khiển khác.
+A Java endpoint might have a 2-second request timeout while a script runs for 8 seconds. If the client cancels its `Future`/connection at second 2, Redis is not automatically told to kill anything. The script keeps running until completion or external intervention.
 
 ```text
 HTTP request timeout = 2 s
 Redis busy threshold = 5 s
 Lua script runtime = 8 s
 
-HTTP có thể trả timeout trước khi Redis vào BUSY.
-Script Redis có thể vẫn tiếp tục 6 s sau khi HTTP đã trả lỗi.
+HTTP may return timeout before Redis even enters BUSY.
+The Redis script may keep running 6 s after HTTP already errored.
 ```
 
-Không gắn `SCRIPT KILL` tự động vào mỗi lỗi timeout client, vì:
+Do not attach `SCRIPT KILL` automatically to every client timeout catch block, because:
 
-- Script đang chạy có thể đã ghi dữ liệu → không kill được.
-- Một Redis node phục vụ nhiều ứng dụng, lệnh có thể nhắm vào script của request/ứng dụng khác.
-- Timeout có thể xảy ra do mạng hoặc connection pool, không phải vì Redis đang chạy Lua chậm.
-- KILL theo yêu cầu người dùng cuối có thể biến thành vấn đề bảo mật/availability.
-- Retry sau timeout có thể tạo side effect trùng.
+- The running script may already have written data → unkillable.
+- A Redis node serves multiple apps; `SCRIPT KILL` might target another request's or another app's script.
+- Timeouts can stem from network or connection pool exhaustion rather than slow Lua.
+- Triggering KILL from end-user requests can become a security/availability vulnerability.
+- Retrying after timeout can duplicate side effects.
 
-Tốt hơn: thiết kế script bounded, deadline hợp lý, rate limit, idempotency và quan sát được trạng thái nghiệp vụ.
+Better: design bounded scripts, sensible deadlines, rate limits, idempotency, and observable business state.
 
-## 15. Runbook ứng phó khi Redis trả BUSY
+## 15. Incident Runbook When Redis Returns BUSY
 
-Một runbook production nên có **thứ tự xử lý và thẩm quyền** rõ ràng.
+A production runbook should specify clear **execution order and authority**.
 
-### 15.1. Nhận biết sự cố
+### 15.1. Detecting the Incident
 
-Dấu hiệu:
-- Application bắt đầu thấy `BUSY Redis is busy running a script` hoặc tên function.
-- Latency Redis tăng, request timeout, p99 tăng mạnh.
-- Redis log có thông báo script vượt ngưỡng.
-- Một node/shard của Cluster không trả các lệnh thông thường.
+Signs:
+- Applications begin seeing `BUSY Redis is busy running a script` or a function name.
+- Redis latency spikes, requests time out, p99 surges.
+- Redis logs show slow-script threshold warnings.
+- One Cluster node/shard stops answering normal commands.
 
-Xác minh **đúng node**, **môi trường**, **role primary/replica**, **loại script/function** và khoảng thời gian xảy ra sự cố bằng log/metrics có sẵn. Đừng spam `PING` hoặc `INFO` khi Redis đang busy; phần lớn lệnh thông thường có thể chỉ trả `BUSY`.
+Identify **the exact node**, **environment**, **primary/replica role**, **script/function type**, and incident timeline from existing logs/metrics. Do not spam `PING` or `INFO` while Redis is busy; most normal commands will simply reply `BUSY`.
 
-### 15.2. Chọn phương án ít nguy hiểm nhất
+### 15.2. Choosing the Least Destructive Option
 
 ```mermaid
 flowchart TD
-    A[Redis trả BUSY do Lua hoặc Function] --> B{Script hay Function?}
-    B -->|EVAL/EVALSHA| C[Operator cân nhắc SCRIPT KILL]
-    B -->|FCALL| D[Operator cân nhắc FUNCTION KILL]
-    C --> E{Kết quả?}
+    A[Redis returns BUSY from Lua or Function] --> B{Script or Function?}
+    B -->|EVAL/EVALSHA| C[Operator considers SCRIPT KILL]
+    B -->|FCALL| D[Operator considers FUNCTION KILL]
+    C --> E{Outcome?}
     D --> E
-    E -->|OK| F[Kiểm tra ứng dụng, sửa script, đối soát]
-    E -->|NOTBUSY| G[Kiểm tra node, log và script đã kết thúc]
-    E -->|UNKILLABLE| H[Chuyển incident commander/DBA]
-    H --> I{Có thể chờ script tự kết thúc?}
-    I -->|Có| J[Giảm tải, giám sát và chờ theo runbook]
-    I -->|Không, sự cố nghiêm trọng| K[Đánh giá HA, AOF/RDB, failover, data loss]
-    K --> L[Quyết định hạ tầng cấp cao theo quy trình]
+    E -->|OK| F[Inspect app, fix script, reconcile]
+    E -->|NOTBUSY| G[Check node, logs, and completed script]
+    E -->|UNKILLABLE| H[Escalate to incident commander/DBA]
+    H --> I{Can wait for script to finish?}
+    I -->|Yes| J[Shed load, monitor, wait per runbook]
+    I -->|No, critical outage| K[Assess HA, AOF/RDB, failover, data loss]
+    K --> L[High-level infra decision per procedure]
 ```
 
-Không lấy sơ đồ làm giấy phép cho thao tác phá hủy. `SHUTDOWN NOSAVE` phải là **lựa chọn cuối cùng được phê duyệt** khi đã hiểu hậu quả; bài học không cung cấp phiên chạy thực hành cho lệnh đó.
+Do not treat the diagram as permission for destructive actions. `SHUTDOWN NOSAVE` must be an **approved last resort** once consequences are understood; this lesson provides no hands-on exercise for that command.
 
-### 15.3. Sau khi dịch vụ hồi phục
+### 15.3. Post-Recovery Steps
 
-1. Truy vết script body hoặc SHA/function version đã gây sự cố.
-2. Xác định input, cardinality, số thao tác và đường đi dẫn đến chi phí cao.
-3. Đối soát những business requests có timeout hoặc kết quả không rõ.
-4. Kiểm tra khả năng duplicate side effect; không retry hàng loạt một cách mù quáng.
-5. Chỉnh script để bounded hoặc chuyển xử lý nặng ra worker.
-6. Bổ sung test với dữ liệu worst-case, cảnh báo và canary rollout.
-7. Cập nhật runbook và phân quyền ai được gọi `SCRIPT KILL`/`FUNCTION KILL`.
+1. Trace the offending script body, SHA, or function version.
+2. Identify the inputs, cardinality, command count, and path causing high cost.
+3. Reconcile business requests that timed out or had unknown outcomes.
+4. Check for duplicate side effects; never mass-retry blindly.
+5. Fix the script to be bounded or move heavy processing to workers.
+6. Add worst-case data tests, alerts, and canary rollouts.
+7. Update the runbook and review who is authorized to run `SCRIPT KILL`/`FUNCTION KILL`.
 
-## 16. SHUTDOWN NOSAVE: biết ý nghĩa, không dùng tùy tiện
+## 16. SHUTDOWN NOSAVE: Know What It Means, Never Run It Casually
 
-Redis liệt kê `SHUTDOWN NOSAVE` như lựa chọn cuối cùng khi script đã ghi khiến `SCRIPT KILL` không an toàn. Lệnh này **dừng cả Redis process** mà không lưu snapshot thông thường theo chế độ shutdown; dữ liệu chưa được ghi bền có thể mất. Với replica/cluster, việc dừng process còn gây failover, thay đổi tính sẵn sàng và các quyết định khôi phục phức tạp.
+Redis lists `SHUTDOWN NOSAVE` as a last resort when a script has written data and `SCRIPT KILL` cannot safely stop it. This command **shuts down the entire Redis process** without performing the normal shutdown snapshot save; unpersisted data can be lost. With replicas/Cluster, killing the process triggers failovers, availability changes, and complex recovery decisions.
 
-### 16.1. Điều nó KHÔNG bảo đảm
+### 16.1. What It Does NOT Guarantee
 
-- Không phải một rollback transaction cho script.
-- Không bảo đảm mọi write vừa thực hiện đều bị xóa khỏi AOF/replica.
-- Không bảo đảm hệ thống ngoài Redis (HTTP, PostgreSQL, email) được hoàn tác.
-- Không bảo đảm failover diễn ra ngay hoặc không mất dữ liệu.
-- Không tự giải quyết nguyên nhân khiến script treo.
+- It is not a transactional rollback for the script.
+- It does not guarantee prior writes are erased from AOF/replicas.
+- It does not revert external systems (HTTP, PostgreSQL, email).
+- It does not guarantee failover happens instantly or without data loss.
+- It does not fix the root bug that caused the script to hang.
 
-**Không được thử lệnh này trên instance thật chỉ để “học SCRIPT KILL”.** Các thí nghiệm trong bài dùng tình huống mô phỏng và các script kết thúc nhanh; việc nghiên cứu force shutdown cần lab hoàn toàn cô lập, backup và quy trình riêng của quản trị viên.
+**Never run this command on a real instance just to "learn SCRIPT KILL."** Exercises in this lesson use simulated scenarios and fast-finishing scripts; studying forced shutdowns belongs only in fully isolated labs with backups and admin procedures.
 
-## 17. Scripting trong Redis Cluster: KEYS, ARGV và hash slot
+## 17. Scripting in Redis Cluster: KEYS, ARGV, and Hash Slots
 
-Trong Redis Cluster, script nhận danh sách key thông qua `KEYS`; các key mà script thao tác phải được khai báo phù hợp contract của Redis scripting và đáp ứng quy tắc định tuyến. Khi một script cần nhiều key, các key phải nằm ở **cùng hash slot** cho thao tác một node trên Cluster.
+In Redis Cluster, scripts receive key lists via `KEYS`; accessed keys must be declared per the Redis scripting contract and obey routing rules. When a script touches multiple keys, they must reside in **the same hash slot** for single-node Cluster execution.
 
-Ví dụ:
+Example:
 
 ```text
 stock:{sku17}
 reserved:{sku17}
 ```
 
-Hai key có cùng hash tag `{sku17}`. Còn:
+Both share hash tag `{sku17}`. Conversely:
 
 ```text
 stock:sku17
 reserved:sku17
 ```
 
-không bảo đảm cùng slot chỉ vì có hậu tố giống nhau.
+are not guaranteed to share a slot just because they share a suffix.
 
-### 17.1. EVAL và numkeys
+### 17.1. EVAL and numkeys
 
-Cú pháp:
+Syntax:
 
 ```redis
 EVAL "<script-body>" numkeys key1 key2 ... arg1 arg2 ...
 ```
 
-Ví dụ read-only:
+Read-only example:
 
 ```redis
 EVAL "return redis.call('GET', KEYS[1])" 1 lab:lua:006:marker
 ```
 
-- `1` nghĩa là một key được khai báo.
-- `KEYS[1]` là key name.
-- `ARGV` chứa các tham số thường, không phải key.
-- Không tạo tên key bằng cách ghép `ARGV[1]` hay đọc từ một field rồi mặc định truy cập được một key bất kỳ trong Cluster.
+- `1` means one declared key.
+- `KEYS[1]` is the key name.
+- `ARGV` holds ordinary parameters, not keys.
+- Never construct key names by concatenating `ARGV[1]` or reading a field and assuming arbitrary Cluster key access.
 
-Đưa key name vào `KEYS` giúp Redis kiểm tra và định tuyến thích hợp; với dữ liệu đa tenant, cũng phải xác minh quyền truy cập và không tin key do client tự chỉ định.
+Putting key names in `KEYS` enables proper Redis checks and routing; for multi-tenant data, also validate access permissions and never trust client-supplied keys unchecked.
 
-### 17.2. Vì sao hot script không được giải quyết chỉ bằng thêm node?
+### 17.2. Why Adding Nodes Does Not Solve a Hot Script
 
-Một Redis script được thực thi trên node sở hữu các key liên quan. Nếu toàn bộ quota của tenant lớn nằm trong một key/hot slot, thêm node vào cluster **không tự chia một script dài thành nhiều công việc song song**. Cần phân vùng theo key/tenant/aggregate, giới hạn script runtime và thiết kế thao tác đa shard (saga/workflow) khi cần.
+A Redis script executes on the node owning the involved keys. If an entire large tenant's quota lives in one key/hot slot, adding nodes to the cluster **does not split a long script into parallel work**. Partition by key/tenant/aggregate, cap script runtime, and design multi-shard workflows (sagas/orchestration) where needed.
 
-## 18. Java Jedis: gọi script ngắn với input có giới hạn
+## 18. Java Jedis: Invoking Short Scripts with Bounded Input
 
-Ví dụ Java dùng `JedisPool` và `eval(script, keys, args)` theo nhóm API phổ biến của Jedis. Ứng dụng giả định đã có một script ngắn để đặt quota; trình bày rõ cách truyền `KEYS` và `ARGV`, deadline và phân loại kết quả.
+This Java example uses `JedisPool` and `eval(script, keys, args)` from common Jedis APIs. It assumes a short quota script and clearly demonstrates passing `KEYS` and `ARGV`, deadlines, and result classification.
 
 ```java
 import java.util.List;
@@ -704,65 +704,65 @@ public final class QuotaLimiter {
 }
 ```
 
-**Phạm vi ví dụ:** đây là quota theo tổng số `used`, chưa tự reset theo thời gian. Nếu cần quota theo kỳ, thiết kế TTL/vòng đời key và xử lý race tạo key. Nếu một request lặp lại sau timeout, `INCRBY` có thể chạy hai lần; phải thêm idempotency key nếu nghiệp vụ không cho tiêu thụ quota hai lần.
+**Scope note:** this quota tracks total `used` without automatic time-window resets. For periodic quotas, design TTL/key lifecycles and key-creation races. If a request retries after a timeout, `INCRBY` can execute twice; add an idempotency key if business rules forbid double consumption.
 
-### 18.1. Java text block và version
+### 18.1. Java Text Blocks and Versions
 
-Ví dụ dùng Java text block `"""` (Java 15+). Với Java cũ, đưa source Lua vào một hằng String/Resource do ứng dụng quản lý theo cơ chế build; không tạo script khác nhau bằng cách nối ID/giá trị người dùng vào code Lua. Tham số động phải truyền qua `KEYS` và `ARGV`.
+This example uses Java text blocks `"""` (Java 15+). On older Java, store Lua source in a constant String/Resource managed by the build; never create distinct scripts by concatenating user IDs/values into Lua code. Dynamic parameters must flow through `KEYS` and `ARGV`.
 
-### 18.2. Không gọi SCRIPT KILL từ every catch block
+### 18.2. Do Not Call SCRIPT KILL from Every Catch Block
 
-Ví dụ **sai**:
+**Wrong** example:
 
 ```java
 try {
     jedis.eval(LUA, keys, args);
 } catch (Exception timeout) {
-    jedis.scriptKill(); // SAI: có thể giết script của client khác.
+    jedis.scriptKill(); // WRONG: may kill another client's script.
 }
 ```
 
-Một script có thể đã ghi dữ liệu, `SCRIPT KILL` sẽ từ chối. Ngay cả khi kill được, đó có thể là script của request khác trên node. Quyền kill nên dành cho **operator/runbook**, không phải request handler bình thường.
+A script may already have written data, causing `SCRIPT KILL` to refuse. Even if it succeeds, it might kill another request's script on the node. Kill authority belongs to **operators/runbooks**, not normal request handlers.
 
-### 18.3. Connection pool và timeout
+### 18.3. Connection Pools and Timeouts
 
-- Chọn socket/command timeout phù hợp script **đã được benchmark ngắn**; đừng tăng tới nhiều phút để che giấu script quá lâu.
-- Giám sát pool wait, số connection đang dùng và p95/p99 `EVAL`.
-- Timeout/connection reset không phải bằng chứng Redis chưa chạy; cần idempotency/đối soát.
-- Nếu Redis `BUSY` do script khác, nhiều request có thể cùng thất bại; dùng circuit breaker/backoff và không retry đồng loạt.
-- Kết nối Redis dùng TLS/ACL theo quyền tối thiểu; tài khoản API không nên có quyền `SHUTDOWN`, `CONFIG SET` hoặc `SCRIPT KILL` trong thông lệ.
+- Pick socket/command timeouts appropriate for scripts **benchmarked to be short**; never raise them to minutes to hide slow scripts.
+- Monitor pool wait, active connections, and `EVAL` p95/p99.
+- Timeouts/connection resets do not prove Redis did not run the script; enforce idempotency/reconciliation.
+- If Redis is `BUSY` due to another script, many requests can fail together; use circuit breakers/backoff and avoid synchronized retries.
+- Connect to Redis with TLS and least-privilege ACLs; API accounts should generally lack `SHUTDOWN`, `CONFIG SET`, or `SCRIPT KILL`.
 
-## 19. EVALSHA, NOSCRIPT và cache: đừng nhầm với lỗi runtime
+## 19. EVALSHA, NOSCRIPT, and Cache: Do Not Confuse with Runtime Errors
 
-Có hai cách gọi Lua script phổ biến:
+Two common ways to run Lua scripts:
 
 ```redis
 EVAL "return ARGV[1]" 0 hello
 ```
 
-Và:
+And:
 
 ```redis
 SCRIPT LOAD "return ARGV[1]"
 ```
 
-Lệnh `SCRIPT LOAD` trả SHA1. Sau đó ứng dụng có thể gọi:
+`SCRIPT LOAD` returns the SHA1. Then the app can call:
 
 ```text
 EVALSHA <SHA1-returned-by-SCRIPT-LOAD> 0 hello
 ```
 
-Khi server không còn script cache tương ứng, `EVALSHA` có thể trả:
+When the server lacks the corresponding cached script, `EVALSHA` returns:
 
 ```text
 NOSCRIPT No matching script. Please use EVAL.
 ```
 
-Đây là **lỗi thiếu script đã nạp**, khác `BUSY` và khác runtime error sau ghi. Ứng dụng cần tải lại script từ source được version quản lý và thử lại phù hợp.
+This is a **missing loaded script error**, distinct from `BUSY` and post-write runtime errors. The app must reload the script from versioned source and retry cleanly.
 
-### 19.1. Không tự sinh source script cho mỗi request
+### 19.1. Do Not Generate Script Source Per Request
 
-Sai:
+Wrong:
 
 ```text
 EVAL "return redis.call('GET','user:123')" 0
@@ -770,58 +770,58 @@ EVAL "return redis.call('GET','user:124')" 0
 EVAL "return redis.call('GET','user:125')" 0
 ```
 
-Đúng hướng hơn:
+Better:
 
 ```redis
 EVAL "return redis.call('GET',KEYS[1])" 1 user:123
 EVAL "return redis.call('GET',KEYS[1])" 1 user:124
 ```
 
-Script body ổn định giúp cache/tối ưu, đồng thời làm các giá trị động đi qua `KEYS`/`ARGV` đúng cách. Redis 7.4+ có cơ chế eviction các script được tải qua `EVAL`; ứng dụng vẫn phải chịu được `NOSCRIPT`, restart/failover và điều kiện tải script lại.
+An immutable script body aids caching/optimization while passing dynamic values via `KEYS`/`ARGV` properly. Redis 7.4+ can evict `EVAL`-loaded scripts; apps must still handle `NOSCRIPT`, restarts/failovers, and reloading.
 
-**Lưu ý:** `NOSCRIPT` khi gọi `EVALSHA` thường xảy ra trước khi script được thực thi, nhưng với lỗi mạng quanh việc tải/gọi lại, vẫn cần kiểm soát idempotency của hành động nghiệp vụ.
+**Note:** `NOSCRIPT` on `EVALSHA` normally occurs before script execution, though network failures around reloading/re-calling still require business-level idempotency.
 
-## 20. Quyền ACL và an toàn khi cho phép scripting
+## 20. ACL Permissions and Safety When Enabling Scripting
 
-Lua scripting đem tới khả năng thực hiện nhiều lệnh dưới quyền của client, nên có thể mở rộng rủi ro nếu ứng dụng cho người dùng cuối tự gửi script hoặc key.
+Lua scripting enables executing multiple commands under the client's privileges, which can amplify risk if end users are allowed to supply scripts or keys freely.
 
-### 20.1. Nguyên tắc bảo vệ
+### 20.1. Protection Principles
 
-1. Không chấp nhận Lua source tự do từ request Internet rồi đưa vào `EVAL`.
-2. Đưa script vào source code được review, version và test.
-3. Chỉ cho phép `KEYS` thuộc namespace/tenant hợp lệ.
-4. Kiểm tra `ARGV` theo kiểu, độ dài, miền giá trị.
-5. Hạn chế lệnh scripting và key pattern qua ACL theo quyền tối thiểu.
-6. Tài khoản operator có quyền kill/config/shutdown phải được quản lý riêng.
-7. Không log thông tin bí mật trong Lua/script payload hoặc lỗi.
-8. Không chạy script bất kỳ được tải từ nguồn không tin cậy.
+1. Never accept arbitrary Lua source from Internet requests and feed it to `EVAL`.
+2. Keep scripts in reviewed, versioned, tested source code.
+3. Allow `KEYS` only within valid namespaces/tenants.
+4. Validate `ARGV` types, lengths, and value ranges.
+5. Restrict scripting commands and key patterns with least-privilege ACLs.
+6. Separate operator accounts with kill/config/shutdown privileges.
+7. Never log secrets inside Lua/script payloads or error messages.
+8. Never run scripts pulled from untrusted sources.
 
-### 20.2. Script không vượt qua ACL một cách hợp pháp
+### 20.2. Scripts Cannot Legitimately Bypass ACLs
 
-Scripting phải tuân theo điều kiện quyền của Redis client đối với các lệnh/key được truy cập. Nếu bị `NOPERM`, đừng giải quyết bằng cách cấp `+@all` hoặc quyền admin vô điều kiện; điều chỉnh contract và ACL đúng nhu cầu.
+Scripting must obey the Redis client's ACL permissions for accessed commands and keys. If you hit `NOPERM`, do not fix it by granting `+@all` or blanket admin rights; refine the contract and ACLs to match actual needs.
 
-### 20.3. Tenant isolation
+### 20.3. Tenant Isolation
 
-Một script nhận `KEYS[1]` từ user input có thể đọc key tenant khác nếu ứng dụng không xác thực phạm vi. Redis ACL key patterns có thể giúp giảm rủi ro nhưng **authorization của người dùng cuối** vẫn thuộc trách nhiệm service. Lấy tenant từ token/session đã kiểm tra, không chỉ từ query parameter chưa xác thực.
+A script taking `KEYS[1]` from user input can read another tenant's keys if the app does not validate scope. Redis ACL key patterns reduce exposure, yet **end-user authorization** remains the service's job. Derive tenant from verified tokens/sessions, never from unvalidated query parameters.
 
-## 21. Quan sát script chậm và nguyên nhân gốc
+## 21. Observing Slow Scripts and Root Causes
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-| Metric/công cụ | Đọc được gì? | Giới hạn |
+| Metric/tool | What it shows | Limitation |
 | --- | --- | --- |
-| Latency của `EVAL`/`EVALSHA`/`FCALL` ở Java | p50/p95/p99 và timeout | Bao gồm cả network/pool wait |
-| Redis logs | Cảnh báo script vượt busy threshold | Phải có hệ thống thu log ngoài Redis để đọc khi BUSY |
-| `SLOWLOG GET` | Lệnh xử lý chậm phía server | Có thể chỉ truy vấn sau khi Redis hết BUSY |
-| `INFO commandstats` | Thời gian/số lượt lệnh theo command | Không gắn tự động với business request |
-| `LATENCY DOCTOR` | Sự kiện latency được theo dõi theo cấu hình | Không thay distributed tracing |
-| `FUNCTION STATS` | Thông tin function đang chạy, thời lượng | Chỉ khi server chấp nhận lệnh |
-| `INFO memory` | Memory pressure và script-cache metrics | Không thay đo peak bên Java |
-| `used_memory_scripts_eval`, `number_of_cached_scripts` | Script cache nếu phiên bản có trường | Không tự chỉ ra script nào đang chạy |
-| `evicted_scripts` | Eviction cache trên phiên bản hỗ trợ | Không đo runtime script |
-| Application outcome log | requestId, eventId, outcome, idempotency | Cần tránh log PII/secrets |
+| Java `EVAL`/`EVALSHA`/`FCALL` latency | p50/p95/p99 and timeouts | Includes network and pool wait |
+| Redis logs | Slow-script threshold warnings | Needs external log shipping to read during `BUSY` |
+| `SLOWLOG GET` | Slow server-side commands | May only be queryable after `BUSY` clears |
+| `INFO commandstats` | Call counts/time per command | Not automatically tied to business requests |
+| `LATENCY DOCTOR` | Configured latency events tracked | Does not replace distributed tracing |
+| `FUNCTION STATS` | Running function info and duration | Only works when server accepts commands |
+| `INFO memory` | Memory pressure and script-cache metrics | Does not measure Java-side peaks |
+| `used_memory_scripts_eval`, `number_of_cached_scripts` | Script cache fields where supported | Does not identify which script is currently running |
+| `evicted_scripts` | Cache evictions where supported | Does not measure script runtime |
+| Application outcome logs | `requestId`, `eventId`, outcome, idempotency | Must avoid logging PII/secrets |
 
-Trên Redis **đang hoạt động bình thường**:
+On a **healthy** Redis:
 
 ```redis
 SLOWLOG GET 10
@@ -830,84 +830,84 @@ INFO memory
 LATENCY DOCTOR
 ```
 
-Với Functions (khi được phép):
+For Functions (when permitted):
 
 ```redis
 FUNCTION STATS
 ```
 
-Nếu Redis đang `BUSY`, đừng giả định các lệnh này luôn hoạt động. Sử dụng exporter/log từ ngoài, panel theo node và dữ liệu đã thu thập trước sự cố.
+While Redis is `BUSY`, do not assume these commands will respond. Rely on external exporters/logs, per-node dashboards, and pre-incident telemetry.
 
-### 21.1. Phân tách lỗi máy chủ và lỗi ứng dụng
+### 21.1. Separating Server Errors from Application Errors
 
 ```text
 Application request timeout
-    ├── Pool hết connection?
+    ├── Connection pool exhausted?
     ├── Network/TLS latency?
     ├── Redis CPU/memory pressure?
-    ├── Redis BUSY vì script?
+    ├── Redis BUSY from script?
     ├── Script runtime error?
-    └── Side effect đã commit nhưng response mất?
+    └── Side effect committed, reply lost?
 ```
 
-Thấy timeout không có nghĩa nguyên nhân chắc chắn ở Redis Lua; cần nhìn correlation của log, trace, command metrics, instance role và thời điểm.
+Seeing a timeout does not automatically blame Redis Lua; correlate logs, traces, command metrics, instance roles, and timestamps.
 
-## 22. Redis persistence, replication và SCRIPT KILL
+## 22. Redis Persistence, Replication, and SCRIPT KILL
 
-Redis scripting khi ghi dữ liệu phải phối hợp với replication/persistence theo cơ chế của bản Redis. Nhưng các mức bảo đảm vẫn khác giao dịch bền vững nhiều hệ thống.
+When Redis scripting writes data, it coordinates with replication and persistence per your Redis version's mechanisms. Guarantees still differ from multi-system durable transactions:
 
-- `EVAL` thành công không có nghĩa mọi replica và file AOF/RDB đã có dữ liệu đồng bộ theo một cam kết tuyệt đối.
-- Failover/restart có thể làm client mất phản hồi và cần reconcile trạng thái.
-- `SCRIPT KILL` thành công trên script chưa ghi nghĩa là script đó không tạo side effect Redis trước thời điểm bị dừng, **không** tự nói gì về các thao tác của request trước/sau hoặc ở hệ khác.
-- Nếu script đã ghi và bị `UNKILLABLE`, **không** cố restart/force shutdown để “rollback” nếu chưa hiểu retention, AOF, replica và khả năng mất dữ liệu.
-- Một script được primary gửi trong ngữ cảnh replication tới replica có thể có giới hạn kill riêng; cần kiểm tra thông báo lỗi thực tế.
+- `EVAL` succeeding does not mean all replicas and AOF/RDB files have synced data under an absolute guarantee.
+- Failover/restart can cause lost replies requiring state reconciliation.
+- `SCRIPT KILL` succeeding on a non-writing script means that script caused no Redis side effects before stopping; it says **nothing** about prior/subsequent requests or external systems.
+- If a script wrote data and returns `UNKILLABLE`, **do not** force-restart/shutdown to "roll back" without understanding retention, AOF, replicas, and data-loss consequences.
+- Scripts replicated from a primary to a replica may have distinct kill restrictions; inspect actual error messages.
 
-### 22.1. Ưu tiên dữ liệu có thẩm quyền và idempotency
+### 22.1. Prefer Authoritative Stores and Idempotency
 
-Với các nghiệp vụ cần đúng một lần như thanh toán, đặt hàng, chuyển quyền truy cập:
-- Gắn ID nghiệp vụ ổn định.
-- Lưu dấu đã xử lý và kết quả trong cùng cơ chế nguyên tử khả thi.
-- Trước khi retry sau timeout, tra cứu trạng thái theo ID đó.
-- Xác nhận lại nguồn dữ liệu bền vững nếu Redis là cache.
-- Nếu phải phối hợp PostgreSQL/Redis/hệ ngoài, dùng outbox/saga/reconciliation, không kỳ vọng Lua làm transaction phân tán.
+For workflows needing once-only execution such as payments, orders, or access grants:
+- Attach a stable business ID.
+- Record processed markers and results within the same atomic scope where feasible.
+- Before retrying after a timeout, look up state by that ID.
+- Re-verify against the durable source of truth if Redis is acting as a cache.
+- If coordinating PostgreSQL/Redis/external systems, use outbox/saga/reconciliation—never expect Lua to be a distributed transaction.
 
-## 23. Giám sát giới hạn thời gian trong Redis Functions
+## 23. Monitoring Execution Time in Redis Functions
 
-Redis Functions hữu ích khi một đoạn logic server-side được dùng thường xuyên, muốn quản lý library và version rõ hơn `EVALSHA`. Nhưng Functions **không loại bỏ** nguy cơ script dài:
+Redis Functions help when server-side logic is reused widely and needs clearer library/version governance than `EVALSHA`. However, Functions **do not eliminate** the risk of long scripts:
 
 ```text
 FCALL my_function 1 some:key ...
     |
-    +-- Lua loop rất dài
+    +-- Very long Lua loop
     |
-    +-- Redis chặn lệnh bình thường
+    +-- Redis blocks normal commands
     |
-    +-- vượt busy-reply-threshold → BUSY
+    +-- busy-reply-threshold exceeded → BUSY
     |
-    +-- FUNCTION KILL chỉ thành công trước khi ghi
+    +-- FUNCTION KILL succeeds only before writes
 ```
 
-### 23.1. Function flags no-writes
+### 23.1. The `no-writes` Function Flag
 
-Khi function được đăng ký với flag chỉ đọc (theo API/phiên bản hỗ trợ), server có thể chặn thao tác ghi và cho phép gọi bằng `FCALL_RO`. Việc này giúp biểu đạt hợp đồng read-only một cách rõ hơn, đồng thời khiến khả năng dừng an toàn có căn cứ hơn.
+When a function is registered with the read-only flag (per supported API/version), the server blocks write operations and allows invocation via `FCALL_RO`. This expresses the read-only contract explicitly and provides clearer grounds for safe termination.
 
-Không nhầm **“function được đăng ký no-writes”** với **“function tự có giới hạn CPU 5 giây”**: function vẫn cần bounded logic và benchmark.
+Do not confuse **"function registered `no-writes`"** with **"function has an automatic 5-second CPU cutoff"**: functions still require bounded logic and benchmarking.
 
-### 23.2. Kiểm soát thay đổi library
+### 23.2. Controlling Library Changes
 
-Quy trình deploy tốt:
-1. Review code, test với dữ liệu lớn và lỗi kiểu dữ liệu.
-2. Version library/source và xác định signature function.
-3. Đánh giá migration state và backward compatibility của client.
-4. Triển khai staging, đo p99, chạy canary.
-5. Quan sát `FCALL` errors, `FUNCTION STATS` và logs.
-6. Có rollback/runbook, tránh `FUNCTION FLUSH` toàn instance như một cách đổi code vội.
+Good deployment process:
+1. Code review; test with large datasets and wrong-type errors.
+2. Version library/source and lock down function signatures.
+3. Evaluate state migration and client backward compatibility.
+4. Deploy to staging, measure p99, run canary.
+5. Watch `FCALL` errors, `FUNCTION STATS`, and logs.
+6. Keep rollback/runbook ready; avoid instance-wide `FUNCTION FLUSH` as a hasty code swap.
 
-## 24. Bài thực hành an toàn trên Redis riêng
+## 24. Safe Hands-On Practice on a Private Redis Instance
 
-**Điều kiện:** Redis standalone test được phép ghi vào namespace `lab:lua:006:`. Các bài chỉ dùng script **kết thúc nhanh**, không chạy `CONFIG SET`, `SHUTDOWN NOSAVE`, `SCRIPT FLUSH` hay `FUNCTION FLUSH`. Không chạy thao tác nào trên production chỉ để minh họa lỗi.
+**Prerequisites:** A standalone test Redis instance allowing writes to the `lab:lua:006:` namespace. Exercises use only **fast-finishing** scripts—never `CONFIG SET`, `SHUTDOWN NOSAVE`, `SCRIPT FLUSH`, or `FUNCTION FLUSH`. Never run error demonstrations in production.
 
-### 24.1. Đọc threshold khi có quyền
+### 24.1. Reading the Threshold When Authorized
 
 ```redis
 PING
@@ -915,9 +915,9 @@ INFO server
 CONFIG GET busy-reply-threshold
 ```
 
-Quan sát Redis server version. Nếu managed service chặn `CONFIG GET`, ghi rõ `NOT_ALLOWED_BY_POLICY` và nhờ operator cung cấp giá trị; không nâng quyền cho tài khoản ứng dụng.
+Observe the Redis version. If a managed service blocks `CONFIG GET`, note `NOT_ALLOWED_BY_POLICY` and ask an operator for the value; do not escalate app account permissions.
 
-### 24.2. EVAL chỉ đọc và không tạo side effect
+### 24.2. Read-Only EVAL with No Side Effects
 
 ```redis
 SET lab:lua:006:demo 42
@@ -925,25 +925,25 @@ EVAL "return redis.call('GET', KEYS[1])" 1 lab:lua:006:demo
 GET lab:lua:006:demo
 ```
 
-Kỳ vọng cả hai lệnh đọc trả 42. Với Redis 7.0+ có thể thử:
+Expect both reads to return 42. On Redis 7.0+, you can also try:
 
 ```redis
 EVAL_RO "return redis.call('GET', KEYS[1])" 1 lab:lua:006:demo
 ```
 
-Chỉ thay bằng `EVAL_RO` nếu server hỗ trợ; nó không biến một script ghi thành script chỉ đọc.
+Use `EVAL_RO` only if supported; it does not turn a writing script into a read-only one.
 
-### 24.3. SCRIPT KILL khi không có script nào đang chạy
+### 24.3. SCRIPT KILL When No Script Is Running
 
 ```redis
 SCRIPT KILL
 ```
 
-Trong môi trường thử nghiệm **không có script đang chạy**, lệnh thường trả `NOTBUSY No scripts in execution right now`. Đây là **một kiểm tra an toàn** về phản hồi `NOTBUSY`, không phải bài thử kill script chậm.
+In a test environment with **no active script**, it returns `NOTBUSY No scripts in execution right now`. This is **a safe check** of `NOTBUSY` behavior, not a slow-script kill test.
 
-**Không tự tạo loop vô hạn để tìm cách khiến SCRIPT KILL trả OK.** Một script bị treo có thể làm Redis không sẵn sàng; kịch bản kill thực sự nên diễn tập chỉ trong lab hạ tầng dùng một lần, có supervisor và kế hoạch khôi phục.
+**Never create an infinite loop just to make `SCRIPT KILL` return `OK`.** A hung script can render Redis unavailable; real kill drills belong solely in disposable infra labs with supervision and recovery plans.
 
-### 24.4. Lỗi trước khi ghi
+### 24.4. Error Before Writing
 
 ```redis
 SET lab:lua:006:bad-numeric abc
@@ -952,9 +952,9 @@ EVAL "local n=tonumber(redis.call('GET',KEYS[1])); if not n then return redis.er
 EXISTS lab:lua:006:precheck-marker
 ```
 
-Kỳ vọng `EVAL` trả lỗi `INVALID_NUMBER`; `EXISTS` trả `0` vì script đã validate trước lệnh ghi. Đây là **mẫu an toàn hơn** so với ghi rồi mới kiểm tra.
+Expect `EVAL` to return `INVALID_NUMBER` and `EXISTS` to return `0` because the script validated before writing. This is **a safer pattern** than writing first and checking later.
 
-### 24.5. Lỗi sau khi đã ghi
+### 24.5. Error After Writing
 
 ```redis
 SET lab:lua:006:bad-numeric abc
@@ -963,42 +963,42 @@ EVAL "redis.call('SET',KEYS[1],'written'); return redis.call('INCR',KEYS[2])" 2 
 GET lab:lua:006:postwrite-marker
 ```
 
-Kỳ vọng `EVAL` báo lỗi `INCR`, nhưng `postwrite-marker` vẫn là `"written"`. Ghi vào bảng so sánh với câu 24.4 để ghi nhớ **Lua không rollback các ghi trước runtime error**.
+Expect `EVAL` to fail on `INCR`, yet `postwrite-marker` stays `"written"`. Compare against 24.4 to remember **Lua does not roll back writes before a runtime error**.
 
-### 24.6. redis.pcall cho một lỗi được xử lý
+### 24.6. redis.pcall for a Handled Error
 
 ```redis
 EVAL "local r=redis.pcall('INCR',KEYS[1]); if type(r)=='table' and r.err then return 'bad-number' end; return r" 1 lab:lua:006:bad-numeric
 ```
 
-Kỳ vọng trả chuỗi `bad-number`, không làm nội dung key `bad-numeric` thay đổi. Điều này minh họa bắt lỗi bằng `redis.pcall`; nó không tạo transaction rollback.
+Expect string `bad-number` with `bad-numeric` unchanged. This demonstrates catching an error with `redis.pcall`; it does not create transactional rollback.
 
-### 24.7. Lặp hữu hạn với input được giới hạn
+### 24.7. Finite Loop with Bounded Input
 
 ```redis
 EVAL "local n=tonumber(ARGV[1]); if not n or n<0 or n>100 or n~=math.floor(n) then return redis.error_reply('ERR LIMIT') end; local s=0; for i=1,n do s=s+i end; return s" 0 10
 ```
 
-Kỳ vọng kết quả `55`. Đây là vòng lặp tối đa 100 lần, **không** phải thử nghiệm timeout và không thay đổi dataset.
+Expect `55`. This loop runs at most 100 iterations, is **not** a timeout test, and mutates no dataset keys.
 
-### 24.8. Xác minh script cache không cần xóa cache
+### 24.8. Verifying Script Cache Without Clearing Cache
 
 ```redis
 SCRIPT LOAD "return ARGV[1]"
 ```
 
-Lưu SHA1 nhận được, sau đó gọi:
+Save the returned SHA1, then call:
 
 ```text
 SCRIPT EXISTS <SHA1-from-load>
 EVALSHA <SHA1-from-load> 0 hello
 ```
 
-Đây là **cú pháp minh họa**: thay placeholder bằng SHA1 thật của môi trường. Kỳ vọng `SCRIPT EXISTS` báo present, `EVALSHA` trả hello.
+This is **illustrative syntax**: replace the placeholder with your environment's real SHA1. Expect `SCRIPT EXISTS` to report present and `EVALSHA` to return `hello`.
 
-Không dùng `SCRIPT FLUSH` để thử `NOSCRIPT` trên Redis dùng chung, vì nó xóa toàn bộ script cache của nhiều ứng dụng.
+Never run `SCRIPT FLUSH` to test `NOSCRIPT` on a shared Redis, as it wipes the script cache for all applications.
 
-### 24.9. Dọn đúng các key học tập
+### 24.9. Cleaning Up Only Practice Keys
 
 ```redis
 UNLINK lab:lua:006:demo
@@ -1007,131 +1007,131 @@ UNLINK lab:lua:006:bad-numeric lab:lua:006:precheck-marker
 UNLINK lab:lua:006:postwrite-marker
 ```
 
-Chỉ xóa các key thực sự thuộc bài học trên Redis test đã xác nhận quyền sở hữu. Không dùng `FLUSHALL`/`FLUSHDB`, không xóa cache script toàn hệ thống, không tác động tới key/service khác.
+Delete only keys created for this lesson on a test Redis you own. Never run `FLUSHALL`/`FLUSHDB`, never clear global script caches, and never touch keys/services belonging to others.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi `busy-reply-threshold` là hard timeout | Script vẫn chạy, Redis chặn request | Bounded script + giám sát, runbook |
-| Script lặp không giới hạn | Redis BUSY/hung | Kiểm soát số vòng, dữ liệu, độ phức tạp |
-| `SCRIPT KILL` sau script đã ghi | `UNKILLABLE` | Thiết kế đọc/validate trước ghi; xử lý sự cố theo runbook |
-| Tự gọi `SHUTDOWN NOSAVE` khi thấy BUSY | Dừng server và nguy cơ mất dữ liệu | Chỉ operator/incident commander quyết định |
-| Cho rằng runtime error rollback các ghi | Dữ liệu một phần | Validate-first, kiểm tra lỗi, idempotency |
-| Dùng `redis.pcall` rồi giả định đã hoàn tác | Dữ liệu trước đó vẫn tồn tại | Xử lý error và side effect rõ ràng |
-| Retry EVAL ngay sau timeout client | Tác dụng nghiệp vụ có thể bị lặp | Outcome unknown, idempotency và reconcile |
-| Gọi `SCRIPT KILL` mỗi khi HTTP timeout | Có thể tác động script của request khác | Tách quyền/operator runbook |
-| Nhầm `SCRIPT KILL` với `FUNCTION KILL` | Không dừng đúng loại thực thi | Phân biệt EVAL và FCALL |
-| Nhầm `SCRIPT FLUSH` với kill | Xóa cache của nhiều app | Không dùng FLUSH trong incident BUSY |
-| Bỏ kiểm tra Cluster hash slot | `CROSSSLOT` hoặc routing fail | KEYS explicit, cùng hash tag |
-| Nhét key name vào `ARGV` | Scripting contract/ACL/routing không đúng | Truyền key qua KEYS |
-| Dùng tài khoản API có quyền admin | Rủi ro phá availability toàn instance | Least privilege/ACL |
-| Gọi `KEYS *`, `SMEMBERS` không giới hạn trong Lua | CPU/memory blow-up | Data model và giới hạn batch |
-| Tăng `CONFIG SET` threshold để che bug | P99 và thời gian kẹt lâu hơn | Sửa script và đo worst-case |
-| Coi `NOTBUSY` là chưa có lỗi | Script có thể đã kết thúc và để lại dữ liệu | Log, trạng thái và đối soát |
-| Không theo dõi incident sau hồi phục | Lỗi lặp lại khi gặp input tương tự | Metrics, test, rollout và runbook |
+| Treating `busy-reply-threshold` as a hard timeout | Script keeps running, Redis blocks requests | Bounded scripts + monitoring, runbook |
+| Unbounded loops in script | Redis `BUSY`/hung | Bound iterations, data sizes, complexity |
+| `SCRIPT KILL` after script has written | `UNKILLABLE` | Read/validate before writes; follow incident runbook |
+| Automatically calling `SHUTDOWN NOSAVE` on `BUSY` | Stops server and risks data loss | Only operator/incident commander decides |
+| Assuming runtime errors roll back writes | Partial data state | Validate-first, error checks, idempotency |
+| Calling `redis.pcall` and assuming undo occurred | Earlier writes still remain | Handle errors and side effects explicitly |
+| Retrying `EVAL` immediately after client timeout | Business effect may execute twice | Unknown outcome, idempotency, reconciliation |
+| Calling `SCRIPT KILL` on every HTTP timeout | Can hit another request's script | Separate permissions / operator runbook |
+| Confusing `SCRIPT KILL` with `FUNCTION KILL` | Fails to target the active execution type | Distinguish `EVAL` vs. `FCALL` |
+| Confusing `SCRIPT FLUSH` with kill | Wipes cache for other apps | Never use `FLUSH` in `BUSY` incidents |
+| Skipping Cluster hash-slot checks | `CROSSSLOT` or routing failures | Explicit `KEYS`, shared hash tags |
+| Stuffing key names into `ARGV` | Breaks scripting contract/ACL/routing | Pass keys via `KEYS` |
+| Running API accounts with admin rights | Risk of instance-wide availability loss | Least privilege / ACLs |
+| Calling `KEYS *` or unbounded `SMEMBERS` in Lua | CPU/memory blow-up | Redesign data model and batch bounds |
+| Raising `CONFIG SET` threshold to hide bugs | Worse p99 and longer lockups | Fix the script and benchmark worst-case |
+| Treating `NOTBUSY` as "no errors occurred" | Script may have finished and mutated state | Inspect logs, state, and reconcile |
+| Failing to follow up after recovery | Same bug recurs on similar input | Metrics, tests, rollout, and runbook |
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**Câu 1.** Redis bảo đảm điều gì khi chạy một script Lua có hai lệnh ghi? Nó có tự rollback nếu lệnh thứ hai lỗi không?
+**Q1.** What does Redis guarantee when executing a Lua script with two write commands? Does it auto-rollback if the second command fails?
 
-**Câu 2.** `busy-reply-threshold = 5000` có nghĩa Redis tự dừng `EVAL` sau đúng 5 giây không? Giải thích.
+**Q2.** Does `busy-reply-threshold = 5000` mean Redis stops `EVAL` after exactly 5 seconds? Explain.
 
-**Câu 3.** Khi Redis `BUSY`, client khác gọi `PING` hoặc `GET` có được phản hồi bình thường không? Vì sao?
+**Q3.** When Redis is `BUSY`, do other clients calling `PING` or `GET` get normal responses? Why?
 
-**Câu 4.** Khi nào `SCRIPT KILL` có thể thành công? Tại sao không kill script đã ghi dữ liệu?
+**Q4.** When can `SCRIPT KILL` succeed? Why won't Redis kill a script that has written data?
 
-**Câu 5.** `NOTBUSY` khác `UNKILLABLE` thế nào? Mỗi trường hợp nên xử lý ra sao?
+**Q5.** How do `NOTBUSY` and `UNKILLABLE` differ? How should each be handled?
 
-**Câu 6.** Tại sao `SHUTDOWN NOSAVE` không được xem như một cách rollback hoặc một bước xử lý mặc định?
+**Q6.** Why must `SHUTDOWN NOSAVE` never be treated as a rollback or default response?
 
-**Câu 7.** Một Redis Function chạy chậm bằng `FCALL`. Lệnh nào tương ứng để cố dừng nó? Điều kiện có giống `SCRIPT KILL` không?
+**Q7.** A Redis Function invoked via `FCALL` is running slowly. Which command attempts to stop it? Are the rules similar to `SCRIPT KILL`?
 
-**Câu 8.** `redis.call` khác `redis.pcall` thế nào khi Redis command phát sinh lỗi? `pcall` có undo các ghi đã thực hiện không?
+**Q8.** How do `redis.call` and `redis.pcall` differ when a Redis command errors? Does `pcall` undo prior writes?
 
-**Câu 9.** Script thực hiện `SET marker done` rồi `INCR badCounter`, trong đó badCounter chứa chữ. Sau lỗi, marker có thể còn là done không?
+**Q9.** A script runs `SET marker done` then `INCR badCounter`, where `badCounter` holds text. After the error, can `marker` still equal `done`?
 
-**Câu 10.** Java timeout sau `EVAL`. Có thể kết luận script chưa ghi gì không? Cần gì để retry an toàn?
+**Q10.** Java times out after `EVAL`. Can you conclude the script wrote nothing? What is needed for safe retries?
 
-**Câu 11.** Vì sao `SCRIPT KILL` không nên được gọi từ mọi request handler khi gặp timeout?
+**Q11.** Why should `SCRIPT KILL` never be called from every request handler on timeout?
 
-**Câu 12.** Một script có vòng lặp 100 lần nhưng mỗi lần gọi `HGETALL` trên Hash cực lớn. Script có luôn nhanh không?
+**Q12.** A script loops 100 times, calling `HGETALL` on a giant Hash each time. Will it always be fast?
 
-**Câu 13.** Từ Java, tại sao tên key cần truyền qua `KEYS` còn tham số số qua `ARGV`? Điều gì cần quan tâm trong Cluster?
+**Q13.** From Java, why must key names go in `KEYS` and numeric params in `ARGV`? What matters in Cluster?
 
-**Câu 14.** `EVAL_RO` giúp giải quyết vấn đề gì? Nó có bảo đảm script chỉ đọc luôn chạy dưới 5 giây không?
+**Q14.** What problem does `EVAL_RO` solve? Does it guarantee read-only scripts always finish under 5 seconds?
 
-**Câu 15.** Redis 7.4+ có thể evict script trong cache. Lỗi `NOSCRIPT` là gì, xử lý khác `BUSY` thế nào?
+**Q15.** Redis 7.4+ can evict cached scripts. What is `NOSCRIPT`, and how does handling it differ from `BUSY`?
 
-**Câu 16.** Việc tăng `busy-reply-threshold` có làm script vô hạn trở thành hữu hạn không? Nêu hai giải pháp tận gốc.
+**Q16.** Does raising `busy-reply-threshold` turn an unbounded script into a bounded one? Name two root-cause fixes.
 
-**Câu 17.** Có nên dùng Lua script thay cho transaction PostgreSQL và thanh toán bên ngoài để bảo đảm exactly-once không?
+**Q17.** Should Lua scripts replace PostgreSQL transactions and external payment logic to achieve exactly-once?
 
-**Câu 18.** Sau `SCRIPT KILL` trả `OK`, operator cần kiểm tra gì trước khi ứng dụng tiếp tục?
+**Q18.** After `SCRIPT KILL` returns `OK`, what must an operator verify before normal traffic resumes?
 
-**Câu 19.** Một node trong Cluster `BUSY`, node khác trả `NOTBUSY` khi gọi `SCRIPT KILL`. Tình huống này nói lên điều gì?
+**Q19.** One Cluster node is `BUSY`, while another node returns `NOTBUSY` to `SCRIPT KILL`. What does this indicate?
 
-**Câu 20.** Một function có flag `no-writes` có thể gây BUSY không? Vì sao?
+**Q20.** Can a function flagged `no-writes` still trigger `BUSY`? Why?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **Cô lập thao tác**, không interleave; không rollback khi runtime error sau ghi.
-2. Không; đây là ngưỡng báo trạng thái busy, script vẫn chạy.
-3. Sau ngưỡng, phần lớn lệnh thường nhận `BUSY`; Redis dành đường điều khiển khẩn cấp.
-4. Khi script chưa ghi; kill sau ghi sẽ để lại thao tác một phần và phá hợp đồng atomicity.
-5. `NOTBUSY`: không có script đang chạy; `UNKILLABLE`: không đủ điều kiện kill, cần runbook DBA/incident.
-6. Nó dừng server, có nguy cơ mất dữ liệu, không hoàn tác hệ thống ngoài Redis.
-7. `FUNCTION KILL`, cũng chỉ dừng an toàn khi chưa ghi.
-8. `call` phát sinh exception, `pcall` trả error reply; không rollback.
-9. Có, marker vẫn `done`.
-10. Không; outcome unknown, cần business ID và idempotency/reconciliation.
-11. Nó nhắm script đang chạy trên node, có thể ảnh hưởng request khác và không chứng minh nguyên nhân timeout.
-12. Không; số vòng nhỏ nhưng chi phí mỗi vòng có thể rất lớn.
-13. KEYS cho routing/ACL/contract, ARGV cho dữ liệu; các key đa key cần tương thích hash slot.
-14. Enforce read-only, hỗ trợ kill an toàn; không có hard CPU timeout.
-15. Thiếu SHA trong cache, reload source và gọi lại phù hợp; không phải script đang chặn server.
-16. Không; giới hạn công việc/input và chuyển batch nặng ra worker.
-17. Không; cần DB transaction, outbox/saga, idempotency và nguồn sự thật.
-18. Xác minh Redis health, sửa nguyên nhân script, đối soát các request có kết quả không rõ và giám sát.
-19. Đang nhắm sai node hoặc trạng thái khác nhau theo node; phải xác định shard thật.
-20. Có; đọc/quét/calculate lâu vẫn chặn Redis dù không có ghi.
+1. **Isolated execution**, no interleaving; no rollback on post-write runtime errors.
+2. No; it is a busy-reporting threshold—the script keeps running.
+3. Past the threshold, most normal commands receive `BUSY`; Redis reserves an emergency control path.
+4. When the script has not written yet; killing mid-write would leave partial state and violate atomicity.
+5. `NOTBUSY`: no script running; `UNKILLABLE`: ineligible to kill, follow DBA/incident runbook.
+6. It stops the server, risks data loss, and does not undo external systems.
+7. `FUNCTION KILL`, also only safe before writes.
+8. `call` raises an exception, `pcall` returns an error reply; neither rolls back.
+9. Yes, `marker` remains `done`.
+10. No; outcome is unknown, requiring business IDs and idempotency/reconciliation.
+11. It targets whatever script is running on the node, can disrupt other requests, and does not prove the timeout's cause.
+12. No; small loop count can still hide huge per-iteration cost.
+13. `KEYS` governs routing/ACL/contract, `ARGV` carries data; multi-key calls must satisfy hash-slot rules.
+14. Enforces read-only and supports safe kill; provides no hard CPU timeout.
+15. Missing SHA in cache—reload source and retry appropriately; unlike a server-blocking script.
+16. No; bound work/inputs and offload heavy batches to workers.
+17. No; use DB transactions, outbox/saga, idempotency, and an authoritative store.
+18. Verify Redis health, fix the script root cause, reconcile unknown-outcome requests, and monitor.
+19. Targeting the wrong node or per-node differences; identify the actual shard.
+20. Yes; slow reads, scans, or computations still block Redis even without writes.
 
-## 27. Checklist trước khi đưa script vào production
+## 27. Pre-Production Checklist for Scripts
 
-| Nhóm | Kiểm tra bắt buộc | Bằng chứng |
+| Area | Mandatory check | Evidence |
 | --- | --- | --- |
-| Correctness | Validate trước write; runtime error không tạo trạng thái sai | Unit/integration test kịch bản lỗi |
-| Boundedness | Loop, key count, payload, cardinality đều có giới hạn | Static review và worst-case test |
-| Atomicity | Tất cả điều kiện quyết định trong script | Concurrency tests |
-| Idempotency | Retry sau timeout không áp effect hai lần | Business ID và dedup test |
-| Performance | p95/p99, CPU, contention, slowlog | Benchmark với dữ liệu lớn |
-| Client | Socket timeout, pool, circuit breaker | Load/failure tests |
-| Cluster | KEYS cùng slot, route đúng node | Cluster integration test |
-| ACL | Chỉ những command/key cần thiết | Least-privilege review |
-| Persistence | Khả năng mất dữ liệu/failover | Recovery test và backup |
-| Operations | BUSY runbook, kill quyền operator, không auto shutdown | Drill tách biệt và alert |
-| Rollout | Version script/function, canary, rollback | Release checklist |
-| Observability | Script SHA/function version, request ID, errors | Metrics/traces/logs không chứa PII |
+| Correctness | Validate before writing; runtime errors leave no corrupt state | Unit/integration error-scenario tests |
+| Boundedness | Loops, key counts, payloads, cardinality all bounded | Static review and worst-case tests |
+| Atomicity | All decision conditions inside the script | Concurrency tests |
+| Idempotency | Retries after timeouts do not double-apply effects | Business ID and dedup tests |
+| Performance | p95/p99, CPU, contention, slowlog | Benchmarks on large datasets |
+| Client | Socket timeouts, pooling, circuit breakers | Load/failure tests |
+| Cluster | `KEYS` share a slot, routed to right node | Cluster integration tests |
+| ACL | Only required commands and keys permitted | Least-privilege review |
+| Persistence | Data loss/failover behavior evaluated | Recovery tests and backups |
+| Operations | `BUSY` runbook, operator-only kill, no auto-shutdown | Isolated drills and alerts |
+| Rollout | Script/function versioning, canary, rollback | Release checklist |
+| Observability | Script SHA/function version, request ID, errors | Metrics/traces/logs without PII |
 
-Nếu không thể chứng minh script có **cận trên hợp lý cho CPU và dữ liệu**, chưa nên đưa vào hot path Redis production — ngay cả khi demo vài phần tử có latency rất thấp.
+If you cannot prove a script has a **reasonable upper bound on CPU and data**, it does not belong on a production Redis hot path—even if a toy demo runs fast.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis Programmability — atomicity, slow scripts và busy-reply-threshold](https://redis.io/docs/latest/develop/interact/programmability/)
-- [Redis BUSY error — ngưỡng 5 giây và cách xử lý](https://redis.io/docs/latest/develop/reference/errors/common/busy/)
-- [Redis SCRIPT KILL — điều kiện được phép dừng](https://redis.io/docs/latest/commands/script-kill/)
-- [Redis FUNCTION KILL — dừng function chưa ghi](https://redis.io/docs/latest/commands/function-kill/)
-- [Redis Lua API reference — redis.call và redis.pcall](https://redis.io/docs/latest/develop/programmability/lua-api/)
-- [Redis scripting with Lua — EVAL, caching, lỗi và debug](https://redis.io/docs/latest/develop/programmability/eval-intro/)
-- [Redis Functions — lifecycle và FCALL](https://redis.io/docs/latest/develop/programmability/functions-intro/)
-- [Redis EVAL — KEYS/ARGV và version cache](https://redis.io/docs/latest/commands/eval/)
+- [Redis Programmability — atomicity, slow scripts, and busy-reply-threshold](https://redis.io/docs/latest/develop/interact/programmability/)
+- [Redis BUSY error — 5-second threshold and mitigation](https://redis.io/docs/latest/develop/reference/errors/common/busy/)
+- [Redis SCRIPT KILL — conditions permitting termination](https://redis.io/docs/latest/commands/script-kill/)
+- [Redis FUNCTION KILL — stopping non-writing functions](https://redis.io/docs/latest/commands/function-kill/)
+- [Redis Lua API reference — redis.call and redis.pcall](https://redis.io/docs/latest/develop/programmability/lua-api/)
+- [Redis scripting with Lua — EVAL, caching, errors, and debugging](https://redis.io/docs/latest/develop/programmability/eval-intro/)
+- [Redis Functions — lifecycle and FCALL](https://redis.io/docs/latest/develop/programmability/functions-intro/)
+- [Redis EVAL — KEYS/ARGV and version cache](https://redis.io/docs/latest/commands/eval/)
 - [Redis EVAL_RO — read-only eval](https://redis.io/docs/latest/commands/eval_ro/)
-- [Redis SCRIPT LOAD — quản lý cache script](https://redis.io/docs/latest/commands/script-load/)
-- [Redis SCRIPT EXISTS — xem SHA trong cache](https://redis.io/docs/latest/commands/script-exists/)
-- [Redis FUNCTION STATS — quan sát function](https://redis.io/docs/latest/commands/function-stats/)
-- [Redis server errors — BUSY, UNKILLABLE và NOTBUSY](https://redis.io/docs/latest/develop/reference/errors/all/redis/)
-- [Redis Cluster specification — hash slots và multi-key](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-- [Redis Jedis — chạy Lua scripts với Java](https://redis.io/docs/latest/develop/clients/jedis/)
-- [Redis persistence — RDB/AOF và failover](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [Redis SCRIPT LOAD — managing script cache](https://redis.io/docs/latest/commands/script-load/)
+- [Redis SCRIPT EXISTS — inspecting SHAs in cache](https://redis.io/docs/latest/commands/script-exists/)
+- [Redis FUNCTION STATS — observing functions](https://redis.io/docs/latest/commands/function-stats/)
+- [Redis server errors — BUSY, UNKILLABLE, and NOTBUSY](https://redis.io/docs/latest/develop/reference/errors/all/redis/)
+- [Redis Cluster specification — hash slots and multi-key](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis Jedis — running Lua scripts with Java](https://redis.io/docs/latest/develop/clients/jedis/)
+- [Redis persistence — RDB/AOF and failover](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
 
-**Ghi nhớ:** `busy-reply-threshold` là **ngưỡng cảnh báo/BUSY**, không phải hard timeout. `SCRIPT KILL` và `FUNCTION KILL` chỉ dừng an toàn script/function **chưa ghi dữ liệu**; `UNKILLABLE` không được “giải quyết” bằng shutdown tự động. Lua mang lại **tính cô lập** khi thực thi nhiều lệnh nhưng **không rollback các ghi đã thực hiện nếu lỗi runtime**. Thiết kế script đủ nhỏ, validate trước ghi, giới hạn input, bảo đảm idempotency khi timeout và có runbook vận hành là điều kiện để sử dụng scripting an toàn trong hệ thống Redis thật.
+**Key takeaway:** `busy-reply-threshold` is a **warning/`BUSY` threshold**, not a hard timeout. `SCRIPT KILL` and `FUNCTION KILL` safely stop only scripts/functions **that have not written data**; `UNKILLABLE` must never be "fixed" with automatic shutdowns. Lua gives **isolation** across multiple commands, yet **does not roll back prior writes on runtime errors**. Keeping scripts small, validating before writing, bounding inputs, ensuring idempotency on timeouts, and keeping an operational runbook are prerequisites for safe scripting in real Redis systems.

@@ -1,64 +1,64 @@
-# Hoàn thiện dịch vụ tìm kiếm Java/Spring với bảo mật và quan sát
+# Completing a Java/Spring Search Service with Security and Observability
 
-Lab này xây dựng một dịch vụ tìm kiếm sản phẩm có thể đưa vào một hệ thống thương mại điện tử nhiều tenant. Ứng dụng Spring Boot nhận request từ client, xác thực JWT, lấy tenant từ danh tính đã xác thực, kiểm tra điều kiện tìm kiếm, tạo Query DSL có giới hạn và đọc document qua Spring Data Elasticsearch. Dịch vụ index ghi dữ liệu qua write alias, còn API tìm kiếm đọc qua read alias. Micrometer và OpenTelemetry ghi nhận latency, lỗi và trace xuyên suốt request.
+This lab builds a product search service suitable for a multi-tenant e-commerce platform. A Spring Boot application receives client requests, verifies JWTs, extracts the tenant from the authenticated identity, validates search parameters, constructs a bounded Query DSL request, and reads documents via Spring Data Elasticsearch. An indexer service writes data through a write alias, while the search API reads through a read alias. Micrometer and OpenTelemetry record latency, errors, and end-to-end request traces.
 
-Kết quả cuối cùng là một luồng hoàn chỉnh: dữ liệu sản phẩm đi vào index, client gửi truy vấn, ứng dụng áp dụng tenant filter, Elasticsearch trả kết quả, API chuyển thành response an toàn và đội vận hành có thể quan sát trạng thái của dịch vụ lẫn cluster.
+The end result is a complete pipeline: product data enters the index, clients submit queries, the application enforces tenant filters, Elasticsearch returns results, the API maps them into safe responses, and operations teams can observe both the service and cluster health.
 
-## 1. Mục tiêu và tiêu chí hoàn thành
+## 1. Objectives and Completion Criteria
 
-Sau lab, bạn có thể:
+After this lab, you can:
 
-- Thiết kế index sản phẩm với mapping rõ ràng và alias đọc/ghi.
-- Tạo ứng dụng Spring Boot dùng Spring Data Elasticsearch và Elasticsearch Java API Client.
-- Xây dựng API tìm kiếm có validation, giới hạn page size, allowlist sort và filter bắt buộc theo tenant.
-- Xác thực người dùng bằng JWT và kết nối Elasticsearch bằng tài khoản dịch vụ có quyền tối thiểu.
-- Index một document hoặc một batch dữ liệu, xử lý refresh và lỗi một phần.
-- Xuất health, metrics và traces bằng Spring Boot Actuator, Micrometer và OpenTelemetry.
-- Kiểm thử mapping, tenant isolation, query và tính nhất quán near-real-time bằng Testcontainers.
-- Chuẩn bị quy trình triển khai, thay index bằng alias và xử lý sự cố cơ bản.
+- Design a product index with explicit mapping and read/write aliases.
+- Build a Spring Boot application using Spring Data Elasticsearch and the Elasticsearch Java API Client.
+- Implement a search API with input validation, bounded page size, sort allowlisting, and mandatory tenant filtering.
+- Authenticate users via JWT and connect to Elasticsearch using a least-privilege service account.
+- Index single documents or data batches, handling refreshes and partial failures.
+- Expose health, metrics, and traces via Spring Boot Actuator, Micrometer, and OpenTelemetry.
+- Test mapping, tenant isolation, queries, and near-real-time consistency with Testcontainers.
+- Prepare deployment workflows, swap indices via aliases, and troubleshoot basic incidents.
 
-Lab được xem là hoàn thành khi các tiêu chí sau đều đạt:
+The lab is complete when all of the following criteria are met:
 
-| ID | Tiêu chí nghiệm thu | Bằng chứng |
+| ID | Acceptance Criterion | Evidence |
 |---|---|---|
-| AC-01 | Index có mapping tường minh và `dynamic: strict` | Đọc mapping của `products-v1` |
-| AC-02 | `products-read` và `products-write` trỏ đến index đúng | Đọc alias và kiểm tra write index |
-| AC-03 | API chỉ trả document thuộc tenant trong JWT | Test tenant A không thấy document tenant B |
-| AC-04 | Request sai hoặc sort không được hỗ trợ bị từ chối | Test validation trả HTTP 400 |
-| AC-05 | Search hỗ trợ full-text, category, brand và khoảng giá | Integration test với fixture có kết quả xác định |
-| AC-06 | Service Elasticsearch không có quyền quản trị cluster | Role chỉ có quyền trên hai alias dữ liệu |
-| AC-07 | Refresh được xử lý có chủ đích | Test phân biệt write acknowledgement và search visibility |
-| AC-08 | Metrics và traces có thể quan sát | `/actuator/prometheus` và trace backend nhận dữ liệu |
-| AC-09 | Lỗi Elasticsearch không làm lộ chi tiết nội bộ | API trả lỗi đã chuẩn hóa |
-| AC-10 | Có thể thay index version mà không đổi API | Alias cutover được mô tả và thực hành |
+| AC-01 | Index has explicit mapping and `dynamic: strict` | Inspect mapping of `products-v1` |
+| AC-02 | `products-read` and `products-write` point to the right index | Inspect aliases and verify write index |
+| AC-03 | API returns only documents belonging to the JWT's tenant | Test verifies tenant A cannot see tenant B documents |
+| AC-04 | Invalid requests or unsupported sorts are rejected | Validation test returns HTTP 400 |
+| AC-05 | Search supports full-text, category, brand, and price range | Integration test with fixtures yields deterministic results |
+| AC-06 | Elasticsearch service account lacks cluster admin privileges | Role grants access only to the two data aliases |
+| AC-07 | Refresh is handled deliberately | Test distinguishes write acknowledgment from search visibility |
+| AC-08 | Metrics and traces are observable | `/actuator/prometheus` and trace backend receive data |
+| AC-09 | Elasticsearch errors do not leak internal details | API returns standardized error payloads |
+| AC-10 | Index version can be swapped without changing the API | Alias cutover documented and practiced |
 
-## 2. Bối cảnh nghiệp vụ
+## 2. Business Context
 
-Một nền tảng bán hàng có nhiều cửa hàng. Mỗi cửa hàng là một tenant và chỉ được xem sản phẩm của mình. Dữ liệu sản phẩm được đồng bộ từ catalog service sang Elasticsearch để phục vụ tìm kiếm nhanh.
+An e-commerce platform hosts multiple stores. Each store is a tenant and may view only its own products. Product data is synchronized from a catalog service into Elasticsearch for fast search.
 
-Document cần các trường:
+Documents require these fields:
 
-| Field | Kiểu | Mục đích |
+| Field | Type | Purpose |
 |---|---|---|
-| `tenant_id` | `keyword` | Phạm vi dữ liệu của tenant |
-| `name` | `text` | Tìm kiếm toàn văn tên sản phẩm |
-| `description` | `text` | Tìm kiếm nội dung mô tả |
-| `category` | `keyword` | Lọc theo danh mục |
-| `brand` | `keyword` | Lọc theo thương hiệu |
-| `price_cents` | `long` | Giá theo đơn vị xu/đồng nhỏ nhất để tránh sai số số thực |
-| `active` | `boolean` | Chỉ hiển thị sản phẩm đang kinh doanh |
-| `updated_at` | `date` | Sắp xếp theo thời điểm cập nhật |
+| `tenant_id` | `keyword` | Tenant data scope |
+| `name` | `text` | Full-text search on product name |
+| `description` | `text` | Full-text search on description |
+| `category` | `keyword` | Filter by category |
+| `brand` | `keyword` | Filter by brand |
+| `price_cents` | `long` | Price in smallest currency unit to avoid floating-point errors |
+| `active` | `boolean` | Display only active products |
+| `updated_at` | `date` | Sort by last update timestamp |
 
-API công khai:
+Public API:
 
 ```http
 GET /api/v1/products?q=wireless%20headphones&category=audio&minPriceCents=500000&maxPriceCents=3000000&sort=relevance&size=20
 Authorization: Bearer <access-token>
 ```
 
-Request không có `tenant_id`. Ứng dụng lấy tenant từ claim `tenant_id` trong JWT đã được xác thực. Không cho client tự chọn tenant qua query parameter hoặc request body.
+The request carries no `tenant_id`. The application extracts the tenant from the `tenant_id` claim inside the verified JWT. Never let clients supply their own tenant via query parameters or request bodies.
 
-## 3. Kiến trúc tổng thể
+## 3. Overall Architecture
 
 ```mermaid
 flowchart LR
@@ -77,28 +77,28 @@ flowchart LR
     App --> Logs[Structured Logs]
 ```
 
-Các thành phần có trách nhiệm riêng:
+Each component owns distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| API Gateway / Identity Provider | Phát hành hoặc chuyển tiếp access token đã ký |
-| Spring Security | Xác minh chữ ký, issuer, audience và thời hạn JWT |
-| Controller | Chuyển HTTP request thành DTO đã validate |
-| Tenant resolver | Lấy tenant từ principal đã xác thực |
-| Search service | Tạo query, thêm tenant filter và giới hạn kết quả |
-| `ElasticsearchOperations` | Mapping object và thực hiện CRUD/search |
-| Indexer | Ghi document hoặc bulk batch qua write alias |
-| Elasticsearch | Lưu document, tìm kiếm, tính relevance và aggregation |
-| Actuator / Micrometer | Health, metrics và observations |
-| OpenTelemetry | Xuất trace sang collector/backend |
+| API Gateway / Identity Provider | Issues or forwards signed access tokens |
+| Spring Security | Verifies JWT signature, issuer, audience, and expiration |
+| Controller | Binds and validates HTTP requests into DTOs |
+| Tenant resolver | Extracts tenant from the authenticated principal |
+| Search service | Builds queries, adds tenant filter, and bounds results |
+| `ElasticsearchOperations` | Maps objects and executes CRUD/search |
+| Indexer | Writes single documents or bulk batches via write alias |
+| Elasticsearch | Stores documents, searches, scores relevance, and aggregates |
+| Actuator / Micrometer | Health, metrics, and observations |
+| OpenTelemetry | Exports traces to collector/backend |
 
-Ứng dụng chỉ cần biết alias `products-read` và `products-write`. Index vật lý có thể đổi từ `products-v1` sang `products-v2` trong một lần cutover mà không phải sửa endpoint hoặc service.
+The application only needs to know the `products-read` and `products-write` aliases. Physical indices can be swapped from `products-v1` to `products-v2` in a single cutover without modifying endpoints or service code.
 
-## 4. Chọn phiên bản và tạo project
+## 4. Selecting Versions and Creating the Project
 
-Ví dụ sử dụng bộ phiên bản tương thích:
+This example uses a compatible version matrix:
 
-| Thành phần | Phiên bản mục tiêu |
+| Component | Target Version |
 |---|---|
 | Java | 25 |
 | Spring Boot | 4.1.3 |
@@ -108,9 +108,9 @@ Ví dụ sử dụng bộ phiên bản tương thích:
 | Elasticsearch | 9.5.6 |
 | Testcontainers | 2.0.5 |
 
-Spring Data Release Train 2026.1 ghép Spring Data Elasticsearch 6.2.x với Elasticsearch 9.5.6 và Spring Framework 7.1.x. Spring Boot 4.1.3 thuộc dòng Boot 4.1. Hãy kiểm tra compatibility matrix khi nâng cấp; không tự thêm một phiên bản Elasticsearch Java client khác với dependency management của Spring Boot/Spring Data.
+Spring Data Release Train 2026.1 pairs Spring Data Elasticsearch 6.2.x with Elasticsearch 9.5.6 and Spring Framework 7.1.x. Spring Boot 4.1.3 belongs to the Boot 4.1 line. Check the compatibility matrix when upgrading; do not manually force an Elasticsearch Java client version different from Spring Boot/Spring Data dependency management.
 
-### 4.1. Cấu trúc package gợi ý
+### 4.1. Suggested Package Structure
 
 ```text
 catalog-search/
@@ -135,11 +135,11 @@ catalog-search/
   pom.xml
 ```
 
-Tách query building và HTTP binding khỏi entity giúp mapping không phụ thuộc vào API contract. `ProductDocument` mô tả document Elasticsearch; `ProductSearchRequest` mô tả tham số client; `ProductSearchResponse` mô tả dữ liệu trả về.
+Separating query building and HTTP binding from the entity keeps index mapping decoupled from the public API contract. `ProductDocument` models the Elasticsearch document; `ProductSearchRequest` models client parameters; `ProductSearchResponse` models returned data.
 
-### 4.2. Maven dependencies
+### 4.2. Maven Dependencies
 
-Ví dụ `pom.xml` rút gọn:
+Abbreviated `pom.xml` example:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -232,11 +232,11 @@ Ví dụ `pom.xml` rút gọn:
 </project>
 ```
 
-Spring Boot quản lý phiên bản của Spring Data và Elasticsearch Java client. Testcontainers được khóa phiên bản riêng để CI không tự đổi module giữa các lần build.
+Spring Boot manages versions of Spring Data and the Elasticsearch Java client. Testcontainers is pinned explicitly so CI does not switch module versions unexpectedly across builds.
 
-## 5. Khởi chạy Elasticsearch local
+## 5. Starting Local Elasticsearch
 
-Để tập trung vào luồng ứng dụng, profile local có thể chạy một node Elasticsearch trong Docker Compose. Ví dụ này tắt security chỉ trong môi trường phát triển trên máy cá nhân:
+To focus on application flow, the local profile can run a single Elasticsearch node in Docker Compose. This example disables security strictly for local development on a personal machine:
 
 ```yaml
 services:
@@ -256,21 +256,21 @@ volumes:
   catalog-search-es-data:
 ```
 
-Khởi động:
+Start:
 
 ```bash
 docker compose up -d elasticsearch
 ```
 
-Kiểm tra:
+Check:
 
 ```http
 GET http://localhost:9200/_cluster/health
 ```
 
-Node đơn có thể ở trạng thái `yellow` khi replica chưa được cấp phát. Với lab này, trạng thái đó đủ để thử indexing và search. Không dùng cấu hình tắt security cho môi trường chia sẻ, staging hoặc production.
+A single node may report `yellow` when replicas are unallocated. For this lab, that status suffices for testing indexing and search. Never run with security disabled in shared, staging, or production environments.
 
-## 6. Cấu hình Spring Boot
+## 6. Configuring Spring Boot
 
 `application.yml`:
 
@@ -320,15 +320,15 @@ logging:
     org.springframework.data.elasticsearch: INFO
 ```
 
-Spring Boot tự cấu hình `ElasticsearchClient`, `ElasticsearchOperations` và repository infrastructure từ `spring.elasticsearch.*`. Với production, đặt `ES_URIS` là HTTPS endpoint, cung cấp credential từ secret manager và cấu hình trust CA của Elasticsearch trong JVM hoặc SSL client configuration. Không tắt certificate verification để xử lý lỗi TLS.
+Spring Boot auto-configures `ElasticsearchClient`, `ElasticsearchOperations`, and repository infrastructure from `spring.elasticsearch.*`. In production, set `ES_URIS` to an HTTPS endpoint, supply credentials from a secret manager, and configure Elasticsearch CA trust in the JVM or SSL client configuration. Never disable certificate verification to work around TLS errors.
 
-`OIDC_ISSUER_URI` phải trỏ tới issuer thực tế. JWT resource server kiểm tra issuer và chữ ký theo metadata/JWK của issuer. Trong production, cấu hình thêm audience validation theo hợp đồng token của hệ thống identity provider.
+`OIDC_ISSUER_URI` must point to the real issuer. The JWT resource server validates issuer and signatures using the issuer's metadata/JWKs. In production, also configure audience validation matching your identity provider's token contract.
 
-## 7. Tạo index, mapping và alias
+## 7. Creating the Index, Mapping, and Aliases
 
-Không để ứng dụng tự tạo mapping tùy ý khi nhận document đầu tiên. Tạo index bằng migration hoặc deployment job có kiểm soát.
+Do not let the application auto-generate mappings ad hoc upon receiving the first document. Create the index via controlled migration or deployment jobs.
 
-Request tạo index `products-v1`:
+Request to create index `products-v1`:
 
 ```http
 PUT /products-v1
@@ -375,11 +375,11 @@ PUT /products-v1
 }
 ```
 
-Trong local lab, `number_of_replicas: 0` tránh cảnh báo replica không được cấp phát trên node đơn. Production phải chọn replica theo số node, yêu cầu availability và topology thực tế.
+In the local lab, `number_of_replicas: 0` avoids unallocated-replica warnings on a single node. Production must size replicas according to node count, availability requirements, and topology.
 
-`dynamic: strict` khiến document có field chưa khai báo bị từ chối. Điều này giúp phát hiện schema drift từ upstream thay vì âm thầm tạo mapping mới. Trường `name.keyword` dùng normalizer để hỗ trợ sort hoặc exact match không phân biệt hoa thường và dấu trong trường hợp phù hợp.
+`dynamic: strict` causes documents containing undeclared fields to be rejected. This catches upstream schema drift instead of silently generating new mappings. The `name.keyword` field uses a normalizer to support case- and accent-insensitive sorting or exact matching where appropriate.
 
-Kiểm tra index và alias:
+Inspect the index and aliases:
 
 ```http
 GET /products-v1/_mapping
@@ -387,11 +387,11 @@ GET /_alias/products-read
 GET /_alias/products-write
 ```
 
-Read alias chỉ phục vụ query. Write alias có `is_write_index: true`, vì vậy indexer có thể ghi qua alias mà không cần biết tên index vật lý.
+The read alias serves queries only. The write alias sets `is_write_index: true`, allowing the indexer to write through the alias without knowing the physical index name.
 
-## 8. Entity và document model
+## 8. Entity and Document Model
 
-Tạo `ProductDocument.java`:
+Create `ProductDocument.java`:
 
 ```java
 import java.time.Instant;
@@ -432,13 +432,13 @@ public record ProductDocument(
 ) {}
 ```
 
-`@Document` gắn entity với read alias để thao tác đọc mặc định. Khi ghi, indexer truyền write alias tường minh. Mapping vật lý đã được tạo bởi deployment job; `createIndex = false` ngăn Spring Data tự tạo index ngoài quy trình.
+`@Document` binds the entity to the read alias for default reads. When writing, the indexer passes the write alias explicitly. Physical mappings are provisioned by deployment jobs; `createIndex = false` prevents Spring Data from creating indices out of band.
 
-Trường `priceCents` dùng `long` thay vì `double` để tránh sai số biểu diễn số thực khi lưu giá tiền. API có thể chuyển đổi từ đơn vị tiền hiển thị sang đơn vị nhỏ nhất trước khi tạo document.
+`priceCents` uses `long` rather than `double` to avoid floating-point representation errors when storing monetary values. The API can convert from display currency units to the smallest unit before building the document.
 
-## 9. DTO và kiểm tra input
+## 9. DTO and Input Validation
 
-Tạo `ProductSearchRequest.java`:
+Create `ProductSearchRequest.java`:
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -471,9 +471,9 @@ public record ProductSearchRequest(
 ) {}
 ```
 
-Các giới hạn ngăn query text quá dài, page size quá lớn và sort field tùy ý. `@Pattern` cho phép `null`, vì vậy category, brand và sort có thể được bỏ qua. Giá trị mặc định sẽ được áp dụng trong service.
+These bounds prevent overly long query strings, excessive page sizes, and arbitrary sort fields. `@Pattern` permits `null`, so category, brand, and sort can be omitted. Defaults are applied inside the service.
 
-Kiểm tra khoảng giá trong service:
+Validate the price range in the service:
 
 ```java
 private void validatePriceRange(ProductSearchRequest request) {
@@ -487,13 +487,13 @@ private void validatePriceRange(ProductSearchRequest request) {
 }
 ```
 
-Không nhận raw Query DSL, tên field, tên index hoặc script từ client. API chỉ nhận DTO có trường cho phép; server quyết định query structure và index alias.
+Never accept raw Query DSL, field names, index names, or scripts from clients. The API accepts only DTOs with allowlisted fields; the server controls query structure and index aliases.
 
-## 10. Tạo query có tenant filter bắt buộc
+## 10. Building Queries with Mandatory Tenant Filtering
 
-Đây là ranh giới quan trọng nhất của dịch vụ nhiều tenant. `tenant_id` luôn được thêm vào `filter` từ principal đã xác thực. Mọi filter nghiệp vụ khác đều được bổ sung sau đó.
+This is the most critical boundary in a multi-tenant service. `tenant_id` is always added to `filter` from the verified principal. All other business filters are appended afterward.
 
-Tạo `ProductSearchResponse.java`:
+Create `ProductSearchResponse.java`:
 
 ```java
 import java.util.List;
@@ -513,7 +513,7 @@ public record ProductSearchResponse(
 }
 ```
 
-Tạo `ProductSearchService.java`:
+Create `ProductSearchService.java`:
 
 ```java
 import java.util.List;
@@ -680,15 +680,15 @@ public class ProductSearchService {
 }
 ```
 
-Query dùng `must` cho full-text relevance và `filter` cho tenant, trạng thái, category, brand và giá. Filter không tham gia tính score. Sort được chọn từ một allowlist cố định; client không thể yêu cầu sort theo field nội bộ hoặc field chưa được index.
+The query uses `must` for full-text relevance and `filter` for tenant, status, category, brand, and price. Filters do not contribute to score. Sorting is chosen from a fixed allowlist; clients cannot request sorting on internal or unindexed fields.
 
-Ví dụ trên cố ý chỉ trả trang đầu tiên. Khi cần phân trang sâu, hãy bổ sung `search_after` với sort ổn định và Point in Time; không tăng `from`/`size` vô hạn. Page size vẫn có giới hạn tối đa.
+The example intentionally returns only the first page. When deep pagination is needed, add `search_after` with deterministic sorting and Point in Time; do not increase `from`/`size` indefinitely. Page size remains capped at a maximum.
 
-Khi bật deep pagination, bổ sung một field `sort_key` kiểu `keyword` có giá trị duy nhất và sort theo field đó làm tie-breaker. Không dựa vào `_id` làm sort field mặc định; Elasticsearch không bật doc values cho `_id` để phục vụ sort thông thường.
+When enabling deep pagination, add a unique `keyword` field such as `sort_key` and sort on it as a tie-breaker. Do not rely on `_id` as a default sort field; Elasticsearch does not enable doc values on `_id` for normal sorting.
 
-## 11. Lấy tenant từ JWT và bảo vệ endpoint
+## 11. Extracting Tenant from JWT and Securing Endpoints
 
-Tạo `ProductSearchController.java`:
+Create `ProductSearchController.java`:
 
 ```java
 import org.springframework.security.access.AccessDeniedException;
@@ -726,9 +726,9 @@ public class ProductSearchController {
 }
 ```
 
-Nếu token thiếu `tenant_id`, request bị từ chối. Không thay claim thiếu bằng tenant mặc định, không lấy tenant từ header do client tự gửi và không cho phép request body ghi đè tenant.
+If a token lacks `tenant_id`, the request is rejected. Never substitute a default tenant for a missing claim, never read tenant from client-supplied headers, and never allow request bodies to override tenant.
 
-Tạo `SecurityConfiguration.java`:
+Create `SecurityConfiguration.java`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -754,13 +754,13 @@ public class SecurityConfiguration {
 }
 ```
 
-Trong production, giới hạn endpoint Actuator theo network policy và role vận hành. Liveness/readiness probe có thể được phép truy cập từ orchestrator; Prometheus endpoint và thông tin quản trị cần quyền riêng.
+In production, restrict Actuator endpoints via network policies and operational roles. Liveness/readiness probes may be reachable from the orchestrator; Prometheus endpoints and administrative details require dedicated authorization.
 
-### 11.1. Elasticsearch service role
+### 11.1. Elasticsearch Service Role
 
-Người dùng ứng dụng và tài khoản Elasticsearch là hai danh tính khác nhau. JWT xác định người dùng cuối và tenant. Service credential chỉ xác định quyền của ứng dụng khi gọi Elasticsearch.
+Application end users and the Elasticsearch service account are two separate identities. The JWT identifies the end user and tenant. The service credential defines only the application's permissions when calling Elasticsearch.
 
-Tạo role chỉ có quyền trên alias dữ liệu:
+Create a role scoped strictly to the data aliases:
 
 ```http
 PUT /_security/role/catalog-search-runtime
@@ -779,7 +779,7 @@ PUT /_security/role/catalog-search-runtime
 }
 ```
 
-Tạo service user:
+Create the service user:
 
 ```http
 POST /_security/user/catalog-search-runtime
@@ -790,19 +790,19 @@ POST /_security/user/catalog-search-runtime
 }
 ```
 
-Ứng dụng sử dụng credential này qua `ES_USERNAME` và `ES_PASSWORD`. Credential được lưu trong secret manager, có quy trình rotate và không ghi vào source control hoặc log.
+The application uses these credentials via `ES_USERNAME` and `ES_PASSWORD`. Credentials reside in a secret manager with a rotation process and are never committed to source control or written to logs.
 
-Role trên không có cluster privilege để tạo index, sửa mapping, xóa cluster setting hoặc quản trị user. Các thao tác tạo index và alias thuộc deployment job có credential riêng. Nếu API chỉ đọc, tách role read-only và credential indexer riêng để giảm quyền của runtime search service.
+The role above has no cluster privileges to create indices, edit mappings, change cluster settings, or administer users. Index and alias creation belong to deployment jobs running with separate credentials. If the API is read-only, separate a read-only role and dedicated indexer credentials to further minimize runtime search service privileges.
 
-### 11.2. Tenant isolation và defense in depth
+### 11.2. Tenant Isolation and Defense in Depth
 
-Tenant filter trong ứng dụng phải luôn được tạo từ principal. Kiểm thử bắt buộc gồm ít nhất hai tenant và xác nhận tenant A không thể đọc document tenant B.
+Application tenant filters must always be constructed from the verified principal. Mandatory testing must include at least two tenants and verify tenant A cannot read tenant B's documents.
 
-Nếu yêu cầu cô lập tenant cần được cưỡng chế thêm ở Elasticsearch, có thể thiết kế Document-Level Security (DLS) với principal hoặc API key có query giới hạn tenant, hoặc tách index theo tenant. DLS gắn với danh tính Elasticsearch được xác thực; JWT của người dùng cuối không tự động được chuyển thành DLS context khi toàn bộ request dùng chung một service credential. Cần thiết kế ánh xạ danh tính rõ ràng trước khi dựa vào DLS.
+If tenant isolation must also be enforced directly inside Elasticsearch, consider Document-Level Security (DLS) with per-tenant principals or restricted API keys, or tenant-separated indices. DLS attaches to the authenticated Elasticsearch identity; an end user's JWT is not automatically propagated into DLS context when all requests share a single service credential. Design an explicit identity mapping before relying on DLS.
 
-## 12. Index dữ liệu và bulk import
+## 12. Indexing Data and Bulk Import
 
-Tạo `ProductIndexer.java`:
+Create `ProductIndexer.java`:
 
 ```java
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
@@ -830,9 +830,9 @@ public class ProductIndexer {
 }
 ```
 
-`tenantId` khi index phải đến từ catalog event hoặc nguồn dữ liệu đã được xác thực. Không lấy tenant từ tham số không tin cậy của endpoint công khai. ID document nên ổn định theo khóa sản phẩm trong tenant, ví dụ `tenantId:productId`, hoặc dùng một ID duy nhất đã được source of truth cấp.
+`tenantId` during indexing must originate from catalog events or a trusted source of truth. Never take tenant from untrusted public endpoint parameters. Document IDs should be deterministic based on the product's key within the tenant, such as `tenantId:productId`, or use a unique ID issued by the source of truth.
 
-Với batch import, dùng Bulk API thay vì gửi từng request riêng lẻ. Ví dụ REST Bulk NDJSON:
+For batch imports, use the Bulk API rather than sending individual requests. REST Bulk NDJSON example:
 
 ```http
 POST /products-write/_bulk
@@ -844,21 +844,21 @@ Content-Type: application/x-ndjson
 { "tenant_id": "tenant-b", "name": "Studio Microphone", "description": "USB condenser microphone", "category": "audio", "brand": "soundlab", "price_cents": 890000, "active": true, "updated_at": "2026-11-29T08:10:00Z" }
 ```
 
-Bulk request dùng newline-delimited JSON và phải kết thúc bằng newline. Response có `errors` và kết quả riêng cho từng item. HTTP 200 không có nghĩa mọi item đều thành công; hãy kiểm tra từng item và lưu lại ID lỗi để retry hoặc điều tra.
+Bulk requests use newline-delimited JSON and must end with a newline. The response contains `errors` and per-item results. HTTP 200 does not mean every item succeeded; inspect each item and record failed IDs for retry or investigation.
 
-ID ổn định giúp thao tác index có thể chạy lại mà không tạo document trùng. Tuy nhiên, update bằng script tăng counter hoặc append dữ liệu vẫn có thể không idempotent. Với import bất đồng bộ, lưu checkpoint và chỉ retry item phù hợp.
+Deterministic IDs allow indexing operations to be retried without creating duplicate documents. However, scripted updates that increment counters or append data may remain non-idempotent. For asynchronous imports, store checkpoints and retry only eligible items.
 
-Sau khi seed fixture cho lab, refresh một lần:
+After seeding fixtures in the lab, refresh once:
 
 ```http
 POST /products-v1/_refresh
 ```
 
-Trong production, không force refresh sau mỗi document. Dùng refresh interval mặc định hoặc `refresh=wait_for` tại đúng ranh giới nghiệp vụ cần read-after-write. Refresh tạo segment searchable nhưng làm tăng chi phí indexing và merge nếu gọi quá thường xuyên.
+In production, never force a refresh after every document. Use the default refresh interval or `refresh=wait_for` only at explicit business boundaries requiring read-after-write. Refreshing makes segments searchable, but increases indexing and merge overhead if triggered too frequently.
 
-## 13. Gọi API tìm kiếm
+## 13. Calling the Search API
 
-Ví dụ request:
+Example request:
 
 ```bash
 curl -G 'http://localhost:8080/api/v1/products' \
@@ -871,7 +871,7 @@ curl -G 'http://localhost:8080/api/v1/products' \
   --data-urlencode 'size=20'
 ```
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -889,11 +889,11 @@ Ví dụ response:
 }
 ```
 
-Response không trả `tenant_id`, thông tin credential, raw Elasticsearch response hoặc query DSL nội bộ. Nếu cần hiển thị giá theo đơn vị tiền, chuyển `priceCents` sang định dạng tiền ở tầng API/presentation.
+The response does not return `tenant_id`, credentials, raw Elasticsearch responses, or internal Query DSL. If display formatting is needed, convert `priceCents` to currency formatting at the API/presentation layer.
 
-## 14. Chuẩn hóa lỗi API
+## 14. Standardizing API Errors
 
-Không trả nguyên văn exception Elasticsearch cho client. Lỗi mapping, shard, index hoặc transport có thể chứa thông tin nội bộ và không phải hợp đồng HTTP.
+Never return verbatim Elasticsearch exceptions to clients. Mapping, shard, index, or transport errors can expose internal details and violate the HTTP API contract.
 
 ```java
 import org.springframework.dao.DataAccessException;
@@ -937,29 +937,29 @@ public class ApiExceptionHandler {
 }
 ```
 
-Trong ứng dụng thực tế, ghi exception cùng trace ID ở server log và phân loại lỗi theo nguyên nhân. Không chuyển lỗi mapping hoặc authorization thành retry vô hạn. Với 429 hoặc lỗi mạng tạm thời, retry có giới hạn và backoff ở tầng phù hợp; với lỗi validation, query sai hoặc 401/403, trả lỗi ngay.
+In a real application, log the exception alongside the trace ID on the server and classify errors by root cause. Never turn mapping or authorization errors into infinite retries. For 429 or transient network errors, apply bounded retries with backoff at the appropriate layer; for validation, malformed query, or 401/403 errors, fail immediately.
 
-## 15. Quan sát bằng metrics, traces và logs
+## 15. Observability with Metrics, Traces, and Logs
 
-Một dịch vụ tìm kiếm cần quan sát cả hành vi API lẫn trạng thái Elasticsearch. Ba tín hiệu bổ trợ cho nhau:
+A search service requires observing both API behavior and Elasticsearch cluster state. Three signals complement each other:
 
-| Tín hiệu | Câu hỏi cần trả lời | Ví dụ |
+| Signal | Question Answered | Examples |
 |---|---|---|
-| Metrics | Vấn đề xảy ra bao nhiêu lần và kéo dài bao lâu? | QPS, p95 latency, timeout, 429, error rate |
-| Traces | Request chậm ở bước nào? | Gateway → controller → search service → Elasticsearch client |
-| Logs | Điều gì đã xảy ra trong một request cụ thể? | trace ID, operation, index alias, error category |
+| Metrics | How often does an issue occur and how long does it take? | QPS, p95 latency, timeouts, 429s, error rate |
+| Traces | Which step in a request is slow? | Gateway → controller → search service → Elasticsearch client |
+| Logs | What happened during a specific request? | trace ID, operation, index alias, error category |
 
-Spring Boot dùng Micrometer Observation để kết hợp metrics và traces. Observation `catalog.search` trong service đã ghi nhận loại query ở low-cardinality tag. Không thêm `tenant_id`, product ID, raw query text, token hoặc API key làm metric tag; các giá trị có cardinality cao làm nổ số time series và có thể lộ dữ liệu.
+Spring Boot uses Micrometer Observation to unify metrics and traces. The `catalog.search` observation in the service already records query mode as a low-cardinality tag. Never add `tenant_id`, product IDs, raw query text, tokens, or API keys as metric tags; high-cardinality values explode time-series counts and can leak sensitive data.
 
-### 15.1. Prometheus metrics
+### 15.1. Prometheus Metrics
 
-Đã thêm `micrometer-registry-prometheus` và expose endpoint:
+`micrometer-registry-prometheus` is included and exposes the endpoint:
 
 ```http
 GET /actuator/prometheus
 ```
 
-Prometheus scrape config tối thiểu:
+Minimal Prometheus scrape configuration:
 
 ```yaml
 scrape_configs:
@@ -969,43 +969,43 @@ scrape_configs:
       - targets: ["catalog-search:8080"]
 ```
 
-Theo dõi các metric nhóm:
+Monitor these metric groups:
 
-- `http.server.requests`: request count, status và latency.
-- JVM heap, GC pause, thread count và process CPU.
-- Connection pool và HTTP client request latency.
-- Observation của `catalog.search`: thời gian xử lý và outcome.
-- Elasticsearch: search/indexing latency, indexing pressure, thread pool queue/rejections, circuit breaker, shard failures và cluster health.
+- `http.server.requests`: request count, status, and latency.
+- JVM heap, GC pauses, thread counts, and process CPU.
+- Connection pool and HTTP client request latency.
+- `catalog.search` observation: processing duration and outcome.
+- Elasticsearch: search/indexing latency, indexing pressure, thread pool queues/rejections, circuit breakers, shard failures, and cluster health.
 
-Tên metric xuất ra Prometheus có thể được chuẩn hóa theo registry. Dùng endpoint `/actuator/metrics` để khám phá meter name trong ứng dụng trước khi viết dashboard.
+Metric names exported to Prometheus may be normalized by the registry. Use `/actuator/metrics` to inspect exact meter names in the application before writing dashboards.
 
-### 15.2. OpenTelemetry tracing
+### 15.2. OpenTelemetry Tracing
 
-`spring-boot-starter-opentelemetry` cùng cấu hình OTLP cho phép xuất trace sang collector. Chọn sampling probability phù hợp với lưu lượng; production thường không cần lấy mẫu 100% request thành công.
+`spring-boot-starter-opentelemetry` together with OTLP configuration exports traces to a collector. Choose a sampling probability suitable for traffic volume; production typically does not need 100% sampling of successful requests.
 
-Trace hữu ích nên cho biết:
+Useful traces should show:
 
-1. Request vào gateway và thời gian xác thực JWT.
-2. Controller nhận và validate query.
-3. Search service xây query và thêm tenant filter.
-4. Elasticsearch client thực hiện request.
-5. Kết quả được map thành response và trả về client.
+1. Request arrival at the gateway and JWT verification time.
+2. Controller receiving and validating the query.
+3. Search service constructing the query and adding the tenant filter.
+4. Elasticsearch client executing the request.
+5. Results mapped into the response and returned to the client.
 
-Spring Data hoặc HTTP client có thể đã tạo observation. Tránh thêm annotation hoặc instrumentation trùng lên cùng một method nếu sẽ tạo hai span/metric giống nhau. Dùng một observation nghiệp vụ ở ranh giới search service và giữ instrumentation framework cho HTTP/client.
+Spring Data or the HTTP client may already emit observations. Avoid adding duplicate annotations or instrumentation onto the same method if doing so creates redundant spans/metrics. Keep one business observation at the search service boundary and rely on framework instrumentation for HTTP/client calls.
 
-### 15.3. Logs và correlation
+### 15.3. Logs and Correlation
 
-Log có thể ghi:
+Logs can record:
 
 ```text
 event=catalog.search.completed trace_id=... span_id=... query_mode=text result_count=12 duration_ms=42 outcome=success
 ```
 
-Không log access token, password, API key, raw request body hoặc dữ liệu tenant nhạy cảm. Nếu cần đối chiếu tenant, dùng identifier đã được kiểm soát trong log access riêng hoặc hash có chính sách rõ ràng; không đưa tenant ID vào metric label.
+Never log access tokens, passwords, API keys, raw request bodies, or sensitive tenant data. If tenant correlation is needed, use a controlled identifier in a separate audit log or a policy-compliant hash; never place tenant IDs in metric labels.
 
-## 16. Health check và runbook
+## 16. Health Checks and Runbook
 
-Actuator health endpoint:
+Actuator health endpoints:
 
 ```http
 GET /actuator/health
@@ -1013,19 +1013,19 @@ GET /actuator/health/readiness
 GET /actuator/health/liveness
 ```
 
-Readiness phản ánh ứng dụng có thể nhận traffic. Liveness phản ánh process còn sống. Không biến lỗi Elasticsearch tạm thời thành liveness failure khiến orchestrator restart hàng loạt instance. Nếu search dependency không sẵn sàng, readiness có thể chuyển trạng thái theo chính sách phục vụ của hệ thống; liveness vẫn nên phản ánh sức khỏe process.
+Readiness reflects whether the application can accept traffic. Liveness reflects whether the process is alive. Do not convert transient Elasticsearch errors into liveness failures that trigger orchestrator restart storms across instances. If the search dependency is unavailable, readiness can reflect degraded status per system policy, while liveness should still reflect process health.
 
-Khi API chậm hoặc lỗi, kiểm tra theo thứ tự:
+When the API slows down or errors, investigate in this order:
 
-1. HTTP error rate và p95/p99 của `/api/v1/products`.
-2. Trace để xác định thời gian nằm ở JWT validation, application logic hay Elasticsearch call.
-3. Elasticsearch cluster health và trạng thái shard.
-4. Node CPU, JVM heap, GC, disk watermark và indexing/search thread pool.
-5. Search rejection, 429, circuit breaker và query latency.
-6. Mapping/alias hiện tại, shard failure và refresh backlog nếu có.
-7. Kiểm tra query shape, page size, sort và aggregation có bị mở rộng ngoài dự kiến không.
+1. HTTP error rate and p95/p99 latency of `/api/v1/products`.
+2. Traces to determine whether time is spent in JWT validation, application logic, or the Elasticsearch call.
+3. Elasticsearch cluster health and shard status.
+4. Node CPU, JVM heap, GC, disk watermarks, and indexing/search thread pools.
+5. Search rejections, 429 responses, circuit breakers, and query latency.
+6. Current mappings/aliases, shard failures, and any refresh backlog.
+7. Whether query shape, page size, sort, or aggregations expanded unexpectedly.
 
-REST API kiểm tra cluster và node:
+REST APIs to inspect cluster and nodes:
 
 ```http
 GET /_cluster/health
@@ -1035,13 +1035,13 @@ GET /_nodes/stats/jvm,process,fs,thread_pool,breaker
 GET /products-read/_stats/search,indexing,refresh,merge
 ```
 
-Các endpoint quản trị này cần quyền vận hành riêng; không expose chúng qua public application API.
+These administrative endpoints require dedicated operational privileges; never expose them through the public application API.
 
-## 17. Kiểm thử tích hợp và tenant isolation
+## 17. Integration Testing and Tenant Isolation
 
-Dùng Testcontainers để test trên Elasticsearch thật. Với Elasticsearch 8+, container bật security và HTTPS theo mặc định. Spring Boot hỗ trợ `@ServiceConnection` và `@Ssl` để tạo connection details và cấu hình trust certificate cho client test.
+Use Testcontainers to test against real Elasticsearch. Starting with Elasticsearch 8+, containers enable security and HTTPS by default. Spring Boot supports `@ServiceConnection` and `@Ssl` to supply connection details and configure client certificate trust for tests.
 
-Ví dụ skeleton integration test:
+Integration test skeleton example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1108,38 +1108,38 @@ class ProductSearchIntegrationTest {
 }
 ```
 
-Đây là skeleton tập trung vào tenant isolation. Test fixture cần tạo `products-v1` với mapping và aliases trước khi gọi `save`. Khi Spring TestContext cache được sử dụng ở nhiều class, quản lý container lifecycle nhất quán; tránh để một static JUnit container bị dừng trong khi ApplicationContext còn được cache và tái sử dụng.
+This skeleton focuses on tenant isolation. Test fixtures must create `products-v1` with its mapping and aliases before calling `save`. When Spring TestContext caching is shared across multiple classes, manage container lifecycle consistently; avoid stopping a static JUnit container while an ApplicationContext remains cached and reused.
 
-### 17.1. Các test bắt buộc khác
+### 17.1. Other Required Tests
 
-| Test | Cách kiểm tra |
+| Test | How to Verify |
 |---|---|
-| Mapping | Đọc mapping và xác nhận field type, normalizer và `dynamic: strict` |
-| Full-text | Seed tên/mô tả có token phân biệt và kiểm tra ID trả về |
-| Filter | Kiểm tra category, brand, active và khoảng giá biên |
-| Sort allowlist | Sort hợp lệ được chấp nhận; giá trị khác trả HTTP 400 |
-| Page size | `size=51` bị từ chối; giá trị bỏ trống dùng default |
-| Tenant isolation | Token tenant A không thấy document tenant B |
-| Missing tenant claim | Request bị từ chối, không chạy query rộng |
-| Refresh | Write có thể thành công trước khi search thấy document; refresh làm test nhìn thấy dữ liệu |
-| Bulk partial failure | Kiểm tra item thành công và item lỗi riêng biệt |
-| Dependency outage | API trả lỗi đã chuẩn hóa và ghi trace/log tương ứng |
+| Mapping | Inspect mapping and verify field types, normalizer, and `dynamic: strict` |
+| Full-text | Seed names/descriptions with distinct tokens and verify returned IDs |
+| Filters | Check category, brand, active, and boundary price ranges |
+| Sort allowlist | Valid sorts accepted; unsupported values return HTTP 400 |
+| Page size | `size=51` rejected; omitted value uses default |
+| Tenant isolation | Tenant A token cannot see tenant B documents |
+| Missing tenant claim | Request rejected without running a broad query |
+| Refresh | Writes can succeed before search sees documents; refresh makes data visible in tests |
+| Bulk partial failure | Verify successful and failed items are handled independently |
+| Dependency outage | API returns standardized error and emits matching traces/logs |
 
-## 18. Triển khai và thay index version
+## 18. Deployment and Index Version Swaps
 
-Khi mapping cần thay đổi không tương thích, tạo index mới thay vì cố sửa kiểu field đã tồn tại.
+When mappings require incompatible changes, create a new index rather than attempting to alter existing field types.
 
-Quy trình cutover:
+Cutover workflow:
 
-1. Tạo `products-v2` với mapping/settings mới.
-2. Reindex hoặc phát lại dữ liệu từ source of truth vào v2.
-3. So sánh document count, sample ID, tenant distribution và kết quả query quan trọng.
-4. Chạy integration/smoke test trên v2.
-5. Chuyển `products-read` và `products-write` sang v2 bằng một `_aliases` request.
-6. Theo dõi latency, error rate và kết quả tìm kiếm sau cutover.
-7. Giữ v1 trong khoảng rollback đã định trước rồi mới xóa theo retention policy.
+1. Create `products-v2` with new mappings/settings.
+2. Reindex or replay data from the source of truth into v2.
+3. Compare document counts, sample IDs, tenant distributions, and key query results.
+4. Run integration/smoke tests against v2.
+5. Switch `products-read` and `products-write` to v2 in a single `_aliases` request.
+6. Monitor latency, error rates, and search results after cutover.
+7. Retain v1 for the planned rollback window before deleting per retention policy.
 
-Ví dụ alias cutover:
+Alias cutover example:
 
 ```http
 POST /_aliases
@@ -1153,117 +1153,117 @@ POST /_aliases
 }
 ```
 
-Alias update là một thao tác cluster-state nguyên tử đối với nhóm action trong request. Nếu đang ingest trong thời điểm cutover, hãy dừng hoặc đồng bộ producer/checkpoint để tránh event đến sai index. Với hệ thống có yêu cầu zero-downtime cao, cần chiến lược dual-write hoặc replay event rõ ràng và cơ chế đối soát trước khi chuyển alias.
+An alias update is an atomic cluster-state operation across all actions in the request. If ingestion is active during cutover, pause or synchronize producers/checkpoints so events do not land in the wrong index. Systems with strict zero-downtime needs require a clear dual-write or event-replay strategy and reconciliation before switching aliases.
 
-## 19. Tối ưu và giới hạn production
+## 19. Optimization and Production Limits
 
-Không tăng tài nguyên cluster để bù cho query không được kiểm soát. Bắt đầu bằng giới hạn API và đo workload:
+Do not throw cluster hardware at unconstrained queries. Start with API guardrails and workload measurement:
 
-- Giới hạn query text, số filter và page size.
-- Chỉ cho phép sort theo field đã index và có doc values phù hợp.
-- Dùng `filter` cho điều kiện chính xác, `must` cho full-text cần score.
-- Tránh wildcard/prefix ở đầu chuỗi và regexp rộng nếu không có yêu cầu rõ ràng.
-- Dùng `search_after` + PIT cho phân trang sâu hoặc export lớn.
-- Giới hạn aggregation bucket và kích thước response.
-- Dùng bulk batch có giới hạn theo số operation và byte; theo dõi item failure.
-- Đặt connect/socket timeout, request deadline và concurrency limit ở ứng dụng.
-- Retry 429 hoặc lỗi mạng tạm thời với exponential backoff và jitter; không retry lỗi mapping/authentication.
-- Theo dõi shard count, heap, disk, indexing pressure, circuit breaker và thread pool rejection.
+- Bound query text length, filter counts, and page sizes.
+- Permit sorting only on indexed fields with appropriate doc values.
+- Use `filter` for exact predicates and `must` for scored full-text clauses.
+- Avoid leading wildcards/prefixes and broad regexes without explicit justification.
+- Use `search_after` + PIT for deep pagination or large exports.
+- Bound aggregation bucket sizes and response payloads.
+- Bound bulk batches by operation count and byte size; track per-item failures.
+- Set connect/socket timeouts, request deadlines, and concurrency limits in the application.
+- Retry 429s or transient network errors with exponential backoff and jitter; never retry mapping or authentication errors.
+- Monitor shard counts, heap, disk, indexing pressure, circuit breakers, and thread pool rejections.
 
-Không đưa `tenant_id`, raw query, product ID hoặc access token thành metric label. Dùng low-cardinality tags như `search.mode`, `outcome` và `sort.type`.
+Never place `tenant_id`, raw queries, product IDs, or access tokens into metric labels. Use low-cardinality tags such as `search.mode`, `outcome`, and `sort.type`.
 
-## 20. Kịch bản sự cố và cách xử lý
+## 20. Incident Scenarios and Remediation
 
-| Triệu chứng | Kiểm tra | Hành động |
+| Symptom | Check | Action |
 |---|---|---|
-| API trả 401 | Issuer, chữ ký, exp, audience và JWK availability | Sửa cấu hình identity provider; không bỏ xác thực để workaround |
-| API trả 403 | Scope/authority và tenant claim | Xác minh quyền của principal; không cho client truyền tenant khác |
-| Elasticsearch trả 401/403 | Service username/password và index privileges | Rotate secret hoặc cập nhật role tối thiểu |
-| Search trả rỗng ngay sau index | Refresh visibility và alias đích | Kiểm tra write alias, refresh interval và fixture |
-| Mapping exception | Field type, `dynamic: strict`, payload upstream | Sửa contract hoặc mapping migration; không mở dynamic mapping tùy tiện |
-| 429/rejection | Thread pool, indexing pressure, concurrency | Giảm tốc độ producer, giới hạn concurrency, backoff |
-| p95 tăng | Trace, query shape, shard count, node stats | Xác định thời gian tại app hay Elasticsearch rồi tối ưu đúng tầng |
-| Cluster yellow | Replica allocation và số node | Kiểm tra allocation; yellow trên node đơn có thể là dự kiến |
-| Cluster red | Primary shard unassigned | Kiểm tra allocation explain, disk và node failure; ưu tiên phục hồi shard |
-| Trace không xuất hiện | OTLP endpoint, collector, sampling và exporter logs | Kiểm tra cấu hình exporter và context propagation |
-| Prometheus không scrape được | Endpoint exposure, network và security rule | Mở endpoint đúng network và cấp quyền monitoring |
+| API returns 401 | Issuer, signature, exp, audience, and JWK availability | Fix identity provider configuration; never disable auth as a workaround |
+| API returns 403 | Scope/authority and tenant claim | Verify principal permissions; never let clients pass another tenant |
+| Elasticsearch returns 401/403 | Service username/password and index privileges | Rotate secret or update least-privilege role |
+| Search returns empty right after indexing | Refresh visibility and target alias | Check write alias, refresh interval, and fixtures |
+| Mapping exception | Field types, `dynamic: strict`, upstream payload | Fix upstream contract or perform mapping migration; never relax dynamic mapping carelessly |
+| 429/rejections | Thread pools, indexing pressure, concurrency | Throttle producers, cap concurrency, apply backoff |
+| Rising p95 | Traces, query shape, shard count, node stats | Isolate time in app vs. Elasticsearch and optimize the right layer |
+| Yellow cluster | Replica allocation and node count | Check allocation; yellow on a single node may be expected |
+| Red cluster | Unassigned primary shard | Run allocation explain, check disk and node failures; prioritize shard recovery |
+| Missing traces | OTLP endpoint, collector, sampling, and exporter logs | Check exporter config and context propagation |
+| Prometheus cannot scrape | Endpoint exposure, network, and security rules | Expose endpoint on internal network and grant monitoring scope |
 
-## 21. Bài thực hành tổng hợp
+## 21. Capstone Practice Lab
 
-Hoàn thiện dịch vụ catalog search bằng các nhiệm vụ sau:
+Complete the catalog search service through these tasks:
 
-1. Tạo project Spring Boot theo dependency ở mục 4.
-2. Khởi chạy Elasticsearch local và kiểm tra cluster health.
-3. Tạo `products-v1`, mapping `dynamic: strict` và hai alias.
-4. Index ít nhất sáu sản phẩm thuộc hai tenant bằng Bulk API.
-5. Tạo service role chỉ có quyền đọc `products-read` và ghi `products-write`.
-6. Cấu hình JWT resource server và claim `tenant_id`.
-7. Implement controller, DTO validation và tenant resolver.
-8. Implement full-text query, category/brand/price filter và sort allowlist.
-9. Kiểm tra tenant A không thể tìm thấy document tenant B.
-10. Kiểm tra page size và query text vượt giới hạn bị từ chối.
-11. Seed dữ liệu, refresh index một lần và so sánh kết quả search trước/sau refresh.
-12. Thêm integration test với Testcontainers và `@ServiceConnection`/`@Ssl`.
-13. Expose health/readiness và Prometheus metrics.
-14. Gửi trace qua OTLP collector và kiểm tra span của request search.
-15. Mô phỏng Elasticsearch unavailable và xác minh API trả lỗi 503 đã chuẩn hóa.
-16. Tạo `products-v2`, reindex dữ liệu, xác minh kết quả rồi cutover alias.
-17. Viết runbook cho 401/403, 429, yellow/red cluster, latency tăng và search rỗng.
+1. Create the Spring Boot project using the dependencies in Section 4.
+2. Start local Elasticsearch and verify cluster health.
+3. Create `products-v1` with `dynamic: strict` mapping and both aliases.
+4. Index at least six products across two tenants using the Bulk API.
+5. Create a service role authorized only to read `products-read` and write `products-write`.
+6. Configure the JWT resource server and `tenant_id` claim.
+7. Implement controller, DTO validation, and tenant resolver.
+8. Implement full-text search, category/brand/price filters, and sort allowlisting.
+9. Verify tenant A cannot discover tenant B's documents.
+10. Verify oversized page sizes and query strings are rejected.
+11. Seed data, refresh the index once, and compare search results before/after refresh.
+12. Add an integration test with Testcontainers and `@ServiceConnection`/`@Ssl`.
+13. Expose health/readiness and Prometheus metrics.
+14. Send traces through an OTLP collector and inspect spans for a search request.
+15. Simulate Elasticsearch unavailability and verify the API returns standardized 503 errors.
+16. Create `products-v2`, reindex data, verify results, and cut over aliases.
+17. Write a runbook for 401/403, 429, yellow/red cluster, elevated latency, and empty search results.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao API không nhận `tenant_id` từ query parameter?
-2. `tenant_id` nên nằm trong `filter` hay `must`, và vì sao?
-3. Khi nào dùng `text`, `keyword` và multi-field?
-4. Vì sao `dynamic: strict` phù hợp với index có contract rõ ràng?
-5. Read alias và write alias giải quyết vấn đề gì?
-6. Tại sao runtime API không nên có cluster privilege `manage`?
-7. API key/service user của Elasticsearch khác JWT người dùng cuối như thế nào?
-8. Vì sao DLS không tự nhận tenant claim trong JWT nếu mọi request dùng chung một service credential?
-9. Vì sao phải allowlist sort field và page size?
-10. Bulk response HTTP 200 có đảm bảo mọi item thành công không?
-11. Khi nào nên dùng `refresh=wait_for` thay vì `refresh=true`?
-12. Vì sao deep pagination nên dùng PIT và `search_after`?
-13. Metrics tag nào có nguy cơ tạo cardinality quá cao?
-14. Trace giúp phân biệt latency ở gateway, ứng dụng và Elasticsearch như thế nào?
-15. Vì sao liveness probe không nên restart app chỉ vì Elasticsearch tạm thời unavailable?
-16. Quy trình alias cutover cần những bước đối soát nào?
-17. Khi gặp 429, vì sao giảm concurrency và backoff có thể hiệu quả hơn tăng số retry ngay lập tức?
-18. Những chỉ số nào cần xem khi search p95 tăng nhưng HTTP request rate không đổi?
+1. Why does the API not accept `tenant_id` from a query parameter?
+2. Should `tenant_id` sit inside `filter` or `must`, and why?
+3. When should you use `text`, `keyword`, and multi-fields?
+4. Why does `dynamic: strict` fit indices with strict contracts?
+5. What problem do read and write aliases solve?
+6. Why should a runtime API never hold cluster privilege `manage`?
+7. How does an Elasticsearch API key/service user differ from an end user's JWT?
+8. Why does DLS not automatically inherit a JWT's tenant claim when all requests share one service credential?
+9. Why must sort fields and page sizes be allowlisted?
+10. Does a Bulk HTTP 200 response guarantee every item succeeded?
+11. When should you use `refresh=wait_for` instead of `refresh=true`?
+12. Why should deep pagination use PIT and `search_after`?
+13. Which metric tags risk causing extreme cardinality?
+14. How do traces distinguish latency at the gateway, application, and Elasticsearch?
+15. Why should a liveness probe not restart the app merely because Elasticsearch is temporarily unavailable?
+16. Which reconciliation checks are required during alias cutover?
+17. When hitting 429 errors, why can reducing concurrency with backoff work better than immediately raising retry counts?
+18. Which indicators should you inspect when search p95 climbs while HTTP request rate stays flat?
 
-## 22. Checklist trước khi đưa lên production
+## 22. Pre-Production Checklist
 
-- [ ] Elasticsearch endpoint dùng HTTPS và CA được trust đúng cách.
-- [ ] Credential nằm trong secret manager, có rotation và không xuất hiện trong log.
-- [ ] Elasticsearch role chỉ có quyền cần thiết trên alias dữ liệu.
-- [ ] JWT validation kiểm tra issuer, chữ ký, thời hạn và audience.
-- [ ] Tenant filter được lấy từ principal và luôn có trong query.
-- [ ] Test xác nhận tenant isolation và thiếu tenant claim bị từ chối.
-- [ ] Mapping và index migration được quản lý bằng deployment job.
-- [ ] API có giới hạn query length, page size, sort và filter.
-- [ ] Timeout, retry, backoff và concurrency có giới hạn.
-- [ ] Bulk item failures được đối soát và có checkpoint.
-- [ ] Health/readiness không tạo restart storm khi dependency lỗi tạm thời.
-- [ ] Metrics không chứa dữ liệu có cardinality cao hoặc thông tin nhạy cảm.
-- [ ] Trace được export và có sampling policy phù hợp.
-- [ ] Dashboard có HTTP p95/p99, 4xx/5xx, 429, JVM, heap, GC và Elasticsearch rejection.
-- [ ] Có runbook cho cluster yellow/red, disk watermark, breaker và alias rollback.
-- [ ] Có kế hoạch snapshot/restore và kiểm thử khôi phục.
+- [ ] Elasticsearch endpoint uses HTTPS with proper CA trust.
+- [ ] Credentials live in a secret manager, rotate regularly, and never appear in logs.
+- [ ] Elasticsearch role grants only necessary privileges on data aliases.
+- [ ] JWT validation checks issuer, signature, expiration, and audience.
+- [ ] Tenant filter comes from the principal and is always present in queries.
+- [ ] Tests confirm tenant isolation and rejection of missing tenant claims.
+- [ ] Mappings and index migrations are managed by deployment jobs.
+- [ ] API enforces bounds on query length, page size, sorting, and filters.
+- [ ] Timeouts, retries, backoff, and concurrency are bounded.
+- [ ] Bulk item failures are reconciled with checkpoints.
+- [ ] Health/readiness probes avoid restart storms on transient dependency outages.
+- [ ] Metrics contain no high-cardinality labels or sensitive data.
+- [ ] Traces are exported with an appropriate sampling policy.
+- [ ] Dashboards monitor HTTP p95/p99, 4xx/5xx, 429, JVM, heap, GC, and Elasticsearch rejections.
+- [ ] Runbooks exist for yellow/red clusters, disk watermarks, breakers, and alias rollback.
+- [ ] Snapshot/restore plan exists and recovery has been tested.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [Spring Data Elasticsearch — Version Compatibility](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/versions.html) — release train và phiên bản Elasticsearch/Spring Framework tương ứng.
-- [Spring Boot 4.1 — Developing Your First Application](https://docs.spring.io/spring-boot/4.1/tutorial/first-application/index.html) — starter WebMVC và cấu trúc ứng dụng Boot 4.1.
-- [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html) — Elasticsearch auto-configuration, client và Spring Data integration.
-- [Spring Data Elasticsearch — Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/6.2/elasticsearch/template.html) — IndexOperations, DocumentOperations, SearchOperations và template.
-- [Spring Data Elasticsearch — Client Configuration](https://docs.spring.io/spring-data/elasticsearch/reference/6.2/elasticsearch/clients.html) — TLS, timeout, authentication và client configuration.
-- [Spring Boot — OAuth2 Resource Server](https://docs.spring.io/spring-boot/reference/security/oauth2.html) — cấu hình JWT resource server.
-- [Elasticsearch — Mapping](https://www.elastic.co/docs/manage-data/data-store/mapping) — field types, explicit mapping và dynamic mapping.
-- [Elasticsearch — Index aliases](https://www.elastic.co/docs/manage-data/data-store/aliases) — read/write alias và cutover.
-- [Elasticsearch — Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk) — bulk indexing và item-level response.
-- [Elasticsearch — Security privileges](https://www.elastic.co/docs/reference/elasticsearch/security-privileges) — cluster và index privileges.
-- [Elasticsearch — Create API key](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-create-api-key) — tạo API key và role descriptors.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — Micrometer Observation và OpenTelemetry.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — Actuator metrics và Prometheus registry.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html) — Micrometer Tracing, OTLP và trace propagation.
-- [Testcontainers — Elasticsearch Module](https://java.testcontainers.org/modules/elasticsearch/) — Elasticsearch container, HTTPS và authentication.
+- [Spring Data Elasticsearch — Version Compatibility](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/versions.html) — release trains and matching Elasticsearch/Spring Framework versions.
+- [Spring Boot 4.1 — Developing Your First Application](https://docs.spring.io/spring-boot/4.1/tutorial/first-application/index.html) — WebMVC starter and Boot 4.1 application layout.
+- [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html) — Elasticsearch auto-configuration, clients, and Spring Data integration.
+- [Spring Data Elasticsearch — Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/6.2/elasticsearch/template.html) — IndexOperations, DocumentOperations, SearchOperations, and templates.
+- [Spring Data Elasticsearch — Client Configuration](https://docs.spring.io/spring-data/elasticsearch/reference/6.2/elasticsearch/clients.html) — TLS, timeouts, authentication, and client settings.
+- [Spring Boot — OAuth2 Resource Server](https://docs.spring.io/spring-boot/reference/security/oauth2.html) — configuring JWT resource servers.
+- [Elasticsearch — Mapping](https://www.elastic.co/docs/manage-data/data-store/mapping) — field types, explicit mapping, and dynamic mapping.
+- [Elasticsearch — Index aliases](https://www.elastic.co/docs/manage-data/data-store/aliases) — read/write aliases and cutover.
+- [Elasticsearch — Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk) — bulk indexing and per-item responses.
+- [Elasticsearch — Security privileges](https://www.elastic.co/docs/reference/elasticsearch/security-privileges) — cluster and index privileges.
+- [Elasticsearch — Create API key](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-create-api-key) — creating API keys and role descriptors.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — Micrometer Observation and OpenTelemetry.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — Actuator metrics and Prometheus registry.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html) — Micrometer Tracing, OTLP, and trace propagation.
+- [Testcontainers — Elasticsearch Module](https://java.testcontainers.org/modules/elasticsearch/) — Elasticsearch container, HTTPS, and authentication.

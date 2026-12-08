@@ -1,135 +1,135 @@
-# Giới hạn tốc độ và áp lực ngược khi bên nhận chậm trong Microservices
+# Rate Limiting and Backpressure When Receivers Are Slow in Microservices
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Giao tiếp bất đồng bộ giúp producer gửi công việc mà không phải chờ consumer hoàn tất từng tác vụ. Queue, topic và message broker có thể hấp thụ một phần tải đột biến; tuy nhiên **message đã được nhận vào hàng đợi không đồng nghĩa bên nhận có đủ năng lực xử lý**. Khi producer tạo công việc nhanh hơn tốc độ consumer hoàn thành, backlog tăng, dữ liệu cũ đi, bộ nhớ hoặc dung lượng broker có thể cạn, số lần retry có thể bùng nổ và nghiệp vụ không hoàn tất đúng hạn.
+Asynchronous communication lets producers dispatch work without waiting for consumers to finish every task. Queues, topics, and message brokers absorb short traffic spikes; however, **accepting a message into a queue does not mean receivers have enough capacity to process it**. When producers generate work faster than consumers finish, backlogs grow, data turns stale, broker memory or storage can exhaust, retries can surge, and business tasks miss deadlines.
 
-Bài học làm rõ hai cơ chế có quan hệ chặt chẽ nhưng khác nhau:
+This lesson clarifies two closely related yet distinct mechanisms:
 
-- **Giới hạn tốc độ (rate limiting):** Quy định hoặc điều tiết lượng yêu cầu/message được chấp nhận, gửi hoặc xử lý trong một khoảng thời gian; ví dụ 500 request/giây cho một API hoặc 200 message/giây tới một dependency.
-- **Áp lực ngược (backpressure):** Cơ chế để bên nhận hoặc tầng trung gian báo cho phía trước rằng năng lực tiêu thụ đã chạm giới hạn, từ đó **làm chậm, tạm dừng, trì hoãn hoặc từ chối** việc tạo/thêm công việc thay vì chất đống không giới hạn.
+- **Rate limiting:** Setting or throttling the volume of requests/messages accepted, sent, or processed per unit time; e.g., 500 requests/second on an API or 200 messages/second to a dependency.
+- **Backpressure:** A mechanism allowing receivers or intermediate layers to signal upstream that consumption capacity hit its limit, thereby **slowing, pausing, deferring, or rejecting** new work creation rather than piling up unbounded queues.
 
-**Ý tưởng quan trọng nhất:** Queue giúp **đệm tải**; backpressure giúp **ngăn tốc độ đầu vào vượt quá khả năng và ngân sách của toàn luồng**. Một queue không giới hạn không phải là giải pháp backpressure.
+**Key takeaway:** Queues **buffer load**; backpressure **prevents ingress rates from outpacing end-to-end capacity and budgets**. An unbounded queue is not a backpressure solution.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **throughput**, **arrival rate**, **service rate**, **concurrency**, **queue depth**, **consumer lag**, **message age**, **latency** và **backlog growth**.
-2. Tính được backlog tăng/giảm theo chênh lệch tốc độ đến và tốc độ xử lý, biết khi nào cần admission control hoặc mở rộng worker.
-3. Giải thích token bucket, leaky bucket, fixed/sliding window, concurrency limiter, bounded queue, pull-based demand, prefetch và pause/resume consumer.
-4. Thiết kế backpressure xuyên **producer → broker → consumer → database/external API**, không chỉ ở một nơi.
-5. Phân biệt **làm chậm**, **buffer có giới hạn**, **retry trì hoãn**, **từ chối**, **gộp cập nhật**, **loại bỏ có chủ đích** và **dead-letter queue** theo ý nghĩa nghiệp vụ.
-6. Phân tích những đánh đổi về ordering, retry, ACK, idempotency, TTL, SLA/SLO, khả năng mở rộng và fairness.
-7. Dùng metric, load test và failure injection để kiểm chứng khi consumer chậm, dịch vụ phụ thuộc lỗi hoặc lưu lượng tăng đột biến.
+1. Distinguish **throughput**, **arrival rate**, **service rate**, **concurrency**, **queue depth**, **consumer lag**, **message age**, **latency**, and **backlog growth**.
+2. Compute backlog growth/drain from arrival vs. processing rates and decide when admission control or worker scaling is needed.
+3. Explain token bucket, leaky bucket, fixed/sliding windows, concurrency limiters, bounded queues, pull-based demand, prefetch, and consumer pause/resume.
+4. Design backpressure across **producer → broker → consumer → database/external API**, not at a single point.
+5. Distinguish **slowing down**, **bounded buffering**, **delayed retries**, **rejection**, **coalescing updates**, **intentional dropping**, and **dead-letter queues** by business meaning.
+6. Analyze trade-offs in ordering, retries, ACKs, idempotency, TTLs, SLAs/SLOs, scalability, and fairness.
+7. Use metrics, load tests, and failure injection to verify behavior under slow consumers, failing dependencies, or traffic bursts.
 
-**Bối cảnh:** Chủ đề thuộc nhóm **Giao tiếp bất đồng bộ** trong kiến trúc Microservices. Ví dụ sử dụng hệ thống đặt hàng, xử lý thanh toán, thông báo và telemetry. Không phải mọi ví dụ đều phù hợp với mọi nghiệp vụ; đặc biệt **không được âm thầm bỏ message mang ý nghĩa giao dịch tiền bạc hoặc quyền lợi khách hàng**.
+**Context:** Belongs to **Asynchronous Communication** in Microservices architecture. Examples use ordering, payment processing, notifications, and telemetry. Not every example suits every domain; in particular, **never silently drop messages representing financial transactions or customer entitlements**.
 
-## 1. Vì sao một hàng đợi dài không chứng minh hệ thống khỏe?
+## 1. Why a Long Queue Does Not Prove a Healthy System
 
-Giả sử Order nhận 900 sự kiện đặt hàng mỗi giây và ghi vào broker. Một nhóm Inventory consumer chỉ xử lý bền vững 600 sự kiện mỗi giây. Trong vài phút đầu, API tạo đơn vẫn trả nhanh, broker vẫn có thể nhận message, dashboard API có vẻ xanh. Nhưng có thêm 300 message tồn đọng mỗi giây.
+Suppose Order receives 900 order events per second and writes them to a broker. An Inventory consumer group sustainably processes only 600 events per second. For the first few minutes, the order creation API returns quickly, the broker accepts messages, and API dashboards look green. Yet 300 extra messages accumulate every second.
 
 ~~~mermaid
 flowchart LR
-    U["Client / Order"] -->|900 message/s| B[("Message Broker\nBacklog tăng")]
+    U["Client / Order"] -->|900 message/s| B[("Message Broker\nGrowing backlog")]
     B -->|600 message/s| I["Inventory Consumer"]
     I --> DB[("Inventory DB")]
     M["Metrics / Alert"] -. "queue age, lag, error" .-> B
-    CTRL["Admission control"] -. "làm chậm hoặc từ chối" .-> U
+    CTRL["Admission control"] -. "slow down or reject" .-> U
 ~~~
 
-Chênh lệch liên tục:
+Sustained mismatch:
 
-- Tốc độ đến **λ = 900 message/s**.
-- Tốc độ xử lý bền vững **μ = 600 message/s**.
-- Backlog tăng gần **λ − μ = 300 message/s**, trước khi tính retry và message lỗi.
-- Sau 5 phút, backlog tăng khoảng **300 × 300 = 90.000 message**.
-- Nếu payload trung bình 2 KB, riêng nội dung message tương đương khoảng **180 MB** theo đơn vị thập phân, chưa kể metadata, replication, indexes, log segment và overhead của broker.
-- Nếu producer giảm xuống 200 message/s trong khi consumer vẫn xử lý 600 message/s, tốc độ xả backlog lý tưởng là **400 message/s**, cần khoảng **90.000 / 400 = 225 giây** để xả phần tồn đọng đó.
+- Arrival rate **λ = 900 messages/s**.
+- Sustainable processing rate **μ = 600 messages/s**.
+- Backlog grows by roughly **λ − μ = 300 messages/s**, before counting retries and failed messages.
+- After 5 minutes, backlog grows by roughly **300 × 300 = 90,000 messages**.
+- At 2 KB average payload, raw message data alone totals roughly **180 MB** (decimal), excluding metadata, replication, indexes, log segments, and broker overhead.
+- If the producer drops to 200 messages/s while the consumer maintains 600 messages/s, ideal drain speed is **400 messages/s**, needing roughly **90,000 / 400 = 225 seconds** to drain that backlog.
 
-Đây là ví dụ tính toán lý tưởng: throughput ngoài thực tế phụ thuộc partition, xử lý lỗi, database locks, I/O, độ dài payload và khả năng consumer giữ tốc độ ổn định. Nhưng kết luận vẫn rõ: **ngay cả khi không message nào bị mất, người dùng có thể nhận kết quả quá muộn để nó còn giá trị**.
+This is an idealized calculation: real throughput depends on partitions, error handling, database locks, I/O, payload sizes, and whether consumers hold steady speed. Yet the conclusion is clear: **even if zero messages are lost, users may receive outcomes too late to matter**.
 
-### Ba mục tiêu phải tách biệt
+### Three Goals to Separate
 
-1. **Acceptance:** Hệ thống có nhận yêu cầu và lưu bền vững theo hợp đồng không?
-2. **Processing:** Có đang xử lý đủ nhanh và đúng invariant không?
-3. **Completion:** Nghiệp vụ có đi tới trạng thái cuối trong thời hạn người dùng chấp nhận không?
+1. **Acceptance:** Does the system accept requests and persist them durably per contract?
+2. **Processing:** Is work running fast enough and preserving invariants?
+3. **Completion:** Does the business workflow reach a terminal state within user-acceptable deadlines?
 
-Một API trả 202 Accepted trong 20 ms nhưng đa số đơn mất 30 phút mới xác nhận không thể được coi là đáp ứng tốt nếu sản phẩm cam kết xác nhận trong vài giây. Backpressure là một phần của việc bảo vệ **completion SLO**, không chỉ bảo vệ CPU.
+An API returning `202 Accepted` in 20 ms while most orders take 30 minutes to confirm is not responsive if the product promises confirmation within seconds. Backpressure protects **completion SLOs**, not just CPU.
 
-## 2. Khái niệm và đơn vị đo cốt lõi
+## 2. Core Concepts and Units
 
-### 2.1. Arrival rate và processing rate
+### 2.1. Arrival Rate vs. Processing Rate
 
-**Arrival rate (λ):** Số message hoặc yêu cầu đến một biên trong một đơn vị thời gian; có thể đo tại API gateway, producer, broker topic, queue hoặc consumer.
+**Arrival rate (λ):** Number of messages or requests crossing a boundary per unit time; measurable at API gateways, producers, broker topics, queues, or consumers.
 
-**Service/processing rate (μ):** Số message được xử lý **thành công và hoàn tất** trong một đơn vị thời gian. Đếm số lần poll hoặc đọc message không tương đương số lần xử lý thành công.
+**Service/processing rate (μ):** Number of messages **successfully completed** per unit time. Counting polls or reads is not equivalent to successful completions.
 
-Một service có thể poll được 1.000 message/s nhưng chỉ commit xong 300 message/s. Nếu đo nhầm poll rate là throughput, hệ thống có thể báo vẫn khỏe trong khi lượng công việc chưa ACK tăng mạnh.
+A service might poll 1,000 messages/s while committing only 300 messages/s. Mistaking poll rate for throughput reports green health while unACKed in-flight work balloons.
 
-### 2.2. Queue depth, lag, message age và end-to-end latency
+### 2.2. Queue Depth, Lag, Message Age, and End-to-End Latency
 
-| Đại lượng | Ý nghĩa | Cần cẩn thận |
+| Quantity | Meaning | Watch-Out |
 |---|---|---|
-| **Queue depth / ready messages** | Số công việc đang chờ ở một queue | Không phải lúc nào cũng gồm message đang được consumer giữ |
-| **Unacked / in-flight messages** | Message đã giao cho worker nhưng chưa xác nhận hoàn thành | Nhiều unacked có thể phản ánh consumer chậm hoặc prefetch quá lớn |
-| **Consumer lag** | Mức consumer đứng sau cuối log ở hệ thống log-based | Lag theo offset không trực tiếp là số công việc còn cần xử lý trong mọi cơ chế commit |
-| **Oldest message age** | Tuổi message cũ nhất chưa hoàn thành | Quan trọng hơn depth khi SLO dựa vào thời hạn |
-| **Queue wait time** | Thời gian từ lúc enqueue đến lúc bắt đầu xử lý | Có thể rất lớn dù thời gian xử lý mỗi job nhỏ |
-| **Processing latency** | Thời gian worker xử lý một attempt | Không bao gồm toàn bộ thời gian chờ hoặc retry |
-| **End-to-end completion time** | Từ lúc nhận yêu cầu đến lúc nghiệp vụ hoàn thành | Chỉ số gắn trực tiếp với trải nghiệm và cam kết |
-| **Retry amplification** | Lượng attempt tăng thêm do lỗi/retry | Một logical operation có thể tạo nhiều attempts |
-| **Saturation** | CPU, memory, pool, lock, I/O hoặc dependency gần hết năng lực | Có thể chạm trần ở DB dù CPU consumer còn thấp |
+| **Queue depth / ready messages** | Jobs waiting in a queue | Does not always include messages currently held by consumers |
+| **Unacked / in-flight messages** | Messages delivered to workers awaiting completion confirmation | High unacked counts can reflect slow consumers or oversized prefetch |
+| **Consumer lag** | How far behind log end a consumer sits in log-based systems | Offset lag does not directly equal remaining business work across all commit schemes |
+| **Oldest message age** | Age of the oldest unfinished message | More important than depth when SLOs are deadline-driven |
+| **Queue wait time** | Time from enqueue to processing start | Can be huge even when per-job execution time is tiny |
+| **Processing latency** | Time a worker spends on one attempt | Excludes queueing waits and retries |
+| **End-to-end completion time** | From initial request receipt to business completion | Metric tied directly to user experience and commitments |
+| **Retry amplification** | Extra attempts generated by errors/retries | One logical operation can spawn many attempts |
+| **Saturation** | CPU, memory, pools, locks, I/O, or dependencies nearing limits | Can hit a DB ceiling even while consumer CPU remains low |
 
-Một queue có depth 1.000 có thể là bình thường khi throughput là 100.000/s và công việc rất ngắn; cũng có thể nghiêm trọng khi consumer chỉ xử lý 2/s và message có hạn dùng 5 phút. **Không đánh giá sức khỏe chỉ từ độ dài hàng đợi.**
+A queue depth of 1,000 can be normal at 100,000/s throughput with tiny jobs, or catastrophic when consumers process 2/s and messages expire in 5 minutes. **Never judge health by queue length alone.**
 
-### 2.3. Concurrency không đồng nghĩa throughput
+### 2.3. Concurrency Does Not Equal Throughput
 
-Concurrency là số tác vụ có thể xử lý đồng thời. Throughput là số tác vụ hoàn thành mỗi giây. Tăng concurrency giúp khi xử lý I/O-bound và dependency còn capacity; nhưng khi database bị khóa, connection pool đầy hoặc một tài nguyên dùng chung đã saturation, tăng worker có thể **giảm throughput** do tranh chấp và timeout.
+Concurrency is how many tasks execute simultaneously. Throughput is how many tasks complete per second. Raising concurrency helps when tasks are I/O-bound and dependencies have spare capacity; however, when databases lock, connection pools fill, or shared resources saturate, adding workers can **lower throughput** due to contention and timeouts.
 
-Ví dụ một worker cần trung bình 100 ms xử lý một task độc lập. Theo phép xấp xỉ lý tưởng, 10 slots có thể xử lý gần 100 task/s. Tuy nhiên nếu cả 10 cùng tranh một lock DB hoặc provider chỉ chấp nhận 20 request/s, throughput thực sẽ thấp hơn đáng kể.
+For instance, suppose one worker averages 100 ms per independent task. Ideally, 10 slots yield ~100 tasks/s. Yet if all 10 contend on one DB lock or a provider caps at 20 requests/s, real throughput drops sharply.
 
-### 2.4. Little's Law dùng khi nào?
+### 2.4. When Does Little's Law Apply?
 
-Với hệ thống gần trạng thái ổn định, một quan hệ hữu ích là:
+For a system near steady state, a useful relation is:
 
 **L = λ × W**
 
-Trong đó:
+Where:
 
-- L là số công việc trung bình trong hệ thống;
-- λ là throughput trung bình của công việc hoàn thành trong cùng điều kiện;
-- W là thời gian trung bình một công việc ở trong hệ thống.
+- L is average number of jobs inside the system;
+- λ is average completion throughput under those conditions;
+- W is average time a job spends in the system.
 
-Nếu xử lý ổn định 100 request/s và một request tồn tại trung bình 0,25 giây, số request đang hiện diện trung bình khoảng 25.
+At steady 100 requests/s with 0.25 seconds average residence time, roughly 25 requests are present on average.
 
-**Không dùng Little's Law như bảo đảm khi queue liên tục phình to**: nếu arrival rate vượt năng lực xử lý trong thời gian dài, hệ thống chưa ở trạng thái ổn định; L và W sẽ tăng theo thời gian. Muốn đánh giá overload, trước tiên dùng chênh lệch arrival/completion rate và tuổi message, sau đó đo latency thực.
+**Do not apply Little's Law as a guarantee when queues grow unboundedly**: if arrival rate exceeds processing capacity over time, the system is not in steady state; both L and W grow over time. To assess overload, first compare arrival vs. completion rates and message age, then measure actual latency.
 
-## 3. Rate limiting và backpressure có gì khác nhau?
+## 3. How Do Rate Limiting and Backpressure Differ?
 
-**Rate limiting** thường áp đặt một giới hạn định lượng, ví dụ:
+**Rate limiting** typically enforces a fixed quantitative bound, such as:
 
-- Tối đa 100 request/giây cho một tenant.
-- Gửi tối đa 50 lệnh thanh toán/giây tới một payment provider.
-- Mỗi account chỉ được tạo tối đa 20 export job/phút.
-- Chỉ đưa tối đa 200 event/giây vào một service đang có quota.
+- At most 100 requests/second per tenant.
+- Send at most 50 payment commands/second to a payment provider.
+- Each account can submit at most 20 export jobs/minute.
+- Admit at most 200 events/second into a quota-constrained service.
 
-**Backpressure** là một vòng phản hồi dựa trên năng lực, có thể khiến rate limit thay đổi theo trạng thái của phía nhận. Khi consumer chậm, queue age tăng hoặc resource saturation xuất hiện, nguồn phát phải điều chỉnh; khi có capacity dư, nguồn có thể tăng dần.
+**Backpressure** is a capacity-driven feedback loop that can dynamically adjust effective rates based on receiver state. When consumers slow down, queue age rises, or resource saturation appears, upstream throttles; when spare capacity returns, rates ramp back up.
 
-Một hệ thống có **fixed rate limit 500/s** nhưng consumer chỉ xử lý được 100/s vẫn có thể backlog tăng mãi. Ngược lại, một consumer có cơ chế **demand/credits** và chỉ yêu cầu thêm khi có chỗ có thể backpressure tốt mà không cần mọi nơi dùng một con số giới hạn cố định.
+A system with a **fixed 500/s rate limit** while consumers only sustain 100/s will still grow an unbounded backlog. Conversely, a consumer using **demand/credits** that requests more only as slots open achieves natural backpressure without relying on static numbers everywhere.
 
-### 3.1. Các mức phản hồi
+### 3.1. Response Levels
 
-| Phía trước nhìn thấy điều gì? | Phía trước cần làm gì? |
+| What Upstream Sees | What Upstream Must Do |
 |---|---|
-| Consumer còn capacity | Tiếp tục trong giới hạn |
-| Consumer bắt đầu đầy in-flight | Chậm lại hoặc giảm prefetch/concurrency |
-| Broker queue đã gần ngưỡng | Giảm tốc producer, tạm dừng intake hoặc trả lỗi admission |
-| Dependency trả 429/rate limit | Tôn trọng Retry-After, giới hạn tốc độ gửi |
-| Nghiệp vụ đã quá deadline | Không tiếp tục đẩy công việc vô ích; chuyển trạng thái phù hợp |
-| Message lỗi không thể xử lý | Cách ly theo DLQ/runbook, không retry nóng vô hạn |
-| Dữ liệu có thể mất theo contract | Có thể drop/sample/coalesce theo chính sách rõ ràng |
-| Dữ liệu không được phép mất | Không âm thầm drop; cần lưu bền, từ chối có thông báo hoặc chuyển trách nhiệm |
+| Consumer has spare capacity | Proceed within limits |
+| Consumer in-flight filling up | Slow down or lower prefetch/concurrency |
+| Broker queue nearing thresholds | Slow producers, pause intake, or fail admission |
+| Dependency returns 429/rate limit | Honor `Retry-After`, cap send rate |
+| Business deadline already passed | Stop pushing futile work; transition state appropriately |
+| Unprocessable error messages | Quarantine via DLQ/runbook; no infinite hot retries |
+| Contract permits lossy data | Drop/sample/coalesce per explicit policy |
+| Data must never be lost | Never silently drop; persist durably, reject explicitly, or shift responsibility |
 
-### 3.2. Sơ đồ lan truyền áp lực
+### 3.2. Pressure Propagation Diagram
 
 ~~~mermaid
 flowchart LR
@@ -137,372 +137,372 @@ flowchart LR
     Q --> C["Consumer workers"]
     C --> D[("Database / downstream")]
     D -. "429, latency, saturation" .-> C
-    C -. "ít credits / giảm prefetch" .-> Q
+    C -. "fewer credits / lower prefetch" .-> Q
     Q -. "queue age, capacity, publish throttle" .-> P
-    P -. "429/503/202 có điều kiện hoặc admission control" .-> U["Caller"]
+    P -. "429/503/conditional 202 or admission control" .-> U["Caller"]
 ~~~
 
-Trong thực tế, broker không phải lúc nào cũng tự đẩy tín hiệu áp lực ngược tới producer. Cần quy ước riêng: producer tham chiếu lag/oldest age, gateway có admission controller, broker có quota hoặc publisher confirms, worker dừng nhận thêm khi đầy, v.v.
+In practice, brokers do not always propagate backpressure automatically to producers. Establish explicit conventions: producers monitor lag/oldest age, gateways enforce admission control, brokers enforce quotas or publisher confirms, workers pause intake when full, etc.
 
-**Bài học:** Backpressure phải đi xuyên các biên phù hợp; chỉ giảm concurrency consumer có thể làm queue dài hơn nếu producer không hạ tốc.
+**Lesson:** Backpressure must cross the right boundaries; throttling only consumer concurrency makes queues grow longer unless producers slow down too.
 
-## 4. Những nguyên nhân khiến bên nhận chậm
+## 4. Causes of Slow Receivers
 
-Không phải tất cả vấn đề đều do “consumer thiếu replica”. Phân loại nguyên nhân trước khi mở rộng:
+Not every slowdown is "consumers need more replicas." Diagnose causes before scaling:
 
-| Nguyên nhân | Triệu chứng thường gặp | Hướng xử lý |
+| Cause | Typical Symptoms | Mitigation |
 |---|---|---|
-| CPU-bound xử lý nặng | CPU cao, thời gian xử lý tăng | Tối ưu thuật toán, profiling, scale worker nếu có capacity |
-| Database lock/contention | CPU worker thấp hoặc vừa, query p99 tăng | Giảm song song, tối ưu transaction/index, phân vùng workload |
-| External API rate limit | Nhiều 429 hoặc Retry-After | Giới hạn outbound, quota, delay, không retry nóng |
-| Kết nối DB/HTTP pool cạn | Wait queue tăng, timeout pool | Bounded concurrency, chỉnh pool theo capacity thực |
-| Broker partition là nút thắt | Một partition lag cao, partition khác thấp | Phân vùng theo key, xử lý hot key, giữ ordering đúng |
-| Message payload lớn | Serialization/I/O tăng, network bão hòa | Giới hạn kích thước, dùng reference nếu cần, tối ưu payload |
-| Event schema hoặc poison message | Một nhóm event retry liên tục | DLQ sau policy, sửa dữ liệu/hợp đồng, replay có kiểm soát |
-| Consumer process restart/rebalance | Pause xử lý, lag dao động | Xem lifecycle, phân bổ partition, tránh block poll loop quá lâu |
-| Downstream bị outage | Tỷ lệ lỗi tăng, retry dày | Circuit breaker, backoff, giảm intake, đối soát |
-| Chính sách ACK sai | Message unacked tăng hoặc giao lặp | ACK sau commit, giới hạn prefetch, xử lý redelivery |
+| Heavy CPU-bound work | High CPU, rising processing time | Optimize algorithms, profile, scale workers if capacity exists |
+| Database locks/contention | Low/moderate worker CPU, rising p99 query latency | Reduce concurrency, optimize transactions/indexes, shard workload |
+| External API rate limits | Frequent 429s or `Retry-After` | Cap outbound rate, quotas, delays; avoid hot retries |
+| Exhausted DB/HTTP pools | Rising pool wait queues and timeouts | Bounded concurrency, size pools to real capacity |
+| Broker partition bottleneck | One partition lags heavily while others stay low | Key-based partitioning, handle hot keys, preserve needed order |
+| Large message payloads | High serialization/I/O, saturated network | Cap payload sizes, pass references if needed, trim payloads |
+| Event schema or poison messages | One group of events retries nonstop | DLQ per policy, fix data/contract, controlled replay |
+| Consumer restarts/rebalances | Processing pauses, oscillating lag | Inspect lifecycle, partition assignment, avoid blocking poll loops |
+| Downstream outage | Rising error rates, dense retries | Circuit breaker, backoff, curb intake, reconcile |
+| Bad ACK policy | Rising unacked counts or duplicate loops | ACK after commit, cap prefetch, handle redelivery |
 
-**Chẩn đoán năng lực bền vững** bằng completed business operations/s dưới tải ổn định, không đo số message được đọc từ broker.
+**Diagnose sustainable capacity** via completed business operations/s under steady load, not by counting broker reads.
 
-## 5. Ba vị trí áp dụng điều tiết tốc độ
+## 5. Three Places to Apply Rate Throttling
 
-### 5.1. Ở producer hoặc API ingress
+### 5.1. At the Producer or API Ingress
 
-Đây là điểm tốt để ngăn thêm công việc trước khi gây chi phí. Ví dụ tạo báo cáo tốn tài nguyên có thể từ chối với **429 Too Many Requests** hoặc **503 Service Unavailable** và thông tin thử lại phù hợp khi đã vượt quota/capacity.
+This is the ideal spot to reject excess work before incurring downstream cost. For instance, expensive report generation can reject with **`429 Too Many Requests`** or **`503 Service Unavailable`** plus retry guidance once quotas/capacity are exceeded.
 
-Nếu API đã trả **202 Accepted**, cần đảm bảo mức bền vững/khả năng phục hồi tương ứng. Không trả Accepted rồi âm thầm bỏ yêu cầu vì queue đầy.
+If an API returns **`202 Accepted`**, enforce matching durability and recovery commitments. Never return Accepted and silently drop the request because a queue is full.
 
-Ứng dụng multi-tenant có thể giới hạn tốc độ **per tenant**, **per customer**, **per operation type** và **global** để một khách hàng không chiếm toàn bộ capacity. Cần chống việc người gọi né rate limit bằng nhiều kết nối hoặc chuyển instance.
+Multi-tenant apps can rate-limit **per tenant**, **per customer**, **per operation type**, and **globally** so one customer cannot starve all capacity. Guard against callers bypassing limits across multiple connections or instances.
 
-### 5.2. Ở broker/queue
+### 5.2. At the Broker/Queue
 
-Có thể sử dụng:
+Tools available:
 
-- Giới hạn dung lượng queue hoặc retention;
-- Producer quota, publisher flow control hoặc broker-side throttling;
-- Queue/topic riêng cho workload khác nhau;
-- TTL, max age và DLQ theo contract;
-- Partition/consumer group phù hợp nhu cầu ordering;
-- Nơi đo lag, oldest message age và publish failures.
+- Queue size caps or retention limits;
+- Producer quotas, publisher flow control, or broker-side throttling;
+- Dedicated queues/topics for distinct workloads;
+- TTL, max age, and DLQs per contract;
+- Partitions/consumer groups matching ordering needs;
+- Telemetry for lag, oldest message age, and publish failures.
 
-Broker giúp cách ly producer/consumer **trong một khoảng dao động có giới hạn**, nhưng nếu mọi producer cứ gửi nhiều hơn consumer xử lý được thì cuối cùng broker cũng hết capacity hoặc thời hạn dữ liệu.
+Brokers isolate producers and consumers **across bounded fluctuations**, yet if producers continuously outpace consumers, the broker eventually exhausts storage or retention windows.
 
-### 5.3. Ở consumer và các dependency phía sau
+### 5.3. At the Consumer and Downstream Dependencies
 
-Consumer chỉ nhận công việc tương ứng capacity đã có. Cần giới hạn:
+Consumers should accept only as much work as they have capacity for. Cap:
 
-- Số message được giữ **in-flight**;
-- Số task đang xử lý trong executor;
-- Số request đồng thời tới DB/payment provider;
-- Số batch được xử lý trong một thời điểm;
-- Kích thước buffer cục bộ giữa poll loop và worker;
-- Số lần retry có thể hoạt động song song.
+- Messages held **in-flight**;
+- Active tasks inside executors;
+- Concurrent calls to DB / payment providers;
+- Batch sizes processed at once;
+- Local buffers between poll loops and workers;
+- Concurrent retry executions.
 
-Tăng concurrency khi backend đã saturation có thể làm tình hình xấu hơn. Giảm prefetch hoặc pause fetch có ích để giữ số công việc thực sự đang xử lý ổn định.
+Raising concurrency when backends are already saturated worsens things. Lowering prefetch or pausing fetches keeps active work steady.
 
-## 6. Các thuật toán giới hạn tốc độ
+## 6. Rate-Limiting Algorithms
 
-### 6.1. Fixed window
+### 6.1. Fixed Window
 
-Cho phép tối đa N request trong một cửa sổ cố định, ví dụ 1.000 request mỗi phút.
+Permits up to N requests within a fixed interval, e.g., 1,000 requests per minute.
 
-**Ưu:** Đơn giản, dễ giải thích và lưu counter.  
-**Nhược:** Có thể burst ở ranh giới cửa sổ: 1.000 request ngay cuối phút và 1.000 request đầu phút kế tiếp, tạo 2.000 request trong khoảng rất ngắn.
+**Pros:** Simple, easy to explain and store counters.  
+**Cons:** Boundary bursts: 1,000 requests at the end of minute 1 plus 1,000 at the start of minute 2 creates 2,000 requests in a tiny window.
 
-Phù hợp quota thô khi không yêu cầu làm mượt lưu lượng ở thời điểm ngắn.
+Suits coarse quotas where short bursts are tolerable.
 
-### 6.2. Sliding window
+### 6.2. Sliding Window
 
-Ước lượng hoặc đếm request trong cửa sổ trượt (ví dụ 60 giây vừa qua) để giảm burst tại ranh giới.
+Estimates or counts requests over a rolling window (e.g., last 60 seconds) to smooth boundary spikes.
 
-**Ưu:** Công bằng hơn theo thời gian trượt.  
-**Nhược:** Lưu trữ/chi phí cập nhật có thể cao hơn; thuật toán xấp xỉ và thuật toán chính xác có đánh đổi khác nhau.
+**Pros:** Fairer over rolling intervals.  
+**Cons:** Higher storage/update cost; approximate vs. exact algorithms have distinct trade-offs.
 
-### 6.3. Token bucket
+### 6.3. Token Bucket
 
-Bucket nạp token với tốc độ **r token/giây**, chứa tối đa **B token**. Mỗi request tiêu thụ token; nếu không còn token thì request phải chờ hoặc bị từ chối.
+Bucket refills at **`r` tokens/second**, holding up to **`B` tokens**. Each request consumes tokens; if empty, requests wait or are rejected.
 
-Ví dụ **r = 300/s, B = 600**:
+Example **`r = 300/s, B = 600`**:
 
-- Khi rảnh đủ lâu, có thể gửi một burst tối đa gần 600 request (nếu mỗi request dùng một token).
-- Khi burst đã tiêu thụ hết, tốc độ duy trì gần 300 request/s.
-- Khi tải vượt giới hạn, admission controller có thể trả lỗi hoặc xếp chờ có giới hạn.
+- After being idle long enough, can admit a burst up to ~600 requests (at 1 token each).
+- Once burst tokens drain, steady rate holds near 300 requests/s.
+- Above limit, admission control rejects or queues with bounds.
 
-**Ưu:** Cho phép burst ngắn hợp lý trong khi kiểm soát tốc độ dài hạn.  
-**Cẩn thận:** B quyết định burst pressure; r phải phù hợp capacity thực và giới hạn downstream. Bucket quá lớn vẫn có thể làm DB quá tải trong vài giây.
+**Pros:** Permits reasonable short bursts while capping long-term rate.  
+**Watch-out:** `B` dictates burst pressure; `r` must match real capacity and downstream limits. An oversized bucket can still swamp a DB for several seconds.
 
-### 6.4. Leaky bucket / paced output
+### 6.4. Leaky Bucket / Paced Output
 
-Hình dung request được nhận vào một bucket/queue và rời đi với nhịp gần cố định.
+Requests enter a bucket/queue and drain at a nearly constant pace.
 
-**Ưu:** Làm mượt outbound traffic, hữu ích khi provider giới hạn tốc độ.  
-**Nhược:** Phải quyết định nếu bucket đầy thì chờ hay từ chối; queue vô hạn chỉ chuyển vấn đề sang latency và memory.
+**Pros:** Smooths outbound traffic, helpful for provider rate limits.  
+**Cons:** Must decide whether a full bucket waits or rejects; an unbounded queue simply shifts trouble to latency and memory.
 
-Một số tài liệu mô tả leaky bucket theo cách khác nhau; khi thiết kế thật cần ghi rõ đang dùng **shaping** hay **policing**, và có buffer bao nhiêu.
+Literature defines leaky bucket in two ways; specify clearly in designs whether you mean **shaping** or **policing**, and how large the buffer is.
 
-### 6.5. Concurrency limiter
+### 6.5. Concurrency Limiter
 
-Giới hạn tối đa **K tác vụ đồng thời**, thay vì chỉ giới hạn request/giây. Khi mỗi message cần một database connection hoặc external API call, K phản ánh lượng tài nguyên đang dùng.
+Caps maximum **K concurrent tasks**, rather than requests/second. When every message consumes a DB connection or external API call, K directly bounds resource usage.
 
-Ví dụ một provider cho phép 20 request đồng thời, consumer có 100 workers thì vẫn cần **outbound concurrency limit = 20** hoặc mức phù hợp. Không nên cho 100 workers mở 100 kết nối chỉ vì message đang chờ trong broker.
+For instance, if a provider allows 20 concurrent requests while your consumer pool has 100 workers, enforce **outbound concurrency limit = 20** or lower. Never let 100 workers open 100 connections merely because messages sit in the broker.
 
-**Rate và concurrency là hai chiều bổ sung:** 20 concurrency với thời gian xử lý 50 ms có throughput khác 20 concurrency với thời gian xử lý 5 giây. Khi dependency chậm, throughput có thể tự giảm dù concurrency không đổi.
+**Rate and concurrency are complementary axes:** 20 concurrent slots at 50 ms latency yield very different throughput than 20 concurrent slots at 5 seconds. When dependencies slow down, concurrency caps naturally lower throughput.
 
-### 6.6. Adaptive limits
+### 6.6. Adaptive Limits
 
-Giới hạn có thể điều chỉnh theo CPU, latency p95/p99, tỷ lệ lỗi, queue age hoặc phản hồi từ downstream. Mô hình thường là **tăng dần khi khỏe, giảm nhanh khi thấy overload**, có hysteresis để tránh dao động liên tục.
+Limits adjust dynamically from CPU, p95/p99 latency, error rates, queue age, or downstream signals. Typically **ramp up gradually when healthy, drop quickly on overload**, using hysteresis to prevent oscillation.
 
-Không để controller tự tăng concurrency chỉ vì lag cao trong khi DB đang quá tải. Cần **phân biệt thiếu worker** với **downstream saturation**. Những thuật toán phức tạp nên có fallback và ngưỡng an toàn khi metric thiếu hoặc phản hồi chậm.
+Never let a controller automatically increase concurrency just because lag is high while the DB is overloaded. **Distinguish worker shortage from downstream saturation.** Complex algorithms need fallbacks and safety floors when metrics lag or go missing.
 
-## 7. Bounded queue: nơi lưu đệm phải có giới hạn
+## 7. Bounded Queues: Buffers Must Have Limits
 
-Một queue cục bộ không giới hạn có thể trông như hấp thụ tải tốt trong load test ngắn, nhưng khi producer > consumer suốt nhiều phút, memory tăng và GC pause/OOM xuất hiện.
+An unbounded local queue may seem to absorb spikes smoothly in short load tests, yet when producers outpace consumers for minutes, memory climbs until GC pauses or OOMs hit.
 
-Thiết kế đúng cần xác định:
+Good designs define:
 
-- Giới hạn **số message**, và nếu payload lớn, cả **dung lượng byte**.
-- Mức tối đa của **in-flight + queued**.
-- Chính sách khi full: **block trong giới hạn**, **reject**, **pause upstream** hoặc **drop có chủ đích**.
-- Tuổi tối đa để công việc còn giá trị.
-- Priority/fairness và giới hạn một tenant chiếm queue.
-- Nếu buffer ở memory, điều gì xảy ra khi process restart?
-- Nếu buffer ở broker, broker có quota và chiến lược recovery không?
+- Caps on **message count**, and for large payloads, **byte size**.
+- Maximum **in-flight + queued** items.
+- Full-queue policy: **bounded block**, **reject**, **pause upstream**, or **intentional drop**.
+- Maximum message age before work loses value.
+- Priority/fairness and per-tenant queue caps.
+- For in-memory buffers, what happens on process restart?
+- For broker buffers, do broker quotas and recovery plans exist?
 
-### Các chính sách khi đầy
+### Policies When Full
 
-| Chính sách | Khi nào phù hợp | Nguy cơ |
+| Policy | When Suitable | Risk |
 |---|---|---|
-| Chờ có timeout | Caller có ngân sách thời gian và chờ hữu ích | Giữ kết nối/thread, có thể lan overload upstream |
-| Tạm dừng poll/fetch | Consumer chủ động giảm intake | Cần duy trì broker heartbeat/lease và xử lý assignment |
-| Trả 429/503 hoặc tín hiệu busy | Có thể yêu cầu upstream thử lại sau | Phải truyền retry-after và tránh retry storm |
-| Chuyển sang durable queue | Cần tiếp nhận bền vững và xử lý sau | Queue vẫn có quota và age SLO |
-| Coalesce cập nhật | Chỉ trạng thái mới nhất có giá trị | Có thể mất trung gian quan trọng nếu contract không cho |
-| Sample/drop | Telemetry có thể chấp nhận mất một phần | Không dùng cho giao dịch/đơn hàng nếu chưa có quyền và hợp đồng |
-| DLQ | Message lỗi vĩnh viễn hoặc retry vượt ngưỡng | Không nên dùng DLQ làm queue tràn thông thường nếu chưa có thiết kế xử lý |
+| Wait with timeout | Caller has time budget and waiting helps | Holds connections/threads; can propagate overload upstream |
+| Pause poll/fetch | Consumer proactively slows intake | Must keep broker heartbeats/leases alive and manage assignments |
+| Return 429/503 or busy signal | Upstream can back off and retry later | Must convey `Retry-After` and avoid retry storms |
+| Offload to durable queue | Need durable intake and deferred execution | Queue still has quotas and age SLOs |
+| Coalesce updates | Only latest state matters | Can drop critical intermediates if contract forbids |
+| Sample/drop | Telemetry tolerates partial loss | Never use for orders/payments without explicit rights/contract |
+| DLQ | Permanently broken or retry-exhausted messages | Do not misuse DLQ as a routine overflow queue without triage |
 
-**Quy tắc:** Không được tự động coi việc ném message đi là giải pháp backpressure hợp lệ. Bỏ cập nhật vị trí GPS tần suất cao theo chính sách khác hoàn toàn bỏ sự kiện PaymentCaptured.
+**Rule:** Never treat throwing messages away as a valid general backpressure strategy. Dropping high-frequency GPS updates per policy is fundamentally different from dropping `PaymentCaptured`.
 
-## 8. Pull-based demand, credits và Reactive Streams
+## 8. Pull-Based Demand, Credits, and Reactive Streams
 
-Trong mô hình **push**, producer gửi khi có dữ liệu; consumer có thể bị ngập nếu không kiểm soát. Trong mô hình **pull** hoặc **credit-based flow control**, bên nhận công bố số đơn vị công việc nó còn đủ chỗ xử lý.
+In **push** models, producers send whenever data exists; consumers can flood without controls. In **pull** or **credit-based flow control**, receivers advertise how many units of work they have room to process.
 
-Ví dụ một consumer có tối đa 40 slots:
+Suppose a consumer has 40 slots max:
 
-1. Consumer yêu cầu tối đa 40 message.
-2. Broker giao không quá giới hạn in-flight đã thỏa thuận.
-3. Khi worker hoàn thành và ACK, một slot trở lại.
-4. Consumer nhận thêm theo năng lực giải phóng.
-5. Khi dependency chậm, slot được giải phóng ít hơn và tốc độ lấy message tự giảm.
+1. Consumer requests at most 40 messages.
+2. Broker delivers no more than the agreed in-flight limit.
+3. As a worker finishes and ACKs, one slot frees up.
+4. Consumer pulls more matching freed capacity.
+5. When dependencies slow down, slots free slower and intake drops automatically.
 
-Điều này giúp **không để tiến trình consumer nhận công việc nhanh hơn capacity cục bộ**, nhưng không nhất thiết làm producer chậm ngay: broker vẫn có thể backlog tăng. Vì vậy cần kết hợp **upstream rate/admission control** để bảo vệ tuổi message và dung lượng broker.
+This keeps **consumer processes from pulling faster than local capacity**, though it does not slow producers immediately: the broker can still accumulate backlog. Combine with **upstream rate/admission control** to protect message age and broker capacity.
 
-Trong **Reactive Streams**, subscriber có thể yêu cầu số phần tử qua demand, chẳng hạn chỉ request thêm khi đã xử lý được phần đang có. Tuy nhiên, các ranh giới với broker, database, callback bên ngoài hoặc queue tự viết có thể **làm mất tín hiệu backpressure** nếu adapter nhận hết rồi đổ vào buffer vô hạn.
+In **Reactive Streams**, subscribers request items via `demand`, asking for more only after handling current items. However, boundaries with brokers, databases, external callbacks, or custom queues can **break backpressure signals** if adapters drain everything into unbounded internal buffers.
 
-Đừng nhầm “framework reactive” với “backpressure đã hoạt động end-to-end”. Cần lần theo tín hiệu demand thực tế từ consumer về nguồn và xem mọi bộ đệm xen giữa có giới hạn hay không.
+Do not confuse "reactive framework" with "end-to-end working backpressure." Trace real demand signals from consumers back to the source and verify every intermediate buffer is bounded.
 
-## 9. Prefetch, poll, ACK và offset commit
+## 9. Prefetch, Poll, ACK, and Offset Commits
 
-### 9.1. Broker giao được bao nhiêu message trước khi consumer hoàn thành?
+### 9.1. How Many Messages Can a Broker Deliver Before Consumer Completion?
 
-Một số nền tảng push-based có tham số **prefetch** hoặc số message chưa ACK tối đa. Prefetch lớn tăng throughput nếu handler nhanh, nhưng có thể khiến một consumer giữ quá nhiều message khi xử lý chậm, tăng memory và giảm fairness.
+Push-based platforms often provide **prefetch** or max unACKed caps. High prefetch boosts throughput for fast handlers, yet lets slow consumers hoard excessive messages, raising memory and hurting fairness.
 
-Prefetch quá nhỏ lại có thể không tận dụng đủ capacity khi latency mỗi message cao. Chọn dựa trên **throughput đo được, concurrency thực, thời gian xử lý và fairness**, không đặt theo số replica tùy tiện.
+Tiny prefetch can underutilize capacity when per-message latency is high. Choose based on **measured throughput, real concurrency, processing time, and fairness**, never arbitrary replica counts.
 
-### 9.2. RabbitMQ: ACK và prefetch
+### 9.2. RabbitMQ: ACK and Prefetch
 
-Với queue kiểu AMQP có manual acknowledgment, worker nhận message, hoàn thành thao tác bền vững rồi mới ACK. Cấu hình prefetch giúp giới hạn số delivery chưa ACK theo phạm vi mà broker/client áp dụng.
+With AMQP-style queues using manual acknowledgment, workers receive messages, complete durable work, and then ACK. Prefetch bounds unACKed deliveries within broker/client scope.
 
-Lưu ý:
+Notes:
 
-- ACK trước khi business commit có thể mất công việc nếu process chết sau ACK.
-- Không ACK khi xử lý thất bại có thể dẫn đến redelivery.
-- NACK/requeue **ngay lập tức và liên tục** khi downstream lỗi có thể tạo hot retry loop.
-- Nên phân biệt lỗi transient cần delayed retry với poison message cần DLQ.
-- Unacked count cao là dấu hiệu cần xem latency xử lý, prefetch và handler.
+- ACKing before business commit risks losing work if the process dies after ACK.
+- Not ACKing on failures triggers redelivery.
+- **Immediate continuous NACK/requeue** during downstream outages causes hot retry loops.
+- Separate transient failures needing delayed retries from poison messages going to DLQ.
+- Rising unacked counts signal inspecting latency, prefetch, and handlers.
 
-### 9.3. Kafka: lag, partitions, polling và offset
+### 9.3. Kafka: Lag, Partitions, Polling, and Offsets
 
-Kafka dùng một mô hình log và consumer offset. Consumer lag thường được hiểu là chênh lệch giữa vị trí cuối log và offset đã xử lý/commit theo cách đo cụ thể. Một nhóm consumer không thể khai thác song song vượt số partition được gán trong cùng consumer group tại thời điểm đó theo mô hình partition assignment thông thường.
+Kafka uses logs and consumer offsets. Consumer lag generally measures the gap between log end and processed/committed offsets per tooling definitions. A consumer group cannot parallelize beyond the topic's assigned partition count under standard assignment.
 
-Cần phân biệt:
+Distinguish:
 
-- Poll và nhận record;
-- Giao record cho worker;
-- Business side effect đã commit;
-- Commit offset thể hiện tiến độ.
+- Polling and receiving records;
+- Dispatching records to workers;
+- Committing business side effects;
+- Committing offsets recording progress.
 
-Nếu **commit offset trước khi side effect bền vững**, crash có thể làm mất việc. Nếu commit sau khi xử lý, crash trước commit có thể khiến record được xử lý lại, nên handler cần idempotent.
+If **offsets commit before side effects persist**, crashes lose work. If offsets commit afterward, crashes before commit replay records, requiring idempotent handlers.
 
-**Pause/resume partitions** có thể giúp một consumer ngừng lấy thêm record khi buffer cục bộ đầy. Nhưng poll loop, heartbeat, rebalance và giới hạn thời gian xử lý của client vẫn phải được quản lý đúng; không nên block consumer thread vô thời hạn rồi cho rằng broker sẽ chờ mãi.
+**Pause/resume partitions** lets a consumer stop pulling records when local buffers fill. Still manage poll loops, heartbeats, rebalances, and client processing timeouts properly; never block consumer threads indefinitely assuming the broker waits forever.
 
-Cấu hình và semantics chi tiết khác nhau theo broker/client/version; cần xác minh tài liệu của nền tảng đang dùng trước khi áp dụng vào production.
+Exact settings and semantics vary across brokers, clients, and versions; check your platform documentation before deploying to production.
 
-### 9.4. ACK không có nghĩa đã hoàn thành nghiệp vụ liên miền
+### 9.4. ACK Does Not Mean Cross-Domain Business Completion
 
-Nếu Inventory ACK command sau khi lưu reservation và outbox, đây là hoàn thành **trách nhiệm xử lý command ở Inventory**. Order vẫn có thể PENDING vì chưa nhận event hoặc Payment chưa xong. Broker ACK, producer confirmation và business completion là ba mốc khác nhau.
+If Inventory ACKs a command after saving a reservation and outbox event, it completed **Inventory's command responsibility**. The Order may still be `PENDING` because the event has not arrived yet or Payment is unfinished. Broker ACK, producer confirmation, and business completion are three distinct milestones.
 
-## 10. Retry và backpressure có thể xung đột
+## 10. Retries and Backpressure Can Collide
 
-Một hệ thống đang quá tải thường xuất hiện nhiều timeout/503/429. Nếu mỗi lỗi lập tức tạo 3 retries, lượng công việc sẽ còn tăng. Khi lỗi phần lớn do overload, retry quá mức là **positive feedback loop**: tải tăng → latency tăng → timeout tăng → retry nhiều → tải tăng.
+An overloaded system experiences frequent timeouts, 503s, and 429s. If every failure immediately triggers 3 retries, load multiplies. When overload causes errors, excessive retries create a **positive feedback loop**: higher load → higher latency → more timeouts → more retries → higher load.
 
-### Chính sách retry an toàn hơn
+### Safer Retry Policy
 
-1. Chỉ retry những lỗi có khả năng hồi phục.
-2. Chỉ retry thao tác có idempotency phù hợp.
-3. Dùng **exponential backoff + jitter** và tổng số attempt tối đa.
-4. Có **retry budget** giới hạn phần lưu lượng retry so với original traffic.
-5. Tôn trọng **Retry-After**, quota của provider và deadline nghiệp vụ.
-6. Không cho producer, gateway, consumer và SDK đều retry độc lập cùng một logical operation.
-7. Nếu downstream đang overload, giảm concurrency/dispatch trước khi tăng retry.
-8. Khi quá hạn nghiệp vụ, xử lý theo contract; không âm thầm bỏ operation đã được cam kết.
+1. Retry only recoverable errors.
+2. Retry only appropriately idempotent operations.
+3. Use **exponential backoff + jitter** and cap total attempts.
+4. Enforce a **retry budget** capping retry traffic relative to fresh traffic.
+5. Honor **`Retry-After`**, provider quotas, and business deadlines.
+6. Prevent producers, gateways, consumers, and SDKs from each retrying the same logical operation independently.
+7. When downstream is overloaded, cut concurrency/dispatch before raising retries.
+8. Once past business deadlines, follow contracts rather than silently dropping committed operations.
 
 ~~~text
-Nhận PaymentCommand
+Receive PaymentCommand
   ↓
-Kiểm tra idempotency key và deadline
+Check idempotency key and deadline
   ↓
-Nếu còn capacity: thực thi một attempt
-  ├─ Thành công → ghi kết quả, ACK, phát event
-  ├─ Lỗi nghiệp vụ xác định → ghi REJECTED, ACK, phát event
-  ├─ Lỗi tạm thời → lên lịch delayed retry, không spin nóng
-  └─ Kết quả không rõ sau timeout → truy vấn/đối soát theo operationId
+If capacity available: execute one attempt
+  ├─ Succeeded → persist outcome, ACK, emit event
+  ├─ Deterministic business failure → persist REJECTED, ACK, emit event
+  ├─ Transient failure → schedule delayed retry; no hot spinning
+  └─ Unknown outcome after timeout → query/reconcile by operationId
 ~~~
 
-**DLQ không dành riêng cho overload.** Nếu provider tạm dừng 10 phút, đưa mọi payment vào DLQ ngay có thể biến sự cố tạm thành khối lượng xử lý thủ công khổng lồ. Phải định nghĩa retry window, trạng thái Pending/ReviewRequired và thời hạn hoàn thành.
+**DLQs are not meant for overload.** If a provider has a 10-minute outage, dumping every payment straight to DLQ turns a transient outage into massive manual cleanup. Define retry windows, `Pending`/`ReviewRequired` states, and completion deadlines.
 
-## 11. Đo backlog và xác định lúc nào phải điều tiết
+## 11. Measuring Backlog and Deciding When to Throttle
 
-Một chính sách thực tế có thể dựa trên nhiều tín hiệu:
+A practical policy can combine multiple signals:
 
-- **Oldest message age:** Có message nào sắp vượt business SLO?
-- **Arrival − completion rate:** Backlog đang tăng hay giảm?
-- **Consumer lag theo partition:** Có một hot partition hoặc key?
-- **In-flight/queue capacity:** Số slot còn trống là bao nhiêu?
-- **DB latency và connection utilization:** Dependency nào đang saturation?
-- **Error/timeout/429:** Chậm do overload hay lỗi dữ liệu?
-- **Retry amplification:** Mỗi logical operation tạo bao nhiêu attempts?
-- **Dead-letter và stuck operations:** Có message không thể tiến tới trạng thái cuối?
+- **Oldest message age:** Are messages approaching business SLOs?
+- **Arrival − completion rate:** Is backlog growing or shrinking?
+- **Consumer lag per partition:** Is there a hot partition or key?
+- **In-flight/queue capacity:** How many slots remain?
+- **DB latency and connection utilization:** Which dependency is saturating?
+- **Errors/timeouts/429s:** Slow from overload or bad data?
+- **Retry amplification:** How many attempts per logical operation?
+- **Dead-letter and stuck operations:** Are messages failing to reach terminal states?
 
-### Ví dụ ngưỡng điều khiển
+### Example Control Thresholds
 
-Giả sử dịch vụ xử lý notification có:
+Suppose a notification service has:
 
-- Mục tiêu completion trong 60 giây;
-- Normal throughput 5.000 notification/s;
-- Message age tốt dưới 15 giây;
-- Cảnh báo khi oldest message age vượt 30 giây kéo dài;
-- Bắt đầu giảm admission cho workload ít ưu tiên khi oldest age vượt 45 giây;
-- Từ chối công việc mới (hoặc defer theo policy) trước khi capacity/retention cạn.
+- 60-second completion target;
+- Normal throughput 5,000 notifications/s;
+- Healthy message age under 15 seconds;
+- Alert when oldest message age exceeds 30 seconds continuously;
+- Throttle admission for low-priority traffic once oldest age exceeds 45 seconds;
+- Reject new work (or defer per policy) before capacity/retention runs out.
 
-Những ngưỡng trên chỉ minh họa. Để tránh controller bật/tắt liên tục, cần **hysteresis**: ví dụ giảm tải khi age vượt ngưỡng cao, chỉ tăng lại sau khi age xuống dưới một ngưỡng thấp và duy trì ổn định. Hành vi khi metric thiếu phải được xác định trước.
+These numbers are illustrative. To prevent controller flapping, apply **hysteresis**: throttle when age crosses a high watermark, and resume only after age drops below a lower watermark steadily. Predefine behavior when metrics go missing.
 
-### Công thức ước lượng thời gian xả backlog
+### Backlog Drain Time Formula
 
-Nếu backlog **B**, trong khi nguồn tiếp tục gửi với tốc độ **λ** và consumer hoàn thành **μ**, với **μ > λ**:
+Given backlog **B**, ongoing arrival rate **λ**, and completion rate **μ** with **μ > λ**:
 
-**Thời gian xả lý tưởng ≈ B / (μ − λ)**
+**Ideal drain time ≈ B / (μ − λ)**
 
-Nếu μ ≤ λ, backlog không tự giảm. Nếu backlog 60.000 và chênh lệch xả chỉ 100 message/s, cần khoảng 600 giây để hết tồn đọng, chưa kể retry và tốc độ thay đổi.
+If μ ≤ λ, the backlog never drains on its own. With a backlog of 60,000 and net drain of just 100 messages/s, draining takes roughly 600 seconds—excluding retries and changing rates.
 
-Đó là lý do **cải thiện processing rate 5% có thể không đủ** nếu arrival rate đang vượt capacity 50%. Khi quá tải nghiêm trọng, cần admission control, chia loại công việc hoặc tăng năng lực ở **đúng bottleneck**.
+That is why **boosting processing rate by 5% does not help** when arrival rate exceeds capacity by 50%. Under severe overload, apply admission control, shed/prioritize classes of work, or scale the **actual bottleneck**.
 
-## 12. Đo concurrency bằng một ví dụ thực tế
+## 12. Sizing Concurrency with a Practical Example
 
-Giả sử Inventory consumer xử lý bền vững 400 reservation/s; mỗi attempt mất trung bình 80 ms trong điều kiện bình thường và không có contention lớn. Theo xấp xỉ đơn giản:
+Suppose Inventory consumer sustains 400 reservations/s; each attempt averages 80 ms under normal low-contention conditions. Simple approximation:
 
-**Concurrency cần thiết ≈ throughput × processing time = 400 × 0,08 = 32 slots.**
+**Required concurrency ≈ throughput × processing time = 400 × 0.08 = 32 slots.**
 
-Nhưng đây không phải bảo đảm 32 workers sẽ đạt 400/s. Nếu reservation cần khóa cùng một SKU nóng, thời gian xử lý tăng với concurrency; DB có thể không chịu nổi 32 requests cùng lúc. Cần load test để tìm ngưỡng **throughput cao nhất nhưng latency/error còn chấp nhận được**.
+Yet this does not guarantee 32 workers achieve 400/s. If reservations lock the same hot SKU, per-attempt duration climbs with concurrency; the DB may fail to sustain 32 concurrent lock contenders. Load-test to locate **peak throughput while latency and errors stay acceptable**.
 
-### Vì sao tăng consumer không luôn giúp?
+### Why Adding Consumers Does Not Always Help
 
-- Kafka consumer group chỉ phân phối parallelism theo số partition.
-- Một key nóng có thể dồn nhiều message vào một partition.
-- Database có thể khóa cùng bản ghi stock.
-- External API có quota thấp hơn tổng số worker.
-- Tăng workers làm tăng connection pool và memory.
-- Retry và event duplication có thể tăng nếu ACK/offset không được kiểm soát.
+- Kafka consumer groups limit parallelism to partition counts.
+- A hot key funnels traffic onto one partition.
+- Databases serialize on the same stock rows.
+- External APIs have quotas below total worker count.
+- Adding workers expands connection pools and memory usage.
+- Retries and duplicates can increase unless ACKs/offsets are controlled.
 
-**Scale đúng nơi:** Có thể cần phân hoạch workload, tối ưu transaction, xử lý theo batch, cache hợp lý, giới hạn một hot key hoặc thay đổi đặc tả nghiệp vụ; không phải chỉ tăng replica.
+**Scale at the right point:** you may need workload sharding, transaction tuning, batching, sensible caching, hot-key throttling, or business spec adjustments—not merely more replicas.
 
-## 13. Chia workload, fairness và ưu tiên
+## 13. Workload Isolation, Fairness, and Priorities
 
-Một queue trộn cả **PaymentAuthorized**, **SendWelcomeEmail** và **AnalyticsEvent** tạo rủi ro: khi email provider chậm, số email tồn đọng có thể chiếm capacity khiến công việc quan trọng bị trễ.
+Mixing **`PaymentAuthorized`**, **`SendWelcomeEmail`**, and **`AnalyticsEvent`** in one queue creates risk: if the email provider stalls, backed-up emails occupy slots and delay critical work.
 
-Có thể tổ chức:
+Organize via:
 
-- Queue riêng theo **mức quan trọng/SLO**;
-- Consumer group riêng cho workload có resource khác nhau;
-- Per-tenant quotas để tránh noisy neighbor;
-- Priority queue có quy tắc tránh starvation;
-- Dedicated concurrency dành cho payment/reconciliation;
-- Capacity dự phòng cho health/recovery work;
-- Bulkhead giữa các dependency (email SMTP không nuốt hết DB connections cho orders).
+- Separate queues by **criticality/SLO**;
+- Separate consumer groups for differing resource profiles;
+- Per-tenant quotas preventing noisy neighbors;
+- Priority queues with anti-starvation rules;
+- Dedicated concurrency reserved for payments/reconciliation;
+- Reserved capacity for health/recovery tasks;
+- Bulkheads across dependencies (slow SMTP never drains DB connections needed for orders).
 
-### Starvation và ưu tiên
+### Starvation and Priorities
 
-Ưu tiên tuyệt đối cho high priority có thể khiến low priority không bao giờ được xử lý. Cần quan tâm **fairness** như weighted round-robin, bảo đảm tối thiểu cho nhóm thấp hoặc tuổi message tối đa. Không nên chỉ chọn priority mà bỏ qua completion SLO của những tác vụ còn lại.
+Strict priority can starve low-priority tasks indefinitely. Enforce **fairness** via weighted round-robin, minimum shares for lower tiers, or maximum message-age promotion. Never optimize priorities while ignoring completion SLOs for remaining work.
 
-### Hot key và ordering
+### Hot Keys and Ordering
 
-Nếu cần giữ thứ tự các cập nhật cho cùng orderId, partition theo orderId có thể phù hợp. Nhưng một tài khoản/tenant tạo tải quá lớn có thể trở thành hot partition. Khi thay partition key để phân phối đều hơn, phải kiểm tra không phá invariant và yêu cầu ordering trong domain.
+When updates for the same `orderId` need ordering, partitioning by `orderId` works. Yet a single huge account/tenant can create a hot partition. If changing partition keys to spread load, verify you do not break domain invariants and ordering rules.
 
-## 14. Coalescing, sampling và dropping: chỉ dùng khi nghiệp vụ cho phép
+## 14. Coalescing, Sampling, and Dropping: Only When Business Permits
 
-Một số dữ liệu có thể giảm số message mà không làm sai kết quả:
+Some streams can shed messages without corrupting outcomes:
 
-- **Telemetry nhiệt độ:** Nếu ứng dụng chỉ cần giá trị mới nhất, có thể gộp cập nhật theo sensorId trong khoảng thời gian ngắn.
-- **Tín hiệu vị trí liên tục:** Có thể sample theo tần suất với hợp đồng chất lượng dữ liệu rõ.
-- **Đánh dấu “đã xem” lặp:** Có thể giữ trạng thái cao nhất hoặc gộp sự kiện nếu sản phẩm cho phép.
-- **Index/search projection:** Một số cập nhật trung gian có thể được gộp khi projection cuối phản ánh phiên bản mới nhất một cách đúng đắn.
+- **Temperature telemetry:** if only the latest reading matters, coalesce updates per `sensorId` over short windows.
+- **Continuous location pings:** sample at defined frequencies under explicit data-quality contracts.
+- **Repeated "seen" markers:** keep highest state or merge events if product permits.
+- **Index/search projections:** intermediate updates can coalesce if the final projection accurately reflects the latest version.
 
-Ngược lại, với **PaymentCaptured**, **RefundIssued**, **InventoryAdjusted** hoặc dữ liệu phải kiểm toán, việc drop/coalesce sai có thể gây sai tài sản, sổ sách hoặc pháp lý. Nếu công việc không thể tiếp nhận, phải phản hồi lỗi hoặc lưu bền theo hợp đồng và duy trì trạng thái để đối soát.
+Conversely, for **`PaymentCaptured`**, **`RefundIssued`**, **`InventoryAdjusted`**, or auditable records, wrong dropping/coalescing corrupts balances, ledgers, or legal compliance. If work cannot be accepted, return errors or persist durably per contract and maintain reconcilable state.
 
-### Quy tắc quyết định
+### Decision Rules
 
-Trước khi giảm dữ liệu, hỏi:
+Before shedding data, ask:
 
-1. Một message là **sự kiện có giá trị lịch sử** hay chỉ là **bản cập nhật trạng thái mới nhất**?
-2. Nếu bỏ message trung gian, kết quả cuối có còn đúng không?
-3. Ai được quyền chấp nhận tỷ lệ mất dữ liệu?
-4. Consumer có dùng message đó để kích hoạt side effect không?
-5. Có nghĩa vụ audit, replay hoặc đối soát không?
-6. TTL hết hạn nên dẫn đến trạng thái nào?
+1. Is the message a **historically significant event** or merely a **latest-state update**?
+2. If intermediate messages drop, is the final state still valid?
+3. Who has authority to accept data loss rates?
+4. Do consumers trigger side effects from that message?
+5. Are there audit, replay, or reconciliation obligations?
+6. What state should TTL expiration produce?
 
-Không dùng “backpressure” làm tên gọi đẹp cho **mất dữ liệu âm thầm**.
+Never use "backpressure" as a euphemism for **silent data loss**.
 
-## 15. TTL, deadline và công việc đã hết giá trị
+## 15. TTL, Deadlines, and Stale Work
 
-Một message có thể đến consumer sau khi mục tiêu nghiệp vụ không còn ý nghĩa. Ví dụ một yêu cầu gửi OTP sau 10 phút, trong khi OTP chỉ có hiệu lực 2 phút. Xử lý đầy đủ sau hạn vừa lãng phí capacity vừa có thể gây hiểu nhầm.
+Messages can reach consumers after their business goal is pointless. For example, sending an OTP after 10 minutes when OTPs expire in 2 minutes wastes capacity and confuses users.
 
-Phải phân biệt:
+Distinguish:
 
-- **Broker TTL/retention:** Message tồn tại được bao lâu trong hệ thống lưu trữ.
-- **Business deadline:** Operation còn được phép bắt đầu/hoàn tất đến khi nào.
-- **Reservation expiry:** Trạng thái nghiệp vụ có thể hết hiệu lực theo rule.
-- **Cancellation:** Tín hiệu yêu cầu dừng công việc không còn cần thiết.
+- **Broker TTL/retention:** how long storage retains the message.
+- **Business deadline:** cutoff for starting/completing the operation.
+- **Reservation expiry:** business state expiring per rules.
+- **Cancellation:** explicit signal stopping obsolete work.
 
-Với job hết hạn, có thể đánh dấu EXPIRED/REJECTED theo state machine và ACK message sau khi lưu trạng thái tương ứng. Nhưng với payment đã được provider xử lý, hết hạn chờ không có nghĩa charge chưa xảy ra; vẫn phải query/reconcile thay vì bỏ qua.
+For expired jobs, mark `EXPIRED`/`REJECTED` per state machine and ACK after saving status. However, for payments sent to providers, an expired wait does not prove no charge occurred; always query/reconcile instead of discarding.
 
-### Cẩn thận khi drop expired message ở broker
+### Watch Out When Brokers Drop Expired Messages
 
-Nếu broker tự loại bỏ message hết TTL, cần biết ai sẽ cập nhật trạng thái nghiệp vụ đang PENDING. Một message biến mất không tự động chuyển Order sang FAILED theo hợp đồng. Có thể cần expiration event, dead-letter routing, scheduled reconciliation hoặc cơ chế workflow có deadline riêng.
+If the broker auto-expires messages on TTL, clarify who updates `PENDING` business records. A vanished message does not automatically move an Order to `FAILED`. You may need expiration events, dead-letter routing, scheduled reconciliation, or workflow timers.
 
-## 16. ACK, idempotency và kết quả không chắc chắn
+## 16. ACK, Idempotency, and Uncertain Outcomes
 
-Khi consumer bị chậm, tăng retry hoặc thay đổi ACK timing dễ làm tăng message lặp.
+When consumers slow down, increased retries and shifting ACK timing drive up duplicate deliveries.
 
-Một quy trình đúng thường gồm:
+A sound flow typically includes:
 
-1. Nhận message mang **eventId/messageId** và **business operationId**.
-2. Kiểm tra message đã xử lý hoặc operation đang/đã hoàn tất chưa.
-3. Thực thi logic và side effect theo transaction boundary hợp lệ.
-4. Lưu trạng thái cùng dấu vết idempotency.
-5. Công bố event kết quả qua outbox hoặc cơ chế bền vững phù hợp.
-6. ACK/commit offset chỉ sau mốc hoàn thành trách nhiệm cục bộ.
+1. Receive message carrying **`eventId`/`messageId`** and **business `operationId`**.
+2. Check whether the message was processed or the operation is running/completed.
+3. Execute logic and side effects inside valid transaction boundaries.
+4. Persist state along with idempotency markers.
+5. Publish outcome events via outbox or matching durable mechanism.
+6. ACK/commit offset only after completing local obligations.
 
-### Kịch bản crash sau commit
+### Crash-After-Commit Scenario
 
 ~~~mermaid
 sequenceDiagram
@@ -510,20 +510,20 @@ sequenceDiagram
     participant C as Consumer
     participant D as Database
     B->>C: Message M
-    C->>D: Commit trạng thái + processedId
+    C->>D: Commit state + processedId
     D-->>C: Commit OK
-    Note over C: Consumer crash trước ACK
+    Note over C: Consumer crashes before ACK
     B->>C: Redelivery M
-    C->>D: Kiểm tra processedId
-    D-->>C: Đã xử lý
+    C->>D: Check processedId
+    D-->>C: Already processed
     C-->>B: ACK M
 ~~~
 
-Nếu consumer không idempotent, lần redelivery có thể trừ stock hoặc charge thêm lần nữa. Đảm bảo **at-least-once delivery** không tự đảm bảo **exactly-once business effect**.
+If the consumer is not idempotent, redelivery deducts stock or charges again. Guaranteeing **at-least-once delivery** does not automatically yield **exactly-once business effects**.
 
-### Transactional outbox
+### Transactional Outbox
 
-Producer hoặc consumer có thể cần lưu business state và event cần phát trong cùng một transaction cục bộ:
+Producers or consumers may need to persist business state and outbound events in one local transaction:
 
 ~~~text
 BEGIN TRANSACTION
@@ -532,49 +532,49 @@ BEGIN TRANSACTION
 COMMIT
 
 Relay:
-  đọc outbox chưa phát
+  read unpublished outbox
   publish
-  ghi nhận đã phát
+  mark published
 ~~~
 
-Relay có thể publish lặp nếu crash sau publish nhưng trước khi đánh dấu, nên downstream vẫn cần dedup/idempotency. Outbox không giải quyết backpressure trực tiếp; outbox backlog cũng phải có capacity, age metrics và policy khi broker không nhận thêm.
+Relays can duplicate publishes if crashing after publish before marking sent, so downstream still needs dedup/idempotency. Outbox does not directly solve backpressure; outbox backlogs also need capacity limits, age metrics, and policies when brokers stop accepting messages.
 
-## 17. Thiết kế admission control cho API nhận công việc
+## 17. Designing Admission Control for Async Job APIs
 
-Một API async thường trả **202 Accepted** khi nhận công việc nền. Điều này tạo trách nhiệm: hệ thống phải có nơi lưu bền và kế hoạch xử lý trong điều kiện capacity đã tuyên bố.
+Async APIs commonly return **`202 Accepted`** for background tasks. This creates an obligation: the system must durably store the job and execute it within declared capacity bounds.
 
-### Mô hình đơn giản
+### Simple Model
 
 ~~~mermaid
 flowchart TD
-    R["POST /reports"] --> A{"Auth, quota, input hợp lệ?"}
-    A -- "Không" --> X["4xx phù hợp"]
-    A -- "Có" --> C{"Có capacity / deadline khả thi?"}
-    C -- "Không" --> T["429/503 + Retry-After phù hợp"]
-    C -- "Có" --> D["Commit job PENDING + outbox"]
+    R["POST /reports"] --> A{"Valid auth, quota, input?"}
+    A -- "No" --> X["Appropriate 4xx"]
+    A -- "Yes" --> C{"Capacity / deadline feasible?"}
+    C -- "No" --> T["429/503 + appropriate Retry-After"]
+    C -- "Yes" --> D["Commit PENDING job + outbox"]
     D --> O["202 Accepted + jobId/statusUrl"]
-    O --> W["Worker xử lý khi có slots"]
+    O --> W["Worker processes when slots free"]
 ~~~
 
-Không nên quyết định admission bằng CPU tức thời duy nhất. Nếu queue đã có hàng triệu job quá hạn nhưng CPU hiện thấp do DB outage, tiếp nhận thêm vô hạn không phải hành vi đúng.
+Do not base admission solely on instantaneous CPU. If the queue holds millions of overdue jobs while CPU sits low due to a DB outage, accepting unbounded new jobs is wrong.
 
-### Rate limit theo từng tenant và global
+### Per-Tenant and Global Rate Limits
 
-Có thể đặt hai lớp:
+Combine two tiers:
 
-- **Per tenant:** Ví dụ mỗi tenant tối đa 50 report jobs/phút và tối đa 5 jobs đang chạy.
-- **Global:** Ví dụ toàn service tối đa 500 jobs/phút và 40 jobs đồng thời.
-- **Capacity-aware:** Khi oldest age hoặc p99 vượt ngưỡng, giảm mức intake một cách có kiểm soát.
+- **Per tenant:** e.g., max 50 report jobs/minute and max 5 concurrent jobs per tenant.
+- **Global:** e.g., service-wide max 500 jobs/minute and 40 concurrent jobs.
+- **Capacity-aware:** when oldest age or p99 crosses thresholds, throttle intake smoothly.
 
-Các con số minh họa. Công bằng không chỉ về số request mà còn về **chi phí mỗi request**: một job xuất báo cáo cho 10 triệu bản ghi tốn hơn một job 100 bản ghi. Có thể cần weighted quota hoặc ước tính cost units.
+Numbers are illustrative. Fairness isn't only request counts—it's **cost per request**: exporting 10 million rows costs far more than 100 rows. Weighted quotas or cost-unit estimates may be needed.
 
-### Idempotency khi caller retry admission
+### Idempotency When Callers Retry Admission
 
-Client có thể timeout trước khi nhận 202; server có thể đã lưu job. Nếu client retry với cùng logical request, server cần trả cùng jobId/status thay vì tạo job trùng. Nếu server chưa nhận được yêu cầu thì lần retry tạo mới hợp lệ. Hợp đồng idempotency phải cho phép phân biệt hai tình huống.
+Clients can time out before receiving `202` even though the server saved the job. When retrying the same logical request, the server should return the same `jobId`/status instead of creating duplicate jobs. If the server never saw the first request, retry legitimately creates one. Idempotency contracts must separate these two cases.
 
-## 18. Java ví dụ: bounded executor cho consumer
+## 18. Java Example: Bounded Executor for Consumers
 
-Một cách bảo vệ consumer là giới hạn số worker và queue nội bộ. Ví dụ minh họa bằng Java:
+One way to protect consumers is bounding workers and internal queues. Illustrative Java example:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -597,8 +597,8 @@ public final class BoundedConsumerWorkers {
             pool.execute(work);
             return true;
         } catch (RejectedExecutionException full) {
-            // Không nuốt message hoặc xác nhận ACK khi chưa xử lý.
-            // Caller cần tạm dừng nhận thêm / trì hoãn phù hợp.
+            // Do not swallow messages or ACK unprocessed work.
+            // Caller must pause intake / defer appropriately.
             return false;
         }
     }
@@ -609,16 +609,16 @@ public final class BoundedConsumerWorkers {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Tối đa 8 tasks chạy trong pool tại một thời điểm.
-- Queue trong memory tối đa 200 tasks chờ.
-- Khi đầy, **AbortPolicy** báo từ chối, thay vì tăng buffer vô hạn.
-- Hàm trả false không có nghĩa message phải bị bỏ. Broker adapter chịu trách nhiệm **pause, defer, requeue có trì hoãn hoặc trả tín hiệu overload** theo semantics của transport.
+- At most 8 tasks execute concurrently in the pool.
+- At most 200 tasks wait in the in-memory queue.
+- When full, **`AbortPolicy`** rejects instead of growing buffers endlessly.
+- Returning `false` never implies dropping the message. The broker adapter must **pause, defer, delayed-requeue, or signal overload** per transport semantics.
 
-**Điểm quan trọng:** Bounded executor chỉ bảo vệ tiến trình. Nếu broker vẫn nhận hàng triệu message, phải có policy broker + producer/admission control. Nếu process chết, những task đã đưa vào memory queue có thể mất; broker chỉ có thể redeliver khi ACK và offset được quản lý đúng.
+**Key point:** Bounded executors only protect one process. If the broker still takes millions of messages, pair with broker policies and producer/admission control. On process crash, in-memory queued tasks vanish; brokers only redeliver properly when ACKs and offsets are managed right.
 
-### Pseudocode adapter consumer
+### Consumer Adapter Pseudocode
 
 ~~~text
 onBrokerMessage(message):
@@ -643,13 +643,13 @@ onBrokerMessage(message):
         recordBackpressureMetric()
 ~~~
 
-Code trên diễn tả trách nhiệm, không phải API hoàn chỉnh. Tùy broker, **deferDeliverySafely** có thể cần NACK không requeue nóng, pause partition, giới hạn unacked, hoặc không nhận message ngay từ đầu. Tránh việc ACK quá sớm rồi mất message, cũng tránh worker gọi lại đồng bộ liên tục khi nguồn phụ thuộc vẫn quá tải.
+This snippet expresses responsibilities, not a literal API. Depending on the broker, **`deferDeliverySafely`** may require NACK without hot requeue, pausing partitions, capping unacked counts, or not pulling upfront. Avoid premature ACKs that lose messages, and avoid workers synchronously retrying overloaded dependencies nonstop.
 
-### Vì sao không luôn dùng CallerRunsPolicy?
+### Why `CallerRunsPolicy` Is Not Always Right
 
-Với Java executor, CallerRunsPolicy có thể làm **thread gọi execute chạy task ngay** khi pool/queue đầy. Điều này tạo một dạng phản áp lực lên caller nếu caller có thể block hợp lý. Nhưng nếu caller là **Kafka poll loop**, thread phục vụ heartbeat hoặc một request thread có deadline rất ngắn, chạy tác vụ nặng ngay tại caller có thể gây rebalance, timeout hoặc giữ request lâu ngoài ý muốn. Không nên chọn một rejection policy chỉ từ tên gọi; phải xét vai trò thread gọi và semantics nguồn.
+In Java executors, `CallerRunsPolicy` runs tasks directly on **the thread calling `execute`** when pools/queues are full. That applies backpressure if the caller can safely block. Yet if the caller is a **Kafka poll loop**, heartbeat thread, or short-deadline request thread, running heavy work inline triggers rebalances, timeouts, or blocked requests. Never pick rejection policies by name alone; inspect caller thread roles and source semantics.
 
-## 19. Ví dụ rate limit token bucket bằng pseudocode
+## 19. Token Bucket Rate Limiter Pseudocode
 
 ~~~text
 config:
@@ -671,113 +671,113 @@ tryAdmit(cost = 1):
     return THROTTLED
 ~~~
 
-Khi triển khai thật:
+For real implementations:
 
-- Dùng đồng hồ monotonic để đo elapsed trong một process.
-- Với nhiều API instances, cần quyết định limiter **per instance** hay **shared/distributed**; cộng quota từ nhiều instance có thể vượt global target nếu mỗi instance tự cấp toàn quota.
-- Thao tác cập nhật tokens phải thread-safe/atomic theo phạm vi sử dụng.
-- Một request có cost cao có thể tiêu thụ nhiều token, không nhất thiết 1 token/request.
-- Nếu THROTTLED, chọn **reject/queue ngắn/Retry-After** theo API contract.
-- Các limit cố định cần thay đổi khi downstream capacity và p99 latency biến động.
+- Use a monotonic clock to measure elapsed time within one process.
+- With multiple API instances, decide between **per-instance** vs. **shared/distributed** limiters; giving every instance the full global quota exceeds the global target.
+- Make token updates thread-safe/atomic within scope.
+- Expensive requests can consume multiple tokens rather than 1 token per request.
+- When `THROTTLED`, return **reject / brief queue / `Retry-After`** per API contract.
+- Static limits need tuning as downstream capacity and p99 latency shift.
 
-Đây là phác thảo thuật toán, không phải thư viện production-ready. Đặc biệt cần xử lý phân bố tải giữa instances, restart, đồng hồ, burst, fairness và giám sát.
+This sketches the algorithm, not a production-ready library. Distributed quota sharing, restarts, clock behavior, bursts, fairness, and observability still require careful engineering.
 
-## 20. Autoscaling consumer theo backlog: lợi ích và bẫy
+## 20. Autoscaling Consumers on Backlog: Benefits and Traps
 
-Consumer scaling có thể sử dụng CPU, queue depth, consumer lag, oldest age hoặc số pending operations. Với async processing, CPU không phải lúc nào cũng phản ánh tình trạng backlog: worker có thể đang chờ external API và CPU thấp dù queue rất dài.
+Consumer scaling can use CPU, queue depth, consumer lag, oldest age, or pending counts. For async workloads, CPU often misses backlog growth: workers waiting on external APIs sit at low CPU even with huge queues.
 
-### Chiến lược sơ bộ
+### Preliminary Strategy
 
-1. Đo processing throughput của một replica ở tải bền vững.
-2. Đặt completion SLO, xác định tuổi message tối đa.
-3. Tính backlog và lượng capacity cần để xả trước hạn.
-4. Scale thêm trong giới hạn **DB/external API** chịu được.
-5. Có cooldown/hysteresis, không tăng giảm replica liên tục.
-6. Giữ reservation cho retry/reconciliation và workload ưu tiên.
-7. Nếu không thể tăng processing capacity, **giảm producer admission**.
+1. Measure sustainable processing throughput per replica under steady load.
+2. Set completion SLOs and maximum message age.
+3. Calculate backlog and capacity needed to drain before deadlines.
+4. Scale within what **DBs and external APIs** can actually absorb.
+5. Add cooldown/hysteresis to avoid replica thrashing.
+6. Reserve capacity for retries/reconciliation and high-priority workloads.
+7. If processing capacity cannot scale further, **throttle producer admission**.
 
-### Giới hạn thực tế
+### Practical Limits
 
-- Một Kafka topic có 6 partitions thường giới hạn số consumer xử lý partitions song song trong cùng group; tăng 20 replicas có thể làm nhiều replicas không được gán partition.
-- Nếu consumer đang chờ một DB lock, thêm replica có thể tăng lock contention.
-- Nếu provider có quota 100 request/s, tăng consumer không vượt được quota một cách hợp lệ.
-- Autoscaler phản hồi có độ trễ. Với burst rất ngắn, queue có giới hạn và admission control vẫn cần thiết.
-- Scale phải giữ idempotency và không phá ordering theo aggregate.
+- A 6-partition Kafka topic caps active parallel consumers per group at 6; scaling to 20 replicas leaves extras unassigned.
+- If consumers contend on a DB lock, extra replicas worsen lock contention.
+- If a provider enforces a 100 req/s quota, extra consumers cannot legally bypass it.
+- Autoscalers react with delay. Short bursts still demand bounded queues and admission control.
+- Scaling must preserve idempotency and per-aggregate ordering.
 
-**Mục tiêu không phải queue depth = 0 bất kể giá**, mà là completion time và chi phí nằm trong giới hạn, đồng thời hệ thống phục hồi được khi bất thường.
+**The goal is not `queue depth = 0` at any cost**, but keeping completion times and costs bounded while ensuring clean recovery after anomalies.
 
-## 21. Bảo vệ downstream service và database
+## 21. Protecting Downstream Services and Databases
 
-Giả sử Payment provider cho phép 200 API calls/s nhưng consumer nhận 1.000 PaymentCommand/s. Nếu gửi ngay toàn bộ, provider trả 429; retry lại khiến lưu lượng tăng. Cần outbound limiter và state machine.
+Suppose a Payment provider permits 200 API calls/s while consumers receive 1,000 `PaymentCommand`/s. Sending all immediately triggers 429s; retries then multiply load. You need outbound limiters and a state machine.
 
 ~~~mermaid
 flowchart LR
     Q[("Payment Commands")] --> C["Payment Consumer"]
     C --> L{"Rate + concurrency permits?"}
-    L -- "Có" --> P["Payment Provider"]
-    L -- "Chưa" --> D["Delay / pause, giữ trạng thái PENDING"]
+    L -- "Yes" --> P["Payment Provider"]
+    L -- "Not yet" --> D["Delay / pause, keep PENDING"]
     P --> R["Persist result + outbox"]
     P -. "429 / Retry-After" .-> D
 ~~~
 
-Các điểm cần ghi rõ:
+Points to specify clearly:
 
-- **Quota provider:** Theo merchant/tenant/API key hay toàn account? Rate và concurrency có thể đều bị giới hạn.
-- **Thứ tự nghiệp vụ:** Một payment attempt có thể cần kết quả trước khi mở attempt mới.
-- **Idempotency:** Retry cùng logical charge phải dùng cùng key/hợp đồng provider.
-- **Kết quả không chắc chắn:** Timeout sau commit phải query/reconcile; không tạo charge khác.
-- **Deadline/expiry:** Một payment pending quá lâu có thể yêu cầu thao tác nghiệp vụ riêng, không chỉ drop command.
-- **Cách giảm tải:** Giảm tốc dispatch và admission, không tự mở rộng worker vượt quota.
+- **Provider quotas:** per merchant/tenant/API key or account-wide? Both rate and concurrency may be capped.
+- **Business ordering:** an attempt may need an outcome before launching another.
+- **Idempotency:** retries of the same logical charge reuse the same key/contract.
+- **Uncertain outcomes:** post-commit timeouts must query/reconcile rather than minting new charges.
+- **Deadlines/expiry:** long-pending payments may require explicit business resolution rather than command drops.
+- **Shedding load:** throttle dispatch and admission instead of scaling workers past provider quotas.
 
-**Bulkhead** giúp dành resource riêng cho từng dependency để lỗi provider không làm cạn mọi thread/connection. **Circuit breaker** có thể giảm lời gọi vô ích trong outage; nhưng nó không tự quản lý hàng triệu message đang chờ, vẫn cần backpressure và recovery.
+**Bulkheads** isolate resource pools per dependency so one slow provider never exhausts all threads/connections. **Circuit breakers** stop futile calls during outages, yet cannot manage millions of queued messages alone—backpressure and recovery remain essential.
 
-## 22. Backpressure ở từng kiểu ứng dụng
+## 22. Backpressure Across Different Application Types
 
-### 22.1. Notification/email
+### 22.1. Notifications / Email
 
-Thường có thể trì hoãn trong một khoảng hợp lý. Giới hạn outbound theo quota SMTP/provider, retry với backoff, theo dõi oldest age. Có thể ưu tiên email xác nhận giao dịch hơn email marketing. Nếu thông báo đã quá hạn có thể vẫn cần ghi business state thay vì bỏ tùy tiện.
+Usually tolerates reasonable deferral. Cap outbound rate to SMTP/provider quotas, retry with backoff, monitor oldest age. Prioritize transactional confirmations over marketing emails. Expired notices may still need status updates instead of arbitrary drops.
 
-### 22.2. Export report
+### 22.2. Report Exports
 
-Phù hợp với durable job queue và API trả 202. Có per-user quota, giới hạn jobs đồng thời theo CPU/DB capacity, tránh vài người gửi hàng nghìn report. Worker có thể báo progress, cho cancel các bước chưa hoàn thành.
+Fits durable job queues and `202` APIs. Enforce per-user quotas and cap concurrent jobs by CPU/DB headroom so a few users cannot submit thousands of heavy reports. Workers report progress and support canceling unstarted steps.
 
-### 22.3. Analytics/telemetry
+### 22.3. Analytics / Telemetry
 
-Một số telemetry có thể sample hoặc coalesce theo contract. Khi quá tải cần báo rõ tỷ lệ drop/sample; các event phục vụ audit, thanh toán hoặc security investigation có thể có yêu cầu retention khác. Không áp dụng chung chính sách drop cho mọi topic chỉ vì đều là event.
+Some telemetry supports sampling or coalescing per contract. When overloaded, report drop/sample rates transparently; events tied to audits, billing, or security forensics carry stricter retention needs. Never apply one blanket drop rule across every topic just because they are all "events."
 
-### 22.4. Inventory reservation
+### 22.4. Inventory Reservation
 
-Không được âm thầm bỏ ReserveInventory đã được Order cam kết tiếp nhận. Có thể giới hạn số đơn mới, phân vùng theo SKU/warehouse, giữ state PENDING, bảo vệ invariants và xử lý timeout/hết hạn theo chính sách. Hot SKU có thể cần serializing updates hoặc thiết kế data contention riêng.
+Never silently discard `ReserveInventory` accepted by Ordering. Bound new order admission, shard by SKU/warehouse, maintain `PENDING` states, guard invariants, and handle expirations per policy. Hot SKUs may require serialized updates or contention-aware schemas.
 
-### 22.5. Payment processing
+### 22.5. Payment Processing
 
-Rate limit thường gắn provider quota và mức rủi ro tài chính. Cần idempotency, reconciliation, expiry và trạng thái trung gian. Khi không còn capacity, admission control ở Order nên cân nhắc từ chối hoặc chấp nhận PENDING có cam kết phù hợp; không đẩy vô hạn rồi mất khả năng kiểm soát.
+Limits typically tie to provider quotas and financial risk. Require idempotency, reconciliation, expiry, and intermediate states. When out of capacity, Order admission control should weigh rejecting vs. accepting `PENDING` with honest commitments rather than queuing infinitely out of control.
 
-### 22.6. CDC và projection
+### 22.6. CDC and Projections
 
-Nếu consumer projection lag, read model có thể stale. Cần đo độ trễ dữ liệu, cân nhắc tăng consumer hoặc tối ưu bulk apply, theo dõi retention để tránh mất event chưa đọc. Coalescing cập nhật phải giữ semantics của event stream và khả năng rebuild projection.
+If projection consumers lag, read models go stale. Measure staleness, optimize bulk applies or scale consumers appropriately, and watch retention so unread events do not expire. Coalescing updates must preserve stream semantics and rebuildability.
 
-## 23. Observability: biết overload bắt đầu từ đâu
+## 23. Observability: Finding Where Overload Starts
 
-Một dashboard đủ hữu ích nên gồm tối thiểu:
+A useful dashboard includes at minimum:
 
-| Nhóm metric | Ví dụ | Câu hỏi |
+| Metric Group | Examples | Question Answered |
 |---|---|---|
-| Producer | accepted/s, rejected/s, pending admissions | Có đang nhận quá nhiều việc? |
-| Broker | publish rate, queue depth, retention usage | Broker có đang đầy hoặc chậm? |
-| Consumer | processed-success/s, failures/s, in-flight | Consumer có thực sự hoàn tất không? |
-| Message time | oldest age, enqueue-to-start, completion latency | Công việc có còn đúng hạn? |
-| Retry | attempts, retry budget used, backoff queue | Retry có khuếch đại tải không? |
-| External dependency | p95/p99, 429, timeout, connection pool | Nút thắt ở provider/DB? |
-| Processing distribution | lag per partition/key/tenant | Có hot partition hoặc noisy neighbor? |
-| Reliability | DLQ, duplicate detection, reconciliation pending | Công việc bị mắc kẹt ở đâu? |
-| Capacity | CPU, memory, GC, DB locks, disk/broker storage | Nguồn tài nguyên nào saturation? |
+| Producer | `accepted/s`, `rejected/s`, pending admissions | Are we accepting too much work? |
+| Broker | publish rate, queue depth, retention usage | Is the broker filling or slowing? |
+| Consumer | `processed-success/s`, `failures/s`, in-flight | Are consumers actually completing work? |
+| Message timing | oldest age, enqueue-to-start, completion latency | Is work finishing on time? |
+| Retries | attempts, retry budget used, backoff queue | Are retries amplifying load? |
+| External dependency | p95/p99, 429, timeouts, connection pool | Is the bottleneck at provider/DB? |
+| Processing distribution | lag per partition/key/tenant | Hot partition or noisy neighbor? |
+| Reliability | DLQ, duplicate detections, reconciliation pending | Where is work getting stuck? |
+| Capacity | CPU, memory, GC, DB locks, disk/broker storage | Which resource is saturated? |
 
-### Trace và correlation
+### Traces and Correlation
 
-Mỗi logical operation nên có operationId/correlationId; message có eventId/messageId, attempt number và thông tin producer/consumer. Truy vết async có thể cần span links hoặc context propagation qua broker. Đừng dùng orderId/customerId làm metric label có cardinality lớn; lưu định danh riêng trong structured log/trace có kiểm soát.
+Every logical operation needs an `operationId`/`correlationId`; messages carry `eventId`/`messageId`, attempt numbers, and producer/consumer info. Async tracing may use span links or broker context propagation. Never put `orderId`/`customerId` into high-cardinality metric labels; keep them in access-controlled structured logs/traces.
 
-### Một chuỗi log minh họa
+### Illustrative Log Sequence
 
 ~~~text
 correlationId=O-101 event=ORDER_ACCEPTED state=PENDING
@@ -789,138 +789,138 @@ correlationId=O-101 event=INVENTORY_RESERVED
 correlationId=O-101 event=ORDER_PROGRESS_UPDATED
 ~~~
 
-Log cho phép phân biệt “message đã publish” với “consumer bắt đầu”, “business commit” và “Order thấy kết quả”. Cần tránh log secrets hoặc toàn bộ payload nhạy cảm.
+Logs distinguish "message published," "consumer started," "business commit," and "Order observed outcome." Avoid logging secrets or full sensitive payloads.
 
-## 24. Kịch bản kiểm thử có kiểm soát
+## 24. Controlled Testing Scenarios
 
-Mỗi thử nghiệm nên ghi lại **accepted count**, **completed count**, **rejected count**, **queue age**, **retry attempts**, **side effects** và **thời gian phục hồi**. Không chỉ nhìn CPU hoặc độ dài queue.
+Every test run should record **accepted count**, **completed count**, **rejected count**, **queue age**, **retry attempts**, **side effects**, and **recovery time**—not just CPU or queue length.
 
-| Kịch bản | Cách tạo tình huống | Kỳ vọng |
+| Scenario | How to Inject | Expected Behavior |
 |---|---|---|
-| Producer gửi nhanh hơn consumer | Arrival tăng từ 300 lên 900/s | Backlog được giới hạn/giám sát; admission phản ứng theo policy |
-| Burst ngắn | Đột ngột gửi 2.000 messages | Bucket/buffer hấp thụ phần cho phép, không OOM |
-| Downstream 429 | Provider trả rate limit | Consumer giảm dispatch và tôn trọng Retry-After |
-| Database lock contention | Nhiều updates vào cùng SKU | Không tăng concurrency vô hạn; invariant vẫn đúng |
-| Worker crash sau commit trước ACK | Kill process đúng thời điểm | Redelivery không nhân side effect |
-| Broker publish bị lỗi | Cắt kết nối broker | Outbox/job bền, không báo Accepted giả |
-| Poison message | Schema sai hoặc dữ liệu không hợp lệ | Retry có giới hạn, DLQ và cảnh báo owner |
-| Consumer lag một partition | Hot partition/key | Phát hiện mất cân bằng và giữ ordering hợp lệ |
-| TTL hết hạn | Làm chậm xử lý vượt business deadline | Trạng thái nghiệp vụ được cập nhật/đối soát |
-| Retry storm | Nhiều timeout trong outage | Jitter, retry budget, concurrency và circuit breaker chặn khuếch đại |
-| Memory queue đầy | Dừng workers, liên tục enqueue | Bounded queue reject/pause đúng, không nuốt message |
-| Consumer scale tăng | Thêm replica/partition phù hợp | Throughput tăng nếu bottleneck cho phép, không tăng lỗi |
+| Producer faster than consumer | Spike arrival from 300 to 900/s | Backlog stays bounded/monitored; admission responds per policy |
+| Short burst | Sudden burst of 2,000 messages | Buckets/buffers absorb allowed spike without OOM |
+| Downstream 429 | Provider returns rate limits | Consumer slows dispatch and honors `Retry-After` |
+| Database lock contention | Concurrent updates on same SKU | Concurrency does not scale blindly; invariants hold |
+| Worker crash post-commit pre-ACK | Kill process right in window | Redelivery creates no extra side effects |
+| Broker publish failure | Sever broker connection | Outbox/job stays durable; no false Accepted |
+| Poison message | Malformed schema or invalid data | Bounded retries, DLQ, and owner alert |
+| Single-partition consumer lag | Hot partition/key | Skew detected while preserving valid ordering |
+| Expired TTL | Slow processing past business deadline | Business state updated/reconciled |
+| Retry storm | Mass timeouts during outage | Jitter, retry budget, concurrency, and circuit breaker block amplification |
+| Full in-memory queue | Pause workers, keep enqueuing | Bounded queue rejects/pauses cleanly without swallowing messages |
+| Consumer scale-up | Add matching replicas/partitions | Throughput rises if bottleneck allows without extra errors |
 
-### Load test theo giai đoạn
+### Phased Load Testing
 
-**Giai đoạn A — Baseline:** Đo throughput hoàn thành ở tải ổn định, latency và resource bottleneck.
+**Phase A — Baseline:** Measure steady completion throughput, latency, and resource limits.
 
-**Giai đoạn B — Burst:** Tăng arrival rate trong một khoảng ngắn; kiểm tra buffer, token bucket, API admission và thời gian xả.
+**Phase B — Burst:** Raise arrival rate briefly; verify buffers, token buckets, admission, and drain time.
 
-**Giai đoạn C — Sustained overload:** Cho producer nhanh hơn consumer trong vài phút; quan sát old-message age và mốc bắt đầu throttle.
+**Phase C — Sustained overload:** Run producer faster than consumer for minutes; observe oldest-message age and throttle activation.
 
-**Giai đoạn D — Dependency slowdown:** Làm chậm database hoặc provider; xác minh concurrency tự bị giới hạn thay vì tăng retry.
+**Phase D — Dependency slowdown:** Throttle DB or provider; confirm concurrency caps tighten instead of spawning retries.
 
-**Giai đoạn E — Recovery:** Hạ tốc producer, khôi phục dependency và đo thời gian xả backlog. Chứng minh business operations cuối cùng hoàn tất hoặc nhận trạng thái kết thúc rõ.
+**Phase E — Recovery:** Drop producer rate, restore dependency, measure backlog drain time. Prove business operations reach clear terminal states.
 
-## 25. Bài thực hành: thiết kế backpressure cho Inventory
+## 25. Hands-On Exercise: Designing Backpressure for Inventory
 
-**Bài toán:** Order nhận tối đa 900 ReserveInventory commands/s trong giờ cao điểm. Inventory chỉ hoàn tất khoảng 600 commands/s trên dữ liệu thử nghiệm hiện tại; một SKU nóng có thể làm DB lock chậm. Sản phẩm muốn 95% đơn có kết quả giữ hàng trong 30 giây.
+**Problem:** Order receives up to 900 `ReserveInventory` commands/s at peak. Inventory completes roughly 600 commands/s in current tests; one hot SKU slows down DB locks. Product wants 95% of orders to get reservation outcomes within 30 seconds.
 
-### Bước 1 — Xác định invariant và hợp đồng
+### Step 1 — Define Invariants and Contracts
 
-- Inventory sở hữu reservation; Order không cập nhật tồn kho trực tiếp.
-- ReserveInventory có operationId và idempotency key.
-- Order có state INVENTORY_PENDING, RESERVED, REJECTED, REVIEW_REQUIRED.
-- API tạo đơn phải phân biệt Accepted với hoàn thành.
-- Định nghĩa deadline, retry và hành vi khi Inventory không đủ capacity.
+- Inventory owns reservations; Order never mutates stock directly.
+- `ReserveInventory` carries `operationId` and an idempotency key.
+- Order has states `INVENTORY_PENDING`, `RESERVED`, `REJECTED`, `REVIEW_REQUIRED`.
+- Order creation API separates Accepted from completed.
+- Define deadlines, retries, and behavior when Inventory lacks capacity.
 
-### Bước 2 — Tính backlog
+### Step 2 — Compute Backlog
 
-Dùng **arrival 900/s, completion 600/s** để ước tính mức tăng backlog sau 2, 5 và 10 phút. So sánh với dung lượng broker, retention và business deadline 30 giây.
+Using **arrival 900/s, completion 600/s**, estimate backlog growth after 2, 5, and 10 minutes. Compare against broker storage, retention, and the 30-second business deadline.
 
-Chỉ từ con số này, trả lời: “Nếu không giảm intake hoặc tăng completion, 95% đơn hoàn thành trong 30 giây có khả thi không?”
+From those numbers alone, answer: "Without lowering intake or increasing completion rate, is 95% within 30 seconds mathematically feasible?"
 
-### Bước 3 — Đặt giới hạn nhiều tầng
+### Step 3 — Place Multi-Layer Limits
 
-- API/admission: rate/quota theo tenant và global.
-- Broker: capacity, oldest-age alert và publisher throttle nếu có.
-- Consumer: giới hạn in-flight, bounded workers, batch/partition phù hợp.
-- DB: concurrency limit và kiểm soát hot SKU.
-- Retry: exponential backoff, jitter, operationId ổn định.
+- API/admission: per-tenant and global rates/quotas.
+- Broker: capacity, oldest-age alerts, and publisher throttling if available.
+- Consumer: in-flight caps, bounded workers, appropriate batching/partitions.
+- DB: concurrency limits and hot-SKU contention controls.
+- Retries: exponential backoff, jitter, stable `operationId`.
 
-### Bước 4 — Thiết kế feedback
+### Step 4 — Design Feedback Loops
 
-Vẽ các trạng thái NORMAL, DEGRADED, THROTTLED và RECOVERING theo backlog age, DB latency và error rate. Có hysteresis, cooldown và lối thoát khi metric thiếu.
+Sketch `NORMAL`, `DEGRADED`, `THROTTLED`, and `RECOVERING` states driven by backlog age, DB latency, and error rates. Include hysteresis, cooldowns, and fail-safes when metrics go missing.
 
-### Bước 5 — Tiêm lỗi
+### Step 5 — Fault Injection
 
-Làm chậm DB, tạo các message trùng, crash consumer trước ACK, gửi message sai schema, làm broker không nhận publish. Kiểm tra không có stock bị trừ sai, không ACK trước commit, không message bị bỏ âm thầm.
+Slow down the DB, inject duplicate messages, crash consumers before ACK, send bad schemas, and disrupt broker publishing. Verify zero erroneous stock deductions, zero premature ACKs, and zero silent drops.
 
-### Bước 6 — Đo kết quả
+### Step 6 — Measure Outcomes
 
-Lưu biểu đồ completed/s, arrival/s, oldest age, p95 completion latency, reject rate, retries và DB contention. Đo thời gian hệ thống phục hồi khi producer giảm xuống 200/s.
+Plot `completed/s`, `arrival/s`, oldest age, p95 completion latency, reject rate, retries, and DB contention. Measure recovery time when producers drop to 200/s.
 
-### Bước 7 — Viết ADR
+### Step 7 — Write an ADR
 
-So sánh:
+Compare:
 
-1. Chỉ tăng consumer replicas;
-2. Chỉ tăng dung lượng broker;
-3. Giới hạn ingress + bounded consumer + throttled outbound + cân nhắc scale đúng bottleneck.
+1. Adding consumer replicas alone;
+2. Expanding broker capacity alone;
+3. Ingress limiting + bounded consumers + throttled outbound + bottleneck-targeted scaling.
 
-Giải thích vì sao phương án (3) thường bền vững hơn khi producer vượt năng lực bền vững, nhưng cần đánh giá chi phí từ chối, UX và chính sách nghiệp vụ.
+Explain why option (3) stays sustainable when producers exceed steady capacity, while weighing rejection costs, UX, and business policy.
 
-**Sản phẩm:** Bảng capacity, sơ đồ backpressure, rate-limit policy, error/expiry semantics, load test, recovery plan và ADR có lý do đo được.
+**Deliverables:** Capacity table, backpressure diagram, rate-limit policy, error/expiry semantics, load test, recovery plan, and measurement-backed ADR.
 
-## 26. Câu hỏi ôn tập
+## 26. Review Questions
 
-1. Rate limiting khác backpressure ở điều gì? Hai cơ chế bổ sung nhau như thế nào?
-2. Producer 900/s, consumer 600/s: backlog tăng bao nhiêu sau 5 phút? Nếu mỗi message 2 KB, phần payload tương ứng bao nhiêu?
-3. Khi arrival rate vượt processing rate kéo dài, Little's Law có thể được áp dụng như một hệ ổn định không?
-4. Vì sao queue depth bằng 1.000 có thể vừa bình thường vừa rất nguy hiểm tùy throughput và message age?
-5. Nếu DB đã chạm lock contention, tăng consumer replicas có chắc tăng throughput không?
-6. Token bucket với refill 300/s và capacity 600 giải quyết burst như thế nào? Nó có thể gây burst quá lớn khi nào?
-7. Concurrency limiter và request/second limiter bảo vệ những tài nguyên khác nhau ra sao?
-8. Tại sao buffer vô hạn là một cách che dấu overload thay vì xử lý backpressure?
-9. Prefetch quá lớn ảnh hưởng tới unacked messages, memory và fairness thế nào?
-10. Vì sao ACK trước business commit có nguy cơ mất công việc? ACK sau commit có thể cần idempotency vì sao?
-11. Kafka lag khác queue depth kiểu push broker như thế nào? Khi nào tăng replica không còn giúp do số partition?
-12. Vì sao requeue ngay lập tức khi provider trả 429 có thể tạo retry storm?
-13. DLQ nên dùng cho lỗi dạng nào? Vì sao overload tạm thời không nên mặc định đẩy mọi message vào DLQ?
-14. Khi nào được phép coalesce/drop? Vì sao không áp dụng cho PaymentCaptured?
-15. Nếu message hết TTL nhưng Order vẫn PENDING, hệ thống cần bổ sung bước nghiệp vụ nào?
-16. Tại sao một request trả 202 nhanh vẫn có thể vi phạm completion SLO?
-17. Làm sao tìm ra bottleneck nằm ở consumer CPU, DB lock, partition hay external API?
-18. Vì sao metric oldest message age quan trọng hơn chỉ đếm số message đang chờ?
-19. Điều gì xảy ra khi người dùng retry POST tạo job sau timeout? Idempotency giải quyết tình huống nào?
-20. Với một hệ thống nhiều tenant, bạn bảo vệ fairness và tránh noisy neighbor ra sao?
-21. Khi source chỉ giảm tốc sau 5 phút cảnh báo, feedback loop có thể quá chậm ở đâu?
-22. Vì sao phải kiểm tra cancellation, deadline và kết quả không chắc chắn trong một workflow async?
-23. Phân biệt throughput poll, throughput ACK và throughput business completion.
-24. Tại sao rate limit cố định không đủ khi capacity dependency thay đổi theo thời gian?
-25. Bạn chọn metric, ngưỡng, rollback và các thử nghiệm gì để chứng minh hệ thống phục hồi sau overload?
+1. How does rate limiting differ from backpressure? How do they complement each other?
+2. Producer 900/s, consumer 600/s: how much does backlog grow after 5 minutes? At 2 KB per message, how much payload is that?
+3. When arrival rate exceeds processing rate persistently, can Little's Law be applied as a steady-state system?
+4. Why can a queue depth of 1,000 be harmless in one case and critical in another depending on throughput and message age?
+5. If the DB hits lock contention, will adding consumer replicas increase throughput?
+6. How does a token bucket with refill 300/s and capacity 600 handle bursts? When can it still cause excessive bursts?
+7. How do concurrency limiters and requests/second limiters protect different resources?
+8. Why do unbounded buffers mask overload instead of providing backpressure?
+9. How does overly high prefetch affect unacked messages, memory, and fairness?
+10. Why does ACKing before business commit risk lost work? Why does ACKing after commit still need idempotency?
+11. How does Kafka lag differ from queue depth in push brokers? When do extra replicas stop helping due to partitions?
+12. Why does immediate requeue on provider 429 cause retry storms?
+13. Which error classes belong in DLQs? Why should transient overload not dump every message into DLQs by default?
+14. When are coalescing/dropping allowed? Why not for `PaymentCaptured`?
+15. If a message expires past TTL while an Order remains `PENDING`, what business steps are still needed?
+16. Why can a fast `202` API response still violate completion SLOs?
+17. How do you pinpoint whether the bottleneck is consumer CPU, DB locks, partitions, or external APIs?
+18. Why does oldest message age matter more than raw waiting counts?
+19. What happens when users retry a job-creation POST after a timeout? What does idempotency fix?
+20. In multi-tenant systems, how do you protect fairness and contain noisy neighbors?
+21. If sources only throttle 5 minutes after an alert fires, where can the feedback loop be too slow?
+22. Why must cancellations, deadlines, and uncertain outcomes be explicitly checked in async workflows?
+23. Distinguish poll throughput, ACK throughput, and business completion throughput.
+24. Why are fixed rate limits insufficient when dependency capacity fluctuates over time?
+25. Which metrics, thresholds, rollbacks, and tests prove recovery after overload?
 
-## 27. Checklist triển khai
+## 27. Implementation Checklist
 
-- [ ] Đã xác định **business completion SLO**, không chỉ request acceptance latency.
-- [ ] Biết arrival rate, completion rate, queue depth, consumer lag và oldest message age.
-- [ ] Phân biệt message đang chờ, đang xử lý và đã hoàn thành bền vững.
-- [ ] Bounded queue, bounded concurrency và quota được áp dụng ở những nơi cần thiết.
-- [ ] Producer/admission biết khi nào cần giảm tốc hoặc từ chối; không nhận vô hạn công việc.
-- [ ] Broker có capacity/retention/lag metrics và policy khi đầy.
-- [ ] Consumer prefetch, poll, pause/resume và ACK/offset commit phù hợp với transport.
-- [ ] Không ACK/commit tiến độ trước khi trách nhiệm xử lý bền vững hoàn thành.
-- [ ] Có idempotency cho logical business operation và xử lý duplicate/redelivery.
-- [ ] Retry có budget, max attempts, backoff, jitter và tôn trọng Retry-After.
-- [ ] Không tăng concurrency khi downstream đang saturation mà chưa có bằng chứng capacity.
-- [ ] Có fairness theo tenant/workload, không để một hàng đợi phụ chiếm hết tài nguyên quan trọng.
-- [ ] Coalescing/sampling/drop chỉ dùng khi contract nghiệp vụ cho phép và có quan sát.
-- [ ] TTL/broker expiry không được làm mất trạng thái PENDING cần đối soát.
-- [ ] Có state machine cho UNKNOWN, EXPIRED, RETRYING, COMPENSATION_PENDING khi phù hợp.
-- [ ] Metrics và traces liên kết operationId/messageId/correlationId mà không làm metrics high-cardinality.
-- [ ] Đã test burst, sustained overload, provider 429, poison message, crash before ACK và recovery.
-- [ ] Đã đo thời gian xả backlog khi arrival giảm hoặc capacity tăng.
-- [ ] Có runbook khi queue age vượt SLO, backlog không giảm, DLQ tăng hoặc broker gần hết dung lượng.
-- [ ] Các limit và ngưỡng phản ánh chi phí, mức ưu tiên, yêu cầu bảo mật và tác động người dùng.
+- [ ] Defined **business completion SLOs**, not just request acceptance latency.
+- [ ] Track arrival rate, completion rate, queue depth, consumer lag, and oldest message age.
+- [ ] Separate queued, in-flight, and durably completed work.
+- [ ] Bounded queues, bounded concurrency, and quotas enforced where needed.
+- [ ] Producers/admission know when to throttle or reject instead of accepting infinitely.
+- [ ] Brokers have capacity/retention/lag metrics and full-state policies.
+- [ ] Consumer prefetch, poll, pause/resume, and ACK/offset commits match the transport.
+- [ ] Never ACK/commit progress before durable processing completes.
+- [ ] Idempotency enforced per logical business operation for duplicates/redeliveries.
+- [ ] Retries carry budgets, max attempts, backoff, jitter, and honor `Retry-After`.
+- [ ] Never raise concurrency during downstream saturation without capacity evidence.
+- [ ] Per-tenant/workload fairness stops secondary queues from starving critical resources.
+- [ ] Coalescing/sampling/dropping used only when business contracts allow and observed.
+- [ ] TTL/broker expiry never strands `PENDING` states needing reconciliation.
+- [ ] State machines cover `UNKNOWN`, `EXPIRED`, `RETRYING`, `COMPENSATION_PENDING` where fit.
+- [ ] Metrics and traces link `operationId`/`messageId`/`correlationId` without high-cardinality labels.
+- [ ] Tested bursts, sustained overload, provider 429s, poison messages, pre-ACK crashes, and recovery.
+- [ ] Measured backlog drain time when arrival slows or capacity scales.
+- [ ] Runbooks exist for SLO breaches on queue age, stuck backlogs, DLQ growth, or full brokers.
+- [ ] Limits and thresholds reflect costs, priorities, security needs, and user impact.
 
-**Kết luận:** Với Microservices giao tiếp bất đồng bộ, queue không loại bỏ giới hạn năng lực; nó chỉ làm một phần quá tải xuất hiện **muộn hơn**. Thiết kế vững chắc cần **admission control ở đầu vào, rate/concurrency limit ở dependency, buffer có giới hạn, tín hiệu backpressure, retry có kiểm soát, xử lý idempotent, trạng thái nghiệp vụ rõ và metric end-to-end**. Khi bên nhận chậm, hệ thống phải giảm tốc, trì hoãn có giới hạn hoặc từ chối theo hợp đồng — không tích lũy vô hạn rồi hy vọng consumer sẽ bắt kịp.
+**Conclusion:** In asynchronously communicating Microservices, queues do not remove capacity limits; they merely cause overload to surface **later**. Sound designs combine **ingress admission control, dependency rate/concurrency limits, bounded buffers, backpressure signals, controlled retries, idempotent handlers, clear business states, and end-to-end metrics**. When receivers slow down, systems must throttle, defer with bounds, or reject by contract—never accumulate infinitely hoping consumers will somehow catch up.

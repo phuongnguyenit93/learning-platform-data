@@ -1,70 +1,70 @@
-# External disagreement handling — Xử lý bất đồng từ hệ thống bên ngoài
+# External disagreement handling
 
-Một webhook báo giao dịch đã thành công, API truy vấn vẫn trả trạng thái đang xử lý, còn đơn hàng nội bộ đã nhận yêu cầu hủy. Nếu ứng dụng chọn thông điệp đến sau cùng rồi cho giao hàng, kẻ tấn công có thể tận dụng độ trễ, replay hoặc sai ánh xạ để vượt quy tắc nghiệp vụ.
+A webhook reports that a transaction succeeded, a lookup API still returns processing, and the internal order has received a cancellation request. If the application picks the last-arriving message and releases fulfillment, an attacker can exploit latency, replays, or misbinding to bypass business rules.
 
-**External disagreement handling** là việc nhận diện, phân loại và xử lý những thông tin không thống nhất giữa hệ thống nội bộ với nguồn ngoài, hoặc giữa nhiều nguồn ngoài. Mục tiêu là đưa ra quyết định có căn cứ trong khi vẫn giữ các business invariant, kể cả khi chưa thể xác định kết quả cuối cùng.
+**External disagreement handling** is identifying, classifying, and resolving inconsistent information between internal systems and external sources, or among multiple external sources. The goal is to make grounded decisions while preserving business invariants, even when a final outcome cannot yet be determined.
 
-Bài thuộc chương **External Trust** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Phạm vi tập trung vào logic ứng dụng: quyền quyết định của từng nguồn, state machine, phân quyền theo đối tượng, transaction, idempotency và kiểm thử tình huống lạm dụng.
+This lesson belongs to the **External Trust** chapter of module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. The scope focuses on application logic: authority of each source, state machines, object-level authorization, transactions, idempotency, and abuse-case testing.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt thông tin trễ, dữ liệu sai phạm vi và mâu thuẫn nghiệp vụ thực sự.
-- Xác định nguồn có thẩm quyền cho từng sự kiện hoặc thuộc tính.
-- Thiết kế trạng thái tạm giữ và quy trình đối soát có giới hạn.
-- Áp dụng kết quả đối soát an toàn khi có hủy đơn, retry hoặc worker chạy đồng thời.
-- Tránh sửa dữ liệu, giao hàng hoặc thực hiện bù trừ dựa trên bằng chứng chưa đủ.
+- Distinguish delayed information, out-of-scope data, and genuine business conflicts.
+- Determine the authoritative source for each event or attribute.
+- Design bounded hold states and reconciliation workflows.
+- Apply reconciliation results safely alongside cancellations, retries, or concurrent workers.
+- Avoid altering data, fulfilling orders, or executing compensations based on insufficient evidence.
 
-## 1. Bất đồng không chỉ là “hai status khác nhau”
+## 1. Disagreement is not just "two different statuses"
 
-Giả sử một đơn hàng cần xác nhận thanh toán và giữ hàng trước khi được phép giao. Nền tảng nhận thông tin từ trình duyệt khách hàng, nhà cung cấp thanh toán, kho và hệ thống đánh giá rủi ro.
+Suppose an order requires payment confirmation and inventory reservation before fulfillment is allowed. The platform receives information from the customer's browser, payment provider, warehouse, and risk assessment system.
 
-Các tình huống sau cần cách xử lý khác nhau:
+The following situations need different handling:
 
-| Quan sát | Có thể là vấn đề gì? |
+| Observation | What might the issue be? |
 |---|---|
-| Client báo thành công, server chưa có xác nhận | Khẳng định từ nguồn không đủ thẩm quyền |
-| Webhook báo thành công, bản sao API còn pending | Độ trễ đồng bộ hoặc khác thời điểm quan sát |
-| Hai payload có cùng event ID nhưng số tiền khác | Xung đột toàn vẹn hoặc lỗi tích hợp |
-| Provider báo thành công nhưng merchant account không khớp | Sai phạm vi hoặc ánh xạ đối tượng |
-| Provider báo đã thu tiền, hệ thống rủi ro yêu cầu review | Hai sự thật thuộc hai miền khác nhau, chưa chắc mâu thuẫn |
-| Giao dịch đã thu tiền nhưng sau đó có hoàn tiền | Hai sự kiện ở các bước khác nhau của vòng đời |
-| Request timeout nhưng provider đã thực hiện | Kết quả chưa xác định tại bên gọi |
-| Hai nhà cung cấp có ID giống nhau | Namespace khác nhau, không phải cùng đối tượng |
+| Client reports success, server has no confirmation | Assertion from an unauthoritative source |
+| Webhook reports success, API read is still pending | Synchronization lag or different observation timestamps |
+| Two payloads share an event ID but differ in amount | Integrity conflict or integration bug |
+| Provider reports success but merchant account mismatches | Wrong scope or object binding |
+| Provider reports captured funds, risk system requests review | Two facts from different domains, not necessarily contradictory |
+| Transaction captured funds, followed later by a refund | Two events at different lifecycle stages |
+| Request timed out yet provider executed | Unknown outcome at the caller |
+| Two providers share identical IDs | Different namespaces, not the same object |
 
-Điều đầu tiên cần hỏi là:
+The first question to ask is:
 
-> Hai thông tin có nói về cùng thực thể, cùng thao tác, cùng phạm vi, cùng thời điểm và cùng ý nghĩa nghiệp vụ không?
+> Do the two pieces of information refer to the same entity, same operation, same scope, same point in time, and same business meaning?
 
-So sánh chuỗi `SUCCESS` với `FAILED` trước khi trả lời câu hỏi đó thường dẫn đến quyết định sai.
+Comparing the strings `SUCCESS` and `FAILED` before answering that question often leads to wrong decisions.
 
-## 2. Tách sự thật bên ngoài khỏi quyền quyết định nội bộ
+## 2. Separate external facts from internal decision authority
 
-### 2.1. Nguồn có thẩm quyền theo từng miền
+### 2.1. Authoritative sources by domain
 
-Không có nguồn nào mặc nhiên có quyền quyết định mọi trường của đơn hàng.
+No single source implicitly holds authority to decide every field of an order.
 
-| Sự thật hoặc quyết định | Nguồn chịu trách nhiệm trong ví dụ |
+| Fact or decision | Responsible source in the example |
 |---|---|
-| Điều khoản giá trị đơn hàng đã được chấp thuận | Nền tảng, gắn với phiên bản đơn hàng |
-| Một giao dịch cụ thể đã được nhà cung cấp thực hiện hay chưa | Nhà cung cấp của giao dịch đó, theo hợp đồng API |
-| Hàng đang được giữ cho đơn nào | Hệ thống quản lý giữ hàng |
-| Đơn có bị yêu cầu hủy hoặc đang bị tạm giữ không | State machine đơn hàng nội bộ |
-| Có vượt điều kiện phê duyệt rủi ro không | Chính sách và quy trình phê duyệt của nền tảng |
-| Có được phát lệnh giao hàng hay không | Quyết định nghiệp vụ kết hợp các điều kiện trên |
+| Whether order price terms were approved | Platform, bound to the order version |
+| Whether a specific transaction was executed by a provider | That transaction's provider, per API contract |
+| Which order currently holds inventory | Inventory reservation system |
+| Whether the order has a cancellation request or active hold | Internal order state machine |
+| Whether risk approval conditions are met | Platform's risk policies and approval workflow |
+| Whether fulfillment may be dispatched | Business decision combining all conditions above |
 
-Nhà cung cấp báo đã thu tiền không được tự ghi đè `risk_review_status` hoặc hủy bỏ yêu cầu hủy đơn. Ngược lại, hệ thống nội bộ không được xóa sự thật giao dịch đã xảy ra chỉ vì đơn đang muốn hủy.
+A provider reporting capture must not automatically overwrite `risk_review_status` or erase an order cancellation request. Conversely, the internal system must not erase the fact that a transaction occurred merely because the order is being cancelled.
 
-Đây là sự phân biệt giữa **ghi nhận một sự kiện** và **cho phép một hành động tiếp theo**.
+This is the distinction between **recording an event** and **authorizing a subsequent action**.
 
-### 2.2. Biểu diễn nhiều chiều thay vì một status tổng
+### 2.2. Represent multiple dimensions instead of one aggregate status
 
-Một mô hình dễ gây lỗi:
+An error-prone model:
 
 ~~~text
 order.status = SUCCESS
 ~~~
 
-Một mô hình rõ hơn:
+A clearer model:
 
 ~~~text
 order.lifecycle_state
@@ -76,13 +76,13 @@ order.active_holds
 external_reconciliation.state
 ~~~
 
-Ví dụ `capture_state = CONFIRMED` và `refund_state = CONFIRMED` có thể cùng đúng. Không nên ép chúng vào một danh sách tuyến tính rồi cho rằng trạng thái “lớn hơn” luôn thắng.
+For example, `capture_state = CONFIRMED` and `refund_state = CONFIRMED` can both be true simultaneously. They should not be forced onto a linear list where a "higher" state always wins.
 
-Tương tự, đơn hàng bị hủy không tự chứng minh giao dịch đã được hoàn; phải có luồng xử lý tác động bên ngoài tương ứng.
+Likewise, a cancelled order does not prove a transaction was refunded; an appropriate workflow must handle external effects.
 
-## 3. Ví dụ xuyên suốt: có được phát lệnh giao hàng không?
+## 3. Running example: may fulfillment be dispatched?
 
-Đơn `ORDER-42` thuộc tenant T1 có:
+Order `ORDER-42` belonging to tenant T1 has:
 
 ~~~text
 approved_order_amount      = 250000
@@ -95,9 +95,9 @@ inventory_reservation      = RESERVATION-8
 order_version              = 12
 ~~~
 
-Các tên trạng thái trong bài là mô hình chuẩn hóa để minh họa, không phải enum bắt buộc của một nhà cung cấp cụ thể.
+Status names in this lesson are a normalized illustrative model, not mandatory enums of any specific provider.
 
-Quy tắc phát lệnh giao hàng:
+Fulfillment dispatch rule:
 
 ~~~text
 can_dispatch =
@@ -109,42 +109,42 @@ can_dispatch =
   AND current_binding_and_decision_generation
 ~~~
 
-Các invariant quan trọng:
+Key invariants:
 
-| Mã | Invariant |
+| Code | Invariant |
 |---|---|
-| INV-01 | Chỉ dùng bằng chứng đã xác minh và ánh xạ đúng tenant, account, transaction và payment attempt |
-| INV-02 | Client hoặc nguồn không có thẩm quyền không được nâng trạng thái thành “đủ điều kiện giao” |
-| INV-03 | Thông tin đến muộn không được ghi đè một quyết định mới hơn mà không kiểm tra phiên bản và ngữ nghĩa |
-| INV-04 | Mâu thuẫn liên quan đến điều kiện bắt buộc phải chặn tác động khó đảo ngược trong khi chưa đủ căn cứ |
-| INV-05 | Timeout không tự được diễn giải thành thao tác chưa xảy ra |
-| INV-06 | Retry hoặc nhiều worker không được tạo tác động nghiệp vụ trùng |
-| INV-07 | Kết quả đối soát phải được áp dụng trên context và thế hệ binding còn phù hợp |
-| INV-08 | Giải quyết một case không được tự xóa hold của rủi ro, hủy đơn hoặc case khác |
-| INV-09 | Can thiệp thủ công không được thay thế bằng chứng bằng một cờ “force success” thiếu kiểm soát |
+| INV-01 | Use only verified evidence accurately mapped to tenant, account, transaction, and payment attempt |
+| INV-02 | Clients or unauthoritative sources must not elevate state to "eligible for fulfillment" |
+| INV-03 | Late-arriving data must not overwrite a newer decision without checking version and semantics |
+| INV-04 | Disagreements involving mandatory conditions must block hard-to-reverse effects until sufficient basis exists |
+| INV-05 | Timeouts must not be interpreted on their own as the operation not having occurred |
+| INV-06 | Retries or multiple workers must not produce duplicate business effects |
+| INV-07 | Reconciliation outcomes must apply to a still-valid context and binding generation |
+| INV-08 | Resolving one case must not automatically clear holds from risk, cancellation, or other cases |
+| INV-09 | Manual intervention must not replace evidence with an uncontrolled "force success" flag |
 
-Hệ thống có thể tiếp tục hiển thị trạng thái đơn hoặc cho xem lịch sử trong khi giữ lại quyền phát lệnh giao. Không cần đóng băng mọi tính năng chỉ vì một thuộc tính chưa rõ.
+The system can continue showing order status or history while holding fulfillment dispatch rights. Not every feature needs to freeze just because one attribute is undetermined.
 
-## 4. Xác minh và chuẩn hóa trước khi so sánh
+## 4. Verify and normalize before comparing
 
-### 4.1. Xác thực nguồn chưa chứng minh đúng đối tượng
+### 4.1. Authenticating the source does not prove the right object
 
-Với webhook hoặc response API, cần kiểm tra phù hợp với kênh:
+For webhooks or API responses, check appropriately for the channel:
 
-- Nguồn và credential được xác minh theo cơ chế tích hợp.
-- Provider account, môi trường test/live và tenant được ánh xạ từ cấu hình tin cậy.
-- Transaction ID thuộc đúng namespace và liên kết với attempt đã tạo tại server.
-- Số tiền, loại tiền, loại thao tác và các tham chiếu nghiệp vụ khớp context cần kiểm tra.
-- Payload đúng schema và phiên bản API được hỗ trợ.
-- Quyền của tích hợp và của worker đối soát còn phù hợp với nhiệm vụ.
+- Source and credentials verified per integration mechanism.
+- Provider account, test/live environment, and tenant mapped from trusted configuration.
+- Transaction ID belongs to the right namespace and links to a server-created attempt.
+- Amount, currency, operation type, and business references match the context under inspection.
+- Payload conforms to supported schema and API version.
+- Permissions of the integration and reconciliation worker remain valid for the task.
 
-Một webhook có chữ ký hợp lệ nhưng thuộc account khác không được dùng để giải quyết đơn hàng này. Không tự đổi binding chỉ vì payload chứa một `orderId` có vẻ hợp lệ.
+A webhook with a valid signature belonging to another account must not resolve this order. Do not automatically change bindings merely because a payload contains a plausible-looking `orderId`.
 
-Với truy vấn chủ động, endpoint và account phải do server chọn từ cấu hình. Không gọi URL tùy ý do webhook hoặc client cung cấp để “xác minh”, vì việc đó có thể biến quy trình đối soát thành đường truy cập hệ thống khác ngoài ý muốn.
+For active lookups, endpoints and accounts must be chosen server-side from configuration. Do not call an arbitrary URL provided by a webhook or client to "verify," as that can turn reconciliation into unintended access to other systems.
 
-### 4.2. Chuẩn hóa đúng nghĩa nghiệp vụ
+### 4.2. Normalize to accurate business semantics
 
-Một adapter cần tạo quan sát có cấu trúc thay vì trả thẳng chuỗi status:
+An adapter should construct a structured observation rather than returning raw status strings:
 
 ~~~text
 source
@@ -157,147 +157,147 @@ observation_kind
 normalized_fact
 amount_in_contract_units
 currency
-source_revision, nếu có
-source_occurred_at, nếu có
+source_revision, if present
+source_occurred_at, if present
 received_at
 verification_result
 evidence_reference
 ~~~
 
-Các trạng thái “được ủy quyền”, “đã thu”, “đã quyết toán” hoặc “đã hoàn” không nên được gộp thành một giá trị thành công nếu quy tắc giao hàng cần phân biệt chúng.
+Statuses such as "authorized," "captured," "settled," or "refunded" must not be collapsed into one success value if fulfillment rules need to distinguish them.
 
-Số tiền phải được diễn giải theo đơn vị trong hợp đồng API và loại tiền tương ứng. Không dùng số thực nhị phân hoặc mặc định mọi tiền tệ đều có cùng số chữ số thập phân. Một field bị thiếu không được tự đổi thành số 0 rồi so sánh như dữ liệu hợp lệ.
+Amounts must be interpreted in the API contract's units and corresponding currency. Do not use binary floating-point numbers or assume every currency shares the same decimal places. A missing field must not automatically default to 0 and be compared as valid data.
 
-Nếu có nhiều lần thu hoặc hoàn một phần, chính sách phải kiểm tra từng tác động và tổng hợp hợp lệ. Một cờ `paid=true` đơn lẻ có thể không đủ.
+If multiple captures or partial refunds exist, policy must verify individual effects and valid totals. A single `paid=true` flag may be insufficient.
 
-### 4.3. Lưu bằng chứng và projection riêng
+### 4.3. Store evidence and projections separately
 
-Có thể giữ:
+Maintain:
 
-- Quan sát gốc trong kho bằng chứng có giới hạn và quyền truy cập phù hợp.
-- Quan sát đã chuẩn hóa, có nguồn và tham chiếu.
-- Projection hiện tại dùng cho quyết định.
-- Case đối soát và lịch sử quyết định.
+- Raw observations in a bounded evidence store with appropriate access controls.
+- Normalized observations with provenance and references.
+- Current projections used for decisions.
+- Reconciliation cases and decision history.
 
-Không xóa quan sát trước chỉ vì một API trả giá trị khác. Nếu thông tin không hợp lệ, đánh dấu hoặc cách ly; không đưa vào projection có quyền cho phép tác động.
+Do not delete prior observations just because an API returns a different value. If information is invalid, flag or quarantine it; do not feed it into projections authorized to trigger effects.
 
-Lưu payload gốc không đồng nghĩa ghi token, khóa bí mật hoặc dữ liệu nhạy cảm vào log phổ thông.
+Storing raw payloads does not mean writing tokens, secret keys, or sensitive data into general logs.
 
-## 5. Phân loại bất đồng trước khi chọn cách giải quyết
+## 5. Classify disagreements before choosing resolution
 
-### 5.1. Không đủ bằng chứng
+### 5.1. Insufficient evidence
 
-Ví dụ: chỉ có redirect từ trình duyệt báo `success=true`.
+Example: only a browser redirect reporting `success=true`.
 
-Cách xử lý: ghi nhận ý định hoặc tín hiệu, giữ trạng thái chờ, lấy xác nhận server-to-server theo thiết kế. Không coi đây là hai nguồn ngang quyền để biểu quyết.
+Handling: record the intent or signal, hold in a waiting state, and obtain server-to-server confirmation per design. Do not treat these as two equal-authority sources for voting.
 
-### 5.2. Chênh lệch do độ trễ
+### 5.2. Discrepancy due to lag
 
-Ví dụ: webhook phản ánh thay đổi mới hơn projection nội bộ, hoặc API đang đọc một bản sao trễ.
+Example: a webhook reflects a newer change than the internal projection, or the API is reading a lagging replica.
 
-Cách xử lý: kiểm tra hợp đồng độ nhất quán, revision và khả năng đọc trạng thái hiện tại. Đặt thời hạn đối soát, giữ hành động nhạy cảm nếu điều kiện chưa rõ, không retry vô hạn.
+Handling: check consistency contracts, revisions, and ability to read current state. Set reconciliation deadlines, hold sensitive actions while conditions remain unclear, and avoid unbounded retries.
 
-Bản truy vấn “vừa gọi xong” chỉ mới về thời điểm quan sát; nó không tự bảo đảm dữ liệu nguồn mới hơn mọi webhook.
+A "just-called" lookup is recent only in observation time; it does not automatically guarantee source data is newer than every webhook.
 
-### 5.3. Sự kiện đến sai thứ tự hoặc phát lại
+### 5.3. Out-of-order or replayed events
 
-Một sự kiện pending cũ đến sau sự kiện xác nhận không tự đưa đối tượng quay về pending.
+An old pending event arriving after a confirmation event must not automatically revert the object to pending.
 
-Stripe là ví dụ thực tế: tài liệu webhook nêu rằng thứ tự giao event không được bảo đảm và một event có thể được gửi nhiều lần. Đây là đặc tính của kênh cần được xử lý, không phải bằng chứng mọi lần khác trạng thái đều là gian lận. [Stripe — Event delivery behaviors](https://docs.stripe.com/webhooks#event-delivery-behaviors).
+Stripe is a real-world example: webhook documentation states event delivery order is not guaranteed and an event can be delivered multiple times. This is a channel characteristic to handle, not proof that every status difference is fraud. [Stripe — Event delivery behaviors](https://docs.stripe.com/webhooks#event-delivery-behaviors).
 
-Nếu có revision đáng tin cậy, chỉ so sánh các revision trong cùng miền và cùng binding. Không so một sequence của payment với một sequence của kho.
+If reliable revisions exist, compare revisions only within the same domain and binding. Do not compare a payment sequence against a warehouse sequence.
 
-Nếu nguồn không cung cấp thứ tự có thể kiểm chứng, cần quy tắc state machine hoặc truy vấn bổ sung theo hợp đồng. Không lấy timestamp do bên gửi tự khai làm tiêu chí duy nhất.
+If a source provides no verifiable ordering, state machine rules or contract-backed additional lookups are required. Do not treat sender-declared timestamps as the sole ordering criterion.
 
-### 5.4. Mâu thuẫn ngữ nghĩa hoặc dữ liệu
+### 5.4. Semantic or data conflicts
 
-Ví dụ: giao dịch đúng ID nhưng số tiền không đủ cho điều khoản đơn hàng; currency khác; hoặc hai thông điệp cùng revision có giá trị khác nhau.
+Example: transaction has the right ID but insufficient amount for order terms; currency differs; or two messages with the same revision carry different values.
 
-Cách xử lý: mở case, giữ lại điều kiện liên quan, điều tra nguồn và ánh xạ. Không làm tròn, đổi currency hoặc sửa giá trị đơn hàng để hai bên “khớp nhau” nếu không có nghiệp vụ được cho phép.
+Handling: open a case, hold related conditions, investigate source and mappings. Do not round amounts, convert currencies, or alter order values so both sides "match" without authorized business workflows.
 
-### 5.5. Sai phạm vi hoặc dấu hiệu giả mạo
+### 5.5. Wrong scope or forgery indicators
 
-Ví dụ: ID của account A bị dùng cho đơn của account B; payload test xuất hiện trong luồng live; chữ ký hoặc nguồn không hợp lệ.
+Example: account A's ID used for account B's order; test payload appearing in a live flow; invalid signature or source.
 
-Cách xử lý: không áp dụng dữ liệu; cách ly và ghi nhận tín hiệu an ninh. Cần kiểm tra tích hợp có bị lộ credential hoặc sai định tuyến không. Không tiếp tục truy vấn hàng loạt ID bên ngoài theo dữ liệu chưa được phép.
+Handling: do not apply the data; quarantine and log a security signal. Check whether the integration suffered credential exposure or misrouting. Do not continue bulk-querying external IDs from unauthorized data.
 
-### 5.6. Kết quả thao tác chưa xác định
+### 5.6. Unknown operation outcome
 
-Ví dụ: request thu tiền hoặc hủy giữ hàng bị timeout.
+Example: a capture or inventory-release request timed out.
 
-Cách xử lý: giữ `UNKNOWN` ở mức kết quả thao tác, truy vấn theo operation reference hoặc retry bằng đúng cơ chế idempotency đã cam kết. Không tạo một thao tác mới chỉ để thử xem nguồn có trả lời khác không.
+Handling: retain `UNKNOWN` at the operation-outcome level, query by operation reference, or retry using the exact committed idempotency mechanism. Do not create a new operation just to see if the source answers differently.
 
-Một timeout có thể xảy ra sau khi hệ thống đích đã thực hiện. Amazon Builders' Library phân tích chính tình huống retry có nguy cơ tạo tác dụng phụ trùng và vai trò của định danh yêu cầu để diễn đạt cùng ý định. [Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/).
+A timeout can occur after the target system already executed. Amazon Builders' Library analyzes this exact retry risk of duplicate side effects and the role of request identifiers in expressing the same intent. [Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/).
 
-## 6. Chọn chính sách theo authority, không theo số phiếu
+## 6. Choose policies by authority, not vote count
 
-### 6.1. Không dùng “nguồn đến sau luôn thắng”
+### 6.1. Do not use "last-arriving source always wins"
 
-Thời gian nhận phụ thuộc mạng, hàng đợi và retry. Kẻ tấn công có thể phát lại thông điệp cũ để khiến nó trở thành thông điệp đến sau.
+Receipt time depends on networks, queues, and retries. An attacker can replay an old message to make it the last one arriving.
 
-“Lấy mới nhất” chỉ có nghĩa khi đã xác định được thế nào là mới hơn trong hợp đồng của đúng tài nguyên đó.
+"Take the latest" is meaningful only once what counts as newer is defined in that specific resource's contract.
 
-### 6.2. Không lấy số đông làm bằng chứng
+### 6.2. Do not treat majority count as proof
 
-Hai dashboard có thể đọc từ cùng một cache. Một email, một webhook và một màn hình do đối tác cung cấp không nhất thiết là ba nguồn độc lập.
+Two dashboards may read from the same cache. An email, a webhook, and a partner-provided screen are not necessarily three independent sources.
 
-Với quyết định quyền hoặc tác động nghiệp vụ, phải biết nguồn nào có thẩm quyền trên sự thật cần xác nhận. Điểm tin cậy thống kê không tự thay thế một điều kiện bắt buộc như đúng merchant account hoặc đúng currency.
+For authorization decisions or business effects, know which source holds authority over the fact being confirmed. A statistical trust score cannot substitute for a mandatory condition such as exact merchant account or exact currency.
 
-### 6.3. API truy vấn không mặc nhiên thắng webhook
+### 6.3. Lookup APIs do not automatically beat webhooks
 
-Có thể ưu tiên truy vấn trạng thái hiện tại nếu hợp đồng provider bảo đảm ý nghĩa và độ nhất quán phù hợp. Nếu API là bản sao trễ hoặc dữ liệu không thể so sánh thứ tự, cần giữ bất đồng và tiếp tục xử lý theo chính sách.
+Current-status lookups may take precedence if the provider contract guarantees appropriate semantics and consistency. If the API reads a lagging replica or data cannot be ordered, preserve the disagreement and continue handling per policy.
 
-Một response HTTP 200 chỉ thể hiện lời gọi được xử lý theo giao thức. Phải đọc đúng trạng thái, đối tượng và điều kiện nghiệp vụ bên trong.
+An HTTP 200 response only shows the call was processed at the protocol layer. Read the exact status, object, and business conditions inside.
 
-### 6.4. Không để nguồn dự phòng có quyền cao hơn thiết kế
+### 6.4. Do not grant fallback sources higher authority than designed
 
-Nếu nhà cung cấp chính ngừng phản hồi, không chuyển sang tin `paid=true` từ trình duyệt để duy trì tỷ lệ hoàn tất đơn.
+If the primary provider stops responding, do not fall back to trusting `paid=true` from the browser to preserve order completion rates.
 
-Có thể cung cấp chế độ suy giảm: hiển thị “đang xác minh”, nhận yêu cầu vào hàng đợi, giữ chỗ trong thời gian có hạn hoặc cho phép người có quyền xem xét. Chế độ này cần được thiết kế theo từng tác động, không phải bỏ các invariant khi hệ thống chậm.
+Degraded modes can be offered: displaying "verifying," queueing requests, holding reservations for a limited window, or allowing authorized manual review. Such modes must be designed per effect, not by dropping invariants when systems slow down.
 
-## 7. Ma trận quyết định cho ví dụ đơn hàng
+## 7. Decision matrix for the order example
 
-| Tình huống đã xác minh | Hướng xử lý trong ví dụ |
+| Verified situation | Recommended handling in example |
 |---|---|
-| Client báo thành công, chưa có bằng chứng từ nguồn có thẩm quyền | Chờ xác nhận, chưa phát lệnh giao |
-| Quan sát mới hợp lệ khớp điều khoản và binding, không còn hold liên quan | Cập nhật projection và đánh giá lại điều kiện giao |
-| Webhook cũ có thể xác định bằng revision hoặc quy tắc nguồn | Lưu bằng chứng, không hạ trạng thái từ quan sát cũ |
-| API và webhook khác nhau, chưa xác định thứ tự | Tạm giữ điều kiện liên quan, đối soát có giới hạn |
-| Đã thu tiền nhưng số tiền hoặc currency không khớp | Mở case, không sửa điều khoản để khớp |
-| Nhà cung cấp xác nhận thu tiền, đơn đã có yêu cầu hủy | Ghi nhận sự thật, tiếp tục luồng hủy và xử lý liên quan; không tự giao |
-| Transaction thuộc account hoặc môi trường khác | Không áp dụng, cách ly và điều tra binding |
-| Cùng event ID nhưng fingerprint khác | Từ chối xung đột, giữ dấu vết, không áp dụng lần hai |
-| Kết quả thao tác bên ngoài chưa xác định | Đối soát operation cũ, không tạo thao tác thay thế tùy tiện |
-| Không giải quyết được trước deadline | Chuyển tuyến xử lý được định nghĩa; không tự coi là thành công |
-| Case đã giải quyết nhưng có bằng chứng mới hợp lệ | Mở vòng đánh giá mới, không âm thầm sửa quyết định lịch sử |
+| Client reports success, no evidence from authoritative source | Wait for confirmation; do not dispatch fulfillment |
+| Valid new observation matches terms and binding, no relevant hold remains | Update projection and re-evaluate fulfillment conditions |
+| Old webhook identifiable via revision or source rules | Store evidence; do not downgrade state from old observation |
+| API and webhook differ, ordering undetermined | Temporarily hold related condition; reconcile with bounds |
+| Funds captured but amount or currency mismatches | Open case; do not alter terms to make it match |
+| Provider confirms capture, order already has cancel request | Record the fact, continue cancellation and related handling; do not auto-fulfill |
+| Transaction belongs to another account or environment | Do not apply; quarantine and investigate binding |
+| Same event ID but different fingerprint | Reject conflict, keep trail, do not apply a second time |
+| External operation outcome undetermined | Reconcile the old operation; do not create an arbitrary replacement |
+| Unresolved before deadline | Route to defined escalation path; do not default to success |
+| Case resolved yet valid new evidence arrives | Open a new evaluation round; do not silently alter historical decisions |
 
-Đánh giá lại điều kiện giao không đồng nghĩa luôn giao. Các điều kiện về kho, rủi ro, hủy đơn và quyền vẫn phải đồng thời thỏa mãn.
+Re-evaluating fulfillment conditions does not mean always fulfilling. Inventory, risk, cancellation, and permission conditions must still hold simultaneously.
 
-## 8. State machine cho case đối soát
+## 8. State machine for reconciliation cases
 
-State machine đối soát nên tách khỏi state machine đơn hàng:
+The reconciliation state machine should be separated from the order state machine:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> OPEN
-    OPEN --> CHECKING: Worker nhận việc
-    CHECKING --> WAITING_EXTERNAL: Thiếu bằng chứng hoặc nguồn tạm lỗi
-    WAITING_EXTERNAL --> CHECKING: Đến lịch và còn ngân sách
-    CHECKING --> RESOLVED: Có căn cứ và áp dụng quyết định hợp lệ
-    CHECKING --> MANUAL_REVIEW: Không đủ khả năng tự quyết
-    WAITING_EXTERNAL --> MANUAL_REVIEW: Hết thời hạn hoặc ngân sách
-    MANUAL_REVIEW --> CHECKING: Có bằng chứng mới
-    MANUAL_REVIEW --> RESOLVED: Quyết định hợp lệ
-    MANUAL_REVIEW --> ESCALATED: Cần tuyến xử lý khác
-    ESCALATED --> MANUAL_REVIEW: Tuyến xử lý tiếp nhận
+    OPEN --> CHECKING: Worker claims job
+    CHECKING --> WAITING_EXTERNAL: Missing evidence or temporary source error
+    WAITING_EXTERNAL --> CHECKING: Scheduled and budget remains
+    CHECKING --> RESOLVED: Valid basis and decision applied
+    CHECKING --> MANUAL_REVIEW: Insufficient basis to decide automatically
+    WAITING_EXTERNAL --> MANUAL_REVIEW: Deadline or budget exhausted
+    MANUAL_REVIEW --> CHECKING: New evidence arrives
+    MANUAL_REVIEW --> RESOLVED: Valid decision
+    MANUAL_REVIEW --> ESCALATED: Needs another handling tier
+    ESCALATED --> MANUAL_REVIEW: Tier accepts case
     RESOLVED --> [*]
 ~~~
 
-`RESOLVED` có nghĩa case đã có kết luận theo policy và bằng chứng được lưu. Kết luận có thể là “không đủ điều kiện giao” hoặc “ánh xạ trước đó sai”, không chỉ là “thanh toán thành công”.
+`RESOLVED` means the case reached a conclusion under policy with stored evidence. The conclusion may be "ineligible for fulfillment" or "previous mapping invalid," not only "payment succeeded."
 
-Nếu có bằng chứng mới sau khi giải quyết, tạo case mới hoặc thế hệ case mới liên kết với lịch sử trước đó. Cần quy tắc cụ thể để tránh một webhook trùng liên tục mở lại cùng vấn đề.
+If new evidence arrives after resolution, create a new case or a new case generation linked to prior history. Concrete rules are needed to prevent duplicate webhooks from endlessly reopening the same issue.
 
-Case nên chứa:
+A case should contain:
 
 ~~~text
 case_id
@@ -320,57 +320,57 @@ resolution_code
 resolution_actor
 ~~~
 
-Tách `lease_fence` với `binding_generation`:
+Separate `lease_fence` from `binding_generation`:
 
-- Lease fence ngăn worker cũ áp dụng kết quả sau khi đã mất quyền nhận việc.
-- Binding generation ngăn kết quả của một liên kết tài nguyên cũ ghi vào liên kết hiện tại.
-- Version đơn hàng ngăn kế hoạch đã tính trên trạng thái cũ áp dụng sau một thay đổi cạnh tranh.
+- Lease fence prevents an old worker from applying results after losing its job lease.
+- Binding generation prevents results for an old resource binding from writing onto the current binding.
+- Order version prevents a plan computed on old state from applying after a concurrent change.
 
-Một worker lease hết hạn vẫn có thể đang chạy. Chỉ đặt thời gian hết hạn mà không kiểm tra fence tại nơi ghi chưa ngăn được worker đó.
+A worker whose lease expired may still be running. Setting an expiration timestamp without checking the fence at write time does not stop that worker.
 
-## 9. Quy trình đối soát chủ động
+## 9. Active reconciliation workflow
 
-Một vòng đối soát nên đi theo thứ tự:
+A reconciliation pass should proceed in order:
 
-1. Đọc case và binding do server quản lý; xác nhận worker có quyền xử lý phạm vi này.
-2. Nhận lease có fence trong transaction ngắn.
-3. Chọn adapter, account và endpoint từ cấu hình tin cậy.
-4. Truy vấn hoặc thu thập bằng chứng ngoài transaction đang khóa đơn hàng.
-5. Xác minh và chuẩn hóa kết quả; ghi nhận thông tin không đủ hoặc không hợp lệ đúng loại.
-6. Trong transaction ngắn, kiểm tra lại lease, binding, phiên bản và các điều kiện nghiệp vụ hiện tại.
-7. Lưu quan sát và áp dụng kế hoạch được policy cho phép; ghi audit và outbox cùng thay đổi.
-8. Nếu cần xử lý tiếp, đặt lịch có giới hạn hoặc chuyển tuyến phù hợp.
+1. Read the server-managed case and binding; confirm the worker is authorized for this scope.
+2. Acquire a fenced lease in a short transaction.
+3. Select adapter, account, and endpoint from trusted configuration.
+4. Query or collect evidence outside any transaction locking the order.
+5. Verify and normalize results; classify insufficient or invalid info accurately.
+6. In a short transaction, recheck lease, binding, versions, and current business conditions.
+7. Persist observations and apply the policy-permitted plan; write audit and outbox alongside changes.
+8. If further processing is needed, schedule within bounds or escalate appropriately.
 
-Không giữ khóa database trong khi chờ API bên ngoài. Lời gọi chậm có thể giữ tài nguyên lâu, tạo điểm nghẽn và khiến việc hủy hoặc thu hồi quyền bị chặn.
+Do not hold database locks while waiting on external APIs. Slow calls hold resources too long, create bottlenecks, and block cancellations or permission revocations.
 
-### 9.1. Retry có deadline và ngân sách
+### 9.1. Retries with deadlines and budgets
 
-Cần xác định:
+Define:
 
-- Timeout cho từng lời gọi và giới hạn tổng thời gian xử lý.
-- Backoff có jitter khi phù hợp với hợp đồng nguồn.
-- Số lần hoặc ngân sách truy vấn cho mỗi case.
-- Hạn mức theo tenant và nguồn.
-- Deadline của case và tuyến xử lý khi hết hạn.
-- Cách tiếp tục sau crash, bảo trì hoặc hết lease.
+- Per-call timeout and total processing time limit.
+- Backoff with jitter when compatible with the source contract.
+- Query attempt count or budget per case.
+- Quotas per tenant and source.
+- Case deadline and routing upon expiration.
+- Continuation strategy after crash, maintenance, or lease expiration.
 
-Hết retry không có nghĩa thao tác bên ngoài đã thất bại hoặc chưa xảy ra. Nó có nghĩa hệ thống chưa đủ khả năng tự kết luận trong ngân sách đã đặt.
+Exhausting retries does not mean the external operation failed or never ran. It means the system could not conclude automatically within its allocated budget.
 
-Circuit breaker giúp hạn chế lời gọi đến nguồn đang lỗi; nó không biến dữ liệu cũ hoặc một nguồn kém thẩm quyền thành bằng chứng hợp lệ.
+Circuit breakers curb calls to failing sources; they do not turn stale data or lower-authority sources into valid evidence.
 
-### 9.2. Quản lý quan sát cũ và nguồn không có revision
+### 9.2. Managing old observations and revisionless sources
 
-Khi nguồn có revision, kiểm tra miền revision và contract trước khi dùng để bỏ qua quan sát cũ.
+When a source has revisions, check the revision domain and contract before using them to ignore old observations.
 
-Khi nguồn không có revision có thể so sánh, có thể phải dựa vào sự kiện nghiệp vụ được định danh, truy vấn có bảo đảm thích hợp hoặc giữ case để xem xét. Không tự tạo thứ tự “chắc chắn” bằng `received_at`.
+When a source lacks comparable revisions, you may have to rely on identified business events, appropriately guaranteed queries, or hold the case for review. Do not invent "certain" ordering from `received_at`.
 
-Nếu dùng dữ liệu đã cache, ghi rõ tuổi cache và chính sách cho phép. Với mỗi loại hành động, cần biết bằng chứng được phép cũ đến mức nào và điều gì có thể làm nó mất hiệu lực ngay trước khi thực hiện.
+If using cached data, record cache age and permitted policy. For each action type, know how old evidence may be and what can invalidate it right before execution.
 
-## 10. Minh họa Java: đọc ngoài transaction, áp dụng có kiểm tra lại
+## 10. Java illustration: read outside transaction, apply with rechecks
 
-Mã dưới đây minh họa cấu trúc, không phải chương trình độc lập. Các class, repository và adapter cần được triển khai theo hợp đồng nguồn thực tế.
+The code below illustrates structure, not a standalone program. Classes, repositories, and adapters must be implemented per real source contracts.
 
-### 10.1. Điều phối một vòng đối soát
+### 10.1. Orchestrating one reconciliation pass
 
 ~~~java
 public ReconcileResult reconcile(
@@ -378,18 +378,18 @@ public ReconcileResult reconcile(
         UUID tenantId,
         UUID caseId
 ) {
-    // Transaction ngắn: xác nhận phạm vi, cấp lease và fence mới.
+    // Short transaction: confirm scope, issue new lease and fence.
     ReconcileTicket ticket = claimService.claim(
             worker, tenantId, caseId
     );
 
-    // Cấu hình này không lấy URL hoặc account tùy ý từ payload.
+    // Configuration never takes arbitrary URL or account from payload.
     ProviderRoute route = routes.resolveTrustedRoute(
             ticket.integrationId(),
             ticket.providerAccountId()
     );
 
-    // Lời gọi mạng nằm ngoài transaction khóa nghiệp vụ.
+    // Network call stays outside business-locking transaction.
     ProviderReadResult readResult = providerClient.fetchStatus(
             route, ticket.externalTransactionId()
     );
@@ -399,16 +399,16 @@ public ReconcileResult reconcile(
                     ticket, route, readResult
             );
 
-    // Bean riêng để cơ chế transaction của ứng dụng có hiệu lực.
+    // Separate bean so application transaction mechanism takes effect.
     return applyService.apply(worker, ticket, observation);
 }
 ~~~
 
-`VerifiedObservation` là kiểu dữ liệu nội bộ do thành phần xác minh tạo, không phải DTO mà client được tự dựng. Bản ghi này chỉ có nghĩa các bước kiểm tra được khai báo đã đạt; mức độ mới và khả năng giải quyết case vẫn do policy đánh giá.
+`VerifiedObservation` is an internal data type constructed by the verification component, not a DTO clients can construct themselves. This record only indicates declared verification checks passed; freshness and case resolution capability remain evaluated by policy.
 
-Timeout hoặc response không thể xác minh không được ép thành `VerifiedObservation` có trạng thái thành công. Luồng xử lý những kết quả đó phải lên lịch lại, giữ `UNKNOWN` hoặc chuyển tuyến theo chính sách.
+Timeouts or unverifiable responses must never be coerced into a `VerifiedObservation` with success status. Handling paths for those outcomes must reschedule, retain `UNKNOWN`, or escalate per policy.
 
-### 10.2. Áp dụng trên context hiện tại
+### 10.2. Applying against current context
 
 ~~~java
 @Transactional
@@ -417,7 +417,7 @@ public ReconcileResult apply(
         ReconcileTicket ticket,
         VerifiedObservation observation
 ) {
-    // Các đường xử lý liên quan dùng cùng thứ tự khóa đã thống nhất.
+    // Related paths share an agreed lock ordering.
     ReconcileAggregate aggregate =
             repository.lockAggregate(
                     ticket.tenantId(),
@@ -427,7 +427,7 @@ public ReconcileResult apply(
 
     policy.requireReconcileAuthority(worker, aggregate);
 
-    // Lưu bằng chứng, không đồng nghĩa chấp nhận mọi kết luận từ nó.
+    // Storing evidence does not imply accepting all conclusions from it.
     observations.append(observation);
 
     if (!aggregate.caseState().hasCurrentLease(
@@ -455,7 +455,7 @@ public ReconcileResult apply(
             aggregate.activeHolds()
     );
 
-    // Chỉ thay đổi các fact và hold mà plan được phép quản lý.
+    // Modify only facts and holds this plan is authorized to manage.
     plan.applyTo(aggregate);
 
     repository.saveWithExpectedVersions(aggregate);
@@ -466,40 +466,40 @@ public ReconcileResult apply(
 }
 ~~~
 
-Các điều kiện của ví dụ:
+Conditions for the example:
 
-- `lockAggregate` khóa đúng tài nguyên trong tenant, cùng các hàng có thể thay đổi quyền quyết định của case; mọi đường ghi cạnh tranh tuân thủ giao thức khóa tương ứng.
-- `observations.append` có cơ chế khử trùng hoặc tham chiếu bằng chứng ổn định. Gọi lại cùng quan sát không tự tạo tác động lần hai.
-- `hasCurrentLease` kiểm tra cả fence và hạn lease theo thiết kế thời gian của hệ thống.
-- `saveWithExpectedVersions` không được bỏ qua kết quả cập nhật bằng 0; xung đột phải làm rollback hoặc được xử lý rõ.
-- Audit và outbox của quyết định được lưu cùng transaction áp dụng.
-- `requestReevaluation` tạo trạng thái chờ kiểm tra lại bằng polling hoặc cơ chế lịch bền. Không chỉ gọi một callback trong bộ nhớ rồi coi đã có lịch.
+- `lockAggregate` locks the exact resources within the tenant along with rows able to alter the case's decision authority; all concurrent write paths follow the corresponding locking protocol.
+- `observations.append` has deduplication or stable evidence references. Re-calling with the same observation does not produce a second effect.
+- `hasCurrentLease` checks both the fence and lease expiration according to the system's timing design.
+- `saveWithExpectedVersions` must not ignore a zero-row update count; conflicts must roll back or be explicitly handled.
+- Decision audit and outbox persist inside the same applying transaction.
+- `requestReevaluation` creates a pending recheck state backed by polling or durable scheduling. Do not merely invoke an in-memory callback and consider it scheduled.
 
-`ResolutionPlan` không được tùy ý đặt đơn thành `READY_TO_SHIP` hoặc xóa toàn bộ hold. Nó chỉ cập nhật sự thật và hold thuộc case, rồi yêu cầu đánh giá lại điều kiện tiếp theo.
+`ResolutionPlan` must not arbitrarily set the order to `READY_TO_SHIP` or clear all holds. It updates only the facts and holds owned by the case, then requests re-evaluating downstream conditions.
 
-Nếu đơn đã chuyển sang payment attempt khác, vẫn giữ và đối soát sự kiện của attempt cũ theo liên kết lịch sử thích hợp. Không chuyển kết quả cũ sang attempt hiện tại, cũng không bỏ qua một tác động đã xảy ra chỉ vì UI không còn hiển thị attempt đó.
+If the order moved to another payment attempt, retain and reconcile events for the old attempt under appropriate historical links. Do not move old outcomes onto the current attempt, nor ignore an effect that occurred simply because the UI no longer shows that attempt.
 
-## 11. Chặn tranh chấp với hủy đơn và phát lệnh giao
+## 11. Prevent races with order cancellation and fulfillment dispatch
 
-### 11.1. Kết quả API đúng vẫn có thể bị áp dụng sai thời điểm
+### 11.1. A valid API result can still be applied at the wrong time
 
-Tình huống:
+Scenario:
 
 ~~~text
-t1: Worker đọc đơn version 12, chưa có yêu cầu hủy.
-t2: Worker gọi provider.
-t3: Request hủy cập nhật đơn lên version 13.
-t4: Worker nhận bằng chứng giao dịch đã được thực hiện.
-t5: Worker dùng context version 12 để cho giao hàng.
+t1: Worker reads order version 12, no cancellation request.
+t2: Worker calls provider.
+t3: Cancellation request updates order to version 13.
+t4: Worker receives evidence transaction succeeded.
+t5: Worker uses version 12 context to allow fulfillment.
 ~~~
 
-Sai lầm không nhất thiết nằm ở provider. Nó nằm ở việc dùng kế hoạch cũ để vượt quyết định mới.
+The flaw does not necessarily lie with the provider. It lies in using an old plan to override a new decision.
 
-Worker phải ghi nhận bằng chứng giao dịch, kiểm tra lại đơn hiện tại và xử lý theo luồng hủy phù hợp. Không được tự khôi phục điều kiện giao chỉ vì đã xác nhận thanh toán.
+The worker must record the transaction evidence, recheck the current order, and proceed through the appropriate cancellation workflow. It must not restore fulfillment eligibility solely because payment was confirmed.
 
-### 11.2. Hold cần có nguồn gốc riêng
+### 11.2. Holds need distinct provenance
 
-Ví dụ:
+Example:
 
 ~~~text
 hold-1: EXTERNAL_DISAGREEMENT, owner_case = CASE-8
@@ -507,13 +507,13 @@ hold-2: RISK_REVIEW, owner_case = RISK-3
 hold-3: CANCELLATION_PENDING, owner_operation = CANCEL-5
 ~~~
 
-Giải quyết CASE-8 chỉ được giải phóng hold-1 nếu policy cho phép. Không dùng `order.onHold = false` để xóa cả ba.
+Resolving CASE-8 may release only hold-1 if policy permits. Do not use `order.onHold = false` to wipe out all three.
 
-Khi một hold chặn hành động, nơi ra quyết định phải đọc trạng thái hold hiện tại trong ranh giới nhất quán phù hợp. Cache cũ không được tự cấp quyền phát lệnh.
+When a hold blocks an action, the decision point must read current hold state within an appropriate consistency boundary. Stale cache must not grant dispatch authority.
 
-### 11.3. Phát lệnh giao cũng cần idempotency
+### 11.3. Fulfillment dispatch also needs idempotency
 
-Có thể dùng unique constraint cho ý định phát lệnh:
+A unique constraint can protect dispatch intents:
 
 ~~~sql
 CREATE TABLE fulfillment_intent (
@@ -530,172 +530,172 @@ CREATE TABLE fulfillment_intent (
 );
 ~~~
 
-`action_generation` phải được server quản lý theo định nghĩa một lần thực hiện hợp lệ. Không cho client tăng generation để né unique constraint.
+`action_generation` must be server-managed according to the definition of one valid execution. Do not let clients increment generation to evade unique constraints.
 
-Constraint này ngăn hai transaction tạo cùng ý định cục bộ. Nó không tự bảo đảm kho ngoài chỉ thực hiện một lần. Khi giao tiếp ra ngoài, cần định danh lệnh ổn định và cơ chế idempotency tương ứng.
+This constraint prevents two transactions from creating the same local intent. It does not guarantee an external warehouse executes only once. When communicating externally, stable command identifiers and corresponding idempotency mechanisms are needed.
 
-Giữa lúc đưa vào outbox và lúc kho thực hiện, điều kiện có thể thay đổi. Cần xác định rõ điểm hủy còn được chấp nhận và cách consumer kiểm tra `decision_epoch` hoặc quyền thực thi trước điểm khó đảo ngược. Một khóa database tại service đơn hàng không tự khóa được hành động ở service kho.
+Between enqueueing to outbox and warehouse execution, conditions may change. Clearly define the cutoff where cancellation remains accepted and how consumers verify `decision_epoch` or execution permissions before hard-to-reverse steps. A database lock in the order service does not lock actions in the warehouse service.
 
-## 12. Retry thao tác và tác động bù trừ
+## 12. Operation retries and compensating effects
 
-### 12.1. Giữ nguyên ý định khi retry
+### 12.1. Preserve intent across retries
 
-Nếu request bên ngoài timeout, lưu và tái sử dụng định danh operation hoặc idempotency key của đúng ý định đó. Không tạo key mới mỗi lần thử.
+If an external request times out, retain and reuse the operation identifier or idempotency key of that exact intent. Do not generate a new key on every try.
 
-Idempotency có hợp đồng riêng theo nhà cung cấp và phiên bản API. Ví dụ, Stripe mô tả khác biệt giữa API v1 và v2; ở API v1, kết quả đã lưu có thể bao gồm cả lỗi 500 và việc dùng lại key với tham số khác bị kiểm tra. Không nên mặc định mọi API hoạt động giống nhau. [Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests).
+Idempotency has its own contract per provider and API version. For example, Stripe documents differences between API v1 and v2; in API v1, saved outcomes can include 500 errors and reusing a key with different parameters is checked. Do not assume all APIs behave alike. [Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests).
 
-Trước khi retry cần biết:
+Before retrying, know:
 
-- Thao tác nào hỗ trợ idempotency.
-- Phạm vi duy nhất của key.
-- Key được giữ bao lâu.
-- Tham số nào phải giữ nguyên.
-- Cách truy vấn operation hoặc kết quả đã có.
-- Điều gì xảy ra khi retry đến muộn sau khi tài nguyên thay đổi.
+- Which operations support idempotency.
+- The uniqueness scope of the key.
+- How long keys are retained.
+- Which parameters must stay identical.
+- How to query an existing operation or outcome.
+- What happens when a retry arrives late after the resource changed.
 
-Khi hết thời gian lưu key, không mặc định retry vẫn an toàn. Có thể cần bằng chứng bền hoặc đối soát theo định danh nghiệp vụ.
+Once key retention expires, do not assume retrying remains safe. Durable evidence or business-identifier reconciliation may be necessary.
 
-### 12.2. Không coi bù trừ là rollback database
+### 12.2. Do not treat compensation as a database rollback
 
-Nếu đã thu tiền nhưng đơn không thể hoàn tất, luồng xử lý có thể cần hoàn tiền hoặc nghiệp vụ khác theo chính sách sản phẩm. Đó là một operation mới, có quyền, điều kiện, định danh và trạng thái riêng.
+If funds were captured yet the order cannot complete, handling may require a refund or other workflow per product policy. That is a new operation with its own permissions, preconditions, identifier, and state.
 
-Không thực hiện bù trừ chỉ vì không thấy response của thao tác gốc. Nếu chưa biết thao tác gốc xảy ra chưa, bù trừ không có điều kiện có thể tạo thêm sai lệch.
+Do not compensate solely because the original operation's response was unseen. If it is unknown whether the original operation happened, unconditional compensation can create further divergence.
 
-Luồng bù trừ cần:
+A compensation flow needs:
 
-- Liên kết tác động gốc đã được xác định.
-- Kiểm tra tổng lượng hoặc giá trị còn được phép bù.
-- Chống trùng và quản lý cạnh tranh.
-- Trạng thái chờ khi kết quả bù trừ chưa rõ.
-- Audit và tuyến xử lý khi bù trừ không thành công.
+- Link to the identified original effect.
+- Verification of remaining allowable quantity or amount to compensate.
+- Deduplication and concurrency management.
+- A waiting state when compensation outcome is unknown.
+- Audit trail and escalation paths when compensation fails.
 
-Một cuộc gọi bù trừ thành công cũng không xóa lịch sử tác động ban đầu.
+A successful compensation call also does not erase history of the initial effect.
 
-## 13. Quyết định thủ công vẫn phải giữ invariant
+## 13. Manual decisions must still preserve invariants
 
-Khi tự động đối soát không đủ căn cứ, người vận hành cần một giao diện có bằng chứng và hành động giới hạn, thay vì nút “mark paid” chung.
+When automated reconciliation lacks sufficient basis, operators need an interface with evidence and bounded actions rather than a generic "mark paid" button.
 
-Thông tin cần hiển thị:
+Information to display:
 
-- Đơn, tenant, account, payment attempt và generation.
-- Các quan sát cùng nguồn, thời điểm và kết quả xác minh.
-- Các khác biệt về amount, currency, trạng thái hoặc binding.
-- Những tác động đã biết, đang chờ và chưa xác định.
-- Policy áp dụng và các hành động hiện được cho phép.
+- Order, tenant, account, payment attempt, and generation.
+- Observations along with source, timestamps, and verification outcomes.
+- Discrepancies in amount, currency, status, or binding.
+- Known, pending, and undetermined effects.
+- Active policy and actions currently permitted.
 
-Một quyết định thủ công có thể là:
+A manual decision may be:
 
-- Xác nhận thông tin sai ánh xạ và chuyển điều tra.
-- Chấp nhận bằng chứng phù hợp từ nguồn có thẩm quyền.
-- Tiếp tục giữ hoặc kết luận không cho thực hiện bước tiếp theo.
-- Khởi tạo một nghiệp vụ bù trừ có điều kiện riêng.
+- Confirming misbinding and routing to investigation.
+- Accepting valid evidence from an authoritative source.
+- Continuing to hold or concluding the next step is disallowed.
+- Initiating a compensating workflow with its own preconditions.
 
-Nếu chính sách yêu cầu phê duyệt bổ sung hoặc tách nhiệm vụ, phải ràng buộc phê duyệt với đúng bằng chứng và phiên bản case. Case thay đổi sau khi duyệt phải được kiểm tra lại trước khi áp dụng.
+If policy requires additional approval or separation of duties, bind the approval to the exact evidence and case version. Cases changing after approval must be rechecked before application.
 
-Không cho phép người xử lý sửa trực tiếp số tiền đã được chấp thuận để khớp response. Việc sửa điều khoản là nghiệp vụ riêng và có thể cần sự chấp thuận khác.
+Do not allow handlers to directly edit the approved order amount to match a response. Amending terms is a separate business workflow and may require separate approval.
 
-Quyền xử lý case trong T1 không mở rộng sang T2. Tài khoản nội bộ vẫn cần phân quyền theo đối tượng và lưu dấu vết.
+Permission to handle cases in T1 does not extend to T2. Internal accounts still require object-level authorization and audit trails.
 
-## 14. Audit và vận hành quy trình bất đồng
+## 14. Auditing and operating disagreement workflows
 
-Mỗi quyết định nên có:
+Each decision should capture:
 
 ~~~text
-case_id và case_generation
+case_id and case_generation
 tenant_id, order_id, payment_attempt_id
-provider và provider_account_reference
+provider and provider_account_reference
 binding_generation
 evidence_references
-classification và reason_code
+classification and reason_code
 policy_version
-previous_case_state và new_case_state
-order_version_before và order_version_after nếu có
-worker_identity hoặc manual_actor
+previous_case_state and new_case_state
+order_version_before and order_version_after, if any
+worker_identity or manual_actor
 lease_fence
-decision và những hold được thêm hoặc gỡ
-operation_id và effect_reference nếu phát sinh tác động
+decision and holds added or removed
+operation_id and effect_reference, if an effect occurred
 ~~~
 
-Đừng ghi token, secret ký webhook hoặc toàn bộ dữ liệu nhạy cảm chỉ để tiện đối soát. Tham chiếu bằng chứng phải có kiểm soát truy cập.
+Do not log tokens, webhook signing secrets, or full sensitive data merely for reconciliation convenience. Evidence references must have access controls.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số case đang mở và tuổi case cũ nhất | Tồn đọng và nguy cơ không giải quyết đúng hạn |
-| Số case theo loại bất đồng và nguồn | Lỗi schema, account hoặc contract đang tập trung ở đâu |
-| Tỷ lệ chuyển manual review | Mức độ quy trình tự động chưa đủ |
-| Số kết quả bị bỏ do fence hoặc binding cũ | Cạnh tranh, lease hoặc lịch xử lý có vấn đề |
-| Retry, timeout và ngân sách truy vấn còn lại | Nguy cơ tạo tải hoặc kéo dài tình trạng chưa rõ |
-| Số operation có kết quả UNKNOWN | Nhu cầu đối soát tác động thật |
-| Số intent hoặc tác động bị chặn trùng | Hoạt động của cơ chế chống lặp |
-| Số quyết định thủ công và thay đổi policy | Phát hiện đường vòng hoặc cấu hình quá rộng |
+| Open cases and oldest case age | Backlog and risk of missing resolution deadlines |
+| Cases by disagreement type and source | Where schema, account, or contract bugs concentrate |
+| Manual review escalation rate | Extent to which automated workflows are insufficient |
+| Results discarded due to stale fence or binding | Contention, lease, or scheduling issues |
+| Retries, timeouts, and remaining query budgets | Risk of load amplification or prolonged unknown states |
+| Operations with UNKNOWN outcomes | Need for reconciling real-world effects |
+| Blocked duplicate intents or effects | Operation of deduplication mechanisms |
+| Manual decisions and policy changes | Detecting bypasses or overly broad configurations |
 
-Cảnh báo và deadline phải có người hoặc tuyến xử lý chịu trách nhiệm. Hàng đợi dead-letter mà không có cơ chế xem xét chỉ chuyển nơi tồn đọng, không giải quyết bất đồng.
+Alerts and deadlines must have responsible owners or escalation paths. A dead-letter queue without review mechanisms only moves backlog around without resolving disagreements.
 
-Không log lại “resolved” mỗi lần nhận webhook trùng. Cần phân biệt một event vận chuyển được nhận lại với một kết luận mới của case.
+Do not log "resolved" again on every duplicate webhook arrival. Distinguish a re-delivered transport event from a new case conclusion.
 
-## 15. Những cách sửa nhanh dễ tạo lỗ hổng
+## 15. Quick fixes that easily introduce vulnerabilities
 
-| Cách làm | Vấn đề | Hướng thiết kế |
+| Practice | Problem | Better design |
 |---|---|---|
-| Lấy response đến sau cùng | Replay và độ trễ làm đảo quyết định | Kiểm tra authority, scope, revision và state machine |
-| Lấy đa số nguồn | Nguồn có thể không độc lập hoặc không có thẩm quyền | Gán trách nhiệm theo sự thật cần xác nhận |
-| Gặp lỗi thì tin client | Tạo đường bỏ qua xác nhận server | Giữ trạng thái chờ hoặc chế độ suy giảm đã định nghĩa |
-| Timeout thì đánh dấu chưa thực hiện | Có thể thực hiện lại một tác động đã xảy ra | UNKNOWN, truy vấn operation và idempotency |
-| Provider success thì đặt đơn success | Bỏ qua hủy đơn, kho, rủi ro và amount | Ghi sự thật riêng, đánh giá lại toàn bộ điều kiện |
-| Xóa mọi hold khi một case xong | Vượt các chặn nghiệp vụ độc lập | Hold có nguồn gốc và quyền giải phóng riêng |
-| Gọi provider trong transaction dài | Giữ khóa, chặn hủy, tạo nghẽn | Đọc ngoài transaction, kiểm tra lại khi ghi |
-| Worker lấy lease là đủ | Worker mất lease vẫn có thể ghi | Fence được kiểm tra tại nơi áp dụng |
-| Retry bằng key mới | Tạo operation mới | Giữ định danh cho cùng ý định |
-| Force success để đóng case | Che mất bất đồng và vượt invariant | Quyết định giới hạn, bằng chứng và phê duyệt phù hợp |
-| Sửa lịch sử để hai bên khớp | Mất dấu nguồn và nguyên nhân | Lưu quan sát, projection và quyết định riêng |
+| Take last-arriving response | Replays and lag flip decisions | Check authority, scope, revision, and state machine |
+| Take source majority | Sources may not be independent or authoritative | Assign responsibility per fact to verify |
+| Trust client on errors | Creates bypass around server confirmation | Keep waiting state or defined degraded mode |
+| Mark timeout as unexecuted | Can re-execute an effect that already happened | UNKNOWN, operation lookup, and idempotency |
+| Provider success sets order success | Skips cancellation, inventory, risk, and amount | Record fact separately; re-evaluate all conditions |
+| Clear all holds when one case ends | Bypasses independent business blocks | Holds have distinct provenance and release rights |
+| Call provider in long transaction | Holds locks, blocks cancellations, causes contention | Read outside transaction; recheck on write |
+| Worker acquiring lease is enough | Worker losing lease can still write | Fence verified at application point |
+| Retry with new key | Creates new operation | Keep identifier for same intent |
+| Force success to close case | Masks disagreement and breaks invariants | Bounded decisions, evidence, and proper approvals |
+| Edit history so both sides match | Loses provenance and root cause | Store observations, projections, and decisions separately |
 
-## 16. Ma trận kiểm thử tình huống tấn công logic
+## 16. Logic attack scenario test matrix
 
-Đây là đặc tả các ca cần xây dựng khi triển khai, không phải kết quả kiểm thử của một hệ thống cụ thể.
+This is a specification of cases to build during implementation, not test results of a specific system.
 
-| Tình huống | Kết quả bắt buộc |
+| Scenario | Mandatory outcome |
 |---|---|
-| Client tự khai success | Không tự xác nhận điều kiện thanh toán |
-| Webhook hợp lệ nhưng account khác | Không gắn vào đơn; có dấu vết sai phạm vi |
-| Webhook test vào luồng live | Không áp dụng tác động live |
-| Giao dịch đúng ID nhưng amount hoặc currency sai | Mở case và giữ điều kiện liên quan; không sửa giá trị đơn |
-| Pending cũ đến sau xác nhận mới có thứ tự kiểm chứng | Không hạ projection từ quan sát cũ |
-| Hai event cùng ID nhưng payload khác | Không áp dụng lần hai; ghi xung đột |
-| API vừa truy vấn trả dữ liệu trễ | Không coi thời gian nhận là bằng chứng mới hơn tuyệt đối |
-| Không có revision có thể so sánh | Không tự tạo thứ tự tin cậy bằng timestamp client |
-| Nguồn ngoài xác nhận nhưng đơn đã yêu cầu hủy | Ghi sự thật; không tự cho giao hàng |
-| Giải quyết case thanh toán khi còn hold rủi ro | Chỉ gỡ hold của case đó; điều kiện giao vẫn bị chặn |
-| Worker hết lease rồi trả kết quả | Fence cũ không được áp dụng thay đổi quyết định |
-| Hai worker cùng xử lý một case | Không phát sinh hai intent hoặc tác động trùng |
-| Binding chuyển sang payment attempt khác giữa lúc gọi API | Kết quả cũ không ghi vào attempt mới; sự kiện cũ vẫn được lưu và xử lý đúng phạm vi |
-| Transaction ghi quyết định bị lỗi | Không có projection, audit thành công hoặc outbox nửa chừng |
-| Commit xong nhưng response bị mất | Retry không tạo tác động mới |
-| Provider timeout sau khi đã thực hiện | Không đánh dấu chắc chắn thất bại hoặc tạo thao tác thay thế tùy tiện |
-| Retry đến sau khi key hết thời gian giữ | Tuân thủ chính sách đối soát và bảo vệ nghiệp vụ bổ sung |
-| Hết ngân sách retry | Chuyển tuyến rõ; không tự resolved success |
-| Response chứa status mới chưa hỗ trợ | Không mặc định thành công; giữ loại unknown hoặc cách ly theo policy |
-| Payload chứa URL xác minh tùy ý | Không gọi URL ngoài cấu hình tin cậy |
-| Người xử lý thủ công truy cập case tenant khác | Bị từ chối |
-| Bằng chứng đổi sau khi được duyệt thủ công | Không áp dụng phê duyệt cũ cho nội dung mới |
-| Bù trừ được retry hoặc hai worker cùng khởi tạo | Không vượt số lượng hoặc giá trị được phép bù |
-| Một nguồn gửi nhiều sự kiện mâu thuẫn liên tục | Có hạn mức và kiểm soát tải; không làm mất các chặn bắt buộc |
+| Client self-declares success | Does not confirm payment condition on its own |
+| Valid webhook but wrong account | Not bound to order; out-of-scope trace recorded |
+| Test webhook into live flow | Does not apply live effect |
+| Transaction right ID but wrong amount or currency | Opens case and holds relevant condition; does not edit order value |
+| Old pending arrives after new confirmed with verifiable order | Does not downgrade projection from old observation |
+| Two events same ID but different payload | Not applied second time; conflict logged |
+| Just-queried API returns stale data | Arrival time not treated as absolute proof of newer state |
+| No comparable revisions | Trusted order not fabricated from client timestamps |
+| External confirms yet order requested cancellation | Fact recorded; fulfillment not auto-allowed |
+| Resolve payment case while risk hold remains | Releases only that case's hold; fulfillment stays blocked |
+| Worker loses lease then returns result | Old fence cannot apply decision changes |
+| Two workers process same case | No duplicate intents or duplicate effects produced |
+| Binding moves to another payment attempt mid-API call | Old result not written to new attempt; old event still stored and handled in scope |
+| Decision-writing transaction fails | No partial projection, success audit, or outbox left behind |
+| Commit succeeded yet response lost | Retry creates no new effect |
+| Provider times out after executing | Not marked definitely failed and no arbitrary replacement operation created |
+| Retry arrives after key retention expired | Follows reconciliation policy and additional business protections |
+| Retry budget exhausted | Escalates explicitly; does not auto-resolve as success |
+| Response has unsupported new status | Does not default to success; held as unknown or quarantined per policy |
+| Payload contains arbitrary verification URL | Does not call URLs outside trusted configuration |
+| Manual handler accesses another tenant's case | Rejected |
+| Evidence changes after manual approval | Old approval not applied to new content |
+| Compensation retried or initiated by two workers | Does not exceed allowable quantity or value to compensate |
+| One source floods conflicting events continuously | Rate limits and load controls apply; mandatory blocks stay intact |
 
-Các ca cạnh tranh cần dùng ít nhất hai transaction thực và điều khiển thứ tự bằng barrier hoặc latch. Đặc biệt cần kiểm tra lúc hủy đơn commit giữa lần đọc snapshot và lần áp dụng kết quả.
+Concurrency tests need at least two real transactions with execution order controlled via barriers or latches. In particular, test order cancellation committing between snapshot read and result application.
 
-Dùng stub hoặc sandbox provider để mô phỏng response trễ, duplicate, timeout sau tác động và schema không hỗ trợ. Kiểm tra cả dữ liệu cuối, intent, outbox, hold và audit; HTTP status đúng chưa đủ.
+Use stubs or provider sandboxes to simulate delayed responses, duplicates, post-effect timeouts, and unsupported schemas. Check final data, intents, outboxes, holds, and audits; a right HTTP status is not enough.
 
-## 17. Những quyết định cần chốt trước khi triển khai
+## 17. Decisions to finalize before implementation
 
-1. Mỗi sự thật có nguồn nào chịu trách nhiệm và điều kiện nào làm bằng chứng hợp lệ?
-2. Các thông tin đang so sánh có cùng object, account, attempt và generation không?
-3. Hợp đồng nguồn bảo đảm gì về thứ tự, độ nhất quán và idempotency?
-4. Những tác động nào phải chờ khi chưa đủ bằng chứng, và tính năng nào vẫn được tiếp tục?
-5. Case có deadline, ngân sách truy vấn và tuyến xử lý nào?
-6. Kết quả đọc ngoài transaction được kiểm tra lại bằng version, binding và fence ra sao?
-7. Một quyết định có thể thêm hoặc gỡ những hold nào?
-8. Ai được xử lý thủ công, bằng chứng nào phải giữ và phê duyệt gắn với phiên bản nào?
-9. Sau timeout hoặc crash, hệ thống đối soát tác động đã xảy ra bằng định danh nào?
+1. For each fact, which source is responsible and what conditions make evidence valid?
+2. Do the compared pieces of information refer to the same object, account, attempt, and generation?
+3. What does the source contract guarantee regarding ordering, consistency, and idempotency?
+4. Which effects must wait when evidence is insufficient, and which features may continue?
+5. What deadlines, query budgets, and escalation paths apply to cases?
+6. How are results read outside transactions rechecked via version, binding, and fence?
+7. Which holds may a given decision add or remove?
+8. Who may handle cases manually, which evidence must be retained, and which version do approvals bind to?
+9. After timeouts or crashes, by which identifier does the system reconcile already-occurred effects?
 
-Với ví dụ đơn hàng, xác nhận từ provider chỉ giải quyết sự thật của đúng giao dịch đã được liên kết. Quyền phát lệnh giao vẫn là quyết định của nền tảng trên trạng thái hiện tại, đầy đủ điều kiện và không có bất đồng liên quan chưa được xử lý.
+In the order example, confirmation from the provider resolves only the truth of the exact bound transaction. Authority to dispatch fulfillment remains a platform decision based on current state, complete preconditions, and no unresolved relevant disagreements.

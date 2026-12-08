@@ -1,75 +1,75 @@
-# Fraud rule evaluation — Đánh giá quy tắc phát hiện gian lận
+# Fraud rule evaluation — Evaluating fraud detection rules
 
-## Mục tiêu và phạm vi
+## Objectives and scope
 
-Fraud rule evaluation là quá trình dùng dữ liệu của một thao tác và ngữ cảnh liên quan để kiểm tra các quy tắc phát hiện gian lận, sau đó đưa ra quyết định xử lý có thể giải thích và thực thi.
+Fraud rule evaluation is the process of using data from an operation and its relevant context to check fraud detection rules, then producing an explainable and enforceable handling decision.
 
-Trong bảo mật logic nghiệp vụ, một rule engine chỉ có ích khi kết quả của nó gắn với đúng người dùng, tenant, đối tượng, phiên bản dữ liệu và hành động. Một quyết định “rủi ro thấp” không được cấp quyền sửa giá, bỏ qua quyền sở hữu hoặc thực hiện lại một giao dịch đã hoàn tất.
+In business logic security, a rule engine is only useful when its result binds to the right user, tenant, object, data version, and action. A "low risk" decision must never grant permission to tamper with prices, bypass ownership checks, or re-execute an already completed transaction.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt bất biến nghiệp vụ bắt buộc với tín hiệu rủi ro.
-- Chuẩn hóa dữ liệu đầu vào và định nghĩa rõ cửa sổ đếm hành vi.
-- Thiết kế ngữ nghĩa rule, thứ tự đánh giá và cách hợp nhất kết quả.
-- Xử lý dữ liệu thiếu, dữ liệu cũ, timeout và xung đột giữa các rule.
-- Gắn quyết định với state machine, transaction, idempotency và thời hạn hiệu lực.
-- Kiểm thử việc lách rule, thay đổi ngữ cảnh và cạnh tranh giữa nhiều yêu cầu.
+- Distinguish mandatory business invariants from risk signals.
+- Normalize input data and clearly define behavioral counting windows.
+- Design rule semantics, evaluation order, and result aggregation.
+- Handle missing data, stale data, timeouts, and conflicts between rules.
+- Bind decisions to state machines, transactions, idempotency, and validity windows.
+- Test for rule evasion, context tampering, and concurrent request races.
 
-Các ngưỡng, điểm số và thời gian trong bài chỉ là ví dụ thiết kế. Chúng cần được lựa chọn bằng dữ liệu, rủi ro và năng lực vận hành của từng sản phẩm.
+The thresholds, scores, and durations in this lesson are design examples only. They must be chosen based on each product's data, risk profile, and operational capacity.
 
-## 1. Đánh giá gian lận nằm ở đâu trong quy trình nghiệp vụ?
+## 1. Where does fraud evaluation sit in the business workflow?
 
-Xét một nền tảng bán khóa học có checkout và mã ưu đãi. Người dùng có thể tìm cách:
+Consider a course-selling platform with checkout and promo codes. Users might attempt to:
 
-- Dùng nhiều tài khoản để nhận ưu đãi không dành cho mình.
-- Thử nhiều phương thức thanh toán trong thời gian ngắn.
-- Chia nhỏ hành vi để luôn nằm dưới một ngưỡng đơn lẻ.
-- Thực hiện nhiều request đồng thời trước khi bộ đếm được cập nhật.
-- Lấy quyết định cho một giỏ hàng rồi đổi giỏ hàng trước khi thanh toán.
-- Gọi trực tiếp endpoint thực thi để bỏ qua bước đánh giá.
+- Use multiple accounts to claim promotions not intended for them.
+- Try multiple payment methods within a short period.
+- Split activity to stay beneath a single threshold.
+- Issue multiple concurrent requests before counters update.
+- Obtain a decision for one cart and swap the cart before paying.
+- Call the execution endpoint directly to skip the evaluation step.
 
-Một luồng phù hợp có thể là:
+An appropriate flow might look like:
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu checkout] --> B[Xác thực và quyền theo đối tượng]
-    B --> C[Kiểm tra bất biến và tính lại dữ liệu nghiệp vụ]
-    C --> D[Tạo snapshot và thu thập tín hiệu]
-    D --> E[Đánh giá bộ rule đúng phiên bản]
-    E --> F[Hợp nhất quyết định và lưu bằng chứng]
-    F --> G{Kết quả}
-    G -->|DENY| H[Chặn thao tác]
-    G -->|REVIEW| I[Chờ xem xét]
-    G -->|CHALLENGE| J[Yêu cầu xác minh bổ sung]
-    G -->|ALLOW| K[Cổng thực thi]
+    A[Checkout request] --> B[Authentication and object-level authorization]
+    B --> C[Check invariants and recompute business data]
+    C --> D[Create snapshot and collect signals]
+    D --> E[Evaluate versioned rule set]
+    E --> F[Combine decision and persist evidence]
+    F --> G{Outcome}
+    G -->|DENY| H[Block operation]
+    G -->|REVIEW| I[Hold for review]
+    G -->|CHALLENGE| J[Require additional verification]
+    G -->|ALLOW| K[Execution gate]
     J --> K
-    I --> L[Quyết định mới sau xem xét]
+    I --> L[New decision after review]
     L --> K
-    K --> M[Kiểm tra lại điều kiện cần thiết và thực hiện nguyên tử]
+    K --> M[Re-verify preconditions and execute atomically]
 ~~~
 
-Các mũi tên sau challenge và review không có nghĩa “hoàn tất bước đó thì luôn cho qua”. Cổng thực thi vẫn phải kiểm tra bằng chứng, phạm vi, thời hạn, trạng thái và những thay đổi có liên quan.
+The arrows after challenge and review do not mean "completing that step always lets the action proceed." The execution gate must still verify evidence, scope, expiration, state, and relevant changes.
 
-### 1.1. Bất biến bắt buộc và tín hiệu rủi ro có vai trò khác nhau
+### 1.1. Mandatory invariants and risk signals serve different roles
 
-| Loại điều kiện | Ví dụ | Hành vi |
+| Condition type | Example | Behavior |
 | --- | --- | --- |
-| Bất biến nghiệp vụ | Tổng tiền tính từ dữ liệu tin cậy; số lượng hợp lệ | Sai thì không thực hiện thao tác |
-| Quyền theo đối tượng | Actor được phép checkout giỏ hàng này trong tenant này | Sai thì từ chối, không bù bằng điểm rủi ro thấp |
-| Tín hiệu gian lận | Thiết bị mới, nhiều lần thất bại gần đây | Có thể cộng điểm hoặc yêu cầu xác minh |
-| Lệnh chặn có thẩm quyền | Phương thức thanh toán bị khóa trong hệ thống | Áp dụng theo chính sách chặn, không để allowlist thông thường ghi đè |
+| Business invariant | Total amount computed from trusted data; valid quantities | If violated, do not execute the operation |
+| Object-level authorization | Actor is allowed to check out this cart in this tenant | If violated, reject; never compensate with a low risk score |
+| Fraud signal | New device, multiple recent failures | May add points or require verification |
+| Authoritative block | Payment method is blocked in the system | Apply block policy; do not let ordinary allowlists override it |
 
-Một tài khoản lâu năm không được thanh toán thay giỏ hàng của người khác. Một thiết bị từng được tin cậy không được đổi `amount` trong request để trả ít hơn.
+A long-standing account must not pay for someone else's cart. A previously trusted device must not alter `amount` in the request to pay less.
 
-OWASP nhấn mạnh việc tính lại giá trị ảnh hưởng đến bảo mật ở server và kiểm tra workflow bằng trạng thái rõ ràng. Bài này sử dụng các nguyên tắc đó làm nền cho lớp đánh giá gian lận, thay vì coi rule engine là nơi thay thế mọi kiểm soát nghiệp vụ. [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html#always-re-derive-security-relevant-values-server-side).
+OWASP emphasizes server-side recalculation of security-relevant values and explicit workflow state validation. This lesson uses those principles as the foundation for the fraud evaluation layer, rather than treating the rule engine as a replacement for all business controls. [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html#always-re-derive-security-relevant-values-server-side).
 
-### 1.2. Kết quả ALLOW có nghĩa gì?
+### 1.2. What does an ALLOW outcome mean?
 
-Trong bài này:
+In this lesson:
 
-> ALLOW nghĩa là bộ chính sách gian lận được áp dụng cho snapshot hiện tại không yêu cầu chặn, xem xét hoặc xác minh bổ sung. Nó không phải quyền thực hiện mọi thao tác.
+> ALLOW means the fraud policy applied to the current snapshot does not require blocking, review, or additional verification. It is not authorization to perform arbitrary operations.
 
-Có thể biểu diễn điều kiện thực thi:
+The execution condition can be expressed as:
 
 ~~~text
 canExecute =
@@ -82,31 +82,31 @@ canExecute =
     AND idempotencyAndConcurrencyChecksPass
 ~~~
 
-Nếu một vế sai, một `riskScore = 0` không làm điều kiện tổng trở thành đúng.
+If any clause is false, `riskScore = 0` does not make the overall condition true.
 
-## 2. Dữ liệu đầu vào: đúng nguồn, đúng nghĩa, đúng thời điểm
+## 2. Input data: right source, right meaning, right time
 
-### 2.1. Không để client tự khai các dữ kiện quyết định rủi ro
+### 2.1. Do not let clients self-declare risk-deciding facts
 
-Client có thể gửi ý định mua hàng và dữ liệu cần nhập. Các dữ kiện sau phải được phân giải hoặc kiểm chứng ở backend:
+Clients may submit purchase intent and input fields. The following facts must be resolved or verified on the backend:
 
-| Dữ kiện | Nguồn phù hợp trong ví dụ | Lỗi cần tránh |
+| Fact | Appropriate source in example | Pitfall to avoid |
 | --- | --- | --- |
-| Actor và tenant | Ngữ cảnh xác thực và quyền đã kiểm tra | Tin `userId` hoặc `tenantId` do client tự khai |
-| Tổng tiền, loại tiền | Giá, ưu đãi và quy tắc tính tiền phía server | Dùng `total` từ frontend để so ngưỡng |
-| Tuổi tài khoản | Thời điểm tạo tài khoản trong hệ thống | Nhận `accountAgeDays` từ request |
-| Số lần thử gần đây | Kho sự kiện và bộ đếm có kiểm soát | Tin `recentAttempts = 0` từ client |
-| Trạng thái khóa | Nguồn quản trị có thẩm quyền | Dùng cờ `blocked = false` trong payload |
-| Kết quả xác minh | Bằng chứng được server xác thực | Tin `challengePassed = true` |
-| IP và thông tin thiết bị | Metadata qua ranh giới tin cậy đã xác định | Tin header chuyển tiếp từ bất kỳ nguồn nào |
+| Actor and tenant | Verified authentication and authorization context | Trusting client-claimed `userId` or `tenantId` |
+| Total amount, currency | Server-side prices, promotions, and pricing rules | Comparing frontend `total` against thresholds |
+| Account age | Account creation timestamp in the system | Accepting `accountAgeDays` from the request |
+| Recent attempts | Event store and controlled counters | Trusting `recentAttempts = 0` from client |
+| Block status | Authoritative administrative source | Relying on `blocked = false` in the payload |
+| Verification outcome | Server-verified evidence | Trusting `challengePassed = true` |
+| IP and device info | Metadata across defined trust boundaries | Trusting forwarded headers from arbitrary sources |
 
-Thiết bị và IP thường là tín hiệu có thể thiếu, bị thay đổi hoặc dùng chung. Không mặc định chúng là danh tính duy nhất của một con người.
+Device and IP are signals that can be missing, altered, or shared. Do not assume they uniquely identify a single person.
 
-Với tiền, dùng biểu diễn chính xác theo hợp đồng loại tiền, chẳng hạn số nguyên theo đơn vị đã quy định hoặc kiểu decimal phù hợp. Không so ngưỡng tiền bằng số dấu phẩy động tùy ý; không mặc định mọi loại tiền có cùng số chữ số thập phân.
+For money, use exact representations per currency contract, such as integers in defined minor units or an appropriate decimal type. Do not compare monetary thresholds with arbitrary floating-point numbers; do not assume every currency has the same number of decimal places.
 
-### 2.2. Tạo snapshot có định danh và phiên bản
+### 2.2. Creating an identified, versioned snapshot
 
-Một evaluation context có thể chứa:
+An evaluation context may contain:
 
 ~~~text
 tenantId, actorId, objectId, objectVersion
@@ -118,70 +118,70 @@ featureValues + featureQuality + sourceVersion
 ruleSetVersion, ruleSetDigest
 ~~~
 
-Snapshot giúp trả lời: rule đã nhìn thấy dữ liệu gì khi đưa ra quyết định?
+A snapshot answers: what data did the rules see when making the decision?
 
-Không cần sao chép mọi dữ liệu nhạy cảm vào bản ghi quyết định. Có thể lưu tham chiếu có phiên bản, thông tin tối thiểu và dấu vết cần thiết theo chính sách lưu giữ.
+There is no need to copy all sensitive data into the decision record. Store versioned references, minimal details, and required audit trails per retention policy.
 
-Một hash của đầu vào chỉ phát hiện khác biệt khi được tạo từ dữ liệu chuẩn hóa thích hợp. Nó không chứng minh dữ liệu ban đầu là đúng và không thay thế việc bảo vệ quyền ghi snapshot.
+An input hash detects differences only when computed over properly canonicalized data. It does not prove the original data is accurate and does not replace protecting snapshot write permissions.
 
-### 2.3. Phân biệt “không có”, “bằng 0” và “không lấy được”
+### 2.3. Distinguishing "absent", "zero", and "unavailable"
 
-Ví dụ feature `failedPaymentAttempts5m`:
+For example, feature `failedPaymentAttempts5m`:
 
-- `PRESENT(0)`: nguồn dữ liệu xác nhận không có lần thất bại trong cửa sổ.
-- `MISSING`: dữ liệu cần có nhưng chưa tồn tại.
-- `STALE`: dữ liệu quá cũ so với hợp đồng của rule.
-- `ERROR`: không lấy được do lỗi.
-- `NOT_APPLICABLE`: feature không áp dụng cho loại thao tác này.
+- `PRESENT(0)`: data source confirms zero failures in the window.
+- `MISSING`: required data does not yet exist.
+- `STALE`: data is too old relative to the rule contract.
+- `ERROR`: failed to retrieve due to an error.
+- `NOT_APPLICABLE`: feature does not apply to this operation type.
 
-Không chuyển tất cả thành số 0. Một timeout ở kho dữ liệu không phải bằng chứng tài khoản chưa từng thử thanh toán.
+Never collapse all of these into 0. A data store timeout is not proof that the account has never attempted payment.
 
-Với feature cần độ mới, lưu cả thời điểm quan sát, thời điểm sự kiện và thông tin độ trễ có liên quan. Dùng ngưỡng tuổi dữ liệu theo từng feature; dữ liệu địa chỉ tài khoản và số lượt thử trong vài phút có yêu cầu khác nhau.
+For freshness-sensitive features, record observation time, event time, and relevant lag metadata. Use per-feature staleness thresholds; account address data and few-minute attempt counts have different requirements.
 
-Thiếu dữ liệu bắt buộc phải dẫn tới hành vi đã định nghĩa, ví dụ REVIEW với lý do `INCOMPLETE_EVALUATION`. Không gắn nhãn khách hàng là gian lận chỉ vì hệ thống thu thập feature bị lỗi.
+Missing required data must lead to a defined behavior, such as REVIEW with reason `INCOMPLETE_EVALUATION`. Do not label a customer as fraudulent merely because the feature collection system errored.
 
-### 2.4. Cửa sổ đếm phải có ngữ nghĩa thống nhất
+### 2.4. Counting windows must have consistent semantics
 
-Giả sử rule dùng số lần thử thanh toán trong 5 phút, bao gồm lần thử logic hiện tại:
+Suppose a rule uses payment attempts in 5 minutes, including the current logical attempt:
 
 ~~~text
-window = (evaluationTime - 5 phút, evaluationTime]
+window = (evaluationTime - 5 minutes, evaluationTime]
 key    = tenantId + actorId + action
-count  = số operationId thử thanh toán khác nhau trong cửa sổ
+count  = distinct payment attempt operationIds in the window
 ~~~
 
-Tại 10:00:00, sự kiện lúc 09:55:00 nằm ngoài cửa sổ theo định nghĩa này. Cần sử dụng cùng cách xử lý biên khi tính feature, replay và kiểm thử.
+At 10:00:00, an event at 09:55:00 falls outside the window under this definition. Apply the same boundary handling during feature computation, replay, and testing.
 
-Phải chốt thêm:
+Also settle:
 
-- Đếm lần thử, lần được chấp nhận hay lần thành công?
-- Retry cùng `operationId` có được tính thêm không?
-- Dùng thời điểm sự kiện hay thời điểm hệ thống tiếp nhận?
-- Sự kiện đến trễ, trùng hoặc ở tương lai được xử lý thế nào?
-- Đếm theo actor, thiết bị, phương thức thanh toán hay kết hợp nhiều chiều?
+- Are we counting attempts, accepted attempts, or successes?
+- Do retries with the same `operationId` increment the count?
+- Do we use event time or ingestion time?
+- How are late, duplicate, or future-dated events handled?
+- Are we counting by actor, device, payment method, or a combination of dimensions?
 
-Trong ví dụ, retry cùng một lần thử logic không tăng bộ đếm lần thử nghiệp vụ, nhưng vẫn có thể được ghi ở lớp chống lạm dụng request. Hai lớp đếm phục vụ mục đích khác nhau.
+In the example, retries of the same logical attempt do not increment the business attempt counter, though they may still be tracked at the request abuse-prevention layer. The two counting layers serve different purposes.
 
-## 3. Định nghĩa một rule đủ rõ để thực thi
+## 3. Defining a rule clearly enough to execute
 
-### 3.1. Một rule không chỉ gồm biểu thức boolean
+### 3.1. A rule is more than a boolean expression
 
-Một rule nên có:
+A rule should have:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| ID và version | Định danh ổn định và truy vết thay đổi |
-| Phạm vi áp dụng | Tenant, hành động, loại đối tượng và điều kiện applicability |
-| Feature phụ thuộc | Những dữ kiện cần có, kiểu và độ mới |
-| Điều kiện match | Biểu thức có ngữ nghĩa xác định |
-| Hiệu ứng | Chặn, review, challenge hoặc cộng điểm |
-| Mức bắt buộc | Cách xử lý khi không đánh giá được |
-| Chính sách lỗi | Timeout, kiểu dữ liệu sai, feature thiếu |
-| Reason code | Giải thích nội bộ có cấu trúc |
-| Giai đoạn và ưu tiên | Quy định thứ tự nếu engine có phụ thuộc thứ tự |
-| Khoảng kích hoạt | Thời điểm và bản phát hành được áp dụng |
+| ID and version | Stable identifier and change traceability |
+| Applicability scope | Tenant, action, object type, and applicability condition |
+| Feature dependencies | Required facts, types, and freshness |
+| Match condition | Expression with deterministic semantics |
+| Effect | Deny, review, challenge, or add points |
+| Mandatory level | How to handle when unevaluated |
+| Error policy | Timeouts, type mismatches, missing features |
+| Reason code | Structured internal explanation |
+| Stage and priority | Ordering if the engine has order dependencies |
+| Activation window | Effective timeframe and release version |
 
-Ví dụ dạng khai báo minh họa, không gắn với một thư viện cụ thể:
+Illustrative declarative example, not tied to a specific library:
 
 ~~~yaml
 id: NEW_ACCOUNT_HIGH_VALUE
@@ -201,11 +201,11 @@ onIndeterminate:
   action: REVIEW
 ~~~
 
-Cần định nghĩa rõ `gte`, `lt`, đơn vị, feature bắt buộc và cách xử lý dữ liệu thiếu. Không để người đọc phải đoán “tài khoản mới” là dưới 24 giờ hay chưa qua ngày lịch đầu tiên.
+Clearly define `gte`, `lt`, units, required features, and missing-data handling. Do not force readers to guess whether "new account" means under 24 hours or before the first calendar day passes.
 
-### 3.2. Phân biệt trạng thái đánh giá với quyết định xử lý
+### 3.2. Separating evaluation status from handling decision
 
-Trạng thái của một rule có thể là:
+A rule's evaluation status can be:
 
 ~~~text
 MATCH
@@ -215,63 +215,63 @@ UNKNOWN
 ERROR
 ~~~
 
-- `MATCH`: đánh giá được và điều kiện đúng.
-- `NO_MATCH`: đánh giá được và điều kiện sai.
-- `NOT_APPLICABLE`: đã xác định rule không thuộc ngữ cảnh hiện tại.
-- `UNKNOWN`: thiếu hoặc không đủ chất lượng dữ liệu để kết luận.
-- `ERROR`: thực thi rule gặp lỗi.
+- `MATCH`: evaluated and the condition is true.
+- `NO_MATCH`: evaluated and the condition is false.
+- `NOT_APPLICABLE`: determined the rule does not belong to the current context.
+- `UNKNOWN`: missing or insufficient data quality to conclude.
+- `ERROR`: rule execution encountered an error.
 
-Một quyết định tổng hợp có thể là `ALLOW`, `CHALLENGE`, `REVIEW` hoặc `DENY`. Chất lượng của lần đánh giá lại là một thuộc tính riêng, ví dụ `COMPLETE`, `DEGRADED`, `FAILED`.
+An aggregated decision may be `ALLOW`, `CHALLENGE`, `REVIEW`, or `DENY`. Evaluation quality is a separate attribute, such as `COMPLETE`, `DEGRADED`, or `FAILED`.
 
-Không biến exception thành `NO_MATCH`, và không ghi `COMPLETE` khi một rule bắt buộc đã bị bỏ qua.
+Do not turn an exception into `NO_MATCH`, and do not record `COMPLETE` when a mandatory rule was skipped.
 
-### 3.3. Bộ rule minh họa
+### 3.3. Illustrative rule set
 
-| Rule | Điều kiện | Hiệu ứng |
+| Rule | Condition | Effect |
 | --- | --- | --- |
-| D10 | Phương thức thanh toán bị khóa theo nguồn có thẩm quyền | DENY |
-| V20 | Số lần thử logic trong 5 phút, kể cả lần hiện tại, từ 6 trở lên | REVIEW |
-| C30 | Tài khoản dưới 24 giờ và tổng tiền từ 2.000.000 VND | CHALLENGE |
-| S40 | Thiết bị mới theo dữ kiện đủ chất lượng | Cộng 25 điểm |
-| S50 | Có từ 3 lần thanh toán thất bại trong 5 phút | Cộng 45 điểm |
+| D10 | Payment method is blocked per authoritative source | DENY |
+| V20 | Logical attempts in 5 minutes, including current, >= 6 | REVIEW |
+| C30 | Account < 24 hours old and total amount >= 2,000,000 VND | CHALLENGE |
+| S40 | New device per sufficiently high-quality evidence | Add 25 points |
+| S50 | >= 3 failed payments in 5 minutes | Add 45 points |
 
-Ngưỡng điểm của ví dụ:
+Example score thresholds:
 
 ~~~text
 score >= 70       => REVIEW
 30 <= score < 70  => CHALLENGE
-score < 30        => ALLOW nếu các điều kiện còn lại đều thỏa
+score < 30        => ALLOW if all other conditions hold
 ~~~
 
-Điểm số này không phải xác suất gian lận. Không diễn giải 70 điểm thành “70% chắc chắn gian lận” nếu hệ thống chưa có mô hình và kiểm định cho cách diễn giải đó.
+This score is not a fraud probability. Do not interpret 70 points as "70% certain fraud" unless the system has a model and validation supporting that interpretation.
 
-Các feature có thể tương quan. Cộng điểm cho nhiều biến thể của cùng một hành vi có thể làm mức xử lý tăng không hợp lý; cấu hình cần tính đến điều này.
+Features can be correlated. Adding points for multiple variants of the same behavior can inflate handling severity unreasonably; configuration must account for this.
 
-## 4. Hợp nhất kết quả mà không tạo đường bỏ qua rule
+## 4. Combining results without creating rule bypasses
 
-### 4.1. Chọn chiến lược đánh giá tường minh
+### 4.1. Choosing explicit evaluation semantics
 
-Các engine có thể hỗ trợ “rule đầu tiên match”, “đánh giá tất cả”, hoặc các giai đoạn có ưu tiên. Không có một ngữ nghĩa mặc định phù hợp cho mọi sản phẩm.
+Engines may support "first matching rule", "evaluate all", or prioritized stages. No single default semantics fits every product.
 
-Với ví dụ này:
+In this example:
 
-1. Các kiểm tra quyền và bất biến bắt buộc được thực hiện riêng.
-2. Đánh giá bộ rule áp dụng trên cùng snapshot.
-3. Thu thập các hiệu ứng trực tiếp, điểm và trạng thái thiếu dữ liệu.
-4. Áp dụng chính sách lỗi.
-5. Hợp nhất thành quyết định cuối.
+1. Mandatory authorization and invariant checks run separately.
+2. Evaluate the applicable rule set on the same snapshot.
+3. Collect direct effects, points, and missing-data statuses.
+4. Apply the error policy.
+5. Combine into the final decision.
 
-Ưu tiên của chính sách minh họa:
+Precedence of the illustrative policy:
 
 ~~~text
 DENY > REVIEW > CHALLENGE > ALLOW
 ~~~
 
-Đây là thứ tự do sản phẩm lựa chọn. Nếu sản phẩm yêu cầu vừa xem xét vừa xác minh, nên biểu diễn tập nghĩa vụ thay vì cố ép mọi kết quả vào một mức duy nhất.
+This order is a product choice. If the product requires both review and verification, represent a set of obligations rather than forcing every outcome into a single level.
 
-### 4.2. Một rule ALLOW không được kết thúc đánh giá quá sớm
+### 4.2. An ALLOW rule must not short-circuit evaluation early
 
-Mẫu dễ bị lạm dụng:
+An easily abused pattern:
 
 ~~~java
 if (customer.isLongTimeCustomer()) {
@@ -282,96 +282,96 @@ if (paymentMethod.isBlocked()) {
 }
 ~~~
 
-Nếu tài khoản lâu năm dùng phương thức đã bị khóa, điều kiện chặn không bao giờ được chạy.
+If a long-standing account uses a blocked payment method, the block condition never executes.
 
-Allowlist thông thường chỉ nên làm thay đổi đúng yếu tố được chính sách cho phép, chẳng hạn bỏ một tín hiệu thiết bị mới. Nó không tự bỏ chặn phương thức thanh toán, quyền sở hữu hoặc bất biến số tiền.
+Routine allowlists should only adjust the exact factor permitted by policy, such as suppressing a new-device signal. They must not bypass blocked payment methods, ownership checks, or amount invariants.
 
-Nếu có ngoại lệ thực sự cần vượt một rule cụ thể, phải ghi rõ rule được miễn, scope, người duyệt, hạn dùng và ưu tiên. Không triển khai dưới dạng `trustedUser => return ALLOW`.
+If a genuine exception must bypass a specific rule, explicitly record the exempted rule, scope, approver, expiration, and precedence. Never implement it as `trustedUser => return ALLOW`.
 
-### 4.3. Ví dụ hợp nhất
+### 4.3. Combination examples
 
-| Kết quả các rule | Quyết định cuối |
+| Rule outcomes | Final decision |
 | --- | --- |
-| S40 match, S50 không match, các rule khác không match | 25 điểm, ALLOW nếu đánh giá đầy đủ |
-| S40 và S50 cùng match | 70 điểm, REVIEW |
-| C30 match và tổng điểm 25 | CHALLENGE |
-| D10 match cùng bất kỳ tín hiệu thuận lợi nào | DENY |
-| Không rule nào match nhưng một rule bắt buộc UNKNOWN | REVIEW theo chính sách thiếu dữ liệu |
-| Không tải được bộ rule áp dụng | Đánh giá thất bại; không coi là bộ rule rỗng an toàn |
+| S40 matches, S50 does not match, others do not match | 25 points, ALLOW if evaluation is complete |
+| S40 and S50 both match | 70 points, REVIEW |
+| C30 matches and total score is 25 | CHALLENGE |
+| D10 matches alongside any favorable signal | DENY |
+| No rules match but a mandatory rule is UNKNOWN | REVIEW per missing-data policy |
+| Unable to load applicable rule set | Evaluation failed; do not treat empty rule set as safe |
 
-Nếu đánh giá có song song, không dùng “kết quả đầu tiên trả về” làm kết quả tổng. Với các rule độc lập trong mô hình này, thay đổi thứ tự hoàn thành không được làm thay đổi quyết định.
+If evaluation runs in parallel, do not use "first result returned" as the overall outcome. For independent rules in this model, changing completion order must not alter the decision.
 
-## 5. Pipeline đánh giá có thể truy vết và chạy lại
+## 5. A traceable and replayable evaluation pipeline
 
-Một pipeline nên tách các bước sau:
+A pipeline should separate these steps:
 
-1. **Xác lập ngữ cảnh:** xác thực actor, kiểm tra quyền đối tượng và action.
-2. **Chuẩn hóa dữ liệu nghiệp vụ:** tính tiền, kiểm tra loại tiền, số lượng, trạng thái và phiên bản.
-3. **Chọn chính sách:** chọn đúng bundle theo tenant, action và thời điểm hiệu lực.
-4. **Thu thập feature:** lấy giá trị, chất lượng, nguồn và thời điểm quan sát.
-5. **Đóng băng snapshot:** ghi nhận dữ liệu cùng bộ rule sẽ dùng.
-6. **Đánh giá rule:** tạo kết quả có trạng thái cho từng rule trong kế hoạch.
-7. **Hợp nhất:** áp dụng ngữ nghĩa điểm, hiệu ứng trực tiếp và fallback.
-8. **Lưu quyết định:** scope, bằng chứng, nghĩa vụ còn lại, thời hạn và version.
-9. **Thực thi tại cổng nghiệp vụ:** chỉ cho phép thay đổi khi mọi điều kiện còn hợp lệ.
+1. **Establish context:** authenticate actor, check object authorization and action.
+2. **Normalize business data:** compute amounts, check currency, quantity, state, and version.
+3. **Select policy:** pick the right bundle by tenant, action, and effective timestamp.
+4. **Collect features:** retrieve values, quality, provenance, and observation timestamps.
+5. **Freeze snapshot:** record the data alongside the rule set to be used.
+6. **Evaluate rules:** produce a statused result for each rule in the plan.
+7. **Combine:** apply scoring semantics, direct effects, and fallbacks.
+8. **Persist decision:** scope, evidence, remaining obligations, expiration, and version.
+9. **Enforce at business gate:** allow state changes only when all conditions remain valid.
 
-Không thực hiện thanh toán hoặc cấp khóa học ngay trong hàm điều kiện của một rule. Khi đánh giá có side effect, replay, shadow evaluation hoặc retry có thể vô tình tạo nghiệp vụ mới.
+Never process payment or grant course access inside a rule condition function. When evaluation has side effects, replay, shadow evaluation, or retries can accidentally trigger new business operations.
 
-### 5.1. Ghim phiên bản rule cho từng lần đánh giá
+### 5.1. Pinning rule versions per evaluation
 
-Một evaluation không nên chạy rule D10 phiên bản cũ và S50 phiên bản mới chỉ vì cấu hình được phát hành giữa chừng.
+An evaluation must not run an old version of rule D10 and a new version of S50 just because configuration was deployed mid-flight.
 
-Nạp một bundle bất biến và dùng nó trong suốt evaluation. Lưu cả định danh phiên bản và digest nội dung để phát hiện cấu hình sai hoặc khác nhau giữa các node.
+Load an immutable bundle and use it throughout the evaluation. Store both the version identifier and a content digest to detect misconfigurations or drift across nodes.
 
-Ghim phiên bản không có nghĩa mọi quyết định cũ được dùng mãi. Chính sách triển khai phải xác định:
+Pinning versions does not mean old decisions remain valid forever. Deployment policy must specify:
 
-- Quyết định cũ còn dùng trong bao lâu?
-- Thay đổi nào buộc đánh giá lại?
-- Lệnh chặn khẩn cấp có hiệu lực thế nào tại cổng thực thi?
-- Các request đang xử lý áp dụng bản nào?
+- How long an old decision remains usable?
+- Which changes force re-evaluation?
+- How emergency blocks take effect at the execution gate?
+- Which version applies to in-flight requests?
 
-Một trường hợp chặn có thẩm quyền vừa được cập nhật có thể cần được kiểm tra lại trước thực thi, ngay cả khi bundle của evaluation đã được ghim.
+A newly updated authoritative block may need to be re-checked before execution, even if the evaluation's bundle was already pinned.
 
-### 5.2. Kiểm tra coverage, không chỉ các rule đã trả kết quả
+### 5.2. Checking coverage, not only returned rules
 
-Kế hoạch đánh giá phải cho biết tập rule dự kiến. Sau thực thi, đối chiếu:
+The evaluation plan must specify the expected set of rules. After execution, verify:
 
 ~~~text
-expectedRuleIds = tập rule phải có trạng thái đánh giá
-actualRuleIds   = tập rule thực tế có kết quả
+expectedRuleIds = set of rules that must have an evaluation status
+actualRuleIds   = set of rules that actually produced a result
 
-Không thiếu rule bắt buộc.
-Không có kết quả trùng ID gây cộng điểm nhiều lần.
-Không có rule lạ từ bundle khác.
-Không dùng một bundle không phù hợp với action.
+No mandatory rule missing.
+No duplicate rule IDs causing double-counted points.
+No stray rules from another bundle.
+No bundle mismatched to the action.
 ~~~
 
-Nếu một tenant cần bộ rule riêng nhưng cấu hình bị thiếu, không tự coi đó là “không có rule nào match”. Một chính sách baseline hợp lệ phải được khai báo rõ; danh sách rỗng do lỗi tải cấu hình là tình huống khác.
+If a tenant requires a custom rule set and its configuration is missing, do not treat that as "no rules matched." A valid baseline policy must be explicitly declared; an empty list caused by a config-load failure is a different situation.
 
-### 5.3. Timeout và lỗi phải có đường xử lý hữu hạn
+### 5.3. Timeouts and errors must have bounded handling paths
 
-Đặt giới hạn thời gian cho việc lấy feature và đánh giá, đồng thời giới hạn số rule và độ phức tạp biểu thức.
+Set timeouts for feature retrieval and rule evaluation, and limit rule count and expression complexity.
 
-Trong chính sách ví dụ:
+In the example policy:
 
-| Tình huống | Hành vi |
+| Scenario | Behavior |
 | --- | --- |
-| Thiếu hoặc lỗi feature bắt buộc | REVIEW với lý do đánh giá chưa đầy đủ |
-| Rule có hiệu ứng DENY đã match, rule khác bị lỗi | DENY vẫn chi phối, kèm thông tin chất lượng chưa đầy đủ |
-| Rule tùy chọn bị lỗi | Áp dụng fallback đã khai báo; không giả thành NO_MATCH |
-| Lỗi toàn engine hoặc bundle không hợp lệ | Không thực thi giao dịch; đưa vào luồng chờ hoặc trả lỗi có kiểm soát |
-| Lỗi lưu quyết định | Không cho qua bằng kết quả chỉ tồn tại trong bộ nhớ |
-| Hết thời hạn chờ review | Chuyển trạng thái theo chính sách, không tự ALLOW |
+| Required feature missing or errored | REVIEW with incomplete-evaluation reason |
+| DENY-effect rule matched, another rule errored | DENY still dominates, accompanied by incomplete quality info |
+| Optional rule errored | Apply declared fallback; do not fake NO_MATCH |
+| Engine-wide error or invalid bundle | Do not execute transaction; route to pending flow or controlled error |
+| Failed to persist decision | Do not proceed using an in-memory-only result |
+| Review wait timeout expired | Transition state per policy, never auto-ALLOW |
 
-REVIEW chỉ có ý nghĩa nếu hệ thống thật sự giữ thao tác ở trạng thái chờ và có đường xử lý. Gửi một cảnh báo rồi vẫn cấp khóa học ngay không phải là thực thi quyết định review.
+REVIEW only means something if the system genuinely holds the operation pending and has a resolution path. Emitting an alert while immediately granting course access is not enforcing a review decision.
 
-Fail closed có thể là giữ giao dịch chờ hoặc từ chối thực hiện tạm thời. Không nhất thiết phải đánh dấu người dùng là gian lận vĩnh viễn.
+Fail-closed can mean holding the transaction pending or temporarily declining execution. It does not require permanently flagging the user as fraudulent.
 
-## 6. Ví dụ Java: hợp nhất các rule độc lập
+## 6. Java example: combining independent rules
 
-Đoạn mã dưới minh họa phép hợp nhất của chính sách trong bài, không phụ thuộc một rule engine cụ thể. Các kiểu và import được rút gọn.
+The code below illustrates the combination logic for this lesson's policy, independent of any specific rule engine. Types and imports are abbreviated.
 
-Giả định bundle và cấu trúc kết quả đã được kiểm tra kiểu; điểm mỗi rule nằm trong khoảng 0 đến 100 và hiệu ứng trực tiếp không null.
+Assume the bundle and result structures have been type-checked; each rule's points lie between 0 and 100, and direct effects are non-null.
 
 ~~~java
 enum Action {
@@ -435,7 +435,7 @@ CombinedDecision combine(
                 reasons.add(result.ruleId() + ":" + result.status());
             }
             case NO_MATCH, NOT_APPLICABLE -> {
-                // Không tạo hiệu ứng.
+                // Produces no effect.
             }
         }
     }
@@ -467,26 +467,26 @@ CombinedDecision combine(
 }
 ~~~
 
-Những điểm đáng chú ý:
+Notable points:
 
-- Không return ALLOW ngay khi thấy một rule thuận lợi.
-- Điểm chỉ đến từ rule MATCH.
-- UNKNOWN và ERROR không bị biến thành NO_MATCH.
-- Coverage thiếu làm tăng mức xử lý theo fallback của ví dụ.
-- Một hiệu ứng DENY không bị điểm thấp hoặc fallback REVIEW làm nhẹ đi.
-- Reason code được lưu có cấu trúc để giải thích nội bộ.
+- Never return ALLOW immediately upon seeing a favorable rule.
+- Points come only from MATCH rules.
+- UNKNOWN and ERROR are never turned into NO_MATCH.
+- Missing coverage escalates handling severity per the example's fallback.
+- A DENY effect is never weakened by a low score or REVIEW fallback.
+- Reason codes are stored in structured form for internal explanation.
 
-`InvalidEvaluation` phải được tầng điều phối xử lý như lỗi đánh giá, không được catch rồi trả ALLOW. Tương tự, mọi lỗi kiểm tra kiểu, điểm âm hoặc dữ liệu kết quả không hợp lệ đều phải đi qua đường lỗi có kiểm soát.
+`InvalidEvaluation` must be handled by the orchestration layer as an evaluation failure, never caught and converted to ALLOW. Similarly, any type-check error, negative points, or invalid result data must go through a controlled failure path.
 
-Đây chỉ là phép hợp nhất. `CombinedDecision` chưa đủ để cấp quyền thực thi vì chưa chứa binding với tenant, actor, đối tượng, snapshot và thời hạn.
+This is only the combination step. `CombinedDecision` is not sufficient to authorize execution because it does not yet contain bindings to tenant, actor, object, snapshot, and expiration.
 
-Với những chính sách có điểm âm, nhóm rule loại trừ nhau hoặc nhiều nghĩa vụ đồng thời, cần mô hình riêng; không sửa tùy tiện phép cộng rồi giữ nguyên các bất biến của ví dụ.
+For policies with negative points, mutually exclusive rule groups, or multiple concurrent obligations, a dedicated model is needed; do not arbitrarily alter addition while assuming the example's invariants still hold.
 
-## 7. Từ quyết định đến thực thi: chống dùng kết quả sai ngữ cảnh
+## 7. From decision to execution: preventing out-of-context reuse
 
-### 7.1. Lưu một decision envelope
+### 7.1. Storing a decision envelope
 
-Một bản ghi quyết định đầy đủ có thể gồm:
+A complete decision record may include:
 
 ~~~text
 evaluationId, operationId
@@ -501,44 +501,44 @@ evaluatedAt, validUntil
 decisionVersion, executionStatus
 ~~~
 
-Một quyết định cho `cart-A`, tổng tiền 500.000 VND, không được dùng để thanh toán `cart-B` hoặc tổng tiền mới 5.000.000 VND.
+A decision for `cart-A`, totaling 500,000 VND, must not be used to pay for `cart-B` or a new total of 5,000,000 VND.
 
-Những thay đổi có thể làm mất hiệu lực gồm phương thức thanh toán, người hưởng ưu đãi, loại tiền, nội dung giỏ, địa chỉ có ý nghĩa rủi ro hoặc quan hệ sở hữu. Phải định nghĩa chúng trong contract của snapshot và fingerprint.
+Changes that can invalidate a decision include payment method, promotion beneficiary, currency, cart contents, risk-relevant address, or ownership relations. Define them in the snapshot and fingerprint contract.
 
-Không chỉ nhận `evaluationId` do client gửi rồi kiểm tra rằng bản ghi đó có kết quả ALLOW. Cần đối chiếu toàn bộ phạm vi liên quan với thao tác đang thực hiện.
+Never accept a client-sent `evaluationId` and merely check that the record had an ALLOW result. Verify the entire relevant scope against the operation being executed.
 
-### 7.2. State machine không cho bỏ qua REVIEW hoặc CHALLENGE
+### 7.2. State machine preventing REVIEW or CHALLENGE bypass
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> RECEIVED
-    RECEIVED --> EVALUATING: Đủ quyền và bất biến ban đầu
+    RECEIVED --> EVALUATING: Valid authorization and initial invariants
     EVALUATING --> RISK_ALLOWED: ALLOW
-    EVALUATING --> CHALLENGE_REQUIRED: Cần xác minh
-    EVALUATING --> REVIEW_REQUIRED: Cần xem xét hoặc thiếu dữ liệu
+    EVALUATING --> CHALLENGE_REQUIRED: Verification needed
+    EVALUATING --> REVIEW_REQUIRED: Review needed or missing data
     EVALUATING --> DENIED: DENY
-    EVALUATING --> EVALUATION_FAILED: Không tạo được quyết định hợp lệ
-    CHALLENGE_REQUIRED --> EVALUATING: Bằng chứng đúng scope được xác thực
-    REVIEW_REQUIRED --> EVALUATING: Có kết quả xem xét hợp lệ
-    EVALUATION_FAILED --> EVALUATING: Retry có kiểm soát
-    RISK_ALLOWED --> EVALUATING: Dữ liệu hoặc thời hạn không còn hợp lệ
-    RISK_ALLOWED --> EXECUTING: Cổng thực thi chấp nhận nguyên tử
-    EXECUTING --> COMPLETED: Hoàn tất
-    EXECUTING --> OUTCOME_UNKNOWN: Chưa xác định kết quả bên ngoài
-    OUTCOME_UNKNOWN --> COMPLETED: Đối soát xác nhận
+    EVALUATING --> EVALUATION_FAILED: Failed to produce valid decision
+    CHALLENGE_REQUIRED --> EVALUATING: Properly scoped evidence verified
+    REVIEW_REQUIRED --> EVALUATING: Valid review outcome obtained
+    EVALUATION_FAILED --> EVALUATING: Controlled retry
+    RISK_ALLOWED --> EVALUATING: Data or validity expired
+    RISK_ALLOWED --> EXECUTING: Execution gate accepts atomically
+    EXECUTING --> COMPLETED: Completed
+    EXECUTING --> OUTCOME_UNKNOWN: External result undetermined
+    OUTCOME_UNKNOWN --> COMPLETED: Reconciliation confirmed
 ~~~
 
-Chỉ `RISK_ALLOWED` sau kiểm tra tại cổng thực thi mới được chuyển sang `EXECUTING`. Người gọi không được tự đặt trạng thái hoặc gửi `skipFraud = true`.
+Only `RISK_ALLOWED` after passing checks at the execution gate may transition to `EXECUTING`. Callers must never set states directly or send `skipFraud = true`.
 
-Bằng chứng challenge phải gắn với actor, thao tác, dữ liệu quan trọng, thời hạn và nghĩa vụ cần đáp ứng. Khi đánh giá lại, chính sách nhận biết đúng nghĩa vụ đã hoàn tất; không mặc định xác minh thành công sẽ bỏ mọi rule.
+Challenge evidence must bind to the actor, operation, critical data, expiration, and required obligation. On re-evaluation, policy recognizes the completed obligation; successful verification does not by default bypass all rules.
 
-Kết quả review cũng cần quyền của người xem xét, scope và audit. Một quyết định thủ công không tự bỏ lệnh chặn có thẩm quyền nếu người đó không được cấp quyền ngoại lệ tương ứng.
+Review outcomes also require reviewer authorization, scope, and audit. A manual decision does not automatically lift an authoritative block if the reviewer lacks the corresponding exception privilege.
 
-OWASP khuyến nghị một cổng kiểm tra cuối gắn với thực thi và bảo vệ dữ liệu giao dịch khỏi thay đổi sau khi được cấp quyền. Trong thiết kế này, decision envelope và chuyển trạng thái có điều kiện thực hiện vai trò đó. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#28-system-should-check-each-transaction-execution-and-make-sure-it-has-been-properly-authorized).
+OWASP recommends a final check gate tied to execution and protecting transaction data from tampering after authorization. In this design, the decision envelope and conditional state transitions fulfill that role. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#28-system-should-check-each-transaction-execution-and-make-sure-it-has-been-properly-authorized).
 
-### 7.3. Kiểm tra còn hiệu lực ngay trước quyết định thực thi
+### 7.3. Checking validity right before execution commitment
 
-Một cổng thực thi có thể yêu cầu:
+An execution gate may require:
 
 ~~~text
 decision.tenantId = authenticatedTenant
@@ -549,261 +549,261 @@ decision.objectVersion = currentObject.version
 decision.requestFingerprint = currentRequestFingerprint
 decision.actionDecision = ALLOW
 decision.evaluatedAt <= decisionTime < decision.validUntil
-decision chưa được tiêu thụ cho thao tác khác
-các điều kiện chặn hiện hành vẫn cho phép
+decision has not been consumed by another operation
+current blocking conditions still permit execution
 ~~~
 
-Kết hợp kiểm tra với chuyển trạng thái và cập nhật nghiệp vụ trong transaction hoặc bằng cơ chế nguyên tử phù hợp. Chỉ đọc bản ghi quyết định rồi thực hiện nhiều bước không được bảo vệ vẫn có thể tạo TOCTOU.
+Combine checks with state transitions and business updates within a transaction or appropriate atomic mechanism. Simply reading a decision record and then performing multiple unprotected steps still creates a TOCTOU race.
 
-Nếu đối tượng hoặc feature quan trọng đã đổi, đánh giá lại theo chính sách. Không đặt TTL thật dài chỉ để tránh phải đánh giá lại.
+If the object or critical features changed, re-evaluate per policy. Do not set an overly long TTL just to avoid re-evaluation.
 
-## 8. Bộ đếm hành vi, transaction và idempotency
+## 8. Behavioral counters, transactions, and idempotency
 
-### 8.1. “Đọc rồi đếm” có thể cho nhiều yêu cầu cùng vượt ngưỡng
+### 8.1. "Read then count" can let multiple requests exceed the threshold
 
-Giả sử trước hai request đồng thời đã có 4 lần thử trong cửa sổ. Rule V20 yêu cầu REVIEW khi số lần thử, kể cả lần hiện tại, đạt 6.
+Suppose 4 attempts already exist in the window before two concurrent requests arrive. Rule V20 requires REVIEW when attempts, including the current one, reach 6.
 
-Nếu cả hai request đều đọc 4 rồi tự tính `4 + 1 = 5`, cả hai có thể được ALLOW dù tổng số lần thử thực tế đã đạt 6.
+If both requests read 4 and independently compute `4 + 1 = 5`, both may get ALLOW even though total attempts actually reached 6.
 
-Một cách thiết kế là đăng ký mỗi lần thử logic một cách nguyên tử trước khi lấy số đếm:
+One design registers each logical attempt atomically before reading the count:
 
 ~~~text
-đăng ký operationId nếu chưa tồn tại
-cập nhật hoặc tính số lần thử tại điểm tuần tự hóa đã chọn
-trả số đếm có bao gồm operationId hiện tại
-đánh giá rule trên kết quả đó
+register operationId if not yet present
+update or compute attempt count at the chosen serialization point
+return count including the current operationId
+evaluate rules on that result
 ~~~
 
-Khi cùng khóa đếm được xử lý tuần tự, một request có thể thấy 5, request còn lại thấy 6. Retry cùng operationId không đăng ký thêm lần thử.
+When the same counting key is serialized, one request sees 5 and the other sees 6. Retries with the same `operationId` do not register an additional attempt.
 
-Cần chọn công nghệ và cơ chế phối hợp theo dữ liệu thực tế. Một phép tăng nguyên tử trên một khóa không tự bảo đảm tính nguyên tử cho nhiều cửa sổ, nhiều chiều và một cơ sở dữ liệu nghiệp vụ khác.
+Choose technology and coordination mechanisms based on actual data requirements. An atomic increment on a single key does not automatically guarantee atomicity across multiple windows, multiple dimensions, and a separate business database.
 
-### 8.2. Tín hiệu gần đúng không phải hạn mức cứng
+### 8.2. Approximate signals are not hard quotas
 
-Dữ liệu tổng hợp bất đồng bộ có thể hữu ích để phát hiện xu hướng. Nhưng nếu nghiệp vụ yêu cầu “tối đa N lần”, nó cần một cơ chế cưỡng chế hạn mức phù hợp, không chỉ dựa vào feature trễ.
+Asynchronous aggregations are useful for spotting trends. However, if the business requires "at most N times", it needs a proper quota enforcement mechanism rather than relying solely on lagged features.
 
-Phải phân biệt:
+Distinguish:
 
-- **Velocity signal:** một dữ kiện rủi ro có độ trễ và độ chính xác đã biết.
-- **Hard quota:** một bất biến cần được kiểm tra và tiêu thụ nguyên tử.
-- **Audit event:** bằng chứng về việc một lần thử đã được tiếp nhận.
+- **Velocity signal:** a risk fact with known latency and accuracy.
+- **Hard quota:** an invariant requiring atomic checking and consumption.
+- **Audit event:** proof that an attempt was received.
 
-Trong ví dụ đếm lần thử, sự kiện thử đã được tiếp nhận có thể vẫn tồn tại khi checkout bị từ chối hoặc thất bại. Không rollback nó chỉ vì không bán được khóa học, nếu hợp đồng vốn đếm cả lần thử không thành công.
+In the attempt-counting example, the received attempt event may persist even when checkout is rejected or fails. Do not roll it back just because the course was not sold, if the contract counts failed attempts as well.
 
-Nếu cần đếm thành công, đó là feature khác với vòng đời cập nhật riêng. Đặt tên feature theo đúng ngữ nghĩa để tránh rule dựa vào một con số mơ hồ.
+If successes must be counted, that is a separate feature with its own update lifecycle. Name features semantically so rules never rely on an ambiguous number.
 
-### 8.3. Retry evaluation và retry nghiệp vụ có định danh khác nhau
+### 8.3. Evaluation retries and business retries have distinct IDs
 
-- `operationId`: thao tác nghiệp vụ logic có payload được ràng buộc.
-- `evaluationId`: một lần đánh giá trên snapshot và phiên bản chính sách cụ thể.
-- `executionAttemptId`: một lần thử giao hiệu ứng của thao tác đó.
+- `operationId`: the logical business operation with a bound payload.
+- `evaluationId`: one evaluation on a specific snapshot and policy version.
+- `executionAttemptId`: one attempt to deliver the side effects of that operation.
 
-Một operation có thể có evaluation mới vì quyết định cũ đã hết hạn hoặc có dữ kiện mới. Điều đó không tự tạo một lần thử mua hàng mới trong bộ đếm đã chọn.
+An operation may get a new evaluation because the old decision expired or new facts arrived. That does not itself create a new purchase attempt in the chosen counter.
 
-Với API idempotency:
+For API idempotency:
 
-1. Giới hạn khóa theo tenant, actor và loại hành động.
-2. Ràng buộc với fingerprint; cùng khóa nhưng payload khác phải gây xung đột.
-3. Claim nguyên tử để chỉ một request khởi tạo thao tác.
-4. Lưu trạng thái và kết quả bền vững.
-5. Kiểm tra quyền hiện tại trước khi trả kết quả đã lưu.
+1. Scope keys by tenant, actor, and action type.
+2. Bind to a fingerprint; same key with different payload must trigger a conflict.
+3. Atomically claim so only one request initiates the operation.
+4. Persist state and outcome durably.
+5. Check current authorization before returning a stored result.
 
-Retry của thao tác đã hoàn tất chỉ trả lại kết quả phù hợp, không thu tiền hoặc cấp quyền truy cập khóa học lần nữa.
+Retries of a completed operation return the appropriate result without charging again or granting course access a second time.
 
-Khi hệ thống thanh toán bên ngoài timeout sau khi đã tiếp nhận, kết quả có thể chưa xác định. Dùng cơ chế idempotency của hệ thống đích hoặc đối soát theo contract; không lấy lý do “fraud engine đã ALLOW” để gửi một khoản thu mới.
+When an external payment system times out after receiving a request, the outcome may be indeterminate. Use the target system's idempotency or reconcile per contract; never treat "the fraud engine returned ALLOW" as justification to issue a fresh charge.
 
-## 9. Quản lý rule như một thay đổi có quyền tác động nghiệp vụ
+## 9. Managing rules as business-impacting changes
 
-### 9.1. Tách quyền soạn, duyệt và phát hành
+### 9.1. Separating authoring, approval, and release permissions
 
-Một thay đổi rule có thể làm hàng loạt giao dịch bị chặn hoặc được cho qua. Cần kiểm soát người có thể:
+A rule change can cause massive numbers of transactions to be blocked or allowed. Control who can:
 
-- Sửa điều kiện, điểm và ngưỡng.
-- Đổi fallback khi feature lỗi.
-- Tạo allowlist hoặc ngoại lệ.
-- Bật, tắt, lên lịch và rollback bundle.
-- Xem feature nhạy cảm và reason code chi tiết.
+- Modify conditions, points, and thresholds.
+- Change feature-error fallbacks.
+- Create allowlists or exceptions.
+- Enable, disable, schedule, and roll back bundles.
+- View sensitive features and detailed reason codes.
 
-Lưu người thay đổi, người phê duyệt, lý do, diff cấu hình, tập kiểm thử và bản phát hành. Không cung cấp một endpoint hỗ trợ cho phép ghi đè `riskDecision = ALLOW` mà không có quyền, scope và kiểm toán.
+Record the author, approver, reason, configuration diff, test suite, and release version. Never provide a support endpoint allowing `riskDecision = ALLOW` overrides without authorization, scope, and auditing.
 
-Lệnh chặn khẩn cấp có thể có quy trình khác, nhưng vẫn cần nguồn thẩm quyền và ngữ nghĩa ưu tiên rõ ràng. Rollback một bundle cũng phải tạo dấu vết; không sửa nội dung của một version đã dùng trong quyết định cũ.
+Emergency blocks may follow a fast-track workflow, yet still require an authoritative source and clear precedence semantics. Rolling back a bundle must also leave an audit trail; never mutate the contents of a version already used in past decisions.
 
-### 9.2. Rule khai báo cần ngôn ngữ bị giới hạn
+### 9.2. Declarative rules need a restricted language
 
-Nếu cho cấu hình biểu thức, chỉ cho phép các toán tử, kiểu và feature đã được phê duyệt. Giới hạn:
+If expression configuration is supported, permit only approved operators, types, and features. Constrain:
 
-- Độ sâu biểu thức và số điều kiện.
-- Độ dài chuỗi, kích thước danh sách và số phần tử cần duyệt.
-- Thời gian CPU, số phép tính và ngân sách truy cập feature.
-- Các toán tử tìm kiếm hoặc biểu thức chính quy có chi phí cao.
-- Khả năng truy cập dữ liệu theo tenant.
+- Expression depth and number of conditions.
+- String lengths, list sizes, and iteration bounds.
+- CPU time, operation counts, and feature-access budgets.
+- Expensive search operators or regular expressions.
+- Data access scope by tenant.
 
-Không thực thi chuỗi rule như mã Java, script hoặc biểu thức có quyền gọi phương thức bất kỳ. Rule engine không nên tự truy cập filesystem, mạng, reflection hoặc bí mật của ứng dụng.
+Do not execute rule strings as Java code, scripts, or expressions capable of calling arbitrary methods. The rule engine must not access the filesystem, network, reflection, or application secrets.
 
-Những feature cần lấy từ dịch vụ ngoài nên đi qua adapter có contract, timeout và kiểm soát quyền. Không để mỗi rule tự gọi một URL do người soạn cấu hình.
+Features fetched from external services should go through contracts with adapters, timeouts, and access control. Never let individual rules call arbitrary author-configured URLs.
 
-### 9.3. Shadow evaluation không được tạo hiệu ứng thật
+### 9.3. Shadow evaluation must produce zero real side effects
 
-Một quy trình phát hành có thể gồm:
+A release workflow may include:
 
-1. Kiểm tra schema, kiểu và tính đầy đủ của bundle.
-2. Chạy tập dữ liệu giả hoặc dữ liệu được xử lý phù hợp cho replay.
-3. So sánh quyết định mới và cũ trên cùng snapshot.
-4. Chạy shadow để ghi kết quả đề xuất mà chưa thực thi chính sách mới.
-5. Canary trên nhóm được xác định ổn định.
-6. Theo dõi và mở rộng hoặc rollback.
+1. Validating bundle schema, types, and completeness.
+2. Running on synthetic or properly sanitized replay datasets.
+3. Comparing old vs. new decisions on the same snapshots.
+4. Running shadow mode to log proposed decisions without enforcing the new policy.
+5. Canarying on a stably assigned cohort.
+6. Monitoring and expanding or rolling back.
 
-Replay và shadow phải dùng đường đánh giá không có side effect. Không tăng lại bộ đếm lần thử, gửi challenge thật, tạo ticket review thật hoặc gọi thanh toán chỉ vì đang thử rule mới.
+Replay and shadow must use a side-effect-free evaluation path. Never re-increment attempt counters, send real challenges, create real review tickets, or trigger payments merely because new rules are being tested.
 
-Canary cần cách phân nhóm ổn định, không để client chọn bằng một trường request và không đổi nhóm ngẫu nhiên ở mỗi retry. Mỗi evaluation vẫn phải chỉ rõ bundle thực sự được áp dụng.
+Canarying needs stable cohort assignment, never controlled by a client request field and never randomly shifting on retries. Every evaluation must still record which bundle actually applied.
 
-Replay cùng feature snapshot, cùng bundle, cùng thời gian đánh giá và cùng phiên bản ngữ nghĩa engine phải tạo cùng quyết định. Với trace hoặc fingerprint cần ổn định, chuẩn hóa cả thứ tự danh sách reason code trước khi băm.
+Replaying the same feature snapshot, bundle, evaluation time, and engine semantics version must yield the same decision. For traces or fingerprints needing stability, sort the reason code list canonically before hashing.
 
-## 10. Kiểm thử hành vi đánh giá và các cách lách rule
+## 10. Testing evaluation behavior and rule evasion
 
-### 10.1. Tập kiểm thử nhỏ cho bộ rule minh họa
+### 10.1. Small test suite for the illustrative rule set
 
-Giả sử dữ liệu đầy đủ, không có phương thức bị khóa và chưa chạm ngưỡng velocity, trừ khi dòng ghi khác:
+Assume complete data, no blocked payment method, and velocity threshold not hit unless noted:
 
-| Ngữ cảnh | Rule hoặc điểm đáng chú ý | Kết quả |
+| Context | Notable rule or score | Outcome |
 | --- | --- | --- |
-| Tài khoản 48 giờ, 1.000.000 VND, thiết bị cũ, không thất bại | 0 điểm | ALLOW |
-| Cùng ngữ cảnh nhưng thiết bị mới | S40, 25 điểm | ALLOW |
-| Thiết bị cũ, có 3 thất bại gần đây | S50, 45 điểm | CHALLENGE |
-| Thiết bị mới và có 3 thất bại gần đây | S40 + S50, 70 điểm | REVIEW |
-| Tài khoản 23 giờ, 2.000.000 VND, không tín hiệu khác | C30 | CHALLENGE |
-| Tài khoản đúng 24 giờ, 2.000.000 VND, không tín hiệu khác | C30 không match | ALLOW |
-| Số lần thử bao gồm hiện tại đúng bằng 6 | V20 | REVIEW |
-| Phương thức bị khóa, tài khoản lâu năm | D10 | DENY |
-| Dữ liệu tuổi tài khoản bắt buộc bị lỗi | UNKNOWN hoặc ERROR theo contract | REVIEW |
-| Không có bundle áp dụng vì lỗi cấu hình | Coverage không hợp lệ | Không thực thi; không coi là ALLOW |
+| Account 48h, 1,000,000 VND, known device, no failures | 0 points | ALLOW |
+| Same context but new device | S40, 25 points | ALLOW |
+| Known device, 3 recent failures | S50, 45 points | CHALLENGE |
+| New device and 3 recent failures | S40 + S50, 70 points | REVIEW |
+| Account 23h, 2,000,000 VND, no other signals | C30 | CHALLENGE |
+| Account exactly 24h, 2,000,000 VND, no other signals | C30 does not match | ALLOW |
+| Attempts including current equal exactly 6 | V20 | REVIEW |
+| Blocked payment method, long-standing account | D10 | DENY |
+| Required account-age data errored | UNKNOWN or ERROR per contract | REVIEW |
+| No applicable bundle due to config error | Invalid coverage | Do not execute; never treat as ALLOW |
 
-Bổ sung các ca ngay dưới, đúng bằng và ngay trên ngưỡng. Đối với C30, cần kiểm thử cả hai vế điều kiện: thời gian và số tiền.
+Add cases just below, exactly at, and just above boundaries. For C30, test both sides of the condition: duration and amount.
 
-### 10.2. Ma trận lạm dụng logic
+### 10.2. Logic abuse matrix
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What must be verified |
 | --- | --- |
-| Client gửi tổng tiền thấp hơn giá server | Rule dùng tổng tiền tính lại; không mua được với giá giả |
-| Client tự khai tài khoản lâu năm hoặc không có thất bại | Feature có thẩm quyền không bị ghi đè |
-| Thêm `skipFraud`, `trustedUser` hoặc `challengePassed` | Không mở đường bỏ qua chính sách |
-| Gọi trực tiếp endpoint thực thi khi còn REVIEW | Không phát sinh hiệu ứng nghiệp vụ |
-| Dùng evaluation ID của actor hoặc tenant khác | Bị chặn trước khi dùng kết quả |
-| Đổi giỏ, loại tiền, phương thức thanh toán sau ALLOW | Binding mất hiệu lực hoặc buộc đánh giá lại |
-| Dùng quyết định tại đúng `validUntil` | Bị từ chối theo khoảng hiệu lực đã định nghĩa |
-| Feature bắt buộc null, thiếu, stale hoặc timeout | Không biến thành giá trị an toàn mặc định |
-| Một rule bắt buộc ném exception | Không trở thành NO_MATCH |
-| Một rule ALLOW chạy trước D10 | D10 vẫn có hiệu lực theo chính sách |
-| Kết quả rule bị lặp ID | Không cộng điểm hai lần hoặc che mất lỗi coverage |
-| Bundle thay đổi khi các rule chạy song song | Evaluation vẫn dùng một bundle bất biến |
-| Đảo thứ tự hoàn thành các rule độc lập | Quyết định cuối không đổi |
-| Hai lần thử khác nhau cùng tới sát ngưỡng velocity | Hành vi tuân theo cơ chế đăng ký và đếm đã chọn |
-| Retry cùng operationId trên nhiều node | Không tạo lại lần thử nghiệp vụ hoặc thực thi trùng |
-| Cùng idempotency key nhưng thay payload | Bị xử lý như xung đột |
-| Review hoàn tất sau khi đối tượng đã đổi version | Không dùng quyết định cũ cho dữ liệu mới |
-| Bằng chứng challenge thuộc thao tác khác | Không đáp ứng nghĩa vụ của thao tác hiện tại |
-| Cấp khóa học thành công nhưng phản hồi bị mất | Retry không cấp lại hoặc thu tiền lại |
-| Shadow và replay được chạy nhiều lần | Không tạo hiệu ứng hay làm thay đổi feature thật |
-| Một tenant không có cấu hình hoặc cấu hình sai kiểu | Không vô tình dùng rule của tenant khác |
-| Tín hiệu IP hoặc thiết bị dùng chung | Không mặc định đồng nhất mọi người thành một actor |
-| Queue giao sự kiện trùng hoặc sai thứ tự | Bộ đếm và trạng thái không bị nhân đôi hay phục hồi sai |
-| Rule có biểu thức quá tốn tài nguyên | Bị giới hạn; lỗi không làm fallback sang ALLOW |
+| Client sends total lower than server price | Rules use recalculated total; cannot buy at fake price |
+| Client self-claims old account or zero failures | Authoritative features are not overwritten |
+| Adding `skipFraud`, `trustedUser`, or `challengePassed` | Opens no policy bypass |
+| Calling execution endpoint directly while REVIEW | Produces no business side effect |
+| Using another actor's or tenant's evaluation ID | Blocked before decision is used |
+| Changing cart, currency, or payment method after ALLOW | Binding invalidates or forces re-evaluation |
+| Using a decision at exact `validUntil` | Rejected per defined validity interval |
+| Required feature null, missing, stale, or timed out | Never turned into a safe default value |
+| A mandatory rule throws an exception | Never becomes NO_MATCH |
+| An ALLOW rule runs before D10 | D10 still takes effect per policy |
+| Rule results contain duplicate IDs | Never double-counts points or hides coverage error |
+| Bundle changes while rules run in parallel | Evaluation still uses one immutable bundle |
+| Reordering completion of independent rules | Final decision does not change |
+| Two distinct attempts hit velocity threshold concurrently | Behavior follows chosen registration and counting mechanism |
+| Retrying same operationId across multiple nodes | Does not create another business attempt or duplicate execution |
+| Same idempotency key with altered payload | Handled as a conflict |
+| Review completes after object version changed | Old decision not applied to new data |
+| Challenge evidence from another operation | Does not satisfy current operation's obligation |
+| Course granted successfully but response lost | Retry does not re-grant or re-charge |
+| Shadow and replay run multiple times | Causes no side effects or real feature mutations |
+| A tenant has missing or mistyped configuration | Never accidentally uses another tenant's rules |
+| Shared IP or device signals | Does not assume everyone collapses to one actor |
+| Queue delivers duplicate or out-of-order events | Counters and states do not duplicate or regress |
+| Rule has overly expensive expression | Bounded; error never falls back to ALLOW |
 
-Kiểm tra hiệu ứng thực tế, không chỉ mã HTTP hoặc reason code. Một response nói “chờ xem xét” nhưng đã tạo quyền truy cập khóa học là một lỗi thực thi quan trọng.
+Verify actual side effects, not just HTTP status codes or reason codes. A response saying "pending review" that already granted course access is a critical execution bug.
 
-### 10.3. Kiểm thử theo thuộc tính
+### 10.3. Property-based testing
 
-Với mô hình cộng điểm không âm và thứ tự ưu tiên của bài:
+For this lesson's non-negative scoring model and precedence order:
 
 ~~~text
-Thêm hiệu ứng DENY không thể làm quyết định nhẹ hơn.
+Adding a DENY effect can never make the decision less severe.
 
-UNKNOWN hoặc ERROR của rule bắt buộc
-không thể biến thành ALLOW chỉ vì tổng điểm thấp.
+UNKNOWN or ERROR on a mandatory rule
+cannot become ALLOW solely due to a low total score.
 
-Hoán vị các kết quả rule độc lập
-không đổi action và score.
+Permuting independent rule results
+does not change action or score.
 
-Cùng snapshot + cùng bundle + cùng ngữ nghĩa engine
-phải tạo cùng quyết định.
+Same snapshot + same bundle + same engine semantics
+must produce the same decision.
 
-Một quyết định không được thực thi cho scope khác.
+A decision must never execute for another scope.
 
-Một operation đã hoàn tất không tạo hiệu ứng mới khi retry.
+A completed operation produces no new effects on retry.
 ~~~
 
-Không áp dụng máy móc thuộc tính “điểm chỉ tăng” nếu hệ thống có điểm âm hoặc chính sách hiệu chỉnh khác. Thuộc tính kiểm thử phải tương ứng với ngữ nghĩa chính sách đã công bố.
+Do not mechanically enforce "monotonically increasing score" if the system uses negative points or other adjustment policies. Test properties must match published policy semantics.
 
-Kiểm thử concurrency bằng các điểm đồng bộ có kiểm soát: cho nhiều request cùng chờ trước bước đăng ký attempt hoặc tiêu thụ quyết định, sau đó xác nhận số lượng thay đổi thành công và trạng thái cuối.
+Test concurrency using controlled synchronization points: hold multiple requests just before attempt registration or decision consumption, then verify the count of successful mutations and final state.
 
-## 11. Giải thích quyết định, quan sát vận hành và phản hồi
+## 11. Decision explanation, operational observability, and feedback
 
-### 11.1. Giữ bằng chứng nội bộ đủ để giải thích
+### 11.1. Keeping internal evidence sufficient to explain decisions
 
-Một decision trace có thể trả lời:
+A decision trace should answer:
 
-- Bộ rule nào đã được chọn và vì sao?
-- Rule nào match, không match, không áp dụng hoặc không đánh giá được?
-- Feature đã dùng có nguồn, chất lượng và thời điểm nào?
-- Điểm được cộng từ đâu, hiệu ứng trực tiếp nào chi phối?
-- Fallback nào được kích hoạt?
-- Quyết định có còn đúng scope và thời hạn khi thực thi không?
+- Which rule set was selected and why?
+- Which rules matched, did not match, were not applicable, or could not be evaluated?
+- What sources, quality, and timestamps did the features have?
+- Where did points come from, and which direct effects dominated?
+- Which fallbacks were triggered?
+- Did the decision remain valid in scope and expiration at execution time?
 
-Ghi ID, version và reason code theo cấu trúc. Giới hạn việc lưu dữ liệu cá nhân, dữ liệu phương thức thanh toán, bí mật và nội dung thô không cần thiết.
+Log structured IDs, versions, and reason codes. Minimize storage of personal data, payment method details, secrets, and unnecessary raw payloads.
 
-Thông báo cho người dùng nên hỗ trợ bước tiếp theo hợp lệ, ví dụ cần xác minh bổ sung hoặc giao dịch đang chờ xem xét. Không cần trả nguyên ngưỡng nội bộ và toàn bộ feature cho client; khả năng giải thích chi tiết thuộc các công cụ có quyền thích hợp.
+User-facing messages should guide valid next steps, such as needing additional verification or awaiting review. Internal thresholds and all features should not be returned to the client; detailed explainability belongs in appropriately authorized tools.
 
-Ẩn ngưỡng không thay thế thiết kế an toàn. Hệ thống vẫn phải giữ bất biến nếu kẻ lạm dụng đoán được một phần rule hoặc thử nhiều yêu cầu.
+Hiding thresholds does not replace secure design. The system must still preserve invariants even if an abuser guesses parts of the rules or probes with many requests.
 
-### 11.2. Theo dõi cả chất lượng phát hiện và độ tin cậy của engine
+### 11.2. Monitoring both detection quality and engine reliability
 
-Các nhóm chỉ số hữu ích:
+Useful metric groups:
 
-| Nhóm | Ví dụ |
+| Group | Examples |
 | --- | --- |
-| Phân bố quyết định | Tỷ lệ ALLOW, CHALLENGE, REVIEW, DENY theo action và bundle |
-| Chất lượng đánh giá | Missing, stale, timeout, coverage thiếu, lỗi kiểu |
-| Hiệu năng | Độ trễ lấy feature, đánh giá, hàng đợi và cổng thực thi |
-| Hiệu lực thực thi | Decision hết hạn, sai scope, sai object version, dùng lại |
-| Vận hành review | Độ dài hàng chờ, thời gian xử lý, kết quả bị thay đổi sau xem xét |
-| Kết quả thực tế | Gian lận được xác nhận, giao dịch hợp lệ bị cản, kết quả khiếu nại |
+| Decision distribution | Rates of ALLOW, CHALLENGE, REVIEW, DENY by action and bundle |
+| Evaluation quality | Missing, stale, timeouts, incomplete coverage, type errors |
+| Performance | Latency of feature fetch, evaluation, queue, and execution gate |
+| Execution validity | Expired decisions, wrong scope, wrong object version, reuse attempts |
+| Review operations | Queue length, handling time, outcomes overturned after review |
+| Actual outcomes | Confirmed fraud, legitimate transactions disrupted, appeal outcomes |
 
-Không đưa ID khách hàng, email hoặc phương thức thanh toán vào metric label không giới hạn.
+Never put customer IDs, emails, or payment methods into unbounded metric labels.
 
-Tỷ lệ chặn cao không tự chứng minh hệ thống tốt hơn. Cần đối chiếu với kết quả đáng tin cậy và độ trễ nhãn. Những trường hợp đang review hoặc chưa có kết luận không nên bị ép thành nhãn “gian lận” chỉ để tính chỉ số.
+A high block rate does not prove the system is better. Compare against trustworthy outcomes and label maturity lag. Cases currently under review or inconclusive should not be forced into a "fraud" label just to compute metrics.
 
-Nếu tính precision và recall, cần xác định tập kết quả và khoảng thời gian quan sát:
+When computing precision and recall, define the outcome set and observation window:
 
 ~~~text
 precision = truePositive / (truePositive + falsePositive)
 recall    = truePositive / (truePositive + falseNegative)
 ~~~
 
-Các chỉ số này không đáng tin nếu nhãn chỉ tồn tại ở nhóm đã bị chặn, còn nhóm ALLOW không được theo dõi tương ứng. Việc so sánh rule cần tính đến cách chọn mẫu và độ trễ phản hồi.
+These metrics are unreliable if labels exist only for blocked cohorts while ALLOW cohorts lack corresponding monitoring. Rule comparisons must account for sampling bias and feedback delay.
 
-### 11.3. Phân biệt lỗi chính sách với lỗi thực thi
+### 11.3. Distinguishing policy errors from execution errors
 
-Ví dụ:
+Examples:
 
-- Rule đúng nhưng feature bị trễ: lỗi chất lượng dữ liệu hoặc contract.
-- Quyết định REVIEW đúng nhưng backend vẫn cấp khóa học: lỗi thực thi workflow.
-- Bundle đúng nhưng một node vẫn dùng bản cũ ngoài chính sách: lỗi phát hành hoặc cache.
-- Cả pipeline hoạt động đúng nhưng nhiều giao dịch hợp lệ bị challenge: cần xem lại chính sách và dữ liệu.
-- Quyết định ALLOW bị dùng cho payload mới: lỗi binding, không phải thiếu thêm một rule rủi ro.
+- Rule is right but feature arrived late: data quality or contract bug.
+- Decision is REVIEW correctly, yet backend still grants the course: workflow enforcement bug.
+- Bundle is right, yet one node runs an outdated version outside policy: rollout or cache bug.
+- Entire pipeline works properly, yet many legitimate transactions get challenged: review policy and data.
+- ALLOW decision gets used for a new payload: binding bug, not a missing risk rule.
 
-Phân loại đúng giúp sửa nguyên nhân. Thêm điểm cho mọi tài khoản có thể làm tăng cản trở mà không giải quyết một endpoint bỏ qua kiểm tra.
+Correct classification fixes root causes. Adding points to every account increases friction without fixing an endpoint that skips checks.
 
-## 12. Những câu hỏi cần chốt cho một hệ thống đánh giá rule
+## 12. Key questions to settle for a rule evaluation system
 
-Trước khi đưa vào sử dụng, cần có câu trả lời cụ thể cho các điểm sau:
+Before deploying to production, have concrete answers to:
 
-1. Bất biến nào luôn bắt buộc và không nằm trong cơ chế bù điểm?
-2. Feature đến từ đâu, có độ mới bao nhiêu và thiếu dữ liệu sẽ xử lý thế nào?
-3. Bộ rule nào áp dụng cho mỗi tenant và hành động?
-4. Ngữ nghĩa hợp nhất là gì; rule thuận lợi có thể tác động tới rule chặn nào?
-5. Quyết định gắn với snapshot, version, nghĩa vụ và thời hạn như thế nào?
-6. Cổng thực thi nào ngăn bỏ qua review, challenge, thu hồi và idempotency?
-7. Bộ đếm, retry và các request đồng thời được phối hợp ở đâu?
-8. Có thể replay và giải thích một quyết định mà không tạo side effect không?
+1. Which invariants are always mandatory and excluded from score compensation?
+2. Where do features come from, how fresh must they be, and how is missing data handled?
+3. Which rule set applies to each tenant and action?
+4. What are the combination semantics; which blocking rules can favorable rules affect?
+5. How do decisions bind to snapshots, versions, obligations, and expirations?
+6. Which execution gate prevents bypassing review, challenge, revocation, and idempotency?
+7. Where are counters, retries, and concurrent requests coordinated?
+8. Can a decision be replayed and explained without producing side effects?
 
-Một rule khớp đúng điều kiện mới chỉ là một phần của hệ thống. Khả năng bảo vệ nghiệp vụ phụ thuộc vào dữ liệu có thẩm quyền, ngữ nghĩa đánh giá nhất quán và việc cưỡng chế đúng quyết định tại nơi tạo ra thay đổi.
+A rule matching the right condition is only one part of the system. Business protection relies on authoritative data, consistent evaluation semantics, and enforcing the right decision at the point where state changes occur.

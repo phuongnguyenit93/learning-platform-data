@@ -1,72 +1,72 @@
-# Kết hợp Observer, Strategy và Composite trong thiết kế giao diện
+# Combining Observer, Strategy, and Composite in UI Design
 
-Một giao diện web tương tác thường phải xử lý nhiều việc cùng lúc: cập nhật khi dữ liệu thay đổi, cho phép người dùng chọn cách sắp xếp hoặc lọc, và ghép nhiều thành phần nhỏ thành một màn hình hoàn chỉnh. Nếu mọi hành vi được viết trực tiếp trong Controller hoặc trong một View lớn, mã nguồn nhanh chóng chứa nhiều nhánh điều kiện, phụ thuộc chặt và khó kiểm thử.
+An interactive web interface often has to handle several concerns at once: updating when data changes, letting users choose how to sort or filter, and assembling many small components into a complete screen. If all behaviors are written directly inside the Controller or a monolithic View, the codebase quickly accumulates conditional branches, tight coupling, and becomes hard to test.
 
-Ba mẫu thiết kế **Observer**, **Strategy** và **Composite** giải quyết ba vấn đề khác nhau nhưng có thể phối hợp trong cùng một ứng dụng MVC:
+The three design patterns **Observer**, **Strategy**, and **Composite** solve three distinct problems yet collaborate cleanly within the same MVC application:
 
-- **Observer** thông báo cho các thành phần quan tâm khi trạng thái thay đổi.
-- **Strategy** cho phép thay thế một thuật toán hoặc cách xử lý mà không phải viết lại phần điều phối.
-- **Composite** tổ chức các thành phần giao diện thành cây, để một nhóm thành phần và một thành phần đơn lẻ có thể được xử lý qua cùng hợp đồng.
+- **Observer** notifies interested components when state changes.
+- **Strategy** allows swapping an algorithm or processing rule without rewriting coordination logic.
+- **Composite** organizes UI components into a tree so a group of components and a single component can be handled through the same contract.
 
-Trong MVC (Model–View–Controller), Observer thường nối Model với View hoặc presenter; Strategy có thể thay đổi cách lọc, sắp xếp hay trình bày dữ liệu; Composite thường tổ chức cấu trúc bên trong View. Các mẫu này bổ sung cho trách nhiệm MVC, không thay thế Model, View hoặc Controller.
+In MVC (Model–View–Controller), Observer commonly connects the Model with the View or presenter; Strategy can swap how data is filtered, sorted, or formatted; Composite typically organizes internal structure inside the View. These patterns complement MVC responsibilities rather than replacing the Model, View, or Controller.
 
-## 1. Bài toán cần giải quyết
+## 1. The Problem to Solve
 
-Hãy xét một trang quản lý công việc. Người dùng có thể:
+Consider a task management page. Users can:
 
-- Xem danh sách công việc và trạng thái hiện tại.
-- Đánh dấu một công việc đã hoàn thành.
-- Chọn sắp xếp theo hạn hoàn thành hoặc mức ưu tiên.
-- Lọc theo trạng thái.
-- Mở rộng một nhóm để xem các công việc con.
-- Nhìn thấy phần danh sách được cập nhật sau khi dữ liệu thay đổi.
+- View the task list and current status.
+- Mark a task as completed.
+- Choose sorting by due date or priority.
+- Filter by status.
+- Expand a group to view subtasks.
+- See the list section update after data changes.
 
-Nếu Controller tự cập nhật từng nhãn, từng dòng và từng vùng giao diện, nó phải biết cấu trúc nội bộ của View. Nếu View tự truy vấn Model và tự quyết định quy tắc nghiệp vụ, ranh giới MVC trở nên mờ. Nếu thuật toán sắp xếp được viết thành nhiều nhánh `if/else` rải rác, thêm một cách sắp xếp mới sẽ buộc sửa nhiều nơi.
+If the Controller updates each label, row, and UI region directly, it must know the internal structure of the View. If the View queries the Model and decides business rules itself, MVC boundaries blur. If sorting algorithms are written as scattered `if/else` branches, adding a new sort option forces changes across multiple places.
 
-Ta có thể chia vấn đề thành ba câu hỏi:
+We can break the problem into three questions:
 
-1. Khi trạng thái công việc thay đổi, làm thế nào để các vùng giao diện cần thiết nhận được thông tin mới?
-2. Khi người dùng đổi cách sắp xếp, làm thế nào để thay thuật toán mà không làm phức tạp Controller hoặc View?
-3. Khi màn hình có nhiều nhóm và thành phần lồng nhau, làm thế nào để tổ chức chúng theo một cấu trúc thống nhất?
+1. When task state changes, how do the relevant UI regions receive updated information?
+2. When the user changes sorting, how do we swap algorithms without complicating the Controller or View?
+3. When a screen has multiple nested groups and components, how do we organize them under a unified structure?
 
-Observer, Strategy và Composite lần lượt cung cấp câu trả lời cho các câu hỏi đó.
+Observer, Strategy, and Composite provide answers to each of those questions respectively.
 
-## 2. Observer: thông báo khi trạng thái thay đổi
+## 2. Observer: Notifying When State Changes
 
-### 2.1. Ý tưởng và vai trò
+### 2.1. Idea and roles
 
-Observer là mẫu hành vi (behavioral pattern) xác định quan hệ một-nhiều giữa một đối tượng phát thông báo và các đối tượng đăng ký quan tâm. Khi đối tượng phát thông báo thay đổi, nó thông báo cho các observer để chúng cập nhật công việc của mình.
+Observer is a behavioral pattern defining a one-to-many relationship between a notification publisher and objects subscribing to updates. When the publisher changes, it notifies observers so they can update their work.
 
-Các vai trò chính:
+Main roles:
 
-| Vai trò | Trách nhiệm | Ví dụ trong trang công việc |
+| Role | Responsibility | Example in the task page |
 |---|---|---|
-| Subject / Publisher | Quản lý trạng thái hoặc sự kiện và danh sách subscriber | `TaskModel` |
-| Observer / Subscriber | Nhận thông báo và phản ứng với thay đổi | `TaskListPresenter`, bộ đếm công việc |
-| Subscription | Đại diện cho việc đăng ký và hủy đăng ký | Đối tượng trả về từ `subscribe()` |
+| Subject / Publisher | Manages state or events and the subscriber list | `TaskModel` |
+| Observer / Subscriber | Receives notifications and reacts to changes | `TaskListPresenter`, task counter |
+| Subscription | Represents registration and unsubscription | Object returned from `subscribe()` |
 
-Thay vì để Model gọi trực tiếp một View cụ thể, Model phát thông báo qua một hợp đồng chung. Một presenter có thể đăng ký nhận trạng thái; nhiều vùng giao diện khác cũng có thể đăng ký nếu chúng cần cùng dữ liệu.
+Instead of letting the Model call a concrete View directly, the Model emits notifications through a common contract. A presenter can subscribe to receive state; multiple other UI regions can also subscribe if they need the same data.
 
-### 2.2. Observer trong MVC
+### 2.2. Observer in MVC
 
-Trong cách hiểu MVC cổ điển, View có thể quan sát Model. Khi Model thay đổi, View được thông báo và đọc trạng thái mới để cập nhật phần trình bày. Trong ứng dụng web hiện đại, cùng ý tưởng có thể được triển khai qua listener, callback, event emitter, observable stream hoặc thư viện quản lý state.
+In classic MVC, the View can observe the Model. When the Model changes, the View is notified and reads the new state to update presentation. In modern web applications, the same idea can be implemented via listeners, callbacks, event emitters, observable streams, or state management libraries.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> C[Controller]
+    U[User] --> C[Controller]
     C --> M[Model]
-    M -->|thông báo thay đổi| O[Observer / Presenter]
+    M -->|notify change| O[Observer / Presenter]
     O --> V[View]
-    V --> B[Trình duyệt]
+    V --> B[Browser]
 ```
 
-Controller tiếp nhận hành động và yêu cầu Model hoặc dịch vụ ứng dụng thực hiện thay đổi. Model giữ trạng thái và phát thông báo sau khi thay đổi hợp lệ. Observer nhận trạng thái mới, chuẩn bị dữ liệu cho View và yêu cầu View cập nhật.
+The Controller receives an action and asks the Model or application service to perform the change. The Model holds state and emits notifications after valid changes. The Observer receives the new state, prepares data for the View, and tells the View to update.
 
-### 2.3. Ví dụ Observer bằng Java
+### 2.3. Observer example in Java
 
-Đoạn mã sau minh họa Model công việc phát một snapshot bất biến cho các observer. `Task` là record để trạng thái được thay bằng một danh sách mới, tránh việc subscriber giữ tham chiếu đến một đối tượng có thể bị sửa âm thầm.
+The snippet below illustrates a task Model emitting an immutable snapshot to observers. `Task` is a record so state is replaced with a new list, preventing subscribers from holding references to an object that could be silently mutated.
 
 ```java
 public record Task(
@@ -113,7 +113,7 @@ public final class TaskModel {
             boolean exists = tasks.stream()
                 .anyMatch(task -> task.id().equals(taskId));
             if (!exists) {
-                throw new NoSuchElementException("Không tìm thấy công việc");
+                throw new NoSuchElementException("Task not found");
             }
 
             tasks = tasks.stream()
@@ -125,7 +125,7 @@ public final class TaskModel {
             updated = List.copyOf(tasks);
         }
 
-        // Gửi thông báo sau khi cập nhật trạng thái và ra khỏi khóa.
+        // Send notifications after updating state and exiting the lock.
         for (Observer<List<Task>> observer : observers) {
             observer.update(updated);
         }
@@ -133,9 +133,9 @@ public final class TaskModel {
 }
 ```
 
-Đây là ví dụ minh họa cơ chế Observer trong bộ nhớ. Ứng dụng thực tế cần bổ sung cách xử lý lỗi của subscriber, ghi log và đồng bộ thực thi phù hợp với môi trường. Ví dụ dùng `CopyOnWriteArraySet` để việc đăng ký hoặc hủy đăng ký không làm hỏng vòng lặp đang thông báo; cấu trúc này phù hợp khi số lần đọc/deliver nhiều hơn số lần thay đổi subscription.
+This is an illustrative example of an in-memory Observer mechanism. Real applications must add subscriber error handling, logging, and execution synchronization suited to the runtime environment. The example uses `CopyOnWriteArraySet` so subscribing or unsubscribing does not break an active notification loop; this structure fits when reads/deliveries outnumber subscription changes.
 
-Một presenter có thể đăng ký với Model:
+A presenter can subscribe to the Model:
 
 ```java
 public final class TaskListPresenter implements Observer<List<Task>> {
@@ -163,59 +163,59 @@ public final class TaskListPresenter implements Observer<List<Task>> {
 }
 ```
 
-`TaskListPresenter` chỉ nhận snapshot và chuyển thành View Model. Nó không cần biết dữ liệu được lưu trong bảng nào, và Model cũng không cần biết View được render bằng template nào.
+`TaskListPresenter` only receives the snapshot and converts it into a View Model. It does not need to know which database table stores the data, and the Model does not need to know which template renders the View.
 
-Đối tượng sở hữu màn hình giữ handle subscription và hủy đăng ký khi presenter không còn được sử dụng:
+The screen-owning object retains the subscription handle and unsubscribes when the presenter is no longer used:
 
 ```java
 Subscription subscription = taskModel.subscribe(taskListPresenter);
 
-// Khi đóng màn hình hoặc giải phóng presenter:
+// When closing the screen or disposing the presenter:
 subscription.unsubscribe();
 ```
 
-### 2.4. Observer phát sự kiện hay phát snapshot?
+### 2.4. Should Observer emit events or snapshots?
 
-Có hai kiểu thông báo thường gặp:
+Two common notification styles exist:
 
-- **Thông báo sự kiện:** ví dụ `TaskCompleted(taskId)`. Subscriber biết điều gì vừa xảy ra và có thể tự truy vấn dữ liệu cần thiết.
-- **Thông báo snapshot:** gửi trạng thái hiện tại, ví dụ danh sách công việc sau khi cập nhật. Subscriber có thể render dựa trên dữ liệu nhận được.
+- **Event notification:** e.g., `TaskCompleted(taskId)`. Subscribers know what just happened and can query needed data themselves.
+- **Snapshot notification:** sends current state, e.g., the updated task list. Subscribers can render directly from the received data.
 
-Sự kiện nhỏ gọn và hữu ích khi nhiều subscriber cần phản ứng khác nhau. Snapshot thuận tiện cho View vì nó có dữ liệu để dựng lại trạng thái. Một hệ thống có thể kết hợp cả hai, nhưng cần định nghĩa rõ sự kiện là thông tin về điều đã xảy ra hay một lệnh yêu cầu thực hiện hành động.
+Events are compact and useful when multiple subscribers need to react differently. Snapshots are convenient for Views because they already hold the data needed to rebuild presentation state. A system can combine both, but must define clearly whether an event communicates something that happened or a command requesting an action.
 
-### 2.5. Lưu ý khi dùng Observer
+### 2.5. Notes when using Observer
 
-- Hủy đăng ký khi View hoặc presenter không còn hoạt động để tránh giữ tham chiếu và rò rỉ bộ nhớ.
-- Không để observer sửa trực tiếp snapshot mà publisher gửi; ưu tiên dữ liệu bất biến hoặc bản sao chỉ đọc.
-- Tránh callback gọi ngược vào Subject theo cách tạo vòng lặp thông báo.
-- Không để lỗi ở một subscriber làm mất thông báo của các subscriber còn lại; xác định chính sách cô lập lỗi phù hợp.
-- Nếu cập nhật giao diện trên trình duyệt, phải thực hiện trên UI thread hoặc cơ chế cập nhật state do framework quản lý.
-- Không dùng Observer trong bộ nhớ để thay thế cơ chế truyền sự kiện bền vững giữa các tiến trình hoặc dịch vụ.
+- Unsubscribe when the View or presenter is no longer active to prevent retained references and memory leaks.
+- Do not let observers directly mutate snapshots sent by the publisher; prefer immutable data or read-only copies.
+- Avoid callbacks calling back into the Subject in a way that triggers notification loops.
+- Do not let an error in one subscriber drop notifications for remaining subscribers; define an appropriate error-isolation policy.
+- If updating browser UI, perform updates on the UI thread or through framework-managed state update mechanisms.
+- Do not use an in-memory Observer as a substitute for durable event messaging across processes or services.
 
-Trong ứng dụng web server-rendered truyền thống, mỗi HTTP request thường tạo một vòng đời ngắn và trả về HTML; không nhất thiết cần Observer trong bộ nhớ. Observer hữu ích hơn khi có View tương tác lâu dài, cập nhật bất đồng bộ, nhiều widget cùng theo dõi một state hoặc giao diện kiểu SPA.
+In traditional server-rendered web apps, each HTTP request usually creates a short lifecycle and returns HTML; an in-memory Observer is not strictly necessary. Observer is more valuable with long-lived interactive Views, asynchronous updates, multiple widgets tracking shared state, or SPA-style interfaces.
 
-## 3. Strategy: thay đổi thuật toán mà không đổi luồng điều phối
+## 3. Strategy: Swapping Algorithms Without Changing Coordination Flow
 
-### 3.1. Ý tưởng và vai trò
+### 3.1. Idea and roles
 
-Strategy là mẫu hành vi đóng gói một họ thuật toán vào các đối tượng riêng có cùng hợp đồng. Thành phần sử dụng thuật toán làm việc với interface chung và có thể nhận một Strategy khác khi cần.
+Strategy is a behavioral pattern that encapsulates a family of algorithms into separate objects sharing the same contract. The component using the algorithm works against the common interface and can receive a different Strategy when needed.
 
-Trong giao diện quản lý công việc, người dùng có thể chọn sắp xếp:
+In the task management UI, users may choose to sort:
 
-- Theo hạn hoàn thành gần nhất.
-- Theo mức ưu tiên cao nhất.
-- Theo tiêu đề theo thứ tự bảng chữ cái.
+- By earliest due date.
+- By highest priority.
+- Alphabetically by title.
 
-Nếu tất cả thuật toán nằm trong một phương thức dài với nhiều nhánh điều kiện, mỗi lần thêm lựa chọn sẽ làm phương thức phức tạp hơn. Strategy tách từng cách sắp xếp thành một lớp hoặc hàm độc lập.
+If all algorithms reside in one long method with conditional branches, each added option makes that method more complex. Strategy separates each sorting method into an independent class or function.
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 |---|---|---|
-| Strategy | Hợp đồng thuật toán | `TaskSortStrategy` |
-| Concrete Strategy | Một cách thực hiện cụ thể | `SortByDueDate`, `SortByPriority` |
-| Context | Sử dụng Strategy hiện tại | `TaskListPresenter` hoặc query service |
-| Selector / Registry | Chọn Strategy theo tùy chọn được cho phép | `TaskSortStrategies` |
+| Strategy | Algorithm contract | `TaskSortStrategy` |
+| Concrete Strategy | A specific implementation | `SortByDueDate`, `SortByPriority` |
+| Context | Uses the current Strategy | `TaskListPresenter` or query service |
+| Selector / Registry | Picks a Strategy from allowed options | `TaskSortStrategies` |
 
-### 3.2. Ví dụ Strategy bằng Java
+### 3.2. Strategy example in Java
 
 ```java
 public interface TaskSortStrategy {
@@ -244,7 +244,7 @@ public final class SortByPriority implements TaskSortStrategy {
 }
 ```
 
-Để kết hợp Strategy, `TaskListPresenter` ở ví dụ trước được mở rộng như sau. Trong cùng dự án, đây là phiên bản thay thế cho presenter đơn giản ở mục 2.3:
+To integrate Strategy, `TaskListPresenter` from the previous example is extended as follows. Within the same project, this replaces the simple presenter in section 2.3:
 
 ```java
 public final class TaskListPresenter implements Observer<List<Task>> {
@@ -278,11 +278,11 @@ public final class TaskListPresenter implements Observer<List<Task>> {
 }
 ```
 
-Khi người dùng chọn cách sắp xếp khác, Presenter thay Strategy và dựng lại dữ liệu trình bày. Khi Model phát snapshot mới, Presenter dùng Strategy hiện tại để sắp xếp dữ liệu mới. Luồng cập nhật không cần biết thuật toán cụ thể.
+When the user picks another sorting method, the Presenter swaps the Strategy and rebuilds presentation data. When the Model emits a new snapshot, the Presenter uses the active Strategy to sort the new data. The update flow does not need to know the concrete algorithm.
 
-### 3.3. Controller chọn Strategy qua danh sách cho phép
+### 3.3. Controller selecting Strategy via an allowlist
 
-Controller tiếp nhận lựa chọn của người dùng và chọn một Strategy đã được ứng dụng đăng ký:
+The Controller receives the user's choice and looks up a Strategy registered by the application:
 
 ```java
 public final class TaskListController {
@@ -302,7 +302,7 @@ public final class TaskListController {
     public void onSortChanged(String option) {
         TaskSortStrategy strategy = strategies.get(option);
         if (strategy == null) {
-            throw new IllegalArgumentException("Kiểu sắp xếp không hợp lệ");
+            throw new IllegalArgumentException("Invalid sort option");
         }
         presenter.setSortStrategy(strategy);
     }
@@ -313,47 +313,47 @@ public final class TaskListController {
 }
 ```
 
-Ứng dụng có thể cấu hình registry bằng các khóa như `due-date` và `priority`. Không nên nhận tên class tùy ý từ request rồi dùng reflection để khởi tạo. Client chỉ được chọn trong danh sách chức năng mà server hoặc ứng dụng đã cho phép.
+The application can configure the registry with keys such as `due-date` and `priority`. Never accept arbitrary class names from a request and instantiate them via reflection. The client may only choose from the set of capabilities permitted by the server or application.
 
-### 3.4. Strategy có thể áp dụng cho việc gì trong giao diện?
+### 3.4. What can Strategy be applied to in UIs?
 
-Ngoài sắp xếp, Strategy có thể đóng gói:
+Beyond sorting, Strategy can encapsulate:
 
-- Bộ lọc theo trạng thái, thời hạn hoặc người phụ trách.
-- Cách phân trang hoặc nhóm kết quả.
-- Quy tắc định dạng theo locale hoặc loại nội dung.
-- Cách xác định bố cục phù hợp với loại màn hình.
-- Chính sách hiển thị nội dung theo ngữ cảnh sản phẩm.
+- Filtering by status, due date, or assignee.
+- Pagination or result grouping rules.
+- Formatting rules by locale or content type.
+- Determining layout suited to screen type.
+- Content visibility policies by product context.
 
-Không phải mọi `if/else` đều cần Strategy. Nếu chỉ có hai nhánh nhỏ, ít thay đổi và không có thuật toán độc lập, điều kiện trực tiếp có thể dễ đọc hơn. Strategy có giá trị khi có nhiều biến thể, các biến thể thay đổi độc lập, cần kiểm thử riêng hoặc cần chọn ở runtime.
+Not every `if/else` requires Strategy. If there are only two small branches that rarely change and contain no standalone algorithm, a direct conditional can be easier to read. Strategy pays off when there are multiple variants, variants change independently, require isolated testing, or must be selected at runtime.
 
-Một điểm quan trọng: Strategy phục vụ trình bày, như cách sắp xếp danh sách trên màn hình, có thể nằm ở presenter hoặc query layer. Nếu thuật toán là quy tắc nghiệp vụ, chẳng hạn tính mức phí hoặc quyết định một giao dịch có đủ điều kiện hay không, nó phải được thực thi ở tầng nghiệp vụ phía server. Không được xem một Strategy chạy trong trình duyệt là cơ chế bảo mật hoặc phân quyền.
+An important point: a Strategy serving presentation, such as list ordering on screen, can live in the presenter or query layer. If the algorithm encodes a business rule, such as fee calculation or determining whether a transaction is eligible, it must be executed in the server-side business layer. Never treat a Strategy running in the browser as a security or authorization mechanism.
 
-## 4. Composite: tổ chức giao diện thành cây thành phần
+## 4. Composite: Organizing the UI as a Component Tree
 
-### 4.1. Ý tưởng và vai trò
+### 4.1. Idea and roles
 
-Composite là mẫu cấu trúc (structural pattern) cho phép ghép các đối tượng thành cấu trúc cây và xử lý đối tượng đơn lẻ cùng nhóm đối tượng qua một hợp đồng chung.
+Composite is a structural pattern that lets objects be composed into tree structures and treats individual objects and groups of objects uniformly through a common contract.
 
-Trong giao diện, một trang có thể gồm:
+In a UI, a page may consist of:
 
-- `TaskPage` chứa thanh tiêu đề, thanh công cụ và vùng danh sách.
-- `TaskList` chứa nhiều `TaskRow`.
-- Một `TaskRow` chứa tiêu đề, nhãn trạng thái và nút thao tác.
-- Một nhóm công việc có thể chứa nhiều nhóm con hoặc dòng công việc.
+- `TaskPage` containing a header bar, toolbar, and list area.
+- `TaskList` containing multiple `TaskRow` elements.
+- A `TaskRow` containing a title, status badge, and action button.
+- A task group containing subgroups or task rows.
 
-Thành phần lá (Leaf) thực hiện công việc cụ thể và không chứa thành phần con. Thành phần tổng hợp (Composite) quản lý danh sách thành phần con và ủy quyền thao tác chung cho chúng.
+Leaf components perform concrete work and contain no child components. Composite components manage a list of child components and delegate shared operations to them.
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 |---|---|---|
-| Component | Hợp đồng chung cho mọi nút trong cây | `UiComponent` |
-| Leaf | Thành phần đơn, không có con | `TaskRowComponent`, `TextComponent` |
-| Composite | Chứa và quản lý các Component con | `TaskListComponent`, `TaskPageComponent` |
-| Client | Xây dựng hoặc sử dụng cây qua hợp đồng chung | View assembler hoặc page renderer |
+| Component | Common contract for every node in the tree | `UiComponent` |
+| Leaf | Single component with no children | `TaskRowComponent`, `TextComponent` |
+| Composite | Holds and manages child Components | `TaskListComponent`, `TaskPageComponent` |
+| Client | Builds or uses the tree via the shared contract | View assembler or page renderer |
 
-### 4.2. Ví dụ Composite cho HTML View
+### 4.2. Composite example for an HTML View
 
-Đoạn mã sau minh họa cách một thành phần lá và một nhóm thành phần cùng triển khai `UiComponent`:
+The code below illustrates how a leaf component and a composite container both implement `UiComponent`:
 
 ```java
 public interface UiComponent {
@@ -382,7 +382,7 @@ public final class CompositeComponent implements UiComponent {
 
     public CompositeComponent(String tag) {
         if (!ALLOWED_TAGS.contains(tag)) {
-            throw new IllegalArgumentException("HTML tag không được hỗ trợ");
+            throw new IllegalArgumentException("Unsupported HTML tag");
         }
         this.tag = tag;
     }
@@ -405,15 +405,15 @@ public final class CompositeComponent implements UiComponent {
 }
 ```
 
-`TextComponent` là Leaf. `CompositeComponent` là Composite vì nó chứa các `UiComponent` khác và gọi cùng phương thức `render()` trên từng con. Một trang có thể được dựng bằng cách lồng các Composite:
+`TextComponent` is a Leaf. `CompositeComponent` is a Composite because it holds other `UiComponent` instances and calls the same `render()` method on each child. A page can be assembled by nesting Composites:
 
 ```java
 CompositeComponent taskList = new CompositeComponent("ul");
-taskList.add(new TaskRowComponent("T-01", "Thiết kế API", false));
-taskList.add(new TaskRowComponent("T-02", "Viết kiểm thử", true));
+taskList.add(new TaskRowComponent("T-01", "Design API", false));
+taskList.add(new TaskRowComponent("T-02", "Write tests", true));
 
 CompositeComponent toolbar = new CompositeComponent("div");
-toolbar.add(new TextComponent("Danh sách công việc"));
+toolbar.add(new TextComponent("Task list"));
 toolbar.add(new SortControlComponent("due-date"));
 
 CompositeComponent page = new CompositeComponent("main");
@@ -423,204 +423,204 @@ page.add(taskList);
 String html = page.render();
 ```
 
-`TaskRowComponent` và `SortControlComponent` là các thành phần lá chuyên biệt được lược bỏ phần triển khai. Ví dụ cũng giả định `tag` được chọn từ danh sách tag cố định do ứng dụng kiểm soát; không đưa tag HTML tùy ý từ dữ liệu người dùng vào constructor. Mọi giá trị động phải được escape đúng ngữ cảnh trước khi đưa vào HTML.
+`TaskRowComponent` and `SortControlComponent` are specialized leaf components whose implementations are omitted. The example also assumes `tag` is chosen from a fixed application-controlled tag allowlist; never pass arbitrary HTML tags from user input into the constructor. All dynamic values must be contextually escaped before insertion into HTML.
 
-### 4.3. Vì sao Composite phù hợp với View?
+### 4.3. Why Composite fits Views
 
-View có thể render toàn bộ trang bằng cách yêu cầu nút gốc `page.render()`. Nút gốc không cần biết bên dưới có bao nhiêu dòng, bao nhiêu nhóm hoặc thành phần nào đang được lồng. Khi cần thêm vùng thông báo hoặc nhóm công việc con, View assembler chỉ cần thêm một component vào cây.
+The View can render the entire page by calling `page.render()` on the root node. The root node does not need to know how many rows, groups, or nested components exist beneath it. When adding a notification area or task subgroup, the View assembler simply adds another component to the tree.
 
-Composite hỗ trợ:
+Composite supports:
 
-- Tái sử dụng các component ở nhiều trang.
-- Chia giao diện lớn thành các phần nhỏ có trách nhiệm rõ ràng.
-- Tổ chức cấu trúc lồng nhau như menu, bảng, cây thư mục hoặc nhóm biểu mẫu.
-- Duyệt, render hoặc áp dụng thao tác chung trên cả cây.
-- Kiểm thử component độc lập và kiểm thử việc ghép cây ở cấp trang.
+- Reusing components across multiple pages.
+- Breaking large UIs into small parts with clear responsibilities.
+- Organizing nested structures such as menus, tables, directory trees, or form groups.
+- Traversing, rendering, or applying shared operations across the entire tree.
+- Testing components in isolation and testing tree assembly at the page level.
 
-Không phải mọi View đều cần tự xây một hệ thống Composite. Framework UI hiện đại thường đã cung cấp component tree. Khi đó, ta đang sử dụng Composite thông qua cơ chế component lồng nhau của framework, không cần viết thêm một bộ khung riêng.
+Not every View needs a custom-built Composite framework. Modern UI frameworks already provide a component tree. In those cases, you are already using Composite through the framework's nested component mechanism and do not need to build another framework layer.
 
-## 5. Kết hợp ba mẫu trong một luồng MVC
+## 5. Combining the Three Patterns in One MVC Flow
 
-Ba mẫu có thể phối hợp trong trang quản lý công việc như sau:
+The three patterns can collaborate in the task management page as follows:
 
-1. Người dùng chọn “Sắp xếp theo ưu tiên” trong toolbar.
-2. View phát sự kiện tương tác đến Controller.
-3. Controller tra cứu Strategy `SortByPriority` trong registry và yêu cầu Presenter đổi Strategy.
-4. Presenter sắp xếp snapshot hiện tại bằng Strategy mới và gửi View Model cho View.
-5. View cập nhật cây Composite để hiển thị danh sách theo thứ tự mới.
-6. Người dùng đánh dấu một công việc hoàn thành. Controller gọi Model hoặc use case tương ứng.
-7. Model cập nhật trạng thái và phát snapshot mới qua Observer.
-8. Presenter nhận snapshot, tiếp tục áp dụng Strategy đang chọn và yêu cầu View render lại.
-9. Cây Composite dựng lại hoặc cập nhật những component bị ảnh hưởng.
+1. The user selects “Sort by priority” in the toolbar.
+2. The View emits an interaction event to the Controller.
+3. The Controller looks up the `SortByPriority` Strategy in the registry and tells the Presenter to switch Strategy.
+4. The Presenter sorts the current snapshot using the new Strategy and sends the View Model to the View.
+5. The View updates the Composite tree to display the list in the new order.
+6. The user marks a task completed. The Controller calls the Model or corresponding use case.
+7. The Model updates state and emits a new snapshot via Observer.
+8. The Presenter receives the snapshot, keeps applying the selected Strategy, and tells the View to re-render.
+9. The Composite tree rebuilds or updates the affected components.
 
-Sơ đồ trình tự:
+Sequence diagram:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant V as View / Composite Tree
     participant C as Controller
     participant P as Presenter / Observer
     participant S as Strategy
     participant M as Model
-    User->>V: Chọn cách sắp xếp
+    User->>V: Select sort order
     V->>C: sortChanged("priority")
     C->>P: setStrategy(SortByPriority)
-    P->>S: sort(snapshot hiện tại)
-    S-->>P: Danh sách đã sắp xếp
-    P->>V: View Model mới
-    V->>V: Cập nhật Composite Tree
-    User->>V: Đánh dấu công việc hoàn thành
+    P->>S: sort(current snapshot)
+    S-->>P: Sorted list
+    P->>V: New View Model
+    V->>V: Update Composite Tree
+    User->>V: Mark task completed
     V->>C: completeClicked(taskId)
     C->>M: complete(taskId)
-    M-->>P: Observer nhận snapshot mới
-    P->>S: sort(snapshot mới)
-    S-->>P: Danh sách đã sắp xếp
-    P->>V: View Model mới
-    V->>V: Cập nhật Composite Tree
+    M-->>P: Observer receives new snapshot
+    P->>S: sort(new snapshot)
+    S-->>P: Sorted list
+    P->>V: New View Model
+    V->>V: Update Composite Tree
 ```
 
-### 5.1. Phân chia trách nhiệm trong ví dụ
+### 5.1. Responsibility split in the example
 
-| Thành phần MVC | Mẫu thiết kế hỗ trợ | Trách nhiệm |
+| MVC Component | Supporting Pattern | Responsibility |
 |---|---|---|
-| Model | Observer | Phát thông báo sau khi trạng thái nghiệp vụ thay đổi |
-| Presenter hoặc ViewModel adapter | Observer, Strategy | Theo dõi snapshot, áp dụng cách sắp xếp và tạo dữ liệu trình bày |
-| Controller | Điều phối, chọn Strategy | Nhận hành động người dùng và gọi thao tác phù hợp |
-| View | Composite | Ghép toolbar, danh sách, dòng dữ liệu và thông báo thành cây giao diện |
+| Model | Observer | Emits notifications after business state changes |
+| Presenter or ViewModel adapter | Observer, Strategy | Tracks snapshots, applies sorting, and builds presentation data |
+| Controller | Coordination, Strategy selection | Receives user actions and invokes appropriate operations |
+| View | Composite | Assembles toolbar, list, data rows, and notifications into a UI tree |
 
-Một ứng dụng có thể đặt Presenter trong tầng trình bày hoặc gộp một phần chức năng vào ViewModel tùy framework. Điều quan trọng là không để Model phụ thuộc vào HTML hoặc component cụ thể, không để View tự quyết định quy tắc nghiệp vụ, và không để Controller phải quản lý từng nút trong cây giao diện.
+An application may place the Presenter in the presentation layer or merge part of its responsibilities into a ViewModel depending on the framework. What matters is keeping the Model free of HTML or specific component dependencies, keeping business rules out of the View, and keeping the Controller from managing individual UI tree nodes.
 
-### 5.2. Thay đổi một phần giao diện
+### 5.2. Partial UI updates
 
-Khi Model phát snapshot mới, View không nhất thiết phải dựng lại toàn bộ trang. Presenter có thể so sánh trạng thái trước và sau, tạo một bản cập nhật nhỏ hoặc phát view model theo vùng. Composite tree cho phép xác định nhóm thành phần bị ảnh hưởng, ví dụ chỉ thay danh sách công việc và bộ đếm, giữ nguyên toolbar.
+When the Model emits a new snapshot, the View does not necessarily have to rebuild the entire page. The Presenter can compare before-and-after states to produce small updates or emit per-region view models. The Composite tree makes it easy to pinpoint the affected component subtree—for instance, replacing only the task list and counter while leaving the toolbar intact.
 
-Tuy nhiên, tối ưu cập nhật từng nút chỉ nên làm khi có lợi ích đo được. Render lại một vùng nhỏ bằng cơ chế của framework thường đơn giản và ít lỗi hơn tự xây thuật toán diff. Với danh sách lớn, có thể cân nhắc virtualization hoặc phân trang.
+However, optimizing per-node updates should only be done when measurable benefits exist. Re-rendering a small region using framework mechanisms is usually simpler and less error-prone than building a custom diff algorithm. For large lists, consider virtualization or pagination.
 
-## 6. Các biến thể triển khai trong ứng dụng web
+## 6. Implementation Variants in Web Applications
 
 ### 6.1. Server-rendered MVC
 
-Trong ứng dụng server-rendered, Controller nhận request, gọi application service và trả về một View Model. View engine render các template và fragment thành HTML. Cấu trúc template lồng nhau có thể thể hiện ý tưởng Composite: layout chứa header, navigation, content và footer; trang cụ thể lại chứa form, bảng và component con.
+In a server-rendered application, the Controller receives a request, calls an application service, and returns a View Model. The view engine renders templates and fragments into HTML. Nested template structures can express the Composite idea: a layout contains header, navigation, content, and footer; a concrete page contains forms, tables, and child components.
 
-Mỗi HTTP request thường là một vòng xử lý độc lập. Không nhất thiết giữ một Subject trong bộ nhớ để thông báo cho mọi View giữa các request. Nếu dữ liệu thay đổi do request khác, trang có thể được tải lại hoặc cập nhật bằng polling, Server-Sent Events hoặc WebSocket tùy nhu cầu.
+Each HTTP request is usually an independent processing cycle. There is rarely a need to maintain an in-memory Subject to notify all Views across requests. If data changes due to another request, the page can be reloaded or updated via polling, Server-Sent Events, or WebSocket as needed.
 
-### 6.2. SPA hoặc giao diện cập nhật bất đồng bộ
+### 6.2. SPA or asynchronously updated UIs
 
-Trong SPA, View tồn tại lâu hơn và thường đăng ký theo dõi state store hoặc observable. Observer có thể là subscription vào store; Strategy có thể là hàm sắp xếp hoặc lọc được chọn theo thao tác; Composite được thể hiện bằng cây component của framework.
+In an SPA, Views live longer and typically subscribe to a state store or observable. Observer can be a store subscription; Strategy can be a sorting or filtering function chosen by user action; Composite is expressed by the framework's component tree.
 
-Khi component không còn được sử dụng, framework hoặc mã ứng dụng phải hủy subscription và giải phóng listener. Nếu không, component cũ có thể tiếp tục nhận cập nhật hoặc bị giữ lại trong bộ nhớ.
+When a component is no longer in use, the framework or application code must cancel subscriptions and release listeners. Otherwise, old components may keep receiving updates or remain retained in memory.
 
 ### 6.3. Event-driven UI
 
-Với giao diện có nhiều tương tác, một event bus có thể phát các sự kiện như `TaskCompleted`, `FilterChanged` hoặc `SelectionChanged`. Event bus giúp giảm phụ thuộc trực tiếp giữa publisher và subscriber, nhưng nếu mọi tương tác đều đi qua một bus toàn cục, luồng điều khiển sẽ khó lần theo.
+For highly interactive interfaces, an event bus can publish events such as `TaskCompleted`, `FilterChanged`, or `SelectionChanged`. An event bus reduces direct coupling between publishers and subscribers, yet routing every interaction through a global bus makes control flow hard to trace.
 
-Chỉ nên dùng event bus khi có nhiều subscriber độc lập hoặc sự kiện cần truyền qua nhiều vùng. Với một View và một Controller, callback hoặc interface trực tiếp có thể dễ hiểu hơn.
+Use an event bus only when there are multiple independent subscribers or events need to cross multiple UI regions. With a single View and a single Controller, direct callbacks or interfaces can be easier to understand.
 
-## 7. Lựa chọn đúng nơi đặt từng mẫu
+## 7. Choosing the Right Place for Each Pattern
 
-Ba mẫu không nên được áp dụng máy móc vào mọi lớp:
+The three patterns should not be mechanically forced into every layer:
 
-| Nhu cầu | Vị trí thường phù hợp | Điều cần tránh |
+| Need | Typically Suitable Location | What to Avoid |
 |---|---|---|
-| Nhiều vùng cần biết Model đã đổi | Model/store phát thông báo; presenter hoặc View đăng ký | Model gọi trực tiếp một View cụ thể |
-| Có nhiều thuật toán sắp xếp/lọc có thể thay đổi | Presenter, query service hoặc application service tùy ý nghĩa thuật toán | Đặt quy tắc nghiệp vụ quan trọng trong JavaScript phía client |
-| Giao diện có cấu trúc lồng nhau và component dùng chung | View/component tree | Để Controller tạo và điều khiển từng node giao diện |
-| Một thao tác chỉ có một nhánh đơn giản | Điều kiện trực tiếp trong nơi phù hợp | Tạo Strategy chỉ để thay một dòng mã ít thay đổi |
-| View chỉ có vài phần cố định | Template/layout thông thường | Tự xây framework Composite lớn không cần thiết |
+| Multiple regions need to know Model changed | Model/store emits notifications; presenter or View subscribes | Model directly calling a concrete View |
+| Multiple interchangeable sort/filter algorithms | Presenter, query service, or application service depending on semantics | Putting critical business rules in client-side JavaScript |
+| UI has nested structure and shared components | View/component tree | Having the Controller create and manipulate individual UI nodes |
+| Operation has one simple branch | Direct conditional in the appropriate place | Creating a Strategy just to swap one rarely changing line |
+| View has only a few fixed parts | Standard template/layout | Building an unnecessary custom Composite framework |
 
-Nếu thuật toán sắp xếp chỉ nhằm thay đổi thứ tự trình bày, nó thuộc tầng trình bày hoặc query. Nếu thuật toán xác định quyền, giá, điều kiện phê duyệt hoặc kết quả nghiệp vụ, phải đặt ở phía server trong tầng ứng dụng/miền và kiểm tra lại khi xử lý request.
+If a sorting algorithm only changes presentation order, it belongs in the presentation or query layer. If an algorithm determines permissions, pricing, approval conditions, or business outcomes, it must live on the server in the application/domain layer and be re-verified when handling requests.
 
-## 8. Những vấn đề cần kiểm soát khi kết hợp
+## 8. Issues to Control When Combining Them
 
-### 8.1. Vòng lặp thông báo
+### 8.1. Notification loops
 
-Một observer nhận cập nhật, rồi lại thay đổi Model và làm Model phát thông báo lần nữa có thể tạo vòng lặp hoặc nhiều lần render. Nên quy định rõ ai là nơi phát lệnh thay đổi, ai chỉ quan sát, và tránh việc render View tự động phát ngược một lệnh cập nhật state.
+An observer receiving an update and then mutating the Model again, causing the Model to re-emit notifications, can create loops or multiple renders. Clearly define who issues mutation commands and who only observes, and prevent View rendering from automatically firing state-mutation commands back.
 
-### 8.2. Trạng thái không nhất quán
+### 8.2. Inconsistent state
 
-Nếu nhiều subscriber nhận sự kiện bất đồng bộ, chúng có thể xử lý ở thời điểm khác nhau. Với giao diện, cần quyết định subscriber nhận event hay snapshot, có cần thứ tự sự kiện hay không và cách xử lý khi một cập nhật cũ đến muộn. Dùng phiên bản state hoặc snapshot có version giúp phát hiện dữ liệu cũ.
+If multiple subscribers receive events asynchronously, they may process them at different times. For UIs, decide whether subscribers receive events or snapshots, whether event ordering is required, and how to handle stale updates arriving late. Using state versions or versioned snapshots helps detect stale data.
 
-### 8.3. Vòng đời subscription
+### 8.3. Subscription lifecycle
 
-View hoặc presenter phải hủy subscription khi bị tháo khỏi cây component. Đối với listener đăng ký theo từng lần render, cần tránh đăng ký lặp. Nên giữ handle của subscription để có thể unsubscribe rõ ràng.
+A View or presenter must cancel subscriptions when removed from the component tree. For listeners registered around renders, avoid duplicate registration. Keep subscription handles so unsubscribing is explicit.
 
-### 8.4. Strategy không an toàn hoặc không hợp lệ
+### 8.4. Unsafe or invalid Strategy
 
-Chỉ cho phép chọn Strategy đã đăng ký. Kiểm tra giá trị đầu vào, có mặc định hợp lý và xử lý trường hợp option không tồn tại. Không dùng lựa chọn sắp xếp ở client làm căn cứ phân quyền hoặc quyết định nghiệp vụ.
+Allow selecting only registered Strategies. Validate input values, provide sensible defaults, and handle nonexistent options explicitly. Never use client-side sort selections as grounds for authorization or business decisions.
 
-### 8.5. Composite quá sâu hoặc quá tổng quát
+### 8.5. Overly deep or overly generic Composite
 
-Một cây component có quá nhiều tầng wrapper khiến việc truy vết và render tốn kém. Composite nên phản ánh cấu trúc có ý nghĩa trong giao diện. Component dùng chung cần có API rõ ràng; không nên có quá nhiều cờ boolean để phục vụ các màn hình khác nhau hoàn toàn.
+A component tree with too many wrapper layers makes tracing and rendering expensive. Composite should reflect meaningful UI structure. Shared components need clean APIs; avoid adding excessive boolean flags just to serve completely different screens.
 
-### 8.6. Xử lý dữ liệu không tin cậy trong View
+### 8.6. Handling untrusted data in Views
 
-Composite có thể ghép nhiều nội dung động thành HTML. Mọi dữ liệu do người dùng hoặc hệ thống bên ngoài cung cấp phải được escape theo ngữ cảnh; không ghép chuỗi HTML tùy ý. Các component cũng cần giữ quy tắc accessibility, nhãn và quan hệ điều khiển phù hợp.
+Composite can assemble many dynamic pieces into HTML. All data supplied by users or external systems must be contextually escaped; never concatenate raw HTML strings arbitrarily. Components must also preserve accessibility rules, labels, and proper control relationships.
 
-## 9. Kiểm thử ba mẫu và luồng kết hợp
+## 9. Testing the Three Patterns and Combined Flows
 
-Mỗi mẫu có thể được kiểm thử độc lập, sau đó kiểm thử cách chúng phối hợp:
+Each pattern can be tested independently, followed by testing how they collaborate:
 
-| Phạm vi | Trường hợp cần kiểm tra |
+| Scope | Cases to Verify |
 |---|---|
-| Observer / Model | Subscriber nhận snapshot mới sau khi trạng thái thay đổi; unsubscribe thì không nhận thông báo tiếp |
-| Observer / Presenter | Snapshot mới được chuyển thành View Model; lỗi của một subscriber không làm hỏng toàn bộ luồng thông báo |
-| Strategy | Mỗi chiến lược tạo thứ tự đúng; đổi chiến lược không làm thay đổi dữ liệu gốc |
-| Strategy Registry | Khóa hợp lệ chọn đúng chiến lược; khóa không hợp lệ được xử lý rõ ràng |
-| Composite Leaf | Component đơn render đúng nội dung và escape dữ liệu động |
-| Composite Tree | Component cha render đủ con theo đúng thứ tự; thêm hoặc xóa con cập nhật cây đúng |
-| Tích hợp MVC | Người dùng đổi sắp xếp, Model phát snapshot, Presenter áp dụng Strategy và View cập nhật đúng cây component |
+| Observer / Model | Subscribers receive new snapshot after state changes; unsubscribing stops further notifications |
+| Observer / Presenter | New snapshot transforms into View Model; error in one subscriber does not break the whole notification flow |
+| Strategy | Each strategy produces the right order; switching strategy does not mutate source data |
+| Strategy Registry | Valid keys select the right strategy; invalid keys are handled explicitly |
+| Composite Leaf | Single component renders proper content and escapes dynamic data |
+| Composite Tree | Parent component renders all children in the right order; adding or removing children updates the tree properly |
+| MVC Integration | User changes sort order, Model emits snapshot, Presenter applies Strategy, and View updates the right component tree |
 
-Một kịch bản kiểm thử tích hợp có thể là:
+An integration test scenario might be:
 
-1. Tạo Model với ba công việc có hạn và mức ưu tiên khác nhau.
-2. Đăng ký Presenter làm observer.
-3. Chọn Strategy sắp xếp theo ưu tiên.
-4. Xác minh View nhận danh sách theo thứ tự ưu tiên.
-5. Đánh dấu một công việc hoàn thành qua Controller.
-6. Xác minh Observer nhận snapshot mới và View cập nhật mà vẫn giữ Strategy đang chọn.
-7. Hủy subscription, thay đổi Model lần nữa và xác minh Presenter cũ không nhận cập nhật.
+1. Create a Model with three tasks having different due dates and priorities.
+2. Register the Presenter as an observer.
+3. Select the sort-by-priority Strategy.
+4. Verify the View receives the list ordered by priority.
+5. Mark a task completed via the Controller.
+6. Verify the Observer receives the new snapshot and the View updates while keeping the selected Strategy.
+7. Cancel the subscription, mutate the Model again, and verify the old Presenter receives no updates.
 
-Kiểm thử component không cần khởi chạy cơ sở dữ liệu. Kiểm thử tích hợp với server vẫn cần xác minh use case và repository ở phạm vi riêng nếu hành động cập nhật có ghi dữ liệu thật.
+Component tests do not need to boot a database. Server integration tests must still verify use cases and repositories in their own scope if the update action persists real data.
 
-## 10. Ví dụ tổng hợp và cách đọc luồng mã
+## 10. Comprehensive Example and Reading the Code Flow
 
-Với trang công việc, có thể lần theo một thay đổi theo thứ tự:
+For the task page, a change can be traced in sequence:
 
 ```text
-Người dùng
-  -> View: chọn sắp xếp / bấm hoàn thành
-  -> Controller: nhận hành động
-  -> Strategy Registry: lấy thuật toán được phép (khi đổi sắp xếp)
-  -> Model hoặc Use Case: thay đổi trạng thái (khi hoàn thành)
-  -> Observer: thông báo snapshot mới
-  -> Presenter: áp dụng Strategy và tạo View Model
-  -> Composite View: cập nhật cây component
-  -> Trình duyệt: hiển thị kết quả
+User
+  -> View: selects sort / clicks complete
+  -> Controller: receives action
+  -> Strategy Registry: retrieves allowed algorithm (on sort change)
+  -> Model or Use Case: mutates state (on completion)
+  -> Observer: notifies new snapshot
+  -> Presenter: applies Strategy and builds View Model
+  -> Composite View: updates component tree
+  -> Browser: displays result
 ```
 
-Khi đọc hoặc review mã, hãy tìm ba điểm:
+When reading or reviewing code, check three points:
 
-- **Ai phát thông báo?** Model/store phải phát sau khi thay đổi có hiệu lực; không phát thông báo thành công trước khi thao tác được xác nhận.
-- **Ai chọn thuật toán?** Controller tiếp nhận lựa chọn, registry cung cấp Strategy hợp lệ, presenter hoặc use case áp dụng đúng nơi.
-- **Ai sở hữu cây giao diện?** View hoặc component framework xây dựng và quản lý Composite; Controller chỉ gửi dữ liệu và lệnh ở mức tương tác.
+- **Who emits notifications?** The Model/store must emit after the change takes effect; do not emit success notifications before the operation is confirmed.
+- **Who chooses the algorithm?** The Controller receives the choice, the registry supplies a valid Strategy, and the presenter or use case applies it in the right place.
+- **Who owns the UI tree?** The View or component framework builds and manages Composite; the Controller only sends data and interaction-level commands.
 
-Nếu một lớp vừa quản lý danh sách subscriber, vừa chọn thuật toán, vừa tạo HTML và vừa ghi cơ sở dữ liệu, các trách nhiệm đang bị trộn. Hãy tách theo lý do thay đổi thực tế, không chỉ theo tên mẫu thiết kế.
+If a single class manages subscriber lists, selects algorithms, generates HTML, and writes to the database, responsibilities are mixed. Split by real reasons to change, not merely by design pattern names.
 
-## 11. Checklist lựa chọn và kết hợp
+## 11. Selection and Combination Checklist
 
-Trước khi áp dụng ba mẫu, hãy tự hỏi:
+Before applying all three patterns, ask yourself:
 
-1. Có nhiều thành phần thực sự cần biết cùng một thay đổi không? Nếu có, Observer có thể giảm phụ thuộc trực tiếp.
-2. Các thuật toán có cùng mục đích nhưng cần thay thế độc lập không? Nếu có, Strategy có thể gom chúng sau một hợp đồng.
-3. Giao diện có cấu trúc lồng nhau mà nhóm và phần tử đơn cần được xử lý tương tự không? Nếu có, Composite có thể làm cấu trúc rõ ràng.
-4. Trạng thái được phát có bất biến hoặc có phiên bản để subscriber không đọc nhầm dữ liệu cũ không?
-5. Subscription có được hủy đúng vòng đời component không?
-6. Strategy được chọn từ danh sách cho phép và có mặc định an toàn không?
-7. Composite có kiểm soát việc thêm/xóa con, escape dữ liệu và khả năng tiếp cận không?
-8. Có thể kiểm thử từng mẫu độc lập và kiểm thử luồng kết hợp qua hành vi quan sát được không?
-9. Mức độ phức tạp do các mẫu thêm vào có tương xứng với nhu cầu thực tế không?
+1. Do multiple components genuinely need to know about the same change? If yes, Observer can reduce direct coupling.
+2. Do algorithms share the same goal yet need independent replacement? If yes, Strategy can group them behind one contract.
+3. Does the UI have nested structure where groups and single items need uniform handling? If yes, Composite can clarify structure.
+4. Is emitted state immutable or versioned so subscribers do not misread stale data?
+5. Are subscriptions canceled according to component lifecycles?
+6. Are Strategies chosen from an allowlist with safe defaults?
+7. Does Composite control adding/removing children, escaping data, and accessibility?
+8. Can each pattern be tested independently and the combined flow tested through observable behavior?
+9. Is the complexity added by these patterns proportional to actual needs?
 
-## Kết luận
+## Conclusion
 
-Observer giúp các thành phần phản ứng khi Model thay đổi mà không cần phụ thuộc trực tiếp vào nhau. Strategy tách các cách xử lý có thể thay thế, chẳng hạn sắp xếp hoặc lọc, thành những đơn vị có cùng hợp đồng. Composite tổ chức các thành phần giao diện thành cây và cho phép render nhóm thành phần theo cách thống nhất với phần tử đơn. Khi kết hợp trong MVC, Controller điều phối tương tác, Model giữ trạng thái và quy tắc, presenter chuyển đổi dữ liệu, còn View quản lý cây component. Chọn đúng ranh giới và quản lý vòng đời subscription, Strategy cùng component sẽ giúp giao diện tương tác dễ mở rộng và kiểm thử hơn mà không làm kiến trúc phức tạp quá mức.
+Observer lets components react when the Model changes without tightly coupling to one another. Strategy separates interchangeable processing rules, such as sorting or filtering, into units sharing one contract. Composite organizes UI components into trees and lets groups of components be rendered uniformly with individual elements. When combined in MVC, the Controller coordinates interaction, the Model holds state and rules, the presenter transforms data, and the View manages the component tree. Choosing clean boundaries and managing the lifecycles of subscriptions, Strategies, and components makes interactive UIs easier to extend and test without overcomplicating the architecture.

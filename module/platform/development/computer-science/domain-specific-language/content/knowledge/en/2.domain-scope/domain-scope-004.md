@@ -1,92 +1,92 @@
-﻿# Ranh giới của DSL
+﻿# Boundaries of a DSL
 
-Ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL) được thiết kế để mô tả và giải quyết một nhóm vấn đề trong một miền cụ thể. Ranh giới của DSL xác định miền vấn đề mà ngôn ngữ muốn biểu đạt, những khái niệm và thao tác được xem là hợp lệ, cũng như cách DSL tương tác với chương trình và môi trường bên ngoài. Xác định ranh giới rõ ràng giúp ngôn ngữ tập trung, dễ học và dễ kiểm soát; ranh giới quá hẹp khiến người dùng thường xuyên phải thoát ra ngôn ngữ khác, còn ranh giới quá rộng khiến DSL dần trở thành một ngôn ngữ mục đích tổng quát khó duy trì.
+A Domain-Specific Language (DSL) is designed to describe and solve a class of problems within a specific domain. A DSL's boundaries define the problem domain the language seeks to express, the concepts and operations considered valid, and how the DSL interacts with external programs and environments. Defining clear boundaries keeps the language focused, easy to learn, and easy to control; boundaries that are too narrow force users to frequently escape into another language, whereas boundaries that are too broad gradually turn the DSL into a hard-to-maintain general-purpose language.
 
-## 1. Ranh giới bắt đầu từ miền vấn đề
+## 1. Boundaries Start from the Problem Domain
 
-Miền vấn đề (problem domain) là lĩnh vực mà người dùng cần mô hình hóa. Nó có thể là truy vấn dữ liệu quan hệ, mô tả giao diện, cấu hình hạ tầng, xây dựng quy trình xử lý dữ liệu hoặc biểu diễn quy tắc nghiệp vụ. DSL chọn ra một phần của miền đó để cung cấp cách diễn đạt ngắn gọn và gần với ngôn ngữ của chuyên gia.
+The problem domain is the area users need to model. It may be relational data querying, UI description, infrastructure configuration, building data processing pipelines, or expressing business rules. A DSL selects a portion of that domain to provide concise expressions close to the language of experts.
 
-Khi xác định phạm vi, cần làm rõ:
+When defining scope, clarify:
 
-- **Đối tượng:** những thực thể nào tồn tại trong miền, chẳng hạn bảng và cột trong cơ sở dữ liệu, dịch vụ và cổng mạng trong hệ thống triển khai.
-- **Thuộc tính:** những đặc điểm nào người dùng có thể khai báo, chẳng hạn kiểu dữ liệu, số bản sao, trạng thái hoặc giới hạn.
-- **Thao tác:** những hành động nào DSL cho phép, chẳng hạn lọc, kết hợp, triển khai hoặc kiểm tra.
-- **Quy tắc và bất biến:** điều kiện nào phải luôn đúng, chẳng hạn một cột khóa chính không được trùng hoặc một dịch vụ phải có cấu hình cổng hợp lệ.
-- **Người sử dụng và mục tiêu:** ai viết chương trình DSL, họ cần hoàn thành công việc nào và cần hiểu kết quả ở mức độ nào.
+- **Objects:** which entities exist in the domain, such as tables and columns in a database, or services and network ports in a deployment system.
+- **Attributes:** which characteristics users can declare, such as data type, replica count, state, or limits.
+- **Operations:** which actions the DSL permits, such as filtering, joining, deploying, or validating.
+- **Rules and invariants:** which conditions must always hold true, such as a primary key column not allowing duplicates or a service requiring a valid port configuration.
+- **Users and goals:** who writes DSL programs, what tasks they need to complete, and at what level they need to understand results.
 
-Phạm vi miền cũng bao gồm những điều DSL chủ động không mô hình hóa. Ví dụ, một DSL mô tả quy trình triển khai có thể tập trung vào dịch vụ, phiên bản, tài nguyên, kiểm tra sức khỏe và thứ tự triển khai. Việc chỉnh sửa ảnh, quản lý tài liệu cá nhân hay thực hiện mọi phép tính tùy ý không thuộc phạm vi của ngôn ngữ đó, dù về mặt kỹ thuật có thể viết thêm cú pháp để hỗ trợ chúng.
+Domain scope also includes what the DSL deliberately chooses not to model. For instance, a DSL describing a deployment workflow may focus on services, versions, resources, health checks, and deployment order. Editing images, managing personal documents, or performing arbitrary computations do not belong to that language's scope, even if syntax could technically be written to support them.
 
-## 2. Phân biệt DSL với ngôn ngữ mục đích tổng quát
+## 2. Distinguishing a DSL from a General-Purpose Language
 
-Ngôn ngữ mục đích tổng quát (General-Purpose Language, GPL) như Java, Python hoặc C# được thiết kế để biểu đạt nhiều loại thuật toán và ứng dụng. DSL tập trung vào một miền hẹp hơn và thường cung cấp các khái niệm trực tiếp của miền đó.
+A General-Purpose Language (GPL) such as Java, Python, or C# is designed to express many kinds of algorithms and applications. A DSL focuses on a narrower domain and typically provides direct concepts of that domain.
 
-| Khía cạnh | DSL | Ngôn ngữ mục đích tổng quát |
+| Aspect | DSL | General-Purpose Language |
 |---|---|---|
-| Mục tiêu | Giải quyết một nhóm công việc trong miền xác định | Xây dựng nhiều loại chương trình khác nhau |
-| Từ vựng | Khái niệm gần với nghiệp vụ hoặc chuyên môn | Khái niệm lập trình tổng quát như biến, hàm, kiểu và cấu trúc điều khiển |
-| Cách biểu đạt | Tối ưu cho các thao tác thường gặp trong miền | Linh hoạt cho nhiều kiểu thuật toán và kiến trúc |
-| Người dùng chính | Chuyên gia miền, nhà phân tích hoặc lập trình viên làm việc trong miền | Lập trình viên và kỹ sư phần mềm ở nhiều lĩnh vực |
-| Giới hạn | Cố ý giới hạn những gì có thể diễn đạt | Phạm vi biểu đạt rộng hơn, thường cần nhiều cấu trúc hơn |
+| Goal | Solve a set of tasks within a defined domain | Build many different kinds of programs |
+| Vocabulary | Concepts close to the business or specialty | General programming concepts like variables, functions, types, and control structures |
+| Expression style | Optimized for frequent operations in the domain | Flexible for many algorithms and architectures |
+| Primary users | Domain experts, analysts, or programmers working in the domain | Programmers and software engineers across many fields |
+| Limits | Intentionally limits what can be expressed | Broader expressive scope, often requiring more structure |
 
-Chẳng hạn, SQL diễn đạt truy vấn và thao tác trên dữ liệu quan hệ. Người viết có thể mô tả dữ liệu cần lấy, điều kiện lọc và cách nhóm dữ liệu mà không phải tự viết thuật toán duyệt từng bản ghi. Tuy nhiên, SQL không nhằm thay thế toàn bộ ngôn ngữ dùng để xây dựng giao diện, quản lý vòng đời ứng dụng hay xử lý mọi tác vụ của hệ điều hành.
+For example, SQL expresses queries and operations on relational data. Authors can describe the data to retrieve, filter conditions, and how to group data without manually writing loops to scan every record. However, SQL is not meant to replace the entire language used to build interfaces, manage application lifecycles, or handle every operating system task.
 
-Sự khác biệt nằm ở mục đích và phạm vi được ưu tiên, không chỉ ở kích thước cú pháp. Một DSL có thể có nhiều tính năng, còn một GPL có thể được dùng trong một miền cụ thể; điều quyết định là ngôn ngữ được thiết kế quanh các khái niệm nào và chủ động giới hạn việc biểu đạt ra sao.
+The difference lies in prioritized purpose and scope, not merely syntax size. A DSL can have many features, and a GPL can be used in a specific domain; what decides is which concepts the language is designed around and how it intentionally restricts expression.
 
-## 3. Các lớp ranh giới của một DSL
+## 3. Layers of Boundaries in a DSL
 
-Ranh giới DSL không chỉ là danh sách tính năng. Nó xuất hiện ở nhiều lớp trong quá trình một mô tả được viết, kiểm tra và thực thi.
+DSL boundaries are not just a feature checklist. They appear across multiple layers in the process of writing, checking, and executing a description.
 
-### 3.1. Ranh giới cú pháp
+### 3.1. Syntactic Boundaries
 
-Cú pháp quy định cấu trúc văn bản nào được chấp nhận. Nó bao gồm từ khóa, toán tử, biểu thức, dấu phân cách và cách kết hợp các thành phần. Bộ phân tích cú pháp (parser) dùng các quy tắc này để xác định cấu trúc của chương trình DSL, thường tạo ra cây cú pháp trừu tượng (Abstract Syntax Tree, AST).
+Syntax specifies which textual structures are accepted. It covers keywords, operators, expressions, delimiters, and how components combine. A parser uses these rules to determine the structure of a DSL program, typically producing an Abstract Syntax Tree (AST).
 
-Ví dụ, một DSL cấu hình dịch vụ có thể chấp nhận cấu trúc `service`, `replicas` và `port`. Nếu người dùng đặt `replicas` ở vị trí không hợp lệ hoặc thiếu dấu đóng khối, chương trình không vượt qua được ranh giới cú pháp. Cú pháp nên phản ánh cách chuyên gia miền suy nghĩ và giúp lỗi dễ được nhận biết.
+For example, a service configuration DSL might accept `service`, `replicas`, and `port` constructs. If a user places `replicas` in an invalid position or omits a closing block brace, the program fails to pass the syntactic boundary. Syntax should reflect how domain experts think and make errors easy to spot.
 
-### 3.2. Ranh giới ngữ nghĩa
+### 3.2. Semantic Boundaries
 
-Một chương trình có thể đúng cú pháp nhưng vẫn vô nghĩa hoặc không hợp lệ trong miền. Ngữ nghĩa quy định ý nghĩa của cấu trúc và các điều kiện mà cấu trúc phải thỏa mãn.
+A program can be syntactically correct yet still meaningless or invalid within the domain. Semantics defines the meaning of constructs and the conditions they must satisfy.
 
-Ví dụ, `replicas = -2` có thể được parser chấp nhận nếu giá trị được đọc như một số nguyên, nhưng quy tắc miền có thể yêu cầu số bản sao lớn hơn hoặc bằng không. Tương tự, một tham chiếu đến dịch vụ chưa được khai báo có thể hợp lệ về mặt cú pháp nhưng sai về ngữ nghĩa.
+For example, `replicas = -2` may be accepted by the parser if the value is read as an integer, yet domain rules may require the replica count to be greater than or equal to zero. Similarly, a reference to an undeclared service may be syntactically valid yet semantically wrong.
 
-Ranh giới ngữ nghĩa thường được thực thi bằng kiểm tra kiểu, kiểm tra tham chiếu, xác thực miền giá trị và kiểm tra các bất biến. Tách biệt lỗi cú pháp với lỗi ngữ nghĩa giúp thông báo lỗi cụ thể hơn và giúp người dùng hiểu vì sao mô tả của họ không hợp lệ.
+Semantic boundaries are typically enforced through type checking, reference checking, value domain validation, and invariant checking. Separating syntax errors from semantic errors makes error messages more specific and helps users understand why their description is invalid.
 
-### 3.3. Ranh giới thực thi
+### 3.3. Execution Boundaries
 
-Ranh giới thực thi xác định một chương trình DSL có thể gây ra những hiệu ứng nào. DSL có thể được thông dịch trực tiếp, biên dịch thành mã của ngôn ngữ khác, chuyển thành cấu hình cho một hệ thống, hoặc được thực thi bởi một bộ máy chuyên biệt.
+Execution boundaries define what effects a DSL program can cause. A DSL may be interpreted directly, compiled into code of another language, translated into configuration for a system, or executed by a specialized engine.
 
-Một DSL chỉ mô tả biểu đồ có thể tạo ra dữ liệu hình học hoặc hình ảnh. Một DSL triển khai hạ tầng có thể tạo tài nguyên, thay đổi cấu hình và gọi dịch vụ bên ngoài. Hai DSL này có mức độ tác động rất khác nhau. Vì vậy, cần xác định rõ thao tác nào được phép, tài nguyên nào có thể truy cập và lỗi được xử lý ở đâu.
+A DSL that only describes charts may generate geometric data or images. An infrastructure deployment DSL may provision resources, modify configurations, and call external services. These two DSLs have vastly different levels of impact. Therefore, it is necessary to clearly specify which operations are allowed, which resources can be accessed, and where errors are handled.
 
-### 3.4. Ranh giới tích hợp
+### 3.4. Integration Boundaries
 
-Nhiều DSL không hoạt động độc lập mà được nhúng trong một ngôn ngữ chủ (host language) hoặc được gọi từ ứng dụng khác. Ranh giới tích hợp quy định dữ liệu, hàm, kiểu và lỗi được truyền qua lại như thế nào.
+Many DSLs do not operate in isolation; instead, they are embedded in a host language or invoked from another application. Integration boundaries specify how data, functions, types, and errors are passed back and forth.
 
-Một DSL nhúng có thể tận dụng cú pháp và hệ thống kiểu của ngôn ngữ chủ. Một DSL độc lập có thể có parser, trình kiểm tra và runtime riêng. Dù chọn cách nào, giao diện giữa DSL và môi trường cần có hợp đồng rõ ràng: đầu vào có dạng gì, kết quả có dạng gì, ngoại lệ được biểu diễn ra sao và thành phần nào chịu trách nhiệm thực thi hiệu ứng bên ngoài.
+An embedded DSL can leverage the syntax and type system of its host language. A standalone DSL may have its own parser, checker, and runtime. Whichever approach is chosen, the interface between the DSL and its environment needs a clear contract: what shape inputs take, what shape outputs take, how exceptions are represented, and which component is responsible for executing external side effects.
 
-## 4. Xác định điều gì thuộc và không thuộc DSL
+## 4. Determining What Belongs and Does Not Belong in the DSL
 
-Một yêu cầu mới không tự động trở thành tính năng của DSL chỉ vì người dùng muốn thực hiện nó trong cùng một tệp. Hãy xem xét yêu cầu theo các câu hỏi sau:
+A new requirement does not automatically become a DSL feature just because users want to perform it in the same file. Evaluate the requirement using these questions:
 
-1. Yêu cầu có xuất hiện thường xuyên trong công việc của miền không?
-2. Nó có thể được mô tả bằng khái niệm mà chuyên gia miền hiểu trực tiếp không?
-3. Có quy tắc hoặc bất biến đặc thù nào mà DSL có thể kiểm tra và bảo vệ không?
-4. Tính năng mới có làm cho các chương trình hiện tại khó đọc hoặc khó dự đoán hơn không?
-5. Yêu cầu có thể được xử lý tốt hơn ở ngôn ngữ chủ, thư viện hoặc công cụ bên ngoài không?
+1. Does the requirement occur frequently in domain work?
+2. Can it be described using concepts that domain experts understand directly?
+3. Are there specific rules or invariants that the DSL can check and protect?
+4. Does the new feature make existing programs harder to read or less predictable?
+5. Could the requirement be handled better in the host language, a library, or an external tool?
 
-Nếu một thao tác là phần cốt lõi, lặp lại và có ý nghĩa rõ trong miền, việc đưa nó vào DSL thường làm chương trình dễ hiểu hơn. Nếu thao tác mang tính tổng quát, hiếm gặp hoặc thuộc trách nhiệm của hệ thống khác, nên cân nhắc để nó ở lớp tích hợp.
+If an operation is core, repetitive, and clearly meaningful in the domain, including it in the DSL usually makes programs easier to understand. If the operation is generic, rare, or belongs to another system's responsibility, consider keeping it at the integration layer.
 
-Ví dụ, trong DSL mô tả truy vấn dữ liệu, lọc, nhóm và kết hợp bảng là các thao tác cốt lõi. Gửi email thông báo sau khi truy vấn hoàn tất có thể thuộc ứng dụng sử dụng DSL. Ứng dụng có thể nhận kết quả truy vấn rồi gọi thư viện gửi email, thay vì mở rộng DSL truy vấn thành một ngôn ngữ tự động hóa mọi tác vụ.
+For instance, in a data query DSL, filtering, grouping, and joining tables are core operations. Sending notification emails after a query completes may belong to the application using the DSL. The application can receive query results and call an email library, rather than expanding the query DSL into a language that automates every task.
 
-## 5. Hệ quả khi ranh giới quá hẹp hoặc quá rộng
+## 5. Consequences of Boundaries Being Too Narrow or Too Broad
 
-**Ranh giới quá hẹp** khiến DSL thiếu những thao tác phổ biến của miền. Người dùng phải thường xuyên chuyển sang mã của ngôn ngữ chủ, tự xử lý các chi tiết mà DSL đáng lẽ có thể che giấu, hoặc tạo nhiều phần mở rộng nhỏ và không nhất quán. Khi đó, lợi ích về khả năng đọc và năng suất giảm đi.
+**Boundaries too narrow** leave the DSL lacking common domain operations. Users must constantly switch to host language code, manually handle details the DSL could have hidden, or build many small, inconsistent extensions. As a result, readability and productivity gains diminish.
 
-**Ranh giới quá rộng** khiến DSL tích lũy nhiều tính năng ít liên quan, có nhiều cách làm cùng một việc và khó duy trì quy tắc nhất quán. Người dùng phải học một hệ thống phức tạp trong khi các khái niệm miền không còn nổi bật. Nếu DSL bắt đầu cần biến, vòng lặp, hàm tổng quát, quản lý bộ nhớ và hàng loạt cấu trúc không gắn với miền, nhóm thiết kế nên xem xét liệu một GPL hoặc một DSL nhúng có phù hợp hơn.
+**Boundaries too broad** cause the DSL to accumulate loosely related features, offer multiple ways to do the same thing, and struggle to maintain consistent rules. Users must learn a complex system while domain concepts no longer stand out. If a DSL begins needing variables, loops, general-purpose functions, memory management, and numerous constructs untied to the domain, the design team should examine whether a GPL or an embedded DSL is more suitable.
 
-Một số DSL cung cấp lối thoát (escape hatch) để gọi mã của ngôn ngữ chủ khi gặp trường hợp đặc biệt. Đây là cách cân bằng hữu ích nếu giao diện được kiểm soát rõ ràng. Tuy nhiên, nếu hầu hết công việc đều phải dùng lối thoát, đó có thể là dấu hiệu phạm vi DSL đang được xác định chưa đúng.
+Some DSLs provide an escape hatch to call host language code for special cases. This is a useful balance when the interface is clearly controlled. However, if most work requires using the escape hatch, that may indicate the DSL scope was not properly defined.
 
-## 6. Ví dụ: ranh giới của DSL triển khai dịch vụ
+## 6. Example: Boundaries of a Service Deployment DSL
 
-Giả sử một nhóm xây dựng DSL để mô tả cách triển khai các dịch vụ của một ứng dụng. Một mô tả đơn giản có thể như sau:
+Suppose a team builds a DSL to describe how an application's services are deployed. A simple description might look like this:
 
 ```text
 application "shop" {
@@ -103,25 +103,25 @@ application "shop" {
 }
 ```
 
-Các khái niệm `application`, `service`, `image`, `replicas` và `port` thuộc miền triển khai. DSL có thể kiểm tra tên dịch vụ, định dạng ảnh, số bản sao và tính hợp lệ của cổng. Bộ thực thi có thể chuyển mô tả này thành cấu hình mà nền tảng triển khai hiểu được.
+The concepts `application`, `service`, `image`, `replicas`, and `port` belong to the deployment domain. The DSL can validate service names, image formats, replica counts, and port validity. The execution engine can translate this description into configuration understood by the deployment platform.
 
-Trong phạm vi đó, một số yêu cầu có thể được xem là phù hợp:
+Within that scope, certain requirements can be considered appropriate:
 
-- Khai báo tài nguyên và số bản sao của dịch vụ.
-- Xác định cổng, biến cấu hình và kiểm tra sức khỏe.
-- Khai báo quan hệ phụ thuộc giữa các dịch vụ.
-- Kiểm tra các quy tắc triển khai trước khi áp dụng.
+- Declaring service resources and replica counts.
+- Defining ports, configuration variables, and health checks.
+- Declaring dependency relationships among services.
+- Validating deployment rules prior to applying changes.
 
-Những việc như chỉnh sửa mã nguồn ứng dụng, quản lý tài khoản nhân sự hoặc viết thuật toán xử lý ảnh không phải trách nhiệm trực tiếp của DSL này. Chúng có thể được thực hiện bởi công cụ khác và kết nối với quy trình triển khai thông qua giao diện đã xác định.
+Tasks such as editing application source code, managing HR accounts, or writing image-processing algorithms are not direct responsibilities of this DSL. They can be handled by other tools and connected to the deployment pipeline through a defined interface.
 
-Ví dụ cũng cho thấy cú pháp chỉ là một phần của ranh giới. Hai mô tả có cùng cấu trúc vẫn có thể khác nhau về tính hợp lệ nếu một mô tả tham chiếu đến dịch vụ không tồn tại hoặc đặt số bản sao ngoài giới hạn mà nền tảng cho phép. Bộ kiểm tra ngữ nghĩa và bộ thực thi cần áp dụng cùng một mô hình miền để tránh kết quả không nhất quán.
+The example also shows that syntax is only one part of the boundary. Two descriptions with identical structure can still differ in validity if one references a nonexistent service or sets a replica count outside platform-allowed limits. The semantic checker and the execution engine must enforce the same domain model to avoid inconsistent results.
 
-## 7. Duy trì ranh giới khi DSL phát triển
+## 7. Maintaining Boundaries as the DSL Evolves
 
-Miền vấn đề có thể thay đổi theo thời gian. Khi có yêu cầu mới, nhóm phát triển nên xem xét nó có thuộc trách nhiệm cốt lõi của DSL hay không, sau đó đánh giá ảnh hưởng đến cú pháp, ngữ nghĩa, runtime và giao diện tích hợp.
+The problem domain can change over time. When a new requirement arrives, the development team should evaluate whether it belongs to the DSL's core responsibility, then assess impacts on syntax, semantics, runtime, and integration interfaces.
 
-Một thay đổi mở rộng ranh giới có thể làm chương trình cũ mất tính hợp lệ hoặc thay đổi ý nghĩa. Vì vậy, cần cân nhắc khả năng tương thích, phiên bản ngôn ngữ, thông báo lỗi và cách chuyển đổi cấu hình cũ. Tài liệu DSL nên nêu rõ các khái niệm được hỗ trợ, giới hạn đã biết và cách kết nối với công cụ bên ngoài.
+A change that expands boundaries can invalidate old programs or alter their meaning. Therefore, compatibility, language versioning, error messages, and migration paths for legacy configurations must be considered. DSL documentation should clearly state supported concepts, known limits, and how to connect with external tools.
 
-Có thể mở rộng DSL qua các module hoặc plugin khi nhiều nhóm cần thêm khái niệm chuyên biệt. Mỗi phần mở rộng cần có phạm vi và hợp đồng rõ ràng để không làm mờ ý nghĩa của ngôn ngữ lõi. Những phần mở rộng không liên quan nên được giữ độc lập thay vì đưa tất cả vào một bộ cú pháp chung.
+A DSL can be extended via modules or plugins when multiple teams need specialized concepts. Each extension needs a clear scope and contract so it does not blur the core language's meaning. Unrelated extensions should be kept independent rather than putting everything into a single shared syntax.
 
-Khi thiết kế hoặc đánh giá một DSL, hãy bắt đầu từ công việc thực tế của người dùng, xác định các khái niệm và quy tắc cốt lõi, rồi quyết định nơi DSL dừng lại và nơi ngôn ngữ chủ hoặc hệ thống bên ngoài tiếp tục. Một ranh giới tốt giúp người dùng diễn đạt đúng công việc trong miền bằng ít chi tiết không cần thiết, đồng thời giữ cho hành vi của chương trình rõ ràng và có thể dự đoán.
+When designing or evaluating a DSL, start from users' actual work, identify core concepts and rules, and decide where the DSL stops and where the host language or external systems take over. A well-drawn boundary helps users express domain work accurately with minimal unnecessary detail, while keeping program behavior clear and predictable.

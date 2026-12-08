@@ -1,40 +1,40 @@
-# Trình bày và kiểm chứng đồ thị thực tế sau khi thay đổi lắp ghép
+# Presenting and Verifying the Actual Graph After Wiring Changes
 
-Khi thay đổi mã tại **composition root**, chẳng hạn truyền một repository dùng chung thành hai repository riêng hoặc thay một adapter hạ tầng bằng fake, mã nghiệp vụ có thể **không thay đổi và vẫn biên dịch thành công**. Tuy nhiên, **đồ thị đối tượng thực tế lúc chạy** có thể thay đổi đáng kể: số instance khác đi, những cạnh tham chiếu trỏ tới đối tượng khác, trạng thái không còn được chia sẻ, hoặc một dependency tồn tại lâu hơn phạm vi hợp lệ của nó.
+When modifying code at the **composition root**—such as changing one shared repository into two separate repositories or swapping an infrastructure adapter for a fake—business code may **stay untouched and still compile cleanly**. However, the **actual runtime object graph** can change dramatically: the number of instances changes, reference edges point to different objects, state is no longer shared, or a dependency outlives its valid scope.
 
-Do đó, trong học phần **Dependency Injection (DI)** và **Inversion of Control (IoC)**, ta cần biết cách **trình bày đồ thị sau khi lắp ghép** và **kiểm chứng rằng đồ thị thực tế đúng với thiết kế mong muốn**. Đây là bước bổ sung quan trọng cho constructor injection và composition root: ta không chỉ viết `new` và truyền tham số đúng kiểu, mà còn xác minh **instance nào thực sự được truyền cho consumer nào**.
+Therefore, in **Dependency Injection (DI)** and **Inversion of Control (IoC)**, we need to know how to **present the graph after wiring** and **verify that the actual graph matches the intended design**. This is an essential complement to constructor injection and the composition root: we do not merely write `new` and pass arguments of the right types, we also verify **which instance is actually passed to which consumer**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Biểu diễn các **nút đối tượng** và **cạnh tham chiếu** của một cấu hình Java đang chạy.
-- So sánh **trước/sau** khi thay đổi composition root, bao gồm số lượng instance và quan hệ dùng chung.
-- Dùng `==` và phép thử hành vi để xác minh một dependency được dùng chung hay được tạo riêng.
-- Kiểm tra các bất biến về wiring, scope, ownership và vòng đời bằng **Java thuần**, chưa cần DI container.
-- Phân biệt bằng chứng thu được từ chương trình chạy với sơ đồ dự kiến được vẽ từ mã nguồn.
+- Represent the **object nodes** and **reference edges** of a running Java configuration.
+- Compare **before and after** a composition root change, including instance counts and sharing relationships.
+- Use `==` and behavioral tests to verify whether a dependency is shared or instantiated separately.
+- Verify wiring, scope, ownership, and lifecycle invariants in **plain Java**, without needing a DI container.
+- Distinguish evidence gathered from a running program from an intended diagram drawn from source code.
 
-## 1. Đồ thị kiểu khác đồ thị đối tượng thực tế
+## 1. Type Graphs Differ from Actual Object Graphs
 
-Xét một ứng dụng quản lý đơn hàng có hai chức năng:
+Consider an order-management application with two features:
 
-- `OrderService` ghi đơn hàng qua `OrderRepository`.
-- `ReportService` thống kê số đơn hàng qua **cùng hợp đồng** `OrderRepository`.
+- `OrderService` records orders via `OrderRepository`.
+- `ReportService` counts orders via the **same `OrderRepository` contract**.
 
-Trong mã nguồn, cả hai service đều khai báo phụ thuộc vào **kiểu** `OrderRepository`. Nếu đổi cách tạo object, quan hệ giữa các kiểu có thể giữ nguyên:
+In source code, both services declare a dependency on the **type** `OrderRepository`. If object creation changes, the type relationships can stay identical:
 
 ```mermaid
 flowchart LR
-    Order["OrderService (kiểu)"]
-    Report["ReportService (kiểu)"]
+    Order["OrderService (type)"]
+    Report["ReportService (type)"]
     Port["OrderRepository (interface)"]
     Memory["MemoryOrderRepository (implementation)"]
-    Order -->|"tham số constructor"| Port
-    Report -->|"tham số constructor"| Port
+    Order -->|"constructor parameter"| Port
+    Report -->|"constructor parameter"| Port
     Memory -.->|"implements"| Port
 ```
 
-Nhưng khi chạy, cùng sơ đồ kiểu trên có thể sinh ra nhiều **đồ thị instance**.
+At runtime, however, the exact same type diagram can yield multiple **instance graphs**.
 
-**Cấu hình A — hai service dùng chung một repository:**
+**Configuration A — both services share one repository:**
 
 ```mermaid
 flowchart TB
@@ -48,7 +48,7 @@ flowchart TB
     Reports -->|"repository"| Repo
 ```
 
-**Cấu hình B — mỗi service nhận repository riêng:**
+**Configuration B — each service receives its own repository:**
 
 ```mermaid
 flowchart TB
@@ -63,55 +63,55 @@ flowchart TB
     Reports -->|"repository"| ReadRepo
 ```
 
-Các nhãn `#1` và `#2` chỉ **danh tính đối tượng trong từng sơ đồ**, không phải ID do JVM cung cấp và cũng không bảo đảm hai nút `#1` ở hai sơ đồ là cùng đối tượng.
+The labels `#1` and `#2` indicate **object identity within each diagram**, not JVM-supplied IDs, nor do they imply that node `#1` in one diagram is the same object as node `#1` in another.
 
-| Câu hỏi | Cấu hình A | Cấu hình B |
+| Question | Configuration A | Configuration B |
 | --- | --- | --- |
-| Có bao nhiêu instance repository? | 1 | 2 |
-| Hai service cùng dùng một instance? | Có | Không |
-| Một thay đổi trạng thái trong repository của `OrderService` có được `ReportService` quan sát trực tiếp? | Có, nếu hợp đồng và đồng bộ cho phép | Không, trừ khi có cơ chế đồng bộ trạng thái riêng |
-| Kiểu khai báo trong constructor có thay đổi? | Không | Không |
-| Có thể kiểm chứng chỉ bằng việc Java biên dịch thành công? | Không | Không |
+| How many repository instances exist? | 1 | 2 |
+| Do both services use the same instance? | Yes | No |
+| Is a state change in `OrderService`'s repository directly observed by `ReportService`? | Yes, if contract and synchronization allow | No, unless a separate state-sync mechanism exists |
+| Do declared constructor types change? | No | No |
+| Can this be verified solely by Java compiling successfully? | No | No |
 
-Ví dụ hai repository độc lập **không mặc nhiên là thiết kế sai**. Đó có thể là chủ đích, chẳng hạn kiến trúc đọc/ghi riêng có cơ chế đồng bộ. Nhưng nếu cả hai service cần cùng dữ liệu trong bộ nhớ và không có cơ chế đồng bộ, cấu hình B gây sai lệch hành vi dù mọi kiểu Java đều hợp lệ.
+Two independent repositories are **not automatically a flawed design**. That can be intentional, such as a separated read/write architecture with synchronization. Yet if both services need the same in-memory data and no sync mechanism exists, Configuration B produces broken behavior even though every Java type is valid.
 
-### Khái niệm quan trọng
+### Key Concepts
 
-Trong bài này, **đồ thị đối tượng thực tế** là đồ thị được quan sát tại **một thời điểm xác định** của một lần thực thi:
+In this lesson, the **actual object graph** is the graph observed at **a specific point in time** during one execution:
 
-- **Nút:** các instance cụ thể, ví dụ một `OrderService` và hai `MemoryOrderRepository`.
-- **Cạnh:** tham chiếu được giữ hoặc quan hệ phụ thuộc được sử dụng, ví dụ field `repository` của một service.
-- **Gốc quan sát:** các object được composition root tạo và lắp ghép, thường là application/controller/handler.
-- **Nhãn:** tên phục vụ chẩn đoán, không thay thế việc so sánh danh tính thật.
+- **Nodes:** concrete instances, such as one `OrderService` and two `MemoryOrderRepository` instances.
+- **Edges:** retained references or used dependency links, such as a service's `repository` field.
+- **Observation root:** objects created and wired by the composition root, typically application/controller/handler.
+- **Labels:** diagnostic names that do not replace true identity comparisons.
 
-Đồ thị này **không bắt buộc là toàn bộ heap của JVM**. Nó là phần đồ thị phụ thuộc liên quan đến mục tiêu kiểm chứng. Một ứng dụng còn có String, collection, đối tượng tạm, thread, class loader và nhiều object nội bộ khác mà ta không cần vẽ.
+This graph **does not have to be the entire JVM heap**. It is the dependency subgraph relevant to the verification goal. An application also has `String`s, collections, temporary objects, threads, class loaders, and many internal objects that we do not need to draw.
 
-## 2. Đặt giả thuyết trước khi thay đổi wiring
+## 2. State a Hypothesis Before Changing Wiring
 
-Một thay đổi ở composition root nên có **kỳ vọng quan sát được**, không chỉ mô tả “đã sửa một dòng”.
+A change at the composition root should carry **observable expectations**, not just a description like "changed one line."
 
-Ví dụ: muốn tách repository cho ghi và đọc trong môi trường thử nghiệm.
+For example: suppose we want to split write and read repositories in a test environment.
 
-| Tiêu chí | Trước thay đổi | Sau thay đổi | Cần xác minh |
+| Criterion | Before change | After change | What to verify |
 | --- | --- | --- | --- |
-| Dependency của `OrderService` | `repository#1` | `repository#1` | Service ghi đúng instance |
-| Dependency của `ReportService` | `repository#1` | `repository#2` | Service đọc đúng instance |
-| Số repository | 1 | 2 | Không vô tình dùng chung |
-| Quan hệ danh tính | `orderRepo == reportRepo` | `orderRepo != reportRepo` | So sánh `==` lúc chạy |
-| Số đơn quan sát sau một thao tác ghi | 1 | 0 khi hai store bộ nhớ độc lập | Kiểm tra hậu quả về hành vi |
-| Quyền sở hữu | Composition root | Composition root | Phạm vi sống còn hợp lệ |
+| `OrderService` dependency | `repository#1` | `repository#1` | Service writes to the right instance |
+| `ReportService` dependency | `repository#1` | `repository#2` | Service reads from the right instance |
+| Repository count | 1 | 2 | No accidental sharing |
+| Identity relation | `orderRepo == reportRepo` | `orderRepo != reportRepo` | Runtime `==` comparison |
+| Orders observed after one write | 1 | 0 with two independent in-memory stores | Verify behavioral consequence |
+| Ownership | Composition root | Composition root | Lifetime remains valid |
 
-Nếu mục tiêu thực sự của hệ thống là báo cáo đọc được đơn vừa tạo, thì thay đổi thành hai repository bộ nhớ độc lập phải được coi là **một thay đổi có nguy cơ vi phạm bất biến**. Bài học sẽ dùng sự khác biệt này để minh họa cách kiểm chứng.
+If the system's true requirement is for the report to read newly placed orders, switching to two independent in-memory repositories must be treated as **a change that risks violating an invariant**. This lesson uses that difference to illustrate verification.
 
-Một cách viết kỳ vọng có thể kiểm tra được:
+A testable way to state expectations:
 
-> “Ở cấu hình dùng chung, hai field repository phải trỏ cùng instance, và báo cáo phải quan sát đơn hàng vừa tạo. Ở cấu hình tách biệt, hai field phải trỏ hai instance khác nhau; nếu chưa có đồng bộ dữ liệu, báo cáo không nhìn thấy đơn hàng mới.”
+> "In the shared configuration, both repository fields must point to the same instance, and the report must observe the newly created order. In the split configuration, the two fields must point to different instances; without data synchronization, the report does not see the new order."
 
-Với một yêu cầu production, ta thường cần giữ bất biến nghiệp vụ (ví dụ báo cáo thấy dữ liệu đúng) và bổ sung cơ chế đồng bộ nếu chủ đích tách dependency. Cần tách **kỳ vọng cấu trúc** khỏi **kỳ vọng hành vi**.
+For a production requirement, we usually preserve the business invariant (e.g., report sees accurate data) and add a synchronization mechanism if intentionally splitting the dependency. Separate **structural expectations** from **behavioral expectations**.
 
-## 3. Ví dụ Java thuần: tạo hai đồ thị và quan sát cạnh thực tế
+## 3. Plain Java Example: Building Two Graphs and Observing Actual Edges
 
-Tạo file `ObjectGraphDemo.java`. Mọi lớp được đặt lồng trong một file để chạy đơn giản. `GraphInspector` truy cập các field của lớp lồng nhau trong ví dụ nhằm đọc **tham chiếu thực tế** mà không cần reflection hay DI container.
+Create `ObjectGraphDemo.java`. All classes are nested in one file for easy execution. `GraphInspector` accesses fields of nested classes in the example to read **actual references** without needing reflection or a DI container.
 
 ```java
 import java.util.ArrayList;
@@ -186,8 +186,8 @@ public class ObjectGraphDemo {
         }
     }
 
-    // Handle do composition root giữ để có thể xác minh wiring.
-    // Đây là công cụ quan sát của ví dụ, không phải dependency của nghiệp vụ.
+    // Handle retained by the composition root so wiring can be verified.
+    // This is an observation tool for the example, not a business dependency.
     static final class Assembly {
         final Application application;
         final OrderService orderService;
@@ -208,7 +208,7 @@ public class ObjectGraphDemo {
         }
     }
 
-    // COMPOSITION ROOT: thay đổi đúng một quyết định chia sẻ instance.
+    // COMPOSITION ROOT: toggles a single instance-sharing decision.
     static Assembly assemble(boolean sharedRepository) {
         MemoryOrderRepository writeStore = new MemoryOrderRepository();
 
@@ -224,8 +224,8 @@ public class ObjectGraphDemo {
                 application, orders, reports, writeStore, readStore);
     }
 
-    // Gán nhãn theo danh tính đối tượng để trình bày snapshot.
-    // IdentityHashMap phân biệt instance bằng identity, không bằng equals().
+    // Labels nodes by object identity to present a snapshot.
+    // IdentityHashMap distinguishes instances by identity, not equals().
     static final class GraphInspector {
         private final IdentityHashMap<Object, String> labels =
                 new IdentityHashMap<>();
@@ -254,7 +254,7 @@ public class ObjectGraphDemo {
         void print(Assembly graph) {
             Application app = graph.application;
 
-            // Đọc field đang giữ tham chiếu, không suy từ kiểu constructor.
+            // Read actual held field references, rather than inferring from constructor types.
             edge(app, "orders", app.orders);
             edge(app, "reports", app.reports);
             edge(app.orders, "repository", app.orders.repository);
@@ -267,7 +267,7 @@ public class ObjectGraphDemo {
 
     static void verify(Assembly graph, boolean expectedShared,
                        int expectedCount) {
-        // Kiểm tra các cạnh thật có khớp đối tượng đã lắp ghép không.
+        // Verify actual edges match the wired objects.
         if (graph.application.orders != graph.orderService
                 || graph.application.reports != graph.reportService
                 || graph.orderService.repository != graph.writeStore
@@ -306,14 +306,14 @@ public class ObjectGraphDemo {
 }
 ```
 
-Ví dụ chạy bằng **JDK 11 trở lên**, không cần thêm thư viện:
+The example runs on **JDK 11 or later**, with no extra libraries:
 
 ```bash
 javac ObjectGraphDemo.java
 java ObjectGraphDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 == SHARED ==
@@ -332,9 +332,9 @@ Shared repository: false
 After place, report sees: 0
 ```
 
-### 3.1. Vì sao đây là quan sát đồ thị thực tế?
+### 3.1. Why Is This Observing the Actual Graph?
 
-`GraphInspector` đọc trực tiếp các field:
+`GraphInspector` reads the fields directly:
 
 ```java
 app.orders
@@ -343,100 +343,100 @@ app.orders.repository
 app.reports.repository
 ```
 
-Những biểu thức này lấy **đối tượng thật** đang được tham chiếu sau khi composition root đã hoàn tất việc lắp ghép. `GraphInspector` không tạo giả một danh sách cạnh bằng cách đọc tên interface hay đoán ý nghĩa từ cấu hình.
+These expressions retrieve the **real objects** referenced after the composition root finishes wiring. `GraphInspector` does not fabricate an edge list by reading interface names or guessing meaning from configuration.
 
-Phương thức `label` dùng `IdentityHashMap<Object, String>` để bảo đảm **hai object bằng nhau theo `equals()` vẫn được ghi thành hai nút nếu không cùng instance**. Các nhãn `#1`, `#2` được gán khi quan sát và chỉ có ý nghĩa **trong snapshot đang in**.
+The `label` method uses `IdentityHashMap<Object, String>` to ensure **two objects equal under `equals()` are still labeled as two distinct nodes if they are not the same instance**. Labels `#1`, `#2` are assigned during inspection and are meaningful **only within the printed snapshot**.
 
-Trong `verify`, phép `==` xác nhận **chính xác danh tính tham chiếu**. Dùng `Objects.equals(a, b)` ở đây có thể sai mục tiêu, vì `equals` có thể được định nghĩa theo nội dung. Ví dụ hai repository khác nhau cùng rỗng có thể được xem là bằng nhau nếu một implementation override `equals` theo dữ liệu, nhưng chúng vẫn không phải cùng instance.
+In `verify`, `==` confirms **exact reference identity**. Using `Objects.equals(a, b)` here could miss the point, because `equals` can be defined by content. For example, two different empty repositories could be considered equal if an implementation overrides `equals` by data, yet they are still not the same instance.
 
-### 3.2. Vì sao phải có thêm phép thử hành vi?
+### 3.2. Why Must Behavioral Verification Also Be Included?
 
-Kiểm tra `orderService.repository == reportService.repository` xác minh **cấu trúc**. Nhưng nó chưa chứng minh toàn bộ hành vi của hệ thống sau thay đổi. `verify` còn gọi:
+Checking `orderService.repository == reportService.repository` verifies **structure**. Yet it does not prove the full system behavior after the change. `verify` also calls:
 
 ```java
 graph.application.place("O-001");
 int observed = graph.application.reportCount();
 ```
 
-Với repository bộ nhớ:
+With the in-memory repositories:
 
-- **SHARED:** service ghi một đơn vào repository duy nhất; service báo cáo đọc cùng instance và thấy `1`.
-- **SPLIT:** service ghi vào `writeStore`; service báo cáo đọc `readStore` khác nên thấy `0`.
+- **SHARED:** the service writes an order to the single repository; the reporting service reads the same instance and sees `1`.
+- **SPLIT:** the service writes to `writeStore`; the reporting service reads the other `readStore` and sees `0`.
 
-Sự khác nhau về kết quả là **bằng chứng hành vi** cho hậu quả của thay đổi wiring. Nếu yêu cầu hệ thống vẫn đòi báo cáo thấy đơn vừa tạo, cấu hình SPLIT cần bổ sung giải pháp dữ liệu phù hợp; không nên coi `0` là kết quả production hợp lệ chỉ vì nó khớp với cách viết code thử nghiệm.
+The difference in outcomes provides **behavioral evidence** of the wiring change's consequences. If system requirements still demand that the report see newly created orders, the SPLIT configuration needs an appropriate data solution; do not treat `0` as a valid production outcome merely because it matches how the test code was written.
 
-## 4. Cách xây dựng một báo cáo đồ thị trước/sau
+## 4. How to Build a Before/After Graph Report
 
-Một báo cáo thay đổi wiring hữu ích nên mô tả **điểm quan sát**, **cấu hình đầu vào**, **những đối tượng và cạnh liên quan**, cùng **kết quả kiểm chứng**.
+A useful wiring-change report should document the **observation point**, **input configuration**, **relevant objects and edges**, and **verification results**.
 
-Mẫu cho bài học:
+Template for this lesson:
 
-| Thuộc tính | Snapshot trước | Snapshot sau |
+| Attribute | Before snapshot | After snapshot |
 | --- | --- | --- |
-| Thời điểm | Ngay sau `assemble(true)` | Ngay sau `assemble(false)` |
-| Root quan sát | `Application#1` | `Application#1` mới của lần dựng khác |
-| `Application.orders` | `OrderService#1` | `OrderService#1` mới |
-| `Application.reports` | `ReportService#1` | `ReportService#1` mới |
+| Observation time | Right after `assemble(true)` | Right after `assemble(false)` |
+| Observed root | `Application#1` | New `Application#1` from another build |
+| `Application.orders` | `OrderService#1` | New `OrderService#1` |
+| `Application.reports` | `ReportService#1` | New `ReportService#1` |
 | `OrderService.repository` | `MemoryOrderRepository#1` | `MemoryOrderRepository#1` |
 | `ReportService.repository` | `MemoryOrderRepository#1` | `MemoryOrderRepository#2` |
-| Bất biến identity | Hai service dùng chung: đúng | Hai service dùng chung: sai |
-| Hành vi sau một lệnh ghi | Báo cáo thấy 1 | Báo cáo thấy 0 |
+| Identity invariant | Two services share: true | Two services share: false |
+| Behavior after one write | Report sees 1 | Report sees 0 |
 
-**Cảnh báo về cách đọc nhãn:** tên `Application#1` được gán mới khi mỗi `GraphInspector` khởi tạo. Hai snapshot không cùng dùng một object Application. Nếu cần so sánh **danh tính xuyên nhiều snapshot của cùng một tiến trình**, hãy giữ một bộ đăng ký nhãn identity dùng chung giữa các lần quan sát hoặc lưu lại chính tham chiếu cần so sánh. Không dựa vào các con số `#1` độc lập để kết luận object đã được tái sử dụng.
+**Warning about reading labels:** `Application#1` is assigned fresh each time a `GraphInspector` is instantiated. The two snapshots do not share the same `Application` object. If you need to compare **identity across multiple snapshots within the same process**, maintain a shared identity-label registry across inspections or retain the actual references being compared. Never rely on independent `#1` numbers to conclude an object was reused.
 
-Một thay đổi lắp ghép cũng có thể là **đổi implementation** mà không đổi số instance:
+A wiring change can also mean **swapping an implementation** without changing instance counts:
 
 ```java
-// Cùng port, khác adapter được chọn tại composition root:
+// Same port, different adapter selected at the composition root:
 OrderRepository repository = new MemoryOrderRepository();
-// Hoặc: OrderRepository repository = new JdbcOrderRepository(dataSource);
+// Or: OrderRepository repository = new JdbcOrderRepository(dataSource);
 OrderService service = new OrderService(repository);
 ```
 
-`JdbcOrderRepository` và `dataSource` ở đoạn này là thành phần minh họa, chưa được khai báo trong file chạy độc lập. Khi đổi implementation, báo cáo cần thể hiện kiểu chạy thật, cấu hình cần thiết, quyền sở hữu tài nguyên và các hợp đồng hành vi được giữ nguyên. Trong Java thuần, `repository.getClass().getName()` cho biết lớp runtime của instance, nhưng **tên lớp đúng không đủ để chứng minh instance và hành vi đúng**.
+`JdbcOrderRepository` and `dataSource` in this snippet are illustrative components not declared in the standalone runnable file. When swapping implementations, the report must show the actual runtime type, required configuration, resource ownership, and preserved behavioral contracts. In plain Java, `repository.getClass().getName()` reveals the instance's runtime class, though **the right class name alone does not prove the right instance and behavior**.
 
-## 5. Kiểm chứng bằng bất biến đồ thị
+## 5. Verifying via Graph Invariants
 
-Khi review composition root, trước hết hãy đặt các **bất biến có thể kiểm tra** thay vì chỉ nhìn xem constructor có nhận đúng kiểu hay không.
+When reviewing a composition root, first state **testable invariants** rather than just checking whether constructors accept the right types.
 
-Ví dụ:
+For example:
 
-| Bất biến | Cách kiểm chứng | Lỗi có thể phát hiện |
+| Invariant | How to verify | Bug it can catch |
 | --- | --- | --- |
-| Root giữ đúng service đã tạo | So sánh reference bằng `==` | Vô tình tạo service thứ hai không được sử dụng |
-| Hai consumer phải dùng chung một store | `orders.repository == reports.repository` | Tạo hai repository khi chỉ cần một |
-| Hai consumer phải tách store | `orders.repository != reports.repository` | Vô tình tái sử dụng instance hoặc scope sai |
-| Mỗi dependency bắt buộc được cấp | `Objects.requireNonNull` tại constructor + bootstrap | Bỏ sót wiring dẫn đến lỗi muộn |
-| Service gọi đúng dependency | Fake ghi nhận lời gọi và tham số | Có đúng tham chiếu nhưng luồng nghiệp vụ không sử dụng như dự kiến |
-| Adapter có thể phục vụ đúng hợp đồng | Contract test/integration test | Fake đúng nhưng adapter thật dịch sai dữ liệu hoặc lỗi |
-| Resource được đóng đúng một lần bởi owner hợp lệ | Spy/`AutoCloseable` trong thử nghiệm vòng đời | Đóng sớm, quên đóng hoặc đóng lặp |
-| Dependency sống đủ lâu cho mọi consumer | Kiểm tra scope và hoạt động sau từng giai đoạn | Singleton giữ object request-scoped đã hết hiệu lực |
+| Root holds the exact services created | Compare references with `==` | Accidentally creating a second unused service |
+| Two consumers must share one store | `orders.repository == reports.repository` | Creating two repositories when only one is needed |
+| Two consumers must have separate stores | `orders.repository != reports.repository` | Accidental instance reuse or wrong scope |
+| Every required dependency is supplied | `Objects.requireNonNull` in constructors + bootstrap | Omitted wiring causing delayed errors |
+| Service calls the right dependency | Fake recording calls and arguments | Right reference wired, yet business flow does not use it as expected |
+| Adapter fulfills the contract | Contract test / integration test | Fakes pass, yet real adapter mis-translates data or fails |
+| Resource closed once by rightful owner | Spy / `AutoCloseable` in lifecycle test | Premature close, forgotten close, or double close |
+| Dependency outlives all consumers | Check scope and behavior across phases | Singleton holding an expired request-scoped object |
 
-Một sơ đồ có thể **đúng về số lượng nút** nhưng vẫn sai: hai đối tượng repository khác nhau bị truyền cho **nhầm consumer**, hoặc một notifier giả được cấp cho đường đi production. Vì vậy, kiểm tra cả **đích của cạnh**, **vai trò của instance** và **hành vi**.
+A diagram can have **the right node count** and still be wrong: two distinct repository objects passed to **the wrong consumers**, or a fake notifier wired into the production path. Therefore, verify **edge targets**, **instance roles**, and **behavior**.
 
-### 5.1. Những gì `==` xác minh được
+### 5.1. What `==` Verifies
 
-Trong Java, với các biểu thức tham chiếu `a` và `b`:
+In Java, for reference expressions `a` and `b`:
 
-- `a == b` là `true` nếu cả hai cùng tham chiếu một object, hoặc đều là `null`.
-- `a == b` là `false` nếu chúng tham chiếu hai object khác nhau.
-- `a.equals(b)`, nếu có, hỏi về **bằng nhau theo hợp đồng equality** của kiểu; không nhất thiết là cùng instance.
-- `System.identityHashCode(a)` chỉ tạo mã băm dựa trên identity, **không bảo đảm duy nhất**; không nên dùng một mình để khẳng định hai object là một.
+- `a == b` is `true` if both reference the same object, or both are `null`.
+- `a == b` is `false` if they reference two distinct objects.
+- `a.equals(b)`, if present, asks about **equality per the type's equality contract**; it does not necessarily mean the same instance.
+- `System.identityHashCode(a)` only produces an identity-based hash code, **not guaranteed unique**; do not rely on it alone to prove two objects are identical.
 
-Với các dependency bắt buộc đã kiểm tra khác `null`, `==` là phép đo rõ nhất cho **chia sẻ instance**. Với một log hoặc công cụ tracing không thể giữ reference, có thể dùng nhãn identity đã đăng ký như `GraphInspector` thay vì kết luận chỉ từ hash code.
+For non-`null` required dependencies, `==` is the clearest test for **instance sharing**. For logs or tracing tools that cannot retain references, use registered identity labels like `GraphInspector` rather than drawing conclusions from hash codes alone.
 
-### 5.2. Không để bộ kiểm chứng làm thay đổi hành vi
+### 5.2. Do Not Let the Verifier Mutate Behavior
 
-Một công cụ kiểm chứng đồ thị nên ưu tiên **đọc** tham chiếu tại thời điểm ổn định. Nó không nên gọi `save`, `close` hoặc mở kết nối chỉ để vẽ sơ đồ. Trong ví dụ:
+A graph inspection tool should prioritize **reading** references at a stable point. It should not invoke `save`, `close`, or open connections merely to draw a diagram. In our example:
 
-- `GraphInspector.print` chỉ đọc cấu trúc.
-- `verify` **chủ động thay đổi trạng thái** để kiểm tra hành vi, vì đây là bước kiểm thử riêng biệt.
+- `GraphInspector.print` only reads structure.
+- `verify` **intentionally mutates state** to test behavior, as a separate verification step.
 
-Tách hai bước giúp báo cáo thể hiện rõ bằng chứng nào là **cấu trúc lúc quan sát** và bằng chứng nào là **kết quả của tác động kiểm thử**. Với hạ tầng thật, các phép thử có tác dụng phụ nên chạy trong môi trường test hoặc dùng fake, transaction rollback hay dữ liệu dùng một lần theo chính sách hệ thống.
+Separating these two steps lets reports distinguish **structural evidence at observation time** from **results of test actions**. With real infrastructure, side-effecting checks should run in test environments or use fakes, transaction rollbacks, or disposable data per system policy.
 
-## 6. Kiểm thử một thay đổi wiring mà không cần container
+## 6. Testing a Wiring Change Without a Container
 
-Ta có thể viết test trong Java thuần để đảm bảo cấu hình production vẫn dùng chung repository như yêu cầu. Tạo file `ObjectGraphTest.java` cùng thư mục:
+We can write a plain Java test ensuring the production configuration still shares the repository as required. Create `ObjectGraphTest.java` in the same directory:
 
 ```java
 public class ObjectGraphTest {
@@ -445,16 +445,16 @@ public class ObjectGraphTest {
         ObjectGraphDemo.Assembly graph =
                 ObjectGraphDemo.assemble(true);
 
-        // Root phải cấp cùng instance cho hai đường ghi và đọc.
+        // Root must supply the same instance to both write and read paths.
         if (graph.writeStore != graph.readStore) {
             throw new AssertionError("Expected shared repository");
         }
 
-        // Helper trong ObjectGraphDemo đọc các field private thực tế,
-        // kiểm chứng wiring và tạo một đơn hàng qua Application.
+        // Helper in ObjectGraphDemo reads actual private fields,
+        // verifies wiring, and places one order via Application.
         ObjectGraphDemo.verify(graph, true, 1);
 
-        // Bất biến hành vi: ghi rồi đọc qua các service phải nhất quán.
+        // Behavioral invariant: writing then reading across services must stay consistent.
         graph.application.place("TEST-2");
         if (graph.application.reportCount() != 2) {
             throw new AssertionError("Report did not observe both orders");
@@ -465,90 +465,90 @@ public class ObjectGraphTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ObjectGraphDemo.java ObjectGraphTest.java
 java ObjectGraphTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 After place, report sees: 1
 PASS
 ```
 
-Đây là test đặc biệt dành cho **wiring**: nó kiểm tra một thuộc tính **của đồ thị instance**, cộng với hành vi có thể quan sát được ở ranh giới ứng dụng.
+This is a dedicated **wiring test**: it checks a property **of the instance graph**, plus observable behavior at the application boundary.
 
-Hãy thử thay `assemble(true)` thành `assemble(false)` trong test. Điều kiện chia sẻ repository sẽ thất bại. Ngay cả khi tạm bỏ các kiểm tra identity (bao gồm phần tương ứng trong `verify`), phép thử đếm số lượng vẫn phát hiện báo cáo không nhìn thấy đơn hàng đã ghi. Hai phép đo bổ sung cho nhau: cấu trúc cho biết **nguyên nhân về wiring**, còn hành vi cho biết **hậu quả**.
+Try changing `assemble(true)` to `assemble(false)` in the test. The shared-repository check will fail. Even if you temporarily remove the identity checks (including the corresponding check in `verify`), the count check still catches that the report does not see the written order. The two checks complement each other: structure reveals the **wiring cause**, while behavior reveals the **consequence**.
 
-Trong dự án thực, không nên mở rộng API public của business service chỉ để test truy cập vào field private. Đoạn ví dụ dùng các lớp lồng nhau nên bộ kiểm chứng có thể đọc field. Có thể thay cách quan sát bằng:
+In real projects, do not widen a business service's public API just so tests can read private fields. Our example uses nested classes so the verifier can read fields. Alternatives include:
 
-- Đặt một test nhỏ ở ranh giới bootstrap, giữ các reference ngay tại nơi khởi tạo.
-- Dùng fake/spy ở các port để xác nhận instance nào nhận lời gọi.
-- Truy xuất thông tin cấu hình/scope bằng API chẩn đoán của container khi đã sử dụng container.
-- Chỉ dùng reflection cho công cụ kiểm tra đặc thù và cân nhắc giới hạn truy cập module, bảo mật, chi phí bảo trì.
+- Placing a small test at the bootstrap boundary, keeping references right where they are instantiated.
+- Using fakes/spies at ports to confirm which instance receives calls.
+- Querying configuration/scope details via the container's diagnostic API when using a container.
+- Using reflection only for specialized inspection tools while weighing module access limits, security, and maintenance cost.
 
-Điều cần kiểm tra là **hành vi cùng các bất biến quan trọng**, không nhất thiết phơi toàn bộ nội bộ của service ra ngoài.
+What needs testing is **behavior along with critical invariants**, not necessarily exposing every service's internals.
 
-## 7. Thay adapter: nhận đúng đối tượng chưa đủ để chứng minh hợp đồng
+## 7. Swapping Adapters: Receiving the Right Object Is Not Enough to Prove the Contract
 
-Một thay đổi composition root có thể giữ nguyên cấu trúc chia sẻ nhưng thay implementation của port:
+A composition root change can preserve the sharing structure while swapping a port's implementation:
 
 ```java
-// Minh họa tại composition root:
+// Illustrative code at the composition root:
 OrderRepository repository = createRepository(configuration);
 OrderService orders = new OrderService(repository);
 ReportService reports = new ReportService(repository);
 ```
 
-Trong đoạn này, `configuration` và `createRepository` là thành phần bootstrap minh họa. Kể cả khi cả hai service dùng đúng cùng một reference, ta vẫn cần kiểm chứng:
+Here `configuration` and `createRepository` are illustrative bootstrap elements. Even when both services receive the exact same reference, we still need to verify:
 
-1. **Loại adapter:** lựa chọn theo môi trường có đúng không (fake, in-memory, JDBC, HTTP)?
-2. **Cấu hình:** adapter có kết nối đúng nơi, đúng thông số và dùng đúng dữ liệu không?
-3. **Hợp đồng:** `save` và `count` có giữ cùng ngữ nghĩa khi chuyển implementation không?
-4. **Lỗi:** timeout, ngoại lệ hoặc lỗi truy cập được chuyển thành dạng consumer hiểu, không bị giả thành “không có dữ liệu”?
-5. **Scope/vòng đời:** adapter có tài nguyên cần đóng không và có owner thích hợp không?
-6. **Tính đồng thời:** instance dùng chung có an toàn nếu nhiều request gọi đồng thời không?
+1. **Adapter kind:** is the environment-specific choice right (fake, in-memory, JDBC, HTTP)?
+2. **Configuration:** does the adapter connect to the right target, parameters, and dataset?
+3. **Contract:** do `save` and `count` preserve the same semantics across implementations?
+4. **Errors:** are timeouts, exceptions, or access errors translated into forms consumers understand rather than disguised as "no data"?
+5. **Scope/lifecycle:** does the adapter own closeable resources, and is there an appropriate owner?
+6. **Concurrency:** is the shared instance safe if multiple requests call it concurrently?
 
-**Wiring đúng về danh tính là điều kiện cần cho một số thiết kế, chưa đủ để chứng minh toàn bộ chức năng đúng.** Unit test với fake xác minh logic nghiệp vụ; contract test xác minh adapter tuân thủ port; integration test xác minh kết nối và hành vi thật của hạ tầng.
+**Correct identity wiring is necessary for some designs, yet insufficient to prove full functional correctness.** Unit tests with fakes verify business logic; contract tests verify adapters obey ports; integration tests verify real infrastructure connectivity and behavior.
 
-### Ví dụ về nhầm lẫn cấu hình
+### Configuration Mix-Up Example
 
 ```java
-// Cả hai đều triển khai cùng một interface:
+// Both implement the same interface:
 OrderRepository dev = createInMemoryRepository();
 OrderRepository production = createDatabaseRepository();
 
-// Nếu vô tình dùng dev trong môi trường production:
+// If dev is accidentally used in production:
 OrderService service = new OrderService(dev);
 ```
 
-Đoạn này có thể biên dịch và mọi tham số constructor đều hợp lệ. Một test chỉ kiểm tra `repository != null` sẽ không phát hiện sai cấu hình. Composition root cần ghi nhận cấu hình đã chọn theo cách an toàn (không lộ mật khẩu), có kiểm tra môi trường và bài kiểm thử kết nối/hợp đồng phù hợp.
+This compiles and all constructor arguments are valid. A test checking only `repository != null` will not catch the misconfiguration. The composition root should log the selected configuration safely (without exposing secrets), validate environment settings, and have appropriate connectivity/contract tests.
 
-## 8. Thời điểm quan sát quyết định đồ thị mà ta nhìn thấy
+## 8. Observation Time Determines the Graph You See
 
-Đồ thị đối tượng **có thể thay đổi theo thời gian** ngay cả khi source code không đổi.
+An object graph **can change over time** even when source code never changes.
 
-| Thời điểm | Điều có thể đang xảy ra | Ý nghĩa khi quan sát |
+| Timing | What may be happening | Meaning when observing |
 | --- | --- | --- |
-| Trước bootstrap | Chưa tạo service và adapter | Không thể suy ra đồ thị đầy đủ từ heap |
-| Ngay sau constructor injection | Các field đã có reference | Phù hợp để kiểm tra đồ thị nền của ứng dụng |
-| Khi xử lý request | Tạo repository/session/context ngắn hạn | Có thêm nút chỉ tồn tại trong request |
-| Sau request | Resource được đóng hoặc bỏ tham chiếu | Giữ reference không đồng nghĩa còn được sử dụng hợp lệ |
-| Khi reload cấu hình | Có thể dựng một graph mới hoặc thay một số thành phần | Phải kiểm tra cả graph cũ còn được request sử dụng |
-| Khi shutdown | Đóng resource theo thứ tự, dừng consumer | Bất biến vòng đời quan trọng hơn số nút còn reachable |
+| Before bootstrap | Services and adapters not yet created | Full graph cannot be inferred from the heap |
+| Right after constructor injection | Fields already hold references | Suitable for checking the application's baseline graph |
+| During request handling | Short-lived repositories/sessions/contexts created | Additional nodes exist only within the request |
+| After request | Resources closed or dereferenced | Still holding a reference does not mean it remains valid to use |
+| On config reload | A new graph may be built or some components replaced | Must also check old graphs still in use by requests |
+| On shutdown | Close resources in order, stop consumers | Lifecycle invariants matter more than how many nodes remain reachable |
 
-Ví dụ một singleton application giữ `RequestContext` trong field sẽ trỏ đến object vốn chỉ hợp lệ trong phạm vi request. Sơ đồ tham chiếu vẫn “đẹp” nhưng scope sai. Đây là **captive dependency**: consumer sống dài giữ dependency sống ngắn.
+For example, an application singleton holding a `RequestContext` in a field points to an object valid only within request scope. The reference diagram still looks "clean," yet the scope is wrong. That is a **captive dependency**: a long-lived consumer retaining a short-lived dependency.
 
-Nếu dependency được tạo qua factory trong mỗi thao tác, sơ đồ ngay sau bootstrap **chưa có tất cả các instance tương lai**. Khi ấy, kiểm chứng cần thêm snapshot trong thời điểm xử lý hoặc fake factory ghi nhận số lần tạo và đóng.
+If dependencies are created by a factory per operation, the graph right after bootstrap **does not yet include all future instances**. In that case, verification needs additional snapshots during execution or fake factories counting creations and closes.
 
-### Tham chiếu còn tồn tại không đồng nghĩa tài nguyên còn sử dụng được
+### A Surviving Reference Does Not Mean a Resource Is Still Usable
 
-Một object `AutoCloseable` có thể vẫn được một field tham chiếu sau khi đã gọi `close()`. Vì vậy, kiểm tra `dependency != null` không chứng minh vòng đời đúng.
+An `AutoCloseable` object can still be referenced by a field after `close()` has been called. Thus, checking `dependency != null` does not prove a valid lifecycle.
 
-Nếu muốn xác minh ownership, có thể viết spy `AutoCloseable`:
+To verify ownership, you can write an `AutoCloseable` spy:
 
 ```java
 final class CloseSpy implements AutoCloseable {
@@ -566,90 +566,90 @@ final class CloseSpy implements AutoCloseable {
 
 CloseSpy resource = new CloseSpy();
 try (CloseSpy owned = resource) {
-    // Composition root sở hữu tài nguyên trong phạm vi này.
+    // Composition root owns the resource within this scope.
 }
 if (resource.closeCount() != 1) {
     throw new AssertionError("Wrong close count");
 }
 ```
 
-Đây là ví dụ độc lập về **kiểm tra sự kiện đóng**, không phải đối tượng repository trong `ObjectGraphDemo`. Với resource thực, chỉ đếm `close()` chưa đủ: cần kiểm tra việc đóng diễn ra **sau khi consumer dùng xong**, tránh đóng sớm, kể cả khi ném ngoại lệ. Chủ sở hữu tài nguyên phải được ghi rõ trong thiết kế.
+This is a standalone example of **testing close events**, not the repository object in `ObjectGraphDemo`. With real resources, merely counting `close()` is not enough: you must verify closing happens **after consumers finish using it**, avoiding premature closure even when exceptions are thrown. Resource owners must be explicitly documented in the design.
 
-## 9. Các bẫy khi vẽ và kiểm chứng đồ thị
+## 9. Pitfalls When Drawing and Verifying Graphs
 
-### 9.1. Chỉ vẽ sơ đồ từ mã nguồn
+### 9.1. Drawing Diagrams Solely from Source Code
 
-Đọc `new OrderService(repository)` cho biết một object được truyền vào constructor, nhưng không tự chứng minh object ấy trùng với object truyền cho `ReportService` ở đường chạy khác. Các nhánh cấu hình, factory, cache và điều kiện có thể làm đồ thị khác nhau theo môi trường.
+Reading `new OrderService(repository)` shows an object is passed into a constructor, yet it does not prove that object matches the one passed to `ReportService` along a different execution path. Configuration branches, factories, caches, and conditions can make the graph vary by environment.
 
-**Cách xử lý:** ghi snapshot sau bước wiring và dùng `==` cho các cạnh quan trọng.
+**How to handle:** capture a snapshot after wiring and use `==` for critical edges.
 
-### 9.2. Đếm tên biến thay vì đếm instance
+### 9.2. Counting Variable Names Instead of Instances
 
 ```java
 OrderRepository first = new MemoryOrderRepository();
 OrderRepository second = first;
 ```
 
-Có **hai biến tham chiếu nhưng chỉ một instance repository**. Ngược lại:
+There are **two reference variables yet only one repository instance**. Conversely:
 
 ```java
 OrderRepository first = new MemoryOrderRepository();
 OrderRepository second = new MemoryOrderRepository();
 ```
 
-Có **hai instance** cùng kiểu. Đếm dòng khai báo biến hoặc tên interface không phản ánh chính xác đồ thị lúc chạy.
+There are **two instances** of the same type. Counting variable declarations or interface names does not accurately reflect the runtime graph.
 
-### 9.3. Dùng `equals` để khẳng định object được chia sẻ
+### 9.3. Using `equals` to Claim an Object Is Shared
 
-`equals` có thể định nghĩa bằng nhau theo giá trị. Khi cần biết hai service dùng **chính một dependency**, hãy kiểm tra `==` hoặc dùng `IdentityHashMap` cho công cụ gán nhãn.
+`equals` can define value-based equality. When you need to know whether two services share **the exact same dependency**, check `==` or use `IdentityHashMap` in labeling tools.
 
-### 9.4. Giả định đồ thị luôn cố định
+### 9.4. Assuming the Graph Is Always Static
 
-Factory, lazy initialization, provider, request scope và việc thay cấu hình có thể tạo thêm hoặc thay thế instance. Cần gắn snapshot với thời điểm và đường chạy. Nếu dùng DI container sau này, đôi khi client nhận **proxy** hoặc wrapper thay vì target instance trực tiếp; `==` trên proxy và target chưa chắc đo cùng khái niệm. Khi đó phải phân biệt **identity của dependency được inject** và **identity của đối tượng đích do proxy chuyển tiếp**, rồi kiểm chứng theo hợp đồng container.
+Factories, lazy initialization, providers, request scopes, and config reloads can create additional instances or replace existing ones. Tie every snapshot to a timestamp and execution path. When using a DI container later, clients sometimes receive a **proxy** or wrapper rather than the direct target instance; `==` between a proxy and target may not measure the same thing. In that case, distinguish **identity of the injected dependency** from **identity of the underlying target forwarded by the proxy**, and verify according to the container's contract.
 
-### 9.5. Chỉ so sánh số lượng object
+### 9.5. Comparing Only Object Counts
 
-Hai đồ thị có cùng số nút nhưng vẫn khác hướng cạnh; ví dụ repository A và B bị cấp hoán đổi cho hai consumer. Hãy ghi quan hệ **consumer → field/constructor parameter → target** thay vì chỉ ghi “có 2 repository”.
+Two graphs can have the same number of nodes yet differ in edge targets; for example, repositories A and B swapped between two consumers. Record **consumer → field/constructor parameter → target** rather than merely noting "2 repositories exist."
 
-### 9.6. Test chỉ kiểm tra wiring mà bỏ qua nghiệp vụ
+### 9.6. Testing Only Wiring While Ignoring Business Behavior
 
-Một service có thể nhận đúng repository nhưng không gọi nó, gọi sai thứ tự, hoặc biến lỗi lưu trữ thành thành công giả. Kết hợp kiểm tra **cạnh tham chiếu**, **tương tác qua port** và **kết quả nghiệp vụ**.
+A service can receive the right repository yet never call it, call it in the wrong order, or turn storage failures into fake successes. Combine checks for **reference edges**, **port interactions**, and **business outcomes**.
 
-### 9.7. Xem kết quả test trong bộ nhớ là bằng chứng cho hạ tầng thật
+### 9.7. Treating In-Memory Test Results as Proof for Real Infrastructure
 
-`MemoryOrderRepository` không chứng minh đặc tính transaction, đồng bộ, latency hoặc độ bền của database. Sau khi thay adapter thật, cần test tương thích hợp đồng và tích hợp, nhất là hành vi khi lỗi hoặc chạy đồng thời.
+`MemoryOrderRepository` does not prove database transaction semantics, concurrency, latency, or durability. After swapping in a real adapter, run contract and integration tests, especially for error and concurrency behavior.
 
-## 10. Quy trình kiểm chứng thay đổi composition root
+## 10. Process for Verifying Composition Root Changes
 
-Khi thay một đoạn wiring, có thể dùng quy trình sau:
+When changing a piece of wiring, you can use this workflow:
 
-1. **Ghi mục tiêu thay đổi.** Muốn chia sẻ một instance, tách theo request, đổi adapter, hay đổi scope? Nêu lý do nghiệp vụ và bất biến cần giữ.
-2. **Vẽ đồ thị dự kiến trước/sau.** Ghi nút theo *instance*, cạnh theo tham chiếu, tô rõ những cạnh thay đổi; không đồng nhất interface với object.
-3. **Triển khai tại composition root.** Tập trung lựa chọn implementation và constructor injection; giữ lớp nghiệp vụ không tự tra cứu hay tự tạo dependency hạ tầng.
-4. **Quan sát graph sau bootstrap.** Dùng reference giữ tại root, inspector hoặc khả năng chẩn đoán hợp lệ của container; gắn snapshot với cấu hình và thời điểm.
-5. **Kiểm chứng identity.** Dùng `==` để kiểm tra những cặp phải dùng chung hoặc phải tách, đồng thời kiểm tra đích thực tế của từng cạnh.
-6. **Kiểm chứng hành vi.** Dùng fake/spy hoặc test riêng để xác nhận các service dùng đúng dependency, theo đúng trình tự và kết quả mong đợi.
-7. **Kiểm chứng scope và ownership.** Đảm bảo dependency sống đủ lâu, resource được đóng đúng nơi và không còn consumer dùng sau khi đóng.
-8. **Ghi kết quả trước/sau.** Nêu cấu hình, graph snapshot, bất biến đã xác nhận và những kiểm tra còn cần thực hiện ở adapter/integration test.
+1. **State the change goal.** Sharing an instance, splitting per request, swapping an adapter, or changing scope? Note the business reason and invariants to preserve.
+2. **Draw expected before/after graphs.** Label nodes by *instance*, edges by reference, and highlight changed edges; do not equate interfaces with objects.
+3. **Implement at the composition root.** Keep implementation selection and constructor injection centralized; prevent business classes from looking up or creating infrastructure dependencies themselves.
+4. **Observe the graph after bootstrap.** Use references retained at the root, an inspector, or valid container diagnostics; tag the snapshot with configuration and timestamp.
+5. **Verify identity.** Use `==` on pairs that must be shared or separated, and check the actual target of each edge.
+6. **Verify behavior.** Use fakes/spies or dedicated tests to confirm services use the right dependencies in the right order with expected outcomes.
+7. **Verify scope and ownership.** Ensure dependencies live long enough, resources are closed at the right place, and no consumer uses them after closing.
+8. **Record before/after results.** Document configuration, graph snapshots, verified invariants, and remaining checks needed in adapter/integration tests.
 
-Trong một hệ thống có nhiều cấu hình (development, test, production), hãy kiểm chứng **từng cấu hình có ý nghĩa**, vì cùng code composition root có thể tạo các đồ thị khác nhau dựa trên tham số hoặc profile. Không cần vẽ mọi object của JVM: chỉ cần các dependency, scope và đường chạy có thể làm thay đổi hành vi.
+In a multi-configuration system (development, test, production), verify **each meaningful configuration**, because the same composition root code can produce different graphs depending on arguments or profiles. You do not need to draw every object on the JVM: only the dependencies, scopes, and execution paths that can alter behavior.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Tạo lỗi wiring có chủ đích.** Trong `ObjectGraphDemo`, đổi `readStore = sharedRepository ? writeStore : new MemoryOrderRepository()` thành luôn tạo `new MemoryOrderRepository()`. Chạy `ObjectGraphTest` với `assemble(true)` và xác định bất biến nào thất bại trước. Sau đó dùng `GraphInspector` để chỉ ra cạnh khác mong đợi.
+**Exercise 1 — Create an intentional wiring bug.** In `ObjectGraphDemo`, change `readStore = sharedRepository ? writeStore : new MemoryOrderRepository()` to always construct `new MemoryOrderRepository()`. Run `ObjectGraphTest` with `assemble(true)` and identify which invariant fails first. Then use `GraphInspector` to pinpoint the edge that differs from expectations.
 
-**Bài 2 — Hai biến, một instance.** Thêm biến `OrderRepository alias = writeStore;` tại composition root, rồi truyền `alias` cho `ReportService`. Dự đoán số repository thực tế và giá trị của phép `writeStore == alias`. Xác minh bằng snapshot.
+**Exercise 2 — Two variables, one instance.** Add `OrderRepository alias = writeStore;` at the composition root, then pass `alias` to `ReportService`. Predict the actual number of repositories and the value of `writeStore == alias`. Verify with a snapshot.
 
-**Bài 3 — Hai instance, cùng trạng thái.** Tạo hai repository mới, mỗi repository được ghi cùng một ID. `count()` ở cả hai đều bằng `1`. Điều này có chứng minh rằng hai service dùng chung instance không? **Gợi ý:** không; dữ liệu bằng nhau không đồng nghĩa object identity bằng nhau.
+**Exercise 3 — Two instances, identical state.** Create two new repositories and save the same ID into each. `count()` returns `1` on both. Does that prove the two services share the same instance? **Hint:** no; equal data does not imply equal object identity.
 
-**Bài 4 — Tách repository có chủ đích.** Giữ cấu hình `assemble(false)` và bổ sung cơ chế đồng bộ từ write store sang read store. Ghi hai kỳ vọng riêng: identity là **khác nhau**, nhưng báo cáo cuối cùng phải có dữ liệu phù hợp với hợp đồng đồng bộ. Giải thích vì sao “báo cáo đọc ngay lập tức” có thể phải được thay bằng hợp đồng **nhất quán sau một khoảng thời gian** nếu cơ chế đồng bộ bất đồng bộ.
+**Exercise 4 — Intentionally splitting repositories.** Keep `assemble(false)` and add a synchronization mechanism from the write store to the read store. State two separate expectations: identities are **different**, yet the report must eventually contain data matching the sync contract. Explain why "the report reads immediately" may need to become an **eventual consistency** contract if synchronization is asynchronous.
 
-**Bài 5 — Tài nguyên có vòng đời.** Thay repository bộ nhớ bằng adapter `AutoCloseable` mô phỏng. Sắp xếp ownership tại root, tạo fake đếm số lần `close()` và kiểm tra không service nào đóng adapter trước khi consumer còn lại sử dụng. Giải thích vì sao snapshot reference không đủ để chứng minh tài nguyên còn mở.
+**Exercise 5 — Resources with lifecycles.** Replace the in-memory repository with a simulated `AutoCloseable` adapter. Arrange ownership at the root, build a fake counting `close()` calls, and verify no service closes the adapter while the remaining consumer still uses it. Explain why a reference snapshot alone cannot prove the resource is still open.
 
-**Bài 6 — Báo cáo review.** Từ hai snapshot `SHARED` và `SPLIT` của ví dụ, lập bảng gồm cạnh thay đổi, bất biến identity, kết quả hành vi và rủi ro khi đưa bản SPLIT lên production mà chưa đồng bộ dữ liệu. Đây là dạng bằng chứng ngắn gọn có thể đính kèm khi review một thay đổi wiring.
+**Exercise 6 — Review report.** From the example's `SHARED` and `SPLIT` snapshots, build a table listing changed edges, identity invariants, behavioral results, and the risk of shipping SPLIT to production without data synchronization. This is the concise evidence format you can attach when reviewing a wiring change.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Đồ thị đối tượng thực tế là tập những instance và tham chiếu tại một thời điểm chạy**, có thể khác sơ đồ thiết kế hoặc cấu trúc phụ thuộc giữa các kiểu. Sau khi thay đổi composition root, cần trình bày **graph trước/sau** và kiểm tra **cạnh tham chiếu thật**, không chỉ dựa vào việc mã biên dịch thành công.
+**The actual object graph is the set of instances and references at a runtime point**, which can differ from design diagrams or type-level dependency structures. After changing the composition root, present **before/after graphs** and verify **actual reference edges**, rather than relying solely on successful compilation.
 
-Constructor injection và IoC giúp dịch chuyển việc tạo/lắp ghép ra khỏi mã nghiệp vụ; **composition root** quyết định adapter, số instance, phạm vi chia sẻ và vòng đời. Trong Java thuần, `==`, `IdentityHashMap`, test double và phép thử hành vi đủ để xác minh những bất biến trọng yếu. Khi mở rộng sang DI container, các nguyên tắc này vẫn giữ nguyên; chỉ có cơ chế dựng và quan sát graph có thể thay đổi.
+Constructor injection and IoC move creation/wiring out of business code; the **composition root** decides adapters, instance counts, sharing boundaries, and lifecycles. In plain Java, `==`, `IdentityHashMap`, test doubles, and behavioral tests suffice to verify critical invariants. When scaling to a DI container, these principles remain unchanged; only the mechanism for constructing and observing the graph changes.

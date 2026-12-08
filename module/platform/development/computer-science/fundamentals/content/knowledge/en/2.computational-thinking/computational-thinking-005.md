@@ -1,86 +1,86 @@
-# Mô hình hóa trạng thái và các phép chuyển trạng thái
+# Modeling States and State Transitions
 
-> **Chương:** Tư duy tính toán  
-> **Chủ đề:** Chuyển một quy trình hoặc hệ thống thay đổi theo thời gian thành mô hình có trạng thái, sự kiện, quy tắc chuyển và các điều kiện có thể kiểm tra.
+> **Chapter:** Computational Thinking  
+> **Topic:** Turning a process or system that changes over time into a model with states, events, transition rules, and verifiable conditions.
 
-Một ứng dụng thư viện nhận yêu cầu mượn sách. Khi vừa gửi yêu cầu, người đọc thấy **Chờ duyệt**; sau khi được chấp thuận, yêu cầu thành **Đang mượn**; khi trả sách, nó thành **Đã trả**. Nếu yêu cầu bị hủy trước khi được duyệt, ứng dụng hiển thị **Đã hủy**.
+A library application receives book-borrowing requests. Right after submitting a request, the reader sees **Pending**; once approved, the request becomes **Borrowed**; when the book is returned, it becomes **Returned**. If the request is canceled before approval, the application displays **Canceled**.
 
-Những nhãn này không chỉ để trang trí giao diện. Chúng biểu thị **trạng thái** của một đối tượng tại từng thời điểm và quyết định thao tác nào được phép tiếp theo. Ví dụ, không thể trả một cuốn sách chưa được mượn; một yêu cầu đã hủy cũng không được phê duyệt tùy ý. Mô tả rõ các trạng thái và cách chúng thay đổi giúp người phát triển biến quy tắc nghiệp vụ thành thuật toán, kiểm thử và thiết kế hệ thống đáng tin cậy.
+These labels are not just UI decoration. They represent the **state** of an object at each point in time and govern which operations are allowed next. For example, you cannot return a book that has not been borrowed; a canceled request cannot be arbitrarily approved either. Explicitly describing states and how they change helps developers turn business rules into algorithms, tests, and reliable system designs.
 
-Đó là mục tiêu của **mô hình hóa trạng thái** (*state modeling*) và **phép chuyển trạng thái** (*state transition*), một công cụ quan trọng trong tư duy tính toán, logic, thuật toán, kỹ nghệ phần mềm và các hệ thống có tương tác theo thời gian.
+That is the goal of **state modeling** and **state transitions**, an important tool in computational thinking, logic, algorithms, software engineering, and systems that interact over time.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Xác định trạng thái của một đối tượng hoặc hệ thống ở mức trừu tượng phù hợp với bài toán.
-2. Phân biệt **trạng thái**, **sự kiện**, **điều kiện gác** (*guard*), **hành động** và **phép chuyển trạng thái**.
-3. Biểu diễn các phép chuyển bằng sơ đồ, bảng và hàm chuyển; lập luận về trạng thái hợp lệ, trạng thái không thể tới và quy tắc bất biến.
-4. Thiết kế cách xử lý sự kiện không hợp lệ, trùng lặp, chậm trễ hoặc diễn ra đồng thời.
-5. Chuyển mô hình thành chương trình, kiểm thử và liên hệ với hệ điều hành, mạng, cơ sở dữ liệu.
+1. Identify the state of an object or system at a level of abstraction suited to the problem.
+2. Distinguish **state**, **event**, **guard condition**, **action**, and **state transition**.
+3. Represent transitions using diagrams, tables, and transition functions; reason about valid states, unreachable states, and invariants.
+4. Design how to handle invalid, duplicate, delayed, or concurrent events.
+5. Translate the model into code and tests, and connect it to operating systems, networks, and databases.
 
-## 2. Trạng thái là gì?
+## 2. What Is State?
 
-**Trạng thái** là tập hợp thông tin cần biết về một đối tượng hoặc hệ thống tại một thời điểm để xác định hành vi được phép và cách hệ thống phản ứng với sự kiện tiếp theo, trong phạm vi mô hình đang xét.
+**State** is the set of information needed about an object or system at a given point in time to determine allowed behaviors and how the system responds to the next event, within the scope of the model under consideration.
 
-Hãy xét một phiếu mượn sách có bốn trạng thái:
+Consider a borrow request with four states:
 
-| Trạng thái | Ý nghĩa | Thao tác được phép trong mô hình đơn giản |
+| State | Meaning | Allowed Operations in the Simple Model |
 | --- | --- | --- |
-| `CHO_DUYET` | Người đọc đã gửi yêu cầu; chưa có quyết định. | Phê duyệt, từ chối hoặc hủy yêu cầu. |
-| `DANG_MUON` | Yêu cầu đã được duyệt; người đọc đang mượn sách. | Ghi nhận trả sách. |
-| `DA_TRA` | Sách đã được trả, quy trình mượn kết thúc. | Chỉ xem lịch sử. |
-| `DA_HUY` | Yêu cầu không được thực hiện do bị hủy hoặc từ chối. | Chỉ xem lý do và lịch sử. |
+| `CHO_DUYET` | The reader submitted a request; no decision yet. | Approve, reject, or cancel the request. |
+| `DANG_MUON` | The request was approved; the reader is borrowing the book. | Record book return. |
+| `DA_TRA` | The book has been returned; the borrowing process is complete. | View history only. |
+| `DA_HUY` | The request was not fulfilled due to cancellation or rejection. | View reason and history only. |
 
-Ở ví dụ này, `DA_TRA` và `DA_HUY` là **trạng thái kết thúc**: mô hình không định nghĩa phép chuyển nào từ chúng sang trạng thái khác. Đây là lựa chọn thiết kế của bài toán đang xét, không có nghĩa mọi hệ thống đều phải cấm mở lại yêu cầu.
+In this example, `DA_TRA` and `DA_HUY` are **terminal states**: the model defines no transitions from them to any other state. This is a design choice for the problem at hand; it does not mean every system must forbid reopening requests.
 
-### 2.1. Trạng thái khác dữ liệu và sự kiện như thế nào?
+### 2.1. How does state differ from data and events?
 
-- **Dữ liệu** là những giá trị được lưu, ví dụ `ma_sach = "000127"` hoặc `so_ban_con = 2`.
-- **Trạng thái** là góc nhìn về những giá trị có ảnh hưởng tới hành vi, ví dụ một yêu cầu đang `CHO_DUYET` và kho còn hai bản sách.
-- **Sự kiện** (*event*) là một điều đã xảy ra hoặc được yêu cầu xử lý, ví dụ `PHE_DUYET` hay `TRA_SACH`.
-- **Phép chuyển trạng thái** là kết quả áp dụng một sự kiện, với điều kiện thích hợp, để biến trạng thái trước thành trạng thái sau.
+- **Data** are stored values, such as `ma_sach = "000127"` or `so_ban_con = 2`.
+- **State** is the perspective on those values that affects behavior, such as a request currently in `CHO_DUYET` with two copies available in stock.
+- **Event** is something that has happened or is requested to be processed, such as `PHE_DUYET` or `TRA_SACH`.
+- **State transition** is the result of applying an event, under appropriate conditions, to turn a prior state into a subsequent state.
 
-Sự kiện `TRA_SACH` không đồng nghĩa trạng thái `DA_TRA`. Một yêu cầu trả sách có thể được gửi khi phiếu vẫn `CHO_DUYET`; lúc đó sự kiện không hợp lệ và trạng thái không nên bị đổi.
+The `TRA_SACH` event is not the same as the `DA_TRA` state. A return request might be sent while the record is still `CHO_DUYET`; in that case the event is invalid and the state should not change.
 
-### 2.2. Thế nào là trạng thái “đủ”?
+### 2.2. What counts as “enough” state?
 
-Nếu chỉ muốn quyết định có hiển thị nút **Trả sách** hay không, nhãn `DANG_MUON` có thể là đủ. Nhưng để quyết định **có phê duyệt được yêu cầu mượn hay không**, chỉ biết `CHO_DUYET` là chưa đủ: hệ thống còn phải biết số bản sách còn khả dụng, quyền mượn của người dùng, và có thể cả giới hạn số sách đang mượn.
+If we only want to decide whether to show the **Return book** button, the label `DANG_MUON` may suffice. However, to decide **whether a borrow request can be approved**, knowing `CHO_DUYET` alone is not enough: the system must also know how many copies remain available, whether the user is eligible to borrow, and possibly the limit on currently borrowed books.
 
-Vì vậy trạng thái đầy đủ của mô hình có thể là một bộ giá trị:
+Therefore, the full state of the model may be a tuple of values:
 
 ```text
-trạng_thái_toàn_cục = (
-    trạng_thái_phiếu_mượn,
-    số_bản_còn,
-    điều_kiện_người_mượn,
+global_state = (
+    request_state,
+    available_copies,
+    borrower_eligibility,
     ...
 )
 ```
 
-Mô hình **không cần chứa tất cả chi tiết** của thế giới thực. Nó chỉ cần giữ những thông tin liên quan tới câu hỏi đang giải. Ví dụ, màu bìa sách thường không ảnh hưởng việc phê duyệt; lịch sử nợ sách có thể ảnh hưởng. Đây là **trừu tượng hóa**: giữ lại đặc điểm cần thiết và bỏ qua chi tiết không quyết định hành vi.
+A model **does not need to contain every detail** of the real world. It only needs to keep information relevant to the question being solved. For instance, a book's cover color usually does not affect approval; overdue history may affect it. This is **abstraction**: keeping essential characteristics and discarding details that do not determine behavior.
 
-Một mô hình chỉ lưu nhãn trạng thái nhưng quên biến quan trọng có thể cho cùng một đầu vào mà ra hai kết quả không giải thích được. Đó là dấu hiệu nên bổ sung dữ liệu trạng thái hoặc khai báo một **đầu vào từ môi trường**.
+A model that stores only a state label while forgetting an important variable can produce two unexplainable results for the same input. That is a sign to add state data or declare an **external input**.
 
-## 3. Phép chuyển trạng thái: sự kiện, điều kiện và hành động
+## 3. State Transitions: Events, Guards, and Actions
 
-Một phép chuyển thường được mô tả theo mẫu:
+A transition is often described with the template:
 
 ```text
-TRẠNG THÁI TRƯỚC
-    -- sự_kiện [điều_kiện_gác] / hành_động -->
-TRẠNG THÁI SAU
+BEFORE_STATE
+    -- event [guard] / action -->
+AFTER_STATE
 ```
 
-Trong đó:
+Where:
 
-- **Trạng thái trước:** điểm xuất phát của phép chuyển.
-- **Sự kiện kích hoạt (*trigger*):** sự kiện mà hệ thống vừa nhận hoặc phát hiện.
-- **Điều kiện gác (*guard*):** biểu thức logic phải đúng để phép chuyển xảy ra.
-- **Hành động (*action*):** công việc cần thực hiện khi chuyển, như cập nhật số bản sách hoặc ghi lịch sử.
-- **Trạng thái sau:** kết quả mới khi phép chuyển được chấp nhận.
+- **Before state:** starting point of the transition.
+- **Trigger event:** the event the system just received or detected.
+- **Guard:** a boolean expression that must be true for the transition to occur.
+- **Action:** work to perform during the transition, such as updating copy counts or writing history.
+- **After state:** the new state when the transition is accepted.
 
-Ví dụ, xét quy tắc:
+For example, consider the rule:
 
 ```text
 CHO_DUYET
@@ -89,16 +89,16 @@ CHO_DUYET
 DANG_MUON
 ```
 
-Nếu kho hết sách hoặc người dùng không đủ điều kiện, guard là `false`, nên phép chuyển này **không xảy ra**. Hệ thống có thể phản hồi lý do thất bại, yêu cầu thử lại hoặc xử lý một sự kiện khác, tùy đặc tả. Không nên âm thầm đổi trạng thái khi điều kiện chưa thỏa mãn.
+If stock has no copies left or the user is ineligible, the guard is `false`, so this transition **does not occur**. The system may return a failure reason, ask to retry, or process another event, depending on the specification. It should never silently change state when conditions are unmet.
 
-### 3.1. Sơ đồ trạng thái
+### 3.1. State diagrams
 
-Sơ đồ giúp người đọc hình dung những đường đi hợp lệ:
+Diagrams help readers visualize valid paths:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> CHO_DUYET: Tạo yêu cầu
-    CHO_DUYET --> DANG_MUON: PHE_DUYET [còn bản và hợp lệ]
+    [*] --> CHO_DUYET: Create request
+    CHO_DUYET --> DANG_MUON: PHE_DUYET [copies available and eligible]
     CHO_DUYET --> DA_HUY: HUY_YEU_CAU
     CHO_DUYET --> DA_HUY: TU_CHOI
     DANG_MUON --> DA_TRA: TRA_SACH
@@ -106,83 +106,83 @@ stateDiagram-v2
     DA_HUY --> [*]
 ```
 
-Mũi tên `[*]` ban đầu chỉ **điểm bắt đầu** của quá trình tạo phiếu. Những nút `DA_TRA` và `DA_HUY` dẫn tới điểm kết thúc vì vòng đời của phiếu trong mô hình này đã hoàn tất.
+The initial `[*]` arrow indicates the **starting point** of creating a request. Nodes `DA_TRA` and `DA_HUY` lead to the end point because the request's lifecycle in this model is finished.
 
-Không có mũi tên `DA_HUY → DANG_MUON`, nên phê duyệt một phiếu đã hủy là thao tác không hợp lệ. Sơ đồ nói rõ một quy tắc mà nếu chỉ viết “ứng dụng cho phép mượn và trả sách” thì dễ bỏ sót.
+There is no arrow `DA_HUY → DANG_MUON`, so approving a canceled request is an invalid operation. The diagram states clearly a rule that would easily be missed if we only wrote “the app allows borrowing and returning books.”
 
-### 3.2. Bảng chuyển trạng thái
+### 3.2. State transition tables
 
-Để triển khai và kiểm thử, bảng thường thuận tiện hơn sơ đồ:
+For implementation and testing, tables are often more convenient than diagrams:
 
-| Trạng thái trước | Sự kiện | Guard | Trạng thái sau | Hành động |
+| Before State | Event | Guard | After State | Action |
 | --- | --- | --- | --- | --- |
-| `CHO_DUYET` | `PHE_DUYET` | `so_ban_con > 0` và người dùng hợp lệ | `DANG_MUON` | Giảm một bản khả dụng; ghi nhận phiếu mượn. |
-| `CHO_DUYET` | `HUY_YEU_CAU` | Yêu cầu hủy được phép | `DA_HUY` | Ghi nhận việc hủy. |
-| `CHO_DUYET` | `TU_CHOI` | Người xử lý có quyền từ chối | `DA_HUY` | Ghi nhận lý do từ chối. |
-| `DANG_MUON` | `TRA_SACH` | Xác minh việc trả | `DA_TRA` | Tăng một bản khả dụng; ghi nhận ngày trả. |
+| `CHO_DUYET` | `PHE_DUYET` | `so_ban_con > 0` and valid user | `DANG_MUON` | Decrement available copies by one; record borrow loan. |
+| `CHO_DUYET` | `HUY_YEU_CAU` | Cancellation is permitted | `DA_HUY` | Record cancellation. |
+| `CHO_DUYET` | `TU_CHOI` | Handler has permission to reject | `DA_HUY` | Record rejection reason. |
+| `DANG_MUON` | `TRA_SACH` | Return verified | `DA_TRA` | Increment available copies by one; record return date. |
 
-Bảng trên chỉ mô tả các phép chuyển **được phép**. Những cặp trạng thái–sự kiện không xuất hiện, ví dụ `(DA_TRA, TRA_SACH)`, là **không được định nghĩa**. Trong chương trình, cần lựa chọn rõ: trả lỗi, ghi nhận sự kiện bị từ chối hay xử lý lặp an toàn nếu cùng một yêu cầu đã được ghi nhận từ trước.
+The table above describes only **allowed** transitions. State–event pairs that do not appear, such as `(DA_TRA, TRA_SACH)`, are **undefined**. In code, a clear choice must be made: return an error, log a rejected event, or handle repeats safely if the same request was already recorded earlier.
 
-Một **phép chuyển tự thân** (*self-transition*) là phép chuyển có trạng thái trước và sau cùng một nhãn. Ví dụ, từ `DANG_MUON` nhận `GUI_NHAC_HAN`, vẫn ở `DANG_MUON` nhưng ghi nhận đã gửi thông báo. Tự chuyển có thể tạo tác dụng phụ dù nhãn trạng thái không đổi; phải xác định có chấp nhận gửi lặp hay không.
+A **self-transition** is a transition whose before and after states share the same label. For example, from `DANG_MUON` receiving `GUI_NHAC_HAN` stays in `DANG_MUON` while recording that a reminder was sent. Self-transitions can produce side effects even though the state label does not change; you must decide whether repeated sends are accepted.
 
-## 4. Biểu diễn chính xác bằng mô hình toán học
+## 4. Exact Representation with a Mathematical Model
 
-Đối với **máy trạng thái hữu hạn** (*finite-state machine — FSM*) đơn giản, có thể mô tả:
+For a simple **finite-state machine** (*FSM*), we can write:
 
 \[
 M = (S, E, \delta, s_0)
 \]
 
-Trong đó:
+Where:
 
-- \(S\) là tập các trạng thái, chẳng hạn \(\{\text{CHO\_DUYET}, \text{DANG\_MUON}, \text{DA\_TRA}, \text{DA\_HUY}\}\).
-- \(E\) là tập sự kiện: \(\{\text{PHE\_DUYET}, \text{HUY\_YEU\_CAU}, \text{TU\_CHOI}, \text{TRA\_SACH}\}\).
-- \(s_0\) là trạng thái ban đầu, ở đây là \(\text{CHO\_DUYET}\) sau khi tạo phiếu.
-- \(\delta\) là **hàm chuyển**: nhận trạng thái và sự kiện, trả về trạng thái tiếp theo nếu phép chuyển hợp lệ.
+- \(S\) is the set of states, such as \(\{\text{CHO\_DUYET}, \text{DANG\_MUON}, \text{DA\_TRA}, \text{DA\_HUY}\}\).
+- \(E\) is the set of events: \(\{\text{PHE\_DUYET}, \text{HUY\_YEU\_CAU}, \text{TU\_CHOI}, \text{TRA\_SACH}\}\).
+- \(s_0\) is the initial state, here \(\text{CHO\_DUYET}\) after creating a request.
+- \(\delta\) is the **transition function**: takes a state and an event, returning the next state if the transition is valid.
 
-Với cách định nghĩa này, một số cặp \((s,e)\) không có kết quả. Ta gọi \(\delta\) là **hàm bộ phận**:
+With this definition, some pairs \((s,e)\) have no result. We call \(\delta\) a **partial function**:
 
 \[
 \delta: S \times E \rightharpoonup S.
 \]
 
-Ví dụ:
+For example:
 
 \[
 \delta(\text{DANG\_MUON},\text{TRA\_SACH}) = \text{DA\_TRA}.
 \]
 
-Ngược lại, \(\delta(\text{DA\_HUY},\text{TRA\_SACH})\) không được định nghĩa.
+Conversely, \(\delta(\text{DA\_HUY},\text{TRA\_SACH})\) is undefined.
 
-### 4.1. Guard và biến dữ liệu mở rộng mô hình
+### 4.1. Guards and data variables extend the model
 
-Một máy trạng thái chỉ có nhãn trạng thái thường không diễn đạt được điều kiện như `so_ban_con > 0`. Ta có thể mở rộng mô hình bằng biến:
+A state machine with only state labels cannot usually express conditions like `so_ban_con > 0`. We can extend the model with variables:
 
 ```text
-x = (trạng_thái_phiếu, so_ban_con, ...)
+x = (request_state, so_ban_con, ...)
 ```
 
-Và định nghĩa:
+And define:
 
 \[
 \delta(x,e) = x'
 \]
 
-chỉ khi guard của phép chuyển tương ứng là đúng. Đây là cách nhìn của **máy trạng thái hữu hạn mở rộng** (*extended finite-state machine — EFSM*). Khi biến có miền giá trị lớn, tập trạng thái cụ thể có thể rất lớn hoặc không còn hữu hạn theo giả định mô hình; lúc này sơ đồ dùng các nhãn cùng guard để tránh liệt kê từng tổ hợp.
+only when the corresponding transition's guard is true. This is the perspective of an **extended finite-state machine** (*EFSM*). When variables have large domains, the concrete state space can become huge or cease to be finite under model assumptions; in that case diagrams use labels alongside guards to avoid enumerating every combination.
 
-Cần phân biệt:
+We should distinguish:
 
-1. **Trạng thái điều khiển:** các pha `CHO_DUYET`, `DANG_MUON`, ...
-2. **Biến trạng thái:** số lượng sách còn, hạn trả, số lần gia hạn, ...
-3. **Đầu vào/sự kiện:** yêu cầu phê duyệt, tín hiệu trả sách, thời gian hiện tại được đưa vào quy tắc, ...
+1. **Control states:** phases `CHO_DUYET`, `DANG_MUON`, ...
+2. **State variables:** remaining copy count, due date, renewal count, ...
+3. **Inputs/events:** approval request, return signal, current time passed into rules, ...
 
-Nếu môi trường ảnh hưởng quyết định, mô hình phải thể hiện nó dưới dạng biến đã biết hoặc đầu vào của phép chuyển. Khi tất cả thông tin đó xác định và quy tắc ưu tiên rõ ràng, mô hình có thể là **tất định**: cùng trạng thái và cùng sự kiện/đầu vào hợp lệ luôn dẫn tới cùng kết quả.
+If the environment affects decisions, the model must represent it as known variables or transition inputs. When all such information is determined and precedence rules are clear, the model can be **deterministic**: the same state and same valid event/input always lead to the same result.
 
-Một mô hình **không tất định** có thể cho phép nhiều trạng thái tiếp theo từ cùng một tình huống trừu tượng. Đây là công cụ lý thuyết hữu ích khi mô tả nhiều khả năng chưa biết, chẳng hạn gói tin có thể tới hoặc bị mất; nó không nhất thiết có nghĩa chương trình thực hiện phép chọn ngẫu nhiên.
+A **non-deterministic** model may allow multiple next states from the same abstract situation. This is a useful theoretical tool when describing multiple unknown possibilities, such as a packet arriving or being lost; it does not necessarily mean the program makes a random choice.
 
-### 4.2. Dãy chuyển và tính đạt tới
+### 4.2. Transition sequences and reachability
 
-**Vết thực thi** (*execution trace*) là chuỗi các trạng thái và sự kiện theo thời gian:
+An **execution trace** is a sequence of states and events over time:
 
 ```text
 CHO_DUYET
@@ -192,90 +192,90 @@ DANG_MUON
 DA_TRA
 ```
 
-Một trạng thái là **đạt tới được** (*reachable*) nếu có ít nhất một dãy chuyển hợp lệ từ trạng thái ban đầu dẫn tới nó.
+A state is **reachable** if at least one valid sequence of transitions from the initial state leads to it.
 
-Ví dụ, `DA_TRA` có thể đạt tới qua `CHO_DUYET → DANG_MUON → DA_TRA`; còn một “trạng thái” giả định `DA_TRA_VA_DANG_MUON` không thuộc tập trạng thái đã định nghĩa. Trạng thái không đạt tới do cấu hình sai hoặc vì không có đường đi hợp lệ thường gợi ý một quy tắc thiếu sót, một trạng thái thừa hoặc một sai sót trong dữ liệu ban đầu.
+For example, `DA_TRA` is reachable via `CHO_DUYET → DANG_MUON → DA_TRA`; meanwhile a hypothetical “state” `DA_TRA_VA_DANG_MUON` does not belong to the defined state set. A state that is unreachable due to misconfiguration or lacking a valid path often hints at a missing rule, a redundant state, or an error in initial data.
 
-Sự khác biệt giữa *tập trạng thái có thể tưởng tượng* và *tập trạng thái có thể đạt tới* rất quan trọng khi kiểm chứng chương trình.
+The distinction between the *set of imaginable states* and the *set of reachable states* is crucial when verifying programs.
 
-## 5. Thiết kế mô hình từ yêu cầu thực tế
+## 5. Designing a Model from Real Requirements
 
-Quy trình sau áp dụng được cho vòng đời một phiếu mượn, đơn hàng, phiên đăng nhập, công việc nền hoặc kết nối mạng.
+The following steps apply to the lifecycle of a borrow request, order, login session, background job, or network connection.
 
-### Bước 1 — Chọn đối tượng và ranh giới
+### Step 1 — Choose the object and boundary
 
-Hãy xác định “trạng thái của **cái gì**?”. Ở ví dụ trên là **một phiếu mượn**, không phải toàn bộ thư viện. Trạng thái tồn kho là dữ liệu chung có thể ảnh hưởng nhiều phiếu, không nên lẫn lộn nhãn của một phiếu với nhãn của sách hoặc người dùng.
+Determine “the state of **what**?” In the example above it is **a single borrow request**, not the entire library. Inventory count is shared data that can affect many requests; you should not confuse a request's label with a book's or user's label.
 
-Một câu đặc tả rõ:
+A clear specification sentence:
 
-> “Theo dõi vòng đời của một phiếu mượn từ lúc yêu cầu được tạo tới lúc bị hủy hoặc sách được trả.”
+> “Track the lifecycle of a borrow request from the moment it is created until it is canceled or the book is returned.”
 
-### Bước 2 — Liệt kê các trạng thái khác nhau về hành vi
+### Step 2 — List behaviorally distinct states
 
-Đặt câu hỏi: khi ở trạng thái này, thao tác nào hợp lệ và điều kiện nào cần đúng? Nếu hai nhãn có mọi quy tắc giống nhau, có thể chúng không cần tách riêng. Ngược lại, nếu cùng một nhãn mà hệ thống có các quyền thao tác rất khác nhau, mô hình có thể đang thiếu trạng thái hoặc biến.
+Ask: when in this state, which operations are valid and what conditions must hold? If two labels share all the same rules, they might not need to be separated. Conversely, if the system has very different permitted actions under the same label, the model may be missing a state or variable.
 
-Đừng vội tạo trạng thái riêng cho mọi cờ hoặc thuộc tính. Ví dụ, “đang mượn và đã nhắc hạn” có thể được biểu diễn bằng `trang_thai = DANG_MUON` cùng `da_nhac_han = true`, thay vì tạo một nhãn mới cho mọi tổ hợp.
+Do not rush to create a separate state for every flag or attribute. For example, “borrowed and reminder sent” can be represented as `trang_thai = DANG_MUON` together with `da_nhac_han = true`, instead of creating a new label for every combination.
 
-### Bước 3 — Liệt kê sự kiện và nguồn phát
+### Step 3 — List events and their sources
 
-Phân biệt **lệnh** (*command*) “hãy duyệt phiếu” với **sự kiện** theo nghĩa đã xảy ra “phiếu được duyệt”. Một yêu cầu `PHE_DUYET` có thể thất bại khi hết sách; chỉ sau khi được chấp nhận mới có sự kiện nghiệp vụ “đã phê duyệt”. Trong ví dụ học thuật, ta dùng từ “sự kiện” cho tín hiệu đầu vào, nhưng khi thiết kế hệ thống thực cần phân biệt rõ hai loại thông điệp này.
+Distinguish a **command** “please approve the request” from a past-tense domain **event** “the request was approved.” A `PHE_DUYET` request can fail when books are out of stock; only after acceptance does the business event “approved” occur. In academic examples, we use “event” for input signals, but when designing real systems these two message types should be clearly separated.
 
-| Tín hiệu | Nguồn có thể phát | Cần kiểm tra |
+| Signal | Possible Source | Checks Required |
 | --- | --- | --- |
-| `PHE_DUYET` | Thủ thư hoặc dịch vụ duyệt | Quyền duyệt, số bản còn, điều kiện người mượn. |
-| `HUY_YEU_CAU` | Người đọc | Người yêu cầu có quyền hủy, phiếu còn chờ duyệt. |
-| `TU_CHOI` | Thủ thư | Người xử lý được phép từ chối, lý do hợp lệ. |
-| `TRA_SACH` | Nhân viên hoặc máy nhận sách | Đúng phiếu, đúng cuốn, thao tác trả chưa ghi nhận. |
+| `PHE_DUYET` | Librarian or approval service | Approval permission, remaining copies, borrower eligibility. |
+| `HUY_YEU_CAU` | Reader | Requester has permission to cancel, request is still pending. |
+| `TU_CHOI` | Librarian | Handler has permission to reject, valid reason. |
+| `TRA_SACH` | Staff or return kiosk | Correct request, correct copy, return not already recorded. |
 
-### Bước 4 — Viết guard và hành động
+### Step 4 — Write guards and actions
 
-Mọi mũi tên trên sơ đồ cần được giải thích bằng quy tắc có thể kiểm tra được. Ví dụ:
+Every arrow on the diagram should be explained by a testable rule. Example:
 
 ```text
-Điều kiện trước:
-    phiếu.trạng_thái = CHO_DUYET
-    số_bản_còn > 0
-    người_mượn_hợp_lệ = true
+Preconditions:
+    request.trang_thai = CHO_DUYET
+    so_ban_con > 0
+    nguoi_muon_hop_le = true
 
-Chuyển:
-    phiếu.trạng_thái := DANG_MUON
-    số_bản_còn := số_bản_còn - 1
+Transition:
+    request.trang_thai := DANG_MUON
+    so_ban_con := so_ban_con - 1
 
-Điều kiện sau:
-    phiếu.trạng_thái = DANG_MUON
-    số_bản_còn_mới = số_bản_còn_cũ - 1
+Postconditions:
+    request.trang_thai = DANG_MUON
+    new_so_ban_con = old_so_ban_con - 1
 ```
 
-Đây là một dạng **tiền điều kiện** (*precondition*) và **hậu điều kiện** (*postcondition*). Tiền điều kiện mô tả lúc nào thao tác được dùng; hậu điều kiện mô tả điều phải đúng sau khi thao tác hoàn tất thành công.
+This is a form of **preconditions** and **postconditions**. Preconditions describe when an operation may be used; postconditions describe what must be true after the operation finishes successfully.
 
-### Bước 5 — Xác định bất biến
+### Step 5 — Identify invariants
 
-**Bất biến** (*invariant*) là thuộc tính phải luôn đúng ở các trạng thái hợp lệ của hệ thống. Ví dụ:
+An **invariant** is a property that must always hold in valid system states. Examples:
 
-- Số bản còn khả dụng không âm: \(available \ge 0\).
-- Một phiếu đã `DA_TRA` không đồng thời ở `DANG_MUON`.
-- Trong mô hình không cho mượn vượt kho, tổng số bản khả dụng và số bản đang mượn bằng tổng số bản có thể lưu thông, **nếu** không có trạng thái giữ chỗ, mất hoặc hư hỏng, và dữ liệu tổng số bản không bị điều chỉnh ngoài quy trình.
-- Chỉ phiếu ở `DANG_MUON` mới được ghi nhận phép chuyển `TRA_SACH`.
+- Available copies are non-negative: \(available \ge 0\).
+- A request in `DA_TRA` is not simultaneously in `DANG_MUON`.
+- In a model disallowing over-borrowing, available copies plus borrowed copies equal total circulating copies, **if** there are no reserved, lost, or damaged states and total copy count is not adjusted out-of-band.
+- Only a request in `DANG_MUON` may accept the `TRA_SACH` transition.
 
-Bất biến khác với quy tắc giao diện: ẩn nút “Trả sách” chỉ giúp người dùng thao tác đúng, nhưng không bảo vệ hệ thống nếu một yêu cầu trái phép được gửi trực tiếp tới API. Bất biến phải được bảo vệ tại nơi cập nhật dữ liệu có thẩm quyền.
+Invariants differ from UI rules: hiding the “Return book” button helps users act properly, but does not protect the system if an unauthorized request is sent directly to the API. Invariants must be enforced at the authoritative place where data is updated.
 
-### Bước 6 — Thiết kế lỗi và trường hợp biên
+### Step 6 — Design errors and edge cases
 
-Các tình huống cần quyết định rõ:
+Situations that require explicit decisions:
 
-- Hết sách khi phê duyệt: giữ `CHO_DUYET` và báo hết sách, hay chuyển sang một trạng thái “Chờ bổ sung” nếu nghiệp vụ yêu cầu?
-- Yêu cầu hủy được gửi đúng lúc nhân viên phê duyệt: thao tác nào được chấp nhận trước?
-- Phiếu đã `DA_TRA` mà nhận lại sự kiện `TRA_SACH`: báo trùng, trả cùng kết quả hay ghi lỗi?
-- Nếu hệ thống gặp lỗi giữa lúc giảm số bản và ghi phiếu, dữ liệu được phục hồi như thế nào?
-- Nếu người dùng không còn đủ quyền, lời gọi API có bị từ chối trước khi chuyển trạng thái?
+- Out of stock at approval time: stay in `CHO_DUYET` and report out of stock, or move to a “Waiting for restock” state if the domain requires it?
+- Cancellation sent at the exact moment staff approves: which operation wins?
+- A request already in `DA_TRA` receives `TRA_SACH` again: report duplicate, return the same result, or log an error?
+- If the system fails halfway between decrementing stock and saving the request, how is data recovered?
+- If the user no longer has permission, is the API call rejected before transitioning state?
 
-Không có một đáp án cố định cho mọi hệ thống. Giá trị của mô hình là bắt buộc những lựa chọn ấy trở nên **rõ ràng và kiểm chứng được**.
+There is no single fixed answer for every system. The value of the model is forcing those choices to become **explicit and verifiable**.
 
-## 6. Hiện thực máy trạng thái bằng Python
+## 6. Implementing a State Machine in Python
 
-Để tách logic chuyển trạng thái khỏi lưu trữ và giao diện, ta có thể viết **hàm chuyển thuần**: nhận trạng thái và sự kiện, trả về trạng thái mới mà không trực tiếp gửi mạng hay ghi cơ sở dữ liệu.
+To separate transition logic from storage and UI, we can write a **pure transition function**: it takes state and event, and returns a new state without directly making network calls or writing to a database.
 
-Ví dụ dưới đây mô hình hóa **một phiếu mượn cùng số bản khả dụng của một đầu sách**. Nó minh họa quy tắc ở mức một tiến trình; một hệ thống nhiều người dùng còn cần cơ chế đồng bộ dữ liệu như ở phần sau.
+The example below models **a single borrow request together with available copies of a book title**. It illustrates rules at a single-process level; a multi-user system also needs data synchronization mechanisms as shown later.
 
 ```python
 from dataclasses import dataclass
@@ -304,16 +304,16 @@ class DuLieu:
 
 def chuyen(du_lieu: DuLieu, su_kien: SuKien, *,
            nguoi_muon_hop_le: bool = False) -> DuLieu:
-    """Trả về trạng thái mới hoặc ném lỗi nếu chuyển không hợp lệ."""
+    """Return new state or raise an error if the transition is invalid."""
     if du_lieu.so_ban_con < 0:
-        raise ValueError("Dữ liệu kho không hợp lệ")
+        raise ValueError("Invalid inventory data")
 
     if du_lieu.trang_thai == TrangThai.CHO_DUYET:
         if su_kien == SuKien.PHE_DUYET:
             if not nguoi_muon_hop_le:
-                raise ValueError("Người mượn không đủ điều kiện")
+                raise ValueError("Borrower is not eligible")
             if du_lieu.so_ban_con == 0:
-                raise ValueError("Đã hết sách")
+                raise ValueError("No copies available")
             return DuLieu(
                 trang_thai=TrangThai.DANG_MUON,
                 so_ban_con=du_lieu.so_ban_con - 1,
@@ -327,12 +327,12 @@ def chuyen(du_lieu: DuLieu, su_kien: SuKien, *,
         return DuLieu(TrangThai.DA_TRA, du_lieu.so_ban_con + 1)
 
     raise ValueError(
-        f"Không cho phép {su_kien.name} khi ở "
+        f"Cannot apply {su_kien.name} when in "
         f"{du_lieu.trang_thai.name}"
     )
 
 
-# Một đường đi hợp lệ
+# A valid path
 ban_dau = DuLieu(TrangThai.CHO_DUYET, so_ban_con=2)
 da_duyet = chuyen(
     ban_dau, SuKien.PHE_DUYET, nguoi_muon_hop_le=True
@@ -341,124 +341,124 @@ da_tra = chuyen(da_duyet, SuKien.TRA_SACH)
 
 assert da_duyet == DuLieu(TrangThai.DANG_MUON, 1)
 assert da_tra == DuLieu(TrangThai.DA_TRA, 2)
-assert ban_dau.so_ban_con == 2  # Đầu vào không bị sửa đổi
+assert ban_dau.so_ban_con == 2  # Input is not mutated
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-1. `Enum` chỉ cho phép dùng các tên trạng thái/sự kiện đã khai báo, giúp tránh sai khác giữa nhiều chuỗi tự do.
-2. `@dataclass(frozen=True)` tạo đối tượng dữ liệu không thể gán lại trường sau khi tạo trong cách dùng thông thường; hàm `chuyen` tạo giá trị mới thay vì sửa đối tượng cũ.
-3. Điều kiện gác được kiểm tra **trước** khi thay đổi dữ liệu.
-4. Những phép chuyển không có trong bảng bị từ chối bằng lỗi rõ ràng.
-5. Vì hàm không có tác dụng phụ bên ngoài, có thể kiểm thử riêng từng trường hợp một cách đơn giản.
+1. `Enum` allows only declared state/event names, preventing mismatches across free-form strings.
+2. `@dataclass(frozen=True)` creates data objects whose fields cannot be reassigned after creation in normal usage; `chuyen` creates a new value instead of mutating the old object.
+3. Guards are checked **before** changing data.
+4. Transitions absent from the table are rejected with clear errors.
+5. Because the function has no external side effects, each case can be tested simply in isolation.
 
-Hàm này cố ý đơn giản: nó chưa định nghĩa danh tính người thực hiện, quyền từ chối/hủy, hạn trả, lịch sử giao dịch, hay bảo đảm nguyên tử khi nhiều yêu cầu cùng cập nhật kho. Những trách nhiệm ấy phải được bổ sung ở lớp phù hợp khi triển khai hệ thống thật.
+This function is intentionally simple: it does not yet model actor identity, reject/cancel permissions, due dates, transaction history, or atomicity when multiple requests update stock concurrently. Those responsibilities must be added at the appropriate layers when building a real system.
 
-### 6.1. Không dùng nhiều biến Boolean để thay thế trạng thái loại trừ nhau
+### 6.1. Do not use multiple boolean variables instead of mutually exclusive states
 
-Một cách thiết kế dễ gây lỗi:
+An error-prone design:
 
 ```python
-# Có thể tạo trạng thái mâu thuẫn:
+# Can create contradictory states:
 da_duyet = True
 da_huy = True
 da_tra = True
 ```
 
-Ba biến Boolean độc lập cho \(2^3 = 8\) tổ hợp, trong khi vòng đời phiếu trên chỉ có bốn trạng thái loại trừ nhau. Phần lớn tổ hợp không có ý nghĩa. Dùng một `Enum` cho **pha chính** sẽ làm miền trạng thái hợp lệ rõ hơn.
+Three independent booleans produce \(2^3 = 8\) combinations, whereas the request lifecycle above has only four mutually exclusive states. Most combinations are meaningless. Using an `Enum` for the **primary phase** makes the valid state domain much clearer.
 
-Tuy nhiên, không phải mọi thuộc tính đều phải nhét vào cùng Enum. Ví dụ `da_gui_thong_bao` có thể là một cờ độc lập với việc phiếu đang `DANG_MUON`, nếu hành vi nghiệp vụ cần theo dõi cờ đó. Quy tắc chọn mô hình là: dùng một trạng thái loại trừ nhau cho các **pha loại trừ nhau**, và dùng biến riêng cho các chiều thông tin độc lập thật sự.
+However, not every attribute must be crammed into the same Enum. For instance, `da_gui_thong_bao` can be a flag independent of `DANG_MUON`, if business behavior needs to track that flag. The modeling rule is: use a mutually exclusive state for **mutually exclusive phases**, and use separate variables for genuinely independent dimensions of information.
 
-## 7. Kiểm chứng bằng bất biến, tính an toàn và tính tiến triển
+## 7. Verification Using Invariants, Safety, and Liveness
 
-Một mô hình đẹp về mặt sơ đồ chưa đủ. Ta phải xem tất cả đường đi hợp lệ có đáp ứng điều mong muốn không.
+A neat diagram is not enough. We must check whether all valid paths satisfy what is desired.
 
-### 7.1. Tính an toàn (*safety*)
+### 7.1. Safety
 
-Tính an toàn phát biểu rằng **điều xấu không được xảy ra**. Ví dụ:
+Safety states that **bad things must never happen**. For example:
 
-- Không cho mượn khi kho không còn bản khả dụng.
-- Không có bản ghi số lượng sách âm.
-- Không thực hiện chuyển `DA_HUY → DANG_MUON` ngoài quy trình.
-- Không cho người thiếu quyền phê duyệt phiếu.
+- Do not allow borrowing when no available copies remain in stock.
+- Never record a negative book count.
+- Never execute `DA_HUY → DANG_MUON` outside the workflow.
+- Do not allow unauthorized users to approve requests.
 
-Trong ví dụ Python, giả sử đầu vào hợp lệ có `so_ban_con >= 0`. Nếu phê duyệt, hàm chỉ giảm một khi `so_ban_con > 0` nên kết quả vẫn không âm. Các phép chuyển khác giữ nguyên hoặc tăng số bản. Vì vậy, **trong phạm vi một lời gọi tuần tự của hàm**, bất biến không âm được duy trì.
+In the Python example, assume valid input has `so_ban_con >= 0`. When approving, the function decrements only when `so_ban_con > 0`, so the result stays non-negative. Other transitions preserve or increment the count. Thus, **within a sequential call to the function**, the non-negative invariant is maintained.
 
-Lập luận này có dạng **quy nạp theo số bước chuyển**:
+This argument follows **induction on the number of transition steps**:
 
-1. Bất biến đúng ở trạng thái ban đầu.
-2. Với mỗi phép chuyển hợp lệ, nếu bất biến đúng trước bước thì nó vẫn đúng sau bước.
-3. Do đó bất biến đúng sau mọi dãy phép chuyển hợp lệ bắt đầu từ trạng thái ban đầu.
+1. The invariant holds in the initial state.
+2. For each valid transition, if the invariant holds before the step, it still holds after the step.
+3. Therefore the invariant holds after any sequence of valid transitions starting from the initial state.
 
-Nếu một phép chuyển mới được thêm vào mà không xét lại bước 2, kết luận bảo đảm có thể không còn đúng.
+If a new transition is added without revisiting step 2, the guarantee may no longer hold.
 
-### 7.2. Tính tiến triển (*liveness*)
+### 7.2. Liveness
 
-Tính tiến triển phát biểu rằng **điều tốt cuối cùng sẽ xảy ra** trong những giả định nhất định. Ví dụ: “mọi phiếu `CHO_DUYET` được hệ thống xử lý cuối cùng sẽ nhận quyết định, nếu có người xử lý, dịch vụ hoạt động và yêu cầu không bị bỏ quên”.
+Liveness states that **good things eventually happen** under certain assumptions. For example: “every `CHO_DUYET` request processed by the system eventually receives a decision, provided handlers exist, the service is running, and requests are not dropped.”
 
-Không thể suy ra tính tiến triển chỉ từ bảng trạng thái. Nếu không ai duyệt phiếu, nó có thể ở `CHO_DUYET` mãi mãi. Muốn bảo đảm một yêu cầu không chờ vô hạn, hệ thống có thể thêm thời hạn xử lý, sự kiện hết hạn và tác vụ theo dõi; đồng thời cần giả định về việc bộ lập lịch và dịch vụ thực sự chạy.
+Liveness cannot be deduced from the transition table alone. If nobody approves a request, it can sit in `CHO_DUYET` forever. To ensure a request does not wait indefinitely, a system can add processing deadlines, expiration events, and monitoring jobs; it also requires assumptions that schedulers and services actually run.
 
-### 7.3. Kẹt trạng thái và trạng thái kết thúc
+### 7.3. Stuck states and terminal states
 
-**Bế tắc trong mô hình** (*deadlock*) có thể xảy ra khi hệ thống còn cần tiến triển nhưng không có phép chuyển nào có thể thực hiện. Không nên gọi `DA_TRA` là bế tắc: đó là trạng thái kết thúc **chủ đích**. Ngược lại, một phiếu chờ duyệt trong quy trình bắt buộc phải hoàn tất nhưng không có người xử lý hoặc cơ chế hết hạn có thể là vấn đề tiến triển.
+A **model deadlock** can occur when the system still needs to progress yet no transition can execute. Do not call `DA_TRA` a deadlock: it is an **intentional** terminal state. Conversely, a pending request in a workflow that must complete, yet lacks handlers or an expiration mechanism, can be a liveness issue.
 
-Trong hệ thống đồng thời, “deadlock” còn có nghĩa cụ thể là các luồng/tiến trình chờ tài nguyên lẫn nhau tạo thành vòng chờ. Khái niệm liên quan nhưng cần phân biệt với một trạng thái kết thúc hợp lệ.
+In concurrent systems, “deadlock” also specifically means threads/processes waiting on each other's resources in a cycle. The concepts are related, yet must be distinguished from a valid terminal state.
 
-## 8. Thời gian: trạng thái hiện tại và điều kiện suy ra
+## 8. Time: Current State and Derived Conditions
 
-Một câu hỏi thường gặp: **“Quá hạn” có nhất thiết là một trạng thái riêng?**
+A common question: **Must “Overdue” be a separate state?**
 
-Giả sử phiếu có:
+Suppose a request has:
 
 ```text
 trang_thai = DANG_MUON
 han_tra = 2026-12-05T17:00:00+07:00
 ```
 
-Tại thời điểm đánh giá, ta có thể tính:
+At evaluation time, we can compute:
 
 ```text
 qua_han = (trang_thai == DANG_MUON) AND (hien_tai > han_tra)
 ```
 
-Trong cách thiết kế này, “quá hạn” là một **điều kiện suy ra** từ trạng thái và thời gian, không nhất thiết phải lưu thành một nhãn riêng. Cùng một phiếu có thể đang mượn và quá hạn đồng thời, nên gộp cả hai khái niệm vào một Enum có thể gây khó diễn đạt.
+In this design, “overdue” is a **derived condition** from state and time, not necessarily stored as a separate label. The same loan can be both borrowed and overdue simultaneously, so merging both concepts into one Enum can make expression awkward.
 
-Nếu nghiệp vụ yêu cầu quy trình riêng khi quá hạn — ví dụ gửi cảnh báo một lần, áp dụng mức phạt, hoặc chuyển hồ sơ sang xử lý đặc biệt — mô hình có thể thêm sự kiện `HET_HAN`, biến `da_nhac_han` hoặc một máy trạng thái phụ. Điều quan trọng là nêu rõ **thời điểm nào** được coi là quá hạn và ai phát sinh/ghi nhận sự kiện.
+If the business requires a dedicated workflow when overdue—such as sending a one-time alert, applying a fine, or escalating the case to special handling—the model can add an `HET_HAN` event, a `da_nhac_han` variable, or a secondary state machine. What matters is stating clearly **at what point** something is considered overdue and who emits/records the event.
 
-**Lưu ý:** thời gian hệ thống và múi giờ phải được xử lý nhất quán. Một giá trị giờ không kèm ngày/múi giờ có thể không đủ để xác định “đã quá hạn”. Khi kiểm thử, nên cho phép truyền “thời gian hiện tại” vào hàm thay vì phụ thuộc hoàn toàn vào đồng hồ máy.
+**Note:** system time and time zones must be handled consistently. A time without date/time-zone info may not be enough to determine “overdue.” In tests, allow passing “current time” into functions instead of depending entirely on the machine clock.
 
-## 9. Nhiều đối tượng và các sự kiện xảy ra đồng thời
+## 9. Multiple Objects and Concurrent Events
 
-Trạng thái của một phiếu là vấn đề cục bộ; số sách còn lại là dữ liệu chung cho nhiều phiếu. Đây là ranh giới nơi mô hình trạng thái gặp bài toán **đồng thời**.
+A single request's state is local; remaining book stock is shared across many requests. This is the boundary where state modeling meets **concurrency**.
 
-Giả sử còn đúng một bản sách, có hai phiếu A và B đều `CHO_DUYET`:
+Suppose only one copy remains, and two requests A and B are both `CHO_DUYET`:
 
 ```text
-Ban đầu: available = 1
-Nhân viên A đọc available = 1
-Nhân viên B đọc available = 1
-Nhân viên A phê duyệt A
-Nhân viên B cũng phê duyệt B
-Kết quả có nguy cơ: hai phiếu được duyệt cho một bản sách
+Initially: available = 1
+Staff A reads available = 1
+Staff B reads available = 1
+Staff A approves A
+Staff B also approves B
+Potential outcome: two requests approved for a single copy
 ```
 
-Kiểm tra `available > 0` trên mỗi bản sao dữ liệu riêng lẻ không đủ. Điều cần bảo đảm là **kiểm tra điều kiện và cập nhật số lượng được xử lý nguyên tử** tại nơi sở hữu dữ liệu, đồng thời phối hợp việc ghi trạng thái phiếu.
+Checking `available > 0` on separate copies of data is not enough. What must be guaranteed is that **checking the condition and updating the count are processed atomically** where the data is owned, coordinated with saving the request's state.
 
-### 9.1. Mô hình trạng thái tổng thể
+### 9.1. Global state model
 
-Khi có nhiều phiếu, trạng thái toàn cục có thể viết:
+When there are multiple requests, the global state can be written:
 
 \[
-X = (\text{trạng thái A},\text{trạng thái B},\text{số bản còn},\ldots).
+X = (\text{state A},\text{state B},\text{available copies},\ldots).
 \]
 
-Một phép chuyển của A có thể thay đổi cả `trạng_thái_A` lẫn `số_bản_còn`. Sau đó phép chuyển của B phải quan sát giá trị tồn kho đã được cập nhật theo cơ chế nhất quán.
+A transition of A can change both `state_A` and `available_copies`. Then B's transition must observe the inventory value updated under a consistent mechanism.
 
-Khi ghép nhiều máy trạng thái độc lập, số tổ hợp có thể tăng rất nhanh. Nếu mỗi đối tượng có 4 trạng thái, \(n\) đối tượng có tối đa \(4^n\) tổ hợp nhãn trước khi áp dụng ràng buộc. Đây là **bùng nổ không gian trạng thái** (*state-space explosion*) và là lý do cần trừu tượng hóa, phân rã, bất biến và công cụ kiểm chứng phù hợp.
+When combining many independent state machines, the number of combinations grows rapidly. If each object has 4 states, \(n\) objects have up to \(4^n\) label combinations before applying constraints. This is **state-space explosion**, which is why abstraction, decomposition, invariants, and suitable verification tools are needed.
 
-### 9.2. Giao dịch cơ sở dữ liệu và cập nhật có điều kiện
+### 9.2. Database transactions and conditional updates
 
-Một ví dụ thao tác cập nhật số bản khả dụng trong cơ sở dữ liệu quan hệ:
+An example of updating available copies in a relational database:
 
 ```sql
 UPDATE books
@@ -467,204 +467,204 @@ WHERE book_id = '000127'
   AND available_copies > 0;
 ```
 
-Ứng dụng cần kiểm tra số hàng được cập nhật; nếu bằng 0, yêu cầu không được phê duyệt theo điều kiện trên. Việc cập nhật tồn kho và chuyển phiếu sang `DANG_MUON` cần được phối hợp trong **cùng giao dịch** nếu cùng cơ sở dữ liệu hỗ trợ giao dịch thích hợp, hoặc qua một cơ chế bảo đảm nhất quán được thiết kế rõ nếu dữ liệu phân tán ở nhiều dịch vụ.
+The application must check the number of updated rows; if it is 0, the request is not approved under that condition. Updating stock and moving the request to `DANG_MUON` should be coordinated within **the same transaction** if the same database supports appropriate transactions, or via an explicitly designed consistency mechanism if data is distributed across services.
 
-Ví dụ SQL chỉ thể hiện một phần thao tác; chưa phải quy trình mượn sách hoàn chỉnh. Ngoài số hàng cập nhật, còn phải kiểm tra quyền, danh tính phiếu, giao dịch, lỗi khi ghi lịch sử và các chính sách nghiệp vụ.
+The SQL example shows only part of the operation; it is not the full borrowing workflow. Beyond updated row count, you must also check permissions, request identity, transactions, history logging failures, and business policies.
 
-### 9.3. Thứ tự sự kiện có thể thay đổi kết quả
+### 9.3. Event ordering can change the result
 
-Hai sự kiện `HUY_YEU_CAU` và `PHE_DUYET` tới gần như đồng thời có thể dẫn tới hai kết quả khác nhau:
+Two events `HUY_YEU_CAU` and `PHE_DUYET` arriving nearly simultaneously can lead to two different outcomes:
 
-| Thứ tự được chấp nhận | Kết quả trong mô hình |
+| Accepted Order | Outcome in the Model |
 | --- | --- |
-| Hủy trước, duyệt sau | Phiếu chuyển `DA_HUY`; phê duyệt sau đó bị từ chối. |
-| Duyệt trước, hủy sau | Phiếu chuyển `DANG_MUON`; hủy yêu cầu theo quy tắc chỉ hủy khi chờ duyệt bị từ chối. |
+| Cancel first, approve second | Request transitions to `DA_HUY`; subsequent approval is rejected. |
+| Approve first, cancel second | Request transitions to `DANG_MUON`; cancellation under the pending-only cancel rule is rejected. |
 
-Một hệ thống đúng cần quy định điểm quyết định thứ tự ở nơi cập nhật trạng thái, kiểm tra điều kiện trên **trạng thái mới nhất**, và bảo đảm không chấp nhận cả hai thao tác trái ngược. Quy tắc có thể dựa trên khóa giao dịch, cập nhật có điều kiện, số phiên bản (*optimistic concurrency control*) hoặc những cơ chế tương đương.
+A correct system must establish an ordering point where state is updated, check conditions against **the latest state**, and ensure both conflicting operations are not accepted. The rule may rely on transaction locks, conditional updates, version numbers (*optimistic concurrency control*), or equivalent mechanisms.
 
-Một máy trạng thái cục bộ với hàm đúng chưa đủ chứng minh hệ thống đồng thời đúng. Ta còn phải nghiên cứu cách các phép chuyển được **tuần tự hóa hoặc phối hợp** trong môi trường thực.
+A local state machine with a correct function is not enough to prove a concurrent system correct. You must also study how transitions are **serialized or coordinated** in the real environment.
 
-## 10. Trùng sự kiện, thử lại và lỗi một phần
+## 10. Duplicate Events, Retries, and Partial Failures
 
-Khi ứng dụng gửi yêu cầu phê duyệt, máy chủ có thể xử lý thành công nhưng kết nối bị ngắt trước khi phản hồi tới người dùng. Ứng dụng thử lại cùng yêu cầu. Nếu cứ nhận `PHE_DUYET` là trừ tồn kho, có thể trừ hai lần.
+When an app sends an approval request, the server may process it successfully, yet the connection drops before the response reaches the user. The app retries the same request. If receiving `PHE_DUYET` always subtracts stock, stock could be subtracted twice.
 
-Cách xử lý phụ thuộc ngữ nghĩa mong muốn:
+How to handle this depends on the intended semantics:
 
-- **Từ chối phép chuyển không hợp lệ:** nếu phiếu đã `DANG_MUON`, lệnh phê duyệt lần hai bị từ chối. Cách này ngăn một số cập nhật sai, nhưng ứng dụng cần biết vì sao phản hồi khác lần đầu.
-- **Xử lý yêu cầu lặp an toàn:** dùng mã định danh duy nhất cho thao tác (*idempotency key*) và lưu kết quả xử lý, để cùng một thao tác gửi lại không tạo thêm lần cập nhật.
-- **Đảm bảo hiệu ứng nghiệp vụ đúng một lần:** cần thiết kế phối hợp giữa nơi nhận lệnh, nơi lưu trạng thái và kết quả đã xử lý. Việc truyền thông điệp có thể xảy ra nhiều lần; không nên mặc định mạng tự bảo đảm lệnh chỉ đến một lần.
+- **Reject invalid transitions:** if the request is already `DANG_MUON`, a second approval command is rejected. This prevents some wrong updates, though the app needs to understand why the response differs from the first attempt.
+- **Safe retry handling:** use a unique identifier for the operation (*idempotency key*) and store the processing result so resending the same operation creates no additional updates.
+- **Ensure exactly-once business effect:** coordinate between command receiver, state storage, and stored operation results. Message delivery can happen multiple times; do not assume the network guarantees at-most-once delivery.
 
-**Tính lũy đẳng** (*idempotency*) của một thao tác nghĩa là áp dụng lặp lại nó có cùng tác động như áp dụng một lần theo ngữ nghĩa đã định. “Trả về cùng kết quả cho cùng mã yêu cầu” là một cách thiết kế API lũy đẳng; chỉ đơn giản nuốt mọi lỗi ở trạng thái hiện tại chưa chắc đủ.
+**Idempotency** of an operation means applying it repeatedly has the same effect as applying it once according to the defined semantics. “Returning the same result for the same request ID” is one way to design an idempotent API; merely swallowing every error in the current state is rarely enough.
 
-### 10.1. Ghi lịch sử và tái dựng trạng thái
+### 10.1. Recording history and reconstructing state
 
-Hệ thống có thể lưu **trạng thái hiện tại**, chẳng hạn `DANG_MUON`, và thêm **lịch sử sự kiện**:
+A system can store the **current state**, such as `DANG_MUON`, plus an **event history**:
 
 ```text
-10:00 TAO_YEU_CAU (phiếu #M41)
-10:05 DA_PHE_DUYET (phiếu #M41)
-16:10 DA_TRA_SACH (phiếu #M41)
+10:00 TAO_YEU_CAU (request #M41)
+10:05 DA_PHE_DUYET (request #M41)
+16:10 DA_TRA_SACH (request #M41)
 ```
 
-Nhờ lịch sử, người vận hành có thể biết *vì sao* phiếu có trạng thái hiện tại. Trong kiến trúc **event sourcing**, chuỗi sự kiện là nguồn sự thật để tái dựng trạng thái; nhưng không phải hệ thống có nhật ký sự kiện nào cũng dùng event sourcing. Thiết kế lưu lịch sử, xử lý lỗi khi ghi và cách tái dựng phụ thuộc yêu cầu riêng.
+With history, operators can see *why* a request is in its current state. In **event sourcing**, the event stream is the source of truth for reconstructing state; however, not every system with an event log uses event sourcing. How history is saved, how write errors are handled, and how state is reconstructed depend on specific requirements.
 
-Khi thiết kế máy trạng thái, nên xác định sự khác biệt giữa:
+When designing a state machine, distinguish between:
 
-1. **Yêu cầu đầu vào:** “Hãy phê duyệt phiếu”.
-2. **Quyết định:** “Có chấp nhận thao tác này trong trạng thái hiện tại hay không?”.
-3. **Sự kiện nghiệp vụ đã xảy ra:** “Phiếu đã được phê duyệt”.
-4. **Trạng thái mới:** `DANG_MUON` và dữ liệu liên quan.
+1. **Input request:** “Please approve the request.”
+2. **Decision:** “Should this operation be accepted in the current state?”
+3. **Domain event that occurred:** “The request has been approved.”
+4. **New state:** `DANG_MUON` and associated data.
 
-Phân biệt các tầng này giúp suy luận đúng khi cần thử lại, đối soát hay khắc phục sau lỗi.
+Distinguishing these layers helps reason cleanly during retries, reconciliation, or failure recovery.
 
-## 11. Kiểm thử theo mô hình trạng thái
+## 11. State-Model-Based Testing
 
-Kiểm thử từng hàm mà không dựa trên sơ đồ/bảng chuyển dễ bỏ qua đường đi hoặc sự kiện trái phép. Từ mô hình, ta có thể lập bộ kiểm thử có hệ thống.
+Testing individual functions without consulting the transition diagram/table easily misses paths or illegal events. From the model, we can build a systematic test suite.
 
-### 11.1. Kiểm thử các phép chuyển hợp lệ
+### 11.1. Testing valid transitions
 
-| Trạng thái đầu | Sự kiện / dữ liệu | Kết quả kỳ vọng |
+| Initial State | Event / Data | Expected Result |
 | --- | --- | --- |
-| `CHO_DUYET`, còn 2 bản | Phê duyệt, người mượn hợp lệ | `DANG_MUON`, còn 1 bản. |
-| `CHO_DUYET`, còn 2 bản | Hủy yêu cầu | `DA_HUY`, vẫn còn 2 bản. |
-| `CHO_DUYET`, còn 2 bản | Từ chối | `DA_HUY`, vẫn còn 2 bản. |
-| `DANG_MUON`, còn 1 bản | Trả sách | `DA_TRA`, còn 2 bản. |
+| `CHO_DUYET`, 2 copies left | Approve, eligible borrower | `DANG_MUON`, 1 copy left. |
+| `CHO_DUYET`, 2 copies left | Cancel request | `DA_HUY`, still 2 copies left. |
+| `CHO_DUYET`, 2 copies left | Reject | `DA_HUY`, still 2 copies left. |
+| `DANG_MUON`, 1 copy left | Return book | `DA_TRA`, 2 copies left. |
 
-### 11.2. Kiểm thử chuyển không hợp lệ và biên
+### 11.2. Testing invalid transitions and boundaries
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Result |
 | --- | --- |
-| Phê duyệt khi còn 0 bản | Từ chối; không giảm kho và không chuyển `DANG_MUON`. |
-| Phê duyệt khi người mượn không hợp lệ | Từ chối; giữ nguyên dữ liệu. |
-| Trả sách khi phiếu `CHO_DUYET` | Từ chối phép chuyển. |
-| Phê duyệt khi phiếu đã `DA_HUY` | Từ chối phép chuyển. |
-| Trả sách lần hai sau `DA_TRA` | Không cộng kho thêm lần nữa. |
-| Trạng thái đầu vào có `so_ban_con = -1` | Báo dữ liệu không hợp lệ. |
-| Hai yêu cầu duyệt cùng một bản | Chỉ một yêu cầu được chấp nhận theo giao dịch nhất quán. |
+| Approve when 0 copies remain | Reject; do not decrement stock and do not move to `DANG_MUON`. |
+| Approve when borrower is ineligible | Reject; keep data unchanged. |
+| Return book when request is `CHO_DUYET` | Reject transition. |
+| Approve when request is already `DA_HUY` | Reject transition. |
+| Return book a second time after `DA_TRA` | Do not increment stock a second time. |
+| Input state has `so_ban_con = -1` | Report invalid data. |
+| Two approval requests for the same single copy | Only one request is accepted under a consistent transaction. |
 
-Một số kỹ thuật kiểm thử:
+Several testing techniques:
 
-- **Bao phủ trạng thái:** thử ghé thăm mỗi trạng thái hợp lệ.
-- **Bao phủ phép chuyển:** thử đi qua mỗi mũi tên của sơ đồ ít nhất một lần.
-- **Bao phủ cặp phép chuyển:** kiểm tra các cặp bước liên tiếp để phát hiện lỗi phụ thuộc lịch sử.
-- **Kiểm thử guard:** thử cả trường hợp guard đúng và sai, nhất là ranh giới `0` và `1`.
-- **Kiểm thử thuộc tính:** sinh nhiều chuỗi sự kiện, xác nhận bất biến như `so_ban_con >= 0` vẫn đúng với mọi bước hợp lệ.
-- **Kiểm thử đồng thời:** phát sinh các lệnh xung đột gần nhau và xác nhận số phiếu duyệt, tồn kho, lịch sử đều nhất quán.
+- **State coverage:** visit every valid state.
+- **Transition coverage:** traverse every arrow in the diagram at least once.
+- **Transition-pair coverage:** test consecutive pairs of steps to detect history-dependent bugs.
+- **Guard testing:** test both true and false guard cases, especially boundaries `0` and `1`.
+- **Property testing:** generate many event sequences and verify invariants like `so_ban_con >= 0` hold across all valid steps.
+- **Concurrency testing:** issue conflicting commands close together and verify approved request count, stock, and history remain consistent.
 
-**Bao phủ các mũi tên không chứng minh hệ thống hoàn toàn đúng.** Guard, dữ liệu biên, đồng thời và lỗi một phần vẫn cần kiểm thử riêng; với hệ thống quan trọng có thể dùng thêm phương pháp kiểm chứng hình thức.
+**Covering every arrow does not prove a system is completely bug-free.** Guards, boundary data, concurrency, and partial failures still need dedicated tests; for critical systems, formal verification methods may also be used.
 
-## 12. Phân biệt sơ đồ trạng thái với sơ đồ luồng
+## 12. Distinguishing State Diagrams from Flowcharts
 
-Hai loại sơ đồ có liên quan nhưng phục vụ các câu hỏi khác nhau.
+The two diagram types are related, yet serve different questions.
 
-| Tiêu chí | Sơ đồ luồng (*flowchart*) | Sơ đồ trạng thái (*state diagram*) |
+| Criterion | Flowchart | State Diagram |
 | --- | --- | --- |
-| Trọng tâm | Các bước và điều kiện của **quy trình xử lý**. | Vòng đời và các **trạng thái có thể tồn tại** của đối tượng. |
-| Nút | Bước xử lý, đầu vào/đầu ra, quyết định. | Trạng thái hoặc nhóm trạng thái. |
-| Mũi tên | Luồng điều khiển chuyển từ bước này sang bước khác. | Phép chuyển do sự kiện và guard kích hoạt. |
-| Hữu ích khi | Mô tả thuật toán tính tổng, tìm kiếm, xác thực dữ liệu. | Mô tả phiên đăng nhập, đơn hàng, kết nối mạng, tiến trình. |
+| Focus | Steps and conditions of a **processing procedure**. | Lifecycle and **possible states** of an object. |
+| Nodes | Processing steps, inputs/outputs, decisions. | States or groups of states. |
+| Arrows | Control flow moving from one step to the next. | Transitions triggered by events and guards. |
+| Useful when | Describing algorithms for summing, searching, data validation. | Describing login sessions, orders, network connections, processes. |
 
-Ví dụ, thuật toán xử lý lệnh `PHE_DUYET` có thể dùng sơ đồ luồng với các bước “kiểm tra quyền → kiểm tra kho → cập nhật”. Còn vòng đời của phiếu từ `CHO_DUYET` tới `DA_TRA` hợp với sơ đồ trạng thái. Một hệ thống lớn thường cần **cả hai**: sơ đồ trạng thái xác định phép chuyển hợp lệ, sơ đồ luồng hoặc mã chương trình chỉ ra cách thực hiện từng phép chuyển.
+For example, the algorithm handling `PHE_DUYET` can use a flowchart with steps “check permission → check stock → update.” Meanwhile, the request lifecycle from `CHO_DUYET` to `DA_TRA` fits a state diagram. A large system often needs **both**: the state diagram specifies valid transitions, while flowcharts or code show how each transition executes.
 
-### Máy trạng thái và quy trình xử lý liên tục
+### State machines vs. continuous processing procedures
 
-Không phải mọi bài toán đều cần một FSM. Bài toán tính giá trị trung bình của mảng thường được mô tả bằng vòng lặp và biến tích lũy, dù vẫn có thể xem biến ấy là một dạng trạng thái của phép tính. Mô hình trạng thái đặc biệt hữu ích khi **hành vi phụ thuộc lịch sử**, nhiều loại sự kiện được xử lý theo thời gian, hoặc có những trạng thái chờ/kết thúc rõ ràng.
+Not every problem needs an FSM. Computing the average of an array is usually described with a loop and accumulator variables, even though those variables can still be viewed as a form of computation state. State modeling is especially useful when **behavior depends on history**, many types of events arrive over time, or there are distinct waiting/terminal states.
 
-## 13. Liên hệ với hệ điều hành, mạng và cơ sở dữ liệu
+## 13. Connections to Operating Systems, Networks, and Databases
 
-Khái niệm trạng thái không chỉ xuất hiện trong ứng dụng thư viện:
+The concept of state does not appear only in library apps:
 
-| Lĩnh vực | Đối tượng có trạng thái | Ví dụ phép chuyển | Điều cần chú ý |
+| Domain | Stateful Object | Example Transitions | Things to Watch |
 | --- | --- | --- | --- |
-| **Hệ điều hành** | Tiến trình/luồng | `READY → RUNNING` khi được CPU lập lịch; `RUNNING → WAITING` khi chờ I/O. | Lịch lập CPU, tài nguyên và đồng bộ. |
-| **Mạng** | Kết nối TCP | Các trạng thái như `LISTEN`, `SYN_SENT`, `ESTABLISHED` và `TIME_WAIT`. | Thông điệp có thể tới trễ, mất, lặp; phải tuân thủ giao thức. |
-| **Cơ sở dữ liệu** | Giao dịch | `ACTIVE → COMMITTED` hoặc `ACTIVE → ABORTED` trong một mô hình đơn giản. | Nguyên tử, cô lập, nhất quán và phục hồi. |
-| **Ứng dụng web** | Phiên đăng nhập | `CHUA_DANG_NHAP → DA_XAC_THUC → HET_PHIEN`. | Thời hạn, quyền, thu hồi phiên và đăng nhập đồng thời. |
-| **Hệ thống nền** | Công việc trong hàng đợi | `CHO_XU_LY → DANG_CHAY → HOAN_TAT` hoặc `THAT_BAI`. | Thử lại, xử lý trùng, giới hạn số lần thất bại. |
+| **Operating systems** | Process/thread | `READY → RUNNING` when scheduled on CPU; `RUNNING → WAITING` when waiting for I/O. | CPU scheduling, resources, and synchronization. |
+| **Networking** | TCP connection | States such as `LISTEN`, `SYN_SENT`, `ESTABLISHED`, and `TIME_WAIT`. | Messages can be delayed, lost, duplicated; must follow protocol. |
+| **Databases** | Transaction | `ACTIVE → COMMITTED` or `ACTIVE → ABORTED` in a simple model. | Atomicity, isolation, consistency, and recovery. |
+| **Web apps** | Login session | `CHUA_DANG_NHAP → DA_XAC_THUC → HET_PHIEN`. | Expiration, permissions, session revocation, concurrent logins. |
+| **Background systems** | Queued job | `CHO_XU_LY → DANG_CHAY → HOAN_TAT` or `THAT_BAI`. | Retries, deduplication, max failure limits. |
 
-Các tên trạng thái trong bảng chỉ là **minh họa** cho những mô hình cụ thể, không phải danh sách đầy đủ của mọi hệ điều hành, giao thức hay cơ sở dữ liệu.
+The state names in the table are **illustrative** for specific models, not an exhaustive list for every OS, protocol, or database.
 
-Với hệ điều hành, trạng thái giúp bộ lập lịch biết tiến trình nào có thể chạy. Với mạng, máy trạng thái giúp hai đầu kết nối phản ứng đúng với gói tin và thời gian chờ. Với cơ sở dữ liệu, quy tắc giao dịch bảo vệ tính hợp lệ trước nhiều thao tác đồng thời. Cùng một tư duy mô hình hóa có thể áp dụng qua các tầng kỹ thuật khác nhau, nhưng ràng buộc của từng tầng phải được diễn đạt riêng.
+For operating systems, state lets the scheduler know which process can run. For networks, state machines let both endpoints react properly to packets and timeouts. For databases, transaction rules protect validity against concurrent operations. The same modeling mindset applies across technical layers, though each layer's constraints must be expressed separately.
 
-## 14. Những lỗi mô hình hóa thường gặp
+## 14. Common Modeling Mistakes
 
-**Lỗi 1 — Lẫn sự kiện với trạng thái.** Viết `CLICK_HUY` như một trạng thái trong khi đó là yêu cầu do người dùng tạo ra. Hãy hỏi: đối tượng *đang ở tình trạng nào*, và *điều gì vừa xảy ra*?
+**Mistake 1 — Confusing events with states.** Writing `CLICK_HUY` as a state when it is a user-initiated request. Ask: *what situation is the object currently in*, and *what just happened*?
 
-**Lỗi 2 — Đặt nhãn quá mơ hồ.** `DANG_XU_LY` có thể che giấu nhiều tình huống có phép chuyển khác nhau. Nếu cần phân biệt chờ thanh toán, chờ phê duyệt và chờ vận chuyển, nên bổ sung pha hoặc biến phù hợp.
+**Mistake 2 — Overly vague labels.** `DANG_XU_LY` can hide multiple situations with different allowed transitions. If waiting for payment, waiting for approval, and waiting for shipping must be distinguished, add appropriate phases or variables.
 
-**Lỗi 3 — Thiếu đường chuyển ngoại lệ.** Chỉ mô tả trường hợp thành công và quên trường hợp bị từ chối, hết hạn, hủy, lỗi kết nối hoặc thử lại.
+**Mistake 3 — Missing exception transitions.** Modeling only the happy path and forgetting rejections, expirations, cancellations, connection errors, or retries.
 
-**Lỗi 4 — Cho phép mọi sự kiện ở mọi trạng thái.** Một bộ xử lý chỉ dựa vào loại sự kiện mà không kiểm tra trạng thái hiện tại có thể cho phép trả sách hai lần hoặc khôi phục trái phép một yêu cầu đã hủy.
+**Mistake 4 — Allowing every event in every state.** A handler that checks only the event type without checking the current state may allow returning a book twice or illegally reviving a canceled request.
 
-**Lỗi 5 — Cất mọi thứ vào một Enum khổng lồ.** Kết hợp tình trạng mượn, thông báo, quyền, thanh toán và đồng bộ thành hàng trăm nhãn gây khó kiểm chứng. Nên phân rã thành những chiều trạng thái thích hợp và quy định quan hệ giữa chúng.
+**Mistake 5 — Stuffing everything into one giant Enum.** Combining borrow status, notifications, permissions, payments, and sync into hundreds of labels makes verification hard. Decompose into appropriate state dimensions and specify relationships between them.
 
-**Lỗi 6 — Đồng nhất kiểm tra giao diện với bảo đảm nghiệp vụ.** Ẩn nút phê duyệt trên màn hình không ngăn một yêu cầu API khác thực hiện phép chuyển trái phép. Quy tắc phải được xác nhận tại thành phần xử lý có thẩm quyền.
+**Mistake 6 — Equating UI checks with business guarantees.** Hiding an approve button on screen does not stop another API call from executing an illegal transition. Rules must be validated at the authoritative processing component.
 
-**Lỗi 7 — Quên đồng thời và sự kiện lặp.** Một phép chuyển đúng trong chương trình tuần tự có thể sai khi nhiều yêu cầu cùng sửa dữ liệu; phải thiết kế giao dịch, thứ tự ghi nhận và xử lý thử lại.
+**Mistake 7 — Forgetting concurrency and duplicate events.** A transition that works in a sequential program can fail when multiple requests modify data concurrently; transactions, ordering, and retry handling must be designed.
 
-## 15. Bài luyện tập có hướng dẫn
+## 15. Guided Practice Exercises
 
-### Bài A — Cửa ra vào dùng thẻ
+### Exercise A — Keycard door access
 
-Một cửa thông minh có hai trạng thái `KHOA` và `MO`. Những sự kiện có thể xảy ra gồm `QUET_THE`, `DONG_CUA` và `HET_THOI_GIAN`.
+A smart door has two states `KHOA` and `MO`. Possible events include `QUET_THE`, `DONG_CUA`, and `HET_THOI_GIAN`.
 
-Hãy làm các việc sau:
+Do the following:
 
-1. Xác định trạng thái ban đầu khi hệ thống khởi động theo quy tắc an toàn của bài toán.
-2. Xây bảng chuyển cho trường hợp thẻ hợp lệ, thẻ không hợp lệ, đóng cửa và hết thời gian.
-3. Nêu một bất biến: chẳng hạn khi cửa đang `KHOA`, lệnh mở khóa chỉ được chấp nhận nếu có quyền phù hợp.
-4. Giải thích vì sao trạng thái **khóa điện tử** không nhất thiết đồng nghĩa trạng thái **cánh cửa đang đóng vật lý**.
-5. Đề xuất cần thêm biến hay trạng thái gì để mô hình kiểm soát được lỗi cảm biến hoặc mất điện.
+1. Determine the initial state on system startup according to the problem's safety rules.
+2. Build a transition table for valid card, invalid card, closing door, and timeout.
+3. State an invariant: e.g., when the door is `KHOA`, an unlock command is accepted only with valid authorization.
+4. Explain why the **electronic lock** state does not necessarily equal the **physically closed door** state.
+5. Propose what variables or states to add so the model handles sensor failures or power loss.
 
-*Gợi ý:* Bài toán này cho thấy **ranh giới mô hình** quan trọng: ổ khóa có thể ở trạng thái “đã mở khóa” trong khi cánh cửa thực sự vẫn đóng; nếu cần đảm bảo an toàn vật lý, phải mô hình cả cảm biến và cơ chế điều khiển.
+*Hint:* This problem highlights an important **model boundary**: the latch can be “unlocked” while the physical door remains shut; if physical safety guarantees are required, both sensors and control mechanisms must be modeled.
 
-### Bài B — Kiểm tra một mô hình mượn sách
+### Exercise B — Checking a book-borrowing model
 
-Giả sử phiếu có `trang_thai = CHO_DUYET` và kho còn một bản. Hai nhân viên đồng thời gửi `PHE_DUYET` cho hai phiếu khác nhau. Hãy trả lời:
+Suppose requests have `trang_thai = CHO_DUYET` and stock has one copy left. Two staff members concurrently send `PHE_DUYET` for two different requests. Answer:
 
-1. Vì sao hai lần kiểm tra `so_ban_con > 0` độc lập có thể không đủ?
-2. Cần đưa thông tin nào vào trạng thái toàn cục để xét đồng thời?
-3. Nêu cách bảo vệ bất biến `so_ban_con >= 0` **và** tránh hai phiếu cùng được phê duyệt cho một bản sách.
-4. Nếu khách gửi lại lệnh sau khi không nhận được phản hồi, làm sao xác định đây là yêu cầu lặp?
-5. Những trường hợp nào phải kiểm thử ngoài đường đi thành công?
+1. Why can two independent `so_ban_con > 0` checks be insufficient?
+2. What information must be brought into the global state to analyze concurrency?
+3. State how to protect the invariant `so_ban_con >= 0` **and** prevent two requests from being approved for one copy.
+4. If a client resends a command after not receiving a response, how do you identify it as a duplicate request?
+5. Which cases beyond the happy path must be tested?
 
-*Hướng trả lời:* kiểm tra và cập nhật tồn kho tại nơi lưu dữ liệu phải được phối hợp nguyên tử với việc đổi trạng thái phiếu; kết quả giao dịch quyết định phiếu nào được duyệt. Yêu cầu lặp cần được nhận diện theo định danh thao tác và kết quả đã xử lý. Nên kiểm thử đồng thời, hết sách, phiếu bị hủy và phản hồi bị mất.
+*Solution outline:* checking and updating inventory in storage must be coordinated atomically with changing the request's state; transaction outcome decides which request is approved. Repeated requests must be identified via operation ID and stored processing results. Test concurrency, out-of-stock, canceled requests, and lost responses.
 
-### Bài C — Xác định trạng thái tối thiểu
+### Exercise C — Finding minimal state
 
-Một trang đặt vé có các thuộc tính: `da_thanh_toan`, `da_huy`, `da_gui_email` và `da_xuat_ve`. Hãy xem thuộc tính nào biểu thị **pha chính loại trừ nhau**, thuộc tính nào là thông tin độc lập; thiết kế mô hình mà không cho phép đồng thời tồn tại trạng thái “đã hủy” và “vé vẫn hợp lệ để vào cửa”.
+A ticketing page has attributes: `da_thanh_toan`, `da_huy`, `da_gui_email`, and `da_xuat_ve`. Determine which attributes represent **mutually exclusive primary phases** and which represent independent information; design a model that prevents “canceled” and “ticket still valid for entry” from coexisting simultaneously.
 
-*Gợi ý:* Thử xây bảng các tổ hợp hợp lệ trước khi tạo Enum. Hãy nêu rõ trường hợp tiền đã thanh toán nhưng đơn bị hủy thì hệ thống hoàn tiền, giữ nguyên khoản thu hay xử lý theo chính sách nào; đừng đoán một quy tắc chung cho mọi dịch vụ.
+*Hint:* Try building a table of valid combinations before creating an Enum. Clarify what happens if payment succeeded and then the order is canceled—whether the system refunds, retains the charge, or follows another policy; do not assume one universal rule for every service.
 
-## 16. Bảng tự kiểm tra khi thiết kế
+## 16. Design Self-Check Table
 
-Trước khi triển khai một mô hình trạng thái, hãy tự trả lời:
+Before implementing a state model, ask yourself:
 
-| Câu hỏi | Dấu hiệu mô hình đã rõ |
+| Question | Sign That the Model Is Clear |
 | --- | --- |
-| Đối tượng và phạm vi là gì? | Có một câu mô tả ranh giới cụ thể. |
-| Tập trạng thái có nghĩa rõ ràng không? | Mỗi trạng thái có hành vi và điều kiện riêng; nhãn không chồng chéo vô tình. |
-| Trạng thái ban đầu/kết thúc ở đâu? | Có quy tắc tạo mới, kết thúc và (nếu có) mở lại. |
-| Sự kiện đến từ đâu? | Xác định người dùng, hệ thống, bộ định thời hoặc dịch vụ khác. |
-| Guard có đủ dữ liệu không? | Không dựa trên thông tin không được mô hình hóa hoặc đầu vào không xác định. |
-| Tác dụng phụ được xử lý thế nào? | Biết khi nào cập nhật dữ liệu, phát sinh sự kiện và ghi lịch sử. |
-| Bất biến quan trọng là gì? | Có thể phát biểu dưới dạng logic và kiểm chứng qua các phép chuyển. |
-| Điều gì xảy ra khi sự kiện không hợp lệ hoặc lặp? | Phản hồi và chính sách thử lại được đặc tả. |
-| Có đồng thời không? | Biết nơi cần giao dịch, khóa, phiên bản hoặc cơ chế phối hợp tương đương. |
-| Đã kiểm thử đầy đủ các đường chính và biên chưa? | Bao phủ trạng thái, phép chuyển, guard và lỗi, với kiểm thử đồng thời nếu cần. |
+| What is the object and scope? | There is a single concrete boundary statement. |
+| Is the state set clearly defined? | Each state has distinct behavior and conditions; labels do not overlap accidentally. |
+| Where are initial/terminal states? | Creation, completion, and (if applicable) reopening rules exist. |
+| Where do events come from? | Users, systems, timers, or other services are identified. |
+| Do guards have enough data? | Not relying on unmodeled info or undefined inputs. |
+| How are side effects handled? | Clear when data updates, events emit, and history is written. |
+| What are the key invariants? | Can be stated logically and verified across transitions. |
+| What happens on invalid or duplicate events? | Responses and retry policies are specified. |
+| Is there concurrency? | Know where transactions, locks, versions, or equivalent coordination are needed. |
+| Have all main paths and boundaries been tested? | State, transition, guard, and error coverage, plus concurrency tests if needed. |
 
-## 17. Tổng kết
+## 17. Summary
 
-Mô hình hóa trạng thái biến câu nói mơ hồ như “ứng dụng xử lý việc mượn sách” thành các quy tắc chính xác:
+State modeling turns vague statements like “the app handles book borrowing” into precise rules:
 
-> **Trạng thái hiện tại + sự kiện + điều kiện hợp lệ → trạng thái tiếp theo và hành động tương ứng.**
+> **Current state + event + valid condition → next state and corresponding action.**
 
-Những điểm cần ghi nhớ là:
+Key takeaways:
 
-1. **Trạng thái** phải đủ để giải thích hành vi trong ranh giới bài toán; sự kiện là điều kích hoạt thay đổi, không phải một nhãn trạng thái.
-2. **Sơ đồ và bảng chuyển** làm rõ các đường hợp lệ, còn **guard**, tiền/hậu điều kiện và **bất biến** giúp kiểm chứng tính đúng đắn.
-3. **Trừu tượng hóa** và **phân rã** giúp tránh mô hình quá lớn hoặc chứa những tổ hợp vô nghĩa.
-4. **Đồng thời, sự kiện lặp và lỗi một phần** có thể làm hỏng các bảo đảm đúng đắn vốn có trong một hàm chạy tuần tự; hệ thống thực cần cơ chế phối hợp dữ liệu và xử lý lỗi.
-5. Cùng tư duy này xuất hiện trong **tiến trình hệ điều hành, kết nối mạng, giao dịch cơ sở dữ liệu, phiên đăng nhập và hàng đợi xử lý**.
+1. **State** must be sufficient to explain behavior within the problem boundary; an event triggers change, not a state label.
+2. **Diagrams and transition tables** clarify valid paths, while **guards**, preconditions/postconditions, and **invariants** help verify correctness.
+3. **Abstraction** and **decomposition** prevent models from growing too large or containing meaningless combinations.
+4. **Concurrency, duplicate events, and partial failures** can break correctness guarantees that held in a sequential function; real systems need data coordination and error handling.
+5. The same mindset appears in **operating system processes, network connections, database transactions, login sessions, and job queues**.
 
-Khi tiếp tục học thuật toán, cấu trúc dữ liệu, hệ điều hành hay mạng máy tính, hãy luôn đặt ba câu hỏi: **Hệ thống đang ở trạng thái nào? Điều gì được phép làm nó thay đổi? Thuộc tính nào phải tiếp tục đúng sau mọi phép chuyển?**
+As you continue studying algorithms, data structures, operating systems, or computer networks, always ask three questions: **What state is the system in? What is allowed to change it? What property must continue to hold after every transition?**

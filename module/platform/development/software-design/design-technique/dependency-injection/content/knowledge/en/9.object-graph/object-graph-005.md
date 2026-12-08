@@ -1,43 +1,43 @@
-# Phụ thuộc vòng ở cấp kiểu và ở cấp instance
+# Dependency Cycles at the Type Level vs. Instance Level
 
-> **Chương:** Đồ thị đối tượng (Object Graph)  
-> **Bối cảnh:** Trong Dependency Injection (DI) và Inversion of Control (IoC), cần hiểu cả quan hệ phụ thuộc được khai báo trong mã Java lẫn những tham chiếu thực sự được tạo khi ứng dụng chạy. Bài sử dụng Java thuần, constructor injection và composition root trước khi mở rộng sang DI container.
+> **Chapter:** Object Graph  
+> **Context:** In Dependency Injection (DI) and Inversion of Control (IoC), it is essential to understand both the dependency relationships declared in Java code and the actual references created when the application runs. This lesson uses plain Java, constructor injection, and a composition root before scaling up to a DI container.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **vòng phụ thuộc giữa các kiểu (type-level cycle)** và **vòng tham chiếu giữa các instance (instance-level cycle)**.
-2. Giải thích vì sao có vòng ở cấp kiểu nhưng không có vòng giữa các đối tượng đang tồn tại, và ngược lại vì sao cần quan sát object graph thực tế.
-3. Xác định trường hợp hai dependency **bắt buộc trong constructor** khiến quá trình lắp ghép không có điểm bắt đầu hợp lệ.
-4. Nhận biết tác động của cycle lên khởi tạo, gọi phương thức, serialization, scope, vòng đời và kiểm thử, mà không nhầm lẫn với cơ chế garbage collection của Java.
-5. Phá vòng phụ thuộc trong thiết kế bằng cách điều chỉnh trách nhiệm, tách điều phối hoặc thay quan hệ gọi trực tiếp bằng hợp đồng thích hợp.
-6. Dùng **constructor injection**, **composition root** và fake để lắp ghép, kiểm thử một object graph không có vòng bằng Java thuần.
+1. Distinguish a **type-level dependency cycle** from an **instance-level reference cycle**.
+2. Explain why a type-level cycle can exist without a cycle among live objects, and conversely why observing the actual object graph matters.
+3. Identify cases where two **required constructor dependencies** leave the wiring process with no valid starting point.
+4. Recognize the impact of cycles on initialization, method calls, serialization, scope, lifecycle, and testing, without confusing them with Java garbage collection.
+5. Break dependency cycles in design by adjusting responsibilities, extracting orchestration, or replacing direct call relationships with appropriate contracts.
+6. Use **constructor injection**, a **composition root**, and fakes to wire and test an acyclic object graph in plain Java.
 
-## 2. Ba đồ thị liên quan nhưng không giống nhau
+## 2. Three Related but Distinct Graphs
 
-Khi học DI, từ “phụ thuộc” có thể chỉ các quan hệ khác nhau. Cần thống nhất đang xét loại đồ thị nào.
+When studying DI, the word "dependency" can refer to different relationships. We must agree on which graph is being examined.
 
-| Góc nhìn | Đỉnh của đồ thị | Ý nghĩa một cạnh có hướng `A → B` | Xác định khi nào? |
+| Perspective | Graph vertices | Meaning of a directed edge `A → B` | When determined? |
 | --- | --- | --- | --- |
-| **Đồ thị phụ thuộc cấp kiểu** (*type-dependency graph*) | Các lớp, interface hoặc kiểu được chọn để phân tích | Mã của kiểu `A` nhắc đến, dùng hoặc khai báo một quan hệ phụ thuộc vào kiểu `B` (ví dụ trường, tham số phương thức, tham số constructor) | Chủ yếu khi đọc/phân tích mã nguồn |
-| **Đồ thị phụ thuộc để khởi tạo** (*construction dependency graph*) | Các loại thành phần cần lắp ghép | Muốn tạo một `A` hoàn chỉnh theo hợp đồng constructor thì phải có một `B` trước | Khi thiết kế hoặc lắp ghép ứng dụng |
-| **Đồ thị tham chiếu cấp instance** (*runtime object-reference graph*) | Các đối tượng cụ thể đang tồn tại: `a1`, `b1`, `b2`… | Instance `a1` thực sự giữ tham chiếu đến instance `b1` (qua field hoặc phần tử cấu trúc dữ liệu mà nó sở hữu) | Khi ứng dụng chạy, thay đổi theo thời gian |
+| **Type-dependency graph** | Classes, interfaces, or types chosen for analysis | Code in type `A` mentions, uses, or declares a dependency on type `B` (e.g., field, method parameter, constructor parameter) | Primarily when reading/analyzing source code |
+| **Construction dependency graph** | Component types to be wired | Creating a complete `A` per its constructor contract requires having a `B` first | When designing or wiring the application |
+| **Runtime object-reference graph** | Concrete live objects: `a1`, `b1`, `b2`… | Instance `a1` actually holds a reference to instance `b1` (via a field or owned data structure element) | At runtime, changing over time |
 
-Trong bài này, **vòng phụ thuộc cấp kiểu** là một đường đi có hướng quay về cùng kiểu. **Vòng ở cấp instance** là một chuỗi tham chiếu của các đối tượng cụ thể dẫn trở lại cùng một instance.
+In this lesson, a **type-level dependency cycle** is a directed path returning to the same type. An **instance-level cycle** is a chain of references among concrete objects leading back to the same instance.
 
-Đồ thị khởi tạo là cách nhìn **hẹp hơn** đồ thị sử dụng kiểu: việc một phương thức của `A` nhận tham số kiểu `B` chưa có nghĩa constructor của `A` cần một instance `B`. Ngược lại, nếu constructor `A(B b)` và constructor `B(A a)` đều bắt buộc, đồ thị khởi tạo có một vòng thực sự cản trở cách lắp ghép trực tiếp.
+The construction graph is a **narrower** view than the type-usage graph: having a method on `A` take a parameter of type `B` does not mean `A`'s constructor needs a `B` instance. Conversely, if both `A(B b)` and `B(A a)` constructors are required, the construction graph has a genuine cycle that blocks straightforward wiring.
 
-> **Quy ước quan trọng:** Ở đồ thị instance, ta chủ yếu quan tâm đến **tham chiếu được lưu giữ** trong trạng thái đối tượng. Tham số tạm thời trên call stack của một lời gọi không tự động được tính là một liên kết lưu giữ lâu dài giữa hai instance.
+> **Important convention:** In the instance graph, we primarily care about **retained references** stored in object state. Temporary arguments on the call stack during a single invocation do not automatically count as a persistent link between two instances.
 
-## 3. Vòng ở cấp kiểu chưa chắc tạo vòng ở cấp instance
+## 3. A Type-Level Cycle Does Not Necessarily Create an Instance-Level Cycle
 
-Xét hai lớp có phương thức nhắc đến nhau:
+Consider two classes whose methods mention each other:
 
 ```java
 final class ReportExporter {
     String export(ReportFormatter formatter) {
-        return formatter.format("Báo cáo");
+        return formatter.format("Report");
     }
 }
 
@@ -52,39 +52,39 @@ final class ReportFormatter {
 }
 ```
 
-Theo cách phân tích quan hệ sử dụng kiểu, có các cạnh:
+Analyzing type-usage relationships yields the edges:
 
-- `ReportExporter → ReportFormatter`: phương thức `export` nhận một `ReportFormatter`.
-- `ReportFormatter → ReportExporter`: phương thức `previewWith` nhận một `ReportExporter`.
+- `ReportExporter → ReportFormatter`: the `export` method accepts a `ReportFormatter`.
+- `ReportFormatter → ReportExporter`: the `previewWith` method accepts a `ReportExporter`.
 
 ```mermaid
 flowchart LR
-    E["ReportExporter (type)"] -->|"dùng trong tham số export"| F["ReportFormatter (type)"]
-    F -->|"dùng trong tham số previewWith"| E
+    E["ReportExporter (type)"] -->|"used in export parameter"| F["ReportFormatter (type)"]
+    F -->|"used in previewWith parameter"| E
 ```
 
-Đây là **vòng phụ thuộc cấp kiểu** theo định nghĩa trên. Nhưng cả hai lớp **không lưu giữ trường tham chiếu** đến lớp kia. Khi chạy:
+This is a **type-level dependency cycle** by the definition above. Yet neither class **stores a reference field** to the other. At runtime:
 
 ```java
 ReportExporter exporter = new ReportExporter();
 ReportFormatter formatter = new ReportFormatter();
-System.out.println(formatter.previewWith(exporter)); // [Báo cáo]
+System.out.println(formatter.previewWith(exporter)); // [Report]
 ```
 
-hai instance được tạo độc lập. Chúng sử dụng nhau trong những lời gọi tạm thời, nhưng không hình thành vòng tham chiếu trong các field.
+two instances are created independently. They use each other during temporary calls, without forming a reference cycle in their fields.
 
-Do đó:
+Consequently:
 
-1. Java vẫn có thể biên dịch các khai báo lớp tham chiếu qua lại này khi các kiểu cần thiết đều có mặt.
-2. Không có vòng **constructor bắt buộc** ở đây; mỗi instance được tạo bằng constructor không tham số.
-3. Không có vòng **tham chiếu được lưu giữ** giữa `exporter` và `formatter`.
-4. Sự liên kết qua lại ở mức API vẫn đáng đánh giá: hai phần có thực sự cần biết nhau hay ranh giới trách nhiệm đang thiếu rõ ràng?
+1. Java can still compile these mutually referencing class declarations as long as all required types are present.
+2. There is no **required constructor cycle** here; each instance is created with a no-arg constructor.
+3. There is no **retained reference cycle** between `exporter` and `formatter`.
+4. Mutual API coupling is still worth evaluating: do both parts truly need to know about each other, or are responsibility boundaries blurry?
 
-**Kết luận cho trường hợp này:** phát hiện một type cycle chưa đủ để khẳng định ứng dụng sẽ gặp lỗi “circular dependency” khi khởi tạo.
+**Conclusion for this case:** spotting a type cycle is not enough to conclude the application will hit a "circular dependency" error at startup.
 
-## 4. Vòng ở cấp instance là quan hệ giữa những đối tượng cụ thể
+## 4. An Instance-Level Cycle Is a Relationship Between Concrete Objects
 
-Ví dụ đơn giản nhất là danh sách liên kết có thể nối vòng:
+The simplest example is a linked list that can form a ring:
 
 ```java
 final class Link {
@@ -111,39 +111,39 @@ flowchart LR
     B -->|"next"| A
 ```
 
-Hai đối tượng `first` và `second` thực sự **giữ tham chiếu đến nhau**. Đây là vòng ở **instance graph**. Ở cấp kiểu, mối quan hệ `Link → Link` chỉ cho biết một `Link` *có thể* trỏ tới `Link` khác; nó không chứng minh mọi lần tạo hai `Link` đều có vòng.
+The two objects `first` and `second` genuinely **hold references to each other**. This is a cycle in the **instance graph**. At the type level, `Link → Link` only indicates that one `Link` *may* point to another `Link`; it does not prove that every pair of `Link` objects forms a cycle.
 
-Ví dụ dưới đây dùng **cùng một kiểu `Link`** nhưng không tạo vòng:
+The example below uses the **exact same `Link` type** without creating a cycle:
 
 ```java
 Link first = new Link("A");
 Link second = new Link("B");
 first.next = second;
-// second.next vẫn là null: object graph là một chuỗi, không có cycle.
+// second.next remains null: the object graph is a chain, with no cycle.
 ```
 
-Vì vậy, sơ đồ kiểu nói về những quan hệ *có thể tồn tại*, còn đồ thị instance nói về các tham chiếu *đang tồn tại*. Tại runtime, hai instance cùng kiểu có thể có quan hệ rất khác nhau.
+Thus, type diagrams describe *possible* relationships, whereas instance graphs describe *actual* references. At runtime, two instances of the same type can have very different relationships.
 
-### 4.1. Vòng instance không đồng nghĩa với rò rỉ bộ nhớ
+### 4.1. An Instance Cycle Does Not Mean a Memory Leak
 
-Java dùng garbage collector dựa trên khả năng **reachability** từ các GC root. Nếu toàn bộ một nhóm đối tượng liên kết vòng **không còn được tham chiếu từ bất kỳ GC root nào**, nhóm đó vẫn có thể được thu gom. Chỉ có vòng `first → second → first` không đủ để khẳng định memory leak.
+Java uses a garbage collector based on **reachability** from GC roots. If an entire group of cyclically linked objects **is no longer reachable from any GC root**, the whole group can still be collected. The cycle `first → second → first` alone is not enough to conclude there is a memory leak.
 
-Rò rỉ bộ nhớ xuất hiện khi những instance không còn cần thiết **vẫn còn reachable** qua tham chiếu được giữ lâu, chẳng hạn cache không giới hạn, registry toàn cục, listener chưa hủy đăng ký hoặc collection không xóa phần tử.
+Memory leaks happen when unneeded instances **remain reachable** via long-lived references, such as unbounded caches, global registries, unregistered listeners, or collections whose elements are never removed.
 
-Điều đáng chú ý ở vòng instance thường là:
+What usually matters with instance cycles is:
 
-- Một phương thức `toString()`, `equals()` hoặc serializer đi theo các tham chiếu qua lại mà không theo dõi đối tượng đã thăm, có thể lặp vô hạn hoặc gây `StackOverflowError`.
-- Một object chứa dữ liệu request có thể bị giữ lại bởi object sống lâu hơn, khiến scope và vòng đời bị kéo dài ngoài mong muốn.
-- Hai đối tượng có thể cố đóng hoặc điều khiển vòng đời lẫn nhau, khiến thứ tự shutdown và quyền sở hữu tài nguyên khó xác định.
-- Một mô hình miền có liên kết hai chiều có thể là hợp lý; cần giới hạn phương thức duyệt và nêu rõ bên nào chịu trách nhiệm quản lý vòng đời.
+- A `toString()`, `equals()`, or serializer traversing mutual references without tracking visited objects can loop infinitely or cause a `StackOverflowError`.
+- An object containing request data can be retained by a longer-lived object, extending scope and lifetime unintentionally.
+- Two objects may attempt to close or control each other's lifecycle, making shutdown order and resource ownership hard to determine.
+- A domain model with bidirectional links can be valid; traversal methods should be bounded and lifecycle ownership stated clearly.
 
-**Không phải mọi vòng instance đều là lỗi thiết kế.** Cây có con giữ tham chiếu ngược về cha, đồ thị mạng xã hội hoặc cấu trúc graph đều có thể cần vòng. Vấn đề là phải biết vòng đó tồn tại vì sao và code thao tác với nó có hỗ trợ hay không.
+**Not every instance cycle is a design flaw.** Trees where children hold back-references to parents, social network graphs, or graph data structures may genuinely need cycles. What matters is knowing why the cycle exists and whether code operating on it handles it properly.
 
-## 5. Vòng phụ thuộc constructor: vấn đề đặc biệt khi lắp ghép DI
+## 5. Constructor Dependency Cycles: A Special Problem in DI Wiring
 
-Trong DI, vòng nghiêm trọng hơn thường xuất hiện khi các thành phần cần **nhau ngay lúc khởi tạo**.
+In DI, more serious cycles usually arise when components need **each other at initialization time**.
 
-Giả sử thiết kế ban đầu là:
+Suppose the initial design is:
 
 ```java
 import java.util.Objects;
@@ -165,37 +165,37 @@ final class BillingService {
 }
 ```
 
-Các khai báo **có thể biên dịch**, vì kiểu phương thức/constructor hoàn toàn hợp lệ. Vấn đề nằm ở bước tạo hai đối tượng bằng constructor injection:
+These declarations **compile**, because the method/constructor types are completely valid. The problem lies in constructing both objects with constructor injection:
 
 ```text
-Muốn tạo OrderService:
-    cần BillingService trước.
-Muốn tạo BillingService:
-    cần OrderService trước.
+To create OrderService:
+    BillingService is needed first.
+To create BillingService:
+    OrderService is needed first.
 
 OrderService → BillingService → OrderService → ...
 ```
 
 ```mermaid
 flowchart LR
-    O["OrderService"] -->|"constructor cần"| B["BillingService"]
-    B -->|"constructor cần"| O
+    O["OrderService"] -->|"constructor needs"| B["BillingService"]
+    B -->|"constructor needs"| O
 ```
 
-Không có **thứ tự khởi tạo tuyến tính** nào tạo ra cả hai instance hợp lệ chỉ bằng các constructor trên, vì mỗi constructor đòi instance kia đã có. Nếu bắt đầu bằng `new OrderService(...)`, cần có `BillingService`; nhưng để tạo `BillingService`, lại cần một `OrderService`.
+There is no **linear initialization order** that produces two valid instances using only the constructors above, because each constructor demands the other instance already exist. If you start with `new OrderService(...)`, you need a `BillingService`; but to create `BillingService`, you need an `OrderService`.
 
-Lưu ý phân biệt ba kết luận:
+Distinguish three conclusions:
 
-1. **Compiler Java không tự báo lỗi** chỉ vì hai kiểu có tham số constructor trỏ đến nhau.
-2. **Thao tác lắp ghép trực tiếp không hoàn tất** nếu ta giữ nguyên các yêu cầu bắt buộc của hai constructor, không dùng giá trị thiếu hợp lệ.
-3. Một **DI container** có thể phát hiện vòng khi dựng object graph và báo lỗi khởi tạo; thông báo và cách xử lý cụ thể tùy container, scope và cơ chế tạo bean.
+1. **The Java compiler does not automatically error** merely because two types have constructor parameters pointing to each other.
+2. **Direct wiring cannot complete** if we preserve the required constraints of both constructors without invalid placeholder values.
+3. A **DI container** may detect the cycle while building the object graph and report a startup error; exact diagnostics and handling depend on the container, scope, and bean creation mechanism.
 
-### 5.1. Vì sao tiêm qua setter không phải lời giải tự động?
+### 5.1. Why Setter Injection Is Not an Automatic Fix
 
-Có thể sửa một phía thành constructor rỗng rồi gọi setter sau:
+One side could be changed to an empty constructor and wired via a setter later:
 
 ```java
-// Mã minh họa một thiết kế hai giai đoạn, không phải giải pháp khuyến nghị.
+// Illustrating a two-phase design, not a recommended solution.
 final class MutableOrderService {
     private BillingService billing;
 
@@ -205,37 +205,37 @@ final class MutableOrderService {
 }
 ```
 
-Điều này cho phép tạo đối tượng **chưa hoàn chỉnh** rồi gắn tham chiếu sau. Nhưng nó kéo theo câu hỏi: chuyện gì xảy ra nếu một thread hoặc callback dùng đối tượng trước khi `setBilling(...)` được gọi? Điều gì xảy ra nếu setter bị quên hoặc một dependency gọi lại trong quá trình khởi tạo?
+This allows creating an **incomplete** object and attaching the reference afterward. But it raises questions: what happens if a thread or callback uses the object before `setBilling(...)` is called? What happens if a setter is forgotten or a dependency calls back during initialization?
 
-Setter injection thích hợp cho **dependency thật sự tùy chọn và có mặc định an toàn**. Dùng setter để che một vòng phụ thuộc bắt buộc dễ tạo ra *temporal coupling* (tính đúng phụ thuộc vào thứ tự gọi). Khi nguyên nhân là hai service biết quá nhiều về nhau, nên xem lại thiết kế thay vì chỉ thay cách injection.
+Setter injection is appropriate for **truly optional dependencies with safe defaults**. Using setters to mask a required dependency cycle easily introduces *temporal coupling* (correctness depending on call order). When the root cause is two services knowing too much about each other, review the design rather than just changing how injection happens.
 
-### 5.2. Lazy, provider và proxy làm thay đổi thời điểm, chưa chắc phá sự phụ thuộc
+### 5.2. Lazy, Providers, and Proxies Change Timing, Not Necessarily the Dependency
 
-Một số framework hoặc ứng dụng Java thuần dùng `Supplier<BillingService>`, provider, lazy initialization hoặc proxy để **trì hoãn** việc lấy một dependency. Nhờ đó, quá trình xây dựng ban đầu có thể đi qua một vòng constructor trong vài trường hợp.
+Some frameworks or plain Java apps use `Supplier<BillingService>`, providers, lazy initialization, or proxies to **defer** retrieving a dependency. That lets initial construction step past a constructor cycle in some cases.
 
-Tuy nhiên:
+However:
 
-- Quan hệ logic `OrderService → BillingService → OrderService` có thể vẫn còn.
-- Nếu gọi `get()` hoặc phương thức của proxy quá sớm trong constructor, vòng khởi tạo có thể tái xuất hiện.
-- Nếu hai service gọi nhau không có điều kiện dừng, chương trình vẫn có thể bị đệ quy vô hạn dù container khởi động thành công.
-- Proxy/provider có thêm ngữ nghĩa về scope và thời điểm resolve; dùng sai có thể gây lỗi khó quan sát hơn.
+- The logical relationship `OrderService → BillingService → OrderService` may still remain.
+- If `get()` or a proxy method is called too early during construction, the initialization cycle can reappear.
+- If two services invoke each other without a termination condition, the program can still hit infinite recursion even if the container boots.
+- Proxies/providers add scope and resolution-timing semantics; misusing them can create harder-to-observe bugs.
 
-Đây là những kỹ thuật hợp lệ khi có lý do vòng đời rõ ràng, nhưng **không nên coi chúng là phương án mặc định để sửa một thiết kế phụ thuộc vòng**.
+These techniques are valid when lifecycle needs clearly justify them, but **they should not be treated as the default fix for a cyclic dependency design**.
 
-## 6. Cách phá vòng: phân tách trách nhiệm và điều phối từ bên ngoài
+## 6. How to Break a Cycle: Separate Responsibilities and Orchestrate from Outside
 
-Hỏi hai câu:
+Ask two questions:
 
-1. `OrderService` cần biết **chính `BillingService`** hay chỉ cần kết quả “đã thanh toán”?
-2. `BillingService` thật sự phải gọi ngược vào `OrderService` hay chỉ đang cố làm hộ một bước điều phối quy trình?
+1. Does `OrderService` need to know **`BillingService` itself**, or only the "paid" outcome?
+2. Does `BillingService` genuinely need to call back into `OrderService`, or is it trying to perform a workflow orchestration step on its behalf?
 
-Một cách tổ chức tốt hơn là:
+A better organization is:
 
-- `OrderService` quản lý trạng thái đơn hàng qua một `OrderStore`.
-- `BillingService` thực hiện việc thu tiền qua `PaymentGateway`.
-- `CheckoutCoordinator` **điều phối**: gọi billing; chỉ khi thành công mới yêu cầu order service đánh dấu đã thanh toán.
+- `OrderService` manages order state via an `OrderStore`.
+- `BillingService` performs payment collection via a `PaymentGateway`.
+- `CheckoutCoordinator` **orchestrates**: it calls billing, and only on success asks the order service to mark the order paid.
 
-Hai service không cần tham chiếu lẫn nhau. Coordinator phụ thuộc vào chúng theo **một chiều**.
+The two services no longer need to reference each other. The coordinator depends on them in **one direction**.
 
 ```mermaid
 flowchart TD
@@ -246,11 +246,11 @@ flowchart TD
     B --> PG["PaymentGateway"]
 ```
 
-Ở cấp kiểu lẫn cấp instance, cấu trúc **các dependency được lưu giữ** ở ví dụ này có hướng từ coordinator đến service và từ service đến adapter; không có đường quay về một nút trước đó.
+At both the type level and the instance level, the structure of **retained dependencies** in this example flows from coordinator to services and from services to adapters, with no path returning to an earlier node.
 
-### 6.1. Ví dụ Java thuần, chạy được
+### 6.1. Runnable Plain Java Example
 
-Tạo file `Main.java` với toàn bộ nội dung sau:
+Create `Main.java` with the following complete content:
 
 ```java
 import java.util.HashSet;
@@ -280,7 +280,7 @@ final class InMemoryOrderStore implements OrderStore {
     }
 }
 
-// Adapter mô phỏng, không trừ tiền thật.
+// Simulated adapter; does not charge real money.
 final class DemoPaymentGateway implements PaymentGateway {
     @Override
     public boolean charge(String orderId, int amountInCents) {
@@ -341,7 +341,7 @@ final class CheckoutCoordinator {
 
 public class Main {
     public static void main(String[] args) {
-        // Composition root: chọn implementation và xây object graph.
+        // Composition root: select implementations and build the object graph.
         OrderStore orderStore = new InMemoryOrderStore();
         PaymentGateway gateway = new DemoPaymentGateway();
 
@@ -356,29 +356,29 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK, không cần DI container:
+Compile and run with the JDK, without a DI container:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 CHARGE ORD-001: 125000
 confirmed=true, paid=true
 ```
 
-**Điểm cần thấy:** Các câu lệnh `new` tạo adapter và service nằm ở `Main.main`, tức **composition root**. Từng service nhận dependency bắt buộc bằng **constructor injection**. `OrderService` không cần `BillingService` và ngược lại. Cả hai chỉ cung cấp thao tác đúng với trách nhiệm của mình; `CheckoutCoordinator` nắm luồng điều phối.
+**Key observation:** The `new` statements creating adapters and services live in `Main.main`, the **composition root**. Each service receives required dependencies through **constructor injection**. `OrderService` does not need `BillingService`, and vice versa. Each provides operations matching its own responsibility; `CheckoutCoordinator` owns the orchestration flow.
 
-**Giới hạn ví dụ:** Quy trình charge rồi đánh dấu đã thanh toán chỉ minh họa cấu trúc phụ thuộc. Hệ thống thanh toán thật cần xử lý idempotency, trường hợp đã thu tiền nhưng cập nhật đơn hàng thất bại, retry, tính nhất quán giữa các hệ thống và cơ chế đối soát/bù trừ phù hợp. Việc loại bỏ vòng DI không tự giải quyết các bài toán phân tán này.
+**Example limitations:** The charge-then-mark-paid sequence only illustrates dependency structure. Real payment systems must handle idempotency, cases where payment succeeds but order update fails, retries, cross-system consistency, and appropriate reconciliation/compensation. Removing a DI cycle does not automatically solve these distributed problems.
 
-## 7. Kiểm thử object graph đã tháo vòng bằng Java thuần
+## 7. Testing the Cycle-Free Object Graph in Plain Java
 
-Thiết kế một chiều cho phép kiểm thử điều phối bằng cách thay adapter qua constructor mà không dựng database hoặc hệ thống thanh toán thật.
+The one-way design lets us test orchestration by swapping adapters through constructors without spinning up a real database or payment system.
 
-Giữ `Main.java` và tạo thêm file `CheckoutCoordinatorTest.java` trong cùng thư mục:
+Keep `Main.java` and create `CheckoutCoordinatorTest.java` in the same directory:
 
 ```java
 final class RecordingOrderStore implements OrderStore {
@@ -414,7 +414,7 @@ final class StubPaymentGateway implements PaymentGateway {
 
 public class CheckoutCoordinatorTest {
     public static void main(String[] args) {
-        // Thanh toán thất bại: không đánh dấu đơn đã thanh toán.
+        // Payment failed: do not mark order as paid.
         RecordingOrderStore rejectedStore = new RecordingOrderStore();
         StubPaymentGateway reject = new StubPaymentGateway(false);
         CheckoutCoordinator failedCheckout = new CheckoutCoordinator(
@@ -426,7 +426,7 @@ public class CheckoutCoordinatorTest {
         check(reject.calls == 1, "Gateway must be called once");
         check(rejectedStore.marks == 0, "Rejected order must not be marked");
 
-        // Thanh toán thành công: cập nhật đơn đúng một lần.
+        // Payment succeeded: update order exactly once.
         RecordingOrderStore acceptedStore = new RecordingOrderStore();
         StubPaymentGateway accept = new StubPaymentGateway(true);
         CheckoutCoordinator successCheckout = new CheckoutCoordinator(
@@ -438,7 +438,7 @@ public class CheckoutCoordinatorTest {
         check(acceptedStore.marks == 1, "Order must be marked once");
         check(acceptedStore.isPaid("ORD-B"), "Wrong order updated");
 
-        // Dữ liệu không hợp lệ phải bị từ chối trước khi gọi gateway.
+        // Invalid input must be rejected before calling gateway.
         boolean invalidRejected = false;
         try {
             successCheckout.checkout(" ", 500);
@@ -464,25 +464,25 @@ javac -encoding UTF-8 Main.java CheckoutCoordinatorTest.java
 java CheckoutCoordinatorTest
 ```
 
-Kết quả mong đợi: `PASS`.
+Expected output: `PASS`.
 
-Ở đây fake `StubPaymentGateway` và `RecordingOrderStore` được truyền từ test (đóng vai composition root thu nhỏ). Test xác minh **luồng điều phối** và thứ tự quyết định logic bằng các kết quả quan sát được; không cần khởi tạo một service rồi cung cấp thêm service còn thiếu qua setter.
+Here the fakes `StubPaymentGateway` and `RecordingOrderStore` are passed from the test (acting as a mini composition root). The test verifies the **orchestration flow** and decision order via observable outcomes; there is no need to construct one service and then supply the missing service via a setter.
 
-## 8. Khi nào không nên “phá vòng” bằng mọi giá?
+## 8. When Should You Not "Break the Cycle" at All Costs?
 
-Không phải quan hệ hai chiều nào cũng nên biến thành quan hệ một chiều bằng mọi giá. Cần phân biệt:
+Not every bidirectional relationship should be forced into a one-way relationship at all costs. Distinguish:
 
-| Tình huống | Ví dụ | Hướng xử lý |
+| Situation | Example | How to handle |
 | --- | --- | --- |
-| **Vòng giữa các service bắt buộc cần nhau trong constructor** | `OrderService ↔ BillingService` | Xem lại trách nhiệm; thường tách coordinator, policy hoặc cổng giao tiếp độc lập. |
-| **Quan hệ miền hai chiều hợp lệ** | `TreeNode.parent` và `TreeNode.children` | Có thể giữ; kiểm soát duyệt graph, serialization và quyền quản lý vòng đời. |
-| **Loại A và B sử dụng nhau qua tham số phương thức** | `ReportExporter ↔ ReportFormatter` | Đánh giá coupling ở API; không tự suy luận có lỗi khởi tạo. |
-| **Hai service gọi nhau khi chạy** | `A.execute() → B.execute() → A.execute()` | Kiểm tra điều kiện kết thúc hoặc giao thức xử lý; thay wiring không tự chặn đệ quy vô hạn. |
-| **Provider/lazy giải quyết được khởi tạo nhưng vẫn có cycle logic** | `A → Supplier<B>` và `B → A` | Chỉ dùng khi vòng đời đòi hỏi; phân tích thời điểm resolve và rủi ro gọi lại. |
+| **Cycle between services requiring each other in constructors** | `OrderService ↔ BillingService` | Revisit responsibilities; typically extract a coordinator, policy, or independent port. |
+| **Valid bidirectional domain relationship** | `TreeNode.parent` and `TreeNode.children` | May keep; control graph traversal, serialization, and lifecycle ownership. |
+| **Types A and B using each other via method parameters** | `ReportExporter ↔ ReportFormatter` | Evaluate API coupling; do not automatically assume an initialization bug. |
+| **Two services calling each other at runtime** | `A.execute() → B.execute() → A.execute()` | Check termination conditions or processing protocol; changing wiring alone does not stop infinite recursion. |
+| **Provider/lazy resolves initialization but logical cycle remains** | `A → Supplier<B>` and `B → A` | Use only when lifecycle demands it; analyze resolution timing and re-entrancy risk. |
 
-### 8.1. Tách interface không tự động xóa vòng
+### 8.1. Extracting an Interface Does Not Automatically Remove a Cycle
 
-Đổi `BillingService` thành `BillingPort` trong constructor của `OrderService` vẫn không tháo được vòng nếu implementation của `BillingPort` cần `OrderService` để tạo:
+Changing `BillingService` to `BillingPort` in `OrderService`'s constructor still does not break the cycle if the `BillingPort` implementation needs `OrderService` to be constructed:
 
 ```text
 OrderService → BillingPort
@@ -490,68 +490,68 @@ OrderService → BillingPort
            BillingAdapter → OrderService
 ```
 
-Abstraction giúp tách hạ tầng khỏi nghiệp vụ, nhưng **đồ thị instance cụ thể vẫn có thể vòng**. Muốn giải quyết phải thay quan hệ hợp tác hoặc luồng điều phối, không chỉ đổi tên hoặc thêm interface.
+An abstraction decouples infrastructure from business logic, yet **the concrete instance graph can still be cyclic**. Resolving it requires changing the collaboration relationship or orchestration flow, not merely renaming or adding an interface.
 
-### 8.2. Sự kiện, callback và message queue cũng có điều kiện
+### 8.2. Events, Callbacks, and Message Queues Also Have Conditions
 
-Một số hệ thống dùng domain event hoặc message broker để thay việc gọi ngược trực tiếp. Ví dụ, `BillingService` phát `PaymentCompleted` và một handler cập nhật trạng thái đơn hàng. Cách này có thể giảm sự phụ thuộc trực tiếp giữa hai service.
+Some systems use domain events or a message broker to replace direct callbacks. For example, `BillingService` emits `PaymentCompleted` and a handler updates order status. This can reduce direct coupling between the two services.
 
-Tuy vậy, nó cũng tạo ra những vấn đề cần thiết kế: xử lý trùng thông điệp, độ trễ, lỗi phân phối, thứ tự sự kiện, retry và tính nhất quán. Nếu hai handler cứ phát sự kiện gây kích hoạt lẫn nhau, **vòng hành vi** vẫn còn dù đồ thị constructor trông không có vòng.
+However, it also introduces design concerns: duplicate message handling, latency, delivery failures, event ordering, retries, and consistency. If two handlers keep emitting events that trigger each other, a **behavioral cycle** still exists even though the constructor graph looks acyclic.
 
-## 9. Scope và vòng đời trong đồ thị có vòng
+## 9. Scope and Lifecycle in Cyclic Graphs
 
-Đồ thị DI không chỉ là ai trỏ đến ai; mỗi cạnh còn liên quan đến việc **instance sống bao lâu** và **ai sở hữu tài nguyên**.
+A DI graph is not just about who points to whom; each edge also relates to **how long an instance lives** and **who owns resources**.
 
-### 9.1. Object sống lâu giữ object sống ngắn
+### 9.1. Long-Lived Objects Holding Short-Lived Objects
 
-Ví dụ một singleton giữ trực tiếp tham chiếu đến `RequestContext` được tạo riêng cho mỗi request. Ngay cả khi không có vòng, đây đã là nguy cơ **sai scope**: singleton có thể nhìn thấy dữ liệu của request cũ hoặc giữ tài nguyên quá thời gian hợp lệ.
+For example, a singleton directly holds a reference to a `RequestContext` created per request. Even without a cycle, this is already a **scope error**: the singleton can see stale request data or retain resources past their valid lifetime.
 
-Vòng tham chiếu càng khiến việc lần theo đối tượng nào đang giữ ngữ cảnh cũ trở nên khó hơn. Hãy inject abstraction/factory phù hợp hoặc truyền dữ liệu theo lời gọi, thay vì giữ trực tiếp object request-scoped trong singleton.
+A reference cycle makes tracing which object retains the old context even harder. Inject an appropriate abstraction/factory or pass data per call rather than keeping a request-scoped object directly inside a singleton.
 
-### 9.2. Đóng tài nguyên theo quyền sở hữu
+### 9.2. Closing Resources by Ownership
 
-Một object graph có vòng giữa hai adapter có tài nguyên `AutoCloseable` dễ khiến cả hai cùng muốn đóng tài nguyên của nhau hoặc giải phóng sai thứ tự. Composition root hoặc lifecycle manager cần định nghĩa **ai tạo, ai đóng** đối tượng được chia sẻ. Chỉ vì `A` có tham chiếu tới `B` không có nghĩa `A` sở hữu quyền đóng `B`.
+An object graph with a cycle between two adapters owning `AutoCloseable` resources easily leads both to try closing each other's resources or releasing them in the wrong order. The composition root or lifecycle manager must define **who creates and who closes** shared objects. Just because `A` holds a reference to `B` does not mean `A` owns the right to close `B`.
 
-### 9.3. Thread safety không được suy ra từ loại đồ thị
+### 9.3. Thread Safety Cannot Be Inferred from Graph Shape
 
-Ví dụ `InMemoryOrderStore` sử dụng `HashSet`, nên không có cam kết an toàn đa luồng nếu một instance được chia sẻ giữa các request. Việc tháo vòng không biến các phụ thuộc thành thread-safe. Nếu ứng dụng chạy đồng thời, chọn implementation an toàn, đồng bộ hóa phù hợp hoặc scope riêng. Ngược lại, một object graph có vòng vẫn có thể hoạt động đúng nếu nó được thiết kế, truy cập và quản lý vòng đời cẩn thận.
+For example, `InMemoryOrderStore` uses a `HashSet`, so it offers no multithreading guarantees if one instance is shared across requests. Removing a cycle does not make dependencies thread-safe. If the application runs concurrently, choose thread-safe implementations, proper synchronization, or separate scopes. Conversely, a cyclic object graph can still function properly if carefully designed, accessed, and lifecycle-managed.
 
-## 10. Cách chẩn đoán phụ thuộc vòng trong một dự án
+## 10. How to Diagnose Circular Dependencies in a Project
 
-Khi thấy lỗi khởi tạo hoặc nghi ngờ coupling:
+When encountering a startup failure or suspecting coupling:
 
-1. **Vẽ đồ thị constructor trước:** mỗi service cần những dependency nào **ngay lúc được tạo**? Nếu `A → B → C → A`, không thể lắp ghép trực tiếp chỉ bằng constructor bắt buộc mà không thay thiết kế hoặc cơ chế tạo.
-2. **Tách các cạnh do tham số phương thức:** một kiểu dùng kiểu khác trong method không nhất thiết giữ tham chiếu hoặc cần nó để khởi tạo.
-3. **Xem object graph thực tế:** kiểm tra field, collection, listener và callback đang lưu giữ những **instance cụ thể** nào, vào thời điểm nào.
-4. **Tìm quan hệ gọi ngược không cần thiết:** service này có đang làm việc điều phối thay cho use case/coordinator không?
-5. **Xác minh phạm vi sống:** singleton có giữ dữ liệu request không, adapter nào cần đóng, có phụ thuộc bị resolve quá sớm qua provider không?
-6. **Đề xuất graph một chiều:** chuyển trách nhiệm điều phối, tách contract phù hợp và lắp ghép lại tại composition root.
-7. **Kiểm thử bằng Java thuần:** dùng fake qua constructor để xác minh các service tách biệt; thêm integration test nếu có container hoặc hạ tầng thật.
+1. **Draw the constructor graph first:** which dependencies does each service need **at creation time**? If `A → B → C → A`, direct wiring using only required constructors cannot succeed without changing the design or creation mechanism.
+2. **Separate edges caused by method parameters:** a type using another type inside a method does not necessarily retain a reference or need it at construction time.
+3. **Inspect the actual object graph:** check which **concrete instances** are stored in fields, collections, listeners, and callbacks, and when.
+4. **Look for unnecessary back-calls:** is this service performing orchestration that belongs to a use case/coordinator?
+5. **Verify lifetimes:** does a singleton hold request data, which adapters need closing, and is any dependency resolved too early through a provider?
+6. **Propose a one-way graph:** move orchestration responsibility, extract appropriate contracts, and rewire at the composition root.
+7. **Test in plain Java:** pass fakes via constructors to verify isolated services; add integration tests when containers or real infrastructure are involved.
 
-Một số DI container có thể báo chuỗi bean liên quan tới circular dependency. Hãy xem đó là **manh mối về đồ thị khởi tạo**, rồi kiểm tra mã để tìm nguyên nhân. Đừng mặc định sửa bằng cách thêm `@Lazy`, provider hoặc bật tùy chọn cho phép circular reference; những cách này có thể trì hoãn lỗi thay vì làm rõ quan hệ trách nhiệm.
+Some DI containers report the bean chain involved in a circular dependency. Treat that as a **clue about the construction graph**, then inspect the code to find the root cause. Do not default to fixing it by adding `@Lazy`, providers, or enabling circular references; those options can postpone errors rather than clarifying responsibility relationships.
 
-## 11. Bài tập tự luyện
+## 11. Practice Exercises
 
-**Bài 1 — Phân loại vòng.** Hai lớp có các phương thức nhận tham số kiểu của nhau, nhưng không lưu field liên quan. Có type-level cycle không? Có nhất thiết instance-level cycle không? Có nhất thiết lỗi constructor injection không?
+**Exercise 1 — Classify the cycle.** Two classes have methods accepting each other's type as parameters, without storing related fields. Is there a type-level cycle? Is there necessarily an instance-level cycle? Is there necessarily a constructor injection failure?
 
-**Bài 2 — Xét object graph.** Có `Node a, b, c` cùng kiểu. `a.next = b`, `b.next = c`, `c.next = null`. Sau đó đổi `c.next = a`. Nêu đồ thị cấp kiểu, đồ thị cấp instance trước/sau và liệu Java GC có chắc chắn giữ ba đối tượng mãi mãi không.
+**Exercise 2 — Analyze the object graph.** Given `Node a, b, c` of the same type: `a.next = b`, `b.next = c`, `c.next = null`. Then change `c.next = a`. State the type-level graph, the instance-level graph before and after, and whether Java GC is guaranteed to keep all three objects alive forever.
 
-**Bài 3 — Phá vòng nghiệp vụ.** `InventoryService` cần `ShippingService` để tạo shipment, còn `ShippingService` cần `InventoryService` để trừ tồn kho. Hãy đề xuất một coordinator, các hợp đồng cần inject và thứ tự trách nhiệm sao cho không có service nào bắt buộc giữ service kia.
+**Exercise 3 — Break a business cycle.** `InventoryService` needs `ShippingService` to create a shipment, while `ShippingService` needs `InventoryService` to deduct stock. Propose a coordinator, the contracts to inject, and the responsibility order so neither service must hold the other.
 
-**Bài 4 — Đánh giá giải pháp.** Một nhóm đổi constructor cycle sang setter, rồi gọi các setter sau khi tạo object. Nhóm khác inject `Supplier<ServiceB>`. Hai phương án có chắc giải quyết coupling và vòng gọi runtime không? Nêu hai rủi ro khác nhau.
+**Exercise 4 — Evaluate solutions.** One team converts a constructor cycle to setters, calling the setters after creating the objects. Another team injects `Supplier<ServiceB>`. Do both approaches necessarily resolve coupling and runtime call cycles? State two distinct risks.
 
-**Bài 5 — Mở rộng kiểm thử.** Từ `CheckoutCoordinatorTest`, hãy thêm case payment gateway trả `false` hai lần liên tiếp; bảo đảm không đánh dấu đơn đã thanh toán. Trường hợp này kiểm thử điều gì về hành vi điều phối mà kiểm tra kiểu Java không thể khẳng định?
+**Exercise 5 — Extend the tests.** Starting from `CheckoutCoordinatorTest`, add a case where the payment gateway returns `false` twice in a row; verify the order is never marked paid. What does this case test about orchestration behavior that Java type checking cannot guarantee?
 
-**Gợi ý đáp án:**
+**Reference answers:**
 
-1. Có type cycle theo quan hệ tham số phương thức; không suy ra vòng field giữa instance và cũng không suy ra constructor cycle.
-2. `Node → Node` là quan hệ ở cấp kiểu trong cả hai tình huống. Trước `c.next = a`, đồ thị instance là chuỗi; sau đó là vòng `a → b → c → a`. Nếu cả ba không còn reachable từ GC root, Java vẫn có thể thu gom.
-3. `ShippingCoordinator` hoặc một use case điều phối, nhận `InventoryPort` và `ShippingPort`; adapter triển khai các port, còn hai service thực hiện trách nhiệm riêng. Cần thiết kế lại thứ tự, rollback hoặc cơ chế bù trừ cho tác vụ thực tế.
-4. Setter có thể lộ đối tượng chưa hoàn chỉnh; provider trì hoãn resolve nhưng vẫn có thể tạo vòng logic hoặc lỗi lúc dùng. Cả hai không mặc nhiên phá quan hệ phụ thuộc hai chiều.
-5. Test kiểm rằng **không thực hiện bước cập nhật trạng thái** sau khi charge bị từ chối, kể cả khi lặp lại lời gọi; compiler chỉ biết kiểu trả về `boolean`, không biết quy tắc sử dụng giá trị đó.
+1. There is a type cycle via method parameter relationships; it does not imply a field cycle between instances and does not imply a constructor cycle.
+2. `Node → Node` is the type-level relationship in both cases. Before `c.next = a`, the instance graph is a chain; afterward it is the cycle `a → b → c → a`. If all three become unreachable from GC roots, Java can still collect them.
+3. A `ShippingCoordinator` or orchestrating use case receiving `InventoryPort` and `ShippingPort`; adapters implement the ports, while each service performs its own responsibility. Real workflows also require designing order, rollback, or compensation.
+4. Setters can expose incomplete objects; providers defer resolution yet can still leave logical cycles or runtime failures. Neither inherently eliminates the bidirectional dependency.
+5. The test verifies that **no state update step runs** after payment is rejected, even on repeated calls; the compiler only checks the `boolean` return type, not the business rule governing how that value is used.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Vòng ở cấp kiểu** mô tả việc các kiểu biết và sử dụng nhau; **vòng ở cấp instance** mô tả những đối tượng thực sự giữ tham chiếu quay lại nhau. Cả hai đều cần được phân biệt với **vòng phụ thuộc constructor** khiến việc tạo object graph bằng constructor injection không có thứ tự khả thi. Java không mặc nhiên coi mọi vòng kiểu là lỗi biên dịch, và garbage collector có thể thu gom các nhóm instance chỉ trỏ vòng vào nhau khi không còn reachable.
+A **type-level cycle** describes types knowing and referencing each other; an **instance-level cycle** describes concrete objects actually holding references back to one another. Both must be distinguished from a **constructor dependency cycle**, which leaves constructor-injection graph construction with no feasible order. Java does not treat every type cycle as a compile error, and the garbage collector can reclaim mutually referencing instance groups once they are no longer reachable.
 
-Trong Dependency Injection, cách xử lý bền vững nhất với một vòng **service bắt buộc** thường là xem lại trách nhiệm: chuyển việc điều phối ra một thành phần rõ ràng, duy trì hướng phụ thuộc một chiều, rồi tạo và nối các đối tượng tại **composition root**. Java thuần và các fake nhỏ giúp kiểm tra thiết kế này trước khi sử dụng DI container.
+In Dependency Injection, the most sustainable way to handle a cycle of **required services** is usually to revisit responsibilities: move orchestration into an explicit component, keep dependency direction one-way, and create and wire objects at the **composition root**. Plain Java and small fakes let you verify this design before introducing a DI container.

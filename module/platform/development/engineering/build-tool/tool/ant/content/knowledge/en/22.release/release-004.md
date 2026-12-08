@@ -1,56 +1,56 @@
-# Tạo checksum và thông tin nguồn gốc sản phẩm
+# Generating Checksums and Product Provenance Information
 
-Khi phát hành một sản phẩm Java, cần cung cấp cách để người nhận kiểm tra tệp tải về có bị thay đổi hay không và hiểu artifact được tạo từ mã nguồn, dependency và quy trình build nào. Apache Ant có thể tính checksum cho artifact, ghi metadata build vào manifest hoặc tệp thông tin riêng, đồng thời gọi công cụ ký số hay công cụ tạo provenance của hệ thống CI.
+When releasing a Java product, you need to provide recipients with a way to verify whether a downloaded file has been altered and understand which source code, dependencies, and build process produced the artifact. Apache Ant can compute checksums for artifacts, write build metadata into manifests or separate info files, and invoke signing tools or CI provenance generators.
 
-Các loại thông tin này có mục đích khác nhau:
+These pieces of information serve different purposes:
 
-- **Checksum** là giá trị băm của nội dung tệp, dùng để phát hiện dữ liệu khác với bản đã tính.
-- **Chữ ký số** xác nhận artifact được ký bằng khóa riêng tương ứng; người nhận cần xác minh chữ ký bằng khóa công khai đáng tin cậy.
-- **Build metadata** mô tả phiên bản, commit, thời điểm và công cụ đã tạo artifact.
-- **SBOM** liệt kê thành phần và dependency có trong sản phẩm.
-- **Build provenance/attestation** ghi nhận nguồn đầu vào, builder và quy trình tạo ra artifact, thường được ký hoặc bảo vệ bởi nền tảng build.
+- **Checksum** is a hash value of file contents used to detect data differing from the computed original.
+- **Digital signature** confirms the artifact was signed with a corresponding private key; recipients verify the signature using a trusted public key.
+- **Build metadata** describes the version, commit, timestamp, and tools that produced the artifact.
+- **SBOM** lists components and dependencies included in the product.
+- **Build provenance/attestation** records input sources, the builder, and the process that produced the artifact, typically signed or protected by the build platform.
 
-Một giá trị SHA-256 không tự chứng minh ai đã tạo artifact hoặc artifact đến từ repository nào. Để có thông tin nguồn gốc đáng tin cậy, cần kết hợp checksum với metadata, chữ ký và provenance phù hợp.
+A SHA-256 value alone does not prove who built an artifact or which repository it came from. To obtain trustworthy provenance information, combine checksums with appropriate metadata, signatures, and provenance.
 
-## 1. Checksum và vai trò trong phát hành
+## 1. Checksums and Their Role in Releases
 
-Checksum là kết quả của một hàm băm mật mã được tính trên toàn bộ byte của tệp. Nếu nội dung tệp thay đổi, checksum gần như chắc chắn thay đổi theo. Người nhận có thể tính lại checksum sau khi tải artifact rồi so sánh với giá trị được nhà phát hành công bố.
+A checksum is the output of a cryptographic hash function computed over every byte of a file. If the file content changes, the checksum is virtually guaranteed to change as well. Recipients can recompute the checksum after downloading an artifact and compare it against the value published by the issuer.
 
-Ví dụ một tệp JAR và checksum SHA-256:
+Example of a JAR file and SHA-256 checksum:
 
 ```text
 inventory-2.4.0.jar
 inventory-2.4.0.jar.sha256
 ```
 
-Tệp `.sha256` có thể chứa giá trị băm của JAR. Nếu giá trị tính lại trùng khớp, nội dung tệp đang kiểm tra giống với nội dung đã được dùng để tạo checksum.
+The `.sha256` file can contain the hash value of the JAR. If the recomputed value matches, the inspected file contents are identical to the contents used to generate the checksum.
 
-### 1.1. Chọn thuật toán băm
+### 1.1. Choosing a Hash Algorithm
 
-Các thuật toán thường gặp:
+Common algorithms:
 
-| Thuật toán | Đặc điểm | Khuyến nghị |
+| Algorithm | Characteristics | Recommendation |
 |---|---|---|
-| MD5 | Nhanh nhưng có lỗ hổng va chạm đã biết | Không dùng để bảo đảm an toàn cho artifact phát hành |
-| SHA-1 | Có tấn công va chạm thực tế | Tránh dùng cho checksum bảo mật mới |
-| SHA-256 | Thuộc SHA-2, được hỗ trợ rộng rãi trong JDK hiện đại và công cụ hệ điều hành | Lựa chọn mặc định phù hợp cho checksum phát hành |
-| SHA-512 | Thuộc SHA-2, tạo digest dài hơn SHA-256 | Có thể dùng khi chính sách hoặc hệ thống phân phối yêu cầu |
+| MD5 | Fast but has known collision vulnerabilities | Do not use for securing release artifacts |
+| SHA-1 | Practical collision attacks exist | Avoid for new security checksums |
+| SHA-256 | Part of SHA-2, widely supported in modern JDKs and OS tools | Suitable default choice for release checksums |
+| SHA-512 | Part of SHA-2, produces a longer digest than SHA-256 | Can be used when policy or distribution systems require it |
 
-Với artifact phát hành, hãy chỉ định rõ `SHA-256` hoặc thuật toán mạnh hơn thay vì dựa vào mặc định của task. Task `<checksum>` của Ant có thể mặc định dùng MD5 nếu không khai báo `algorithm`, vì vậy cần đặt `algorithm="SHA-256"` một cách tường minh.
+For release artifacts, explicitly specify `SHA-256` or a stronger algorithm rather than relying on task defaults. Ant's `<checksum>` task may default to MD5 if `algorithm` is not specified, so set `algorithm="SHA-256"` explicitly.
 
-### 1.2. Checksum chứng minh điều gì?
+### 1.2. What Does a Checksum Prove?
 
-Checksum hữu ích khi người nhận đã có một giá trị băm đáng tin cậy để đối chiếu. Nó phát hiện lỗi truyền tải, tệp bị hỏng hoặc nội dung bị thay đổi so với digest tham chiếu.
+A checksum is useful when the recipient already has a trustworthy hash value to compare against. It detects transmission errors, corrupted files, or content modified relative to the reference digest.
 
-Tuy nhiên, nếu kẻ tấn công thay cả JAR lẫn tệp checksum được tải từ cùng một nguồn không đáng tin, hai tệp có thể vẫn khớp nhau. Checksum không xác thực danh tính người phát hành. Để xác thực nguồn gốc, cần chữ ký số hoặc attestation được xác minh bằng khóa/tổ chức đáng tin cậy.
+However, if an attacker replaces both the JAR and the checksum file downloaded from the same untrusted source, the two files may still match. A checksum does not authenticate the publisher's identity. To authenticate origin, you need digital signatures or attestations verified by a trusted key or organization.
 
-## 2. Tính checksum bằng task `<checksum>` của Ant
+## 2. Computing Checksums With Ant's `<checksum>` Task
 
-Ant cung cấp task `<checksum>` để tính digest cho một tệp hoặc một tập tệp. Có thể lưu kết quả vào Ant property, tạo tệp checksum cạnh artifact hoặc ghi vào thư mục riêng.
+Ant provides the `<checksum>` task to compute digests for a single file or a set of files. Results can be stored in an Ant property, written to a checksum file next to the artifact, or placed in a separate directory.
 
-### 2.1. Tính checksum và lưu vào property
+### 2.1. Computing a Checksum and Storing It in a Property
 
-Ví dụ tính SHA-256 của một JAR:
+Example computing SHA-256 for a JAR:
 
 ```xml
 <target name="calculate-checksum">
@@ -62,13 +62,13 @@ Ví dụ tính SHA-256 của một JAR:
 </target>
 ```
 
-Thuộc tính `property` nhận giá trị digest được tính. Cách này phù hợp khi cần dùng checksum ở bước tiếp theo, ghi vào manifest metadata hoặc tạo một tệp checksum tổng hợp.
+The `property` attribute receives the computed digest value. This is suitable when you need the checksum in a later step, to write into manifest metadata, or to generate a combined checksum file.
 
-Không dùng property để ghi đè checksum của nhiều artifact vào cùng một tên property. Ant property là bất biến theo quy tắc first definition wins; hãy dùng tên riêng cho từng artifact hoặc tạo tệp checksum tương ứng.
+Do not use `property` to overwrite checksums of multiple artifacts into the same property name. Ant properties are immutable under first-definition-wins semantics; use distinct names for each artifact or create corresponding checksum files.
 
-### 2.2. Tạo sidecar checksum cạnh artifact
+### 2.2. Creating a Sidecar Checksum Alongside the Artifact
 
-Nếu không chỉ định `property`, task có thể ghi checksum ra tệp riêng. Dùng `fileext` để chỉ định phần mở rộng mong muốn:
+If `property` is not specified, the task can write the checksum to a separate file. Use `fileext` to specify the desired extension:
 
 ```xml
 <target name="checksum-jar">
@@ -78,11 +78,11 @@ Nếu không chỉ định `property`, task có thể ghi checksum ra tệp riê
 </target>
 ```
 
-Task tạo tệp checksum tương ứng với artifact, chẳng hạn `inventory.jar.sha256`. Có thể dùng `todir` để đặt các tệp checksum trong thư mục riêng thay vì để cạnh từng artifact.
+The task creates a checksum file matching the artifact, such as `inventory.jar.sha256`. You can use `todir` to place checksum files in a separate directory instead of alongside each artifact.
 
-### 2.3. Tạo checksum cho nhiều artifact bằng FileSet
+### 2.3. Generating Checksums for Multiple Artifacts Using a FileSet
 
-Task `<checksum>` hỗ trợ nested `<fileset>`. Ví dụ tạo sidecar SHA-256 cho các JAR và ZIP trong thư mục phát hành:
+The `<checksum>` task supports nested `<fileset>`. Example creating SHA-256 sidecars for JARs and ZIPs in the release directory:
 
 ```xml
 <target name="checksum-release-artifacts">
@@ -99,28 +99,28 @@ Task `<checksum>` hỗ trợ nested `<fileset>`. Ví dụ tạo sidecar SHA-256 
 </target>
 ```
 
-Ant tính checksum cho từng resource được chọn và ghi các tệp kết quả vào `todir` theo cấu trúc tương ứng. Chỉ chọn artifact cuối cùng cần phát hành; tránh đưa thư mục checksum vào chính FileSet đầu vào.
+Ant computes the checksum for each selected resource and writes output files into `todir` with matching structure. Select only final artifacts to be released; avoid including the checksum directory inside the input FileSet itself.
 
-### 2.4. Một số thuộc tính quan trọng của `<checksum>`
+### 2.4. Important Attributes of `<checksum>`
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `file` | Tệp đơn cần tính hoặc xác minh checksum |
-| `todir` | Thư mục đích để ghi các tệp checksum khi xử lý tập tệp |
-| `algorithm` | Tên thuật toán băm, ví dụ `SHA-256` |
-| `provider` | Tên provider Java Cryptography Architecture nếu cần chọn provider cụ thể |
-| `fileext` | Phần mở rộng của tệp checksum, ví dụ `.sha256` |
-| `property` | Tên Ant property nhận digest được tính cho tệp |
-| `verifyproperty` | Tên property nhận kết quả xác minh checksum với tệp sidecar hiện có |
-| `totalproperty` | Property nhận checksum tổng hợp cho tập tệp, khi dùng với FileSet |
-| `forceOverwrite` | Cho phép ghi lại checksum file ngay cả khi cơ chế kiểm tra thời gian sửa đổi cho rằng không cần cập nhật |
-| `readbuffersize` | Kích thước buffer đọc dữ liệu để tính checksum |
+| `file` | Single file to compute or verify checksum for |
+| `todir` | Destination directory for writing checksum files when processing a set of files |
+| `algorithm` | Hash algorithm name, e.g., `SHA-256` |
+| `provider` | Java Cryptography Architecture provider name if a specific provider must be selected |
+| `fileext` | Checksum file extension, e.g., `.sha256` |
+| `property` | Ant property name receiving the computed digest for the file |
+| `verifyproperty` | Property name receiving the result of verifying the checksum against an existing sidecar file |
+| `totalproperty` | Property receiving the combined checksum for a set of files when used with a FileSet |
+| `forceOverwrite` | Allows overwriting checksum files even if modification time checks indicate no update is needed |
+| `readbuffersize` | Buffer size for reading data to compute checksum |
 
-Thuộc tính cụ thể và cách kết hợp chúng cần tuân theo tài liệu Ant của phiên bản đang dùng. Trong build phát hành, cách đơn giản nhất là chỉ định `algorithm`, `file` hoặc `fileset`, và `property` hoặc `todir` theo đúng mục tiêu.
+Specific attributes and their combinations should follow the Ant documentation for the version in use. In release builds, the simplest approach is specifying `algorithm`, `file` or `fileset`, and `property` or `todir` as appropriate.
 
-## 3. Xác minh checksum bằng Ant
+## 3. Verifying Checksums With Ant
 
-Task `<checksum>` có thể kiểm tra artifact với sidecar checksum đã tạo trước đó. Dùng `verifyproperty` để nhận kết quả xác minh:
+The `<checksum>` task can check an artifact against a previously generated sidecar checksum. Use `verifyproperty` to capture the verification result:
 
 ```xml
 <target name="verify-jar-checksum">
@@ -138,13 +138,13 @@ Task `<checksum>` có thể kiểm tra artifact với sidecar checksum đã tạ
 </target>
 ```
 
-Task đọc sidecar `inventory.jar.sha256`, tính lại digest của JAR và đặt kết quả xác minh vào property `inventory.checksum.valid`. Condition tiếp theo kiểm tra giá trị đó; nếu không khớp, task `<fail>` làm build dừng.
+The task reads the `inventory.jar.sha256` sidecar, recomputes the JAR's digest, and sets the verification result in `inventory.checksum.valid`. The subsequent condition checks that value; if it does not match, `<fail>` stops the build.
 
-Không viết `<fail unless="inventory.checksum.valid">` để kiểm tra kết quả true/false. `unless` của Ant kiểm tra property đã được thiết lập hay chưa; một property có giá trị chuỗi `false` vẫn tồn tại. Hãy so sánh giá trị rõ ràng như ví dụ trên.
+Do not write `<fail unless="inventory.checksum.valid">` to check a true/false result. Ant's `unless` checks whether a property is set at all; a property with string value `false` still exists. Perform an explicit value comparison as in the example above.
 
-### 3.1. Xác minh bằng công cụ của hệ điều hành
+### 3.1. Verifying With OS Tools
 
-Người nhận artifact có thể tự tính SHA-256 bằng công cụ phổ biến.
+Artifact recipients can compute SHA-256 themselves using standard tools.
 
 Linux:
 
@@ -164,11 +164,11 @@ Windows PowerShell:
 Get-FileHash .\inventory-2.4.0.jar -Algorithm SHA256
 ```
 
-So sánh toàn bộ chuỗi digest với giá trị do nhà phát hành cung cấp. Không chỉ so sánh vài ký tự đầu hoặc cuối.
+Compare the full digest string against the value provided by the publisher. Do not compare only the first or last few characters.
 
-### 3.2. Tạo tệp `SHA256SUMS` theo định dạng phổ biến
+### 3.2. Creating a `SHA256SUMS` File in Standard Format
 
-Một số công cụ như `sha256sum -c` mong đợi tệp checksum có dạng digest, hai dấu cách, rồi tên tệp. Có thể tạo tệp tổng hợp bằng cách lấy digest vào property và ghi tên artifact:
+Some tools like `sha256sum -c` expect a checksum file formatted as digest, two spaces, then filename. You can generate a combined file by capturing digests into properties and writing artifact filenames:
 
 ```xml
 <target name="write-sha256sums">
@@ -187,53 +187,53 @@ Một số công cụ như `sha256sum -c` mong đợi tệp checksum có dạng 
 </target>
 ```
 
-Tệp kết quả có dạng:
+The output file looks like:
 
 ```text
 <sha256-of-inventory-jar>  inventory.jar
 <sha256-of-sources-zip>  inventory-sources.zip
 ```
 
-Các chuỗi trong dấu ngoặc nhọn ở trên chỉ minh họa; Ant ghi giá trị băm thực tế. Trên Linux, người nhận có thể đặt JAR, ZIP và `SHA256SUMS` trong cùng thư mục rồi chạy:
+The angle-bracketed strings above are illustrative placeholders; Ant writes actual hash values. On Linux, recipients can place the JAR, ZIP, and `SHA256SUMS` in the same directory and run:
 
 ```bash
 sha256sum -c SHA256SUMS
 ```
 
-Trên macOS có thể dùng:
+On macOS you can use:
 
 ```bash
 shasum -a 256 -c SHA256SUMS
 ```
 
-Trên Windows, dùng `Get-FileHash` cho từng tệp rồi so sánh với digest trong danh sách, hoặc dùng công cụ tương thích với định dạng checksum này.
+On Windows, use `Get-FileHash` for each file and compare with the digests in the list, or use a tool compatible with this checksum format.
 
-Tên file trong `SHA256SUMS` được tính tương đối với thư mục mà lệnh kiểm tra được chạy. Hãy phân phối tệp checksum cùng các artifact và hướng dẫn người nhận chạy lệnh từ đúng thư mục.
+Filenames in `SHA256SUMS` are resolved relative to the directory from which the check command is run. Distribute the checksum file alongside the artifacts and instruct recipients to run the command from the proper directory.
 
-## 4. Tạo metadata nguồn gốc trong build
+## 4. Generating Provenance Metadata in the Build
 
-Checksum chỉ mô tả nội dung artifact. Để người nhận biết artifact đến từ đâu, build nên ghi lại thông tin nhận dạng phiên bản và nguồn đầu vào.
+Checksums only describe artifact contents. For recipients to know where an artifact came from, the build should record version and input source identification information.
 
-Thông tin hữu ích thường gồm:
+Useful fields typically include:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| Tên artifact | `inventory` | Nhận diện sản phẩm |
-| Phiên bản | `2.4.0` | Nhận diện bản phát hành |
-| Repository | `https://example.org/scm/inventory.git` | Cho biết nguồn mã nguồn |
-| Commit | `8c12...` | Chỉ ra revision cụ thể được build |
-| Build ID | `release-2026.11.12.4` | Liên kết artifact với một lần chạy CI |
-| Build time | Thời điểm UTC | Hỗ trợ điều tra và đối chiếu lịch sử |
-| Builder | Tên workflow/runner hoặc hệ thống build | Cho biết môi trường tạo artifact |
-| Toolchain | Phiên bản JDK và Ant | Giúp tái lập môi trường |
-| Dependency | Phiên bản dependency được resolve | Cho biết thành phần đầu vào của build |
-| Artifact digest | SHA-256 | Liên kết metadata với đúng byte của artifact |
+| Artifact name | `inventory` | Identify the product |
+| Version | `2.4.0` | Identify the release |
+| Repository | `https://example.org/scm/inventory.git` | Indicate source code origin |
+| Commit | `8c12...` | Pinpoint the specific revision built |
+| Build ID | `release-2026.11.12.4` | Link artifact to a CI run |
+| Build time | UTC timestamp | Support investigation and historical correlation |
+| Builder | Workflow/runner name or build system | Identify environment that produced the artifact |
+| Toolchain | JDK and Ant versions | Help reproduce the environment |
+| Dependencies | Resolved dependency versions | Show build input components |
+| Artifact digest | SHA-256 | Bind metadata to exact artifact bytes |
 
-Không phải mọi thông tin đều cần đặt trong manifest. Có thể lưu một phần trong manifest để dễ xem nhanh, còn thông tin chi tiết hơn trong `build-info.properties`, SBOM hoặc provenance attestation.
+Not every piece of information needs to go into the manifest. Some can be placed in the manifest for quick inspection, while more detailed information goes into `build-info.properties`, an SBOM, or provenance attestation.
 
-### 4.1. Nhận commit và build ID từ CI
+### 4.1. Receiving Commit and Build ID From CI
 
-Một cách đơn giản là yêu cầu pipeline truyền các giá trị nhận dạng vào Ant:
+A straightforward approach is requiring the pipeline to pass identifying values into Ant:
 
 ```bash
 ant -Dapp.version=2.4.0 \
@@ -243,13 +243,13 @@ ant -Dapp.version=2.4.0 \
     package
 ```
 
-Trên Windows PowerShell, có thể viết cùng lệnh trên một dòng hoặc dùng dấu backtick để xuống dòng. Giá trị commit cần là commit đầy đủ mà pipeline checkout, không nên dùng nhãn nhánh như `main` làm định danh nguồn bất biến.
+In Windows PowerShell, you can write the same command on one line or use backticks for line continuation. The commit value should be the full commit checked out by the pipeline; do not use a branch label like `main` as an immutable source identifier.
 
-Nếu build được chạy cục bộ, có thể đặt các property mặc định phù hợp hoặc yêu cầu người chạy truyền chúng. Với phát hành chính thức, nên để CI cung cấp revision và build ID từ chính lần checkout/build đó để tránh ghi nhầm nguồn.
+If the build is run locally, you can set appropriate default properties or require the caller to pass them. For official releases, have CI supply the revision and build ID from that exact checkout/build run to avoid misidentifying the source.
 
-### 4.2. Ghi `build-info.properties`
+### 4.2. Writing `build-info.properties`
 
-Có thể tạo tệp thông tin build bên cạnh artifact:
+You can create a build information file alongside the artifact:
 
 ```xml
 <target name="write-build-info">
@@ -273,13 +273,13 @@ build.java.version=${java.version}
 </target>
 ```
 
-Property `build.timestamp` cần được cung cấp bởi pipeline hoặc khai báo trước trong build. Có thể dùng timestamp do CI cấp theo UTC để bảo đảm các hệ thống dùng cùng một chuẩn thời gian. Không nên dùng thời gian local không kèm múi giờ nếu metadata cần đối chiếu giữa các khu vực.
+The `build.timestamp` property must be provided by the pipeline or declared earlier in the build. You can use a UTC timestamp supplied by CI so systems share a single time standard. Avoid local time without a timezone if metadata must be compared across regions.
 
-Nếu `source.repository` không bắt buộc trong mọi môi trường, có thể kiểm tra nó tương tự hoặc ghi rõ `unknown` theo chính sách. Tránh ghi thông tin nhạy cảm như URL repository chứa token, password hoặc thông tin xác thực.
+If `source.repository` is not mandatory in every environment, validate it similarly or record `unknown` explicitly per policy. Avoid recording sensitive information such as repository URLs containing tokens, passwords, or credentials.
 
-### 4.3. Ghi metadata vào JAR manifest
+### 4.3. Writing Metadata Into the JAR Manifest
 
-Manifest có thể chứa một số trường nhận dạng nhanh:
+The manifest can contain several quick-identification fields:
 
 ```xml
 <jar destfile="build/dist/inventory.jar"
@@ -296,19 +296,19 @@ Manifest có thể chứa một số trường nhận dạng nhanh:
 </jar>
 ```
 
-Các header `Build-Revision`, `Build-Id`, `Build-Jdk` và `Build-Ant` là metadata tùy chỉnh do dự án định nghĩa. Người nhận có thể đọc chúng bằng `jar` hoặc API `java.util.jar.Manifest`.
+The headers `Build-Revision`, `Build-Id`, `Build-Jdk`, and `Build-Ant` are custom project-defined metadata. Recipients can read them with `jar` or the `java.util.jar.Manifest` API.
 
-Manifest không phải bằng chứng mật mã về nguồn gốc: bất kỳ ai có thể sửa JAR cũng có thể sửa manifest. Hãy dùng nó để nhận diện và hỗ trợ điều tra, không dùng nó thay cho chữ ký hoặc provenance attestation.
+The manifest is not cryptographic proof of origin: anyone who can modify a JAR can also modify its manifest. Use it for identification and investigation support, not as a substitute for signatures or provenance attestations.
 
-## 5. Thu thập thông tin commit và toolchain
+## 5. Collecting Commit and Toolchain Information
 
-Một build có thể ghi nhận revision Git và phiên bản công cụ, nhưng cần bảo đảm các giá trị được lấy từ đúng lần checkout.
+A build can record the Git revision and tool versions, but must ensure values are collected from the right checkout.
 
-### 5.1. Truyền revision từ pipeline
+### 5.1. Passing Revision From the Pipeline
 
-CI thường đã biết commit đang checkout và có thể truyền giá trị đó qua `-Dsource.revision`. Cách này tránh để build file tự đoán branch hoặc lấy commit từ một repository khác nằm trong thư mục làm việc.
+CI usually already knows the checked-out commit and can pass it via `-Dsource.revision`. This avoids having the build file guess a branch or pick up a commit from another repository in the working directory.
 
-Nếu muốn lấy revision trực tiếp bằng Git, có thể gọi lệnh từ Ant:
+If you want to obtain the revision directly using Git, you can invoke the command from Ant:
 
 ```xml
 <target name="read-source-revision">
@@ -322,11 +322,11 @@ Nếu muốn lấy revision trực tiếp bằng Git, có thể gọi lệnh t�
 </target>
 ```
 
-Target này giả định Git đã được cài đặt và `${basedir}` là working tree đúng. Với build phát hành, revision do CI truyền thường rõ ràng hơn và có thể đối chiếu với thông tin checkout của pipeline.
+This target assumes Git is installed and `${basedir}` is the right working tree. For release builds, a CI-supplied revision is usually clearer and can be cross-checked against pipeline checkout records.
 
-### 5.2. Ghi nhận toolchain
+### 5.2. Recording the Toolchain
 
-Ant cung cấp một số property hệ thống như `ant.version`, `ant.java.version` và `java.version`. Có thể ghi chúng vào build info để người nhận biết môi trường thực thi.
+Ant provides several system properties such as `ant.version`, `ant.java.version`, and `java.version`. You can write them into build info so recipients know the execution environment.
 
 ```xml
 <echo message="Ant version: ${ant.version}"/>
@@ -334,25 +334,25 @@ Ant cung cấp một số property hệ thống như `ant.version`, `ant.java.ve
 <echo message="Runtime Java version: ${java.version}"/>
 ```
 
-Các property này mô tả JVM đang chạy Ant. Nếu dự án fork một JVM khác để biên dịch hoặc chạy test, cần ghi nhận riêng phiên bản JDK đó; `java.version` của Ant không nhất thiết là phiên bản JVM con.
+These properties describe the JVM running Ant. If the project forks a different JVM to compile or run tests, record that JDK version separately; Ant's `java.version` is not necessarily the child JVM's version.
 
-## 6. SBOM và provenance attestation
+## 6. SBOM and Provenance Attestation
 
-Build metadata, SBOM và provenance thường được phân phối cùng nhau nhưng trả lời các câu hỏi khác nhau.
+Build metadata, SBOMs, and provenance are often distributed together but answer different questions.
 
-| Tài liệu | Câu hỏi được trả lời |
+| Document | Question answered |
 |---|---|
-| `build-info.properties` | Artifact này được tạo từ phiên bản/commit/build ID nào? |
-| Checksum | Nội dung tệp có khớp với digest đã công bố không? |
-| Chữ ký số | Artifact có được ký bởi khóa mà người nhận tin cậy không? |
-| SBOM | Artifact chứa hoặc phụ thuộc vào những thành phần nào? |
-| Provenance attestation | Builder nào đã tạo artifact, từ source/materials nào và theo quy trình nào? |
+| `build-info.properties` | Which version/commit/build ID produced this artifact? |
+| Checksum | Do file contents match the published digest? |
+| Digital signature | Was the artifact signed by a key the recipient trusts? |
+| SBOM | Which components or dependencies does the artifact contain or depend on? |
+| Provenance attestation | Which builder created the artifact, from which sources/materials, and through what process? |
 
 ### 6.1. SBOM
 
-SBOM (Software Bill of Materials) là danh mục thành phần phần mềm trong sản phẩm. Các định dạng phổ biến gồm CycloneDX và SPDX. SBOM có thể ghi tên package, phiên bản, nhà cung cấp, license, quan hệ dependency và các định danh như PURL.
+An SBOM (Software Bill of Materials) is an inventory of software components in a product. Common formats include CycloneDX and SPDX. An SBOM can record package names, versions, suppliers, licenses, dependency relationships, and identifiers such as PURL.
 
-Ant không tự động tạo SBOM đầy đủ chỉ bằng task `<checksum>` hoặc `<jar>`. Có thể tích hợp công cụ tạo SBOM phù hợp với hệ sinh thái dependency của dự án, sau đó lưu kết quả cạnh artifact:
+Ant does not automatically generate a complete SBOM using only `<checksum>` or `<jar>`. You can integrate an SBOM generation tool suited to the project's dependency ecosystem and store the output next to the artifact:
 
 ```text
 dist/
@@ -362,40 +362,40 @@ dist/
 └── build-info.properties
 ```
 
-Nếu SBOM được tạo trước khi đóng gói, hãy bảo đảm nó mô tả đúng tập dependency thực sự có trong artifact. Với dependency được resolve bằng Ivy, có thể dùng báo cáo dependency làm một nguồn dữ liệu đầu vào, nhưng báo cáo Ivy không mặc nhiên là SBOM theo chuẩn CycloneDX hoặc SPDX.
+If the SBOM is generated before packaging, ensure it describes the exact set of dependencies actually present in the artifact. For dependencies resolved with Ivy, dependency reports can serve as an input data source, though an Ivy report is not by itself a standard CycloneDX or SPDX SBOM.
 
-### 6.2. Provenance attestation
+### 6.2. Provenance Attestation
 
-Provenance mô tả mối liên hệ giữa artifact, nguồn đầu vào và quy trình build. Một bản provenance hữu ích thường có:
+Provenance describes the relationship between an artifact, its input sources, and the build process. Useful provenance typically contains:
 
-- Artifact digest để xác định chính xác sản phẩm.
-- Source repository và commit bất biến.
-- Builder identity hoặc workflow đã thực hiện build.
-- Build type và các tham số quan trọng.
-- Materials/dependencies được sử dụng.
-- Thời gian và thông tin môi trường thực thi.
+- Artifact digest to uniquely identify the product.
+- Source repository and immutable commit.
+- Builder identity or workflow that executed the build.
+- Build type and key parameters.
+- Materials/dependencies used.
+- Timestamp and execution environment details.
 
-Các định dạng và mô hình như SLSA provenance cung cấp cấu trúc để máy có thể xác minh thông tin này. Ant có thể tạo metadata hoặc gọi công cụ tạo attestation, nhưng một tệp properties tự ghi không tự trở thành provenance được xác thực. Nên để nền tảng CI hoặc công cụ chuyên dụng tạo và ký attestation dựa trên thông tin thực tế của pipeline.
+Formats and frameworks such as SLSA provenance provide machine-verifiable structures for this information. Ant can produce metadata or invoke an attestation generator, but a self-written properties file does not automatically become verified provenance. Have the CI platform or dedicated tooling generate and sign attestations based on actual pipeline execution details.
 
-## 7. Ký artifact bằng chữ ký detached
+## 7. Signing Artifacts With Detached Signatures
 
-Để xác thực nguồn phát hành, có thể ký JAR bằng OpenPGP hoặc hệ thống ký artifact của tổ chức. Với GnuPG, chữ ký detached thường được tạo thành tệp riêng:
+To authenticate release origin, JARs can be signed with OpenPGP or an organization's artifact signing system. With GnuPG, a detached signature is typically generated as a separate file:
 
 ```bash
 gpg --armor --detach-sign --output inventory.jar.asc inventory.jar
 ```
 
-Người nhận xác minh bằng:
+Recipients verify with:
 
 ```bash
 gpg --verify inventory.jar.asc inventory.jar
 ```
 
-Kết quả chữ ký hợp lệ chỉ có ý nghĩa xác thực danh tính khi người nhận đã kiểm tra fingerprint của khóa công khai và tin cậy khóa đó. Không chỉ dựa vào dòng `Good signature` nếu chưa xác nhận khóa thuộc nhà phát hành mong đợi.
+A valid signature result only authenticates identity when the recipient has verified the public key's fingerprint and trusts that key. Do not rely solely on a `Good signature` line without confirming the key belongs to the expected publisher.
 
-### 7.1. Gọi công cụ ký từ Ant
+### 7.1. Invoking the Signing Tool From Ant
 
-Có thể tích hợp GnuPG vào target phát hành bằng task `<exec>`:
+GnuPG can be integrated into a release target via the `<exec>` task:
 
 ```xml
 <target name="sign-artifact" depends="package">
@@ -410,23 +410,23 @@ Có thể tích hợp GnuPG vào target phát hành bằng task `<exec>`:
 </target>
 ```
 
-Ví dụ giả định GnuPG đã được cài đặt, khóa ký đã được cấu hình an toàn trong keyring hoặc signing agent và tiến trình có quyền sử dụng khóa. Không lưu private key hoặc passphrase trong `build.xml`, repository, manifest hay log. Trong CI, ưu tiên secret store, signing service hoặc cơ chế ký được quản trị bởi nền tảng.
+The example assumes GnuPG is installed, the signing key is securely configured in a keyring or signing agent, and the process has permission to use the key. Do not store private keys or passphrases in `build.xml`, the repository, manifests, or logs. In CI, prefer a secret store, signing service, or platform-managed signing mechanism.
 
-### 7.2. Thứ tự ký và tính checksum
+### 7.2. Signing and Checksum Order
 
-Một quy trình thường dùng:
+A common workflow:
 
-1. Hoàn tất JAR, ZIP và SBOM.
-2. Ký các artifact cần xác thực.
-3. Tính checksum cho các tệp cuối cùng được phân phối, bao gồm chữ ký detached nếu muốn kiểm tra truyền tải của chữ ký.
-4. Tạo provenance attestation gắn với digest của artifact và thông tin build.
-5. Kiểm tra lại chữ ký và checksum trước khi đưa vào kho phát hành.
+1. Finalize the JAR, ZIP, and SBOM.
+2. Sign artifacts requiring authentication.
+3. Compute checksums for the final distributed files, including detached signatures if you want transfer verification for signatures too.
+4. Generate provenance attestation bound to the artifact digest and build details.
+5. Re-verify signatures and checksums before publishing to the release repository.
 
-Không sửa artifact sau khi ký. Nếu JAR thay đổi dù chỉ một byte sau khi ký, chữ ký detached cũ sẽ không còn xác minh được. Nếu thay đổi artifact, hãy ký lại và tạo lại checksum.
+Do not modify an artifact after signing. If a JAR changes by even a single byte after signing, the old detached signature will no longer verify. If you modify the artifact, re-sign and regenerate checksums.
 
-## 8. Ví dụ quy trình phát hành bằng Ant
+## 8. Ant Release Workflow Example
 
-Ví dụ sau kết hợp tạo JAR, ghi build info, tạo checksum và gọi GnuPG để ký artifact. Các property nhận dạng nguồn được truyền từ CI.
+The following example combines JAR creation, writing build info, generating checksums, and invoking GnuPG to sign the artifact. Source identification properties are passed from CI.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -520,7 +520,7 @@ build.java.version=${java.version}
 </project>
 ```
 
-Các property `source.repository`, `source.revision`, `build.id` và `build.timestamp` cần được truyền từ pipeline, ví dụ:
+The `source.repository`, `source.revision`, `build.id`, and `build.timestamp` properties must be passed from the pipeline, for example:
 
 ```bash
 ant \
@@ -531,11 +531,11 @@ ant \
   release
 ```
 
-Ví dụ tập trung vào bước phát hành; target `package` giả định `build/classes` đã được biên dịch. Cần bổ sung dependency compile/test và tạo SBOM theo công cụ của dự án trước khi ký nếu các bước đó thuộc quy trình release.
+The example focuses on the release step; the `package` target assumes `build/classes` is already compiled. Add compile/test dependencies and SBOM generation using your project's tooling before signing if those steps are part of the release workflow.
 
-## 9. Kiểm tra kết quả phát hành
+## 9. Inspecting Release Outputs
 
-Sau khi target hoàn thành, thư mục phân phối có thể có dạng:
+After the target finishes, the distribution directory may look like:
 
 ```text
 build/dist/
@@ -545,70 +545,70 @@ build/dist/
 └── SHA256SUMS
 ```
 
-Kiểm tra checksum:
+Verify checksums:
 
 ```bash
 sha256sum -c SHA256SUMS
 ```
 
-Kiểm tra chữ ký:
+Verify signature:
 
 ```bash
 gpg --verify inventory-2.4.0.jar.asc inventory-2.4.0.jar
 ```
 
-Sau đó kiểm tra fingerprint của khóa ký bằng nguồn công bố đáng tin cậy. Đọc metadata trong JAR:
+Then verify the signing key's fingerprint against a trusted published source. Read metadata inside the JAR:
 
 ```bash
 unzip -p inventory-2.4.0.jar META-INF/MANIFEST.MF
 ```
 
-Kiểm tra `build-info.properties` để đối chiếu commit, build ID, phiên bản và thời gian với lần chạy CI. Nếu có SBOM và provenance attestation, xác minh chúng theo định dạng và công cụ tương ứng.
+Inspect `build-info.properties` to reconcile the commit, build ID, version, and timestamp with the CI run. If an SBOM and provenance attestation exist, verify them using their corresponding formats and tools.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Digest khác với giá trị công bố | Artifact bị hỏng, bị thay đổi hoặc checksum thuộc phiên bản khác | Tải lại từ nguồn chính thức, kiểm tra tên/version và tính lại digest |
-| Task dùng MD5 dù cần SHA-256 | Không chỉ định `algorithm` | Đặt `algorithm="SHA-256"` tường minh |
-| `verifyproperty` trả về false | Sidecar cũ, sai thuật toán hoặc artifact đã thay đổi | Tạo lại checksum từ artifact cuối cùng và kiểm tra đúng `fileext` |
-| Property checksum không có giá trị | Sai tên property, task không chạy hoặc tệp đầu vào không tồn tại | Kiểm tra target dependency, đường dẫn và log Ant |
-| Tệp checksum không được ghi | Thư mục đích chưa tồn tại hoặc không có quyền ghi | Tạo `todir` bằng `<mkdir>` và kiểm tra quyền filesystem |
-| Checksum list không xác minh được bằng `sha256sum -c` | Định dạng hoặc đường dẫn file không đúng với quy ước công cụ | Dùng định dạng `digest  filename` và chạy lệnh từ thư mục chứa artifact |
-| Build info ghi commit không đúng | Pipeline truyền nhầm revision hoặc build file lấy từ working tree khác | Lấy revision từ checkout thực tế và liên kết với build ID |
-| Manifest có metadata nhưng không xác thực được nguồn gốc | Manifest chỉ là dữ liệu có thể sửa, không phải chữ ký | Ký artifact và xác minh khóa công khai hoặc dùng provenance attestation |
-| Chữ ký không hợp lệ sau khi đóng gói | Artifact bị sửa sau khi ký hoặc dùng nhầm chữ ký | Hoàn tất artifact trước, ký lại sau mọi thay đổi |
-| `gpg` không thể ký trong CI | Keyring/agent không được cấu hình hoặc runner không có quyền dùng khóa | Cấu hình signing service hoặc secret store; không đưa private key vào repository |
-| SBOM không khớp artifact | SBOM được tạo từ dependency graph khác hoặc trước khi thay đổi package | Sinh SBOM từ đúng dependency/artifact của lần release và ghi nhận phiên bản công cụ |
+| Digest differs from published value | Artifact is corrupted, altered, or checksum belongs to another version | Re-download from official source, verify name/version, and recompute digest |
+| Task uses MD5 when SHA-256 is needed | `algorithm` was not specified | Set `algorithm="SHA-256"` explicitly |
+| `verifyproperty` returns false | Stale sidecar, wrong algorithm, or artifact changed | Regenerate checksum from final artifact and verify `fileext` |
+| Checksum property has no value | Wrong property name, task did not run, or input file missing | Check target dependencies, paths, and Ant logs |
+| Checksum file not written | Target directory does not exist or lacks write permission | Create `todir` with `<mkdir>` and check filesystem permissions |
+| Checksum list fails verification with `sha256sum -c` | Format or file path does not match tool convention | Use `digest  filename` format and run command from artifact directory |
+| Build info records wrong commit | Pipeline passed wrong revision or build file read from another working tree | Obtain revision from actual checkout and link to build ID |
+| Manifest has metadata but origin cannot be verified | Manifest is editable data, not a signature | Sign artifact and verify public key or use provenance attestation |
+| Signature invalid after packaging | Artifact modified after signing or wrong signature used | Finalize artifact first, re-sign after any changes |
+| `gpg` cannot sign in CI | Keyring/agent not configured or runner lacks permission to use key | Configure signing service or secret store; do not put private keys in repository |
+| SBOM does not match artifact | SBOM generated from a different dependency graph or before package changes | Generate SBOM from exact release dependencies/artifact and record tool version |
 
-## 11. Nguyên tắc bảo vệ thông tin nguồn gốc
+## 11. Principles for Protecting Provenance Information
 
-- Không ghi private key, passphrase, token hoặc password vào manifest, build info hay checksum file.
-- Không dùng `user.name` hoặc đường dẫn home làm bằng chứng danh tính builder; đây chỉ là thông tin môi trường có thể thay đổi.
-- Dùng commit đầy đủ, repository URI và build ID bất biến để nhận diện nguồn đầu vào.
-- Ghi nhận dependency đã resolve và phiên bản toolchain dùng để tạo artifact.
-- Tạo checksum sau khi artifact đã hoàn tất mọi bước sửa đổi.
-- Ký artifact cuối cùng và xác minh fingerprint của khóa bằng kênh đáng tin cậy.
-- Lưu SBOM và provenance cạnh artifact hoặc trong hệ thống phát hành có thể truy xuất.
-- Giữ log build và attestation liên kết với cùng build ID.
-- Không coi tệp metadata tự ghi là bằng chứng mật mã nếu chưa được ký hoặc xác thực bởi builder tin cậy.
+- Never record private keys, passphrases, tokens, or passwords in manifests, build info, or checksum files.
+- Do not use `user.name` or home paths as proof of builder identity; these are mutable environment details.
+- Use full commits, repository URIs, and immutable build IDs to identify input sources.
+- Record resolved dependencies and toolchain versions used to build the artifact.
+- Generate checksums after all artifact modifications are complete.
+- Sign the final artifact and verify key fingerprints via a trusted channel.
+- Store SBOM and provenance alongside the artifact or in a traceable release system.
+- Keep build logs and attestations linked to the same build ID.
+- Do not treat self-written metadata files as cryptographic proof unless signed or verified by a trusted builder.
 
-## 12. Checklist phát hành
+## 12. Release Checklist
 
-- [ ] Đã xác định artifact cuối cùng cần phân phối.
-- [ ] Đã chọn SHA-256 hoặc thuật toán mạnh hơn và khai báo rõ trong `<checksum>`.
-- [ ] Đã tạo sidecar hoặc `SHA256SUMS` cho đúng các artifact cuối cùng.
-- [ ] Đã xác minh checksum bằng Ant hoặc công cụ độc lập.
-- [ ] Build info ghi đúng phiên bản, repository, commit và build ID.
-- [ ] Toolchain và thời điểm build được ghi nhận theo quy ước nhất quán.
-- [ ] Manifest chỉ chứa metadata phù hợp, không chứa secret.
-- [ ] SBOM mô tả đúng dependency của artifact phát hành.
-- [ ] Provenance attestation liên kết digest với source và builder thực tế.
-- [ ] Artifact được ký sau khi hoàn tất mọi thay đổi nội dung.
-- [ ] Chữ ký được xác minh bằng khóa công khai và fingerprint đáng tin cậy.
-- [ ] Checksum được tính lại sau khi ký nếu danh sách checksum bao gồm chữ ký.
-- [ ] Artifact, checksum, chữ ký, SBOM và provenance được lưu cùng build ID hoặc release record.
+- [ ] Final artifacts for distribution have been identified.
+- [ ] SHA-256 or stronger algorithm selected and declared explicitly in `<checksum>`.
+- [ ] Sidecars or `SHA256SUMS` generated for the exact final artifacts.
+- [ ] Checksums verified using Ant or an independent tool.
+- [ ] Build info accurately records version, repository, commit, and build ID.
+- [ ] Toolchain and build timestamp recorded using consistent conventions.
+- [ ] Manifest contains only appropriate metadata, no secrets.
+- [ ] SBOM accurately describes dependencies of the released artifact.
+- [ ] Provenance attestation binds the digest to the actual source and builder.
+- [ ] Artifact signed after all content changes are complete.
+- [ ] Signature verified using a trusted public key and fingerprint.
+- [ ] Checksums recomputed after signing if the checksum list includes signatures.
+- [ ] Artifact, checksum, signature, SBOM, and provenance stored under the same build ID or release record.
 
-Tạo checksum và thông tin nguồn gốc là bước quan trọng trong quy trình phát hành có thể kiểm chứng. Ant đảm nhiệm tốt việc tính digest, tạo manifest và ghi metadata build; chữ ký số, SBOM và provenance attestation bổ sung bằng chứng về người phát hành, thành phần và quy trình tạo artifact. Khi kết hợp các lớp này và xác minh chúng trước khi phân phối, người nhận có thể kiểm tra cả tính toàn vẹn lẫn nguồn gốc của sản phẩm.
+Generating checksums and provenance information is an important step in a verifiable release process. Ant handles computing digests, generating manifests, and recording build metadata well; digital signatures, SBOMs, and provenance attestations add evidence of publisher, composition, and build process. When combining these layers and verifying them before distribution, recipients can verify both the integrity and origin of the product.
 
-Tài liệu tham khảo: [Apache Ant Manual — Checksum Task](https://ant.apache.org/manual/Tasks/checksum.html), [Apache Ant Manual — Manifest Task](https://ant.apache.org/manual/Tasks/manifest.html), [SLSA — Provenance](https://slsa.dev/spec/v1.0/provenance) và [CycloneDX Specification](https://cyclonedx.org/specification/).
+References: [Apache Ant Manual — Checksum Task](https://ant.apache.org/manual/Tasks/checksum.html), [Apache Ant Manual — Manifest Task](https://ant.apache.org/manual/Tasks/manifest.html), [SLSA — Provenance](https://slsa.dev/spec/v1.0/provenance), and [CycloneDX Specification](https://cyclonedx.org/specification/).

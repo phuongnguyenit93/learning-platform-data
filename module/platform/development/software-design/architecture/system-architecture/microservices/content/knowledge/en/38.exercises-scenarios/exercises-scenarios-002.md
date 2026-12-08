@@ -1,71 +1,71 @@
-# So sánh phương án đơn thể mô-đun với vi dịch vụ cho cùng một yêu cầu
+# Comparing a Modular Monolith vs. Microservices for the Same Requirement
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân tích một yêu cầu nghiệp vụ duy nhất và xây dựng hai phương án kiến trúc: modular monolith và microservices.
-2. Giữ nguyên phạm vi, quy tắc nghiệp vụ, tải, SLO, bảo mật và tiêu chí nghiệm thu khi so sánh hai phương án.
-3. Phân biệt ranh giới module trong mã nguồn với ranh giới service ở runtime, dữ liệu và triển khai.
-4. Thiết kế luồng xử lý, transaction, API/event contract và ownership cho từng phương án.
-5. So sánh latency, failure modes, consistency, khả năng mở rộng, release autonomy và trải nghiệm phát triển.
-6. Ước lượng TCO bao gồm migration, hạ tầng, nền tảng, observability, kiểm thử, bảo mật, on-call và phối hợp nhóm.
-7. Dùng số liệu, giả định và sensitivity analysis để tránh kết luận dựa trên sở thích công nghệ.
-8. Chọn phương án phù hợp với bối cảnh, chỉ rõ điều kiện khiến quyết định cần thay đổi trong tương lai.
-9. Trình bày quyết định bằng sơ đồ, bảng trade-off, kế hoạch triển khai và tiêu chí kiểm chứng.
+1. Analyze a single business requirement and design two architectural options: a modular monolith and microservices.
+2. Keep scope, business rules, load, SLOs, security, and acceptance criteria identical when comparing the two options.
+3. Distinguish between module boundaries in source code and service boundaries in runtime, data, and deployment.
+4. Design processing flows, transactions, API/event contracts, and ownership for each option.
+5. Compare latency, failure modes, consistency, scalability, release autonomy, and developer experience.
+6. Estimate TCO including migration, infrastructure, platform, observability, testing, security, on-call, and cross-team coordination.
+7. Use numbers, assumptions, and sensitivity analysis to avoid conclusions driven by technology preferences.
+8. Choose the option suited to the context and specify conditions under which the decision should change in the future.
+9. Present the decision with diagrams, trade-off tables, an implementation plan, and verification criteria.
 
-Bài tập đặt ra một yêu cầu nghiệp vụ và yêu cầu người học thiết kế **hai cách triển khai khác nhau nhưng giải quyết cùng một vấn đề**. Một phương án dùng modular monolith: một ứng dụng triển khai chung nhưng có module boundary rõ. Phương án còn lại dùng microservices: nhiều service có runtime, data ownership và pipeline riêng.
+This exercise sets a business requirement and asks the learner to design **two different implementations solving the exact same problem**. One option uses a modular monolith: a single deployable application with clear module boundaries. The other uses microservices: multiple services with separate runtimes, data ownership, and pipelines.
 
-Không được so sánh hai phương án với phạm vi chức năng hoặc SLO khác nhau. Nếu một phương án bỏ bớt yêu cầu để có vẻ đơn giản hơn, kết quả không còn là phép so sánh công bằng.
+Do not compare the two options under different functional scopes or SLOs. If one option drops requirements to appear simpler, the result is no longer a fair comparison.
 
-## 1. Tình huống nghiệp vụ dùng chung
+## 1. Shared Business Scenario
 
-Một doanh nghiệp bán lẻ trực tuyến cần xây dựng chức năng **đặt hàng và xác nhận đơn**. Người mua có thể xem sản phẩm, thêm sản phẩm vào giỏ, đặt hàng, thanh toán và nhận thông báo kết quả.
+An online retail enterprise needs to build an **order placement and confirmation** feature. Buyers can view products, add items to a cart, place orders, pay, and receive result notifications.
 
-Phạm vi yêu cầu:
-- Khách hàng đã xác thực có thể xem sản phẩm đang kinh doanh và giá hiện hành.
-- Khách hàng gửi một yêu cầu checkout có danh sách sản phẩm, số lượng, địa chỉ giao hàng và idempotency key.
-- Hệ thống xác minh sản phẩm còn được bán, giá hợp lệ và tồn kho có thể giữ.
-- Hệ thống tạo đơn với mã duy nhất và lưu snapshot tên sản phẩm, đơn giá, currency tại thời điểm đặt.
-- Hệ thống yêu cầu nhà cung cấp thanh toán thực hiện authorization.
-- Nếu thanh toán được chấp nhận, đơn chuyển sang trạng thái CONFIRMED và tồn kho được giữ theo quy tắc nghiệp vụ.
-- Nếu thanh toán thất bại, đơn không được xác nhận; reservation phải được giải phóng hoặc hết hạn theo chính sách.
-- Khách hàng có thể xem trạng thái đơn.
-- Notification gửi email hoặc push sau khi trạng thái phù hợp được ghi nhận.
-- Request trùng do retry không được tạo hai đơn hoặc charge hai lần.
-- Hệ thống phải ghi nhận audit/event cần thiết để đối soát.
+Requirement scope:
+- Authenticated customers can view active products and current prices.
+- Customers submit a checkout request containing a list of items, quantities, shipping address, and an idempotency key.
+- The system verifies that products are still sellable, prices are valid, and inventory can be reserved.
+- The system creates an order with a unique ID and saves a snapshot of product names, unit prices, and currency at placement time.
+- The system asks the payment provider to perform authorization.
+- If payment is accepted, the order transitions to `CONFIRMED` and inventory remains reserved per business rules.
+- If payment fails, the order is not confirmed; the reservation must be released or expire per policy.
+- Customers can view order status.
+- Notifications send email or push after the appropriate status is recorded.
+- Duplicate requests due to retries must not create two orders or double-charge.
+- The system must record necessary audit logs/events for reconciliation.
 
-Giả định ban đầu để làm bài:
-- Peak checkout: 80 request/giây trong 15 phút.
-- Traffic đọc sản phẩm: 1.000 request/giây ở peak.
-- 5.000 người dùng có thể hoạt động đồng thời.
-- SLO checkout: 99,9% request hợp lệ được xử lý đúng; p95 phản hồi nhận đơn dưới 500 ms, chưa tính thời gian hoàn tất thanh toán bất đồng bộ nếu provider xử lý lâu.
-- SLO product read: p95 dưới 200 ms.
-- Payment provider có quota 100 authorization/giây và có thể trả kết quả chậm hoặc timeout.
-- Hệ thống cần triển khai trong một region, có khả năng phục hồi khi một node hỏng.
-- Đơn hàng và payment record cần lưu theo chính sách nghiệp vụ; dữ liệu hồ sơ khách hàng có retention riêng.
-- Nhóm phát triển ban đầu có 6 kỹ sư backend, 2 kỹ sư frontend, 1 QA và 1 SRE dùng chung.
-- Sản phẩm dự kiến tăng trưởng, nhưng domain và quy trình nghiệp vụ vẫn có thể thay đổi trong năm đầu.
+Initial assumptions for the exercise:
+- Peak checkout: 80 requests/second for 15 minutes.
+- Product read traffic: 1,000 requests/second at peak.
+- 5,000 concurrent active users.
+- Checkout SLO: 99.9% of valid requests processed correctly; p95 order acceptance latency under 500 ms, excluding asynchronous payment completion time if the provider takes longer.
+- Product read SLO: p95 under 200 ms.
+- Payment provider has a quota of 100 authorizations/second and may respond slowly or time out.
+- The system needs to deploy in a single region, resilient to single-node failure.
+- Orders and payment records must be retained per business policy; customer profile data has separate retention rules.
+- Initial engineering team consists of 6 backend engineers, 2 frontend engineers, 1 QA, and 1 shared SRE.
+- The product is expected to grow, though the domain and business workflows may still evolve during the first year.
 
-Các con số là giả định minh họa. Khi áp dụng vào dự án thật, phải thay bằng forecast, benchmark, quota, chính sách dữ liệu và SLO đã được owner xác nhận.
+These numbers are illustrative assumptions. In a real project, replace them with forecasts, benchmarks, quotas, data policies, and SLOs confirmed by owners.
 
-### Tiêu chí nghiệm thu chung
+### Shared Acceptance Criteria
 
-Hai phương án phải đáp ứng cùng các điều kiện:
-1. Không tạo đơn trùng khi client retry cùng idempotency key.
-2. Không charge hai lần cho cùng một payment intent.
-3. Snapshot đơn hàng không thay đổi khi Catalog cập nhật tên/giá sau đó.
-4. Không xác nhận đơn nếu payment authorization thất bại.
-5. Không giữ tồn kho vô thời hạn khi workflow bị lỗi.
-6. Trạng thái đơn có thể được truy vấn và giải thích.
-7. Event/notification có thể được retry mà không tạo side effect sai.
-8. Có audit trail và reconciliation cho các trạng thái không rõ.
-9. Đạt SLO và security requirements.
-10. Có thể build, test, deploy, monitor và khôi phục theo quy trình đã thiết kế.
+Both options must satisfy the same conditions:
+1. Do not create duplicate orders when a client retries with the same idempotency key.
+2. Do not double-charge for the same payment intent.
+3. Order snapshots do not change when Catalog later updates names/prices.
+4. Do not confirm an order if payment authorization fails.
+5. Do not hold inventory indefinitely when a workflow fails.
+6. Order status can be queried and explained.
+7. Events/notifications can be retried without causing incorrect side effects.
+8. Audit trails and reconciliation exist for unknown states.
+9. Meet SLOs and security requirements.
+10. Can be built, tested, deployed, monitored, and recovered according to the designed procedures.
 
-## 2. Phương án A: Modular Monolith
+## 2. Option A: Modular Monolith
 
-Modular monolith dùng một ứng dụng Spring Boot có module boundary rõ. Các module chạy trong cùng process và có thể dùng chung một database transaction cho những phần nghiệp vụ phù hợp.
+The modular monolith uses a single Spring Boot application with clear module boundaries. Modules run in the same process and can share a database transaction for appropriate business operations.
 
 ~~~text
                     Web / Mobile
@@ -111,35 +111,35 @@ Modular monolith dùng một ứng dụng Spring Boot có module boundary rõ. C
                   External Email / Push
 ~~~
 
-Một số module có thể được chạy dưới dạng worker process riêng từ cùng codebase nếu cần tách tải nền, nhưng trong phương án cơ sở vẫn giữ một deployable application cho phần giao dịch chính. Payment provider và email/push vẫn là hệ thống ngoài, không phải module nội bộ.
+Some modules can be run as separate worker processes from the same codebase if background load isolation is needed, but the baseline option retains a single deployable application for the core transactional path. Payment providers and email/push remain external systems, not internal modules.
 
-### Ranh giới module
+### Module Boundaries
 
-- Catalog sở hữu Product và quy tắc sản phẩm.
-- Checkout điều phối use case tạo đơn nhưng không tự sở hữu mọi entity.
-- Order sở hữu Order aggregate, trạng thái và snapshot giao dịch.
-- Inventory sở hữu reservation và số lượng có thể giữ.
-- Payment sở hữu payment intent, provider reference và kết quả authorization.
-- Notification sở hữu lịch gửi, trạng thái delivery và retry.
+- Catalog owns Product and product rules.
+- Checkout orchestrates the order creation use case without owning all entities directly.
+- Order owns the Order aggregate, states, and transaction snapshots.
+- Inventory owns reservations and reservable quantities.
+- Payment owns payment intents, provider references, and authorization outcomes.
+- Notification owns delivery schedules, delivery status, and retries.
 
-Dù dùng chung một database, module không được tùy ý đọc/ghi bảng của nhau. Mỗi module công bố interface hoặc application service được phép gọi; persistence implementation và entity nội bộ không được dùng làm contract.
+Even when sharing one database, modules must not arbitrarily read/write each other's tables. Each module exposes permitted interfaces or application services; persistence implementations and internal entities must not be used as contracts.
 
-### Luồng checkout trong modular monolith
+### Checkout Flow in the Modular Monolith
 
-1. Controller nhận request, xác thực user và kiểm tra idempotency key.
-2. Checkout use case gọi Catalog interface để lấy snapshot sản phẩm/giá.
-3. Inventory module kiểm tra và tạo reservation.
-4. Order module tạo order ở trạng thái PENDING_PAYMENT.
-5. Payment module tạo payment intent và gọi provider qua adapter với timeout/idempotency.
-6. Khi provider xác nhận thành công, Order chuyển CONFIRMED; reservation được giữ theo trạng thái đã định nghĩa.
-7. Transactional outbox ghi event OrderConfirmed cùng transaction cập nhật trạng thái.
-8. Notification worker đọc event và gửi email/push.
-9. Nếu payment thất bại, Order chuyển PAYMENT_FAILED và Inventory release reservation.
-10. Nếu provider timeout không rõ kết quả, payment intent ở trạng thái PENDING/UNKNOWN; hệ thống query/reconcile provider thay vì tạo authorization mới mù quáng.
+1. Controller receives the request, authenticates the user, and checks the idempotency key.
+2. Checkout use case calls the Catalog interface to fetch product/price snapshots.
+3. Inventory module checks and creates a reservation.
+4. Order module creates an order in `PENDING_PAYMENT` state.
+5. Payment module creates a payment intent and calls the provider via an adapter with timeout/idempotency.
+6. When the provider confirms success, Order transitions to `CONFIRMED`; the reservation is held per defined state rules.
+7. Transactional outbox writes the `OrderConfirmed` event in the same transaction updating state.
+8. Notification worker reads the event and sends email/push.
+9. If payment fails, Order transitions to `PAYMENT_FAILED` and Inventory releases the reservation.
+10. If the provider times out with an unknown outcome, the payment intent enters `PENDING`/`UNKNOWN`; the system queries/reconciles with the provider instead of blindly issuing a new authorization.
 
-Một điểm cần quyết định: không nên giữ database transaction mở trong lúc chờ một HTTP call chậm tới provider. Có thể chia workflow thành trạng thái bền vững và tiếp tục bất đồng bộ. Modular monolith không buộc mọi thao tác phải nằm trong một transaction dài.
+A key design decision: do not keep a database transaction open while waiting on a slow HTTP call to the provider. Split the workflow into durable states and continue asynchronously. A modular monolith does not force every step into one long transaction.
 
-### Cấu trúc package minh họa
+### Illustrative Package Structure
 
 ~~~text
 commerce-app/
@@ -178,11 +178,11 @@ commerce-app/
       messaging/
 ~~~
 
-Có thể dùng Spring Modulith, ArchUnit hoặc dependency rules tự xây để kiểm tra module boundaries. Package structure một mình không bảo đảm module isolation; phải có test ngăn import internal package hoặc truy cập persistence trái phép.
+Spring Modulith, ArchUnit, or custom dependency rules can enforce module boundaries. Package structure alone does not guarantee module isolation; tests must prevent unauthorized imports of internal packages or direct persistence access.
 
-## 3. Phương án B: Microservices
+## 3. Option B: Microservices
 
-Microservices tách các capability thành runtime unit độc lập. Mỗi service sở hữu data store hoặc schema được quản lý theo ownership, API/event contract và pipeline riêng.
+Microservices split capabilities into independent runtime units. Each service owns a managed data store or schema with clear ownership, API/event contracts, and separate pipelines.
 
 ~~~text
                          Web / Mobile
@@ -217,37 +217,37 @@ Microservices tách các capability thành runtime unit độc lập. Mỗi serv
                Email / Push
 ~~~
 
-Trong phương án này, Checkout API có thể là một service điều phối riêng hoặc một module của Order Service tùy domain boundary. Bài tập yêu cầu nêu rõ lựa chọn, không tạo service chỉ để có thêm một ô trong sơ đồ.
+In this option, Checkout API can be a dedicated orchestrator service or a module inside Order Service depending on domain boundaries. The exercise requires stating the choice explicitly rather than creating a service merely to add another box to the diagram.
 
-### Ownership và contract
+### Ownership and Contracts
 
-- Catalog Service sở hữu product catalog, giá công bố và query API.
-- Checkout/Order Service sở hữu yêu cầu checkout, order lifecycle và snapshot.
-- Inventory Service sở hữu reservation và tồn kho.
-- Payment Service sở hữu payment intent, provider integration và reconciliation.
-- Notification Service sở hữu delivery status và retry.
-- Event Broker vận chuyển integration events; nó không thay thế owner dữ liệu.
+- Catalog Service owns product catalog, published prices, and query APIs.
+- Checkout/Order Service owns checkout requests, order lifecycle, and snapshots.
+- Inventory Service owns reservations and stock.
+- Payment Service owns payment intents, provider integration, and reconciliation.
+- Notification Service owns delivery status and retries.
+- The Event Broker transports integration events; it does not replace data owners.
 
-Giao tiếp đồng bộ phù hợp với những bước cần câu trả lời ngay, nhưng phải có timeout, bounded concurrency, retry có giới hạn và error contract. Event phù hợp cho việc cập nhật trạng thái hoặc tác vụ có thể xử lý sau.
+Synchronous communication suits steps requiring an immediate answer, but needs timeouts, bounded concurrency, bounded retries, and error contracts. Events suit state propagation or deferred work.
 
-### Luồng checkout trong microservices
+### Checkout Flow in Microservices
 
-1. API Gateway xác thực request và chuyển đến Checkout/Order API.
-2. Order Service kiểm tra idempotency và lưu checkout intent ở trạng thái RECEIVED.
-3. Order Service lấy giá/snapshot qua Catalog API hoặc dữ liệu đã được cache theo freshness policy.
-4. Order Service gửi ReserveInventory command tới Inventory Service.
-5. Inventory Service tạo reservation idempotent và trả kết quả hoặc phát ReservationCreated.
-6. Order Service tạo order PENDING_PAYMENT và payment intent.
-7. Payment Service gọi provider bằng idempotency key ổn định.
-8. PaymentAuthorized/PaymentFailed event được phát qua outbox.
-9. Order Service cập nhật trạng thái; khi payment thành công, đơn CONFIRMED.
-10. Inventory giữ reservation hoặc commit deduction theo business policy.
-11. OrderConfirmed event kích hoạt Notification Service.
-12. Các service retry và reconciliation những bước chưa rõ kết quả.
+1. API Gateway authenticates the request and routes it to Checkout/Order API.
+2. Order Service checks idempotency and persists the checkout intent in `RECEIVED` state.
+3. Order Service fetches prices/snapshots via Catalog API or cached data per freshness policy.
+4. Order Service sends a `ReserveInventory` command to Inventory Service.
+5. Inventory Service creates an idempotent reservation and returns the result or emits `ReservationCreated`.
+6. Order Service creates the `PENDING_PAYMENT` order and payment intent.
+7. Payment Service calls the provider with a stable idempotency key.
+8. `PaymentAuthorized`/`PaymentFailed` events are published via outbox.
+9. Order Service updates state; when payment succeeds, the order becomes `CONFIRMED`.
+10. Inventory retains the reservation or commits deduction per business policy.
+11. The `OrderConfirmed` event triggers Notification Service.
+12. Services retry and reconcile steps with unknown outcomes.
 
-Luồng này là một distributed workflow. Không có một ACID transaction tự động bao trùm Order DB, Inventory DB, Payment DB và provider ngoài. Cần saga hoặc state machine, outbox/inbox, idempotency và xử lý compensation.
+This flow is a distributed workflow. No automatic ACID transaction spans Order DB, Inventory DB, Payment DB, and external providers. You need a saga or state machine, outbox/inbox, idempotency, and compensation handling.
 
-### Sơ đồ trạng thái đơn giản
+### Simple State Diagram
 
 ~~~text
 RECEIVED
@@ -269,484 +269,484 @@ FULFILLMENT        |
                    +--> CONFIRMED / PAYMENT_FAILED
 ~~~
 
-Nếu payment thất bại, workflow chuyển sang PAYMENT_FAILED và phát lệnh release reservation. Nếu reservation đã hết hạn, consumer phải xử lý kết quả release một cách idempotent. Các trạng thái chính xác phải dựa trên domain, không chỉ dựa vào lỗi HTTP.
+If payment fails, the workflow transitions to `PAYMENT_FAILED` and issues a reservation release command. If the reservation has already expired, consumers must handle the release result idempotently. Exact states must be domain-driven rather than driven solely by HTTP errors.
 
-## 4. Giữ nguyên yêu cầu khi so sánh
+## 4. Holding Requirements Constant When Comparing
 
-Một phép so sánh công bằng dùng cùng một bảng traceability:
+A fair comparison uses the same traceability table:
 
-| Yêu cầu | Modular monolith | Microservices |
+| Requirement | Modular Monolith | Microservices |
 | --- | --- | --- |
-| Xác thực khách hàng | Security module / gateway | Gateway + identity/customer contract |
-| Xem sản phẩm | Catalog module | Catalog Service |
-| Tạo đơn idempotent | Order DB unique key | Order Service DB unique key |
-| Giữ tồn kho | Inventory module transaction/workflow | Inventory API/command + reservation |
-| Thanh toán | Payment adapter + payment state | Payment Service + provider adapter |
-| Snapshot giá/tên | Order snapshot | Order snapshot nhận qua contract |
-| Trạng thái đơn | Order module query | Order API/read model |
+| Customer authentication | Security module / gateway | Gateway + identity/customer contract |
+| View products | Catalog module | Catalog Service |
+| Idempotent order creation | Order DB unique key | Order Service DB unique key |
+| Reserve inventory | Inventory module transaction/workflow | Inventory API/command + reservation |
+| Payment | Payment adapter + payment state | Payment Service + provider adapter |
+| Price/name snapshot | Order snapshot | Order snapshot received via contract |
+| Order status | Order module query | Order API/read model |
 | Notification | Outbox + worker/module | Event broker + Notification Service |
-| Retry/reconciliation | Job/worker trong app hoặc process | Consumer/worker theo service |
-| Audit | Audit table/outbox | Event/audit ownership xuyên service |
+| Retry/reconciliation | In-app jobs/workers or processes | Per-service consumers/workers |
+| Audit | Audit table/outbox | Cross-service event/audit ownership |
 | SLO | App-level + module metrics | Journey SLO + per-service SLO |
 | Security | App identity/roles + external provider | Service identity, scopes, network policy |
-| Backup/restore | DB/app recovery | Nhiều store và event recovery |
+| Backup/restore | DB/app recovery | Multiple stores and event recovery |
 
-Không được giả định microservices có thể bỏ idempotency hoặc modular monolith có thể bỏ observability. Hai phương án đều cần bảo vệ cùng business invariant.
+Do not assume microservices can skip idempotency or that a modular monolith can skip observability. Both options must uphold the same business invariants.
 
-## 5. So sánh ranh giới transaction và consistency
+## 5. Comparing Transaction Boundaries and Consistency
 
-### Modular monolith
+### Modular Monolith
 
-Lợi thế:
-- Có thể cập nhật Order và OrderLine trong một database transaction.
-- Có thể giữ reservation record và order state trong cùng DB nếu cùng ownership.
-- Query nội bộ không cần network.
-- Có thể dùng foreign key và constraint trong phạm vi DB.
-- Dễ đối soát dữ liệu liên quan khi tất cả thuộc cùng application/database.
+Advantages:
+- Can update `Order` and `OrderLine` in a single database transaction.
+- Can keep reservation records and order state in the same DB when ownership aligns.
+- Internal queries require no network hops.
+- Can use foreign keys and constraints within DB scope.
+- Easy to reconcile related data when everything resides in the same application/database.
 
-Chi phí/rủi ro:
-- Một database/schema có thể trở thành điểm contention.
-- Module boundary có thể bị phá nếu team truy cập bảng của nhau.
-- Transaction dài có thể giữ lock và làm tăng latency.
-- Một lỗi process hoặc thread pool có thể ảnh hưởng nhiều module.
-- Scale database và application có thể khó tối ưu riêng.
+Costs/Risks:
+- One database/schema can become a contention point.
+- Module boundaries can erode if teams access each other's tables directly.
+- Long transactions can hold locks and increase latency.
+- A single process or thread-pool failure can affect multiple modules.
+- Database and application scaling may be harder to tune separately.
 
 ### Microservices
 
-Lợi thế:
-- Mỗi service có thể giữ invariant cục bộ trong DB của mình.
-- Data owner và quyền truy cập rõ.
-- Service có thể tối ưu storage và scaling riêng.
-- Một số lỗi có thể được cô lập ở runtime boundary.
+Advantages:
+- Each service maintains local invariants in its own DB.
+- Data owners and access permissions are explicit.
+- Services can optimize storage and scaling independently.
+- Some failures can be isolated at runtime boundaries.
 
-Chi phí/rủi ro:
-- Không có transaction nguyên tử xuyên nhiều DB mặc định.
-- Eventual consistency và trạng thái trung gian phải được chấp nhận/thiết kế.
-- Retry, duplicate, out-of-order và timeout là bình thường.
-- Reconciliation và saga làm tăng code/operations.
-- Shared dependency như broker, gateway hoặc cloud database vẫn có thể tạo blast radius chung.
+Costs/Risks:
+- No atomic transactions across multiple DBs by default.
+- Eventual consistency and intermediate states must be accepted and designed for.
+- Retries, duplicates, out-of-order messages, and timeouts are normal.
+- Reconciliation and sagas increase code and operational complexity.
+- Shared dependencies like brokers, gateways, or cloud databases can still create shared blast radius.
 
-**Không so sánh “transaction đơn giản” với “eventual consistency” như hai lựa chọn miễn phí.** Phải xác định business invariant nào cần strong consistency và invariant nào cho phép xử lý bất đồng bộ.
+**Do not compare "simple transactions" against "eventual consistency" as free choices.** Identify which business invariants require strong consistency and which allow asynchronous processing.
 
-## 6. So sánh latency và network hops
+## 6. Comparing Latency and Network Hops
 
-Trong modular monolith, lời gọi giữa module thường là method/interface call trong cùng process. Trong microservices, các boundary có thể thêm network hop, serialization, connection management và timeout.
+In a modular monolith, calls between modules are typically in-process method/interface calls. In microservices, boundaries add network hops, serialization, connection management, and timeouts.
 
-Ví dụ một checkout đồng bộ:
+Example synchronous checkout:
 - Gateway → Checkout/Order.
 - Order → Catalog.
 - Order → Inventory.
 - Order → Payment.
 
-Nếu mỗi hop thêm 10–30 ms, tổng latency có thể tăng đáng kể, đặc biệt khi các lời gọi nối tiếp. Nếu gọi song song, latency có thể giảm nhưng failure handling và concurrency phức tạp hơn.
+If each hop adds 10–30 ms, total latency can grow significantly, especially for sequential calls. Parallel calls can lower latency but complicate failure handling and concurrency.
 
-| Yếu tố | Modular monolith | Microservices |
+| Factor | Modular Monolith | Microservices |
 | --- | --- | --- |
-| Module call | In-process | Network/API nếu khác service |
-| Serialization | Có thể không cần | Thường có |
-| Timeout | Chủ yếu DB/provider | Mỗi remote dependency |
-| Partial failure | Ít boundary nội bộ hơn | Phải xử lý ở từng hop |
-| Trace | Có thể trace trong process | Cần distributed tracing |
-| Retry | Thường cho DB/job/provider | Phải tránh retry amplification |
-| Latency budget | Ít hop nội bộ | Chia ngân sách theo service/dependency |
+| Module call | In-process | Network/API across services |
+| Serialization | May not be needed | Usually required |
+| Timeouts | Mostly DB/provider | Every remote dependency |
+| Partial failure | Fewer internal boundaries | Must be handled at every hop |
+| Tracing | Can trace in-process | Requires distributed tracing |
+| Retries | Typically DB/job/provider | Must avoid retry amplification |
+| Latency budget | Fewer internal hops | Budget split across services/dependencies |
 
-Không giả định microservices luôn chậm. Cache, scaling riêng, tối ưu query và giảm tải shared process có thể cải thiện latency. Cần benchmark với workload mix thực tế và cùng SLO.
+Do not assume microservices are always slower. Caching, independent scaling, query tuning, and reduced shared-process contention can improve latency. Benchmark with realistic workload mixes and identical SLOs.
 
-## 7. So sánh khả năng mở rộng và capacity
+## 7. Comparing Scalability and Capacity
 
-Với giả định 1.000 product reads/s và 80 checkout/s, Catalog có tỷ lệ đọc cao hơn đáng kể so với giao dịch checkout.
+Assuming 1,000 product reads/s and 80 checkouts/s, Catalog has significantly higher read load than checkout transactions.
 
-### Modular monolith
+### Modular Monolith
 
-Nếu tất cả module chạy cùng một deployment:
-- Scale app replicas có thể nhân bản cả Order, Payment adapter và Notification code dù chỉ Catalog cần thêm CPU.
-- Có thể tách read worker/cache hoặc dùng process profile khác từ cùng codebase.
-- Database chung có thể chịu tải đọc lớn; cần index, read replica/cache và connection management.
-- Cần đo xem scale toàn app có làm tăng connection pool và memory baseline.
-
-### Microservices
-
-- Catalog có thể scale từ 3 lên 15 replica.
-- Order có thể giữ 4 replica.
-- Payment adapter có thể scale theo concurrency nhưng phải tôn trọng quota provider.
-- Notification worker scale theo queue lag.
-- Inventory scale theo reservation throughput và DB capacity.
-
-Tuy nhiên, tăng replica không tự tăng capacity nếu DB, broker hoặc provider là bottleneck. HPA/KEDA cần metric phù hợp và max replicas gắn với downstream capacity.
-
-### Chi phí process baseline minh họa
-
-Giả sử modular monolith chạy 5 replica, mỗi process có baseline 700 MiB:
-
-~~~text
-5 × 700 MiB = 3.500 MiB
-~~~
-
-Nếu microservices có 5 service, mỗi service 3 replica, mỗi process baseline 300 MiB:
-
-~~~text
-5 × 3 × 300 MiB = 4.500 MiB
-~~~
-
-Đây là giả định minh họa. Thực tế phụ thuộc JVM, heap, sidecar, cache, runtime, số replica, workload và cấu hình. Không thể kết luận microservices luôn tốn RAM hơn chỉ từ ví dụ; cần đo baseline của artifact thực tế.
-
-## 8. So sánh failure isolation
-
-### Modular monolith
-
-- Một module có thể ném exception và được xử lý trong boundary use case.
-- Một memory leak hoặc CPU loop có thể làm ảnh hưởng toàn process.
-- Thread pool hoặc connection pool chung có thể bị một module chiếm hết.
-- Một deploy lỗi có thể tác động toàn ứng dụng.
-- Có thể dùng bulkhead executor, bounded queue và process riêng cho batch để cô lập một phần.
+If all modules run in one deployment:
+- Scaling app replicas duplicates Order, Payment adapter, and Notification code even when only Catalog needs more CPU.
+- Read workers/caches or separate process profiles can still be split from the same codebase.
+- A shared database may face heavy read load; requires indexing, read replicas/caches, and connection management.
+- Must measure whether scaling the whole app increases connection pools and memory baseline.
 
 ### Microservices
 
-- Catalog lỗi không nhất thiết làm Payment process dừng.
-- Nhưng Order gọi Catalog đồng bộ có thể timeout và làm Checkout thất bại.
-- Retry không giới hạn có thể lan lỗi sang downstream.
-- Broker/database/gateway dùng chung vẫn là điểm lỗi chung.
-- Version mismatch giữa producer và consumer có thể gây lỗi sau deploy.
-- SRE phải quan sát và xử lý nhiều failure domain.
+- Catalog can scale from 3 to 15 replicas.
+- Order can remain at 4 replicas.
+- Payment adapter can scale with concurrency while respecting provider quotas.
+- Notification worker scales with queue lag.
+- Inventory scales with reservation throughput and DB capacity.
 
-Cần đánh giá **blast radius của hành trình nghiệp vụ**, không chỉ đếm số process còn sống. Một microservice Payment vẫn healthy nhưng provider down thì Checkout không hoàn tất. Một modular monolith có thể tiếp tục hiển thị Catalog dù Payment provider lỗi nếu workflow được thiết kế phù hợp.
+However, adding replicas does not increase capacity if the DB, broker, or provider is the bottleneck. HPA/KEDA needs suitable metrics, and max replicas must align with downstream capacity.
 
-## 9. So sánh ownership và tốc độ phát hành
+### Illustrative Baseline Process Cost
 
-### Modular monolith
+Suppose the modular monolith runs 5 replicas, each with a 700 MiB baseline:
 
-Một nhóm hoặc nhiều nhóm có thể sở hữu module riêng nhưng cùng deploy một artifact. Khi release chung gây chờ đợi, module autonomy ở code không chuyển thành deploy autonomy.
+~~~text
+5 × 700 MiB = 3,500 MiB
+~~~
 
-Có thể giảm coupling bằng:
-- Module API rõ.
-- Build/test theo module.
+If microservices have 5 services, each with 3 replicas and a 300 MiB baseline:
+
+~~~text
+5 × 3 × 300 MiB = 4,500 MiB
+~~~
+
+These are illustrative assumptions. Reality depends on JVM, heap, sidecars, caches, runtimes, replica counts, workloads, and configuration. You cannot conclude microservices always consume more RAM from this example alone; measure actual artifact baselines.
+
+## 8. Comparing Failure Isolation
+
+### Modular Monolith
+
+- A module can throw an exception and have it handled at the use-case boundary.
+- A memory leak or CPU loop can impact the entire process.
+- A shared thread pool or connection pool can be exhausted by one module.
+- A faulty deployment can affect the entire application.
+- Bulkhead executors, bounded queues, and separate batch processes can provide partial isolation.
+
+### Microservices
+
+- A Catalog failure does not necessarily stop the Payment process.
+- However, if Order calls Catalog synchronously, timeouts can still fail Checkout.
+- Unbounded retries can propagate failures downstream.
+- Shared brokers/databases/gateways remain common failure points.
+- Producer/consumer version mismatches can cause post-deploy failures.
+- SREs must observe and manage multiple failure domains.
+
+Evaluate the **blast radius of business journeys**, not merely the count of surviving processes. A healthy Payment microservice cannot complete Checkout if the provider is down. A modular monolith can continue serving Catalog even when the Payment provider fails if workflows are designed properly.
+
+## 9. Comparing Ownership and Release Velocity
+
+### Modular Monolith
+
+One or more teams can own separate modules while deploying a single artifact. When shared releases cause waiting, code-level module autonomy does not translate into deploy autonomy.
+
+Coupling can be reduced via:
+- Explicit module APIs.
+- Per-module builds/tests.
 - Architecture tests.
-- Code ownership và review rules.
+- Code ownership and review rules.
 - Feature flags.
 - Backward-compatible schema changes.
 
-Nhưng nếu production artifact chung, một thay đổi vẫn đi qua cùng release pipeline và có thể chịu regression scope rộng.
+Yet with a single production artifact, any change still passes through the same release pipeline and may carry a wide regression scope.
 
 ### Microservices
 
-Mỗi team có thể:
-- Build artifact riêng.
-- Chọn thời điểm release.
-- Rollback/forward-fix riêng.
-- Scale riêng.
-- Có SLO và on-call riêng.
+Each team can:
+- Build separate artifacts.
+- Choose release timing.
+- Roll back or fix forward independently.
+- Scale independently.
+- Maintain separate SLOs and on-call rotations.
 
-Đổi lại, team phải quản lý contract với consumer. Một breaking change có thể buộc nhiều nhóm phối hợp và làm mất lợi ích autonomy.
+In exchange, teams must manage consumer contracts. Breaking changes can force multi-team coordination and erode autonomy benefits.
 
-| Chỉ số | Cách so sánh |
+| Metric | How to Compare |
 | --- | --- |
-| Lead time | Từ merge đến production theo cùng định nghĩa |
-| Deployment frequency | Theo deployable unit và outcome |
-| Coordinated release ratio | Tỷ lệ thay đổi phải chờ service khác |
-| Consumer migration time | Thời gian để các consumer nâng cấp |
-| Change failure rate | Deploy gây lỗi/rollback theo quy tắc thống nhất |
-| MTTR | Thời gian khôi phục khi thay đổi lỗi |
-| On-call effort | Giờ xử lý vận hành theo team/service |
-| Contract incidents | Lỗi do mismatch producer/consumer |
+| Lead time | Merge to production under the same definition |
+| Deployment frequency | By deployable unit and outcome |
+| Coordinated release ratio | Share of changes forced to wait on another service |
+| Consumer migration time | Time required for consumers to upgrade |
+| Change failure rate | Deploys causing errors/rollbacks under uniform rules |
+| MTTR | Recovery time after faulty changes |
+| On-call effort | Operational hours per team/service |
+| Contract incidents | Failures caused by producer/consumer mismatch |
 
-Không lấy số deployment cao hơn làm bằng chứng tự động rằng microservices tốt hơn. Cần kết hợp lỗi, SLO và giá trị sản phẩm.
+Do not treat a higher deployment count as automatic proof that microservices are better. Combine it with defect rates, SLOs, and product value.
 
-## 10. So sánh testing strategy
+## 10. Comparing Testing Strategies
 
-### Modular monolith
+### Modular Monolith
 
-- Unit test domain/application từng module.
-- Spring slice/component test.
-- Architecture test kiểm tra module boundary.
-- Integration test với DB và broker.
-- E2E test trong một application process cho use case quan trọng.
-- Test transaction và migration tương đối trực tiếp.
+- Domain/application unit tests per module.
+- Spring slice/component tests.
+- Architecture tests enforcing module boundaries.
+- Integration tests against DB and broker.
+- In-process E2E tests for critical use cases.
+- Relatively direct transaction and migration testing.
 
 ### Microservices
 
-- Unit/component test từng service.
+- Per-service unit/component tests.
 - Consumer-driven contract tests.
 - Provider verification.
-- Schema compatibility test.
-- Integration test với DB/broker riêng.
-- E2E test xuyên service.
-- Failure injection: timeout, duplicate event, out-of-order, provider unavailable.
-- Replay/DLQ test và reconciliation test.
+- Schema compatibility tests.
+- Integration tests with separate DBs/brokers.
+- Cross-service E2E tests.
+- Failure injection: timeouts, duplicate events, out-of-order messages, unavailable providers.
+- Replay/DLQ tests and reconciliation tests.
 
-| Rủi ro | Modular monolith | Microservices |
+| Risk | Modular Monolith | Microservices |
 | --- | --- | --- |
-| Module import sai | Architecture test | API/contract + dependency policy |
-| Schema DB sai | Migration integration test | Migration per owner + compatibility |
-| API mismatch | Module API/component test | Contract/provider verification |
-| Event decode lỗi | Integration test | Schema registry + consumer test |
-| Network timeout | External adapter test | Timeout/failure injection từng hop |
-| Duplicate side effect | Idempotency test | Idempotency + outbox/inbox |
-| Rollback version | App/schema compatibility | Producer-consumer compatibility matrix |
+| Wrong module import | Architecture tests | API/contract + dependency policy |
+| Wrong DB schema | Migration integration tests | Per-owner migration + compatibility |
+| API mismatch | Module API/component tests | Contract/provider verification |
+| Event decoding error | Integration tests | Schema registry + consumer tests |
+| Network timeout | External adapter tests | Per-hop timeout/failure injection |
+| Duplicate side effect | Idempotency tests | Idempotency + outbox/inbox |
+| Version rollback | App/schema compatibility | Producer-consumer compatibility matrix |
 
-Microservices không thể chỉ có unit tests; modular monolith cũng không nên chỉ dựa vào một E2E test lớn. Chọn test theo boundary và failure mode.
+Microservices cannot rely solely on unit tests; modular monoliths should not rely solely on one massive E2E suite. Choose tests based on boundaries and failure modes.
 
-## 11. So sánh observability và incident response
+## 11. Comparing Observability and Incident Response
 
-Cả hai phương án cần logs, metrics, traces, dashboards và alert. Khác biệt nằm ở phạm vi correlation và ownership.
+Both options need logs, metrics, traces, dashboards, and alerts. The difference lies in correlation scope and ownership.
 
-Modular monolith:
-- Trace có thể hiển thị module/use case trong một process.
-- Metrics theo module cần naming/tag convention.
-- Một process và một artifact giúp xác định version đơn giản.
-- Incident có thể tập trung vào một runtime, nhưng lỗi module có thể ảnh hưởng toàn app.
-
-Microservices:
-- Trace phải đi qua gateway, Order, Catalog, Inventory, Payment và broker.
-- Cần correlation ID, trace context và event causation ID.
-- Dashboard theo service và journey.
-- Mỗi service cần owner/on-call.
-- Incident có thể cần nhiều team điều tra.
-- Log/trace volume và retention cost có thể tăng.
-
-Đừng ghi toàn bộ payload nhạy cảm để tiện debug. Cần structured logs, error code, correlation ID và data minimization. Observability là chi phí sở hữu của cả hai phương án, đặc biệt trong hệ phân tán.
-
-## 12. So sánh security và data governance
-
-Modular monolith:
-- Có thể dùng một application identity và authorization layer.
-- Module vẫn cần kiểm soát quyền truy cập dữ liệu và business action.
-- Một lỗ hổng trong process có thể có phạm vi lớn.
-- Secret/config tập trung dễ quản lý hơn nhưng cần phân quyền nội bộ.
+Modular Monolith:
+- Traces can show modules/use cases within a single process.
+- Per-module metrics require naming/tagging conventions.
+- One process and one artifact make version identification straightforward.
+- Incidents focus on one runtime, though a module bug can affect the whole app.
 
 Microservices:
-- Mỗi service cần service identity, authentication và authorization.
-- Tenant/user context phải truyền an toàn.
-- Network policy và secret/certificate lifecycle phức tạp hơn.
-- Data classification và retention phải theo từng store.
-- API/event payload có thể tạo thêm bản sao dữ liệu nhạy cảm.
-- Audit và access review trải trên nhiều owner.
+- Traces must span gateway, Order, Catalog, Inventory, Payment, and broker.
+- Require correlation IDs, trace context, and event causation IDs.
+- Dashboards per service and per journey.
+- Each service needs an owner/on-call rotation.
+- Incidents may require multi-team investigation.
+- Log/trace volume and retention costs can increase.
 
-Tách service có thể cải thiện security isolation nếu service identity và quyền được thiết kế đúng. Nếu mọi service dùng chung admin credential và có thể đọc mọi database, lợi ích isolation chỉ tồn tại trên sơ đồ.
+Never log full sensitive payloads just for debugging convenience. Use structured logs, error codes, correlation IDs, and data minimization. Observability is an ownership cost for both options, especially in distributed systems.
 
-## 13. So sánh chi phí phát triển và vận hành
+## 12. Comparing Security and Data Governance
 
-Các khoản chi phí phải tính cho cả hai:
-- Phân tích domain và thiết kế module/service boundary.
+Modular Monolith:
+- Can use a unified application identity and authorization layer.
+- Modules must still enforce data access and business action permissions.
+- A vulnerability inside the process can have a broad blast radius.
+- Centralized secrets/config are simpler to manage but still need internal separation of privileges.
+
+Microservices:
+- Each service requires service identity, authentication, and authorization.
+- Tenant/user context must be propagated securely.
+- Network policies and secret/certificate lifecycles are more complex.
+- Data classification and retention must be enforced per store.
+- API/event payloads can create additional copies of sensitive data.
+- Audits and access reviews span multiple owners.
+
+Splitting services can improve security isolation if service identities and permissions are designed properly. If all services share admin credentials and can read every database, isolation benefits exist only on paper.
+
+## 13. Comparing Development and Operational Costs
+
+Costs to account for in both options:
+- Domain analysis and module/service boundary design.
 - Build/test/CI/CD.
 - Runtime CPU/RAM/storage/network.
-- Database, cache, broker và backup.
-- Observability và alert.
-- Security, patching, secrets và audit.
-- QA, integration tests và test data.
-- On-call, incident response và runbook.
-- Migration, training và onboarding.
-- Coordination, API/event governance và release support.
+- Databases, caches, brokers, and backups.
+- Observability and alerting.
+- Security, patching, secrets, and audits.
+- QA, integration tests, and test data.
+- On-call, incident response, and runbooks.
+- Migration, training, and onboarding.
+- Coordination, API/event governance, and release support.
 
-Microservices thường có thêm:
-- Nhiều runtime baseline.
-- Nhiều deployable artifact.
-- Service discovery/gateway/network policy.
-- Data consistency, outbox, saga, reconciliation.
-- Distributed tracing và contract compatibility.
-- Nhiều database/store hoặc logical owner.
-- Nhiều on-call boundary.
+Microservices typically add:
+- More runtime baselines.
+- More deployable artifacts.
+- Service discovery/gateway/network policies.
+- Data consistency, outbox, sagas, reconciliation.
+- Distributed tracing and contract compatibility.
+- Multiple databases/stores or logical owners.
+- More on-call boundaries.
 
-Modular monolith thường có thêm áp lực:
-- Release train chung.
-- Regression scope rộng.
-- Scale toàn ứng dụng khi workload không đồng đều.
-- Ownership module có thể bị phá bởi shared code/database.
-- Một process failure ảnh hưởng nhiều capability.
+Modular monoliths typically add pressure from:
+- Shared release trains.
+- Broad regression scope.
+- Scaling the entire app when workloads are uneven.
+- Module ownership erosion via shared code/databases.
+- Single process failures affecting multiple capabilities.
 
-Không được coi chi phí modular monolith bằng 0 hoặc chi phí microservices luôn cao hơn một tỷ lệ cố định. Hãy dùng dữ liệu dự án và cùng phạm vi tính toán.
+Never assume modular monolith costs are zero or that microservices always cost a fixed percentage more. Use project data and calculate under the same scope.
 
-## 14. Ví dụ TCO ba năm với giả định minh họa
+## 14. Three-Year TCO Example With Illustrative Assumptions
 
-Giả sử so sánh hai phương án trong 36 tháng, đơn vị triệu đồng:
+Suppose we compare both options over 36 months, in million VND:
 
-| Khoản mục | Modular monolith | Microservices |
+| Line Item | Modular Monolith | Microservices |
 | --- | ---: | ---: |
-| Build/migration ban đầu | 1.500 | 3.200 |
-| Runtime/database/network mỗi tháng | 180 | 260 |
-| Platform/observability mỗi tháng | 35 | 85 |
-| Maintenance/on-call allocation mỗi tháng | 220 | 290 |
-| Testing/security/coordination mỗi tháng | 70 | 110 |
+| Initial build/migration | 1,500 | 3,200 |
+| Monthly runtime/database/network | 180 | 260 |
+| Monthly platform/observability | 35 | 85 |
+| Monthly maintenance/on-call allocation | 220 | 290 |
+| Monthly testing/security/coordination | 70 | 110 |
 
-Tính chi phí vận hành định kỳ:
+Calculate recurring operational cost:
 
 ~~~text
 Modular monthly = 180 + 35 + 220 + 70
-                = 505 triệu VND
+                = 505 million VND
 
 Microservices monthly = 260 + 85 + 290 + 110
-                      = 745 triệu VND
+                      = 745 million VND
 ~~~
 
-TCO ba năm, chưa chiết khấu và chưa tính incident/benefits:
+Three-year TCO, undiscounted and excluding incidents/benefits:
 
 ~~~text
-TCO_modular = 1.500 + 36 × 505
-            = 19.680 triệu VND
+TCO_modular = 1,500 + 36 × 505
+            = 19,680 million VND
 
-TCO_microservices = 3.200 + 36 × 745
-                  = 30.020 triệu VND
+TCO_microservices = 3,200 + 36 × 745
+                  = 30,020 million VND
 ~~~
 
-Chênh lệch giả định là 10.340 triệu đồng trong ba năm. Đây không phải kết luận microservices không đáng dùng. Phương án microservices cần tạo thêm giá trị kinh doanh hoặc giảm rủi ro tương ứng, ví dụ:
-- Catalog scale riêng giảm chi phí không phải nhân bản toàn bộ ứng dụng.
-- Team phát hành độc lập giúp tính năng quan trọng ra sớm.
-- Payment isolation cải thiện khả năng bảo vệ checkout khi provider gặp sự cố.
-- Giảm blast radius hoặc đáp ứng yêu cầu bảo mật/availability riêng.
+The illustrative difference is 10,340 million VND over three years. This does not mean microservices are not worth using. Microservices must generate commensurate business value or risk reduction, such as:
+- Independent Catalog scaling saves money by avoiding replicating the whole application.
+- Independent team releases ship critical features earlier.
+- Payment isolation better protects checkout during provider incidents.
+- Reduced blast radius or meeting distinct security/availability requirements.
 
-Các số chỉ là bài tập tính toán. Dự án thật cần tính chi phí nhân sự đầy đủ, chiết khấu, traffic growth, incident, chi phí cơ hội và độ bất định.
+These numbers are only an exercise calculation. Real projects must include full staffing costs, discounting, traffic growth, incident costs, opportunity costs, and uncertainty.
 
-## 15. Tính lợi ích kinh tế của autonomy
+## 15. Quantifying the Economic Benefit of Autonomy
 
-Giả sử mỗi tháng có 30 thay đổi nhỏ. Trong modular monolith, 40% thay đổi bị chờ release chung trung bình 4 ngày. Nếu microservices giúp giảm thời gian chờ xuống 1 ngày, số ngày elapsed time được rút ngắn là:
+Suppose there are 30 small changes per month. In a modular monolith, 40% wait on a shared release for an average of 4 days. If microservices cut waiting time to 1 day, elapsed time saved is:
 
 ~~~text
 Affected changes = 30 × 40% = 12
 Saved elapsed days = 12 × (4 - 1) = 36 change-days/month
 ~~~
 
-36 change-days không phải 36 ngày công tiết kiệm. Để quy đổi thành tiền, cần biết thay đổi sớm hơn tạo giá trị gì:
-- Giảm thời gian khách hàng chịu lỗi.
-- Đưa tính năng ra trước một mốc business.
-- Tăng conversion hoặc doanh thu có thể quy kết.
-- Giảm chi phí phối hợp/handoff thực tế.
-- Giảm incident do batch release lớn.
+36 change-days are not 36 engineering workdays saved. To convert this into financial value, identify what earlier delivery produces:
+- Reduced time customers experience defects.
+- Shipping features ahead of a business milestone.
+- Attributable conversion or revenue gains.
+- Reduced actual coordination/handoff effort.
+- Fewer incidents caused by large batch releases.
 
-Nếu không có bằng chứng về business value, ghi đây là lợi ích thời gian/flow, không cộng tùy tiện vào doanh thu.
+Without evidence of business value, record this as a time/flow benefit rather than arbitrarily adding it to revenue.
 
-### Lợi ích giảm blast radius
+### Blast Radius Reduction Benefit
 
-Có thể dùng số service/khách hàng/giao dịch bị ảnh hưởng mỗi incident, thời gian phát hiện và khôi phục. Nhưng không giả định microservices luôn giảm blast radius: shared broker/database hoặc retry storm có thể làm sự cố lan rộng hơn.
+You can measure the number of services/customers/transactions affected per incident, along with detection and recovery times. Yet do not assume microservices always shrink blast radius: shared brokers/databases or retry storms can spread failures wider.
 
-## 16. Ma trận trade-off cho cùng yêu cầu
+## 16. Trade-Off Matrix for the Same Requirement
 
-| Tiêu chí | Modular monolith | Microservices |
+| Criterion | Modular Monolith | Microservices |
 | --- | --- | --- |
-| Tốc độ triển khai ban đầu | Thường nhanh hơn | Tốn setup platform/contract hơn |
-| Build độc lập | Có thể theo module | Theo service |
-| Deploy độc lập | Hạn chế nếu cùng artifact | Có thể cao |
-| Transaction checkout | Dễ giữ trong DB boundary | Cần saga/state machine nếu phân tán |
-| Consistency | Có thể strong trong DB | Có thể eventual giữa service |
-| Latency nội bộ | Ít network hop | Có serialization/network |
-| Scaling Catalog | Có thể scale toàn app hoặc tách worker | Scale Catalog riêng |
-| Failure isolation | Process chung có blast radius rộng | Boundary riêng nhưng dependency vẫn lan lỗi |
-| Contract governance | Module API nội bộ | API/event contract liên nhóm |
-| Observability | Ít runtime unit hơn | Distributed trace và nhiều dashboard |
-| Security | Identity tập trung hơn | Service identity và policy phân tán |
-| On-call | Ít service owner boundary | Nhiều service/rotation hơn |
-| Testing | Dễ test transaction cục bộ | Nhiều compatibility/failure tests |
-| TCO ban đầu | Thường thấp hơn | Thường cao hơn |
-| Autonomy dài hạn | Phụ thuộc module/release discipline | Có thể cao nếu contract tốt |
+| Initial delivery speed | Usually faster | Higher platform/contract setup cost |
+| Independent builds | Possible per module | Per service |
+| Independent deploys | Limited if shared artifact | Can be high |
+| Checkout transactions | Easy to keep inside DB boundary | Needs saga/state machine if distributed |
+| Consistency | Can be strong inside DB | Often eventual across services |
+| Internal latency | Fewer network hops | Includes serialization/network |
+| Catalog scaling | Scale whole app or split worker | Scale Catalog separately |
+| Failure isolation | Shared process has wider blast radius | Separate boundaries, though dependencies still propagate failures |
+| Contract governance | Internal module APIs | Cross-team API/event contracts |
+| Observability | Fewer runtime units | Distributed traces and multiple dashboards |
+| Security | More centralized identity | Distributed service identities and policies |
+| On-call | Fewer service owner boundaries | More services/rotations |
+| Testing | Easy local transaction tests | More compatibility/failure tests |
+| Initial TCO | Usually lower | Usually higher |
+| Long-term autonomy | Depends on module/release discipline | Can be high with good contracts |
 
-Từ bảng không thể chấm một phương án thắng tuyệt đối. Cần gắn trọng số theo ưu tiên thực tế của tổ chức.
+No option wins outright from the table alone. Assign weights according to the organization's actual priorities.
 
-## 17. Quy trình đưa ra quyết định
+## 17. Decision-Making Process
 
-### Bước 1: Chốt yêu cầu và ràng buộc
+### Step 1: Lock Requirements and Constraints
 
-Ghi:
-- Use case và business invariant.
-- Traffic mix, peak và growth.
-- SLO, RTO/RPO và failure scenarios.
-- Security, privacy và data retention.
-- Nhóm, ownership và lịch release.
-- Hệ thống ngoài, quota và dependency.
+Document:
+- Use cases and business invariants.
+- Traffic mix, peaks, and growth.
+- SLOs, RTO/RPO, and failure scenarios.
+- Security, privacy, and data retention.
+- Teams, ownership, and release cadence.
+- External systems, quotas, and dependencies.
 
-### Bước 2: Thiết kế hai phương án
+### Step 2: Design Both Options
 
-Với mỗi phương án, vẽ:
+For each option, diagram:
 - Component/module/service boundaries.
 - Data ownership.
-- Request/event flow.
-- Transaction/workflow.
+- Request/event flows.
+- Transactions/workflows.
 - Build/deploy units.
 - Failure domains.
-- Observability và security.
+- Observability and security.
 
-Giữ cùng phạm vi chức năng và cùng SLO.
+Keep functional scope and SLOs identical.
 
-### Bước 3: Kiểm tra các use case khó
+### Step 3: Stress-Test Hard Use Cases
 
-Không chỉ vẽ happy path. Kiểm tra:
-- Payment timeout nhưng provider đã charge.
-- Inventory reservation thành công nhưng event bị mất.
-- Client gửi retry.
-- Catalog đổi giá sau khi order được tạo.
-- Notification provider down.
-- Database hoặc node hỏng.
-- Một service deploy version mới trong khi consumer còn cũ.
+Do not diagram only the happy path. Verify:
+- Payment times out after the provider already charged.
+- Inventory reservation succeeds but the event is lost.
+- Client sends retries.
+- Catalog changes price after order creation.
+- Notification provider goes down.
+- Database or node fails.
+- One service deploys a new version while consumers remain on old versions.
 
-### Bước 4: Ước lượng TCO và lợi ích
+### Step 4: Estimate TCO and Benefits
 
-Tính migration, runtime, platform, labor, testing, security, data, on-call và coordination. Tính lợi ích từ release wait, scaling, failure isolation và business outcome có bằng chứng.
+Account for migration, runtime, platform, labor, testing, security, data, on-call, and coordination. Quantify benefits from release waiting times, scaling, failure isolation, and evidenced business outcomes.
 
-### Bước 5: Sensitivity analysis
+### Step 5: Sensitivity Analysis
 
-Thay đổi các giả định:
-- Số nhóm và tần suất release.
-- Traffic Catalog so với checkout.
-- Số transaction cross-domain.
+Vary assumptions:
+- Number of teams and release frequency.
+- Catalog traffic relative to checkout.
+- Number of cross-domain transactions.
 - Cost per service runtime.
-- Mức độ trưởng thành của platform.
-- Số consumer và độ dài compatibility window.
-- Growth và chi phí sự cố.
+- Platform maturity level.
+- Number of consumers and compatibility window length.
+- Growth and incident costs.
 
-### Bước 6: Chọn phương án và ghi điều kiện xem xét lại
+### Step 6: Choose an Option and Record Revisit Triggers
 
-Quyết định cần nêu:
-- Lý do chọn.
-- Trade-off được chấp nhận.
-- Rủi ro còn lại.
-- Metric theo dõi.
-- Ngưỡng khiến kiến trúc cần được xem lại.
-- Lộ trình chuyển đổi nếu giả định thay đổi.
+The decision must state:
+- Rationale for selection.
+- Accepted trade-offs.
+- Residual risks.
+- Tracked metrics.
+- Thresholds that trigger revisiting the architecture.
+- Transition path if assumptions change.
 
-## 18. Scorecard hỗ trợ quyết định
+## 18. Decision Support Scorecard
 
-Có thể chấm mỗi phương án từ 1 đến 5 theo trọng số. Ví dụ trọng số minh họa:
+Each option can be scored from 1 to 5 with weights. Illustrative weights:
 
-| Tiêu chí | Trọng số |
+| Criterion | Weight |
 | --- | ---: |
-| Đáp ứng yêu cầu nghiệp vụ và invariant | 20% |
-| SLO, latency và reliability | 15% |
-| Khả năng thay đổi/release autonomy | 15% |
-| Scaling/capacity efficiency | 10% |
-| Data ownership và consistency | 10% |
-| Security và compliance | 10% |
-| TCO ba năm | 15% |
-| Năng lực team/platform | 5% |
+| Satisfying business requirements and invariants | 20% |
+| SLOs, latency, and reliability | 15% |
+| Modifiability / release autonomy | 15% |
+| Scaling / capacity efficiency | 10% |
+| Data ownership and consistency | 10% |
+| Security and compliance | 10% |
+| Three-year TCO | 15% |
+| Team/platform capability | 5% |
 
-Điểm tổng:
+Total score:
 
 ~~~text
 Weighted score = SUM(score_i × weight_i)
 ~~~
 
-Scorecard chỉ là công cụ thảo luận. Nếu modular monolith đạt điểm cao nhưng vi phạm một yêu cầu bắt buộc về security isolation, không thể dùng tổng điểm để bỏ qua ràng buộc đó. Hãy phân biệt:
-- **Hard constraints:** phải đáp ứng.
-- **Weighted preferences:** có thể trade-off.
-- **Unknowns:** cần benchmark/pilot trước khi kết luận.
+A scorecard is only a discussion aid. If a modular monolith scores higher overall but violates a mandatory security isolation requirement, you cannot use the total score to override that constraint. Distinguish:
+- **Hard constraints:** must be satisfied.
+- **Weighted preferences:** can be traded off.
+- **Unknowns:** require benchmarking/piloting before concluding.
 
-## 19. Ví dụ kết luận có điều kiện
+## 19. Example Conditional Conclusion
 
-Với giả định đã nêu, một modular monolith có thể là lựa chọn ban đầu hợp lý nếu:
-- Team còn nhỏ và có thể phối hợp release.
-- Domain Order/Inventory/Payment còn thay đổi thường xuyên.
-- Transaction và consistency là ưu tiên cao.
-- Chưa có platform/on-call maturity cho nhiều service.
-- Có thể tối ưu Catalog bằng cache, read replica hoặc worker riêng trước.
+Given the stated assumptions, a modular monolith may be a sensible initial choice if:
+- The team is still small and can coordinate releases.
+- Order/Inventory/Payment domains are still changing frequently.
+- Transactions and consistency are top priorities.
+- Platform/on-call maturity for multiple services is not yet established.
+- Catalog can first be optimized with caching, read replicas, or separate workers.
 
-Microservices có thể hợp lý nếu:
-- Catalog thực sự cần scaling riêng lớn và có data ownership rõ.
-- Payment cần security/availability boundary và team owner riêng.
-- Notification workload bất đồng bộ có nhu cầu vận hành riêng.
-- Các nhóm cần release độc lập thường xuyên và có số liệu chứng minh release coupling.
-- Tổ chức có contract testing, observability, CI/CD và SRE đủ năng lực.
+Microservices may be justified if:
+- Catalog truly requires large independent scaling and has clear data ownership.
+- Payment needs separate security/availability boundaries and a dedicated team owner.
+- Asynchronous Notification workloads have distinct operational needs.
+- Teams require frequent independent releases with data proving release coupling.
+- The organization has sufficient contract testing, observability, CI/CD, and SRE maturity.
 
-Một phương án thứ ba là **hybrid**: giữ Order/Checkout/Inventory trong modular monolith ban đầu, tách Catalog hoặc Notification khi có bằng chứng, sau đó đánh giá Payment theo nhu cầu compliance/provider isolation. Hybrid không phải yêu cầu bắt buộc của bài, nhưng là một phương án nên cân nhắc nếu hai lựa chọn cực đoan đều có trade-off lớn.
+A third option is **hybrid**: keep Order/Checkout/Inventory in a modular monolith initially, extract Catalog or Notification once evidenced, and later evaluate Payment for compliance/provider isolation needs. Hybrid is not mandatory for the exercise, but it is worth considering when both extremes carry heavy trade-offs.
 
-## 20. Cách viết Architecture Decision Record (ADR)
+## 20. Writing an Architecture Decision Record (ADR)
 
-Một ADR tốt nên ghi:
+A good ADR should record:
 
 ~~~text
 Title:
@@ -776,122 +776,122 @@ Revisit triggers:
   Measurable conditions that would change the decision.
 ~~~
 
-Ví dụ trigger xem xét tách Catalog:
-- Tỷ lệ thời gian release Catalog bị chặn bởi release chung vượt ngưỡng đã thống nhất trong nhiều chu kỳ.
-- Chi phí scale toàn ứng dụng cao hơn đáng kể so với phương án Catalog riêng.
-- Catalog có team owner và data boundary đủ rõ.
-- Contract với consumer ổn định, có tests và migration plan.
-- Platform có khả năng vận hành service mới.
+Example triggers to consider extracting Catalog:
+- Share of Catalog releases blocked by shared releases exceeds an agreed threshold over multiple cycles.
+- Cost of scaling the entire application significantly exceeds running Catalog separately.
+- Catalog has a sufficiently clear team owner and data boundary.
+- Consumer contracts are stable with tests and a migration plan.
+- The platform can operate the new service.
 
-Không dùng một con số ngưỡng tùy ý cho mọi dự án. Chốt ngưỡng sau khi đo baseline và phân tích chi phí.
+Do not apply an arbitrary threshold number across all projects. Set thresholds after measuring baselines and analyzing costs.
 
-## 21. Kế hoạch kiểm chứng bằng prototype/pilot
+## 21. Verification Plan via Prototype/Pilot
 
-Khi chưa đủ dữ liệu, xây một prototype nhỏ cho cùng use case hoặc một capability có ranh giới rõ:
-1. Tạo một vertical slice trong modular monolith.
-2. Đo build/test time, latency, resource baseline và effort.
-3. Tạo một service boundary tương đương cho capability đó.
-4. Chạy cùng workload và cùng data shape.
-5. Đo network latency, failure handling, scaling và observability overhead.
-6. Ước lượng effort contract, deployment và on-call.
-7. So sánh kết quả, ghi sai lệch giữa prototype và production.
-8. Quyết định có tiếp tục tách hay giữ module.
+When data is insufficient, build a small prototype for the same use case or a well-bounded capability:
+1. Build a vertical slice inside the modular monolith.
+2. Measure build/test times, latency, resource baseline, and effort.
+3. Create an equivalent service boundary for that capability.
+4. Run the same workload and data shape.
+5. Measure network latency, failure handling, scaling, and observability overhead.
+6. Estimate contract, deployment, and on-call effort.
+7. Compare results and document gaps between prototype and production.
+8. Decide whether to proceed with extraction or keep as a module.
 
-Prototype phải đủ đại diện. Một benchmark chỉ gọi endpoint rỗng không chứng minh khả năng xử lý checkout có payment, DB và retry.
+The prototype must be representative. A benchmark calling an empty endpoint does not prove checkout handling with payments, DBs, and retries.
 
-### Success criteria
+### Success Criteria
 
-- Cả hai phương án đáp ứng cùng business tests.
-- Đạt SLO dưới cùng workload.
-- Có chi phí runtime và platform được ghi.
-- Có failure test cho payment timeout/duplicate.
-- Có đo build/test/deploy effort.
-- Có mô hình on-call và incident ownership.
-- Có TCO theo cùng horizon.
-- Có kết luận và điều kiện xem xét lại.
+- Both options pass the same business tests.
+- Meet SLOs under the same workload.
+- Runtime and platform costs are recorded.
+- Failure tests cover payment timeouts/duplicates.
+- Build/test/deploy effort is measured.
+- On-call and incident ownership models are defined.
+- TCO is calculated over the same horizon.
+- Conclusion and revisit triggers are documented.
 
-## 22. Các lỗi lập luận thường gặp
+## 22. Common Reasoning Errors
 
-**So sánh hai phạm vi khác nhau:** microservices được đánh giá với cache/scale tốt hơn nhưng monolith không có cache hoặc index tương đương. Phải giữ cùng yêu cầu và điều kiện.
+**Comparing different scopes:** evaluating microservices with caching/better scaling while the monolith lacks equivalent caching or indexing. Keep requirements and conditions identical.
 
-**Cho rằng modular monolith đồng nghĩa code rối:** module boundary có thể được kiểm tra bằng architecture tests và có ownership rõ.
+**Assuming a modular monolith means spaghetti code:** module boundaries can be enforced with architecture tests and clear ownership.
 
-**Cho rằng microservices luôn deploy độc lập:** breaking contract, shared DB hoặc coordinated migration có thể buộc release đồng bộ.
+**Assuming microservices always deploy independently:** breaking contracts, shared DBs, or coordinated migrations can force synchronized releases.
 
-**Bỏ qua distributed transaction:** tách Order/Inventory/Payment nhưng không thiết kế reservation, saga, idempotency và reconciliation.
+**Ignoring distributed transactions:** splitting Order/Inventory/Payment without designing reservations, sagas, idempotency, and reconciliation.
 
-**Chỉ tính cloud bill:** quên labor, on-call, testing, security, incident và coordination.
+**Counting only the cloud bill:** omitting labor, on-call, testing, security, incidents, and coordination.
 
-**Coi mọi service cần database vật lý riêng:** logical ownership có thể được triển khai trên cluster dùng chung nếu đáp ứng isolation và capacity.
+**Assuming every service needs a separate physical database:** logical ownership can run on a shared cluster if isolation and capacity requirements are met.
 
-**Dùng số lượng service làm thước đo thành công:** số deployable unit tăng nhưng lead time/SLO/TCO có thể xấu đi.
+**Using service count as a success metric:** deployable units increase while lead time/SLO/TCO may worsen.
 
-**Lấy deployment frequency làm lợi ích duy nhất:** deploy nhiều hơn không có ý nghĩa nếu lỗi tăng hoặc business outcome không đổi.
+**Treating deployment frequency as the sole benefit:** deploying more often means little if defects rise or business outcomes do not improve.
 
-**Bỏ qua platform maturity:** microservices cần pipeline, observability, security, catalog, runbook và on-call.
+**Ignoring platform maturity:** microservices require pipelines, observability, security, catalogs, runbooks, and on-call.
 
-**Không tính migration/dual-run:** chi phí chuyển đổi và giai đoạn vận hành song song có thể chiếm phần lớn business case.
+**Omitting migration/dual-run costs:** transition and parallel-run phases can dominate the business case.
 
-**Không ghi điều kiện đổi quyết định:** kiến trúc trở thành niềm tin cố định thay vì giả thuyết có thể kiểm chứng.
+**Omitting decision-reversal conditions:** turning architecture into fixed dogma rather than a testable hypothesis.
 
-## 23. Checklist hoàn thành bài so sánh
+## 23. Comparison Completion Checklist
 
-- [ ] Cả hai phương án giải quyết cùng yêu cầu nghiệp vụ.
-- [ ] Cùng traffic, SLO, security và retention assumptions.
-- [ ] Có sơ đồ component/module/service và luồng request/event.
-- [ ] Có data ownership và transaction boundary.
-- [ ] Có xử lý idempotency, timeout, retry và duplicate.
-- [ ] Có mô tả consistency và trạng thái trung gian.
-- [ ] Có so sánh latency/network hops và failure modes.
-- [ ] Có scaling/capacity analysis với dependency bottleneck.
-- [ ] Có build, test, deployment và release coordination.
-- [ ] Có observability, on-call, backup và recovery.
-- [ ] Có TCO với cùng horizon và giả định.
-- [ ] Có lợi ích autonomy/scale/failure isolation được đo.
-- [ ] Có sensitivity analysis.
-- [ ] Có hard constraints và weighted preferences.
-- [ ] Có lựa chọn cuối cùng, trade-off và risk register.
-- [ ] Có trigger xem xét lại và kế hoạch pilot nếu còn uncertainty.
+- [ ] Both options solve the exact same business requirements.
+- [ ] Same traffic, SLO, security, and retention assumptions.
+- [ ] Diagrams of components/modules/services and request/event flows.
+- [ ] Data ownership and transaction boundaries defined.
+- [ ] Idempotency, timeout, retry, and duplicate handling addressed.
+- [ ] Consistency and intermediate states described.
+- [ ] Latency/network hops and failure modes compared.
+- [ ] Scaling/capacity analysis including dependency bottlenecks.
+- [ ] Build, test, deployment, and release coordination addressed.
+- [ ] Observability, on-call, backup, and recovery covered.
+- [ ] TCO over the same horizon and assumptions.
+- [ ] Autonomy/scale/failure isolation benefits measured.
+- [ ] Sensitivity analysis included.
+- [ ] Hard constraints and weighted preferences distinguished.
+- [ ] Final choice, trade-offs, and risk register documented.
+- [ ] Revisit triggers and pilot plan included if uncertainty remains.
 
-## 24. Bài tập thực hành
+## 24. Practical Exercise
 
-Một nhóm cần xây dựng cùng chức năng checkout cho nền tảng bán lẻ với các yêu cầu ở phần 1. Hãy nộp một báo cáo thiết kế gồm:
+A team needs to build the checkout capability for a retail platform with the requirements from Section 1. Submit a design report containing:
 
-1. Sơ đồ modular monolith với các module và public interfaces.
-2. Sơ đồ microservices với service boundaries, databases và broker.
-3. Sequence diagram cho checkout success, payment failure và payment timeout/unknown.
-4. Data model và transaction boundaries của mỗi phương án.
-5. API/event contract tối thiểu giữa các boundary.
-6. Cách bảo vệ idempotency và tránh double charge.
-7. Cách giữ reservation và giải phóng khi workflow thất bại.
-8. Test strategy: unit, architecture, contract, integration, E2E và failure tests.
-9. Capacity estimate cho 1.000 product reads/s và 80 checkout/s.
-10. TCO ba năm với giả định được công bố.
-11. Bảng trade-off về autonomy, consistency, latency, scaling, security và operations.
-12. Quyết định cuối cùng, lý do, rủi ro chấp nhận và điều kiện xem xét lại.
+1. Modular monolith diagram showing modules and public interfaces.
+2. Microservices diagram showing service boundaries, databases, and broker.
+3. Sequence diagrams for checkout success, payment failure, and payment timeout/unknown.
+4. Data models and transaction boundaries for each option.
+5. Minimal API/event contracts across boundaries.
+6. Approach to protecting idempotency and preventing double charges.
+7. Approach to holding reservations and releasing them on workflow failure.
+8. Test strategy: unit, architecture, contract, integration, E2E, and failure tests.
+9. Capacity estimates for 1,000 product reads/s and 80 checkouts/s.
+10. Three-year TCO with stated assumptions.
+11. Trade-off table covering autonomy, consistency, latency, scaling, security, and operations.
+12. Final decision, rationale, accepted risks, and revisit triggers.
 
-Báo cáo phải trả lời rõ:
-- Hai phương án khác nhau ở đâu nhưng vẫn đáp ứng cùng yêu cầu?
-- Phần nào của microservices tạo giá trị thật?
-- Phần nào chỉ chuyển chi phí từ code sang vận hành/phối hợp?
-- Nếu chọn modular monolith hôm nay, dữ liệu và module boundary nào giúp tách sau này?
-- Nếu chọn microservices hôm nay, team/platform nào chịu trách nhiệm và làm sao bảo đảm release compatibility?
+The report must clearly answer:
+- Where do the two options differ while still meeting the same requirements?
+- Which parts of microservices create real value?
+- Which parts merely shift cost from code to operations/coordination?
+- If choosing a modular monolith today, which data and module boundaries enable splitting later?
+- If choosing microservices today, which teams/platforms hold responsibility and how is release compatibility ensured?
 
-### Tiêu chí tự đánh giá bài tập
+### Exercise Self-Assessment Criteria
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required Evidence |
 | --- | --- |
-| Yêu cầu tương đương | Traceability từ từng requirement tới thiết kế |
-| Boundary rõ | Owner, interface và data ownership |
-| Business correctness | Sequence/state diagrams và invariant |
-| Distributed failure | Timeout, retry, duplicate, compensation |
-| SLO/capacity | Workload, benchmark assumptions và bottleneck |
-| TCO | Cost model, horizon và sensitivity |
-| Team autonomy | Release dependency và ownership model |
-| Quyết định | ADR có trade-off và revisit trigger |
+| Equivalent requirements | Traceability from every requirement to the design |
+| Clear boundaries | Owners, interfaces, and data ownership |
+| Business correctness | Sequence/state diagrams and invariants |
+| Distributed failures | Timeouts, retries, duplicates, compensation |
+| SLO/capacity | Workload, benchmark assumptions, and bottlenecks |
+| TCO | Cost model, horizon, and sensitivity |
+| Team autonomy | Release dependencies and ownership model |
+| Decision | ADR with trade-offs and revisit triggers |
 
-## Kết luận
+## Conclusion
 
-So sánh modular monolith với microservices chỉ có ý nghĩa khi hai phương án giải quyết cùng một yêu cầu, cùng SLO và cùng ràng buộc. Modular monolith thường đơn giản hơn về transaction, network và vận hành; microservices có thể tạo lợi ích về deployment autonomy, scaling và failure/data ownership khi các boundary thực sự độc lập. Cả hai đều cần modularity, test, observability, security và trách nhiệm production rõ ràng.
+Comparing a modular monolith against microservices is meaningful only when both options solve the exact same requirements, SLOs, and constraints. A modular monolith is generally simpler in transactions, networking, and operations; microservices can deliver benefits in deployment autonomy, scaling, and failure/data ownership when boundaries are genuinely independent. Both require modularity, testing, observability, security, and clear production accountability.
 
-Quyết định tốt không dựa trên xu hướng hay số lượng service. Nó dựa trên business invariant, tải, ranh giới domain, năng lực nhóm, TCO và bằng chứng thử nghiệm. Khi chưa đủ dữ liệu, hãy chọn phương án ít rủi ro hơn, giữ module boundary sạch và ghi rõ điều kiện khiến kiến trúc cần tiến hóa.
+Good decisions are not based on trends or service counts. They rest on business invariants, load, domain boundaries, team capability, TCO, and experimental evidence. When data is insufficient, choose the lower-risk option, keep module boundaries clean, and record the exact conditions under which the architecture should evolve.

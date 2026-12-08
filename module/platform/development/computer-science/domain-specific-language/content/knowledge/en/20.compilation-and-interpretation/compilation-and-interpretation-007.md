@@ -1,10 +1,10 @@
-# Runtime độc lập
+# Standalone Runtime
 
-Trong quá trình xây dựng một **Domain-Specific Language (DSL)**, compiler hoặc interpreter thường được phát triển cùng một môi trường công cụ: parser, validator, thư viện phát triển, debugger và lệnh chạy thử. Khi đưa chương trình DSL tới người dùng hoặc hệ thống triển khai, không phải lúc nào cũng muốn cài đặt toàn bộ môi trường phát triển đó. Một giải pháp là cung cấp **runtime độc lập (standalone runtime)**: thành phần có thể tiếp nhận chương trình hoặc artifact đã được chuẩn bị, thực thi nó và cung cấp những dịch vụ cần thiết mà không phụ thuộc vào compiler hay IDE trong lúc chạy.
+When building a **Domain-Specific Language (DSL)**, the compiler or interpreter is typically developed alongside a full tooling environment: parser, validator, development libraries, debugger, and test runner. When delivering a DSL program to users or deployment systems, you do not always want to install that entire development environment. One solution is to provide a **standalone runtime**: a component that can accept a prepared program or artifact, execute it, and provide the necessary services without depending on the compiler or IDE at runtime.
 
-Runtime độc lập thường được đóng gói như một thư viện, executable, dịch vụ hoặc image triển khai. Nó có thể chạy source DSL bằng interpreter, chạy bytecode trên virtual machine, hoặc hỗ trợ mã đã được biên dịch trước. Điểm quan trọng là runtime có hợp đồng và các thành phần cần thiết để thực thi chương trình ở môi trường đích.
+A standalone runtime is typically packaged as a library, executable, service, or deployment image. It can run DSL source via an interpreter, execute bytecode on a virtual machine, or support ahead-of-time compiled code. The key point is that the runtime has the contract and components needed to execute programs in the target environment.
 
-Ví dụ, một nhóm phát triển có thể dùng compiler và IDE để xây dựng quy tắc tính giá:
+For example, a development team can use a compiler and IDE to author pricing rules:
 
 ~~~text
 rule "bulk-discount" {
@@ -13,45 +13,45 @@ rule "bulk-discount" {
 }
 ~~~
 
-Sau khi kiểm tra và biên dịch, nhóm triển khai một artifact chứa rule đã biên dịch cùng runtime cần thiết. Dịch vụ xử lý đơn hàng chỉ nạp artifact và gọi runtime để đánh giá rule. Máy chủ chạy ứng dụng không cần cài parser, grammar generator hay toàn bộ bộ công cụ phát triển DSL.
+After checking and compiling, the team deploys an artifact containing the compiled rule along with the required runtime. The order-processing service simply loads the artifact and calls the runtime to evaluate the rule. The application server does not need to install a parser, grammar generator, or the full DSL development toolkit.
 
-## 1. Runtime độc lập là gì?
+## 1. What Is a Standalone Runtime?
 
-**Runtime** là môi trường chịu trách nhiệm cung cấp những dịch vụ cần thiết để chương trình hoạt động. Tùy DSL, runtime có thể:
+A **runtime** is the environment responsible for providing the services necessary for a program to operate. Depending on the DSL, the runtime can:
 
-- Nạp và diễn giải source hoặc artifact đã biên dịch.
-- Quản lý giá trị, kiểu dữ liệu và bộ nhớ.
-- Thực hiện phép toán và lời gọi hàm tích hợp.
-- Quản lý trạng thái, biến, scope và module.
-- Cung cấp I/O, thời gian, mạng hoặc truy cập tài nguyên theo chính sách.
-- Lập lịch tác vụ, xử lý bất đồng bộ và đồng thời.
-- Báo lỗi runtime, ghi log và phát telemetry.
-- Kiểm soát quyền và giới hạn tài nguyên.
+- Load and interpret source or compiled artifacts.
+- Manage values, data types, and memory.
+- Execute operations and built-in function calls.
+- Manage state, variables, scopes, and modules.
+- Provide I/O, time, network, or resource access according to policy.
+- Schedule tasks, handle asynchronous execution, and manage concurrency.
+- Report runtime errors, write logs, and emit telemetry.
+- Enforce permissions and resource limits.
 
-Runtime độc lập là runtime có thể được triển khai và sử dụng như một đơn vị thực thi riêng, với các phụ thuộc cần thiết được xác định và cung cấp rõ ràng. Người vận hành không cần dùng trực tiếp công cụ xây dựng ngôn ngữ để chạy chương trình đã được chuẩn bị.
+A standalone runtime is a runtime that can be deployed and used as an independent execution unit, with required dependencies explicitly specified and supplied. Operators do not need to invoke language-building tools directly to run prepared programs.
 
-Từ “độc lập” ở đây cần được hiểu theo ranh giới kiến trúc. Runtime vẫn cần một nền tảng thực thi như hệ điều hành, CPU, môi trường ngôn ngữ chủ hoặc dịch vụ bên ngoài. Một runtime chạy trên JVM vẫn cần Java runtime; một runtime đóng gói trong container vẫn dùng kernel của host. Mục tiêu là độc lập với toolchain phát triển DSL và các thành phần không cần thiết trong lúc chạy, đồng thời kiểm soát rõ những phụ thuộc thực sự cần thiết.
+The term "standalone" here should be understood in terms of architectural boundaries. The runtime still requires an underlying execution platform such as an operating system, CPU, host-language environment, or external services. A runtime running on the JVM still needs a Java runtime; a runtime packaged in a container still uses the host kernel. The goal is independence from the DSL development toolchain and components unnecessary at runtime, while explicitly controlling genuinely required dependencies.
 
-### 1.1. Runtime độc lập không đồng nghĩa với không có phụ thuộc
+### 1.1. A Standalone Runtime Does Not Mean Zero Dependencies
 
-Một gói runtime có thể tự chứa interpreter, thư viện chuẩn và metadata của DSL, nhưng vẫn cần:
+A runtime bundle can be self-contained with its interpreter, standard library, and DSL metadata, yet still require:
 
-- Hệ điều hành và kiến trúc CPU được hỗ trợ.
-- Một runtime nền như JVM, .NET hoặc native system libraries.
-- Cấu hình, secret hoặc dữ liệu đầu vào do môi trường cung cấp.
-- Database, message broker hoặc API bên ngoài nếu chương trình sử dụng.
+- A supported operating system and CPU architecture.
+- A host runtime such as the JVM, .NET, or native system libraries.
+- Configuration, secrets, or input data supplied by the environment.
+- External databases, message brokers, or APIs if used by the program.
 
-Do đó, khi nói runtime độc lập, cần chỉ rõ nó độc lập với thành phần nào: compiler, IDE, server phát triển, thư viện build-time hay một dịch vụ cụ thể.
+Therefore, when speaking of a standalone runtime, specify clearly what it is independent from: the compiler, IDE, development server, build-time libraries, or a specific service.
 
-## 2. Phân biệt compiler, interpreter và runtime
+## 2. Distinguishing Compiler, Interpreter, and Runtime
 
-Ba khái niệm này liên quan nhưng có vai trò khác nhau:
+These three concepts are related but serve different roles:
 
-- **Compiler** phân tích source, kiểm tra ngữ nghĩa và chuyển chương trình sang một dạng khác như bytecode, IR, mã nguồn đích hoặc mã máy.
-- **Interpreter** đọc cấu trúc chương trình hoặc artifact và trực tiếp thực hiện các thao tác theo ngữ nghĩa của DSL.
-- **Runtime** cung cấp môi trường và dịch vụ cần thiết trong lúc thực thi. Interpreter có thể là một thành phần của runtime; mã native được biên dịch trước cũng có thể cần runtime library.
+- **Compiler:** analyzes source, checks semantics, and translates the program into another form such as bytecode, IR, target source code, or machine code.
+- **Interpreter:** reads program structure or artifacts and directly performs operations according to DSL semantics.
+- **Runtime:** provides the environment and services required during execution. An interpreter can be a component of the runtime; ahead-of-time compiled native code may also require a runtime library.
 
-Ví dụ:
+For example:
 
 ~~~mermaid
 flowchart LR
@@ -61,7 +61,7 @@ flowchart LR
     D --> E[Execution]
 ~~~
 
-Một kiến trúc interpreter có thể là:
+An interpreter architecture can be:
 
 ~~~mermaid
 flowchart LR
@@ -71,61 +71,61 @@ flowchart LR
     D --> E[Host services]
 ~~~
 
-Trong kiến trúc thứ nhất, compiler chạy ở giai đoạn build hoặc triển khai artifact; runtime chỉ cần nạp dạng trung gian. Trong kiến trúc thứ hai, runtime phải có parser hoặc evaluator đủ để xử lý source khi chạy.
+In the first architecture, the compiler runs at build time or artifact deployment; the runtime only needs to load the intermediate form. In the second architecture, the runtime must include a parser or evaluator capable of processing source at runtime.
 
-Không nên đồng nhất “đã biên dịch” với “không cần runtime”. Một chương trình native có thể vẫn gọi runtime library để quản lý string, exception, garbage collection, async hoặc các kiểu dữ liệu đặc thù.
+Do not equate "compiled" with "no runtime needed." A native program may still call a runtime library to manage strings, exceptions, garbage collection, async execution, or domain-specific data types.
 
-## 3. Vì sao cần runtime độc lập?
+## 3. Why Is a Standalone Runtime Needed?
 
-### 3.1. Triển khai mà không cài toolchain phát triển
+### 3.1. Deploying Without Installing the Development Toolchain
 
-Máy chủ production thường chỉ cần chạy artifact. Cài compiler, IDE hoặc công cụ tạo grammar lên đó có thể làm tăng kích thước, bề mặt tấn công và chi phí bảo trì.
+Production servers typically only need to run artifacts. Installing a compiler, IDE, or grammar generator on them increases footprint, attack surface, and maintenance cost.
 
-### 3.2. Tách build-time và run-time
+### 3.2. Decoupling Build-Time and Run-Time
 
-Compiler có thể thay đổi thường xuyên trong quá trình phát triển. Runtime production có thể được phát hành theo lịch riêng, với API và định dạng artifact có phiên bản rõ ràng.
+The compiler may change frequently during development. The production runtime can be released on its own schedule, with explicitly versioned APIs and artifact formats.
 
-### 3.3. Nhúng DSL vào ứng dụng khác
+### 3.3. Embedding a DSL into Other Applications
 
-Một ứng dụng thương mại có thể cho phép người dùng viết rule hoặc biểu thức. Runtime độc lập có thể được nhúng như thư viện để ứng dụng chủ nạp và thực thi những rule đó.
+A commercial application may allow users to write rules or expressions. A standalone runtime can be embedded as a library so the host application can load and execute those rules.
 
-### 3.4. Triển khai nhiều môi trường
+### 3.4. Multi-Environment Deployment
 
-Cùng một artifact có thể chạy trong máy chủ, container, worker, ứng dụng desktop hoặc môi trường edge nếu runtime có bản build phù hợp và hợp đồng nền tảng tương thích.
+The same artifact can run on servers, containers, workers, desktop apps, or edge environments if the runtime has matching builds and a compatible platform contract.
 
-### 3.5. Quản lý phiên bản và bảo mật
+### 3.5. Version and Security Management
 
-Runtime production có thể chỉ chứa các capability được cho phép, thay vì toàn bộ công cụ phát triển. Điều này giúp giới hạn quyền, kiểm soát thư viện và cập nhật thành phần chạy độc lập.
+A production runtime can include only permitted capabilities rather than the full development toolkit. This helps restrict permissions, control libraries, and update the execution component independently.
 
-### 3.6. Tái sử dụng cùng ngữ nghĩa
+### 3.6. Reusing Consistent Semantics
 
-Một runtime được dùng bởi nhiều ứng dụng chủ có thể bảo đảm các chương trình DSL được diễn giải theo cùng một quy tắc, miễn là các ứng dụng dùng phiên bản runtime tương thích.
+A runtime shared across multiple host applications ensures DSL programs are interpreted by identical rules, provided the applications use compatible runtime versions.
 
-## 4. Ranh giới giữa build-time và run-time
+## 4. Boundary Between Build-Time and Run-Time
 
-Thiết kế runtime độc lập bắt đầu bằng việc xác định công việc nào diễn ra khi xây dựng artifact và công việc nào phải xảy ra khi chạy.
+Designing a standalone runtime starts by deciding which work happens when building an artifact and which work must happen at runtime.
 
-| Công việc | Build-time | Run-time |
+| Task | Build-time | Run-time |
 |---|---|---|
-| Parse source | Thường có | Chỉ cần nếu runtime nhận source |
-| Kiểm tra grammar | Có | Có thể bỏ qua với artifact tin cậy đã xác thực |
-| Name resolution | Có thể làm trước | Có thể còn resolve symbol động |
-| Type checking | Thường làm trước | Có thể cần runtime checks cho dữ liệu động |
-| Sinh bytecode/IR | Có với compiler | Nạp và thực thi |
-| Đánh giá biểu thức | Có thể tính hằng | Tính với dữ liệu thực tế |
-| Kết nối database | Thường không | Khi chương trình yêu cầu |
-| Quản lý quyền | Đóng gói capability policy | Enforcement khi thực thi |
-| Log và telemetry | Ghi metadata build | Ghi hoạt động thực tế |
+| Parse source | Usually yes | Needed only if runtime accepts source |
+| Grammar checking | Yes | Can be skipped for trusted validated artifacts |
+| Name resolution | Can be done beforehand | May still resolve dynamic symbols |
+| Type checking | Usually done beforehand | May need runtime checks for dynamic data |
+| Bytecode/IR generation | Yes with a compiler | Load and execute |
+| Expression evaluation | Can fold constants | Evaluates against actual data |
+| Database connections | Usually no | When required by the program |
+| Permission management | Packages capability policy | Enforced during execution |
+| Logs and telemetry | Records build metadata | Records runtime activity |
 
-Một mục tiêu phổ biến là chuyển càng nhiều kiểm tra tĩnh sang build-time càng tốt. Artifact sau đó chứa đủ thông tin để runtime không phải lặp lại các bước đó. Tuy nhiên, runtime vẫn phải xác thực artifact, kiểm tra đầu vào động và thực thi chính sách bảo mật.
+A common goal is shifting as many static checks to build time as possible. The artifact then carries enough information so the runtime does not repeat those steps. Still, the runtime must validate artifacts, check dynamic inputs, and enforce security policies.
 
-Ví dụ, compiler có thể xác nhận một rule gọi đúng hàm có trong thư viện chuẩn. Runtime vẫn cần kiểm tra quyền truy cập database của lần chạy cụ thể vì quyền đó phụ thuộc môi trường.
+For example, the compiler can verify that a rule calls a valid function in the standard library. The runtime still needs to check database access permissions for a specific run because permissions depend on the environment.
 
-## 5. Những mô hình runtime độc lập thường gặp
+## 5. Common Standalone Runtime Models
 
-### 5.1. Interpreter độc lập
+### 5.1. Standalone Interpreter
 
-Gói triển khai chứa interpreter, parser hoặc AST loader, thư viện chuẩn và chương trình DSL:
+The deployment bundle contains the interpreter, parser or AST loader, standard library, and DSL programs:
 
 ~~~text
 deployment/
@@ -136,13 +136,13 @@ deployment/
     └── pricing.dsl
 ~~~
 
-Runtime đọc source hoặc AST, kiểm tra các điều kiện cần thiết rồi diễn giải chương trình. Mô hình này thuận tiện khi source cần được nạp hoặc thay đổi thường xuyên.
+The runtime reads source or AST, checks required conditions, and interprets the program. This model is convenient when source must be loaded or updated frequently.
 
-Đổi lại, runtime cần mang theo parser hoặc evaluator, có thể tốn thời gian khởi động và phải xử lý source chưa tin cậy nếu người dùng được phép tải file lên.
+In return, the runtime must carry a parser or evaluator, may incur startup overhead, and must treat source as untrusted input if users can upload files.
 
-### 5.2. Bytecode virtual machine
+### 5.2. Bytecode Virtual Machine
 
-Compiler chuyển DSL thành bytecode. Gói runtime chứa virtual machine, thư viện chuẩn và artifact:
+The compiler translates DSL to bytecode. The runtime bundle contains the virtual machine, standard library, and artifacts:
 
 ~~~text
 deployment/
@@ -152,13 +152,13 @@ deployment/
 └── program.bytecode
 ~~~
 
-VM đọc instruction và thực hiện chúng. Bytecode có thể nhỏ hơn source sau khi bỏ comment, trivia và thông tin chỉ dùng cho editor. Nó cũng có thể giúp chuẩn hóa cách thực thi giữa các nền tảng.
+The VM reads instructions and executes them. Bytecode can be smaller than source after stripping comments, trivia, and editor-only info. It also helps standardize execution across platforms.
 
-VM phải quản lý instruction set, stack hoặc register, kiểu giá trị, exception, module và phiên bản bytecode. Nếu compiler sinh bytecode mới mà runtime cũ không hiểu, artifact không thể chạy hoặc có thể bị diễn giải sai.
+The VM must manage the instruction set, stack or registers, value types, exceptions, modules, and bytecode versions. If a newer compiler emits bytecode an older runtime does not understand, the artifact cannot run or may be misinterpreted.
 
-### 5.3. Runtime cho mã đã biên dịch trước
+### 5.3. Runtime for Precompiled Code
 
-Compiler có thể sinh mã nguồn của ngôn ngữ chủ hoặc mã native. Artifact vẫn có thể phụ thuộc vào runtime library:
+The compiler can emit host-language source code or native code. Artifacts may still depend on a runtime library:
 
 ~~~text
 DSL source
@@ -168,11 +168,11 @@ DSL source
     -> executable + required runtime libraries
 ~~~
 
-Runtime library có thể cung cấp kiểu DSL, xử lý lỗi, scheduler, serialization hoặc API host. Cách này phù hợp khi cần hiệu năng cao hoặc muốn tích hợp với hệ sinh thái nền tảng.
+The runtime library can provide DSL types, error handling, schedulers, serialization, or host APIs. This suits scenarios needing high performance or tight integration with a platform ecosystem.
 
-### 5.4. Runtime nhúng (embedded runtime)
+### 5.4. Embedded Runtime
 
-Runtime được đóng gói thành thư viện để ứng dụng chủ khởi tạo và gọi qua API:
+The runtime is packaged as a library for the host application to initialize and call via APIs:
 
 ~~~text
 Host application
@@ -185,17 +185,17 @@ Host application
     +-- dispose runtime
 ~~~
 
-Ứng dụng chủ kiểm soát vòng đời, cấu hình, quyền và cách trao đổi dữ liệu. Runtime cần định nghĩa rõ API, ownership của object, xử lý exception và thread-safety.
+The host application controls lifecycle, configuration, permissions, and data exchange. The runtime must clearly define APIs, object ownership, exception handling, and thread safety.
 
-### 5.5. Runtime như một dịch vụ riêng
+### 5.5. Runtime as a Separate Service
 
-Một dịch vụ runtime có thể chạy độc lập qua HTTP, gRPC hoặc message queue. Ứng dụng khác gửi artifact hoặc yêu cầu đánh giá, nhận kết quả và diagnostics.
+A runtime service can run independently over HTTP, gRPC, or a message queue. Other applications send artifacts or evaluation requests and receive results and diagnostics.
 
-Mô hình này giúp tách tiến trình và giới hạn môi trường thực thi. Đổi lại, cần xử lý xác thực, phân quyền, mạng, timeout, retry, tính sẵn sàng và cách cô lập các tenant.
+This model isolates processes and restricts the execution environment. In return, it requires handling authentication, authorization, networking, timeouts, retries, availability, and tenant isolation.
 
-## 6. Thành phần bên trong một runtime độc lập
+## 6. Internal Components of a Standalone Runtime
 
-Một runtime cho DSL có thể bao gồm nhiều thành phần:
+A DSL runtime can include multiple components:
 
 ~~~mermaid
 flowchart TD
@@ -211,39 +211,39 @@ flowchart TD
     H --> K[Host application / OS]
 ~~~
 
-### 6.1. Artifact loader
+### 6.1. Artifact Loader
 
-Loader đọc file hoặc dữ liệu artifact, xác định định dạng, phiên bản, entry point và các module phụ thuộc. Nó cần kiểm tra kích thước, cấu trúc và integrity trước khi cấp dữ liệu cho execution engine.
+The loader reads artifact files or payloads and identifies format, version, entry point, and dependent modules. It must validate size, structure, and integrity before passing data to the execution engine.
 
-### 6.2. Execution engine
+### 6.2. Execution Engine
 
-Execution engine thực thi AST, bytecode, IR hoặc mã đã được liên kết. Nó quản lý frame, stack, instruction pointer, trạng thái chương trình và luồng điều khiển tùy kiến trúc.
+The execution engine runs the AST, bytecode, IR, or linked code. It manages frames, stack, instruction pointer, program state, and control flow depending on the architecture.
 
-### 6.3. Value và type system
+### 6.3. Value and Type System
 
-Runtime cần biểu diễn các kiểu mà DSL hỗ trợ: số, chuỗi, boolean, list, record, object miền, optional, function hoặc reference. Quy tắc so sánh, chuyển kiểu và equality lúc chạy phải phù hợp với ngữ nghĩa đã được compiler kiểm tra.
+The runtime must represent types supported by the DSL: numbers, strings, booleans, lists, records, domain objects, optionals, functions, or references. Comparison, conversion, and equality rules at runtime must align with the semantics checked by the compiler.
 
-### 6.4. Standard library
+### 6.4. Standard Library
 
-Thư viện chuẩn cung cấp các hàm và kiểu tích hợp như toán học, chuỗi, ngày giờ, collection, serialization hoặc truy vấn. Runtime cần bảo đảm thư viện chuẩn có phiên bản tương thích với artifact.
+The standard library provides built-in functions and types such as math, strings, dates/times, collections, serialization, or querying. The runtime must ensure the standard library version is compatible with the artifact.
 
-### 6.5. Host capability bridge
+### 6.5. Host Capability Bridge
 
-Bridge kết nối chương trình DSL với dịch vụ của ứng dụng chủ: đọc cấu hình, truy cập dữ liệu, ghi log hoặc gọi API. Không nên để chương trình DSL truy cập tùy ý toàn bộ đối tượng nội bộ của host.
+The bridge connects DSL programs to host application services: reading configuration, accessing data, writing logs, or calling APIs. DSL programs should not be allowed arbitrary access to all internal host objects.
 
-### 6.6. Resource manager
+### 6.6. Resource Manager
 
-Resource manager quản lý bộ nhớ, file handle, socket, task, transaction và tài nguyên cần giải phóng. Nó có thể áp dụng quota và timeout theo từng lần chạy.
+The resource manager tracks memory, file handles, sockets, tasks, transactions, and releasable resources. It can enforce per-execution quotas and timeouts.
 
-### 6.7. Error và diagnostics
+### 6.7. Error and Diagnostics
 
-Runtime cần chuyển lỗi thực thi thành cấu trúc có thể quan sát được: loại lỗi, vị trí source nếu artifact giữ mapping, stack trace, correlation ID và ngữ cảnh phù hợp.
+The runtime must convert execution errors into observable structures: error kind, source location if the artifact retains mappings, stack trace, correlation ID, and relevant context.
 
-## 7. Artifact thực thi và manifest
+## 7. Executable Artifacts and Manifests
 
-Runtime độc lập thường nhận một **artifact** đã được đóng gói. Artifact có thể là source, AST đã serialize, bytecode, IR hoặc executable. Một manifest mô tả định dạng và yêu cầu runtime.
+A standalone runtime typically receives a packaged **artifact**. An artifact can be source, serialized AST, bytecode, IR, or an executable. A manifest describes the format and runtime requirements.
 
-Ví dụ manifest khái niệm:
+Conceptual manifest example:
 
 ~~~json
 {
@@ -261,54 +261,54 @@ Ví dụ manifest khái niệm:
 }
 ~~~
 
-Các trường trên chỉ là ví dụ thiết kế. Hợp đồng thật cần xác định:
+The fields above are design examples. A real contract needs to specify:
 
-- Loại artifact và phiên bản định dạng.
-- Phiên bản ngôn ngữ hoặc grammar liên quan.
-- Phiên bản runtime tối thiểu và tối đa nếu có.
-- Entry point hoặc danh sách module cần nạp.
-- Các thư viện và extension cần thiết.
-- Capability mà chương trình yêu cầu.
-- Target platform nếu artifact phụ thuộc nền tảng.
-- Hash, chữ ký hoặc metadata xác thực nếu cần.
+- Artifact type and format version.
+- Associated language or grammar version.
+- Minimum and maximum runtime versions if applicable.
+- Entry point or list of modules to load.
+- Required libraries and extensions.
+- Capabilities requested by the program.
+- Target platform if the artifact is platform-dependent.
+- Hash, signature, or verification metadata if needed.
 
-Manifest giúp runtime từ chối artifact không tương thích trước khi thực thi. Nó cũng hỗ trợ hệ thống triển khai chọn đúng image hoặc runtime version.
+Manifests enable the runtime to reject incompatible artifacts before execution. They also help deployment systems pick the right image or runtime version.
 
-## 8. Thiết kế định dạng artifact
+## 8. Designing Artifact Formats
 
-Định dạng artifact cần phù hợp với mô hình thực thi.
+The artifact format should match the execution model.
 
-### 8.1. Source DSL
+### 8.1. DSL Source
 
-Ưu điểm là dễ đọc, dễ sửa và có thể giữ comment. Runtime cần parser và semantic analysis đủ để xử lý source. Nếu source do người dùng cung cấp, phải xem nó là đầu vào không đáng tin cậy.
+Advantages are readability, editability, and preservation of comments. The runtime needs a parser and semantic analysis sufficient to process source. If source is user-supplied, treat it as untrusted input.
 
-### 8.2. AST đã serialize
+### 8.2. Serialized AST
 
-AST có thể tránh bước parse lại và giữ cấu trúc chương trình. Tuy nhiên, định dạng AST thường gắn với phiên bản compiler hoặc grammar. Cần quản lý schema version và không giả định AST của mọi phiên bản đều tương thích.
+An AST avoids re-parsing and preserves program structure. However, AST formats are often tied to compiler or grammar versions. Schema versioning is necessary, and compatibility across all AST versions must not be assumed.
 
-### 8.3. Bytecode hoặc IR
+### 8.3. Bytecode or IR
 
-Bytecode/IR thường phù hợp khi runtime có VM ổn định. Artifact có thể gọn và dễ thực thi hơn source. Cần version instruction set, kiểu dữ liệu, module reference và quy tắc xác thực.
+Bytecode/IR is typically suitable when the runtime has a stable VM. Artifacts can be smaller and faster to execute than source. Version the instruction set, data types, module references, and verification rules.
 
-### 8.4. Mã nguồn hoặc mã máy được sinh ra
+### 8.4. Generated Source or Machine Code
 
-Artifact có thể là mã của ngôn ngữ chủ hoặc executable. Nó có thể tận dụng compiler/linker nền tảng nhưng cần quản lý ABI, thư viện liên kết và target platform.
+Artifacts can be host-language source or executables. They leverage platform compilers/linkers but require managing ABIs, linked libraries, and target platforms.
 
-| Artifact | Runtime cần gì? | Điểm cần quản lý |
+| Artifact | What Does the Runtime Need? | Points to Manage |
 |---|---|---|
-| Source DSL | Parser và evaluator/compiler | Grammar, source validation |
-| Serialized AST | AST loader và engine | AST schema, language version |
-| Bytecode/IR | VM hoặc IR executor | Instruction set, runtime ABI |
-| Host source | Host compiler hoặc binary đã build | Host language/runtime version |
-| Native executable | OS và thư viện runtime cần thiết | CPU, ABI, dynamic libraries |
+| DSL source | Parser and evaluator/compiler | Grammar, source validation |
+| Serialized AST | AST loader and engine | AST schema, language version |
+| Bytecode/IR | VM or IR executor | Instruction set, runtime ABI |
+| Host source | Host compiler or prebuilt binary | Host language/runtime version |
+| Native executable | OS and required runtime libraries | CPU, ABI, dynamic libraries |
 
-Không có định dạng tốt nhất cho mọi DSL. Lựa chọn phụ thuộc khả năng cập nhật chương trình, yêu cầu hiệu năng, mức độ tin cậy của source và nền tảng triển khai.
+No single format is best for every DSL. The choice depends on program updateability, performance requirements, source trustworthiness, and deployment platforms.
 
-## 9. API của runtime và vòng đời thực thi
+## 9. Runtime API and Execution Lifecycle
 
-Nếu runtime được nhúng hoặc cung cấp dưới dạng thư viện, cần có API ổn định để ứng dụng chủ sử dụng.
+If the runtime is embedded or shipped as a library, host applications need a stable API.
 
-Một API khái niệm:
+A conceptual API:
 
 ~~~java
 RuntimeOptions options = RuntimeOptions.builder()
@@ -324,54 +324,54 @@ try (DslRuntime runtime = DslRuntime.create(options)) {
 }
 ~~~
 
-Đây là pseudocode minh họa, không phải API của một thư viện cụ thể. Nó thể hiện các bước thường cần:
+This is illustrative pseudocode, not the API of a specific library. It shows the usual steps:
 
-1. Tạo runtime với cấu hình và giới hạn.
-2. Đăng ký capability hoặc dịch vụ host được phép.
-3. Nạp và xác thực artifact.
-4. Gọi entry point hoặc hàm được export.
-5. Nhận kết quả hoặc lỗi.
-6. Giải phóng tài nguyên.
+1. Create the runtime with configuration and limits.
+2. Register permitted host capabilities or services.
+3. Load and verify the artifact.
+4. Invoke an entry point or exported function.
+5. Receive the result or error.
+6. Release resources.
 
-### 9.1. Runtime lifecycle
+### 9.1. Runtime Lifecycle
 
-Một vòng đời có thể gồm:
+A lifecycle might include:
 
-- **Created:** runtime được tạo nhưng chưa nạp chương trình.
-- **Configured:** capability, thư viện và policy đã được đăng ký.
-- **Loaded:** artifact đã được xác thực và nạp.
-- **Running:** một hoặc nhiều invocation đang thực thi.
-- **Stopping:** ngừng nhận công việc mới và chờ hoặc hủy tác vụ đang chạy theo policy.
-- **Disposed:** tài nguyên đã được giải phóng.
+- **Created:** runtime is instantiated, no program loaded yet.
+- **Configured:** capabilities, libraries, and policies are registered.
+- **Loaded:** artifact has been verified and loaded.
+- **Running:** one or more invocations are executing.
+- **Stopping:** stops accepting new work and waits for or cancels running tasks per policy.
+- **Disposed:** resources have been released.
 
-API cần quy định thao tác nào hợp lệ ở mỗi trạng thái. Ví dụ, không nên gọi invoke sau dispose; không nên thay đổi capability giữa một invocation nếu việc đó làm mất tính nhất quán.
+The API must specify which operations are valid in each state. For instance, forbid calling `invoke` after `dispose`, and forbid changing capabilities mid-invocation if doing so breaks consistency.
 
-### 9.2. Quản lý invocation
+### 9.2. Managing Invocations
 
-Một runtime có thể giữ trạng thái toàn cục cho nhiều lần gọi hoặc tạo context riêng cho từng invocation. Cần xác định:
+A runtime can hold global state across calls or create an isolated context per invocation. Clarify:
 
-- Biến và trạng thái nào được chia sẻ giữa các lần gọi?
-- Invocation có độc lập và an toàn đồng thời không?
-- Exception có làm hỏng toàn bộ runtime hay chỉ invocation hiện tại?
-- Có thể hủy một invocation mà không ảnh hưởng các invocation khác không?
-- Artifact có được unload hoặc thay phiên bản khi đang chạy không?
+- Which variables and state are shared across calls?
+- Are invocations independent and thread-safe?
+- Does an exception corrupt the whole runtime or only the current invocation?
+- Can one invocation be cancelled without affecting others?
+- Can artifacts be unloaded or hot-swapped while running?
 
-## 10. Runtime nhúng và ranh giới với ứng dụng chủ
+## 10. Embedded Runtimes and Host Application Boundaries
 
-Khi nhúng DSL vào ứng dụng, runtime không hoạt động trong khoảng trống. Nó chia sẻ process, bộ nhớ, thread và tài nguyên với host.
+When embedding a DSL in an application, the runtime does not operate in a vacuum. It shares the process, memory, threads, and resources with the host.
 
-Một hợp đồng tích hợp nên xác định:
+An integration contract should define:
 
-- Cách host khởi tạo và hủy runtime.
-- Cách truyền input và nhận output.
-- Kiểu dữ liệu nào được trao đổi trực tiếp.
-- Cách chuyển exception hoặc cancellation.
-- Quy tắc ownership của object và buffer.
-- Thread-safety và concurrency.
-- Capability nào được expose.
-- Cách host cung cấp logger, clock, storage hoặc network.
+- How the host initializes and disposes the runtime.
+- How inputs are passed and outputs received.
+- Which data types are exchanged directly.
+- How exceptions or cancellations propagate.
+- Ownership rules for objects and buffers.
+- Thread safety and concurrency.
+- Which capabilities are exposed.
+- How the host provides logger, clock, storage, or networking.
 
-Ví dụ host có thể đăng ký một dịch vụ đọc cấu hình:
+For example, the host can register a config-reading service:
 
 ~~~text
 runtime.registerCapability(
@@ -382,88 +382,88 @@ runtime.registerCapability(
 )
 ~~~
 
-Chương trình DSL chỉ gọi capability đã đăng ký. Runtime kiểm tra kiểu input/output, quyền sử dụng và giới hạn gọi. Cách này tạo ranh giới rõ giữa ngôn ngữ và ứng dụng chủ.
+DSL programs call only registered capabilities. The runtime validates input/output types, access rights, and call limits. This establishes a clean boundary between language and host application.
 
-### 10.1. Tránh phụ thuộc ngược vào compiler
+### 10.1. Avoid Reverse Dependencies on the Compiler
 
-Runtime không nên cần truy cập compiler project, parser generator hoặc thư mục source của toolchain chỉ để thực thi artifact. Nếu runtime dùng chung một thư viện với compiler, nên tách phần API và implementation cần thiết thành module runtime riêng, có dependency graph rõ.
+The runtime should not need access to the compiler project, parser generator, or toolchain source directories just to execute artifacts. If the runtime shares a library with the compiler, extract needed APIs and implementations into a dedicated runtime module with a clean dependency graph.
 
-### 10.2. Không để lộ implementation nội bộ của host
+### 10.2. Do Not Expose Internal Host Implementations
 
-Nếu DSL có thể truy cập mọi object của ứng dụng chủ, runtime khó bảo đảm tương thích và bảo mật. Nên expose interface nhỏ, có kiểu và capability rõ, thay vì toàn bộ object graph.
+If the DSL can access arbitrary host application objects, the runtime struggles to maintain compatibility and security. Expose narrow, typed interfaces and capabilities rather than the full object graph.
 
-## 11. Thư viện chuẩn và extension
+## 11. Standard Library and Extensions
 
-Một DSL có thể cung cấp thư viện chuẩn như:
+A DSL may provide a standard library such as:
 
-- Core: kiểu cơ bản, equality, conversion và collection.
-- Math: phép toán, thống kê và đơn vị.
-- Text: xử lý chuỗi và pattern.
-- Time: ngày giờ, duration và timezone.
-- Data: serialization, schema và truy vấn.
-- Workflow: task, event, retry và scheduling.
-- Logging: log có cấu trúc và diagnostic context.
+- Core: primitive types, equality, conversions, and collections.
+- Math: arithmetic, statistics, and units.
+- Text: string manipulation and patterns.
+- Time: dates/times, durations, and timezones.
+- Data: serialization, schemas, and queries.
+- Workflow: tasks, events, retries, and scheduling.
+- Logging: structured logs and diagnostic context.
 
-Runtime cần xác định thư viện nào là bắt buộc và thư viện nào là extension tùy chọn. Nếu artifact gọi hàm trong stdlib, runtime phải có implementation tương thích.
+The runtime must specify which libraries are mandatory and which are optional extensions. If an artifact calls a stdlib function, the runtime must supply a compatible implementation.
 
 ### 11.1. Extension API
 
-Extension cho phép host hoặc plugin bổ sung hàm và kiểu miền. Extension cần có:
+Extensions let the host or plugins add domain functions and types. Extensions need:
 
-- Định danh và phiên bản.
-- Chữ ký hàm hoặc schema kiểu.
-- Capability yêu cầu.
-- Quy tắc đăng ký và khởi tạo.
-- Chính sách tương thích với runtime.
-- Cơ chế xử lý lỗi và giải phóng tài nguyên.
+- Identifier and version.
+- Function signatures or type schemas.
+- Required capabilities.
+- Registration and initialization rules.
+- Runtime compatibility policy.
+- Error-handling and resource-cleanup mechanisms.
 
-Không nên tự động nạp mọi plugin tìm thấy trên filesystem. Runtime cần một allowlist hoặc cơ chế tin cậy phù hợp.
+Never automatically load every plugin found on the filesystem. The runtime needs an allowlist or an appropriate trust mechanism.
 
-### 11.2. Tương thích thư viện
+### 11.2. Library Compatibility
 
-Thay đổi chữ ký hàm, kiểu trả về hoặc ngữ nghĩa một hàm chuẩn có thể làm artifact cũ đổi hành vi. Manifest nên ghi phiên bản library hoặc API profile mà artifact yêu cầu.
+Changing a function signature, return type, or standard function semantics can alter how older artifacts behave. Manifests should record the library version or API profile required by the artifact.
 
-## 12. Tương thích phiên bản giữa compiler và runtime
+## 12. Version Compatibility Between Compiler and Runtime
 
-Compiler và runtime có thể được phát hành độc lập. Vì vậy, cần một chính sách tương thích rõ ràng.
+The compiler and runtime can be released independently. Hence, a clear compatibility policy is essential.
 
-Ví dụ:
+For example:
 
-- Compiler 2.5 sinh bytecode format 3.
-- Runtime 2.4 chỉ hỗ trợ bytecode format 2.
-- Runtime 2.6 hỗ trợ format 2 và 3.
+- Compiler 2.5 emits bytecode format 3.
+- Runtime 2.4 supports only bytecode format 2.
+- Runtime 2.6 supports formats 2 and 3.
 
-Trong trường hợp đó, artifact mới không thể chạy trên runtime 2.4. Loader nên phát hiện và báo lỗi tương thích trước khi thực thi.
+In that case, the new artifact cannot run on runtime 2.4. The loader should detect and report the compatibility error before executing.
 
-### 12.1. Những phiên bản cần quản lý
+### 12.1. Versions to Manage
 
-Một hệ thống có thể có nhiều version riêng:
+A system may track several independent versions:
 
-- Language version: phiên bản cú pháp và ngữ nghĩa DSL.
-- Compiler version: phiên bản công cụ sinh artifact.
-- Artifact format version: schema hoặc instruction format.
-- Runtime version: phiên bản engine.
-- Standard library version: phiên bản API tích hợp.
-- Extension ABI/API version: hợp đồng plugin.
+- Language version: DSL syntax and semantics version.
+- Compiler version: version of the tool producing the artifact.
+- Artifact format version: schema or instruction format.
+- Runtime version: engine version.
+- Standard library version: built-in API version.
+- Extension ABI/API version: plugin contract.
 
-Không nên dùng một số version duy nhất để đại diện cho tất cả nếu các thành phần có vòng đời khác nhau.
+Do not use a single version number for everything if components have separate lifecycles.
 
-### 12.2. Chính sách tương thích
+### 12.2. Compatibility Policy
 
-Có thể quy định:
+Policies may state:
 
-- Runtime mới đọc được artifact cũ trong một khoảng version.
-- Runtime cũ từ chối artifact mới hơn.
-- Artifact ghi minimum runtime version.
-- Breaking change cần tăng artifact format hoặc language version.
-- Migration được thực hiện ở build-time thay vì tự sửa artifact trong production.
-- Extension chỉ được nạp khi ABI/API tương thích.
+- Newer runtimes read older artifacts within a supported window.
+- Older runtimes reject newer artifacts.
+- Artifacts record a minimum runtime version.
+- Breaking changes increment the artifact format or language version.
+- Migrations run at build time rather than mutating artifacts in production.
+- Extensions load only when ABI/API versions are compatible.
 
-### 12.3. Kiểm tra trước khi chạy
+### 12.3. Pre-Execution Checks
 
-Loader có thể kiểm tra manifest, version, module và capability trước khi tạo execution context. Nếu không tương thích, lỗi cần nêu phiên bản yêu cầu và phiên bản runtime hiện tại.
+The loader can verify the manifest, versions, modules, and capabilities before creating an execution context. If incompatible, errors should state the required version and current runtime version.
 
-Ví dụ:
+For example:
 
 ~~~text
 Artifact requires runtime >= 2.6.
@@ -471,113 +471,113 @@ Current runtime version: 2.4.
 Upgrade the runtime or rebuild the artifact for a supported target.
 ~~~
 
-## 13. Đóng gói và phân phối runtime
+## 13. Packaging and Distributing the Runtime
 
-Runtime có thể được phân phối theo nhiều cách.
+A runtime can be distributed in several ways.
 
-### 13.1. Executable độc lập
+### 13.1. Standalone Executable
 
-Đóng gói engine cùng thư viện cần thiết thành một executable hoặc một thư mục triển khai. Cách này đơn giản cho vận hành qua command line hoặc service manager.
+Package the engine with required libraries as an executable or deployment directory. This is simple to operate via command line or a service manager.
 
-### 13.2. Thư viện nhúng
+### 13.2. Embedded Library
 
-Phân phối library theo hệ sinh thái của host, chẳng hạn JAR, NuGet package hoặc native library. Host chịu trách nhiệm khởi tạo runtime và quản lý vòng đời.
+Distribute a library in the host's ecosystem, such as a JAR, NuGet package, or native library. The host initializes the runtime and manages its lifecycle.
 
-### 13.3. Container image
+### 13.3. Container Image
 
-Container image chứa runtime, thư viện, cấu hình mặc định và artifact hoặc cách tải artifact. Nó giúp chuẩn hóa filesystem và user-space dependencies giữa các môi trường.
+A container image contains the runtime, libraries, default configuration, and either the artifact or a mechanism to fetch it. It standardizes the filesystem and user-space dependencies across environments.
 
-Container vẫn dùng kernel của host và cần cấu hình network, volume, identity và resource limit. Container không tự động làm chương trình an toàn nếu capability và quyền hệ điều hành vẫn quá rộng.
+Containers still share the host kernel and require configuring networking, volumes, identity, and resource limits. A container does not automatically secure a program if capabilities and OS privileges remain too broad.
 
-### 13.4. Gói cài đặt theo nền tảng
+### 13.4. Platform Installers
 
-Có thể tạo package cho Windows, Linux hoặc macOS. Cần xác định target OS, CPU architecture, thư viện native và quy trình cập nhật.
+Installers can be built for Windows, Linux, or macOS. Specify target OS, CPU architecture, native libraries, and upgrade procedures.
 
-### 13.5. So sánh
+### 13.5. Comparison
 
-| Cách phân phối | Điểm mạnh | Điều cần quản lý |
+| Distribution Method | Strengths | Things to Manage |
 |---|---|---|
-| Executable | Dễ chạy và tự động hóa | Native dependencies, cập nhật |
-| Library | Tích hợp trực tiếp vào host | ABI/API, lifecycle, thread-safety |
-| Container | Môi trường user-space nhất quán | Image size, kernel, volume, network |
-| Package cài đặt | Tích hợp hệ điều hành | Nhiều target và quy trình upgrade |
-| Runtime service | Cô lập process, dùng chung engine | Mạng, auth, availability, tenancy |
+| Executable | Easy to run and automate | Native dependencies, updates |
+| Library | Direct host integration | ABI/API, lifecycle, thread safety |
+| Container | Consistent user-space environment | Image size, kernel, volumes, networking |
+| Installer package | OS integration | Multiple targets and upgrade procedures |
+| Runtime service | Process isolation, shared engine | Networking, auth, availability, tenancy |
 
-## 14. Khởi động, nạp artifact và hiệu năng
+## 14. Startup, Artifact Loading, and Performance
 
-Thời gian khởi động và thời gian thực thi là hai loại chi phí khác nhau. Runtime độc lập có thể cần:
+Startup time and execution time are distinct costs. A standalone runtime may need to:
 
-- Khởi tạo engine và thư viện chuẩn.
-- Đọc manifest và xác thực artifact.
-- Nạp module hoặc giải mã bytecode.
-- Resolve symbol và chuẩn bị function table.
-- Tạo execution context.
-- Thực hiện invocation.
+- Initialize the engine and standard library.
+- Read the manifest and verify the artifact.
+- Load modules or decode bytecode.
+- Resolve symbols and prepare function tables.
+- Create the execution context.
+- Perform the invocation.
 
-Với workload ngắn hoặc serverless, startup latency có thể quan trọng. Với workload dài, throughput và chi phí mỗi invocation có thể quan trọng hơn.
+For short-lived or serverless workloads, startup latency matters. For long-running workloads, throughput and per-invocation cost matter more.
 
-Các kỹ thuật có thể dùng:
+Techniques that can help:
 
-- Lazy loading cho module chưa cần.
-- Cache artifact đã xác thực hoặc module đã nạp.
-- Reuse runtime instance nếu lifecycle cho phép.
-- Precompile hoặc AOT compilation cho phần ổn định.
-- Tối ưu representation của value và instruction.
-- Đặt giới hạn cache để không tiêu tốn bộ nhớ vô hạn.
+- Lazy loading for unneeded modules.
+- Caching verified artifacts or loaded modules.
+- Reusing runtime instances when the lifecycle permits.
+- Precompiling or AOT compiling stable parts.
+- Optimizing value and instruction representations.
+- Bounding caches so memory does not grow indefinitely.
 
-Cache phải gắn với artifact identity và runtime/library version. Không nên tái sử dụng kết quả compile hoặc module đã nạp nếu dependency tương ứng đã thay đổi.
+Caches must be tied to artifact identity and runtime/library versions. Never reuse compiled output or loaded modules if their underlying dependencies have changed.
 
-## 15. Quản lý bộ nhớ và tài nguyên
+## 15. Memory and Resource Management
 
-Runtime có thể chạy nhiều chương trình hoặc nhiều invocation trong cùng process. Vì vậy, cần quản lý tài nguyên theo phạm vi rõ ràng.
+A runtime may run multiple programs or multiple invocations in the same process. Therefore, resources must be scoped clearly.
 
-### 15.1. Bộ nhớ
+### 15.1. Memory
 
-Tùy ngôn ngữ triển khai, runtime có thể dùng:
+Depending on the implementation language, the runtime can use:
 
 - Garbage collection.
 - Reference counting.
-- Ownership và lifetime tường minh.
-- Arena hoặc region allocation.
-- Quản lý object theo invocation.
+- Explicit ownership and lifetimes.
+- Arena or region allocation.
+- Per-invocation object management.
 
-Điều quan trọng là object không bị giữ lại ngoài vòng đời cần thiết và runtime có thể giới hạn bộ nhớ cho một chương trình.
+What matters is that objects are not retained past their needed lifetime and the runtime can bound memory per program.
 
-### 15.2. File, socket và handle
+### 15.2. Files, Sockets, and Handles
 
-Nếu DSL được phép mở file hoặc kết nối mạng, runtime cần kiểm soát:
+If the DSL is permitted to open files or make network connections, the runtime must control:
 
-- Path hoặc endpoint được phép.
-- Số lượng handle đồng thời.
-- Timeout và cancellation.
-- Cleanup khi invocation kết thúc hoặc lỗi.
-- Giới hạn dung lượng đọc/ghi.
+- Permitted paths or endpoints.
+- Concurrent handle counts.
+- Timeouts and cancellation.
+- Cleanup when an invocation ends or errors.
+- Read/write volume limits.
 
-### 15.3. Task và thread
+### 15.3. Tasks and Threads
 
-Nếu DSL hỗ trợ async hoặc parallel execution, runtime cần scheduler và quy tắc cancellation. Cần xác định tác vụ con có bị hủy khi invocation cha thất bại không, exception được truyền về đâu và tài nguyên nào được chia sẻ.
+If the DSL supports async or parallel execution, the runtime needs a scheduler and cancellation rules. Specify whether child tasks are cancelled when a parent invocation fails, where exceptions propagate, and which resources are shared.
 
-### 15.4. Quota theo invocation
+### 15.4. Per-Invocation Quotas
 
-Runtime có thể đặt giới hạn:
+The runtime can set limits on:
 
-- Thời gian CPU.
-- Thời gian wall-clock.
-- Số instruction hoặc bước đánh giá.
-- Bộ nhớ.
-- Số task đồng thời.
-- Số lần gọi capability.
-- Kích thước input/output.
+- CPU time.
+- Wall-clock time.
+- Instruction or evaluation step counts.
+- Memory.
+- Concurrent tasks.
+- Capability call counts.
+- Input/output sizes.
 
-Quota giúp một chương trình lỗi hoặc độc hại không chiếm toàn bộ tài nguyên của host.
+Quotas prevent a buggy or malicious program from exhausting host resources.
 
-## 16. Bảo mật và sandbox
+## 16. Security and Sandboxing
 
-Chương trình DSL có thể do người dùng, tenant hoặc hệ thống bên ngoài cung cấp. Runtime phải xem artifact và input là dữ liệu cần kiểm tra, kể cả khi artifact đã qua compiler.
+DSL programs may be supplied by users, tenants, or external systems. The runtime must treat artifacts and inputs as data requiring verification, even after compiler checks.
 
-### 16.1. Capability-based security
+### 16.1. Capability-Based Security
 
-Một cách thiết kế là chỉ cấp cho chương trình những capability đã được cho phép:
+One design grants the program only explicitly permitted capabilities:
 
 ~~~text
 runtime policy:
@@ -588,68 +588,68 @@ runtime policy:
     allow database-query with read-only credentials
 ~~~
 
-Chương trình chỉ có thể thực hiện thao tác qua capability được runtime hoặc host đăng ký. Quyền không nên được suy ra từ tên hàm trong source.
+Programs can execute operations only through capabilities registered by the runtime or host. Permissions should never be inferred from function names in source code.
 
-### 16.2. Sandbox
+### 16.2. Sandboxing
 
-Sandbox có thể giới hạn:
+A sandbox can restrict:
 
-- Filesystem path.
-- Network destination.
-- System call hoặc process creation.
-- Bộ nhớ và CPU.
-- Module và extension được phép nạp.
-- Quyền truy cập secret.
+- Filesystem paths.
+- Network destinations.
+- System calls or process creation.
+- Memory and CPU.
+- Loadable modules and extensions.
+- Secret access.
 
-Sandbox ở cấp runtime cần phối hợp với cơ chế cô lập của hệ điều hành hoặc container khi chương trình có thể gọi mã native hay thư viện bên ngoài.
+Runtime-level sandboxing should pair with OS or container isolation whenever programs can invoke native code or external libraries.
 
-### 16.3. Artifact integrity
+### 16.3. Artifact Integrity
 
-Runtime có thể kiểm tra hash hoặc chữ ký để xác nhận artifact không bị thay đổi sau khi build hoặc phát hành. Chữ ký cần gắn với trust policy và key management của hệ thống.
+The runtime can verify hashes or signatures to confirm an artifact was not tampered with after build or release. Signatures must tie into the system's trust policy and key management.
 
-### 16.4. Extension không đáng tin cậy
+### 16.4. Untrusted Extensions
 
-Plugin chạy trong cùng process có thể có quyền tương đương runtime host. Nếu extension đến từ nguồn không tin cậy, cần cô lập process hoặc sandbox phù hợp, không chỉ dựa vào interface plugin.
+Plugins running in-process can possess privileges equivalent to the runtime host. If extensions come from untrusted sources, use process isolation or appropriate sandboxes rather than relying solely on plugin interfaces.
 
-### 16.5. Phục hồi sau lỗi
+### 16.5. Error Recovery
 
-Runtime cần xử lý exception, timeout, cancellation và lỗi host service. Một invocation lỗi không nên làm hỏng trạng thái của các invocation khác nếu kiến trúc cam kết isolation.
+The runtime must handle exceptions, timeouts, cancellations, and host service failures. One failing invocation must not corrupt the state of other invocations if the architecture promises isolation.
 
-## 17. Tính xác định và khả năng tái hiện
+## 17. Determinism and Reproducibility
 
-Với DSL dùng cho rule, tính toán hoặc workflow, cùng một input có thể cần tạo cùng một kết quả. Runtime nên xác định các nguồn không xác định:
+For DSLs used in rules, calculations, or workflows, identical inputs may need to yield identical results. The runtime should identify non-deterministic sources:
 
-- Đồng hồ hệ thống và timezone.
-- Random number generator.
-- Thứ tự iteration của collection.
-- Scheduling và concurrency.
-- Trạng thái database hoặc API bên ngoài.
-- Locale và định dạng số.
+- System clock and timezones.
+- Random number generators.
+- Collection iteration order.
+- Scheduling and concurrency.
+- External database or API state.
+- Locale and number formatting.
 
-Nếu cần reproducibility, runtime có thể nhận clock, random seed và external service mock từ host; ghi lại version artifact, cấu hình và input; hoặc dùng execution trace để tái hiện lỗi.
+When reproducibility is required, the runtime can accept clock, random seeds, and mocked external services from the host; record artifact version, configuration, and inputs; or capture execution traces to reproduce failures.
 
-Không phải mọi DSL đều cần deterministic execution. Với workflow tương tác hoặc hệ thống phân tán, một số kết quả phụ thuộc thời gian và trạng thái bên ngoài. Điều quan trọng là xác định phần nào được bảo đảm và phần nào phụ thuộc môi trường.
+Not every DSL requires deterministic execution. In interactive workflows or distributed systems, some outcomes depend on wall time and external state. What matters is specifying what is guaranteed versus what depends on the environment.
 
-## 18. Logging, tracing và diagnostics lúc chạy
+## 18. Runtime Logging, Tracing, and Diagnostics
 
-Runtime độc lập thường chạy ngoài môi trường phát triển, vì vậy cần khả năng quan sát đủ để vận hành.
+Standalone runtimes typically run outside development environments, so they need adequate operational observability.
 
-Các thông tin có thể ghi:
+Information to record:
 
-- Runtime version và artifact ID.
-- Invocation ID hoặc correlation ID.
-- Entry point và thời điểm bắt đầu/kết thúc.
-- Thời gian CPU và wall-clock.
-- Số instruction hoặc số bước xử lý nếu có.
-- Capability được gọi.
-- Kết quả thành công, lỗi, timeout hoặc cancellation.
-- Source span nếu artifact giữ debug mapping.
+- Runtime version and artifact ID.
+- Invocation ID or correlation ID.
+- Entry point and start/end timestamps.
+- CPU time and wall-clock time.
+- Instruction or evaluation step counts if available.
+- Capabilities invoked.
+- Outcome: success, error, timeout, or cancellation.
+- Source span if the artifact retains debug mappings.
 
-Không nên log toàn bộ input hoặc secret theo mặc định. Cần có chính sách che dữ liệu nhạy cảm và giới hạn kích thước log.
+Do not log full inputs or secrets by default. Maintain masking policies for sensitive data and cap log sizes.
 
-### 18.1. Source mapping
+### 18.1. Source Mapping
 
-Nếu compiler loại bỏ source structure hoặc tạo bytecode, runtime có thể giữ mapping từ instruction tới source span. Khi lỗi xảy ra, runtime có thể hiển thị:
+If the compiler strips source structure or emits bytecode, the runtime can retain mappings from instructions back to source spans. When an error occurs, the runtime can display:
 
 ~~~text
 pricing.dsl:18:12
@@ -658,65 +658,65 @@ Invocation: 8f...
 Artifact: pricing-rules-2026-04
 ~~~
 
-Mapping có thể được đóng gói riêng để giảm kích thước artifact production hoặc được giữ đầy đủ trong bản debug.
+Mappings can be packaged separately to shrink production artifact sizes or bundled in full for debug builds.
 
-## 19. Cập nhật chương trình và triển khai nhiều phiên bản
+## 19. Program Updates and Multi-Version Deployment
 
-Một runtime service có thể cần chạy nhiều phiên bản artifact cùng lúc. Ví dụ, một số request tiếp tục dùng rule version cũ trong khi request mới dùng rule version mới.
+A runtime service may need to run multiple artifact versions concurrently. For example, in-flight requests continue using an old rule version while new requests use a new rule version.
 
-Các chiến lược:
+Strategies:
 
-- **Replace in place:** nạp bản mới rồi chuyển toàn bộ invocation mới sang bản đó.
-- **Versioned artifacts:** giữ nhiều phiên bản và chọn theo tenant, request hoặc cấu hình.
-- **Blue/green deployment:** chạy hai nhóm runtime, chuyển traffic sau khi kiểm tra.
-- **Canary:** chuyển một phần nhỏ traffic sang artifact mới trước khi mở rộng.
+- **Replace in place:** load the new version and route all new invocations to it.
+- **Versioned artifacts:** keep multiple versions and select by tenant, request, or configuration.
+- **Blue/green deployment:** run two runtime fleets and shift traffic after verification.
+- **Canary:** shift a small fraction of traffic to the new artifact before expanding.
 
-Runtime cần quy định thời điểm unload bản cũ. Không được giải phóng module hoặc object mà invocation đang chạy vẫn sử dụng.
+The runtime must define when older versions are unloaded. Never free modules or objects still used by running invocations.
 
 ### 19.1. Rollback
 
-Artifact và runtime version nên được phát hành theo cách có thể xác định lại bản trước. Rollback cần xem xét cả schema dữ liệu, side effect đã xảy ra và compatibility của runtime. Quay lại artifact cũ không thể tự đảo ngược một thao tác database hoặc triển khai đã thực hiện.
+Artifact and runtime versions should be released in a way that allows cleanly reverting to a prior version. Rollback must account for data schemas, already-executed side effects, and runtime compatibility. Reverting to an older artifact cannot automatically undo database writes or external deployments already executed.
 
-## 20. Kiểm thử runtime độc lập
+## 20. Testing a Standalone Runtime
 
-Kiểm thử runtime cần xác nhận artifact chạy đúng trong môi trường mục tiêu và không phụ thuộc ngầm vào toolchain phát triển.
+Runtime testing must confirm artifacts run accurately in the target environment without implicit reliance on the development toolchain.
 
-### 20.1. Kiểm thử độc lập với compiler
+### 20.1. Compiler-Independence Testing
 
-Tạo artifact trong build environment, sau đó đưa artifact cùng runtime package sang một môi trường sạch chỉ có các phụ thuộc đã công bố. Kiểm tra chương trình chạy mà không cần compiler hoặc IDE.
+Build the artifact in a build environment, then move the artifact and runtime bundle to a clean environment containing only declared dependencies. Verify the program runs without the compiler or IDE.
 
-### 20.2. Kiểm thử tương thích
+### 20.2. Compatibility Testing
 
-- Artifact cũ trên runtime mới trong khoảng hỗ trợ.
-- Artifact mới trên runtime cũ phải bị từ chối rõ ràng nếu không tương thích.
-- Standard library và extension đúng version.
-- Target OS/CPU phù hợp.
-- Manifest thiếu hoặc sai trường.
+- Older artifacts on newer runtimes within the supported window.
+- Newer artifacts on older runtimes must be rejected clearly when incompatible.
+- Standard library and extension versions match.
+- Target OS/CPU matches.
+- Missing or malformed manifest fields.
 
-### 20.3. Kiểm thử vòng đời
+### 20.3. Lifecycle Testing
 
-- Tạo và dispose runtime.
-- Nạp artifact hợp lệ và không hợp lệ.
-- Gọi entry point nhiều lần.
-- Hủy invocation.
-- Xử lý exception và timeout.
-- Giải phóng file, socket và task.
+- Creating and disposing the runtime.
+- Loading valid and invalid artifacts.
+- Invoking entry points repeatedly.
+- Cancelling invocations.
+- Handling exceptions and timeouts.
+- Releasing files, sockets, and tasks.
 
-### 20.4. Kiểm thử cô lập và tài nguyên
+### 20.4. Isolation and Resource Testing
 
-- Chương trình không thể dùng capability bị cấm.
-- Quota bộ nhớ và thời gian được thực thi.
-- Artifact hỏng không làm crash host.
-- Invocation lỗi không ảnh hưởng invocation khác theo cam kết isolation.
-- Input quá lớn hoặc cấu trúc bất thường được xử lý có kiểm soát.
+- Programs cannot invoke forbidden capabilities.
+- Memory and time quotas are enforced.
+- Corrupted artifacts do not crash the host.
+- Failing invocations do not affect other invocations under isolation guarantees.
+- Oversized inputs or malformed structures are handled gracefully.
 
-### 20.5. Kiểm thử hiệu năng
+### 20.5. Performance Testing
 
-Đo riêng startup, load artifact, thời gian invocation, throughput, memory footprint và chi phí bridge host. Cần dùng workload đại diện cho cách runtime được triển khai.
+Measure startup, artifact loading, invocation time, throughput, memory footprint, and host bridge overhead separately. Use workloads representative of how the runtime is deployed.
 
-## 21. Ví dụ thiết kế một runtime độc lập cho DSL rule
+## 21. Design Example: Standalone Runtime for a Rule DSL
 
-Giả sử DSL cho phép định nghĩa quy tắc giảm giá:
+Suppose a DSL defines discount rules:
 
 ~~~text
 rule "bulk-discount" {
@@ -725,20 +725,20 @@ rule "bulk-discount" {
 }
 ~~~
 
-Một kiến trúc có thể gồm:
+An architecture can follow these steps:
 
-1. Compiler parse và kiểm tra rule.
-2. Compiler resolve order và quantity theo schema đã biết.
-3. Compiler kiểm tra kiểu Decimal, Integer và Boolean.
-4. Compiler sinh bytecode hoặc serialized rule model.
-5. Build tạo artifact cùng manifest và phiên bản standard library.
-6. Runtime độc lập nạp artifact.
-7. Host cung cấp Order input và capability cần thiết.
-8. Runtime đánh giá điều kiện.
-9. Nếu điều kiện đúng, runtime tạo kết quả hoặc effect theo policy.
-10. Host áp dụng thay đổi vào transaction của ứng dụng.
+1. Compiler parses and validates the rule.
+2. Compiler resolves `order` and `quantity` against the known schema.
+3. Compiler checks `Decimal`, `Integer`, and `Boolean` types.
+4. Compiler generates bytecode or a serialized rule model.
+5. Build produces the artifact along with a manifest and standard library version.
+6. The standalone runtime loads the artifact.
+7. The host supplies the `Order` input and required capabilities.
+8. The runtime evaluates the condition.
+9. If the condition holds, the runtime returns a result or effect per policy.
+10. The host applies changes within the application's transaction.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
@@ -752,11 +752,11 @@ flowchart TD
     H --> F
 ~~~
 
-Runtime không cần quyền ghi database trực tiếp nếu host muốn kiểm soát transaction. Nó có thể trả về một kết quả mô tả discountRate mới; host quyết định có commit hay không.
+The runtime does not need direct database write access if the host wants to control transactions. It can return a result describing the proposed `discountRate`; the host decides whether to commit.
 
-### 21.1. Hợp đồng đầu vào và đầu ra
+### 21.1. Input and Output Contract
 
-Một hợp đồng đơn giản có thể là:
+A simple contract might be:
 
 ~~~text
 Input:
@@ -769,63 +769,63 @@ Output:
         order.discountRate: Decimal
 ~~~
 
-Hợp đồng giúp host và runtime độc lập với cấu trúc object nội bộ của nhau. Schema có version và có thể được kiểm tra khi load artifact.
+Contracts keep host and runtime decoupled from each other's internal object layouts. Schemas are versioned and can be checked when loading the artifact.
 
-### 21.2. Chính sách capability
+### 21.2. Capability Policy
 
-Rule có thể chỉ cần đọc order và trả đề xuất thay đổi. Runtime không cần quyền truy cập filesystem, network hoặc process. Nếu một rule cần gửi thông báo, host có thể cung cấp capability send-notification riêng và giới hạn phạm vi sử dụng.
+The rule only needs to read `order` and return proposed changes. The runtime needs no filesystem, network, or process privileges. If a rule needs to send notifications, the host can register a dedicated `send-notification` capability with scoped limits.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Runtime phụ thuộc compiler project | Production phải cài toolchain không cần thiết | Tách module runtime và API tối thiểu |
-| Không có manifest hoặc version | Artifact có thể được nạp bởi runtime không tương thích | Ghi artifact format và minimum runtime version |
-| Cho rằng native code không cần runtime | Thiếu thư viện hỗ trợ hoặc ABI lúc chạy | Tài liệu hóa runtime dependencies |
-| Nạp plugin tùy ý | Tăng nguy cơ thực thi mã không tin cậy | Allowlist, ký số hoặc cô lập process |
-| Expose toàn bộ host object graph | DSL phụ thuộc implementation và có quyền quá rộng | Dùng capability bridge có kiểu |
-| Không giới hạn tài nguyên | Một invocation có thể làm cạn bộ nhớ hoặc CPU | Đặt quota, timeout và cancellation |
-| Không định nghĩa lifecycle | Rò rỉ tài nguyên hoặc dùng runtime sau dispose | Quy định trạng thái và ownership |
-| Không giữ source mapping | Khó chẩn đoán lỗi trong production | Đóng gói debug metadata phù hợp |
-| Chia sẻ trạng thái giữa invocation ngoài dự kiến | Dữ liệu rò rỉ giữa request hoặc tenant | Tách execution context và xác định state scope |
-| Cập nhật artifact đang được sử dụng | Invocation cũ có thể lỗi hoặc đọc module đã unload | Quản lý version và lifecycle của artifact |
-| Dùng container như ranh giới bảo mật duy nhất | Process vẫn có thể có quyền host quá rộng | Kết hợp OS isolation, capability và quota |
-| Không thử trên môi trường sạch | Phụ thuộc ngầm chỉ xuất hiện khi triển khai | Kiểm thử package trong target environment |
+| Runtime depends on compiler project | Production must install unnecessary toolchain | Extract a minimal runtime module and API |
+| Missing manifest or version | Incompatible runtime may load the artifact | Record artifact format and minimum runtime version |
+| Assuming native code needs no runtime | Missing support libraries or ABI at runtime | Document runtime dependencies |
+| Loading arbitrary plugins | Increases risk of executing untrusted code | Allowlist, digital signatures, or process isolation |
+| Exposing entire host object graph | DSL couples to implementation and gets excessive privileges | Use a typed capability bridge |
+| No resource limits | One invocation can exhaust memory or CPU | Set quotas, timeouts, and cancellation |
+| Undefined lifecycle | Resource leaks or using runtime after dispose | Define states and ownership |
+| Dropping source mappings | Hard to diagnose errors in production | Package appropriate debug metadata |
+| Unintended state shared across invocations | Data leaks across requests or tenants | Isolate execution contexts and define state scope |
+| Updating artifacts while in use | Active invocations may fail or read unloaded modules | Manage artifact versions and lifecycles |
+| Treating containers as the sole security boundary | Processes may still hold excessive host privileges | Combine OS isolation, capabilities, and quotas |
+| Never testing in a clean environment | Hidden dependencies surface only at deployment | Test the bundle in the target environment |
 
-## 23. Quy trình thiết kế và triển khai runtime độc lập
+## 23. Process for Designing and Deploying a Standalone Runtime
 
-Một quy trình thực tế có thể gồm:
+A practical process can include:
 
-1. **Xác định người tiêu thụ:** runtime được gọi từ CLI, thư viện host, service hay worker?
-2. **Chọn mô hình thực thi:** interpreter, AST evaluator, bytecode VM, IR executor hay mã native.
-3. **Tách build-time và run-time:** quyết định parser, compiler và validator nào không cần có trong production.
-4. **Định nghĩa artifact:** format, manifest, entry point, module, debug mapping và integrity metadata.
-5. **Định nghĩa runtime API:** lifecycle, load, invoke, result, exception và dispose.
-6. **Xác định host boundary:** input/output, capability, ABI và ownership.
-7. **Đóng gói thư viện:** standard library, extension và native dependencies.
-8. **Thiết lập version policy:** language, compiler, artifact, runtime, stdlib và extension.
-9. **Thiết kế bảo mật:** sandbox, capability, quota, xác thực artifact và isolation.
-10. **Thiết kế vận hành:** logging, tracing, health check, metrics, update và rollback.
-11. **Kiểm thử môi trường sạch:** xác nhận không cần toolchain phát triển.
-12. **Tài liệu hóa target support:** OS, CPU, host runtime, dependency và quy trình nâng cấp.
+1. **Identify consumers:** is the runtime invoked from a CLI, host library, service, or worker?
+2. **Choose the execution model:** interpreter, AST evaluator, bytecode VM, IR executor, or native code.
+3. **Separate build-time and run-time:** decide which parsers, compilers, and validators do not belong in production.
+4. **Define the artifact:** format, manifest, entry point, modules, debug mappings, and integrity metadata.
+5. **Define the runtime API:** lifecycle, load, invoke, result, exceptions, and dispose.
+6. **Define the host boundary:** inputs/outputs, capabilities, ABI, and ownership.
+7. **Package libraries:** standard library, extensions, and native dependencies.
+8. **Establish a versioning policy:** language, compiler, artifact, runtime, stdlib, and extensions.
+9. **Design security:** sandbox, capabilities, quotas, artifact verification, and isolation.
+10. **Design operations:** logging, tracing, health checks, metrics, updates, and rollback.
+11. **Test in a clean environment:** verify no development toolchain is required.
+12. **Document target support:** OS, CPU, host runtime, dependencies, and upgrade procedures.
 
-Kết quả của quy trình không chỉ là một executable. Nó là hợp đồng triển khai có thể kiểm chứng giữa compiler, artifact, runtime, ứng dụng chủ và môi trường vận hành.
+The outcome of this process is not just an executable. It is a verifiable deployment contract connecting the compiler, artifact, runtime, host application, and operational environment.
 
-## 24. Tiêu chí của một runtime độc lập tốt
+## 24. Criteria of a Good Standalone Runtime
 
-Một runtime độc lập tốt thực thi artifact theo đúng ngữ nghĩa DSL, có phụ thuộc được công bố, có API và lifecycle rõ ràng, đồng thời cung cấp các giới hạn cần thiết để chạy an toàn trong môi trường đích.
+A good standalone runtime executes artifacts strictly according to DSL semantics, declares its dependencies, provides a clear API and lifecycle, and enforces necessary bounds to run safely in the target environment.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Runtime có cần parser/compiler khi chạy hay chỉ cần artifact đã chuẩn bị?
-- Artifact format và phiên bản runtime được xác định như thế nào?
-- Thư viện chuẩn và extension nào bắt buộc?
-- Host truyền dữ liệu và capability qua hợp đồng nào?
-- Runtime quản lý invocation, bộ nhớ, task và tài nguyên ra sao?
-- Chương trình được phép truy cập filesystem, network và service nào?
-- Timeout, cancellation và quota được thực thi ở đâu?
-- Lỗi runtime được ánh xạ về source và quan sát như thế nào?
-- Có thể cập nhật hoặc rollback artifact mà không làm hỏng invocation đang chạy không?
-- Gói triển khai có chạy được trong môi trường sạch với các phụ thuộc đã công bố không?
+- Does the runtime need a parser/compiler at execution time, or only prepared artifacts?
+- How are artifact formats and runtime versions identified?
+- Which standard library and extensions are mandatory?
+- Through what contract does the host pass data and capabilities?
+- How does the runtime manage invocations, memory, tasks, and resources?
+- Which filesystems, networks, and services may programs access?
+- Where are timeouts, cancellations, and quotas enforced?
+- How are runtime errors mapped back to source and observed?
+- Can artifacts be updated or rolled back without breaking running invocations?
+- Does the deployment package run in a clean environment with only declared dependencies?
 
-Runtime độc lập tách việc phát triển ngôn ngữ khỏi việc vận hành chương trình DSL. Khi artifact, API, versioning, capability và lifecycle được thiết kế rõ, compiler có thể phục vụ quá trình xây dựng trong khi runtime nhỏ gọn và có kiểm soát đảm nhận việc thực thi ở production, trong ứng dụng chủ hoặc trên nhiều nền tảng được hỗ trợ.
+A standalone runtime separates language development from operating DSL programs. When artifacts, APIs, versioning, capabilities, and lifecycles are cleanly designed, the compiler handles build-time tasks while a lean, controlled runtime handles execution in production, embedded host apps, or across supported platforms.

@@ -1,24 +1,24 @@
-# Tách dữ liệu cấu hình bất biến khỏi trạng thái mỗi lần gọi trong Aspect
+# Separating Immutable Configuration Data from Per-Call State in Aspects
 
-## 1. Vấn đề thực sự: cùng một aspect xử lý nhiều lần gọi
+## 1. The real problem: one aspect handles many calls
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming – AOP)**, một **aspect** đóng gói **pointcut** và **advice** cho mối quan tâm cắt ngang: audit, logging, tracing, kiểm tra chính sách, đo thời gian, retry hoặc kiểm soát truy cập. Trong nhiều mô hình, một **aspect instance được dùng chung** để xử lý nhiều join point hoặc nhiều lần xuất hiện của cùng một join point.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** encapsulates **pointcuts** and **advice** for a cross-cutting concern: auditing, logging, tracing, policy checks, timing, retry, or access control. In many models, a **shared aspect instance** handles multiple join points or multiple occurrences of the same join point.
 
-Điều đó không có nghĩa mọi dữ liệu mà advice sử dụng cũng nên đặt vào một **field dùng chung**.
+That does not mean all data used by the advice should be placed into a **shared field**.
 
-Một advice có thể cần **hai loại dữ liệu có vòng đời hoàn toàn khác nhau**:
+An advice may need **two categories of data with completely different lifecycles**:
 
-- **Cấu hình/chính sách (configuration/policy):** những giá trị làm nền cho hành vi, ví dụ giới hạn số lần retry, mẫu định danh method được theo dõi, nhãn metric, ngưỡng thời gian, những nhóm lỗi được phép chuyển đổi. Chúng thường được đọc bởi nhiều invocation và có thể được biểu diễn thành **bất biến (immutable)**.
-- **Trạng thái của một lượt gọi (per-invocation state):** mã tương quan của lượt hiện tại, thời điểm bắt đầu, argument đã chọn, số retry đã thử, kết quả tạm, Throwable đang xử lý. Những giá trị này **phải gắn đúng lượt invocation**, không vô tình bị lượt khác ghi đè.
+- **Configuration/policy:** baseline values governing behavior, such as retry limits, tracked method identifier patterns, metric labels, duration thresholds, and convertible error groups. These are typically read by many invocations and can be represented as **immutable**.
+- **Per-invocation state:** the current call's correlation ID, start timestamp, selected argument, retry attempts tried so far, temporary result, or active `Throwable`. These values **must stay bound to the right invocation** and never be accidentally overwritten by another call.
 
-Một thiết kế tốt thường có dạng:
+A good design usually takes this shape:
 
 ```text
-                      Aspect dùng chung
+                       Shared aspect
                     +--------------------+
                     | ConfigStore        |
                     | Policy snapshot    |
-                    | Helpers stateless  |
+                    | Stateless helpers  |
                     +---------+----------+
                               |
              +----------------+----------------+
@@ -32,71 +32,71 @@ Một thiết kế tốt thường có dạng:
         +------------+   +------------+   +------------+
 ```
 
-**Nguyên tắc trung tâm:** *Dùng cấu hình bất biến có thể chia sẻ an toàn; chọn một snapshot nhất quán cho từng lượt gọi; giữ những dữ liệu biến đổi riêng của lượt gọi trong local variables hoặc invocation context có vòng đời rõ ràng.*
+**Core principle:** *Use immutable configuration that can be safely shared; pick one consistent snapshot per invocation; keep per-call mutable data in local variables or an invocation context with a clear lifecycle.*
 
-> **Phạm vi:** Bài này trình bày kiến thức AOP cơ bản và nâng cao nói chung, không gắn vào một công cụ cụ thể. “Around advice”, “before/after advice”, “join point”, “proxy” và “weaving” là các khái niệm tổng quát; từng công cụ có API, instantiation policy và mức hỗ trợ khác nhau. Ví dụ Java 17+ dùng Java Dynamic Proxy để thực nghiệm **nguyên tắc tách cấu hình và trạng thái**, không giả định mọi AOP đều triển khai bằng proxy.
+> **Scope:** This lesson presents general basic and advanced AOP concepts without tying into a specific tool. "Around advice", "before/after advice", "join point", "proxy", and "weaving" are general terms; each tool differs in API, instantiation policy, and level of support. The Java 17+ example uses Java Dynamic Proxy to experiment with the **principle of separating config and state**, without assuming all AOP is implemented with proxies.
 
-## 2. Phân loại dữ liệu trước khi quyết định đặt ở đâu
+## 2. Classifying data before deciding where it lives
 
-Một aspect có thể cần tới ít nhất bốn nhóm dữ liệu:
+An aspect may require at least four categories of data:
 
-| Nhóm | Ví dụ | Phạm vi sở hữu hợp lý |
+| Category | Example | Appropriate ownership scope |
 | --- | --- | --- |
-| **Cấu hình tương đối ổn định** | `maxAttempts`, ngưỡng log, tập prefix cấm | Immutable snapshot dùng chung |
-| **Metadata bất biến** | Tên method, chữ ký, quy tắc pointcut đã phân tích | Read-only metadata/cache có key chuẩn |
-| **State mỗi invocation** | `startNanos`, `currentId`, `attempt`, selected argument | Biến local trong around hoặc invocation context |
-| **State tổng hợp lâu dài** | Tổng số lời gọi, circuit state, cache counters | Shared component có concurrency contract |
-| **State theo request/task** | Trace ID, actor/context đã xác minh | Context với propagation và cleanup riêng |
-| **State theo target** | Cache riêng target, counter per-object | Per-target association nếu phù hợp |
+| **Relatively stable configuration** | `maxAttempts`, log threshold, forbidden prefix set | Shared immutable snapshot |
+| **Immutable metadata** | Method name, signature, parsed pointcut rules | Read-only metadata/cache with proper keys |
+| **Per-invocation state** | `startNanos`, `currentId`, `attempt`, selected argument | Local variables in around advice or invocation context |
+| **Long-lived aggregate state** | Total call count, circuit state, cache counters | Shared component with a concurrency contract |
+| **Per-request/task state** | Trace ID, verified actor/context | Context with dedicated propagation and cleanup |
+| **Per-target state** | Target-specific cache, per-object counter | Per-target association when appropriate |
 
-Không nên gom tất cả thành một object lớn tên `AspectContext` rồi gắn lên singleton aspect. Khi đó các field per-invocation sẽ trở thành dữ liệu chia sẻ ngoài ý muốn.
+Do not lump everything into one large object named `AspectContext` and attach it to a singleton aspect. Doing so turns per-invocation fields into unintended shared data.
 
-### Một trường hợp dễ nhầm
+### An easy-to-confuse case
 
 ```java
-// Ví dụ sai về phạm vi state, không phải chương trình độc lập.
+// Incorrect state-scoping example, not a standalone program.
 final class LoggingAspect {
-    private final int maxLength = 120; // Cấu hình có thể dùng chung.
-    private String currentUser;        // Sai nếu dùng cho từng request.
-    private long startNanos;           // Sai nếu dùng cho từng invocation.
+    private final int maxLength = 120; // Config can be shared.
+    private String currentUser;        // Wrong if used per request.
+    private long startNanos;           // Wrong if used per invocation.
 }
 ```
 
-`maxLength` là một giá trị cấu hình; nếu không đổi theo thời gian thì việc dùng chung hoàn toàn hợp lý. Nhưng `currentUser` và `startNanos` có ý nghĩa với **một hoạt động cụ thể**. Nếu hai lời gọi chạy đồng thời hoặc lồng nhau, một invocation có thể đọc giá trị của invocation khác.
+`maxLength` is a configuration value; if it does not change over time, sharing it is completely reasonable. However, `currentUser` and `startNanos` have meaning for **one specific operation**. If two calls run concurrently or nested, one invocation can read another's value.
 
-## 3. Immutable config không phải “mọi field đều phải final”
+## 3. Immutable config is not "make every field final"
 
-Một class có field `final` không tự động bất biến sâu:
+A class with `final` fields is not automatically deeply immutable:
 
 ```java
-// Minh họa antipattern.
+// Illustrates an antipattern.
 final class WeakPolicy {
     final java.util.Set<String> forbiddenPrefixes;
 
     WeakPolicy(java.util.Set<String> source) {
-        this.forbiddenPrefixes = source; // Giữ alias mutable của caller.
+        this.forbiddenPrefixes = source; // Retains caller's mutable alias.
     }
 }
 ```
 
-Caller tạo một `HashSet` rồi truyền vào constructor. Nếu `WeakPolicy` giữ **chính reference đó**, caller còn có thể `source.add("X")` về sau, làm “cấu hình” thay đổi **không đi qua cơ chế publish/reload**.
+A caller creates a `HashSet` and passes it to the constructor. If `WeakPolicy` retains **that exact reference**, the caller can later invoke `source.add("X")`, changing the "configuration" **without going through a publish/reload mechanism**.
 
-**`final` bảo vệ việc gán lại reference của field, không tự ngăn object được reference tới bị mutate.**
+**`final` prevents reassigning the field reference; it does not prevent the referenced object from being mutated.**
 
-### Các điều kiện thường cần cho một snapshot bất biến
+### Typical conditions for an immutable snapshot
 
-1. Field không được reassign sau khi xây dựng.
-2. Những mutable collection được **defensive copy** hoặc dùng persistent immutable structure thích hợp.
-3. Không để lộ mutable array/list/map bên trong qua getter.
-4. Các phần tử lồng nhau cũng phải bất biến hoặc được sao chép phù hợp.
-5. Constructor xác minh invariant: giới hạn không âm, tên phiên bản hợp lệ, không có element null ngoài quy tắc, policy không mâu thuẫn.
-6. Không để `this` “thoát” khỏi constructor trước khi khởi tạo xong.
-7. Khi reload, tạo **snapshot mới** thay vì chỉnh sửa snapshot đang có nhiều caller sử dụng.
+1. Fields are not reassigned after construction.
+2. Mutable collections are **defensively copied** or backed by appropriate persistent immutable structures.
+3. Internal mutable arrays/lists/maps are never exposed through getters.
+4. Nested elements are also immutable or copied appropriately.
+5. The constructor validates invariants: non-negative limits, valid version names, no disallowed null elements, non-conflicting policy rules.
+6. `this` does not "escape" from the constructor before initialization finishes.
+7. On reload, create a **new snapshot** instead of mutating a snapshot currently in use by callers.
 
-### Java 17 record là công cụ tiện lợi, nhưng chỉ shallowly immutable
+### Java 17 records are convenient, yet only shallowly immutable
 
 ```java
-// Một ví dụ độc lập về data holder.
+// Standalone data holder example.
 record Policy(String version, int maxLength,
               java.util.Set<String> prefixes) {
     Policy {
@@ -108,17 +108,17 @@ record Policy(String version, int maxLength,
 }
 ```
 
-Record có các component fields ngầm là `final`, và `Set.copyOf` tạo hoặc dùng một unmodifiable set theo contract. Với `Set<String>`, cả cấu trúc set lẫn `String` elements đều có semantics bất biến thích hợp.
+A record's component fields are implicitly `final`, and `Set.copyOf` creates or reuses an unmodifiable set per its contract. With `Set<String>`, both the set structure and `String` elements have appropriate immutable semantics.
 
-Nhưng nếu component là `List<MutableRule>`, `List.copyOf` **chỉ copy cấu trúc ngoài**; một `MutableRule` bên trong vẫn có thể bị thay đổi. Vì vậy phải xem **toàn bộ object graph**, không chỉ keyword `record` hoặc `final`.
+However, if a component is `List<MutableRule>`, `List.copyOf` **copies only the outer structure**; a `MutableRule` inside can still be mutated. Therefore you must inspect the **entire object graph**, not just the `record` or `final` keyword.
 
-### Dữ liệu bất biến là lời hứa thiết kế
+### Immutability is a design promise
 
-Một getter trả mảng `byte[]` nội bộ có thể cho caller sửa trực tiếp nội dung. Nếu cấu hình chứa array hay map lồng nhau, cần dùng defensive copies ở cả **đầu vào** và **đầu ra** khi cần thiết; với nested elements mutable, copy sâu hoặc chuyển thành immutable types phù hợp.
+A getter returning an internal `byte[]` array can allow callers to modify its contents directly. If configuration holds nested arrays or maps, apply defensive copies on both **input** and **output** when needed; for mutable nested elements, deep copy or convert them to suitable immutable types.
 
-## 4. Tại sao phải tách config khỏi per-call state?
+## 4. Why separate config from per-call state?
 
-Một cấu hình có thể được dùng bởi nhiều caller và tồn tại hàng giờ, trong khi state của một invocation thường sống vài microseconds đến seconds.
+Configuration may serve many callers and live for hours, whereas an invocation's state typically lives for microseconds to seconds.
 
 ```text
 Shared configuration lifetime:
@@ -134,21 +134,21 @@ Invocation C:
                                           |---state C---|
 ```
 
-Nếu trộn hai loại này:
+If these two are mixed:
 
-- Reload cấu hình có thể ghi đè dữ liệu một invocation đang chạy.
-- Invocation B có thể ghi đè `startNanos` hoặc `currentId` của A.
-- Một request object được giữ trong field shared có thể sống lâu hơn request, gây retention và rò dữ liệu.
-- Khó phân biệt “version policy của lượt gọi A” với “policy hiện hành khi A kết thúc”.
-- Một aspect shared trở thành tập hợp mutable field đòi synchronized phức tạp.
-- Test không xác định được lỗi do visibility/race, do policy update hay do join point không được can thiệp.
+- Config reload can overwrite an active invocation's data.
+- Invocation B can overwrite A's `startNanos` or `currentId`.
+- A request object stored in a shared field can outlive the request, causing retention and data leaks.
+- It becomes hard to distinguish "the policy version of call A" from "the active policy when A ended."
+- A shared aspect turns into a tangle of mutable fields requiring complex `synchronized` blocks.
+- Tests cannot tell whether a failure came from visibility/races, a policy update, or a missed join point.
 
-Tách scope giúp **cấu hình chia sẻ an toàn** và **dữ liệu của từng invocation cô lập** mà không nhất thiết phải tạo aspect object mới cho mỗi call.
+Separating scopes keeps **configuration safely shared** and **each invocation's data isolated** without necessarily creating a new aspect object for every call.
 
-## 5. Sai lầm cổ điển: field `currentRequestId` trên aspect dùng chung
+## 5. Classic mistake: `currentRequestId` field on a shared aspect
 
 ```java
-// KHÔNG an toàn nếu một instance được nhiều invocation dùng.
+// UNSAFE if one instance is used by multiple invocations.
 final class UnsafeAdvice {
     String currentRequestId;
 
@@ -162,41 +162,41 @@ final class UnsafeAdvice {
 }
 ```
 
-Hai thread có thể xen kẽ:
+Two threads can interleave:
 
 ```text
 Thread A: before("A") -> currentRequestId = "A"
 Thread B: before("B") -> currentRequestId = "B"
-Thread A: after()     -> đọc "B" (sai)
+Thread A: after()     -> reads "B" (wrong)
 ```
 
-Ngay cả **một thread duy nhất**, lời gọi lồng nhau cũng có thể gây lỗi:
+Even on a **single thread**, nested calls can break:
 
 ```text
 before(outer) -> currentRequestId = "outer"
    target.outer()
       before(inner) -> currentRequestId = "inner"
       after(inner)
-after(outer) -> vẫn đọc "inner" (sai)
+after(outer) -> still reads "inner" (wrong)
 ```
 
-Đây là **reentrancy**, không chỉ là multi-thread race.
+This is **reentrancy**, not just a multi-thread race.
 
-Thêm `volatile` hay `AtomicReference<String>` chỉ làm một số thao tác đọc/ghi có semantics đồng bộ phù hợp; nó **không biến một slot dùng chung thành nhiều slot theo invocation**. Tương tự, chỉ synchronized các setter/getter không tạo ra correlation identity.
+Adding `volatile` or `AtomicReference<String>` only gives certain reads and writes proper synchronization semantics; it **does not turn one shared slot into multiple per-invocation slots**. Likewise, merely synchronizing setters and getters does not create correlation identity.
 
-**Giải pháp cốt lõi là thay đổi nơi lưu state**, không chỉ thêm khóa.
+**The core fix is changing where state lives**, not just adding locks.
 
-## 6. Dùng local variables cho around advice
+## 6. Using local variables in around advice
 
-Một around advice thường có thể bao trọn invocation và gọi `proceed`:
+An around advice can typically wrap the invocation and call `proceed`:
 
 ```java
-// Pseudocode của around advice; proceed() phụ thuộc API AOP cụ thể.
+// Around advice pseudocode; proceed() depends on the specific AOP API.
 Object around(Operation joinPoint, PolicyStore policies)
         throws Throwable {
-    Policy policy = policies.snapshot(); // Chọn một phiên bản ở đầu lời gọi.
-    String invocationId = joinPoint.id(); // Local của riêng lời gọi.
-    long startedAt = System.nanoTime();   // Local của riêng lời gọi.
+    Policy policy = policies.snapshot(); // Pick one version at call entry.
+    String invocationId = joinPoint.id(); // Local to this call.
+    long startedAt = System.nanoTime();   // Local to this call.
 
     try {
         validate(joinPoint, policy);
@@ -208,28 +208,28 @@ Object around(Operation joinPoint, PolicyStore policies)
 }
 ```
 
-`Operation` và `PolicyStore` trong đoạn pseudocode thể hiện ý tưởng, không phải các API chuẩn AOP của Java SE. Điểm cần học là:
+`Operation` and `PolicyStore` in this pseudocode express the concept rather than standard Java SE AOP APIs. The takeaways are:
 
-- `policy` được **lấy một lần** từ provider ở entry.
-- `invocationId` và `startedAt` là local variables của stack frame hiện tại.
-- Invocation lồng nhau tạo **stack frame khác** nên không ghi đè local của outer.
-- `finally` chạy trên đường return và throw theo Java semantics.
-- Snapshot được dùng trong cả validation và ghi nhận outcome của **cùng invocation**.
+- `policy` is **fetched once** from the provider at entry.
+- `invocationId` and `startedAt` are local variables in the current stack frame.
+- Nested invocations create **separate stack frames** and therefore do not overwrite outer locals.
+- `finally` runs on both return and throw paths per Java semantics.
+- The snapshot is used in both validation and outcome recording for the **same invocation**.
 
-Một aspect singleton hoàn toàn có thể là **stateless về dữ liệu mỗi lời gọi** mặc dù method advice sử dụng nhiều local variables.
+A singleton aspect can be completely **stateless with respect to per-call data** even while its advice method uses many local variables.
 
-### `System.nanoTime` là mốc duration
+### `System.nanoTime` is a duration reference
 
-`System.nanoTime()` phù hợp đo **elapsed time** trong cùng JVM, không phải timestamp lịch/UNIX. Nếu ghi elapsed ở `finally`, phải đảm bảo hiểu duration đo phạm vi around (có thể bao gồm advice khác, retry hoặc thời gian chờ) chứ không nhất thiết riêng business method body.
+`System.nanoTime()` is suited for measuring **elapsed time** within the same JVM, not wall-clock/UNIX timestamps. When recording elapsed time in `finally`, make sure you understand that the duration covers the around scope (which may include other advice, retries, or waiting), not necessarily just the business method body.
 
-## 7. Cấu hình bất biến vẫn cần công bố an toàn
+## 7. Immutable config still needs safe publication
 
-Giả sử chương trình muốn đổi policy từ `v1` sang `v2` khi đang có nhiều thread gọi advice. Có hai yêu cầu:
+Suppose the program wants to switch policy from `v1` to `v2` while multiple threads invoke the advice. There are two requirements:
 
-1. **Snapshot mới phải được tạo hoàn chỉnh, hợp lệ trước khi công bố.**
-2. **Caller phải lấy snapshot có semantics visibility/atomicity phù hợp.**
+1. **The new snapshot must be completely constructed and validated before publication.**
+2. **Callers must read the snapshot with proper visibility/atomicity semantics.**
 
-Một pattern thường gặp trong Java:
+A common Java pattern:
 
 ```java
 final class PolicyStore {
@@ -251,39 +251,39 @@ final class PolicyStore {
 }
 ```
 
-`AtomicReference.set` có semantics volatile write; `get` có semantics volatile read. Kết hợp với **snapshot immutable, constructed đúng**, một invocation sẽ nhận một reference tới object đã được công bố an toàn. Thay `active` bằng `volatile Policy active` và gán atomic một reference cũng có thể đáp ứng bài toán **đổi cả snapshot** nếu không cần compare-and-set.
+`AtomicReference.set` has volatile-write semantics; `get` has volatile-read semantics. Combined with a **properly constructed immutable snapshot**, an invocation receives a reference to a safely published object. Replacing `active` with `volatile Policy active` and atomically assigning a single reference can also solve the problem of **swapping the whole snapshot** when compare-and-set is not needed.
 
-**Tính atomic của reference không làm nội dung object mutable tự an toàn.** Nếu code giữ cùng `Policy` rồi sửa `HashMap` bên trong từ thread khác, vấn đề race/inconsistency vẫn còn.
+**Reference atomicity does not make mutable object contents safe.** If code keeps the same `Policy` and mutates a `HashMap` inside it from another thread, races and inconsistencies remain.
 
-### Safe publication khác atomic update của từng field
+### Safe publication differs from atomic updates to individual fields
 
-Nếu dùng các field cấu hình riêng:
+If separate configuration fields are used:
 
 ```java
-// Ví dụ CÓ THỂ TẠO TRẠNG THÁI LỆCH khi reload từng field.
+// Example THAT CAN CREATE SKEWED STATE when reloading field by field.
 volatile int maxLength;
 volatile String policyVersion;
 volatile java.util.Set<String> forbiddenPrefixes;
 ```
 
-Updater lần lượt thay ba field; caller có thể thấy `maxLength` mới nhưng `policyVersion` cũ. Volatile cho từng field **không tạo giao dịch atomic giữa nhiều field**.
+An updater updates the three fields one after another; a caller can observe the new `maxLength` alongside the old `policyVersion`. Marking each field `volatile` **does not form an atomic transaction across multiple fields**.
 
-Một snapshot immutable gom các field liên quan cho phép **thay thế một reference duy nhất**, giúp các giá trị đi cùng một version.
+An immutable snapshot grouping related fields allows **replacing a single reference**, keeping values aligned to the same version.
 
-## 8. Snapshot một lần cho mỗi invocation: quy tắc quan trọng nhất
+## 8. Snapshot once per invocation: the most important rule
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-// Mã minh họa sai về tính nhất quán xuyên thời điểm.
+// Incorrect snippet illustrating cross-time inconsistency.
 if (store.snapshot().maxLength() >= text.length()) {
     log("allow@" + store.snapshot().version());
 }
 ```
 
-Nếu config reload **giữa hai lần `snapshot()`**, quyết định được đưa ra theo `v1` nhưng log lại gắn nhãn `v2`. Đó là lỗi **mixed-version decision**.
+If config reloads **between the two `snapshot()` calls**, the decision is made under `v1` yet the log is tagged `v2`. That is a **mixed-version decision** bug.
 
-Giải pháp:
+Solution:
 
 ```java
 Policy policy = store.snapshot();
@@ -293,33 +293,33 @@ if (text.length() <= policy.maxLength()) {
 }
 ```
 
-Lưu `policy` vào local **một lần** rồi dùng xuyên suốt lần gọi. Nếu provider chỉ publish immutable snapshots, invocation giữ được consistency nội bộ ngay cả khi một thread khác đã reload.
+Store `policy` in a local variable **once** and use it throughout the call. If the provider only publishes immutable snapshots, the invocation maintains internal consistency even if another thread reloads mid-call.
 
-### Hệ quả thời gian
+### Timing consequences
 
-- Invocation A bắt đầu dưới `v1`, chọn snapshot v1.
-- Configuration được reload sang `v2` khi A còn đang chạy.
-- Invocation B bắt đầu sau reload, có thể chọn v2.
-- A hoàn tất dựa trên v1; B dùng v2.
-- Log/metric nên ghi **policy version thực sự đã được A/B sử dụng**, không luôn lấy current version ở thời điểm kết thúc.
+- Invocation A starts under `v1`, selecting snapshot v1.
+- Configuration reloads to `v2` while A is still running.
+- Invocation B starts after reload, selecting v2.
+- A completes based on v1; B uses v2.
+- Logs/metrics should record the **policy version actually used by A/B**, rather than always fetching the current version at completion time.
 
-**Đây là snapshot consistency theo lời gọi**, không phải yêu cầu mọi invocation cùng thấy một phiên bản.
+**This is per-invocation snapshot consistency**, not a requirement that every invocation see the same version.
 
-## 9. Ví dụ Java 17+ thực thi được: immutable snapshot và state theo lời gọi
+## 9. Runnable Java 17+ example: immutable snapshot and per-call state
 
-Ví dụ tiếp theo dùng **Java Dynamic Proxy** để mô phỏng một aspect shared. Mục tiêu là **nhìn thấy trực tiếp**:
+The following example uses **Java Dynamic Proxy** to simulate a shared aspect. The goal is to **directly observe**:
 
-1. `Policy` chứa cấu hình bất biến có defensive copy.
-2. `PolicyStore` dùng `AtomicReference` để publish nguyên snapshot.
-3. Handler dùng một `Policy` local và một `String text` local **cho từng lần `invoke`**.
-4. Target cố ý reload `v1 → v2` giữa một outer invocation.
-5. Target gọi qua proxy một lần nữa để tạo nested invocation mới.
-6. **Outer advice tiếp tục dùng v1**, inner advice nhận v2.
-7. Policy v2 chặn dữ liệu không hợp lệ mà không làm nhiễm state của invocation khác.
+1. `Policy` holds immutable configuration with defensive copying.
+2. `PolicyStore` uses `AtomicReference` to publish the whole snapshot.
+3. The handler uses a local `Policy` and local `String text` **for each `invoke` call**.
+4. The target intentionally reloads `v1 → v2` midway through an outer invocation.
+5. The target calls through the proxy again to create a nested invocation.
+6. **The outer advice continues using v1**, while the inner advice receives v2.
+7. Policy v2 blocks invalid inputs without polluting another invocation's state.
 
-Đây là demo **kiểm chứng ngữ nghĩa**, không phải cú pháp pointcut của một engine AOP nhất định. Lời gọi qua wrapper proxy là điều kiện để handler chạy; các đường gọi raw khác không tự được intercept.
+This demo **verifies semantics**, not the pointcut syntax of a specific AOP engine. Calling through the proxy wrapper is required for the handler to run; other raw call paths are not intercepted automatically.
 
-### 9.1. Tệp `AspectConfigStateDemo.java`
+### 9.1. File `AspectConfigStateDemo.java`
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -402,8 +402,8 @@ public class AspectConfigStateDemo {
         @Override
         public Object invoke(Object proxy, Method method,
                              Object[] args) throws Throwable {
-            Policy policy = store.snapshot(); // Một snapshot/call.
-            String text = (String) args[0];   // State local/call.
+            Policy policy = store.snapshot(); // One snapshot per call.
+            String text = (String) args[0];   // Local state per call.
 
             System.out.println("advice.before " + text
                     + "@" + policy.version());
@@ -472,16 +472,16 @@ public class AspectConfigStateDemo {
 }
 ```
 
-### 9.2. Biên dịch và chạy
+### 9.2. Compiling and running
 
-Yêu cầu **JDK 17 trở lên**. Đặt tệp `AspectConfigStateDemo.java` trong thư mục hiện hành:
+Requires **JDK 17 or higher**. Place `AspectConfigStateDemo.java` in the current directory:
 
 ```bash
 javac --release 17 -encoding UTF-8 AspectConfigStateDemo.java
 java AspectConfigStateDemo
 ```
 
-**Standard output đã được đối chiếu khi biên dịch và chạy thực tế:**
+**Verified standard output from actual compilation and execution:**
 
 ```text
 config.copied true
@@ -508,27 +508,27 @@ advice.finally X@v2
 caller.error blocked X
 ```
 
-Ví dụ sử dụng một thread để **thứ tự output xác định**; nó minh họa nested/reentrant invocation và thay snapshot trong khi outer chưa kết thúc. Mô hình tương tự cũng hỗ trợ concurrent invocations nếu các thành phần chia sẻ tuân thủ concurrency contract, nhưng demo không hứa thứ tự stdout khi chạy nhiều thread.
+The example uses a single thread for **deterministic output order**; it illustrates nested/reentrant invocations and changing snapshots while an outer call is still running. The same model supports concurrent invocations as long as shared components follow concurrency contracts, though the demo does not guarantee stdout ordering across multiple threads.
 
-### 9.3. Giải thích `config.copied true`
+### 9.3. Explaining `config.copied true`
 
-`original` là một `HashSet` có thể sửa. Constructor `Policy` dùng `Set.copyOf` để lấy một cấu trúc không cho sửa. Khi code gọi `original.add("B")`, policy v1 **không** thấy prefix B. Đây là ví dụ về **defensive copy lúc tạo snapshot**.
+`original` is a mutable `HashSet`. The `Policy` constructor uses `Set.copyOf` to obtain an unmodifiable structure. When the code executes `original.add("B")`, policy v1 does **not** see prefix `B`. This demonstrates **defensive copying when creating a snapshot**.
 
-Nó không có nghĩa mọi `Set.copyOf` thực hiện deep copy các elements. Ở đây element là `String` nên không có mutable fields bị lộ qua element.
+This does not mean `Set.copyOf` deep-copies elements in every case. Here the elements are `String` instances, so no mutable fields are exposed through elements.
 
-### 9.4. Tại sao outer có `v1` nhưng inner có `v2`?
+### 9.4. Why does outer see `v1` while inner sees `v2`?
 
-Outer gọi `intercepted.execute("outer")`:
+Outer calls `intercepted.execute("outer")`:
 
-1. Handler lấy một `Policy` snapshot **v1** vào local `policy`.
-2. Handler xác minh `outer` (5 ký tự) trong ngưỡng v1 = 8.
-3. Target in `target outer`.
-4. Target gọi `store.reload(new Policy("v2", 3, ...))`.
-5. Target dùng `self.execute("in")`; `self` được bind tới **proxy**.
-6. Nested handler invocation lấy snapshot **v2** mới, kiểm `"in"` và hoàn tất.
-7. Quay về outer handler, local `policy` vẫn trỏ v1; phần after/finally in `@v1`.
+1. Handler captures snapshot **v1** into local `policy`.
+2. Handler validates `outer` (5 characters) within v1 limit = 8.
+3. Target prints `target outer`.
+4. Target calls `store.reload(new Policy("v2", 3, ...))`.
+5. Target calls `self.execute("in")`; `self` is bound to the **proxy**.
+6. Nested handler invocation fetches new snapshot **v2**, validates `"in"`, and completes.
+7. Returning to the outer handler, local `policy` still points to v1; after/finally print `@v1`.
 
-Kết quả:
+Result:
 
 ```text
 advice.before outer@v1
@@ -539,69 +539,69 @@ advice.after outer@v1
 advice.finally outer@v1
 ```
 
-**Không có data race trong ví dụ**, nhưng vẫn tồn tại tình huống đổi phiên bản trong khi một call đang chạy. Chính local snapshot đã giữ vững nhất quán theo invocation. Nếu handler liên tục gọi `store.snapshot()` ở before/after, log outer rất dễ gắn nhãn v2 dù quyết định allow ban đầu dựa trên v1.
+**There is no data race in the example**, yet the version still changes while a call is running. The local snapshot preserves per-invocation consistency. If the handler called `store.snapshot()` repeatedly in before/after, the outer log could easily be labeled `v2` even though its initial allow decision used `v1`.
 
-### 9.5. Dùng snapshot v2 với các lời gọi sau
+### 9.5. Using snapshot v2 for subsequent calls
 
-Sau khi outer kết thúc, `PolicyStore` giữ v2:
+After outer finishes, `PolicyStore` holds v2:
 
-- `"OK"` có 2 ký tự, không bắt đầu bằng prefix `X` nên được chấp nhận.
-- `"abcd"` có 4 ký tự, vượt maxLength 3 nên bị chặn.
-- `"X"` bị chặn bởi `forbiddenPrefixes` dù độ dài hợp lệ.
+- `"OK"` has 2 characters and does not start with `X`, so it is allowed.
+- `"abcd"` has 4 characters, exceeding `maxLength` 3, so it is blocked.
+- `"X"` is blocked by `forbiddenPrefixes` despite valid length.
 
-Mỗi invocation có local `text` và `policy` riêng. Handler ghi `finally` đúng version ngay cả khi ném `IllegalArgumentException`.
+Each invocation has its own local `text` and `policy`. The handler logs the right version in `finally` even when `IllegalArgumentException` is thrown.
 
-### 9.6. Demo này có thực sự dùng immutable config?
+### 9.6. Does this demo truly use immutable config?
 
-Có, trong phạm vi dữ liệu đã biểu diễn:
+Yes, within the scope of the data modeled:
 
-- `Policy` là record có version, int và unmodifiable `Set<String>`.
-- `Policy` không cung cấp setter.
-- Caller sửa `original` không đổi nội dung policy.
-- Reload tạo **Policy object mới**, thay vì sửa set/fields của object cũ.
-- `AtomicReference` công bố reference mới.
-- Handler đọc reference **một lần mỗi invocation**.
+- `Policy` is a record holding a version, an `int`, and an unmodifiable `Set<String>`.
+- `Policy` exposes no setters.
+- Mutating `original` by the caller does not alter policy contents.
+- Reloading creates a **new `Policy` object** instead of mutating the old object's set/fields.
+- `AtomicReference` publishes the new reference.
+- The handler reads the reference **once per invocation**.
 
-Nếu policy trong thực tế chứa mutable rule object, map lồng nhau hoặc byte arrays, phải củng cố defensive copy tương ứng. **Không suy rộng rằng mọi record đều deep immutable.**
+If real-world policies contain mutable rule objects, nested maps, or byte arrays, defensive copying must be strengthened accordingly. **Do not generalize that every record is deeply immutable.**
 
-### 9.7. Vì sao target phải bind lại proxy?
+### 9.7. Why must target bind back to the proxy?
 
-Để cố ý tạo **nested intercepted call**, ví dụ gán `self` trỏ tới proxy và target gọi `self.execute("in")`. Nếu target gọi `this.execute("in")` với wrapper proxy đứng ngoài, lời gọi nội bộ có thể bỏ qua handler. Đây là vấn đề **interception coverage**, khác với việc cấu hình có immutable hay không.
+To intentionally create a **nested intercepted call**, the example sets `self` to point to the proxy and has the target call `self.execute("in")`. If the target called `this.execute("in")` with an external wrapper proxy, the internal call would bypass the handler. This is an **interception coverage** issue, distinct from whether configuration is immutable.
 
-Không nên dùng self-proxy trong business code chỉ để giải quyết mọi trường hợp; đây là dụng cụ minh họa reentrancy. Một cơ chế bytecode weaving execution có thể quan sát các đường gọi khác nếu join point được dệt.
+Do not use self-proxies in business code to solve every case; this is a tool to demonstrate reentrancy. An execution bytecode-weaving mechanism can observe other call paths if join points are woven.
 
-### 9.8. Giới hạn cần hiểu
+### 9.8. Limitations to understand
 
-Ví dụ chưa triển khai đầy đủ pointcut DSL, around advice tiêu chuẩn, cấu hình từ file, async completion hay distributed reload. Nó dùng một `PolicyStore` duy nhất và policy được thay **giữa lúc target đang chạy** chỉ để kiểm chứng snapshot consistency. Trong ứng dụng thực, reload thường do component cấu hình bên ngoài điều khiển.
+The example does not implement a full pointcut DSL, standard around advice, file-based config, async completion, or distributed reload. It uses a single `PolicyStore` and swaps the policy **mid-target execution** solely to test snapshot consistency. In real applications, reload is usually driven by an external configuration component.
 
-Lỗi `IllegalArgumentException` do handler ném chỉ chứng minh policy ở ranh giới proxy. Một caller có reference target gốc có thể gọi thẳng mà không qua kiểm tra này; **proxy không tự tạo security boundary không thể bypass**.
+`IllegalArgumentException` thrown by the handler proves policy enforcement only at the proxy boundary. A caller holding the raw target reference can invoke it directly without passing this check; **a proxy does not automatically create an unbypassable security boundary**.
 
-## 10. Dùng immutable snapshot không có nghĩa mọi caller thấy bản mới ngay tức khắc
+## 10. Using immutable snapshots does not mean every caller sees updates instantaneously
 
-Sau khi `active.set(v2)` hoàn tất, các invocation **đọc snapshot về sau** qua cơ chế phù hợp có thể thấy v2. Nhưng invocation **đã lấy v1 trước đó** vẫn có thể tiếp tục dùng v1.
+After `active.set(v2)` completes, **subsequent** invocations reading the snapshot through the proper mechanism can see v2. However, invocations that **already read v1 earlier** can continue using v1.
 
-Đây là **snapshot-at-entry semantics**. Nó rất hữu ích cho logging, metric policy và nhiều loại validation, vì một method không đổi tiêu chí giữa chừng. Tuy nhiên, không phải chính sách nào cũng được phép chấp nhận “dùng cấu hình cũ đến hết lời gọi”.
+This is **snapshot-at-entry semantics**. It is very useful for logging, metric policies, and many validations because a method does not switch criteria mid-flight. However, not every policy is allowed to "use stale config until the call ends."
 
-### Trường hợp yêu cầu policy luôn mới nhất
+### Cases requiring the latest policy immediately
 
-Ví dụ:
+Examples:
 
-- Token vừa bị thu hồi.
-- Một permission thay đổi giữa lúc xử lý tác vụ dài.
-- Một circuit breaker cần phản ứng tức thời với trạng thái runtime.
-- Một global shutdown flag.
+- A token has just been revoked.
+- A permission changes during a long-running task.
+- A circuit breaker must react immediately to runtime state.
+- A global shutdown flag.
 
-Nếu yêu cầu bắt buộc là **kiểm tra quyền ngay tại thời điểm hành động nhạy cảm**, một snapshot lấy quá sớm có thể không đủ. Có thể cần revalidation tại đúng boundary, deadline/cancellation hoặc cơ chế khác được thiết kế riêng.
+If the mandatory requirement is **checking permission right at the time of a sensitive action**, a snapshot taken too early may be insufficient. Revalidation at the exact boundary, deadline/cancellation, or another dedicated mechanism may be required.
 
-**Snapshot consistency và policy freshness là hai thuộc tính khác nhau.** Đừng chọn “mỗi invocation luôn dùng snapshot ban đầu” cho chính sách bảo mật nếu business/security contract yêu cầu quyết định khác.
+**Snapshot consistency and policy freshness are two distinct properties.** Do not choose "every invocation always uses its entry snapshot" for a security policy when the business/security contract demands otherwise.
 
-### Phân biệt config với live state
+### Distinguishing config from live state
 
-Một `Policy` immutable có thể nói `allowedRoles` hoặc `limit`. Nhưng **số request đang hoạt động, trạng thái circuit breaker, token revocation list động** có thể là live state cần cơ chế concurrency và consistency khác, không nhất thiết nên đóng cứng chung một snapshot vĩnh viễn.
+An immutable `Policy` can state `allowedRoles` or `limit`. However, **active request counts, circuit breaker state, or a dynamic token revocation list** may be live state requiring different concurrency and consistency mechanisms, not necessarily frozen inside one snapshot forever.
 
-## 11. Cấu hình theo phiên bản và quan sát có thể kiểm chứng
+## 11. Versioned configuration and verifiable observability
 
-Khi có reload, một trường `version` hoặc `revision` là dữ liệu hữu ích:
+When reload exists, a `version` or `revision` field is valuable data:
 
 ```text
 policy.version = "2026-10-19T08:00Z#42"
@@ -610,23 +610,23 @@ reload
 invocation B -> selectedVersion = #43
 ```
 
-Version giúp trả lời:
+Versions help answer:
 
-- Invocation A bị từ chối bởi rule phiên bản nào?
-- Log before/after có cùng policy không?
-- Lỗi có xuất hiện sau một lần reload cụ thể?
-- Rollback có tác động tới những invocation bắt đầu sau đó không?
-- Cache metadata/predicate có được invalidated theo policy version không?
+- Which policy version's rule rejected invocation A?
+- Do before and after logs reflect the same policy?
+- Did errors start appearing after a specific reload?
+- Did rollback affect invocations started afterward?
+- Were cached metadata/predicates invalidated by policy version?
 
-**Version phải đi cùng chính snapshot được dùng để đưa ra quyết định**, không lấy lại “current version” chỉ lúc ghi log.
+**The version must accompany the exact snapshot used to make the decision**, not be re-fetched as "current version" only when logging.
 
-### Không dùng version để che nội dung config thiếu chính xác
+### Do not use versions to mask inconsistent config contents
 
-Hai snapshot có cùng version nhưng khác nội dung là lỗi quản lý configuration identity. Có thể dùng monotonic revision hoặc fingerprint phù hợp. Nếu một component đọc nhiều nguồn config, phải xác định lúc nào các nguồn tạo thành **một phiên bản policy hợp lệ** và chỉ publish sau khi validate đầy đủ.
+Two snapshots having the same version but different contents indicate a configuration identity management bug. Use a monotonic revision or suitable fingerprint. If a component reads multiple config sources, define when those sources form **one valid policy version** and publish only after full validation.
 
-## 12. Reload: xây dựng mới, xác thực rồi swap
+## 12. Reload: build new, validate, then swap
 
-Một chuỗi reload phù hợp:
+A proper reload pipeline:
 
 ```text
 Source config (file/env/remote/CLI)
@@ -642,82 +642,82 @@ Source config (file/env/remote/CLI)
    Subsequent invocations read new snapshot
 ```
 
-**Không cập nhật dần snapshot đang được dùng**:
+**Do not incrementally mutate the snapshot currently in use**:
 
 ```java
-// Thiết kế không phù hợp khi mutable state được nhiều caller đọc.
+// Unsuitable design when mutable state is read by multiple callers.
 policy.allowedSet.clear();
 policy.allowedSet.addAll(newAllowed);
 policy.maxAttempts = newLimit;
 ```
 
-Trong khoảng giữa các thao tác, advice có thể thấy một policy thiếu rules hoặc gồm nửa cũ/nửa mới.
+In between these operations, advice can observe a policy missing rules or mixing half-old and half-new state.
 
-### Publish thất bại thì sao?
+### What if publishing fails?
 
-Nếu parse/validate config mới thất bại, thường nên **giữ lại snapshot hợp lệ hiện tại**, ghi diagnostic an toàn, rồi báo trạng thái reload thất bại. Không tự publish một snapshot nửa chừng hoặc null nếu runtime không chấp nhận.
+If parsing/validating new config fails, typically you should **retain the current valid snapshot**, log a safe diagnostic, and report reload failure. Never publish a half-built or null snapshot if the runtime does not permit it.
 
-Đối với hệ thống yêu cầu fail-closed, chính sách khi reload lỗi có thể nghiêm ngặt hơn. Quan trọng là decision ấy được xác định trước, không vô tình do `NullPointerException` hoặc shared map bị xóa.
+For fail-closed systems, the policy on reload failure may be stricter. The key is that this decision is defined upfront, not accidentally triggered by a `NullPointerException` or a cleared shared map.
 
-## 13. Nhiều updater cần quy tắc tranh chấp
+## 13. Multiple updaters need contention rules
 
-`AtomicReference.set` thay thế cả snapshot an toàn, nhưng khi có **hai thread reload đồng thời**:
+`AtomicReference.set` swaps the entire snapshot safely, yet when **two threads reload concurrently**:
 
 ```text
-Updater A: đọc revision 10, xây v11A
-Updater B: đọc revision 10, xây v11B
+Updater A: reads revision 10, builds v11A
+Updater B: reads revision 10, builds v11B
 Updater B: set(v11B)
 Updater A: set(v11A)
 ```
 
-A có thể ghi đè B dù quyết định của B mới hơn theo một tiêu chí bên ngoài. Đây là vấn đề **ordering/version policy**, không phải atomicity của một reference.
+A can overwrite B even if B's decision is newer by some external criterion. This is an **ordering/version policy** issue, not reference atomicity.
 
-Nếu yêu cầu **optimistic concurrency**, có thể cần `compareAndSet`, expected revision, monotonic version hoặc một writer/queue duy nhất. Nhưng **CAS loop** cũng phải xét việc build lại snapshot, validate điều kiện mới và cách xử lý thất bại. Đừng dùng `set` rồi tuyên bố hệ thống có tính nhất quán giao dịch ở mức nhiều tác giả.
+If **optimistic concurrency** is required, you may need `compareAndSet`, an expected revision, a monotonic version, or a single writer/queue. Yet a **CAS loop** must also consider rebuilding the snapshot, re-validating new conditions, and handling failure. Do not call `set` and claim multi-writer transactional consistency.
 
-## 14. Trạng thái của before/after tách rời: một vấn đề khác
+## 14. Separate before/after state: another problem
 
-Nếu một AOP engine tách **before advice** và **after advice** thành hai method khác nhau:
+If an AOP engine splits **before advice** and **after advice** into two separate methods:
 
 ```text
-before -> nhận snapshot và mốc thời gian
-target -> chạy
-after  -> cần dùng đúng snapshot/mốc của before
+before -> obtain snapshot and timestamp
+target -> runs
+after  -> needs the exact snapshot/timestamp from before
 ```
 
-Local variable của `before` không tự tồn tại trong stack frame của `after`.
+Local variables from `before` do not persist in `after`'s stack frame.
 
-Giải pháp tùy API:
+Solutions depending on the API:
 
-- **Around advice** bao trọn target, dùng local variables.
-- **Invocation context object** được engine cung cấp để liên hệ các phase.
-- Một wrapper/interceptor pipeline tự tạo state rồi chuyển cho các phase.
-- Một **stack state theo flow** chỉ khi before/after cùng thread, có LIFO semantics và cleanup đúng.
-- Context correlation riêng nếu hoàn tất async xảy ra sau khi method đã return.
+- **Around advice** wrapping the target and using local variables.
+- An **invocation context object** provided by the engine to link phases.
+- A wrapper/interceptor pipeline creating state and passing it across phases.
+- A **per-flow state stack** only when before/after share the same thread, have LIFO semantics, and clean up properly.
+- Dedicated context correlation if async completion occurs after the method returns.
 
-**Không dùng field `lastStartNanos` hoặc `lastPolicy` trên singleton aspect** để nối hai method advice; sẽ hỏng khi có concurrency/reentrancy.
+**Never use `lastStartNanos` or `lastPolicy` fields on a singleton aspect** to connect two advice methods; it breaks under concurrency/reentrancy.
 
 ### Correlation key
 
-Hai lượt gọi cùng method, cùng target, cùng thread hoặc cùng request vẫn có thể là **hai invocation riêng**. Method name, target ID và thread ID không phải invocation ID duy nhất. Nếu một engine không hỗ trợ context per-invocation trực tiếp, cần một cơ chế correlation có ràng buộc rõ và có cleanup.
+Two calls to the same method, same target, same thread, or same request can still be **two distinct invocations**. Method name, target ID, and thread ID do not form a unique invocation ID. If an engine does not directly support per-invocation context, a correlation mechanism with clear bounds and cleanup is required.
 
-## 15. `ThreadLocal` không phải mặc định per-invocation
+## 15. `ThreadLocal` is not per-invocation by default
 
-`ThreadLocal` lưu giá trị theo **thread**, không theo lời gọi:
+`ThreadLocal` stores values per **thread**, not per call:
 
 ```java
-// Minh họa dữ liệu theo thread.
+// Illustrates per-thread data.
 static final ThreadLocal<CallContext> CURRENT =
         new ThreadLocal<>();
 ```
 
-Nếu outer advice đặt context A, inner advice cùng thread đặt context B, sau khi inner trả về outer có thể đọc nhầm B nếu không restore.
+If outer advice sets context A and inner advice on the same thread sets context B, upon inner returning outer may mistakenly read B if it was not restored.
 
-Trong thread pool, worker có thể phục vụ request R1 rồi R2; nếu quên `remove()` hoặc restore, R2 có nguy cơ thấy dữ liệu của R1.
+In a thread pool, a worker may serve request R1 and then R2; if `remove()` or restore is forgotten, R2 risks seeing R1's data.
 
-### Pattern restore scope
+### Scope restoration pattern
 
 ```java
-// Pseudocode trong method có work được truyền vào.
+// Pseudocode inside a method receiving work.
 CallContext previous = CURRENT.get();
 try {
     CURRENT.set(new CallContext(...));
@@ -731,28 +731,28 @@ try {
 }
 ```
 
-`CallContext` và `work` trong snippet là thành phần do ứng dụng định nghĩa, không phải chương trình chạy độc lập. Pattern này minh họa cách restore trên **cùng thread**; nó chưa tự xử lý context đi qua executor hoặc các nested flow phi-LIFO.
+`CallContext` and `work` in the snippet are application-defined components, not a standalone runnable program. This pattern illustrates restoration on the **same thread**; it does not handle context crossing an executor or non-LIFO nested flows.
 
-**Với một around advice đồng bộ, local variables thường đơn giản, dễ đúng hơn ThreadLocal.**
+**For a synchronous around advice, local variables are usually simpler and easier to get right than `ThreadLocal`.**
 
-## 16. Bất đồng bộ: local state có thể cần được capture
+## 16. Async: local state may need to be captured
 
-Một method trả `CompletableFuture<T>` có thể return trước khi computation hoàn tất. Nếu around advice đo tới **method return**, nó không nhất thiết đo end-to-end latency đến khi future complete.
+A method returning `CompletableFuture<T>` can return before the computation finishes. If around advice measures until **method return**, it does not necessarily measure end-to-end latency until the future completes.
 
 ```text
 method call
    |
-   +-- return CompletableFuture<T> --- around synchronous exits
+   +-- return CompletableFuture<T> --- synchronous around exits
                     |
                     +-- worker computes
                     |
                     +-- Complete(value) / error / cancel
 ```
 
-Nếu mục tiêu là quan sát completion, có thể tạo immutable per-operation context và capture nó trong callback:
+If the goal is observing completion, you can create an immutable per-operation context and capture it in the callback:
 
 ```java
-// Minh họa: original là CompletableFuture<String> đã có sẵn.
+// Illustrative: original is an existing CompletableFuture<String>.
 long startedAt = System.nanoTime();
 Policy policy = store.snapshot();
 
@@ -765,21 +765,21 @@ java.util.concurrent.CompletableFuture<String> observed =
         });
 ```
 
-`recordCompletion` là hàm quan sát do ứng dụng định nghĩa. Lưu ý:
+`recordCompletion` is an application-defined observation function. Note:
 
-- `whenComplete` tạo một stage phụ, với semantics exception riêng.
-- Nếu callback ném lỗi, stage trả về có thể bị ảnh hưởng theo API.
-- Captured policy là snapshot per-operation, không tự chuyển mọi ThreadLocal context sang worker.
-- Nếu callback sống lâu, closure có thể giữ reference tới dữ liệu/target hơn dự kiến.
-- Cần xử lý cancellation/retry/timeouts và phân biệt *method-return* với *future-completion*.
+- `whenComplete` creates a dependent stage with its own exception semantics.
+- If the callback throws an error, the returned stage may be affected per API rules.
+- The captured policy is a per-operation snapshot; it does not automatically transfer all `ThreadLocal` context to the worker.
+- If the callback is long-lived, the closure may retain references to data/targets longer than expected.
+- You must handle cancellation/retries/timeouts and distinguish *method-return* from *future-completion*.
 
-### Context propagation và security
+### Context propagation and security
 
-Trace ID của request có thể cần truyền qua worker; đó là **request context**, không đồng nghĩa state timer của một method. Dữ liệu được propagate có thể bị giả mạo nếu không có boundary xác thực. Có cùng context object không tự chứng minh tác vụ được cấp quyền.
+A request's trace ID may need to be propagated to the worker; that is **request context**, not a single method's timer state. Propagated data can be forged without an authentication boundary. Sharing the same context object does not prove the task is authorized.
 
-## 17. Trạng thái mỗi invocation không có nghĩa phải tạo aspect mới
+## 17. Per-invocation state does not mean creating a new aspect every time
 
-Một shared aspect có thể hoàn toàn stateless về per-call state:
+A shared aspect can be completely stateless regarding per-call state:
 
 ```text
 Shared Advice instance
@@ -789,30 +789,30 @@ Shared Advice instance
   +-- call 3 -> local Policy v2, local start 3
 ```
 
-Việc Java tạo **stack frame riêng cho từng method invocation** giúp local variables tách biệt kể cả cùng một object advice.
+Because Java creates a **separate stack frame for each method invocation**, local variables stay isolated even on the same advice object.
 
-Tạo aspect instance mới mỗi lần cũng có thể hoạt động, nhưng tăng chi phí khởi tạo và không giải quyết shared dependency/static mutable state bên ngoài.
+Creating a new aspect instance each time can also work, yet increases allocation cost and does not resolve external shared dependencies or static mutable state.
 
-**Trục lifecycle aspect khác trục lifecycle invocation state.**
+**The aspect lifecycle axis differs from the invocation state lifecycle axis.**
 
-### Per-target aspect cũng có thể bị race
+### Per-target aspects can also race
 
-Nếu hai thread cùng gọi target X, một aspect per-target gắn với X vẫn có thể phục vụ cả hai. Vì thế field `currentOperation` trên per-target aspect cũng sai nếu state cần per-call. Cô lập **theo target** không tự cô lập **theo invocation**.
+If two threads call target X concurrently, a per-target aspect attached to X still serves both. Thus a `currentOperation` field on a per-target aspect is also wrong if state must be per-call. Isolating **by target** does not isolate **by invocation**.
 
-## 18. Immutable policy khác state máy trạng thái dùng chung
+## 18. Immutable policy vs. shared mutable state machines
 
-Có những concern AOP cần state dùng chung **thực sự biến đổi theo thời gian**, ví dụ:
+Some AOP concerns require shared state that **genuinely mutates over time**, for example:
 
-- Circuit breaker lưu open/half-open/closed.
-- Rate limiter giữ quota/token counters.
-- Bulkhead theo dõi số request đang chạy.
-- Audit sink có queue/hạn mức.
+- Circuit breaker storing open/half-open/closed.
+- Rate limiter tracking quota/token counters.
+- Bulkhead tracking active call counts.
+- Audit sink with a bounded queue/limit.
 - Global metric counters.
-- Cache chứa entry được thêm/xóa.
+- Cache holding added/evicted entries.
 
-Các thành phần này không phải “config immutable”; chúng cần **concurrency contract** riêng: atomic fields, locks, concurrent data structures hoặc state machine có giới hạn.
+These components are not "immutable config"; they need their own **concurrency contracts**: atomic fields, locks, concurrent data structures, or bounded state machines.
 
-Một cấu trúc tốt có thể là:
+A clean structure can be:
 
 ```text
 Immutable Policy snapshot:
@@ -828,73 +828,73 @@ Per-invocation:
    startedAtNanos = ...
 ```
 
-**Không để đồng nhất “mọi thứ shared đều immutable”** làm mất chức năng của shared runtime counters. Thay vào đó tách ba loại có mục đích rõ.
+**Do not equate "everything shared must be immutable"** to the point of breaking shared runtime counters. Instead, separate the three categories with clear roles.
 
-## 19. Concurrency: `volatile`, `AtomicReference` và khóa dùng cho việc gì?
+## 19. Concurrency: what are `volatile`, `AtomicReference`, and locks used for?
 
-| Công cụ Java | Hữu ích cho | Không tự giải quyết |
+| Java tool | Useful for | Does not solve by itself |
 | --- | --- | --- |
-| `final` + object immutable | Xây dựng snapshot không đổi | Deep immutability nếu giữ mutable references |
-| `volatile Policy` | Công bố/đọc reference snapshot | Atomic multi-object transaction, mutable policy internals |
-| `AtomicReference<Policy>` | Atomic get/set/CAS của reference | Đúng ordering giữa nhiều updater nếu không có policy revision |
-| `AtomicLong`, `LongAdder` | Bộ đếm dùng chung | Correlation của nhiều field per-invocation |
-| `synchronized` | Bảo vệ invariant trong vùng khóa | Chọn đúng scope cho một invocation |
-| `ConcurrentHashMap` | Concurrent map operations | Tính đúng của key, lifecycle và multi-step invariant |
-| Local variables | State tách theo stack frame | Kéo dài ngữ cảnh qua async không có carrier |
+| `final` + immutable object | Constructing unchanging snapshots | Deep immutability if holding mutable references |
+| `volatile Policy` | Publishing/reading snapshot references | Atomic multi-object transactions, mutable policy internals |
+| `AtomicReference<Policy>` | Atomic get/set/CAS on a reference | Ordering across multiple updaters without a revision policy |
+| `AtomicLong`, `LongAdder` | Shared counters | Correlating multiple per-invocation fields |
+| `synchronized` | Protecting invariants inside a locked region | Choosing the right scope for an invocation |
+| `ConcurrentHashMap` | Concurrent map operations | Key correctness, lifecycle, and multi-step invariants |
+| Local variables | Stack-frame-isolated state | Extending context across async without a carrier |
 
-Một solution đúng thường kết hợp **immutable config + AtomicReference for publication + local state + shared counter chuyên dụng**. Không ép mọi vấn đề vào một primitive duy nhất.
+A proper solution usually combines **immutable config + `AtomicReference` for publication + local state + dedicated shared counters**. Never force every problem onto one primitive.
 
-### Không nhầm visibility với semantic consistency
+### Do not confuse visibility with semantic consistency
 
-Một `volatile currentId` luôn có thể được đọc dưới memory visibility phù hợp, nhưng vẫn **có thể là ID của request khác**. Đọc được giá trị mới nhất không đồng nghĩa đọc được giá trị đúng của invocation mình.
+A `volatile currentId` can always be read with proper memory visibility, yet it **may still be another request's ID**. Reading the latest value does not mean reading the right value for your own invocation.
 
-## 20. Config metadata cache và invocation cache khác nhau
+## 20. Config metadata cache differs from invocation cache
 
-Một shared aspect có thể cache những thứ tương đối ổn định:
+A shared aspect can cache relatively stable items:
 
 - `Method` metadata.
-- Resolved annotation policy.
-- Precompiled expression hoặc regex.
-- Join point signature.
-- Type hierarchy resolution.
-- Config snapshot revision.
+- Resolved annotation policies.
+- Precompiled expressions or regexes.
+- Join point signatures.
+- Type hierarchy resolutions.
+- Config snapshot revisions.
 
-Nhưng `startNanos`, input cụ thể hoặc kết quả hiện tại **không phải metadata cache chung**.
+However, `startNanos`, specific inputs, or current results **are not shared metadata caches**.
 
-### Cache key khi có reload
+### Cache keys across reloads
 
-Giả sử một method được cho phép ở policy v1 nhưng bị từ chối ở v2. Nếu cache decision chỉ theo `methodName`, kết quả cũ có thể được dùng lại sau reload.
+Suppose a method is allowed under policy v1 but denied under v2. If the decision cache keys only by `methodName`, stale results can be reused after reload.
 
-Một key hợp lý có thể gồm:
+A reasonable key might include:
 
 ```text
 (method identity, policyRevision, targetType, relevant static metadata)
 ```
 
-Nếu quyết định còn phụ thuộc runtime args, tenant hoặc caller identity, không được bỏ những yếu tố ấy khỏi semantics. Không phải lúc nào cũng nên cache kết quả dynamic predicate.
+If the decision also depends on runtime args, tenant, or caller identity, do not omit them from the semantics. Not every dynamic predicate result should be cached.
 
-### Class loader và module scope
+### Class loaders and module scope
 
-Trong ứng dụng modular/plugin, cùng tên class có thể được định nghĩa bởi class loaders khác nhau, tạo type identity khác nhau. Cache theo chuỗi class name đơn thuần có thể trộn metadata từ các loader khác. Chọn key phù hợp và có eviction/invalidation khi loader/plugin reload.
+In modular/plugin applications, the same class name can be defined by different class loaders, producing distinct type identities. Caching purely by class name string can mix metadata across loaders. Choose appropriate keys and evict/invalidate when loaders/plugins reload.
 
-## 21. Tránh rò dữ liệu qua cấu hình
+## 21. Avoiding data leaks through configuration
 
-Một policy object đôi khi chứa:
+A policy object sometimes contains:
 
-- Secret/token.
-- Địa chỉ endpoint.
-- Danh sách quyền.
-- Identifier tenant.
-- Chính sách mask log.
+- Secrets/tokens.
+- Endpoint addresses.
+- Permission lists.
+- Tenant identifiers.
+- Log masking rules.
 - Retry/backoff settings.
 
-Immutable không đồng nghĩa **được phép log công khai**. Nếu in `policy.toString()` trực tiếp, record có thể để lộ dữ liệu nhạy cảm qua generated `toString`.
+Immutable does not mean **safe to log publicly**. Printing `policy.toString()` directly can leak sensitive data through a record's generated `toString`.
 
-Nên chỉ log những trường cần thiết như **revision**, một vài nhãn an toàn, kết quả policy không nhạy cảm. Không đưa raw secrets vào shared aspect fields hoặc invocation context nếu không cần. Với key material, lifecycle zeroization có vấn đề riêng mà immutable Java String/record không tự giải quyết.
+Log only necessary fields such as **revision**, a few safe labels, and non-sensitive policy outcomes. Do not put raw secrets into shared aspect fields or invocation contexts unnecessarily. For key material, lifecycle zeroization has issues that immutable Java `String`/records do not solve on their own.
 
-## 22. Cấu hình cho nhiều tenant hoặc nhiều request
+## 22. Configuration for multiple tenants or requests
 
-Một snapshot **toàn cục duy nhất** có thể không đúng nếu tenant A và B dùng chính sách khác nhau. Có thể xây:
+A **single global** snapshot may not fit if tenants A and B use different policies. You can build:
 
 ```text
 Immutable registry snapshot:
@@ -902,89 +902,89 @@ Immutable registry snapshot:
     tenant B -> PolicyB@revision 7
 
 Invocation A:
-    tenantId verified -> select PolicyA@3
+    verified tenantId -> select PolicyA@3
 
 Invocation B:
-    tenantId verified -> select PolicyB@7
+    verified tenantId -> select PolicyB@7
 ```
 
-Tuy nhiên việc lấy `tenantId` phải dựa vào context đã được xác thực; không cho phép người gọi tự chọn policy “dễ hơn” bằng cách gửi một key tùy ý.
+However, obtaining `tenantId` must rely on an authenticated context; never allow callers to pick an "easier" policy by sending an arbitrary key.
 
-Nếu policy per-tenant được reload độc lập, cần định nghĩa semantics revision theo tenant và phạm vi atomic update: thay từng policy hay thay cả registry snapshot. Tránh map mutable bị thay từng entry mà caller thấy trạng thái trung gian ngoài hợp đồng.
+If per-tenant policies reload independently, define per-tenant revision semantics and atomic update scope: replacing one policy at a time or replacing the entire registry snapshot. Avoid mutating a map entry by entry where callers might see out-of-contract intermediate states.
 
 ### Policy hierarchy
 
-Khi config kết hợp default, environment, tenant override và request override, nên:
+When configuration merges defaults, environment, tenant overrides, and request overrides:
 
-1. Xác định precedence.
-2. Validate toàn bộ kết quả.
-3. Tạo **effective immutable policy**.
-4. Dùng effective policy snapshot cho invocation.
-5. Giữ metadata về nguồn/revision nếu cần debug.
+1. Define precedence.
+2. Validate the complete result.
+3. Build an **effective immutable policy**.
+4. Use the effective policy snapshot for the invocation.
+5. Keep source/revision metadata if needed for debugging.
 
-Không viết advice theo kiểu đọc mỗi key từ nhiều nguồn mutable khác nhau **giữa lúc xử lý** rồi giả định tất cả cùng một cấu hình nhất quán.
+Do not write advice that reads individual keys from multiple mutable sources **mid-processing** and assumes they belong to one consistent configuration.
 
-## 23. Version snapshot trong log, metric và error policy
+## 23. Snapshot version in logs, metrics, and error policies
 
-Một invocation thất bại nên có thể trả lời:
+A failed invocation should be able to answer:
 
-- Nó đã chọn phiên bản policy nào?
-- Nếu retry, mỗi attempt dùng cùng policy hay refresh?
-- Nếu reject vì rule, rule/code nào quyết định?
-- Nếu reload giữa lúc chạy, đã sử dụng cấu hình cũ hay mới?
-- Lỗi được chuyển đổi theo exception mapping policy version nào?
-- Metric bucket và log line có tương quan cùng invocation ID không?
+- Which policy version did it select?
+- If retried, did each attempt use the same policy or refresh?
+- If rejected by a rule, which rule/code decided?
+- If a reload happened mid-flight, was the old or new config used?
+- Which exception mapping policy version converted the error?
+- Do metric buckets and log lines correlate under the same invocation ID?
 
-**Nên ghi config version đã chọn trong per-invocation context.** Đừng gọi `store.snapshot().version()` ở đoạn after/finally chỉ để tạo nhãn bởi có thể lúc ấy đã reload.
+**Record the chosen config version inside the per-invocation context.** Never call `store.snapshot().version()` in after/finally just to build a label, because a reload may have happened by then.
 
-### Version và metric cardinality
+### Version and metric cardinality
 
-Gắn revision duy nhất cho từng micro-update vào metric labels có thể làm cardinality tăng mạnh. Có thể dùng revision trong log/trace debug và nhãn metric tổng quát hơn tùy kiến trúc quan sát. Không chọn key high cardinality như full request ID cho mọi metric time-series.
+Attaching a unique revision per micro-update as a metric label can cause cardinality explosion. Use revisions in logs/debug traces and coarser labels in metrics depending on your observability architecture. Avoid high-cardinality keys such as full request IDs on every time-series metric.
 
-## 24. Lỗi trong validation, reload và advice
+## 24. Errors in validation, reload, and advice
 
-Tách config và per-call state giúp xác định ranh giới lỗi:
+Separating config from per-call state clarifies error boundaries:
 
-**Reload error:** không parse/validate được policy mới → không publish snapshot nửa hoàn chỉnh, xử lý theo policy.
+**Reload error:** failed to parse/validate new policy → do not publish a half-complete snapshot; handle per policy.
 
-**Invocation validation error:** snapshot đã hợp lệ nhưng input không hợp lệ → advice có thể từ chối theo contract, không làm đổi global policy.
+**Invocation validation error:** snapshot is valid yet input is invalid → advice can reject per contract without altering global policy.
 
-**Advice infrastructure error:** logger, reflection, interceptor helper gặp lỗi → không nhầm là policy deny/allow.
+**Advice infrastructure error:** logger, reflection, or interceptor helper fails → do not mistake this for a policy deny/allow.
 
-**Target error:** target ném exception → có thể preserve/map theo rule đã snapshot.
+**Target error:** target throws an exception → preserve/map per snapshotted rules.
 
-Nếu advice dùng `finally` để log duration/outcome, lỗi logger có thể thay outcome. Cần chính sách ưu tiên lỗi target và audit theo tính bắt buộc của concern.
+If advice uses `finally` to log duration/outcome, a logger failure can alter the outcome. Establish a priority policy between target errors and auditing based on whether the concern is mandatory.
 
-### Không để một request sửa config toàn cục
+### Never let a single request alter global config
 
-Một request input không hợp lệ không nên có quyền gọi `store.reload(...)` chỉ vì advice có thể truy cập provider. Trong demo, target reload để phơi bày snapshot semantics; trong kiến trúc thực, **config ownership** nên thuộc thành phần quản trị riêng.
+Invalid request input must never be allowed to call `store.reload(...)` simply because advice can access the provider. In the demo, the target reloaded to expose snapshot semantics; in real architecture, **config ownership** should belong to a dedicated management component.
 
-## 25. Sự khác biệt giữa proxy và bytecode weaving
+## 25. Differences between proxy and bytecode weaving
 
-Một Java Dynamic Proxy chỉ chạy interceptor khi caller gọi **proxy object** trên method được proxy công bố. Nếu caller gọi raw target trực tiếp, interceptor không chạy; cấu hình dù bất biến và state dù tách đúng cũng không làm proxy bao phủ mọi đường gọi.
+A Java Dynamic Proxy runs its interceptor only when callers invoke the **proxy object** on an interface method exposed by the proxy. If a caller invokes the raw target directly, the interceptor does not run; immutable config and properly separated state will not make a proxy cover every call path.
 
 ```text
 caller -> proxy -> advice(store.snapshot) -> target
 caller -------------------------------> raw target  [bypass]
 ```
 
-Một engine AOP dệt **execution join point** vào bytecode target có thể bao phủ các đường khác, nếu class/method thuộc weaving scope, pointcut khớp và engine hỗ trợ.
+An AOP engine weaving **execution join points** into target bytecode can cover other paths if the class/method is within weaving scope, the pointcut matches, and the engine supports it.
 
-**Thiết kế state tốt không thay thế yêu cầu kiểm chứng interception coverage.**
+**Good state design does not replace verifying interception coverage.**
 
-### Call vs execution
+### Call vs. execution
 
-- Một **call join point** tại caller có thể quan sát vị trí phát lời gọi.
-- Một **execution join point** tại callee có thể quan sát lúc method body chạy.
-- Trạng thái per-invocation phải gắn đúng loại sự kiện mà advice thực sự xử lý.
-- Nếu quanh cùng một thao tác có nhiều advice call/execution, có thể có **nhiều invocation contexts**, không tự đồng nhất chúng thành một.
+- A **call join point** at the caller observes the call site.
+- An **execution join point** at the callee observes when the method body executes.
+- Per-invocation state must bind to the exact event type the advice handles.
+- If multiple call/execution advice wrappers surround the same operation, there may be **multiple invocation contexts**; do not blindly merge them into one.
 
-## 26. Aspect instance dùng chung không tự làm target thread-safe
+## 26. A shared aspect instance does not automatically make the target thread-safe
 
-Giả sử aspect đã tách local state chính xác, nhưng target có field:
+Suppose the aspect separates local state properly, yet the target has a field:
 
 ```java
-// Ví dụ business target không an toàn đa luồng.
+// Business target that is not thread-safe.
 class CounterService {
     private int count;
 
@@ -994,16 +994,16 @@ class CounterService {
 }
 ```
 
-Hai thread vẫn có thể lost updates trong target. **Thread safety của aspect và thread safety của target là hai vấn đề riêng**.
+Two threads can still lose updates inside the target. **Thread safety of the aspect and thread safety of the target are two separate issues.**
 
-Ngược lại, một target bất biến không làm advice an toàn nếu advice giữ một shared `currentId`. Phải kiểm tra cả hai bên của interception boundary.
+Conversely, an immutable target does not make advice safe if the advice holds a shared `currentId`. Check both sides of the interception boundary.
 
-## 27. Per-call state và quanh exception/retry
+## 27. Per-call state around exceptions and retry
 
-Với retry advice, bộ đếm `attempt` nên là local của **caller invocation đang retry**:
+With retry advice, the `attempt` counter should be local to the **retrying caller invocation**:
 
 ```java
-// Pseudocode around; loại lỗi và API proceed do ứng dụng xác định.
+// Around pseudocode; failure types and proceed API are application-defined.
 int attempt = 0;
 Policy policy = store.snapshot();
 for (;;) {
@@ -1019,16 +1019,16 @@ for (;;) {
 }
 ```
 
-Nếu `attempt` là một field singleton, invocation B có thể tăng nó khiến A dừng sai số lần retry. Nếu config được reload trong lúc A đang retry, policy “snapshot once” khiến A giữ một giới hạn nhất quán giữa các attempt. **Điều đó phải là contract có chủ đích**, không phải kết quả ngẫu nhiên.
+If `attempt` were a singleton field, invocation B could increment it and stop A at the wrong retry count. If config reloads while A is retrying, "snapshot once" keeps A's retry limit consistent across attempts. **That must be an intentional contract**, not an accidental side effect.
 
-Không retry mù quáng nếu target có side effect không idempotent, nếu thao tác bị hủy hoặc lỗi thuộc nhóm không thể phục hồi.
+Do not retry blindly if the target has non-idempotent side effects, the operation was canceled, or the error is non-recoverable.
 
-## 28. Trạng thái có thể là một object riêng, không nhất thiết nhiều biến local
+## 28. State can be a dedicated object, not necessarily many local variables
 
-Một invocation phức tạp có thể giữ:
+A complex invocation can hold:
 
 ```java
-// Java 17 minh họa data holder bất biến.
+// Java 17 illustrative immutable data holder.
 record CallContext(
         String operationId,
         String configRevision,
@@ -1036,38 +1036,38 @@ record CallContext(
 ) { }
 ```
 
-Một context object tạo **mới cho từng lượt gọi** và giữ ở local/closure tương ứng vẫn là per-invocation. Nhưng nếu một aspect singleton tạo `new CallContext(...)` rồi lưu vào field `currentContext` dùng chung, lỗi state mixing quay trở lại.
+A context object created **fresh per call** and held in a local/closure remains per-invocation. However, if a singleton aspect creates `new CallContext(...)` and stores it in a shared `currentContext` field, state mixing returns.
 
-**Tên class “InvocationContext” không tự tạo scope per-invocation.** Ownership, cách phân phối reference và lifetime mới quyết định.
+**Naming a class `InvocationContext` does not create per-invocation scope.** Ownership, reference distribution, and lifetime decide.
 
 ### Mutable per-call object
 
-Một mutable state object dùng riêng cho một invocation có thể hợp lệ (ví dụ chứa số attempt và accumulated errors) nếu nó không được chia sẻ sai. Khi truyền vào nhiều thread, phải xác định thread confinement hoặc synchronization. Bất biến vẫn hữu ích cho config, nhưng không bắt buộc mọi per-call working state đều bất biến.
+A mutable state object dedicated to a single invocation can be valid (for instance, holding attempt counts and accumulated errors) if it is not shared improperly. When passed across multiple threads, define thread confinement or synchronization. Immutability is valuable for config, yet not every per-call working state has to be immutable.
 
-## 29. Không ghép before và after bằng một shared field
+## 29. Do not link before and after via a shared field
 
-Một cặp advice tách rời:
+A split advice pair:
 
 ```text
 before(call A) -> start_A
 before(call B) -> start_B
-after(call A)  -> cần start_A
-after(call B)  -> cần start_B
+after(call A)  -> needs start_A
+after(call B)  -> needs start_B
 ```
 
-Nếu dùng `Aspect.start`, B ghi đè A. Nếu dùng `ThreadLocal<Long>` đơn lẻ, nested calls trên cùng thread có thể ghi đè. Cần một trong các cơ chế:
+Using `Aspect.start` lets B overwrite A. Using a single `ThreadLocal<Long>` allows nested calls on the same thread to overwrite it. Use one of:
 
-- Around advice với local start.
-- Join-point invocation context được engine hỗ trợ.
-- Stack theo flow đúng LIFO và cleanup.
-- Per-invocation map có key thực sự duy nhất, bộ nhớ có giới hạn và cleanup mọi đường.
-- Explicit carrier/context qua async callback.
+- Around advice with a local `start`.
+- Engine-supported join-point invocation context.
+- Per-flow stack with proper LIFO semantics and cleanup.
+- Per-invocation map with truly unique keys, bounded memory, and cleanup on all paths.
+- Explicit carrier/context across async callbacks.
 
-Không dùng method name, target identity hoặc thread ID đơn thuần để giả làm invocation key nếu recursion hoặc concurrent calls có thể xảy ra.
+Never rely solely on method name, target identity, or thread ID as a fake invocation key when recursion or concurrent calls can happen.
 
-## 30. Kiểm thử deterministically, không chỉ hy vọng race xuất hiện
+## 30. Test deterministically instead of hoping a race shows up
 
-Ví dụ chạy nhiều thread ngẫu nhiên có thể không lộ lỗi field chung ngay. Có thể dùng `CountDownLatch` hoặc `CyclicBarrier` để ép interleaving:
+Running random multi-threaded tests might not expose a shared-field bug immediately. Use `CountDownLatch` or `CyclicBarrier` to force interleaving:
 
 ```text
 A: capture snapshot v1, pause before target
@@ -1076,177 +1076,177 @@ B: capture snapshot v2, execute
 A: resume, finish after/finally using v1
 ```
 
-Test cần assert:
+Tests should assert:
 
-- A log policy version v1 ở before và after.
-- B log v2.
-- A không đọc per-call ID của B.
-- Reload không mutate v1 đã được A giữ.
-- Target return/exception đúng contract.
-- Nếu validation rule thay giữa chừng, hành vi theo snapshot semantics đã định.
+- A logs policy version v1 in both before and after.
+- B logs v2.
+- A does not read B's per-call ID.
+- Reload does not mutate v1 held by A.
+- Target returns/exceptions match contract.
+- If validation rules change mid-flight, behavior follows the defined snapshot semantics.
 
-**Reentrancy test một thread** như trong demo đã đủ bắt một số lỗi, còn multi-thread tests giúp phát hiện data races và publication bugs.
+A **single-threaded reentrancy test** like the demo catches several bugs, while multi-threaded tests uncover data races and publication bugs.
 
-## 31. Ma trận kiểm thử
+## 31. Test matrix
 
-| Trường hợp | Điều phải xác minh |
+| Case | What must be verified |
 | --- | --- |
-| Snapshot chứa immutable scalars | Không đổi sau khi khởi tạo |
-| Caller sửa Set đã đưa vào constructor | Policy không thay vì đã defensive copy |
-| Snapshot có nested mutable element | Được chuyển thành immutable hoặc copy đúng |
-| Getter trả array/list | Không để lộ mutable internal state |
-| Reload hợp lệ | Publish nguyên snapshot đúng một lần |
-| Reload cấu hình lỗi | Snapshot cũ vẫn hợp lệ theo policy |
-| Hai updater chạy đồng thời | Có quy tắc revision/order rõ |
-| A lấy v1, reload, A hoàn tất | A vẫn dùng v1 nội bộ |
-| B bắt đầu sau reload | B chọn v2 theo policy |
-| Nested invocation trong cùng thread | Local state outer không bị inner ghi đè |
-| Hai invocation concurrent | Mỗi call giữ đúng args/timer/config |
-| Shared aspect singleton | Local state cô lập dù một aspect instance |
-| Per-target aspect | Hai calls cùng target vẫn có state riêng |
-| Before/after riêng | Context mapping đúng invocation, cleanup đủ |
-| Thread pool reuse | Không giữ context request trước |
-| Future hoàn tất muộn | Phân biệt method return và async completion |
-| Retry và config reload | Số lần thử/phiên bản theo contract |
-| Cấu hình đa tenant | Không lẫn policy khác tenant, key xác thực |
-| Cache metadata sau reload | Key/invalidation tính tới revision |
-| Logging/metric sink lỗi | Không vô tình che target error |
-| Raw target bypass proxy | Nhận diện thiếu interception, không gán lỗi cho state |
-| Class loader/plugin reload | Cache không trộn type identity, không leak loader |
-| Permission revocation khẩn cấp | Freshness policy đáp ứng yêu cầu bảo mật |
+| Snapshot contains immutable scalars | Unchanged after construction |
+| Caller mutates `Set` passed to constructor | Policy unchanged due to defensive copy |
+| Snapshot has nested mutable element | Converted to immutable or properly copied |
+| Getter returns array/list | Does not expose mutable internal state |
+| Valid reload | Publishes entire snapshot atomically once |
+| Invalid config reload | Previous snapshot remains valid per policy |
+| Two concurrent updaters | Clear revision/order rules |
+| A takes v1, reload occurs, A completes | A keeps using v1 internally |
+| B starts after reload | B selects v2 per policy |
+| Nested invocation on same thread | Outer local state not overwritten by inner |
+| Two concurrent invocations | Each call keeps its own args/timer/config |
+| Shared singleton aspect | Local state isolated despite single aspect instance |
+| Per-target aspect | Two calls to same target still have separate state |
+| Separate before/after | Context mapped to right invocation with full cleanup |
+| Thread pool reuse | Does not retain previous request's context |
+| Future completes late | Separates method return from async completion |
+| Retry and config reload | Attempt counts/version follow contract |
+| Multi-tenant config | Policies never cross tenants; keys authenticated |
+| Metadata cache after reload | Keys/invalidation account for revision |
+| Logging/metric sink failure | Does not accidentally mask target error |
+| Raw target bypasses proxy | Missing interception identified, not blamed on state |
+| Class loader/plugin reload | Cache does not mix type identities or leak loaders |
+| Emergency permission revocation | Freshness policy meets security requirements |
 
-### Đo những thứ độc lập
+### Measure independent facts
 
-Một test tốt phân biệt:
+A good test distinguishes:
 
-1. **Aspect invocation count** (lần advice thực sự chạy).
-2. **Target execution count** (lần business logic chạy).
-3. **Config snapshot selected** (version/identity tại entry).
-4. **Per-call state** (argument, ID, timestamp, attempt).
+1. **Aspect invocation count** (times advice actually ran).
+2. **Target execution count** (times business logic ran).
+3. **Selected config snapshot** (version/identity at entry).
+4. **Per-call state** (arguments, ID, timestamp, attempt).
 5. **Final caller outcome** (return/exception/async completion).
 
-Nhìn duy nhất một dòng log có thể không biết lỗi do thiếu advice, sai policy hay log sink bị tắt.
+Looking at a single log line cannot tell whether a failure came from missing advice, wrong policy, or a disabled log sink.
 
-## 32. Chẩn đoán khi dữ liệu cấu hình hoặc state bị sai
+## 32. Diagnosing corrupted config or state
 
-**Triệu chứng: cùng một lời gọi in v1 ở before, v2 ở after.**
+**Symptom: the same call prints v1 in before and v2 in after.**
 
-- Có gọi `store.snapshot()` nhiều lần trong cùng invocation không?
-- Có mutate object policy cũ không?
-- `version` có thuộc cùng object snapshot với rules không?
+- Is `store.snapshot()` called multiple times within the same invocation?
+- Is an old policy object being mutated?
+- Does `version` belong to the same snapshot object as the rules?
 
-**Triệu chứng: request A có trace ID của B.**
+**Symptom: request A has B's trace ID.**
 
-- Có field `currentRequestId` dùng chung không?
-- Có nested advice/reentrancy không?
-- Có `ThreadLocal` không restore/remove?
-- Có callback giữ/copy sai context không?
+- Is there a shared `currentRequestId` field?
+- Is there nested advice/reentrancy?
+- Is a `ThreadLocal` missing restore/remove?
+- Is a callback capturing/copying the wrong context?
 
-**Triệu chứng: reload thỉnh thoảng gây giá trị policy lộn xộn.**
+**Symptom: reload occasionally yields mixed policy values.**
 
-- Có update nhiều mutable fields từng cái?
-- Có publish trước khi validate/build xong?
-- Có nhiều updater làm overwrite stale revision?
-- Có mutable nested list/map bị share từ bên ngoài?
+- Are multiple mutable fields updated individually?
+- Is publishing happening before validation/building completes?
+- Are multiple updaters overwriting with stale revisions?
+- Are mutable nested lists/maps shared from outside?
 
-**Triệu chứng: policy đúng nhưng một số method không được kiểm tra.**
+**Symptom: policy is right yet some methods are not checked.**
 
-- Lời gọi có đi qua proxy/weaving boundary?
-- Pointcut có khớp method thực tế?
-- Có self-invocation hoặc raw target bypass?
-- Có module/class loader/plugin khác ngoài scope?
+- Do calls go through the proxy/weaving boundary?
+- Does the pointcut match the actual method?
+- Is there self-invocation or raw target bypass?
+- Is another module/class loader/plugin outside scope?
 
-**Triệu chứng: memory tăng sau nhiều request.**
+**Symptom: memory grows after many requests.**
 
-- Aspect singleton có field giữ request/argument/result không?
-- Callback có capture object graph lớn?
-- Cache có eviction/bounds?
-- Registry per-target có giữ strong references?
-- ThreadLocal có remove/restore sau task không?
+- Does a singleton aspect field hold requests/arguments/results?
+- Do callbacks capture large object graphs?
+- Does a cache lack eviction/bounds?
+- Does a per-target registry hold strong references?
+- Does `ThreadLocal` remove/restore after tasks?
 
-Phân loại đúng **config consistency**, **invocation isolation**, **interception coverage** và **lifetime management** trước khi sửa.
+Classify accurately between **config consistency**, **invocation isolation**, **interception coverage**, and **lifetime management** before fixing.
 
-## 33. Các anti-pattern cần tránh
+## 33. Anti-patterns to avoid
 
-1. **`final Map` là đủ bất biến.** Reference final nhưng nội dung map vẫn có thể sửa.
-2. **Record bảo đảm deep immutable.** Record chỉ bảo đảm component fields final; elements có thể mutable.
-3. **Cứ dùng `Collections.unmodifiableMap(source)` là đã copy.** Wrapper read-only có thể vẫn phản ánh mutation của source bên dưới.
-4. **Cấu hình reload bằng `clear` rồi `addAll` vào set đang dùng.** Caller có thể quan sát trạng thái giữa chừng.
-5. **Mỗi field config có volatile thì cả config atomic.** Không tạo transaction nhiều field.
-6. **Lấy config mỗi lần cần để luôn mới.** Có thể tạo mixed-version trong một invocation.
-7. **Lấy config một lần luôn an toàn cho mọi security decision.** Freshness/revocation policy có thể đòi revalidation.
-8. **Lưu `currentId` trong aspect singleton.** Concurrency/reentrancy làm state bị ghi đè.
-9. **Dùng `AtomicReference<CurrentCall>` cho mọi request.** Vẫn chỉ có một slot shared.
-10. **`synchronized` getter/setter bảo đảm correlation.** Scope vẫn sai.
-11. **Một ThreadLocal mặc định đại diện invocation.** Nested call/thread pool có thể lẫn state.
-12. **Shared aspect không thể dùng local state.** Java method frame vẫn là per-call.
-13. **Per-target aspect tự thread-safe.** Một target vẫn phục vụ nhiều threads.
-14. **Per-call aspect tự cô lập static field.** Static thuộc class identity.
-15. **Lấy policy revision ở after bằng current snapshot.** Có thể sai revision đã dùng khi decision.
-16. **Metadata cache chỉ cần method name.** Overload/type/loader/revision có thể làm cache sai.
-17. **Capturing cả request vào callback không tốn lifetime.** Có thể giữ dữ liệu lâu.
-18. **Proxy tồn tại nghĩa là mọi direct/self call đều chạy advice.** Phải kiểm chứng đường interception.
-19. **Cứ dùng immutable snapshot là hệ thống thread-safe.** Shared runtime state và target có thể còn race.
-20. **Mỗi invocation phải tạo một policy object mới.** Immutable snapshot có thể share; chỉ per-call working state cần cô lập.
-21. **Không cần policy version trong log.** Khó chẩn đoán khi reload giữa các calls.
-22. **Dùng một bộ đếm request trong local, sau đó coi là metric tổng.** Local không tự aggregate.
-23. **Reload lỗi vẫn publish policy nửa hợp lệ.** Caller có thể đưa ra quyết định sai.
-24. **Set.copyOf luôn deep-copy object bên trong.** Chỉ là unmodifiable snapshot của cấu trúc set; mutable elements vẫn cần xử lý.
-25. **Cấu hình bất biến mặc nhiên không chứa bí mật.** Generated `toString` hoặc log vẫn có thể lộ secret.
-26. **Nếu config mới publish, mọi in-flight operation tức khắc chuyển sang v2.** Snapshot-at-entry cố ý giữ policy đã chọn.
-27. **Hai reload đồng thời dùng set là có ordering đúng ý nghiệp vụ.** Atomic swap không giải quyết stale overwrite.
-28. **Scope request bằng ThreadLocal tự truyền qua executor.** Thread khác có context riêng.
-29. **Dùng chung một `InvocationContext` rồi ghi đè fields.** Tên context không tạo ownership.
-30. **Bài test không ném exception là đủ.** Phải test error/finally/async/cancel/reload.
+1. **`final Map` is immutable enough.** The reference is `final`, yet map contents can still be mutated.
+2. **Records guarantee deep immutability.** Records only make component fields `final`; elements may be mutable.
+3. **`Collections.unmodifiableMap(source)` already copies.** A read-only wrapper still reflects mutations to the underlying source.
+4. **Reloading config by `clear` then `addAll` on the active set.** Callers can observe intermediate states.
+5. **Each config field being `volatile` makes the whole config atomic.** It does not create a multi-field transaction.
+6. **Fetching config every time needed keeps it fresh.** Can create mixed-version behavior in a single invocation.
+7. **Fetching config once is always safe for every security decision.** Freshness/revocation policies may require revalidation.
+8. **Storing `currentId` on a singleton aspect.** Concurrency/reentrancy overwrites state.
+9. **Using `AtomicReference<CurrentCall>` for all requests.** Still only a single shared slot.
+10. **`synchronized` getters/setters ensure correlation.** Scope is still wrong.
+11. **One `ThreadLocal` represents an invocation by default.** Nested calls/thread pools can mix state.
+12. **A shared aspect cannot use local state.** Java method frames are still per-call.
+13. **A per-target aspect is automatically thread-safe.** One target can still serve multiple threads.
+14. **A per-call aspect isolates static fields.** Statics belong to class identity.
+15. **Reading the policy revision in after via current snapshot.** May report a different revision than the one used for the decision.
+16. **Metadata cache keys need only method name.** Overloads/types/loaders/revisions can poison the cache.
+17. **Capturing the full request in a callback costs no lifetime.** Can retain data too long.
+18. **Having a proxy means every direct/self call runs advice.** You must verify interception paths.
+19. **Using immutable snapshots makes the whole system thread-safe.** Shared runtime state and targets can still race.
+20. **Every invocation must construct a new policy object.** Immutable snapshots can be shared; only per-call working state needs isolation.
+21. **No need to log policy version.** Hard to diagnose reloads occurring between calls.
+22. **Using a local request counter and treating it as a total metric.** Locals do not aggregate.
+23. **Publishing a half-valid policy when reload fails.** Callers can make wrong decisions.
+24. **`Set.copyOf` always deep-copies inner objects.** It only creates an unmodifiable snapshot of the set structure; mutable elements still need handling.
+25. **Immutable config inherently holds no secrets.** Generated `toString` or logs can still leak secrets.
+26. **Once new config is published, all in-flight operations immediately switch to v2.** Snapshot-at-entry intentionally keeps the selected policy.
+27. **Two concurrent reloads using `set` have proper business ordering.** Atomic swap does not prevent stale overwrites.
+28. **Request scoping with `ThreadLocal` propagates across executors automatically.** Different threads have separate contexts.
+29. **Sharing one `InvocationContext` and mutating its fields.** Naming something a context does not create ownership.
+30. **Tests not throwing exceptions is enough.** Must test errors, `finally`, async, cancellation, and reload.
 
-## 34. Checklist triển khai một aspect có cấu hình có thể reload
+## 34. Checklist for implementing an aspect with reloadable configuration
 
-1. **Phân loại mọi field:** immutable config, shared runtime counter, target state, invocation state hay request context?
-2. **Định nghĩa policy type:** field nào được yêu cầu, invariant nào cần validate?
-3. **Loại bỏ mutable aliases:** copy input collection, nested mutable components và bảo vệ getter.
-4. **Dùng snapshot immutable:** không mutate snapshot đang được chia sẻ.
-5. **Công bố an toàn:** dùng `AtomicReference` hoặc `volatile` reference phù hợp.
-6. **Xác định concurrency của reload:** một writer, CAS hay monotonic revision?
-7. **Chọn snapshot một lần trong invocation** nếu yêu cầu policy consistency theo entry.
-8. **Gắn policy version vào context/log** của invocation ấy.
-9. **Giữ state per-call ở local/appropriate scope:** timer, arguments, retry attempts, Throwable.
-10. **Nếu before/after tách:** có invocation correlation đúng hoặc dùng around.
-11. **Nếu async:** chọn nghĩa của completion, carrier, cleanup, cancellation.
-12. **Nếu có live security state:** nêu rõ freshness requirements, không dựa mù quáng vào snapshot cũ.
-13. **Thiết kế advice ordering:** mapping/retry/authorization/log dùng snapshot thế nào?
-14. **Kiểm chứng proxy/weaving coverage:** mọi đường bắt buộc có đi qua advice không?
-15. **Test race/reentrancy/reload:** dùng latches, nested calls và deterministic asserts.
-16. **Quan sát memory/caches:** eviction, loader lifetime, sensitive-data retention.
+1. **Classify all fields:** immutable config, shared runtime counter, target state, invocation state, or request context?
+2. **Define the policy type:** which fields are required and which invariants need validation?
+3. **Eliminate mutable aliases:** copy input collections, nested mutable components, and protect getters.
+4. **Use immutable snapshots:** never mutate a shared snapshot.
+5. **Publish safely:** use `AtomicReference` or `volatile` reference appropriately.
+6. **Define reload concurrency:** single writer, CAS, or monotonic revision?
+7. **Select snapshot once per invocation** when entry-consistent policy is required.
+8. **Attach policy version to that invocation's context/logs**.
+9. **Keep per-call state in locals/appropriate scope:** timers, arguments, retry attempts, `Throwable`.
+10. **If before/after are split:** use proper invocation correlation or switch to around advice.
+11. **If async:** define completion semantics, carrier, cleanup, and cancellation.
+12. **If live security state exists:** specify freshness requirements; do not blindly rely on an old snapshot.
+13. **Design advice ordering:** how do mapping, retry, authorization, and logging use the snapshot?
+14. **Verify proxy/weaving coverage:** do all mandatory paths pass through advice?
+15. **Test races/reentrancy/reload:** use latches, nested calls, and deterministic assertions.
+16. **Observe memory/caches:** eviction, loader lifetime, sensitive-data retention.
 
-Đừng chọn `AtomicReference` hoặc `ThreadLocal` như một quy tắc áp dụng vô điều kiện. Chọn chúng sau khi đã xác định rõ **ai sở hữu state và cần nhìn thấy state tại thời điểm nào**.
+Do not pick `AtomicReference` or `ThreadLocal` as unconditional rules. Choose them only after identifying **who owns the state and when readers must observe it**.
 
-## 35. Bài tập thực hành
+## 35. Practice exercises
 
-1. Biên dịch và chạy `AspectConfigStateDemo.java`, đối chiếu từng dòng stdout.
-2. Vì sao `config.copied true`? Nếu bỏ `Set.copyOf`, giá trị có thể thay thế nào?
-3. Thêm `"B"` vào `forbiddenPrefixes` của config mới và dự đoán kết quả lời gọi `execute("B")`.
-4. Đổi handler để gọi `store.snapshot().version()` ở `finally` thay cho `policy.version()`. Dự đoán dòng log của outer khi reload.
-5. Thêm field `String currentText` trên `Advice`, dùng field này ở finally. Vì sao nested call tạo output sai?
-6. Đổi `Target.self.execute("in")` thành `this.execute("in")`. Vì sao không còn nested proxy advice trong mô hình wrapper?
-7. Dùng hai thread với `CountDownLatch`: A đọc v1 rồi chờ, updater set v2, A tiếp tục. Kiểm tra A vẫn dùng v1.
-8. Tạo 1000 invocations concurrent qua một shared advice; ghi số lời gọi vào `LongAdder` và per-call ID trong local, không dùng shared `currentId`.
-9. Thêm `int attempts` vào immutable policy, và retry attempt count local trong advice; reload giữa retry, mô tả policy áp dụng.
-10. Thêm hai updater cùng tạo version từ một revision cũ, rồi đề xuất `compareAndSet` để tránh stale overwrite.
-11. Tạo record chứa `List<MutableRule>`; chứng minh `List.copyOf` không ngăn sửa một `MutableRule` bên trong.
-12. Tạo defensive-copy getter cho `byte[]` trong một policy; test sửa array trả về không đổi policy.
-13. Tạo một policy đa tenant có mapping tenant → immutable policy; cách nào ngăn tenant A chọn policy B?
-14. Tạo một before/after advice tách rời, dùng invocation scope/stack để giữ đúng start time khi có recursion.
-15. Dùng một executor một thread phục vụ hai request nối tiếp; cho ThreadLocal tồn tại giữa hai task rồi sửa bằng restore/remove.
-16. Tạo `CompletableFuture` hoàn tất sau return; so sánh timer tới method return và timer tới completion.
-17. Tạo metric cache key theo method + revision; reload rule rồi đảm bảo cache không dùng result cũ.
-18. Thiết kế chính sách token revocation: điều kiện nào đòi revalidation giữa một invocation dài thay vì snapshot-at-entry?
-19. Thêm logging policy version vào error path của demo; đảm bảo validation error vẫn in version của invocation đã chọn.
-20. Viết ma trận QA có ít nhất một case cho defensive copy, multi-field update, nested invocation, concurrent reload, async completion, direct target bypass và sensitive-data logging.
+1. Compile and run `AspectConfigStateDemo.java`, verifying each stdout line.
+2. Why `config.copied true`? If `Set.copyOf` is removed, how could the value change?
+3. Add `"B"` to the new config's `forbiddenPrefixes` and predict the result of calling `execute("B")`.
+4. Change the handler to call `store.snapshot().version()` in `finally` instead of `policy.version()`. Predict the outer log line when reload occurs.
+5. Add a `String currentText` field on `Advice` and use it in `finally`. Why do nested calls produce wrong output?
+6. Change `Target.self.execute("in")` to `this.execute("in")`. Why is there no longer nested proxy advice in the wrapper model?
+7. Use two threads with `CountDownLatch`: A reads v1 then waits, updater sets v2, A resumes. Verify A still uses v1.
+8. Generate 1000 concurrent invocations through a shared advice; record call count in a `LongAdder` and per-call ID in a local variable, without a shared `currentId`.
+9. Add `int attempts` to the immutable policy and a local retry attempt count in advice; reload mid-retry and describe which policy applies.
+10. Add two updaters both building versions from an old revision, then propose `compareAndSet` to prevent stale overwrites.
+11. Create a record containing `List<MutableRule>`; prove `List.copyOf` does not stop modifying an inner `MutableRule`.
+12. Create a defensive-copy getter for `byte[]` in a policy; test that modifying the returned array does not alter the policy.
+13. Create a multi-tenant policy mapping tenant → immutable policy; how do you stop tenant A from selecting B's policy?
+14. Build split before/after advice using an invocation scope/stack to preserve accurate start times under recursion.
+15. Use a single-thread executor serving two sequential requests; let `ThreadLocal` leak between tasks and then fix it using restore/remove.
+16. Create a `CompletableFuture` completing after return; compare timing until method return vs. timing until completion.
+17. Key a metrics cache by method + revision; reload rules and verify the cache does not serve stale results.
+18. Design a token revocation policy: what conditions require revalidation mid-invocation instead of snapshot-at-entry?
+19. Add policy version logging to the demo's error path; ensure validation errors still print the invocation's chosen version.
+20. Write a QA matrix with at least one case each for defensive copy, multi-field update, nested invocation, concurrent reload, async completion, direct target bypass, and sensitive-data logging.
 
-**Tự kiểm tra:** Vì sao `final` không đủ để tạo immutable object graph? Tại sao một `AtomicReference<Policy>` có thể publish snapshot nguyên vẹn nhưng không giải quyết mọi stale update? Nếu A bắt đầu ở v1 và reload sang v2 trong lúc A chạy, before/after của A nên in gì? Per-invocation local state giải quyết lỗi nào mà volatile field không giải quyết được? Per-target aspect có chắc tách state của hai lượt gọi cùng target không? Vì sao request context qua executor phải propagate riêng? Khi nào snapshot-at-entry không đủ cho policy bảo mật?
+**Self-check:** Why is `final` insufficient for an immutable object graph? Why can `AtomicReference<Policy>` publish an intact snapshot yet fail to prevent all stale updates? If A starts on v1 and reloads to v2 while A runs, what should A's before/after print? What bug does per-invocation local state solve that a `volatile` field cannot? Does a per-target aspect guarantee separation of state for two calls to the same target? Why must request context across an executor be propagated explicitly? When is snapshot-at-entry insufficient for a security policy?
 
-## Kết luận
+## Conclusion
 
-**Tách cấu hình bất biến khỏi trạng thái mỗi lần gọi** giúp AOP vừa **chia sẻ policy an toàn** vừa **cô lập dữ liệu động của từng invocation**. Cấu hình cần được xây dựng đầy đủ, defensive-copy các thành phần mutable, validate rồi **publish nguyên snapshot**; mỗi advice invocation thường nên **đọc một snapshot tại entry** và gắn version vào local/context của mình. Mốc thời gian, input, attempt, kết quả và lỗi nên thuộc đúng invocation thay vì nằm trong shared mutable fields.
+**Separating immutable configuration from per-invocation state** lets AOP both **share policies safely** and **isolate each invocation's dynamic data**. Configuration must be fully constructed, defensively copied for mutable components, validated, and **published as a whole snapshot**; each advice invocation should generally **read one snapshot at entry** and attach the version to its own local/context. Timestamps, inputs, attempts, results, and errors should belong to the specific invocation rather than living in shared mutable fields.
 
-Trong những hệ thống có reload, nhiều thread, nested calls hoặc callback bất đồng bộ, cần phân biệt **snapshot consistency**, **config freshness**, **request/task context**, **state dùng chung thực sự** và **interception coverage**. Không có một primitive Java hay một scope aspect đơn lẻ giải quyết tất cả. Thiết kế đúng luôn bắt đầu từ câu hỏi: **dữ liệu này thuộc về ai, sống bao lâu, được cập nhật bởi ai, và người đọc phải thấy phiên bản nào?**
+In systems with reloads, multiple threads, nested calls, or async callbacks, you must distinguish **snapshot consistency**, **config freshness**, **request/task context**, **true shared state**, and **interception coverage**. No single Java primitive or single aspect scope solves all of them. Sound design always starts from the question: **who owns this data, how long does it live, who updates it, and which version must readers see?**

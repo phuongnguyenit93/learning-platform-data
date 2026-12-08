@@ -1,136 +1,136 @@
-# Đóng gói dịch vụ và quản lý image
+# Service Packaging and Image Management
 
-Trong kiến trúc microservices, mỗi dịch vụ được xây dựng, kiểm thử và triển khai theo vòng đời riêng. Để cùng một phiên bản có thể chạy ổn định ở máy phát triển, môi trường thử nghiệm và production, nhóm cần một đơn vị phân phối có nội dung xác định. **Container image** là một cách phổ biến để phân phối ứng dụng cùng runtime, thư viện và các tệp cần thiết; container là một phiên bản đang chạy của image đó.
+In a microservices architecture, each service is built, tested, and deployed on its own lifecycle. For the same version to run reliably on developer machines, staging environments, and production, a team needs a distribution unit with deterministic content. A **container image** is a common way to package and distribute an application along with its runtime, libraries, and required files; a container is a running instance of that image.
 
-Đóng gói đúng không chỉ là viết `Dockerfile` và chạy `docker build`. Cần kiểm soát nguồn tạo image, cách phân lớp, kích thước, quyền runtime, thông tin cấu hình, phiên bản, registry, kiểm tra bảo mật, tính toàn vẹn, quá trình phát hành và khả năng quay lại bản trước. Một image thiếu kiểm soát có thể chạy tốt trên máy lập trình nhưng thất bại khi chuyển node, không xác định được build nào đang chạy hoặc vô tình chứa secret.
+Proper packaging is not just writing a `Dockerfile` and running `docker build`. You need to control the source used to create the image, layering, size, runtime permissions, configuration data, versioning, registries, security scanning, integrity, the release process, and rollback capability. An uncontrolled image may work on a developer laptop yet fail when moved across nodes, make it impossible to identify which build is running, or accidentally contain secrets.
 
-Bài này dùng ví dụ một dịch vụ Java 21/Spring Boot có tên `order-service`. Những đường dẫn, phiên bản và registry trong các lệnh minh họa cần được điều chỉnh theo repository, hạ tầng và chính sách triển khai thực tế.
+This lesson uses a Java 21 / Spring Boot service named `order-service` as an example. Paths, versions, and registries in the illustrative commands should be adapted to your actual repository, infrastructure, and deployment policies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **source code**, **build artifact**, **OCI container image**, **container** và **image registry**.
-- Thiết kế Dockerfile nhiều giai đoạn để tạo image chỉ gồm phần cần cho runtime.
-- Tách phần không nhạy cảm có thể đóng gói khỏi cấu hình môi trường và secret được cấp khi chạy.
-- Hiểu tag, digest, image manifest, layer, cache và các yếu tố ảnh hưởng đến khả năng tái lập build.
-- Thiết kế quy tắc đặt tên, phát hành, lưu giữ, quét lỗ hổng, ký và quảng bá image giữa các môi trường.
-- Chọn cấu hình chạy non-root, hạn chế quyền container, health probe và xử lý signal phù hợp.
-- Kiểm thử image trước khi đưa vào Kubernetes và thực hiện rollback theo artifact đã được xác minh.
+- Distinguish between **source code**, **build artifact**, **OCI container image**, **container**, and **image registry**.
+- Design a multi-stage Dockerfile to produce an image containing only what is needed for runtime.
+- Separate non-sensitive content that can be packaged from environment configuration and secrets injected at runtime.
+- Understand tags, digests, image manifests, layers, cache, and factors affecting build reproducibility.
+- Design rules for naming, releasing, retaining, vulnerability scanning, signing, and promoting images across environments.
+- Choose appropriate non-root execution settings, container privilege restrictions, health probes, and signal handling.
+- Test an image before deploying to Kubernetes and perform rollbacks using verified artifacts.
 
-## 2. Image khác container và JAR như thế nào?
+## 2. How Does an Image Differ from a Container and a JAR?
 
-Xét chuỗi chuyển đổi:
+Consider the transformation chain:
 
 ~~~text
 Source code + build scripts + dependency metadata
                        |
                        v
-                Build và test
+                Build and test
                        |
                        v
-              Spring Boot JAR
+               Spring Boot JAR
                        |
                        v
       Base image + JRE + JAR + metadata
                        |
                        v
-              OCI container image
+               OCI container image
                        |
                        v
-               Image registry
+                Image registry
                        |
                        v
-        Node tải image theo tham chiếu
+        Node pulls image by reference
                        |
                        v
-          Container đang chạy trên node
+         Container running on a node
 ~~~
 
-Các khái niệm cần phân biệt:
+Key concepts to distinguish:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Source code | Đầu vào được quản lý bằng version control | Java, `build.gradle`, resource |
-| Build artifact | Kết quả biên dịch/đóng gói phần mềm | `order-service.jar` |
-| Base image | Nền filesystem và runtime ban đầu | Một image JRE 21 đã được lựa chọn |
-| Container image | Tập nội dung và metadata dùng để khởi tạo container | `registry.example.test/apps/order:1.8.2` |
-| Image tag | Tên tham chiếu có thể được gán lại | `1.8.2`, `staging` |
-| Image digest | Giá trị băm định danh nội dung manifest/index theo OCI | `sha256:...` |
-| Registry | Kho phân phối/lưu trữ image | Registry nội bộ hoặc dịch vụ quản lý registry |
-| Container | Tiến trình đang chạy cùng giới hạn và filesystem runtime | Pod/container của Order trên một node |
+| Source code | Inputs managed by version control | Java, `build.gradle`, resources |
+| Build artifact | Compiled/packaged software output | `order-service.jar` |
+| Base image | Initial filesystem and runtime foundation | A selected JRE 21 image |
+| Container image | Content bundle and metadata used to create containers | `registry.example.test/apps/order:1.8.2` |
+| Image tag | Reference name that can be reassigned | `1.8.2`, `staging` |
+| Image digest | Hash identifying the manifest/index content per OCI | `sha256:...` |
+| Registry | Store for distributing/storing images | Internal registry or managed registry service |
+| Container | Running process with resource limits and runtime filesystem | Order Pod/container on a node |
 
-JAR là artifact ứng dụng; nó chưa mô tả đầy đủ môi trường thực thi. Image có thể bổ sung JRE, chứng thư gốc, filesystem và metadata cần thiết để chạy. Ngược lại, image không tự cung cấp mọi thành phần hệ thống như database, DNS, quyền truy cập network, secret hoặc orchestration.
+A JAR is an application artifact; it does not fully describe the execution environment. An image can add the JRE, root certificates, filesystem, and metadata required to run. Conversely, an image does not automatically provide every system component such as databases, DNS, network access, secrets, or orchestration.
 
-**Không đồng nhất image với một máy ảo.** Container dùng kernel của host, nên cách cô lập tài nguyên, namespace và bảo mật phụ thuộc container runtime cùng hệ điều hành bên dưới.
+**Do not equate an image with a virtual machine.** Containers share the host kernel, so resource isolation, namespaces, and security depend on the container runtime and underlying operating system.
 
-## 3. Vì sao quản lý image là một phần của kiến trúc microservices?
+## 3. Why Is Image Management Part of Microservices Architecture?
 
-Giả sử Order Service v1.8.2 được triển khai với 4 replica trên hai node. Nếu mỗi node tự build từ source khác nhau hoặc cùng tag `latest` nhưng trỏ tới nội dung khác nhau, một service có thể chạy nhiều bản không kiểm soát được.
+Suppose Order Service v1.8.2 is deployed with 4 replicas across two nodes. If each node builds independently from different source or pulls the same `latest` tag pointing to different content, a single service could run uncontrolled, inconsistent versions.
 
-Một quy trình ổn định hướng tới:
+A reliable workflow aims for:
 
-1. **Một commit xác định** được kiểm thử và đưa qua pipeline đáng tin cậy.
-2. **Một image version xác định** được tạo, kiểm tra và lưu vào registry.
-3. Môi trường staging và production chạy **cùng nội dung image** đã được chọn; khác nhau chủ yếu ở cấu hình runtime.
-4. Hệ thống ghi nhận **digest đã triển khai** để đối chiếu với release và build.
-5. Nếu xảy ra sự cố, có thể xác định và triển khai lại image trước đó, miễn schema dữ liệu và cấu hình vẫn tương thích.
+1. **A specific commit** is tested and passed through a trusted pipeline.
+2. **A specific image version** is built, verified, and stored in the registry.
+3. Staging and production environments run **the exact same image content** that was selected; differences lie primarily in runtime configuration.
+4. The system records the **deployed digest** to correlate with releases and builds.
+5. If an incident occurs, the previous image can be identified and redeployed, provided data schemas and configuration remain compatible.
 
-Nguyên tắc này hỗ trợ **independent deployability**: Payment Service có thể phát hành image mới mà Order Service giữ nguyên artifact đang chạy. Việc tất cả service cùng nằm trong một cluster không yêu cầu chúng cùng phiên bản hay phát hành đồng thời.
+This principle supports **independent deployability**: Payment Service can release a new image while Order Service keeps running its current artifact. Sharing a cluster does not require all services to share versions or deploy simultaneously.
 
-## 4. Hiểu cấu trúc OCI image
+## 4. Understanding OCI Image Structure
 
-Một image thường được tổ chức theo các lớp nội dung (layers), một cấu hình image (command khởi động, biến môi trường mặc định, user, working directory...) và một manifest tham chiếu tới nội dung liên quan. OCI Image Specification chuẩn hóa định dạng và mô hình phân phối ở mức cần thiết để nhiều công cụ cùng làm việc.
+An image is typically organized into content layers, an image configuration (startup command, default environment variables, user, working directory, etc.), and a manifest referencing the associated content. The OCI Image Specification standardizes the format and distribution model enough for multiple tools to interoperate.
 
 ~~~text
 OCI image manifest / index
          |
          +-- Image config (entrypoint, env, user, history...)
          |
-         +-- Layer A: hệ điều hành hoặc base filesystem
-         +-- Layer B: runtime JRE và thư viện hệ thống
-         +-- Layer C: dependency của ứng dụng
-         +-- Layer D: class/resource của ứng dụng
+         +-- Layer A: operating system or base filesystem
+         +-- Layer B: JRE runtime and system libraries
+         +-- Layer C: application dependencies
+         +-- Layer D: application classes/resources
 ~~~
 
-Đây là mô hình khái niệm; số lượng layer thực tế phụ thuộc Dockerfile, builder, base image và kỹ thuật đóng gói.
+This is a conceptual model; the actual number of layers depends on the Dockerfile, builder, base image, and packaging technique.
 
-### 4.1. Layer và cache
+### 4.1. Layers and Caching
 
-Dockerfile có nhiều chỉ thị tạo ra những bước trong quá trình build; builder có thể tái sử dụng cache khi đầu vào của bước không thay đổi. Nếu copy toàn bộ source trước khi resolve dependency, thay một file Java nhỏ có thể làm mất cache ở nhiều bước.
+A Dockerfile contains instructions that create build steps; the builder can reuse cache when a step's inputs have not changed. If you copy all source code before resolving dependencies, changing a small Java file can invalidate cache across many steps.
 
-Với Java, có thể tối ưu theo cách:
+For Java, you can optimize as follows:
 
-- Copy metadata phụ thuộc và Gradle wrapper trước.
-- Tận dụng cache của builder và cache dependency có kiểm soát.
-- Copy source vào bước sau, build artifact.
-- Tách dependency layer khỏi application class layer nếu kỹ thuật đóng gói và quy trình vận hành hỗ trợ.
-- Không lạm dụng cache nếu cần xác thực artifact mới, checksum hoặc dependency đã thay.
+- Copy dependency metadata and the Gradle wrapper first.
+- Leverage builder cache and controlled dependency caching.
+- Copy source in a later step and build the artifact.
+- Separate the dependency layer from the application class layer if your packaging technique and operational workflow support it.
+- Do not over-rely on cache when you need to validate new artifacts, checksums, or updated dependencies.
 
-**Layer cache không đảm bảo build tái lập hoàn toàn.** Build còn phụ thuộc version dependency, base image, toolchain, timestamp, cấu hình và metadata. Cache giúp giảm thời gian; tính nhất quán cần cơ chế khóa phiên bản và xác minh riêng.
+**Layer caching does not guarantee fully reproducible builds.** Builds also depend on dependency versions, base images, toolchains, timestamps, configuration, and metadata. Caching reduces build time; consistency requires version pinning and dedicated verification mechanisms.
 
-### 4.2. Image nhiều kiến trúc CPU
+### 4.2. Multi-Architecture CPU Images
 
-Một tag có thể tham chiếu tới OCI image index chứa các image dành cho `linux/amd64` và `linux/arm64`. Node chọn manifest phù hợp nền tảng khi pull.
+A single tag can reference an OCI image index containing images for both `linux/amd64` and `linux/arm64`. A node selects the manifest matching its platform when pulling.
 
-Do đó cần phân biệt digest của **image index** và digest của **manifest thuộc một nền tảng**. Khi pin digest hoặc ký image nhiều kiến trúc, phải hiểu đối tượng được xác minh và môi trường đích hỗ trợ nền tảng nào. Một build chỉ chứa `amd64` có thể không chạy được trên node ARM dù tag đúng.
+Therefore, distinguish between the digest of the **image index** and the digest of a **platform-specific manifest**. When pinning digests or signing multi-architecture images, understand what object is being verified and which platforms the target environment supports. A build containing only `amd64` may fail to run on ARM nodes even if the tag matches.
 
-## 5. Chọn chiến lược build: artifact trước hay build trong Docker?
+## 5. Choosing a Build Strategy: Artifact First or Build Inside Docker?
 
-Hai cách phổ biến:
+Two common approaches:
 
-| Cách | Luồng | Ưu điểm | Điểm cần quản lý |
+| Approach | Flow | Advantages | Management Considerations |
 |---|---|---|---|
-| Build JAR bên ngoài | CI chạy Gradle/Maven → tạo JAR → Docker build copy JAR | Tách rõ test/build ứng dụng và image | Phải chứng minh JAR trong image đúng artifact đã kiểm thử |
-| Multi-stage Dockerfile | Stage có JDK/build tool → build JAR → stage runtime có JRE | Cùng một mô tả build-to-image; runtime không chứa compiler | Tốc độ/cache, dependency pinning, nguồn build và secret của build stage |
+| Build JAR externally | CI runs Gradle/Maven -> produces JAR -> Docker build copies JAR | Clear separation of app test/build and image build | Must prove the JAR inside the image is the exact tested artifact |
+| Multi-stage Dockerfile | Stage with JDK/build tool -> builds JAR -> runtime stage with JRE | Single build-to-image definition; runtime has no compiler | Build speed/cache, dependency pinning, build sources, and build-stage secrets |
 
-Cả hai cách đều có thể tạo image an toàn. Điều kiện quan trọng là pipeline nhất quán và truy vết được từ commit, build artifact tới digest cuối cùng.
+Both approaches can produce secure images. The key requirement is a consistent pipeline with end-to-end traceability from commit and build artifact to the final digest.
 
-### 5.1. Build stage và runtime stage
+### 5.1. Build Stage and Runtime Stage
 
-Một Dockerfile nhiều giai đoạn giúp image cuối chỉ lấy phần runtime, không mang theo Gradle, compiler, source tree và cache build.
+A multi-stage Dockerfile ensures the final image takes only the runtime artifacts, leaving behind Gradle, the compiler, the source tree, and build caches.
 
-Ví dụ dưới đây giả định **một Spring Boot Gradle project độc lập** có `gradlew`, `gradle/wrapper`, `settings.gradle`, `build.gradle` và `src`. Trong một Gradle multi-project, đường dẫn và task cần được đổi theo module đích.
+The example below assumes **a standalone Spring Boot Gradle project** with `gradlew`, `gradle/wrapper`, `settings.gradle`, `build.gradle`, and `src`. In a Gradle multi-project, paths and tasks must be adjusted for the target module.
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -145,8 +145,8 @@ RUN chmod +x ./gradlew
 COPY src/ ./src/
 RUN ./gradlew --no-daemon test bootJar
 
-# Quy ước cấu hình bootJar.archiveFileName = "app.jar"
-# trong Gradle project để tránh chọn nhầm nhiều JAR.
+# Convention: configure bootJar.archiveFileName = "app.jar"
+# in the Gradle project to avoid picking up the wrong JAR among multiple outputs.
 FROM eclipse-temurin:21-jre AS runtime
 WORKDIR /app
 COPY --from=build /workspace/build/libs/app.jar /app/app.jar
@@ -156,21 +156,21 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Với Gradle/Spring Boot, cần đảm bảo task `bootJar` và tên output trùng với phần `COPY --from=build`. Nếu build tạo nhiều JAR, không dùng wildcard mơ hồ ở bước cuối. Khi sử dụng build cache và dependency mirror, vẫn phải xác thực artifact thực tế đã được resolve.
+With Gradle/Spring Boot, ensure the `bootJar` task and output filename match the `COPY --from=build` instruction. If the build generates multiple JARs, avoid ambiguous wildcards in the final copy step. Even when using build caches and dependency mirrors, verify the actual resolved artifacts.
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Stage `build` có JDK và Gradle wrapper nhưng không được copy toàn bộ vào image cuối.
-- Stage `runtime` chỉ có JRE và JAR; bỏ bớt toolchain giảm kích thước và bề mặt tấn công.
-- `USER 10001:10001` chạy với UID/GID không phải root theo số. Ứng dụng phải đọc được JAR và tệp runtime; nếu cần ghi, tạo volume/directory có quyền thích hợp.
-- `EXPOSE 8080` là metadata về cổng dự kiến, **không tự mở cổng, không tự publish ra host**.
-- `ENTRYPOINT` dạng exec truyền signal trực tiếp hơn so với nhiều cách bọc trong shell; khả năng shutdown còn phụ thuộc JVM, ứng dụng và orchestration.
+- The `build` stage contains the JDK and Gradle wrapper, but is not copied in full into the final image.
+- The `runtime` stage contains only the JRE and the JAR; removing the toolchain reduces image size and attack surface.
+- `USER 10001:10001` runs as a numeric non-root UID/GID. The application must be able to read the JAR and runtime files; if writing is needed, provision volumes/directories with appropriate permissions.
+- `EXPOSE 8080` is metadata indicating the intended port; **it does not open ports or publish them to the host**.
+- Exec-form `ENTRYPOINT` passes signals more directly than many shell-wrapped invocations; shutdown behavior still depends on the JVM, application, and orchestration.
 
-Tag của base image trong ví dụ nhằm minh họa. Với pipeline phát hành nghiêm ngặt, nên kiểm soát digest của base image và có lịch cập nhật chủ động để nhận bản vá bảo mật; không coi tag JRE 21 là nội dung bất biến.
+Base image tags in this example are illustrative. In strict release pipelines, control the base image by digest and maintain a proactive update schedule to pick up security patches; do not treat a JRE 21 tag as immutable content.
 
-### 5.2. Nếu JAR đã được build và kiểm thử trước
+### 5.2. If the JAR Is Already Built and Tested
 
-Có thể dùng Dockerfile runtime đơn giản:
+You can use a simple runtime Dockerfile:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -181,13 +181,13 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Pipeline cần chắc chắn `build/libs/app.jar` là artifact từ đúng commit, đã qua test và chưa bị sửa sau khi test. Nếu build JAR trên một máy rồi image trên máy khác, cần bàn giao qua artifact store có kiểm chứng thay vì dựa vào file không rõ nguồn gốc.
+The pipeline must ensure `build/libs/app.jar` comes from the exact commit, passed tests, and was not modified after testing. If the JAR is built on one machine and the image on another, hand off via a verified artifact store rather than relying on untracked files.
 
-## 6. Docker build context và .dockerignore
+## 6. Docker Build Context and `.dockerignore`
 
-Docker client/builder nhận một **build context**: tập file có thể dùng làm đầu vào cho các bước `COPY` hoặc `ADD`. Nếu context có `.env`, private key, token, log hoặc cả thư mục `.git`, dữ liệu đó có thể bị gửi tới builder và đôi khi bị copy nhầm vào image.
+The Docker client/builder receives a **build context**: the set of files available as inputs to `COPY` or `ADD` instructions. If the context includes `.env`, private keys, tokens, logs, or the `.git` directory, that data can be sent to the builder and accidentally copied into the image.
 
-Một `.dockerignore` minh họa:
+An illustrative `.dockerignore`:
 
 ~~~gitignore
 .git
@@ -207,60 +207,60 @@ target
 **/*-credentials.json
 ~~~
 
-Đây là tập quy tắc tham khảo; dự án có thể cần tệp public key hoặc certificate không nhạy cảm trong build context, nên phải điều chỉnh theo nhu cầu thực tế.
+This is a reference rule set; a project may legitimately need non-sensitive public keys or certificates in the build context, so rules must be tailored to actual needs.
 
-**Không dùng .dockerignore như rào chắn bảo mật duy nhất.** Dữ liệu nhạy cảm nên được giữ ngoài repository/build context từ đầu; kiểm soát secret scanning và quyền truy cập tại nguồn. Với cách build JAR trước rồi copy artifact, cần xác định rõ thư mục `build` có bị loại khỏi context hay không: quy tắc ignore không được vô tình loại chính JAR cần copy.
+**Do not use `.dockerignore` as your sole security barrier.** Sensitive data should be kept out of the repository and build context from the start; enforce secret scanning and access controls at the source. When building the JAR beforehand and copying the artifact, clearly verify whether the `build` directory is excluded: ignore rules must not accidentally exclude the JAR you intend to copy.
 
-### 6.1. Không đưa secret vào build args hoặc image layer
+### 6.1. Never Put Secrets in Build Args or Image Layers
 
-Một cách làm nguy hiểm là:
+A dangerous practice:
 
 ~~~dockerfile
-# Không làm theo: chỉ để minh họa anti-pattern.
+# Do not do this: shown only as an anti-pattern.
 ARG PAYMENT_API_KEY
 ENV PAYMENT_API_KEY=$PAYMENT_API_KEY
 ~~~
 
-Giá trị có thể lọt vào metadata, layer, log build hoặc hệ thống lưu trữ cache. Không dùng `ARG`/hardcode `ENV` để chuyển mật khẩu, private key hoặc token lâu dài vào image.
+Values can leak into image metadata, layers, build logs, or cache storage. Never use `ARG` or hardcoded `ENV` to bake passwords, private keys, or long-lived tokens into an image.
 
-Nếu build thật sự cần truy cập repository riêng, dùng secret mount của builder hoặc cơ chế cấp credential ngắn hạn của CI phù hợp với công cụ. Secret phải có phạm vi và thời gian sống giới hạn; không được copy nó vào output layer hoặc log. Đồng thời không dùng token production cho build vốn chỉ cần quyền đọc package.
+If a build genuinely needs access to a private repository, use builder secret mounts or short-lived CI credentials appropriate for your tooling. Secrets must be scoped and short-lived, and never copied into output layers or logs. Likewise, do not use production tokens for builds that only need package read access.
 
-## 7. Giữ image nhỏ nhưng ưu tiên đúng và bảo mật
+## 7. Keep Images Small, but Prioritize Correctness and Security
 
-Image nhỏ giúp giảm dung lượng truyền và lưu trữ; đôi khi giảm bề mặt tấn công. Tuy nhiên “càng nhỏ càng tốt” không phải mục tiêu duy nhất.
+Smaller images reduce transfer and storage size and sometimes reduce attack surface. However, "as small as possible" is not the sole objective.
 
-Các cách cải thiện:
+Ways to improve:
 
-1. Dùng multi-stage build để bỏ compiler, cache và source.
-2. Chọn runtime base image được duy trì và phù hợp với JVM/JDK.
-3. Tránh cài trình biên dịch, package manager, shell và network tool nếu image runtime không cần.
-4. Không copy test reports, credentials, node_modules hoặc cấu hình của máy local vào runtime.
-5. Có thể dùng lớp ứng dụng theo dependency để tối ưu việc push/pull khi thay code; đo trước khi tối ưu.
-6. Xem xét image tối giản hoặc không có shell khi đã có phương pháp debug và quan sát phù hợp.
-7. Theo dõi kích thước compressed/uncompressed và startup time thay vì chỉ nhìn số MB trong tên image.
+1. Use multi-stage builds to exclude compilers, caches, and source code.
+2. Choose a maintained runtime base image suitable for your JVM/JDK.
+3. Avoid installing compilers, package managers, shells, and network tools if the runtime image does not need them.
+4. Do not copy test reports, credentials, `node_modules`, or local machine configs into the runtime image.
+5. Consider application layering by dependencies to optimize push/pull when code changes; measure before optimizing.
+6. Consider minimal or shell-less images once appropriate debugging and observability workflows are in place.
+7. Track compressed/uncompressed sizes and startup time rather than just looking at MB figures in image names.
 
-Image distroless/tối giản có thể khó debug tại chỗ do không có shell. Nên dùng log, metric, tracing, ephemeral debug container hoặc cách điều tra phù hợp của nền tảng. Không cần cài sẵn `curl`, `bash` và package manager vào mọi production image chỉ để dùng khi gặp sự cố.
+Distroless or minimal images can be harder to debug in-place because they lack a shell. Rely on logs, metrics, tracing, ephemeral debug containers, or platform-appropriate investigation tools. There is no need to preinstall `curl`, `bash`, and package managers into every production image just in case an incident happens.
 
-### Layering trong Spring Boot
+### Layering in Spring Boot
 
-Spring Boot executable JAR có thể được tổ chức thành các phần dependency và application riêng phục vụ cách build image theo layer, tùy công cụ và phiên bản plugin. Ý tưởng là dependency ít đổi có thể giữ cache khi class ứng dụng đổi. Khi áp dụng, cần đối chiếu tài liệu đúng phiên bản Spring Boot/Gradle đang dùng và xác minh kết quả image cuối khởi động được. Không thêm tối ưu layering nếu nó làm quá trình phát hành khó tái lập hoặc không cải thiện đáng kể.
+A Spring Boot executable JAR can be structured into separate dependency and application sections for layered image builds, depending on tooling and plugin versions. The idea is that rarely changing dependencies remain cached when application classes change. When adopting this, consult documentation for your exact Spring Boot/Gradle version and verify the final image boots properly. Do not add layering optimizations if they hurt release reproducibility or yield negligible gains.
 
-## 8. Chạy non-root và giảm quyền container
+## 8. Run as Non-Root and Drop Container Privileges
 
-Container không mặc nhiên an toàn chỉ vì chạy trong image riêng. Quá trình chạy cần giới hạn quyền theo nhu cầu.
+A container is not inherently secure just because it runs inside its own image. Execution privileges must be restricted to what is needed.
 
-Các nguyên tắc chính:
+Key principles:
 
-- Chạy với UID/GID không phải root nếu ứng dụng không thật sự cần root.
-- Không cấp `privileged`, không mount Docker socket hoặc host filesystem trừ khi có lý do được kiểm soát.
-- Hạn chế Linux capabilities và cho phép ghi chỉ trên các vùng cần thiết.
-- Cân nhắc `readOnlyRootFilesystem` nếu ứng dụng không viết lên filesystem gốc.
-- Giới hạn CPU/memory phù hợp, dùng seccomp/AppArmor/SELinux khi nền tảng hỗ trợ.
-- Không để secret, private key hoặc credential trong image; cấp qua cơ chế runtime có quyền thích hợp.
-- Không để process Java ghi ngẫu nhiên vào thư mục JAR; xác định rõ temp, cache và volume cần ghi.
-- Kiểm tra quyền đọc của CA certificates, keystore và cấu hình mount.
+- Run with a non-root UID/GID unless the application genuinely requires root.
+- Do not grant `privileged`, and do not mount the Docker socket or host filesystem unless there is a strictly controlled reason.
+- Restrict Linux capabilities and allow writes only to required paths.
+- Consider `readOnlyRootFilesystem` if the application does not write to the root filesystem.
+- Set appropriate CPU/memory limits and apply seccomp/AppArmor/SELinux where supported by the platform.
+- Keep secrets, private keys, and credentials out of the image; supply them via properly permissioned runtime mechanisms.
+- Do not let the Java process write arbitrarily into the JAR directory; explicitly configure temp, cache, and writable volumes.
+- Verify read permissions for CA certificates, keystores, and mounted configs.
 
-Một cấu hình container Kubernetes minh họa:
+An illustrative Kubernetes container configuration:
 
 ~~~yaml
 containers:
@@ -281,135 +281,135 @@ volumes:
     emptyDir: {}
 ~~~
 
-Đây là **đoạn manifest một phần**, chưa đủ để `kubectl apply` trực tiếp. Nếu ứng dụng, JVM hoặc thư viện cần ghi vào vị trí khác, cấu hình volume và quyền truy cập cho phù hợp. Trong Kubernetes, pod/container security context và chính sách cụm còn có thể áp thêm ràng buộc.
+This is a **partial manifest snippet** and is not sufficient for `kubectl apply` on its own. If the application, JVM, or libraries need to write elsewhere, configure volumes and permissions accordingly. In Kubernetes, Pod/container security contexts and cluster policies may impose additional constraints.
 
-Đừng nhầm `USER 10001` trong image là cơ chế chặn mọi đặc quyền khi run: cấu hình runtime có thể thay đổi user hoặc gắn các quyền khác. Cần kiểm soát cả **image** và **deployment policy**.
+Do not mistake `USER 10001` in the image for a mechanism that blocks all runtime privileges: runtime configuration can override the user or grant other privileges. Both the **image** and the **deployment policy** must be controlled.
 
-## 9. Cấu hình: “build once, configure at runtime”
+## 9. Configuration: "Build Once, Configure at Runtime"
 
-Một image nên có thể được triển khai sang staging và production mà không sửa code, không build lại chỉ để đổi URL database, số replica hoặc secret.
+A single image should be deployable to staging and production without modifying code or rebuilding just to change database URLs, replica counts, or secrets.
 
-Phân biệt ba loại:
+Distinguish three categories:
 
-| Loại dữ liệu | Ví dụ | Đặt ở đâu |
+| Data Category | Examples | Where to Place |
 |---|---|---|
-| Nội dung thuộc artifact | Class/JAR, static resource, metadata phiên bản | Trong image |
-| Cấu hình thay đổi theo môi trường | URL service, timeout, feature flag, log level | ConfigMap, biến môi trường không nhạy cảm hoặc config provider |
-| Secret | DB password, API token, private key | Secret manager hoặc cơ chế runtime cấp quyền tương ứng |
+| Artifact content | Classes/JAR, static resources, version metadata | Inside the image |
+| Environment-specific configuration | Service URLs, timeouts, feature flags, log levels | ConfigMap, non-sensitive environment variables, or config provider |
+| Secrets | DB passwords, API tokens, private keys | Secret manager or appropriately scoped runtime injection mechanism |
 
-Cần tránh nhúng `application-prod.yml` chứa credential production vào image. Một số cấu hình môi trường không nhạy cảm có thể đi kèm image nếu có lý do, nhưng khi phải build lại mỗi lần đổi endpoint thì tính tái sử dụng artifact giữa môi trường bị suy giảm.
+Avoid embedding `application-prod.yml` containing production credentials inside the image. Some non-sensitive environment configs may accompany an image if justified, but having to rebuild whenever an endpoint changes undermines artifact reuse across environments.
 
-Với Spring Boot, cấu hình có thể được bind từ biến môi trường hoặc cấu hình ngoài theo quy tắc của ứng dụng. Khi sử dụng secret mount, kiểm soát quyền file và cách reload/rotation. Không đưa secret vào startup command hoặc log chứa tham số CLI.
+With Spring Boot, configuration can be bound from environment variables or external config files according to application rules. When using mounted secrets, control file permissions and reload/rotation behavior. Never pass secrets in startup commands or log CLI arguments.
 
-### 9.1. Đảm bảo image không cần truy cập nguồn Git khi khởi động
+### 9.1. Ensure Images Do Not Fetch Git Source at Startup
 
-Production container không nên tự tải source code, `git pull` hoặc build lại ứng dụng ở startup. Nếu code mới được tải khi chạy, nội dung thực thi không còn được khóa bởi image digest. Việc tải cấu hình, certificate, credential hoặc data qua cơ chế được quản lý là trường hợp khác; chúng vẫn cần audit và versioning thích hợp.
+Production containers should not pull source code, run `git pull`, or rebuild the application at startup. If new code is downloaded at runtime, the running executable is no longer pinned by the image digest. Fetching configuration, certificates, credentials, or data through managed mechanisms is a separate case and still requires proper auditing and versioning.
 
-## 10. Đặt tên image, tag và digest
+## 10. Image Naming, Tags, and Digests
 
-Một tham chiếu image thông thường:
+A typical image reference:
 
 ~~~text
 registry.example.test/apps/order-service:1.8.2
 └────── registry ─────┘└ repository ┘└ tag ┘
 ~~~
 
-Tag giúp con người nhận diện release, nhưng về bản chất có thể được gán sang digest mới, trừ khi registry áp chính sách immutable tag. Hai lần pull cùng tag tại hai thời điểm có thể nhận nội dung khác nhau nếu tag bị thay.
+Tags help humans identify releases, but by nature they can be reassigned to a new digest unless the registry enforces immutable tags. Pulling the same tag at two different times can yield different content if the tag was overwritten.
 
-Digest giúp tham chiếu nội dung theo băm:
+Digests reference content by hash:
 
 ~~~text
 registry.example.test/apps/order-service@sha256:<64-hex-digits>
 ~~~
 
-`<64-hex-digits>` ở đây là placeholder để giải thích cú pháp; khi triển khai cần thay bằng digest thật do registry trả về. Với multi-platform image, cần hiểu digest dùng cho index hay manifest nền tảng cụ thể.
+`<64-hex-digits>` here is a syntax placeholder; in real deployments, substitute the actual digest returned by the registry. For multi-platform images, clarify whether a digest refers to the index or a specific platform manifest.
 
-### 10.1. Chiến lược tag thường gặp
+### 10.1. Common Tagging Strategies
 
-| Tag | Vai trò | Rủi ro và khuyến nghị |
+| Tag | Role | Risks and Recommendations |
 |---|---|---|
-| `1.8.2` | Phiên bản release theo SemVer hoặc quy ước riêng | Cần policy không ghi đè để dễ truy vết |
-| `git-<shortsha>` | Liên kết với source revision | Short SHA không phải bằng chứng toàn bộ artifact; giữ full SHA trong metadata |
-| `build-1042` | Mã build CI | Hữu ích khi mỗi build tạo image bất biến |
-| `staging` | Alias môi trường | Mutable; không dùng làm bằng chứng duy nhất của artifact đã chạy |
-| `production` | Alias tới bản được quảng bá | Có thể đổi; triển khai nên lưu digest chính xác |
-| `latest` | Tag mặc định/convenience | Không biểu thị bản được duyệt, mức an toàn hay mới nhất theo thời gian tuyệt đối |
+| `1.8.2` | Release version via SemVer or internal convention | Requires a no-overwrite policy for reliable traceability |
+| `git-<shortsha>` | Links to source revision | Short SHA is not proof of the full artifact; store the full SHA in metadata |
+| `build-1042` | CI build ID | Useful when each build produces an immutable image |
+| `staging` | Environment alias | Mutable; never use as sole proof of which artifact ran |
+| `production` | Alias to promoted release | Can change; deployments should record the exact digest |
+| `latest` | Default/convenience tag | Does not indicate approval, safety, or strictly newest over time |
 
-Một release có thể đồng thời mang tag `1.8.2` và `git-abc1234` cùng trỏ một digest. Khi promote qua môi trường, cần ghi lại digest cuối cùng thay vì chỉ nhớ alias.
+A single release may carry both `1.8.2` and `git-abc1234` pointing to the same digest. When promoting across environments, record the final digest rather than relying only on aliases.
 
-### 10.2. Vì sao không chỉ dùng latest?
+### 10.2. Why Not Just Use `latest`?
 
-Giả sử ba replica được khởi tạo ở các thời điểm khác nhau. Nếu `latest` bị đổi giữa các lần pull, replica A có thể chạy image cũ còn B/C chạy image mới dù Deployment manifest không đổi. `imagePullPolicy: Always` quyết định khi nào runtime kiểm tra registry; nó **không biến tag mutable thành immutable**.
+Suppose three replicas are started at different times. If `latest` is updated between pulls, replica A may run the old image while B and C run the new image even though the Deployment manifest did not change. `imagePullPolicy: Always` controls when the runtime checks the registry; it **does not turn a mutable tag into an immutable one**.
 
-Để triển khai có thể kiểm toán, chọn image theo digest đã được phê duyệt và lưu metadata liên hệ digest với commit, CI run, scan/signature và release.
+For auditable deployments, select images by approved digest and store metadata linking the digest to the commit, CI run, scan/signature results, and release.
 
-## 11. Registry là nơi phân phối artifact đã kiểm soát
+## 11. The Registry as a Controlled Artifact Distribution Point
 
-Image registry lưu trữ manifest và blob để node có thể pull. Một quy trình tốt bao gồm:
+An image registry stores manifests and blobs so nodes can pull them. Good practices include:
 
-- Repository riêng theo team/application hoặc policy tương ứng.
-- Quyền `push` chỉ cho CI hoặc vai trò phát hành; runtime chỉ cần `pull`.
-- Không cho developer tùy ý ghi đè release tag production.
-- Retention policy để dọn image không còn dùng, nhưng giữ những digest cần rollback hoặc phục vụ điều tra.
-- Network/TLS và cơ chế xác thực registry phù hợp.
-- Audit ai đã push/delete/promote artifact và vào thời điểm nào.
-- Kiểm tra provenance và chính sách admission trước khi chạy image nếu nền tảng hỗ trợ.
+- Separate repositories per team/application or matching policy.
+- Grant `push` access only to CI or release roles; runtimes only need `pull`.
+- Prevent developers from arbitrarily overwriting production release tags.
+- Define retention policies to clean up unused images while keeping digests needed for rollbacks or investigations.
+- Configure proper network/TLS and registry authentication.
+- Audit who pushed, deleted, or promoted artifacts and when.
+- Verify provenance and admission policies before running images if supported by the platform.
 
-### 11.1. Quyền tách biệt
+### 11.1. Separation of Privileges
 
-| Principal | Build repository | Production repository | Quyền mong muốn |
+| Principal | Build Repository | Production Repository | Desired Permissions |
 |---|---|---|---|
-| CI build job | Push image đã build và kiểm thử | Không mặc định push | Quyền ghi tối thiểu, có thời hạn |
-| Promotion pipeline | Read image đã duyệt | Ghi/promote bản đã duyệt | Chỉ nhóm artifact đã được xét |
-| Kubernetes node/service account | Không cần push | Pull | Read-only |
-| Security scanner | Read | Read | Không được sửa image |
-| Administrator | Quản lý policy | Quản lý policy | Quyền quản trị có audit |
+| CI build job | Push built and tested images | No default push | Minimal, time-bounded write access |
+| Promotion pipeline | Read approved images | Write/promote approved releases | Scoped to reviewed artifacts |
+| Kubernetes node/service account | No push needed | Pull | Read-only |
+| Security scanner | Read | Read | Cannot modify images |
+| Administrator | Manage policies | Manage policies | Audited administrative access |
 
-Không nhúng mật khẩu registry vào Dockerfile, Git repository hoặc image config. CI có thể dùng identity liên kết công việc và token ngắn hạn. Runtime lấy quyền pull qua cơ chế của orchestration/cluster, ví dụ image pull credential được quản lý, nhưng không cấp quyền push cho container chỉ để nó tự tải image.
+Never embed registry passwords in a Dockerfile, Git repository, or image config. CI can use workload-federated identities and short-lived tokens. Runtimes obtain pull access via orchestration/cluster mechanisms (e.g., managed image pull credentials), without granting containers push access just to pull images.
 
-### 11.2. Phân phối qua nhiều region
+### 11.2. Multi-Region Distribution
 
-Nếu cluster chạy ở nhiều region, có thể mirror hoặc replicate image gần node. Cần xác minh nội dung artifact vẫn đúng digest và chính sách chữ ký/quét bảo mật được giữ nguyên. Đừng coi một tag giống tên là chứng minh hai registry đang có cùng nội dung.
+If clusters span multiple regions, you can mirror or replicate images closer to nodes. Verify that artifact content retains the exact digest and that signing and security scan policies remain intact. Do not assume an identical tag name proves two registries hold the same content.
 
-## 12. Promotion image giữa dev, staging và production
+## 12. Promoting Images Across Dev, Staging, and Production
 
-Một quy trình mẫu:
+A sample workflow:
 
 ~~~text
-Commit đã review
+Reviewed commit
       |
       v
 CI build + unit/integration tests
       |
       v
-OCI image -> ghi digest
+OCI image -> record digest
       |
       v
-Security scan + policy + ký/attestation
+Security scan + policy + signing/attestation
       |
       v
-Deploy staging bằng digest D
+Deploy staging using digest D
       |
       v
-Smoke / integration / load test phù hợp
+Appropriate smoke / integration / load tests
       |
       v
 Approve release
       |
       v
-Promote chính digest D sang production
+Promote the exact digest D to production
       |
       v
-Deploy canary/rolling + quan sát
+Canary/rolling deploy + observability
 ~~~
 
-Mục tiêu **build once, deploy many** nghĩa là cùng nội dung application image được chọn sau khi test, rồi triển khai ở môi trường tiếp theo. Nếu mỗi môi trường tự build lại source thành image mới, dù cùng commit vẫn có thể khác base image, dependency hoặc metadata.
+The **build once, deploy many** goal means the exact application image selected after testing is promoted to subsequent environments. If each environment rebuilds from source, even from the same commit, the base image, dependencies, or metadata may diverge.
 
-Promotion có thể thực hiện bằng cách cập nhật tham chiếu manifest trong registry, copy artifact kèm xác minh digest, hoặc dùng công cụ quản lý release. Nếu copy image giữa registry và digest manifest thay đổi do khác cấu trúc/index/metadata, pipeline cần xác minh quan hệ với artifact đã duyệt và chính sách tương đương; đừng ghi “cùng digest” khi thực tế registry trả digest khác mà chưa giải thích.
+Promotion can be done by updating manifest references in the registry, copying artifacts with digest verification, or using release management tools. If copying between registries changes the manifest digest due to differing structure/index/metadata, the pipeline must verify linkage to the approved artifact and equivalent policy compliance; never claim "same digest" if the registry actually returns a different digest without explanation.
 
-### Ghi metadata release tối thiểu
+### Recording Minimal Release Metadata
 
-Một release record nên có:
+A release record should include:
 
 ~~~yaml
 service: order-service
@@ -422,113 +422,113 @@ scanPolicyResult: "approved"
 deploymentEnvironment: "production"
 ~~~
 
-Giá trị đặt trong dấu `<...>` là chỗ cần điền thật. Tránh ghi secret trong metadata, nhãn image hoặc ticket phát hành.
+Values in `<...>` are placeholders to be filled with real values. Avoid storing secrets in metadata, image labels, or release tickets.
 
-## 13. Bảo mật chuỗi cung ứng image
+## 13. Image Supply Chain Security
 
-Image có thể chứa dependency có lỗ hổng, package thừa hoặc bị thay thế trái phép trên đường phân phối. Quản lý chuỗi cung ứng cần kiểm soát nhiều bước:
+An image can contain vulnerable dependencies, extraneous packages, or be tampered with in transit. Supply chain management requires controls across multiple stages:
 
-1. **Nguồn:** chỉ build từ commit đã xác định, branch/review policy đã được áp dụng.
-2. **Toolchain:** kiểm soát JDK, Gradle/Maven, base image và dependency resolution.
-3. **Build identity:** CI job có quyền phù hợp, không dùng credential cá nhân dài hạn.
-4. **SBOM:** ghi danh sách thành phần phần mềm và version theo khả năng của công cụ.
-5. **Vulnerability scanning:** quét OS packages, runtime và application dependencies phù hợp; xác định chính sách xử lý.
-6. **Provenance/attestation:** lưu bằng chứng artifact được tạo từ nguồn và quy trình nào.
-7. **Signing/verification:** xác minh chữ ký hoặc attestation gắn với digest và danh tính người phát hành.
-8. **Admission/deploy:** từ chối image không đáp ứng policy trên môi trường cần bảo vệ.
-9. **Runtime:** áp dụng user/quyền tối thiểu, namespace/volume/network policy và logging phù hợp.
+1. **Source:** build only from verified commits with branch protection and review policies enforced.
+2. **Toolchain:** control JDK, Gradle/Maven, base images, and dependency resolution.
+3. **Build identity:** CI jobs use scoped permissions rather than long-lived personal credentials.
+4. **SBOM:** generate a list of software components and versions as supported by tooling.
+5. **Vulnerability scanning:** scan OS packages, runtime, and application dependencies; define remediation policies.
+6. **Provenance/attestation:** record evidence of the source and process that produced the artifact.
+7. **Signing/verification:** verify signatures or attestations bound to the digest and trusted publisher identity.
+8. **Admission/deploy:** reject images that fail policy in protected environments.
+9. **Runtime:** enforce least-privilege user/permissions, namespace/volume/network policies, and appropriate logging.
 
-### 13.1. Quét lỗ hổng là tín hiệu, không phải sự bảo đảm tuyệt đối
+### 13.1. Vulnerability Scanning Is a Signal, Not an Absolute Guarantee
 
-Quét image có thể phát hiện dependency hoặc package nằm trong danh sách lỗ hổng đã biết. Công cụ có thể không nhìn thấy thành phần tải động lúc runtime, lỗ hổng zero-day hoặc logic nghiệp vụ dễ bị khai thác. Kết quả còn chịu ảnh hưởng bởi cơ sở dữ liệu CVE và khả năng nhận diện package.
+Image scanners detect dependencies or packages on known vulnerability lists. Scanners may miss dynamically loaded runtime components, zero-day flaws, or exploitable business logic. Results also depend on CVE databases and package detection accuracy.
 
-Nên có chính sách:
+Establish a policy to:
 
-- Xếp ưu tiên theo mức nghiêm trọng, khả năng khai thác, đường truy cập và tài sản chịu ảnh hưởng.
-- Phân biệt finding có bản vá với finding chưa có bản vá.
-- Có thời hạn và owner xử lý hoặc ngoại lệ có kiểm soát.
-- Quét lại các image đang chạy sau khi cơ sở dữ liệu lỗ hổng cập nhật.
-- Khi base image có bản vá, build lại image ứng dụng từ base đã được duyệt, chạy lại test và phát hành **digest mới**.
+- Prioritize by severity, exploitability, exposure path, and affected assets.
+- Distinguish findings with available patches from those without patches.
+- Set SLAs and owners for remediation or controlled exceptions.
+- Re-scan running images when vulnerability databases update.
+- When a base image patch is released, rebuild the application image from the approved base, rerun tests, and publish a **new digest**.
 
-Không biến việc sửa lỗ hổng thành thao tác ghi đè tag cũ mà không có release record.
+Do not turn vulnerability patching into overwriting an old tag without a release record.
 
-### 13.2. Ký image và policy triển khai
+### 13.2. Image Signing and Deployment Policy
 
-Chữ ký phải liên kết tới digest cụ thể và danh tính phát hành được tin cậy. Khi xác minh, cần kiểm tra signer, đối tượng được ký, chính sách môi trường và tình trạng thu hồi/hiệu lực theo cơ chế đã chọn. Một image “đã ký” bởi nguồn không được tin cậy không tự động đủ điều kiện production.
+Signatures must bind to a specific digest and a trusted publisher identity. Verification must check the signer, signed subject, environment policy, and revocation/validity status per your chosen mechanism. An image "signed" by an untrusted source does not automatically qualify for production.
 
-Có thể gắn attestation cho CI pipeline, test status và provenance. Tuy nhiên không nên coi attestation là cam kết nội dung không có bug: nó chứng minh những thuộc tính của quy trình và artifact trong phạm vi đã định.
+Attestations can cover the CI pipeline, test status, and provenance. However, do not treat attestation as a guarantee of bug-free code: it proves properties of the build process and artifact within defined bounds.
 
-## 14. Build reproducibility và truy nguyên từ digest đến source
+## 14. Build Reproducibility and Traceability from Digest to Source
 
-Một build có thể được lặp lại từ cùng commit, nhưng nếu dependency dùng dynamic version, base image tag thay đổi hoặc build sinh timestamp ngẫu nhiên, output có thể khác.
+A build can be re-run from the same commit, yet if dependencies use dynamic versions, base image tags change, or builds embed random timestamps, outputs can differ.
 
-Để nâng khả năng tái lập:
+To improve reproducibility:
 
-- Ghim version dependency và toolchain; cân nhắc dependency locking/verification.
-- Kiểm soát base image theo digest phù hợp.
-- Ghi source revision, build args không nhạy cảm và build system version.
-- Cố định nguồn package/registry và kiểm tra checksum/signature.
-- Hạn chế tạo artifact phụ thuộc thời điểm build nếu không cần; dùng cơ chế reproducible archives khi có thể.
-- Không tải file từ URL không version trong bước Docker build.
-- Ghi digest đã push từ registry; đừng suy luận digest chỉ từ tag hoặc tên artifact.
-- Không kỳ vọng cùng digest giữa các platform nếu nội dung JRE/native library khác nhau.
+- Pin dependency and toolchain versions; consider dependency locking and verification.
+- Control base images by digest as appropriate.
+- Record source revision, non-sensitive build args, and build system versions.
+- Fix package/registry sources and verify checksums/signatures.
+- Avoid build-time-dependent artifact content when unnecessary; use reproducible archive settings where possible.
+- Do not download files from unversioned URLs during Docker build steps.
+- Record the digest returned by the registry after push; do not infer digests solely from tags or artifact names.
+- Do not expect identical digests across platforms if JRE/native library contents differ.
 
-**Reproducible build** mạnh hơn “có thể chạy lại pipeline”: hai build từ đầu vào xác định cần cho kết quả tương ứng được kiểm chứng. Để đạt mức bit-for-bit có thể cần kiểm soát metadata, timestamp và thứ tự file trong archive. Nếu chưa đạt, vẫn phải đảm bảo artifact phát hành là bất biến và có provenance rõ.
+**Reproducible builds** are stricter than "re-runnable pipelines": two builds from identical deterministic inputs should produce verifiably equivalent outputs. Bit-for-bit reproducibility may require controlling metadata, timestamps, and archive file ordering. Even if bit-for-bit parity is not achieved, released artifacts must remain immutable with clear provenance.
 
-## 15. Kiểm thử image trước khi triển khai
+## 15. Testing Images Before Deployment
 
-Bài test ứng dụng chạy bằng `./gradlew test` chưa đủ chứng minh image có entrypoint đúng, file permission hợp lệ, kiến trúc CPU phù hợp hoặc health endpoint hoạt động.
+Application tests run via `./gradlew test` do not prove the image has the right entrypoint, valid file permissions, matching CPU architecture, or working health endpoints.
 
-Một pipeline nên có những lớp kiểm tra:
+A pipeline should include these verification layers:
 
-| Lớp kiểm tra | Câu hỏi chính | Ví dụ |
+| Test Layer | Key Question | Example |
 |---|---|---|
-| Build test | Source có compile và unit/integration test đạt? | Gradle test |
-| Image structure | Image có đúng JAR, user và entrypoint? | Inspect metadata/layer |
-| Security scan | Có package/dependency cần khắc phục? | Registry/image scanner |
-| Startup smoke | Container có khởi động bằng runtime image thực? | Chạy container thử |
-| Readiness | Service thật sự sẵn sàng nhận traffic? | HTTP readiness |
-| Config/secrets | Có thể chạy bằng cấu hình được cấp khi runtime? | Mount/config thử |
-| Connectivity | Service nói chuyện được với dependency thử nghiệm? | Integration test |
-| Resource | Memory/CPU limit có hợp lý? | Load và saturation test |
-| Shutdown | Khi nhận SIGTERM, có dừng nhận traffic và thoát an toàn? | Stop container/pod |
-| Platform | Image chạy được trên node architecture được hỗ trợ? | amd64/arm64 smoke |
+| Build test | Does source compile and pass unit/integration tests? | Gradle test |
+| Image structure | Does the image have the right JAR, user, and entrypoint? | Inspect metadata/layers |
+| Security scan | Are there packages/dependencies requiring remediation? | Registry/image scanner |
+| Startup smoke | Does the container start using the real runtime image? | Test container launch |
+| Readiness | Is the service truly ready for traffic? | HTTP readiness |
+| Config/secrets | Does it run with runtime-injected configuration? | Test mounts/configs |
+| Connectivity | Can the service talk to test dependencies? | Integration test |
+| Resource | Are memory/CPU limits reasonable? | Load and saturation tests |
+| Shutdown | On SIGTERM, does it stop accepting traffic and exit cleanly? | Container/pod stop test |
+| Platform | Does the image run on supported node architectures? | amd64/arm64 smoke test |
 
-### 15.1. Chạy smoke test local
+### 15.1. Running Local Smoke Tests
 
-Nếu image được build bằng Dockerfile của service:
+If the image is built with the service's Dockerfile:
 
 ~~~bash
 docker build -t order-service:dev .
 docker run --rm --name order-local -p 8080:8080 order-service:dev
 ~~~
 
-Ở terminal khác, với ứng dụng đã cấu hình Spring Boot Actuator readiness:
+In another terminal, for an application configured with Spring Boot Actuator readiness:
 
 ~~~bash
 curl --fail http://localhost:8080/actuator/health/readiness
 ~~~
 
-Endpoint readiness chỉ tồn tại khi ứng dụng có Actuator và được cấu hình group/probe phù hợp. Nếu không, dùng endpoint kiểm tra do ứng dụng chủ động cung cấp. Đừng biến kiểm tra startup thành một test chỉ thấy port mở: service có thể mở socket nhưng chưa kết nối được các dependency bắt buộc.
+The readiness endpoint only exists if Actuator is included and probe groups are configured. Otherwise, use the health endpoint provided by the application. Do not turn startup verification into a mere port-open check: a service can open a socket before connecting to required dependencies.
 
-### 15.2. Kiểm tra nội dung image
+### 15.2. Inspecting Image Contents
 
-Có thể xem metadata và layer bằng công cụ container phù hợp:
+Inspect metadata and layers using container tooling:
 
 ~~~bash
 docker image inspect order-service:dev
 docker image history order-service:dev
 ~~~
 
-Kiểm tra runtime user, entrypoint, exposed port, labels và lượng layer. Nếu cần kiểm tra hệ thống file, ưu tiên công cụ inspect/phân tích image có thể làm việc với image tối giản; không mặc định image production có shell.
+Check the runtime user, entrypoint, exposed ports, labels, and layer count. If filesystem inspection is needed, prefer image inspection/analysis tools that work on minimal images rather than assuming production images include a shell.
 
-### 15.3. Không đưa test secrets thật vào smoke
+### 15.3. Keep Real Production Secrets Out of Smoke Tests
 
-Dùng database, broker và provider giả lập hoặc môi trường sandbox có dữ liệu riêng. Không sử dụng khóa thanh toán production cho bài test local hoặc CI. Đường đi từ CI đến image registry phải có quyền riêng, không nhúng credential vào image để smoke “chạy cho tiện”.
+Use mock databases, brokers, and providers or isolated sandbox environments with test data. Never use production payment keys for local or CI tests. The path from CI to the image registry should use dedicated credentials rather than embedding credentials in images for smoke-test convenience.
 
-## 16. Triển khai image trên Kubernetes
+## 16. Deploying Images on Kubernetes
 
-Deployment chỉ mô tả desired state; controller và kubelet sẽ phối hợp tạo Pod và pull image trên node phù hợp. Một manifest minh họa:
+A Deployment only describes desired state; the controller and kubelet coordinate to create Pods and pull images onto suitable nodes. An illustrative manifest:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -579,182 +579,182 @@ spec:
             allowPrivilegeEscalation: false
 ~~~
 
-Đây là ví dụ kiến trúc, cần bổ sung registry auth, service, cấu hình, security policy và điều chỉnh probe/nguồn lực trước khi dùng thật. Để bảo đảm triển khai đúng artifact đã duyệt, nên sử dụng **image digest** thực tế thay cho tag mutable. Việc tham chiếu tag trong ví dụ giúp dễ đọc cú pháp.
+This is an architectural example; registry authentication, Services, configuration, security policies, and probe/resource tuning must be added for real use. To guarantee deployment of the exact approved artifact, use an actual **image digest** instead of a mutable tag. Tag references are used in examples for readability.
 
-### 16.1. Readiness khác liveness
+### 16.1. Readiness vs. Liveness
 
-- **Readiness:** pod có nên nhận request mới không. Khi chưa sẵn sàng, endpoint phải phản ánh đúng khả năng phục vụ.
-- **Liveness:** tiến trình có rơi vào trạng thái không thể tự hồi phục, cần được restart không.
-- **Startup probe:** hữu ích nếu ứng dụng có pha khởi động dài; cho phép trì hoãn việc đánh giá liveness/readiness theo cách phù hợp.
+- **Readiness:** Should this Pod receive new requests? When unready, the endpoint must accurately reflect serving capability.
+- **Liveness:** Is the process stuck in an unrecoverable state requiring a restart?
+- **Startup probe:** Useful for slow-starting apps; delays liveness/readiness evaluation appropriately.
 
-Một liveness probe gọi đồng loạt tới database có thể gây restart hàng loạt khi database tạm lỗi. Không nên coi mất kết nối dependency trong vài giây là lý do chắc chắn phải restart toàn bộ service. Thiết kế probe dựa trên hành vi ứng dụng và khả năng hồi phục.
+A liveness probe that repeatedly calls the database can trigger mass restarts during a brief DB outage. A few seconds of dependency loss should not automatically restart the entire service. Design probes around application behavior and recoverability.
 
-### 16.2. Resource requests và limits
+### 16.2. Resource Requests and Limits
 
-`requests` giúp scheduler quyết định nơi đặt pod; `limits` giúp giới hạn tài nguyên theo runtime. JVM cần được cấu hình/đo để hoạt động trong memory limit bao gồm heap, metaspace, stack, native memory và phần phụ trợ. Nếu giới hạn quá chặt, container có thể bị OOMKilled dù heap dump không thể hiện toàn bộ memory đã dùng.
+`requests` help the scheduler decide where to place a Pod; `limits` cap resource consumption at runtime. The JVM must be sized and measured to fit within the memory limit, accounting for heap, metaspace, thread stacks, native memory, and overhead. If the limit is too tight, the container may be OOMKilled even when a heap dump does not reflect total memory consumed.
 
-Không sao chép `512Mi` và `768Mi` vào production một cách máy móc. Cần đo startup, steady state, peak, GC và số request đồng thời.
+Do not blindly copy `512Mi` and `768Mi` into production. Measure startup, steady state, peak, GC, and concurrent request load.
 
-### 16.3. Rolling update không tự bảo đảm rollback nghiệp vụ
+### 16.3. Rolling Updates Do Not Guarantee Business Rollback
 
-RollingUpdate có thể thay pod từng phần, giúp giảm gián đoạn nếu readiness đúng và capacity đủ. Tuy nhiên nếu image mới chạy migration không tương thích hoặc phát event mà consumer cũ không đọc được, hạ image chưa chắc cứu được hệ thống. Phải kiểm tra cả API/message contract và database migration theo hướng expand-contract.
+A `RollingUpdate` replaces Pods incrementally, reducing disruption if readiness is accurate and capacity is sufficient. However, if a new image runs an incompatible migration or emits events old consumers cannot parse, rolling back the image alone will not recover the system. Check API/message contracts and follow expand-contract database migrations.
 
-## 17. Đảm bảo image xử lý shutdown đúng
+## 17. Ensuring Images Handle Shutdown Properly
 
-Trong orchestration, khi pod bị thay hoặc scale down, ứng dụng có thể nhận signal kết thúc và có một cửa sổ để dừng.
+During orchestration, when a Pod is replaced or scaled down, the application receives a termination signal and gets a grace window to stop.
 
-Hành vi mong muốn:
+Desired behavior:
 
 ~~~text
-Pod nhận yêu cầu terminate
+Pod receives termination request
     |
     v
-Endpoint readiness giảm / không nhận request mới
+Readiness endpoint fails / stops accepting new requests
     |
     v
-Xử lý nốt request in-flight trong giới hạn
+Finish in-flight requests within budget
     |
     v
-Đóng connection và worker có trật tự
+Close connections and workers in order
     |
     v
-Process thoát trước khi hết grace period
+Process exits before grace period expires
 ~~~
 
-Trong thực tế thứ tự sự kiện liên quan EndpointSlice, load balancer và hook có thể không đồng thời; không chỉ dựa vào một lệnh “sleep 5 giây” để bảo đảm hết traffic. Cần thử nghiệm đường request thực tế, retry và thời gian drain.
+In practice, events across EndpointSlices, load balancers, and hooks are not instantaneous; do not rely solely on a "sleep 5 seconds" command to drain all traffic. Test real request paths, retries, and drain timings.
 
-Với Spring Boot, xem xét graceful shutdown và thời hạn shutdown phase cùng cấu hình Kubernetes `terminationGracePeriodSeconds`. Với message consumer, phải dừng nhận message mới, hoàn tất hoặc để redelivery an toàn, sau đó commit/ACK theo hợp đồng.
+With Spring Boot, configure graceful shutdown and shutdown-phase timeouts alongside Kubernetes `terminationGracePeriodSeconds`. For message consumers, stop polling new messages, finish or safely hand off in-flight work for redelivery, and commit/ACK per contract.
 
-Cách đóng gói cũng ảnh hưởng: `ENTRYPOINT` dạng exec có thể giúp signal đến đúng JVM. Nếu dùng shell script làm wrapper, phải xử lý `exec` hoặc chuyển signal, tránh để shell giữ PID 1 khiến JVM không nhận SIGTERM như dự kiến.
+Packaging also affects this: exec-form `ENTRYPOINT` delivers signals directly to the JVM. If using a shell wrapper script, use `exec` or forward signals so the shell does not sit at PID 1 and swallow SIGTERM.
 
-## 18. Quản lý release, rollout và rollback
+## 18. Release Management, Rollout, and Rollback
 
-Mỗi release nên có bản ghi chính xác:
+Every release should have an accurate record:
 
 ~~~text
 Service: order-service
 Version: 1.8.2
 Source: commit X
 Image: registry.example.test/apps/order-service
-Digest: sha256:<được lấy từ registry>
+Digest: sha256:<retrieved-from-registry>
 Stage approval: passed
 Production deploy: revision Y
-Previous digest: sha256:<digest trước>
+Previous digest: sha256:<previous-digest>
 ~~~
 
-**Rollout** có thể là rolling update, canary hoặc blue/green tùy mức độ rủi ro. Với canary, cho một phần traffic đi qua image mới, quan sát error rate, latency, business metric và các dependency quan trọng trước khi mở rộng.
+**Rollouts** can be rolling updates, canary, or blue/green depending on risk. For canary rollouts, route a fraction of traffic to the new image and monitor error rates, latency, business metrics, and critical dependencies before expanding.
 
-**Rollback** nên đưa hệ thống về một digest đã biết và một cấu hình còn tương thích. Các thành phần cần suy nghĩ ngoài image:
+**Rollbacks** should restore a known digest and compatible configuration. Consider factors beyond the image itself:
 
-- Migration database đã chạy có còn tương thích với binary cũ?
-- Event đã phát từ phiên bản mới có còn được consumer cũ xử lý?
-- Secret/config đổi theo release có còn được version cũ chấp nhận?
-- External side effect đã xảy ra (thanh toán, email) có cần reconciliation?
-- Autoscaling, capacity và resource limits có phù hợp với version cũ?
+- Are database migrations already applied still compatible with the older binary?
+- Can events emitted by the new version still be processed by older consumers?
+- Do secrets/configs changed during the release still work with the older version?
+- Do external side effects (payments, emails) require reconciliation?
+- Are autoscaling, capacity, and resource limits adequate for the older version?
 
-Không xóa ngay image trước đó nếu nó còn thuộc cửa sổ rollback đã duyệt. Retention chính sách nên cân đối chi phí lưu trữ và yêu cầu phục hồi.
+Do not immediately delete the previous image while it falls within the approved rollback window. Retention policies should balance storage cost against recovery needs.
 
-## 19. Những lỗi thường gặp khi đóng gói image
+## 19. Common Image Packaging Mistakes
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Dùng tag latest để xác định production release | Không biết chính xác nội dung đang chạy | Pin digest và lưu release record |
-| Ghi đè tag/version cũ | Build/rollback mất tính truy vết | Immutable release và registry policy |
-| COPY toàn bộ repository vào runtime | Mang source, log, cache hoặc secret thừa | Multi-stage, .dockerignore, kiểm tra filesystem |
-| Dùng JDK image làm runtime khi chỉ cần JRE | Image lớn và nhiều tool không cần | Runtime image phù hợp |
-| Container chạy root theo mặc định | Tăng tác động khi process bị khai thác | Non-root và security context |
-| Ghi secret qua ARG/ENV trong Dockerfile | Lộ qua metadata/cache/log | Secret cấp ở runtime hoặc build secret ngắn hạn |
-| Chỉ test JAR mà không chạy image | Bỏ sót entrypoint, permission, OS/runtime mismatch | Startup smoke trên image cuối |
-| Readiness phụ thuộc nhầm vào một endpoint không tồn tại | Pod luôn NotReady | Test và cấu hình probe đúng |
-| Liveness gọi dependency không ổn định | Restart storm khi dependency lỗi | Phân biệt readiness/liveness |
-| Không định nghĩa hành vi SIGTERM | Mất request hoặc xử lý message dang dở | Graceful shutdown test |
-| Một image chỉ build amd64 nhưng cluster có arm64 | Pod không khởi động trên node khác kiến trúc | Multi-platform build/test hoặc node scheduling |
-| Bỏ qua base image updates | Tồn tại lỗ hổng đã có bản vá | Theo dõi và rebuild chủ động |
-| CI dùng token registry admin dài hạn | Tăng hậu quả khi CI bị xâm nhập | Quyền tối thiểu và credential ngắn hạn |
-| Bật scan nhưng không có owner xử lý finding | Cảnh báo tích tụ, release policy không rõ | Quy tắc chặn/ngoại lệ và deadline |
+| Using `latest` tag for production releases | Cannot identify exact running content | Pin digests and maintain release records |
+| Overwriting old tags/versions | Builds and rollbacks lose traceability | Immutable releases and registry policies |
+| Copying the entire repository into runtime | Leaks source, logs, caches, or secrets | Multi-stage builds, `.dockerignore`, filesystem checks |
+| Using a JDK image at runtime when only a JRE is needed | Larger images and unnecessary tools | Use an appropriate runtime base image |
+| Running containers as root by default | Increases blast radius if exploited | Non-root user and security context |
+| Passing secrets via `ARG`/`ENV` in Dockerfile | Leaks via metadata, cache, and logs | Runtime secret injection or short-lived build secrets |
+| Testing only the JAR without running the image | Misses entrypoint, permission, and OS/runtime issues | Startup smoke tests on the final image |
+| Readiness pointing to a nonexistent endpoint | Pods remain permanently NotReady | Test and configure probes accurately |
+| Liveness calling an unstable dependency | Restart storm when the dependency fails | Separate readiness from liveness |
+| Undefined SIGTERM behavior | Dropped requests or interrupted message processing | Graceful shutdown tests |
+| Building only `amd64` when the cluster has `arm64` nodes | Pods fail to start on mismatched nodes | Multi-platform build/test or node scheduling rules |
+| Ignoring base image updates | Leaves patched vulnerabilities exposed | Monitor and proactively rebuild |
+| CI using long-lived admin registry tokens | High impact if CI is compromised | Least privilege and short-lived credentials |
+| Enabling scans with no owner for findings | Alerts pile up, unclear release policy | Blocking/exception rules and remediation SLAs |
 
-## 20. Tình huống thực hành: từ commit đến production
+## 20. Practical Scenario: From Commit to Production
 
-Một nhóm có ba service: Order, Inventory và Payment. Cần phát hành riêng Order 1.8.2 sau khi sửa lỗi timeout.
+A team owns three services: Order, Inventory, and Payment. They need to release Order 1.8.2 independently after fixing a timeout bug.
 
-### Bước 1 — Chốt input
+### Step 1 — Lock Inputs
 
-Ghi commit chính xác, Gradle/JDK version và dependency lock. Xác định base image đã được phê duyệt theo digest. Không build từ branch mutable nếu pipeline chưa xác định commit thực tế.
+Record the exact commit, Gradle/JDK versions, and dependency lockfile. Identify the approved base image by digest. Do not build from a mutable branch without locking the resolved commit.
 
-### Bước 2 — Chạy test ứng dụng
+### Step 2 — Run Application Tests
 
-Chạy unit/integration test phù hợp, bảo đảm JAR kết quả đến từ cùng source revision. Nếu sử dụng multi-stage Dockerfile, test có thể chạy trong build stage; pipeline vẫn cần lưu kết quả và log kiểm toán.
+Run appropriate unit and integration tests, ensuring the resulting JAR comes from the exact source revision. If using a multi-stage Dockerfile, tests can run in the build stage, while the pipeline still archives test results and audit logs.
 
-### Bước 3 — Build image
+### Step 3 — Build Image
 
-Dùng Dockerfile nhiều giai đoạn. Đánh tag theo version/revision và push vào registry với credential CI phạm vi nhỏ. Ghi lại digest registry trả về sau push.
+Use the multi-stage Dockerfile. Tag with version/revision metadata and push to the registry using scoped CI credentials. Record the digest returned by the registry after push.
 
-### Bước 4 — Kiểm tra bảo mật
+### Step 4 — Security Verification
 
-Quét dependency, OS packages và image final; sinh SBOM và provenance nếu quy trình yêu cầu. Ký hoặc gắn attestation theo policy; xử lý các finding vượt ngưỡng đã định.
+Scan dependencies, OS packages, and the final image; generate an SBOM and provenance if required by policy. Sign or attach attestations per policy; handle findings exceeding thresholds.
 
-### Bước 5 — Smoke và integration trên image cuối
+### Step 5 — Smoke and Integration Tests on Final Image
 
-Chạy image với cấu hình staging và fake dependency. Kiểm tra startup, readiness, quyền non-root, request/response, SIGTERM, resource và việc không chứa secret.
+Run the image with staging-like configuration and mock dependencies. Verify startup, readiness, non-root execution, request/response behavior, SIGTERM handling, resource usage, and absence of secrets.
 
-### Bước 6 — Promote
+### Step 6 — Promote
 
-Triển khai staging đúng artifact đã xét. Sau khi đạt tiêu chí, promote cùng artifact đến production bằng digest đã xác minh; không build lại code chỉ vì chuyển môi trường.
+Deploy the exact reviewed artifact to staging. Once criteria pass, promote that same artifact to production using its verified digest; do not rebuild code just for changing environments.
 
-### Bước 7 — Canary hoặc rolling update
+### Step 7 — Canary or Rolling Update
 
-Cho một tỷ lệ traffic đi qua Order mới trong khi Inventory/Payment giữ version đang chạy. Theo dõi timeout, retry count, error rate và business metrics. Nếu hợp đồng runtime vẫn tương thích, không cần ép hai service còn lại deploy cùng thời điểm.
+Route a percentage of traffic through the new Order image while Inventory and Payment remain on their running versions. Monitor timeouts, retry counts, error rates, and business metrics. As long as runtime contracts remain compatible, the other two services do not need coordinated deploys.
 
-### Bước 8 — Khôi phục khi cần
+### Step 8 — Recover If Needed
 
-Nếu canary lỗi, hạ về digest Order trước đó và kiểm tra DB/event/config có còn tương thích không. Không xóa image lỗi trước khi thu thập metadata cần cho điều tra; điều chỉnh quyền và retention phù hợp.
+If the canary fails, roll back to the previous Order digest and verify database/event/config compatibility. Do not delete the faulty image before gathering investigative metadata; apply appropriate access and retention controls.
 
-### Bước 9 — Đóng hồ sơ release
+### Step 9 — Close Release Record
 
-Ghi source revision, digest, version, CI run, kết quả test/scan, phê duyệt và môi trường đã triển khai. Dùng dữ liệu này khi sự cố xuất hiện để biết chính xác artifact nào đang phục vụ request.
+Log source revision, digest, version, CI run, test/scan outcomes, approvals, and deployed environment. Use this record during incidents to know the exact artifact serving requests.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài A — Viết Dockerfile cho Spring Boot
+### Exercise A — Write a Dockerfile for Spring Boot
 
-Một service Java 21 có `bootJar` tên `app.jar`. Hãy viết Dockerfile hai stage, một stage build với JDK/Gradle và một stage runtime chỉ chứa JRE/JAR. Chạy bằng non-root, không copy source vào runtime, và mô tả cách xác nhận image cuối khởi động được.
+A Java 21 service outputs a `bootJar` named `app.jar`. Write a two-stage Dockerfile: a build stage with JDK/Gradle and a runtime stage with only JRE/JAR. Run as non-root, avoid copying source code into runtime, and describe how to verify the final image boots properly.
 
-**Điều cần kiểm chứng:** đúng JAR từ build đã test, user runtime không phải root, process nhận signal, không có secret hay build cache trong image cuối.
+**What to verify:** exact JAR from tested build, non-root runtime user, process receives signals, no secrets or build caches in the final image.
 
-### Bài B — Phân biệt tag và digest
+### Exercise B — Distinguish Tag and Digest
 
-Order được deploy với tag `staging`. Nhóm phát hành lại tag này cho image mới nhưng không đổi Deployment manifest. Hãy giải thích vì sao hai node có thể lấy nội dung khác nhau và thiết kế release record/manifest dựa trên digest để loại bỏ tính mơ hồ.
+Order is deployed using the `staging` tag. The team pushes a new image under that tag without modifying the Deployment manifest. Explain why two nodes might pull different content, and design a digest-based release record/manifest to remove ambiguity.
 
-### Bài C — Thiết kế .dockerignore
+### Exercise C — Design `.dockerignore`
 
-Repository chứa source, `.git`, `.env`, `build/libs/app.jar`, private key thử nghiệm, log và IDE metadata. Với hai kiểu build “JAR đã build” và “multi-stage build từ source”, hãy thiết kế ignore rules riêng để chỉ gửi những file cần thiết mà vẫn không lộ secret.
+A repository contains source code, `.git`, `.env`, `build/libs/app.jar`, test private keys, logs, and IDE metadata. For both "pre-built JAR" and "multi-stage build from source" workflows, design separate ignore rules that send only required files without leaking secrets.
 
-### Bài D — Chuyển image qua ba môi trường
+### Exercise D — Promote an Image Across Three Environments
 
-Dev, staging và production có URL database khác nhau. Hãy thiết kế quá trình build once/deploy many, phân loại cấu hình và secret, cách chọn digest, cách cấp quyền pull và những bằng chứng cần có trước production approval.
+Dev, staging, and production have different database URLs. Design a build-once/deploy-many workflow, classify configs vs. secrets, specify digest selection, pull permissions, and evidence required before production approval.
 
-### Bài E — Java container bị OOMKilled
+### Exercise E — Java Container OOMKilled
 
-Image chạy được local nhưng bị OOMKilled ở Kubernetes với memory limit nhỏ. Hãy liệt kê phép đo JVM/OS cần xem, phân biệt heap và native memory, và đề xuất quy trình điều chỉnh limits/requests dựa trên tải thực nghiệm.
+An image runs locally but gets OOMKilled in Kubernetes with a small memory limit. List the JVM/OS metrics to inspect, distinguish heap from native memory, and propose a load-test-driven process to tune limits and requests.
 
-### Bài F — Registry bị xâm nhập hoặc image bị thay
+### Exercise F — Compromised Registry or Modified Image
 
-Một tag release đã được push lại ngoài CI. Hãy mô tả cách phát hiện sự khác biệt digest, kiểm tra chữ ký/provenance, hạn chế quyền push, khóa tag và khôi phục về artifact đã xác minh.
+A release tag was re-pushed outside CI. Describe how to detect the digest mismatch, verify signatures/provenance, restrict push permissions, enforce tag immutability, and recover to a verified artifact.
 
-### Bài G — Rollback khi schema đã đổi
+### Exercise G — Rollback After Schema Changes
 
-Order image 1.9.0 đã chạy migration database rồi cần rollback về 1.8.2. Hãy xác định những điều kiện khiến rollback image không an toàn và đề xuất chiến lược expand-contract để hỗ trợ phiên bản cũ và mới trong cửa sổ triển khai.
+Order image 1.9.0 ran a database migration and now must roll back to 1.8.2. Identify conditions that make an image rollback unsafe and propose an expand-contract strategy to support both old and new versions during the deployment window.
 
-## 22. Những điều cần ghi nhớ
+## 22. Key Takeaways
 
-- **Image là artifact phân phối; container là tiến trình đang chạy từ image.** Registry là nơi quản lý và cung cấp artifact cho runtime.
-- **Build có thể tái lập và kiểm toán** cần source, toolchain, dependency và base image được kiểm soát; chỉ có tag đẹp chưa đủ.
-- **Multi-stage build và runtime tối thiểu** giúp tránh đưa compiler, source và cache vào production image.
-- **Không chứa secret trong image.** Cấu hình khác nhau theo môi trường được cấp lúc chạy.
-- **Tag có thể thay đổi; digest gắn với nội dung.** Production nên ghi nhận digest cụ thể và bằng chứng phê duyệt.
-- **Security scanning, SBOM, signing và provenance** là các lớp kiểm soát bổ sung, không thay thế việc giới hạn quyền runtime.
-- **Readiness, liveness, startup, resource và graceful shutdown** quyết định image có vận hành tốt trong orchestration hay không.
-- **Promotion và rollback** cần theo một artifact đã xác minh, xét cả database, event và cấu hình liên quan.
-- **Mỗi service có lịch image release riêng** khi hợp đồng giữa các dịch vụ còn tương thích.
+- **An image is a distribution artifact; a container is a running process from that image.** The registry manages and serves artifacts to runtimes.
+- **Reproducible and auditable builds** require controlled source, toolchains, dependencies, and base images; clean tags alone are not enough.
+- **Multi-stage builds and minimal runtimes** keep compilers, source code, and caches out of production images.
+- **Never store secrets in images.** Environment-specific configuration is injected at runtime.
+- **Tags are mutable; digests are content-addressed.** Production should record specific digests and approval evidence.
+- **Security scanning, SBOMs, signing, and provenance** are complementary controls and do not replace runtime privilege restrictions.
+- **Readiness, liveness, startup, resources, and graceful shutdown** determine how well an image operates under orchestration.
+- **Promotion and rollback** must follow verified artifacts while accounting for databases, events, and configuration.
+- **Each service maintains its own image release cadence** as long as inter-service contracts remain compatible.
 
-Một quy trình quản lý image tốt biến kết quả build thành một đơn vị triển khai rõ nguồn gốc, được kiểm thử và có thể quay lại bản trước. Khi đó các nhóm microservices có thể phát hành độc lập trong khi vẫn duy trì khả năng quan sát, tính nhất quán và quyền kiểm soát bảo mật của toàn hệ thống.
+A disciplined image management process turns build output into a traceable, tested, and rollback-ready deployment unit. Microservices teams can then release independently while preserving observability, consistency, and security controls across the whole system.

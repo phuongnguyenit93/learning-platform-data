@@ -1,28 +1,28 @@
-# Ghép luồng
+# Stream Composition
 
-## `concatMap`: xử lý luồng con tuần tự và bảo toàn thứ tự
+## `concatMap`: Processing Inner Streams Sequentially and Preserving Order
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi một phần tử đầu vào cần kích hoạt một Publisher con, ta phải quyết định các Publisher con được chạy đồng thời hay lần lượt. Reactor cung cấp `concatMap` để xử lý luồng con tuần tự và phát kết quả theo thứ tự của luồng đầu vào.
+In the **REACTIVE_PROGRAMMING** module, we learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. When an input element needs to trigger an inner Publisher, we must decide whether the inner Publishers run concurrently or one after another. Reactor provides `concatMap` to process inner streams sequentially and emit results in the order of the input stream.
 
-`concatMap` chỉ đăng ký Publisher con kế tiếp sau khi Publisher con hiện tại hoàn tất. Nếu Publisher con phát nhiều phần tử, tất cả phần tử của luồng con đó được phát trước khi chuyển sang phần tử đầu vào tiếp theo. Cách ghép này hữu ích khi thứ tự có ý nghĩa nghiệp vụ, chẳng hạn xử lý các thay đổi trạng thái của cùng một quy trình, ghi tuần tự vào một hệ thống đích hoặc gọi một dịch vụ chỉ cho phép một thao tác đang hoạt động.
+`concatMap` subscribes to the next inner Publisher only after the current inner Publisher completes. If an inner Publisher emits multiple elements, all elements of that inner stream are emitted before moving to the next input element. This composition style is useful when order carries business meaning, such as processing state transitions of the same workflow, writing sequentially to a target system, or calling a service that allows only one active operation at a time.
 
-Đổi lại, một Publisher con chậm sẽ giữ các phần tử phía sau chờ đến lượt. Vì vậy, `concatMap` là lựa chọn về thứ tự và mức đồng thời, không phải cách tăng thông lượng cho mọi pipeline.
+In exchange, a slow inner Publisher keeps subsequent elements waiting their turn. Therefore, `concatMap` is a choice about ordering and concurrency level, not a way to increase throughput for every pipeline.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách `concatMap` đăng ký và chờ từng Publisher con.
-- Phân biệt thứ tự đầu vào, thứ tự thực thi và thứ tự phát kết quả.
-- Chọn giữa `concatMap`, `flatMap` và `flatMapSequential`.
-- Dùng `concatMap` với `Mono` và `Flux` con trong các workflow bất đồng bộ.
-- Hiểu vai trò của prefetch, demand, lỗi và cancellation.
-- Đặt xử lý lỗi theo từng phần tử hoặc trì hoãn lỗi theo chính sách nghiệp vụ.
-- Kiểm thử việc tuần tự hóa và thứ tự kết quả bằng Reactor Test.
+- Explain how `concatMap` subscribes to and awaits each inner Publisher.
+- Distinguish input order, execution order, and result emission order.
+- Choose between `concatMap`, `flatMap`, and `flatMapSequential`.
+- Use `concatMap` with inner `Mono` and `Flux` in asynchronous workflows.
+- Understand the roles of prefetch, demand, errors, and cancellation.
+- Place per-element error handling or delayed error handling according to business policy.
+- Test serialization and result ordering using Reactor Test.
 
-## 1. Vấn đề khi ghép nhiều Publisher con
+## 1. The problem when composing multiple inner Publishers
 
-Giả sử một luồng đơn hàng phát ra các đơn theo thứ tự tiếp nhận. Với mỗi đơn, ứng dụng cần gọi dịch vụ để xác minh và ghi nhận kết quả:
+Suppose an order stream emits orders in the order they are received. For each order, the application needs to call a service to verify and record the result:
 
 ~~~java
 Flux<Order> orders = orderRepository.findPending();
@@ -33,63 +33,63 @@ Flux<Receipt> receipts =
     );
 ~~~
 
-`flatMap` cho phép nhiều Publisher con hoạt động đồng thời. Nếu đơn A mất 500 ms còn đơn B mất 100 ms, kết quả của B có thể được phát trước A. Điều này thường tốt khi các công việc độc lập và thông lượng quan trọng hơn thứ tự. Nhưng nếu dịch vụ đích yêu cầu xử lý đúng trình tự, việc hoàn tất không theo thứ tự có thể tạo ra trạng thái khó dự đoán.
+`flatMap` allows multiple inner Publishers to be active concurrently. If order A takes 500 ms while order B takes 100 ms, B's result can be emitted before A's. This is usually fine when tasks are independent and throughput matters more than order. However, if the target service requires processing in exact sequence, out-of-order completion can create unpredictable state.
 
-Có thể hình dung ba phần tử đầu vào A, B, C và thời gian xử lý khác nhau:
+We can picture three input elements A, B, C with different processing times:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Luồng đầu vào
-    participant A as Xử lý A
-    participant B as Xử lý B
-    participant C as Xử lý C
-    participant D as Luồng kết quả
+    participant U as Input stream
+    participant A as Process A
+    participant B as Process B
+    participant C as Process C
+    participant D as Result stream
     U->>A: A
     U->>B: B
     U->>C: C
-    B-->>D: B hoàn tất trước
-    C-->>D: C hoàn tất tiếp
-    A-->>D: A hoàn tất sau
+    B-->>D: B completes first
+    C-->>D: C completes next
+    A-->>D: A completes last
 ~~~
 
-Nếu đầu ra phải theo thứ tự A, B, C, ta cần chọn một toán tử thể hiện chính sách đó. `concatMap` xử lý A trước; chỉ khi Publisher con của A hoàn tất mới đăng ký Publisher con của B, rồi đến C.
+If the output must follow the order A, B, C, we need to choose an operator that expresses that policy. `concatMap` processes A first; only when A's inner Publisher completes does it subscribe to B's inner Publisher, and then C's.
 
-## 2. Cách concatMap hoạt động
+## 2. How concatMap works
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~java
 Flux<R> result =
     source.concatMap(value -> createPublisher(value));
 ~~~
 
-Hàm ánh xạ nhận một phần tử từ nguồn và trả về một Publisher con. `concatMap` điều phối các Publisher con theo trình tự:
+The mapper function takes an element from the source and returns an inner Publisher. `concatMap` coordinates the inner Publishers in sequence:
 
-1. Nhận phần tử đầu tiên từ nguồn.
-2. Gọi hàm ánh xạ để tạo Publisher con.
-3. Subscribe vào Publisher con đó.
-4. Chuyển các phần tử của Publisher con xuống Subscriber theo demand.
-5. Chờ Publisher con hoàn tất.
-6. Chỉ sau đó mới xử lý Publisher con kế tiếp.
-7. Kết thúc luồng kết quả khi nguồn đầu vào hoàn tất và Publisher con cuối cùng đã hoàn tất; nếu có lỗi theo chính sách mặc định, phát `onError`.
+1. Receives the first element from the source.
+2. Invokes the mapper function to create the inner Publisher.
+3. Subscribes to that inner Publisher.
+4. Forwards the inner Publisher's elements downstream according to demand.
+5. Waits for the inner Publisher to complete.
+6. Only then processes the next inner Publisher.
+7. Terminates the result stream when the input source completes and the last inner Publisher has completed; if an error occurs under the default policy, emits `onError`.
 
 ~~~mermaid
 flowchart TD
     S[Source: A, B, C] --> Q[concatMap]
     Q --> A[Subscribe inner A]
-    A --> AW[Chờ inner A hoàn tất]
+    A --> AW[Wait for inner A to complete]
     AW --> B[Subscribe inner B]
-    B --> BW[Chờ inner B hoàn tất]
+    B --> BW[Wait for inner B to complete]
     BW --> C[Subscribe inner C]
-    C --> CW[Chờ inner C hoàn tất]
-    CW --> O[Phát kết quả theo A, B, C]
+    C --> CW[Wait for inner C to complete]
+    CW --> O[Emit results in order A, B, C]
 ~~~
 
-Điểm quan trọng là `concatMap` chỉ có một Publisher con đang được subscribe tại một thời điểm. Điều này giữ thứ tự phát kết quả theo thứ tự phần tử nguồn mà toán tử quan sát được.
+The key point is that `concatMap` has only one inner Publisher subscribed at a time. This keeps the emission order aligned with the source element order observed by the operator.
 
-### Ví dụ với Mono con
+### Example with inner Mono
 
-Nếu mỗi đơn tạo ra đúng một biên nhận:
+If each order produces exactly one receipt:
 
 ~~~java
 Flux<Receipt> receipts =
@@ -99,11 +99,11 @@ Flux<Receipt> receipts =
         );
 ~~~
 
-Giả sử `process(order)` trả về `Mono<Receipt>`. Publisher con của mỗi đơn chỉ phát tối đa một biên nhận hoặc hoàn tất rỗng. `concatMap` chờ Mono hiện tại kết thúc trước khi bắt đầu Mono tiếp theo.
+Suppose `process(order)` returns `Mono<Receipt>`. Each order's inner Publisher emits at most one receipt or completes empty. `concatMap` waits for the current Mono to finish before starting the next Mono.
 
-### Ví dụ với Flux con
+### Example with inner Flux
 
-Nếu mỗi đơn tạo ra nhiều bản ghi kiểm tra:
+If each order produces multiple audit records:
 
 ~~~java
 Flux<AuditRecord> auditRecords =
@@ -112,15 +112,15 @@ Flux<AuditRecord> auditRecords =
     );
 ~~~
 
-Giả sử `recordsFor` trả về `Flux<AuditRecord>`. Với đầu vào A, B, C, toàn bộ bản ghi của A được phát trước bản ghi của B; toàn bộ bản ghi của B được phát trước bản ghi của C.
+Suppose `recordsFor` returns `Flux<AuditRecord>`. With inputs A, B, C, all audit records for A are emitted before any records for B; all records for B are emitted before records for C.
 
-Đây là khác biệt đáng chú ý so với việc chỉ sắp xếp các phần tử đầu ra sau khi tất cả công việc đã chạy: `concatMap` tuần tự hóa cả việc subscribe Publisher con, chứ không chỉ sắp xếp kết quả sau cùng.
+This is a notable difference from simply sorting output elements after all work has run: `concatMap` serializes the subscription of inner Publishers as well, not just the final output order.
 
-## 3. Bảo toàn thứ tự có nghĩa là gì?
+## 3. What does preserving order mean?
 
-`concatMap` bảo toàn thứ tự của các phần tử đầu vào theo thứ tự chúng được phát tới toán tử. Nó không tự tạo ra thứ tự nghiệp vụ nếu nguồn đầu vào vốn không có thứ tự xác định.
+`concatMap` preserves the order of input elements in the sequence they are emitted to the operator. It does not invent business order if the input source lacks a deterministic order to begin with.
 
-Ví dụ, truy vấn cơ sở dữ liệu không có `ORDER BY` không bảo đảm hàng trả về luôn theo thứ tự tạo đơn. Nếu cần xử lý theo thời gian tạo, nguồn phải cung cấp thứ tự đó:
+For example, a database query without `ORDER BY` does not guarantee rows are always returned in order of order creation. If processing must follow creation time, the source must provide that order:
 
 ~~~java
 Flux<Order> orders =
@@ -130,27 +130,27 @@ Flux<Receipt> receipts =
     orders.concatMap(fulfillmentClient::process);
 ~~~
 
-Nếu nguồn đầu vào đã được ghép từ nhiều luồng song song, thứ tự mà `concatMap` bảo toàn là thứ tự quan sát được sau phép ghép đó. Nó không thể khôi phục thứ tự ban đầu đã bị mất trước khi phần tử đến `concatMap`.
+If the input source was already merged from multiple concurrent streams, the order `concatMap` preserves is the order observed after that merge. It cannot recover an original order that was lost before elements reached `concatMap`.
 
-Cần phân biệt ba loại thứ tự:
+Three kinds of order should be distinguished:
 
-- **Thứ tự nguồn:** thứ tự các phần tử được phát từ Publisher upstream.
-- **Thứ tự bắt đầu và thực thi:** `concatMap` bắt đầu Publisher con theo thứ tự nguồn và chỉ có một Publisher con hoạt động tại một thời điểm.
-- **Thứ tự kết quả:** các phần tử từ một Publisher con được phát hết trước khi kết quả của Publisher con kế tiếp được phát.
+- **Source order:** the order in which elements are emitted from the upstream Publisher.
+- **Start and execution order:** `concatMap` starts inner Publishers in source order and keeps only one inner Publisher active at a time.
+- **Result order:** all elements from one inner Publisher are emitted before results from the next inner Publisher are emitted.
 
-Nếu Publisher con thực hiện tác dụng phụ bên ngoài, việc subscribe tuần tự thường giúp thứ tự bắt đầu các thao tác được kiểm soát. Tuy nhiên, nó không tự bảo đảm giao dịch ở hệ thống từ xa được commit bền vững hoặc có thể rollback khi subscription bị hủy.
+If the inner Publisher performs external side effects, sequential subscription usually keeps the initiation order of operations under control. However, it does not by itself guarantee that transactions on remote systems are durably committed or can be rolled back when a subscription is cancelled.
 
-## 4. So sánh concatMap, flatMap và flatMapSequential
+## 4. Comparing concatMap, flatMap, and flatMapSequential
 
-Ba toán tử đều nhận một hàm ánh xạ trả về Publisher con, nhưng chính sách thực thi khác nhau:
+All three operators take a mapper function returning an inner Publisher, yet their execution policies differ:
 
-| Toán tử | Subscription Publisher con | Thứ tự phát kết quả | Khi phù hợp |
+| Operator | Inner Publisher subscription | Result emission order | When appropriate |
 |---|---|---|---|
-| `flatMap` | Có thể đồng thời | Có thể xen kẽ, không đảm bảo theo nguồn | Công việc độc lập, ưu tiên thông lượng |
-| `flatMapSequential` | Có thể đồng thời | Theo thứ tự nguồn | Muốn chạy đồng thời nhưng cần đầu ra có thứ tự |
-| `concatMap` | Lần lượt, một inner tại một thời điểm | Theo thứ tự nguồn | Tác vụ cần tuần tự hóa cả quá trình |
+| `flatMap` | Can be concurrent | Can interleave, no guarantee to follow source order | Independent tasks, prioritizing throughput |
+| `flatMapSequential` | Can be concurrent | Follows source order | Wanting concurrent execution while needing ordered output |
+| `concatMap` | One by one, one inner at a time | Follows source order | Tasks requiring serialization of the entire process |
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<Result> concurrent =
@@ -163,17 +163,17 @@ Flux<Result> sequential =
     source.concatMap(this::asyncOperation);
 ~~~
 
-Với `flatMapSequential`, các Publisher con có thể được subscribe và xử lý đồng thời. Nếu Publisher con thứ hai hoàn tất trước Publisher con thứ nhất, kết quả thứ hai sẽ phải chờ để được phát theo đúng thứ tự. Điều này có thể làm tăng bộ đệm khi một Publisher con đầu tiên bị chậm.
+With `flatMapSequential`, inner Publishers can be subscribed and processed concurrently. If the second inner Publisher completes before the first, the second result must wait to be emitted in the right order. This can increase buffering when an earlier inner Publisher is slow.
 
-Với `concatMap`, Publisher con thứ hai thậm chí chưa được subscribe cho tới khi Publisher con thứ nhất hoàn tất. Do đó, nó tuần tự hóa cả việc thực thi Publisher con, không chỉ thứ tự phát kết quả.
+With `concatMap`, the second inner Publisher is not even subscribed until the first inner Publisher completes. Thus, it serializes the execution of inner Publishers as well, not only the result emission order.
 
-Nếu yêu cầu chỉ là giữ thứ tự hiển thị kết quả trong khi tận dụng I/O đồng thời, `flatMapSequential` có thể phù hợp hơn. Nếu bản thân thao tác phải chạy tuần tự, hãy chọn `concatMap`.
+If the requirement is solely to preserve display order of results while taking advantage of concurrent I/O, `flatMapSequential` may be a better fit. If the operation itself must execute sequentially, choose `concatMap`.
 
-## 5. Ứng dụng trong workflow nghiệp vụ
+## 5. Applications in business workflows
 
-### Ghi lần lượt các thay đổi trạng thái
+### Writing state changes sequentially
 
-Giả sử một aggregate đơn hàng nhận các lệnh thay đổi trạng thái. Mỗi thay đổi phải được ghi xong trước khi xử lý lệnh tiếp theo:
+Suppose an order aggregate receives state-change commands. Each change must finish writing before processing the next command:
 
 ~~~java
 Flux<OrderCommand> commands = commandSource.forOrder(orderId);
@@ -186,13 +186,13 @@ Flux<OrderState> states =
     );
 ~~~
 
-Trong ví dụ, Publisher con của mỗi command bao gồm đọc trạng thái, áp dụng lệnh và lưu trạng thái mới. `concatMap` chờ cả chuỗi đó hoàn tất rồi mới xử lý command kế tiếp. Điều này tránh hai command của cùng luồng cạnh tranh cập nhật một trạng thái nếu chúng được phát theo đúng thứ tự.
+In the example, each command's inner Publisher consists of loading state, applying the command, and saving the new state. `concatMap` waits for that entire chain to complete before handling the next command. This prevents two commands from the same stream from racing to update the same state if they are emitted in proper order.
 
-Nếu nhiều đơn hàng độc lập cần xử lý đồng thời, không nên tuần tự hóa tất cả đơn hàng toàn hệ thống một cách không cần thiết. Có thể phân nhóm theo aggregate key rồi tuần tự hóa bên trong từng nhóm, đồng thời xử lý các nhóm khác nhau song song. Cách làm đó cần giới hạn số nhóm đang hoạt động và quản lý vòng đời group cẩn thận.
+If many independent orders need to be processed concurrently, you should not unnecessarily serialize all orders system-wide. You can group by aggregate key and serialize within each group, while processing different groups concurrently. That approach requires bounding the number of active groups and carefully managing group lifecycles.
 
-### Gọi API theo thứ tự
+### Calling an API sequentially
 
-Một API đối tác có giới hạn chỉ cho phép một request đang xử lý cho một phiên:
+A partner API has a restriction allowing only one in-flight request per session:
 
 ~~~java
 Flux<ApiResponse> responses =
@@ -202,11 +202,11 @@ Flux<ApiResponse> responses =
     );
 ~~~
 
-Request tiếp theo chỉ được gửi khi Publisher của request hiện tại hoàn tất hoặc lỗi. Timeout giúp một request không giữ lượt mãi mãi nếu dịch vụ không phản hồi. Tuy nhiên, timeout không bảo đảm phía đối tác chưa xử lý request; thao tác gửi cần idempotency key nếu retry có thể lặp.
+The next request is only sent after the current request's Publisher completes or errors. The timeout ensures a request does not hold the turn forever if the service stops responding. However, a timeout does not guarantee the partner did not process the request; send operations need an idempotency key if retries may duplicate calls.
 
-### Xử lý file theo thứ tự
+### Processing files in order
 
-Nếu mỗi file cần đọc metadata rồi ghi vào kho lưu trữ theo thứ tự danh sách:
+If each file must have its metadata read and then written to storage in list order:
 
 ~~~java
 Flux<StoredFile> stored =
@@ -218,18 +218,18 @@ Flux<StoredFile> stored =
     );
 ~~~
 
-Toàn bộ thao tác của file hiện tại phải hoàn tất trước khi bắt đầu file tiếp theo. Điều này hữu ích khi kho lưu trữ hoặc quy trình nghiệp vụ yêu cầu tuần tự, nhưng có thể giảm thông lượng nếu mỗi file có I/O lâu.
+The entire operation for the current file must complete before starting the next file. This is helpful when the storage or business workflow requires sequential execution, though it can reduce throughput if each file has long I/O.
 
-## 6. Publisher con rỗng, nhiều phần tử và không kết thúc
+## 6. Empty, multi-element, and non-terminating inner Publishers
 
-`concatMap` chờ Publisher con kết thúc, bất kể Publisher con phát bao nhiêu phần tử.
+`concatMap` waits for the inner Publisher to finish, regardless of how many elements it emits.
 
-- Nếu inner là `Mono<T>` phát một phần tử, phần tử đó được chuyển xuống rồi inner hoàn tất.
-- Nếu inner là `Mono.empty()`, không có phần tử đầu ra và toán tử chuyển sang phần tử nguồn tiếp theo.
-- Nếu inner là `Flux<T>` phát nhiều phần tử, tất cả phần tử được phát theo thứ tự của inner trước khi chuyển tiếp.
-- Nếu inner không bao giờ hoàn tất, các phần tử nguồn phía sau sẽ không được xử lý.
+- If the inner is a `Mono<T>` emitting one element, that element is forwarded and then the inner completes.
+- If the inner is `Mono.empty()`, there is no output element and the operator moves on to the next source element.
+- If the inner is a `Flux<T>` emitting multiple elements, all elements are emitted in the inner's order before moving on.
+- If the inner never completes, subsequent source elements will not be processed.
 
-Ví dụ một Publisher con rỗng không ngăn các phần tử tiếp theo:
+Example where an empty inner Publisher does not block subsequent elements:
 
 ~~~java
 Flux<String> values =
@@ -241,9 +241,9 @@ Flux<String> values =
         );
 ~~~
 
-Kết quả là `a`, `c`. Với B, inner hoàn tất rỗng nên `concatMap` tiếp tục đến C.
+The result is `a`, `c`. For B, the inner completes empty, so `concatMap` continues to C.
 
-Một nguồn không kết thúc có thể chặn toàn bộ chuỗi:
+A non-terminating source can block the entire chain:
 
 ~~~java
 Flux<Event> events =
@@ -252,20 +252,20 @@ Flux<Event> events =
     );
 ~~~
 
-Nếu `eventsFor` là một luồng dài hạn không hoàn tất, command kế tiếp sẽ không bao giờ được xử lý. Khi cần tiêu thụ một phần luồng con, phải xác định rõ điều kiện kết thúc như `take(n)`, `next()`, `timeout` hoặc một điều kiện nghiệp vụ phù hợp. Không nên tùy tiện cắt luồng nếu điều đó làm mất dữ liệu cần thiết.
+If `eventsFor` is a long-lived stream that never completes, the next command will never be processed. When you need to consume only part of an inner stream, you must specify an explicit termination condition such as `take(n)`, `next()`, `timeout`, or an appropriate business condition. Do not arbitrarily truncate a stream if doing so drops needed data.
 
-## 7. Lỗi trong concatMap
+## 7. Errors in concatMap
 
-Theo hành vi mặc định, nếu Publisher con phát `onError`, luồng kết quả cũng kết thúc bằng lỗi. Các phần tử nguồn đang chờ không được xử lý tiếp theo chính sách fail-fast thông thường.
+Under default behavior, if an inner Publisher emits `onError`, the result stream also terminates with an error. Pending source elements are not processed further under the usual fail-fast policy.
 
 ~~~java
 Flux<Result> results =
     source.concatMap(this::process);
 ~~~
 
-Nếu `process(B)` lỗi, `concatMap` phát lỗi ra downstream và hủy việc xử lý tiếp theo của pipeline. Điều này phù hợp khi một lỗi khiến cả quy trình phải dừng.
+If `process(B)` fails, `concatMap` emits the error downstream and cancels further processing of the pipeline. This is appropriate when a single failure requires the entire workflow to stop.
 
-Nếu lỗi chỉ ảnh hưởng đến một phần tử và các phần tử sau vẫn cần tiếp tục, đặt recovery bên trong hàm ánh xạ:
+If an error only affects one element and subsequent elements must still continue, place recovery inside the mapper function:
 
 ~~~java
 Flux<ProcessingResult> results =
@@ -278,42 +278,42 @@ Flux<ProcessingResult> results =
     );
 ~~~
 
-Khi đó lỗi của một inner được chuyển thành một giá trị kết quả. Inner hoàn tất bình thường sau recovery, nên `concatMap` tiếp tục với phần tử nguồn tiếp theo.
+Then, an error of one inner is turned into a result value. The inner completes normally after recovery, so `concatMap` moves on to the next source element.
 
-Nếu muốn trì hoãn việc phát lỗi cho tới khi xử lý các phần tử đã được xếp hàng, Reactor cung cấp các biến thể `concatMapDelayError`. Hãy chọn overload và chính sách delay phù hợp với việc lỗi được báo sau mỗi inner hay sau khi phần nguồn còn lại được xử lý. Trì hoãn lỗi có thể giúp hoàn tất nhiều công việc, nhưng không tự sửa lỗi hoặc bảo đảm mọi tác vụ nghiệp vụ đều thành công.
+If you want to delay error emission until queued elements are processed, Reactor provides `concatMapDelayError` variants. Choose the overload and delay policy matching whether errors should be reported after each inner or after the remaining source has been processed. Delaying errors can help finish more work, yet does not fix errors or guarantee every business task succeeds.
 
-Không nên đặt `onErrorContinue` như một cách bỏ qua lỗi chung mà không hiểu toán tử nào hỗ trợ và phần tử nào bị bỏ. Recovery theo từng phần tử bằng `onErrorResume` bên trong mapper thường thể hiện chính sách rõ ràng hơn.
+Do not place `onErrorContinue` as a blanket way to ignore errors without understanding which operators support it and which elements get dropped. Per-element recovery with `onErrorResume` inside the mapper generally expresses the policy more clearly.
 
-## 8. Demand, prefetch và bộ đệm
+## 8. Demand, prefetch, and buffering
 
-`concatMap` chỉ subscribe một Publisher con tại một thời điểm, nhưng điều đó không có nghĩa upstream luôn chỉ được yêu cầu đúng một phần tử. Reactor có thể prefetch một số phần tử nguồn và giữ chúng trong hàng đợi trong khi inner hiện tại đang chạy.
+`concatMap` only subscribes to one inner Publisher at a time, but that does not mean upstream is always requested for exactly one element. Reactor may prefetch a number of source elements and hold them in a queue while the current inner is running.
 
-Một overload cho phép điều chỉnh prefetch:
+An overload allows tuning prefetch:
 
 ~~~java
 Flux<Result> results =
     source.concatMap(this::process, 1);
 ~~~
 
-Tham số prefetch điều khiển lượng phần tử nguồn được yêu cầu trước để chờ xử lý. Nó **không** phải số Publisher con chạy đồng thời. Với `concatMap`, số inner đang được subscribe vẫn là một.
+The prefetch parameter controls how many source elements are requested ahead to wait for processing. It is **not** the number of inner Publishers running concurrently. With `concatMap`, the number of subscribed active inners remains one.
 
-Prefetch thấp có thể giảm lượng phần tử chờ trong hàng đợi, nhưng có thể làm upstream phải chờ demand thường xuyên hơn và giảm hiệu quả khi nguồn có độ trễ. Prefetch cao có thể tăng khả năng giữ pipeline bận, nhưng dùng thêm bộ nhớ nếu inner xử lý chậm.
+Low prefetch can reduce the number of queued elements, yet can make upstream wait for demand more frequently and reduce efficiency when the source has latency. High prefetch can improve the chance of keeping the pipeline busy, yet uses more memory if inners process slowly.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Concurrency của inner:** số Publisher con đang hoạt động cùng lúc; `concatMap` giữ ở mức một.
-- **Prefetch của upstream:** số phần tử nguồn có thể được yêu cầu và xếp hàng trước.
-- **Demand của downstream:** số phần tử kết quả mà Subscriber sẵn sàng nhận.
+- **Inner concurrency:** number of simultaneously active inner Publishers; `concatMap` keeps it at one.
+- **Upstream prefetch:** number of source elements that can be requested and queued in advance.
+- **Downstream demand:** number of result elements the Subscriber is ready to receive.
 
-Backpressure phối hợp các lượng demand này theo hợp đồng Publisher–Subscriber. Tuy vậy, nếu upstream là nguồn không tuân thủ Reactive Streams hoặc có adapter buffer vô hạn, chỉ dùng `concatMap` không đủ để bảo đảm bộ nhớ toàn hệ thống luôn bị giới hạn.
+Backpressure coordinates these demand quantities according to the Publisher–Subscriber contract. Still, if upstream is a non-Reactive-Streams-compliant source or has an unbounded buffering adapter, using `concatMap` alone is not enough to guarantee system-wide memory remains bounded.
 
-## 9. Cancellation và scheduler
+## 9. Cancellation and schedulers
 
-Khi Subscriber cuối hủy subscription, `concatMap` hủy upstream và Publisher con đang hoạt động theo cơ chế cancellation của pipeline. Các phần tử đang chờ trong hàng đợi sẽ không được xử lý tiếp. Nhưng cancellation không thể đảo ngược tác dụng phụ đã được hệ thống bên ngoài thực hiện.
+When the final Subscriber cancels the subscription, `concatMap` cancels upstream and the active inner Publisher according to pipeline cancellation mechanics. Pending elements waiting in the queue will no longer be processed. However, cancellation cannot undo side effects already executed by external systems.
 
-Ví dụ, một request đã được gửi tới đối tác có thể vẫn được xử lý ở phía đối tác dù subscription đã bị hủy. Với thao tác ghi hoặc thanh toán, cần idempotency và cơ chế đối soát trạng thái.
+For instance, a request already sent to a partner may still be processed on the partner's side even if the subscription was cancelled. For write or payment operations, idempotency and state reconciliation mechanisms are required.
 
-`concatMap` không tự chọn scheduler. Inner có thể là Publisher bất đồng bộ và phát tín hiệu trên thread riêng. Nếu cần chuyển bước downstream sang scheduler khác, dùng `publishOn`; nếu inner bao bọc tác vụ blocking, hãy cô lập tác vụ đó:
+`concatMap` does not choose a scheduler by itself. An inner can be an asynchronous Publisher emitting signals on its own thread. If downstream steps need to switch to another scheduler, use `publishOn`; if an inner wraps a blocking task, isolate that task:
 
 ~~~java
 Flux<Result> results =
@@ -323,9 +323,9 @@ Flux<Result> results =
     );
 ~~~
 
-Ở đây, mỗi tác vụ blocking chạy trên bounded elastic scheduler. Dù các tác vụ dùng scheduler này, `concatMap` vẫn chỉ subscribe inner tiếp theo sau khi inner hiện tại hoàn tất. Scheduler thay đổi nơi thực thi, không thay đổi chính sách tuần tự.
+Here, each blocking task runs on the bounded elastic scheduler. Even though tasks use this scheduler, `concatMap` still subscribes to the next inner only after the current inner completes. The scheduler changes where execution occurs, not the sequential policy.
 
-Nếu một inner bị treo, toàn bộ phần tử phía sau phải chờ. Đặt timeout ở vị trí phù hợp nếu nghiệp vụ có giới hạn thời gian:
+If an inner hangs, all subsequent elements have to wait. Place a timeout at the appropriate spot if the business logic has time bounds:
 
 ~~~java
 Flux<Result> results =
@@ -335,11 +335,11 @@ Flux<Result> results =
     );
 ~~~
 
-Timeout chuyển một inner quá chậm thành lỗi; sau đó luồng sẽ dừng hoặc tiếp tục tùy cách xử lý lỗi đã chọn.
+A timeout turns an overly slow inner into an error; afterward, the stream stops or continues depending on the chosen error-handling approach.
 
-## 10. Kiểm thử thứ tự và tuần tự hóa
+## 10. Testing order and serialization
 
-Dùng `StepVerifier` để xác nhận kết quả được phát theo thứ tự nguồn. Ví dụ mỗi inner mất một khoảng thời gian giả lập:
+Use `StepVerifier` to verify that results are emitted in source order. For example, each inner takes a simulated duration:
 
 ~~~java
 Flux<String> result =
@@ -356,9 +356,9 @@ StepVerifier.withVirtualTime(() -> result)
     .verifyComplete();
 ~~~
 
-Vì các inner được chạy tuần tự, tổng thời gian ảo là khoảng 300 ms. Nếu thay `concatMap` bằng `flatMap`, các Mono có thể chạy đồng thời và thứ tự hoàn tất có thể khác.
+Because the inners run sequentially, the total virtual time is around 300 ms. If `concatMap` were replaced by `flatMap`, the Monos could run concurrently and the completion order could differ.
 
-Có thể kiểm tra số inner đang hoạt động để chứng minh concurrency tối đa là một:
+You can check the number of active inners to prove maximum concurrency is one:
 
 ~~~java
 AtomicInteger active = new AtomicInteger();
@@ -385,50 +385,50 @@ StepVerifier.withVirtualTime(() -> result)
 assertThat(maxActive.get()).isEqualTo(1);
 ~~~
 
-`Mono.defer` đặt việc tăng bộ đếm vào thời điểm inner được subscribe. `doFinally` giảm bộ đếm khi inner hoàn tất, lỗi hoặc bị hủy. Kiểm thử xác nhận không có hai inner cùng hoạt động.
+`Mono.defer` places the counter increment at the moment the inner is subscribed. `doFinally` decrements the counter when the inner completes, errors, or is cancelled. The test verifies that no two inners are active simultaneously.
 
-Các trường hợp nên kiểm thử thêm:
+Additional cases worth testing:
 
-- Inner hoàn tất rỗng; phần tử nguồn kế tiếp vẫn được xử lý.
-- Inner phát nhiều phần tử; nhóm kết quả của nó hoàn tất trước nhóm kế tiếp.
-- Inner phát lỗi; xác minh luồng dừng hoặc recovery theo chính sách.
-- Cancellation xảy ra khi inner đang chạy; xác minh inner nhận cancellation và phần tử chờ không được xử lý.
-- Inner không hoàn tất; xác minh timeout hoặc chính sách hủy hoạt động.
-- Prefetch thay đổi; kiểm tra mức bộ đệm và hành vi demand khi tải tăng.
+- An inner completes empty; the next source element is still processed.
+- An inner emits multiple elements; its group of results finishes before the next group.
+- An inner emits an error; verify the stream stops or recovers according to policy.
+- Cancellation occurs while an inner is running; verify the inner receives cancellation and queued elements are not processed.
+- An inner does not complete; verify timeout or cancellation policy works.
+- Prefetch changes; inspect buffer levels and demand behavior under increased load.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common misconceptions
 
-- **`concatMap` chỉ sắp xếp kết quả sau khi mọi inner đã chạy:** nó subscribe inner lần lượt; inner sau chưa bắt đầu khi inner trước chưa hoàn tất.
-- **Prefetch là concurrency:** prefetch điều khiển lượng phần tử upstream được yêu cầu trước; số inner hoạt động của `concatMap` vẫn là một.
-- **`flatMapSequential` tương đương `concatMap`:** flatMapSequential cho inner chạy đồng thời rồi phát kết quả theo thứ tự; concatMap tuần tự hóa cả subscription inner.
-- **`concatMap` tạo thứ tự nghiệp vụ từ nguồn bất kỳ:** nó chỉ giữ thứ tự phần tử được phát tới toán tử; nguồn phải xác định thứ tự đúng từ trước.
-- **Inner phát một phần tử là đủ để chuyển sang inner kế tiếp:** nếu inner là Flux, concatMap chờ inner hoàn tất, không chỉ chờ phần tử đầu tiên.
-- **Một inner rỗng làm dừng pipeline:** inner rỗng hoàn tất bình thường; concatMap tiếp tục phần tử nguồn tiếp theo.
-- **Inner không kết thúc không ảnh hưởng phần tử sau:** inner không kết thúc giữ lượt và chặn toàn bộ phần tử phía sau.
-- **Tuần tự hóa đồng nghĩa rollback an toàn:** cancellation hoặc lỗi không đảo ngược tác dụng phụ đã được hệ thống ngoài xác nhận.
-- **Dùng concatMap luôn tốt hơn flatMap:** tuần tự hóa có thể làm giảm thông lượng đáng kể khi các công việc độc lập.
+- **`concatMap` merely sorts results after all inners have run:** it subscribes to inners one by one; the next inner does not start until the previous inner finishes.
+- **Prefetch is concurrency:** prefetch controls how many upstream elements are requested in advance; the number of active inners in `concatMap` remains one.
+- **`flatMapSequential` is equivalent to `concatMap`:** flatMapSequential lets inners run concurrently and then emits results in order; concatMap serializes the inner subscriptions themselves.
+- **`concatMap` creates business order from any arbitrary source:** it only preserves the order of elements emitted to the operator; the source must establish the proper order beforehand.
+- **An inner emitting one element is enough to move to the next inner:** if the inner is a Flux, concatMap waits for the inner to complete, not just for the first element.
+- **An empty inner stops the pipeline:** an empty inner completes normally; concatMap proceeds to the next source element.
+- **A non-terminating inner does not affect subsequent elements:** a non-terminating inner holds the turn and blocks all elements behind it.
+- **Serialization means safe rollback:** cancellation or error does not undo side effects already confirmed by external systems.
+- **Using concatMap is always better than flatMap:** serialization can drastically reduce throughput when tasks are independent.
 
-## 12. Bài tập vận dụng
+## 12. Practice exercise
 
-Một hệ thống nhận các lệnh cập nhật tồn kho cho cùng một mã sản phẩm. Mỗi lệnh phải đọc số lượng hiện tại, áp dụng thay đổi và ghi kết quả mới. Nguồn phát lệnh theo thời gian tiếp nhận:
+A system receives inventory update commands for the same product code. Each command must read the current quantity, apply the change, and write the new result. The source emits commands in the order received:
 
 ~~~java
 Flux<InventoryCommand> commands =
     commandRepository.findForProduct(productId);
 ~~~
 
-Hãy thiết kế pipeline và giải thích:
+Design the pipeline and explain:
 
-1. Vì sao `flatMap` có thể gây ra hai lệnh cùng đọc một trạng thái cũ rồi ghi đè kết quả của nhau?
-2. Viết pipeline dùng `concatMap` để đọc, áp dụng lệnh và lưu trạng thái theo thứ tự.
-3. Nếu thao tác lưu trả về `Mono<Void>`, làm sao để pipeline vẫn phát ra trạng thái mới sau khi lưu thành công?
-4. Nếu một lệnh lỗi do dữ liệu không hợp lệ nhưng các lệnh tiếp theo vẫn phải xử lý, đặt `onErrorResume` ở đâu?
-5. Nếu một lệnh gọi dịch vụ ngoài bị treo, cần dùng timeout như thế nào để không chặn các lệnh phía sau vô thời hạn?
-6. Tham số prefetch có ý nghĩa gì trong bài toán này? Nó có làm tăng số lệnh đang được xử lý đồng thời không?
-7. Nếu cần xử lý đồng thời các sản phẩm khác nhau nhưng tuần tự trong cùng một sản phẩm, có thể tổ chức luồng theo khóa sản phẩm như thế nào?
+1. Why can `flatMap` cause two commands to read the same stale state and overwrite each other's results?
+2. Write a pipeline using `concatMap` to read, apply the command, and save state in order.
+3. If the save operation returns `Mono<Void>`, how can the pipeline still emit the new state after saving succeeds?
+4. If one command fails due to invalid data but subsequent commands must still be processed, where should `onErrorResume` be placed?
+5. If a command calling an external service hangs, how should timeout be used so it does not block subsequent commands indefinitely?
+6. What does the prefetch parameter mean in this problem? Does it increase the number of commands being processed concurrently?
+7. If different products need to be processed concurrently while keeping operations for the same product sequential, how can the stream be organized by product key?
 
-**Gợi ý:** dùng `concatMap` để ghép chuỗi đọc, cập nhật và lưu cho từng command. Nếu cần tiếp tục sau lỗi riêng của một command, chuyển lỗi thành kết quả nghiệp vụ bên trong mapper. Với nhiều sản phẩm độc lập, có thể nhóm theo `productId`, dùng `concatMap` trong từng nhóm và giới hạn số nhóm được xử lý đồng thời; cần kiểm soát số lượng group và tiêu thụ đầy đủ các nhóm.
+**Hint:** use `concatMap` to chain read, update, and save for each command. If continuing after an individual command's error is required, convert the error into a business result inside the mapper. For multiple independent products, you can group by `productId`, use `concatMap` within each group, and limit the number of concurrently processed groups; you must control the number of groups and fully consume the groups.
 
-## Kết luận
+## Conclusion
 
-`concatMap` ghép Publisher con theo thứ tự: nó chờ inner hiện tại hoàn tất rồi mới subscribe inner tiếp theo. Nhờ đó, các phần tử đầu ra giữ thứ tự nguồn và các tác vụ bất đồng bộ được tuần tự hóa. Lựa chọn này phù hợp khi thứ tự thực thi là yêu cầu nghiệp vụ, nhưng có thể làm giảm thông lượng và khiến một inner chậm chặn các phần tử sau. Hãy phân biệt concurrency với prefetch, xử lý lỗi và timeout theo chính sách rõ ràng, đồng thời kiểm thử thứ tự, cancellation và số inner đang hoạt động để pipeline Reactor có hành vi dự đoán được.
+`concatMap` composes inner Publishers in order: it waits for the current inner to complete before subscribing to the next inner. As a result, output elements preserve source order and asynchronous tasks are serialized. This choice fits when execution order is a business requirement, though it can lower throughput and cause a slow inner to block later elements. Distinguish concurrency from prefetch, handle errors and timeouts with explicit policies, and test ordering, cancellation, and active inner count so that your Reactor pipeline behaves predictably.

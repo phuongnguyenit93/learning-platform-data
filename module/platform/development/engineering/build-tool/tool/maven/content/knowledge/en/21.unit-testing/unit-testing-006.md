@@ -1,29 +1,29 @@
-# Truyền system properties, biến môi trường và tham số JVM kiểm thử trong Maven
+# Passing System Properties, Environment Variables, and Test JVM Arguments in Maven
 
-## 1. Vì sao cần phân biệt ba kênh cấu hình?
+## 1. Why distinguish these three configuration channels?
 
-Trong unit testing Java, test có thể cần biết chế độ chạy, địa chỉ mock service, tên môi trường, cấu hình encoding hoặc giới hạn heap. Các giá trị này không đi qua một kênh duy nhất. Ba câu hỏi dưới đây có ba cách giải quyết khác nhau:
+In Java unit testing, tests may need to know the run mode, a mock service address, an environment name, an encoding setting, or a heap limit. These values do not flow through a single channel. The three questions below have three different solutions:
 
-- Test gọi `System.getProperty("lab.mode")`: truyền **Java system property**.
-- Test gọi `System.getenv("LAB_STAGE")`: truyền **OS environment variable**.
-- Test cần `-Xmx256m`, `--add-opens` hay `-javaagent`: truyền **JVM startup arguments**.
+- Test calls `System.getProperty("lab.mode")`: pass a **Java system property**.
+- Test calls `System.getenv("LAB_STAGE")`: pass an **OS environment variable**.
+- Test needs `-Xmx256m`, `--add-opens`, or `-javaagent`: pass **JVM startup arguments**.
 
-Với **Maven Surefire Plugin**, ba tham số thường dùng lần lượt là `systemPropertyVariables`, `environmentVariables` và `argLine`. Với **Maven Failsafe Plugin**, cũng có các tham số tương tự cho integration tests, nhưng cấu hình chỉ đặt ở Surefire không tự áp dụng cho Failsafe.
+With **Maven Surefire Plugin**, the three corresponding parameters are `systemPropertyVariables`, `environmentVariables`, and `argLine`. **Maven Failsafe Plugin** has similar parameters for integration tests, though configuration placed only on Surefire does not automatically apply to Failsafe.
 
-Điểm dễ nhầm nhất: Maven có thể chạy trong **một JVM riêng**, còn Surefire có thể **fork một JVM mới để chạy tests**. Giá trị được gán vào Maven process không nhất thiết trở thành environment hoặc startup argument của JVM đang chạy JUnit.
+The most common misconception: Maven runs in **one JVM**, while Surefire can **fork a new JVM to run tests**. A value given to the Maven process does not necessarily become an environment variable or startup argument of the JVM running JUnit.
 
-Bài này hướng dẫn:
+This lesson covers:
 
-1. Phân biệt Maven properties, system properties, environment variables và VM options.
-2. Hiểu Maven CLI `-D` khi Surefire chuyển user properties sang test process.
-3. Dùng `systemPropertyVariables` và `systemPropertiesFile`, hiểu thứ tự ưu tiên.
-4. Dùng environment từ terminal/CI hoặc khai `environmentVariables` cho fork.
-5. Dùng `argLine` cho heap, module flags, agent và startup properties.
-6. Hiểu `forkCount`, `reuseForks`, `MAVEN_OPTS` và late evaluation của JaCoCo.
-7. Chạy project **Java 17 + JUnit 5** có POM hoàn chỉnh, test assertions và stdout kiểm chứng.
-8. Chẩn đoán lỗi môi trường CI/IDE, test fork crash, trùng key hoặc secrets bị đưa vào log.
+1. Distinguishing Maven properties, system properties, environment variables, and VM options.
+2. Understanding Maven CLI `-D` when Surefire promotes user properties to the test process.
+3. Using `systemPropertyVariables` and `systemPropertiesFile`, and understanding precedence order.
+4. Passing environment variables from terminal/CI or declaring `environmentVariables` for the fork.
+5. Using `argLine` for heap size, module flags, agents, and startup properties.
+6. Understanding `forkCount`, `reuseForks`, `MAVEN_OPTS`, and JaCoCo late evaluation.
+7. Running a **Java 17 + JUnit 5** project with a complete POM, test assertions, and stdout verification.
+8. Diagnosing CI/IDE environment mismatches, test fork crashes, duplicate keys, or secrets leaked into logs.
 
-## 2. Sơ đồ luồng cấu hình
+## 2. Configuration flow diagram
 
 ~~~text
 Shell / CI environment
@@ -39,7 +39,7 @@ Maven process (JVM A)
    +-- Maven Surefire Plugin
           +-- systemPropertyVariables            [Java system props]
           +-- systemPropertiesFile                 [Java system props]
-          +-- environmentVariables                [OS env của fork]
+          +-- environmentVariables                [Fork OS env]
           +-- argLine                             [Startup args]
           |
           v
@@ -50,29 +50,29 @@ Maven process (JVM A)
           +-- JUnit tests
 ~~~
 
-Cấu hình build/test có thể bao gồm nhiều lớp:
+Build/test configuration can span multiple layers:
 
-| Nguồn | Ví dụ | Đến đâu? |
+| Source | Example | Where does it arrive? |
 | --- | --- | --- |
-| Maven project property | `<properties><lab.mode>local</lab.mode>` | Maven model và interpolation; không tự thành Java property |
-| Maven session user property | `mvn -Dlab.mode=ci test` | Maven và có thể được Surefire promoted sang test provider/JVM |
+| Maven project property | `<properties><lab.mode>local</lab.mode>` | Maven model and interpolation; does not automatically become a Java property |
+| Maven session user property | `mvn -Dlab.mode=ci test` | Maven, and can be promoted by Surefire to the test provider/JVM |
 | Surefire `systemPropertyVariables` | `<lab.mode>local</lab.mode>` | `System.getProperty("lab.mode")` |
-| OS environment | `LAB_STAGE=ci` | `System.getenv("LAB_STAGE")` nếu process nhận được |
+| OS environment | `LAB_STAGE=ci` | `System.getenv("LAB_STAGE")` if inherited by the process |
 | Surefire `environmentVariables` | `<LAB_STAGE>injected</LAB_STAGE>` | Forked test process environment |
-| Surefire `argLine` | `-Xmx256m -Dlab.jvm.marker=fork` | JVM command line của fork |
+| Surefire `argLine` | `-Xmx256m -Dlab.jvm.marker=fork` | Fork's JVM command line |
 
-**Không có chuyển đổi mặc định từ system property sang environment variable.** Hai đoạn sau có thể trả về hai giá trị khác nhau:
+**There is no automatic conversion from system property to environment variable.** These two calls can return completely different values:
 
 ~~~java
 String p = System.getProperty("LAB_STAGE");
 String e = System.getenv("LAB_STAGE");
 ~~~
 
-Lời gọi `System.setProperty("LAB_STAGE", "x")` cũng không sửa `System.getenv("LAB_STAGE")`. Test cần gọi đúng API tương ứng với kênh được truyền.
+Calling `System.setProperty("LAB_STAGE", "x")` does not modify `System.getenv("LAB_STAGE")` either. Tests must call the API matching the channel used.
 
-## 3. Surefire chạy ở đâu trong Maven lifecycle?
+## 3. Where does Surefire run in the Maven lifecycle?
 
-Đối với project `jar` thông thường:
+For a standard `jar` project:
 
 ~~~text
 validate
@@ -87,28 +87,28 @@ test-compile             compiler:testCompile
   |
 test                     surefire:test
   |                       |
-  |                       +-- tìm các lớp JUnit
-  |                       +-- dựng test classpath
-  |                       +-- khởi động fork JVM nếu cấu hình
-  |                       +-- chạy test và sinh reports
+  |                       +-- discover JUnit classes
+  |                       +-- build test classpath
+  |                       +-- start forked JVM if configured
+  |                       +-- run tests and generate reports
 package
   |
 verify
 ~~~
 
-`mvn test` chạy default lifecycle đến phase `test`, trong đó thường có `surefire:test`. `mvn clean verify` còn đóng gói và chạy tới `verify`. Trong khi đó, gọi trực tiếp goal:
+`mvn test` runs the default lifecycle up to the `test` phase, which usually executes `surefire:test`. `mvn clean verify` also packages and runs through `verify`. By contrast, invoking the goal directly:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-surefire-plugin:3.5.4:test
 ~~~
 
-không bắt buộc Maven phải đi qua toàn bộ các phase compile/resource từ đầu. Với project chưa compile, nên ưu tiên `mvn test` hoặc `mvn clean verify`.
+does not force Maven to run all earlier compile/resource phases from scratch. When a project has not been compiled yet, prefer `mvn test` or `mvn clean verify`.
 
-Các class tên `TestConfig.java`, `ConfigTest.java`, `ConfigTests.java` thường được Surefire phát hiện theo convention; `PaymentIT.java` thường dành cho Failsafe nếu được cấu hình. Bài lab dùng tên `ConfigPrinterTest.java` để tránh nhầm với integration test.
+Classes named `TestConfig.java`, `ConfigTest.java`, or `ConfigTests.java` are normally discovered by Surefire by convention; `PaymentIT.java` is typically for Failsafe if configured. This lab uses `ConfigPrinterTest.java` to avoid confusion with integration tests.
 
-## 4. Java system properties bằng systemPropertyVariables
+## 4. Java system properties via systemPropertyVariables
 
-Đây là một POM fragment:
+Here is a POM fragment:
 
 ~~~xml
 <build>
@@ -129,7 +129,7 @@ Các class tên `TestConfig.java`, `ConfigTest.java`, `ConfigTests.java` thườ
 </build>
 ~~~
 
-Khi Surefire chạy tests với cấu hình này, Java có thể đọc:
+When Surefire runs tests with this configuration, Java can read:
 
 ~~~java
 String mode = System.getProperty("lab.mode");
@@ -138,7 +138,7 @@ boolean enabled = Boolean.parseBoolean(
 String url = System.getProperty("service.mock.url");
 ~~~
 
-Key và value của `systemPropertyVariables` là map mà Surefire truyền cho test provider/JVM. Đừng nhầm nó với:
+Keys and values in `systemPropertyVariables` form a map Surefire passes to the test provider/JVM. Do not confuse it with:
 
 ~~~xml
 <properties>
@@ -146,9 +146,9 @@ Key và value của `systemPropertyVariables` là map mà Surefire truyền cho 
 </properties>
 ~~~
 
-Phần `<properties>` phía trên cung cấp **Maven model property** để plugin nội suy. Nó **không tự cam kết** `System.getProperty("lab.mode")` của một Java process bất kỳ sẽ bằng `local`.
+The `<properties>` section above defines a **Maven model property** for plugin interpolation. It **does not guarantee** that `System.getProperty("lab.mode")` in an arbitrary Java process equals `local`.
 
-Nếu muốn dùng Maven property làm nguồn giá trị, hãy nối tường minh:
+If you want to source the value from a Maven property, wire it explicitly:
 
 ~~~xml
 <properties>
@@ -171,11 +171,11 @@ Nếu muốn dùng Maven property làm nguồn giá trị, hãy nối tường m
 </build>
 ~~~
 
-Trong ví dụ này, Maven nội suy `${lab.default.mode}` thành giá trị cho plugin. Tài liệu Surefire cũng lưu ý biểu thức có kết quả kiểu đối tượng không phải `String` (ví dụ một số expression kiểu `File`) có thể bị truyền nguyên văn thay vì chuyển thành string path như bạn tưởng. Với path quan trọng, hãy xác minh giá trị thật trong test.
+In this example, Maven interpolates `${lab.default.mode}` into the value for the plugin. Surefire documentation also notes that expressions resolving to non-`String` objects (such as certain `File` expressions) may be passed literally rather than converted into string paths as expected. For important paths, verify the actual value inside a test.
 
 ### 4.1. systemPropertiesFile
 
-Khi nhiều keys cần được nạp từ tệp, Surefire hỗ trợ `systemPropertiesFile`:
+When many keys need to be loaded from a file, Surefire supports `systemPropertiesFile`:
 
 ~~~xml
 <configuration>
@@ -185,7 +185,7 @@ Khi nhiều keys cần được nạp từ tệp, Surefire hỗ trợ `systemPro
 </configuration>
 ~~~
 
-File được tham chiếu cần tồn tại, ví dụ:
+The referenced file must exist, for example:
 
 ~~~properties
 lab.mode=from-file
@@ -193,11 +193,11 @@ feature.demo.enabled=true
 service.mock.url=http://127.0.0.1:18080
 ~~~
 
-Đây là **fragment tùy chọn**, không nằm trong POM lab chính phía dưới. File này dùng để cung cấp Java system properties, **không tự tạo environment variables**. Không cất secrets thật vào file properties được commit lên Git hay được đưa vào build artifacts.
+This is an **optional fragment**, not part of the main lab POM below. This file provides Java system properties; it **does not create environment variables**. Do not store real secrets in properties files committed to Git or bundled into build artifacts.
 
-### 4.2. systemProperties cũ đã deprecated
+### 4.2. Legacy systemProperties is deprecated
 
-Cách cũ:
+The older approach:
 
 ~~~xml
 <systemProperties>
@@ -208,86 +208,86 @@ Cách cũ:
 </systemProperties>
 ~~~
 
-đã bị Surefire đánh dấu **deprecated**. Với POM mới, dùng `systemPropertyVariables` hoặc `systemPropertiesFile` khi thích hợp.
+is marked **deprecated** by Surefire. For new POMs, use `systemPropertyVariables` or `systemPropertiesFile` when appropriate.
 
-## 5. Maven CLI -D và thứ tự ưu tiên
+## 5. Maven CLI -D and precedence order
 
-Lệnh:
+The command:
 
 ~~~bash
 mvn -B -ntp test -Dlab.mode=ci
 ~~~
 
-đặt **Maven session user property** `lab.mode=ci`. Trong Surefire **3.5.4**, `promoteUserPropertiesToSystemProperties` mặc định **true**; nó chuyển các user properties, thường do Maven CLI `-D` cung cấp, thành effective system properties cho test provider. Nếu cùng key đã tồn tại trong `systemPropertyVariables`, giá trị từ CLI có ưu tiên cao hơn.
+sets the **Maven session user property** `lab.mode=ci`. In Surefire **3.5.4**, `promoteUserPropertiesToSystemProperties` defaults to **true**; it converts user properties — commonly supplied via Maven CLI `-D` — into effective system properties for the test provider. If the same key also exists in `systemPropertyVariables`, the CLI value takes higher precedence.
 
-Ví dụ Surefire 3.5.4 có nhiều nguồn trùng `lab.mode`:
+Example in Surefire 3.5.4 with multiple sources defining `lab.mode`:
 
-| Nguồn | Giá trị |
+| Source | Value |
 | --- | --- |
-| `argLine` chứa `-Dlab.mode=from-argline` | `from-argline` |
+| `argLine` containing `-Dlab.mode=from-argline` | `from-argline` |
 | `systemPropertiesFile` | `from-file` |
 | `systemPropertyVariables` | `local` |
 | Maven CLI `-Dlab.mode=ci` | `ci` |
 
-Với promotion bật, **giá trị effective thông thường là `ci`**.
+With promotion enabled, the **typical effective value is `ci`**.
 
-Thứ tự ghép effective system properties được tài liệu Surefire 3.5.4 mô tả từ thấp đến cao:
+The merging order for effective system properties documented by Surefire 3.5.4 from lowest to highest precedence is:
 
-1. `-D` trong `argLine` của forked JVM.
-2. `systemProperties` cũ.
+1. `-D` in the forked JVM's `argLine`.
+2. Legacy `systemProperties`.
 3. `systemPropertiesFile`.
 4. `systemPropertyVariables`.
-5. Maven session user properties nếu `promoteUserPropertiesToSystemProperties=true`.
+5. Maven session user properties when `promoteUserPropertiesToSystemProperties=true`.
 
-Nguồn sau có thể ghi đè key cùng tên của nguồn trước. Tuy nhiên, **những thuộc tính được JVM chốt từ lúc startup** (ví dụ `file.encoding`, `java.library.path` và một số biến nội bộ) cần xem riêng; thay chúng ở provider sau startup có thể không đổi được hành vi runtime tương ứng.
+Later sources can override identical keys from earlier sources. However, **properties locked by the JVM at startup** (such as `file.encoding`, `java.library.path`, and certain internal flags) require separate care; changing them later in the provider may not alter corresponding runtime behavior.
 
-### 5.1. Tắt promotion
+### 5.1. Disabling promotion
 
-Bạn có thể cấu hình:
+You can configure:
 
 ~~~xml
 <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
 ~~~
 
-Đây là thiết lập có từ Surefire 3.4.0. Khi tắt, Maven CLI `-Dlab.mode=ci` không tự được promoted theo cơ chế trên; giá trị `lab.mode` khai rõ trong `systemPropertyVariables` vẫn có thể là `local`. Nhưng điều này **không có nghĩa mọi user property đều biến mất khỏi mọi cơ chế cấu hình Maven**: plugin parameters, interpolation và các mục khác có thể vẫn đọc CLI properties.
+This setting has been available since Surefire 3.4.0. When disabled, Maven CLI `-Dlab.mode=ci` is not automatically promoted via that mechanism; `lab.mode` defined in `systemPropertyVariables` remains `local`. However, this **does not mean all user properties vanish from every Maven mechanism**: plugin parameters, interpolation, and other settings can still read CLI properties.
 
-**Không khái quát hành vi Surefire 3.5.4 cho mọi plugin version cũ.** Hãy pin phiên bản, đọc plugin goal documentation tương ứng và kiểm tra test runtime.
+**Do not generalize Surefire 3.5.4 behavior to older plugin versions.** Pin the version, check the matching plugin goal documentation, and test at runtime.
 
-### 5.2. Maven -D khác Java -D
+### 5.2. Maven -D vs. Java -D
 
-So sánh:
+Compare:
 
 ~~~bash
 mvn -Dlab.mode=ci test
 java -Dlab.mode=ci -cp target/classes dev.example.config.ConfigPrinter
 ~~~
 
-Lệnh thứ nhất cấp Maven user property, Surefire có thể promoted nó sang test JVM. Lệnh thứ hai cấp một **Java system property ngay tại startup của ứng dụng Java**. Cú pháp cùng dạng `-Dname=value` nhưng **tiến trình nhận khác nhau**.
+The first command supplies a Maven user property, which Surefire may promote to the test JVM. The second supplies a **Java system property directly at startup of the Java application**. Both use `-Dname=value` syntax, yet **the receiving processes differ**.
 
-Không dùng Maven `-Dfile.encoding=UTF-8` để bảo đảm hành vi giống `java -Dfile.encoding=UTF-8` trong một test fork. Một số startup properties phải được đặt ở JVM command line qua `argLine`.
+Do not use Maven `-Dfile.encoding=UTF-8` expecting identical behavior to `java -Dfile.encoding=UTF-8` inside a test fork. Certain startup properties must be placed on the JVM command line via `argLine`.
 
-## 6. Environment variables từ shell và CI
+## 6. Environment variables from shell and CI
 
-Một OS environment variable được tiến trình con kế thừa từ môi trường cha, trừ khi bị loại/ghi đè. Java đọc bằng:
+An OS environment variable is inherited by child processes from the parent environment unless removed or overridden. Java reads it with:
 
 ~~~java
 String stage = System.getenv("LAB_STAGE");
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 LAB_STAGE=from-shell mvn -B -ntp test
 ~~~
 
-Hoặc dùng environment tồn tại cho cả shell session:
+Or set in the environment for the whole shell session:
 
 ~~~bash
 export LAB_STAGE=from-shell
 mvn -B -ntp test
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 $env:LAB_STAGE = 'from-shell'
@@ -295,18 +295,18 @@ mvn -B -ntp test
 Remove-Item Env:LAB_STAGE
 ~~~
 
-Trên Windows Command Prompt:
+On Windows Command Prompt:
 
 ~~~bat
 set LAB_STAGE=from-shell
 mvn -B -ntp test
 ~~~
 
-Đây là thao tác trên **OS environment**, không tạo Java system property. `System.getProperty("LAB_STAGE")` vẫn có thể trả `null`.
+This acts on the **OS environment**; it does not create a Java system property. `System.getProperty("LAB_STAGE")` may still return `null`.
 
-### 6.1. environmentVariables của Surefire
+### 6.1. Surefire's environmentVariables
 
-Surefire có thể bổ sung hoặc ghi đè các biến trên **forked test JVM**:
+Surefire can add or override variables on the **forked test JVM**:
 
 ~~~xml
 <plugin>
@@ -322,13 +322,13 @@ Surefire có thể bổ sung hoặc ghi đè các biến trên **forked test JVM
 </plugin>
 ~~~
 
-Nếu Maven process kế thừa `LAB_STAGE=from-shell` nhưng POM này định nghĩa `LAB_STAGE=injected-stage`, forked test JVM thường thấy **`injected-stage`** ở `System.getenv` do entry của plugin ghi đè key tương ứng.
+If the Maven process inherits `LAB_STAGE=from-shell` while this POM defines `LAB_STAGE=injected-stage`, the forked test JVM typically sees **`injected-stage`** via `System.getenv` because the plugin entry overrides the matching key.
 
-Điều đó **không thay đổi** environment variable ở terminal, Maven parent process hoặc một Java application process khác. Đây chỉ là environment cấp cho child fork khi Surefire khởi chạy nó.
+This **does not alter** environment variables in the terminal, the Maven parent process, or any other Java application process. It is purely the environment supplied to the child fork when Surefire launches it.
 
 ### 6.2. excludedEnvironmentVariables
 
-Có thể loại chọn lọc một số biến khỏi fork:
+You can selectively strip certain variables from the fork:
 
 ~~~xml
 <configuration>
@@ -338,19 +338,19 @@ Có thể loại chọn lọc một số biến khỏi fork:
 </configuration>
 ~~~
 
-Hoặc dùng Maven user property:
+Or via Maven user property:
 
 ~~~bash
 mvn -B -ntp test -Dsurefire.excludedEnvironmentVariables=UNWANTED_VARIABLE,UNSAFE_SAMPLE_FLAG
 ~~~
 
-Tên key được Surefire so khớp đúng literal, có chú ý tới **chữ hoa/chữ thường**. Không loại những biến cần thiết như `PATH` hoặc `JAVA_HOME` nếu chưa hiểu tác động tới test/child processes.
+Key names are matched literally by Surefire, with **case sensitivity**. Do not strip essential variables like `PATH` or `JAVA_HOME` without understanding the impact on tests and child processes.
 
-`excludedEnvironmentVariables` chỉ là biện pháp giới hạn môi trường cho process kiểm thử, **không xóa secrets khỏi CI logs, Maven process hay server**.
+`excludedEnvironmentVariables` only restricts the test process environment; it **does not remove secrets from CI logs, the Maven process, or servers**.
 
-### 6.3. env.* trong Maven POM
+### 6.3. env.* in Maven POM
 
-Maven có cú pháp nội suy từ environment, chẳng hạn `${env.HOME}` hoặc `${env.CI}`, ở nơi POM hỗ trợ interpolation. Ví dụ:
+Maven supports interpolation from the environment, such as `${env.HOME}` or `${env.CI}`, wherever the POM supports interpolation. For example:
 
 ~~~xml
 <systemPropertyVariables>
@@ -358,11 +358,11 @@ Maven có cú pháp nội suy từ environment, chẳng hạn `${env.HOME}` ho�
 </systemPropertyVariables>
 ~~~
 
-Nếu `CI` được định nghĩa thì giá trị có thể được lấy từ OS environment rồi truyền như Java system property `lab.ci.flag` cho test. **Nội suy không phải thao tác sửa môi trường.** Với biến không tồn tại, kiểm tra giá trị thực thay vì giả định sẽ có default theo ý muốn.
+If `CI` is defined, its value can be pulled from the OS environment and passed as the Java system property `lab.ci.flag` to tests. **Interpolation is not an environment mutation.** For undefined variables, verify actual values rather than assuming a desired default.
 
-## 7. argLine: JVM startup arguments của fork
+## 7. argLine: JVM startup arguments for the fork
 
-`argLine` truyền cờ **khi Surefire khởi động test JVM mới**:
+`argLine` passes flags **when Surefire starts a new test JVM**:
 
 ~~~xml
 <plugin>
@@ -376,73 +376,73 @@ Nếu `CI` được định nghĩa thì giá trị có thể được lấy từ
 </plugin>
 ~~~
 
-Các mục đích hay gặp:
+Common options:
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 | --- | --- |
 | `-Xms64m` | Initial heap size |
 | `-Xmx256m` | Maximum heap size |
-| `-Dlab.jvm.marker=fork-start` | System property khởi tạo khi test JVM start |
-| `-Dfile.encoding=UTF-8` | Thuộc tính startup ảnh hưởng encoding theo JDK/platform |
-| `--add-opens java.base/java.lang=ALL-UNNAMED` | Mở package cho reflection nếu thật sự cần |
-| `-javaagent:/path/to/agent.jar` | Nạp instrumentation/coverage agent |
-| `-XX:+HeapDumpOnOutOfMemoryError` | Thu thập dữ liệu khi JVM OOM |
+| `-Dlab.jvm.marker=fork-start` | System property set when the test JVM starts |
+| `-Dfile.encoding=UTF-8` | Startup property affecting encoding per JDK/platform |
+| `--add-opens java.base/java.lang=ALL-UNNAMED` | Opens a package for reflection when genuinely required |
+| `-javaagent:/path/to/agent.jar` | Loads an instrumentation/coverage agent |
+| `-XX:+HeapDumpOnOutOfMemoryError` | Captures heap data on JVM OOM |
 
-`argLine` **không phải** `program arguments` đưa vào `main(String[] args)` của ứng dụng. JUnit được chạy bởi test provider, không mặc định nhận `String[] args` như một Java main thông thường.
+`argLine` is **not** `program arguments` passed to an application's `main(String[] args)`. JUnit is launched by the test provider and does not receive `String[] args` like a standard Java `main`.
 
-### 7.1. forkCount=0 thay đổi tất cả
+### 7.1. forkCount=0 changes everything
 
-Surefire có:
+Surefire has:
 
 ~~~xml
 <forkCount>1</forkCount>
 <reuseForks>true</reuseForks>
 ~~~
 
-`forkCount=1` cho phép một test JVM process được fork tại một thời điểm; `reuseForks=true` có thể tái dùng fork cho nhiều test classes. Nếu `forkCount=0`, tests chạy trong JVM của Maven (không fork JVM mới bằng Surefire theo chế độ đó). Khi đó `argLine` **không thể sửa startup flags của JVM Maven đã khởi động**, và cấu hình `environmentVariables` không còn child environment mới để áp theo nghĩa thông thường.
+`forkCount=1` allows one forked test JVM process at a time; `reuseForks=true` reuses that fork across multiple test classes. With `forkCount=0`, tests execute inside Maven's own JVM (no new forked JVM per that mode). In that case, `argLine` **cannot alter startup flags of the already-running Maven JVM**, and `environmentVariables` has no new child process environment to configure.
 
-Vì thế nếu lab cần test JVM có `-Xmx256m` hoặc `LAB_STAGE` do Surefire cấp, **dùng forkCount > 0**.
+Therefore, if a lab requires the test JVM to receive `-Xmx256m` or Surefire-injected `LAB_STAGE`, **use `forkCount > 0`**.
 
-### 7.2. reuseForks và state leak
+### 7.2. reuseForks and state leaks
 
-Nếu test A gọi:
+If test A calls:
 
 ~~~java
 System.setProperty("lab.mode", "changed-by-test");
 ~~~
 
-mà không restore giá trị, test B trong cùng fork có thể đọc giá trị đó khi `reuseForks=true`, làm test phụ thuộc thứ tự. Hãy tránh global mutable state, hoặc restore bằng `try/finally`/test extension. `System.setProperty` **không sửa** `System.getenv`.
+without restoring it, test B in the same fork when `reuseForks=true` can read that modified value, introducing order dependence. Avoid global mutable state, or restore values via `try/finally` or a test extension. `System.setProperty` **does not modify** `System.getenv`.
 
-Nếu có nhiều forks song song, `${surefire.forkNumber}` có thể được Surefire thay ở một số tham số như `argLine`, `environmentVariables` hoặc system properties, theo phiên bản hỗ trợ. Fork number **không phải ID duy nhất của từng test method**, vì nhiều tests có thể dùng cùng fork.
+When multiple forks run concurrently, `${surefire.forkNumber}` can be substituted by Surefire in parameters like `argLine`, `environmentVariables`, or system properties, in supported versions. The fork number **is not a unique ID per test method**, because many tests can share the same fork.
 
-## 8. MAVEN_OPTS không phải Surefire argLine
+## 8. MAVEN_OPTS is not Surefire argLine
 
-Nếu terminal có:
+If a terminal sets:
 
 ~~~bash
 export MAVEN_OPTS="-Xmx1g"
 mvn -B -ntp test
 ~~~
 
-biến `MAVEN_OPTS` thường cấu hình **JVM chạy Maven**, không đảm bảo test fork có `-Xmx1g`. Muốn đảm bảo heap test fork, cấu hình `-Xmx...` trong Surefire `argLine` và kiểm chứng input arguments của test JVM.
+`MAVEN_OPTS` typically configures the **JVM running Maven**, without guaranteeing `-Xmx1g` for the test fork. To control the test fork's heap, configure `-Xmx...` in Surefire `argLine` and verify the test JVM's input arguments.
 
-Một số biến toàn cục như `JAVA_TOOL_OPTIONS` hoặc `JDK_JAVA_OPTIONS` có thể được Java launcher/JVM xử lý cho **nhiều Java processes** trong environment, gồm cả Maven và fork, tùy Java version và cách khởi động. Chúng không thích hợp nếu bạn chỉ muốn thay tham số của **một** test suite. Tác động chéo khó debug, nhất là khi agent hoặc debugger được bật ngoài ý muốn.
+Global variables like `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS` may be read by the Java launcher/JVM across **multiple Java processes** in the environment — including both Maven and forks — depending on Java version and launch method. They are poorly suited when you only want to tune options for **one** test suite. Cross-process effects are hard to debug, especially if an agent or debugger is enabled unintentionally.
 
-Nếu Maven dùng Toolchains hoặc Surefire cấu hình Java executable riêng, JDK thực tế của test fork cũng có thể khác với `java` trong terminal. Kiểm tra `mvn -version` và cấu hình fork/toolchain trước khi kết luận một `--add-opens`, `-XX` hay module option có tương thích hay không.
+If Maven uses Toolchains or Surefire configures a separate Java executable, the test fork's actual JDK may also differ from `java` in your terminal. Check `mvn -version` and fork/toolchain settings before concluding whether an `--add-opens`, `-XX`, or module option is compatible.
 
-## 9. Lab thực hành Java 17 + JUnit 5 đầy đủ
+## 9. Complete Java 17 + JUnit 5 hands-on lab
 
-Lab có ba nguồn giá trị **khác nhau** trong cùng một test:
+The lab has three **distinct value sources** inside the same test:
 
-- Java system property `lab.mode=local` từ `systemPropertyVariables`.
-- OS environment variable `LAB_STAGE=injected-stage` từ `environmentVariables`.
-- JVM marker `lab.jvm.marker=fork-start` và `-Xmx256m` từ `argLine`.
+- Java system property `lab.mode=local` from `systemPropertyVariables`.
+- OS environment variable `LAB_STAGE=injected-stage` from `environmentVariables`.
+- JVM marker `lab.jvm.marker=fork-start` and `-Xmx256m` from `argLine`.
 
-Sau đó ta chạy Maven CLI `-Dlab.mode=ci` để chứng minh cơ chế promotion/precedence, và chạy Java main trực tiếp để thấy Surefire config không tự áp cho process ngoài Maven.
+Afterward, we run Maven CLI `-Dlab.mode=ci` to demonstrate promotion/precedence, and run Java `main` directly to show Surefire settings do not apply to processes outside Maven.
 
-### 9.1. Điều kiện và cấu trúc
+### 9.1. Prerequisites and structure
 
-Yêu cầu: **JDK 17+**, **Maven 3.9.x**, kết nối Maven Central hoặc mirror phù hợp ở lần tải plugin/dependency đầu. Không cần database, Docker, Spring Boot hay dịch vụ bên ngoài.
+Requirements: **JDK 17+**, **Maven 3.9.x**, and access to Maven Central or an appropriate mirror for the first plugin/dependency download. No database, Docker, Spring Boot, or external services needed.
 
 ~~~text
 test-jvm-config-lab/
@@ -454,9 +454,9 @@ test-jvm-config-lab/
         └── java/dev/example/config/ConfigPrinterTest.java
 ~~~
 
-### 9.2. POM đầy đủ
+### 9.2. Complete POM
 
-Tạo `test-jvm-config-lab/pom.xml`:
+Create `test-jvm-config-lab/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -529,19 +529,19 @@ Tạo `test-jvm-config-lab/pom.xml`:
 </project>
 ~~~
 
-Vì sao cấu hình này đáng tin:
+Why this configuration is reliable:
 
-- `forkCount=1` bảo đảm có fork JVM mới cho test.
-- `promoteUserPropertiesToSystemProperties=true` được khai rõ theo Surefire 3.5.4, tránh phụ thuộc vào cấu hình mặc định của project khác.
-- `lab.mode` nằm dưới `systemPropertyVariables`, còn `lab.jvm.marker` ở `argLine`; chúng có nguồn khác nhau một cách có chủ đích.
-- `LAB_STAGE` ở `environmentVariables` chỉ điều khiển fork environment, **không thay đổi terminal environment**.
-- POM không có JaCoCo hoặc systemPropertiesFile gây override bất ngờ.
-- Surefire 3.5.4 và JUnit Jupiter 5.11.4 phù hợp với JDK 17 của lab.
-- Compiler và JAR plugin versions được pin để giảm khác biệt giữa máy phát triển và CI.
+- `forkCount=1` ensures a fresh test JVM fork is created.
+- `promoteUserPropertiesToSystemProperties=true` is stated explicitly for Surefire 3.5.4 rather than relying on defaults from other projects.
+- `lab.mode` lives under `systemPropertyVariables`, while `lab.jvm.marker` lives in `argLine`; they intentionally originate from different sources.
+- `LAB_STAGE` in `environmentVariables` controls only the fork's environment and **does not alter the terminal environment**.
+- The POM has no JaCoCo or `systemPropertiesFile` causing unexpected overrides.
+- Surefire 3.5.4 and JUnit Jupiter 5.11.4 match the lab's JDK 17 target.
+- Compiler and JAR plugin versions are pinned to reduce differences between developer machines and CI.
 
 ### 9.3. Java main class
 
-Tạo `src/main/java/dev/example/config/ConfigPrinter.java`:
+Create `src/main/java/dev/example/config/ConfigPrinter.java`:
 
 ~~~java
 package dev.example.config;
@@ -568,11 +568,11 @@ public final class ConfigPrinter {
 }
 ~~~
 
-Đoạn Java 17 này không có dependency ngoài JDK. `System.getProperty` đọc Java system properties, `System.getenv` đọc OS environment; chúng không đọc trực tiếp `pom.xml`.
+This Java 17 class has no dependencies outside the JDK. `System.getProperty` reads Java system properties, and `System.getenv` reads the OS environment; neither reads `pom.xml` directly.
 
-### 9.4. Unit test dùng JUnit 5
+### 9.4. Unit test using JUnit 5
 
-Tạo `src/test/java/dev/example/config/ConfigPrinterTest.java`:
+Create `src/test/java/dev/example/config/ConfigPrinterTest.java`:
 
 ~~~java
 package dev.example.config;
@@ -611,11 +611,11 @@ class ConfigPrinterTest {
 }
 ~~~
 
-Test này kiểm tra ba APIs/nguồn giá trị và dùng `ManagementFactory` để xác nhận JVM **chạy test** thật sự nhận `-Xmx256m`. Hai properties `lab.expected.mode`, `lab.expected.stage` chỉ phục vụ việc thay expected value trong thí nghiệm, không phải giá trị source của POM mặc định.
+This test verifies all three APIs/sources and uses `ManagementFactory` to confirm the **JVM running the test** actually received `-Xmx256m`. The properties `lab.expected.mode` and `lab.expected.stage` exist solely to adjust expected values during experiments, not as default POM sources.
 
-### 9.5. Chạy mặc định và kết quả
+### 9.5. Default run and results
 
-Từ thư mục `test-jvm-config-lab`:
+From `test-jvm-config-lab`:
 
 ~~~bash
 java -version
@@ -623,52 +623,52 @@ mvn -version
 mvn -B -ntp clean test
 ~~~
 
-Nếu chạy thành công, Maven/Surefire báo tương đương:
+If successful, Maven/Surefire reports the equivalent of:
 
 ~~~text
 Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Đây là các dấu hiệu trong log, không phải toàn bộ stdout. **Chuỗi do JUnit test tự in** là:
+These are key markers in the log, not the complete stdout. The **string printed by the JUnit test itself** is:
 
 ~~~text
 TEST CONFIG OK: mode=local|env=injected-stage|jvm=fork-start
 ~~~
 
-Surefire có thể hiển thị dòng test output trong console với tiền tố log hoặc trong `target/surefire-reports` tùy cấu hình redirect/capture. Test assertions mới là bằng chứng quan trọng rằng system property, environment và JVM args đã tới fork.
+Surefire may show test output lines in the console with log prefixes or capture them under `target/surefire-reports` depending on redirect/capture settings. The test assertions themselves are the critical proof that system properties, environment variables, and JVM args reached the fork.
 
-### 9.6. Override bằng CLI -D
+### 9.6. Overriding with CLI -D
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp test -Dlab.mode=ci -Dlab.expected.mode=ci
 ~~~
 
-`lab.mode=ci` từ Maven CLI được promoted sang test effective system properties vì cấu hình Surefire đã bật `promoteUserPropertiesToSystemProperties`. Property này ưu tiên hơn `lab.mode=local` từ `systemPropertyVariables`. Test vẫn PASS vì expected mode cũng được chỉnh thành `ci`.
+`lab.mode=ci` from Maven CLI is promoted into the test's effective system properties because Surefire has `promoteUserPropertiesToSystemProperties` enabled. This property takes precedence over `lab.mode=local` from `systemPropertyVariables`. The test still passes because the expected mode is also updated to `ci`.
 
-**Chuỗi được test in:**
+**String printed by the test:**
 
 ~~~text
 TEST CONFIG OK: mode=ci|env=injected-stage|jvm=fork-start
 ~~~
 
-Nếu chỉ dùng `-Dlab.mode=ci` mà không truyền `-Dlab.expected.mode=ci`, JUnit assertion mong chờ `local` sẽ cố ý fail. Đó là minh họa về giá trị đã được override, **không phải bằng chứng Maven/Surefire cấu hình sai**.
+If you pass only `-Dlab.mode=ci` without `-Dlab.expected.mode=ci`, the JUnit assertion expecting `local` intentionally fails. That demonstrates the value was overridden, **not a Surefire misconfiguration**.
 
-### 9.7. Tắt promotion để so sánh
+### 9.7. Disabling promotion for comparison
 
-Thử đổi POM:
+Try changing the POM to:
 
 ~~~xml
 <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
 ~~~
 
-Sau đó chạy `mvn test -Dlab.mode=ci`. Vì không tự promote key này, `lab.mode` mà test nhìn thấy có thể trở lại giá trị `local` từ `systemPropertyVariables`, nếu không có nguồn override khác. Chỉ thay đổi `lab.mode` không đủ để kết luận mọi Maven properties bị tắt, vì Maven có các nguồn nội suy/plugin config khác. Hoàn nguyên `true` khi xong.
+Then run `mvn test -Dlab.mode=ci`. Because that key is no longer auto-promoted, the `lab.mode` seen by the test reverts to `local` from `systemPropertyVariables`, assuming no other override source. Changing `lab.mode` alone does not disable all Maven properties, as Maven still uses other interpolation/plugin config mechanisms. Restore `true` when finished.
 
-### 9.8. Chạy Java main độc lập để so sánh
+### 9.8. Running Java main standalone for comparison
 
-Sau khi Maven compile xong, chạy Java CLI trực tiếp. Linux/macOS:
+Once Maven compiles the project, run the Java CLI directly. Linux/macOS:
 
 ~~~bash
 LAB_STAGE=manual-stage java -Dlab.mode=manual \
@@ -684,17 +684,17 @@ java -Dlab.mode=manual -Dlab.jvm.marker=manual-jvm -cp target/classes dev.exampl
 Remove-Item Env:LAB_STAGE
 ~~~
 
-**Stdout chính xác từ Main.java:**
+**Exact stdout from Main.java:**
 
 ~~~text
 CONFIG: mode=manual|env=manual-stage|jvm=manual-jvm
 ~~~
 
-Những giá trị này đến từ Java CLI và shell, **không phải do Surefire POM áp cho process Java độc lập**. Nếu chạy main không set env/JVM properties, stdout còn phụ thuộc environment thật của máy, nên không có một chuỗi mặc định chắc chắn cho mọi máy.
+These values come from the Java CLI and shell, **not from Surefire POM config applied to an external Java process**. If you run `main` without setting env/JVM properties, stdout depends on the host machine's actual environment, so there is no universal default output string.
 
-### 9.9. Xác nhận environment inheritance
+### 9.9. Verifying environment inheritance
 
-Trong lab, POM Surefire luôn đặt `LAB_STAGE=injected-stage` cho test fork. Nếu muốn thử **kế thừa giá trị từ shell**, tạm xóa entry `<LAB_STAGE>injected-stage</LAB_STAGE>` khỏi Surefire `environmentVariables`, rồi chạy:
+In the lab, the Surefire POM always sets `LAB_STAGE=injected-stage` for the test fork. If you want to test **inheriting a value from the shell**, temporarily remove `<LAB_STAGE>injected-stage</LAB_STAGE>` from Surefire `environmentVariables`, then run:
 
 Bash:
 
@@ -711,23 +711,23 @@ mvn -B -ntp test -Dlab.expected.stage=from-shell
 Remove-Item Env:LAB_STAGE
 ~~~
 
-`lab.expected.stage` là expected value mà test dùng. Nếu fork kế thừa biến shell bình thường, test PASS; sau thí nghiệm hoàn nguyên POM. Không thực hiện thí nghiệm này bằng một biến chứa credential thực.
+`lab.expected.stage` supplies the expected value for the test. When the fork inherits the shell variable normally, the test passes; revert the POM afterward. Never perform this experiment with a variable containing real credentials.
 
-## 10. JaCoCo: đừng đánh rơi Java agent khi sửa argLine
+## 10. JaCoCo: do not drop the Java agent when editing argLine
 
-Một dự án chạy coverage thường dùng `jacoco:prepare-agent` để chuẩn bị option `-javaagent:...` trong Maven property, tên mặc định thường là `argLine` đối với project Java thông thường. Nếu Surefire khai:
+A project running coverage typically uses `jacoco:prepare-agent` to prepare `-javaagent:...` in a Maven property, usually named `argLine` for standard Java projects. If Surefire declares:
 
 ~~~xml
 <argLine>-Xmx256m</argLine>
 ~~~
 
-mà không giữ option agent, test vẫn PASS nhưng JaCoCo có thể không thu được coverage. Surefire hỗ trợ **late property evaluation**:
+without preserving the agent option, tests still pass yet JaCoCo may collect no coverage. Surefire supports **late property evaluation**:
 
 ~~~text
 @{argLine}
 ~~~
 
-Ví dụ fragment POM cho dự án **có JaCoCo**:
+Example POM fragment for projects **using JaCoCo**:
 
 ~~~xml
 <properties>
@@ -763,23 +763,23 @@ Ví dụ fragment POM cho dự án **có JaCoCo**:
 </build>
 ~~~
 
-`@{argLine}` được Surefire thay **khi goal chạy**, giúp nó nhận giá trị `argLine` đã được plugin như JaCoCo chỉnh trước đó. Trong khi `${argLine}` là interpolation thông thường của Maven, có thể được xử lý trước khi JaCoCo cập nhật property. Đây là một lý do quan trọng để phân biệt hai cú pháp.
+`@{argLine}` is evaluated by Surefire **when the goal executes**, allowing it to receive the `argLine` value updated earlier by plugins like JaCoCo. By contrast, `${argLine}` is standard Maven model interpolation, which can be resolved before JaCoCo updates the property. That is a critical distinction between the two syntaxes.
 
-Property `<argLine></argLine>` rỗng giúp tránh giá trị placeholder chưa tồn tại trong cấu hình ở một số tình huống/version. Nhưng nó **không tự bật JaCoCo**. Muốn báo cáo coverage, cần kiểm tra agent được nạp và cấu hình `jacoco:report`, `jacoco:check` theo nhu cầu. Đừng thêm agent trùng hoặc ghi đè `argLine` từ parent/config khác mà không kiểm thử.
+An empty `<argLine></argLine>` property prevents an unresolved literal placeholder in some situations/versions. However, it **does not enable JaCoCo by itself**. To generate coverage reports, verify that the agent loads and configure `jacoco:report` and `jacoco:check` as needed. Avoid duplicating agents or overwriting `argLine` from a parent/config without testing.
 
-Fragment này minh họa JaCoCo integration, **không được thêm vào lab cơ bản nếu chưa có mục tiêu coverage**.
+This fragment illustrates JaCoCo integration; **do not add it to the basic lab if coverage is not part of the goal**.
 
-## 11. Failsafe cho integration tests: tương tự nhưng plugin độc lập
+## 11. Failsafe for integration tests: similar yet an independent plugin
 
-Surefire thường chạy unit tests ở `test`. Failsafe thường được cấu hình với `failsafe:integration-test` và `failsafe:verify` ở các phase tương ứng. Failsafe có tham số cùng nhóm:
+Surefire typically runs unit tests in `test`. Failsafe is typically configured with `failsafe:integration-test` and `failsafe:verify` in their respective phases. Failsafe provides the same family of parameters:
 
 - `systemPropertyVariables`, `systemPropertiesFile`
 - `environmentVariables`, `excludedEnvironmentVariables`
 - `argLine`
-- `forkCount` và `reuseForks`
-- `promoteUserPropertiesToSystemProperties` trong các phiên bản hỗ trợ
+- `forkCount` and `reuseForks`
+- `promoteUserPropertiesToSystemProperties` in supported versions
 
-**Không mặc định** phần `<configuration>` của Surefire tự truyền sang Failsafe. Nếu integration tests có nhu cầu riêng, cấu hình plugin Failsafe:
+**Do not assume** Surefire's `<configuration>` automatically carries over to Failsafe. If integration tests have their own needs, configure the Failsafe plugin:
 
 ~~~xml
 <plugin>
@@ -807,19 +807,19 @@ Surefire thường chạy unit tests ở `test`. Failsafe thường được c�
 </plugin>
 ~~~
 
-Đây là **POM fragment bổ sung**, không nằm trong ví dụ 1-unit-test ở mục 9. Với integration test class theo pattern `*IT.java`, cấu hình lifecycle đúng và các tài nguyên test phù hợp, dùng:
+This is an **additional POM fragment**, not part of the single-unit-test example in Section 9. With an integration test class matching `*IT.java`, proper lifecycle bindings, and suitable test resources, run:
 
 ~~~bash
 mvn -B -ntp verify
 ~~~
 
-Không chỉ gọi `mvn integration-test` rồi kết luận build đã thực hiện toàn bộ verification/cleanup. `verify` là phase quan trọng để Failsafe đánh giá kết quả và tiến qua các phase cần thiết sau integration-test.
+Do not run `mvn integration-test` alone and conclude the build performed full verification and cleanup. `verify` is the essential phase where Failsafe evaluates results and completes post-integration-test steps.
 
-Với JaCoCo và Failsafe, nhớ kiểm tra fork JVM của integration tests cũng giữ được agent options. Một config JaCoCo/Surefire dùng đúng chưa chắc đã phủ hết Failsafe.
+With JaCoCo and Failsafe, verify that the integration test fork JVM also retains agent options. A working JaCoCo/Surefire setup does not automatically cover Failsafe.
 
-## 12. CI/CD: truyền biến đúng nơi và bảo vệ thông tin nhạy cảm
+## 12. CI/CD: passing variables in the right place and protecting sensitive information
 
-Một CI job có thể cấp config qua job environment, secret manager, CLI arguments hoặc POM. Ví dụ đoạn steps của GitHub Actions:
+A CI job can provide config through the job environment, secret managers, CLI arguments, or POM. Example GitHub Actions steps fragment:
 
 ~~~yaml
 steps:
@@ -834,59 +834,59 @@ steps:
     run: ./mvnw -B -ntp test -Dlab.mode=ci -Dlab.expected.mode=ci
 ~~~
 
-Đây là **steps fragment**, không phải workflow hoàn chỉnh. Nó giả định repository có Maven Wrapper. Để dùng độc lập cần `on`, `jobs`, `runs-on` và permissions phù hợp; nếu không có wrapper thì thay bằng `mvn` đã được chuẩn hóa trên runner.
+This is a **steps fragment**, not a complete workflow. It assumes the repository includes Maven Wrapper. Standalone use requires `on`, `jobs`, `runs-on`, and appropriate permissions; without a wrapper, use a standardized `mvn` binary on the runner.
 
-Một job có thể khai:
+A job may declare:
 
 ~~~yaml
 env:
   LAB_STAGE: ci-stage
 ~~~
 
-Nhưng trong **POM lab**, Surefire định nghĩa `<LAB_STAGE>injected-stage</LAB_STAGE>`, nên test fork nhìn thấy `injected-stage` dù environment của job là `ci-stage`. Muốn test nhận giá trị job, phải bỏ override key hoặc cấu hình cách truyền rõ ràng.
+Yet in the **lab POM**, Surefire defines `<LAB_STAGE>injected-stage</LAB_STAGE>`, so the test fork sees `injected-stage` even when the job environment is `ci-stage`. To pass the job's value, remove the overriding key or configure explicit forwarding.
 
-### 12.1. Secrets: không in tất cả properties/environment
+### 12.1. Secrets: do not print all properties or environment variables
 
-Truyền password theo CLI:
+Passing a password via CLI:
 
 ~~~bash
 mvn test -Dservice.password=EXAMPLE_ONLY
 ~~~
 
-có thể lộ giá trị qua shell history, process command line, Maven `-X` log, báo cáo test, cache hoặc CI artifacts. Dòng này chỉ là **minh họa rủi ro**, không được đưa secret thật theo cách tùy tiện.
+can expose the value via shell history, process command lines, Maven `-X` logs, test reports, caches, or CI artifacts. This line only **illustrates the risk**; never supply real secrets casually this way.
 
-Với test thực sự cần credential:
+For tests that genuinely need credentials:
 
-- Dùng secret manager của CI, scope quyền tối thiểu và biến được cấp chỉ cho step/job cần thiết.
-- Tránh commit secret thật vào POM, `systemPropertiesFile` hoặc source fixture.
-- Không log toàn bộ `System.getProperties()` hoặc `System.getenv()`.
-- Không chụp và phát hành unredacted Maven debug output.
-- Không in giá trị nhạy cảm trong JUnit assertion failure message.
-- Nếu credential đã lọt vào log/artifact, xử lý như một sự cố secrets theo quy trình và rotate khi cần.
+- Use the CI secret manager with least-privilege scope, exposing variables only to the step/job that needs them.
+- Avoid committing real secrets into POMs, `systemPropertiesFile`, or source fixtures.
+- Never log all of `System.getProperties()` or `System.getenv()`.
+- Never capture and publish unredacted Maven debug output.
+- Never include sensitive values in JUnit assertion failure messages.
+- If a credential leaks into logs/artifacts, treat it as a secrets incident per procedure and rotate it when needed.
 
-### 12.2. Giữ test có thể chạy lại
+### 12.2. Keeping tests reproducible
 
-Nếu cùng một test dựa vào shell environment ở laptop nhưng CI thiếu biến, build có thể chỉ fail trên CI. Thiết kế:
+If a test relies on a shell environment on a laptop while CI lacks that variable, builds may fail only in CI. Design principles:
 
-- **Một default an toàn và không nhạy cảm** cho unit tests.
-- **Fail fast có thông báo rõ** nếu giá trị bắt buộc thiếu, không tự nối tới production.
-- Đặt integration tests dùng dịch vụ thật vào Failsafe với profile và credentials riêng.
-- Ghi version Maven/JDK/plugins, active profiles, fork options và những keys không nhạy cảm cần thiết để tái lập.
+- **A safe, non-sensitive default** for unit tests.
+- **Fail fast with a clear message** when a required value is missing, never falling back to production.
+- Place integration tests using real services under Failsafe with dedicated profiles and credentials.
+- Record Maven/JDK/plugin versions, active profiles, fork options, and non-sensitive keys needed to reproduce runs.
 
-## 13. Gặp lỗi: điều tra theo đúng lớp
+## 13. Troubleshooting: investigate at the right layer
 
-### 13.1. System.getProperty trả null
+### 13.1. System.getProperty returns null
 
-Kiểm tra:
-1. Key có được khai trong `systemPropertyVariables` của plugin **thực sự chạy test** chưa?
-2. Có nhầm `<properties>` của Maven với Java system property không?
-3. Test đang chạy bằng Maven Surefire hay IDE?
-4. Tên key có viết đúng hoa/thường không?
-5. Có property khác từ CLI, file hoặc parent override không?
-6. `promoteUserPropertiesToSystemProperties` có bật với Surefire version hiện tại không?
-7. Maven có nội suy POM expression ra một String mong đợi không?
+Check:
+1. Is the key declared in `systemPropertyVariables` of the plugin **actually running the test**?
+2. Did you confuse Maven `<properties>` with a Java system property?
+3. Is the test running via Maven Surefire or the IDE?
+4. Does the key casing match exactly?
+5. Is another property from CLI, file, or parent overriding it?
+6. Is `promoteUserPropertiesToSystemProperties` enabled for your Surefire version?
+7. Did Maven interpolate the POM expression into the expected String?
 
-Dùng:
+Run:
 
 ~~~bash
 mvn -version
@@ -894,20 +894,20 @@ mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dver
 mvn -B -ntp test
 ~~~
 
-Tìm đúng `maven-surefire-plugin` và execution/config trong effective POM. **Effective POM cho thấy model**, không phải bằng chứng cuối cùng về giá trị mà forked JVM đã nhận; cần test assertion.
+Locate `maven-surefire-plugin` and its effective execution/config in the effective POM. **The effective POM shows the model**, not final proof of what the forked JVM received; confirm with test assertions.
 
-### 13.2. System.getenv trả null
+### 13.2. System.getenv returns null
 
-Kiểm tra:
+Check:
 
-- Biến được đặt **trước khi process Maven khởi động** chưa?
-- Có đúng environment của shell/CI step/container không?
-- Surefire `environmentVariables` có override hay `excludedEnvironmentVariables` loại nó không?
-- `forkCount` có bằng 0 khiến bạn hiểu sai ngữ cảnh không?
-- IDE có dùng process environment khác không?
-- Tên key/case khác nhau giữa Windows và Linux không?
+- Was the variable set **before the Maven process started**?
+- Is it in the right shell/CI step/container environment?
+- Did Surefire `environmentVariables` override it or `excludedEnvironmentVariables` strip it?
+- Is `forkCount=0` causing a misunderstanding of the process context?
+- Is the IDE using a different process environment?
+- Do key names or casing differ between Windows and Linux?
 
-Bash kiểm tra một biến mẫu không nhạy cảm:
+Bash check for a non-sensitive sample variable:
 
 ~~~bash
 printf 'LAB_STAGE=%s\n' "$LAB_STAGE"
@@ -919,56 +919,56 @@ PowerShell:
 Write-Output "LAB_STAGE=$env:LAB_STAGE"
 ~~~
 
-Không dùng lệnh `env` để in toàn bộ thông tin trong CI logs có secrets.
+Do not run `env` to dump all variables into CI logs when secrets are present.
 
-### 13.3. JVM option không hiệu lực
+### 13.3. JVM option has no effect
 
-Khả năng:
+Possibilities:
 
-- Test chạy bằng Failsafe, nhưng `argLine` chỉ cấu hình Surefire.
-- `forkCount=0` nên không có fork mới.
-- Một plugin JaCoCo hoặc parent config đã thay `argLine`.
-- JDK được fork khác JDK bạn kiểm tra.
-- Option cũ không còn hợp lệ trên Java 17.
-- Value có dấu cách/quotes gây lỗi command line.
-- Bộ nhớ container không đủ cho `-Xmx` mong muốn.
+- Tests ran via Failsafe while `argLine` only configured Surefire.
+- `forkCount=0`, so no new fork was created.
+- JaCoCo or a parent config replaced `argLine`.
+- The forked JDK differs from the JDK you checked.
+- An older option is no longer valid on Java 17.
+- Spaces or quotes in values broke the command line.
+- Container memory is insufficient for the requested `-Xmx`.
 
-Đọc log `argLine`/fork command ở mức phù hợp; với key an toàn, dùng `ManagementFactory.getRuntimeMXBean().getInputArguments()` trong test. Maven `-X` giúp debug nhưng phải lọc thông tin nhạy cảm trước khi chia sẻ.
+Inspect `argLine`/fork command logs at an appropriate level; for safe keys, check `ManagementFactory.getRuntimeMXBean().getInputArguments()` in a test. Maven `-X` aids debugging, but redact sensitive details before sharing.
 
-### 13.4. IDE chạy fail nhưng mvn test PASS
+### 13.4. IDE fails while mvn test passes
 
-IDE có thể dùng JUnit runner riêng, **không đi qua Surefire**. Run Configuration của IDE thường có ô **VM options**, **Environment variables** và **Program arguments** riêng. Vì thế POM Surefire configuration không nhất thiết được IDE tự chuyển vào test process.
+IDEs can use their own JUnit runner **without going through Surefire**. An IDE Run Configuration typically has separate fields for **VM options**, **Environment variables**, and **Program arguments**. Thus, Surefire POM config is not automatically transferred to the IDE test process.
 
-Hãy xác nhận `mvn test` PASS rồi cấu hình IDE tương đương hoặc chạy tests bằng Maven trong IDE. Không sửa production POM chỉ để chữa một IDE launch setup nếu pipeline Maven vốn đúng.
+Confirm `mvn test` passes, then mirror the configuration in the IDE or configure the IDE to delegate test execution to Maven. Do not alter the production POM solely to work around an IDE launch setup when the Maven pipeline is already right.
 
-### 13.5. Fork chết trước khi JUnit chạy
+### 13.5. Fork dies before JUnit runs
 
-Thông điệp kiểu `The forked VM terminated without properly saying goodbye` có thể xuất phát từ JVM option không hợp lệ, out-of-memory, system exit, thiếu fork permissions, agent không tương thích hoặc lỗi native process. Nó **không chứng minh** rằng `systemPropertyVariables` sai.
+Messages like `The forked VM terminated without properly saying goodbye` can stem from an invalid JVM option, out-of-memory error, `System.exit`, missing fork permissions, an incompatible agent, or a native process error. It **does not prove** `systemPropertyVariables` is wrong.
 
-Kiểm tra Java version, `argLine`, fork process exit code, report directory và debug log. Không thêm `--add-opens` hay đổi `-Xmx` ngẫu nhiên nếu chưa biết lỗi.
+Check the Java version, `argLine`, fork process exit code, report directory, and debug logs. Do not add `--add-opens` or change `-Xmx` blindly before knowing the error.
 
-### 13.6. Test flaky khi chạy nhiều class song song
+### 13.6. Tests become flaky when running multiple classes together
 
-Nếu các tests cùng sửa `System.setProperty` hoặc dùng static mutable state trong một fork, thứ tự chạy có thể làm kết quả khác nhau. `reuseForks=true` không reset JVM state sau mỗi class. Dùng cleanup/isolated processes hoặc refactor code nhận cấu hình bằng dependency injection. Không dựa vào thứ tự test mặc định.
+If tests mutate `System.setProperty` or static mutable state inside a single fork, execution order can change outcomes. `reuseForks=true` does not reset JVM state between classes. Use cleanup, isolated processes, or refactor code to accept configuration via dependency injection. Do not rely on default test order.
 
-## 14. Các tình huống thường gặp và lựa chọn đúng
+## 14. Common scenarios and the right choice
 
-| Nhu cầu | Chọn cách nào? |
+| Need | Which mechanism to choose? |
 | --- | --- |
-| Unit test cần `lab.mode` dạng chuỗi | `systemPropertyVariables` hoặc Maven `-D` khi promotion được kiểm soát |
-| Test cần `LAB_STAGE` | Shell/CI environment hoặc `environmentVariables` |
-| Test cần `-Xmx512m` | `argLine` ở Surefire/Failsafe fork |
-| Test cần `-Dfile.encoding=UTF-8` từ lúc JVM start | `argLine` và xác minh trên JDK thực tế |
-| Test cần nhiều properties từ file | `systemPropertiesFile` |
-| Muốn tránh fork đọc một env key | `excludedEnvironmentVariables` |
-| Muốn JaCoCo agent tồn tại khi đã có custom argLine | `@{argLine}`, đúng `prepare-agent` và kiểm tra output |
-| Muốn đổi heap Maven process | `MAVEN_OPTS`, không đồng nghĩa heap test fork |
-| Test chạy trực tiếp từ IDE | IDE Run Configuration hoặc Maven test runner |
-| Integration tests cần một environment khác | Failsafe config và `mvn verify` |
+| Unit test needs string `lab.mode` | `systemPropertyVariables` or Maven `-D` with controlled promotion |
+| Test needs `LAB_STAGE` | Shell/CI environment or `environmentVariables` |
+| Test needs `-Xmx512m` | `argLine` on Surefire/Failsafe fork |
+| Test needs `-Dfile.encoding=UTF-8` from JVM start | `argLine`, verified on the actual JDK |
+| Test needs many properties from a file | `systemPropertiesFile` |
+| Prevent fork from reading an env key | `excludedEnvironmentVariables` |
+| Keep JaCoCo agent when using custom argLine | `@{argLine}`, proper `prepare-agent`, verify output |
+| Change Maven process heap | `MAVEN_OPTS` (does not change test fork heap) |
+| Running tests directly from IDE | IDE Run Configuration or Maven test runner |
+| Integration tests need a distinct environment | Failsafe config and `mvn verify` |
 
-### 14.1. Value có dấu cách
+### 14.1. Values with spaces
 
-Shell quoting khác nhau. Các ví dụ truyền một argument duy nhất:
+Shell quoting differs. Examples passing a single argument:
 
 Bash:
 
@@ -982,11 +982,11 @@ PowerShell:
 mvn -B -ntp test '-Dlab.label=hello world'
 ~~~
 
-Với value chứa ký tự `$`, nháy kép, dấu `!`, xuống dòng hoặc path Windows, kiểm tra shell-specific escaping. Giá trị phức tạp nên truyền qua file/properties/CI mechanism thay vì nhồi vào một `-D` dài.
+For values containing `$`, double quotes, `!`, newlines, or Windows paths, verify shell-specific escaping. Complex values should be passed via files/properties/CI mechanisms rather than crammed into a long `-D` flag.
 
-### 14.2. JUnit Platform configuration khác system properties
+### 14.2. JUnit Platform configuration differs from system properties
 
-JUnit 5 có các configuration parameters riêng, ví dụ cấu hình test parallelism. Surefire còn hỗ trợ:
+JUnit 5 has its own configuration parameters, e.g., for test parallelism. Surefire also supports:
 
 ~~~xml
 <configuration>
@@ -998,108 +998,108 @@ JUnit 5 có các configuration parameters riêng, ví dụ cấu hình test para
 </configuration>
 ~~~
 
-Đây là cấu hình **JUnit provider**, không phải bất kỳ `<properties>` nào trong Surefire cũng tự trở thành `System.getProperty`. Chọn cơ chế theo tài liệu JUnit Platform và Surefire phiên bản đang dùng.
+This configures the **JUnit provider**; not every `<properties>` element inside Surefire automatically becomes a `System.getProperty` value. Pick the mechanism documented for your JUnit Platform and Surefire versions.
 
-## 15. Quy trình debug 8 bước
+## 15. Eight-step debugging workflow
 
-1. Xác định test thật chạy bằng **Surefire**, **Failsafe** hay **IDE**.
-2. Xác nhận Maven/JDK/plugin versions bằng `mvn -version` và log goal.
-3. Xem effective POM của **đúng module**, gồm `systemPropertyVariables`, `environmentVariables`, `argLine`, `forkCount` và parent/pluginManagement.
-4. Kiểm tra active profiles và Maven CLI `-D` được truyền đúng shell quoting.
-5. Phân loại key: Java system property, OS environment variable hay startup option.
-6. Tạo assertion đơn giản trong **forked test** dùng `System.getProperty`, `System.getenv` hoặc `ManagementFactory`.
-7. Xem `target/surefire-reports` và fork log, chỉ bật `-X` khi thật sự cần và đảm bảo không leak secrets.
-8. Sửa một nguồn cấu hình rồi chạy `mvn clean test` hoặc `mvn clean verify`, so output trước/sau.
+1. Identify whether tests actually run via **Surefire**, **Failsafe**, or the **IDE**.
+2. Confirm Maven/JDK/plugin versions using `mvn -version` and goal logs.
+3. Inspect the effective POM of the **right module**, checking `systemPropertyVariables`, `environmentVariables`, `argLine`, `forkCount`, and parent/`pluginManagement`.
+4. Verify active profiles and Maven CLI `-D` flags with proper shell quoting.
+5. Classify the key: Java system property, OS environment variable, or JVM startup option.
+6. Write a simple assertion inside a **forked test** checking `System.getProperty`, `System.getenv`, or `ManagementFactory`.
+7. Inspect `target/surefire-reports` and fork logs; enable `-X` only when needed and ensure no secrets leak.
+8. Change one configuration source at a time, run `mvn clean test` or `mvn clean verify`, and compare before/after output.
 
-Không tự đặt `CONTENT_QA=FAIL` hoặc kết luận plugin hỏng chỉ vì test bị thiếu environment trong IDE; cần xác định đúng kênh cấu hình.
+Do not declare `CONTENT_QA=FAIL` or assume a plugin is broken merely because a test lacked an environment variable in the IDE; identify the actual configuration channel first.
 
-## 16. Bài tập kèm đáp án
+## 16. Exercises with answers
 
-**Bài 1:** `System.getenv("LAB_STAGE")` trả null nhưng `System.getProperty("LAB_STAGE")` là `integration`. Vì sao?
+**Exercise 1:** `System.getenv("LAB_STAGE")` returns `null` while `System.getProperty("LAB_STAGE")` returns `"integration"`. Why?
 
-**Đáp án:** Bạn đã đặt Java system property, không đặt OS environment variable. Hai namespaces tách biệt.
+**Answer:** You set a Java system property, not an OS environment variable. The two namespaces are separate.
 
-**Bài 2:** Surefire 3.5.4 có `<systemPropertyVariables><lab.mode>local</lab.mode>` và gọi `mvn test -Dlab.mode=ci`. Với promotion bật, test thấy gì?
+**Exercise 2:** Surefire 3.5.4 has `<systemPropertyVariables><lab.mode>local</lab.mode>` and is invoked with `mvn test -Dlab.mode=ci`. With promotion enabled, what does the test see?
 
-**Đáp án:** `ci`, vì Maven session user property được promoted và ưu tiên hơn value trong `systemPropertyVariables`.
+**Answer:** `ci`, because the Maven session user property is promoted and takes precedence over the value in `systemPropertyVariables`.
 
-**Bài 3:** CI đặt `LAB_STAGE=ci-stage` nhưng test thấy `injected-stage`. POM có `<environmentVariables><LAB_STAGE>injected-stage</LAB_STAGE>`. Có mâu thuẫn không?
+**Exercise 3:** CI sets `LAB_STAGE=ci-stage`, yet the test sees `injected-stage`. The POM contains `<environmentVariables><LAB_STAGE>injected-stage</LAB_STAGE>`. Is this a bug?
 
-**Đáp án:** Không. Surefire ghi đè key tương ứng trong fork environment.
+**Answer:** No. Surefire overrides that key inside the forked environment.
 
-**Bài 4:** Chỉ dùng `MAVEN_OPTS=-Xmx1g` thì test JVM chắc chắn có heap 1 GiB không?
+**Exercise 4:** Setting `MAVEN_OPTS=-Xmx1g` alone guarantees the test JVM has a 1 GiB heap?
 
-**Đáp án:** Không. MAVEN_OPTS thường áp cho Maven JVM; test fork cần `argLine` riêng.
+**Answer:** No. `MAVEN_OPTS` applies to the Maven JVM; the test fork needs its own `argLine`.
 
-**Bài 5:** `forkCount=0` nhưng `argLine=-Xmx512m`. Cờ này có tạo một JVM test mới với heap 512 MiB không?
+**Exercise 5:** `forkCount=0` with `argLine=-Xmx512m`. Does this flag launch a new test JVM with a 512 MiB heap?
 
-**Đáp án:** Không có fork JVM mới theo chế độ đó, nên `argLine` không thay startup của JVM Maven đã chạy.
+**Answer:** No new forked JVM is created in that mode, so `argLine` cannot change startup flags of the already-running Maven JVM.
 
-**Bài 6:** Một key nằm ở `systemPropertiesFile`, `systemPropertyVariables` và CLI `-D`. Trong Surefire 3.5.4 mặc định, nguồn nào ưu tiên?
+**Exercise 6:** A key appears in `systemPropertiesFile`, `systemPropertyVariables`, and CLI `-D`. In default Surefire 3.5.4, which source takes precedence?
 
-**Đáp án:** CLI user property khi promotion bật; kế đó `systemPropertyVariables`; kế tiếp file, theo tài liệu về effective properties.
+**Answer:** CLI user property when promotion is enabled; then `systemPropertyVariables`; then the file, per effective system properties documentation.
 
-**Bài 7:** `System.setProperty("X", "a")` có sửa `System.getenv("X")` không?
+**Exercise 7:** Does `System.setProperty("X", "a")` modify `System.getenv("X")`?
 
-**Đáp án:** Không. Thao tác thứ nhất chỉ sửa Java system property của process.
+**Answer:** No. The first call only updates the process's Java system properties.
 
-**Bài 8:** Cần thiết lập `file.encoding` khi JVM startup. Đặt trong `systemPropertyVariables` hay `argLine`?
+**Exercise 8:** You need `file.encoding` set at JVM startup. Place it in `systemPropertyVariables` or `argLine`?
 
-**Đáp án:** `argLine` của fork JVM và kiểm chứng trên Java version thực tế, vì JVM có thể cache property sớm.
+**Answer:** `argLine` of the forked JVM, verified on the target Java version, because the JVM may cache certain properties early at startup.
 
-**Bài 9:** Thêm JaCoCo rồi tests PASS nhưng không có coverage. Nên kiểm tra gì?
+**Exercise 9:** You added JaCoCo and tests pass, yet coverage is missing. What should you check?
 
-**Đáp án:** Agent argument đã được `jacoco:prepare-agent` tạo có được chuyển vào Surefire `argLine` không; có thể cần `@{argLine}` late replacement.
+**Answer:** Check whether the agent argument generated by `jacoco:prepare-agent` made it into Surefire `argLine`; you may need `@{argLine}` late replacement.
 
-**Bài 10:** Chỉ khai `systemPropertyVariables` trong Surefire thì Failsafe `PaymentIT` tự nhận các key không?
+**Exercise 10:** If you only declare `systemPropertyVariables` on Surefire, does Failsafe `PaymentIT` automatically receive those keys?
 
-**Đáp án:** Không đảm bảo. Failsafe là plugin độc lập, cần cấu hình tương ứng hoặc cơ chế chia sẻ rõ ràng.
+**Answer:** Not guaranteed. Failsafe is an independent plugin requiring its own configuration or explicit property sharing.
 
-**Bài 11:** Maven test PASS nhưng IntelliJ Run Test fail vì thiếu env. Nguyên nhân khả dĩ?
+**Exercise 11:** `mvn test` passes while IntelliJ Run Test fails due to a missing env var. Likely cause?
 
-**Đáp án:** IDE runner không tự áp Surefire POM config; cấu hình IDE environment/VM options hoặc chạy tests qua Maven.
+**Answer:** The IDE runner does not automatically apply Surefire POM config; configure IDE environment/VM options or delegate tests to Maven.
 
-**Bài 12:** Nếu test A sửa global system property mà không khôi phục, test B trong fork được tái sử dụng có thể bị ảnh hưởng không?
+**Exercise 12:** If test A modifies a global system property without restoring it, can test B in a reused fork be affected?
 
-**Đáp án:** Có. Tránh state leak hoặc restore sau test.
+**Answer:** Yes. Avoid state leaks or restore values after the test.
 
-**Bài 13:** Có nên log toàn bộ `System.getProperties()` và `System.getenv()` vào CI để điều tra?
+**Exercise 13:** Should you log all of `System.getProperties()` and `System.getenv()` in CI for troubleshooting?
 
-**Đáp án:** Không. Có thể lộ secrets hoặc metadata. Chỉ kiểm tra keys không nhạy cảm, có lọc/redact.
+**Answer:** No. Doing so can expose secrets or metadata. Inspect only non-sensitive keys with redaction.
 
-**Bài 14:** Tại sao `mvn test -Dlab.mode=ci` làm một assertion cố định kỳ vọng `local` fail lại có thể là dấu hiệu plugin đang hoạt động đúng?
+**Exercise 14:** Why can `mvn test -Dlab.mode=ci` causing a hardcoded assertion expecting `local` to fail actually show the plugin working properly?
 
-**Đáp án:** Vì CLI user property đã override `lab.mode` thành `ci`. Cần đồng bộ expected value với chế độ test đã chọn hoặc vô hiệu override theo mục đích.
+**Answer:** Because the CLI user property overrode `lab.mode` to `ci`. Align the expected value with the chosen test mode or disable overrides as intended.
 
-## 17. Checklist trước khi sử dụng trong CI
+## 17. Pre-CI checklist
 
-- [ ] Xác định mỗi key là system property, environment variable hay JVM startup flag.
-- [ ] Pin Surefire/Failsafe versions và kiểm tra tương thích Maven/JDK.
-- [ ] Dùng `systemPropertyVariables` cho Java system properties mới; không ưu tiên `systemProperties` deprecated.
-- [ ] Nếu dùng `systemPropertiesFile`, có file tồn tại và biết thứ tự ưu tiên.
-- [ ] Kiểm tra `promoteUserPropertiesToSystemProperties` khi muốn CLI `-D` override.
-- [ ] Biến môi trường được đặt ở đúng shell/job trước khi Maven chạy.
-- [ ] `environmentVariables` không vô tình override environment của CI.
-- [ ] `excludedEnvironmentVariables` không loại biến cần thiết.
-- [ ] `argLine` áp cho đúng JVM fork; `forkCount` phù hợp.
-- [ ] Không nhầm `MAVEN_OPTS` với `argLine`.
-- [ ] Nếu có JaCoCo, giữ agent argument trong Surefire/Failsafe.
-- [ ] Không đưa secrets thật vào POM, CLI command line, report hoặc logs.
-- [ ] Unit tests không làm rò state qua `System.setProperty` thiếu cleanup.
-- [ ] Chạy `mvn clean test` hoặc `mvn clean verify` và xem test reports.
-- [ ] Với CI khác local, so Maven Wrapper, profiles, plugin versions và shell quoting.
-- [ ] Với Failsafe, chạy `verify` sau integration-test theo lifecycle.
-- [ ] Có assertion kiểm chứng các kênh cấu hình tại JVM thực tế chạy test.
+- [ ] Classify each key as a system property, environment variable, or JVM startup flag.
+- [ ] Pin Surefire/Failsafe versions and verify Maven/JDK compatibility.
+- [ ] Use `systemPropertyVariables` for new Java system properties; avoid deprecated `systemProperties`.
+- [ ] If using `systemPropertiesFile`, ensure the file exists and understand precedence.
+- [ ] Check `promoteUserPropertiesToSystemProperties` when relying on CLI `-D` overrides.
+- [ ] Ensure environment variables are set in the right shell/job before Maven starts.
+- [ ] Ensure `environmentVariables` does not unintentionally override CI environment values.
+- [ ] Ensure `excludedEnvironmentVariables` does not drop essential variables.
+- [ ] Ensure `argLine` targets the right JVM fork and `forkCount` is appropriate.
+- [ ] Do not confuse `MAVEN_OPTS` with `argLine`.
+- [ ] When using JaCoCo, preserve the agent argument in Surefire/Failsafe.
+- [ ] Never place real secrets into POMs, CLI commands, reports, or logs.
+- [ ] Unit tests do not leak state via uncleaned `System.setProperty` calls.
+- [ ] Run `mvn clean test` or `mvn clean verify` and inspect test reports.
+- [ ] When CI differs from local, compare Maven Wrapper, profiles, plugin versions, and shell quoting.
+- [ ] With Failsafe, run `verify` after `integration-test` per lifecycle.
+- [ ] Include assertions verifying configuration channels inside the actual JVM running the test.
 
-## 18. Tài liệu chính thức và tham khảo kỹ thuật
+## 18. Official documentation and technical references
 
-1. [Maven Surefire Plugin 3.5.4 — surefire:test](https://maven.apache.org/surefire-archives/surefire-3.5.4/maven-surefire-plugin/test-mojo.html): định nghĩa tham số, effective system property precedence, fork và environment.
-2. [Maven Surefire — Using System Properties](https://maven.apache.org/components/surefire-archives/surefire-3.5.4/maven-surefire-plugin/examples/system-properties.html): `systemPropertyVariables`, `systemPropertiesFile` và deprecated `systemProperties`.
-3. [Maven Surefire — Fork Options and Parallel Test Execution](https://maven.apache.org/surefire/maven-surefire-plugin/examples/fork-options-and-parallel-execution.html): `argLine`, `forkCount`, `reuseForks`, forkNumber.
+1. [Maven Surefire Plugin 3.5.4 — surefire:test](https://maven.apache.org/surefire-archives/surefire-3.5.4/maven-surefire-plugin/test-mojo.html): parameter definitions, effective system property precedence, forking, and environment.
+2. [Maven Surefire — Using System Properties](https://maven.apache.org/components/surefire-archives/surefire-3.5.4/maven-surefire-plugin/examples/system-properties.html): `systemPropertyVariables`, `systemPropertiesFile`, and deprecated `systemProperties`.
+3. [Maven Surefire — Fork Options and Parallel Test Execution](https://maven.apache.org/surefire/maven-surefire-plugin/examples/fork-options-and-parallel-execution.html): `argLine`, `forkCount`, `reuseForks`, `forkNumber`.
 4. [Maven Surefire — FAQ](https://maven.apache.org/surefire/maven-surefire-plugin/faq.html): `@{argLine}`, forked JVM troubleshooting.
-5. [Maven Failsafe Plugin — failsafe:integration-test](https://maven.apache.org/surefire/maven-failsafe-plugin/integration-test-mojo.html): các tham số tương tự của integration testing.
+5. [Maven Failsafe Plugin — failsafe:integration-test](https://maven.apache.org/surefire/maven-failsafe-plugin/integration-test-mojo.html): corresponding parameters for integration testing.
 6. [Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `test`, `integration-test`, `verify`.
-7. [Maven POM Reference](https://maven.apache.org/pom.html): `properties`, `build/plugins` và `pluginManagement`.
-8. [Maven Help Plugin — help:effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): xem cấu hình sau inheritance/profile.
-9. [JaCoCo Maven Plugin — prepare-agent](https://www.jacoco.org/jacoco/trunk/doc/prepare-agent-mojo.html): agent configuration và late replacement.
-10. [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): JUnit Jupiter assertions và test lifecycle.
+7. [Maven POM Reference](https://maven.apache.org/pom.html): `properties`, `build/plugins`, and `pluginManagement`.
+8. [Maven Help Plugin — help:effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): inspecting configuration after inheritance/profiles.
+9. [JaCoCo Maven Plugin — prepare-agent](https://www.jacoco.org/jacoco/trunk/doc/prepare-agent-mojo.html): agent configuration and late replacement.
+10. [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): JUnit Jupiter assertions and test lifecycle.

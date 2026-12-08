@@ -1,14 +1,14 @@
-# Phụ thuộc tùy chọn và ảnh hưởng đến dự án sử dụng thư viện
+# Optional Dependencies and Their Impact on Consuming Projects
 
-Một thư viện Java có thể cung cấp chức năng chính mà không cần mọi thư viện phụ trợ. Ví dụ, một thư viện xử lý dữ liệu có thể tích hợp thêm Jackson để đọc JSON, SLF4J để ghi log, hoặc một driver để kết nối tới một hệ thống cụ thể. Không phải ứng dụng nào sử dụng thư viện đó cũng cần tất cả các tích hợp này.
+A Java library can provide its core functionality without needing every auxiliary library. For example, a data-processing library might add optional integrations with Jackson for reading JSON, SLF4J for logging, or a driver for connecting to a specific system. Not every application using that library needs all of those integrations.
 
-Nếu mọi dependency đều được truyền tự động tới mọi dự án sử dụng thư viện, dependency graph của ứng dụng có thể lớn hơn cần thiết. Ứng dụng có thể phải tải những thư viện không dùng, gặp xung đột version, hoặc vô tình kéo thêm thành phần có giấy phép và yêu cầu bảo mật riêng.
+If every dependency were automatically propagated to every project using the library, the application's dependency graph could grow larger than necessary. Applications might have to download unused libraries, run into version conflicts, or inadvertently pull in components with distinct license and security requirements.
 
-**Phụ thuộc tùy chọn (optional dependency)** là cách biểu diễn một dependency chỉ cần cho một phần chức năng hoặc chỉ nên được đưa vào khi consumer chủ động chọn. Cách khai báo và hành vi cụ thể khác nhau giữa Maven và Gradle. Cần hiểu dependency nào có mặt trong project đang phát triển, dependency nào được truyền sang consumer, và dependency nào cần có khi ứng dụng thực sự chạy.
+An **optional dependency** is a way to express a dependency needed only for part of the functionality or meant to be included only when the consumer actively chooses it. Exact declaration syntax and behavior differ between Maven and Gradle. You need to understand which dependencies are present in the project being developed, which are propagated to consumers, and which must be present when the application actually runs.
 
-## 1. Dependency của thư viện ảnh hưởng đến consumer như thế nào?
+## 1. How Do a Library's Dependencies Affect Consumers?
 
-Giả sử có ba module:
+Suppose there are three modules:
 
 ```text
 application
@@ -23,39 +23,39 @@ reporting-library
     +----> logging-api
 ```
 
-`application` sử dụng `reporting-library`. Thư viện này có chức năng xuất báo cáo cơ bản, đồng thời hỗ trợ JSON và lưu báo cáo lên cloud. Ứng dụng chỉ xuất báo cáo văn bản có thể không cần cloud SDK. Nếu mọi dependency của `reporting-library` đều được truyền xuống consumer một cách tự động, ứng dụng có thể nhận thêm các thư viện không sử dụng.
+`application` uses `reporting-library`. This library provides basic report-exporting features while also supporting JSON and uploading reports to the cloud. An application that only exports plain-text reports may not need the cloud SDK. If all dependencies of `reporting-library` were automatically propagated down to consumers, the application could receive unused libraries.
 
-Dependency có thể ảnh hưởng đến consumer ở nhiều khía cạnh:
+Dependencies can affect consumers in several dimensions:
 
-- **Compile classpath:** compiler của consumer có nhìn thấy kiểu dữ liệu từ dependency hay không.
-- **Runtime classpath:** dependency có được đưa vào môi trường chạy của ứng dụng hay không.
-- **Dependency graph:** dependency bắc cầu có tiếp tục kéo các dependency khác vào hay không.
-- **Version resolution:** nhiều module có thể yêu cầu các version khác nhau của cùng một thư viện.
-- **Kích thước và thời gian phân giải:** nhiều artifact hơn có thể làm tăng dữ liệu tải, cache và thời gian build.
-- **Bảo mật và giấy phép:** dependency bổ sung tạo thêm thành phần cần theo dõi lỗ hổng, bản vá và điều kiện sử dụng.
-- **Tính tương thích:** API công khai của thư viện có thể vô tình làm consumer phụ thuộc vào kiểu của một thư viện phụ trợ.
+- **Compile classpath:** whether the consumer's compiler sees data types from the dependency.
+- **Runtime classpath:** whether the dependency is placed into the application's execution environment.
+- **Dependency graph:** whether transitive dependencies continue pulling other dependencies in.
+- **Version resolution:** multiple modules may request different versions of the same library.
+- **Size and resolution time:** more artifacts can increase download volume, caches, and build time.
+- **Security and licensing:** extra dependencies introduce more components to track for vulnerabilities, patches, and usage terms.
+- **Compatibility:** a library's public API may inadvertently make consumers depend on types from an auxiliary library.
 
-Vì vậy, khi thiết kế dependency cho một thư viện dùng chung, cần phân biệt dependency bắt buộc với dependency chỉ phục vụ một tính năng bổ sung.
+Therefore, when designing dependencies for a shared library, distinguish required dependencies from dependencies serving only an add-on feature.
 
-## 2. Dependency tùy chọn không có nghĩa là dependency không được sử dụng
+## 2. Optional Dependency Does Not Mean Unused Dependency
 
-Một hiểu nhầm thường gặp là cho rằng dependency có cờ optional thì project hiện tại không cần thư viện đó. Trong Maven, điều này không đúng.
+A common misconception is thinking that a dependency with an optional flag means the current project does not need that library. In Maven, this is not true.
 
-Khi một dependency được đánh dấu optional trong POM của thư viện:
+When a dependency is marked optional in a library's POM:
 
-1. Chính thư viện vẫn có thể sử dụng dependency đó trong quá trình compile hoặc runtime theo scope đã khai báo.
-2. Maven không tự động truyền dependency optional đó sang dependency graph của project sử dụng thư viện.
-3. Nếu consumer muốn dùng tính năng phụ thuộc vào thư viện optional, consumer phải khai báo dependency tương ứng một cách tường minh.
+1. The library itself can still use that dependency during compile or runtime according to the declared scope.
+2. Maven does not automatically propagate that optional dependency into the dependency graph of projects using the library.
+3. If a consumer wants to use the feature depending on the optional library, the consumer must declare the corresponding dependency explicitly.
 
-Optional chủ yếu điều khiển **tính bắc cầu (transitivity)**. Nó không tự biến dependency thành lazy loading, không tự kiểm tra tính năng có được gọi hay không, và cũng không bảo đảm ứng dụng có thể chạy khi thiếu class mà code đang cần.
+Optional primarily controls **transitivity**. It does not automatically turn the dependency into lazy loading, does not check whether the feature is invoked, and does not guarantee the application can run when a class needed by the code is missing.
 
-Trong Gradle, không có một thuộc tính `optional = true` chung tương đương trực tiếp cho mọi dependency. Gradle sử dụng các configuration như `api`, `implementation`, `compileOnly`, `runtimeOnly` và mô hình variant/feature để thể hiện dependency được cung cấp ở classpath nào và consumer chọn tính năng nào.
+In Gradle, there is no universal `optional = true` attribute directly equivalent across all dependencies. Gradle uses configurations such as `api`, `implementation`, `compileOnly`, `runtimeOnly` and the variant/feature model to express which classpath provides a dependency and which features consumers select.
 
-## 3. Maven: khai báo dependency optional
+## 3. Maven: Declaring Optional Dependencies
 
-Trong Maven, dependency có thể được đánh dấu bằng phần tử `<optional>true</optional>`.
+In Maven, a dependency can be marked using the `<optional>true</optional>` element.
 
-Ví dụ, `reporting-library` có chức năng JSON tùy chọn:
+For example, `reporting-library` has an optional JSON feature:
 
 ```xml
 <dependencies>
@@ -68,9 +68,9 @@ Ví dụ, `reporting-library` có chức năng JSON tùy chọn:
 </dependencies>
 ```
 
-Dependency này vẫn thuộc dependency của `reporting-library`. Mã nguồn của thư viện có thể import Jackson và biên dịch phần tích hợp JSON. Tuy nhiên, một project khác chỉ khai báo `reporting-library` sẽ không tự động nhận `jackson-databind` qua quan hệ bắc cầu.
+This dependency still belongs to `reporting-library`'s dependencies. The library's source code can import Jackson and compile the JSON integration. However, another project declaring only `reporting-library` will not automatically receive `jackson-databind` through a transitive relationship.
 
-Ví dụ consumer:
+Consumer example:
 
 ```xml
 <dependencies>
@@ -82,9 +82,9 @@ Ví dụ consumer:
 </dependencies>
 ```
 
-Consumer trên nhận `reporting-library` cùng các dependency bắc cầu thông thường của nó, nhưng không tự nhận dependency Jackson được đánh dấu optional trong POM của thư viện.
+The consumer above receives `reporting-library` along with its regular transitive dependencies, but does not automatically receive the Jackson dependency marked optional in the library's POM.
 
-Nếu ứng dụng cần dùng chức năng JSON, hãy khai báo Jackson trực tiếp:
+If the application needs to use the JSON feature, declare Jackson directly:
 
 ```xml
 <dependencies>
@@ -102,22 +102,22 @@ Nếu ứng dụng cần dùng chức năng JSON, hãy khai báo Jackson trực 
 </dependencies>
 ```
 
-Khi đó, ứng dụng chủ động chọn dependency mà tính năng JSON cần.
+In doing so, the application actively opts into the dependency needed by the JSON feature.
 
-### 3.1. Optional ảnh hưởng đến consumer, không xóa dependency khỏi project gốc
+### 3.1. Optional Affects Consumers, Not Removing the Dependency from the Original Project
 
-Hãy phân biệt hai dependency graph:
+Distinguish two dependency graphs:
 
 ```text
-Dependency graph của reporting-library
+Dependency graph of reporting-library
 
 reporting-library
     |
-    +----> jackson-databind (optional trong POM)
+    +----> jackson-databind (optional in POM)
 ```
 
 ```text
-Dependency graph của application chỉ khai báo reporting-library
+Dependency graph of application declaring only reporting-library
 
 application
     |
@@ -125,7 +125,7 @@ application
 reporting-library
 ```
 
-Khi consumer khai báo Jackson trực tiếp:
+When the consumer declares Jackson directly:
 
 ```text
 application
@@ -135,29 +135,29 @@ application
     +----> jackson-databind
 ```
 
-Đây là lý do thư viện vẫn có thể compile phần tích hợp optional trong khi ứng dụng consumer không bắt buộc phải tải thư viện phụ trợ đó.
+This is why the library can still compile the optional integration while consuming applications are not forced to download that auxiliary library.
 
-### 3.2. Optional độc lập với scope
+### 3.2. Optional Is Independent of Scope
 
-Trong Maven, scope xác định dependency được sử dụng ở những classpath nào và có được truyền bắc cầu hay không. Optional là một thuộc tính bổ sung điều khiển việc dependency có được truyền xuống consumer hay không.
+In Maven, scope determines which classpaths a dependency is used on and whether it propagates transitively. Optional is an additional attribute controlling whether the dependency propagates down to consumers.
 
-Một số scope phổ biến:
+Several common scopes:
 
-| Scope | Compile classpath của project hiện tại | Runtime classpath của project hiện tại | Truyền bắc cầu tới consumer |
+| Scope | Current project's compile classpath | Current project's runtime classpath | Propagated transitively to consumers |
 |---|---|---|---|
-| `compile` | Có | Có | Có, nếu không optional |
-| `provided` | Có | Không theo runtime thông thường | Không truyền như dependency runtime thông thường |
-| `runtime` | Không cần cho compile source chính | Có | Có ở runtime, nếu không optional |
-| `test` | Có trong test compile | Có trong test runtime | Không |
-| `system` | Có theo đường dẫn hệ thống khai báo | Có theo cấu hình tương ứng | Không; scope này thường nên tránh |
+| `compile` | Yes | Yes | Yes, if not optional |
+| `provided` | Yes | Not in regular runtime | Not propagated as a regular runtime dependency |
+| `runtime` | Not needed for main source compile | Yes | Yes at runtime, if not optional |
+| `test` | On test compile | On test runtime | No |
+| `system` | Per declared system path | Per corresponding configuration | No; this scope should generally be avoided |
 
-Khi đánh dấu một dependency `compile` là optional, dependency vẫn có thể tham gia compile/runtime của chính project khai báo nó, nhưng bị loại khỏi dependency graph bắc cầu của consumer. Nếu scope vốn đã không truyền bắc cầu, optional không làm nó trở nên truyền bắc cầu.
+When marking a `compile` dependency as optional, the dependency can still participate in compile/runtime of the declaring project itself, yet is excluded from the consumer's transitive dependency graph. If a scope already does not propagate transitively, optional does not make it transitive.
 
-Không nên dùng `optional` để thay thế `provided`, `runtime` hoặc `test`. Hãy chọn scope theo thời điểm dependency cần thiết, rồi dùng optional nếu muốn giới hạn việc truyền dependency sang project tiêu thụ.
+Do not use `optional` to replace `provided`, `runtime`, or `test`. Choose scope based on when the dependency is needed, then use optional if you want to restrict propagation to consuming projects.
 
-## 4. Ảnh hưởng tới API công khai của thư viện
+## 4. Impact on a Library's Public API
 
-Một dependency optional có thể xuất hiện trong API công khai. Ví dụ:
+An optional dependency can appear in a public API. Example:
 
 ```java
 package com.example.reporting;
@@ -166,17 +166,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 public class JsonReportReader {
     public JsonNode read(String json) {
-        // Parse JSON bằng Jackson.
+        // Parse JSON with Jackson.
         return null;
     }
 }
 ```
 
-Nếu `jackson-databind` được đánh dấu optional trong POM của thư viện, consumer không tự nhận Jackson. Khi consumer muốn gọi `read(...)` hoặc compile code làm việc với `JsonNode`, nó cần khai báo Jackson trực tiếp để compiler tìm được kiểu `JsonNode`.
+If `jackson-databind` is marked optional in the library's POM, consumers do not automatically receive Jackson. When a consumer wants to call `read(...)` or compile code working with `JsonNode`, it must declare Jackson directly so the compiler can resolve the `JsonNode` type.
 
-Điều này tạo ra một hợp đồng quan trọng: **nếu kiểu của dependency optional xuất hiện trong chữ ký API công khai, consumer sử dụng API đó phải cung cấp dependency tương ứng**.
+This creates an important contract: **if types from an optional dependency appear in public API signatures, consumers using that API must supply the corresponding dependency**.
 
-Một thiết kế khác là giữ kiểu của thư viện optional bên trong implementation và không để nó xuất hiện trong public API:
+Another design is keeping the optional library's types inside the implementation and not letting them appear in the public API:
 
 ```java
 package com.example.reporting;
@@ -186,35 +186,35 @@ public interface ReportExporter {
 }
 ```
 
-Phần implementation có thể dùng một thư viện JSON hoặc cloud SDK, nhưng public API không bắt consumer phải compile với các kiểu đó. Tuy vậy, nếu implementation thực sự cần thư viện ở runtime khi tính năng được gọi, thư viện phải có mặt trên runtime classpath lúc đó. Việc dependency không truyền bắc cầu không tự giải quyết vấn đề runtime.
+The implementation can use a JSON library or cloud SDK, while the public API does not force consumers to compile against those types. Nevertheless, if the implementation actually needs the library at runtime when the feature is invoked, the library must be present on the runtime classpath at that point. Not propagating the dependency transitively does not solve runtime requirements by itself.
 
-Với thư viện có API công khai, nên cân nhắc:
+For libraries with public APIs, consider:
 
-- Dùng kiểu của chính thư viện cho public API khi có thể.
-- Giữ adapter và tích hợp tùy chọn trong package/module riêng.
-- Không để kiểu của dependency tùy chọn rò rỉ vào API chính nếu consumer không cần biết về nó.
-- Tài liệu hóa dependency bổ sung mà consumer phải khai báo khi bật tính năng.
+- Using the library's own types for the public API whenever possible.
+- Keeping adapters and optional integrations in separate packages/modules.
+- Avoiding leaking types of optional dependencies into the main API if consumers do not need to know about them.
+- Documenting additional dependencies consumers must declare when enabling a feature.
 
-## 5. Gradle: hiểu các configuration trước khi gọi một dependency là tùy chọn
+## 5. Gradle: Understand Configurations Before Calling a Dependency Optional
 
-Gradle phân loại dependency thông qua configurations. Java plugin cung cấp các configuration như `implementation`, `compileOnly`, `runtimeOnly`, `testImplementation` và các configuration liên quan. Java Library plugin bổ sung `api`, `compileOnlyApi` để biểu diễn rõ dependency của public API.
+Gradle classifies dependencies through configurations. The Java plugin provides configurations such as `implementation`, `compileOnly`, `runtimeOnly`, `testImplementation`, and related configurations. The Java Library plugin adds `api` and `compileOnlyApi` to explicitly express public API dependencies.
 
-Các configuration không phải những biến thể khác nhau của một cờ optional. Mỗi configuration xác định dependency tham gia vào classpath nào và được công bố ra sao.
+Configurations are not different variants of an optional flag. Each configuration defines which classpath a dependency participates in and how it is published.
 
-| Configuration | Compile classpath của project hiện tại | Runtime classpath của project hiện tại | Khả năng xuất hiện ở consumer |
+| Configuration | Current project's compile classpath | Current project's runtime classpath | Presence in consumer |
 |---|---|---|---|
-| `api` (Java Library plugin) | Có | Có | Có trên compile và runtime classpath phù hợp của consumer |
-| `implementation` | Có | Có | Có ở runtime consumer; không được lộ vào compile classpath consumer như API dependency |
-| `compileOnly` | Có | Không | Không được truyền như runtime dependency của consumer |
-| `compileOnlyApi` (Java Library plugin) | Có | Không | Có trên compile classpath consumer, không phải runtime dependency |
-| `runtimeOnly` | Không | Có | Có trên runtime classpath consumer |
-| `testImplementation` | Có trong test compile | Có trong test runtime | Chỉ thuộc test source set của project hiện tại |
+| `api` (Java Library plugin) | Yes | Yes | On consumer's appropriate compile and runtime classpaths |
+| `implementation` | Yes | Yes | At consumer runtime; not exposed on consumer's compile classpath as an API dependency |
+| `compileOnly` | Yes | No | Not propagated as a consumer runtime dependency |
+| `compileOnlyApi` (Java Library plugin) | Yes | No | On consumer's compile classpath, not a runtime dependency |
+| `runtimeOnly` | No | Yes | On consumer's runtime classpath |
+| `testImplementation` | On test compile | On test runtime | Belongs only to current project's test source set |
 
-Chi tiết publication phụ thuộc plugin và metadata được tạo. Bảng trên mô tả mô hình Java/Java Library phổ biến.
+Publication details depend on plugins and generated metadata. The table above describes the common Java/Java Library model.
 
-### 5.1. `implementation` không phải optional
+### 5.1. `implementation` Is Not Optional
 
-Trong thư viện dùng Java Library plugin:
+In a library using the Java Library plugin:
 
 ```groovy
 plugins {
@@ -226,13 +226,13 @@ dependencies {
 }
 ```
 
-`implementation` có nghĩa dependency cần cho implementation của project. Consumer không cần dependency này trên compile classpath chỉ để biên dịch với public API của thư viện, nhưng dependency vẫn cần ở runtime nếu thư viện sử dụng nó. Khi publish, dependency implementation thông thường được thể hiện để consumer nhận ở runtime.
+`implementation` means the dependency is needed for the project's implementation. Consumers do not need this dependency on their compile classpath just to compile against the library's public API, yet the dependency is still needed at runtime if the library uses it. When published, implementation dependencies are normally represented so consumers receive them at runtime.
 
-Do đó, `implementation` giúp che dependency khỏi compile API của consumer; nó không có nghĩa dependency không được truyền tới consumer.
+Thus, `implementation` hides the dependency from the consumer's compile API; it does not mean the dependency is not propagated to consumers.
 
-### 5.2. `compileOnly` cũng không tương đương Maven optional
+### 5.2. `compileOnly` Is Also Not Equivalent to Maven Optional
 
-Ví dụ:
+Example:
 
 ```groovy
 dependencies {
@@ -240,15 +240,15 @@ dependencies {
 }
 ```
 
-`compileOnly` cung cấp dependency cho compile của project hiện tại nhưng không đưa nó vào runtime classpath thông thường của project. Nó phù hợp với API do container cung cấp hoặc dependency chỉ cần để compile.
+`compileOnly` provides the dependency for the current project's compilation without placing it on the project's regular runtime classpath. It fits container-provided APIs or dependencies needed only for compilation.
 
-`compileOnly` không phải cờ “consumer có thể chọn”. Nếu consumer cần dependency ở runtime, consumer phải tự cung cấp. Nếu dependency xuất hiện trong public API và consumer cần compile với kiểu đó, `compileOnlyApi` có thể phù hợp hơn trong Java Library plugin.
+`compileOnly` is not a "consumer can opt in" flag. If the consumer needs the dependency at runtime, the consumer must provide it itself. If the dependency appears in the public API and consumers need to compile against those types, `compileOnlyApi` may be more suitable in the Java Library plugin.
 
-## 6. Gradle: cách biểu diễn tính năng tùy chọn
+## 6. Gradle: How to Represent Optional Features
 
-Nếu thư viện có một tính năng bổ sung thực sự, Gradle Java Library plugin có thể dùng **feature variants**. Feature variant cho phép thư viện công bố một phần capability riêng cùng dependency của nó. Consumer có thể chọn capability đó khi cần tính năng.
+If a library has a genuine add-on feature, the Gradle Java Library plugin can use **feature variants**. A feature variant lets a library publish a separate capability along with its dependencies. Consumers can select that capability when they need the feature.
 
-Ví dụ thư viện có chức năng hỗ trợ JSON qua Gson:
+Example of a library supporting JSON via Gson:
 
 ```groovy
 plugins {
@@ -279,9 +279,9 @@ publishing {
 }
 ```
 
-Feature `gsonSupport` tạo source set và các configuration liên quan như `gsonSupportImplementation`. Dependency Gson được gắn với feature đó thay vì mặc nhiên là dependency implementation của main variant.
+The `gsonSupport` feature creates a source set and associated configurations such as `gsonSupportImplementation`. The Gson dependency is attached to that feature rather than becoming a default implementation dependency of the main variant.
 
-Consumer dùng Gradle có thể yêu cầu capability:
+A Gradle consumer can request the capability:
 
 ```groovy
 dependencies {
@@ -293,35 +293,35 @@ dependencies {
 }
 ```
 
-Khi publish, Gradle Module Metadata có thể mô tả feature variant và capability để Gradle consumer lựa chọn. POM Maven truyền thống không biểu diễn đầy đủ mô hình variant/capability này; consumer Maven thường cần khai báo dependency bổ sung theo tài liệu của thư viện.
+When published, Gradle Module Metadata can describe feature variants and capabilities for Gradle consumers to select. Traditional Maven POMs do not fully represent this variant/capability model; Maven consumers typically need to declare additional dependencies following the library's documentation.
 
-Tên capability trong ví dụ được khai báo tường minh bằng `capability(...)`, giúp consumer có một định danh ổn định để yêu cầu. Version capability cần được đồng bộ với version publication hoặc chính sách version của dự án.
+The capability name in the example is declared explicitly with `capability(...)`, giving consumers a stable identifier to request. The capability version needs to stay aligned with the publication version or the project's versioning policy.
 
-### 6.1. Feature variant và source set
+### 6.1. Feature Variants and Source Sets
 
-Feature variant có thể có source set riêng. Ví dụ:
+A feature variant can have its own source set. Example:
 
 ```text
 src/
-├── main/java/                 # API và implementation cốt lõi
-└── gsonSupport/java/          # Adapter dùng Gson
+├── main/java/                 # Core API and implementation
+└── gsonSupport/java/          # Adapter using Gson
 ```
 
-Phần code trong `gsonSupport` có thể chứa implementation phụ thuộc Gson. Consumer chỉ yêu cầu feature khi muốn sử dụng adapter đó.
+Code in `gsonSupport` can contain the implementation depending on Gson. Consumers only request the feature when they want to use that adapter.
 
-Feature variants phù hợp khi thư viện có một chức năng bổ sung có thể nhận diện rõ. Nếu chỉ cần một dependency compile-only hoặc runtime-only đơn giản, không nhất thiết phải tạo feature variant.
+Feature variants are suitable when a library has a clearly identifiable add-on capability. If you only need a simple compile-only or runtime-only dependency, creating a feature variant is unnecessary.
 
-### 6.2. Consumer không yêu cầu feature
+### 6.2. Consumers Not Requesting the Feature
 
-Nếu consumer chỉ khai báo dependency chính mà không yêu cầu capability `gson-support`, Gradle sẽ chọn main variant theo thuộc tính phù hợp và không tự chọn feature variant như một dependency bắt buộc. Điều này giúp consumer không cần tải Gson nếu họ không dùng tính năng đó.
+If a consumer declares only the main dependency without requesting the `gson-support` capability, Gradle selects the main variant based on matching attributes and does not automatically pick the feature variant as a required dependency. This saves consumers from downloading Gson if they do not use that feature.
 
-Nếu consumer yêu cầu feature nhưng version/capability không có trong publication, Gradle có thể báo lỗi không tìm được variant phù hợp. Cần kiểm tra metadata được publish và capability mà consumer yêu cầu.
+If a consumer requests a feature whose version/capability is absent from the publication, Gradle may report an error unable to find a matching variant. Check published metadata and the capability requested by the consumer.
 
-## 7. Runtime optional: xử lý khi dependency không có mặt
+## 7. Runtime Optional: Handling Absent Dependencies
 
-Một thư viện có thể thiết kế tích hợp optional bằng reflection hoặc cơ chế provider để chỉ nạp thành phần phụ khi tính năng được sử dụng. Nhưng cần hiểu giới hạn của cách này.
+A library can design optional integrations using reflection or a provider mechanism so auxiliary components are loaded only when the feature is used. However, you must understand the limitations of this approach.
 
-Ví dụ, code cốt lõi không tham chiếu trực tiếp kiểu của thư viện optional trong public API:
+For example, core code does not directly reference types of the optional library in the public API:
 
 ```java
 public final class OptionalJsonSupport {
@@ -336,9 +336,9 @@ public final class OptionalJsonSupport {
 }
 ```
 
-Đoạn code trên chỉ kiểm tra khả năng nạp class `Gson` bằng class loader của lớp gọi. Nó không kiểm tra rằng toàn bộ dependency tree của Gson đã đầy đủ hoặc tính năng có thể chạy thành công.
+The snippet above checks only whether the caller's class loader can load the `Gson` class. It does not check that Gson's entire dependency tree is complete or that the feature can run successfully.
 
-Khi thực sự sử dụng thư viện optional, cần xử lý trường hợp dependency thiếu bằng thông báo rõ ràng:
+When actually using an optional library, handle missing dependencies with a clear message:
 
 ```java
 public final class JsonExporter {
@@ -361,13 +361,13 @@ public final class JsonExporter {
 }
 ```
 
-Ví dụ này minh họa reflection và cách báo lỗi khi thiếu thư viện. Trong ứng dụng thật, nên dùng adapter được kiểm thử, xử lý đúng ngoại lệ và cân nhắc `ServiceLoader` hoặc module integration thay vì phản chiếu trực tiếp ở nhiều vị trí.
+This example illustrates reflection and reporting errors when a library is missing. In real applications, use tested adapters, handle exceptions properly, and consider `ServiceLoader` or modular integration instead of scattering reflection in many places.
 
-Không nên dùng reflection chỉ để che một dependency bắt buộc. Nếu mọi đường chạy đều cần Gson, hãy khai báo nó như dependency bắt buộc. Optional chỉ phù hợp khi ứng dụng thực sự có thể hoạt động hợp lệ mà không có tính năng đó.
+Do not use reflection merely to hide a required dependency. If every execution path needs Gson, declare it as a required dependency. Optional is appropriate only when the application can genuinely operate validly without that feature.
 
-## 8. `ServiceLoader` và kiến trúc plugin
+## 8. `ServiceLoader` and Plugin Architecture
 
-Một cách tổ chức tích hợp tùy chọn là định nghĩa interface trong module cốt lõi và để module adapter cung cấp implementation.
+One way to structure optional integrations is defining an interface in a core module and letting adapter modules provide implementations.
 
 ```text
 reporting-api
@@ -382,9 +382,9 @@ reporting-api
                 +---- Cloud SDK
 ```
 
-Ứng dụng chỉ cần `reporting-api` cho chức năng cốt lõi. Nếu muốn xuất JSON, nó thêm `reporting-json-adapter`; nếu muốn lưu cloud, nó thêm adapter tương ứng.
+Applications need only `reporting-api` for core functionality. To export JSON, they add `reporting-json-adapter`; to upload to the cloud, they add the corresponding adapter.
 
-Interface cốt lõi:
+Core interface:
 
 ```java
 public interface ReportWriter {
@@ -394,7 +394,7 @@ public interface ReportWriter {
 }
 ```
 
-Adapter JSON triển khai interface này và khai báo dependency tới JSON library trong module riêng. Có thể đăng ký implementation qua `META-INF/services` và tìm bằng `ServiceLoader`:
+The JSON adapter implements this interface and declares a dependency on the JSON library in its own module. Implementations can be registered via `META-INF/services` and discovered with `ServiceLoader`:
 
 ```java
 import java.util.ServiceLoader;
@@ -406,15 +406,15 @@ for (ReportWriter writer : writers) {
 }
 ```
 
-Nếu không có adapter trên runtime classpath, service tương ứng không xuất hiện trong kết quả. Core module vẫn có thể hoạt động với chức năng mặc định.
+If an adapter is not on the runtime classpath, the corresponding service does not appear in the results. The core module can still operate with default functionality.
 
-Thiết kế này thường rõ ràng hơn việc để một thư viện lớn kéo tất cả SDK vào mọi consumer. Mỗi adapter có dependency và vòng đời version riêng; consumer chủ động chọn adapter cần thiết.
+This design is often cleaner than having one large library pull every SDK into all consumers. Each adapter has its own dependencies and version lifecycle; consumers actively pick the adapters they need.
 
-## 9. Optional dependency và version conflict
+## 9. Optional Dependencies and Version Conflicts
 
-Dependency tùy chọn vẫn có thể gây xung đột khi consumer khai báo nó trực tiếp hoặc một dependency khác cũng yêu cầu cùng thư viện.
+Optional dependencies can still cause conflicts when a consumer declares them directly or another dependency also requests the same library.
 
-Ví dụ:
+Example:
 
 ```text
 application
@@ -428,55 +428,55 @@ application
               +---- jackson-databind (required)
 ```
 
-Vì `analytics-library` yêu cầu Jackson, consumer vẫn có Jackson trong dependency graph dù `reporting-library` đánh dấu nó optional. Optional không phải quy tắc loại bỏ dependency khỏi toàn bộ graph trong mọi trường hợp; nó chỉ ngăn đường truyền bắc cầu từ dependency optional của thư viện đó.
+Because `analytics-library` requires Jackson, the consumer still has Jackson in its dependency graph even though `reporting-library` marked it optional. Optional is not a rule that strips a dependency from the entire graph in all cases; it only prevents the transitive path coming from that library's optional dependency.
 
-Nếu consumer khai báo một version khác, Maven/Gradle sẽ áp dụng cơ chế resolution tương ứng. Điều này có thể dẫn tới:
+If a consumer declares a different version, Maven/Gradle will apply its corresponding resolution mechanism. This can lead to:
 
-- Một version được chọn thay cho version mà thư viện đã kiểm thử.
-- `NoSuchMethodError` hoặc `NoClassDefFoundError` nếu runtime classpath không tương thích.
-- Hành vi khác nhau giữa local và production nếu dependency resolution không được kiểm soát.
+- A version being selected other than the version the library was tested with.
+- `NoSuchMethodError` or `NoClassDefFoundError` if the runtime classpath is incompatible.
+- Different behavior between local and production if dependency resolution is uncontrolled.
 
-Thư viện nên công bố version range/constraint hoặc dependency management phù hợp với hệ sinh thái, đồng thời kiểm thử với những version được hỗ trợ. Consumer cần xem dependency tree khi xảy ra xung đột.
+Libraries should publish version ranges/constraints or dependency management suitable for the ecosystem, and test against supported versions. Consumers should inspect the dependency tree when conflicts occur.
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ```
 
-Các lệnh này giúp xác định dependency nào kéo thư viện vào và version nào được chọn.
+These commands help identify which dependency pulls the library in and which version is selected.
 
-## 10. Optional dependency và public API compatibility
+## 10. Optional Dependencies and Public API Compatibility
 
-Một thư viện nên cân nhắc dependency optional từ góc độ consumer API, không chỉ từ góc độ build.
+A library should consider optional dependencies from the consumer API perspective, not only from the build perspective.
 
-Ví dụ, nếu public method trả về `JsonNode`, consumer muốn compile code gọi method đó phải có Jackson trên compile classpath. Nếu dependency được đánh dấu optional, consumer phải tự thêm dependency. Điều này cần được ghi rõ trong tài liệu.
+For example, if a public method returns `JsonNode`, a consumer wanting to compile code calling that method must have Jackson on its compile classpath. If the dependency is marked optional, the consumer must add the dependency itself. This needs to be clearly documented.
 
-Nếu thư viện thay đổi một dependency từ required thành optional, một số consumer có thể bị lỗi compile hoặc runtime nếu họ vô tình dựa vào việc dependency bắc cầu trước đây luôn có mặt. Đây là thay đổi có thể ảnh hưởng tương thích dù API của thư viện không đổi.
+If a library changes a dependency from required to optional, some consumers may experience compile or runtime failures if they inadvertently relied on the transitive dependency previously always being present. This is a change that can affect compatibility even though the library's API itself did not change.
 
-Ngược lại, thay dependency optional thành required có thể làm dependency graph của consumer tăng lên, có thể gây xung đột version hoặc yêu cầu tuân thủ giấy phép/bảo mật mới. Vì vậy, thay đổi tính optional nên được xem xét như thay đổi hợp đồng phân phối.
+Conversely, changing an optional dependency to required can grow consumers' dependency graphs, potentially causing version conflicts or new license/security compliance obligations. Therefore, changing optionality should be reviewed as a distribution contract change.
 
-Khi phát hành version mới, cần xem xét:
+When releasing a new version, check:
 
-- Public API có tham chiếu kiểu của dependency đó không?
-- Consumer hiện tại có thể đang dựa vào dependency bắc cầu không?
-- Tính năng có thực sự hoạt động khi thiếu dependency không?
-- Runtime có nạp lớp optional chỉ khi cần không?
-- Tài liệu có nêu dependency consumer cần khai báo khi bật tính năng không?
-- Version mới có làm thay đổi dependency graph hoặc variant selection không?
+- Does the public API reference types from that dependency?
+- Might existing consumers be relying on the transitive dependency?
+- Does the feature actually work when the dependency is absent?
+- Does runtime load optional classes only when needed?
+- Does documentation state the dependencies consumers must declare when enabling the feature?
+- Does the new version alter the dependency graph or variant selection?
 
-## 11. Optional dependency trong module JPMS
+## 11. Optional Dependencies in JPMS Modules
 
-Java Platform Module System (JPMS) có directive `requires static` để biểu diễn một module cần thiết ở compile time nhưng không bắt buộc phải có mặt ở runtime theo cùng cách với `requires` thông thường.
+The Java Platform Module System (JPMS) has the `requires static` directive to express a module needed at compile time yet not required to be present at runtime in the same way as a regular `requires`.
 
-Ví dụ trong `module-info.java`:
+Example in `module-info.java`:
 
 ```java
 module com.example.reporting {
@@ -485,41 +485,41 @@ module com.example.reporting {
 }
 ```
 
-`requires static` cho phép module được biên dịch khi dependency có mặt trong module path, nhưng module đó không bắt buộc phải được resolve ở runtime chỉ vì directive này. Nếu code thực sự sử dụng class của module đó khi chạy, module vẫn cần có mặt và được resolve theo cấu hình runtime tương ứng.
+`requires static` allows the module to compile when the dependency is present on the module path, yet that module is not forced to be resolved at runtime solely because of this directive. If code actually uses classes from that module when running, the module still needs to be present and resolved according to runtime configuration.
 
-Directive này thuộc hệ thống module của Java, không phải thay thế trực tiếp cho Maven `<optional>true</optional>` hoặc Gradle feature variants. Maven/Gradle vẫn quản lý dependency resolution và publication metadata riêng.
+This directive belongs to Java's module system, not a direct replacement for Maven `<optional>true</optional>` or Gradle feature variants. Maven/Gradle still manage dependency resolution and publication metadata separately.
 
-## 12. Khi nào nên dùng dependency optional?
+## 12. When Should You Use Optional Dependencies?
 
-Optional phù hợp khi:
+Optional fits when:
 
-- Thư viện có tích hợp phụ trợ mà chỉ một nhóm consumer cần.
-- Một adapter hoặc plugin có thể được cài thêm khi ứng dụng bật tính năng.
-- Dependency chỉ cần cho một đường chạy tùy chọn và core vẫn hoạt động khi thiếu nó.
-- Muốn tránh truyền tự động một dependency lớn hoặc có yêu cầu riêng sang mọi consumer.
-- API và tài liệu đã mô tả rõ consumer phải khai báo dependency bổ sung khi sử dụng tính năng.
+- A library has auxiliary integrations needed by only a subset of consumers.
+- An adapter or plugin can be added when an application enables a feature.
+- A dependency is needed only on an optional execution path and core still functions without it.
+- You want to avoid automatically propagating a large dependency or one with special requirements to every consumer.
+- The API and documentation clearly state which extra dependencies consumers must declare when using the feature.
 
-Không nên dùng optional khi:
+Do not use optional when:
 
-- Mọi đường chạy chính đều cần dependency đó.
-- Public API bắt buộc dùng kiểu của dependency và không có hướng dẫn consumer rõ ràng.
-- Chỉ muốn che dependency khỏi compile classpath nhưng vẫn cần nó ở runtime; khi đó phải chọn configuration đúng như `implementation`, `compileOnly` hoặc `runtimeOnly` tùy trường hợp.
-- Dùng optional để tránh khai báo dependency graph chính xác.
-- Tính năng không thể hoạt động an toàn khi thiếu thư viện nhưng code không kiểm tra hoặc báo lỗi rõ ràng.
+- Every primary execution path needs that dependency.
+- The public API requires using types from the dependency without clear guidance for consumers.
+- You merely want to hide a dependency from the compile classpath while still needing it at runtime; in that case pick the right configuration such as `implementation`, `compileOnly`, or `runtimeOnly` depending on the situation.
+- Using optional to avoid declaring an accurate dependency graph.
+- The feature cannot operate safely without the library, yet the code neither checks nor reports a clear error.
 
-## 13. Hướng dẫn cho consumer sử dụng thư viện có optional feature
+## 13. Guidance for Consumers Using Libraries with Optional Features
 
-Khi tích hợp một thư viện có dependency tùy chọn, consumer nên:
+When integrating a library that has optional dependencies, consumers should:
 
-1. Đọc tài liệu để biết tính năng nào cần artifact bổ sung.
-2. Xác định dependency cần cho compile hay runtime.
-3. Khai báo dependency trực tiếp trong project nếu cần sử dụng tính năng.
-4. Kiểm tra version tương thích với thư viện chính.
-5. Xem dependency tree để phát hiện version conflict hoặc dependency được kéo vào từ module khác.
-6. Kiểm thử cả trường hợp có và không có optional dependency nếu ứng dụng hỗ trợ cả hai.
-7. Đảm bảo packaging/deployment đưa dependency cần thiết vào runtime classpath.
+1. Read the documentation to learn which features require additional artifacts.
+2. Determine whether the dependency is needed at compile time or runtime.
+3. Declare the dependency directly in the project if using that feature.
+4. Check version compatibility with the main library.
+5. Inspect the dependency tree to spot version conflicts or dependencies pulled in from other modules.
+6. Test both with and without the optional dependency if the application supports both.
+7. Ensure packaging/deployment puts the needed dependency on the runtime classpath.
 
-Ví dụ consumer Maven bật JSON support:
+Maven consumer example enabling JSON support:
 
 ```xml
 <dependencies>
@@ -536,7 +536,7 @@ Ví dụ consumer Maven bật JSON support:
 </dependencies>
 ```
 
-Ví dụ consumer Gradle dùng feature variant đã publish:
+Gradle consumer example using a published feature variant:
 
 ```groovy
 dependencies {
@@ -548,41 +548,41 @@ dependencies {
 }
 ```
 
-Consumer cần xác nhận capability và metadata có trong publication. Nếu sử dụng Maven hoặc công cụ không hiểu Gradle Module Metadata, cần khai báo dependency phụ trợ theo hướng dẫn của thư viện.
+Consumers need to confirm the capability and metadata exist in the publication. If using Maven or a tool that does not understand Gradle Module Metadata, declare the auxiliary dependency according to the library's documentation.
 
-## 14. Những lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Project thư viện compile được nhưng consumer báo `package ... does not exist` | Dependency optional không được truyền xuống consumer | Consumer khai báo dependency trực tiếp nếu sử dụng API/tính năng đó |
-| Ứng dụng compile được nhưng runtime báo `ClassNotFoundException` | Optional dependency thiếu trên runtime classpath | Thêm dependency runtime hoặc adapter tương ứng |
-| `NoClassDefFoundError` khi gọi tính năng phụ | Code tham chiếu class optional nhưng runtime không có class hoặc class không nạp được | Kiểm tra dependency tree, classpath và cách khởi tạo tính năng |
-| Dependency vẫn xuất hiện dù thư viện đánh dấu optional | Module khác khai báo cùng dependency như required hoặc consumer khai báo trực tiếp | Xem toàn bộ dependency graph và đường truyền dependency |
-| `implementation` bị hiểu nhầm là optional | `implementation` chỉ giới hạn compile exposure của API, không loại dependency khỏi runtime consumer | Chọn configuration hoặc feature variant phù hợp |
-| `compileOnly` được dùng cho thư viện cần ở runtime | Dependency chỉ có ở compile classpath của project hiện tại | Dùng `implementation`, `runtimeOnly` hoặc feature variant theo yêu cầu |
-| Consumer không tìm thấy Gradle feature capability | Feature variant chưa publish hoặc consumer yêu cầu sai capability | Kiểm tra publication metadata và capability name/version |
-| Maven consumer không thấy feature variant của Gradle | POM Maven không biểu diễn đầy đủ Gradle variants/capabilities | Khai báo dependency bổ sung theo tài liệu Maven |
-| Thay dependency optional làm consumer cũ lỗi | Consumer từng dựa vào dependency bắc cầu trước đó | Xem đây là thay đổi hợp đồng, kiểm tra tương thích và thông báo rõ |
-| Version optional dependency xung đột với module khác | Dependency được thêm qua đường khác hoặc consumer chọn version không tương thích | Dùng dependency insight/tree và quản lý version nhất quán |
+| Library project compiles, yet consumer reports `package ... does not exist` | Optional dependency is not propagated down to consumer | Consumer declares the dependency directly if using that API/feature |
+| Application compiles, yet runtime reports `ClassNotFoundException` | Optional dependency is missing on the runtime classpath | Add the runtime dependency or corresponding adapter |
+| `NoClassDefFoundError` when invoking auxiliary feature | Code references optional class, yet runtime lacks the class or cannot load it | Inspect dependency tree, classpath, and feature initialization |
+| Dependency still appears even though library marked it optional | Another module declares the same dependency as required or consumer declares it directly | Inspect the entire dependency graph and dependency propagation paths |
+| `implementation` mistaken for optional | `implementation` only limits API compile exposure, does not remove dependency from consumer runtime | Choose an appropriate configuration or feature variant |
+| `compileOnly` used for a library needed at runtime | Dependency exists only on the current project's compile classpath | Use `implementation`, `runtimeOnly`, or a feature variant as required |
+| Consumer cannot find Gradle feature capability | Feature variant not published or consumer requested wrong capability | Check publication metadata and capability name/version |
+| Maven consumer does not see Gradle feature variant | Maven POM does not fully express Gradle variants/capabilities | Declare auxiliary dependencies per Maven documentation |
+| Switching a dependency to optional breaks existing consumers | Consumers previously relied on the transitive dependency | Treat this as a contract change, check compatibility, and communicate clearly |
+| Optional dependency version conflicts with another module | Dependency added via another path or consumer selects incompatible version | Use dependency insight/tree and manage versions consistently |
 
-## 15. Quy trình thiết kế và kiểm tra optional dependency
+## 15. Workflow for Designing and Verifying Optional Dependencies
 
-Khi thêm một dependency tùy chọn vào thư viện, hãy lần theo các bước:
+When adding an optional dependency to a library, follow these steps:
 
-1. **Xác định tính năng sử dụng dependency:** tính năng đó có thực sự tách khỏi chức năng cốt lõi không?
-2. **Xác định thời điểm cần dependency:** compile, runtime hay cả hai?
-3. **Kiểm tra public API:** kiểu của dependency có xuất hiện trong public method, field, generic signature hoặc annotation không?
-4. **Chọn cơ chế phù hợp:** Maven `<optional>true</optional>`, Gradle feature variant, hoặc configuration compile/runtime phù hợp.
-5. **Thiết kế hành vi khi thiếu dependency:** bỏ qua tính năng, không đăng ký adapter, hay báo lỗi rõ khi người dùng gọi tính năng đó.
-6. **Publish và kiểm tra metadata:** xác nhận consumer nhận đúng dependency bắt buộc và không nhận dependency phụ không cần thiết.
-7. **Kiểm thử consumer:** tạo một project chỉ dùng core và một project bật optional feature.
-8. **Kiểm tra dependency graph:** dùng Maven `dependency:tree` hoặc Gradle `dependencies`/`dependencyInsight`.
-9. **Tài liệu hóa:** nêu rõ artifact và version cần thêm để bật từng tính năng.
+1. **Identify the feature using the dependency:** is that feature genuinely separable from core functionality?
+2. **Determine when the dependency is needed:** compile, runtime, or both?
+3. **Check the public API:** do types from the dependency appear in public methods, fields, generic signatures, or annotations?
+4. **Choose the appropriate mechanism:** Maven `<optional>true</optional>`, Gradle feature variant, or appropriate compile/runtime configuration.
+5. **Design behavior when the dependency is absent:** skip the feature, do not register the adapter, or raise a clear error when the user invokes that feature.
+6. **Publish and verify metadata:** confirm consumers receive the right required dependencies without receiving unnecessary auxiliary dependencies.
+7. **Test consumers:** create a project using only core and a project enabling the optional feature.
+8. **Inspect the dependency graph:** use Maven `dependency:tree` or Gradle `dependencies`/`dependencyInsight`.
+9. **Document:** clearly list the artifacts and versions to add when enabling each feature.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Dependency tùy chọn giúp thư viện cung cấp tính năng bổ sung mà không bắt mọi consumer nhận toàn bộ dependency phụ trợ. Trong Maven, `<optional>true</optional>` giữ dependency trong project khai báo nhưng ngăn nó được truyền tự động xuống consumer. Consumer muốn dùng tính năng đó cần khai báo dependency trực tiếp.
+Optional dependencies allow a library to provide extra features without forcing every consumer to receive all auxiliary dependencies. In Maven, `<optional>true</optional>` keeps the dependency in the declaring project while preventing automatic propagation down to consumers. Consumers wishing to use that feature must declare the dependency directly.
 
-Trong Gradle, `api`, `implementation`, `compileOnly`, `compileOnlyApi` và `runtimeOnly` điều khiển classpath/publication theo các mục đích khác nhau; chúng không phải các tên khác nhau của một cờ optional. Với tính năng tùy chọn có ranh giới rõ, feature variants và capabilities có thể công bố phần chức năng riêng để Gradle consumer chủ động yêu cầu.
+In Gradle, `api`, `implementation`, `compileOnly`, `compileOnlyApi`, and `runtimeOnly` control classpaths/publication for different purposes; they are not different names for an optional flag. For optional features with clear boundaries, feature variants and capabilities can publish separate functionality for Gradle consumers to request explicitly.
 
-Khi thiết kế, hãy xét cả compile classpath, runtime classpath, public API, dependency graph, version conflict và metadata publication. Một dependency chỉ nên optional khi chức năng cốt lõi thực sự hoạt động mà không cần nó, và consumer có hướng dẫn rõ ràng để bổ sung dependency khi bật tính năng phụ.
+When designing, consider compile classpath, runtime classpath, public API, dependency graph, version conflicts, and publication metadata. A dependency should be optional only when core functionality genuinely works without it, and consumers have clear guidance to add the dependency when enabling the add-on feature.

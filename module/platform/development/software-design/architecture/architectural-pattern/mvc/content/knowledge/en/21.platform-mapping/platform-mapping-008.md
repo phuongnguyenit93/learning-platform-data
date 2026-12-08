@@ -1,30 +1,30 @@
-# Vai trò tương ứng trong Rails, Django và ASP.NET Core MVC
+# Equivalent Roles in Rails, Django, and ASP.NET Core MVC
 
-MVC là cách phân chia trách nhiệm giữa tiếp nhận tương tác, xử lý dữ liệu/nghiệp vụ và trình bày kết quả. Các framework web hiện đại hiện thực ý tưởng này bằng thuật ngữ, quy ước và cơ chế khác nhau. Vì vậy, khi chuyển từ một nền tảng sang nền tảng khác, cần đối chiếu **vai trò thực tế** thay vì chỉ tìm những class có tên Model, View hoặc Controller.
+MVC is a way of separating responsibilities among receiving interactions, processing data/business logic, and presenting results. Modern web frameworks implement this idea using different terminology, conventions, and mechanisms. Therefore, when moving from one platform to another, map **actual roles** rather than merely looking for classes named Model, View, or Controller.
 
-Ruby on Rails và ASP.NET Core MVC sử dụng tên MVC khá trực tiếp. Django thường gọi kiến trúc của mình là MTV (Model–Template–View): Django View xử lý request và tạo response, nên về vai trò nó gần với Controller trong MVC; Template của Django mới là phần tương ứng với View. ASP.NET Core MVC có Controller và Razor View rõ ràng, nhưng từ Model được dùng rộng cho nhiều loại dữ liệu như domain model, input model và view model.
+Ruby on Rails and ASP.NET Core MVC use MVC naming fairly directly. Django commonly calls its architecture MTV (Model–Template–View): a Django View handles requests and produces responses, so in role it is close to a Controller in MVC; Django's Template is the part corresponding to the View. ASP.NET Core MVC has explicit Controllers and Razor Views, yet the word Model is used broadly across many data types such as domain models, input models, and view models.
 
-Trong module **MODEL_VIEW_CONTROLLER**, người học cần theo dõi luồng request, thiết kế hợp đồng dữ liệu, xử lý biểu mẫu, lỗi, bảo mật và kiểm thử ứng dụng web. So sánh ba nền tảng giúp nhận ra các trách nhiệm kiến trúc có thể giữ nguyên dù tên gọi và cách viết mã thay đổi.
+In the **MODEL_VIEW_CONTROLLER** module, learners need to trace request flows, design data contracts, handle forms, errors, security, and test web applications. Comparing these three platforms reveals the architectural responsibilities that remain constant even as naming and code syntax change.
 
-## 1. Bản đồ vai trò giữa ba nền tảng
+## 1. Role Map Across the Three Platforms
 
-| Vai trò trong MVC | Ruby on Rails | Django | ASP.NET Core MVC |
+| Role in MVC | Ruby on Rails | Django | ASP.NET Core MVC |
 |---|---|---|---|
-| Tiếp nhận request và điều phối | Controller kế thừa `ApplicationController` hoặc `ActionController::Base` | View function hoặc class-based view | Controller kế thừa `Controller` hoặc `ControllerBase` |
-| Phần trình bày | ERB/Haml template, partial, layout | Django Template, include, base template | Razor View `.cshtml`, partial, layout |
-| Model nghiệp vụ/dữ liệu | Thường là Active Record model hoặc PORO | Django Model/ORM và các object nghiệp vụ | Domain model/entity, application model |
-| Ánh xạ dữ liệu form/request | `params`, Strong Parameters | Request data, Form/ModelForm | Model Binding, Input Model |
-| Kiểm tra đầu vào | Active Model validations, custom validation | Form validation, validators, model/database constraints | Data Annotations, custom validation, ModelState |
-| Truy cập dữ liệu phổ biến | Active Record | Django ORM | EF Core, DbContext |
-| Định tuyến | `config/routes.rb` | URLconf (`urls.py`) | Endpoint/conventional/attribute routing |
-| Hợp đồng dữ liệu cho View/API | Instance variables, presenter/serializer/DTO theo nhu cầu | Context dictionary, form, serializer/DTO theo nhu cầu | ViewModel, action result, DTO |
-| Xử lý lỗi | Rescue/exception handling, `rescue_from`, error pages | Exception middleware, handlers, HTTP responses | Exception middleware, filters, Problem Details |
+| Request intake and coordination | Controller inheriting from `ApplicationController` or `ActionController::Base` | View function or class-based view | Controller inheriting from `Controller` or `ControllerBase` |
+| Presentation layer | ERB/Haml templates, partials, layouts | Django Templates, includes, base templates | Razor Views `.cshtml`, partials, layouts |
+| Business/data model | Typically Active Record models or POROs | Django Models/ORM and business objects | Domain models/entities, application models |
+| Form/request data mapping | `params`, Strong Parameters | Request data, Form/ModelForm | Model Binding, Input Models |
+| Input validation | Active Model validations, custom validation | Form validation, validators, model/database constraints | Data Annotations, custom validation, ModelState |
+| Common data access | Active Record | Django ORM | EF Core, DbContext |
+| Routing | `config/routes.rb` | URLconf (`urls.py`) | Endpoint/conventional/attribute routing |
+| Data contract for View/API | Instance variables, presenters/serializers/DTOs as needed | Context dictionary, forms, serializers/DTOs as needed | ViewModels, action results, DTOs |
+| Error handling | Rescue/exception handling, `rescue_from`, error pages | Exception middleware, handlers, HTTP responses | Exception middleware, filters, Problem Details |
 
-Bảng trên mô tả cách tổ chức phổ biến, không phải quy tắc bắt buộc cho mọi dự án. Rails cho phép dùng service object hoặc domain object riêng; Django không bắt buộc mọi nghiệp vụ nằm trong Model; ASP.NET Core MVC không yêu cầu phải dùng EF Core hoặc Repository pattern.
+This table describes common conventions, not mandatory rules for every project. Rails allows dedicated service objects or domain objects; Django does not force all business logic into Models; ASP.NET Core MVC does not require using EF Core or the Repository pattern.
 
-## 2. Rails: MVC theo convention
+## 2. Rails: Convention-Driven MVC
 
-**Ruby on Rails** tổ chức ứng dụng web theo MVC và sử dụng convention để liên kết route, controller action, model và view. Với một resource như Task, Rails thường đặt các file liên quan trong những thư mục có tên quen thuộc:
+**Ruby on Rails** organizes web applications around MVC and uses conventions to connect routes, controller actions, models, and views. For a resource such as Task, Rails typically places related files in familiar directories:
 
 ~~~text
 app/
@@ -42,11 +42,11 @@ config/
   routes.rb
 ~~~
 
-Convention giúp framework suy ra view tương ứng với controller action. Ví dụ action `TasksController#index` thường render template `app/views/tasks/index.html.erb` nếu không chỉ định template khác hoặc redirect.
+Conventions allow the framework to infer the view corresponding to a controller action. For example, `TasksController#index` typically renders `app/views/tasks/index.html.erb` unless another template or redirect is specified.
 
-### 2.1. Route ánh xạ URL đến Controller action
+### 2.1. Routes Mapping URLs to Controller Actions
 
-Trong `config/routes.rb`:
+In `config/routes.rb`:
 
 ~~~ruby
 Rails.application.routes.draw do
@@ -54,18 +54,18 @@ Rails.application.routes.draw do
 end
 ~~~
 
-Rails tạo các route theo resource:
+Rails generates resourceful routes:
 
-| HTTP method | Path | Controller action | Ý nghĩa |
+| HTTP Method | Path | Controller Action | Meaning |
 |---|---|---|---|
-| GET | `/tasks` | `index` | Danh sách công việc |
-| GET | `/tasks/:id` | `show` | Chi tiết công việc |
-| GET | `/tasks/new` | `new` | Hiển thị form |
-| POST | `/tasks` | `create` | Tạo công việc |
+| GET | `/tasks` | `index` | Task list |
+| GET | `/tasks/:id` | `show` | Task details |
+| GET | `/tasks/new` | `new` | Show form |
+| POST | `/tasks` | `create` | Create task |
 
-Route chịu trách nhiệm nhận diện endpoint và chuyển request đến action. Nó không phải Model, View hoặc một nơi thích hợp để chứa quy tắc nghiệp vụ phức tạp.
+Routes are responsible for recognizing endpoints and forwarding requests to actions. They are not Models, Views, or an appropriate place for complex business rules.
 
-### 2.2. Controller tiếp nhận request và chọn response
+### 2.2. Controller Receiving Requests and Selecting Responses
 
 ~~~ruby
 class TasksController < ApplicationController
@@ -81,7 +81,7 @@ class TasksController < ApplicationController
     @task = current_user.tasks.new(task_params)
 
     if @task.save
-      redirect_to task_path(@task), notice: "Đã tạo công việc."
+      redirect_to task_path(@task), notice: "Task created."
     else
       render :new, status: :unprocessable_entity
     end
@@ -95,18 +95,18 @@ class TasksController < ApplicationController
 end
 ~~~
 
-Controller:
-- Nhận dữ liệu từ request qua `params`.
-- Dùng Strong Parameters để chỉ cho phép các trường được chấp nhận.
-- Gọi Model hoặc service để thực hiện thao tác.
-- Chọn render template hoặc redirect.
-- Trả status code phù hợp.
+The Controller:
+- Reads data from requests via `params`.
+- Uses Strong Parameters to permit only accepted fields.
+- Calls Models or services to perform operations.
+- Selects template rendering or redirects.
+- Returns appropriate status codes.
 
-`current_user` trong ví dụ là phương thức do ứng dụng cung cấp, thường đến từ cơ chế xác thực. Việc tạo task thông qua `current_user.tasks` giới hạn owner theo người dùng hiện tại; không lấy owner ID tùy ý từ form rồi tin đó là danh tính hợp lệ.
+`current_user` in the example is an application-provided method, typically coming from an authentication mechanism. Creating the task through `current_user.tasks` scopes the owner to the current user; never take an arbitrary owner ID from a form and trust it as a valid identity.
 
-Controller nên giữ mỏng. Khi use case gồm nhiều bước, tích hợp dịch vụ ngoài hoặc có quy tắc phức tạp, có thể chuyển điều phối sang service object hoặc lớp ứng dụng.
+Controllers should stay thin. When a use case involves multiple steps, external service integrations, or complex rules, move orchestration into a service object or application layer.
 
-### 2.3. Model thường dùng Active Record
+### 2.3. Model Commonly Uses Active Record
 
 ~~~ruby
 class Task < ApplicationRecord
@@ -128,21 +128,21 @@ class Task < ApplicationRecord
 end
 ~~~
 
-Active Record kết hợp mapping dữ liệu với hành vi của object. Model có thể khai báo association, validation, scope và phương thức nghiệp vụ.
+Active Record combines data mapping with object behavior. Models can declare associations, validations, scopes, and business methods.
 
-Rails convention thường đặt nhiều trách nhiệm persistence và validation trong Active Record model. Khi domain phức tạp hơn, có thể tách domain object, policy hoặc service để tránh model trở thành “fat model”. Cần chọn ranh giới dựa trên độ phức tạp thực tế; không phải mọi phương thức đều cần một service class riêng.
+Rails conventions often place substantial persistence and validation responsibilities in Active Record models. As a domain grows more complex, domain objects, policies, or services can be extracted to avoid turning models into "fat models." Choose boundaries based on actual complexity; not every method needs its own service class.
 
-Database constraint vẫn cần thiết cho các bất biến như unique hoặc foreign key. Validation của Rails cải thiện phản hồi cho người dùng nhưng không thay thế constraint khi nhiều request ghi đồng thời.
+Database constraints remain necessary for invariants such as uniqueness or foreign keys. Rails validations improve user feedback, but they do not replace constraints when concurrent requests write simultaneously.
 
-### 2.4. View dùng ERB và partial
+### 2.4. View Uses ERB and Partials
 
 `app/views/tasks/index.html.erb`:
 
 ~~~erb
-<h1>Danh sách công việc</h1>
+<h1>Task List</h1>
 
 <% if @tasks.empty? %>
-  <p>Chưa có công việc.</p>
+  <p>No tasks yet.</p>
 <% else %>
   <ul>
     <% @tasks.each do |task| %>
@@ -155,29 +155,29 @@ Database constraint vẫn cần thiết cho các bất biến như unique hoặc
 <% end %>
 ~~~
 
-ERB cho phép nhúng Ruby vào template. Dùng partial như `_form.html.erb` để tái sử dụng form giữa trang tạo mới và chỉnh sửa. View nên tập trung vào markup và trình bày; không nên gọi nhiều truy vấn hoặc chứa quy tắc chuyển trạng thái nghiệp vụ.
+ERB allows embedding Ruby into templates. Use partials such as `_form.html.erb` to reuse forms between creation and edit pages. Views should focus on markup and presentation; they should not issue multiple queries or hold business state-transition rules.
 
-Rails tự động escape nội dung thông thường khi render ERB bằng cú pháp an toàn. Không dùng `raw` hoặc `html_safe` với nội dung không đáng tin cậy nếu chưa xử lý đúng ngữ cảnh.
+Rails automatically escapes normal content when rendering ERB using safe output tags. Do not use `raw` or `html_safe` on untrusted content without proper context-aware sanitization.
 
-### 2.5. Form, validation và lỗi
+### 2.5. Forms, Validation, and Errors
 
-Form thường gửi dữ liệu đến controller. Strong Parameters kiểm soát mass assignment; Active Record validations kiểm tra dữ liệu trước khi lưu. Khi `save` thất bại, controller render lại form và View có thể đọc `@task.errors` để hiển thị lỗi.
+Forms typically submit data to controllers. Strong Parameters control mass assignment; Active Record validations check data before saving. When `save` fails, the controller re-renders the form and the View can inspect `@task.errors` to display errors.
 
-Strong Parameters không phải authorization. Cho phép trường `:status` không có nghĩa người dùng được quyền tự chuyển trạng thái. Các thao tác nhạy cảm cần policy/use case kiểm tra quyền và trạng thái hiện tại.
+Strong Parameters are not authorization. Permitting a `:status` field does not mean the user is authorized to transition states freely. Sensitive operations require policies/use cases to check permissions and current state.
 
-Rails hỗ trợ CSRF protection cho các form web thông qua authenticity token. Endpoint thay đổi dữ liệu cần dùng HTTP method phù hợp và giữ cơ chế bảo vệ CSRF theo cấu hình ứng dụng.
+Rails supports CSRF protection for web forms via authenticity tokens. State-changing endpoints should use appropriate HTTP methods and retain CSRF protection according to application configuration.
 
-## 3. Django: MTV và vị trí tương đương Controller
+## 3. Django: MTV and the Controller Equivalent
 
-Django thường gọi kiến trúc của mình là **Model–Template–View (MTV)**. Tên “View” trong Django có nghĩa là thành phần nhận request, thực hiện xử lý và trả response. Vì thế, khi so sánh với MVC truyền thống:
+Django commonly refers to its architecture as **Model–Template–View (MTV)**. The term "View" in Django refers to the component that receives requests, executes processing, and returns responses. Thus, when compared with traditional MVC:
 
-- Django Model tương ứng với Model.
-- Django Template tương ứng với View.
-- Django View function/class đảm nhiệm vai trò gần với Controller.
+- Django Model corresponds to Model.
+- Django Template corresponds to View.
+- Django View functions/classes fulfill a role close to Controller.
 
-Đây là khác biệt thuật ngữ quan trọng. Không nên kết luận Django thiếu Controller chỉ vì framework gọi request handler là View.
+This is an important terminology difference. Do not conclude that Django lacks a Controller merely because the framework calls its request handlers Views.
 
-Cấu trúc ứng dụng có thể như sau:
+An application structure might look like this:
 
 ~~~text
 project/
@@ -194,7 +194,7 @@ project/
         task_form.html
 ~~~
 
-### 3.1. URLconf ánh xạ URL đến Django View
+### 3.1. URLconf Maps URLs to Django Views
 
 `tasks/urls.py`:
 
@@ -210,7 +210,7 @@ urlpatterns = [
 ]
 ~~~
 
-Project URLconf có thể include URLconf của app:
+The project URLconf can include the app's URLconf:
 
 ~~~python
 from django.urls import include, path
@@ -220,9 +220,9 @@ urlpatterns = [
 ]
 ~~~
 
-URLconf ánh xạ path và tham số đến view function hoặc class-based view. Nó tương đương vai trò routing trong Rails và ASP.NET Core.
+URLconf maps paths and parameters to view functions or class-based views. It plays the routing role equivalent to Rails routes and ASP.NET Core routing.
 
-### 3.2. Django View function xử lý request
+### 3.2. Django View Functions Handle Requests
 
 ~~~python
 from django.contrib.auth.decorators import login_required
@@ -244,11 +244,11 @@ def task_list(request):
     )
 ~~~
 
-Hàm `task_list` nhận `HttpRequest`, truy vấn dữ liệu và trả về `HttpResponse` thông qua `render`. Về trách nhiệm, đây là điểm tương đương Controller action trong MVC.
+The `task_list` function receives an `HttpRequest`, queries data, and returns an `HttpResponse` via `render`. In terms of responsibility, this is equivalent to a Controller action in MVC.
 
-Django có class-based views như ListView hoặc CreateView để đóng gói các luồng phổ biến. Dùng function-based hay class-based view tùy độ phức tạp và nhu cầu mở rộng; cả hai đều là cơ chế xử lý request.
+Django provides class-based views such as ListView or CreateView to encapsulate common flows. Choosing function-based or class-based views depends on complexity and extensibility needs; both serve as request-handling mechanisms.
 
-### 3.3. Django Model và ORM
+### 3.3. Django Models and ORM
 
 ~~~python
 from django.conf import settings
@@ -256,9 +256,9 @@ from django.db import models
 
 class Task(models.Model):
     class Status(models.TextChoices):
-        OPEN = "open", "Đang mở"
-        IN_PROGRESS = "in_progress", "Đang thực hiện"
-        DONE = "done", "Hoàn tất"
+        OPEN = "open", "Open"
+        IN_PROGRESS = "in_progress", "In Progress"
+        DONE = "done", "Done"
 
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -274,16 +274,16 @@ class Task(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 ~~~
 
-Django Model khai báo trường, quan hệ và metadata của dữ liệu; ORM cung cấp QuerySet để truy vấn. Model method hoặc manager có thể chứa hành vi liên quan, nhưng use case nhiều bước có thể được đặt trong service/application module riêng.
+Django Models declare fields, relationships, and data metadata; the ORM provides QuerySets for querying. Model methods or managers can hold related behavior, while multi-step use cases can live in separate service/application modules.
 
-Một chi tiết cần nhớ: gọi `Model.save()` không tự động gọi `full_clean()` trong mọi trường hợp. Nếu muốn chạy model validation, cần gọi rõ hoặc dùng Form/ModelForm và các cơ chế phù hợp. Database constraints vẫn là lớp bảo vệ cuối cho tính duy nhất, khóa ngoại và các bất biến được biểu diễn ở schema.
+One detail to remember: calling `Model.save()` does not automatically run `full_clean()` in all cases. To run model validation, invoke it explicitly or use Forms/ModelForms and appropriate mechanisms. Database constraints remain the final safeguard for uniqueness, foreign keys, and schema-level invariants.
 
-### 3.4. Template là phần tương ứng với View
+### 3.4. Templates Correspond to Views
 
 `tasks/templates/tasks/task_list.html`:
 
 ~~~django
-<h1>Danh sách công việc</h1>
+<h1>Task List</h1>
 
 {% if tasks %}
   <ul>
@@ -295,17 +295,17 @@ Một chi tiết cần nhớ: gọi `Model.save()` không tự động gọi `fu
     {% endfor %}
   </ul>
 {% else %}
-  <p>Chưa có công việc.</p>
+  <p>No tasks yet.</p>
 {% endif %}
 ~~~
 
-Django Template dùng cú pháp riêng để hiển thị biến, lặp và điều kiện. Template nên tập trung trình bày; không nên đặt truy vấn database hoặc logic nghiệp vụ vào template tag tùy tiện.
+Django Templates use their own syntax to display variables, iterate, and evaluate conditions. Templates should focus on presentation; avoid putting database queries or business logic into arbitrary template tags.
 
-Autoescape được bật mặc định cho nhiều template context tiêu chuẩn. Không dùng `safe` với nội dung do người dùng kiểm soát nếu chưa bảo đảm đã sanitize đúng.
+Autoescaping is enabled by default in standard template contexts. Never use `safe` on user-controlled content unless you have guaranteed proper sanitization.
 
-### 3.5. Form và ModelForm
+### 3.5. Forms and ModelForms
 
-Django có hệ thống Form để binding và validate dữ liệu. ModelForm có thể tạo form từ một Django Model:
+Django has a Form system for binding and validating data. ModelForm can generate a form from a Django Model:
 
 ~~~python
 from django import forms
@@ -317,7 +317,7 @@ class TaskForm(forms.ModelForm):
         fields = ["title"]
 ~~~
 
-View xử lý GET và POST:
+View handling GET and POST:
 
 ~~~python
 from django.contrib.auth.decorators import login_required
@@ -343,15 +343,15 @@ def task_create(request):
     )
 ~~~
 
-Form đảm nhiệm binding và validation; View function điều phối request và quyết định response. `owner` được gán từ `request.user`, không lấy từ input do client tự gửi.
+The Form handles binding and validation; the View function coordinates the request and decides the response. `owner` is assigned from `request.user`, never taken from client-submitted input.
 
-Django có CSRF middleware và template tag `{% csrf_token %}` cho form POST trong ứng dụng web. Với quyền truy cập, có thể dùng decorator, mixin, permission hoặc policy riêng. Việc đăng nhập thành công không tự động có nghĩa người dùng được xem mọi object; queryset vẫn phải được giới hạn theo owner/tenant hoặc quyền phù hợp.
+Django provides CSRF middleware and the `{% csrf_token %}` template tag for web POST forms. For access control, use decorators, mixins, permissions, or dedicated policies. Successful authentication does not automatically mean a user can view every object; querysets must still be scoped by owner/tenant or appropriate permissions.
 
-## 4. ASP.NET Core MVC: Controller, Razor View và nhiều loại Model
+## 4. ASP.NET Core MVC: Controllers, Razor Views, and Multiple Kinds of Models
 
-ASP.NET Core MVC sử dụng tên MVC trực tiếp. Controller xử lý request và trả về Action Result; Razor View render HTML; Model là thuật ngữ rộng chỉ dữ liệu mà action nhận hoặc gửi đến View.
+ASP.NET Core MVC uses MVC terminology directly. Controllers process requests and return Action Results; Razor Views render HTML; Model is a broad term covering data that actions receive or pass to Views.
 
-Một cấu trúc phổ biến:
+A common structure:
 
 ~~~text
 Controllers/
@@ -369,11 +369,11 @@ Data/
   AppDbContext.cs
 ~~~
 
-Dự án lớn có thể tổ chức theo feature và tách Application/Domain/Infrastructure. MVC framework không bắt buộc mọi loại Model phải nằm trong một thư mục tên Models.
+Large projects can organize by feature and separate Application/Domain/Infrastructure. The MVC framework does not require all Model types to sit inside a single folder named Models.
 
-### 4.1. Routing và Controller action
+### 4.1. Routing and Controller Actions
 
-Trong cấu hình ứng dụng:
+In application configuration:
 
 ~~~csharp
 var builder = WebApplication.CreateBuilder(args);
@@ -383,7 +383,7 @@ builder.Services.AddControllersWithViews();
 var app = builder.Build();
 
 app.UseRouting();
-// Đăng ký authentication scheme phù hợp trong service container.
+// Register appropriate authentication schemes in the service container.
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -394,13 +394,13 @@ app.MapControllerRoute(
 app.Run();
 ~~~
 
-Conventional routing ánh xạ URL theo controller/action. ASP.NET Core cũng hỗ trợ attribute routing bằng `[Route]`, `[HttpGet]`, `[HttpPost]` và các attribute tương ứng.
+Conventional routing maps URLs by controller/action. ASP.NET Core also supports attribute routing using `[Route]`, `[HttpGet]`, `[HttpPost]`, and matching attributes.
 
-Thứ tự middleware xác thực và phân quyền cần được cấu hình đúng. Route chỉ chọn endpoint; authorization policy vẫn phải được áp dụng ở server.
+Authentication and authorization middleware ordering must be configured properly. Routing only selects the endpoint; authorization policies must still be enforced on the server.
 
-### 4.2. Input Model và Model Binding
+### 4.2. Input Models and Model Binding
 
-ASP.NET Core Model Binding chuyển dữ liệu từ route, query string và form vào tham số action; request body thường được đọc qua input formatter khi nguồn như `[FromBody]` được chỉ định hoặc được suy luận theo cấu hình API. Nên tạo Input Model mô tả chính xác các trường mà client được phép gửi:
+ASP.NET Core Model Binding converts data from route, query string, and forms into action parameters; request bodies are typically read through input formatters when a source such as `[FromBody]` is specified or inferred by API configuration. Create Input Models describing precisely the fields clients are permitted to send:
 
 ~~~csharp
 using System.ComponentModel.DataAnnotations;
@@ -413,9 +413,9 @@ public sealed class CreateTaskInputModel
 }
 ~~~
 
-Không bind trực tiếp toàn bộ domain entity nếu client chỉ được phép sửa một vài trường. Input Model giúp giảm nguy cơ overposting, trong đó client gửi thêm thuộc tính nhạy cảm như OwnerId, Status hoặc IsAdmin.
+Do not bind directly to entire domain entities when clients are only permitted to modify a few fields. Input Models reduce the risk of overposting, where clients supply extra sensitive properties such as OwnerId, Status, or IsAdmin.
 
-### 4.3. Controller gọi application service
+### 4.3. Controller Calling Application Services
 
 ~~~csharp
 [Authorize]
@@ -474,17 +474,17 @@ public sealed class TasksController : Controller
 }
 ~~~
 
-`ICurrentUser` trong ví dụ là abstraction do ứng dụng định nghĩa để lấy danh tính đã xác thực; đây không phải kiểu có sẵn bắt buộc của ASP.NET Core. Giả sử `ITaskService.GetList` trả về một collection có các thuộc tính `Id`, `Title` và `StatusLabel`; Controller ánh xạ chúng thành các hàng của ViewModel. `ITaskService` đại diện cho application service. Controller không tự viết SQL và không quyết định các quy tắc chuyển trạng thái.
+`ICurrentUser` in the example is an application-defined abstraction for retrieving the authenticated identity; it is not a mandatory built-in type of ASP.NET Core. Assume `ITaskService.GetList` returns a collection with `Id`, `Title`, and `StatusLabel` properties; the Controller maps them into ViewModel rows. `ITaskService` represents an application service. The Controller neither writes SQL directly nor decides state-transition rules.
 
-### 4.4. ViewModel và Razor View
+### 4.4. ViewModels and Razor Views
 
-ASP.NET Core thường phân biệt:
-- Domain entity: mô hình nghiệp vụ.
-- Input Model: dữ liệu nhận từ form/request.
-- ViewModel: dữ liệu đã chuẩn bị cho Razor View.
-- DTO: hợp đồng trao đổi giữa các tầng hoặc API.
+ASP.NET Core commonly distinguishes:
+- Domain entity: business model.
+- Input Model: data received from forms/requests.
+- ViewModel: data prepared for Razor Views.
+- DTO: exchange contract across layers or APIs.
 
-Ví dụ ViewModel:
+ViewModel example:
 
 ~~~csharp
 public sealed record TaskRowViewModel(
@@ -502,11 +502,11 @@ Razor View `Views/Tasks/Index.cshtml`:
 ~~~cshtml
 @model TaskListViewModel
 
-<h1>Danh sách công việc</h1>
+<h1>Task List</h1>
 
 @if (Model.IsEmpty)
 {
-    <p>Chưa có công việc.</p>
+    <p>No tasks yet.</p>
 }
 else
 {
@@ -522,24 +522,24 @@ else
 }
 ~~~
 
-Razor thực hiện HTML encoding cho biểu thức thông thường. Cần thận trọng với `Html.Raw` vì nó bỏ qua encoding; không render HTML không đáng tin cậy như nội dung an toàn.
+Razor performs HTML encoding for ordinary expressions. Be cautious with `Html.Raw` as it bypasses encoding; do not render untrusted HTML as safe content.
 
-### 4.5. Validation và ModelState
+### 4.5. Validation and ModelState
 
-Data Annotations như `[Required]` và `[StringLength]` được sử dụng bởi Model Validation. Sau model binding và validation, Controller kiểm tra `ModelState.IsValid`. Nếu không hợp lệ, action có thể trả lại View cùng Input Model để người dùng sửa.
+Data Annotations such as `[Required]` and `[StringLength]` are used by Model Validation. After model binding and validation, the Controller checks `ModelState.IsValid`. If invalid, the action can return the View along with the Input Model so the user can fix errors.
 
-`[ValidateAntiForgeryToken]` bảo vệ action POST bằng antiforgery token. `[Authorize]` yêu cầu request đã xác thực theo policy tương ứng. Cả hai giải quyết những vấn đề khác nhau: antiforgery chống request giả mạo từ trình duyệt; authorization kiểm tra quyền thực hiện hành động.
+`[ValidateAntiForgeryToken]` protects POST actions with an antiforgery token. `[Authorize]` requires an authenticated request per the corresponding policy. The two solve different problems: antiforgery prevents forged browser requests; authorization checks permission to perform an action.
 
-EF Core thường được dùng để truy cập dữ liệu qua `DbContext`, nhưng ASP.NET Core MVC không bắt buộc EF Core hoặc một Repository abstraction cụ thể. Với ứng dụng nhiều use case, application service và data access abstraction giúp tách HTTP khỏi persistence.
+EF Core is commonly used for data access via `DbContext`, though ASP.NET Core MVC does not mandate EF Core or a specific Repository abstraction. In applications with many use cases, application services and data access abstractions keep HTTP separated from persistence.
 
-## 5. So sánh luồng xử lý cùng một use case
+## 5. Comparing Processing Flows for the Same Use Case
 
-Xét use case tạo công việc có tiêu đề bắt buộc và gắn owner theo người dùng đã đăng nhập:
+Consider the use case of creating a task with a required title and setting its owner to the logged-in user:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng gửi POST /tasks"] --> B["Routing chọn request handler"]
-    B --> C{"Nền tảng"}
+    A["User sends POST /tasks"] --> B["Routing selects request handler"]
+    B --> C{"Platform"}
     C --> R["Rails: TasksController#create"]
     C --> D["Django: task_create view"]
     C --> N["ASP.NET: TasksController.Create"]
@@ -548,200 +548,200 @@ flowchart TD
     N --> V
     V --> S["Application / Model operation"]
     S --> P["Persistence"]
-    P --> O["Redirect hoặc response"]
-    O --> H["View render kết quả"]
+    P --> O["Redirect or response"]
+    O --> H["View renders result"]
 ~~~
 
-| Bước | Rails | Django | ASP.NET Core MVC |
+| Step | Rails | Django | ASP.NET Core MVC |
 |---|---|---|---|
-| Chọn handler | Rails router | URLconf | Endpoint routing |
-| Đọc input | `params` | `request.POST` và Form | Model Binding |
-| Kiểm tra input | Strong Parameters + Active Model validation | Form/ModelForm validation | Model Validation + ModelState |
-| Gán danh tính | Current user từ authentication layer | `request.user` | Claims/principal qua abstraction |
-| Thực hiện use case | Model/service object | View gọi Model/service | Controller gọi application service |
-| Lưu dữ liệu phổ biến | Active Record | Django ORM | EF Core/DbContext |
-| Phản hồi thành công | Redirect/render | Redirect/render | RedirectToAction/View/ActionResult |
-| Phản hồi validation | Render lại template với errors | Render template với form errors | Trả View với ModelState |
+| Select handler | Rails router | URLconf | Endpoint routing |
+| Read input | `params` | `request.POST` and Form | Model Binding |
+| Validate input | Strong Parameters + Active Model validation | Form/ModelForm validation | Model Validation + ModelState |
+| Assign identity | Current user from authentication layer | `request.user` | Claims/principal via abstraction |
+| Execute use case | Model/service object | View calls Model/service | Controller calls application service |
+| Common persistence | Active Record | Django ORM | EF Core/DbContext |
+| Success response | Redirect/render | Redirect/render | RedirectToAction/View/ActionResult |
+| Validation failure response | Re-render template with errors | Render template with form errors | Return View with ModelState |
 
-Tên phương thức và vị trí file khác nhau, nhưng các câu hỏi thiết kế vẫn giống nhau: ai được phép gửi trường nào, ai xác minh quyền, quy tắc nghiệp vụ nằm ở đâu, transaction bao quanh thao tác nào và View nhận dữ liệu gì?
+Method names and file locations differ, yet the design questions remain identical: who may submit which fields, what verifies permissions, where business rules live, what operations a transaction wraps, and what data the View receives?
 
-## 6. Đối chiếu form binding và validation
+## 6. Comparing Form Binding and Validation
 
-Form là nơi khác biệt giữa các framework thể hiện rõ:
+Forms are where differences across frameworks show up clearly:
 
-| Khía cạnh | Rails | Django | ASP.NET Core MVC |
+| Aspect | Rails | Django | ASP.NET Core MVC |
 |---|---|---|---|
-| Dữ liệu request | `params` | `request.POST` / `request.GET` | Model Binding |
-| Object form | Thường dùng Model hoặc Form Object | Form / ModelForm | Input Model / ViewModel |
-| Allow fields | Strong Parameters | Khai báo `fields` trong Form/ModelForm | Chọn thuộc tính trong Input Model |
-| Validation | Active Model validations | Field/Form/Model validation theo cách gọi | Data Annotations/custom validation |
-| Kết quả lỗi | `errors` trên object | `form.errors` | `ModelState` |
-| Render lại | `render :new` hoặc template | `render(request, template, context)` | `return View(input)` |
+| Request data | `params` | `request.POST` / `request.GET` | Model Binding |
+| Form object | Typically Model or Form Object | Form / ModelForm | Input Model / ViewModel |
+| Allowed fields | Strong Parameters | Declare `fields` in Form/ModelForm | Select properties on Input Model |
+| Validation | Active Model validations | Field/Form/Model validation as invoked | Data Annotations/custom validation |
+| Error output | `errors` on object | `form.errors` | `ModelState` |
+| Re-render | `render :new` or template | `render(request, template, context)` | `return View(input)` |
 
-Điểm chung: lỗi đầu vào cần được chuyển về đúng form và giữ lại dữ liệu người dùng có thể sửa. Điểm khác: framework cung cấp object, lifecycle và API validation riêng.
+Commonality: input errors must be routed back to the form while preserving user-editable data. Difference: each framework provides its own objects, lifecycle, and validation APIs.
 
-Không được nhầm validation đầu vào với quy tắc nghiệp vụ. Ví dụ title có độ dài hợp lệ chưa chắc người dùng có quyền tạo task trong dự án cụ thể. Application service vẫn phải kiểm tra quyền và domain model vẫn bảo vệ trạng thái.
+Do not confuse input validation with business rules. For example, a title of valid length does not prove the user is permitted to create tasks in a specific project. Application services must still verify permissions and domain models must still protect state.
 
-## 7. Đối chiếu Model và lớp truy cập dữ liệu
+## 7. Comparing Models and the Data Access Layer
 
-Các framework đều cung cấp ORM phổ biến, nhưng mức độ kết hợp giữa Model và persistence khác nhau:
+All three frameworks offer popular ORMs, though the degree of coupling between Model and persistence differs:
 
-| Nền tảng | Cơ chế phổ biến | Ghi chú kiến trúc |
+| Platform | Common Mechanism | Architectural Note |
 |---|---|---|
-| Rails | Active Record | Model thường gắn trực tiếp với bảng và có validation/association |
-| Django | Django ORM | Model khai báo schema/quan hệ; query qua Manager/QuerySet |
-| ASP.NET Core | EF Core | Entity và DbContext; có thể dùng repository hoặc truy vấn qua application service |
+| Rails | Active Record | Model usually maps directly to a table and holds validations/associations |
+| Django | Django ORM | Model declares schema/relationships; queries via Manager/QuerySet |
+| ASP.NET Core | EF Core | Entities and DbContext; can use repositories or query via application services |
 
-ORM không tự động tạo ra kiến trúc domain tốt. Một entity có thể chỉ là cấu trúc persistence; domain behavior có thể nằm trong entity, domain service hoặc application layer tùy cách tổ chức.
+An ORM does not automatically produce a good domain architecture. An entity can be strictly a persistence structure; domain behavior can live in entities, domain services, or the application layer depending on organization.
 
-Khi nghiệp vụ phức tạp:
-- Giữ quy tắc nghiệp vụ độc lập với HTTP.
-- Xác định transaction theo use case.
-- Đưa truy vấn vào nơi có thể kiểm soát tenant/owner.
-- Dùng DTO/ViewModel để không trả nguyên entity ra giao diện.
-- Dùng database constraint cho các bất biến cần bảo vệ đồng thời.
+When business logic grows complex:
+- Keep business rules independent of HTTP.
+- Scope transactions to use cases.
+- Place queries where tenant/owner filtering can be controlled.
+- Use DTOs/ViewModels instead of returning raw entities to UIs.
+- Use database constraints for invariants requiring concurrent protection.
 
-Rails Active Record model thường tích hợp persistence và validation. Django Model cũng mô tả schema và có thể chứa method/manager. EF Core có thể ánh xạ domain entity hoặc persistence entity riêng. Không cần ép ba nền tảng vào cùng một cấu trúc class; cần giữ cùng nguyên tắc về trách nhiệm.
+Rails Active Record models commonly integrate persistence and validation. Django Models also describe schema and can contain methods/managers. EF Core can map domain entities or separate persistence entities. Do not force all three platforms into identical class structures; preserve the same responsibility principles.
 
-## 8. Bảo mật: những trách nhiệm tương đương
+## 8. Security: Equivalent Responsibilities
 
-Tên API khác nhau, nhưng các yêu cầu bảo mật cơ bản giống nhau:
+API names differ, yet core security requirements remain identical:
 
-| Mục tiêu | Rails | Django | ASP.NET Core MVC |
+| Goal | Rails | Django | ASP.NET Core MVC |
 |---|---|---|---|
-| Xác thực | Authentication framework/gem hoặc cơ chế ứng dụng | Authentication middleware, `request.user` | Authentication middleware, ClaimsPrincipal |
-| Phân quyền | Policy/authorization logic trong ứng dụng | Permissions, decorators, mixins hoặc policy | `[Authorize]`, policy/authorization service |
-| Chống CSRF cho form | Authenticity token | CSRF middleware và `{% csrf_token %}` | Antiforgery token và `[ValidateAntiForgeryToken]` |
-| Chống mass assignment/overposting | Strong Parameters | Form khai báo field được phép | Input Model giới hạn thuộc tính |
-| XSS | ERB auto-escaping mặc định theo ngữ cảnh thông thường | Template autoescape mặc định | Razor HTML encoding |
-| Giới hạn dữ liệu | Scope/query theo current user và policy | QuerySet theo owner/tenant | Query theo user/tenant và authorization |
+| Authentication | Authentication framework/gem or app mechanism | Authentication middleware, `request.user` | Authentication middleware, ClaimsPrincipal |
+| Authorization | Policy/authorization logic in app | Permissions, decorators, mixins, or policies | `[Authorize]`, policies/authorization services |
+| Form CSRF protection | Authenticity token | CSRF middleware and `{% csrf_token %}` | Antiforgery token and `[ValidateAntiForgeryToken]` |
+| Mass assignment/overposting protection | Strong Parameters | Form declaring permitted fields | Input Model restricting properties |
+| XSS | ERB auto-escaping by default in normal contexts | Template autoescape by default | Razor HTML encoding |
+| Data scoping | Scopes/queries by current user and policy | QuerySets scoped by owner/tenant | Queries scoped by user/tenant and authorization |
 
-Một số điểm cần kiểm tra ở mọi nền tảng:
+Checkpoints across every platform:
 
-1. Không tin owner ID, role hoặc tenant ID do client tự gửi.
-2. Kiểm tra quyền trên tài nguyên cụ thể, không chỉ kiểm tra đã đăng nhập.
-3. Giới hạn query theo owner/tenant để tránh truy cập chéo dữ liệu.
-4. Dùng parameter binding/ORM query API, tránh nối chuỗi SQL.
-5. Dùng output encoding và không đánh dấu HTML không đáng tin là safe.
-6. Dùng CSRF protection cho cookie-authenticated browser requests có thay đổi trạng thái.
-7. Không trả exception, SQL hoặc stack trace nội bộ cho người dùng.
+1. Never trust client-submitted owner IDs, roles, or tenant IDs.
+2. Check permissions on specific resources, not merely whether the user is logged in.
+3. Scope queries by owner/tenant to prevent cross-tenant or cross-user data access.
+4. Use parameterized queries/ORM query APIs; avoid string-concatenated SQL.
+5. Apply output encoding and never mark untrusted HTML as safe.
+6. Enforce CSRF protection on cookie-authenticated state-changing browser requests.
+7. Never expose internal exceptions, SQL, or stack traces to users.
 
-Ẩn một nút trong View không phải authorization. Client vẫn có thể gọi endpoint trực tiếp. Server phải xác minh quyền ở mỗi use case.
+Hiding a button in a View is not authorization. Clients can still invoke the endpoint directly. The server must verify permissions in every use case.
 
-## 9. Xử lý lỗi và phản hồi HTTP
+## 9. Error Handling and HTTP Responses
 
-Cả ba nền tảng đều có thể render HTML, redirect hoặc trả JSON, nhưng cơ chế được đặt ở những nơi khác nhau.
+All three platforms can render HTML, redirect, or return JSON, though mechanisms live in different places.
 
-- **Rails:** controller có thể render template hoặc redirect; exception có thể được xử lý cục bộ, bằng `rescue_from` hoặc error handling ở tầng ứng dụng.
-- **Django:** view trả HttpResponse/redirect; exception middleware và error handlers xử lý lỗi theo phạm vi request.
-- **ASP.NET Core MVC:** controller trả IActionResult; exception middleware, exception filters hoặc Problem Details có thể chuẩn hóa lỗi.
+- **Rails:** controllers can render templates or redirect; exceptions can be handled locally, via `rescue_from`, or via application-level error handling.
+- **Django:** views return HttpResponse/redirects; exception middleware and error handlers handle request-scoped errors.
+- **ASP.NET Core MVC:** controllers return IActionResult; exception middleware, exception filters, or Problem Details can standardize errors.
 
-Lỗi validation thường cần render lại form. Lỗi không tìm thấy có thể trả 404. Lỗi xung đột nghiệp vụ có thể trả 409 cho API hoặc một trang thông báo cho HTML. Lỗi không dự kiến cần response an toàn và log nội bộ.
+Validation errors usually require re-rendering the form. Not-found errors may return 404. Business conflicts may return 409 for APIs or a notice page for HTML. Unexpected errors require safe responses and internal logging.
 
-Không nên chuyển mọi exception thành 200 hoặc hiển thị message nội bộ. Hợp đồng HTTP cần nhất quán giữa các endpoint.
+Do not turn every exception into 200 or expose internal error messages. HTTP contracts should stay consistent across endpoints.
 
-## 10. Kiểm thử theo nền tảng
+## 10. Testing Across Platforms
 
-| Loại test | Rails | Django | ASP.NET Core |
+| Test Type | Rails | Django | ASP.NET Core |
 |---|---|---|---|
-| Unit test Model/service | Minitest hoặc RSpec | Django TestCase/Python test tools | xUnit/NUnit/MSTest |
-| Controller/request test | Controller/Integration tests | Test Client với URL/view | Controller unit test hoặc MVC integration |
-| Integration test | Rails integration/system tests | TestCase, TransactionTestCase | WebApplicationFactory/TestServer |
-| Kiểm thử database | Test database, transactional fixtures | Test database và transaction test | Test database, EF Core provider/container |
-| Kiểm thử giao diện | System tests với browser driver | Browser/E2E tools | Browser/E2E tools |
+| Model/service unit tests | Minitest or RSpec | Django TestCase/Python test tools | xUnit/NUnit/MSTest |
+| Controller/request tests | Controller/Integration tests | Test Client with URLs/views | Controller unit tests or MVC integration |
+| Integration tests | Rails integration/system tests | TestCase, TransactionTestCase | WebApplicationFactory/TestServer |
+| Database tests | Test database, transactional fixtures | Test database and transaction tests | Test database, EF Core provider/containers |
+| UI tests | System tests with browser drivers | Browser/E2E tools | Browser/E2E tools |
 
-Tên framework test không quan trọng bằng phạm vi test:
+The name of the testing framework matters less than the test boundary:
 
-- Model/domain test xác minh quy tắc nghiệp vụ.
-- Request/Controller test xác minh routing, binding, status và response.
-- Repository integration test xác minh truy vấn và constraint trên database phù hợp.
-- Security test xác minh người dùng không truy cập tài nguyên ngoài quyền.
-- Browser test xác minh form và luồng tương tác quan trọng.
+- Model/domain tests verify business rules.
+- Request/Controller tests verify routing, binding, status, and responses.
+- Repository integration tests verify queries and constraints against a suitable database.
+- Security tests verify users cannot access resources outside their permissions.
+- Browser tests verify forms and critical interactive flows.
 
-Khi test transaction hoặc locking, nên dùng database engine tương thích production. SQLite, in-memory provider hoặc mock có thể không tái hiện đầy đủ behavior của database production. Đặc biệt với EF Core, InMemory provider không phải relational database; nó không chứng minh SQL translation, foreign key hoặc transaction semantics giống hệ quản trị thật.
+When testing transactions or locking, use a database engine compatible with production. SQLite, in-memory providers, or mocks may not reproduce production database behavior faithfully. Especially with EF Core, the InMemory provider is not a relational database; it does not verify SQL translation, foreign keys, or real RDBMS transaction semantics.
 
-## 11. Những điểm có thể chuyển giao khi đổi nền tảng
+## 11. Transferable Concepts When Switching Platforms
 
-Khi chuyển từ Rails sang Django hoặc ASP.NET Core MVC, hãy giữ lại tư duy phân chia trách nhiệm:
+When moving from Rails to Django or ASP.NET Core MVC, carry over the mindset of separating responsibilities:
 
-- Controller-equivalent nhận request và chọn response.
-- View/Template/Razor chỉ trình bày dữ liệu đã chuẩn bị.
-- Model/domain giữ trạng thái và quy tắc nghiệp vụ.
-- Form/input model là hợp đồng đầu vào.
-- ViewModel/DTO là hợp đồng đầu ra.
-- Repository/ORM chịu trách nhiệm persistence.
-- Authentication xác định danh tính; authorization kiểm tra quyền.
-- Transaction bao quanh use case cần tính nguyên tử.
-- Test được đặt theo ranh giới cần xác minh.
+- The Controller-equivalent receives requests and chooses responses.
+- Views/Templates/Razor only present prepared data.
+- Models/domain hold state and business rules.
+- Form/input models are input contracts.
+- ViewModels/DTOs are output contracts.
+- Repositories/ORMs handle persistence.
+- Authentication establishes identity; authorization checks permissions.
+- Transactions wrap use cases requiring atomicity.
+- Tests are placed at the boundaries needing verification.
 
-Những gì cần học lại là API và convention cụ thể:
-- Rails: routes, controller callbacks, params, Strong Parameters, Active Record, partial và Rails testing.
-- Django: URLconf, function/class-based views, Form/ModelForm, QuerySet, middleware và Django testing.
-- ASP.NET Core: routing, dependency injection, model binding, ModelState, filters/middleware, Razor và WebApplicationFactory.
+What must be relearned are the concrete APIs and conventions:
+- Rails: routes, controller callbacks, params, Strong Parameters, Active Record, partials, and Rails testing.
+- Django: URLconf, function/class-based views, Form/ModelForm, QuerySets, middleware, and Django testing.
+- ASP.NET Core: routing, dependency injection, model binding, ModelState, filters/middleware, Razor, and WebApplicationFactory.
 
-Không nên mang nguyên cách đặt tên class hoặc package từ framework này sang framework khác rồi coi đó là tương đương. Hãy xác định trách nhiệm trước, sau đó chọn cơ chế tự nhiên của nền tảng.
+Do not carry class or package naming verbatim from one framework to another and assume equivalence. Identify responsibilities first, then choose the platform's idiomatic mechanism.
 
-## 12. Chọn nền tảng và mức abstraction
+## 12. Choosing a Platform and Level of Abstraction
 
-Cả ba framework đều hỗ trợ xây dựng ứng dụng MVC server-rendered. Chọn framework phụ thuộc vào ngôn ngữ, hệ sinh thái, kỹ năng đội ngũ, tích hợp cần thiết, vận hành và yêu cầu sản phẩm.
+All three frameworks support building server-rendered MVC applications. Framework choice depends on language, ecosystem, team skills, required integrations, operations, and product needs.
 
-| Tiêu chí | Rails | Django | ASP.NET Core MVC |
+| Criterion | Rails | Django | ASP.NET Core MVC |
 |---|---|---|---|
-| Ngôn ngữ | Ruby | Python | C# |
-| Phong cách | Convention mạnh, nhiều chức năng tích hợp | Framework đầy đủ, tách app và URLconf rõ | Tích hợp sâu với .NET, DI và middleware |
-| ORM phổ biến | Active Record | Django ORM | EF Core |
-| Template | ERB và các lựa chọn khác | Django Template | Razor |
-| Điểm mạnh về quy ước | Resourceful routing, convention over configuration | App, URLconf, Form/ModelForm, admin ecosystem | Strong typing, DI, middleware, model binding |
-| Trade-off cần chú ý | Active Record có thể gom nhiều trách nhiệm vào model | View function/class có thể phình nếu thiếu application boundary | Cần thiết kế rõ Input Model, ViewModel và service boundary |
+| Language | Ruby | Python | C# |
+| Style | Strong conventions, batteries included | Full-featured framework, explicit apps and URLconf | Deep integration with .NET, DI, and middleware |
+| Common ORM | Active Record | Django ORM | EF Core |
+| Templates | ERB and alternatives | Django Templates | Razor |
+| Convention strengths | Resourceful routing, convention over configuration | Apps, URLconf, Form/ModelForm, admin ecosystem | Strong typing, DI, middleware, model binding |
+| Trade-offs to watch | Active Record can accumulate too many responsibilities in models | View functions/classes can bloat without an application boundary | Must explicitly design Input Models, ViewModels, and service boundaries |
 
-Không framework nào tự động bảo đảm kiến trúc tốt. Convention có thể tăng tốc phát triển nhưng vẫn cần kiểm soát dependency, quyền truy cập, transaction và độ phức tạp của model/controller.
+No framework guarantees good architecture automatically. Conventions speed up development, yet dependencies, access permissions, transactions, and model/controller complexity still require discipline.
 
-### 12.1. Khi nào nên thêm service/presenter layer?
+### 12.1. When to Add a Service/Presenter Layer?
 
-Có thể thêm lớp ứng dụng hoặc presenter khi:
-- Một thao tác gồm nhiều bước hoặc nhiều repository.
-- Nghiệp vụ được gọi từ web, background job và message handler.
-- Cần transaction rõ ràng.
-- Logic hiển thị được dùng lại hoặc cần unit test riêng.
-- Controller/View function bắt đầu chứa nhiều nhánh nghiệp vụ.
-- Domain cần tách khỏi ORM hoặc framework.
+You can add an application or presenter layer when:
+- An operation spans multiple steps or repositories.
+- Business logic is invoked from web, background jobs, and message handlers.
+- Explicit transaction boundaries are needed.
+- Presentation logic is reused or needs isolated unit testing.
+- Controllers/View functions begin accumulating complex business branches.
+- The domain needs isolation from the ORM or framework.
 
-Không cần thêm một lớp chỉ để đổi tên phương thức rồi chuyển tiếp lời gọi. Abstraction nên bảo vệ một ranh giới có ý nghĩa.
+Do not add a layer merely to rename a method and forward calls. Abstractions should protect meaningful boundaries.
 
-## 13. Những sai lầm thường gặp khi đối chiếu framework
+## 13. Common Mistakes When Comparing Frameworks
 
-| Sai lầm | Vì sao sai | Cách hiểu đúng |
+| Mistake | Why It Is Wrong | Correct Understanding |
 |---|---|---|
-| Django View chính là View của MVC | Django View nhận request và trả response | Nó gần vai trò Controller; Django Template gần View |
-| Rails Model chỉ là database row | Active Record model có association, validation và hành vi | Có thể chứa domain behavior, nhưng cần tránh fat model |
-| ASP.NET Core Model chỉ có một class Model | Thuật ngữ Model bao gồm nhiều dạng dữ liệu | Phân biệt entity, input model, view model và DTO |
-| ORM tự động giải quyết phân quyền | Query hợp lệ vẫn có thể trả dữ liệu sai owner | Giới hạn query và kiểm tra authorization |
-| Form validation thay thế domain validation | Use case có thể được gọi từ nhiều nguồn | Bảo vệ bất biến trong domain/application |
-| Strong Parameters/Model Binding là authorization | Chỉ kiểm soát binding trường, không chứng minh quyền | Kiểm tra quyền theo người dùng và tài nguyên |
-| View có thể quyết định quyền cuối cùng | Client có thể gọi endpoint trực tiếp | Server xác minh quyền ở use case |
-| Mọi dự án phải có Repository pattern | Framework ORM đã cung cấp abstraction persistence | Chỉ thêm repository khi nó tạo ranh giới có ích |
-| Test bằng mock chứng minh database đúng | Mock không thực thi SQL hoặc constraint | Dùng integration test với database phù hợp |
+| Django View is MVC's View | Django Views receive requests and return responses | It is close to the Controller role; Django Templates align with View |
+| Rails Model is only a database row | Active Record models carry associations, validations, and behavior | Can hold domain behavior, though fat models should be avoided |
+| ASP.NET Core Model is a single Model class | The term Model spans multiple data shapes | Distinguish entities, input models, view models, and DTOs |
+| ORMs automatically enforce authorization | Valid queries can still return another owner's data | Scope queries and enforce authorization |
+| Form validation replaces domain validation | Use cases can be invoked from multiple entry points | Protect invariants in domain/application layers |
+| Strong Parameters/Model Binding is authorization | They only control field binding, not permission | Check permissions by user and resource |
+| Views can make final permission decisions | Clients can call endpoints directly | Server verifies permissions in use cases |
+| Every project must use the Repository pattern | Framework ORMs already provide a persistence abstraction | Add repositories only when they create useful boundaries |
+| Mock tests prove the database works | Mocks do not execute SQL or constraints | Use integration tests with an appropriate database |
 
-## 14. Quy trình đọc một codebase MVC mới
+## 14. Process for Reading a New MVC Codebase
 
-Khi bắt đầu với một framework hoặc dự án chưa quen, có thể đọc theo trình tự:
+When starting with an unfamiliar framework or project, read in this order:
 
-1. Tìm route/URL mapping để biết request đi vào đâu.
-2. Mở controller action hoặc Django view được route gọi.
-3. Xác định dữ liệu đầu vào được binding và kiểm tra ở đâu.
-4. Theo lời gọi sang application service, model method hoặc use case.
-5. Tìm ORM/repository và cách query được giới hạn theo owner/tenant.
-6. Xác định template/ViewModel/serializer dùng để tạo response.
-7. Kiểm tra error handler, authentication, authorization và CSRF.
-8. Tìm test tương ứng với request và persistence.
-9. Vẽ lại luồng request bằng tên thành phần thực tế của framework.
+1. Find route/URL mappings to see where requests enter.
+2. Open the controller action or Django view invoked by the route.
+3. Identify where input data is bound and validated.
+4. Trace calls into application services, model methods, or use cases.
+5. Locate the ORM/repositories and how queries are scoped by owner/tenant.
+6. Identify templates/ViewModels/serializers used to produce responses.
+7. Inspect error handlers, authentication, authorization, and CSRF.
+8. Locate tests covering requests and persistence.
+9. Redraw the request flow using the framework's actual component names.
 
-Khi đã xác định được luồng, hãy đánh giá xem trách nhiệm có nằm đúng nơi không: Controller có đang chứa nghiệp vụ? Template có truy vấn database? Model có phụ thuộc HTTP? Query có lọc đúng người dùng? Test có kiểm tra database thật khi cần?
+Once the flow is mapped, evaluate whether responsibilities sit in the right places: are Controllers holding business logic? Are templates querying the database? Are Models coupled to HTTP? Do queries filter by the right user? Do tests hit a real database where needed?
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key Takeaways
 
-Rails và ASP.NET Core MVC dùng thuật ngữ MVC khá trực tiếp. Django dùng MTV: Django View nhận request và tạo response nên đảm nhiệm vai trò gần với Controller; Django Template là phần tương ứng với View. Đây là khác biệt thuật ngữ quan trọng nhất khi đối chiếu ba nền tảng.
+Rails and ASP.NET Core MVC use MVC terminology fairly directly. Django uses MTV: Django Views receive requests and return responses, thereby fulfilling a Controller-like role; Django Templates correspond to Views. This is the single most important terminology difference when comparing the three platforms.
 
-Rails thường dùng Active Record cho Model và convention để nối route/controller/template. Django dùng URLconf, function/class-based view, Model, Form/ModelForm và Template. ASP.NET Core MVC dùng routing, Controller, Model Binding, ModelState, Razor View và thường kết hợp EF Core cho persistence. Mỗi framework có API riêng nhưng đều cần phân tách input contract, nghiệp vụ, lưu trữ và trình bày.
+Rails commonly uses Active Record for Models and conventions to wire routes/controllers/templates. Django uses URLconf, function/class-based views, Models, Form/ModelForm, and Templates. ASP.NET Core MVC uses routing, Controllers, Model Binding, ModelState, Razor Views, and commonly pairs with EF Core for persistence. Each framework has its own APIs, yet all require separating input contracts, business logic, storage, and presentation.
 
-Khi chuyển nền tảng, hãy giữ nguyên các nguyên tắc: Controller-equivalent điều phối HTTP; View chỉ trình bày; Model/domain bảo vệ quy tắc; application service điều phối use case phức tạp; ORM/repository quản lý persistence; server xác minh quyền; transaction và test bảo vệ tính nhất quán dữ liệu. Đối chiếu trách nhiệm trước khi đối chiếu tên class sẽ giúp đọc và thiết kế ứng dụng MVC trên bất kỳ nền tảng nào.
+When switching platforms, retain the core principles: Controller-equivalents coordinate HTTP; Views only present; Models/domain protect rules; application services coordinate complex use cases; ORMs/repositories manage persistence; servers enforce permissions; and transactions and tests protect data consistency. Mapping responsibilities before mapping class names helps you read and design MVC applications on any platform.

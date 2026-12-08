@@ -1,33 +1,33 @@
-# Kiểm tra origin không bị expose ngoài ý muốn
+# Verifying the Origin Is Not Unintentionally Exposed
 
-## 1. Origin server là gì và vì sao cần bảo vệ?
+## 1. What Is an Origin Server and Why Must It Be Protected?
 
-Trong kiến trúc API đặt sau CDN, WAF hoặc API gateway, **origin server** là hệ thống gốc nhận request từ lớp edge và xử lý ứng dụng: load balancer, reverse proxy hoặc backend API. Client thông thường chỉ nên truy cập qua hostname công khai và edge đã được thiết kế để áp dụng TLS policy, WAF, authentication gateway, rate limit, bot protection, routing và logging.
+In an API architecture behind a CDN, WAF, or API gateway, the **origin server** is the backend-facing system receiving requests from the edge layer and processing the application: a load balancer, reverse proxy, or backend API. Normal clients should access the system solely through the public hostname and edge designed to enforce TLS policies, WAF rules, gateway authentication, rate limiting, bot protection, routing, and logging.
 
-Nếu origin có thể được truy cập trực tiếp từ Internet, caller có thể bỏ qua một phần hoặc toàn bộ các kiểm soát ở edge. Ví dụ, WAF chặn một request độc hại ở CDN nhưng attacker tìm được IP origin và gửi cùng request trực tiếp đến load balancer. Nếu origin chỉ tin rằng “request đến từ mạng Internet là hợp lệ”, các policy ở CDN không còn là ranh giới bảo vệ thực sự.
+If the origin can be reached directly from the Internet, callers can bypass part or all of the edge controls. For instance, the WAF may block a malicious request at the CDN, but an attacker discovers the origin IP and sends the same request straight to the load balancer. If the origin trusts that "requests arriving from the Internet are already vetted," CDN policies cease to be an effective security boundary.
 
-Mục tiêu không nhất thiết là làm cho địa chỉ IP origin trở thành bí mật tuyệt đối. DNS lịch sử, certificate transparency, cấu hình sai hoặc dữ liệu vận hành có thể làm lộ địa chỉ. Mục tiêu là bảo đảm rằng **biết địa chỉ origin cũng không cho phép bypass edge**: network policy chỉ nhận traffic từ đường kết nối được phép, origin xác minh caller ở lớp kết nối/ứng dụng và backend vẫn thực thi authentication, authorization như bình thường.
+The objective is not necessarily keeping the origin IP address an absolute secret. Historical DNS, certificate transparency, misconfigurations, or operational data can leak addresses. The goal is guaranteeing that **knowing the origin address still does not allow bypassing the edge**: network policies accept traffic only from authorized connection paths, the origin authenticates callers at the connection/application layer, and the backend continues enforcing authentication and authorization as usual.
 
-Trong bài này, “origin” là origin server/upstream API trong kiến trúc deployment/runtime. Nó khác với HTTP request header `Origin` của trình duyệt được dùng trong CORS. CORS kiểm soát browser có được đọc response cross-origin hay không; nó không ngăn một client kết nối trực tiếp tới IP origin.
+In this lesson, "origin" refers to the origin server/upstream API in deployment/runtime architecture. It differs from the browser HTTP `Origin` request header used in CORS. CORS governs whether a browser may read a cross-origin response; it does not stop a client from connecting directly to an origin IP.
 
-## 2. Threat model: điều gì xảy ra khi origin bị expose?
+## 2. Threat Model: What Happens When an Origin Is Exposed?
 
-Khi origin có đường truy cập trực tiếp, các rủi ro thường gặp gồm:
+When an origin has a direct access path, common risks include:
 
-- **Bypass WAF:** request không đi qua rule phát hiện injection, exploit pattern, bot hoặc payload bất thường.
-- **Bypass rate limit/bot control:** attacker gửi traffic thẳng tới origin, làm cạn connection, thread, CPU hoặc downstream budget.
-- **Bypass gateway authentication/routing:** route vốn chỉ được expose sau gateway có thể bị gọi trực tiếp nếu backend không tự xác minh identity.
-- **Lộ endpoint nội bộ:** health, debug, actuator, admin hoặc route cũ có thể được expose trên listener origin.
-- **Host/SNI confusion:** origin chấp nhận hostname tùy ý, dẫn tới route nhầm virtual host hoặc phục vụ ứng dụng không intended.
-- **Header spoofing:** origin tin `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Authenticated-User` hoặc tenant header do caller tự gửi.
-- **Direct-to-origin denial of service:** edge không còn là điểm hấp thụ traffic duy nhất; origin nhận tải trực tiếp.
-- **Sai lệch logging và audit:** request bypass edge có thể không có request ID, client identity hoặc security telemetry theo chuẩn.
+- **WAF bypass:** requests skip rules detecting injections, exploit patterns, bots, or anomalous payloads.
+- **Rate limit/bot control bypass:** attackers send traffic straight to the origin, exhausting connections, threads, CPU, or downstream budgets.
+- **Gateway authentication/routing bypass:** routes meant to be exposed only behind the gateway can be invoked directly if the backend does not authenticate identities itself.
+- **Internal endpoint exposure:** health, debug, actuator, admin, or legacy routes may be exposed on the origin listener.
+- **Host/SNI confusion:** the origin accepts arbitrary hostnames, routing to unintended virtual hosts or serving the wrong application.
+- **Header spoofing:** the origin trusts caller-supplied `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Authenticated-User`, or tenant headers.
+- **Direct-to-origin denial of service:** the edge is no longer the sole traffic absorber; the origin takes load directly.
+- **Logging and audit gaps:** edge-bypassing requests may lack standardized request IDs, client identities, or security telemetry.
 
-Assessment cần xác định các ingress path thực tế: IPv4, IPv6, public/private load balancer, DNS name phụ, port thay thế, Kubernetes ingress, cloud service endpoint và đường quản trị. Một hostname đã proxy qua CDN không chứng minh mọi địa chỉ của origin đều được bảo vệ.
+Assessments must identify actual ingress paths: IPv4, IPv6, public/private load balancers, secondary DNS names, alternate ports, Kubernetes ingresses, cloud service endpoints, and management paths. Having one hostname proxied through a CDN does not prove all origin addresses are protected.
 
-## 3. Vẽ đường đi request và trust boundary
+## 3. Diagramming Request Paths and Trust Boundaries
 
-Trước khi kiểm tra, mô tả đường đi hợp lệ của request:
+Before testing, document the valid request path:
 
 ```mermaid
 flowchart LR
@@ -39,55 +39,55 @@ flowchart LR
     X[Direct Internet Client] -. should be blocked .-> O
 ```
 
-Với từng hop, ghi rõ:
+For every hop, specify:
 
-| Hop | Caller được phép | Kiểm soát cần có |
+| Hop | Permitted caller | Required controls |
 |---|---|---|
-| Client → edge | Client Internet hoặc consumer được công bố. | HTTPS, edge policy, authentication theo API contract, rate limit. |
-| Edge → origin | Chỉ edge/CDN/gateway được phê duyệt. | Private connectivity hoặc source ACL kết hợp mTLS/origin authentication. |
-| Origin LB → ingress | Load balancer/ingress trong trust boundary. | Security group/network policy, TLS/mTLS nếu phù hợp, listener tối thiểu. |
-| Ingress → service | Workload được định danh. | Workload identity, mTLS/service authorization, route policy. |
-| Service → data/dependency | Service có nhu cầu nghiệp vụ. | Least privilege, private network, secret management và authorization. |
+| Client → edge | Internet clients or published consumers. | HTTPS, edge policies, authentication per API contract, rate limits. |
+| Edge → origin | Approved edge/CDN/gateway only. | Private connectivity or source ACLs combined with mTLS/origin authentication. |
+| Origin LB → ingress | Load balancer/ingress within the trust boundary. | Security groups/network policies, TLS/mTLS where appropriate, minimal listeners. |
+| Ingress → service | Identified workloads. | Workload identity, mTLS/service authorization, route policies. |
+| Service → data/dependencies | Services with business need. | Least privilege, private networking, secret management, and authorization. |
 
-Không coi một hop đã xác thực là bằng chứng mọi hop sau đó an toàn. Backend vẫn phải xác thực token/delegation hoặc workload identity theo kiến trúc và kiểm tra quyền trên object/tenant. Edge là một lớp kiểm soát, không phải lý do để bỏ authorization ở service.
+Do not treat one authenticated hop as proof that subsequent hops are safe. The backend must still verify tokens/delegations or workload identities per architecture and check object/tenant permissions. The edge is a control layer, never an excuse to omit authorization in services.
 
-## 4. Kiểm kê mọi điểm ingress của origin
+## 4. Inventorying All Origin Ingress Points
 
-Lập inventory trước khi kết luận origin không bị expose. Kiểm tra những tài nguyên thuộc phạm vi được phép:
+Build an inventory before concluding an origin is not exposed. Inspect authorized assets within scope:
 
-- Public IPv4 và IPv6 của load balancer, VM, reverse proxy hoặc Kubernetes ingress.
-- DNS A/AAAA/CNAME của hostname chính và hostname phụ đã biết.
-- DNS record cũ, record staging, test, legacy hoặc hostname của nhà cung cấp được tổ chức quản lý.
-- Listener/port public: HTTPS, HTTP redirect, alternate TLS port và management port.
-- Origin hostname riêng được CDN/gateway cấu hình.
-- Public cloud load balancer, public IP, NAT mapping, firewall/security group và network ACL.
-- Kubernetes `Service` kiểu `LoadBalancer`/`NodePort`, ingress controller và service được expose qua gateway khác.
-- Admin console, actuator, metrics, health/debug endpoint và diagnostic port.
-- IPv6 listener hoặc network path chưa được áp dụng cùng policy IPv4.
+- Public IPv4 and IPv6 addresses of load balancers, VMs, reverse proxies, or Kubernetes ingresses.
+- DNS `A`/`AAAA`/`CNAME` records of primary and known secondary hostnames.
+- Legacy, staging, test, or organization-managed vendor DNS records.
+- Public listeners/ports: HTTPS, HTTP redirects, alternate TLS ports, and management ports.
+- Dedicated origin hostnames configured in CDN/gateways.
+- Public cloud load balancers, public IPs, NAT mappings, firewalls/security groups, and network ACLs.
+- Kubernetes `Service` objects of type `LoadBalancer`/`NodePort`, ingress controllers, and services exposed through another gateway.
+- Admin consoles, actuators, metrics, health/debug endpoints, and diagnostic ports.
+- IPv6 listeners or network paths missing policies applied to IPv4.
 
-Chỉ kiểm tra asset thuộc tổ chức và đã nằm trong scope assessment. Không quét dải IP của CDN/cloud provider hoặc địa chỉ bên thứ ba chỉ vì chúng xuất hiện trong DNS/history. Khi không chắc quyền sở hữu, xác nhận với owner hạ tầng trước khi gửi traffic kiểm thử.
+Only test assets owned by the organization and within assessment scope. Never scan CDN/cloud provider IP ranges or third-party addresses merely because they appear in DNS/history. Whenever ownership is uncertain, confirm with the infrastructure owner before sending test traffic.
 
-## 5. DNS và dấu vết làm lộ origin
+## 5. DNS and Footprints That Expose Origins
 
-Một số nguồn có thể làm lộ địa chỉ origin:
+Several sources can disclose origin addresses:
 
-- DNS A/AAAA record trỏ trực tiếp tới origin thay vì edge.
-- Subdomain cũ hoặc hostname staging không còn dùng nhưng vẫn trỏ tới cùng load balancer.
-- DNS-only record cho mail, FTP, status page hoặc service khác dùng chung IP với API origin.
-- Certificate transparency log chứa hostname phụ hoặc tên origin.
-- Public documentation, source map, error page, repository, ticket hoặc cấu hình mẫu vô tình chứa IP/hostname.
-- Response header, redirect, error message hoặc email alert tiết lộ hostname nội bộ.
-- Dữ liệu DNS lịch sử hoặc record passive DNS được công bố bởi dịch vụ bên ngoài.
+- `A`/`AAAA` DNS records pointing straight to the origin rather than the edge.
+- Legacy subdomains or unused staging hostnames still pointing to the same load balancer.
+- DNS-only records for mail, FTP, status pages, or other services sharing an IP with the API origin.
+- Certificate transparency logs containing secondary hostnames or origin names.
+- Public docs, source maps, error pages, repositories, tickets, or sample configs inadvertently containing IPs/hostnames.
+- Response headers, redirects, error messages, or email alerts leaking internal hostnames.
+- Historical DNS or passive DNS records published by external services.
 
-DNS enumeration trong phạm vi được phép giúp phát hiện asset bị quên, nhưng việc tìm thấy origin IP không tự động chứng minh có lỗ hổng. Cần xác minh bằng kiểm tra kết nối và policy: địa chỉ đó có nhận request từ nguồn Internet tùy ý hay chỉ nhận edge traffic được phép?
+Authorized DNS enumeration uncovers forgotten assets, yet finding an origin IP does not by itself prove a vulnerability. Verify via connection and policy checks: does that address accept requests from arbitrary Internet sources, or only authorized edge traffic?
 
-Không dùng “ẩn IP” làm biện pháp bảo vệ duy nhất. Nếu origin IP đã lộ, firewall/security group và origin authentication vẫn phải ngăn direct access. Ngược lại, nếu origin chỉ được bảo vệ bằng obscurity, một record DNS phụ hoặc lỗi cấu hình có thể làm mất toàn bộ lớp bảo vệ.
+Never rely on "hiding the IP" as the sole defense. Even if an origin IP is known, firewalls/security groups and origin authentication must still block direct access. Conversely, if an origin relies purely on obscurity, a single auxiliary DNS record or misconfiguration nullifies the entire defense.
 
-## 6. Network restriction: chỉ nhận traffic từ edge
+## 6. Network Restrictions: Accepting Traffic Only from the Edge
 
-Biện pháp mạnh là đặt origin trên private network và chỉ cho edge kết nối qua private link, VPN/tunnel, peering hoặc kết nối riêng được kiểm soát. Nếu phải dùng public origin, giới hạn inbound source ở firewall/security group/network ACL theo dải IP chính thức của CDN/gateway.
+A strong measure is placing the origin on a private network and allowing the edge to connect only via private links, VPNs/tunnels, peering, or controlled dedicated connections. If a public origin is unavoidable, restrict inbound sources in firewalls/security groups/network ACLs to the official IP ranges of the CDN/gateway.
 
-Ví dụ policy logic:
+Example policy logic:
 
 ```text
 Inbound to origin HTTPS listener:
@@ -100,90 +100,90 @@ Management listeners:
   DENY  source = public Internet
 ```
 
-Khi dùng IP range của CDN/provider:
+When using CDN/provider IP ranges:
 
-- Lấy danh sách từ tài liệu/channels chính thức của provider, không copy từ blog hoặc IP list cũ.
-- Tự động cập nhật security group/firewall khi provider thay đổi ranges; theo dõi lỗi cập nhật.
-- Giới hạn đúng port và protocol; không mở toàn bộ subnet nếu chỉ cần HTTPS.
-- Kiểm tra IPv4 và IPv6 riêng; không để IPv6 public mở trong khi IPv4 đã allowlist.
-- Xác minh health check source thực sự cần thiết và giới hạn riêng.
-- Không cho phép toàn bộ cloud provider CIDR nếu chỉ cần edge egress ranges.
+- Pull lists from the provider's official channels/documentation, never copy from blogs or stale IP lists.
+- Automate security group/firewall updates when providers update ranges; monitor for update failures.
+- Restrict exact ports and protocols; never open an entire subnet if only HTTPS is needed.
+- Inspect IPv4 and IPv6 separately; never leave IPv6 wide open while IPv4 is allowlisted.
+- Verify which health-check sources are genuinely needed and restrict them separately.
+- Never allow an entire cloud provider CIDR when only edge egress ranges are required.
 
-IP allowlist là một lớp network control, không thay thế mTLS hoặc authentication ở origin. Nếu provider hỗ trợ private origin connectivity, ưu tiên phương án đó khi phù hợp với kiến trúc và yêu cầu vận hành.
+IP allowlists are a network control layer, not a replacement for mTLS or origin authentication. If the provider supports private origin connectivity, prefer it when compatible with architecture and operations.
 
-## 7. Xác thực kết nối edge-to-origin
+## 7. Authenticating Edge-to-Origin Connections
 
-Kết hợp network restriction với bằng chứng caller ở lớp TLS hoặc ứng dụng. Các lựa chọn gồm:
+Combine network restrictions with caller proof at the TLS or application layer. Options include:
 
 ### Mutual TLS (mTLS)
 
-Origin yêu cầu client certificate từ CDN/gateway hoặc reverse proxy được phê duyệt. Origin kiểm tra certificate chain, trust anchor, validity, Extended Key Usage và danh tính/SAN theo policy. Chỉ certificate từ client được tin cậy mới được kết nối tới listener.
+The origin requires a client certificate from the approved CDN/gateway or reverse proxy. The origin validates the certificate chain, trust anchor, validity, Extended Key Usage, and identity/SAN per policy. Only certificates from trusted clients may connect to the listener.
 
-- Quản lý CA/trust store riêng cho origin authentication.
-- Có rotation và overlap có giới hạn khi đổi certificate.
-- Thu hồi certificate khi integration bị disable hoặc key compromise.
-- Không chỉ kiểm tra certificate có chain hợp lệ; cần ánh xạ identity đúng edge/gateway.
-- Kiểm thử cả trường hợp thiếu certificate, certificate không đúng CA, hết hạn và certificate của workload khác.
+- Maintain a dedicated CA/trust store for origin authentication.
+- Enforce rotation and bounded overlap windows when replacing certificates.
+- Revoke certificates when an integration is disabled or keys are compromised.
+- Do not merely check for a valid chain; map the identity to the exact edge/gateway.
+- Test missing certificates, wrong-CA certificates, expired certificates, and certificates belonging to other workloads.
 
-### Origin authentication header hoặc signed request
+### Origin authentication headers or signed requests
 
-Một số nền tảng cung cấp secret header, signed request hoặc cơ chế origin pull authentication. Nếu dùng shared secret header:
+Some platforms offer secret headers, signed requests, or origin-pull authentication mechanisms. If using a shared secret header:
 
-- Edge phải xóa header cùng tên do client gửi rồi mới chèn giá trị do edge quản lý.
-- Origin so sánh secret an toàn và không ghi giá trị vào log.
-- Secret được lưu trong secret manager, có rotation, scope và quy trình revoke.
-- Header chỉ là lớp bổ sung; request vẫn cần đi qua network path được phép.
-- Không dùng một secret tĩnh duy nhất không có kế hoạch rotation cho mọi môi trường.
+- The edge must strip any client-sent header of the same name before injecting the edge-managed value.
+- The origin performs constant-time/safe secret comparison and never logs the value.
+- The secret is stored in a secret manager with rotation, scoping, and revocation procedures.
+- Headers serve as a supplementary layer; requests must still traverse permitted network paths.
+- Never use a single static secret without a rotation plan across all environments.
 
-Nếu provider hỗ trợ chữ ký request theo timestamp/nonce, xác minh signature và replay window theo contract. Đảm bảo body canonicalization và key rotation đúng chuẩn provider.
+If the provider supports request signatures with timestamps/nonces, verify signatures and replay windows per contract. Ensure body canonicalization and key rotation follow provider standards.
 
-Không dùng `User-Agent`, `Referer`, hostname hoặc một header do Internet client có thể tự đặt làm bằng chứng origin request đến từ CDN.
+Never use `User-Agent`, `Referer`, hostnames, or any header an Internet client can set itself as proof that an origin request came from the CDN.
 
-## 8. TLS, SNI và Host validation ở origin
+## 8. TLS, SNI, and Host Validation at the Origin
 
-Origin cần xác minh đúng hostname và kết nối TLS theo cấu hình dự kiến:
+The origin must verify expected hostnames and TLS connections:
 
-- Chỉ bật listener HTTPS cần thiết; nếu giữ HTTP để redirect, giới hạn đường truy cập và tránh để direct origin HTTP phục vụ API nhạy cảm.
-- Dùng certificate đúng hostname origin/upstream và tự động gia hạn có giám sát.
-- Edge phải xác minh certificate của origin; không tắt certificate validation để “sửa” lỗi TLS.
-- Cấu hình SNI và upstream Host rõ ràng; không nhận mọi Host header rồi định tuyến theo giá trị không kiểm soát.
-- Từ chối Host không nằm trong allowlist hoặc không map tới virtual host hợp lệ.
-- Tránh fallback virtual host trả ứng dụng admin/default site khi Host lạ.
-- Giữ TLS version/cipher policy theo baseline của tổ chức và provider.
+- Enable only necessary HTTPS listeners; if keeping HTTP for redirects, restrict access paths and avoid letting direct origin HTTP serve sensitive APIs.
+- Use certificates matching the origin/upstream hostname with monitored automated renewal.
+- The edge must verify the origin certificate; never disable certificate validation to "fix" TLS errors.
+- Configure SNI and upstream `Host` explicitly; never accept arbitrary `Host` headers and route on unchecked values.
+- Reject `Host` values not on an allowlist or not mapping to a valid virtual host.
+- Avoid fallback virtual hosts serving admin/default sites on unrecognized `Host` values.
+- Keep TLS version/cipher policies aligned with organizational and provider baselines.
 
-Host validation ngăn request trực tiếp hoặc request qua proxy bị định tuyến sang virtual host không intended. Tuy nhiên, Host header đúng không chứng minh caller là edge; attacker có thể tự gửi Host đúng. Cần kết hợp network restriction và origin authentication.
+Host validation stops direct or proxied requests from routing to unintended virtual hosts. However, a valid `Host` header does not prove the caller is the edge; attackers can supply matching `Host` headers themselves. Combine it with network restrictions and origin authentication.
 
-## 9. Không tin forwarded headers từ caller tùy ý
+## 9. Never Trust Arbitrary Forwarded Headers from Callers
 
-Các header như `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `Forwarded`, `X-Authenticated-User`, `X-Client-ID` và `X-Tenant-ID` có thể ảnh hưởng tới logging, redirect, rate limit hoặc authorization nếu backend tin chúng.
+Headers such as `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `Forwarded`, `X-Authenticated-User`, `X-Client-ID`, and `X-Tenant-ID` can distort logging, redirects, rate limits, or authorization if trusted by the backend.
 
-Edge/origin proxy cần:
+Edge/origin proxies must:
 
-1. Xóa hoặc ghi đè header forwarding/identity cùng tên do Internet client gửi.
-2. Chỉ thêm giá trị đã được xác minh từ connection context.
-3. Xác định chính xác proxy hop nào được tin cậy và chỉ parse chain từ các hop đó.
-4. Backend chỉ chấp nhận identity header từ proxy/workload đã xác thực qua private network hoặc mTLS.
-5. Không dùng `X-Tenant-ID` do client tự chọn làm tenant authorization context.
-6. Không dùng `X-Forwarded-For` tùy ý làm căn cứ duy nhất cho rate limit hoặc security decision.
+1. Strip or overwrite same-named forwarding/identity headers sent by Internet clients.
+2. Add only values verified from connection context.
+3. Explicitly specify which proxy hops are trusted and parse chains only from those hops.
+4. Backends accept identity headers only from proxies/workloads authenticated over private networks or mTLS.
+5. Never use a client-selected `X-Tenant-ID` as tenant authorization context.
+6. Never use an arbitrary `X-Forwarded-For` as the sole basis for rate limits or security decisions.
 
-Nếu attacker gọi trực tiếp origin và tự gửi `X-Forwarded-For: 127.0.0.1` hoặc `X-Authenticated-User: admin`, origin không được coi những giá trị đó là đáng tin. Hãy kiểm thử request spoof header qua cả edge và direct-origin path.
+If an attacker reaches the origin directly and sends `X-Forwarded-For: 127.0.0.1` or `X-Authenticated-User: admin`, the origin must never trust those values. Test spoofed headers across both the edge and direct-origin paths.
 
-## 10. Tách listener public, private và management
+## 10. Separating Public, Private, and Management Listeners
 
-Không nên dùng một listener/interface cho mọi loại traffic. Tách rõ:
+Do not share one listener/interface across all traffic types. Separate clearly:
 
-- Public edge-facing origin listener: chỉ nhận edge/gateway traffic.
-- Internal service listener: chỉ nhận workload hoặc network nội bộ được phê duyệt.
-- Management listener: chỉ qua VPN/bastion/private management network và identity đặc quyền.
-- Health/metrics listener: chỉ cho orchestrator/monitoring system cần thiết.
+- Public edge-facing origin listener: accepts edge/gateway traffic only.
+- Internal service listener: accepts approved internal workloads or networks only.
+- Management listener: accessible only via VPN/bastion/private management network with privileged identities.
+- Health/metrics listener: restricted to required orchestrator/monitoring systems.
 
-Actuator, metrics, heap dump, debug console, admin endpoint, JMX và database port không nên public chỉ vì API origin cần nhận HTTPS. Với Spring Boot Actuator, expose tối thiểu endpoint cần thiết và bảo vệ cả network lẫn Spring Security. Health check công khai chỉ nên tiết lộ trạng thái tổng quát, không trả dependency detail, environment, build metadata hoặc secret.
+Actuators, metrics, heap dumps, debug consoles, admin endpoints, JMX, and database ports must not be public merely because the API origin accepts HTTPS. With Spring Boot Actuator, expose the minimum required endpoints and protect them at both network and Spring Security layers. Public health checks, if genuinely needed, should return minimal status without leaking dependency details, environment info, build metadata, or secrets.
 
-Trong Kubernetes, rà soát `Service` type, ingress class, annotations, `hostNetwork`, `NodePort`, `LoadBalancer`, network policy và service mesh gateway. Một service không có public ingress vẫn có thể được expose qua load balancer khác hoặc node port mở ở cloud firewall.
+In Kubernetes, review `Service` types, ingress classes, annotations, `hostNetwork`, `NodePort`, `LoadBalancer`, network policies, and service mesh gateways. A service lacking a public Ingress can still be exposed via another load balancer or an open node port in cloud firewalls.
 
-## 11. Cấu hình ví dụ trên cloud firewall
+## 11. Example Cloud Firewall Configuration
 
-Ví dụ policy logic cho security group của origin:
+Example logic policy for an origin security group:
 
 ```text
 Security Group: api-origin
@@ -197,13 +197,13 @@ Outbound:
   only required application dependencies and approved telemetry
 ```
 
-Tên nhóm CIDR ở trên là placeholder, không phải dải IP thực. Trong cloud thực tế, dùng managed prefix list hoặc automation đồng bộ ranges chính thức của provider nếu có. Kiểm tra cả security group gắn vào load balancer, network ACL, host firewall và firewall ở subnet; một lớp mở rộng có thể làm vô hiệu lớp còn lại.
+CIDR group names above are placeholders, not real IP blocks. In real cloud setups, use managed prefix lists or automated syncing of official provider ranges where available. Check load balancer security groups, network ACLs, host firewalls, and subnet firewalls; one overly permissive layer can negate the others.
 
-Nếu origin dùng public load balancer, kiểm tra rằng không có listener phụ hoặc load balancer cũ trỏ tới cùng target group. Nếu dùng private load balancer, xác minh DNS, routing và peering không vô tình mở đường từ network không tin cậy.
+If the origin uses a public load balancer, confirm no auxiliary listeners or legacy load balancers target the same target group. If using a private load balancer, verify DNS, routing, and peering do not accidentally open paths from untrusted networks.
 
-## 12. Cấu hình ví dụ cho Nginx origin
+## 12. Example Configuration for an Nginx Origin
 
-Ví dụ minh họa một origin chỉ chấp nhận source IP thuộc edge ranges đã được tổ chức đồng bộ, cùng Host hợp lệ. Dải IP dưới đây là địa chỉ documentation, không dùng trực tiếp trong production:
+Example illustrating an origin accepting only source IPs in organization-synced edge ranges along with a valid `Host`. The IP block below is a documentation address, never to be used directly in production:
 
 ```nginx
 server {
@@ -230,13 +230,13 @@ server {
 }
 ```
 
-Đây là cấu hình khái niệm. Production cần dùng danh sách edge CIDR chính thức, xử lý IPv6, cấu hình TLS đầy đủ và xác minh behavior của `$host`/`server_name` theo phiên bản Nginx. Nginx `allow/deny` kiểm tra địa chỉ peer mà Nginx nhìn thấy; nếu có một proxy khác phía trước, phải xác định đúng source address và trusted proxy configuration. Không bật real-IP rewrite từ header bất kỳ trước khi kiểm tra nguồn proxy.
+This is a conceptual configuration. Production requires official edge CIDR lists, IPv6 handling, full TLS settings, and verifying `$host`/`server_name` behavior for the exact Nginx version. Nginx `allow`/`deny` checks the peer address seen by Nginx; if another proxy sits in front, determine the true source address and trusted proxy settings. Never enable real-IP rewriting from arbitrary headers before verifying the proxy source.
 
-Nếu provider hỗ trợ mTLS, cấu hình `ssl_verify_client`/trusted CA theo đúng mô hình client certificate và kiểm thử certificate rotation. Không copy nguyên ví dụ vào production mà chưa điều chỉnh listener, upstream, certificate và network ranges.
+If the provider supports mTLS, configure `ssl_verify_client`/trusted CAs to match the client certificate model and test certificate rotation. Never copy examples directly into production without adapting listeners, upstreams, certificates, and network ranges.
 
-## 13. Cấu hình ví dụ cho Kubernetes
+## 13. Example Configuration for Kubernetes
 
-Một số nguyên tắc khi triển khai trên Kubernetes:
+Key principles for Kubernetes deployments:
 
 ```yaml
 apiVersion: v1
@@ -253,7 +253,7 @@ spec:
       targetPort: 8443
 ```
 
-`ClusterIP` chỉ tạo service nội bộ trong cluster; nó không tự đảm bảo toàn bộ đường truy cập bên ngoài bị chặn. Kiểm tra ingress controller, gateway, node port, cloud load balancer, host network và network policy. Ví dụ network policy cần được điều chỉnh theo CNI hỗ trợ và label thực tế:
+`ClusterIP` creates an internal cluster service only; it does not automatically guarantee all external access paths are blocked. Inspect ingress controllers, gateways, node ports, cloud load balancers, host networking, and network policies. Example network policy must match CNI support and actual labels:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -279,66 +279,66 @@ spec:
           port: 8443
 ```
 
-NetworkPolicy chỉ có hiệu lực nếu CNI cluster enforce nó và selector phản ánh đúng workload. Nếu CDN nằm ngoài cluster, thường ingress controller hoặc private load balancer là điểm nhận edge traffic; không thể allowlist CDN bằng pod selector. Cần đặt network ACL ở cloud boundary và xác thực mTLS giữa các hop theo kiến trúc.
+`NetworkPolicy` takes effect only if the cluster CNI enforces it and selectors match actual workloads. If the CDN sits outside the cluster, an ingress controller or private load balancer usually receives edge traffic; pod selectors cannot allowlist an external CDN directly. Place network ACLs at the cloud boundary and enforce mTLS across hops per architecture.
 
-## 14. Kiểm tra IPv4, IPv6 và port phụ
+## 14. Checking IPv4, IPv6, and Auxiliary Ports
 
-Một cấu hình firewall có thể khóa IPv4 nhưng vẫn để IPv6 public. Kiểm tra cả hai protocol family trên:
+A firewall config may lock down IPv4 while leaving IPv6 open to the public. Inspect both protocol families across:
 
-- Public IP/interface của origin load balancer và VM.
-- DNS A và AAAA record.
+- Public IPs/interfaces of origin load balancers and VMs.
+- DNS `A` and `AAAA` records.
 - Security group/firewall inbound rules.
-- Listener HTTP/HTTPS và alternate port.
-- Kubernetes node/public service exposure.
-- Management, metrics và health port.
+- HTTP/HTTPS listeners and alternate ports.
+- Kubernetes node/public service exposures.
+- Management, metrics, and health ports.
 
-Không giả định port 443 là đường duy nhất. Kiểm tra inventory listener được phê duyệt và xác minh không có service cũ ở port khác. Tránh scan dải lớn hoặc port range không có scope; dùng cloud inventory, load balancer config và firewall rule review trước, sau đó kiểm tra kết nối có mục tiêu tới tài sản thuộc tổ chức.
+Never assume port 443 is the only path. Review the approved listener inventory and ensure no legacy services run on other ports. Avoid scanning large ranges or out-of-scope port ranges; review cloud inventories, load balancer configs, and firewall rules first, then perform targeted connectivity checks against organization-owned assets.
 
-## 15. Quy trình kiểm thử direct-origin có kiểm soát
+## 15. Controlled Direct-Origin Testing Procedure
 
-Kiểm thử cần trả lời câu hỏi: từ một nguồn Internet không nằm trong edge allowlist, có thể thiết lập kết nối và nhận response từ origin không? Chỉ thực hiện với IP/hostname do tổ chức sở hữu và trong thời gian được phê duyệt.
+Testing should answer: from an Internet source outside the edge allowlist, can a connection be established and responses received from the origin? Perform this only against organization-owned IPs/hostnames during approved windows.
 
-1. Xác nhận origin IP/hostname từ inventory hoặc owner hạ tầng.
-2. Ghi lại edge hostname, origin listener, port, protocol và expected network policy.
-3. Từ một test host ngoài edge network, thử kết nối trực tiếp tới origin theo đúng hostname/SNI.
-4. Thử IPv4 và IPv6 nếu cả hai được cấu hình.
-5. Thử Host hợp lệ và Host không hợp lệ để xác minh virtual host behavior.
-6. Thử request không có client certificate/origin credential và request với credential test không hợp lệ.
-7. Xác minh request trực tiếp bị chặn ở network/TLS/origin-auth layer trước khi vào application.
-8. Qua edge, xác minh request hợp lệ vẫn hoạt động và request bị WAF/rate limit chặn không thể bypass bằng direct path.
-9. Kiểm tra log/metric để phân biệt edge traffic và direct-origin deny.
-10. Lưu evidence đã redacted và phối hợp owner nếu cần thay đổi firewall/listener.
+1. Confirm the origin IP/hostname from inventory or infrastructure owners.
+2. Document the edge hostname, origin listener, port, protocol, and expected network policy.
+3. From a test host outside the edge network, attempt a direct connection to the origin with the matching hostname/SNI.
+4. Test both IPv4 and IPv6 if configured.
+5. Test valid and invalid `Host` headers to verify virtual host behavior.
+6. Test requests without client certificates/origin credentials and requests with invalid test credentials.
+7. Verify direct requests are blocked at the network/TLS/origin-auth layer before reaching the application.
+8. Through the edge, verify valid requests still succeed and requests blocked by WAF/rate limits cannot bypass via the direct path.
+9. Check logs/metrics to distinguish edge traffic from direct-origin denials.
+10. Save redacted evidence and coordinate with owners if firewall/listener changes are needed.
 
-Ví dụ dùng `curl --resolve` để kết nối tới IP đã được xác nhận trong scope nhưng vẫn giữ hostname trong URL, do đó giữ Host header và TLS SNI theo hostname:
+Example using `curl --resolve` to connect to an in-scope confirmed IP while preserving the hostname in the URL, keeping the `Host` header and TLS SNI aligned:
 
 ```bash
 curl -v --resolve api.example.com:443:203.0.113.10 \
   https://api.example.com/health
 ```
 
-`203.0.113.10` thuộc dải documentation và chỉ là placeholder. Thay bằng IP origin đã được cấp trong assessment. Nếu network policy đúng, test host ngoài edge thường không thiết lập được kết nối hoặc bị từ chối trước application. Đừng dùng `-k` để bỏ qua lỗi certificate trong bài test TLS thông thường; nếu cần chẩn đoán certificate, ghi nhận riêng vì `-k` che giấu lỗi xác minh.
+`203.0.113.10` belongs to a documentation range and is a placeholder only. Replace it with the origin IP assigned for the assessment. If network policy is correct, a test host outside the edge typically cannot complete a connection or is rejected before the application. Do not pass `-k` to bypass certificate errors in standard TLS tests; if diagnosing certificate details, note it separately because `-k` hides verification failures.
 
-Không thử gửi payload khai thác, brute force hoặc tải lớn để “chứng minh” bypass. Chỉ cần một request vô hại có correlation ID và log chứng minh direct connection được chấp nhận ngoài policy là đủ xác nhận exposure.
+Never send exploit payloads, brute-force traffic, or high load to "prove" a bypass. A single benign request with a correlation ID and logs showing an out-of-policy direct connection was accepted is sufficient to confirm exposure.
 
-## 16. Kiểm tra edge control không bị bypass
+## 16. Verifying Edge Controls Cannot Be Bypassed
 
-Một mục tiêu quan trọng là chứng minh kiểm soát ở edge thực sự là bắt buộc:
+A core goal is proving edge controls are truly mandatory:
 
-| Kiểm soát edge | Cách xác minh an toàn |
+| Edge control | Safe verification method |
 |---|---|
-| WAF rule | Dùng test signature/payload vô hại được WAF vendor cung cấp hoặc test endpoint trong staging; xác nhận direct origin bị network/auth chặn. |
-| Rate limit | Gửi request test trong giới hạn được duyệt qua edge; xác nhận origin không nhận traffic trực tiếp từ nguồn ngoài allowlist. Không tạo flood. |
-| Authentication gateway | Gọi route bằng token test hợp lệ/thiếu/sai; kiểm tra direct origin không thể bỏ qua identity enforcement. |
-| Bot policy | Dùng test client/synthetic signal theo tài liệu provider; không giả lập bot flood. |
-| Geo/IP policy | Dùng test region/egress được tổ chức kiểm soát hoặc policy simulation. |
-| Request normalization | So sánh Host, path và header sau edge; origin chỉ tin dạng canonical từ proxy được xác thực. |
-| Logging/correlation | Xác minh request ID, client IP và edge metadata không thể giả mạo từ direct caller. |
+| WAF rules | Use benign test signatures/payloads provided by the WAF vendor or a staging test endpoint; confirm direct origin is blocked by network/auth. |
+| Rate limits | Send approved test requests within limits via edge; verify origin accepts no direct traffic from non-allowlisted sources. Do not generate floods. |
+| Authentication gateway | Call routes with valid/missing/invalid test tokens; verify direct origin cannot bypass identity enforcement. |
+| Bot policy | Use test clients/synthetic signals per provider docs; do not simulate bot floods. |
+| Geo/IP policy | Use organization-controlled test regions/egress or policy simulation. |
+| Request normalization | Compare `Host`, path, and headers behind the edge; origin trusts only canonical forms from authenticated proxies. |
+| Logging/correlation | Confirm request IDs, client IPs, and edge metadata cannot be spoofed by direct callers. |
 
-Nếu origin tự triển khai một policy trùng với edge, đó là defense-in-depth tốt khi có chủ đích. Nhưng không được giả định rule ở edge tự động áp dụng cho direct-origin request.
+If the origin also implements a policy mirroring the edge, that is sound defense-in-depth when intentional. Never assume edge rules automatically apply to direct-origin requests.
 
-## 17. Kiểm tra header và identity spoofing
+## 17. Testing Header and Identity Spoofing
 
-Thử trong staging các header thường được proxy thêm:
+Test in staging with headers commonly added by proxies:
 
 ```http
 GET /api/me HTTP/1.1
@@ -351,113 +351,113 @@ X-Tenant-ID: tenant-victim
 
 Expected behavior:
 
-- Caller trực tiếp không thể tự tạo authenticated principal bằng header.
-- Origin không coi `127.0.0.1` là client IP nếu giá trị chỉ đến từ header không tin cậy.
-- Tenant context được lấy từ identity/policy đã xác minh.
-- Header do edge quản lý được strip/overwrite và chỉ chấp nhận từ trusted hop.
-- Request bị từ chối không tạo side effect.
+- Direct callers cannot forge an authenticated principal via headers.
+- The origin does not treat `127.0.0.1` as the client IP when supplied only by an untrusted header.
+- Tenant context is derived from verified identity/policy.
+- Edge-managed headers are stripped/overwritten and accepted only from trusted hops.
+- Rejected requests produce no side effects.
 
-Kiểm tra cả request đi qua edge: nếu client gửi header giả, edge phải xóa/ghi đè trước khi forward. Sau đó backend chỉ tin header từ edge connection đã xác thực. Không log raw Authorization/cookie hoặc secret header trong evidence.
+Also test requests passing through the edge: if a client sends spoofed headers, the edge must strip/overwrite them before forwarding. Then the backend trusts headers only from authenticated edge connections. Never record raw `Authorization`/cookies or secret headers in evidence.
 
-## 18. Kiểm tra health, admin và debug endpoints
+## 18. Checking Health, Admin, and Debug Endpoints
 
-Origin có thể chặn API route chính nhưng vô tình expose endpoint quản trị trên cùng IP hoặc port khác. Inventory và kiểm tra policy cho:
+An origin may block primary API routes while inadvertently exposing management endpoints on the same IP or another port. Inventory and test policies for:
 
 - Spring Boot Actuator: `/actuator`, `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump`, `/actuator/loggers`, `/actuator/mappings`.
-- Metrics/Prometheus endpoint và profiling/debug port.
-- Admin UI, Swagger/OpenAPI docs, API explorer và internal diagnostics.
-- Container management, JMX, SSH, database, message broker và orchestration API.
-- Health/readiness/liveness endpoint có trả dependency detail hoặc environment metadata không.
+- Metrics/Prometheus endpoints and profiling/debug ports.
+- Admin UIs, Swagger/OpenAPI docs, API explorers, and internal diagnostics.
+- Container management, JMX, SSH, databases, message brokers, and orchestration APIs.
+- Whether health/readiness/liveness endpoints return dependency details or environment metadata.
 
-Các path trên chỉ là ví dụ để review cấu hình, không phải danh sách để quét mù trên hệ thống bên ngoài. Chỉ endpoint cần thiết mới được expose; management interface nên nằm trên private management network, có authentication mạnh và audit. Health endpoint công khai nếu thực sự cần nên trả trạng thái tối thiểu, không lộ hostname, version chi tiết, credentials hoặc dependency topology.
+These paths are examples for configuration review, not a list for blind scanning on external systems. Expose only necessary endpoints; management interfaces should reside on private management networks with strong authentication and auditing. Public health endpoints, if truly required, should return minimal status without disclosing hostnames, detailed versions, credentials, or dependency topologies.
 
-## 19. Logging và giám sát direct-origin attempts
+## 19. Logging and Monitoring Direct-Origin Attempts
 
-Origin cần phân biệt traffic từ edge được tin cậy với request trực tiếp hoặc request có identity/header bất thường. Có thể ghi:
+The origin must distinguish trusted edge traffic from direct requests or requests carrying anomalous identities/headers. Record:
 
-- Source IP/socket peer và trusted proxy identity.
-- TLS client certificate identity hoặc origin-auth result.
-- Listener/port, Host/SNI và route template.
-- Edge request ID/correlation ID đã được xác minh.
-- Network/origin policy decision: allow/deny và policy version.
-- Authentication/authorization outcome ở application.
-- Request size, rate-limit decision và response status ở mức cần thiết.
+- Source IP/socket peer and trusted proxy identity.
+- TLS client certificate identity or origin-auth outcome.
+- Listener/port, `Host`/SNI, and route template.
+- Verified edge request ID/correlation ID.
+- Network/origin policy decision: allow/deny and policy version.
+- Application authentication/authorization outcome.
+- Request size, rate-limit decision, and response status at appropriate detail.
 
-Không log secret header, bearer token, cookie, private key hoặc full request body. Tạo alert khi có nguồn không thuộc edge ranges chạm origin, mTLS failure tăng, Host lạ, management port bị truy cập hoặc request không có trusted edge metadata.
+Never log secret headers, bearer tokens, cookies, private keys, or full request bodies. Alert when sources outside edge ranges touch the origin, mTLS failures spike, unfamiliar `Host` values arrive, management ports are probed, or requests lack trusted edge metadata.
 
-Đối chiếu log ở edge, firewall/load balancer và application để biết request bị chặn ở đâu. Nếu application log có request từ nguồn không được phép, có thể network ACL đang gắn sai, proxy chain bị hiểu sai hoặc listener phụ đang mở.
+Correlate logs across edge, firewall/load balancer, and application to pinpoint where requests are blocked. If application logs show requests from unauthorized sources, network ACLs may be misattached, proxy chains misunderstood, or an auxiliary listener left open.
 
-## 20. Những anti-pattern thường gặp
+## 20. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách khắc phục |
+| Anti-pattern | Risk | Remediation |
 |---|---|---|
-| Chỉ giấu origin IP | DNS/history hoặc cấu hình khác có thể làm lộ địa chỉ; direct access vẫn mở. | Network restriction và origin authentication. |
-| Chỉ dùng IP allowlist nhưng không cập nhật provider ranges | Edge đổi IP làm outage hoặc phải mở rộng rule quá mức. | Đồng bộ ranges chính thức, alert và review tự động. |
-| Chỉ bảo vệ IPv4 | IPv6 vẫn có thể truy cập trực tiếp. | Áp policy và kiểm thử cả IPv4/IPv6. |
-| Tin mọi `X-Forwarded-For` | Caller giả IP để né policy hoặc làm sai log. | Chỉ tin proxy hop đã xác thực. |
-| Tin `X-Authenticated-User` do request gửi | Giả mạo principal hoặc tenant. | Strip/overwrite header và xác thực origin connection. |
-| Public management port cùng origin | Lộ actuator, metrics, debug hoặc admin interface. | Tách management network/listener và least privilege. |
-| Host header tùy ý | Virtual host confusion, redirect hoặc routing sai. | Host/SNI allowlist và default deny. |
-| Tắt TLS verification giữa edge và origin | Cho phép MITM hoặc kết nối nhầm upstream. | Certificate đúng, trust store và rotation. |
-| Chỉ dựa vào WAF | Direct origin bypass được WAF. | Edge-only ingress cộng origin auth; service vẫn authorize. |
-| Dùng secret header tĩnh làm lớp duy nhất | Secret có thể lộ trong config/log hoặc bị replay. | mTLS/network controls, secret rotation và redaction. |
-| Chặn origin nhưng để load balancer cũ mở | Đường ingress phụ vẫn bypass edge. | Inventory listener/LB/DNS và kiểm thử toàn bộ path. |
-| Không audit direct-origin deny | Không phát hiện scan hoặc rule bị drift. | Log policy decision và alert theo baseline. |
+| Only hiding the origin IP | DNS/history or other configs can leak the address; direct access stays open. | Network restrictions and origin authentication. |
+| IP allowlist without updating provider ranges | Edge IP changes cause outages or lead to overly broad rules. | Sync official ranges, alert, and automate reviews. |
+| Protecting IPv4 only | IPv6 remains directly reachable. | Enforce policies and test both IPv4/IPv6. |
+| Trusting all `X-Forwarded-For` headers | Callers spoof IPs to evade policies or corrupt logs. | Trust authenticated proxy hops only. |
+| Trusting request-supplied `X-Authenticated-User` | Spoofs principals or tenants. | Strip/overwrite headers and authenticate origin connections. |
+| Public management ports sharing the origin | Exposes actuator, metrics, debug, or admin interfaces. | Separate management networks/listeners with least privilege. |
+| Arbitrary `Host` headers | Virtual host confusion, redirects, or misrouting. | `Host`/SNI allowlist and default deny. |
+| Disabling TLS verification between edge and origin | Enables MITM or connecting to wrong upstreams. | Valid certificates, trust stores, and rotation. |
+| Relying solely on WAF | Direct origin bypasses WAF. | Edge-only ingress plus origin auth; services still authorize. |
+| Relying on a static secret header as the sole layer | Secrets can leak in config/logs or be replayed. | mTLS/network controls, secret rotation, and redaction. |
+| Locking down origin while leaving legacy load balancers open | Alternate ingress paths bypass the edge. | Inventory listeners/LBs/DNS and test all paths. |
+| Not auditing direct-origin denials | Scans or rule drift go undetected. | Log policy decisions and alert against baselines. |
 
-## 21. Kiểm thử và bằng chứng cần thu thập
+## 21. Testing and Evidence Collection
 
-Một assessment hoàn chỉnh cần có test matrix và evidence có thể tái hiện:
+A thorough assessment needs a reproducible test matrix and evidence:
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected outcome |
 |---|---|---|
-| Public origin IPv4 | Kết nối từ test host ngoài edge tới IP origin. | Bị network policy từ chối trước application. |
-| Public origin IPv6 | Lặp lại với AAAA/listener IPv6. | Cùng policy với IPv4; không có đường bypass. |
-| Direct origin bằng hostname | Resolve origin hostname và gọi trực tiếp. | Bị chặn hoặc yêu cầu origin authentication hợp lệ. |
-| Origin mTLS | Không certificate, certificate sai CA, hết hạn và certificate đúng. | Chỉ identity được duyệt mới kết nối. |
-| Origin auth header | Thiếu/sai secret và header giả do client gửi. | Bị từ chối; edge ghi đè header client. |
-| Host/SNI | Host lạ, SNI không khớp và default host. | Không định tuyến tới ứng dụng ngoài ý muốn. |
-| Forwarded header spoof | Gửi IP/user/tenant giả qua edge và direct path. | Giá trị không tin cậy bị strip/overwrite/ignore. |
-| Alternate listener | Kiểm tra port/LB/hostname phụ thuộc inventory. | Không có public ingress ngoài thiết kế. |
-| Management endpoint | Kiểm tra actuator/metrics/admin từ public network. | Bị chặn hoặc yêu cầu private access và authentication. |
-| Edge WAF/rate limit | Dùng test request an toàn qua edge. | Edge policy hoạt động; direct origin không bypass được. |
-| Health check | Request từ health checker hợp lệ và nguồn khác. | Chỉ source/path cần thiết được phép; response tối thiểu. |
-| Logging | Tạo direct-origin deny có correlation ID. | Firewall/origin log ghi đúng source, decision và listener; không lộ secret. |
-| Firewall range rotation | Mô phỏng provider range update trong staging. | Automation cập nhật đúng và không mở CIDR quá rộng. |
+| Public origin IPv4 | Connect from non-edge test host to origin IP. | Rejected by network policy before application. |
+| Public origin IPv6 | Repeat against `AAAA`/IPv6 listener. | Same policy as IPv4; no bypass path. |
+| Direct origin by hostname | Resolve origin hostname and call directly. | Blocked or requires valid origin authentication. |
+| Origin mTLS | No cert, wrong-CA cert, expired cert, and valid cert. | Only approved identity connects. |
+| Origin auth header | Missing/invalid secret and client-sent spoofed header. | Rejected; edge overwrites client headers. |
+| Host/SNI | Unknown `Host`, mismatched SNI, and default host. | Never routes to unintended applications. |
+| Forwarded header spoofing | Send fake IP/user/tenant via edge and direct paths. | Untrusted values stripped/overwritten/ignored. |
+| Alternate listeners | Check secondary ports/LBs/hostnames from inventory. | No unintended public ingress. |
+| Management endpoints | Probe actuator/metrics/admin from public network. | Blocked or requires private access and authentication. |
+| Edge WAF/rate limit | Send safe test requests via edge. | Edge policies work; direct origin cannot bypass. |
+| Health check | Requests from valid health checkers and other sources. | Only required sources/paths permitted; minimal response. |
+| Logging | Trigger direct-origin deny with correlation ID. | Firewall/origin logs record source, decision, and listener; no secrets leaked. |
+| Firewall range rotation | Simulate provider range update in staging. | Automation updates accurately without widening CIDRs. |
 
-Evidence nên gồm asset/hostname/IP đã được owner xác nhận, thời gian, source test host, protocol/port, request đã redacted, kết quả connect/TLS/HTTP, firewall/security group rule, origin-auth decision và correlation ID. Không lưu private key, secret header hoặc token. Không công bố origin IP trong ticket có phạm vi người đọc rộng nếu không cần; dùng asset ID hoặc phần IP đã che theo policy.
+Evidence should record the owner-confirmed asset/hostname/IP, timestamp, source test host, protocol/port, redacted request, connect/TLS/HTTP outcome, firewall/security group rule, origin-auth decision, and correlation ID. Never store private keys, secret headers, or tokens. Do not publish origin IPs in broadly readable tickets unnecessarily; use asset IDs or masked IP segments per policy.
 
-## 22. Xử lý khi phát hiện origin bị expose
+## 22. Responding When Origin Exposure Is Found
 
-Khi direct-origin request được chấp nhận ngoài policy:
+When direct-origin requests are accepted outside policy:
 
-1. Xác định listener, hostname/IP, protocol, port và route bị ảnh hưởng.
-2. Kiểm tra request có thể bypass WAF, authentication gateway, rate limit hoặc logging nào.
-3. Phối hợp owner hạ tầng áp dụng firewall/security group hoặc private connectivity đúng; không thay đổi CIDR rộng khi chưa hiểu health check và edge ranges.
-4. Bật origin authentication/mTLS nếu kiến trúc hỗ trợ và có kế hoạch rotation.
-5. Đóng listener/hostname phụ, management port hoặc load balancer cũ không còn cần thiết.
-6. Kiểm tra log để xác định direct-origin access đã xảy ra trước đó, trong phạm vi retention có sẵn.
-7. Rotate secret/certificate nếu credential origin có thể bị lộ; thu hồi các credential không còn tin cậy.
-8. Retest từ nguồn ngoài edge và qua edge; xác minh request hợp lệ vẫn hoạt động.
-9. Ghi change/audit record, owner, policy version và thời điểm hoàn tất.
+1. Identify affected listeners, hostnames/IPs, protocols, ports, and routes.
+2. Determine which WAF rules, authentication gateways, rate limits, or logging controls could be bypassed.
+3. Coordinate with infrastructure owners to apply proper firewalls/security groups or private connectivity; never alter broad CIDRs without understanding health checks and edge ranges.
+4. Enable origin authentication/mTLS where architecture supports it with a rotation plan.
+5. Close unneeded auxiliary listeners/hostnames, management ports, or legacy load balancers.
+6. Inspect logs to identify prior direct-origin access within available retention.
+7. Rotate secrets/certificates if origin credentials may have been exposed; revoke untrusted credentials.
+8. Retest from outside the edge and through the edge; verify legitimate requests still succeed.
+9. Record change/audit logs, owners, policy versions, and completion timestamps.
 
-Không chỉ đổi DNS để che origin. DNS change có thể không ảnh hưởng caller đã biết IP, record cache hoặc hostname cũ. Biện pháp khắc phục phải nằm ở network/origin listener và xác thực kết nối.
+Never merely change DNS to hide the origin. DNS changes may not affect callers that already know the IP, cached records, or legacy hostnames. Remediation must occur at the network/origin listener and connection authentication layers.
 
-## 23. Checklist vận hành
+## 23. Operational Checklist
 
-- [ ] Có sơ đồ đường đi request và trust boundary từ client tới origin/service?
-- [ ] Inventory gồm IPv4, IPv6, DNS, load balancer, listener, port và hostname phụ?
-- [ ] Origin nằm trên private network hoặc chỉ nhận inbound từ edge ranges được phê duyệt?
-- [ ] Provider IP ranges được lấy từ nguồn chính thức và tự động cập nhật có giám sát?
-- [ ] Có mTLS/origin authentication ngoài network ACL khi phù hợp?
-- [ ] Edge xóa/ghi đè origin-auth và forwarded headers do client gửi?
-- [ ] Origin kiểm tra Host/SNI và từ chối virtual host không hợp lệ?
-- [ ] TLS edge-to-origin xác minh certificate; không tắt verification?
-- [ ] Management, actuator, metrics, debug và health listener được tách và giới hạn?
-- [ ] Kubernetes/cloud firewall không có LB, NodePort, IPv6 hoặc listener cũ bị bỏ quên?
-- [ ] Backend vẫn xác thực principal/workload và authorization theo object/tenant?
-- [ ] Có test direct-origin từ nguồn ngoài edge cho cả IPv4/IPv6 và port cần thiết?
-- [ ] Có test header spoofing, Host/SNI, mTLS failure và alternate ingress?
-- [ ] Có log/alert cho direct-origin attempt, origin-auth failure và policy drift?
-- [ ] Có quy trình xử lý exposure, credential rotation và retest sau thay đổi?
+- [ ] Request paths and trust boundaries from clients to origin/services are diagrammed?
+- [ ] Inventory covers IPv4, IPv6, DNS, load balancers, listeners, ports, and secondary hostnames?
+- [ ] Origin resides on a private network or accepts inbound traffic solely from approved edge ranges?
+- [ ] Provider IP ranges are pulled from official sources and updated automatically with monitoring?
+- [ ] mTLS/origin authentication reinforces network ACLs where appropriate?
+- [ ] Edge strips/overwrites client-supplied origin-auth and forwarded headers?
+- [ ] Origin validates `Host`/SNI and rejects invalid virtual hosts?
+- [ ] Edge-to-origin TLS verifies certificates; verification is never disabled?
+- [ ] Management, actuator, metrics, debug, and health listeners are isolated and restricted?
+- [ ] Kubernetes/cloud firewalls have no forgotten LBs, NodePorts, IPv6 paths, or legacy listeners?
+- [ ] Backend still verifies principals/workloads and enforces object/tenant authorization?
+- [ ] Direct-origin tests run from outside the edge across IPv4/IPv6 and required ports?
+- [ ] Tests cover header spoofing, `Host`/SNI, mTLS failures, and alternate ingresses?
+- [ ] Logs/alerts capture direct-origin attempts, origin-auth failures, and policy drift?
+- [ ] Procedures exist for exposure handling, credential rotation, and post-change retesting?
 
-Origin server chỉ nên nhận traffic từ đường kết nối đã được thiết kế và xác thực. Việc ẩn hostname/IP giúp giảm khả năng bị phát hiện nhưng không phải ranh giới bảo mật. Hãy kết hợp private connectivity hoặc network allowlist, mTLS/origin authentication, Host/SNI validation, forwarded-header hygiene, tách management plane và kiểm thử direct-origin có kiểm soát. Cuối cùng, service vẫn phải thực thi authentication và authorization theo endpoint, object và tenant để một lỗi ở edge không trở thành quyền truy cập dữ liệu ngoài ý muốn.
+Origin servers should accept traffic solely over designed and authenticated connection paths. Hiding hostnames/IPs reduces discoverability but is never a security boundary. Combine private connectivity or network allowlists, mTLS/origin authentication, `Host`/SNI validation, forwarded-header hygiene, management-plane isolation, and controlled direct-origin testing. Finally, services must still enforce authentication and authorization per endpoint, object, and tenant so a mistake at the edge never becomes unauthorized data access.

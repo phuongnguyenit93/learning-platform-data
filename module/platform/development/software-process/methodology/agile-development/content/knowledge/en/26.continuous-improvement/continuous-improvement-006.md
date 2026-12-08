@@ -1,392 +1,392 @@
-# Theo dõi hành động cải tiến trong công việc thực tế
+# Tracking Improvement Actions in Real Work
 
-## 1. Vì sao cải tiến liên tục thường dừng lại ở những cuộc họp?
+## 1. Why Does Continuous Improvement Often Stop at Meetings?
 
-Một Scrum Team đang phát triển nền tảng học trực tuyến. Trong Sprint Retrospective, các thành viên thống nhất ba vấn đề: user story thường phải hỏi lại nghiệp vụ, pull request chờ review lâu và kiểm thử tích hợp không ổn định. Mọi người đề xuất “trao đổi sớm hơn”, “review nhanh hơn” và “cải thiện CI”. Cuộc họp kết thúc với cảm giác tích cực.
+A Scrum Team is developing an online learning platform. During Sprint Retrospective, members agree on three issues: user stories often need follow-up business clarification, pull requests wait long for review, and integration tests are unstable. Everyone proposes "communicate earlier," "review faster," and "improve CI." The meeting ends on an upbeat note.
 
-Hai Sprint sau, nhóm vẫn gặp những vấn đề tương tự. Lý do không hẳn là mọi người thiếu thiện chí. Những đề xuất ban đầu **chưa trở thành hành động có thể thực hiện, có người hỗ trợ, thời điểm kiểm tra và bằng chứng kết quả**. Không ai biết:
+Two Sprints later, the team faces the exact same issues. The reason is rarely lack of goodwill. Those initial ideas **never became executable actions with supporters, review points, and outcome evidence**. Nobody knows:
 
-- Ai sẽ tiến hành việc cụ thể nào?
-- Khi nào hành động được đưa vào công việc thật, bên cạnh các Product Backlog Items?
-- Điều gì cho thấy hành động đã được triển khai?
-- Điều gì cho thấy **cách làm mới thực sự giải quyết vấn đề**?
-- Nếu giả thuyết cải tiến sai hoặc tác dụng phụ xuất hiện, ai quyết định điều chỉnh?
-- Sau khi một thử nghiệm có hiệu quả, làm sao biến kết quả thành thói quen bền vững?
+- Who will carry out which specific step?
+- When will the action enter real work alongside Product Backlog Items?
+- What shows the action was actually implemented?
+- What shows **the new way truly solved the problem**?
+- If the hypothesis is wrong or side effects appear, who decides how to adjust?
+- Once a trial works, how does it become a sustainable habit?
 
-**Theo dõi hành động cải tiến** là quá trình chuyển quan sát thành những thay đổi có chủ đích trong cách làm việc, **làm rõ trách nhiệm và bằng chứng**, kiểm tra kết quả trong các chu kỳ ngắn, rồi quyết định **duy trì, điều chỉnh hoặc dừng**.
+**Tracking improvement actions** is the process of turning observations into intentional changes in how work happens, **clarifying ownership and evidence**, checking results in short cycles, and deciding whether to **keep, adjust, or stop**.
 
-Trong module **AGILE_DEVELOPMENT**, thực hành này gắn với tư duy thích ứng qua phản hồi sớm và giao sản phẩm tăng dần. Scrum cung cấp nhịp kiểm tra và thích ứng; Kanban giúp nhìn dòng công việc; XP cung cấp những thực hành kỹ thuật để thay đổi an toàn; Lean/Kaizen khuyến khích cải tiến hệ thống liên tục. Các phương pháp đó không thay thế việc **thực sự theo dõi và hoàn tất một hành động cải tiến**.
+In the **AGILE_DEVELOPMENT** module, this practice aligns with adapting through early feedback and incremental delivery. Scrum provides the inspect-and-adapt cadence; Kanban makes workflow visible; XP offers engineering practices for safe change; Lean/Kaizen fosters continuous system improvement. None of those replace **actually following through and completing an improvement action**.
 
-> **Thông điệp cốt lõi:** Một đề xuất trong Retrospective không tự động trở thành cải tiến. Giá trị xuất hiện khi nhóm **thử thay đổi trong công việc thật, quan sát hệ quả và điều chỉnh cách làm dựa trên bằng chứng**.
+> **Core message:** A Retrospective proposal does not automatically become an improvement. Value emerges when the team **trials a change in real work, observes consequences, and adapts ways of working based on evidence**.
 
-## 2. Từ vấn đề tới cải tiến: cần phân biệt những khái niệm nào?
+## 2. From Problem to Improvement: What Concepts Must Be Separated?
 
-Trong trao đổi hằng ngày, nhóm dễ dùng lẫn các từ “vấn đề”, “ý tưởng”, “action item” và “kết quả”. Phân biệt chúng giúp theo dõi mà không biến công việc thành danh sách việc vặt.
+In daily conversation, teams easily mix up "problem," "idea," "action item," and "result." Separating them enables tracking without turning work into busywork checklists.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ trong nhóm phát triển |
-| --- | --- | --- |
-| **Quan sát (observation)** | Điều gì đã xảy ra, nguồn bằng chứng nào? | 7 trong 12 story hoàn tất gần đây đã phải hỏi lại quy tắc sau khi bắt đầu |
-| **Vấn đề/tác động (problem/impact)** | Vì sao điều đó cản trở giá trị, chất lượng hoặc phối hợp? | Story nằm chờ câu trả lời, lead time kéo dài |
-| **Giả thuyết (hypothesis)** | Thay đổi nào được kỳ vọng cải thiện điều gì, vì sao? | Làm rõ ví dụ nghiệp vụ trước khi kéo story sẽ giảm thời gian chờ |
-| **Hành động/thử nghiệm (action/experiment)** | Ai sẽ làm gì trong phạm vi nào và khi nào? | Thử phiên Three Amigos 20 phút cho 5 story sắp thực hiện |
-| **Output của hành động** | Có bằng chứng hành động đã được thực hiện không? | Đã có 5 phiên làm rõ, tiêu chí chấp nhận được cập nhật |
-| **Outcome cải tiến** | Dòng công việc/khả năng người dùng có thay đổi theo hướng mong muốn? | Ít story bị chặn bởi câu hỏi nghiệp vụ hơn |
-| **Guardrail** | Điều quan trọng nào không được xấu đi? | Không tăng thời gian chuẩn bị quá mức hoặc lỗi production |
-| **Quyết định học hỏi** | Giữ, thay, mở rộng hay bỏ thử nghiệm? | Tiếp tục cho story có rủi ro nghiệp vụ cao, không áp bắt buộc cho mọi bug |
-| **Chuẩn hóa (standardize)** | Nếu hiệu quả, làm sao duy trì? | Bổ sung chính sách refinement ngắn vào cách nhóm vận hành |
+| Component | Question to Answer | Example in Development Team |
+|---|---|---|
+| **Observation** | What happened, and from which evidence source? | 7 of 12 recently finished stories had to re-ask rule questions after starting |
+| **Problem / impact** | Why does that hinder value, quality, or collaboration? | Stories sit waiting for answers; lead time stretches |
+| **Hypothesis** | What change is expected to improve what, and why? | Clarifying business examples before pulling stories will cut wait times |
+| **Action / experiment** | Who will do what, within which scope, and when? | Trial 20-minute Three Amigos sessions on the next 5 stories |
+| **Action output** | Is there evidence the action was carried out? | Held 5 clarification sessions; acceptance criteria updated |
+| **Improvement outcome** | Did workflow or user capability move in the desired direction? | Fewer stories blocked by business questions |
+| **Guardrail** | What important thing must not worsen? | No excessive prep overhead or rise in production bugs |
+| **Learning decision** | Keep, change, expand, or drop the trial? | Continue for high-business-risk stories; do not force on every bug |
+| **Standardize** | If effective, how is it sustained? | Add short refinement policy to the team's working norms |
 
-### Hoàn tất hoạt động không đồng nghĩa đã tạo cải tiến
+### Completing an Activity Does Not Equal Creating Improvement
 
-“Đã tổ chức bốn buổi trao đổi” chỉ chứng minh **một hoạt động đã diễn ra**. Nếu các buổi ấy không giúp story rõ hơn hoặc thời gian chờ giảm, chưa đủ kết luận cách làm đã hiệu quả.
+"Held four discussion sessions" only proves **an activity took place**. If those sessions failed to make stories clearer or shorten waits, effectiveness is unproven.
 
-Tương tự, “đã viết thêm 50 unit tests” không tự chứng minh số lỗi lọt production giảm. Cần biết **test bảo vệ hành vi nào, có phát hiện sai lệch thực sự không và chi phí CI có chấp nhận được không**.
+Likewise, "wrote 50 more unit tests" does not prove production bugs fell. You must know **which behaviors tests guard, whether they catch real deviations, and whether CI cost stays acceptable**.
 
-### Không phải mọi thứ cần một thí nghiệm thống kê
+### Not Everything Needs a Statistical Experiment
 
-Một lỗi cấp quyền nghiêm trọng đòi hỏi khắc phục ngay theo tiêu chuẩn bắt buộc, không chờ thử A/B. “Cải tiến có bằng chứng” bao gồm cả **kiểm tra tuân thủ chất lượng, tái hiện lỗi, chạy test hồi quy và xác minh an toàn**, không chỉ thử nghiệm ngẫu nhiên. Chọn loại bằng chứng theo **bản chất quyết định và mức rủi ro**.
+A severe authorization bug demands immediate fixing per mandatory standards, not an A/B test. "Evidence-based improvement" includes **quality compliance checks, bug reproduction, regression runs, and safety verification**, not just randomized trials. Match evidence type to **decision nature and risk level**.
 
-## 3. Lấy đầu vào cải tiến từ đâu?
+## 3. Where Do Improvement Inputs Come From?
 
-Retrospective là nguồn quan trọng nhưng không phải nguồn duy nhất. Cải tiến có thể xuất hiện bất kỳ khi nào nhóm phát hiện khoảng cách giữa **cách làm hiện tại** và **kết quả mong muốn**.
+Retrospective is an important source, yet not the only one. Improvements can arise whenever the team spots a gap between **current practices** and **desired outcomes**.
 
-| Nguồn | Tín hiệu ví dụ | Hành động cải tiến có thể cân nhắc |
-| --- | --- | --- |
-| **Sprint Retrospective** | Nhiều story bị chặn vì làm rõ muộn | Điều chỉnh cách chọn story và làm rõ acceptance criteria |
-| **Daily Scrum và công việc hằng ngày** | Một API đang chờ review lâu | Đặt chính sách ưu tiên giúp hoàn tất trước khi kéo việc mới |
-| **Sprint Review / phản hồi stakeholder** | Người học thấy khó hiểu trạng thái ghi danh | Thêm ví dụ nghiệp vụ và phản hồi người dùng vào refinement |
-| **Kanban board / flow metrics** | Work item age tăng ở cột Test | Phân tích hàng đợi, môi trường và chính sách WIP |
-| **CI/CD và kiểm thử** | Pipeline flaky, khó biết mã nào gây lỗi | Cô lập dữ liệu test, cải thiện tín hiệu và thời gian phản hồi |
-| **Production / hỗ trợ khách hàng** | Lỗi tiến độ đa thiết bị lọt production | Bổ sung integration test đa phiên, observability và rollout |
-| **Sự cố và postmortem** | Khôi phục chậm do thiếu runbook | Tạo runbook và thử diễn tập khôi phục phù hợp |
-| **Onboarding / cộng tác liên nhóm** | Thành viên mới mất nhiều ngày tìm quy tắc quyền | Tạo một nguồn thông tin chung, ví dụ nghiệp vụ và đường hỏi đúng |
-| **Discovery và dữ liệu sản phẩm** | Tính năng mới ít được học viên sử dụng | Cải thiện vòng xác nhận giả thuyết trước khi đầu tư |
+| Source | Example Signal | Candidate Improvement Action |
+|---|---|---|
+| **Sprint Retrospective** | Many stories blocked due to late clarification | Adjust story readiness and acceptance-criteria refinement |
+| **Daily Scrum and daily work** | An API sits long awaiting review | Set policy prioritizing finishing over pulling new work |
+| **Sprint Review / stakeholder feedback** | Learners struggle to understand enrollment states | Bring business examples and user feedback into refinement |
+| **Kanban board / flow metrics** | Work item age rises in Testing column | Analyze queues, environments, and WIP policy |
+| **CI/CD and testing** | Flaky pipeline hides which commit broke things | Isolate test data; improve signal clarity and feedback speed |
+| **Production / customer support** | Cross-device progress bug escapes to production | Add multi-session integration tests, observability, and rollout checks |
+| **Incidents and postmortems** | Slow recovery due to missing runbooks | Build runbook and practice safe recovery drills |
+| **Onboarding / cross-team work** | New joiners spend days hunting authorization rules | Create a shared source of truth, business examples, and escalation paths |
+| **Discovery and product data** | New feature sees low learner adoption | Improve assumption validation before heavy investment |
 
-### Cải tiến nhằm giải quyết vấn đề, không nhằm “đạt chỉ tiêu số hành động”
+### Improvement Aims to Solve Problems, Not Hit an "Action Quota"
 
-Đếm số action items trong mỗi Retrospective dễ khiến nhóm tạo nhiều nhiệm vụ nhỏ nhưng không thay đổi hệ thống. Một hành động cải tiến **nhỏ, có trọng tâm và được kiểm tra** thường hữu ích hơn mười cam kết không đủ năng lực thực hiện.
+Counting action items per Retrospective pushes teams to invent trivial tasks that leave the system unchanged. One **small, focused, verified** improvement action beats ten unresourced promises.
 
-### Bảo vệ những nguồn phản hồi không dễ nói ra
+### Protect Hard-to-Voice Feedback Sources
 
-Trong một nhóm thiếu an toàn tâm lý, người làm có thể không dám đề cập code review chậm, lỗi do API giữa nhóm hoặc sự cố suýt gây hại. Người điều phối cần khuyến khích **quan sát cụ thể, ngôn ngữ không buộc tội và thảo luận hệ thống**, đồng thời giữ sự rõ ràng về trách nhiệm thực hiện và mức độ nhạy cảm của dữ liệu.
+In a low-safety team, practitioners may hesitate to mention slow code reviews, cross-team API flaws, or near-miss incidents. Facilitators should encourage **concrete observations, non-accusatory language, and systemic discussion**, while keeping accountability and data sensitivity clear.
 
-## 4. Xác định vấn đề trước khi chọn giải pháp
+## 4. Define the Problem Before Picking a Solution
 
-Một Retrospective kết luận “Chúng ta phải dùng công cụ X” trước khi làm rõ nguyên nhân có thể dẫn tới cải tiến hình thức. Hãy bắt đầu bằng **tuyên bố vấn đề có thể kiểm chứng**.
+A Retrospective concluding "We must adopt tool X" before clarifying causes often yields performative improvements. Start with **a testable problem statement**.
 
-### Mẫu phát biểu vấn đề
+### Problem Statement Template
 
 ~~~text
-Trong <phạm vi công việc / khoảng quan sát>,
-chúng tôi quan sát <điều xảy ra / bằng chứng>,
-làm ảnh hưởng tới <người dùng / luồng / chất lượng> theo cách <tác động>.
-Điều chúng tôi chưa biết là <giả định hoặc câu hỏi nguyên nhân>.
+Within <work scope / observation window>,
+we observe <what happens / evidence>,
+affecting <users / flow / quality> in <impact>.
+What we do not yet know is <assumption or cause question>.
 ~~~
 
-Ví dụ:
+Example:
 
-> Trong ba Sprint gần đây, 9/18 user story đã bắt đầu bị chặn ít nhất một lần vì thiếu ví dụ xử lý trạng thái ghi danh. Việc chờ xác nhận làm kéo dài cycle time; chúng tôi chưa biết nguyên nhân chủ yếu do chọn story quá sớm hay do thiếu người nghiệp vụ trả lời.
+> Over the past three Sprints, 9/18 started user stories were blocked at least once due to missing enrollment-state handling examples. Waiting for confirmation stretches cycle time; we don't yet know whether pulling stories too early or domain-expert availability is the main driver.
 
-Đây là mô tả tốt hơn “Product Owner không chuẩn bị đủ” vì **nó có phạm vi, bằng chứng và câu hỏi điều tra**, không quy kết nguyên nhân cho một cá nhân trước khi kiểm tra.
+This improves on "The Product Owner didn't prepare enough" because **it states scope, evidence, and an investigative question**, without blaming one individual beforehand.
 
-### Tìm nguyên nhân đóng góp thay vì vội kết luận
+### Look for Contributing Causes Instead of Jumping to Conclusions
 
-Có thể dùng một số kỹ thuật:
+Useful techniques include:
 
-- **5 Whys:** hỏi tiếp vì sao khi có bằng chứng hỗ trợ, không mặc định đúng năm câu hỏi là đủ.
-- **Fishbone/cause-and-effect:** xem nhiều nhóm nguyên nhân như quy trình, kỹ thuật, dữ liệu, phụ thuộc và môi trường.
-- **Value Stream Mapping:** xác định nơi công việc chờ hoặc làm lại trong dòng giá trị.
-- **Phân tích work item age/blocked time:** thấy hạng mục nào bị kẹt và ở đâu.
-- **Xem mẫu story và acceptance criteria:** đối chiếu trường hợp rõ/không rõ để tìm khác biệt.
-- **Phỏng vấn người thực hiện/người nghiệp vụ:** hiểu điều kiện thực tế khiến quyết định đến muộn.
+- **5 Whys:** keep asking why when backed by evidence, without assuming five questions always suffice.
+- **Fishbone / cause-and-effect:** inspect multiple categories such as process, engineering, data, dependencies, and environment.
+- **Value Stream Mapping:** locate where work waits or gets reworked across the value stream.
+- **Work item age / blocked-time analysis:** spot which items stall and where.
+- **Comparing story & acceptance-criteria samples:** contrast clear vs. unclear cases.
+- **Interviewing practitioners / domain experts:** understand real conditions delaying decisions.
 
-Không có kỹ thuật nào tự sinh ra nguyên nhân đúng. Ví dụ “story chờ vì thiếu PO” có thể là kết luận quá đơn giản; thực tế có thể là **người đưa quyết định không được ủy quyền, glossary không thống nhất, phụ thuộc liên nhóm hoặc quá nhiều WIP**.
+No technique automatically spits out the right cause. For example, "stories wait because the PO is unavailable" may oversimplify; the real issue might be **unempowered decision makers, inconsistent glossaries, cross-team dependencies, or excessive WIP**.
 
-## 5. Biến một ý tưởng thành hành động cải tiến có thể theo dõi
+## 5. Turning an Idea into a Trackable Improvement Action
 
-Hành động tốt không chỉ nêu ý định, mà chỉ ra **ai làm gì, khi nào, trên phạm vi nào và kiểm tra thành công ra sao**.
+A solid action does not merely express intent—it specifies **who does what, when, in what scope, and how success is checked**.
 
-| Hành động mơ hồ | Hành động có thể theo dõi |
-| --- | --- |
-| “Giao tiếp tốt hơn” | “Trong hai tuần, tổ chức phiên 20 phút giữa nghiệp vụ–phát triển–kiểm thử cho 5 story có quy tắc phức tạp trước khi kéo vào In Progress; ghi lại câu hỏi chưa rõ và người chốt” |
-| “Review nhanh hơn” | “Thử chính sách ưu tiên review PR nhỏ vào đầu buổi làm việc, giới hạn WIP review, theo dõi thời gian chờ trong ba tuần” |
-| “Tăng coverage” | “Bổ sung integration test cho hai request ghi danh đồng thời; test phải phát hiện tạo hai đăng ký hiệu lực” |
-| “Đỡ họp nhiều” | “Thử dùng bản ghi quyết định bất đồng bộ cho vấn đề đơn giản trong hai chu kỳ; giữ cuộc trao đổi trực tiếp cho quyết định nhiều rủi ro” |
-| “Sửa pipeline” | “Định danh hai test flaky gây thất bại thường xuyên, tạo dữ liệu thử độc lập và theo dõi tỷ lệ chạy lại” |
-| “Giảm lead time” | “Giảm hàng đợi Review/Test của story tiêu chuẩn bằng chính sách không mở thêm việc khi review vượt WIP limit, kiểm tra phân phối cycle time và lỗi” |
+| Vague Action | Trackable Action |
+|---|---|
+| "Communicate better" | "For two weeks, run a 20-minute business–dev–test session for 5 complex-rule stories before pulling to In Progress; log open questions and decision makers" |
+| "Review faster" | "Trial prioritizing small PR reviews at start of workday, cap review WIP, and track wait times for three weeks" |
+| "Increase coverage" | "Add integration tests for two concurrent enrollment requests; test must catch creation of two active enrollments" |
+| "Fewer meetings" | "Trial async decision records for simple issues over two cycles; keep live syncs for high-risk decisions" |
+| "Fix the pipeline" | "Identify two frequently failing flaky tests, isolate test data, and track rerun rates" |
+| "Cut lead time" | "Shrink Review/Test queue for standard stories by pausing new pulls when review hits WIP limit; inspect cycle time distribution and bugs" |
 
-### SMART chỉ là một công cụ diễn đạt
+### SMART Is Only a Phrasing Aid
 
-Tiêu chí **Specific, Measurable, Achievable, Relevant, Time-bound** có thể giúp hành động rõ hơn. Nhưng tránh ép mọi kết quả phải thành một con số chắc chắn từ đầu. Với giả thuyết nhiều bất định, có thể đo **bằng chứng học được** hoặc việc loại bỏ một rủi ro thay vì hứa trước “lead time sẽ giảm 40%”.
+**Specific, Measurable, Achievable, Relevant, Time-bound** criteria can sharpen actions. Yet avoid forcing every uncertain hypothesis into a rigid number upfront. For high uncertainty, measure **evidence learned** or risk elimination rather than promising "lead time will drop 40%."
 
-Một mục tiêu cải tiến có thể là:
+A solid improvement target can read:
 
-> “Trong hai chu kỳ kế tiếp, thử chính sách review thay đổi nhỏ. Đến buổi xem lại, so sánh thời gian chờ review, phân phối cycle time và lỗi hồi quy với đường cơ sở; quyết định có giữ chính sách hay không.”
+> "Over the next two cycles, trial the small-change review policy. At review time, compare review wait times, cycle time distribution, and regressions against baseline; decide whether to keep the policy."
 
-Nó có phạm vi, thời hạn, chỉ số và quyết định. **Phần trăm cải thiện mong muốn** chỉ nên được đặt khi có căn cứ và không tạo động cơ thao túng số liệu.
+It defines scope, deadline, metrics, and decision. **Desired percentage gains** belong only where grounded and unlikely to incentivize metric gaming.
 
-### Phân chia hành động và kết quả
+### Separating Action from Outcome
 
-**Action:** thực hiện một việc nhóm kiểm soát được, chẳng hạn cấu hình pipeline chạy contract test.
+**Action:** execute something the team controls, like configuring a pipeline to run contract tests.
 
-**Outcome:** kết quả có thể chịu nhiều yếu tố khác, chẳng hạn số lỗi hợp đồng API lọt production giảm. Người sở hữu action chịu trách nhiệm **thực hiện và đưa bằng chứng**, không thể hứa chắc outcome sẽ xảy ra nếu giả thuyết chưa được xác nhận.
+**Outcome:** result affected by multiple factors, such as fewer API contract bugs reaching production. The action owner is accountable for **executing and bringing back evidence**, never promising guaranteed outcomes before hypotheses are tested.
 
-## 6. Một thẻ hành động cải tiến cần những trường nào?
+## 6. What Fields Does an Improvement Action Card Need?
 
-Không cần một biểu mẫu phức tạp cho mọi đề xuất. Nhưng để theo dõi mà không phải nhớ bằng miệng, một thẻ cơ bản nên có:
+No heavy form is needed for every suggestion. Yet to track without relying on memory, a basic card should capture:
 
-| Trường | Mục đích | Ví dụ |
-| --- | --- | --- |
-| **ID và tiêu đề** | Có một đối tượng theo dõi ổn định | IMP-014 – Giảm chờ review cho story tiêu chuẩn |
-| **Nguồn/quan sát** | Biết vì sao quyết định cải tiến | Sprint Retrospective; 8/14 story chờ review trên hai ngày |
-| **Vấn đề/tác động** | Giữ liên hệ với giá trị | Story không đạt Done đúng nhịp; khó kiểm chứng sớm |
-| **Giả thuyết** | Nêu cơ chế cải thiện dự kiến | PR nhỏ và ưu tiên review làm giảm hàng đợi |
-| **Hành động cụ thể** | Người thực hiện biết cần làm gì | Giới hạn WIP ở Review/Test, review trước khi mở story mới |
-| **Owner/DRI** | Một đầu mối theo dõi và tháo cản trở | Một Developer được nhóm giao đầu mối |
-| **Người phối hợp** | Thể hiện ai cần tham gia | Developers, người kiểm thử, nhóm phụ thuộc |
-| **Phạm vi thử** | Ngăn làm quá rộng hoặc áp sai loại việc | Chỉ story tiêu chuẩn trong ba tuần |
-| **Mốc bắt đầu và xem lại** | Cải tiến xuất hiện trong lịch thực | Thử từ Sprint tới; review tại Retrospective kế tiếp |
-| **Đường cơ sở** | Có gì để so sánh | Median chờ review 1,8 ngày trong kỳ đo trước |
-| **Bằng chứng hoàn tất action** | Biết đã thực hiện thay đổi hay chưa | Có chính sách, thẻ việc và lịch sử review |
-| **Outcome/guardrail** | Xem hiệu quả và tác dụng phụ | Chờ review giảm; lỗi production không tăng |
-| **Trạng thái/quyết định** | Có điểm dừng minh bạch | Đang thử → Đánh giá → Giữ/Điều chỉnh/Dừng |
-| **Liên kết bằng chứng** | Có thể truy lại khi cần | Dashboard, log CI, PR, quyết định nhóm |
+| Field | Purpose | Example |
+|---|---|---|
+| **ID and title** | Stable tracking object | IMP-014 – Cut review wait for standard stories |
+| **Source / observation** | Why this improvement was chosen | Sprint Retrospective; 8/14 stories waited >2 days for review |
+| **Problem / impact** | Maintain link to value | Stories miss Done cadence; hard to verify early |
+| **Hypothesis** | Expected improvement mechanism | Small PRs and review priority shrink queues |
+| **Concrete action** | Executors know what to do | Cap Review/Test WIP; review before starting new stories |
+| **Owner / DRI** | One focal point tracking and unblocking | One Developer designated by the team |
+| **Collaborators** | Shows who must participate | Developers, testers, dependent teams |
+| **Trial scope** | Prevents overreach or wrong item types | Standard stories only for three weeks |
+| **Start and review dates** | Puts improvement on the real calendar | Start next Sprint; review at next Retrospective |
+| **Baseline** | Reference for comparison | Median review wait 1.8 days in prior window |
+| **Action-completion evidence** | Confirms change actually ran | Policy published, work cards, review history |
+| **Outcome / guardrails** | Checks impact and side effects | Review wait drops; production bugs do not rise |
+| **Status / decision** | Transparent stopping point | Trialing → Evaluating → Keep/Adjust/Stop |
+| **Evidence links** | Traceable audit trail | Dashboard, CI logs, PRs, team decisions |
 
-### Owner là đầu mối, không phải người bị đổ lỗi
+### Owner Is a Focal Point, Not a Scapegoat
 
-Một **Directly Responsible Individual (DRI)** hoặc đầu mối hành động giúp tránh tình huống “tất cả cùng phụ trách nhưng không ai theo dõi”. Owner có trách nhiệm **điều phối, cập nhật blocker và mang bằng chứng về xem lại**; những thay đổi liên quan cả nhóm vẫn cần sự cộng tác.
+A **Directly Responsible Individual (DRI)** or action focal point prevents "everyone owns it so nobody tracks it." The owner is accountable for **coordinating, updating blockers, and bringing evidence to review**; team-wide changes still demand collective collaboration.
 
-Ví dụ, một Developer có thể là owner thử chính sách review, nhưng không phải người ấy có quyền bắt tất cả thành viên làm thêm giờ hay bỏ các kiểm tra chất lượng. **Quyền thay đổi chính sách** cần được nhóm và người chịu trách nhiệm liên quan thống nhất.
+For example, a Developer may own trialing a review policy without having authority to force overtime or skip quality checks. **Policy-change authority** must be agreed by the team and accountable roles.
 
-### Deadline phải dẫn tới một quyết định
+### Deadlines Must Lead to a Decision
 
-“Xong trước thứ Sáu” có thể đủ cho task kỹ thuật nhỏ. Với thử nghiệm cải tiến, cần thêm **ngày xem lại kết quả**. Một hành động có thể được triển khai hôm nay nhưng chưa có đủ dữ liệu đến tuần sau. Không nên ép gắn nhãn “cải tiến hiệu quả” ngay sau khi thay đổi một quy trình.
+"Done by Friday" may fit a small coding task. Improvement trials also need **an outcome-review date**. An action might deploy today while lacking enough data until next week. Never stamp "improvement succeeded" the moment a process changes.
 
-## 7. Trạng thái theo dõi: đừng dùng mỗi “To do – Done”
+## 7. Tracking States: Never Use Only "To Do – Done"
 
-Nếu action được đánh Done ngay khi hoàn thành hoạt động, nhóm mất dấu câu hỏi “nó có hiệu quả không?”. Có thể sử dụng một luồng đơn giản:
+If an action gets marked Done as soon as an activity finishes, the team loses the question "did it work?". Use a simple flow instead:
 
 ~~~mermaid
 flowchart LR
-    A["Ghi nhận / đề xuất"] --> B["Được chọn + có owner"]
-    B --> C["Đang thực hiện / thử nghiệm"]
-    C --> D["Đã triển khai, chờ bằng chứng"]
-    D --> E["Đánh giá kết quả"]
-    E --> F["Duy trì / chuẩn hóa"]
-    E --> G["Điều chỉnh / thử lại"]
-    E --> H["Dừng / không hiệu quả"]
+    A["Logged / proposed"] --> B["Selected + owner"]
+    B --> C["In progress / trialing"]
+    C --> D["Implemented, awaiting evidence"]
+    D --> E["Evaluating results"]
+    E --> F["Keep / standardize"]
+    E --> G["Adjust / retest"]
+    E --> H["Stop / ineffective"]
     G --> C
 ~~~
 
-### Một ví dụ quy tắc chuyển trạng thái
+### An Example State-Transition Policy
 
-| Trạng thái | Điều kiện để vào | Điều kiện để rời |
-| --- | --- | --- |
-| **Proposed** | Có quan sát hoặc ý tưởng, chưa cam kết làm | Ưu tiên/loại bỏ dựa trên giá trị và năng lực |
-| **Selected** | Có giả thuyết, owner, phạm vi, thời điểm thử | Owner và người phối hợp có khả năng bắt đầu |
-| **In Progress** | Đang thực hiện việc cụ thể | Có bằng chứng action đã triển khai, hoặc cần điều chỉnh |
-| **Evidence Pending** | Cách làm mới đã được áp dụng, cần thêm dữ liệu | Đã tới mốc quan sát hoặc có tín hiệu cần xem sớm |
-| **Review** | Nhóm so sánh dữ liệu và thảo luận hệ quả | Có quyết định rõ giữ/đổi/dừng |
-| **Adopted/Standardized** | Có bằng chứng đủ dùng và được đưa vào cách làm thường xuyên | Có cách duy trì và người chịu trách nhiệm xem lại nếu cần |
-| **Adjusted/Stopped** | Giả thuyết không đúng, có tác dụng phụ hoặc không còn giá trị | Ghi điều học được, không để ticket treo vô hạn |
+| State | Entry Criteria | Exit Criteria |
+|---|---|---|
+| **Proposed** | Observation or idea exists; not yet committed | Prioritized or declined based on value and capacity |
+| **Selected** | Has hypothesis, owner, scope, and trial timing | Owner and collaborators ready to begin |
+| **In Progress** | Concrete execution underway | Action output evidenced, or needs adjustment |
+| **Evidence Pending** | New practice running; awaiting more data | Reached observation date or early signal warrants review |
+| **Review** | Team compares data and discusses impact | Clear keep/adapt/stop decision made |
+| **Adopted / Standardized** | Enough evidence; integrated into regular work | Maintenance plan and reviewer set if needed |
+| **Adjusted / Stopped** | Hypothesis wrong, harmful side effects, or low value | Lessons logged; never leave ticket hanging forever |
 
-Đây là **gợi ý chính sách nhóm**, không phải trạng thái Scrum/Kanban bắt buộc. Với nhóm rất nhỏ, có thể gộp các cột nếu vẫn phân biệt được **đã làm việc** và **đã xác minh hiệu quả**.
+This is a **suggested team policy**, not mandatory Scrum/Kanban states. Very small teams can merge columns so long as **work done** stays distinct from **effectiveness verified**.
 
-### Tránh một “hàng đợi thử nghiệm” không bao giờ kết thúc
+### Avoid an Endless "Experiment Queue"
 
-Nếu action ở trạng thái Evidence Pending nhiều tháng vì không ai xem metric, nó vẫn là **công việc dở dang**. Hãy đưa **mốc xem lại** vào lịch và có quyết định dựa trên mức bằng chứng thực tế: giữ tạm có điều kiện, thay cách đo, dừng hoặc chờ thêm dữ liệu với lý do rõ ràng.
+If an action sits in Evidence Pending for months because nobody checks metrics, it becomes **unfinished work**. Put **review milestones** on the calendar and decide with real evidence: keep provisionally, fix measurement, stop, or extend collection with clear rationale.
 
-Không nên đợi kết quả có ý nghĩa thống kê cho mọi cải tiến nhỏ nếu chi phí chờ vượt giá trị. Nhưng cũng không được tự coi một số liệu thuận lợi trong hai ngày là chứng minh chắc chắn cho cả sản phẩm.
+Do not demand statistical significance for small improvements when waiting costs exceed value. Equally, never treat two favorable days as universal proof.
 
-## 8. Tích hợp cải tiến vào công việc thật thay vì tạo một danh sách nằm ngoài luồng
+## 8. Integrating Improvements into Real Work Instead of a Side List
 
-Một action cải tiến dễ thất bại khi nhóm ghi nó vào biên bản họp nhưng **không có năng lực, lịch phối hợp hoặc nơi theo dõi**.
+Improvement actions fail when buried in meeting minutes with **no capacity, sync plan, or visible tracker**.
 
-### Ba cách đưa hành động vào luồng
+### Three Ways to Bring Actions into Flow
 
-1. **Là một phần của công việc sắp triển khai:** ví dụ khi làm story ghi danh, bổ sung test integration chống trùng trong phạm vi DoD; không cần tạo một dự án cải tiến tách rời nếu cải thiện gắn trực tiếp thay đổi đó.
-2. **Là công việc kỹ thuật hoặc công việc nhóm độc lập:** ví dụ cải thiện CI, chuẩn bị dữ liệu test hoặc triển khai dashboard work item age; cần được ưu tiên, giao owner và theo dõi minh bạch.
-3. **Là chính sách làm việc mới:** ví dụ review PR nhỏ thường xuyên, đặt WIP limit hoặc trao đổi Three Amigos cho story rủi ro cao; cần thử trên công việc hằng ngày, không chỉ viết tài liệu.
+1. **Part of upcoming feature work:** e.g., when building enrollment stories, add duplicate-preventing integration tests within DoD—no separate improvement project needed.
+2. **Standalone engineering or team work:** e.g., fixing CI, preparing test data, or building a work-item-age view—prioritized, owned, and tracked transparently.
+3. **New working policy:** e.g., frequent small-PR reviews, WIP limits, or Three Amigos for risky stories—tested in daily work, not just written in docs.
 
-### Nếu dùng Scrum
+### When Using Scrum
 
-Sprint Retrospective giúp Scrum Team **lập kế hoạch cách tăng chất lượng và hiệu quả**. Những thay đổi quan trọng nhất có thể được giải quyết càng sớm càng tốt và được **đưa vào Sprint Backlog** khi nhóm lựa chọn phù hợp. Điều đó **không đồng nghĩa** Scrum bắt buộc có một loại ticket “improvement” đặc biệt hay phải có đúng một action sau mỗi Retrospective.
+Sprint Retrospective helps the Scrum Team **plan ways to increase quality and effectiveness**. The most impactful changes are addressed as soon as possible and **may enter the Sprint Backlog** when appropriate. That **does not mean** Scrum mandates a special "improvement" ticket type or exactly one action after each Retrospective.
 
-Developers giữ trách nhiệm điều chỉnh Sprint Backlog để tiến tới Sprint Goal; Product Owner chịu trách nhiệm quản lý Product Backlog hiệu quả; Scrum Master hỗ trợ hiệu quả Scrum Team và loại bỏ trở ngại theo phạm vi thích hợp. Cần phối hợp để **đầu tư cho cải tiến không bị coi là công việc vô hình**.
+Developers adapt the Sprint Backlog toward the Sprint Goal; the Product Owner manages the Product Backlog effectively; the Scrum Master aids team effectiveness and impediment removal. Coordinate so **improvement investment never becomes invisible work**.
 
-### Nếu dùng Kanban
+### When Using Kanban
 
-Có thể thể hiện action trên cùng một board với class of service rõ, hoặc trên bảng improvement riêng có liên kết với luồng sản phẩm. **WIP limit** giúp tránh khởi động quá nhiều cải tiến mà không hoàn thành cái nào. Không cần một bảng phụ thật lớn nếu cả nhóm không sử dụng nó để ra quyết định.
+Show actions on the same board with clear classes of service, or on a linked improvement board tied to product flow. **WIP limits** keep the team from starting too many improvements and finishing none. Avoid maintaining a massive secondary board if nobody uses it to decide.
 
-### Bảo vệ năng lực một cách thực tế
+### Protect Capacity Realistically
 
-Không nên cam kết “mỗi Sprint hoàn thành 10 cải tiến” bất kể mức phức tạp. Nhóm cần tính tới **năng lực dành cho delivery, duy trì hệ thống, phản ứng sự cố và cải tiến**, rồi chọn ít hành động có khả năng thực hiện. Nếu có sự cố khẩn, ưu tiên và phạm vi có thể cần thay đổi minh bạch.
+Never pledge "finish 10 improvements every Sprint" regardless of complexity. Account for **capacity across delivery, maintenance, incident response, and improvement**, picking few executable actions. When urgent incidents strike, adjust priorities and scope transparently.
 
-## 9. Ưu tiên hành động cải tiến khi có quá nhiều vấn đề
+## 9. Prioritizing Improvement Actions When Problems Pile Up
 
-Không phải mọi vấn đề đều quan trọng như nhau. Nhóm có thể chọn theo **tác động, tần suất, rủi ro, mức cấp bách, khả năng kiểm chứng và chi phí thực hiện**.
+Not all issues carry equal weight. Choose by **impact, frequency, risk, urgency, testability, and cost**.
 
-### Bộ câu hỏi ưu tiên gọn
+### Quick Prioritization Questions
 
-- Nếu không giải quyết vấn đề này, **người dùng hoặc chất lượng** chịu tác động gì?
-- Vấn đề xảy ra thường xuyên hay chỉ là một trường hợp đặc biệt?
-- Có liên quan **bảo mật, mất dữ liệu hoặc nghĩa vụ bắt buộc** không?
-- Hành động có ảnh hưởng tới **điểm nghẽn của cả hệ thống** hay chỉ một bộ phận?
-- Nhóm có **quyền và năng lực** thực hiện không, hay cần phối hợp bên ngoài?
-- Có cách thử nhỏ và thu bằng chứng trong thời gian hợp lý không?
-- Hành động nào là **tiền điều kiện** cho hành động khác?
+- Left unsolved, what harm hits **users or quality**?
+- Does it recur often or represent an outlier?
+- Does it touch **security, data loss, or mandatory obligations**?
+- Does the action address a **system bottleneck** or one narrow corner?
+- Does the team hold **authority and capacity**, or need outside coordination?
+- Is there a small, reasonably fast way to test and gather evidence?
+- Which action is a **prerequisite** for another?
 
-### Ví dụ một buổi chọn action
+### Example Action-Selection Table
 
-| Đề xuất | Tác động/rủi ro | Khả năng thử sớm | Quyết định minh họa |
-| --- | --- | --- | --- |
-| Sửa quy tắc quyền đang gây truy cập trái phép | Rất cao, an toàn sản phẩm | Cần hành động ngay | Kích hoạt xử lý sự cố; không chờ retro |
-| Bổ sung contract test cho API ghi danh liên nhóm | Cao, có lỗi tương thích lặp | Có thể thử trên một hợp đồng | Ưu tiên cao |
-| Giảm WIP Review/Test của story tiêu chuẩn | Hàng đợi lặp thường xuyên | Thử chính sách trong hai tuần | Chọn một action nhỏ |
-| Đổi toàn bộ công cụ quản lý dự án | Chưa rõ lợi ích, chi phí chuyển đổi lớn | Khó thử và dễ gây gián đoạn | Chưa chọn; cần bằng chứng vấn đề |
-| Đổi màu thẻ ticket để dễ nhìn | Tác động nhỏ | Dễ làm | Chỉ thực hiện nếu có nhu cầu thật và không lấn át việc quan trọng |
+| Proposal | Impact / Risk | Early-Test Feasibility | Illustrative Decision |
+|---|---|---|---|
+| Fix authz rule allowing unauthorized access | Very high, product safety | Immediate action required | Trigger incident response; don't wait for retro |
+| Add contract tests for cross-team enrollment API | High, recurring compatibility bugs | Can trial on one contract | High priority |
+| Lower Review/Test WIP for standard stories | Recurring queue | Trial policy for two weeks | Select as one small action |
+| Replace entire project-management tool | Unproven gain, huge switching cost | Hard to trial; disruptive | Defer; gather problem evidence first |
+| Change ticket card colors for readability | Small impact | Easy to do | Do only if real need without crowding vital work |
 
-**Không nhất thiết tính điểm số ưu tiên thật chính xác** khi dữ liệu còn mơ hồ. Bảng chỉ giúp cuộc trao đổi bớt dựa vào người nói lớn nhất. Các vấn đề nghiêm trọng phải tuân theo chính sách an toàn/khắc phục ngay, không phải xếp hàng cùng các thử nghiệm cải tiến thông thường.
+**Exact priority scores are unnecessary** when data is fuzzy. Tables mainly stop decisions from bowing to the loudest voice. Severe issues follow safety/remediation policy immediately rather than queuing behind routine trials.
 
-### Chọn ít, làm đến nơi đến chốn
+### Pick Few, See Them Through
 
-Một nhóm có thể quyết định thử **một hoặc hai thay đổi chính** trong một chu kỳ, đồng thời giữ một số ý tưởng ở Proposed. Đó là **lựa chọn dựa trên năng lực**, không phải con số bắt buộc của Scrum. Nếu không có đủ thời gian kiểm chứng một hành động, không nên đánh dấu Selected chỉ để tăng số cam kết.
+A team may decide to trial **one or two core changes** per cycle while keeping other ideas in Proposed. That is a **capacity-based choice**, not a Scrum quota. If verification time is unavailable, do not mark Selected just to pad commitments.
 
-## 10. Đo đường cơ sở trước khi thay đổi
+## 10. Measuring Baselines Before Changing
 
-**Baseline (đường cơ sở)** mô tả hiện trạng để sau này so sánh. Không cần mọi baseline là nghiên cứu lớn, nhưng cần đủ rõ về **định nghĩa, khoảng thời gian, loại công việc và nguồn dữ liệu**.
+A **baseline** describes the current state for later comparison. Not every baseline needs heavy research, yet it needs clarity on **definition, timeframe, work type, and data source**.
 
-Giả sử nhóm muốn giảm thời gian chờ code review. Có thể thu:
+Suppose the team wants to cut code-review wait times:
 
-| Trường | Ví dụ minh họa |
-| --- | --- |
-| Câu hỏi | “Story tiêu chuẩn chờ review bao lâu?” |
-| Đơn vị đo | Ngày lịch đã trôi qua, có timestamp đầy đủ |
-| Bắt đầu đo | PR sẵn sàng review theo chính sách nhóm |
-| Kết thúc đo | Review có quyết định/feedback đầu tiên có thể hành động |
-| Khoảng quan sát | Các PR story tiêu chuẩn hoàn tất trong bốn tuần trước thử |
-| Kích thước mẫu | 24 PR; không gồm hotfix theo luồng khẩn |
-| Trung vị thời gian chờ | 1,8 ngày, **giả định** |
-| Phân vị P85 | 3,6 ngày theo một quy tắc tính đã thống nhất, **giả định** |
-| Guardrail | Không tăng lỗi hồi quy; không đẩy thời gian review sang giai đoạn khác |
+| Field | Illustrative Example |
+|---|---|
+| Question | "How long do standard stories wait for review?" |
+| Unit | Elapsed calendar days with complete timestamps |
+| Start point | PR marked ready for review per team policy |
+| End point | Review with first actionable decision/feedback |
+| Observation window | Standard-story PRs completed over four pre-trial weeks |
+| Sample size | 24 PRs; excludes urgent hotfixes |
+| Median wait time | 1.8 days, **hypothetical** |
+| P85 percentile | 3.6 days under agreed calculation rule, **hypothetical** |
+| Guardrails | No rise in regressions; do not shift review waits downstream |
 
-### Vì sao phải định nghĩa timestamp?
+### Why Define Timestamps?
 
-Nếu một người tính chờ review từ lúc PR được tạo, còn người khác tính từ lúc PR được đánh “Ready for Review”, hai số liệu có thể khác vì **PR nháp chưa sẵn sàng không phải hàng đợi review theo chính sách đó**. Hãy đặt tên đúng và giữ định nghĩa nhất quán trước/sau.
+If one person counts review wait from PR creation while another counts from "Ready for Review," numbers diverge because **draft PRs are not yet in the review queue**. Name milestones clearly and hold definitions steady before and after.
 
-### Đường cơ sở có thể là quan sát định tính
+### Baselines Can Be Qualitative Observations
 
-Đối với vấn đề “học viên không hiểu trạng thái chờ duyệt”, baseline có thể gồm **tình huống quan sát sử dụng, đoạn phỏng vấn đã được xử lý an toàn, số yêu cầu hỗ trợ và kết quả nhiệm vụ**. Tránh tự tạo con số với độ chính xác giả tạo nếu hiện chưa có hệ thống đo.
+For "learners misunderstand pending-approval status," a baseline may comprise **usability task observations, sanitized interview excerpts, support ticket counts, and task outcomes**. Avoid fabricating fake precision numbers when telemetry does not yet exist.
 
-### Không biến baseline thành công cụ trách phạt
+### Never Turn Baselines into Punishment Tools
 
-Dữ liệu về story bị chặn, PR chờ lâu hoặc lỗi test nên giúp cả nhóm xác định **chính sách và phụ thuộc nào gây ma sát**. Nếu dùng nó để xếp hạng từng cá nhân, người làm có thể ngại ghi blocker hoặc tạo trạng thái Done quá sớm.
+Data on blocked stories, aging PRs, or test bugs should expose **which policies and dependencies create friction**. Using it to rank individuals drives people to hide blockers or mark Done prematurely.
 
-## 11. Theo dõi hiệu quả: output, outcome và guardrail đi cùng nhau
+## 11. Tracking Effectiveness: Output, Outcome, and Guardrails Together
 
-Sau khi thử cách làm mới, nhóm cần **hai loại bằng chứng tách biệt**:
+After trialing a new practice, teams need **two separate types of evidence**:
 
-1. **Thực thi:** action đã làm đúng phạm vi hay chưa?
-2. **Hiệu quả:** vấn đề đã giảm theo mục tiêu và rủi ro/tác dụng phụ có được kiểm soát không?
+1. **Execution:** was the action applied properly within scope?
+2. **Effectiveness:** did the targeted problem shrink while controlling risks and side effects?
 
-### Ví dụ thử chính sách review
+### Example Review-Policy Trial
 
-| Câu hỏi | Tín hiệu | Giới hạn cần nhớ |
-| --- | --- | --- |
-| Action có thực hiện? | Có chính sách review và lịch sử PR được xử lý theo chính sách | Có tài liệu không chứng minh đã làm trong thực tế |
-| Thời gian chờ có giảm? | Trung vị/P85 chờ review trước và sau | Cần loại PR tương tự và cùng cách đo |
-| Dòng công việc có nhanh hơn? | Cycle time của story từ bắt đầu đến Done | Nếu chỉ chuyển chờ sang Test, kết quả tổng có thể không đổi |
-| Chất lượng có giữ? | Lỗi hồi quy, incident, kết quả DoD | Số lỗi ít không chứng minh không có lỗi chưa phát hiện |
-| Có tác dụng phụ? | Mức gián đoạn, tỷ lệ phải review lại, áp lực làm việc | Tốc độ tốt hơn không đáng nếu gây kiệt sức |
-| Kết quả có bền? | Quan sát thêm vài chu kỳ sau khi chuẩn hóa | Thử hai ngày có thể chưa đủ phản ánh xu hướng |
+| Question | Signal | Limits to Remember |
+|---|---|---|
+| Was action executed? | Review policy exists and PR history followed it | Documentation alone doesn't prove practice |
+| Did wait times drop? | Before/after median and P85 review wait | Needs comparable PR types and consistent measurement |
+| Did workflow speed up? | Story cycle time from start to Done | Shifting waits to Test leaves total flow unchanged |
+| Did quality hold? | Regressions, incidents, DoD compliance | Low bug counts don't prove zero hidden bugs |
+| Any side effects? | Interruptions, re-review rates, workload stress | Faster speed fails if it causes burnout |
+| Is the gain durable? | Monitor extra cycles post-standardization | Two days rarely confirm sustained trends |
 
-### Ví dụ phép so sánh minh họa
+### Illustrative Comparison Example
 
-Giả sử hai giai đoạn có **24 PR tương đương** mỗi giai đoạn, cùng định nghĩa:
+Suppose two periods each contain **24 comparable PRs** under identical definitions:
 
 ~~~text
-Trước thử:
-  Median waiting for first actionable review = 1,8 ngày
-  P85 waiting = 3,6 ngày
+Before trial:
+  Median waiting for first actionable review = 1.8 days
+  P85 waiting = 3.6 days
 
-Sau thử:
-  Median waiting for first actionable review = 0,9 ngày
-  P85 waiting = 2,4 ngày
+After trial:
+  Median waiting for first actionable review = 0.9 days
+  P85 waiting = 2.4 days
 
-Giảm tương đối trung vị = (1,8 - 0,9) / 1,8 × 100% = 50%
-Giảm tương đối P85     = (3,6 - 2,4) / 3,6 × 100% ≈ 33,3%
+Relative median reduction = (1.8 - 0.9) / 1.8 × 100% = 50%
+Relative P85 reduction    = (3.6 - 2.4) / 3.6 × 100% ≈ 33.3%
 ~~~
 
-Các số trên **hoàn toàn minh họa**. Chúng là tín hiệu ban đầu, **không tự chứng minh** chính sách gây ra thay đổi. Có thể đồng thời có thêm người review, story nhỏ hơn, ít việc khẩn hơn hoặc cách đo dữ liệu khác. Hãy kiểm tra bối cảnh và guardrail trước khi mở rộng.
+These figures are **purely illustrative**. They represent early signals, **not proof** the policy caused the shift. More reviewers, smaller stories, fewer emergencies, or altered tracking could coincide. Inspect context and guardrails before expanding.
 
-### Chỉ số dẫn dắt và chỉ số kết quả
+### Leading vs. Lagging Indicators
 
-**Leading indicator** như “phần trăm PR có feedback trong vòng một ngày” có thể cho tín hiệu sớm về chính sách. **Lagging indicator** như “lỗi hồi quy sau phát hành” hoặc “lead time end-to-end” cho thấy tác động muộn hơn. Không nên đánh giá chỉ bằng một chỉ số vì nó có thể bị tối ưu lệch.
+A **leading indicator** like "share of PRs getting feedback within one day" gives early signals on policy adoption. A **lagging indicator** like "post-release regressions" or "end-to-end lead time" shows delayed impact. Never evaluate by one metric alone lest optimization skew elsewhere.
 
-## 12. Vòng PDCA/PDSA để thử – học – điều chỉnh
+## 12. PDCA / PDSA Cycles to Test – Learn – Adapt
 
-Tư duy **Plan – Do – Check – Act (PDCA)** hoặc biến thể **Plan – Do – Study – Act (PDSA)** cung cấp cấu trúc đơn giản để cải tiến có căn cứ.
+**Plan – Do – Check – Act (PDCA)** or **Plan – Do – Study – Act (PDSA)** offers a lightweight frame for evidenced improvement.
 
-| Bước | Câu hỏi | Đầu ra hữu ích |
-| --- | --- | --- |
-| **Plan** | Vấn đề nào, giả thuyết nào, phạm vi nào, cách đo và guardrail nào? | Thẻ action có owner, baseline, thời điểm xem lại |
-| **Do** | Thử thay đổi trong phạm vi đã chọn như thế nào? | Bằng chứng áp dụng, sự kiện bất thường được ghi nhận |
-| **Check/Study** | Điều gì thay đổi; dữ liệu có ủng hộ giả thuyết không? | Kết quả, độ bất định và các tác dụng phụ |
-| **Act** | Giữ, chuẩn hóa, điều chỉnh hay dừng? | Quyết định và bước tiếp theo với trách nhiệm rõ |
+| Step | Question | Useful Output |
+|---|---|---|
+| **Plan** | Which problem, hypothesis, scope, metrics, and guardrails? | Action card with owner, baseline, review point |
+| **Do** | How is the change tested in the chosen scope? | Evidence of execution, anomalies logged |
+| **Check / Study** | What shifted; does data support the hypothesis? | Outcomes, uncertainty, side effects |
+| **Act** | Keep, standardize, adjust, or stop? | Decision and next step with clear accountability |
 
 ~~~mermaid
 flowchart LR
-    A["PLAN: Vấn đề + giả thuyết + phép đo"] --> B["DO: Thử trong phạm vi nhỏ"]
-    B --> C["STUDY: Đối chiếu bằng chứng + guardrail"]
-    C --> D{"Quyết định"}
-    D -->|"Hữu ích"| E["ADOPT: Chuẩn hóa có điều kiện"]
-    D -->|"Chưa rõ"| F["ADJUST: Thay giả thuyết/cách đo"]
-    D -->|"Không hiệu quả"| G["STOP: Ghi điều học được"]
+    A["PLAN: Problem + hypothesis + metrics"] --> B["DO: Small-scope trial"]
+    B --> C["STUDY: Compare evidence + guardrails"]
+    C --> D{"Decision"}
+    D -->|"Helpful"| E["ADOPT: Conditional standardization"]
+    D -->|"Unclear"| F["ADJUST: Revise hypothesis/measurement"]
+    D -->|"Ineffective"| G["STOP: Record lessons learned"]
     E --> A
     F --> A
     G --> A
 ~~~
 
-### Thử nhỏ không đồng nghĩa thử tùy tiện
+### Small Trials Never Mean Reckless Trials
 
-Ví dụ, áp dụng chính sách Review/Test mới cho các story tiêu chuẩn có thể là một thử nghiệm an toàn. Nhưng thử giảm kiểm tra quyền truy cập cho một phần học viên thật để “xem có nhanh hơn không” là **không phù hợp**, vì guardrail an toàn không được đem ra đánh đổi.
+Trialing a new Review/Test policy on standard stories is safe. Disabling access checks for a slice of real learners "to see if it goes faster" is **unacceptable**, because safety guardrails are non-negotiable.
 
-### Kết quả “không hiệu quả” vẫn có thể là học hỏi
+### "Ineffective" Outcomes Still Generate Learning
 
-Nếu thử phiên Three Amigos hằng ngày làm tăng thời gian họp mà không giảm câu hỏi muộn, nhóm có thể **dừng hoặc giới hạn phiên chỉ cho PBI rủi ro cao**. Đánh dấu action “Stopped – giả thuyết không được hỗ trợ” kèm bằng chứng **tốt hơn** giữ một nghi thức không tạo giá trị vì sợ bị coi là thất bại.
+If daily Three Amigos sessions inflate meeting time without reducing late questions, the team can **stop or restrict sessions to high-risk PBIs**. Marking an action "Stopped – hypothesis unsupported" with evidence **beats keeping a useless ritual** out of fear of looking wrong.
 
-## 13. Nhịp kiểm tra hành động trong Scrum và công việc hằng ngày
+## 13. Checking Actions in Scrum and Daily Work
 
-Không cần một sự kiện Scrum mới chỉ để theo dõi improvement. Có thể dùng nhịp có sẵn, miễn phù hợp thời điểm ra quyết định.
+No new Scrum event is needed just to track improvements. Use existing rhythms aligned with decision timing.
 
-| Nhịp/cơ hội | Hỏi điều gì? | Điều không nên biến thành |
-| --- | --- | --- |
-| **Trong khi thực hiện hằng ngày** | Action có blocker? Có cần phối hợp hoặc chỉnh phạm vi ngay không? | Báo cáo từng giờ về người sở hữu action |
-| **Daily Scrum** | Cải tiến đang thực hiện có ảnh hưởng tới kế hoạch tiến tới Sprint Goal? Developers cần phối hợp ra sao? | Cuộc họp trạng thái gửi lên cấp trên |
-| **Sprint Planning** | Có công việc cải tiến quan trọng cần đưa vào kế hoạch Sprint, có đủ năng lực và liên quan mục tiêu không? | Cố nhồi tất cả action cũ vào Sprint |
-| **Sprint Review** | Thay đổi cách làm có giúp Increment/value hoặc phản hồi stakeholder tốt hơn? | Một cuộc postmortem kỹ thuật dài cho mọi action |
-| **Sprint Retrospective** | Hành động trước đã thực hiện chưa, dữ liệu nói gì, nên giữ/đổi/dừng? | Nơi lập thêm danh sách mới mà quên danh sách cũ |
-| **Buổi review cải tiến theo tuần/chu kỳ** | Những action chưa đến mốc hoặc cần người ngoài xử lý đang ra sao? | Một lớp họp thừa không đưa ra quyết định |
+| Cadence / Opportunity | What to Ask? | What Not to Become |
+|---|---|---|
+| **During daily work** | Any action blockers? Need immediate help or scope tweak? | Hourly check-ups on the action owner |
+| **Daily Scrum** | Does the active improvement affect progress toward Sprint Goal? How do Developers coordinate? | Status report up the hierarchy |
+| **Sprint Planning** | Does key improvement work belong in the Sprint plan with capacity and goal alignment? | Stuffing every old action into the Sprint |
+| **Sprint Review** | Did practice changes lift Increment/value or stakeholder feedback? | Long technical postmortem for every action |
+| **Sprint Retrospective** | Did prior actions run, what does data say, keep/adapt/stop? | Generating a new list while forgetting the old list |
+| **Periodic improvement review** | How are long-horizon or cross-team actions progressing? | Extra meeting layer making no decisions |
 
-### Cách mở đầu một Retrospective hữu ích
+### How to Open a Useful Retrospective
 
-Trước khi chọn ý tưởng mới, nhóm có thể dành vài phút xem lại **một hoặc hai action quan trọng từ lần trước**:
+Before picking new ideas, spend a few minutes checking **one or two key actions from last time**:
 
-- Đã thực hiện đúng phạm vi thử chưa?
-- Có bằng chứng gì mới, kể cả kết quả trái kỳ vọng?
-- Điều gì cản trở, có cần giúp ngay không?
-- Quyết định tiếp theo là gì; ai theo dõi?
+- Executed within planned scope?
+- Any new evidence, including unexpected outcomes?
+- Anything blocking progress needing immediate help?
+- What is the next decision, and who follows up?
 
-Sau đó mới bàn vấn đề mới. Cách này tạo **vòng học hỏi liên tục** thay vì một chuỗi cuộc họp độc lập.
+Only then discuss new issues. This creates **a continuous learning loop** instead of disconnected standalone meetings.
 
-### Cải tiến có thể đi vào Sprint Backlog nhưng không thay mục tiêu Sprint
+### Improvements Can Enter Sprint Backlog Without Replacing Sprint Goal
 
-Một số thay đổi như sửa pipeline CI hoặc tách logic dùng chung có thể cần công việc kỹ thuật rõ ràng. Scrum Team cần cân nhắc tác động tới Sprint Goal, chất lượng và năng lực. Không nên xem action cải tiến như **công việc “lúc rảnh mới làm” không ai tính**, cũng không nên dùng nó để né các Product Backlog Items quan trọng mà không trao đổi minh bạch.
+Work like fixing CI pipelines or extracting shared logic may need explicit engineering effort. The Scrum Team weighs impact on Sprint Goal, quality, and capacity. Never treat improvement actions as **"spare-time work" nobody budgets**, nor use them to dodge vital Product Backlog Items silently.
 
-## 14. Kanban: nhìn hành động cải tiến như một dòng công việc
+## 14. Kanban: Viewing Improvement Actions as a Workflow
 
-Nếu nhóm dùng Kanban cho delivery, có thể áp dụng cùng tư duy **minh bạch, WIP và quản lý tuổi công việc** cho cải tiến.
+Teams using Kanban for delivery can apply the same **visibility, WIP limits, and item-age management** to improvements.
 
-### Ví dụ board cải tiến gọn
+### Compact Improvement Board Example
 
 ~~~text
 PROPOSED          SELECTED (WIP <= 2)     IN PROGRESS (WIP <= 2)
@@ -399,348 +399,348 @@ IMP-009                                   IMP-006
 
 ADOPTED / ADJUSTED / STOPPED
 IMP-002 (Adopted)
-IMP-004 (Stopped; học được nguyên nhân)
+IMP-004 (Stopped; cause learned)
 ~~~
 
-Các giới hạn 2 chỉ là **ví dụ**, không phải chuẩn của Kanban hay Scrum. Nhóm có thể dùng cùng bảng với công việc sản phẩm, miễn là **nhìn thấy được ai đang thực sự làm và thứ gì đang chờ bằng chứng**.
+Limits of 2 are **purely examples**, not Kanban or Scrum mandates. Teams can share one board with product work as long as **it stays clear who is working on what and what awaits evidence**.
 
-### Hai chỉ số cần xem ngoài “bao nhiêu action đã đóng”
+### Two Metrics Beyond "How Many Actions Closed"
 
-**Work item age:** hành động cải tiến đã ở trong luồng bao lâu mà chưa đến quyết định? Nếu IMP-009 nằm ở Evidence Pending quá lâu, cần hỏi mốc review hoặc nguồn dữ liệu nào đang thiếu.
+**Work item age:** how long has an improvement action been flowing without reaching a decision? If IMP-009 sits in Evidence Pending too long, ask which check date or data source is missing.
 
-**Throughput của action có quyết định:** bao nhiêu thử nghiệm đã đến điểm **giữ/đổi/dừng với bằng chứng** trong một kỳ? Nó khác số task kỹ thuật được tick Done, và không nên trở thành mục tiêu “đóng càng nhiều càng tốt”.
+**Throughput of decided actions:** how many trials reached **evidence-backed keep/adjust/stop** in a period? This differs from ticking technical tasks Done and should never become a "close as many as possible" target.
 
-### Tránh cải tiến tự tạo thêm WIP không kiểm soát
+### Avoid Creating Uncontrolled Improvement WIP
 
-Nhóm có thể rất nhiệt tình khởi động năm công cụ mới, hai quy trình review và ba dashboard. Kết quả là thêm nhiều thay đổi đồng thời nên **khó biết giải pháp nào có ích**, người làm liên tục chuyển tác vụ và chất lượng delivery giảm. Giới hạn số thử nghiệm đồng thời giúp tăng khả năng **hoàn tất và rút ra kết luận**.
+An enthusiastic team might launch five new tools, two review workflows, and three dashboards simultaneously. Concurrent changes make it **impossible to isolate what helped**, scatter attention, and hurt delivery quality. Capping concurrent trials raises **completion and learning clarity**.
 
-## 15. XP, Lean và cải tiến kỹ thuật cần bằng chứng
+## 15. XP, Lean, and Evidence-Backed Engineering Improvements
 
-Một số vấn đề cải tiến có tính kỹ thuật sâu: TDD thiếu, CI chậm, test flaky, refactor nhiều rủi ro hoặc lỗi lọt production.
+Some improvements are deeply technical: missing TDD, slow CI, flaky tests, risky refactors, or escaped defects.
 
-### Với XP
+### With XP
 
-Các thực hành như **TDD, Continuous Integration, refactoring, pair programming và tích hợp thường xuyên** có thể được thử theo vấn đề cụ thể:
+Practices like **TDD, Continuous Integration, refactoring, pair programming, and frequent integration** can be trialed for concrete issues:
 
-- Nếu lỗi quy tắc đơn giản lặp lại, thử TDD trên một module có hành vi thuần, kiểm tra chất lượng test và lỗi hồi quy.
-- Nếu PR dài dẫn tới lỗi tích hợp, thử tích hợp các thay đổi nhỏ và xem lead time cùng tỷ lệ lỗi.
-- Nếu test flaky, tập trung vào một nhóm test gây mất niềm tin trong CI, theo dõi lần chạy thất bại không ổn định.
+- If simple rule bugs recur, trial TDD on one pure-logic module; watch test quality and regressions.
+- If huge PRs cause integration errors, trial smaller integrations; watch lead time and defect rates.
+- If tests flake, target one suite eroding CI trust; track non-deterministic failure rates.
 
-Không cần “cài đặt toàn bộ XP trong một Sprint”. Hãy bắt đầu bằng **giả thuyết phù hợp nguyên nhân và khả năng áp dụng thực tế**.
+No need to "install all of XP in one Sprint." Start with **hypotheses matching causes and realistic capability**.
 
-### Với Lean/Kaizen
+### With Lean / Kaizen
 
-**Kaizen** thúc đẩy những cải tiến nhỏ, thường xuyên và dựa trên thực tế làm việc. **Lean** nhấn mạnh dòng giá trị tổng thể, giảm thời gian chờ, công việc dở và làm lại. Vì vậy, nếu mục tiêu là giảm thời gian người học chờ nhận tính năng, **đừng chỉ tối ưu số dòng code được viết mỗi ngày**; hãy theo dõi hàng đợi, phụ thuộc và chất lượng đầu-cuối.
+**Kaizen** drives small, regular improvements rooted in actual work. **Lean** focuses on the whole value stream—cutting waiting, unfinished work, and rework. So if the goal is delivering features to learners sooner, **never optimize lines of code per day**; watch queues, dependencies, and end-to-end quality.
 
-### Kết hợp kỹ thuật với kết quả người dùng
+### Connecting Engineering to User Outcomes
 
-Một action “bổ sung contract tests cho API quyền học” có thể được xác minh bằng khả năng phát hiện sai khác hợp đồng trước khi merge. Lợi ích dài hạn hơn có thể là **ít lỗi quyền khi release và ít thời gian sửa tương thích**, cần được quan sát cùng thời gian và rủi ro phù hợp. Một test mới xanh **không tự chứng minh người dùng học tốt hơn**, nhưng là một phần cần thiết để giao giá trị an toàn.
+An action "add contract tests for learning-permissions API" can be verified by catching contract mismatches pre-merge. Longer-term gains—**fewer release authorization bugs and less compatibility rework**—require observation over fitting timeframes and risks. One passing test **does not prove learners learn better**, yet helps deliver value safely.
 
-## 16. Case study: cải tiến liên tục luồng “Tiếp tục học”
+## 16. Case Study: Continuous Improvement on the "Resume Learning" Flow
 
-### 16.1. Bối cảnh và đường cơ sở
+### 16.1. Context and Baseline
 
-Một nhóm phát triển nền tảng học có vấn đề: học viên phản hồi rằng tính năng “Tiếp tục học” đến chậm hơn kỳ vọng. Trong sáu tuần quan sát, nhiều story hoàn tất muộn vì đợi xác nhận quy tắc và review liên nhóm.
+A learning-platform team hears learners report the "Resume Learning" feature arrives slower than expected. Over six weeks, many stories finished late awaiting domain rule confirmation and cross-team reviews.
 
-Dữ liệu **hoàn toàn minh họa**:
+**Purely illustrative** data:
 
-| Tín hiệu | Đường cơ sở giả định | Ghi chú |
-| --- | ---: | --- |
-| User story tiêu chuẩn hoàn tất trong kỳ | 18 | Cùng quy tắc bắt đầu và Done |
-| Story từng bị chặn do thiếu quy tắc nghiệp vụ | 9/18 | Có bản ghi blocker |
-| Trung vị cycle time | 12 ngày lịch | Từ Work Started tới DoD |
-| Trung vị thời gian chờ review | 2,2 ngày lịch | Từ Ready for Review tới feedback hữu ích đầu |
-| Số lỗi quyền/progress lọt production | 2 defect đã xác nhận | Không đủ để suy ra xu hướng dài hạn |
+| Signal | Hypothetical Baseline | Notes |
+|---|---:|---|
+| Standard user stories finished in window | 18 | Same start and Done rules |
+| Stories blocked due to missing business rules | 9/18 | Blocker records exist |
+| Median cycle time | 12 calendar days | From Work Started to DoD |
+| Median review wait time | 2.2 calendar days | From Ready for Review to first useful comment |
+| Authz/progress defects escaping to production | 2 confirmed defects | Too few to infer long-term trends |
 
-Nhóm không quyết định ngay “thêm một ngày refinement”. Họ chọn **hai giả thuyết có phạm vi rõ**, vì vấn đề có thể đến từ cả quyết định nghiệp vụ muộn và hàng đợi review.
+Rather than jumping to "add another refinement day," the team picks **two well-scoped hypotheses**, since both late business decisions and review queues look involved.
 
-### 16.2. Hai hành động cải tiến được chọn
+### 16.2. Two Selected Improvement Actions
 
-| ID | Giả thuyết | Hành động trong thử nghiệm | Owner theo dõi | Cách đánh giá |
-| --- | --- | --- | --- | --- |
-| **IMP-021** | Làm rõ ví dụ chấp nhận gần lúc thực hiện sẽ giảm blocker nghiệp vụ | Thử Three Amigos ngắn cho tối đa 6 story rủi ro cao trước khi kéo vào In Progress | Đại diện nghiệp vụ được ủy quyền, phối hợp Developers/tester | Số story chờ câu trả lời muộn, thời gian chuẩn bị và feedback |
-| **IMP-022** | Review thay đổi nhỏ theo pull policy sẽ giảm thời gian chờ | Giới hạn WIP Review/Test, ưu tiên giúp PR đang chờ thay vì bắt đầu story mới | Một Developer làm đầu mối, phối hợp cả nhóm | Median/P85 waiting, cycle time, lỗi hồi quy |
+| ID | Hypothesis | Trial Action | Coordinating Owner | Evaluation Method |
+|---|---|---|---|---|
+| **IMP-021** | Clarifying acceptance examples close to execution cuts business blockers | Trial short Three Amigos on up to 6 high-risk stories before In Progress | Empowered domain rep with Developers/tester | Late-question blocks, prep time, feedback |
+| **IMP-022** | Reviewing small changes via pull policy cuts waiting | Cap Review/Test WIP; help waiting PRs before starting new stories | One Developer focal point with whole team | Median/P85 waiting, cycle time, regressions |
 
-Lưu ý: người được chỉ định **chịu trách nhiệm theo dõi và đưa bằng chứng**, không phải chịu lỗi nếu metric không cải thiện. Nhóm cần có quyền điều chỉnh chính sách review và kênh quyết định nghiệp vụ phù hợp.
+Note: assigned coordinators **own tracking and surfacing evidence**, never personal blame if metrics fail to move. The team must hold authority to adjust review policies and business-decision channels.
 
-### 16.3. Một dòng thời gian hành động minh họa
+### 16.3. Illustrative Action Timeline
 
-| Thời điểm tương đối | IMP-021 | IMP-022 |
-| --- | --- | --- |
-| **Retrospective N** | Chọn giả thuyết và owner | Chọn chính sách thử và guardrail |
-| **Tuần đầu** | Chạy phiên làm rõ đầu tiên; phát hiện thuật ngữ “đã hoàn thành” chưa thống nhất | Đặt WIP limit; bắt đầu ghi thời gian chờ review |
-| **Tuần thứ hai** | Điều chỉnh mẫu acceptance criteria, không ép story đơn giản qua phiên dài | Giảm kích thước PR; ghi tình huống review bị chặn |
-| **Retrospective N+1** | Xem blocker nghiệp vụ và thời gian làm rõ | Xem phân phối waiting/cycle time và lỗi |
-| **Sau quyết định** | Chuẩn hóa phiên theo loại story nếu có ích | Giữ/đổi WIP limit và cập nhật chính sách review |
+| Relative Time | IMP-021 | IMP-022 |
+|---|---|---|
+| **Retrospective N** | Pick hypothesis and owner | Pick trial policy and guardrails |
+| **Week 1** | Run first clarification session; spot unaligned term "completed" | Set WIP limit; start logging review wait timestamps |
+| **Week 2** | Refine acceptance-criteria template; avoid forcing simple stories into long calls | Shrink PR sizes; log blocked review cases |
+| **Retrospective N+1** | Inspect business blockers and clarification effort | Inspect waiting/cycle time distributions and bugs |
+| **Post-decision** | Standardize sessions by story type if helpful | Keep/tune WIP limit and update review policy |
 
-**Tối quan trọng:** action chỉ có thể được đóng với trạng thái **“đã xác minh quyết định”** sau khi có bằng chứng đủ để nhóm chọn giữ/điều chỉnh/dừng; việc chạy buổi họp hoặc đổi cấu hình board **chưa đủ để tuyên bố đã cải tiến**.
+**Crucial:** actions close as **"decision verified"** only after enough evidence supports keeping, adjusting, or stopping; running a meeting or tweaking board columns **is never enough to claim improvement**.
 
-### 16.4. Kết quả giả định sau thử
+### 16.4. Hypothetical Post-Trial Results
 
-Giả sử nhóm quan sát thêm 16 story tiêu chuẩn có cách đo tương tự:
+Suppose the team observes 16 more comparable standard stories under consistent metrics:
 
-| Tín hiệu | Trước thử | Sau thử | Nhận xét |
-| --- | ---: | ---: | --- |
-| Story có blocker nghiệp vụ | 9/18 = 50% | 4/16 = 25% | Giảm 25 điểm phần trăm trong dữ liệu quan sát |
-| Trung vị cycle time | 12 ngày | 9 ngày | Giảm 25% tương đối |
-| Trung vị chờ review | 2,2 ngày | 1,2 ngày | Giảm khoảng 45,5% tương đối |
-| Lỗi quyền/progress production | 2 | 1 | Quá ít để kết luận xu hướng đáng tin |
-| Thời gian làm rõ trung bình | Chưa có baseline tốt | Có ghi trong giai đoạn thử | Chưa đủ để biết tổng chi phí làm rõ thay đổi ra sao |
+| Signal | Pre-Trial | Post-Trial | Observation |
+|---|---:|---:|---|
+| Stories hitting business blockers | 9/18 = 50% | 4/16 = 25% | Down 25 percentage points in observed data |
+| Median cycle time | 12 days | 9 days | Down 25% relative |
+| Median review wait | 2.2 days | 1.2 days | Down ~45.5% relative |
+| Production authz/progress bugs | 2 | 1 | Too few to conclude reliable trend |
+| Average clarification effort | No solid baseline | Logged during trial | Insufficient to know net prep-cost change |
 
-**Không được kết luận** hai action đã tạo ra toàn bộ mức giảm từ bảng trước/sau: số mẫu nhỏ, story có thể khác độ khó, nhân sự và lượng yêu cầu có thể thay đổi. Nhóm cần xem **mẫu công việc, yếu tố gây nhiễu, guardrail và phản hồi người dùng**, sau đó quyết định có mở rộng hay điều chỉnh.
+**Never conclude** the two actions caused the full drop from before/after numbers: samples are small, story difficulty may vary, and staffing or arrival rates may differ. Examine **work mix, confounders, guardrails, and user feedback** before deciding to expand or adjust.
 
-### 16.5. Quyết định cải tiến có căn cứ
+### 16.5. Grounded Improvement Decisions
 
-Một quyết định hợp lý có thể là:
+Reasonable decisions look like:
 
-- **IMP-021 – Adopt with refinement:** tiếp tục dùng phiên Three Amigos ngắn cho story có rủi ro nghiệp vụ cao; không bắt mọi PBI qua cuộc họp dài.
-- **IMP-022 – Continue experiment:** giữ chính sách review thêm một chu kỳ với cùng cách đo vì kết quả ban đầu tích cực, nhưng cần xem P85 và tác dụng phụ trước khi chuẩn hóa.
-- **Guardrail:** tiếp tục theo dõi lỗi quyền, dữ liệu tiến độ, mức độ gián đoạn và các tình huống Sprint Goal bị ảnh hưởng.
+- **IMP-021 – Adopt with refinement:** keep short Three Amigos for high-business-risk stories; do not force every PBI into long meetings.
+- **IMP-022 – Continue experiment:** keep review policy one more cycle under the same metrics since early signals are positive, yet check P85 and side effects before standardizing.
+- **Guardrails:** keep watching authz bugs, progress data, interruption levels, and Sprint Goal disruptions.
 
-Quyết định “tiếp tục thử vì chưa đủ bằng chứng” **cũng là quyết định**, miễn có thời hạn, người theo dõi và điều kiện xem lại rõ ràng.
+Deciding "continue trialing because evidence is insufficient" **is also a valid decision**, provided timeframe, follower, and review conditions are explicit.
 
-## 17. Theo dõi một action từ phản hồi lỗi production tới phòng ngừa
+## 17. Following an Action from Production Bug Feedback to Prevention
 
-Giả sử học viên gửi hai request ghi danh đồng thời và nhận **hai đăng ký hiệu lực** cho một khóa. Nhóm khôi phục dữ liệu, sửa lỗi và xác nhận đã ngừng tạo bản ghi trùng. Nếu chỉ dừng ở việc đóng bug, hệ thống có thể còn khoảng trống trong kiểm thử và quy tắc dữ liệu.
+Suppose a learner sends two concurrent enrollment requests and gets **two active enrollments** for one course. The team restores data, fixes the bug, and confirms duplicates stopped. Stopping at closing the bug leaves gaps in testing and data rules.
 
-### Phân biệt việc phải làm ngay và hành động cải tiến
+### Separating Immediate Response from Improvement Actions
 
-**Ứng phó sự cố/sửa lỗi bắt buộc:**
+**Mandatory incident response / bug fix:**
 
-- Ngăn hệ thống tiếp tục tạo dữ liệu sai và đánh giá phạm vi ảnh hưởng.
-- Sửa bất biến ở tầng lưu trữ/transaction hoặc cơ chế phù hợp.
-- Khôi phục dữ liệu có kiểm soát, xác minh quyền học.
-- Truyền thông và phối hợp theo chính sách vận hành/bảo mật.
+- Stop the system from creating bad data and assess affected scope.
+- Fix invariants at storage/transaction or proper layer.
+- Recover data under controls; verify learning access.
+- Communicate and coordinate per ops/security policy.
 
-**Hành động phòng ngừa sau sự cố:**
+**Post-incident preventive actions:**
 
-- Thêm **integration test concurrency** tái hiện hai yêu cầu đồng thời.
-- Rà soát acceptance criteria cho retry và idempotency.
-- Bổ sung telemetry phát hiện bất biến đăng ký trùng.
-- Cập nhật cách review các thay đổi chạm transaction/dữ liệu.
-- Thử rollout nhỏ khi thay đổi luồng ghi danh có rủi ro cao.
+- Add **concurrency integration tests** reproducing two simultaneous requests.
+- Review acceptance criteria for retries and idempotency.
+- Add telemetry catching duplicate-enrollment invariant breaches.
+- Update review practices for changes touching transactions/data.
+- Trial small rollouts when changing high-risk enrollment paths.
 
-Những hoạt động đầu là **khắc phục rủi ro hiện tại**; những hoạt động sau là **cải tiến hệ thống để nhận biết và phòng ngừa tốt hơn**. Không được trì hoãn xử lý sự cố nguy hiểm chỉ để chờ cuộc họp chọn improvement.
+The first group **mitigates live risk**; the second **improves the system's ability to detect and prevent recurrence**. Never delay urgent incident fixes waiting for an improvement-selection meeting.
 
-### Ví dụ thẻ cải tiến cụ thể
+### Concrete Improvement Card Example
 
 ~~~text
 ID: IMP-030
-Nguồn: Postmortem lỗi ghi danh trùng
-Quan sát: Hai request đồng thời tạo hai enrollment ACTIVE
-Giả thuyết: Integration test cùng bất biến DB sẽ phát hiện
-             sai lệch này trước khi release
-Hành động: Thêm test chạy hai request đồng thời, kiểm tra
-           đúng một enrollment ACTIVE, đưa vào CI phù hợp
-Owner: Developer phụ trách đầu mối, có người kiểm thử phối hợp
-Điều kiện hoàn tất action:
-  - Test chạy ổn định trên DB/môi trường phù hợp
-  - Test đỏ khi cố tình tái tạo cơ chế lỗi trong môi trường thử
-  - CI chạy test theo chính sách đã thỏa thuận
+Source: Duplicate-enrollment postmortem
+Observation: Two concurrent requests created two ACTIVE enrollments
+Hypothesis: Integration tests plus DB invariant will catch this
+            deviation before release
+Action: Add test firing two concurrent requests, assert
+        exactly one ACTIVE enrollment, integrate into CI
+Owner: Focal Developer coordinating with testing specialist
+Action completion criteria:
+  - Test runs steadily on target DB/environment
+  - Test fails reliably when bug mechanism is simulated in test env
+  - CI runs test per agreed policy
 Guardrails:
-  - Không cấp quyền sai
-  - Không xóa nhầm dữ liệu đăng ký/tiến độ hợp lệ
-Mốc xem lại: Sau khi có bằng chứng CI và một chu kỳ theo dõi thích hợp
-Quyết định: Chưa có — chờ đối chiếu bằng chứng
+  - Grant no improper permissions
+  - Never delete valid enrollment/progress records
+Review point: After CI evidence and an appropriate monitoring cycle
+Decision: Pending — awaiting evidence comparison
 ~~~
 
-### Không biến phản hồi lỗi thành danh sách vô tận
+### Do Not Turn Defect Feedback into an Endless Checklist
 
-Sau một incident nghiêm trọng, nhóm có thể đề xuất hàng chục action. Nên **phân nhóm nguyên nhân, chọn các lớp phòng vệ có tác động rộng và ưu tiên rủi ro**, thay vì bổ sung một checklist cực dài cho mọi thay đổi. Một integration test kiểm tra **bất biến đăng ký duy nhất** có thể có giá trị tái sử dụng hơn mười test UI lặp cùng happy path.
+After a major incident, teams may suggest dozens of actions. **Group causes, pick high-leverage defense layers, and prioritize by risk**, rather than slapping a massive checklist on every change. One integration test guarding the **single-active-enrollment invariant** has far higher reuse value than ten UI tests repeating the happy path.
 
-## 18. Phối hợp cải tiến liên nhóm: ai sở hữu, ai có quyền quyết định?
+## 18. Cross-Team Improvements: Who Owns Execution, Who Holds Decision Rights?
 
-Một nhóm khó giảm lead time nếu code review hoặc môi trường tích hợp phụ thuộc nhóm khác. Cải tiến có tác động toàn hệ thống cần **rõ người chịu trách nhiệm theo dõi, bên phối hợp và quyền thay đổi chính sách**.
+One team struggles to cut lead time when code review or integration environments depend on other teams. System-wide improvements need **clear tracking ownership, collaborators, and policy-change authority**.
 
-### Ví dụ phụ thuộc ba nhóm
+### Three-Team Dependency Example
 
-Trong nền tảng học:
+In the learning platform:
 
-- **Identity** quản lý xác thực và quyền truy cập.
-- **Learning** quản lý tiến độ học.
-- **Experience** xây hành trình hiển thị bài học.
+- **Identity** handles authentication and access rights.
+- **Learning** handles learning progress.
+- **Experience** builds lesson-display journeys.
 
-Nếu lỗi contract giữa Learning và Experience thường chỉ xuất hiện sát release, một action cải tiến có thể là **thống nhất contract tests được chạy trong CI của cả hai bên**.
+If contract bugs between Learning and Experience keep appearing near release, an improvement action might be **agreeing on contract tests run in both teams' CI**.
 
-| Việc cần quyết định | Người/nhóm tham gia | Bằng chứng cần có |
-| --- | --- | --- |
-| Hợp đồng API nào phải ổn định? | Developers của bên cung cấp và tiêu thụ | Ví dụ request/response và chính sách versioning |
-| Khi nào hợp đồng được kiểm tra? | Người phụ trách CI của các nhóm | Pipeline chạy đúng test khi thay đổi liên quan |
-| Ai chịu trách nhiệm hành động tổng thể? | Một owner đầu mối được các bên thống nhất | Bản ghi action, blocker và trạng thái rõ |
-| Khi có thay đổi phá tương thích? | Các nhóm tiêu thụ/cung cấp và người có quyền quyết định sản phẩm | Quy trình phối hợp và lựa chọn chuyển tiếp |
-| Đánh giá hiệu quả thế nào? | Đại diện các nhóm, người xem chất lượng | Số lỗi contract, thời gian sửa, độ tin cậy pipeline |
+| Decision Needed | Participants | Required Evidence |
+|---|---|---|
+| Which API contracts stay stable? | Provider and consumer Developers | Request/response examples and versioning policy |
+| When are contracts checked? | CI maintainers across teams | Pipelines run matching tests on relevant edits |
+| Who owns the overall action? | One focal owner agreed across teams | Clear action record, blockers, and status |
+| What if breaking changes arise? | Consumer/provider teams and product authorities | Coordination flow and transition options |
+| How is effectiveness evaluated? | Team reps, quality reviewers | Contract bugs, fix duration, pipeline reliability |
 
-### “Ai phụ trách?” chưa đủ
+### "Who Owns It?" Is Not Enough
 
-Một action có thể có owner là Developers của Experience nhưng họ **không có quyền tự sửa pipeline của Identity**. Khi đó cần ghi rõ:
+An action owned by Experience Developers **cannot unilaterally edit Identity's pipeline**. Explicitly record:
 
-- Quyết định và phụ thuộc nào nằm ngoài quyền owner.
-- Người có thẩm quyền phê duyệt hoặc hỗ trợ.
-- Mốc cần quyết định để tránh action bị treo.
-- Cách nâng cấp vấn đề nếu phối hợp không thành công.
+- Decisions and dependencies beyond the owner's authority.
+- Who holds approval or support rights.
+- Decision deadlines so actions don't hang.
+- Escalation paths if coordination stalls.
 
-**Owner không nên bị coi là người thất bại** khi trở ngại liên nhóm không được giải quyết; điều quan trọng là đã nhận biết và đưa ra quyết định minh bạch đúng lúc hay chưa.
+**An owner is not failing** when cross-team blockers remain unresolved—what matters is spotting and escalating transparently on time.
 
-## 19. Cách báo cáo cải tiến để hỗ trợ quyết định, không tạo KPI ảo
+## 19. Reporting Improvements to Support Decisions Without Fake KPIs
 
-Báo cáo hiệu quả không phải bảng càng nhiều cột càng tốt. Một bản tóm tắt có thể trả lời:
+Effective reporting is not about adding columns. A concise summary answers:
 
-1. **Vấn đề nào đáng quan tâm?**
-2. **Hành động nào được chọn và vì sao?**
-3. **Hành động đã được thực hiện đến đâu?**
-4. **Bằng chứng cho thấy điều gì thay đổi?**
-5. **Rủi ro hoặc guardrail nào cần theo dõi?**
-6. **Quyết định tiếp theo là gì và ai chịu trách nhiệm?**
+1. **Which problem matters?**
+2. **Which action was chosen and why?**
+3. **How far has execution progressed?**
+4. **What does evidence show changed?**
+5. **Which risks or guardrails need watching?**
+6. **What is the next decision and who owns it?**
 
-### Ví dụ một bản cập nhật gọn
+### Example Compact Update
 
-| ID | Mục tiêu | Trạng thái | Bằng chứng hiện có | Quyết định tiếp theo |
-| --- | --- | --- | --- | --- |
-| IMP-021 | Giảm blocker nghiệp vụ | Review | Tỷ lệ story có blocker trong mẫu quan sát giảm; cần xem thêm chi phí làm rõ | Giữ cho story rủi ro cao |
-| IMP-022 | Giảm chờ review | Evidence Pending | Trung vị giảm nhưng P85 cần thêm dữ liệu | Thử thêm một chu kỳ |
-| IMP-030 | Phòng ngừa đăng ký trùng | In Progress | Test concurrency đã viết, chưa đủ ổn định trong CI | Sửa môi trường test và xác minh lại |
-| IMP-017 | Thay toàn bộ công cụ quản lý việc | Stopped | Không có bằng chứng vấn đề nằm ở công cụ; chi phí chuyển đổi cao | Giữ hiện tại, tập trung chính sách luồng |
+| ID | Goal | Status | Current Evidence | Next Decision |
+|---|---|---|---|---|
+| IMP-021 | Cut business blockers | Review | Blocked story share fell in sample; check prep cost | Keep for high-risk stories |
+| IMP-022 | Cut review wait | Evidence Pending | Median fell; P85 needs more data | Trial one more cycle |
+| IMP-030 | Prevent duplicate enroll | In Progress | Concurrency test written, unstable in CI | Fix test env and re-verify |
+| IMP-017 | Replace work-tracking tool | Stopped | No evidence tool caused wait; high switch cost | Keep current tool; focus on flow policy |
 
-### Những con số có thể xem, nhưng phải hiểu đúng
+### Metrics You Can Watch, Provided You Read Them Right
 
-| Chỉ số cải tiến | Giá trị sử dụng | Sai lầm thường gặp |
-| --- | --- | --- |
-| **Action aging** | Nhìn action đang mở quá lâu hoặc chờ quyết định | Coi mọi action cũ là lỗi của owner |
-| **Tỷ lệ action tới được quyết định** | Kiểm tra vòng học hỏi có kết thúc hay không | Đóng vội để đạt tỷ lệ đẹp |
-| **Tỷ lệ action được áp dụng** | Hiểu bao nhiêu thử nghiệm hữu ích theo tiêu chí nhóm | Coi action dừng vì bằng chứng xấu là thất bại |
-| **Cycle/lead time của công việc chính** | Biết cải tiến có ảnh hưởng dòng giá trị hay không | Dùng sự thay đổi không tương đương để chứng minh nhân quả |
-| **Lỗi và chất lượng** | Kiểm tra guardrail | Chỉ đếm bug mà quên mức nghiêm trọng |
-| **Outcome người dùng** | Kết nối cải tiến với giá trị sản phẩm | Suy từ output kỹ thuật sang outcome không có dữ liệu |
+| Improvement Metric | Useful Value | Common Pitfall |
+|---|---|---|
+| **Action aging** | Spots actions stuck open or awaiting decisions | Blaming every aging action on the owner |
+| **Action decision rate** | Checks whether learning loops actually close | Rushing closures just to inflate rate |
+| **Adoption rate** | Shows how many trials proved helpful by team criteria | Treating trials stopped due to counter-evidence as failures |
+| **Core work cycle/lead time** | Checks if improvements affect value flow | Using incomparable shifts to prove causation |
+| **Defects and quality** | Checks guardrails | Counting bugs while ignoring severity |
+| **User outcomes** | Connects improvements to product value | Assuming technical output equals user outcome without data |
 
-Đặc biệt, **action bị dừng vì đã chứng minh không có ích** có thể là một kết quả tốt: nhóm tránh duy trì chi phí của cách làm kém hiệu quả. Không nên tạo KPI “100% action phải Adopted” khiến mọi thử nghiệm đều bị báo thành công.
+Specifically, **an action stopped because evidence proved it unhelpful** can be a great outcome: the team avoids paying ongoing costs for an ineffective habit. Never set a KPI like "100% of actions must be Adopted," forcing every trial to claim victory.
 
-## 20. Các phản mẫu thường khiến hành động cải tiến bị quên hoặc phản tác dụng
+## 20. Anti-Patterns Causing Improvement Actions to Be Forgotten or Backfire
 
-| Phản mẫu | Hậu quả | Cách khắc phục |
-| --- | --- | --- |
-| **Retro nào cũng tạo 10 action** | Nhiều WIP, ít việc tới kết luận | Chọn ít, có tác động và năng lực thực hiện |
-| **Không có owner rõ** | Mọi người nghĩ người khác sẽ làm | Chỉ định đầu mối cùng người phối hợp và quyền quyết định |
-| **Action chỉ là khẩu hiệu “giao tiếp tốt hơn”** | Không biết làm gì, kiểm chứng thế nào | Nêu hành động, phạm vi, thời điểm và bằng chứng |
-| **Có deadline nhưng không có review kết quả** | Hoàn thành hoạt động rồi quên hiệu quả | Ghi mốc đánh giá sau khi thử |
-| **Đánh Done ngay khi đổi cấu hình** | Không biết cải tiến có giúp gì không | Tách implemented khỏi evaluated/adopted |
-| **Không có baseline hoặc định nghĩa metric thay đổi** | Số liệu trước/sau không so sánh được | Ghi ranh giới và nguồn dữ liệu ngay lúc chọn action |
-| **Chỉ theo dõi số ticket hoàn thành** | Tối ưu output, che value và chất lượng | Dùng flow, quality và outcome làm bằng chứng |
-| **Dùng chỉ số để phạt cá nhân** | Người làm che blocker và tạo số đẹp giả | Xem dữ liệu ở mức hệ thống, tìm phụ thuộc/chính sách |
-| **Thử quá nhiều thay đổi cùng lúc** | Khó xác định điều gì có ích | Thử theo phạm vi nhỏ, ghi các thay đổi đồng thời |
-| **Chọn giải pháp trước khi hiểu vấn đề** | Đổi công cụ mà điểm nghẽn vẫn còn | Mô tả quan sát và giả thuyết nguyên nhân |
-| **Bỏ guardrail để giao nhanh** | Lỗi dữ liệu/bảo mật hoặc kiệt sức | Giữ DoD và điều kiện chất lượng bắt buộc |
-| **Biến Retrospective thành nơi đổ lỗi** | Giảm chia sẻ sai lệch và near miss | Điều tra hệ thống, ngôn ngữ dựa trên bằng chứng |
-| **Đợi Retro mới xử lý sự cố khẩn** | Tăng thiệt hại | Kích hoạt phản ứng sự cố ngay theo chính sách |
-| **Đẩy mọi action lên Product Owner** | Chồng quyền và giảm tự chủ kỹ thuật | Phân biệt quyết định sản phẩm với cải tiến cách làm/thiết kế |
-| **Cải tiến nằm ngoài kế hoạch và năng lực** | Liên tục bị hoãn bởi công việc khác | Đưa vào luồng, có WIP và thời gian phối hợp thực |
-| **Chỉ thử trên một hạng mục rất dễ** | Khó suy sang luồng công việc bình thường | Ghi loại việc và điều kiện áp dụng |
-| **Tính phần trăm từ mẫu quá nhỏ** | Kết luận chắc chắn giả tạo | Báo kích thước mẫu, độ bất định và bối cảnh |
-| **Không chuẩn hóa sau khi thử thành công** | Kết quả biến mất khi người hỗ trợ rời nhóm | Ghi chính sách, người duy trì và cách xem lại |
-| **Không dừng thử nghiệm vô ích** | Nghi thức mới tăng chi phí nhưng không có giá trị | Quyết định Stop/Adjust minh bạch |
-| **Dùng một dashboard thật phức tạp** | Chi phí cập nhật lớn hơn giá trị quyết định | Bắt đầu từ thẻ action và vài tín hiệu có thể hành động |
+| Anti-Pattern | Consequence | Fix |
+|---|---|---|
+| **Every Retro creates 10 actions** | High WIP; few reach conclusions | Pick few, impactful, feasible actions |
+| **No clear owner** | Everyone assumes someone else acts | Name focal coordinator plus collaborators and authority |
+| **Action is slogan "communicate better"** | Unclear what to do or verify | Specify action, scope, timing, and evidence |
+| **Due date with no outcome review** | Activity finishes, effectiveness forgotten | Set post-trial evaluation milestone |
+| **Marking Done on config change** | Unknown whether change helped | Separate implemented from evaluated/adopted |
+| **No baseline or changing metric rules** | Before/after numbers incomparable | Lock boundaries and data sources at selection |
+| **Tracking only ticket closures** | Optimizes output, hides value and quality | Use flow, quality, and outcome evidence |
+| **Using metrics to penalize individuals** | People hide blockers and game numbers | Inspect system-level data, dependencies, and policies |
+| **Testing too many changes at once** | Hard to tell what worked | Trial narrow scopes; log concurrent shifts |
+| **Picking solutions before understanding problems** | Tools change while bottlenecks remain | State observations and cause hypotheses first |
+| **Dropping guardrails for speed** | Data/security flaws or burnout | Protect DoD and mandatory quality rules |
+| **Turning Retrospective into blame court** | Chills reporting of issues and near misses | Investigate systems with evidence-based language |
+| **Waiting for Retro to fix urgent incidents** | Increases harm | Trigger incident response immediately per policy |
+| **Pushing every action to Product Owner** | Blurs authority and weakens technical ownership | Separate product choices from practice/design improvements |
+| **Improvements outside real plans and capacity** | Continuously postponed by feature work | Pull into workflow with real WIP and sync time |
+| **Testing only on one trivial item** | Hard to generalize to normal flow | Record item types and applicability |
+| **Computing percentages from tiny samples** | Creates false certainty | Report sample size, uncertainty, and context |
+| **Failing to standardize after success** | Gains vanish when champions leave | Document policy, maintainer, and re-check cadence |
+| **Failing to stop useless trials** | New ceremonies add cost without value | Make transparent Stop/Adjust decisions |
+| **Overbuilt complex dashboards** | Maintenance exceeds decision value | Start from action cards and a few actionable signals |
 
-## 21. Bài thực hành: biến Retrospective thành vòng cải tiến thật
+## 21. Practice Exercise: Turning Retrospective into a Real Improvement Loop
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Nhóm phát triển nền tảng học vừa trải qua ba Sprint. Retrospective thu được những thông tin:
+A learning-platform team completed three Sprints. Retrospective surfaces:
 
-1. **8 trong 14 user story** được làm gần đây bị chặn do thiếu ví dụ nghiệp vụ.
-2. Trung vị thời gian chờ code review là **2,4 ngày lịch**, nhưng nhóm chưa lưu dữ liệu về P85.
-3. Một lỗi cấp quyền lọt production sau khi sửa API; QA chỉ kiểm tra UI và unit tests.
-4. Một Developer muốn thay toàn bộ công cụ quản lý công việc.
-5. Học viên phản hồi nhiều trường hợp “Tiếp tục học” mở nhầm bài khi đổi thiết bị.
-6. Retrospective trước đã quyết định “họp nhiều hơn” nhưng không ai nhớ có áp dụng không.
+1. **8 of 14 recent user stories** stalled waiting on business examples.
+2. Median code-review wait is **2.4 calendar days**, though P85 is not tracked.
+3. An authorization bug escaped to production after an API edit; QA tested only UI and unit tests.
+4. One Developer wants to replace the entire work-tracking tool.
+5. Learners report "Resume Learning" sometimes opens the wrong lesson across devices.
+6. The prior Retrospective decided "meet more often," yet nobody remembers whether it happened.
 
-Nhóm có năng lực hạn chế; công việc phát hành khóa học mới vẫn quan trọng. Product Owner tham dự phiên làm rõ khi cần, Developers có quyền đề xuất chính sách review và kỹ thuật kiểm thử, một số thay đổi CI cần phối hợp với nhóm nền tảng.
+Capacity is tight; shipping new courses remains important. The Product Owner joins clarifications as needed, Developers own review policies and test practices, and some CI edits require platform-team collaboration.
 
-### 21.2. Nhiệm vụ
+### 21.2. Tasks
 
-1. Viết **hai phát biểu vấn đề** có bằng chứng, tránh quy kết cá nhân.
-2. Chọn **không quá hai hành động cải tiến** để thử trước, nêu tiêu chí ưu tiên.
-3. Với mỗi action, ghi **owner, người phối hợp, giả thuyết, phạm vi, mốc xem lại và bằng chứng thực thi**.
-4. Chọn **baseline, một outcome và ít nhất một guardrail** cho từng action.
-5. Vẽ hoặc mô tả luồng trạng thái từ **Proposed tới quyết định cuối**, phân biệt Implemented và Adopted.
-6. Nêu công việc nào **không được chờ cuộc Retrospective tiếp theo**.
-7. Giải thích vì sao đổi công cụ quản lý việc **chưa chắc** giảm cycle time.
-8. Đề xuất cách dùng Scrum events và Kanban board để **giữ action xuất hiện trong công việc thật**.
-9. Khi metric cải thiện nhưng lỗi production tăng, nhóm phải làm gì?
-10. Nếu action không đạt mục tiêu sau hai chu kỳ, làm sao đóng mà vẫn rút được bài học?
+1. Write **two evidence-backed problem statements**, avoiding personal blame.
+2. Pick **at most two improvement actions** to trial first, stating priority criteria.
+3. For each action, specify **owner, collaborators, hypothesis, scope, review date, and execution evidence**.
+4. Pick **a baseline, one outcome, and at least one guardrail** per action.
+5. Sketch or describe the state flow from **Proposed to final decision**, distinguishing Implemented from Adopted.
+6. Identify which work **must not wait for the next Retrospective**.
+7. Explain why switching work-tracking tools **may not** cut cycle time.
+8. Propose how Scrum events and Kanban boards **keep actions visible in real work**.
+9. If metrics improve yet production bugs climb, what must the team do?
+10. If an action misses its target after two cycles, how do you close it while keeping lessons?
 
-### 21.3. Lời giải gợi ý: chọn vấn đề
+### 21.3. Suggested Solution: Picking Problems
 
-**Vấn đề A – thiếu quy tắc trước khi thực hiện:** “Trong 14 story gần đây, 8 story bị chặn do phải xác nhận lại ví dụ nghiệp vụ sau khi bắt đầu. Tác động là làm gián đoạn luồng thực hiện và có thể kéo dài cycle time; chưa rõ cách chuẩn bị story hay độ sẵn sàng của người nghiệp vụ là nguyên nhân chính”.
+**Problem A – missing rules upfront:** "In 14 recent stories, 8 stalled needing business-example confirmation after starting. This disrupts execution flow and likely lengthens cycle time; unclear whether story readiness or domain-expert availability is the main driver."
 
-**Vấn đề B – chờ review:** “Trong giai đoạn quan sát vừa qua, trung vị thời gian từ PR sẵn sàng review tới feedback hữu ích là 2,4 ngày lịch. Nhóm chưa có P85 và chưa rõ liệu PR lớn hoặc WIP cao đóng góp nhiều nhất”.
+**Problem B – review waits:** "During the past observation window, median wait from PR ready-for-review to useful feedback was 2.4 calendar days. We lack P85 and do not yet know whether PR size or high WIP drives the most delay."
 
-**Vấn đề C – cấp sai quyền** là rủi ro bắt buộc xử lý theo mức ảnh hưởng thực tế, không nên chờ chọn vào một bảng ưu tiên thông thường. Tương tự, cần kiểm tra sai lệch tiến độ đa thiết bị nếu có nguy cơ mất dữ liệu hoặc ảnh hưởng diện rộng.
+**Problem C – improper authorization** is a mandatory risk requiring impact-based handling, never queued behind routine improvement voting. Likewise, investigate cross-device progress mismatches if data corruption or broad impact is possible.
 
-### 21.4. Hai thẻ action mẫu
+### 21.4. Two Sample Action Cards
 
-| Trường | IMP-A: Làm rõ sớm | IMP-B: Giảm chờ review |
-| --- | --- | --- |
-| **Owner** | Developer đầu mối refinement với đại diện nghiệp vụ | Developer đầu mối review |
-| **Giả thuyết** | Ví dụ trước khi kéo việc giảm blocker do nghiệp vụ | Review thường xuyên với WIP nhỏ giảm chờ |
-| **Hành động** | Thử phiên Three Amigos ngắn cho 5 story có quy tắc rủi ro cao | Thử chính sách review PR nhỏ, không mở thêm việc khi review đầy |
-| **Phạm vi** | User story mới có nhiều ngoại lệ nghiệp vụ | PR cho story tiêu chuẩn, loại riêng sự cố khẩn |
-| **Mốc xem lại** | Retrospective của chu kỳ tiếp theo | Sau hai tuần và một lần Retrospective |
-| **Bằng chứng thực thi** | Ví dụ chấp nhận, câu hỏi và người chốt được ghi | Board có WIP, lịch sử review và quyết định |
-| **Baseline** | 8/14 story bị chặn; cần thống nhất định nghĩa blocker | Median 2,4 ngày; cần thu thêm phân phối |
-| **Outcome mong muốn** | Story chờ xác nhận muộn giảm mà tổng thời gian chuẩn bị hợp lý | Chờ review/cycle time giảm và PR vẫn dễ bảo trì |
-| **Guardrail** | Không thêm quá nhiều nghi thức hoặc bỏ sót rủi ro quyền | Không tăng lỗi hồi quy, không giảm DoD |
-| **Quyết định cuối** | Giữ/điều chỉnh/dừng sau khi có bằng chứng | Giữ/điều chỉnh/dừng sau khi có bằng chứng |
+| Field | IMP-A: Early Clarification | IMP-B: Cut Review Wait |
+|---|---|---|
+| **Owner** | Refinement focal Developer with domain rep | Review focal Developer |
+| **Hypothesis** | Examples before pulling work cut business blockers | Frequent small-WIP reviews cut waiting |
+| **Action** | Trial short Three Amigos on 5 high-risk-rule stories | Trial small-PR review policy; pause pulling when review full |
+| **Scope** | New stories with heavy business exceptions | Standard-story PRs; exclude urgent incidents |
+| **Review point** | Next cycle's Retrospective | After two weeks and one Retrospective |
+| **Execution evidence** | Acceptance examples, questions, and decision makers logged | Board with WIP, review history, and decisions |
+| **Baseline** | 8/14 stories blocked; align blocker definition | Median 2.4 days; gather full distribution |
+| **Desired outcome** | Fewer late-clarification waits at reasonable prep cost | Shorter review wait/cycle time with maintainable PRs |
+| **Guardrails** | Avoid excessive ceremony or missing authz risks | No rise in regressions; no DoD erosion |
+| **Final decision** | Keep/adjust/stop once evidence arrives | Keep/adjust/stop once evidence arrives |
 
-Đây là **đề xuất thử**, không phải cam kết kết quả đã chắc chắn. Nếu nhóm đang bị ảnh hưởng bởi lỗi quyền nghiêm trọng, cần ưu tiên khôi phục và phòng ngừa liên quan trước các thí nghiệm tối ưu tốc độ.
+These are **trial proposals**, not guaranteed outcomes. While severe authz bugs remain active, prioritize fixes and safeguards ahead of speed-optimization trials.
 
-### 21.5. Mẫu quyết định sau thử
+### 21.5. Post-Trial Decision Template
 
 ~~~text
-Hành động: IMP-A
-Đã thực hiện theo phạm vi thử? Có, 5 story rủi ro cao
-Bằng chứng quan sát:
-  - Những câu hỏi về trạng thái PENDING/ACTIVE được làm rõ sớm
-  - 1 trong 5 story thử vẫn bị chặn vì thiếu quyết định liên nhóm
-  - Thời gian chuẩn bị tăng nhưng chưa có dữ liệu so sánh đủ tốt
+Action: IMP-A
+Executed within trial scope? Yes, 5 high-risk stories
+Observed evidence:
+  - Questions on PENDING/ACTIVE states clarified early
+  - 1 of 5 trial stories still stalled awaiting cross-team decision
+  - Prep time rose, yet solid baseline comparison was missing
 Guardrails:
-  - Không phát hiện tác động xấu về phân quyền trong tập thử
-  - Chưa đủ thời gian quan sát lỗi hậu phát hành
-Giới hạn kết luận:
-  - Mẫu nhỏ, độ khó story khác nhau, không xác nhận quan hệ nhân quả
-Quyết định: Điều chỉnh
-Bước tiếp: Thử ở một chu kỳ khác cho story có phụ thuộc liên nhóm,
-           nêu người có quyền chốt trước khi thực hiện
-Owner và mốc xem lại: Đã thống nhất trong cuộc review
+  - No adverse authz impact detected in trial set
+  - Too early to observe long-term post-release bugs
+Conclusion limits:
+  - Small sample, varying story difficulty; no causation proven
+Decision: Adjust
+Next step: Trial one more cycle on stories with cross-team dependencies,
+           naming decision authorities before starting
+Owner & review date: Agreed in review session
 ~~~
 
-Một action được đánh **Adjusted** ở đây không phải “không đạt KPI”. Nhóm đã có bài học cụ thể: không chỉ cần ví dụ nghiệp vụ, còn cần **người ra quyết định cho phụ thuộc liên nhóm**.
+Marking **Adjusted** here is not "missing a KPI." The team gained a concrete insight: besides business examples, they need **named decision makers for cross-team dependencies**.
 
-### 21.6. Trường hợp nguy hiểm: tốc độ đẹp nhưng chất lượng xấu
+### 21.6. Dangerous Case: Pretty Speed, Worse Quality
 
-Giả sử sau chính sách review nhanh, median chờ review giảm 50% nhưng lỗi quyền production tăng. Không được tuyên bố cải tiến thành công chỉ từ chỉ số chờ. Cần **điều tra và xử lý rủi ro chất lượng**, xem liệu review bị làm qua loa, test bị bỏ, story khác mức phức tạp hay có thay đổi khác đồng thời. Có thể dừng thử, điều chỉnh chính sách, khôi phục kiểm soát cần thiết và đo lại.
+Suppose after a fast-review policy, median review wait drops 50% while production authorization bugs rise. Never declare victory from wait time alone. **Investigate and address quality risks**: check if reviews got rubber-stamped, tests skipped, story complexity shifted, or concurrent edits landed. Stop the trial, adjust policy, restore controls, and re-measure.
 
-## 22. Checklist sử dụng khi theo dõi hành động cải tiến
+## 22. Checklist for Tracking Improvement Actions
 
-- [ ] Quan sát được mô tả bằng **sự kiện/bằng chứng**, không bằng lời quy kết cá nhân?
-- [ ] Vấn đề có liên hệ tới **giá trị người dùng, chất lượng hoặc flow**?
-- [ ] Đã phân biệt **quan sát, giả thuyết, action, output, outcome và guardrail**?
-- [ ] Người có quyền quyết định/đại diện nghiệp vụ được tham gia khi có quy tắc mơ hồ?
-- [ ] Hành động đủ cụ thể để biết **làm gì, trên phạm vi nào và khi nào**?
-- [ ] Có **một owner/đầu mối theo dõi rõ**, kèm người phối hợp và phụ thuộc?
-- [ ] Owner có khả năng xử lý hoặc **kênh nâng cấp blocker vượt quyền**?
-- [ ] Có đường cơ sở với **ranh giới đo, loại việc, thời gian và nguồn dữ liệu** nhất quán?
-- [ ] Có điều kiện **đã triển khai action** tách biệt khỏi **đã xác minh hiệu quả**?
-- [ ] Có chỉ số outcome hoặc bằng chứng học hỏi phù hợp với loại hành động?
-- [ ] Các guardrail về **DoD, bảo mật, dữ liệu, vận hành và nhịp làm việc bền vững** được giữ?
-- [ ] Hành động được đưa vào **công việc thật/Sprint Backlog/chính sách luồng**, không chỉ biên bản?
-- [ ] Số cải tiến đang thử phù hợp **năng lực và WIP** của nhóm?
-- [ ] Hành động khẩn cấp về sự cố/an toàn **không bị trì hoãn để chờ Retrospective**?
-- [ ] Có mốc xem lại, nguồn bằng chứng và người sẽ đưa quyết định?
-- [ ] Work item age của những action đang mở có được nhìn thấy để tránh treo lâu?
-- [ ] Tại mỗi lần review, nhóm chọn **Adopt, Adjust, Continue with a date hoặc Stop**, không chỉ “để đó”?
-- [ ] Nếu kết quả không tốt, nhóm ghi **điều học được** thay vì ép báo thành công?
-- [ ] Nếu cách làm mới hiệu quả, có cách **chuẩn hóa và duy trì trong hoạt động thường ngày**?
-- [ ] Không dùng số action đóng, story point hoặc metric cải tiến làm thước đo xếp hạng cá nhân?
-- [ ] Bằng chứng tác dụng có được xem cùng **phản hồi người dùng và chất lượng sản phẩm**?
-- [ ] Cải tiến đã được đánh giá lại khi bối cảnh, kiến trúc hoặc nhu cầu sản phẩm thay đổi?
+- [ ] Observation stated with **events/evidence**, not personal blame?
+- [ ] Problem tied to **user value, quality, or flow**?
+- [ ] Separated **observation, hypothesis, action, output, outcome, and guardrail**?
+- [ ] Decision authorities / domain reps involved when rules are ambiguous?
+- [ ] Action concrete enough to know **what to do, in what scope, and when**?
+- [ ] Has **one clear tracking owner**, plus collaborators and dependencies?
+- [ ] Owner has authority/capacity or **escalation path for out-of-scope blockers**?
+- [ ] Baseline uses consistent **measurement boundaries, work types, timeframe, and data sources**?
+- [ ] **Action implemented** separated from **effectiveness verified**?
+- [ ] Has outcome metric or learning evidence fitting the action type?
+- [ ] Guardrails on **DoD, security, data, operations, and sustainable pace** preserved?
+- [ ] Action embedded in **real work / Sprint Backlog / workflow policy**, not just meeting notes?
+- [ ] Concurrent active improvements fit **team capacity and WIP**?
+- [ ] Urgent incident/safety actions **not delayed for Retrospective**?
+- [ ] Has review milestone, evidence source, and decision maker?
+- [ ] Work item age of open actions visible so none linger unnoticed?
+- [ ] At every review, team picks **Adopt, Adjust, Continue with a date, or Stop**, never "leave it"?
+- [ ] When results miss, team captures **what was learned** instead of faking success?
+- [ ] If effective, mechanism exists to **standardize and sustain in daily work**?
+- [ ] Closed action counts, story points, or improvement metrics never used to rank individuals?
+- [ ] Impact evidence evaluated alongside **user feedback and product quality**?
+- [ ] Improvements revisited when context, architecture, or product needs shift?
 
-**Ghi nhớ:** **Cải tiến liên tục không phải chuỗi ý tưởng trong các buổi họp, mà là chuỗi quyết định và thay đổi được thực hiện, đo lường và học hỏi trong công việc thật.** Một action có ích cần **vấn đề rõ, owner, phạm vi thử, mốc xem lại, bằng chứng hành động, outcome và guardrail**. Khi nhóm biết duy trì, điều chỉnh hoặc dừng dựa trên bằng chứng, các thực hành Scrum, Kanban, XP và Lean mới thực sự hỗ trợ **giao sản phẩm tăng dần, giảm lãng phí, bảo vệ chất lượng và thích ứng qua phản hồi sớm**.
+**Remember:** **Continuous improvement is not a string of meeting ideas—it is a chain of decisions and changes executed, measured, and learned in real work.** A useful action needs **a clear problem, owner, trial scope, review date, execution evidence, outcome, and guardrails**. When teams keep, adapt, or stop based on evidence, Scrum, Kanban, XP, and Lean practices truly enable **incremental delivery, waste reduction, quality protection, and adaptation through early feedback**.

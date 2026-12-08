@@ -1,14 +1,14 @@
-# DeltaManager, BackupManager và phạm vi lựa chọn
+# `DeltaManager`, `BackupManager`, and Choosing the Right Scope
 
-Trong một hệ thống Java web chạy trên **Apache Tomcat**, việc đặt nhiều Tomcat sau load balancer giúp phân phối tải và tăng khả năng tiếp tục phục vụ khi một node ngừng hoạt động. Nhưng nếu ứng dụng lưu trạng thái trong **HttpSession** của riêng từng JVM, request chuyển từ node A sang node B có thể không còn tìm thấy giỏ hàng, danh tính đăng nhập hoặc bước đang làm dở.
+In a Java web system running on **Apache Tomcat**, placing multiple Tomcats behind a load balancer distributes load and keeps the service running when one node goes down. However, if the application holds state in each JVM's own **`HttpSession`**, a request failing over from node A to node B may no longer find the shopping cart, login identity, or in-progress workflow step.
 
-Tomcat cung cấp cơ chế **session replication** thông qua hệ thống clustering, trong đó **DeltaManager** và **BackupManager** là hai lựa chọn quan trọng. Chúng đều giải quyết một phần bài toán duy trì HTTP session khi node gặp lỗi, nhưng khác nhau đáng kể về số bản sao, lưu lượng mạng, bộ nhớ, độ phức tạp và hành vi failover.
+Tomcat provides **session replication** through its clustering subsystem, where **`DeltaManager`** and **`BackupManager`** are the two primary options. Both address preserving HTTP sessions on node failure, yet differ significantly in copy count, network traffic, memory usage, operational complexity, and failover behavior.
 
-Bài học thuộc chương **Cụm và tính sẵn sàng** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Nội dung đi từ kiến trúc cluster Tomcat/Tribes, cơ chế quản lý session, cách đánh đổi của từng Manager, cấu hình và kiểm thử đến giám sát, bảo mật và quyết định production. Trọng tâm là hiểu **khi nào DeltaManager hợp lý, khi nào BackupManager hợp lý, và khi nào không nên dùng cả hai**.
+This lesson belongs to the **Clustering and Availability** chapter of the **`RUNTIME_SERVLET_CONTAINER_TOMCAT`** module. It progresses from Tomcat/Tribes cluster architecture, session management mechanics, and each Manager's trade-offs to configuration, testing, monitoring, security, and production decisions. The focus is understanding **when `DeltaManager` makes sense, when `BackupManager` makes sense, and when neither should be used**.
 
-## 1. Vấn đề ban đầu: Tomcat cluster không đồng nghĩa session HA
+## 1. The Starting Problem: A Tomcat Cluster Does Not Automatically Mean Session HA
 
-Giả sử hai instance:
+Consider two instances:
 
 ~~~text
                           +------------------+
@@ -20,53 +20,53 @@ Browser --HTTPS--> LB --->| Tomcat A         |
                           +------------------+
                       --->| Tomcat B         |
                           | /orders          |
-                          | Không có S123    |
+                          | Lacks S123       |
                           +------------------+
 ~~~
 
-Với Manager lưu session cục bộ như **StandardManager** thông thường, session S123 trên A không tự xuất hiện trên B chỉ vì hai Tomcat dùng chung load balancer.
+With a local session manager such as standard **`StandardManager`**, session S123 on A does not automatically appear on B merely because two Tomcats share a load balancer.
 
-Nếu A chết:
+If A dies:
 
-1. LB phát hiện A không còn khỏe.
-2. Request tiếp theo được đưa tới B.
-3. B không tìm thấy session tương ứng nếu trạng thái chưa được chia sẻ/replicate.
-4. Người dùng có thể phải đăng nhập lại hoặc mất dữ liệu chưa được lưu bền vững.
+1. The LB detects A is unhealthy.
+2. Subsequent requests route to B.
+3. B cannot find the corresponding session unless state was shared or replicated.
+4. Users may have to log in again or lose unsaved state.
 
-**Load balancing** giải quyết việc định tuyến request và phân phối tải. **Session replication** giải quyết việc nhân bản một phần trạng thái phiên HTTP. **High availability** cần phối hợp cả hai cùng các dependency và chiến lược phục hồi.
+**Load balancing** handles request routing and traffic distribution. **Session replication** handles copying part of HTTP session state. **High availability** requires coordinating both alongside dependencies and recovery strategies.
 
-### 1.1. Không phải ứng dụng nào cũng cần replication
+### 1.1. Not Every Application Needs Replication
 
-Một REST API stateless dùng token, hoặc ứng dụng lưu session trong một external store đáng tin cậy, có thể không cần session replication giữa các Tomcat JVM.
+A stateless REST API using tokens, or an app storing sessions in a reliable external store, may not need session replication between Tomcat JVMs at all.
 
-Nếu ứng dụng giữ nhiều trạng thái trong HttpSession và cần tránh mất phiên khi node fail, cần xem xét các giải pháp chia sẻ trạng thái, trong đó có DeltaManager và BackupManager.
+When an application holds significant state in `HttpSession` and must avoid losing sessions on node failure, state-sharing solutions—including `DeltaManager` and `BackupManager`—become relevant.
 
-### 1.2. Mục tiêu HA phải được xác định trước
+### 1.2. Define HA Goals Up Front
 
-| Mục tiêu | Ví dụ câu hỏi |
+| Goal | Example Questions |
 |---|---|
-| Availability | Node hỏng, người dùng có tiếp tục truy cập được không? |
-| Session continuity | Giỏ hàng và trạng thái đăng nhập có còn không? |
-| RTO | Mất bao lâu để request được chuyển tới node khỏe? |
-| RPO cho session | Có thể mất những thay đổi session mới nhất không? |
-| Capacity sau failover | Các node còn lại có đủ sức nhận traffic không? |
-| Consistency | Hai request đồng thời có cập nhật session xung đột không? |
-| Operability | Có quan sát và xử lý được cluster partition hoặc stale state không? |
+| Availability | If a node fails, can users keep accessing the service? |
+| Session continuity | Do shopping carts and login state survive? |
+| RTO | How long until requests route to a healthy node? |
+| Session RPO | Can the most recent session edits be lost? |
+| Post-failover capacity | Do surviving nodes have enough headroom for the traffic? |
+| Consistency | Can two concurrent requests update a session conflictingly? |
+| Operability | Can operators detect and handle cluster partitions or stale state? |
 
-Tomcat session clustering **không mặc định cung cấp giao dịch phân tán với RPO bằng 0**. Cần làm rõ giới hạn này trước khi quyết định dùng Manager nào.
+Tomcat session clustering **does not by default provide distributed transactions with RPO = 0**. Clarify this boundary before choosing a Manager.
 
-## 2. HTTP session khác user, connection và dữ liệu nghiệp vụ
+## 2. HTTP Sessions Differ from Users, Connections, and Business Data
 
-Một **HttpSession** do Servlet container quản lý, thường được browser tham chiếu qua cookie **JSESSIONID**. Nó không phải:
+An **`HttpSession`** is managed by the Servlet container, typically referenced by the browser via the **`JSESSIONID`** cookie. It is **not**:
 
-- Một TCP connection.
-- Một WebSocket Session.
-- Một transaction JDBC.
-- Một user account duy nhất.
-- Một bản ghi database đã commit.
-- Toàn bộ state của JVM.
+- A TCP connection.
+- A WebSocket Session.
+- A JDBC transaction.
+- A unique user account.
+- A committed database record.
+- The entire JVM state.
 
-Ví dụ:
+Example:
 
 ~~~java
 jakarta.servlet.http.HttpSession session =
@@ -75,43 +75,43 @@ jakarta.servlet.http.HttpSession session =
 session.setAttribute("cartId", "cart-123");
 ~~~
 
-Đối với ứng dụng sử dụng Tomcat 9, các Servlet types tương ứng nằm trong namespace **javax.servlet**; với Tomcat 10.1+ là **jakarta.servlet**. Quy tắc replication không biến HttpSession thành database.
+For Tomcat 9 apps, Servlet types live in **`javax.servlet`**; for Tomcat 10.1+, **`jakarta.servlet`**. Replication rules do not turn `HttpSession` into a database.
 
-Một người dùng có thể mở nhiều HttpSession trên nhiều trình duyệt. Việc replicate session không tự đồng bộ state nghiệp vụ giữa các tab nếu application xử lý update không an toàn.
+A single user can open multiple `HttpSession` instances across browsers. Replicating sessions does not automatically synchronize business state across tabs if application updates are unsafe.
 
-### 2.1. Chỉ lưu điều cần thiết vào session
+### 2.1. Store Only What Belongs in a Session
 
-Nên ưu tiên:
+Prefer storing:
 
-- ID hoặc DTO nhỏ, Serializable theo yêu cầu.
-- Trạng thái tạm thời có thể khôi phục.
-- Danh tính/role tối thiểu, được kiểm tra lại khi cần.
-- Metadata thuộc phiên, không phải resource sống của JVM.
+- IDs or small DTOs, `Serializable` as required.
+- Recoverable temporary UI state.
+- Minimal identity/roles, re-verified when needed.
+- Session-scoped metadata rather than live JVM resources.
 
-Không nên giữ:
+Avoid storing:
 
-- JDBC Connection, Statement, ResultSet.
-- Thread, ExecutorService, socket, WebSocket connection.
-- EntityManager/ORM Session sống lâu.
-- File handle, native resource.
-- Object graph cực lớn hoặc chứa secret không cần thiết.
+- JDBC `Connection`, `Statement`, `ResultSet`.
+- `Thread`, `ExecutorService`, sockets, WebSocket connections.
+- Long-lived `EntityManager` / ORM Sessions.
+- File handles or native resources.
+- Huge object graphs or unnecessary secrets.
 
-Ngay cả object Serializable cũng chưa chắc phù hợp: dung lượng, chi phí serialization và khả năng tương thích qua phiên bản vẫn là vấn đề.
+Even a `Serializable` object can still be problematic: payload size, serialization cost, and cross-version compatibility remain concerns.
 
-## 3. Các thành phần của Tomcat clustering
+## 3. Components of Tomcat Clustering
 
-Tomcat clustering thường dựa trên các thành phần:
+Tomcat clustering typically relies on these components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **SimpleTcpCluster** | Điều phối các thành phần cluster trong phạm vi Engine hoặc Host |
-| **Session Manager** | Quản lý HTTP sessions của Context, chọn DeltaManager hoặc BackupManager |
-| **Apache Tribes Channel** | Truyền thông tin giữa các member: membership, messaging và transport |
-| **Membership** | Nhận biết node nào thuộc cluster |
-| **Sender/Receiver** | Truyền/nhận thông điệp qua các kết nối giữa các node |
-| **ReplicationValve** | Tham gia phát hiện và gửi các thay đổi session theo lifecycle request |
-| **ClusterSessionListener** | Nhận các thông điệp session replication phù hợp |
-| **JvmRouteBinderValve** | Hỗ trợ tình huống đổi route của session ID khi failover với LB affinity, khi cấu hình |
+| **`SimpleTcpCluster`** | Coordinates cluster components at `Engine` or `Host` scope |
+| **Session Manager** | Manages Context HTTP sessions, selecting `DeltaManager` or `BackupManager` |
+| **Apache Tribes Channel** | Handles inter-member communication: membership, messaging, and transport |
+| **Membership** | Discovers which nodes belong to the cluster |
+| **Sender/Receiver** | Sends and receives messages across inter-node connections |
+| **`ReplicationValve`** | Participates in detecting and sending session changes along the request lifecycle |
+| **`ClusterSessionListener`** | Receives incoming session replication messages |
+| **`JvmRouteBinderValve`** | Supports rewriting session ID routes on failover with LB affinity, when configured |
 
 ~~~mermaid
 flowchart TD
@@ -131,27 +131,27 @@ flowchart TD
     F --> G
 ~~~
 
-Một cluster có thể nằm ở scope **Engine** hoặc **Host** trong cấu hình Tomcat. Lựa chọn scope ảnh hưởng những web applications nào có thể dùng cluster.
+A cluster can sit at **`Engine`** or **`Host`** scope in Tomcat config. Scope determines which web applications participate in clustering.
 
-### 3.1. Cluster không tự triển khai WAR
+### 3.1. Clustering Does Not Deploy WARs Automatically
 
-Thêm SimpleTcpCluster **không** làm các node tự sao chép WAR, class files, context descriptor hoặc cấu hình JNDI. Mọi node được kỳ vọng phục vụ cùng Context phải được deploy ứng dụng tương thích bằng quy trình riêng.
+Adding `SimpleTcpCluster` **does not** automatically copy WARs, class files, context descriptors, or JNDI configs across nodes. Every node expected to serve a Context must receive compatible application deployments through a dedicated release process.
 
-### 3.2. Apache Tribes không đồng nghĩa một database phân tán
+### 3.2. Apache Tribes Is Not a Distributed Database
 
-Tribes hỗ trợ membership và message delivery. Nó không cung cấp đầy đủ durable storage, transaction log hoặc strong consistency như một database phân tán.
+Tribes provides membership and message delivery. It does not supply full durable storage, transaction logs, or strong consistency like a distributed database.
 
-Nếu hai node chết đồng thời hoặc cluster partition, dữ liệu chưa được ghi bền vững vẫn có nguy cơ mất.
+If two nodes die together or the cluster partitions, non-durably persisted data still risks being lost.
 
-### 3.3. Kênh cluster là bề mặt bảo mật
+### 3.3. The Cluster Channel Is a Security Surface
 
-Membership và replication traffic phải đi trên mạng tin cậy, với firewall/ACL và chính sách bảo mật tương ứng. Không mở cổng receiver hoặc multicast membership cho client Internet.
+Membership and replication traffic must traverse a trusted network protected by firewalls/ACLs and matching security controls. Never expose receiver ports or multicast membership to Internet clients.
 
-Nếu yêu cầu mã hóa/authentication giữa các node, cần kiểm tra giải pháp transport/điều khiển phù hợp với Tomcat/Tribes version đang dùng; **không giả định replication traffic mặc nhiên được mã hóa** chỉ vì public HTTPS dùng TLS.
+If encryption/authentication between nodes is required, verify transport options supported by your exact Tomcat/Tribes version; **never assume replication traffic is encrypted automatically** merely because public HTTPS uses TLS.
 
-## 4. DeltaManager là gì?
+## 4. What Is `DeltaManager`?
 
-**DeltaManager** là một Session Manager hỗ trợ phân phối thay đổi session giữa các thành viên cluster. Mô hình điển hình là **all-to-all replication**: những session thuộc ứng dụng được nhân bản tới các node liên quan trong cluster, thay vì chỉ lưu một bản sao dự phòng duy nhất.
+**`DeltaManager`** is a Session Manager that distributes session changes across cluster members. Its classic pattern is **all-to-all replication**: sessions for the application are replicated across participating nodes in the cluster rather than kept on a single backup node.
 
 ~~~mermaid
 flowchart LR
@@ -165,126 +165,126 @@ flowchart LR
     A -->|"Session delta"| D
 ~~~
 
-Khi request được xử lý trên A và ứng dụng cập nhật HttpSession, cơ chế session replication có thể gửi những thay đổi đó qua channel tới các thành viên còn lại.
+When a request completes on A and updates `HttpSession`, replication transmits those tracked deltas over the channel to remaining members.
 
-**Delta** ở đây nghĩa là truyền những cập nhật được theo dõi, không nhất thiết serialize và gửi lại toàn bộ session sau mọi HTTP request. Khi một node mới tham gia, có thể phát sinh hoạt động state transfer/đồng bộ ban đầu với chi phí khác hẳn một bản delta nhỏ.
+**Delta** here means sending tracked updates rather than necessarily re-serializing and shipping the entire session on every HTTP request. When a new node joins, initial state transfer/sync occurs with a cost very different from small ongoing deltas.
 
-### 4.1. Ưu điểm của DeltaManager
+### 4.1. Advantages of `DeltaManager`
 
-- Mô hình dữ liệu tương đối dễ hình dung trong một cluster nhỏ.
-- Nhiều node có thể giữ bản sao session để xử lý failover.
-- Không phải quyết định một backup node duy nhất cho mỗi session.
-- Hữu ích để học và kiểm thử clustering trên hai hoặc vài node.
+- Relatively straightforward data model in small clusters.
+- Multiple nodes hold session copies ready for failover.
+- No need to designate or locate a single backup owner per session.
+- Great for learning and testing clustering across two or a few nodes.
 
-### 4.2. Đánh đổi của all-to-all
+### 4.2. Trade-Offs of All-to-All
 
-Giả sử N node cùng nhân bản sessions:
+Suppose N nodes replicate sessions together:
 
-- Một thay đổi session có thể phải được chuyển tới nhiều node khác.
-- Mỗi node có thể giữ nhiều bản sao session.
-- Khi N tăng, replication network traffic, serialization và memory footprint tăng.
-- Khi node join/restart, việc đồng bộ ban đầu có thể tạo tải đáng kể.
-- Cluster rộng và nhiều ứng dụng stateful có thể vượt ngân sách mạng/bộ nhớ.
+- Every session edit may need to go to many peers.
+- Every node retains copies of many sessions.
+- As N grows, replication network traffic, serialization CPU, and memory footprint rise.
+- When nodes join/restart, initial state sync can create substantial load.
+- Large clusters with busy stateful apps can exceed network/memory budgets.
 
-Vì vậy DeltaManager thường hợp với **cluster nhỏ, số node ổn định, session nhỏ và update rate kiểm soát được**, hơn là cluster lớn có hàng nghìn session cập nhật liên tục.
+Thus `DeltaManager` suits **small, stable clusters with compact sessions and controlled update rates**, rather than large clusters with thousands of rapidly mutating sessions.
 
-### 4.3. DeltaManager có chống được mọi mất session không?
+### 4.3. Does `DeltaManager` Prevent All Session Loss?
 
-Không. Ví dụ:
+No. For example:
 
-- A chết trước khi delta được gửi/nhận xong.
-- Node đích vừa mất kết nối mạng.
-- State transfer chưa hoàn tất.
-- Session object không thể serialize hoặc deserialize.
-- Ứng dụng có hai request đồng thời ghi xung đột state.
-- Cả một failure domain hoặc nhiều node cùng hỏng.
+- A dies before the delta finishes sending/arriving.
+- Peer nodes lose network connectivity briefly.
+- State transfer has not yet completed.
+- Session objects fail serialization or deserialization.
+- Concurrent requests write conflicting state.
+- An entire failure domain or multiple nodes fail simultaneously.
 
-Nên coi replication là **giảm xác suất mất session**, không phải bảo đảm mọi thay đổi cuối cùng luôn sẵn ở mọi nơi.
+Treat replication as **reducing the probability of session loss**, not guaranteeing the last edit always exists everywhere.
 
-## 5. BackupManager là gì?
+## 5. What Is `BackupManager`?
 
-**BackupManager** cũng là Tomcat Session Manager cho clustering, nhưng theo mô hình **một bản sao dự phòng cho mỗi session** thay vì nhân bản đầy đủ đến mọi node.
+**`BackupManager`** is also a clustering Session Manager in Tomcat, following a **single backup copy per session** model instead of replicating full session sets to every node.
 
 ~~~mermaid
 flowchart LR
     A["Tomcat A<br/>Session primary"]
     B["Tomcat B<br/>Session backup"]
-    C["Tomcat C<br/>Không mặc định giữ replica đó"]
-    D["Tomcat D<br/>Không mặc định giữ replica đó"]
+    C["Tomcat C<br/>Does not hold a copy by default"]
+    D["Tomcat D<br/>Does not hold a copy by default"]
 
     A -->|"Session changes"| B
 ~~~
 
-Hệ thống cluster sử dụng metadata/cơ chế phân phối để nhận biết backup và quản lý các session backup. Backup có thể thay đổi khi thành viên rời/vào cluster theo hành vi của implementation.
+The cluster maintains placement metadata to track backup owners and manage backup copies. Backup assignments can shift when members join or leave depending on implementation behavior.
 
-### 5.1. Ưu điểm của BackupManager
+### 5.1. Advantages of `BackupManager`
 
-- Mỗi session không cần một bản sao ở mọi node.
-- Thường tiết kiệm bộ nhớ và network bandwidth hơn all-to-all khi cluster lớn.
-- Giảm số bản sao tạo ra bởi mỗi lần cập nhật session.
-- Có thể phù hợp với số node nhiều hơn, với điều kiện ứng dụng và cluster topology được kiểm thử kỹ.
+- Sessions do not require copies on every node.
+- Generally saves memory and network bandwidth compared to all-to-all in larger clusters.
+- Reduces the number of copies produced per session update.
+- Scales better to larger node counts when the app and topology are thoroughly tested.
 
-### 5.2. Đánh đổi của BackupManager
+### 5.2. Trade-Offs of `BackupManager`
 
-- Phải quản lý vị trí backup và sự thay đổi membership.
-- Failover phức tạp hơn khi request tiếp theo tới node không giữ bản sao tương ứng.
-- Backup availability và đường phục hồi phải được xác minh, không chỉ giả định LB chọn đúng node.
-- Nếu primary và backup cùng bị mất, session có thể mất.
-- Join/leave/partition và việc di chuyển trạng thái tạo thêm tình huống lỗi.
-- Cần giám sát cluster map, replication failures và session recovery thật.
+- Must manage backup locations and membership changes.
+- Failover paths are more complex when the next request lands on a node lacking a direct copy.
+- Backup availability and recovery paths must be verified, not assumed from LB routing alone.
+- Losing both primary and backup together can lose the session.
+- Node joins/leaves/partitions and state reassignment add edge cases.
+- Requires monitoring cluster maps, replication failures, and actual session recovery.
 
-**BackupManager không tự tạo ra một shared session database và không bảo đảm một node bất kỳ có ngay mọi session.** Luồng tìm/khôi phục session phải được thử trên đúng version/topology của Tomcat và LB.
+**`BackupManager` does not create a shared session database or guarantee every node instantly holds every session.** Lookup/recovery paths must be tested on your exact Tomcat and LB topology.
 
-### 5.3. Vì sao BackupManager không phải bản nâng cấp mặc định?
+### 5.3. Why `BackupManager` Is Not Always the Automatic Upgrade
 
-Một pool có 2 node và vài trăm session nhỏ có thể không nhận được lợi ích đáng kể từ kiến trúc phức tạp hơn. Khi tăng số node và session update rate, lợi ích tiết kiệm replication có thể rõ hơn.
+A 2-node pool with a few hundred small sessions gains little from the extra complexity. As node counts and session update rates climb, replication savings become far more noticeable.
 
-Quyết định phải dựa trên yêu cầu RTO/RPO, độ phức tạp vận hành và kết quả failover tests, chứ không chỉ chữ "backup".
+Base the choice on RTO/RPO targets, operational complexity, and failover test results—not just the word "backup."
 
-## 6. So sánh DeltaManager và BackupManager
+## 6. Comparing `DeltaManager` and `BackupManager`
 
-| Tiêu chí | DeltaManager | BackupManager |
+| Criterion | `DeltaManager` | `BackupManager` |
 |---|---|---|
-| Phạm vi bản sao | Nhân bản session tới các node cluster liên quan | Primary và một backup cho mỗi session |
-| Mô hình thường gọi | All-to-all replication | Primary–backup replication |
-| Chi phí mỗi lần thay đổi | Tăng theo số node đích | Ít bản sao hơn; có metadata quản lý backup |
-| Memory footprint toàn cụm | Có thể lớn khi mỗi node giữ nhiều sessions | Thường thấp hơn với cluster nhiều node |
-| Node mới tham gia | Có thể cần state transfer lớn | Cần quản lý lại backup/metadata |
-| Failover | Nhiều node có thể đã có replica | Phụ thuộc vị trí backup và cơ chế recovery |
-| Quy mô thường phù hợp | Nhỏ, ít node, session nhỏ | Cluster nhiều node hơn, muốn giảm all-to-all |
-| Độ phức tạp vận hành | Thường dễ hiểu hơn | Cần kiểm thử membership/backup placement |
-| Bảo đảm không mất session | Không tuyệt đối | Không tuyệt đối |
-| Thay thế JNDI/DB replication? | Không | Không |
+| Replica scope | Replicates sessions to relevant cluster nodes | Primary plus one backup per session |
+| Common label | All-to-all replication | Primary–backup replication |
+| Cost per update | Scales with target node count | Fewer copies; carries backup metadata overhead |
+| Cluster-wide memory footprint | Large when every node holds many sessions | Generally lower in larger clusters |
+| New node joining | May trigger large state transfer | Requires backup/metadata reassignment |
+| Failover | Many nodes likely already hold replicas | Depends on backup location and recovery path |
+| Typical sweet spot | Small, few nodes, compact sessions | Larger clusters aiming to avoid all-to-all |
+| Operational complexity | Usually easier to reason about | Requires testing membership/backup placement |
+| Absolute zero-loss guarantee | Not absolute | Not absolute |
+| Replaces JNDI/DB replication? | No | No |
 
-Bảng là định hướng kiến trúc, không phải cam kết mức throughput hoặc downtime cụ thể. Với cùng node count, hiệu quả thực tế còn phụ thuộc session size, change rate, số Context và network.
+This table provides architectural guidance, not fixed throughput or uptime guarantees. At any node count, actual efficiency depends on session size, mutation rate, Context count, and network behavior.
 
-### 6.1. Ước lượng số bản sao
+### 6.1. Estimating Copy Counts
 
-Nếu toàn hệ thống có S đơn vị state session và N node:
+If the system holds S logical session state units across N nodes:
 
-- Với all-to-all, trong mô hình đầy đủ đơn giản, tổng bản sao có thể xấp xỉ **N × S**.
-- Với primary + một backup, tổng bản sao có thể xấp xỉ **2 × S**.
+- Under simple full all-to-all replication, total copies across the cluster approach **N × S**.
+- Under primary + single backup, total copies approach **2 × S**.
 
-Đây chỉ là cách hình dung, **không phải công thức chính xác cho bộ nhớ JVM**: còn object overhead, serialization buffers, metadata, placement, session expiration và implementation-specific caches.
+This is a conceptual aid, **not an exact JVM memory formula**: exclude neither object overhead, hash maps, serialization buffers, metadata, placement, expiration, nor implementation caches.
 
-### 6.2. Network fan-out
+### 6.2. Network Fan-Out
 
-Nếu một node có K thay đổi session:
+If a node processes K session updates:
 
-- DeltaManager có thể gửi thay đổi tới nhiều node khác, fan-out khoảng N−1 trong mô hình đơn giản.
-- BackupManager thường gửi tới một backup, cộng traffic cho membership/map management.
+- `DeltaManager` sends updates across peers with roughly **N−1** fan-out in the basic model.
+- `BackupManager` typically sends to one backup, plus membership/map management overhead.
 
-Khi update rate hoặc payload lớn, chi phí all-to-all có thể cao hơn đáng kể. Tuy nhiên phải đo bytes/giây, serialization CPU và failover under load trước khi chọn.
+When update rates or payloads grow large, all-to-all costs escalate quickly. Still, measure bytes/sec, serialization CPU, and failover under load before choosing.
 
-## 7. Những điều kiện chung trước khi bật session replication
+## 7. Common Prerequisites Before Enabling Session Replication
 
-Cluster chỉ hoạt động hữu ích khi ứng dụng tuân thủ một số điều kiện.
+Clustering helps only when the application meets several prerequisites.
 
-### 7.1. Đánh dấu webapp distributable
+### 7.1. Mark the Webapp `distributable`
 
-Trong web.xml của ứng dụng, sử dụng phần tử **distributable** theo Servlet specification.
+In `web.xml`, include the **`distributable`** element per the Servlet specification.
 
-Ví dụ cấu trúc cho Servlet 6.0/Tomcat 10.1:
+Example structure for Servlet 6.0 / Tomcat 10.1:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -297,20 +297,20 @@ Ví dụ cấu trúc cho Servlet 6.0/Tomcat 10.1:
 </web-app>
 ~~~
 
-Đối với Tomcat 9/Servlet 4, namespace và web.xml version tương ứng khác. Phần tử distributable thể hiện ứng dụng được thiết kế cho môi trường phân tán; nó **không tự làm session Serializable** hoặc bật Tribes network nếu cluster chưa được cấu hình.
+Tomcat 9 / Servlet 4 uses a different namespace and `web.xml` version. `<distributable/>` signals that the app is built for distributed environments; it **does not automatically make session objects `Serializable` or activate Tribes networking** if no Cluster is configured.
 
-### 7.2. Các node phải phục vụ ứng dụng tương thích
+### 7.2. Nodes Must Serve Compatible Applications
 
-- Cùng Context path (ví dụ /orders).
-- WAR và class definitions tương thích để deserialize session.
-- Cấu hình authentication/session policies tương thích.
-- Cùng loại Manager khi cùng cơ chế cluster.
-- Thống nhất phiên bản Tomcat/Tribes được phép hoạt động chung.
-- Đảm bảo database/schema và downstream đủ tương thích với mixed-version rollout.
+- Identical Context paths (e.g., `/orders`).
+- Compatible WARs and class definitions to deserialize sessions.
+- Compatible authentication/session policies.
+- Matching Manager strategy across the cluster.
+- Compatible Tomcat/Tribes versions permitted to cluster together.
+- Database schemas and downstreams compatible with mixed-version rollouts.
 
-Không deploy /orders v1 trên A và /orders v2 không tương thích serialization trên B rồi kỳ vọng session luôn failover được.
+Never deploy `/orders` v1 on A and a serialization-incompatible `/orders` v2 on B while expecting sessions to fail over smoothly.
 
-### 7.3. Session attributes phải hỗ trợ serialization
+### 7.3. Session Attributes Must Support Serialization
 
 ~~~java
 import java.io.Serializable;
@@ -331,31 +331,31 @@ public final class CartSnapshot implements Serializable {
 }
 ~~~
 
-Với nhiều Tomcat session replication configurations, các giá trị đặt vào HttpSession cần **Serializable** để có thể chuyển tới node khác.
+Across Tomcat session replication configs, values placed into `HttpSession` must be **`Serializable`** to travel between nodes.
 
-Object có field non-serializable, references quá lớn hoặc thay đổi class không tương thích có thể khiến replication hoặc restore thất bại. Dùng DTO nhỏ và ổn định thay vì object graph nghiệp vụ phức tạp.
+Non-serializable fields, oversized object references, or incompatible class changes can break replication or restoration. Prefer small, stable DTOs over complex domain object graphs.
 
-### 7.4. Đừng giữ resource sống trong HttpSession
+### 7.4. Never Keep Live Resources in `HttpSession`
 
-Không lưu Connection, ServletRequest, ServletResponse, live sockets, ExecutorService, lock, classloader hoặc web application context nặng vào HttpSession.
+Never store `Connection`, `ServletRequest`, `ServletResponse`, live sockets, `ExecutorService`, locks, classloaders, or heavy web application contexts in `HttpSession`.
 
-Ngay cả nếu object được bọc kiểu Serializable, nó có thể không có ý nghĩa khi giải mã trên JVM khác.
+Even if wrapped in a `Serializable` shell, such handles have no valid meaning after deserializing on another JVM.
 
-## 8. Cập nhật session đúng cách để delta được ghi nhận
+## 8. Updating Sessions Properly So Deltas Are Tracked
 
-Một lỗi phổ biến là lấy object từ session, sửa field bên trong rồi không gọi lại setAttribute().
+A classic bug is retrieving an object from the session, mutating an internal field, and forgetting to call `setAttribute()` again.
 
-**Ví dụ dễ gây thay đổi không được theo dõi đầy đủ:**
+**Example prone to missed tracking:**
 
 ~~~java
 Cart cart = (Cart) session.getAttribute("cart");
 cart.addItem(item);
-// Không gọi session.setAttribute("cart", cart) sau thay đổi.
+// Missing session.setAttribute("cart", cart) after mutation.
 ~~~
 
-Tùy Manager và cơ chế dirty tracking, việc sửa object in-place có thể **không được ghi nhận như một thay đổi session attribute để replicate**.
+Depending on the Manager and dirty-tracking mechanics, in-place mutation may **not be recorded as a session attribute change for replication**.
 
-**Thực hành an toàn hơn:**
+**Safer pattern:**
 
 ~~~java
 Cart cart = (Cart) session.getAttribute("cart");
@@ -364,29 +364,29 @@ Cart updated = cart.withAddedItem(item);
 session.setAttribute("cart", updated);
 ~~~
 
-Ý tưởng là dùng đối tượng immutable/DTO và **setAttribute** rõ ràng sau khi cập nhật. Nếu dùng mutable object, vẫn phải có chính sách concurrency và serialization đúng.
+Use immutable objects/DTOs and explicitly call **`setAttribute`** after updates. Even with mutable objects, proper concurrency and serialization policies remain necessary.
 
-### 8.1. Delta không phải theo dõi từng field Java
+### 8.1. Delta Tracking Is Not Bytecode Field-Level Watching
 
-Tomcat không tự quan sát mọi thay đổi field của bất kỳ object nào thông qua bytecode instrumentation. Delta replication dựa trên các thao tác session được Manager theo dõi theo implementation.
+Tomcat does not instrument bytecode to watch arbitrary field mutations on Java objects. Delta replication tracks session operations monitored by the Manager per its implementation.
 
-Không mặc định một lệnh **cart.getItems().add(x)** sẽ tạo delta gửi sang node khác.
+Never assume `cart.getItems().add(x)` automatically produces a delta packet for peer nodes.
 
-### 8.2. Những đường thay đổi cần test
+### 8.2. Mutation Paths to Test
 
-- setAttribute / removeAttribute.
-- Invalidate/logout.
-- Tạo mới session.
-- Thay đổi object nhiều lần trong một HTTP request.
-- Request async hoặc background thread thay đổi session.
-- Hai tab gửi request cập nhật cùng session đồng thời.
-- Session expire đúng giữa request và failover.
+- `setAttribute` / `removeAttribute`.
+- Invalidation / logout.
+- New session creation.
+- Multiple attribute changes within one HTTP request.
+- Async requests or background threads mutating sessions.
+- Two browser tabs concurrently updating the same session.
+- Sessions expiring mid-request or during failover.
 
-Replication behavior có thể phụ thuộc thời điểm kết thúc request, ReplicationValve và tùy chọn session Manager; không xem setAttribute là một distributed transaction commit.
+Replication timing may depend on request completion, `ReplicationValve`, and Manager options; never treat `setAttribute` as a distributed transaction commit.
 
-## 9. Thời điểm replication và giới hạn consistency
+## 9. Replication Timing and Consistency Boundaries
 
-Một luồng đơn giản:
+Simplified flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -395,39 +395,39 @@ sequenceDiagram
     participant A as Tomcat A
     participant B as Tomcat B
 
-    Client->>LB: Request với JSESSIONID
+    Client->>LB: Request with JSESSIONID
     LB->>A: Route request
-    A->>A: Xử lý Servlet, setAttribute()
-    A->>B: Session update qua Tribes
+    A->>A: Process Servlet, setAttribute()
+    A->>B: Session update via Tribes
     A-->>LB: HTTP response
     LB-->>Client: Response
-    Note over A,B: Thứ tự và xác nhận replication phụ thuộc cấu hình
+    Note over A,B: Ordering and confirmation depend on config
 ~~~
 
-Sơ đồ chỉ mô tả tương tác khái niệm. Trong thực tế, cách dispatch, thời điểm gửi, synchronous/asynchronous channel send options và failure handling có thể thay đổi thứ tự quan sát và độ trễ.
+This diagram illustrates conceptual interactions. Actual dispatching, send timing, synchronous/asynchronous channel options, and error handling govern observed ordering and latency.
 
-### 9.1. Không coi response 200 là session đã có bản sao bền vững
+### 9.1. Never Treat HTTP 200 as Durable Replica Confirmation
 
-Một request có thể trả 200 trong khi replication message chưa được các node nhận đủ, đặc biệt với chế độ gửi bất đồng bộ. Nếu primary hỏng đúng thời điểm đó, thay đổi mới nhất có thể chưa xuất hiện ở node failover.
+A request can return 200 before replication messages finish reaching peers, particularly in asynchronous mode. If the primary fails right then, the newest change may be missing on failover.
 
-### 9.2. Replication cũng không hoàn toàn giải quyết lost update
+### 9.2. Replication Does Not Prevent Lost Updates Either
 
-Hai request chạy đồng thời trên cùng hoặc hai node có thể đọc cùng trạng thái và ghi hai giá trị không tương thích. Session replication không tự làm việc cập nhật giỏ hàng thành transaction tuyến tính hóa.
+Two concurrent requests on the same or separate nodes can read the same snapshot and write conflicting values. Session replication does not linearize cart updates into serializable transactions.
 
-Đối với dữ liệu quan trọng, dùng versioning/optimistic locking hoặc database transaction thay vì chỉ dựa vào session.
+For critical business data, use versioning/optimistic locking or database transactions rather than sessions alone.
 
-### 9.3. RPO và RTO phải được đo bằng failover test
+### 9.3. RPO and RTO Must Be Measured via Failover Tests
 
-- **RPO của session:** mức dữ liệu session tối đa có thể mất ở lần failover.
-- **RTO:** mất bao lâu cho LB phát hiện node lỗi, route sang node khác và client hoạt động bình thường.
+- **Session RPO:** maximum session data loss possible during failover.
+- **RTO:** how long it takes the LB to detect failure, re-route, and restore normal service.
 
-Không khẳng định RPO=0 hay RTO dưới một giây nếu chưa có kiểm thử thực tế của đúng topology.
+Never claim `RPO=0` or sub-second RTO without testing your actual topology.
 
-## 10. Cấu hình tối thiểu để học Tomcat clustering
+## 10. Minimal Configuration to Learn Tomcat Clustering
 
-Ví dụ sau minh họa một **SimpleTcpCluster sử dụng DeltaManager** trong Host của Tomcat. Chỉ nên thử trên **mạng staging cô lập cho phép multicast**; đây không phải mẫu production có thể copy nguyên trạng.
+The example below shows **`SimpleTcpCluster` with `DeltaManager`** inside Tomcat's `Host`. Test only on an **isolated staging network allowing multicast**; this is not a copy-paste production baseline.
 
-Phần cấu hình trong **server.xml**, đặt dưới Host thích hợp:
+Snippet in **`server.xml`**, placed inside the appropriate `Host`:
 
 ~~~xml
 <Host name="localhost"
@@ -474,42 +474,42 @@ Phần cấu hình trong **server.xml**, đặt dưới Host thích hợp:
 </Host>
 ~~~
 
-Đoạn trên là một **mảnh của server.xml**, không phải toàn bộ server.xml. Nó phải nằm trong cấu trúc Service/Engine/Host hợp lệ theo cấu hình Tomcat đang dùng. Các class, properties và cách tạo cluster cần được đối chiếu với **version Tomcat thực tế** trước khi triển khai.
+This snippet is a **fragment of `server.xml`**, not a complete file. It must sit inside a valid `Service`/`Engine`/`Host` hierarchy for your Tomcat setup. Verify class names, properties, and clustering options against your **exact Tomcat version** before deploying.
 
-### 10.1. Ý nghĩa từng thành phần
+### 10.1. Purpose of Each Component
 
-- **SimpleTcpCluster:** bật integration cluster trong scope Host.
-- **DeltaManager:** chọn chiến lược quản lý session.
-- **GroupChannel:** kênh messaging của Apache Tribes.
-- **McastService:** phát hiện members bằng multicast UDP trong ví dụ.
-- **NioReceiver:** nhận thông điệp qua TCP.
-- **ReplicationTransmitter/PooledParallelSender:** gửi thông điệp tới peers.
-- **TcpFailureDetector:** hỗ trợ phát hiện node không còn reachable.
-- **ReplicationValve:** gắn quá trình replication với request lifecycle.
-- **JvmRouteBinderValve:** hỗ trợ thay đổi route session ID sau failover trong cấu hình tương ứng.
-- **ClusterSessionListener:** nhận các thông điệp session qua cluster.
+- **`SimpleTcpCluster`:** enables cluster integration at `Host` scope.
+- **`DeltaManager`:** selects the session management strategy.
+- **`GroupChannel`:** Apache Tribes messaging channel.
+- **`McastService`:** discovers members via UDP multicast in this sample.
+- **`NioReceiver`:** receives cluster messages over TCP.
+- **`ReplicationTransmitter`/`PooledParallelSender`:** sends messages to peers.
+- **`TcpFailureDetector`:** helps detect unreachable nodes.
+- **`ReplicationValve`:** hooks replication into the HTTP request lifecycle.
+- **`JvmRouteBinderValve`:** assists updating session ID routes after failover per config.
+- **`ClusterSessionListener`:** handles incoming cluster session messages.
 
-### 10.2. Cấu hình phải phù hợp mạng thực
+### 10.2. Configuration Must Match Real Networking
 
-Multicast có thể bị tắt hoặc không được hỗ trợ trong cloud, container networks và Kubernetes. Khi đó, cần một chiến lược membership discovery khác, ví dụ static membership theo công cụ/extension/version hỗ trợ, thay vì cố mở multicast ra mạng không được cấp phép.
+Multicast is commonly blocked or unsupported in clouds, container networks, and Kubernetes. In those environments, adopt a supported discovery mechanism—such as static membership via the appropriate versioned interceptors/extensions—instead of trying to force multicast onto unsupported networks.
 
-Không tự tạo cấu hình StaticMembershipInterceptor bằng cách sao chép các giá trị member ID/port từ tài liệu của version khác mà không kiểm tra.
+Never build `StaticMembershipInterceptor` configs by copying member IDs/ports from another version's docs without verifying them.
 
-### 10.3. Receiver port, firewall và nhiều Tomcat trên một máy
+### 10.3. Receiver Ports, Firewalls, and Multiple Tomcats on One Machine
 
-Nếu chạy hai Tomcat JVM trên cùng host, chúng không thể dùng các địa chỉ/cổng lắng nghe trùng nhau. NioReceiver có thể có cơ chế chọn cổng khác trong phạm vi autoBind, nhưng production nên có **network inventory và firewall policy rõ**.
+If two Tomcat JVMs share a host, they cannot bind identical listening addresses/ports. `NioReceiver` can auto-select within the `autoBind` range, yet production requires a **clear network inventory and firewall policy**.
 
-Cho phép traffic membership/replication **chỉ giữa các cluster members tin cậy**, không đưa các cổng đó ra Internet.
+Allow membership/replication traffic **only among trusted cluster members**, never exposing those ports to the Internet.
 
-### 10.4. channelSendOptions cần hiểu đúng
+### 10.4. Understanding `channelSendOptions` Properly
 
-Ví dụ dùng channelSendOptions="8" thường đại diện cấu hình gửi bất đồng bộ theo option của Apache Tribes; nó ảnh hưởng latency và mức bảo đảm biết được thông điệp đã được gửi/nhận.
+Using `channelSendOptions="8"` typically selects asynchronous sending in Apache Tribes; it affects latency and knowledge of delivery/receipt.
 
-Đừng coi thay một số option là cách đạt "synchronous durable replication" tự động. Cần xem đúng hằng số/options của Tribes version và thử failure modes, chi phí latency, acknowledgement cùng khả năng mất update.
+Never assume changing a number yields automatic "synchronous durable replication." Check your Tribes version's constants/options and test failure modes, latency overhead, acknowledgments, and lost-update behavior.
 
-## 11. Thay DeltaManager bằng BackupManager
+## 11. Swapping `DeltaManager` for `BackupManager`
 
-Trong cùng vị trí khai báo Manager bên trong Cluster, có thể chọn:
+In the same `<Manager>` slot inside `<Cluster>`, you can select:
 
 ~~~xml
 <Manager
@@ -518,54 +518,54 @@ Trong cùng vị trí khai báo Manager bên trong Cluster, có thể chọn:
     notifyListenersOnReplication="true" />
 ~~~
 
-Đây là ví dụ **lựa chọn strategy**, không phải chỉ cần sửa một dòng rồi bỏ qua kiểm thử. Toàn bộ Cluster, membership, channel, valves, ứng dụng distributable và LB phải được cấu hình/phối hợp đúng.
+This illustrates **selecting the strategy**, not a one-line edit that eliminates testing. The entire Cluster, membership, channel, valves, `<distributable/>` app, and LB must coordinate properly.
 
-### 11.1. Không cấu hình hai Session Managers cùng lúc
+### 11.1. Never Configure Two Session Managers Simultaneously
 
-Không đặt đồng thời DeltaManager và BackupManager cho cùng một Context với kỳ vọng hai cơ chế sẽ hỗ trợ lẫn nhau. Chọn một chiến lược cho ứng dụng và một topology nhất quán.
+Do not stack both `DeltaManager` and `BackupManager` for the same Context expecting them to back each other up. Pick one strategy per app and keep the topology consistent.
 
-### 11.2. Đồng nhất lựa chọn giữa các node
+### 11.2. Consistency Across Cluster Nodes
 
-Những node tham gia cùng cluster và cùng Context cần tương thích về Manager, protocol, session data format và ứng dụng.
+Nodes participating in the same cluster and Context must share compatible Managers, protocols, session formats, and applications.
 
-Không nên để một phần nodes dùng DeltaManager còn phần khác dùng BackupManager mà không có thiết kế chuyển đổi được hỗ trợ và test kỹ. Sự khác biệt này không tự là rolling upgrade an toàn.
+Never run `DeltaManager` on half the nodes and `BackupManager` on the rest without a supported migration design and thorough testing. Mixing them is not a safe rolling upgrade trick.
 
-### 11.3. Host scope và Context scope
+### 11.3. `Host` Scope vs. `Context` Scope
 
-Một Cluster đặt ở Host có thể ảnh hưởng những Context distributable thuộc Host đó. Điều này thuận tiện khi các ứng dụng cùng cần replication, nhưng tạo rủi ro nếu không phải ứng dụng nào cũng có payload Serializable hoặc cần cluster.
+A `<Cluster>` placed at `Host` applies to distributable Contexts under that Host. While convenient when all apps want replication, it creates risks if some apps have non-`Serializable` attributes or do not need clustering.
 
-Trước khi bật ở Host/Engine, lập inventory các Context, Manager policy, session size, traffic và memory budget. Với nhiều ứng dụng khác yêu cầu, cần cân nhắc scope hẹp và các tùy chọn cấu hình Manager phù hợp version.
+Before enabling at `Host`/`Engine`, inventory Contexts, Manager policies, session sizes, traffic, and memory budgets. When apps have differing needs, consider narrower scoping or version-appropriate Manager config.
 
-## 12. jvmRoute, sticky session và LB failover
+## 12. `jvmRoute`, Sticky Sessions, and LB Failover
 
-Trong Tomcat, Engine có thể đặt **jvmRoute** riêng trên từng node:
+Each Tomcat node's `Engine` can define a unique **`jvmRoute`**:
 
 ~~~xml
-<!-- Tomcat A: bên trong cấu trúc Engine của server.xml -->
+<!-- Tomcat A: inside server.xml Engine structure -->
 <Engine name="Catalina" defaultHost="localhost" jvmRoute="node-a">
-    <!-- Host và ứng dụng -->
+    <!-- Host and applications -->
 </Engine>
 ~~~
 
 ~~~xml
 <!-- Tomcat B -->
 <Engine name="Catalina" defaultHost="localhost" jvmRoute="node-b">
-    <!-- Host và ứng dụng -->
+    <!-- Host and applications -->
 </Engine>
 ~~~
 
-Một số load balancer có thể sử dụng route suffix của JSESSIONID để đưa request tới node tương ứng. Cần cấu hình LB thật sự hiểu routing này; **đặt jvmRoute trên Tomcat không tự làm LB sticky**.
+Some load balancers read the `JSESSIONID` route suffix to target the matching node. The LB must actually be configured for this routing; **setting `jvmRoute` on Tomcat does not make the LB sticky by itself**.
 
-### 12.1. Sticky routing đem lại lợi ích gì?
+### 12.1. What Benefits Does Sticky Routing Bring?
 
-- Giảm số lần request đi tới node không trực tiếp sở hữu trạng thái phiên.
-- Giảm áp lực truy cập/khôi phục replica trong nhiều topology.
-- Hỗ trợ tính địa phương của cache/session dữ liệu.
-- Giảm khó khăn khi request cùng session đến nhiều node xen kẽ.
+- Cuts requests hitting nodes that do not primarily own the session state.
+- Reduces replica fetch/recovery overhead across many topologies.
+- Improves cache/session data locality.
+- Reduces complications from interleaved requests hitting different nodes.
 
-Tuy nhiên affinity cũng có thể gây **mất cân bằng tải**, ví dụ nhiều user hoạt động đều dồn vào một node.
+However, affinity can also introduce **load imbalance** when active users cluster onto a single node.
 
-### 12.2. Khi node A mất
+### 12.2. When Node A Drops
 
 ~~~mermaid
 sequenceDiagram
@@ -574,439 +574,439 @@ sequenceDiagram
     participant A as Tomcat A
     participant B as Tomcat B
 
-    User->>LB: Request với session route node-a
+    User->>LB: Request with session route node-a
     LB->>A: Forward
-    Note over A: Node A không phản hồi
-    LB->>B: Failover request theo policy
-    B->>B: Tìm/recover session replica nếu có
+    Note over A: Node A unresponsive
+    LB->>B: Failover request per policy
+    B->>B: Locate/recover session replica if present
     B-->>LB: Response
     LB-->>User: Response
 ~~~
 
-B có phục hồi được state hay không phụ thuộc việc session đã được replicate, BackupManager/DeltaManager strategy, network membership, app compatibility và đường recovery. Failover không được bảo đảm chỉ bởi LB.
+Whether B recovers state depends on whether the session replicated, the `BackupManager`/`DeltaManager` mechanics, network membership, app compatibility, and recovery paths. The LB alone never guarantees stateful failover.
 
-### 12.3. Vai trò JvmRouteBinderValve
+### 12.3. Role of `JvmRouteBinderValve`
 
-Khi failover được xử lý đúng, JvmRouteBinderValve có thể hỗ trợ cập nhật route suffix của session ID theo node mới để LB affinity ổn định trở lại.
+When failover succeeds, `JvmRouteBinderValve` can help rewrite the session ID's route suffix to the new node so LB affinity stabilizes again.
 
-Điều này không đồng nghĩa quản lý session tạo mới ở mọi request hay biến LB thành session store. Cần kiểm chứng cookie Set-Cookie, route và identity sau failover trên đúng Tomcat/LB version.
+This does not recreate sessions on every request or turn the LB into a session store. Verify `Set-Cookie`, route suffixes, and identity across failover on your exact Tomcat/LB versions.
 
-### 12.4. Health checks và drain
+### 12.4. Health Checks and Draining
 
-LB nên loại node không ready khỏi những kết nối mới, nhưng readiness chỉ đại diện khả năng phục vụ ứng dụng nếu được cấu hình đúng Context. Khi rolling deployment, cần drain theo chiến lược session/long-running request và capacity headroom.
+The LB should keep unready nodes out of new connections, and readiness accurately reflects application health only when pointed at the right Context. During rolling deployments, drain according to session/long-request behavior and capacity headroom.
 
-Không dùng HTTP 200 ở trang ROOT mặc định làm health check cho ứng dụng thực nằm trong Context /orders.
+Never probe HTTP 200 on the default `ROOT` page as a health check for an application deployed under `/orders`.
 
-## 13. Bài toán bộ nhớ theo quy mô cluster
+## 13. Memory Sizing by Cluster Scale
 
-Một ví dụ ước lượng đơn giản:
+A simple estimation exercise:
 
 ~~~text
-Tổng logical HTTP sessions: 10.000
-Dữ liệu ứng dụng mỗi session: 20 KiB
+Total logical HTTP sessions: 10,000
+Application data per session: 20 KiB
 Nodes: 4
 
-Logical session data: khoảng 200 MiB
+Logical session data: ~200 MiB
 
-DeltaManager, mô hình full replica trên mỗi node:
-  khoảng 4 bản sao toàn tập -> khoảng 800 MiB dữ liệu application
+DeltaManager, full-replica model per node:
+  ~4 full copies -> ~800 MiB of application data
 
-BackupManager, primary + một backup:
-  khoảng 2 bản sao toàn tập -> khoảng 400 MiB dữ liệu application
+BackupManager, primary + one backup:
+  ~2 full copies -> ~400 MiB of application data
 ~~~
 
-Các con số cố ý bỏ qua overhead object, hash maps, buffers, serialization, JVM, replication metadata, khác biệt size theo node và cache. Chúng chỉ giúp thấy **số bản sao thay đổi memory budget**.
+These figures intentionally omit object headers, hash maps, serialization buffers, JVM structures, replication metadata, per-node skew, and caches. They serve only to show how **replica count shifts the memory budget**.
 
-### 13.1. Session size quan trọng hơn số user đơn lẻ
+### 13.1. Session Size Matters More Than Raw User Count
 
-Hai ứng dụng cùng 10.000 sessions nhưng:
+Two apps each holding 10,000 sessions:
 
-- App A lưu 2–3 định danh nhỏ.
-- App B giữ hàng trăm objects, giỏ hàng và dữ liệu tra cứu lớn.
+- App A stores 2–3 tiny identifiers.
+- App B stores hundreds of objects, full carts, and large lookup data.
 
-B sẽ có chi phí serialization, memory và network lớn hơn nhiều dù activeSessions giống nhau.
+App B incurs vastly higher serialization, memory, and network costs despite identical `activeSessions`.
 
-### 13.2. Đo chi phí cập nhật
+### 13.2. Measuring Update Cost
 
-Một session ít thay đổi sau login khác session được setAttribute vài lần ở mỗi API request. Với all-to-all replication, update frequency cao tạo fan-out nhiều hơn.
+A session rarely modified after login behaves very differently from one calling `setAttribute` several times per API request. Under all-to-all replication, high mutation frequency multiplies fan-out.
 
-Phân tích:
+Analyze:
 
-- Số session updates/giây.
-- Kích thước serialized delta.
-- Số node đích.
+- Session updates/second.
+- Serialized delta size.
+- Target peer count.
 - Replication network throughput.
-- CPU serialization/deserialization.
-- Tail latency của HTTP requests.
-- Latency state transfer khi node restart.
+- Serialization/deserialization CPU.
+- HTTP request tail latency.
+- State-transfer latency during node restarts.
 
-### 13.3. Không coi replication là giải pháp unlimited scale-out
+### 13.3. Never Treat Replication as Unlimited Scale-Out
 
-Khi số node tăng, không chỉ HTTP capacity tăng: session copies, network membership, cluster startup/recovery cũng thay đổi. Với ứng dụng rất lớn, cần đánh giá external session store hoặc giảm state ở server thay vì kéo all-to-all lên hàng chục node.
+As node count rises, HTTP capacity isn't the only thing scaling: replica count, membership chatter, and startup/recovery work also scale. For very large systems, evaluate external session stores or reducing server-side state instead of stretching all-to-all across dozens of nodes.
 
-## 14. Failover với DeltaManager: kỳ vọng và giới hạn
+## 14. Failover with `DeltaManager`: Expectations and Limits
 
-Giả sử 3 Tomcat nodes A/B/C cùng chạy /orders và dùng DeltaManager.
+Suppose 3 Tomcat nodes A/B/C run `/orders` with `DeltaManager`.
 
-1. Client bắt đầu request trên A.
-2. A tạo session và cập nhật giỏ hàng.
-3. State được gửi đến B/C theo cơ chế replication.
-4. A chết khi client đang gửi request mới.
-5. LB chuyển request tới B hoặc C.
-6. Nếu replica tương thích và đã nhận cập nhật cần thiết, session có thể tiếp tục.
-7. Nếu cập nhật gần nhất chưa đến hoặc replica lỗi, client có thể thấy state cũ hoặc mất phiên.
+1. Client starts on A.
+2. A creates a session and updates the cart.
+3. State propagates to B/C via replication.
+4. A crashes while the client sends its next request.
+5. LB fails over to B or C.
+6. If the replica is compatible and caught up, the session continues.
+7. If the latest delta never arrived or replicas broke, the client sees stale state or loses the session.
 
-### 14.1. Thử cả mất node đột ngột và shutdown có kiểm soát
+### 14.1. Test Both Abrupt Node Loss and Controlled Shutdowns
 
-- **Graceful shutdown/drain:** có thể giảm in-flight requests và cho replication hoàn tất.
-- **Crash/power loss:** mô phỏng node biến mất không có cơ hội cleanup.
-- **Network isolation:** node còn sống nhưng không giao tiếp được với peers.
-- **Restart/join:** cần xử lý state transfer/catching up.
+- **Graceful shutdown/drain:** lets in-flight requests drain and replication finish.
+- **Crash/power loss:** simulates a node vanishing with zero cleanup chance.
+- **Network isolation:** node stays alive yet cannot reach peers.
+- **Restart/join:** requires clean state transfer / catching up.
 
-Chỉ test shutdown lịch sự sẽ không đủ để đánh giá HA khi host hoặc process chết đột ngột.
+Testing only polite shutdowns is insufficient for evaluating HA against sudden process or host crashes.
 
-### 14.2. Đừng giả định mọi replica mới nhất như nhau
+### 14.2. Never Assume Every Replica Is Equally Fresh
 
-Trong asynchronous delivery, nếu A gửi update và mất trước khi peer xử lý, các node khác có thể giữ state cũ. Cần ứng dụng chấp nhận trạng thái phiên cũ trong một số trường hợp hoặc lưu những dữ liệu quan trọng vào database có transaction phù hợp.
+With asynchronous delivery, if A sends an update and dies before peers process it, survivors hold older state. Apps must either tolerate slightly stale session UI state or commit critical state in transactional databases.
 
-## 15. Failover với BackupManager: đường dự phòng
+## 15. Failover with `BackupManager`: The Backup Path
 
-Giả sử A là node hiện xử lý session và B được chọn làm backup của session đó, còn C không mặc định giữ replica.
+Suppose A handles a session primarily and B is selected as its backup, while C does not hold a copy by default.
 
 ~~~text
 A: primary S123
 B: backup  S123
-C: không mặc định có bản S123
+C: does not hold S123 by default
 ~~~
 
-Khi A hỏng:
+When A fails:
 
-- Cơ chế BackupManager và cluster cần giúp tìm/khôi phục session dựa trên bản backup.
-- LB sẽ chuyển request tới node khỏe theo health/routing policy.
-- Đường tìm/khôi phục có thể phức tạp hơn việc session đã sẵn trên mọi node.
-- Phải kiểm chứng đúng hành vi khi request tới B và khi tới C, không chỉ một đường may mắn.
+- `BackupManager` and cluster messaging locate/restore the session from its backup.
+- The LB steers the next request to any healthy node per routing policy.
+- Lookup/recovery paths are more intricate than every node already holding a copy.
+- Test failover both when the request hits B and when it hits C, not just the lucky path.
 
-### 15.1. Primary và backup cùng hỏng
+### 15.1. Primary and Backup Failing Together
 
-Nếu A và B cùng thuộc một máy vật lý, rack, availability zone hoặc failure domain dễ bị mất đồng thời, việc có backup không bảo đảm mức HA kỳ vọng.
+If A and B share a physical host, rack, availability zone, or correlated failure domain, having a backup fails to meet HA goals.
 
-Cần quan sát **backup placement/failure domains**, không chỉ số node logical.
+Track **backup placement across failure domains**, not just logical node counts.
 
-### 15.2. Node membership thay đổi
+### 15.2. Membership Changes
 
-Khi backup node rời cluster, cần có quá trình chọn/chuyển backup khác theo implementation và membership state. Trong giai đoạn chuyển tiếp, mức bảo vệ session có thể thay đổi.
+When a backup node leaves the cluster, a new backup must be assigned according to implementation and membership state. During that transition window, session protection levels can shift.
 
-Đo thời gian phục hồi backup và tỷ lệ session còn khôi phục được sau khi một node rời/nhập cluster.
+Measure backup recovery time and the survival rate of active sessions after nodes leave or join.
 
-### 15.3. Bao nhiêu node là đủ?
+### 15.3. How Many Nodes Are Enough?
 
-Không có một ngưỡng node count phổ quát. Khi cluster chỉ có hai node, khác biệt về số bản sao của mỗi session giữa all-to-all và primary–backup có thể không lớn. Với nhiều node hơn, chi phí all-to-all tăng, nhưng BackupManager cần vận hành cơ chế backup/recovery phức tạp.
+There is no universal node-count cutoff. With just two nodes, copy counts between all-to-all and primary–backup scarcely differ. As node counts grow, all-to-all costs climb while `BackupManager` adds operational complexity around backup/recovery mechanics.
 
-Quyết định bằng kết quả performance/failover tests, không chỉ theo số node.
+Decide using performance and failover test evidence, not node count rules of thumb.
 
-## 16. Session consistency trong hai request đồng thời
+## 16. Session Consistency Under Concurrent Requests
 
-Giả sử người dùng mở hai tab:
+Suppose a user opens two browser tabs:
 
 ~~~text
-Tab 1 đọc cart phiên bản 7
-Tab 2 đọc cart phiên bản 7
+Tab 1 reads cart version 7
+Tab 2 reads cart version 7
 
-Tab 1 thêm item A -> cart phiên bản 8
-Tab 2 thêm item B -> cart phiên bản 8 khác
+Tab 1 adds item A -> cart version 8
+Tab 2 adds item B -> a different cart version 8
 
-Replicated state sau cùng phụ thuộc thứ tự xử lý,
-không tự đảm bảo có cả item A và B
+Final replicated state depends on execution order,
+with no automatic guarantee both A and B survive
 ~~~
 
-Đây là vấn đề **application-level lost update**, không được giải quyết triệt để bằng việc chọn DeltaManager hoặc BackupManager.
+This is an **application-level lost update**, not solved completely by picking `DeltaManager` or `BackupManager`.
 
-### 16.1. Tránh ghi state nghiệp vụ quan trọng bằng overwrite đơn giản
+### 16.1. Avoid Overwriting Critical Business State Blindly
 
-Với shopping cart, checkout, quyền truy cập hoặc order state quan trọng, nên dùng:
+For shopping carts, checkout, access rights, or order state, use:
 
 - Database transactions.
-- Optimistic locking/version columns.
+- Optimistic locking / version columns.
 - Idempotency keys.
-- Atomic operations trong storage hỗ trợ.
-- Business event log khi cần audit/replay.
+- Atomic operations on supporting stores.
+- Business event logs when audit/replay is required.
 
-Session chỉ nên giữ định danh giỏ hàng hoặc state có thể khôi phục từ kho dữ liệu bền vững.
+Sessions should hold only a cart identifier or state recoverable from durable storage.
 
-### 16.2. Không ghi session từ background thread tùy tiện
+### 16.2. Do Not Mutate Sessions Arbitrarily from Background Threads
 
-Một scheduler/async task thay đổi HttpSession ngoài lifecycle request có thể không được replication valve phát hiện theo cách dự kiến. Nếu cần cập nhật theo background event, thiết kế storage/event model tương ứng và kiểm thử replication.
+Schedulers/async tasks altering `HttpSession` outside the HTTP request lifecycle may bypass `ReplicationValve` detection. If background events must update state, model them via durable storage/events and test replication explicitly.
 
-### 16.3. Không nhầm replication với đồng bộ dữ liệu dùng chung
+### 16.3. Do Not Confuse Session Replication with Shared Application Data
 
-Một static ConcurrentHashMap trong JVM A không tự xuất hiện trên B. Các services, caches, scheduled jobs và WebSocket subscriptions phải có chiến lược HA riêng nếu cần.
+A `static ConcurrentHashMap` in JVM A will never appear automatically on B. Services, caches, scheduled jobs, and WebSocket subscriptions require their own HA strategies.
 
-## 17. Replication không thay thế các tầng HA khác
+## 17. Replication Does Not Replace Other HA Layers
 
-| Thành phần | Có tự được Delta/Backup replicate? | Giải pháp cần xem xét |
+| Component | Automatically Replicated by Delta/Backup? | Design Solution Needed |
 |---|---|---|
-| HttpSession attributes được hỗ trợ | Có, theo Manager/config/conditions | Session replication đúng |
-| JDBC transaction đang chạy | Không | DB transaction/retry/idempotency |
-| Database records | Không | Database HA/replication riêng |
-| WAR và Context XML | Không | Deployment automation |
-| File upload trên local disk | Không | Shared/object storage phù hợp |
-| Static JVM map/cache | Không | Distributed cache/pub-sub nếu cần |
-| WebSocket TCP connection | Không | Reconnect/resubscribe |
-| Background scheduler | Không | Leader election, distributed scheduling |
-| In-flight HTTP request | Không | Client retry/idempotency, graceful drain |
-| Authentication secret/keys | Không | Secret management thống nhất |
-| Reverse proxy/LB health | Không | LB HA, health checks và routing |
+| Supported `HttpSession` attributes | Yes, per Manager/config/conditions | Proper session replication |
+| Running JDBC transactions | No | DB transactions/retries/idempotency |
+| Database records | No | Dedicated DB HA/replication |
+| WARs and Context XML | No | Deployment automation |
+| Local-disk file uploads | No | Shared/object storage |
+| Static JVM maps/caches | No | Distributed cache/pub-sub if needed |
+| WebSocket TCP connections | No | Client reconnect/resubscribe |
+| Background schedulers | No | Leader election, distributed scheduling |
+| In-flight HTTP requests | No | Client retries/idempotency, graceful draining |
+| Auth secrets/keys | No | Centralized secret management |
+| Reverse proxy/LB health | No | LB HA, health checks, and routing |
 
-### 17.1. WebSocket là một kết nối vật lý
+### 17.1. A WebSocket Is a Physical Connection
 
-Một WebSocket connection đang mở trên A sẽ đứt nếu A chết. HttpSession replication không di chuyển socket sang B.
+An open WebSocket on A breaks when A dies. `HttpSession` replication cannot move the socket to B.
 
-Client phải reconnect, xác thực lại nếu cần, resubscribe và khôi phục event cursor/state qua cơ chế ứng dụng.
+Clients must reconnect, reauthenticate if needed, resubscribe, and recover event cursors via application protocols.
 
-### 17.2. Database vẫn là điểm lỗi chung
+### 17.2. The Database Remains a Shared Single Point of Failure
 
-Hai Tomcat có thể hoàn hảo về session replication, nhưng nếu dùng một database đơn lẻ bị hỏng, thao tác nghiệp vụ vẫn thất bại. Kiến trúc HA end-to-end phải đánh giá DB, cache, message broker, DNS và LB.
+Two Tomcats can replicate sessions flawlessly, yet if a single shared database goes down, business operations still fail. End-to-end HA must cover DBs, caches, message brokers, DNS, and LBs.
 
-### 17.3. Sticky session không phải durable storage
+### 17.3. Sticky Sessions Are Not Durable Storage
 
-Affinity giúp cùng user vào đúng node khi node còn sống. Khi node mất, cần replica/shared store hoặc chấp nhận session loss. Không báo hệ thống "clustered" chỉ vì LB đang sticky.
+Affinity keeps a user on the same healthy node. When that node dies, you need replicas/a shared store or must accept session loss. Never label a setup "clustered" just because the LB uses sticky cookies.
 
-## 18. Khi nào nên chọn DeltaManager?
+## 18. When Should You Choose `DeltaManager`?
 
-DeltaManager là ứng viên phù hợp khi:
+`DeltaManager` is a strong candidate when:
 
-1. **Cluster nhỏ**, số node ít và ít thay đổi topology.
-2. Session có dữ liệu **nhỏ, Serializable và tương đối ổn định**.
-3. Tần suất update session không quá cao.
-4. Memory/network đủ chỗ cho nhiều bản sao.
-5. Muốn mô hình failover dễ hình dung khi mỗi node có session replica.
-6. Có chiến lược tương thích session class giữa các lần deploy.
-7. Đã thử fault injection, không chỉ chạy health checks.
+1. **The cluster is small**, with few nodes and infrequent topology changes.
+2. Sessions are **compact, `Serializable`, and relatively stable**.
+3. Session update frequency is modest.
+4. Memory and network have headroom for extra replicas.
+5. You prefer a simple mental model where every node holds replicas.
+6. A session-class compatibility plan exists across deployments.
+7. Fault injection—not just health checks—has been tested.
 
-Ví dụ: một portal nội bộ có hai Tomcat nodes và vài trăm sessions, mỗi session chỉ chứa user ID, role IDs và lựa chọn giao diện. All-to-all có thể đủ đơn giản, nhưng vẫn cần đo serializing, session count và failover.
+Example: an internal portal with two Tomcat nodes and a few hundred sessions storing only user ID, role IDs, and UI preferences. All-to-all can be clean and simple, while still requiring measurements of serialization, session counts, and failover.
 
-### 18.1. Những dấu hiệu cần đánh giá lại DeltaManager
+### 18.1. Signs to Re-Evaluate `DeltaManager`
 
-- Thêm node làm replication bandwidth tăng nhanh.
-- Heap bị chiếm bởi session replicas.
-- p95 request tăng khi session updates nhiều.
-- Node restart/state transfer kéo dài.
-- Cluster membership thường xuyên thay đổi.
-- Session object graph lớn, khó migrate qua các bản WAR.
+- Adding nodes causes replication bandwidth to spike.
+- Heap fills up with session replicas.
+- Request p95 climbs under heavy session updates.
+- Node restarts/state transfers take too long.
+- Cluster membership churns frequently.
+- Session object graphs grow large and brittle across WAR deployments.
 
-Khi đó, cần xem BackupManager, external session store hoặc giảm state thay vì chỉ tăng heap.
+At that point, investigate `BackupManager`, an external session store, or trimming session state instead of just throwing more heap at the JVM.
 
-## 19. Khi nào nên chọn BackupManager?
+## 19. When Should You Choose `BackupManager`?
 
-BackupManager đáng cân nhắc khi:
+`BackupManager` is worth considering when:
 
-- Cluster có nhiều nodes và all-to-all quá tốn.
-- Session count/update rate đủ cao để lợi ích giảm bản sao rõ rệt.
-- Đội vận hành hiểu backup placement, membership change và session recovery.
-- Có test request sau failover tới **node giữ backup** và **node không giữ backup trực tiếp**.
-- Primary và backup được phân bố theo failure domain hợp lý.
-- Có telemetry cho replication failures, member loss và user session continuity.
-- RPO/RTO yêu cầu tương thích với in-memory replica.
+- The cluster has many nodes where all-to-all becomes expensive.
+- Session counts/update rates are high enough that fewer replicas save meaningful resources.
+- Operators understand backup placement, membership shifts, and session recovery.
+- Failover tests validate requests landing both on **the backup-holding node** and on **a non-backup node**.
+- Primary and backup sit across proper failure domains.
+- Telemetry monitors replication failures, member loss, and user session continuity.
+- RPO/RTO targets fit in-memory replicas.
 
-Ví dụ: một cụm sáu Tomcat nodes với hàng nghìn sessions thay đổi nhiều lần mỗi phút. Chỉ giữ primary + backup có thể giảm đáng kể chi phí so với nhân bản toàn bộ tới mọi node.
+Example: a six-node Tomcat cluster with thousands of sessions mutating several times per minute. Keeping just primary + backup noticeably cuts replication cost compared to broadcasting to every node.
 
-### 19.1. Không chọn BackupManager chỉ theo node count
+### 19.1. Do Not Pick `BackupManager` Based on Node Count Alone
 
-Nếu ứng dụng không dùng HttpSession hoặc chỉ lưu state trong external store, BackupManager thêm complexity mà không tạo lợi ích tương ứng.
+If the app skips `HttpSession` or uses an external store, `BackupManager` adds complexity for zero gain.
 
-Với cluster chỉ hai node, số replica trong hai mô hình có thể gần nhau, nên chi phí vận hành và test reliability có thể quan trọng hơn tiết kiệm memory.
+In a 2-node cluster, replica counts are nearly identical under both managers, making operational simplicity and test reliability more decisive than memory savings.
 
-### 19.2. Không có bảo đảm khi primary và backup cùng hỏng
+### 19.2. No Guarantee If Primary and Backup Fail Together
 
-Một backup trên cùng physical host/rack/availability zone với primary có thể mất cùng lúc. Backup placement phải xét **failure domain**, không chỉ số lượng JVM.
+A backup sharing a physical host/rack/availability zone with its primary can perish simultaneously. Backup placement must account for **failure domains**, not just JVM count.
 
-## 20. Khi nào không nên dùng cả hai?
+## 20. When Should You Avoid Both?
 
-| Điều kiện | Hướng thiết kế đáng cân nhắc |
+| Condition | Design Direction to Consider |
 |---|---|
-| REST API stateless, không dùng HttpSession | Không cần session replication |
-| State cần tồn tại qua restart nhiều node | Shared/durable session store |
-| Cluster autoscale liên tục trong cloud | Stateless hoặc shared session model |
-| Session quá lớn hoặc khó serialize | Giảm state, lưu business state vào DB |
-| Checkout/order cần consistency nghiêm ngặt | Database transaction, versioning, idempotency |
-| RPO gần zero với dữ liệu quan trọng | Durable storage/transaction architecture |
-| Ứng dụng chủ yếu dùng WebSocket | Reconnect/subscription recovery |
-| Network cluster không được bảo vệ | Tránh mở Tribes không an toàn |
-| Mixed-version rollout liên tục | Versioned schema/externalized state |
+| Stateless REST API without `HttpSession` | No session replication needed |
+| State must survive cluster-wide restarts | Shared/durable session store |
+| Continuously autoscaling cloud clusters | Stateless or external shared session model |
+| Oversized or hard-to-serialize sessions | Shrink state; move business state to DB |
+| Checkout/orders needing strict consistency | Database transactions, versioning, idempotency |
+| Near-zero RPO for critical data | Durable storage/transaction architecture |
+| Primarily WebSocket-driven app | Reconnect/subscription recovery |
+| Untrusted/unprotected cluster network | Avoid exposing Tribes insecurely |
+| Continuous mixed-version rollouts | Versioned schemas / externalized state |
 
-### 20.1. External session store không miễn phí
+### 20.1. External Session Stores Are Not Free
 
-Một shared store (như Redis khi ứng dụng/framework hỗ trợ) có thể giảm phụ thuộc session local và dễ scale-out, nhưng lại tạo dependency mới: replication/HA cho store, expiry semantics, schema compatibility, TLS/auth, latency và capacity.
+A shared store (such as Redis via a supported framework integration) decouples local sessions and eases scale-out, but adds a new dependency: store HA/replication, expiry semantics, schema compatibility, TLS/auth, latency, and capacity planning.
 
-Đừng coi lựa chọn store ngoài luôn tốt hơn Tomcat Manager; cần đo đúng SLO.
+Never assume an external store always beats a Tomcat Manager; measure against your SLOs.
 
-### 20.2. Stateless không xóa bài toán bảo mật
+### 20.2. Statelessness Does Not Eliminate Security Concerns
 
-Token-based authentication vẫn cần expiry, revocation, key rotation, cookie/CSRF policy tương ứng và replay protection. Không dùng token dài hạn thiếu kiểm soát chỉ để tránh server-side session.
+Token-based authentication still requires expiration, revocation, key rotation, cookie/CSRF policies where applicable, and replay defense. Never issue uncontrolled long-lived tokens solely to dodge server-side sessions.
 
-## 21. Ma trận phạm vi lựa chọn
+## 21. Scope Selection Matrix
 
-| Tiêu chí | DeltaManager | BackupManager | Stateless/shared store |
+| Criterion | `DeltaManager` | `BackupManager` | Stateless / Shared Store |
 |---|---|---|---|
-| Hai node, session nhỏ | Thường hợp lý | Có thể nhưng lợi ích giới hạn | Tùy thiết kế |
-| Nhiều node, update rate cao | Fan-out có thể đắt | Đáng đánh giá | Đáng đánh giá |
-| State lớn | Không khuyến khích | Vẫn có chi phí replica | Nên giảm state trước |
-| Cluster thay đổi topology liên tục | State transfer có thể nặng | Backup reassignment cần test | Có thể phù hợp hơn |
-| Cần consistency transaction nghiêm | Không bảo đảm | Không bảo đảm | Cần durable business storage |
-| Mixed-version WAR rollout | Cần tương thích Serializable | Cần tương thích Serializable | Cần schema compatibility |
-| Network replication không tin cậy | Rủi ro | Rủi ro | Chọn phương án hạ tầng hỗ trợ |
-| Chỉ cần session failover | Phù hợp | Phù hợp | Tùy SLO |
-| Cần HA cho DB/file/WebSocket | Không giải quyết | Không giải quyết | Giải pháp HA riêng |
+| Two nodes, small sessions | Often practical | Possible, limited benefit | Depends on design |
+| Many nodes, high update rate | Fan-out can be costly | Worth evaluating | Worth evaluating |
+| Large state | Discouraged | Still carries replica cost | Shrink state first |
+| Frequent topology churn | Heavy state transfers | Backup reassignment needs testing | Often a better fit |
+| Strict transactional consistency | Not guaranteed | Not guaranteed | Needs durable business storage |
+| Mixed-version WAR rollouts | Needs `Serializable` compatibility | Needs `Serializable` compatibility | Needs schema compatibility |
+| Untrusted replication network | Risky | Risky | Choose infra-supported security |
+| Simple session failover only | Fits | Fits | Depends on SLO |
+| HA for DB/files/WebSockets | Does not solve | Does not solve | Separate HA solutions required |
 
-### 21.1. Các bước quyết định
+### 21.1. Decision Workflow
 
-1. Inventory session attributes của mọi Context.
-2. Đo session count, serialized size và update rate.
-3. Xác định mức mất session/last update chấp nhận được.
-4. Định nghĩa RPO, RTO và capacity sau failover.
-5. Tính số node và failure domains.
-6. Đánh giá LB route/affinity/health checks.
-7. Kiểm tra mạng nội bộ, security và support của Tomcat version.
-8. Chạy test cùng workload với DeltaManager và BackupManager khi khả thi.
-9. Đo memory/network/latency, failover và recovery.
-10. Chọn kiến trúc đơn giản nhất đáp ứng mục tiêu.
+1. Inventory session attributes across all Contexts.
+2. Measure session count, serialized size, and update rate.
+3. Define acceptable session/last-update loss.
+4. Define RPO, RTO, and post-failover capacity targets.
+5. Map node counts and failure domains.
+6. Evaluate LB routing/affinity/health checks.
+7. Check internal networking, security, and Tomcat version support.
+8. Run identical workload tests on `DeltaManager` and `BackupManager` where feasible.
+9. Measure memory/network/latency, failover, and recovery.
+10. Choose the simplest architecture meeting your goals.
 
-Không chọn chỉ vì một sơ đồ hoặc một benchmark của hệ thống khác.
+Never choose solely from an architecture diagram or another team's benchmark.
 
-## 22. Membership, failure detector và network partition
+## 22. Membership, Failure Detectors, and Network Partitions
 
-Một node có thể biến mất khỏi membership vì:
+A node can drop from cluster membership due to:
 
-- Process hoặc host crash.
+- Process or host crash.
 - Network segmentation.
-- Firewall sai hoặc multicast bị chặn.
-- GC pause dài, CPU starvation.
-- Receiver port conflict.
-- Lỗi DNS/member discovery.
-- Delay/loss trên đường replication.
+- Misconfigured firewalls or blocked multicast.
+- Long GC pauses or CPU starvation.
+- Receiver port conflicts.
+- DNS/member discovery errors.
+- Replication link latency or packet loss.
 
-### 22.1. Partition có thể khiến session stale
+### 22.1. Partitions Can Leave Sessions Stale
 
 ~~~text
 Partition A: Tomcat 1, Tomcat 2
 Partition B: Tomcat 3, Tomcat 4
 
-LB vẫn có thể đưa request tới cả hai nhóm
-nhưng replication messages không thông nhau
+LB may keep routing requests to both groups
+while replication messages cannot cross between them
 ~~~
 
-Khi đó, hai nhóm có thể có các phiên bản session khác nhau. Tomcat SimpleTcpCluster không tự tạo ra một distributed database có quorum/consensus và giải quyết mọi split-brain.
+Both groups can diverge with conflicting session versions. Tomcat `SimpleTcpCluster` does not automatically implement quorum/consensus to resolve split-brain scenarios.
 
-### 22.2. Ứng phó partition
+### 22.2. Handling Partitions
 
-- Đánh dấu node/partition không healthy theo policy.
-- Giảm khả năng cùng user bị route qua hai nhóm.
-- Thu thập Tribes membership/replication errors.
-- Không dựa vào session state để commit dữ liệu nghiệp vụ quan trọng.
-- Xác nhận state consistency sau khi network phục hồi.
-- Tránh restart hàng loạt làm mất tất cả bản sao in-memory.
+- Mark degraded/partitioned nodes unhealthy per policy.
+- Minimize split routing for the same user across partitioned groups.
+- Collect Tribes membership/replication errors.
+- Never commit critical business state solely through session state.
+- Verify state consistency after network healing.
+- Avoid simultaneous mass restarts that wipe all in-memory copies.
 
-### 22.3. Backup node theo failure domain
+### 22.3. Failure-Domain-Aware Backup Placement
 
-Nếu cần chịu được mất một zone, việc primary và backup nằm cùng zone không đạt yêu cầu. Phải xét topology/routing và giới hạn phát hiện/thay thế backup của đúng cluster implementation.
+If surviving an entire zone outage is required, having primary and backup inside the same zone fails that requirement. Account for topology/routing and the discovery/reassignment behavior of your exact cluster implementation.
 
-## 23. Rolling deployment và Serializable compatibility
+## 23. Rolling Deployments and `Serializable` Compatibility
 
-Một rollout hai node:
+A two-node rollout:
 
 ~~~text
 T0: A(v1), B(v1)
-T1: A(v2), B(v1)  => mixed-version period
+T1: A(v2), B(v1)  => mixed-version window
 T2: A(v2), B(v2)
 ~~~
 
-Session tạo ở v1 có thể được deserialize trên v2 trong giai đoạn failover. Nếu class/session attribute không tương thích, có thể gặp **InvalidClassException**, **ClassNotFoundException** hoặc mất state khi restore.
+A session created on v1 may be deserialized on v2 during failover. Incompatible classes/attributes trigger **`InvalidClassException`**, **`ClassNotFoundException`**, or silent state loss upon restoration.
 
-### 23.1. Quy tắc bảo vệ phiên
+### 23.1. Session Protection Rules
 
-- Dùng DTO session nhỏ với schema/version rõ.
-- Tránh lưu ORM entity, framework context và object graph phức tạp.
-- Kiểm thử session được tạo **trước khi deploy** và truy cập **sau khi deploy**.
-- Giữ Context path/cookie settings nhất quán.
-- Kiểm tra auth secret/keys và role logic.
-- Thử chuyển request qua các node mixed-version.
-- Đảm bảo database schema tương thích trước/sau rollback nếu cần.
+- Use compact session DTOs with explicit schema/versioning.
+- Avoid storing ORM entities, framework contexts, and complex graphs.
+- Test sessions created **before deployment** and accessed **after deployment**.
+- Keep Context paths and cookie configs consistent.
+- Verify auth keys/secrets and role logic.
+- Test routing requests across mixed-version nodes.
+- Keep database schemas compatible across rollback if needed.
 
-### 23.2. Không mặc định rolling deploy luôn zero-session-loss
+### 23.2. Never Assume Rolling Deploys Are Always Zero-Session-Loss
 
-Nếu release thay đổi mạnh session schema, cần một chiến lược rõ:
+If a release breaks session schema compatibility, plan explicitly:
 
-- Migration/versioned state.
-- Drain và login lại có thông báo.
-- Shared session store có schema migration.
-- Tránh mixed-version window không tương thích.
-- Rollback policy tính đến trạng thái session đã được viết bởi v2.
+- Versioned state migration.
+- Drain and announce forced re-login.
+- Shared session store with schema migration.
+- Avoid incompatible mixed-version windows.
+- Rollback policies that handle sessions already written by v2.
 
-Tomcat cluster không tự chuyển đổi object Java giữa hai phiên bản ứng dụng.
+Tomcat clustering does not automatically translate Java objects across application versions.
 
-## 24. Bảo mật replication và serialization
+## 24. Securing Replication and Serialization
 
-Session có thể chứa user identity, roles và metadata nhạy cảm. Dữ liệu này được truyền giữa các node; cluster channels là bề mặt cần bảo vệ.
+Sessions can hold user identities, roles, and sensitive metadata. Since data travels between nodes, cluster channels are a security boundary.
 
-### 24.1. Các kiểm soát cần có
+### 24.1. Required Controls
 
-- Mạng nội bộ tách biệt, network ACL/firewall.
-- Chỉ các members được phép kết nối vào Receiver/Membership.
-- Không mở Tribes ports ra Internet.
-- Chính sách encryption/authentication tương ứng với version và topology.
-- Cập nhật Tomcat/JDK định kỳ.
-- Cảnh báo member lạ hoặc replication traffic bất thường.
-- Giới hạn quyền truy cập logs và diagnostics.
+- Isolated internal network with network ACLs/firewalls.
+- Restrict Receiver/Membership access strictly to authorized members.
+- Never expose Tribes ports to the Internet.
+- Encryption/authentication policy aligned with version and topology.
+- Regular Tomcat/JDK patching.
+- Alerts on unknown members or anomalous replication traffic.
+- Restricted access to logs and diagnostics.
 
-**Public HTTPS không tự mã hóa cluster traffic.** Phải kiểm tra đường truyền Tomcat-to-Tomcat riêng.
+**Public HTTPS does not automatically encrypt inter-node cluster traffic.** Verify Tomcat-to-Tomcat transport separately.
 
-### 24.2. Serialization không phải public API an toàn
+### 24.2. Serialization Is Not a Safe Public API
 
-Peer nhận serialized session data nên chỉ tin các node đã được xác thực/kiểm soát. Không cho client tùy ý gửi dữ liệu Java serialized vào cluster receiver.
+Receiving peers must trust only authenticated/controlled nodes. Never allow arbitrary clients to send Java serialized payloads to cluster receivers.
 
-Tránh lưu password, long-lived secrets, private keys hoặc object nhạy cảm không cần thiết vào session. Không log raw JSESSIONID hay dump toàn bộ session attributes.
+Avoid storing passwords, long-lived secrets, private keys, or unnecessary sensitive objects in sessions. Never log raw `JSESSIONID` or dump entire session attribute maps.
 
-## 25. Monitoring và alerting
+## 25. Monitoring and Alerting
 
-| Nhóm | Metrics/events cần quan sát |
+| Group | Metrics / Events to Observe |
 |---|---|
-| Session Manager | Active, created, expired, rejected theo Context |
-| Membership | Members count, join/leave, peer unreachable |
-| Replication | Send/receive failures, queue latency/bytes khi được hỗ trợ |
+| Session Manager | Active, created, expired, rejected per Context |
+| Membership | Member count, join/leave events, unreachable peers |
+| Replication | Send/receive failures, queue latency/bytes where supported |
 | JVM | Heap, GC, CPU, threads, classloader behavior |
-| Application | HTTP 5xx, 401/login lại, p95/p99 |
-| LB | Node health, sticky route, failover events |
-| Business | Cart continuity, successful transactions |
+| Application | HTTP 5xx, 401/re-logins, p95/p99 |
+| LB | Node health, sticky routes, failover events |
+| Business | Cart continuity, completed transactions |
 | Deployment | Node WAR version, Context status, restart markers |
 
-Tomcat JMX MBeans và tên attribute phụ thuộc phiên bản và implementation. Một Manager ObjectName có thể giống:
+Tomcat JMX MBeans and attribute names vary by version and implementation. A Manager ObjectName may look like:
 
 ~~~text
 Catalina:type=Manager,host=localhost,context=/orders
 ~~~
 
-Đây là ví dụ. Duyệt MBeans trên đúng instance và kiểm chứng bằng test thay vì hardcode.
+Treat this as illustrative. Inspect MBeans directly on your target instance rather than hard-coding names.
 
-### 25.1. Không cộng số bản sao thành số users
+### 25.1. Do Not Sum Replicas into User Counts
 
-Với DeltaManager, cùng logical session có thể hiện diện trên nhiều JVM; với BackupManager cũng có primary/backup. Tổng activeSessions trên mọi node không trực tiếp là số user online.
+With `DeltaManager`, a single logical session lives on multiple JVMs; `BackupManager` also stores primary and backup copies. Summing `activeSessions` across all nodes does not equal online users.
 
-Muốn đo unique users phải có cơ chế nghiệp vụ/deduplication phù hợp.
+Measure unique users through business telemetry or proper deduplication.
 
-### 25.2. Cảnh báo gắn với hành động
+### 25.2. Actionable Alerts
 
-- Member count giảm bất thường -> kiểm tra mạng/JVM/deploy.
-- Replication failure tăng -> kiểm tra receiver/sender/logs.
-- 401 tăng sau failover -> kiểm tra cookie/affinity/session recovery.
-- Heap/network peak sau node join -> kiểm tra state transfer.
-- Node version khác kỳ vọng -> dừng rollout và kiểm tra inventory.
-- Session continuity test fail -> xem failover trace và dữ liệu replica.
+- Member count drops unexpectedly → check network/JVM/deployments.
+- Replication failures climb → inspect receiver/sender/logs.
+- 401 spikes post-failover → check cookies/affinity/session recovery.
+- Heap/network spikes after node join → inspect state transfer.
+- Unexpected node WAR version → halt rollout and audit inventory.
+- Synthetic session continuity test fails → examine failover trace and replica state.
 
-Phân biệt maintenance/deploy event có chủ đích với node loss bất thường để giảm cảnh báo sai.
+Distinguish planned maintenance/deploy events from unexpected node loss to reduce alert fatigue.
 
-## 26. Thực hành cấu hình và kiểm tra hai Tomcat nodes
+## 26. Hands-On Setup and Verification Across Two Tomcat Nodes
 
-Môi trường staging giả định:
+Hypothetical staging environment:
 
 ~~~text
 Tomcat A:
@@ -1022,27 +1022,27 @@ Tomcat B:
 Load balancer:
   Public: https://staging.example.com/orders
   Health check: /orders/internal/health/ready
-  Affinity: phù hợp jvmRoute nếu được chọn
+  Affinity: aligned with jvmRoute if selected
 ~~~
 
-Đây là topology minh họa. Chỉ chạy trong mạng cô lập và trên hệ thống bạn được phép kiểm thử.
+This topology is illustrative. Execute only on isolated networks and systems you are authorized to test.
 
 ### 26.1. Preflight
 
-1. Hai Tomcat JVM dùng phiên bản/cấu hình cluster tương thích.
-2. Cùng một WAR và Context path trên hai nodes.
-3. web.xml có phần tử distributable.
-4. Các session attributes cần thiết đều Serializable.
-5. SimpleTcpCluster và kênh Tribes hoạt động giữa hai nodes.
-6. Chọn **một** Manager nhất quán, thử DeltaManager trước.
-7. Membership và Receiver ports được cấu hình đúng firewall.
-8. LB health/affinity test được.
-9. JMX/metrics/logs ghi đủ theo Context và node.
-10. Có quyền restart một node staging và đường rollback rõ.
+1. Two Tomcat JVMs run compatible versions and cluster configs.
+2. Identical WAR and Context path on both nodes.
+3. `web.xml` includes `<distributable/>`.
+4. All required session attributes are `Serializable`.
+5. `SimpleTcpCluster` and Tribes channel communicate between both nodes.
+6. Choose **one** Manager consistently; test `DeltaManager` first.
+7. Membership and Receiver ports permitted through firewalls.
+8. LB health/affinity verified.
+9. JMX/metrics/logs captured per Context and node.
+10. Authorization to restart a staging node with a clear rollback path.
 
-### 26.2. Endpoint kiểm tra session chỉ dùng trên staging
+### 26.2. Staging-Only Session Probe Endpoint
 
-Ví dụ Jakarta Servlet (Tomcat 10.1+):
+Jakarta Servlet example (Tomcat 10.1+):
 
 ~~~java
 package com.example.orders.testing;
@@ -1082,13 +1082,13 @@ public class SessionProbeServlet extends HttpServlet {
 }
 ~~~
 
-Probe này tạo một String Serializable trong session và trả về giá trị test. **Không triển khai endpoint không xác thực này trên public production**; giới hạn bằng network policy/auth và data test. Nó không trả JSESSIONID và không in session attributes nhạy cảm.
+This probe stores a `Serializable` `String` in the session and echoes test output. **Never deploy this unauthenticated endpoint to public production**; restrict it via network policy/auth and use synthetic data. It never outputs `JSESSIONID` or sensitive session attributes.
 
-Đặt system property **node.label** theo runtime staging để phân biệt node, không nhầm nó với Engine jvmRoute.
+Set the `node.label` system property per staging runtime to identify nodes without confusing it with `Engine` `jvmRoute`.
 
-### 26.3. Gửi request qua LB
+### 26.3. Sending Requests Through the LB
 
-Từ máy thử được cấp phép, sử dụng chứng chỉ HTTPS hợp lệ:
+From an authorized test machine using valid HTTPS certificates:
 
 ~~~bash
 curl --fail-with-body \
@@ -1097,193 +1097,189 @@ curl --fail-with-body \
   https://staging.example.com/orders/internal/session-probe
 ~~~
 
-Gọi nhiều lần và xác minh **probe không đổi** khi dùng cùng cookie. Cookie jar chứa session credential; không commit vào repository, không chia sẻ và cần xóa an toàn sau test.
+Call multiple times and verify **`probe` stays constant** with the same cookie. The cookie jar holds a session credential; never commit it to a repository, never share it, and delete it securely afterward.
 
-### 26.4. Đo việc replication trước khi ngắt node
+### 26.4. Verify Replication Before Stopping a Node
 
-- Session trên node chủ được tạo thành công.
-- Channel membership cho thấy các peers khỏe.
-- Không có serialization/replication errors.
-- Có session state tương ứng tại node backup/replica theo cơ chế của Manager.
-- LB route request theo policy dự kiến.
-- Client sử dụng cùng cookie, không vô tình mở session mới.
+- Session created cleanly on the primary node.
+- Channel membership shows healthy peers.
+- Zero serialization/replication errors.
+- Replica/backup state exists on peer per Manager mechanics.
+- LB routes requests according to policy.
+- Client reuses the same cookie without accidentally spawning a fresh session.
 
-## 27. Fault injection: kiểm tra failover và recovery
+## 27. Fault Injection: Testing Failover and Recovery
 
-Sau khi đã tạo session thử và xác minh cluster healthy:
+Once a test session exists and cluster health is confirmed:
 
-1. Xác định node đang phục vụ request cùng session.
-2. Ghi session probe, route, timestamp và Manager metrics.
-3. Ngừng node đó đột ngột trong staging theo kế hoạch test.
-4. Gửi request tiếp theo **bằng cùng cookie** qua LB.
-5. Xác minh request chuyển tới node khỏe.
-6. Xác minh session probe còn nguyên theo policy hay bị mất.
-7. Ghi thời gian lỗi, HTTP status và **RTO**.
-8. Đối chiếu state cuối cùng để ước lượng **RPO cho session**.
-9. Đợi cluster membership cập nhật.
-10. Khởi động lại node, quan sát join/state recovery.
-11. Đo CPU, network và memory trong state transfer.
-12. Chạy lại với BackupManager trong **một test run riêng**.
+1. Identify which node currently serves the session.
+2. Record session probe value, route, timestamp, and Manager metrics.
+3. Abruptly stop that node in staging per the test plan.
+4. Send the next request **with the same cookie** via the LB.
+5. Verify the request fails over to a healthy node.
+6. Verify whether the session probe survived per policy or was lost.
+7. Record failure window, HTTP status, and **RTO**.
+8. Inspect final state to estimate **session RPO**.
+9. Wait for cluster membership to converge.
+10. Restart the node and observe rejoin/state recovery.
+11. Measure CPU, network, and memory during state transfer.
+12. Re-run with `BackupManager` in **a separate test run**.
 
-### 27.1. Những fault scenarios bắt buộc nên thử
+### 27.1. Mandatory Fault Scenarios to Exercise
 
-| Tình huống | DeltaManager | BackupManager |
+| Scenario | `DeltaManager` | `BackupManager` |
 |---|---|---|
-| Primary crash, peer khỏe | Session replica có thể giúp phục hồi | Backup/recovery path phải hoạt động |
-| Peer/backup chết trước primary | Nhiều replicas có thể còn | Cần xử lý reassign backup |
-| Primary và backup cùng chết | Tùy những replica khác | Nguy cơ mất session cao |
-| Node join sau khi cluster đã có sessions | Xem state transfer | Xem backup/map rebuild |
-| Network partition | Có nguy cơ stale/conflicting state | Có nguy cơ mất backup/recovery |
-| Rolling WAR với class thay đổi | Deserialize compatibility | Deserialize compatibility |
-| Load balancer gửi failover tới node khác | Phải có replica hợp lệ | Phải thử đường tìm/recover backup |
-| Session attributes lớn | Đo all-to-all traffic/heap | Đo primary+backup traffic/heap |
+| Primary crashes, peer healthy | Session replica can restore state | Backup/recovery path must succeed |
+| Peer/backup dies before primary | Multiple replicas may still survive | Must verify backup reassignment |
+| Primary and backup die together | Depends on remaining replicas | High risk of session loss |
+| Node joins an active cluster | Observe state transfer | Observe backup/map rebuild |
+| Network partition | Risk of stale/conflicting state | Risk of losing backup/recovery |
+| Rolling WAR with changed classes | Deserialization compatibility | Deserialization compatibility |
+| LB routes failover to arbitrary healthy node | Must hold valid replica | Must test backup lookup/recovery path |
+| Large session attributes | Measure all-to-all traffic/heap | Measure primary+backup traffic/heap |
 
-### 27.2. Failover PASS nghĩa là gì?
+### 27.2. What Does Failover PASS Mean?
 
-Không chỉ HTTP 200. Cần đồng thời:
+Not merely HTTP 200. All of these must hold:
 
-- Request thực sự đến node mới.
-- Session identity/state theo test contract được giữ.
-- Không tạo session rỗng bất ngờ.
-- 401/login lại không tăng ngoài policy.
-- Không mất hoặc nhân đôi một nghiệp vụ quan trọng.
-- LB và membership phục hồi đúng.
-- Replication không có lỗi kéo dài sau node join.
-- RTO/RPO nằm trong mục tiêu được duyệt.
+- Request genuinely reaches a new node.
+- Session identity/state matches the test contract.
+- No unexpected blank session created.
+- 401/re-login rate stays within policy.
+- No critical business action lost or duplicated.
+- LB and membership recover cleanly.
+- Replication shows no lingering errors after node rejoin.
+- RTO/RPO fall within approved targets.
 
-### 27.3. Kiểm thử dưới tải
+### 27.3. Testing Under Load
 
-Một test failover với một user có thể thành công nhưng khi 3.000 sessions cùng chuyển node, p95/JDBC pool/heap tăng mạnh.
+A single-user failover test may pass, yet shifting 3,000 sessions simultaneously can spike p95, JDBC pools, and heap.
 
-Cần thêm bài test tải đại diện:
+Run representative load failover tests:
 
-- Baseline trước sự cố.
-- Kill một node.
-- Đo RPS, 5xx, latency, session continuity.
-- Theo dõi capacity node còn lại.
-- Khôi phục node và đo state transfer.
-- Xác minh hệ thống trở lại baseline.
+- Pre-fault baseline.
+- Kill one node.
+- Measure RPS, 5xx, latency, and session continuity.
+- Monitor surviving node capacity.
+- Restore node and measure state transfer.
+- Confirm return to baseline.
 
-Đây là fault-injection/load test, chỉ thực hiện khi có quyền, capacity headroom, isolation và abort plan.
+Treat fault-injection/load tests seriously: run only with authorization, capacity headroom, isolation, and an abort switch.
 
-## 28. Benchmark DeltaManager và BackupManager đúng cách
+## 28. Benchmarking `DeltaManager` vs. `BackupManager` Properly
 
-Nếu muốn chọn bằng dữ liệu, cần **cùng workload và hạ tầng**:
+To compare using data, hold **workload and infrastructure identical**:
 
-| Thành phần | Phải giữ tương đương |
+| Component | Must Match |
 |---|---|
-| Tomcat/JDK/WAR | Version và checksum |
-| Số nodes | Cùng số lượng và phân bố |
-| Session population | Cùng session count, size và TTL |
-| Update frequency | Cùng setAttribute/removeAttribute rate |
-| HTTP workload | Cùng request mix và auth/session flow |
-| Database | Cùng dữ liệu, schema và giới hạn |
-| Network | Cùng độ trễ/bandwidth |
-| JVM | Cùng heap/GC/container quotas |
-| LB | Cùng routing/health policy |
-| Test generator | Cùng arrival profile và capacity |
+| Tomcat/JDK/WAR | Exact versions and checksums |
+| Node count | Same count and placement |
+| Session population | Same session count, sizes, and TTLs |
+| Update frequency | Same `setAttribute`/`removeAttribute` rate |
+| HTTP workload | Same request mix and auth/session flows |
+| Database | Same dataset, schema, and limits |
+| Network | Same latency/bandwidth |
+| JVM | Same heap/GC/container quotas |
+| LB | Same routing/health policy |
+| Test generator | Same arrival profile and capacity |
 
-Đo:
+Measure:
 
-1. CPU của từng JVM.
-2. Heap và post-GC baseline.
-3. Network bytes/giây giữa nodes.
+1. CPU per JVM.
+2. Heap and post-GC baseline.
+3. Inter-node network bytes/sec.
 4. Session serialization/replication errors.
-5. HTTP p95/p99 và 5xx.
-6. Active sessions/replica count khi có.
-7. RTO/RPO khi failover.
-8. Tốc độ state transfer/recovery khi node join.
-9. Độ ổn định qua nhiều giờ hoặc nhiều lần restart.
+5. HTTP p95/p99 and 5xx rates.
+6. Active sessions/replica counts where exposed.
+7. Failover RTO/RPO.
+8. State transfer/recovery speed on node rejoin.
+9. Stability over multi-hour runs and repeated restarts.
 
-### 28.1. Đừng nhầm giảm network với tăng HA
+### 28.1. Do Not Confuse Lower Network Traffic with Higher HA
 
-BackupManager có thể dùng ít replication traffic hơn, nhưng RTO/RPO lại khác nếu failover phải tìm đúng backup hoặc membership chưa ổn. Quyết định cần đánh giá **đồng thời performance và reliability**.
+`BackupManager` may reduce replication traffic, yet yield different RTO/RPO if failover requires locating backups or membership lags. Evaluate **performance and reliability together**.
 
-### 28.2. Giới hạn từ load generator và cache
+### 28.2. Load Generator and Cache Pitfalls
 
-Một benchmark chỉ gửi GET vào cache mà không cập nhật session sẽ không làm rõ chi phí của Delta/Backup replication.
+A benchmark firing cached GETs without mutating sessions reveals nothing about Delta/Backup replication costs.
 
-Cần có thao tác setAttribute đúng tỷ lệ thực, session creation/expiry, logout và vài hành vi yêu cầu serializing state. Không tạo session lớn bất thường nếu production không có.
+Include realistic `setAttribute` ratios, session creation/expiry, logouts, and state serialization. Conversely, do not manufacture artificially bloated sessions absent from production.
 
-## 29. Bảng xử lý sự cố clustering
+## 29. Clustering Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Session mất khi failover | Không bật replication hoặc chưa nhận delta | web.xml distributable, Manager, Tribes logs |
-| Cluster chỉ thấy một member | Multicast/network/Receiver lỗi | Firewall, discovery, ports, member list |
-| Tomcat A khỏe, B không khôi phục session | Replica/backup chưa sẵn, WAR không tương thích | Backup placement, deserialization, context path |
-| Có NotSerializableException | Session attribute không Serializable | Stack trace và object stored in session |
-| Có InvalidClassException | Class schema/serialVersionUID mismatch | WAR/version inventory |
-| Có ClassNotFoundException lúc restore | Node thiếu class/library | WAR checksum, common/app classloaders |
-| Session object đổi trên A nhưng B vẫn cũ | In-place mutation không tracked | setAttribute, immutable DTO, test |
-| RPS giảm khi thêm nodes | Replication overhead hoặc DB bottleneck | Session update rate, network, CPU/JDBC |
-| Heap tăng sau node join | State transfer/copy session replicas | Heap, active sessions, join timeline |
-| 401 tăng ngẫu nhiên | LB affinity hoặc cookie policy | jvmRoute, sticky routing, cookie Path/Domain |
-| Session ID route không cập nhật | JvmRouteBinderValve/LB mismatch | Valve, Engine route, Set-Cookie behavior |
-| Backup không phục hồi sau member leave | Backup map/reassignment issue | BackupManager/Tribes logs, failover drill |
-| Network partition gây state không nhất quán | Cluster membership phân chia | Peers/network events, LB routing |
-| Nhiều session trên mọi node | Replica counts chứ không phải users | Manager metrics và topology |
-| WebSocket mất sau node restart | Không thể replicate socket | Reconnect/resubscribe |
-| Checkout dữ liệu sai dù session còn | Business transaction không HA | DB transaction/idempotency |
-| Session logout vẫn mở ở node khác | Revoke/replication/policy chưa đúng | Auth logic, invalidation propagation |
-| Restart Tomcat tạm khắc phục | Memory/connection/state vấn đề gốc chưa sửa | Heap, JNDI, serialization logs |
+| Session lost on failover | Replication disabled or delta missed | `web.xml` `distributable`, Manager, Tribes logs |
+| Cluster sees only one member | Multicast/network/Receiver failure | Firewalls, discovery, ports, member lists |
+| A healthy, B fails to restore session | Replica/backup absent or WAR incompatible | Backup placement, deserialization, context path |
+| `NotSerializableException` logged | Non-`Serializable` session attribute | Stack traces and objects stored in sessions |
+| `InvalidClassException` logged | Class schema/`serialVersionUID` mismatch | WAR/version inventory |
+| `ClassNotFoundException` on restore | Receiving node missing class/library | WAR checksums, common/app classloaders |
+| Object edited on A stays stale on B | Untracked in-place mutation | `setAttribute`, immutable DTOs, tests |
+| RPS drops after adding nodes | Replication overhead or DB bottleneck | Session update rate, network, CPU/JDBC |
+| Heap spikes after node joins | State transfer/copying replicas | Heap, active sessions, join timeline |
+| Random 401 spikes | LB affinity or cookie policy | `jvmRoute`, sticky routing, cookie `Path`/`Domain` |
+| Session ID route fails to update | `JvmRouteBinderValve`/LB mismatch | Valve, Engine route, `Set-Cookie` behavior |
+| Backup fails to recover after member leaves | Backup map/reassignment bug | `BackupManager`/Tribes logs, failover drill |
+| Network partition causes split state | Split cluster membership | Peers/network events, LB routing |
+| High session counts on every node | Replica counts, not unique users | Manager metrics and topology |
+| WebSockets drop after node restart | Sockets cannot be replicated | Reconnect/resubscribe logic |
+| Checkout data wrong despite intact session | Business transactions lack HA | DB transactions/idempotency |
+| Logged-out session stays open on other node | Revocation/replication/policy gap | Auth logic, invalidation propagation |
+| Restarting Tomcat hides issue temporarily | Underlying memory/connection/state leak unfixed | Heap, JNDI, serialization logs |
 
-### 29.1. Quy trình chẩn đoán theo thứ tự
+### 29.1. Ordered Diagnostic Workflow
 
-1. Xác định node, Host, Context và release version liên quan.
-2. Kiểm tra LB route, backend health và cookie behavior.
-3. Kiểm tra cluster membership/Receiver/Sender connectivity.
-4. Kiểm tra Manager type và web.xml distributable.
-5. Kiểm tra Serializable/class compatibility.
-6. Xem session create/update/remove/expire, đặc biệt setAttribute.
-7. Kiểm tra errors trong logs và số phiên thực có trên node.
-8. So sánh RTO/RPO của test với mục tiêu.
-9. Chỉ sau đó mới điều chỉnh channel send options, timeouts hoặc Manager strategy.
+1. Identify affected nodes, `Host`, `Context`, and release versions.
+2. Inspect LB routing, backend health, and cookie behavior.
+3. Inspect cluster membership and Receiver/Sender connectivity.
+4. Confirm Manager type and `web.xml` `distributable`.
+5. Check `Serializable`/class compatibility.
+6. Audit session create/update/remove/expire paths, especially `setAttribute`.
+7. Check error logs and actual session counts per node.
+8. Compare measured test RTO/RPO against targets.
+9. Only then tune `channelSendOptions`, timeouts, or Manager strategy.
 
-## 30. Checklist triển khai production
+## 30. Production Deployment Checklist
 
-- [ ] Có mục tiêu availability, session RPO/RTO và failover capacity.
-- [ ] Đã xác định có thật sự cần HttpSession replication không.
-- [ ] Session data nhỏ, Serializable và có versioning policy.
-- [ ] web.xml có distributable khi ứng dụng cần clustered session.
-- [ ] Không lưu JDBC Connection, socket, Thread hoặc object graph lớn trong session.
-- [ ] Mọi node deploy Context/WAR/class definitions tương thích.
-- [ ] Đã chọn một Session Manager nhất quán cho Context.
-- [ ] Hiểu chi phí all-to-all của DeltaManager.
-- [ ] Hiểu backup placement/recovery của BackupManager.
-- [ ] Đã đánh giá external store hoặc stateless khi phù hợp.
-- [ ] Cluster membership và receiver chỉ mở trong mạng tin cậy.
-- [ ] Có kiểm soát bảo mật traffic replication/serialization.
-- [ ] Multicast/static membership được thiết kế theo hạ tầng thực tế.
-- [ ] Không có xung đột Receiver ports; firewall rules được kiểm tra.
-- [ ] Engine jvmRoute riêng và LB affinity được cấu hình phù hợp nếu dùng.
-- [ ] Có ReplicationValve/ClusterSessionListener theo cluster configuration.
-- [ ] Đã test setAttribute, removeAttribute, session expiry và logout.
-- [ ] Đã test request đồng thời của cùng session và conflict handling.
-- [ ] Đã test crash primary, backup failure và restart/join.
-- [ ] Đã test network partition theo khả năng môi trường.
-- [ ] Đã test failover sang node không mặc định có replica với BackupManager.
-- [ ] Đã đo serialization CPU, network bytes, heap và HTTP p95.
-- [ ] Đã kiểm tra session continuity trong rolling deployment.
-- [ ] Không coi session replica là database transaction hoặc durable storage.
-- [ ] Session metrics không được coi là unique users nếu có replicas.
-- [ ] Có dashboard/alerts cho member loss, replication failure và auth 401.
-- [ ] Có kế hoạch rollback cấu hình và release.
-- [ ] Failover test được thực hiện dưới tải đại diện với kill switch.
+- [ ] Defined availability targets, session RPO/RTO, and failover capacity.
+- [ ] Confirmed `HttpSession` replication is genuinely needed.
+- [ ] Session data kept compact, `Serializable`, and governed by a versioning policy.
+- [ ] `web.xml` declares `distributable` where clustered sessions are required.
+- [ ] No JDBC Connections, sockets, Threads, or huge object graphs stored in sessions.
+- [ ] All nodes deploy compatible Contexts/WARs/class definitions.
+- [ ] A single consistent Session Manager chosen per Context.
+- [ ] All-to-all costs of `DeltaManager` understood.
+- [ ] Backup placement/recovery behavior of `BackupManager` understood.
+- [ ] Evaluated external stores or stateless alternatives where appropriate.
+- [ ] Cluster membership and receivers restricted to trusted networks.
+- [ ] Security controls cover replication traffic and serialization.
+- [ ] Multicast/static membership tailored to actual infrastructure.
+- [ ] Zero Receiver port conflicts; firewall rules verified.
+- [ ] Unique Engine `jvmRoute` and matching LB affinity configured if used.
+- [ ] `ReplicationValve`/`ClusterSessionListener` configured per cluster design.
+- [ ] Tested `setAttribute`, `removeAttribute`, expiry, and logout.
+- [ ] Tested concurrent requests on the same session and conflict handling.
+- [ ] Tested primary crash, backup failure, and node restart/rejoin.
+- [ ] Tested network partitions within environment capabilities.
+- [ ] Tested `BackupManager` failover to a node not holding the replica by default.
+- [ ] Measured serialization CPU, network bytes, heap, and HTTP p95.
+- [ ] Tested session continuity across rolling deployments.
+- [ ] Session replicas never treated as database transactions or durable storage.
+- [ ] Replicated session metrics never misread as unique users.
+- [ ] Dashboards/alerts monitor member loss, replication failures, and 401 spikes.
+- [ ] Configuration and release rollback plans documented.
+- [ ] Failover tests run under representative load with a kill switch.
 
-## 31. Tổng kết
+## 31. Summary
 
-**DeltaManager** và **BackupManager** là hai chiến lược session replication trong Apache Tomcat, có mục tiêu chung là giúp **HttpSession** có thể tiếp tục được sử dụng khi node ban đầu không còn phục vụ.
+**`DeltaManager`** and **`BackupManager`** are two session replication strategies in Apache Tomcat sharing the goal of keeping **`HttpSession`** usable when the original serving node stops.
 
-1. **DeltaManager** nhân bản session state tới các peers liên quan theo mô hình all-to-all; phù hợp để cân nhắc cho cụm nhỏ, nhưng chi phí mạng và bộ nhớ tăng khi số node/session update tăng.
-2. **BackupManager** hướng tới một bản sao dự phòng cho mỗi session; có thể giảm replication fan-out trong cluster lớn hơn, nhưng yêu cầu vận hành placement, recovery và membership phức tạp hơn.
-3. **Replication không tự bảo đảm zero data loss hoặc strong consistency.** Các update cuối cùng có thể mất khi primary chết đúng lúc; request đồng thời vẫn cần xử lý xung đột nghiệp vụ.
-4. **Ứng dụng phải thực sự distributable:** session attributes Serializable, thay đổi được Manager theo dõi, WAR tương thích và không giữ live resources trong HttpSession.
-5. **LB, jvmRoute, health checks và network** phải phối hợp với cluster; nếu một node failover mà session chưa có replica hợp lệ, sticky routing không thể tạo lại state bị mất.
-6. **Lựa chọn không chỉ có hai Manager.** Với stateless workloads, external session store, durable business storage và yêu cầu scale-out linh hoạt, có thể không cần DeltaManager hoặc BackupManager.
+1. **`DeltaManager`** replicates session state across participating peers in an all-to-all pattern; well-suited to consider for small clusters, though network and memory costs climb with node counts and session updates.
+2. **`BackupManager`** targets one backup copy per session; it can lower replication fan-out in larger clusters, but demands managing more complex placement, recovery, and membership mechanics.
+3. **Replication does not guarantee zero data loss or strong consistency.** Final updates can be lost if a primary dies at the wrong instant; concurrent requests still require business-level conflict handling.
+4. **Applications must be genuinely distributable:** `Serializable` session attributes, Manager-tracked updates, compatible WARs, and no live resources inside `HttpSession`.
+5. **LBs, `jvmRoute`, health checks, and networking** must align with the cluster; if a node fails over before a valid replica exists, sticky routing cannot resurrect missing state.
+6. **Choices extend beyond these two Managers.** For stateless workloads, external session stores, durable business storage, and flexible scale-out needs, neither `DeltaManager` nor `BackupManager` may be needed at all.
 
-Mục tiêu cuối cùng không phải chỉ nhìn thấy nhiều Tomcat JVM trong dashboard, mà là **chứng minh bằng phép thử failover rằng session còn đúng, request được chuyển đến node khỏe trong ngân sách RTO/RPO, và hệ thống vẫn đáp ứng nghiệp vụ khi một node gặp sự cố**.
-
-
-
-
+The ultimate objective is not merely seeing multiple Tomcat JVMs on a dashboard, but **proving through failover testing that sessions remain intact, requests shift to healthy nodes within RTO/RPO budgets, and the system continues meeting business goals when a node fails**.

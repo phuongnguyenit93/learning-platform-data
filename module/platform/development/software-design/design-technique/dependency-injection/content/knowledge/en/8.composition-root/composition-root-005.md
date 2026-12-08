@@ -1,63 +1,63 @@
-# Không truyền container hoặc nơi lắp ghép xuống lớp nghiệp vụ
+# Do Not Pass the Container or Assembly Point Down to Business Classes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **composition root** là nơi chọn, tạo và lắp ghép dependency, còn lớp nghiệp vụ tập trung **sử dụng** các dependency đã được cung cấp.
-- Nhận diện việc truyền `Container`, `ServiceProvider`, `ApplicationContext`, `DependencyRegistry` hoặc một đối tượng `Bootstrap` đa năng vào service như dấu hiệu của **Service Locator** và phụ thuộc bị che giấu.
-- Viết lại một service từ kiểu tự tra cứu dependency sang **constructor injection** qua các interface hẹp bằng Java thuần.
-- Phân biệt một **factory có mục đích rõ ràng** với một container tổng quát; biết khi nào cần factory để tạo dependency theo từng thao tác.
-- Xác định ranh giới quản lý **scope và vòng đời**, và kiểm thử service bằng đối tượng giả trước khi mở rộng sang DI container.
+- Explain why the **composition root** is where dependencies are chosen, created, and wired, while business classes focus on **using** the dependencies provided to them.
+- Recognize passing `Container`, `ServiceProvider`, `ApplicationContext`, `DependencyRegistry`, or an all-purpose `Bootstrap` object into a service as a sign of **Service Locator** and hidden dependencies.
+- Rewrite a service from self-lookup dependency resolution to **constructor injection** through narrow interfaces in plain Java.
+- Distinguish a **purpose-built factory** from a general-purpose container; know when a factory is needed to create per-operation dependencies.
+- Identify **scope and lifecycle** management boundaries, and test services using fake objects before scaling up to a DI container.
 
-Đây là nội dung của chương **Điểm lắp ghép** trong mô-đun **Dependency Injection (DI)** và **Inversion of Control (IoC)**. Ta tập trung vào một quy tắc kiến trúc có thể áp dụng ngay cả khi chương trình chỉ dùng `new` trong Java thuần: **nơi lắp ghép biết cách tạo đối tượng; lớp nghiệp vụ chỉ biết hợp đồng của những đối tượng mà nó sử dụng**.
+This lesson is part of the **Composition Root** chapter in the **Dependency Injection (DI)** and **Inversion of Control (IoC)** module. We focus on an architectural rule that applies even when a program uses only `new` in plain Java: **the assembly point knows how to create objects; business classes know only the contracts of the objects they use**.
 
-## 1. Composition root có trách nhiệm gì?
+## 1. What Is the Composition Root Responsible For?
 
-**Composition root** là vị trí ở gần điểm khởi động của một ứng dụng hoặc một luồng thực thi, nơi mã quyết định implementation nào được dùng, tạo các instance và kết nối chúng thành **đồ thị đối tượng** hoàn chỉnh. Trong một ứng dụng dòng lệnh nhỏ, nơi này thường là `main`. Trong web app, worker hoặc chương trình chạy theo lịch, mã lắp ghép có thể nằm trong cấu hình khởi động và các adapter ở ranh giới hệ thống.
+The **composition root** is the place near the startup point of an application or execution flow where code decides which implementations to use, creates instances, and connects them into a complete **object graph**. In a small command-line application, this place is usually `main`. In web apps, workers, or scheduled programs, wiring code can reside in startup configuration and adapters at the system boundary.
 
-Composition root thường làm các việc sau:
+The composition root typically does the following:
 
-1. Đọc cấu hình cần thiết để chọn implementation cho môi trường chạy.
-2. Tạo các dependency ở tầng thấp: client, repository, gateway, logger, factory.
-3. Truyền chúng vào consumer qua constructor hoặc cách injection phù hợp.
-4. Khởi động điểm vào của ứng dụng, đồng thời quy định bên nào có trách nhiệm đóng tài nguyên do nó sở hữu.
+1. Reads the configuration needed to pick implementations for the runtime environment.
+2. Creates lower-level dependencies: clients, repositories, gateways, loggers, factories.
+3. Passes them into consumers via constructors or appropriate injection mechanisms.
+4. Starts the application's entry point while defining which party is responsible for closing resources it owns.
 
-Ví dụ, khi xử lý đơn hàng, `OrderService` cần một cổng kiểm tra kho, một cổng thanh toán và một cổng gửi xác nhận. Nó không cần biết cổng thanh toán được tạo bằng cấu hình sandbox hay production, hoặc kho lưu trong bộ nhớ hay cơ sở dữ liệu.
+For example, when processing an order, `OrderService` needs an inventory check port, a payment port, and a confirmation sending port. It does not need to know whether the payment port was constructed with sandbox or production credentials, or whether inventory is stored in memory or a database.
 
 ```mermaid
 flowchart TB
-    subgraph CR["Ranh giới khởi động / composition root"]
+    subgraph CR["Startup boundary / composition root"]
         M["Main / Bootstrap"]
         I["InMemoryInventory"]
         P["DemoPaymentGateway"]
         R["ConsoleReceiptSender"]
     end
-    subgraph CORE["Mã nghiệp vụ"]
+    subgraph CORE["Business code"]
         O["OrderService"]
         IP["InventoryPort"]
         PP["PaymentPort"]
         RP["ReceiptPort"]
     end
-    M -->|"tạo"| I
-    M -->|"tạo"| P
-    M -->|"tạo"| R
-    M -->|"tiêm qua constructor"| O
-    O -->|"sử dụng"| IP
-    O -->|"sử dụng"| PP
-    O -->|"sử dụng"| RP
+    M -->|"creates"| I
+    M -->|"creates"| P
+    M -->|"creates"| R
+    M -->|"injects via constructor"| O
+    O -->|"uses"| IP
+    O -->|"uses"| PP
+    O -->|"uses"| RP
     I -.->|"implements"| IP
     P -.->|"implements"| PP
     R -.->|"implements"| RP
 ```
 
-Trong hình, mũi tên **sử dụng** đi từ consumer đến hợp đồng phụ thuộc. Mũi tên **tạo** chỉ xuất phát từ `Main`, và mũi tên nét đứt biểu diễn việc một implementation thực thi interface. `OrderService` **không giữ** một tham chiếu đến `Main`.
+In the diagram, **uses** arrows go from the consumer to dependency contracts. **Creates** arrows originate only from `Main`, and dashed arrows represent an implementation fulfilling an interface. `OrderService` **does not hold** a reference to `Main`.
 
-**IoC** xuất hiện ở đây vì `OrderService` không còn tự quyết định cách tạo và lựa chọn collaborator. **DI** là cách truyền các collaborator đã tạo vào service. Hai khái niệm liên quan nhưng không đồng nghĩa; việc dùng DI không bắt buộc phải có framework.
+**IoC** appears here because `OrderService` no longer decides how to create and choose its collaborators. **DI** is the technique of passing the created collaborators into the service. The two concepts are related but not synonymous; using DI does not require a framework.
 
-## 2. Sai lầm thường gặp: truyền cả container xuống consumer
+## 2. Common Mistake: Passing the Entire Container Down to Consumers
 
-Giả sử chương trình có một đối tượng tổng quát cho phép tìm bất cứ dịch vụ nào:
+Suppose the program has a general-purpose object allowing lookup of any service:
 
 ```java
 interface Container {
@@ -65,11 +65,11 @@ interface Container {
 }
 ```
 
-Thiết kế đáng nghi là cho chính `OrderService` nhận container rồi tự tra cứu thứ mình cần:
+A questionable design is having `OrderService` itself accept the container and look up what it needs:
 
 ```java
-// Anti-pattern: ví dụ rút gọn, dùng các kiểu OrderRequest và
-// InventoryPort, PaymentPort, ReceiptPort được định nghĩa ở phần sau.
+// Anti-pattern: abbreviated example using OrderRequest and
+// InventoryPort, PaymentPort, ReceiptPort defined in the next section.
 final class LocatorOrderService {
     private final Container container;
 
@@ -83,7 +83,7 @@ final class LocatorOrderService {
         ReceiptPort receipt = container.resolve(ReceiptPort.class);
 
         if (!inventory.reserve(order.sku, order.quantity)) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
         String transactionId = payment.charge(order.orderId, order.totalVnd);
         receipt.send(order.recipient, order.orderId, transactionId);
@@ -92,43 +92,43 @@ final class LocatorOrderService {
 }
 ```
 
-Đoạn mã có vẻ vẫn dùng constructor injection vì `Container` được truyền vào constructor. Nhưng **đó chỉ là tiêm một service locator**: các dependency nghiệp vụ thật (`InventoryPort`, `PaymentPort`, `ReceiptPort`) vẫn bị tra cứu từ bên trong consumer.
+This snippet appears to use constructor injection because `Container` is passed into the constructor. Yet **that is merely injecting a service locator**: the real business dependencies (`InventoryPort`, `PaymentPort`, `ReceiptPort`) are still looked up from inside the consumer.
 
-### Vì sao thiết kế này gây khó khăn?
+### Why Does This Design Cause Problems?
 
-| Vấn đề | Điều xảy ra với `LocatorOrderService` |
+| Issue | What happens with `LocatorOrderService` |
 | --- | --- |
-| **Phụ thuộc bị ẩn** | Constructor chỉ liệt kê `Container`; người đọc phải mở thân phương thức mới biết service cần ba cổng nghiệp vụ. |
-| **Lỗi muộn** | Thiếu đăng ký `PaymentPort` có thể chỉ bộc lộ khi `place(...)` chạy, thay vì khi tạo service. |
-| **Khó kiểm thử cô lập** | Muốn kiểm thử `place`, phải dựng một container giả hoặc đăng ký kiểu vào registry, dù bài kiểm tra chỉ cần ba đối tượng giả. |
-| **Coupling với hạ tầng lắp ghép** | Service biết API `resolve`, scope và cách tra cứu của container; khó sử dụng lại ngoài môi trường đó. |
-| **Quyết định scope thiếu minh bạch** | Mỗi lần `resolve(...)` có thể trả instance mới hoặc cũ theo cấu hình ẩn; consumer dễ giữ nhầm đối tượng có vòng đời ngắn. |
-| **Hợp đồng khó kiểm tra** | Chữ ký constructor không nói đủ các collaborator bắt buộc và không buộc caller cung cấp chúng. |
+| **Hidden dependencies** | The constructor lists only `Container`; readers must open the method body to learn the service needs three business ports. |
+| **Late failures** | A missing `PaymentPort` registration may only surface when `place(...)` runs, rather than when constructing the service. |
+| **Hard to test in isolation** | Testing `place` requires building a fake container or registering types into a registry, even though the test only needs three fake objects. |
+| **Coupling to assembly infrastructure** | The service knows the `resolve` API, scoping, and container lookup rules; hard to reuse outside that environment. |
+| **Opaque scoping decisions** | Each `resolve(...)` call might return a new or existing instance based on hidden configuration; consumers can easily hold short-lived objects by mistake. |
+| **Hard-to-check contracts** | The constructor signature fails to state required collaborators and does not force callers to provide them. |
 
-Việc đổi tên `Container` thành `AppContext`, `ServiceProvider`, `Application`, `Bootstrap` hoặc `Dependencies` **không giải quyết vấn đề** nếu API của nó vẫn cho consumer tùy ý tìm mọi dịch vụ. Singleton tĩnh như `GlobalServices.get(PaymentPort.class)` cũng có cùng hiện tượng phụ thuộc bị ẩn, dù không có tham số constructor.
+Renaming `Container` to `AppContext`, `ServiceProvider`, `Application`, `Bootstrap`, or `Dependencies` **does not solve the problem** if its API still allows consumers to arbitrarily look up any service. A static singleton like `GlobalServices.get(PaymentPort.class)` exhibits the same hidden-dependency issue, even without a constructor parameter.
 
-**Điều cần tránh là đặt hành vi tra cứu tổng quát trong mã nghiệp vụ.** Một container được sử dụng *bên trong composition root* để tạo và nối đối tượng là phù hợp; vấn đề phát sinh khi chính consumer phải biết và thao tác với nó.
+**What must be avoided is placing general-purpose lookup behavior inside business code.** Using a container *inside the composition root* to build and connect objects is fine; problems arise when the consumer itself knows and interacts with it.
 
-## 3. Thiết kế lại: constructor ghi rõ tất cả phụ thuộc bắt buộc
+## 3. Redesign: Constructor Explicitly Lists All Required Dependencies
 
-Thay vì `OrderService(Container container)`, hãy để constructor khai báo các **khả năng nghiệp vụ** cần dùng:
+Instead of `OrderService(Container container)`, let the constructor declare the **business capabilities** it needs:
 
 ```java
 OrderService(InventoryPort inventory, PaymentPort payment, ReceiptPort receipt)
 ```
 
-Nhờ đó, người tạo service có thể thấy ngay cần cung cấp những gì, còn implementation cụ thể được lựa chọn tại composition root.
+That way, anyone creating the service immediately sees what must be supplied, while concrete implementations are selected at the composition root.
 
-### Ví dụ Java thuần hoàn chỉnh
+### Complete Plain Java Example
 
-Lưu toàn bộ đoạn sau vào **`Main.java`** (JDK 8 trở lên):
+Save all of the following into **`Main.java`** (JDK 8 or later):
 
 ```java
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-// Ba hợp đồng mà nghiệp vụ cần; không chứa API của container.
+// Three contracts needed by business logic; no container APIs.
 interface InventoryPort {
     boolean reserve(String sku, int quantity);
 }
@@ -141,7 +141,7 @@ interface ReceiptPort {
     void send(String recipient, String orderId, String transactionId);
 }
 
-// Dữ liệu cho đúng một thao tác đặt hàng.
+// Data for exactly one order placement operation.
 final class OrderRequest {
     final String orderId;
     final String sku;
@@ -155,14 +155,14 @@ final class OrderRequest {
         this.sku = Objects.requireNonNull(sku, "sku");
         this.recipient = Objects.requireNonNull(recipient, "recipient");
         if (quantity <= 0 || totalVnd <= 0) {
-            throw new IllegalArgumentException("Số lượng và tổng tiền phải dương");
+            throw new IllegalArgumentException("Quantity and total must be positive");
         }
         this.quantity = quantity;
         this.totalVnd = totalVnd;
     }
 }
 
-// Consumer: chỉ biết cách sử dụng ba cổng được tiêm vào.
+// Consumer: only knows how to use the three injected ports.
 final class OrderService {
     private final InventoryPort inventory;
     private final PaymentPort payment;
@@ -178,7 +178,7 @@ final class OrderService {
     String place(OrderRequest order) {
         Objects.requireNonNull(order, "order");
         if (!inventory.reserve(order.sku, order.quantity)) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
 
         String transactionId = payment.charge(order.orderId, order.totalVnd);
@@ -187,7 +187,7 @@ final class OrderService {
     }
 }
 
-// Implementation mô phỏng kho, không sử dụng database.
+// Simulated inventory implementation, no database used.
 final class InMemoryInventory implements InventoryPort {
     private final Map<String, Integer> remaining;
 
@@ -210,25 +210,25 @@ final class InMemoryInventory implements InventoryPort {
     }
 }
 
-// Implementation giả lập, không thanh toán tiền thật.
+// Simulated implementation, does not charge real money.
 final class DemoPaymentGateway implements PaymentPort {
     @Override
     public String charge(String orderId, long totalVnd) {
-        System.out.println("[DEMO] Thanh toán " + totalVnd + " VND");
+        System.out.println("[DEMO] Charged " + totalVnd + " VND");
         return "TX-" + orderId;
     }
 }
 
-// Implementation giả lập, chỉ in thông báo ra console.
+// Simulated implementation, prints notification to console only.
 final class ConsoleReceiptSender implements ReceiptPort {
     @Override
     public void send(String recipient, String orderId, String transactionId) {
-        System.out.println("[DEMO] Xác nhận " + orderId
-                + " cho " + recipient + " với mã " + transactionId);
+        System.out.println("[DEMO] Confirmed " + orderId
+                + " for " + recipient + " with code " + transactionId);
     }
 }
 
-// Composition root: tạo implementation, lắp ghép, rồi gọi nghiệp vụ.
+// Composition root: creates implementations, wires, then invokes business logic.
 public class Main {
     public static void main(String[] args) {
         Map<String, Integer> initialStock = new HashMap<>();
@@ -240,48 +240,48 @@ public class Main {
 
         OrderService service = new OrderService(inventory, payment, receipt);
         OrderRequest order = new OrderRequest(
-                "DH-01", "BOOK-1", 2, 150_000L, "khach@example.com");
+                "DH-01", "BOOK-1", 2, 150_000L, "customer@example.com");
 
         String transactionId = service.place(order);
-        System.out.println("Đặt hàng thành công: " + transactionId);
+        System.out.println("Order placed successfully: " + transactionId);
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-[DEMO] Thanh toán 150000 VND
-[DEMO] Xác nhận DH-01 cho khach@example.com với mã TX-DH-01
-Đặt hàng thành công: TX-DH-01
+[DEMO] Charged 150000 VND
+[DEMO] Confirmed DH-01 for customer@example.com with code TX-DH-01
+Order placed successfully: TX-DH-01
 ```
 
-Ví dụ cố tình không xử lý bù trừ khi thanh toán hoặc gửi xác nhận thất bại; chương trình chỉ nhằm minh họa **ranh giới phụ thuộc và nơi tạo đối tượng**. Trong nghiệp vụ thật, cần thiết kế giao dịch, idempotency và cách khôi phục riêng, thay vì mặc định ba thao tác sẽ hoàn thành cùng nhau.
+The example intentionally omits compensation if payment or confirmation fails; the program only illustrates **dependency boundaries and creation locations**. In real business logic, transactions, idempotency, and recovery must be designed explicitly rather than assuming three operations always complete together.
 
-### Ai tạo, ai sử dụng?
+### Who Creates, Who Uses?
 
-| Đối tượng | Nơi tạo trong ví dụ | Nơi sử dụng qua hợp đồng |
+| Object | Where created in example | Where used via contract |
 | --- | --- | --- |
-| `InMemoryInventory` | `Main` | `OrderService` gọi `InventoryPort.reserve(...)` |
-| `DemoPaymentGateway` | `Main` | `OrderService` gọi `PaymentPort.charge(...)` |
-| `ConsoleReceiptSender` | `Main` | `OrderService` gọi `ReceiptPort.send(...)` |
-| `OrderService` | `Main` | `Main` gọi `service.place(...)` |
-| `OrderRequest` | `Main` cho lần đặt hàng này | `OrderService` nhận dữ liệu khi gọi `place(...)` |
+| `InMemoryInventory` | `Main` | `OrderService` calls `InventoryPort.reserve(...)` |
+| `DemoPaymentGateway` | `Main` | `OrderService` calls `PaymentPort.charge(...)` |
+| `ConsoleReceiptSender` | `Main` | `OrderService` calls `ReceiptPort.send(...)` |
+| `OrderService` | `Main` | `Main` calls `service.place(...)` |
+| `OrderRequest` | `Main` for this order | `OrderService` receives data when `place(...)` is called |
 
-`OrderService` chỉ nhận **ba phụ thuộc bắt buộc** trong constructor. `OrderRequest` là **dữ liệu theo lần gọi**, không phải đối tượng service được lắp ghép và dùng chung. Constructor có `Objects.requireNonNull(...)` giúp phát hiện việc thiếu tham chiếu ngay lúc tạo service; tính đúng đắn của implementation vẫn cần kiểm thử riêng.
+`OrderService` receives only **three required dependencies** in its constructor. `OrderRequest` is **per-call data**, not an assembled and shared service object. `Objects.requireNonNull(...)` in the constructor detects missing references immediately upon creating the service; correctness of implementations still requires separate testing.
 
-## 4. Thử thay implementation mà không dùng container
+## 4. Trying Implementation Replacement Without a Container
 
-Điểm mạnh của cấu trúc trên là có thể kiểm thử `OrderService` bằng ba đối tượng giả đơn giản. Không phải khởi động framework hoặc dựng registry cho các lớp không liên quan.
+The strength of the structure above is that `OrderService` can be tested with three simple fake objects. There is no need to boot a framework or set up a registry for unrelated classes.
 
-Tạo **`OrderServiceCheck.java`** cạnh `Main.java`:
+Create **`OrderServiceCheck.java`** alongside `Main.java`:
 
 ```java
 public class OrderServiceCheck {
@@ -333,40 +333,40 @@ public class OrderServiceCheck {
                 || payment.calls != 1 || payment.lastAmount != 99_000L
                 || receipt.calls != 1
                 || !"TEST-TX".equals(receipt.lastTransactionId)) {
-            throw new AssertionError("Service sử dụng dependency chưa đúng");
+            throw new AssertionError("Service did not use dependencies properly");
         }
 
-        // Khi tồn kho từ chối, không được gọi thanh toán hay gửi xác nhận.
+        // When inventory rejects, neither payment nor receipt may be called.
         inventory.available = false;
         try {
             service.place(order);
-            throw new AssertionError("Phải từ chối khi hết tồn kho");
+            throw new AssertionError("Must reject when out of stock");
         } catch (IllegalStateException expected) {
-            // Đúng nhánh kiểm thử.
+            // Expected test branch.
         }
 
         if (inventory.calls != 2 || payment.calls != 1 || receipt.calls != 1) {
-            throw new AssertionError("Đã gọi dependency sau khi hết tồn kho");
+            throw new AssertionError("Called downstream dependencies after out-of-stock");
         }
-        System.out.println("PASS: OrderService dùng đúng hợp đồng đã tiêm");
+        System.out.println("PASS: OrderService uses injected contracts properly");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java OrderServiceCheck.java
 java OrderServiceCheck
 ```
 
-Những phép kiểm tra này chỉ thay **implementation ở nơi tạo**, giữ nguyên mã `OrderService`. Đây là ví dụ cụ thể của DI: consumer không chịu trách nhiệm tự giải quyết cấu hình và khởi tạo dependency.
+These checks swap **implementations at the creation site** while leaving `OrderService` untouched. This is a concrete example of DI: the consumer is not responsible for resolving configuration and instantiating dependencies.
 
-## 5. Khi nào cần tạo dependency mới trong lúc nghiệp vụ chạy?
+## 5. When Do You Need to Create New Dependencies While Business Logic Runs?
 
-Một lý do thường được đưa ra để truyền container xuống service là: “Tôi phải `resolve()` một đối tượng mới cho mỗi lần xử lý; constructor injection không làm được.” Thực ra cần phân biệt **một dependency ổn định để tạo tài nguyên** với **tài nguyên ngắn hạn được tạo theo thao tác**.
+A reason often given for passing a container down to a service is: "I have to `resolve()` a new object for every execution; constructor injection cannot do that." In truth, we need to distinguish **a stable dependency for creating resources** from **short-lived resources created per operation**.
 
-Chẳng hạn, mỗi lần xuất báo cáo cần một phiên ghi tệp, sau khi xuất phải đóng. Có thể định nghĩa một **factory hẹp**:
+For instance, exporting a report requires a file-writing session that must be closed afterward. You can define a **narrow factory**:
 
 ```java
 interface ReportSession extends AutoCloseable {
@@ -395,34 +395,34 @@ final class ReportService {
 }
 ```
 
-Ở đây, `ReportService` không hỏi container “cho tôi một đối tượng bất kỳ có kiểu X”. Nó được tiêm **một khả năng có nghĩa trong nghiệp vụ**: `ReportSessionFactory.open(reportId)`. Factory có thể chọn cách mở tài nguyên khác nhau, nhưng hợp đồng vẫn nói rõ **trả về cái gì**, **dùng trong phạm vi nào** và **ai phải đóng**.
+Here, `ReportService` does not ask a container "give me an arbitrary object of type X." It is injected with **a meaningful business capability**: `ReportSessionFactory.open(reportId)`. The factory may choose different ways to open resources, yet the contract clearly states **what it returns**, **within what scope it is used**, and **who must close it**.
 
-### Factory hẹp khác Service Locator ra sao?
+### How Does a Narrow Factory Differ from a Service Locator?
 
-| Factory có mục đích | Locator hoặc container tổng quát |
+| Purpose-built factory | Locator or general container |
 | --- | --- |
 | `ReportSession open(String reportId)` | `<T> T resolve(Class<T> type)` |
-| Trả về một loại tài nguyên/hành vi được mô tả cụ thể | Có thể lấy bất kỳ service nào trong ứng dụng |
-| Constructor của consumer khai báo rõ `ReportSessionFactory` | Constructor chỉ bộc lộ `Container` dù consumer còn cần nhiều service |
-| Có hợp đồng cụ thể cho việc `open`, `close`, lỗi và vòng đời | Cơ chế khởi tạo/scope thường phụ thuộc vào registry được cấu hình bên ngoài |
-| Có thể fake bằng một implementation nhỏ trong kiểm thử | Thường phải mô phỏng một phần hệ thống đăng ký/phân giải dịch vụ |
+| Returns a specifically described resource/behavior | Can fetch any service in the application |
+| Consumer constructor explicitly declares `ReportSessionFactory` | Constructor only exposes `Container` even when consumer needs many services |
+| Has a concrete contract for `open`, `close`, errors, and lifecycle | Instantiation/scoping behavior typically depends on an externally configured registry |
+| Easily faked with a small implementation in tests | Usually requires simulating part of a service registration/resolution system |
 
-**Không phải cứ có chữ `Factory` là tốt.** Nếu tạo `UniversalFactory.create(Class<T> type)` để tất cả service tự truy cập mọi dependency, ta chỉ đổi tên service locator. Factory phù hợp nên có một mục đích rõ, kiểu trả về rõ và hợp đồng vòng đời rõ.
+**Having `Factory` in the name does not automatically make it good.** Creating `UniversalFactory.create(Class<T> type)` so every service can access any dependency merely renames the service locator. A good factory has a single clear purpose, a clear return type, and a clear lifecycle contract.
 
-Khi container xuất hiện ở một dự án lớn, một **adapter hạ tầng** có thể dùng container hoặc cơ chế scope ở bên trong để hiện thực `ReportSessionFactory`. Phụ thuộc đó được giữ **phía sau interface hẹp** và không rò vào mã nghiệp vụ. Adapter cần được kiểm tra riêng để chắc rằng nó tạo đúng scope và đóng đúng tài nguyên.
+When a container enters a large project, an **infrastructure adapter** may use the container or scoping mechanism internally to implement `ReportSessionFactory`. That dependency stays **behind the narrow interface** and does not leak into business code. The adapter should be tested separately to ensure it creates proper scopes and closes resources cleanly.
 
-## 6. Scope và vòng đời: ranh giới này bảo vệ điều gì?
+## 6. Scope and Lifecycle: What Does This Boundary Protect?
 
-Trong ví dụ đặt hàng, `OrderService` có thể dùng lại qua nhiều lượt đặt hàng nếu các implementation được tiêm cho phép. Tuy vậy, **constructor injection không tự tạo singleton**: nếu `Main` gọi `new OrderService(...)` hai lần, đó là hai instance. Nếu truyền chung một `InventoryPort`, hai service giữ tham chiếu tới cùng instance inventory.
+In the order example, `OrderService` can be reused across many orders if the injected implementations permit it. However, **constructor injection does not automatically create singletons**: if `Main` calls `new OrderService(...)` twice, those are two separate instances. If the same `InventoryPort` is passed to both, both services hold references to the same inventory instance.
 
-Với container, các phạm vi thường gặp gồm singleton, scoped/request và transient/prototype, nhưng tên gọi hoặc quy tắc cụ thể thay đổi theo framework. Quy tắc thiết kế cần giữ là:
+With containers, common scopes include singleton, scoped/request, and transient/prototype, though exact names and rules vary by framework. The design rules to preserve are:
 
-- **Phụ thuộc dùng chung, sống lâu:** thường được tạo tại vùng khởi động hoặc scope tương ứng; phải xem xét trạng thái mutable và thread safety.
-- **Dữ liệu của một request:** thường truyền qua tham số method hoặc tạo DTO riêng; không nhét `currentUser`, `requestId` vào field của service dùng chung.
-- **Đối tượng ngắn hạn có tài nguyên:** cần một cơ chế tạo theo thao tác và một hợp đồng sở hữu/đóng rõ ràng.
-- **Consumer sống lâu hơn dependency:** không nên giữ tham chiếu tới đối tượng đã hết scope; cân nhắc factory hoặc thay đổi ranh giới vòng đời.
+- **Shared, long-lived dependencies:** typically created at startup or corresponding scope; mutable state and thread safety must be examined.
+- **Per-request data:** usually passed via method parameters or dedicated DTOs; do not stuff `currentUser` or `requestId` into fields of a shared service.
+- **Short-lived resource objects:** require a per-operation creation mechanism and an explicit ownership/closing contract.
+- **Consumer outliving a dependency:** must not retain references to expired-scope objects; consider a factory or adjusting lifecycle boundaries.
 
-Sơ đồ thời gian cho trường hợp dùng factory:
+Sequence diagram for the factory case:
 
 ```mermaid
 sequenceDiagram
@@ -431,7 +431,7 @@ sequenceDiagram
     participant F as ReportSessionFactory
     participant R as ReportSession
     B->>S: new ReportService(factory)
-    Note over S,F: Factory được giữ như dependency ổn định
+    Note over S,F: Factory is held as a stable dependency
     B->>S: export(report-01, content)
     S->>F: open(report-01)
     F-->>S: session #1
@@ -444,21 +444,21 @@ sequenceDiagram
     S->>R: close() session #2
 ```
 
-Sơ đồ mô tả **một factory ổn định** và **hai phiên ngắn hạn**. Việc factory thực sự trả instance khác nhau phải là một phần hợp đồng; không thể suy từ tên `open` hoặc việc dùng interface.
+The diagram shows **one stable factory** and **two short-lived sessions**. That the factory actually returns distinct instances must be part of its contract; it cannot be assumed solely from the name `open` or the use of an interface.
 
-Nếu composition root tạo một `ExecutorService`, database pool hoặc client dùng chung, nơi đó cũng cần quy định ai đóng chúng khi ứng dụng dừng. Consumer **không được tự đóng tài nguyên dùng chung chỉ vì nó đang giữ tham chiếu**; quyền sở hữu phải được nói rõ. Ngược lại, khi factory trả một session mà consumer được giao sở hữu như trong ví dụ, `try-with-resources` là cách diễn đạt thời điểm đóng đơn giản.
+If the composition root creates a shared `ExecutorService`, database pool, or client, it must also specify who closes them on shutdown. A consumer **must not close a shared resource just because it holds a reference to it**; ownership must be explicit. Conversely, when a factory returns a session whose ownership is handed to the consumer as in the example, `try-with-resources` is a clean way to express when it closes.
 
-## 7. Composition root có thể dùng container không?
+## 7. Can the Composition Root Use a Container?
 
-**Có.** Quy tắc của bài không cấm DI container; nó chỉ giới hạn nơi tầng nghiệp vụ nhìn thấy container. Hai kiểu lắp ghép bên dưới có cùng mục tiêu:
+**Yes.** The rule in this lesson does not ban DI containers; it restricts where business code sees the container. Both wiring styles below share the same goal:
 
 ```java
-// Java thuần: Main trực tiếp new rồi nối các dependency.
+// Plain Java: Main directly calls new and connects dependencies.
 OrderService service = new OrderService(inventory, payment, receipt);
 ```
 
 ```java
-// Pseudocode tại bootstrap khi dùng DI container sau này:
+// Bootstrap pseudocode when using a DI container later:
 // container.register(InventoryPort.class, ...);
 // container.register(PaymentPort.class, ...);
 // container.register(ReceiptPort.class, ...);
@@ -466,42 +466,42 @@ OrderService service = new OrderService(inventory, payment, receipt);
 // service.place(order);
 ```
 
-Khối thứ hai là **pseudocode**, vì mỗi DI container có API đăng ký và tạo đối tượng khác nhau. Điểm không thay đổi là **constructor của `OrderService` vẫn nhận ba cổng nghiệp vụ**. Lúc sử dụng container, việc `resolve(OrderService.class)` nằm tại **ranh giới khởi động**, không nằm trong `OrderService.place(...)`.
+The second block is **pseudocode**, because each DI container has its own registration and resolution APIs. What stays unchanged is that **`OrderService`'s constructor still accepts three business ports**. When using a container, calling `resolve(OrderService.class)` happens at the **startup boundary**, not inside `OrderService.place(...)`.
 
-Trong ứng dụng nhiều entry point, có thể có cấu hình khởi động cho web request, background job, CLI và kiểm thử; không nhất thiết chỉ có đúng một file `Main.java` cho mọi trường hợp. Mỗi điểm lắp ghép chịu trách nhiệm xây dựng đồ thị phù hợp với luồng đó. Controller, listener, scheduled job và các adapter ở biên có thể nhận dependency do framework tạo, sau đó gọi **service được tiêm sẵn**. Phần xử lý quy tắc nghiệp vụ vẫn không cần biết container.
+In applications with multiple entry points, there may be startup configurations for web requests, background jobs, CLI, and tests; there does not have to be strictly one `Main.java` file for everything. Each assembly point builds the graph appropriate for its execution flow. Controllers, listeners, scheduled jobs, and boundary adapters can receive framework-created dependencies and invoke **pre-injected services**. Business-rule logic remains unaware of the container.
 
-### Có ngoại lệ nào hợp lý?
+### Are There Valid Exceptions?
 
-Đôi khi hạ tầng phải dùng container để mở **scope mới** cho request hoặc job, hoặc một adapter framework cần tra cứu dịch vụ để điều phối. Đó là công việc ở **tầng hạ tầng/biên tích hợp**, không phải lý do để cho `OrderService` cầm một `ServiceProvider` và gọi `resolve(...)` theo nhánh nghiệp vụ. Nếu nghiệp vụ thực sự cần chọn một công cụ vào thời điểm chạy, hãy xem xét interface chiến lược, factory hẹp hoặc ánh xạ implementation trong một adapter chuyên trách.
+Occasionally infrastructure must use the container to open a **new scope** for a request or job, or a framework adapter needs to resolve services for dispatching. That work belongs at the **infrastructure/integration boundary**, not as an excuse for `OrderService` to hold a `ServiceProvider` and call `resolve(...)` inside business branches. If business logic genuinely needs to pick a tool at runtime, consider a strategy interface, a narrow factory, or an implementation mapping inside a dedicated adapter.
 
-Ngược lại, không cần tạo interface cho **mọi** class chỉ để tránh `new`: một entity hoặc value object đơn giản được tạo trong phương thức nghiệp vụ không phải vấn đề giống như việc tự khởi tạo repository, payment client hoặc transaction/session manager. Ranh giới cần quản lý là **collaborator cung cấp hành vi và tài nguyên có vòng đời đáng kể**.
+Conversely, you do not need interfaces for **every** class just to avoid `new`: a simple entity or value object created inside a business method is not the same issue as instantiating repositories, payment clients, or transaction/session managers. The boundary to manage is **collaborators providing behavior and resources with meaningful lifecycles**.
 
-## 8. Quy trình sửa một lớp đang phụ thuộc container
+## 8. Refactoring Steps for a Class Currently Depending on a Container
 
-Giả sử gặp constructor `CheckoutService(Container container)`. Có thể cải tiến theo các bước sau:
+Suppose you encounter a constructor `CheckoutService(Container container)`. You can improve it with these steps:
 
-1. **Tìm mọi lời gọi tra cứu:** liệt kê `container.resolve(...)`, `serviceProvider.getService(...)`, static registry và các phương thức tương đương trong lớp.
-2. **Xác định nhu cầu thật:** với mỗi kết quả tra cứu, ghi rõ hành vi nào được dùng (`reserve`, `charge`, `send`...), có bắt buộc không, và scope mong muốn là gì.
-3. **Đưa dependency ổn định vào constructor:** khai báo các interface hẹp và giữ bằng `private final` khi thích hợp; fail fast nếu thiếu phụ thuộc bắt buộc.
-4. **Giải quyết dependency ngắn hạn:** nếu mỗi lần chạy cần đối tượng mới, tiêm một factory có API cụ thể; làm rõ contract `open/close` và trách nhiệm vòng đời.
-5. **Dời việc chọn implementation:** chuyển các lệnh tạo và nối sang composition root hoặc adapter hạ tầng. Xóa logic tra cứu và field container khỏi lớp nghiệp vụ.
-6. **Kiểm thử bằng Java thuần:** tạo service trực tiếp từ fake, xác nhận đường thành công, đường lỗi và rằng không có tác động ngoài ý muốn.
-7. **Xem lại scope:** kiểm tra object nào được dùng chung, trường hợp phụ thuộc ngắn hạn bị giữ trong service sống lâu, và quyền đóng resource.
+1. **Find all lookup calls:** list `container.resolve(...)`, `serviceProvider.getService(...)`, static registries, and equivalent calls in the class.
+2. **Identify real needs:** for each lookup result, note which behaviors are used (`reserve`, `charge`, `send`...), whether it is required, and its intended scope.
+3. **Move stable dependencies to the constructor:** declare narrow interfaces and hold them in `private final` fields where appropriate; fail fast if required dependencies are missing.
+4. **Handle short-lived dependencies:** if each run needs a fresh object, inject a factory with a specific API; clarify `open/close` contracts and lifecycle ownership.
+5. **Relocate implementation choice:** move instantiation and wiring statements to the composition root or infrastructure adapters. Remove lookup logic and container fields from the business class.
+6. **Test in plain Java:** construct the service directly with fakes, verify happy paths, error paths, and absence of unintended side effects.
+7. **Review scopes:** check which objects are shared, whether short-lived dependencies are trapped in long-lived services, and who closes resources.
 
-### Dấu hiệu nên dừng lại và xem xét thiết kế
+### Warning Signs to Pause and Review Design
 
-| Dấu hiệu | Câu hỏi cần đặt |
+| Sign | Question to ask |
 | --- | --- |
-| Constructor chỉ có `ApplicationContext context` | Những dependency nghiệp vụ thực sự nào đang bị giấu? |
-| Phương thức nghiệp vụ gọi `resolve(...)` nhiều lần | Vì sao các collaborator không được đưa vào từ bên ngoài? |
-| Service tự mở một scope của container mỗi khi xử lý | Có thể dùng factory hoặc adapter ở biên để quản lý scope không? |
-| Phải khởi động cả container chỉ để kiểm thử một `if` | Có thể tạo consumer bằng fake trực tiếp qua constructor không? |
-| Một class cần quá nhiều tham số constructor | Có đang gánh quá nhiều trách nhiệm? Tránh gói chúng vào container hoặc một `Dependencies` vô hạn chỉ để che số lượng. |
-| Một dependency sống theo request bị giữ trong singleton | Scope có đang bị kéo dài sai, làm lẫn dữ liệu hoặc dùng đối tượng đã hết hạn không? |
+| Constructor only takes `ApplicationContext context` | Which real business dependencies are being hidden? |
+| Business method calls `resolve(...)` multiple times | Why aren't collaborators supplied from outside? |
+| Service opens a container scope on every execution | Could a factory or boundary adapter manage scoping instead? |
+| Have to boot the whole container just to test one `if` | Can the consumer be constructed directly with fakes via its constructor? |
+| Class needs too many constructor parameters | Is it taking on too many responsibilities? Avoid wrapping them in a container or an unbounded `Dependencies` bag just to hide the count. |
+| Request-scoped dependency held inside a singleton | Is a scope being stretched improperly, mixing data or using expired objects? |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercise
 
-Cho lớp sau:
+Given the following class:
 
 ```java
 class ShippingService {
@@ -520,22 +520,22 @@ class ShippingService {
 }
 ```
 
-Giả sử `LabelPrinter` và `TrackingGateway` là hai interface đã có. Hãy trả lời:
+Assume `LabelPrinter` and `TrackingGateway` are existing interfaces. Answer:
 
-1. Hai dependency nghiệp vụ thật là gì? Vì sao `Container` không phải là một mô tả đủ tốt của hợp đồng `ShippingService`?
-2. Nếu hai implementation ổn định trong suốt đời service, constructor mới nên có dạng nào?
-3. Nếu `LabelPrinter` phải mở một phiên kết nối riêng cho mỗi lần in, còn `TrackingGateway` có thể chia sẻ, nên thay thiết kế như thế nào?
-4. Muốn kiểm thử nhánh `ship(...)` không gọi thiết bị in thật, cần khởi động container không?
+1. What are the two real business dependencies? Why is `Container` not an adequate description of `ShippingService`'s contract?
+2. If both implementations are stable across the service's lifetime, what should the new constructor look like?
+3. If `LabelPrinter` must open a separate connection session for every print job while `TrackingGateway` can be shared, how should the design change?
+4. To test the `ship(...)` branch without calling a real printer device, is it necessary to start the container?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Hai collaborator là `LabelPrinter` và `TrackingGateway`. `Container` chỉ phơi bày cơ chế tìm đối tượng, không diễn đạt rõ hai năng lực mà service cần.
-2. Có thể dùng `ShippingService(LabelPrinter printer, TrackingGateway tracking)` và tạo chúng ở composition root.
-3. Có thể tiêm một `LabelPrintSessionFactory` để lấy session dùng và đóng trong từng lần gọi, trong khi `TrackingGateway` được tiêm trực tiếp. Hợp đồng factory phải nói rõ ai đóng session; không đưa container trở lại service.
-4. Không. Chỉ cần fake các interface cần dùng, tạo `ShippingService` trực tiếp rồi kiểm tra số lần gọi và dữ liệu nhận được.
+1. The two collaborators are `LabelPrinter` and `TrackingGateway`. `Container` only exposes an object-lookup mechanism and fails to express the two capabilities the service needs.
+2. You can use `ShippingService(LabelPrinter printer, TrackingGateway tracking)` and create them in the composition root.
+3. You can inject a `LabelPrintSessionFactory` to acquire and close a session per call, while `TrackingGateway` is injected directly. The factory contract must specify who closes the session; do not bring the container back into the service.
+4. No. Simply fake the needed interfaces, construct `ShippingService` directly, and check call counts and received data.
 
-## 10. Ghi nhớ khi chuyển sang DI container
+## 10. Takeaways When Moving to a DI Container
 
-Một DI container giúp tự động **đăng ký, tạo, lắp ghép và quản lý scope** của các đối tượng. Nhưng container không thay thế trách nhiệm thiết kế của lập trình viên: consumer vẫn cần khai báo phụ thuộc rõ ràng, các hợp đồng phải đủ hẹp, và việc dùng chung hay đóng tài nguyên phải có quy tắc nhất quán.
+A DI container automates **registering, creating, wiring, and managing scopes** for objects. Yet a container does not replace the programmer's design responsibilities: consumers must still declare dependencies explicitly, contracts must remain narrow, and sharing or closing resources must follow consistent rules.
 
-Khi nhìn vào bất kỳ lớp nghiệp vụ nào, hãy tự hỏi: **"Có thể tạo lớp này trong một bài kiểm thử chỉ bằng cách truyền các fake có ý nghĩa nghiệp vụ, mà không cần biết ứng dụng được khởi động bằng framework nào không?"** Nếu có, ranh giới giữa **nơi tạo và lắp ghép** với **nơi sử dụng** nhiều khả năng đã được giữ đúng. Đó là nền tảng để áp dụng DI và IoC bền vững khi hệ thống mở rộng.
+Whenever you look at any business class, ask yourself: **"Can I construct this class in a test simply by passing meaningful business fakes, without knowing which framework boots the application?"** If yes, the boundary between **creation/assembly** and **usage** has likely been preserved properly. That is the foundation for applying DI and IoC sustainably as the system grows.

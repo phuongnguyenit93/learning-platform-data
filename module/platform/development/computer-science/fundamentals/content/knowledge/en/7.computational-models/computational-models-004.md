@@ -1,116 +1,116 @@
-# Bộ nhớ có ngăn xếp và khả năng xử lý cấu trúc lồng nhau
+# Stack Memory and the Ability to Process Nested Structures
 
-Tại sao một chương trình có thể kiểm tra chuỗi **( [ { } ] )** là hợp lệ, nhưng phải từ chối **( [ ) ]**? Vì sao bộ phân tích cú pháp hiểu được một biểu thức có nhiều lớp dấu ngoặc, hay một tệp dữ liệu chứa danh sách bên trong danh sách? Những bài toán này đòi hỏi hệ thống ghi nhớ **những cấu trúc đã mở nhưng chưa đóng**, rồi kiểm tra chúng theo **thứ tự ngược với lúc mở**.
+Why can a program verify that **( [ { } ] )** is valid, yet must reject **( [ ) ]**? Why does a parser understand an expression with multiple layers of parentheses, or a data file containing lists inside lists? These problems require the system to remember **structures that have been opened but not yet closed**, and then check them in the **reverse order of how they were opened**.
 
-Một mô hình rất phù hợp cho nhiệm vụ đó là **ngăn xếp (stack)**. Trong lý thuyết tính toán, khi kết hợp máy trạng thái hữu hạn với một ngăn xếp, ta có **ô-tô-mát đẩy xuống (pushdown automaton, PDA)**. Nó có thể nhận diện những cấu trúc lồng nhau mà một ô-tô-mát hữu hạn thông thường không nhận diện được ở độ sâu không bị chặn.
+A model very well suited for this task is a **stack**. In computation theory, combining a finite-state machine with a stack gives a **pushdown automaton (PDA)**. It can recognize nested structures that an ordinary finite automaton cannot recognize at unbounded depth.
 
-Bài học thuộc chương **Mô hình tính toán** trong **COMPUTER_SCIENCE_FUNDAMENTALS**, giúp xây dựng nền tảng khoa học máy tính qua biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp. Ta sẽ nối mô hình toán học với mã xử lý chuỗi, bộ phân tích cú pháp, bộ nhớ khi gọi hàm, hệ điều hành, mạng và dữ liệu có cấu trúc.
+This lesson belongs to the **Models of Computation** chapter in **COMPUTER_SCIENCE_FUNDAMENTALS**, helping build computer science foundations across information representation, logic, algorithms, data structures, and complexity. We will connect the mathematical model to string-processing code, parsers, memory during function calls, operating systems, networks, and structured data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader can:
 
-1. Mô tả cơ chế **vào sau, ra trước (LIFO)** của ngăn xếp và các thao tác push, pop, peek.
-2. Giải thích vì sao cấu trúc lồng nhau cần nhớ **thứ tự mở** chứ không chỉ đếm số phần tử.
-3. Phân biệt khả năng nhận diện của **máy trạng thái hữu hạn** và **máy có ngăn xếp**, cùng ý nghĩa của giới hạn bộ nhớ trong mô hình lý thuyết.
-4. Theo dõi từng bước một PDA nhận diện chuỗi ngoặc cân bằng và liên hệ với văn phạm phi ngữ cảnh.
-5. Viết thuật toán kiểm tra các loại ngoặc đúng cặp; đánh giá thời gian và bộ nhớ theo độ dài và độ sâu đầu vào.
-6. Giải thích cách **call stack** giữ trạng thái lời gọi hàm, cách đệ quy xử lý cấu trúc lồng nhau và giới hạn của đệ quy trong hệ thống thật.
-7. Nhận diện trường hợp chỉ kiểm tra dấu ngoặc là chưa đủ để xác minh một chương trình, tài liệu JSON, XML hoặc dữ liệu gửi qua mạng.
+1. Describe the **last-in, first-out (LIFO)** mechanism of a stack and the push, pop, and peek operations.
+2. Explain why nested structures require remembering the **opening order** rather than merely counting elements.
+3. Distinguish the recognition power of **finite-state machines** and **stack-based machines**, along with the meaning of memory limits in theoretical models.
+4. Trace step by step how a PDA recognizes balanced bracket strings and relate it to context-free grammars.
+5. Write an algorithm to validate multiple types of matching brackets; evaluate time and space with respect to input length and depth.
+6. Explain how the **call stack** preserves function-call state, how recursion handles nested structures, and the limits of recursion in real systems.
+7. Recognize situations where checking brackets alone is insufficient to validate a program, JSON document, XML document, or data sent over a network.
 
-## 2. Vấn đề cốt lõi: nhớ điều gì khi cấu trúc lồng nhau?
+## 2. Core Problem: What to Remember When Structures Are Nested?
 
-Xét hai chuỗi:
+Consider two strings:
 
 ~~~text
-Hợp lệ:       ( [ { } ] )
-Không hợp lệ: ( [ ) ]
+Valid:   ( [ { } ] )
+Invalid: ( [ ) ]
 ~~~
 
-Cả hai đều có hai dấu mở và hai dấu đóng tương ứng về **số lượng** trong từng loại. Tuy nhiên, chuỗi thứ hai sai vì dấu ngoặc tròn đóng ngay khi dấu ngoặc vuông còn đang mở. Quy tắc đúng là:
+Both have two opening and two closing brackets matching in **count** for each type. However, the second string is wrong because the round parenthesis closes while the square bracket is still open. The exact rule is:
 
-> Dấu đóng phải khớp với **dấu mở gần nhất chưa được đóng**.
+> A closing bracket must match the **most recently opened unclosed bracket**.
 
-Đây là quy tắc mang tính **lồng nhau (nesting)**. Ta không chỉ cần biết tổng số dấu ngoặc, mà còn phải nhớ **loại và thứ tự** của những dấu đang mở.
+This is a rule of **nesting**. We not only need to know the total number of brackets, we must also remember the **type and order** of those currently open.
 
-Một ví dụ khác là biểu thức:
+Another example is the expression:
 
 ~~~text
 2 * (3 + (4 * 5))
 ~~~
 
-Khi đọc đến dấu đóng đầu tiên, ta cần biết nó thuộc dấu mở gần nhất ngay trước biểu thức **4 * 5**. Dấu đóng kế tiếp thuộc dấu mở bao quanh **3 + (...)**.
+When reading the first closing parenthesis, we need to know it belongs to the most recent opening parenthesis right before **4 * 5**. The next closing parenthesis belongs to the opening parenthesis wrapping **3 + (...)**.
 
-Các cấu trúc tương tự xuất hiện trong:
+Similar structures appear in:
 
-- Khối lệnh, biểu thức, lời gọi hàm và cây cú pháp của ngôn ngữ lập trình.
-- Danh sách lồng nhau trong JSON, dữ liệu cấu trúc dạng cây.
-- Phần tử lồng nhau trong XML, HTML và các định dạng đánh dấu (với quy tắc cú pháp riêng).
-- Lời gọi hàm lồng nhau và đệ quy khi chương trình đang chạy.
-- Duyệt cây theo chiều sâu, phân tích cú pháp và thực hiện thao tác quay lui.
+- Statement blocks, expressions, function calls, and syntax trees of programming languages.
+- Nested lists in JSON and tree-shaped structured data.
+- Nested elements in XML, HTML, and markup formats (with their own syntactic rules).
+- Nested function calls and recursion while a program runs.
+- Depth-first tree traversal, parsing, and backtracking operations.
 
-## 3. Ngăn xếp là gì?
+## 3. What Is a Stack?
 
-### 3.1. Nguyên tắc LIFO
+### 3.1. The LIFO Principle
 
-Ngăn xếp là một cấu trúc dữ liệu cho phép thêm và lấy phần tử ở **một đầu**, gọi là **đỉnh (top)**. Phần tử được thêm cuối cùng sẽ là phần tử được lấy ra đầu tiên: **Last In, First Out — LIFO**.
+A stack is a data structure that allows inserting and removing elements at **one end**, called the **top**. The element inserted last is the first element removed: **Last In, First Out — LIFO**.
 
-Ba thao tác cơ bản:
+Basic operations:
 
-| Thao tác | Ý nghĩa | Ví dụ |
+| Operation | Meaning | Example |
 | --- | --- | --- |
-| **push(x)** | Đưa x lên đỉnh | Đã có A, B; push(C) → A, B, C |
-| **pop()** | Lấy và bỏ phần tử đỉnh | A, B, C → trả C, còn A, B |
-| **peek()/top()** | Xem phần tử đỉnh mà không lấy ra | A, B → trả B, vẫn còn A, B |
-| **is_empty()** | Kiểm tra ngăn xếp rỗng | Không có phần tử → True |
+| **push(x)** | Place x on top | Already A, B; push(C) → A, B, C |
+| **pop()** | Remove and return the top element | A, B, C → returns C, leaves A, B |
+| **peek()/top()** | Inspect the top element without removing it | A, B → returns B, still A, B |
+| **is_empty()** | Check if the stack is empty | No elements → True |
 
-Quy ước trong minh họa: **đỉnh ở phía bên phải**.
+Convention in illustrations: **the top is on the right**.
 
 ~~~text
-Ban đầu:      []
+Initially:    []
 push("("):    ["("]
 push("["):    ["(", "["]
 push("{"):    ["(", "[", "{"]
-pop():        ["(", "["]       lấy ra "{"
-peek():       "["              không thay đổi stack
-pop():        ["("]            lấy ra "["
-pop():        []               lấy ra "("
+pop():        ["(", "["]       popped "{"
+peek():       "["              stack unchanged
+pop():        ["("]            popped "["
+pop():        []               popped "("
 ~~~
 
-Có thể xây dựng stack bằng mảng động, danh sách liên kết hoặc vùng nhớ được thiết kế riêng. Với **mảng động** như danh sách của Python, thao tác thêm/xóa ở cuối thường có chi phí **O(1) khấu hao** cho push và **O(1)** cho pop; một lần tăng dung lượng mảng có thể tốn hơn O(1). Không nên nói mọi thao tác trên mọi kiểu hiện thực luôn có cùng chi phí tuyệt đối.
+A stack can be built with a dynamic array, a linked list, or a dedicated memory region. With a **dynamic array** such as Python's list, appending/removing at the end typically has **O(1) amortized** cost for push and **O(1)** for pop; occasional array resizing can cost more than O(1). One should not claim every operation across every implementation always has the exact same worst-case cost.
 
-### 3.2. Stack khác queue thế nào?
+### 3.2. How Does a Stack Differ from a Queue?
 
-| Cấu trúc | Cách lấy phần tử | Trường hợp phù hợp |
+| Structure | Element retrieval order | Suitable use cases |
 | --- | --- | --- |
-| **Stack (ngăn xếp)** | Vào sau, ra trước (LIFO) | Dấu ngoặc lồng nhau, quay lui, lời gọi hàm |
-| **Queue (hàng đợi)** | Vào trước, ra trước (FIFO) | Xử lý tác vụ theo thứ tự đến, duyệt theo chiều rộng |
-| **Counter (bộ đếm)** | Chỉ lưu một số lượng | Đếm bao nhiêu dấu mở chưa đóng nếu chỉ có một loại ngoặc |
-| **Set/Hash map** | Lưu thành viên hoặc ánh xạ khóa–giá trị | Kiểm tra đã thăm, tra cứu, đếm theo từng loại |
+| **Stack** | Last in, first out (LIFO) | Nested brackets, backtracking, function calls |
+| **Queue** | First in, first out (FIFO) | Processing tasks in arrival order, breadth-first traversal |
+| **Counter** | Stores only a single count | Counting unclosed openers when there is only one bracket type |
+| **Set / Hash map** | Stores membership or key–value mappings | Visited checks, lookups, per-type counting |
 
-Bộ đếm có thể đủ để kiểm tra đúng **một loại dấu ngoặc** nếu luôn đảm bảo không âm và kết thúc ở 0. Nhưng với nhiều loại dấu ngoặc, các bộ đếm riêng vẫn không lưu được **thứ tự lồng nhau**.
+A counter can suffice for checking **one bracket type** if we always ensure it stays non-negative and ends at 0. With multiple bracket types, however, separate counters still fail to preserve **nesting order**.
 
-Ví dụ **([)]** có đúng một dấu mở và một dấu đóng của mỗi loại, nhưng vẫn sai. Một stack nhớ được rằng dấu mở **[** nằm trên **(**, nên khi gặp **)**, nó phát hiện không khớp.
+For example, **([)]** has one opening and one closing bracket of each type, yet is still invalid. A stack remembers that the opener **[** sits above **(**, so when encountering **)**, it detects the mismatch.
 
-### 3.3. Bất biến của stack trong bài toán dấu ngoặc
+### 3.3. Stack Invariant in the Bracket Problem
 
-Một **bất biến** là tính chất phải luôn đúng tại những thời điểm được xác định trong khi thuật toán chạy.
+An **invariant** is a property that must always hold true at designated points while an algorithm executes.
 
-Sau khi xử lý một tiền tố hợp lệ của chuỗi:
+After processing a valid prefix of the string:
 
-> Stack lưu chính xác các dấu mở **chưa được đóng**, theo thứ tự chúng đã xuất hiện, từ đáy đến đỉnh.
+> The stack stores precisely the **unclosed** opening brackets, in the order they appeared, from bottom to top.
 
-Nếu gặp một dấu mở, đưa nó lên đỉnh. Nếu gặp dấu đóng, chỉ được pop khi đỉnh là **dấu mở cùng loại**. Một dấu đóng không có dấu mở tương ứng hoặc không khớp đỉnh là bằng chứng tiền tố đã sai, không thể sửa bằng những ký tự xuất hiện phía sau.
+When encountering an opening bracket, push it onto the top. When encountering a closing bracket, pop only when the top is **an opening bracket of the same type**. A closing bracket with no matching opener or mismatching the top is proof that the prefix is already invalid, and cannot be fixed by characters appearing later.
 
-## 4. Từ máy trạng thái hữu hạn tới máy có ngăn xếp
+## 4. From Finite-State Machines to Stack-Based Machines
 
-### 4.1. Máy trạng thái hữu hạn nhớ được gì?
+### 4.1. What Can a Finite-State Machine Remember?
 
-Một **ô-tô-mát hữu hạn (finite automaton, FA)** có một số lượng hữu hạn trạng thái. Khi đọc từng ký hiệu của đầu vào, nó chuyển sang trạng thái tiếp theo theo quy tắc đã định.
+A **finite automaton (FA)** has a finite number of states. Reading each input symbol, it transitions to the next state according to a defined rule.
 
-Ví dụ máy đơn giản có thể nhận ra chuỗi kết thúc bằng **01**: nó chỉ cần ghi nhớ một lượng thông tin hữu hạn về một vài ký hiệu cuối.
+For example, a simple machine can recognize strings ending in **01**: it only needs to remember a finite amount of information about the last few symbols.
 
-Tuy nhiên, nếu muốn kiểm tra dấu ngoặc tròn cân bằng với **độ sâu không có giới hạn cố định**, máy phải phân biệt một lượng độ sâu chưa giới hạn:
+However, to check balanced round parentheses with **unbounded depth**, the machine must distinguish arbitrarily many depths:
 
 ~~~text
 ()
@@ -120,171 +120,171 @@ Tuy nhiên, nếu muốn kiểm tra dấu ngoặc tròn cân bằng với **đ�
 ...
 ~~~
 
-Một máy có **hữu hạn trạng thái và không có bộ nhớ bổ sung** không thể ghi nhớ chính xác mọi độ sâu tùy ý.
+A machine with **finitely many states and no extra memory** cannot accurately remember every arbitrary depth.
 
-### 4.2. Ngôn ngữ cân bằng ngoặc không chính quy
+### 4.2. The Balanced Parentheses Language Is Non-Regular
 
-Gọi \(D_1\) là tập tất cả các chuỗi chỉ gồm ký tự **(** và **)** có ngoặc cân bằng hợp lệ, bao gồm cả chuỗi rỗng.
+Let \(D_1\) be the set of all strings consisting solely of **(** and **)** with valid balanced parentheses, including the empty string.
 
-Ví dụ:
+Examples:
 
 ~~~text
-Thuộc D1:    ""    ()    (())    ()()    (()())
-Không thuộc: (     )(    ())     (() 
+In D1:       ""    ()    (())    ()()    (()())
+Not in D1:   (     )(    ())     (() 
 ~~~
 
-Đây là một ngôn ngữ **không chính quy (non-regular)**. Vì thế, không có ô-tô-mát hữu hạn thông thường nào nhận diện đúng **toàn bộ** ngôn ngữ này với độ sâu không giới hạn.
+This is a **non-regular** language. Therefore, no ordinary finite automaton recognizes the **entire** language at unbounded depth.
 
-Trực giác: máy hữu hạn không thể phân biệt mãi mãi giữa 1, 2, 3, ... dấu mở đang chờ đóng. Nếu gộp hai độ sâu khác nhau vào một trạng thái, về sau một chuỗi dấu đóng có thể hợp lệ cho độ sâu này nhưng không hợp lệ cho độ sâu kia.
+Intuition: a finite machine cannot distinguish forever among 1, 2, 3, ... pending open brackets. If two different depths are merged into one state, a subsequent sequence of closing brackets could be valid for one depth yet invalid for the other.
 
-Một cách chứng minh hình thức sử dụng bổ đề bơm:
+A formal proof uses the pumping lemma:
 
-1. Giả sử \(D_1\) là ngôn ngữ chính quy.
-2. Giao \(D_1\) với ngôn ngữ chính quy **mọi dấu mở đứng trước mọi dấu đóng** vẫn phải chính quy.
-3. Kết quả của giao là tập **L** gồm các chuỗi có đúng n dấu **(** liên tiếp rồi đúng n dấu **)** liên tiếp, với \(n\ge0\).
-4. Với độ dài bơm p, chọn chuỗi gồm p dấu mở rồi p dấu đóng. Đoạn được phép bơm ở đầu chuỗi chỉ gồm dấu mở. Bơm thêm đoạn ấy sẽ tạo nhiều dấu mở hơn dấu đóng, nên không còn thuộc L.
-5. Điều này mâu thuẫn với bổ đề bơm cho ngôn ngữ chính quy. Suy ra L, và vì vậy \(D_1\), không chính quy.
+1. Suppose \(D_1\) is regular.
+2. Intersecting \(D_1\) with the regular language **all opening brackets precede all closing brackets** must still be regular.
+3. The intersection is the set **L** of strings with exactly n consecutive **(** followed by exactly n consecutive **)**, for \(n\ge0\).
+4. For pumping length p, choose the string of p openers followed by p closers. The pumpable segment near the start consists solely of openers. Pumping that segment produces more openers than closers, leaving L.
+5. This contradicts the pumping lemma for regular languages. Hence L, and therefore \(D_1\), is not regular.
 
-Đây là lập luận về **độ sâu không giới hạn trong mô hình lý thuyết**. Trong sản phẩm thực tế nếu độ sâu được giới hạn, chẳng hạn tối đa 10, ta **có thể** xây dựng máy hữu hạn có đủ trạng thái để theo dõi những trường hợp trong giới hạn đó.
+This is an argument about **unbounded depth in the theoretical model**. In a real product where depth is capped, say at most 10, we **can** build a finite automaton with enough states to track cases within that cap.
 
-### 4.3. Thêm stack tạo ra năng lực gì?
+### 4.3. What Power Does Adding a Stack Create?
 
-Một **pushdown automaton (PDA)** bổ sung vào máy hữu hạn một stack để lưu chuỗi ký hiệu có độ dài thay đổi. Khi đọc ký tự đầu vào, máy có thể quyết định:
+A **pushdown automaton (PDA)** adds a stack to a finite machine to store a variable-length string of symbols. When reading an input character, the machine can decide to:
 
-- Thay đổi trạng thái hiện tại.
-- Đọc/kiểm tra phần tử đỉnh stack.
-- Đẩy một hoặc nhiều ký hiệu, hoặc lấy phần tử ra khỏi stack.
-- Trong một số mô hình, thực hiện chuyển tiếp không tiêu thụ đầu vào, gọi là bước \(\varepsilon\).
+- Change the current state.
+- Read/inspect the top stack symbol.
+- Push one or more symbols, or pop the top symbol from the stack.
+- In some models, make a transition without consuming input, called an \(\varepsilon\)-step.
 
-Nhờ stack, máy có thể ghi nhớ độ sâu và loại những cấu trúc đang mở, rồi khớp chúng theo thứ tự ngược lúc đóng.
+With a stack, the machine can remember the depth and type of open structures, then match them in reverse order upon closing.
 
-## 5. Mô hình hình thức của pushdown automaton
+## 5. Formal Model of a Pushdown Automaton
 
-Một PDA không đơn thuần là “một chương trình dùng danh sách”. Nó là **mô hình toán học** với thành phần và quy tắc chuyển trạng thái rõ ràng.
+A PDA is not simply "a program using a list." It is a **mathematical model** with well-defined components and transition rules.
 
-Một cách định nghĩa phổ biến là bộ:
+A common definition is the tuple:
 
 \[
 M=(Q,\Sigma,\Gamma,\delta,q_0,Z_0,F).
 \]
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| \(Q\) | Tập hữu hạn các trạng thái điều khiển |
-| \(\Sigma\) | Bảng chữ cái đầu vào |
-| \(\Gamma\) | Bảng chữ cái của stack |
-| \(\delta\) | Quan hệ/hàm chuyển trạng thái |
-| \(q_0\) | Trạng thái bắt đầu |
-| \(Z_0\) | Ký hiệu đáy stack ban đầu |
-| \(F\) | Tập trạng thái chấp nhận |
+| \(Q\) | Finite set of control states |
+| \(\Sigma\) | Input alphabet |
+| \(\Gamma\) | Stack alphabet |
+| \(\delta\) | Transition relation / function |
+| \(q_0\) | Start state |
+| \(Z_0\) | Initial bottom-of-stack symbol |
+| \(F\) | Set of accepting states |
 
-Trong một định nghĩa PDA **không tất định**, chuyển trạng thái có dạng:
+In a **nondeterministic** PDA definition, transitions have the form:
 
 \[
 \delta: Q\times(\Sigma\cup\{\varepsilon\})\times\Gamma
 \longrightarrow\mathcal{P}(Q\times\Gamma^*).
 \]
 
-\(\mathcal{P}\) là tập lũy thừa: từ một tình huống, có thể có **nhiều lựa chọn chuyển tiếp**. Mỗi bước có thể thay ký hiệu đỉnh bằng một chuỗi ký hiệu của stack. Các tài liệu có thể dùng quy ước đỉnh và cách chấp nhận khác nhau; khi mô phỏng cần thống nhất quy ước.
+\(\mathcal{P}\) is the power set: from one situation, there can be **multiple transition choices**. Each step can replace the top symbol with a string of stack symbols. Texts may use different top conventions and acceptance criteria; when simulating, conventions must be consistent.
 
-**Cấu hình tức thời** của máy có thể mô tả bằng bộ:
+An **instantaneous description (configuration)** of the machine can be written as a triple:
 
 \[
-(\text{trạng thái hiện tại},\text{phần đầu vào chưa đọc},\text{nội dung stack}).
+(\text{current state},\text{unread input},\text{stack contents}).
 \]
 
-Một cách chấp nhận thông dụng: **đọc hết đầu vào rồi ở trạng thái chấp nhận**. Cách khác chấp nhận bằng **stack rỗng** (với các quy ước tương ứng). Trong thiết kế cụ thể, phải nêu rõ cách chấp nhận vì việc mới khớp được một tiền tố chưa đủ để xác nhận toàn bộ chuỗi hợp lệ.
+One common acceptance rule: **read all input and end in an accepting state**. Another accepts by **empty stack** (under corresponding conventions). In a concrete design, the acceptance condition must be stated explicitly because merely matching a prefix is not enough to confirm the whole string is valid.
 
-### 5.1. Tất định và không tất định
+### 5.1. Deterministic vs. Nondeterministic
 
-- **DPDA (deterministic pushdown automaton):** Với cùng tình huống theo mô hình đã định, không có các lựa chọn chuyển tiếp cạnh tranh.
-- **NPDA (nondeterministic pushdown automaton):** Có thể có nhiều đường chuyển tiếp; một chuỗi được chấp nhận khi tồn tại đường xử lý chấp nhận theo quy tắc của mô hình.
+- **DPDA (deterministic pushdown automaton):** Given the same situation under the defined model, there are no competing transition choices.
+- **NPDA (nondeterministic pushdown automaton):** Multiple transition paths may exist; a string is accepted when an accepting processing path exists according to model rules.
 
-Các PDA không tất định nhận diện chính xác **các ngôn ngữ phi ngữ cảnh (context-free languages)**. PDA tất định nhận diện một lớp **hẹp hơn** gọi là ngôn ngữ phi ngữ cảnh tất định. Máy kiểm tra ngoặc cân bằng thông thường có thể được xây dựng **tất định**, vì ở mỗi ký tự ta biết phải push, pop hoặc từ chối.
+Nondeterministic PDAs recognize exactly the **context-free languages**. Deterministic PDAs recognize a **strictly smaller** class called deterministic context-free languages. Ordinary balanced-bracket checkers can be built **deterministically**, because at each character we know whether to push, pop, or reject.
 
-**Không tất định trong lý thuyết** là một cách định nghĩa khả năng tính toán; nó không nhất thiết có nghĩa chương trình thật tự động thử mọi đường trong cùng một bước mà không phải trả chi phí.
+**Nondeterminism in theory** is a way to define computational capability; it does not mean a real program automatically tries all paths in one step at zero cost.
 
-## 6. Thiết kế máy nhận diện ngoặc lồng nhau
+## 6. Designing a Machine to Recognize Nested Brackets
 
-Xét bảng chữ cái:
+Consider the alphabet:
 
 \[
 \Sigma=\{(,),[,],\{,\}\}.
 \]
 
-Ta muốn nhận diện tất cả những chuỗi ngoặc được đóng đúng loại và đúng thứ tự.
+We want to recognize all bracket strings closed with the right type and order.
 
-### 6.1. Quy tắc của máy
+### 6.1. Machine Rules
 
-Ở trạng thái đang đọc:
+In the reading state:
 
-1. Khởi đầu với ký hiệu đáy \(Z_0\) trong stack.
-2. Gặp dấu mở **(**, **[**, **{** thì **push** chính dấu mở đó.
-3. Gặp dấu đóng **)**, **]**, **}** thì chỉ **pop** khi đỉnh stack là dấu mở tương ứng.
-4. Nếu không khớp hoặc chỉ còn ký hiệu đáy mà gặp dấu đóng, **từ chối**.
-5. Khi đọc hết đầu vào, chỉ **chấp nhận** nếu stack không còn dấu mở nào, tức chỉ còn ký hiệu đáy.
+1. Start with bottom symbol \(Z_0\) on the stack.
+2. On opener **(**, **[**, **{**, **push** that opener itself.
+3. On closer **)**, **]**, **}**, **pop** only if the stack top is the matching opener.
+4. If mismatched or only the bottom symbol remains when seeing a closer, **reject**.
+5. When input ends, **accept** only if no openers remain on the stack, i.e., only the bottom symbol remains.
 
-Dùng một trạng thái đang xử lý là đủ cho phần điều khiển chính; **stack ghi nhớ các dấu mở**, còn máy chuyển tới trạng thái lỗi khi không khớp.
+A single active processing state suffices for the main control; **the stack remembers the openers**, and the machine moves to an error state on mismatch.
 
-### 6.2. Theo dõi chuỗi hợp lệ
+### 6.2. Tracing a Valid String
 
-Ví dụ **([]){}**. Bảng dưới hiển thị nội dung stack sau khi xử lý từng ký tự, bỏ qua ký hiệu đáy để dễ nhìn.
+Example **([]){}**. The table below shows stack contents after each character, omitting the bottom symbol for clarity.
 
-| Bước | Ký tự | Thao tác | Stack sau bước |
+| Step | Character | Operation | Stack after step |
 | ---: | :---: | --- | --- |
-| 0 | — | Khởi tạo | [] |
+| 0 | — | Initialize | [] |
 | 1 | **(** | push "(" | ["("] |
 | 2 | **[** | push "[" | ["(", "["] |
-| 3 | **]** | pop "[" vì khớp | ["("] |
-| 4 | **)** | pop "(" vì khớp | [] |
+| 3 | **]** | pop "[" as it matches | ["("] |
+| 4 | **)** | pop "(" as it matches | [] |
 | 5 | **{** | push "{" | ["{"] |
-| 6 | **}** | pop "{" vì khớp | [] |
+| 6 | **}** | pop "{" as it matches | [] |
 
-Đọc hết chuỗi và stack rỗng: **chấp nhận**.
+End of string reached and stack empty: **accept**.
 
-### 6.3. Theo dõi chuỗi sai
+### 6.3. Tracing an Invalid String
 
-Ví dụ **([)]**:
+Example **([)]**:
 
-| Bước | Ký tự | Stack trước bước | Kết quả |
+| Step | Character | Stack before step | Result |
 | ---: | :---: | --- | --- |
 | 1 | **(** | [] | push "(" |
 | 2 | **[** | ["("] | push "[" |
-| 3 | **)** | ["(", "["] | Đỉnh "[" không khớp ")" → **từ chối** |
+| 3 | **)** | ["(", "["] | Top "[" does not match ")" → **reject** |
 
-Không thể chữa lỗi này bằng dấu đóng **]** xuất hiện phía sau. Tại thời điểm gặp **)**, thứ tự lồng nhau đã bị vi phạm.
+This error cannot be repaired by the **]** appearing later. At the moment **)** is seen, nesting order has already been violated.
 
-### 6.4. Điều kiện tiền tố và điều kiện kết thúc
+### 6.4. Prefix Conditions and Termination Conditions
 
-Có **hai loại lỗi** cần phân biệt:
+There are **two error types** to distinguish:
 
-- **Đóng quá sớm:** Chuỗi **)()** bắt đầu bằng dấu đóng khi stack rỗng.
-- **Mở chưa được đóng:** Chuỗi **(([]** kết thúc khi stack còn dấu mở.
+- **Closed too early:** String **)(()** starts with a closing bracket while the stack is empty.
+- **Unclosed opener:** String **(([]** ends with openers still on the stack.
 
-Nếu chỉ kiểm tra “không pop khi stack rỗng”, chuỗi mở chưa đóng vẫn có thể bị chấp nhận nhầm. Vì thế điều kiện **stack rỗng sau khi đọc hết đầu vào** là bắt buộc.
+If we only check "do not pop an empty stack," strings with unclosed openers would be accepted mistakenly. Therefore, checking **empty stack after reading all input** is mandatory.
 
-## 7. Mô tả cùng bài toán bằng văn phạm phi ngữ cảnh
+## 7. Describing the Same Problem with a Context-Free Grammar
 
-**Văn phạm phi ngữ cảnh (context-free grammar, CFG)** mô tả cách xây dựng chuỗi hợp lệ bằng những quy tắc thay thế ký hiệu. Nó cung cấp góc nhìn “cấu trúc được sinh ra như thế nào”, bổ sung cho góc nhìn “máy đọc và kiểm tra thế nào”.
+A **context-free grammar (CFG)** describes how valid strings are built via symbol substitution rules. It gives the "how structures are generated" view, complementing the "how a machine reads and checks" view.
 
-Với một loại dấu ngoặc, có thể dùng:
+For one bracket type, we can use:
 
 \[
 S\rightarrow\varepsilon\mid(S)S.
 \]
 
-Ở đây:
+Here:
 
-- \(S\) là ký hiệu không kết thúc.
-- \(\varepsilon\) là chuỗi rỗng.
-- \((S)\) tạo một cặp ngoặc bọc một chuỗi hợp lệ ở bên trong.
-- Phần \(S\) ở cuối cho phép **nối tiếp** nhiều nhóm ngoặc hợp lệ.
+- \(S\) is a nonterminal symbol.
+- \(\varepsilon\) is the empty string.
+- \((S)\) creates a bracket pair wrapping a valid inner string.
+- The trailing \(S\) allows **concatenating** multiple valid bracket groups.
 
-Ví dụ, biểu thức **(())()** được tạo bằng cách áp dụng quy tắc mở bọc, có thể lặp lại cho phần bên trong và cho phần nối tiếp.
+For example, **(())()** is generated by applying the wrapping rule, which can repeat for both the inside and the continuation.
 
-Với ba loại ngoặc:
+With three bracket types:
 
 \[
 S\rightarrow\varepsilon
@@ -293,38 +293,38 @@ S\rightarrow\varepsilon
 \mid\{S\}S.
 \]
 
-Quy tắc này sinh những chuỗi như **()**, **[{}]**, **([]){}**, nhưng không sinh **([)]**.
+This rule generates strings like **()**, **[{}]**, **([]){}**, but never generates **([)]**.
 
-### 7.1. Vì sao gọi là “phi ngữ cảnh”?
+### 7.1. Why Is It Called "Context-Free"?
 
-Một quy tắc của CFG có **một ký hiệu không kết thúc ở vế trái**, ví dụ \(S\rightarrow(S)S\). Việc thay S không phụ thuộc trực tiếp vào các ký hiệu xung quanh trong quy tắc sinh. Tuy nhiên, cấu trúc sinh có thể lồng nhau sâu bao nhiêu tùy ý.
+A CFG rule has **a single nonterminal on its left-hand side**, e.g., \(S\rightarrow(S)S\). Replacing S does not depend directly on surrounding symbols in the production rule. Yet the generated structures can nest arbitrarily deeply.
 
-Điều đó không có nghĩa mọi ngôn ngữ lập trình hoàn toàn được kiểm tra chỉ bằng CFG. Kiểm tra **tên biến đã khai báo, kiểu dữ liệu phù hợp, tham chiếu đến định danh đang tồn tại và nhiều ràng buộc ngữ nghĩa** thường cần thêm bảng ký hiệu và xử lý ngữ nghĩa vượt quá việc nhận ra hình dạng cú pháp.
+This does not mean all programming languages are completely checked by CFGs alone. Checking **declared variable names, compatible data types, references to existing identifiers, and many semantic constraints** usually requires symbol tables and semantic passes beyond recognizing syntactic shape.
 
-### 7.2. Cây phân tích cú pháp
+### 7.2. Parse Tree
 
-Một chuỗi ngoặc hợp lệ có thể được mô tả thành cây: mỗi nhóm bọc ngoặc chứa một hoặc nhiều nhóm con.
+A valid bracket string can be depicted as a tree: each bracketed group contains one or more child groups.
 
 ~~~mermaid
 flowchart TD
-    R["Nhóm gốc: ( ... )"] --> A["Nhóm con: [ ... ]"]
-    A --> B["Nhóm con: { }"]
-    R --> C["Phần tiếp sau: ( )"]
+    R["Root group: ( ... )"] --> A["Child group: [ ... ]"]
+    A --> B["Child group: { }"]
+    R --> C["Following part: ( )"]
 ~~~
 
-Cấu trúc cây là đầu ra hữu ích của quá trình **parsing**. Stack hoặc đệ quy có thể hỗ trợ xây dựng cây, rồi những giai đoạn sau diễn giải ý nghĩa của từng nút.
+A tree structure is a useful output of **parsing**. A stack or recursion can help construct the tree, and subsequent stages interpret each node's meaning.
 
-## 8. Thuật toán kiểm tra ngoặc bằng stack
+## 8. Bracket-Checking Algorithm Using a Stack
 
-Mục tiêu là kiểm tra một chuỗi **chỉ chứa sáu ký tự ngoặc**. Quy tắc: ký tự khác sáu ký tự trên bị từ chối; chuỗi rỗng được xem là hợp lệ theo định nghĩa ngôn ngữ ngoặc cân bằng.
+The goal is to validate a string **containing only the six bracket characters**. Rule: any character outside those six is rejected; the empty string is valid by the balanced-brackets language definition.
 
-### 8.1. Mã Python
+### 8.1. Python Code
 
 ~~~python
 def kiem_tra_ngoac(chuoi: str):
     mo_sang_dong = {"(": ")", "[": "]", "{": "}"}
     dong_sang_mo = {dong: mo for mo, dong in mo_sang_dong.items()}
-    stack = []  # Mỗi phần tử là (dấu mở, vị trí).
+    stack = []  # Each entry is (opening bracket, index).
     do_sau_lon_nhat = 0
 
     for vi_tri, ky_tu in enumerate(chuoi):
@@ -333,24 +333,24 @@ def kiem_tra_ngoac(chuoi: str):
             do_sau_lon_nhat = max(do_sau_lon_nhat, len(stack))
         elif ky_tu in dong_sang_mo:
             if not stack:
-                return False, do_sau_lon_nhat, f"Dong thua tai {vi_tri}"
+                return False, do_sau_lon_nhat, f"Extra closing bracket at {vi_tri}"
 
             dau_mo, vi_tri_mo = stack.pop()
             if dau_mo != dong_sang_mo[ky_tu]:
                 return (
                     False,
                     do_sau_lon_nhat,
-                    f"Sai cap: mo {dau_mo} tai {vi_tri_mo}, "
-                    f"dong {ky_tu} tai {vi_tri}",
+                    f"Mismatch: opened {dau_mo} at {vi_tri_mo}, "
+                    f"closed {ky_tu} at {vi_tri}",
                 )
         else:
-            return False, do_sau_lon_nhat, f"Ky tu khong hop le tai {vi_tri}"
+            return False, do_sau_lon_nhat, f"Invalid character at {vi_tri}"
 
     if stack:
         dau_mo, vi_tri_mo = stack[-1]
-        return False, do_sau_lon_nhat, f"Mo {dau_mo} chua dong tai {vi_tri_mo}"
+        return False, do_sau_lon_nhat, f"Unclosed {dau_mo} at {vi_tri_mo}"
 
-    return True, do_sau_lon_nhat, "Hop le"
+    return True, do_sau_lon_nhat, "Valid"
 
 
 for chuoi in ["", "()", "([]){}", "([)]", "(((", ")(", "(a)"]:
@@ -358,58 +358,58 @@ for chuoi in ["", "()", "([]){}", "([)]", "(((", ")(", "(a)"]:
     print(repr(chuoi), hop_le, do_sau, thong_bao)
 ~~~
 
-Kết quả dự kiến:
+Expected results:
 
-| Chuỗi | Hợp lệ? | Độ sâu lớn nhất | Lý do nếu sai |
+| String | Valid? | Max depth | Reason if invalid |
 | --- | --- | ---: | --- |
-| Chuỗi rỗng | Có | 0 | — |
-| **()** | Có | 1 | — |
-| **([]){}** | Có | 2 | — |
-| **([)]** | Không | 2 | Đóng sai loại |
-| **(((** | Không | 3 | Còn dấu mở |
-| **)(** | Không | 0 | Đóng khi stack rỗng |
-| **(a)** | Không | 1 | Ký tự a nằm ngoài bảng chữ cái |
+| Empty string | Yes | 0 | — |
+| **()** | Yes | 1 | — |
+| **([]){}** | Yes | 2 | — |
+| **([)]** | No | 2 | Closed wrong type |
+| **(((** | No | 3 | Unclosed openers remain |
+| **)(** | No | 0 | Closed when stack empty |
+| **(a)** | No | 1 | Character `a` outside alphabet |
 
-Hàm trả về **ba thông tin**: kết luận hợp lệ, độ sâu lớn nhất quan sát được và lời giải thích. Trong hệ thống thật có thể trả thêm loại lỗi hoặc vị trí ký tự theo hợp đồng API được định nghĩa rõ.
+The function returns **three pieces of information**: validity conclusion, observed maximum depth, and explanation. In a real system, it could also return an error code or character index per a well-defined API contract.
 
-### 8.2. Chứng minh tính đúng theo bất biến
+### 8.2. Correctness Proof via Invariant
 
-Ta có thể lập luận bằng quy nạp theo số ký tự đã đọc:
+We can argue by induction on the number of characters read:
 
-- **Ban đầu:** Chưa đọc gì, không có dấu mở nào chưa đóng, stack rỗng. Bất biến đúng.
-- **Gặp dấu mở:** Đưa lên đỉnh; dấu này mới nhất và chưa đóng. Bất biến tiếp tục đúng.
-- **Gặp dấu đóng khớp:** Lấy dấu mở ở đỉnh; cặp gần nhất được đóng, các dấu mở còn lại không thay đổi thứ tự. Bất biến tiếp tục đúng.
-- **Gặp dấu đóng không khớp:** Không tồn tại cách đóng đúng cấu trúc theo thứ tự đang mở, nên từ chối là chính xác.
-- **Đọc hết:** Nếu stack rỗng thì mọi dấu mở đã có dấu đóng đúng thứ tự. Nếu stack không rỗng, vẫn có dấu mở chưa được đóng nên phải từ chối.
+- **Initially:** Nothing read, no unclosed openers, stack empty. Invariant holds.
+- **Upon opening bracket:** Pushed onto top; it is now the newest unclosed opener. Invariant continues to hold.
+- **Upon matching closing bracket:** Top opener is popped; newest pair is closed, remaining openers preserve their order. Invariant continues to hold.
+- **Upon non-matching closing bracket:** No valid way exists to close the structure according to currently open order, so rejecting is accurate.
+- **End of input:** If stack is empty, every opener was closed in proper order. If non-empty, unclosed openers remain so it must reject.
 
-Đó là một **lập luận đúng đắn cho quy tắc ngoặc đã đặc tả**, chứ chưa chứng minh thuật toán đủ để kiểm tra mọi dạng cú pháp của ngôn ngữ lập trình.
+This is a **sound argument for the specified bracket rules**, though it does not prove the algorithm suffices to check all syntactic forms of a programming language.
 
-### 8.3. Độ phức tạp
+### 8.3. Complexity
 
-Gọi:
+Let:
 
-- \(n\): số ký tự đầu vào;
-- \(d\): **độ sâu lồng nhau lớn nhất** (số dấu mở chưa đóng đồng thời).
+- \(n\): number of input characters;
+- \(d\): **maximum nesting depth** (maximum simultaneous unclosed openers).
 
-Thuật toán đọc tối đa n ký tự một lần. Với phép tra cứu bảng băm và thao tác stack ở cuối danh sách thường có chi phí hằng số trung bình:
+The algorithm reads at most n characters once. With hash-table lookups and end-of-list stack operations typically having average constant cost:
 
 \[
 T(n)=O(n).
 \]
 
-Stack lưu nhiều nhất d phần tử:
+The stack stores at most d elements:
 
 \[
 S(n)=O(d)\subseteq O(n).
 \]
 
-Nếu mọi ký tự đều là dấu mở thì \(d=n\), nên dùng tới O(n) bộ nhớ. Nếu độ sâu luôn bị chặn bởi một hằng số nhỏ, bộ nhớ phụ dùng cho stack là O(1) theo n; nhưng thời gian vẫn O(n) để đọc hết chuỗi hợp lệ.
+If every character is an opener then \(d=n\), using up to O(n) memory. If depth is always bounded by a small constant, auxiliary stack space is O(1) in n; time remains O(n) to read a valid string completely.
 
-Chi phí trả về thông điệp lỗi được xem là nhỏ trong ví dụ; ở hệ thống có chuỗi dài hoặc tạo nhiều thông điệp, cần tính thêm chi phí xử lý dữ liệu tương ứng.
+The cost of building error messages is treated as small in the example; in systems with long strings or frequent messages, corresponding data-processing costs must be included.
 
-## 9. Từ ngoặc đến dữ liệu lồng nhau: chỉ đếm dấu là chưa đủ
+## 9. From Brackets to Nested Data: Counting Delimiters Is Not Enough
 
-Nhiều dữ liệu có cấu trúc cây. Ví dụ:
+Many datasets are tree-structured. Example:
 
 ~~~json
 {
@@ -421,48 +421,48 @@ Nhiều dữ liệu có cấu trúc cây. Ví dụ:
 }
 ~~~
 
-Ngoặc nhọn đóng đúng và ngoặc vuông đóng đúng là **điều kiện cần về cấu trúc bao bọc**, nhưng **chưa đủ** để chứng minh toàn bộ văn bản JSON hợp lệ.
+Properly paired braces and square brackets are a **necessary structural wrapper condition**, yet **insufficient** to prove an entire JSON document is valid.
 
-### 9.1. Vì sao bộ kiểm tra ngoặc đơn giản không phải JSON parser?
+### 9.1. Why Is a Simple Bracket Checker Not a JSON Parser?
 
-Xét:
+Consider:
 
 ~~~json
 {"text": "]", "items": [1, 2]}
 ~~~
 
-Ký tự **]** ở trong chuỗi văn bản **"]"** chỉ là dữ liệu, không phải dấu đóng mảng. Nếu chương trình kiểm tra ngoặc mà không nhận diện chuỗi, nó có thể xử lý sai.
+The **]** inside the string literal **"]"** is just data, not an array terminator. If a bracket checker does not recognize string literals, it will misprocess it.
 
-Một JSON parser còn phải hiểu:
+A JSON parser must also understand:
 
-- Dấu nháy, ký tự thoát như \\" và các quy tắc mã hóa chuỗi.
-- Dấu hai chấm giữa tên thuộc tính và giá trị.
-- Dấu phẩy giữa các phần tử hoặc cặp khóa–giá trị.
-- Cú pháp số, các giá trị true, false, null.
-- Kết thúc cấu trúc, trường hợp thiếu hoặc thừa ký tự.
+- Quotes, escape characters such as \\", and string encoding rules.
+- Colons between property names and values.
+- Commas between elements or key–value pairs.
+- Number syntax, and literals true, false, null.
+- Structural boundaries, missing or extra trailing tokens.
 
-Các bước thường được chia thành **phân tích từ vựng (lexing/tokenization)** và **phân tích cú pháp (parsing)**. Lexer nhận diện token theo ngữ cảnh như chuỗi ký tự; parser kiểm tra token có sắp xếp theo văn phạm hay không.
+Steps are commonly separated into **lexical analysis (lexing/tokenization)** and **syntactic analysis (parsing)**. The lexer recognizes contextual tokens like string literals; the parser checks whether tokens follow the grammar.
 
-Một chuỗi **đóng mở đúng cặp** có thể vẫn sai cú pháp:
+A string with **properly paired brackets** can still be syntactically invalid:
 
 ~~~text
-{ , }      ngoặc cân bằng nhưng không phải đối tượng JSON hợp lệ
-[ 1 2 ]    thiếu dấu phẩy theo cú pháp JSON
+{ , }      balanced brackets but not a valid JSON object
+[ 1 2 ]    missing comma per JSON syntax
 ~~~
 
-### 9.2. Stack lưu ngữ cảnh cấu trúc
+### 9.2. Stack Storing Structural Context
 
-Khi phân tích JSON, parser có thể cần nhớ đang ở:
+When parsing JSON, the parser may need to remember it is inside:
 
-- Một **object** chờ khóa, dấu hai chấm, giá trị hoặc dấu đóng.
-- Một **array** chờ phần tử, dấu phẩy hoặc dấu đóng.
-- Một cấu trúc con nằm trong object hoặc array cha.
+- An **object** expecting a key, colon, value, or closing brace.
+- An **array** expecting an element, comma, or closing bracket.
+- A nested substructure inside a parent object or array.
 
-Stack giữ các khung ngữ cảnh lồng nhau. Mỗi khung có thể lưu **loại cấu trúc** và **trạng thái đang chờ**, phức tạp hơn việc chỉ ghi một ký tự ngoặc.
+The stack holds nested context frames. Each frame can store the **structure type** and **expected state**, which is richer than just storing a single bracket character.
 
-### 9.3. XML và tên thẻ
+### 9.3. XML and Tag Names
 
-Ví dụ:
+Example:
 
 ~~~xml
 <course>
@@ -472,23 +472,23 @@ Ví dụ:
 </course>
 ~~~
 
-Với cú pháp XML, thẻ đóng phải tương ứng với thẻ mở ở mức hiện tại. Có thể dùng stack để ghi nhớ tên các thẻ chưa đóng. Cũng cần một bộ phân tích xử lý thuộc tính, chuỗi ký tự và các quy tắc XML khác.
+In XML syntax, closing tags must correspond to the opening tag at the current level. A stack can remember unclosed tag names. A parser must also handle attributes, string literals, and other XML rules.
 
-**Một stack giúp quản lý việc lồng nhau, nhưng không tự động thực thi toàn bộ chuẩn định dạng.** Trong ứng dụng thật, nên dùng parser đã được kiểm chứng cho JSON, XML và các định dạng đầu vào không tin cậy.
+**A stack helps manage nesting, but does not automatically enforce an entire format standard.** In real applications, use well-tested parsers for JSON, XML, and untrusted input formats.
 
-## 10. Đệ quy: cấu trúc lồng nhau trong chương trình
+## 10. Recursion: Nested Structures Inside Programs
 
-**Đệ quy (recursion)** xảy ra khi một hàm gọi lại chính nó trực tiếp hoặc gián tiếp. Nó rất tự nhiên với cấu trúc cây: xử lý một nút, rồi tiếp tục xử lý các nút con có cùng dạng.
+**Recursion** occurs when a function calls itself directly or indirectly. It is very natural for tree structures: process a node, then recursively process child nodes of the same shape.
 
-Ví dụ tổng các số trong một danh sách lồng nhau:
+Example summing numbers in a nested list:
 
 ~~~text
 [1, [2, 3], [4, [5]], 6]
 ~~~
 
-Kết quả mong muốn là \(1+2+3+4+5+6=21\).
+Expected result is \(1+2+3+4+5+6=21\).
 
-### 10.1. Mã đệ quy
+### 10.1. Recursive Code
 
 ~~~python
 def tong_so_long_nhau(du_lieu):
@@ -496,7 +496,7 @@ def tong_so_long_nhau(du_lieu):
         return du_lieu
 
     if type(du_lieu) is not list:
-        raise ValueError("Chi cho phep int hoac list")
+        raise ValueError("Only int or list allowed")
 
     tong = 0
     for phan_tu in du_lieu:
@@ -507,98 +507,98 @@ def tong_so_long_nhau(du_lieu):
 print(tong_so_long_nhau([1, [2, 3], [4, [5]], 6]))  # 21
 ~~~
 
-Hàm có hai tình huống:
+The function has two cases:
 
-1. **Trường hợp cơ sở:** Nếu đầu vào là một số nguyên, trả về số đó.
-2. **Trường hợp đệ quy:** Nếu đầu vào là danh sách, gọi lại hàm cho từng phần tử rồi cộng kết quả.
+1. **Base case:** If input is an integer, return that integer.
+2. **Recursive case:** If input is a list, call the function on each element and accumulate the result.
 
-Mỗi lần gọi phải có tiến triển tới trường hợp cơ sở. Với đầu vào hữu hạn là các danh sách thuần túy không chứa chu trình tham chiếu, quá trình trên có thể kết thúc. Nếu cấu trúc là đồ thị có chu trình hoặc quá sâu, ta cần cơ chế khác.
+Every call must make progress toward the base case. For finite inputs of pure lists without reference cycles, the process terminates. If the structure is a cyclic graph or overly deep, a different mechanism is needed.
 
-### 10.2. Call stack giữ điều gì?
+### 10.2. What Does the Call Stack Hold?
 
-Giả sử gọi:
+Suppose we call:
 
 ~~~text
 tong_so_long_nhau([1, [2, 3]])
 ~~~
 
-Khi chương trình đến danh sách con **[2, 3]**, lời gọi ngoài vẫn chưa hoàn tất. Hệ thống cần giữ thông tin để **quay lại đúng nơi đang dừng** sau khi xử lý danh sách con. Trong nhiều mô hình chạy chương trình, đó là vai trò của **call stack**.
+When the program reaches the sublist **[2, 3]**, the outer call has not finished yet. The system must keep information to **return to the exact suspended point** after processing the sublist. In many program execution models, that is the job of the **call stack**.
 
-Một **stack frame (khung ngăn xếp)** có thể biểu diễn:
+A **stack frame** can represent:
 
-- Thông tin để quay về vị trí gọi.
-- Tham số hoặc tham chiếu tới tham số.
-- Một số biến cục bộ và trạng thái tính toán trung gian.
-- Thông tin cần thiết do trình biên dịch hoặc bộ thông dịch quyết định.
+- Information for returning to the call site.
+- Arguments or references to arguments.
+- Local variables and intermediate computation state.
+- Additional bookkeeping dictated by the compiler or interpreter.
 
 ~~~mermaid
 flowchart TD
-    A["Frame ngoài: xử lý [1, [2, 3]]"] --> B["Frame con: xử lý [2, 3]"]
-    B --> C["Frame lá: xử lý số 2"]
-    C --> D["Trả về 2, quay lại frame con"]
-    D --> E["Xử lý số 3, trả tổng 5"]
-    E --> F["Quay lại frame ngoài, trả tổng 6"]
+    A["Outer frame: process [1, [2, 3]]"] --> B["Child frame: process [2, 3]"]
+    B --> C["Leaf frame: process number 2"]
+    C --> D["Return 2, resume child frame"]
+    D --> E["Process number 3, return sum 5"]
+    E --> F["Resume outer frame, return sum 6"]
 ~~~
 
-Chương trình có thể hiện thực call stack theo các cách khác nhau. Không nên hiểu rằng **mọi đối tượng Python nằm trực tiếp trên vùng nhớ stack của CPU**; đối tượng Python thường được cấp phát và quản lý bởi runtime. Khái niệm **khung lời gọi** hữu ích để hiểu thứ tự thực thi, dù chi tiết cấp phát vật lý tùy ngôn ngữ và runtime.
+Programs can implement the call stack in different ways. One should not assume **every Python object lives directly on the CPU's stack memory**; Python objects are typically allocated and managed by the runtime. The **call frame** concept is useful for understanding execution order, though physical allocation details depend on the language and runtime.
 
-### 10.3. Vì sao đệ quy dùng bộ nhớ?
+### 10.3. Why Does Recursion Use Memory?
 
-Đặt \(N\) là tổng số phần tử/nút cần thăm và \(d\) là độ sâu lồng nhau lớn nhất.
+Let \(N\) be the total number of elements/nodes visited and \(d\) be the maximum nesting depth.
 
-- Một lần đi qua từng nút, nếu mỗi nút được xử lý số lần hằng số, có thời gian **O(N)**.
-- Độ sâu tối đa của chuỗi lời gọi là **O(d)**; phần bộ nhớ cho các khung lời gọi có thể là **O(d)** khi mỗi khung dùng lượng bộ nhớ phụ bị chặn.
-- Ngoài call stack, cấu trúc dữ liệu ban đầu vẫn chiếm bộ nhớ của riêng nó.
+- Visiting each node once, if each node takes constant work, gives **O(N)** time.
+- The maximum call-chain depth is **O(d)**; memory for call frames can be **O(d)** when each frame uses bounded auxiliary memory.
+- Beyond the call stack, the original data structure still occupies its own memory.
 
-Trong Python, **giới hạn đệ quy** có thể khiến chương trình ném **RecursionError** khi danh sách lồng nhau quá sâu. Điều đó không phải là bằng chứng cấu trúc không hợp lệ về mặt toán học, mà là giới hạn của cách thực hiện và môi trường chạy.
+In Python, the **recursion limit** can cause the program to raise **RecursionError** when a nested list is too deep. That is not proof the structure is mathematically invalid; it is a limit of the implementation and execution environment.
 
-## 11. Call stack và cấu trúc dữ liệu stack: giống và khác
+## 11. Call Stack vs. Stack Data Structure: Similarities and Differences
 
-Cả hai tuân theo nguyên tắc vào sau ra trước, nhưng nên phân biệt:
+Both follow last-in, first-out, yet we should distinguish:
 
-| Khái niệm | Mục đích | Ai sử dụng/quản lý? |
+| Concept | Purpose | Who uses/manages it? |
 | --- | --- | --- |
-| **Stack như ADT** | Lưu phần tử theo quy tắc push/pop | Thuật toán hoặc chương trình |
-| **Call stack** | Lưu trạng thái các lời gọi hàm đang hoạt động | Ngôn ngữ, trình biên dịch, runtime và môi trường thực thi |
-| **Stack memory của luồng** | Vùng bộ nhớ dành cho ngăn xếp thực thi theo thiết kế hệ thống | Hệ điều hành/runtime và cơ chế thực thi |
-| **Heap memory** | Cấp phát dữ liệu có vòng đời linh hoạt | Bộ quản lý bộ nhớ và runtime |
+| **Stack as an ADT** | Stores elements via push/pop rules | Algorithm or application code |
+| **Call stack** | Stores state of active function calls | Language, compiler, runtime, execution environment |
+| **Thread stack memory** | Memory region dedicated to execution stack per system design | OS/runtime and execution engine |
+| **Heap memory** | Allocates data with flexible lifetimes | Memory allocator and runtime |
 
-**ADT (abstract data type)** mô tả hành vi của cấu trúc dữ liệu, không bắt buộc một cách cấp phát cụ thể. Còn vùng stack của luồng là chi tiết thực thi thường đi cùng quy ước gọi hàm, thanh ghi và quản lý bộ nhớ.
+An **ADT (abstract data type)** specifies data structure behavior without mandating a specific allocation scheme. A thread's stack memory is an implementation detail typically tied to calling conventions, registers, and memory management.
 
-Trong nhiều hệ thống, mỗi **thread** có ngăn xếp lời gọi riêng; nhiều thread có thể chia sẻ các đối tượng trên heap. Chi tiết này tùy hệ điều hành và runtime.
+In many systems, each **thread** has its own call stack; multiple threads can share objects on the heap. These details depend on the OS and runtime.
 
-### 11.1. Stack pointer và stack frame
+### 11.1. Stack Pointer and Stack Frame
 
-Ở cấp máy, một kiến trúc có thể dùng **stack pointer** để chỉ vị trí liên quan đến đỉnh vùng ngăn xếp thực thi. Lệnh gọi và trở về có thể quản lý địa chỉ trở về và trạng thái theo **quy ước gọi hàm (calling convention)**.
+At the machine level, an architecture may use a **stack pointer** to mark the position related to the top of the execution stack region. Call and return instructions manage return addresses and state per a **calling convention**.
 
-Không phải ngôn ngữ hay kiến trúc nào cũng dùng cùng cách tổ chức. Trình biên dịch có thể tối ưu một lời gọi, giữ biến trong thanh ghi hoặc loại bỏ khung trung gian. Vì vậy **mô hình call stack** là cách hiểu hành vi chung, còn chi tiết phần cứng phải dựa trên kiến trúc và runtime cụ thể.
+Not every language or architecture uses the same layout. Compilers can inline a call, keep variables in registers, or eliminate intermediate frames. Thus the **call stack model** helps understand general behavior, while hardware specifics must refer to the target architecture and runtime.
 
-### 11.2. Tràn stack và giới hạn thực tế
+### 11.2. Stack Overflow and Practical Limits
 
-Nếu đệ quy vô hạn hoặc quá sâu, chương trình có thể cạn vùng nhớ dành cho khung lời gọi hoặc vượt giới hạn do runtime đặt ra.
+If recursion is infinite or too deep, a program can exhaust memory reserved for call frames or exceed runtime limits.
 
-Ví dụ:
+Example:
 
 ~~~python
 def dem_ma_khong_dung(n):
     return dem_ma_khong_dung(n + 1)
 ~~~
 
-Hàm không có trường hợp cơ sở, nên sẽ tiếp tục gọi cho đến khi gặp giới hạn của môi trường thực thi, thay vì tự tạo ra một kết quả.
+The function has no base case, so it keeps calling until hitting the runtime limit rather than producing a result.
 
-Để tránh rủi ro trong ứng dụng:
+To avoid risks in applications:
 
-- Phải có **điều kiện dừng đúng** và chứng minh đầu vào tiến dần đến điều kiện đó.
-- Đặt **giới hạn độ sâu** cho dữ liệu người dùng có thể điều khiển.
-- Với cấu trúc rất sâu, cân nhắc **stack tường minh** thay cho đệ quy.
-- Kiểm thử trường hợp sâu nhất, trường hợp rỗng và đầu vào sai.
-- Không giả định một runtime tự tối ưu **đệ quy đuôi**: Python không bảo đảm tối ưu hóa lời gọi đuôi theo cách loại bỏ khung.
+- Ensure a **proper base case** and prove input progresses toward it.
+- Enforce **depth limits** on user-controlled data.
+- For very deep structures, consider an **explicit stack** instead of recursion.
+- Test deepest cases, empty cases, and malformed inputs.
+- Never assume a runtime automatically optimizes **tail recursion**: Python does not guarantee tail-call optimization that eliminates frames.
 
-## 12. Chuyển xử lý đệ quy thành stack tường minh
+## 12. Converting Recursion to an Explicit Stack
 
-Ta có thể dùng danh sách làm stack để duyệt dữ liệu lồng nhau mà không dùng lời gọi đệ quy cho từng mức.
+We can use a list as a stack to traverse nested data without recursive function calls at each level.
 
-### 12.1. Phiên bản lặp của bài toán tổng số
+### 12.1. Iterative Version of the Summation Problem
 
 ~~~python
 def tong_so_bang_stack(du_lieu):
@@ -614,7 +614,7 @@ def tong_so_bang_stack(du_lieu):
             for phan_tu in hien_tai:
                 stack.append(phan_tu)
         else:
-            raise ValueError("Chi cho phep int hoac list")
+            raise ValueError("Only int or list allowed")
 
     return tong
 
@@ -622,58 +622,58 @@ def tong_so_bang_stack(du_lieu):
 print(tong_so_bang_stack([1, [2, 3], [4, [5]], 6]))  # 21
 ~~~
 
-Thuật toán xử lý mỗi số hoặc danh sách một lần đối với cấu trúc hữu hạn không có tham chiếu vòng, nên thời gian là **O(N)** theo số phần tử/nút. Stack tường minh có thể chứa nhiều phần tử cùng chờ xử lý; giới hạn bộ nhớ không nhất thiết chỉ bằng **độ sâu d**. Với một danh sách phẳng gồm N phần tử, khi đẩy tất cả phần tử lên stack, bộ nhớ phụ có thể là **O(N)**.
+The algorithm processes each number or list once on finite acyclic structures, so time is **O(N)** in the number of elements/nodes. The explicit stack can hold multiple items awaiting processing; memory is not necessarily bounded just by **depth d**. On a flat list of N elements, pushing all elements onto the stack can use **O(N)** auxiliary memory.
 
-Đây là một khác biệt quan trọng giữa:
+This is an important distinction between:
 
-- Thuật toán kiểm tra ngoặc: stack lưu **độ sâu mở chưa đóng**, tối đa O(d).
-- Duyệt danh sách ở đoạn mã trên: stack lưu **các tác vụ còn chờ**, có thể nhiều hơn d.
+- Bracket-checking algorithm: stack stores **unclosed nesting depth**, at most O(d).
+- List traversal above: stack stores **pending work items**, which can exceed d.
 
-Nếu cần giữ thứ tự duyệt trái sang phải, đoạn mã có thể đẩy các phần tử theo thứ tự ngược khi lấy bằng pop. Đối với phép **cộng số nguyên**, thứ tự không làm đổi kết quả toán học; với các thao tác có tác dụng phụ hoặc kiểu số có vấn đề làm tròn, thứ tự có thể quan trọng.
+If left-to-right traversal order must be preserved, the code can push elements in reverse order before popping. For **integer addition**, order does not alter the mathematical result; for operations with side effects or floating-point rounding, order can matter.
 
-### 12.2. Duyệt cây theo chiều sâu
+### 12.2. Depth-First Tree Traversal
 
-Ngăn xếp còn hỗ trợ **DFS (depth-first search)**:
+A stack also supports **DFS (depth-first search)**:
 
 ~~~text
 push(root)
-while stack không rỗng:
+while stack is not empty:
     node = pop()
-    xử lý node
-    push các node con cần thăm
+    process node
+    push child nodes to visit
 ~~~
 
-Trong cây, mỗi nút có một đường đi tới gốc, nên DFS rất phù hợp. Với **đồ thị có chu trình**, cần theo dõi tập đỉnh đã thăm hoặc cơ chế tương đương để tránh lặp vô hạn.
+In a tree, every node has a unique path to the root, making DFS a natural fit. For **graphs with cycles**, a visited set or equivalent mechanism is needed to avoid infinite loops.
 
-So với BFS dùng **queue**, DFS dùng **stack** nhấn mạnh khám phá sâu một nhánh trước, rồi quay lại các nhánh còn chờ. Hai chiến lược có thứ tự và chi phí bộ nhớ khác nhau tùy cấu trúc dữ liệu.
+Compared to BFS using a **queue**, DFS using a **stack** explores one branch deeply before returning to pending branches. Both strategies have different traversal orders and memory footprints depending on the data structure.
 
-## 13. Parsing: từ chuỗi phẳng sang cây cú pháp
+## 13. Parsing: From Flat Strings to Syntax Trees
 
-Một chương trình nguồn thường là chuỗi ký tự. Để hiểu cấu trúc, compiler hoặc interpreter có thể biến nó thành **cây cú pháp trừu tượng (AST)**.
+Program source code is usually a flat character string. To understand structure, a compiler or interpreter turns it into an **abstract syntax tree (AST)**.
 
-Ví dụ:
+Example:
 
 ~~~text
 2 * (3 + 4)
 ~~~
 
-Một AST có thể được mô tả:
+An AST can be depicted as:
 
 ~~~mermaid
 flowchart TD
-    M["Nhân (*)"] --> N2["Số 2"]
-    M --> P["Cộng (+)"]
-    P --> N3["Số 3"]
-    P --> N4["Số 4"]
+    M["Multiply (*)"] --> N2["Number 2"]
+    M --> P["Add (+)"]
+    P --> N3["Number 3"]
+    P --> N4["Number 4"]
 ~~~
 
-Dấu ngoặc trong chuỗi đầu vào giúp xác định nhóm **3 + 4** được xử lý cùng nhau. Trong AST, **quan hệ cha–con** đã ghi lại cấu trúc ưu tiên, nên có thể không cần giữ các dấu ngoặc như những nút riêng.
+Parentheses in the input string ensure the group **3 + 4** is processed together. In the AST, **parent–child relationships** already capture precedence structure, so parentheses need not remain as separate nodes.
 
-### 13.1. Recursive descent parser
+### 13.1. Recursive Descent Parser
 
-Một **bộ phân tích cú pháp đệ quy từ trên xuống** có thể có một hàm cho mỗi thành phần của văn phạm. Khi gặp cấu trúc con, nó gọi hàm xử lý cấu trúc con; khi thành phần con kết thúc, nó trở lại thành phần cha.
+A **recursive descent parser** can have one function for each grammar construct. When encountering a sub-construct, it calls the function handling that sub-construct; when the sub-construct finishes, it returns to the parent construct.
 
-Ví dụ văn phạm đơn giản cho danh sách lồng nhau:
+Example simple grammar for nested lists:
 
 ~~~text
 value    := integer | list
@@ -681,7 +681,7 @@ list     := "[" elements? "]"
 elements := value ("," value)*
 ~~~
 
-Các chuỗi token có thể được phân tích:
+Token sequences that can be parsed:
 
 ~~~text
 [1, 2]
@@ -689,29 +689,29 @@ Các chuỗi token có thể được phân tích:
 [[1], [], [2, [3]]]
 ~~~
 
-Trong khi phân tích **[1, [2, 3]]**:
+While parsing **[1, [2, 3]]**:
 
-1. Parser thấy dấu mở danh sách ngoài.
-2. Đọc giá trị 1.
-3. Đọc dấu phẩy và thấy danh sách con bắt đầu.
-4. Bắt đầu lời gọi xử lý danh sách con, rồi đọc 2 và 3.
-5. Đóng danh sách con, trở lại vị trí của danh sách ngoài.
-6. Đóng danh sách ngoài, hoàn tất.
+1. The parser sees the outer list's opening bracket.
+2. Reads value 1.
+3. Reads comma and sees the sublist starting.
+4. Starts a call to handle the sublist, reading 2 and 3.
+5. Closes the sublist, returning to the outer list's position.
+6. Closes the outer list, finishing.
 
-### 13.2. Ví dụ parser mini với token đã tách
+### 13.2. Mini Parser Example with Pre-Tokenized Input
 
-Ví dụ dưới đây **không phải parser JSON**. Nó giả định đầu vào đã được tách thành token là số nguyên không âm, dấu ngoặc vuông và dấu phẩy.
+The example below is **not a JSON parser**. It assumes input has already been tokenized into non-negative integers, square brackets, and commas.
 
 ~~~python
 def parse_value(tokens, vi_tri):
     if vi_tri >= len(tokens):
-        raise ValueError("Thieu gia tri")
+        raise ValueError("Missing value")
 
     token = tokens[vi_tri]
 
     if token != "[":
         if not token.isdecimal():
-            raise ValueError(f"Can so nguyen tai {vi_tri}")
+            raise ValueError(f"Expected integer at {vi_tri}")
         return int(token), vi_tri + 1
 
     ket_qua = []
@@ -725,13 +725,13 @@ def parse_value(tokens, vi_tri):
         ket_qua.append(gia_tri)
 
         if vi_tri >= len(tokens):
-            raise ValueError("Thieu dau dong ]")
+            raise ValueError("Missing closing ]")
 
         if tokens[vi_tri] == "]":
             return ket_qua, vi_tri + 1
 
         if tokens[vi_tri] != ",":
-            raise ValueError("Can dau phay giua cac gia tri")
+            raise ValueError("Expected comma between values")
 
         vi_tri += 1
 
@@ -739,7 +739,7 @@ def parse_value(tokens, vi_tri):
 def parse_document(tokens):
     gia_tri, vi_tri = parse_value(tokens, 0)
     if vi_tri != len(tokens):
-        raise ValueError("Con token du")
+        raise ValueError("Trailing tokens remain")
     return gia_tri
 
 
@@ -747,71 +747,71 @@ tokens = ["[", "1", ",", "[", "2", ",", "3", "]", "]"]
 print(parse_document(tokens))  # [1, [2, 3]]
 ~~~
 
-Trường hợp thiếu dấu đóng, thừa dấu phẩy hoặc còn token sau khi kết thúc đều cần được nhận diện. Mỗi lời gọi đệ quy xử lý một mức danh sách con, nên số mức lồng nhau làm tăng độ sâu call stack.
+Missing closing brackets, extra commas, or trailing tokens after completion must all be caught. Each recursive call handles one nested list level, so nesting levels increase call-stack depth.
 
-Ví dụ cố ý giới hạn phạm vi để trình bày ý tưởng. Trong phần mềm thực, parser phải xử lý **tokenizer, giới hạn tài nguyên, báo lỗi, kiểu dữ liệu và cú pháp đầy đủ** của định dạng được hỗ trợ.
+This example intentionally scopes down to illustrate the idea. In real software, parsers must handle **tokenizers, resource bounds, error reporting, data types, and the full syntax** of the supported format.
 
-## 14. Không phải cấu trúc lồng nhau nào cũng là toàn bộ bài toán
+## 14. Not All of a Problem Is Just Nesting
 
-Một PDA rất mạnh khi nhận diện **dạng lồng nhau**, nhưng các ứng dụng còn nhiều yêu cầu ngoài kiểm tra ngoặc.
+A PDA is strong at recognizing **nesting patterns**, yet applications have many requirements beyond bracket checking.
 
-| Nhiệm vụ | Stack giúp gì? | Điều còn cần |
+| Task | How does a stack help? | What else is needed? |
 | --- | --- | --- |
-| Kiểm tra ngoặc nhiều loại | Nhớ loại ngoặc mở gần nhất | Quy tắc cho ký tự khác và cách báo lỗi |
-| Phân tích biểu thức | Nhớ cấu trúc nhóm và ngữ cảnh đang xử lý | Độ ưu tiên toán tử, cú pháp toán hạng |
-| Phân tích JSON | Nhớ object/array đang mở | Lexer, quy tắc chuỗi, số, dấu phẩy, dấu hai chấm |
-| Phân tích XML | Ghi nhớ thẻ mở chưa đóng | Tên thẻ, thuộc tính, entity và quy tắc XML |
-| Phân tích mã nguồn | Theo dõi khối và lời gọi lồng nhau | Kiểm tra kiểu, phạm vi biến, bảng ký hiệu, ngữ nghĩa |
-| Duyệt thư mục/cây | Nhớ nút và tác vụ còn chờ | Quyền truy cập, chu trình liên kết, lỗi I/O |
-| Lời gọi hàm | Nhớ điểm trở về và khung thực thi | Bộ nhớ, ngoại lệ, lập lịch, tương tác trạng thái |
+| Multi-type bracket checking | Remembers nearest open bracket type | Rules for other characters and error reporting |
+| Expression parsing | Remembers grouping and active context | Operator precedence, operand syntax |
+| JSON parsing | Remembers open object/array | Lexer, string rules, numbers, commas, colons |
+| XML parsing | Tracks unclosed open tags | Tag names, attributes, entities, XML rules |
+| Source code parsing | Tracks nested blocks and calls | Type checking, variable scope, symbol table, semantics |
+| Directory/tree traversal | Remembers pending nodes and tasks | Permissions, symlink cycles, I/O errors |
+| Function calls | Remembers return address and execution frame | Memory, exceptions, scheduling, state interactions |
 
-**Cân bằng ngoặc là một bài toán hẹp.** Chuỗi có ngoặc đúng cặp vẫn có thể không phải JSON hợp lệ, câu lệnh hợp lệ về mặt cú pháp vẫn có thể sai kiểu hoặc vi phạm quy tắc nghiệp vụ.
+**Balanced brackets are a narrow problem.** A string with valid bracket pairs may still not be valid JSON, and a syntactically valid statement may still fail type checks or violate business rules.
 
-Một bộ phân tích cần nhận diện những lớp vấn đề khác nhau:
+A parser pipeline needs to distinguish different classes of issues:
 
 ~~~mermaid
 flowchart TD
-    C["Chuỗi đầu vào"] --> L["Lexing: nhận diện token"]
-    L --> P["Parsing: xây dựng cấu trúc lồng nhau"]
-    P --> S["Kiểm tra ngữ nghĩa: tên, kiểu, phạm vi"]
-    S --> E["Thực thi hoặc chuyển đổi"]
-    L --> X["Lỗi từ vựng"]
-    P --> Y["Lỗi cú pháp"]
-    S --> Z["Lỗi ngữ nghĩa"]
+    C["Input string"] --> L["Lexing: recognize tokens"]
+    L --> P["Parsing: build nested structure"]
+    P --> S["Semantic check: names, types, scopes"]
+    S --> E["Execution or transformation"]
+    L --> X["Lexical error"]
+    P --> Y["Syntax error"]
+    S --> Z["Semantic error"]
 ~~~
 
-Những bước thực tế có thể được kết hợp hoặc thiết kế theo nhiều cách; sơ đồ minh họa **vai trò**, không bắt buộc một kiến trúc duy nhất.
+Real steps may be combined or designed in various ways; the diagram illustrates **roles**, not a mandatory single architecture.
 
-## 15. Khi stack gặp giới hạn bộ nhớ thật
+## 15. When Stacks Meet Real Memory Limits
 
-Trong lý thuyết, PDA thường được giả định có thể sử dụng stack dài **không bị chặn trước**. Nhưng máy tính vật lý có RAM hữu hạn, hệ điều hành đặt hạn mức bộ nhớ và mỗi tiến trình hoặc luồng có giới hạn thực thi.
+In theory, PDAs are often assumed to use stacks of **unbounded** length. Physical computers, however, have finite RAM, operating systems impose memory quotas, and each process or thread has execution limits.
 
-### 15.1. Giới hạn độ sâu là quyết định kỹ thuật
+### 15.1. Depth Limits Are an Engineering Decision
 
-Một parser dùng đệ quy để xử lý dữ liệu do người ngoài cung cấp có thể gặp đầu vào rất sâu:
+A recursive parser processing externally supplied data can receive deeply nested input:
 
 ~~~text
-[[[[[[[[ ... rất nhiều dấu mở ... ]]]]]]]]
+[[[[[[[[ ... very many openers ... ]]]]]]]]
 ~~~
 
-Dù chuỗi cân bằng về mặt hình thức, việc đọc nó vẫn tiêu thụ thời gian và bộ nhớ; đệ quy sâu có thể chạm giới hạn của runtime. Vì vậy cần xem xét:
+Even if the string is formally balanced, reading it still consumes time and memory; deep recursion can hit runtime limits. Thus one should consider:
 
-- Giới hạn **độ dài đầu vào**.
-- Giới hạn **độ sâu cấu trúc**.
-- Giới hạn **số phần tử hoặc số nút**.
-- Thời gian tối đa và hành vi khi hủy tác vụ.
-- Cách trả lỗi rõ ràng khi vượt giới hạn.
+- Limiting **input length**.
+- Limiting **structural depth**.
+- Limiting **element or node count**.
+- Maximum time and cancellation behavior.
+- Clear error reporting when limits are exceeded.
 
-Từ góc nhìn an toàn vận hành, việc từ chối cấu trúc quá sâu **không làm thay đổi sự thật toán học** rằng nó có thể thuộc ngôn ngữ lồng nhau; đó là giới hạn hợp đồng mà dịch vụ chủ động đặt ra.
+From an operational safety standpoint, rejecting overly deep structures **does not alter the mathematical truth** that they belong to the nested language; it is a contract limit proactively enforced by the service.
 
-### 15.2. Áp dụng giới hạn vào bộ kiểm tra ngoặc
+### 15.2. Applying a Limit to the Bracket Checker
 
-Ta có thể bổ sung giới hạn độ sâu cho thuật toán:
+We can add a depth bound to the algorithm:
 
 ~~~python
 def ngoac_hop_le_co_gioi_han(chuoi, gioi_han):
     if type(gioi_han) is not int or gioi_han < 0:
-        raise ValueError("Gioi han phai la so nguyen khong am")
+        raise ValueError("Limit must be a non-negative integer")
 
     cap = {"(": ")", "[": "]", "{": "}"}
     dong = {v: k for k, v in cap.items()}
@@ -835,228 +835,227 @@ print(ngoac_hop_le_co_gioi_han("([{}])", 3))  # True
 print(ngoac_hop_le_co_gioi_han("([{}])", 2))  # False
 ~~~
 
-Ở bản giới hạn, kết quả False có thể do **chuỗi sai cú pháp** hoặc **vượt ngưỡng chính sách**. Nếu API cần thông báo chính xác, thay vì chỉ Boolean, hãy trả kết quả có mã lỗi phân biệt hai lý do.
+In the bounded version, `False` can mean either **syntax error** or **policy limit exceeded**. If an API needs precise reporting instead of just a Boolean, return a result with an error code distinguishing the two causes.
 
-### 15.3. Rủi ro về dữ liệu và tài nguyên
+### 15.3. Data and Resource Risks
 
-Dữ liệu JSON hoặc XML gửi qua mạng có thể xuất hiện từ nguồn không tin cậy. Không nên tin rằng chỉ cần thông báo **“ngoặc hợp lệ”** là đủ để phân tích an toàn. Phải xem xét thêm kích thước dữ liệu, mã hóa ký tự, số lượng phần tử, giới hạn xử lý, kiểu dữ liệu và các tính năng parser có thể gây tiêu tốn tài nguyên.
+JSON or XML sent over a network may come from untrusted sources. One must not assume that simply saying **"valid brackets"** suffices for safe parsing. Data size, character encoding, element counts, processing limits, data types, and parser features capable of exhausting resources must also be evaluated.
 
-Đây là nơi mô hình tính toán kết nối với **quản lý bộ nhớ**, **thông lượng** và **độ trễ** của hệ thống thực tế.
+This is where models of computation connect to **memory management**, **throughput**, and **latency** in real systems.
 
-## 16. So sánh các mô hình tính toán theo khả năng ghi nhớ
+## 16. Comparing Models of Computation by Memory Capability
 
-| Mô hình | Bộ nhớ trừu tượng | Loại khả năng tiêu biểu | Giới hạn cần nhớ |
+| Model | Abstract memory | Typical capabilities | Limits to remember |
 | --- | --- | --- | --- |
-| **Ô-tô-mát hữu hạn (FA)** | Số trạng thái hữu hạn | Nhận diện mẫu chính quy, điều kiện hữu hạn | Không nhận được ngoặc cân bằng với độ sâu tùy ý |
-| **PDA** | Trạng thái hữu hạn + một stack không bị chặn trong mô hình | Nhận diện cấu trúc lồng nhau phi ngữ cảnh | Không nhận diện được mọi ngôn ngữ có thể tính toán |
-| **Máy Turing** | Băng nhớ đọc/ghi không bị chặn trong mô hình | Mô tả lớp bài toán tính toán tổng quát | Không đồng nghĩa mọi bài toán có thuật toán hay chạy hữu hạn |
+| **Finite automaton (FA)** | Finite number of states | Recognizing regular patterns, finite conditions | Cannot recognize balanced brackets of arbitrary depth |
+| **PDA** | Finite states + one unbounded stack in the model | Recognizing context-free nested structures | Cannot recognize every computable language |
+| **Turing machine** | Unbounded read/write tape in the model | Describing general computable problems | Does not mean every problem has an algorithm or runs finitely |
 
-Tính năng lực biểu đạt của mô hình có thể hình dung:
+The expressive power hierarchy can be visualized as:
 
 ~~~mermaid
 flowchart TD
-    R["Ngôn ngữ chính quy"] --> C["Ngôn ngữ phi ngữ cảnh"]
-    C --> T["Ngôn ngữ được máy Turing nhận diện"]
+    R["Regular languages"] --> C["Context-free languages"]
+    C --> T["Turing-recognizable languages"]
 ~~~
 
-Các mũi tên ở sơ đồ biểu thị **quan hệ bao hàm**, không phải một thuật toán chuyển đổi bất kỳ chương trình nào thành chương trình khác. Quan hệ này là bao hàm **thực sự**: có ngôn ngữ phi ngữ cảnh không chính quy, và có ngôn ngữ được máy Turing nhận diện nhưng không phi ngữ cảnh.
+Arrows in the diagram indicate **inclusion relationships**, not an arbitrary algorithm converting one program to another. These inclusions are **strict**: there exist context-free languages that are not regular, and Turing-recognizable languages that are not context-free.
 
-Để phân biệt tinh hơn, **PDA không tất định** nhận mọi ngôn ngữ phi ngữ cảnh, trong khi **PDA tất định** không nhận được toàn bộ lớp ấy.
+To distinguish more finely, **nondeterministic PDAs** recognize all context-free languages, whereas **deterministic PDAs** do not recognize the entire class.
 
-### 16.1. Khi nào stack không đủ?
+### 16.1. When Is a Stack Not Enough?
 
-Ngôn ngữ:
+The language:
 
 \[
 L=\{a^n b^n c^n\mid n\ge0\}
 \]
 
-yêu cầu ba khối ký tự có **cùng số lượng**. Đây là ví dụ kinh điển về ngôn ngữ **không phi ngữ cảnh**, nên một PDA thông thường không nhận diện được toàn bộ L.
+requires three blocks of characters with **the same count**. This is a classic example of a **non-context-free** language, so an ordinary PDA cannot recognize all of L.
 
-Trực giác: dùng một stack để đếm và đối chiếu khối a với b có thể làm mất thông tin cần để đồng thời kiểm tra thêm khối c. Đó là minh họa; việc chứng minh hình thức cần công cụ như bổ đề bơm cho ngôn ngữ phi ngữ cảnh hoặc lập luận tương đương.
+Intuition: using one stack to count and match the `a` block against `b` loses the count information needed to simultaneously check the `c` block. That is the intuition; a formal proof requires tools like the pumping lemma for context-free languages or an equivalent argument.
 
-Không nên từ ví dụ này suy ra “máy tính thật chỉ có một stack”. Máy tính đa dụng có nhiều loại bộ nhớ, có thể mô phỏng các cấu trúc khác nhau; **PDA là mô hình trừu tượng** dùng để phân loại năng lực tính toán.
+Do not conclude from this example that "real computers only have one stack." General-purpose computers have versatile memory and can simulate many different structures; **PDA is an abstract model** used to classify computational power.
 
-## 17. Quy trình thiết kế bộ kiểm tra cấu trúc lồng nhau
+## 17. Process for Designing a Nested-Structure Checker
 
-Khi gặp một bài toán mới, có thể làm theo trình tự:
+When facing a new problem, follow this sequence:
 
-1. **Xác định ngôn ngữ đầu vào:** Chỉ dấu ngoặc, hay còn chữ, số, chuỗi, chú thích, dấu thoát?
-2. **Xác định quy tắc lồng nhau:** Những ký hiệu nào mở, ký hiệu nào đóng và cặp tương ứng là gì?
-3. **Định nghĩa điều kiện đúng:** Có chấp nhận chuỗi rỗng không? Có cho phép nối tiếp nhiều nhóm không?
-4. **Chọn thông tin cần lưu:** Chỉ loại dấu mở, hay thêm trạng thái, vị trí, tên thẻ, loại cấu trúc?
-5. **Chọn mô hình:** Stack, parser đệ quy hoặc bộ phân tích theo văn phạm phù hợp.
-6. **Nêu bất biến:** Sau mỗi tiền tố hợp lệ, stack biểu diễn chính xác những cấu trúc đang chờ đóng.
-7. **Thiết kế tình huống lỗi:** Đóng thừa, đóng sai cặp, mở chưa đóng, ký tự lạ, vượt giới hạn.
-8. **Đánh giá độ phức tạp:** Xác định n, độ sâu d và chi phí của mỗi thao tác.
-9. **Kiểm tra mức độ đúng:** Phân biệt nhận diện lồng nhau với kiểm tra cú pháp và ngữ nghĩa đầy đủ.
-10. **Đặt giới hạn vận hành:** Quy định độ sâu, kích thước, timeout và chính sách báo lỗi cho dữ liệu không tin cậy.
+1. **Define the input language:** Brackets only, or also letters, numbers, strings, comments, escape characters?
+2. **Define nesting rules:** Which symbols open, which close, and what are the matching pairs?
+3. **Define validity conditions:** Is the empty string accepted? Are multiple consecutive groups allowed?
+4. **Choose what information to store:** Just opener type, or also state, position, tag name, structure kind?
+5. **Choose a model:** Stack, recursive parser, or grammar-based parser as appropriate.
+6. **State the invariant:** After every valid prefix, the stack accurately represents structures awaiting closure.
+7. **Design error cases:** Extra closer, mismatched pair, unclosed opener, unexpected symbol, limit exceeded.
+8. **Analyze complexity:** Determine n, depth d, and cost per operation.
+9. **Check correctness scope:** Distinguish nesting validation from full syntactic and semantic checks.
+10. **Set operational bounds:** Define depth, size, timeout, and error-reporting policies for untrusted data.
 
-### 17.1. Bảng ca kiểm thử cơ bản
+### 17.1. Basic Test Case Table
 
-| Đầu vào | Kỳ vọng | Điều được kiểm tra |
+| Input | Expected | What is tested |
 | --- | --- | --- |
-| Chuỗi rỗng | Hợp lệ | Quy tắc cho phép \(\varepsilon\) |
-| **()** | Hợp lệ | Một cặp đơn |
-| **()[]{}** | Hợp lệ | Nhiều nhóm nối tiếp |
-| **([{}])** | Hợp lệ | Nhiều loại ngoặc lồng nhau |
-| **([)]** | Không hợp lệ | Đếm đúng số lượng vẫn không đủ |
-| **())** | Không hợp lệ | Dấu đóng thừa |
-| **((** | Không hợp lệ | Dấu mở chưa đóng |
-| **][** | Không hợp lệ | Sai ngay ở tiền tố đầu |
-| **(x)** | Không hợp lệ theo bộ kiểm tra ở Mục 8 | Ký tự ngoài bảng chữ cái |
-| Chuỗi hợp lệ nhưng sâu hơn giới hạn | Từ chối theo chính sách | Kiểm tra giới hạn tài nguyên |
+| Empty string | Valid | Rule permitting \(\varepsilon\) |
+| **()** | Valid | Single pair |
+| **()[]{}** | Valid | Multiple sequential groups |
+| **([{}])** | Valid | Multiple nested bracket types |
+| **([)]** | Invalid | Matching counts alone are insufficient |
+| **())** | Invalid | Extra closing bracket |
+| **((** | Invalid | Unclosed opening brackets |
+| **][** | Invalid | Fails immediately on first prefix |
+| **(x)** | Invalid per checker in Section 8 | Out-of-alphabet character |
+| Valid string deeper than limit | Rejected by policy | Resource limit enforcement |
 
-Bảng này làm rõ **ngôn ngữ mà chương trình chấp nhận**. Một bộ kiểm tra khác có thể bỏ qua các ký tự không phải ngoặc, nhưng đó là **một đặc tả khác** và phải được nêu rõ.
+This table clarifies the **language the program accepts**. Another checker might ignore non-bracket characters, but that is **a different specification** and must be stated explicitly.
 
-## 18. Bài tập tự luyện
+## 18. Practice Exercises
 
-### Bài 1 — Theo dõi stack
+### Exercise 1 — Tracing the Stack
 
-Với chuỗi **{[()]}**, hãy ghi nội dung stack sau mỗi ký tự, từ trái sang phải. Độ sâu lớn nhất bằng bao nhiêu?
+For the string **{[()]}**, write the stack contents after each character from left to right. What is the maximum depth?
 
-### Bài 2 — Phát hiện lỗi sớm
+### Exercise 2 — Early Error Detection
 
-Với **{[(])}**, hãy xác định ký tự đầu tiên khiến thuật toán kiểm tra ngoặc phải từ chối. Giải thích lý do dựa trên phần tử đỉnh stack.
+For **{[(])}**, identify the first character causing the bracket-checking algorithm to reject. Explain why based on the top of the stack.
 
-### Bài 3 — Stack và bộ đếm
+### Exercise 3 — Stack vs. Counter
 
-Giải thích tại sao một bộ đếm tăng khi gặp dấu mở và giảm khi gặp dấu đóng có thể kiểm tra một loại dấu ngoặc, nhưng không đủ khi có nhiều loại dấu ngoặc. Hãy đưa ra phản ví dụ.
+Explain why a counter incremented on opening brackets and decremented on closing brackets can validate one bracket type, yet fails when multiple bracket types exist. Give a counterexample.
 
-### Bài 4 — FA hay PDA?
+### Exercise 4 — FA or PDA?
 
-Xét các yêu cầu:
+Consider the requirements:
 
-1. Nhận diện chuỗi nhị phân kết thúc bằng **101**.
-2. Nhận diện tất cả chuỗi ngoặc tròn cân bằng với độ sâu không giới hạn.
-3. Nhận diện chuỗi ngoặc tròn cân bằng nhưng chỉ cho độ sâu tối đa **3**.
+1. Recognize binary strings ending in **101**.
+2. Recognize all balanced round-parentheses strings of unbounded depth.
+3. Recognize balanced round-parentheses strings with maximum depth **3**.
 
-Với mỗi yêu cầu, cho biết máy trạng thái hữu hạn có thể làm được hay không, và stack có giúp ích gì.
+For each requirement, state whether a finite-state machine can do it, and how a stack helps.
 
-### Bài 5 — Văn phạm
+### Exercise 5 — Grammars
 
-Cho văn phạm:
+Given the grammar:
 
 \[
 S\rightarrow\varepsilon\mid(S)S.
 \]
 
-Hãy cho biết **()()**, **(())**, **(()** và **)(** có thuộc ngôn ngữ được sinh bởi văn phạm này không.
+State whether **()()**, **(())**, **(()**, and **)(** belong to the language generated by this grammar.
 
-### Bài 6 — Phân biệt kiểm tra ngoặc và parser
+### Exercise 6 — Distinguishing Bracket Checking from Parsing
 
-Tại sao một chương trình chỉ đếm dấu **{, }, [, ]** không đủ để xác nhận văn bản sau là JSON hợp lệ?
+Why is a program that only counts **{, }, [, ]** insufficient to confirm the following text is valid JSON?
 
 ~~~json
 {"message": "]", "list": [1, 2]}
 ~~~
 
-Hãy nêu ít nhất ba điều mà JSON parser phải xử lý thêm ngoài việc đếm dấu.
+Name at least three additional things a JSON parser must handle beyond counting delimiters.
 
-### Bài 7 — Độ phức tạp
+### Exercise 7 — Complexity
 
-Một chuỗi ngoặc có n ký tự, độ sâu lồng nhau lớn nhất d.
+A bracket string has n characters and maximum nesting depth d.
 
-1. Độ phức tạp thời gian của thuật toán ở Mục 8 là bao nhiêu?
-2. Bộ nhớ phụ của stack là bao nhiêu?
-3. Nếu n rất lớn nhưng d luôn không vượt 4, kết luận gì về bộ nhớ phụ theo n?
-4. Nếu n ký tự đều là dấu mở, độ sâu d bằng bao nhiêu?
+1. What is the time complexity of the algorithm in Section 8?
+2. What is the auxiliary space of the stack?
+3. If n is very large yet d never exceeds 4, what can we conclude about auxiliary space in terms of n?
+4. If all n characters are opening brackets, what is d?
 
-### Bài 8 — Đệ quy
+### Exercise 8 — Recursion
 
-Với hàm tổng số lồng nhau ở Mục 10, hãy giải thích:
+For the nested sum function in Section 10, explain:
 
-1. Trường hợp cơ sở là gì?
-2. Khi gặp danh sách con, chương trình cần nhớ gì để trở lại danh sách cha?
-3. Tại sao dữ liệu lồng nhau quá sâu có thể gây lỗi dù cấu trúc hợp lệ về mặt toán học?
+1. What is the base case?
+2. When encountering a sublist, what does the program need to remember to resume the parent list?
+3. Why can overly deep nested data fail even if the structure is mathematically valid?
 
-### Bài 9 — Stack tường minh
+### Exercise 9 — Explicit Stack
 
-Đoạn mã lặp ở Mục 12 có sử dụng **O(d)** bộ nhớ trong mọi trường hợp không? Xét một danh sách phẳng chứa 10.000 số và mô tả số phần tử có thể đang chờ trong stack.
+Does the iterative code in Section 12 use **O(d)** space in all cases? Consider a flat list of 10,000 numbers and describe how many elements can be waiting on the stack.
 
-### Bài 10 — Khả năng của mô hình
+### Exercise 10 — Model Capabilities
 
-Giải thích sự khác biệt giữa các ngôn ngữ:
+Explain the difference between the languages:
 
 \[
 L_1=\{a^n b^n\mid n\ge0\}
 \]
 
-và:
+and:
 
 \[
 L_2=\{a^n b^n c^n\mid n\ge0\}.
 \]
 
-Vì sao một PDA nhận được L1, nhưng không có PDA thông thường nào nhận diện toàn bộ L2?
+Why can a PDA recognize L1, whereas no ordinary PDA recognizes all of L2?
 
-### Bài 11 — Thiết kế parser nhỏ
+### Exercise 11 — Designing a Mini Parser
 
-Thiết kế bước xử lý cho các token của danh sách lồng nhau:
+Design the processing steps for tokens of a nested list:
 
 ~~~text
 [ 1 , [ 2 , 3 ] , [ ] ]
 ~~~
 
-Hãy nêu những thông tin cần ghi nhớ tại mỗi mức danh sách, và khi nào kết quả danh sách con được đưa vào danh sách cha.
+State what information must be remembered at each list level, and when a sublist's result is added to its parent list.
 
-### Bài 12 — Tình huống hệ thống thực tế
+### Exercise 12 — Real-World System Scenario
 
-Một API nhận JSON do người dùng gửi. Dữ liệu có thể chứa mảng lồng nhau rất sâu. Hãy đề xuất:
+An API receives JSON submitted by users. Data may contain very deeply nested arrays. Propose:
 
-1. Hai giới hạn tài nguyên.
-2. Một cách phân biệt “sai cú pháp” và “vượt giới hạn”.
-3. Vì sao không nên tự viết bộ kiểm tra ngoặc rồi coi đó là parser JSON hoàn chỉnh?
-4. Khi chuyển parser đệ quy thành parser sử dụng stack tường minh, vấn đề nào được giải quyết và vấn đề nào vẫn còn?
+1. Two resource limits.
+2. One way to distinguish "syntax error" from "limit exceeded."
+3. Why one should not write a custom bracket checker and treat it as a complete JSON parser.
+4. When converting a recursive parser to an explicit-stack parser, which problem is solved and which problems remain?
 
-## 19. Gợi ý lời giải
+## 19. Solution Hints
 
-**Bài 1.** Stack lần lượt: **{**, **{[**, **{[(**, **{[**, **{**, **rỗng**. Độ sâu lớn nhất bằng **3**.
+**Exercise 1.** Stack progression: **{**, **{[**, **{[(**, **{[**, **{**, **empty**. Maximum depth is **3**.
 
-**Bài 2.** Sau ba dấu mở **{[(**, đỉnh là **(**. Ký tự tiếp theo **]** yêu cầu dấu mở **[**, nên bị từ chối ngay tại đó.
+**Exercise 2.** After the three openers **{[(**, the top is **(**. The next character **]** requires opener **[**, so it rejects immediately there.
 
-**Bài 3.** Với chỉ một loại ngoặc, bộ đếm phải không âm ở mọi tiền tố và bằng 0 khi kết thúc. Với nhiều loại, chuỗi **([)]** có số lượng đóng/mở cân bằng cho từng loại nhưng thứ tự sai; chỉ bộ đếm không giữ được dấu mở gần nhất.
+**Exercise 3.** With one bracket type, a counter must stay non-negative at every prefix and reach 0 at the end. With multiple types, **([)]** has balanced counts for each type yet wrong order; a counter alone cannot keep track of the most recent opener.
 
-**Bài 4.** (1) FA đủ vì chỉ cần nhớ hữu hạn ký tự cuối. (2) Không FA nào nhận được mọi độ sâu; PDA có stack xử lý được. (3) FA vẫn làm được vì độ sâu chỉ có số trường hợp hữu hạn; stack cũng làm được nhưng không bắt buộc theo lý thuyết.
+**Exercise 4.** (1) FA suffices since only finitely many trailing characters need remembering. (2) No FA recognizes all depths; a PDA with a stack handles it. (3) FA still works because depth has only finitely many cases; a stack also works though not theoretically required.
 
-**Bài 5.** **()()** và **(())** thuộc ngôn ngữ. **(()** thiếu dấu đóng, **)(** bắt đầu bằng dấu đóng nên không thuộc.
+**Exercise 5.** **()()** and **(())** belong to the language. **(()** lacks a closer, **)(** starts with a closer, so neither belongs.
 
-**Bài 6.** Dấu **]** trong chuỗi **"]"** không phải dấu đóng mảng. Parser phải hiểu ít nhất chuỗi và dấu nháy/thoát, dấu phẩy và dấu hai chấm, kiểu giá trị và vị trí kết thúc cấu trúc.
+**Exercise 6.** The **]** inside string **"]"** is not an array closer. A parser must at minimum understand strings and quotes/escapes, commas and colons, value types, and structure termination positions.
 
-**Bài 7.** (1) O(n). (2) O(d). (3) Nếu d ≤ 4 và kiểu thông tin mỗi mức có kích thước bị chặn, bộ nhớ phụ O(1) theo n. (4) d = n, stack có thể dùng O(n).
+**Exercise 7.** (1) O(n). (2) O(d). (3) If d ≤ 4 and per-level metadata has bounded size, auxiliary space is O(1) in n. (4) d = n, stack can use O(n).
 
-**Bài 8.** (1) Đầu vào là số nguyên, trả về chính số đó. (2) Khung lời gọi giữ thông tin tiếp tục tính tổng và duyệt các phần tử còn lại. (3) Giới hạn call stack hoặc giới hạn đệ quy của runtime có thể bị vượt, dù dữ liệu hợp lệ.
+**Exercise 8.** (1) Input is an integer, return that integer. (2) The call frame retains state to continue summing and iterating remaining elements. (3) Call stack limits or runtime recursion limits can be exceeded even for valid data.
 
-**Bài 9.** **Không**. Với danh sách phẳng 10.000 số, thuật toán đẩy 10.000 phần tử lên stack để chờ xử lý nên bộ nhớ phụ có thể O(N), trong khi độ sâu lồng nhau chỉ nhỏ.
+**Exercise 9.** **No**. On a flat list of 10,000 numbers, the algorithm pushes all 10,000 items onto the stack awaiting processing, so auxiliary space can be O(N) while nesting depth is small.
 
-**Bài 10.** L1 cần đối chiếu số a với số b: stack có thể push cho từng a rồi pop cho từng b. L2 yêu cầu thêm khối c bằng đúng cùng số lượng; L2 không phi ngữ cảnh, nên PDA một stack theo mô hình thông thường không nhận diện được toàn bộ.
+**Exercise 10.** L1 requires matching the count of `a`s with `b`s: a stack can push for each `a` and pop for each `b`. L2 adds a third block `c` of the exact same count; L2 is not context-free, so a standard one-stack PDA cannot recognize all of it.
 
-**Bài 11.** Mỗi mức có thể giữ danh sách đang được xây dựng, trạng thái chờ phần tử/dấu phẩy/dấu đóng và vị trí đầu vào. Khi gặp dấu **]** hợp lệ, hoàn tất danh sách hiện tại và trả kết quả để phần tử ấy được thêm vào danh sách cha.
+**Exercise 11.** Each level can hold the list being built, state awaiting element/comma/closer, and input position. Upon seeing a valid **]**, finalize the current list and return it to be appended as an element to the parent list.
 
-**Bài 12.** Có thể giới hạn độ dài byte đầu vào và độ sâu lồng nhau; trả mã lỗi khác nhau cho dữ liệu sai cú pháp và quá giới hạn. Bộ kiểm tra ngoặc bỏ sót chuỗi, dấu thoát, dấu phẩy, cú pháp số và nhiều quy tắc khác. Chuyển sang stack tường minh có thể tránh phụ thuộc vào độ sâu call stack của hàm đệ quy, nhưng **không xóa giới hạn bộ nhớ tổng, thời gian xử lý hoặc yêu cầu parser đúng cú pháp**.
+**Exercise 12.** One can limit input byte length and nesting depth; return distinct error codes for malformed syntax vs. limit exceeded. A bracket checker misses strings, escapes, commas, number syntax, and many other rules. Switching to an explicit stack avoids dependence on recursive call-stack depth, but **does not remove total memory bounds, processing time limits, or the need for a syntactically accurate parser**.
 
-## 20. Danh sách tự kiểm tra
+## 20. Self-Check List
 
-Trước khi xây dựng một bộ kiểm tra cấu trúc lồng nhau, hãy tự hỏi:
+Before building a nested-structure checker, ask yourself:
 
-- [ ] Đã định nghĩa chính xác bảng chữ cái, token và phạm vi cú pháp chưa?
-- [ ] Đã xác định **mỗi dấu mở khớp với dấu đóng nào**?
-- [ ] Stack cần lưu loại dấu, vị trí hay trạng thái parser nào?
-- [ ] Đã kiểm tra lỗi **đóng quá sớm**, **đóng sai loại** và **mở chưa đóng**?
-- [ ] Có điều kiện **đọc hết đầu vào** trước khi chấp nhận không?
-- [ ] Đã phân biệt **kiểm tra ngoặc** với **kiểm tra cú pháp đầy đủ**?
-- [ ] Khi dùng đệ quy, có trường hợp cơ sở và giới hạn độ sâu không?
-- [ ] Khi dùng stack tường minh, đã ước lượng đúng số phần tử có thể đang chờ chưa?
-- [ ] Đã đánh giá thời gian O(n) và bộ nhớ theo độ sâu hoặc số tác vụ còn chờ chưa?
-- [ ] Đã đặt giới hạn kích thước và độ sâu cho dữ liệu không tin cậy chưa?
-- [ ] Đã kiểm tra lỗi kiểu dữ liệu, chuỗi, dấu thoát và timeout khi tích hợp parser trong hệ thống thực tế chưa?
-- [ ] Đã xác định rõ mô hình lý thuyết có stack không giới hạn khác với tài nguyên hữu hạn của máy tính thật như thế nào?
+- [ ] Have alphabet, tokens, and syntactic scope been precisely defined?
+- [ ] Has **which opener matches which closer** been specified?
+- [ ] Does the stack need to store bracket types, positions, or parser state?
+- [ ] Have **early close**, **mismatched type**, and **unclosed opener** errors been checked?
+- [ ] Is there a condition ensuring **all input is read** before accepting?
+- [ ] Have **bracket checking** and **full syntax checking** been distinguished?
+- [ ] If using recursion, are there a base case and depth limit?
+- [ ] If using an explicit stack, has the number of pending items been properly estimated?
+- [ ] Have O(n) time and space in terms of depth or pending tasks been evaluated?
+- [ ] Have size and depth limits been enforced for untrusted data?
+- [ ] Have data types, strings, escapes, and timeouts been checked when integrating the parser into a real system?
+- [ ] Is it clear how the theoretical unbounded-stack model differs from finite physical computer resources?
 
-## 21. Tổng kết
+## 21. Summary
 
-**Stack** cung cấp cơ chế **vào sau, ra trước**, thích hợp để nhớ cấu trúc nào được mở gần nhất và cần được đóng trước. Máy trạng thái hữu hạn không đủ để nhận diện dấu ngoặc cân bằng ở độ sâu không bị chặn, nhưng **pushdown automaton** có thể làm việc này bằng cách phối hợp trạng thái điều khiển với stack.
+A **stack** provides a **last-in, first-out** mechanism suited for remembering which structure was opened most recently and must be closed first. Finite-state machines cannot recognize balanced brackets at unbounded depth, whereas a **pushdown automaton** does so by coordinating finite control states with a stack.
 
-Hệ thống có stack liên kết chặt với **văn phạm phi ngữ cảnh**, **phân tích cú pháp**, **cây cấu trúc**, **đệ quy** và **call stack**. Trong thuật toán kiểm tra ngoặc, n ký tự được xử lý trong O(n) thời gian và dùng O(d) bộ nhớ phụ với d là độ sâu lớn nhất. Khi xử lý dữ liệu tổng quát, chi phí còn tùy số phần tử chờ và cách quản lý trạng thái.
+Stack-based systems closely connect to **context-free grammars**, **parsing**, **syntax trees**, **recursion**, and the **call stack**. In the bracket-checking algorithm, n characters are processed in O(n) time using O(d) auxiliary space where d is maximum depth. When processing general data, costs also depend on pending items and state management.
 
-Trong ứng dụng thực, **cú pháp lồng nhau đúng** mới là một phần của yêu cầu. Hệ điều hành và runtime giới hạn bộ nhớ, mạng có thể cung cấp dữ liệu lỗi hoặc quá lớn, cơ sở dữ liệu và chương trình có thêm ràng buộc ngữ nghĩa. Hiểu mô hình tính toán giúp người học biết **stack giải quyết được loại vấn đề nào**, đồng thời biết lúc nào phải bổ sung parser, kiểm tra kiểu, giới hạn tài nguyên và kiểm thử hệ thống để chương trình vận hành đúng.
-
+In real applications, **valid nested syntax** is only part of the requirement. Operating systems and runtimes limit memory, networks can deliver malformed or oversized data, and databases and programs enforce additional semantic constraints. Understanding computation models helps learners know **which problems stacks solve**, and when to add proper parsers, type checking, resource bounds, and system testing so programs operate reliably.

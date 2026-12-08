@@ -1,46 +1,46 @@
-# Xác định nơi sở hữu hợp đồng để tránh phụ thuộc ngược
+# Determining contract ownership to avoid reverse dependencies
 
-Trong kiến trúc phân tầng, các tầng cần trao đổi dữ liệu và gọi khả năng của nhau thông qua những hợp đồng rõ ràng. Một hợp đồng có thể là interface, kiểu dữ liệu, command, query, event hoặc API schema. Vấn đề quan trọng là tầng nào có quyền định nghĩa và thay đổi hợp đồng đó.
+In a layered architecture, layers need to exchange data and invoke one another's capabilities through clear contracts. A contract can be an interface, data type, command, query, event, or API schema. The key question is which layer has the authority to define and change that contract.
 
-Quy tắc hữu ích là đặt hợp đồng tại ranh giới của phần có ý nghĩa và có trách nhiệm sử dụng nó. Với một cổng mà Application cần để gọi ra ngoài, Application thường sở hữu interface và các kiểu dữ liệu của cổng; Infrastructure cung cấp implementation. Với dữ liệu HTTP, Presentation sở hữu request/response DTO của giao thức. Cách đặt này giúp tầng triển khai phụ thuộc vào hợp đồng ổn định, thay vì buộc tầng nghiệp vụ phụ thuộc ngược vào chi tiết kỹ thuật.
+A useful rule is to place the contract at the boundary of the part that gives it meaning and is responsible for using it. For a port that Application needs to call outward, Application typically owns the port's interface and data types; Infrastructure provides the implementation. For HTTP data, Presentation owns the protocol's request/response DTOs. This placement makes the implementation layer depend on a stable contract, rather than forcing the business layer to depend inversely on technical details.
 
-Trong module **Học tổ chức phần mềm theo kiến trúc phân tầng**, việc xác định quyền sở hữu hợp đồng giúp kiểm soát hướng phụ thuộc giữa Presentation, Application, Domain và Data Access/Infrastructure. Không có một vị trí duy nhất đúng cho mọi interface; cần xét hợp đồng đang diễn đạt ngữ nghĩa của ai và ai có quyền quyết định nó thay đổi như thế nào.
+In the module **Learning how to organize software using layered architecture**, determining contract ownership helps control dependency direction across Presentation, Application, Domain, and Data Access/Infrastructure. There is no single universal location for every interface; you must examine whose semantics the contract expresses and who has the authority to decide how it changes.
 
-## 1. Hợp đồng là gì và vì sao quyền sở hữu quan trọng?
+## 1. What is a contract and why does ownership matter?
 
-Hợp đồng là thỏa thuận về cách hai thành phần cộng tác. Nó quy định một hoặc nhiều điều sau:
+A contract is an agreement on how two components collaborate. It specifies one or more of the following:
 
-- Những thao tác mà bên gọi có thể yêu cầu.
-- Dữ liệu đầu vào và đầu ra, cùng ý nghĩa của từng trường.
-- Điều kiện hợp lệ, kết quả có thể xảy ra và cách biểu diễn lỗi.
-- Bảo đảm về thứ tự, tính nhất quán, giao dịch, tính lặp an toàn hoặc thời hạn phản hồi.
-- Quy tắc tương thích khi một bên thay đổi.
+- Operations that the caller can request.
+- Input and output data, along with the meaning of each field.
+- Validity conditions, possible outcomes, and how errors are represented.
+- Guarantees regarding ordering, consistency, transactions, idempotency, or response timeouts.
+- Compatibility rules when one side changes.
 
-Ví dụ, PaymentGateway có thể quy định Application được yêu cầu cấp phép thanh toán bằng một số tiền và mã giao dịch, sau đó nhận kết quả được chấp nhận hoặc bị từ chối. Hợp đồng này diễn đạt điều mà ca sử dụng thanh toán cần. Nó không nên yêu cầu Application biết endpoint HTTP của nhà cung cấp, tên header xác thực hay cấu trúc JSON riêng của đối tác.
+For example, `PaymentGateway` may specify that Application can request payment authorization using an amount and transaction ID, then receive an approved or rejected outcome. This contract expresses what the payment use case needs. It should not require Application to know the provider's HTTP endpoint, authentication header names, or partner-specific JSON structure.
 
-Nếu hợp đồng nằm sai tầng, phụ thuộc có thể đi ngược hướng kiến trúc. Chẳng hạn, một service nghiệp vụ import JpaRepository chỉ để lưu đơn hàng. Khi đó, mã Application phải biết Spring Data JPA. Nếu sau này thay đổi cách lưu trữ, phần nghiệp vụ cũng phải thay đổi theo chi tiết kỹ thuật.
+If a contract sits in the wrong layer, dependencies can point against the architectural direction. For instance, a business service imports `JpaRepository` just to save an order. In that case, Application code has to know about Spring Data JPA. If the storage mechanism changes later, business code must also change to follow technical details.
 
-Quyền sở hữu hợp đồng không chỉ là vị trí đặt file interface. Nó xác định ai có quyền quyết định ngữ nghĩa, ai cần được thông báo khi hợp đồng thay đổi và ai chịu trách nhiệm giữ tính tương thích.
+Contract ownership is not just about where the interface file is placed. It defines who has the authority to determine semantics, who needs to be notified when the contract changes, and who is responsible for maintaining compatibility.
 
-## 2. Phân biệt hướng gọi lúc chạy và hướng phụ thuộc khi biên dịch
+## 2. Distinguishing runtime call flow from compile-time dependency direction
 
-Hai hướng này có thể khác nhau. Trong kiến trúc hướng phụ thuộc vào abstraction, một tầng cao gọi một interface, nhưng implementation cụ thể lại nằm ở tầng thấp hơn.
+These two directions can differ. In an architecture centered on abstractions, a higher layer calls an interface, while the concrete implementation resides in a lower layer.
 
 ~~~mermaid
 flowchart TB
     P[Presentation]
-    A[Application: use case và port]
-    D[Domain: quy tắc nghiệp vụ]
-    I[Infrastructure: adapter và framework]
-    P -->|phụ thuộc| A
-    A -->|phụ thuộc| D
-    I -->|implements port của| A
-    I -->|dùng chi tiết kỹ thuật| DB[(Database / API ngoài)]
+    A[Application: use cases and ports]
+    D[Domain: business rules]
+    I[Infrastructure: adapters and frameworks]
+    P -->|depends on| A
+    A -->|depends on| D
+    I -->|implements ports of| A
+    I -->|uses technical details| DB[(Database / External API)]
 ~~~
 
-Các mũi tên thể hiện hướng phụ thuộc khi biên dịch: mã ở đầu mũi tên biết và sử dụng hợp đồng ở phía sau. Infrastructure phụ thuộc vào Application port để triển khai interface. Application không cần import lớp adapter.
+The arrows represent compile-time dependency direction: code at the tail of an arrow knows about and uses the contract at the head. Infrastructure depends on the Application port in order to implement the interface. Application does not need to import the adapter class.
 
-Lúc chạy, luồng có thể đi theo hướng ngược lại ở ranh giới interface:
+At runtime, the flow can travel in the opposite direction across the interface boundary:
 
 ~~~mermaid
 sequenceDiagram
@@ -51,47 +51,47 @@ sequenceDiagram
     participant A as JpaOrderRepositoryAdapter
     participant DB as Database
     C->>U: execute(command)
-    U->>S: gọi implementation use case
+    U->>S: invokes use case implementation
     S->>R: save(order)
-    Note over R,A: Spring inject adapter triển khai port
-    R->>A: lời gọi interface được dispatch
-    A->>DB: ghi dữ liệu
-    DB-->>A: kết quả
-    A-->>S: hoàn tất
-    S-->>C: kết quả use case
+    Note over R,A: Spring injects adapter implementing the port
+    R->>A: interface call is dispatched
+    A->>DB: writes data
+    DB-->>A: result
+    A-->>S: completes
+    S-->>C: use case result
 ~~~
 
-Dependency injection giúp kết nối interface với implementation lúc khởi động. Việc Application gọi một phương thức interface không có nghĩa Application phải phụ thuộc vào lớp cụ thể thực hiện phương thức đó.
+Dependency injection connects the interface to its implementation at startup. The fact that Application calls an interface method does not mean Application must depend on the concrete class executing that method.
 
-Phân biệt hai hướng này giúp tránh nhầm lẫn khi đọc sơ đồ: hướng điều khiển (control flow) mô tả thành phần nào gọi thành phần nào khi chạy; hướng phụ thuộc (source/code dependency) mô tả mã nguồn cần biết định nghĩa nào để biên dịch. Kiến trúc phân tầng thường quan tâm đặc biệt tới hướng phụ thuộc để chi tiết thay đổi ít lan lên tầng nghiệp vụ.
+Distinguishing these two directions prevents confusion when reading diagrams: control flow describes which component calls which at runtime; dependency direction (source/code dependency) describes which definitions source code needs to know to compile. Layered architecture pays special attention to dependency direction so that changes in technical details rarely propagate upward into business layers.
 
-## 3. Quy tắc xác định chủ sở hữu: ai cần hợp đồng và hợp đồng nói về điều gì?
+## 3. Rules for determining ownership: who needs the contract and what is it about?
 
-Khi đặt một hợp đồng, hãy lần lượt trả lời:
+When placing a contract, answer in order:
 
-1. **Ai là bên tiêu thụ?** Thành phần nào cần gọi thao tác hoặc đọc kiểu dữ liệu này?
-2. **Hợp đồng diễn đạt ngữ nghĩa của ai?** Nó mô tả ca sử dụng, quy tắc miền, giao thức HTTP hay cách truy cập một công nghệ?
-3. **Ai cần có quyền thay đổi nó?** Bên nào hiểu rõ nhất nhu cầu và có trách nhiệm giữ các caller hoạt động?
-4. **Ai triển khai?** Thành phần nào có thể cung cấp cách thực hiện mà không làm rò chi tiết của nó qua hợp đồng?
+1. **Who is the consumer?** Which component needs to invoke this operation or read this data type?
+2. **Whose semantics does the contract express?** Does it describe a use case, a domain rule, an HTTP protocol, or how a technology is accessed?
+3. **Who needs the authority to change it?** Which side best understands the requirements and is responsible for keeping callers working?
+4. **Who implements it?** Which component can provide the implementation without leaking its details through the contract?
 
-Với một outbound port do Application cần, Application thường sở hữu hợp đồng vì Application định nghĩa mục đích và kết quả cần có. Infrastructure sở hữu adapter cụ thể. Với một API công khai do dịch vụ cung cấp cho nhiều client, nhà cung cấp API chịu trách nhiệm công bố và duy trì schema tương thích; các client là bên tiêu thụ. Vì thế, không nên biến “consumer sở hữu hợp đồng” thành quy tắc cứng cho mọi loại giao tiếp. Cần xét ranh giới và quyền quyết định ngữ nghĩa.
+For an outbound port needed by Application, Application typically owns the contract because Application defines the purpose and desired outcome. Infrastructure owns the concrete adapter. For a public API provided by a service to many clients, the API provider is responsible for publishing and maintaining a compatible schema; clients are consumers. Therefore, do not turn "consumer owns the contract" into a rigid rule for every type of communication. Examine the boundary and who controls the semantics.
 
-Một cách ghi nhớ thực tế:
+A practical rule of thumb:
 
-| Loại hợp đồng | Nơi thường sở hữu | Lý do |
+| Contract type | Typical owner | Reason |
 |---|---|---|
-| Use case input/output và application port | Application | Mô tả điều ca sử dụng cần và cung cấp |
-| Quy tắc, value object hoặc interface gắn chặt với mô hình miền | Domain | Là một phần ngôn ngữ và chính sách của miền |
-| HTTP request/response DTO, view model | Presentation | Phản ánh giao thức hoặc nhu cầu hiển thị |
-| JPA entity, Spring Data repository, SQL row mapping | Infrastructure | Phản ánh công nghệ và schema lưu trữ |
-| Public API schema do dịch vụ công bố | Dịch vụ cung cấp API | Dịch vụ chịu trách nhiệm hợp đồng tương thích với client |
-| Message/event schema liên tổ chức | Bên sở hữu capability hoặc nhóm quản trị event contract đã thống nhất | Cần một đầu mối chịu trách nhiệm phiên bản và tương thích giữa producer/consumer |
+| Use case input/output and application ports | Application | Describes what the use case needs and provides |
+| Rules, value objects, or interfaces tightly bound to the domain model | Domain | Part of the domain's language and policies |
+| HTTP request/response DTOs, view models | Presentation | Reflects protocol or display needs |
+| JPA entities, Spring Data repositories, SQL row mappings | Infrastructure | Reflects storage technology and schema |
+| Public API schema published by a service | Service providing the API | The service is responsible for client-compatible contracts |
+| Cross-organization message/event schema | Agreed capability owner or event contract governance team | Needs a single point of accountability for versioning and producer/consumer compatibility |
 
-## 4. Ví dụ: Application sở hữu outbound port, Infrastructure triển khai
+## 4. Example: Application owns outbound port, Infrastructure implements it
 
-Giả sử use case đặt hàng cần tính phí thanh toán. Application cần một khả năng nghiệp vụ ở mức “ủy quyền thanh toán”, nhưng không cần biết nhà cung cấp dùng REST, SDK hay một hệ thống giả lập.
+Suppose an order placement use case needs to charge a payment. Application needs a business capability at the level of "authorize payment," without needing to know whether the provider uses REST, an SDK, or a mock system.
 
-Đặt port và kiểu dữ liệu mà nó hiểu trong Application:
+Place the port and the data types it understands in Application:
 
 ~~~java
 package com.example.shop.application.port;
@@ -115,7 +115,7 @@ public interface PaymentGateway {
 }
 ~~~
 
-Use case phụ thuộc vào port:
+The use case depends on the port:
 
 ~~~java
 package com.example.shop.application;
@@ -156,7 +156,7 @@ public class ConfirmOrderService {
 }
 ~~~
 
-Infrastructure triển khai port bằng một nhà cung cấp cụ thể:
+Infrastructure implements the port using a specific provider:
 
 ~~~java
 package com.example.shop.infrastructure.payment;
@@ -189,15 +189,15 @@ public class HttpPaymentGatewayAdapter implements PaymentGateway {
 }
 ~~~
 
-Các kiểu ProviderChargeRequest, ProviderChargeResponse và PaymentProviderClient thuộc adapter Infrastructure. Chúng phản ánh API của nhà cung cấp và không nên xuất hiện trong hợp đồng Application. Khi đổi nhà cung cấp, adapter có thể thay đổi cách ánh xạ mà không buộc use case import SDK hoặc kiểu dữ liệu của đối tác.
+Types like `ProviderChargeRequest`, `ProviderChargeResponse`, and `PaymentProviderClient` belong to the Infrastructure adapter. They reflect the provider's API and should not appear in the Application contract. When changing providers, the adapter can change its mapping without forcing the use case to import partner SDKs or data types.
 
-Ví dụ đã lược bỏ phần xử lý lỗi mạng, timeout, retry và idempotency. Trong hệ thống thật, cần xác định rõ các hành vi đó ở hợp đồng và chính sách của Application/Infrastructure. Ví dụ cũng không hàm ý việc thanh toán và lưu đơn hàng có thể luôn nằm trong cùng một database transaction; tích hợp thanh toán bên ngoài cần thiết kế trạng thái và phục hồi riêng.
+This example omits network error handling, timeouts, retries, and idempotency. In a real system, those behaviors must be explicitly defined in Application/Infrastructure contracts and policies. The example also does not imply that payment and saving the order can always sit within the same database transaction; external payment integration requires dedicated state and recovery design.
 
-## 5. Đặt hợp đồng repository trong Domain hay Application?
+## 5. Should repository contracts sit in Domain or Application?
 
-Câu trả lời phụ thuộc vào ý nghĩa của interface.
+The answer depends on the meaning of the interface.
 
-Nếu repository là một phần cách Domain làm việc với aggregate và ngôn ngữ miền, có thể đặt interface trong Domain:
+If the repository is part of how Domain works with aggregates and speaks the domain language, the interface can be placed in Domain:
 
 ~~~java
 package com.example.shop.domain.order;
@@ -208,9 +208,9 @@ public interface OrderRepository {
 }
 ~~~
 
-Domain hoặc Application có thể dùng hợp đồng đó, còn Infrastructure triển khai bằng JPA. Đây là lựa chọn phù hợp khi hợp đồng gắn chặt với vòng đời aggregate, định danh miền và cách lưu/khôi phục đối tượng miền.
+Domain or Application can use that contract, while Infrastructure implements it with JPA. This is appropriate when the contract is closely tied to aggregate lifecycles, domain identifiers, and saving/restoring domain objects.
 
-Nếu một cổng chỉ phục vụ riêng ca sử dụng Application, chẳng hạn truy vấn báo cáo theo nhiều bộ lọc và trả một projection dành cho màn hình, đặt interface trong Application thường tự nhiên hơn:
+If a port serves only an Application use case—for example, querying a report with multiple filters and returning a projection tailored for a screen—placing the interface in Application is usually more natural:
 
 ~~~java
 package com.example.shop.application.orderhistory;
@@ -220,20 +220,20 @@ public interface SearchOrderHistory {
 }
 ~~~
 
-OrderHistoryPage và OrderHistoryFilter khi đó là kiểu dữ liệu thuộc hợp đồng của use case. Infrastructure có thể dùng SQL hoặc Spring Data projection để cung cấp kết quả.
+`OrderHistoryPage` and `OrderHistoryFilter` are then data types belonging to the use case contract. Infrastructure can use SQL or Spring Data projections to supply the results.
 
-Không cần chuyển tất cả repository vào Domain hoặc tất cả vào Application theo một quy tắc máy móc. Hãy đặt interface gần ngữ nghĩa mà nó phục vụ, đồng thời giữ cho Domain không phụ thuộc Application, Infrastructure hay framework.
+Do not move all repositories into Domain or all into Application by mechanical rule. Place the interface close to the semantics it serves while keeping Domain free of dependencies on Application, Infrastructure, or frameworks.
 
-## 6. Hợp đồng dữ liệu ở từng ranh giới: đừng dùng một DTO cho mọi tầng
+## 6. Data contracts at each boundary: don't use one DTO for every layer
 
-Một lỗi phổ biến là tạo một lớp OrderDto dùng từ controller qua application, domain và persistence. Lúc đầu điều đó có vẻ tiết kiệm mapping, nhưng các tầng có nhu cầu khác nhau:
+A common mistake is creating an `OrderDto` class used from the controller through application, domain, and persistence. At first it seems to save mapping effort, but layers have different needs:
 
-- Presentation cần định dạng giao thức, tên trường JSON, validation và cấu trúc phản hồi.
-- Application cần command/query diễn đạt ý định của ca sử dụng và output phục vụ bên gọi.
-- Domain cần entity, value object và quy tắc có ý nghĩa nghiệp vụ.
-- Infrastructure cần entity lưu trữ, projection và kiểu dữ liệu do thư viện kỹ thuật yêu cầu.
+- Presentation needs protocol formatting, JSON field names, validation, and response structure.
+- Application needs commands/queries expressing use case intent and outputs serving callers.
+- Domain needs entities, value objects, and rules with business meaning.
+- Infrastructure needs persistence entities, projections, and data types required by technical libraries.
 
-Ví dụ, request HTTP có thể chứa productId và quantity. Application command còn có thể cần customerId lấy từ principal đã xác thực. Domain có thể biểu diễn ProductId, Quantity và Money bằng value object. Entity JPA có thể dùng UUID, decimal và các cột quan hệ. Những kiểu này không nhất thiết phải giống nhau.
+For example, an HTTP request might contain `productId` and `quantity`. The application command might also need `customerId` obtained from the authenticated principal. The domain might represent `ProductId`, `Quantity`, and `Money` using value objects. The JPA entity might use `UUID`, decimals, and relational columns. These types do not have to look identical.
 
 ~~~mermaid
 flowchart LR
@@ -242,15 +242,15 @@ flowchart LR
     A[Application Command / Result]
     D[Domain Model]
     I[Persistence Entity]
-    H -->|parse và validate| P
+    H -->|parse and validate| P
     P -->|map| A
-    A -->|thực thi quy tắc| D
+    A -->|execute rules| D
     D -->|adapter mapping| I
 ~~~
 
-Chuyển đổi dữ liệu ở ranh giới có chi phí, nhưng nó làm rõ ai chịu trách nhiệm với cấu trúc đó. Không cần tạo mapper riêng cho một phép đổi đơn giản chỉ có một nơi dùng; điều quan trọng là không để kiểu của một tầng vô tình trở thành hợp đồng bắt buộc của tất cả tầng khác.
+Converting data at boundaries has a cost, but it clarifies who is responsible for each structure. You do not need a separate mapper for a simple single-use conversion; what matters is not letting one layer's type accidentally become a mandatory contract for every other layer.
 
-Ví dụ, Presentation định nghĩa request DTO:
+For instance, Presentation defines a request DTO:
 
 ~~~java
 package com.example.shop.presentation.http;
@@ -261,7 +261,7 @@ public record PlaceOrderRequest(
 ) {}
 ~~~
 
-Application định nghĩa command:
+Application defines a command:
 
 ~~~java
 package com.example.shop.application.order;
@@ -273,7 +273,7 @@ public record PlaceOrderCommand(
 ) {}
 ~~~
 
-Controller chuyển DTO thành command:
+The controller converts the DTO into a command:
 
 ~~~java
 @PostMapping("/orders")
@@ -294,11 +294,11 @@ public ResponseEntity<OrderResponse> place(
 }
 ~~~
 
-Application không cần import PlaceOrderRequest, ResponseEntity hay AppPrincipal. Nếu giao thức thay đổi từ REST sang message consumer, adapter đầu vào mới có thể tạo cùng command để gọi use case.
+Application does not need to import `PlaceOrderRequest`, `ResponseEntity`, or `AppPrincipal`. If the protocol changes from REST to a message consumer, the new input adapter can construct the exact same command to invoke the use case.
 
-## 7. Tránh phụ thuộc ngược qua package và module
+## 7. Avoiding reverse dependencies through packages and modules
 
-Cấu trúc package nên giúp người đọc nhận ra hợp đồng thuộc tầng nào:
+Package structure should help readers recognize which layer owns a contract:
 
 ~~~text
 com.example.shop
@@ -326,62 +326,62 @@ com.example.shop
         └── HttpPaymentGatewayAdapter.java
 ~~~
 
-Hướng phụ thuộc có thể được kiểm soát bằng quy ước package, module Java hoặc công cụ kiểm tra kiến trúc. Nếu chia thành module build riêng, có thể đặt quan hệ như sau:
+Dependency direction can be enforced through package conventions, Java modules, or architecture testing tools. If split into separate build modules, relationships can be configured as follows:
 
-- presentation phụ thuộc application để gọi use case.
-- application phụ thuộc domain và các kiểu hợp đồng do Application sở hữu.
-- infrastructure phụ thuộc application/domain để triển khai các port.
-- domain không phụ thuộc presentation, application hay infrastructure.
+- `presentation` depends on `application` to invoke use cases.
+- `application` depends on `domain` and contract types owned by Application.
+- `infrastructure` depends on `application`/`domain` to implement ports.
+- `domain` depends on neither `presentation`, `application`, nor `infrastructure`.
 
-Một dự án không nhất thiết phải tách thành nhiều Gradle/Maven module ngay từ đầu. Package và quy tắc review cũng có thể tạo ranh giới đủ rõ. Khi hệ thống lớn hơn hoặc nhiều nhóm cùng phát triển, module build riêng và kiểm tra dependency tự động giúp ngăn vi phạm sớm hơn.
+A project does not have to split into multiple Gradle/Maven modules from the start. Packages and review conventions can also establish sufficiently clear boundaries. As the system grows or multiple teams collaborate, separate build modules and automated dependency checks help prevent violations earlier.
 
-Tránh tạo một package common hoặc shared chứa mọi DTO, entity, enum và interface chỉ vì nhiều tầng cùng cần import. Một module dùng chung không có chủ sở hữu rõ ràng thường trở thành nơi tập trung phụ thuộc, khiến thay đổi nhỏ buộc nhiều thành phần cập nhật. Chỉ chia sẻ một kiểu khi các bên thực sự đồng thuận cùng một ngữ nghĩa và có cơ chế quản lý thay đổi.
+Avoid creating a `common` or `shared` package containing every DTO, entity, enum, and interface simply because multiple layers need to import them. A shared module without clear ownership often becomes a dependency magnet, where small changes force updates across many components. Share a type only when parties genuinely agree on the same semantics and have a change management mechanism.
 
-## 8. Khi nào hợp đồng thuộc nhà cung cấp thay vì bên tiêu thụ?
+## 8. When does a contract belong to the provider instead of the consumer?
 
-Với các cổng outbound bên trong ứng dụng, bên tiêu thụ thường định nghĩa abstraction vì nó quyết định khả năng cần có. Nhưng ở một số ranh giới, hợp đồng được công bố bởi bên cung cấp.
+For internal outbound ports within an application, the consumer typically defines the abstraction because it decides what capability it needs. However, at certain boundaries, the contract is published by the provider.
 
-Ví dụ, một dịch vụ quản lý khách hàng công bố REST API GET /customers/{id}. Dịch vụ đó sở hữu public API schema và chịu trách nhiệm thông báo, quản lý phiên bản và duy trì tương thích với các client. Client không nên tự thay đổi schema của dịch vụ. Thay vào đó, client có thể tạo adapter hoặc client interface riêng để ánh xạ API công khai sang mô hình mà use case nội bộ cần.
+For instance, a customer management service publishes a REST API `GET /customers/{id}`. That service owns the public API schema and is responsible for notifying, versioning, and maintaining compatibility with clients. Clients should not unilaterally alter the service's schema. Instead, a client can create its own adapter or client interface to map the public API into the model needed by internal use cases.
 
-Với event do một hệ thống phát ra, producer thường công bố schema và ý nghĩa event. Nhưng nếu event được chia sẻ giữa nhiều miền hoặc nhiều nhóm, cần thống nhất một chủ sở hữu capability/schema registry và quy tắc versioning. Không nên để một thư viện shared-events tự phát triển không kiểm soát mà không có nhóm chịu trách nhiệm.
+For events emitted by a system, the producer typically publishes the event schema and meaning. However, if an event is shared across multiple domains or teams, a capability/schema registry owner and versioning rules must be agreed upon. Do not let a `shared-events` library grow uncontrolled without an accountable owning team.
 
-Có thể phân biệt:
+We can distinguish:
 
-| Tình huống | Ai định nghĩa hợp đồng? | Ai thích nghi? |
+| Situation | Who defines the contract? | Who adapts? |
 |---|---|---|
-| Application gọi cổng thanh toán bên ngoài | Application định nghĩa port theo nhu cầu use case | Infrastructure adapter ánh xạ sang API nhà cung cấp |
-| Controller nhận request REST do ứng dụng cung cấp | Presentation/API của ứng dụng định nghĩa request schema công khai | Client bên ngoài thích nghi theo API |
-| Ứng dụng gọi dịch vụ đối tác đã có API | Đối tác sở hữu API công khai | Adapter phía ứng dụng ánh xạ API đối tác sang port nội bộ |
-| Các hệ thống trao đổi event | Chủ sở hữu event/capability được các bên thống nhất | Producer và consumer tuân theo schema/version đã công bố |
+| Application calls external payment gateway | Application defines the port based on use case needs | Infrastructure adapter maps to provider API |
+| Controller receives REST requests exposed by the app | Application's Presentation/API defines the public request schema | External clients adapt to the API |
+| App calls an existing partner service API | Partner owns the public API | App-side adapter maps partner API to internal port |
+| Systems exchange events | Agreed event/capability owner | Producers and consumers follow the published schema/version |
 
-Quy tắc không phải “luôn đặt interface ở bên gọi” hay “luôn đặt interface ở bên cung cấp”. Quy tắc là xác định ai có quyền và trách nhiệm với ngữ nghĩa của hợp đồng, rồi đặt abstraction ở ranh giới phù hợp để chi tiết triển khai không lan qua các tầng.
+The rule is not "always put interfaces on the caller side" or "always put interfaces on the provider side." The rule is to identify who holds authority and responsibility for the contract's semantics, then place the abstraction at the appropriate boundary so implementation details do not leak across layers.
 
-## 9. Thay đổi hợp đồng và duy trì tương thích
+## 9. Changing contracts and maintaining compatibility
 
-Khi một hợp đồng được nhiều thành phần sử dụng, sửa nó có thể ảnh hưởng nhiều nơi. Trước khi thay đổi, cần xác định:
+When a contract is used by multiple components, modifying it can impact many places. Before changing it, determine:
 
-- Thay đổi có phá vỡ caller hiện tại không?
-- Có thể bổ sung trường hoặc phương thức theo cách tương thích không?
-- Giá trị mặc định và ý nghĩa khi thiếu trường là gì?
-- Các adapter và test nào phải cập nhật cùng lúc?
-- Nếu là API/event công khai, cần phiên bản mới, giai đoạn chuyển tiếp hay thời hạn ngừng hỗ trợ không?
+- Does the change break existing callers?
+- Can fields or methods be added in a backward-compatible way?
+- What are the default values and meaning when fields are missing?
+- Which adapters and tests must be updated together?
+- If it is a public API/event, is a new version, transition period, or deprecation deadline needed?
 
-Với interface nội bộ, thêm một phương thức trừu tượng có thể làm hỏng mọi implementation. Có thể cập nhật đồng bộ các adapter trong cùng một thay đổi, hoặc thiết kế một interface mới nếu hai nhóm caller có nhu cầu khác nhau. Không nên thêm method mặc định chỉ để che việc semantics chưa rõ.
+For internal interfaces, adding an abstract method can break all implementations. You can update adapters synchronously in the same change, or design a new interface if two caller groups have different needs. Do not add default methods just to mask unclear semantics.
 
-Với API bên ngoài, cần thận trọng hơn. Xóa trường, đổi kiểu dữ liệu hoặc đổi ý nghĩa status có thể phá vỡ client đã triển khai. Có thể thêm trường tùy chọn, công bố phiên bản mới hoặc hỗ trợ song song trong một giai đoạn. Với event, thay đổi schema cần xét cả consumer cũ đang xử lý message đã phát ra trước đó.
+For external APIs, greater caution is needed. Removing fields, changing data types, or changing status meanings can break deployed clients. You can add optional fields, publish a new version, or support both side-by-side during a transition period. For events, schema changes must also consider older consumers processing previously emitted messages.
 
-Hợp đồng ổn định không có nghĩa là không bao giờ thay đổi. Nó có nghĩa là thay đổi có chủ đích, có người chịu trách nhiệm và có cách quản lý ảnh hưởng.
+A stable contract does not mean one that never changes. It means changes are intentional, owned by someone accountable, and managed for impact.
 
-## 10. Kiểm thử để phát hiện phụ thuộc sai hướng
+## 10. Testing to detect misdirected dependencies
 
-Một số kiểm tra giúp xác minh quyền sở hữu hợp đồng:
+Several checks help verify contract ownership:
 
-- **Application unit test:** thay adapter bằng fake/mock để kiểm tra use case chỉ phụ thuộc port.
-- **Adapter integration test:** kiểm tra implementation thực hiện đúng hợp đồng khi kết nối database hoặc API ngoài.
-- **Contract test:** chạy chung một bộ kiểm thử cho nhiều implementation của cùng port hoặc xác minh client tương thích với API/event schema.
-- **Architecture test:** kiểm tra package/module không import tầng bị cấm, ví dụ Domain không phụ thuộc Spring, JPA hay Presentation.
+- **Application unit tests:** replace adapters with fakes/mocks to verify the use case depends only on ports.
+- **Adapter integration tests:** verify the implementation honors the contract when connecting to a database or external API.
+- **Contract tests:** run a shared test suite against multiple implementations of the same port, or verify client compatibility with an API/event schema.
+- **Architecture tests:** verify packages/modules do not import forbidden layers—for example, Domain does not depend on Spring, JPA, or Presentation.
 
-Ví dụ kiểm tra quy tắc package bằng ArchUnit:
+Example checking package rules with ArchUnit:
 
 ~~~java
 @AnalyzeClasses(packages = "com.example.shop")
@@ -403,19 +403,18 @@ class LayerDependencyTest {
 }
 ~~~
 
-Có thể bổ sung quy tắc Application không phụ thuộc Infrastructure hoặc Presentation, tùy cấu trúc module. Những test này không chứng minh toàn bộ kiến trúc đúng, nhưng phát hiện sớm một số import làm đảo hướng phụ thuộc.
+Rules ensuring Application does not depend on Infrastructure or Presentation can also be added depending on module structure. These tests do not prove the entire architecture is right, but they detect imports that invert dependency direction early.
 
-## 11. Checklist xác định nơi sở hữu hợp đồng
+## 11. Checklist for determining contract ownership
 
-Trước khi thêm interface hoặc DTO mới, hãy tự kiểm tra:
+Before adding a new interface or DTO, check:
 
-1. Hợp đồng đang diễn đạt ngữ nghĩa của ca sử dụng, miền nghiệp vụ, giao thức hay công nghệ?
-2. Thành phần nào cần nó và thành phần nào có quyền quyết định cách nó thay đổi?
-3. Interface có làm lộ framework, schema database hoặc API riêng của đối tác không?
-4. Kiểu dữ liệu có thuộc đúng ranh giới hay đang được dùng chung chỉ để tránh mapping?
-5. Implementation có thể phụ thuộc vào interface mà không khiến tầng cao import lớp cụ thể không?
-6. Nếu hợp đồng thay đổi, ai cần được thông báo và cách giữ tương thích là gì?
-7. Có thể kiểm tra hướng phụ thuộc bằng module boundary hoặc architecture test không?
+1. Does the contract express the semantics of a use case, business domain, protocol, or technology?
+2. Which component needs it, and which component has the authority to decide how it changes?
+3. Does the interface expose frameworks, database schemas, or partner-specific APIs?
+4. Does the data type belong to the right boundary, or is it being shared solely to avoid mapping?
+5. Can the implementation depend on the interface without making higher layers import concrete classes?
+6. If the contract changes, who needs to be notified and how is compatibility maintained?
+7. Can dependency direction be verified using module boundaries or architecture tests?
 
-Xác định đúng chủ sở hữu hợp đồng giúp mỗi tầng nói bằng ngôn ngữ phù hợp với trách nhiệm của nó. Presentation sở hữu hợp đồng giao tiếp, Application sở hữu những port phục vụ ca sử dụng, Domain giữ mô hình và quy tắc miền, còn Infrastructure cung cấp implementation và ánh xạ công nghệ. Khi hướng phụ thuộc được giữ rõ ràng, thay đổi ở framework, database hoặc giao thức bên ngoài ít buộc tầng nghiệp vụ phải thay đổi theo.
-
+Identifying the right contract owner enables each layer to speak in a language suited to its responsibilities. Presentation owns communication contracts, Application owns ports serving use cases, Domain holds the domain model and rules, and Infrastructure provides implementations and technical mappings. When dependency direction is kept clear, changes in frameworks, databases, or external protocols rarely force business layers to change along with them.

@@ -1,37 +1,37 @@
-# Doc values, fielddata và nguyên nhân tốn heap
+# Doc Values, Fielddata, and Causes of High Heap Usage
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Bài thuộc chương **Tối ưu tìm kiếm** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Một truy vấn có thể chạy nhanh khi chỉ tìm document bằng inverted index nhưng lại tiêu tốn nhiều bộ nhớ khi cần sắp xếp, tổng hợp hoặc đọc giá trị field từ nhiều document. Để hiểu hiện tượng này, cần phân biệt ba cơ chế: **inverted index**, **doc values** và **fielddata**.
+This lesson belongs to the **Search Optimization** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. A query can run quickly when merely finding documents via the inverted index yet consume substantial memory when sorting, aggregating, or reading field values across many documents. To understand this behavior, you must distinguish three mechanisms: **inverted index**, **doc values**, and **fielddata**.
 
-Elasticsearch dùng inverted index để tìm term và xác định document chứa term đó. Với các thao tác đi theo chiều ngược lại — từ document lấy giá trị của field — Elasticsearch thường dùng doc values, một cấu trúc cột được tạo lúc index và lưu trên disk. Riêng các field kiểu text được phân tích thành token không bật doc values mặc định; nếu cần aggregation, sort hoặc script access trên token đã phân tích, Elasticsearch có thể nạp fielddata vào JVM heap.
+Elasticsearch uses the inverted index to look up terms and identify documents containing them. For operations going in the reverse direction—retrieving field values from a document—Elasticsearch typically uses doc values, a columnar structure built at index time and stored on disk. By contrast, `text` fields analyzed into tokens do not enable doc values by default; if you need aggregations, sorting, or script access on analyzed tokens, Elasticsearch may load fielddata into the JVM heap.
 
-Bài học giải thích vì sao fielddata và global ordinals có thể làm heap tăng cao, cách thiết kế mapping để tránh tải không cần thiết và cách quan sát bộ nhớ trước khi thay đổi cấu hình.
+This lesson explains why fielddata and global ordinals can drive up heap usage, how to design mappings to avoid unnecessary memory loads, and how to observe memory before changing configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt inverted index với doc values theo hướng truy cập dữ liệu.
-2. Giải thích doc values là cấu trúc columnar trên disk và vai trò của nó trong sort, aggregation, script.
-3. Hiểu vì sao text field không bật fielddata mặc định.
-4. Phân biệt fielddata với doc values và global ordinals.
-5. Thiết kế multi-fields để vừa full-text search vừa sort/aggregate theo giá trị nguyên bản.
-6. Nhận diện high cardinality, segment count và aggregation là các nguồn áp lực bộ nhớ.
-7. Đọc fielddata cache, global ordinals và circuit breaker metrics.
-8. Sử dụng fielddata_frequency_filter đúng phạm vi.
-9. Đánh giá eager_global_ordinals và trade-off giữa refresh với search latency.
-10. Tối ưu mapping, query và aggregation để giảm heap pressure.
-11. Tích hợp mapping/query phù hợp trong Java và Spring Data Elasticsearch.
+1. Distinguish the inverted index from doc values by data access direction.
+2. Explain doc values as an on-disk columnar structure and its role in sorting, aggregations, and scripts.
+3. Understand why `text` fields do not enable fielddata by default.
+4. Distinguish fielddata from doc values and global ordinals.
+5. Design multi-fields to support both full-text search and sorting/aggregating on original values.
+6. Identify high cardinality, segment counts, and aggregations as sources of memory pressure.
+7. Read fielddata cache, global ordinals, and circuit breaker metrics.
+8. Use `fielddata_frequency_filter` within its appropriate scope.
+9. Evaluate `eager_global_ordinals` and the trade-off between refresh and search latency.
+10. Optimize mappings, queries, and aggregations to reduce heap pressure.
+11. Integrate appropriate mappings and queries in Java and Spring Data Elasticsearch.
 
-> **Nguyên tắc:** Với nội dung cần full-text search, dùng text; với giá trị cần sort, terms aggregation hoặc truy cập từ doc trong script, dùng keyword/numeric/date có doc values. Chỉ bật fielddata khi thực sự cần aggregation trên token đã phân tích và đã đo được chi phí heap.
+> **Principle:** For content requiring full-text search, use `text`; for values requiring sorting, `terms` aggregations, or `doc` script access, use `keyword`/numeric/date fields with doc values. Only enable fielddata when you genuinely need aggregations over analyzed tokens and have measured the heap cost.
 
-## 2. Hai hướng truy cập dữ liệu: inverted index và doc values
+## 2. Two Data Access Directions: Inverted Index and Doc Values
 
-Inverted index và doc values phục vụ hai hướng truy cập khác nhau.
+The inverted index and doc values serve opposite access patterns.
 
-- **Inverted index:** từ một term tìm ra những document chứa term đó. Đây là cấu trúc chính cho full-text và term-level search.
-- **Doc values:** từ một document lấy giá trị của một field. Cấu trúc này phục vụ sorting, aggregation và truy cập field trong script.
+- **Inverted index:** maps from a term to the documents containing that term. This is the primary structure for full-text and term-level search.
+- **Doc values:** maps from a document to its field values. This structure serves sorting, aggregations, and field access in scripts.
 
-Ví dụ có index sản phẩm:
+Example product index document:
 
 ~~~json
 {
@@ -43,7 +43,7 @@ Ví dụ có index sản phẩm:
 }
 ~~~
 
-Khi tìm các sản phẩm có category là audio, Elasticsearch có thể dùng inverted index để tìm document phù hợp. Khi sort các document đó theo price hoặc đếm số sản phẩm theo brand, Elasticsearch cần truy cập giá trị của field trên từng document; doc values là cấu trúc phù hợp cho công việc này.
+When searching for products with `category` equal to `audio`, Elasticsearch uses the inverted index to locate matching documents. When sorting those documents by `price` or counting products per `brand`, Elasticsearch needs each document's field value; doc values are the structure suited for this task.
 
 ~~~mermaid
 flowchart LR
@@ -55,40 +55,40 @@ flowchart LR
     DV --> SCRIPT["Script reads doc[field]"]
 ~~~
 
-Hai cấu trúc có thể cùng tồn tại cho một field. Ví dụ keyword field thường có cả inverted index và doc values theo mặc định. Nếu tắt index, doc values vẫn có thể còn; nếu tắt doc values, field vẫn có thể được tìm kiếm bằng inverted index nhưng không còn khả năng sort/aggregate theo doc values.
+Both structures can coexist on the same field. For example, a `keyword` field typically has both an inverted index and doc values by default. Disabling `index` can keep doc values; disabling `doc_values` lets the field remain searchable via the inverted index while disabling doc-values-based sorting and aggregations.
 
-## 3. Doc values là gì?
+## 3. What Are Doc Values?
 
-Doc values là cấu trúc dữ liệu dạng cột được tạo trong quá trình index và lưu trên disk. Nó lưu giá trị field theo cách thuận tiện để đọc cùng một field từ nhiều document, thay vì phải tải toàn bộ document.
+Doc values are a columnar data structure built during indexing and stored on disk. They store field values in a layout optimized for reading the same field across many documents without loading entire documents.
 
-Các đặc điểm chính:
+Key characteristics:
 
-- Được xây dựng khi document được index.
-- Tối ưu cho sorting, aggregations và truy cập field trong script.
-- Hầu hết field types hỗ trợ doc values đều bật mặc định.
-- Không cần nạp toàn bộ giá trị của field vào JVM heap như fielddata trên text.
-- Được OS filesystem cache hỗ trợ khi các trang disk được truy cập thường xuyên; filesystem cache khác JVM heap.
-- Không lưu cấu trúc JSON object tùy ý như một object map để script truy cập trực tiếp.
+- Built when documents are indexed.
+- Optimized for sorting, aggregations, and field access in scripts.
+- Enabled by default for most field types that support doc values.
+- Avoids loading all field values into the JVM heap like `text` fielddata.
+- Backed by the OS filesystem cache when disk pages are accessed frequently; filesystem cache is distinct from the JVM heap.
+- Does not store arbitrary JSON object maps for direct script traversal as an object map.
 
-Các field thường có doc values mặc định gồm keyword, numeric, date, boolean, ip và geo_point. Field text và match_only_text không bật doc values mặc định. Một số field type có quy tắc riêng; hãy kiểm tra mapping reference của đúng version.
+Field types that typically enable doc values by default include `keyword`, numeric types, `date`, `boolean`, `ip`, and `geo_point`. `text` and `match_only_text` fields do not enable doc values by default. Some field types follow specialized rules; check the mapping reference for your exact version.
 
-### 3.1. Doc values không phải _source
+### 3.1. Doc Values Are Not `_source`
 
-_Source lưu document theo cấu trúc JSON để trả lại nội dung gốc. Doc values lưu từng field theo cấu trúc cột để đọc hiệu quả trên nhiều document.
+`_source` stores documents in JSON structure to return original document contents. Doc values store individual fields in columnar layout for efficient reading across many documents.
 
-| Tiêu chí | _source | Doc values |
+| Criterion | `_source` | Doc values |
 |---|---|---|
-| Cấu trúc | Document JSON | Cột theo field |
-| Mục tiêu | Trả document gốc, đọc nhiều field/object | Đọc giá trị field cụ thể trên nhiều document |
-| Phù hợp | Hiển thị document, truy cập object lồng nhau | Sort, aggregation, script doc access |
-| Truy cập | Có thể phải load/parse source | Đọc cột cần thiết |
-| JVM heap | Không cần dựng toàn bộ fielddata chỉ để giữ source | Không cần nạp toàn bộ column vào fielddata heap |
+| Structure | JSON document | Columnar per field |
+| Purpose | Return original documents, read multiple/nested fields | Read specific field values across many documents |
+| Best suited for | Displaying documents, accessing nested objects | Sorting, aggregations, script `doc` access |
+| Access | May require loading/parsing source | Reads the required column |
+| JVM heap | Does not require building full fielddata just to retain source | Does not load entire columns into fielddata heap |
 
-Nếu script cần đọc một field keyword hoặc numeric trên rất nhiều document, doc values thường là lựa chọn hiệu quả hơn việc đọc _source. Nếu chỉ tạo một giá trị hiển thị cho vài top hits và cần cấu trúc JSON, _source có thể phù hợp hơn.
+If a script reads a `keyword` or numeric field across very many documents, doc values are usually far more efficient than reading `_source`. If only formatting display fields for a handful of top hits where JSON structure is needed, `_source` may fit better.
 
-### 3.2. Doc-value-only field
+### 3.2. Doc-Value-Only Fields
 
-Một số field có thể được query bằng doc values dù không có inverted index. Ví dụ:
+Certain fields can be queried via doc values even without an inverted index. Example:
 
 ~~~http
 PUT metrics-lab
@@ -110,13 +110,13 @@ PUT metrics-lab
 }
 ~~~
 
-host_id vẫn có doc values mặc định, nhưng không có inverted index. Elasticsearch có thể query field này bằng cơ chế doc-value-only. Cách này có thể tiết kiệm disk cho inverted index nếu field hiếm khi dùng để filter, nhưng query sẽ chậm hơn so với truy vấn trên index structure.
+`host_id` still has doc values by default, but no inverted index. Elasticsearch can query this field via the doc-value-only path. This can save disk space for the inverted index if the field is rarely filtered, though queries run slower than queries using the index structure.
 
-Không dùng doc-value-only cho field thường xuyên làm điều kiện lọc/selective query nếu latency là yêu cầu quan trọng.
+Do not use doc-value-only for fields frequently used in selective filters when latency matters.
 
-### 3.3. Khi nào tắt doc values?
+### 3.3. When to Disable Doc Values
 
-Có thể đặt doc_values=false cho field hỗ trợ nếu chắc chắn không cần sort, aggregation hoặc đọc giá trị bằng doc trong script:
+You can set `doc_values: false` on supported fields if you are certain they will never need sorting, aggregations, or `doc` access in scripts:
 
 ~~~json
 {
@@ -127,15 +127,15 @@ Có thể đặt doc_values=false cho field hỗ trợ nếu chắc chắn khôn
 }
 ~~~
 
-Field vẫn có thể được tìm kiếm nếu inverted index được bật, nhưng các thao tác cần doc values sẽ không dùng được. Không tắt doc values theo kiểu tối ưu chung cho mọi field; hãy dựa vào workload và mapping contract.
+The field remains searchable if inverted indexing is enabled, while operations requiring doc values become unavailable. Do not disable doc values as a blanket optimization across every field; decide based on workload and mapping contract.
 
-Một số index mode dạng columnar luôn bật doc values và có thể bỏ qua cấu hình doc_values thủ công. Kiểm tra tài liệu đúng phiên bản trước khi áp dụng mapping parameter này.
+Certain columnar index modes always enable doc values and may ignore manual `doc_values` configuration. Check the documentation for your version before applying this mapping parameter.
 
-## 4. Fielddata là gì?
+## 4. What Is Fielddata?
 
-Fielddata là cấu trúc dữ liệu trong JVM heap được Elasticsearch dùng để truy cập các giá trị đã phân tích của text field trong aggregation, sort hoặc script.
+Fielddata is an in-JVM-heap data structure used by Elasticsearch to access analyzed token values of `text` fields during aggregations, sorting, or scripts.
 
-Text field đi qua analyzer. Ví dụ:
+`text` fields pass through an analyzer. For example:
 
 ~~~text
 "Wireless Headphone"
@@ -147,13 +147,13 @@ standard analyzer
         +-- headphone
 ~~~
 
-Nếu aggregation trên text field, câu hỏi là ta đang tổng hợp theo token sau phân tích hay theo nguyên văn toàn bộ chuỗi? Fielddata cung cấp các token đã phân tích, không tự khôi phục chuỗi nguyên bản thành một giá trị keyword.
+If aggregating on a `text` field, the question is whether you mean aggregating over analyzed tokens or over the original full string. Fielddata supplies analyzed tokens; it does not reconstruct the original string as a single keyword value.
 
-Fielddata bị tắt mặc định trên text vì việc tính toán và giữ cấu trúc này có thể tiêu tốn nhiều heap và CPU. Nếu bật trên field có nhiều token hoặc nhiều giá trị duy nhất, lần tải đầu tiên có thể tạo latency spike và gây áp lực lên heap.
+Fielddata is disabled by default on `text` fields because computing and holding this structure can consume substantial heap and CPU. If enabled on fields with many tokens or many unique values, the initial load can trigger latency spikes and heap pressure.
 
-### 4.1. Bật fielddata
+### 4.1. Enabling Fielddata
 
-Có thể bật fielddata bằng mapping:
+You can enable fielddata in the mapping:
 
 ~~~http
 PUT articles-lab
@@ -169,7 +169,7 @@ PUT articles-lab
 }
 ~~~
 
-Hoặc cập nhật mapping của field text hiện có:
+Or update an existing `text` field's mapping:
 
 ~~~http
 PUT articles-lab/_mapping
@@ -183,19 +183,19 @@ PUT articles-lab/_mapping
 }
 ~~~
 
-Thao tác này cho phép Elasticsearch nạp fielddata khi cần; nó không có nghĩa toàn bộ dữ liệu được nạp ngay lúc cập nhật mapping. Khi query đầu tiên yêu cầu fielddata, việc build/load có thể làm request chậm hơn.
+This permits Elasticsearch to load fielddata on demand; it does not mean all data loads immediately upon updating the mapping. When the first query requests fielddata, building and loading it can slow down that request.
 
-Chỉ bật khi use case cần chính token đã phân tích, ví dụ phân tích từ khóa trong nội dung. Nếu cần group theo tên, email, mã sản phẩm hoặc category nguyên bản, thường nên dùng keyword multi-field.
+Enable it only when the use case genuinely requires analyzed tokens—for example, keyword frequency analysis in body text. When grouping by names, emails, product codes, or original categories, a `keyword` multi-field is usually the right choice.
 
-### 4.2. Fielddata trả token, không phải câu gốc
+### 4.2. Fielddata Returns Tokens, Not Original Phrases
 
-Với text value "New York City", analyzer có thể tạo token "new", "york", "city". Aggregation trên fielddata có thể tạo bucket theo các token đó. Nếu mục tiêu là bucket "New York City" như một giá trị duy nhất, dùng keyword field.
+For the text value `"New York City"`, the analyzer may emit tokens `"new"`, `"york"`, and `"city"`. An aggregation over fielddata creates buckets for those individual tokens. If the goal is a `"New York City"` bucket as a single value, use a `keyword` field.
 
-Đây là lý do bật fielddata chỉ để sửa lỗi "fielddata is disabled on text fields" thường là quyết định sai. Hãy xác định semantics mong muốn trước.
+That is why enabling fielddata merely to silence `"fielddata is disabled on text fields"` is usually the wrong fix. Clarify the intended semantics first.
 
-## 5. Multi-fields: cách thiết kế thường dùng thay cho fielddata
+## 5. Multi-Fields: The Standard Alternative to Fielddata
 
-Một field có thể được index theo nhiều cách bằng multi-fields. Dùng text cho full-text search và keyword sub-field cho exact match, sorting và aggregation.
+A field can be indexed in multiple ways using multi-fields. Use `text` for full-text search and a `keyword` subfield for exact matching, sorting, and aggregations.
 
 ~~~http
 PUT products-lab
@@ -231,7 +231,7 @@ PUT products-lab
 }
 ~~~
 
-Dùng name cho full-text:
+Use `name` for full-text search:
 
 ~~~http
 GET products-lab/_search
@@ -244,7 +244,7 @@ GET products-lab/_search
 }
 ~~~
 
-Dùng name.keyword cho sort hoặc aggregation theo nguyên văn:
+Use `name.keyword` for sorting or aggregating on exact values:
 
 ~~~http
 GET products-lab/_search
@@ -261,19 +261,19 @@ GET products-lab/_search
 }
 ~~~
 
-Dùng brand và category cho exact filtering, terms aggregation; dùng price cho range, sort và metric aggregation.
+Use `brand` and `category` for exact filtering and `terms` aggregations; use `price` for ranges, sorting, and metric aggregations.
 
-### 5.1. ignore_above và giá trị dài
+### 5.1. `ignore_above` and Long Values
 
-ignore_above giới hạn độ dài chuỗi được index vào keyword sub-field. Giá trị vượt giới hạn vẫn có thể tồn tại trong _source và trong text field, nhưng không có mặt trong keyword sub-field. Vì vậy nó không xuất hiện trong sort/aggregation theo sub-field.
+`ignore_above` caps the string length indexed into the `keyword` subfield. Values exceeding the limit still remain in `_source` and in the `text` field, but are omitted from the `keyword` subfield. Consequently, they will not appear in sorting or aggregations on that subfield.
 
-Chọn giới hạn theo độ dài dữ liệu thực tế và kiểm tra những giá trị bị bỏ qua. Đừng đặt giới hạn quá thấp rồi kết luận dữ liệu đã mất khỏi document.
+Choose the limit based on real data lengths and check for ignored values. Do not set the limit too low and later assume data was lost from documents.
 
-### 5.2. Thêm multi-field cho index đã có dữ liệu
+### 5.2. Adding a Multi-Field to an Existing Index
 
-Có thể thêm sub-field vào mapping hiện tại, nhưng document đã index trước đó không tự động có giá trị của sub-field mới. Cần backfill bằng update_by_query hoặc reindex theo kế hoạch, rồi xác minh số document và aggregation.
+You can add a subfield to an existing mapping, but previously indexed documents do not automatically acquire values for the new subfield. You need a planned backfill via `_update_by_query` or reindexing, followed by verifying document counts and aggregations.
 
-Ví dụ thêm keyword sub-field:
+Example adding a `keyword` subfield:
 
 ~~~http
 PUT products-lab/_mapping
@@ -292,25 +292,25 @@ PUT products-lab/_mapping
 }
 ~~~
 
-Sau khi mapping được cập nhật, có thể chạy update by query để reprocess các document cũ theo mapping mới nếu phù hợp. Với thay đổi schema lớn, tạo index mới và reindex thường dễ kiểm soát hơn.
+After updating the mapping, you can run `_update_by_query` to reprocess older documents under the updated mapping when appropriate. For major schema changes, creating a new index and reindexing is often easier to control.
 
-## 6. So sánh doc values, fielddata và global ordinals
+## 6. Comparing Doc Values, Fielddata, and Global Ordinals
 
-| Cơ chế | Dữ liệu chính | Nơi lưu/hoạt động | Mục tiêu |
+| Mechanism | Primary Data | Where Stored / Operates | Purpose |
 |---|---|---|---|
-| Inverted index | Term → document IDs | Index structures trên disk | Search |
-| Doc values | Document → field values | Columnar structures trên disk | Sort, aggregation, script |
-| Fielddata | Token đã phân tích của text | JVM heap, field data cache | Aggregation/sort/script trên text |
-| Segment ordinals | Term → ordinal trong một segment | Tạo từ doc values/segment | Gom bucket hiệu quả |
-| Global ordinals | Ordinal thống nhất trên toàn shard | JVM heap, field data cache | Aggregation và join operations |
+| Inverted index | Term → document IDs | On-disk index structures | Search |
+| Doc values | Document → field values | On-disk columnar structures | Sorting, aggregations, scripts |
+| Fielddata | Analyzed `text` tokens | JVM heap, field data cache | Aggregations/sorting/scripts on `text` |
+| Segment ordinals | Term → ordinal within a segment | Built from doc values/segments | Efficient bucket grouping |
+| Global ordinals | Unified ordinals across a shard | JVM heap, field data cache | Aggregations and join operations |
 
-Điểm dễ nhầm là global ordinals không phải fielddata của text. Global ordinals là cấu trúc ánh xạ ordinal cục bộ của từng segment thành ordinal thống nhất trên shard. Chúng có thể được tạo cho keyword, ip, flattened, text dùng fielddata và join field.
+A common point of confusion is that global ordinals are not `text` fielddata. Global ordinals map each segment's local ordinals into unified shard-wide ordinals. They can be built for `keyword`, `ip`, `flattened`, `text` using fielddata, and `join` fields.
 
-Field data cache chứa cả fielddata và global ordinals. Vì vậy, một node có thể dùng heap đáng kể cho field data cache dù mapping không bật fielddata trên bất kỳ text field nào.
+The field data cache holds both fielddata and global ordinals. Thus, a node can use substantial heap in the field data cache even when the mapping never enables `fielddata` on any `text` field.
 
-## 7. Global ordinals và terms aggregation
+## 7. Global Ordinals and `terms` Aggregations
 
-Keyword field dùng doc values theo dạng ordinal mapping. Mỗi segment có bảng ordinal riêng. Khi aggregation cần gom kết quả trên toàn shard, Elasticsearch có thể xây global ordinals để ánh xạ ordinal giữa các segment.
+`keyword` fields store doc values using ordinal mappings. Each segment maintains its own ordinal table. When an aggregation gathers results across an entire shard, Elasticsearch can build global ordinals to unify ordinals across segments.
 
 ~~~mermaid
 flowchart TD
@@ -321,17 +321,17 @@ flowchart TD
     TERMS --> BUCKETS["Buckets by keyword value"]
 ~~~
 
-Global ordinals giúp terms aggregation gom document theo ordinal hiệu quả. Tuy nhiên, cấu trúc này dùng JVM heap. Field có cardinality cao — rất nhiều giá trị duy nhất — có thể cần nhiều bộ nhớ hơn.
+Global ordinals help `terms` aggregations group documents efficiently by ordinal. However, this structure uses JVM heap. High-cardinality fields—those with very many unique values—can require significantly more memory.
 
-### 7.1. Lazy loading
+### 7.1. Lazy Loading
 
-Mặc định, global ordinals thường được tạo khi search đầu tiên cần dùng chúng. Cách này chuyển chi phí sang query. Nếu index vừa refresh và có nhiều segment mới, request aggregation đầu tiên có thể bị chậm do phải build ordinals.
+By default, global ordinals are typically built when the first search needs them. This shifts the cost onto query time. If an index just refreshed and introduced many new segments, the first aggregation request can experience a delay while building ordinals.
 
-Lazy loading phù hợp khi tối ưu tốc độ indexing/refresh hoặc field ít khi được aggregate.
+Lazy loading fits when optimizing indexing/refresh speed or when a field is aggregated infrequently.
 
-### 7.2. Eager global ordinals
+### 7.2. Eager Global Ordinals
 
-Có thể yêu cầu build global ordinals lúc refresh bằng mapping parameter eager_global_ordinals:
+You can instruct Elasticsearch to build global ordinals at refresh time via the `eager_global_ordinals` mapping parameter:
 
 ~~~http
 PUT products-lab/_mapping
@@ -345,13 +345,13 @@ PUT products-lab/_mapping
 }
 ~~~
 
-Cách này chuyển chi phí build từ search request sang refresh. Nó có thể giảm latency spike của query đầu tiên nhưng làm refresh lâu hơn và tăng áp lực heap. Elasticsearch cũng phải build ordinals khi tạo shard copy mới hoặc relocate shard.
+This shifts build cost from search requests to refreshes. It can reduce first-query latency spikes, but lengthens refresh times and increases heap pressure. Elasticsearch must also build ordinals when creating new shard copies or relocating shards.
 
-Chỉ bật trên field được dùng thường xuyên trong bucket aggregations và sau khi đo heap/refresh time. Không bật cho mọi keyword field theo mặc định.
+Enable this only on fields heavily used in bucket aggregations and after measuring heap and refresh times. Do not enable it on every `keyword` field by default.
 
-### 7.3. Khi nào xem xét execution_hint map?
+### 7.3. When to Consider `execution_hint: "map"`
 
-Một số bucket aggregations như terms hỗ trợ execution_hint. Chế độ map dùng term values trực tiếp thay vì global ordinals. Nó có thể phù hợp khi query chỉ match rất ít document, nhưng thường kém hiệu quả hơn ordinal-based execution khi tập document lớn.
+Some bucket aggregations such as `terms` support `execution_hint`. The `map` mode operates directly on term values instead of global ordinals. It can fit when a query matches very few documents, though it is usually less efficient than ordinal-based execution on large document sets.
 
 ~~~http
 GET products-lab/_search
@@ -374,34 +374,34 @@ GET products-lab/_search
 }
 ~~~
 
-Không ép execution_hint=map cho mọi aggregation. Benchmark trên số document match, cardinality và concurrency thực tế.
+Do not force `execution_hint=map` for every aggregation. Benchmark against realistic matched document counts, cardinality, and concurrency.
 
-## 8. Vì sao fielddata làm heap tăng?
+## 8. Why Does Fielddata Increase Heap Usage?
 
-Fielddata được tính từ các token của text field và giữ trong JVM heap. Mức sử dụng phụ thuộc nhiều yếu tố:
+Fielddata is derived from `text` field tokens and retained in the JVM heap. Usage depends on several factors:
 
-- **Cardinality:** số lượng token/term duy nhất càng lớn, cấu trúc cần giữ càng lớn.
-- **Số document có field:** càng nhiều document chứa field, càng nhiều quan hệ document-term cần phục vụ.
-- **Số segment:** mỗi segment có cấu trúc term riêng; fielddata được xây dựng theo segment.
-- **Độ dài và độ đa dạng token:** nội dung tự do, URL, UUID hoặc chuỗi log có thể tạo nhiều token duy nhất.
-- **Số shard copies trên node:** mỗi shard copy có thể cần cấu trúc dữ liệu của riêng nó trên node giữ shard.
-- **Concurrency:** nhiều request đồng thời có thể làm tăng bộ nhớ tạm cho aggregation và query ngoài fielddata cache.
+- **Cardinality:** the more unique tokens/terms exist, the larger the retained structures.
+- **Documents containing the field:** more documents with the field mean more document-term mappings to serve.
+- **Segment count:** each segment has its own term structures; fielddata is constructed per segment.
+- **Token length and diversity:** free-form text, URLs, UUIDs, or log lines can generate vast numbers of unique tokens.
+- **Shard copies on the node:** each shard copy may maintain its own structures on the hosting node.
+- **Concurrency:** multiple concurrent requests also increase transient memory for aggregations and queries beyond the fielddata cache itself.
 
-Một text field như message, description, url hoặc user_agent có thể chứa rất nhiều token duy nhất. Bật fielddata trên các field này có thể làm heap tăng mạnh, đặc biệt khi aggregation chạy trên nhiều document.
+A `text` field like `message`, `description`, `url`, or `user_agent` can hold huge numbers of unique tokens. Enabling fielddata on such fields can drive steep heap growth, especially when aggregating across many documents.
 
-### 8.1. Cardinality quan trọng hơn số field
+### 8.1. Cardinality Matters More Than Field Count
 
-Một field keyword chứa vài trăm giá trị lặp lại có đặc tính bộ nhớ khác một field chứa hàng triệu UUID duy nhất. Không chỉ đếm số field hoặc dung lượng _source; cần đánh giá cardinality và phạm vi document được query.
+A `keyword` field with a few hundred repeating values has a completely different memory profile from one containing millions of unique UUIDs. Do not merely count fields or `_source` size; evaluate cardinality and queried document scope.
 
-### 8.2. Aggregation bucket memory khác fielddata memory
+### 8.2. Aggregation Bucket Memory Differs From Fielddata Memory
 
-Fielddata/global ordinals nằm trong field data cache. Các bucket và cấu trúc tạm do một aggregation request tạo ra thuộc nhóm bộ nhớ theo request. Một query có thể gây áp lực từ cả hai phía.
+Fielddata and global ordinals live in the field data cache. Buckets and temporary state created by a single aggregation request belong to per-request memory. A query can create memory pressure from both directions.
 
-Nếu circuit breaker báo request breaker, nguyên nhân có thể là quá nhiều buckets hoặc aggregation quá lớn, không nhất thiết fielddata cache. Đọc đúng breaker để chọn cách xử lý.
+If a circuit breaker reports a `request` breaker trip, the cause may be too many buckets or an oversized aggregation rather than the fielddata cache. Read the exact breaker name before choosing a fix.
 
-## 9. Lỗi thường gặp khi aggregation trên text
+## 9. Common Error When Aggregating on `text`
 
-Ví dụ mapping:
+Example mapping:
 
 ~~~json
 {
@@ -413,7 +413,7 @@ Ví dụ mapping:
 }
 ~~~
 
-Aggregation sau có thể bị từ chối vì fielddata mặc định bị tắt:
+The following aggregation may be rejected because fielddata is disabled by default:
 
 ~~~http
 GET products-lab/_search
@@ -429,7 +429,7 @@ GET products-lab/_search
 }
 ~~~
 
-Thông báo thường gặp có nội dung fielddata is disabled on text fields. Cách sửa đúng thường là dùng keyword sub-field:
+The typical error message states that `fielddata is disabled on text fields`. The proper fix is usually targeting a `keyword` subfield:
 
 ~~~http
 GET products-lab/_search
@@ -445,19 +445,19 @@ GET products-lab/_search
 }
 ~~~
 
-Nếu field không có keyword sub-field, hãy đánh giá việc thêm multi-field và backfill document cũ. Chỉ bật fielddata=true khi thực sự muốn aggregate theo token sau analyzer.
+If the field lacks a `keyword` subfield, evaluate adding a multi-field and backfilling existing documents. Enable `fielddata=true` only when you genuinely want to aggregate over analyzed tokens.
 
-## 10. Fielddata frequency filter
+## 10. Fielddata Frequency Filter
 
-Mapping parameter fielddata_frequency_filter cho phép giới hạn term được nạp vào fielddata dựa trên document frequency. Bộ lọc có thể có:
+The `fielddata_frequency_filter` mapping parameter limits which terms are loaded into fielddata based on document frequency. The filter supports:
 
-- **min:** tần suất tối thiểu của term.
-- **max:** tần suất tối đa của term.
-- **min_segment_size:** bỏ qua segment quá nhỏ.
+- **min:** minimum term frequency.
+- **max:** maximum term frequency.
+- **min_segment_size:** skips segments below a document threshold.
 
-min và max có thể là số tuyệt đối hoặc tỷ lệ. Tỷ lệ được tính trên số document có giá trị của field trong segment; frequency được tính theo segment, không phải toàn index.
+`min` and `max` can be absolute counts or percentages. Ratios are calculated against the number of documents containing that field in the segment; frequency is evaluated per segment, not cluster-wide.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 PUT articles-lab
@@ -478,72 +478,72 @@ PUT articles-lab
 }
 ~~~
 
-Cấu hình này chỉ nạp các term nằm trong khoảng frequency đã chọn và bỏ qua segment nhỏ hơn ngưỡng. Đây là expert setting, không phải thiết lập mặc định an toàn cho mọi nội dung.
+This configuration loads only terms falling within the chosen frequency range and skips segments smaller than the threshold. This is an expert setting, not a safe default for arbitrary content.
 
-### 10.1. Frequency filter thay đổi dữ liệu có thể tổng hợp
+### 10.1. Frequency Filters Change Aggregatable Data
 
-Nếu loại term quá phổ biến hoặc quá hiếm, aggregation/script có thể không còn nhìn thấy các term đó trong fielddata. Điều này làm thay đổi kết quả nghiệp vụ. Không dùng filter chỉ để giảm heap nếu báo cáo cần đầy đủ mọi token.
+Filtering out overly common or rare terms removes them from fielddata visibility in aggregations and scripts. That changes business results. Do not apply this filter merely to save heap if reports require all tokens.
 
-### 10.2. Khi nào có thể dùng?
+### 10.2. When Can It Be Used?
 
-Có thể cân nhắc nếu use case chỉ quan tâm nhóm term trong một khoảng tần suất đã xác định, chẳng hạn phân tích một tập từ khóa trung bình phổ biến. Cần so sánh kết quả trước/sau filter, xác nhận term bị loại và đo memory/latency.
+It can be considered if a use case specifically targets terms within a defined frequency band—such as analyzing moderately common keywords. Compare results before and after filtering, verify which terms were dropped, and measure memory/latency.
 
-Nếu mục tiêu là group theo nguyên văn chuỗi, multi-field keyword thường phù hợp hơn.
+If the goal is grouping by exact original strings, a `keyword` multi-field is usually more appropriate.
 
-## 11. Quản lý field data cache
+## 11. Managing the Field Data Cache
 
-Field data cache giữ fielddata và global ordinals đã build. Việc build các cấu trúc này tốn chi phí nên mặc định Elasticsearch giữ chúng trong cache. Mặc định cache size không giới hạn riêng; cache có thể tăng tới giới hạn của fielddata circuit breaker.
+The field data cache holds built fielddata and global ordinals. Because building them is costly, Elasticsearch keeps them cached by default. By default, the cache size is unbounded on its own and can grow up to the fielddata circuit breaker limit.
 
-Nếu cấu hình cache size, Elasticsearch có thể loại bỏ các entry ít được cập nhật gần đây khi đạt giới hạn. Các request sau đó có thể phải build lại cache, làm tăng latency.
+If a cache size limit is configured, Elasticsearch evicts least-recently-used entries once the limit is reached. Subsequent requests may then rebuild cached structures, increasing latency.
 
-### 11.1. Field data cache size
+### 11.1. Field Data Cache Size
 
-Setting **indices.fielddata.cache.size** là static, mặc định không giới hạn. Nếu đặt, giới hạn phải thấp hơn fielddata circuit breaker limit. Ví dụ dưới đây chỉ minh họa cú pháp trong elasticsearch.yml, không phải khuyến nghị dung lượng chung:
+The **`indices.fielddata.cache.size`** setting is static and unbounded by default. If set, it must stay below the fielddata circuit breaker limit. The snippet below only illustrates syntax in `elasticsearch.yml`, not a universal capacity recommendation:
 
 ~~~yaml
 indices.fielddata.cache.size: 30%
 ~~~
 
-Thay đổi static setting cần quy trình cấu hình/restart node phù hợp. Không đặt cache quá thấp vì eviction liên tục khiến global ordinals/fielddata phải build lại và gây latency spike. Cũng không tăng cache limit để che một mapping có fielddata quá lớn.
+Changing a static setting requires proper node configuration and restart procedures. Do not set the cache too low, as constant eviction forces repeated global ordinals/fielddata rebuilds and latency spikes. Equally, do not raise cache limits to mask an oversized fielddata mapping.
 
-### 11.2. Fielddata circuit breaker
+### 11.2. Fielddata Circuit Breaker
 
-Fielddata breaker ước tính heap cần thiết để nạp field vào cache. Nếu thao tác có thể vượt giới hạn, Elasticsearch từ chối thay vì tiếp tục làm heap tăng không kiểm soát.
+The fielddata breaker estimates the heap required to load a field into the cache. If an operation would exceed the limit, Elasticsearch rejects it rather than letting heap grow unchecked.
 
-Trong tài liệu hiện hành, default của **indices.breaker.fielddata.limit** là 40% JVM heap và overhead mặc định là 1.03. Đây là giới hạn breaker, không phải dung lượng heap nên dành riêng cho fielddata.
+In current documentation, the default for **`indices.breaker.fielddata.limit`** is 40% of JVM heap with a default overhead factor of 1.03. This is a breaker cap, not a heap allocation target to dedicate exclusively to fielddata.
 
-Không tăng breaker limit chỉ để bỏ lỗi. Breaker không theo dõi hoàn hảo mọi loại bộ nhớ và không bảo đảm node không thể gặp OutOfMemoryError.
+Do not raise breaker limits merely to silence errors. Breakers do not account for every type of memory usage perfectly and cannot guarantee a node will never hit `OutOfMemoryError`.
 
-## 12. Request breaker và parent breaker
+## 12. Request Breaker and Parent Breaker
 
-Không phải mọi lỗi circuit breaker đều là fielddata breaker.
+Not every circuit breaker error is a fielddata breaker.
 
-| Breaker | Phạm vi điển hình | Hướng điều tra |
+| Breaker | Typical Scope | Investigation Path |
 |---|---|---|
-| Fielddata breaker | Nạp fielddata/global ordinals | Mapping, fielddata, cardinality, ordinals |
-| Request breaker | Cấu trúc tạm của request như aggregation buckets | Giảm buckets, phạm vi query, concurrency |
-| In-flight requests breaker | Request đang truyền/được xử lý | Kích thước request, concurrency |
-| Parent breaker | Tổng bộ nhớ được theo dõi | Heap pressure toàn node và các breaker con |
+| Fielddata breaker | Loading fielddata/global ordinals | Mapping, fielddata, cardinality, ordinals |
+| Request breaker | Per-request temporary structures like aggregation buckets | Reduce buckets, query scope, concurrency |
+| In-flight requests breaker | Requests currently in transit/processing | Request payload sizes, concurrency |
+| Parent breaker | Total tracked memory | Node-wide heap pressure and child breakers |
 
-Default hiện hành của **indices.breaker.request.limit** là 60% JVM heap. Parent breaker mặc định phụ thuộc cấu hình real-memory accounting; với **indices.breaker.total.use_real_memory=true**, limit mặc định là 95% heap. Các con số này là default tham khảo theo version, không phải mục tiêu heap utilization cần đạt.
+The current default for **`indices.breaker.request.limit`** is 60% of JVM heap. The parent breaker default depends on real-memory accounting; with **`indices.breaker.total.use_real_memory=true`**, the default limit is 95% of heap. These figures are version reference defaults, not target heap utilization goals.
 
-Khi nhận lỗi breaker, đọc tên breaker và estimated bytes trong error response. Không tăng mọi breaker cùng lúc.
+When receiving a breaker error, read the breaker name and estimated bytes in the error response. Never raise all breakers at once.
 
-## 13. Theo dõi heap và fielddata
+## 13. Monitoring Heap and Fielddata
 
-Dùng CAT API để quan sát nhanh trên terminal hoặc Kibana Console:
+Use the CAT API for quick inspection in a terminal or Kibana Console:
 
 ~~~http
 GET _cat/fielddata?v&bytes=mb
 ~~~
 
-Chỉ xem một số field:
+Inspect specific fields only:
 
 ~~~http
 GET _cat/fielddata/body,description,brand?v&bytes=mb
 ~~~
 
-CAT API dành cho con người đọc. Ứng dụng monitoring nên dùng Nodes Stats API.
+The CAT API is intended for human reading. Monitoring applications should use the Nodes Stats API.
 
 ### 13.1. Nodes Stats API
 
@@ -551,73 +551,73 @@ CAT API dành cho con người đọc. Ứng dụng monitoring nên dùng Nodes 
 GET _nodes/stats/indices/fielddata,breaker?human
 ~~~
 
-Có thể lọc field cụ thể trong response bằng query parameter fields khi API hỗ trợ:
+You can filter specific fields in the response using the `fields` query parameter where supported:
 
 ~~~http
 GET _nodes/stats/indices/fielddata?human&fields=brand.keyword
 ~~~
 
-### 13.2. Index stats
+### 13.2. Index Stats
 
 ~~~http
 GET products-lab/_stats/fielddata?human&fields=brand.keyword
 ~~~
 
-### 13.3. Heap theo node
+### 13.3. Per-Node Heap
 
 ~~~http
 GET _cat/nodes?v=true&h=name,heap.percent,ram.percent,cpu,load_1m
 ~~~
 
-Khi heap tăng, xem đồng thời:
-- JVM heap percent và garbage collection.
-- Fielddata memory và evictions.
-- Breaker tripped count.
-- Request breaker và aggregation latency.
-- Shard distribution trên từng node.
-- Số lượng document, cardinality và segment count.
-- Query concurrency và refresh rate.
+When heap rises, inspect simultaneously:
+- JVM heap percentage and garbage collection.
+- Fielddata memory and evictions.
+- Breaker tripped counts.
+- Request breaker and aggregation latency.
+- Shard distribution per node.
+- Document counts, cardinality, and segment counts.
+- Query concurrency and refresh rate.
 
-Một node có heap cao chưa đủ để kết luận fielddata là nguyên nhân. Hãy đối chiếu số liệu fielddata, breaker, query và heap theo thời gian.
+High heap on one node alone is insufficient to blame fielddata. Correlate fielddata, breaker, query, and heap metrics over time.
 
-## 14. Xóa fielddata cache khi cần
+## 14. Clearing the Fielddata Cache When Necessary
 
-Có thể xóa fielddata cache bằng clear cache API:
+You can clear the fielddata cache via the clear cache API:
 
 ~~~http
 POST products-lab/_cache/clear?fielddata=true
 ~~~
 
-Hoặc giới hạn field:
+Or limit to specific fields:
 
 ~~~http
 POST articles-lab/_cache/clear?fielddata=true&fields=body
 ~~~
 
-Thao tác này có thể giải phóng bộ nhớ cache hiện tại, nhưng request tiếp theo cần fielddata/global ordinals có thể phải build lại. Điều đó gây latency spike và ảnh hưởng các search đang chạy. Đây không phải giải pháp lâu dài cho mapping/query gây tiêu tốn heap.
+This frees current cached memory, but the next request needing fielddata or global ordinals will have to rebuild them. That causes latency spikes and impacts running searches. This is not a long-term fix for heap-heavy mappings or queries.
 
-Chỉ clear cache khi có lý do vận hành rõ ràng, hiểu tác động và có kế hoạch theo dõi sau thao tác.
+Clear caches only with a clear operational reason, an understanding of the impact, and a monitoring plan afterward.
 
-## 15. Tối ưu aggregation để giảm heap pressure
+## 15. Optimizing Aggregations to Reduce Heap Pressure
 
-Một số cách thực tế:
+Practical techniques:
 
-1. Dùng keyword/numeric/date có doc values thay cho text fielddata khi cần bucket theo giá trị nguyên bản.
-2. Filter tập document bằng indexed fields trước aggregation.
-3. Giới hạn số bucket trả về bằng size phù hợp.
-4. Tránh aggregation trên field high-cardinality nếu không cần thiết.
-5. Không chạy nhiều aggregation lớn đồng thời trên cùng node.
-6. Dùng composite aggregation khi cần duyệt nhiều bucket theo trang thay vì yêu cầu một terms aggregation với size cực lớn.
-7. Đo tác động của global ordinals và eager loading.
-8. Dùng Search Profile để xác định phần query/aggregation tốn thời gian; profile không thay thế việc đo heap và breaker.
-9. Đánh giá số shard và shard size vì mỗi shard copy có cấu trúc ordinals riêng.
-10. Tách workload analytics nặng khỏi workload search tương tác khi kiến trúc cho phép.
+1. Use `keyword`/numeric/date fields with doc values instead of `text` fielddata when bucketing by original values.
+2. Filter the document set with indexed fields before aggregating.
+3. Limit returned buckets with an appropriate `size`.
+4. Avoid aggregating on high-cardinality fields unnecessarily.
+5. Avoid running many large aggregations concurrently on the same nodes.
+6. Use `composite` aggregations to paginate through many buckets instead of requesting a huge `terms` `size`.
+7. Measure the impact of global ordinals and eager loading.
+8. Use Search Profiler to spot expensive query/aggregation parts; profiling does not replace measuring heap and breakers.
+9. Review shard count and shard size since each shard copy maintains its own ordinal structures.
+10. Separate heavy analytics workloads from interactive search workloads when architecture permits.
 
-Không giả định tăng size/shard_size luôn tăng heap theo một công thức cố định. Hãy benchmark theo cardinality, số document match, shard count và concurrency.
+Do not assume increasing `size` or `shard_size` scales heap linearly by a fixed formula. Benchmark against real cardinality, matched document counts, shard counts, and concurrency.
 
-## 16. Tối ưu mapping ngay từ đầu
+## 16. Designing Optimal Mappings Up Front
 
-Mapping quyết định dữ liệu nào được index và cấu trúc nào được tạo. Một mapping sản phẩm thực tế:
+Mappings govern what data is indexed and which structures are built. A practical product mapping:
 
 ~~~http
 PUT catalog-v1
@@ -660,31 +660,31 @@ PUT catalog-v1
 }
 ~~~
 
-Mapping này cho phép:
-- Search tên và mô tả bằng match query.
-- Sort/aggregate tên qua name.keyword.
-- Filter/aggregate brand, category và tags bằng keyword.
-- Sort/aggregate price và created_at bằng doc values.
-- Không bật fielddata trên description.
+This mapping supports:
+- Searching names and descriptions with `match` queries.
+- Sorting/aggregating names via `name.keyword`.
+- Filtering/aggregating `brand`, `category`, and `tags` as `keyword`.
+- Sorting/aggregating `price` and `created_at` using doc values.
+- Keeping fielddata off on `description`.
 
-### 16.1. Tránh dynamic mapping ngoài ý muốn
+### 16.1. Avoiding Unintended Dynamic Mapping
 
-Dữ liệu log, metadata hoặc user-generated fields có thể tạo nhiều field động và mapping phình to. Dùng dynamic templates, explicit mappings hoặc flattened cho object map phù hợp để kiểm soát schema. Flattened có semantics và khả năng query khác keyword/text; cần xác nhận phù hợp với use case.
+Logs, metadata, or user-generated fields can spawn many dynamic fields and bloat mappings. Use dynamic templates, explicit mappings, or `flattened` for appropriate object maps to control schema growth. `flattened` differs in semantics and query capabilities from `keyword`/`text`; confirm it fits the use case.
 
-### 16.2. Chọn keyword hay text
+### 16.2. Choosing `keyword` vs. `text`
 
-- Keyword: mã định danh, trạng thái, category, email, tag, brand, hostname và giá trị cần giữ nguyên.
-- Text: tiêu đề, mô tả, nội dung email, message và dữ liệu cần analyzer.
-- Multi-field: cùng giá trị cần full-text search và sort/aggregation.
-- Numeric/date: số liệu và thời điểm cần range, sort, metric aggregation.
+- `keyword`: identifiers, statuses, categories, emails, tags, brands, hostnames, and exact values.
+- `text`: titles, descriptions, email bodies, messages, and analyzed content.
+- Multi-field: same value needing both full-text search and sorting/aggregations.
+- Numeric/date: numbers and timestamps needing ranges, sorting, and metric aggregations.
 
-Không dùng text chỉ vì đầu vào là chuỗi. Kiểu dữ liệu cần phản ánh cách ứng dụng truy vấn và phân tích field.
+Do not use `text` merely because the input is a string. Data types must reflect how the application queries and analyzes each field.
 
-## 17. Truy cập doc values trong script
+## 17. Accessing Doc Values in Scripts
 
-Trong Painless search script, cú pháp doc['field'] truy cập doc values khi field hỗ trợ. Đây thường là cách hiệu quả để đọc một field trên nhiều document.
+In Painless search scripts, `doc['field']` accesses doc values when the field supports them. This is generally an efficient way to read a field across many documents.
 
-Ví dụ script_fields tính margin:
+Example `script_fields` computing margin:
 
 ~~~http
 GET products-lab/_search
@@ -705,17 +705,17 @@ GET products-lab/_search
 }
 ~~~
 
-Trước khi đọc value, kiểm tra field có trong mapping và document có giá trị. Với alias nhiều index có schema không đồng nhất, có thể dùng doc.containsKey('field') để kiểm tra field có trong mapping context rồi mới truy cập.
+Before reading `.value`, verify the field exists in the mapping and has a value on the document. Across multi-index aliases with heterogeneous schemas, use `doc.containsKey('field')` to confirm the field exists in the mapping context before accessing it.
 
-Với field multi-valued, không giả định value là một giá trị duy nhất. Kiểm tra size và lặp qua các phần tử theo semantics cần thiết.
+For multi-valued fields, do not assume `.value` represents a single value. Check `.size()` and iterate over elements according to required semantics.
 
-### 17.1. Text field trong script
+### 17.1. `text` Fields in Scripts
 
-doc['description'] không hoạt động theo doc values mặc định vì text field không bật doc values. Bật fielddata sẽ cho phép đọc các token đã phân tích nhưng có thể tốn heap lớn. Nếu chỉ cần giá trị chuỗi nguyên bản cho top hits, cân nhắc _source; nếu cần truy cập thường xuyên hoặc aggregation, thiết kế keyword sub-field.
+`doc['description']` does not work via doc values by default because `text` fields disable doc values. Enabling fielddata allows reading analyzed tokens, though at potentially high heap cost. If you only need original strings for top hits, consider `_source`; if frequent access or aggregation is needed, add a `keyword` subfield.
 
-## 18. Trả doc values trong search response
+## 18. Returning Doc Values in Search Responses
 
-Có thể dùng docvalue_fields để lấy một số field từ doc values mà không cần trả toàn bộ _source:
+You can use `docvalue_fields` to retrieve certain fields from doc values without returning full `_source`:
 
 ~~~http
 GET products-lab/_search
@@ -735,72 +735,72 @@ GET products-lab/_search
 }
 ~~~
 
-Các giá trị được trả trong phần fields của từng hit. Field phải hỗ trợ doc values; text field thông thường không phù hợp cho docvalue_fields.
+Values are returned in each hit's `fields` object. Fields must support doc values; standard `text` fields do not work with `docvalue_fields`.
 
-Nếu cần một vài field JSON hoặc object lồng nhau, source filtering có thể phù hợp hơn. Hãy chọn cách lấy dữ liệu theo kiểu field và payload thực tế.
+If you need a few JSON fields or nested objects, `_source` filtering may be better suited. Choose the retrieval method based on field types and actual payload needs.
 
-## 19. Global ordinals: cân bằng refresh và search
+## 19. Global Ordinals: Balancing Refresh and Search
 
-Khi dùng eager_global_ordinals=true, Elasticsearch build global ordinals trong refresh trước khi đưa thay đổi mới ra search. Điều này có thể giảm thời gian query đầu tiên nhưng tăng thời gian refresh và công việc trên write path.
+With `eager_global_ordinals=true`, Elasticsearch builds global ordinals during refresh before exposing new changes to search. This can reduce first-query latency while increasing refresh duration and write-path work.
 
-| Workload | Hướng cân nhắc |
+| Workload | Consideration |
 |---|---|
-| Indexing nhiều, aggregation hiếm | Lazy loading thường phù hợp hơn |
-| Search aggregation thường xuyên, refresh vừa phải | Đo eager loading trên field được dùng nhiều |
-| Field cardinality rất cao | Theo dõi heap và thời gian build; có thể cần đổi mô hình aggregation |
-| Nhiều segment nhỏ do refresh dày | Xem lại refresh interval và ingest pattern |
-| Join field hoặc parent-child | Theo dõi global ordinals và chi phí rebuild |
+| Heavy indexing, rare aggregations | Lazy loading is usually better |
+| Frequent search aggregations, moderate refresh | Measure eager loading on heavily used fields |
+| Very high field cardinality | Monitor heap and build times; may need a different aggregation model |
+| Many small segments from frequent refreshes | Review `refresh_interval` and ingest patterns |
+| `join` fields or parent-child | Monitor global ordinals and rebuild cost |
 
-Đừng bật eager global ordinals để chữa một query aggregation không phù hợp. Trước tiên kiểm tra mapping, cardinality, shard size và tần suất refresh.
+Do not enable eager global ordinals to patch an inappropriate aggregation query. Check mappings, cardinality, shard size, and refresh frequency first.
 
-## 20. Quy trình điều tra heap tăng
+## 20. Workflow for Investigating High Heap Usage
 
-Khi node có heap pressure hoặc fielddata breaker, đi theo quy trình:
+When a node experiences heap pressure or fielddata breaker trips, follow this workflow:
 
-1. **Xác định node:** node nào có heap cao, node đó đang giữ shard nào?
-2. **Đọc breaker:** lỗi đến từ fielddata, request hay parent breaker?
-3. **Xem fielddata cache:** field nào dùng nhiều memory nhất?
-4. **Kiểm tra mapping:** field đó là text, keyword, join hay loại khác?
-5. **Kiểm tra cardinality:** field có số giá trị duy nhất lớn không?
-6. **Tìm query gây tải:** terms aggregation, sort, script hoặc join nào đang dùng field?
-7. **Kiểm tra concurrency:** nhiều dashboard/query có chạy cùng lúc không?
-8. **Chọn sửa đổi nhỏ:** chuyển sang keyword multi-field, giới hạn query, thay execution strategy hoặc điều chỉnh eager loading.
-9. **Đo lại:** heap, breaker, latency, refresh và kết quả aggregation.
-10. **Kiểm thử sau thay đổi:** đảm bảo kết quả nghiệp vụ không mất token/giá trị cần thiết.
+1. **Identify the node:** which node has high heap, and which shards does it hold?
+2. **Read the breaker:** did the error come from the fielddata, request, or parent breaker?
+3. **Inspect the fielddata cache:** which fields consume the most memory?
+4. **Check mappings:** is the field `text`, `keyword`, `join`, or something else?
+5. **Check cardinality:** does the field have a huge number of unique values?
+6. **Find the heavy query:** which `terms` aggregation, sort, script, or join uses that field?
+7. **Check concurrency:** are multiple heavy dashboards/queries running simultaneously?
+8. **Pick a small fix:** switch to a `keyword` multi-field, restrict queries, adjust execution strategy, or tune eager loading.
+9. **Re-measure:** check heap, breakers, latency, refreshes, and aggregation results.
+10. **Verify after changes:** ensure business results lost no required tokens or values.
 
-Không tăng JVM heap hoặc breaker limit trước khi xác định cấu trúc nào đang tiêu tốn bộ nhớ. Heap lớn hơn có thể trì hoãn vấn đề nhưng cũng làm garbage collection dài hơn nếu dữ liệu heap tiếp tục tăng.
+Do not increase JVM heap or breaker limits before identifying which structure consumes the memory. A larger heap delays the symptom while lengthening garbage collection pauses if heap usage continues climbing.
 
-## 21. Ví dụ điều tra hoàn chỉnh
+## 21. Complete Investigation Example
 
-Giả sử dashboard aggregation theo message bị lỗi fielddata disabled. Một kỹ sư bật fielddata=true để query chạy, sau đó heap tăng và fielddata breaker bị kích hoạt.
+Suppose a dashboard aggregating on `message` fails with a `fielddata is disabled` error. An engineer sets `fielddata=true` to make the query run; afterward, heap spikes and the fielddata breaker trips.
 
-Điều tra:
+Investigation:
 
-- message là text field chứa log tự do.
-- Analyzer tạo nhiều token và nhiều giá trị duy nhất.
-- Aggregation cần nhóm theo nguyên văn message, nhưng fielddata trả token chứ không trả câu message nguyên bản.
-- Việc bật fielddata làm tăng heap và không đáp ứng semantics cần thiết.
+- `message` is a `text` field holding free-form log lines.
+- The analyzer produces many tokens and vast numbers of unique values.
+- The aggregation wants to group by original message strings, yet fielddata returns tokens rather than original sentences.
+- Enabling fielddata drives up heap while failing to deliver the desired semantics.
 
-Cách sửa:
+Fix:
 
-1. Xác định dashboard thực sự muốn nhóm theo message nguyên bản, message template hay token.
-2. Nếu cần message template, tạo field keyword đã chuẩn hóa ở ingest time.
-3. Nếu cần toàn văn, giữ message là text để search.
-4. Dùng keyword multi-field hoặc field dẫn xuất có cardinality được kiểm soát.
-5. Backfill document cũ nếu thêm field.
-6. Chuyển aggregation sang field mới.
-7. Tắt fielddata trên message sau khi xác nhận không còn query phụ thuộc.
-8. Theo dõi cache và heap sau khi cache cũ được giải phóng tự nhiên hoặc được clear theo kế hoạch.
+1. Clarify whether the dashboard genuinely wants to group by exact message, message template, or token.
+2. If message templates are needed, generate a normalized `keyword` field at ingest time.
+3. If full-text search is needed, keep `message` as `text` for searching.
+4. Use a `keyword` multi-field or derived field with controlled cardinality.
+5. Backfill older documents if adding a new field.
+6. Point the aggregation to the new field.
+7. Disable fielddata on `message` once no queries depend on it.
+8. Monitor cache and heap as old cache entries age out or are cleared cleanly.
 
-Không aggregate theo raw message nếu mỗi dòng log gần như duy nhất; hãy tạo template key như "GET /orders/{id}" hoặc loại event phù hợp với mục tiêu thống kê.
+Do not aggregate on raw `message` strings if nearly every log line is unique; create a template key such as `"GET /orders/{id}"` or an event type matching statistical goals.
 
-## 22. Java API Client và Spring Data Elasticsearch
+## 22. Java API Client and Spring Data Elasticsearch
 
-### 22.1. Giữ mapping rõ ràng
+### 22.1. Keep Mappings Explicit
 
-Trong ứng dụng Java, định nghĩa schema bằng index template hoặc mapping được quản lý phiên bản. Với cùng một thuộc tính cần search và aggregate, mapping nên tạo text cùng keyword sub-field. Không để dynamic mapping tự suy ra text cho mọi chuỗi nghiệp vụ.
+In Java applications, define schemas via versioned index templates or managed mappings. When the same attribute needs searching and aggregating, map it as `text` with a `keyword` subfield. Never rely on dynamic mapping to infer `text` for every business string.
 
-Ví dụ mapping REST được quản lý cùng migration:
+Example REST mapping managed alongside migrations:
 
 ~~~http
 PUT catalog-v1/_mapping
@@ -819,9 +819,9 @@ PUT catalog-v1/_mapping
 }
 ~~~
 
-### 22.2. Query bằng Java API Client
+### 22.2. Querying With the Java API Client
 
-Ví dụ terms aggregation trên keyword field:
+Example `terms` aggregation on a `keyword` field:
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -851,127 +851,127 @@ public class CatalogSearchService {
 }
 ~~~
 
-Trong ví dụ, brand là keyword nên terms aggregation có thể dùng doc values và global ordinals. Nếu field là text, hãy trỏ sang brand.keyword thay vì bật fielddata một cách máy móc.
+In this example, `brand` is `keyword`, so the `terms` aggregation uses doc values and global ordinals. If the field is `text`, point to `brand.keyword` rather than blindly enabling fielddata.
 
-Builder cụ thể có thể thay đổi theo phiên bản elasticsearch-java; kiểm tra dependency version của dự án.
+Specific builders may vary across `elasticsearch-java` versions; check your project's dependency version.
 
 ### 22.3. Spring Data Elasticsearch
 
-Với Spring Data Elasticsearch:
-- Dùng @Field(type = FieldType.Text) cho nội dung full-text.
-- Dùng keyword sub-field hoặc field keyword riêng cho sorting/aggregation.
-- Dùng explicit mapping/index template cho các field có semantics quan trọng.
-- Tạo query/aggregation trên field keyword hoặc numeric có doc values.
-- Tránh bật fielddata=true trong annotation/mapping nếu chưa có use case token aggregation rõ ràng.
-- Quản lý thay đổi mapping và backfill document cũ bằng migration có kiểm soát.
+With Spring Data Elasticsearch:
+- Use `@Field(type = FieldType.Text)` for full-text content.
+- Use a `keyword` subfield or dedicated `keyword` field for sorting/aggregations.
+- Use explicit mappings/index templates for semantically critical fields.
+- Target `keyword` or numeric fields with doc values in queries/aggregations.
+- Avoid setting `fielddata = true` in annotations/mappings without a clear token-aggregation use case.
+- Manage mapping changes and backfill existing documents via controlled migrations.
 
-Repository abstraction không làm thay đổi memory model của Elasticsearch. Một aggregation chạy qua Spring Data vẫn tiêu tốn fielddata/global ordinals và request memory như khi gửi Query DSL trực tiếp.
+Repository abstractions do not alter Elasticsearch's memory model. An aggregation executed through Spring Data consumes the same fielddata/global ordinals and request memory as sending raw Query DSL directly.
 
-## 23. Những lỗi tối ưu thường gặp
+## 23. Common Optimization Mistakes
 
-| Lựa chọn sai | Hậu quả | Hướng sửa |
+| Bad Choice | Consequence | Fix |
 |---|---|---|
-| Bật fielddata cho mọi text field | Heap tăng mạnh | Dùng keyword multi-field |
-| Aggregate raw log message | Cardinality cao và bucket nhiều | Tạo normalized/template field |
-| Dùng text khi cần exact value | Aggregation theo token | Dùng keyword |
-| Tắt doc values không kiểm tra workload | Sort/script/aggs lỗi hoặc không khả dụng | Giữ doc values cho field cần đọc theo document |
-| Bật eager ordinals mọi nơi | Refresh chậm và heap tăng | Chỉ bật field thường xuyên được bucket |
-| Để lazy ordinals trong workload nhạy P99 mà không warm-up | Query đầu tiên có latency spike | Đánh giá eager loading |
-| Đặt fielddata cache quá thấp | Eviction và rebuild liên tục | Sửa mapping/query trước, sau đó mới cân nhắc cache limit |
-| Tăng breaker limit để hết lỗi | Tăng nguy cơ OOM | Giảm memory demand và concurrency |
-| Clear cache lặp lại | Query tiếp theo phải build lại | Xử lý nguyên nhân cache phình |
-| Đọc _source cho hàng triệu document trong script | CPU/IO và latency tăng | Ưu tiên doc values |
-| Dùng doc-value-only cho filter nóng | Query chậm hơn inverted index | Bật index cho field cần filter thường xuyên |
-| Thêm multi-field nhưng quên backfill | Document cũ thiếu sub-field | update_by_query hoặc reindex |
-| Chỉ nhìn heap.percent | Không biết thành phần nào dùng heap | Đọc fielddata, breaker và query metrics |
+| Enabling fielddata on every `text` field | Steep heap growth | Use a `keyword` multi-field |
+| Aggregating raw log messages | High cardinality and excessive buckets | Create a normalized/template field |
+| Using `text` when exact values are needed | Aggregating by token | Use `keyword` |
+| Disabling doc values without checking workload | Sorting/scripts/aggregations fail or break | Keep doc values on fields read per document |
+| Enabling eager ordinals everywhere | Slow refreshes and higher heap usage | Enable only on frequently bucketed fields |
+| Leaving lazy ordinals on P99-sensitive workloads without warm-up | First-query latency spikes | Evaluate eager loading |
+| Setting fielddata cache too low | Continuous eviction and rebuilds | Fix mappings/queries first, then consider cache limits |
+| Raising breaker limits to stop errors | Increased OOM risk | Reduce memory demand and concurrency |
+| Clearing cache repeatedly | Next query must rebuild everything | Fix root cause of cache bloat |
+| Reading `_source` for millions of docs in scripts | High CPU/IO and latency | Prefer doc values |
+| Using doc-value-only for hot filters | Slower than inverted index | Enable `index` for frequently filtered fields |
+| Adding a multi-field but forgetting backfill | Old docs lack the subfield | Run `update_by_query` or reindex |
+| Looking only at `heap.percent` | Unknown which structure consumes heap | Read fielddata, breaker, and query metrics |
 
-## 24. Checklist trước khi bật fielddata hoặc thay đổi cache
+## 24. Checklist Before Enabling Fielddata or Tuning Caches
 
-Trước khi bật fielddata, trả lời các câu hỏi:
+Before enabling fielddata, answer these questions:
 
-- Tôi cần token đã phân tích hay chuỗi nguyên bản?
-- Có thể dùng keyword sub-field không?
-- Field có cardinality và số document khoảng bao nhiêu?
-- Aggregation chạy trên toàn index hay tập đã filter?
-- Fielddata sẽ được dùng trên bao nhiêu shard copies?
-- Heap còn bao nhiêu sau khi tính các workload khác?
-- Có thể tạo field chuẩn hóa ở ingest time không?
-- Kết quả aggregation có chấp nhận bỏ term theo frequency filter không?
-- Có test latency spike lần load đầu và breaker behavior chưa?
-- Có phương án rollback mapping/query không?
+- Do I need analyzed tokens or exact original strings?
+- Can I use a `keyword` subfield instead?
+- Roughly what is the field's cardinality and document count?
+- Does the aggregation run over the whole index or a filtered subset?
+- Across how many shard copies will fielddata be loaded?
+- How much heap remains after accounting for other workloads?
+- Can a normalized field be generated at ingest time?
+- Can aggregation results tolerate dropping terms via frequency filtering?
+- Have initial load latency spikes and breaker behavior been tested?
+- Is there a rollback plan for the mapping or query?
 
-Trước khi đặt fielddata cache size hoặc breaker limit:
+Before configuring fielddata cache size or breaker limits:
 
-- Xác định cache memory và breaker hiện tại.
-- Kiểm tra eviction/rebuild.
-- Kiểm tra nhiều request đồng thời.
-- Xem cache limit là cơ chế kiểm soát, không phải thay thế mapping đúng.
-- Thay đổi trong staging và theo dõi sau restart nếu setting là static.
+- Measure current cache memory and breaker usage.
+- Check eviction and rebuild counts.
+- Test under multiple concurrent requests.
+- Treat cache limits as guardrails, not substitutes for proper mappings.
+- Apply changes in staging first and monitor restarts if the setting is static.
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-### Bài 1 — So sánh inverted index và doc values
+### Exercise 1 — Comparing Inverted Index and Doc Values
 
-Tạo index có keyword, text, numeric và date. Chạy term query, sort và aggregation; mô tả cấu trúc nào phục vụ từng thao tác.
+Create an index with `keyword`, `text`, numeric, and `date` fields. Run a `term` query, sort, and aggregation; describe which structure serves each operation.
 
-### Bài 2 — Multi-field
+### Exercise 2 — Multi-Field
 
-Tạo name kiểu text với keyword sub-field. Dùng match trên name và terms aggregation trên name.keyword. So sánh kết quả.
+Create `name` as `text` with a `keyword` subfield. Use `match` on `name` and a `terms` aggregation on `name.keyword`. Compare the results.
 
-### Bài 3 — Fielddata trên text
+### Exercise 3 — Fielddata on `text`
 
-Trong môi trường lab, bật fielddata cho body. Chạy terms aggregation và quan sát các token được tạo bởi analyzer. Tắt fielddata sau khi hoàn thành.
+In a lab environment, enable fielddata on `body`. Run a `terms` aggregation and observe the analyzer-generated tokens. Disable fielddata once finished.
 
-### Bài 4 — Đo cardinality
+### Exercise 4 — Measuring Cardinality
 
-Tạo hai field: category có ít giá trị duy nhất và request_id có nhiều giá trị duy nhất. So sánh fielddata/global ordinals memory khi aggregate.
+Create two fields: `category` with few unique values and `request_id` with many unique values. Compare fielddata/global ordinals memory when aggregating.
 
-### Bài 5 — Eager global ordinals
+### Exercise 5 — Eager Global Ordinals
 
-Chạy workload aggregation với lazy và eager_global_ordinals. Đo first-query latency, refresh time và heap.
+Run an aggregation workload with lazy vs. `eager_global_ordinals`. Measure first-query latency, refresh time, and heap.
 
-### Bài 6 — Frequency filter
+### Exercise 6 — Frequency Filter
 
-Thử fielddata_frequency_filter với min/max khác nhau. Ghi lại term bị loại và xác định liệu kết quả phân tích có còn đúng yêu cầu không.
+Test `fielddata_frequency_filter` with different `min`/`max` values. Record which terms are excluded and verify whether analytical results remain valid.
 
-### Bài 7 — Circuit breaker
+### Exercise 7 — Circuit Breakers
 
-Trong lab, chạy aggregation có cardinality lớn và quan sát _nodes/stats/breaker. Phân biệt fielddata breaker với request breaker.
+In a lab, run a high-cardinality aggregation and inspect `_nodes/stats/breaker`. Distinguish the fielddata breaker from the request breaker.
 
-### Bài 8 — Backfill multi-field
+### Exercise 8 — Backfilling a Multi-Field
 
-Thêm keyword sub-field cho index đã có dữ liệu. Kiểm tra document cũ trước/sau update_by_query hoặc reindex.
+Add a `keyword` subfield to an existing index with data. Inspect older documents before and after `update_by_query` or reindexing.
 
-### Bài 9 — Docvalue_fields
+### Exercise 9 — `docvalue_fields`
 
-Dùng docvalue_fields để lấy brand, price và created_at với _source=false. So sánh payload với source filtering.
+Use `docvalue_fields` to fetch `brand`, `price`, and `created_at` with `_source: false`. Compare payload sizes against `_source` filtering.
 
-### Bài 10 — Điều tra heap
+### Exercise 10 — Heap Investigation
 
-Mô phỏng heap tăng do text fielddata hoặc global ordinals. Viết báo cáo gồm metric, mapping, query nguyên nhân, cách sửa và kết quả benchmark.
+Simulate heap growth caused by `text` fielddata or global ordinals. Write a report covering metrics, mapping, offending query, fix, and benchmark results.
 
-## 26. Kiến thức cần ghi nhớ
+## 26. Key Takeaways
 
-- Inverted index trả document theo term; doc values trả giá trị field theo document.
-- Doc values là cấu trúc columnar trên disk, tối ưu cho sort, aggregation và script access.
-- Hầu hết field types hỗ trợ doc values đều bật mặc định; text và match_only_text không bật mặc định.
-- Doc-value-only field tiết kiệm inverted index nhưng query chậm hơn index structure.
-- Fielddata chứa token đã phân tích của text field và được giữ trong JVM heap.
-- Bật fielddata trên text có thể gây heap pressure và latency spike; thường nên dùng keyword multi-field.
-- Global ordinals thống nhất ordinal giữa các segment trong shard và cũng dùng heap trong field data cache.
-- Cardinality cao, nhiều segment, nhiều shard copies và aggregation concurrency có thể làm memory tăng.
-- eager_global_ordinals chuyển chi phí build sang refresh, giảm khả năng query đầu tiên bị spike nhưng tăng refresh time/heap.
-- fielddata_frequency_filter lọc term theo document frequency từng segment; nó có thể làm thay đổi kết quả aggregation.
-- Field data cache mặc định không có giới hạn riêng và tăng tới fielddata breaker; cache size setting là static.
-- Fielddata breaker khác request breaker; đọc đúng tên breaker trước khi xử lý.
-- Dùng CAT fielddata, Nodes Stats, index stats và breaker stats để xác định field/node gây áp lực.
-- Clear cache chỉ giải phóng tạm thời; lần query sau có thể phải build lại.
-- Multi-field thêm sau không tự backfill document cũ; cần update_by_query hoặc reindex.
-- Mapping, cardinality và query scope cần được thiết kế cùng nhau.
+- The inverted index maps terms to documents; doc values map documents to field values.
+- Doc values are an on-disk columnar structure optimized for sorting, aggregations, and script access.
+- Most field types supporting doc values enable them by default; `text` and `match_only_text` do not.
+- Doc-value-only fields save inverted index space but query slower than indexed structures.
+- Fielddata holds analyzed tokens of `text` fields inside the JVM heap.
+- Enabling fielddata on `text` can cause heap pressure and latency spikes; a `keyword` multi-field is usually preferred.
+- Global ordinals unify per-segment ordinals across a shard and also consume heap in the field data cache.
+- High cardinality, many segments, many shard copies, and high aggregation concurrency drive up memory usage.
+- `eager_global_ordinals` shifts build cost to refresh, reducing first-query spikes while increasing refresh time and heap pressure.
+- `fielddata_frequency_filter` filters terms by per-segment document frequency; it can change aggregation results.
+- By default, the field data cache has no separate cap and grows up to the fielddata breaker; its size setting is static.
+- The fielddata breaker differs from the request breaker; identify the exact breaker before acting.
+- Use CAT fielddata, Nodes Stats, index stats, and breaker stats to pinpoint pressure-inducing fields and nodes.
+- Clearing caches frees memory temporarily; subsequent queries may trigger rebuilds.
+- Adding a multi-field later does not backfill old documents automatically; run `update_by_query` or reindex.
+- Mappings, cardinality, and query scope must be designed together.
 
-Doc values giúp Elasticsearch đọc giá trị field hiệu quả cho các thao tác đi từ document tới field. Fielddata và global ordinals giải quyết những nhu cầu đặc thù nhưng dùng JVM heap, nên có thể ảnh hưởng toàn bộ node khi dữ liệu hoặc aggregation tăng. Thiết kế mapping đúng và quan sát cache/breaker trước khi thay đổi cấu hình là nền tảng để tối ưu tìm kiếm ổn định.
+Doc values let Elasticsearch read field values efficiently for document-to-field operations. Fielddata and global ordinals solve specialized needs using the JVM heap, so they can impact an entire node as data or aggregations scale. Proper mappings and inspecting caches/breakers before changing configuration are foundational for stable search optimization.
 
-## 27. Tài liệu tham khảo
+## 27. References
 
 - [Doc values](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values)
 - [Text field type and fielddata](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/text)

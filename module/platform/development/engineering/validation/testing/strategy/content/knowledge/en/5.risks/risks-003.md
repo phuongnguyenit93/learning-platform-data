@@ -1,426 +1,425 @@
-# Đánh giá khả năng xảy ra và mức tác động theo thang phù hợp
+# Assessing Likelihood and Impact on an Appropriate Scale
 
-Chiến lược kiểm thử xác thực cần tập trung vào những điều có thể làm sản phẩm không đạt mục tiêu, gây tổn hại cho người dùng hoặc tạo ra hậu quả không thể chấp nhận. Để lựa chọn phạm vi kiểm thử hợp lý, nhóm phải đánh giá được hai yếu tố cốt lõi của từng rủi ro: **khả năng xảy ra** và **mức tác động nếu rủi ro xảy ra**. Việc dùng thang đo rõ ràng giúp các thành viên cùng hiểu một mức “cao” hay “thấp”, so sánh các rủi ro và quyết định cần kiểm chứng hoặc xử lý điều gì trước.
+A validation testing strategy must focus on what could prevent the product from meeting its goals, harm users, or create unacceptable consequences. To choose an appropriate testing scope, the team must assess two core factors of each risk: **likelihood** and **impact if the risk occurs**. Using clear scales helps team members share a common understanding of "high" or "low", compare risks, and decide what needs to be verified or addressed first.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, đánh giá rủi ro là đầu vào để xác định giả thuyết cần kiểm tra, hành trình cần ưu tiên, độ sâu kiểm thử và bằng chứng cần thu thập. Một điểm số không tự chứng minh sản phẩm an toàn hay sẵn sàng phát hành. Giá trị của đánh giá nằm ở lập luận, dữ liệu hỗ trợ, người chịu trách nhiệm và quyết định được đưa ra từ kết quả đó.
+Within **VALIDATION_TESTING_STRATEGY**, risk assessment serves as input for determining hypotheses to test, journeys to prioritize, testing depth, and evidence to collect. A score alone does not prove the product is safe or ready for release. The value of assessment lies in the reasoning, supporting data, designated owners, and decisions derived from those results.
 
-## 1. Hiểu rủi ro và mục đích đánh giá
+## 1. Understanding Risk and the Purpose of Assessment
 
-### Rủi ro là điều chưa chắc chắn có thể ảnh hưởng đến mục tiêu
+### Risk Is an Uncertainty That Can Affect Objectives
 
-Rủi ro là một sự kiện hoặc điều kiện chưa chắc chắn mà nếu xảy ra có thể ảnh hưởng tích cực hoặc tiêu cực đến mục tiêu. Trong đánh giá rủi ro sản phẩm và kiểm thử xác thực, nhóm thường tập trung trước hết vào các khả năng gây hại: người dùng không hoàn thành được công việc, dữ liệu bị sai hoặc mất, hệ thống ngừng hoạt động, chi phí tăng, hoặc tổ chức không đáp ứng nghĩa vụ của mình.
+A risk is an uncertain event or condition that, if it occurs, can positively or negatively affect objectives. In product risk assessment and validation testing, teams typically focus first on potential harm: users unable to complete work, corrupted or lost data, system downtime, increased costs, or the organization failing to meet its obligations.
 
-Cần phân biệt:
+Distinctions to make:
 
-- **Rủi ro:** điều có thể xảy ra trong tương lai, chưa chắc chắn, ví dụ dịch vụ xác minh danh tính có thể phản hồi chậm khiến người dùng không hoàn tất đăng ký.
-- **Vấn đề hoặc sự cố:** điều đã xảy ra, ví dụ dịch vụ xác minh đang trả lỗi và người dùng hiện không thể đăng ký.
-- **Nguyên nhân:** điều kiện có thể dẫn đến sự kiện, ví dụ giới hạn tần suất của nhà cung cấp thấp hơn lưu lượng dự kiến.
-- **Tác động:** hậu quả nếu sự kiện xảy ra, ví dụ tỷ lệ đăng ký hoàn tất giảm và bộ phận hỗ trợ nhận thêm yêu cầu.
+- **Risk:** what may occur in the future, uncertain—for example, an identity verification service may respond slowly, preventing users from completing registration.
+- **Issue or incident:** what has already occurred—for example, the verification service is currently returning errors and users cannot register right now.
+- **Cause:** a condition that can lead to the event—for example, the vendor's rate limit is lower than expected traffic.
+- **Impact:** the consequence if the event occurs—for example, registration completion rate drops and the support team receives more tickets.
 
-Một vấn đề đang tồn tại vẫn có thể tạo ra rủi ro tiếp theo. Chẳng hạn, sự cố đồng bộ dữ liệu hiện tại có thể dẫn đến nguy cơ báo cáo sai trong kỳ tiếp theo. Nhóm cần ghi nhận trạng thái hiện tại và đánh giá phần bất định còn lại.
+An existing issue can still generate follow-on risks. For example, a current data synchronization incident could lead to inaccurate reporting in the next cycle. The team must record the current state and assess the remaining uncertainty.
 
-### Vì sao phải đánh giá cả khả năng xảy ra và tác động
+### Why Assess Both Likelihood and Impact
 
-Chỉ nhìn vào khả năng xảy ra có thể khiến nhóm bỏ qua một sự kiện hiếm nhưng gây hậu quả nghiêm trọng. Chỉ nhìn vào tác động có thể khiến mọi rủi ro đều bị xếp ở mức cao vì nhiều sự kiện, nếu xảy ra, đều có hậu quả đáng kể. Đánh giá cả hai chiều giúp phân biệt:
+Looking only at likelihood can cause the team to overlook a rare event with severe consequences. Looking only at impact can make every risk seem high because many events, if they happen, carry notable consequences. Assessing both dimensions helps distinguish:
 
-- Sự kiện thường xảy ra nhưng hậu quả nhỏ, có thể xử lý bằng cải tiến thông thường.
-- Sự kiện ít xảy ra nhưng có hậu quả rất lớn, cần biện pháp phòng ngừa và kiểm chứng nghiêm ngặt.
-- Sự kiện vừa dễ xảy ra vừa gây tác động lớn, thường cần ưu tiên xử lý ngay.
-- Sự kiện ít khả năng và tác động thấp, có thể theo dõi theo chu kỳ phù hợp.
+- Frequent events with minor consequences, which can be addressed through routine improvements.
+- Infrequent events with very large consequences, which require preventive measures and rigorous verification.
+- Events that are both likely and high-impact, which typically require immediate priority.
+- Events with low likelihood and low impact, which can be monitored on an appropriate cadence.
 
-Mục tiêu không phải là tạo ra một bảng điểm đẹp. Mục tiêu là dùng một cách đánh giá nhất quán để quyết định rủi ro nào cần giảm, rủi ro nào cần kiểm thử sâu, rủi ro nào cần theo dõi và ai có thẩm quyền chấp nhận phần rủi ro còn lại.
+The goal is not to produce a neat scorecard. The goal is to apply a consistent assessment method to decide which risks need reduction, which need deep testing, which need monitoring, and who has authority to accept residual risks.
 
-## 2. Mô tả rủi ro đủ rõ trước khi chấm điểm
+## 2. Describing Risks Clearly Before Scoring
 
-### Viết rủi ro theo nguyên nhân, sự kiện và hậu quả
+### Writing Risks by Cause, Event, and Consequence
 
-Một câu mô tả rủi ro tốt cần cho người đọc biết điều gì có thể xảy ra, vì sao có thể xảy ra và điều đó ảnh hưởng đến mục tiêu nào. Có thể dùng cấu trúc:
+A good risk statement tells readers what may happen, why it may happen, and which goal it affects. Use the structure:
 
-> Do [nguyên nhân hoặc điều kiện], [sự kiện không chắc chắn] có thể xảy ra, dẫn đến [hậu quả đối với người dùng, sản phẩm hoặc doanh nghiệp].
+> Due to [cause or condition], [uncertain event] may occur, leading to [consequence for users, product, or business].
 
-Ví dụ:
+Example:
 
-> Do nhà cung cấp gửi webhook thanh toán nhiều lần khi không nhận được xác nhận, cùng một giao dịch có thể được xử lý lặp, dẫn đến trạng thái thuê bao hoặc số tiền ghi nhận không chính xác.
+> Due to the vendor sending payment webhooks multiple times when no acknowledgment is received, the same transaction may be processed repeatedly, leading to inaccurate subscription statuses or recorded amounts.
 
-Câu này cụ thể hơn “rủi ro thanh toán” vì nó chỉ ra điều kiện, sự kiện và hậu quả có thể kiểm chứng. Từ mô tả đó, nhóm có thể xác định kịch bản kiểm thử: gửi webhook trùng, mất phản hồi xác nhận, khởi động lại bộ xử lý và đối chiếu trạng thái cuối.
+This statement is more specific than "payment risk" because it points out verifiable conditions, events, and consequences. From this description, the team can identify test scenarios: sending duplicate webhooks, dropping acknowledgment responses, restarting the processor, and checking final state consistency.
 
-Một số ví dụ khác:
+Other examples:
 
-- Do hướng dẫn thiết lập không giải thích quyền truy cập, quản trị viên có thể cấp quyền quá rộng, dẫn đến người không phù hợp xem được dữ liệu của nhóm.
-- Do ứng dụng không kiểm tra kết quả sau timeout, người dùng có thể gửi lại thao tác tạo đơn hàng, dẫn đến đơn hàng trùng.
-- Do dữ liệu kiểm thử không đại diện cho người dùng có mạng yếu, nhóm có thể bỏ sót lỗi đồng bộ và đánh giá quá cao tỷ lệ hoàn thành thực tế.
+- Due to setup documentation not explaining access permissions, administrators may grant overly broad permissions, leading to inappropriate users viewing group data.
+- Due to the application not checking results after a timeout, users may resubmit an order creation action, leading to duplicate orders.
+- Due to test data not representing users on weak networks, the team may miss synchronization defects and overestimate actual completion rates.
 
-### Xác định mục tiêu và phạm vi bị ảnh hưởng
+### Identifying Affected Objectives and Scope
 
-Mỗi rủi ro phải gắn với một mục tiêu hoặc kết quả có ý nghĩa. Mục tiêu có thể thuộc các nhóm:
+Every risk must be tied to a meaningful objective or outcome. Objectives may belong to these groups:
 
-- **Người dùng:** hoàn thành công việc, hiểu trạng thái, tiếp cận chức năng, bảo vệ dữ liệu cá nhân.
-- **Sản phẩm và kỹ thuật:** tính đúng đắn, độ sẵn sàng, hiệu năng, khả năng phục hồi, tương thích.
-- **Kinh doanh:** doanh thu, chuyển đổi, giữ chân khách hàng, chi phí vận hành và uy tín.
-- **Tổ chức:** an toàn, bảo mật, quyền riêng tư, tuân thủ và nghĩa vụ hợp đồng.
+- **Users:** completing tasks, understanding status, accessing features, protecting personal data.
+- **Product and engineering:** correctness, availability, performance, resilience, compatibility.
+- **Business:** revenue, conversion, customer retention, operational cost, and reputation.
+- **Organization:** safety, security, privacy, compliance, and contractual obligations.
 
-Ghi rõ phạm vi ảnh hưởng: một người dùng, một nhóm khách hàng, một khu vực, một loại thiết bị, một luồng nghiệp vụ hay toàn bộ hệ thống. Cùng một lỗi kỹ thuật có thể có mức tác động khác nhau tùy hành trình và nhóm người dùng liên quan.
+Specify the impact scope: one user, one customer group, one region, one device type, one business flow, or the entire system. The same technical bug can carry different impact levels depending on the journey and user group involved.
 
-### Tránh gộp nhiều rủi ro vào một mục
+### Avoiding Grouping Multiple Risks into One Item
 
-“Đăng ký có thể lỗi” có thể bao gồm nhiều sự kiện: xác minh danh tính thất bại, email không đến, dữ liệu bị trùng, quyền được cấp sai hoặc dịch vụ bên ngoài ngừng hoạt động. Những sự kiện này có nguyên nhân, xác suất, hậu quả và cách kiểm thử khác nhau.
+"Registration may fail" can encompass multiple events: identity verification failure, undelivered emails, duplicate data, misassigned permissions, or external service outage. These events have different causes, probabilities, consequences, and testing methods.
 
-Hãy tách rủi ro khi chúng cần biện pháp xử lý hoặc quyết định khác nhau. Có thể nhóm chúng dưới một chủ đề chung, nhưng từng mục cần đủ cụ thể để gán người phụ trách và theo dõi.
+Separate risks when they require different treatments or decisions. They can be grouped under a shared theme, but each item must be specific enough to assign an owner and track.
 
-## 3. Chọn thang đo khả năng xảy ra
+## 3. Choosing a Likelihood Scale
 
-### Xác định khoảng thời gian đánh giá
+### Defining the Assessment Timeframe
 
-Khả năng xảy ra phải gắn với một khoảng thời gian hoặc số lần phơi nhiễm cụ thể. “Có khả năng xảy ra” trong một ngày có thể khác hoàn toàn so với trong một năm. Ví dụ, một lỗi có xác suất nhỏ trên mỗi giao dịch vẫn có thể xuất hiện thường xuyên nếu hệ thống xử lý hàng triệu giao dịch.
+Likelihood must be tied to a specific timeframe or number of exposures. "Likely to occur" within a single day can mean something completely different from within a year. For instance, a bug with a small probability per transaction can still appear frequently if the system processes millions of transactions.
 
-Trước khi chấm điểm, thống nhất:
+Before scoring, agree on:
 
-- Khoảng thời gian: trong một lần thử nghiệm, một chu kỳ phát hành, một tháng vận hành hay một năm.
-- Đơn vị phơi nhiễm: mỗi giao dịch, mỗi phiên, mỗi tài khoản, mỗi lần tích hợp hoặc mỗi lần triển khai.
-- Điều kiện giả định: lưu lượng, cấu hình, phiên bản, nhóm người dùng và môi trường.
-- Bằng chứng: lịch sử sự cố, dữ liệu phân tích, kết quả thử nghiệm, báo cáo nhà cung cấp hoặc nhận định chuyên gia.
+- Timeframe: within one test run, one release cycle, one month of operation, or one year.
+- Unit of exposure: per transaction, per session, per account, per integration call, or per deployment.
+- Assumed conditions: traffic volume, configuration, version, user group, and environment.
+- Evidence: incident history, analytics data, test results, vendor reports, or expert judgment.
 
-Nếu không xác định được thời gian và điều kiện, điểm khả năng xảy ra giữa các rủi ro có thể không so sánh được.
+Without specifying timeframe and conditions, likelihood scores across risks may not be comparable.
 
-### Thang định tính năm mức
+### Five-Level Qualitative Scale
 
-Khi dữ liệu xác suất chưa đủ, thang định tính có thể giúp nhóm đánh giá nhất quán. Ví dụ:
+When probability data is insufficient, a qualitative scale helps the team assess consistently. Example:
 
-| Điểm | Mức | Hướng dẫn diễn giải |
+| Score | Level | Interpretation guide |
 |---|---|---|
-| 1 | Hiếm | Chỉ có thể xảy ra trong điều kiện ngoại lệ; chưa có dấu hiệu đáng kể trong bối cảnh tương tự |
-| 2 | Khó xảy ra | Có thể xảy ra nhưng không được kỳ vọng trong điều kiện vận hành thông thường |
-| 3 | Có thể | Có cơ sở để tin sự kiện có thể xuất hiện trong một số điều kiện thực tế |
-| 4 | Dễ xảy ra | Đã có dấu hiệu hoặc sự kiện tương tự thường xuất hiện trong điều kiện dự kiến |
-| 5 | Gần như chắc chắn | Sự kiện được kỳ vọng lặp lại hoặc đã xảy ra thường xuyên trong cùng điều kiện |
+| 1 | Rare | Could occur only under exceptional conditions; no significant signs in similar contexts |
+| 2 | Unlikely | Could occur but not expected under normal operating conditions |
+| 3 | Possible | Reasonable grounds to believe the event could appear under some real conditions |
+| 4 | Likely | Indicators already exist or similar events frequently appear under expected conditions |
+| 5 | Almost certain | Expected to recur or has occurred frequently under the same conditions |
 
-Đây là thang mẫu. Nhóm cần thay các mô tả chung bằng ví dụ phù hợp với sản phẩm, lịch sử và tần suất sử dụng. “Hiếm” không có nghĩa là không thể xảy ra; “gần như chắc chắn” cũng không có nghĩa sự kiện sẽ xảy ra trong mọi lần.
+This is a sample scale. The team should replace generic descriptions with examples suited to the product, history, and usage frequency. "Rare" does not mean impossible; "almost certain" does not mean the event will occur every single time.
 
-### Thang định lượng khi có dữ liệu
+### Quantitative Scale When Data Is Available
 
-Nếu có dữ liệu đủ tin cậy, nhóm có thể dùng các khoảng xác suất trong một khoảng thời gian đã thống nhất. Ví dụ minh họa:
+If sufficiently reliable data exists, the team can use probability ranges within an agreed timeframe. Illustrative example:
 
-| Điểm | Xác suất ước tính trong khoảng thời gian đã chọn |
+| Score | Estimated probability within selected timeframe |
 |---|---|
-| 1 | Không quá 5% |
-| 2 | Trên 5% đến 20% |
-| 3 | Trên 20% đến 50% |
-| 4 | Trên 50% đến 80% |
-| 5 | Trên 80% |
+| 1 | Up to 5% |
+| 2 | Over 5% to 20% |
+| 3 | Over 20% to 50% |
+| 4 | Over 50% to 80% |
+| 5 | Over 80% |
 
-Các ngưỡng này không phải chuẩn chung. Một tổ chức có thể cần khoảng khác, đặc biệt khi sự kiện rất hiếm nhưng có hậu quả nghiêm trọng hoặc khi số lần phơi nhiễm rất lớn. Không nên gán xác suất phần trăm chỉ để tạo cảm giác chính xác nếu không có dữ liệu hoặc phương pháp ước lượng đáng tin cậy.
+These thresholds are not universal standards. An organization may need different intervals, especially when events are very rare yet carry severe consequences or when exposure counts are very high. Do not assign percentage probabilities merely to create an illusion of precision if no reliable data or estimation method exists.
 
-### Nguồn bằng chứng để ước lượng khả năng xảy ra
+### Evidence Sources for Estimating Likelihood
 
-Có thể dùng nhiều nguồn để hình thành nhận định:
+Multiple sources can inform the judgment:
 
-- Lịch sử lỗi, sự cố, yêu cầu hỗ trợ và khiếu nại.
-- Tỷ lệ thất bại theo giao dịch, thiết bị, phiên bản hoặc nhóm người dùng.
-- Kết quả kiểm thử trước đó, thử nghiệm thực địa và thử nghiệm tải.
-- Tần suất thay đổi API, cấu hình, dữ liệu hoặc dịch vụ phụ thuộc.
-- Mức độ phức tạp của luồng, số bước chuyển giao và số thành phần liên quan.
-- Ý kiến của người vận hành, chuyên gia miền nghiệp vụ và chủ sở hữu dịch vụ.
+- History of defects, incidents, support tickets, and complaints.
+- Failure rates by transaction, device, version, or user group.
+- Previous test results, field trials, and load tests.
+- Frequency of changes to APIs, configurations, data, or dependent services.
+- Complexity of the flow, number of handoffs, and number of components involved.
+- Input from operators, domain experts, and service owners.
 
-Cần phân biệt “chưa từng thấy” với “không thể xảy ra”. Nếu hệ thống chưa có log hoặc chưa từng được thử trong điều kiện tương ứng, việc thiếu sự cố không phải bằng chứng mạnh cho khả năng thấp. Hãy ghi nhận mức độ tin cậy của ước lượng và khoảng trống dữ liệu.
+Distinguish "never seen" from "impossible." If the system lacks logs or has never been tested under corresponding conditions, the absence of incidents is not strong evidence of low likelihood. Record the confidence level of the estimate and data gaps.
 
-## 4. Chọn thang đo mức tác động
+## 4. Choosing an Impact Scale
 
-### Xác định tác động trên nhiều chiều
+### Identifying Impact Across Multiple Dimensions
 
-Mức tác động không chỉ là thời gian hệ thống ngừng hoạt động. Một sự kiện có thể gây thiệt hại nhỏ về kỹ thuật nhưng ảnh hưởng lớn đến người dùng hoặc nghĩa vụ của tổ chức. Tùy sản phẩm, hãy xem xét:
+Impact is not just system downtime. An event may cause minor technical damage while heavily affecting users or organizational obligations. Depending on the product, consider:
 
-- **Người dùng và trải nghiệm:** không thể hoàn thành công việc, mất dữ liệu, bị khóa tài khoản, nhầm lẫn trạng thái hoặc mất khả năng tiếp cận.
-- **Tài chính và kinh doanh:** thất thu, giao dịch sai, hoàn tiền, chi phí hỗ trợ, mất khách hàng hoặc gián đoạn doanh thu.
-- **Vận hành:** thời gian gián đoạn, số nhóm phải xử lý thủ công, công sức khôi phục và tồn đọng công việc.
-- **Bảo mật và quyền riêng tư:** truy cập trái phép, tiết lộ, sửa đổi hoặc mất dữ liệu nhạy cảm.
-- **Pháp lý và tuân thủ:** vi phạm nghĩa vụ, thời hạn thông báo, điều khoản hợp đồng hoặc yêu cầu quản lý.
-- **An toàn:** khả năng gây hại cho con người hoặc môi trường trong sản phẩm có liên quan.
-- **Uy tín và niềm tin:** mất niềm tin, phản hồi tiêu cực hoặc ảnh hưởng đến quan hệ khách hàng.
+- **Users and experience:** inability to complete tasks, data loss, locked accounts, status confusion, or loss of accessibility.
+- **Financial and business:** lost revenue, erroneous transactions, refunds, support costs, customer churn, or revenue disruption.
+- **Operations:** downtime, number of teams doing manual workarounds, recovery effort, and work backlog.
+- **Security and privacy:** unauthorized access, disclosure, modification, or loss of sensitive data.
+- **Legal and compliance:** breach of obligations, notification deadlines, contract terms, or regulatory requirements.
+- **Safety:** potential harm to people or the environment in relevant products.
+- **Reputation and trust:** loss of trust, negative feedback, or damaged customer relationships.
 
-Không phải sản phẩm nào cũng cần mọi chiều. Chọn những chiều liên quan đến mục tiêu, đối tượng sử dụng và nghĩa vụ thực tế. Với rủi ro bảo mật, an toàn hoặc tuân thủ, cần dùng tiêu chí chuyên môn phù hợp và không để một điểm tổng hợp thấp che khuất hậu quả nghiêm trọng ở một chiều.
+Not every product needs every dimension. Choose dimensions relevant to goals, users, and actual obligations. For security, safety, or compliance risks, apply appropriate specialist criteria and do not let a low composite score mask severe consequences in a single dimension.
 
-### Thang tác động định tính năm mức
+### Five-Level Qualitative Impact Scale
 
-Ví dụ dưới đây dùng cho một sản phẩm phần mềm dịch vụ. Tổ chức cần điều chỉnh ngưỡng theo quy mô, mức độ quan trọng và chính sách rủi ro của mình.
+The example below applies to a software-as-a-service product. Organizations must adjust thresholds to their scale, criticality, and risk policy.
 
-| Điểm | Mức | Ví dụ về hậu quả |
+| Score | Level | Example consequences |
 |---|---|---|
-| 1 | Không đáng kể | Bất tiện nhỏ, có cách tự khắc phục rõ ràng; không mất dữ liệu; ảnh hưởng kinh doanh không đáng kể |
-| 2 | Nhẹ | Một nhóm nhỏ gặp khó khăn tạm thời; có giải pháp thay thế; hỗ trợ xử lý trong hoạt động thông thường |
-| 3 | Trung bình | Một chức năng quan trọng suy giảm; nhiều người dùng cần trợ giúp; có gián đoạn hoặc chi phí xử lý đáng kể |
-| 4 | Nghiêm trọng | Hành trình cốt lõi bị chặn trên diện rộng; có nguy cơ mất dữ liệu, tổn thất tài chính hoặc ảnh hưởng uy tín lớn |
-| 5 | Rất nghiêm trọng | Hậu quả nghiêm trọng về an toàn, bảo mật, quyền riêng tư, nghĩa vụ pháp lý hoặc hoạt động kinh doanh thiết yếu |
+| 1 | Negligible | Minor inconvenience with a clear self-service workaround; no data loss; negligible business impact |
+| 2 | Minor | A small group faces temporary difficulty; workaround exists; support handles within normal operations |
+| 3 | Moderate | An important feature degrades; many users need assistance; noticeable disruption or handling cost |
+| 4 | Severe | Core journey blocked broadly; risk of data loss, financial loss, or major reputational impact |
+| 5 | Critical | Severe consequences regarding safety, security, privacy, legal obligations, or essential business operations |
 
-Bảng trên là mô tả tổng quát, chưa phải ngưỡng vận hành có thể áp dụng nguyên trạng. Hãy bổ sung tiêu chí đo được khi có thể, ví dụ số lượng người dùng bị ảnh hưởng, thời gian gián đoạn, giá trị giao dịch, loại dữ liệu, thời gian khôi phục hoặc nghĩa vụ phải thông báo.
+The table above provides general descriptions, not operational thresholds ready to apply verbatim. Add measurable criteria where possible, such as number of affected users, downtime duration, transaction value, data classification, recovery time, or notification obligations.
 
-### Dùng mức tác động cao nhất hay đánh giá riêng từng chiều?
+### Using Highest Impact or Assessing Each Dimension Separately?
 
-Có hai cách thường dùng:
+Two approaches are commonly used:
 
-1. **Lấy mức cao nhất trong các chiều liên quan:** phù hợp khi cần một mức tác động tổng quát để ưu tiên. Cách này tránh việc hậu quả nghiêm trọng ở một chiều bị trung bình hóa bởi các chiều còn lại.
-2. **Giữ điểm riêng theo từng chiều:** phù hợp khi cần giải thích hậu quả, giao trách nhiệm cho chuyên gia hoặc theo dõi nhiều mục tiêu khác nhau.
+1. **Take the highest level across relevant dimensions:** useful when a single overall impact level is needed for prioritization. This prevents a severe consequence in one dimension from being averaged down by other dimensions.
+2. **Keep separate scores per dimension:** useful when explaining consequences, assigning responsibility to specialists, or tracking multiple distinct objectives.
 
-Ví dụ, một lỗi có thể chỉ ảnh hưởng một số ít người dùng nhưng làm lộ dữ liệu cá nhân nhạy cảm. Số người bị ảnh hưởng thấp không đủ để kết luận tác động tổng thể thấp. Nhóm cần đánh giá riêng chiều quyền riêng tư và áp dụng tiêu chí chuyên môn tương ứng.
+For example, a defect may affect only a few users yet expose sensitive personal data. A low number of affected users is not enough to conclude overall impact is low. The team must evaluate the privacy dimension separately and apply corresponding specialist criteria.
 
-## 5. Kết hợp khả năng xảy ra và mức tác động
+## 5. Combining Likelihood and Impact
 
-### Ma trận rủi ro năm nhân năm
+### Five-by-Five Risk Matrix
 
-Sau khi thống nhất thang đo, nhóm có thể kết hợp hai điểm để hỗ trợ ưu tiên. Một cách đơn giản là nhân điểm khả năng xảy ra với điểm tác động:
+After agreeing on scales, the team can combine the two scores to support prioritization. A simple way is to multiply the likelihood score by the impact score:
 
-`Điểm rủi ro = Điểm khả năng xảy ra × Điểm tác động`
+`Risk score = Likelihood score × Impact score`
 
-Ví dụ, khả năng xảy ra ở mức 4 và tác động ở mức 5 tạo điểm 20. Ma trận dưới đây minh họa cách đọc kết quả:
+For example, a likelihood of 4 and an impact of 5 produces a score of 20. The matrix below illustrates how to read the results:
 
-| Khả năng xảy ra \ Tác động | 1 | 2 | 3 | 4 | 5 |
+| Likelihood \ Impact | 1 | 2 | 3 | 4 | 5 |
 |---|---:|---:|---:|---:|---:|
-| 5 – Gần như chắc chắn | 5 | 10 | 15 | 20 | 25 |
-| 4 – Dễ xảy ra | 4 | 8 | 12 | 16 | 20 |
-| 3 – Có thể | 3 | 6 | 9 | 12 | 15 |
-| 2 – Khó xảy ra | 2 | 4 | 6 | 8 | 10 |
-| 1 – Hiếm | 1 | 2 | 3 | 4 | 5 |
+| 5 – Almost certain | 5 | 10 | 15 | 20 | 25 |
+| 4 – Likely | 4 | 8 | 12 | 16 | 20 |
+| 3 – Possible | 3 | 6 | 9 | 12 | 15 |
+| 2 – Unlikely | 2 | 4 | 6 | 8 | 10 |
+| 1 – Rare | 1 | 2 | 3 | 4 | 5 |
 
-Một cách chia nhóm minh họa:
+An illustrative grouping:
 
-| Điểm tổng | Mức ưu tiên | Hành động gợi ý |
+| Total score | Priority level | Suggested action |
 |---|---|---|
-| 1–4 | Thấp | Ghi nhận và xem xét theo chu kỳ |
-| 5–9 | Trung bình | Xác định biện pháp kiểm soát phù hợp và theo dõi |
-| 10–16 | Cao | Lập kế hoạch giảm rủi ro, gán người phụ trách và kiểm chứng trước mốc quyết định |
-| 17–25 | Rất cao | Ưu tiên xử lý; cần quyết định rõ của người có thẩm quyền trước khi tiếp tục hoặc phát hành |
+| 1–4 | Low | Record and review periodically |
+| 5–9 | Medium | Identify appropriate controls and monitor |
+| 10–16 | High | Plan risk reduction, assign owner, and verify before decision milestones |
+| 17–25 | Very high | Prioritize handling; requires explicit decision from authorized person before proceeding or releasing |
 
-Các ngưỡng này chỉ là ví dụ để minh họa. Nhóm cần hiệu chỉnh theo khẩu vị rủi ro, yêu cầu ngành, quy mô tác động và năng lực xử lý. Không nên lấy bảng mẫu làm chính sách chính thức nếu tổ chức chưa thống nhất.
+These thresholds are illustrative examples only. The team must calibrate them to risk appetite, industry requirements, impact scale, and handling capacity. Do not treat a sample table as official policy without organizational agreement.
 
-### Điểm nhân là công cụ sắp xếp, không phải phép đo chính xác
+### Multiplication Is an Ordering Aid, Not an Exact Measurement
 
-Các mức 1 đến 5 thường là thang thứ bậc: chúng biểu thị mức thấp hơn hoặc cao hơn, nhưng khoảng cách giữa các mức không nhất thiết bằng nhau. Vì vậy, phép nhân tạo ra một chỉ số thuận tiện để sắp xếp, không phải xác suất thiệt hại thực tế hay giá trị tổn thất kỳ vọng.
+Levels 1 to 5 are typically ordinal scales: they indicate lower or higher levels, but intervals between levels are not necessarily equal. Therefore, multiplication produces a convenient ranking index, not true damage probability or expected loss value.
 
-Hai rủi ro có cùng điểm tổng vẫn có thể cần cách xử lý khác nhau. Ví dụ, khả năng 5 và tác động 2 có điểm 10; khả năng 2 và tác động 5 cũng có điểm 10. Trường hợp thứ hai có hậu quả nghiêm trọng hơn dù ít xảy ra, nên có thể cần biện pháp phòng ngừa, kiểm thử chuyên sâu và người phê duyệt khác.
+Two risks with the same total score may still require different handling. For example, likelihood 5 and impact 2 score 10; likelihood 2 and impact 5 also score 10. The second case carries much more severe consequences despite occurring less often, so it may need preventive measures, deep testing, and a different approver.
 
-Khi cần ước lượng thiệt hại tài chính và có dữ liệu đáng tin cậy, nhóm có thể sử dụng xác suất và mức tổn thất dự kiến theo mô hình phù hợp. Không trộn điểm định tính với giá trị tiền tệ hoặc xác suất chưa được kiểm chứng trong cùng một phép tính.
+When financial loss estimation is needed and reliable data is available, the team can use probability and expected loss models appropriately. Do not mix qualitative scores with monetary values or unverified probabilities in the same calculation.
 
-### Dùng quy tắc ưu tiên bổ sung
+### Applying Supplementary Prioritization Rules
 
-Ma trận không nên là cổng quyết định duy nhất. Có thể đặt quy tắc vượt mức để bảo đảm các rủi ro đặc biệt được xem xét đúng mức:
+A matrix should not be the sole decision gate. Override rules can be set to ensure special risks receive proper attention:
 
-- Rủi ro có thể gây hại về an toàn, lộ dữ liệu nhạy cảm hoặc vi phạm nghĩa vụ phải được chuyển đến người có chuyên môn và thẩm quyền, kể cả khi điểm tổng thấp.
-- Rủi ro trên hành trình cốt lõi có thể cần ưu tiên cao hơn rủi ro cùng điểm trên chức năng ít quan trọng.
-- Rủi ro khó phát hiện hoặc khó phục hồi có thể cần thêm kiểm thử và giám sát.
-- Rủi ro có bằng chứng yếu cần được ghi rõ độ bất định, tránh xem điểm số như kết luận chắc chắn.
+- Risks that could harm safety, expose sensitive data, or violate obligations must be escalated to specialists and authorized decision-makers, even if the total score is low.
+- Risks on core journeys may need higher priority than equal-scoring risks on less critical features.
+- Risks that are hard to detect or hard to recover from may require additional testing and monitoring.
+- Risks with weak evidence must explicitly state their uncertainty rather than treating the score as a firm conclusion.
 
-## 6. Đánh giá độ tin cậy của nhận định
+## 6. Assessing Confidence in the Judgment
 
-### Phân biệt điểm rủi ro và mức độ tin cậy
+### Distinguishing Risk Score from Confidence Level
 
-Điểm khả năng xảy ra và tác động mô tả đánh giá hiện tại. Mức độ tin cậy mô tả nhóm có bao nhiêu bằng chứng để đưa ra đánh giá đó. Hai khái niệm này khác nhau.
+Likelihood and impact scores describe the current assessment. Confidence level describes how much evidence the team has to support that assessment. These two concepts are different.
 
-Ví dụ:
+Examples:
 
-- Khả năng xảy ra được chấm 2 vì chưa thấy sự cố, nhưng dịch vụ mới chỉ được thử ở tải thấp. Độ tin cậy có thể thấp.
-- Khả năng xảy ra được chấm 4 dựa trên số liệu sự cố lặp lại trong sáu tháng và nhiều môi trường. Độ tin cậy có thể cao hơn.
-- Tác động được chấm 5 vì có thể liên quan đến dữ liệu nhạy cảm, dù chưa rõ số người bị ảnh hưởng. Cần chuyên gia bảo mật hoặc quyền riêng tư đánh giá thêm.
+- Likelihood is scored 2 because no incidents have been seen, yet the service has only been tested at low load. Confidence may be low.
+- Likelihood is scored 4 based on recurring incident metrics over six months across multiple environments. Confidence may be higher.
+- Impact is scored 5 because sensitive data may be involved, though the number of affected users is unclear. Security or privacy specialists are needed for further assessment.
 
-Có thể ghi độ tin cậy theo ba mức: cao, trung bình, thấp, kèm lý do và nguồn dữ liệu. Không nên tự động giảm điểm rủi ro chỉ vì độ tin cậy thấp. Khi thiếu bằng chứng, hành động phù hợp có thể là nghiên cứu thêm hoặc thử nghiệm có kiểm soát.
+Confidence can be recorded on three levels: high, medium, low, along with rationale and data sources. Do not automatically lower a risk score simply because confidence is low. When evidence is lacking, the appropriate action may be further research or controlled experimentation.
 
-### Xử lý bất định và thiếu dữ liệu
+### Handling Uncertainty and Missing Data
 
-Khi không có số liệu, hãy ghi nhận:
+When metrics are unavailable, record:
 
-- Giả định đang dùng để chấm.
-- Bằng chứng hiện có và ngày cập nhật.
-- Điều chưa biết có thể làm thay đổi điểm.
-- Người hoặc nhóm có thể cung cấp thông tin.
-- Cách kiểm chứng nhanh nhất và thời hạn cần có kết quả.
+- Assumptions currently used for scoring.
+- Available evidence and last updated date.
+- Unknowns that could alter the score.
+- Individuals or teams able to supply information.
+- Fastest way to verify and deadline for results.
 
-Nếu khoảng đánh giá rộng, có thể ghi một khoảng thay vì một con số duy nhất. Ví dụ, khả năng xảy ra có thể nằm giữa mức 2 và 4 do chưa đủ dữ liệu về tải thực tế. Sau khi kiểm thử hoặc thu thập số liệu, nhóm cập nhật nhận định và lưu lại lý do thay đổi.
+If the assessment range is wide, record a range instead of a single number. For example, likelihood might lie between 2 and 4 due to insufficient real-load data. After testing or gathering metrics, the team updates the assessment and records the reason for change.
 
-### Dùng dữ liệu lịch sử đúng cách
+### Using Historical Data Properly
 
-Dữ liệu lịch sử hữu ích nhưng cần xem xét tính đại diện. Một hệ thống vừa thay đổi kiến trúc, lượng người dùng, nhà cung cấp hoặc quy trình vận hành có thể không còn giống giai đoạn trước. Hãy kiểm tra:
+Historical data is helpful, but its representativeness must be checked. A system that has recently changed architecture, user volume, vendor, or operational processes may no longer resemble its prior phase. Check:
 
-- Cùng loại sự kiện và định nghĩa lỗi hay chưa.
-- Cùng môi trường, phiên bản và điều kiện sử dụng hay chưa.
-- Số lần phơi nhiễm có đủ lớn không.
-- Có thay đổi làm dữ liệu cũ không còn đại diện không.
-- Sự cố đã được khắc phục hay nguyên nhân vẫn còn.
+- Whether event types and defect definitions match.
+- Whether environments, versions, and usage conditions match.
+- Whether exposure counts are large enough.
+- Whether changes have made old data unrepresentative.
+- Whether the incident was fixed or the root cause remains.
 
-Không có sự cố được ghi nhận không đồng nghĩa không có sự cố xảy ra. Thiếu quan sát, thiếu báo cáo hoặc thiếu log có thể làm tỷ lệ lịch sử thấp giả tạo.
+No recorded incidents does not equal no incidents occurring. Lack of observability, lack of reporting, or missing logs can artificially depress historical rates.
 
-## 7. Ưu tiên rủi ro trong chiến lược kiểm thử xác thực
+## 7. Prioritizing Risks in a Validation Testing Strategy
 
-### Nối rủi ro với câu hỏi và bằng chứng cần thu thập
+### Connecting Risks to Questions and Evidence to Collect
 
-Sau khi đánh giá, mỗi rủi ro quan trọng cần được chuyển thành câu hỏi có thể kiểm chứng. Ví dụ:
+After assessment, each critical risk needs to be turned into verifiable questions. Examples:
 
-| Rủi ro | Câu hỏi xác thực | Bằng chứng cần có |
+| Risk | Validation question | Required evidence |
 |---|---|---|
-| Người dùng không hiểu quyền truy cập | Quản trị viên có thể chọn đúng quyền cho từng vai trò không? | Quan sát thao tác, lỗi cấp quyền, cách người dùng giải thích quyền |
-| Giao dịch có thể bị xử lý trùng | Hệ thống có giữ một kết quả nhất quán khi yêu cầu hoặc webhook được gửi lại không? | Trạng thái giao dịch, số bản ghi, log và kết quả đối soát |
-| Dữ liệu có thể mất khi mạng gián đoạn | Người dùng có thể tiếp tục hoặc khôi phục công việc sau khi kết nối lại không? | Dữ liệu trước và sau ngắt mạng, tỷ lệ đồng bộ, lỗi xung đột |
-| Dịch vụ phụ thuộc có thể phản hồi chậm | Hành trình có duy trì trạng thái rõ ràng khi dịch vụ vượt thời gian chờ không? | Độ trễ, timeout, retry, trạng thái giao diện và cảnh báo |
-| Người dùng mới có thể không hoàn thành thiết lập | Nhóm người dùng mục tiêu có thể hoàn thành bước đầu mà không cần hỗ trợ không? | Tỷ lệ hoàn thành, thời gian, số lần trợ giúp và phản hồi |
+| Users misunderstand access permissions | Can administrators select the right permissions for each role? | Action observation, permission errors, how users explain permissions |
+| Transactions may be processed twice | Does the system maintain one consistent outcome when requests or webhooks are resent? | Transaction status, record counts, logs, and reconciliation results |
+| Data may be lost during network drops | Can users resume or recover work after reconnecting? | Data before and after disconnect, sync rates, conflict errors |
+| Dependent service may respond slowly | Does the journey maintain clear status when a service exceeds timeout? | Latency, timeouts, retries, UI state, and alerts |
+| New users may fail to complete setup | Can the target user group complete onboarding without assistance? | Completion rate, duration, help requests, and feedback |
 
-Không phải rủi ro nào cũng được kiểm tra bằng cùng một phương pháp. Phỏng vấn và quan sát phù hợp để tìm hiểu nhu cầu, hiểu biết và hành vi. Kiểm thử chức năng, tích hợp, bảo mật, hiệu năng hoặc phục hồi phù hợp để xác minh hành vi hệ thống. Thử nghiệm thực địa và dữ liệu vận hành có thể cung cấp bằng chứng về điều kiện sử dụng thực tế.
+Not every risk is verified using the same method. Interviews and observation fit understanding needs, comprehension, and behavior. Functional, integration, security, performance, or recovery testing fit verifying system behavior. Field trials and operational data can provide evidence under real usage conditions.
 
-### Xác định độ sâu kiểm thử theo mức rủi ro
+### Determining Testing Depth by Risk Level
 
-Rủi ro thấp có thể được bao phủ bằng kiểm thử thông thường và giám sát phù hợp. Rủi ro cao thường cần nhiều lớp bằng chứng hơn, ví dụ:
+Low risks may be covered by routine testing and appropriate monitoring. High risks typically need more layers of evidence, such as:
 
-- Kiểm thử đơn vị cho logic xử lý và nhánh lỗi.
-- Kiểm thử hợp đồng tại ranh giới dịch vụ.
-- Kiểm thử tích hợp với cấu hình và dữ liệu đại diện.
-- Kiểm thử đầu cuối cho hành trình quan trọng.
-- Kiểm thử lỗi, phục hồi, tải và bảo mật theo bản chất rủi ro.
-- Kiểm thử hồi quy sau khi sửa hoặc thay đổi phụ thuộc.
-- Giám sát và cảnh báo sau khi phát hành.
+- Unit testing for processing logic and error branches.
+- Contract testing at service boundaries.
+- Integration testing with representative configurations and data.
+- End-to-end testing for critical journeys.
+- Fault, recovery, load, and security testing matching the risk's nature.
+- Regression testing after fixes or dependency changes.
+- Post-release monitoring and alerting.
 
-Việc tăng số lượng kiểm thử không tự động giảm rủi ro. Kịch bản phải bao phủ nguyên nhân và hậu quả đã mô tả, có dữ liệu đáng tin cậy và xác minh được trạng thái cuối. Một bài kiểm thử chạy thành công nhưng không kiểm tra đúng rủi ro sẽ tạo cảm giác an toàn giả.
+Increasing test counts does not automatically reduce risk. Scenarios must cover the described cause and consequence, use reliable data, and verify the final state. A passing test that does not check the right risk creates a false sense of security.
 
-### Đặt tiêu chí quyết định trước khi kiểm thử
+### Setting Decision Criteria Before Testing
 
-Với rủi ro quan trọng, nhóm cần thống nhất trước:
+For critical risks, the team needs to agree upfront on:
 
-- Điều kiện nào được xem là kiểm soát hoạt động đúng.
-- Kết quả nào khiến rủi ro được giảm xuống.
-- Lỗi nào là lỗi chặn phát hành.
-- Bằng chứng tối thiểu phải có.
-- Ai xem xét và ai có quyền chấp nhận rủi ro còn lại.
-- Khi nào cần đánh giá lại.
+- What conditions count as the control working properly.
+- What results cause the risk to be considered reduced.
+- Which defects are release blockers.
+- Minimum required evidence.
+- Who reviews and who holds authority to accept residual risk.
+- When reassessment is needed.
 
-Ví dụ, đối với rủi ro xử lý thanh toán trùng, tiêu chí có thể là sau nhiều lần gửi lại cùng một yêu cầu hoặc webhook, hệ thống chỉ ghi nhận một giao dịch nghiệp vụ, trạng thái cuối nhất quán và có thể truy vết. Tiêu chí cần được điều chỉnh theo hợp đồng thanh toán và quy tắc nghiệp vụ thật.
+For example, for duplicate payment processing risk, criteria might be that after sending the same request or webhook multiple times, the system records only one business transaction, with a consistent and traceable final state. Criteria must be tailored to actual payment contracts and business rules.
 
-## 8. Xử lý rủi ro: giảm thiểu, tránh, chuyển giao hoặc chấp nhận
+## 8. Treating Risk: Mitigate, Avoid, Transfer, or Accept
 
-Đánh giá chỉ có ý nghĩa khi dẫn đến quyết định. Các lựa chọn thường gồm:
+Assessment is meaningful only when it leads to decisions. Options generally include:
 
-- **Tránh rủi ro:** thay đổi phạm vi hoặc thiết kế để loại bỏ điều kiện gây rủi ro. Ví dụ không triển khai một luồng chưa có cơ chế kiểm soát quyền cần thiết.
-- **Giảm khả năng xảy ra:** bổ sung kiểm tra đầu vào, kiểm thử hợp đồng, đào tạo, xác thực hoặc kiểm soát cấu hình.
-- **Giảm mức tác động:** giới hạn phạm vi ảnh hưởng, phân quyền tối thiểu, sao lưu, cơ chế phục hồi hoặc quy trình xử lý sự cố.
-- **Chuyển giao hoặc chia sẻ:** dùng bảo hiểm, điều khoản hợp đồng, nhà cung cấp chuyên trách hoặc phân chia trách nhiệm. Việc chuyển giao không loại bỏ hoàn toàn trách nhiệm của tổ chức đối với người dùng và dữ liệu.
-- **Chấp nhận:** quyết định tiếp tục với rủi ro còn lại khi nằm trong giới hạn cho phép, có lý do và được người có thẩm quyền phê duyệt.
+- **Avoid:** change scope or design to remove the condition causing the risk—for instance, not deploying a flow that lacks necessary permission controls.
+- **Reduce likelihood:** add input checks, contract tests, training, validation, or configuration controls.
+- **Reduce impact:** limit blast radius, enforce least privilege, backups, recovery mechanisms, or incident response procedures.
+- **Transfer or share:** use insurance, contract terms, specialized vendors, or shared responsibilities. Transferring does not fully eliminate the organization's responsibility toward users and data.
+- **Accept:** decide to proceed with residual risk when it lies within acceptable limits, has a rationale, and is approved by an authorized person.
 
-Với mỗi biện pháp, cần xác định chủ sở hữu, thời hạn, nguồn lực, cách xác minh hiệu quả và rủi ro mới có thể phát sinh. Ví dụ, retry có thể giảm lỗi tạm thời nhưng tạo tải lớn hơn cho dịch vụ đang suy giảm. Cần kiểm thử cả tác dụng phụ của biện pháp kiểm soát.
+For each measure, define the owner, deadline, resources, effectiveness verification method, and potential new risks introduced. For instance, retries can reduce transient failures yet place heavier load on a degraded service. Side effects of controls must also be tested.
 
-### Phân biệt rủi ro trước và sau kiểm soát
+### Distinguishing Pre-Control and Post-Control Risk
 
-- **Rủi ro vốn có (inherent risk):** mức rủi ro trước khi tính đến biện pháp kiểm soát.
-- **Rủi ro hiện tại:** mức rủi ro khi xét các biện pháp đang thực sự được triển khai và có bằng chứng hoạt động.
-- **Rủi ro còn lại (residual risk):** phần rủi ro vẫn tồn tại sau các biện pháp xử lý đã thực hiện hoặc dự kiến được chấp nhận.
+- **Inherent risk:** risk level before accounting for control measures.
+- **Current risk:** risk level considering measures actually deployed and backed by working evidence.
+- **Residual risk:** risk remaining after executed or planned accepted treatments.
 
-Không nên giảm điểm chỉ vì một biện pháp đã được đề xuất. Chỉ đánh giá lại khi có bằng chứng cho thấy biện pháp đã triển khai và hoạt động trong phạm vi liên quan. Nếu kiểm soát chỉ được thử ở staging, hãy ghi rõ giới hạn trước khi kết luận về production.
+Do not lower scores merely because a measure has been proposed. Reassess only when evidence demonstrates the measure is deployed and working within the relevant scope. If a control was tested only in staging, note the limitation before drawing conclusions about production.
 
-### Theo dõi dấu hiệu kích hoạt và điều kiện đánh giá lại
+### Monitoring Triggers and Reassessment Conditions
 
-Một rủi ro có thể thay đổi khi sản phẩm, người dùng, nhà cung cấp hoặc môi trường thay đổi. Hãy xác định tín hiệu kích hoạt đánh giá lại, chẳng hạn:
+A risk can shift when the product, users, vendors, or environment changes. Define triggers for reassessment, such as:
 
-- Tỷ lệ lỗi hoặc độ trễ vượt ngưỡng.
-- Lưu lượng hoặc số người dùng tăng đáng kể.
-- Nhà cung cấp thay đổi API, quota hoặc chính sách.
-- Phát hiện lỗ hổng, sự cố hoặc phản hồi người dùng mới.
-- Hành trình hoặc loại dữ liệu được xử lý thay đổi.
-- Biện pháp kiểm soát không đạt tiêu chí kiểm thử.
+- Error rates or latency exceeding thresholds.
+- Significant increases in traffic or user numbers.
+- Vendor changing APIs, quotas, or policies.
+- Discovery of vulnerabilities, incidents, or new user feedback.
+- Changes in journeys or data types processed.
+- Controls failing test criteria.
 
-Việc đánh giá lại nên diễn ra trước các mốc quyết định quan trọng và khi xuất hiện bằng chứng mới, thay vì chỉ thực hiện theo lịch cố định.
+Reassessment should take place before major decision milestones and when new evidence emerges, rather than only on a fixed schedule.
 
-## 9. Ví dụ: đánh giá rủi ro trong hành trình thanh toán thuê bao
+## 9. Example: Risk Assessment in a Subscription Payment Journey
 
-Giả sử một sản phẩm SaaS cho phép người dùng chọn gói, thanh toán qua nhà cung cấp bên ngoài và kích hoạt thuê bao bằng một dịch vụ nội bộ. Nhóm dùng thang năm mức về khả năng xảy ra và tác động như ví dụ ở trên. Khoảng thời gian đánh giá là một chu kỳ phát hành và giai đoạn vận hành đầu tiên; các điểm số dưới đây chỉ minh họa cách lập luận.
+Suppose a SaaS product lets users pick a plan, pay via an external provider, and activate the subscription through an internal service. The team uses the five-level likelihood and impact scales illustrated above. The assessment window is one release cycle plus initial operations; scores below only illustrate the reasoning approach.
 
-| Rủi ro | Khả năng | Tác động | Điểm | Lý do và bằng chứng cần tìm |
+| Risk | Likelihood | Impact | Score | Rationale and evidence to seek |
 |---|---:|---:|---:|---|
-| Webhook thanh toán bị xử lý lặp | 3 | 5 | 15 | Nhà cung cấp có thể gửi lại khi timeout; cần kiểm thử idempotency và đối soát |
-| Email xác nhận đến chậm | 4 | 2 | 8 | Dịch vụ email có thể trì hoãn; cần kiểm tra hàng đợi, trạng thái và cách gửi lại |
-| Thuê bao không được kích hoạt sau khi thanh toán thành công | 2 | 5 | 10 | Cần kiểm tra cập nhật chéo dịch vụ, phục hồi và trạng thái giao dịch |
-| Người dùng chọn nhầm gói do mô tả giá không rõ | 3 | 3 | 9 | Cần kiểm thử hiểu biết, cách trình bày giá và xác nhận trước thanh toán |
+| Payment webhook processed repeatedly | 3 | 5 | 15 | Provider may resend on timeout; need to test idempotency and reconciliation |
+| Confirmation email arrives late | 4 | 2 | 8 | Email service may delay; need to check queues, status, and resend mechanics |
+| Subscription not activated after successful payment | 2 | 5 | 10 | Need to check cross-service updates, recovery, and transaction statuses |
+| User picks wrong plan due to unclear pricing description | 3 | 3 | 9 | Need to test comprehension, pricing display, and pre-payment confirmation |
 
-Từ bảng này, nhóm không nên chỉ nhìn điểm tổng để sắp thứ tự máy móc. Rủi ro webhook trùng có điểm 15 và tác động rất nghiêm trọng, nên cần ưu tiên kiểm thử hợp đồng, webhook trùng, timeout, xử lý đồng thời và trạng thái cuối. Rủi ro thuê bao không kích hoạt có điểm 10 nhưng cũng có tác động mức 5; cần xác định phương án đồng bộ lại và đối soát. Email đến chậm có điểm thấp hơn, nhưng vẫn cần trạng thái minh bạch để người dùng không hiểu nhầm giao dịch thất bại.
+From this table, the team should not rely solely on total scores for mechanical ordering. Duplicate webhook risk scores 15 with critical impact, so contract testing, duplicate webhooks, timeouts, concurrency, and final state checks should be prioritized. Subscription non-activation scores 10 yet also carries impact 5; resynchronization and reconciliation options must be determined. Delayed email scores lower, yet clear UI status is still needed so users do not mistake the transaction as failed.
 
-Một kế hoạch kiểm chứng có thể gồm:
+A verification plan may include:
 
-1. Gửi cùng webhook nhiều lần và xác minh chỉ có một kết quả nghiệp vụ.
-2. Mô phỏng nhà cung cấp xử lý giao dịch nhưng phản hồi bị mất.
-3. Tạm ngừng dịch vụ kích hoạt sau khi thanh toán thành công rồi khôi phục.
-4. Đối chiếu trạng thái giữa nhà cung cấp, dịch vụ thuê bao và giao diện.
-5. Kiểm tra thông báo trong trường hợp email bị trì hoãn.
-6. Quan sát người dùng chọn gói và giải thích số tiền, chu kỳ thanh toán trước khi xác nhận.
+1. Send the same webhook multiple times and verify only one business outcome occurs.
+2. Simulate the provider processing the transaction while the response is lost.
+3. Temporarily stop the activation service after successful payment, then recover it.
+4. Reconcile status across the provider, subscription service, and UI.
+5. Check notifications when emails are delayed.
+6. Observe users selecting plans and explaining amounts and billing cycles before confirmation.
 
-Sau khi kiểm thử, nhóm cập nhật khả năng xảy ra dựa trên bằng chứng, đánh giá hiệu lực biện pháp kiểm soát và ghi nhận rủi ro còn lại. Nếu chưa thể kiểm chứng một phụ thuộc, phải ghi rõ khoảng trống và người có thẩm quyền quyết định cách xử lý trước phát hành.
+After testing, the team updates likelihood based on evidence, evaluates control effectiveness, and records residual risk. If a dependency could not be verified, the gap and the authorized person deciding how to proceed before release must be explicitly documented.
 
-## 10. Ghi nhận và truyền đạt kết quả đánh giá
+## 10. Recording and Communicating Assessment Results
 
-### Sổ đăng ký rủi ro
+### Risk Register
 
-Một sổ đăng ký rủi ro nên chứa đủ thông tin để theo dõi từ lúc phát hiện đến khi đóng hoặc chấp nhận. Có thể dùng cấu trúc:
+A risk register should contain sufficient information to track from discovery to closure or acceptance. A structure like this can be used:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| ID và tên | Mã duy nhất và tiêu đề ngắn |
-| Mô tả | Nguyên nhân, sự kiện và hậu quả |
-| Mục tiêu bị ảnh hưởng | Người dùng, sản phẩm, kinh doanh hoặc nghĩa vụ |
-| Phạm vi | Hành trình, nhóm người dùng, thành phần và môi trường |
-| Khả năng xảy ra | Điểm, định nghĩa mức và khoảng thời gian |
-| Tác động | Điểm theo chiều liên quan và lý do |
-| Điểm ưu tiên | Kết quả ma trận và quy tắc vượt mức nếu có |
-| Độ tin cậy | Cao, trung bình hoặc thấp; kèm bằng chứng |
-| Kiểm soát hiện tại | Biện pháp đang triển khai và bằng chứng hiệu lực |
-| Hành động tiếp theo | Kiểm thử, giảm thiểu, nghiên cứu hoặc chấp nhận |
-| Chủ sở hữu | Người chịu trách nhiệm theo dõi và xử lý |
-| Thời hạn và trạng thái | Mốc cần hoàn thành, trạng thái và ngày rà soát |
-| Rủi ro còn lại | Đánh giá sau kiểm soát và người phê duyệt |
+| ID and name | Unique identifier and short title |
+| Description | Cause, event, and consequence |
+| Affected objective | User, product, business, or obligation |
+| Scope | Journey, user group, component, and environment |
+| Likelihood | Score, level definition, and timeframe |
+| Impact | Score across relevant dimensions and rationale |
+| Priority score | Matrix result and override rules if applicable |
+| Confidence | High, medium, or low; with evidence |
+| Current controls | Deployed measures and effectiveness evidence |
+| Next actions | Testing, mitigation, investigation, or acceptance |
+| Owner | Person responsible for tracking and handling |
+| Deadline and status | Target completion milestone, status, and review date |
+| Residual risk | Post-control assessment and approver |
 
-Một bản ghi nên ngắn gọn nhưng cụ thể. Tránh ghi “cần kiểm thử thêm” mà không nêu kịch bản, người phụ trách hoặc điều kiện hoàn thành.
+Records should be concise yet specific. Avoid writing "needs more testing" without stating scenarios, owners, or completion criteria.
 
-### Truyền đạt cho các bên liên quan
+### Communicating to Stakeholders
 
-Khi báo cáo, hãy nêu rủi ro có thể ảnh hưởng đến quyết định nào, bằng chứng hiện có, điều còn chưa biết và hành động đề xuất. Không chỉ trình bày bảng màu hoặc điểm số. Người ra quyết định cần hiểu:
+When reporting, highlight which decisions the risks may affect, available evidence, remaining unknowns, and proposed actions. Do not present only color-coded tables or scores. Decision-makers need to understand:
 
-- Điều gì có thể xảy ra và ai chịu ảnh hưởng.
-- Vì sao nhóm đánh giá khả năng và tác động ở mức đó.
-- Biện pháp hiện tại có hiệu quả đến đâu.
-- Cần kiểm thử hoặc xử lý gì tiếp theo.
-- Phần rủi ro còn lại có nằm trong giới hạn chấp nhận không.
-- Ai có thẩm quyền đưa ra quyết định và khi nào cần xem xét lại.
+- What could happen and who is affected.
+- Why the team rated likelihood and impact at those levels.
+- How effective current measures are.
+- What testing or handling is needed next.
+- Whether residual risk falls within acceptable limits.
+- Who has authority to decide and when to review again.
 
-Nếu có ý kiến bất đồng về điểm số, hãy ghi lại các giả định khác nhau và bằng chứng cần có để giải quyết. Không nên ép đạt đồng thuận bằng cách lấy trung bình các nhận định không cùng cơ sở.
+If there is disagreement over scores, record the differing assumptions and the evidence needed to resolve them. Do not force consensus by averaging judgments that do not share the same basis.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-- **Chấm điểm mà không có khoảng thời gian:** cùng một rủi ro có thể được đánh giá khác nhau nếu không thống nhất thời hạn và số lần phơi nhiễm.
-- **Dùng từ “cao” nhưng không có định nghĩa:** mỗi người hiểu mức độ theo kinh nghiệm riêng, làm kết quả thiếu nhất quán.
-- **Gộp nhiều sự kiện vào một rủi ro:** nguyên nhân và biện pháp xử lý bị lẫn lộn.
-- **Chỉ đánh giá tác động tài chính:** bỏ qua trải nghiệm, quyền riêng tư, an toàn, vận hành và nghĩa vụ.
-- **Xem không có dữ liệu là khả năng thấp:** thiếu quan sát có thể làm rủi ro bị đánh giá thấp.
-- **Coi điểm nhân là xác suất thiệt hại:** điểm thứ bậc chỉ hỗ trợ sắp xếp, không phải phép đo chính xác.
-- **Để điểm thấp che khuất hậu quả nghiêm trọng:** rủi ro về an toàn, bảo mật hoặc tuân thủ cần quy tắc xem xét riêng.
-- **Giảm điểm ngay khi đề xuất biện pháp:** biện pháp chưa triển khai hoặc chưa được kiểm chứng chưa làm giảm rủi ro thực tế.
-- **Không gắn rủi ro với kiểm thử:** bảng đánh giá không tạo ra bằng chứng hoặc quyết định.
-- **Không cập nhật khi bối cảnh đổi:** dữ liệu cũ có thể không còn đại diện sau thay đổi về sản phẩm, tải hoặc phụ thuộc.
+- **Scoring without a timeframe:** the same risk can be rated differently without agreeing on duration and exposure counts.
+- **Using "high" without a definition:** individuals interpret severity from personal experience, producing inconsistent results.
+- **Lumping multiple events into one risk:** causes and treatments become muddled.
+- **Assessing only financial impact:** overlooks experience, privacy, safety, operations, and obligations.
+- **Treating missing data as low likelihood:** lack of observability can cause risks to be underestimated.
+- **Treating multiplied scores as damage probabilities:** ordinal points only aid sorting, not exact measurement.
+- **Letting low scores hide severe consequences:** safety, security, or compliance risks need dedicated review rules.
+- **Lowering scores as soon as measures are proposed:** unimplemented or unverified measures do not reduce real risk.
+- **Failing to link risks to tests:** assessment tables alone produce neither evidence nor decisions.
+- **Failing to update when context changes:** old data may stop being representative after changes to product, load, or dependencies.
 
-## 12. Đầu ra cần có trước khi chốt đánh giá rủi ro
+## 12. Required Outputs Before Finalizing Risk Assessment
 
-Một đánh giá đủ dùng cho chiến lược kiểm thử xác thực nên có:
+An assessment adequate for a validation testing strategy should contain:
 
-1. **Danh sách rủi ro cụ thể:** mỗi mục có nguyên nhân, sự kiện, hậu quả, mục tiêu và phạm vi bị ảnh hưởng.
-2. **Thang khả năng xảy ra:** định nghĩa mức, khoảng thời gian, đơn vị phơi nhiễm và nguồn bằng chứng.
-3. **Thang tác động:** các chiều liên quan, tiêu chí từng mức và quy tắc xử lý hậu quả nghiêm trọng.
-4. **Ma trận và quy tắc ưu tiên:** cách kết hợp điểm, ngưỡng hành động và trường hợp vượt mức.
-5. **Đánh giá độ tin cậy:** giả định, khoảng trống dữ liệu và mức độ chắc chắn của nhận định.
-6. **Kế hoạch xử lý:** biện pháp, người phụ trách, thời hạn và cách xác minh hiệu lực.
-7. **Kế hoạch kiểm thử:** câu hỏi xác thực, kịch bản, môi trường, dữ liệu và tiêu chí quyết định.
-8. **Rủi ro còn lại:** mức sau kiểm soát, lý do chấp nhận và người có thẩm quyền.
-9. **Điều kiện đánh giá lại:** sự kiện kích hoạt, chu kỳ rà soát và nguồn tín hiệu vận hành.
+1. **Specific risk list:** each item has cause, event, consequence, affected objectives, and scope.
+2. **Likelihood scale:** level definitions, timeframe, exposure unit, and evidence sources.
+3. **Impact scale:** relevant dimensions, per-level criteria, and rules for handling severe consequences.
+4. **Prioritization matrix and rules:** how scores combine, action thresholds, and override cases.
+5. **Confidence assessment:** assumptions, data gaps, and certainty level of judgments.
+6. **Treatment plan:** measures, owners, deadlines, and effectiveness verification methods.
+7. **Test plan:** validation questions, scenarios, environments, data, and decision criteria.
+8. **Residual risk:** post-control level, acceptance rationale, and authorized person.
+9. **Reassessment conditions:** triggers, review cadence, and operational signal sources.
 
-Trước khi dùng kết quả để ra quyết định, hãy rà soát:
+Before using the results to make decisions, review:
 
-- Mỗi rủi ro có gắn với mục tiêu và hành trình cụ thể không?
-- Mô tả có nêu rõ nguyên nhân, sự kiện và hậu quả không?
-- Thang khả năng có thời gian và điều kiện đánh giá rõ ràng không?
-- Thang tác động có bao phủ những hậu quả quan trọng đối với sản phẩm không?
-- Có ghi nguồn bằng chứng và độ tin cậy của điểm số không?
-- Ma trận có được dùng như công cụ ưu tiên thay vì kết luận tuyệt đối không?
-- Rủi ro nghiêm trọng có quy tắc xem xét riêng không?
-- Mỗi rủi ro ưu tiên có biện pháp, người phụ trách và kiểm thử tương ứng không?
-- Rủi ro còn lại có được người có thẩm quyền xem xét và chấp nhận không?
+- Is each risk tied to a specific objective and journey?
+- Does the description clearly state cause, event, and consequence?
+- Does the likelihood scale have clear timeframes and assessment conditions?
+- Does the impact scale cover consequences important to the product?
+- Are evidence sources and score confidence recorded?
+- Is the matrix used as a prioritization aid rather than an absolute conclusion?
+- Do severe risks have dedicated review rules?
+- Does every priority risk have corresponding measures, owners, and tests?
+- Has residual risk been reviewed and accepted by an authorized person?
 
-Khi các nội dung này được thống nhất, nhóm có thể phân bổ nguồn lực kiểm thử theo mức độ rủi ro, tập trung vào những điều có thể làm thất bại mục tiêu sản phẩm và bảo vệ người dùng. Thang đo cần được hiệu chỉnh khi có dữ liệu vận hành, sự cố mới hoặc thay đổi về bối cảnh. Đánh giá rủi ro vì thế là hoạt động lặp lại trong suốt vòng đời xác thực, từ lúc hình thành giả thuyết đến khi theo dõi sản phẩm sau phát hành.
-
+Once these elements are agreed upon, the team can allocate testing resources according to risk level, focusing on what can defeat product goals and protect users. Scales need calibration whenever operational data, new incidents, or context changes emerge. Risk assessment is therefore an iterative activity throughout the validation lifecycle, from hypothesis formation to post-release product monitoring.

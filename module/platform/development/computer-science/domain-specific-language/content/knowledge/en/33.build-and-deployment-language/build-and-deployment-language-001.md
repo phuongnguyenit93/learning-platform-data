@@ -1,26 +1,26 @@
-# Khai báo tác vụ build
+# Build Task Declaration
 
-Trong một hệ thống dùng ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL) để xây dựng và triển khai phần mềm, **tác vụ build (build task)** là một đơn vị công việc có đầu vào, đầu ra, điều kiện thực thi và quan hệ phụ thuộc được mô tả rõ ràng. Ví dụ, một dự án có thể cần phân tích DSL, sinh mã nguồn, biên dịch, chạy kiểm thử, đóng gói và tạo tài liệu. Thay vì chạy các lệnh theo một chuỗi thủ công, build system quản lý những công việc này như một đồ thị tác vụ.
+In a system that uses a Domain-Specific Language (DSL) to build and deploy software, a **build task** is a unit of work with clearly described inputs, outputs, execution conditions, and dependency relationships. For example, a project might need to parse a DSL, generate source code, compile, run tests, package, and generate documentation. Rather than running commands in a manual sequence, a build system manages this work as a task graph.
 
-Khai báo tác vụ build mô tả cho hệ thống biết một tác vụ làm gì, cần dữ liệu nào, tạo ra sản phẩm nào và phải chạy sau những tác vụ nào. Build engine dùng các khai báo đó để lập kế hoạch, xác định thứ tự, bỏ qua công việc không cần thiết, chạy song song khi an toàn, lưu cache và báo lỗi ở đúng bước.
+A build task declaration tells the system what a task does, what data it requires, what artifacts it produces, and which tasks it must run after. The build engine uses these declarations to plan, determine execution order, skip unnecessary work, run safely in parallel, cache results, and report errors at the right step.
 
-Một khai báo tốt cần có contract tường minh. Nếu đầu vào hoặc đầu ra không được khai báo đầy đủ, build engine có thể chạy sai thứ tự, dùng kết quả cũ, bỏ qua một thay đổi hoặc ghi đè sản phẩm của tác vụ khác. DSL xây dựng và triển khai cần giúp người viết mô tả công việc theo cách có thể phân tích, kiểm tra và thực thi lặp lại.
+A good declaration requires an explicit contract. If inputs or outputs are not completely declared, the build engine may run tasks in the wrong order, reuse stale results, miss a change, or overwrite another task's artifacts. A build and deployment DSL should help authors describe work in a way that can be analyzed, validated, and executed reproducibly.
 
-## 1. Tác vụ build là gì?
+## 1. What Is a Build Task?
 
-Một task là một đơn vị công việc có danh tính và hành vi xác định trong build graph. Tùy dự án, task có thể:
+A task is a unit of work with a well-defined identity and behavior in the build graph. Depending on the project, a task may:
 
-- Phân tích tệp DSL và tạo mô hình trung gian.
-- Sinh Java source hoặc cấu hình runtime.
-- Biên dịch mã nguồn.
-- Chạy unit test hoặc integration test.
-- Kiểm tra định dạng, schema hoặc chất lượng.
-- Đóng gói JAR, container image hoặc deployment bundle.
-- Tạo tài liệu và báo cáo.
-- Triển khai artifact lên môi trường đích.
-- Dọn output tạm hoặc thu thập metadata.
+- Parse DSL files and create an intermediate model.
+- Generate Java source code or runtime configuration.
+- Compile source code.
+- Run unit tests or integration tests.
+- Check formatting, schemas, or quality.
+- Package a JAR, container image, or deployment bundle.
+- Generate documentation and reports.
+- Deploy an artifact to a target environment.
+- Clean temporary outputs or collect metadata.
 
-Ví dụ DSL giả định:
+Hypothetical DSL example:
 
 ~~~text
 task "generateSources" {
@@ -42,18 +42,18 @@ task "compile" {
 }
 ~~~
 
-Trong ví dụ, generateSources và compile là hai task khác nhau. Task thứ hai khai báo phụ thuộc vào task thứ nhất và sử dụng output do task trước tạo ra. Build engine có thể suy ra rằng generator phải hoàn thành trước khi compile bắt đầu.
+In the example, `generateSources` and `compile` are two different tasks. The second task declares a dependency on the first task and consumes the output produced by the previous task. The build engine can infer that the generator must finish before compilation begins.
 
-Khai báo task không nhất thiết thực thi công việc ngay tại thời điểm parser đọc DSL. Nó thường tạo một mô tả có cấu trúc để build engine lập kế hoạch và chạy sau đó.
+A task declaration does not necessarily execute work at the moment the parser reads the DSL. It typically creates a structured description for the build engine to plan and run later.
 
-## 2. Task declaration và task execution
+## 2. Task Declaration vs. Task Execution
 
-Cần phân biệt hai giai đoạn:
+Two phases should be distinguished:
 
-- **Task declaration/configuration:** định nghĩa task, thuộc tính, input, output, dependency và action.
-- **Task execution:** thực hiện action khi build engine quyết định task cần chạy.
+- **Task declaration/configuration:** defining the task, properties, inputs, outputs, dependencies, and action.
+- **Task execution:** performing the action when the build engine decides the task needs to run.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "package" {
@@ -64,33 +64,33 @@ task "package" {
 }
 ~~~
 
-Khi build file được đọc, engine đăng ký task package và ghi nhận output/action. Khi người dùng yêu cầu build package, engine mới lập kế hoạch và thực thi task nếu cần.
+When the build file is read, the engine registers the `package` task and records its output/action. Only when the user requests to build `package` does the engine plan and execute the task if needed.
 
-Sự tách biệt này giúp build system biết toàn bộ graph trước khi chạy, kiểm tra dependency, phát hiện chu trình và xác định task nào có thể chạy song song.
+This separation helps the build system know the entire graph before running, validate dependencies, detect cycles, and determine which tasks can run in parallel.
 
-Nếu khai báo task đồng thời thực thi ngay mọi hành động I/O, engine khó tối ưu, khó cache và khó lập kế hoạch. DSL nên có semantics rõ về thời điểm đánh giá cấu hình và thời điểm thực thi action.
+If a task declaration immediately executes all I/O actions at the same time, it becomes difficult for the engine to optimize, cache, and plan. The DSL should have clear semantics for when configuration is evaluated and when actions are executed.
 
-## 3. Cấu trúc của một khai báo task
+## 3. Structure of a Task Declaration
 
-Một task declaration thường có các thành phần:
+A task declaration typically includes the following components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| ID/name | Tên duy nhất trong phạm vi build hoặc namespace |
-| Description | Mục đích và thông tin trợ giúp |
-| Type | Loại task hoặc contract chuyên biệt |
-| Inputs | Tệp, thư mục, giá trị hoặc artifact được đọc |
-| Outputs | Tệp, thư mục hoặc artifact được tạo |
-| Dependencies | Task phải hoàn thành trước |
-| Ordering constraints | Quan hệ thứ tự không nhất thiết truyền output |
-| Options | Tham số và cấu hình |
-| Action | Công việc thực tế |
-| Conditions | Điều kiện có được thực thi |
-| Cache policy | Có thể cache và điều kiện cache |
-| Timeout/retry | Giới hạn thời gian và chính sách thử lại |
-| Resource requirements | CPU, memory, worker hoặc lock cần dùng |
+| ID/name | Unique name within the build scope or namespace |
+| Description | Purpose and help information |
+| Type | Task type or specialized contract |
+| Inputs | Files, directories, values, or artifacts read |
+| Outputs | Files, directories, or artifacts produced |
+| Dependencies | Tasks that must finish beforehand |
+| Ordering constraints | Ordering relationships that do not necessarily transfer outputs |
+| Options | Parameters and configuration |
+| Action | Actual work performed |
+| Conditions | Conditions under which it executes |
+| Cache policy | Whether it is cacheable and cache conditions |
+| Timeout/retry | Time limit and retry policy |
+| Resource requirements | CPU, memory, workers, or locks required |
 
-Một khai báo đầy đủ hơn:
+A more complete declaration:
 
 ~~~text
 task "generateApi" {
@@ -118,13 +118,13 @@ task "generateApi" {
 }
 ~~~
 
-Tên thuộc tính và cú pháp cụ thể tùy DSL. Điều quan trọng là mỗi thành phần có ý nghĩa ổn định, có thể được type checker hoặc build engine xác minh.
+Specific property names and syntax depend on the DSL. What matters is that each component has stable semantics that can be verified by a type checker or build engine.
 
-## 4. Định danh và namespace của task
+## 4. Task Identity and Namespace
 
-Tên task cần ổn định để người dùng có thể gọi từ CLI, task khác có thể tham chiếu và build report có thể nhận diện.
+Task names need to be stable so users can invoke them from the CLI, other tasks can reference them, and build reports can identify them.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "compile"
@@ -133,7 +133,7 @@ task "package"
 task "deploy"
 ~~~
 
-Trong build nhiều module, có thể dùng tên đầy đủ:
+In a multi-module build, qualified names can be used:
 
 ~~~text
 task "api.generate"
@@ -142,22 +142,22 @@ task "web.bundle"
 task "service.integrationTest"
 ~~~
 
-Một số nguyên tắc:
+Several principles:
 
-- Không dùng tên phụ thuộc vào thứ tự khai báo.
-- Không tái sử dụng một ID cho hai task khác nghĩa trong cùng namespace.
-- Dùng namespace cho module, plugin hoặc convention.
-- Đổi description không làm thay đổi task identity.
-- Có quy tắc phân biệt chữ hoa/thường.
-- Task do plugin cung cấp cần có namespace hoặc cơ chế tránh va chạm.
+- Do not use names that depend on declaration order.
+- Do not reuse an ID for two tasks with different meanings in the same namespace.
+- Use namespaces for modules, plugins, or conventions.
+- Changing the description does not change the task identity.
+- Establish clear case-sensitivity rules.
+- Tasks provided by plugins need a namespace or collision-avoidance mechanism.
 
-Tên hiển thị có thể thân thiện với người dùng, trong khi task ID dùng cho dependency và API. Hai khái niệm nên tách nếu hệ thống cần hỗ trợ localization hoặc đổi tên.
+Display names can be user-friendly, while task IDs are used for dependencies and APIs. The two concepts should be separated if the system needs to support localization or renaming.
 
-## 5. Task action
+## 5. Task Action
 
-Action mô tả công việc task thực hiện khi chạy. Có thể là lời gọi hàm built-in, plugin action, script hoặc một chuỗi bước được định nghĩa trong DSL.
+An action describes the work a task performs when it runs. It can be a built-in function call, a plugin action, a script, or a sequence of steps defined in the DSL.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "validateDsl" {
@@ -172,32 +172,32 @@ task "validateDsl" {
 }
 ~~~
 
-Một action nên có contract rõ:
+An action should have a clear contract:
 
-- Dữ liệu đầu vào nào được đọc.
-- Output nào được tạo hoặc cập nhật.
-- Có side effect nào ngoài build workspace không.
-- Có thể chạy lại an toàn không.
-- Có thể chạy song song với task khác không.
-- Có thể hủy giữa chừng không.
-- Lỗi được biểu diễn như thế nào.
+- Which input data is read.
+- Which outputs are created or updated.
+- Whether there are any side effects outside the build workspace.
+- Whether it can be re-run safely.
+- Whether it can run in parallel with other tasks.
+- Whether it can be cancelled mid-execution.
+- How errors are represented.
 
-Action nên nhận input/output thông qua context do build engine cung cấp. Truy cập trực tiếp một đường dẫn ngầm hoặc đọc biến môi trường tùy tiện khiến engine khó xác định đầy đủ dependency.
+Actions should receive inputs/outputs through the context provided by the build engine. Accessing an implicit path directly or reading arbitrary environment variables makes it hard for the engine to determine complete dependencies.
 
-## 6. Khai báo input
+## 6. Input Declarations
 
-Input là mọi dữ liệu có thể ảnh hưởng đến kết quả task. Các loại thường gặp:
+Inputs are all data that can affect the result of a task. Common types include:
 
-- File hoặc tập file.
-- Thư mục.
-- Giá trị cấu hình.
-- Phiên bản tool.
-- Dependency artifact.
-- Environment value được cho phép.
-- Source set hoặc model snapshot.
-- Nội dung từ task upstream.
+- Files or file collections.
+- Directories.
+- Configuration values.
+- Tool versions.
+- Dependency artifacts.
+- Permitted environment values.
+- Source sets or model snapshots.
+- Content from upstream tasks.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "compile" {
@@ -208,26 +208,26 @@ task "compile" {
 }
 ~~~
 
-Khai báo input giúp engine biết khi nào kết quả có thể đã lỗi thời. Nếu compile đọc một file config nhưng file đó không được khai báo là input, thay đổi config có thể không làm task chạy lại.
+Declaring inputs helps the engine know when a result may be out of date. If `compile` reads a config file that is not declared as an input, changing that config may fail to trigger the task to re-run.
 
-### 6.1. Input file và file collection
+### 6.1. Input Files and File Collections
 
-Một file input có thể là đường dẫn đơn. File collection mô tả một tập file được chọn theo pattern hoặc từ source set.
+A file input can be a single path. A file collection describes a set of files selected by pattern or from a source set.
 
-Cần xác định:
+It is necessary to specify:
 
-- Pattern dùng glob hay regex.
-- Có bao gồm file ẩn không.
-- Thứ tự file có ổn định không.
-- Symbolic link được xử lý ra sao.
-- File không tồn tại là lỗi hay tập rỗng.
-- File mới được tạo có làm input set thay đổi không.
+- Whether patterns use glob or regex.
+- Whether hidden files are included.
+- Whether file ordering is deterministic.
+- How symbolic links are handled.
+- Whether a missing file is an error or yields an empty collection.
+- Whether newly created files change the input set.
 
-Nếu thứ tự file ảnh hưởng kết quả, cần sắp xếp theo quy tắc xác định thay vì phụ thuộc thứ tự filesystem trả về.
+If file order affects the result, files must be sorted according to a deterministic rule rather than relying on filesystem traversal order.
 
-### 6.2. Input value
+### 6.2. Input Values
 
-Input không phải file cũng cần được khai báo. Ví dụ compiler release, locale, feature flag hoặc target platform có thể ảnh hưởng output.
+Non-file inputs also need to be declared. For example, compiler release, locale, feature flags, or target platform can affect outputs.
 
 ~~~text
 input value("target", "linux-x64")
@@ -235,32 +235,32 @@ input value("optimization", "release")
 input value("schemaVersion", 4)
 ~~~
 
-Các giá trị nên có kiểu rõ ràng. Tránh chuyển mọi option thành chuỗi nếu build engine cần phân biệt boolean, number, path và enum.
+Values should have explicit types. Avoid converting all options to strings if the build engine needs to distinguish booleans, numbers, paths, and enums.
 
-### 6.3. Input environment
+### 6.3. Input Environment
 
-Environment variable có thể ảnh hưởng build nhưng thường khó tái lập. Nếu cần dùng, khai báo chính xác tên biến và cách xử lý khi thiếu:
+Environment variables can affect builds but are often difficult to reproduce. If needed, declare the exact variable name and how missing values are handled:
 
 ~~~text
 input environment("BUILD_REGION", required = true)
 input environment("SOURCE_DATE_EPOCH", required = false)
 ~~~
 
-Không nên đưa secret trực tiếp vào cache key hoặc log. Nếu một secret chỉ xác thực quyền truy cập nhưng không ảnh hưởng nội dung output, cần phân biệt nó với input nội dung để tránh lộ dữ liệu nhạy cảm.
+Do not put secrets directly into cache keys or logs. If a secret only authenticates access without affecting output content, it must be separated from content inputs to prevent leaking sensitive data.
 
-## 7. Khai báo output
+## 7. Output Declarations
 
-Output là sản phẩm mà task chịu trách nhiệm tạo. Ví dụ:
+Outputs are the artifacts a task is responsible for creating. Examples:
 
-- File generated source.
-- Thư mục classes.
-- Resource bundle.
-- Test report.
-- Package archive.
-- Metadata hoặc manifest.
-- Container image reference.
+- Generated source files.
+- Classes directories.
+- Resource bundles.
+- Test reports.
+- Package archives.
+- Metadata or manifests.
+- Container image references.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "compile" {
@@ -272,13 +272,13 @@ task "compile" {
 }
 ~~~
 
-Output declaration cho build engine biết task sở hữu vùng dữ liệu nào và task downstream có thể tiêu thụ kết quả ở đâu.
+An output declaration tells the build engine which data area the task owns and where downstream tasks can consume the results.
 
-Cần bảo đảm action thực sự tạo output đã khai báo. Nếu task báo thành công nhưng output thiếu hoặc không hợp lệ, task downstream có thể thất bại khó hiểu.
+Ensure that the action actually creates the declared outputs. If a task reports success but an output is missing or invalid, downstream tasks can fail in confusing ways.
 
-### 7.1. Một hay nhiều output
+### 7.1. Single vs. Multiple Outputs
 
-Task có thể tạo nhiều output:
+A task can produce multiple outputs:
 
 ~~~text
 task "generate" {
@@ -291,35 +291,35 @@ task "generate" {
 }
 ~~~
 
-Mỗi output cần được quản lý rõ. Nếu một output chỉ được tạo trong một số điều kiện, build engine cần biết output optional hay bắt buộc.
+Each output must be clearly managed. If an output is only produced under certain conditions, the build engine needs to know whether it is optional or required.
 
-### 7.2. Output ownership
+### 7.2. Output Ownership
 
-Một output path nên có một task owner rõ ràng. Hai task cùng ghi vào một thư mục có thể gây race condition hoặc xóa nhầm kết quả của nhau.
+An output path should have one clear task owner. Two tasks writing to the same directory can cause race conditions or accidentally delete each other's results.
 
-Nếu nhiều task cần đóng góp vào cùng một artifact, có thể dùng task tổng hợp, staging riêng rồi merge bằng một task duy nhất hoặc output partition theo namespace.
+If multiple tasks need to contribute to the same artifact, use an aggregator task, separate staging directories merged by a single task, or output partitioning by namespace.
 
-### 7.3. Không khai báo output không được tạo
+### 7.3. Do Not Declare Uncreated Outputs
 
-Nếu task khai báo thư mục output nhưng action không ghi gì, engine có thể liên tục xem task là chưa hoàn tất hoặc downstream nhận thư mục rỗng. Có thể khai báo output optional, hoặc task cần tạo một manifest rỗng hợp lệ nếu semantics yêu cầu.
+If a task declares an output directory but the action writes nothing, the engine may repeatedly treat the task as incomplete or downstream tasks may receive an empty directory. An output can be declared optional, or the task must create a valid empty manifest if semantics require it.
 
-## 8. Input và output là contract, không chỉ là đường dẫn
+## 8. Inputs and Outputs as a Contract, Not Just Paths
 
-Input/output declaration là một phần của contract giữa task và build engine. Nó cho phép engine:
+Input/output declarations are part of the contract between a task and the build engine. They allow the engine to:
 
-- Xác định task có thể được bỏ qua hay cần chạy.
-- Tính fingerprint.
-- Tạo cache key.
-- Xác định task downstream phụ thuộc dữ liệu nào.
-- Kiểm soát task chạy song song.
-- Kiểm tra output ownership.
-- Lập kế hoạch cleanup và phục hồi.
+- Determine whether the task can be skipped or must run.
+- Compute fingerprints.
+- Generate cache keys.
+- Determine which data downstream tasks depend on.
+- Control parallel task execution.
+- Verify output ownership.
+- Plan cleanup and recovery.
 
-Một task có thể đọc thêm dữ liệu ngầm mà không khai báo. Khi đó, build engine không thể bảo đảm incremental correctness. Ví dụ task đọc tất cả file trong thư mục home nhưng chỉ khai báo một config trong project. Kết quả có thể thay đổi mà engine không biết.
+A task could implicitly read additional data without declaring it. When that happens, the build engine cannot guarantee incremental correctness. For example, a task reads all files in a home directory while declaring only one config file in the project. The result may change without the engine knowing.
 
-## 9. Quan hệ dependency giữa các task
+## 9. Dependency Relationships Between Tasks
 
-Dependency cho biết task nào phải hoàn thành trước task khác. Ví dụ compile phụ thuộc generate source, test phụ thuộc compile, package phụ thuộc test hoặc compile.
+Dependencies indicate which tasks must finish before another task runs. For example, `compile` depends on source generation, `test` depends on `compile`, and `package` depends on `test` or `compile`.
 
 ~~~text
 task "generate" { ... }
@@ -340,7 +340,7 @@ task "package" {
 }
 ~~~
 
-Build engine tạo đồ thị có hướng. Một cạnh A -> B nghĩa là B cần A hoàn thành trước khi chạy.
+The build engine constructs a directed graph. An edge A -> B means B needs A to complete before running.
 
 ~~~mermaid
 flowchart TD
@@ -350,17 +350,17 @@ flowchart TD
     D --> E[deploy]
 ~~~
 
-Khi người dùng yêu cầu package, engine có thể lần ngược dependency để xác định các task cần chạy.
+When the user requests `package`, the engine can traverse dependencies backward to determine which tasks need to run.
 
-### 9.1. Dependency bắc cầu
+### 9.1. Transitive Dependencies
 
-Nếu package phụ thuộc test, test phụ thuộc compile và compile phụ thuộc generate, package gián tiếp phụ thuộc generate. Engine thường tự tính dependency bắc cầu.
+If `package` depends on `test`, `test` depends on `compile`, and `compile` depends on `generate`, then `package` transitively depends on `generate`. Engines typically compute transitive dependencies automatically.
 
-Không cần khai báo lặp tất cả dependency nếu graph đã thể hiện đúng quan hệ. Tuy nhiên, khai báo trực tiếp có thể cần thiết nếu task thực sự tiêu thụ output hoặc contract của một task khác mà không đi qua đường dependency hiện có.
+There is no need to repeat all dependencies if the graph already accurately represents the relationships. However, a direct declaration may be necessary if a task actually consumes the output or contract of another task without going through an existing dependency path.
 
-### 9.2. Phụ thuộc output
+### 9.2. Output Dependencies
 
-Dependency nên phản ánh quan hệ dữ liệu. Nếu task B đọc output của task A, B phải phụ thuộc A. Cách tốt nhất là tham chiếu output provider của A thay vì chỉ ghi một đường dẫn chuỗi:
+Dependencies should reflect data relationships. If task B reads the output of task A, B must depend on A. The best practice is to reference A's output provider rather than just writing a string path:
 
 ~~~text
 task "compile" {
@@ -368,18 +368,18 @@ task "compile" {
 }
 ~~~
 
-Cơ chế provider giúp engine liên kết task producer và consumer, biết đường dẫn output chỉ sau khi cấu hình hoàn tất và tránh hard-code.
+The provider mechanism helps the engine link producer and consumer tasks, know output paths only after configuration finishes, and avoid hardcoding.
 
-## 10. Dependency và ordering constraint
+## 10. Dependencies vs. Ordering Constraints
 
-Không phải mọi quan hệ thứ tự đều là dependency dữ liệu.
+Not every ordering relationship is a data dependency.
 
-- **dependsOn:** task cần task khác hoàn thành trước và thường tiêu thụ kết quả của nó.
-- **mustRunAfter:** nếu cả hai task cùng được chọn, task này phải chạy sau task kia; không nhất thiết kéo task kia vào graph.
-- **shouldRunAfter:** gợi ý thứ tự nếu có thể, nhưng không phải ràng buộc cứng.
-- **finalizedBy/finalizer:** task dọn dẹp hoặc thu thập kết quả được chạy sau task khác theo policy.
+- **dependsOn:** the task needs another task to complete first and typically consumes its results.
+- **mustRunAfter:** if both tasks are selected, this task must run after the other; it does not necessarily pull the other task into the graph.
+- **shouldRunAfter:** an ordering hint if possible, not a hard constraint.
+- **finalizedBy/finalizer:** a cleanup or result-collection task executed after another task according to policy.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "integrationTest" {
@@ -392,15 +392,15 @@ task "report" {
 }
 ~~~
 
-report chỉ cần chạy sau test nếu cả hai được chọn. mustRunAfter không tự động có nghĩa report kéo test vào build.
+`report` only needs to run after `test` if both are selected. `mustRunAfter` does not automatically mean `report` pulls `test` into the build.
 
-Cần tránh dùng ordering constraint thay cho dependency dữ liệu. Nếu task đọc output của task khác, chỉ đặt thứ tự chạy là chưa đủ để mô tả contract.
+Avoid using ordering constraints in place of data dependencies. If a task reads another task's output, specifying execution order alone is insufficient to describe the contract.
 
-## 11. Phát hiện chu trình dependency
+## 11. Detecting Dependency Cycles
 
-Build graph thông thường cần là DAG (Directed Acyclic Graph). Chu trình khiến engine không thể tìm được thứ tự thực thi hợp lệ.
+A build graph normally needs to be a DAG (Directed Acyclic Graph). A cycle prevents the engine from finding a valid execution order.
 
-Ví dụ lỗi:
+Error example:
 
 ~~~text
 task "compile" {
@@ -412,7 +412,7 @@ task "generate" {
 }
 ~~~
 
-Chu trình:
+Cycle:
 
 ~~~mermaid
 flowchart LR
@@ -420,18 +420,18 @@ flowchart LR
     B --> A
 ~~~
 
-Engine nên phát hiện cycle trước khi thực thi và báo đường đi gây chu trình. Thông báo hữu ích có thể là:
+The engine should detect cycles before execution and report the path causing the cycle. A helpful message might be:
 
 ~~~text
 Circular task dependency:
 compile -> generate -> compile
 ~~~
 
-Không nên để build treo hoặc đợi vô hạn vì dependency cycle. Với một số workflow phức tạp có thể có vòng lặp nghiệp vụ, nhưng cần mô hình riêng như iterative task hoặc pipeline có giới hạn, không biểu diễn bằng dependency cycle thông thường.
+Never let a build hang or wait indefinitely due to a dependency cycle. Some complex workflows may have domain-level loops, but those need separate modeling such as iterative tasks or bounded pipelines, rather than being represented by ordinary task dependency cycles.
 
-## 12. Cấu hình task bằng tham số
+## 12. Configuring Tasks with Parameters
 
-Task có thể nhận options để thay đổi hành vi mà không phải định nghĩa task mới cho mỗi trường hợp.
+A task can accept options to change its behavior without defining a new task for every case.
 
 ~~~text
 task "compile" {
@@ -449,22 +449,22 @@ task "compile" {
 }
 ~~~
 
-Một option tốt cần:
+A good option should:
 
-- Có kiểu dữ liệu.
-- Có default rõ ràng nếu được phép.
-- Có validation.
-- Được đưa vào fingerprint nếu ảnh hưởng output.
-- Có giá trị hiển thị trong task report.
-- Không chứa secret không cần thiết.
+- Have a data type.
+- Have a clear default if permitted.
+- Have validation.
+- Be included in the fingerprint if it affects outputs.
+- Have its value displayed in the task report.
+- Not contain unnecessary secrets.
 
-Nếu một option ảnh hưởng output nhưng không nằm trong cache key, cache có thể trả sản phẩm tạo bằng cấu hình khác.
+If an option affects outputs but is excluded from the cache key, the cache could return an artifact created with a different configuration.
 
-## 13. Task type và convention
+## 13. Task Types and Conventions
 
-Build DSL có thể hỗ trợ task type để tái sử dụng cấu trúc input/output và action.
+A build DSL can support task types to reuse input/output structures and actions.
 
-Ví dụ:
+Example:
 
 ~~~text
 taskType "JavaCompile" {
@@ -491,21 +491,21 @@ task "compileMain" of "JavaCompile" {
 }
 ~~~
 
-Task type giúp chuẩn hóa cách khai báo, tái sử dụng validation, tích hợp plugin, hiển thị task metadata nhất quán và hỗ trợ tool-specific optimization.
+Task types standardize declarations, reuse validation, integrate with plugins, expose consistent task metadata, and enable tool-specific optimizations.
 
-Convention là giá trị mặc định có thể được override theo project hoặc task. Cần xác định precedence giữa global convention, module convention, task default và command-line option.
+Conventions are default values that can be overridden per project or per task. Precedence between global conventions, module conventions, task defaults, and command-line options must be defined.
 
-## 14. Task registration và task realization
+## 14. Task Registration and Task Realization
 
-Ở build lớn, số lượng task có thể rất nhiều. Nếu tạo object và cấu hình action cho mọi task ngay khi đọc build file, thời gian configuration có thể cao.
+In large builds, the number of tasks can be huge. Creating objects and configuring actions for every task immediately upon reading the build file can make configuration time very high.
 
-Một build DSL có thể phân biệt:
+A build DSL can distinguish:
 
-- **Registration:** đăng ký task provider và metadata cơ bản.
-- **Realization:** tạo/cấu hình task object khi thực sự cần.
-- **Execution:** chạy action.
+- **Registration:** registering a task provider and basic metadata.
+- **Realization:** creating/configuring the task object when actually needed.
+- **Execution:** running the action.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 register task "compileTest" of "JavaCompile" {
@@ -514,18 +514,18 @@ register task "compileTest" of "JavaCompile" {
 }
 ~~~
 
-Provider cho phép tham chiếu output hoặc property của task mà chưa cần tạo toàn bộ task ngay lập tức. Điều này giúp lazy configuration và giảm chi phí khi người dùng chỉ chạy một phần build.
+Providers allow referencing a task's output or properties without instantiating the full task immediately. This enables lazy configuration and reduces overhead when the user only runs part of the build.
 
-Cần tránh truy cập property buộc realization quá sớm nếu task không nằm trong graph cần chạy.
+Avoid accessing properties that force premature realization if the task is not in the graph to be executed.
 
-## 15. Configuration phase và execution phase
+## 15. Configuration Phase and Execution Phase
 
-Build system thường có hai giai đoạn chính:
+Build systems typically have two main phases:
 
-1. **Configuration phase:** đọc build model, tạo task graph, giải quyết cấu hình và kiểm tra quan hệ.
-2. **Execution phase:** thực thi các task đã chọn theo graph.
+1. **Configuration phase:** reads the build model, constructs the task graph, resolves configuration, and validates relationships.
+2. **Execution phase:** executes the selected tasks according to the graph.
 
-Một số hệ thống còn có initialization phase để xác định project, module và settings.
+Some systems also have an initialization phase to identify projects, modules, and settings.
 
 ~~~mermaid
 flowchart TD
@@ -536,13 +536,13 @@ flowchart TD
     E --> F[Build result]
 ~~~
 
-Không nên thực hiện I/O nặng hoặc chạy compiler trong configuration phase nếu công việc đó thuộc task action. Làm vậy khiến mọi lệnh build đều trả chi phí dù task không được yêu cầu.
+Do not perform heavy I/O or run compilers during the configuration phase if that work belongs in a task action. Doing so forces every build command to pay that cost even when the task is not requested.
 
-Configuration phase nên tập trung mô tả graph và thiết lập property. Execution phase mới thực hiện công việc có side effect.
+The configuration phase should focus on describing the graph and setting properties. The execution phase performs the work with side effects.
 
-## 16. Điều kiện thực thi và task selection
+## 16. Execution Conditions and Task Selection
 
-Một task có thể chỉ chạy trong một số trường hợp:
+A task may only run in certain cases:
 
 ~~~text
 task "publishDocs" {
@@ -555,33 +555,33 @@ task "publishDocs" {
 }
 ~~~
 
-Có thể có các cơ chế:
+Mechanisms may include:
 
-- Task được chọn trực tiếp từ CLI.
-- Task được kéo vào graph bởi dependency.
-- Điều kiện runtime.
-- Platform hoặc environment condition.
-- Task chỉ chạy khi output chưa tồn tại hoặc input thay đổi.
-- Task chỉ chạy trong profile cụ thể.
+- Tasks selected directly from the CLI.
+- Tasks pulled into the graph by dependencies.
+- Runtime conditions.
+- Platform or environment conditions.
+- Tasks that only run when outputs do not exist or inputs change.
+- Tasks that only run in a specific profile.
 
-Cần phân biệt task không được chọn với task được chọn nhưng bị skip do condition. Build report nên thể hiện lý do skip.
+Distinguish tasks that were not selected from tasks that were selected but skipped due to a condition. The build report should show the skip reason.
 
-Điều kiện cần deterministic và có dependency rõ. Nếu condition đọc file hoặc environment value, dữ liệu đó nên được khai báo để engine biết khi nào cần đánh giá lại.
+Conditions must be deterministic and have explicit dependencies. If a condition reads a file or environment value, that data should be declared so the engine knows when to re-evaluate.
 
-## 17. Task up-to-date và incremental execution
+## 17. Task Up-to-Date Checking and Incremental Execution
 
-Build engine có thể bỏ qua task nếu input/output không thay đổi so với lần chạy trước. Đây là cơ chế up-to-date checking.
+A build engine can skip a task if inputs/outputs have not changed since the previous run. This is up-to-date checking.
 
-Một task có thể được xem là up-to-date khi:
+A task can be considered up-to-date when:
 
-- Tập input giống lần trước.
-- Nội dung input không thay đổi.
-- Options và tool version không đổi.
-- Dependency output không đổi.
-- Output hiện tại còn tồn tại và hợp lệ.
-- Không có lý do buộc chạy lại.
+- The input set matches the previous run.
+- Input contents have not changed.
+- Options and tool versions have not changed.
+- Dependency outputs have not changed.
+- Current outputs still exist and are valid.
+- There is no reason to force a re-run.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "generateApi" {
@@ -595,24 +595,24 @@ task "generateApi" {
 }
 ~~~
 
-Nếu contract hoặc config đổi, task cần chạy lại. Nếu không đổi và output còn nguyên, engine có thể báo UP-TO-DATE.
+If contracts or config change, the task must re-run. If nothing changed and outputs remain intact, the engine can report `UP-TO-DATE`.
 
-Up-to-date checking không giống build cache. Up-to-date nghĩa output tại workspace hiện tại được xem là hợp lệ. Cache có thể khôi phục output từ một lần build khác nếu fingerprint khớp.
+Up-to-date checking is not the same as a build cache. Up-to-date means the outputs currently in the workspace are considered valid. A cache can restore outputs from another build if the fingerprint matches.
 
-## 18. Build cache và cache key
+## 18. Build Cache and Cache Keys
 
-Build cache lưu output của task để tái sử dụng. Một cache key nên phụ thuộc mọi yếu tố ảnh hưởng kết quả:
+A build cache stores task outputs for reuse. A cache key should depend on every factor affecting the result:
 
-- Task implementation hoặc action version.
-- Input file content.
-- Input value/options.
+- Task implementation or action version.
+- Input file contents.
+- Input values/options.
 - Generator/compiler version.
-- Platform hoặc target.
+- Platform or target.
 - Dependency artifacts.
-- Environment values đã khai báo.
+- Declared environment values.
 - Output-affecting configuration.
 
-Có thể mô tả:
+It can be expressed as:
 
 ~~~text
 cacheKey = hash(
@@ -624,42 +624,42 @@ cacheKey = hash(
 )
 ~~~
 
-Nếu cache key thiếu một input, engine có thể trả output sai. Nếu cache key chứa dữ liệu không ổn định như absolute path hoặc timestamp không cần thiết, cache hit rate có thể giảm.
+If a cache key omits an input, the engine may return incorrect outputs. If a cache key includes unstable data such as absolute paths or unnecessary timestamps, the cache hit rate may drop.
 
-Cacheable task nên có tính xác định: cùng input và cấu hình phải tạo cùng output theo contract. Nếu action đọc thời gian hiện tại hoặc random seed, cần inject giá trị đó làm input hoặc không cache task.
+A cacheable task must be deterministic: the same inputs and configuration must produce the same outputs per the contract. If an action reads the current time or a random seed, inject that value as an input or do not cache the task.
 
-## 19. Deterministic và reproducible task
+## 19. Deterministic and Reproducible Tasks
 
-Build reproducible nghĩa là cùng source, toolchain và cấu hình tạo ra output có thể tái lập. Một task có thể không reproducible nếu phụ thuộc vào:
+A reproducible build means the same source, toolchain, and configuration produce repeatable outputs. A task can be non-reproducible if it depends on:
 
-- Timestamp hiện tại.
-- Thứ tự filesystem không ổn định.
-- Locale hoặc timezone máy.
-- Absolute path của workspace.
-- Environment variable không khai báo.
-- Random value.
-- Network resource thay đổi.
-- Dependency version không pin.
-- Compiler/tool version không cố định.
+- Current timestamps.
+- Unstable filesystem ordering.
+- Machine locale or timezone.
+- Workspace absolute paths.
+- Undeclared environment variables.
+- Random values.
+- Mutable network resources.
+- Unpinned dependency versions.
+- Unfixed compiler/tool versions.
 
-Biện pháp:
+Countermeasures:
 
-- Chuẩn hóa thứ tự đầu vào.
-- Pin dependency và toolchain.
-- Dùng encoding/newline cố định.
-- Inject clock hoặc epoch cố định nếu cần.
-- Tránh absolute path trong output metadata.
-- Khai báo environment inputs.
-- Lưu checksum và provenance.
-- Không tải dependency động không có version constraint.
+- Normalize input ordering.
+- Pin dependencies and toolchains.
+- Use fixed encoding/newlines.
+- Inject a fixed clock or epoch if needed.
+- Avoid absolute paths in output metadata.
+- Declare environment inputs.
+- Record checksums and provenance.
+- Do not dynamically fetch dependencies without version constraints.
 
-Một task chỉ nên cacheable khi build engine có thể xác định đầy đủ điều kiện ảnh hưởng output.
+A task should only be cacheable when the build engine can fully determine all conditions affecting outputs.
 
-## 20. Parallel execution và resource constraints
+## 20. Parallel Execution and Resource Constraints
 
-Nếu hai task không phụ thuộc nhau và không tranh chấp tài nguyên/output, engine có thể chạy song song.
+If two tasks do not depend on each other and do not contend for resources or outputs, the engine can run them in parallel.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
@@ -669,27 +669,27 @@ flowchart TD
     D --> E
 ~~~
 
-generateSources và generateDocs có thể chạy đồng thời. compile chờ source generation; packageDocs chờ docs generation; task package cuối chờ cả hai nhánh.
+`generateSources` and `generateDocs` can run concurrently. `compile` waits for source generation; `packageDocs` waits for docs generation; the final `package` task waits for both branches.
 
-Task cần khai báo hoặc tôn trọng resource constraints:
+Tasks must declare or respect resource constraints:
 
 - CPU workers.
 - Memory.
-- Exclusive file lock.
-- Port hoặc server instance.
-- GPU hoặc thiết bị đặc biệt.
-- External service rate limit.
-- Shared output directory.
+- Exclusive file locks.
+- Ports or server instances.
+- GPUs or special devices.
+- External service rate limits.
+- Shared output directories.
 
-Nếu hai task ghi cùng một output, parallel execution có thể gây race. Output ownership và dependency graph phải thể hiện xung đột.
+If two tasks write to the same output, parallel execution can cause races. Output ownership and the dependency graph must represent conflicts.
 
-### 20.1. Worker limits
+### 20.1. Worker Limits
 
-Build engine có thể giới hạn số worker đồng thời. Task nặng memory có thể yêu cầu resource reservation hoặc chạy trong worker riêng.
+The build engine can limit the number of concurrent workers. Memory-heavy tasks may request resource reservations or run in isolated workers.
 
-### 20.2. Exclusive resource
+### 20.2. Exclusive Resources
 
-Một task chạy database migration có thể cần lock để không có hai tiến trình cùng cập nhật schema. DSL có thể cung cấp resource declaration:
+A task running database migrations may need a lock so two processes do not update the schema simultaneously. The DSL can provide a resource declaration:
 
 ~~~text
 task "migrateDatabase" {
@@ -700,11 +700,11 @@ task "migrateDatabase" {
 }
 ~~~
 
-Resource lock giúp engine điều phối các task trong cùng build. Nếu nhiều build process cùng tác động một hệ thống ngoài, cần lock phân tán hoặc cơ chế idempotency ở hệ thống đích.
+Resource locks help the engine coordinate tasks within the same build. If multiple build processes affect an external system concurrently, distributed locks or idempotency mechanisms on the target system are required.
 
-## 21. Task finalizer và cleanup
+## 21. Task Finalizers and Cleanup
 
-Một số tác vụ cần cleanup dù task chính thành công hay thất bại. Ví dụ start test server rồi chạy integration test, sau đó dừng server.
+Some tasks require cleanup regardless of whether the main task succeeds or fails. For example, starting a test server, running integration tests, and then stopping the server.
 
 ~~~text
 task "integrationTest" {
@@ -716,17 +716,17 @@ task "integrationTest" {
 }
 ~~~
 
-Finalizer cần được chạy theo semantics đã định, kể cả khi task chính thất bại hoặc bị hủy trong phạm vi có thể. Build engine nên báo lỗi cleanup riêng để người dùng biết môi trường có thể còn tài nguyên đang chạy.
+Finalizers should run according to defined semantics, even when the main task fails or is cancelled where possible. The build engine should report cleanup errors separately so users know the environment may still have running resources.
 
-Cleanup task không nên xóa output thuộc task khác. Nó cần biết ownership và chỉ thao tác trên resource đã được tạo hoặc cấp cho nó.
+A cleanup task must not delete outputs belonging to other tasks. It needs to respect ownership and operate only on resources created for or allocated to it.
 
-## 22. Task failure và propagation
+## 22. Task Failure and Propagation
 
-Một task có thể thất bại do lỗi cú pháp, compiler, test, I/O, dependency hoặc external service.
+A task can fail due to syntax, compiler, test, I/O, dependency, or external service errors.
 
-Khi task A thất bại, task phụ thuộc B thường không được chạy vì input của B có thể chưa tồn tại hoặc không hợp lệ. Các nhánh độc lập có thể tiếp tục tùy failure policy.
+When task A fails, dependent task B usually does not run because B's inputs may not exist or may be invalid. Independent branches can continue depending on the failure policy.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
@@ -737,23 +737,23 @@ flowchart TD
     A --> E[notifyFailure]
 ~~~
 
-Nếu compile lỗi, test và package thường bị skip; generateDocs có thể vẫn chạy nếu không phụ thuộc compile. Một task báo cáo lỗi có thể chạy sau failure theo policy.
+If `compile` fails, `test` and `package` are typically skipped; `generateDocs` may still run if it does not depend on `compile`. A failure-reporting task can run after failure according to policy.
 
-Build report cần phân biệt:
+Build reports should distinguish:
 
-- SUCCESS: hoàn tất.
-- FAILED: action lỗi.
-- SKIPPED: không được chạy hoặc dependency thất bại.
-- UP-TO-DATE: output hợp lệ, không cần thực thi.
-- FROM-CACHE: output được khôi phục từ cache.
-- NO-SOURCE: không có input source phù hợp.
-- CANCELLED: bị hủy.
+- `SUCCESS`: completed.
+- `FAILED`: action failed.
+- `SKIPPED`: not run or dependency failed.
+- `UP-TO-DATE`: output valid, execution not needed.
+- `FROM-CACHE`: output restored from cache.
+- `NO-SOURCE`: no matching input sources.
+- `CANCELLED`: cancelled.
 
-## 23. Retry và idempotency
+## 23. Retry and Idempotency
 
-Task gọi external service hoặc tải tài nguyên có thể thất bại tạm thời. Retry có thể hữu ích nhưng chỉ an toàn nếu action có semantics phù hợp.
+Tasks calling external services or downloading resources may suffer transient failures. Retries can help but are only safe if the action has appropriate semantics.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "uploadArtifact" {
@@ -765,15 +765,15 @@ task "uploadArtifact" {
 }
 ~~~
 
-Cần phân biệt lỗi tạm thời với lỗi vĩnh viễn. Retry lỗi cú pháp hoặc permission thường không giúp ích.
+Distinguish transient errors from permanent errors. Retrying syntax or permission errors generally does not help.
 
-Task có side effect cần idempotent hoặc dùng idempotency key. Nếu lần upload đầu thành công ở server nhưng kết nối bị ngắt trước khi client nhận response, retry có thể tạo artifact trùng nếu server không hỗ trợ deduplication.
+Tasks with side effects must be idempotent or use an idempotency key. If the first upload succeeds on the server but the connection drops before the client receives the response, a retry could create duplicate artifacts if the server does not support deduplication.
 
-Không nên retry mù mọi lỗi. Chính sách cần quy định loại lỗi, số lần thử, backoff, jitter và thời gian tổng.
+Do not blindly retry all errors. Policies must specify error types, attempt counts, backoff, jitter, and total timeout.
 
-## 24. Task timeout và cancellation
+## 24. Task Timeout and Cancellation
 
-Một task có thể chạy quá lâu do compiler treo, test không kết thúc hoặc network request bị kẹt. Timeout giúp giới hạn thời gian:
+A task can run too long due to a hung compiler, non-terminating tests, or a stalled network request. Timeouts bound execution time:
 
 ~~~text
 task "integrationTest" {
@@ -784,13 +784,13 @@ task "integrationTest" {
 }
 ~~~
 
-Cancellation có thể xuất phát từ người dùng, CI timeout hoặc task dependency bị hủy. Action nên hỗ trợ cancellation hợp tác, đóng stream, giải phóng lock và dừng process con khi có thể.
+Cancellation can come from the user, a CI timeout, or a cancelled dependency task. Actions should support cooperative cancellation, closing streams, releasing locks, and terminating child processes when possible.
 
-Hủy một task không đảm bảo side effect bên ngoài đã được hoàn tác. Nếu task đang triển khai lên cloud, cần có quy trình kiểm tra trạng thái và bù trừ riêng.
+Cancelling a task does not guarantee external side effects are rolled back. If a task is deploying to the cloud, a separate state check and compensation procedure is needed.
 
-## 25. Task graph nhiều module
+## 25. Multi-Module Task Graphs
 
-Dự án lớn thường có nhiều module:
+Large projects often have multiple modules:
 
 ~~~text
 root
@@ -801,7 +801,7 @@ root
   deployment
 ~~~
 
-Task có thể phụ thuộc giữa các module:
+Tasks can depend across modules:
 
 ~~~text
 task "service.compile" {
@@ -818,22 +818,22 @@ task "deployment.image" {
 }
 ~~~
 
-Build DSL cần xác định namespace task, project path và cách tham chiếu task xuyên module. Tránh tên ngắn mơ hồ nếu nhiều module có task cùng tên.
+The build DSL must define task namespaces, project paths, and cross-module task references. Avoid ambiguous short names if multiple modules have tasks with the same name.
 
-Một task ở module consumer có thể tiêu thụ artifact output từ producer module. Dùng project dependency hoặc artifact provider giúp build engine xác định đúng version và variant.
+A task in a consumer module can consume artifact outputs from a producer module. Using project dependencies or artifact providers helps the build engine determine the right version and variant.
 
-## 26. Variant và build profile
+## 26. Variants and Build Profiles
 
-Một project có thể tạo nhiều biến thể output:
+A project can produce multiple output variants:
 
-- Debug và release.
-- Development và production.
-- Linux, Windows và macOS.
-- Java 17 và Java 21.
-- Community và enterprise edition.
-- Các region hoặc deployment target khác nhau.
+- Debug and release.
+- Development and production.
+- Linux, Windows, and macOS.
+- Java 17 and Java 21.
+- Community and enterprise editions.
+- Different regions or deployment targets.
 
-Có thể biểu diễn variant:
+Variants can be represented as:
 
 ~~~text
 task "package" {
@@ -845,13 +845,13 @@ task "package" {
 }
 ~~~
 
-Mỗi variant cần có input/output identity riêng để cache không dùng nhầm artifact giữa các target. Nếu hai variant ghi cùng một output path, cần phân biệt rõ hoặc không cho chạy đồng thời.
+Each variant needs a distinct input/output identity so the cache does not mix up artifacts across targets. If two variants write to the same output path, they must be clearly distinguished or prevented from running concurrently.
 
-Build profile có thể cung cấp convention cho một nhóm task, nhưng precedence giữa profile, command-line option và task option cần được định nghĩa.
+Build profiles can provide conventions for a group of tasks, but precedence among profiles, command-line options, and task options must be defined.
 
-## 27. Dynamic task và task discovery
+## 27. Dynamic Tasks and Task Discovery
 
-Một số task được tạo từ danh sách module, schema hoặc test suite. Ví dụ mỗi DSL file tạo một task validate riêng.
+Some tasks are generated from a list of modules, schemas, or test suites. For example, each DSL file creates a separate validation task.
 
 ~~~text
 for each contract in contracts {
@@ -864,15 +864,15 @@ for each contract in contracts {
 }
 ~~~
 
-Dynamic task hữu ích nhưng cần tránh phụ thuộc vào dữ liệu runtime quá muộn. Task graph cần được xác định đủ sớm để engine lập kế hoạch. Nếu danh sách task được khám phá từ network trong execution phase, build có thể khó cache và khó dự đoán.
+Dynamic tasks are useful, but avoid depending on runtime data discovered too late. The task graph must be determined early enough for the engine to plan. If the task list is discovered over the network during execution phase, builds become hard to cache and unpredictable.
 
-Tên task động cần được chuẩn hóa và phát hiện collision. Khi đầu vào thay đổi làm một task không còn được đăng ký, build system cần xử lý output cũ của task đó theo ownership.
+Dynamic task names need to be normalized and checked for collisions. When input changes cause a task to no longer be registered, the build system needs to handle its stale outputs according to ownership.
 
-## 28. Task graph và artifact provider
+## 28. Task Graphs and Artifact Providers
 
-Task thường không nên truyền dữ liệu bằng cách ghi đường dẫn chuỗi tùy ý. Một artifact provider thể hiện producer, output type và cách consumer nhận giá trị.
+Tasks should generally not pass data by writing arbitrary string paths. An artifact provider represents the producer, output type, and how consumers receive the value.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "generateSchema" {
@@ -888,13 +888,13 @@ task "validateExamples" {
 }
 ~~~
 
-Provider có thể trì hoãn việc resolve path đến khi build engine cần, đồng thời tạo dependency ngầm từ consumer đến producer.
+Providers can defer path resolution until needed by the build engine while implicitly creating a dependency from the consumer to the producer.
 
-Typed artifact giúp tránh nhầm file schema với file report hoặc package. Có thể khai báo artifact type như JavaSources, SchemaDocument, ContainerImage hoặc TestReport.
+Typed artifacts help avoid confusing a schema file with a report file or package. Artifact types such as `JavaSources`, `SchemaDocument`, `ContainerImage`, or `TestReport` can be declared.
 
-## 29. Build task và triển khai (deployment)
+## 29. Build Tasks and Deployment
 
-Deployment thường là task có side effect trên môi trường ngoài. Ví dụ:
+Deployment is typically a task with side effects on external environments. Example:
 
 ~~~text
 task "deployStaging" {
@@ -911,25 +911,25 @@ task "deployStaging" {
 }
 ~~~
 
-Một task deployment cần xác định:
+A deployment task needs to specify:
 
-- Artifact nào được triển khai.
-- Môi trường đích.
-- Credential lấy từ secret provider nào.
-- Có yêu cầu approval không.
-- Có dry-run/plan mode không.
-- Có thể retry an toàn không.
-- Có health check sau deploy không.
-- Rollback hoặc compensating action là gì.
-- Audit event nào được ghi.
+- Which artifact is deployed.
+- The target environment.
+- Which secret provider supplies credentials.
+- Whether approval is required.
+- Whether dry-run/plan mode exists.
+- Whether it can be retried safely.
+- Whether there is a post-deploy health check.
+- What the rollback or compensating action is.
+- Which audit events are recorded.
 
-Không nên coi deployment task giống một task compile thuần. Nó có thể tác động đến hệ thống đang chạy và cần policy riêng về quyền, xác nhận, concurrency và rollback.
+Do not treat a deployment task like a pure compile task. It can affect running systems and requires dedicated policies for permissions, confirmation, concurrency, and rollback.
 
-## 30. Task dry-run và plan
+## 30. Task Dry-Run and Plan
 
-Plan mode hiển thị công việc sẽ được thực hiện mà không thực hiện side effect. Nó hữu ích cho deployment, migration hoặc cleanup.
+Plan mode displays work to be done without performing side effects. It is useful for deployment, migration, or cleanup.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "deployProduction" {
@@ -944,25 +944,25 @@ task "deployProduction" {
 }
 ~~~
 
-Dry-run cần phản ánh chính xác kế hoạch thực tế. Nếu plan và action dùng hai logic khác nhau, preview có thể gây hiểu lầm. Một cách tốt là tạo immutable execution plan trước; cả preview và execution đều dựa trên plan đó.
+Dry-run must accurately reflect the actual plan. If `plan` and `action` use two different pieces of logic, previews can be misleading. A good approach is to create an immutable execution plan first; both preview and execution are based on that plan.
 
-Dry-run không nên ghi output chính thức hoặc thay đổi registry trừ khi những thay đổi đó là phần được định nghĩa rõ của việc lập kế hoạch.
+Dry-run must not write official outputs or modify registries unless those changes are an explicitly defined part of planning.
 
-## 31. Logging, progress và build report
+## 31. Logging, Progress, and Build Reports
 
-Task nên phát ra log có cấu trúc và progress event:
+Tasks should emit structured logs and progress events:
 
 - Task ID.
-- Trạng thái.
-- Thời điểm bắt đầu/kết thúc.
-- Thời gian chạy.
+- Status.
+- Start/end timestamps.
+- Duration.
 - Input/output summary.
 - Cache result.
-- Warning/error.
-- Worker hoặc process.
-- Dependency và retry count.
+- Warnings/errors.
+- Worker or process.
+- Dependencies and retry count.
 
-Ví dụ:
+Example:
 
 ~~~text
 > Task :generateSources
@@ -974,90 +974,90 @@ BUILD SUCCESSFUL
 4 tasks executed, 2 up-to-date, 1 from cache
 ~~~
 
-Không nên log secret, token hoặc nội dung file nhạy cảm. Với task chạy song song, log nên có task identity để người dùng phân biệt thông điệp xen kẽ.
+Do not log secrets, tokens, or sensitive file contents. For tasks running in parallel, logs should carry task identity so users can distinguish interleaved messages.
 
-Build report có thể hỗ trợ tìm task chậm, cache miss và dependency graph. Thông tin này giúp tối ưu build dựa trên dữ liệu thực.
+Build reports can help identify slow tasks, cache misses, and dependency graphs. This information enables data-driven build optimization.
 
-## 32. Bảo mật khi khai báo và chạy task
+## 32. Security in Declaring and Running Tasks
 
-Build task có thể đọc file, chạy process, truy cập network và ghi dữ liệu. Build script vì thế là mã có quyền đáng kể.
+Build tasks can read files, spawn processes, access the network, and write data. Build scripts are therefore code with significant privileges.
 
-Các rủi ro:
+Risks:
 
-- Task đọc hoặc ghi ngoài workspace.
-- Command injection qua option từ DSL.
-- Dependency tải về bị thay thế.
-- Plugin không đáng tin cậy.
-- Secret bị đưa vào log hoặc cache.
-- Task chạy process con không giới hạn.
-- Hai task cùng ghi output gây corruption.
-- Deployment nhầm environment.
-- Task cleanup xóa file do người dùng quản lý.
+- Tasks reading or writing outside the workspace.
+- Command injection through options from the DSL.
+- Downloaded dependencies being tampered with.
+- Untrusted plugins.
+- Secrets leaked into logs or caches.
+- Tasks spawning unbounded child processes.
+- Two tasks writing the same output causing corruption.
+- Deploying to the wrong environment.
+- Cleanup tasks deleting user-managed files.
 
-Biện pháp:
+Countermeasures:
 
-- Dùng typed API thay vì ghép chuỗi shell tùy tiện.
-- Giới hạn file access theo workspace hoặc capability.
-- Pin dependency và xác minh checksum/signature khi phù hợp.
-- Quản lý secret qua provider riêng.
-- Không cache secret hoặc output chứa credential.
-- Kiểm soát process, timeout và memory.
-- Xác định output ownership.
-- Phân quyền deployment và yêu cầu approval cho môi trường nhạy cảm.
-- Ghi audit cho side effect quan trọng.
+- Use typed APIs instead of arbitrary shell string concatenation.
+- Restrict file access to the workspace or capabilities.
+- Pin dependencies and verify checksums/signatures where appropriate.
+- Manage secrets through dedicated providers.
+- Do not cache secrets or outputs containing credentials.
+- Control processes, timeouts, and memory.
+- Establish output ownership.
+- Enforce deployment permissions and require approval for sensitive environments.
+- Record audit logs for critical side effects.
 
-Một task chỉ nên nhận capability cần thiết. Task biên dịch có thể không cần quyền deploy hoặc truy cập production secret.
+A task should only receive the capabilities it needs. A compilation task probably does not need deployment permissions or access to production secrets.
 
-## 33. Kiểm thử task declaration
+## 33. Testing Task Declarations
 
-Build DSL cần kiểm tra cả cấu trúc khai báo và hành vi task.
+A build DSL needs testing for both declaration structure and task behavior.
 
-### 33.1. Kiểm thử cấu trúc
+### 33.1. Structural Tests
 
-- Task ID duy nhất.
-- Dependency tham chiếu đến task tồn tại.
-- Không có cycle.
-- Input/output có kiểu hợp lệ.
-- Output ownership không xung đột.
-- Required option có giá trị.
-- Task type được đăng ký.
+- Task IDs are unique.
+- Dependencies reference existing tasks.
+- No cycles exist.
+- Inputs/outputs have valid types.
+- Output ownership has no conflicts.
+- Required options have values.
+- Task types are registered.
 
-### 33.2. Kiểm thử graph
+### 33.2. Graph Tests
 
-- Task chạy theo dependency order.
-- Task độc lập có thể chạy song song.
-- Ordering constraint không vô tình kéo task vào graph.
-- Failure propagation đúng.
-- Finalizer được gọi theo policy.
+- Tasks run in dependency order.
+- Independent tasks can run in parallel.
+- Ordering constraints do not unintentionally pull tasks into the graph.
+- Failure propagation works correctly.
+- Finalizers are invoked per policy.
 
-### 33.3. Kiểm thử incremental và cache
+### 33.3. Incremental and Cache Tests
 
-- Thay đổi input làm task chạy lại.
-- Thay đổi option ảnh hưởng output làm cache key đổi.
-- Input không đổi cho kết quả up-to-date.
-- Cache hit khôi phục đúng output.
-- Tool version thay đổi làm invalidation khi cần.
-- Output bị xóa hoặc hỏng khiến task được chạy lại.
+- Changing an input causes the task to re-run.
+- Changing an output-affecting option changes the cache key.
+- Unchanged inputs yield an up-to-date result.
+- Cache hits restore the exact outputs.
+- Tool version changes trigger invalidation when needed.
+- Deleted or corrupted outputs cause the task to re-run.
 
-### 33.4. Kiểm thử action và lỗi
+### 33.4. Action and Error Tests
 
-- Action tạo đủ output.
-- Lỗi được gắn với đúng task.
-- Timeout và cancellation giải phóng tài nguyên.
-- Retry không tạo side effect trùng.
-- Cleanup không xóa output không thuộc task.
+- Actions produce all declared outputs.
+- Errors are attributed to the right task.
+- Timeouts and cancellations release resources.
+- Retries do not create duplicate side effects.
+- Cleanup does not delete outputs not owned by the task.
 
-### 33.5. Kiểm thử reproducibility và security
+### 33.5. Reproducibility and Security Tests
 
-- Cùng input tạo output xác định.
-- Không phụ thuộc thứ tự filesystem hoặc locale ngầm.
-- Không truy cập file ngoài phạm vi được cấp.
-- Secret không xuất hiện trong log/cache.
-- Deployment task tuân thủ approval và environment policy.
+- Same inputs produce deterministic outputs.
+- No reliance on filesystem ordering or implicit locales.
+- No access to files outside granted scopes.
+- Secrets do not appear in logs/caches.
+- Deployment tasks comply with approval and environment policies.
 
-## 34. Ví dụ build graph hoàn chỉnh
+## 34. Complete Build Graph Example
 
-Giả sử một ứng dụng được mô tả bằng DSL. Build cần validate DSL, sinh Java và resource, compile, test, đóng gói rồi triển khai staging.
+Suppose an application is described using a DSL. The build must validate the DSL, generate Java and resources, compile, test, package, and deploy to staging.
 
 ~~~text
 task "validateDsl" {
@@ -1117,7 +1117,7 @@ task "deployStaging" {
 }
 ~~~
 
-Đồ thị:
+Graph:
 
 ~~~mermaid
 flowchart TD
@@ -1128,41 +1128,41 @@ flowchart TD
     E --> F[deployStaging]
 ~~~
 
-Khi yêu cầu package, task deploy không cần chạy vì nó không phải dependency của package. Khi yêu cầu deployStaging, engine chạy các task upstream cần thiết. Nếu input không đổi và output hợp lệ, một số task có thể được đánh dấu up-to-date hoặc khôi phục từ cache.
+When `package` is requested, the `deployStaging` task does not need to run because it is not a dependency of `package`. When `deployStaging` is requested, the engine runs the required upstream tasks. If inputs have not changed and outputs are valid, some tasks can be marked up-to-date or restored from cache.
 
-## 35. Quy trình thiết kế khai báo task
+## 35. Task Declaration Design Workflow
 
-Có thể thiết kế task theo trình tự:
+Tasks can be designed in sequence:
 
-1. **Xác định trách nhiệm:** một task nên có mục đích cụ thể, có thể mô tả ngắn gọn.
-2. **Định danh:** chọn task ID ổn định trong namespace phù hợp.
-3. **Chọn task type:** dùng type/convention nếu có contract chung.
-4. **Khai báo input:** liệt kê toàn bộ dữ liệu ảnh hưởng kết quả.
-5. **Khai báo output:** xác định sản phẩm và owner của từng output path.
-6. **Khai báo dependency:** thể hiện quan hệ dữ liệu giữa task.
-7. **Thiết lập options:** dùng kiểu dữ liệu và default rõ.
-8. **Viết action:** nhận input/output từ task context, tránh truy cập ngầm.
-9. **Chọn cache policy:** chỉ cache khi task xác định và khai báo đủ input.
-10. **Chọn execution policy:** resource, parallelism, timeout, retry và cancellation.
-11. **Kiểm tra graph:** dependency tồn tại, không cycle và không xung đột output.
-12. **Kiểm thử:** up-to-date, cache, failure, reproducibility và side effect.
+1. **Define responsibility:** a task should have a specific, concisely describable purpose.
+2. **Assign identity:** choose a stable task ID in an appropriate namespace.
+3. **Choose task type:** use a type/convention if there is a shared contract.
+4. **Declare inputs:** list all data affecting the result.
+5. **Declare outputs:** specify artifacts and the owner of each output path.
+6. **Declare dependencies:** express data relationships between tasks.
+7. **Configure options:** use clear data types and defaults.
+8. **Write the action:** receive inputs/outputs from the task context, avoiding implicit access.
+9. **Choose cache policy:** only cache when the task is deterministic and all inputs are declared.
+10. **Choose execution policy:** resources, parallelism, timeout, retry, and cancellation.
+11. **Verify the graph:** dependencies exist, no cycles, and no output conflicts.
+12. **Test:** up-to-date checking, caching, failures, reproducibility, and side effects.
 
-## 36. Nguyên tắc thiết kế
+## 36. Design Principles
 
-- **Một task, một trách nhiệm rõ:** task nhỏ dễ cache, kiểm thử và tái sử dụng.
-- **Khai báo đầy đủ input:** mọi dữ liệu ảnh hưởng output cần nằm trong contract.
-- **Khai báo output và ownership:** tránh task ghi đè hoặc xóa sản phẩm của nhau.
-- **Dùng dependency cho quan hệ dữ liệu:** ordering constraint chỉ dùng khi thật sự cần thứ tự.
-- **Giữ graph không chu trình:** phát hiện cycle trước khi thực thi.
-- **Tách configuration và execution:** build model được lập kế hoạch trước khi action chạy.
-- **Dùng typed options và artifact provider:** giảm lỗi đường dẫn và kiểu dữ liệu.
-- **Cache chỉ task xác định:** fingerprint phải bao gồm mọi yếu tố ảnh hưởng kết quả.
-- **Chạy song song khi an toàn:** quản lý resource và output conflict rõ ràng.
-- **Thiết kế failure, retry và cancellation:** tránh side effect trùng hoặc tài nguyên bị bỏ lại.
-- **Tách build thuần khỏi deployment:** task tác động môi trường cần quyền và audit riêng.
-- **Bảo vệ workspace và secret:** giới hạn capability, process và file access.
-- **Báo cáo trạng thái có ý nghĩa:** phân biệt executed, up-to-date, cached, skipped và failed.
-- **Kiểm thử graph lẫn action:** một task chạy được riêng lẻ chưa bảo đảm build tổng thể đúng.
-- **Ưu tiên reproducibility:** cùng input, toolchain và cấu hình cần tạo output có thể tái lập.
+- **One task, one clear responsibility:** small tasks are easy to cache, test, and reuse.
+- **Declare complete inputs:** all data affecting outputs must be in the contract.
+- **Declare outputs and ownership:** prevent tasks from overwriting or deleting each other's artifacts.
+- **Use dependencies for data relationships:** use ordering constraints only when execution order is genuinely needed.
+- **Keep the graph acyclic:** detect cycles before execution.
+- **Separate configuration from execution:** the build model is planned before actions run.
+- **Use typed options and artifact providers:** reduce path and type errors.
+- **Cache only deterministic tasks:** fingerprints must include all factors affecting results.
+- **Run in parallel when safe:** manage resources and output conflicts explicitly.
+- **Design for failure, retry, and cancellation:** avoid duplicate side effects or orphaned resources.
+- **Separate pure builds from deployment:** tasks affecting environments need separate permissions and audits.
+- **Protect workspaces and secrets:** restrict capabilities, processes, and file access.
+- **Report meaningful statuses:** distinguish executed, up-to-date, cached, skipped, and failed.
+- **Test both the graph and actions:** a task running in isolation does not guarantee the overall build is correct.
+- **Prioritize reproducibility:** the same inputs, toolchain, and configuration must produce repeatable outputs.
 
-Khai báo tác vụ build là cách mô tả công việc của dự án thành một đồ thị có thể phân tích và thực thi. Khi task có identity, input/output contract, dependency, action và execution policy rõ ràng, build engine có thể lập kế hoạch chính xác, tận dụng incremental build và cache, chạy song song an toàn, đồng thời báo lỗi và phục hồi có kiểm soát.
+Build task declaration is the way to describe a project's work as an analyzable and executable graph. When tasks have clear identities, input/output contracts, dependencies, actions, and execution policies, the build engine can plan accurately, leverage incremental builds and caches, run safely in parallel, and report errors and recover in a controlled manner.

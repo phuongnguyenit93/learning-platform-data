@@ -1,231 +1,231 @@
-﻿# Luồng công việc trong Domain-Specific Language (DSL)
+﻿# Workflows in Domain-Specific Languages (DSL)
 
-Trong một miền nghiệp vụ hoặc kỹ thuật, công việc thường diễn ra theo một chuỗi bước có thứ tự, có điều kiện và có kết quả. Ví dụ, xử lý đơn hàng có thể đi từ tiếp nhận, kiểm tra thanh toán, chuẩn bị hàng đến giao hàng; xử lý yêu cầu hỗ trợ có thể gồm tiếp nhận, phân loại, phân công, giải quyết và đóng yêu cầu. Chuỗi hoạt động có liên hệ như vậy được gọi là **luồng công việc** (*workflow*).
+In a business or technical domain, work typically proceeds through an ordered sequence of steps with conditions and outcomes. For example, order processing may move from intake, payment check, and fulfillment preparation to delivery; support ticket handling may include intake, triage, assignment, resolution, and ticket closure. Such a connected chain of activities is called a **workflow**.
 
-Trong thiết kế Domain-Specific Language (DSL), luồng công việc là cách mô tả quy trình của miền bằng các khái niệm mà người sử dụng hiểu được. DSL có thể cho phép khai báo các bước, điều kiện chuyển bước, người hoặc hệ thống chịu trách nhiệm, dữ liệu đầu vào, sự kiện và hành động cần thực hiện. Nhờ đó, quy trình có thể được đọc, kiểm tra, thay đổi và thực thi bằng một bộ xử lý phù hợp.
+In Domain-Specific Language (DSL) design, workflows provide a way to describe domain processes using concepts that users understand. A DSL can allow declaring steps, transition conditions, responsible people or systems, input data, events, and actions to execute. As a result, processes can be read, validated, modified, and executed by an appropriate processor.
 
-Một workflow không chỉ là danh sách lệnh chạy lần lượt. Nó còn mô tả trạng thái của đối tượng, các điều kiện quyết định đường đi, những sự kiện làm quy trình tiếp tục, và cách hệ thống xử lý lỗi hoặc trường hợp ngoại lệ.
+A workflow is not merely a sequential list of commands. It also describes object states, conditions deciding paths, events that advance the process, and how the system handles errors or exception cases.
 
-## 1. Workflow là gì?
+## 1. What Is a Workflow?
 
-**Workflow** là mô hình mô tả cách một công việc được thực hiện từ điểm bắt đầu đến một hoặc nhiều kết quả. Workflow thường gồm các hoạt động (*activities*), thứ tự hoặc quan hệ phụ thuộc giữa chúng, điều kiện lựa chọn, vai trò tham gia và dữ liệu được truyền qua các bước.
+A **workflow** is a model describing how a piece of work is carried out from a starting point to one or more outcomes. A workflow typically consists of activities, ordering or dependencies among them, branching conditions, participating roles, and data passed between steps.
 
-Ví dụ, một quy trình duyệt đơn nghỉ phép có thể gồm:
+For example, a leave request approval workflow might include:
 
-1. Nhân viên gửi yêu cầu.
-2. Hệ thống kiểm tra số ngày phép còn lại.
-3. Quản lý xem xét yêu cầu.
-4. Nếu được duyệt, hệ thống ghi nhận lịch nghỉ.
-5. Nếu bị từ chối, hệ thống lưu lý do và thông báo cho nhân viên.
-6. Quy trình kết thúc.
+1. Employee submits a request.
+2. System checks remaining leave balance.
+3. Manager reviews the request.
+4. If approved, the system records the leave schedule.
+5. If rejected, the system saves the reason and notifies the employee.
+6. The workflow ends.
 
-Workflow mô tả cả hai nhánh được duyệt và bị từ chối. Nếu chỉ ghi lại danh sách các hoạt động mà không thể hiện nhánh từ chối thì mô tả chưa đầy đủ.
+A workflow describes both the approved and rejected branches. Recording only a list of activities without showing the rejection branch is an incomplete description.
 
-Một workflow có thể:
+A workflow can be:
 
-- **Tuần tự:** bước sau bắt đầu khi bước trước hoàn thành.
-- **Có điều kiện:** chọn một nhánh tùy theo dữ liệu hoặc kết quả.
-- **Song song:** nhiều bước độc lập được thực hiện đồng thời.
-- **Chờ sự kiện:** quy trình tạm dừng cho đến khi nhận được tín hiệu như xác nhận thanh toán.
-- **Lặp:** quay lại một bước khi cần bổ sung hoặc thử lại.
-- **Có thời hạn:** một bước phải hoàn thành trong khoảng thời gian quy định.
+- **Sequential:** the next step begins once the previous step completes.
+- **Conditional:** selects a branch depending on data or outcomes.
+- **Parallel:** multiple independent steps execute concurrently.
+- **Event-waiting:** the process pauses until receiving a signal such as payment confirmation.
+- **Iterative:** loops back to a step when revisions or retries are needed.
+- **Time-bounded:** a step must complete within a specified time window.
 
-Workflow có thể được thực hiện bởi con người, phần mềm, thiết bị hoặc sự phối hợp của nhiều tác nhân.
+Workflows can be executed by humans, software, devices, or a coordination of multiple actors.
 
-## 2. Phân biệt workflow, process và task
+## 2. Distinguishing Workflow, Process, and Task
 
-Các thuật ngữ này thường được dùng gần nhau nhưng nhấn mạnh những khía cạnh khác nhau.
+These terms are often used closely together but emphasize different aspects.
 
-- **Process – quy trình:** tập hợp hoạt động và quy tắc tạo ra kết quả trong một miền. Process thường nói đến toàn bộ cách một loại công việc được vận hành.
-- **Workflow – luồng công việc:** cách các hoạt động được sắp xếp, kích hoạt và nối với nhau trong một lần thực hiện quy trình.
-- **Task – tác vụ:** một đơn vị công việc cụ thể cần được hoàn thành, chẳng hạn xác minh địa chỉ hoặc tính phí vận chuyển.
-- **Activity – hoạt động:** hành động hoặc nhóm công việc có ý nghĩa trong mô hình quy trình. Một activity có thể bao gồm nhiều task nhỏ.
-- **Case – hồ sơ xử lý:** một lần áp dụng quy trình cho một đối tượng cụ thể, chẳng hạn một đơn hàng hoặc một yêu cầu hoàn tiền.
-- **Instance – phiên bản thực thi:** một lần chạy cụ thể của workflow theo định nghĩa đã cấu hình.
+- **Process:** a collection of activities and rules that produce an outcome within a domain. Process generally refers to the overall way a type of work is operated.
+- **Workflow:** the way activities are arranged, triggered, and connected during the execution of a process.
+- **Task:** a concrete unit of work that needs to be completed, such as verifying an address or calculating shipping fees.
+- **Activity:** a meaningful action or group of work in a process model. One activity may comprise multiple smaller tasks.
+- **Case:** a single application of the process to a specific object, such as one order or one refund request.
+- **Instance:** a specific execution run of a workflow according to its configured definition.
 
-Ví dụ, “xử lý đơn hàng trực tuyến” là một process. Workflow mô tả đường đi từ lúc nhận đơn đến khi giao hoặc hủy. Task “xác nhận tồn kho” là một việc cụ thể trong workflow. Đơn hàng A102 là một case; lần chạy quy trình xử lý đơn hàng A102 là một workflow instance.
+For example, "online order processing" is a process. The workflow describes the path from order receipt to delivery or cancellation. The task "confirm inventory" is a concrete piece of work within the workflow. Order A102 is a case; the process run handling order A102 is a workflow instance.
 
-Phân biệt các khái niệm này giúp xác định DSL cần mô tả định nghĩa quy trình, một bước riêng lẻ hay dữ liệu của một lần thực thi.
+Distinguishing these concepts helps determine whether the DSL needs to describe a process definition, an individual step, or the data of a single execution run.
 
-## 3. Thành phần cốt lõi của một workflow
+## 3. Core Components of a Workflow
 
-### 3.1. Trigger – tác nhân kích hoạt
+### 3.1. Trigger
 
-**Trigger** là điều kiện hoặc sự kiện khiến workflow bắt đầu, hoặc khiến một phần của workflow được kích hoạt.
+A **trigger** is a condition or event that causes a workflow to start, or causes part of a workflow to activate.
 
-Ví dụ:
+Examples:
 
-- Khách hàng gửi đơn hàng.
-- Một khoản thanh toán được xác nhận.
-- Đồng hồ hệ thống đến thời điểm chạy báo cáo.
-- Nhân viên nhấn nút gửi yêu cầu.
-- Một dịch vụ phát ra sự kiện hàng tồn kho xuống dưới ngưỡng.
+- Customer submits an order.
+- A payment is confirmed.
+- System clock reaches the scheduled report run time.
+- Employee clicks the submit request button.
+- A service emits an event that inventory dropped below threshold.
 
-Trigger xác định thời điểm quy trình cần phản ứng. Một DSL nên quy định trigger là sự kiện bên ngoài, lịch chạy, thao tác của người dùng hay điều kiện trên dữ liệu.
+Triggers determine when the process needs to react. A DSL should specify whether a trigger is an external event, a schedule, a user action, or a data condition.
 
-### 3.2. Step – bước công việc
+### 3.2. Step
 
-**Step** là một đơn vị có vị trí và mục đích trong workflow. Bước có thể thực hiện một hành động, chờ người dùng, gọi dịch vụ hoặc kiểm tra một điều kiện.
+A **step** is a unit with a position and purpose in a workflow. A step can perform an action, wait for a user, invoke a service, or check a condition.
 
-Ví dụ trong quy trình đơn hàng:
+Examples in an order workflow:
 
-- ValidateOrder: kiểm tra dữ liệu đơn.
-- ReserveInventory: giữ hàng trong kho.
-- ChargePayment: thu tiền.
-- ArrangeDelivery: tạo yêu cầu giao hàng.
+- `ValidateOrder`: check order data.
+- `ReserveInventory`: hold stock in the warehouse.
+- `ChargePayment`: collect payment.
+- `ArrangeDelivery`: create a delivery request.
 
-Tên bước nên mô tả kết quả hoặc hành động rõ ràng. Những tên chung chung như Step1, Step2 gây khó hiểu khi đọc workflow và khó tìm lỗi khi vận hành.
+Step names should clearly describe the outcome or action. Generic names like `Step1` or `Step2` make workflows hard to read and difficult to troubleshoot during operations.
 
-### 3.3. Transition – chuyển tiếp
+### 3.3. Transition
 
-**Transition** là quan hệ chỉ ra workflow chuyển từ bước hoặc trạng thái này sang bước hoặc trạng thái khác khi điều kiện thích hợp được đáp ứng.
+A **transition** is a relationship indicating that the workflow moves from one step or state to another when appropriate conditions are met.
 
-Ví dụ:
+Examples:
 
-- Sau khi kiểm tra đơn thành công, chuyển sang giữ hàng.
-- Nếu không đủ hàng, chuyển sang trạng thái chờ bổ sung hoặc từ chối đơn.
-- Sau khi thanh toán thành công, chuyển sang chuẩn bị giao hàng.
+- After order validation succeeds, transition to holding inventory.
+- If stock is insufficient, transition to awaiting replenishment or reject the order.
+- After payment succeeds, transition to preparing delivery.
 
-Transition thường có nguồn, đích và có thể có điều kiện hoặc sự kiện kích hoạt.
+A transition typically has a source, a target, and optionally a condition or triggering event.
 
-### 3.4. State – trạng thái
+### 3.4. State
 
-**State** mô tả tình trạng hiện tại của một đối tượng hoặc tiến trình tại một thời điểm.
+A **state** describes the current condition of an object or process at a given point in time.
 
-Ví dụ, đơn hàng có thể ở các trạng thái:
+For example, an order can be in states such as:
 
-- Draft: bản nháp.
-- Submitted: đã gửi.
-- AwaitingPayment: chờ thanh toán.
-- Paid: đã thanh toán.
-- Processing: đang xử lý.
-- Shipped: đã gửi đi.
-- Delivered: đã giao.
-- Cancelled: đã hủy.
+- `Draft`: draft version.
+- `Submitted`: submitted.
+- `AwaitingPayment`: awaiting payment.
+- `Paid`: paid.
+- `Processing`: in progress.
+- `Shipped`: dispatched.
+- `Delivered`: delivered.
+- `Cancelled`: cancelled.
 
-State trả lời câu hỏi “đối tượng hiện đang ở tình trạng nào?”. Step trả lời “công việc nào đang được thực hiện?”. Hai khái niệm có liên hệ nhưng không đồng nhất. Một step có thể đưa đối tượng từ state này sang state khác.
+State answers the question "what condition is the object currently in?" Step answers "what work is currently being performed?" The two concepts are related but not identical. A step can move an object from one state to another.
 
-### 3.5. Actor – tác nhân thực hiện
+### 3.5. Actor
 
-**Actor** là người, vai trò, hệ thống hoặc thành phần chịu trách nhiệm thực hiện một bước hoặc tham gia vào workflow.
+An **actor** is a person, role, system, or component responsible for executing a step or participating in a workflow.
 
-Ví dụ:
+Examples:
 
-- Customer: khách hàng.
-- SalesAgent: nhân viên bán hàng.
-- Manager: quản lý phê duyệt.
-- PaymentService: dịch vụ thanh toán.
-- WarehouseSystem: hệ thống kho.
+- `Customer`: customer.
+- `SalesAgent`: sales staff.
+- `Manager`: approving manager.
+- `PaymentService`: payment service.
+- `WarehouseSystem`: warehouse system.
 
-Actor giúp làm rõ trách nhiệm và quyền hạn. Với bước cần con người phê duyệt, DSL có thể chỉ định vai trò được phép xử lý thay vì gắn với một cá nhân cụ thể.
+Actors clarify responsibilities and permissions. For steps requiring human approval, a DSL can specify an authorized role rather than tying it to a specific individual.
 
-### 3.6. Data – dữ liệu workflow
+### 3.6. Workflow Data
 
-Workflow thường nhận dữ liệu đầu vào, tạo dữ liệu trung gian và sinh kết quả. Dữ liệu có thể gồm thông tin đơn hàng, người gửi yêu cầu, số tiền, trạng thái thanh toán, quyết định phê duyệt và dấu thời gian.
+Workflows typically receive input data, produce intermediate data, and yield outputs. Data may include order details, requester, amount, payment status, approval decisions, and timestamps.
 
-DSL nên làm rõ:
+The DSL should clarify:
 
-- Dữ liệu nào được cung cấp khi workflow bắt đầu?
-- Bước nào đọc hoặc cập nhật dữ liệu?
-- Giá trị nào được truyền sang bước tiếp theo?
-- Dữ liệu nào là bắt buộc, tùy chọn hoặc chỉ có trong một nhánh?
-- Ai được phép đọc hoặc thay đổi dữ liệu?
+- What data is supplied when the workflow starts?
+- Which steps read or update data?
+- Which values are passed to subsequent steps?
+- Which data is required, optional, or present only in one branch?
+- Who is allowed to read or modify the data?
 
-Việc mô hình hóa dữ liệu rõ ràng giúp tránh tình trạng một bước sử dụng trường chưa được tạo hoặc dựa vào giá trị không hợp lệ.
+Explicit data modeling helps prevent a step from referencing a field not yet created or relying on an invalid value.
 
-## 4. Điều kiện, sự kiện và hành động
+## 4. Conditions, Events, and Actions
 
-### Condition – điều kiện
+### Condition
 
-**Condition** là biểu thức Boolean hoặc quy tắc xác định một đường đi có được chọn hay không.
+A **condition** is a Boolean expression or rule determining whether a path is chosen.
 
-Ví dụ:
+Example:
 
 ```text
 order.total >= 500000
 ```
 
-Nếu điều kiện đúng, workflow có thể yêu cầu quản lý phê duyệt. Nếu sai, đơn hàng có thể đi theo luồng thông thường.
+If the condition is true, the workflow may require manager approval. If false, the order may follow the standard flow.
 
-Một điều kiện cần có ngữ nghĩa rõ ràng về kiểu dữ liệu, giá trị rỗng, múi giờ, đơn vị đo và cách kết hợp nhiều biểu thức. Chẳng hạn, so sánh tiền cần thống nhất đơn vị tiền tệ; so sánh ngày giờ cần xác định múi giờ.
+A condition needs clear semantics regarding data types, null values, time zones, units of measurement, and how multiple expressions combine. For instance, comparing money requires consistent currency units; comparing datetimes requires specifying time zones.
 
-### Event – sự kiện
+### Event
 
-**Event** là thông tin cho biết một điều gì đó đã xảy ra tại một thời điểm, chẳng hạn PaymentConfirmed, OrderCancelled hoặc InventoryRestocked.
+An **event** is information indicating that something occurred at a point in time, such as `PaymentConfirmed`, `OrderCancelled`, or `InventoryRestocked`.
 
-Event thường kích hoạt bước tiếp theo hoặc làm thay đổi trạng thái. Khác với condition, vốn là biểu thức được đánh giá trên dữ liệu, event biểu thị một sự việc đã xảy ra. Một event có thể mang theo dữ liệu như mã đơn hàng, số tiền và thời điểm phát sinh.
+Events often trigger the next step or cause a state change. Unlike a condition, which is an expression evaluated over data, an event signifies a fact that has occurred. An event can carry payload data such as order ID, amount, and occurrence timestamp.
 
-### Action – hành động
+### Action
 
-**Action** là thao tác được thực hiện khi một bước chạy hoặc khi điều kiện được thỏa mãn. Ví dụ:
+An **action** is an operation executed when a step runs or when a condition is satisfied. Examples:
 
-- Gửi email xác nhận.
-- Giữ một lượng hàng trong kho.
-- Tạo hóa đơn.
-- Cập nhật trạng thái đơn hàng.
-- Gọi dịch vụ thanh toán.
+- Send a confirmation email.
+- Reserve an amount of stock in inventory.
+- Generate an invoice.
+- Update order status.
+- Call a payment service.
 
-Action có thể làm thay đổi hệ thống bên ngoài. Vì vậy, khi thiết kế DSL, cần quy định action có thể được gọi bao nhiêu lần, kết quả được ghi nhận ra sao và xử lý thế nào nếu lời gọi thất bại.
+Actions can mutate external systems. Therefore, when designing a DSL, specify how many times an action can be invoked, how results are recorded, and how failures are handled.
 
-### Guard – điều kiện bảo vệ chuyển tiếp
+### Guard
 
-**Guard** là điều kiện phải đúng để một transition được phép xảy ra. Guard thường được gắn trực tiếp với cạnh chuyển tiếp trong mô hình workflow.
+A **guard** is a condition that must hold true for a transition to be permitted. Guards are typically attached directly to transition edges in a workflow model.
 
-Ví dụ, transition từ AwaitingPayment sang Paid chỉ được phép khi sự kiện PaymentConfirmed hợp lệ và số tiền nhận được khớp với số tiền cần thanh toán.
+For example, the transition from `AwaitingPayment` to `Paid` is permitted only when a `PaymentConfirmed` event is valid and the received amount matches the required payment amount.
 
-Guard có vai trò kiểm soát tính hợp lệ của đường đi. Nó giúp ngăn workflow chuyển sang trạng thái không được phép.
+Guards control path validity. They help prevent workflows from transitioning into unauthorized states.
 
-## 5. Biểu diễn workflow bằng đồ thị
+## 5. Representing Workflows as Graphs
 
-Một workflow có thể được biểu diễn như một đồ thị có hướng:
+A workflow can be represented as a directed graph:
 
-- **Node – nút:** đại diện cho bước, trạng thái, sự kiện hoặc điểm quyết định.
-- **Edge – cạnh:** đại diện cho quan hệ chuyển tiếp hoặc phụ thuộc giữa các nút.
-- **Start node:** điểm bắt đầu.
-- **End node:** điểm kết thúc.
-- **Decision node:** điểm lựa chọn nhánh.
-- **Join node:** điểm đồng bộ các nhánh song song.
+- **Node:** represents a step, state, event, or decision point.
+- **Edge:** represents a transition or dependency relationship between nodes.
+- **Start node:** entry point.
+- **End node:** termination point.
+- **Decision node:** branch selection point.
+- **Join node:** synchronization point for parallel branches.
 
-Đồ thị giúp nhìn thấy đường đi, nhánh rẽ, vòng lặp và quan hệ phụ thuộc. Một workflow tuyến tính đơn giản có thể là một chuỗi node; workflow phức tạp có thể có nhiều nhánh và nhiều điểm đồng bộ.
+Graphs make paths, branches, loops, and dependencies visible. A simple linear workflow can be a chain of nodes; a complex workflow may have many branches and multiple synchronization points.
 
-Ví dụ quy trình xử lý đơn hàng:
+Example order processing workflow:
 
 ```mermaid
 flowchart TD
-    A["Nhận đơn hàng"] --> B["Kiểm tra dữ liệu"]
-    B --> C{"Đơn hợp lệ?"}
-    C -- "Không" --> D["Từ chối đơn"]
-    C -- "Có" --> E["Kiểm tra tồn kho"]
-    E --> F{"Đủ hàng?"}
-    F -- "Không" --> G["Thông báo hết hàng"]
-    F -- "Có" --> H["Yêu cầu thanh toán"]
-    H --> I{"Thanh toán thành công?"}
-    I -- "Không" --> J["Chờ thanh toán hoặc hủy"]
-    I -- "Có" --> K["Chuẩn bị giao hàng"]
-    K --> L["Bàn giao đơn vị vận chuyển"]
-    D --> M["Kết thúc"]
+    A["Receive order"] --> B["Validate data"]
+    B --> C{"Order valid?"}
+    C -- "No" --> D["Reject order"]
+    C -- "Yes" --> E["Check inventory"]
+    E --> F{"Enough stock?"}
+    F -- "No" --> G["Notify out of stock"]
+    F -- "Yes" --> H["Request payment"]
+    H --> I{"Payment successful?"}
+    I -- "No" --> J["Await payment or cancel"]
+    I -- "Yes" --> K["Prepare delivery"]
+    K --> L["Hand off to carrier"]
+    D --> M["End"]
     G --> M
     J --> M
     L --> M
 ```
 
-Sơ đồ chỉ là ví dụ khái niệm. Trong hệ thống thật, nhánh “chờ thanh toán” có thể tạm dừng để chờ event, có thời hạn và có thể được tiếp tục sau đó.
+This diagram is only a conceptual example. In a real system, the "await payment" branch can pause to wait for an event, have a timeout, and resume later.
 
-## 6. Các kiểu luồng điều khiển
+## 6. Control-Flow Patterns
 
-### 6.1. Tuần tự (Sequence)
+### 6.1. Sequence
 
-Các bước được thực hiện theo thứ tự. Bước tiếp theo chỉ bắt đầu sau khi bước trước hoàn thành.
+Steps are executed in order. The next step starts only after the previous step completes.
 
 ```text
 ReceiveOrder -> ValidateOrder -> ReserveStock -> ConfirmOrder
 ```
 
-Sequence phù hợp khi các bước phụ thuộc kết quả của bước trước. Nếu không có phụ thuộc, việc buộc tất cả bước chạy tuần tự có thể làm tăng thời gian xử lý.
+Sequence fits when steps depend on outputs of prior steps. Without dependencies, forcing all steps to run sequentially can increase processing time.
 
-### 6.2. Rẽ nhánh (Branching)
+### 6.2. Branching
 
-Workflow chọn một trong nhiều đường đi dựa trên điều kiện hoặc kết quả.
+The workflow chooses one of several paths based on a condition or outcome.
 
 ```text
 if payment.status == "SUCCESS":
@@ -234,161 +234,161 @@ else:
     wait_for_payment_or_cancel
 ```
 
-DSL cần quy định thứ tự đánh giá các nhánh, hành vi khi không nhánh nào khớp và cách xử lý khi nhiều điều kiện cùng đúng. Có thể có nhánh mặc định (*default branch*) để đảm bảo mọi trường hợp đều có đường đi.
+The DSL must specify branch evaluation order, behavior when no branch matches, and handling when multiple conditions hold simultaneously. A default branch can ensure every case has a path.
 
-### 6.3. Song song (Parallel execution)
+### 6.3. Parallel Execution
 
-Nhiều nhánh độc lập có thể chạy đồng thời. Ví dụ, sau khi đơn hàng được xác nhận, hệ thống có thể đồng thời gửi email cho khách hàng và ghi nhận dữ liệu phân tích.
+Multiple independent branches can run concurrently. For example, after an order is confirmed, the system can simultaneously send a customer email and record analytics data.
 
-Điểm cần chú ý là các nhánh có thể hoàn thành ở thời điểm khác nhau. Nếu một bước sau cần kết quả của tất cả nhánh, workflow cần một điểm đồng bộ (*join*).
+Note that branches may finish at different times. If a subsequent step needs results from all branches, the workflow needs a synchronization point (**join**).
 
-### 6.4. Đồng bộ (Join)
+### 6.4. Join
 
-**Join** là điểm hợp nhất hoặc đồng bộ các nhánh. Quy tắc join có thể yêu cầu:
+A **join** is a point that merges or synchronizes branches. Join rules may require:
 
-- Chờ tất cả nhánh hoàn thành.
-- Chỉ cần một nhánh hoàn thành.
-- Chờ một số lượng hoặc tỷ lệ nhánh nhất định.
-- Tiếp tục khi có kết quả thỏa điều kiện.
+- Waiting for all branches to finish.
+- Requiring only one branch to finish.
+- Waiting for a specific count or percentage of branches.
+- Proceeding once a result meets a condition.
 
-Quy tắc join ảnh hưởng trực tiếp đến tính đúng đắn. Nếu workflow chờ tất cả nhánh nhưng một nhánh không thể hoàn thành, quy trình có thể bị treo nếu không có timeout hoặc xử lý lỗi.
+Join rules directly affect correctness. If a workflow waits for all branches but one branch cannot finish, the process can hang without timeouts or error handling.
 
-### 6.5. Lặp (Loop)
+### 6.5. Loop
 
-Workflow có thể lặp một bước hoặc nhóm bước. Ví dụ, hệ thống gửi nhắc thanh toán tối đa ba lần, hoặc yêu cầu người dùng sửa hồ sơ cho đến khi hợp lệ.
+A workflow can repeat a step or group of steps. For example, the system sends payment reminders up to three times, or asks the user to revise a record until valid.
 
-Cần xác định điều kiện tiếp tục, điều kiện dừng và giới hạn số lần lặp. Một vòng lặp không có điều kiện kết thúc có thể khiến workflow chạy vô hạn.
+Continuation conditions, stopping conditions, and iteration limits must be defined. A loop without a termination condition can cause the workflow to run indefinitely.
 
-### 6.6. Chờ (Wait)
+### 6.6. Wait
 
-Một bước chờ workflow tạm dừng cho đến khi một event, thời điểm hoặc điều kiện xuất hiện.
+A wait step pauses the workflow until an event, timestamp, or condition appears.
 
-Ví dụ, sau khi gửi yêu cầu thanh toán, hệ thống chờ event PaymentConfirmed. Workflow có thể được lưu trạng thái và khôi phục khi event đến, thay vì giữ một luồng xử lý hoạt động liên tục.
+For example, after sending a payment request, the system waits for the `PaymentConfirmed` event. The workflow can persist its state and resume when the event arrives, rather than holding an active execution thread continuously.
 
-## 7. Mô hình trạng thái và vòng đời workflow
+## 7. State Models and Workflow Lifecycle
 
-Một workflow thường có vòng đời riêng, chẳng hạn:
+A workflow typically has its own lifecycle, such as:
 
-- **Created:** instance đã được tạo.
-- **Running:** đang thực thi.
-- **Waiting:** tạm dừng để chờ event, thời gian hoặc người xử lý.
-- **Completed:** hoàn thành thành công.
-- **Failed:** kết thúc do lỗi không thể tiếp tục.
-- **Cancelled:** bị hủy theo yêu cầu hoặc quy tắc.
-- **TimedOut:** vượt quá thời hạn cho phép.
+- **Created:** instance has been created.
+- **Running:** currently executing.
+- **Waiting:** paused waiting for an event, time, or human handler.
+- **Completed:** finished successfully.
+- **Failed:** terminated due to an unrecoverable error.
+- **Cancelled:** cancelled per request or rule.
+- **TimedOut:** exceeded allowed duration.
 
-Cần phân biệt trạng thái của workflow instance với trạng thái nghiệp vụ của đối tượng. Ví dụ, workflow xử lý đơn hàng có thể đã Completed trong khi đơn hàng có state Delivered. Một workflow bị Failed không có nghĩa đối tượng nghiệp vụ nhất thiết mang trạng thái Failed; hệ thống có thể giữ đơn ở trạng thái Processing để nhân viên xử lý tiếp.
+Distinguish the state of the workflow instance from the business state of the domain object. For instance, an order processing workflow may be `Completed` while the order has state `Delivered`. A workflow being `Failed` does not necessarily mean the business object must have state `Failed`; the system might keep the order in `Processing` for staff to handle further.
 
-Một mô hình trạng thái tốt quy định:
+A good state model specifies:
 
-1. Các trạng thái được phép.
-2. Trạng thái bắt đầu và trạng thái kết thúc.
-3. Các transition hợp lệ.
-4. Guard hoặc event cần thiết cho mỗi transition.
-5. Hành động đi kèm khi vào hoặc rời trạng thái.
-6. Cách xử lý trạng thái không mong đợi.
+1. Allowed states.
+2. Start state and end states.
+3. Valid transitions.
+4. Guards or events required for each transition.
+5. Actions associated with entering or leaving a state.
+6. How unexpected states are handled.
 
-## 8. Orchestration và choreography
+## 8. Orchestration and Choreography
 
-Đây là hai cách tổ chức sự phối hợp giữa nhiều thành phần trong một quy trình.
+These are two ways to organize coordination across multiple components in a process.
 
-### Orchestration – điều phối tập trung
+### Orchestration
 
-Một bộ điều phối (*orchestrator*) quyết định bước tiếp theo, gọi các dịch vụ hoặc actor, theo dõi kết quả và điều khiển luồng tổng thể.
+A central **orchestrator** decides the next step, invokes services or actors, tracks results, and controls the overall flow.
 
-Ví dụ, OrderWorkflow gọi InventoryService để giữ hàng, sau đó gọi PaymentService để thu tiền và cuối cùng gọi DeliveryService để tạo vận đơn.
+For example, `OrderWorkflow` calls `InventoryService` to reserve stock, then calls `PaymentService` to collect payment, and finally calls `DeliveryService` to create a shipment.
 
-Ưu điểm của orchestration là luồng xử lý tập trung, dễ quan sát thứ tự và trạng thái tổng thể. Đổi lại, bộ điều phối trở thành thành phần quan trọng cần được thiết kế để có khả năng chịu lỗi và mở rộng.
+The advantage of orchestration is centralized control flow, making ordering and overall status easy to observe. In return, the orchestrator becomes a critical component that must be designed for fault tolerance and scalability.
 
-### Choreography – phối hợp qua sự kiện
+### Choreography
 
-Các thành phần phối hợp bằng cách phát và nhận event. Mỗi thành phần phản ứng với sự kiện phù hợp và tự thực hiện phần việc của mình.
+Components coordinate by publishing and receiving events. Each component reacts to relevant events and performs its own part of the work.
 
-Ví dụ:
+For example:
 
-1. OrderService phát OrderCreated.
-2. InventoryService nhận sự kiện và giữ hàng.
-3. Khi giữ hàng thành công, InventoryService phát InventoryReserved.
-4. PaymentService nhận sự kiện và xử lý thanh toán.
-5. Khi thanh toán thành công, PaymentService phát PaymentConfirmed.
+1. `OrderService` emits `OrderCreated`.
+2. `InventoryService` receives the event and reserves stock.
+3. When reservation succeeds, `InventoryService` emits `InventoryReserved`.
+4. `PaymentService` receives the event and processes payment.
+5. When payment succeeds, `PaymentService` emits `PaymentConfirmed`.
 
-Choreography giảm sự phụ thuộc vào một bộ điều phối trung tâm, nhưng luồng tổng thể có thể khó nhìn thấy hơn vì logic được phân tán ở nhiều thành phần. Hệ thống cần có khả năng theo dõi tương quan event, xử lý sự kiện trùng và phát hiện quy trình bị mắc kẹt.
+Choreography reduces dependence on a central coordinator, but the overall flow can be harder to see because logic is distributed across many components. The system needs event correlation tracking, duplicate-event handling, and detection of stalled processes.
 
-| Tiêu chí | Orchestration | Choreography |
+| Criterion | Orchestration | Choreography |
 |---|---|---|
-| Điều khiển | Bộ điều phối trung tâm | Các thành phần phản ứng với event |
-| Quan sát luồng | Thường tập trung hơn | Cần ghép thông tin từ nhiều thành phần |
-| Phụ thuộc | Các thành phần phụ thuộc vào điều phối | Các thành phần phụ thuộc vào hợp đồng event |
-| Phù hợp | Quy trình cần kiểm soát thứ tự và trạng thái tổng thể | Hệ thống sự kiện, các dịch vụ cần phối hợp lỏng |
-| Thách thức | Độ tin cậy và khả năng mở rộng của orchestrator | Theo dõi, tương quan và xử lý event phân tán |
+| Control | Central orchestrator | Components reacting to events |
+| Flow observability | Usually more centralized | Requires stitching info across components |
+| Coupling | Components depend on orchestrator | Components depend on event contracts |
+| Best suited for | Processes needing strict order and global state control | Event-driven systems, loosely coupled services |
+| Challenges | Orchestrator reliability and scalability | Distributed event tracing, correlation, and handling |
 
-Hai cách tiếp cận có thể được kết hợp trong cùng một hệ thống.
+Both approaches can be combined within the same system.
 
-## 9. Xử lý lỗi, thử lại và bù trừ
+## 9. Error Handling, Retries, and Compensation
 
-Workflow thực tế phải tính đến lỗi từ mạng, dịch vụ bên ngoài, dữ liệu không hợp lệ, người dùng không phản hồi hoặc tài nguyên không còn sẵn có.
+Real-world workflows must account for network failures, external service errors, invalid data, unresponsive users, or unavailable resources.
 
-### Error handling – xử lý lỗi
+### Error Handling
 
-DSL cần phân biệt lỗi có thể phục hồi và lỗi không thể phục hồi. Ví dụ, lỗi kết nối tạm thời có thể thử lại; dữ liệu đơn hàng sai định dạng có thể yêu cầu sửa; thanh toán bị từ chối có thể dẫn đến nhánh xử lý khác.
+The DSL should distinguish recoverable errors from non-recoverable errors. For example, temporary connection errors can be retried; malformed order data may require correction; a declined payment may lead to an alternative branch.
 
-Một bước có thể khai báo:
+A step can declare:
 
-- Loại lỗi có thể xảy ra.
-- Nhánh xử lý khi lỗi xuất hiện.
-- Có thử lại hay không.
-- Thông tin cần ghi log.
-- Điều kiện kết thúc hoặc chuyển cho người xử lý.
+- Types of errors that may occur.
+- Handling branch when an error arises.
+- Whether to retry.
+- Information to log.
+- Termination conditions or escalation to a human handler.
 
-### Retry – thử lại
+### Retry
 
-**Retry** là thực hiện lại một bước sau khi thất bại. Cần giới hạn số lần thử và quy định khoảng chờ.
+**Retry** means re-executing a step after failure. Attempt counts and wait intervals must be bounded.
 
-Một số chiến lược phổ biến:
+Common strategies include:
 
-- **Fixed delay:** chờ một khoảng cố định giữa các lần thử.
-- **Exponential backoff:** tăng dần thời gian chờ sau mỗi lần thất bại.
-- **Retry with jitter:** thêm độ ngẫu nhiên vào thời gian chờ để tránh nhiều client thử lại cùng lúc.
+- **Fixed delay:** wait a constant interval between attempts.
+- **Exponential backoff:** progressively increase wait time after each failure.
+- **Retry with jitter:** add randomness to wait times to avoid many clients retrying simultaneously.
 
-Không phải lỗi nào cũng nên thử lại. Thử lại một thao tác không an toàn có thể tạo giao dịch hoặc gửi thông báo trùng lặp.
+Not every error should be retried. Retrying an unsafe operation can create duplicate transactions or send duplicate notifications.
 
-### Idempotency – tính lặp an toàn
+### Idempotency
 
-Một thao tác có tính **idempotent** khi thực hiện nhiều lần với cùng yêu cầu vẫn tạo ra cùng hiệu quả nghiệp vụ như thực hiện một lần.
+An operation is **idempotent** when executing it multiple times with the same request produces the same business effect as executing it once.
 
-Ví dụ, đặt trạng thái đơn hàng thành Delivered có thể được thiết kế idempotent. Ngược lại, thao tác cộng thêm 100.000 đồng vào tài khoản thường không idempotent nếu không có cơ chế chống ghi nhận lặp.
+For example, setting an order status to `Delivered` can be designed to be idempotent. By contrast, adding 100,000 VND to an account balance is typically not idempotent without duplicate-prevention mechanisms.
 
-Với các bước có thể được gửi lại do timeout hoặc event trùng, DSL hoặc runtime cần hỗ trợ khóa idempotency, mã yêu cầu duy nhất hay cơ chế kiểm tra trạng thái trước khi thực hiện.
+For steps that may be resent due to timeouts or duplicate events, the DSL or runtime should support idempotency keys, unique request IDs, or pre-execution state checks.
 
-### Timeout – hết thời gian chờ
+### Timeout
 
-**Timeout** xác định khoảng thời gian tối đa mà một bước hoặc toàn workflow được phép chờ. Khi vượt ngưỡng, runtime kích hoạt nhánh timeout, thử lại hoặc hủy theo chính sách.
+A **timeout** defines the maximum duration a step or entire workflow is allowed to wait. When exceeded, the runtime triggers a timeout branch, retries, or cancels per policy.
 
-Ví dụ, nếu khách hàng không hoàn tất thanh toán trong 30 phút, workflow có thể chuyển đơn sang trạng thái PaymentExpired.
+For example, if a customer does not complete payment within 30 minutes, the workflow can move the order to `PaymentExpired`.
 
-### Compensation – hành động bù trừ
+### Compensation
 
-Trong workflow nhiều bước, một số hành động đã hoàn thành có thể cần được bù trừ nếu bước sau thất bại. Compensation là thao tác nghiệp vụ nhằm đưa hệ thống về trạng thái nhất quán theo chính sách.
+In a multi-step workflow, previously completed actions may need to be compensated if a subsequent step fails. **Compensation** is a business operation intended to bring the system back to a consistent state per policy.
 
-Ví dụ, quy trình đặt hàng đã giữ hàng nhưng thanh toán không thể hoàn tất. Hệ thống có thể gọi ReleaseInventory để giải phóng hàng đã giữ.
+For example, an ordering process reserved inventory, but payment cannot be completed. The system can invoke `ReleaseInventory` to free the held stock.
 
-Bù trừ không nhất thiết khôi phục chính xác trạng thái vật lý trước đó. Ví dụ, không thể thu hồi email đã gửi; hệ thống chỉ có thể gửi thông báo đính chính hoặc ghi nhận sự kiện hủy.
+Compensation does not necessarily restore the exact previous physical state. For instance, a sent email cannot be unsent; the system can only send a correction notice or record a cancellation event.
 
-## 10. Workflow DSL: mô tả quy trình bằng ngôn ngữ miền
+## 10. Workflow DSL: Describing Processes in Domain Language
 
-**Workflow DSL** là DSL có cấu trúc và từ vựng dành cho việc mô tả luồng công việc. Tùy mục đích, ngôn ngữ có thể khai báo:
+A **Workflow DSL** is a DSL with constructs and vocabulary tailored to describing workflows. Depending on its purpose, the language may declare:
 
-- Tên workflow và sự kiện bắt đầu.
-- Dữ liệu đầu vào và đầu ra.
-- Các step cùng actor thực hiện.
-- Điều kiện và transition.
-- Nhánh song song, join, loop và wait.
-- Chính sách retry, timeout và xử lý lỗi.
-- Trạng thái, log và thông tin theo dõi.
+- Workflow name and start event.
+- Input and output data.
+- Steps and executing actors.
+- Conditions and transitions.
+- Parallel branches, joins, loops, and waits.
+- Retry, timeout, and error-handling policies.
+- States, logs, and tracking metadata.
 
-Một workflow DSL có thể là external DSL với cú pháp riêng, hoặc embedded DSL dựa trên ngôn ngữ chủ như Kotlin, Java hay Python. Điểm quan trọng là các cấu trúc được tổ chức quanh khái niệm workflow của miền.
+A workflow DSL can be an external DSL with its own syntax, or an embedded DSL built on a host language like Kotlin, Java, or Python. What matters is that constructs are organized around the domain's workflow concepts.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 workflow OrderFulfillment {
@@ -426,93 +426,93 @@ workflow OrderFulfillment {
 }
 ```
 
-Đây là cú pháp minh họa để giải thích ý tưởng, không phải cú pháp của một sản phẩm hoặc framework cụ thể. Một DSL thực tế cần có grammar và semantics xác định rõ ý nghĩa của từng cấu trúc.
+This is illustrative syntax to explain the idea, not the syntax of a specific product or framework. A real DSL needs grammar and semantics clearly defining the meaning of every construct.
 
-Trong ví dụ:
+In the example:
 
-- workflow khai báo một quy trình.
-- input xác định dữ liệu đầu vào.
-- start when chỉ ra trigger.
-- step khai báo một bước.
-- action chỉ định thao tác.
-- on success và on failure mô tả đường chuyển tiếp.
-- retry mô tả chính sách thử lại.
-- end khai báo các kết quả kết thúc.
+- `workflow` declares a process.
+- `input` specifies input data.
+- `start when` indicates the trigger.
+- `step` declares a step.
+- `action` specifies the operation.
+- `on success` and `on failure` describe transition paths.
+- `retry` describes the retry policy.
+- `end` declares terminal outcomes.
 
-## 11. Từ workflow DSL đến thực thi
+## 11. From Workflow DSL to Execution
 
-Một hệ thống hỗ trợ workflow DSL thường có các thành phần xử lý như sau:
+A system supporting a workflow DSL typically includes the following processing components:
 
-1. **Source definition:** văn bản hoặc cấu hình workflow do người dùng viết.
-2. **Lexical analysis và parsing:** nhận diện token, kiểm tra grammar và tạo AST hoặc mô hình workflow.
-3. **Semantic validation:** kiểm tra tên step, trigger, actor, dữ liệu, kiểu, transition và trạng thái kết thúc.
-4. **Workflow planning:** xây dựng đồ thị phụ thuộc hoặc kế hoạch thực thi.
-5. **Runtime engine:** tạo instance, theo dõi state, kích hoạt step và xử lý event.
-6. **Integration layer:** kết nối dịch vụ, cơ sở dữ liệu, hàng đợi hoặc giao diện người dùng.
-7. **Observability:** lưu lịch sử, log, metric và dấu vết để người vận hành hiểu quy trình đã đi qua đâu.
+1. **Source definition:** workflow text or configuration written by users.
+2. **Lexical analysis and parsing:** recognize tokens, check grammar, and build an AST or workflow model.
+3. **Semantic validation:** check step names, triggers, actors, data, types, transitions, and terminal states.
+4. **Workflow planning:** construct a dependency graph or execution plan.
+5. **Runtime engine:** create instances, track states, trigger steps, and handle events.
+6. **Integration layer:** connect to services, databases, queues, or user interfaces.
+7. **Observability:** store histories, logs, metrics, and traces so operators understand where a process went.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 flowchart TD
     A["Workflow DSL source"] --> B["Lexer / Parser"]
-    B --> C["AST hoặc Workflow Model"]
+    B --> C["AST or Workflow Model"]
     C --> D["Semantic Validation"]
-    D --> E{"Định nghĩa hợp lệ?"}
-    E -- "Không" --> F["Báo lỗi thiết kế"]
-    E -- "Có" --> G["Workflow Runtime"]
-    G --> H["Tạo Workflow Instance"]
-    H --> I["Kích hoạt Step / Chờ Event"]
-    I --> J["Gọi Actor hoặc Service"]
-    J --> K["Cập nhật State và History"]
-    K --> L{"Đã kết thúc?"}
-    L -- "Chưa" --> I
-    L -- "Rồi" --> M["Kết quả và báo cáo"]
+    D --> E{"Definition valid?"}
+    E -- "No" --> F["Report design errors"]
+    E -- "Yes" --> G["Workflow Runtime"]
+    G --> H["Create Workflow Instance"]
+    H --> I["Trigger Step / Wait for Event"]
+    I --> J["Invoke Actor or Service"]
+    J --> K["Update State and History"]
+    K --> L{"Finished?"}
+    L -- "No" --> I
+    L -- "Yes" --> M["Result and reports"]
 ```
 
-Định nghĩa workflow và workflow instance là hai thứ khác nhau. Định nghĩa mô tả quy trình có thể được tái sử dụng; instance lưu tiến trình của một lần chạy cụ thể, bao gồm dữ liệu, trạng thái, lịch sử và kết quả.
+A workflow definition and a workflow instance are two different things. The definition describes a reusable process; the instance stores the progress of a single run, including data, state, history, and outcome.
 
-## 12. Ví dụ phân tích: quy trình duyệt yêu cầu nghỉ phép
+## 12. Analysis Example: Leave Request Approval Workflow
 
-Giả sử một tổ chức muốn mô tả quy trình xin nghỉ phép bằng DSL. Người dùng gửi số ngày nghỉ và khoảng thời gian. Hệ thống kiểm tra số dư phép, sau đó chuyển yêu cầu đến quản lý nếu hợp lệ.
+Suppose an organization wants to describe its leave request process in a DSL. A user submits the number of leave days and date range. The system checks leave balance, then routes the request to a manager if valid.
 
-### Xác định miền và vai trò
+### Identifying Domain and Roles
 
-- **Domain:** quản lý yêu cầu nghỉ phép.
-- **Đối tượng chính:** LeaveRequest, Employee, Manager, LeaveBalance.
-- **Actor:** Employee, LeaveService, Manager.
-- **Dữ liệu:** ngày bắt đầu, ngày kết thúc, số ngày xin nghỉ, số dư phép, lý do.
-- **Trigger:** LeaveRequestSubmitted.
+- **Domain:** leave request management.
+- **Main objects:** `LeaveRequest`, `Employee`, `Manager`, `LeaveBalance`.
+- **Actors:** `Employee`, `LeaveService`, `Manager`.
+- **Data:** start date, end date, requested days, leave balance, reason.
+- **Trigger:** `LeaveRequestSubmitted`.
 
-### Xác định các bước và trạng thái
+### Identifying Steps and States
 
-Các bước:
+Steps:
 
-1. ReceiveRequest: nhận yêu cầu.
-2. ValidateDates: kiểm tra khoảng ngày.
-3. CheckBalance: kiểm tra số dư phép.
-4. ManagerApproval: chờ quản lý quyết định.
-5. RecordLeave: ghi nhận ngày nghỉ.
-6. NotifyEmployee: thông báo kết quả.
+1. `ReceiveRequest`: receive the request.
+2. `ValidateDates`: check the date range.
+3. `CheckBalance`: check leave balance.
+4. `ManagerApproval`: wait for manager decision.
+5. `RecordLeave`: record leave days.
+6. `NotifyEmployee`: notify outcome.
 
-Các trạng thái yêu cầu:
+Request states:
 
-- Submitted.
-- Invalid.
-- AwaitingApproval.
-- Approved.
-- Rejected.
-- Recorded.
+- `Submitted`.
+- `Invalid`.
+- `AwaitingApproval`.
+- `Approved`.
+- `Rejected`.
+- `Recorded`.
 
-### Xác định transition
+### Identifying Transitions
 
-- Submitted → Invalid nếu ngày nghỉ không hợp lệ.
-- Submitted → AwaitingApproval nếu dữ liệu và số dư hợp lệ.
-- AwaitingApproval → Approved nếu quản lý duyệt.
-- AwaitingApproval → Rejected nếu quản lý từ chối.
-- Approved → Recorded sau khi hệ thống ghi nhận lịch nghỉ.
+- `Submitted` → `Invalid` if leave dates are invalid.
+- `Submitted` → `AwaitingApproval` if data and balance are valid.
+- `AwaitingApproval` → `Approved` if manager approves.
+- `AwaitingApproval` → `Rejected` if manager rejects.
+- `Approved` → `Recorded` after the system records the leave schedule.
 
-### Mô tả DSL giả định
+### Hypothetical DSL Description
 
 ```text
 workflow LeaveApproval {
@@ -546,129 +546,129 @@ workflow LeaveApproval {
 }
 ```
 
-Mô tả trên làm rõ điều kiện và trách nhiệm ở từng bước. Nó cũng cho thấy workflow có thể chờ người dùng phản hồi và có timeout để tránh yêu cầu bị treo vô thời hạn. Trong triển khai thực tế, cần định nghĩa thêm cách escalation, quyền phê duyệt, lịch làm việc, ngày nghỉ lễ và cách xử lý khi số dư phép thay đổi trong lúc chờ.
+The description above clarifies conditions and responsibilities at each step. It also shows how a workflow can wait for user response and include a timeout to avoid requests hanging indefinitely. In real implementation, escalation rules, approval authority, work calendars, public holidays, and handling leave balance changes while waiting would also need to be defined.
 
-## 13. Kiểm tra tính đúng đắn của workflow
+## 13. Checking Workflow Correctness
 
-Trước khi đưa workflow vào vận hành, cần kiểm tra cả cấu trúc lẫn quy tắc nghiệp vụ. Đây là hoạt động xác thực thiết kế và kiểm thử, không chỉ là kiểm tra cú pháp.
+Before putting a workflow into production, check both structure and business rules. This is design verification and testing, not merely syntax checking.
 
-### Kiểm tra cấu trúc
+### Structural Checks
 
-- Có điểm bắt đầu hợp lệ không?
-- Các step và transition được tham chiếu có tồn tại không?
-- Có đường đi đến trạng thái kết thúc không?
-- Có bước nào không thể được kích hoạt hoặc không thể hoàn thành không?
-- Có vòng lặp không có điều kiện thoát không?
-- Các nhánh song song có điểm đồng bộ hợp lý không?
+- Is there a valid start point?
+- Do referenced steps and transitions exist?
+- Is there a path to a terminal state?
+- Are any steps unreachable or unable to complete?
+- Are there loops without exit conditions?
+- Do parallel branches have valid synchronization points?
 
-### Kiểm tra ngữ nghĩa
+### Semantic Checks
 
-- Actor có quyền thực hiện step không?
-- Dữ liệu đầu vào có đầy đủ và đúng kiểu không?
-- Guard có thể được đánh giá trong mọi trường hợp không?
-- Các transition có vi phạm quy tắc trạng thái nghiệp vụ không?
-- Action có an toàn khi được thực hiện lại không?
-- Có chính sách cho timeout, lỗi và event trùng không?
+- Does the actor have permission to execute the step?
+- Is input data complete and well-typed?
+- Can guards be evaluated in all cases?
+- Do transitions violate business state rules?
+- Are actions safe when re-executed?
+- Are there policies for timeouts, errors, and duplicate events?
 
-### Kiểm thử theo tình huống
+### Scenario-Based Testing
 
-Nên thử các đường đi quan trọng:
+Important paths should be tested:
 
-- Đường đi thành công bình thường.
-- Dữ liệu đầu vào không hợp lệ.
-- Một điều kiện chọn nhánh khác.
-- Dịch vụ bên ngoài thất bại.
-- Event đến trễ hoặc đến nhiều lần.
-- Người xử lý không phản hồi trước timeout.
-- Workflow bị hủy giữa chừng.
-- Một bước đã hoàn thành nhưng bước tiếp theo thất bại.
+- Normal happy path.
+- Invalid input data.
+- A condition selecting a different branch.
+- External service failure.
+- Late or duplicate events.
+- Handler unresponsive before timeout.
+- Workflow cancelled mid-way.
+- One step completed while the next step fails.
 
-Một workflow có thể đúng cú pháp nhưng vẫn sai logic nghiệp vụ. Ví dụ, quy trình cho phép giao hàng trước khi thanh toán được xác nhận có thể không phù hợp với chính sách của hệ thống. Vì vậy, người hiểu miền cần xác nhận cả các đường đi và kết quả.
+A workflow can be syntactically valid yet wrong in business logic. For instance, a process allowing delivery before payment is confirmed might violate system policy. Therefore, domain experts must confirm both paths and outcomes.
 
-## 14. Theo dõi và vận hành workflow
+## 14. Monitoring and Operating Workflows
 
-Khi workflow chạy trong môi trường thật, người vận hành cần biết instance đang ở đâu, bước nào chậm, lỗi nào xuất hiện và ai chịu trách nhiệm xử lý.
+When workflows run in a real environment, operators need to know where an instance is, which steps are slow, what errors occur, and who is responsible for handling them.
 
-Một số khái niệm quan trọng:
+Important concepts:
 
-- **Workflow history:** lịch sử các sự kiện và bước đã xảy ra.
-- **Execution log:** bản ghi kỹ thuật về hoạt động của runtime và các dịch vụ.
-- **Correlation ID:** mã dùng để liên kết log, event và yêu cầu thuộc cùng một workflow instance.
-- **Trace:** dấu vết cho thấy một yêu cầu đi qua các dịch vụ và bước xử lý nào.
-- **Metric:** số liệu tổng hợp như thời gian hoàn thành, số instance đang chờ và tỷ lệ thất bại.
-- **Audit trail:** lịch sử có thể kiểm tra về hành động, người thực hiện và thay đổi quan trọng.
+- **Workflow history:** history of events and steps that occurred.
+- **Execution log:** technical log of runtime and service operations.
+- **Correlation ID:** identifier used to link logs, events, and requests belonging to the same workflow instance.
+- **Trace:** trace showing which services and processing steps a request traversed.
+- **Metric:** aggregated figures such as completion time, waiting instance count, and failure rate.
+- **Audit trail:** auditable history of actions, performers, and significant changes.
 
-Các thông tin này hỗ trợ tìm nguyên nhân khi workflow bị treo hoặc đi sai nhánh. Với workflow liên quan đến quyết định nghiệp vụ, audit trail còn giúp giải thích vì sao một yêu cầu được duyệt, từ chối hoặc chuyển cấp.
+This information supports root-cause analysis when a workflow hangs or takes the wrong branch. For workflows involving business decisions, an audit trail also helps explain why a request was approved, rejected, or escalated.
 
-## 15. Nguyên tắc thiết kế workflow DSL
+## 15. Design Principles for Workflow DSLs
 
-Một workflow DSL hữu ích cần cân bằng giữa khả năng biểu đạt và mức độ dễ hiểu.
+A useful workflow DSL balances expressiveness and comprehensibility.
 
-**Dùng từ vựng của miền.** Tên step, state và event nên phản ánh cách người trong lĩnh vực gọi công việc. Ví dụ, ApproveLeaveRequest rõ nghĩa hơn ExecuteStep4.
+**Use domain vocabulary.** Step, state, and event names should reflect how people in the domain refer to the work. For example, `ApproveLeaveRequest` is clearer than `ExecuteStep4`.
 
-**Tách định nghĩa khỏi dữ liệu thực thi.** Workflow definition mô tả quy trình; instance chứa dữ liệu và tiến trình của một lần chạy. Sự phân biệt này giúp một định nghĩa phục vụ nhiều trường hợp.
+**Separate definition from execution data.** A workflow definition describes the process; an instance holds data and progress for one run. This distinction lets one definition serve many cases.
 
-**Khai báo rõ transition.** Mỗi đường đi cần có điều kiện, event hoặc kết quả xác định. Tránh transition ngầm khiến người đọc khó dự đoán bước tiếp theo.
+**Declare transitions explicitly.** Every path should have a defined condition, event, or outcome. Avoid implicit transitions that make it hard for readers to predict the next step.
 
-**Làm rõ trạng thái kết thúc.** Một workflow nên xác định các kết quả cuối như completed, rejected, cancelled hoặc failed. Các trạng thái này có ý nghĩa nghiệp vụ và vận hành khác nhau.
+**Clarify terminal states.** A workflow should define terminal outcomes such as `completed`, `rejected`, `cancelled`, or `failed`. These states carry distinct business and operational meanings.
 
-**Thiết kế lỗi ngay từ đầu.** Mỗi bước có thể thất bại cần chính sách phù hợp: retry, timeout, compensation, chuyển cho người xử lý hoặc kết thúc có kiểm soát.
+**Design for errors upfront.** Every step that can fail needs an appropriate policy: retry, timeout, compensation, escalation to human handling, or controlled termination.
 
-**Giữ action có thể quan sát.** Tên hành động, đầu vào, đầu ra và lỗi nên được ghi nhận để người vận hành hiểu được những gì đã xảy ra.
+**Keep actions observable.** Action names, inputs, outputs, and errors should be recorded so operators understand what occurred.
 
-**Quy định ngữ nghĩa song song và lặp.** DSL phải nêu rõ điều kiện join, giới hạn vòng lặp và cách xử lý khi một nhánh lỗi.
+**Specify parallelism and loop semantics.** The DSL must clearly define join conditions, loop limits, and how failures in one branch are handled.
 
-**Bảo đảm quyền hạn.** Các bước phê duyệt, thay đổi dữ liệu nhạy cảm hoặc thực hiện giao dịch cần xác định actor và quyền được phép.
+**Enforce permissions.** Approval steps, sensitive data changes, or transaction execution must specify actors and permitted authority.
 
-**Quản lý phiên bản.** Khi workflow definition thay đổi, các instance đang chạy cần có chính sách tương thích, tiếp tục theo phiên bản cũ, chuyển đổi hoặc dừng có kiểm soát.
+**Manage versions.** When a workflow definition changes, running instances need a compatibility policy—continuing on the old version, migrating, or stopping cleanly.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-**Coi workflow chỉ là danh sách task.** Danh sách task không thể hiện đầy đủ nhánh điều kiện, event, vòng lặp, trạng thái, đồng bộ và lỗi. Workflow mô tả quan hệ điều khiển giữa các công việc.
+**Treating a workflow as just a task list.** A task list does not fully express conditional branches, events, loops, states, synchronization, and errors. A workflow describes control relationships among pieces of work.
 
-**Đồng nhất step với state.** Step là đơn vị công việc; state là tình trạng của đối tượng hoặc tiến trình. Một step có thể làm thay đổi state, nhưng hai khái niệm trả lời hai câu hỏi khác nhau.
+**Equating step with state.** A step is a unit of work; a state is the condition of an object or process. A step can change a state, but the two concepts answer different questions.
 
-**Cho rằng mọi bước đều chạy tuần tự.** Một workflow có thể có nhánh song song, bước chờ event, vòng lặp và điểm đồng bộ. Cần biểu diễn quan hệ phụ thuộc thay vì mặc định mọi việc nối tiếp nhau.
+**Assuming all steps run sequentially.** A workflow can have parallel branches, event-waiting steps, loops, and synchronization points. Represent actual dependencies rather than assuming everything is sequential.
 
-**Cho rằng event và condition giống nhau.** Event thông báo một việc đã xảy ra; condition là biểu thức được đánh giá để quyết định đường đi. Event có thể làm thay đổi dữ liệu khiến condition trở thành đúng.
+**Assuming events and conditions are the same.** An event notifies that something happened; a condition is an expression evaluated to choose a path. An event can alter data such that a condition becomes true.
 
-**Cho rằng retry luôn an toàn.** Nếu action không idempotent, thử lại có thể tạo giao dịch hoặc hiệu ứng trùng. Cần thiết kế cơ chế chống lặp hoặc compensation.
+**Assuming retries are always safe.** If an action is not idempotent, retrying can create duplicate transactions or side effects. Duplicate-prevention or compensation mechanisms are needed.
 
-**Cho rằng kết thúc lỗi đồng nghĩa đã khôi phục hệ thống.** Một workflow có thể dừng nhưng các hành động trước đó vẫn còn hiệu lực. Cần có chính sách bù trừ hoặc xử lý thủ công nếu nghiệp vụ yêu cầu.
+**Assuming error termination means the system is restored.** A workflow may halt while prior actions remain in effect. Compensation policies or manual handling are needed if required by the business.
 
-**Nhầm workflow definition với instance.** Definition là bản mô tả có thể tái sử dụng; instance là lần chạy cụ thể có trạng thái và dữ liệu riêng.
+**Confusing workflow definition with instance.** A definition is a reusable specification; an instance is a specific run with its own state and data.
 
-## 17. Quy trình phân tích một workflow trong miền
+## 17. Process for Analyzing a Workflow in a Domain
 
-Khi khảo sát một quy trình để thiết kế DSL, có thể đi theo các bước sau:
+When surveying a process to design a DSL, you can follow these steps:
 
-1. **Xác định mục tiêu:** quy trình tạo ra kết quả gì và điều kiện nào được xem là hoàn thành?
-2. **Xác định ranh giới:** workflow bắt đầu từ sự kiện nào và kết thúc ở đâu?
-3. **Xác định đối tượng:** những entity, dữ liệu và trạng thái nào tham gia?
-4. **Xác định actor:** ai hoặc hệ thống nào thực hiện từng hoạt động?
-5. **Liệt kê step:** tách quy trình thành các đơn vị có mục đích rõ ràng.
-6. **Nối transition:** mô tả thứ tự, điều kiện, event và nhánh lựa chọn.
-7. **Xác định chờ và song song:** tìm các bước phụ thuộc, độc lập hoặc cần đồng bộ.
-8. **Mô tả ngoại lệ:** ghi nhận lỗi, timeout, retry, hủy và compensation.
-9. **Chọn cách biểu diễn:** quyết định DSL cần cú pháp tuần tự, khai báo đồ thị, bảng quyết định hay cấu trúc kết hợp.
-10. **Xác nhận với chuyên gia miền:** kiểm tra các đường đi bình thường và ngoại lệ có phản ánh đúng nghiệp vụ.
-11. **Thử nghiệm:** dùng các case thực tế để kiểm tra workflow definition và runtime behavior.
+1. **Identify goal:** what outcome does the process produce and what condition counts as complete?
+2. **Define boundaries:** what event starts the workflow and where does it end?
+3. **Identify objects:** which entities, data, and states participate?
+4. **Identify actors:** who or which system executes each activity?
+5. **List steps:** break the process into units with clear purposes.
+6. **Connect transitions:** describe order, conditions, events, and choice branches.
+7. **Identify waits and parallelism:** find dependent, independent, or synchronization steps.
+8. **Describe exceptions:** record errors, timeouts, retries, cancellations, and compensation.
+9. **Choose representation:** decide whether the DSL needs sequential syntax, graph declarations, decision tables, or a hybrid structure.
+10. **Confirm with domain experts:** verify that normal and exception paths accurately reflect business logic.
+11. **Test:** use real cases to validate the workflow definition and runtime behavior.
 
-Không nên bắt đầu bằng cách chọn cú pháp trước khi hiểu quy trình. Cú pháp cần phản ánh những khái niệm và quan hệ thực sự tồn tại trong miền.
+Do not start by picking syntax before understanding the process. Syntax should reflect concepts and relationships that genuinely exist in the domain.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Workflow là gì và khác process ở điểm nào?
-2. Phân biệt step, task, activity và state bằng ví dụ xử lý đơn hàng.
-3. Trigger, event, condition và guard có vai trò gì?
-4. Transition mô tả điều gì trong workflow?
-5. Vì sao workflow có thể cần decision node và join node?
-6. Khi nào nên thực hiện các bước song song? Khi nào cần đồng bộ?
-7. Orchestration và choreography khác nhau như thế nào?
-8. Retry, timeout và compensation giải quyết những tình huống nào?
-9. Vì sao idempotency quan trọng khi workflow có thể gửi lại một action?
-10. Workflow definition khác workflow instance ở điểm nào?
-11. Một workflow DSL cần khai báo những thành phần nào để mô tả quy trình phê duyệt?
-12. Hãy mô hình hóa một quy trình thực tế bằng trigger, step, state, transition, actor và các nhánh lỗi.
+1. What is a workflow and how does it differ from a process?
+2. Distinguish step, task, activity, and state using an order processing example.
+3. What roles do trigger, event, condition, and guard play?
+4. What does a transition describe in a workflow?
+5. Why might a workflow need a decision node and a join node?
+6. When should steps execute in parallel? When is synchronization needed?
+7. How do orchestration and choreography differ?
+8. What situations do retry, timeout, and compensation address?
+9. Why is idempotency important when a workflow can resend an action?
+10. How does a workflow definition differ from a workflow instance?
+11. What components should a workflow DSL declare to describe an approval process?
+12. Model a real-world process using triggers, steps, states, transitions, actors, and error branches.
 
-Khi có thể trả lời những câu hỏi này, người học sẽ biết cách đọc một workflow, nhận diện các thành phần và phân tích cách công việc di chuyển qua các bước. Đây là cơ sở để thiết kế DSL diễn đạt quy trình trong miền một cách rõ ràng, kiểm tra được và có thể thực thi.
+Being able to answer these questions equips the learner to read a workflow, recognize its components, and analyze how work moves across steps. This forms the basis for designing a DSL that expresses domain processes clearly, verifiably, and executably.

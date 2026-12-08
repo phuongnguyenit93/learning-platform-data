@@ -1,38 +1,38 @@
-# Bảo vệ kết nối bằng TLS và kiểm chứng hostname
+# Securing Connections with TLS and Hostname Verification
 
-TLS bảo vệ dữ liệu khi truyền qua mạng bằng mã hóa, kiểm tra tính toàn vẹn và xác thực danh tính của đầu bên kia. Với một ứng dụng Netty, thêm SslHandler vào pipeline mới chỉ là một phần của cấu hình. Client còn phải tin cậy chuỗi chứng thư của server và xác minh chứng thư đó được cấp cho đúng hostname mà ứng dụng định kết nối.
+TLS protects data in transit over the network through encryption, integrity checks, and peer identity authentication. For a Netty application, adding SslHandler to the pipeline is only part of the configuration. The client must also trust the server's certificate chain and verify that the certificate was issued for the exact hostname the application intends to connect to.
 
-Bài học này xây dựng một kết nối TCP an toàn bằng Netty 4.1 và Java 11 trở lên, giải thích cách cấu hình client/server, theo dõi TLS handshake, kiểm thử lỗi chứng thư và xử lý các lỗi thường gặp. Ví dụ dùng API JDK TLS để thể hiện rõ hostname verification; nếu ứng dụng chọn native OpenSSL provider, cần xác nhận phiên bản Netty/provider hỗ trợ cùng cơ chế xác minh endpoint trước khi triển khai.
+This lesson builds a secure TCP connection using Netty 4.1 and Java 11 or later, explaining how to configure client/server, monitor the TLS handshake, test certificate errors, and handle common issues. The examples use the JDK TLS API to clearly demonstrate hostname verification; if an application selects a native OpenSSL provider, confirm the Netty/provider version supports the same endpoint verification mechanism before deploying.
 
-## 1. Mục tiêu bảo vệ và các lớp xác minh
+## 1. Protection Goals and Verification Layers
 
-Một phiên TLS đã được cấu hình đúng cung cấp ba thuộc tính chính:
+A properly configured TLS session provides three key properties:
 
-- **Bí mật:** dữ liệu ứng dụng được mã hóa trên đường truyền, hạn chế việc bên thứ ba đọc nội dung.
-- **Toàn vẹn:** các bản ghi TLS được bảo vệ để phát hiện sửa đổi trái phép.
-- **Xác thực peer:** client có thể xác minh server qua chứng thư số; server cũng có thể xác minh client khi dùng mutual TLS (mTLS).
+- **Confidentiality:** application data is encrypted in transit, limiting third parties from reading content.
+- **Integrity:** TLS records are protected to detect unauthorized tampering.
+- **Peer authentication:** the client can verify the server via digital certificates; the server can also verify the client when using mutual TLS (mTLS).
 
-TLS không thay thế xác thực người dùng, phân quyền nghiệp vụ hay kiểm tra dữ liệu đầu vào. Chứng thư hợp lệ cho api.example.com chứng minh peer sở hữu danh tính TLS tương ứng theo chuỗi tin cậy; nó không tự chứng minh người đang gọi API có quyền đọc một tài khoản cụ thể.
+TLS does not replace user authentication, business authorization, or input validation. A valid certificate for api.example.com proves the peer holds the corresponding TLS identity along a trust chain; it does not prove the API caller has permission to read a specific account.
 
-Khi xác minh server, client cần thực hiện hai phép kiểm tra độc lập:
+When verifying a server, the client must perform two independent checks:
 
-| Phép kiểm tra | Câu hỏi cần trả lời | Thành phần thường thực hiện |
+| Check | Question to Answer | Component Usually Performing It |
 |---|---|---|
-| Xác minh chuỗi chứng thư | Chứng thư có nối được tới CA tin cậy, còn hạn và phù hợp mục đích sử dụng không? | TrustManager |
-| Kiểm chứng hostname | Chứng thư có đại diện cho đúng hostname mà client muốn kết nối không? | Endpoint identification của TLS engine |
+| Certificate chain verification | Does the certificate chain back to a trusted CA, is it unexpired, and is it valid for this purpose? | TrustManager |
+| Hostname verification | Does the certificate represent the exact hostname the client intends to connect to? | Endpoint identification of the TLS engine |
 
-Chỉ kiểm tra chuỗi chứng thư là chưa đủ. Một chứng thư hợp lệ của other.example.com vẫn có thể được một CA tin cậy ký, nhưng không được dùng để giả danh api.example.com. Ngược lại, chỉ so sánh hostname với một chuỗi trong chứng thư mà bỏ qua chuỗi tin cậy cũng không tạo ra xác thực an toàn.
+Checking only the certificate chain is not enough. A valid certificate for other.example.com can still be signed by a trusted CA, yet must not be accepted to impersonate api.example.com. Conversely, merely comparing the hostname against a string in the certificate while ignoring the trust chain does not provide secure authentication either.
 
-Hostname thường được kiểm tra dựa trên trường **Subject Alternative Name (SAN)**. Với hostname DNS, chứng thư cần có SAN kiểu DNS phù hợp. Với địa chỉ IP, chứng thư cần có SAN kiểu IP tương ứng; SAN DNS chứa chuỗi 127.0.0.1 không thay thế cho SAN IP. Wildcard như *.example.com chỉ khớp theo quy tắc wildcard của TLS và không nên được hiểu là khớp mọi cấp tên miền.
+Hostname is normally checked against the **Subject Alternative Name (SAN)** field. For a DNS hostname, the certificate needs a matching DNS SAN. For an IP address, the certificate needs a matching IP SAN; a DNS SAN containing the string 127.0.0.1 does not substitute for an IP SAN. A wildcard such as *.example.com only matches according to TLS wildcard rules and must not be assumed to match arbitrary subdomain depths.
 
-## 2. TLS nằm ở đâu trong Netty pipeline?
+## 2. Where Does TLS Sit in a Netty Pipeline?
 
-Netty biểu diễn một kết nối bằng Channel và xử lý dữ liệu qua chuỗi ChannelHandler. SslContext giữ cấu hình TLS có thể tái sử dụng; mỗi kết nối cần một SslHandler riêng để quản lý trạng thái TLS, handshake và mã hóa/giải mã của channel đó.
+Netty represents a connection as a Channel and processes data through a chain of ChannelHandlers. SslContext holds reusable TLS configuration; each connection requires its own SslHandler to manage TLS state, handshake, and encryption/decryption for that channel.
 
-Đặt SslHandler trước các handler xử lý giao thức ứng dụng:
+Place SslHandler before handlers that process the application protocol:
 
-- Dữ liệu inbound đi từ đầu pipeline tới cuối pipeline. SslHandler nhận các byte TLS đã mã hóa, xử lý bản ghi và chuyển plaintext tới frame decoder hoặc handler tiếp theo.
-- Dữ liệu outbound đi ngược từ handler phát dữ liệu về phía đầu pipeline. Các encoder tạo dữ liệu giao thức ứng dụng, sau đó SslHandler mã hóa trước khi ghi xuống socket.
+- Inbound data travels from the head of the pipeline to the tail. SslHandler receives encrypted TLS bytes, processes records, and forwards plaintext to the frame decoder or next handler.
+- Outbound data travels backward from the data-emitting handler toward the head. Encoders produce application protocol data, and SslHandler encrypts it before writing to the socket.
 
 ~~~mermaid
 flowchart LR
@@ -44,20 +44,20 @@ flowchart LR
     F -->|"encrypted TLS records"| A
 ~~~
 
-Vì vậy, một pipeline TCP thông thường có thứ tự:
+Therefore, a typical TCP pipeline has the order:
 
 1. SslHandler
-2. Frame decoder và các decoder giao thức.
-3. Encoder giao thức.
-4. Handler nghiệp vụ.
+2. Frame decoder and protocol decoders.
+3. Protocol encoders.
+4. Business handler.
 
-Không tự giải mã TLS lần nữa trong handler ứng dụng. Sau SslHandler, các handler phía sau làm việc với dữ liệu plaintext theo giao thức ứng dụng. Quy tắc sở hữu ByteBuf vẫn áp dụng: release đúng một lần khi handler chịu trách nhiệm giải phóng; nếu chuyển buffer sang tác vụ bất đồng bộ sau khi callback kết thúc, phải quản lý reference count phù hợp.
+Do not decrypt TLS again inside application handlers. Downstream of SslHandler, subsequent handlers work with plaintext data formatted per the application protocol. ByteBuf ownership rules still apply: release exactly once when the handler is responsible for freeing; if passing a buffer to an async task after the callback ends, manage reference counts properly.
 
-## 3. Tạo TLS context cho client
+## 3. Creating a Client TLS Context
 
-Nên tạo SslContext một lần khi khởi tạo ứng dụng rồi dùng lại cho nhiều kết nối. Việc tạo context liên quan đến nạp chứng thư, khóa và cấu hình provider; không nên thực hiện lặp lại trong mỗi lần nhận request hoặc trên event loop.
+Create SslContext once during application startup and reuse it across multiple connections. Creating a context involves loading certificates, keys, and provider settings; do not repeat this on every request or on the event loop.
 
-Ví dụ sau sử dụng truststore mặc định của JVM. Trust manager sẽ kiểm tra chuỗi chứng thư server dựa trên các CA mà runtime tin cậy:
+The example below uses the JVM's default truststore. The trust manager checks server certificate chains against the CAs trusted by the runtime:
 
 ~~~java
 import io.netty.handler.ssl.SslContext;
@@ -71,7 +71,7 @@ TrustManagerFactory trustManagerFactory =
         TrustManagerFactory.getInstance(
                 TrustManagerFactory.getDefaultAlgorithm());
 
-// null yêu cầu provider sử dụng truststore mặc định của JVM.
+// null instructs the provider to use the JVM's default truststore.
 trustManagerFactory.init((KeyStore) null);
 
 SslContext clientSslContext = SslContextBuilder.forClient()
@@ -81,15 +81,15 @@ SslContext clientSslContext = SslContextBuilder.forClient()
         .build();
 ~~~
 
-Nếu hệ thống dùng CA nội bộ, nạp CA hoặc truststore do tổ chức quản lý và truyền vào trustManager(...). Không đưa chứng thư tùy tiện của một server vào truststore dùng chung nếu chưa xác định rõ mô hình tin cậy. Việc tin cậy một CA gốc có phạm vi rộng hơn việc tin cậy một chứng thư đơn lẻ.
+If the system uses an internal CA, load the organization-managed CA or truststore and pass it to trustManager(...). Do not arbitrarily add an individual server's certificate into a shared truststore without clearly defining the trust model. Trusting a root CA has a broader scope than trusting a single certificate.
 
-Ví dụ trên giới hạn giao thức ở TLS 1.3 và TLS 1.2. Chỉ bật các phiên bản được JDK và provider đang chạy hỗ trợ. Trong môi trường sản xuất, ưu tiên cấu hình mặc định an toàn của provider cho cipher suite; chỉ tự chỉ định danh sách cipher khi có yêu cầu tương thích hoặc chính sách bảo mật đã được đánh giá.
+The example restricts protocols to TLS 1.3 and TLS 1.2. Only enable versions supported by the running JDK and provider. In production environments, prefer the provider's secure default configuration for cipher suites; only specify an explicit cipher list when compatibility requirements or evaluated security policies demand it.
 
-## 4. Bật hostname verification cho từng kết nối
+## 4. Enabling Hostname Verification Per Connection
 
-Khi tạo handler cho client, truyền hostname dịch vụ mà ứng dụng mong đợi. Đây là danh tính cần kiểm tra trong chứng thư. Nó có thể khác địa chỉ IP mà tầng mạng dùng để mở socket, chẳng hạn DNS được phân giải thành IP nội bộ.
+When creating a client handler, pass the service hostname the application expects. This is the identity to verify in the certificate. It may differ from the IP address used by the network layer to open the socket, such as when DNS resolves to an internal IP.
 
-Với JDK SSLEngine, đặt endpoint identification algorithm thành HTTPS để yêu cầu engine kiểm tra danh tính endpoint trong quá trình handshake:
+With the JDK SSLEngine, set the endpoint identification algorithm to HTTPS to instruct the engine to verify endpoint identity during the handshake:
 
 ~~~java
 import io.netty.buffer.ByteBufAllocator;
@@ -105,15 +105,15 @@ static SslHandler newVerifiedClientHandler(
         String expectedHost,
         int port) {
 
-    // expectedHost là hostname dịch vụ cần xác minh,
-    // không nhất thiết là IP mà socket đã kết nối tới.
+    // expectedHost is the service hostname to verify,
+    // not necessarily the IP the socket connected to.
     SslHandler sslHandler =
             context.newHandler(allocator, expectedHost, port);
 
     SSLEngine engine = sslHandler.engine();
     SSLParameters parameters = engine.getSSLParameters();
 
-    // Bật kiểm chứng danh tính endpoint trong TLS handshake.
+    // Enable endpoint identity verification during the TLS handshake.
     parameters.setEndpointIdentificationAlgorithm("HTTPS");
     engine.setSSLParameters(parameters);
 
@@ -121,15 +121,15 @@ static SslHandler newVerifiedClientHandler(
 }
 ~~~
 
-Đặt endpoint identification trước khi channel bắt đầu handshake. Trong ví dụ này, SslProvider.JDK giúp hành vi dựa trực tiếp trên cơ chế endpoint identification của JSSE. Nếu chuyển sang native provider, hãy xác minh bằng kiểm thử tích hợp rằng provider thực sự thực thi hostname verification với cấu hình tương ứng; không được mặc định rằng việc truyền expectedHost vào newHandler tự động bật kiểm chứng hostname.
+Set endpoint identification before the channel begins the handshake. In this example, SslProvider.JDK grounds behavior directly in JSSE's endpoint identification mechanism. If switching to a native provider, verify via integration tests that the provider actually enforces hostname verification with the corresponding configuration; never assume that passing expectedHost to newHandler automatically enables hostname verification.
 
-expectedHost cũng giúp TLS engine có thông tin peer cần thiết cho SNI khi phù hợp. SNI cho server biết client đang yêu cầu hostname nào để server chọn chứng thư hoặc virtual host phù hợp. SNI và hostname verification phục vụ hai mục đích khác nhau: SNI hỗ trợ chọn cấu hình phía server, còn hostname verification quyết định client có chấp nhận danh tính trong chứng thư hay không.
+expectedHost also supplies the TLS engine with peer info needed for SNI when applicable. SNI tells the server which hostname the client is requesting so the server can select the right certificate or virtual host. SNI and hostname verification serve two distinct purposes: SNI helps server-side configuration selection, while hostname verification decides whether the client accepts the identity in the certificate.
 
-Nếu client kết nối tới 192.0.2.10 nhưng dịch vụ được công bố là api.example.com, hãy dùng api.example.com làm expectedHost và giữ địa chỉ IP ở cấu hình kết nối socket. Không đổi expectedHost thành IP chỉ vì DNS đã được phân giải. Nếu ứng dụng thực sự dùng địa chỉ IP làm danh tính dịch vụ, chứng thư phải có SAN kiểu IP khớp chính xác.
+If the client connects to 192.0.2.10 but the service is published as api.example.com, use api.example.com as expectedHost and keep the IP address in the socket connection setup. Do not replace expectedHost with the IP merely because DNS has already been resolved. If the application genuinely uses an IP address as the service identity, the certificate must contain an exact matching IP SAN.
 
-## 5. Gắn SslHandler vào client pipeline
+## 5. Attaching SslHandler to the Client Pipeline
 
-Ví dụ sau minh họa vị trí của TLS handler trong một client TCP dùng frame có trường độ dài 4 byte ở đầu:
+The following example shows the placement of the TLS handler in a TCP client using 4-byte length-prefixed frames:
 
 ~~~java
 import io.netty.channel.ChannelInitializer;
@@ -160,7 +160,7 @@ ChannelInitializer<SocketChannel> initializer =
                 "application",
                 new ClientApplicationHandler());
 
-        // Handshake là bất đồng bộ. Đóng channel nếu handshake thất bại.
+        // Handshake is asynchronous. Close channel if handshake fails.
         sslHandler.handshakeFuture().addListener(future -> {
             if (!future.isSuccess()) {
                 channel.close();
@@ -170,15 +170,15 @@ ChannelInitializer<SocketChannel> initializer =
 };
 ~~~
 
-Tên ClientApplicationHandler đại diện cho handler giao thức của ứng dụng. Giới hạn frame trong decoder phải phù hợp với giới hạn kích thước thông điệp của hệ thống. TLS bảo vệ bản ghi trên đường truyền nhưng không thay thế giới hạn kích thước, kiểm tra framing hay chống tiêu thụ bộ nhớ quá mức ở tầng giao thức.
+ClientApplicationHandler represents the application protocol handler. Frame limits in the decoder must match the system's message size limits. TLS protects records in transit but does not replace size bounds, framing checks, or protection against excessive memory consumption at the protocol layer.
 
-Khi client gọi Bootstrap.connect(...), TCP connection và TLS handshake diễn ra bất đồng bộ. Chỉ gửi thông điệp nghiệp vụ sau khi handshake thành công. Có thể dùng listener của handshakeFuture() để cập nhật trạng thái kết nối hoặc kích hoạt bước tiếp theo. Không gọi sync(), await() hay chờ future theo cách chặn event loop.
+When the client calls Bootstrap.connect(...), the TCP connection and TLS handshake happen asynchronously. Only send business messages after the handshake succeeds. You can use a listener on handshakeFuture() to update connection state or trigger the next step. Do not call sync(), await(), or wait on futures in a way that blocks the event loop.
 
-Cần cấu hình handshake timeout phù hợp với phiên bản Netty đang dùng. Timeout giúp giải phóng kết nối khi peer không hoàn tất handshake. Khi handshake thất bại, giữ lại nguyên nhân lỗi để ghi log ở mức phù hợp và phục vụ chẩn đoán; tuyệt đối không ghi private key, mật khẩu truststore hoặc dữ liệu bí mật vào log.
+Configure an appropriate handshake timeout for the Netty version in use. Timeouts free connections when peers fail to complete the handshake. When a handshake fails, retain the cause for logging at an appropriate level and diagnostics; never log private keys, truststore passwords, or secret data.
 
-## 6. Cấu hình TLS ở server và mutual TLS
+## 6. Configuring Server TLS and Mutual TLS
 
-Server cần chứng thư cùng private key tương ứng. Ví dụ cấu hình server với chứng thư PEM:
+The server requires a certificate along with its matching private key. Example server configuration with PEM certificates:
 
 ~~~java
 import io.netty.handler.ssl.SslContext;
@@ -192,7 +192,7 @@ SslContext serverSslContext = SslContextBuilder
         .build();
 ~~~
 
-Trong ChannelInitializer của server, thêm handler TLS trước decoder và handler nghiệp vụ:
+In the server's ChannelInitializer, add the TLS handler before decoders and business handlers:
 
 ~~~java
 SslHandler sslHandler = serverSslContext.newHandler(channel.alloc());
@@ -202,9 +202,9 @@ channel.pipeline().addLast("frameEncoder", frameEncoder);
 channel.pipeline().addLast("application", serverHandler);
 ~~~
 
-Server phải bảo vệ quyền đọc private key, triển khai gia hạn và xoay vòng chứng thư, đồng thời phục vụ đầy đủ certificate chain cần thiết. Chứng thư server phải có SAN khớp hostname mà client sử dụng. Việc server gửi đúng chứng thư không giúp client an toàn nếu client bỏ qua xác minh chuỗi hoặc hostname.
+The server must protect read permissions on private keys, handle certificate renewal and rotation, and serve the complete required certificate chain. The server certificate must have a SAN matching the hostname the client uses. The server sending the right certificate does not keep a client safe if the client skips chain or hostname verification.
 
-**Mutual TLS (mTLS)** bổ sung xác thực client bằng chứng thư. Server yêu cầu client gửi chứng thư và kiểm tra chứng thư đó theo CA được cấu hình:
+**Mutual TLS (mTLS)** adds certificate-based client authentication. The server requires the client to present a certificate and checks that certificate against a configured CA:
 
 ~~~java
 import io.netty.handler.ssl.ClientAuth;
@@ -217,78 +217,78 @@ SslContext mutualTlsServerContext = SslContextBuilder
         .build();
 ~~~
 
-Client mTLS cần cấu hình thêm certificate chain và private key của chính client bằng keyManager(...). Chỉ bật ClientAuth.REQUIRE khi đã cấp phát và quản lý danh tính chứng thư cho các client hợp lệ. Sau handshake, ứng dụng vẫn cần ánh xạ danh tính chứng thư sang principal hoặc quyền nghiệp vụ theo chính sách của hệ thống.
+An mTLS client must additionally configure its own certificate chain and private key via keyManager(...). Only enable ClientAuth.REQUIRE once certificate identities have been provisioned and managed for valid clients. After the handshake, the application still needs to map the certificate identity to a principal or business permissions per system policy.
 
-## 7. Theo dõi handshake và vòng đời kết nối
+## 7. Tracking the Handshake and Connection Lifecycle
 
-TLS handshake thương lượng phiên bản, cipher suite, khóa phiên và xác thực chứng thư trước khi ứng dụng trao đổi dữ liệu được bảo vệ. Trong Netty, SslHandler quản lý quy trình này và cung cấp handshakeFuture() để ứng dụng nhận kết quả bất đồng bộ.
+The TLS handshake negotiates protocol version, cipher suite, session keys, and authenticates certificates before the application exchanges protected data. In Netty, SslHandler manages this process and provides handshakeFuture() so the application receives the result asynchronously.
 
-Một vòng đời kết nối nên được tổ chức như sau:
+A connection lifecycle should be structured as follows:
 
-1. Tạo hoặc lấy SslContext đã được cấu hình từ lúc khởi động ứng dụng.
-2. Khi tạo channel, tạo một SslHandler mới cho channel đó và đặt đúng hostname cần xác minh.
-3. Đưa SslHandler lên trước các handler giao thức.
-4. Chờ kết quả handshakeFuture() bằng listener; chỉ đánh dấu kết nối sẵn sàng khi thành công.
-5. Khi thất bại hoặc timeout, ghi nhận nguyên nhân và đóng channel theo chính sách retry của ứng dụng.
-6. Khi đóng kết nối bình thường, để SslHandler xử lý TLS close notification theo vòng đời channel; tránh tự cắt socket đột ngột khi ứng dụng còn cần hoàn tất dữ liệu.
+1. Create or retrieve the SslContext configured at application startup.
+2. When creating a channel, create a new SslHandler for that channel and set the exact hostname to verify.
+3. Place SslHandler ahead of application protocol handlers.
+4. Listen to handshakeFuture() using a listener; only mark the connection ready on success.
+5. On failure or timeout, record the cause and close the channel according to the application's retry policy.
+6. On normal connection close, allow SslHandler to handle the TLS close notification per channel lifecycle; avoid abruptly cutting the socket while the application still needs to finish flushing data.
 
-Không tạo một SslHandler rồi dùng chung cho nhiều channel. Handler này chứa trạng thái phiên và gắn với một channel cụ thể. Ngược lại, SslContext là cấu hình có thể tái sử dụng cho nhiều kết nối.
+Do not instantiate one SslHandler and share it across multiple channels. This handler holds session state and is bound to a specific channel. Conversely, SslContext is configuration that can be reused across many connections.
 
-Các thao tác nạp file chứng thư, đọc secret hoặc tạo truststore nên hoàn thành ngoài event loop, thường trong giai đoạn khởi động. Handler không nên thực hiện I/O đồng bộ, truy cập file chậm hoặc chờ tác vụ bên ngoài. Giữ callback handshake ngắn để event loop tiếp tục phục vụ các channel khác.
+Reading certificate files, loading secrets, or building truststores should complete outside the event loop, typically during startup. Handlers should not perform synchronous I/O, slow file access, or wait on external tasks. Keep handshake callbacks brief so the event loop continues serving other channels.
 
-## 8. Kiểm thử TLS và hostname verification
+## 8. Testing TLS and Hostname Verification
 
-EmbeddedChannel hữu ích để kiểm tra thứ tự handler, việc một handler chuyển tiếp message và các quy tắc xử lý ByteBuf. Tuy nhiên, kiểm thử EmbeddedChannel đơn lẻ không chứng minh được toàn bộ quá trình bắt tay TCP/TLS, xác minh chuỗi CA, SNI và hostname của môi trường triển khai.
+EmbeddedChannel is useful for testing handler ordering, message forwarding, and ByteBuf handling rules. However, testing EmbeddedChannel in isolation does not prove the full TCP/TLS handshake, CA chain verification, SNI, and hostname verification of a deployed environment.
 
-Với TLS, nên có kiểm thử tích hợp dùng server TCP loopback và bộ chứng thư test được tạo riêng. Có thể tạo CA test cùng chứng thư có SAN xác định để kết quả có thể lặp lại. Không dùng chứng thư test hoặc trust-all manager trong cấu hình production.
+For TLS, maintain integration tests using a loopback TCP server and a dedicated test certificate suite. You can create a test CA along with certificates having explicit SANs so results are repeatable. Never use test certificates or trust-all managers in production configurations.
 
-| Tình huống | Kết quả mong đợi | Điều được xác minh |
+| Scenario | Expected Result | What Is Verified |
 |---|---|---|
-| Chứng thư có chuỗi tin cậy và SAN khớp hostname | Handshake thành công | Cấu hình TLS hợp lệ |
-| Chứng thư được CA không tin cậy ký | Handshake thất bại | Trust manager từ chối chuỗi |
-| Chứng thư hợp lệ nhưng SAN không khớp hostname | Handshake thất bại | Hostname verification đang bật |
-| Chứng thư hết hạn | Handshake thất bại | Kiểm tra thời hạn chứng thư |
-| Client dùng IP nhưng chứng thư chỉ có SAN DNS | Handshake thất bại | Quy tắc khớp danh tính IP |
-| Server yêu cầu mTLS nhưng client không gửi chứng thư hợp lệ | Handshake thất bại | Xác thực client certificate |
-| Gửi plaintext tới cổng chỉ nhận TLS | Kết nối bị từ chối hoặc handshake lỗi | Client/server dùng đúng chế độ và cổng |
+| Certificate has trusted chain and SAN matching hostname | Handshake succeeds | Valid TLS configuration |
+| Certificate signed by untrusted CA | Handshake fails | Trust manager rejects chain |
+| Valid certificate but SAN does not match hostname | Handshake fails | Hostname verification is enabled |
+| Expired certificate | Handshake fails | Certificate validity period check |
+| Client uses IP while certificate only has DNS SAN | Handshake fails | IP identity matching rules |
+| Server requires mTLS but client sends no valid certificate | Handshake fails | Client certificate authentication |
+| Sending plaintext to a TLS-only port | Connection rejected or handshake fails | Client/server using matching mode and port |
 
-Ngoài các ca lỗi, cần kiểm tra giao thức TLS và cipher suite thực tế được thương lượng, handshake timeout, đóng kết nối, tải đồng thời và hành vi retry. Khi kiểm thử hostname mismatch, giữ chuỗi CA hợp lệ để chứng minh lỗi đến từ hostname verification thay vì trust manager. Khi kiểm thử CA không tin cậy, dùng hostname đúng để tách biệt hai loại kiểm tra.
+Beyond failure cases, test the actual negotiated TLS protocol and cipher suite, handshake timeout, connection closure, concurrent load, and retry behavior. When testing hostname mismatch, keep a valid CA chain to prove the failure comes from hostname verification rather than the trust manager. When testing an untrusted CA, use the right hostname to isolate the two checks.
 
-## 9. Chẩn đoán lỗi thường gặp
+## 9. Diagnosing Common Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Troubleshooting Direction |
 |---|---|---|
-| PKIX path building failed | Thiếu CA tin cậy, server gửi thiếu intermediate certificate hoặc truststore sai | Kiểm tra truststore và certificate chain server gửi |
-| No subject alternative DNS name matching ... | SAN không chứa hostname client yêu cầu | Kiểm tra SAN và giá trị expectedHost |
-| Lỗi chứng thư hết hạn hoặc chưa có hiệu lực | Chứng thư quá hạn, chưa tới ngày hiệu lực hoặc đồng hồ hệ thống sai | Kiểm tra thời hạn chứng thư và đồng bộ thời gian |
-| NotSslRecordException | Client gửi plaintext tới cổng TLS hoặc kết nối nhầm cổng | Kiểm tra cấu hình TLS hai phía và địa chỉ đích |
-| handshake_failure hoặc lỗi protocol/cipher | Hai phía không có phiên bản hoặc cipher suite tương thích, hoặc chính sách xác thực không thỏa mãn | Kiểm tra phiên bản TLS, cipher, chứng thư và yêu cầu mTLS |
-| Handshake timeout | Peer không phản hồi, bị chặn trên đường truyền hoặc xử lý handshake quá chậm | Kiểm tra network, timeout, tải server và log TLS |
+| PKIX path building failed | Missing trusted CA, server omitted intermediate certificate, or wrong truststore | Inspect truststore and the certificate chain sent by the server |
+| No subject alternative DNS name matching ... | SAN lacks the hostname the client requested | Check SAN entries and expectedHost value |
+| Certificate expired or not yet valid | Certificate past expiration, before start date, or system clock skewed | Check certificate validity dates and time synchronization |
+| NotSslRecordException | Client sent plaintext to a TLS port or connected to the wrong port | Check TLS configuration on both sides and target address |
+| handshake_failure or protocol/cipher error | Peers share no compatible version or cipher suite, or auth policy unsatisfied | Check TLS versions, ciphers, certificates, and mTLS requirements |
+| Handshake timeout | Peer unresponsive, blocked in transit, or handshake processing too slow | Check network, timeouts, server load, and TLS logs |
 
-Không nên xử lý lỗi bằng cách thay trust manager thành chế độ chấp nhận mọi chứng thư. Cách đó che mất lỗi cấu hình và cho phép kết nối tới peer giả mạo. Hãy sửa CA, chain, hostname hoặc chứng thư theo đúng nguyên nhân.
+Do not resolve errors by swapping the trust manager for a mode that accepts all certificates. That hides configuration mistakes and permits connections to forged peers. Fix the CA, chain, hostname, or certificate per the actual root cause.
 
-## 10. Các lỗi thiết kế cần tránh
+## 10. Design Mistakes to Avoid
 
-- **Tin cậy mọi chứng thư:** InsecureTrustManagerFactory.INSTANCE bỏ qua kiểm tra chuỗi tin cậy. Chỉ dùng trong thử nghiệm cô lập nếu thật sự cần, không đưa vào cấu hình chạy thật.
-- **Bỏ qua hostname verification:** kết nối mã hóa vẫn có thể tới nhầm server. Phải bật endpoint identification và kiểm thử ca hostname không khớp.
-- **Nhầm SNI với xác minh hostname:** gửi SNI đúng không đồng nghĩa client đã xác minh chứng thư.
-- **Tạo context trong mỗi request:** tăng chi phí tạo engine, đọc file và khởi tạo TLS; tái sử dụng SslContext, tạo SslHandler theo từng channel.
-- **Chặn event loop để đợi handshake:** dùng listener và timeout; không gọi các phương thức chờ đồng bộ trên event loop.
-- **Dùng TLS handler cho UDP:** SslHandler phục vụ TLS trên luồng byte của TCP. UDP cần giải pháp datagram phù hợp như DTLS hoặc một transport bảo mật tương ứng; không thể gắn TLS stream handler vào UDP rồi coi kết nối đã được bảo vệ.
-- **Coi mTLS là phân quyền:** chứng thư client xác thực danh tính ở tầng transport. Ứng dụng vẫn phải áp dụng authorization cho từng thao tác.
-- **Không có kế hoạch xoay vòng chứng thư:** theo dõi hạn dùng, phân phối chain mới và cập nhật truststore theo quy trình có kiểm soát.
+- **Trusting every certificate:** InsecureTrustManagerFactory.INSTANCE bypasses trust chain verification. Only use in isolated experiments if truly necessary; never put into real runtime configs.
+- **Skipping hostname verification:** an encrypted connection can still reach the wrong server. Enable endpoint identification and test hostname mismatch cases.
+- **Confusing SNI with hostname verification:** sending the right SNI does not mean the client verified the certificate.
+- **Creating context per request:** increases engine creation, file reading, and TLS initialization overhead; reuse SslContext and create SslHandler per channel.
+- **Blocking the event loop waiting for handshake:** use listeners and timeouts; never call synchronous wait methods on the event loop.
+- **Using TLS handler for UDP:** SslHandler serves TLS over TCP byte streams. UDP needs an appropriate datagram solution such as DTLS or an equivalent secure transport; you cannot attach a TLS stream handler to UDP and consider the connection protected.
+- **Treating mTLS as authorization:** client certificates authenticate identity at the transport layer. Applications must still enforce authorization per operation.
+- **Lacking a certificate rotation plan:** track expiration dates, distribute new chains, and update truststores through a controlled rollout.
 
-## 11. Checklist trước khi đưa vào vận hành
+## 11. Pre-Production Checklist
 
-- [ ] Client dùng trust manager dựa trên truststore được quản lý.
-- [ ] Hostname verification được bật và dùng đúng hostname dịch vụ.
-- [ ] Chứng thư có SAN DNS hoặc SAN IP khớp với danh tính client kiểm tra.
-- [ ] TLS chỉ bật các phiên bản được runtime hỗ trợ và chính sách cho phép.
-- [ ] SslContext được tái sử dụng; mỗi channel có SslHandler riêng.
-- [ ] SslHandler đứng trước các handler giải mã giao thức ứng dụng.
-- [ ] Handshake có timeout, listener xử lý thành công/thất bại và không chặn event loop.
-- [ ] Có kiểm thử tích hợp cho CA không tin cậy, hostname sai, chứng thư hết hạn và mTLS nếu dùng.
-- [ ] Private key và thông tin truststore được bảo vệ; log không chứa bí mật.
-- [ ] Có quy trình gia hạn, thu hồi và xoay vòng chứng thư.
+- [ ] Client uses a trust manager backed by a managed truststore.
+- [ ] Hostname verification is enabled and uses the exact service hostname.
+- [ ] Certificates have DNS SAN or IP SAN matching the identity checked by the client.
+- [ ] TLS only enables versions supported by the runtime and permitted by policy.
+- [ ] SslContext is reused; each channel has its own SslHandler.
+- [ ] SslHandler precedes application protocol decoding handlers.
+- [ ] Handshake has a timeout, listeners handle success/failure, and do not block the event loop.
+- [ ] Integration tests cover untrusted CA, wrong hostname, expired certificate, and mTLS if used.
+- [ ] Private keys and truststore credentials are protected; logs contain no secrets.
+- [ ] Processes exist for certificate renewal, revocation, and rotation.
 
-Khi hoàn thành các bước này, kết nối Netty có thể xác thực danh tính server theo cả chuỗi tin cậy và hostname, đồng thời duy trì mô hình xử lý bất đồng bộ của EventLoop. Đây là nền tảng để bảo vệ giao thức ứng dụng trước khi bổ sung các chính sách xác thực và phân quyền ở tầng nghiệp vụ.
+Once these steps are complete, Netty connections can authenticate server identity by both trust chain and hostname while preserving the EventLoop's asynchronous processing model. This forms the foundation for securing application protocols before adding business-layer authentication and authorization policies.

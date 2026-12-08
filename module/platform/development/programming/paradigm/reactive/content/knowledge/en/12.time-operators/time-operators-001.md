@@ -1,37 +1,37 @@
-# Thời gian sự kiện, thời gian xử lý và vai trò của đồng hồ
+# Event Time, Processing Time, and the Role of Clocks
 
-Trong một pipeline reactive, một sự kiện có thể được tạo ở một thời điểm, đi qua mạng hoặc hàng đợi trong một khoảng thời gian, rồi mới được ứng dụng tiếp nhận và xử lý. Ba thời điểm này không nhất thiết trùng nhau. Nếu dùng nhầm thời gian xử lý để đại diện cho thời điểm nghiệp vụ xảy ra, hệ thống có thể xếp sai thứ tự sự kiện, tính sai độ trễ hoặc gom dữ liệu vào cửa sổ thời gian không đúng với yêu cầu.
+In a reactive pipeline, an event may be generated at one point in time, travel across a network or queue for some duration, and only later be received and processed by the application. These three points in time do not necessarily coincide. If processing time is mistakenly used to represent when a business event occurred, the system may order events incorrectly, miscalculate latency, or group data into time windows that do not match requirements.
 
-Khi làm việc với Reactor, cần phân biệt **event time** (thời gian sự kiện xảy ra), **processing time** (thời gian hệ thống xử lý sự kiện) và thời gian tiếp nhận ở biên ứng dụng. Đồng hồ Java và Scheduler của Reactor cũng có vai trò khác nhau: đồng hồ tường phù hợp để ghi mốc thời gian có thể trao đổi giữa hệ thống, đồng hồ đơn điệu phù hợp để đo khoảng thời gian, còn Scheduler điều khiển thời điểm thực thi các toán tử theo thời gian.
+When working with Reactor, it is important to distinguish between **event time** (the time the event occurred), **processing time** (the time the system processes the event), and the ingestion time at the application boundary. Java clocks and Reactor Schedulers also serve different roles: a wall clock is suitable for recording timestamps that can be exchanged between systems, a monotonic clock is suitable for measuring elapsed durations, and a Scheduler controls when time-based operators execute.
 
-## 1. Ba mốc thời gian trong vòng đời sự kiện
+## 1. Three Time Points in an Event Lifecycle
 
-Một sự kiện có thể đi qua các giai đoạn sau:
+An event may pass through the following stages:
 
-1. Thiết bị hoặc dịch vụ nguồn tạo ra sự kiện.
-2. Sự kiện được truyền qua mạng, broker hoặc hàng đợi.
-3. Ứng dụng nhận sự kiện và đưa nó vào pipeline.
-4. Một operator hoặc handler bắt đầu xử lý.
-5. Kết quả được ghi xuống kho dữ liệu hoặc gửi đến hệ thống khác.
+1. A device or source service generates the event.
+2. The event is transmitted over a network, broker, or queue.
+3. The application receives the event and feeds it into a pipeline.
+4. An operator or handler begins processing it.
+5. The result is written to a data store or sent to another system.
 
-Các mốc này tạo ra những khái niệm thời gian khác nhau:
+These points produce distinct time concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Event time | Thời điểm sự kiện thực sự xảy ra theo đồng hồ của nguồn | Cảm biến ghi nhận nhiệt độ lúc 10:00:02 |
-| Ingestion time | Thời điểm hệ thống tiếp nhận sự kiện | API nhận bản tin lúc 10:00:05 |
-| Processing time | Thời điểm một bước xử lý diễn ra | Worker bắt đầu tính toán lúc 10:00:06 |
-| Completion time | Thời điểm một bước xử lý hoàn tất | Kết quả được tạo lúc 10:00:07 |
+| Event time | The time the event actually occurred according to the source's clock | Sensor records temperature at 10:00:02 |
+| Ingestion time | The time the system receives the event | API receives the message at 10:00:05 |
+| Processing time | The time a processing step takes place | Worker starts computing at 10:00:06 |
+| Completion time | The time a processing step finishes | Result is produced at 10:00:07 |
 
-Event time trả lời câu hỏi “việc gì đã xảy ra khi nào?”. Processing time trả lời câu hỏi “hệ thống xử lý nó khi nào?”. Ingestion time nằm giữa hai mốc và hữu ích để đo thời gian truyền hoặc chờ trước khi xử lý.
+Event time answers the question "what happened when?". Processing time answers the question "when did the system process it?". Ingestion time sits between those two points and is useful for measuring transit or queueing time before processing.
 
-Ví dụ, một thiết bị phát bản tin có occurredAt = 10:00:02, nhưng mạng bị gián đoạn nên ứng dụng chỉ nhận lúc 10:00:12. Nếu báo cáo cần thống kê số lần cảnh báo theo thời điểm sự cố, phải dựa vào event time. Nếu dashboard cần hiển thị độ trễ xử lý hiện tại, cần dùng ingestion time và processing time.
+For example, a device emits a message with `occurredAt = 10:00:02`, but due to a network disruption the application only receives it at `10:00:12`. If a report needs to count alerts by the time incidents occurred, it must rely on event time. If a dashboard needs to display current processing latency, it must use ingestion time and processing time.
 
-## 2. Mô hình dữ liệu nên giữ rõ event time
+## 2. Data Models Should Preserve Event Time Clearly
 
-Đừng thay timestamp nghiệp vụ bằng thời điểm nhận dữ liệu. Hãy lưu event time trong bản tin và tạo mốc tiếp nhận riêng ở biên hệ thống.
+Do not replace the business timestamp with the time the data was received. Store event time inside the message and create a separate ingestion timestamp at the system boundary.
 
-Ví dụ một kiểu dữ liệu:
+Example data model:
 
     import java.time.Instant;
 
@@ -47,9 +47,9 @@ Ví dụ một kiểu dữ liệu:
         Instant receivedAt
     ) {}
 
-occurredAt đến từ thiết bị hoặc hệ thống phát sự kiện. receivedAt do ứng dụng tạo khi tiếp nhận. sequence giúp phân biệt thứ tự phát trong phạm vi thiết bị, đặc biệt khi hai sự kiện có cùng timestamp hoặc đồng hồ thiết bị không đủ chính xác.
+`occurredAt` comes from the device or event-emitting system. `receivedAt` is generated by the application upon ingestion. `sequence` helps distinguish emission order within a device's scope, especially when two events share the same timestamp or the device clock lacks sufficient precision.
 
-Ở biên tiếp nhận, có thể dùng Clock được inject:
+At the ingestion boundary, an injected `Clock` can be used:
 
     import java.time.Clock;
     import java.time.Instant;
@@ -70,41 +70,41 @@ occurredAt đến từ thiết bị hoặc hệ thống phát sự kiện. recei
         }
     }
 
-Trong ứng dụng Spring, Clock.systemUTC() có thể được khai báo thành bean và inject vào các thành phần cần tạo timestamp. Nhờ vậy, nguồn thời gian có thể được thay bằng đồng hồ cố định trong kiểm thử.
+In a Spring application, `Clock.systemUTC()` can be declared as a bean and injected into components that need to generate timestamps. That way, the time source can be swapped for a fixed clock in tests.
 
-Không nên ghi đè occurredAt bằng clock.instant() tại tầng ingress. Nếu cần cả hai thông tin, giữ cả hai trường. Việc lưu tách biệt cho phép phân tích thời gian truyền, thời gian chờ và thời điểm nghiệp vụ mà không làm mất ngữ nghĩa ban đầu.
+Do not overwrite `occurredAt` with `clock.instant()` at the ingress layer. If both pieces of information are needed, keep both fields. Storing them separately enables analyzing transit time, wait time, and business occurrence time without losing the original semantics.
 
-## 3. Đồng hồ tường và đồng hồ đơn điệu
+## 3. Wall Clocks and Monotonic Clocks
 
-Java có nhiều cách đọc thời gian, nhưng không phải cách nào cũng phù hợp cho mọi phép đo.
+Java provides multiple ways to read time, but not every way is suitable for every measurement.
 
-### 3.1. Đồng hồ tường: Instant và Clock
+### 3.1. Wall Clock: Instant and Clock
 
-Instant biểu diễn một thời điểm trên dòng thời gian UTC. Clock là abstraction cung cấp thời điểm hiện tại và cho phép thay nguồn thời gian trong kiểm thử.
+`Instant` represents a point on the UTC timeline. `Clock` is an abstraction that provides the current instant and allows replacing the time source in tests.
 
     Instant now = Instant.now();
     Instant receivedAt = clock.instant();
 
-Đồng hồ tường phù hợp để:
+A wall clock is suitable for:
 
-- Ghi timestamp vào event, log hoặc database.
-- So sánh thời điểm giữa các hệ thống khi đồng hồ đã được đồng bộ ở mức chấp nhận được.
-- Tạo deadline nghiệp vụ có thể lưu và truyền qua mạng.
-- Hiển thị ngày giờ cho người dùng sau khi chuyển sang múi giờ phù hợp.
+- Recording timestamps in events, logs, or databases.
+- Comparing points in time across systems when clocks are synchronized to an acceptable degree.
+- Creating business deadlines that can be stored and transmitted over a network.
+- Displaying date and time to users after converting to an appropriate time zone.
 
-Đồng hồ tường có thể được điều chỉnh bởi hệ điều hành hoặc dịch vụ đồng bộ thời gian. Vì vậy, hai lần đọc liên tiếp có thể không tăng đều; thời gian có thể nhảy tiến hoặc lùi. Đồng hồ của hai máy cũng có thể lệch nhau. Không nên dùng Instant.now() hoặc System.currentTimeMillis() để đo chính xác thời lượng của một thao tác dài.
+A wall clock can be adjusted by the operating system or a time-synchronization service. Therefore, two consecutive reads may not advance evenly; time may jump forward or backward. Clocks on two machines can also drift apart. Do not use `Instant.now()` or `System.currentTimeMillis()` to accurately measure the duration of an operation.
 
-### 3.2. Đồng hồ đơn điệu: đo khoảng thời gian
+### 3.2. Monotonic Clock: Measuring Elapsed Time
 
-Để đo thời lượng trong cùng tiến trình, dùng System.nanoTime(). Giá trị này không phải timestamp lịch và không thể chuyển thành ngày giờ UTC; nó được thiết kế để so sánh hiệu giữa hai lần đọc.
+To measure duration within the same process, use `System.nanoTime()`. This value is not a calendar timestamp and cannot be converted into a UTC date/time; it is designed for comparing the difference between two readings.
 
     long startedAt = System.nanoTime();
     performWork();
     long elapsedNanos = System.nanoTime() - startedAt;
 
-Phép trừ này cho thời lượng đã trôi qua và không bị ảnh hưởng bởi việc đồng hồ tường được chỉnh giờ. Không lưu nanoTime() như timestamp nghiệp vụ và không so sánh trực tiếp giá trị nanoTime() giữa hai máy.
+This subtraction yields the elapsed duration and is unaffected by wall-clock adjustments. Do not store `nanoTime()` as a business timestamp, and do not compare `nanoTime()` values directly across two machines.
 
-Với xử lý reactive, cần bắt đầu đo ở thời điểm subscription thực sự chạy, không phải lúc lắp ráp publisher:
+With reactive processing, start measuring at the moment the subscription actually runs, not when assembling the publisher:
 
     Mono<Result> measured =
         Mono.defer(() -> {
@@ -118,33 +118,33 @@ Với xử lý reactive, cần bắt đầu đo ở thời điểm subscription 
                 });
         });
 
-Mono.defer tạo mốc bắt đầu riêng cho mỗi subscription. doFinally ghi nhận thời lượng khi luồng hoàn tất, lỗi hoặc bị hủy. Nếu đặt long startedAt bên ngoài defer, thời gian chờ giữa lúc assembly và lúc subscribe cũng có thể bị tính nhầm vào thời lượng xử lý.
+`Mono.defer` creates a separate start point for each subscription. `doFinally` records the duration when the stream completes, errors, or is cancelled. If `long startedAt` is placed outside `defer`, wait time between assembly and subscription may mistakenly be included in the processing duration.
 
-### 3.3. Múi giờ không phải là loại đồng hồ
+### 3.3. A Time Zone Is Not a Clock Type
 
-Instant không mang múi giờ; nó xác định một thời điểm UTC. Múi giờ chỉ tham gia khi chuyển thời điểm đó thành ngày giờ địa phương để hiển thị hoặc áp dụng quy tắc lịch.
+`Instant` carries no time zone; it identifies a point in UTC. A time zone only comes into play when converting that point in time into local date and time for display or for applying calendar rules.
 
     ZonedDateTime localTime =
         receivedAt.atZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 
-Lưu timestamp dưới dạng Instant giúp dữ liệu trao đổi giữa các dịch vụ nhất quán. Chỉ chuyển sang ZonedDateTime ở nơi cần áp dụng múi giờ, chẳng hạn hiển thị lịch hoặc tính giờ làm việc tại một địa điểm.
+Storing timestamps as `Instant` keeps data exchanged between services consistent. Convert to `ZonedDateTime` only where a time zone must be applied, such as displaying a schedule or calculating business hours at a specific location.
 
-## 4. Độ trễ: chọn đúng hai mốc để trừ
+## 4. Latency: Choosing the Right Two Points to Subtract
 
-“Độ trễ” không phải một đại lượng duy nhất. Cần xác định đang đo khoảng nào:
+"Latency" is not a single quantity. You need to identify which interval is being measured:
 
-| Chỉ số | Công thức khái quát | Ý nghĩa |
+| Metric | General Formula | Meaning |
 |---|---|---|
-| Ingestion delay | receivedAt − occurredAt | Thời gian từ lúc sự kiện xảy ra đến lúc ứng dụng nhận |
-| Queue delay | processingStartedAt − receivedAt | Thời gian sự kiện chờ trước khi xử lý |
-| Processing duration | processingCompleted − processingStarted | Thời gian một bước xử lý |
-| End-to-end duration | completedAt − occurredAt | Thời gian từ lúc xảy ra đến khi có kết quả |
+| Ingestion delay | receivedAt − occurredAt | Time from when the event occurred until the application receives it |
+| Queue delay | processingStartedAt − receivedAt | Time the event waits before being processed |
+| Processing duration | processingCompleted − processingStarted | Duration of a processing step |
+| End-to-end duration | completedAt − occurredAt | Time from occurrence until a result is produced |
 
-Ingestion delay và end-to-end duration thường trừ các timestamp được tạo ở những máy khác nhau. Kết quả có thể bị ảnh hưởng bởi clock skew, tức độ lệch giữa đồng hồ nguồn và đồng hồ ứng dụng. Nếu nguồn phát sự kiện nhanh hơn đồng hồ nhận, phép trừ có thể cho kết quả âm.
+Ingestion delay and end-to-end duration often subtract timestamps generated on different machines. The result can be affected by clock skew, the offset between the source clock and the application clock. If the event source clock runs ahead of the receiving clock, subtraction can yield a negative result.
 
-Với queue delay hoặc processing duration trong cùng tiến trình, ưu tiên đo bằng System.nanoTime() để tránh điều chỉnh đồng hồ tường. Nếu cần ghi timestamp để đối chiếu giữa các dịch vụ, vẫn lưu Instant riêng và hiểu rằng độ chính xác phụ thuộc đồng bộ đồng hồ.
+For queue delay or processing duration within the same process, prefer measuring with `System.nanoTime()` to avoid wall-clock adjustments. If timestamps are needed for cross-service correlation, still store `Instant` separately and understand that accuracy depends on clock synchronization.
 
-Ví dụ ghi nhận thời điểm xử lý:
+Example of recording processing times:
 
     Mono<ProcessedEvent> process(ReceivedSensorEvent received) {
         return Mono.defer(() -> {
@@ -166,13 +166,13 @@ Ví dụ ghi nhận thời điểm xử lý:
         });
     }
 
-Trong ví dụ, processingStartedAt và thời điểm hoàn tất dùng cho log hoặc truy vết. durationNanos dùng để đo chính xác hơn thời lượng trong tiến trình. Mô hình dữ liệu thực tế có thể cần thêm correlation ID, event ID và trạng thái kết thúc.
+In this example, `processingStartedAt` and the completion timestamp are used for logs or tracing. `durationNanos` is used to measure in-process duration more accurately. A real data model may also need a correlation ID, event ID, and completion status.
 
-## 5. Vai trò của Scheduler trong các toán tử theo thời gian
+## 5. Role of Scheduler in Time-Based Operators
 
-Reactor Scheduler vừa quyết định nơi thực thi task, vừa cung cấp nguồn thời gian để lập lịch các thao tác. Các toán tử như interval, delayElements, timeout, buffer(Duration) và window(Duration) dựa vào Scheduler để xác định khi nào phát tick, trì hoãn tín hiệu hoặc đóng một cửa sổ.
+A Reactor `Scheduler` both decides where tasks execute and provides the time source for scheduling operations. Operators such as `interval`, `delayElements`, `timeout`, `buffer(Duration)`, and `window(Duration)` rely on a `Scheduler` to determine when to emit a tick, delay a signal, or close a window.
 
-Ví dụ:
+Example:
 
     Flux<Long> ticks =
         Flux.interval(Duration.ofSeconds(1));
@@ -180,9 +180,9 @@ Ví dụ:
     Flux<Event> delayed =
         events.delayElements(Duration.ofMillis(250));
 
-Flux.interval phát dãy số theo chu kỳ. delayElements trì hoãn từng phần tử trước khi chuyển xuống downstream. Những toán tử này không sửa event time bên trong payload; chúng điều khiển thời điểm tín hiệu được phát trong pipeline.
+`Flux.interval` emits a sequence of numbers periodically. `delayElements` delays each element before passing it downstream. These operators do not alter event time inside the payload; they control when signals are emitted in the pipeline.
 
-Có thể chỉ định Scheduler tường minh:
+An explicit `Scheduler` can be specified:
 
     Flux<Event> delayed =
         events.delayElements(
@@ -190,26 +190,26 @@ Có thể chỉ định Scheduler tường minh:
             Schedulers.parallel()
         );
 
-Việc truyền Scheduler giúp kiểm soát nơi các task theo thời gian được thực thi và thuận tiện khi cấu hình hoặc kiểm thử. Nó không có nghĩa dữ liệu sự kiện được sắp xếp theo timestamp nghiệp vụ.
+Passing a `Scheduler` helps control where time-based tasks run and is convenient for configuration or testing. It does not mean event data is sorted by business timestamp.
 
-### 5.1. Thời gian của toán tử không phải event time
+### 5.1. Operator Time Is Not Event Time
 
-Các toán tử như window(Duration.ofSeconds(10)) và buffer(Duration.ofSeconds(10)) tạo nhóm theo nhịp thời gian của Scheduler tại vị trí toán tử. Với nguồn sự kiện đến từ mạng, đây thường là processing-time window: phần tử được đưa vào cửa sổ dựa trên lúc pipeline quan sát nó.
+Operators such as `window(Duration.ofSeconds(10))` and `buffer(Duration.ofSeconds(10))` form groups according to the `Scheduler`'s clock cadence at the operator's position. For event sources arriving over the network, these are typically processing-time windows: elements are placed into a window based on when the pipeline observes them.
 
     Flux<List<Event>> batches =
         events.buffer(Duration.ofSeconds(10));
 
-Ví dụ, sự kiện có occurredAt lúc 10:00:01 nhưng chỉ đến ứng dụng lúc 10:00:14 sẽ được gom theo cửa sổ mà pipeline đang mở lúc 10:00:14. Nó không tự động quay lại cửa sổ 10:00:00 chỉ vì timestamp trong payload cũ hơn.
+For example, an event with `occurredAt` at 10:00:01 that only reaches the application at 10:00:14 will be grouped into the window the pipeline has open at 10:00:14. It does not automatically go back into the 10:00:00 window just because its payload timestamp is older.
 
-Đây là hành vi phù hợp cho nhiều tác vụ vận hành, như gom request theo mỗi mười giây hoặc tổng hợp throughput theo thời gian hệ thống nhận. Nếu yêu cầu là thống kê theo thời điểm nghiệp vụ xảy ra, cần xây dựng logic event-time riêng hoặc dùng một hệ thống xử lý stream có hỗ trợ watermark và xử lý sự kiện đến muộn.
+This behavior is appropriate for many operational tasks, such as batching requests every ten seconds or aggregating throughput by system ingestion time. If the requirement is to aggregate by business occurrence time, you must build custom event-time logic or use a stream-processing system that supports watermarks and late-event handling.
 
-## 6. timestamp() và elapsed() trong Reactor
+## 6. timestamp() and elapsed() in Reactor
 
-Hai toán tử hữu ích để quan sát thời gian ở vị trí một pipeline xử lý tín hiệu là timestamp() và elapsed().
+Two useful operators for observing time at a specific position in a signal-processing pipeline are `timestamp()` and `elapsed()`.
 
-### 6.1. timestamp(): gắn thời điểm quan sát
+### 6.1. timestamp(): Attaching Observation Time
 
-timestamp() biến mỗi phần tử thành một cặp gồm timestamp tính bằng milliseconds và giá trị gốc. Timestamp này phản ánh thời điểm Scheduler của operator quan sát phần tử, không nhất thiết là event time trong payload.
+`timestamp()` transforms each element into a tuple containing a timestamp in milliseconds and the original value. This timestamp reflects when the operator's `Scheduler` observes the element, not necessarily the event time in the payload.
 
     Flux<Tuple2<Long, Event>> observed =
         events.timestamp();
@@ -221,18 +221,18 @@ timestamp() biến mỗi phần tử thành một cặp gồm timestamp tính b�
                 tuple.getT2()
             ));
 
-Nếu cần giữ cả thời gian nguồn và thời gian quan sát, hãy lưu chúng ở hai trường riêng. Đặt timestamp() ngay sau nguồn nhận dữ liệu giúp đo mốc quan sát sớm; đặt sau một operator có thể làm timestamp phản ánh thời điểm phần tử đi qua vị trí muộn hơn trong pipeline.
+If both source time and observation time must be kept, store them in two separate fields. Placing `timestamp()` right after the data ingestion source measures an early observation point; placing it after an operator may cause the timestamp to reflect when the element passes a later stage in the pipeline.
 
-Có thể truyền Scheduler cho timestamp để chỉ rõ nguồn thời gian:
+A `Scheduler` can be passed to `timestamp` to specify the time source explicitly:
 
     Flux<Tuple2<Long, Event>> observed =
         events.timestamp(Schedulers.parallel());
 
-### 6.2. elapsed(): đo khoảng cách giữa các tín hiệu
+### 6.2. elapsed(): Measuring Intervals Between Signals
 
-elapsed() phát một cặp gồm số milliseconds đã trôi qua và phần tử hiện tại. Với phần tử đầu tiên, khoảng thời gian được tính từ lúc subscription bắt đầu; với các phần tử tiếp theo, khoảng thời gian được tính từ tín hiệu trước đó.
+`elapsed()` emits a tuple containing the number of elapsed milliseconds and the current element. For the first element, the interval is measured from when subscription started; for subsequent elements, the interval is measured from the previous signal.
 
-Khoảng thời gian của operator được tính theo nguồn thời gian của Scheduler mà nó sử dụng. Điều này phù hợp để quan sát nhịp tín hiệu trong pipeline và có thể kiểm soát bằng virtual time khi kiểm thử. Nếu cần phép đo thời lượng đơn điệu, độc lập với điều chỉnh đồng hồ tường, hãy đo bằng System.nanoTime() quanh thao tác cần theo dõi.
+The operator's interval is computed using the time source of the `Scheduler` it uses. This is suitable for observing signal cadence in a pipeline and can be controlled with virtual time in tests. If you need a monotonic duration measurement independent of wall-clock adjustments, measure using `System.nanoTime()` around the operation being tracked.
 
     Flux<Tuple2<Long, Event>> gaps =
         events.elapsed();
@@ -244,46 +244,46 @@ Khoảng thời gian của operator được tính theo nguồn thời gian củ
             )
             .map(Tuple2::getT2);
 
-Operator này hữu ích để đo khoảng cách giữa các tín hiệu mà pipeline quan sát. Nó không đo thời gian xử lý hoàn tất của từng event nếu handler xử lý bất đồng bộ ở phía sau. Để đo thời lượng xử lý, đặt phép đo quanh publisher thực hiện công việc như ví dụ Mono.defer ở phần trước.
+This operator is useful for measuring the interval between signals observed by the pipeline. It does not measure the completion processing time of each event if a downstream handler processes asynchronously. To measure processing duration, place the measurement around the publisher performing the work as in the `Mono.defer` example earlier.
 
-## 7. Event time, thứ tự sự kiện và dữ liệu đến muộn
+## 7. Event Time, Event Ordering, and Late Data
 
-Trong hệ thống phân tán, thứ tự đến không nhất thiết là thứ tự xảy ra. Một sự kiện cũ có thể bị giữ trong mạng hoặc broker và đến sau sự kiện mới. Nếu sắp xếp chỉ theo ingestion time, báo cáo có thể phản ánh thứ tự nhận chứ không phản ánh thứ tự nghiệp vụ.
+In distributed systems, arrival order is not necessarily occurrence order. An older event may be held up in the network or broker and arrive after a newer event. If ordering relies solely on ingestion time, reports may reflect arrival order rather than business order.
 
-Ví dụ:
+Example:
 
-| Sự kiện | Event time | Thời điểm nhận |
+| Event | Event time | Ingestion time |
 |---|---|---|
 | A | 10:00:01 | 10:00:02 |
 | B | 10:00:03 | 10:00:04 |
 | C | 10:00:02 | 10:00:09 |
 
-Thứ tự nhận là A, B, C; thứ tự event time là A, C, B. Nếu tính tổng theo từng phút, thứ tự có thể không quan trọng. Nếu phát hiện chuyển trạng thái, tính chuỗi hành vi hoặc xử lý giao dịch phụ thuộc thứ tự, cần xác định quy tắc sắp xếp và xử lý late event.
+The arrival order is A, B, C; the event-time order is A, C, B. When summing counts per minute, order might not matter. When detecting state transitions, computing behavior sequences, or processing order-dependent transactions, ordering rules and late-event handling must be defined.
 
-Một timestamp đơn lẻ không luôn đủ để xác định thứ tự tuyệt đối. Có thể kết hợp:
+A single timestamp is not always enough to establish a strict total order. You can combine:
 
-- Sequence number do nguồn cấp trong phạm vi một thiết bị hoặc partition.
-- Event ID để nhận diện và loại trùng.
-- Event time để nhóm theo thời điểm nghiệp vụ.
-- Quy tắc tie-breaker khi nhiều sự kiện có cùng timestamp.
+- A sequence number issued by the source within a device or partition scope.
+- An event ID for identification and deduplication.
+- Event time for grouping by business occurrence time.
+- A tie-breaker rule when multiple events share the same timestamp.
 
-Không nên giả định timestamp từ nhiều máy luôn có độ chính xác đủ để xác định thứ tự từng millisecond. Nếu thứ tự là yêu cầu nghiệp vụ nghiêm ngặt, ưu tiên sequence hoặc thứ tự được bảo đảm bởi partition/aggregate phù hợp.
+Do not assume timestamps from multiple machines always have enough accuracy to determine millisecond-level ordering. If ordering is a strict business requirement, prefer sequences or ordering guaranteed by an appropriate partition or aggregate.
 
-### 7.1. Watermark và late event
+### 7.1. Watermarks and Late Events
 
-Khi xử lý theo event time, hệ thống cần một cách ước lượng rằng phần lớn sự kiện trước một mốc đã đến. Watermark là mốc tiến độ sự kiện được hệ thống xem là đã đủ an toàn để đóng hoặc hoàn tất một cửa sổ event-time, theo chính sách cho phép dữ liệu đến muộn.
+When processing by event time, the system needs a way to estimate that most events prior to a given mark have arrived. A watermark is an event-progress threshold that the system considers safe enough to close or finalize an event-time window, according to a policy allowing late data.
 
-Một cách hình dung đơn giản là lấy timestamp lớn nhất đã quan sát trừ đi khoảng trễ cho phép:
+A simple way to picture it is taking the largest observed timestamp minus an allowed lateness interval:
 
     watermark = maxEventTimeSeen - allowedLateness
 
-Nếu watermark đã vượt qua thời điểm kết thúc cửa sổ, một sự kiện đến sau nhưng có event time nằm trong cửa sổ cũ được xem là late event. Hệ thống cần chính sách rõ ràng: bỏ qua, cập nhật kết quả đã phát, phát correction hoặc đưa sự kiện sang luồng xử lý riêng.
+If the watermark has passed the end of a window, an event arriving later whose event time falls inside the old window is considered a late event. The system needs an explicit policy: drop it, update the previously emitted result, emit a correction, or route the event to a separate handling stream.
 
-Watermark không đơn giản là Instant.now(). Nó biểu thị tiến độ mà hệ thống suy ra từ dữ liệu và giả định về độ trễ. Reactor Core cung cấp nhiều toán tử thời gian dựa trên Scheduler, nhưng không tự động biến window(Duration) thành cửa sổ event-time có watermark. Nếu cần semantics event-time đầy đủ, phải xây dựng cơ chế theo timestamp và watermark hoặc dùng công cụ stream processing chuyên dụng.
+A watermark is not simply `Instant.now()`. It represents progress inferred by the system from the data and assumptions about delay. Reactor Core provides many Scheduler-based time operators, but it does not automatically turn `window(Duration)` into an event-time window with watermarks. If full event-time semantics are required, you must build a timestamp-and-watermark mechanism or use a dedicated stream-processing tool.
 
-## 8. Kiểm thử thời gian với Clock cố định
+## 8. Testing Time with a Fixed Clock
 
-Logic nghiệp vụ tạo timestamp bằng Clock có thể được kiểm thử mà không cần chờ đồng hồ thật:
+Business logic that generates timestamps using `Clock` can be tested without waiting on a real clock:
 
     import java.time.Clock;
     import java.time.Instant;
@@ -296,9 +296,9 @@ Logic nghiệp vụ tạo timestamp bằng Clock có thể được kiểm thử
 
     Instant receivedAt = fixedClock.instant();
 
-Mỗi lần gọi instant() trên fixed clock đều trả cùng một thời điểm. Điều này hữu ích khi kiểm tra logic như xác định bản tin đến muộn, gán ingestion timestamp hoặc tính ngày nghiệp vụ.
+Every call to `instant()` on a fixed clock returns the exact same point in time. This is useful when testing logic such as detecting late messages, assigning ingestion timestamps, or computing business dates.
 
-Có thể kiểm tra việc thay clock bằng constructor injection:
+Substituting the clock can be tested via constructor injection:
 
     class EventStampingService {
         private final Clock clock;
@@ -312,15 +312,15 @@ Có thể kiểm tra việc thay clock bằng constructor injection:
         }
     }
 
-Trong production truyền Clock.systemUTC(), còn trong unit test truyền Clock.fixed(...). Không cần thay đổi logic nghiệp vụ chỉ để kiểm soát thời gian.
+In production, pass `Clock.systemUTC()`, while in unit tests pass `Clock.fixed(...)`. There is no need to alter business logic just to control time.
 
-Lưu ý: Clock.fixed chỉ cố định thời gian mà mã ứng dụng đọc từ Clock. Nó không tự thay đổi thời gian của Reactor Scheduler. Một toán tử delayElements vẫn dùng Scheduler riêng và có thể tiếp tục chờ theo thời gian thực nếu không cấu hình virtual time.
+Note: `Clock.fixed` only fixes the time that application code reads from `Clock`. It does not automatically change the time of a Reactor `Scheduler`. A `delayElements` operator still uses its own `Scheduler` and may continue waiting in real time if virtual time is not configured.
 
-## 9. Kiểm thử toán tử thời gian bằng virtual time
+## 9. Testing Time Operators with Virtual Time
 
-Chờ thật trong kiểm thử làm test chậm và dễ không ổn định. StepVerifier hỗ trợ virtual time để tiến đồng hồ giả lập qua các khoảng thời gian mà không phải chờ tương ứng ngoài đời.
+Real waiting in tests makes tests slow and prone to flakiness. `StepVerifier` supports virtual time to advance a simulated clock across time intervals without waiting for corresponding wall-clock time.
 
-Ví dụ kiểm tra Flux.interval:
+Example testing `Flux.interval`:
 
     import java.time.Duration;
     import reactor.core.publisher.Flux;
@@ -334,53 +334,53 @@ Ví dụ kiểm tra Flux.interval:
         .expectNext(0L, 1L, 2L)
         .verifyComplete();
 
-Publisher được tạo bên trong Supplier truyền cho withVirtualTime. Nhờ vậy, virtual scheduler được cài đặt trước khi các toán tử thời gian được lắp ráp. thenAwait tiến thời gian giả lập ba giây và verifier xác nhận ba tick cùng tín hiệu hoàn tất.
+The Publisher is created inside the `Supplier` passed to `withVirtualTime`. This ensures the virtual scheduler is installed before the time operators are assembled. `thenAwait` advances simulated time by three seconds, and the verifier asserts three ticks along with the completion signal.
 
-Nếu truyền một Scheduler tường minh do ứng dụng tự tạo vào operator, StepVerifier không nhất thiết thay thế Scheduler đó. Trong trường hợp này, hãy inject Scheduler vào thành phần cần kiểm thử và cung cấp virtual scheduler tương ứng trong test.
+If an explicit application-created `Scheduler` is passed into an operator, `StepVerifier` does not necessarily replace that `Scheduler`. In that case, inject the `Scheduler` into the component under test and supply a corresponding virtual scheduler in the test.
 
-Có thể kết hợp Clock cố định và virtual time: Clock kiểm soát timestamp nghiệp vụ, còn virtual scheduler kiểm soát timer và delay của Reactor. Hai nguồn thời gian giải quyết hai nhu cầu khác nhau và cần được cấu hình độc lập.
+A fixed `Clock` and virtual time can be combined: `Clock` controls business timestamps, while the virtual scheduler controls Reactor timers and delays. These two time sources address two different needs and must be configured independently.
 
-## 10. Chọn nguồn thời gian cho từng mục đích
+## 10. Choosing a Time Source for Each Purpose
 
-| Nhu cầu | Nên dùng | Tránh dùng |
+| Need | Prefer | Avoid |
 |---|---|---|
-| Lưu thời điểm sự kiện xảy ra | Instant do nguồn cung cấp | Thời điểm pipeline nhận thay cho event time |
-| Tạo ingestion timestamp | Clock.instant() | System.nanoTime() |
-| Ghi timestamp xử lý để truy vết | Clock.instant() hoặc timestamp từ Scheduler | Giá trị nanoTime như ngày giờ |
-| Đo thời lượng xử lý trong một tiến trình | System.nanoTime() hoặc công cụ đo dựa trên monotonic time | Hiệu hai lần Instant.now() khi cần đo chính xác |
-| Lập lịch interval, delay, timeout | Reactor Scheduler | Tự dùng Thread.sleep trong pipeline |
-| Kiểm thử timer Reactor | StepVerifier virtual time và Scheduler có thể thay thế | Chờ nhiều giây trong test |
-| Gom nhóm theo thời điểm nghiệp vụ | Event timestamp và logic event-time/watermark | Mặc định dùng buffer(Duration) hoặc window(Duration) |
+| Storing when an event occurred | `Instant` provided by the source | Pipeline ingestion time in place of event time |
+| Generating an ingestion timestamp | `Clock.instant()` | `System.nanoTime()` |
+| Recording processing timestamps for tracing | `Clock.instant()` or timestamp from a `Scheduler` | `nanoTime` values as calendar date/time |
+| Measuring processing duration within one process | `System.nanoTime()` or tools based on monotonic time | Difference of two `Instant.now()` calls when precise measurement is needed |
+| Scheduling intervals, delays, timeouts | Reactor `Scheduler` | Manually calling `Thread.sleep` in a pipeline |
+| Testing Reactor timers | `StepVerifier` virtual time and replaceable `Scheduler` | Waiting multiple seconds in tests |
+| Grouping by business occurrence time | Event timestamp and event-time/watermark logic | Using `buffer(Duration)` or `window(Duration)` by default |
 
-Một nguyên tắc hữu ích là ghi rõ tên trường theo ngữ nghĩa: occurredAt, receivedAt, processingStartedAt, completedAt. Tránh một trường chung tên timestamp nếu không có quy ước rõ ràng về thời điểm nó đại diện.
+A helpful rule is to name fields clearly by their semantics: `occurredAt`, `receivedAt`, `processingStartedAt`, `completedAt`. Avoid a generic field named `timestamp` unless there is an explicit convention for which point in time it represents.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-**Dùng processing time làm event time.** Sự kiện đến trễ sẽ bị gán vào cửa sổ sai với thời điểm nghiệp vụ. Hãy giữ timestamp do nguồn cung cấp và tạo ingestion time riêng.
+**Using processing time as event time.** Delayed events will be assigned to the wrong window relative to their business occurrence time. Preserve the source-provided timestamp and create ingestion time separately.
 
-**Dùng đồng hồ tường để đo thời lượng.** Đồng hồ hệ thống có thể bị điều chỉnh. Dùng System.nanoTime() cho phép đo khoảng thời gian trong cùng tiến trình.
+**Using a wall clock to measure duration.** The system clock can be adjusted. Use `System.nanoTime()` for measuring time intervals within the same process.
 
-**Cho rằng buffer(Duration) nhóm theo timestamp trong payload.** Operator dựa trên Scheduler và thời điểm tín hiệu đi qua pipeline. Event-time window cần logic riêng.
+**Assuming `buffer(Duration)` groups by payload timestamps.** The operator relies on a `Scheduler` and when signals pass through the pipeline. Event-time windows require dedicated logic.
 
-**Cho rằng timestamp() trả lại timestamp gốc của event.** Nó gắn thời điểm operator quan sát tín hiệu. Muốn biết lúc sự kiện xảy ra, đọc trường event time trong payload.
+**Assuming `timestamp()` returns the event's original timestamp.** It attaches the time the operator observes the signal. To know when the event occurred, read the event-time field in the payload.
 
-**Đặt mốc bắt đầu đo ở assembly.** Publisher có thể được subscribe muộn hoặc nhiều lần. Dùng defer để tạo mốc đo riêng cho mỗi subscription.
+**Placing measurement start points at assembly time.** A Publisher may be subscribed to lazily or multiple times. Use `defer` to create a separate start point for each subscription.
 
-**Cho rằng Clock cố định cũng điều khiển Reactor timer.** Clock và Scheduler là hai abstraction độc lập. Dùng Clock cho timestamp ứng dụng và virtual scheduler cho toán tử thời gian.
+**Assuming a fixed `Clock` also controls Reactor timers.** `Clock` and `Scheduler` are two independent abstractions. Use `Clock` for application timestamps and a virtual scheduler for time operators.
 
-**Tin tuyệt đối vào timestamp của thiết bị.** Đồng hồ nguồn có thể lệch hoặc nhảy. Kiểm tra timestamp bất thường, giữ sequence number và xác định chính sách cho sự kiện đến muộn.
+**Trusting device timestamps unconditionally.** Source clocks can drift or jump. Check for anomalous timestamps, keep sequence numbers, and define a policy for late events.
 
-## 12. Checklist thiết kế pipeline có yếu tố thời gian
+## 12. Checklist for Designing Time-Aware Pipelines
 
-Trước khi thêm toán tử thời gian, hãy xác định:
+Before adding time operators, determine:
 
-1. Thời điểm nào là event time, ingestion time và processing time?
-2. Timestamp do thành phần nào tạo ra, dùng đồng hồ nào và có thể lệch bao nhiêu?
-3. Cần đo một thời điểm lịch hay đo thời lượng trôi qua?
-4. Toán tử đang dùng Scheduler nào và thời gian được tính ở vị trí nào trong pipeline?
-5. Cửa sổ cần theo processing time hay event time?
-6. Nếu sự kiện đến muộn hoặc timestamp nằm trong tương lai, hệ thống xử lý ra sao?
-7. Có cần sequence number hoặc event ID để xác định thứ tự và loại trùng không?
-8. Kiểm thử đã tách Clock của nghiệp vụ khỏi Scheduler của Reactor chưa?
+1. Which points represent event time, ingestion time, and processing time?
+2. Which component generates each timestamp, which clock does it use, and how much can it drift?
+3. Do you need to measure a calendar point in time or an elapsed duration?
+4. Which `Scheduler` is the operator using, and at what position in the pipeline is time measured?
+5. Should windows follow processing time or event time?
+6. If events arrive late or carry timestamps in the future, how does the system handle them?
+7. Are sequence numbers or event IDs needed to determine order and deduplicate?
+8. Do tests separate business `Clock` from Reactor `Scheduler`?
 
-Khi phân biệt đúng thời gian sự kiện, thời gian tiếp nhận và thời gian xử lý, pipeline reactive có thể vừa phản ánh chính xác ngữ nghĩa nghiệp vụ vừa đo được hiệu năng vận hành. Clock, System.nanoTime() và Reactor Scheduler bổ sung cho nhau: mỗi công cụ phục vụ một loại thời gian, và việc chọn đúng công cụ giúp các toán tử thời gian hoạt động dễ dự đoán, dễ kiểm thử.
+When event time, ingestion time, and processing time are properly distinguished, a reactive pipeline can both accurately reflect business semantics and measure operational performance. `Clock`, `System.nanoTime()`, and Reactor `Scheduler` complement one another: each tool serves a distinct kind of time, and choosing the right one keeps time operators predictable and testable.

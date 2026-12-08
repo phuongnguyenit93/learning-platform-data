@@ -1,80 +1,80 @@
-# Đánh giá cấu trúc mới bằng khả năng hiểu và thực hiện thay đổi
+# Evaluating the New Structure by Understandability and Modifiability
 
-Trong chương **Tái cấu trúc** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tập trung vào một câu hỏi quan trọng sau khi refactor: **cấu trúc mới có thật sự giúp người khác hiểu hệ thống và thực hiện những thay đổi tiếp theo an toàn hơn không?**
+In the **Refactoring** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we focus on a crucial question after refactoring: **does the new structure genuinely help others understand the system and carry out subsequent changes more safely?**
 
-Mục tiêu của **CODE_QUALITY_FUNDAMENTALS** là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Một lần tái cấu trúc có thể khiến phương thức ngắn hơn, số cảnh báo của công cụ giảm và sơ đồ lớp trông cân đối hơn. Nhưng nếu người bảo trì phải lần qua nhiều interface không cần thiết, sửa ba nơi cho một quy tắc, hoặc không biết test nào bảo vệ hành vi, cấu trúc mới chưa chắc tốt hơn.
+The goal of **CODE_QUALITY_FUNDAMENTALS** is understanding the properties that determine whether source code is **reliable, understandable, and easy to change**. A refactoring might shorten methods, lower static-tool warnings, and make class diagrams look balanced. Yet if maintainers must trace through pointless interfaces, edit three places for one rule, or cannot tell which tests protect behavior, the new structure is not necessarily better.
 
-> **Đánh giá refactoring bằng những công việc mà mã cần phục vụ: người đọc có tìm đúng nơi chịu trách nhiệm, hiểu hợp đồng, sửa một yêu cầu thật và xác minh hành vi dễ hơn không?**
+> **Evaluate refactoring by the tasks code must serve: can readers find the responsible spot, understand the contract, implement a real requirement change, and verify behavior more easily?**
 
-Bài học này đi từ việc xác định tiêu chí đánh giá, minh họa bằng mã Java trước–sau refactor, đến cách thử một tình huống thay đổi giả định và ra quyết định dựa trên bằng chứng. Tập trung là **chất lượng của cấu trúc mới**, không phải đếm số dòng được xóa.
+This lesson moves from defining evaluation criteria, through Java before–after illustrations, to testing a hypothetical change scenario and making evidence-backed decisions. The focus is **the quality of the new structure**, not counting deleted lines.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **refactor giữ nguyên hành vi** với **sửa lỗi** và **bổ sung tính năng**.
-2. Xác định dấu hiệu cấu trúc hỗ trợ **khả năng hiểu**: trách nhiệm rõ, dữ liệu có tên, luồng điều khiển truy vết được, phụ thuộc tường minh và bất biến dễ thấy.
-3. Xác định dấu hiệu hỗ trợ **khả năng thay đổi**: đúng chỗ cần sửa, ít điểm đồng bộ, tác động được giới hạn và có cách kiểm chứng.
-4. Lập **tình huống thay đổi đại diện** để so sánh cấu trúc trước–sau, thay vì chỉ xem chỉ số tĩnh.
-5. Sử dụng ví dụ Java/JUnit 5 để bảo vệ hành vi khi tập trung một quy tắc nghiệp vụ bị sao chép.
-6. Phân biệt độ phức tạp giảm thật với độ phức tạp chỉ bị **dời sang nhiều lớp hoặc interface**.
-7. Thiết kế phép quan sát về khả năng hiểu, thời gian tìm nơi sửa, phạm vi thay đổi và rủi ro hồi quy mà không đưa ra kết luận quá mức.
-8. Viết nhận xét code review giải thích **vì sao cấu trúc mới tốt hơn hoặc chưa tốt hơn** bằng hành vi và tình huống cụ thể.
+1. Distinguish **behavior-preserving refactoring** from **bug fixing** and **feature additions**.
+2. Identify structural signals supporting **understandability**: clear responsibilities, named data, traceable control flow, explicit dependencies, and visible invariants.
+3. Identify signals supporting **modifiability**: single right spot to edit, fewer sync points, contained impact, and verifiable checks.
+4. Design a **representative change scenario** to compare before–after structures, rather than relying solely on static metrics.
+5. Use Java/JUnit 5 examples to protect behavior when consolidating a duplicated business rule.
+6. Distinguish genuinely reduced complexity from complexity merely **dispersed across extra classes or interfaces**.
+7. Design observations around comprehension, location time, edit scope, and regression risk without overclaiming.
+8. Write code review comments explaining **why a new structure is or is not better** using concrete behaviors and scenarios.
 
-## 2. “Tốt hơn” phải được định nghĩa trước khi refactor
+## 2. "Better" Must Be Defined Before Refactoring
 
-Tái cấu trúc (*refactoring*) thường nhằm cải thiện **thiết kế nội bộ trong khi giữ nguyên hành vi quan sát được theo hợp đồng hiện tại**. Trong phạm vi đó, một phép đổi tên, trích xuất phương thức hay di chuyển quy tắc nghiệp vụ không nên tự ý đổi số tiền được tính, điều kiện ném ngoại lệ hoặc tác dụng phụ.
+*Refactoring* typically aims to improve **internal design while preserving observable behavior under the active contract**. Within that scope, renaming, extracting methods, or moving business rules should not arbitrarily change calculated amounts, exception conditions, or side effects.
 
-Một thay đổi cấu trúc được kỳ vọng cải thiện một hoặc vài thuộc tính:
+A structural change is expected to improve one or several properties:
 
-| Thuộc tính | Câu hỏi đánh giá | Bằng chứng nên tìm |
+| Property | Evaluation Question | Evidence to Look For |
 | --- | --- | --- |
-| **Dễ hiểu** | Người mới có biết logic nào quyết định kết quả không? | Đọc được ý định, lần theo phụ thuộc hợp lý, giải thích đúng bất biến. |
-| **Dễ thay đổi** | Một yêu cầu tương tự có cần sửa đúng trách nhiệm không? | Số nơi phải cập nhật, mối phụ thuộc, phạm vi diff và thời gian tìm đúng nơi. |
-| **Dễ kiểm thử** | Có thể tạo đầu vào và quan sát kết quả mà không dựng cả hệ thống không? | Unit test ở ranh giới có ý nghĩa, khả năng fake phụ thuộc cần thiết. |
-| **Đáng tin cậy** | Hợp đồng cũ có được bảo vệ trong refactor không? | Test hồi quy, kiểm thử tích hợp phù hợp, xác minh ngoại lệ và tác dụng phụ. |
-| **Dễ vận hành** | Sự cố có dễ xác định nguyên nhân và khôi phục hơn không? | Trách nhiệm rõ, thông tin chẩn đoán phù hợp, ranh giới dữ liệu và tài nguyên. |
-| **Chi phí hợp lý** | Lợi ích có xứng với lớp trừu tượng và cách quản lý mới không? | Số khái niệm phải hiểu, phụ thuộc mới, migration và chi phí cập nhật lâu dài. |
+| **Understandable** | Can a newcomer see which logic decides the outcome? | Readable intent, logical dependency tracing, accurate explanation of invariants. |
+| **Modifiable** | Does a similar requirement touch the right responsibility? | Number of places needing updates, coupling, diff scope, and time to find the right spot. |
+| **Testable** | Can inputs be constructed and results observed without booting the whole system? | Unit tests at meaningful boundaries, ability to fake needed dependencies. |
+| **Reliable** | Was the old contract protected during refactoring? | Regression tests, suitable integration tests, verified exceptions and side effects. |
+| **Operable** | Are outages easier to diagnose and recover from? | Clear responsibilities, suitable diagnostic info, data and resource boundaries. |
+| **Reasonable cost** | Do benefits outweigh new abstraction layers and management overhead? | Concepts to learn, new dependencies, migration, and long-term maintenance cost. |
 
-**Tính đúng đắn là ràng buộc**, không phải lợi ích có thể đánh đổi tùy ý. Nếu sau refactor tính phí sai nhưng thời gian đọc mã giảm, đó không phải một refactor hoàn thành an toàn.
+**Correctness is a constraint**, not a benefit to trade away freely. If refactoring makes code faster to read yet miscalculates fees, it is not a safely completed refactoring.
 
-### 2.1. Đặt mục tiêu theo người sử dụng mã
+### 2.1. Set Goals Around Consumers of the Code
 
-Đánh giá phải gắn với công việc thực:
+Evaluation must tie to real work:
 
-- Người review muốn biết thay đổi có làm mất một nhánh nghiệp vụ không.
-- Người bảo trì muốn sửa chính sách trong một chỗ rõ trách nhiệm.
-- Người kiểm thử muốn tạo được ca ở đúng ngưỡng mà không gửi giao dịch thật.
-- Người vận hành muốn biết nơi cấu hình, phiên bản chính sách và cách rollback.
-- Người tích hợp muốn hợp đồng API không thay đổi ngoài chủ đích.
+- Reviewers want to know if the edit dropped a business branch.
+- Maintainers want to update policy in one clearly responsible spot.
+- Testers want to test exact threshold cases without sending real transactions.
+- Operators want to know where config, policy versions, and rollback live.
+- Integrators want API contracts unchanged unintentionally.
 
-Một bản refactor có thể tốt cho người đọc logic, nhưng gây khó cho nhóm triển khai nếu đưa thêm bước cấu hình không được mô tả. Vì vậy cần xem **toàn bộ công việc liên quan**.
+A refactoring might help logic readers yet burden deployment teams with undocumented configuration steps. Thus, assess **all related work**.
 
-## 3. Đừng coi điểm số hình thức là câu trả lời cuối
+## 3. Do Not Treat Formal Scores as the Final Answer
 
-Một số tín hiệu thường được dùng để tuyên bố refactor thành công:
+Signals often cited to declare a refactoring successful:
 
-- Số dòng giảm từ 300 xuống 100.
-- Một phương thức được chia thành mười phương thức nhỏ.
-- Cyclomatic complexity của hàm chính giảm.
-- Không còn mã lặp theo công cụ.
-- Nhiều interface được tạo “để dễ mở rộng”.
-- Test coverage tăng.
+- Line count dropped from 300 to 100.
+- One method split into ten small methods.
+- Main function's cyclomatic complexity fell.
+- Zero duplicated code reported by tools.
+- Multiple interfaces added "for extensibility".
+- Test coverage increased.
 
-Đây có thể là thông tin hữu ích, nhưng **không trực tiếp trả lời** liệu người khác hiểu hoặc thay đổi mã dễ hơn.
+These can be useful signals, yet **they do not directly answer** whether others understand or modify code more easily.
 
-### 3.1. Độ phức tạp có thể chỉ được phân tán
+### 3.1. Complexity May Merely Be Dispersed
 
-Trước:
+Before:
 
 ~~~java
 long fee(Order order) {
-    // Một phương thức lớn với nhiều quyết định rõ ngay tại đây.
+    // One large method with clear decisions right here.
     return computeFee(order);
 }
 ~~~
 
-Sau:
+After:
 
 ~~~java
 long fee(Order order) {
@@ -84,64 +84,64 @@ long fee(Order order) {
 }
 ~~~
 
-Mã ở phương thức `fee` đã ngắn, nhưng việc hiểu kết quả đòi người đọc tìm tới `resolver`, `contextFactory`, `strategy` và `execute`. Nếu các thành phần này có nhiệm vụ độc lập, sự phân tách có thể hợp lý. Nếu chỉ có một chính sách cố định, nó có thể làm tăng **chi phí điều hướng**.
+Code inside `fee` shrank, yet understanding the outcome forces readers to chase `resolver`, `contextFactory`, `strategy`, and `execute`. If those components carry independent responsibilities, separation may make sense. If there is only one fixed policy, it can inflate **navigation cost**.
 
-**Câu hỏi đúng:** có một khái niệm mới và một ranh giới trách nhiệm thật hay chỉ thêm tầng trung gian?
+**Right question:** is there a real new concept and responsibility boundary, or merely added middleman layers?
 
-### 3.2. Loại bỏ lặp cú pháp không luôn loại bỏ chi phí
+### 3.2. Removing Syntactic Repetition Does Not Always Remove Cost
 
-Hai phần mã giống nhau có thể biểu diễn **hai quy tắc độc lập**. Gộp chúng chỉ vì giống hình dạng có thể khiến hai nhóm sản phẩm phải thay đổi cùng một thư viện dù nhu cầu khác nhau.
+Two similar snippets might represent **two independent rules**. Merging them purely for shape can force two product teams to change the same library despite diverging needs.
 
-Ngược lại, hai đoạn chỉ vài dòng nhưng cùng định nghĩa một chính sách phải luôn nhất quán có thể tạo rủi ro cập nhật thiếu. Cần đánh giá **tri thức bị nhân bản**, không chỉ tỷ lệ token lặp.
+Conversely, two short snippets defining one policy that must stay consistent create missed-update risks. Evaluate **duplicated knowledge**, not duplicated token ratios alone.
 
-### 3.3. Một chỉ số tăng còn có thể che vấn đề khác
+### 3.3. One Rising Metric Can Hide Another Problem
 
-Độ bao phủ nhánh 100% không chứng minh quy tắc miễn phí ở đúng ngưỡng đã được test. Một class mới có ít phụ thuộc trực tiếp nhưng có thể vẫn truy cập singleton toàn cục. Một PR ít file sửa có thể chỉ chuyển logic sang một bộ cấu hình khó tìm.
+100% branch coverage does not prove the free-shipping threshold rule was tested. A new class with few direct dependencies might still read a global singleton. A PR touching few files might just push logic into a hard-to-find config file.
 
-Vì vậy, nên dùng metric để **gợi ý nơi cần xem**, rồi thử câu hỏi và nhiệm vụ cụ thể.
+Therefore, use metrics to **spot areas to inspect**, then test concrete questions and tasks.
 
-## 4. Xây dựng đường cơ sở: trước khi sửa, ai đang gặp khó gì?
+## 4. Establish a Baseline: Before Editing, Who Faced What Friction?
 
-Nếu không ghi lại vấn đề ban đầu, sau refactor ta thường chỉ có cảm giác “mã nhìn sạch hơn”. Một đánh giá có căn cứ nên xác định:
+Without recording the initial problem, post-refactoring assessment often reduces to "code looks cleaner". An evidence-backed evaluation specifies:
 
-1. **Tình huống thay đổi:** lần tới cần thêm điều kiện, sửa công thức, thay provider hay thêm loại dữ liệu nào?
-2. **Nơi người đọc phải tìm:** có bao nhiêu nơi chứa cùng quyết định; trách nhiệm có rõ không?
-3. **Các điều kiện rủi ro:** dữ liệu âm, null, đúng ngưỡng, đồng thời, thất bại của phụ thuộc?
-4. **Bằng chứng hiện có:** test, lịch sử PR, lỗi hồi quy hoặc nhận xét review?
-5. **Ràng buộc không được phá:** API, thứ tự tác dụng phụ, tính nhất quán, định dạng dữ liệu, hiệu năng?
-6. **Mục tiêu thực tế:** giảm số bản sao quy tắc, tăng khả năng cô lập test, giảm lần sửa thiếu hoặc làm rõ điểm sở hữu?
+1. **Change scenario:** next time, what condition, formula, provider, or data type will change?
+2. **Where readers must look:** how many places hold the same decision; is ownership clear?
+3. **Risk conditions:** negative data, nulls, exact thresholds, concurrency, dependency failures?
+4. **Existing evidence:** tests, PR history, regression bugs, or review comments?
+5. **Constraints not to break:** APIs, side-effect order, consistency, data formats, performance?
+6. **Practical goal:** fewer rule copies, isolated testability, fewer missed edits, or clearer ownership?
 
-### 4.1. Mô tả bằng tình huống thay vì nhãn “mùi mã”
+### 4.1. Describe With Scenarios Rather Than "Code Smell" Labels
 
-Không nên chỉ ghi:
+Avoid writing only:
 
-> “Có duplicate code, cần trích xuất.”
+> "Duplicate code found, needs extraction."
 
-Nên ghi:
+Prefer:
 
-> “Khi thêm một hạng khách hàng mới, hai màn hình báo phí dự tính đều phải cập nhật cùng một chính sách. Hiện tại chính sách nằm ở hai class và không có test chung cho cả hai. Refactor nên tạo một điểm sở hữu quy tắc, giúp lần thêm hạng tiếp theo không phải nhân bản điều kiện.”
+> "When adding a new customer tier, both shipping-estimate preview screens must update the same policy. Currently the policy lives in two classes without shared tests. Refactoring should establish one rule-owning spot so adding the next tier avoids duplicating conditions."
 
-Mô tả thứ hai cung cấp **tình huống tương lai, nguyên nhân và tiêu chí kiểm chứng**.
+The second description supplies **future scenario, cause, and verification criteria**.
 
-## 5. Ví dụ Java: hai đường báo giá đang nhân bản cùng chính sách
+## 5. Java Example: Two Quote Paths Duplicating the Same Policy
 
-Giả sử ứng dụng có hai màn hình cho khách xem **phí vận chuyển dự tính hiện tại**:
+Suppose an application has two screens showing customers **current estimated shipping fees**:
 
 - Checkout preview.
 - Delivery estimate preview.
 
-Cả hai phải dùng **cùng chính sách**:
+Both must apply **the exact same policy**:
 
-- `STANDARD` miễn phí vận chuyển từ 500.000 đơn vị tiền nhỏ nhất.
-- `PREMIUM` miễn phí từ 300.000.
-- Thấp hơn ngưỡng tương ứng chịu phí 30.000.
-- Ngưỡng áp dụng cho tổng tiền hàng **trước chiết khấu**.
-- Tổng tiền hàng âm là dữ liệu không hợp lệ.
-- Hạng khách hàng `null` là không hợp lệ.
+- `STANDARD` gets free shipping from 500,000 minor currency units.
+- `PREMIUM` gets free shipping from 300,000.
+- Below respective thresholds incurs a 30,000 fee.
+- Threshold applies to merchandise subtotal **before discount**.
+- Negative subtotal is invalid data.
+- `null` customer tier is invalid.
 
-**Giả định quan trọng:** đây là hai tính năng dự tính phí hiện hành, không phải xem lại hóa đơn đã chốt trong quá khứ. Hóa đơn lịch sử có thể cần đọc số tiền đã lưu thay vì tính lại theo chính sách mới.
+**Important assumption:** these are two live fee-estimation features, not reviewing already-locked historical invoices. Historical invoices may need to read persisted amounts rather than recalculating with new policies.
 
-### 5.1. Cấu trúc ban đầu
+### 5.1. Initial Structure
 
 ~~~java
 import java.util.Objects;
@@ -177,33 +177,33 @@ final class DeliveryEstimatePreview {
 }
 ~~~
 
-Hai phương thức ngắn, dễ đọc và trả kết quả đúng với đặc tả hiện tại. Vấn đề không phải chúng “trông xấu”; vấn đề là **một quy tắc duy nhất có hai nơi có thể sửa độc lập**.
+Both methods are short, readable, and faithful to the current spec. The problem is not that they "look ugly"; the problem is **a single rule having two places editable independently**.
 
-### 5.2. Thử tình huống thay đổi trước refactor
+### 5.2. Testing a Change Scenario Before Refactoring
 
-Yêu cầu giả định tiếp theo:
+Next hypothetical requirement:
 
-> “Thêm hạng `VIP`, miễn phí vận chuyển từ 200.000. Cả hai màn hình dự tính phải dùng cùng chính sách mới.”
+> "Add tier `VIP`, free shipping from 200,000. Both preview screens must use the new policy."
 
-Với thiết kế hiện tại, người bảo trì cần:
+With the current design, maintainers must:
 
-1. Thêm `VIP` vào `CustomerTier`.
-2. Tìm tất cả nơi dùng biểu thức `tier == PREMIUM ? 300_000 : 500_000`.
-3. Sửa điều kiện ở ít nhất hai class.
-4. Xác minh không có nơi nào khác vẫn coi `VIP` là `STANDARD`.
-5. Chạy test cho hai màn hình.
+1. Add `VIP` to `CustomerTier`.
+2. Search for every `tier == PREMIUM ? 300_000 : 500_000` expression.
+3. Update conditions across at least two classes.
+4. Verify nowhere else silently treats `VIP` as `STANDARD`.
+5. Run tests for both screens.
 
-Đây là **kịch bản đánh giá**, chưa phải yêu cầu được triển khai trong bài. Nó cho ta một cách hỏi cụ thể: **“Cấu trúc sau refactor có làm yêu cầu thêm VIP dễ tìm, ít nơi sửa và an toàn hơn không?”**
+This is an **evaluation scenario**, not yet a requirement implemented in the lesson. It provides a concrete question: **"Does the refactored structure make adding VIP easier to locate, edit in fewer places, and safer?"**
 
-### 5.3. Nguy cơ của nhánh mặc định
+### 5.3. Risk of Default Branches
 
-Trong mã ban đầu, `tier != PREMIUM` đều bị coi như STANDARD. Nếu chỉ thêm một enum `VIP` mà quên sửa một phương thức, test của STANDARD/PREMIUM vẫn có thể đỗ, trong khi VIP âm thầm nhận ngưỡng 500.000.
+In the initial code, any `tier != PREMIUM` fell into STANDARD. If someone adds enum `VIP` and forgets to update one method, STANDARD/PREMIUM tests keep passing while VIP silently receives the 500,000 threshold.
 
-Đây là ví dụ quan trọng về **khả năng thay đổi**: ranh giới thiết kế nên giúp người sửa biết khi chính sách chưa định nghĩa hạng mới, thay vì lặng lẽ dùng một giá trị mặc định không có căn cứ.
+This is a key lesson in **modifiability**: design boundaries should alert editors when an unconfigured tier lacks a policy, rather than silently falling back to an unjustified default.
 
-## 6. Refactor để một thành phần sở hữu quyết định phí
+## 6. Refactor So One Component Owns the Fee Decision
 
-Ta xác nhận một chính sách phục vụ cả hai màn hình. Một lựa chọn là đưa ngưỡng theo hạng vào đối tượng chính sách **bất biến**, có hợp đồng rõ. Ví dụ Java 17+:
+We establish one policy serving both screens. One option places per-tier thresholds inside an **immutable** policy object with a clear contract. Java 17+ example:
 
 ~~~java
 import java.util.Map;
@@ -221,10 +221,10 @@ final class ShippingPolicy {
             throw new IllegalArgumentException("Negative flat fee");
         }
 
-        // Bản sao không thể sửa qua Map API.
+        // Copy unmodifiable through the Map API.
         Map<CustomerTier, Long> snapshot = Map.copyOf(freeFromCents);
 
-        // Mỗi hạng được hỗ trợ phải có ngưỡng rõ ràng.
+        // Every supported tier must have an explicit threshold.
         for (long threshold : snapshot.values()) {
             if (threshold < 0) {
                 throw new IllegalArgumentException("Negative threshold");
@@ -252,7 +252,7 @@ final class ShippingPolicy {
 }
 ~~~
 
-Các thành phần giao diện chỉ còn vai trò gọi chính sách:
+The UI components now simply invoke the policy:
 
 ~~~java
 final class CheckoutPreview {
@@ -280,7 +280,7 @@ final class DeliveryEstimatePreview {
 }
 ~~~
 
-Khởi tạo chính sách cho hai hạng ban đầu:
+Instantiating the policy for the initial two tiers:
 
 ~~~java
 ShippingPolicy policy = new ShippingPolicy(
@@ -296,27 +296,27 @@ long feeA = checkout.shippingFee(400_000, CustomerTier.STANDARD); // 30_000
 long feeB = estimate.shippingFee(400_000, CustomerTier.PREMIUM);   // 0
 ~~~
 
-Để hiểu các đoạn mã, xem chúng như những phần của **một ví dụ hoàn chỉnh**, không đặt hai phiên bản `CheckoutPreview`/`DeliveryEstimatePreview` vào cùng một package và biên dịch đồng thời. Phiên bản trước và sau refactor được trình bày để so sánh thiết kế.
+To read these snippets, treat them as parts of **one complete example**, without placing both versions of `CheckoutPreview`/`DeliveryEstimatePreview` in the same package to compile simultaneously. Before and after versions are shown for design comparison.
 
-### 6.1. Cải thiện mong đợi là gì?
+### 6.1. What Are the Expected Improvements?
 
-- **Một nơi quyết định phí:** `ShippingPolicy.shippingFee`.
-- **Hợp đồng rõ:** tổng tiền âm, hạng null và hạng chưa được cấu hình được xử lý tường minh.
-- **Ít nhân bản:** các màn hình không tự sao chép điều kiện.
-- **Đầu vào điều khiển được:** test có thể tạo chính sách với ngưỡng riêng.
-- **Không có state request:** đối tượng chính sách chỉ giữ cấu hình bất biến; mỗi lần tính dùng tham số riêng.
+- **Single place deciding fees:** `ShippingPolicy.shippingFee`.
+- **Clear contract:** negative subtotals, null tiers, and unconfigured tiers are handled explicitly.
+- **Less duplication:** screens no longer duplicate conditions.
+- **Controllable inputs:** tests can construct policies with custom thresholds.
+- **No request state:** the policy object holds only immutable config; each calculation relies on parameters.
 
-### 6.2. Đánh đổi và những gì chưa được giải quyết
+### 6.2. Trade-Offs and Unresolved Aspects
 
-Thiết kế mới thêm một class và một phép tra cứu Map. Nó cần nơi khởi tạo cấu hình và quy tắc quản lý phiên bản chính sách. Với một ứng dụng chỉ có một màn hình và hai hạng không bao giờ thay đổi, cách dùng Map có thể phức tạp hơn cần thiết.
+The new design adds one class and a Map lookup. It requires a place constructing configuration and managing policy versions. For an app with just one screen and two tiers that never change, a Map might be overkill.
 
-`Map.copyOf` giữ một bản sao không thể sửa qua Map API; vì `CustomerTier` là enum và giá trị `Long` bất biến, dữ liệu ví dụ không có vấn đề đối tượng con mutable. Tuy nhiên, nó **không tự xác minh tất cả hạng enum đều được cấu hình**. Kiểm tra đó xảy ra khi gọi `shippingFee` hoặc cần bổ sung theo hợp đồng khởi tạo nếu hệ thống muốn fail-fast ngay lúc start.
+`Map.copyOf` keeps a copy unmodifiable via Map APIs; since `CustomerTier` is an enum and `Long` is immutable, this example has no nested mutable object risk. However, it **does not automatically verify all enum tiers are configured**. That check occurs when calling `shippingFee` or must be added at construction time if the system wants startup fail-fast validation.
 
-Tập trung quy tắc không tự bảo đảm chính sách đúng với database, cấu hình production hay lịch sử đơn hàng. Đây là **lợi ích về cấu trúc và khả năng kiểm chứng**, không phải chứng minh toàn hệ thống đã đúng.
+Consolidating the rule does not automatically prove the policy matches the database, production config, or order history. This is a **structural and testability benefit**, not proof the entire system is right.
 
-## 7. Refactor giữ hành vi: test những gì phải không đổi
+## 7. Behavior-Preserving Refactoring: Test What Must Not Change
 
-Trước khi thêm VIP, cần xác minh phiên bản mới vẫn đáp ứng chính sách cho STANDARD/PREMIUM. Một số test minh họa với JUnit 5:
+Before adding VIP, verify the new version still satisfies STANDARD/PREMIUM rules. Illustrative JUnit 5 tests:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -377,9 +377,9 @@ class ShippingPolicyTest {
 }
 ~~~
 
-Test xác minh **một số trường hợp quan trọng** của hợp đồng, không chứng minh mọi giá trị `long` hoặc mọi tương tác với hệ thống ngoài. Có thể bổ sung property-based testing hoặc so sánh hai implementation trên một tập đầu vào nếu rủi ro đủ lớn.
+Tests verify **several key cases** of the contract, without proving all `long` values or external interactions. You can add property-based tests or differential checks across both implementations if risk justifies it.
 
-### 7.1. Kiểm tra trường hợp cấu hình thiếu
+### 7.1. Checking Missing Configuration
 
 ~~~java
 @Test
@@ -394,25 +394,25 @@ void missingTierPolicyFailsExplicitly() {
 }
 ~~~
 
-Một hạng chưa có cấu hình sẽ bị từ chối thay vì vô tình dùng ngưỡng của STANDARD. Tuy nhiên, **đây là hành vi mới của một trường hợp cấu hình lỗi**, không thể tự coi mọi khía cạnh là refactor giữ nguyên hành vi tuyệt đối.
+An unconfigured tier is rejected rather than accidentally falling back to STANDARD's threshold. However, **this is new behavior for a misconfigured case**, so you cannot call every aspect an absolutely behavior-preserving refactoring.
 
-Trong một dự án thật, nếu chính sách cũ có hợp đồng đối với dữ liệu hạng lạ, cần xem việc đổi cách xử lý có phù hợp không. Có thể tách thành một quyết định sửa lỗi/validation rõ ràng thay vì lẫn vào thay đổi cấu trúc.
+In a real project, if the old policy had a contract for unknown tiers, evaluate whether changing handling is appropriate. Separate it into a clear bug-fix/validation decision instead of mixing it into structural shifts.
 
-### 7.2. Test không nên kiểm tra tên helper private
+### 7.2. Tests Should Not Assert Private Helper Names
 
-Test tốt ở đây kiểm tra **phí, điều kiện biên, ngoại lệ và việc hai điểm nhập dùng cùng chính sách**. Không cần khẳng định “`ShippingPolicy` gọi đúng một phương thức private” hoặc “phải truy vấn Map đúng một lần”, nếu đó không phải hợp đồng.
+Good tests here assert **fees, boundary conditions, exceptions, and both entry points sharing one policy**. Do not assert "`ShippingPolicy` calls one private method" or "must query the Map exactly once" unless contractual.
 
-Nhờ vậy, khi đổi Map thành một cách lưu khác nhưng vẫn đúng, test hành vi không phải sửa hàng loạt.
+That way, switching the Map to another valid representation does not break behavioral tests wholesale.
 
-## 8. Thử một yêu cầu mới: thêm hạng VIP
+## 8. Trying a New Requirement: Adding the VIP Tier
 
-Sau khi refactor và đã bảo vệ hành vi cũ, dùng lại **tình huống thay đổi** ở mục 5:
+After refactoring and protecting old behavior, revisit the **change scenario** from section 5:
 
-> “Thêm hạng VIP, miễn phí vận chuyển từ 200.000. Cả hai màn hình dự tính dùng chính sách mới, hai hạng cũ giữ nguyên.”
+> "Add VIP tier, free shipping from 200,000. Both preview screens use the new policy; existing two tiers stay unchanged."
 
-Đây là **feature change**, không còn là bước refactor giữ hành vi. Cần xử lý như một thay đổi hợp đồng có chủ đích.
+This is a **feature change**, no longer a behavior-preserving refactoring step. Handle it as an intentional contract change.
 
-### 8.1. Thay đổi ở mô hình hạng khách hàng
+### 8.1. Changing the Customer Tier Model
 
 ~~~java
 enum CustomerTier {
@@ -420,7 +420,7 @@ enum CustomerTier {
 }
 ~~~
 
-### 8.2. Bổ sung cấu hình tại nơi tạo chính sách
+### 8.2. Adding Configuration at Policy Creation
 
 ~~~java
 ShippingPolicy policy = new ShippingPolicy(
@@ -431,9 +431,9 @@ ShippingPolicy policy = new ShippingPolicy(
         30_000L);
 ~~~
 
-`CheckoutPreview` và `DeliveryEstimatePreview` **không cần thêm nhánh VIP**: cả hai vẫn gọi `policy.shippingFee`. Đây chính là hiệu quả kỳ vọng của việc tập trung một quy tắc dùng chung.
+`CheckoutPreview` and `DeliveryEstimatePreview` **need no VIP branches**: both still call `policy.shippingFee`. That is the intended benefit of centralizing a shared rule.
 
-### 8.3. Kiểm tra tính năng mới và hành vi cũ
+### 8.3. Testing New Feature and Existing Behavior
 
 ~~~java
 @Test
@@ -459,173 +459,173 @@ void vipAtThresholdGetsFreeShipping() {
 }
 ~~~
 
-Code test trên minh họa một phương thức trong lớp test có import JUnit phù hợp. Đối với triển khai thật, cần kiểm tra mọi điểm tạo `ShippingPolicy`, nguồn cấu hình và hợp đồng bên ngoài: thêm giá trị enum có thể ảnh hưởng các đoạn `switch`, serialization, API schema hoặc hệ thống khác.
+The snippet illustrates one test method inside a test class with proper JUnit imports. In real deployment, inspect all `ShippingPolicy` instantiation sites, config sources, and external contracts: adding an enum value can impact `switch` statements, serialization, API schemas, or external systems.
 
-### 8.4. Kết luận nào có căn cứ?
+### 8.4. What Conclusion Is Well-Founded?
 
-Có thể nhận xét:
+You can state:
 
-> “Để thêm VIP vào phép tính phí của hai màn hình đang xét, cấu trúc mới không đòi sửa hai thuật toán riêng. Thay đổi tập trung tại danh sách hạng được hỗ trợ và dữ liệu cấu hình; các màn hình giữ nguyên cách gọi. Các test giá trị biên cho ba hạng giúp xác minh yêu cầu.”
+> "To add VIP to fee calculations for the two preview screens under review, the new structure avoids editing two separate algorithms. Changes focus on the supported tier list and policy configuration data; screens keep the same call pattern. Boundary tests across all three tiers help verify the requirement."
 
-**Không nên khẳng định:** “Toàn bộ hệ thống thêm VIP chỉ cần sửa hai dòng.” Hệ thống thực có thể còn quyền lợi khách hàng, database, API, giao diện và tài liệu. Một bài đánh giá tốt luôn nêu **phạm vi được kiểm tra**.
+**Avoid claiming:** "Adding VIP across the whole system only needs two lines." Real systems may also have customer entitlements, databases, APIs, UI, and documentation. A good evaluation always states **its tested scope**.
 
-## 9. Đánh giá khả năng hiểu bằng nhiệm vụ, không chỉ bằng cảm giác
+## 9. Evaluating Understandability by Tasks, Not Just Intuition
 
-“Nhìn sạch hơn” là nhận xét có thể đúng nhưng khó giúp đội ngũ quyết định. Một cách tốt hơn là yêu cầu người bảo trì thực hiện những nhiệm vụ cụ thể trên cấu trúc trước và sau refactor.
+"Looks cleaner" may be true yet rarely helps teams decide. Better is asking maintainers to complete concrete tasks on before and after structures.
 
-### 9.1. Những nhiệm vụ kiểm tra khả năng hiểu
+### 9.1. Tasks That Test Understandability
 
-Có thể đưa cho người chưa viết refactor:
+You can ask someone who did not write the refactoring:
 
-1. **Tìm điểm quyết định:** “Hạng PREMIUM được miễn phí từ mức nào, và nơi nào quyết định kết quả?”
-2. **Giải thích đầu vào:** “Phí dựa trên tiền hàng trước hay sau chiết khấu?”
-3. **Nêu bất biến:** “Tổng tiền âm và hạng chưa có cấu hình được xử lý thế nào?”
-4. **Truy dấu hành vi:** “Tại sao checkout và ước tính giao hàng cho cùng kết quả?”
-5. **Chỉ ra nơi thêm VIP:** “Muốn thêm hạng mới, những file nào thực sự cần xem?”
-6. **Chỉ ra giới hạn:** “Hóa đơn đã chốt trong quá khứ có được tính lại bằng chính sách hiện tại không?”
+1. **Locate decision point:** "At what amount does PREMIUM get free shipping, and where is the result decided?"
+2. **Explain inputs:** "Is the fee based on subtotal before or after discounts?"
+3. **State invariants:** "How are negative subtotals and unconfigured tiers handled?"
+4. **Trace behavior:** "Why do checkout and delivery estimate produce identical results?"
+5. **Point where to add VIP:** "To add a new tier, which files genuinely need inspection?"
+6. **Identify limits:** "Are past locked invoices recalculated under the current policy?"
 
-Một câu trả lời tốt không chỉ tìm đúng file mà còn **giải thích đúng yêu cầu và rủi ro**. Điều này giúp phát hiện trường hợp cấu trúc đã ngắn hơn nhưng cách hiểu trở nên khó hơn.
+A good answer not only finds the right file, but **accurately explains requirements and risks**. This exposes cases where code grew shorter yet harder to comprehend.
 
-### 9.2. Ghi lại những gì quan sát được
+### 9.2. Record What Is Observed
 
-Tùy mục tiêu, có thể quan sát:
+Depending on goals, observe:
 
-- Người đọc có tìm đúng nơi sở hữu quy tắc không?
-- Có hiểu đúng đơn vị tiền và ngưỡng “từ ... trở lên” không?
-- Mất bao nhiêu bước điều hướng để tìm tất cả ảnh hưởng?
-- Cần hỏi tác giả bao nhiêu câu để hiểu hợp đồng?
-- Có mắc lỗi diễn giải hay bỏ sót một nơi sử dụng không?
-- Có nêu đúng trường hợp chưa được hỗ trợ không?
+- Did the reader find the rule owner directly?
+- Did they understand currency units and "from ... upward" thresholds accurately?
+- How many navigation hops did finding all impacts take?
+- How many questions did they ask the author to grasp the contract?
+- Did they misread anything or miss a usage site?
+- Did they accurately note unsupported cases?
 
-**Không nên dùng một lần thử của một người để kết luận số giờ tiết kiệm được cho cả nhóm.** Người tham gia, độ quen thuộc và độ khó của nhiệm vụ đều ảnh hưởng mạnh đến kết quả.
+**Never extrapolate hours saved for the whole team from one person's single trial.** Participant familiarity and task difficulty strongly affect results.
 
-## 10. Đánh giá khả năng thay đổi bằng “change exercise”
+## 10. Evaluating Modifiability With a "Change Exercise"
 
-Một *change exercise* là bài thực hành thay đổi có phạm vi rõ, được dùng để so sánh tính dễ bảo trì của các cấu trúc.
+A *change exercise* is a scoped modification task used to compare maintainability across structures.
 
-### 10.1. Thiết kế bài tập công bằng
+### 10.1. Designing a Fair Exercise
 
-Chọn một thay đổi **khả thi và đại diện** với hướng phát triển hệ thống:
+Pick a **realistic, representative** change aligned with system evolution:
 
-- Thêm hạng VIP.
-- Đổi ngưỡng vận chuyển theo cấu hình.
-- Thêm một trường hợp lỗi mà cả hai màn hình phải hiển thị nhất quán.
-- Thay quy tắc làm tròn (nếu nghiệp vụ thật yêu cầu).
-- Bổ sung loại khách hàng mà chưa có chính sách, cần xử lý rõ.
+- Adding VIP tier.
+- Making shipping thresholds configurable.
+- Adding an error case both screens must display consistently.
+- Changing rounding rules (if genuinely required by business).
+- Adding a customer type lacking a policy yet requiring explicit handling.
 
-Giữ cùng yêu cầu, dữ liệu kiểm thử và tiêu chí chấp nhận giữa các phương án trước–sau.
+Keep requirements, test data, and acceptance criteria identical across before–after comparisons.
 
-### 10.2. Những bước quan sát
+### 10.2. Steps to Observe
 
-| Giai đoạn | Câu hỏi quan sát | Dấu hiệu tốt |
+| Stage | Observation Question | Positive Sign |
 | --- | --- | --- |
-| **Đọc yêu cầu** | Người sửa hiểu đầu vào, đầu ra và ràng buộc không? | Đề xuất đúng test biên trước khi sửa. |
-| **Tìm vị trí** | Mất công sức gì để tìm tất cả nơi sở hữu logic? | Một ranh giới trách nhiệm rõ, có link test. |
-| **Lập kế hoạch** | Có phải đoán thứ tự sửa hoặc chạm nhiều module không? | Dễ chỉ ra thay đổi cần thiết và phần không được đụng. |
-| **Thực hiện** | Diff có tập trung vào chức năng cần thay không? | Ít điểm đồng bộ và không nhân bản logic. |
-| **Xác minh** | Có test nhanh, phù hợp, phân biệt lỗi hợp đồng không? | Test nêu kết quả và điều kiện biên. |
-| **Review** | Reviewer có dễ xác nhận phạm vi ảnh hưởng không? | Rõ vì sao các file đổi, ranh giới vẫn ổn. |
-| **Vận hành** | Có bước cấu hình, migrate hoặc rollback mới không? | Bước mới được nêu rõ, có kiểm tra tương ứng. |
+| **Read requirements** | Does the editor grasp inputs, outputs, and constraints? | Proposes right boundary tests before editing. |
+| **Locate code** | How much effort to find all logic locations? | One clear responsibility boundary with linked tests. |
+| **Plan** | Must they guess edit order or touch many modules? | Easily names needed edits and untouched areas. |
+| **Implement** | Does the diff stay focused on the target feature? | Few sync points and zero duplicated logic. |
+| **Verify** | Are fast, fitting tests catching contract bugs? | Tests state outcomes and boundary conditions. |
+| **Review** | Can reviewers easily confirm impact scope? | Clear why files changed; boundaries intact. |
+| **Operate** | Are there new config, migration, or rollback steps? | New steps noted clearly with matching checks. |
 
-### 10.3. Tránh “thi đấu mã” thiếu kiểm soát
+### 10.3. Avoid Uncontrolled "Code Competitions"
 
-Nếu nhóm A đã hiểu code mới và nhóm B lần đầu xem code cũ, so sánh thời gian sẽ thiên lệch. Nếu người tạo refactor tự làm bài tập trên code mới, lợi thế quen thuộc cũng rất lớn.
+If Group A already knows the new code while Group B sees old code cold, timing comparisons are biased. If the refactoring author performs the exercise on their own new code, familiarity bias is huge too.
 
-Một cách đơn giản để giảm thiên lệch:
+Simple ways to curb bias:
 
-- Dùng các thay đổi tương đương về phạm vi và độ khó.
-- Chia sẻ cùng tài liệu yêu cầu và tiêu chí xong.
-- Cho người tham gia thời gian làm quen tương đối tương đồng.
-- Xem thêm chất lượng kết quả, không chỉ thời gian.
-- Nêu rõ cỡ mẫu, bối cảnh và giới hạn diễn giải.
+- Use changes comparable in scope and difficulty.
+- Share identical spec docs and completion criteria.
+- Give participants comparable ramp-up time.
+- Inspect output quality, not time alone.
+- Explicitly note sample size, context, and interpretation limits.
 
-Không nhất thiết tổ chức thí nghiệm lớn cho mỗi refactor. Một buổi walkthrough và một thay đổi mẫu được review kỹ có thể đủ để tìm ra vấn đề thiết kế quan trọng.
+You do not need a formal experiment for every refactoring. One walkthrough and one carefully reviewed sample change often suffice to expose key design flaws.
 
-## 11. Các chỉ số hỗ trợ, nhưng không thay thế nhiệm vụ thực tế
+## 11. Metrics Support Evaluation, Never Replace Real Tasks
 
-Một số tín hiệu có thể hữu ích trong đánh giá:
+Helpful evaluation signals:
 
-| Tín hiệu | Hỗ trợ câu hỏi nào? | Giới hạn |
+| Signal | What Question Does It Support? | Limitation |
 | --- | --- | --- |
-| Số nơi phải sửa một chính sách | Quy tắc có một chủ sở hữu hay bị nhân bản? | Ít file chưa chắc ít coupling. |
-| Số nơi gọi từ màn hình tới quyết định | Người đọc phải điều hướng qua bao nhiêu tầng? | Một tầng có thể là ranh giới có ích. |
-| Cyclomatic/cognitive complexity | Luồng điều khiển có đáng điều tra không? | Điểm giảm có thể do chia nhỏ qua helper. |
-| Số phụ thuộc giữa module | Refactor thêm/bớt quan hệ gì? | Đếm dependency không nói ngữ nghĩa phụ thuộc. |
-| Test biên và test hồi quy | Hành vi quan trọng có bằng chứng không? | Coverage cao vẫn có thể thiếu oracle. |
-| Thời gian review/thực hiện thay đổi | Chi phí bảo trì có dấu hiệu thay đổi không? | Chịu ảnh hưởng người làm, công cụ và độ khó. |
-| Số lần sửa bổ sung do bỏ sót | Tính nhất quán của thay đổi đã được bảo vệ chưa? | Mẫu nhỏ, thay đổi quy trình có thể ảnh hưởng. |
+| Number of spots edited for one policy | Does the rule have one owner or copies? | Few files does not guarantee low coupling. |
+| Hops from screen to decision | How many layers must readers navigate? | One layer may be a useful boundary. |
+| Cyclomatic/cognitive complexity | Is control flow worth inspecting? | Lower scores may come from fragmenting into helpers. |
+| Inter-module dependency counts | What relations did refactoring add/remove? | Counting dependencies ignores dependency semantics. |
+| Boundary and regression tests | Is critical behavior backed by evidence? | High coverage can still lack oracles. |
+| Review/implementation time | Are maintenance costs shifting? | Affected by author, tooling, and task difficulty. |
+| Follow-up fixes for missed spots | Was change consistency protected? | Small samples; process changes can skew. |
 
-Nếu metrics và trải nghiệm trái ngược, cần điều tra. Ví dụ complexity của phương thức chính giảm nhưng người review phải đi qua bảy lớp mới tìm ra ngưỡng, có thể đã **chuyển vị trí khó hiểu** chứ chưa xử lý nguyên nhân.
+When metrics and experience conflict, investigate. For instance, if the main method's complexity dropped yet reviewers trace through seven classes to find a threshold, you may have **relocated confusion** instead of fixing the root cause.
 
-### 11.1. Mẫu quan sát minh họa, không phải số liệu thực
+### 11.1. Illustrative Observation Table, Not Real Benchmark Numbers
 
-| Quan sát trong ví dụ hai màn hình | Trước refactor | Sau refactor |
+| Observation in Two-Screen Example | Before Refactoring | After Refactoring |
 | --- | --- | --- |
-| Nơi chứa công thức tính phí hiện hành | 2 bản | 1 `ShippingPolicy` |
-| Điểm vào nghiệp vụ vẫn tồn tại | Checkout và Delivery estimate | Checkout và Delivery estimate |
-| Khi thêm VIP, cần sửa điều kiện ở bao nhiêu bản công thức? | Cần xem cả 2 | Không cần thêm nhánh vào 2 màn hình |
-| Xử lý hạng thiếu cấu hình | Có thể rơi về ngưỡng mặc định | Ném lỗi tường minh |
-| Bằng chứng tại ngưỡng | Phụ thuộc test ban đầu | Test cho STANDARD/PREMIUM và bài tập VIP |
-| Chi phí thời gian thực tế của nhóm | Chưa đo | Chưa đo |
+| Places holding live fee formula | 2 copies | 1 `ShippingPolicy` |
+| Business entry points still active | Checkout and Delivery estimate | Checkout and Delivery estimate |
+| Formula copies edited to add VIP | Must check both | Zero branches added in the 2 screens |
+| Missing tier config handling | Could fall into default threshold | Throws explicit error |
+| Evidence at thresholds | Depended on initial tests | Tests for STANDARD/PREMIUM and VIP exercise |
+| Actual team time cost | Not measured | Not measured |
 
-Bảng phản ánh **thuộc tính có thể quan sát từ thiết kế minh họa**. Nó không đủ để kết luận “giảm 50% thời gian phát triển” hoặc “giảm 80% bug”.
+The table reflects **observable properties of the illustrative design**. It is insufficient to claim "50% faster development" or "80% fewer bugs".
 
-## 12. Ranh giới trách nhiệm và quyền sở hữu thay đổi
+## 12. Responsibility Boundaries and Change Ownership
 
-Một trong những yếu tố quan trọng nhất của cấu trúc dễ thay đổi là **một quyết định có nơi chịu trách nhiệm rõ**.
+One of the strongest drivers of modifiable structure is **one clear owner for each decision**.
 
-### 12.1. Tính gắn kết (*cohesion*)
+### 12.1. Cohesion
 
-Các phương thức và dữ liệu của một thành phần nên hỗ trợ một trách nhiệm có ý nghĩa. `ShippingPolicy` chứa thông tin ngưỡng và phép tính phí; nó không cần biết cách tạo email, ghi đơn hàng hay mở kết nối database.
+A component's methods and data should support one meaningful responsibility. `ShippingPolicy` holds thresholds and fee calculation; it does not need to know how to build emails, persist orders, or open database connections.
 
-Nếu muốn đổi phí, người bảo trì biết cần tìm ở đâu. Nếu muốn đổi giao diện hiển thị, không cần sửa chính sách.
+To change fees, maintainers know where to look. To change UI display, no policy edit is needed.
 
-### 12.2. Mức phụ thuộc (*coupling*)
+### 12.2. Coupling
 
-Tập trung quy tắc tạo một phụ thuộc của hai màn hình vào `ShippingPolicy`. Đây không phải tự động xấu: **phụ thuộc vào một hợp đồng chung thực sự** có thể giảm nguy cơ các màn hình thực thi sai lệch.
+Centralizing the rule introduces a dependency from both screens onto `ShippingPolicy`. That is not automatically bad: **depending on a real shared contract** reduces the risk of screens drifting apart.
 
-Nhưng nếu hai màn hình thuộc hai hệ thống có vòng đời phiên bản và nghiệp vụ hoàn toàn độc lập, chia sẻ một thư viện hoặc dịch vụ có thể tạo chi phí phối hợp mới. Hãy xác định **điều gì phải thay đổi cùng nhau** và **điều gì cần độc lập**.
+Yet if the two screens belong to two systems with completely independent release cycles and businesses, sharing one library or service can create coordination overhead. Determine **what must change together** vs. **what must stay independent**.
 
-### 12.3. Tránh thay một “God Class” bằng nhiều “God Interface”
+### 12.3. Avoid Replacing One "God Class" With Many "God Interfaces"
 
-Thêm lớp trung gian chỉ hữu ích khi chúng biểu diễn ranh giới có ý nghĩa: policy, repository, clock, gateway hoặc cơ chế lưu trữ với hợp đồng rõ.
+Intermediate layers help only when representing meaningful boundaries: policies, repositories, clocks, gateways, or storage mechanisms with clear contracts.
 
-Một interface có duy nhất một triển khai vẫn có thể hợp lý khi ngăn logic nghiệp vụ phụ thuộc hạ tầng hoặc cần kiểm thử. Nhưng tạo interface cho mọi phép cộng, mọi helper, mọi cấu hình chỉ để “có thể thay thế về sau” dễ làm người đọc mất dấu hành vi.
+An interface with one implementation can still make sense to keep business logic independent of infrastructure or enable testing. Yet creating interfaces for every addition, helper, and config simply "to be extensible later" makes readers lose sight of behavior.
 
-**Một cấu trúc tốt không tối đa hóa số abstraction; nó làm nổi bật những trách nhiệm quan trọng.**
+**Good structure does not maximize abstractions; it highlights vital responsibilities.**
 
-## 13. Kiểm thử là bằng chứng về tính đúng đắn và là tín hiệu của thiết kế
+## 13. Tests Are Both Proof of Correctness and a Design Signal
 
-Một refactor tốt thường giúp test quan sát đúng kết quả với ít thiết lập không liên quan hơn.
+Good refactoring usually lets tests observe right outputs with less unrelated setup.
 
-### 13.1. Những dấu hiệu test dễ hơn
+### 13.1. Signs Tests Became Easier
 
-- Có thể khởi tạo đối tượng chính sách với dữ liệu kiểm thử cố định.
-- Không cần chạy cả web server để tính một khoản phí.
-- Không cần đọc clock thật hoặc database thật cho phép tính thuần túy.
-- Lỗi được diễn đạt bằng kết quả/ngoại lệ có ý nghĩa.
-- Test kiểm tra hành vi thay vì thao tác vào field private.
-- Test biên được đặt gần quyết định nghiệp vụ.
+- Policy objects construct cleanly with fixed test data.
+- No web server boot needed to calculate a fee.
+- No live clock or database needed for pure calculations.
+- Errors surface as meaningful outcomes/exceptions.
+- Tests check behavior instead of poking private fields.
+- Boundary tests sit close to business decisions.
 
-### 13.2. Nhưng nhiều mock chưa chắc tốt
+### 13.2. Yet Lots of Mocks Are Not Automatically Good
 
-Một refactor có thể tạo nhiều interface khiến mỗi unit test phải dựng năm mock, xác minh mười lời gọi và có hàng loạt expectation phụ thuộc thứ tự. Những test như vậy có thể dễ vỡ khi đổi tổ chức helper dù kết quả không đổi.
+A refactoring spawning many interfaces can force every unit test to configure five mocks, verify ten calls, and chain order-dependent expectations. Such tests break when internal helper layouts change even if outputs stay right.
 
-Cần hỏi: test có xác minh **hợp đồng mà người dùng dựa vào** hay chỉ phản ánh chi tiết cài đặt?
+Ask: do tests verify **contracts consumers rely on**, or merely mirror implementation details?
 
-### 13.3. Refactor không được làm mất bằng chứng tích hợp
+### 13.3. Refactoring Must Not Lose Integration Evidence
 
-Khi chuyển logic từ controller vào policy, unit test chính sách có thể nhanh hơn. Nhưng ranh giới tích hợp vẫn cần xác minh controller truyền đúng `CustomerTier`, số tiền đúng đơn vị và cùng phiên bản chính sách.
+Moving logic from controllers into policies may speed up policy unit tests. Yet integration boundaries must still verify controllers pass the right `CustomerTier`, right monetary units, and the same policy version.
 
-Bộ test thuần túy không tự bảo đảm cấu hình production hoặc serializer làm đúng. **Kiểm thử nhiều tầng phục vụ các câu hỏi khác nhau**, không phải tập trung mọi assertion ở một loại test.
+Pure unit suites never guarantee production config or serializers work right. **Multi-layer tests answer different questions**, rather than cramming all assertions into one test layer.
 
-## 14. Đánh giá những trường hợp refactor làm hành vi thay đổi ngoài ý muốn
+## 14. Evaluating Cases Where Refactoring Unintentionally Altered Behavior
 
-Một thay đổi cấu trúc có thể vô tình chạm các chi tiết được người sử dụng coi là hợp đồng.
+A structural edit can accidentally touch details consumers treat as contractual.
 
-### 14.1. Thứ tự kiểm tra và ngoại lệ
+### 14.1. Validation Order and Exceptions
 
-Ví dụ:
+Example:
 
 ~~~java
 static long checkedFee(long subtotalCents, CustomerTier tier) {
@@ -637,36 +637,36 @@ static long checkedFee(long subtotalCents, CustomerTier tier) {
 }
 ~~~
 
-Ở đầu vào đồng thời `subtotalCents < 0` và `tier == null`, ví dụ trên ném `IllegalArgumentException` trước. Nếu refactor đổi thứ tự và ném `NullPointerException`, một client có thể quan sát khác biệt. Cần xem **loại và thứ tự lỗi có thuộc hợp đồng được cam kết không**, tránh thay đổi ngầm khi mục tiêu chỉ là tái cấu trúc.
+When both `subtotalCents < 0` and `tier == null`, this throws `IllegalArgumentException` first. If refactoring swaps the order and throws `NullPointerException`, a client can observe the difference. Check whether **error type and order belong to the committed contract**, avoiding silent shifts when the goal is purely structural.
 
-Ví dụ này minh họa **thứ tự validation**, không phải hàm tính phí hoàn chỉnh.
+This snippet illustrates **validation order**, not a complete fee function.
 
-### 14.2. Số học và làm tròn
+### 14.2. Arithmetic and Rounding
 
 ~~~java
 long byLine = item1Cents / 10 + item2Cents / 10;
 long onSum = Math.addExact(item1Cents, item2Cents) / 10;
 ~~~
 
-Với hai dòng có giá trị 9, `byLine` bằng 0 còn `onSum` bằng 1. Nếu quy tắc nghiệp vụ yêu cầu giảm giá theo từng dòng, đổi thành tính trên tổng không phải refactor giữ hành vi, dù có thể ít phép chia hơn.
+For two items worth 9 each, `byLine` equals 0 whereas `onSum` equals 1. If business rules require per-line discounting, switching to discounting the sum is not a behavior-preserving refactoring, even with fewer divisions.
 
-### 14.3. Tác dụng phụ và thứ tự xử lý
+### 14.3. Side Effects and Processing Order
 
-Trong quy trình thanh toán, các hành động “giữ chỗ → thanh toán → xác nhận” có thể phải bảo vệ bất biến qua ranh giới giao dịch. Di chuyển chúng sang những helper chạy song song mà không xác định thứ tự, idempotency hay xử lý lỗi có thể tạo mất dữ liệu hoặc giao dịch trùng.
+In payment flows, "reserve → charge → confirm" may guard invariants across transaction boundaries. Moving them into parallel helpers without defining order, idempotency, or error handling can cause data loss or duplicate charges.
 
-Một thiết kế đẹp hơn về dependency graph chưa đủ; cần xác minh **kết quả và tác dụng phụ quan sát được**.
+A prettier dependency graph is insufficient; verify **observable results and side effects**.
 
-### 14.4. Dữ liệu mutable và đồng thời
+### 14.4. Mutable Data and Concurrency
 
-Thay tham số cục bộ bằng field `static` để “tái sử dụng” có thể khiến nhiều request ghi đè nhau. Ngược lại, chuyển state về đúng đối tượng sở hữu hoặc giá trị bất biến có thể làm test và lập luận đồng thời dễ hơn.
+Replacing local parameters with `static` fields for "reuse" can make concurrent requests overwrite each other. Conversely, moving state to proper owners or immutable values eases testing and concurrency reasoning.
 
-Phải xem tính đúng đắn trong **phạm vi thực của trạng thái**: một JVM, nhiều instance, database hay hàng đợi.
+Evaluate correctness within **the real scope of state**: single JVM, multiple instances, database, or message queue.
 
-## 15. Đánh đổi: trích xuất chính sách hay giữ cách viết đơn giản?
+## 15. Trade-Off: Extract a Policy or Keep It Simple?
 
-Không phải lần refactor nào cũng cần một class riêng.
+Not every refactoring warrants a separate class.
 
-### 15.1. Trường hợp nên giữ một phương thức đơn giản
+### 15.1. When to Keep a Simple Method
 
 ~~~java
 static boolean isEligible(long points) {
@@ -674,138 +674,138 @@ static boolean isEligible(long points) {
 }
 ~~~
 
-Nếu quy tắc chỉ dùng ở một nơi, ít thay đổi, không có phụ thuộc và test rõ, tạo `EligibilityFactory`, `EligibilityStrategy` và `EligibilityResolver` có thể làm mã khó hiểu hơn.
+If a rule has one call site, rarely changes, has zero dependencies, and has clear tests, creating `EligibilityFactory`, `EligibilityStrategy`, and `EligibilityResolver` only makes code harder to follow.
 
-### 15.2. Trường hợp một policy có ý nghĩa
+### 15.2. When a Policy Makes Sense
 
-Một quy tắc:
+A rule that:
 
-- được dùng ở nhiều đường nghiệp vụ;
-- có dữ liệu cấu hình và bất biến riêng;
-- thay đổi theo một chủ sở hữu;
-- cần test nhiều trường hợp biên;
-- không nên phụ thuộc vào UI hay database cụ thể;
+- serves multiple business paths;
+- owns configuration data and invariants;
+- changes under one owner;
+- needs extensive boundary tests;
+- should stay decoupled from UI or specific databases;
 
-có thể là ứng viên hợp lý cho một đối tượng `Policy`.
+is a reasonable candidate for a `Policy` object.
 
-### 15.3. Trường hợp hai quy tắc giống nhau nhưng phải giữ độc lập
+### 15.3. When Two Similar Rules Must Stay Independent
 
-Nếu báo giá hiện tại và hóa đơn lịch sử cùng hiển thị phí, nhưng **một bên tính phí dự kiến** và **bên kia phải giữ giá đã chốt**, không nên bắt cả hai gọi chính sách hiện tại chỉ vì muốn giảm duplicate code.
+If live quoting and historical invoices both display fees, yet **one computes projected fees** and **the other must retain locked prices**, never force both onto the live policy just to cut duplicate code.
 
-Một cấu trúc được đánh giá tốt khi **thay đổi đúng thứ cần thay, giữ độc lập thứ cần độc lập**.
+A structure rates well when **what must change together changes in one place, and what must stay independent stays independent**.
 
-## 16. Xem chi phí tìm hiểu trong cả quy trình, không chỉ một file
+## 16. Look at Comprehension Cost Across the Whole Workflow, Not One File
 
-Người bảo trì thường phải đi qua nhiều nguồn tri thức:
+Maintainers often traverse multiple knowledge sources:
 
 ~~~text
-Yêu cầu thay đổi
+Change request
       |
       v
-Hợp đồng và ví dụ nghiệp vụ
+Business contract and examples
       |
       v
-Mã thực thi chính sách
+Policy execution code
       |
       v
-Các điểm gọi và cấu hình
+Call sites and configuration
       |
       v
-Test hồi quy / test tích hợp
+Regression / integration tests
       |
       v
-Tài liệu và quy trình phát hành
+Documentation and release process
 ~~~
 
-Sau refactor, có thể mã ngắn hơn nhưng cấu hình nằm ở nơi khó tìm, test ở package không liên quan, JavaDoc còn mô tả chính sách cũ hoặc ví dụ tài liệu chưa phản ánh dữ liệu hạng mới.
+After refactoring, code may be shorter while config hides in an obscure spot, tests sit in an unrelated package, JavaDoc still describes the old policy, or doc examples miss the new tier data.
 
-Vì vậy, đánh giá khả năng thay đổi còn cần hỏi:
+Thus, evaluating modifiability also asks:
 
-- Có biết **nguồn sự thật** của mỗi ngưỡng không?
-- Có biết **phiên bản chính sách** đang áp dụng không?
-- Cấu hình mới có cần rollout/migration không?
-- Test nào bảo vệ đầu vào mới và đầu vào cũ?
-- Tài liệu có cần cập nhật khi hợp đồng người dùng thay đổi không?
-- Có cách rollback nếu refactor làm sai kết quả trong thực tế không?
+- Is **the source of truth** for each threshold obvious?
+- Is the **active policy version** visible?
+- Does new configuration require rollout/migration?
+- Which tests guard both new and old inputs?
+- Must docs update when user contracts shift?
+- Is there a rollback plan if refactoring breaks live calculations?
 
-Đây là phần bổ sung cho cấu trúc code, không phải lý do để biến bài đánh giá thành một đợt viết lại mọi tài liệu.
+These supplement code structure evaluation, not a reason to turn every evaluation into rewriting all docs.
 
-## 17. Mẫu đánh giá trước–sau có thể dùng trong pull request
+## 17. Before–After Evaluation Template for Pull Requests
 
-Một báo cáo ngắn nên giữ cả **điều đã quan sát** lẫn **điều chưa xác nhận**:
+A concise report keeps both **observed facts** and **unverified areas**:
 
 ~~~markdown
-## Mục tiêu refactor
-Giảm nguy cơ hai màn hình dự tính vận chuyển dùng hai bản quy tắc khác nhau.
+## Refactoring Goal
+Reduce the risk of two shipping-estimate screens using diverging rule copies.
 
-## Vấn đề trước thay đổi
-- Công thức phí xuất hiện trong CheckoutPreview và DeliveryEstimatePreview.
-- Khi thêm hạng khách hàng, phải cập nhật cả hai công thức.
-- Có nguy cơ hạng mới rơi vào nhánh mặc định.
+## Pre-Change Friction
+- Fee formula lived inside CheckoutPreview and DeliveryEstimatePreview.
+- Adding a customer tier required updating both formulas.
+- Risk of a new tier falling into the default branch.
 
-## Phạm vi thay đổi
-- Tạo ShippingPolicy sở hữu phép tính phí.
-- Hai màn hình chuyển sang gọi cùng policy.
-- Không đổi chính sách STANDARD/PREMIUM trong bước refactor.
+## Change Scope
+- Created ShippingPolicy owning fee calculation.
+- Switched both screens to invoke the shared policy.
+- Kept STANDARD/PREMIUM rules unchanged during refactoring.
 
-## Hành vi phải giữ
-- STANDARD: ngưỡng 500.000.
-- PREMIUM: ngưỡng 300.000.
-- Dưới ngưỡng: 30.000; đúng ngưỡng: miễn phí.
-- Tiền âm, hạng null: bị từ chối theo hợp đồng.
+## Behaviors to Preserve
+- STANDARD: 500,000 threshold.
+- PREMIUM: 300,000 threshold.
+- Below threshold: 30,000; at threshold: free.
+- Negative amounts, null tier: rejected per contract.
 
-## Bằng chứng
-- Test ở sát dưới và đúng ngưỡng của hai hạng.
-- Test hai màn hình dùng cùng một kết quả.
-- Review số nơi định nghĩa công thức sau refactor.
+## Evidence
+- Tests just below and at threshold for both tiers.
+- Test confirming both screens return identical outcomes.
+- Reviewed count of formula definitions post-refactoring.
 
-## Tình huống thay đổi để đánh giá
-Thêm VIP với ngưỡng 200.000.
-Kỳ vọng chỉ cập nhật mô hình hạng và cấu hình chính sách,
-không nhân bản logic ở hai màn hình.
+## Change Scenario for Evaluation
+Add VIP with 200,000 threshold.
+Expect edits confined to tier model and policy config,
+without duplicating logic across both screens.
 
-## Đánh đổi
-- Thêm một class chính sách và nơi quản lý cấu hình.
-- Chưa chứng minh thời gian phát triển thực tế giảm.
-- Cần kiểm tra API, serialization và cấu hình ngoài phạm vi ví dụ.
+## Trade-Offs
+- Added one policy class and configuration ownership spot.
+- Actual development time savings unmeasured.
+- APIs, serialization, and config outside example scope still need verification.
 
-## Kết luận
-Cấu trúc mới tập trung trách nhiệm phí và giúp bài tập thêm VIP rõ hơn.
-Sẽ tiếp tục đánh giá khi có thay đổi nghiệp vụ thật.
+## Conclusion
+New structure centralizes fee responsibility and simplifies the VIP exercise.
+Will continue evaluating during subsequent real business edits.
 ~~~
 
-Các giá trị trong mẫu là **thông tin minh họa từ ví dụ Java**, không phải số đo tại một repository cụ thể.
+Values in this template are **illustrative info from the Java example**, not measurements from a specific repository.
 
-## 18. Thế nào là bằng chứng “thay đổi dễ hơn” đủ tin cậy?
+## 18. What Counts as Trustworthy Evidence of "Easier to Change"?
 
-Có nhiều mức bằng chứng:
+Evidence comes in tiers:
 
-### 18.1. Mức 1 — Lập luận cấu trúc
+### 18.1. Level 1 — Structural Reasoning
 
-Ta thấy mã trùng đã được tập trung, dữ liệu đầu vào tường minh và các màn hình không còn chứa công thức. Đây là **bằng chứng về thiết kế**, nhưng chưa đo được chi phí làm việc của con người.
+We observe duplicated code consolidated, explicit inputs, and formulas gone from screens. This is **design evidence**, yet does not measure human effort.
 
-### 18.2. Mức 2 — Thử bài tập thay đổi
+### 18.2. Level 2 — Change Exercise Trial
 
-Người bảo trì thực hiện yêu cầu thêm VIP trên hai cấu trúc, đối chiếu kết quả, thời gian tìm vị trí, số nơi sửa và lỗi bị bỏ sót. Đây là bằng chứng gần với công việc hơn, nhưng vẫn phụ thuộc người thực hiện và bài tập được chọn.
+Maintainers perform the VIP-addition task on both structures, comparing accuracy, time to locate spots, edit counts, and missed bugs. Closer to real work, though still influenced by participants and chosen exercises.
 
-### 18.3. Mức 3 — Theo dõi thay đổi thực tế
+### 18.3. Level 3 — Tracking Real Changes Over Time
 
-Sau một số chu kỳ, nhóm thấy những yêu cầu tương tự có ít lần sửa thiếu, test hồi quy rõ hơn hoặc reviewer tìm đúng nơi nhanh hơn. Đây là dữ liệu thực tế, nhưng cần kiểm tra **độ khó và phạm vi thay đổi có tương đương không**.
+Over several cycles, the team sees similar requirements causing fewer missed edits, clearer regression tests, or faster reviewer pinpointing. This is real data, yet verify whether **task difficulty and scope stayed comparable**.
 
-### 18.4. Kết luận phải tương xứng với mức bằng chứng
+### 18.4. Match Conclusions to Evidence Level
 
-| Bằng chứng hiện có | Có thể nói | Không nên nói |
+| Available Evidence | Fair to Say | Avoid Saying |
 | --- | --- | --- |
-| Chỉ xem diff | “Một công thức giờ có một nơi sở hữu.” | “Năng suất tăng 40%.” |
-| Có test và change exercise | “Bài tập thêm VIP không cần sửa logic ở hai màn hình.” | “Mọi thay đổi tương lai đều chỉ sửa một file.” |
-| Có vài PR sau refactor | “Các thay đổi được quan sát có ít bản sao phải sửa hơn.” | “Refactor là nguyên nhân duy nhất của mọi cải thiện.” |
-| Có kết quả vận hành | “Trong tải và phiên bản được đo, hành vi liên quan ổn định.” | “Không thể có lỗi hồi quy ở bất kỳ môi trường nào.” |
+| Diff inspection only | "One formula now has one owner." | "Productivity jumped 40%." |
+| Tests plus change exercise | "The VIP exercise required no screen logic edits." | "All future changes touch only one file." |
+| Multiple post-refactoring PRs | "Observed changes required updating fewer duplicates." | "Refactoring alone caused all improvements." |
+| Operational results | "Under measured load and version, relevant behavior held steady." | "Regressions are impossible in any environment." |
 
-Việc ghi giới hạn kết luận không làm yếu đánh giá; nó giúp người sau hiểu **khi nào cần kiểm tra lại**.
+Stating conclusion limits does not weaken an evaluation; it tells future maintainers **when to re-verify**.
 
-## 19. Khi cấu trúc mới thất bại trong bài đánh giá
+## 19. When the New Structure Fails Evaluation
 
-Ví dụ một nhóm refactor thành:
+Suppose a team refactors into:
 
 ~~~text
 CheckoutPreview
@@ -826,118 +826,117 @@ DefaultShippingStrategy
 ThresholdRepository
 ~~~
 
-Nếu việc thêm VIP vẫn cần sửa ba nhánh ở các tầng khác nhau, còn test phải mock từng tầng, có thể cấu trúc mới đã làm tăng công sức hiểu và thay đổi, dù mỗi class có ít dòng.
+If adding VIP still requires editing three branches across layers and tests must mock every layer, the new structure likely increased comprehension and change effort despite short classes.
 
-Hướng xem lại:
+How to review and recover:
 
-1. **Xác định ai thật sự sở hữu ngưỡng và lựa chọn hạng.**
-2. **Loại abstraction không có trách nhiệm ổn định.**
-3. **Đưa dữ liệu cấu hình về một ranh giới tìm được rõ ràng.**
-4. **Kiểm tra cách test quy tắc mà không cần khởi tạo toàn bộ graph.**
-5. **Xác minh phần phụ thuộc hạ tầng chỉ xuất hiện khi thật sự cần.**
+1. **Identify who truly owns thresholds and tier selection.**
+2. **Remove abstractions lacking stable responsibilities.**
+3. **Move config data to one clearly discoverable boundary.**
+4. **Check how to test rules without building the entire object graph.**
+5. **Verify infrastructure dependencies appear only where truly needed.**
 
-Không nên tự động kết luận cần “quay lại mọi thứ một class”. Cần tìm một mức phân tách vừa đủ cho nhiệm vụ và hướng thay đổi thật.
+Do not reflexively conclude "collapse everything back into one class". Find a split granularity matching the task and realistic change paths.
 
-### 19.1. Không cố cứu một refactor chỉ vì đã bỏ nhiều công sức
+### 19.1. Do Not Salvage a Bad Refactoring Just Because Effort Was Spent
 
-Nếu bài thử cho thấy đường đi khó theo dõi hơn và lợi ích chưa xuất hiện, nên điều chỉnh hoặc rollback phần kiến trúc chưa phù hợp. Chi phí đã bỏ ra không làm một lựa chọn trở nên đúng.
+If trial tasks show paths got harder to trace and benefits failed to materialize, adjust or roll back the ill-fitting architectural piece. Sunk cost never makes a design choice right.
 
-Việc chấp nhận sửa thiết kế sau khi có bằng chứng mới là một phần của **thực hành cải tiến có trách nhiệm**.
+Accepting design corrections upon new evidence is part of **responsible engineering improvement**.
 
-## 20. Quy trình review một refactor theo hướng thay đổi an toàn
+## 20. Code Review Workflow Focused on Safe Changeability
 
-**Bước 1 — Đọc lý do.** Mùi mã hoặc trở ngại nào thực sự cần xử lý? Có liên quan đến kế hoạch thay đổi gần không?
+**Step 1 — Read the rationale.** Which code smell or friction needed solving? Does it relate to upcoming changes?
 
-**Bước 2 — Phân biệt mục tiêu.** PR nhằm giữ hành vi và đổi cấu trúc, hay đồng thời sửa bug/thêm tính năng? Nếu có cả hai, từng phần phải được nêu rõ.
+**Step 2 — Distinguish goals.** Is the PR behavior-preserving structural change, or also bug fixing/feature work? If both, each part must be clear.
 
-**Bước 3 — So sánh ownership.** Trước–sau, quy tắc nào có một nơi quyết định? Có tạo thêm phụ thuộc khó quản lý không?
+**Step 3 — Compare ownership.** Before–after, which rule gained one decision owner? Were hard-to-manage dependencies added?
 
-**Bước 4 — Theo đường đi của một hành vi.** Từ đầu vào đến kết quả, người review phải qua bao nhiêu tầng và có hiểu vì sao nhánh được chọn không?
+**Step 4 — Trace one behavior's path.** From input to output, how many layers must a reviewer cross, and can they tell why a branch runs?
 
-**Bước 5 — Kiểm tra bất biến và tác dụng phụ.** Các trường hợp null, âm, đúng ngưỡng, ngoại lệ, tính nguyên tử, thứ tự ghi và khả năng đồng thời có thay đổi không?
+**Step 5 — Check invariants and side effects.** Did null, negative, exact-threshold, exception, atomicity, write-order, or concurrency behavior shift?
 
-**Bước 6 — Xem test và hợp đồng.** Test có bảo vệ hành vi cũ không; có test mới chỉ phụ thuộc vào cấu trúc private không; ranh giới tích hợp có được kiểm tra phù hợp không?
+**Step 6 — Inspect tests and contracts.** Do tests guard old behavior; do new tests couple only to private structure; are integration boundaries checked appropriately?
 
-**Bước 7 — Thử một change scenario.** Ví dụ thêm VIP, đổi ngưỡng hoặc thêm mã lỗi. Điều gì phải sửa và điều gì phải giữ nguyên?
+**Step 7 — Walk through a change scenario.** E.g., add VIP, shift threshold, or add an error code. What changes and what stays untouched?
 
-**Bước 8 — Đánh giá chi phí mới.** Class, Map, factory, config, migration, monitoring và tài liệu thêm vào có xứng với lợi ích?
+**Step 8 — Weigh new costs.** Do added classes, Maps, factories, configs, migrations, monitoring, and docs pay for themselves?
 
-**Bước 9 — Ghi kết luận có phạm vi.** Nêu chính xác điều đã cải thiện, bằng chứng và điều chưa kiểm chứng. Đặt điều kiện xem lại nếu thiết kế tiếp tục phát triển.
+**Step 9 — Write a scoped conclusion.** State precisely what improved, supporting evidence, and unverified areas. Set review triggers if the design keeps evolving.
 
-### 20.1. Ví dụ nhận xét code review có giá trị
+### 20.1. Example Valuable Code Review Comment
 
-> “Sau khi đưa quy tắc phí vào `ShippingPolicy`, cả hai màn hình chỉ còn chuyển tiếp đầu vào và không chứa hai bản ngưỡng riêng. Điều này giải quyết trở ngại mỗi lần đổi chính sách phải cập nhật hai class. Test đã có ca sát dưới và đúng ngưỡng cho STANDARD/PREMIUM. Trước khi merge, đề nghị kiểm tra nguồn cấu hình production và cách xử lý hạng không có chính sách. Với tình huống thêm VIP, hai màn hình không cần thêm nhánh mới.”
+> "Moving fee rules into `ShippingPolicy` leaves both screens forwarding inputs without maintaining separate threshold copies. This fixes the friction of updating two classes on every policy edit. Tests cover just-below and exact-threshold cases for STANDARD/PREMIUM. Before merging, please verify production config loading and handling of unconfigured tiers. Under the VIP-addition scenario, neither screen needs new branches."
 
-Nhận xét nêu **điều gì tốt hơn, bằng chứng nào hỗ trợ và lỗ hổng nào còn cần xem**, không chỉ khen “clean code”.
+This comment states **what improved, what evidence backs it, and what gaps remain**, rather than an empty "clean code" compliment.
 
-## 21. Bài tập tự đánh giá
+## 21. Self-Evaluation Exercises
 
-### Tình huống A — Phương thức được chia nhỏ rất nhiều
+### Scenario A — Heavily Split Method
 
-Một phương thức 180 dòng được trích thành 15 helper, tất cả đều nhận cùng đối tượng `MutableContext` chứa 25 field. Điểm complexity của phương thức gốc giảm; người review thường phải mở nhiều helper để biết field nào đang bị thay đổi.
+A 180-line method is split into 15 helpers, all accepting the same `MutableContext` carrying 25 fields. The original method's complexity score drops; reviewers constantly open multiple helpers to see which fields change.
 
-**Câu hỏi:** nên đánh giá bằng nhiệm vụ gì và có thể cải thiện ở đâu?
+**Question:** What task should evaluate it, and where can it improve?
 
-**Gợi ý:** yêu cầu người mới truy vết “field nào được cập nhật trước khi gửi sự kiện” hoặc thử thêm một nhánh kiểm tra. Nếu phụ thuộc và thứ tự trạng thái vẫn ẩn, việc chia nhỏ mới chỉ phân tán độ phức tạp. Có thể dùng đầu vào–đầu ra rõ theo từng giai đoạn hoặc tách trách nhiệm thật, thay vì tăng số helper tiếp.
+**Hint:** Ask a newcomer to trace "which field updates before emitting an event" or try adding one validation branch. If dependencies and state ordering stay hidden, splitting merely dispersed complexity. Use explicit stage inputs/outputs or real responsibility splits instead of spawning more helpers.
 
-### Tình huống B — Mã trùng nhưng hai chính sách độc lập
+### Scenario B — Duplicate Code Yet Independent Policies
 
-Checkout dự tính phí vận chuyển hiện tại, còn chức năng in hóa đơn phải hiển thị **phí đã chốt khi tạo đơn**. Một PR đưa cả hai vào cùng `ShippingPolicy` dùng ngưỡng hiện tại để giảm duplicate code.
+Checkout projects live shipping fees, whereas invoice printing must show **the fee locked at order creation**. One PR routes both through the same `ShippingPolicy` using current thresholds to remove duplicate code.
 
-**Câu hỏi:** vì sao đây có thể là refactor nguy hiểm?
+**Question:** Why is this a dangerous refactoring?
 
-**Gợi ý:** hai hành vi có nguồn sự thật và vòng đời khác nhau. Hóa đơn cũ có thể bị tính lại khi chính sách đổi. Cần xác định hợp đồng trước; một bản sao của cú pháp không đồng nghĩa một trách nhiệm chung.
+**Hint:** Both behaviors have different sources of truth and lifecycles. Old invoices could recalculate when policies update. Define contracts first; syntactic duplication never automatically implies shared responsibility.
 
-### Tình huống C — Test nhanh hơn nhưng thiếu tính đúng đắn
+### Scenario C — Faster Tests Yet Missing Correctness
 
-Sau refactor, unit test của phí vận chuyển chạy nhanh và coverage 100%. Tuy nhiên, API nhận `customerTier` từ client mà không xác minh quyền lợi hạng khách hàng trên server.
+After refactoring, shipping fee unit tests run fast at 100% coverage. However, the API accepts `customerTier` directly from clients without verifying customer tier entitlements server-side.
 
-**Câu hỏi:** có thể coi refactor đã bảo đảm chất lượng hệ thống không?
+**Question:** Can refactoring be said to guarantee system quality?
 
-**Gợi ý:** chưa. Test thuần túy chỉ xác minh phép tính với tier được cung cấp. Ranh giới xác thực/quyền lợi là câu hỏi bảo mật và tích hợp riêng, phải được kiểm chứng theo hợp đồng.
+**Hint:** Not yet. Pure tests only verify math given a provided tier. Auth/entitlement boundaries are a separate security and integration question requiring contract-level verification.
 
-### Tình huống D — Thêm một biến thể mới
+### Scenario D — Adding a New Variant
 
-Hệ thống có ba phương án hoàn tiền với logic chung nhưng điều kiện khác nhau. Một nhóm muốn tạo rule engine tổng quát ngay để “dễ thay đổi”.
+A system has three refund modes with shared logic yet distinct conditions. One team wants to build a generic rule engine right away for "easy future changes".
 
-**Câu hỏi:** cần bằng chứng gì để quyết định dùng rule engine?
+**Question:** What evidence is needed before choosing a rule engine?
 
-**Gợi ý:** những thay đổi dự kiến và ranh giới nào thật sự khác nhau, số lần thêm chính sách, cách test và cấu hình, số tầng tăng, khả năng người bảo trì tìm đúng luật. Nếu nhu cầu còn đơn giản, vài class policy rõ trách nhiệm có thể tốt hơn engine quá tổng quát.
+**Hint:** Which expected variations and boundaries truly differ, policy addition frequency, testing and config mechanics, added layers, and how maintainers locate rules. When needs remain simple, a few clearly responsible policy classes beat an overly generic engine.
 
-### Tình huống E — Số file sửa giảm
+### Scenario E — Fewer Files Changed
 
-Sau refactor, một thay đổi chỉ sửa hai file thay vì sáu. Nhưng thời gian triển khai tăng do phải cập nhật schema và migration tại database.
+After refactoring, one change edits two files instead of six. Yet deployment time rises because it requires DB schema updates and migrations.
 
-**Câu hỏi:** có thể kết luận cải thiện chi phí thay đổi chỉ từ số file không?
+**Question:** Can you conclude modifiability improved from file count alone?
 
-**Gợi ý:** không. Cần xem phạm vi trách nhiệm, độ phức tạp của migration, rủi ro và khả năng rollback. Ít file là tín hiệu, không đo toàn bộ công việc.
+**Hint:** No. Consider responsibility scope, migration complexity, risk, and rollback capability. Fewer files is a signal, never a measure of total work.
 
-## 22. Checklist đánh giá cấu trúc sau refactor
+## 22. Post-Refactoring Structure Evaluation Checklist
 
-- [ ] Mục tiêu refactor nêu **trở ngại hiểu hoặc thay đổi cụ thể**, không chỉ một cảnh báo.
-- [ ] Tôi phân biệt bước giữ nguyên hành vi với bug fix hoặc feature change.
-- [ ] Hợp đồng cũ được mô tả và bảo vệ bằng test phù hợp.
-- [ ] Người đọc có thể tìm **một nơi chịu trách nhiệm** cho quyết định nghiệp vụ cần thay.
-- [ ] Các đầu vào, giá trị biên, null và ngoại lệ vẫn rõ ràng.
-- [ ] Trạng thái và tác dụng phụ quan trọng có chủ sở hữu và thứ tự xử lý phù hợp.
-- [ ] Những class/interface mới có trách nhiệm có thể giải thích, không chỉ làm điểm complexity giảm.
-- [ ] Tôi đã kiểm tra độ phức tạp có bị **chuyển sang nhiều tầng** hay không.
-- [ ] Mã trùng được xử lý theo **tri thức chung**, không gộp nhầm hai quy tắc độc lập.
-- [ ] Có một tình huống thay đổi đại diện để thử cấu trúc mới.
-- [ ] Người bảo trì có thể xác định nơi sửa và test cần chạy mà không hỏi tác giả mọi chi tiết.
-- [ ] Test tập trung vào kết quả/hợp đồng, không khóa chặt thứ tự gọi helper private.
-- [ ] Cấu hình, API, schema và ranh giới tích hợp chịu tác động đã được nhận diện.
-- [ ] Những chỉ số như LOC, complexity và số file được đặt trong đúng ngữ cảnh.
-- [ ] Không tuyên bố cải thiện thời gian hoặc tỷ lệ lỗi khi chưa có dữ liệu tương ứng.
-- [ ] Phần phức tạp tăng thêm có giá trị đo được hoặc lập luận vững chắc theo nhu cầu.
-- [ ] Có cách xác minh và rollback khi refactor có rủi ro vận hành.
-- [ ] Kết luận review nêu **bằng chứng, phạm vi và giới hạn** của nhận định.
+- [ ] Refactoring goal states **concrete comprehension or change friction**, not just a linter warning.
+- [ ] I separated behavior-preserving steps from bug fixes or feature changes.
+- [ ] Existing contracts are documented and protected by matching tests.
+- [ ] Readers can locate **one responsible owner** for the business decision likely to change.
+- [ ] Inputs, boundary values, nulls, and exceptions remain explicit.
+- [ ] State and important side effects have clear owners and proper processing order.
+- [ ] New classes/interfaces carry explainable responsibilities, not merely lower complexity scores.
+- [ ] I checked whether complexity was merely **dispersed across extra layers**.
+- [ ] Duplicated code was consolidated by **shared knowledge**, without merging independent rules.
+- [ ] A representative change scenario tested the new structure.
+- [ ] Maintainers can identify where to edit and which tests to run without asking the author every detail.
+- [ ] Tests focus on outcomes/contracts rather than locking private helper call order.
+- [ ] Affected configuration, APIs, schemas, and integration boundaries are identified.
+- [ ] Metrics like LOC, complexity, and file counts are kept in proper context.
+- [ ] No time or defect-rate improvements are claimed without matching data.
+- [ ] Any added complexity brings measurable value or solid justification per need.
+- [ ] Verification and rollback exist when refactoring carries operational risk.
+- [ ] Review conclusions state **evidence, scope, and limits** of claims.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Đánh giá cấu trúc mới bằng khả năng hiểu và thực hiện thay đổi** giúp tránh một sai lầm phổ biến: coi việc xóa mã lặp, chia phương thức hoặc giảm điểm complexity là mục tiêu cuối cùng của refactoring.
+**Evaluating new structure by understandability and modifiability** prevents a common mistake: treating code deduplication, method splitting, or lower complexity scores as refactoring's end goal.
 
-Một cấu trúc đáng giữ phải giúp người bảo trì **biết một quyết định nằm ở đâu, hiểu vì sao nó đúng, sửa đúng nơi khi yêu cầu thay đổi và kiểm chứng hành vi với chi phí hợp lý**. Tình huống thay đổi đại diện — như thêm hạng VIP vào chính sách vận chuyển của hai màn hình dự tính — cung cấp một thước đo gần với công việc hơn cảm giác “mã đẹp hơn”.
+A structure worth keeping must help maintainers **know where a decision lives, understand why it is right, edit the right spot when requirements shift, and verify behavior at reasonable cost**. A representative change scenario—like adding VIP tier to both preview screens' shipping policy—provides a measure far closer to real work than "code looks prettier".
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, refactor góp phần tạo mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi** khi nó giữ hợp đồng hiện tại, làm rõ trách nhiệm và được kiểm nghiệm bằng nhiệm vụ cụ thể. Đừng chỉ hỏi **“cấu trúc có gọn hơn không?”**; hãy hỏi **“người tiếp theo có thể thay đổi yêu cầu một cách đúng đắn và tự tin hơn không?”**
-
+In **CODE_QUALITY_FUNDAMENTALS**, refactoring builds **reliable, understandable, and easy-to-change** source code when it preserves existing contracts, clarifies responsibilities, and proves itself against concrete tasks. Stop asking only **"is the structure tidier?"**; ask **"can the next person change requirements accurately and with greater confidence?"**

@@ -1,88 +1,88 @@
-# Khả dụng, chịu lỗi và chi phí phối hợp giữa các nút
+# Availability, Fault Tolerance, and Cross-Node Coordination Cost
 
-> **Chương:** Hệ thống phân tán  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối khái niệm với hoạt động của chương trình, hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Distributed Systems  
+> **Module:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to programs, operating systems, networks, databases, and practical problems.
 
-Một ứng dụng chỉ chạy trên một máy có thể ngừng phục vụ khi máy ấy tắt. Để tăng độ tin cậy, nhóm kỹ sư triển khai ba máy và lưu dữ liệu trên nhiều nút. Nhưng một vấn đề mới xuất hiện: máy A đã ghi một đơn hàng, trong khi máy B chưa nhận bản sao; một kết nối mạng chập chờn khiến C tưởng A đã chết; hai nút cùng tự nhận vai trò leader; rồi client nhận timeout dù đơn hàng có thể đã được ghi thành công. **Thêm nút không tự động xóa lỗi; nó thay đổi loại lỗi mà hệ thống phải giải quyết.**
+An application running on a single machine can stop serving when that machine turns off. To increase reliability, an engineering team deploys three machines and stores data across multiple nodes. Yet a new problem emerges: machine A has written an order, while machine B has not received the replica; a flaky network connection makes C think A has died; two nodes simultaneously claim the leader role; and then the client receives a timeout even though the order may have been written successfully. **Adding nodes does not automatically eliminate faults; it changes the types of faults the system must solve.**
 
-Bài học này nghiên cứu ba khái niệm liên quan nhưng **không đồng nghĩa**:
+This lesson studies three related but **not synonymous** concepts:
 
-- **Khả dụng (availability):** khi có một yêu cầu hợp lệ, dịch vụ có phục vụ được theo tiêu chuẩn và thời hạn đã cam kết không?
-- **Chịu lỗi (fault tolerance):** hệ thống có thể tiếp tục đáp ứng một số yêu cầu về chức năng, dữ liệu và an toàn khi những lỗi đã được xác định xảy ra không?
-- **Chi phí phối hợp (coordination cost):** các nút phải trao đổi bao nhiêu thông điệp, chờ bao lâu, giữ bao nhiêu trạng thái, hoặc từ chối bao nhiêu thao tác để đạt những bảo đảm chung?
+- **Availability:** when a valid request arrives, can the service serve it according to the committed standard and deadline?
+- **Fault tolerance:** can the system continue to satisfy certain functional, data, and safety requirements when identified faults occur?
+- **Coordination cost:** how many messages must nodes exchange, how long must they wait, how much state must they hold, or how many operations must they reject to achieve shared guarantees?
 
 ~~~mermaid
 flowchart LR
-    U["Client: ghi đơn hàng"] --> A["Nút A"]
-    A --> B["Nút B"]
-    A --> C["Nút C"]
-    B -. "Mạng chậm / mất gói" .- C
-    A --> R{"Cần ACK của những nút nào?"}
-    R --> F["Trả kết quả, timeout hoặc retry"]
+    U["Client: write order"] --> A["Node A"]
+    A --> B["Node B"]
+    A --> C["Node C"]
+    B -. "Slow network / packet loss" .- C
+    A --> R{"Which nodes' ACKs are needed?"}
+    R --> F["Return result, timeout, or retry"]
 ~~~
 
-Giả sử nút A đã ghi dữ liệu rồi gửi cho B và C. Nếu A **trả thành công ngay**, độ trễ có thể thấp nhưng một sự cố ngay sau đó có thể làm mất dữ liệu chưa nhân bản. Nếu A **chờ những bản sao đủ mạnh**, độ an toàn dữ liệu có thể tăng theo giao thức nhưng yêu cầu phải trả thêm round trip và có thể **không hoàn tất** khi mạng bị chia cắt. Không có cấu hình chung duy nhất tối ưu mọi loại yêu cầu.
+Suppose node A has written the data and then sends it to B and C. If A **returns success immediately**, latency can be low, but a failure right afterward can lose unreplicated data. If A **waits for sufficiently strong replicas**, data safety can increase according to the protocol, but the request must pay extra round trips and may **fail to complete** when the network is partitioned. There is no single universal configuration that optimizes every type of request.
 
-Các ví dụ trong bài sử dụng **nút logic, replica, cụm dịch vụ, client, thông điệp và đồng hồ**. Một nút có thể là process, máy ảo, máy vật lý hoặc thành viên của một dịch vụ lưu trữ. Khi cần minh họa một hệ thống cụ thể, bài sẽ ghi rõ **giả định** thay vì coi lựa chọn của một DBMS hoặc consensus protocol là luật chung của mọi hệ phân tán. Các đoạn Python là ví dụ học tập, **không được chạy khi biên soạn bài**.
+The examples in this lesson use **logical nodes, replicas, service clusters, clients, messages, and clocks**. A node can be a process, virtual machine, physical machine, or member of a storage service. When illustrating a specific system, the lesson explicitly states **assumptions** rather than treating the choice of one DBMS or consensus protocol as a universal law for all distributed systems. The Python snippets are learning examples and **were not executed when authoring the lesson**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **fault, error, failure**, availability, reliability, resilience và fault tolerance trong một tình huống cụ thể.
-2. Nêu rõ **fault model** trước khi tuyên bố hệ thống “chịu lỗi”.
-3. Phân tích lỗi **crash-stop, crash-recovery, timeout, partition, mất/thứ tự lại gói, lỗi phần mềm chung và dữ liệu hỏng**.
-4. Hiểu tại sao timeout không chứng minh một nút đã chết và vì sao **partial failure** là đặc trưng của hệ phân tán.
-5. Tính **availability fraction, downtime budget, SLI/SLO** và giải thích hạn chế của các phép tính trung bình.
-6. Đánh giá **sự dư thừa (redundancy)**, failure domains, failover và giới hạn của công thức xác suất độc lập.
-7. Phân biệt nhân bản **đồng bộ, bất đồng bộ, quorum, primary–replica và multi-leader** ở mức bảo đảm.
-8. Giải thích chính xác trực giác **CAP khi có network partition**, tránh kết luận sai rằng “một hệ chỉ chọn hai trong ba thuộc tính” trong mọi thời điểm.
-9. Phân biệt **linearizability, serializability, eventual consistency, read-your-writes và convergence**, đồng thời hiểu ranh giới của từng cam kết.
-10. Mô tả tại sao **leader election, consensus, quorum, epoch/term, fencing token và leases** cần phối hợp chặt chẽ.
-11. Tính điều kiện **quorum intersection** và nhận ra rằng \(R+W>N\) **chưa tự tạo linearizable register**.
-12. Phân tích các thành phần chi phí: **số message, round trips, RTT, bandwidth, log replication, lock contention, tail latency và cross-region latency**.
-13. Thiết kế **timeouts, retry, idempotency, backoff, circuit breaker, bulkhead, backpressure** mà không làm nặng thêm sự cố.
-14. Phân biệt **node failover** với **durable recovery, RPO/RTO và backup**; không coi replica là backup.
-15. Lập luận cách xử lý **unknown commit outcome**, transaction/outbox và tác dụng phụ xuyên nhiều dịch vụ.
-16. Đề xuất mô hình kiến trúc dựa trên **invariants, failure model, consistency requirements, SLO và chi phí**, không chỉ theo tên công nghệ.
-17. Phân tích lịch sự kiện, kiểm thử **fault injection** và xác định những bằng chứng còn thiếu khi quan sát sự cố.
+1. Distinguish **fault, error, failure**, availability, reliability, resilience, and fault tolerance in a concrete scenario.
+2. State the **fault model** clearly before claiming a system is "fault-tolerant".
+3. Analyze **crash-stop, crash-recovery, timeout, partition, packet loss/reordering, common-mode software bugs, and data corruption** faults.
+4. Understand why a timeout does not prove a node is dead and why **partial failure** is a defining characteristic of distributed systems.
+5. Calculate **availability fraction, downtime budget, SLI/SLO** and explain the limitations of averages.
+6. Evaluate **redundancy**, failure domains, failover, and the limits of independent-probability formulas.
+7. Distinguish **synchronous, asynchronous, quorum, primary–replica, and multi-leader** replication at the guarantee level.
+8. Explain accurately the **CAP intuition under a network partition**, avoiding the misconception that "a system chooses only two of three properties" at all times.
+9. Distinguish **linearizability, serializability, eventual consistency, read-your-writes, and convergence**, as well as the boundary of each commitment.
+10. Describe why **leader election, consensus, quorum, epoch/term, fencing tokens, and leases** must work together closely.
+11. Compute the **quorum intersection** condition and recognize that \(R+W>N\) **does not by itself create a linearizable register**.
+12. Analyze cost components: **message count, round trips, RTT, bandwidth, log replication, lock contention, tail latency, and cross-region latency**.
+13. Design **timeouts, retries, idempotency, backoff, circuit breakers, bulkheads, and backpressure** without worsening an incident.
+14. Distinguish **node failover** from **durable recovery, RPO/RTO, and backups**; do not treat a replica as a backup.
+15. Reason about how to handle **unknown commit outcomes**, transactions/outboxes, and side effects spanning multiple services.
+16. Propose architectural models based on **invariants, failure model, consistency requirements, SLOs, and costs**, not just technology names.
+17. Analyze event histories, **fault injection** testing, and identify missing evidence when observing an incident.
 
-## 2. Hệ thống phân tán và các đơn vị bảo đảm
+## 2. Distributed Systems and Units of Guarantee
 
-### 2.1. Vì sao một chương trình có nhiều nút lại khác một chương trình đa luồng?
+### 2.1. Why is a multi-node program different from a multi-threaded program?
 
-Trong một process, nhiều threads có thể dùng shared memory và primitive đồng bộ theo memory model của ngôn ngữ/hệ điều hành. Trong hệ thống phân tán, những process/nút thường trao đổi qua **message passing**; chúng không có một heap chung mặc định hoặc một bộ đếm thời gian tuyệt đối chung đáng tin.
+Within a single process, multiple threads can use shared memory and synchronization primitives under the language/OS memory model. In a distributed system, processes/nodes typically communicate via **message passing**; by default, they have neither a shared heap nor a reliable shared absolute clock.
 
 ~~~text
-Một process đa luồng              Hệ phân tán
+Single multi-threaded process      Distributed system
 ┌────────────────────┐             ┌──────────────────┐
-│ Thread 1 Thread 2  │             │ Nút A: state A   │
+│ Thread 1 Thread 2  │             │ Node A: state A  │
 │    Shared memory   │             └────────┬─────────┘
 └────────────────────┘                      │ Network
                                             ▼
                                    ┌──────────────────┐
-                                   │ Nút B: state B   │
+                                   │ Node B: state B  │
                                    └──────────────────┘
 ~~~
 
-Một nút không thể đọc tức thì biến local của nút khác. Nó phải **gửi yêu cầu, nhận thông điệp, đọc một bản sao hoặc tham gia giao thức**. Nút khác có thể đã đổi trạng thái trong khoảng thời gian message đang truyền.
+A node cannot instantaneously read another node's local variables. It must **send a request, receive a message, read a replica, or participate in a protocol**. The other node may have already changed state while the message was in transit.
 
-### 2.2. Nút không luôn tương ứng một máy vật lý
+### 2.2. A node does not always correspond to a physical machine
 
-“Ba replicas” có thể là ba processes trên **một host**, ba VMs cùng một rack, hoặc ba máy ở những vùng địa lý khác nhau. Nếu ba processes chạy chung host, một lần mất điện host có thể hạ tất cả. Vì vậy số lượng nút logic **không đủ** để kết luận hệ thống chịu được mất một máy, một availability zone hay một region.
+"Three replicas" could be three processes on **one host**, three VMs on the same rack, or three machines in different geographic regions. If three processes share a single host, one host power outage can take all of them down. Therefore, the number of logical nodes is **insufficient** to conclude that the system tolerates losing a machine, an availability zone, or a region.
 
-Muốn tuyên bố chịu lỗi cần nói **mức độ độc lập của failure domains**, ví dụ:
+To claim fault tolerance, one must state the **degree of independence of failure domains**, for example:
 
 - Process/OS instance.
-- Physical host hoặc hypervisor.
+- Physical host or hypervisor.
 - Rack, switch, power distribution unit.
 - Availability zone/data center.
-- Region, mạng WAN, nhà cung cấp.
-- Database/storage backend, DNS hoặc control plane chung.
+- Region, WAN network, provider.
+- Shared database/storage backend, DNS, or control plane.
 
-### 2.3. Dịch vụ và dữ liệu có thể có ranh giới khác nhau
+### 2.3. Services and data can have different boundaries
 
-Một hệ thống thường có nhiều tầng:
+A system typically has multiple layers:
 
 ~~~mermaid
 flowchart TD
@@ -96,202 +96,202 @@ flowchart TD
     B --> Q
 ~~~
 
-Nếu B còn chạy khi A hỏng, tầng ứng dụng **có thể vẫn sẵn sàng**. Nhưng nếu DB primary duy nhất hỏng và hệ thống không có đường failover hợp lệ, cả A và B có thể **không phục vụ được thao tác ghi**. Điều kiện availability của toàn bộ request là điều kiện phối hợp giữa **mọi phụ thuộc trên đường thực thi**.
+If B keeps running when A fails, the application layer **may remain available**. However, if the sole DB primary fails and the system has no valid failover path, both A and B may be **unable to serve write operations**. The availability condition of an entire request is a joint condition across **all dependencies on the execution path**.
 
-### 2.4. Phân biệt fault, error và failure
+### 2.4. Distinguishing fault, error, and failure
 
-Trong một cách dùng thuật ngữ tin cậy hệ thống:
+In one standard dependability terminology:
 
-- **Fault (nguyên nhân sai hỏng):** phần cứng, phần mềm, cấu hình hoặc tác nhân khác có khả năng tạo lỗi, ví dụ NIC hỏng.
-- **Error (trạng thái sai):** trạng thái bên trong hệ thống không khớp trạng thái mong muốn, ví dụ replica có entry bị hỏng.
-- **Failure (thất bại quan sát được):** dịch vụ không thực hiện đúng hành vi cam kết tại ranh giới được đánh giá, ví dụ một request hợp lệ không hoàn tất trong deadline.
+- **Fault (cause of malfunction):** hardware, software, configuration, or another agent capable of causing an error, such as a faulty NIC.
+- **Error (erroneous internal state):** internal system state that diverges from the desired state, such as a replica holding a corrupted entry.
+- **Failure (observable failure):** the service does not deliver the committed behavior at the evaluated boundary, such as a valid request failing to complete within its deadline.
 
-Chuỗi nhân quả có thể là:
+A causal chain might look like:
 
 ~~~text
 Disk fault → checksum error → data replica unavailable
-           → client read timeout nếu không có replica thay thế
+           → client read timeout if no replacement replica exists
 ~~~
 
-Không phải **mọi fault đều tạo failure**: cơ chế phát hiện, dự phòng và phục hồi có thể che khuất lỗi khỏi người dùng. Không phải **mọi timeout** đều chứng minh một fault phần cứng: hệ thống có thể chậm do quá tải hoặc queueing.
+Not **every fault causes a failure**: detection, redundancy, and recovery mechanisms can mask errors from users. Not **every timeout** proves a hardware fault: the system may simply be slow due to overload or queueing.
 
-### 2.5. Availability khác reliability
+### 2.5. Availability differs from reliability
 
-**Availability** thường quan tâm tới khả năng phục vụ tại thời điểm hoặc qua khoảng thời gian đã định. **Reliability** liên quan xác suất hệ thống duy trì hành vi đúng **liên tục trong một khoảng thời gian** dưới mô hình cho trước.
+**Availability** typically concerns the ability to serve at a given point in time or over a defined interval. **Reliability** relates to the probability that the system maintains correct behavior **continuously over a period of time** under a given model.
 
-Ví dụ một dịch vụ restart mỗi phút và phục vụ được 59 giây trên 60 giây có thể đạt một tỉ lệ “time up” nhất định, nhưng một giao dịch dài 2 phút **không bao giờ hoàn tất**. Availability trung bình cao ở một chỉ số không bảo đảm reliability của từng workflow.
+For example, a service that restarts every minute and serves for 59 seconds out of 60 can achieve a certain "time up" ratio, yet a 2-minute-long transaction **never completes**. High average availability on one metric does not guarantee the reliability of individual workflows.
 
-### 2.6. Fault tolerance không phải high availability đồng nghĩa tuyệt đối
+### 2.6. Fault tolerance is not an absolute synonym for high availability
 
-**Fault tolerance** cần phát biểu “chịu được loại lỗi nào” và “giữ được cam kết gì”. Hệ thống có thể:
+**Fault tolerance** requires stating "which types of faults are tolerated" and "which commitments are preserved." A system can:
 
-- Chịu được một nút crash và tiếp tục nhận ghi.
-- Chịu được một nút crash nhưng chỉ cho phép đọc.
-- Giữ đúng dữ liệu nhưng ngừng phục vụ ghi khi mạng partition.
-- Phục hồi sau crash trong vài phút nhưng không đáp ứng SLO availability rất cao.
+- Tolerate one node crashing and continue accepting writes.
+- Tolerate one node crashing but only allow reads.
+- Preserve data correctness yet stop serving writes when the network partitions.
+- Recover after a crash in a few minutes without meeting a very high availability SLO.
 
-**High availability (HA)** nhấn vào khả năng phục vụ gần như liên tục theo mục tiêu; **fault tolerance** là các cơ chế/đặc tính khi lỗi xảy ra. Một hệ có thể ưu tiên **safety hơn availability** khi không đủ quorum; đó có thể là hành vi **đúng thiết kế**, không phải thiếu tính đúng của thuật toán.
+**High availability (HA)** emphasizes nearly continuous serving according to a target; **fault tolerance** refers to the mechanisms/properties when faults occur. A system may prioritize **safety over availability** when lacking a quorum; that can be **intended behavior by design**, not a flaw in the algorithm's correctness.
 
-### 2.7. Safety và liveness
+### 2.7. Safety and liveness
 
-Hai cách phân loại rất hữu ích trong thuật toán phân tán:
+Two very useful classifications in distributed algorithms:
 
-- **Safety:** điều xấu **không xảy ra**. Ví dụ không có hai leader khác nhau cùng commit hai lịch ghi mâu thuẫn cho một log.
-- **Liveness:** điều tốt **cuối cùng có thể xảy ra** dưới các giả định cần thiết. Ví dụ một request hợp lệ cuối cùng được hoàn tất nếu đủ nút hoạt động và mạng đạt điều kiện tiến triển.
+- **Safety:** bad things **do not happen**. For example, no two different leaders ever commit two conflicting write histories for the same log.
+- **Liveness:** good things **eventually happen** under the required assumptions. For example, a valid request eventually completes if enough nodes are active and the network satisfies progress conditions.
 
-Một protocol có thể hy sinh tiến triển tạm thời để giữ safety:
+A protocol may temporarily sacrifice progress to preserve safety:
 
 ~~~text
-Partition xảy ra
-  → không đủ quorum
-  → từ chối ghi mới
-  → tránh hai lịch commit trái nhau
+Partition occurs
+  → insufficient quorum
+  → reject new writes
+  → avoid two conflicting commit histories
 ~~~
 
-Nhưng không thể chỉ nói “liveness được bảo đảm” nếu hệ thống có thể bị partition **vô hạn** hoặc đối thủ tiếp tục trì hoãn mọi message; phải nêu điều kiện khôi phục kết nối, fairness và giả định thời gian.
+However, one cannot simply say "liveness is guaranteed" if the system can stay partitioned **indefinitely** or an adversary keeps delaying every message; one must state connectivity recovery conditions, fairness, and timing assumptions.
 
-### 2.8. Ba câu hỏi kiểm định một cam kết
+### 2.8. Three questions to validate a claim
 
-Khi gặp câu “cluster có độ tin cậy cao”, hãy hỏi:
+When encountering the claim "the cluster is highly reliable", ask:
 
-1. **Sự cố gì?** Crash-stop một nút, mạng chia cắt, mất zone, lỗi ứng dụng đồng loạt, hoặc corrupt dữ liệu?
-2. **Phục vụ cái gì?** Read, write, transaction nhiều key, login, thanh toán, query phân tích?
-3. **Đến mức nào?** Không mất dữ liệu đã xác nhận, hoàn tất dưới 500 ms, có thể trả giá trị cũ, RPO/RTO bao nhiêu?
+1. **What fault?** Single-node crash-stop, network partition, zone loss, simultaneous application bug, or data corruption?
+2. **Serving what?** Reads, writes, multi-key transactions, logins, payments, analytical queries?
+3. **To what extent?** Zero loss of acknowledged data, completion under 500 ms, stale values allowed, what RPO/RTO?
 
-Một lời hứa đáng kiểm chứng cần đủ **fault model + observable behavior + threshold + scope**.
+A verifiable promise requires **fault model + observable behavior + threshold + scope**.
 
-## 3. Partial failure: không nhìn thấy nhau chưa chắc đã chết
+## 3. Partial Failure: Not Seeing Each Other Does Not Mean Dead
 
-### 3.1. Crash-stop và crash-recovery
+### 3.1. Crash-stop and crash-recovery
 
-**Crash-stop:** một nút ngừng thực thi và **không trở lại** trong mô hình thuật toán đang xét. Các nút còn lại biết nút đã mất chỉ qua những dấu hiệu tương ứng.
+**Crash-stop:** a node stops executing and **does not return** within the algorithmic model under consideration. Remaining nodes know the node is lost only through corresponding signals.
 
-**Crash-recovery:** nút có thể chết rồi khởi động lại, có thể mất trạng thái volatile nhưng còn dữ liệu durable. Khi trở lại, nó phải biết **log term, phiên bản dữ liệu và trạng thái được phép tham gia**.
+**Crash-recovery:** a node may die and then restart, potentially losing volatile state while retaining durable data. Upon returning, it must know its **log term, data version, and allowed participation state**.
 
-Một giao thức an toàn với crash-stop **không tự an toàn với crash-recovery** nếu sau restart nút quên term và có thể ký nhận một quyết định cũ trái với log đã commit.
+A protocol safe under crash-stop **is not automatically safe under crash-recovery** if after restarting a node forgets its term and might sign off on an old decision conflicting with the committed log.
 
-### 3.2. Mạng không bảo đảm timing tuyệt đối
+### 3.2. Networks do not guarantee absolute timing
 
-Một mô hình **asynchronous** không giả định một cận thời gian cố định biết trước cho:
+An **asynchronous** model assumes no known fixed upper bound on:
 
-- Thời gian một message truyền giữa nút.
-- Thời gian một tiến trình được scheduler cho chạy.
-- Thời gian một nút phản hồi.
+- The time a message takes to travel between nodes.
+- The time a process waits for the scheduler to run.
+- The time a node takes to respond.
 
-Một request chờ 5 giây chưa phản hồi có thể vì đối tác **đã crash**, nhưng cũng có thể vì **mạng chậm, GC pause, CPU overload, disk stall hoặc packet loss**.
+A request waiting 5 seconds without a response may mean the peer **has crashed**, but it can also be due to **slow network, GC pause, CPU overload, disk stall, or packet loss**.
 
-### 3.3. Timeout là một nghi ngờ, không phải bằng chứng
+### 3.3. A timeout is a suspicion, not proof
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: A gửi heartbeat tới B.
-T1: B bận pause 4 giây, không trả lời.
-T2: A timeout sau 2 giây và nghi B đã chết.
-T3: B tiếp tục hoạt động, tin mình vẫn đang là leader.
+T0: A sends a heartbeat to B.
+T1: B pauses for 4 seconds and does not reply.
+T2: A times out after 2 seconds and suspects B died.
+T3: B resumes operating, believing it is still the leader.
 ~~~
 
-Nếu A lập tức chọn leader mới và cả leader cũ/mới đều được phép ghi trực tiếp vào storage không có **term/fencing**, có thể xảy ra **split-brain**. Vì vậy “heartbeat timeout” chỉ là đầu vào cho **failure detector và giao thức đổi quyền**, không tự chứng minh B đã ngừng tác động.
+If A immediately elects a new leader and both old and new leaders are allowed to write directly to storage without **term/fencing**, **split-brain** can occur. Thus a "heartbeat timeout" is only an input to the **failure detector and leadership-change protocol**, not proof by itself that B has stopped having side effects.
 
-### 3.4. Partition là gì?
+### 3.4. What is a partition?
 
-**Network partition** là tình huống liên lạc giữa những nhóm nút không đạt những điều kiện cần của hệ thống, có thể do mất kết nối, chặn gói hoặc độ trễ/mất gói khiến một số nút không giao tiếp hữu ích.
+A **network partition** is a situation where communication between groups of nodes fails to meet the system's required conditions, whether due to lost links, dropped packets, or latency/packet loss preventing nodes from communicating usefully.
 
 ~~~text
-Nhóm 1: A ↔ B       X X X       Nhóm 2: C ↔ D
+Group 1: A ↔ B       X X X       Group 2: C ↔ D
                    Partition
 ~~~
 
-Các nhóm có thể còn chạy CPU, còn đĩa và vẫn nhận request từ client trong nhóm của mình. Đây là **partial failure**: không phải toàn hệ thống đều chết.
+Both groups may still have running CPUs, intact disks, and keep receiving requests from clients in their own group. This is **partial failure**: not the entire system is dead.
 
-Một nút bị phân vùng **không nhất thiết nhận biết chính mình bị phân vùng**; nó chỉ quan sát thiếu phản hồi ở những liên kết cụ thể.
+A partitioned node **does not necessarily know that it itself is partitioned**; it only observes missing responses on specific links.
 
-### 3.5. Mất, lặp và đảo thứ tự thông điệp
+### 3.5. Message loss, duplication, and reordering
 
-Trong mô hình mạng thực tế, ứng dụng phải chuẩn bị cho:
+In realistic network models, applications must prepare for:
 
-- Message không đến do lỗi/timeout.
-- Retry khiến **bản sao request** được gửi lại.
-- Message đến trễ sau khi client đã bỏ cuộc.
-- Message khác tuyến hoặc phiên đến theo thứ tự không dự đoán được.
-- Kết nối TCP bị cắt khi một request đã được xử lý nhưng response chưa tới client.
+- Messages failing to arrive due to errors/timeouts.
+- Retries causing **duplicate requests** to be sent.
+- Messages arriving late after the client has already given up.
+- Messages taking different routes or sessions arriving in unpredictable order.
+- A TCP connection breaking after a request has been processed but before the response reaches the client.
 
-TCP cung cấp byte stream theo thứ tự **trong một connection còn hoạt động**, nhưng **không bảo đảm thực thi exactly-once của yêu cầu nghiệp vụ qua những lần reconnect/retry**.
+TCP provides an ordered byte stream **within a single active connection**, but **does not guarantee exactly-once execution of business requests across reconnects/retries**.
 
-### 3.6. Byzantine fault không phải crash fault
+### 3.6. Byzantine faults are not crash faults
 
-**Crash/omission fault:** nút có thể ngừng hoặc bỏ phản hồi nhưng không chủ ý gửi những thông tin mâu thuẫn tùy ý theo mô hình.
+**Crash/omission fault:** a node may stop or omit responses, but does not intentionally send arbitrary conflicting information under the model.
 
-**Byzantine fault:** nút có thể gửi thông tin không nhất quán hoặc độc hại tới các đối tác khác nhau theo mô hình, ví dụ một replica ký xác nhận hai giá trị khác nhau.
+**Byzantine fault:** a node may send inconsistent or malicious information to different peers under the model, such as a replica signing confirmations for two different values.
 
-Nhiều giao thức consensus phổ biến dùng trong DB cluster, chẳng hạn họ Raft, được thiết kế chủ yếu cho **crash faults**, không phải chịu lỗi Byzantine tổng quát. Muốn Byzantine fault tolerance cần **mô hình, số nút, xác thực và thuật toán khác**; không suy “3 replicas chịu 1 crash” tương đương “3 replicas chịu 1 nút độc hại”.
+Many popular consensus protocols used in DB clusters, such as the Raft family, are designed primarily for **crash faults**, not general Byzantine fault tolerance. Tolerating Byzantine faults requires **a different model, node count, authentication, and algorithm**; do not infer that "3 replicas tolerate 1 crash" equals "3 replicas tolerate 1 malicious node".
 
-### 3.7. Lỗi chung (common-mode failure)
+### 3.7. Common-mode failure
 
-Ba máy cùng dùng:
+If three machines share:
 
-- Một nguồn điện.
-- Một DNS resolver hay một load balancer.
-- Một phiên bản phần mềm chứa cùng bug.
-- Cùng thông tin cấu hình/secret hết hạn.
-- Cùng storage backend hoặc control plane.
+- One power source.
+- One DNS resolver or one load balancer.
+- One software version containing the same bug.
+- The same expiring configuration/secret.
+- The same storage backend or control plane.
 
-thì một lỗi tại phụ thuộc chung có thể khiến **cả ba đồng thời không phục vụ được**. Lỗi tương quan phá giả định đơn giản rằng các bản sao **hỏng độc lập**. Để phân tích availability cần vẽ cả **dependency graph và failure domains**, không chỉ đếm nodes.
+then a fault at the shared dependency can cause **all three to become unavailable simultaneously**. Correlated failures break the simple assumption that replicas **fail independently**. To analyze availability, one must draw the entire **dependency graph and failure domains**, not merely count nodes.
 
-### 3.8. Clock không phải nguồn chân lý đơn giản
+### 3.8. Clocks are not a simple source of truth
 
-Các máy có **wall clock** khác nhau do drift, skew, NTP adjustment hoặc điều kiện vận hành. Timestamp do A tạo sau timestamp của B **không chắc nghĩa sự kiện A đã xảy ra sau sự kiện B** nếu không có thêm giao thức.
+Machines have different **wall clocks** due to drift, skew, NTP adjustments, or operating conditions. A timestamp generated by A being later than a timestamp generated by B **does not guarantee event A happened after event B** without an additional protocol.
 
-Sử dụng:
+Use:
 
-- **Monotonic clock** để đo elapsed time/deadline cục bộ.
-- **Logical clocks / sequence numbers / terms** để theo dõi quan hệ thứ tự cần thiết.
-- **Distributed clock assumptions** khi một protocol thật sự dựa trên clock skew bound.
+- **Monotonic clocks** to measure local elapsed time/deadlines.
+- **Logical clocks / sequence numbers / terms** to track necessary ordering relationships.
+- **Distributed clock assumptions** only when a protocol genuinely relies on a bounded clock skew.
 
-Một lease dựa vào thời gian mà không xét drift, pause và fencing có thể cho phép leader cũ **tiếp tục ghi sau khi lease đã được bên khác nhận**.
+A time-based lease that ignores drift, pauses, and fencing can allow an old leader to **keep writing after the lease has already been granted to another party**.
 
-### 3.9. Một incident có thể gồm nhiều lỗi nối nhau
+### 3.9. An incident can consist of cascading faults
 
 ~~~mermaid
 flowchart TD
-    A["Network latency tăng"] --> B["Heartbeat timeout"]
-    B --> C["Failure detector nghi leader chết"]
+    A["Network latency increases"] --> B["Heartbeat timeout"]
+    B --> C["Failure detector suspects leader died"]
     C --> D["Election / failover"]
-    D --> E["Nhiều clients retry cùng lúc"]
-    E --> F["Replica mới quá tải"]
-    F --> G["Thêm timeout và retry"]
+    D --> E["Many clients retry simultaneously"]
+    E --> F["New replica overloaded"]
+    F --> G["More timeouts and retries"]
 ~~~
 
-Đây là ví dụ về **vòng khuếch đại lỗi**. Một lần mạng chậm có thể tạo **retry storm** khiến dịch vụ tiếp tục không hồi phục dù kết nối đã tốt hơn. Bài toán chịu lỗi vì vậy bao gồm **kiểm soát tải và phục hồi có giới hạn**, không chỉ phát hiện nút chết.
+This is an example of a **fault amplification loop**. A brief network slowdown can trigger a **retry storm** that keeps the service from recovering even after connectivity improves. Fault tolerance therefore includes **load control and bounded recovery**, not just detecting dead nodes.
 
-## 4. Đo khả dụng: SLI, SLO, downtime và error budget
+## 4. Measuring Availability: SLI, SLO, Downtime, and Error Budget
 
-### 4.1. Phải định nghĩa thế nào là “phục vụ được”
+### 4.1. Defining what "able to serve" means
 
-Một dịch vụ trả HTTP 200 nhưng mất 20 giây trong khi hợp đồng yêu cầu dưới 500 ms có **khả dụng** không? Câu trả lời phụ thuộc cách đặt **Service Level Indicator (SLI)**.
+If a service returns HTTP 200 but takes 20 seconds when the contract requires under 500 ms, is it **available**? The answer depends on how the **Service Level Indicator (SLI)** is defined.
 
-Ví dụ một SLI dựa trên request:
+Example of a request-based SLI:
 
 \[
 \mathrm{Availability}_{\mathrm{request}}
-=\frac{\text{số request hợp lệ hoàn tất đúng chuẩn}}
-{\text{tổng số request hợp lệ trong phạm vi đo}}.
+=\frac{\text{number of valid requests completed to spec}}
+{\text{total valid requests in measurement scope}}.
 \]
 
-“Đúng chuẩn” có thể yêu cầu:
+"To spec" may require:
 
-- Không trả lỗi dịch vụ ngoài những loại lỗi client được loại trừ.
-- **Đáp ứng trong latency threshold**.
-- Dữ liệu không stale quá giới hạn cho phép.
-- Giao dịch không vi phạm invariant.
+- Returning no server errors beyond excluded client errors.
+- **Responding within the latency threshold**.
+- Data not being stale beyond the allowed limit.
+- Transactions not violating invariants.
 
-Một **HTTP 200 với nội dung sai** không nên được coi là thành công ở SLI tính đúng; một HTTP 404 cho tài nguyên thật sự không tồn tại có thể **không phải lỗi availability của server**.
+An **HTTP 200 with wrong content** should not count as a success on a correctness-aware SLI; an HTTP 404 for a genuinely nonexistent resource may **not be a server availability error**.
 
-### 4.2. Time-based và request-based availability
+### 4.2. Time-based vs. request-based availability
 
-Hai cách đo không giống nhau:
+Two measurement methods are not identical:
 
-**Time-based:** tỉ lệ khoảng thời gian dịch vụ “up” theo phương pháp kiểm tra.
+**Time-based:** the fraction of time the service is "up" according to a probing method.
 
 \[
 A_{\mathrm{time}}
@@ -299,195 +299,195 @@ A_{\mathrm{time}}
 {T_{\mathrm{measured}}}.
 \]
 
-**Request-based:** tỉ lệ request đáp ứng chuẩn trong cửa sổ đo. Nếu sự cố xảy ra đúng giờ cao điểm, request-based SLI có thể xấu hơn time-based SLI nhiều. Một vài điểm health-check thành công cũng **không chứng minh** mọi đường đi nghiệp vụ đang khả dụng.
+**Request-based:** the fraction of requests meeting spec in the measurement window. If an incident happens during peak hours, the request-based SLI can be much worse than the time-based SLI. A few successful health-check endpoints also **do not prove** all business paths are available.
 
-### 4.3. “Số chín” và downtime budget
+### 4.3. "Number of nines" and downtime budget
 
-Với một tháng giả định **30 ngày**:
+Assuming a **30-day** month:
 
 \[
-T=30\times24\times60=43\,200\ \mathrm{phút}.
+T=30\times24\times60=43\,200\ \mathrm{minutes}.
 \]
 
-Nếu tính availability theo thời gian, ngân sách không khả dụng:
+When calculating availability by time, the unavailability budget is:
 
 \[
 D=(1-A)\times T.
 \]
 
-| Availability target | Tỉ lệ lỗi/thời gian không khả dụng | Downtime tương đương trong 30 ngày |
+| Availability target | Error / unavailability rate | Equivalent downtime in 30 days |
 | --- | ---: | ---: |
-| 99% | 1% | 432 phút = 7 giờ 12 phút |
-| 99,9% | 0,1% | 43,2 phút |
-| 99,95% | 0,05% | 21,6 phút |
-| 99,99% | 0,01% | 4,32 phút |
-| 99,999% | 0,001% | 0,432 phút = 25,92 giây |
+| 99% | 1% | 432 minutes = 7 hours 12 minutes |
+| 99.9% | 0.1% | 43.2 minutes |
+| 99.95% | 0.05% | 21.6 minutes |
+| 99.99% | 0.01% | 4.32 minutes |
+| 99.999% | 0.001% | 0.432 minutes = 25.92 seconds |
 
-Bảng chỉ là phép chuyển đổi **mục tiêu theo thời gian cho tháng 30 ngày**, không phải cam kết của một nhà cung cấp. Với request-based SLI, “43,2 phút” không phải cách diễn dịch chính xác nếu traffic thay đổi theo giờ.
+The table is merely a conversion of **time-based targets for a 30-day month**, not a provider commitment. For request-based SLIs, "43.2 minutes" is not an accurate interpretation if traffic varies by hour.
 
-### 4.4. SLO khác SLA
+### 4.4. SLO differs from SLA
 
-- **SLI:** số đo, ví dụ `successful_requests / valid_requests`.
-- **SLO (Service Level Objective):** mục tiêu nội bộ/kỹ thuật, ví dụ ít nhất 99,9% request dưới 500 ms và đáp ứng đúng.
-- **SLA (Service Level Agreement):** thỏa thuận với khách hàng, có thể bao gồm định nghĩa, miễn trừ và điều khoản xử lý khi không đạt.
+- **SLI:** the metric, e.g. `successful_requests / valid_requests`.
+- **SLO (Service Level Objective):** internal/technical target, e.g. at least 99.9% of requests under 500 ms and answered correctly.
+- **SLA (Service Level Agreement):** agreement with customers, which may include definitions, exclusions, and remedies when missed.
 
-SLO thường chi tiết hơn một con số availability đơn lẻ. Hệ thống có thể có **SLO riêng cho đọc, ghi, đặt hàng, thanh toán và khả năng khôi phục**, bởi mỗi loại thao tác có path/phụ thuộc khác nhau.
+SLOs are usually more detailed than a single availability number. A system can have **separate SLOs for reads, writes, ordering, payments, and recovery**, because each operation type has different paths and dependencies.
 
 ### 4.5. Error budget
 
-Nếu SLO là 99,9% các request hợp lệ trong cửa sổ có \(N=2\,000\,000\) requests:
+If the SLO is 99.9% of valid requests in a window containing \(N=2\,000\,000\) requests:
 
 \[
-E=(1-0{,}999)\times 2\,000\,000
+E=(1-0.999)\times 2\,000\,000
 =2\,000\text{ requests}.
 \]
 
-Đây là **error budget** theo định nghĩa request-based đã chọn. Nếu một sự cố gây 2.500 requests không đáp ứng chuẩn, hệ thống đã vượt ngân sách trong cửa sổ, dù tổng thời gian xảy ra sự cố có thể chỉ vài phút.
+This is the **error budget** under the chosen request-based definition. If an incident causes 2,500 requests to fail spec, the system has exceeded its budget for the window, even if the incident lasted only a few minutes.
 
-Error budget là **công cụ quản trị rủi ro thay đổi phần mềm và độ ổn định**, không phải “ngân sách được phép cố tình làm sai dữ liệu”. Những bất biến tiền tệ hoặc an toàn có thể cần mục tiêu **không được vi phạm** độc lập với availability budget.
+An error budget is a **tool for managing software change risk and stability**, not "a budget allowing intentional data corruption." Monetary or safety invariants may require a **zero-violation** target independent of the availability budget.
 
-### 4.6. MTBF và MTTR
+### 4.6. MTBF and MTTR
 
-Trong mô hình **repairable system** đơn giản ở trạng thái ổn định, với chu kỳ uptime và downtime có thể mô tả bằng mean time between failures (MTBF) và mean time to repair/restore (MTTR), ta thường thấy:
+In a simple **repairable system** model in steady state, where uptime and downtime cycles can be described by mean time between failures (MTBF) and mean time to repair/restore (MTTR), we often see:
 
 \[
 A\approx\frac{\mathrm{MTBF}}
 {\mathrm{MTBF}+\mathrm{MTTR}}.
 \]
 
-Ví dụ MTBF = 100 giờ và MTTR = 1 giờ:
+For example, MTBF = 100 hours and MTTR = 1 hour:
 
 \[
-A\approx\frac{100}{101}\approx99{,}01\%.
+A\approx\frac{100}{101}\approx99.01\%.
 \]
 
-**Giả định của công thức rất quan trọng:** đó là mô hình trung bình cho chu kỳ uptime/downtime được định nghĩa nhất quán; không tự suy phân phối thời gian lỗi, tail latency hoặc ảnh hưởng của sự cố tương quan. Trong những tài liệu khác, MTTF và MTBF có quy ước khác cho thiết bị sửa được/không sửa được; phải thống nhất thuật ngữ.
+**The model's assumptions matter greatly:** this is an average model for consistently defined uptime/downtime cycles; it does not by itself derive failure-time distributions, tail latency, or the impact of correlated failures. In other literature, MTTF and MTBF follow different conventions for repairable vs. non-repairable components; terminology must be aligned.
 
-### 4.7. Reducing MTTR đôi khi hiệu quả hơn thêm một replica
+### 4.7. Reducing MTTR is sometimes more effective than adding another replica
 
-Nếu cluster có cơ chế phát hiện lỗi chậm, thủ tục failover cần thao tác thủ công và người vận hành không nhận cảnh báo, **có thêm replica** chưa chắc giảm downtime đáng kể. Giảm **thời gian phát hiện → quyết định failover → phục hồi dữ liệu → định tuyến lại request** có thể nâng availability trực tiếp.
+If a cluster has slow fault detection, failover procedures require manual intervention, and operators miss alerts, **adding another replica** may not meaningfully reduce downtime. Reducing the time for **detection → failover decision → data recovery → request rerouting** can raise availability directly.
 
-Nhưng rút ngắn timeout quá mức cũng tăng **false suspicion và churn**. Một mục tiêu tốt phải cân đối **tốc độ phát hiện** với **độ chính xác** và chi phí bầu lại leader.
+However, shortening timeouts excessively also increases **false suspicion and churn**. A good target must balance **detection speed** against **accuracy** and leader re-election cost.
 
-### 4.8. Latency SLO và tail latency
+### 4.8. Latency SLO and tail latency
 
-P50, P95, P99 là các phân vị latency trong cùng phương pháp đo. P99 = 800 ms nghĩa khoảng 99% quan sát có latency **không vượt mức ấy** theo cách tính mẫu phù hợp, không có nghĩa mọi request tối đa 800 ms.
+P50, P95, and P99 are latency percentiles under the same measurement method. P99 = 800 ms means roughly 99% of observations have latency **not exceeding that level** under the appropriate sample calculation; it does not mean every request is at most 800 ms.
 
-Một request fan-out đến 20 dependencies sẽ chịu ảnh hưởng nhiều bởi **một dependency chậm** nếu phải đợi tất cả; P99 của request tổng có thể tệ hơn P99 từng thành phần theo cấu trúc phụ thuộc và tương quan.
+A request fanning out to 20 dependencies is heavily affected by **a single slow dependency** if it must wait for all of them; the overall request's P99 can be worse than each component's P99 depending on dependency structure and correlation.
 
-### 4.9. User journey availability khác endpoint availability
+### 4.9. User journey availability differs from endpoint availability
 
-Một hành trình “đặt hàng thành công” có thể cần:
+A "successful order placement" journey may require:
 
 ~~~text
-Login → tra sản phẩm → giữ tồn kho → thanh toán → xác nhận đơn
+Login → product lookup → reserve inventory → payment → order confirmation
 ~~~
 
-Nếu mỗi bước có xác suất hoàn tất riêng \(a_i\), và **giả định độc lập** (không thực tế trong nhiều lỗi chung), xác suất cả chuỗi thành công:
+If each step has its own completion probability \(a_i\), and **assuming independence** (unrealistic for many shared failures), the probability that the whole chain succeeds is:
 
 \[
 A_{\mathrm{journey}}=\prod_{i=1}^{n}a_i.
 \]
 
-Với bốn bước, mỗi bước 99,9%:
+With four steps, each at 99.9%:
 
 \[
-0{,}999^4\approx0{,}996006\approx99{,}60\%.
+0.999^4\approx0.996006\approx99.60\%.
 \]
 
-Trong hệ thật, các lỗi có thể **tương quan**, bước sau chỉ diễn ra nếu bước trước thành công, có retry và fallback; công thức trên chỉ là ví dụ mô hình. Nhưng nó cho thấy vì sao **mỗi microservice 99,9%** không tự tạo user journey 99,9%.
+In real systems, faults can be **correlated**, later steps only execute if earlier ones succeed, and there are retries and fallbacks; the formula above is only a model illustration. Yet it shows why **every microservice being 99.9%** does not automatically yield a 99.9% user journey.
 
-### 4.10. Nên có cả các chỉ số về safety
+### 4.10. Safety metrics should also be tracked
 
-Ngoài availability:
+Beyond availability:
 
-- **Số vi phạm invariant**, ví dụ hai lần bán một ghế.
-- **Unknown outcome requests** chưa được reconcile.
-- **Replication lag** và lỗi đọc dữ liệu stale.
-- **Độ tuổi dữ liệu trong outbox** chưa được publish.
-- **Số lần leader thay đổi**, quorum loss, serialization failures.
-- **Khả năng restore** và thời gian thực đo.
+- **Number of invariant violations**, e.g. selling the same seat twice.
+- **Unknown outcome requests** not yet reconciled.
+- **Replication lag** and stale-read errors.
+- **Age of data in the outbox** not yet published.
+- **Number of leader changes**, quorum losses, serialization failures.
+- **Restore capability** and actually measured restore time.
 
-Một dịch vụ trả lời nhanh 100% nhưng đôi khi **chấp nhận giao dịch trùng** không phải “đáng tin” theo chuẩn của bài toán tiền tệ.
+A service that answers 100% quickly yet occasionally **accepts duplicate transactions** is not "reliable" by financial correctness standards.
 
-## 5. Redundancy và failure domains: thêm nút chưa đủ
+## 5. Redundancy and Failure Domains: Adding Nodes Is Not Enough
 
-### 5.1. Sự dư thừa hữu ích khi các lỗi cần tránh đủ độc lập
+### 5.1. Redundancy helps when the avoided faults are sufficiently independent
 
-Giả sử một nút có xác suất **không hoạt động trong một thời điểm được chọn** là \(q\), và hai nút độc lập, chỉ cần **ít nhất một nút** hoạt động. Khi đó:
+Suppose a node has probability \(q\) of **not functioning at a chosen instant**, two nodes are independent, and **at least one node** is needed to function. Then:
 
 \[
-P(\text{cả hai hỏng})=q^2,
+P(\text{both fail})=q^2,
 \]
 
 \[
 A_{1\text{-of-}2}=1-q^2.
 \]
 
-Nếu \(q=0{,}01\), availability theo mô hình:
+If \(q=0.01\), modeled availability is:
 
 \[
-A_{1\text{-of-}2}=1-0{,}01^2=99{,}99\%.
+A_{1\text{-of-}2}=1-0.01^2=99.99\%.
 \]
 
-**Đây không phải dự đoán cho một dịch vụ hai server thật.** Mô hình giả định lỗi **độc lập**, hai server tương đương, load balancer/routing hoạt động, failover không có downtime và request không cần một storage chung có thể hỏng.
+**This is not a prediction for a real two-server service.** The model assumes **independent** faults, equivalent servers, working load balancer/routing, zero-downtime failover, and requests not needing a shared storage layer that could fail.
 
-### 5.2. N replica nhưng yêu cầu ít nhất k sống
+### 5.2. N replicas requiring at least k alive
 
-Nếu có \(n\) nút độc lập, mỗi nút hoạt động với xác suất \(p\), cần ít nhất \(k\) nút sống, xác suất theo mô hình binomial:
+If there are \(n\) independent nodes, each functioning with probability \(p\), and at least \(k\) nodes must be alive, the probability under the binomial model is:
 
 \[
 A_{\ge k}=
 \sum_{i=k}^{n}\binom{n}{i}p^i(1-p)^{n-i}.
 \]
 
-Với \(n=3\), \(k=2\), \(p=0{,}99\):
+With \(n=3\), \(k=2\), \(p=0.99\):
 
 \[
 A_{\ge2}
 =\binom32p^2(1-p)+p^3
-=3(0{,}99)^2(0{,}01)+(0{,}99)^3
-=0{,}999702.
+=3(0.99)^2(0.01)+(0.99)^3
+=0.999702.
 \]
 
-Kết quả là **99,9702%** trong mô hình số nút đang sống; chưa tính **mạng giữa các nút, quorum membership, độ trễ, leader election và health của client path**.
+The result is **99.9702%** in the live-node-count model; it does not yet account for **inter-node networking, quorum membership, latency, leader election, and client path health**.
 
-### 5.3. Vì sao ba nút có thể kém khả dụng hơn hai?
+### 5.3. Why can three nodes be less available than two?
 
-Nếu thao tác yêu cầu **tất cả ba replica** phản hồi, availability lý tưởng khi mỗi nút hoạt động với \(p\) là:
+If an operation requires **all three replicas** to respond, ideal availability when each node operates with probability \(p\) is:
 
 \[
 A_{\mathrm{all\ 3}}=p^3.
 \]
 
-Với \(p=0{,}99\), \(p^3\approx97{,}0299\%\), thấp hơn availability của một nút 99% theo mô hình. Thêm replica nhưng **bắt buộc chờ tất cả** có thể làm khả dụng thấp hơn, trong khi tăng độ bền trong một số trường hợp.
+With \(p=0.99\), \(p^3\approx97.0299\%\), lower than a single 99% node under the model. Adding replicas while **forcing waits on all of them** can reduce availability, while increasing durability in some cases.
 
-Do đó phải phân biệt:
+Therefore, one must distinguish:
 
-- **Replication factor**: có bao nhiêu bản sao.
-- **Ack requirement / quorum**: cần bao nhiêu bên tham gia cho một thao tác.
-- **Failure independence**: các bản sao thật sự tách nhau tới mức nào.
+- **Replication factor:** how many copies exist.
+- **Ack requirement / quorum:** how many parties must participate in an operation.
+- **Failure independence:** how truly separated the replicas are.
 
-### 5.4. Common dependency làm công thức độc lập sai
+### 5.4. Common dependencies invalidate the independence formula
 
-Giả sử ba app servers nằm sau **một load balancer duy nhất** và dùng **một database primary**. Nếu load balancer hoặc DB primary hỏng, cả ba app servers khỏe mạnh cũng có thể không phục vụ request.
+Suppose three app servers sit behind **a single load balancer** and use **a single primary database**. If the load balancer or DB primary fails, all three healthy app servers may still fail to serve requests.
 
 ~~~mermaid
 flowchart TD
-    U["Clients"] --> L["Một load balancer"]
+    U["Clients"] --> L["Single load balancer"]
     L --> A["App A"]
     L --> B["App B"]
     L --> C["App C"]
-    A --> DB["Một DB / storage chung"]
+    A --> DB["Single shared DB / storage"]
     B --> DB
     C --> DB
 ~~~
 
-Sự dư thừa phải được **đánh giá end-to-end**. Bản sao ở tầng app không loại bỏ single point of failure ở DNS, load balancer, database, secret manager hoặc mạng.
+Redundancy must be **evaluated end-to-end**. Replicas at the app tier do not eliminate single points of failure in DNS, load balancers, databases, secret managers, or the network.
 
-### 5.5. Replicas trên ba availability zones
+### 5.5. Replicas across three availability zones
 
-Một cách triển khai:
+One deployment layout:
 
 ~~~text
 Zone 1: Replica A
@@ -495,84 +495,84 @@ Zone 2: Replica B
 Zone 3: Replica C
 ~~~
 
-Nếu mỗi zone bị mất độc lập và giao thức có thể hoạt động với **quorum 2-of-3**, cluster có thể giữ đủ số replica khi mất một zone. Nhưng cần kiểm chứng **đường mạng giữa hai zone còn lại, dữ liệu đã commit trên quorum, nguồn cấu hình chung và routing của clients**.
+If each zone fails independently and the protocol can operate with a **2-of-3 quorum**, the cluster can retain enough replicas when losing one zone. However, one must verify **network paths between the two remaining zones, committed data on the quorum, shared configuration sources, and client routing**.
 
-“Triển khai 3 AZ” không chứng minh mọi loại sự cố vùng địa lý hoặc bug rollout được chịu đựng.
+"Deployed across 3 AZs" does not prove all geographic outages or rollout bugs are tolerated.
 
-### 5.6. Active–passive và active–active
+### 5.6. Active–passive and active–active
 
-**Active–passive:** một nút đang nhận lưu lượng/ghi chính; nút dự phòng chờ được promote. Cần **failover detection, data catch-up, fencing và client rerouting**.
+**Active–passive:** one node actively receives primary traffic/writes; standby nodes wait to be promoted. Requires **failover detection, data catch-up, fencing, and client rerouting**.
 
-**Active–active:** nhiều nút đồng thời phục vụ theo một contract, có thể:
+**Active–active:** multiple nodes serve concurrently under a contract, which may mean:
 
-- Chỉ cùng đọc/đáp ứng stateless requests.
-- Cùng nhận ghi nhưng phối hợp qua **một leader/consensus log** bên dưới.
-- Dùng multi-leader replication với cơ chế **conflict resolution**.
+- Only co-serving reads / stateless requests.
+- Co-accepting writes while coordinating via an **underlying leader/consensus log**.
+- Using multi-leader replication with **conflict resolution** mechanisms.
 
-Không coi nhãn active–active đồng nghĩa **mọi nút được phép ghi cùng key mà không xung đột và không mất thông tin**.
+Do not treat the active–active label as meaning **every node is allowed to write the same key without conflicts and without losing information**.
 
-### 5.7. Failure domain của phần mềm
+### 5.7. Software failure domains
 
-Nếu cả ba replica nhận cùng một bản cập nhật chứa bug dữ liệu, chúng có thể **cùng hỏng**. Một số biện pháp:
+If all three replicas receive the same update containing a data bug, they can **all fail together**. Some mitigations:
 
-- Rollout theo canary/rolling update.
+- Canary/rolling update rollouts.
 - Version compatibility tests.
-- Feature flags và rollback strategy.
-- Giữ **backup bất biến/ngoài môi trường vận hành** phù hợp.
-- Kiểm thử migration tương thích.
+- Feature flags and rollback strategies.
+- Keeping appropriate **immutable/out-of-band backups**.
+- Testing backward/forward-compatible migrations.
 
-Phân vùng theo host/AZ bảo vệ trước một số lỗi hạ tầng, **không tự bảo vệ trước lỗi logic chung**.
+Separating across hosts/AZs protects against some infrastructure faults, **not automatically against shared logic bugs**.
 
-### 5.8. Replica không phải backup
+### 5.8. A replica is not a backup
 
-Replication có thể sao chép rất nhanh một lệnh `DELETE` sai hoặc dữ liệu bị application ghi hỏng. **Backup** cần chính sách retention, point-in-time recovery, quyền hạn và vị trí lưu khác; phải **thử restore**.
+Replication can very quickly propagate an erroneous `DELETE` command or corrupted data written by the application. **Backups** require retention policies, point-in-time recovery, separate permissions, and separate storage locations; and you must **test restores**.
 
-Hệ thống cần cả **replicas để phục vụ/khôi phục nhanh** và **backups để phục hồi trước những lỗi dữ liệu/khả năng phá hủy rộng**, tùy RPO/RTO.
+Systems need both **replicas for fast serving/failover** and **backups to recover from data errors/widespread destruction**, depending on RPO/RTO.
 
-### 5.9. Một bảng chọn số bản sao theo mục tiêu
+### 5.9. A table for choosing replica counts by goal
 
-| Kiểu triển khai | Có thể cải thiện | Chưa tự bảo đảm |
+| Deployment pattern | Can improve | Does not automatically guarantee |
 | --- | --- | --- |
-| Một app server | Đơn giản, ít coordination | Chịu crash host |
-| Hai app servers + load balancer | Phục vụ khi một app node hỏng nếu LB/routing ổn | DB/LB không còn SPOF |
-| Ba replicas dữ liệu, majority quorum | Tolerate một replica crash trong điều kiện giao thức | WAN partition mọi phía, zero latency |
-| Một primary + async replica | Đọc scale/failover tùy thiết kế | Không mất commit cuối khi primary đột ngột chết |
-| Multi-region replicas | Khả năng phục vụ vùng khác sau sự cố vùng | Mọi vùng đều ghi strongly consistent với độ trễ thấp |
-| Nhiều backups ở failure domains riêng | Khả năng phục hồi sau xóa nhầm/mất storage | Failover tức thì, RTO bằng 0 |
+| Single app server | Simplicity, minimal coordination | Surviving host crash |
+| Two app servers + load balancer | Serving when one app node fails if LB/routing is healthy | DB/LB no longer being SPOFs |
+| Three data replicas, majority quorum | Tolerating one replica crash under protocol conditions | Full WAN partition tolerance everywhere, zero latency |
+| One primary + async replica | Read scaling/failover depending on design | Zero loss of last commit on sudden primary death |
+| Multi-region replicas | Ability to serve from another region after regional outage | Strongly consistent low-latency writes in every region |
+| Multiple backups in separate failure domains | Recovery after accidental deletion/storage loss | Instant failover, zero RTO |
 
-### 5.10. Failover có phải zero downtime?
+### 5.10. Is failover zero downtime?
 
-Ngay cả khi dữ liệu đã có replica tốt:
+Even when healthy data replicas exist:
 
-1. Phát hiện hoặc nghi ngờ nút cũ không phục vụ.
-2. Xác minh/đạt đủ quyền **chọn leader mới**.
-3. Xử lý **fencing leader cũ**.
-4. Phục hồi/integrate log hoặc dữ liệu cần thiết.
-5. Định tuyến clients sang endpoint mới.
-6. Phục vụ lại ở mức SLO.
+1. Detect or suspect the old node is no longer serving.
+2. Verify/obtain sufficient authority to **elect a new leader**.
+3. Handle **fencing the old leader**.
+4. Recover/integrate the required log or data.
+5. Reroute clients to the new endpoint.
+6. Resume serving at SLO levels.
 
-Các bước có thể có **khoảng gián đoạn**. Một failover tự động không đồng nghĩa **không có lỗi request**; cần retry/idempotency và xác minh hành vi end-to-end.
+These steps can introduce an **interruption window**. Automatic failover does not mean **zero failed requests**; retries/idempotency and end-to-end verification remain necessary.
 
-## 6. Nhân bản dữ liệu: chi phí xác nhận và độ mới
+## 6. Data Replication: Acknowledgment Cost and Freshness
 
-### 6.1. Replication bảo vệ điều gì?
+### 6.1. What does replication protect?
 
-Một dữ liệu chỉ nằm trên ổ đĩa của một máy có nguy cơ không truy cập được khi máy ấy hỏng. **Replication** tạo các bản sao ở nhiều nút, giúp phục vụ read hoặc khôi phục khi bản sao khác không sẵn sàng.
+Data residing on only a single machine's disk risks becoming inaccessible when that machine fails. **Replication** creates copies across multiple nodes, helping serve reads or recover when another copy is unavailable.
 
-Nhưng muốn biết dữ liệu **đã commit** tồn tại ở đâu, cần một giao thức:
+However, to know where **committed** data exists, a protocol is required:
 
 ~~~text
 Client → Primary A: write X=1
 A → Replica B: replicate X=1
 A → Replica C: replicate X=1
-Khi nào A trả success?
+When does A return success?
 ~~~
 
-Trả lời câu hỏi cuối là trọng tâm đánh đổi **latency vs durability/consistency vs availability**.
+Answering that final question is the heart of the **latency vs. durability/consistency vs. availability** trade-off.
 
 ### 6.2. Asynchronous replication
 
-Ở mô hình đơn giản:
+In the simple model:
 
 ~~~mermaid
 sequenceDiagram
@@ -580,19 +580,19 @@ sequenceDiagram
     participant A as Primary A
     participant B as Replica B
     C->>A: Write X=1
-    A->>A: Lưu/commit cục bộ theo contract
+    A->>A: Store/commit locally per contract
     A-->>C: Success
-    A->>B: Replicate X=1 (sau đó)
-    B-->>A: ACK (có thể đến sau)
+    A->>B: Replicate X=1 (later)
+    B-->>A: ACK (may arrive later)
 ~~~
 
-Ưu điểm thường gặp: **latency của client** không phải chờ replica. Nhưng nếu primary chết sau khi client đã nhận success mà **trước khi bản sao đủ mạnh** nhận/ghi dữ liệu, một failover tới replica cũ có thể **không chứa commit vừa xác nhận**.
+Common advantage: **client latency** does not wait on replicas. However, if the primary dies after the client has received success but **before sufficiently durable replicas** receive/write the data, a failover to an older replica may **lack the just-acknowledged commit**.
 
-Mức dữ liệu có thể mất cần được phát biểu theo **RPO/fault model**. Không phải mọi hệ async replication đều có cùng chính sách failover; có hệ từ chối promote replica quá cũ hoặc có cơ chế bổ sung.
+The amount of data that could be lost must be stated under **RPO/fault model**. Not all async replication systems share the same failover policy; some refuse to promote overly stale replicas or use supplementary mechanisms.
 
 ### 6.3. Synchronous/quorum acknowledgment
 
-Trong một giao thức khác, A chỉ báo success khi những bản sao cần thiết xác nhận trạng thái đã đạt mức được yêu cầu:
+In another protocol, A reports success only once the required replicas confirm the state has reached the demanded level:
 
 ~~~mermaid
 sequenceDiagram
@@ -604,51 +604,51 @@ sequenceDiagram
     A->>B: Replicate log entry
     A->>D: Replicate log entry
     B-->>A: ACK
-    Note over A: Nếu A+B là quorum hợp lệ
-    A-->>C: Success theo commit contract
-    D-->>A: ACK có thể đến sau
+    Note over A: If A+B forms a valid quorum
+    A-->>C: Success per commit contract
+    D-->>A: ACK may arrive later
 ~~~
 
-Một **ACK** có thể có nghĩa “đã nhận vào RAM”, “đã ghi vào journal bền”, “đã áp dụng vào state machine” hoặc một mức khác. Không nên nói “sync replicated” mà không nêu **ack đã tới tầng nào**.
+An **ACK** might mean "received in RAM", "written to a durable journal", "applied to the state machine", or another level. One should not say "sync replicated" without stating **which layer the ack reached**.
 
-Synchronous/quorum acknowledgment có thể giảm cửa sổ mất dữ liệu sau lỗi cho fault model đã hứa, nhưng **mạng chậm/partition** có thể khiến commit phải chờ hoặc không tiến triển.
+Synchronous/quorum acknowledgment can reduce the post-fault data loss window for the promised fault model, but **slow networks/partitions** can force commits to wait or halt progress.
 
-### 6.4. Primary–replica read có thể cũ
+### 6.4. Primary–replica reads can be stale
 
-Nếu write được commit ở primary rồi client đọc từ replica chưa áp dụng log, có thể thấy giá trị cũ. Đây là **replication lag**, không nhất thiết là sai atomicity tại primary.
+If a write commits on the primary and then a client reads from a replica that has not yet applied the log, it may see an older value. This is **replication lag**, not necessarily broken atomicity at the primary.
 
-Nếu API cam kết **read-your-writes**, cần:
+If the API promises **read-your-writes**, it needs to:
 
-- Route read tới một replica đã bắt kịp commit đã thấy của client.
-- Dùng **version/log position/consistency token**.
-- Hoặc đọc leader theo contract hệ thống.
+- Route reads to a replica that has caught up to the commit the client saw.
+- Use a **version/log position/consistency token**.
+- Or read from the leader per the system's contract.
 
-Một router round-robin ngẫu nhiên tới mọi replica **không tự bảo đảm** read-your-writes hoặc linearizability.
+A random round-robin router across all replicas **does not automatically guarantee** read-your-writes or linearizability.
 
 ### 6.5. Multi-leader replication
 
-Trong mô hình nhiều leader, các vùng có thể nhận ghi độc lập rồi trao đổi thay đổi. Khi hai vùng đồng thời sửa **cùng một bản ghi**, phải giải quyết conflict:
+In a multi-leader model, regions can accept writes independently and then exchange changes. When two regions concurrently modify **the same record**, conflicts must be resolved:
 
 ~~~text
 Region A: name = "Lan"
 Region B: name = "Linh"
-Network partition → hai bản cùng được chấp nhận
-Heal → đồng bộ: kết quả cuối là gì?
+Network partition → both versions accepted
+Heal → synchronize: what is the final result?
 ~~~
 
-Có các chiến lược last-write-wins, merge theo domain, CRDT, conflict queue cho người dùng hoặc quy tắc đặc thù. Nhưng **last-write-wins có thể làm mất một update hợp lệ** và phụ thuộc timestamp/ordering semantics; không phù hợp cho mọi bài toán, nhất là tiền tệ.
+Strategies include last-write-wins, domain-specific merge, CRDTs, conflict queues for users, or custom rules. However, **last-write-wins can silently drop a valid update** and relies on timestamp/ordering semantics; it is unsuitable for every domain, especially monetary operations.
 
-### 6.6. CRDT và công việc phối hợp
+### 6.6. CRDTs and coordination work
 
-Một số cấu trúc như **CRDT (Conflict-free Replicated Data Types)** được thiết kế để các replica có thể cập nhật trong điều kiện nhất định rồi hợp nhất mà vẫn hội tụ, với các giả định về delivery và operations.
+Certain structures such as **CRDTs (Conflict-free Replicated Data Types)** are designed so replicas can update under specified conditions and then merge deterministically to converge, under assumptions about delivery and operations.
 
-Ví dụ một grow-only set có thể hợp nhất bằng union:
+For example, a grow-only set can merge via union:
 
 \[
 S_{\mathrm{merged}}=S_A\cup S_B.
 \]
 
-Phép union có **giao hoán, kết hợp, lũy đẳng**:
+Set union is **commutative, associative, and idempotent**:
 
 \[
 A\cup B=B\cup A,\quad
@@ -656,184 +656,184 @@ A\cup B=B\cup A,\quad
 A\cup A=A.
 \]
 
-Nhờ đó thứ tự/lặp message không làm đổi kết quả merge của loại set này. Nhưng một CRDT **không tự thực hiện invariant toàn cục** như “mỗi vé chỉ bán đúng một lần” hoặc “số dư không âm” khi các vùng nhận giao dịch độc lập; cần hạn mức/escrow hoặc phối hợp bổ sung.
+Because of this, message ordering or duplicates do not alter the merge result of this set type. However, a CRDT **does not by itself enforce global invariants** such as "each ticket is sold only once" or "non-negative balance" when regions accept independent transactions; quotas/escrow or additional coordination are needed.
 
-### 6.7. Eventual convergence không quy định thời điểm cụ thể
+### 6.7. Eventual convergence does not specify a concrete deadline
 
-Trong một giao thức eventual consistency có tiến triển, nếu không còn write mới và các cập nhật cần thiết cuối cùng được truyền/áp dụng theo assumptions, replicas có thể hội tụ. Đây là đặc tính **trong điều kiện**, không phải cam kết:
+In an eventual consistency protocol with progress, if no new writes occur and necessary updates are eventually transmitted/applied under its assumptions, replicas can converge. This is a property **under conditions**, not a guarantee that:
 
-- Mọi read luôn mới.
-- Các replicas hội tụ trong **đúng 100 ms** nếu chưa nêu bound.
-- Dữ liệu không bị ghi đè mất tác dụng khi xung đột.
-- Toàn bộ nghiệp vụ đa key giữ invariant.
+- Every read is always fresh.
+- Replicas converge in **exactly 100 ms** if no bound is stated.
+- Data will not be overwritten/lost during conflicts.
+- All multi-key business workflows preserve invariants.
 
-### 6.8. Khi nào chọn async và khi nào chọn sync?
+### 6.8. When to choose async vs. sync?
 
-| Yêu cầu | Thường nghiêng về | Đánh đổi cần kiểm tra |
+| Requirement | Often leans toward | Trade-offs to verify |
 | --- | --- | --- |
-| Cập nhật profile không cực kỳ nhạy cảm độ trễ | Async replication có thể phù hợp | Staleness, failover data loss |
-| Giao dịch tiền tệ được xác nhận | Quorum/sync durability hoặc giao thức mạnh phù hợp | WAN latency, quorum loss, backup |
-| Read-heavy catalogue | Replicas đọc và cache | Invalidation, read-your-writes, staleness |
-| Ghi nhanh trong các vùng đang partition | Multi-leader/eventual theo domain | Conflict handling, invariant |
-| Một ghế chỉ được bán một lần | Central serialization/quorum/unique reservation | Availability khi thiếu quorum, contention |
+| Profile updates not ultra-sensitive to loss | Async replication may fit | Staleness, failover data loss |
+| Confirmed monetary transactions | Quorum/sync durability or suitable strong protocol | WAN latency, quorum loss, backups |
+| Read-heavy catalog | Read replicas and caches | Invalidation, read-your-writes, staleness |
+| Fast writes across partitioned regions | Multi-leader/eventual per domain | Conflict handling, invariants |
+| One seat sold at most once | Central serialization/quorum/unique reservation | Availability when lacking quorum, contention |
 
-Không có tính chất “nhanh, luôn sẵn sàng, đồng bộ tức thì và không cần phối hợp” cho mọi nghiệp vụ dưới mọi network partition. Đúng thiết kế là **làm rõ điều nào phải được bảo vệ**.
+There is no property of "fast, always available, immediately consistent, and coordination-free" for every workload under every network partition. Good design means **making explicit what must be protected**.
 
-### 6.9. Nhân bản không giống mã hóa xóa
+### 6.9. Replication is not erasure coding
 
-**Replication** lưu nhiều bản dữ liệu (có thể trọn vẹn). **Erasure coding** có thể chia dữ liệu thành các mảnh dữ liệu/parity để khôi phục khi mất một số mảnh theo code.
+**Replication** stores multiple copies of data (often full copies). **Erasure coding** splits data into data and parity fragments to reconstruct when up to a code-defined number of fragments are lost.
 
-Erasure coding có thể tiết kiệm dung lượng hơn lưu nhiều full copies, nhưng đọc/ghi, reconstruct, update parity và recovery có **chi phí CPU/băng thông/phối hợp** khác. Một hệ lưu trữ thường kết hợp nhiều cơ chế theo hot/cold data và yêu cầu latency.
+Erasure coding can save storage space compared to keeping multiple full copies, but reads/writes, reconstruction, parity updates, and recovery have **different CPU/bandwidth/coordination costs**. Storage systems often combine mechanisms based on hot/cold data and latency needs.
 
-### 6.10. Chọn cấp độ nhất quán theo từng loại thao tác
+### 6.10. Choosing consistency levels per operation type
 
-Một ứng dụng có thể chấp nhận:
+One application may accept:
 
-- Gợi ý nội dung: stale vài phút, eventual convergence.
-- Hiển thị tồn kho: stale ngắn với chỉ thị “có thể thay đổi”.
-- Xác nhận bán đơn vị hàng cuối: phải giữ **invariant không bán quá số lượng**.
-- Lịch sử giao dịch đã commit: đọc phải tương ứng với mốc phù hợp và không thấy bản ghi chưa đủ điều kiện.
+- Content recommendations: minutes of staleness, eventual convergence.
+- Inventory display: brief staleness with a "subject to change" indicator.
+- Confirming sale of the last unit: must enforce the **no-overselling invariant**.
+- Committed transaction history: reads must align with an appropriate point and not expose ineligible uncommitted records.
 
-Không phải cả hệ thống chỉ có một nhãn “strong consistency” hoặc “eventual”. Nên đặt **contract cho từng operation và mỗi nhóm dữ liệu**, rồi chọn tầng lưu trữ/phối hợp đáp ứng.
+An entire system does not need a single label of "strong consistency" or "eventual". One should set a **contract per operation and data group**, then choose storage/coordination layers that satisfy it.
 
-## 7. CAP: điều gì xảy ra khi mạng chia cắt?
+## 7. CAP: What Happens When the Network Partitions?
 
-### 7.1. CAP cần được đọc trong đúng mô hình
+### 7.1. CAP must be read within the right model
 
-Trực giác CAP: đối với mô hình hệ thống dữ liệu phân tán có thể gặp **network partition**, không thể luôn đồng thời bảo đảm cả:
+CAP intuition: for a distributed data system model subject to **network partitions**, it is impossible to always simultaneously guarantee both:
 
-- **C — Consistency:** trong phát biểu CAP quen thuộc, chủ yếu gắn với **linearizability của thao tác trên đối tượng dữ liệu** theo contract, không phải “ACID consistency” trong mọi ý nghĩa.
-- **A — Availability:** mọi request của client hợp lệ gửi tới một nút **không thất bại** phải nhận được một response theo mô hình (không phải chờ vô hạn), với các điều kiện định nghĩa của mô hình.
-- **P — Partition tolerance:** hệ thống tiếp tục có các yêu cầu đã xác định dù một số message giữa nhóm nút bị mất/không thể trao đổi.
+- **C — Consistency:** in the familiar CAP formulation, this primarily corresponds to **linearizability of operations on a data object** under the contract, not "ACID consistency" in all senses.
+- **A — Availability:** every valid client request sent to a **non-failing** node must receive a response under the model (without waiting forever), under the model's definitions.
+- **P — Partition tolerance:** the system continues to satisfy its defined properties even when some messages between groups of nodes are lost/unable to be exchanged.
 
-Đây là **giới hạn lý thuyết trong một mô hình cụ thể**, không phải công thức “chọn hai trong ba” cho mọi tình huống, không phải bảng đo SLO, và không phải tuyên bố một hệ mạnh về consistency thì lúc nào cũng chậm.
+This is a **theoretical limit in a specific model**, not a "pick two of three" recipe for every situation, not an SLO scorecard, and not a claim that a strongly consistent system is always slow.
 
-### 7.2. Một ví dụ chia cắt hai nhóm
+### 7.2. An example of splitting into two groups
 
-Giả sử hai replicas A và B lưu giá trị ban đầu \(x=0\), sau đó không liên lạc được:
+Suppose two replicas A and B initially store \(x=0\), and then lose communication:
 
 ~~~text
-Client 1 ──> A        X mạng partition X        B <── Client 2
+Client 1 ──> A        X network partition X        B <── Client 2
                x=0                                  x=0
 
-Client 1 yêu cầu: write x=1.
-Client 2 yêu cầu: read x.
+Client 1 requests: write x=1.
+Client 2 requests: read x.
 ~~~
 
-Nếu A trả thành công cho write và B vẫn phải trả kết quả ngay cho read, B **không biết** A đã viết giá trị 1. Nếu contract yêu cầu **linearizable read sau một write hoàn tất theo real-time order**, B không thể an toàn trả giá trị 0 như thể đó là current state.
+If A returns success for the write and B must immediately answer the read, B **does not know** A wrote 1. If the contract requires a **linearizable read after a completed write in real-time order**, B cannot safely return 0 as if it were the current state.
 
-Trong mô hình ấy, hệ thống phải chọn hành vi nào sẽ bị giới hạn:
+In that model, the system must choose which behavior to restrict:
 
-- **Ưu tiên consistency/safety:** một phía có thể **từ chối/chờ** thao tác không thể chứng minh an toàn.
-- **Ưu tiên availability của từng phía:** cho phép phản hồi trên hai phía, nhưng một read có thể **stale** hoặc write có thể tạo xung đột cần giải quyết về sau.
+- **Prioritize consistency/safety:** one side may **reject/wait** on operations it cannot prove safe.
+- **Prioritize per-side availability:** allow both sides to respond, but a read may be **stale** or writes may create conflicts needing later resolution.
 
-Không thể dựa vào một thông điệp không thể truyền để có thông tin mà nút B chưa nhận.
+One cannot rely on an undeliverable message to give node B information it has not received.
 
-### 7.3. “Partition tolerance” không phải tùy chọn tắt partition
+### 7.3. "Partition tolerance" is not an option to disable partitions
 
-Một hệ thống chạy qua mạng thực có thể **bị chia cắt** dù kỹ sư không chọn chữ P. Khi partition xảy ra, hệ thống phải định nghĩa cách xử lý:
+A system running over a real network can **become partitioned** even if engineers do not "pick P." When a partition occurs, the system must define how to behave:
 
 ~~~text
-Không thể liên lạc giữa nhóm A và B.
+Communication impossible between groups A and B.
        |
-       +-- Dừng/mặc định lỗi ở phía thiếu thẩm quyền.
+       +-- Halt/error on the side lacking authority.
        |
-       +-- Tiếp tục phục vụ trên từng phía với dữ liệu có thể cũ.
+       +-- Keep serving on each side with potentially stale data.
        |
-       +-- Chỉ phục vụ một tập thao tác an toàn không cần phối hợp.
+       +-- Serve only a subset of safe coordination-free operations.
 ~~~
 
-“Chọn CA, không chọn P” thường không phải câu trả lời hữu ích cho một hệ phải chịu network partition thật; có thể có hệ thống **giả định mạng đáng tin, hoặc chọn không phục vụ khi partition**, nhưng phải nêu rõ mô hình và hậu quả.
+"Choose CA, not P" is usually not a useful answer for a system facing real network partitions; systems may **assume a reliable network, or choose to stop serving on partition**, but the model and consequences must be stated explicitly.
 
-### 7.4. CAP availability khác SLO 99,99%
+### 7.4. CAP availability differs from a 99.99% SLO
 
-Availability trong CAP là một điều kiện **liveness/response** lý thuyết; còn **SLO availability** có cửa sổ đo, deadline, định nghĩa success và loại request. Một hệ CP có thể đạt request-based SLO rất cao trong hạ tầng thực vì partition hiếm, dù về mặt mô hình nó sẽ **từ chối một số request khi thiếu quorum**.
+Availability in CAP is a theoretical **liveness/response** condition; whereas an **availability SLO** has a measurement window, latency deadline, success definition, and request types. A CP system can achieve a very high request-based SLO in real infrastructure because partitions are rare, even though in the model it **rejects some requests when lacking quorum**.
 
-Một hệ AP có thể luôn trả một response theo mô hình nhưng **trả dữ liệu stale** hoặc chưa giải quyết xung đột, nên không đạt **correctness SLO** của ứng dụng thanh toán.
+An AP system can always return a response per the model yet **return stale data** or unresolved conflicts, failing the **correctness SLO** of a payment application.
 
-### 7.5. Strong consistency không phải một nhãn duy nhất
+### 7.5. Strong consistency is not a single label
 
-Các khái niệm khác nhau:
+Distinct concepts:
 
-| Mô hình | Câu hỏi trọng tâm |
+| Model | Core question |
 | --- | --- |
-| Linearizability | Một operation có thể xem là xảy ra ở một điểm giữa invocation và response, tôn trọng thứ tự thực của các operation không chồng lấp? |
-| Serializability | Các transactions tương đương với một lịch tuần tự hợp lệ? |
-| Strict serializability | Transaction serializability có thêm yêu cầu real-time order theo định nghĩa? |
-| Read-your-writes | Một client sau khi ghi có nhìn thấy thay đổi của chính mình trong phạm vi hứa không? |
-| Monotonic reads | Một client có tránh đọc lùi về một version cũ hơn đã thấy trước không? |
-| Eventual consistency | Nếu không còn cập nhật mới và thông điệp cần thiết cuối cùng được trao đổi, replicas có hội tụ không? |
+| Linearizability | Can each operation appear to take effect at a single point between invocation and response, respecting real-time order of non-overlapping operations? |
+| Serializability | Are transactions equivalent to some valid serial schedule? |
+| Strict serializability | Transaction serializability plus the real-time ordering requirement as defined? |
+| Read-your-writes | Does a client see its own writes within the promised scope? |
+| Monotonic reads | Does a client avoid reading backwards to an older version than one it already observed? |
+| Eventual consistency | If no new updates arrive and required messages are eventually exchanged, do replicas converge? |
 
-**Linearizability khác ACID consistency**, và serializability không tự tôn trọng **real-time order** ở mọi hệ. Một hệ có thể hứa một tính chất cho **một key**, nhưng không hứa cùng tính chất cho một transaction **nhiều key**.
+**Linearizability differs from ACID consistency**, and serializability does not automatically respect **real-time order** in every system. A system can promise a property for **a single key**, without promising the same property for a **multi-key** transaction.
 
-### 7.6. Linearizability và “thời điểm xảy ra”
+### 7.6. Linearizability and "point of occurrence"
 
-Giả sử:
-
-~~~text
-T0: Client A bắt đầu write(x=1).
-T1: Server xác nhận write hoàn tất.
-T2: Client B bắt đầu read(x), với T2 > T1.
-T3: B nhận kết quả read.
-~~~
-
-Nếu hệ bảo đảm **linearizable register** và không có write khác, read của B phải thấy **1**. Nếu read bắt đầu **trong lúc write vẫn đang chồng lấp** (trước T1), một số thứ tự tương đương có thể hợp lệ; không được gán thứ tự tuyệt đối chỉ từ timestamp đơn lẻ khi operations overlap.
-
-### 7.7. Eventual consistency và xung đột
-
-Nếu hai phía đều nhận update khi partition:
+Suppose:
 
 ~~~text
-Giá ban đầu: 10.
-Nhóm A ghi 11.
-Nhóm B ghi 12.
-Sau heal, cả hai phải hội tụ về giá nào?
+T0: Client A starts write(x=1).
+T1: Server confirms write completed.
+T2: Client B starts read(x), with T2 > T1.
+T3: B receives the read result.
 ~~~
 
-Không có câu trả lời “đương nhiên 12” nếu chưa có conflict resolution rule. Có thể chọn last-write-wins, version vectors, domain merge, CRDT hoặc manual reconciliation. Mỗi cách giữ/mất thông tin khác nhau.
+If the system guarantees a **linearizable register** and there are no other writes, B's read must see **1**. If the read starts **while the write is still overlapping** (before T1), multiple equivalent orderings may be valid; one must not assign absolute ordering solely from individual timestamps when operations overlap.
 
-Khả dụng khi partition có thể đổi thành **chi phí xử lý xung đột sau heal**, không phải “miễn phí”.
+### 7.7. Eventual consistency and conflicts
 
-### 7.8. Lựa chọn C/A theo từng operation
+If both sides accept updates during a partition:
 
-Một dịch vụ có thể:
+~~~text
+Initial value: 10.
+Group A writes 11.
+Group B writes 12.
+After healing, which value should both converge to?
+~~~
 
-- Cho phép **đọc cache stale** để hiển thị catalog.
-- Từ chối **mua vé cuối cùng** khi không xác định được ownership/quorum.
-- Cho phép ghi event tại edge rồi đồng bộ sau, với ID và quy tắc hợp nhất.
-- Giữ **các invariant tiền tệ** bằng giao dịch cần phối hợp.
+There is no "obviously 12" answer without a conflict resolution rule. One might choose last-write-wins, version vectors, domain merge, CRDTs, or manual reconciliation. Each preserves or discards different information.
 
-Thiết kế tốt thường xác định **operation nào có thể degrade an toàn**, thay vì gán một chữ “CP” hoặc “AP” cho toàn bộ hệ thống.
+Availability during a partition can turn into **conflict-resolution cost after healing**, rather than being "free."
 
-### 7.9. PACELC như một cách nhớ đánh đổi
+### 7.8. Choosing C/A per operation
 
-Một cách mô tả thường gặp là **PACELC**: *if Partition, trade off Availability versus Consistency; Else, trade off Latency versus Consistency*. Nó giúp nhớ rằng **ngay cả khi mạng không partition**, phối hợp để đạt một số mức nhất quán có thể tăng **latency** so với trả lời từ replica local.
+A service can:
 
-PACELC là **khung phân tích**, không phải một định lý thay thế mọi performance model; có nhiều tối ưu như batching, locality, caching, read lease và pipelining. Phải đo **giao thức cụ thể**.
+- Allow **reading stale caches** to display a catalog.
+- Reject **buying the last ticket** when ownership/quorum cannot be established.
+- Allow writing events at the edge and syncing later, with IDs and merge rules.
+- Preserve **monetary invariants** using coordinated transactions.
 
-### 7.10. Không dùng CAP để từ chối mọi bài toán thực tế
+Good design typically identifies **which operations can safely degrade**, rather than stamping "CP" or "AP" onto the entire system.
 
-CAP không nói:
+### 7.9. PACELC as a mnemonic for trade-offs
 
-- “Bất khả thi xây DB có consistency tốt và availability cao.”
-- “Một hệ chỉ có hai trong ba chữ C/A/P trong mọi thời điểm.”
-- “Hễ dùng quorum là hệ CP và mọi read chính xác.”
-- “Không thể dùng cache và giao dịch mạnh trong cùng ứng dụng.”
-- “Mọi hoạt động mạng luôn phải chờ đồng thuận toàn cluster.”
+A common formulation is **PACELC**: *if Partition, trade off Availability versus Consistency; Else, trade off Latency versus Consistency*. It reminds us that **even when the network is not partitioned**, coordinating to achieve certain consistency levels can increase **latency** compared to answering from a local replica.
 
-Kết luận đúng: **khi thông tin không thể truyền giữa những nhóm có thể nhận request, một số cam kết mạnh về tính mới và đáp ứng đồng thời là bất khả thi**. Từ đó cần thiết kế **hành vi đúng và có thể giải thích** khi gặp lỗi.
+PACELC is an **analytical framework**, not a theorem replacing all performance models; many optimizations exist such as batching, locality, caching, read leases, and pipelining. One must measure the **specific protocol**.
 
-## 8. Quorum: phối hợp bằng các tập nút giao nhau
+### 7.10. Do not use CAP to dismiss practical problems
 
-### 8.1. Majority quorum là gì?
+CAP does not say:
 
-Với \(N\) voting replicas, một **majority quorum** chứa hơn một nửa số votes:
+- "It is impossible to build a DB with good consistency and high availability."
+- "A system only ever has two of C/A/P at any moment."
+- "Using quorum makes a system CP and every read exact."
+- "Caches and strong transactions cannot coexist in the same application."
+- "Every network operation must always wait for cluster-wide consensus."
+
+Correct conclusion: **when information cannot be transmitted between groups able to receive requests, certain simultaneous strong guarantees on freshness and responsiveness are impossible**. From there, one must design **correct and explainable behavior** when faults occur.
+
+## 8. Quorum: Coordinating via Intersecting Node Sets
+
+### 8.1. What is a majority quorum?
+
+With \(N\) voting replicas, a **majority quorum** contains more than half of the votes:
 
 \[
 q=\left\lfloor\frac{N}{2}\right\rfloor+1.
 \]
 
-| Số voting nodes \(N\) | Majority \(q\) | Số node crash có thể chịu nếu các node còn lại kết nối đủ |
+| Voting nodes \(N\) | Majority \(q\) | Node crashes tolerable if remaining nodes are sufficiently connected |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -842,59 +842,59 @@ q=\left\lfloor\frac{N}{2}\right\rfloor+1.
 | 5 | 3 | 2 |
 | 7 | 4 | 3 |
 
-Giới hạn ở cột cuối là **mức lỗi crash theo số lượng** trong điều kiện **các nút còn lại có thể liên lạc và phục vụ**, không phải bằng chứng về client reachability, latency hay durability. Với \(N=4\), majority 3 cũng chỉ chịu được **một lỗi**, giống \(N=3\); số nút chẵn không tự tăng crash tolerance.
+The bound in the last column is the **crash fault tolerance by node count** assuming **remaining nodes can communicate and serve**, not proof of client reachability, latency, or durability. With \(N=4\), majority 3 still tolerates only **one fault**, just like \(N=3\); an even node count does not automatically increase crash tolerance.
 
-### 8.2. Tại sao hai majorities luôn có giao?
+### 8.2. Why do two majorities always intersect?
 
-Hai tập \(Q_1,Q_2\) trong vũ trụ \(N\) phần tử, nếu:
+Given two sets \(Q_1,Q_2\) in a universe of \(N\) elements, if:
 
 \[
 |Q_1|+|Q_2|>N,
 \]
 
-thì:
+then:
 
 \[
 Q_1\cap Q_2\ne\varnothing.
 \]
 
-Lý do: nếu hai tập không giao thì tổng số phần tử của chúng **không thể vượt N**. Với majority \(q>\frac{N}{2}\), ta có \(2q>N\), nên **hai majorities bất kỳ phải có ít nhất một node chung**.
+Reason: if the two sets were disjoint, the sum of their sizes **could not exceed N**. With majority \(q>\frac{N}{2}\), we have \(2q>N\), so **any two majorities must share at least one common node**.
 
-### 8.3. Quorum intersection dùng để làm gì?
+### 8.3. What is quorum intersection used for?
 
-Giao nhau hữu ích để những quyết định ở hai vòng/giai đoạn khác nhau có **một nút mang thông tin chung**, cho phép protocol bảo vệ thứ tự log, phiên bản hoặc quyền bỏ phiếu.
+Intersection is useful so that decisions in two different rounds/phases have **a common node carrying shared information**, allowing a protocol to protect log ordering, versions, or voting rights.
 
-Nhưng **sự giao nhau đơn thuần không đủ**. Một protocol còn phải quy định:
+However, **mere intersection is not enough**. A protocol must also specify:
 
-- Nút trong giao phải **giữ thông tin gì và bền tới đâu**.
-- Thành viên có thể **bỏ phiếu cho gì** trong mỗi term/epoch.
-- Khi đọc, client phải **chọn version nào**.
-- Khi write được coi commit, các ACK có thỏa tính bền phù hợp không?
-- Membership changes và crash recovery có giữ invariant quorum không?
+- What information the intersecting node must **hold and how durably**.
+- What members are allowed to **vote for** in each term/epoch.
+- On read, **which version** the client must select.
+- When a write is considered committed, do the ACKs satisfy the required durability?
+- Do membership changes and crash recovery preserve the quorum invariant?
 
-Quorum là **cấu trúc toán học phục vụ thuật toán**, không phải thuật toán hoàn chỉnh.
+Quorum is a **mathematical structure serving an algorithm**, not a complete algorithm by itself.
 
 ### 8.4. Read quorum R, write quorum W
 
-Trong một mô hình replicated register đơn giản với \(N\) copies, các thiết kế có thể yêu cầu:
+In a simple replicated register model with \(N\) copies, designs may require:
 
 \[
 R+W>N
 \]
 
-để mọi tập đọc gồm R nút giao với mọi tập ghi gồm W nút **trong cùng membership ổn định**.
+so every read set of R nodes intersects every write set of W nodes **within the same stable membership**.
 
-Nếu cần **hai tập ghi cũng giao nhau**, ta thường xét:
+If **two write sets must also intersect**, one typically considers:
 
 \[
 2W>N.
 \]
 
-Ví dụ \(N=5\), \(R=3\), \(W=3\): \(R+W=6>5\), \(2W=6>5\). Nhưng **chỉ các bất đẳng thức này không chứng minh linearizable reads/writes**.
+For example \(N=5\), \(R=3\), \(W=3\): \(R+W=6>5\), \(2W=6>5\). Yet **these inequalities alone do not prove linearizable reads/writes**.
 
-### 8.5. Vì sao R+W>N không tự tạo strong consistency?
+### 8.5. Why does R+W>N not automatically yield strong consistency?
 
-Một đọc có thể nhận các version:
+A read might receive versions:
 
 ~~~text
 Replica A: v2
@@ -902,85 +902,85 @@ Replica B: v1
 Replica C: v1
 ~~~
 
-Nếu đọc 3 nút rồi chọn **bản được nhiều nút nhất** (v1), nó có thể trả giá trị cũ dù một write v2 đã commit theo contract tương ứng và được chỉ một subset biết ở thời điểm đọc. Một giao thức đúng cần **version ordering, read-repair/write-back, lock hoặc điều kiện commit** tùy mô hình.
+If reading 3 nodes and picking the **value held by the most nodes** (v1), it can return an older value even though write v2 had committed under its contract and was known only to a subset at read time. A correct protocol needs **version ordering, read-repair/write-back, locks, or commit conditions** depending on the model.
 
-Trong hệ dùng **sloppy quorums/hinted handoff** hoặc đặt replicas lên những tập động, các tập trả ACK có thể **không giao nhau theo như tính trên N home replicas**, nên phải xét thực tế giao thức, không chỉ tham số \(R,W\).
+In systems using **sloppy quorums/hinted handoff** or placing replicas on dynamic sets, the sets returning ACKs may **not intersect as computed over N home replicas**, so one must examine the actual protocol rather than only the parameters \(R,W\).
 
-### 8.6. Majority write và một replica hỏng
+### 8.6. Majority write and one failed replica
 
-Giả sử ba voting nodes A, B, C, muốn ghi log theo leader-based majority:
+Suppose three voting nodes A, B, C want to write a log under leader-based majority:
 
 ~~~text
-Leader A nhận entry e.
-A ghi entry vào log local.
-A gửi e tới B và C.
-B ACK hợp lệ.
-C bị partition.
-A+B = 2-of-3 → có thể đạt quorum commit
-theo quy tắc cụ thể của protocol.
+Leader A receives entry e.
+A writes entry to local log.
+A sends e to B and C.
+B ACKs validly.
+C is partitioned.
+A+B = 2-of-3 → may reach quorum commit
+according to the protocol's specific rules.
 ~~~
 
-Nếu A hỏng sau commit, B có thể tham gia lựa chọn leader mới, và giao thức bầu chọn/log freshness phải bảo vệ việc **không để e bị mất khỏi lịch đã commit**. Chi tiết này đến từ **thuật toán consensus**, không chỉ tính majority.
+If A fails after commit, B can participate in choosing a new leader, and the election/log-freshness rules must protect **against losing e from the committed history**. This guarantee comes from the **consensus algorithm**, not merely counting majorities.
 
-### 8.7. Quorum write không phải đợi mọi replica
+### 8.7. Quorum writes do not wait for every replica
 
-Một lợi ích của majority quorums: có thể tiếp tục khi **một số replica chậm hoặc hỏng** mà không phải chờ tất cả. Nhưng commit latency vẫn phụ thuộc vào:
+One benefit of majority quorums: progress can continue when **some replicas are slow or down** without waiting for all of them. Yet commit latency still depends on:
 
-- Leader nhận request nhanh thế nào.
-- Log local đã durable chưa.
-- **Replica nhanh thứ q-1** trong nhóm follower phản hồi thế nào.
-- Băng thông/RTT của đường đi.
+- How fast the leader receives the request.
+- Whether the local log is durable.
+- How the **(q-1)-th fastest replica** among followers responds.
+- Path bandwidth/RTT.
 - CPU/serialization/disk flush.
 
-Nếu chỉ một follower ở xa và một follower gần, leader có thể chọn ACK gần để đạt quorum trong trạng thái bình thường; nhưng sau khi follower gần chết, latency có thể tăng vọt vì phải chờ vùng xa.
+If one follower is far away and one is nearby, the leader can take the nearby ACK to form a quorum in normal operation; however, once the nearby follower dies, latency can spike because it must wait for the distant region.
 
-### 8.8. Partition đa số và thiểu số
+### 8.8. Majority and minority partitions
 
-Với 5 voters, partition thành nhóm 3 và nhóm 2:
+With 5 voters, partitioned into groups of 3 and 2:
 
 ~~~text
 Group G1: A B C (3)   X   Group G2: D E (2)
 ~~~
 
-Với majority-based consensus, G1 **có thể** đạt quorum cho election/commit (nếu đủ leader/protocol state). G2 **không có majority**, nên không được tự commit một log riêng dưới cùng contract.
+Under majority-based consensus, G1 **can** form a quorum for election/commit (if sufficient leader/protocol state holds). G2 **lacks a majority**, so it must not independently commit a separate log under the same contract.
 
-G2 có thể **từ chối ghi, trả lỗi/quá hạn, hoặc phục vụ dữ liệu cũ nếu API cho phép rõ**. Nút còn sống ở G2 không có nghĩa những request ghi tới G2 phải được chấp nhận.
+G2 can **reject writes, return errors/timeouts, or serve stale data if the API explicitly permits it**. Nodes being alive in G2 does not mean write requests reaching G2 must be accepted.
 
-### 8.9. Một node “witness” không nhất thiết giữ đủ data
+### 8.9. A "witness" node does not necessarily hold full data
 
-Một hệ có thể dùng **voting witness/arbiter** để phá hòa phiếu. Nhưng nếu witness không lưu toàn bộ dữ liệu, việc đủ **election votes** không tự bảo đảm dữ liệu cần thiết có đủ replicas để phục hồi.
+A system may use a **voting witness/arbiter** to break voting ties. Yet if the witness does not store full data, having enough **election votes** does not automatically ensure the needed data has enough replicas for recovery.
 
-Thiết kế phải phân biệt **quorum cho quyền quyết định** và **quorum cho dữ liệu/durability**, theo protocol của hệ. Một cụm có thể bầu leader hợp lệ nhưng chưa thể phục vụ đọc/ghi vì thiếu copy dữ liệu.
+Designs must distinguish **quorum for decision authority** from **quorum for data/durability**, per the system's protocol. A cluster may validly elect a leader yet be unable to serve reads/writes due to missing data copies.
 
-### 8.10. Membership thay đổi là một transaction riêng
+### 8.10. Membership change is its own transaction
 
-Thay 3 voters \(A,B,C\) bằng \(B,C,D\) không nên thực hiện theo kiểu “mỗi nút tự đổi danh sách thành viên khi thích”. Nếu một nhóm dùng membership cũ và một nhóm dùng membership mới không phối hợp, có thể sinh hai quorum **không giao nhau theo cấu hình khác nhau**.
+Replacing 3 voters \(A,B,C\) with \(B,C,D\) should not be done by "each node updating its member list whenever it feels like it." If one group uses the old membership and another uses the new membership uncoordinated, two **disjoint quorums under different configurations** can arise.
 
-Các thuật toán như **joint consensus** hoặc reconfiguration protocols giải quyết việc đổi membership an toàn theo quy tắc của chúng. Đây là một **chi phí phối hợp ẩn** khi autoscaling các nút lưu trạng thái, khác việc thêm bớt stateless app instances sau load balancer.
+Algorithms like **joint consensus** or reconfiguration protocols handle membership changes safely according to their rules. This is a **hidden coordination cost** when autoscaling stateful nodes, unlike adding or removing stateless app instances behind a load balancer.
 
-### 8.11. Đếm số nút sống không thay kiểm tra quorum connectivity
+### 8.11. Counting live nodes does not replace checking quorum connectivity
 
-Giả sử có 3 nút A, B, C đều còn process chạy, nhưng:
+Suppose 3 nodes A, B, C all have running processes, yet:
 
 ~~~text
-A không liên lạc được B hay C.
-B không liên lạc được A hay C.
-C không liên lạc được A hay B.
+A cannot reach B or C.
+B cannot reach A or C.
+C cannot reach A or B.
 ~~~
 
-**Số nút sống = 3**, nhưng không nhóm nào có thể trao đổi thông điệp để đạt majority theo giao thức cần kết nối. Một dashboard chỉ đếm “healthy processes: 3/3” **không chứng minh dịch vụ ghi còn available**.
+**Live node count = 3**, yet no group can exchange messages to reach majority under a protocol requiring connectivity. A dashboard merely counting "healthy processes: 3/3" **does not prove the write service is available**.
 
-### 8.12. Quorum trong thực tế cần ranh giới thời gian
+### 8.12. Practical quorums need time bounds
 
-Ngay cả nếu cuối cùng một quorum phản hồi, client có deadline 300 ms. Nếu RTT giữa các replica 500 ms, thao tác không đáp ứng **latency SLO**. Một số thuật toán có liveness **khi mạng eventually timely**, nhưng SLO theo milliseconds là yêu cầu mạnh hơn cần đo/thiết kế rõ.
+Even if a quorum eventually responds, a client has a 300 ms deadline. If RTT between replicas is 500 ms, the operation misses its **latency SLO**. Some algorithms have liveness **when the network is eventually timely**, but millisecond SLOs are a stricter requirement that must be measured and designed for explicitly.
 
-Quorum là công cụ bảo vệ **safety under failures**; nó không xóa **chi phí thời gian phối hợp**.
+Quorum is a tool to protect **safety under failures**; it does not eliminate **coordination time cost**.
 
-## 9. Leader election, consensus, term và fencing
+## 9. Leader Election, Consensus, Term, and Fencing
 
-### 9.1. Vì sao phải chọn leader?
+### 9.1. Why elect a leader?
 
-Nếu mọi node đều tự chấp nhận write trên cùng một key mà không có conflict protocol, hai nút có thể tạo ra **hai lịch sử dữ liệu trái nhau**. Một thiết kế phổ biến là đưa thao tác ghi qua **một leader của một nhóm replica** tại một thời điểm, rồi sao chép log và commit theo protocol.
+If every node independently accepts writes on the same key without a conflict protocol, two nodes can create **two conflicting data histories**. A common design routes writes through **a single leader of a replica group** at a time, then replicates the log and commits according to the protocol.
 
 ~~~mermaid
 flowchart LR
@@ -992,178 +992,178 @@ flowchart LR
     F2 --> L
 ~~~
 
-Leader giúp tổ chức **thứ tự đề xuất** và phân phối log, nhưng leader có thể crash hoặc mất kết nối. Hệ thống cần **election và ngăn leader cũ tiếp tục ghi trái quyền**.
+A leader helps organize **proposal ordering** and distribute the log, yet a leader can crash or lose connectivity. The system needs **election and a mechanism to prevent an old leader from continuing to write without authority**.
 
-### 9.2. Consensus là bài toán gì?
+### 9.2. What problem is consensus?
 
-Trong cách trình bày khái quát, **consensus** yêu cầu các participant đạt được một quyết định thống nhất theo các tính chất như:
+In general terms, **consensus** requires participants to reach a unified decision satisfying properties such as:
 
-- **Agreement:** các bên quyết định không chọn hai giá trị mâu thuẫn.
-- **Validity:** quyết định thuộc tập giá trị hợp lệ được đề xuất theo định nghĩa protocol.
-- **Termination/liveness:** các participant phù hợp cuối cùng quyết định **dưới những giả định tiến triển** được công bố.
+- **Agreement:** deciding parties do not choose two conflicting values.
+- **Validity:** the decision belongs to the set of valid proposed values as defined by the protocol.
+- **Termination/liveness:** appropriate participants eventually decide **under stated progress assumptions**.
 
-Một replicated state machine dùng consensus để các replicas **áp dụng cùng một dãy lệnh đã commit theo thứ tự tương ứng**, chứ không chỉ chọn một giá trị duy nhất rồi dừng.
+A replicated state machine uses consensus so replicas **apply the same sequence of committed commands in matching order**, rather than choosing just one single value and stopping.
 
-### 9.3. Raft ở mức trực giác
+### 9.3. Raft at an intuitive level
 
-Một consensus protocol kiểu **Raft** tổ chức trạng thái như leader, follower, candidate; dùng **term** đánh số nhiệm kỳ, vote, log replication, election timeout và quy tắc commit.
+A **Raft-style** consensus protocol organizes states such as leader, follower, and candidate; uses a **term** numbering elections, votes, log replication, election timeouts, and commit rules.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Follower
     Follower --> Candidate: Election timeout
-    Candidate --> Leader: Nhận đủ votes theo quy tắc
-    Candidate --> Follower: Nhận term mới / leader hợp lệ
-    Leader --> Follower: Quan sát term cao hơn
-    Candidate --> Candidate: Không đạt quorum, thử vòng mới
+    Candidate --> Leader: Receives enough votes per rules
+    Candidate --> Follower: Receives higher term / valid leader
+    Leader --> Follower: Observes higher term
+    Candidate --> Candidate: Fails to reach quorum, starts new round
 ~~~
 
-Sơ đồ là **hình dung**, không chứa đầy đủ guard conditions của Raft. Raft được thiết kế với những quy tắc quan trọng về **log freshness, leader completeness, term, commit index và persistent state**; thiếu chúng thì mô phỏng “bầu người nhiều vote nhất” **không còn là Raft đúng**.
+This diagram is **illustrative** and omits Raft's full guard conditions. Raft is designed with critical rules regarding **log freshness, leader completeness, term, commit index, and persistent state**; without them, a naive "elect whoever gets the most votes" simulation **is no longer correct Raft**.
 
-### 9.4. Term/epoch dùng để nhận diện quyền cũ
+### 9.4. Term/epoch identifies stale authority
 
-Giả sử:
+Suppose:
 
 ~~~text
-Term 17: A là leader.
-A bị partition khỏi B,C.
-Term 18: B được majority bầu làm leader.
-A vẫn nghĩ mình là leader ở term 17.
+Term 17: A is leader.
+A is partitioned from B, C.
+Term 18: B is elected leader by majority.
+A still believes it is leader in term 17.
 ~~~
 
-Với protocol đúng, B/C dùng thông tin term và các quy tắc log/vote để không cho A **commit log mâu thuẫn**. Nhưng nếu A còn quyền gọi một **hệ thống bên ngoài consensus group** (ví dụ lưu file trên shared storage), thuật toán consensus nội bộ **không tự chặn** A tác động lên tài nguyên ngoài.
+With a correct protocol, B/C use term information and log/vote rules to prevent A from **committing conflicting logs**. However, if A still holds permission to call an **external system outside the consensus group** (such as writing a file to shared storage), internal consensus alone **does not automatically stop** A from mutating external resources.
 
 ### 9.5. Split-brain
 
-**Split-brain** mô tả tình trạng nhiều nhóm/instance cùng nghĩ mình là chủ thể có quyền điều khiển, dẫn tới kết quả bất nhất nếu **không có cơ chế arbitration**.
+**Split-brain** describes a situation where multiple groups/instances simultaneously believe they hold control authority, leading to inconsistent results if **no arbitration mechanism exists**.
 
 ~~~text
-A bị chậm, bị nghi chết.
-B được chọn leader mới.
-A hồi phục và tiếp tục ghi vào storage bên ngoài.
+A slows down and is suspected dead.
+B is elected new leader.
+A recovers and keeps writing to external storage.
 ~~~
 
-Việc có hai nút **tự nhận leader** không nhất thiết có nghĩa consensus log đã mất safety: một protocol consensus đúng có thể từ chối commit của nút cũ. Nhưng **external side effects** vẫn cần được bảo vệ bằng cơ chế quyền sở hữu tương ứng.
+Having two nodes **claim leadership** does not necessarily mean the consensus log lost safety: a correct consensus protocol can reject commits from the old node. Yet **external side effects** still require protection via corresponding ownership mechanisms.
 
-### 9.6. Fencing token
+### 9.6. Fencing tokens
 
-Một cách chống leader cũ ghi tài nguyên ngoài là cấp **token tăng đơn điệu** theo mỗi lần đổi quyền. Storage/worker nhận lệnh phải **từ chối token cũ hơn token lớn nhất đã thấy**:
+One way to prevent an old leader from writing to external resources is to issue a **monotonically increasing token** on each leadership change. The storage/worker receiving commands must **reject tokens older than the highest token seen so far**:
 
 ~~~text
 Leader A: fencing token = 41.
-A bị pause.
+A pauses.
 Leader B: fencing token = 42.
-B gửi WRITE(value=2, token=42) → storage chấp nhận.
-A tỉnh dậy, gửi WRITE(value=1, token=41).
-Storage thấy 41 < 42 → từ chối lệnh cũ.
+B sends WRITE(value=2, token=42) → storage accepts.
+A wakes up, sends WRITE(value=1, token=41).
+Storage sees 41 < 42 → rejects stale command.
 ~~~
 
-Điều quan trọng: **token được tạo ra và kiểm tra trong một protocol nhất quán**. Chỉ đặt biến `term` trong process mà không có bộ phận **enforce token ở tài nguyên** thì không phải fencing thật.
+Crucially: **tokens must be generated and checked within a consistent protocol**. Merely storing a `term` variable inside a process without a component **enforcing the token at the resource** is not real fencing.
 
-### 9.7. Fencing token khác timestamp
+### 9.7. Fencing tokens differ from timestamps
 
-Nếu A và B dùng đồng hồ tường khác nhau, timestamp của leader cũ **có thể lớn hơn** timestamp leader mới. Vì vậy “chỉ nhận timestamp lớn nhất” có thể thất bại khi clock skew.
+If A and B use different wall clocks, the old leader's timestamp **can be larger than** the new leader's timestamp. Thus "accept only the largest timestamp" can fail under clock skew.
 
-Fencing token nên đến từ một cơ chế **tăng đơn điệu có tính thứ tự/quyền** (ví dụ counter trong service điều phối có contract phù hợp), không chỉ lấy `time.time()` trên từng máy.
+A fencing token should come from a **monotonically increasing mechanism carrying ordering/authority** (such as a counter in a coordination service with an appropriate contract), rather than calling `time.time()` on each machine.
 
-### 9.8. Lease
+### 9.8. Leases
 
-Một **lease** cấp quyền có thời hạn. Ví dụ một coordinator cho A quyền xử lý job trong 30 giây theo một hợp đồng clock/timeouts. Nếu A không gia hạn, quyền có thể được cấp lại cho B.
+A **lease** grants time-bounded authority. For example, a coordinator grants A the right to process a job for 30 seconds under a clock/timeout contract. If A does not renew, authority can be reassigned to B.
 
-Nhưng A có thể:
+However, A may:
 
-1. Nhận lease.
-2. Bị GC pause hoặc suspend lâu.
-3. Hết lease theo service điều phối.
-4. B nhận lease mới.
-5. A tỉnh dậy và tiếp tục thao tác cũ.
+1. Acquire the lease.
+2. Experience a long GC pause or suspension.
+3. Expire in the coordination service.
+4. B acquires a new lease.
+5. A wakes up and resumes the old operation.
 
-Để giữ safety, cần kiểm tra **lease validity/fencing** tại thời điểm tác động và xem xét bounds của clock drift/pause. Không dùng “A đã từng nhận lease” làm bằng chứng quyền còn hiệu lực mãi.
+To preserve safety, one must check **lease validity/fencing** at the moment of side effect and account for clock drift/pause bounds. Never treat "A once acquired the lease" as proof that its authority stays valid forever.
 
-### 9.9. Tại sao election cần quorum?
+### 9.9. Why do elections need a quorum?
 
-Nếu election chỉ cần một nút tự tuyên bố leader sau timeout:
+If an election only required a node to declare itself leader after a timeout:
 
 ~~~text
-A không thấy B → A tự leader.
-B không thấy A → B tự leader.
+A cannot see B → A declares itself leader.
+B cannot see A → B declares itself leader.
 ~~~
 
-Hai phía có thể đồng thời đưa ra lịch ghi riêng. Quorum voting cùng persistent term/log rules giúp **ràng buộc những nhiệm kỳ có thể commit**. Nhưng nếu quorum mất, hệ thống có thể phải **ngừng tiến triển** ở một số thao tác để bảo toàn safety.
+Both sides could simultaneously produce separate write histories. Quorum voting paired with persistent term/log rules helps **constrain which terms can commit**. Yet if quorum is lost, the system may have to **halt progress** on certain operations to preserve safety.
 
-### 9.10. Failure detector và false positives
+### 9.10. Failure detectors and false positives
 
-Heartbeat thường dùng để nghi ngờ nút không phản hồi. Timeout quá ngắn gây **false positives** khi GC/disk/network chậm, khiến election churn và tăng tải; quá dài khiến **failover chậm**, tăng downtime.
+Heartbeats are commonly used to suspect unresponsive nodes. Too short a timeout causes **false positives** during GC/disk/network slowdowns, triggering election churn and extra load; too long a timeout makes **failover slow**, increasing downtime.
 
-Một số hệ dùng adaptive timeouts hoặc thống kê latency. Nhưng không có một timeout hữu hạn luôn phân biệt hoàn hảo **nút chết** với **nút cực kỳ chậm** trong mô hình bất đồng bộ không có time bound.
+Some systems use adaptive timeouts or latency statistics. Still, no finite timeout can perfectly distinguish a **dead node** from an **arbitrarily slow node** in an asynchronous model with no time bound.
 
-### 9.11. FLP và giới hạn tiến triển
+### 9.11. FLP and progress limits
 
-Một kết quả lý thuyết nổi tiếng là **FLP impossibility**: trong mô hình **asynchronous message-passing**, với thuật toán consensus deterministic và khả năng có **một process crash** theo các giả định của định lý, không thể bảo đảm **termination trong mọi execution** đồng thời giữ các điều kiện yêu cầu.
+A famous theoretical result is **FLP impossibility**: in an **asynchronous message-passing** model, with a deterministic consensus algorithm and the possibility of **even one process crash** under the theorem's assumptions, it is impossible to guarantee **termination in every execution** while preserving the required conditions.
 
-Không được diễn dịch FLP thành “consensus ngoài đời không thể xây”. Các protocol thực dụng dựa vào **timeouts, randomized behavior hoặc giả định eventual synchrony/partial synchrony** để tiến triển trong những điều kiện vận hành đủ tốt, trong khi giữ safety khi điều kiện thời gian không thỏa.
+FLP must not be interpreted as "consensus cannot be built in practice." Practical protocols rely on **timeouts, randomized behavior, or eventual synchrony / partial synchrony assumptions** to make progress under sufficiently good operating conditions, while maintaining safety when timing assumptions fail.
 
-### 9.12. Consensus khác two-phase commit
+### 9.12. Consensus differs from two-phase commit
 
-| Chủ đề | Consensus/replicated log | Two-phase commit (2PC) |
+| Topic | Consensus / replicated log | Two-phase commit (2PC) |
 | --- | --- | --- |
-| Câu hỏi chính | Các nút thống nhất thứ tự/quyết định của trạng thái replicated | Nhiều resource managers cùng quyết định commit/abort của transaction |
-| Khi coordinator/leader hỏng | Có thể elect leader mới theo protocol, nếu đủ điều kiện | Prepared participants có thể block chờ quyết định |
-| Cần log bền? | Có trong nhiều protocol crash-recovery | Có để recovery quyết định và prepared state |
-| Giải quyết mọi external side effect? | Không | Chỉ participants hỗ trợ prepare/commit |
-| Có thể kết hợp? | Có; coordinator/metadata state có thể được replicated | Có thể phối hợp với consensus ở một tầng khác |
+| Primary question | Nodes agree on an order/decision for replicated state | Multiple resource managers jointly decide commit/abort of a transaction |
+| When coordinator/leader fails | Can elect a new leader per protocol, if conditions hold | Prepared participants may block waiting for a decision |
+| Durable log needed? | Yes in many crash-recovery protocols | Yes to recover the decision and prepared state |
+| Solves all external side effects? | No | Only participants supporting prepare/commit |
+| Can they be combined? | Yes; coordinator/metadata state can be replicated | Can coordinate with consensus at another layer |
 
-Không khẳng định “consensus luôn tốt hơn 2PC” hay “2PC là consensus”: chúng **giải quyết các bài toán liên quan nhưng khác nhau** và có thể cùng xuất hiện trong distributed databases.
+Do not claim "consensus is always better than 2PC" or "2PC is consensus": they **solve related but distinct problems** and can appear together in distributed databases.
 
-### 9.13. Read từ leader có luôn linearizable không?
+### 9.13. Are reads from a leader always linearizable?
 
-Không tự động. Một leader cũ bị partition có thể còn phục vụ read từ local state nếu chưa biết mình mất quyền. Một protocol muốn **linearizable read** cần xác nhận điều kiện leadership/commit phù hợp (ví dụ read-index/quorum heartbeat/lease đã được chứng minh an toàn) hoặc đi qua một cơ chế read có độ mạnh tương đương.
+Not automatically. An old partitioned leader can still serve reads from local state if it does not yet know it lost authority. A protocol wanting **linearizable reads** must verify appropriate leadership/commit conditions (such as read-index, quorum heartbeats, or a proven-safe lease) or go through a read mechanism of equivalent strength.
 
-Do đó:
+Therefore:
 
-> “Read từ nút đang gắn nhãn leader” **không đủ** để chứng minh luôn thấy giá trị mới nhất sau failover.
+> "Reading from the node labeled leader" **is not enough** to prove you always see the latest value after failover.
 
-### 9.14. Election không xóa chi phí vận hành
+### 9.14. Elections do not eliminate operational cost
 
-Một cụm mạnh vẫn cần:
+A robust cluster still needs to:
 
-- Theo dõi term/leader changes và nguyên nhân.
-- Phát hiện log lag, slow disk, disk full.
-- Quản lý membership/reconfiguration.
-- Chuyển request sang leader mới và dọn connections cũ.
-- Chặn writes từ old leader tới external storage.
-- Kiểm tra client retries và idempotency.
+- Track term/leader changes and their causes.
+- Detect log lag, slow disks, and full disks.
+- Manage membership/reconfiguration.
+- Route requests to the new leader and drain stale connections.
+- Fence writes from the old leader to external storage.
+- Verify client retries and idempotency.
 
-Safety của consensus log và **availability của toàn ứng dụng** là hai mức kiểm chứng khác nhau.
+Safety of the consensus log and **availability of the whole application** are two distinct verification layers.
 
-## 10. Chi phí phối hợp: số message, RTT và critical path
+## 10. Coordination Cost: Message Count, RTT, and Critical Path
 
-### 10.1. Một thao tác cục bộ so với một thao tác cần quorum
+### 10.1. A local operation vs. a quorum operation
 
-**Local read:** một nút đã có dữ liệu phù hợp có thể đọc RAM/SSD rồi trả kết quả theo API.
+**Local read:** a node already holding appropriate data can read RAM/SSD and return the result per the API.
 
-**Quorum write:** nút nhận request có thể phải:
+**Quorum write:** the receiving node may have to:
 
-1. Chuyển request tới leader nếu mình không phải leader.
-2. Serialize và append log.
-3. Gửi log entry tới followers.
-4. Chờ ACK đủ quorum theo contract.
-5. Commit/apply hoặc xác nhận commit.
-6. Trả response về client.
+1. Forward the request to the leader if it is not the leader.
+2. Serialize and append to the log.
+3. Send the log entry to followers.
+4. Wait for ACKs from a sufficient quorum per contract.
+5. Commit/apply or confirm commit.
+6. Return the response to the client.
 
-Với cùng dữ liệu, đường đi thứ hai có **nhiều message/round trip và điểm chờ** hơn; đổi lại nó có thể giữ một invariant quan trọng về thứ tự/durability.
+For the same data, the second path has **more messages/round trips and waiting points**; in return, it can uphold an important invariant on ordering/durability.
 
-### 10.2. Một mô hình độ trễ đơn giản
+### 10.2. A simple latency model
 
-Gọi:
+Let:
 
-- \(T_{c\to l}\): độ trễ request từ client tới leader.
-- \(T_{\mathrm{log}}\): thời gian xử lý/ghi log nội bộ cần thiết.
-- \(T_{\mathrm{quorum}}\): thời gian leader chờ những replica cần thiết.
-- \(T_{\mathrm{apply}}\): thời gian commit/apply theo API.
-- \(T_{l\to c}\): độ trễ response.
+- \(T_{c\to l}\): request latency from client to leader.
+- \(T_{\mathrm{log}}\): required internal log processing/writing time.
+- \(T_{\mathrm{quorum}}\): time the leader waits for required replicas.
+- \(T_{\mathrm{apply}}\): commit/apply time per API.
+- \(T_{l\to c}\): response latency.
 
-Ta có mô hình khái niệm:
+We have a conceptual model:
 
 \[
 T_{\mathrm{write}}
@@ -1172,23 +1172,23 @@ T_{\mathrm{write}}
 +T_{l\to c}.
 \]
 
-Các thành phần **có thể chồng lấp/pipeline**, nên đây là cách chia critical path, **không phải công thức chính xác cho mọi protocol**. Nếu client nằm ở vùng xa leader, riêng hai đoạn client–leader cũng có thể là phần lớn latency.
+Components **can overlap or be pipelined**, so this is a breakdown of the critical path, **not an exact formula for every protocol**. If the client is in a region far from the leader, the two client–leader legs alone can dominate latency.
 
-### 10.3. Một round trip không bằng “một packet”
+### 10.3. One round trip does not equal "one packet"
 
-Một **round trip** gồm message đi và phản hồi quay lại. Một thao tác có thể phát **nhiều packets** do payload lớn, retransmission hoặc transport framing, nhưng vẫn chỉ gồm một pha đồng bộ được chờ trong algorithm.
+A **round trip** consists of an outgoing message and a returning reply. One operation may emit **many packets** due to large payloads, retransmissions, or transport framing, while still comprising only a single synchronous phase awaited by the algorithm.
 
-Ngược lại, protocol có thể dùng **một connection TCP** nhưng nhiều logical round trips. Connection reuse giảm handshake overhead, không loại bỏ việc đợi quorum/commit.
+Conversely, a protocol may use **a single TCP connection** yet perform multiple logical round trips. Connection reuse reduces handshake overhead, not the wait for quorum/commit.
 
-### 10.4. Độ trễ mạng diện rộng
+### 10.4. Wide-area network latency
 
-Giả sử leader ở vùng A, một follower cần thiết ở vùng B có RTT 80 ms. Nếu một commit **bắt buộc chờ ACK round trip** với B, thì riêng pha đó có cận độ trễ vào cỡ RTT theo giả định truyền message và chưa tính queue/disk/serialization; **không thể tối ưu code Python** để làm cặp máy cách xa phản hồi tức thì.
+Suppose the leader is in region A and a required follower is in region B with an 80 ms RTT. If a commit **must wait for a round-trip ACK** from B, that phase alone has a latency bound around the RTT under message-transmission assumptions before even counting queueing/disk/serialization; **no Python optimization** can make two distant machines respond instantaneously.
 
-Với `T_{\mathrm{quorum}}`, khi đủ quorum phải đợi follower **chậm thứ q−1** trong tập tham gia, chứ không nhất thiết đợi follower chậm nhất toàn cluster. Khi một follower nhanh chết, người chậm trước đó có thể trở thành **nút quyết định tail latency**.
+With `T_{\mathrm{quorum}}`, reaching quorum requires waiting for the **(q−1)-th slowest follower** in the participating set, not necessarily the slowest follower in the entire cluster. When a fast follower dies, a previously slower one can become the **node governing tail latency**.
 
-### 10.5. Coordinator tập trung làm giảm message nhưng tăng bottleneck
+### 10.5. A centralized coordinator reduces messages but creates a bottleneck
 
-Trong một mô hình **star/leader broadcast**:
+In a **star/leader broadcast** model:
 
 ~~~text
 Follower 1 ← Leader → Follower 2
@@ -1196,120 +1196,120 @@ Follower 1 ← Leader → Follower 2
              Follower 3
 ~~~
 
-Leader gửi khoảng \(N-1\) messages cho một vòng broadcast tới N nút, theo mô hình không tính ACK và retry. Nhưng leader có thể phải xử lý **tất cả requests, log replication và routing**, tạo **hot spot CPU/băng thông**.
+The leader sends roughly \(N-1\) messages for one broadcast round to N nodes, in a model excluding ACKs and retries. However, the leader may have to handle **all requests, log replication, and routing**, creating a **CPU/bandwidth hot spot**.
 
-Trong mô hình **all-to-all** mỗi nút gửi tới mọi nút khác, số message hướng đi cho một vòng đầy đủ:
+In an **all-to-all** model where every node sends to every other node, the outbound message count for one full round is:
 
 \[
 M=N(N-1)=O(N^2).
 \]
 
-Đây là **mô hình đếm message**, không phải mọi consensus protocol đều dùng all-to-all hoặc mọi message đều có cùng kích thước. Nhiều hệ dùng cây truyền, gossip, batching hoặc hierarchical dissemination để đổi **message count, critical path và độ phức tạp**.
+This is a **message-counting model**; not every consensus protocol uses all-to-all and not all messages are the same size. Many systems use dissemination trees, gossip, batching, or hierarchical dissemination to trade off **message count, critical path, and complexity**.
 
-### 10.6. Fan-out và latency của nút chậm
+### 10.6. Fan-out and slow-node latency
 
-Nếu một request phải gọi **mười dịch vụ và chờ tất cả**, sự kiện có một service chậm có thể làm cả request chậm. Với biến ngẫu nhiên \(T_1,\ldots,T_{10}\):
+If one request must call **ten services and wait for all of them**, one slow service can slow down the whole request. For random variables \(T_1,\ldots,T_{10}\):
 
 \[
 T_{\mathrm{fanout}}\gtrsim\max(T_1,\ldots,T_{10})
 \]
 
-chưa tính các bước trước/sau fan-out. Nếu mỗi dịch vụ độc lập có xác suất **đáp ứng dưới deadline** \(p=0{,}99\), thì xác suất cả 10 đáp ứng dưới deadline theo mô hình độc lập:
+before accounting for steps before/after the fan-out. If each service independently has probability \(p=0.99\) of **responding within the deadline**, the probability all 10 meet the deadline under the independence model is:
 
 \[
-p^{10}=0{,}99^{10}\approx0{,}9044.
+p^{10}=0.99^{10}\approx0.9044.
 \]
 
-Kết quả **~90,44%** là ví dụ cho thấy fan-out nhân hiệu ứng tail, không phải dự báo ngoài đời: latency và lỗi có thể **tương quan**, và request có thể có fallback/quorum thay vì chờ tất cả.
+The **~90.44%** figure illustrates how fan-out multiplies tail effects, not a real-world forecast: latencies and errors can be **correlated**, and requests may have fallbacks/quorums instead of waiting for all.
 
-### 10.7. Quorum đợi k nhanh nhất có ưu và nhược
+### 10.7. Fast-k quorums have pros and cons
 
-Nếu cần 3 trong 5 ACK, trong điều kiện không có yêu cầu đặc thù về replica placement, leader có thể phản hồi sau khi **ba votes hợp lệ đầu tiên** đã được xác nhận. Điều này giảm tác động của hai nút chậm.
+If 3 out of 5 ACKs are needed and there are no special replica-placement constraints, the leader can respond once the **first three valid votes** are confirmed. This reduces the impact of two slow nodes.
 
-Nhưng phải xem:
+However, one must check:
 
-- Các ACK có đến từ replicas với **data durability contract** phù hợp không?
-- Ba node có nằm cùng failure domain không?
-- Chỉ nhận nhanh từ nhóm gần có dẫn tới RPO xấu khi mất region không?
-- Có đủ **membership/fencing** để đảm bảo term hiện tại?
+- Do those ACKs come from replicas with the right **data durability contract**?
+- Are those three nodes in the same failure domain?
+- Does accepting fast ACKs only from nearby nodes yield poor RPO upon regional loss?
+- Is there sufficient **membership/fencing** to guarantee the current term?
 
-Sự nhanh của quorum không đồng nghĩa **đa dạng failure domain** nếu placement yếu.
+Quorum speed does not equal **failure-domain diversity** if placement is weak.
 
-### 10.8. Batching và group commit
+### 10.8. Batching and group commit
 
-Nếu mỗi write phải flush log riêng, overhead có thể cao. **Batching/group commit** có thể gom nhiều entries vào một đợt ghi/replication:
+If every write flushes the log individually, overhead can be high. **Batching/group commit** can group multiple entries into one write/replication batch:
 
 ~~~text
-Requests A, B, C, D đến trong cửa sổ ngắn.
+Requests A, B, C, D arrive within a short window.
        ↓
 Batch / append log
        ↓
-Một đợt network flush / disk sync theo protocol
+One network flush / disk sync batch per protocol
        ↓
-Trả kết quả cho những request đã đủ điều kiện commit
+Return results to requests eligible for commit
 ~~~
 
-Batching có thể tăng throughput và giảm overhead bình quân, nhưng thêm **batch wait time**, tăng kích thước rollback/redo hoặc làm tail latency khác đi. Không tối ưu batch vô hạn hoặc trả ACK trước khi nhóm thật sự được commit theo contract.
+Batching can raise throughput and lower amortized overhead, yet adds **batch wait time**, increases rollback/redo size, or alters tail latency. Never batch unboundedly or return ACKs before the batch is actually committed per contract.
 
-### 10.9. Chi phí băng thông của replication
+### 10.9. Replication bandwidth cost
 
-Giả sử leader phải sao chép mỗi write payload \(S\) bytes tới \(r\) followers, với tốc độ \(w\) writes/s. Bỏ qua headers, compression và compaction, lượng byte replica đi ra tối thiểu theo **mô hình full-copy broadcast đơn giản**:
+Suppose the leader must replicate each write payload of \(S\) bytes to \(r\) followers at rate \(w\) writes/s. Ignoring headers, compression, and compaction, minimum outbound replication bytes under a **simple full-copy broadcast model**:
 
 \[
 B_{\mathrm{out}}\approx w\cdot r\cdot S.
 \]
 
-Ví dụ \(w=1000\) writes/s, \(r=2\), \(S=4096\) bytes:
+For example, \(w=1000\) writes/s, \(r=2\), \(S=4096\) bytes:
 
 \[
 B_{\mathrm{out}}\approx1000\times2\times4096
 =8\,192\,000\ \mathrm{bytes/s}.
 \]
 
-Tức khoảng **8,192 MB/s** theo đơn vị thập phân trước overhead. Nhưng log records, indexes, WAL, compression và network ACKs có thể làm **traffic thực khác nhiều**.
+That is roughly **8.192 MB/s** in decimal units before overhead. However, log records, indexes, WAL, compression, and network ACKs can make **actual traffic substantially different**.
 
-### 10.10. Chi phí lưu trữ và recovery
+### 10.10. Storage and recovery cost
 
-Replication factor \(f\) cho full copies có thể khiến nhu cầu raw storage khoảng \(f\) lần dữ liệu gốc trước metadata/log/index/backup, trong mô hình đơn giản. Thêm replica cũng cần:
+A replication factor \(f\) for full copies can make raw storage demand around \(f\) times the original data before metadata/logs/indexes/backups in a simple model. Adding replicas also requires:
 
-- **Catch-up** dữ liệu khi node mới vào cluster.
-- Snapshot transfer và replay log.
-- Kiểm tra checksum/corruption.
-- Rebalance shards.
-- Quản lý compaction, checkpoints, disk pressure.
+- **Catch-up** of data when a new node joins the cluster.
+- Snapshot transfer and log replay.
+- Checksum/corruption verification.
+- Shard rebalancing.
+- Managing compaction, checkpoints, and disk pressure.
 
-Một replica mới **không lập tức trở thành replica đủ an toàn để tính vào quorum** nếu nó chưa được đồng bộ/được cấu hình theo protocol.
+A new replica **does not immediately become a safe replica counted toward quorum** before it is synchronized/configured per protocol.
 
-### 10.11. Coordination và hotspot
+### 10.11. Coordination and hotspots
 
-Một counter duy nhất mà mọi request phải tăng theo thứ tự mạnh có thể trở thành **single-key hot spot** dù chạy trên 100 nodes. Replication tăng khả năng phục hồi đọc và giữ state nhưng không xóa **yêu cầu tuần tự hóa cập nhật cùng một invariant**.
+A single counter that every request must increment in strict order can become a **single-key hot spot** even across 100 nodes. Replication improves read resilience and state durability, but does not remove the **requirement to serialize updates to the same invariant**.
 
-Có thể dùng **sharded counters/CRDT counters** khi nghiệp vụ cho phép merge và stale reads; không dùng chúng vô điều kiện cho quy tắc “không bao giờ bán vượt số ghế”.
+**Sharded counters/CRDT counters** can be used when the business allows merging and stale reads; do not use them unconditionally for rules like "never sell more seats than capacity."
 
-### 10.12. Phối hợp giảm bằng cách thay đổi bài toán
+### 10.12. Reducing coordination by reframing the problem
 
-Một số dữ liệu có thể không cần global order:
+Some data may not need global ordering:
 
-- Metrics có thể gom theo nút rồi hợp nhất theo cửa sổ.
-- Logs có thể nhận thêm với ID và xử lý bất đồng bộ.
-- Cache catalog có thể đọc stale trong giới hạn.
-- Analytics có thể dùng snapshot/version.
+- Metrics can be aggregated per node and merged over windows.
+- Logs can be appended with IDs and processed asynchronously.
+- Catalog caches can be read stale within bounds.
+- Analytics can use snapshots/versions.
 
-Một số dữ liệu cần global invariant:
+Some data needs a global invariant:
 
-- Một inventory unit không bị bán hai lần.
-- Một payment ID không bị charge nhiều lần.
-- Một leader không được ghi vào storage sau khi mất quyền.
+- An inventory unit cannot be sold twice.
+- A payment ID cannot be charged multiple times.
+- A leader must not write to storage after losing authority.
 
-**Cách tối ưu phối hợp lớn nhất đôi khi là giảm phạm vi invariant cần phối hợp**, không phải làm consensus chờ ngắn hơn bằng một cờ timeout.
+**The biggest coordination optimization is sometimes narrowing the scope of invariants requiring coordination**, rather than making consensus wait shorter with a timeout flag.
 
-### 10.13. Cross-region traffic là chi phí tài chính và vận hành
+### 10.13. Cross-region traffic is a financial and operational cost
 
-Replication giữa vùng không chỉ tốn RTT và băng thông, mà còn có thể có chi phí **egress, hạ tầng, encryption, compliance, vận hành và backup**. Một hệ chọn “mọi write phải đạt quorum ở ba region” cần chứng minh yêu cầu ấy xứng đáng với **latency/availability/chi phí** thay vì áp dụng đồng loạt.
+Cross-region replication costs not only RTT and bandwidth, but also **egress fees, infrastructure, encryption, compliance, operations, and backups**. A system choosing "every write must reach quorum across three regions" must justify that requirement against **latency/availability/cost** instead of applying it uniformly everywhere.
 
-### 10.14. Critical path cần đo, không chỉ đo CPU
+### 10.14. Measure the critical path, not just CPU
 
-Nếu write mất 300 ms:
+If a write takes 300 ms:
 
 ~~~text
 20 ms app processing
@@ -1319,109 +1319,109 @@ Nếu write mất 300 ms:
 25 ms client/network overhead
 ~~~
 
-Đây là **phân rã giả định**, không phải số đo của một DB thật. Nếu bottleneck là `waiting quorum`, tăng tốc thuật toán parse JSON từ 20 ms xuống 10 ms **chỉ giảm tối đa khoảng 10 ms**, không loại bỏ đường mạng 210 ms. Cần tracing phân pha và so với correctness requirement.
+This is a **hypothetical breakdown**, not measurements from a real DB. If the bottleneck is `waiting quorum`, speeding up JSON parsing from 20 ms to 10 ms **saves at most ~10 ms** without removing the 210 ms network leg. Phase-by-phase tracing weighed against correctness requirements is needed.
 
-## 11. Thiết kế chịu lỗi ở tầng dịch vụ
+## 11. Designing Fault Tolerance at the Service Layer
 
-### 11.1. Timeout phải nằm trong một deadline toàn cục
+### 11.1. Timeouts must sit inside an overall deadline
 
-Một request qua nhiều dịch vụ:
+A request crossing multiple services:
 
 ~~~text
 Client → Gateway → Order service → Inventory service → Database
 ~~~
 
-Giả sử client chỉ cho 1 giây nhưng mỗi dịch vụ tự đặt timeout 5 giây. Nếu Inventory treo, Gateway và Order service có thể tiếp tục làm việc **sau khi client đã bỏ cuộc**, chiếm threads/connections và tạo tải vô ích.
+Suppose the client gives only 1 second, yet each service sets its own 5-second timeout. If Inventory hangs, Gateway and Order service may keep working **after the client has already given up**, tying up threads/connections and generating wasted load.
 
-Nên phân biệt:
+One should distinguish:
 
-- **Connect timeout:** chờ thiết lập kết nối.
-- **Read/write timeout:** chờ tiến triển I/O.
-- **Per-attempt timeout:** giới hạn một lần thử.
-- **Overall deadline:** thời điểm cuối cùng mà toàn operation còn ý nghĩa.
+- **Connect timeout:** waiting to establish a connection.
+- **Read/write timeout:** waiting for I/O progress.
+- **Per-attempt timeout:** bounding a single attempt.
+- **Overall deadline:** the final point at which the entire operation still matters.
 
-Một dịch vụ downstream nên nhận **thời gian còn lại**, không tự cấp thêm thời gian vô hạn. Dùng đồng hồ **monotonic** để tính các khoảng thời gian.
+A downstream service should receive the **remaining time budget**, rather than granting itself unlimited extra time. Use a **monotonic** clock to measure durations.
 
-### 11.2. Timeout không đồng nghĩa cancellation đã thành công
+### 11.2. Timeout does not mean cancellation succeeded
 
-Khi client hết deadline:
+When the client's deadline expires:
 
 ~~~text
-Client: timeout → không đợi nữa.
-Server: có thể vẫn xử lý, ghi DB và commit.
+Client: timeout → stops waiting.
+Server: may still be processing, writing to DB, and committing.
 ~~~
 
-Một request có thể bị cancel ở giao thức/app layer nhưng đã đi qua **điểm không thể đảo**. Vì vậy thao tác có tác dụng phụ cần **request ID, idempotency và cách tra trạng thái**, không chỉ tăng timeout.
+A request can be canceled at the protocol/app layer yet have already crossed the **point of no return**. Therefore operations with side effects need a **request ID, idempotency, and a way to query status**, not merely larger timeouts.
 
-### 11.3. Retry đúng loại lỗi
+### 11.3. Retry only the right failure types
 
-Retry có thể giúp khi:
+Retries can help when:
 
-- Một nút tạm không khả dụng.
-- Route vừa failover.
-- Network bị mất gói/chậm ngắn hạn.
-- Một transaction bị abort vì conflict và contract cho phép chạy lại.
+- A node is temporarily unavailable.
+- A route just failed over.
+- The network experienced brief packet loss/delay.
+- A transaction aborted due to conflict and the contract permits retrying.
 
-Nhưng retry **không chữa** input sai schema, không đủ số dư, không có quyền, invariant nghiệp vụ không được thỏa hoặc dịch vụ đang quá tải nếu mọi request đều retry lập tức. Phải phân loại **transient vs permanent vs unknown outcome**, giữ ngân sách thời gian và số attempts.
+However, retries **do not fix** invalid input schemas, insufficient balance, missing permissions, violated business invariants, or an overloaded service if every request retries immediately. Classify **transient vs. permanent vs. unknown outcome**, maintaining both a time budget and an attempt limit.
 
 ### 11.4. Retry amplification
 
-Giả sử ba tầng A→B→C, mỗi tầng cho phép **tối đa 3 attempts** đối với tầng phía sau. Một client request có thể gây nhiều attempts tới C theo worst-case đơn giản:
+Suppose three layers A→B→C each allow **up to 3 attempts** to the next layer down. One client request can trigger multiple attempts reaching C under a simple worst case:
 
 \[
 3\times3=9
 \]
 
-với hai chặng retry; nếu tính thêm một tầng gọi phía trên cũng retry 3 lần:
+across two retry hops; if an upper caller layer also retries 3 times:
 
 \[
 3^3=27.
 \]
 
-Số attempts tăng **theo tích số retry ở các tầng**. Khi C đang quá tải, retry storm có thể làm nó **khó hồi phục hơn**. Nên đặt **retry owner rõ ràng ở một hoặc ít tầng**, giới hạn attempts và tránh mỗi tầng retry độc lập vô điều kiện.
+Attempt counts grow **as the product of retries across layers**. When C is overloaded, a retry storm can make it **even harder to recover**. Assign a **clear retry owner at one or few layers**, cap attempts, and avoid unconditional independent retries at every layer.
 
-### 11.5. Exponential backoff với jitter
+### 11.5. Exponential backoff with jitter
 
-Một ý tưởng:
+One idea:
 
 \[
 d_k=\min(d_{\max},d_0 2^k),
 \]
 
-với \(d_0\) là base delay, \(k\) là lần retry, \(d_{\max}\) là trần. Thêm **jitter** để các client không cùng thức dậy:
+where \(d_0\) is base delay, \(k\) is retry attempt, and \(d_{\max}\) is the cap. Add **jitter** so clients do not wake up together:
 
 \[
 \mathrm{wait}_k\sim U(0,d_k).
 \]
 
-Ví dụ \(d_0=100\) ms, \(d_{\max}=1{,}6\) s: các trần chờ lần lượt 100, 200, 400, 800, 1600 ms. Đây là **một công thức backoff minh họa**, không phải thông số phù hợp cho mọi service. Phải tôn trọng **overall deadline** và có thể dùng `Retry-After` hoặc hint của server nếu protocol cung cấp.
+For example, \(d_0=100\) ms, \(d_{\max}=1.6\) s: delay caps are 100, 200, 400, 800, 1600 ms. This is an **illustrative backoff formula**, not parameters suitable for every service. Always respect the **overall deadline** and honor `Retry-After` or server hints if provided by the protocol.
 
 ### 11.6. Circuit breaker
 
-Một **circuit breaker** có thể tạm ngừng gọi một dependency đang thất bại để tránh chiếm thêm tài nguyên:
+A **circuit breaker** can temporarily stop calling a failing dependency to avoid consuming more resources:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> CLOSED
-    CLOSED --> OPEN: Lỗi vượt ngưỡng trong cửa sổ
-    OPEN --> HALF_OPEN: Hết thời gian chờ
-    HALF_OPEN --> CLOSED: Probe thành công theo policy
-    HALF_OPEN --> OPEN: Probe thất bại
+    CLOSED --> OPEN: Errors exceed threshold in window
+    OPEN --> HALF_OPEN: Wait timer expires
+    HALF_OPEN --> CLOSED: Probes succeed per policy
+    HALF_OPEN --> OPEN: Probe fails
 ~~~
 
-Tên state:
+State names:
 
-- **CLOSED:** cho phép requests đi qua.
-- **OPEN:** từ chối/fallback nhanh, tránh đẩy tải xuống dependency.
-- **HALF_OPEN:** cho một số probes được kiểm soát để đánh giá phục hồi.
+- **CLOSED:** allows requests through.
+- **OPEN:** rejects/falls back fast, avoiding pushing load onto the dependency.
+- **HALF_OPEN:** lets a controlled number of probes through to assess recovery.
 
-Circuit breaker cải thiện **fault containment** trong điều kiện phù hợp; nó có thể **giảm availability biểu kiến** của các request có thể thành công nếu ngưỡng/probe sai. Cần đo/điều chỉnh, không coi đây là máy tự sửa lỗi.
+Circuit breakers improve **fault containment** under suitable conditions; they can **reduce apparent availability** for requests that might have succeeded if thresholds/probes are misconfigured. Measure and tune them rather than treating them as self-healing magic.
 
 ### 11.7. Bulkhead isolation
 
-Nếu mọi request cùng dùng một thread pool 100 threads và một dependency chậm chiếm cả 100, các endpoint **không phụ thuộc dependency ấy** cũng có thể không còn worker.
+If every request shares a single 100-thread pool and one slow dependency occupies all 100, endpoints **not even depending on it** may run out of workers.
 
-**Bulkhead** chia tài nguyên:
+**Bulkheads** partition resources:
 
 ~~~text
 API process:
@@ -1430,120 +1430,120 @@ API process:
   Pool reporting: 10 slots
 ~~~
 
-Một nhóm bị bão hòa thì các nhóm khác **còn ngân sách**. Đánh đổi: pool nhỏ cố định có thể làm một dịch vụ còn tài nguyên nhàn rỗi nhưng pool bị đầy; có thể dùng weighted limits/dynamic quotas theo nhu cầu.
+When one group saturates, the others **keep their budget**. Trade-off: fixed small pools can leave one service out of slots while overall resources sit idle; weighted limits or dynamic quotas can be used as needed.
 
 ### 11.8. Backpressure
 
-Nếu producer tạo 20.000 messages/s nhưng consumer chỉ xử lý 5.000 messages/s, queue tăng trung bình:
+If a producer emits 20,000 messages/s while a consumer handles only 5,000 messages/s, the queue grows on average by:
 
 \[
 \Delta q=20\,000-5\,000=15\,000
 \quad\text{messages/s}.
 \]
 
-Sau 60 giây theo mô hình tốc độ cố định:
+After 60 seconds under a constant-rate model:
 
 \[
 \Delta Q=15\,000\times60=900\,000\text{ messages}.
 \]
 
-Nếu mỗi message có 1 KB payload, riêng payload đã khoảng **900 MB** theo KB thập phân, chưa tính object/log/index overhead. Thêm replica vào producer có thể còn làm queue **tăng nhanh hơn**.
+If each message has a 1 KB payload, payloads alone are around **900 MB** in decimal KB, excluding object/log/index overhead. Adding producer replicas can even make the queue **grow faster**.
 
-Cần **bounded queues, admission control, rate limiting, backpressure propagation hoặc durable buffering** có quota. Không để process chết OOM rồi xem autoscaling là giải pháp.
+You need **bounded queues, admission control, rate limiting, backpressure propagation, or durable buffering** with quotas. Do not let processes crash with OOM and treat autoscaling as the fix.
 
 ### 11.9. Load shedding
 
-Khi hệ thống không thể phục vụ tất cả requests trong SLO, có thể **từ chối sớm một số request** với lỗi/thông báo retry phù hợp thay vì để mọi request chờ quá lâu rồi timeout.
+When a system cannot serve all requests within SLO, it can **reject some requests early** with appropriate errors/retry hints rather than letting every request wait too long and time out.
 
-Ví dụ:
+Examples:
 
-- Giữ ưu tiên cho thao tác xác nhận thanh toán hơn query analytics.
-- Trả `429` hoặc `503` đúng ngữ nghĩa giao thức cho tải vượt ngưỡng.
-- Tắt chức năng gợi ý không thiết yếu.
-- Dùng cache stale trong **mức độ cho phép**.
+- Prioritize payment confirmation over analytics queries.
+- Return `429` or `503` with proper protocol semantics when load exceeds capacity.
+- Disable non-essential recommendations.
+- Serve stale caches within **permitted bounds**.
 
-Load shedding không đồng nghĩa **âm thầm bỏ một giao dịch đã xác nhận**. Quy tắc cần công bố rõ thao tác nào bị từ chối trước khi commit.
+Load shedding does not mean **silently dropping an already-confirmed transaction**. Rules must clearly define which operations are rejected prior to commit.
 
-### 11.10. Fallback có điều kiện
+### 11.10. Conditional fallback
 
-Nếu dịch vụ gợi ý sản phẩm lỗi, ứng dụng có thể hiển thị danh sách mặc định. Nhưng nếu hệ thống thanh toán không xác nhận được số dư, không được tự “fallback” thành **chấp nhận giao dịch bất chấp invariant**.
+If the product recommendation service fails, the application can display a default list. Yet if the payment system cannot verify a balance, it must not "fall back" to **accepting the transaction despite invariants**.
 
-Fallback đúng cần xác định:
+A sound fallback must define:
 
-- Dữ liệu cũ chấp nhận được trong bao lâu?
-- Có tính nhạy cảm/tiền tệ không?
-- Có thể trả kết quả degraded kèm nhãn rõ không?
-- Có cơ chế reconcile sau khi dịch vụ phục hồi không?
+- How old can stale data be?
+- Is the operation sensitive/monetary?
+- Can a degraded result be returned clearly labeled?
+- Is there a reconciliation mechanism once the service recovers?
 
 ### 11.11. Hedged requests
 
-Một kỹ thuật giảm tail latency là **gửi request thứ hai** tới replica khác nếu lần đầu chậm quá ngưỡng, lấy kết quả phù hợp theo contract rồi hủy/không dùng kết quả còn lại.
+One technique to reduce tail latency is **sending a second request** to another replica if the first is slower than a threshold, taking the valid response per contract and canceling/ignoring the other.
 
-Nó có thể hữu ích cho **read-only/idempotent operations** trên các replicas có consistency phù hợp, nhưng:
+It can help for **read-only/idempotent operations** across replicas with matching consistency, but:
 
-- Tăng traffic và có thể làm quá tải tệ hơn.
-- Cần kiểm soát tổng số hedges.
-- Không tự dùng cho **payment/write có side effects**.
-- Không chọn response “nhanh nhất” nếu replica nhanh trả **dữ liệu cũ trái consistency requirement**.
+- It increases traffic and can worsen overload.
+- Total hedge volume must be capped.
+- Do not blindly use it for **payments/writes with side effects**.
+- Do not pick the "fastest" response if the fast replica returns **stale data violating consistency requirements**.
 
-### 11.12. Health checks và readiness
+### 11.12. Health checks and readiness
 
-**Liveness check** hỏi process còn đủ khỏe để tiếp tục chạy hoặc cần restart. **Readiness check** hỏi instance có nên **nhận lưu lượng mới** hay chưa. Hai câu hỏi khác nhau:
+A **liveness check** asks whether the process is healthy enough to keep running or needs a restart. A **readiness check** asks whether the instance should **receive new traffic**. These are two different questions:
 
 ~~~text
-Nút vẫn sống nhưng đã mất DB/quorum:
-  liveness: có thể TRUE
-  readiness cho write: FALSE
+Node is alive yet lost DB/quorum:
+  liveness: may be TRUE
+  readiness for writes: FALSE
 ~~~
 
-Restart một process có thể không giúp nếu nguyên nhân là **network partition toàn cluster**, thậm chí làm tăng election churn. Health checks cần theo **năng lực của loại request**; có thể tách readiness cho đọc và ghi trong hệ cho phép.
+Restarting a process may not help if the cause is a **cluster-wide network partition**, and may even increase election churn. Health checks should match **capabilities per request type**; readiness for reads and writes can be separated where supported.
 
-### 11.13. Degraded mode phải có giới hạn
+### 11.13. Degraded mode must have clear bounds
 
-Một dịch vụ dùng cache khi DB mất có thể:
+A service using a cache when the DB is down can:
 
-- Cho phép đọc catalog với nhãn “cập nhật cách đây 2 phút”.
-- Từ chối thay đổi giá/tồn kho.
-- Chấp nhận một thao tác queue offline với **ID durable và trạng thái pending**, nếu protocol cho phép.
+- Allow catalog reads labeled "updated 2 minutes ago."
+- Reject price/inventory edits.
+- Accept an offline queued operation with a **durable ID and pending status**, if the protocol allows.
 
-Đừng dùng chung status `success` cho “đã ghi bền” và “sẽ cố gắng ghi sau”: **điều kiện thành công phải phân biệt**.
+Do not reuse `success` for both "durably written" and "will try to write later": **success conditions must be distinct**.
 
-### 11.14. Graceful shutdown và rolling restart
+### 11.14. Graceful shutdown and rolling restarts
 
-Khi thay một node:
+When replacing a node:
 
-1. Chuyển **readiness** sang không nhận việc mới.
-2. Đợi/drain những request đang xử lý trong deadline.
-3. Nếu là consensus member, chuyển vai trò/leadership hoặc làm **membership change** đúng protocol.
-4. Đóng connections, flush/checkpoint theo contract.
-5. Đợi node thay thế bắt kịp dữ liệu trước khi coi là voting replica đủ điều kiện.
+1. Switch **readiness** to stop accepting new work.
+2. Wait/drain in-flight requests within a deadline.
+3. If it is a consensus member, transfer role/leadership or perform a **membership change** per protocol.
+4. Close connections and flush/checkpoint per contract.
+5. Wait for the replacement node to catch up on data before treating it as an eligible voting replica.
 
-Một rolling restart vô tình **hạ quá nhiều voters cùng lúc** có thể mất quorum; do đó triển khai an toàn cần ràng buộc **max unavailable và thứ tự thay thế**.
+A rolling restart that accidentally **brings down too many voters at once** can lose quorum; safe rollouts require **max-unavailable constraints and replacement ordering**.
 
-### 11.15. Autoscaling stateless khác autoscaling stateful
+### 11.15. Stateless autoscaling differs from stateful autoscaling
 
-Thêm 10 stateless app instances có thể tăng khả năng nhận request nếu DB còn dư công suất. Nhưng thêm 10 replicas vào một consensus group có thể:
+Adding 10 stateless app instances can increase request capacity if the DB still has headroom. Yet adding 10 replicas to a consensus group can:
 
-- Tăng message/replication fan-out.
-- Làm reconfiguration phức tạp.
-- Cần snapshot catch-up và băng thông.
-- Không tăng throughput ghi trên một key hot.
+- Increase message/replication fan-out.
+- Complicate reconfiguration.
+- Require snapshot catch-up and bandwidth.
+- Fail to increase write throughput on a hot key.
 
-Thường phân biệt **replication group size** (đảm bảo safety/liveness) với **số shards/partitions hoặc stateless workers** (scale capacity). Tăng một đại lượng không tự giải quyết vấn đề của đại lượng kia.
+One usually distinguishes **replication group size** (ensuring safety/liveness) from **shard/partition count or stateless workers** (scaling capacity). Scaling one does not automatically solve the other's bottleneck.
 
-## 12. Failover, recovery, RPO/RTO và trạng thái bền
+## 12. Failover, Recovery, RPO/RTO, and Durable State
 
-### 12.1. Failover và recovery không đồng nghĩa
+### 12.1. Failover and recovery are not synonymous
 
-**Failover:** chuyển lưu lượng hoặc quyền điều khiển từ thành phần lỗi sang một thành phần khác.
+**Failover:** shifting traffic or control authority from a failed component to another component.
 
-**Recovery:** phục hồi trạng thái/dữ liệu/khả năng phục vụ từ log, replica, snapshot hoặc backup sau sự cố.
+**Recovery:** restoring state/data/serving capability from logs, replicas, snapshots, or backups after an incident.
 
-Một hệ có thể failover rất nhanh nhưng **mất vài updates cuối** nếu replica đang chậm; hoặc giữ dữ liệu an toàn nhưng phải mất nhiều phút recovery trước khi phục vụ.
+A system can fail over very quickly yet **lose the last few updates** if the replica was lagging; or keep data safe yet require many minutes of recovery before serving again.
 
-### 12.2. Thời gian phục hồi có nhiều thành phần
+### 12.2. Recovery time has multiple components
 
-Mô hình:
+Model:
 
 \[
 T_{\mathrm{restore}}
@@ -1554,112 +1554,112 @@ T_{\mathrm{restore}}
 +T_{\mathrm{warmup}}.
 \]
 
-Các bước có thể chồng lấp nên đây là cách phân tích, không phải đẳng thức chính xác trong mọi hệ. Ví dụ:
+Steps can overlap, so this is an analytical breakdown rather than an exact equality in every system. For example:
 
 ~~~text
-Phát hiện lỗi: 2 s
+Fault detection: 2 s
 Election/fencing: 3 s
 Log recovery: 5 s
 Client reroute: 2 s
 Warm caches: 8 s
 ~~~
 
-Một số request có thể phục vụ trước khi cache warmup xong, nhưng P99 latency có thể tệ hơn. Do đó **“node đã Ready”** và **“đã đạt SLO hoàn toàn”** cũng có thể khác thời điểm.
+Some requests can be served before cache warmup finishes, though P99 latency may be worse. Thus **"node is Ready"** and **"full SLO restored"** may occur at different times.
 
 ### 12.3. RPO
 
-**Recovery Point Objective (RPO)** là mục tiêu về **điểm dữ liệu tối đa có thể mất** khi phục hồi từ một sự cố theo phạm vi xác định.
+**Recovery Point Objective (RPO)** is the target for the **maximum data loss point** when recovering from an incident within a defined scope.
 
-Ví dụ RPO 5 phút nghĩa tổ chức có thể chấp nhận khôi phục về một điểm cũ tối đa 5 phút trong fault model đã đặt. RPO 0 cho một loại sự cố cần bảo đảm **các commit được xác nhận đều còn trên đường phục hồi được phép**; nói “sync replication” chưa đủ nếu cả các bản sao đồng thời mất.
+For example, a 5-minute RPO means the organization can tolerate restoring to a point at most 5 minutes old under the stated fault model. RPO 0 for a given fault type requires ensuring **acknowledged commits survive on an allowed recovery path**; saying "sync replication" is not enough if all copies can fail together.
 
 ### 12.4. RTO
 
-**Recovery Time Objective (RTO)** là mục tiêu về thời gian để **khôi phục khả năng cung cấp dịch vụ** sau sự cố. Một hệ có RPO 0 vẫn có thể có RTO dài nếu phải rebuild dữ liệu hàng terabyte hoặc chờ sửa storage.
+**Recovery Time Objective (RTO)** is the target time to **restore service availability** after an incident. A system with RPO 0 can still have a long RTO if it must rebuild terabytes of data or wait for storage repair.
 
-Ngược lại, failover vài giây có thể có RTO thấp nhưng RPO xấu nếu replica được promote **chưa nhận các commits cuối**.
+Conversely, a few-second failover can have a low RTO yet poor RPO if the promoted replica **had not received the latest commits**.
 
-### 12.5. Asynchronous failover và commit bị mất
+### 12.5. Asynchronous failover and lost commits
 
 ~~~text
-T0: Primary A commit order 123, trả success.
-T1: Replica B chưa nhận entry 123.
-T2: A hỏng không thể phục hồi.
-T3: B được promote.
-T4: Client tra order 123 ở B → không tồn tại.
+T0: Primary A commits order 123, returns success.
+T1: Replica B has not yet received entry 123.
+T2: A fails unrecoverably.
+T3: B is promoted.
+T4: Client queries order 123 on B → does not exist.
 ~~~
 
-Đây là một **kịch bản có thể** của kiến trúc async replication + failover policy cho phép promote replica chậm. Muốn tránh trong một fault model cụ thể cần **protocol commit/quorum, policy promote, synchronous replication hoặc cơ chế đối chiếu** thích hợp.
+This is a **possible scenario** under async replication + a failover policy allowing promotion of lagging replicas. Avoiding it under a concrete fault model requires appropriate **commit/quorum protocols, promotion policies, synchronous replication, or reconciliation mechanisms**.
 
-### 12.6. Backup khác replica
+### 12.6. Backups differ from replicas
 
-Replication sao chép state để phục vụ/failover. Backup giữ các **điểm phục hồi** để xử lý lỗi như:
+Replication copies state for serving/failover. Backups retain **recovery points** to handle faults such as:
 
-- Xóa nhầm.
-- Schema migration lỗi nhưng đã commit.
-- Ransomware/logic corruption lan sang replicas.
-- Mất tất cả replicas trong cùng failure domain.
+- Accidental deletion.
+- Faulty schema migrations that already committed.
+- Ransomware/logic corruption propagating to replicas.
+- Loss of all replicas in the same failure domain.
 
-Backup phải có **quy trình restore được kiểm chứng**, quyền truy cập, mã hóa và lưu ở failure domain phù hợp. Một replica online bị nhận lệnh xóa bảng **không phải backup lịch sử trước khi xóa**.
+Backups must have **verified restore procedures**, proper access controls, encryption, and storage in an appropriate failure domain. An online replica receiving a drop-table command **is not a historical pre-drop backup**.
 
-### 12.7. Log recovery và tính bền
+### 12.7. Log recovery and durability
 
-Với một replicated log, node restart có thể phải:
+For a replicated log, a restarting node may have to:
 
-1. Đọc **persistent term, vote và log** theo protocol.
-2. Kiểm tra phần log đã commit.
-3. Catch-up entries bị thiếu.
-4. Apply theo thứ tự đúng vào state machine.
-5. Chỉ phục vụ reads/writes khi đã đạt điều kiện an toàn của API.
+1. Read **persistent term, vote, and log** per protocol.
+2. Verify the committed portion of the log.
+3. Catch up missing entries.
+4. Apply them in the right order to the state machine.
+5. Serve reads/writes only once API safety conditions are met.
 
-Không tự phục vụ dữ liệu cũ chỉ vì port TCP đã mở. **Process sống** chưa đồng nghĩa **replica đủ mới và an toàn**.
+Do not immediately serve stale data just because the TCP port opened. **Process alive** does not mean **replica is fresh and safe**.
 
-### 12.8. Rebuilding một replica gây tải
+### 12.8. Rebuilding a replica imposes load
 
-Một node mới cần nhận 100 GB snapshot qua mạng 100 MB/s hữu hiệu sẽ mất cận lý tưởng:
+A new node needing a 100 GB snapshot over an effective 100 MB/s link faces an ideal lower bound of:
 
 \[
 T\ge\frac{100\,000\ \mathrm{MB}}
 {100\ \mathrm{MB/s}}=1000\ \mathrm{s}
 \]
 
-tức khoảng **16 phút 40 giây**, chưa tính snapshot creation, checksums, retry, log replay và tải production. Nếu phải rebuild nhiều nodes cùng lúc, data transfer có thể làm **mạng/storage chung nghẽn**, ảnh hưởng những nodes còn sống.
+or roughly **16 minutes 40 seconds**, excluding snapshot creation, checksums, retries, log replay, and production load. If multiple nodes rebuild at once, data transfers can **saturate shared network/storage**, impacting surviving nodes.
 
-Giải pháp có thể gồm throttling, staged recovery, snapshot incremental và ưu tiên **giữ serving capacity**; phục hồi quá hung hăng có thể làm sự cố lan rộng.
+Mitigations include throttling, staged recovery, incremental snapshots, and prioritizing **serving capacity preservation**; overly aggressive recovery can widen the incident.
 
-### 12.9. Failback cũng có rủi ro
+### 12.9. Failback also carries risks
 
-Khi primary A cũ hồi phục, không thể tự động trả quyền leader cho A chỉ vì nó là primary ban đầu. A có thể thiếu committed entries mới, giữ term cũ hoặc có dữ liệu diverged. Nó phải **rejoin/catch-up và qua membership/election protocol** trước khi nhận quyền phù hợp.
+When the old primary A recovers, leadership cannot be returned to A automatically just because it was the original primary. A may lack newer committed entries, hold an old term, or have diverged data. It must **rejoin/catch up and go through membership/election protocols** before taking an appropriate role.
 
-Đổi leader nhiều lần chỉ vì muốn “quay về máy chính” có thể tăng downtime và log churn.
+Switching leaders repeatedly just to "move back to the main machine" can increase downtime and log churn.
 
-### 12.10. Giới hạn của một single-region cluster
+### 12.10. Limits of a single-region cluster
 
-Ba replicas trong một region có thể chịu một số host/AZ failures, nhưng khi **region-wide outage**, cả data path và control plane có thể không hoạt động. Nếu yêu cầu disaster recovery qua vùng, cần thiết kế:
+Three replicas in one region can survive certain host/AZ failures, yet during a **region-wide outage**, both data plane and control plane may stop working. If cross-region disaster recovery is required, you must design:
 
 - Multi-region data placement.
 - Failover routing/DNS/global traffic management.
-- Bảo đảm dữ liệu commit nào được giữ qua region loss.
-- Khả năng xác thực, secrets, certificates và dependency service ở vùng thay thế.
-- Restore/failback drills định kỳ.
+- Guarantees on which committed data survives regional loss.
+- Authentication, secrets, certificates, and dependency services in the backup region.
+- Periodic restore/failback drills.
 
-Không có vùng dự phòng nào hữu ích nếu toàn bộ **credentials/configuration** chỉ nằm trong vùng đã mất.
+No backup region helps if all **credentials/configuration** reside solely in the lost region.
 
-### 12.11. Khả năng phục hồi cần diễn tập
+### 12.11. Recovery requires drills
 
-Một runbook nên trả lời:
+A runbook should answer:
 
-1. Xác định symptom và fault domain nào?
-2. Bằng chứng nào cho phép **promote replica** an toàn?
-3. Có cần **fence old leader** ở storage/API ngoài cluster?
-4. RPO ước lượng và những client requests nào có unknown outcome?
-5. Chuyển routing thế nào, có rollback/failback path không?
-6. Xác minh **data invariants, replication lag và latency SLO** sau phục hồi?
+1. Identify the symptom and which fault domain?
+2. What evidence authorizes safely **promoting a replica**?
+3. Must the **old leader be fenced** at external storage/APIs?
+4. What is the estimated RPO and which client requests have unknown outcomes?
+5. How is routing switched, and is there a rollback/failback path?
+6. How are **data invariants, replication lag, and latency SLOs** verified post-recovery?
 
-Một hệ thống “có replica” nhưng chưa từng thử failover/restore có thể không đạt RTO trong sự cố thực.
+A system that "has replicas" yet has never tested failover/restore may miss its RTO in a real outage.
 
-## 13. Tính đúng xuyên các nút: retry, idempotency và commit không chắc chắn
+## 13. Correctness Across Nodes: Retries, Idempotency, and Uncertain Commits
 
-### 13.1. Một request có thể đã thành công dù client nhìn thấy lỗi
+### 13.1. A request may have succeeded even when the client sees an error
 
 ~~~mermaid
 sequenceDiagram
@@ -1667,27 +1667,27 @@ sequenceDiagram
     participant A as App node A
     participant D as Quorum database
     C->>A: create_order(id=O-123)
-    A->>D: Ghi order O-123 và COMMIT
-    D-->>A: COMMIT thành công
-    Note over A,C: Đường truyền bị ngắt trước response
+    A->>D: Write order O-123 and COMMIT
+    D-->>A: COMMIT succeeded
+    Note over A,C: Connection broken before response
     C--xA: Timeout / reset
 ~~~
 
-Client không nhận được response, nhưng order **đã commit**. Nếu client tạo ID mới rồi gửi lại, hệ thống có thể tạo **hai đơn hàng**. Do đó **timeout là trạng thái kết quả không rõ ở phía client**, không tự là bằng chứng abort.
+The client receives no response, yet the order **has committed**. If the client generates a new ID and retries, the system may create **two orders**. Hence **a timeout is an unknown-outcome state on the client side**, not proof of abort by itself.
 
-### 13.2. Client-visible outcome và durable outcome
+### 13.2. Client-visible outcome vs. durable outcome
 
-Ba trạng thái cần phân biệt:
+Three states must be distinguished:
 
-- **Completed:** có bằng chứng phù hợp rằng nghiệp vụ đã được commit.
-- **Rejected/aborted:** có bằng chứng nghiệp vụ không được chấp nhận theo contract.
-- **Unknown/pending:** chưa thể chứng minh completed hay rejected.
+- **Completed:** sufficient evidence that the business operation committed.
+- **Rejected/aborted:** evidence that the operation was rejected per contract.
+- **Unknown/pending:** not yet provably completed or rejected.
 
-Khi kết quả unknown, API nên cho phép **tra trạng thái bằng ID ổn định** hoặc retry cùng ID qua một cơ chế idempotent đúng. Không nên tùy tiện trả “failed, hãy làm lại với ID mới”.
+When the outcome is unknown, the API should allow **querying status via a stable ID** or retrying with the same ID through a proper idempotent mechanism. Never casually return "failed, try again with a new ID."
 
-### 13.3. Idempotency key
+### 13.3. Idempotency keys
 
-Giả sử mỗi yêu cầu chuyển tiền có `transfer_id` duy nhất trong phạm vi người dùng/tenant. Database lưu trong **cùng transaction**:
+Suppose every transfer request carries a `transfer_id` unique within the user/tenant scope. The database stores within the **same transaction**:
 
 ~~~text
 transfer_id = TX-001
@@ -1696,51 +1696,51 @@ state = COMPLETED
 result = ...
 ~~~
 
-Khi nhận lại `TX-001`:
+When receiving `TX-001` again:
 
-1. Xác minh **ID thuộc đúng identity/tenant**.
-2. So **các tham số nghiệp vụ** với yêu cầu trước.
-3. Nếu trùng, trả kết quả bền đã lưu, không thực hiện chuyển tiền thêm lần nữa.
-4. Nếu ID trùng nhưng payload khác, báo **conflict**.
-5. Nếu đang xử lý, trả/poll trạng thái theo protocol; không tự chạy hai lần song song.
+1. Verify the **ID belongs to the right identity/tenant**.
+2. Compare **business parameters** against the previous request.
+3. If identical, return the stored durable result without executing the transfer again.
+4. If ID matches but payload differs, report a **conflict**.
+5. If still processing, return/poll status per protocol; do not run twice in parallel.
 
-Một số request có thể là naturally idempotent, nhưng các tác dụng phụ như **charge payment, gửi email, tăng counter** thường phải thiết kế deduplication rõ.
+Some requests may be naturally idempotent, but side effects like **charging payments, sending emails, incrementing counters** usually require explicit deduplication design.
 
-### 13.4. Unique key là điểm phối hợp
+### 13.4. A unique key is a coordination point
 
-Mẫu `SELECT` xem có ID chưa rồi `INSERT` có race:
+The pattern of `SELECT` to check if an ID exists followed by `INSERT` has a race condition:
 
 ~~~text
-Client A: SELECT id=TX-001 → không thấy.
-Client B: SELECT id=TX-001 → không thấy.
+Client A: SELECT id=TX-001 → not found.
+Client B: SELECT id=TX-001 → not found.
 A: INSERT TX-001.
 B: INSERT TX-001.
 ~~~
 
-Chỉ có câu `SELECT` không đảm bảo hai clients không cùng tạo record. Một **unique constraint/transaction serialization** trên ID giúp bảo vệ invariant. Nhưng phải lưu trạng thái **cùng tác dụng nghiệp vụ** trong một transaction để không có “ID đã ghi nhưng tiền chưa chuyển” do crash.
+A `SELECT` alone does not stop two clients from inserting the same record. A **unique constraint/transaction serialization** on the ID protects the invariant. Yet status must be persisted **together with the business effect** in one transaction so a crash cannot leave "ID recorded but money not transferred."
 
-### 13.5. At-least-once, at-most-once và exactly-once
+### 13.5. At-least-once, at-most-once, and exactly-once
 
-| Khái niệm | Trực giác | Rủi ro/thành phần bổ sung |
+| Concept | Intuition | Risks / additional requirements |
 | --- | --- | --- |
-| At-most-once | Mỗi request/event được xử lý tối đa một lần trong phạm vi protocol | Có thể **mất** nếu không retry |
-| At-least-once | Retry cho tới khi có bằng chứng phù hợp trong các điều kiện tiến triển | Có thể **xử lý trùng**, cần idempotency |
-| Exactly-once | Mỗi tác dụng được định nghĩa xảy ra đúng một lần trong phạm vi đã định | Cần giao thức và trạng thái phù hợp, không đến miễn phí từ TCP |
+| At-most-once | Each request/event processed at most once within protocol scope | May be **lost** without retries |
+| At-least-once | Retry until sufficient evidence under progress conditions | May cause **duplicate processing**, requires idempotency |
+| Exactly-once | Each defined effect occurs once within the defined scope | Requires suitable protocols and state; not free from TCP |
 
-Những nhãn này chỉ có ý nghĩa khi gắn với **đối tượng quan sát**: delivery message, append log, update database hay side effect thanh toán. Một broker có cam kết “exactly-once processing” trong phạm vi của nó không tự bảo đảm **một HTTP API ngoài hệ thống chỉ bị gọi một lần**.
+These labels only have meaning when tied to an **observable target**: message delivery, log append, database update, or payment side effect. A broker promising "exactly-once processing" within its own boundary does not automatically ensure **an external HTTP API is called only once**.
 
 ### 13.6. Transactional outbox
 
-Bài toán:
+Problem:
 
 ~~~text
 DB COMMIT order.
-Process crash trước khi publish event.
+Process crashes before publishing event.
 ~~~
 
-Nếu DB và broker là hai hệ không có global transaction, gửi sau commit có thể mất event; gửi trước commit có thể phát event cho order chưa tồn tại.
+If the DB and broker are two systems without a global transaction, publishing after commit can lose events; publishing before commit can emit events for nonexistent orders.
 
-**Transactional outbox** ghi **order + outbox record** trong cùng local transaction. Một worker riêng đọc outbox, publish event và đánh dấu theo protocol.
+A **transactional outbox** writes **order + outbox record** in the same local transaction. A separate worker reads the outbox, publishes the event, and marks it per protocol.
 
 ~~~mermaid
 sequenceDiagram
@@ -1750,296 +1750,296 @@ sequenceDiagram
     participant B as Broker
     A->>D: BEGIN; INSERT order + outbox; COMMIT
     D-->>A: Commit ACK
-    O->>D: Đọc pending outbox
+    O->>D: Read pending outbox
     O->>B: Publish(event_id)
     B-->>O: ACK
     O->>D: Mark published
 ~~~
 
-Nếu dispatcher crash **sau broker ACK nhưng trước mark published**, event có thể được **publish lại**. Vì vậy consumer cần **idempotent processing** theo event ID, không coi outbox là bằng chứng tự động exactly-once end-to-end.
+If the dispatcher crashes **after broker ACK but before marking published**, the event can be **re-published**. Therefore consumers need **idempotent processing** by event ID; do not treat the outbox as automatic end-to-end exactly-once proof.
 
-### 13.7. Ack message sau khi ghi bền
+### 13.7. Acknowledge messages after durable writes
 
-Với một broker giao nhận theo kiểu at-least-once:
+With an at-least-once delivery broker:
 
 ~~~text
-Consumer nhận event E.
+Consumer receives event E.
 BEGIN DB TRANSACTION.
-Claim event_id=E bằng unique key.
-Nếu chưa xử lý → cập nhật nghiệp vụ.
+Claim event_id=E via unique key.
+If not yet processed → update business state.
 COMMIT.
-ACK broker theo contract.
+ACK broker per contract.
 ~~~
 
-Nếu process chết sau COMMIT nhưng trước ACK, broker có thể giao lại E, và consumer nhận biết **ID đã được xử lý**. Nếu ACK **trước COMMIT**, crash sau ACK có thể làm **mất tác dụng nghiệp vụ** vì message không được giao lại.
+If the process dies after COMMIT but before ACK, the broker may redeliver E, and the consumer recognizes **the ID was already processed**. If ACKing **before COMMIT**, crashing after ACK can **lose the business effect** because the message is not redelivered.
 
-Đây là sơ đồ mô hình; mỗi broker có quy tắc riêng về lease, visibility, replay và acknowledgment. Cần xác minh contract.
+This is a model diagram; each broker has specific rules for leases, visibility, replay, and acknowledgments. Verify the contract.
 
-### 13.8. Distributed transaction và 2PC
+### 13.8. Distributed transactions and 2PC
 
-Khi hai databases cần commit cùng nhau, có thể cân nhắc **two-phase commit (2PC)** nếu cả hai là resource managers hỗ trợ **prepare/commit prepared** và hệ thống có coordinator/recovery phù hợp.
+When two databases must commit together, **two-phase commit (2PC)** may be considered if both are resource managers supporting **prepare/commit prepared** and the system has an appropriate coordinator/recovery mechanism.
 
 ~~~text
-Prepare ở DB X và DB Y
-  → tất cả vote YES?
-  → ghi quyết định COMMIT bền
-  → thông báo commit tới participants
+Prepare on DB X and DB Y
+  → all vote YES?
+  → write durable COMMIT decision
+  → notify participants to commit
 ~~~
 
-Nhưng khi coordinator mất liên lạc sau prepare, participants có thể phải **chờ quyết định** và giữ locks. Đây là **blocking/in-doubt state**, là chi phí availability của một loại atomic commit protocol.
+However, when the coordinator loses contact after prepare, participants may have to **wait for the decision** while holding locks. This is the **blocking/in-doubt state**, the availability cost of this type of atomic commit protocol.
 
-Đừng đánh đồng 2PC với consensus: consensus giúp thống nhất quyết định/log trong một fault model, còn 2PC là giao thức **atomic commit giữa resource managers**. Chúng có thể cùng tồn tại trong một DB phân tán.
+Do not equate 2PC with consensus: consensus agrees on decisions/logs within a fault model, whereas 2PC is an **atomic commit protocol across resource managers**. Both can coexist in a distributed DB.
 
-### 13.9. Saga cho nhiều dịch vụ không hỗ trợ global transaction
+### 13.9. Sagas across services lacking global transactions
 
-Một workflow đặt chuyến đi:
+A travel booking workflow:
 
 ~~~text
 Reserve hotel → Reserve flight → Charge payment
                   |
-                  +-- Thất bại → Cancel hotel reservation
+                  +-- Failure → Cancel hotel reservation
 ~~~
 
-Mỗi bước có thể là một **local transaction đã commit**. Bước hủy là **compensation**, không phải rollback nguyên tử của toàn hệ. Nó có thể thất bại, chậm, bị retry hoặc không xóa được mọi tác dụng đã xảy ra.
+Each step can be a **committed local transaction**. The cancellation step is a **compensation**, not an atomic rollback of the whole system. It can fail, lag, be retried, or fail to erase every historical effect.
 
-Saga cần **durable workflow state, idempotency, timeouts, lease và reconciliation**. Một “giữ chỗ” cần TTL nếu client có thể chết trước khi cancel.
+Sagas require **durable workflow state, idempotency, timeouts, leases, and reconciliation**. A "reservation hold" needs a TTL in case the client dies before canceling.
 
-### 13.10. An toàn nghiệp vụ có thể yêu cầu từ chối thao tác
+### 13.10. Business safety may require rejecting operations
 
-Giả sử kho chỉ còn một ghế:
+Suppose only one seat remains in inventory:
 
 ~~~text
-Vùng A nhận lệnh mua ghế S.
-Vùng B nhận lệnh mua ghế S.
-Mạng giữa A và B partition.
+Region A receives command to buy seat S.
+Region B receives command to buy seat S.
+Network between A and B partitions.
 ~~~
 
-Nếu hai vùng đều xác nhận bán thành công **không có ownership/quorum chung hoặc quota phân vùng**, có nguy cơ **double booking**. Một thiết kế giữ safety có thể:
+If both regions confirm the purchase **without shared ownership/quorum or partitioned quotas**, **double booking** risks occurring. A safety-preserving design can:
 
-- Chỉ cho một **home region/leader/quorum** xác nhận ghế cuối.
-- Từ chối hoặc trả pending ở vùng thiếu quyền.
-- Phân chia trước **inventory quotas/escrow tokens** với invariant không vượt tổng, rồi phối hợp khi hết quota.
+- Allow only one **home region/leader/quorum** to confirm the last seat.
+- Reject or return pending in regions lacking authority.
+- Pre-allocate **inventory quotas/escrow tokens** invariant to total capacity, coordinating only when quotas deplete.
 
-Mô hình escrow/partition quotas có thể giảm coordination cho những thao tác nằm trong hạn mức đã phân bổ, nhưng phải có protocol chuyển quota và recovery không tạo thêm quota.
+Escrow/partitioned quota models can reduce coordination for operations within allocated quotas, but require quota-transfer and recovery protocols that never mint extra quota.
 
 ### 13.11. Reconciliation
 
-Không phải mọi trạng thái phân tán đều có thể được giữ ngay lập tức như một DB transaction. Với hệ đồng bộ bất đồng bộ, cần **reconciliation**:
+Not all distributed state can be kept immediately consistent like a single DB transaction. Asynchronous systems need **reconciliation**:
 
-1. So sánh durable IDs/versions của các hệ.
-2. Phát hiện missing/duplicate events hoặc job trạng thái mâu thuẫn.
-3. Sửa bằng replay, retry, compensation hoặc manual review theo chính sách.
-4. Lưu audit trail và ngăn công việc sửa bị chạy lặp gây side effects.
+1. Compare durable IDs/versions across systems.
+2. Detect missing/duplicate events or jobs in conflicting states.
+3. Repair via replay, retry, compensation, or manual review per policy.
+4. Keep an audit trail and prevent repair jobs from re-running into duplicate side effects.
 
-Reconciliation là một **cơ chế correctness hoạt động sau lỗi**, không phải bằng chứng một thiết kế thiếu tính đúng. Tuy nhiên không thể chỉ nói “sẽ reconcile sau” nếu invariant yêu cầu **không bao giờ** bị vi phạm trong lúc partition.
+Reconciliation is a **post-fault correctness mechanism**, not proof a design lacks rigor. Still, one cannot simply say "we'll reconcile later" if an invariant requires **never** being violated even during a partition.
 
-### 13.12. Data locality và phạm vi transaction
+### 13.12. Data locality and transaction scope
 
-Một cách giảm coordination cost là đặt các dữ liệu **thường được cập nhật nguyên tử** vào cùng shard hoặc aggregate boundary:
+One way to reduce coordination cost is placing data **frequently updated atomically** within the same shard or aggregate boundary:
 
 ~~~text
-Order + OrderItems + Outbox event trong cùng local DB transaction.
+Order + OrderItems + Outbox event in the same local DB transaction.
 ~~~
 
-Nếu một invariant trải qua 20 shards ở 5 regions, transaction có thể cần nhiều participants, round trips và locks hơn. Thiết kế **aggregate boundaries** đúng có thể giảm chiều rộng phối hợp mà vẫn giữ bất biến, nhưng đổi lại có thể tạo **hot shard** hoặc mất tính linh hoạt khi dữ liệu tăng.
+If an invariant spans 20 shards across 5 regions, transactions may require more participants, round trips, and locks. Choosing sound **aggregate boundaries** reduces coordination breadth while preserving invariants, at the trade-off of potential **hot shards** or less flexibility as data grows.
 
-### 13.13. Một bảng ranh giới cam kết
+### 13.13. A commitment boundary table
 
-| Sự kiện quan sát được | Có thể kết luận | Không được tự kết luận |
+| Observable event | Can conclude | Cannot automatically conclude |
 | --- | --- | --- |
-| TCP `sendall` thành công | Client đã đưa bytes tới transport theo API | DB đã commit |
-| Quorum protocol báo commit | Đã đủ điều kiện commit của protocol cụ thể | Email đã gửi |
-| Client nhận HTTP 200 | Server trả một response thành công theo contract | Mọi replica/cache đã mới |
-| Broker ACK publish | Broker đã xác nhận theo delivery contract | Consumer đã commit nghiệp vụ |
-| Consumer DB commit | Consumer đã ghi kết quả theo DB contract | Upstream chắc đã nhận ACK |
-| Saga compensation trả success | Một hành động bù đã hoàn tất theo API | Mọi tác dụng lịch sử đã bị xóa |
-| Replica được promote | Node đã nhận vai trò theo protocol | Chắc chắn RPO 0 trong mọi fault model |
+| TCP `sendall` succeeds | Client passed bytes to transport per API | DB has committed |
+| Quorum protocol reports commit | Specific protocol commit condition met | Email was sent |
+| Client receives HTTP 200 | Server returned a success response per contract | All replicas/caches are fresh |
+| Broker ACKs publish | Broker acknowledged per delivery contract | Consumer committed business logic |
+| Consumer DB commit | Consumer wrote result per DB contract | Upstream surely received ACK |
+| Saga compensation returns success | A compensating action completed per API | All historical effects were erased |
+| Replica is promoted | Node assumed role per protocol | Guaranteed RPO 0 under every fault model |
 
-### 13.14. Kết luận về retry
+### 13.14. Conclusion on retries
 
-Khi mạng lỗi, “thử lại” có thể **làm tăng availability** nếu thao tác an toàn và tải cho phép. Nhưng thao tác có side effect cần stable request identity, durable results và một **định nghĩa rõ về unknown outcome**. Tăng số lần retry mà không có deduplication chỉ có thể làm hệ **sai nhanh hơn**.
+When the network fails, "retrying" can **increase availability** if the operation is safe and load permits. Yet operations with side effects require stable request identity, durable results, and a **clear definition of unknown outcome**. Raising retry counts without deduplication may simply make the system **fail faster into incorrectness**.
 
-## 14. Những tình huống thiết kế thực tế và lựa chọn đánh đổi
+## 14. Practical Design Scenarios and Trade-Off Choices
 
-### 14.1. Case A — Website có ba app servers nhưng một DB
+### 14.1. Case A — Website with three app servers but one DB
 
-**Bối cảnh:** ba app instances chạy ở ba hosts khác nhau, một load balancer phân phối request, nhưng mọi thao tác đều gọi một database primary không có failover.
+**Context:** three app instances run on three different hosts, a load balancer distributes requests, yet all operations call one primary database with no failover.
 
-**Sự cố:** app host A chết. Load balancer bỏ A, B/C còn phục vụ: **availability có thể tốt** cho lớp app.
+**Incident:** app host A dies. Load balancer drops A, B/C keep serving: **availability can remain good** for the app tier.
 
-**Sự cố khác:** primary DB ngừng phản hồi. B/C còn sống nhưng thao tác cần DB thất bại; ba app replicas **không che được** single point of failure của storage.
+**Another incident:** primary DB stops responding. B/C are alive yet DB-backed operations fail; three app replicas **cannot mask** a storage single point of failure.
 
-**Bài học:** đánh giá **đường phụ thuộc end-to-end**. Một availability diagram phải chứa **DNS, load balancer, secret manager, DB, broker và network**, không chỉ số app pods.
+**Lesson:** evaluate the **end-to-end dependency path**. An availability diagram must include **DNS, load balancer, secret manager, DB, broker, and network**, not just app pod counts.
 
-### 14.2. Case B — Ba DB replicas, một nút chết
+### 14.2. Case B — Three DB replicas, one node dies
 
-**Bối cảnh:** nhóm consensus A/B/C dùng majority 2-of-3 cho commit. A là leader, B/C là followers; log và persistent state tuân protocol.
+**Context:** consensus group A/B/C uses 2-of-3 majority for commits. A is leader, B/C are followers; logs and persistent state obey the protocol.
 
-**Sự cố:** C chết, A/B vẫn liên lạc. Một entry mới **có thể** đạt majority A+B nếu mọi điều kiện khác hợp lệ; hệ còn khả năng ghi.
+**Incident:** C dies while A/B can still communicate. A new entry **can** achieve A+B majority if all other conditions hold; the system retains write capability.
 
-**Nếu A cũng chết:** còn B đơn lẻ, **không có majority**. B không được tự nhận commit mới ở cùng protocol, dù dữ liệu cục bộ có vẻ đúng. Để mở lại khả năng ghi cần phục hồi voter, thay membership **bằng giao thức hợp lệ**, hoặc theo kế hoạch disaster recovery đã thiết kế.
+**If A also dies:** only B remains, **lacking majority**. B must not unilaterally commit new entries under the same protocol, even if local data looks fine. Restoring writes requires recovering voters, changing membership **via a valid protocol**, or following a planned disaster recovery procedure.
 
-**Bài học:** chịu được **một** crash ở 3 voters không đồng nghĩa chịu được **hai** crash.
+**Lesson:** tolerating **one** crash in 3 voters does not mean tolerating **two** crashes.
 
-### 14.3. Case C — Partition 2–1 và read từ phía thiểu số
+### 14.3. Case C — 2–1 partition and reads from the minority side
 
-**Bối cảnh:** A/B kết nối được nhau, C bị cách ly. Client ở gần C.
+**Context:** A/B can reach each other, C is isolated. A client sits near C.
 
-**Thao tác:** client muốn biết giá trị mới nhất của một order đã được cập nhật ở A/B.
+**Operation:** the client wants the latest value of an order recently updated on A/B.
 
-**Khả năng:** C có thể trả bản local cũ nhanh; nhưng nếu API yêu cầu **linearizable read**, C phải xác minh điều kiện với leader/quorum hoặc **từ chối/timeout**. Nó không nên âm thầm dùng stale value rồi gắn nhãn “latest”.
+**Possibilities:** C can return its stale local copy quickly; however, if the API demands a **linearizable read**, C must verify conditions with the leader/quorum or **reject/timeout**. It must not silently serve a stale value labeled "latest."
 
-**Bài học:** cách degrade hợp lý phụ thuộc **contract của operation**, không phải việc process C vẫn còn sống.
+**Lesson:** proper degradation depends on the **operation's contract**, not on whether process C is still alive.
 
-### 14.4. Case D — Network chỉ chậm, election churn
+### 14.4. Case D — Network merely slow, election churn
 
-**Bối cảnh:** tại giờ cao điểm, một số nodes có GC pause 3 giây; election timeout cấu hình 500 ms.
+**Context:** during peak load, several nodes experience 3-second GC pauses; election timeout is configured to 500 ms.
 
-**Hậu quả:** followers có thể nghi leader chết, nhiều elections xảy ra dù leader vẫn chạy. Mỗi election ngắt write path, tăng số requests retry, kích hoạt thêm GC/CPU và có thể tạo **feedback loop**.
+**Consequence:** followers suspect the leader died, triggering repeated elections even though the leader is still running. Each election interrupts the write path, increases retried requests, triggers more GC/CPU, and can create a **feedback loop**.
 
-**Khắc phục:** đo heartbeat/GC/disk latency; đặt timeout phù hợp, phân biệt load spike với crash, cân nhắc adaptive detector và giới hạn retry; không chỉ “restart mọi nút đang chậm”.
+**Remediation:** measure heartbeat/GC/disk latency; set appropriate timeouts, distinguish load spikes from crashes, consider adaptive detectors and cap retries; do not simply "restart every slow node."
 
-### 14.5. Case E — Leader cũ tiếp tục ghi shared storage
+### 14.5. Case E — Old leader keeps writing to shared storage
 
-**Bối cảnh:** coordinator cấp lease cho worker A; A treo 40 giây. Lease được cấp lại cho B, nhưng A tỉnh dậy và vẫn có credential ghi shared storage.
+**Context:** coordinator grants a lease to worker A; A stalls for 40 seconds. The lease is reassigned to B, yet A wakes up still holding credentials to write shared storage.
 
-**Rủi ro:** B ghi trạng thái mới, A tiếp tục ghi giá trị cũ, tạo **stale write** dù service điều phối đã elect B thành công.
+**Risk:** B writes new state, A keeps writing old values, causing **stale writes** even though the coordination service successfully elected B.
 
-**Khắc phục:** resource thực sự nhận write phải kiểm tra **fencing token monotonic** hoặc cơ chế quyền tương đương; thu hồi credential/lease phải có contract không để owner cũ tạo side effect trái quyền.
+**Remediation:** the resource actually accepting writes must verify a **monotonic fencing token** or equivalent authority mechanism; revoking credentials/leases must ensure the old owner cannot produce unauthorized side effects.
 
-### 14.6. Case F — Multi-region catalog và thanh toán
+### 14.6. Case F — Multi-region catalog and payments
 
-**Bối cảnh:** công ty có catalog sản phẩm toàn cầu và hệ thống thanh toán.
+**Context:** a company operates a global product catalog and payment system.
 
-**Catalog:** chấp nhận cache stale tối đa 2 phút. Có thể dùng replicas gần user và background replication với timestamp/age label; khi lỗi có thể phục vụ bản hợp lệ đã cache.
+**Catalog:** tolerates up to 2 minutes of cache staleness. Can use replicas close to users and background replication with timestamp/age labels; during faults it can serve valid cached data.
 
-**Thanh toán:** client không được bị charge hai lần, giao dịch cần durable request ID và đối chiếu trạng thái với payment provider. Nếu region không thể xác minh quyền/quorum, **trả pending/unavailable** có thể tốt hơn trả success giả.
+**Payments:** clients must never be double-charged; transactions need durable request IDs and status reconciliation with the payment provider. If a region cannot verify authority/quorum, **returning pending/unavailable** may be better than returning fake success.
 
-**Bài học:** một ứng dụng có thể dùng **hai chiến lược consistency/availability khác nhau** mà vẫn có kiến trúc nhất quán theo nghiệp vụ.
+**Lesson:** one application can use **two different consistency/availability strategies** while staying business-consistent.
 
-### 14.7. Case G — Hai region đều nhận ghi một ghế duy nhất
+### 14.7. Case G — Two regions both accept writes for a single seat
 
-**Bối cảnh:** A và B nhận `buy(seat=S1)` gần như đồng thời; mạng WAN mất kết nối.
+**Context:** A and B receive `buy(seat=S1)` nearly simultaneously; WAN connectivity drops.
 
-**Nếu cả hai commit độc lập** rồi chỉ dùng last-write-wins, người mua bị mất quyền sau khi đã nhận success. Điều đó có thể vi phạm **không bán quá một ghế** và hợp đồng với khách.
+**If both commit independently** and merely rely on last-write-wins, one buyer loses their seat after receiving success. That can violate **never oversell a seat** and customer contracts.
 
-Lựa chọn:
+Options:
 
-- Một owner/home shard cho ghế, nơi ngoài owner không được xác nhận write.
-- Quorum/consensus giữa các voters đủ điều kiện.
-- Chia trước **phân vùng inventory khác nhau**, nếu mỗi ghế chỉ thuộc một owner được bảo vệ.
-- Trả “reservation pending” thay vì “purchase completed” trong partition.
+- One owner/home shard per seat, outside of which writes cannot be confirmed.
+- Quorum/consensus among eligible voters.
+- Pre-splitting **distinct inventory partitions**, if each seat belongs to one protected owner.
+- Returning "reservation pending" instead of "purchase completed" during a partition.
 
-**Bài học:** cần xác định invariant **trước** khi chọn replication mode.
+**Lesson:** define invariants **before** picking a replication mode.
 
-### 14.8. Case H — Replica mới gây bão mạng
+### 14.8. Case H — New replica causes a network storm
 
-**Bối cảnh:** mất một replica lưu 3 TB dữ liệu; hệ thống khởi tạo ngay ba node thay thế, tất cả tải snapshot từ leader.
+**Context:** a replica storing 3 TB of data is lost; the system immediately spins up three replacement nodes, all downloading snapshots from the leader.
 
-**Rủi ro:** bandwidth/disk I/O của leader bị chiếm, client read/write latency tăng. Nếu health checks coi leader chậm là failure, quá trình recovery lại kích hoạt election.
+**Risk:** leader bandwidth/disk I/O saturates, client read/write latency spikes. If health checks treat the slow leader as failed, recovery itself triggers an election.
 
-**Hướng xử lý:** giới hạn số recovery song song, snapshot sources, rate limiting, ưu tiên serving capacity, quan sát lag và chỉ thêm voting member **sau khi catch-up** theo protocol.
+**Handling:** limit concurrent recoveries, diversify snapshot sources, rate-limit transfers, prioritize serving capacity, monitor lag, and add voting members **only after catch-up** per protocol.
 
-### 14.9. Case I — Rolling deploy làm mất quorum
+### 14.9. Case I — Rolling deploy loses quorum
 
-**Bối cảnh:** cụm 5 voters cần majority 3. Quy trình deployment tự động tắt 3 pods cùng lúc.
+**Context:** a 5-voter cluster requires a majority of 3. Automated deployment stops 3 pods at once.
 
-**Hậu quả:** còn 2/5, không thể commit theo majority protocol. Một thay đổi phần mềm bình thường trở thành **availability incident**.
+**Consequence:** 2/5 remain, unable to commit under the majority protocol. A routine software rollout turns into an **availability incident**.
 
-**Khắc phục:** giới hạn số voters unavailable, drain/leadership transfer, từng node bắt kịp log và đạt readiness trước khi thay node tiếp theo; hiểu membership reconfiguration trước khi đổi số voters.
+**Remediation:** cap unavailable voters, drain/transfer leadership, let each new node catch up its log and achieve readiness before replacing the next; understand membership reconfiguration before changing voter counts.
 
-### 14.10. Case J — Broker ngừng, database vẫn khỏe
+### 14.10. Case J — Broker goes down while database stays healthy
 
-**Bối cảnh:** API cần lưu đơn hàng rồi publish event. Broker hỏng trong 20 phút.
+**Context:** an API must save an order and then publish an event. The broker is down for 20 minutes.
 
-**Nếu publish nằm trên critical path và đợi vô hạn**, user requests có thể hết timeout dù DB hoạt động.
+**If publishing sits on the critical path and waits indefinitely**, user requests time out even though the DB works.
 
-**Nếu dùng outbox:** API có thể commit order và outbox, trả một **trạng thái thành công được định nghĩa là “đã ghi nhận”**, còn event chờ publish. Nhưng outbox backlog tăng, cần quota, retry và SLO downstream; **không được tuyên bố email/fulfillment đã hoàn tất**.
+**If using an outbox:** the API can commit the order and outbox, returning a **success status defined as "recorded"**, while the event awaits publication. Yet the outbox backlog grows, needing quotas, retries, and downstream SLOs; **never claim email/fulfillment has already completed**.
 
-**Bài học:** di chuyển dependency khỏi critical path có thể cải thiện availability/latency nhưng chuyển một phần công việc sang **eventual completion**, cần trạng thái đúng.
+**Lesson:** moving a dependency off the critical path can improve availability/latency yet shifts part of the work to **eventual completion**, requiring accurate status semantics.
 
-### 14.11. Case K — Asynchronous failover làm mất một write đã xác nhận
+### 14.11. Case K — Asynchronous failover loses a confirmed write
 
-**Bối cảnh:** primary A trả `success` sau local commit; replica B chậm 5 giây; A mất storage vĩnh viễn trong cửa sổ ấy; B được promote.
+**Context:** primary A returns `success` after a local commit; replica B lags by 5 seconds; A permanently loses storage within that window; B is promoted.
 
-**Hậu quả có thể:** B thiếu write cuối mà client đã được thông báo thành công. Đây là một câu hỏi **RPO/failover policy**, không phải chỉ thay proxy route.
+**Possible consequence:** B lacks the final write that the client was told succeeded. This is an **RPO/failover policy** question, not just swapping proxy routes.
 
-**Hướng xử lý:** xác định RPO thực sự, mức synchronous replication/quorum cho thao tác nhạy cảm, durable acknowledgments, và policy không promote bản sao quá cũ nếu vi phạm cam kết; phục hồi dữ liệu từ nguồn khác nếu có.
+**Handling:** define true RPO, apply synchronous replication/quorums for sensitive operations, enforce durable acknowledgments, use policies forbidding promotion of overly stale replicas if violating commitments, and recover data from other sources if available.
 
-### 14.12. Case L — DNS chuyển endpoint nhưng clients giữ connection cũ
+### 14.12. Case L — DNS switches endpoints while clients hold old connections
 
-**Bối cảnh:** sau failover, record DNS/service discovery trỏ tới nút mới; một số clients vẫn giữ **connection pool** tới nút cũ hoặc cache DNS quá lâu.
+**Context:** after failover, DNS/service discovery points to the new node; some clients keep **connection pools** to the old node or cache DNS too long.
 
-**Triệu chứng:** phần người dùng được phục vụ, phần tiếp tục timeout.
+**Symptom:** some users get served while others keep timing out.
 
-**Khắc phục:** client có reconnect policy, connection lifetime và discovery refresh phù hợp; proxy/gateway xử lý draining; không coi DNS update là **một cơ chế cắt mọi TCP connections đang tồn tại**.
+**Remediation:** configure client reconnect policies, connection lifetimes, and discovery refresh intervals; have proxies/gateways drain connections; do not treat a DNS update as **a mechanism that severs all existing TCP connections**.
 
-### 14.13. Case M — Cache stale vượt giới hạn
+### 14.13. Case M — Cache staleness exceeds budget
 
-**Bối cảnh:** cache giá có TTL 1 phút; backend mất quorum 10 phút. Ứng dụng cho phép stale-while-revalidate nhưng không giới hạn tuổi dữ liệu.
+**Context:** price cache has a 1-minute TTL; the backend loses quorum for 10 minutes. The application allows stale-while-revalidate without capping data age.
 
-**Rủi ro:** khách thấy giá từ 10 phút trước và checkout dựa trên giá không còn hiệu lực.
+**Risk:** customers see prices from 10 minutes ago and check out based on invalid prices.
 
-**Lựa chọn:** có **maximum staleness budget**; với catalog có thể tiếp tục hiển thị giá tham khảo, nhưng checkout phải kiểm tra invariant giá/tồn kho tại nguồn có quyền trước khi xác nhận. Khi không thể kiểm tra, hiển thị **pending/unavailable**.
+**Choice:** enforce a **maximum staleness budget**; catalog browsing may continue showing reference prices, yet checkout must verify price/inventory invariants at an authoritative source before confirming. When verification is impossible, display **pending/unavailable**.
 
-### 14.14. Case N — Incident chung của control plane
+### 14.14. Case N — Shared control-plane incident
 
-**Bối cảnh:** nhiều replica data plane khỏe, nhưng một control plane/DNS/secret provider chung mất kết nối.
+**Context:** multiple data-plane replicas are healthy, yet a shared control plane / DNS / secret provider loses connectivity.
 
-**Hậu quả:** việc tạo connection mới, cấp certificate hoặc chuyển route có thể thất bại dù replicas còn RAM/CPU. Các kết nối cũ có thể tiếp tục làm việc một thời gian, gây triệu chứng **lúc được lúc không**.
+**Consequence:** opening new connections, issuing certificates, or shifting routes can fail even while replicas have spare RAM/CPU. Existing connections may keep working for a while, creating **intermittent symptoms**.
 
-**Bài học:** đánh giá độ bền của **control plane và data plane riêng**, gồm khả năng duy trì những hoạt động đã thiết lập khi control plane lỗi.
+**Lesson:** evaluate the resilience of the **control plane and data plane separately**, including the ability to sustain established operations when the control plane fails.
 
-### 14.15. Case O — Thiết kế availability theo business journey
+### 14.15. Case O — Designing availability around the business journey
 
-**Bối cảnh:** một thao tác mua hàng cần login, inventory, payment và email confirmation.
+**Context:** a purchase flow requires login, inventory, payment, and email confirmation.
 
-**Phân tích:**
+**Analysis:**
 
-- Nếu login mất, người dùng có session hiện hữu có thể còn mua theo contract, nhưng session mới có thể không vào.
-- Nếu inventory mất, có thể giữ giỏ hàng nhưng **không xác nhận bán**.
-- Nếu payment chưa rõ kết quả, trả **processing/unknown** kèm request ID.
-- Nếu email mất, đơn hàng có thể đã commit; hệ gửi lại thông báo qua outbox sau.
+- If login is down, users with existing sessions may still buy per contract, while new sessions may fail.
+- If inventory is down, shopping carts may stay usable, yet **sales cannot be confirmed**.
+- If payment outcome is unknown, return **processing/unknown** with a request ID.
+- If email is down, the order can still commit; the system sends notifications later via outbox.
 
-**Bài học:** SLI/SLO nên đo **từng bước và user journey**, không chỉ health của microservices; một dịch vụ phụ trợ hỏng không nhất thiết phải kéo cả workflow xuống nếu ranh giới thành công được định nghĩa đúng.
+**Lesson:** SLIs/SLOs should measure **each step and user journey**, not just microservice health; one auxiliary service failing need not drag down the entire workflow if success boundaries are well defined.
 
-### 14.16. Chốt cách chọn kiến trúc cho từng case
+### 14.16. Summary of architectural choices per case
 
-| Bài toán | Cần bảo vệ | Có thể đánh đổi |
+| Problem | Must protect | Can trade off |
 | --- | --- | --- |
-| Thống kê lượt xem | Hội tụ số đếm xấp xỉ theo kỳ | Độ mới tức thì, thứ tự tuyệt đối |
-| Danh mục sản phẩm | Độ mới trong giới hạn | Phục vụ cache stale có nhãn |
-| Tồn kho ghế cuối | Không bán trùng, không âm | Từ chối write khi thiếu quyền/quorum |
-| Payment | Không charge trùng, durable outcome | Tăng latency, trạng thái pending khi thiếu bằng chứng |
-| Search indexing | Eventual update, retry bền | Index lag được công bố |
-| Audit log quan trọng | Không mất record đã xác nhận theo fault model | Phải chờ quorum hoặc durable storage |
-| Live chat | Thứ tự/ack theo conversation contract | Có thể cho offline queue ở một số mode |
-| Video streaming | Chất lượng cảm nhận và continuity | Bỏ frame cũ, giảm bitrate |
+| View-count analytics | Approximate count convergence per period | Instant freshness, strict ordering |
+| Product catalog | Bounded staleness | Serving labeled stale cache |
+| Last-seat inventory | No double-booking, non-negative | Rejecting writes when lacking authority/quorum |
+| Payment | No double-charging, durable outcome | Higher latency, pending status when lacking evidence |
+| Search indexing | Eventual updates, durable retries | Published index lag |
+| Critical audit log | Zero loss of acknowledged records per fault model | Waiting for quorum or durable storage |
+| Live chat | Ordering/acks per conversation contract | Allowing offline queuing in some modes |
+| Video streaming | Perceived quality and continuity | Dropping stale frames, lowering bitrate |
 
-Kỹ thuật được chọn **phụ thuộc loại yêu cầu**, không chỉ số node hay sở thích công nghệ. “Mọi thao tác phải mạnh nhất” có thể không đạt latency/availability, còn “mọi thao tác eventually consistent” có thể phá invariant không thể phục hồi.
+The chosen technique **depends on the request type**, not just node counts or technology preference. "Every operation must be strongest" may miss latency/availability targets, whereas "everything eventually consistent" can break unrecoverable invariants.
 
-## 15. Thực hành mô phỏng bằng Python: tính quorum và fencing
+## 15. Hands-On Python Simulation: Computing Quorums and Fencing
 
-### 15.1. Tại sao mô phỏng trước khi viết một cluster?
+### 15.1. Why simulate before writing a cluster?
 
-Để học điều kiện majority và xác suất, không cần tạo nhiều TCP processes hay cài đặt Raft từ đầu. Có thể **mô hình hóa bằng toán và cấu trúc dữ liệu thuần**, kiểm tra những tính chất đơn giản mà không nhầm đó là một distributed database thật.
+To study majority conditions and probabilities, you do not need to spawn multiple TCP processes or implement Raft from scratch. You can **model with mathematics and pure data structures**, checking simple properties without mistaking them for a real distributed database.
 
-Những ví dụ dưới đây chỉ minh họa:
+The examples below illustrate only:
 
-- Phép tính majority.
-- Điều kiện tập quorum giao nhau.
-- Xác suất ít nhất k nút sống **trong mô hình độc lập**.
-- Fencing token trong **một object đơn luồng**.
-- Một idempotency key trong **mô hình tuần tự**.
+- Majority calculations.
+- Intersecting quorum conditions.
+- Probability of at least k live nodes **in an independence model**.
+- A fencing token in **a single-threaded object**.
+- An idempotency key in a **sequential model**.
 
-Chúng **không chạy network, không triển khai consensus, không cung cấp transaction bền hoặc kiểm chứng đúng khi nhiều process concurrent**. Người học có thể chép sang một file thử nghiệm riêng trong môi trường của mình nếu muốn, nhưng nhiệm vụ biên soạn bài không tạo hay chạy file ấy.
+They **do not run a network, do not implement consensus, do not provide durable transactions, and do not verify correctness under concurrent processes**. Learners may copy them to a separate scratch file in their own environment if desired, though authoring this lesson neither creates nor executes such a file.
 
-### 15.2. Tính majority và số lỗi crash được chịu
+### 15.2. Computing majority and tolerated crashes
 
 ~~~python
 def majority(voters: int) -> int:
     if type(voters) is not int or voters <= 0:
-        raise ValueError("voters phải là số nguyên dương")
+        raise ValueError("voters must be a positive integer")
     return voters // 2 + 1
 
 
@@ -2056,15 +2056,15 @@ assert tolerated_crashes(3) == 1
 assert tolerated_crashes(5) == 2
 ~~~
 
-`tolerated_crashes(N)` chỉ trả **ngưỡng theo số voter còn lại** của mô hình majority. Nó không xác minh:
+`tolerated_crashes(N)` returns only the **threshold by remaining voter count** in the majority model. It does not verify that:
 
-- Các nút còn lại **có đường mạng tới nhau**.
-- Log đã ghi **bền** đúng contract.
-- Client có thể kết nối vào **đúng nhóm**.
-- Election/commit có hoàn tất trong **deadline**.
-- Thành viên là replicas đã đồng bộ và có quyền vote.
+- Remaining nodes **have network connectivity to each other**.
+- Logs are persisted **durably** per contract.
+- Clients can connect to the **right group**.
+- Elections/commits finish within the **deadline**.
+- Members are synchronized replicas eligible to vote.
 
-### 15.3. Kiểm tra giao nhau bằng tập hợp
+### 15.3. Checking intersection with sets
 
 ~~~python
 from itertools import combinations
@@ -2072,7 +2072,7 @@ from itertools import combinations
 
 def all_quorums_intersect(n: int, quorum_size: int) -> bool:
     if n <= 0 or not 1 <= quorum_size <= n:
-        raise ValueError("Kích thước không hợp lệ")
+        raise ValueError("Invalid size")
 
     members = tuple(range(n))
     quorums = [
@@ -2091,21 +2091,21 @@ assert not all_quorums_intersect(4, 2)
 assert all_quorums_intersect(5, 3)
 ~~~
 
-Với N nhỏ, code liệt kê **tất cả tập con** để chứng minh bằng thực nghiệm. Độ phức tạp tăng rất nhanh khi N lớn:
+For small N, the code enumerates **all subsets** to verify empirically. Complexity grows rapidly as N grows:
 
 \[
-\text{số quorums có kích thước }q=\binom{N}{q}.
+\text{number of quorums of size }q=\binom{N}{q}.
 \]
 
-Hai vòng kiểm tra toàn bộ cặp có số lần lên tới bậc:
+Checking all pairs with nested loops takes on the order of:
 
 \[
 O\!\left(\binom{N}{q}^2\cdot q\right)
 \]
 
-trong mô hình tính chi phí giao tập bằng \(O(q)\) gần đúng. Với N lớn, dùng **chứng minh tập hợp \(2q>N\)** thay vì enumerate. Đây là liên hệ giữa **tư duy chứng minh tính đúng và phân tích độ phức tạp thuật toán**.
+under an approximate \(O(q)\) set-intersection cost model. For large N, use the **set proof \(2q>N\)** instead of enumerating. This connects **correctness-proof thinking with algorithmic complexity analysis**.
 
-### 15.4. Mô hình availability độc lập
+### 15.4. Independent availability model
 
 ~~~python
 from math import comb
@@ -2113,9 +2113,9 @@ from math import comb
 
 def at_least_k_alive(n: int, k: int, p_alive: float) -> float:
     if type(n) is not int or type(k) is not int:
-        raise TypeError("n, k phải là số nguyên")
+        raise TypeError("n, k must be integers")
     if not (n > 0 and 0 <= k <= n and 0 <= p_alive <= 1):
-        raise ValueError("Tham số nằm ngoài miền hợp lệ")
+        raise ValueError("Parameters out of valid range")
 
     return sum(
         comb(n, alive)
@@ -2129,31 +2129,31 @@ assert abs(at_least_k_alive(2, 1, 0.99) - 0.9999) < 1e-12
 assert abs(at_least_k_alive(3, 2, 0.99) - 0.999702) < 1e-12
 ~~~
 
-Đây là **phép tính binomial** cho xác suất đủ nút sống **độc lập và có cùng \(p\)**. Nó **không phải availability của ứng dụng** nếu còn phụ thuộc load balancer, leader election, quorum connectivity, disk, control plane hoặc các lỗi tương quan.
+This is the **binomial calculation** for the probability of enough **independent nodes with identical \(p\)** being alive. It is **not application availability** when also depending on load balancers, leader election, quorum connectivity, disks, control planes, or correlated faults.
 
-### 15.5. Mô phỏng một failure domain chung
+### 15.5. Simulating a shared failure domain
 
-Giả sử có ba replicas độc lập **chỉ khi nguồn điện chung hoạt động**. Nguồn điện hoạt động với xác suất \(p_{\mathrm{power}}\), còn availability có đủ replicas theo điều kiện nguồn điện khỏe là \(A_{\mathrm{replicas}\mid\mathrm{power}}\).
+Suppose three replicas are independent **only when the shared power supply works**. Power works with probability \(p_{\mathrm{power}}\), and the conditional availability of having enough replicas given healthy power is \(A_{\mathrm{replicas}\mid\mathrm{power}}\).
 
-Theo luật xác suất có điều kiện trong mô hình đơn giản:
+By the law of conditional probability in a simple model:
 
 \[
 A_{\mathrm{total}}
 =p_{\mathrm{power}}\cdot A_{\mathrm{replicas}\mid\mathrm{power}}.
 \]
 
-Nếu nguồn điện có availability 99%, còn nhóm 3-of-2 khi nguồn khỏe đạt 99,9702%:
+If power has 99% availability and the 2-of-3 group given healthy power reaches 99.9702%:
 
 \[
 A_{\mathrm{total}}
-=0{,}99\times0{,}999702
-\approx0{,}989705
-=98{,}9705\%.
+=0.99\times0.999702
+\approx0.989705
+=98.9705\%.
 \]
 
-Mặc dù đã có ba replicas, availability toàn dịch vụ theo mô hình **thấp hơn 99%** do phụ thuộc chung. Ví dụ này giả định nguồn điện hỏng làm tất cả replicas không sẵn sàng; chưa tính các cơ chế backup power.
+Despite having three replicas, whole-service availability under the model **drops below 99%** due to the shared dependency. This example assumes power loss renders all replicas unavailable and omits backup power mechanisms.
 
-### 15.6. Fencing token trong một object đơn luồng
+### 15.6. Fencing token in a single-threaded object
 
 ~~~python
 from dataclasses import dataclass
@@ -2166,9 +2166,9 @@ class ToyFencedRegister:
 
     def write(self, token: int, value: str) -> bool:
         if type(token) is not int or token < 0:
-            raise ValueError("Token không hợp lệ")
+            raise ValueError("Invalid token")
         if token < self.max_seen_token:
-            return False  # Lệnh từ owner cũ.
+            return False  # Command from stale owner.
 
         self.max_seen_token = token
         self.value = value
@@ -2182,17 +2182,17 @@ assert not reg.write(41, "stale-from-A")
 assert reg.value == "state-from-B"
 ~~~
 
-Mẫu này minh họa **nguyên tắc so token tại nơi chịu tác dụng ghi**. Nhưng nó **chưa phải hàng rào phân tán**:
+This pattern illustrates the **principle of checking tokens where write side effects occur**. However, it is **not yet a distributed fence**:
 
-- Token 41/42 được gán **từ ngoài**, chưa có cơ chế cấp token bền, duy nhất.
-- Object là **bộ nhớ của một process**, không persist qua crash.
-- Phép compare–write không được bảo vệ khi nhiều threads/processes đồng thời.
-- Không xác thực owner hay chống client giả mạo token.
-- Với **hai writes cùng token**, code cho phép cả hai; trong thực tế phải xác định quyền owner và serializability của thao tác.
+- Tokens 41/42 are assigned **externally**, without a durable, unique token-issuing mechanism.
+- The object lives in **a single process's memory**, not persisted across crashes.
+- Compare-and-write is unprotected across concurrent threads/processes.
+- It neither authenticates owners nor prevents forged tokens from clients.
+- For **two writes with the same token**, the code permits both; real systems must enforce owner authority and operation serializability.
 
-Một hệ thật phải có **fencing authority + enforcement atomic/durable ở resource**. Đây là ranh giới giữa **mô phỏng một bất biến cục bộ** và hệ phân tán chịu lỗi.
+A real system needs a **fencing authority + atomic/durable enforcement at the resource**. This marks the boundary between **simulating a local invariant** and a fault-tolerant distributed system.
 
-### 15.7. Idempotency trong mô hình tuần tự
+### 15.7. Idempotency in a sequential model
 
 ~~~python
 class ToyRequestStore:
@@ -2203,12 +2203,12 @@ class ToyRequestStore:
 
     def apply_increment(self, request_id: str, amount: int) -> int:
         if not request_id or type(amount) is not int or amount <= 0:
-            raise ValueError("Request không hợp lệ")
+            raise ValueError("Invalid request")
 
         if request_id in self.completed:
             old_amount, old_result = self.completed[request_id]
             if old_amount != amount:
-                raise ValueError("ID cũ nhưng payload thay đổi")
+                raise ValueError("Reused ID with changed payload")
             return old_result
 
         self.counter += amount
@@ -2223,12 +2223,12 @@ assert store.apply_increment("REQ-1", 5) == 5
 assert store.counter == 5
 ~~~
 
-Vòng logic này **đúng trong mô hình tuần tự, không crash và một instance**: cùng request ID không tăng counter hai lần. Nhưng nếu hai process đồng thời kiểm tra dict riêng, cả hai vẫn có thể tăng; nếu process restart, dict mất. Trong hệ thật, **request ID + counter/result phải được bảo vệ bởi local transaction/unique key hoặc protocol storage bền**, đồng thời xác thực owner của ID.
+This logic is **correct in a sequential, crash-free, single-instance model**: the same request ID does not increment the counter twice. However, if two processes concurrently inspect separate dicts, both can still increment; if the process restarts, the dict is lost. In a real system, **request ID + counter/result must be protected by a local transaction/unique key or durable storage protocol**, while also authenticating the ID's owner.
 
-### 15.8. Một thuật toán retry có deadline — pseudocode
+### 15.8. A deadline-bounded retry algorithm — pseudocode
 
 ~~~python
-# PSEUDOCODE — các hàm backend_* chưa được định nghĩa.
+# PSEUDOCODE — backend_* functions are not defined.
 request_id = stable_id_for_one_logical_operation()
 deadline = monotonic_now() + total_budget
 attempt = 0
@@ -2240,9 +2240,9 @@ while monotonic_now() < deadline:
             return outcome
         if outcome.is_rejected:
             raise BusinessError(outcome)
-        # Pending/unknown: tiếp tục tra trạng thái sau khi chờ.
+        # Pending/unknown: continue querying status after waiting.
     except TransientNetworkError:
-        # Không kết luận lần trước đã rollback.
+        # Do not conclude the previous attempt rolled back.
         pass
 
     attempt += 1
@@ -2254,77 +2254,77 @@ while monotonic_now() < deadline:
 raise UnknownOutcome(request_id)
 ~~~
 
-Ví dụ nêu **cấu trúc điều khiển**, không phải mã Python chạy độc lập. Request ID được tạo **một lần trước vòng lặp**, không thay sau mỗi timeout. Hàm backend phải có một **cơ chế truy vấn/deduplication bền**; nếu không, code chỉ lặp gửi và không hề giải quyết unknown commit.
+This example shows the **control structure**, not standalone runnable Python. The request ID is created **once before the loop**, never regenerated after each timeout. The backend must have a **durable query/deduplication mechanism**; otherwise the code merely resends blindly without resolving unknown commits.
 
-### 15.9. Thử lịch partition bằng bảng trạng thái
+### 15.9. Tracing a partition schedule with a state table
 
-Một cách kiểm chứng safety ban đầu là viết lịch:
+An initial way to check safety is writing out a schedule:
 
-| Thời điểm | Nút A | Nút B | Nút C |
+| Time | Node A | Node B | Node C |
 | --- | --- | --- | --- |
 | T0 | Leader term 7 | Follower term 7 | Follower term 7 |
-| T1 | Mất liên lạc B,C | Trao đổi với C | Trao đổi với B |
-| T2 | Còn nghĩ leader | Bầu term 8 | Vote cho term 8 |
-| T3 | Gửi write với term 7 | Leader term 8 | Follower term 8 |
-| T4 | Không đạt quorum để commit | Đạt quorum B+C cho entry mới | ACK term 8 |
+| T1 | Loses contact with B, C | Communicates with C | Communicates with B |
+| T2 | Still thinks it is leader | Elects term 8 | Votes for term 8 |
+| T3 | Sends write in term 7 | Leader term 8 | Follower term 8 |
+| T4 | Lacks quorum to commit | Achieves B+C quorum for new entry | ACKs term 8 |
 
-Hỏi: lệnh T3 của A có thể được coi là commit hợp lệ không? Trong một consensus protocol bảo vệ majority log và term đúng, **không**, vì A không thể đạt quorum theo term/commit rules. Nhưng nếu A có một **đường ghi khác tới external storage**, vẫn cần **fencing token** ở storage để từ chối lệnh cũ.
+Question: can A's command at T3 be treated as a valid commit? In a consensus protocol properly protecting majority logs and terms, **no**, because A cannot reach quorum under term/commit rules. Yet if A has an **alternate write path to external storage**, a **fencing token** at the storage layer is still required to reject the stale command.
 
-### 15.10. Simulations chứng minh điều gì và chưa chứng minh điều gì?
+### 15.10. What do simulations prove and not prove?
 
-Mô phỏng thuần:
+Pure simulations:
 
-- Hữu ích để tìm **counterexamples** và kiểm tra bất biến tổ hợp.
-- Dễ lặp lại với nhiều lịch được kiểm soát.
-- Giúp tách **tính đúng logic** khỏi bugs networking.
+- Are useful for finding **counterexamples** and verifying combinatorial invariants.
+- Are easy to replay deterministically under controlled schedules.
+- Help isolate **logical correctness** from networking bugs.
 
-Nhưng mô phỏng **không tự đủ** vì:
+Yet simulations **are not sufficient by themselves** because they:
 
-- Không bao trùm mọi interleaving nếu không có systematic model checking.
-- Không kiểm chứng kernel/driver/disk/crash real-world.
-- Không mô hình hóa mọi delay, packet loss và lỗi chung.
-- Không kiểm tra tích hợp giữa API, DB, cache, broker và client.
+- Do not cover every interleaving without systematic model checking.
+- Do not test real-world kernel/driver/disk/crash behaviors.
+- Do not model every delay, packet loss pattern, and common-mode fault.
+- Do not test integration across APIs, DBs, caches, brokers, and clients.
 
-Để đánh giá một hệ thật cần kết hợp **chứng minh/protocol spec, unit tests, integration tests, model checking khi thích hợp, fault injection an toàn và quan sát production**.
+Evaluating a real system requires combining **proofs/protocol specs, unit tests, integration tests, model checking where suitable, safe fault injection, and production observability**.
 
-## 16. Quan sát, chẩn đoán và kiểm thử khi lỗi xảy ra
+## 16. Observability, Diagnosis, and Testing Under Faults
 
-### 16.1. Một sự cố có thể có nhiều góc nhìn
+### 16.1. An incident can look different from each vantage point
 
-Một sự cố có thể biểu hiện khác nhau ở từng phía:
+One incident may manifest differently to each party:
 
 ~~~text
-Client:      timeout khi ghi.
-App node:    thấy DB commit success.
-Replica B:   có log entry nhưng chưa apply.
-Replica C:   mất kết nối leader.
-Gateway:     đã ngừng route tới một node.
+Client:      write timeout.
+App node:    observed DB commit success.
+Replica B:   has log entry, not yet applied.
+Replica C:   lost connection to leader.
+Gateway:     stopped routing to one node.
 ~~~
 
-Nếu chỉ đọc log của một process, rất dễ kết luận sai. Một incident report tốt phân biệt **sự kiện đã đo được**, **suy luận**, **giả định** và **điều chưa xác minh**.
+Reading logs from only one process easily leads to wrong conclusions. A good incident report separates **measured events**, **inferences**, **assumptions**, and **unverified items**.
 
-### 16.2. Những chỉ số nền tảng
+### 16.2. Foundational metrics
 
-| Nhóm | Chỉ số có ích | Câu hỏi trả lời |
+| Category | Useful metrics | Question answered |
 | --- | --- | --- |
-| Request success | Success/error rate theo operation | Ai không phục vụ được và vì sao? |
-| Latency | P50/P95/P99 theo endpoint | Lỗi nằm ở tail hay trung bình? |
-| Resource | CPU, memory, disk, network | Có node nào đang quá tải? |
-| Replication | Lag theo time/log index/bytes | Replica có theo kịp leader không? |
-| Consensus | Term, leader changes, election failures | Cluster có churn hoặc split suspicion? |
-| Quorum | Số voters khả dụng/kết nối | Có nhóm nào đủ điều kiện commit không? |
-| Storage | WAL fsync, disk latency, disk full | Commit bị chặn ở log/storage? |
-| Coordination | Quorum ACK latency, RPC retries | Chờ ở pha nào? |
-| Application | Queue depth, circuit breaker, rejected requests | Có retry storm hoặc overload? |
-| Recovery | Time to detect/elect/catch-up/reroute | RTO có được đáp ứng? |
-| Correctness | Conflict, duplicate IDs, invariants | Có vi phạm safety hoặc cần reconcile? |
-| Disaster recovery | Backup freshness, restore tests | Có phục hồi đúng theo RPO không? |
+| Request success | Success/error rate per operation | Who is failing to be served and why? |
+| Latency | P50/P95/P99 per endpoint | Is latency degraded at the tail or median? |
+| Resource | CPU, memory, disk, network | Is any node overloaded? |
+| Replication | Lag by time/log index/bytes | Is the replica keeping up with the leader? |
+| Consensus | Term, leader changes, election failures | Is the cluster churning or split-suspicious? |
+| Quorum | Count of available/connected voters | Can any group satisfy commit conditions? |
+| Storage | WAL fsync, disk latency, disk full | Are commits blocked on log/storage? |
+| Coordination | Quorum ACK latency, RPC retries | Which phase is waiting? |
+| Application | Queue depth, circuit breaker, rejected requests | Is there a retry storm or overload? |
+| Recovery | Time to detect/elect/catch-up/reroute | Are RTO targets met? |
+| Correctness | Conflicts, duplicate IDs, invariants | Were safety invariants broken or is reconciliation needed? |
+| Disaster recovery | Backup freshness, restore tests | Can recovery meet RPO? |
 
-Các chỉ số cần gắn **node ID, cluster ID, service version, zone/region, request ID và thời gian đo** theo bảo mật/logging policy. Chỉ số `replica_lag=0` có thể có cách tính khác nhau giữa DBMS, nên phải hiểu **đơn vị và reference position**.
+Metrics should carry **node ID, cluster ID, service version, zone/region, request ID, and timestamp** per security/logging policies. A metric like `replica_lag=0` can be computed differently across DBMSs, so one must understand its **units and reference point**.
 
 ### 16.3. Distributed tracing
 
-Một request qua nhiều services có thể có **trace ID** và span:
+A request traversing multiple services can carry a **trace ID** and spans:
 
 ~~~text
 Trace order-123
@@ -2335,655 +2335,655 @@ Trace order-123
       Outbox    310–420 ms
 ~~~
 
-Đây là **mẫu minh họa**, không phải trace thực. Nếu đồng hồ giữa nodes lệch, cần cẩn thận khi so timestamp tuyệt đối; tracing infrastructure có thể dựng causal relationships nhưng không biến wall clocks thành hoàn toàn đồng bộ.
+This is an **illustrative example**, not a real trace. If clocks drift across nodes, take care when comparing absolute timestamps; tracing infrastructure can reconstruct causal relationships without making wall clocks truly synchronized.
 
-Với unknown outcome, trace ID giúp truy vết đường đi, nhưng **trạng thái bền của business request ID** mới là nguồn kiểm chứng đã commit theo contract.
+For unknown outcomes, the trace ID helps follow the path, yet the **durable state of the business request ID** remains the authoritative proof of commit per contract.
 
-### 16.4. Quan hệ nhân quả quan trọng hơn timestamp
+### 16.4. Causal order matters more than wall-clock timestamps
 
-Các mốc:
+Log lines:
 
 ~~~text
 Node A log: 10:00:00.100 — wrote entry 15
 Node B log: 10:00:00.090 — acked entry 15
 ~~~
 
-Không kết luận B “ACK trước A ghi” chỉ vì B có timestamp nhỏ hơn; **wall clocks có thể lệch**. Dùng **term, log index, sequence numbers, trace links, Lamport/happens-before** để suy thứ tự logic trong phạm vi phù hợp.
+Do not conclude B "acked before A wrote" merely because B has a smaller timestamp; **wall clocks can skew**. Use **terms, log indices, sequence numbers, trace links, and Lamport/happens-before** to infer logical ordering within an appropriate scope.
 
-Trong mô hình *happened-before*: thứ tự trong cùng process, sự kiện gửi trước sự kiện nhận message, và tính bắc cầu xác định quan hệ nhân quả. Nếu không có đường nhân quả, các sự kiện có thể concurrent; **clock value lớn hơn không tự chứng minh nhân quả ngược**.
+In the *happened-before* model: order within the same process, message send preceding message receipt, and transitivity define causal relationships. Without a causal path, events may be concurrent; **a larger clock value does not prove reverse causality**.
 
-### 16.5. Cách viết một báo cáo incident
+### 16.5. How to write an incident report
 
 ~~~text
-Quan sát: clients tại region B gặp write timeout từ 12:00:03.
-Quan sát: voters A/C tiếp tục commit trong term 22.
-Quan sát: voter B không liên lạc được A/C.
-Quan sát: B báo local process healthy.
-Giả thuyết: network partition giữa B và nhóm majority.
-Chưa xác minh: gateway tại B có retry sang A/C đúng không.
-Rủi ro: clients đã timeout có unknown commit outcome.
-Hành động: kiểm tra request IDs trước khi retry writes.
+Observation: clients in region B hit write timeouts starting 12:00:03.
+Observation: voters A/C continued committing in term 22.
+Observation: voter B could not reach A/C.
+Observation: B reported local process healthy.
+Hypothesis: network partition between B and majority group.
+Unverified: whether gateway in B retried correctly toward A/C.
+Risk: timed-out clients have unknown commit outcomes.
+Action: inspect request IDs before retrying writes.
 ~~~
 
-Cách ghi này tránh **đồng nhất “process healthy” với “write service available”** và không gán nguyên nhân chắc chắn khi chưa có network evidence.
+This style avoids **equating "process healthy" with "write service available"** and avoids asserting root causes without network evidence.
 
-### 16.6. Fault injection an toàn
+### 16.6. Safe fault injection
 
-Một chiến lược kiểm thử:
+A testing strategy:
 
-1. Chọn invariant cần bảo vệ.
-2. Mô tả topology, số voters, leader, write path và fault model.
-3. Tiêm lỗi **có giới hạn** trong staging/lab: kill một node, tăng latency, mất gói, tách kết nối, disk đầy, pause process.
-4. Ghi toàn bộ request IDs và outcomes.
-5. Kiểm tra **data invariants, recovery time, quorum progression và duplicate side effects**.
-6. Khôi phục environment và kiểm chứng node catch-up.
+1. Pick the invariant to protect.
+2. Document topology, voter count, leader, write path, and fault model.
+3. Inject **bounded** faults in staging/lab: kill one node, add latency, drop packets, sever links, fill disk, pause a process.
+4. Record all request IDs and outcomes.
+5. Verify **data invariants, recovery time, quorum progression, and duplicate side effects**.
+6. Restore the environment and verify node catch-up.
 
-Không chạy **network partition, disk fault, process kill hoặc power cut** trên production chỉ để học nếu không có quyền/quy trình an toàn rõ ràng. Không cần mạng thật để thực hành những bài toán tổ hợp/quorum ở mục 15.
+Do not run **network partitions, disk faults, process kills, or power cuts** on production just to learn without clear authorization and safety procedures. No real network is needed to practice the combinatorial/quorum problems in Section 15.
 
-### 16.7. Ma trận fault–behavior
+### 16.7. Fault–behavior matrix
 
-| Lỗi giả lập | Điều muốn kiểm tra | Không được chấp nhận |
+| Simulated fault | What to verify | Unacceptable behavior |
 | --- | --- | --- |
-| Leader crash | Majority còn lại elect/catch-up và phục vụ theo RTO | Mất committed entries trái contract |
-| Một follower crash | Leader vẫn commit với quorum còn lại | Commit dựa trên votes không hợp lệ |
-| Minority partition | Nhóm thiểu số không ghi trái consensus | Hai history commit mâu thuẫn |
-| Majority partition | Có thể mất liveness nhưng giữ safety | Phản hồi success dù chưa đủ commit |
-| Leader GC pause | Fencing/term chặn stale writes | Leader cũ overwrite external storage |
-| Replica restart | Durable term/log và catch-up đúng | Vote sai sau khi quên persistent state |
-| Message duplicate | Retry/deduplication an toàn | Nhân đôi payment/order |
-| Outbox dispatcher crash | Event không mất và duplicate được xử lý | State DB committed nhưng event không còn trace |
-| Broker down | Backpressure và backlog có hạn | OOM hoặc dữ liệu tự mất |
-| Disk full | Từ chối commit nếu không bền | Báo success trước dữ liệu bền trái hợp đồng |
-| Slow replica | Quorum latency trong SLO hoặc degrade rõ | Busy-spin/retry storm vô hạn |
-| Region loss | Failover/restore theo RPO/RTO | Claim RPO 0 nếu promote bản quá cũ |
-| Schema rollout | Compatibility giữa version cũ và mới | Nút cũ hiểu sai log/message mới |
+| Leader crash | Remaining majority elects/catches up and serves within RTO | Losing committed entries violating contract |
+| One follower crash | Leader continues committing with remaining quorum | Committing based on invalid votes |
+| Minority partition | Minority group does not write violating consensus | Two conflicting commit histories |
+| Majority partition | May lose liveness yet preserves safety | Returning success without sufficient commit |
+| Leader GC pause | Fencing/term blocks stale writes | Old leader overwrites external storage |
+| Replica restart | Durable term/log and proper catch-up | Voting wrongly after forgetting persistent state |
+| Duplicate messages | Safe retries/deduplication | Duplicate payment/order |
+| Outbox dispatcher crash | Events not lost and duplicates handled | DB state committed yet event lost without trace |
+| Broker down | Backpressure and bounded backlog | OOM or silent data loss |
+| Disk full | Reject commits if not durable | Returning success before durable persistence violating contract |
+| Slow replica | Quorum latency within SLO or clean degradation | Unbounded busy-spin/retry storm |
+| Region loss | Failover/restore per RPO/RTO | Claiming RPO 0 while promoting overly stale replica |
+| Schema rollout | Compatibility between old and new versions | Old node misinterprets new log/message |
 
-### 16.8. Phân biệt safety tests và liveness tests
+### 16.8. Distinguishing safety tests and liveness tests
 
-**Safety test:** có bao giờ hai transactions được công nhận cùng chiếm một ghế? Có bao giờ hai leaders cùng commit hai histories trái nhau? Có bao giờ committed entry bị mất sau failover theo contract?
+**Safety test:** can two transactions ever be confirmed for the same seat? Can two leaders ever commit conflicting histories? Can a committed entry ever be lost after failover in violation of the contract?
 
-**Liveness/performance test:** khi mất một node, hệ thống phục hồi trong bao lâu? Có bao nhiêu requests timeout? Quorum latency P99 là bao nhiêu?
+**Liveness/performance test:** when one node is lost, how long does recovery take? How many requests time out? What is the P99 quorum latency?
 
-Một hệ có thể **PASS safety nhưng FAIL liveness** khi partition kéo dài. Ngược lại, một hệ trả success liên tục nhưng **double booking** có thể đạt availability SLI thô cao mà **FAIL correctness**.
+A system can **PASS safety yet FAIL liveness** during a prolonged partition. Conversely, a system returning continuous successes while **double-booking** can score high raw availability SLI yet **FAIL correctness**.
 
-### 16.9. Không thể kiểm thử mọi interleaving bằng vài lần chạy
+### 16.9. A few test runs cannot cover every interleaving
 
-Với N nodes, nhiều message, crash/restart, timers và concurrency, số lịch khả dĩ tăng cực nhanh. Chạy integration test 100 lần trên mạng localhost thuận lợi **không chứng minh** không còn bug timing.
+With N nodes, many messages, crashes/restarts, timers, and concurrency, possible schedules grow explosively. Running an integration test 100 times on a clean localhost network **does not prove** timing bugs are gone.
 
-Kết hợp:
+Combine:
 
-- **Unit/property-based tests** cho logic ID, version và quorum.
-- **Deterministic simulation** có scheduler kiểm soát message.
-- **Model checking** cho một mô hình nhỏ nhưng bao quát trạng thái, nếu phù hợp.
-- **Fault injection** về network/disk/process.
-- **Production observability** và post-incident review.
+- **Unit/property-based tests** for ID, version, and quorum logic.
+- **Deterministic simulation** with a controlled message scheduler.
+- **Model checking** on a small but state-exhaustive model, where appropriate.
+- **Fault injection** covering network/disk/process faults.
+- **Production observability** and post-incident reviews.
 
-### 16.10. Model checking có giới hạn
+### 16.10. Model checking has boundaries
 
-Một mô hình TLA+/PlusCal, Alloy hoặc công cụ tương tự có thể mô tả trạng thái nút, messages delayed/dropped, actions election/append/commit và invariants safety như **không có hai committed values mâu thuẫn**.
+A model in TLA+/PlusCal, Alloy, or a similar tool can describe node states, delayed/dropped messages, election/append/commit actions, and safety invariants such as **no two conflicting committed values**.
 
-Nhưng một model checker chỉ kiểm chứng **mô hình được viết**, không kiểm chứng toàn bộ production code nếu hai thứ sai khác. Một invariant bị **quên viết** vẫn có thể bị vi phạm ngoài đời mà mô hình báo PASS.
+However, a model checker verifies only **the written model**, not the entire production codebase if the two diverge. An invariant **forgotten from the spec** can still be violated in production while the model reports PASS.
 
-### 16.11. Đo latency đúng ranh giới
+### 16.11. Measuring latency at the right boundary
 
-Nếu client `submit(order)` rồi nhận `accepted` trong 50 ms nhưng fulfillment hoàn thành 10 phút sau, phải có **hai SLI khác nhau**:
+If a client calls `submit(order)` and gets `accepted` in 50 ms while fulfillment finishes 10 minutes later, you need **two distinct SLIs**:
 
-- **Admission latency:** thời gian trả `accepted` sau khi ghi durable intent.
-- **Completion latency:** thời gian từ submit tới nghiệp vụ hoàn tất.
+- **Admission latency:** time to return `accepted` after writing durable intent.
+- **Completion latency:** time from submission to completed business fulfillment.
 
-Không lấy P99 của admission để quảng cáo **fulfillment latency**. Đây là ranh giới quan trọng trong hệ dùng outbox/queue/saga.
+Do not advertise admission P99 as **fulfillment latency**. This boundary is critical in systems using outboxes, queues, and sagas.
 
-### 16.12. Alerting theo triệu chứng và nguyên nhân
+### 16.12. Alerting on symptoms and causes
 
-Alert “leader changed 4 times” có thể là dấu hiệu rủi ro, nhưng chưa chắc người dùng đang lỗi. Alert nên liên kết:
+An alert "leader changed 4 times" signals risk, yet users may not be failing. Alerts should connect:
 
 - **User-facing SLO burn rate**.
 - Quorum loss/lag/election churn.
 - DB/storage errors.
-- Unknown outcome backlog.
-- Outbox/queue backlog và retry rates.
+- Unknown-outcome backlog.
+- Outbox/queue backlog and retry rates.
 
-Kết hợp giúp tránh hai cực: quá nhiều alert do sự kiện kỹ thuật vô hại, hoặc chỉ phát hiện khi đã mất **giao dịch nghiệp vụ**.
+Combining these avoids two extremes: excessive alerts on harmless technical events, or noticing failures only after losing **business transactions**.
 
-### 16.13. Sau sự cố không chỉ kiểm tra “service đã lên”
+### 16.13. Post-incident checks go beyond "is the service up?"
 
-Một checklist phục hồi:
+A recovery checklist:
 
-1. Có leader/quorum đúng và đủ **persistent state** không?
-2. Replicas catch-up tới mốc commit cần thiết chưa?
-3. Có requests **unknown** cần reconcile không?
-4. Có duplicate events/payments/orders không?
-5. Hệ thống có đang retry vượt budget hoặc giữ queue quá lớn không?
-6. P99, throughput và error rate đã trở về SLO chưa?
-7. Backups/DR path còn sử dụng được không?
-8. Có thể giải thích **root cause, blast radius và cơ chế ngăn tái diễn** không?
+1. Is there a valid leader/quorum with intact **persistent state**?
+2. Have replicas caught up to the necessary commit point?
+3. Are there **unknown** requests needing reconciliation?
+4. Were any duplicate events/payments/orders created?
+5. Is the system retrying past budget or holding an oversized queue?
+6. Have P99, throughput, and error rate returned to SLO?
+7. Are backups and the DR path still usable?
+8. Can you explain **root cause, blast radius, and recurrence prevention**?
 
-Một cluster xanh trên dashboard không tự chứng minh các trạng thái nghiệp vụ **đã được phục hồi đúng**.
+A green cluster on a dashboard does not prove business states **have recovered cleanly**.
 
-## 17. Ngộ nhận thường gặp và cách kiểm tra lập luận
+## 17. Common Misconceptions and How to Audit Reasoning
 
-### 17.1. Bảng đối chiếu những ngộ nhận nguy hiểm
+### 17.1. Comparison table of dangerous misconceptions
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | More accurate understanding |
 | --- | --- |
-| “Có ba server thì chịu được ba server hỏng.” | Majority 2-of-3 chịu được **một** voter crash trong điều kiện đủ kết nối. |
-| “Thêm node luôn tăng availability.” | Có thể tăng dependency/quorum size và chi phí; cần biết k-of-n, failover, common-mode failure. |
-| “Ba replicas trên một host vẫn chịu mất host.” | Host là failure domain chung; cùng lúc có thể mất cả ba. |
-| “Load balancer chạy nghĩa cả dịch vụ available.” | DB, broker, DNS, auth hoặc đường client vẫn có thể lỗi. |
-| “Một process khỏe là một voter có thể commit.” | Voter cần quyền, log state và quorum connectivity đúng. |
-| “Heartbeat timeout chứng minh nút chết.” | Nút có thể chậm, bị pause hoặc partition; timeout chỉ tạo suspicion. |
-| “Leader cũ chắc ngừng ghi sau khi election mới.” | Cần term và **fencing tại tài nguyên được ghi**. |
-| “Lease hết hạn là owner cũ không còn chạy.” | Owner cũ có thể tỉnh dậy sau pause; cần fencing/ownership validation. |
-| “Timestamp lớn nhất luôn thuộc leader mới.” | Clock skew làm wall-clock timestamps không đáng tin để so quyền. |
-| “R+W>N nghĩa mọi read luôn linearizable.” | Quorum intersection chưa đủ; cần protocol version/commit/read validation. |
-| “Majority có nghĩa chờ tất cả replicas.” | Majority chỉ cần nhiều hơn một nửa votes hợp lệ. |
-| “Quorum hoạt động vì đủ process còn sống.” | Các process còn phải liên lạc được theo protocol. |
-| “Thêm replica thứ tư vào nhóm ba luôn chịu thêm một crash.” | Majority 3-of-4 vẫn chịu tối đa một crash theo mô hình majority. |
-| “Async replication không mất dữ liệu vì có bản sao.” | Commit có thể chưa tới replica khi primary bị mất. |
-| “Replica còn sống chắc chứa mọi commit đã xác nhận.” | Còn phụ thuộc replication/ack/failover contract và log freshness. |
-| “Synchronous replication luôn đảm bảo không mất dữ liệu trong mọi thảm họa.” | Phải nêu ack level, fault model, số failure domains và storage. |
-| “Replica là bản backup đầy đủ.” | Xóa nhầm và corruption có thể được nhân bản; backup cần history/restore. |
-| “Network partition có thể bị tắt bằng cấu hình CAP.” | Partition là lỗi môi trường có thể xảy ra; cần quy tắc xử lý. |
-| “CAP nghĩa chọn hai trong ba mọi lúc.” | Giới hạn phát biểu cho hành vi dưới partition và mô hình consistency/availability cụ thể. |
-| “C của CAP là ACID consistency.” | CAP C thường được gắn với linearizability trong mô hình dữ liệu; ACID C nói về invariants. |
-| “CP nghĩa hệ luôn không available.” | Có thể đạt SLO cao ngoài partition; khi thiếu quorum mới hạn chế thao tác. |
-| “AP nghĩa mọi kết quả đều đúng theo nghiệp vụ.” | Dữ liệu có thể stale/conflicted; cần resolution và invariant design. |
-| “Eventual consistency nghĩa luôn cập nhật trong 100 ms.” | Không có bound nếu protocol chưa công bố mức thời gian. |
-| “Strong consistency luôn cần một global transaction cho mọi thứ.” | Phạm vi có thể là một key/shard; các operations khác có contract riêng. |
-| “Snapshot isolation là serializable.” | Có thể xảy ra write skew khi ghi hàng khác nhau. |
-| “Consensus và 2PC là cùng thuật toán.” | Hai bài toán khác nhau; có thể kết hợp, có failure modes khác nhau. |
-| “Raft chỉ là leader có nhiều vote nhất.” | Cần persistent term/log, rules election, replication và commit để giữ safety. |
-| “Consensus đảm bảo tiến triển dưới mọi network partition.” | Liveness cần giả định connectivity/time progression; safety có thể được giữ bằng cách ngừng commit. |
-| “FLP chứng minh consensus ngoài đời không thể làm.” | FLP chỉ giới hạn termination trong mô hình bất đồng bộ và giả định cụ thể. |
-| “TCP send success nghĩa giao dịch đã commit.” | Transport success khác application/DB outcome. |
-| “Timeout nghĩa request chắc chưa được xử lý.” | Request có thể đã commit nhưng response mất. |
-| “Retry bằng request ID mới luôn sửa được timeout.” | Có thể tạo side effects trùng; cần stable ID/idempotency. |
-| “Outbox bảo đảm broker publish đúng một lần.” | Có thể publish lại sau crash; consumer cần deduplication. |
-| “Broker ACK nghĩa downstream DB đã commit.” | Cần hiểu ack ở tầng nào; chưa tự chứng minh business outcome. |
-| “Circuit breaker tăng availability trong mọi trường hợp.” | Có thể từ chối request khả dĩ thành công nếu ngưỡng/probe sai. |
-| “Retry càng nhiều càng tốt.” | Retry amplification có thể đẩy hệ quá tải sâu hơn. |
-| “Queue vô hạn bảo vệ khỏi nghẽn.” | Backlog tăng có thể làm OOM; cần bounded queues/backpressure. |
-| “Health check xanh nghĩa không có lỗi.” | Cần phân biệt liveness, readiness, per-operation availability và correctness. |
-| “Rolling deploy stateless giống rolling deploy voters.” | Voters cần giữ quorum, membership và log catch-up đúng. |
-| “RPO 0 nghĩa RTO 0.” | Dữ liệu không mất vẫn có thể cần nhiều thời gian để phục vụ lại. |
-| “Bản ghi có timestamp mới hơn chắc xảy ra sau.” | Clock skew và concurrent events khiến không thể suy quan hệ nhân quả. |
-| “P99 của từng service bằng P99 cả workflow.” | Fan-out, queueing và phụ thuộc làm tail latency tích lũy/thay đổi. |
-| “Benchmark nhanh hơn chắc hệ tốt hơn.” | Cần cùng isolation/durability, workload, correctness và failure model. |
+| "Three servers tolerate three server failures." | A 2-of-3 majority tolerates **one** voter crash given sufficient connectivity. |
+| "Adding nodes always increases availability." | It can increase dependency/quorum size and cost; examine k-of-n, failover, and common-mode failures. |
+| "Three replicas on one host survive host failure." | The host is a shared failure domain; all three can go down together. |
+| "Load balancer healthy means the service is available." | DB, broker, DNS, auth, or client paths may still fail. |
+| "A healthy process is a voter that can commit." | A voter needs valid authority, log state, and quorum connectivity. |
+| "Heartbeat timeout proves a node is dead." | The node may be slow, paused, or partitioned; timeout creates only suspicion. |
+| "Old leader surely stops writing after a new election." | Requires terms and **fencing at the target resource**. |
+| "Expired lease means the old owner stopped running." | Old owner can wake up after a pause; needs fencing/ownership checks. |
+| "Largest timestamp always belongs to the newest leader." | Clock skew makes wall-clock timestamps unreliable for comparing authority. |
+| "R+W>N means every read is linearizable." | Quorum intersection alone is insufficient; needs version/commit/read validation protocols. |
+| "Majority means waiting for all replicas." | Majority requires only more than half of valid votes. |
+| "Quorum works because enough processes are alive." | Processes must also be able to communicate per protocol. |
+| "Adding a fourth voter to a group of three tolerates one more crash." | A 3-of-4 majority still tolerates at most one crash under majority rules. |
+| "Async replication loses no data because copies exist." | Commits may not have reached replicas when the primary is lost. |
+| "A surviving replica surely holds every confirmed commit." | Depends on replication/ack/failover contracts and log freshness. |
+| "Synchronous replication always prevents data loss in all disasters." | Must specify ack level, fault model, failure domains, and storage. |
+| "A replica is a full backup." | Accidental deletes and corruption replicate too; backups need history and restore testing. |
+| "Network partitions can be turned off via CAP settings." | Partitions are environmental faults that happen; systems need handling rules. |
+| "CAP means pick two of three at all times." | Statement applies specifically to behavior under partitions and defined consistency/availability models. |
+| "CAP's C is ACID consistency." | CAP C is typically tied to linearizability in the data model; ACID C concerns invariants. |
+| "CP means the system is never available." | Can achieve high SLOs outside partitions; restricts operations only when lacking quorum. |
+| "AP means every result is business-correct." | Data can be stale/conflicted; requires resolution and invariant design. |
+| "Eventual consistency means updates finish in 100 ms." | No time bound exists unless the protocol explicitly provides one. |
+| "Strong consistency always needs one global transaction for everything." | Scope can be per-key/shard; other operations carry separate contracts. |
+| "Snapshot isolation is serializable." | Write skew can occur across disjoint rows. |
+| "Consensus and 2PC are the same algorithm." | Two different problems; can be combined, with distinct failure modes. |
+| "Raft is just picking the leader with the most votes." | Needs persistent terms/logs, election, replication, and commit rules for safety. |
+| "Consensus guarantees progress under any network partition." | Liveness requires connectivity/time-progression assumptions; safety may pause commits. |
+| "FLP proves consensus cannot be built in reality." | FLP bounds deterministic termination in an asynchronous model with specific assumptions. |
+| "TCP send success means the transaction committed." | Transport success differs from application/DB outcome. |
+| "Timeout means the request certainly was not processed." | Request may have committed while the response was lost. |
+| "Retrying with a new request ID always fixes timeouts." | Can cause duplicate side effects; requires stable IDs/idempotency. |
+| "Outbox guarantees the broker publishes exactly once." | Can re-publish after crash; consumers still need deduplication. |
+| "Broker ACK means downstream DB committed." | Must understand which layer acked; does not prove business outcome. |
+| "Circuit breakers always increase availability." | Can reject potentially succeeding requests if thresholds/probes are wrong. |
+| "More retries are always better." | Retry amplification can push an overloaded system deeper into failure. |
+| "Unbounded queues protect against overload." | Growing backlogs can cause OOM; use bounded queues and backpressure. |
+| "Green health check means zero failures." | Must separate liveness, readiness, per-operation availability, and correctness. |
+| "Rolling deploys of stateless apps match rolling deploys of voters." | Voters must preserve quorum, membership, and log catch-up. |
+| "RPO 0 means RTO 0." | Zero data loss can still require long recovery time to resume serving. |
+| "A record with a newer timestamp happened later." | Clock skew and concurrent events prevent inferring causality blindly. |
+| "Each service's P99 equals the workflow P99." | Fan-out, queueing, and dependencies compound and alter tail latency. |
+| "Faster benchmark means better system." | Must match isolation/durability, workload, correctness, and failure models. |
 
-### 17.2. Kiểm tra một lời quảng cáo “zero downtime”
+### 17.2. Auditing a "zero downtime" claim
 
-Khi một kiến trúc được mô tả là **zero downtime**, hãy hỏi:
+When an architecture is described as **zero downtime**, ask:
 
-1. **Phạm vi:** chỉ một node crash, một zone hỏng hay toàn region?
-2. **Loại request:** read-only, write, transaction multi-key, payment?
-3. **Độ trễ:** trong failover có request nào timeout/latency vượt SLO không?
-4. **Dữ liệu:** committed records có thể mất không? Replica lag bao nhiêu?
-5. **Client path:** DNS/cache/connection pools có chuyển endpoint kịp không?
-6. **Safety:** leader cũ có bị fence, request trùng có idempotency không?
-7. **Bằng chứng:** đã từng thực hiện chaos/failover test theo đúng topology đó chưa?
+1. **Scope:** a single node crash, a whole zone outage, or a whole region?
+2. **Request types:** read-only, writes, multi-key transactions, payments?
+3. **Latency:** during failover, do any requests time out or exceed SLO?
+4. **Data:** can committed records be lost? How large is replica lag?
+5. **Client path:** do DNS, caches, and connection pools switch endpoints in time?
+6. **Safety:** is the old leader fenced, and are duplicate requests idempotent?
+7. **Evidence:** have chaos/failover tests been executed on that exact topology?
 
-“Không có downtime quan sát được trong một lần test” **không chứng minh** zero downtime trong mọi failure executions.
+"Zero downtime observed in one test" **does not prove** zero downtime across all failure executions.
 
-### 17.3. Khi một bài toán đòi cả consistency và availability
+### 17.3. When a problem demands both consistency and availability
 
-Thay vì kết luận “bất khả thi nên không làm được”, hãy chia nhỏ:
+Instead of concluding "impossible so it cannot be built," decompose:
 
-**Phần có thể phục vụ stale:** danh mục sản phẩm, ảnh, nội dung tham khảo, metrics.
+**Parts allowed to serve stale:** product catalogs, images, reference content, metrics.
 
-**Phần phải giữ strong invariant:** cấp phát mã duy nhất, bán ghế cuối, charge idempotent, đổi quyền leader.
+**Parts requiring strong invariants:** unique ID allocation, selling the last seat, idempotent charging, leader authority changes.
 
-**Phần có thể báo pending:** xử lý vận chuyển, gửi email, tạo báo cáo, indexing.
+**Parts allowed to report pending:** shipping fulfillment, sending emails, generating reports, indexing.
 
-Sau đó thiết kế **đường commit rõ, version/ID bền, state machine và policy khi thiếu quorum**. Nhiều hệ thống thực vẫn đạt user experience tốt vì **mỗi thao tác được gán đúng ranh giới consistency**.
+Then design **clear commit paths, durable versions/IDs, state machines, and policies when quorum is missing**. Many real systems deliver good UX because **each operation is assigned the right consistency boundary**.
 
-### 17.4. Một sơ đồ quyết định dựa trên invariant
+### 17.4. An invariant-driven decision diagram
 
 ~~~mermaid
 flowchart TD
-    A["Operation mới"] --> B{"Có invariant toàn cục không được vi phạm?"}
-    B -->|"Không"| C["Xét replica local/cache/async + convergence"]
-    B -->|"Có"| D{"Có thể phân bổ quyền/quota trước không?"}
-    D -->|"Có"| E["Escrow/partition ownership với giới hạn"]
-    D -->|"Không"| F["Quorum/leader/transaction cần phối hợp"]
-    C --> G["Định nghĩa staleness, retry, SLO"]
+    A["New operation"] --> B{"Global invariant that must never break?"}
+    B -->|"No"| C["Consider local replica/cache/async + convergence"]
+    B -->|"Yes"| D{"Can authority/quotas be pre-allocated?"}
+    D -->|"Yes"| E["Escrow/partitioned ownership with limits"]
+    D -->|"No"| F["Coordinated quorum/leader/transaction"]
+    C --> G["Define staleness, retries, SLOs"]
     E --> G
     F --> G
-    G --> H["Chọn fault model và kiểm thử"]
+    G --> H["Choose fault model and test"]
 ~~~
 
-Sơ đồ là **khung tư duy**, không phải thuật toán chọn DB tự động. Có thể cần security, compliance, privacy, storage compatibility và cost constraints ngoài những nhánh này.
+This diagram is a **thinking framework**, not an automatic DB selection algorithm. Security, compliance, privacy, storage compatibility, and cost constraints may apply beyond these branches.
 
-### 17.5. Năm câu hỏi kỹ thuật khi đọc một tài liệu database
+### 17.5. Five technical questions when reading database documentation
 
-1. Khi server trả `COMMIT succeeded`, **ACK đã được lưu bền ở đâu**?
-2. Nếu leader chết ở thời điểm t, **replica nào được phép trở thành leader mới** và vì sao?
-3. Nếu client đọc từ follower, **bằng chứng gì cho biết dữ liệu đủ mới**?
-4. Nếu không có quorum, **write/read sẽ bị từ chối, chờ hay phục vụ stale**?
-5. Nếu commit response mất, **client xác minh kết quả bằng ID nào**?
+1. When the server returns `COMMIT succeeded`, **where has the ACK been durably persisted**?
+2. If the leader dies at time t, **which replicas are allowed to become the new leader** and why?
+3. If a client reads from a follower, **what proof shows the data is fresh enough**?
+4. If quorum is unavailable, **will writes/reads be rejected, blocked, or served stale**?
+5. If the commit response is lost, **which ID does the client use to verify the outcome**?
 
-Không trả lời được các câu này thì “ACID, sync, quorum, HA” chỉ mới là **những từ khóa**, chưa phải một hợp đồng có thể kiểm thử.
+Without answers to these five questions, "ACID, sync, quorum, HA" remain **buzzwords**, not a testable contract.
 
-### 17.6. Một checklist thiết kế tối thiểu
+### 17.6. A minimum design checklist
 
-Trước khi đưa một tính năng quan trọng lên nhiều nút:
+Before shipping a critical feature across multiple nodes:
 
-- Có **business invariant** bằng lời/công thức và test không?
-- Có sơ đồ **data/control path**, failure domains và single points of failure?
-- Có **SLI/SLO, RPO/RTO** gắn với workload và fault model?
-- Có **replication, quorum, membership, leader fencing** đúng phạm vi?
-- Có **timeouts, retry budget, backoff, idempotency**?
-- Có **backpressure, bounded queues và load shedding**?
-- Có **durability/backup/restore drills**?
-- Có **tracing, logs, metrics về quorum/lag/commit**?
-- Có **test partition, crash-recovery, rolling update, stale read và unknown outcome**?
+- Are **business invariants** stated in words/formulas and tested?
+- Are **data/control paths**, failure domains, and single points of failure diagrammed?
+- Are **SLIs/SLOs and RPO/RTO** tied to workloads and fault models?
+- Are **replication, quorum, membership, and leader fencing** properly scoped?
+- Are **timeouts, retry budgets, backoff, and idempotency** defined?
+- Are **backpressure, bounded queues, and load shedding** in place?
+- Are **durability/backup/restore drills** covered?
+- Are **tracing, logs, and metrics on quorum/lag/commit** instrumented?
+- Are **tests for partitions, crash-recovery, rolling updates, stale reads, and unknown outcomes** planned?
 
-Nếu thiếu một phần, không nhất thiết phải cài công nghệ phức tạp ngay; hãy ưu tiên **xác định ranh giới thiếu và rủi ro cụ thể** trước khi chọn giải pháp.
+If something is missing, you need not immediately adopt heavy technology; prioritize **identifying missing boundaries and concrete risks** before selecting a solution.
 
-## 18. Bài tập có hướng dẫn và đáp án
+## 18. Guided Exercises and Solutions
 
-### Bài 1 — Availability khác reliability
+### Exercise 1 — Availability vs. reliability
 
-**Đề:** Một dịch vụ chạy được 59 phút, sau đó restart 1 phút, lặp lại trong nhiều giờ. Theo mô hình time-based đơn giản, availability là bao nhiêu? Điều đó có chứng minh một workflow cần chạy liên tục hai giờ chắc thành công không?
+**Problem:** A service runs for 59 minutes, then restarts for 1 minute, repeating for many hours. Under a simple time-based model, what is its availability? Does that prove a workflow requiring two continuous hours of execution will succeed?
 
-**Đáp án:** availability:
+**Answer:** availability:
 
 \[
 A=\frac{59}{59+1}
 =\frac{59}{60}
-\approx98{,}33\%.
+\approx98.33\%.
 \]
 
-Không. Nếu workflow cần chạy **liên tục 120 phút** mà mỗi 60 phút lại restart, nó có thể **không bao giờ hoàn thành** dù availability gần 98,33%. Cần phân biệt **điểm thời gian phục vụ được** và **reliability của một hành trình dài**.
+No. If a workflow needs **120 continuous minutes** while restarts happen every 60 minutes, it may **never finish** despite ~98.33% availability. One must distinguish **point-in-time serviceability** from **reliability of a long-running journey**.
 
-### Bài 2 — Downtime budget 99,9%
+### Exercise 2 — 99.9% downtime budget
 
-**Đề:** Với cửa sổ đúng 30 ngày và time-based SLO 99,9%, số phút không khả dụng tối đa tương đương là bao nhiêu?
+**Problem:** Over an exact 30-day window with a 99.9% time-based SLO, what is the maximum equivalent unavailable minutes?
 
-**Giải:**
+**Solution:**
 
 \[
-D=30\times24\times60\times(1-0{,}999)
-=43{,}2\ \mathrm{phút}.
+D=30\times24\times60\times(1-0.999)
+=43.2\ \mathrm{minutes}.
 \]
 
-Đây là phép chuyển cho **tháng giả định 30 ngày**. Nếu SLO dựa trên requests, phải đếm requests đúng chuẩn thay vì diễn dịch trực tiếp sang số phút.
+This conversion applies to an **assumed 30-day month**. If the SLO is request-based, count spec-compliant requests rather than converting directly into minutes.
 
-### Bài 3 — Request-based error budget
+### Exercise 3 — Request-based error budget
 
-**Đề:** Hệ có 5.000.000 requests hợp lệ, SLO success 99,95%. Ngân sách request không đạt chuẩn là bao nhiêu?
+**Problem:** A system handles 5,000,000 valid requests with a 99.95% success SLO. What is the budget of non-compliant requests?
 
-**Giải:**
+**Solution:**
 
 \[
-E=5\,000\,000\times(1-0{,}9995)
+E=5\,000\,000\times(1-0.9995)
 =2500\text{ requests}.
 \]
 
-Nếu 3.000 requests không đạt chuẩn, SLO bị vi phạm trong cửa sổ này theo định nghĩa đã chọn.
+If 3,000 requests fail spec, the SLO is breached in this window under the chosen definition.
 
-### Bài 4 — Hai server độc lập
+### Exercise 4 — Two independent servers
 
-**Đề:** Hai servers độc lập, xác suất mỗi server không sẵn sàng tại một thời điểm là 2%. Chỉ cần một server phục vụ. Tính xác suất cả hai đều hỏng và availability của tầng này trong mô hình.
+**Problem:** Two independent servers each have a 2% probability of being unavailable at a given moment. Only one server is needed to serve. Compute the probability both fail and the layer's availability in the model.
 
-**Giải:**
+**Solution:**
 
 \[
-P(\text{cả hai hỏng})=0{,}02^2=0{,}0004,
+P(\text{both fail})=0.02^2=0.0004,
 \]
 
 \[
-A=1-0{,}0004=0{,}9996=99{,}96\%.
+A=1-0.0004=0.9996=99.96\%.
 \]
 
-Kết quả chỉ có giá trị nếu **độc lập thật**, load balancer/routing không hỏng và failover không có vấn đề. Nếu hai servers cùng dùng một nguồn điện, không thể áp dụng trực tiếp xác suất độc lập ấy.
+This result holds only if failures are **truly independent**, load balancers/routing do not fail, and failover is seamless. If both servers share one power feed, that independence formula cannot be directly applied.
 
-### Bài 5 — Ba voters cần bao nhiêu majority?
+### Exercise 5 — Majority needed for three voters
 
-**Đề:** Cluster có \(N=3\) voting replicas. Một node chết, có thể còn majority không? Hai nodes chết thì sao?
+**Problem:** A cluster has \(N=3\) voting replicas. If one node dies, can a majority still remain? What if two nodes die?
 
-**Đáp án:** \(q=\lfloor3/2\rfloor+1=2\). Mất một node còn **2/3**, có thể đạt quorum nếu liên lạc/đúng trạng thái. Mất hai còn **1/3**, không đạt majority, nên không thể commit theo thuật toán yêu cầu majority ấy.
+**Answer:** \(q=\lfloor3/2\rfloor+1=2\). Losing one leaves **2/3**, which can form a quorum if connected and in valid state. Losing two leaves **1/3**, below majority, so commits cannot proceed under a majority-requiring algorithm.
 
-### Bài 6 — Tại sao thêm voter thứ tư không tăng số lỗi chịu được?
+### Exercise 6 — Why does adding a fourth voter not increase tolerated crashes?
 
-**Đề:** So sánh majority và số crash có thể chịu của \(N=3\) và \(N=4\).
+**Problem:** Compare majority and tolerated crashes for \(N=3\) and \(N=4\).
 
-**Giải:**
+**Solution:**
 
 - \(N=3,\ q=2,\ f=1\).
 - \(N=4,\ q=3,\ f=1\).
 
-Trong mô hình majority crash tolerance, cả hai chịu tối đa **một voter crash**. Thêm voter thứ tư không tự cải thiện ngưỡng; nó còn có thể làm reconfiguration/replication tốn thêm chi phí.
+Under majority crash tolerance, both tolerate at most **one voter crash**. Adding a fourth voter does not automatically raise the threshold; it can even add reconfiguration and replication overhead.
 
-### Bài 7 — Hai majority có giao nhau không?
+### Exercise 7 — Do two majorities intersect?
 
-**Đề:** Với \(N=5\), hai tập có ba nodes mỗi tập. Chứng minh chúng không thể tách rời hoàn toàn.
+**Problem:** With \(N=5\), two sets have three nodes each. Prove they cannot be completely disjoint.
 
-**Giải:** nếu không giao, tổng phần tử phải \(\le5\), nhưng \(3+3=6>5\). Vậy:
+**Solution:** if disjoint, total elements would be \(\le5\), yet \(3+3=6>5\). Thus:
 
 \[
 Q_1\cap Q_2\ne\varnothing.
 \]
 
-Giao nhau chỉ bảo đảm **có ít nhất một node chung**, chưa đủ để tuyên bố protocol giữ linearizable log khi node chung không lưu/vote/đọc version theo quy tắc.
+Intersection guarantees only **at least one shared node**, which is insufficient to claim a protocol preserves a linearizable log if the shared node fails to store/vote/read versions per protocol rules.
 
-### Bài 8 — Read/write quorum
+### Exercise 8 — Read/write quorums
 
-**Đề:** \(N=5,\ R=2,\ W=4\). Kiểm tra \(R+W>N\) và \(2W>N\). Các điều kiện ấy tự chứng minh linearizable reads không?
+**Problem:** \(N=5,\ R=2,\ W=4\). Check \(R+W>N\) and \(2W>N\). Do those conditions by themselves prove linearizable reads?
 
-**Giải:** \(2+4=6>5\), \(2\times4=8>5\). Các tập đọc/ghi và hai tập ghi có **giao theo mô hình tập thành viên cố định**. Nhưng **không** tự chứng minh linearizability: cần xử lý **version, commit visibility, reads, concurrent writes, membership changes và ACK durability** đúng.
+**Solution:** \(2+4=6>5\), \(2\times4=8>5\). Read/write sets and pairs of write sets **intersect under a fixed-membership model**. However, this **does not** by itself prove linearizability: one still needs proper handling of **versions, commit visibility, reads, concurrent writes, membership changes, and ACK durability**.
 
-### Bài 9 — Quorum mất do mạng dù process còn sống
+### Exercise 9 — Quorum lost due to network even while processes live
 
-**Đề:** Ba nodes A/B/C đều còn CPU và RAM khỏe, nhưng mọi liên kết giữa chúng đều bị cắt. Một quorum 2-of-3 có tồn tại như một tập nodes về mặt toán học không? Có đủ để chạy consensus không?
+**Problem:** Three nodes A/B/C all have healthy CPU and RAM, yet all links between them are severed. Does a 2-of-3 quorum exist mathematically as a set of nodes? Is it enough to run consensus?
 
-**Đáp án:** các tập **{A,B}, {A,C}, {B,C}** vẫn tồn tại về tập hợp, nhưng không nhóm nào có thể **trao đổi votes/log/ACK** để thực hiện protocol. Do đó **không có working quorum connectivity**. Đếm process live không đủ.
+**Answer:** the sets **{A,B}, {A,C}, {B,C}** still exist as sets, yet no group can **exchange votes/logs/ACKs** to run the protocol. Thus there is **no working quorum connectivity**. Counting live processes is insufficient.
 
-### Bài 10 — CAP và split partition
+### Exercise 10 — CAP and split partition
 
-**Đề:** Hai replicas A/B bị partition. A trả write \(x=1\) thành công; B không nhận thông tin ấy nhưng phải trả read nhanh. Nếu read xảy ra sau khi write hoàn tất, B có chắc trả đúng theo linearizability không?
+**Problem:** Two replicas A/B are partitioned. A returns success for write \(x=1\); B has not received that update yet must answer a read immediately. If the read begins after the write finishes, is B guaranteed to answer linearly?
 
-**Đáp án:** **không**. Nếu không có thêm cơ chế bảo đảm/quyền/đường giao tiếp hợp lệ, B không biết write x=1. Muốn giữ linearizable read, B có thể **từ chối/chờ hoặc chuyển tới nơi có quyền**; nếu trả local x=0 thì vi phạm yêu cầu giá trị mới theo lịch đã nêu.
+**Answer:** **no**. Without additional guarantees/authority/valid communication paths, B does not know about write x=1. To preserve linearizable reads, B can **reject/wait or forward to an authoritative node**; returning local x=0 violates the freshness requirement for that schedule.
 
-### Bài 11 — CAP C có phải ACID C không?
+### Exercise 11 — Is CAP C the same as ACID C?
 
-**Đề:** Một sinh viên khẳng định “CAP C chính là constraint `balance >= 0` của ACID”. Sửa cách hiểu.
+**Problem:** A student claims "CAP C is literally ACID's `balance >= 0` constraint." Correct this misunderstanding.
 
-**Đáp án:** trong mô hình CAP thường dùng, **C** gắn với **linearizability/quan sát một bản ghi nhất quán qua nút**, còn **ACID C** gắn với **bất biến dữ liệu/constraints**. Chúng không đồng nhất. Một DB có thể enforce `balance>=0` trên primary và vẫn có replica stale; ngược lại, một register linearizable có thể lưu một giá trị nghiệp vụ sai nếu application viết sai.
+**Answer:** in the standard CAP model, **C** corresponds to **linearizability / observing a consistent single-copy record across nodes**, whereas **ACID C** refers to **data invariants/constraints**. They are not identical. A DB can enforce `balance>=0` on the primary while having a stale replica; conversely, a linearizable register can store a business-invalid value if the application wrote one.
 
-### Bài 12 — Last-write-wins có phù hợp với thanh toán?
+### Exercise 12 — Is last-write-wins suitable for payments?
 
-**Đề:** Region A và B mỗi bên trừ một khoản từ cùng số dư khi partition. Sau khi heal, system chọn record có wall-clock timestamp lớn nhất. Đó có bảo đảm bảo toàn mọi giao dịch không?
+**Problem:** Regions A and B each deduct an amount from the same balance during a partition. After healing, the system keeps the record with the largest wall-clock timestamp. Does that preserve all transactions?
 
-**Đáp án:** không. LWW có thể **loại bỏ một update hợp lệ**, và clock skew khiến timestamp không đáng tin để áp đặt real-time order. Thanh toán cần mô hình **idempotent ledger, giao dịch, ownership hoặc protocol giữ invariant**, không chỉ overwrite.
+**Answer:** no. LWW can **silently discard a valid update**, and clock skew makes timestamps unreliable for real-time ordering. Payments require **idempotent ledgers, transactions, ownership, or invariant-preserving protocols**, not blind overwrites.
 
-### Bài 13 — Leader cũ sau khi mất lease
+### Exercise 13 — Old leader after losing a lease
 
-**Đề:** A có token 10, bị pause. B được cấp token 11 và ghi storage. A tỉnh dậy với token 10. Nếu storage kiểm tra token tăng đơn điệu, lệnh A có được chấp nhận không?
+**Problem:** A holds token 10 and pauses. B receives token 11 and writes to storage. A wakes up with token 10. If storage enforces monotonically increasing tokens, will A's command be accepted?
 
-**Đáp án:** phải **từ chối** lệnh A nếu 10 nhỏ hơn token lớn nhất đã áp dụng 11. Nhưng chỉ lưu token trên client không đủ; enforcement phải ở **resource nhận write**, và token phải được cấp từ cơ chế đáng tin.
+**Answer:** storage must **reject** A's command since 10 is smaller than the highest applied token 11. Still, keeping tokens only on clients is insufficient; enforcement must happen at the **target resource**, and tokens must be issued by a reliable authority.
 
-### Bài 14 — Heartbeat false positive
+### Exercise 14 — Heartbeat false positive
 
-**Đề:** Leader pause 4 giây, election timeout 1 giây. Followers có thể nghĩ leader đã chết. Điều đó chứng minh nó thật sự crash không?
+**Problem:** A leader pauses for 4 seconds while the election timeout is 1 second. Followers may think the leader died. Does that prove it actually crashed?
 
-**Đáp án:** không. Nó có thể bị GC pause, CPU starvation, disk stall hoặc mạng chậm. Failure detector chỉ tạo **suspicion**; safety cần term, quorum, fencing thay vì dựa một kết luận “đã chết” không thể chứng minh từ timeout.
+**Answer:** no. It may have experienced a GC pause, CPU starvation, disk stall, or slow network. Failure detectors produce only **suspicion**; safety depends on terms, quorums, and fencing rather than treating an unprovable timeout as confirmed death.
 
-### Bài 15 — FLP nói gì?
+### Exercise 15 — What does FLP say?
 
-**Đề:** Một người nói “FLP chứng minh không thể triển khai consensus trên cloud”. Đúng không?
+**Problem:** Someone claims "FLP proves consensus cannot be deployed in the cloud." Is that true?
 
-**Đáp án:** không. FLP giới hạn **termination deterministic trong mọi execution** ở mô hình asynchronous message-passing với khả năng crash theo các giả định của định lý. Protocol thực dùng **timeouts, randomization, eventual/partial synchrony** để đạt progress dưới điều kiện phù hợp, vẫn giữ safety.
+**Answer:** no. FLP bounds **deterministic termination in every execution** under an asynchronous message-passing model with crash possibilities as defined in the theorem. Practical protocols use **timeouts, randomization, and eventual/partial synchrony** to achieve progress under suitable conditions while keeping safety.
 
-### Bài 16 — Đếm số message all-to-all
+### Exercise 16 — Counting all-to-all messages
 
-**Đề:** Trong một lượt broadcast all-to-all đơn giản, N nodes, mỗi node gửi một thông điệp tới mọi node khác. Với N=8, có bao nhiêu thông điệp hướng đi?
+**Problem:** In a simple all-to-all broadcast round among N nodes, each node sends one message to every other node. For N=8, how many outbound messages are sent?
 
-**Giải:**
+**Solution:**
 
 \[
 M=N(N-1)=8\times7=56.
 \]
 
-Đây là phép đếm **56 thông điệp hướng đi**, không tính response/retry và không có nghĩa mọi consensus protocol dùng all-to-all. Với mô hình leader broadcast tới 7 followers, một lượt gửi từ leader chỉ khoảng 7 messages trước ACK.
+This counts **56 outbound messages**, excluding responses/retries and without implying every consensus protocol uses all-to-all. In a leader-broadcast model to 7 followers, one leader broadcast round sends ~7 messages before ACKs.
 
-### Bài 17 — Replication bandwidth
+### Exercise 17 — Replication bandwidth
 
-**Đề:** Leader có 2 follower, mỗi giây ghi 2.000 payloads, mỗi payload 2 KiB. Theo mô hình full payload copy, cần bao nhiêu bytes/s outbound replication chưa tính overhead?
+**Problem:** A leader has 2 followers and writes 2,000 payloads per second, each payload 2 KiB. Under a full payload copy model, how many outbound bytes/s of replication are needed before overhead?
 
-**Giải:**
+**Solution:**
 
 \[
 B=2000\times2\times2048
 =8\,192\,000\ \mathrm{bytes/s}.
 \]
 
-Khoảng **8,192 MB/s** theo đơn vị thập phân, chưa tính headers/log/ACK/compression. Trong thực tế traffic có thể cao hoặc thấp hơn theo cách encode/compress và protocol.
+Roughly **8.192 MB/s** in decimal units, excluding headers/logs/ACKs/compression. Actual traffic can be higher or lower depending on encoding, compression, and protocol.
 
-### Bài 18 — Quorum latency và follower chậm
+### Exercise 18 — Quorum latency and a slow follower
 
-**Đề:** Cluster có leader A và followers B/C. Cần 2-of-3 ACK, A đã có local vote. B phản hồi sau 25 ms, C sau 200 ms. Trong mô hình không có yêu cầu placement khác, A cần chờ C không?
+**Problem:** A cluster has leader A and followers B/C. It needs 2-of-3 ACKs, and A has its local vote. B responds in 25 ms, C in 200 ms. Without extra placement requirements, must A wait for C?
 
-**Đáp án:** **không nhất thiết**. A+B là majority hợp lệ theo mô hình; pha quorum có thể hoàn tất sau B trả ACK phù hợp, tức khoảng 25 ms cùng local processing. Nếu B chết, A phải chờ C; latency có thể tăng. Còn phải xét **ACK có thực sự durable và entry commit theo protocol không**.
+**Answer:** **not necessarily**. A+B forms a valid majority in the model; the quorum phase can finish once B returns a valid ACK, around 25 ms plus local processing. If B dies, A must wait for C, and latency can rise. One must also verify whether **the ACK is genuinely durable and committed per protocol**.
 
-### Bài 19 — Fan-out và xác suất đủ nhanh
+### Exercise 19 — Fan-out and probability of being fast enough
 
-**Đề:** Một request phải đợi cả 5 dependencies. Mỗi dependency độc lập có xác suất hoàn tất dưới deadline là 98%. Tính xác suất cả 5 đều đúng hạn.
+**Problem:** A request must wait for all 5 dependencies. Each independent dependency has a 98% probability of finishing within the deadline. Calculate the probability all 5 meet the deadline.
 
-**Giải:**
+**Solution:**
 
 \[
-P(\text{all fast})=0{,}98^5\approx0{,}90392
-\approx90{,}39\%.
+P(\text{all fast})=0.98^5\approx0.90392
+\approx90.39\%.
 \]
 
-Kết quả là mô hình **độc lập**, không đo lường thật. Nếu dependencies có common bottleneck hoặc load spikes tương quan, xác suất khác. Quorum/fallback có thể thay điều kiện “phải đợi tất cả”.
+This result assumes **independence**, not real-world correlation. If dependencies share bottlenecks or correlated load spikes, probabilities differ. Quorums or fallbacks can replace "wait for all."
 
-### Bài 20 — Chi phí RTT
+### Exercise 20 — RTT cost
 
-**Đề:** Commit cần một lượt leader→follower→leader mà follower nằm ở region khác với RTT 90 ms. Có thể bảo đảm pha ấy hoàn tất trong 10 ms chỉ bằng tối ưu code của leader không?
+**Problem:** A commit needs one leader→follower→leader round trip where the follower is in another region with 90 ms RTT. Can that phase finish within 10 ms solely by optimizing leader code?
 
-**Đáp án:** không theo **giả định bắt buộc chờ round trip ấy**. RTT vật lý/queue/network đã vượt 10 ms; tối ưu CPU chỉ giảm phần local processing. Có thể đổi **replica placement, quorum topology hoặc contract** nếu nghiệp vụ cho phép, chứ không thể viết code để xóa ràng buộc đường truyền.
+**Answer:** not under the **assumption requiring that round trip**. Physical/queue/network RTT already exceeds 10 ms; CPU optimization trims only local processing. One could change **replica placement, quorum topology, or contract** if business rules allow, rather than trying to code away propagation delay.
 
-### Bài 21 — Retry amplification
+### Exercise 21 — Retry amplification
 
-**Đề:** Gateway, Service A và Service B mỗi tầng cho tối đa 3 attempts tới tầng dưới theo một cấu trúc ba lớp retry. Trong mô hình worst-case nhân attempts, có thể tạo bao nhiêu lần gọi tới dependency cuối?
+**Problem:** Gateway, Service A, and Service B each allow up to 3 attempts to the layer below in a three-tier retry structure. Under worst-case multiplicative amplification, how many calls can reach the final dependency?
 
-**Giải:**
+**Solution:**
 
 \[
 3^3=27\text{ attempts}.
 \]
 
-Nếu dependency đang overload, 27 attempts trên một request có thể làm tình hình nặng hơn. Cần **retry budget, chọn owner retry rõ, backoff + jitter và overall deadline**.
+If the dependency is overloaded, 27 attempts per request can worsen the outage. Systems need **retry budgets, clear retry ownership, backoff + jitter, and overall deadlines**.
 
-### Bài 22 — Queue bị tích tụ
+### Exercise 22 — Queue accumulation
 
-**Đề:** Producer tạo 12.000 messages/s, consumer chỉ xử lý 7.000 messages/s. Trong 3 phút, queue tăng bao nhiêu messages nếu tốc độ không đổi?
+**Problem:** A producer emits 12,000 messages/s while the consumer processes 7,000 messages/s. Over 3 minutes at constant rates, by how many messages does the queue grow?
 
-**Giải:**
+**Solution:**
 
 \[
 \Delta Q=(12\,000-7\,000)\times180
 =900\,000\text{ messages}.
 \]
 
-Queue không giới hạn có thể dẫn tới OOM hoặc disk full. Cần **bounded queue/backpressure/load shedding/durable buffering** với policy rõ, không chỉ tăng số producer nodes.
+An unbounded queue can lead to OOM or disk exhaustion. Use **bounded queues, backpressure, load shedding, and durable buffering** with clear policies instead of merely adding producer nodes.
 
-### Bài 23 — RPO và RTO
+### Exercise 23 — RPO and RTO
 
-**Đề:** Một hệ chấp nhận tối đa 2 phút dữ liệu có thể mất khi mất region và yêu cầu dịch vụ hoạt động lại trong 30 phút. Gọi tên hai mục tiêu.
+**Problem:** A system tolerates losing at most 2 minutes of data upon losing a region and requires service restoration within 30 minutes. Name both targets.
 
-**Đáp án:** **RPO = 2 phút** và **RTO = 30 phút** trong fault model “mất region” đã nêu. RPO về **điểm dữ liệu**, RTO về **thời gian phục vụ lại**. Kiểm thử failover/restore mới cho biết hệ có thực tế đạt hai mục tiêu không.
+**Answer:** **RPO = 2 minutes** and **RTO = 30 minutes** under the stated "region loss" fault model. RPO measures **data loss window**; RTO measures **time to restore service**. Only failover/restore testing tells whether the system truly meets both.
 
-### Bài 24 — Async replica và unknown commit
+### Exercise 24 — Async replica and unknown commit
 
-**Đề:** Primary A đã trả `success` cho order 123, nhưng replica B chưa nhận entry; A mất toàn bộ storage rồi B được promote. Có thể xảy ra điều gì?
+**Problem:** Primary A returned `success` for order 123, yet replica B had not received the entry; A loses all storage and B is promoted. What can happen?
 
-**Đáp án:** B có thể **thiếu order 123**, trái kỳ vọng của người dùng rằng `success` sẽ bền qua sự cố. Muốn loại rủi ro này theo fault model phải dùng **ack/durability/replication/failover policy mạnh hơn** và kiểm chứng RPO, không chỉ tạo một replica async.
+**Answer:** B may **lack order 123**, violating user expectations that `success` is durable across failures. Eliminating this risk under that fault model requires **stronger ack/durability/replication/failover policies** and verified RPO, not merely having an async replica.
 
-### Bài 25 — Unknown outcome sau network timeout
+### Exercise 25 — Unknown outcome after a network timeout
 
-**Đề:** Client gửi yêu cầu chuyển tiền `transfer_id=TX-9`, DB đã commit nhưng response mất. Client cần làm gì?
+**Problem:** A client sends transfer request `transfer_id=TX-9`; the DB commits, yet the response is lost. What should the client do?
 
-**Đáp án:** giữ **cùng transfer ID**, tra kết quả bền hoặc retry qua API idempotent kiểm tra ID/payload. Không tạo ID mới rồi chuyển thêm lần nữa. Nếu chưa biết kết quả, trả **pending/unknown** thay vì kết luận rollback.
+**Answer:** keep the **same transfer ID**, query the durable outcome, or retry through an idempotent API verifying ID/payload. Do not generate a new ID and transfer again. If the outcome remains unverified, treat it as **pending/unknown** rather than assuming rollback.
 
-### Bài 26 — Transactional outbox
+### Exercise 26 — Transactional outbox
 
-**Đề:** App commit đơn hàng rồi process crash trước khi publish event. Thiết kế thay đổi đơn giản để lưu bền ý định publish, và nêu tại sao consumer vẫn cần chống trùng.
+**Problem:** An app commits an order and crashes before publishing the event. Propose a simple design change to durably record publish intent, and explain why consumers still need deduplication.
 
-**Đáp án:** ghi **order và outbox record** trong cùng local transaction, dispatcher publish sau commit. Nếu dispatcher crash **sau publish nhưng trước mark published**, nó có thể publish lại. Consumer dùng **event ID + durable deduplication** và commit nghiệp vụ theo contract trước ACK.
+**Answer:** write the **order and outbox record** in the same local transaction, with a dispatcher publishing after commit. If the dispatcher crashes **after publishing but before marking published**, it can re-publish. Consumers need **event IDs + durable deduplication** and commit business effects per contract before ACKing.
 
-### Bài 27 — Circuit breaker là thắng lợi về availability?
+### Exercise 27 — Is a circuit breaker an availability win?
 
-**Đề:** Dependency lỗi 50% requests, circuit breaker bật OPEN, gateway lập tức từ chối 100% những requests cần dependency đó. Có thể khẳng định availability của endpoint đã tăng không?
+**Problem:** A dependency fails 50% of requests, the circuit breaker trips OPEN, and the gateway immediately rejects 100% of requests needing that dependency. Can you claim the endpoint's availability increased?
 
-**Đáp án:** không theo metric success của endpoint ấy; có thể đã **giảm success rate** trong lúc OPEN. Nhưng nó có thể giảm queueing, bảo vệ các dịch vụ khác và cho dependency thời gian hồi phục. Cần phân biệt **fault containment** với **availability trực tiếp của từng operation** và điều chỉnh ngưỡng/probe.
+**Answer:** not on that endpoint's raw success metric; its **success rate may have dropped** while OPEN. Yet it reduces queueing, protects unrelated services, and gives the dependency time to recover. Distinguish **fault containment** from **direct per-operation availability**, and tune thresholds/probes.
 
-### Bài 28 — Rolling deploy và majority
+### Exercise 28 — Rolling deploy and majority
 
-**Đề:** Cụm 5 voters, majority 3. Công cụ deployment cùng lúc dừng 3 voters, còn 2 voter khỏe. Có còn quorum không và cần sửa gì?
+**Problem:** A 5-voter cluster has majority 3. A deployment tool simultaneously stops 3 voters, leaving 2 healthy voters. Does a quorum still exist, and what must change?
 
-**Đáp án:** **không**, 2 nhỏ hơn majority 3. Cần hạn chế unavailable voters theo policy, drain/transfer leadership, mỗi node mới catch-up đủ điều kiện rồi mới thay voter kế tiếp; membership changes phải theo protocol.
+**Answer:** **no**, 2 is below majority 3. Enforce max-unavailable policies for voters, drain/transfer leadership, wait for each new node to catch up sufficiently before replacing the next voter, and run membership changes per protocol.
 
-### Bài 29 — Đọc replica và linearizability
+### Exercise 29 — Replica reads and linearizability
 
-**Đề:** Client đã nhận write(x=1) success, ngay sau đó đọc một replica trả x=0. Nếu API hứa linearizable read và không có write khác, kết quả có phù hợp không?
+**Problem:** A client receives write(x=1) success, then immediately reads from a replica returning x=0. If the API promises linearizable reads and no other writes occurred, is this valid?
 
-**Đáp án:** **không** nếu read bắt đầu sau write đã hoàn tất theo real-time order. Replica có thể stale. Muốn giữ contract, đọc phải đi qua **một đường có điều kiện read đủ mạnh**, ví dụ verify leadership/quorum/read-index/consistency token theo protocol.
+**Answer:** **no** if the read started after the write completed in real-time order. The replica may be stale. Preserving the contract requires routing reads through a **sufficiently strong read path**, such as leadership/quorum verification, read-index, or consistency tokens per protocol.
 
-### Bài 30 — Thiết kế một dịch vụ đặt vé chịu lỗi
+### Exercise 30 — Designing a fault-tolerant ticketing service
 
-**Đề:** Dịch vụ bán ghế duy nhất cần xử lý 10.000 requests/s, chạy ba availability zones và bảo đảm không bán hai lần. Người dùng ở zone bị partition vẫn có thể mở trang nhưng không được nhận success nếu không đủ quyền. Đề xuất kiến trúc và kiểm thử.
+**Problem:** A unique-seat ticketing service must handle 10,000 requests/s across three availability zones and guarantee no seat is sold twice. Users in a partitioned zone can still browse pages, yet must never receive purchase success without sufficient authority. Propose an architecture and test plan.
 
-**Gợi ý lời giải:**
+**Suggested solution:**
 
-1. **Invariant:** mỗi ghế có tối đa một reservation/owner đã được commit; payment idempotent theo ID.
-2. **Phân phối dữ liệu:** mỗi ghế được gán vào một shard/owner hoặc một consensus group có protocol giữ uniqueness.
-3. **Voters:** đặt các replicas ở failure domains phù hợp, ví dụ 3 voters, majority 2; đánh giá AZ connectivity.
-4. **Write path:** conditional update/unique constraint trong transaction hoặc replicated state machine đúng, không để hai zones tự xác nhận.
-5. **Reads:** trang ghế có thể hiển thị trạng thái gần đúng nếu có nhãn, nhưng checkout phải dùng authoritative state.
-6. **Partition:** nhóm thiếu quorum trả `unavailable` hoặc `pending`, không xác nhận bán ghế.
-7. **Idempotency:** request ID bền, payload validation và tra status khi response mất.
-8. **Payment:** payment intent/ID provider, saga/compensation nếu cần, không xem payment API là một phần DB transaction.
-9. **Outbox:** ghi event đặt vé trong cùng transaction rồi dispatch, consumer dedupe.
-10. **Backpressure:** admission control, bounded queues, retry budget và circuit breakers cho các dependencies.
-11. **Recovery:** xác minh log commit/failover, fencing leader cũ, RPO/RTO, backup và rejoin node.
-12. **Fault tests:** mất 1 AZ, partition 2–1, leader pause, duplicate messages, crash trước/sau commit và broker down; chứng minh invariant không bị phá.
+1. **Invariant:** each seat has at most one committed reservation/owner; payments are idempotent by ID.
+2. **Data partitioning:** each seat is assigned to a shard/owner or consensus group with a protocol enforcing uniqueness.
+3. **Voters:** place replicas across suitable failure domains, e.g., 3 voters with majority 2; verify AZ connectivity.
+4. **Write path:** conditional updates/unique constraints inside transactions or a correct replicated state machine—never let two zones confirm independently.
+5. **Reads:** seat maps may display approximate status if clearly labeled, while checkout uses authoritative state.
+6. **Partitions:** groups lacking quorum return `unavailable` or `pending`, never confirming seat purchase.
+7. **Idempotency:** durable request IDs, payload validation, and status lookup when responses are lost.
+8. **Payments:** payment intents/provider IDs, sagas/compensations where needed, never treating the payment API as part of a DB transaction.
+9. **Outbox:** write ticketing events in the same transaction then dispatch; consumers deduplicate.
+10. **Backpressure:** admission control, bounded queues, retry budgets, and circuit breakers for dependencies.
+11. **Recovery:** verify log commits/failover, fence old leaders, check RPO/RTO, backups, and node rejoins.
+12. **Fault tests:** 1-AZ loss, 2–1 partition, leader pause, duplicate messages, crashes before/after commit, and broker down; prove invariants hold.
 
-Không có một con số **10.000 requests/s** nào tự cho biết cần bao nhiêu nodes: phải phân biệt **reads, writes, độ nóng từng ghế, network round trips, DB lock contention và workload peak**.
+A single **10,000 requests/s** number alone does not dictate node count: one must separate **reads, writes, per-seat contention hotness, network round trips, DB lock contention, and peak workloads**.
 
-### 18.1. Câu hỏi tự kiểm tra nhanh
+### 18.1. Quick Self-Check Questions
 
-**1. Một node không trả heartbeat có chắc đã chết?**  
-Không. Có thể bị GC pause, disk stall hoặc network partition.
+**1. Is a node missing heartbeats guaranteed to be dead?**  
+No. It may face a GC pause, disk stall, or network partition.
 
-**2. Majority 3-of-5 có chịu được ba crash không?**  
-Không; chỉ tối đa hai theo ngưỡng số lượng và connectivity phù hợp.
+**2. Can a 3-of-5 majority tolerate three crashes?**  
+No; at most two by node count and under suitable connectivity.
 
-**3. Quorum intersection có đồng nghĩa linearizable data?**  
-Không; cần protocol log/version/commit/read đúng.
+**3. Does quorum intersection guarantee linearizable data?**  
+No; proper log/version/commit/read protocols are required.
 
-**4. CAP availability có cùng nghĩa uptime SLO 99,9% không?**  
-Không; mô hình lý thuyết và metric vận hành khác nhau.
+**4. Does CAP availability mean the same thing as a 99.9% uptime SLO?**  
+No; theoretical model conditions and operational metrics differ.
 
-**5. Hai vùng cùng ghi khi partition có thể không mất thông tin?**  
-Có thể nếu domain hỗ trợ merge/CRDT/quota phù hợp; không mặc nhiên với LWW.
+**5. Can two regions both accept writes during a partition without losing information?**  
+Potentially, if the domain supports suitable merges/CRDTs/quotas; not by default with LWW.
 
-**6. Synchronous replication có xóa mọi rủi ro mất dữ liệu?**  
-Không; còn fault model, ACK durability, placement và backups.
+**6. Does synchronous replication eliminate all data-loss risks?**  
+No; fault models, ACK durability, placement, and backups still matter.
 
-**7. RPO và RTO có giống nhau không?**  
-Không; một cái đo dữ liệu có thể mất, một cái đo thời gian phục hồi.
+**7. Are RPO and RTO the same?**  
+No; one measures allowable data loss, the other measures recovery time.
 
-**8. Leader term lớn hơn có đủ chặn old leader ghi external storage?**  
-Chưa đủ nếu storage không enforce token/quyền tương ứng.
+**8. Is a higher leader term alone enough to stop an old leader from writing to external storage?**  
+Not if the storage layer fails to enforce tokens/authority.
 
-**9. Retry sau timeout có chắc safe?**  
-Không đối với side effects nếu không có stable ID và idempotency.
+**9. Are retries after timeouts always safe?**  
+Not for side effects without stable IDs and idempotency.
 
-**10. Outbox bảo đảm consumer không nhận trùng không?**  
-Không; consumer vẫn phải dedupe theo contract.
+**10. Does an outbox guarantee consumers never receive duplicates?**  
+No; consumers still must deduplicate per contract.
 
-**11. Queue vô hạn có giải quyết overload không?**  
-Không, nó chuyển tải thành backlog và nguy cơ cạn RAM/disk.
+**11. Do unbounded queues solve overload?**  
+No, they turn load into backlog and risk exhausting RAM/disk.
 
-**12. Một service đang healthy có thể không ready cho write không?**  
-Có, ví dụ mất quorum nhưng process còn sống.
+**12. Can a healthy service be unready for writes?**  
+Yes, e.g., when lacking quorum even though the process is alive.
 
-**13. Thêm một follower ở region xa luôn làm commit nhanh hơn?**  
-Không. Có thể tăng latency khi cần ACK từ vùng ấy và tăng băng thông/recovery cost.
+**13. Does adding a follower in a distant region always make commits faster?**  
+No. It can raise latency when ACKs from that region are needed, plus bandwidth/recovery cost.
 
-**14. Một data replica còn sống có thể stale không?**  
-Có; độ mới phụ thuộc replication/commit/read contract.
+**14. Can a live data replica be stale?**  
+Yes; freshness depends on replication/commit/read contracts.
 
-**15. Failover xong có thể có request unknown outcome không?**  
-Có; client mất response ở ranh giới commit và phải tra trạng thái bằng ID.
+**15. After failover, can requests have unknown outcomes?**  
+Yes; clients losing responses near the commit boundary must query status by ID.
 
-**16. Safety đúng có đồng nghĩa hệ luôn tiến triển không?**  
-Không; hệ có thể ngừng ghi khi không đủ quorum để giữ safety.
+**16. Does strong safety guarantee the system always makes progress?**  
+No; a system may halt writes when lacking quorum to preserve safety.
 
-## 19. Tổng kết: khả dụng và tính đúng phải đi cùng ranh giới
+## 19. Summary: Availability and Correctness Must Travel with Boundaries
 
-### 19.1. Mười hai nguyên tắc quan trọng nhất
+### 19.1. Twelve most important principles
 
-**Một — Hệ phân tán có partial failure.** Một nút có thể còn sống nhưng không liên lạc được với nút khác; timeout chỉ là **nghi ngờ**, không phải bằng chứng crash.
+**One — Distributed systems experience partial failure.** A node can remain alive while unreachable from another node; a timeout is only **suspicion**, not proof of crash.
 
-**Hai — Khả dụng phải đo theo thao tác và thời gian.** SLI/SLO cần định nghĩa success, latency threshold, scope và cửa sổ đo; một server “up” không chứng minh cả user journey thành công.
+**Two — Availability must be measured per operation and over time.** SLIs/SLOs must specify success criteria, latency thresholds, scope, and windows; a server being "up" does not prove the user journey succeeds.
 
-**Ba — Chịu lỗi cần nêu fault model.** Ba processes cùng host không chịu được host failure; ba replicas cùng bug không tránh được common-mode failure.
+**Three — Fault tolerance requires stating the fault model.** Three processes on one host do not survive host failure; three replicas with the same bug do not avoid common-mode failure.
 
-**Bốn — Replica và backup giải quyết các lớp lỗi khác nhau.** Replication hỗ trợ phục vụ/failover; backup có lịch sử/khả năng khôi phục giúp chống xóa nhầm, corruption lan rộng và mất storage theo fault model.
+**Four — Replicas and backups address different fault classes.** Replication supports serving/failover; backups with history and tested restores protect against accidental deletion, spreading corruption, and storage loss per fault model.
 
-**Năm — CAP là giới hạn về thông tin khi partition.** Không thể đồng thời cho mọi phía trả kết quả ngay và bảo đảm chúng luôn thấy một giá trị mới nhất theo linearizability khi nhóm nút không thể trao đổi thông tin cần thiết.
+**Five — CAP is an information limit under partitions.** Both sides cannot simultaneously answer immediately and guarantee seeing the latest linearizable value when node groups cannot exchange required information.
 
-**Sáu — Majority quorum là cấu trúc tập hợp.** Hai majorities giao nhau, nhưng **giao nhau không tự tạo ra một protocol dữ liệu đúng**; cần log/term/ACK/read/version semantics.
+**Six — Majority quorum is a set structure.** Two majorities intersect, yet **intersection does not automatically create a correct data protocol**; log/term/ACK/read/version semantics are required.
 
-**Bảy — Consensus giữ một thứ tự quyết định trong phạm vi.** Nó không khiến leader cũ chắc đã ngừng mọi side effect; những tài nguyên ngoài phải có **fencing hoặc quyền sở hữu được enforce**.
+**Seven — Consensus maintains a decided order within its scope.** It does not prove an old leader has ceased all side effects; external resources must enforce **fencing or ownership**.
 
-**Tám — Safety và liveness là hai mục tiêu khác nhau.** Có thể từ chối ghi khi mất quorum để giữ invariant; khi phục hồi connectivity, hệ có thể tiến triển lại theo protocol.
+**Eight — Safety and liveness are distinct goals.** Writes may be refused upon losing quorum to protect invariants; once connectivity recovers, progress resumes per protocol.
 
-**Chín — Phối hợp có chi phí thật.** Cross-region RTT, network bytes, WAL/fsync, leader bottleneck và quorum chờ node chậm đều ảnh hưởng latency/throughput/tail performance.
+**Nine — Coordination carries real costs.** Cross-region RTTs, network bytes, WAL/fsync, leader bottlenecks, and quorums waiting on slower nodes all impact latency/throughput/tail performance.
 
-**Mười — Chịu lỗi ở tầng dịch vụ đòi giới hạn tải.** Timeouts, retry budget, backoff/jitter, circuit breakers, bounded queues và load shedding ngăn một fault nhỏ biến thành retry storm/OOM.
+**Ten — Service-tier fault tolerance requires bounding load.** Timeouts, retry budgets, backoff/jitter, circuit breakers, bounded queues, and load shedding prevent small faults from escalating into retry storms/OOMs.
 
-**Mười một — Kết quả commit có thể không rõ ở client.** TCP timeout không chứng minh rollback; thao tác có side effect phải có **stable ID, durable outcome và idempotency**.
+**Eleven — Commit outcomes may be unknown to clients.** TCP timeouts do not prove rollback; operations with side effects need **stable IDs, durable outcomes, and idempotency**.
 
-**Mười hai — Kiểm thử lỗi phải kiểm chứng cả correctness lẫn khả năng phục vụ.** Sau failover cần kiểm tra committed entries, duplicate side effects, backlog và latency SLO — không chỉ “process đã lên”.
+**Twelve — Fault testing must verify both correctness and serviceability.** After failover, check committed entries, duplicate side effects, backlogs, and latency SLOs — not merely "is the process up."
 
-### 19.2. Bảng phân biệt năm ranh giới
+### 19.2. Table distinguishing five boundaries
 
-| Ranh giới | Điều được bảo vệ theo thiết kế đúng | Điều không tự được bảo vệ |
+| Boundary | Protected under sound design | Not automatically protected |
 | --- | --- | --- |
-| Process | Bộ nhớ, handles, vòng đời local | Trạng thái của nodes khác |
-| TCP connection | Byte stream có thứ tự trong phiên theo transport | Exactly-once nghiệp vụ qua reconnect |
-| Local DB transaction | Atomicity/isolation/durability theo DB contract | Email, broker hoặc DB ngoài phạm vi |
-| Consensus group | Log/quyết định thống nhất theo protocol và fault model | External side effects, backup, client availability |
-| Application workflow | Invariant và tiến trình nghiệp vụ theo state machine | Không tự có nếu chỉ ghép nhiều HTTP requests |
+| Process | Memory, handles, local lifecycle | State of other nodes |
+| TCP connection | Ordered byte stream within a session per transport | Business-level exactly-once across reconnects |
+| Local DB transaction | Atomicity/isolation/durability per DB contract | External emails, brokers, or out-of-scope DBs |
+| Consensus group | Agreed log/decisions per protocol and fault model | External side effects, backups, client availability |
+| Application workflow | Business invariants and progress per state machine | Does not arise automatically from chaining HTTP calls |
 
-Khi thiết kế một bước mới, hãy xác định **thao tác đó thuộc ranh giới nào**; nếu nó vượt ranh giới, cần một giao thức bổ sung.
+When designing a new step, identify **which boundary the operation falls within**; if it crosses boundaries, add an explicit protocol.
 
-### 19.3. Một khung lựa chọn thực dụng
+### 19.3. A pragmatic selection framework
 
-| Yêu cầu | Một hướng có thể phù hợp | Giá phải xem |
+| Requirement | A potentially suitable approach | Costs to watch |
 | --- | --- | --- |
-| Tăng tính sẵn sàng stateless API | Nhiều app instances, load balancing, readiness | DB/LB dependencies, failover, health checks |
-| Chịu một replica crash khi ghi | 3 voters, majority protocol đúng | Leader election, quorum latency, WAL |
-| Đọc nhanh gần người dùng | Read replicas/cache với staleness contract | Read-your-writes, invalidation, lag |
-| Không bán trùng một ghế | Authoritative owner/quorum/unique reservation | Write availability khi partition, contention |
-| Truyền sự kiện sau DB commit | Transactional outbox + deduplication | Dispatch lag, duplicate publish |
-| Multi-region disaster recovery | Replication + backup + DR runbook | RPO/RTO, region failover, egress, testing |
-| Không double-charge khi client retry | Idempotency key + durable result | Storage/unique constraints, provider contract |
-| Phục vụ tốt dưới overload | Backpressure, bounded queues, load shedding | Những request bị từ chối có kiểm soát |
-| Giảm phối hợp | Thiết kế domain aggregate, locality, CRDT khi phù hợp | Conflict handling và giới hạn invariants |
+| Higher availability for stateless APIs | Multiple app instances, load balancing, readiness | DB/LB dependencies, failover, health checks |
+| Survive one replica crash on writes | 3 voters, sound majority protocol | Leader election, quorum latency, WAL |
+| Fast reads near users | Read replicas/caches with staleness contract | Read-your-writes, invalidation, lag |
+| Never double-sell a seat | Authoritative owner/quorum/unique reservation | Write availability under partitions, contention |
+| Deliver events after DB commit | Transactional outbox + deduplication | Dispatch lag, duplicate publishing |
+| Multi-region disaster recovery | Replication + backups + DR runbook | RPO/RTO, region failover, egress, testing |
+| No double-charging on client retries | Idempotency keys + durable results | Storage/unique constraints, provider contract |
+| Stay healthy under overload | Backpressure, bounded queues, load shedding | Controlled request rejections |
+| Reduce coordination | Domain aggregate design, locality, CRDTs where fitting | Conflict handling and invariant limits |
 
-Không có một **kiến trúc tối ưu duy nhất** cho mọi workload. Mục tiêu không phải “luôn có nhiều nodes nhất”, mà là **số nút, cách phối hợp và mức cam kết vừa đủ để giữ đúng hành vi nghiệp vụ trong fault model được chấp nhận**.
+There is no single **universal optimal architecture** for all workloads. The goal is not "always having the most nodes," but having **just enough nodes, coordination, and commitment levels to uphold correct business behavior within an accepted fault model**.
 
-### 19.4. Checklist cuối cho thiết kế hệ thống phân tán
+### 19.4. Final checklist for distributed system design
 
-Trước khi nói một dịch vụ “highly available và fault-tolerant”, hãy xác minh:
+Before calling a service "highly available and fault-tolerant," verify:
 
-1. **Operation contract:** read/write/payment có cùng yêu cầu consistency không?
-2. **SLO:** success và deadline đo ở đâu, theo request hay theo thời gian?
-3. **Safety invariant:** điều gì tuyệt đối không được xảy ra, kể cả khi partition?
-4. **Fault model:** chịu một process, host, AZ, region, partition, crash-recovery hay corrupt data?
-5. **Placement:** replicas nằm ở failure domains nào, có phụ thuộc chung nào?
-6. **Quorum/consensus:** majority, membership, term, committed log và reads tuân protocol nào?
-7. **Leader fencing:** old owner có còn cách tác động lên external resource không?
-8. **Durability:** ACK được bảo đảm bền ở đâu và trên những media nào?
-9. **RPO/RTO:** sau mất dữ liệu hoặc zone, mất bao nhiêu commit và phục hồi bao lâu?
-10. **Cost:** RTT, bandwidth, disk flush, message amplification và cross-region traffic?
-11. **Retries:** stable ID, timeout budget, jitter, dedupe và trạng thái unknown?
-12. **Load protection:** queue giới hạn, bulkhead, circuit breaker và fail-fast behavior?
-13. **Recovery:** snapshot catch-up, backup restore, failback và membership changes?
-14. **Observability:** trace IDs, quorum/leader metrics, lag, error budget và invariant violations?
-15. **Tests:** leader pause, partition, stale reads, duplicates, disk full, broker down và rolling deploy?
+1. **Operation contract:** do reads/writes/payments share the same consistency requirement?
+2. **SLOs:** where are success and deadlines measured, request-based or time-based?
+3. **Safety invariants:** what must absolutely never happen, even under partitions?
+4. **Fault model:** tolerating single process, host, AZ, region, partition, crash-recovery, or data corruption?
+5. **Placement:** which failure domains hold replicas, and what dependencies are shared?
+6. **Quorum/consensus:** which protocol governs majority, membership, terms, committed logs, and reads?
+7. **Leader fencing:** can an old owner still mutate external resources?
+8. **Durability:** where and on which media are ACKs durably persisted?
+9. **RPO/RTO:** after data or zone loss, how many commits can be lost and how long does recovery take?
+10. **Cost:** RTT, bandwidth, disk flushes, message amplification, and cross-region traffic?
+11. **Retries:** stable IDs, timeout budgets, jitter, deduplication, and unknown states?
+12. **Load protection:** bounded queues, bulkheads, circuit breakers, and fail-fast behavior?
+13. **Recovery:** snapshot catch-up, backup restores, failback, and membership changes?
+14. **Observability:** trace IDs, quorum/leader metrics, lag, error budgets, and invariant violations?
+15. **Tests:** leader pauses, partitions, stale reads, duplicates, full disks, broker down, and rolling deploys?
 
-Nếu một mục chưa có câu trả lời, đó là **rủi ro cần làm rõ**, không phải bằng chứng chắc chắn hệ đã sai. Nhưng không nên tự tuyên bố một bảo đảm mà **chưa xác định được điều kiện và cách kiểm chứng**.
+An unanswered item is a **risk to clarify**, not guaranteed proof the system is broken. Yet one should never claim a guarantee without **specifying its conditions and verification methods**.
 
-### 19.5. Kết luận
+### 19.5. Conclusion
 
-**Khả dụng** giúp người dùng tiếp tục nhận được dịch vụ, **chịu lỗi** giúp hệ thống giữ những cam kết đã chọn khi từng bộ phận hỏng, và **phối hợp giữa các nút** giúp những trạng thái riêng biệt đi tới một quyết định chung. Ba yếu tố có mối liên hệ đánh đổi: chờ quorum có thể tăng độ tin cậy của một commit nhưng tốn RTT và có thể chặn write khi partition; trả lời từ replica local có thể nhanh và khả dụng hơn nhưng phải quản lý **độ cũ và xung đột**; tăng số nút giúp dự phòng nhưng cũng tăng **số thành phần, vận hành, log/recovery traffic và lỗi tương quan**.
+**Availability** keeps users served, **fault tolerance** keeps the system upholding chosen commitments as components fail, and **cross-node coordination** lets isolated states arrive at shared decisions. These three forces trade off against one another: waiting for quorums can raise commit reliability yet costs RTTs and may block writes during partitions; answering from local replicas can be faster and more available yet requires managing staleness and conflicts; adding nodes helps redundancy yet also adds components, operational effort, log/recovery traffic, and correlated failures.
 
-Giải pháp bền vững bắt đầu từ **đặc tả nghiệp vụ**: cái gì phải đúng trong mọi lịch chạy, chấp nhận stale bao lâu, có được báo pending không, dữ liệu đã xác nhận phải sống sót qua lỗi nào, và user cần dịch vụ trong bao lâu. Sau đó mới chọn **replication, quorum, consensus, cache, idempotency, outbox, saga, circuit breaker và backup** cho đúng ranh giới.
+Durable solutions begin with **business specifications**: what must hold across every execution schedule, how much staleness is acceptable, whether pending responses are permitted, which faults acknowledged data must survive, and how long users can wait for service. Only then should one select **replication, quorums, consensus, caches, idempotency, outboxes, sagas, circuit breakers, and backups** for the right boundaries.
 
-Nhìn từ nền tảng khoa học máy tính, đây là nơi **logic bất biến, mô hình tính toán bất đồng bộ, phân tích độ phức tạp, thời gian và xác suất, đồng thời, giao thức mạng, lưu trữ bền và thiết kế thuật toán** gặp nhau. Hiểu các giới hạn thông tin và chi phí phối hợp giúp kỹ sư không chỉ tạo một cụm máy “còn chạy”, mà tạo ra **một hệ thống có thể giải thích khi nào sẽ trả lời, khi nào phải chờ hoặc từ chối, và vì sao dữ liệu vẫn đúng sau sự cố**.
+Seen from computer science fundamentals, this is where **invariant logic, asynchronous computation models, complexity analysis, time and probability, concurrency, network protocols, durable storage, and algorithm design** intersect. Understanding information limits and coordination costs helps engineers build not just a cluster that "stays running," but **a system that can explain when it will answer, when it must wait or reject, and why data remains correct after an incident**.

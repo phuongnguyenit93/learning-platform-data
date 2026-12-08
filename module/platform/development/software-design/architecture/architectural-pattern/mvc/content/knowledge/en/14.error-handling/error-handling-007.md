@@ -1,45 +1,45 @@
-# Phân biệt thông báo cho người dùng và thông tin chẩn đoán
+# Distinguishing User-Facing Messages from Diagnostic Information
 
-## Mục tiêu
+## Objectives
 
-Khi một thao tác trong ứng dụng MVC thất bại, hệ thống thường cần truyền thông tin đến hai nhóm đối tượng. Người dùng cần biết điều gì đã xảy ra và có thể làm gì tiếp theo. Nhóm phát triển hoặc vận hành cần đủ dữ liệu kỹ thuật để tìm nguyên nhân, đánh giá ảnh hưởng và khắc phục sự cố.
+When an operation in an MVC application fails, the system usually needs to communicate information to two distinct audiences. Users need to know what happened and what they can do next. Developers or operators need enough technical data to find the root cause, assess impact, and resolve the incident.
 
-Hai nhu cầu này có mục đích khác nhau. Nếu hiển thị nguyên exception, câu SQL hoặc stack trace cho người dùng, ứng dụng có thể làm lộ thông tin nội bộ và khiến thông báo khó hiểu. Nếu log chỉ ghi một câu chung chung như “Có lỗi xảy ra”, nhóm vận hành lại không có đủ bằng chứng để điều tra.
+These two needs serve different purposes. Displaying raw exceptions, SQL queries, or stack traces to users can expose internal details and make messages confusing. Conversely, if logs record only a vague line like "An error occurred", operations teams lack sufficient evidence to investigate.
 
-Bài học này trình bày cách tách thông báo hướng người dùng khỏi thông tin chẩn đoán, cách thiết kế mã lỗi, ghi log có cấu trúc, liên kết request với log bằng correlation ID, xử lý exception trong MVC và bảo vệ dữ liệu nhạy cảm. Ví dụ sử dụng Java và Spring.
+This lesson explains how to separate user-facing messages from diagnostic information, design error codes, write structured logs, correlate requests with logs using correlation IDs, handle exceptions in MVC, and protect sensitive data. Examples use Java and Spring.
 
-Sau khi học, người học có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích mục đích và đối tượng nhận của hai loại thông tin lỗi.
-- Viết thông báo ngắn gọn, an toàn và có hướng xử lý.
-- Thiết kế error code ổn định, độc lập với nội dung đã dịch.
-- Ghi thông tin chẩn đoán đủ để điều tra mà không làm lộ bí mật.
-- Ánh xạ lỗi trong Controller và exception handler theo từng loại client.
-- Dùng request ID hoặc trace ID để liên kết phản hồi với log.
-- Kiểm thử nội dung hiển thị, log và chính sách bảo vệ dữ liệu.
+- Explain the purpose and target audience of both types of error information.
+- Write concise, safe, and actionable user-facing messages.
+- Design stable error codes independent of translated text.
+- Record diagnostic information sufficient for investigation without leaking secrets.
+- Map errors in Controllers and exception handlers per client type.
+- Use request IDs or trace IDs to link responses with logs.
+- Test display content, logs, and data protection policies.
 
-## 1. Hai loại thông tin phục vụ hai mục đích
+## 1. Two Types of Information Serving Two Purposes
 
-Một lỗi có thể cần hai cách diễn đạt khác nhau.
+A single error often requires two different expressions.
 
-**Thông báo cho người dùng (user-facing message)** giúp người đang sử dụng ứng dụng hiểu kết quả của thao tác. Thông báo nên trả lời được những câu hỏi thực tế: thao tác có thành công không, điều gì cần sửa hoặc thử lại, và người dùng có cần liên hệ hỗ trợ hay không.
+A **user-facing message** helps the person using the application understand the outcome of an action. It should answer practical questions: did the action succeed, what needs to be corrected or retried, and whether the user needs to contact support.
 
-**Thông tin chẩn đoán (diagnostic information)** giúp người phát triển và vận hành xác định nguyên nhân kỹ thuật. Nó có thể gồm loại exception, stack trace, service hoặc dependency liên quan, request ID, trạng thái transaction, mã lỗi nội bộ và các thuộc tính có ích khác.
+**Diagnostic information** helps developers and operators identify the technical cause. It may include exception type, stack trace, involved service or dependency, request ID, transaction state, internal error code, and other useful attributes.
 
-Ví dụ, khi dịch vụ thanh toán bên ngoài không phản hồi:
+For example, when an external payment service stops responding:
 
-| Loại thông tin | Nội dung phù hợp |
+| Information Type | Appropriate Content |
 |---|---|
-| Thông báo cho người dùng | “Chưa thể xử lý thanh toán lúc này. Vui lòng thử lại sau ít phút. Mã tham chiếu: RQ-7F31.” |
-| Thông tin chẩn đoán | Timeout khi gọi payment provider, endpoint nội bộ, thời lượng 5 giây, mã request, exception cause, phiên bản dịch vụ và trạng thái retry |
+| User-facing message | "Unable to process payment right now. Please try again in a few minutes. Reference code: RQ-7F31." |
+| Diagnostic information | Timeout calling payment provider, internal endpoint, 5-second duration, request ID, exception cause, service version, and retry state |
 
-Người dùng không cần biết tên host nội bộ, cấu trúc package, câu lệnh SQL hoặc lớp Java đã ném exception. Nhóm vận hành cần những chi tiết đó khi chúng có ích cho điều tra.
+Users do not need to know internal hostnames, package structures, SQL statements, or the Java class that threw the exception. Operations teams need those details when they help with investigation.
 
-### Không dùng một thông điệp cho mọi đối tượng
+### Do Not Use One Message for Every Audience
 
-Một thông báo chung như “Lỗi hệ thống” có thể an toàn nhưng không giúp người dùng biết nên làm gì. Ngược lại, đưa toàn bộ nội dung exception vào giao diện có thể làm lộ cấu trúc nội bộ và khiến người dùng hiểu sai vấn đề.
+A generic message like "System error" may be safe, yet it does not tell the user what to do next. Conversely, dumping raw exception details into the UI leaks internal structure and misleads users.
 
-Hãy tạo hai đầu ra từ cùng một lỗi đã được phân loại:
+Generate two outputs from the same classified error:
 
     Request
        |
@@ -58,72 +58,72 @@ Hãy tạo hai đầu ra từ cùng một lỗi đã được phân loại:
     HTML / JSON           Log / Trace / Alert
     message + code        exception + context
 
-Hai đầu ra có thể chia sẻ error code hoặc request ID để liên kết với nhau, nhưng nội dung và mức chi tiết phải phù hợp với người nhận.
+Both outputs can share an error code or request ID to link together, while their content and level of detail stay tailored to each audience.
 
-## 2. Xác định thông báo hướng người dùng cần trả lời điều gì
+## 2. Determining What User-Facing Messages Must Answer
 
-Thông báo tốt không chỉ nói rằng đã xảy ra lỗi. Nó cần giúp người dùng quyết định bước tiếp theo.
+Good messages do not merely announce that an error occurred. They help users decide their next step.
 
-Một thông báo thường có ba phần:
+A message typically has three parts:
 
-1. **Kết quả:** thao tác đã thất bại, chưa hoàn tất hoặc đang được xử lý.
-2. **Hướng dẫn:** người dùng nên sửa dữ liệu, kiểm tra quyền, thử lại hay chờ kết quả.
-3. **Mã tham chiếu:** nếu cần hỗ trợ, cung cấp một mã để đội vận hành tra cứu.
+1. **Outcome:** the operation failed, is incomplete, or is still processing.
+2. **Guidance:** whether the user should fix data, check permissions, retry, or wait for results.
+3. **Reference code:** if support is needed, provide a code for operations to look up.
 
-Ví dụ:
+Examples:
 
-| Tình huống | Thông báo phù hợp |
+| Scenario | Appropriate Message |
 |---|---|
-| Email sai định dạng | “Vui lòng nhập địa chỉ email hợp lệ.” |
-| Phiên đăng nhập hết hạn | “Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.” |
-| Tài nguyên không tồn tại | “Không tìm thấy đơn hàng này hoặc bạn không thể truy cập đơn hàng.” |
-| Xung đột trạng thái | “Đơn hàng đã thay đổi. Hãy tải lại trang để xem trạng thái mới.” |
-| Dịch vụ tạm thời không khả dụng | “Dịch vụ đang bận. Vui lòng thử lại sau. Mã tham chiếu: RQ-7F31.” |
-| Lỗi không dự kiến | “Đã xảy ra lỗi khi xử lý yêu cầu. Vui lòng thử lại hoặc liên hệ hỗ trợ với mã tham chiếu.” |
+| Malformed email | "Please enter a valid email address." |
+| Session expired | "Your session has expired. Please log in again." |
+| Resource not found | "This order was not found or you cannot access it." |
+| State conflict | "The order has changed. Please reload the page to see the latest status." |
+| Service temporarily unavailable | "The service is busy. Please try again later. Reference code: RQ-7F31." |
+| Unexpected error | "An error occurred while processing the request. Please try again or contact support with your reference code." |
 
-### Nói rõ hành động tiếp theo
+### State the Next Action Clearly
 
-Thông báo “Dữ liệu không hợp lệ” quá chung nếu ứng dụng có thể chỉ rõ trường cần sửa. Thông báo “Không thể thực hiện” cũng chưa đủ nếu người dùng có thể giải quyết bằng cách tải lại dữ liệu hoặc đăng nhập lại.
+"Invalid data" is too vague if the application can point to the exact field to fix. "Action failed" is likewise insufficient if the user can resolve it by reloading data or logging in again.
 
-Tuy nhiên, không phải mọi lỗi đều có thể giải thích chi tiết. Nếu việc tiết lộ tài nguyên có tồn tại hay không tạo ra rủi ro bảo mật, có thể dùng cùng một thông báo cho cả trường hợp không tồn tại và không có quyền truy cập.
+However, not every error can be explained in detail. When disclosing whether a resource exists creates a security risk, use the same message for both not-found and unauthorized cases.
 
-### Tránh đổ lỗi cho người dùng
+### Avoid Blaming the User
 
-Dùng câu mô tả trạng thái hoặc hướng dẫn cụ thể. Tránh thông báo như “Bạn đã làm sai” hoặc “Request của bạn bị lỗi”. Người dùng cần biết điều gì cần sửa, không cần bị quy trách nhiệm.
+Use sentences describing the state or specific instructions. Avoid phrasing like "You did something wrong" or "Your request is broken". Users need to know what to fix, not be blamed.
 
-### Phân biệt lỗi với trạng thái bình thường
+### Distinguish Errors from Normal States
 
-Không phải mọi kết quả không như mong muốn đều là lỗi kỹ thuật. Ví dụ:
+Not every undesired outcome is a technical error. For example:
 
-- Khóa học đã đủ chỗ là một kết quả nghiệp vụ dự kiến.
-- Tìm kiếm không có kết quả là một trạng thái rỗng hợp lệ.
-- Người dùng chưa có quyền là một kết quả kiểm soát truy cập.
-- Database mất kết nối ngoài dự kiến là lỗi hạ tầng.
+- A full course is an expected business outcome.
+- A search returning no matches is a valid empty state.
+- A user lacking permissions is an access-control outcome.
+- An unexpected database disconnection is an infrastructure error.
 
-Việc phân loại đúng giúp chọn thông điệp, status HTTP, log level và cơ chế cảnh báo phù hợp.
+Proper classification selects the right message, HTTP status, log level, and alerting behavior.
 
-## 3. Thông tin chẩn đoán cần có gì?
+## 3. What Diagnostic Information Is Needed?
 
-Thông tin chẩn đoán cần giúp trả lời: lỗi xảy ra ở đâu, trong request nào, khi nào, ảnh hưởng đến thành phần nào và có thể tái hiện hay không.
+Diagnostic data must help answer: where did the error occur, in which request, when, which component was affected, and can it be reproduced?
 
-Tùy loại lỗi, log có thể gồm:
+Depending on error type, logs may include:
 
-- Thời điểm xảy ra và mức độ nghiêm trọng.
-- Tên sự kiện hoặc error code nội bộ.
-- Request ID, trace ID hoặc correlation ID.
-- HTTP method và route template.
-- Tên use case hoặc application service.
-- Loại exception và stack trace.
-- Dependency liên quan, chẳng hạn database hoặc payment provider.
-- Thời gian xử lý và số lần retry.
-- Trạng thái transaction hoặc kết quả thao tác nếu biết chắc.
-- Phiên bản ứng dụng, môi trường triển khai và instance xử lý.
+- Timestamp and severity level.
+- Event name or internal error code.
+- Request ID, trace ID, or correlation ID.
+- HTTP method and route template.
+- Use case or application service name.
+- Exception type and stack trace.
+- Involved dependency, such as database or payment provider.
+- Processing duration and retry attempt count.
+- Transaction status or operation outcome if known with certainty.
+- Application version, deployment environment, and handling instance.
 
-Không phải mọi log đều cần mọi trường. Một lỗi validation thường không cần stack trace. Một timeout ở dependency có thể cần thời lượng, tên dependency và số lần retry. Một lỗi không dự kiến có thể cần stack trace để xác định vị trí phát sinh.
+Not every log entry needs every field. A validation error usually does not need a stack trace. A dependency timeout may need duration, dependency name, and retry count. An unexpected bug needs a stack trace to locate where it originated.
 
-### Ghi dữ kiện, không chỉ ghi kết luận
+### Log Facts, Not Just Conclusions
 
-Log như “Lỗi thanh toán” không đủ để điều tra. Một bản ghi tốt có thể nêu sự kiện và các thuộc tính quan trọng:
+A log like "Payment error" is insufficient for investigation. A solid log entry captures the event and key attributes:
 
     {
       "level": "ERROR",
@@ -136,65 +136,65 @@ Log như “Lỗi thanh toán” không đủ để điều tra. Một bản ghi
       "exceptionType": "SocketTimeoutException"
     }
 
-Đây là ví dụ về cấu trúc, không phải một log thực tế. Hãy dùng tên trường và mã sự kiện nhất quán để công cụ log có thể lọc, nhóm và thống kê.
+This is a structural example, not a real log line. Use consistent field names and event codes so log tooling can filter, group, and aggregate.
 
-### Không ghi log mọi exception ở mọi tầng
+### Do Not Log Every Exception at Every Layer
 
-Nếu Controller, Application Service, Repository và global exception handler đều ghi cùng một exception, một lỗi sẽ tạo nhiều bản ghi trùng nhau. Điều này làm tăng chi phí và khiến việc đếm sự cố sai lệch.
+If Controller, Application Service, Repository, and the global exception handler all log the same exception, a single error creates multiple duplicate records. That raises costs and skews incident counts.
 
-Thông thường, tầng có đủ ngữ cảnh để quyết định lỗi cần được ghi nhận nên chịu trách nhiệm ghi log. Các tầng thấp hơn có thể bổ sung ngữ cảnh bằng cách ném exception có nguyên nhân gốc hoặc trả kết quả lỗi rõ ràng, thay vì log rồi ném tiếp cùng lỗi.
+Normally, the layer with enough context to decide the error must be recorded takes responsibility for logging. Lower layers can enrich context by throwing exceptions with the root cause or returning explicit error outcomes, rather than logging and rethrowing the same error.
 
-Không bắt exception rồi bỏ qua. Nếu xử lý được lỗi, hãy chuyển nó thành kết quả hoặc fallback có chủ đích; nếu không xử lý được, hãy để nó đi đến ranh giới xử lý phù hợp.
+Never catch an exception and ignore it. If you can handle it, turn it into an intentional result or fallback; if not, let it propagate to the proper handling boundary.
 
-## 4. Thiết kế error code ổn định
+## 4. Designing Stable Error Codes
 
-Error code là định danh máy đọc được cho một loại lỗi. Nó giúp client và nhóm vận hành nhận diện lỗi mà không phụ thuộc câu chữ hoặc ngôn ngữ hiển thị.
+An error code is a machine-readable identifier for an error category. It lets clients and operations identify errors independently of phrasing or display language.
 
-Ví dụ:
+Example:
 
-| Error code | Ý nghĩa | Thông báo tiếng Việt có thể dùng |
+| Error code | Meaning | Possible User Message |
 |---|---|---|
-| VALIDATION_FAILED | Dữ liệu đầu vào không đáp ứng hợp đồng | “Vui lòng kiểm tra lại các trường được đánh dấu.” |
-| RESOURCE_NOT_FOUND | Không tìm thấy hoặc không thể tiết lộ tài nguyên | “Không tìm thấy nội dung được yêu cầu.” |
-| ACCESS_DENIED | Người dùng không được phép thực hiện thao tác | “Bạn không có quyền thực hiện thao tác này.” |
-| STATE_CONFLICT | Trạng thái hiện tại không cho phép thao tác | “Dữ liệu đã thay đổi. Vui lòng tải lại và thử lại.” |
-| DEPENDENCY_UNAVAILABLE | Dịch vụ phụ thuộc tạm thời không khả dụng | “Dịch vụ đang bận. Vui lòng thử lại sau.” |
-| INTERNAL_ERROR | Lỗi không dự kiến | “Đã xảy ra lỗi. Vui lòng liên hệ hỗ trợ nếu vấn đề tiếp tục.” |
+| VALIDATION_FAILED | Input data does not meet the contract | "Please review the highlighted fields." |
+| RESOURCE_NOT_FOUND | Resource not found or cannot be disclosed | "The requested content was not found." |
+| ACCESS_DENIED | User is not allowed to perform action | "You do not have permission to perform this action." |
+| STATE_CONFLICT | Current state disallows action | "Data has changed. Please reload and try again." |
+| DEPENDENCY_UNAVAILABLE | Dependency temporarily unavailable | "The service is busy. Please try again later." |
+| INTERNAL_ERROR | Unexpected error | "An error occurred. Please contact support if the issue persists." |
 
-Error code nên:
+Error codes should be:
 
-- Ổn định qua các lần thay đổi câu chữ.
-- Có ý nghĩa rõ ràng và không trùng lặp.
-- Được tài liệu hóa cho client nếu client cần xử lý theo mã.
-- Không chứa thông tin nhạy cảm hoặc chi tiết triển khai.
-- Được ánh xạ nhất quán sang status HTTP và thông báo phù hợp.
+- Stable across wording revisions.
+- Unambiguous and non-overlapping.
+- Documented for clients if clients branch on codes.
+- Free of sensitive information or implementation details.
+- Consistently mapped to HTTP statuses and appropriate messages.
 
-Không dùng tên class exception làm error code công khai. Việc đổi tên class nội bộ không nên buộc client thay đổi. Có thể có mã lỗi nội bộ chi tiết hơn mã công khai; hai mã này không nhất thiết giống nhau.
+Do not use exception class names as public error codes. Renaming an internal class should not force clients to change. Internal error codes can be more granular than public ones; the two do not have to be identical.
 
-### Tách mã lỗi và bản dịch
+### Separating Error Codes from Translations
 
-Không nên dùng câu thông báo tiếng Việt làm khóa điều kiện trong frontend. Cùng một error code có thể được hiển thị bằng nhiều ngôn ngữ:
+Do not use display prose strings as conditional keys in frontend code. One error code can be rendered in multiple languages:
 
     errorCode = "VALIDATION_FAILED"
     message.vi = "Vui lòng kiểm tra lại dữ liệu."
     message.en = "Please review the submitted information."
 
-Với server-side rendering, message có thể được lấy từ message bundle theo locale. Với API, có thể trả error code và một thông điệp mặc định, hoặc để client dịch theo catalog đã công bố. Hãy chọn một quy ước và giữ nhất quán.
+With server-side rendering, messages can be resolved from a message bundle by locale. With APIs, either return the error code plus a default message, or let clients translate using a published catalog. Pick one convention and stay consistent.
 
-## 5. Ánh xạ lỗi trong kiến trúc MVC
+## 5. Mapping Errors in MVC Architecture
 
-Lỗi có thể xuất hiện ở nhiều tầng:
+Errors can originate across multiple layers:
 
-- Binding hoặc validation khi đọc request.
-- Application Service khi điều phối use case.
-- Domain Model khi một hành vi vi phạm bất biến.
-- Repository khi truy vấn hoặc lưu dữ liệu thất bại.
-- Adapter khi gọi dịch vụ bên ngoài.
-- View rendering hoặc serialization khi tạo response.
+- Binding or validation when reading the request.
+- Application Service when orchestrating the use case.
+- Domain Model when an action violates an invariant.
+- Repository when querying or saving data fails.
+- Adapter when calling an external service.
+- View rendering or serialization when producing the response.
 
-Mỗi tầng nên diễn đạt lỗi ở mức phù hợp với trách nhiệm của nó. Controller hoặc exception handler tại ranh giới web chuyển lỗi thành HTTP response và thông báo cho người dùng.
+Each layer should express errors at a level matching its responsibility. The Controller or exception handler at the web boundary translates errors into HTTP responses and user messages.
 
-### Luồng xử lý lỗi
+### Error Handling Flow
 
     HTTP request
          |
@@ -223,9 +223,9 @@ Mỗi tầng nên diễn đạt lỗi ở mức phù hợp với trách nhiệm 
          v                         v
     HTML / JSON               Log / Trace system
 
-Application layer không nên trả trực tiếp HttpStatus hoặc ResponseEntity. Nó có thể ném exception chuyên biệt hoặc trả một result type. Web adapter chịu trách nhiệm ánh xạ sang HTTP.
+The application layer should not return `HttpStatus` or `ResponseEntity` directly. It can throw dedicated exceptions or return a result type. The web adapter is responsible for mapping to HTTP.
 
-### Ví dụ exception nghiệp vụ
+### Business Exception Example
 
     public class CourseFullException extends RuntimeException {
         public CourseFullException() {
@@ -233,11 +233,11 @@ Application layer không nên trả trực tiếp HttpStatus hoặc ResponseEnti
         }
     }
 
-Application Service hoặc domain có thể ném exception này khi điều kiện sức chứa không được đáp ứng. Chuỗi message trong exception ở đây phục vụ nội bộ; Controller không nên mặc định trả nguyên chuỗi đó cho client.
+An Application Service or domain object can throw this exception when the capacity condition is unmet. The message string inside the exception serves internal purposes; Controllers should not return that raw string to clients by default.
 
-### Xử lý tập trung bằng Spring
+### Centralized Handling with Spring
 
-Với API, có thể dùng @RestControllerAdvice để chuyển lỗi thành response thống nhất:
+For APIs, `@RestControllerAdvice` can turn errors into consistent responses:
 
     public record ApiError(
             String code,
@@ -261,7 +261,7 @@ Với API, có thể dùng @RestControllerAdvice để chuyển lỗi thành res
 
             ApiError body = new ApiError(
                     "STATE_CONFLICT",
-                    "Khóa học đã đủ chỗ. Vui lòng chọn khóa học khác.",
+                    "The course is full. Please choose another course.",
                     requestId);
 
             return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
@@ -283,7 +283,7 @@ Với API, có thể dùng @RestControllerAdvice để chuyển lỗi thành res
 
             ApiError body = new ApiError(
                     "INTERNAL_ERROR",
-                    "Đã xảy ra lỗi khi xử lý yêu cầu. Mã tham chiếu: "
+                    "An error occurred while processing the request. Reference code: "
                             + requestId,
                     requestId);
 
@@ -293,40 +293,40 @@ Với API, có thể dùng @RestControllerAdvice để chuyển lỗi thành res
         }
     }
 
-Đây là ví dụ minh họa. Trong ứng dụng thật, request ID nên được tạo và lưu ở một filter/interceptor dùng chung, thay vì tự tạo trong từng handler. Cần tránh xử lý lại exception đã được framework ánh xạ hoặc ghi log trùng lặp. Các lỗi validation, không tìm thấy và không có quyền nên có handler hoặc cơ chế ánh xạ riêng phù hợp với hợp đồng.
+This is an illustrative example. In a real application, the request ID should be created and stored in a shared filter/interceptor rather than built inside each handler. Avoid re-handling exceptions already mapped by the framework or logging duplicates. Validation, not-found, and unauthorized errors should have dedicated handlers or mapping aligned with the contract.
 
-### HTML và JSON cần cách trình bày khác nhau
+### HTML and JSON Need Different Presentations
 
-Một lỗi validation trong form HTML thường trả lại cùng template, kèm lỗi cạnh trường. API JSON trả status và error representation để client tự hiển thị. Cùng một loại lỗi nghiệp vụ có thể được trình bày theo hai cách khác nhau tùy client.
+A validation error in an HTML form usually returns the same template with field-adjacent errors. A JSON API returns a status and error representation for the client to display. The same business error can be presented in two ways depending on the client.
 
-Không nên để một exception handler toàn cục luôn trả JSON cho mọi request nếu ứng dụng cũng phục vụ HTML. Có thể tách advice theo package, controller type hoặc media type, hoặc để handler trả representation phù hợp với loại endpoint.
+Do not let one global exception handler always return JSON for every request if the application also serves HTML. Scope advices by package, controller type, or media type, or have handlers return representations matching the endpoint kind.
 
-## 6. Dùng request ID và correlation ID để nối hai đầu thông tin
+## 6. Using Request IDs and Correlation IDs to Connect Both Outputs
 
-Thông báo hướng người dùng có thể cung cấp một mã tham chiếu. Nhóm vận hành dùng mã đó để tìm log liên quan mà không cần người dùng gửi stack trace hoặc dữ liệu nhạy cảm.
+User-facing messages can provide a reference code. Operations teams use that code to locate related logs without asking users to send stack traces or sensitive data.
 
-Một request ID thường định danh một request đơn lẻ. Correlation ID có thể được dùng để liên kết nhiều thao tác thuộc cùng một luồng nghiệp vụ. Trace ID thường được hệ thống tracing phân phối dùng để liên kết các span qua nhiều service.
+A request ID typically identifies a single request. A correlation ID can link multiple operations belonging to one business flow. A trace ID is typically used by distributed tracing systems to link spans across services.
 
-Các khái niệm này có thể được triển khai cùng nhau nhưng không nên tùy tiện coi chúng là một giá trị duy nhất:
+These concepts can be deployed together, though they should not arbitrarily be treated as one single value:
 
-| Định danh | Phạm vi thường gặp | Mục đích |
+| Identifier | Common Scope | Purpose |
 |---|---|---|
-| Request ID | Một request đến một service | Tìm log của request đó |
-| Correlation ID | Một luồng nghiệp vụ qua nhiều request/service | Liên kết các hoạt động liên quan |
-| Trace ID | Một distributed trace | Xem quan hệ và thời gian của các span |
+| Request ID | One request to one service | Locate logs for that request |
+| Correlation ID | One business flow across multiple requests/services | Link related activities |
+| Trace ID | One distributed trace | Inspect relationships and timings of spans |
 
-### Luồng sử dụng request ID
+### Request ID Flow
 
-1. Filter nhận request và kiểm tra header định danh theo chính sách.
-2. Nếu không có ID hợp lệ, server tạo một ID mới.
-3. ID được đặt vào request context và logging context.
-4. Mọi log trong quá trình xử lý có thể ghi cùng ID.
-5. Response trả ID trong header hoặc error body.
-6. Người dùng có thể cung cấp mã đó khi liên hệ hỗ trợ.
+1. A filter receives the request and inspects identifier headers per policy.
+2. If no valid ID exists, the server generates a new ID.
+3. The ID is placed in the request context and logging context.
+4. All logs during execution can record the same ID.
+5. The response returns the ID in a header or error body.
+6. Users can provide that code when contacting support.
 
-Không nên tin tưởng mù quáng một header do client gửi. Nếu cho phép client cung cấp correlation ID, cần giới hạn độ dài, ký tự và tránh dùng nó làm dữ liệu xác thực. Một request ID do server tạo sẽ dễ kiểm soát hơn.
+Never blindly trust a client-sent header. If clients are allowed to pass a correlation ID, restrict its length and character set and avoid treating it as authentication data. Server-generated request IDs are easier to control.
 
-### Ví dụ filter đơn giản
+### Simple Filter Example
 
     public class RequestIdFilter extends OncePerRequestFilter {
         private static final String HEADER = "X-Request-Id";
@@ -351,17 +351,17 @@ Không nên tin tưởng mù quáng một header do client gửi. Nếu cho phé
         }
     }
 
-Ví dụ này luôn tạo ID mới để đơn giản hóa. Nếu hệ thống cần tiếp nhận ID từ gateway, hãy xác thực và chuẩn hóa header đó theo một quy tắc rõ ràng. MDC phải được dọn trong finally vì thread có thể được tái sử dụng cho request khác. Với tác vụ bất đồng bộ, logging context cần được truyền qua executor theo cơ chế phù hợp; không giả định MDC tự động đi theo mọi thread.
+This example always generates a new ID for simplicity. If the system accepts IDs from a gateway, validate and normalize that header under a clear rule. MDC must be cleared in `finally` because threads can be reused for subsequent requests. For async work, logging context must be propagated through the executor appropriately; never assume MDC automatically crosses threads.
 
-### Không đưa mã tham chiếu vào làm lộ thông tin
+### Do Not Let Reference Codes Leak Information
 
-Request ID nên là giá trị ngẫu nhiên hoặc không thể đoán theo cách có thể truy cập tài nguyên. Nó chỉ giúp tìm log, không phải token truy cập, mã xác nhận danh tính hoặc bằng chứng người dùng có quyền xem dữ liệu.
+A request ID should be random or unguessable in ways that grant resource access. It is only for looking up logs—not an access token, identity proof, or evidence of permission to view data.
 
-## 7. Ghi log có cấu trúc và chọn log level
+## 7. Structured Logging and Choosing Log Levels
 
-Log có cấu trúc lưu sự kiện dưới dạng các trường riêng biệt thay vì chỉ một chuỗi tự do. Công cụ log có thể lọc theo event, request ID, service, exception type hoặc dependency.
+Structured logging stores events as distinct fields rather than plain free-form strings. Log tools can filter by event, request ID, service, exception type, or dependency.
 
-Ví dụ với SLF4J:
+Example with SLF4J:
 
     private static final Logger log =
             LoggerFactory.getLogger(PaymentService.class);
@@ -377,83 +377,83 @@ Ví dụ với SLF4J:
             durationMs,
             exception);
 
-Khi dùng backend hỗ trợ JSON logging, các placeholder và thuộc tính có thể được xuất thành field riêng. Không cần tự nối một JSON string bằng tay.
+When using a backend supporting JSON logging, placeholders and attributes can be emitted as separate fields. There is no need to concatenate JSON strings manually.
 
-### Chọn mức độ log
+### Choosing Log Levels
 
-| Level | Dùng khi | Ví dụ |
+| Level | When to Use | Example |
 |---|---|---|
-| TRACE | Cần chi tiết rất sâu trong điều tra tạm thời | Dòng xử lý nội bộ có chọn lọc |
-| DEBUG | Thông tin phát triển hoặc chẩn đoán chi tiết | Nhánh xử lý được chọn, tham số không nhạy cảm |
-| INFO | Sự kiện vận hành bình thường có ý nghĩa | Use case hoàn tất, tác vụ nền bắt đầu |
-| WARN | Bất thường có thể xử lý hoặc chưa gây gián đoạn nghiêm trọng | Retry thành công, dependency tạm thời chậm |
-| ERROR | Thao tác thất bại cần điều tra hoặc can thiệp | Transaction thất bại, request không hoàn thành do lỗi không dự kiến |
+| TRACE | Very deep detail needed during temporary investigation | Selective internal execution traces |
+| DEBUG | Detailed development or diagnostic info | Selected branch, non-sensitive parameters |
+| INFO | Significant normal operational events | Use case completed, background job started |
+| WARN | Handleable anomaly or non-critical disruption | Retry succeeded, dependency temporarily slow |
+| ERROR | Failed operation requiring investigation or intervention | Transaction failed, request aborted due to unexpected error |
 
-Không nên log mọi lỗi validation ở mức ERROR. Người dùng nhập sai dữ liệu là tình huống thường gặp và thường được phản hồi bằng 4xx. Có thể thống kê bằng metric hoặc log mức DEBUG/INFO có chọn lọc nếu cần phân tích xu hướng.
+Do not log every validation error at `ERROR`. Users entering invalid data is routine and typically answered with `4xx`. Track trends with metrics or selective `DEBUG`/`INFO` logs if needed.
 
-Lỗi hạ tầng lặp lại có thể cần cảnh báo dựa trên tỷ lệ, thời lượng hoặc số lần thất bại, thay vì chỉ dựa vào một bản ghi ERROR đơn lẻ.
+Repeated infrastructure errors may require alerts based on rate, duration, or failure count rather than a single `ERROR` log entry.
 
-### Ghi log một lần ở nơi có đủ ngữ cảnh
+### Log Once Where Enough Context Exists
 
-Một exception có thể đi qua nhiều tầng. Nếu mỗi tầng log stack trace rồi ném tiếp, cùng một lỗi sẽ xuất hiện nhiều lần. Hãy chọn một ranh giới chịu trách nhiệm ghi nhận lỗi cuối cùng, thường là exception handler hoặc nơi xử lý tác vụ nền. Tầng thấp hơn chỉ log khi nó xử lý một tình huống riêng và không ném tiếp cùng lỗi theo cách gây trùng.
+An exception may traverse multiple layers. If every layer logs the stack trace and rethrows, the same error appears repeatedly. Pick one boundary responsible for final error logging—typically the exception handler or background-task runner. Lower layers log only when handling a distinct situation without rethrowing the same error redundantly.
 
-Với lỗi được chuyển thành kết quả dự kiến, không cần ghi stack trace như lỗi không dự kiến. Có thể ghi một event nghiệp vụ ở mức phù hợp.
+For errors converted into expected outcomes, do not log stack traces as if they were unexpected bugs. A business event can be recorded at an appropriate level.
 
-## 8. Bảo vệ dữ liệu cá nhân và bí mật trong log
+## 8. Protecting Personal Data and Secrets in Logs
 
-Diagnostic information không đồng nghĩa với việc ghi mọi thứ hệ thống biết. Log thường được lưu lâu, tập trung ở nền tảng dùng chung và có nhiều người truy cập. Vì vậy, dữ liệu log cần được giảm thiểu và bảo vệ.
+Diagnostic information does not mean recording everything the system knows. Logs are often retained long-term, centralized on shared platforms, and accessible to many people. Therefore, log data must be minimized and protected.
 
-Không ghi:
+Do not log:
 
-- Mật khẩu hoặc mã PIN.
-- Access token, refresh token, session ID hoặc cookie xác thực.
-- Khóa API, private key hoặc secret.
-- Toàn bộ thông tin thẻ thanh toán.
-- Request body chứa dữ liệu cá nhân nếu không thực sự cần.
-- Nội dung tệp tải lên.
-- Stack trace hoặc cấu hình nội bộ vào response công khai.
+- Passwords or PINs.
+- Access tokens, refresh tokens, session IDs, or authentication cookies.
+- API keys, private keys, or secrets.
+- Full payment card details.
+- Request bodies containing personal data unless strictly necessary.
+- Uploaded file contents.
+- Stack traces or internal configuration in public responses.
 
-Cẩn trọng với email, số điện thoại, địa chỉ, mã định danh cá nhân, thông tin sức khỏe và dữ liệu tài chính. Nếu cần đối chiếu, hãy cân nhắc dùng ID nội bộ, dữ liệu đã che bớt hoặc giá trị giả danh hóa theo chính sách.
+Exercise caution with emails, phone numbers, addresses, national IDs, health information, and financial data. When correlation is needed, consider internal IDs, masked values, or pseudonymized values per policy.
 
-Ví dụ:
+Examples:
 
-| Dữ liệu đầu vào | Ghi log phù hợp hơn |
+| Input Data | Better Log Representation |
 |---|---|
-| Email đầy đủ | User ID hoặc email đã che bớt nếu thực sự cần |
-| Authorization header | Không ghi giá trị header |
-| Thông tin thẻ | Payment reference do hệ thống tạo |
-| Nội dung tìm kiếm | Chỉ ghi nếu cần cho vận hành và đã đánh giá quyền riêng tư |
-| Request body lớn | Ghi kích thước, loại request và request ID |
+| Full email | User ID or masked email if strictly needed |
+| Authorization header | Do not log header value |
+| Card details | System-generated payment reference |
+| Search query text | Log only if operationally needed and privacy-reviewed |
+| Large request body | Log size, request type, and request ID |
 
-### Che dữ liệu không phải giải pháp cho mọi trường hợp
+### Masking Is Not a Universal Solution
 
-Masking như thay một phần email bằng dấu sao có thể giảm rủi ro nhưng vẫn có thể nhận diện người dùng. Hãy ưu tiên không thu thập dữ liệu không cần thiết. Nếu log cần chứa dữ liệu cá nhân, xác định mục đích, thời hạn lưu, quyền truy cập và quy trình xóa theo chính sách tổ chức.
+Masking, such as replacing part of an email with asterisks, reduces risk yet may still identify users. Prefer not collecting unnecessary data. When logs must contain personal data, define purpose, retention period, access rights, and deletion procedures per organizational policy.
 
-### Giới hạn quyền truy cập log
+### Restricting Log Access
 
-Log có thể chứa thông tin nội bộ có giá trị cao. Cần:
+Logs can hold high-value internal information. Ensure you:
 
-- Chỉ cấp quyền cho người cần điều tra hoặc vận hành.
-- Bảo vệ log khi truyền và khi lưu.
-- Có audit trail cho truy cập dữ liệu log nhạy cảm.
-- Đặt thời hạn lưu và cơ chế xóa.
-- Ngăn log injection bằng cách xử lý ký tự xuống dòng và dữ liệu không tin cậy phù hợp với logger/format.
-- Không để log công khai qua endpoint hoặc file tĩnh.
+- Grant access only to people who need to investigate or operate.
+- Protect logs in transit and at rest.
+- Maintain an audit trail for accessing sensitive log data.
+- Set retention periods and deletion mechanisms.
+- Prevent log injection by handling newlines and untrusted inputs appropriately for your logger/format.
+- Never expose logs publicly via endpoints or static files.
 
-## 9. Không tiết lộ chi tiết kỹ thuật trong response
+## 9. Never Expose Technical Details in Responses
 
-Thông tin phản hồi gửi ra ngoài cần được kiểm soát. Một response lỗi không nên chứa:
+Outbound response data must be controlled. An error response should not contain:
 
-- Tên lớp Java hoặc package nội bộ.
-- Stack trace.
-- Câu SQL và tên bảng.
-- Đường dẫn file hệ thống.
-- Host, IP hoặc tên dịch vụ nội bộ không cần thiết.
-- Nội dung exception thô từ thư viện bên ngoài.
-- Thông tin cấu hình hoặc secret.
-- Giá trị dữ liệu nhạy cảm của người dùng khác.
+- Internal Java class or package names.
+- Stack traces.
+- SQL queries and table names.
+- Filesystem paths.
+- Unnecessary internal hostnames, IPs, or service names.
+- Raw exception messages from third-party libraries.
+- Configuration details or secrets.
+- Sensitive data values belonging to other users.
 
-Ví dụ response không an toàn:
+Unsafe response example:
 
     {
       "error": "org.hibernate.exception.SQLGrammarException",
@@ -461,116 +461,116 @@ Ví dụ response không an toàn:
       "stackTrace": "com.example.internal.CustomerRepository..."
     }
 
-Response an toàn hơn:
+Safer response:
 
     {
       "code": "INTERNAL_ERROR",
-      "message": "Đã xảy ra lỗi khi xử lý yêu cầu.",
+      "message": "An error occurred while processing the request.",
       "requestId": "rq-7f31"
     }
 
-Thông tin kỹ thuật chi tiết được giữ trong hệ thống chẩn đoán với quyền truy cập phù hợp. Người dùng có thể cung cấp request ID để đội hỗ trợ tìm đúng bản ghi.
+Detailed technical data stays in the diagnostic system with appropriate access controls. Users can give the request ID to support to locate the exact record.
 
-### Không xác nhận sự tồn tại của tài nguyên nhạy cảm
+### Do Not Confirm Existence of Sensitive Resources
 
-Trong một số hệ thống, trả “Tài khoản này tồn tại nhưng bạn không có quyền” có thể giúp kẻ tấn công dò danh sách tài khoản. Có thể dùng thông báo chung và status phù hợp theo chính sách bảo mật. Quyết định này phụ thuộc threat model và hợp đồng sản phẩm.
+In some systems, returning "This account exists but you lack permission" can help attackers enumerate accounts. Use generic messages and appropriate status codes per security policy. This decision depends on the threat model and product contract.
 
-### Không hiển thị thông điệp exception từ nhà cung cấp
+### Do Not Display Provider Exception Messages
 
-Thông điệp từ database, payment provider hoặc thư viện có thể chứa URL nội bộ, tên bảng, mã tài khoản hoặc dữ liệu request. Hãy ánh xạ sang error code và câu chữ do ứng dụng kiểm soát.
+Messages from databases, payment providers, or libraries can include internal URLs, table names, account IDs, or request data. Map them to application-controlled error codes and wording.
 
-## 10. Phân loại lỗi để chọn cách phản hồi và chẩn đoán
+## 10. Classifying Errors to Choose Responses and Diagnostics
 
-Một phân loại rõ ràng giúp ứng dụng tránh dùng cùng một cách xử lý cho mọi lỗi.
+A clear classification prevents using the same handling for every error.
 
-| Nhóm lỗi | Ví dụ | Phản hồi người dùng | Chẩn đoán |
+| Error Category | Example | User Response | Diagnostics |
 |---|---|---|---|
-| Validation | Email sai định dạng | Nêu trường cần sửa | Field, constraint, request ID; thường không cần stack trace |
-| Authentication | Token hết hạn | Yêu cầu đăng nhập lại | Loại xác thực thất bại, không ghi token |
-| Authorization | Không có quyền sửa tài nguyên | Thông báo không có quyền hoặc không tìm thấy theo chính sách | Actor ID nội bộ, resource ID nếu an toàn, policy bị từ chối |
-| Business conflict | Đơn hàng đã được xử lý | Nêu trạng thái hiện tại và bước tiếp theo | Use case, aggregate/version, error code |
-| Dependency failure | Database hoặc API ngoài không khả dụng | Thông báo tạm thời, có thể thử lại | Dependency, timeout, retry count, exception cause |
-| Unexpected defect | Null pointer hoặc lỗi lập trình | Thông báo chung và request ID | Stack trace, release version, trace ID |
-| Client cancellation | Người dùng đóng kết nối | Thường không cần thông báo lỗi mới | Ghi nhận có chọn lọc nếu ảnh hưởng vận hành |
+| Validation | Malformed email | State field to fix | Field, constraint, request ID; usually no stack trace |
+| Authentication | Expired token | Prompt to log in again | Failure type, never log token |
+| Authorization | No permission to edit resource | Unauthorized or not-found message per policy | Internal actor ID, safe resource ID, denied policy |
+| Business conflict | Order already processed | State current status and next step | Use case, aggregate/version, error code |
+| Dependency failure | Database or external API unavailable | Temporary notice, retryable | Dependency, timeout, retry count, exception cause |
+| Unexpected defect | Null pointer or programming bug | Generic message and request ID | Stack trace, release version, trace ID |
+| Client cancellation | User closed connection | Usually no new error message needed | Log selectively if operationally impactful |
 
-Không phải lỗi nào cũng cần log ở mức ERROR. Một request bị client hủy có thể là hành vi bình thường. Một lần retry thành công có thể là WARN hoặc metric tùy mức độ. Hãy chọn theo tác động thực tế và chính sách vận hành.
+Not every error requires `ERROR` logging. A client-cancelled request can be normal behavior. A successful retry might be `WARN` or a metric depending on severity. Choose according to actual impact and operational policy.
 
-## 11. Liên kết lỗi với tracing và monitoring
+## 11. Linking Errors with Tracing and Monitoring
 
-Log giúp xem sự kiện riêng lẻ. Metrics cho thấy xu hướng và tỷ lệ. Distributed tracing cho biết một request đi qua các thành phần nào và mất thời gian ở đâu. Ba loại dữ liệu bổ sung cho nhau.
+Logs show individual events. Metrics reveal trends and rates. Distributed tracing shows which components a request traversed and where time was spent. These three signals complement one another.
 
 ### Logs
 
-Dùng để xem chi tiết một lần xảy ra lỗi: exception, request ID, tham số an toàn và hành động đã thực hiện.
+Used to inspect details of a single error occurrence: exception, request ID, safe parameters, and actions taken.
 
 ### Metrics
 
-Dùng để theo dõi số lượng hoặc tỷ lệ, ví dụ:
+Used to track counts or rates, such as:
 
-- Số request trả 5xx theo phút.
-- Tỷ lệ timeout của payment provider.
-- Số lần retry.
-- Thời gian phản hồi p95/p99.
-- Số lỗi validation theo endpoint.
+- Requests returning 5xx per minute.
+- Payment provider timeout rate.
+- Retry counts.
+- p95/p99 response latency.
+- Validation errors per endpoint.
 
-Không gắn ID người dùng, request ID hoặc dữ liệu có cardinality cao vào metric label. Điều đó có thể làm hệ thống metrics tăng số chuỗi thời gian rất lớn. Dùng metric label có tập giá trị giới hạn như service, route template, status class hoặc error category.
+Do not attach user IDs, request IDs, or high-cardinality data as metric labels. That can explode time-series cardinality in monitoring systems. Use bounded label values such as service, route template, status class, or error category.
 
 ### Tracing
 
-Trace liên kết các span của một request qua gateway, web service, database và dịch vụ ngoài. Trace ID có thể được ghi cùng log để chuyển từ dashboard sang log hoặc ngược lại.
+Traces link spans of a request across gateway, web service, database, and external services. Trace IDs can be logged alongside events to jump between dashboards and logs.
 
-Không phải mọi ứng dụng MVC đơn giản đều cần một hệ thống tracing phân tán. Có thể bắt đầu bằng request ID và structured logging; thêm tracing khi ứng dụng có nhiều service hoặc cần điều tra latency xuyên hệ thống.
+Not every simple MVC application needs a distributed tracing system. You can start with request IDs and structured logging; add tracing when the app spans multiple services or needs cross-system latency investigation.
 
-### Alert theo tác động
+### Impact-Based Alerting
 
-Cảnh báo nên phản ánh ảnh hưởng đến người dùng hoặc mục tiêu vận hành, chẳng hạn tỷ lệ 5xx vượt ngưỡng trong một khoảng thời gian, latency tăng kéo dài hoặc dependency quan trọng không khả dụng. Một exception đơn lẻ không phải lúc nào cũng cần đánh thức người trực vận hành.
+Alerts should reflect user impact or operational goals, such as 5xx rate exceeding a threshold over a window, sustained latency spikes, or critical dependencies becoming unavailable. A single isolated exception does not always justify waking an on-call engineer.
 
-## 12. Thiết kế thông báo cho HTML và API
+## 12. Designing Messages for HTML and APIs
 
-Cùng một lỗi có thể được trình bày khác nhau tùy loại client.
+The same error can be presented differently depending on the client.
 
-### Form HTML
+### HTML Forms
 
-Với lỗi validation, trả lại template và gắn lỗi với trường. Với lỗi nghiệp vụ như khóa học đã đóng, có thể hiển thị thông báo ở đầu form hoặc trang chi tiết. Với lỗi không dự kiến, render trang lỗi thân thiện có request ID.
+For validation errors, return the template with errors attached to fields. For business errors such as a closed course, display a banner at the top of the form or detail page. For unexpected errors, render a friendly error page containing the request ID.
 
-Thông báo nên được đặt ở vị trí dễ nhận biết, có ngữ nghĩa HTML phù hợp và không chỉ dựa vào màu sắc. Nếu lỗi xuất hiện cạnh trường, liên kết nó với input bằng label và thuộc tính hỗ trợ accessibility.
+Messages should sit in prominent positions with semantic HTML and not rely on color alone. When errors appear next to fields, link them to inputs using labels and accessibility attributes.
 
-### REST API
+### REST APIs
 
-API nên trả status, error code và body có cấu trúc. Có thể dùng Problem Details theo RFC 9457 hoặc một error DTO riêng đã được công bố. Nếu dùng request ID, hãy nhất quán giữa header và body.
+APIs should return status, error code, and a structured body. Use RFC 9457 Problem Details or a published custom error DTO. When using request IDs, keep headers and bodies consistent.
 
-Ví dụ Problem Details có phần mở rộng:
+Problem Details example with extension:
 
     {
       "type": "https://api.example.test/problems/internal-error",
       "title": "Request failed",
       "status": 500,
-      "detail": "Đã xảy ra lỗi khi xử lý yêu cầu.",
+      "detail": "An error occurred while processing the request.",
       "requestId": "rq-7f31"
     }
 
-Không nên đưa stack trace vào extension field. API có thể cung cấp đường dẫn tài liệu lỗi công khai nếu điều đó giúp client hiểu cách xử lý.
+Do not put stack traces into extension fields. APIs may provide links to public error documentation if that helps clients handle failures.
 
-### Đồng nhất giữa nhiều kênh
+### Consistency Across Channels
 
-Nếu cùng một use case được gọi từ HTML Controller và REST Controller, hãy dùng cùng error code nội bộ hoặc application error type. Mỗi adapter chịu trách nhiệm chuyển thành message và representation phù hợp. Điều này tránh việc cùng một lỗi có ý nghĩa khác nhau chỉ vì client gọi endpoint khác.
+If the same use case is invoked from both an HTML Controller and a REST Controller, use the same internal error code or application error type. Each adapter translates it into the right message and representation. This avoids one error having different meanings solely because clients called different endpoints.
 
-## 13. Kiểm thử thông báo và thông tin chẩn đoán
+## 13. Testing Messages and Diagnostic Information
 
-Kiểm thử cần xác nhận cả hai đầu ra: người dùng nhận đúng thông tin, còn log có đủ ngữ cảnh mà không làm lộ dữ liệu nhạy cảm.
+Tests must verify both outputs: users receive accurate guidance, while logs hold sufficient context without leaking sensitive data.
 
-| Tình huống | Kiểm tra thông báo | Kiểm tra chẩn đoán |
+| Scenario | Message Verification | Diagnostic Verification |
 |---|---|---|
-| Validation thất bại | Hiển thị đúng trường và hướng sửa | Không log stack trace như lỗi hệ thống |
-| Không có quyền | Không tiết lộ tài nguyên nếu chính sách yêu cầu | Ghi nhận loại từ chối và request ID an toàn |
-| Dependency timeout | Thông báo tạm thời và mã tham chiếu | Có dependency, duration, retry và exception |
-| Lỗi không dự kiến | Message chung, không có chi tiết nội bộ | Stack trace và trace/request ID được ghi |
-| Lỗi lặp | Không tạo thông báo gây hoang mang liên tục | Metrics/alert thể hiện tỷ lệ và xu hướng |
-| Request chứa token | Không trả lại token | Log không chứa token hoặc cookie |
+| Validation failed | Shows right field and fix guidance | Does not log stack trace as system error |
+| Unauthorized | Does not disclose resource if policy requires | Safely records denial type and request ID |
+| Dependency timeout | Temporary notice and reference code | Includes dependency, duration, retry, and exception |
+| Unexpected error | Generic message, no internal details | Stack trace and trace/request ID recorded |
+| Repeated errors | Does not emit alarming messages continuously | Metrics/alerts show rates and trends |
+| Request with token | Token not returned | Logs contain no token or cookie |
 
-### Unit test cho error mapping
+### Unit Testing Error Mapping
 
-Có thể kiểm tra mapper chuyển application error thành error code và thông báo:
+Verify the mapper converts application errors into error codes and messages:
 
     @Test
     void mapsCourseFullToPublicConflictMessage() {
@@ -583,9 +583,9 @@ Có thể kiểm tra mapper chuyển application error thành error code và th�
         assertFalse(error.message().contains("CourseFullException"));
     }
 
-### Controller test
+### Controller Tests
 
-Với MockMvc, kiểm tra status, body và header:
+With MockMvc, check status, body, and headers:
 
     mockMvc.perform(post("/api/courses/{id}/registrations", courseId))
         .andExpect(status().isConflict())
@@ -595,86 +595,86 @@ Với MockMvc, kiểm tra status, body và header:
         .andExpect(content().string(
                 not(containsString("stackTrace"))));
 
-Tên field và status trong test phải khớp hợp đồng thực tế của ứng dụng.
+Field names and status codes in tests must match the application's actual contract.
 
-### Kiểm thử log
+### Testing Logs
 
-Có thể dùng appender kiểm thử hoặc log capture để xác nhận:
+Use a test appender or log capture to verify:
 
-- Event có request ID.
-- Exception không bị mất khi cần điều tra.
-- Không có authorization header, password hoặc token trong log.
-- Một exception không bị ghi stack trace lặp ở nhiều tầng.
-- Log level phù hợp với nhóm lỗi.
+- Events contain the request ID.
+- Exceptions are not lost when needed for investigation.
+- No authorization headers, passwords, or tokens appear in logs.
+- One exception does not have its stack trace logged redundantly across layers.
+- Log levels match the error category.
 
-Không nên chỉ kiểm tra rằng “có một log”. Hãy kiểm tra các trường chẩn đoán quan trọng và việc dữ liệu nhạy cảm đã được loại bỏ.
+Do not merely assert that "a log exists". Verify key diagnostic fields and confirm sensitive data has been stripped.
 
-## 14. Các sai lầm thường gặp
+## 14. Common Mistakes
 
-### Trả nguyên exception cho client
+### Returning Raw Exceptions to Clients
 
-Điều này có thể làm lộ cấu trúc nội bộ và dữ liệu nhạy cảm. Hãy dùng error code và thông điệp công khai do ứng dụng kiểm soát.
+This can leak internal structure and sensitive data. Use application-controlled error codes and public messages.
 
-### Chỉ trả một thông báo chung
+### Returning Only One Generic Message
 
-“Có lỗi xảy ra” không giúp người dùng sửa dữ liệu hoặc biết có nên thử lại. Hãy nêu hướng hành động phù hợp và mã tham chiếu khi cần.
+"An error occurred" does not help users fix data or know whether to retry. Provide appropriate guidance and a reference code when needed.
 
-### Log thiếu ngữ cảnh
+### Logs Lacking Context
 
-Một dòng “Database error” không cho biết request nào, thao tác nào hoặc dependency nào gặp lỗi. Hãy thêm request ID, use case và tên dependency an toàn.
+A line saying "Database error" does not reveal which request, operation, or dependency failed. Include request ID, use case, and safe dependency name.
 
-### Ghi toàn bộ request body
+### Logging Full Request Bodies
 
-Request body có thể chứa mật khẩu, token, dữ liệu cá nhân hoặc nội dung tệp. Chỉ ghi những trường đã được đánh giá là cần thiết và an toàn.
+Request bodies may contain passwords, tokens, personal data, or file contents. Log only fields evaluated as necessary and safe.
 
-### Ghi exception ở mọi tầng
+### Logging Exceptions at Every Layer
 
-Log trùng làm nhiễu điều tra và tăng chi phí. Chọn một nơi chịu trách nhiệm ghi nhận lỗi cuối cùng; bổ sung ngữ cảnh qua exception hoặc structured fields.
+Duplicate logs clutter investigations and inflate costs. Pick a single boundary responsible for final error recording; add context via exceptions or structured fields.
 
-### Dùng message làm logic
+### Using Message Strings for Logic
 
-Frontend không nên so sánh chuỗi “Khóa học đã đủ chỗ” để quyết định hành vi. Hãy dùng error code ổn định và để message phục vụ hiển thị.
+Frontends should not compare strings like "The course is full" to drive behavior. Use stable error codes and keep messages for display.
 
-### Hiển thị thông tin khác nhau gây lộ dữ liệu
+### Revealing Data Through Differing Messages
 
-Thông báo “tài khoản không tồn tại” khác với “mật khẩu sai” có thể hỗ trợ dò tài khoản. Cần xem xét chính sách thông báo theo rủi ro của endpoint.
+Different messages like "account does not exist" vs. "wrong password" can assist account enumeration. Review messaging policies against endpoint risks.
 
-### Không dọn logging context
+### Forgetting to Clear Logging Context
 
-MDC hoặc context gắn với thread có thể bị giữ lại khi thread được tái sử dụng. Luôn dọn context trong finally và truyền context có chủ đích qua tác vụ bất đồng bộ.
+MDC or thread-bound context can linger when threads are reused. Always clear context in `finally` and propagate context explicitly across async tasks.
 
-## 15. Quy trình thiết kế một luồng xử lý lỗi
+## 15. Process for Designing an Error-Handling Flow
 
-Khi bổ sung xử lý lỗi cho endpoint hoặc use case, có thể đi theo trình tự:
+When adding error handling for an endpoint or use case, follow this order:
 
-1. Liệt kê các lỗi có thể xảy ra ở binding, validation, domain, persistence và dependency.
-2. Phân biệt kết quả nghiệp vụ dự kiến với lỗi kỹ thuật không dự kiến.
-3. Đặt error code ổn định cho các loại lỗi cần công khai hoặc giám sát.
-4. Viết thông báo hướng người dùng với bước tiếp theo phù hợp.
-5. Xác định diagnostic fields cần ghi và nơi chịu trách nhiệm ghi log.
-6. Tạo request ID hoặc sử dụng trace ID để liên kết response với log.
-7. Ánh xạ lỗi ở Controller hoặc exception advice theo loại client.
-8. Loại bỏ secret và dữ liệu cá nhân không cần thiết khỏi response và log.
-9. Chọn log level, metric và alert theo tác động thực tế.
-10. Kiểm thử thông báo, status, error code, log context và dữ liệu bị che/loại bỏ.
+1. List possible errors in binding, validation, domain, persistence, and dependencies.
+2. Distinguish expected business outcomes from unexpected technical failures.
+3. Define stable error codes for errors requiring public exposure or monitoring.
+4. Write user-facing messages with appropriate next steps.
+5. Identify diagnostic fields to record and where logging responsibility lives.
+6. Generate request IDs or use trace IDs to link responses with logs.
+7. Map errors in Controllers or exception advice per client type.
+8. Strip unnecessary secrets and personal data from responses and logs.
+9. Pick log levels, metrics, and alerts according to real impact.
+10. Test messages, status codes, error codes, log context, and redacted/stripped fields.
 
-## 16. Checklist trước khi đưa xử lý lỗi vào sử dụng
+## 16. Pre-Release Checklist for Error Handling
 
-- Thông báo hướng người dùng dễ hiểu và có bước tiếp theo.
-- Error code ổn định, độc lập với câu chữ và ngôn ngữ.
-- Không trả stack trace, câu SQL hoặc exception message thô.
-- Diagnostic log có request ID hoặc trace ID khi phù hợp.
-- Log có đủ ngữ cảnh để xác định use case và dependency.
-- Exception không bị ghi trùng ở nhiều tầng.
-- Password, token, cookie và dữ liệu nhạy cảm không xuất hiện trong log.
-- Log level phản ánh đúng tính chất lỗi.
-- HTML và API nhận representation phù hợp.
-- Request ID không được dùng làm token xác thực hoặc quyền truy cập.
-- Logging context được dọn sau request và truyền đúng qua tác vụ bất đồng bộ.
-- Test xác nhận cả thông báo công khai lẫn thông tin chẩn đoán.
+- User-facing messages are clear and provide next steps.
+- Error codes are stable, independent of wording and language.
+- No stack traces, SQL queries, or raw exception messages returned.
+- Diagnostic logs include request IDs or trace IDs when appropriate.
+- Logs have enough context to identify the use case and dependency.
+- Exceptions are not logged redundantly across multiple layers.
+- Passwords, tokens, cookies, and sensitive data do not appear in logs.
+- Log levels accurately reflect error nature.
+- HTML and APIs receive appropriate representations.
+- Request IDs are never used as authentication tokens or access proofs.
+- Logging context is cleared after requests and propagated across async tasks.
+- Tests verify both public messages and diagnostic information.
 
-## Kết luận
+## Conclusion
 
-Thông báo cho người dùng và thông tin chẩn đoán là hai đầu ra khác nhau của cùng một tình huống lỗi. Thông báo hướng người dùng cần rõ ràng, an toàn và giúp họ biết bước tiếp theo. Thông tin chẩn đoán cần đủ ngữ cảnh để nhóm phát triển và vận hành tìm nguyên nhân, nhưng phải giảm thiểu dữ liệu cá nhân và bí mật.
+User-facing messages and diagnostic information are two distinct outputs of the same failure event. User-facing messages must be clear, safe, and help users know the next step. Diagnostic information must hold enough context for developers and operators to find root causes while minimizing personal data and secrets.
 
-Trong MVC, application/domain layer diễn đạt lỗi theo ý nghĩa của use case; Controller hoặc exception handler ánh xạ lỗi thành HTML hoặc API response; logging và tracing lưu thông tin kỹ thuật ở kênh nội bộ. Error code ổn định cùng request ID giúp liên kết hai đầu ra mà không phải tiết lộ stack trace cho người dùng. Khi các trách nhiệm này được tách rõ, ứng dụng vừa dễ sử dụng vừa dễ vận hành và điều tra sự cố.
+In MVC, the application/domain layer expresses errors in use-case semantics; Controllers or exception handlers map errors to HTML or API responses; logging and tracing capture technical details in internal channels. Stable error codes alongside request IDs link both outputs without exposing stack traces to users. When these responsibilities are cleanly separated, the application becomes both easier to use and easier to operate and troubleshoot.

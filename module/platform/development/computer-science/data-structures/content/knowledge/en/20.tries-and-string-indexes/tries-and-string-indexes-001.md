@@ -1,25 +1,25 @@
-# Trie như cây các tiền tố của khóa
+# Tries as Trees of Key Prefixes
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Trie và chỉ mục chuỗi
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Build data structure fundamentals through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time/space complexity to choose the right structure for each problem.  
+> **Chapter:** Tries and String Indexes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích trie là cây biểu diễn các khóa thông qua những **tiền tố chung**.
-2. Phân biệt một đường đi tồn tại với một khóa hoàn chỉnh được đánh dấu kết thúc.
-3. Cài đặt các thao tác **insert**, **search**, **starts_with** và **delete**.
-4. Chọn cách lưu các cạnh con bằng dictionary, mảng cố định hoặc cấu trúc cạnh có thứ tự.
-5. Phân tích thời gian theo độ dài khóa L, thay vì chỉ theo số khóa n.
-6. Liệt kê các khóa có tiền tố cho trước và xây dựng chức năng autocomplete.
-7. Xác định chính sách chuẩn hóa Unicode, chữ hoa/chữ thường và khóa trùng phù hợp với ứng dụng.
-8. So sánh trie với hash map, BST và mảng đã sắp xếp.
+1. Explain a trie as a tree representing keys through their **common prefixes**.
+2. Distinguish an existing path from a complete key marked as terminal.
+3. Implement **insert**, **search**, **starts_with**, and **delete** operations.
+4. Choose how to store child edges using a dictionary, a fixed array, or an ordered edge structure.
+5. Analyze time complexity in terms of key length L, rather than only the number of keys n.
+6. Enumerate keys with a given prefix and build an autocomplete feature.
+7. Determine Unicode normalization, case sensitivity, and duplicate key policies appropriate for the application.
+8. Compare tries with hash maps, BSTs, and sorted arrays.
 
-## 1. Bài toán: tìm khóa theo tiền tố
+## 1. The Problem: Finding Keys by Prefix
 
-Một ứng dụng tìm kiếm lưu các từ:
+A search application stores the following words:
 
 ~~~text
 to
@@ -29,28 +29,28 @@ in
 inn
 ~~~
 
-Ứng dụng cần trả lời hai loại câu hỏi:
+The application needs to answer two types of questions:
 
-- **Tìm chính xác:** khóa tea có tồn tại không?
-- **Tìm theo tiền tố:** những khóa nào bắt đầu bằng te?
+- **Exact lookup:** does the key tea exist?
+- **Prefix lookup:** which keys start with te?
 
-Hash map hỗ trợ tìm chính xác rất tốt, nhưng không trực tiếp tổ chức các khóa theo tiền tố. Nếu muốn tìm mọi khóa bắt đầu bằng te, ta thường phải duyệt tất cả khóa hoặc xây thêm chỉ mục.
+A hash map supports exact lookup very well, but does not directly organize keys by prefix. To find every key starting with te, we usually have to scan all keys or build an additional index.
 
-**Trie** (đọc gần như “try”), còn gọi là **prefix tree**, tổ chức các khóa thành cây theo từng ký tự hoặc đơn vị ký hiệu. Các khóa có tiền tố chung sẽ dùng chung một đường đi từ root.
+A **trie** (pronounced roughly like "try"), also called a **prefix tree**, organizes keys into a tree by individual characters or symbol units. Keys with a common prefix share a path from the root.
 
-Với trie, đường đi t → e biểu diễn tiền tố te. Nếu có các khóa tea và ten, chúng chia sẻ hai cạnh đầu rồi tách ở ký tự tiếp theo.
+In a trie, the path t → e represents the prefix te. If the keys tea and ten exist, they share the first two edges and then branch at the next character.
 
-## 2. Trie là cây các tiền tố
+## 2. A Trie Is a Tree of Prefixes
 
-Mỗi cạnh của trie mang một ký tự. Một đường đi từ root xuống một nút tương ứng với chuỗi tạo bởi các ký tự trên đường đó.
+Each edge of a trie carries a character. A path from the root down to a node corresponds to the string formed by the characters along that path.
 
-Ví dụ với các khóa:
+For example, with the keys:
 
 ~~~text
 to, tea, ten, in, inn
 ~~~
 
-Một trie có thể được vẽ như sau:
+A trie can be drawn as follows:
 
 ~~~text
 (root)
@@ -64,63 +64,63 @@ Một trie có thể được vẽ như sau:
         └── n*
 ~~~
 
-Dấu * cho biết nút tương ứng với **một khóa hoàn chỉnh**. Nút không có dấu * vẫn có thể là tiền tố hợp lệ nhưng chưa phải khóa được lưu.
+The * mark indicates that the node corresponds to **a complete key**. A node without * can still be a valid prefix even if it is not yet a stored key.
 
-### 2.1. Đường đi không đồng nghĩa với khóa tồn tại
+### 2.1. A Path Does Not Imply an Existing Key
 
-Trong trie trên:
+In the trie above:
 
-- Đường đi t → e tồn tại, nên te là tiền tố của ít nhất một khóa.
-- Nút e không có dấu *, nên khóa te chưa được lưu.
-- Đường đi t → e → a có dấu *, nên tea là khóa hoàn chỉnh.
-- Đường đi i → n có dấu *, nên in tồn tại; nút n đó vẫn có con n, tạo thành khóa inn.
+- The path t → e exists, so te is a prefix of at least one key.
+- Node e does not have *, so the key te has not been stored.
+- The path t → e → a has *, so tea is a complete key.
+- The path i → n has *, so in exists; that node n still has a child n, forming the key inn.
 
-Đây là lý do mỗi nút thường cần cờ **is_end** (hoặc terminal) để đánh dấu kết thúc khóa.
+This is why each node typically needs an **is_end** (or terminal) flag to mark the end of a key.
 
-### 2.2. Một nút có thể vừa kết thúc khóa vừa có con
+### 2.2. A Node Can Both End a Key and Have Children
 
-Với hai khóa:
+With two keys:
 
 ~~~text
 car
 cart
 ~~~
 
-Nút r vừa là cuối của car, vừa là tiền tố để đi tiếp tới cart:
+Node r is both the end of car and a prefix continuing to cart:
 
 ~~~text
 c → a → r* → t*
 ~~~
 
-Nếu chỉ coi nút lá là khóa hoàn chỉnh, ta sẽ làm mất khóa car. Cờ terminal phải độc lập với việc nút có con hay không.
+If we only treated leaf nodes as complete keys, we would lose the key car. The terminal flag must be independent of whether a node has children.
 
-## 3. Bất biến của trie
+## 3. Trie Invariants
 
-Một trie lưu tập khóa chuỗi cần duy trì các điều kiện:
+A trie storing a set of string keys must maintain the following conditions:
 
-1. Root biểu diễn tiền tố rỗng.
-2. Mỗi cạnh gắn với một ký tự hoặc đơn vị ký hiệu.
-3. Đường đi từ root tới nút x tạo thành tiền tố ứng với x.
-4. Nút terminal biểu diễn một khóa hoàn chỉnh đã được chèn.
-5. Mỗi khóa được lưu có đúng một đường đi tương ứng và nút cuối được đánh dấu terminal.
-6. Hai khóa chung tiền tố dùng chung phần đường đi đó.
+1. The root represents the empty prefix.
+2. Each edge is associated with one character or symbol unit.
+3. The path from the root to node x forms the prefix corresponding to x.
+4. A terminal node represents a complete key that has been inserted.
+5. Each stored key has exactly one corresponding path and its final node is marked terminal.
+6. Two keys sharing a prefix share that portion of the path.
 
-Nếu trie lưu các khóa duy nhất, số nút terminal bằng số khóa phân biệt. Một nút không terminal vẫn có thể có nhiều hậu duệ terminal.
+If the trie stores unique keys, the number of terminal nodes equals the number of distinct keys. A non-terminal node can still have multiple terminal descendants.
 
-### 3.1. Trie không lưu thứ tự từ một cách tự động
+### 3.1. A Trie Does Not Automatically Store Word Order
 
-Trie lưu quan hệ tiền tố. Nếu children là dictionary không có thứ tự được cam kết bởi hợp đồng của ứng dụng, việc duyệt các khóa có thể trả kết quả theo thứ tự bất kỳ.
+A trie stores prefix relationships. If children is a dictionary whose order is not guaranteed by the application's contract, traversing keys may return results in an arbitrary order.
 
-Muốn kết quả từ điển, ta duyệt các cạnh con theo thứ tự ký tự đã chọn. Với Python, có thể sắp xếp các khóa ký tự bằng sorted; cần nhớ chi phí sắp xếp này.
+To obtain lexicographical output, we traverse child edges in the chosen character order. In Python, character keys can be sorted with `sorted`; keep this sorting cost in mind.
 
-## 4. Cấu trúc một nút trie
+## 4. Structure of a Trie Node
 
-Một nút thường chứa:
+A node typically contains:
 
-- **children:** ánh xạ ký tự tiếp theo tới nút con.
-- **is_end:** cờ cho biết đường đi tới nút này là khóa hoàn chỉnh.
+- **children:** mapping from the next character to the child node.
+- **is_end:** flag indicating whether the path to this node is a complete key.
 
-Ví dụ Python:
+Python example:
 
 ~~~python
 class TrieNode:
@@ -129,21 +129,21 @@ class TrieNode:
         self.is_end = False
 ~~~
 
-Root được tạo mà không gắn ký tự. Mỗi cạnh trong children mới đại diện cho một ký tự.
+The root is created without an attached character. Each edge inside children represents a character.
 
-### 4.1. Vì sao dùng dictionary?
+### 4.1. Why Use a Dictionary?
 
-Dictionary cho phép tìm nút con theo ký tự:
+A dictionary allows looking up a child node by character:
 
 ~~~python
 child = node.children.get(char)
 ~~~
 
-Trong mô hình hash map thông thường, thao tác tra cứu và thêm cạnh có thời gian O(1) trung bình. Cách này phù hợp khi bảng chữ cái lớn hoặc không biết trước tập ký tự.
+In the standard hash map model, looking up and adding an edge take O(1) average time. This approach fits when the alphabet is large or the character set is not known in advance.
 
-### 4.2. Mảng con cố định
+### 4.2. Fixed Child Array
 
-Nếu khóa chỉ gồm chữ cái thường a–z, có thể dùng mảng 26 phần tử:
+If keys consist only of lowercase letters a–z, a 26-element array can be used:
 
 ~~~text
 children[0] -> a
@@ -152,37 +152,37 @@ children[1] -> b
 children[25] -> z
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Chỉ số cạnh tính trực tiếp từ ký tự.
-- Không cần hash cho mỗi bước.
-- Thời gian truy cập cạnh O(1) worst-case với bảng chữ cái cố định.
+- Edge index is computed directly from the character.
+- No hashing needed at each step.
+- O(1) worst-case edge access time for a fixed alphabet.
 
-Nhược điểm:
+Disadvantages:
 
-- Mỗi nút cấp phát 26 vị trí, kể cả khi chỉ có một hoặc hai con.
-- Khó áp dụng trực tiếp cho Unicode hoặc bảng chữ cái rất lớn.
-- Cần ánh xạ ký tự hợp lệ sang chỉ số và xác thực đầu vào.
+- Every node allocates 26 slots, even when it has only one or two children.
+- Difficult to apply directly to Unicode or very large alphabets.
+- Requires mapping valid characters to indices and validating input.
 
-### 4.3. Cạnh con có thứ tự
+### 4.3. Ordered Child Edges
 
-Một lựa chọn khác là lưu danh sách các cặp (ký tự, nút con) đã sắp xếp:
+Another option is storing a sorted list of (character, child node) pairs:
 
-- Tìm cạnh bằng binary search: O(log d), với d là số con.
-- Chèn cạnh có thể tốn O(d) do phải dịch phần tử trong mảng.
-- Duyệt theo thứ tự có sẵn mà không cần sắp xếp lại.
+- Edge lookup via binary search: O(log d), where d is the number of children.
+- Inserting an edge may take O(d) due to shifting array elements.
+- Iterates in sorted order natively without re-sorting.
 
-Cách này hữu ích khi số con mỗi nút nhỏ và cần tiết kiệm bộ nhớ, nhưng dictionary thường dễ cài đặt hơn.
+This approach is useful when the number of children per node is small and memory savings matter, though a dictionary is usually easier to implement.
 
-## 5. Chèn khóa: insert
+## 5. Inserting a Key: insert
 
-Để chèn một chuỗi word:
+To insert a string word:
 
-1. Bắt đầu ở root.
-2. Đọc từng ký tự từ trái sang phải.
-3. Nếu cạnh cho ký tự đó chưa có, tạo nút con.
-4. Đi sang nút con.
-5. Sau ký tự cuối, đánh dấu nút hiện tại là terminal.
+1. Start at the root.
+2. Read each character from left to right.
+3. If the edge for that character does not exist yet, create a child node.
+4. Move to the child node.
+5. After the last character, mark the current node as terminal.
 
 ~~~text
 insert("tea"):
@@ -190,7 +190,7 @@ insert("tea"):
 root --t--> node --e--> node --a--> terminal
 ~~~
 
-Nếu một phần của tiền tố đã tồn tại, ta tái sử dụng đường đi đó. Không tạo lại các nút chung.
+If part of the prefix already exists, we reuse that path. Shared nodes are not recreated.
 
 ~~~python
 class Trie:
@@ -214,36 +214,36 @@ class Trie:
         return True
 ~~~
 
-Hàm trả True nếu thêm một khóa mới; trả False nếu khóa đó đã tồn tại. Chính sách này coi trie như một **tập hợp chuỗi**, không lưu nhiều bản sao của cùng một khóa.
+The function returns True if a new key was added, and False if the key already existed. This policy treats the trie as a **set of strings**, without storing multiple copies of the same key.
 
-### 5.1. Chèn khóa rỗng
+### 5.1. Inserting the Empty Key
 
-Chuỗi rỗng không có ký tự. Trong mô hình trie tổng quát, ta có thể biểu diễn nó bằng cách đánh dấu root là terminal:
+The empty string has no characters. In the general trie model, we can represent it by marking the root as terminal:
 
 ~~~python
 trie.insert("")
 assert trie.search("")
 ~~~
 
-Nếu ứng dụng không chấp nhận khóa rỗng, cần từ chối rõ ràng ở lớp API. Không nên vô tình xử lý khác nhau giữa insert và search.
+If the application does not accept empty keys, reject them explicitly at the API layer. Do not accidentally handle them differently between insert and search.
 
-### 5.2. Độ phức tạp insert
+### 5.2. Insert Complexity
 
-Gọi L là độ dài chuỗi được chèn:
+Let L be the length of the inserted string:
 
-- Ta duyệt đúng L ký tự.
-- Mỗi ký tự tra cứu hoặc thêm một cạnh.
-- Mỗi bước không phụ thuộc trực tiếp vào số khóa n nếu children hỗ trợ truy cập cạnh O(1) trung bình.
+- We traverse exactly L characters.
+- Each character looks up or adds an edge.
+- Each step does not depend directly on the number of keys n if children supports O(1) average edge access.
 
-Vì vậy, insert có thời gian **O(L) trung bình** với dictionary children. Nếu dùng mảng con cố định, thời gian là O(L) worst-case trong mô hình bảng chữ cái cố định.
+Therefore, insert takes **O(L) average time** with dictionary children. With a fixed child array, the time is O(L) worst-case in a fixed-alphabet model.
 
-## 6. Tìm khóa chính xác: search
+## 6. Exact Key Search: search
 
-Tìm kiếm đi theo các ký tự của word:
+Searching follows the characters of word:
 
-1. Bắt đầu ở root.
-2. Với mỗi ký tự, nếu cạnh tương ứng không tồn tại thì trả False.
-3. Nếu đi hết chuỗi, chỉ trả True khi nút cuối có is_end = True.
+1. Start at the root.
+2. For each character, if the corresponding edge does not exist, return False.
+3. If the end of the string is reached, return True only when the final node has `is_end = True`.
 
 ~~~python
 def search(self, word):
@@ -257,36 +257,36 @@ def search(self, word):
     return node.is_end
 ~~~
 
-### 6.1. Vì sao phải kiểm tra is_end?
+### 6.1. Why Must is_end Be Checked?
 
-Giả sử trie chỉ lưu:
+Suppose the trie only stores:
 
 ~~~text
 tea
 ten
 ~~~
 
-Đường đi te tồn tại vì te là tiền tố chung. Nhưng nếu không chèn te như một khóa riêng, search("te") phải trả False.
+The path te exists because te is a common prefix. But if te was not inserted as a separate key, `search("te")` must return False.
 
-Do đó:
+Therefore:
 
-- **search(word)** hỏi khóa hoàn chỉnh có tồn tại không.
-- **starts_with(prefix)** hỏi có ít nhất một khóa bắt đầu bằng prefix không.
+- **search(word)** asks whether the complete key exists.
+- **starts_with(prefix)** asks whether at least one key starts with prefix.
 
-Hai câu hỏi có hợp đồng khác nhau.
+The two questions have different contracts.
 
-### 6.2. Độ phức tạp search
+### 6.2. Search Complexity
 
-Search đọc tối đa L ký tự:
+Search reads at most L characters:
 
-- Nếu ký tự đầu tiên không có cạnh, có thể dừng sớm.
-- Nếu mọi cạnh tồn tại, đi hết chuỗi và kiểm tra cờ terminal.
+- If the first character has no edge, it can stop early.
+- If all edges exist, it traverses the entire string and checks the terminal flag.
 
-Thời gian xấu nhất O(L), bộ nhớ phụ O(1) với cài đặt lặp.
+Worst-case time is O(L), with O(1) auxiliary space for an iterative implementation.
 
-## 7. Kiểm tra tiền tố: starts_with
+## 7. Prefix Check: starts_with
 
-starts_with(prefix) chỉ cần xác định đường đi của prefix có tồn tại hay không. Không cần nút cuối là terminal.
+`starts_with(prefix)` only needs to determine whether the path for prefix exists. The final node does not need to be terminal.
 
 ~~~python
 def starts_with(self, prefix):
@@ -303,34 +303,34 @@ def starts_with(self, prefix):
     return True
 ~~~
 
-Ví dụ nếu trie lưu tea và ten:
+For example, if the trie stores tea and ten:
 
 ~~~python
 assert trie.starts_with("te")
 assert not trie.search("te")
 ~~~
 
-Theo hợp đồng của bài này, starts_with(prefix) hỏi **có ít nhất một khóa đã lưu bắt đầu bằng prefix hay không**. Vì thế starts_with("") trả True khi trie có ít nhất một khóa (kể cả khóa rỗng), và False khi trie chưa lưu khóa nào. Về mặt chuỗi, chuỗi rỗng là tiền tố của mọi chuỗi; điều kiện _size xử lý trường hợp tập khóa đang rỗng.
+Under this lesson's contract, `starts_with(prefix)` asks **whether at least one stored key starts with prefix**. Thus `starts_with("")` returns True when the trie has at least one key (including the empty key), and False when the trie stores no keys yet. On strings, the empty string is a prefix of every string; the `_size` condition handles the case where the key set is currently empty.
 
-## 8. Tìm nút theo tiền tố và liệt kê khóa
+## 8. Finding a Node by Prefix and Enumerating Keys
 
-Để liệt kê mọi khóa bắt đầu bằng prefix:
+To list all keys starting with prefix:
 
-1. Đi theo prefix để tìm nút tương ứng.
-2. Nếu không tìm thấy nút, trả danh sách rỗng.
-3. Nếu tìm thấy, duyệt toàn bộ cây con của nút đó.
-4. Mỗi lần gặp terminal, ghép đường đi hiện tại thành một khóa kết quả.
+1. Follow prefix to find the corresponding node.
+2. If the node is not found, return an empty list.
+3. If found, traverse the entire subtree of that node.
+4. Whenever a terminal node is encountered, join the current path into a result key.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trie chứa: tea, ten, to, in, inn
+Trie contains: tea, ten, to, in, inn
 
 prefix = "te"
-Kết quả = ["tea", "ten"]
+Result = ["tea", "ten"]
 ~~~
 
-### 8.1. Cài đặt liệt kê theo thứ tự từ điển
+### 8.1. Lexicographical Enumeration Implementation
 
 ~~~python
 def words_with_prefix(self, prefix, limit=None):
@@ -364,43 +364,43 @@ def _collect(self, node, path, results, limit):
     return False
 ~~~
 
-Hàm _collect dùng DFS. Nó ghi nhận terminal trước khi đi xuống con, nên nếu một khóa là tiền tố của khóa khác thì khóa ngắn hơn xuất hiện trước.
+The `_collect` function uses DFS. It records a terminal node before descending into children, so if one key is a prefix of another, the shorter key appears first.
 
-### 8.2. Chi phí liệt kê
+### 8.2. Enumeration Cost
 
-Gọi:
+Let:
 
-- P là độ dài prefix.
-- V là số nút trong cây con được duyệt.
-- K là số khóa được trả về.
-- d(v) là số con của nút v.
+- P be the prefix length.
+- V be the number of nodes in the traversed subtree.
+- K be the number of keys returned.
+- d(v) be the number of children of node v.
 
-Tìm nút prefix tốn O(P). Duyệt cây con tốn O(V), chưa tính sắp xếp cạnh và ghép chuỗi kết quả. Vì code gọi sorted ở mỗi nút, chi phí sắp xếp bổ sung là tổng O(d(v) log d(v)) trên các nút được thăm. Đường đi ký tự được giữ trong một list rồi join khi gặp terminal để tránh tạo lại toàn bộ chuỗi ở mọi cạnh.
+Finding the prefix node takes O(P). Traversing the subtree takes O(V), excluding edge sorting and building result strings. Because the code calls `sorted` at every node, the additional sorting cost is the sum of O(d(v) log d(v)) over visited nodes. The character path is kept in a list and joined at terminal nodes to avoid rebuilding the entire string at every edge.
 
-Nếu chỉ cần một tập kết quả không yêu cầu thứ tự, có thể duyệt trực tiếp dictionary children và bỏ chi phí sắp xếp.
+If only an unordered set of results is needed, we can iterate directly over the children dictionary and skip the sorting cost.
 
-Giới hạn limit giúp dừng sớm sau khi tìm đủ số kết quả, nhưng vẫn phải đi qua các nhánh theo thứ tự đã chọn để biết kết quả nào đứng trước.
+The `limit` parameter allows early stopping once enough results are found, though branches must still be traversed in the chosen order to know which results come first.
 
-## 9. Xóa khóa: delete
+## 9. Deleting a Key: delete
 
-Xóa một khóa cần phân biệt hai việc:
+Deleting a key requires distinguishing two actions:
 
-- Bỏ đánh dấu terminal của khóa cần xóa.
-- Chỉ xóa những nút không còn tham gia biểu diễn bất kỳ khóa nào.
+- Unmarking the terminal flag of the key to be deleted.
+- Only removing nodes that no longer participate in representing any key.
 
-Ví dụ trie chứa car và cart:
+For example, a trie containing car and cart:
 
 ~~~text
 c → a → r* → t*
 ~~~
 
-Khi xóa car, ta bỏ dấu * ở nút r nhưng phải giữ nút r và nhánh t vì cart vẫn tồn tại.
+When deleting car, we remove the * on node r, but must keep node r and the t branch because cart still exists.
 
-Khi xóa cart, ta có thể xóa nút t vì nó không còn là terminal và không có con. Nút r vẫn phải giữ vì car còn tồn tại.
+When deleting cart, we can delete node t because it is no longer terminal and has no children. Node r must still be kept because car remains.
 
-### 9.1. Cài đặt xóa lặp và cắt nhánh không dùng
+### 9.1. Iterative Deletion and Pruning Unused Branches
 
-Ta ghi lại đường đi từ root để sau khi bỏ terminal có thể quay ngược và cắt những nút thừa:
+We record the path from the root so that after clearing the terminal flag we can walk backward and prune redundant nodes:
 
 ~~~python
 def delete(self, word):
@@ -428,33 +428,33 @@ def delete(self, word):
     return True
 ~~~
 
-Nếu word là chuỗi rỗng, path rỗng và chỉ cờ terminal của root được bỏ. Không có cạnh nào cần cắt.
+If word is the empty string, path is empty and only the root's terminal flag is cleared. No edges need pruning.
 
-### 9.2. Điều kiện cắt một nút
+### 9.2. Condition to Prune a Node
 
-Một nút chỉ có thể bị xóa khỏi parent khi:
+A node can only be removed from its parent when:
 
 ~~~text
 node.is_end == False
-và
-node.children rỗng
+and
+node.children is empty
 ~~~
 
-Nếu nút còn terminal, nó biểu diễn một khóa. Nếu còn con, nó là tiền tố của ít nhất một khóa dài hơn. Xóa nút trong hai trường hợp này sẽ làm mất dữ liệu.
+If the node is still terminal, it represents a key. If it still has children, it is a prefix of at least one longer key. Deleting the node in either case would lose data.
 
-### 9.3. Độ phức tạp delete
+### 9.3. Delete Complexity
 
-Gọi L là độ dài khóa:
+Let L be the key length:
 
-- Duyệt đường đi cần O(L).
-- Quay ngược tối đa L nút để cắt nhánh.
-- Mỗi bước chỉ kiểm tra cờ terminal và số con.
+- Traversing the path takes O(L).
+- Walking backward checks at most L nodes to prune branches.
+- Each step only checks the terminal flag and child count.
 
-Với dictionary children, thời gian trung bình O(L), bộ nhớ phụ O(L) để lưu đường đi. Nếu dùng đệ quy thay cho stack path, thời gian vẫn O(L), còn call stack O(L).
+With dictionary children, average time is O(L), with O(L) auxiliary space to store the path. If recursion is used instead of a path stack, time remains O(L) and the call stack is O(L).
 
-## 10. Lớp Trie Python đầy đủ
+## 10. Complete Python Trie Class
 
-Các đoạn ở phần trước minh họa riêng từng phương thức. Dưới đây là phiên bản ghép lại để có thể dùng như một lớp hoàn chỉnh:
+The snippets in previous sections illustrated individual methods. Below is the combined version usable as a complete class:
 
 ~~~python
 class TrieNode:
@@ -574,15 +574,15 @@ class Trie:
         return self.search(word)
 ~~~
 
-Lớp này lưu **tập khóa phân biệt**:
+This class stores **a set of distinct keys**:
 
-- Chèn khóa đã có trả False và không tăng size.
-- Xóa khóa không tồn tại trả False.
-- Xóa khóa tiền tố không làm mất khóa dài hơn.
-- words_with_prefix trả kết quả theo thứ tự code point của Python, không phải quy tắc collation theo ngôn ngữ tự nhiên.
-- Root có thể là terminal để hỗ trợ chuỗi rỗng.
+- Inserting an existing key returns False and does not increment size.
+- Deleting a non-existent key returns False.
+- Deleting a prefix key does not remove longer keys.
+- `words_with_prefix` returns results in Python code point order, not natural-language collation rules.
+- The root can be terminal to support the empty string.
 
-### 10.1. Ví dụ sử dụng
+### 10.1. Usage Example
 
 ~~~python
 trie = Trie()
@@ -605,7 +605,7 @@ assert trie.delete("inn")
 assert not trie.starts_with("in")
 ~~~
 
-### 10.2. Kiểm tra khóa là tiền tố của khóa khác
+### 10.2. Testing a Key That Is a Prefix of Another Key
 
 ~~~python
 trie = Trie()
@@ -625,80 +625,80 @@ assert trie.search("car")
 assert not trie.search("cart")
 ~~~
 
-## 11. Phân tích thời gian và bộ nhớ
+## 11. Time and Space Analysis
 
-Gọi:
+Let:
 
-- n là số khóa phân biệt.
-- L là độ dài khóa đang được truy vấn.
-- P là độ dài tiền tố.
-- S là tổng số ký tự của tất cả khóa được lưu (tính cả phần tiền tố lặp).
-- V là số nút trong cây con được duyệt khi liệt kê kết quả.
+- n be the number of distinct keys.
+- L be the length of the queried key.
+- P be the prefix length.
+- S be the total number of characters across all stored keys (including repeated prefix parts).
+- V be the number of nodes in the subtree traversed when enumerating results.
 
-Với children là dictionary:
+With dictionary children:
 
-| Thao tác | Thời gian trung bình | Bộ nhớ phụ |
+| Operation | Average Time | Auxiliary Space |
 | --- | --- | --- |
-| Insert một khóa dài L | O(L) | O(L) nút mới trong trường hợp không chia sẻ tiền tố |
-| Search chính xác | O(L) | O(1) |
+| Insert a key of length L | O(L) | O(L) new nodes when no prefix is shared |
+| Exact search | O(L) | O(1) |
 | Starts with | O(P) | O(1) |
-| Delete | O(L) | O(L) cho đường đi |
-| Tìm nút tiền tố | O(P) | O(1) |
-| Liệt kê mọi khóa dưới tiền tố | O(P + V + tổng độ dài chuỗi kết quả) cộng chi phí sắp xếp cạnh | O(tổng độ dài chuỗi kết quả) cho kết quả, O(Lmax) cho đường đi/call stack và O(dmax) cho danh sách con đang sắp xếp |
-| Đếm số khóa | O(1) nếu duy trì bộ đếm | O(1) |
+| Delete | O(L) | O(L) for path |
+| Find prefix node | O(P) | O(1) |
+| List all keys under prefix | O(P + V + total result string length) plus edge sorting cost | O(total result string length) for results, O(Lmax) for path/call stack, and O(dmax) for sorted child list |
+| Count keys | O(1) if maintaining a counter | O(1) |
 
-### 11.1. Vì sao tìm kiếm không phụ thuộc trực tiếp vào n?
+### 11.1. Why Does Search Not Depend Directly on n?
 
-Hash map hoặc BST thường phải định vị khóa bằng cách xét khóa đầy đủ hoặc so sánh giữa các khóa. Trie đi theo từng ký tự của khóa cần tìm. Nếu mỗi ký tự có thể tra cạnh con trong O(1) trung bình, số bước tỷ lệ với L.
+A hash map or BST typically locates a key by inspecting the full key or comparing between keys. A trie follows the target key character by character. If each character can look up a child edge in O(1) average time, the number of steps is proportional to L.
 
-Vì thế, với chuỗi dài 12 ký tự, số bước tìm kiếm cơ bản xấp xỉ 12 cạnh, bất kể trie đang chứa vài chục hay vài triệu khóa (bỏ qua ảnh hưởng cache, cấp phát và độ lớn bảng children).
+Thus, for a 12-character string, the basic number of search steps is roughly 12 edges, regardless of whether the trie contains dozens or millions of keys (ignoring cache, allocation, and child table size effects).
 
-### 11.2. Bộ nhớ
+### 11.2. Space
 
-Mỗi nút trie đại diện cho một tiền tố phân biệt. Nếu không nén đường đi, số nút tối đa là:
+Each trie node represents a distinct prefix. Without path compression, the maximum number of nodes is:
 
 ~~~text
-1 + tổng độ dài của mọi khóa
+1 + sum of lengths of all keys
 ~~~
 
-Root là nút cộng thêm 1. Khi nhiều khóa chia sẻ tiền tố dài, trie tiết kiệm việc lưu lặp phần tiền tố; khi các khóa gần như không chia sẻ ký tự đầu, số nút có thể tiến gần tổng số ký tự.
+The root accounts for the extra 1. When many keys share long prefixes, the trie avoids storing repeated prefix portions; when keys share almost no leading characters, the node count can approach the total character count.
 
-Dictionary tại mỗi nút có overhead riêng. Với dữ liệu lớn, tổng bộ nhớ thực tế có thể cao hơn nhiều so với số ký tự thuần túy.
+The dictionary at each node has its own overhead. For large datasets, actual total memory can be much higher than the raw character count.
 
-### 11.3. Nén trie
+### 11.3. Compressing a Trie
 
-Nếu có nhiều chuỗi nút chỉ có đúng một con và không phải terminal, có thể gộp chuỗi cạnh thành một nhãn nhiều ký tự. Cấu trúc này thường gọi là **radix tree** hoặc compressed trie.
+If there are chains of nodes that each have only one child and are not terminal, the chain of edges can be merged into a single multi-character label. This structure is usually called a **radix tree** or compressed trie.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trie thường:
+Regular trie:
 root → c → o → m → p → u → t → e → r
 
 Compressed:
 root → "computer"
 ~~~
 
-Nén giúp giảm số nút và overhead con trỏ, nhưng thao tác phải so sánh chuỗi trên cạnh và xử lý trường hợp tiền tố kết thúc giữa một cạnh.
+Compression reduces the number of nodes and pointer overhead, though operations must compare strings along edges and handle cases where a prefix ends in the middle of an edge.
 
-## 12. Unicode và chính sách chuẩn hóa khóa
+## 12. Unicode and Key Normalization Policies
 
-Trie không tự quyết định hai chuỗi nào được xem là giống nhau. Ứng dụng cần quy định rõ:
+A trie does not decide on its own which two strings are considered identical. The application must clearly specify:
 
-- Có phân biệt chữ hoa/chữ thường không?
-- Có phân biệt dấu không?
-- Chuẩn hóa Unicode theo NFC hay NFKC?
-- Một ký tự trong trie là code point, byte hay grapheme cluster?
-- Thứ tự từ điển theo quy tắc nào?
+- Is it case-sensitive?
+- Is it accent-sensitive?
+- Should Unicode be normalized to NFC or NFKC?
+- Is a character in the trie a code point, byte, or grapheme cluster?
+- What rules govern lexicographical order?
 
-### 12.1. Unicode có thể biểu diễn cùng văn bản bằng nhiều chuỗi code point
+### 12.1. Unicode Can Represent the Same Text with Multiple Code Point Sequences
 
-Ví dụ chữ é có thể được biểu diễn:
+For example, the letter é can be represented as:
 
-- Một code point dựng sẵn U+00E9.
-- Chữ e U+0065 kết hợp dấu sắc U+0301.
+- A single precomposed code point U+00E9.
+- The letter e U+0065 combined with the acute accent U+0301.
 
-Hai chuỗi có thể hiển thị giống nhau nhưng khác chuỗi code point. Nếu cần xem chúng là cùng khóa, hãy chuẩn hóa trước khi insert và trước khi search/delete.
+Two strings may look identical visually while having different code point sequences. If they should be treated as the same key, normalize before insert and before search/delete.
 
 ~~~python
 import unicodedata
@@ -708,63 +708,63 @@ def normalize_key(text):
     return unicodedata.normalize("NFC", text)
 ~~~
 
-Mọi thao tác phải dùng cùng hàm chuẩn hóa:
+All operations must use the same normalization function:
 
 ~~~python
 trie.insert(normalize_key("café"))
 trie.search(normalize_key(user_query))
 ~~~
 
-Không chuẩn hóa chỉ ở insert mà quên search, vì hai phía có thể tạo đường đi khác nhau.
+Do not normalize only on insert and forget search, because the two sides may take different paths.
 
-### 12.2. Không phân biệt hoa thường
+### 12.2. Case-Insensitive Matching
 
-Nếu sản phẩm muốn tìm kiếm không phân biệt hoa thường:
+If the product wants case-insensitive search:
 
 ~~~python
 def normalize_key(text):
     return unicodedata.normalize("NFC", text).casefold()
 ~~~
 
-casefold phù hợp cho so sánh không phân biệt hoa thường rộng hơn lower trong nhiều ngôn ngữ. Nhưng đây là quyết định nghiệp vụ: tên tài khoản, mã định danh và mật khẩu có thể cần phân biệt hoa thường.
+`casefold` is suitable for broader case-insensitive comparison than `lower` across many languages. However, this is a business decision: usernames, identifiers, and passwords may need case sensitivity.
 
-### 12.3. Code point không phải ký tự người dùng nhìn thấy
+### 12.3. A Code Point Is Not a User-Perceived Character
 
-Trong Python, lặp qua str duyệt các Unicode code point, không nhất thiết là grapheme cluster mà người dùng cảm nhận là một ký tự. Một emoji có thể gồm nhiều code point kết hợp.
+In Python, iterating over a `str` visits Unicode code points, which are not necessarily the grapheme clusters a user perceives as a single character. An emoji can consist of multiple combining code points.
 
-Với autocomplete thông thường, code point thường đủ nếu hệ thống chuẩn hóa nhất quán. Nếu thao tác theo ký tự hiển thị, cần một lớp phân đoạn grapheme phù hợp.
+For typical autocomplete, code points are usually sufficient if the system normalizes consistently. If operating on visible characters, an appropriate grapheme segmentation layer is needed.
 
-## 13. Trie so với các cấu trúc chỉ mục khác
+## 13. Trie vs. Other Index Structures
 
-| Nhu cầu | Trie | Hash map | BST cân bằng | Mảng đã sắp xếp |
+| Requirement | Trie | Hash Map | Balanced BST | Sorted Array |
 | --- | --- | --- | --- | --- |
-| Tìm khóa chính xác | O(L) theo ký tự | O(L) để hash/so sánh chuỗi, trung bình | O(log n) lần so sánh, mỗi so sánh phụ thuộc độ dài tiền tố chung | O(log n) lần so sánh |
-| Kiểm tra tiền tố | Tự nhiên, O(P) để tới nút | Không trực tiếp; thường phải duyệt khóa | Cần tìm biên và duyệt dải khóa | Có thể binary search biên rồi duyệt dải |
-| Liệt kê khóa theo tiền tố | Duyệt cây con | Thường phải quét tất cả khóa | Có thể duyệt range theo thứ tự | Có thể duyệt đoạn liên tiếp |
-| Thứ tự từ điển | Có nếu duyệt children có thứ tự | Không tự bảo đảm | Có | Có |
-| Bộ nhớ | Có thể lớn do nhiều nút/map | Thường gọn hơn với khóa ít chia sẻ tiền tố | Cần node và liên kết | Lưu liên tục, locality tốt |
-| Cập nhật | O(L) trung bình | O(L) trung bình | O(log n) lần so sánh | Chèn/xóa O(n) do dịch phần tử |
+| Exact key lookup | O(L) by character | O(L) to hash/compare string, average | O(log n) comparisons, each depending on common prefix length | O(log n) comparisons |
+| Prefix check | Natural, O(P) to reach node | Indirect; usually must scan keys | Needs boundary search and range scan | Can binary search bounds then scan range |
+| Enumerate keys by prefix | Subtree traversal | Usually must scan all keys | Can traverse range in order | Can scan contiguous slice |
+| Lexicographical order | Yes if traversing children in order | Not guaranteed | Yes | Yes |
+| Memory | Can be large due to many nodes/maps | Often more compact for keys sharing little prefix | Needs nodes and links | Contiguous storage, good locality |
+| Updates | O(L) average | O(L) average | O(log n) comparisons | Insert/delete O(n) due to shifting elements |
 
-### 13.1. Khi nào nên chọn trie?
+### 13.1. When Should You Choose a Trie?
 
-- Autocomplete hoặc gợi ý từ theo tiền tố.
-- Từ điển, kiểm tra chính tả và tìm từ bắt đầu bằng chuỗi cho trước.
-- Chỉ mục tên, đường dẫn hoặc mã có cấu trúc tiền tố.
-- Tra cứu tiền tố bit trong định tuyến hoặc bảng phân loại địa chỉ.
+- Autocomplete or prefix-based word suggestions.
+- Dictionaries, spell checking, and finding words starting with a given string.
+- Indexes of names, paths, or codes with prefix structure.
+- Bit prefix lookup in routing or address classification tables.
 
-### 13.2. Khi nào hash map phù hợp hơn?
+### 13.2. When Is a Hash Map More Suitable?
 
-Nếu ứng dụng chỉ hỏi “khóa đầy đủ này có tồn tại không?” và không cần tiền tố, hash map thường đơn giản, ít nút và tiết kiệm bộ nhớ hơn.
+If the application only asks "does this full key exist?" and does not need prefixes, a hash map is usually simpler, has fewer nodes, and uses less memory.
 
-### 13.3. Khi nào mảng đã sắp xếp hoặc BST phù hợp hơn?
+### 13.3. When Are Sorted Arrays or BSTs More Suitable?
 
-Nếu cần nhiều thao tác range query, predecessor/successor hoặc duyệt toàn bộ khóa theo thứ tự, cấu trúc có thứ tự có thể tự nhiên hơn. Trie vẫn làm được duyệt từ điển nhưng chi phí bộ nhớ và overhead nút có thể cao.
+If you need frequent range queries, predecessor/successor lookups, or full ordered traversal of all keys, ordered structures can be more natural. A trie can still perform lexicographical traversal, but memory cost and node overhead may be high.
 
-## 14. Ứng dụng: longest prefix match
+## 14. Application: Longest Prefix Match
 
-Một số bài toán không chỉ hỏi có tiền tố hay không, mà cần tìm **tiền tố dài nhất của truy vấn cũng là một khóa đã lưu**.
+Some problems do not just ask whether a prefix exists, but need to find **the longest prefix of a query that is also a stored key**.
 
-Ví dụ bảng định tuyến có các tiền tố:
+For example, a routing table has the prefixes:
 
 ~~~text
 10
@@ -772,9 +772,9 @@ Ví dụ bảng định tuyến có các tiền tố:
 10110
 ~~~
 
-Với truy vấn 1011011, tiền tố dài nhất khớp là 10110.
+For the query 1011011, the longest matching prefix is 10110.
 
-Trong trie, ta đi theo ký tự từ đầu truy vấn và ghi nhớ vị trí terminal gần nhất:
+In a trie, we follow characters from the start of the query and remember the most recent terminal position:
 
 ~~~python
 def longest_prefix_of(self, text):
@@ -794,37 +794,37 @@ def longest_prefix_of(self, text):
     return None if best_length is None else text[:best_length]
 ~~~
 
-Thời gian O(L) theo độ dài text. Kết quả None nghĩa là không có khóa nào là tiền tố của text; chuỗi rỗng có thể là kết quả nếu root terminal.
+Time is O(L) in the length of text. A result of None means no key is a prefix of text; the empty string can be a result if the root is terminal.
 
-Trong định tuyến IP, trie thường lưu bit thay vì ký tự văn bản. Quy tắc chọn tiền tố dài nhất là cơ sở của longest-prefix matching.
+In IP routing, tries typically store bits rather than text characters. Choosing the longest prefix is the basis of longest-prefix matching.
 
-## 15. Các ứng dụng thường gặp
+## 15. Common Applications
 
 ### 15.1. Autocomplete
 
-Khi người dùng gõ thêm ký tự, ứng dụng gọi words_with_prefix để tìm những từ bắt đầu bằng phần văn bản hiện tại. Giới hạn limit giúp chỉ trả một số gợi ý đầu tiên.
+As a user types more characters, the application calls `words_with_prefix` to find words starting with the current text. The `limit` parameter returns only the first few suggestions.
 
-Nếu gợi ý cần xếp hạng theo độ phổ biến hoặc mức liên quan, mỗi terminal có thể lưu thêm payload như tần suất, điểm xếp hạng hoặc ID bản ghi. Trie chỉ cung cấp cấu trúc tiền tố; chính sách xếp hạng là phần riêng.
+If suggestions need ranking by popularity or relevance, each terminal node can store an additional payload such as frequency, ranking score, or record ID. The trie only provides the prefix structure; the ranking policy is separate.
 
-### 15.2. Từ điển và kiểm tra chính tả
+### 15.2. Dictionaries and Spell Checking
 
-Search kiểm tra một từ có nằm trong từ điển không. Starts_with hỗ trợ gợi ý phần đầu từ. Có thể bổ sung các cấu trúc hoặc thuật toán khác để tìm từ gần giống khi sai chính tả; trie cơ bản không tự giải quyết khoảng cách chỉnh sửa.
+Search checks whether a word is in the dictionary. `starts_with` supports prefix suggestions. Other structures or algorithms can be added to find similar words on typos; a basic trie does not solve edit distance by itself.
 
-### 15.3. Chỉ mục đường dẫn
+### 15.3. Path Indexes
 
-Các đường dẫn có chung thư mục đầu có thể chia sẻ phần tiền tố. Trie có thể tìm nhanh các đường dẫn nằm dưới một prefix như /users/ hoặc /images/.
+Paths sharing leading directories can share prefix segments. A trie can quickly find paths under a prefix like `/users/` or `/images/`.
 
-Với đường dẫn, cần chuẩn hóa dấu phân cách, dấu chấm, phân biệt hoa thường và quy tắc bảo mật trước khi chèn hoặc tìm kiếm. Không nên coi mọi chuỗi có cùng tiền tố văn bản là cùng thư mục nếu thiếu ranh giới segment.
+For paths, normalize separators, dots, case sensitivity, and security rules before inserting or searching. Do not treat every string sharing a text prefix as being in the same directory without segment boundaries.
 
-### 15.4. Định tuyến và tiền tố bit
+### 15.4. Routing and Bit Prefixes
 
-Trie nhị phân có hai cạnh 0 và 1 ở mỗi nút. Nó có thể biểu diễn các tiền tố bit và hỗ trợ tìm tiền tố dài nhất, chẳng hạn trong bảng định tuyến.
+A binary trie has two edges 0 and 1 at each node. It can represent bit prefixes and support finding the longest prefix, such as in routing tables.
 
-## 16. Kiểm thử trie theo bất biến
+## 16. Testing a Trie Using Invariants
 
-Một bộ test nên kiểm tra cả việc tìm chính xác, tiền tố, chèn trùng, xóa và liệt kê.
+A test suite should verify exact search, prefix checks, duplicate insertion, deletion, and enumeration.
 
-### 16.1. Test cơ bản
+### 16.1. Basic Tests
 
 ~~~python
 trie = Trie()
@@ -846,7 +846,7 @@ assert trie.words_with_prefix("te") == ["tea", "ten"]
 assert trie.words_with_prefix("te", limit=1) == ["tea"]
 ~~~
 
-### 16.2. Test khóa rỗng và tiền tố
+### 16.2. Empty Key and Prefix Tests
 
 ~~~python
 trie = Trie()
@@ -866,7 +866,7 @@ assert trie.search("a")
 assert trie.search("ab")
 ~~~
 
-### 16.3. Test xóa không làm mất khóa khác
+### 16.3. Deletion Without Losing Other Keys
 
 ~~~python
 trie = Trie()
@@ -884,7 +884,7 @@ assert trie.words_with_prefix("ca") == ["cat"]
 assert not trie.delete("car")
 ~~~
 
-### 16.4. Test Unicode sau chuẩn hóa
+### 16.4. Unicode Tests After Normalization
 
 ~~~python
 trie = Trie()
@@ -893,9 +893,9 @@ trie.insert(normalize_key("café"))
 assert trie.search(normalize_key("cafe\u0301"))
 ~~~
 
-Test này giả định normalize_key dùng NFC như phần 12. Không có chuẩn hóa, hai cách mã hóa có thể đi theo các đường khác nhau.
+This test assumes `normalize_key` uses NFC as in Section 12. Without normalization, the two encodings can follow different paths.
 
-### 16.5. Test longest prefix match
+### 16.5. Longest Prefix Match Tests
 
 ~~~python
 trie = Trie()
@@ -906,9 +906,9 @@ assert trie.longest_prefix_of("1011011") == "10110"
 assert trie.longest_prefix_of("111") is None
 ~~~
 
-### 16.6. Đối chiếu với set
+### 16.6. Comparing Against a Set
 
-Với trie lưu khóa duy nhất, có thể dùng Python set làm mô hình tham chiếu trong kiểm thử:
+For a trie storing unique keys, a Python `set` can serve as a reference model in tests:
 
 ~~~python
 expected = set()
@@ -925,82 +925,82 @@ for word in ("ant", "ante", "bee", "bat", "bad"):
 assert len(trie) == len(expected)
 ~~~
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-1. **Coi mọi nút có đường đi là một khóa:** phải kiểm tra is_end.
-2. **Chỉ coi nút lá là khóa:** một nút terminal vẫn có thể có con vì một khóa có thể là tiền tố của khóa khác.
-3. **Nhầm search với starts_with:** search cần terminal; starts_with chỉ cần đường đi.
-4. **Không tái sử dụng tiền tố chung:** sẽ tạo các nhánh trùng và mất lợi ích của trie.
-5. **Xóa cả nhánh khi xóa một khóa:** có thể làm mất những khóa dài hơn dùng chung tiền tố.
-6. **Không cắt nút thừa sau delete:** dữ liệu vẫn đúng nhưng trie giữ bộ nhớ không cần thiết.
-7. **Cho rằng kết quả dictionary tự có thứ tự từ điển:** cần duyệt children theo thứ tự rõ ràng.
-8. **Bỏ qua chi phí tạo chuỗi kết quả:** autocomplete phải trả dữ liệu thực, chi phí xuất kết quả phụ thuộc tổng độ dài kết quả.
-9. **Không chuẩn hóa Unicode nhất quán:** insert và search có thể nhìn cùng văn bản thành hai khóa khác nhau.
-10. **Nhầm code point với grapheme cluster:** một ký tự hiển thị có thể gồm nhiều code point.
-11. **Cho rằng trie luôn tiết kiệm bộ nhớ:** nhiều nút và dictionary nhỏ có overhead lớn.
-12. **Dùng trie cho exact lookup mà không có truy vấn tiền tố:** hash map có thể đơn giản và gọn hơn.
-13. **Quên quy tắc khóa trùng:** code mẫu lưu tập khóa; nếu cần nhiều bản ghi cùng khóa, terminal phải lưu count hoặc danh sách payload.
-14. **Đệ quy quá sâu khi liệt kê:** khóa rất dài có thể vượt giới hạn recursion của Python; khi đó dùng DFS iterative.
-15. **Nhầm trie với radix tree:** radix tree nén nhiều ký tự trên một cạnh, nên thuật toán phải xử lý khớp một phần nhãn cạnh.
+1. **Treating every node with a path as a key:** you must check `is_end`.
+2. **Treating only leaf nodes as keys:** a terminal node can still have children because one key can be a prefix of another.
+3. **Confusing search with starts_with:** `search` requires terminal; `starts_with` only requires a path.
+4. **Failing to reuse common prefixes:** creates duplicate branches and loses the benefit of a trie.
+5. **Deleting an entire branch when deleting one key:** can lose longer keys sharing the prefix.
+6. **Not pruning redundant nodes after delete:** data remains correct, but the trie holds unnecessary memory.
+7. **Assuming dictionary iteration has lexicographical order:** children must be traversed in an explicit order.
+8. **Ignoring result string construction cost:** autocomplete must return actual data; output cost depends on total result length.
+9. **Inconsistent Unicode normalization:** insert and search may see the same text as two different keys.
+10. **Confusing code points with grapheme clusters:** one visible character can consist of multiple code points.
+11. **Assuming tries always save memory:** many nodes and small dictionaries have high overhead.
+12. **Using a trie for exact lookup without prefix queries:** a hash map can be simpler and more compact.
+13. **Forgetting duplicate key rules:** sample code stores a set of keys; if multiple records with the same key are needed, terminal nodes must store a count or payload list.
+14. **Recursing too deeply during enumeration:** very long keys can exceed Python's recursion limit; use iterative DFS in that case.
+15. **Confusing a trie with a radix tree:** a radix tree compresses multiple characters onto one edge, so algorithms must handle partial edge-label matches.
 
-## 18. Bài tập tự luyện
+## 18. Practice Exercises
 
-**Bài 1.** Trie là gì và vì sao còn được gọi là prefix tree?
+**Exercise 1.** What is a trie, and why is it also called a prefix tree?
 
-**Bài 2.** Vì sao trie cần cờ terminal ở mỗi nút?
+**Exercise 2.** Why does a trie need a terminal flag at each node?
 
-**Bài 3.** Nếu trie lưu tea và ten, search("te") và starts_with("te") trả kết quả gì?
+**Exercise 3.** If a trie stores tea and ten, what do `search("te")` and `starts_with("te")` return?
 
-**Bài 4.** Một nút vừa terminal vừa có con có hợp lệ không? Cho ví dụ.
+**Exercise 4.** Is a node that is both terminal and has children valid? Give an example.
 
-**Bài 5.** Với khóa dài L, insert và search có thời gian bao nhiêu nếu mỗi cạnh tra cứu O(1) trung bình?
+**Exercise 5.** For a key of length L, what is the time complexity of insert and search if each edge lookup is O(1) average?
 
-**Bài 6.** Tại sao xóa car không được xóa nhánh r nếu cart vẫn tồn tại?
+**Exercise 6.** Why must deleting car not remove the r branch if cart still exists?
 
-**Bài 7.** Điều kiện nào cho phép cắt một nút sau khi xóa?
+**Exercise 7.** Under what condition can a node be pruned after deletion?
 
-**Bài 8.** Vì sao children dạng dictionary phù hợp với bảng chữ cái lớn?
+**Exercise 8.** Why are dictionary children well-suited for large alphabets?
 
-**Bài 9.** Khi nào mảng 26 con có thể tốt hơn dictionary?
+**Exercise 9.** When might a 26-element child array be better than a dictionary?
 
-**Bài 10.** Trie có tự bảo đảm liệt kê khóa theo thứ tự từ điển không?
+**Exercise 10.** Does a trie automatically guarantee enumerating keys in lexicographical order?
 
-**Bài 11.** Tổng số nút trie thường được chặn bởi đại lượng nào?
+**Exercise 11.** What quantity typically bounds the total number of trie nodes?
 
-**Bài 12.** Vì sao autocomplete cần tính thêm chi phí duyệt cây con và tạo kết quả?
+**Exercise 12.** Why must autocomplete also account for subtree traversal and result construction costs?
 
-**Bài 13.** Hai cách mã hóa Unicode nhìn giống nhau có chắc là cùng khóa không?
+**Exercise 13.** Are two Unicode encodings that look identical guaranteed to be the same key?
 
-**Bài 14.** Khi nào hash map phù hợp hơn trie?
+**Exercise 14.** When is a hash map more appropriate than a trie?
 
-**Bài 15.** Longest prefix match trả về gì nếu không có khóa nào là tiền tố của truy vấn?
+**Exercise 15.** What does longest prefix match return if no key is a prefix of the query?
 
-**Bài 16.** Nếu ứng dụng cần nhiều bản ghi có cùng một khóa, cần thay đổi terminal như thế nào?
+**Exercise 16.** If an application needs multiple records with the same key, how should terminal nodes be changed?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Là cây biểu diễn các khóa theo từng ký tự; các khóa chung tiền tố dùng chung đường đi.
-2. Một đường đi có thể chỉ là tiền tố, chưa chắc là khóa đã được chèn.
-3. search("te") trả False nếu te chưa được chèn; starts_with("te") trả True.
-4. Có. Với car và cart, nút r vừa kết thúc car vừa có cạnh t.
-5. O(L) trung bình với dictionary children; O(L) với bảng chữ cái cố định và mảng con.
-6. Vì r vẫn là tiền tố và là nút terminal hoặc tổ tiên của khóa cart; cắt nó sẽ làm mất cart.
-7. Nút không terminal và không còn con.
-8. Không phải cấp phát trước mọi ký tự trong một bảng lớn; chỉ lưu cạnh thực sự xuất hiện.
-9. Khi bảng chữ cái nhỏ, cố định và muốn truy cập cạnh bằng chỉ số trực tiếp.
-10. Không. Cần duyệt children theo thứ tự ký tự đã chọn.
-11. 1 cộng tổng độ dài các khóa; chia sẻ tiền tố có thể làm số nút nhỏ hơn nhiều.
-12. Vì phải thăm các nút dưới tiền tố và materialize các chuỗi kết quả; số kết quả và tổng độ dài của chúng là một phần chi phí đầu ra.
-13. Không. Có thể khác chuỗi code point; chuẩn hóa Unicode nếu nghiệp vụ muốn coi chúng tương đương.
-14. Khi chủ yếu cần exact lookup, không cần truy vấn tiền tố và muốn cấu trúc đơn giản, ít overhead nút.
-15. None (hoặc một giá trị biểu diễn “không có kết quả” theo hợp đồng API).
-16. Lưu count, danh sách payload hoặc nhiều bản ghi tại terminal thay vì chỉ một cờ is_end.
+1. It is a tree representing keys character by character; keys sharing a prefix share a path.
+2. A path might only be a prefix, not necessarily an inserted key.
+3. `search("te")` returns False if te has not been inserted; `starts_with("te")` returns True.
+4. Yes. With car and cart, node r both ends car and has a t edge.
+5. O(L) average with dictionary children; O(L) with a fixed alphabet and child array.
+6. Because r is still a prefix and is a terminal node or ancestor of the key cart; pruning it would lose cart.
+7. A node that is non-terminal and has no remaining children.
+8. It avoids preallocating every character in a large alphabet; only edges that actually occur are stored.
+9. When the alphabet is small and fixed, and direct index-based edge access is desired.
+10. No. Children must be traversed in the chosen character order.
+11. 1 plus the total length of all keys; sharing prefixes can make the node count much smaller.
+12. Because nodes under the prefix must be visited and result strings materialized; the number of results and their total length are part of the output cost.
+13. No. Their code point sequences may differ; normalize Unicode if business logic treats them as equivalent.
+14. When mainly exact lookup is needed, prefix queries are unnecessary, and a simpler structure with less node overhead is preferred.
+15. None (or a value representing "no match" per the API contract).
+16. Store a count, payload list, or multiple records at the terminal node instead of only an `is_end` flag.
 
 </details>
 
-## Ghi nhớ
+## Summary
 
-**Trie là cây các tiền tố của khóa.** Mỗi cạnh biểu diễn một ký tự; đường đi từ root tạo thành tiền tố; cờ **terminal/is_end** phân biệt tiền tố với khóa hoàn chỉnh. Nhờ chia sẻ đường đi chung, trie hỗ trợ tìm chính xác và truy vấn tiền tố theo độ dài chuỗi.
+**A trie is a tree of key prefixes.** Each edge represents a character; a path from the root forms a prefix; the **terminal/is_end** flag distinguishes a prefix from a complete key. By sharing common paths, tries support exact lookup and prefix queries based on string length.
 
-Với children truy cập O(1) trung bình, insert, search và delete một khóa dài L có thời gian O(L); starts_with một tiền tố dài P có thời gian O(P). Liệt kê autocomplete còn phụ thuộc số nút được duyệt, thứ tự cạnh và tổng độ dài kết quả. Trie rất phù hợp cho autocomplete, từ điển và longest-prefix matching; cần cân nhắc overhead bộ nhớ, chuẩn hóa Unicode và chính sách khóa trùng trước khi triển khai.
+With O(1) average child access, inserting, searching, and deleting a key of length L take O(L) time; `starts_with` for a prefix of length P takes O(P) time. Autocomplete enumeration also depends on the number of traversed nodes, edge ordering, and total result length. Tries are well-suited for autocomplete, dictionaries, and longest-prefix matching; consider memory overhead, Unicode normalization, and duplicate key policies before implementation.

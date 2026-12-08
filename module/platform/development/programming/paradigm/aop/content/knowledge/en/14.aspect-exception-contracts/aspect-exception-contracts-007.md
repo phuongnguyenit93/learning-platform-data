@@ -1,36 +1,36 @@
-# Khả năng thay thế của đối tượng sau khi áp dụng aspect
+# Object Substitutability After Applying Aspects
 
-## 1. Vấn đề cốt lõi: đối tượng “đã áp dụng aspect” còn dùng thay đối tượng gốc được không?
+## 1. Core Problem: Can an "Aspect-Applied" Object Still Replace the Original?
 
-Trong **Aspect-Oriented Programming (AOP)**, một aspect có thể được kết hợp với mã bằng **weaving** hoặc được áp dụng thông qua **proxy/decorator/interceptor**. Mục tiêu phổ biến là thêm logging, tracing, metrics, quản lý tài nguyên, kiểm soát quyền, retry hoặc caching mà không làm thay đổi logic chính.
+In **Aspect-Oriented Programming (AOP)**, an aspect can be combined with code via **weaving** or applied via a **proxy/decorator/interceptor**. Common goals include adding logging, tracing, metrics, resource management, authorization, retries, or caching without altering core logic.
 
-Tuy nhiên, áp dụng aspect có thể tác động đến **kết quả trả về**, **ngoại lệ**, **thời điểm thực thi**, **số lần thực hiện side effect**, **identity của object**, **kiểu runtime**, **khả năng ép kiểu**, **đồng thời**, **thứ tự quan sát** và cả **lifecycle**. Vì vậy, không thể chỉ thấy “code vẫn compile” hoặc “proxy có cùng interface” rồi kết luận đối tượng sau khi áp dụng aspect **thay thế hoàn toàn** đối tượng ban đầu.
+However, applying an aspect can affect **return values**, **exceptions**, **execution timing**, **side-effect counts**, **object identity**, **runtime type**, **castability**, **concurrency**, **observation ordering**, and **lifecycle**. Consequently, you cannot simply observe "the code still compiles" or "the proxy implements the same interface" and conclude the aspect-applied object **fully substitutes** for the original object.
 
-Câu hỏi trung tâm:
+Central question:
 
-> **Với những client chỉ dựa vào hợp đồng đã công bố, việc thay một đối tượng gốc bằng đối tượng/cơ chế đã áp dụng aspect có còn bảo toàn các hành vi quan sát được mà client được quyền trông đợi không?**
+> **For clients relying strictly on the published contract, does replacing an original object with an aspect-applied object/mechanism still preserve all observable behaviors the client is entitled to expect?**
 
-Đây là vấn đề **substitutability** (khả năng thay thế), liên quan đến nguyên tắc **Liskov Substitution Principle — LSP**, thiết kế theo hợp đồng, tính trong suốt của advice và ranh giới abstraction. AOP có thể tăng chất lượng hệ thống, nhưng cũng có thể làm sai các giả định vốn hợp lệ trước khi áp dụng aspect.
+This is the problem of **substitutability**, connected to the **Liskov Substitution Principle (LSP)**, Design by Contract, advice transparency, and abstraction boundaries. AOP can improve system quality, yet it can also break assumptions that held before the aspect was applied.
 
-### Bạn sẽ học được gì?
+### What Will You Learn?
 
-1. Phân biệt **khả năng gán theo kiểu** và **khả năng thay thế về hành vi**.
-2. Phân tích **precondition**, **postcondition**, **invariant**, kết quả, ngoại lệ, side effect và điều kiện thời gian.
-3. Hiểu khác biệt giữa **proxy**, **decorator** và **weaving trực tiếp** đối với class/type/identity.
-4. Đánh giá `equals`, `hashCode`, `toString`, `getClass`, reflection, serialization và các kiểm tra kiểu cụ thể.
-5. Hiểu khi nào advice quan sát có thể được thiết kế **transparent**, và khi nào retry/cache/fallback/authorization cố ý thay đổi hợp đồng.
-6. Phân biệt **result đúng kiểu** với **result đúng ý nghĩa**, nhất là `null`, `Optional`, primitive, checked exceptions, future và stream.
-7. Nhận diện giới hạn của **self-invocation** hoặc đường gọi bypass proxy đối với lời hứa “mọi invocation đều được can thiệp”.
-8. Thiết kế integration tests dùng cùng bộ **contract tests** cho đối tượng gốc và đối tượng được bọc.
-9. Chạy ví dụ **Java 17** chứng minh một proxy giữ được hành vi của interface nhưng **khác identity và class runtime**, cùng một proxy sai bảo toàn kiểu nhưng phá semantics.
+1. Distinguish **type assignability** from **behavioral substitutability**.
+2. Analyze **preconditions**, **postconditions**, **invariants**, results, exceptions, side effects, and timing constraints.
+3. Understand differences among **proxies**, **decorators**, and **direct weaving** regarding classes, types, and identity.
+4. Evaluate `equals`, `hashCode`, `toString`, `getClass`, reflection, serialization, and concrete type checks.
+5. Know when observational advice can be designed to be **transparent**, and when retry/cache/fallback/authorization intentionally alter the contract.
+6. Distinguish **type-correct results** from **semantically valid results**, especially for `null`, `Optional`, primitives, checked exceptions, futures, and streams.
+7. Identify limitations of **self-invocation** or proxy-bypassing call paths against promises that "every invocation is intercepted".
+8. Design integration tests applying the same **contract test suite** to both the raw target and the wrapped object.
+9. Run a **Java 17** example demonstrating a proxy that preserves interface behavior yet **differs in identity and runtime class**, alongside a buggy proxy that preserves types while breaking semantics.
 
-**Phạm vi:** Bài nói về AOP cơ bản và nâng cao nói chung. Không giả định mọi engine AOP dùng một cơ chế proxy hoặc cùng một bộ quy tắc weaving.
+**Scope:** This lesson covers general basic and advanced AOP. It does not assume every AOP engine uses one proxy mechanism or identical weaving rules.
 
-## 2. Ba tầng “thay thế được” rất khác nhau
+## 2. Three Very Different Levels of "Substitutable"
 
-### 2.1. Tầng 1 — Gán được vào một biến/interface
+### 2.1. Level 1 — Assignable to a Variable/Interface
 
-Ví dụ:
+Example:
 
 ~~~java
 interface Store {
@@ -38,121 +38,121 @@ interface Store {
 }
 ~~~
 
-Nếu có object `wrapped` triển khai `Store`, caller có thể viết:
+If an object `wrapped` implements `Store`, the caller can write:
 
 ~~~java
 Store store = wrapped;
 ~~~
 
-Đây là **tương thích tại ranh giới kiểu**. Nó chỉ chứng minh object được gán hợp lệ vào kiểu `Store`, không chứng minh method `load` trả nội dung, exception và side effects theo hợp đồng.
+This is **compatibility at the type boundary**. It proves only that the object can be assigned to `Store`; it does not prove `load` returns the contracted contents, exceptions, or side effects.
 
-Một proxy có thể implements cùng interface mà trả chuỗi rỗng cho mọi key, nuốt lỗi storage hoặc ghi đè dữ liệu. Code vẫn compile nhưng không đạt substitutability.
+A proxy can implement the same interface while returning an empty string for every key, swallowing storage errors, or overwriting data. The code still compiles, yet fails substitutability.
 
-### 2.2. Tầng 2 — Giữ đúng hợp đồng hành vi của abstraction
+### 2.2. Level 2 — Preserving the Abstraction's Behavioral Contract
 
-Giả sử hợp đồng `Store.load("A")` hứa:
-- Trả dữ liệu tương ứng nếu tồn tại.
-- Ném `NotFound` khi key hợp lệ nhưng không có.
-- Ném `Unavailable` khi storage lỗi, không biến thành `NotFound`.
-- Không tự thay đổi dữ liệu.
-- Không làm lộ key bí mật qua log.
+Suppose `Store.load("A")` promises:
+- Return corresponding data if present.
+- Throw `NotFound` when the key is valid yet absent.
+- Throw `Unavailable` when storage fails, rather than turning it into `NotFound`.
+- Do not mutate data on its own.
+- Do not leak secret keys in logs.
 
-Một advice logging **có thể** bảo toàn contract nếu nó chỉ quan sát đúng giới hạn, tiếp tục đúng một lần, trả nguyên result hoặc rethrow lỗi theo hợp đồng. Ngược lại, fallback “trả empty string cho mọi exception” đã phá phân biệt giữa *không tồn tại*, *storage không truy cập được* và *giá trị rỗng hợp lệ*.
+A logging advice **can** preserve the contract if it observes strictly within limits, proceeds once, returns the intact result, or rethrows errors per contract. Conversely, a fallback "return empty string on all exceptions" breaks the distinction between *nonexistent*, *unreachable storage*, and *valid empty value*.
 
-### 2.3. Tầng 3 — Không phân biệt được qua mọi phép quan sát
+### 2.3. Level 3 — Indistinguishable Under Every Possible Observation
 
-Đây là mức mạnh hơn nhiều. Một interface proxy có thể hoạt động giống target ở các method của `Store`, nhưng:
-- `wrapped == target` là `false`.
-- `wrapped.getClass()` cho class proxy, không phải concrete target.
-- Cast `(ConcreteStore) wrapped` có thể thất bại.
-- `equals`, `hashCode` và `toString` có thể khác.
-- Reflection/serialization annotations hoặc serialization format có thể khác.
-- Stack traces và timing/logging có thể khác vì thêm interceptor.
+This is a much stronger level. An interface proxy may behave identically to the target on `Store`'s methods, yet:
+- `wrapped == target` is `false`.
+- `wrapped.getClass()` returns the proxy class, not the concrete target.
+- Casting `(ConcreteStore) wrapped` can fail.
+- `equals`, `hashCode`, and `toString` may differ.
+- Reflection/serialization annotations or serialized formats may differ.
+- Stack traces and timing/logging may differ due to added interceptors.
 
-Vì thế “thay thế được” phải được phát biểu **theo góc nhìn của client và những quan sát được hợp đồng cho phép**. Không hứa một proxy là bản sao không thể phân biệt với target dưới mọi phép quan sát Java.
+Therefore, "substitutable" must be stated **from the perspective of the client and the observations permitted by the contract**. Never promise a proxy is indistinguishable from the target under every Java observation.
 
-## 3. LSP và design by contract khi có aspect
+## 3. LSP and Design by Contract with Aspects
 
-**Liskov Substitution Principle** được hiểu ở đây như yêu cầu: một implementation mới hoặc một đối tượng được bọc phải có thể được dùng tại chỗ abstraction hiện hành **mà không làm client tuân thủ hợp đồng trở nên sai**.
+The **Liskov Substitution Principle** is understood here as requiring that a new implementation or wrapped object can be used in place of the current abstraction **without making contract-abiding clients fail**.
 
-Các yếu tố thường cần kiểm:
+Aspects typically needing verification:
 
-| Phần của hợp đồng | Đối tượng gốc | Điều advice/proxy phải xem xét |
+| Contract Part | Original Object | What Advice/Proxy Must Consider |
 | --- | --- | --- |
-| **Precondition** | Điều kiện caller phải thỏa trước invocation. | Có tự ý yêu cầu điều kiện mạnh hơn không? |
-| **Postcondition** | Điều kiện được bảo đảm khi method hoàn tất thành công. | Return, state và side effects có còn đúng không? |
-| **Invariant** | Tính chất phải giữ qua các thao tác hợp lệ. | Retry/cache/fallback có gây trạng thái không nhất quán không? |
-| **Failure contract** | Ngoại lệ, mã lỗi, exceptional completion. | Có nuốt, thay, bọc hoặc phát sinh lỗi mới ngoài ý định không? |
-| **Temporal contract** | Khi nào kết quả và side effects được xem là hoàn tất. | Có block/hứa success sớm/đổi async lifecycle không? |
-| **Ownership** | Ai sở hữu resource hoặc result. | Advice có đóng sớm, giữ reference lâu hoặc trả shared resource sai không? |
-| **Concurrency** | Điều kiện thread safety/linearizability/reentrancy. | State advice có data race, lock hoặc deadlock không? |
-| **Identity/representation** | Caller được dựa vào interface hay concrete class? | Proxy có làm sai các giả định được công bố không? |
+| **Precondition** | Condition caller must satisfy before invocation. | Does it unexpectedly require a stronger condition? |
+| **Postcondition** | Condition guaranteed when the method completes successfully. | Are return, state, and side effects still right? |
+| **Invariant** | Property that must hold across valid operations. | Do retry/cache/fallback cause inconsistent state? |
+| **Failure contract** | Exceptions, error codes, exceptional completion. | Does it swallow, replace, wrap, or introduce unintended errors? |
+| **Temporal contract** | When results and side effects are considered complete. | Does it block, promise early success, or alter async lifecycle? |
+| **Ownership** | Who owns a resource or result. | Does advice close early, hold references too long, or return shared resources wrongly? |
+| **Concurrency** | Thread safety, linearizability, reentrancy conditions. | Does advice state introduce data races, locks, or deadlocks? |
+| **Identity/representation** | May callers rely on interface or concrete class? | Does the proxy break published assumptions? |
 
-### 3.1. Không được tăng precondition ngoài ý định
+### 3.1. Do Not Unintentionally Strengthen Preconditions
 
-Một method `read(key)` chấp nhận mọi key không-null. Nếu một aspect mới chỉ cho phép key bắt đầu `"admin/"`, ta đã **thu hẹp miền inputs hợp lệ**. Có thể đây là một security policy được chủ đích bổ sung, nhưng không còn là một replacement trong suốt đối với client đã được hứa đọc những key khác.
+A `read(key)` method accepts any non-null key. If a new aspect allows only keys starting with `"admin/"`, we have **narrowed the domain of valid inputs**. That may be an intentionally added security policy, yet it is no longer a transparent replacement for clients promised access to other keys.
 
-Nếu API đã công bố quyền đọc tùy authorization của caller, advice kiểm soát quyền có thể là cách thực thi chính xác contract hiện có. Tính thay thế phụ thuộc **hợp đồng được công bố**, không phụ thuộc ấn tượng “thêm security là tốt”.
+If the API already advertised read permissions dependent on caller authorization, an authorization advice may accurately enforce the existing contract. Substitutability depends on the **published contract**, not an impression that "adding security is good".
 
-### 3.2. Không được làm yếu postcondition
+### 3.2. Do Not Weaken Postconditions
 
-Nếu `deposit(5)` phải tăng balance đúng 5 và trả balance mới, một advice trả `999` mà không gọi target vi phạm postcondition dù return type vẫn là `int`.
+If `deposit(5)` must increase `balance` by 5 and return the new balance, an advice returning `999` without invoking the target violates the postcondition even though the return type remains `int`.
 
-Một advice cache trả balance cũ có thể vi phạm freshness/invariant; một advice retry làm deposit hai lần có thể vi phạm quy tắc “chỉ tăng đúng một lần”.
+A caching advice returning a stale balance can violate freshness/invariants; a retry advice depositing twice can violate a "credit exactly once" rule.
 
-### 3.3. Giữ trạng thái quan sát được, không chỉ result
+### 3.3. Preserve Observable State, Not Just Results
 
-Một method `void publish(Event e)` không có return value nhưng có hợp đồng “đăng event đúng một lần khi thành công”. Một advice return bình thường mà skip `proceed()` không thể được coi là substitutable chỉ vì method trả `void`.
+A method `void publish(Event e)` has no return value, yet has the contract "publish the event once on success". An advice returning normally while skipping `proceed()` cannot be deemed substitutable merely because the method returns `void`.
 
-Tương tự, nếu method cập nhật DB rồi trả `true`, caller có thể quan sát DB bên ngoài; result đúng nhưng side effect sai vẫn là vi phạm.
+Likewise, if a method updates a DB and returns `true`, callers can observe the external DB; right return value with wrong side effect is still a violation.
 
-### 3.4. Hợp đồng có thể cho phép nhiều implementation khác nhau
+### 3.4. Contracts Can Allow Different Implementations
 
-LSP không yêu cầu mọi implementation có cùng thuật toán, thời gian CPU hoặc cách logging. Nếu một interface chỉ hứa `get(id)` trả dữ liệu đúng và không công bố identity của object, một cache có thể thay đổi performance hoặc source của dữ liệu mà vẫn đáp ứng contract. Nếu interface hứa “đọc trực tiếp nguồn authoritative, luôn mới”, cache stale có thể không thay thế được.
+LSP does not require implementations to have identical algorithms, CPU timings, or logging. If an interface only promises `get(id)` returns accurate data without promising object identity, a cache may alter latency or data source while still meeting the contract. If the interface promises "read directly from authoritative source, always fresh", stale caching may not be substitutable.
 
-## 4. Target, proxy và aspect: object nào thật sự được thay?
+## 4. Target, Proxy, and Aspect: What Is Actually Being Replaced?
 
-Các kỹ thuật AOP có **dấu vết runtime** rất khác nhau.
+AOP techniques leave very different **runtime footprints**.
 
-### 4.1. Delegating interface proxy
+### 4.1. Delegating Interface Proxy
 
-Một proxy implement interface và giữ một target:
+A proxy implements an interface and delegates to a target:
 
 ~~~text
 Caller -> InterfaceProxy -> InvocationHandler/advice -> Target
 ~~~
 
-**Tính thay thế:** caller dựa vào interface có thể dùng proxy nếu operations, exceptions và state semantics được bảo toàn. Nhưng proxy thường **không phải instance** của concrete target class và không có cùng identity.
+**Substitutability:** callers relying on the interface can use the proxy if operations, exceptions, and state semantics are preserved. Still, the proxy is usually **not an instance** of the concrete target class and does not share its identity.
 
 ### 4.2. Decorator
 
-Một decorator triển khai cùng abstraction rồi chuyển tiếp tới target:
+A decorator implements the same abstraction and forwards to a target:
 
 ~~~text
 Caller -> ObservedStore implements Store -> RealStore
 ~~~
 
-Mặc dù decorator được viết thủ công và có thể không cần runtime code generation, các vấn đề về identity, ownership, nested calls và result transformation vẫn tồn tại. Tên gọi “decorator” không tự bảo đảm substitutability.
+Although decorators are hand-written and may avoid runtime code generation, issues of identity, ownership, nested calls, and result transformation still apply. Calling something a "decorator" does not automatically guarantee substitutability.
 
-### 4.3. Class-based proxy
+### 4.3. Class-Based Proxy
 
-Một số công cụ tạo subclass hoặc generated class. Proxy có thể assignable tới target base class, nhưng khả năng intercept còn bị ràng buộc bởi `final`, visibility, constructors, method dispatch và chi tiết engine. Subclass relationship không tự bảo đảm equals/hashCode, state initialization hoặc invariants của target.
+Some tools generate a subclass or generated class. The proxy may be assignable to the target base class, yet interception capability remains constrained by `final`, visibility, constructors, method dispatch, and engine specifics. A subclass relationship does not automatically guarantee target `equals`/`hashCode`, state initialization, or invariants.
 
-**Không đưa ra quy tắc chung** như “class proxy luôn thay được concrete class” hoặc “self-invocation của mọi class proxy luôn bypass”. Những chi tiết này phải được xác minh trên implementation thật.
+**Do not state blanket rules** like "class proxies always substitute for concrete classes" or "self-invocation in every class proxy always bypasses". Such details must be verified on the actual implementation.
 
-### 4.4. Source/bytecode weaving
+### 4.4. Source/Bytecode Weaving
 
-Một engine có thể **dệt logic vào method execution/call site** thay vì tạo một wrapper object mới. Khi đó class identity của target có thể vẫn là chính class ấy, nhưng code/behavior đã thay đổi.
+An engine can **weave logic into method executions/call sites** instead of creating a new wrapper object. The target's class identity may remain that exact class, while code and behavior change.
 
-Đây không phải bảo đảm substitutability tuyệt đối: weaving có thể đổi exception, result, lock contention, timing, stack trace, thread context hoặc side effects. Dù object identity không đổi, **behavioral contract** vẫn có thể bị phá.
+This does not guarantee absolute substitutability: weaving can alter exceptions, results, lock contention, timing, stack traces, thread contexts, or side effects. Even when object identity is unchanged, the **behavioral contract** can still be broken.
 
-### 4.5. Runtime instrumentation/load-time weaving
+### 4.5. Runtime Instrumentation / Load-Time Weaving
 
-Class có thể được biến đổi khi nạp hoặc trong quá trình runtime nếu công cụ cho phép. Thời điểm và phạm vi biến đổi ảnh hưởng classloader, module và những instances hiện có, nhưng vẫn phải kiểm tra các hợp đồng quan sát được. Không coi “biến đổi được bytecode” là bằng chứng giữ nguyên behavior.
+Classes can be transformed during loading or at runtime if the tool supports it. Timing and scope of transformation affect classloaders, modules, and existing instances, and observable contracts must still be verified. Do not treat "bytecode was transformed" as proof that behavior was preserved.
 
-## 5. Interface compatibility không đồng nghĩa concrete compatibility
+## 5. Interface Compatibility Does Not Mean Concrete Compatibility
 
-Giả sử:
+Suppose:
 
 ~~~java
 interface CounterPort {
@@ -165,155 +165,155 @@ final class CounterImpl implements CounterPort {
 }
 ~~~
 
-Nếu một JDK dynamic proxy implements `CounterPort`, caller chỉ biết `CounterPort` có thể gọi `add`. Nhưng:
+If a JDK dynamic proxy implements `CounterPort`, a caller knowing only `CounterPort` can invoke `add`. However:
 
 ~~~java
-CounterPort wrapped = createProxySomehow(); // mã minh họa
-CounterImpl concrete = (CounterImpl) wrapped; // runtime có thể lỗi cast
+CounterPort wrapped = createProxySomehow(); // illustrative code
+CounterImpl concrete = (CounterImpl) wrapped; // may fail cast at runtime
 ~~~
 
-Đây là **đoạn mô tả**, chưa phải chương trình chạy đầy đủ. Phép cast không được bảo đảm vì một JDK proxy là object khác, không kế thừa `CounterImpl`.
+This is an **illustrative snippet**, not a complete runnable program. The cast is not guaranteed because a JDK proxy is a distinct object that does not extend `CounterImpl`.
 
-### 5.1. “Programming to an interface” giúp đến đâu?
+### 5.1. How Far Does "Programming to an Interface" Help?
 
-Nếu mọi client hợp lệ chỉ dùng `CounterPort`, không đòi concrete class, proxy có biên tương thích thuận lợi hơn. Nhưng trong dự án thực tế có thể có:
-- Reflection đọc annotations trên implementation.
-- Serialization cần concrete type.
-- Framework hoặc native library cần exact class.
-- Code dựa vào identity hoặc class name.
-- Overload resolution hay API dùng concrete type.
-- Method không nằm trong interface.
-- Contract về finalizers/constructors/resource ownership.
+If all legitimate clients use `CounterPort` exclusively without demanding the concrete class, proxies have a favorable compatibility boundary. In real projects, however, there may be:
+- Reflection reading annotations on the implementation.
+- Serialization requiring the concrete type.
+- Frameworks or native libraries expecting the exact class.
+- Code relying on identity or class names.
+- Overload resolution or APIs taking the concrete type.
+- Methods absent from the interface.
+- Contracts around finalizers, constructors, or resource ownership.
 
-Khi thay bằng interface proxy, phải **rà những yêu cầu ấy**, không chỉ sửa compiler errors.
+When substituting an interface proxy, **audit those requirements** instead of just fixing compiler errors.
 
-### 5.2. Một interface có thể quá hẹp cho nhu cầu
+### 5.2. An Interface May Be Too Narrow for Callers' Needs
 
-Nếu client cần một method `close()` vốn chỉ có trên concrete target, một interface proxy không tự phơi bày method đó trừ khi interface/wrapper công bố. Khi design proxy boundary, cần bảo đảm interface chứa **đúng các operations có trong hợp đồng**, kể cả lifecycle operations.
+If a client needs a `close()` method that exists only on the concrete target, an interface proxy will not expose it unless the interface/wrapper declares it. When designing a proxy boundary, ensure the interface includes **all contracted operations**, including lifecycle operations.
 
-### 5.3. Runtime type và generic type khác nhau
+### 5.3. Runtime Types and Generic Types Differ
 
-Một `List<Store>` có thể chứa target hoặc proxy cùng interface. Nhưng khi caller lấy ra và cast tới `ConcreteStore`, vẫn có thể lỗi. Generics chỉ đảm bảo những điều compiler có thể biết về kiểu công bố; không biến proxy thành subtype concrete tự động.
+A `List<Store>` can hold targets or proxies of the same interface. When a caller retrieves an element and casts to `ConcreteStore`, it can still fail. Generics guarantee only what the compiler knows about declared types; they do not automatically make a proxy a concrete subtype.
 
-## 6. Identity, equals, hashCode, toString và Object methods
+## 6. Identity, `equals`, `hashCode`, `toString`, and `Object` Methods
 
-Đối với Java, nhiều client không chỉ gọi business methods. Chúng có thể:
-- Dùng object làm key trong `HashMap`/`HashSet`.
-- So sánh `==` hoặc `equals()`.
-- Ghi log `toString()`.
-- Lấy `System.identityHashCode()`.
-- Gọi `getClass()` hoặc reflection để tra annotations.
-- Khóa trên monitor của object.
-- Dùng object identity như một token/correlation key.
+In Java, clients do more than call business methods. They can:
+- Use objects as keys in `HashMap`/`HashSet`.
+- Compare with `==` or `equals()`.
+- Log `toString()`.
+- Take `System.identityHashCode()`.
+- Call `getClass()` or reflection to inspect annotations.
+- Synchronize on the object's monitor.
+- Use object identity as a token or correlation key.
 
-Áp dụng proxy có thể thay những hành vi này.
+Applying a proxy can alter these behaviors.
 
-### 6.1. `==` không thể được giả lập cho hai object riêng
+### 6.1. `==` Cannot Be Faked Between Two Distinct Objects
 
-Nếu `proxy` và `target` là hai object khác nhau thì:
+If `proxy` and `target` are two different objects, then:
 
 ~~~text
 proxy == target  -> false
 ~~~
 
-Một method `equals()` tự viết có thể quyết định hai object tương đương ở mức giá trị, nhưng **không thể làm toán tử `==` coi chúng là cùng reference**. Nếu contract của client phụ thuộc identity của target, một delegating proxy riêng biệt không đạt sự trong suốt tuyệt đối đối với phép quan sát ấy.
+A custom `equals()` method can deem two objects equivalent by value, yet **it cannot make the `==` operator treat them as the same reference**. If a client contract depends on target identity, a separate delegating proxy cannot achieve complete transparency for that observation.
 
-### 6.2. `equals()` phải giữ đối xứng, bắc cầu và nhất quán
+### 6.2. `equals()` Must Preserve Symmetry, Transitivity, and Consistency
 
-Nếu proxy tự trả `true` khi so với target, nhưng `target.equals(proxy)` trả `false`, cặp đối tượng vi phạm **symmetry** của hợp đồng `Object.equals`. Điều này có thể gây lỗi trong collections và cache.
+If a proxy returns `true` when compared with the target, yet `target.equals(proxy)` returns `false`, the pair violates **symmetry** in `Object.equals`. This causes bugs in collections and caches.
 
-Đừng sửa đơn giản bằng “proxy.equals(target) luôn true”. Phải thiết kế equality strategy cho toàn bộ abstraction, cân nhắc symmetry/transitivity/consistency và việc code khác có thể vẫn dùng target gốc.
+Do not "fix" it naively with "make `proxy.equals(target)` always true". Design an equality strategy for the entire abstraction, considering symmetry, transitivity, consistency, and the fact that other code might still hold the raw target.
 
-### 6.3. `hashCode()` phải phù hợp `equals()`
+### 6.3. `hashCode()` Must Be Consistent with `equals()`
 
-Nếu hai objects được coi là equal thì hash codes phải bằng nhau theo hợp đồng Java. Nếu proxy dùng một hash code mới trong khi `equals` cố liên kết nó với target, map/set behavior có thể bị lỗi.
+If two objects are equal, their hash codes must be equal under the Java contract. If a proxy uses a new hash code while `equals` links it to the target, map/set behavior breaks.
 
-Một chiến lược là **proxy identity semantics**: proxy chỉ equal chính nó, `hashCode` theo identity của proxy. Điều này có thể đúng về mặt Java nhưng **khác** cách client so sánh target theo giá trị hoặc identity gốc. Chọn đúng theo hợp đồng.
+One strategy is **proxy identity semantics**: the proxy equals only itself, and `hashCode` uses the proxy's identity. This is valid in Java, yet **differs** from clients comparing targets by value or original identity. Choose according to the contract.
 
-### 6.4. `toString()` và log cũng là quan sát được
+### 6.4. `toString()` Is Also Observable
 
-Nếu caller kỳ vọng một chuỗi debug của target, trả chuỗi `"Proxy@..."` có thể làm thay đổi log hoặc snapshots. Nếu `toString` của target có side effect hoặc truy cập dữ liệu nhạy cảm, tự động delegate trong proxy cũng không hẳn an toàn.
+If callers expect a target debug string, returning `"Proxy@..."` can change logs or snapshots. If the target's `toString` has side effects or reads sensitive data, blindly delegating it in the proxy may also be unsafe.
 
-### 6.5. JDK proxy xử lý Object methods như thế nào?
+### 6.5. How Do JDK Proxies Handle `Object` Methods?
 
-Một `InvocationHandler` của JDK dynamic proxy có thể nhận invocation của `equals`, `hashCode`, `toString`. Handler cần chọn chính sách rõ cho các method đó, không mặc định delegate mù quáng mọi `Method` đến target.
+A JDK dynamic proxy `InvocationHandler` can receive invocations for `equals`, `hashCode`, and `toString`. The handler must adopt a clear policy for those methods rather than blindly delegating every `Method` to the target.
 
-Riêng `getClass()` là method final của `Object` và phản ánh **runtime class thực của receiver**. Nó không biến một proxy thành target class. Một số Object methods khác có ý nghĩa monitor/lifecycle riêng không nên bị đánh đồng với business interception.
+In particular, `getClass()` is a `final` method on `Object` and reflects the **actual runtime class of the receiver**. It does not turn a proxy into the target class. Other `Object` methods with monitor/lifecycle semantics should not be conflated with business interception.
 
-### 6.6. Equality của proxy và target: có thể không có đáp án thỏa mọi client
+### 6.6. Equality of Proxy and Target: One Answer May Not Fit Every Client
 
-Nếu một nhóm clients yêu cầu proxy có identity riêng để là một component lifecycle mới, nhóm khác yêu cầu proxy và target equal, còn nhóm thứ ba dùng `==`, ta có những yêu cầu xung đột. Cần thiết kế **abstraction boundary** thay vì hứa “mọi phép so sánh đều tương đương”.
+If one client group expects the proxy to have its own identity as a distinct lifecycle component, another expects proxy and target to be `equals`, and a third uses `==`, those requirements conflict. Design the **abstraction boundary** explicitly rather than promising "every comparison behaves identically".
 
-## 7. Runtime state, ownership và referential transparency
+## 7. Runtime State, Ownership, and Referential Transparency
 
-Một delegating proxy có thể giữ **strong reference** tới target. Nếu proxy sống suốt ứng dụng, target cũng có thể sống lâu hơn dự định. Đây là khác biệt lifecycle mà một client sử dụng resource có thể quan sát được.
+A delegating proxy typically holds a **strong reference** to its target. If the proxy lives for the application's lifetime, the target may also live longer than intended. That is a lifecycle difference observable by resource-sensitive clients.
 
-### 7.1. Ai sở hữu target?
+### 7.1. Who Owns the Target?
 
-Câu hỏi cần làm rõ:
-- Caller có được giữ và gọi target trực tiếp không?
-- Proxy có phải owner duy nhất của target không?
-- Khi proxy bị close, target có phải close theo không?
-- Nếu một target được bọc trong nhiều proxy, proxy nào có quyền đóng resource?
-- Nếu target là singleton shared, đóng một decorator có được phép đóng target không?
+Questions to clarify:
+- May callers retain and invoke the target directly?
+- Is the proxy the sole owner of the target?
+- When the proxy is closed, must the target also be closed?
+- If one target is wrapped in multiple proxies, which proxy has authority to close the resource?
+- If the target is a shared singleton, is closing one decorator allowed to close the target?
 
-Không được chỉ vì wrapper triển khai `AutoCloseable` mà tự ý đóng một resource thuộc owner khác.
+Do not automatically close a resource owned by someone else merely because the wrapper implements `AutoCloseable`.
 
-### 7.2. Aspect không nên giữ result/request vô hạn
+### 7.2. Aspects Should Not Retain Results/Requests Indefinitely
 
-Một shared aspect lưu `lastArguments`, `lastResult`, `lastException` hoặc `lastTarget` có thể giữ cả object graph lớn. Substitutability còn có khía cạnh hiệu năng/tài nguyên: target trước đây được giải phóng đúng scope nhưng sau khi gắn aspect thì memory retention tăng không kiểm soát.
+A shared aspect storing `lastArguments`, `lastResult`, `lastException`, or `lastTarget` can pin large object graphs. Substitutability also has a performance/resource dimension: a target previously collected promptly now suffers unbounded memory retention when wrapped by an aspect.
 
-Observer nên lưu dữ liệu tối thiểu, giới hạn cache cardinality, dọn `ThreadLocal` và unsubscribe listeners/callbacks khi scope kết thúc.
+Observers should retain minimal data, bound cache cardinality, clean up `ThreadLocal`, and unsubscribe listeners/callbacks when scopes end.
 
-### 7.3. Một wrapper có thể làm thay đổi khả năng thu hồi classloader
+### 7.3. A Wrapper Can Affect Classloader Reclamation
 
-Với hệ plugin, registry từ host giữ proxy/aspect metadata của module cũ có thể giữ classloader cũ reachable. Không giả định việc unload plugin tương đương mọi object đã được GC. Cần kiểm tra retained paths và lifecycle removal rõ ràng.
+In plugin systems, a host registry holding proxy/aspect metadata from an old module can keep the old classloader reachable. Do not assume unloading a plugin means every object has been GC'd. Inspect retained paths and ensure explicit lifecycle removal.
 
-### 7.4. Referential transparency không phải yêu cầu của mọi method
+### 7.4. Referential Transparency Is Not Required for Every Method
 
-Một pure function có thể có tính chất cùng input → cùng result và không side effect; một command thay trạng thái thì không. Không nên áp quy tắc pure-function lên mọi method để đánh giá substitutability.
+A pure function can guarantee same input -> same result and no side effects; a state-mutating command cannot. Do not apply pure-function rules to every method when evaluating substitutability.
 
-Điều cần giữ là **những điều client có quyền dựa vào**: với method pure, việc thay result hay có side effect mới có thể phá contract; với command, việc làm đúng side effects là một phần của contract.
+What must be preserved is **what the client is entitled to rely on**: for pure methods, altering results or adding side effects breaks the contract; for commands, performing the right side effects is part of the contract.
 
-## 8. Bảo toàn return value và exception contract
+## 8. Preserving Return Values and Exception Contracts
 
-### 8.1. Primitive và sentinel
+### 8.1. Primitives and Sentinels
 
-Method trả `int` có thể dùng `0`, `-1` hoặc một khoảng giá trị đặc biệt theo hợp đồng. Một advice tự trả `0` khi lỗi để “đảm bảo có int” có thể biến failure thành success. Với JDK interface proxy, handler trả `null` cho primitive còn có thể gây lỗi unboxing.
+A method returning `int` may use `0`, `-1`, or a specific range per contract. An advice returning `0` on failure to "guarantee an int" turns failures into successes. With a JDK interface proxy, a handler returning `null` for a primitive can also cause unboxing failure.
 
-### 8.2. `Optional.empty()` khác exception
+### 8.2. `Optional.empty()` Differs from an Exception
 
-`Optional.empty()` có thể nghĩa là **không tìm thấy**, trong khi exception nghĩa là **không thể tra cứu**. Advice fallback thay storage failure bằng empty có thể khiến caller thực hiện hành động sai.
+`Optional.empty()` can mean **not found**, whereas an exception means **unable to query**. A fallback advice replacing a storage failure with empty can mislead callers into taking wrong actions.
 
-### 8.3. `void` vẫn có postcondition
+### 8.3. `void` Still Has Postconditions
 
-`void commit()` không trả result, nhưng phải bảo toàn trạng thái commit, số lần tác động và error handling. Một advice skip target rồi return bình thường có thể vi phạm contract nghiêm trọng.
+`void commit()` returns no value, yet must preserve commit state, execution count, and error handling. An advice skipping the target and returning normally can severely violate the contract.
 
-### 8.4. Exception type, cause và timing
+### 8.4. Exception Type, Cause, and Timing
 
-Nếu target ném `IllegalArgumentException` với một điều kiện input sai, proxy nên truyền lại đúng loại lỗi theo hợp đồng nếu chỉ quan sát. Nếu around advice wrap mọi lỗi trong `RuntimeException`, caller bắt riêng `IllegalArgumentException` có thể bị hỏng.
+If the target throws `IllegalArgumentException` for invalid input, a purely observational proxy should propagate the exact error type per contract. If an around advice wraps all errors in `RuntimeException`, callers catching `IllegalArgumentException` break.
 
-Trong JDK reflection, `Method.invoke` bọc exception ném từ target trong `InvocationTargetException`; handler quan sát thường cần lấy `getCause()` rồi ném lại. Với checked exceptions qua proxy, những loại không hợp lệ theo interface method signature có thể bị bọc trong `UndeclaredThrowableException`. Đừng dựa vào kiểu lỗi runtime “tình cờ” khi không có hợp đồng rõ.
+In JDK reflection, `Method.invoke` wraps exceptions thrown by the target in `InvocationTargetException`; an observational handler typically needs to unwrap `getCause()` and rethrow. For checked exceptions through a proxy, types invalid under the interface method signature can be wrapped in `UndeclaredThrowableException`. Do not rely on "accidental" runtime error types without a clear contract.
 
-### 8.5. Return identity và mutability
+### 8.5. Return Identity and Mutability
 
-Một advice tạo bản sao của result có thể phá contract “trả cùng instance”; một advice trả cùng mutable instance cho nhiều caller có thể phá contract “defensive copy”. Kể cả `equals` trả true, identity/ownership có thể khác.
+An advice creating a copy of the result can break a "returns same instance" contract; an advice returning the same mutable instance to multiple callers can break a "defensive copy" contract. Even when `equals` returns true, identity and ownership can differ.
 
-### 8.6. Generic erasure
+### 8.6. Generic Erasure
 
-Một interceptor trả `List<Integer>` cho API `List<String>` bằng raw cast có thể qua ranh giới `Object` nhưng gây `ClassCastException` khi caller đọc phần tử. Substitutability đòi giữ **kiểu dữ liệu thực bên trong**, không chỉ runtime container type.
+An interceptor returning `List<Integer>` for a `List<String>` API via raw cast can cross the `Object` boundary and throw `ClassCastException` when the caller reads an element. Substitutability requires preserving **inner element types**, not just the runtime container type.
 
-### 8.7. Biến đổi result phải được công bố
+### 8.7. Result Transformations Must Be Published
 
-Advice normalization, masking, cache hoặc fallback có thể đổi return hợp lệ nếu **đó là hợp đồng mới được công bố**. Khi ấy test dựa trên hợp đồng mới, không gọi advice “hoàn toàn trong suốt” nữa.
+Normalization, masking, caching, or fallback advice can legitimately alter returns if **that is the new published contract**. Tests must then verify the new contract rather than calling the advice "completely transparent".
 
-## 9. Java 17 runnable: tương thích interface khác với tương thích concrete class
+## 9. Runnable Java 17: Interface Compatibility vs. Concrete Class Compatibility
 
-Ví dụ sau dùng **JDK dynamic proxy** quanh `BalancePort`. Một proxy `audited` giữ nguyên hành vi business khi caller chỉ dùng interface: gọi target **một lần**, trả nguyên result và ném lại lỗi gốc. Handler định nghĩa `equals/hashCode/toString` theo **identity riêng của proxy**.
+The following example uses a **JDK dynamic proxy** around `BalancePort`. The `audited` proxy preserves business behavior when callers use the interface: it invokes the target **once**, returns the intact result, and rethrows original errors. The handler defines `equals/hashCode/toString` using **the proxy's own identity**.
 
-Sau đó một proxy `broken` cố ý trả `999` cho `deposit(5)` mà không gọi target. Result có đúng kiểu `int`, nhưng không thực hiện side effect ghi balance và sai postcondition.
+Next, a `broken` proxy intentionally returns `999` for `deposit(5)` without calling the target. The result has the right `int` type, yet fails to perform the balance-updating side effect and violates the postcondition.
 
-Tạo file **`AopSubstitutabilityDemo.java`**:
+Create the file **`AopSubstitutabilityDemo.java`**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -446,14 +446,14 @@ public class AopSubstitutabilityDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac AopSubstitutabilityDemo.java
 java AopSubstitutabilityDemo
 ~~~
 
-**Stdout dự kiến, đúng theo thứ tự:**
+**Expected stdout, in exact order:**
 
 ~~~text
 TYPE interface=true
@@ -492,62 +492,62 @@ TARGET actualBalance=0
 CAST to Ledger failed
 ~~~
 
-### 9.1. “TYPE interface=true” nhưng “TYPE concrete=false”
+### 9.1. `"TYPE interface=true"` Yet `"TYPE concrete=false"`
 
-`proxy` là một object JDK-generated proxy triển khai `BalancePort`, nên có thể truyền vào `runClient(BalancePort)`. Nó **không phải instance** của `Ledger`. Lời gọi `(Ledger) proxy` thất bại với `ClassCastException`.
+`proxy` is a JDK-generated proxy object implementing `BalancePort`, so it can be passed to `runClient(BalancePort)`. It is **not an instance** of `Ledger`. Casting `(Ledger) proxy` fails with `ClassCastException`.
 
-Điều này minh họa hai phạm vi compatibility:
-- **Client chỉ biết interface:** có thể dùng proxy khi behavior được giữ.
-- **Client yêu cầu concrete class:** JDK interface proxy không thể tự là cùng subtype.
+This illustrates two compatibility scopes:
+- **Interface-only clients:** can use the proxy when behavior is preserved.
+- **Clients requiring concrete class:** a JDK interface proxy cannot be that concrete subtype.
 
-Một engine subclass proxy khác có khả năng assignability khác, nhưng vẫn phải test behavior chứ không chỉ cast.
+A subclass-proxy engine has different assignability rules, yet behavior must still be tested rather than just casting.
 
-### 9.2. Proxy khác identity của target
+### 9.2. The Proxy Differs from the Target in Identity
 
-`proxy == target` là false. Handler cho `equals` trả `true` khi proxy so với chính nó và `false` khi so với target. `hashCode` theo identity của proxy; `toString` dùng một nhãn riêng.
+`proxy == target` is false. The `equals` handler returns `true` when compared with itself and `false` when compared with the target. `hashCode` follows proxy identity; `toString` uses a custom label.
 
-Chiến lược này **có chủ đích** và hợp lý cho identity semantics của proxy, nhưng **không làm proxy hoàn toàn tương đương target** nếu client trước đó dựa vào target identity hoặc representation. Đó là lý do tài liệu của abstraction cần nói rõ caller được dựa vào điều gì.
+This strategy is **intentional** and consistent for proxy identity semantics, yet **does not make the proxy completely equivalent to the target** if earlier clients depended on target identity or representation. That is why the abstraction's documentation must state what callers may rely on.
 
-### 9.3. Owner và kết quả primitive được giữ
+### 9.3. Owner and Primitive Results Are Preserved
 
-`proxy.owner()` trả `Optional.of("A")` từ target. Handler không thay bằng `null` hay `Optional.empty()`. Với `deposit(5)`, target tăng balance từ 10 lên 15 và trả `int 15`, handler chuyển tiếp nguyên kết quả. Client nhận `15`, rồi `balance()` trả `15` — cả result và state postcondition đồng nhất.
+`proxy.owner()` returns `Optional.of("A")` from the target. The handler does not replace it with `null` or `Optional.empty()`. For `deposit(5)`, the target increments balance from 10 to 15 and returns `int 15`, and the handler forwards the result intact. The client receives `15`, and `balance()` returns `15`—both result and state postconditions agree.
 
-Nếu chỉ assert kiểu `int` của kết quả deposit, ta có thể không phát hiện một proxy trả 999. Phải assert **state sau thao tác** nữa.
+Asserting only the `int` return type of `deposit` would miss a proxy returning `999`. **Post-operation state** must also be asserted.
 
-### 9.4. Lỗi negative amount được giữ nguyên
+### 9.4. Negative Amount Errors Are Preserved
 
-Target in `TARGET deposit -2` rồi ném `IllegalArgumentException("negative amount")`. `Method.invoke` bọc lỗi vào `InvocationTargetException`; handler lấy cause, ghi loại lỗi và ném lại. Caller bắt đúng loại đã công bố.
+The target prints `TARGET deposit -2` and throws `IllegalArgumentException("negative amount")`. `Method.invoke` wraps it in `InvocationTargetException`; the handler extracts the cause, logs the error type, and rethrows it. The caller catches the exact published type.
 
-Handler không thay lỗi thành `0`, `false` hoặc generic error; advice quan sát giữ contract lỗi.
+The handler does not replace the error with `0`, `false`, or a generic error; observational advice preserves the error contract.
 
-### 9.5. `void reset()` vẫn bảo toàn side effect
+### 9.5. `void reset()` Still Preserves Side Effects
 
-Method `reset()` không có result nhưng target thay balance về 0. Handler chạy trước/sau, caller gọi `balance()` thấy 0. Đây là ví dụ cho thấy **substitutability của command** không thể đánh giá chỉ bằng return type.
+`reset()` returns no value, yet the target resets balance to `0`. The handler runs before/after, and the caller calling `balance()` sees `0`. This shows that **command substitutability** cannot be judged solely by return types.
 
-### 9.6. Proxy cố ý sai: đúng kiểu nhưng không đúng hợp đồng
+### 9.6. Intentionally Broken Proxy: Right Type, Wrong Contract
 
-`broken` gặp `deposit` thì in `BROKEN skip deposit` và trả `int 999` **mà không gọi target**. Cùng interface, cùng primitive type, không có exception, nhưng:
-- Target balance không tăng 5.
-- Result không phải balance mới.
-- Client có thể tưởng mutation đã thành công.
-- Postcondition và side effect contract đều sai.
+When `broken` intercepts `deposit`, it prints `BROKEN skip deposit` and returns `int 999` **without calling the target**. Same interface, same primitive type, no exception, yet:
+- Target balance did not increase by 5.
+- The result is not the new balance.
+- The client may assume the mutation succeeded.
+- Both postcondition and side-effect contracts are violated.
 
-Stdout chứng minh `BROKEN returned=999` nhưng `TARGET actualBalance=0`. Đây là một replacement **không hợp lệ về hành vi**.
+Stdout proves `BROKEN returned=999` while `TARGET actualBalance=0`. This is a **behaviorally invalid replacement**.
 
-### 9.7. Điều ví dụ không chứng minh
+### 9.7. What the Example Does Not Prove
 
-- Không phải một AOP engine source/bytecode weaving.
-- Không có pointcut DSL hoặc matching annotations.
-- Không chứng minh mọi class-based proxy có cast behavior giống JDK dynamic proxy.
-- Không có concurrency; trường `cents` không được bảo vệ cho multi-thread access.
-- Không xử lý checked exceptions ở interface.
-- Không chứng minh tất cả Object methods/reflective/serialization behavior tương đương với target.
-- `broken` chỉ dùng để dạy vi phạm semantic contract; không phải ví dụ thiết kế advice production.
-- Không có transaction thực hoặc remote effects; kết quả in stdout là mô hình tuần tự có kiểm soát.
+- It is not a source/bytecode-weaving AOP engine.
+- There is no pointcut DSL or annotation matching.
+- It does not prove every class-based proxy shares JDK dynamic proxy cast behavior.
+- There is no concurrency; `cents` is unprotected for multithreaded access.
+- It does not exercise checked exceptions on interfaces.
+- It does not prove all `Object` methods, reflection, or serialization behave identically to the target.
+- `broken` exists solely to teach semantic contract violations; it is not a production advice pattern.
+- There are no real transactions or remote effects; stdout output is a controlled sequential model.
 
-## 10. Tính thay thế khi advice có thể short-circuit
+## 10. Substitutability When Advice Can Short-Circuit
 
-Một around advice có thể bỏ qua target:
+An around advice can skip the target:
 
 ~~~text
 around load(key):
@@ -556,57 +556,57 @@ around load(key):
     return proceed()
 ~~~
 
-Điều này **không tự sai**. Nếu interface contract chỉ yêu cầu trả giá trị hợp lệ, cache có thể đáp ứng. Nhưng cần kiểm tra các điều kiện:
+This is **not inherently wrong**. If the interface contract only requires returning valid data, a cache can satisfy it. Still, verify these conditions:
 
-- Có cho phép dữ liệu stale không?
-- Có thay đổi theo quyền của user/tenant không?
-- Có sự kiện phải xảy ra ở target mỗi lần không?
-- Cache hit có bỏ qua authorization hoặc audit bắt buộc không?
-- Value có thuộc về caller hay là shared mutable instance?
-- Cache key có chứa đầy đủ loại đối số và principal context không?
-- Khi target lỗi, có phân biệt exception với giá trị “not found” không?
-- Nếu method trả stream/future/resource, caching **handle** có hợp lệ không?
+- Is stale data permitted?
+- Does it vary by user/tenant permissions?
+- Is there an event the target must emit on every call?
+- Does a cache hit bypass mandatory authorization or auditing?
+- Does the value belong to the caller, or is it a shared mutable instance?
+- Does the cache key include all argument types and principal context?
+- When the target fails, does it distinguish exceptions from "not found" values?
+- If the method returns a stream/future/resource, is caching the **handle** valid?
 
-### 10.1. Cache một future khác cache một value
+### 10.1. Caching a Future Differs from Caching a Value
 
-Một `CompletionStage<T>` không chỉ là container giá trị. Nó biểu diễn một hoạt động có lifecycle: pending, success, exceptional completion, cancellation. Trả cùng future từ cache có thể cố tình chia sẻ một computation giữa callers, nhưng khác việc chạy target một lần mới cho mỗi request.
+A `CompletionStage<T>` is not merely a value container. It represents an activity with a lifecycle: pending, success, exceptional completion, cancellation. Returning the same cached future may intentionally share a computation across callers, yet differs from running a fresh target attempt per request.
 
-Nếu caller được hứa một fresh task/attempt, cache future có thể vi phạm contract dù generic type vẫn đúng.
+If callers are promised a fresh task/attempt, caching a future can violate the contract even though the generic type matches.
 
-### 10.2. Negative caching và failure semantics
+### 10.2. Negative Caching and Failure Semantics
 
-Một method trả `Optional<Item>` có thể trả empty cho absent, ném lỗi khi DB unavailable. Nếu cache lưu empty khi DB lỗi, mọi caller sau có thể tin rằng item chắc chắn không tồn tại. Đó là thay đổi semantics cần policy riêng, không phải transparent optimization.
+A method returning `Optional<Item>` can return empty for absent and throw when the DB is unavailable. If a cache saves empty on a DB failure, all subsequent callers may believe the item does not exist. That is a semantic change requiring its own policy, not a transparent optimization.
 
-### 10.3. Cache ngoài security boundary
+### 10.3. Cache Outside the Security Boundary
 
-Nếu Cache nằm ngoài Authorization trong chuỗi advice, một cache hit có thể return mà không gọi authorization phía trong. Nếu policy bắt buộc kiểm quyền theo request, đây là vấn đề. Không dựa vào một thứ tự advice như biện pháp security duy nhất; cần trusted boundary mà mọi entry path phải đi qua.
+If Cache sits outside Authorization in the advice chain, a cache hit can return without running inner authorization. If policy mandates per-request permission checks, this is a bug. Do not rely on advice ordering as the sole security measure; a trusted boundary that every entry path must traverse is needed.
 
-## 11. Retry: cùng result cuối nhưng khác lịch sử thực thi
+## 11. Retries: Same Final Result, Different Execution History
 
-Một retry advice có thể biến chuỗi hai attempts `FAIL, OK` thành một logical success. Nếu method **đọc idempotent**, điều này có thể phù hợp contract. Nhưng nếu method **thay đổi trạng thái** hoặc phát external side effect, retry có thể thực hiện hai lần dù caller chỉ thấy một return.
+A retry advice can turn a two-attempt sequence `FAIL, OK` into a single logical success. If the method is an **idempotent read**, this can match the contract. If the method **mutates state** or produces external side effects, retry can execute twice while the caller sees only one return.
 
-Ví dụ một chuyển khoản đã commit nhưng response timeout. Advice tự retry có thể tạo duplicate payment nếu API không có idempotency key hoặc cơ chế kiểm tra outcome.
+For example, a transfer commits yet its response times out. An advice retrying automatically can issue a duplicate payment if the API lacks an idempotency key or outcome-checking mechanism.
 
-Vì vậy substitutability còn hỏi:
-- Có được phép chạy target nhiều lần không?
-- Attempt nào có side effects?
-- Có timeout/deadline tổng và retry budget không?
-- Exception nào được phép thử lại?
-- Caller có thể phân biệt “đã commit nhưng response thất lạc” với “chưa commit” không?
-- Có backoff hay circuit breaker làm thay đổi timing SLA?
-- Lỗi cuối có còn type/cause theo contract?
+Thus substitutability also asks:
+- Is running the target multiple times permitted?
+- Which attempts produce side effects?
+- Are there an overall timeout/deadline and retry budget?
+- Which exceptions are permitted to trigger retries?
+- Can the caller distinguish "committed but response lost" from "not committed"?
+- Do backoff or circuit breakers change timing SLAs?
+- Does the final error keep its contracted type/cause?
 
-### 11.1. Retry không phải “bảo toàn behavior” miễn phí
+### 11.1. Retry Does Not "Preserve Behavior" for Free
 
-Một proxy retry đúng kiểu `Receipt` có thể trả một receipt hợp lệ nhưng đã gửi hàng hai lần. Nếu API hứa “chính xác một thao tác” thì failure. Nếu API công bố at-least-once behavior, client có trách nhiệm idempotency tương ứng. Đánh giá theo hợp đồng đã ký kết, không theo trực giác.
+A retry proxy returning the right `Receipt` type may return a valid receipt while having shipped goods twice. If the API promises "exactly one operation", that is a failure. If the API advertises at-least-once behavior, clients carry corresponding idempotency duties. Judge by the signed contract, not intuition.
 
-### 11.2. Nhiều aspect thay đổi đơn vị quan sát
+### 11.2. Multiple Aspects Change the Unit of Observation
 
-Với `Metrics(Retry(Target))`, metric ngoài có thể đếm một logical call. Với `Retry(Metrics(Target))`, metric trong có thể đếm các attempts. Không nhất thiết có lỗi, nhưng đổi thứ tự thay dữ liệu thống kê mà operations consumers trông đợi.
+With `Metrics(Retry(Target))`, the outer metric counts one logical call. With `Retry(Metrics(Target))`, the inner metric counts individual attempts. Neither is automatically wrong, yet changing order alters the statistics operations consumers expect.
 
-## 12. Fallback: che lỗi có thể phá substitutability
+## 12. Fallbacks: Masking Errors Can Break Substitutability
 
-Một advice:
+An advice:
 
 ~~~text
 try:
@@ -615,368 +615,368 @@ catch anyError:
     return defaultValue
 ~~~
 
-rất dễ tạo **false success**. Với `int count()`, mặc định 0 có thể hợp kiểu nhưng “không có bản ghi” khác “không thể truy vấn”. Với `boolean authorized()`, mặc định false là một quyết định từ chối có thể phù hợp **fail-closed policy** nhưng không nhất thiết phù hợp contract “phân biệt lỗi service”.
+easily creates **false success**. For `int count()`, default `0` matches the type, yet "no records" differs from "unable to query". For `boolean authorized()`, default `false` is a denial that may fit a **fail-closed policy**, yet may not fit a contract distinguishing service outages.
 
-Một fallback có thể được chấp nhận khi:
-1. API công bố rõ trạng thái degrade/fallback.
-2. Fallback chỉ áp cho những loại lỗi được phép.
-3. Không làm sai invariant hoặc che outcome mơ hồ của side effect.
-4. Có metric/alert về degraded mode theo policy.
-5. Không trả result trái nullability, identity hoặc freshness promise.
-6. Caller có cách hiểu success/failure hợp lệ với kiểu result.
+A fallback may be acceptable when:
+1. The API explicitly publishes degraded/fallback states.
+2. Fallback applies only to permitted error types.
+3. It neither breaks invariants nor masks ambiguous side-effect outcomes.
+4. Degraded mode emits metrics/alerts per policy.
+5. Returned values honor nullability, identity, and freshness promises.
+6. Callers have a way to interpret success/failure consistent with the result type.
 
-Không tự bắt mọi `Throwable` để trả mặc định. `Throwable` còn gồm những `Error` mà việc nuốt bỏ có thể làm hệ thống ở trạng thái nguy hiểm.
+Never catch every `Throwable` to return defaults. `Throwable` includes `Error`s whose suppression can leave the system in a dangerous state.
 
-## 13. Thay đổi điều kiện thời gian là thay đổi hợp đồng khi timing có ý nghĩa
+## 13. Altering Timing Constraints Breaks Contracts When Timing Matters
 
-Một advice tracing có thể thêm ít chi phí CPU; điều đó không nhất thiết vi phạm contract nếu API không công bố timing chặt. Nhưng:
-- Synchronous API bị biến thành asynchronous API.
-- Async API bị block cho tới completion.
-- Một method cần phản hồi trước deadline bị advice I/O block.
-- Một callback được chuyển sang thread khác ngoài thread-affinity promise.
-- Một iterator lazy bị advice tiêu thụ eagerly.
-- Một resource bị đóng trước khi caller có cơ hội dùng.
+A tracing advice adds minor CPU cost; that need not break the contract if the API does not specify tight latency bounds. However:
+- A synchronous API turned into an asynchronous API.
+- An async API blocked until completion.
+- A method with a deadline blocked by advice I/O.
+- A callback switched to another thread violating thread-affinity promises.
+- A lazy iterator eagerly consumed by advice.
+- A resource closed before the caller has a chance to use it.
 
-Những thay đổi này có thể phá contract dù **giá trị cuối cùng** giống nhau.
+These changes can break the contract even when **the final value** is identical.
 
-### 13.1. `CompletionStage`: method return khác task completion
+### 13.1. `CompletionStage`: Method Return Differs from Task Completion
 
-Với `CompletionStage<Receipt> submitAsync(...)`, method return một handle trước khi task hoàn tất. Around advice chỉ đo/try-catch `proceed()` không tự quan sát exceptional completion xảy ra sau đó.
+With `CompletionStage<Receipt> submitAsync(...)`, the method returns a handle before the task finishes. An around advice that only times or try/catches `proceed()` does not observe exceptional completion occurring later.
 
-Một observer trong suốt có thể đăng ký completion callback để đo nhưng phải cân nhắc:
-- Trả stage **gốc** hay dependent stage?
-- Callback có ném lỗi vào dependent stage không?
-- Cancellation propagation có thay đổi không?
-- Caller có so identity hoặc dùng API riêng của original stage không?
-- Context có bị giữ quá lâu qua completion callback không?
+A transparent observer can attach a completion callback for measurement, yet must consider:
+- Return the **original stage** or a dependent stage?
+- Could the callback throw into the dependent stage?
+- Does cancellation propagation change?
+- Might callers compare identity or invoke specific APIs on the original stage?
+- Is context retained too long via completion callbacks?
 
-### 13.2. `whenComplete` cũng là phép biến đổi nếu thay handle
+### 13.2. `whenComplete` Is Also a Transformation If the Handle Changes
 
-`stage.whenComplete(...)` tạo một dependent stage. Nếu callback ném lỗi, dependent stage có thể có outcome khác original. Một advice chỉ muốn log mà return dependent stage cần chứng minh semantics phù hợp, không chỉ rằng cả hai có kiểu `CompletionStage<T>`.
+`stage.whenComplete(...)` creates a dependent stage. If the callback throws, the dependent stage can have a different outcome from the original. An advice intending only to log that returns the dependent stage must prove compatible semantics, not merely that both have type `CompletionStage<T>`.
 
-### 13.3. Không coi async success khi chỉ nhận được future
+### 13.3. Do Not Declare Async Success Upon Receiving a Future
 
-Method `submitAsync` trả handle thành công nhưng future fail sau đó. Nếu advice báo “transaction success” ngay khi nhận handle, nó đã thay ý nghĩa success signal theo contract. Muốn audit completion, cần hook đúng thời điểm hoàn thành thật.
+`submitAsync` returns a handle successfully yet the future fails later. If an advice logs "transaction success" upon receiving the handle, it alters the contracted meaning of the success signal. To audit completion, hook the actual completion event.
 
-## 14. Stream, iterator và resource trả về
+## 14. Streams, Iterators, and Returned Resources
 
-Một `Stream<Row>`, `Iterator<T>`, cursor hoặc publisher có hành vi xảy ra **sau khi method return**.
+A `Stream<Row>`, `Iterator<T>`, cursor, or publisher exhibits behavior **after the method returns**.
 
-Một logging advice gọi `stream.count()` để ghi số phần tử rồi trả stream gốc có thể đã tiêu thụ stream. Caller gặp lỗi khi dùng terminal operation tiếp theo. Một advice chuyển stream thành list có thể thay lazy/eager semantics, memory footprint, thứ tự, timing exception và resource cleanup.
+A logging advice calling `stream.count()` to log the element count and then returning the original stream has already consumed the stream. The caller fails on its subsequent terminal operation. An advice converting a stream to a list alters lazy/eager semantics, memory footprint, ordering, exception timing, and resource cleanup.
 
-### 14.1. Ownership quyết định close
+### 14.1. Ownership Dictates Closing
 
-Nếu method trả stream mà caller chịu trách nhiệm `close()`, một advice không nên tự close trong `finally` ngay sau `proceed()` return. Advice chỉ kết thúc invocation, không có nghĩa caller đã tiêu thụ result.
+If a method returns a stream that the caller is responsible for `close()`ing, an advice must not close it in `finally` right after `proceed()` returns. The advice finished the invocation, not the caller's consumption of the result.
 
-### 14.2. Publisher có protocol riêng
+### 14.2. Publishers Have Their Own Protocol
 
-Với reactive/streaming publisher, hợp đồng có thể gồm:
-- Khi nào subscribe thật sự kích hoạt work?
-- Số lần subscribe hợp lệ.
+For reactive/streaming publishers, contracts may include:
+- When does subscribing actually trigger work?
+- Permitted number of subscriptions.
 - Backpressure/demand.
-- Ordering và terminal events.
+- Ordering and terminal events.
 - Error/cancellation propagation.
 
-Một proxy chỉ giữ “return cùng publisher type” không chứng minh nó bảo toàn mọi protocol event, nhất là khi advice wrap publisher và tự subscribe.
+A proxy keeping "same publisher return type" does not prove it preserves all protocol events, especially if the advice wraps the publisher and subscribes itself.
 
-## 15. Concurrency, locks và reentrancy
+## 15. Concurrency, Locks, and Reentrancy
 
-Một aspect dùng chung có thể có mutable fields như `lastStartNanos`, `lastResult`, `currentUser`. Nhiều invocations đồng thời có thể ghi đè chúng và làm result/logging sai, đồng thời giữ references ngoài ý định.
+A shared aspect may hold mutable fields like `lastStartNanos`, `lastResult`, or `currentUser`. Concurrent invocations can overwrite them, corrupting results/logging while retaining unintended references.
 
-### 15.1. Shared advice state và data race
+### 15.1. Shared Advice State and Data Races
 
-Một timer aspect lưu thời điểm bắt đầu vào field chung có thể tính nhầm duration khi thread B overwrite giá trị của A. Dùng state local theo invocation hoặc cơ chế context/synchronization phù hợp thay vì trộn những requests.
+A timer aspect storing start times in a shared field can miscalculate durations when thread B overwrites thread A's value. Use per-invocation local state or appropriate context/synchronization mechanisms instead of mixing requests.
 
-### 15.2. Per-target không đồng nghĩa thread-safe
+### 15.2. Per-Target Does Not Mean Thread-Safe
 
-Một target singleton có thể nhận nhiều threads. Aspect state per-target cũng được nhiều threads dùng chung. `int count++` không atomic; cần `AtomicInteger`, `LongAdder` hoặc synchronized invariant tùy yêu cầu.
+A singleton target can serve multiple threads. Per-target aspect state is likewise shared across threads. `int count++` is not atomic; use `AtomicInteger`, `LongAdder`, or synchronized invariants as required.
 
-### 15.3. Locking behavior có thể khác giữa proxy và target
+### 15.3. Locking Behavior Can Differ Between Proxy and Target
 
-`synchronized(proxy)` và `synchronized(target)` là hai monitors khác nhau nếu chúng là hai objects riêng. Nếu client trước đây phối hợp threads bằng target monitor, thay reference bằng proxy có thể phá assumptions về synchronization.
+`synchronized(proxy)` and `synchronized(target)` are two distinct monitors if they are separate objects. If clients previously coordinated threads via the target monitor, substituting the proxy can break synchronization assumptions.
 
-Tương tự, một synchronized method trên target chỉ khóa **target monitor** khi body chạy; handler có thể làm việc trước/sau ngoài lock đó. Không khẳng định một proxy giữ nguyên atomicity toàn bộ advice+method nếu không có synchronization contract.
+Similarly, a `synchronized` method on the target locks only the **target monitor** during the body; the handler may execute before/after outside that lock. Do not claim a proxy preserves atomicity across advice + method without a synchronization contract.
 
-### 15.4. Reentrancy và self-invocation
+### 15.4. Reentrancy and Self-Invocation
 
-Một target method có thể gọi `this.otherMethod()`. Với delegating proxy, internal call không nhất thiết đi qua handler, nên một policy như metrics/security/retry gắn ở proxy inner có thể không chạy.
+A target method can call `this.otherMethod()`. With a delegating proxy, internal calls do not necessarily pass through the handler, so policies such as metrics, security, or retries on the inner method may not run.
 
-Ngược lại, advice gọi vào chính các method được pointcut chọn có thể tạo vòng đệ quy instrumentation. Substitutability đòi kiểm tra **đường call thực**, không chỉ matcher có thể chọn method theo tên.
+Conversely, advice invoking methods matched by the pointcut can cause instrumentation recursion. Substitutability requires verifying the **actual call paths**, not just whether a matcher matches method names.
 
-### 15.5. ThreadLocal và async context
+### 15.5. `ThreadLocal` and Async Context
 
-Một advice lưu principal/trace context trong `ThreadLocal` nhưng quên restore/remove có thể để request sau trên cùng pool thread nhìn nhầm dữ liệu cũ. Một async callback ở thread khác không tự được thừa hưởng context. Đó là tác động tới behavior/privacy dù return value có thể đúng.
+An advice storing principal/trace context in `ThreadLocal` that forgets to restore/remove can cause the next request on the same pooled thread to see stale data. An async callback on another thread does not automatically inherit context. This affects behavior and privacy even if return values appear right.
 
-## 16. Type visibility, reflection, annotation và serialization
+## 16. Type Visibility, Reflection, Annotations, and Serialization
 
-### 16.1. Exact class checks
+### 16.1. Exact Class Checks
 
-Một code:
+Code like:
 
 ~~~java
 if (object.getClass() == Ledger.class) {
-    // một nhánh chỉ chạy với đúng concrete class
+    // a branch running only for the exact concrete class
 }
 ~~~
 
-không đi vào nhánh với JDK interface proxy, dù proxy thực hiện cùng interface. Đây là ranh giới hợp đồng: nếu client được phép đòi exact class, proxy có thể không thay thế được.
+will not enter that branch for a JDK interface proxy, even if the proxy implements the same interface. This is a contract boundary: if clients are allowed to require the exact class, a proxy may not be substitutable.
 
-### 16.2. `instanceof` cũng phụ thuộc proxy mechanism
+### 16.2. `instanceof` Also Depends on the Proxy Mechanism
 
-JDK proxy implements declared interfaces; nó có thể `instanceof Interface` nhưng không phải `instanceof ConcreteTarget`. Class-based proxy có thể là subclass tương thích với concrete class khi kỹ thuật đó được phép; binary weaving có thể giữ type identity. Phải kiểm tra **artifact và engine cụ thể**.
+A JDK proxy implements declared interfaces; it can be `instanceof Interface` yet not `instanceof ConcreteTarget`. Class-based proxies may be compatible subclasses when permitted; binary weaving can preserve type identity. Inspect the **specific artifact and engine**.
 
-### 16.3. Reflection tìm annotation
+### 16.3. Reflection Looking for Annotations
 
-Annotation có thể đặt trên interface, implementation method, class hoặc inheritance hierarchy. Handler của JDK proxy thường nhận một `Method` liên quan tới interface invocation; reflection trên proxy class có thể thấy metadata khác implementation. Một annotation được đọc ở nhầm nơi có thể làm policy đổi behavior dù method vẫn trả đúng result.
+Annotations may sit on the interface, implementation method, class, or inheritance hierarchy. A JDK proxy handler typically receives a `Method` tied to the interface invocation; reflecting on the proxy class sees different metadata from the implementation. Reading an annotation from the wrong place can alter policy behavior even when the method returns the right result.
 
 ### 16.4. Serialization
 
-Nếu caller serialize object theo concrete class schema hoặc record mapping, thay target bằng proxy có thể:
-- Làm kiểu runtime trong payload khác.
-- Thêm handler/interceptor references vào graph.
-- Không còn thỏa yêu cầu serializable.
-- Kéo theo phiên bản code và classloader khác.
-- Làm thay đổi equality/identity sau deserialize.
+If callers serialize objects by concrete class schema or record mapping, substituting a proxy can:
+- Change the runtime type in the payload.
+- Pull handler/interceptor references into the object graph.
+- Fail `Serializable` requirements.
+- Bring in different code versions and classloaders.
+- Alter equality/identity after deserialization.
 
-Không cho rằng “proxy có cùng interface” nghĩa là JSON/object serialization luôn tương đương. Cần test round-trip và schema ở consumer boundary.
+Do not assume "same interface" means JSON/object serialization is equivalent. Test round-trips and schemas at the consumer boundary.
 
-### 16.5. Native/AOT và runtime code generation
+### 16.5. Native/AOT and Runtime Code Generation
 
-Trong môi trường AOT/native, runtime code generation hoặc reflection có thể bị giới hạn. Một JDK proxy hoặc agent instrument hoạt động trong JVM thường không bảo đảm tương thích tự động với mọi runtime đóng. Đây là một điều kiện triển khai cần xác minh chứ không phải phần cốt lõi của substitutability.
+In AOT/native environments, runtime code generation or reflection may be restricted. A JDK proxy or agent working in a standard JVM is not automatically compatible with every closed runtime. This is a deployment constraint to verify rather than the essence of substitutability.
 
-## 17. Những biến đổi advice có chủ đích và tiêu chí chấp nhận
+## 17. Intentional Advice Transformations and Acceptance Criteria
 
-Thay kết quả hoặc hành vi không tự “vi phạm LSP” nếu abstraction **đã được định nghĩa** để cho phép chính sách ấy. Câu hỏi là **hợp đồng ở biên nào**.
+Changing results or behavior does not automatically "violate LSP" if the abstraction **was defined** to permit that policy. The question is **what contract sits at the boundary**.
 
-| Loại advice | Có thể thay đổi gì? | Điều cần công bố/kiểm |
+| Advice Kind | What It May Change | What to Publish / Verify |
 | --- | --- | --- |
-| **Logging/tracing** | Thời gian, I/O telemetry, context. | Không che lỗi business, không rò dữ liệu, bounded overhead. |
-| **Metrics** | Shared counters, sampling, callback. | Không mutate result, thread-safe, đúng đơn vị đo. |
-| **Authorization** | Từ chối một số inputs/callers. | Điều kiện quyền là một phần contract, không có bypass. |
-| **Cache** | Bỏ qua target, trả giá trị lưu. | Freshness, identity, tenant isolation, side effects. |
-| **Retry** | Nhiều target attempts, delays. | Idempotency, attempt limits, timeout, lỗi được retry. |
-| **Fallback** | Exception thành value. | Domain meaning, degraded mode, không false success. |
-| **Normalization** | Kết quả/arguments đổi dạng. | Postcondition, type, ordering, nullability. |
+| **Logging/tracing** | Timing, telemetry I/O, context. | Does not mask business errors, no data leaks, bounded overhead. |
+| **Metrics** | Shared counters, sampling, callbacks. | Does not mutate results, thread-safe, accurate units. |
+| **Authorization** | Reject certain inputs/callers. | Permission rules are part of the contract, no bypasses. |
+| **Cache** | Skip target, return stored value. | Freshness, identity, tenant isolation, side effects. |
+| **Retry** | Multiple target attempts, delays. | Idempotency, attempt limits, timeout, retryable errors. |
+| **Fallback** | Exceptions into values. | Domain meaning, degraded mode, no false success. |
+| **Normalization** | Re-shaped results/arguments. | Postconditions, types, ordering, nullability. |
 | **Transaction boundary** | Commit/rollback behavior. | Resource scope, propagation, failure semantics. |
-| **Audit** | External write/notification. | Thời điểm success, khả năng lưu bền, privacy. |
+| **Audit** | External writes/notifications. | Success timing, durability, privacy. |
 | **Resource management** | Open/close/release. | Ownership, async/lazy result lifecycle. |
 
-### 17.1. Tách API contract với instrumentation policy
+### 17.1. Separate API Contracts from Instrumentation Policies
 
-Một interface có thể công bố rằng tất cả operations được audit; khi đó audit không phải chi tiết “vô hình”. Một interface khác chỉ hứa kết quả nghiệp vụ và coi telemetry là implementation detail. Nên mô tả những effects được bảo đảm để tránh lời hứa substitutability mơ hồ.
+One interface may publish that all operations are audited; in that case audit is not an "invisible" detail. Another interface promises only business results and treats telemetry as an implementation detail. Document guaranteed effects to avoid vague substitutability promises.
 
-### 17.2. Bảo mật là bài toán trust boundary
+### 17.2. Security Is a Trust Boundary Problem
 
-Nếu authorization phụ thuộc một proxy nhưng caller có thể giữ target gốc hoặc tự gọi nội bộ bypass handler, enforcement có thể thiếu độ phủ. Bảo vệ invariant quan trọng ở trusted boundary thích hợp, sau đó dùng aspect hỗ trợ nhất quán và observability. Đừng tuyên bố mọi lời gọi đã được bảo vệ chỉ vì pointcut có tên `secure*`.
+If authorization relies on a proxy while callers can hold the raw target or invoke internally bypassing the handler, enforcement may have coverage gaps. Protect critical invariants at an appropriate trusted boundary, then use aspects for consistency and observability. Never claim all calls are protected simply because a pointcut is named `secure*`.
 
-### 17.3. Advice ordering là một phần của hợp đồng quan sát
+### 17.3. Advice Ordering Is Part of the Observable Contract
 
-`Auth(Cache(Target))` và `Cache(Auth(Target))` không nhất thiết tương đương khi Cache short-circuit. `Retry(Metrics(Target))` và `Metrics(Retry(Target))` cũng khác đơn vị đếm. Phải khai precedence tường minh và test đường return/throw/skip.
+`Auth(Cache(Target))` and `Cache(Auth(Target))` are not necessarily equivalent when `Cache` short-circuits. `Retry(Metrics(Target))` and `Metrics(Retry(Target))` also count different units. Declare precedence explicitly and test return/throw/skip paths.
 
-## 18. Ma trận contract tests cho đối tượng gốc và đối tượng đã áp dụng aspect
+## 18. Matrix of Contract Tests for Raw vs. Aspect-Applied Objects
 
-Để kiểm tra substitutability, viết **một bộ hợp đồng** dùng được cho nhiều implementations, gồm raw target, decorator, proxy hoặc woven variant (trong phạm vi kỹ thuật).
+To verify substitutability, write **one contract test suite** runnable against multiple implementations: raw target, decorator, proxy, or woven variant (within technical bounds).
 
-### 18.1. Những test về kiểu và method result
+### 18.1. Type and Method Result Tests
 
-| Test | Cần xác minh |
+| Test | What to Verify |
 | --- | --- |
-| Interface compatibility | Client chỉ biết interface có gọi đủ API được không? |
-| Primitive `0`, `false`, `-1` | Advice giữ đúng sentinel hợp lệ? |
-| `null` cho reference | Nullability contract đúng không? |
-| `Optional.empty()` | Có bị đổi thành null hoặc false success không? |
-| Collections/generics | Kiểu phần tử, order, mutability đúng? |
-| Identity | `==` có được contract cho phép khác không? |
-| Concrete cast | Client có yêu cầu concrete type không? |
-| Equality/hashing | Reflexive/symmetric/transitive/hashCode consistent? |
-| `toString`/reflection | Những quan sát được hứa có giữ không? |
-| `void` | Side effect và error contract có giữ không? |
+| Interface compatibility | Can interface-only clients call the full API? |
+| Primitives `0`, `false`, `-1` | Does advice preserve valid sentinels? |
+| `null` for references | Does the nullability contract hold? |
+| `Optional.empty()` | Is it converted to null or fake success? |
+| Collections/generics | Are element types, order, and mutability right? |
+| Identity | Does the contract permit `==` to differ? |
+| Concrete cast | Do clients require the concrete type? |
+| Equality/hashing | Reflexive/symmetric/transitive and consistent `hashCode`? |
+| `toString`/reflection | Are promised observations preserved? |
+| `void` | Are side effects and error contracts preserved? |
 
-### 18.2. Exception và failure tests
+### 18.2. Exception and Failure Tests
 
-- Target throw đúng loại; advice truyền lỗi gốc hay mapping được công bố.
-- Exception có cause/diagnostic metadata cần thiết.
-- Checked exceptions qua proxy không bị bọc ngoài ý định.
-- Target lỗi trước side effect và sau side effect được phân loại đúng.
-- Timeout/cancellation ở async API không bị biến thành “success”.
-- Lỗi logger/metrics không che nghiệp vụ nếu policy là best effort.
+- Target throws expected type; advice propagates original error or published mapping.
+- Exception retains required cause/diagnostic metadata.
+- Checked exceptions through proxy are not unexpectedly wrapped.
+- Target failing before side effects vs. after side effects is classified properly.
+- Timeouts/cancellations in async APIs are not turned into "success".
+- Logger/metrics errors do not mask business logic when policy is best-effort.
 
-### 18.3. State and side-effect tests
+### 18.3. State and Side-Effect Tests
 
-- Một lần deposit tăng đúng lượng và result bằng state sau mutation.
-- Retry không nhân side effects trái hợp đồng.
-- Cache hit không bỏ qua một side effect được bảo đảm.
-- Caching mutable result không làm caller B nhìn thay đổi bất hợp pháp của caller A.
-- Các concurrent increments/updates thỏa contract thread safety đã công bố.
-- Resource owner đóng đúng thời điểm; advice không giữ target/stream quá lâu.
+- A single deposit increases by the exact amount and the result equals post-mutation state.
+- Retries do not multiply side effects against contract.
+- Cache hits do not skip guaranteed side effects.
+- Caching mutable results does not expose caller A's mutations to caller B.
+- Concurrent increments/updates satisfy published thread-safety contracts.
+- Resource owners close at the right time; advice does not retain targets/streams too long.
 
-### 18.4. Call-path tests
+### 18.4. Call-Path Tests
 
-- Caller gọi qua proxy.
-- Caller giữ target trực tiếp.
-- Target gọi `this.inner()`.
-- Callback/method reference capture proxy hay target.
-- Classloader/module/pointcut include/exclude đủ điều kiện.
-- Nhiều aspects áp cùng join point theo thứ tự đã định.
+- Caller invokes via proxy.
+- Caller holds target directly.
+- Target invokes `this.inner()`.
+- Callbacks/method references capture proxy vs. target.
+- Classloader/module/pointcut include/exclude coverage.
+- Multiple aspects apply to the same join point in defined order.
 
-Nếu một policy là **bắt buộc**, test phải chứng minh đường bypass không thể vi phạm invariant; không chỉ chứng minh một happy path qua proxy chạy thành công.
+When a policy is **mandatory**, tests must prove bypass paths cannot violate the invariant—not merely that one happy path through the proxy passes.
 
-### 18.5. Async và lazy result tests
+### 18.5. Async and Lazy Result Tests
 
-- Method trả stage còn pending; không block.
-- Thành công/exception/cancellation sau method return.
-- Original/dependent stage identity nếu được công bố.
-- Streaming iterator chưa bị consumed trước caller.
-- Resource close theo ownership, không theo lúc around advice return.
-- Completion callbacks lỗi không phá outcome nếu chúng chỉ quan sát.
+- Method returns a pending stage without blocking.
+- Success/exception/cancellation after method return.
+- Original vs. dependent stage identity if published.
+- Streaming iterators are not consumed prior to the caller.
+- Resource closure follows ownership, not around-advice return timing.
+- Failing completion callbacks do not break outcomes when purely observational.
 
-### 18.6. Snapshot so sánh raw và proxied có giới hạn
+### 18.6. Bounded Comparison of Raw vs. Proxied Snapshots
 
-Một cách tiếp cận là khởi tạo hai targets tương đương, chạy cùng sequence commands trên raw và proxied, rồi so **observations theo contract**.
+One approach is initializing two equivalent targets, running the same command sequence on raw and proxied, and comparing **contracted observations**.
 
-Nhưng đừng so trực tiếp results khi method dùng time, randomness, network hoặc side effects không thể tái chạy: cần test doubles, fixed clocks, deterministic schedulers và stable fixtures. Nếu proxy được thiết kế có retry/cache/fallback, phải đưa **khác biệt được phép** vào oracle, thay vì yêu cầu mọi output byte-for-byte giống nhau.
+However, do not compare results directly when methods use time, randomness, network, or non-repeatable side effects: use test doubles, fixed clocks, deterministic schedulers, and stable fixtures. If the proxy intentionally adds retry/cache/fallback, encode **permitted differences** in the test oracle instead of expecting byte-for-byte identical outputs.
 
-## 19. Tiêu chí kết luận “substitutable” ở từng ranh giới
+## 19. Criteria for Concluding "Substitutable" at Each Boundary
 
-Một checklist phê duyệt thực tế:
+Practical approval checklist:
 
-1. **Client abstraction:** client đang giữ interface/base class hay concrete implementation?
-2. **Methods available:** proxy/decorator expose đủ operations được phép không?
-3. **Type contract:** primitive/ref/null/generic tương thích không?
-4. **Semantic return:** giá trị cùng ý nghĩa, kể cả sentinel và absence không?
-5. **Side effects:** số lần và thứ tự thay đổi trạng thái có đúng không?
-6. **Exception contract:** loại/cause/timing lỗi có giữ không?
-7. **Identity/equality:** caller có dựa vào `==`, `equals`, `hashCode`, `getClass` không?
-8. **Lifecycle:** resource ownership, close/dispose, GC retention có bị đổi không?
-9. **Concurrency:** thread-safety, synchronized/monitor, reentrancy và ThreadLocal có phù hợp không?
-10. **Async:** future identity, completion, cancellation và thread context đúng không?
-11. **Lazy results:** stream/publisher/iterator có giữ protocol không?
-12. **Proxy coverage:** mọi caller cần policy đi qua interceptor đúng không?
-13. **Weaving coverage:** class và join point đã thật sự được weave đúng chưa?
-14. **Ordering:** retry/cache/auth/metrics/transaction lồng nhau theo ngữ nghĩa nào?
-15. **Security:** trusted boundary và các invariant bắt buộc được bảo vệ ở đâu?
-16. **Performance budget:** startup/latency/cpu/memory giới hạn đã được đo không?
+1. **Client abstraction:** do clients hold an interface/base class or concrete implementation?
+2. **Methods available:** does the proxy/decorator expose all permitted operations?
+3. **Type contract:** are primitive/ref/null/generics compatible?
+4. **Semantic return:** do values carry the same meaning, including sentinels and absence?
+5. **Side effects:** are execution counts and state-change ordering accurate?
+6. **Exception contract:** are types, causes, and timing preserved?
+7. **Identity/equality:** do clients rely on `==`, `equals`, `hashCode`, or `getClass`?
+8. **Lifecycle:** have resource ownership, close/dispose, or GC retention changed?
+9. **Concurrency:** are thread-safety, synchronized/monitors, reentrancy, and `ThreadLocal` handled properly?
+10. **Async:** are future identity, completion, cancellation, and thread context right?
+11. **Lazy results:** do streams/publishers/iterators preserve their protocols?
+12. **Proxy coverage:** do all callers requiring the policy go through the interceptor?
+13. **Weaving coverage:** were classes and join points actually woven properly?
+14. **Ordering:** what semantics result from nested retry/cache/auth/metrics/transaction?
+15. **Security:** where are trusted boundaries and mandatory invariants enforced?
+16. **Performance budget:** have startup/latency/CPU/memory limits been measured?
 17. **Compatibility:** JDK, classloader, serialization, build/runtime toolchain?
-18. **Tests:** cả happy path, empty, failure, direct-call, concurrent và async đều PASS?
-19. **Rollback:** nếu một aspect làm sai contract, có thể vô hiệu hóa/rollback artifact an toàn không?
-20. **Documentation:** các khác biệt cố ý so với raw target có được công bố rõ không?
+18. **Tests:** do happy path, empty, failure, direct-call, concurrent, and async tests all PASS?
+19. **Rollback:** if an aspect breaks a contract, can the artifact be safely disabled or rolled back?
+20. **Documentation:** are intentional differences from the raw target published clearly?
 
-### 19.1. Không đòi “giống hệt” nếu contract không yêu cầu
+### 19.1. Do Not Demand "Identical" When the Contract Does Not
 
-Một proxy tăng vài dòng log có thể vẫn thay thế hợp lệ nếu logging không phá chính sách latency/privacy và caller không được quyền dựa vào stack trace/identity cụ thể. Mục tiêu không phải loại mọi khác biệt vật lý, mà là bảo toàn **tập thuộc tính đã cam kết với client**.
+A proxy emitting a few log lines can still be a valid substitute if logging does not break latency/privacy policies and callers are not entitled to depend on specific stack traces or identity. The goal is not eliminating all physical differences, but preserving **the set of properties promised to clients**.
 
-### 19.2. Một aspect không “transparent” vẫn có thể có giá trị
+### 19.2. A Non-"Transparent" Aspect Can Still Be Valuable
 
-Một retry hoặc authorization aspect có thể cố ý làm hành vi khác raw target. Khi đó nó phải được xem là một **biến thể có hợp đồng rõ**, không được quảng cáo như bản thay thế hoàn toàn không quan sát được sự khác biệt. Client phải biết outcome và boundary nào được bảo đảm.
+A retry or authorization aspect may intentionally behave differently from the raw target. In that case, treat it as a **variant with an explicit contract**, rather than advertising it as an unobservable drop-in replacement. Clients must know which outcomes and boundaries are guaranteed.
 
-## 20. Các lỗi tư duy thường gặp
+## 20. Common Conceptual Pitfalls
 
-**“Proxy implement cùng interface nghĩa là thay thế được hoàn toàn.”** Sai. Kiểu không chứng minh semantics, identity hoặc side effects.
+**"Proxy implements the same interface, so it is completely substitutable."** False. Types do not prove semantics, identity, or side effects.
 
-**“`instanceof Interface` true thì `instanceof ConcreteTarget` cũng true.”** Không với JDK interface proxy.
+**"`instanceof Interface` is true, so `instanceof ConcreteTarget` is also true."** Not for JDK interface proxies.
 
-**“`equals` và `hashCode` không quan trọng vì chỉ là Object methods.”** Sai khi object dùng làm key trong collections hoặc làm identity token.
+**"`equals` and `hashCode` don't matter because they are just `Object` methods."** False when objects serve as collection keys or identity tokens.
 
-**“Làm proxy.equal(target) true chắc chắn tốt hơn.”** Không nếu target.equal(proxy) false hoặc hash codes khác.
+**"Making `proxy.equals(target)` return true is definitely better."** Not if `target.equals(proxy)` is false or hash codes differ.
 
-**“Giữ nguyên return value bảo đảm hành vi giữ nguyên.”** Không nếu advice đã mutate result hoặc chạy target nhiều lần.
+**"Preserving the return value guarantees preserving behavior."** Not if the advice mutated the result or ran the target multiple times.
 
-**“Một result cùng kiểu thì contract được bảo toàn.”** Sai nếu `0`, empty, null, exception và future biểu diễn các outcome khác nhau.
+**"A result of the same type preserves the contract."** False when `0`, empty, null, exceptions, and futures represent distinct outcomes.
 
-**“`void` không có contract trả về nên skip target vô hại.”** Sai: side effects và exception vẫn là hợp đồng.
+**"`void` has no return contract, so skipping the target is harmless."** False: side effects and exceptions remain part of the contract.
 
-**“Retry thành công cuối cùng nghĩa là toàn bộ operation đúng.”** Không nếu đã lặp external side effects.
+**"Retry eventually succeeding means the entire operation succeeded cleanly."** Not if external side effects were repeated.
 
-**“Cache hit có thể skip mọi inner advice mà không ảnh hưởng gì.”** Không nếu nó bỏ qua quyền/audit được bảo đảm hoặc trả dữ liệu stale trái contract.
+**"A cache hit can harmlessly skip all inner advices."** Not if it skips guaranteed authorization/auditing or returns stale data violating the contract.
 
-**“Object proxy và target khóa trên cùng một monitor.”** Không nếu là hai objects riêng biệt.
+**"Proxy and target synchronize on the same monitor."** Not if they are two separate objects.
 
-**“Một method async return stage tức toàn bộ task thành công.”** Không; completion có thể fail về sau.
+**"An async method returning a stage means the task succeeded."** No; completion can fail later.
 
-**“Serialization của target và proxy luôn tương đương.”** Không; runtime type và object graph khác nhau.
+**"Serialization of target and proxy is always equivalent."** No; runtime types and object graphs differ.
 
-**“Bytecode weaving không tạo proxy nên chắc chắn không phá substitutability.”** Sai; code được dệt vẫn có thể thay error/return/ordering/timing.
+**"Bytecode weaving creates no proxy, so it definitely won't break substitutability."** False; woven code can still alter errors, returns, ordering, and timing.
 
-**“Cứ test proxy happy path là đủ.”** Không; các vi phạm thường nằm ở negative paths, async, identity, retries, concurrency hoặc resource lifetime.
+**"Testing the proxy happy path is enough."** No; violations typically hide in negative paths, async, identity, retries, concurrency, or resource lifetimes.
 
-**“Chỉ cần đảo priority để sửa đường gọi trực tiếp target.”** Không; ordering không bù cho đường bypass interception.
+**"Just swap priority to fix direct calls to the target."** No; ordering cannot fix paths that bypass interception.
 
-## 21. Bài tập tự đánh giá có đáp án
+## 21. Self-Assessment Exercises with Answers
 
-### Câu 1 — Interface và concrete class
+### Question 1 — Interface and Concrete Class
 
-Một `Ledger` được bọc bằng JDK proxy triển khai `BalancePort`. Caller dùng `BalancePort` ổn, nhưng caller cast sang `Ledger` lỗi. Có mâu thuẫn không?
+A `Ledger` is wrapped by a JDK proxy implementing `BalancePort`. Callers using `BalancePort` work fine, yet a caller casting to `Ledger` fails. Is there a contradiction?
 
-**Đáp án:** Không. Proxy có khả năng thay thế ở **interface boundary** khi behavior đúng, không phải concrete subtype của target.
+**Answer:** No. The proxy is substitutable at the **interface boundary** when behavior is preserved, not as a concrete subtype of the target.
 
-### Câu 2 — Cùng kiểu, sai state
+### Question 2 — Same Type, Wrong State
 
-`deposit(5)` trả `int 999`, balance không đổi. Method signature hợp lệ, vậy là substitutable?
+`deposit(5)` returns `int 999`, while balance does not change. The method signature matches—is it substitutable?
 
-**Đáp án:** Không. Postcondition balance tăng 5 và return balance mới bị vi phạm.
+**Answer:** No. Postconditions that balance increases by 5 and returns the new balance were violated.
 
-### Câu 3 — Equality bất đối xứng
+### Question 3 — Asymmetric Equality
 
-Proxy.equals(target) true nhưng target.equals(proxy) false. Hợp đồng nào sai?
+`proxy.equals(target)` is true yet `target.equals(proxy)` is false. Which contract broke?
 
-**Đáp án:** Tính đối xứng của `Object.equals`; nếu hash codes không khớp còn có lỗi liên quan `hashCode`.
+**Answer:** Symmetry of `Object.equals`; if hash codes do not match, `hashCode` contracts also break.
 
-### Câu 4 — `Optional.empty()` và storage error
+### Question 4 — `Optional.empty()` and Storage Error
 
-Advice bắt lỗi DB rồi trả empty Optional. Vì sao có thể sai?
+An advice catches a DB error and returns an empty `Optional`. Why can this be wrong?
 
-**Đáp án:** Empty nghĩa là không có dữ liệu, còn lỗi DB nghĩa là không biết. Caller có thể thực hiện một hành động sai dựa trên absence giả.
+**Answer:** Empty means no data exists, whereas a DB error means unknown. Callers may take wrong actions based on false absence.
 
-### Câu 5 — Side effect khi retry
+### Question 5 — Side Effects During Retry
 
-Một lệnh external `charge()` có response timeout sau commit, advice retry lần hai rồi trả OK. Kiểu đúng có đủ không?
+An external `charge()` call times out on response after committing; the advice retries a second time and returns OK. Is having the right type enough?
 
-**Đáp án:** Không; duplicate charge có thể phá đúng-một-lần, cần idempotency hoặc reconciliation.
+**Answer:** No; duplicate charges can break exactly-once expectations, requiring idempotency or reconciliation.
 
-### Câu 6 — Monitor
+### Question 6 — Monitors
 
-Caller từng dùng `synchronized(target)`; bây giờ dùng `synchronized(proxy)` trong khi worker khác vẫn khóa target. Có chắc cùng lock?
+A caller previously used `synchronized(target)`; it now uses `synchronized(proxy)` while another worker still locks `target`. Are they guaranteed to share a lock?
 
-**Đáp án:** Không nếu target/proxy là hai objects khác nhau. Cần thiết kế synchronization boundary rõ.
+**Answer:** No, if target and proxy are distinct objects. A clear synchronization boundary is needed.
 
-### Câu 7 — Async identity
+### Question 7 — Async Identity
 
-Advice trả `stage.whenComplete(callback)` thay stage gốc. Cùng `CompletionStage<T>`, vậy hợp đồng chắc chắn giống?
+An advice returns `stage.whenComplete(callback)` instead of the original stage. Both are `CompletionStage<T>`, so is the contract guaranteed identical?
 
-**Đáp án:** Không. Dependent stage có identity và error/cancellation behavior khác nếu callback hoặc policy ảnh hưởng completion.
+**Answer:** No. The dependent stage has different identity and potentially different error/cancellation behavior if callbacks or policies affect completion.
 
-### Câu 8 — Self-invocation
+### Question 8 — Self-Invocation
 
-Pointcut chọn method inner, nhưng target.outer gọi `this.inner()` không qua proxy. Có phải pointcut sai?
+A pointcut matches `inner`, yet `target.outer` calls `this.inner()` without going through the proxy. Is the pointcut necessarily wrong?
 
-**Đáp án:** Không nhất thiết. Trong mô hình delegating proxy, handler không nhận inner invocation; đó là khác biệt coverage/call path.
+**Answer:** Not necessarily. Under a delegating proxy model, the handler does not receive internal calls; that is a coverage/call-path difference.
 
-### Câu 9 — Stream được đo bằng count
+### Question 9 — Stream Measured with `count`
 
-Advice nhận stream, gọi `count()` để log rồi return cùng stream. Vì sao có thể không substitutable?
+An advice receives a stream, calls `count()` to log, and returns the same stream. Why might it not be substitutable?
 
-**Đáp án:** Terminal operation có thể tiêu thụ stream, caller không còn dùng được theo hợp đồng lazy.
+**Answer:** A terminal operation consumes the stream, so the caller can no longer use it per the lazy stream contract.
 
-### Câu 10 — Authorization
+### Question 10 — Authorization
 
-Một aspect chặn unauthorized callers, làm behavior của raw target khác đi. Có được dùng không?
+An aspect blocks unauthorized callers, making behavior differ from the raw target. Can it still be used?
 
-**Đáp án:** Có thể, nếu authorization là **một phần của API/security contract** và được bảo đảm tại trusted boundary; không gọi nó hoàn toàn transparent đối với tất cả inputs.
+**Answer:** Yes, if authorization is **part of the API/security contract** and enforced at a trusted boundary; just do not claim it is completely transparent for all inputs.
 
-### Câu 11 — Concrete annotations
+### Question 11 — Concrete Annotations
 
-Một tool đọc annotation trên implementation class; thay target bằng JDK proxy rồi reflection trên `proxy.getClass()` không thấy annotation đó. Bài học?
+A tool reads annotations on the implementation class; replacing the target with a JDK proxy causes reflection on `proxy.getClass()` to miss the annotation. What is the lesson?
 
-**Đáp án:** Runtime class của proxy khác implementation; metadata lookup phải theo nơi annotation thực sự khai báo và theo hợp đồng công cụ.
+**Answer:** The proxy's runtime class differs from the implementation; metadata lookup must follow where annotations are actually declared and the tool's contract.
 
-### Câu 12 — Contract tests
+### Question 12 — Contract Tests
 
-Một proxy trả đúng mọi happy-path values, nhưng khi target ném lỗi thì handler nuốt lỗi và return 0. Nên bổ sung test nào?
+A proxy returns all happy-path values accurately, yet when the target throws an error the handler swallows it and returns `0`. What tests should be added?
 
-**Đáp án:** Negative tests cho exception type/cause và phân biệt exception với sentinel `0`, kết hợp assert state/side effects.
+**Answer:** Negative tests checking exception types/causes and distinguishing exceptions from the sentinel `0`, combined with state/side-effect assertions.
 
-## Kết luận
+## Conclusion
 
-**Khả năng thay thế của đối tượng sau khi áp dụng aspect** phải được xét ở **ranh giới hợp đồng mà client thực sự sử dụng**. Một interface proxy có thể thay thế target rất tốt cho các operations của interface, nhưng không tự có cùng concrete class, identity, equality, reflection hay lifecycle. Một engine weave trực tiếp có thể giữ nguyên object identity mà vẫn làm sai kết quả, ngoại lệ, side effects hoặc thời gian hoàn thành.
+**Object substitutability after applying aspects** must be judged at the **contract boundary the client actually uses**. An interface proxy can substitute well for a target on interface operations, yet will not automatically share concrete class, identity, equality, reflection, or lifecycle. A direct-weaving engine can preserve object identity while still breaking results, exceptions, side effects, or completion timing.
 
-Với aspect quan sát, hãy ưu tiên **bảo toàn result/error, số lần tiếp tục, trạng thái nghiệp vụ và quyền sở hữu resource**, đồng thời tránh rò dữ liệu/context. Với aspect can thiệp chủ động như cache, retry, fallback và authorization, cần **công bố rõ khác biệt được phép** rồi xác minh toàn bộ precondition, postcondition, invariant, temporal behavior và failure contract. Một thiết kế AOP tốt không chỉ khiến caller có thể **gọi được** object đã bọc, mà khiến caller tiếp tục **tin đúng những điều abstraction đã hứa**.
+For observational aspects, prioritize **preserving results/errors, continuation counts, business state, and resource ownership**, while preventing data/context leaks. For actively intervening aspects such as caching, retry, fallback, and authorization, **publish permitted differences explicitly** and verify all preconditions, postconditions, invariants, temporal behavior, and failure contracts. Good AOP design does not merely let callers **invoke** the wrapped object; it ensures callers can continue to **trust everything the abstraction promised**.

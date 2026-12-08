@@ -1,35 +1,35 @@
-# Android Gradle Plugin: module, build type, product flavor và variant
+# Android Gradle Plugin: Module, Build Type, Product Flavor, and Variant
 
-## 1. Đặt bài học trong Hệ sinh thái Gradle
+## 1. Placing This Lesson in the Gradle Ecosystem
 
-**Android Gradle Plugin (AGP)** mở rộng Gradle để xây dựng ứng dụng và thư viện Android. Gradle đảm nhiệm task graph, dependency resolution, incremental execution, build cache và multi-project build; AGP bổ sung mô hình Android SDK, manifest, resources, DEX, APK/AAB/AAR, signing, testing và đặc biệt là **build variants**.
+The **Android Gradle Plugin (AGP)** extends Gradle to build Android applications and libraries. Gradle handles the task graph, dependency resolution, incremental execution, build cache, and multi-project builds; AGP adds the Android SDK model, manifest merging, resources, DEX, APK/AAB/AAR packaging, signing, testing, and especially **build variants**.
 
-Một nhóm phát triển có thể dùng cùng repository để tạo bản debug phục vụ lập trình, bản release phát hành, bản demo hạn chế chức năng và bản full. Các cấu hình này không cần bốn codebase riêng. AGP tạo các **tổ hợp có kiểm soát** từ build types, product flavors, source sets, dependencies và variant rules.
+A development team can use the same repository to produce a debug build for development, a release build for publishing, a feature-limited demo edition, and a full edition. Those configurations do not require four separate codebases. AGP generates **controlled combinations** from build types, product flavors, source sets, dependencies, and variant rules.
 
-Bốn khái niệm phải phân biệt:
+Four concepts that must be distinguished:
 
-- **Module:** đơn vị Gradle project, ví dụ `:app` hoặc `:core`; được khai bằng `include` trong `settings.gradle`.
-- **Build type:** cách build một sản phẩm, thường `debug`/`release`, liên quan debuggability, shrinking, signing, build-type-specific sources.
-- **Product flavor:** phiên bản của sản phẩm, ví dụ `demo`/`full`, `free`/`paid`, `us`/`eu`; mỗi flavor thuộc một **flavor dimension**.
-- **Build variant:** một tổ hợp **một build type + một flavor từ mỗi dimension** của cùng module, có code/resources/dependencies/tasks/artifacts tương ứng.
+- **Module:** a Gradle project unit, such as `:app` or `:core`; declared with `include` in `settings.gradle`.
+- **Build type:** how a product is built, typically `debug`/`release`, governing debuggability, shrinking, signing, and build-type-specific sources.
+- **Product flavor:** an edition of the product, such as `demo`/`full`, `free`/`paid`, `us`/`eu`; each flavor belongs to a **flavor dimension**.
+- **Build variant:** a combination of **one build type + one flavor from each dimension** of the same module, with its corresponding code, resources, dependencies, tasks, and artifacts.
 
-### 1.1. Sau bài học, bạn có thể
+### 1.1. After This Lesson, You Will Be Able To
 
-1. Chọn đúng `com.android.application`, `com.android.library`, `java-library` hoặc dynamic-feature plugin theo module.
-2. Phân biệt root project, module, source set, Android build variant và Gradle variant-aware dependency.
-3. Khai `namespace`, `applicationId`, `defaultConfig`, `compileSdk`/`minSdk`/`targetSdk`.
-4. Thiết kế `buildTypes`, `productFlavors`, `flavorDimensions`; đếm và đặt tên variants.
-5. Hiểu source-set priority `variant > build type > flavor > main > library`.
-6. Giải thích `applicationIdSuffix` và tại sao `namespace`/Java package không cần đổi theo app ID.
-7. Biết Gradle tasks `assembleDemoDebug`, `bundleFullRelease`, `testDemoDebugUnitTest` và `connectedDemoDebugAndroidTest`.
-8. Dùng `matchingFallbacks`, `missingDimensionStrategy` khi Android library có cấu hình khác app.
-9. Hiểu `androidComponents.beforeVariants`/`onVariants` trong modern AGP APIs.
-10. Chạy project Android hai module bằng **Gradle Groovy DSL và Java 17**, cùng một Java17 program độc lập cho stdout chính xác.
-11. Chẩn đoán mismatch AGP/Gradle/JDK/SDK, manifest/resource conflicts, duplicate Java classes, signing và variant explosion.
+1. Choose the right `com.android.application`, `com.android.library`, `java-library`, or dynamic-feature plugin per module.
+2. Distinguish root project, module, source set, Android build variant, and Gradle variant-aware dependency.
+3. Declare `namespace`, `applicationId`, `defaultConfig`, and `compileSdk`/`minSdk`/`targetSdk`.
+4. Design `buildTypes`, `productFlavors`, `flavorDimensions`; count and name variants.
+5. Understand source-set priority `variant > build type > flavor > main > library`.
+6. Explain `applicationIdSuffix` and why `namespace`/Java package does not need to change with the app ID.
+7. Know Gradle tasks `assembleDemoDebug`, `bundleFullRelease`, `testDemoDebugUnitTest`, and `connectedDemoDebugAndroidTest`.
+8. Use `matchingFallbacks` and `missingDimensionStrategy` when an Android library has a different configuration from the app.
+9. Understand `androidComponents.beforeVariants`/`onVariants` in modern AGP APIs.
+10. Run a two-module Android project with **Gradle Groovy DSL and Java 17**, alongside a standalone Java 17 program producing exact stdout.
+11. Diagnose AGP/Gradle/JDK/SDK mismatches, manifest/resource conflicts, duplicate Java classes, signing, and variant explosion.
 
-**Lưu ý:** Đây là bài Android build nên muốn build APK cần Android SDK và dependencies; chỉ chương trình Java CLI phụ trợ chạy bằng `javac`/`java` mà không cần SDK. Những version được chọn để ví dụ có thể tái lập, không tự nhận là phiên bản mới nhất ở mọi thời điểm.
+**Note:** Because this is an Android build lesson, building an APK requires the Android SDK and dependencies; only the auxiliary Java CLI program runs via `javac`/`java` without the SDK. Versions chosen for examples are reproducible and do not claim to be the latest versions at all times.
 
-## 2. Sơ đồ modules và variants
+## 2. Diagram of Modules and Variants
 
 ~~~text
 Gradle build: variant-lab
@@ -47,7 +47,7 @@ Gradle build: variant-lab
     |
     +-- :core (com.android.library)
            buildTypes: debug, release
-           productFlavors: không có
+           productFlavors: none
            library variants: debug, release
 
 :app:demoDebug   --->  :core:debug
@@ -56,69 +56,69 @@ Gradle build: variant-lab
 :app:fullRelease --->  :core:release
 ~~~
 
-**Điểm quan trọng:** `demoDebug` là **variant bên trong `:app`**, không phải một Gradle module tên `:demoDebug`. `src/demoDebug` là **source set**, cũng không phải module độc lập.
+**Key point:** `demoDebug` is a **variant inside `:app`**, not a Gradle module named `:demoDebug`. `src/demoDebug` is a **source set**, also not an independent module.
 
-### 2.1. Công thức số variants
+### 2.1. Variant Count Formula
 
-Giả sử một module có \(B\) build types và có \(n\) flavor dimensions, mỗi dimension thứ \(i\) có \(F_i\) flavors:
+Suppose a module has \(B\) build types and \(n\) flavor dimensions, where the \(i\)-th dimension has \(F_i\) flavors:
 
 \[
 V = B \times \prod_{i=1}^{n} F_i
 \]
 
-Nếu không có product flavor, coi phần tích bằng 1. Ví dụ:
-- 2 build types, không flavors ⇒ **2 variants**.
-- 2 build types × 2 flavors ở dimension `tier` ⇒ **4 variants**.
-- 3 build types × 2 flavors `tier` × 2 flavors `region` ⇒ **12 variants**.
+If there are no product flavors, treat the product term as 1. For example:
+- 2 build types, no flavors ⇒ **2 variants**.
+- 2 build types × 2 flavors in dimension `tier` ⇒ **4 variants**.
+- 3 build types × 2 `tier` flavors × 2 `region` flavors ⇒ **12 variants**.
 - 2 build types × 3 tiers × 4 regions × 2 channels ⇒ **48 variants**.
 
-Đây là số **tổ hợp sản phẩm trước khi filter**. Nếu dùng `androidComponents.beforeVariants` để disable một số tổ hợp, số variants được tạo thật giảm. Test components/tasks không phải một build type được cộng thêm vào công thức.
+This is the number of **product combinations before filtering**. If you use `androidComponents.beforeVariants` to disable certain combinations, the number of actually created variants decreases. Test components/tasks are not an additional build type added to the formula.
 
-### 2.2. Ma trận tên cho một dimension
+### 2.2. Naming Matrix for One Dimension
 
 | Flavor / Build type | debug | release |
 | --- | --- | --- |
 | demo | `demoDebug` | `demoRelease` |
 | full | `fullDebug` | `fullRelease` |
 
-Tên ghép flavor trước, build type sau và viết hoa chữ đầu tên build type: `demo` + `Debug` → `demoDebug`. Nếu có nhiều dimensions, tên ghép lần lượt các flavors theo **thứ tự dimension**, rồi tới build type.
+The name puts the flavor first and build type second, capitalizing the first letter of the build type: `demo` + `Debug` → `demoDebug`. With multiple dimensions, the name concatenates flavors in **dimension order**, followed by the build type.
 
-## 3. Các loại module trong hệ sinh thái Android Gradle
+## 3. Module Types in the Android Gradle Ecosystem
 
-| Module | Plugin | Sản phẩm hoặc nhiệm vụ |
+| Module | Plugin | Output or Role |
 | --- | --- | --- |
-| Ứng dụng Android | `com.android.application` | APK hoặc Android App Bundle (AAB) |
-| Android library | `com.android.library` | AAR chứa Android Java/Kotlin code, resources và manifest |
-| Java-only library | `java-library` | JAR JVM, không có Android resource processing |
-| Dynamic Feature | `com.android.dynamic-feature` | Feature module gắn với base app trong Android App Bundle |
-| Android test-only | `com.android.test` | Test module dành cho trường hợp Android instrumentation riêng |
+| Android application | `com.android.application` | APK or Android App Bundle (AAB) |
+| Android library | `com.android.library` | AAR containing Android Java/Kotlin code, resources, and manifest |
+| Java-only library | `java-library` | JVM JAR, no Android resource processing |
+| Dynamic Feature | `com.android.dynamic-feature` | Feature module attached to a base app in an Android App Bundle |
+| Android test-only | `com.android.test` | Dedicated test module for standalone Android instrumentation cases |
 
-**Product flavor khác dynamic feature:** flavor chọn cách build ứng dụng; dynamic feature là một module Android phân phối theo App Bundle. Một flavor không tự làm tính năng được tải động từ Google Play.
+**Product flavors differ from dynamic features:** a flavor chooses how to build the app; a dynamic feature is an Android module distributed via App Bundle. A flavor does not automatically make a feature dynamically downloadable from Google Play.
 
-`settings.gradle` quyết định có những Gradle projects nào. `app/build.gradle` quyết định plugin và variants của app. `implementation project(':core')` là **một dependency edge**, không tạo `:core` nếu settings chưa khai module ấy.
+`settings.gradle` decides which Gradle projects exist. `app/build.gradle` decides the app's plugins and variants. `implementation project(':core')` is **a dependency edge**; it does not create `:core` if `settings` has not declared that module.
 
-### 3.1. Android plugin không giống core Java plugin
+### 3.1. Android Plugin Is Not Like the Core Java Plugin
 
-| Chủ đề | `java`/`application` plugin | Android Gradle Plugin |
+| Topic | `java`/`application` plugin | Android Gradle Plugin |
 | --- | --- | --- |
 | Artifact | JAR/JVM distribution | APK/AAB/AAR |
-| Compile APIs | Java classpath/JDK | Android SDK API và Java/Kotlin compilers |
-| Manifest/resources | Không có Android manifest/R | Manifest merger, `R`, resources/assets |
-| Variants | api/runtime Java variants | Build types/flavor variants và dependencies |
-| Tests | JVM test | JVM unit tests và instrumentation tests |
-| Install lên Android | Không có | `install...` khi có device/emulator |
+| Compile APIs | Java classpath/JDK | Android SDK APIs and Java/Kotlin compilers |
+| Manifest/resources | No Android manifest/`R` | Manifest merger, `R`, resources/assets |
+| Variants | `api`/runtime Java variants | Build type/flavor variants and dependencies |
+| Tests | JVM tests | JVM unit tests and instrumentation tests |
+| Install to Android | None | `install...` when device/emulator is connected |
 
-**Không áp `java` plugin thêm vào `com.android.application` module chỉ để biên dịch Java.** AGP đã cung cấp Java source compilation và Android-specific tasks. Một `java-library` module thuần JVM có thể tồn tại cạnh Android modules, nhưng nó không được tự động coi là Android library AAR.
+**Do not additionally apply the `java` plugin to a `com.android.application` module just to compile Java.** AGP already provides Java source compilation and Android-specific tasks. A pure JVM `java-library` module can sit alongside Android modules, but it is not automatically treated as an Android library AAR.
 
-## 4. Bộ phiên bản mẫu có kiểm chứng
+## 4. Verified Sample Version Set
 
-Để tránh dùng API/DSL của nhiều thế hệ plugin trong cùng project, bài chọn:
+To avoid mixing APIs/DSLs from multiple plugin generations in one project, this lesson selects:
 
-| Thành phần | Bản dùng trong ví dụ |
+| Component | Version Used in Examples |
 | --- | --- |
 | Android Gradle Plugin | **8.9.2** |
 | Gradle Wrapper | **8.11.1** |
-| JVM chạy Gradle | **JDK 17** |
+| JVM running Gradle | **JDK 17** |
 | Java source/bytecode target | **17** |
 | Android compile SDK | **35** |
 | Android target SDK | **35** |
@@ -126,17 +126,17 @@ Tên ghép flavor trước, build type sau và viết hoa chữ đầu tên buil
 | Android SDK Build Tools | **35.0.0** |
 | Unit testing | JUnit **4.13.2** |
 
-Theo [release notes AGP 8.9](https://developer.android.com/build/releases/agp-8-9-0-release-notes), AGP 8.9 yêu cầu Gradle tối thiểu **8.11.1**, JDK **17**, hỗ trợ tối đa Android API **35**, và có bản patch **8.9.2**. Đây là một **bộ phiên bản cụ thể cho học tập**, không phải kết luận AGP 8.9.2 là bản Android plugin mới nhất. Khi nâng AGP 9.x phải đọc [bảng compatibility](https://developer.android.com/build/releases/about-agp) và migration notes.
+According to the [AGP 8.9 release notes](https://developer.android.com/build/releases/agp-8-9-0-release-notes), AGP 8.9 requires at least Gradle **8.11.1**, JDK **17**, supports up to Android API **35**, and has patch release **8.9.2**. This is a **concrete version set for learning**, not a claim that AGP 8.9.2 is the latest Android plugin. When upgrading to AGP 9.x, read the [compatibility table](https://developer.android.com/build/releases/about-agp) and migration notes.
 
-### 4.1. Cần chuẩn bị gì?
+### 4.1. What Needs to Be Prepared?
 
-- Android SDK **Platform 35** và Build Tools **35.0.0**, qua Android Studio SDK Manager hoặc `sdkmanager`.
-- JDK 17 phù hợp để chạy Gradle daemon.
-- Gradle Wrapper 8.11.1 đã được sinh từ Gradle distribution được tin cậy.
-- Network hoặc cache để lấy AGP từ Google Maven và JUnit từ Maven Central.
-- Android emulator/device nếu muốn **chạy giao diện**, không cần device để `assemble`.
+- Android SDK **Platform 35** and Build Tools **35.0.0**, via Android Studio SDK Manager or `sdkmanager`.
+- JDK 17 suitable for running the Gradle daemon.
+- Gradle Wrapper 8.11.1 generated from a trusted Gradle distribution.
+- Network or cache to fetch AGP from Google Maven and JUnit from Maven Central.
+- Android emulator/device if you want to **run the UI**; no device is required to `assemble`.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 java -version
@@ -144,17 +144,17 @@ java -version
 sdkmanager --list
 ~~~
 
-Khi Android command-line tools đã được cài:
+Once Android command-line tools are installed:
 
 ~~~bash
 sdkmanager "platforms;android-35" "build-tools;35.0.0"
 ~~~
 
-Cần chấp nhận SDK licenses theo cơ chế của Android Studio hoặc command-line tools; không coi một build thiếu license là lỗi Java source.
+SDK licenses must be accepted via Android Studio or command-line tools; do not mistake a build missing a license for a Java source error.
 
-### 4.2. Wrapper phải thực sự có file nhị phân
+### 4.2. The Wrapper Must Actually Have Its Binary Files
 
-Repository cần đủ:
+The repository needs all of:
 
 ~~~text
 gradlew
@@ -163,13 +163,13 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-Có thể sinh Wrapper từ bản Gradle tin cậy trên máy setup:
+You can generate the Wrapper from a trusted Gradle installation on your setup machine:
 
 ~~~bash
 gradle wrapper --gradle-version 8.11.1 --distribution-type bin
 ~~~
 
-`gradle/wrapper/gradle-wrapper.properties` điển hình:
+Typical `gradle/wrapper/gradle-wrapper.properties`:
 
 ~~~properties
 distributionBase=GRADLE_USER_HOME
@@ -179,20 +179,20 @@ zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists
 ~~~
 
-File properties **không tự tạo** scripts/JAR. Khi đưa vào CI/release, nên bổ sung `distributionSha256Sum` lấy từ checksum **chính thức đúng ZIP 8.11.1 -bin**, và validate Wrapper JAR. Không tự bịa checksum hoặc copy JAR không rõ nguồn.
+The properties file **does not create** the scripts/JAR on its own. For CI/releases, add `distributionSha256Sum` from the **official checksum of the exact 8.11.1 `-bin` ZIP**, and validate the Wrapper JAR. Do not fabricate checksums or copy JARs from unknown sources.
 
-### 4.3. Java version ≠ Android API version
+### 4.3. Java Version ≠ Android API Version
 
-- JVM17 là runtime để chạy Gradle/AGP.
-- `sourceCompatibility/targetCompatibility=17` là Java language/bytecode target.
-- `compileSdk35` là Android APIs dùng khi compile.
-- `minSdk24` là Android API thấp nhất ứng dụng tuyên bố hỗ trợ.
-- `targetSdk35` ảnh hưởng hành vi hệ điều hành mà ứng dụng opt-in.
-- Android Runtime không phải desktop JVM17; không được giả định mọi JDK17 API đều có trên thiết bị minSdk24. Một số API yêu cầu core library desugaring hoặc minimum Android version thích hợp.
+- JVM 17 is the runtime executing Gradle/AGP.
+- `sourceCompatibility`/`targetCompatibility=17` are the Java language/bytecode targets.
+- `compileSdk 35` sets the Android APIs compiled against.
+- `minSdk 24` is the lowest Android API the app declares support for.
+- `targetSdk 35` affects OS behaviors the app opts into.
+- Android Runtime is not desktop JVM 17; never assume every JDK 17 API exists on `minSdk 24` devices. Some APIs require core library desugaring or an appropriate minimum Android version.
 
-## 5. `namespace`, `applicationId`, Java package
+## 5. `namespace`, `applicationId`, Java Package
 
-Trong AGP hiện đại:
+In modern AGP:
 
 ~~~groovy
 android {
@@ -204,29 +204,29 @@ android {
 }
 ~~~
 
-**`namespace`** là namespace của generated Android `R` và `BuildConfig`. **`applicationId`** là identity của ứng dụng cài trên thiết bị hoặc được phát hành. **Java package** là package declaration của classes, có thể thống nhất với namespace để thuận tiện, nhưng applicationId có thể khác.
+**`namespace`** is the namespace of generated Android `R` and `BuildConfig` classes. **`applicationId`** is the identity of the installed or published app on a device. **Java package** is the package declaration of classes, which can align with `namespace` for convenience, while `applicationId` may differ.
 
-Ví dụ `demo` thêm `.demo` và `debug` thêm `.debug`:
+For example, `demo` appends `.demo` and `debug` appends `.debug`:
 
 ~~~text
-Application ID variant demoDebug: dev.example.variantlab.demo.debug
-Java package MainActivity:       dev.example.variantlab
-Generated BuildConfig namespace: dev.example.variantlab
+Application ID for variant demoDebug: dev.example.variantlab.demo.debug
+Java package for MainActivity:       dev.example.variantlab
+Generated BuildConfig namespace:     dev.example.variantlab
 ~~~
 
-Không sửa Java `package` theo mọi `applicationIdSuffix`. Android library module khai `namespace` nhưng không dùng `applicationId` như application module. Với AGP 8.x, namespace nên khai trong Gradle DSL; đừng dựa vào `package` trong AndroidManifest của một mẫu project cũ.
+Do not change Java `package` names to match every `applicationIdSuffix`. An Android library module declares `namespace` and does not use `applicationId` like an application module. In AGP 8.x, declare `namespace` in Gradle DSL; do not rely on `package` in `AndroidManifest.xml` from older project templates.
 
-## 6. Lab hoàn chỉnh: Android app Java17 có bốn variants và thư viện dùng chung
+## 6. Complete Lab: Java 17 Android App with Four Variants and Shared Library
 
-Ta tạo repository `variant-lab` gồm:
-- `:app` Android application có `debug`/`release` và `demo`/`full`.
-- `:core` Android library chỉ có `debug`/`release`, cung cấp class Java `GreetingFormatter`.
-- `MainActivity` hiển thị `BuildConfig.FLAVOR`, `BuildConfig.BUILD_TYPE` và resources đã merge.
-- `app_name` thay theo flavor/variant, `channel_name` thay theo build type.
-- JUnit4 local tests trong `:core`.
-- `tools/VariantMatrix.java` chạy độc lập, in đúng tên 4 variants.
+We create repository `variant-lab` containing:
+- `:app` Android application with `debug`/`release` and `demo`/`full`.
+- `:core` Android library with only `debug`/`release`, providing Java class `GreetingFormatter`.
+- `MainActivity` displaying `BuildConfig.FLAVOR`, `BuildConfig.BUILD_TYPE`, and merged resources.
+- `app_name` varying by flavor/variant, `channel_name` varying by build type.
+- JUnit 4 local tests in `:core`.
+- Standalone `tools/VariantMatrix.java` printing the exact 4 variant names.
 
-### 6.1. Cây thư mục
+### 6.1. Directory Tree
 
 ~~~text
 variant-lab/
@@ -259,7 +259,7 @@ variant-lab/
     └── VariantMatrix.java
 ~~~
 
-Không cần Kotlin/AndroidX/Compose cho project này. Không có `src/release/res` hay `src/fullDebug/res` cũng hợp lệ vì chúng **tùy chọn**; AGP dùng những source sets hiện có.
+Kotlin/AndroidX/Compose are not needed for this project. Omitting `src/release/res` or `src/fullDebug/res` is completely valid because they are **optional**; AGP uses whichever source sets exist.
 
 ### 6.2. Root `settings.gradle`
 
@@ -284,10 +284,10 @@ rootProject.name = 'variant-lab'
 include ':app', ':core'
 ~~~
 
-- `pluginManagement.repositories` tìm AGP plugin implementation/marker metadata; `google()` quan trọng.
-- `dependencyResolutionManagement.repositories` dùng cho libraries như JUnit.
-- `RepositoriesMode.FAIL_ON_PROJECT_REPOS` tránh mỗi module tự thêm repository ngoài source policy.
-- `include` tạo hai Gradle modules, không tạo các Android variants.
+- `pluginManagement.repositories` resolves AGP plugin implementation/marker metadata; `google()` is essential.
+- `dependencyResolutionManagement.repositories` serves libraries such as JUnit.
+- `RepositoriesMode.FAIL_ON_PROJECT_REPOS` prevents individual modules from adding repositories outside source policy.
+- `include` creates two Gradle modules, not the Android variants.
 
 ### 6.3. Root `build.gradle`
 
@@ -298,9 +298,9 @@ plugins {
 }
 ~~~
 
-`apply false` pin plugin versions tại root nhưng không áp plugin Android app/library lên root. `:app` và `:core` áp đúng plugin riêng trong file module.
+`apply false` pins plugin versions at the root without applying Android app/library plugins to the root project. `:app` and `:core` each apply their own plugin in their module build file.
 
-### 6.4. `app/build.gradle` — runnable Groovy DSL
+### 6.4. `app/build.gradle` — Runnable Groovy DSL
 
 ~~~groovy
 plugins {
@@ -360,20 +360,20 @@ dependencies {
 }
 ~~~
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-1. `com.android.application` tạo app variants/APK/AAB pipeline.
-2. `namespace` là namespace của generated Android code, không tự đổi khi `applicationIdSuffix` thay.
-3. `compileSdk35` dùng SDK35 khi biên dịch; `minSdk24` và `targetSdk35` có nghĩa khác.
-4. `defaultConfig` cho defaults của các flavors/variants.
-5. `buildConfig true` đảm bảo `BuildConfig` được generate khi code đọc `BuildConfig.FLAVOR`/`BUILD_TYPE`. AGP8.x có thể disable generation mặc định nên khai rõ.
-6. `debug` có ID suffix `.debug` và nhãn `-debug`.
-7. `release` để `minifyEnabled false` cho lab, không phải recommendation cho mọi production app.
-8. `flavorDimensions 'tier'` nhóm flavors thành một chiều.
-9. `demo` thêm ID suffix `.demo`; `full` kế thừa app ID gốc.
-10. `compileOptions` chọn Java17 source/bytecode; không thay Android compileSdk.
-11. `implementation project(':core')` cho phép app code gọi Java library classes và AGP chọn library variant thích hợp.
-12. Lab chưa có release signing config; **release artifacts chưa chắc ký hợp lệ để phân phối**. Debug thường được AGP ký bằng debug keystore.
+1. `com.android.application` creates app variants and the APK/AAB pipeline.
+2. `namespace` is the namespace of generated Android code; it does not change when `applicationIdSuffix` changes.
+3. `compileSdk 35` uses SDK 35 during compilation; `minSdk 24` and `targetSdk 35` have different meanings.
+4. `defaultConfig` supplies defaults for flavors/variants.
+5. `buildConfig true` ensures `BuildConfig` is generated when code reads `BuildConfig.FLAVOR`/`BUILD_TYPE`. AGP 8.x can disable generation by default, so declare it explicitly.
+6. `debug` has ID suffix `.debug` and label `-debug`.
+7. `release` keeps `minifyEnabled false` for the lab; this is not a recommendation for every production app.
+8. `flavorDimensions 'tier'` groups flavors into one dimension.
+9. `demo` appends ID suffix `.demo`; `full` inherits the base app ID.
+10. `compileOptions` selects Java 17 source/bytecode; it does not replace Android `compileSdk`.
+11. `implementation project(':core')` lets app code call library Java classes and lets AGP pick the matching library variant.
+12. The lab has no release signing config; **release artifacts are not signed for distribution**. Debug builds are normally signed by AGP with a debug keystore.
 
 ### 6.5. `core/build.gradle`
 
@@ -401,7 +401,7 @@ dependencies {
 }
 ~~~
 
-`:core` tạo Android library AAR, không phải APK cài đặt. Nó có `debug` và `release` library variants. Vì không có flavor dimension `tier`, library không phải tạo `demoDebug`/`fullRelease`. App variants vẫn resolve được appropriate library build type. JUnit dùng cho `core/src/test`, không phải một dependency để chạy trong Android APK.
+`:core` builds an Android library AAR, not an installable APK. It has `debug` and `release` library variants. Because it has no `tier` flavor dimension, the library does not need to generate `demoDebug`/`fullRelease`. App variants still resolve the appropriate library build type. JUnit is used for `core/src/test`, not packaged into the Android APK.
 
 ### 6.6. `core/src/main/AndroidManifest.xml`
 
@@ -409,7 +409,7 @@ dependencies {
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" />
 ~~~
 
-Android library có manifest tối giản và namespace được khai trong Gradle DSL.
+The Android library has a minimal manifest, with `namespace` declared in Gradle DSL.
 
 ### 6.7. `core/src/main/java/dev/example/core/GreetingFormatter.java`
 
@@ -427,7 +427,7 @@ public final class GreetingFormatter {
 }
 ~~~
 
-Đây là Java code độc lập với Android SDK APIs; khi dùng trong app, nó được compile/package như một phần library dependency.
+This is Java code independent of Android SDK APIs; when used by the app, it is compiled and packaged as part of the library dependency.
 
 ### 6.8. `core/src/test/java/dev/example/core/GreetingFormatterTest.java`
 
@@ -458,7 +458,7 @@ public final class GreetingFormatterTest {
 }
 ~~~
 
-Hai local JVM unit tests không cần emulator, nhưng cần Android project được cấu hình với AGP/SDK phù hợp và dependency JUnit đã resolve.
+Two local JVM unit tests that do not need an emulator, though they require an Android project configured with a matching AGP/SDK and resolved JUnit dependency.
 
 ### 6.9. `app/src/main/AndroidManifest.xml`
 
@@ -480,7 +480,7 @@ Hai local JVM unit tests không cần emulator, nhưng cần Android project đ�
 </manifest>
 ~~~
 
-`android:exported="true"` được khai cho Activity có launcher intent filter trên các target Android versions hiện đại. Manifest không cần khai `package` thay namespace. `@string/app_name` lấy từ merged resources của variant đang build.
+`android:exported="true"` is declared for the Activity with a launcher intent filter on modern target Android versions. The manifest does not need `package` in place of `namespace`. `@string/app_name` comes from the merged resources of the variant being built.
 
 ### 6.10. `app/src/main/java/dev/example/variantlab/MainActivity.java`
 
@@ -517,13 +517,13 @@ public final class MainActivity extends Activity {
 }
 ~~~
 
-- `BuildConfig.FLAVOR` chọn `demo` hoặc `full`.
-- `BuildConfig.BUILD_TYPE` chọn `debug` hoặc `release`.
-- `GreetingFormatter.label` từ `:core` trả text có thể kiểm tra.
-- `R.string.app_name` và `R.string.channel_name` phản ánh resources overlays.
-- Kết quả hiển thị trong Android UI **không phải stdout từ Java `main`**.
+- `BuildConfig.FLAVOR` selects `demo` or `full`.
+- `BuildConfig.BUILD_TYPE` selects `debug` or `release`.
+- `GreetingFormatter.label` from `:core` returns testable text.
+- `R.string.app_name` and `R.string.channel_name` reflect resource overlays.
+- The result displayed in the Android UI **is not stdout from Java `main`**.
 
-### 6.11. Resource file chung `app/src/main/res/values/strings.xml`
+### 6.11. Shared Resource File `app/src/main/res/values/strings.xml`
 
 ~~~xml
 <resources>
@@ -548,7 +548,7 @@ public final class MainActivity extends Activity {
 </resources>
 ~~~
 
-### 6.14. Build type `app/src/debug/res/values/strings.xml`
+### 6.14. Build Type `app/src/debug/res/values/strings.xml`
 
 ~~~xml
 <resources>
@@ -564,33 +564,33 @@ public final class MainActivity extends Activity {
 </resources>
 ~~~
 
-Có cùng resource key `app_name` tại main, demo và demoDebug. **Đây là overlay hợp lệ** vì AGP có priority giữa source sets. Không tạo một duplicated Java class ở nhiều source sets cùng tham gia và tưởng có thể overlay giống resources.
+The same resource key `app_name` appears in `main`, `demo`, and `demoDebug`. **This is a valid overlay** because AGP defines priority across source sets. Do not place a duplicate Java class in multiple participating source sets expecting it to overlay like resources.
 
-### 6.16. UI mong đợi của từng app variant
+### 6.16. Expected UI of Each App Variant
 
-| Variant | Dòng 1 | Dòng 2 (`app_name`) | Dòng 3 (`channel_name`) |
+| Variant | Line 1 | Line 2 (`app_name`) | Line 3 (`channel_name`) |
 | --- | --- | --- | --- |
 | `demoDebug` | `Variant: demo/debug` | `Demo Debug Lab` | `Development` |
 | `demoRelease` | `Variant: demo/release` | `Demo Variant Lab` | `Production` |
 | `fullDebug` | `Variant: full/debug` | `Full Variant Lab` | `Development` |
 | `fullRelease` | `Variant: full/release` | `Full Variant Lab` | `Production` |
 
-Đây là **ba dòng nội dung TextView**, không phải toàn bộ UI layout screenshot hay Gradle console output. Release variants chỉ chạy được trên thiết bị khi APK đã được ký/đóng gói hợp lệ.
+These are **three lines of `TextView` content**, not a full UI layout screenshot or Gradle console output. Release variants only run on a device when the APK is properly signed/packaged.
 
-### 6.17. Application ID của từng variant
+### 6.17. Application ID of Each Variant
 
-| Variant | Application ID sau packaging |
+| Variant | Application ID After Packaging |
 | --- | --- |
 | `demoDebug` | `dev.example.variantlab.demo.debug` |
 | `demoRelease` | `dev.example.variantlab.demo` |
 | `fullDebug` | `dev.example.variantlab.debug` |
 | `fullRelease` | `dev.example.variantlab` |
 
-AGP ghép suffix của flavor **trước** suffix của build type. Các IDs khác nhau cho phép các bản ứng dụng đã được ký đúng tồn tại song song trên device. Đừng nhầm việc ID khác với việc `MainActivity` phải đổi Java package.
+AGP appends the flavor suffix **before** the build type suffix. Distinct IDs allow properly signed editions of the app to coexist side by side on a device. Do not confuse differing IDs with `MainActivity` needing to change its Java package.
 
-## 7. Chạy Gradle tasks cho từng variant
+## 7. Running Gradle Tasks for Each Variant
 
-Sau khi có JDK17/SDK35/Wrapper8.11.1:
+Once JDK 17 / SDK 35 / Wrapper 8.11.1 are ready:
 
 ~~~bash
 ./gradlew --version
@@ -603,23 +603,23 @@ Sau khi có JDK17/SDK35/Wrapper8.11.1:
 ./gradlew :core:testDebugUnitTest
 ~~~
 
-Giải thích:
+Explanation:
 
-| Task | Chức năng |
+| Task | Function |
 | --- | --- |
-| `:app:assembleDemoDebug` | Build demoDebug APK |
-| `:app:assembleFullRelease` | Build fullRelease APK, signing tùy cấu hình |
-| `:app:bundleFullRelease` | Build Android App Bundle fullRelease |
-| `:app:assembleDebug` | Aggregate các debug app variants được bật |
-| `:app:assembleRelease` | Aggregate các release app variants được bật |
-| `:app:assemble` | Lifecycle assemble theo các AGP variants |
-| `:app:installDemoDebug` | Cài debug APK lên device/emulator tương thích |
-| `:core:testDebugUnitTest` | Chạy JUnit4 local tests của library debug |
-| `:app:testDemoDebugUnitTest` | Chạy local unit tests của app variant nếu có source |
+| `:app:assembleDemoDebug` | Builds `demoDebug` APK |
+| `:app:assembleFullRelease` | Builds `fullRelease` APK, signing per config |
+| `:app:bundleFullRelease` | Builds `fullRelease` Android App Bundle |
+| `:app:assembleDebug` | Aggregates enabled debug app variants |
+| `:app:assembleRelease` | Aggregates enabled release app variants |
+| `:app:assemble` | Lifecycle assemble across AGP variants |
+| `:app:installDemoDebug` | Installs debug APK on compatible device/emulator |
+| `:core:testDebugUnitTest` | Runs JUnit 4 local tests for library debug |
+| `:app:testDemoDebugUnitTest` | Runs local unit tests for the app variant if test sources exist |
 
-Android Studio Build Variants window giúp chọn active variant cho IDE Run/Debug. Chọn variant trong IDE không tạo Gradle module mới; command line vẫn có thể build những variants khác qua task names.
+The Android Studio Build Variants window selects the active variant for IDE Run/Debug. Selecting a variant in the IDE does not create a new Gradle module; the command line can still build other variants via their task names.
 
-### 7.1. Build không cần device, install cần device
+### 7.1. Building Needs No Device, Installing Needs a Device
 
 ~~~bash
 ./gradlew :app:assembleDemoDebug
@@ -627,11 +627,11 @@ adb devices
 ./gradlew :app:installDemoDebug
 ~~~
 
-`assembleDemoDebug` compile/package APK trên máy build. `installDemoDebug` cần ADB nhìn thấy Android device/emulator phù hợp. Nếu `adb devices` rỗng, đừng kết luận source/Gradle plugin bị lỗi.
+`assembleDemoDebug` compiles/packages the APK on the build machine. `installDemoDebug` requires ADB to see a matching Android device/emulator. If `adb devices` is empty, do not conclude the source code or Gradle plugin is broken.
 
-### 7.2. Output artifacts và đường dẫn
+### 7.2. Output Artifacts and Paths
 
-Output APK/AAB/AAR thường nằm dưới:
+Output APKs/AABs/AARs typically reside under:
 
 ~~~text
 app/build/outputs/apk/demo/debug/
@@ -640,15 +640,15 @@ app/build/outputs/bundle/fullRelease/
 core/build/outputs/aar/
 ~~~
 
-Tên file cụ thể có thể thay theo version AGP, signing, output metadata và plugins. **Không hard-code** một tên APK đoán trước trong release automation; lấy từ build output metadata hoặc Android Components Artifacts API nếu viết plugin.
+Exact filenames can vary by AGP version, signing, output metadata, and plugins. **Do not hardcode** a guessed APK filename in release automation; retrieve it from build output metadata or the Android Components Artifacts API when writing plugins.
 
-### 7.3. Release không tự publishable
+### 7.3. Release Is Not Automatically Publishable
 
-Lab không cấu hình keystore release, nên `assembleFullRelease` PASS **không** chứng minh có signed release APK được phép upload Play. Debug signing thường được AGP tự tạo; release signing cần keys/passwords được bảo vệ, approval và Play policy. Không dùng debug key cho production.
+The lab configures no release keystore, so `assembleFullRelease` passing **does not** prove a signed release APK is ready to upload to Play. Debug signing is typically generated automatically by AGP; release signing needs protected keys/passwords, approvals, and Play compliance. Never use debug keys for production.
 
-## 8. Java 17 độc lập: in ma trận với stdout chính xác
+## 8. Standalone Java 17: Printing the Matrix with Exact Stdout
 
-Android `MainActivity` không có JVM desktop `public static void main`. Để tự kiểm tra công thức variants bằng Java17 mà không cần Android SDK, tạo `tools/VariantMatrix.java`:
+Android's `MainActivity` has no desktop JVM `public static void main`. To verify the variant formula with Java 17 without needing the Android SDK, create `tools/VariantMatrix.java`:
 
 ~~~java
 public final class VariantMatrix {
@@ -672,7 +672,7 @@ public final class VariantMatrix {
 }
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 mkdir -p out
@@ -680,7 +680,7 @@ javac --release 17 -encoding UTF-8 -d out tools/VariantMatrix.java
 java -cp out VariantMatrix
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Path out -Force | Out-Null
@@ -688,7 +688,7 @@ javac --release 17 -encoding UTF-8 -d out tools/VariantMatrix.java
 java -cp out VariantMatrix
 ~~~
 
-**Stdout chính xác theo thứ tự dòng:**
+**Exact stdout in line order:**
 
 ~~~text
 demoDebug
@@ -697,16 +697,16 @@ fullDebug
 fullRelease
 ~~~
 
-Chương trình mô phỏng tên bằng hai vòng lặp Java, không query AGP. `mkdir -p out` hoặc PowerShell `New-Item` đảm bảo output directory tồn tại trước khi `javac -d out`. Trên Windows, `println` có thể xuất CRLF thay vì LF, nhưng nội dung và thứ tự bốn dòng giữ nguyên.
+The program simulates the naming with two Java loops rather than querying AGP. `mkdir -p out` or PowerShell `New-Item` ensures the output directory exists before `javac -d out`. On Windows, `println` may emit CRLF rather than LF, while the content and order of the four lines remain identical.
 
-**Phân biệt:**
-- `java -cp out VariantMatrix`: Java17 CLI stdout, không yêu cầu Android SDK.
-- `./gradlew :app:assembleDemoDebug`: Android packaging, không in bốn dòng của Java CLI.
-- Android `MainActivity`: hiển thị UI TextView trên device, không phải stdout CLI.
+**Distinction:**
+- `java -cp out VariantMatrix`: Java 17 CLI stdout, requires no Android SDK.
+- `./gradlew :app:assembleDemoDebug`: Android packaging, does not print the four Java CLI lines.
+- Android `MainActivity`: renders UI `TextView` on a device, not CLI stdout.
 
-## 9. Build type: điều kiện build, debug và release
+## 9. Build Type: Build Conditions, Debug, and Release
 
-AGP tạo `debug` và `release` build types mặc định. Có thể tùy chỉnh:
+AGP creates `debug` and `release` build types by default. They can be customized:
 
 ~~~groovy
 android {
@@ -722,19 +722,19 @@ android {
 }
 ~~~
 
-**Đây là snippet thay thế**, không phải nguyên văn lab vì lab dùng `minifyEnabled false`. Nếu bật shrinking/minification, cần kiểm tra R8 rules, reflection, resources và regression tests.
+**This is a replacement snippet**, not verbatim from the lab since the lab sets `minifyEnabled false`. When enabling shrinking/minification, verify R8 rules, reflection, resources, and regression tests.
 
 Build-type-specific concerns:
-- `debuggable` và debug signing cho development.
-- Release signing/proguard/R8 khi cấu hình production.
+- `debuggable` and debug signing for development.
+- Release signing/ProGuard/R8 when configuring production.
 - `applicationIdSuffix`/`versionNameSuffix`.
 - Source sets `src/debug`/`src/release`.
 - Dependencies `debugImplementation`/`releaseImplementation`.
-- Manifest placeholders/resources khác nhau theo môi trường.
+- Different manifest placeholders/resources per environment.
 
-### 9.1. Tạo staging build type
+### 9.1. Creating a `staging` Build Type
 
-Một app cần QA staging có thể thêm:
+An app needing QA staging can add:
 
 ~~~groovy
 android {
@@ -751,7 +751,7 @@ android {
 }
 ~~~
 
-Ví dụ là **phần mở rộng**, không dán nguyên block thứ hai song song block lab nếu chưa hợp nhất. Khi app có demo/full và 3 build types, số variant là **2 × 3 = 6**:
+This example is an **extension**; do not paste a second block alongside the lab block without merging them. When the app has `demo`/`full` and 3 build types, the variant count is **2 × 3 = 6**:
 
 ~~~text
 demoDebug
@@ -762,15 +762,15 @@ fullRelease
 fullStaging
 ~~~
 
-`matchingFallbacks` cho phép app staging chọn library debug nếu `:core` chỉ có debug/release. `initWith debug` cũng có thể kế thừa debug signing/debuggable settings: **staging không đồng nghĩa production-hardened release**.
+`matchingFallbacks` lets the app's `staging` pick the library's `debug` when `:core` only has `debug`/`release`. `initWith debug` can also inherit debug signing/debuggable settings: **staging does not mean a production-hardened release**.
 
-### 9.2. Không đặt secret trong BuildConfig
+### 9.2. Do Not Put Secrets in `BuildConfig`
 
-Nếu đưa API token vào `buildConfigField` hoặc `resValue` thì nó được package trong APK; obfuscation không biến nó thành bí mật. Đặt secrets ở server, cấp quyền ở backend và chỉ ship public configuration phù hợp.
+Putting an API token in `buildConfigField` or `resValue` packages it into the APK; obfuscation does not make it secret. Keep secrets on the server, enforce authorization on the backend, and ship only appropriate public configuration.
 
-## 10. Product flavors và flavor dimensions
+## 10. Product Flavors and Flavor Dimensions
 
-Một dimension có hai flavors:
+One dimension with two flavors:
 
 ~~~groovy
 android {
@@ -788,9 +788,9 @@ android {
 }
 ~~~
 
-Flavors có thể ảnh hưởng version name, app ID, resources, feature-specific source, dependencies, manifest placeholders và configuration. `defaultConfig` cho defaults; flavor-specific values có thể override defaults của phần tương ứng.
+Flavors can influence version names, app IDs, resources, feature-specific sources, dependencies, manifest placeholders, and configuration. `defaultConfig` sets defaults; flavor-specific values can override corresponding defaults.
 
-### 10.1. Hai dimensions
+### 10.1. Two Dimensions
 
 ~~~groovy
 android {
@@ -805,7 +805,7 @@ android {
 }
 ~~~
 
-Với `debug`/`release`, có tám variants:
+With `debug`/`release`, there are eight variants:
 
 ~~~text
 demoEuDebug
@@ -818,95 +818,95 @@ fullUsDebug
 fullUsRelease
 ~~~
 
-**Không có** variant kết hợp cả `demo` và `full` vì chúng thuộc cùng dimension. Thứ tự `tier` rồi `region` chi phối thứ tự tên và source-set priority giữa dimensions.
+**There is no** variant combining both `demo` and `full` because they belong to the same dimension. The order `tier` then `region` governs name ordering and source-set priority across dimensions.
 
-### 10.2. Source sets của nhiều dimensions
+### 10.2. Source Sets with Multiple Dimensions
 
-Có thể dùng:
-- `src/main` cho common.
-- `src/demo` và `src/eu` cho individual flavors.
-- `src/demoEu` cho flavor combination.
-- `src/demoEuDebug` cho full variant.
-- `src/debug` cho build type.
+You can use:
+- `src/main` for common code/resources.
+- `src/demo` and `src/eu` for individual flavors.
+- `src/demoEu` for the flavor combination.
+- `src/demoEuDebug` for the full variant.
+- `src/debug` for the build type.
 
-Khi có hai dimensions, `src/demoDebug` **không đại diện đầy đủ** cho một variant, vì còn thiếu region dimension. Tổ chức source sets theo đúng model thay vì copy tên từ dự án một dimension.
+When two dimensions exist, `src/demoDebug` **does not fully represent** a variant, because the `region` dimension is missing. Structure source sets to match the actual model rather than copying names from a single-dimension project.
 
-### 10.3. Variant explosion
+### 10.3. Variant Explosion
 
-Nếu số flavors tăng theo tích, IDE sync và CI matrix có thể chậm. Trước khi tạo thêm dimension:
-1. Có thật sự cần code/resources/APK khác nhau không?
-2. Có thể dùng runtime/server configuration thay vì compile-time variant không?
-3. Có unsupported combinations cần loại bằng `beforeVariants` không?
-4. CI có coverage cho các variants phát hành?
-5. Đã kiểm tra APK IDs, resource conflicts, library matching và signing của mọi tổ hợp chưa?
+Because variant counts grow multiplicatively, IDE sync and CI matrices can slow down. Before adding another dimension:
+1. Do you genuinely need different code/resources/APKs?
+2. Can runtime/server configuration replace a compile-time variant?
+3. Are there unsupported combinations to filter out via `beforeVariants`?
+4. Does CI cover the released variants?
+5. Have APK IDs, resource conflicts, library matching, and signing been checked across all combinations?
 
-Đừng tạo product flavors chỉ vì muốn đặt một biến môi trường mà không có sự khác biệt build thực sự.
+Do not create product flavors merely to set an environment variable with no real build difference.
 
-## 11. Source sets, overlay và merge precedence
+## 11. Source Sets, Overlays, and Merge Precedence
 
-Android source sets thường có:
+Android source sets typically include:
 
-| Source set | Phạm vi |
+| Source Set | Scope |
 | --- | --- |
-| `src/main` | Mọi variants |
-| `src/debug` | Build type debug |
-| `src/release` | Build type release |
-| `src/demo` | Flavor demo |
-| `src/full` | Flavor full |
-| `src/demoDebug` | Variant demoDebug với một dimension |
+| `src/main` | All variants |
+| `src/debug` | `debug` build type |
+| `src/release` | `release` build type |
+| `src/demo` | `demo` flavor |
+| `src/full` | `full` flavor |
+| `src/demoDebug` | `demoDebug` variant (single dimension) |
 | `src/test` | Local JVM unit tests |
 | `src/androidTest` | Device/emulator instrumentation tests |
 
-### 11.1. Ưu tiên của `demoDebug`
+### 11.1. Precedence for `demoDebug`
 
 ~~~text
-Cao nhất     src/demoDebug/
+Highest      src/demoDebug/
              src/debug/
              src/demo/
              src/main/
-Thấp nhất    Android library dependencies
+Lowest       Android library dependencies
 ~~~
 
-Android docs xác nhận: **variant > build type > product flavor > main source set > library**. Với nhiều dimensions, combined-flavor source sets có ưu tiên cao hơn individual flavors; dimension được khai sớm có mức ưu tiên cao hơn.
+Android docs confirm: **variant > build type > product flavor > main source set > library**. With multiple dimensions, combined-flavor source sets take higher precedence than individual flavors; dimensions declared earlier take higher precedence.
 
-### 11.2. Resource overlay
+### 11.2. Resource Overlay
 
-Trong lab:
-- `app_name` trong `main` là `Variant Lab`.
-- `app_name` trong `demo` là `Demo Variant Lab`.
-- `app_name` trong `demoDebug` là `Demo Debug Lab`.
+In the lab:
+- `app_name` in `main` is `Variant Lab`.
+- `app_name` in `demo` is `Demo Variant Lab`.
+- `app_name` in `demoDebug` is `Demo Debug Lab`.
 
-`demoDebug` dùng giá trị `Demo Debug Lab`; `demoRelease` dùng `Demo Variant Lab`; `fullDebug` dùng `Full Variant Lab`. Đây là ưu tiên resource có chủ đích.
+`demoDebug` resolves to `Demo Debug Lab`; `demoRelease` resolves to `Demo Variant Lab`; `fullDebug` resolves to `Full Variant Lab`. This is intentional resource precedence.
 
-Nếu hai resource directories **cùng priority trong một source set** định nghĩa trùng một resource, AGP có thể báo conflict thay vì tự chọn một directory. Không nhầm với override giữa các source sets có thứ tự rõ.
+If two resource directories **with equal priority in the same source set** define the same resource, AGP reports a conflict rather than picking one silently. Do not confuse that with overrides between source sets of distinct priority.
 
-### 11.3. Java class không overlay theo resource rule
+### 11.3. Java Classes Do Not Overlay Under Resource Rules
 
-Hai file cùng fully-qualified Java class ở `src/main/java` và `src/debug/java` đều tham gia debug variant, nên có thể gây **duplicate class**. Không dùng cùng tên class trong main và debug như thể debug tự override. Nếu cần implementations khác nhau, để interface/common API ở main và implementations ở những source sets **loại trừ nhau** như debug/release.
+Two files defining the same fully-qualified Java class in `src/main/java` and `src/debug/java` both participate in the `debug` variant, causing a **duplicate class** error. Never put the same class name in `main` and `debug` assuming `debug` overrides `main`. When different implementations are needed, keep the interface/common API in `main` and put implementations in **mutually exclusive** source sets like `debug`/`release`.
 
-### 11.4. Manifest merging
+### 11.4. Manifest Merging
 
-App main/flavor/build type/variant manifests và library manifests được merge; priority tương tự source sets. Lỗi `Manifest merger failed` có thể do conflicting attributes, thiếu `android:exported` hoặc unresolved placeholders. Xem merged manifest và manifest merger reports **đúng variant**, không tự loại bỏ security-sensitive attributes để build qua.
+App main/flavor/build type/variant manifests and library manifests are merged with priority mirroring source sets. `Manifest merger failed` errors can stem from conflicting attributes, missing `android:exported`, or unresolved placeholders. Inspect the merged manifest and manifest merger reports for the **exact variant**; do not blindly apply broad `tools:replace` or strip security-sensitive attributes just to pass the build.
 
-### 11.5. Assets, resource qualifiers và runtime
+### 11.5. Assets, Resource Qualifiers, and Runtime
 
-`res/values-vi`, `drawable-hdpi`, `layout-land` thuộc Android **runtime resource qualifiers**, không phải flavors. Flavor `eu` có thể chứa resources đủ các ngôn ngữ/màn hình; Android runtime vẫn chọn qualifier phù hợp thiết bị sau khi APK build xong.
+`res/values-vi`, `drawable-hdpi`, and `layout-land` are Android **runtime resource qualifiers**, not flavors. Flavor `eu` can ship resources for multiple languages/screen densities; the Android runtime selects the matching qualifier on the device after the APK is built.
 
-## 12. Variant-aware dependencies giữa app và library
+## 12. Variant-Aware Dependencies Between App and Library
 
-Gradle/AGP không tùy tiện chọn một file library. Nó so **consumer attributes** với **producer variants** theo build type, flavors và những attributes khác.
+Gradle/AGP does not pick a library file arbitrarily. It matches **consumer attributes** against **producer variants** across build type, flavors, and other attributes.
 
-Trong lab:
-- `:app:demoDebug` chọn `:core:debug`.
-- `:app:fullDebug` chọn `:core:debug`.
-- `:app:demoRelease` chọn `:core:release`.
-- `:app:fullRelease` chọn `:core:release`.
+In the lab:
+- `:app:demoDebug` selects `:core:debug`.
+- `:app:fullDebug` selects `:core:debug`.
+- `:app:demoRelease` selects `:core:release`.
+- `:app:fullRelease` selects `:core:release`.
 
-Library không có flavor dimension `tier` nên app's tier không cần matched dimension bên library. Nếu library cùng dimension nhưng có flavor names khác, AGP cần matching strategy tương ứng.
+The library has no `tier` flavor dimension, so the app's `tier` needs no matching dimension on the library. If the library shares the dimension with different flavor names, AGP needs an explicit matching strategy.
 
-### 12.1. `matchingFallbacks`: app cần một build type không có ở library
+### 12.1. `matchingFallbacks`: App Needs a Build Type Missing in Library
 
-Ví dụ app `staging`, library `debug`/`release`:
+Example: app has `staging`, library has `debug`/`release`:
 
 ~~~groovy
 android {
@@ -919,11 +919,11 @@ android {
 }
 ~~~
 
-AGP thử fallbacks theo thứ tự **khi producer thiếu exact staging**. Nếu library có staging thật và tương thích, exact match được ưu tiên. Fallback giải quyết mismatch có chủ đích, không sửa lỗi tùy ý trong dependency graph.
+AGP tries fallbacks in order **when the producer lacks an exact `staging`**. If the library has a compatible `staging`, the exact match takes priority. Fallbacks resolve intentional mismatches, not arbitrary errors in the dependency graph.
 
-### 12.2. `matchingFallbacks` cho product flavor cùng dimension
+### 12.2. `matchingFallbacks` for Product Flavors in the Same Dimension
 
-Giả sử app có `demo`/`full` ở dimension `tier`, còn một library có `trial`/`full` trong dimension `tier`. App demo không thể tìm flavor demo của library:
+Suppose the app has `demo`/`full` in dimension `tier`, while a library has `trial`/`full` in dimension `tier`. The app's `demo` cannot find a `demo` flavor in the library:
 
 ~~~groovy
 android {
@@ -940,11 +940,11 @@ android {
 }
 ~~~
 
-**Chỉ là snippet thay thế** cho project có thư viện `trial`/`full`, không cần dán vào lab nơi `:core` không có product flavors. Flavor fallback phải đặt trên **product flavor cần match**, không đặt trong `defaultConfig`.
+**This is an alternative snippet** for projects using a `trial`/`full` library; do not paste it into the lab where `:core` has no product flavors. Flavor fallbacks must be placed on the **product flavor to match**, not inside `defaultConfig`.
 
-### 12.3. `missingDimensionStrategy`: library có dimension app không có
+### 12.3. `missingDimensionStrategy`: Library Has a Dimension Missing in App
 
-Ví dụ library thêm dimension `minApi` gồm `minApi21`/`minApi24` nhưng app không khai dimension đó:
+For example, a library adds dimension `minApi` with `minApi21`/`minApi24`, while the app declares no such dimension:
 
 ~~~groovy
 android {
@@ -954,23 +954,23 @@ android {
 }
 ~~~
 
-App yêu cầu AGP chọn một library flavor khi dimension còn thiếu. Có thể override strategy theo từng app flavor. Đừng dùng `matchingFallbacks` để chữa **missing dimension**, vì hai cơ chế có điều kiện khác nhau.
+The app instructs AGP which library flavor to pick for the missing dimension. This strategy can be overridden per app flavor. Do not use `matchingFallbacks` to fix a **missing dimension**, as the two mechanisms address different conditions.
 
-### 12.4. Dependency configurations theo scope
+### 12.4. Scoped Dependency Configurations
 
-| Tên | Ý nghĩa |
+| Name | Meaning |
 | --- | --- |
-| `implementation` | Dependency dùng chung các variants |
-| `debugImplementation` | Dependency cho debug build types |
-| `releaseImplementation` | Dependency cho release |
-| `demoImplementation` | Dependency cho demo flavors |
-| `demoDebugImplementation` | Dependency cho demoDebug variant |
+| `implementation` | Shared dependency across all variants |
+| `debugImplementation` | Dependency for `debug` build types |
+| `releaseImplementation` | Dependency for `release` |
+| `demoImplementation` | Dependency for `demo` flavors |
+| `demoDebugImplementation` | Dependency for `demoDebug` variant |
 | `testImplementation` | Local JVM unit tests |
 | `androidTestImplementation` | Instrumentation tests |
 
-Availability/names phụ thuộc module/AGP version. Với một thư viện gỡ lỗi chỉ cần khi debug, nên khai debug scope thay vì generic `implementation` để tránh kéo tooling vào release.
+Availability/names depend on the module/AGP version. For a debugging library needed only in debug builds, declare a debug-scoped dependency rather than generic `implementation` so tooling is not pulled into release.
 
-### 12.5. Xem resolved classpath
+### 12.5. Inspecting the Resolved Classpath
 
 ~~~bash
 ./gradlew :app:dependencies --configuration demoDebugRuntimeClasspath
@@ -978,11 +978,11 @@ Availability/names phụ thuộc module/AGP version. Với một thư viện g�
 ./gradlew :app:tasks --all
 ~~~
 
-Khi báo `No matching variant`, đọc **consumer attributes và producer variants** trong error message, không đoán. Tránh lệnh `dependencyInsight` với một dependency **không có trong configuration**: trong lab, JUnit chỉ ở `:core` testImplementation, không phải app demoDebug runtime.
+When seeing `No matching variant`, read the **consumer attributes and producer variants** in the error message rather than guessing. Avoid running `dependencyInsight` for a dependency **absent from that configuration**: in the lab, JUnit is only in `:core` `testImplementation`, not `:app` `demoDebug` runtime.
 
-## 13. Android Components Variant API hiện đại
+## 13. Modern Android Components Variant API
 
-Nếu cần can thiệp variant creation beyond DSL, AGP có `androidComponents`:
+When you need to customize variant creation beyond the DSL, AGP provides `androidComponents`:
 
 ~~~text
 android {} DSL
@@ -990,21 +990,21 @@ android {} DSL
      +--> androidComponents.finalizeDsl()
      |
      +--> androidComponents.beforeVariants()
-     |         chỉnh builder / enable hoặc disable variant
+     |         adjust builder / enable or disable variant
      |
-     +--> AGP tạo Variant objects
+     +--> AGP creates Variant objects
      |
      +--> androidComponents.onVariants()
      |         properties, providers, artifacts
      |
-     +--> tasks và artifacts pipeline
+     +--> tasks and artifacts pipeline
 ~~~
 
-API mới ưu tiên lazy providers/artifact wiring, giảm phụ thuộc vào internal task names. Trong AGP hiện đại, legacy `applicationVariants.all` và `variantFilter` đã bị deprecate/xóa theo migration roadmap; không phát triển plugin mới dựa trên những legacy hooks.
+The modern API favors lazy providers/artifact wiring, reducing reliance on internal task names. In modern AGP, legacy `applicationVariants.all` and `variantFilter` are deprecated/removed along the migration roadmap; do not build new plugins on those legacy hooks.
 
-### 13.1. `beforeVariants`: bỏ demoRelease
+### 13.1. `beforeVariants`: Disabling `demoRelease`
 
-**Bổ sung riêng** ở cuối `app/build.gradle`:
+**Standalone addition** at the end of `app/build.gradle`:
 
 ~~~groovy
 androidComponents {
@@ -1014,9 +1014,9 @@ androidComponents {
 }
 ~~~
 
-Khi bật snippet, AGP không tạo `demoRelease` như variant sản phẩm thông thường. Từ bốn variants còn **demoDebug, fullDebug, fullRelease**. Task `:app:assembleDemoRelease` có thể không còn. **Không thêm snippet này trước khi chạy baseline bốn variants** nếu bạn muốn đối chiếu output lab ban đầu.
+With this snippet active, AGP stops creating `demoRelease` as a regular product variant. Four variants become **demoDebug, fullDebug, fullRelease**. Task `:app:assembleDemoRelease` may disappear. **Do not add this snippet before running the four-variant baseline** if you want to verify the original lab outputs.
 
-### 13.2. `onVariants`: quan sát/cấu hình lazy
+### 13.2. `onVariants`: Lazy Observation and Configuration
 
 ~~~groovy
 androidComponents {
@@ -1028,19 +1028,19 @@ androidComponents {
 }
 ~~~
 
-Callback có thể ghi log trong **configuration**, không phải stdout ứng dụng và không chứng minh APK đã build. Với production custom plugin, dùng AGP public Sources/Artifacts APIs và Gradle Providers thay vì `afterEvaluate` hoặc truy cập internal task instances dựa trên tên.
+The callback logs during **configuration**, not as application stdout and not as proof the APK built. In production custom plugins, use AGP public Sources/Artifacts APIs and Gradle Providers instead of `afterEvaluate` or looking up internal task instances by name.
 
 ### 13.3. `finalizeDsl`
 
-Dùng khi convention plugin cần chỉnh một phần DSL trước khi AGP khóa nó để tạo variants. Nếu chỉ khai build types/flavors tĩnh, `android {}` là đủ. Không cần biến một bài cấu hình đơn giản thành plugin extension phức tạp.
+Use when a convention plugin needs to adjust part of the DSL before AGP locks it to create variants. If you only declare static build types/flavors, `android {}` is enough. Do not turn a simple configuration task into a complex plugin extension unnecessarily.
 
-### 13.4. Cảnh báo compatibility AGP 9.x
+### 13.4. AGP 9.x Compatibility Warning
 
-Modern AGP liên tục đổi APIs. Đặc biệt khi nâng AGP 8.x lên 9.x, xem [AGP DSL/API migration roadmap](https://developer.android.com/build/releases/gradle-plugin-roadmap): nhiều legacy BaseVariant/task access APIs không còn được hỗ trợ. Không copy plugin code đời cũ vào AGP mới mà không chạy compatibility tests.
+Modern AGP continually evolves APIs. Especially when upgrading AGP 8.x to 9.x, consult the [AGP DSL/API migration roadmap](https://developer.android.com/build/releases/gradle-plugin-roadmap): many legacy `BaseVariant`/task access APIs are no longer supported. Never copy old plugin code into a newer AGP without running compatibility tests.
 
-## 14. BuildConfig và cấu hình theo variant
+## 14. `BuildConfig` and Variant-Specific Configuration
 
-Lab dùng generated `BuildConfig.FLAVOR` và `BuildConfig.BUILD_TYPE`. Khi muốn thêm public edition label:
+The lab uses generated `BuildConfig.FLAVOR` and `BuildConfig.BUILD_TYPE`. To add a public edition label:
 
 ~~~groovy
 android {
@@ -1061,339 +1061,339 @@ android {
 }
 ~~~
 
-Đây là **snippet nâng cao**, phải hợp nhất với `flavorDimensions 'tier'`/`productFlavors` đã có, không dùng như một file build.gradle độc lập. Dấu ngoặc kép bên trong `'"demo"'` quan trọng để generated Java dùng literal `"demo"`.
+This is an **advanced snippet** that must be merged into the existing `flavorDimensions 'tier'`/`productFlavors`, not used as a standalone `build.gradle`. The inner quotes in `'"demo"'` matter so generated Java contains the string literal `"demo"`.
 
-**Không lưu secrets** trong BuildConfig, resource XML, manifest placeholders hoặc compiled Java constants: người có APK có thể extract chúng. Flavor khác nhau không tự tạo cơ chế chống truy cập trả phí; cần server-side authorization.
+**Never store secrets** in `BuildConfig`, XML resources, manifest placeholders, or compiled Java constants: anyone with the APK can extract them. Different flavors do not create paywall security on their own; server-side authorization is required.
 
-## 15. Test variants: local JVM và Android instrumentation
+## 15. Test Variants: Local JVM and Android Instrumentation
 
-### 15.1. Local JVM unit tests
+### 15.1. Local JVM Unit Tests
 
-`src/test/java` chứa tests chạy trên host JVM. Các task có dạng:
+`src/test/java` holds tests executed on the host JVM. Tasks look like:
 
 ~~~bash
 ./gradlew :core:testDebugUnitTest
 ./gradlew :app:testDemoDebugUnitTest
 ~~~
 
-Trong lab, hai tests của `:core` thật sự được khai, còn `:app` không có test source. Vì vậy app unit-test task có thể báo `NO-SOURCE` hoặc không chạy test nào, và một task “thành công” như vậy **không chứng minh** MainActivity đã được test.
+In the lab, `:core` defines two real tests, whereas `:app` has no test sources. Thus the app unit-test task can report `NO-SOURCE` or run zero tests, and such a "passing" task **does not prove** `MainActivity` was tested.
 
-### 15.2. Instrumentation tests
+### 15.2. Instrumentation Tests
 
-`src/androidTest/java` chứa tests cần Android device/emulator và instrumentation runner (thường AndroidX Test). Với debug app variant, task có dạng:
+`src/androidTest/java` holds tests requiring an Android device/emulator and instrumentation runner (typically AndroidX Test). For a debug app variant, tasks look like:
 
 ~~~bash
 ./gradlew :app:connectedDemoDebugAndroidTest
 ~~~
 
-**Lab cơ bản chưa khai AndroidX Test/runner hoặc androidTest source**, nên lệnh này là hướng dẫn mở rộng, không phải một test runnable đã có sẵn. Cần thêm test runner/dependencies và connected device thật. AGP thường ưu tiên instrumentation test build type debug mặc định; không suy ra mọi release/staging đều tự có connected tests.
+**The baseline lab has no AndroidX Test/runner or `androidTest` sources**, so this command is an extension guide rather than an existing runnable test. You must add a test runner/dependencies and a real connected device. AGP typically defaults instrumentation tests to the `debug` build type; do not assume every `release`/`staging` variant automatically has connected tests.
 
-### 15.3. Test source sets cụ thể
+### 15.3. Variant-Specific Test Source Sets
 
-Có thể có `src/testDemoDebug/java` hoặc `src/androidTestDemoDebug/java` theo variant/source-set support. Kiểm tra Gradle/AGP task list/sourceSet model ở version đang dùng. Không đặt một content root dùng đồng thời vào nhiều source sets rồi kỳ vọng Android Studio/Gradle cho phép tùy ý.
+You can have `src/testDemoDebug/java` or `src/androidTestDemoDebug/java` per variant/source-set support. Check the Gradle/AGP task list and `sourceSet` model for your version. Do not point multiple source sets at the exact same content root expecting Android Studio/Gradle to allow it arbitrarily.
 
-## 16. APK, AAB, AAR và signing
+## 16. APK, AAB, AAR, and Signing
 
-| Artifact | Ví dụ task | Mục đích |
+| Artifact | Example Task | Purpose |
 | --- | --- | --- |
-| APK | `:app:assembleDemoDebug` | Android installable package nếu ký/hợp lệ |
-| APK release | `:app:assembleFullRelease` | Release package, signing cần riêng |
-| AAB | `:app:bundleFullRelease` | Android App Bundle để phân phối |
+| APK | `:app:assembleDemoDebug` | Installable Android package if properly signed |
+| Release APK | `:app:assembleFullRelease` | Release package; separate signing required |
+| AAB | `:app:bundleFullRelease` | Android App Bundle for distribution |
 | AAR | `:core:assembleRelease` | Android library artifact |
 | Reports | `:core:testDebugUnitTest` | Unit test results |
 
-**AAB không được cài trực tiếp bằng `adb install` giống APK.** Android App Bundle được xử lý qua Play/bundletool để phân phối APKs. Với release production, khóa ký/password/CI identities phải được bảo vệ, không commit vào build script hoặc đưa vào BuildConfig.
+**An AAB cannot be installed directly via `adb install` like an APK.** Android App Bundles are processed via Play/`bundletool` to distribute APKs. For production releases, signing keys/passwords/CI identities must be protected, never committed to build scripts or placed in `BuildConfig`.
 
-### 16.1. Debug key vs release key
+### 16.1. Debug Key vs Release Key
 
-Debug builds thường được AGP ký bằng debug keystore thuận tiện cho dev. Release build của lab không có `signingConfigs`, nên `assembleFullRelease` PASS **không** có nghĩa artifact đã sẵn sàng upload Play hoặc install trên device. Đừng dùng debug key để phát hành bản production.
+Debug builds are normally signed by AGP with a debug keystore convenient for dev. The lab's release build has no `signingConfigs`, so `assembleFullRelease` passing **does not** mean the artifact is ready for Play upload or device installation. Never use a debug key to ship production releases.
 
-### 16.2. CI matrix
+### 16.2. CI Matrix
 
-- Pull Request: build/debug unit tests và lint cho những variants đại diện.
-- Nightly: đầy đủ các important flavors/build types, nhất là combinations có source/resource riêng.
-- Release: bundle/sign trusted fullRelease, kiểm tra upload metadata/target API requirements.
-- Device tests: chỉ chạy khi đã provision emulator/device và instrumentation runner.
+- Pull Request: debug builds, unit tests, and lint for representative variants.
+- Nightly: all key flavors/build types, especially combinations with dedicated sources/resources.
+- Release: bundle/sign trusted `fullRelease`, verify upload metadata and target API requirements.
+- Device tests: run only when emulators/devices and instrumentation runners are provisioned.
 
-Build chỉ `demoDebug` PASS không đảm bảo `fullRelease` PASS vì source sets, manifest, R8/dependencies/signing có thể khác. Cân bằng coverage và chi phí, không build mọi biến thể lớn theo phản xạ.
+A passing `demoDebug` build does not guarantee `fullRelease` passes, because source sets, manifests, R8/dependencies/signing may differ. Balance coverage and cost rather than reflexively building every large combination.
 
-## 17. Android Studio và Gradle CLI
+## 17. Android Studio and Gradle CLI
 
-Trong Android Studio:
-1. Import project bằng Gradle Wrapper/AGP đã pin.
-2. Sync để IDE đọc model modules/variants.
-3. Mở **Build Variants** tool window.
-4. Chọn `demoDebug` hoặc `fullDebug` cho `:app`.
-5. Run/Debug trên device/emulator khi sẵn sàng.
-6. So source code/resources được IDE sử dụng theo active variant.
+In Android Studio:
+1. Import the project using the pinned Gradle Wrapper/AGP.
+2. Sync so the IDE reads the module/variant model.
+3. Open the **Build Variants** tool window.
+4. Select `demoDebug` or `fullDebug` for `:app`.
+5. Run/Debug on a device/emulator when ready.
+6. Verify which source code/resources the IDE activates per selected variant.
 
-**Sync khác assemble:** Sync dựng Gradle/Android IDE model, không nhất thiết tạo APK. Terminal `./gradlew :app:assembleDemoDebug` là một build rõ mục tiêu; IDE có thể dùng Gradle JVM riêng khác terminal `JAVA_HOME` nên cần kiểm tra khi lỗi xuất hiện ở một bên.
+**Sync differs from `assemble`:** Sync builds the Gradle/Android IDE model without necessarily creating an APK. Terminal `./gradlew :app:assembleDemoDebug` is an explicit build; the IDE may use a different Gradle JVM than terminal `JAVA_HOME`, so check both when an error occurs only on one side.
 
-## 18. Troubleshooting theo từng lớp
+## 18. Layered Troubleshooting
 
-### 18.1. Không tìm thấy `com.android.application` plugin
+### 18.1. `com.android.application` Plugin Not Found
 
-**Triệu chứng:** `Plugin [id: 'com.android.application'] was not found`.
+**Symptom:** `Plugin [id: 'com.android.application'] was not found`.
 
-**Kiểm tra:** `pluginManagement.repositories` có `google()` chưa, AGP version đúng không, Gradle offline/network/proxy có vấn đề không. `repositories { mavenCentral() }` trong app module không thay thế Google plugin repository.
+**Check:** Does `pluginManagement.repositories` include `google()`, is the AGP version correct, and are Gradle offline/network/proxy settings working? `repositories { mavenCentral() }` in the app module does not replace the Google plugin repository.
 
-### 18.2. AGP yêu cầu JDK17
+### 18.2. AGP Requires JDK 17
 
-Kiểm tra:
+Check:
 
 ~~~bash
 java -version
 ./gradlew --version
 ~~~
 
-AGP8.9 cần JDK17 chạy Gradle. Nếu IDE dùng JDK11 còn terminal JDK17, build có thể chỉ lỗi trong IDE. Java compiler `sourceCompatibility` không sửa daemon JVM. Xem IDE Gradle JVM, `JAVA_HOME` và `org.gradle.java.home` nếu có.
+AGP 8.9 requires JDK 17 to run Gradle. If the IDE uses JDK 11 while the terminal uses JDK 17, the build may fail only inside the IDE. Java compiler `sourceCompatibility` does not change the daemon JVM. Inspect IDE Gradle JVM, `JAVA_HOME`, and `org.gradle.java.home` if set.
 
-### 18.3. AGP/Gradle version mismatch
+### 18.3. AGP/Gradle Version Mismatch
 
-AGP8.9.2 + Wrapper cũ hơn Gradle8.11.1 có thể fail khi áp plugin. Đối chiếu chính xác [AGP compatibility table](https://developer.android.com/build/releases/about-agp). Nâng AGP/Gradle đồng bộ qua PR/tests, không chỉ đổi một number trong root build.gradle.
+AGP 8.9.2 with a Wrapper older than Gradle 8.11.1 can fail when applying the plugin. Consult the exact [AGP compatibility table](https://developer.android.com/build/releases/about-agp). Upgrade AGP/Gradle in sync via PRs/tests rather than changing a single number in root `build.gradle`.
 
-### 18.4. Không thấy Android SDK platform
+### 18.4. Android SDK Platform Not Found
 
-**Triệu chứng:** `Failed to find Platform SDK with path: platforms;android-35` hoặc thông báo thiếu SDK35.
+**Symptom:** `Failed to find Platform SDK with path: platforms;android-35` or missing SDK 35 error.
 
-**Khắc phục:** SDK Manager cài `platforms;android-35` và Build Tools phù hợp; kiểm tra SDK location (`ANDROID_HOME`/`local.properties`). `compileSdk35` không phải JDK35 hoặc Gradle35.
+**Fix:** Use SDK Manager to install `platforms;android-35` and matching Build Tools; verify SDK location (`ANDROID_HOME`/`local.properties`). `compileSdk 35` is not JDK 35 or Gradle 35.
 
 ### 18.5. `Namespace not specified`
 
-Android module thiếu `namespace` khi dùng AGP8+. Khai namespace riêng cho app/library; không thay bằng `applicationId`. Tránh manifest `package` kiểu cũ như workaround.
+An Android module is missing `namespace` on AGP 8+. Declare `namespace` individually for app/library; do not substitute `applicationId`. Avoid legacy manifest `package` attributes as a workaround.
 
-### 18.6. Flavor thiếu dimension
+### 18.6. Flavor Missing Dimension
 
-**Triệu chứng:** `All flavors must now belong to a named flavor dimension`.
+**Symptom:** `All flavors must now belong to a named flavor dimension`.
 
-**Khắc phục:** Khai `flavorDimensions 'tier'` và `dimension 'tier'` trong mỗi flavor cần thiết. Tên `tier` khác `tiers`; Gradle không tự sửa typo.
+**Fix:** Declare `flavorDimensions 'tier'` and `dimension 'tier'` inside each required flavor. `tier` differs from `tiers`; Gradle does not auto-correct typos.
 
-### 18.7. `No matching variant`/`Ambiguous variant selection`
+### 18.7. `No matching variant` / `Ambiguous variant selection`
 
-**Nguyên nhân:** Consumer app variant attributes không match producer library variants; staging vs debug/release hoặc flavors cùng dimension khác tên, hoặc library có dimension app thiếu.
+**Cause:** Consumer app variant attributes do not match producer library variants: `staging` vs `debug`/`release`, differing flavor names in the same dimension, or a library dimension missing in the app.
 
-**Khắc phục:** Đọc log liệt kê attributes và producer variants. Dùng `matchingFallbacks` đúng build type/flavor hoặc `missingDimensionStrategy` đúng missing dimension. Không loại dependency chỉ để build tạm xanh.
+**Fix:** Read the log listing consumer attributes and producer variants. Use `matchingFallbacks` for the matching build type/flavor or `missingDimensionStrategy` for the missing dimension. Never remove the dependency just to make the build green temporarily.
 
 ### 18.8. `Duplicate class`
 
-Java/Kotlin classes có cùng fully-qualified name trong các source sets cùng tham gia variant hoặc dependencies chồng lấn. Không áp resource overlay rules cho Java source; sửa code layout hoặc dependency graph.
+Java/Kotlin classes share the same fully-qualified name across source sets participating in the same variant or overlapping dependencies. Do not apply resource overlay rules to Java sources; fix the code layout or dependency graph.
 
-### 18.9. Resource merge conflict
+### 18.9. Resource Merge Conflict
 
-Hai resource folders cùng priority chứa resource trùng, hoặc sourceSets bị map chồng lấn. Xem merged resources và conflict report. `app_name` của demoDebug override demo/main là hợp lệ vì priorities khác.
+Two resource folders of equal priority define the same resource, or `sourceSets` are mapped overlappingly. Inspect merged resources and conflict reports. `demoDebug` overriding `demo`/`main` for `app_name` is valid because their priorities differ.
 
 ### 18.10. `Manifest merger failed`
 
-Kiểm tra `android:exported`, component names, permissions, placeholders và merge source priority. Đừng dùng `tools:replace` diện rộng chỉ để qua lỗi; xác định source manifest nào định nghĩa thuộc tính gây conflict.
+Check `android:exported`, component names, permissions, placeholders, and merge source priorities. Do not apply sweeping `tools:replace` directives just to get past errors; identify which source manifest defines the conflicting attribute.
 
 ### 18.11. `BuildConfig cannot be resolved`
 
-`buildFeatures.buildConfig` có thể disabled hoặc class được generate trong namespace khác. Bật `buildConfig true` trong đúng module, kiểm tra Java import namespace. Không import `BuildConfig` của library khi muốn app variant fields.
+`buildFeatures.buildConfig` may be disabled or the class was generated in another namespace. Enable `buildConfig true` in the right module and check the Java import namespace. Do not import the library's `BuildConfig` when you want app variant fields.
 
-### 18.12. Task `assembleDemoDebug` không tồn tại
+### 18.12. Task `assembleDemoDebug` Not Found
 
-Có thể sai module/name, chưa khai flavor/dimension, variant bị disable bằng `beforeVariants` hoặc build configuration fail. Chạy:
+Possible wrong module/name, missing flavor/dimension declaration, variant disabled via `beforeVariants`, or build configuration failure. Run:
 
 ~~~bash
 ./gradlew :app:tasks --all
 ~~~
 
-Dựa vào model thực thay vì đoán từ tên task project khác.
+Rely on the actual model rather than guessing task names from another project.
 
-### 18.13. `installDemoDebug` lỗi dù assemble PASS
+### 18.13. `installDemoDebug` Fails Even Though `assemble` Passes
 
-Có thể không có device/emulator, ADB unauthorized/offline, device API dưới minSdk hoặc thiếu SDK components. Kiểm tra `adb devices` và target device; app build không cần device.
+Possible missing device/emulator, unauthorized/offline ADB, device API below `minSdk`, or missing SDK components. Check `adb devices` and the target device; building the app requires no device.
 
-### 18.14. Release artifact không ký
+### 18.14. Unsigned Release Artifact
 
-`assembleFullRelease` có thể sinh unsigned output. Release job cần keystore/Play signing workflow, tránh lưu signing password/keys trong source; không hard-code tên APK theo một AGP version đoán trước.
+`assembleFullRelease` may produce an unsigned output. Release jobs need a keystore/Play signing workflow, avoiding signing passwords/keys in source; never hardcode APK names guessed from a single AGP version.
 
-### 18.15. Nhiều variants làm sync/build chậm
+### 18.15. Too Many Variants Slow Down Sync/Builds
 
-Số variants tăng theo tích; AGP phải configure nhiều components/tasks. Giảm dimensions không cần, disable unsupported variants bằng `beforeVariants`, dùng lazy providers và CI test matrix phù hợp. Không dùng legacy eager `applicationVariants.all` trong plugin mới.
+Variant counts grow multiplicatively; AGP must configure many components/tasks. Cut unnecessary dimensions, disable unsupported variants via `beforeVariants`, use lazy providers, and pick an appropriate CI test matrix. Do not use legacy eager `applicationVariants.all` in new plugins.
 
-## 19. Bài tập kèm lời giải
+## 19. Exercises with Solutions
 
-### Bài 1 — Module hay variant?
+### Exercise 1 — Module or Variant?
 
-**Hỏi:** `:app` có variant `demoDebug`. `demoDebug` có phải một Gradle module riêng?
+**Q:** `:app` has variant `demoDebug`. Is `demoDebug` a separate Gradle module?
 
-**Đáp án:** Không. `:app` là Gradle project/module; `demoDebug` là variant của nó.
+**Answer:** No. `:app` is the Gradle project/module; `demoDebug` is one of its variants.
 
-### Bài 2 — Công thức
+### Exercise 2 — Formula
 
-**Hỏi:** Hai build types, ba flavors trong một dimension tạo bao nhiêu variants?
+**Q:** How many variants do two build types and three flavors in one dimension create?
 
-**Đáp án:** \(2 \times 3 = 6\).
+**Answer:** \(2 \times 3 = 6\).
 
-### Bài 3 — Hai dimensions
+### Exercise 3 — Two Dimensions
 
-**Hỏi:** debug/release × demo/full × eu/us tạo bao nhiêu variants?
+**Q:** How many variants do `debug`/`release` × `demo`/`full` × `eu`/`us` create?
 
-**Đáp án:** \(2 \times 2 \times 2 = 8\), ví dụ `demoEuDebug`.
+**Answer:** \(2 \times 2 \times 2 = 8\), for example `demoEuDebug`.
 
-### Bài 4 — Chọn flavor
+### Exercise 4 — Selecting Flavors
 
-**Hỏi:** Một variant được chứa đồng thời `demo` và `full` cùng dimension tier không?
+**Q:** Can one variant contain both `demo` and `full` from the same `tier` dimension?
 
-**Đáp án:** Không, mỗi dimension chọn đúng một flavor.
+**Answer:** No; each dimension selects exactly one flavor.
 
-### Bài 5 — `defaultConfig`
+### Exercise 5 — `defaultConfig`
 
-**Hỏi:** `minSdk24` trong defaultConfig và flavors không override. Biến thể nào dùng minSdk24?
+**Q:** `minSdk 24` is in `defaultConfig` and flavors do not override it. Which variants use `minSdk 24`?
 
-**Đáp án:** Tất cả.
+**Answer:** All of them.
 
-### Bài 6 — Application ID
+### Exercise 6 — Application ID
 
-**Hỏi:** demo suffix `.demo`, debug suffix `.debug`. ID của demoDebug?
+**Q:** `demo` suffix `.demo`, `debug` suffix `.debug`. What is the ID of `demoDebug`?
 
-**Đáp án:** `dev.example.variantlab.demo.debug`.
+**Answer:** `dev.example.variantlab.demo.debug`.
 
-### Bài 7 — Namespace
+### Exercise 7 — Namespace
 
-**Hỏi:** Thêm `applicationIdSuffix` có làm Java package của MainActivity đổi?
+**Q:** Does adding `applicationIdSuffix` change the Java package of `MainActivity`?
 
-**Đáp án:** Không. `namespace`/Java package là lớp khác installed application ID.
+**Answer:** No. `namespace`/Java package is a separate layer from the installed application ID.
 
-### Bài 8 — Resource precedence
+### Exercise 8 — Resource Precedence
 
-**Hỏi:** `app_name` có ở main, demo, demoDebug. demoDebug lấy giá trị nào?
+**Q:** `app_name` exists in `main`, `demo`, and `demoDebug`. Which value does `demoDebug` take?
 
-**Đáp án:** `Demo Debug Lab` từ `src/demoDebug`.
+**Answer:** `Demo Debug Lab` from `src/demoDebug`.
 
-### Bài 9 — Java source conflict
+### Exercise 9 — Java Source Conflict
 
-**Hỏi:** `src/debug` và `src/main` cùng định nghĩa một fully-qualified Java class. Debug variant chọn class ưu tiên cao không?
+**Q:** `src/debug` and `src/main` both define the same fully-qualified Java class. Does the `debug` variant pick the higher-priority class?
 
-**Đáp án:** Không, có nguy cơ duplicate class error. Java source không overlay như resource.
+**Answer:** No; it risks a duplicate class error. Java sources do not overlay like resources.
 
-### Bài 10 — Library variant
+### Exercise 10 — Library Variant
 
-**Hỏi:** App `fullRelease` phụ thuộc library không có flavors. Chọn library variant nào?
+**Q:** App `fullRelease` depends on a library with no flavors. Which library variant is chosen?
 
-**Đáp án:** `release`.
+**Answer:** `release`.
 
-### Bài 11 — Staging missing
+### Exercise 11 — Missing `staging`
 
-**Hỏi:** App có staging, library chỉ debug/release. Dùng cơ chế nào?
+**Q:** App has `staging`, library has only `debug`/`release`. Which mechanism do you use?
 
-**Đáp án:** `matchingFallbacks = ['debug']` cho app staging build type.
+**Answer:** `matchingFallbacks = ['debug']` on the app's `staging` build type.
 
-### Bài 12 — Flavor mismatch
+### Exercise 12 — Flavor Mismatch
 
-**Hỏi:** App demo, library trial/full cùng tier dimension. Dùng gì?
+**Q:** App has `demo`, library has `trial`/`full` in the same `tier` dimension. What do you use?
 
-**Đáp án:** `matchingFallbacks` cho app flavor demo, với danh sách library flavors có thật như `['trial']`.
+**Answer:** `matchingFallbacks` on the app's `demo` flavor, listing actual library flavors such as `['trial']`.
 
-### Bài 13 — Missing dimension
+### Exercise 13 — Missing Dimension
 
-**Hỏi:** Library có dimension minApi nhưng app không có. Cấu hình nào?
+**Q:** Library has dimension `minApi` while the app does not. Which configuration?
 
-**Đáp án:** `missingDimensionStrategy 'minApi', 'minApi24'` với một flavor thực của library.
+**Answer:** `missingDimensionStrategy 'minApi', 'minApi24'` with an actual library flavor.
 
-### Bài 14 — Build APK
+### Exercise 14 — Build APK
 
-**Hỏi:** Lệnh build demoDebug?
+**Q:** Command to build `demoDebug`?
 
-**Đáp án:** `./gradlew :app:assembleDemoDebug`.
+**Answer:** `./gradlew :app:assembleDemoDebug`.
 
-### Bài 15 — Android App Bundle
+### Exercise 15 — Android App Bundle
 
-**Hỏi:** `adb install app-full-release.aab` có cài trực tiếp được không?
+**Q:** Can `adb install app-full-release.aab` install it directly?
 
-**Đáp án:** Không; phải tạo/distribute APKs qua Play/bundletool phù hợp.
+**Answer:** No; APKs must be generated/distributed via Play/`bundletool`.
 
-### Bài 16 — JVM vs Android API
+### Exercise 16 — JVM vs Android API
 
-**Hỏi:** `compileSdk35` có nghĩa Gradle chạy trên JDK35?
+**Q:** Does `compileSdk 35` mean Gradle runs on JDK 35?
 
-**Đáp án:** Không. Lab dùng JDK17 chạy AGP và Android SDK35 để compile.
+**Answer:** No. The lab uses JDK 17 to run AGP and Android SDK 35 to compile.
 
-### Bài 17 — Variant API
+### Exercise 17 — Variant API
 
-**Hỏi:** Muốn disable demoRelease trước khi AGP tạo variant, dùng gì?
+**Q:** To disable `demoRelease` before AGP creates the variant, what do you use?
 
-**Đáp án:** `androidComponents.beforeVariants(selector().withName('demoRelease'))` và `builder.enable=false`.
+**Answer:** `androidComponents.beforeVariants(selector().withName('demoRelease'))` with `builder.enable = false`.
 
-### Bài 18 — Tests
+### Exercise 18 — Tests
 
-**Hỏi:** `testDemoDebugUnitTest` và `connectedDemoDebugAndroidTest` giống nhau?
+**Q:** Are `testDemoDebugUnitTest` and `connectedDemoDebugAndroidTest` the same?
 
-**Đáp án:** Không, một chạy JVM local, một chạy Android instrumentation trên device.
+**Answer:** No; one runs locally on the JVM, the other runs Android instrumentation on a device.
 
-### Bài 19 — BuildConfig
+### Exercise 19 — `BuildConfig`
 
-**Hỏi:** Vì sao lab bật `buildFeatures { buildConfig true }`?
+**Q:** Why does the lab enable `buildFeatures { buildConfig true }`?
 
-**Đáp án:** Code MainActivity đọc `BuildConfig.FLAVOR`/`BUILD_TYPE`; không nên giả định buildConfig auto-generated trong mọi AGP8.x configuration.
+**Answer:** `MainActivity` reads `BuildConfig.FLAVOR`/`BUILD_TYPE`; do not assume `BuildConfig` is auto-generated in every AGP 8.x configuration.
 
-### Bài 20 — Java CLI stdout
+### Exercise 20 — Java CLI Stdout
 
-**Hỏi:** `java -cp out VariantMatrix` in gì?
+**Q:** What does `java -cp out VariantMatrix` print?
 
-**Đáp án:** Bốn dòng lần lượt `demoDebug`, `demoRelease`, `fullDebug`, `fullRelease`, có newline sau mỗi dòng.
+**Answer:** Four lines in order: `demoDebug`, `demoRelease`, `fullDebug`, `fullRelease`, each followed by a newline.
 
-### Bài 21 — Thực hành
+### Exercise 21 — Hands-On
 
-1. Tạo project với file tree và toàn bộ code từ phần 6.
-2. Sinh Wrapper8.11.1 tin cậy và cài Android SDK35/JDK17.
-3. Chạy `./gradlew --version` và kiểm tra JDK/Gradle.
-4. Sync Android Studio, quan sát hai Gradle modules.
-5. Xác nhận bốn app variants trong Build Variants window.
-6. Chạy `:app:assembleDemoDebug` và `:app:assembleFullRelease`.
-7. Chạy `:core:testDebugUnitTest`; xác nhận hai JUnit tests được chạy.
-8. Biên dịch/chạy `tools/VariantMatrix.java` bằng Java17, so stdout chính xác.
-9. Install demoDebug khi có device; xem UI ba dòng.
-10. Giải thích resource overlay của `app_name`/`channel_name`.
-11. Thêm staging + matchingFallbacks, tính lại sáu variants.
-12. Bật `beforeVariants` loại demoRelease; kiểm tra task thiếu, sau đó khôi phục.
-13. Giải thích `missingDimensionStrategy` qua giả định library có minApi dimension.
-14. Lập kế hoạch CI test debug/release/flavor coverage và bảo vệ release signing.
+1. Create the project with the file tree and all code from Section 6.
+2. Generate a trusted Wrapper 8.11.1 and install Android SDK 35 / JDK 17.
+3. Run `./gradlew --version` and verify JDK/Gradle.
+4. Sync Android Studio and observe the two Gradle modules.
+5. Confirm four app variants in the Build Variants window.
+6. Run `:app:assembleDemoDebug` and `:app:assembleFullRelease`.
+7. Run `:core:testDebugUnitTest`; confirm two JUnit tests execute.
+8. Compile and run `tools/VariantMatrix.java` with Java 17 and check exact stdout.
+9. Install `demoDebug` when a device is available; inspect the three-line UI.
+10. Explain the resource overlay of `app_name`/`channel_name`.
+11. Add `staging` + `matchingFallbacks` and recount six variants.
+12. Enable `beforeVariants` disabling `demoRelease`; verify the missing task, then restore it.
+13. Explain `missingDimensionStrategy` assuming the library adds a `minApi` dimension.
+14. Plan CI coverage for debug/release/flavors and protection of release signing.
 
-**Tiêu chí đạt:** dựng được app Android Java17 hai modules, phân biệt bốn khái niệm, hiểu source-set priority/variant dependency và chạy được Java CLI với output như dự kiến.
+**Success criteria:** successfully build the two-module Java 17 Android app, distinguish the four concepts, understand source-set priority and variant dependencies, and run the Java CLI with expected output.
 
-## 20. Checklist triển khai thực tế
+## 20. Practical Implementation Checklist
 
-- [ ] `settings.gradle` khai đúng modules và plugin resolution có `google()`.
-- [ ] Root pin AGP version; Gradle Wrapper tương thích AGP.
-- [ ] JDK chạy Gradle, Android SDK và Java compiler target được kiểm tra riêng.
-- [ ] App dùng `com.android.application`; library dùng `com.android.library`.
-- [ ] Mỗi Android module có `namespace`.
-- [ ] App có `applicationId` và versionCode/versionName phù hợp.
-- [ ] `compileSdk`, `minSdk`, `targetSdk` được hiểu đúng.
-- [ ] Mỗi flavor thuộc dimension hợp lệ.
-- [ ] Số variant combinations được tính trước khi thêm dimensions.
-- [ ] Source sets đúng tên, Java classes không trùng trong cùng variant.
-- [ ] Merged resources/manifests được test cho variants quan trọng.
-- [ ] BuildConfig generation bật khi code cần.
-- [ ] Local library dependencies chọn đúng build-type/flavor variants.
-- [ ] `matchingFallbacks`/`missingDimensionStrategy` được dùng đúng tình huống.
-- [ ] Variant-specific dependencies đúng scope, debug tooling không vào release.
-- [ ] Custom build logic ưu tiên `androidComponents` public API.
-- [ ] APK/AAB/AAR outputs được lấy từ build metadata thay vì hard-code tên đoán.
-- [ ] Unit tests và instrumentation tests có coverage khác nhau.
-- [ ] Release signing keys không được commit vào repository.
-- [ ] Không ship secrets qua BuildConfig/resources/manifest.
-- [ ] CI build các variants đại diện và kiểm tra release artifact.
-- [ ] Android Studio và CI dùng chung Wrapper/plugin versions đã pin.
-- [ ] Mỗi lần nâng AGP major đều kiểm tra Gradle/JDK/SDK compatibility và migration notes.
+- [ ] `settings.gradle` declares the right modules and `pluginManagement` includes `google()`.
+- [ ] Root pins the AGP version; Gradle Wrapper is compatible with AGP.
+- [ ] JDK running Gradle, Android SDK, and Java compiler target are verified separately.
+- [ ] App uses `com.android.application`; library uses `com.android.library`.
+- [ ] Each Android module has a `namespace`.
+- [ ] App has an `applicationId` and appropriate `versionCode`/`versionName`.
+- [ ] `compileSdk`, `minSdk`, and `targetSdk` are properly understood.
+- [ ] Every flavor belongs to a valid dimension.
+- [ ] Variant combinations are counted before adding dimensions.
+- [ ] Source sets are named accurately; no duplicate Java classes in the same variant.
+- [ ] Merged resources/manifests are tested for key variants.
+- [ ] `BuildConfig` generation is enabled when code needs it.
+- [ ] Local library dependencies resolve the right build-type/flavor variants.
+- [ ] `matchingFallbacks`/`missingDimensionStrategy` are applied in the right situations.
+- [ ] Variant-specific dependencies are properly scoped; debug tooling stays out of release.
+- [ ] Custom build logic prefers the public `androidComponents` API.
+- [ ] APK/AAB/AAR outputs are read from build metadata rather than hardcoded guessed names.
+- [ ] Unit tests and instrumentation tests have distinct coverage.
+- [ ] Release signing keys are never committed to the repository.
+- [ ] Secrets are never shipped via `BuildConfig`/resources/manifests.
+- [ ] CI builds representative variants and verifies release artifacts.
+- [ ] Android Studio and CI share the pinned Wrapper/plugin versions.
+- [ ] Every major AGP upgrade checks Gradle/JDK/SDK compatibility and migration notes.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [Android Developers — Configure build variants](https://developer.android.com/build/build-variants): module build types/flavors, variant names, source sets, matchingFallbacks, missingDimensionStrategy.
+- [Android Developers — Configure build variants](https://developer.android.com/build/build-variants): module build types/flavors, variant names, source sets, `matchingFallbacks`, `missingDimensionStrategy`.
 - [Android Developers — Configure your build](https://developer.android.com/build): Android Gradle DSL, root/module build model.
-- [Android Developers — AGP 8.9 release notes](https://developer.android.com/build/releases/agp-8-9-0-release-notes): Gradle8.11.1, JDK17, API35 và patch AGP8.9.2.
-- [Android Developers — AGP/Gradle compatibility table](https://developer.android.com/build/releases/about-agp): kiểm tra versions khi nâng plugin.
-- [Android Developers — Java versions in Android builds](https://developer.android.com/build/jdks): JDK runtime, Android SDK APIs và desugaring.
+- [Android Developers — AGP 8.9 release notes](https://developer.android.com/build/releases/agp-8-9-0-release-notes): Gradle 8.11.1, JDK 17, API 35, and AGP 8.9.2 patch.
+- [Android Developers — AGP/Gradle compatibility table](https://developer.android.com/build/releases/about-agp): checking versions when upgrading the plugin.
+- [Android Developers — Java versions in Android builds](https://developer.android.com/build/jdks): JDK runtime, Android SDK APIs, and desugaring.
 - [Android Developers — Write Gradle plugins / Android Components API](https://developer.android.com/build/extend-agp): `finalizeDsl`, `beforeVariants`, `onVariants`.
-- [Android Developers — AGP DSL/API migration roadmap](https://developer.android.com/build/releases/gradle-plugin-roadmap): tránh legacy applicationVariants/variantFilter.
-- [Android Developers — Add app resources](https://developer.android.com/studio/write/add-resources): merge priority và resource conflicts.
-- [Android Developers — Manifest merger](https://developer.android.com/build/manage-manifests): merge manifest và tools directives.
-- [Android Developers — Application module configuration](https://developer.android.com/build/configure-app-module): applicationId và namespace.
-- [Android Developers — Testing](https://developer.android.com/studio/test): JVM unit và instrumentation tests.
-- [Android Developers — App signing](https://developer.android.com/studio/publish/app-signing): debug/release signing và bảo vệ keystores.
+- [Android Developers — AGP DSL/API migration roadmap](https://developer.android.com/build/releases/gradle-plugin-roadmap): avoiding legacy `applicationVariants`/`variantFilter`.
+- [Android Developers — Add app resources](https://developer.android.com/studio/write/add-resources): merge priority and resource conflicts.
+- [Android Developers — Manifest merger](https://developer.android.com/build/manage-manifests): merging manifests and `tools` directives.
+- [Android Developers — Application module configuration](https://developer.android.com/build/configure-app-module): `applicationId` and `namespace`.
+- [Android Developers — Testing](https://developer.android.com/studio/test): JVM unit and instrumentation tests.
+- [Android Developers — App signing](https://developer.android.com/studio/publish/app-signing): debug/release signing and protecting keystores.
 - [Android Developers — Android App Bundle](https://developer.android.com/guide/app-bundle): APK vs AAB.
-- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): AGP configurations/attributes và variant-aware dependencies.
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): `settings.gradle` và project dependencies.
+- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): AGP configurations/attributes and variant-aware dependencies.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): `settings.gradle` and project dependencies.
 - [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): reproducible Gradle distribution.

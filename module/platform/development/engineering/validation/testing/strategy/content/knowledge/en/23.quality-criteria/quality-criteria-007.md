@@ -1,448 +1,448 @@
-# Tiêu chí chất lượng: Phân biệt tiêu chí chưa đạt với dữ liệu đánh giá chưa có
+# Quality Criteria: Distinguishing Unmet Criteria from Missing Evaluation Data
 
-## 1. Vì sao cần phân biệt hai trạng thái này?
+## 1. Why Must These Two States Be Distinguished?
 
-Khi đánh giá chất lượng sản phẩm, nhóm thường đối chiếu kết quả kiểm thử, số liệu vận hành hoặc bằng chứng nghiệm thu với các tiêu chí đã thống nhất. Một tiêu chí có thể đạt, không đạt hoặc chưa thể kết luận vì dữ liệu đánh giá chưa có hay chưa đủ. Nếu gộp hai trường hợp cuối thành một trạng thái, báo cáo sẽ dễ gây hiểu nhầm và dẫn tới quyết định sai.
+When evaluating product quality, teams routinely compare test results, operational metrics, or acceptance evidence against agreed criteria. A criterion may be met, unmet, or inconclusive because evaluation data is missing or insufficient. Merging the latter two cases into a single state makes reports misleading and leads to flawed decisions.
 
-**Tiêu chí chưa đạt** nghĩa là đã có bằng chứng hợp lệ, phù hợp với phạm vi đánh giá và bằng chứng đó cho thấy kết quả vi phạm ngưỡng hoặc điều kiện đã định nghĩa. **Dữ liệu đánh giá chưa có** nghĩa là chưa có bằng chứng đủ tin cậy để kết luận tiêu chí đạt hay không đạt. Đây là khoảng trống về khả năng đánh giá, không phải bằng chứng sản phẩm đã vi phạm tiêu chí.
+**Unmet criterion** means valid evidence matching the evaluation scope exists and shows the result violates defined thresholds or conditions. **Missing evaluation data** means sufficiently reliable evidence does not yet exist to conclude whether the criterion is met or unmet. This is a gap in evaluation capability, not proof that the product violated the criterion.
 
-Ví dụ, tiêu chí hiệu năng yêu cầu p95 không vượt quá 500 ms:
+For example, a performance criterion requires p95 not to exceed 500 ms:
 
-- Một lần đo hợp lệ, đủ mẫu và đại diện cho workload cho kết quả p95 là 720 ms: tiêu chí chưa đạt.
-- Dashboard không thu thập được latency trong đợt chạy: chưa có dữ liệu đánh giá.
-- Chỉ có ba request trong khi kế hoạch yêu cầu một workload đại diện: dữ liệu chưa đủ để kết luận.
-- Số liệu cũ từ phiên bản trước không thể đại diện cho bản đang đánh giá: dữ liệu không còn phù hợp.
+- A valid measurement with sufficient samples and representative workload yields p95 of 720 ms: the criterion is unmet.
+- The dashboard failed to collect latency during the run: evaluation data is missing.
+- Only three requests ran when the plan requires a representative workload: data is insufficient to conclude.
+- Stale figures from a previous version cannot represent the build under evaluation: data is no longer applicable.
 
-Trong **VALIDATION_TESTING_STRATEGY**, phân biệt chính xác hai trạng thái giúp nhóm không tuyên bố đạt khi thiếu bằng chứng, không gán lỗi sản phẩm khi phép đo không hợp lệ và biết phải xử lý khoảng trống nào trước khi đưa ra quyết định chất lượng.
+In **VALIDATION_TESTING_STRATEGY**, accurately distinguishing these two states prevents claiming pass when evidence is absent, blaming the product when measurements are invalid, and clarifies which gaps must be resolved before making quality decisions.
 
-## 2. Định nghĩa và ranh giới của trạng thái đánh giá
+## 2. Definitions and Boundaries of Evaluation States
 
-### 2.1. Tiêu chí chưa đạt
+### 2.1. Unmet Criterion
 
-Một tiêu chí được đánh dấu chưa đạt khi:
+A criterion is marked unmet when:
 
-- Tiêu chí và ngưỡng được xác định trước hoặc đã được phê duyệt.
-- Bằng chứng đến từ nguồn phù hợp và đúng phiên bản/phạm vi.
-- Phương pháp thu thập và tính toán hợp lệ.
-- Dữ liệu đủ về số lượng, độ bao phủ và tính đại diện theo kế hoạch.
-- Kết quả quan sát vi phạm điều kiện đạt.
+- The criterion and threshold were defined beforehand or approved.
+- Evidence comes from an appropriate source matching the version and scope.
+- Collection and calculation methods are valid.
+- Data is sufficient in volume, coverage, and representativeness per plan.
+- Observed results violate the pass condition.
 
-Ví dụ: yêu cầu không có lỗi nghiêm trọng còn mở tại thời điểm phát hành. Danh sách defect được đồng bộ đầy đủ, có trạng thái và mức độ rõ ràng; vẫn còn một defect Critical chưa được xử lý. Đây là tiêu chí chưa đạt.
+Example: a requirement states zero unresolved critical defects at release time. The defect list is fully synchronized with clear statuses and severities; one Critical defect remains unresolved. This criterion is unmet.
 
-### 2.2. Chưa có dữ liệu đánh giá
+### 2.2. Missing Evaluation Data
 
-Trạng thái này áp dụng khi nhóm chưa thể đưa ra kết luận vì thiếu một phần hoặc toàn bộ bằng chứng cần thiết, chẳng hạn:
+This state applies when the team cannot draw a conclusion because part or all of the required evidence is absent, such as:
 
-- Chưa chạy hoạt động đánh giá.
-- Hệ thống đo lường hoặc công cụ thu thập bị lỗi.
-- Dữ liệu không được lưu hoặc không truy cập được.
-- Thiếu mẫu, thiếu trường hợp hoặc thiếu khoảng thời gian quan sát.
-- Không xác định được dữ liệu thuộc phiên bản hoặc môi trường nào.
-- Nguồn dữ liệu không đáng tin cậy hoặc phương pháp đo chưa được xác nhận.
+- The evaluation activity has not run yet.
+- Measurement systems or collection tools failed.
+- Data was not saved or is inaccessible.
+- Samples, cases, or observation windows are missing.
+- Which version or environment the data belongs to cannot be identified.
+- The data source is unreliable or the measurement method is unverified.
 
-Không có dữ liệu không chứng minh sản phẩm tốt hay xấu. Nó cho biết quyết định về tiêu chí hiện chưa có đủ căn cứ.
+Missing data proves neither that the product is good nor bad. It indicates that a decision on the criterion currently lacks sufficient basis.
 
-### 2.3. Các trạng thái nên được tách riêng
+### 2.3. Statuses That Should Be Separated
 
-Một hệ thống đánh giá rõ ràng có thể sử dụng các trạng thái sau:
+A clear evaluation system can use the following statuses:
 
-| Trạng thái | Ý nghĩa | Có thể kết luận về tiêu chí? |
-| --- | --- | --- |
-| Đạt (Met) | Bằng chứng hợp lệ cho thấy điều kiện đạt được đáp ứng | Có |
-| Chưa đạt (Not met) | Bằng chứng hợp lệ cho thấy điều kiện đạt bị vi phạm | Có |
-| Chưa đánh giá (Not assessed) | Chưa thực hiện hoặc chưa thu được dữ liệu cần thiết | Không |
-| Chưa đủ bằng chứng (Insufficient evidence) | Có dữ liệu nhưng thiếu mẫu, phạm vi hoặc chất lượng để kết luận | Không |
-| Bị chặn (Blocked) | Không thể đánh giá do phụ thuộc, quyền hoặc môi trường chưa sẵn sàng | Không |
-| Không áp dụng (Not applicable) | Tiêu chí không thuộc phạm vi đã xác định và có lý do được chấp thuận | Không cần áp dụng |
-| Dữ liệu hết hạn (Stale) | Có dữ liệu nhưng không còn đại diện cho phiên bản hoặc thời điểm cần đánh giá | Không |
+| Status | Meaning | Can Conclude on Criterion? |
+|---|---|---|
+| Met | Valid evidence shows the pass condition is satisfied | Yes |
+| Not met | Valid evidence shows the pass condition is violated | Yes |
+| Not assessed | Not yet executed or required data not yet collected | No |
+| Insufficient evidence | Data exists but lacks sample size, scope, or quality to conclude | No |
+| Blocked | Cannot evaluate due to unready dependencies, permissions, or environment | No |
+| Not applicable | Criterion is outside defined scope with approved rationale | Not required to apply |
+| Stale | Data exists but no longer represents the target version or point in time | No |
 
-Có thể gộp một số trạng thái trong công cụ quản lý nếu quy trình cho phép, nhưng báo cáo vẫn phải phân biệt nguyên nhân. Đặc biệt, không chuyển tự động Not assessed, Insufficient evidence hoặc Blocked thành Met.
+Some statuses can be grouped in management tools if process permits, yet reports must still distinguish root causes. Specifically, never automatically convert Not assessed, Insufficient evidence, or Blocked into Met.
 
-### 2.4. Tiêu chí chưa đạt khác với hoạt động đánh giá thất bại
+### 2.4. Unmet Criteria Differ from Failed Evaluation Activities
 
-Một lần chạy kiểm thử có thể thất bại do test harness, môi trường hoặc dữ liệu chuẩn bị sai. Điều đó không tự động chứng minh tiêu chí chất lượng sản phẩm chưa đạt.
+A test run may fail due to the test harness, environment, or misprepared data. That does not automatically prove the product quality criterion is unmet.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Test failed:** một test case không đạt assertion.
-- **Evaluation failed:** hoạt động đánh giá không hoàn tất đúng phương pháp hoặc không tạo được bằng chứng hợp lệ.
-- **Criterion not met:** bằng chứng hợp lệ cho thấy sản phẩm vi phạm tiêu chí.
+- **Test failed:** a test case failed an assertion.
+- **Evaluation failed:** the evaluation activity did not complete properly or failed to produce valid evidence.
+- **Criterion not met:** valid evidence shows the product violates the criterion.
 
-Nếu test fail vì API trả kết quả nghiệp vụ sai trong môi trường sẵn sàng, đó có thể là bằng chứng tiêu chí chưa đạt. Nếu test fail vì database không khởi động, đây có thể là lỗi môi trường và tiêu chí chức năng vẫn chưa được đánh giá.
+If a test fails because the API returns wrong business results in a ready environment, that can be evidence of an unmet criterion. If a test fails because the database did not start, that may be an environment error and the functional criterion remains unassessed.
 
-## 3. Xác định tiêu chí trước khi thu thập dữ liệu
+## 3. Defining Criteria Before Collecting Data
 
-### 3.1. Tiêu chí cần có điều kiện đạt rõ ràng
+### 3.1. Criteria Need Clear Pass Conditions
 
-Một tiêu chí có thể được diễn đạt theo cấu trúc:
+A criterion can be structured with:
 
-- **Thuộc tính:** điều gì cần được đánh giá?
-- **Phạm vi:** thành phần, hành trình, phiên bản hoặc nhóm người dùng nào?
-- **Phương pháp:** đo hoặc xác nhận bằng cách nào?
-- **Ngưỡng/điều kiện:** kết quả nào được xem là đạt?
-- **Nguồn bằng chứng:** dữ liệu đến từ đâu?
-- **Cửa sổ đánh giá:** thời điểm hoặc khoảng thời gian nào?
-- **Ngoại lệ:** trường hợp nào được loại trừ và vì sao?
+- **Attribute:** what needs to be evaluated?
+- **Scope:** which component, journey, version, or user group?
+- **Method:** how is it measured or verified?
+- **Threshold / condition:** what result counts as passing?
+- **Evidence source:** where does the data come from?
+- **Evaluation window:** what point in time or duration?
+- **Exceptions:** which cases are excluded and why?
 
-Ví dụ:
+Example:
 
-> Với API tạo lịch trong môi trường staging của bản phát hành R42, p95 latency phải không vượt quá 500 ms khi chạy workload 100 request/giây trong 15 phút sau giai đoạn warm-up. Số liệu lấy từ bộ đo đã đồng bộ thời gian và gắn với build ID.
+> For the scheduling API in the staging environment of release R42, p95 latency must not exceed 500 ms when running a 100 requests/second workload for 15 minutes after warm-up. Metrics are taken from time-synchronized collectors and tagged with build ID.
 
-Mô tả này rõ hơn “API phải nhanh”, vì nó cho biết phạm vi, cách đo, tải và ngưỡng.
+This description is clearer than "API must be fast" because it specifies scope, measurement method, load, and threshold.
 
-### 3.2. Xác định quy tắc về dữ liệu đủ dùng
+### 3.2. Define Rules for Sufficient Data
 
-Trước khi chạy đánh giá, xác định thế nào là bằng chứng đủ:
+Before running evaluations, define what counts as sufficient evidence:
 
-- Số lượng mẫu tối thiểu hoặc khoảng quan sát cần thiết.
-- Các nhóm hành trình, vai trò, thiết bị hoặc dữ liệu phải được bao phủ.
-- Môi trường và cấu hình được chấp nhận.
-- Mức độ mới của dữ liệu.
-- Nguồn dữ liệu và cách xác minh tính toàn vẹn.
-- Các điều kiện khiến một lần đo phải bị loại.
+- Minimum sample size or required observation window.
+- Journeys, roles, devices, or data groups that must be covered.
+- Acceptable environments and configurations.
+- Freshness of data.
+- Data sources and integrity verification methods.
+- Conditions requiring a measurement to be discarded.
 
-Không đặt ngưỡng chất lượng dữ liệu sau khi đã thấy kết quả chỉ để biến một tiêu chí chưa đạt thành đạt. Nếu cần thay đổi phương pháp hoặc ngưỡng, ghi lý do, người phê duyệt và tác động tới khả năng so sánh.
+Do not set data quality thresholds after seeing results just to turn an unmet criterion into met. If methods or thresholds need changing, record rationale, approver, and impact on comparability.
 
-### 3.3. Phân biệt ngưỡng sản phẩm với ngưỡng bằng chứng
+### 3.3. Distinguish Product Thresholds from Evidence Thresholds
 
-Hai loại ngưỡng này trả lời hai câu hỏi khác nhau:
+These two threshold types answer different questions:
 
-| Loại ngưỡng | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| Ngưỡng chất lượng sản phẩm | Kết quả nào được chấp nhận? | p95 latency không quá 500 ms |
-| Ngưỡng đủ bằng chứng | Cần dữ liệu nào để kết luận? | Có ít nhất 10.000 request hợp lệ trong workload đã định |
+| Threshold Type | Question | Example |
+|---|---|---|
+| Product quality threshold | Which results are acceptable? | p95 latency no more than 500 ms |
+| Evidence sufficiency threshold | Which data is needed to conclude? | At least 10,000 valid requests under the defined workload |
 
-Nếu p95 là 700 ms trên 20.000 request hợp lệ, tiêu chí sản phẩm chưa đạt. Nếu p95 là 400 ms nhưng chỉ có 12 request do tải không được tạo đúng, chưa đủ bằng chứng để kết luận tiêu chí đạt.
+If p95 is 700 ms over 20,000 valid requests, the product criterion is not met. If p95 is 400 ms over only 12 requests because load failed to generate properly, evidence is insufficient to conclude the criterion is met.
 
-## 4. Đánh giá tính hợp lệ và đầy đủ của bằng chứng
+## 4. Assessing Validity and Completeness of Evidence
 
-### 4.1. Kiểm tra nguồn và phạm vi
+### 4.1. Check Source and Scope
 
-Trước khi so sánh dữ liệu với tiêu chí, xác minh:
+Before comparing data against criteria, verify:
 
-- Dữ liệu đến từ đúng môi trường và phiên bản.
-- Build ID, commit hoặc release ID khớp với đối tượng đánh giá.
-- Thời gian bắt đầu và kết thúc nằm trong cửa sổ cần thiết.
-- Thành phần, tenant, vai trò và hành trình thuộc phạm vi đã xác định.
-- Nguồn thu thập được cấu hình đúng.
-- Không có thay đổi ngoài kế hoạch làm sai lệch phép đo.
+- Data comes from the right environment and version.
+- Build ID, commit, or release ID matches the subject under evaluation.
+- Start and end times fall within the required window.
+- Components, tenants, roles, and journeys fall within defined scope.
+- Collection sources are configured properly.
+- No unplanned changes skewed the measurement.
 
-Ví dụ, số liệu latency của build R41 không thể dùng để kết luận tiêu chí của R42 nếu R42 đã thay đổi database query hoặc cấu hình cache.
+For instance, latency metrics from build R41 cannot conclude criteria for R42 if R42 modified database queries or cache configuration.
 
-### 4.2. Kiểm tra chất lượng dữ liệu
+### 4.2. Check Data Quality
 
-Đánh giá dữ liệu theo các chiều:
+Assess data across these dimensions:
 
-| Chiều | Câu hỏi |
-| --- | --- |
-| Đầy đủ | Có thiếu mẫu, trường, sự kiện hoặc khoảng thời gian không? |
-| Chính xác | Giá trị có phản ánh đúng sự kiện hoặc kết quả không? |
-| Nhất quán | Timestamp, ID, đơn vị và trạng thái có khớp giữa các nguồn không? |
-| Hợp lệ | Dữ liệu có tuân thủ schema và quy tắc đo không? |
-| Đại diện | Mẫu có phản ánh phạm vi và workload cần đánh giá không? |
-| Mới | Dữ liệu có còn phù hợp với phiên bản và thời điểm hiện tại không? |
-| Truy vết được | Có thể xác định nguồn, cách thu thập và lần chạy tạo ra dữ liệu không? |
+| Dimension | Question |
+|---|---|
+| Completeness | Are samples, fields, events, or time intervals missing? |
+| Accuracy | Do values faithfully reflect the actual events or outcomes? |
+| Consistency | Do timestamps, IDs, units, and statuses match across sources? |
+| Validity | Does data conform to schemas and measurement rules? |
+| Representativeness | Do samples reflect the scope and workload under evaluation? |
+| Freshness | Does data still fit the current version and point in time? |
+| Traceability | Can source, collection method, and generating run be identified? |
 
-Một dashboard hiển thị giá trị không đủ để khẳng định dữ liệu hợp lệ. Cần biết metric được tính từ nguồn nào, có mất mẫu không và bộ lọc có loại nhầm nhóm request quan trọng không.
+A dashboard displaying a value does not suffice to prove data validity. Know which source calculates the metric, whether samples were lost, and whether filters mistakenly dropped critical request groups.
 
-### 4.3. Phân biệt không có dữ liệu với dữ liệu bằng không
+### 4.3. Distinguish No Data from Zero Value
 
-Đây là lỗi diễn giải phổ biến:
+This is a common interpretation error:
 
-- **Không có bản ghi** có thể nghĩa là chưa chạy, mất telemetry hoặc bộ lọc sai.
-- **Giá trị bằng 0** có thể là một phép đo hợp lệ, ví dụ số lỗi trong một cửa sổ đã có request.
-- **Không có lỗi được ghi nhận** không đồng nghĩa không có lỗi nếu hệ thống không thu thập log hoặc test chưa bao phủ hành vi đó.
-- **Không có defect mở** chỉ có ý nghĩa khi defect database được đồng bộ và phạm vi truy vấn đầy đủ.
+- **No records** may mean not run, lost telemetry, or wrong filters.
+- **Zero value** may be a valid measurement, e.g., zero errors in a window that had requests.
+- **Zero logged errors** does not mean zero errors if the system failed to collect logs or tests did not cover that behavior.
+- **Zero open defects** is only meaningful when the defect database is synchronized and query scope is complete.
 
-Không tự thay giá trị thiếu bằng 0. Hãy giữ trạng thái null/unknown và điều tra lý do.
+Do not substitute missing values with 0. Preserve null/unknown status and investigate why.
 
-### 4.4. Dữ liệu một phần có thể đủ cho một kết luận hẹp
+### 4.4. Partial Data May Suffice for a Narrow Conclusion
 
-Không phải mọi dữ liệu thiếu đều làm vô hiệu toàn bộ đánh giá. Nếu tiêu chí có thể được phân tách, nhóm có thể kết luận cho phần đã có bằng chứng và ghi phần còn thiếu.
+Not all missing data invalidates the entire evaluation. If a criterion can be partitioned, the team can conclude on portions with evidence and record what remains missing.
 
-Ví dụ, kiểm thử tương thích có 10 trình duyệt trong ma trận:
+For example, compatibility testing has 10 browsers in the matrix:
 
-- 7 trình duyệt đã chạy với dữ liệu hợp lệ và đạt.
-- 1 trình duyệt có bằng chứng vi phạm tiêu chí.
-- 2 trình duyệt chưa có kết quả do thiếu thiết bị.
+- 7 browsers ran with valid data and passed.
+- 1 browser has evidence violating the criterion.
+- 2 browsers lack results due to missing devices.
 
-Kết luận phù hợp là có một phần chưa đạt và hai phần chưa đánh giá. Không nên ghi toàn bộ tiêu chí là “chưa có dữ liệu”, cũng không được ghi đạt toàn bộ ma trận.
+The proper conclusion is partially not met and two portions not assessed. Neither mark the whole criterion as "missing data" nor mark the entire matrix as met.
 
-## 5. Quy trình phân loại kết quả
+## 5. Result Classification Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận dữ liệu đánh giá"] --> B{"Đúng phạm vi, phiên bản và nguồn?"}
-    B -->|"Không"| C["Dữ liệu không hợp lệ hoặc hết hạn"]
-    B -->|"Có"| D{"Đủ mẫu và độ bao phủ?"}
-    D -->|"Không"| E["Chưa đủ bằng chứng"]
-    D -->|"Có"| F{"Phương pháp đo đáng tin cậy?"}
-    F -->|"Không"| G["Đánh giá bị chặn hoặc không hợp lệ"]
-    F -->|"Có"| H{"Kết quả đáp ứng tiêu chí?"}
-    H -->|"Có"| I["Đạt"]
-    H -->|"Không"| J["Chưa đạt"]
-    C --> K["Xác định dữ liệu cần bổ sung"]
+    A["Receive evaluation data"] --> B{"Matches scope, version, and source?"}
+    B -->|"No"| C["Invalid or stale data"]
+    B -->|"Yes"| D{"Sufficient samples and coverage?"}
+    D -->|"No"| E["Insufficient evidence"]
+    D -->|"Yes"| F{"Reliable measurement method?"}
+    F -->|"No"| G["Evaluation blocked or invalid"]
+    F -->|"Yes"| H{"Result meets criterion?"}
+    H -->|"Yes"| I["Met"]
+    H -->|"No"| J["Not met"]
+    C --> K["Identify data to supplement"]
     E --> K
     G --> K
 ~~~
 
-Quy trình phân loại:
+Classification process:
 
-1. Xác định tiêu chí và phạm vi.
-2. Kiểm tra dữ liệu có thuộc đúng đối tượng đánh giá không.
-3. Kiểm tra dữ liệu có đầy đủ và đại diện theo kế hoạch không.
-4. Kiểm tra phương pháp thu thập, tính toán và nguồn có hợp lệ không.
-5. Chỉ khi bằng chứng đủ tin cậy mới so sánh kết quả với ngưỡng.
-6. Ghi kết quả, lý do và giới hạn kết luận.
-7. Nếu thiếu bằng chứng, tạo hành động bổ sung dữ liệu và người chịu trách nhiệm.
+1. Identify criterion and scope.
+2. Verify data belongs to the exact subject under evaluation.
+3. Verify data is complete and representative per plan.
+4. Verify collection, calculation methods, and sources are valid.
+5. Only when evidence is sufficiently reliable compare results against thresholds.
+6. Record result, rationale, and conclusion limitations.
+7. If evidence is missing, create an action to supplement data and assign an owner.
 
-## 6. Ví dụ phân biệt trạng thái trong các tiêu chí chất lượng
+## 6. Examples of Distinguishing Statuses Across Quality Criteria
 
-### 6.1. Hiệu năng
+### 6.1. Performance
 
-**Tiêu chí:** p95 latency không quá 500 ms với workload đã định.
+**Criterion:** p95 latency no more than 500 ms under defined workload.
 
-| Bằng chứng | Phân loại | Giải thích |
-| --- | --- | --- |
-| 20.000 request hợp lệ, p95 = 720 ms | Chưa đạt | Phép đo đủ điều kiện và vượt ngưỡng |
-| Không có metric do collector ngừng hoạt động | Chưa đánh giá | Không có dữ liệu để so sánh |
-| 12 request trong khi cần workload đầy đủ | Chưa đủ bằng chứng | Có dữ liệu nhưng không đại diện |
-| Số liệu của bản build trước | Dữ liệu hết hạn/không đúng phạm vi | Không chứng minh chất lượng build hiện tại |
-| 20.000 request, p95 = 430 ms nhưng có nhiều lỗi timeout bị loại khỏi mẫu | Cần đánh giá lại tính hợp lệ | Bộ lọc có thể làm kết quả tốt giả tạo |
+| Evidence | Classification | Explanation |
+|---|---|---|
+| 20,000 valid requests, p95 = 720 ms | Not met | Measurement meets conditions and exceeds threshold |
+| No metrics because collector stopped | Not assessed | No data available to compare |
+| 12 requests when full workload is required | Insufficient evidence | Data exists but is not representative |
+| Metrics from previous build | Stale data / out of scope | Does not prove quality of current build |
+| 20,000 requests, p95 = 430 ms, but many timeout errors excluded from sample | Re-evaluate validity | Filters may artificially improve results |
 
-### 6.2. Độ tin cậy và tỷ lệ lỗi
+### 6.2. Reliability and Error Rate
 
-**Tiêu chí:** tỷ lệ request lỗi không vượt quá 0,5% trong cửa sổ quan sát đã định.
+**Criterion:** request error rate does not exceed 0.5% within the defined observation window.
 
-- Có 100.000 request hợp lệ và 1,2% lỗi: chưa đạt.
-- Không có request hoặc metric bị mất hoàn toàn: chưa đánh giá.
-- Chỉ thu được log từ một trong ba instance: dữ liệu chưa đủ bao phủ.
-- Có 0 lỗi trên 5 request: chưa đủ bằng chứng để kết luận tỷ lệ lỗi đạt.
+- 100,000 valid requests and 1.2% errors: not met.
+- Zero requests or metrics completely lost: not assessed.
+- Logs collected from only one of three instances: insufficient coverage.
+- 0 errors across 5 requests: insufficient evidence to conclude error rate meets target.
 
-Số lỗi bằng 0 trong một mẫu nhỏ không chứng minh xác suất lỗi bằng 0. Cần xét quy mô mẫu và phương pháp đánh giá đã thống nhất.
+Zero errors in a small sample does not prove zero failure probability. Consider sample size and agreed evaluation methods.
 
-### 6.3. Bảo mật và phân quyền
+### 6.3. Security and Authorization
 
-**Tiêu chí:** người dùng tenant A không thể đọc dữ liệu thuộc tenant B.
+**Criterion:** tenant A users cannot read data belonging to tenant B.
 
-- Test có hai danh tính hợp lệ, gọi đúng endpoint và nhận dữ liệu trái quyền: chưa đạt.
-- Chưa có tài khoản tenant khác để thực hiện test: bị chặn/chưa đánh giá.
-- Test bị lỗi xác thực vì token hết hạn: không có bằng chứng về kiểm soát tenant.
-- Test chạy đúng nhưng chỉ kiểm tra HTTP status, không kiểm tra nội dung trả về: có thể chưa đủ bằng chứng.
+- Test with two valid identities hits the right endpoint and receives unauthorized data: not met.
+- No second tenant account available to run the test: blocked / not assessed.
+- Test fails auth due to expired token: no evidence on tenant controls.
+- Test runs properly yet checks only HTTP status without inspecting response body: may be insufficient evidence.
 
-Nếu thiếu tài khoản test là vấn đề lặp lại, cần xử lý khả năng chuẩn bị dữ liệu và quyền. Không được đánh dấu tiêu chí bảo mật đạt chỉ vì chưa phát hiện truy cập trái phép.
+If missing test accounts is a recurring problem, fix data and permission provisioning. Never mark security criteria as met simply because unauthorized access has not been detected yet.
 
-### 6.4. Khả năng truy cập và tương thích
+### 6.4. Accessibility and Compatibility
 
-**Tiêu chí:** hành trình đăng ký phải sử dụng được bằng bàn phím và trình đọc màn hình trên các nền tảng được hỗ trợ.
+**Criterion:** signup journey must work via keyboard and screen reader on supported platforms.
 
-- Có lỗi focus trap được tái hiện trên trình duyệt được hỗ trợ: chưa đạt cho nền tảng đó.
-- Chưa có thiết bị hoặc trình đọc màn hình trong ma trận: chưa đánh giá phần tương ứng.
-- Công cụ quét tự động không phát hiện lỗi nhưng chưa có kiểm tra thủ công: chỉ có bằng chứng cho phạm vi tự động, chưa đủ để kết luận toàn bộ tiêu chí.
+- Reproducible focus trap defect on a supported browser: not met for that platform.
+- Missing device or screen reader in the matrix: corresponding portion not assessed.
+- Automated scanner finds zero issues without manual testing: evidence covers automated scope only, insufficient to conclude the entire criterion.
 
-### 6.5. Chất lượng dữ liệu
+### 6.5. Data Quality
 
-**Tiêu chí:** mọi bản ghi đơn hàng phải tham chiếu khách hàng hợp lệ.
+**Criterion:** every order record must reference a valid customer.
 
-- Kiểm tra đầy đủ dataset phát hiện bản ghi mồ côi: chưa đạt.
-- Không truy cập được database để chạy kiểm tra: chưa đánh giá.
-- Chỉ kiểm tra 10 trong 10.000 bản ghi theo cách chọn không đại diện: chưa đủ bằng chứng cho toàn bộ dataset.
+- Full dataset check detects orphan records: not met.
+- Cannot access database to run check: not assessed.
+- Checked only 10 of 10,000 records using a non-representative selection: insufficient evidence for the entire dataset.
 
-## 7. Xử lý dữ liệu đánh giá bị thiếu hoặc không đủ
+## 7. Handling Missing or Insufficient Evaluation Data
 
-### 7.1. Xác định nguyên nhân thiếu dữ liệu
+### 7.1. Identify Causes of Missing Data
 
-Phân loại khoảng trống trước khi chọn hành động:
+Classify gaps before choosing actions:
 
-| Nguyên nhân | Ví dụ | Hành động |
-| --- | --- | --- |
-| Chưa thực hiện | Chưa chạy test hoặc chưa có phiên đánh giá | Lập lịch và người thực hiện |
-| Thiếu công cụ | Metric hoặc trace chưa được cấu hình | Bổ sung telemetry và xác minh collector |
-| Môi trường không sẵn sàng | Dependency, thiết bị hoặc sandbox bị gián đoạn | Khôi phục môi trường hoặc chọn phương án được phê duyệt |
-| Thiếu dữ liệu đầu vào | Không có tài khoản, dataset hoặc trạng thái cần thiết | Chuẩn bị dữ liệu và quyền |
-| Thiếu phạm vi | Chưa kiểm tra một vai trò hoặc nền tảng | Mở rộng ma trận đánh giá |
-| Dữ liệu không hợp lệ | Timestamp sai, ID không khớp hoặc bộ lọc sai | Sửa pipeline thu thập và chạy lại |
-| Dữ liệu hết hạn | Kết quả thuộc build cũ | Thu thập lại trên phiên bản hiện tại |
-| Chủ sở hữu chưa rõ | Không ai chịu trách nhiệm cung cấp kết quả | Chỉ định owner và thời hạn |
+| Cause | Example | Action |
+|---|---|---|
+| Not executed | Test not run or evaluation session missing | Schedule execution and assign owner |
+| Missing tooling | Metrics or traces not configured | Add telemetry and verify collector |
+| Environment unavailable | Dependency, device, or sandbox disrupted | Restore environment or select approved alternative |
+| Missing input data | Missing accounts, datasets, or required states | Prepare data and permissions |
+| Missing scope | Role or platform untested | Expand evaluation matrix |
+| Invalid data | Wrong timestamps, mismatched IDs, or bad filters | Fix collection pipeline and rerun |
+| Stale data | Results from an old build | Re-collect on current version |
+| Unclear owner | Nobody accountable for providing results | Assign owner and deadline |
 
-### 7.2. Tạo hành động khắc phục có thể theo dõi
+### 7.2. Create Trackable Remediation Actions
 
-Một khoảng trống cần có:
+A gap requires:
 
-- Tiêu chí bị ảnh hưởng.
-- Phần dữ liệu hoặc phạm vi còn thiếu.
-- Lý do thiếu và mức độ chắc chắn.
-- Rủi ro nếu tiếp tục quyết định khi chưa có dữ liệu.
-- Hành động cần thực hiện.
-- Người hoặc nhóm chịu trách nhiệm.
-- Thời hạn hoặc mốc quyết định.
-- Bằng chứng cần nộp để đóng khoảng trống.
+- Affected criterion.
+- Missing data or scope.
+- Reason for absence and confidence level.
+- Risk of proceeding with a decision without data.
+- Action required.
+- Responsible person or team.
+- Deadline or decision milestone.
+- Evidence required to close the gap.
 
-Ví dụ: “Chưa đánh giá p95 cho build R42 vì collector không gắn build ID. Nhóm observability bổ sung nhãn build, chạy lại workload 15 phút và lưu raw sample cùng báo cáo trước thời điểm release review.”
+Example: "p95 not assessed for build R42 because collector omitted build ID tags. Observability team adds build labels, reruns 15-minute workload, and archives raw samples plus report before release review."
 
-### 7.3. Không biến khoảng trống thành ngoại lệ ngầm
+### 7.3. Do Not Turn Gaps into Silent Exceptions
 
-Nếu một tiêu chí bắt buộc chưa có dữ liệu, không được âm thầm bỏ qua hoặc tính như đạt. Nếu tổ chức cho phép chấp nhận rủi ro hoặc miễn trừ, cần ghi:
+If a mandatory criterion lacks data, do not quietly skip it or count it as met. If the organization permits risk acceptance or waivers, record:
 
-- Tiêu chí nào được miễn.
-- Phạm vi và thời hạn miễn trừ.
-- Lý do và rủi ro còn lại.
-- Biện pháp giảm thiểu.
-- Người có thẩm quyền phê duyệt.
-- Điều kiện phải đánh giá lại.
+- Which criterion is waived.
+- Scope and duration of waiver.
+- Rationale and residual risk.
+- Mitigation measures.
+- Authorized approver.
+- Conditions requiring re-evaluation.
 
-Miễn trừ là một quyết định quản trị có trách nhiệm, không phải thay đổi kết quả đo.
+A waiver is an accountable governance decision, not an alteration of measurement outcomes.
 
-## 8. Quyết định chất lượng và phát hành khi thiếu bằng chứng
+## 8. Quality and Release Decisions When Evidence Is Missing
 
-### 8.1. Tiêu chí chưa đạt và tiêu chí chưa đánh giá dẫn tới quyết định khác nhau
+### 8.1. Unmet Criteria and Unassessed Criteria Lead to Different Decisions
 
-| Trạng thái | Diễn giải chất lượng | Hướng xử lý |
-| --- | --- | --- |
-| Đạt | Có bằng chứng đáp ứng ngưỡng | Có thể ghi nhận đạt trong phạm vi đã đánh giá |
-| Chưa đạt | Có bằng chứng vi phạm ngưỡng | Khắc phục, đánh giá lại hoặc xử lý theo quy trình ngoại lệ được phê duyệt |
-| Chưa đánh giá | Chưa có dữ liệu | Thu thập bằng chứng trước khi kết luận |
-| Chưa đủ bằng chứng | Dữ liệu chưa đủ tin cậy hoặc bao phủ | Bổ sung mẫu, phạm vi hoặc cải thiện phương pháp |
-| Bị chặn | Phụ thuộc làm đánh giá không thể thực hiện | Gỡ blocker và đánh giá lại |
-| Không áp dụng | Ngoài phạm vi với lý do được chấp thuận | Lưu căn cứ và người phê duyệt |
+| Status | Quality Interpretation | Handling Direction |
+|---|---|---|
+| Met | Evidence satisfies threshold | May record met within evaluated scope |
+| Not met | Evidence violates threshold | Remediate, re-evaluate, or handle via approved exception process |
+| Not assessed | No data available | Collect evidence before concluding |
+| Insufficient evidence | Data lacks reliability or coverage | Add samples, scope, or improve method |
+| Blocked | Dependencies prevent evaluation | Clear blocker and re-evaluate |
+| Not applicable | Out of scope with approved rationale | Save basis and approver |
 
-### 8.2. Không có dữ liệu không có nghĩa là pass
+### 8.2. No Data Does Not Mean Pass
 
-Một báo cáo có nhiều tiêu chí “chưa đánh giá” không thể được diễn giải là chất lượng tốt chỉ vì chưa có lỗi nào được ghi nhận. Thiếu bằng chứng làm giảm mức độ tin cậy của quyết định.
+A report with many "not assessed" criteria cannot be interpreted as high quality merely because no failures were logged. Missing evidence lowers decision confidence.
 
-Ngược lại, không nên tự động gắn mọi khoảng trống dữ liệu thành defect sản phẩm. Ví dụ, collector ngừng hoạt động là vấn đề về khả năng quan sát hoặc môi trường; nó làm tiêu chí chưa thể đánh giá, dù có thể bản thân khả năng quan sát cũng là một tiêu chí chất lượng riêng.
+Conversely, do not automatically log every data gap as a product defect. For example, a downed collector is an observability or environment issue; it leaves the criterion unassessed, even though observability itself may be a separate quality criterion.
 
-### 8.3. Phân biệt rủi ro sản phẩm với rủi ro không biết
+### 8.3. Distinguish Product Risk from Unknown Risk
 
-- **Rủi ro sản phẩm đã được chứng minh:** có bằng chứng hành vi vi phạm tiêu chí.
-- **Rủi ro chưa biết:** thiếu bằng chứng để xác định hành vi có đáp ứng tiêu chí không.
-- **Rủi ro về quy trình đánh giá:** hệ thống không thể tạo ra hoặc giữ bằng chứng cần thiết.
+- **Proven product risk:** evidence exists of behavior violating criteria.
+- **Unknown risk:** missing evidence to determine whether behavior meets criteria.
+- **Evaluation process risk:** system cannot generate or retain required evidence.
 
-Cả ba đều cần được quản lý, nhưng không nên dùng cùng một nhãn. Rủi ro chưa biết có thể quan trọng đối với quyết định phát hành, đặc biệt với bảo mật, dữ liệu, an toàn hoặc các tiêu chí bắt buộc.
+All three require management, yet should not share one label. Unknown risk can be critical to release decisions, especially for security, data, safety, or mandatory criteria.
 
-### 8.4. Báo cáo kết luận theo phạm vi
+### 8.4. Report Conclusions Scoped to Coverage
 
-Nếu chỉ một phần tiêu chí được đánh giá, hãy nêu:
+If only part of a criterion was evaluated, state:
 
-- Phạm vi đã đánh giá và kết quả.
-- Phạm vi chưa đánh giá.
-- Chất lượng và giới hạn của dữ liệu.
-- Các tiêu chí chưa đạt đã có bằng chứng.
-- Các khoảng trống cần xử lý.
-- Rủi ro còn lại và quyết định của người có thẩm quyền.
+- Evaluated scope and results.
+- Unevaluated scope.
+- Data quality and limitations.
+- Proven unmet criteria.
+- Gaps requiring action.
+- Residual risks and authorized person's decision.
 
-Tránh một nhãn tổng thể “PASS” nếu còn tiêu chí bắt buộc chưa được đánh giá mà không có quyết định ngoại lệ rõ ràng.
+Avoid an overall "PASS" label if mandatory criteria remain unassessed without an explicit exception decision.
 
-## 9. Quản lý trạng thái trong dashboard và báo cáo
+## 9. Managing Statuses in Dashboards and Reports
 
-### 9.1. Thiết kế dashboard không gây hiểu nhầm
+### 9.1. Design Non-Misleading Dashboards
 
-Dashboard nên phân biệt rõ:
+Dashboards should clearly separate:
 
-- Số tiêu chí đạt.
-- Số tiêu chí chưa đạt.
-- Số tiêu chí chưa đánh giá.
-- Số tiêu chí chưa đủ bằng chứng.
-- Số tiêu chí bị chặn.
-- Số tiêu chí không áp dụng.
+- Met criteria count.
+- Not met criteria count.
+- Not assessed criteria count.
+- Insufficient evidence criteria count.
+- Blocked criteria count.
+- Not applicable criteria count.
 
-Không đưa trạng thái chưa đánh giá vào mẫu số của tỷ lệ đạt mà không công bố cách tính. Ví dụ, nếu có 8 tiêu chí đạt, 1 chưa đạt và 3 chưa đánh giá, báo cáo cần hiển thị cả ba nhóm. Tỷ lệ đạt trên 9 tiêu chí đã đánh giá là 8/9, nhưng không thể dùng con số này để tuyên bố 12 tiêu chí đều đạt.
+Do not include unassessed statuses in pass-rate denominators without publishing the formula. For instance, if 8 criteria are met, 1 is not met, and 3 are not assessed, the report must display all three groups. The pass rate over 9 assessed criteria is 8/9, yet this figure cannot claim all 12 criteria passed.
 
-### 9.2. Ghi nhận mẫu số và phạm vi
+### 9.2. Record Denominator and Scope
 
-Khi trình bày phần trăm, phải ghi rõ:
+When presenting percentages, explicitly state:
 
-- Tổng số tiêu chí trong phạm vi.
-- Số tiêu chí đã đánh giá hợp lệ.
-- Số tiêu chí đạt và chưa đạt.
-- Số tiêu chí chưa đánh giá hoặc không áp dụng.
-- Cách xử lý tiêu chí một phần hoặc nhiều ngưỡng.
+- Total criteria in scope.
+- Criteria validly assessed.
+- Met and not met criteria counts.
+- Unassessed or not applicable criteria counts.
+- Handling of partial or multi-threshold criteria.
 
-Nếu tiêu chí có trọng số, công bố cách tính và lý do. Không dùng trọng số để làm mờ một tiêu chí bắt buộc chưa đạt.
+If criteria are weighted, publish weights and rationale. Never use weights to obscure an unmet mandatory criterion.
 
-### 9.3. Cập nhật trạng thái có kiểm soát
+### 9.3. Controlled Status Updates
 
-Mỗi lần đổi trạng thái cần lưu:
+Every status change should store:
 
-- Trạng thái trước và sau.
-- Bằng chứng hoặc dữ liệu mới.
-- Người cập nhật và thời điểm.
-- Lý do đổi trạng thái.
-- Phiên bản tiêu chí và phương pháp đánh giá.
+- Previous and new status.
+- New evidence or data.
+- Updater and timestamp.
+- Reason for status change.
+- Criterion version and evaluation method.
 
-Ví dụ, từ Insufficient evidence sang Not met chỉ hợp lệ khi có dữ liệu mới đủ tin cậy và kết quả vi phạm ngưỡng. Từ Not assessed sang Met cần có bằng chứng hợp lệ, không chỉ vì blocker đã đóng.
+For example, moving from Insufficient evidence to Not met is only valid when sufficiently reliable new data violates the threshold. Moving from Not assessed to Met requires valid evidence—not merely closing a blocker ticket.
 
-## 10. Ví dụ tổng hợp: quality gate trước khi phát hành
+## 10. Comprehensive Example: Pre-Release Quality Gate
 
-Giả sử release cần đáp ứng các tiêu chí:
+Suppose a release must satisfy these criteria:
 
-| Tiêu chí | Điều kiện đạt | Kết quả thu được | Trạng thái |
-| --- | --- | --- | --- |
-| Unit suite | Tất cả test bắt buộc pass | 1 test nghiệp vụ fail do lỗi tính phí | Chưa đạt |
-| API error rate | Không quá 0,5% | 0,2% trên workload đủ mẫu | Đạt |
-| p95 latency | Không quá 500 ms | Collector không có dữ liệu cho build này | Chưa đánh giá |
-| Tenant isolation | Không đọc được dữ liệu tenant khác | Test hợp lệ tái hiện truy cập trái quyền | Chưa đạt |
-| Accessibility | Các hành trình bắt buộc dùng được bằng bàn phím | Chỉ mới kiểm tra tự động, thiếu kiểm tra bàn phím thủ công | Chưa đủ bằng chứng |
-| Dependency scan | Không có lỗ hổng Critical chưa xử lý | Scan hoàn tất, không có Critical | Đạt |
+| Criterion | Pass Condition | Observed Result | Status |
+|---|---|---|---|
+| Unit suite | All mandatory tests pass | 1 business test failed due to fee calculation bug | Not met |
+| API error rate | No more than 0.5% | 0.2% on sufficient workload sample | Met |
+| p95 latency | No more than 500 ms | Collector missing data for this build | Not assessed |
+| Tenant isolation | Cannot read other tenant's data | Valid test reproduced unauthorized access | Not met |
+| Accessibility | Mandatory journeys usable via keyboard | Only automated check run; manual keyboard check missing | Insufficient evidence |
+| Dependency scan | Zero unresolved Critical vulnerabilities | Scan complete, zero Critical | Met |
 
-Không thể kết luận release đạt chỉ vì có ba tiêu chí đã đạt. Có hai tiêu chí chưa đạt và hai tiêu chí chưa có đủ bằng chứng. Nhóm cần:
+Release readiness cannot be concluded simply because three criteria passed. Two criteria are not met and two lack sufficient evidence. The team must:
 
-1. Sửa lỗi tính phí và lỗi phân quyền, sau đó chạy lại các regression test.
-2. Khôi phục collector, chạy lại workload hiệu năng trên đúng build.
-3. Hoàn tất kiểm tra bàn phím theo ma trận accessibility.
-4. Cập nhật quality gate với bằng chứng và trạng thái mới.
-5. Đưa ra quyết định phát hành theo chính sách bắt buộc và thẩm quyền đã định.
+1. Fix the fee calculation and authorization defects, then rerun regression tests.
+2. Restore the collector and rerun the performance workload on the exact build.
+3. Complete manual keyboard checks per the accessibility matrix.
+4. Update the quality gate with fresh evidence and statuses.
+5. Make the release decision per mandatory policies and defined authority.
 
-Nếu có quyết định chấp nhận một rủi ro còn lại, quyết định đó phải ghi rõ phạm vi, thời hạn và biện pháp giảm thiểu. Báo cáo vẫn giữ nguyên trạng thái bằng chứng thực tế.
+If a decision is made to accept a residual risk, that decision must specify scope, expiration, and mitigation measures. Reports must still preserve actual evidence statuses.
 
-## 11. Mẫu ghi nhận một tiêu chí chất lượng
+## 11. Quality Criterion Record Template
 
 ~~~text
-Criterion ID / tên:
-Thuộc tính chất lượng:
-Phạm vi và phiên bản:
-Điều kiện đạt:
-Phương pháp đánh giá:
-Ngưỡng đủ bằng chứng:
-Nguồn dữ liệu:
-Cửa sổ đánh giá:
+Criterion ID / Name:
+Quality Attribute:
+Scope and Version:
+Pass Condition:
+Evaluation Method:
+Evidence Sufficiency Threshold:
+Data Source:
+Evaluation Window:
 
-Dữ liệu thu được:
-- Số lượng mẫu:
-- Phạm vi đã bao phủ:
-- Thời điểm:
-- Build / environment:
-- Tính hợp lệ và giới hạn:
+Collected Data:
+- Sample Size:
+- Covered Scope:
+- Timestamp:
+- Build / Environment:
+- Validity and Limitations:
 
-Kết quả so với điều kiện đạt:
-Trạng thái: Met / Not met / Not assessed / Insufficient evidence / Blocked / N/A / Stale
-Lý do phân loại:
-Bằng chứng / liên kết:
+Comparison Against Pass Condition:
+Status: Met / Not met / Not assessed / Insufficient evidence / Blocked / N/A / Stale
+Classification Rationale:
+Evidence / Links:
 
-Khoảng trống còn lại:
-Hành động tiếp theo:
+Remaining Gaps:
+Next Action:
 Owner:
-Due date:
-Người phê duyệt / ngoại lệ (nếu có):
-Thời điểm đánh giá lại:
+Due Date:
+Approver / Exception (if any):
+Re-evaluation Date:
 ~~~
 
-## 12. Checklist phân biệt tiêu chí chưa đạt với dữ liệu đánh giá chưa có
+## 12. Checklist for Distinguishing Unmet Criteria from Missing Evaluation Data
 
-- [ ] Tiêu chí có điều kiện đạt, phạm vi và phương pháp rõ ràng.
-- [ ] Ngưỡng chất lượng sản phẩm được tách khỏi ngưỡng đủ bằng chứng.
-- [ ] Dữ liệu đúng phiên bản, môi trường và cửa sổ đánh giá.
-- [ ] Nguồn, schema, đơn vị và cách tính đã được xác minh.
-- [ ] Số lượng mẫu và độ bao phủ đáp ứng kế hoạch.
-- [ ] Dữ liệu thiếu không bị thay bằng giá trị 0 hoặc mặc định đạt.
-- [ ] Kết quả vi phạm ngưỡng với bằng chứng hợp lệ được đánh dấu Not met.
-- [ ] Thiếu dữ liệu, thiếu mẫu hoặc thiếu phạm vi được đánh dấu đúng trạng thái chưa đánh giá.
-- [ ] Test failure do môi trường được phân biệt với defect sản phẩm.
-- [ ] Phần đã đánh giá và chưa đánh giá được báo cáo riêng.
-- [ ] Mọi khoảng trống có nguyên nhân, owner, hành động và thời hạn.
-- [ ] Tiêu chí bắt buộc chưa có bằng chứng không bị âm thầm bỏ qua.
-- [ ] Ngoại lệ hoặc chấp nhận rủi ro có thẩm quyền, phạm vi và thời hạn rõ.
-- [ ] Dashboard công bố mẫu số và cách tính tỷ lệ.
-- [ ] Mọi thay đổi trạng thái có bằng chứng và lịch sử truy vết.
+- [ ] Criteria have clear pass conditions, scope, and methods.
+- [ ] Product quality thresholds are separated from evidence sufficiency thresholds.
+- [ ] Data matches version, environment, and evaluation window.
+- [ ] Sources, schemas, units, and formulas have been verified.
+- [ ] Sample sizes and coverage meet the plan.
+- [ ] Missing data is not replaced with 0 or defaulted to pass.
+- [ ] Threshold violations with valid evidence are marked Not met.
+- [ ] Missing data, missing samples, or missing scope are marked with the proper unassessed status.
+- [ ] Test failures caused by environment are separated from product defects.
+- [ ] Assessed and unassessed portions are reported separately.
+- [ ] Every gap has a cause, owner, action, and deadline.
+- [ ] Mandatory criteria lacking evidence are not silently skipped.
+- [ ] Exceptions or risk acceptances have clear authority, scope, and deadlines.
+- [ ] Dashboards publish denominators and rate calculation formulas.
+- [ ] Every status change has evidence and an audit trail.
 
-Phân biệt tiêu chí chưa đạt với dữ liệu đánh giá chưa có giúp báo cáo phản ánh đúng điều đã biết và điều chưa biết. Khi tiêu chí, ngưỡng bằng chứng, nguồn dữ liệu và trạng thái được định nghĩa rõ, nhóm có thể đưa ra quyết định chất lượng minh bạch, tập trung đúng hành động khắc phục và tránh cả hai sai lầm: tuyên bố đạt khi chưa có căn cứ hoặc quy lỗi cho sản phẩm khi phép đánh giá chưa hợp lệ.
+Distinguishing unmet criteria from missing evaluation data ensures reports reflect what is known versus unknown. When criteria, evidence thresholds, data sources, and statuses are clearly defined, teams make transparent quality decisions, focus on the right remediation actions, and avoid both pitfalls: claiming pass without basis or blaming the product when the evaluation itself was invalid.

@@ -1,18 +1,18 @@
-# Đối chiếu khái niệm vòng đời giữa Maven, Gradle và Ant
+# Comparing Lifecycle Concepts Across Maven, Gradle, and Ant
 
-Maven, Gradle và Ant đều tự động hóa quá trình biên dịch, kiểm thử, đóng gói và phân phối phần mềm Java. Tuy nhiên, mỗi công cụ tổ chức quá trình đó theo một mô hình khác nhau. Maven định nghĩa các lifecycle và phase, Gradle xây dựng task graph từ các task cùng quan hệ phụ thuộc, còn Ant để người viết build script tổ chức các target và task theo nhu cầu.
+Maven, Gradle, and Ant all automate compiling, testing, packaging, and distributing Java software. However, each tool organizes that process around a different model. Maven defines lifecycles and phases, Gradle builds a task graph from tasks and their dependencies, and Ant leaves it to the build script author to organize targets and tasks as needed.
 
-Khi đọc hoặc chuyển đổi một build, cần hiểu đúng đơn vị điều phối của từng công cụ. Maven phase, Gradle task và Ant target có thể tham gia cùng một công đoạn như biên dịch hoặc kiểm thử, nhưng chúng không tương đương một-một. Sự khác nhau nằm ở cách công việc được gắn vào quy trình, cách quan hệ trước-sau được khai báo và cách công cụ quyết định phần việc nào cần thực hiện.
+When reading or migrating a build, it is necessary to understand each tool's unit of orchestration. A Maven phase, a Gradle task, and an Ant target can participate in the same step such as compilation or testing, yet they are not one-to-one equivalents. The differences lie in how work is attached to the process, how before-and-after relationships are declared, and how the tool decides which work needs to run.
 
-## 1. Ba mô hình điều phối build
+## 1. Three Build Orchestration Models
 
-| Công cụ | Đơn vị điều phối chính | Cách mô tả quy trình | Nguồn quy ước phổ biến |
+| Tool | Primary orchestration unit | How the process is modeled | Common source of conventions |
 |---|---|---|---|
-| Maven | Lifecycle, phase và plugin goal | Một phase gọi các goal đã được bind; chạy phase sẽ chạy các phase đứng trước trong cùng lifecycle. | Lifecycle chuẩn và lifecycle mapping theo packaging. |
-| Gradle | Task và task graph | Task được nối bằng dependency, input/output provider và các quy tắc thứ tự. Gradle chỉ thực thi graph cần cho yêu cầu hiện tại. | Plugin như `java`, `application`, `base` và convention plugin của dự án. |
-| Ant | Target và task | Target gom các task; target có thể khai báo target phụ thuộc bằng `depends`. | Build file `build.xml` do dự án tự định nghĩa. |
+| Maven | Lifecycle, phase, and plugin goal | A phase invokes bound goals; running a phase runs preceding phases in the same lifecycle. | Standard lifecycles and lifecycle mappings by packaging. |
+| Gradle | Task and task graph | Tasks are wired via dependencies, input/output providers, and ordering rules. Gradle executes only the graph needed for the current request. | Plugins such as `java`, `application`, `base`, and project convention plugins. |
+| Ant | Target and task | Targets group tasks; a target can declare depended-on targets via `depends`. | Project-defined `build.xml` build file. |
 
-Có thể hình dung ba mô hình như sau:
+The three models can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -30,74 +30,75 @@ flowchart TD
     end
 ```
 
-Maven thường bắt đầu từ một quy trình chuẩn có sẵn. Gradle thường bắt đầu từ task mà người dùng yêu cầu rồi lần theo các quan hệ để tạo graph. Ant bắt đầu từ target được gọi và các target mà nó phụ thuộc. Đây là khác biệt cốt lõi để đọc log, dự đoán thứ tự và thiết kế build.
+Maven typically starts from a built-in standard workflow. Gradle typically starts from the task requested by the user and follows relationships to build a graph. Ant starts from the invoked target and the targets it depends on. This is a core difference for reading logs, predicting execution order, and designing builds.
 
-## 2. Maven: lifecycle, phase và plugin goal
+## 2. Maven: Lifecycles, Phases, and Plugin Goals
 
-Maven mô hình hóa quá trình build bằng các lifecycle. Một lifecycle là chuỗi các phase có thứ tự. Mỗi phase là một điểm trong quy trình; công việc cụ thể được thực hiện bởi các plugin goal được bind vào phase đó.
+Maven models the build process using lifecycles. A lifecycle is an ordered sequence of phases. Each phase is a point in the workflow; concrete work is performed by plugin goals bound to that phase.
 
-Ba lifecycle chuẩn thường gặp là:
+Three common standard lifecycles are:
 
-- **default:** quy trình chính để validate, biên dịch, kiểm thử, đóng gói và phân phối artifact.
-- **clean:** quy trình xóa các đầu ra của build trước đó.
-- **site:** quy trình tạo website và tài liệu dự án.
+- **default:** the main process for validating, compiling, testing, packaging, and distributing artifacts.
+- **clean:** the process for deleting outputs of a previous build.
+- **site:** the process for generating a project website and documentation.
 
-### 2.1. Các phase thường dùng trong default lifecycle
+### 2.1. Common Phases in the Default Lifecycle
 
-Một số phase quan trọng trong default lifecycle:
+Key phases in the default lifecycle:
 
-| Phase | Mục đích khái quát |
+| Phase | General purpose |
 |---|---|
-| `validate` | Kiểm tra project và thông tin cần thiết trước khi build. |
-| `initialize` | Chuẩn bị trạng thái ban đầu cho build. |
-| `generate-sources` | Tạo mã nguồn bổ sung nếu có. |
-| `process-resources` | Xử lý và sao chép tài nguyên chính. |
-| `compile` | Biên dịch mã nguồn chính. |
-| `process-classes` | Xử lý sau biên dịch, ví dụ bytecode enhancement nếu được cấu hình. |
-| `generate-test-sources` | Tạo mã nguồn kiểm thử nếu có. |
-| `process-test-resources` | Xử lý tài nguyên kiểm thử. |
-| `test-compile` | Biên dịch mã nguồn kiểm thử. |
-| `test` | Chạy unit test thông qua plugin test đã được bind. |
-| `prepare-package` | Chuẩn bị trước khi đóng gói. |
-| `package` | Tạo artifact như JAR hoặc WAR. |
-| `pre-integration-test` | Chuẩn bị môi trường cho integration test. |
-| `integration-test` | Chạy integration test theo cấu hình plugin. |
-| `post-integration-test` | Thu hồi hoặc dọn môi trường integration test. |
-| `verify` | Kiểm tra artifact và kết quả build theo các rule đã cấu hình. |
-| `install` | Cài artifact vào local Maven repository để project khác trên máy có thể sử dụng. |
-| `deploy` | Đẩy artifact lên remote repository. |
+| `validate` | Validate the project and required information before building. |
+| `initialize` | Prepare initial state for the build. |
+| `generate-sources` | Generate additional source code if any. |
+| `process-sources` | Process and copy main source code. |
+| `process-resources` | Process and copy main resources. |
+| `compile` | Compile main source code. |
+| `process-classes` | Post-process compiled output, e.g., bytecode enhancement if configured. |
+| `generate-test-sources` | Generate test source code if any. |
+| `process-test-resources` | Process test resources. |
+| `test-compile` | Compile test source code. |
+| `test` | Run unit tests through the bound test plugin. |
+| `prepare-package` | Prepare before packaging. |
+| `package` | Create an artifact such as a JAR or WAR. |
+| `pre-integration-test` | Prepare the environment for integration tests. |
+| `integration-test` | Run integration tests per plugin configuration. |
+| `post-integration-test` | Tear down or clean up the integration test environment. |
+| `verify` | Verify the artifact and build results according to configured rules. |
+| `install` | Install the artifact into the local Maven repository so other projects on the machine can use it. |
+| `deploy` | Push the artifact to a remote repository. |
 
-Danh sách trên là các phase theo thứ tự trong default lifecycle; còn plugin goal nào chạy ở từng phase phụ thuộc packaging và cấu hình project.
+The list above shows phases in order within the default lifecycle; which plugin goals run at each phase depends on packaging and project configuration.
 
-Khi gọi:
+When invoking:
 
 ```bash
 mvn test
 ```
 
-Maven chạy các phase trong default lifecycle từ đầu đến `test`, bao gồm những phase trước đó. Vì vậy, `mvn test` có thể thực hiện validate, xử lý resources, compile mã chính, xử lý test resources, compile test và sau đó chạy test.
+Maven runs phases in the default lifecycle from the start up to `test`, including preceding phases. Thus, `mvn test` may execute validate, resource processing, main code compilation, test resource processing, test compilation, and then run tests.
 
-Khi gọi:
+When invoking:
 
 ```bash
 mvn package
 ```
 
-Maven tiếp tục từ đầu default lifecycle đến phase `package`, do đó các công việc cần thiết trước đóng gói cũng được thực hiện. Tương tự, `mvn verify` đi qua các phase trước `verify`, còn `mvn install` đi qua cả `verify` và `install`.
+Maven proceeds from the start of the default lifecycle to the `package` phase, so tasks needed prior to packaging also execute. Similarly, `mvn verify` traverses phases before `verify`, while `mvn install` traverses both `verify` and `install`.
 
-`clean` thuộc lifecycle riêng. Lệnh:
+`clean` belongs to a separate lifecycle. The command:
 
 ```bash
 mvn clean package
 ```
 
-chạy phase `clean` của clean lifecycle rồi chạy default lifecycle đến `package`. Đây là cách phổ biến để xóa output cũ trước khi tạo artifact mới.
+runs the `clean` phase of the clean lifecycle and then runs the default lifecycle up to `package`. This is a common way to delete old outputs before producing a new artifact.
 
-### 2.2. Phase không phải plugin goal
+### 2.2. A Phase Is Not a Plugin Goal
 
-Phase là điểm điều phối trong lifecycle. Plugin goal mới là đơn vị thực hiện công việc cụ thể. Ví dụ, trong một project đóng gói JAR, lifecycle mapping thông thường gắn các goal tương ứng với xử lý resources, compiler, test và JAR vào những phase thích hợp.
+A phase is an orchestration point in a lifecycle. A plugin goal is the unit that performs concrete work. For instance, in a project packaged as a JAR, the normal lifecycle mapping binds goals corresponding to resource processing, compilation, testing, and JAR creation to the appropriate phases.
 
-Project có thể cấu hình plugin goal cụ thể trong `pom.xml`:
+A project can configure specific plugin goals in `pom.xml`:
 
 ```xml
 <build>
@@ -114,15 +115,15 @@ Project có thể cấu hình plugin goal cụ thể trong `pom.xml`:
 </build>
 ```
 
-Trong ví dụ, cấu hình compiler plugin xác định mục tiêu Java khi goal biên dịch được thực thi. Người dùng vẫn gọi phase `compile` hoặc phase cao hơn như `package`; Maven tìm goal đã bind vào phase để thực hiện.
+In this example, the compiler plugin configuration sets the Java target when the compilation goal executes. The user still invokes the `compile` phase or a later phase like `package`; Maven locates the goal bound to the phase to execute.
 
-Plugin goal cũng có thể được gọi trực tiếp theo dạng `plugin-prefix:goal`, nhưng khi đó người dùng đang gọi goal trực tiếp, không nhất thiết chạy toàn bộ các phase trước nó như khi gọi một phase của lifecycle.
+A plugin goal can also be invoked directly in the form `plugin-prefix:goal`, though in that case the user is invoking the goal directly and not necessarily running all preceding phases as when invoking a lifecycle phase.
 
-### 2.3. Packaging ảnh hưởng lifecycle mapping
+### 2.3. Packaging Affects Lifecycle Mapping
 
-Maven biết kiểu đóng gói qua phần tử `packaging`, chẳng hạn `jar`, `war` hoặc `pom`. Lifecycle mapping mặc định gắn các plugin goal khác nhau tùy packaging. Vì vậy, hai project có cùng phase `package` nhưng artifact tạo ra và công việc được gọi có thể khác nhau.
+Maven determines the packaging type via the `packaging` element, such as `jar`, `war`, or `pom`. Default lifecycle mappings bind different plugin goals depending on packaging. Therefore, two projects can share the same `package` phase yet produce different artifacts and execute different tasks.
 
-Ví dụ:
+For example:
 
 ```xml
 <project>
@@ -134,13 +135,13 @@ Ví dụ:
 </project>
 ```
 
-Với packaging `jar`, Maven dùng lifecycle mapping dành cho JAR để thực hiện các goal cần thiết, bao gồm tạo JAR ở phase `package`. Với `war`, mapping sẽ phục vụ việc tạo WAR. Plugin và cấu hình riêng của dự án có thể bổ sung hoặc thay thế hành vi mặc định.
+With `jar` packaging, Maven uses the lifecycle mapping for JARs to execute required goals, including producing a JAR in the `package` phase. With `war`, the mapping serves WAR creation. Project plugins and custom configuration can supplement or override default behavior.
 
-### 2.4. Maven multi-module
+### 2.4. Multi-Module Maven
 
-Trong dự án Maven nhiều module, reactor thu thập các project và sắp xếp thứ tự build dựa trên quan hệ giữa chúng, ví dụ dependency giữa module. Khi gọi phase ở root, Maven có thể thực hiện phase đó cho các module theo thứ tự reactor.
+In a multi-module Maven project, the reactor collects projects and orders the build based on relationships among them, such as inter-module dependencies. When invoking a phase at root, Maven can execute that phase across modules in reactor order.
 
-Ví dụ:
+For example:
 
 ```text
 parent/
@@ -151,13 +152,13 @@ parent/
     └── pom.xml
 ```
 
-Nếu `service` phụ thuộc vào `common`, reactor sẽ sắp xếp để `common` được build trước khi `service` cần artifact của nó. Maven có các tùy chọn chọn module, bỏ qua module hoặc build theo thứ tự đã xác định, nhưng thứ tự module vẫn chịu sự điều phối của reactor.
+If `service` depends on `common`, the reactor orders the build so `common` is built before `service` needs its artifact. Maven provides options to select modules, skip modules, or build in a specified order, yet module ordering remains orchestrated by the reactor.
 
-## 3. Gradle: lifecycle task và task graph
+## 3. Gradle: Lifecycle Tasks and the Task Graph
 
-Gradle không tổ chức quy trình Java bằng một danh sách phase tương đương default lifecycle của Maven. Gradle có các giai đoạn vận hành của chính build, thường được mô tả là initialization, configuration và execution. Trong giai đoạn execution, Gradle chạy task graph được tạo từ các task người dùng yêu cầu cùng các quan hệ phụ thuộc.
+Gradle does not organize the Java workflow with a list of phases equivalent to Maven's default lifecycle. Gradle has execution phases of the build itself, typically described as initialization, configuration, and execution. During the execution phase, Gradle runs a task graph built from the tasks requested by the user together with dependency relationships.
 
-Khi áp dụng Java Plugin:
+When applying the Java Plugin:
 
 ```groovy
 plugins {
@@ -165,23 +166,23 @@ plugins {
 }
 ```
 
-Gradle cung cấp nhiều task cho quy trình Java, ví dụ:
+Gradle provides numerous tasks for the Java workflow, for example:
 
-| Task | Vai trò |
+| Task | Role |
 |---|---|
-| `compileJava` | Biên dịch mã nguồn chính. |
-| `processResources` | Xử lý tài nguyên chính. |
-| `classes` | Gom các bước tạo đầu ra source set `main`. |
-| `compileTestJava` | Biên dịch mã nguồn kiểm thử. |
-| `processTestResources` | Xử lý tài nguyên kiểm thử. |
-| `testClasses` | Gom đầu ra của source set `test`. |
-| `test` | Chạy kiểm thử. |
-| `check` | Điểm tổng hợp các kiểm tra; Java Plugin nối task `test` vào đây. |
-| `jar` | Đóng gói JAR. |
-| `assemble` | Điểm tổng hợp các task tạo artifact. |
-| `build` | Điểm tổng hợp build, phụ thuộc vào `assemble` và `check`. |
+| `compileJava` | Compiles main source code. |
+| `processResources` | Processes main resources. |
+| `classes` | Aggregates steps producing `main` source set outputs. |
+| `compileTestJava` | Compiles test source code. |
+| `processTestResources` | Processes test resources. |
+| `testClasses` | Aggregates outputs of the `test` source set. |
+| `test` | Runs tests. |
+| `check` | Aggregation point for verification; the Java Plugin wires the `test` task here. |
+| `jar` | Packages JAR. |
+| `assemble` | Aggregation point for artifact-producing tasks. |
+| `build` | Build aggregation point, depending on `assemble` and `check`. |
 
-Ví dụ các quan hệ chính có thể hình dung như sau:
+An example of the core relationships can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -198,57 +199,57 @@ flowchart TD
     J --> K
 ```
 
-Sơ đồ là mô hình giản lược các quan hệ thường gặp của Java Plugin; plugin khác hoặc cấu hình riêng có thể thêm task và dependency.
+This diagram is a simplified model of common Java Plugin relationships; other plugins or custom configurations can add tasks and dependencies.
 
-### 3.1. Task graph được tạo theo yêu cầu
+### 3.1. The Task Graph Is Built on Demand
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew test
 ```
 
-Gradle đưa task `test` và các dependency cần thiết của nó vào graph. Những task không có đường phụ thuộc đến `test` sẽ không tự chạy chỉ vì chúng tồn tại trong project.
+Gradle places `test` and its required dependencies into the graph. Tasks with no dependency path to `test` do not run automatically just because they exist in the project.
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew build
 ```
 
-Gradle đưa `build` cùng các task phụ thuộc như `assemble` và `check` vào graph. Do `check` phụ thuộc `test`, kiểm thử nằm trong quy trình build. Các task độc lập có thể được thực thi theo thứ tự khác nhau hoặc song song nếu build cho phép.
+Gradle places `build` along with dependent tasks such as `assemble` and `check` into the graph. Because `check` depends on `test`, testing is part of the build workflow. Independent tasks may run in varying orders or in parallel if the build allows.
 
-Để nối task, Gradle có các cơ chế khác nhau:
+To connect tasks, Gradle provides different mechanisms:
 
-- `dependsOn`: khai báo dependency, task phụ thuộc sẽ đưa task kia vào graph.
-- Output provider truyền vào input: Gradle có thể suy ra implicit dependency từ task tạo output.
-- `mustRunAfter` và `shouldRunAfter`: điều khiển thứ tự khi cả hai task đã nằm trong graph, không tự đưa task kia vào graph.
-- `finalizedBy`: đăng ký task finalizer chạy sau task được finalize theo quy tắc của Gradle.
+- `dependsOn`: declares a dependency; the dependent task pulls the other task into the graph.
+- Output provider passed to input: Gradle can infer an implicit dependency from the task producing the output.
+- `mustRunAfter` and `shouldRunAfter`: control ordering when both tasks are already in the graph, without pulling the other task into the graph.
+- `finalizedBy`: registers a finalizer task that runs after the finalized task according to Gradle's rules.
 
-Do đó, Gradle task graph vừa thể hiện công việc cần chạy, vừa thể hiện quan hệ dữ liệu và thứ tự. Người thiết kế task cần khai báo input/output đúng để Gradle có thể tối ưu incremental build, up-to-date checking và build cache.
+Thus, a Gradle task graph captures both work to run and data/ordering relationships. Task authors should declare accurate inputs/outputs so Gradle can optimize incremental builds, up-to-date checking, and the build cache.
 
-### 3.2. Lifecycle task là điểm quy ước, không phải phase
+### 3.2. Lifecycle Tasks Are Convention Points, Not Phases
 
-Các task như `check`, `assemble` và `build` thường được gọi là lifecycle task vì chúng gom hoặc điều phối nhiều công việc. Chúng là task bình thường trong task graph, có thể phụ thuộc vào các task khác và có thể được plugin mở rộng.
+Tasks such as `check`, `assemble`, and `build` are often called lifecycle tasks because they aggregate or coordinate multiple pieces of work. They are normal tasks within the task graph, can depend on other tasks, and can be extended by plugins.
 
-Ví dụ, plugin chất lượng mã có thể gắn task lint vào `check`. Plugin đóng gói bổ sung có thể gắn artifact vào `assemble`. Điều đó cho phép các plugin mở rộng lifecycle task mà không phải chèn công việc vào một chuỗi phase cố định.
+For example, a code quality plugin can wire a lint task into `check`. An extra packaging plugin can attach an artifact to `assemble`. This lets plugins extend lifecycle tasks without inserting work into a fixed sequence of phases.
 
-### 3.3. Multi-project Gradle
+### 3.3. Multi-Project Gradle
 
-Gradle multi-project build tổ chức project theo cấu trúc được khai báo trong `settings.gradle`. Task có thể được định danh bằng đường dẫn, ví dụ:
+Gradle multi-project builds organize projects according to the structure declared in `settings.gradle`. Tasks can be addressed by path, for example:
 
 ```bash
 ./gradlew :service:test
 ./gradlew :common:build
 ```
 
-Quan hệ project dependency và task dependency có thể khiến task ở project khác tham gia graph. Tuy nhiên, không nên giả định gọi `:service:test` sẽ chạy mọi task của mọi project; Gradle chỉ đưa các dependency cần thiết vào graph.
+Project dependencies and task dependencies can cause tasks in other projects to join the graph. However, do not assume calling `:service:test` runs every task in every project; Gradle includes only the required dependencies in the graph.
 
-## 4. Ant: target và task trong build.xml
+## 4. Ant: Targets and Tasks in `build.xml`
 
-Ant tổ chức build bằng các target. Mỗi target là một nhóm thao tác, bên trong chứa các task như `mkdir`, `javac`, `copy`, `jar`, `delete` hoặc task do người dùng/plugin cung cấp.
+Ant organizes builds using targets. Each target is a group of operations containing tasks such as `mkdir`, `javac`, `copy`, `jar`, `delete`, or tasks provided by users/plugins.
 
-Một build file có thể khai báo target mặc định và quan hệ `depends`:
+A build file can declare a default target and `depends` relationships:
 
 ```xml
 <project name="sample-app" default="package" basedir=".">
@@ -279,21 +280,21 @@ Một build file có thể khai báo target mặc định và quan hệ `depends
 </project>
 ```
 
-Khi gọi:
+When invoking:
 
 ```bash
 ant package
 ```
 
-Ant thực hiện các target mà `package` phụ thuộc, theo thứ tự dependency: `prepare`, `compile`, rồi `package`. Trong từng target, các task được thực hiện theo thứ tự khai báo.
+Ant executes the targets that `package` depends on, in dependency order: `prepare`, `compile`, and then `package`. Within each target, tasks execute in declaration order.
 
-Nếu chạy `ant` mà không chỉ định target, Ant dùng target được đặt trong thuộc tính `default` của phần tử `project`. Trong ví dụ, target mặc định là `package`.
+If `ant` is run without specifying a target, Ant uses the target set in the `default` attribute of the `project` element. In this example, the default target is `package`.
 
-### 4.1. Ant không áp đặt một lifecycle chuẩn cho Java
+### 4.1. Ant Does Not Impose a Standard Java Lifecycle
 
-Tên target `clean`, `compile`, `test`, `package` là quy ước do người viết build file chọn. Ant không bắt buộc mọi project phải có các target này hoặc phải tổ chức chúng theo cùng một chuỗi. Một dự án có thể đặt tên target theo quy trình riêng, miễn là các quan hệ và task được định nghĩa rõ.
+Target names `clean`, `compile`, `test`, and `package` are conventions chosen by the build file author. Ant does not force every project to have these targets or organize them in the same chain. A project can name targets according to its own workflow, provided relationships and tasks are clearly defined.
 
-Ví dụ target kiểm thử có thể dùng task JUnit do Ant cung cấp qua thư viện mở rộng tương ứng:
+For example, a test target can use the JUnit task provided by Ant via the corresponding extension library:
 
 ```xml
 <target name="test" depends="compile-tests">
@@ -310,110 +311,110 @@ Ví dụ target kiểm thử có thể dùng task JUnit do Ant cung cấp qua th
 </target>
 ```
 
-Đoạn này minh họa cách tổ chức target; để chạy được cần cấu hình target `compile-tests`, thư mục test classes, JUnit và task implementation tương ứng trên Ant runtime. Không phải mọi cài đặt Ant mặc định đều có sẵn task JUnit.
+This snippet illustrates how to organize a target; to run it, you must configure the `compile-tests` target, test classes directory, JUnit, and corresponding task implementation on the Ant runtime. Not every default Ant installation includes the JUnit task out of the box.
 
-### 4.2. Target dependency và điều kiện
+### 4.2. Target Dependencies and Conditions
 
-`depends` cho biết target cần các target khác chạy trước. Ant cũng hỗ trợ điều kiện `if` và `unless` dựa trên property để quyết định target có được thực thi hay không.
+`depends` indicates that a target needs other targets to run beforehand. Ant also supports `if` and `unless` conditions based on properties to decide whether a target executes.
 
-Một điểm cần lưu ý: target dependency không phải task graph có input/output metadata như Gradle. Ant thường thực hiện target được yêu cầu cùng các target phụ thuộc; một số task cụ thể như `javac` hoặc `copy` có thể dùng timestamp để tránh xử lý lại file không thay đổi. Đây là tối ưu ở cấp task cụ thể, không phải một mô hình up-to-date chung cho mọi target.
+One point to keep in mind: target dependencies are not a task graph with input/output metadata like Gradle. Ant generally runs the requested target along with its dependency targets; certain specific tasks such as `javac` or `copy` may use timestamps to avoid reprocessing unchanged files. This is a per-task optimization, not a unified up-to-date model across all targets.
 
-## 5. So sánh cùng một quy trình Java
+## 5. Comparing the Same Java Workflow
 
-Giả sử một project cần thực hiện các bước:
+Suppose a project needs to perform these steps:
 
-1. Chuẩn bị thư mục đầu ra.
-2. Biên dịch mã nguồn chính.
-3. Biên dịch và chạy unit test.
-4. Tạo JAR.
-5. Kiểm tra artifact trước khi phát hành.
+1. Prepare the output directory.
+2. Compile main source code.
+3. Compile and run unit tests.
+4. Create a JAR.
+5. Verify the artifact before release.
 
-Ba công cụ thể hiện quy trình theo cách khác nhau:
+The three tools express the workflow differently:
 
-| Công đoạn | Maven | Gradle | Ant |
+| Step | Maven | Gradle | Ant |
 |---|---|---|---|
-| Chuẩn bị | Các phase đầu lifecycle và plugin goal được bind. | Task dependency của các task biên dịch/kiểm thử. | Target `prepare` do build file định nghĩa. |
-| Biên dịch mã chính | Phase `compile`, thường gọi compiler plugin goal. | Task `compileJava`. | Target `compile` chứa task `javac`. |
-| Biên dịch test | Phase `test-compile`. | Task `compileTestJava`. | Target `compile-tests` tự định nghĩa, thường dùng `javac`. |
-| Chạy unit test | Phase `test`, thường gọi Surefire plugin. | Task `test`. | Target `test` gọi JUnit task hoặc chương trình kiểm thử phù hợp. |
-| Đóng gói | Phase `package`, goal tùy packaging. | Task `jar` và lifecycle task `assemble`. | Target `package` chứa task `jar`. |
-| Kiểm tra tổng hợp | Phase `verify` và các goal đã bind. | Lifecycle task `check`, có thể gom nhiều task kiểm tra. | Target như `verify` do dự án tự định nghĩa. |
-| Phân phối | Phase `install` hoặc `deploy`. | Task publish do plugin publishing cung cấp và được gọi theo cấu hình. | Target upload/deploy do build file hoặc task mở rộng định nghĩa. |
+| Preparation | Early lifecycle phases and bound plugin goals. | Task dependencies of compile/test tasks. | `prepare` target defined by the build file. |
+| Compile main code | `compile` phase, typically invoking compiler plugin goal. | `compileJava` task. | `compile` target containing `javac` task. |
+| Compile tests | `test-compile` phase. | `compileTestJava` task. | Custom `compile-tests` target, typically using `javac`. |
+| Run unit tests | `test` phase, typically invoking Surefire plugin. | `test` task. | `test` target invoking JUnit task or appropriate test runner. |
+| Packaging | `package` phase, goal depends on packaging. | `jar` task and `assemble` lifecycle task. | `package` target containing `jar` task. |
+| Aggregate verification | `verify` phase and bound goals. | `check` lifecycle task, which can group multiple verification tasks. | Project-defined target such as `verify`. |
+| Distribution | `install` or `deploy` phase. | Publish tasks provided by publishing plugins and invoked per configuration. | Upload/deploy target defined by build file or extension tasks. |
 
-Điểm giống nhau là cả ba đều có thể biểu diễn một chuỗi công việc với quan hệ trước-sau. Điểm khác là Maven có lifecycle phase chuẩn; Gradle có task graph được tạo từ task dependency và plugin; Ant để build file tự định nghĩa target và quy ước.
+The similarity is that all three can represent a sequence of work with before-and-after relationships. The difference is that Maven has standard lifecycle phases; Gradle has a task graph built from task dependencies and plugins; and Ant leaves targets and conventions to the build file.
 
-## 6. Cùng một lệnh có ý nghĩa khác nhau
+## 6. The Same Command Name Has Different Meanings
 
-Không nên chỉ nhìn tên lệnh hoặc tên công đoạn để kết luận hai công cụ đang làm cùng một lượng công việc.
+Do not judge solely by command names or step names to conclude that two tools are performing the same amount of work.
 
-| Ý định | Maven | Gradle | Ant |
+| Intent | Maven | Gradle | Ant |
 |---|---|---|---|
-| Chạy kiểm thử | `mvn test` | `./gradlew test` | `ant test` nếu build file định nghĩa target đó. |
-| Đóng gói | `mvn package` | `./gradlew assemble` hoặc task artifact cụ thể như `jar` | `ant package` nếu có target tương ứng. |
-| Kiểm tra build | `mvn verify` | `./gradlew check` | `ant verify` nếu có target tương ứng. |
-| Xóa output | `mvn clean` | `./gradlew clean` | `ant clean` nếu build file định nghĩa target. |
-| Build tổng thể | Thường là `mvn verify` hoặc `mvn install` tùy mục tiêu | `./gradlew build` | Target mặc định hoặc target tổng hợp do dự án định nghĩa. |
+| Run tests | `mvn test` | `./gradlew test` | `ant test` if the build file defines that target. |
+| Package | `mvn package` | `./gradlew assemble` or specific artifact task like `jar` | `ant package` if a corresponding target exists. |
+| Verify build | `mvn verify` | `./gradlew check` | `ant verify` if a corresponding target exists. |
+| Delete outputs | `mvn clean` | `./gradlew clean` | `ant clean` if the build file defines the target. |
+| Overall build | Usually `mvn verify` or `mvn install` depending on target | `./gradlew build` | Default target or project-defined aggregate target. |
 
-Các lệnh trên chỉ là cách đối chiếu ý định phổ biến. Ví dụ, `mvn package` chạy qua toàn bộ phase trước package, trong khi `./gradlew assemble` chỉ chạy task graph phụ thuộc vào `assemble`; `ant package` chỉ làm đúng các target mà build file khai báo. Vì vậy, phải xem cấu hình thực tế trước khi thay thế lệnh trong CI.
+The commands above are merely common intent mappings. For example, `mvn package` runs through all phases prior to package, whereas `./gradlew assemble` runs only the task graph depended on by `assemble`; `ant package` runs only the exact targets declared in the build file. Therefore, inspect actual configuration before swapping commands in CI.
 
-## 7. Khác biệt về incremental build và trạng thái đầu ra
+## 7. Differences in Incremental Builds and Output State
 
-Ba công cụ đều có thể tránh một số công việc thừa, nhưng cơ chế khác nhau.
+All three tools can avoid some redundant work, yet their mechanisms differ.
 
 ### 7.1. Maven
 
-Maven điều phối goal qua lifecycle. Plugin goal có thể có logic riêng để kiểm tra timestamp, input hoặc output và bỏ qua một phần công việc khi không cần. Tuy nhiên, không nên hiểu phase như một đơn vị cache tổng quát. Maven không mặc định xây dựng task input/output graph theo mô hình Gradle cho mọi plugin goal.
+Maven orchestrates goals through lifecycles. Plugin goals can have their own logic to check timestamps, inputs, or outputs and skip part of the work when unnecessary. However, a phase should not be understood as a general-purpose cache unit. Maven does not by default build a Gradle-style task input/output graph for every plugin goal.
 
 ### 7.2. Gradle
 
-Gradle task có thể khai báo input/output. Từ đó Gradle hỗ trợ:
+Gradle tasks can declare inputs/outputs. From that, Gradle supports:
 
-- **Up-to-date checking:** bỏ qua task khi input và output phù hợp với trạng thái đã ghi nhận.
-- **Incremental execution:** task được thiết kế incremental có thể chỉ xử lý phần input thay đổi.
-- **Build cache:** khôi phục output từ cache khi task đủ điều kiện và cache key phù hợp.
-- **Task graph:** dùng dependency để đảm bảo producer chạy trước consumer.
+- **Up-to-date checking:** skips a task when inputs and outputs match recorded state.
+- **Incremental execution:** tasks designed to be incremental can process only changed inputs.
+- **Build cache:** restores outputs from cache when a task is eligible and the cache key matches.
+- **Task graph:** uses dependencies to ensure producers run before consumers.
 
-Các khả năng này phụ thuộc vào việc task khai báo chính xác input/output và không che giấu dữ liệu ảnh hưởng kết quả.
+These capabilities depend on tasks accurately declaring inputs/outputs and not hiding data that affects results.
 
 ### 7.3. Ant
 
-Ant điều phối target bằng `depends` và thực hiện task bên trong target. Một số task như `javac`, `copy` có thể so sánh timestamp để tránh xử lý file không thay đổi. Nhưng Ant không tự áp dụng một mô hình input/output và build cache thống nhất cho tất cả target. Người viết build file phải hiểu hành vi của từng task và tổ chức output/cleanup.
+Ant orchestrates targets via `depends` and executes tasks inside targets. Certain tasks such as `javac` and `copy` can compare timestamps to skip unchanged files. However, Ant does not automatically apply a unified input/output and build-cache model to all targets. Build file authors must understand each task's behavior and organize outputs and cleanup.
 
-## 8. Khác biệt khi mở rộng build
+## 8. Differences When Extending a Build
 
-### Maven: mở rộng qua plugin và lifecycle binding
+### Maven: Extending via Plugins and Lifecycle Bindings
 
-Muốn thêm code generation, kiểm tra chất lượng hoặc đóng gói đặc biệt, dự án thường cấu hình plugin và gắn goal vào phase phù hợp. Người đọc có thể xác định công việc bằng cách xem phase, plugin và goal trong `pom.xml` cùng lifecycle mapping của packaging.
+To add code generation, quality checks, or specialized packaging, projects usually configure plugins and bind goals to appropriate phases. Readers can identify work by inspecting phases, plugins, and goals in `pom.xml` along with packaging lifecycle mappings.
 
-### Gradle: mở rộng qua plugin và task
+### Gradle: Extending via Plugins and Tasks
 
-Plugin có thể đăng ký task, khai báo input/output và nối chúng vào lifecycle task như `check`, `assemble` hoặc `build`. Convention plugin cho phép nhóm chuẩn hóa cách các project áp dụng công việc. Việc nối task bằng provider output/input giúp dependency dữ liệu rõ ràng.
+Plugins can register tasks, declare inputs/outputs, and wire them into lifecycle tasks such as `check`, `assemble`, or `build`. Convention plugins allow teams to standardize how projects apply work. Connecting tasks via output/input providers makes data dependencies explicit.
 
-### Ant: mở rộng qua target và task
+### Ant: Extending via Targets and Tasks
 
-Người viết build file thêm target, khai báo `depends`, rồi đặt các task thực thi bên trong. Có thể tái sử dụng macro, import build file hoặc gọi build con. Quy ước và cấu trúc phụ thuộc thuộc trách nhiệm của dự án.
+Build file authors add targets, declare `depends`, and place executable tasks inside. Macros, imported build files, or sub-builds can be reused. Conventions and dependency structure remain the project's responsibility.
 
-## 9. Chuyển đổi tư duy khi đọc build của công cụ khác
+## 9. Shifting Mental Models When Reading Another Tool's Build
 
-Khi đọc một build Maven, hãy bắt đầu từ phase được gọi, xác định lifecycle tương ứng, packaging và các plugin goal đã bind. Không nên chỉ tìm một dòng plugin rồi giả định nó là toàn bộ quy trình.
+When reading a Maven build, start from the invoked phase, identify the corresponding lifecycle, packaging, and bound plugin goals. Do not look at a single plugin block and assume it is the entire workflow.
 
-Khi đọc một build Gradle, hãy bắt đầu từ task người dùng yêu cầu, sau đó lần theo `dependsOn`, output provider, plugin và lifecycle task. Có thể dùng `--dry-run` để xem task graph dự kiến và `--info` để hiểu task outcome.
+When reading a Gradle build, start from the user-requested task, then trace `dependsOn`, output providers, plugins, and lifecycle tasks. You can use `--dry-run` to preview the planned task graph and `--info` to understand task outcomes.
 
-Khi đọc một build Ant, hãy bắt đầu từ target được gọi hoặc target mặc định, xem thuộc tính `depends`, rồi lần lượt đọc các task bên trong từng target. Kiểm tra thêm property conditions `if`/`unless` và macro/import nếu build được chia thành nhiều file.
+When reading an Ant build, start from the invoked target or default target, inspect `depends` attributes, and read the tasks inside each target sequentially. Also check property conditions `if`/`unless` and macros/imports if the build is split across multiple files.
 
-Một số câu hỏi giúp so sánh đúng:
+Questions that aid accurate comparison:
 
-- Công việc nào được yêu cầu trực tiếp: phase, task hay target?
-- Công cụ có tự chạy các bước trước đó không, và theo cơ chế nào?
-- Plugin goal, task hoặc target nào thực sự biên dịch, test và đóng gói?
-- Quan hệ dữ liệu giữa file được tạo và file được đọc được khai báo ở đâu?
-- Việc nào được chạy lại, bỏ qua hoặc lấy từ cache khi input không đổi?
-- Task/goal/target nào có side effect như upload, deploy hoặc cập nhật hệ thống ngoài?
-- Khi build chạy trên workspace sạch, quy trình có tạo đủ mọi đầu vào cần thiết không?
+- Which work is requested directly: a phase, task, or target?
+- Does the tool automatically run preceding steps, and by what mechanism?
+- Which plugin goal, task, or target actually compiles, tests, and packages?
+- Where are data relationships between generated files and read files declared?
+- What gets re-run, skipped, or restored from cache when inputs do not change?
+- Which task/goal/target has side effects such as uploading, deploying, or updating external systems?
+- When the build runs on a clean workspace, does the process generate all necessary inputs?
 
-## 10. Ví dụ đối chiếu lệnh trong CI
+## 10. Example CI Command Comparison
 
-Giả sử pipeline cần xóa output cũ, chạy test và tạo JAR. Cấu hình có thể tương ứng như sau:
+Suppose a pipeline needs to delete old outputs, run tests, and produce a JAR. Configurations might correspond as follows:
 
 **Maven**
 
@@ -421,7 +422,7 @@ Giả sử pipeline cần xóa output cũ, chạy test và tạo JAR. Cấu hìn
 mvn clean package
 ```
 
-Maven chạy clean lifecycle để xóa output, sau đó chạy default lifecycle đến `package`. Unit test được thực hiện ở phase `test` nếu plugin goal tương ứng được bind và không bị skip bởi cấu hình.
+Maven runs the clean lifecycle to delete outputs, then runs the default lifecycle up to `package`. Unit tests execute during the `test` phase if the corresponding plugin goal is bound and not skipped by configuration.
 
 **Gradle**
 
@@ -429,7 +430,7 @@ Maven chạy clean lifecycle để xóa output, sau đó chạy default lifecycl
 ./gradlew clean build
 ```
 
-Gradle chạy task `clean` và task `build`. Với Java Plugin, `build` phụ thuộc `assemble` và `check`, do đó bao gồm đóng gói và các kiểm tra gắn với `check`, trong đó có `test`. Nếu chỉ muốn tạo artifact mà không chạy kiểm tra tổng hợp, có thể gọi `assemble`; nhưng pipeline cần xác định rõ khi nào test là điều kiện bắt buộc.
+Gradle runs the `clean` task and the `build` task. With the Java Plugin, `build` depends on `assemble` and `check`, thus including packaging and checks wired to `check`, among them `test`. If you only want to produce artifacts without running aggregate verification, you can invoke `assemble`; however, the pipeline must make clear when tests are mandatory.
 
 **Ant**
 
@@ -437,33 +438,33 @@ Gradle chạy task `clean` và task `build`. Với Java Plugin, `build` phụ th
 ant clean package
 ```
 
-Lệnh này chỉ tương đương về ý định nếu `build.xml` định nghĩa target `clean` và `package` với dependency thích hợp, đồng thời target `package` gọi các bước compile/test mà nhóm yêu cầu. Ant không tự thêm unit test vào target package nếu build file không khai báo.
+This command matches the intent only if `build.xml` defines `clean` and `package` targets with appropriate dependencies, and the `package` target invokes the compile/test steps required by the team. Ant does not automatically add unit tests to the package target if the build file does not declare them.
 
-Trong CI, điều cần bảo đảm là hợp đồng công việc: clean output, compile, test, package và kiểm tra kết quả. Tên lệnh không tự chứng minh tất cả bước đó đã diễn ra.
+In CI, what must be guaranteed is the work contract: clean outputs, compile, test, package, and inspect results. Command names alone do not prove all of those steps occurred.
 
-## 11. Bảng tóm tắt các khái niệm dễ nhầm
+## 11. Summary Table of Commonly Confused Concepts
 
-| Khái niệm | Maven | Gradle | Ant |
+| Concept | Maven | Gradle | Ant |
 |---|---|---|---|
-| Điểm điều phối | Phase trong lifecycle | Task graph | Target dependencies |
-| Công việc thực thi | Plugin goal | Task action | Ant task |
-| Thứ tự | Thứ tự phase và goal binding | Dependency và ordering rule | `depends` và thứ tự task trong target |
-| Quy trình chuẩn | Lifecycle chuẩn, phụ thuộc packaging mapping | Plugin cung cấp task và lifecycle task | Build file tự định nghĩa |
-| Đóng gói Java | Goal gắn vào `package` | `jar`, `war` hoặc task artifact tương ứng | Task `jar`/`war` trong target |
-| Kiểm thử | Goal gắn vào `test` và các phase liên quan | Task `test` được nối vào `check` | Target kiểm thử do build file định nghĩa |
-| Xóa output | Clean lifecycle | Task `clean` | Target `clean` nếu có |
-| Mô hình input/output chung | Không tương đương mô hình task property của Gradle | Task input/output là phần cốt lõi của mô hình task | Phụ thuộc vào task cụ thể và cấu hình build file |
+| Orchestration point | Phase in a lifecycle | Task graph | Target dependencies |
+| Executable work | Plugin goal | Task action | Ant task |
+| Ordering | Phase order and goal binding | Dependencies and ordering rules | `depends` and task order inside targets |
+| Standard workflow | Standard lifecycles, dependent on packaging mapping | Plugins provide tasks and lifecycle tasks | Defined by build file itself |
+| Java packaging | Goal bound to `package` | `jar`, `war`, or corresponding artifact task | `jar`/`war` task inside a target |
+| Testing | Goal bound to `test` and related phases | `test` task wired to `check` | Test target defined by build file |
+| Output cleanup | Clean lifecycle | `clean` task | `clean` target if defined |
+| General input/output model | Not equivalent to Gradle's task property model | Task inputs/outputs are core to the task model | Depends on specific tasks and build file configuration |
 
-## 12. Nguyên tắc khi so sánh hoặc chuyển đổi
+## 12. Principles When Comparing or Migrating
 
-- So sánh **hành vi thực tế** của build, không chỉ so sánh tên `test`, `package`, `build`.
-- Với Maven, xác định lifecycle, phase, packaging và plugin goal đã bind.
-- Với Gradle, lần theo task graph, task dependency và input/output provider.
-- Với Ant, lần theo target được gọi, `depends`, property condition và task bên trong.
-- Kiểm tra cả unit test, integration test, kiểm tra chất lượng và đóng gói; chúng có thể được nối vào những điểm khác nhau.
-- Xác định rõ output nào được tạo, ai tiêu thụ nó và liệu dependency dữ liệu có được mô tả đầy đủ không.
-- Kiểm tra hành vi trên workspace sạch và CI, vì file cũ có thể che giấu dependency bị thiếu.
-- Xem riêng các tác vụ publish/deploy vì chúng có side effect bên ngoài và chính sách retry/cache khác với compile/package.
-- Khi chuyển đổi, giữ nguyên hợp đồng đầu ra và tiêu chí pass/fail của pipeline trước khi tối ưu cấu trúc build.
+- Compare **actual build behavior**, not merely the names `test`, `package`, `build`.
+- For Maven, identify lifecycle, phase, packaging, and bound plugin goals.
+- For Gradle, trace the task graph, task dependencies, and input/output providers.
+- For Ant, trace the invoked target, `depends`, property conditions, and inner tasks.
+- Check unit tests, integration tests, quality checks, and packaging alike; they may be wired at different points.
+- Clearly identify which outputs are created, who consumes them, and whether data dependencies are fully described.
+- Verify behavior on a clean workspace and CI, since stale files can mask missing dependencies.
+- Review publish/deploy tasks separately since they have external side effects and different retry/cache policies from compile/package.
+- When migrating, preserve the pipeline's output contract and pass/fail criteria before optimizing build structure.
 
-Maven, Gradle và Ant cùng phục vụ tự động hóa build Java nhưng dùng những mô hình điều phối khác nhau. Maven đi theo lifecycle phase và plugin goal; Gradle tạo task graph từ dependency và luồng dữ liệu; Ant chạy target theo dependency do build file định nghĩa. Hiểu đúng các đơn vị này giúp đọc quy trình, điều tra lỗi và chuyển đổi build mà không vô tình bỏ qua bước kiểm thử, đóng gói hoặc kiểm tra chất lượng.
+Maven, Gradle, and Ant all serve to automate Java builds, yet use distinct orchestration models. Maven follows lifecycle phases and plugin goals; Gradle builds a task graph from dependencies and data flow; Ant runs targets according to build-file-defined dependencies. Understanding these units accurately helps read workflows, investigate failures, and migrate builds without accidentally dropping testing, packaging, or quality verification steps.

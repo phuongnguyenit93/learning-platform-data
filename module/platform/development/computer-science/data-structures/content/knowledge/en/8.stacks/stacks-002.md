@@ -1,20 +1,20 @@
-# Ngăn xếp bằng mảng cố định hoặc mảng động
+# Fixed-Size and Dynamic Array-Backed Stacks
 
-**Ngăn xếp (stack)** là cấu trúc dữ liệu theo nguyên tắc **vào sau, ra trước** (*Last In, First Out — LIFO*). Người dùng chỉ thêm, lấy hoặc quan sát phần tử ở **đỉnh** (*top*) của ngăn xếp. Hai cách biểu diễn phổ biến là **mảng cố định** và **mảng động**: cả hai đều lưu các phần tử theo chỉ số trên một vùng bộ nhớ liên tiếp, nhưng khác nhau về giới hạn sức chứa và chi phí mở rộng.
+A **stack** is a data structure following the **Last In, First Out (LIFO)** principle. Users only add, remove, or inspect elements at the **top** of the stack. Two common representations are a **fixed-size array** and a **dynamic array**: both store elements by index in a contiguous memory region, but they differ in capacity limits and resizing costs.
 
-Bài học thuộc chương **Ngăn xếp** của mô-đun cấu trúc dữ liệu. Mục tiêu là hiểu mối liên hệ giữa **bất biến, thao tác, thời gian và bộ nhớ**, để biết lúc nào nên chọn mảng cố định, mảng động hay một cấu trúc thay thế như danh sách liên kết. Cách tư duy này cũng hữu ích khi học mảng, queue, bảng băm, cây, heap và đồ thị.
+This lesson belongs to the **Stacks** chapter of the data structures module. Its goal is to clarify the relationship between **invariants, operations, time, and space**, so you know when to choose a fixed array, a dynamic array, or an alternative structure such as a linked list. This way of thinking is also useful when studying arrays, queues, hash tables, trees, heaps, and graphs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Biểu diễn stack bằng mảng và biến đếm hoặc chỉ số đỉnh.
-2. Thực hiện **push, pop, peek, size, is_empty** theo đúng LIFO.
-3. Xử lý **overflow** (thêm khi đã đầy) và **underflow** (lấy khi đang rỗng).
-4. Giải thích vì sao thao tác thêm cuối mảng động thường có chi phí **O(1) khấu hao**, nhưng một lần riêng lẻ có thể **O(n)**.
-5. So sánh bộ nhớ, tính cục bộ dữ liệu, vòng đời tham chiếu và tính phù hợp với ứng dụng.
+1. Represent a stack using an array and a counter or top index.
+2. Implement **push, pop, peek, size, and is_empty** strictly according to LIFO.
+3. Handle **overflow** (pushing when full) and **underflow** (popping when empty).
+4. Explain why appending to a dynamic array usually has **O(1) amortized** cost, while an individual call can be **O(n)**.
+5. Compare memory, data locality, reference lifetimes, and application suitability.
 
-## 1. Đặc tả logic của stack và quy tắc LIFO
+## 1. Logical Specification of a Stack and the LIFO Rule
 
-Giả sử lần lượt thêm A, B, C vào một stack rỗng:
+Suppose we push A, B, and C onto an empty stack in order:
 
 ~~~text
 push(A)           push(B)           push(C)
@@ -29,102 +29,102 @@ push(A)           push(B)           push(C)
                                      │  A  │
                                      └─────┘
 
-pop() trả C; pop() tiếp theo trả B; pop() cuối trả A.
+pop() returns C; the next pop() returns B; the final pop() returns A.
 ~~~
 
-| Phép toán | Đặc tả | Ví dụ trên stack [A, B, C] (đáy tới đỉnh) |
+| Operation | Specification | Example on stack [A, B, C] (bottom to top) |
 | --- | --- | --- |
-| **push(x)** | Đưa x lên đỉnh | push(D) cho [A, B, C, D] |
-| **pop()** | Trả về và loại bỏ đỉnh | Trả C, còn [A, B] |
-| **peek()** hoặc **top()** | Đọc đỉnh, không xóa | Trả C, stack không đổi |
-| **is_empty()** | Kiểm tra rỗng | Sai |
-| **size()** | Số phần tử hiện có | 3 |
-| **is_full()** | Đã dùng hết sức chứa hiện tại hay chưa? | Chỉ áp dụng khi đã định nghĩa capacity |
+| **push(x)** | Place x on top | push(D) yields [A, B, C, D] |
+| **pop()** | Return and remove the top | Returns C, leaving [A, B] |
+| **peek()** or **top()** | Read the top without removing | Returns C, stack unchanged |
+| **is_empty()** | Check whether empty | False |
+| **size()** | Current element count | 3 |
+| **is_full()** | Has the current capacity been exhausted? | Applies only when capacity is defined |
 
-**Stack là hợp đồng hành vi**, không phải tên của một cách cấp phát bộ nhớ. Dù mảng có khả năng truy cập ngẫu nhiên, một API stack không nên cho phép chèn/xóa tùy ý ở giữa nếu mục tiêu là bảo đảm LIFO.
+**A stack is a behavioral contract**, not the name of a memory allocation strategy. Even though an array supports random access, a stack API should not allow arbitrary insertion/removal in the middle if the goal is to guarantee LIFO.
 
-Đặc tả còn phải nói rõ lỗi được biểu diễn thế nào. Ví dụ, khi stack rỗng, pop có thể trả trạng thái thất bại, ném ngoại lệ hoặc trả một kiểu giá trị có/không. Không thể dùng giá trị 0 để báo rỗng nếu 0 cũng là dữ liệu hợp lệ.
+The specification must also state how errors are represented. For instance, when the stack is empty, pop may return a failure status, throw an exception, or return an optional/tagged result type. You cannot use the value 0 to signal emptiness if 0 is also valid data.
 
-## 2. Biểu diễn bằng buffer, size và top
+## 2. Representation Using Buffer, Size, and Top
 
-Một stack trên mảng có thể lưu **size** là số phần tử hiện tại và **capacity** là tổng số ô được cấp:
+An array-backed stack can store **size** as the current number of elements and **capacity** as the total number of allocated slots:
 
 ~~~text
 capacity = 6; size = 3
 
-chỉ số        0      1      2      3      4      5
+index         0      1      2      3      4      5
            ┌─────┬─────┬─────┬─────┬─────┬─────┐
 buffer     │  A  │  B  │  C  │  -- │  -- │  -- │
            └─────┴─────┴─────┴─────┴─────┴─────┘
                            ▲      ▲
-                          top   ô để push tiếp
+                          top   next slot to push
 
-Các vị trí [0, size) chứa phần tử logic.
-Các vị trí [size, capacity) là ô dự phòng.
+Positions [0, size) hold logical elements.
+Positions [size, capacity) are spare slots.
 ~~~
 
-Quy ước **size là số phần tử**:
+Under the **size as element count** convention:
 
-- **push(x):** ghi vào ô buffer[size], sau đó tăng size; điều kiện là còn chỗ.
-- **pop():** giảm size rồi lấy buffer[size]; điều kiện là size lớn hơn 0.
-- **peek():** đọc buffer[size - 1] mà không thay size; cũng cần size lớn hơn 0.
-- **is_empty():** size bằng 0.
-- **is_full():** size bằng capacity.
+- **push(x):** write to buffer[size], then increment size; requires available space.
+- **pop():** decrement size, then read buffer[size]; requires size > 0.
+- **peek():** read buffer[size - 1] without changing size; also requires size > 0.
+- **is_empty():** size equals 0.
+- **is_full():** size equals capacity.
 
-**Bất biến quan trọng nhất:**
+**Most important invariant:**
 
 \[
 \boxed{0 \le \mathrm{size} \le \mathrm{capacity}}
 \]
 
-Nếu size lớn hơn 0, chỉ số đỉnh là **size - 1**. Các phần tử từ chỉ số 0 đến size - 1 phải giữ đúng thứ tự được thêm vào và chưa bị lấy ra. Các ô từ size tới trước capacity **không phải dữ liệu logic**, dù còn giữ các bit cũ.
+If size is greater than 0, the top index is **size - 1**. Elements from index 0 to size - 1 must preserve the exact order in which they were pushed and not yet popped. Slots from size up to capacity **are not logical data**, even if they still hold old bits.
 
-### Quy ước dùng top_index
+### The top_index Convention
 
-Một cài đặt khác lưu **top_index** là chỉ số của phần tử đỉnh, dùng giá trị **-1** để biểu diễn stack rỗng. Hai quy ước có quan hệ:
+Another implementation stores **top_index** as the index of the top element, using **-1** to represent an empty stack. The two conventions are related by:
 
 \[
 \mathrm{top\_index} = \mathrm{size} - 1.
 \]
 
-Khi dùng kiểu **size_t** không dấu trong C, biểu diễn theo size thường thuận tiện hơn vì không cần dùng -1 làm giá trị canh gác. Không được trộn hai cách: nếu size đã là số phần tử, thì **buffer[size] là ô mới để thêm, không phải phần tử đỉnh hiện tại**.
+When using the unsigned **size_t** type in C, representing by size is often more convenient because -1 is not needed as a sentinel value. Never mix the two conventions: if size is the element count, then **buffer[size] is the next slot to write, not the current top element**.
 
-## 3. Stack dùng mảng cố định
+## 3. Fixed-Size Array Stack
 
-**Mảng cố định** có tổng sức chứa **C** được xác định khi tạo. Capacity không thay đổi trong suốt quá trình stack hoạt động; chỉ size tăng/giảm.
+A **fixed-size array** has a total capacity **C** determined at creation. Capacity does not change during the stack's lifetime; only size grows and shrinks.
 
 ~~~text
 capacity=4
 
-Ban đầu: size=0    [ -- ][ -- ][ -- ][ -- ]
+Initial:  size=0   [ -- ][ -- ][ -- ][ -- ]
 push(10): size=1   [ 10 ][ -- ][ -- ][ -- ]
 push(20): size=2   [ 10 ][ 20 ][ -- ][ -- ]
 push(30): size=3   [ 10 ][ 20 ][ 30 ][ -- ]
 push(40): size=4   [ 10 ][ 20 ][ 30 ][ 40 ]
-                              đã đầy!
+                               full!
 
-push(50): báo overflow; size và các phần tử cũ không đổi.
+push(50): reports overflow; size and existing elements remain unchanged.
 ~~~
 
-Nếu **size < capacity**, push chỉ cần một phép gán và một lần tăng biến đếm, nên thường **O(1)** thời gian. Khi pop hoặc peek không rỗng, cũng chỉ cần vài thao tác, nên **O(1)**.
+If **size < capacity**, push requires only an assignment and a counter increment, so it is typically **O(1)** time. When non-empty, pop and peek also take just a few operations, so **O(1)**.
 
-### Overflow: thử thêm khi đầy
+### Overflow: Trying to Push When Full
 
-Khi **size == capacity**, ô buffer[size] nằm ngoài vùng hợp lệ. Một API có thể trả **false**, ném ngoại lệ hoặc từ chối dữ liệu theo hợp đồng. **Không được ghi vượt mảng**, vì trên C/C++ hành vi đó có thể không xác định, gây lỗi chương trình hoặc làm hỏng bộ nhớ.
+When **size == capacity**, slot buffer[size] is outside the valid range. An API may return **false**, throw an exception, or reject the data per its contract. **Never write past the array bounds**, because in C/C++ that causes undefined behavior, crashes, or memory corruption.
 
-### Underflow: thử lấy khi rỗng
+### Underflow: Trying to Pop When Empty
 
-Khi **size == 0**, pop và peek không có phần tử để trả. Trong C, nếu size có kiểu **size_t** không dấu, phép giảm --size từ 0 sẽ cuộn vòng về một số rất lớn. Vì vậy cần **kiểm tra size trước khi giảm**.
+When **size == 0**, pop and peek have no element to return. In C, if size has unsigned type **size_t**, decrementing --size from 0 wraps around to a huge number. Therefore, always **check size before decrementing**.
 
-| Thao tác | Tiền điều kiện thành công | Hậu điều kiện | Chi phí khi hợp lệ |
+| Operation | Success precondition | Postcondition | Cost when valid |
 | --- | --- | --- | --- |
-| push(x) | size nhỏ hơn capacity | size tăng 1; x thành đỉnh | O(1) |
-| pop() | size lớn hơn 0 | Trả đỉnh cũ; size giảm 1 | O(1) |
-| peek() | size lớn hơn 0 | Trả đỉnh; size không đổi | O(1) |
+| push(x) | size less than capacity | size increases by 1; x becomes top | O(1) |
+| pop() | size greater than 0 | Returns old top; size decreases by 1 | O(1) |
+| peek() | size greater than 0 | Returns top; size unchanged | O(1) |
 
-## 4. Cài đặt stack mảng cố định bằng C
+## 4. Implementing a Fixed-Array Stack in C
 
-Ví dụ dùng bốn ô số nguyên nằm trực tiếp trong một struct. Phép toán trả **bool** để phân biệt thành công và thất bại; với pop/peek, dữ liệu được ghi qua tham số đầu ra.
+This example uses four integer slots directly inside a struct. Operations return **bool** to distinguish success and failure; for pop/peek, data is written through an output parameter.
 
 ~~~c
 #include <stdbool.h>
@@ -152,7 +152,7 @@ static bool stack_is_full(const FixedStack *s) {
 
 static bool stack_push(FixedStack *s, int value) {
     if (stack_is_full(s)) {
-        return false; /* Overflow, không đổi trạng thái. */
+        return false; /* Overflow, state unchanged. */
     }
     s->data[s->size] = value;
     s->size += 1;
@@ -161,7 +161,7 @@ static bool stack_push(FixedStack *s, int value) {
 
 static bool stack_pop(FixedStack *s, int *out) {
     if (out == NULL || stack_is_empty(s)) {
-        return false; /* Underflow hoặc tham số lỗi. */
+        return false; /* Underflow or invalid parameter. */
     }
     s->size -= 1;
     *out = s->data[s->size];
@@ -198,7 +198,7 @@ int main(void) {
 }
 ~~~
 
-Kết quả chính:
+Key output:
 
 ~~~text
 size=4, full=1
@@ -208,26 +208,26 @@ empty=1
 pop_empty=0
 ~~~
 
-Mã giả định con trỏ tới FixedStack hợp lệ, chỉ có một luồng thao tác và phần tử là int, không sở hữu tài nguyên khác. Nếu triển khai thành thư viện, cần định nghĩa đầy đủ cách kiểm tra tham số, vòng đời đối tượng và tính an toàn trong môi trường đồng thời.
+The code assumes the pointer to FixedStack is valid, only a single thread operates on it, and elements are ints owning no external resources. If turned into a library, you must fully define parameter validation, object lifetimes, and concurrency safety.
 
-### Chi phí bộ nhớ của mảng cố định
+### Memory Cost of a Fixed Array
 
-Với C ô, mỗi ô w byte, vùng lưu phần tử chiếm khoảng **C × w byte**, cộng metadata và padding. Có thể nói dùng **O(C) bộ nhớ theo tham số capacity C**; nếu C được giữ cố định, đó là **O(1) theo số phần tử logic n**. Không được kết luận chỉ dựa vào ký hiệu O(1) mà chương trình chắc chắn tiêu thụ rất ít byte: C có thể là một hằng số lớn.
+With C slots of w bytes each, the element storage takes roughly **C × w bytes**, plus metadata and padding. This can be described as **O(C) space in the capacity parameter C**; if C is fixed as a constant, it is **O(1) with respect to the logical element count n**. Do not conclude from O(1) notation alone that the program consumes very few bytes: C could be a large constant.
 
-Khi khai báo một đối tượng FixedStack lớn trong hàm C, đối tượng có thể nằm trong vùng lưu biến cục bộ gắn với **call stack** của chương trình. Call stack của môi trường thực thi là khái niệm khác với **cấu trúc dữ liệu stack**; một bộ đệm có kích thước cố định cũng có thể được cấp trên heap nếu ứng dụng cần.
+When declaring a large FixedStack object inside a C function, that object may reside in the local variable storage associated with the program's **call stack**. The execution environment's call stack is a different concept from the **stack data structure**; a fixed-size buffer can also be allocated on the heap if an application needs it.
 
-## 5. Stack bằng mảng động: khi chưa biết trước độ sâu
+## 5. Dynamic Array Stack: When Depth Is Unknown Ahead of Time
 
-**Mảng động** giữ thêm **buffer, size và capacity**, với bất biến 0 ≤ size ≤ capacity. Khi đầy, stack có thể **tăng dung lượng** nếu hệ thống còn bộ nhớ:
+A **dynamic array** maintains **buffer, size, and capacity**, with the invariant 0 ≤ size ≤ capacity. When full, the stack can **grow its capacity** as long as the system has memory available:
 
 ~~~text
-Ban đầu sau push(A), push(B):
+Initially after push(A), push(B):
 [ A ][ B ]                 size=2, capacity=2
 
 push(C):
-  cấp vùng mới bốn ô
-  chuyển A, B theo đúng thứ tự
-  ghi C ở vị trí 2
+  allocate new four-slot region
+  transfer A, B in exact order
+  write C at position 2
 [ A ][ B ][ C ][ -- ]       size=3, capacity=4
 
 push(D):
@@ -238,38 +238,38 @@ push(E):
                             size=5, capacity=8
 ~~~
 
-Quy trình trừu tượng:
+Abstract procedure:
 
 ~~~text
 push(x):
-    nếu size == capacity:
-        chọn capacity mới đủ chứa size + 1 phần tử
-        thử cấp hoặc mở rộng buffer
-        nếu thất bại: báo lỗi, giữ nguyên trạng thái cũ
-        nếu phải chuyển bộ đệm: giữ nguyên thứ tự phần tử
+    if size == capacity:
+        choose new capacity large enough for size + 1 elements
+        attempt to allocate or expand buffer
+        if failed: report error, leave previous state intact
+        if buffer moved: preserve element order
     buffer[size] = x
     size = size + 1
 ~~~
 
-Chính sách tăng phổ biến là **nhân capacity với một tỉ lệ lớn hơn 1** (ví dụ gấp đôi). Cách này tránh phải cấp phát và chép lại toàn bộ dữ liệu sau mỗi lần thêm. Khi cần lưu đối tượng phức tạp, quá trình mở rộng còn phải tôn trọng quy tắc sao chép, di chuyển, hủy đối tượng và xử lý ngoại lệ.
+A common growth policy is to **multiply capacity by a factor greater than 1** (for example, doubling). This avoids reallocating and copying all data on every single insertion. When storing complex objects, expansion must also respect copy/move/destruction rules and exception handling.
 
-### Có nên thu nhỏ buffer sau pop?
+### Should the Buffer Shrink After pop?
 
-Không nhất thiết. Pop có thể giảm size mà giữ nguyên capacity để dùng lại:
+Not necessarily. Pop can decrement size while keeping capacity unchanged for reuse:
 
 ~~~text
-Trước pop: size=5, capacity=8
+Before pop: size=5, capacity=8
 [ A ][ B ][ C ][ D ][ E ][ -- ][ -- ][ -- ]
 
-Sau pop trả E: size=4, capacity=8
+After pop returning E: size=4, capacity=8
 [ A ][ B ][ C ][ D ][ -- ][ -- ][ -- ][ -- ]
 ~~~
 
-Nếu thu nhỏ mỗi lần xóa, một chuỗi push/pop quanh ngưỡng có thể gây nhiều lần cấp phát lại (*thrashing*). Có thể dùng thao tác thu nhỏ riêng hoặc ngưỡng giảm dung lượng thấp hơn nhiều ngưỡng tăng (ví dụ size ≤ capacity/4). Đây là lựa chọn cài đặt, không phải đặc điểm bắt buộc của mọi stack động.
+Shrinking on every removal can cause repeated reallocations (*thrashing*) during a push/pop sequence near a threshold. You can use an explicit shrink operation or a shrink threshold much lower than the growth threshold (for example, size ≤ capacity/4). That is an implementation choice, not a mandatory trait of every dynamic stack.
 
-## 6. Cài đặt stack động bằng Python
+## 6. Dynamic Stack Implementation in Python
 
-Trong Python, **list.append()** và **list.pop()** không có đối số đều làm việc tại **cuối danh sách**. Điều này khớp với đỉnh stack. Lớp sau chỉ bộc lộ các thao tác LIFO:
+In Python, **list.append()** and **list.pop()** without arguments both operate at the **end of the list**. This matches the stack top. The following class exposes only LIFO operations:
 
 ~~~python
 class ArrayStack:
@@ -287,12 +287,12 @@ class ArrayStack:
 
     def pop(self):
         if self.is_empty():
-            raise IndexError("pop từ stack rỗng")
+            raise IndexError("pop from empty stack")
         return self._items.pop()
 
     def peek(self):
         if self.is_empty():
-            raise IndexError("peek từ stack rỗng")
+            raise IndexError("peek from empty stack")
         return self._items[-1]
 
 
@@ -308,11 +308,11 @@ print(stack.pop())        # A
 print(stack.is_empty())   # True
 ~~~
 
-**Lưu ý:** trong CPython phổ biến, list dùng mảng động chứa **tham chiếu** tới đối tượng và có thể cấp dư sức chứa. Chính sách tăng capacity nội bộ không phải một hợp đồng cố định của ngôn ngữ Python. Dùng **list.pop(0)** sẽ lấy phần tử đầu và thường phải dịch các tham chiếu còn lại, có thể mất O(n), nên không phù hợp khi đã chọn cuối list làm đỉnh.
+**Note:** in standard CPython, list uses a dynamic array of **references** to objects and may over-allocate capacity. The internal capacity growth policy is not a fixed contract of the Python language. Calling **list.pop(0)** removes the first element and generally must shift the remaining references, which can take O(n), making it unsuitable when the end of the list is chosen as the top.
 
-## 7. Cài đặt stack động thủ công bằng C
+## 7. Manual Dynamic Stack Implementation in C
 
-Để quan sát rõ cách quản lý bộ đệm, ví dụ tiếp theo dùng **malloc/realloc** và **free** để quản lý vùng lưu int. Lần đầu cấp ít nhất bốn ô; những lần tiếp theo tăng gấp đôi khi an toàn. Mỗi hàm thêm hoặc lấy phần tử trả về trạng thái thành công/thất bại.
+To see buffer management clearly, the next example uses **malloc/realloc** and **free** to manage an int buffer. The first allocation requests at least four slots; subsequent expansions double when safe. Each insert or remove function returns a success/failure status.
 
 ~~~c
 #include <stdbool.h>
@@ -333,7 +333,7 @@ static void ds_init(DynamicStack *s) {
     s->capacity = 0;
 }
 
-/* Bảo đảm có ít nhất minimum ô; size không đổi. */
+/* Ensure at least minimum slots; size is unchanged. */
 static bool ds_reserve(DynamicStack *s, size_t minimum) {
     if (minimum <= s->capacity) {
         return true;
@@ -341,7 +341,7 @@ static bool ds_reserve(DynamicStack *s, size_t minimum) {
 
     const size_t limit = SIZE_MAX / sizeof *s->buffer;
     if (minimum > limit) {
-        return false; /* Ngăn tràn khi tính số byte. */
+        return false; /* Prevent overflow when computing byte count. */
     }
 
     size_t next = s->capacity == 0 ? 4 : s->capacity;
@@ -370,11 +370,11 @@ static bool ds_reserve(DynamicStack *s, size_t minimum) {
 
 static bool ds_push(DynamicStack *s, int value) {
     if (s->size == SIZE_MAX) {
-        return false; /* Không thể tính size + 1. */
+        return false; /* Cannot compute size + 1. */
     }
     if (s->size == s->capacity &&
         !ds_reserve(s, s->size + 1)) {
-        return false; /* Thất bại: stack không thay đổi. */
+        return false; /* Failed: stack remains unchanged. */
     }
 
     s->buffer[s->size] = value;
@@ -412,7 +412,7 @@ int main(void) {
 
     for (int x = 10; x <= 50; x += 10) {
         if (!ds_push(&s, x)) {
-            fputs("Không đủ bộ nhớ để thêm phần tử\n", stderr);
+            fputs("Not enough memory to push element\n", stderr);
             ds_destroy(&s);
             return EXIT_FAILURE;
         }
@@ -433,7 +433,7 @@ int main(void) {
 }
 ~~~
 
-Kết quả theo chính sách tăng dung lượng đã cài:
+Output under the implemented growth policy:
 
 ~~~text
 push(10): size=1, capacity=4
@@ -449,97 +449,97 @@ pop=20
 pop=10
 ~~~
 
-### Các điều kiện an toàn đáng chú ý
+### Notable Safety Conditions
 
-1. **Giới hạn số byte:** trước khi cấp phát, kiểm tra số phần tử không vượt quá SIZE_MAX chia cho kích thước một phần tử. Nếu nhân trước rồi mới kiểm tra, phép nhân số nguyên có thể tràn và cấp một vùng quá nhỏ.
-2. **Con trỏ tạm cho realloc:** khi realloc thất bại, buffer cũ vẫn còn. Nếu ghi đè thẳng biến buffer bằng NULL, chương trình mất tham chiếu đến vùng nhớ cũ.
-3. **Commit metadata sau khi thành công:** chỉ cập nhật buffer/capacity sau khi cấp phát thành công; chỉ tăng size sau khi ghi phần tử mới.
-4. **Không cấp phát lại khi pop:** giảm size không buộc phải thu nhỏ buffer. Với int, không cần gọi destructor; với phần tử phức tạp, phải xử lý đúng quyền sở hữu.
-5. **Giải phóng đúng một lần:** ds_destroy gọi free rồi trả metadata về trạng thái rỗng. Không dùng con trỏ cũ sau khi bộ đệm đã được giải phóng.
+1. **Byte-count limit:** before allocating, verify that the element count does not exceed SIZE_MAX divided by the size of one element. If you multiply first and check afterward, integer multiplication can overflow and allocate a buffer that is too small.
+2. **Temporary pointer for realloc:** when realloc fails, the old buffer still exists. Overwriting the buffer variable directly with NULL loses the reference to the old memory region.
+3. **Commit metadata after success:** update buffer/capacity only after allocation succeeds; increment size only after writing the new element.
+4. **No reallocation on pop:** decreasing size does not require shrinking the buffer. For int, no destructor is needed; for complex elements, ownership must be handled properly.
+5. **Free exactly once:** ds_destroy calls free and resets metadata to the empty state. Do not use old pointers after the buffer has been freed.
 
-Đây là **cài đặt minh họa một luồng**, giả định con trỏ DynamicStack truyền vào là hợp lệ; nó chưa phải thư viện hỗ trợ đa luồng, đối tượng có hàm hủy hoặc mọi chế độ lỗi của hệ thống.
+This is a **single-threaded illustrative implementation**, assuming a valid DynamicStack pointer is passed; it is not yet a library supporting multithreading, objects with destructors, or every system failure mode.
 
-## 8. Phân tích thời gian và bộ nhớ
+## 8. Time and Space Analysis
 
-Đặt **n = size**, **C = capacity**. Giả sử việc sao chép một phần tử tốn O(1), các phép toán chỉ số và cấp phát được phân tích theo mô hình thông dụng, còn chi phí nghiệp vụ trên giá trị không được tính vào thao tác cấu trúc.
+Let **n = size**, **C = capacity**. Assume copying one element takes O(1), indexing and allocation operations are analyzed under the standard model, and domain logic cost on values is excluded from the data structure operation.
 
-| Thao tác / đặc điểm | Mảng cố định | Mảng động tăng dung lượng theo tỉ lệ |
+| Operation / characteristic | Fixed array | Geometrically growing dynamic array |
 | --- | --- | --- |
-| push khi còn ô trống | **O(1)** | **O(1)** |
-| push khi đầy | Báo overflow trong **O(1)** | Có thể chép n phần tử, **O(n)** trường hợp xấu |
-| push qua chuỗi nhiều lần thêm | **O(1)** mỗi lần thành công trước khi hết C ô | **O(1) khấu hao** mỗi lần thêm |
-| pop khi không rỗng, không thu nhỏ | **O(1)** | **O(1)** |
+| push when slots remain | **O(1)** | **O(1)** |
+| push when full | Reports overflow in **O(1)** | May copy n elements, **O(n)** worst case |
+| push over a sequence of insertions | **O(1)** per successful push before reaching C slots | **O(1) amortized** per push |
+| pop when non-empty, no shrink | **O(1)** | **O(1)** |
 | peek | **O(1)** | **O(1)** |
 | is_empty, size | **O(1)** | **O(1)** |
-| Bộ nhớ vùng phần tử | **Θ(C)** vị trí | **Θ(capacity)** vị trí tại thời điểm xét |
-| Bộ nhớ bổ sung khi mở rộng | Không có mở rộng | Có thể tạm thời cần **O(n)** vị trí cho buffer mới |
+| Element storage space | **Θ(C)** slots | **Θ(capacity)** slots at the given time |
+| Extra space during expansion | No expansion | May temporarily require **O(n)** slots for the new buffer |
 
-### Vì sao push trên mảng động chỉ O(1) khấu hao?
+### Why Is Dynamic Array push O(1) Amortized?
 
-Giả sử capacity tăng gấp đôi. Khi bắt đầu từ một ô, các mức sức chứa lần lượt là 1, 2, 4, 8, 16,... Nếu lần mở rộng phải chuyển toàn bộ phần tử đang có, tổng số lần chuyển qua một chuỗi n lần push bị chặn bởi cấp số nhân:
+Suppose capacity doubles each time. Starting from one slot, the capacity levels are 1, 2, 4, 8, 16, ... If each expansion must move all existing elements, the total number of moves across a sequence of n pushes is bounded by a geometric series:
 
 \[
 1+2+4+8+\cdots<2n.
 \]
 
-Cộng với n lần ghi phần tử mới, tổng lượng công việc là **O(n)**. Chia cho n lần push, chi phí trung bình **khấu hao** là **O(1)** mỗi lần. Nếu bắt đầu với sức chứa 4 thay vì 1, chỉ khác hằng số.
+Together with n writes of new elements, the total work is **O(n)**. Dividing by n pushes, the **amortized** cost is **O(1)** per push. Starting at capacity 4 instead of 1 changes only a constant factor.
 
-**Khấu hao không phải kỳ vọng xác suất:** nó phân bổ tổng chi phí của cả một chuỗi thao tác; một lần push riêng lẻ vẫn có thể mất O(n) khi phải thay buffer. Nếu ứng dụng cần giới hạn thời gian cứng của từng thao tác, sự kiện cấp phát lại cần được xử lý riêng, chẳng hạn dùng một stack giới hạn cố định hoặc đặt trước đủ capacity.
+**Amortized is not probabilistic expectation:** it distributes the total cost across a whole sequence of operations; an individual push can still take O(n) when the buffer must be replaced. If an application has hard per-operation latency bounds, reallocation events must be handled separately—for example, by using a fixed-capacity stack or pre-reserving sufficient capacity.
 
-### Vì sao tăng từng một ô có thể thành Θ(n²)?
+### Why Can Growing by One Slot at a Time Become Θ(n²)?
 
-Nếu mỗi lần đầy chỉ thêm một ô và phải sao chép toàn bộ dữ liệu cũ, n lần push có thể phải sao chép:
+If each full state adds only one slot and must copy all old data, n pushes can end up copying:
 
 \[
 1+2+\cdots+(n-1)=\frac{n(n-1)}{2}=\Theta(n^2).
 \]
 
-Do đó, chính sách tăng trưởng **hình học** giúp tránh việc phần lớn chi phí bị tiêu tốn vào sao chép.
+Hence, a **geometric** growth policy prevents most of the work from being spent on copying.
 
-### Dung lượng dự phòng và bộ nhớ đỉnh
+### Spare Capacity and Peak Memory
 
-Với mảng cố định, vùng cho C ô được dành sẵn ngay cả khi stack rỗng. Với mảng động, vùng cho capacity ô có thể lớn hơn số phần tử n để giúp push nhanh hơn. Sau một chuỗi chỉ thêm với chính sách tăng gấp đôi, capacity thường cùng bậc với n; nhưng **sau nhiều lần pop mà không thu nhỏ**, capacity có thể vẫn rất lớn dù n nhỏ. Vì vậy, nói bộ nhớ tại mọi thời điểm là O(n) theo size hiện tại sẽ sai trong trường hợp đó; mô tả chính xác hơn là **O(capacity)**.
+With a fixed array, space for C slots is reserved even when the stack is empty. With a dynamic array, space for capacity slots may exceed the element count n to keep pushes fast. After an append-only sequence under doubling, capacity is typically of the same order as n; however, **after many pops without shrinking**, capacity can remain very large even when n is small. Saying space is always O(n) in the current size is inaccurate in that case; **O(capacity)** is more precise.
 
-Khi realloc phải cấp buffer mới và sao chép dữ liệu, tại một thời điểm có thể tồn tại cả buffer cũ và mới, làm **bộ nhớ đỉnh** cao hơn lượng bộ nhớ dành cho phần tử đang tồn tại.
+When realloc must allocate a new buffer and copy data, both the old and new buffers may exist simultaneously, making **peak memory** higher than the memory for currently live elements.
 
-### Tính cục bộ và vòng đời địa chỉ
+### Locality and Address Lifetimes
 
-Hai kiểu mảng đều lưu các ô liên tiếp, nên việc duyệt từ đáy tới đỉnh có thể tận dụng nhiều phần tử trên cùng một cache line. Stack thông thường chủ yếu thao tác ở một đầu nên cấu trúc đơn giản và có chi phí metadata thấp.
+Both array types store slots contiguously, so iterating from bottom to top can leverage multiple elements on the same cache line. Ordinary stacks mainly operate at one end, keeping the structure simple with low metadata overhead.
 
-Với mảng động, **địa chỉ phần tử có thể thay đổi khi mở rộng**. Trong C, nếu realloc thành công, không được tiếp tục dùng con trỏ cũ trỏ tới vùng trước realloc, **ngay cả khi giá trị địa chỉ trông như không đổi**. Hãy lưu chỉ số rồi tính lại địa chỉ từ buffer hiện tại. Với mảng cố định, địa chỉ các ô ổn định khi đối tượng chứa mảng không bị di chuyển hoặc giải phóng.
+With a dynamic array, **element addresses can change on expansion**. In C, if realloc succeeds, never continue using old pointers into the pre-realloc region, **even if the numerical address appears unchanged**. Store indices and recompute addresses from the current buffer. With a fixed array, slot addresses remain stable as long as the containing object is neither moved nor freed.
 
-## 9. Phân biệt stack dữ liệu với call stack
+## 9. Distinguishing the Stack Data Structure from the Call Stack
 
-Hai thuật ngữ có cùng tên nhưng khác chức năng:
+The two terms share a name but serve different roles:
 
-- **Stack cấu trúc dữ liệu:** một tập hợp phần tử được thao tác theo LIFO; tự biểu diễn bằng mảng hoặc danh sách liên kết.
-- **Call stack:** vùng và cơ chế môi trường thực thi dùng quản lý các lời gọi hàm, địa chỉ trở về và một phần dữ liệu cục bộ.
+- **Stack data structure:** a collection of elements manipulated in LIFO order; explicitly represented via an array or linked list.
+- **Call stack:** the region and mechanism the runtime uses to manage function calls, return addresses, and part of local data.
 
-Khai báo một FixedStack cục bộ trong C không biến đối tượng đó thành call stack; nó vẫn chỉ là **một đối tượng chứa dữ liệu LIFO**. Ngược lại, khi viết thuật toán đệ quy, các lời gọi hàm sử dụng cơ chế call stack, dù chương trình không tự tạo một biến kiểu stack.
+Declaring a local FixedStack in C does not turn that object into the call stack; it remains simply **an object holding LIFO data**. Conversely, when writing a recursive algorithm, function calls use the call stack mechanism even if the program never creates a stack variable of its own.
 
-Một stack dữ liệu hữu ích trong **DFS lặp**, **kiểm tra dấu ngoặc**, **chuyển đổi biểu thức**, **undo/redo** và việc mô phỏng những thao tác cần quay lui. Chuyển DFS đệ quy thành DFS lặp với stack tường minh có thể tránh giới hạn độ sâu gọi hàm, nhưng vẫn cần bộ nhớ lưu những đỉnh/trạng thái chưa xử lý.
+A data stack is useful in **iterative DFS**, **bracket checking**, **expression conversion**, **undo/redo**, and simulating operations that require backtracking. Converting recursive DFS to iterative DFS with an explicit stack avoids function call-depth limits, though it still requires memory to hold unprocessed vertices/states.
 
-## 10. Khi nào chọn mảng cố định, mảng động hay danh sách liên kết?
+## 10. When to Choose a Fixed Array, Dynamic Array, or Linked List?
 
-| Tiêu chí | Mảng cố định | Mảng động | Danh sách liên kết đơn ở đầu |
+| Criterion | Fixed array | Dynamic array | Singly linked list at head |
 | --- | --- | --- | --- |
-| Sức chứa | Giới hạn C rõ ràng | Tăng tới giới hạn tài nguyên | Phụ thuộc khả năng cấp nút |
-| push/pop | O(1) nếu trong giới hạn | push O(1) khấu hao, pop O(1) nếu không thu nhỏ | O(1) ở head |
-| Bộ nhớ dự phòng | Luôn dành C ô | Dành capacity ô, có thể dư | Mỗi nút có tham chiếu next và metadata cấp phát |
-| Địa chỉ phần tử | Ổn định khi đối tượng không di chuyển | Có thể đổi khi tăng dung lượng | Nút có thể ổn định trong vòng đời nhưng bị phân tán |
-| Tính cục bộ | Các ô liên tiếp | Các ô liên tiếp | Phụ thuộc vị trí cấp phát từng nút |
-| Lỗi cần xử lý | Overflow khi đầy | Lỗi cấp phát/tràn kích thước | Lỗi cấp phát, liên kết và vòng đời nút |
-| Độ phức tạp cài đặt | Thường đơn giản nhất | Cần logic tăng dung lượng | Cần quản lý các nút và con trỏ |
+| Capacity | Explicit limit C | Grows up to resource limits | Depends on node allocation capacity |
+| push/pop | O(1) within limit | push O(1) amortized, pop O(1) if no shrink | O(1) at head |
+| Spare memory | Always reserves C slots | Reserves capacity slots, may have excess | Each node has next reference and allocator metadata |
+| Element addresses | Stable while container does not move | May change when capacity grows | Nodes stay put over their lifetime but may be scattered |
+| Locality | Contiguous slots | Contiguous slots | Depends on per-node allocation placement |
+| Errors to handle | Overflow when full | Allocation failure / size overflow | Allocation, linking, and node lifetime errors |
+| Implementation complexity | Usually simplest | Requires resizing logic | Requires managing nodes and pointers |
 
-**Chọn mảng cố định** nếu cận trên được biết rõ, cần bộ nhớ dự trù trước và ứng dụng có thể từ chối phần tử vượt giới hạn. Ví dụ, bộ phân tích giao thức chỉ cho phép độ sâu lồng nhau tối đa 32.
+**Choose a fixed array** when a tight upper bound is known, memory must be budgeted upfront, and the application can reject elements past the limit. For instance, a protocol parser allowing at most 32 nesting levels.
 
-**Chọn mảng động** nếu độ sâu khó biết trước, số lượng phần tử thay đổi mạnh và thao tác chủ đạo là push/pop/peek. Đây là giải pháp thường gọn cho duyệt thuật toán hoặc xử lý biểu thức.
+**Choose a dynamic array** when depth is hard to predict, element count varies widely, and the dominant operations are push/pop/peek. It is usually a compact fit for traversal algorithms or expression processing.
 
-**Cân nhắc danh sách liên kết** khi cần nút có vòng đời địa chỉ riêng hoặc không muốn di chuyển một buffer nguyên khối. Cái giá là con trỏ phụ, cấp phát nút và khả năng cục bộ bộ nhớ kém hơn.
+**Consider a linked list** when nodes need stable individual addresses over their lifetime or you want to avoid moving a monolithic buffer. The trade-off is extra pointers, node allocations, and potentially worse memory locality.
 
-### Ví dụ ứng dụng: kiểm tra dấu ngoặc
+### Application Example: Bracket Validation
 
-Để kiểm tra ngoặc tròn, vuông, nhọn trong chuỗi, đưa dấu mở lên stack; khi gặp dấu đóng thì pop và so khớp với dấu mở tương ứng:
+To validate parentheses, square brackets, and curly braces in a string, push opening brackets onto a stack; on a closing bracket, pop and match it against the corresponding opening bracket:
 
 ~~~python
 def valid_brackets(text):
@@ -561,57 +561,57 @@ print(valid_brackets("([)]"))     # False
 print(valid_brackets("(()"))      # False
 ~~~
 
-Với chuỗi dài n, thuật toán đọc mỗi ký tự một lần, mỗi lần push/pop tại cuối stack có chi phí O(1) khấu hao hoặc O(1) nếu không mở rộng. Tổng thời gian **O(n)**; bộ nhớ phụ tối đa **O(n)** nếu gặp n dấu mở liên tiếp. Nếu stack cố định có capacity C, phải xử lý rõ trường hợp số dấu mở chưa ghép vượt C; âm thầm bỏ qua sẽ làm sai kiểm tra.
+For a string of length n, the algorithm reads each character once, and each push/pop at the end of the stack has O(1) amortized cost (or O(1) when not resizing). Total time is **O(n)**; auxiliary space is at most **O(n)** if n consecutive opening brackets appear. If a fixed stack of capacity C is used, you must explicitly handle the case where unclosed opening brackets exceed C; silently ignoring them would corrupt the check.
 
-## 11. Lỗi triển khai thường gặp
+## 11. Common Implementation Mistakes
 
-| Sai sót | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Dùng buffer[size] trong peek | Đọc ô chưa thuộc stack hoặc vượt biên | Khi không rỗng, đỉnh là buffer[size - 1]. |
-| Giảm size khi size = 0 | Underflow, nhất là khi dùng số không dấu | Kiểm tra rỗng trước khi giảm. |
-| Ghi vào buffer[size] khi size = capacity | Tràn vùng nhớ | Stack cố định báo overflow; stack động phải mở rộng thành công. |
-| Tăng size trước khi mở rộng và gặp lỗi | Metadata không khớp buffer | Chỉ tăng size sau khi đã ghi thành công. |
-| Gán buffer = realloc(buffer, ...) | Có thể mất vùng cũ khi realloc lỗi | Dùng biến con trỏ tạm, kiểm tra rồi mới gán. |
-| Tăng capacity thêm một ô mỗi lần | Nhiều lần chép, tổng có thể Θ(n²) | Tăng theo tỉ lệ và kiểm tra tràn số. |
-| Dùng pop(0) với list Python có đỉnh ở cuối | Sai LIFO và có thể tốn O(n) | Thao tác thêm và lấy đều ở cuối. |
-| Giữ con trỏ vào buffer động qua lần mở rộng | Con trỏ mất hiệu lực | Dùng chỉ số và tính lại từ buffer hiện tại. |
-| Coi O(1) khấu hao là O(1) trường hợp xấu | Dự báo sai độ trễ của một lần push | Phân biệt worst-case và amortized. |
-| Bỏ qua vòng đời đối tượng khi pop | Có thể giữ hoặc giải phóng tài nguyên sai | Tuân theo quy tắc sở hữu/giải phóng của kiểu phần tử. |
+| Using buffer[size] in peek | Reads a slot not in the stack or out of bounds | When non-empty, top is buffer[size - 1]. |
+| Decrementing size when size = 0 | Underflow, especially with unsigned integers | Check non-empty before decrementing. |
+| Writing to buffer[size] when size = capacity | Buffer overflow | Fixed stack reports overflow; dynamic stack must expand successfully. |
+| Incrementing size before expansion and hitting an error | Metadata mismatches buffer | Increment size only after writing succeeds. |
+| Assigning buffer = realloc(buffer, ...) | May leak the old region when realloc fails | Use a temporary pointer variable, check, then assign. |
+| Increasing capacity by one slot each time | Frequent copying, total can be Θ(n²) | Grow geometrically and check for integer overflow. |
+| Using pop(0) on a Python list whose top is at the end | Breaks LIFO and can take O(n) | Both push and pop at the end. |
+| Holding pointers into a dynamic buffer across expansion | Dangling/invalidated pointers | Store indices and recompute from current buffer. |
+| Treating O(1) amortized as O(1) worst-case | Misjudges latency of a single push | Distinguish worst-case from amortized. |
+| Ignoring object lifetimes on pop | May retain or free resources improperly | Follow ownership/destruction rules of the element type. |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1 — Theo dõi LIFO.** Stack rỗng thực hiện push(4), push(7), pop(), push(9), peek(), pop(). Hai lần pop trả giá trị gì, peek trả giá trị gì?
+**Exercise 1 — LIFO Trace.** An empty stack executes push(4), push(7), pop(), push(9), peek(), pop(). What do the two pops return, and what does peek return?
 
-*Đáp án:* Pop đầu trả **7**; peek trả **9**; pop cuối trả **9**. Stack còn [4].
+*Answer:* First pop returns **7**; peek returns **9**; final pop returns **9**. The stack retains [4].
 
-**Bài 2 — Theo dõi mảng cố định.** Stack có capacity 4. Thực hiện push(A), push(B), push(C), pop(), push(D), push(E). Size và đỉnh là gì? Có thể push(F) không?
+**Exercise 2 — Fixed-Array Trace.** A stack has capacity 4. Execute push(A), push(B), push(C), pop(), push(D), push(E). What are size and top? Can you push(F)?
 
-*Đáp án:* Stack là [A, B, D, E], **size = 4**, đỉnh E. Push(F) phải báo đầy, không sửa các phần tử cũ.
+*Answer:* Stack is [A, B, D, E], **size = 4**, top is E. push(F) must report full without modifying existing elements.
 
-**Bài 3 — Underflow.** Vì sao lệnh lấy buffer[--size] nguy hiểm khi size có kiểu size_t đang bằng 0?
+**Exercise 3 — Underflow.** Why is reading buffer[--size] dangerous when size has type size_t and equals 0?
 
-*Đáp án:* Số không dấu cuộn vòng thành giá trị rất lớn; truy cập vượt mảng. Phải kiểm tra size > 0 trước.
+*Answer:* Unsigned integer wraps around to a huge value, causing out-of-bounds access. Check size > 0 first.
 
-**Bài 4 — Tăng dung lượng.** Stack động bắt đầu size = 0, capacity = 0; lần đầu cấp hai ô, những lần sau gấp đôi. Sau năm lần push, size/capacity bằng bao nhiêu? Lần nào tăng lên bốn và tám ô?
+**Exercise 4 — Resizing.** A dynamic stack starts with size = 0, capacity = 0; first allocation reserves two slots, and subsequent expansions double. After five pushes, what are size and capacity? Which pushes trigger growth to four and eight slots?
 
-*Đáp án:* **size = 5, capacity = 8**. Push thứ ba tăng capacity từ 2 lên 4; push thứ năm tăng từ 4 lên 8.
+*Answer:* **size = 5, capacity = 8**. The third push grows capacity from 2 to 4; the fifth push grows it from 4 to 8.
 
-**Bài 5 — Khấu hao.** Vì sao một lần push có thể mất O(n) nhưng n lần push chỉ tốn O(n) khi dung lượng gấp đôi?
+**Exercise 5 — Amortization.** Why can one push take O(n) while n pushes take only O(n) total when capacity doubles?
 
-*Gợi ý:* Tổng công việc sao chép ở các lần mở rộng bị chặn bởi cấp số nhân 1 + 2 + 4 + ...; cộng n lần ghi phần tử mới.
+*Hint:* Total copying work across expansions is bounded by the geometric series 1 + 2 + 4 + ..., plus n writes of new elements.
 
-**Bài 6 — Chọn biểu diễn.** Thiết bị chỉ cho phép tối đa 32 mức lồng nhau và cần từ chối mức 33; nên chọn stack gì? Với DFS trên đồ thị có độ sâu khó đoán, nên cân nhắc gì?
+**Exercise 6 — Choosing a Representation.** A device allows at most 32 nesting levels and must reject level 33; which stack should you choose? For DFS on a graph of unpredictable depth, what should you consider?
 
-*Gợi ý đáp án:* Stack mảng cố định 32 ô giúp kiểm soát giới hạn; DFS thường phù hợp mảng động nếu không biết trước độ sâu, nhưng phải xử lý khi thiếu bộ nhớ.
+*Suggested answer:* A 32-slot fixed-array stack enforces the bound cleanly; DFS usually suits a dynamic array when depth is unknown upfront, while handling out-of-memory conditions.
 
-**Bài 7 — Địa chỉ phần tử.** Chương trình C giữ con trỏ tới buffer[2], sau đó push gây realloc thành công. Có được dùng lại con trỏ ấy không?
+**Exercise 7 — Element Addresses.** A C program holds a pointer to buffer[2], then a push triggers a successful realloc. May that pointer still be reused?
 
-*Đáp án:* Không. Phải dùng buffer mới và chỉ số hợp lệ để tính lại địa chỉ.
+*Answer:* No. Recompute the address from the new buffer and a valid index.
 
-**Bài 8 — Kiểm tra ngoặc.** Với văn bản **([{}])**, khi gặp ký tự ] thì dấu mở ở đỉnh cần đối chiếu là gì?
+**Exercise 8 — Bracket Checking.** For the text **([{}])**, when encountering `]`, what opening bracket on top is matched against it?
 
-*Đáp án:* Là dấu **[**. Các cặp ngoặc nhọn bên trong đã được đóng; dấu ( vẫn ở phía dưới stack.
+*Answer:* The bracket **[**. The inner curly braces have already been closed; `(` remains lower in the stack.
 
 ---
 
-**Ghi nhớ:** **Stack** là hợp đồng **LIFO**; **mảng cố định** và **mảng động** chỉ là hai cách biểu diễn. Với quy ước lưu size, đỉnh là **buffer[size - 1]** khi không rỗng. Mảng cố định cần báo overflow khi đầy; mảng động có thể mở rộng, khiến push là **O(1) khấu hao** nhưng có trường hợp riêng lẻ **O(n)**. Dù chọn cách nào, phải giữ **0 ≤ size ≤ capacity**, kiểm tra underflow, xử lý lỗi cấp phát và quản lý vòng đời các tham chiếu đúng cách.
+**Takeaways:** **A stack** is a **LIFO** contract; **fixed arrays** and **dynamic arrays** are just two representations. Under the size convention, the top is **buffer[size - 1]** when non-empty. Fixed arrays must report overflow when full; dynamic arrays can expand, making push **O(1) amortized** with individual **O(n)** cases. Whichever you choose, maintain **0 ≤ size ≤ capacity**, check for underflow, handle allocation failures, and manage reference lifetimes properly.

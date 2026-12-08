@@ -1,129 +1,129 @@
-# Configuration drift và kiểm tra tự động
+# Configuration drift and automated checks
 
-Trong chương **Security misconfiguration** của module `SECURITY_API_SECURITY`, cấu hình bảo mật phải được quản lý như một phần của thiết kế API. Một endpoint có thể được viết đúng nhưng vẫn trở nên dễ tấn công nếu cấu hình triển khai bị thay đổi: môi trường production mở thêm route debug, gateway bỏ rate limit, CORS chuyển thành wildcard, ingress mất TLS hoặc quyền truy cập của service account rộng hơn dự kiến.
+In the **Security misconfiguration** chapter of the `SECURITY_API_SECURITY` module, security configuration must be managed as part of API design. An endpoint can be implemented correctly yet still become vulnerable if deployment configuration changes: production opens a debug route, the gateway drops rate limiting, CORS turns into a wildcard, ingress loses TLS, or a service account receives broader permissions than intended.
 
-**Configuration drift** là tình trạng cấu hình thực tế đã triển khai khác với trạng thái đã được phê duyệt. Drift có thể xuất hiện do chỉnh sửa thủ công, hotfix, thay đổi mặc định khi nâng cấp phiên bản, biến môi trường ghi đè, thao tác của nhà cung cấp cloud hoặc một thay đổi chỉ được áp dụng ở một phần cụm. Nếu chỉ review file cấu hình trong Git mà không kiểm tra trạng thái đang chạy, hệ thống vẫn có thể tồn tại cấu hình nguy hiểm.
+**Configuration drift** is the condition where the actual deployed configuration diverges from the approved state. Drift can arise from manual edits, hotfixes, changed defaults during version upgrades, environment variable overrides, cloud provider actions, or partial changes applied to only part of a cluster. Reviewing configuration files in Git alone without inspecting running state can still leave dangerous configurations in place.
 
-Module này tập trung vào bảo mật API theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Vì vậy, baseline cần mô tả được những điều kiện như ai được gọi endpoint, ai được thao tác trên đối tượng nào, dữ liệu nào được phép đi qua, giới hạn tài nguyên ra sao và hệ thống phải phản ứng thế nào khi có lỗi.
+This module focuses on API security per endpoint, data object, and business flow. Therefore, the baseline must capture conditions such as who may call an endpoint, who may act on which objects, what data may pass through, what resource limits apply, and how the system must respond on error.
 
-## Configuration drift ảnh hưởng đến bảo mật API như thế nào?
+## How does configuration drift affect API security?
 
-Drift không chỉ là khác biệt về giá trị cấu hình. Một thay đổi nhỏ có thể làm mất một lớp kiểm soát trong luồng nghiệp vụ:
+Drift is not merely a difference in configuration values. A small change can silently remove a control layer from a business flow:
 
-| Khu vực | Cấu hình mong đợi | Drift có thể tạo ra |
+| Area | Expected configuration | What drift can introduce |
 |---|---|---|
-| Authentication | Endpoint nhạy cảm yêu cầu token hợp lệ và đúng issuer/audience | Gateway bỏ bước xác thực hoặc chấp nhận issuer không được tin cậy |
-| Authorization | Mỗi request kiểm tra quyền chức năng và quyền trên đối tượng | Một route bị bỏ khỏi policy, hoặc service account có quyền đọc dữ liệu của tenant khác |
-| CORS | Chỉ cho phép origin cụ thể, method và header cần thiết | Cho phép mọi origin hoặc phản chiếu origin bất kỳ kèm credential |
-| TLS và ingress | TLS bắt buộc, certificate hợp lệ, upstream được xác thực | Listener HTTP công khai, cấu hình TLS yếu hoặc bỏ xác minh upstream |
-| Rate limit | Có giới hạn theo danh tính, endpoint và tài nguyên | Policy bị gỡ, quota tăng quá cao hoặc chỉ giới hạn ở một replica |
-| Request parsing | Giới hạn body, header, độ sâu và loại nội dung | Cho phép payload lớn, parser dễ bị tiêu thụ CPU/bộ nhớ hoặc chấp nhận content type không mong muốn |
-| Error handling | Không trả stack trace, câu truy vấn hay cấu hình nội bộ | Debug mode bật ở production, lỗi tiết lộ thông tin nhạy cảm |
-| Management endpoint | Chỉ expose endpoint vận hành cần thiết và có kiểm soát truy cập | Actuator, admin API, Swagger UI hoặc debug route bị public |
-| Logging và dữ liệu | Che token, giới hạn dữ liệu cá nhân, thời hạn lưu rõ ràng | Ghi request/response đầy đủ, lưu secret hoặc dữ liệu nhạy cảm quá lâu |
-| Outbound integration | Egress allowlist và timeout được áp dụng | API có thể gọi tới mạng nội bộ, metadata service hoặc host tùy ý |
+| Authentication | Sensitive endpoints require valid tokens with matching issuer/audience | Gateway skips authentication or accepts untrusted issuers |
+| Authorization | Every request checks functional and object-level permissions | A route drops out of policy, or a service account can read another tenant's data |
+| CORS | Allow only specific origins, methods, and required headers | Allows all origins or reflects arbitrary origins with credentials |
+| TLS and ingress | Mandatory TLS, valid certificates, authenticated upstreams | Public HTTP listener, weak TLS configuration, or disabled upstream verification |
+| Rate limits | Enforced by identity, endpoint, and resource | Policy removed, quota raised too high, or enforced on only one replica |
+| Request parsing | Limits on body size, headers, depth, and content types | Permits oversized payloads, CPU/memory-exhausting parser inputs, or unwanted content types |
+| Error handling | No stack traces, queries, or internal configs returned | Debug mode enabled in production; errors leak sensitive information |
+| Management endpoints | Expose only necessary operational endpoints with access control | Actuator, admin API, Swagger UI, or debug routes exposed publicly |
+| Logging and data | Mask tokens, minimize personal data, clear retention periods | Logs full requests/responses, stores secrets or sensitive data too long |
+| Outbound integrations | Egress allowlists and timeouts enforced | API can call internal networks, metadata services, or arbitrary hosts |
 
-Ví dụ, một API `GET /accounts/{accountId}` có thể đã kiểm tra JWT và có logic kiểm tra chủ sở hữu. Nhưng nếu cấu hình gateway vô tình route `/accounts/**` sang một upstream cũ không có kiểm tra object-level authorization, việc xác thực ở gateway vẫn không bảo vệ được dữ liệu. Tương tự, cấu hình rate limit tốt ở một môi trường không đảm bảo rằng production đang dùng cùng policy.
+For example, an API `GET /accounts/{accountId}` may validate JWTs and enforce ownership checks. Yet if gateway configuration accidentally routes `/accounts/**` to a legacy upstream lacking object-level authorization, gateway authentication alone fails to protect the data. Likewise, sound rate-limit config in one environment does not guarantee production runs the same policy.
 
-## Phân biệt baseline, cấu hình thực tế và thay đổi hợp lệ
+## Distinguishing baseline, actual configuration, and legitimate changes
 
-Để phát hiện drift, trước hết phải xác định trạng thái nào là nguồn chuẩn. Một mô hình dễ vận hành gồm ba thành phần:
+To detect drift, first define which state serves as the authoritative baseline. A practical operational model comprises three layers:
 
-- **Desired state (baseline):** cấu hình đã được review và phê duyệt, lưu trong hệ thống quản lý phiên bản hoặc nguồn cấu hình có kiểm soát.
-- **Applied state:** cấu hình mà nền tảng xác nhận đã áp dụng cho deployment, gateway, ingress, identity provider, network policy và các thành phần liên quan.
-- **Effective runtime state:** hành vi hoặc cấu hình có hiệu lực tại thời điểm request được xử lý, bao gồm giá trị bị ghi đè bởi environment variable, secret/config store, feature flag, dynamic policy hoặc mặc định của phiên bản phần mềm.
+- **Desired state (baseline):** reviewed and approved configuration stored in version control or a governed configuration source.
+- **Applied state:** configuration that the platform confirms has been applied to deployments, gateways, ingresses, identity providers, network policies, and related components.
+- **Effective runtime state:** the behavior or configuration actually in force when a request is processed, including overrides from environment variables, secret/config stores, feature flags, dynamic policies, or software version defaults.
 
-Ba trạng thái này có thể khác nhau. Manifest trong Git có thể đúng nhưng deployment chưa rollout xong; cấu hình trong cluster có thể đúng nhưng gateway cache policy cũ; hoặc một biến môi trường có thể ghi đè giá trị trong file. Vì vậy, kiểm tra cần xác định rõ mình đang so sánh lớp nào và có cách xác minh cấu hình đã thực sự có hiệu lực hay chưa.
+These three states can diverge. Manifests in Git may be accurate while deployment has not finished rolling out; cluster config may be accurate while the gateway caches an old policy; or an environment variable may override a file setting. Checks must therefore identify which layer is being compared and verify whether configuration has actually taken effect.
 
-Không phải mọi khác biệt đều là drift nguy hiểm. Ví dụ số replica, hostname, certificate fingerprint hoặc secret version có thể thay đổi theo vận hành. Hãy phân loại cấu hình thành:
+Not every difference is dangerous drift. Replica counts, hostnames, certificate fingerprints, or secret versions naturally change during operations. Classify settings into:
 
-1. **Security invariant:** điều kiện không được nới lỏng, như bắt buộc TLS, không public admin endpoint, không cho phép wildcard origin kèm credential.
-2. **Environment-specific:** giá trị khác nhau có chủ đích giữa dev, staging và production, nhưng vẫn phải tuân theo cùng chính sách an toàn.
-3. **Dynamic/rotating:** giá trị thay đổi thường xuyên như secret version, certificate, replica count hoặc feature flag có kiểm soát.
-4. **Exception có thời hạn:** khác biệt được phê duyệt cho một mục đích cụ thể, có owner, lý do, phạm vi, biện pháp bù trừ và ngày hết hạn.
+1. **Security invariants:** non-negotiable conditions that must never relax, such as mandatory TLS, no public admin endpoints, and no wildcard origins with credentials.
+2. **Environment-specific:** values intentionally differing across dev, staging, and production while adhering to the same security principles.
+3. **Dynamic/rotating:** regularly changing values such as secret versions, certificates, replica counts, or controlled feature flags.
+4. **Time-bound exceptions:** differences approved for a specific purpose, with an owner, justification, scope, compensating controls, and expiration date.
 
-Chỉ loại bỏ khác biệt đã được định nghĩa rõ khỏi phép so sánh. Không dùng một danh sách ignore rộng để che drift; đặc biệt không loại trừ toàn bộ network, identity, CORS, TLS hoặc authorization chỉ vì chúng thường thay đổi.
+Exclude only explicitly defined differences from comparisons. Never use broad ignore lists to mask drift; in particular, never exclude entire network, identity, CORS, TLS, or authorization sections merely because they change often.
 
-## Xây dựng baseline bảo mật có thể kiểm tra
+## Building a testable security baseline
 
-Baseline nên mô tả các thuộc tính bảo mật cần đạt thay vì chỉ sao chép một file cấu hình lớn. Mỗi quy tắc cần có phạm vi, giá trị mong đợi, cách kiểm tra và người chịu trách nhiệm.
+A baseline should describe the required security properties rather than merely copying a giant configuration file. Each rule needs a scope, expected value, verification method, and responsible owner.
 
-### 1. Lập inventory theo endpoint và luồng nghiệp vụ
+### 1. Inventory by endpoint and business flow
 
-Đừng chỉ đặt policy ở cấp toàn ứng dụng. Với mỗi nhóm endpoint, ghi nhận:
+Do not place policies solely at the application-wide level. For each endpoint group, document:
 
-- Phương thức và route; endpoint có public, partner-only hay internal-only.
-- Cơ chế xác thực: loại token, issuer, audience, thời hạn và cách kiểm tra chữ ký.
-- Quyền chức năng: role, scope hoặc permission cần có.
-- Quyền trên đối tượng: điều kiện tenant/owner, quan hệ giữa người gọi và tài nguyên, thao tác được phép.
-- Phân loại dữ liệu: public, nội bộ, nhạy cảm hoặc dữ liệu cá nhân; yêu cầu mã hóa, che log và thời hạn lưu.
-- Giới hạn tài nguyên: body size, pagination, timeout, concurrency, quota và tốc độ request.
-- Hành vi lỗi: status code, response schema và thông tin tuyệt đối không được tiết lộ.
-- Dependency outbound: hostname, port, protocol, timeout và egress policy.
+- Method and route; whether the endpoint is public, partner-only, or internal-only.
+- Authentication mechanism: token type, issuer, audience, lifetime, and signature verification.
+- Functional permissions: required roles, scopes, or permissions.
+- Object permissions: tenant/owner conditions, caller-to-resource relationships, and permitted operations.
+- Data classification: public, internal, sensitive, or personal data; encryption, log masking, and retention requirements.
+- Resource limits: body size, pagination, timeouts, concurrency, quotas, and request rates.
+- Error behavior: status codes, response schemas, and details that must never be disclosed.
+- Outbound dependencies: hostnames, ports, protocols, timeouts, and egress policies.
 
-Đối với một luồng như thanh toán, cần mô tả cả callback/webhook, endpoint truy vấn trạng thái, endpoint hoàn tiền và quyền của service-to-service. Baseline phải phản ánh toàn bộ đường đi của dữ liệu, không chỉ route đầu tiên.
+For a workflow such as payments, document callbacks/webhooks, status-query endpoints, refund endpoints, and service-to-service permissions. The baseline must reflect the full data path, not just the initial route.
 
-### 2. Quản lý cấu hình theo nguồn chuẩn
+### 2. Managing configuration from a single source of truth
 
-Đưa cấu hình ứng dụng, gateway, ingress, IAM, network policy và hạ tầng vào quy trình quản lý phiên bản khi công cụ hỗ trợ. Dùng pull request, review bắt buộc và lịch sử thay đổi để trả lời được ai thay đổi điều gì, vì sao và được phê duyệt khi nào.
+Keep application, gateway, ingress, IAM, network policy, and infrastructure configurations under version control wherever tools support it. Use pull requests, mandatory reviews, and change histories to answer who changed what, why, and when it was approved.
 
-Một số nguyên tắc cần áp dụng:
+Principles to follow:
 
-- Dùng cấu hình tường minh cho các thuộc tính bảo mật quan trọng. Không phụ thuộc vào default có thể thay đổi khi nâng cấp framework hoặc image.
-- Tách giá trị theo môi trường bằng overlay có kiểm soát. Không sao chép rồi chỉnh sửa thủ công nhiều file gần giống nhau.
-- Giữ cùng một artifact đã build xuyên suốt các môi trường; chỉ thay cấu hình được phép thay đổi. Tránh build một binary khác cho production mà không có bằng chứng tương ứng.
-- Secret lưu trong secret manager hoặc cơ chế được bảo vệ; không commit secret vào Git, không đưa secret vào output của drift report. So sánh version, metadata hoặc fingerprint được thiết kế an toàn thay vì in giá trị bí mật.
-- Ghi rõ owner và nguồn cấp của mỗi cấu hình. Nếu một giá trị có thể đến từ file, environment variable, remote config và command-line argument, cần xác định precedence và quan sát được giá trị hiệu lực mà không làm lộ secret.
-- Thay đổi khẩn cấp phải được ghi nhận lại vào nguồn chuẩn sau khi xử lý; nếu không, lần reconcile tiếp theo có thể ghi đè hotfix hoặc khiến drift tiếp tục tồn tại.
+- Use explicit settings for critical security properties. Do not depend on defaults that may shift across framework or image upgrades.
+- Separate environment values through controlled overlays. Avoid copying and hand-editing nearly identical files.
+- Promote the same built artifact across environments; vary only permitted configuration. Avoid compiling a separate binary for production without corresponding verification evidence.
+- Store secrets in a secret manager or protected store; never commit secrets to Git, and never print secrets in drift report outputs. Compare versions, metadata, or securely designed fingerprints rather than raw secret values.
+- Document the owner and source of each setting. When a value can originate from files, environment variables, remote configs, and command-line flags, define precedence and inspect effective values without exposing secrets.
+- Record emergency changes back into the source of truth after mitigation; otherwise the next reconcile may overwrite a hotfix or leave drift lingering.
 
-### 3. Chọn trạng thái mặc định an toàn
+### 3. Choosing fail-safe defaults
 
-Baseline nên ưu tiên từ chối khi thiếu cấu hình bảo mật bắt buộc. Ví dụ: thiếu issuer hoặc audience thì không chấp nhận token; thiếu allowlist origin thì không bật CORS rộng; thiếu egress policy thì không cho phép ứng dụng gọi tùy ý; endpoint quản trị không được public chỉ vì chưa khai báo rule.
+Baselines should favor denying access when mandatory security configuration is missing. For example: without an issuer or audience, reject tokens; without an origin allowlist, do not enable broad CORS; without an egress policy, block arbitrary outbound calls; never let administrative endpoints become public simply because no rule was declared.
 
-Không nên dùng một cờ `security.enabled=false` chung cho nhiều cơ chế. Mỗi kiểm soát cần cấu hình độc lập, có tên rõ ràng và có test chứng minh. Với các ngoại lệ, cần scope hẹp theo endpoint, service hoặc môi trường và có ngày hết hạn.
+Avoid a single `security.enabled=false` switch covering multiple controls. Each control should be configured independently with a clear name and tests proving it works. Exceptions must be narrowly scoped by endpoint, service, or environment and carry an expiration date.
 
-## Các lớp kiểm tra tự động
+## Automated checking layers
 
-Một cơ chế đáng tin cậy kết hợp kiểm tra trước khi merge, trong lúc triển khai và khi hệ thống đang chạy. Một lớp đơn lẻ không thể phát hiện mọi dạng drift.
+A reliable approach combines checks before merge, during deployment, and at runtime. No single layer catches every form of drift.
 
 ```mermaid
 flowchart TD
-    A[Pull request thay đổi cấu hình] --> B[Schema, lint và secret scan]
-    B --> C[Policy as code và IaC scan]
-    C --> D[Unit/contract test cho security policy]
-    D --> E[Review và phê duyệt]
-    E --> F[Deploy cùng artifact đã kiểm tra]
-    F --> G[Smoke test trên môi trường thực]
-    G --> H[Đọc applied/effective state]
-    H --> I[So sánh với baseline]
-    I --> J[Theo dõi drift liên tục]
-    J -->|Phát hiện khác biệt| K[Alert, phân loại và khắc phục]
+    A[Pull request changing config] --> B[Schema, lint, and secret scan]
+    B --> C[Policy as code and IaC scan]
+    C --> D[Unit/contract tests for security policy]
+    D --> E[Review and approval]
+    E --> F[Deploy verified artifact + reviewed config]
+    F --> G[Smoke tests on live environment]
+    G --> H[Read applied/effective state]
+    H --> I[Compare against baseline]
+    I --> J[Continuous drift monitoring]
+    J -->|Discrepancy detected| K[Alert, triage, and remediate]
     K --> H
 ```
 
-### 1. Kiểm tra tĩnh trong CI
+### 1. Static checks in CI
 
-Trước khi merge, tự động kiểm tra:
+Before merging, automatically verify:
 
-- Cấu hình đúng schema, không có key sai chính tả hoặc giá trị không được hỗ trợ.
-- Không có secret, private key, token hoặc credential bị commit.
-- Không bật debug, stack trace, management endpoint hoặc API documentation công khai ngoài chính sách.
-- Không có CORS wildcard trong trường hợp không được phép; không phản chiếu origin tùy ý.
-- TLS được bật ở listener public và upstream; không tắt certificate/hostname verification.
-- IAM role, service account, security group và network policy tuân theo least privilege.
-- Timeout, giới hạn body, pagination, concurrency và rate limit có giá trị trong khoảng cho phép.
-- Các endpoint nhạy cảm có authentication và authorization policy tương ứng.
+- Configurations conform to schemas with no misspelled keys or unsupported values.
+- No secrets, private keys, tokens, or credentials are committed.
+- Debug mode, stack traces, management endpoints, or API docs are not publicly enabled against policy.
+- No disallowed CORS wildcards or arbitrary origin reflection.
+- TLS is enabled on public listeners and upstreams; certificate/hostname verification is not disabled.
+- IAM roles, service accounts, security groups, and network policies adhere to least privilege.
+- Timeouts, body limits, pagination, concurrency, and rate limits sit within approved bounds.
+- Sensitive endpoints have matching authentication and authorization policies.
 
-Có thể dùng schema validator, linter, secret scanner, IaC scanner và policy-as-code. Công cụ cụ thể tùy stack; kết quả của scanner cần được review theo ngữ cảnh để tránh false positive hoặc rule quá rộng. Một cảnh báo bị bỏ qua phải có lý do, owner và thời hạn, không chỉ một annotation `ignore` vĩnh viễn.
+Use schema validators, linters, secret scanners, IaC scanners, and policy-as-code tools appropriate to your stack; review scanner findings in context to avoid false positives or overly broad rules. Any suppressed finding requires a justification, owner, and expiration date—never a permanent `ignore` annotation.
 
-### 2. Kiểm tra policy và cấu hình theo môi trường
+### 2. Environment-rendered policy and config checks
 
-Sau khi render Helm/Kustomize hoặc tạo execution plan cho hạ tầng, kiểm tra cấu hình cuối cùng mà môi trường sẽ nhận. Kiểm tra file nguồn riêng lẻ có thể bỏ sót lỗi do overlay, template, variable hoặc default.
+After rendering Helm/Kustomize templates or generating infrastructure execution plans, check the final configuration that the target environment will actually receive. Scanning isolated source files can miss errors introduced by overlays, templates, variables, or defaults.
 
-Ví dụ, cùng một ứng dụng có thể có baseline chung và override theo môi trường:
+For example, an application can define a shared baseline with environment overrides:
 
 ```yaml
-# api-security-baseline.yaml - mô hình policy minh họa
+# api-security-baseline.yaml - illustrative policy model
 api:
   publicIngress:
     tlsRequired: true
@@ -148,128 +148,128 @@ api:
       - payment.partner.example
 ```
 
-Đây là cấu trúc baseline minh họa để diễn đạt yêu cầu, không phải tên property có thể đặt trực tiếp vào mọi framework. Adapter hoặc policy test của dự án phải ánh xạ các thuộc tính này sang cấu hình thật của gateway, ứng dụng và nền tảng.
+This is an illustrative baseline structure expressing requirements, not property names you can drop directly into every framework. Project adapters or policy tests must map these properties to the real configurations of your gateway, application, and platform.
 
-Kiểm tra thêm các điều kiện liên quan: nếu `allowCredentials` là `true`, origin phải là danh sách cụ thể; nếu public ingress bật, TLS phải bắt buộc; nếu endpoint quản trị tồn tại, nó phải nằm trên mạng quản trị và có authentication riêng; nếu endpoint nhận dữ liệu lớn, phải có giới hạn body, timeout và quota phù hợp.
+Check cross-field invariants as well: if `allowCredentials` is `true`, origins must be an explicit list; if public ingress is enabled, TLS must be mandatory; if management endpoints exist, they must sit on a management network with dedicated authentication; if an endpoint accepts large payloads, appropriate body limits, timeouts, and quotas must apply.
 
-### 3. Test cấu hình như một hợp đồng
+### 3. Testing configuration as a contract
 
-Viết test để xác nhận policy được gắn vào đúng route và đúng phương thức. Một test chỉ kiểm tra rằng filter hoặc security middleware đã được khởi tạo là chưa đủ. Cần gửi request và xác nhận hành vi:
+Write tests confirming policies are attached to the exact routes and methods. Testing merely that a security filter or middleware bean initialized is not enough. Send requests and assert behavior:
 
-- Không token: endpoint private trả `401`.
-- Token hợp lệ nhưng thiếu quyền chức năng: trả `403`.
-- Người dùng có quyền chức năng nhưng không sở hữu đối tượng: không đọc hoặc sửa được dữ liệu của người khác.
-- Token sai issuer/audience hoặc hết hạn: bị từ chối.
-- CORS preflight từ origin ngoài allowlist: không được cấp quyền truy cập.
-- Payload quá lớn, pagination vượt mức hoặc request vượt quota: bị giới hạn có kiểm soát.
-- Debug route và management endpoint không thể truy cập từ mạng public.
-- Lỗi không trả stack trace, secret, SQL hoặc đường dẫn nội bộ.
-- Request outbound tới hostname ngoài allowlist bị chặn.
+- No token: private endpoint returns `401`.
+- Valid token lacking functional permission: returns `403`.
+- User with functional permission who does not own the object: cannot read or modify another user's data.
+- Token with wrong issuer/audience or expired: rejected.
+- CORS preflight from an unallowlisted origin: denied access.
+- Oversized payload, excessive pagination, or quota exceedance: cleanly bounded.
+- Debug routes and management endpoints unreachable from public networks.
+- Errors omit stack traces, secrets, SQL, or internal paths.
+- Outbound requests to non-allowlisted hostnames are blocked.
 
-Kiểm tra cả trường hợp âm tính và side effect. Ví dụ, request bị từ chối không được tạo đơn hàng, cập nhật trạng thái, gửi email hoặc gọi dịch vụ thanh toán. Với object-level authorization, dùng ít nhất hai principal và hai đối tượng thuộc hai tenant khác nhau để chứng minh không có truy cập chéo.
+Test negative cases and side effects. For instance, a rejected request must not create orders, change state, send emails, or invoke payment providers. For object-level authorization, test with at least two principals and two objects across different tenants to prove no cross-tenant access occurs.
 
-### 4. Smoke test sau triển khai
+### 4. Post-deployment smoke tests
 
-Sau khi deployment hoàn tất, chạy test từ vị trí mạng tương ứng với người dùng thực tế. Kiểm tra đường đi qua DNS, CDN/WAF, load balancer, API gateway, ingress và ứng dụng. Test trực tiếp pod hoặc service nội bộ có thể bỏ qua lớp cấu hình đang cần xác minh.
+Once deployment finishes, run tests from network vantage points matching real users. Exercise the full path through DNS, CDN/WAF, load balancer, API gateway, ingress, and application. Testing pods or internal services directly can bypass the very configuration layers under verification.
 
-Smoke test nên xác nhận TLS/certificate, redirect, security headers, CORS, authentication, authorization, rate limit, body limit, error response và khả năng truy cập management route. Dùng tài khoản và dữ liệu test có phạm vi giới hạn; không thực hiện thao tác ghi lên dữ liệu production nếu chưa có thiết kế an toàn.
+Smoke tests should verify TLS/certificates, redirects, security headers, CORS, authentication, authorization, rate limits, body limits, error responses, and management route reachability. Use scoped test accounts and test data; never perform write operations against production data without a safe design.
 
-Smoke test chứng minh hành vi tại thời điểm kiểm tra. Nó không thay thế kiểm tra cấu hình liên tục, vì drift có thể xuất hiện ngay sau đó do thao tác vận hành hoặc thay đổi dynamic config.
+Smoke tests prove behavior at a single point in time. They do not replace continuous configuration checks, because drift can be introduced right afterward via operational edits or dynamic config updates.
 
-### 5. Phát hiện drift khi runtime
+### 5. Runtime drift detection
 
-Định kỳ hoặc theo sự kiện, thu thập trạng thái thực tế từ các nguồn có thẩm quyền: API của cloud provider, Kubernetes API, gateway control plane, identity provider, service mesh, secret manager và ứng dụng. So sánh với baseline đã render cho đúng phiên bản và môi trường.
+Periodically or on events, collect live state from authoritative sources: cloud provider APIs, Kubernetes APIs, gateway control planes, identity providers, service meshes, secret managers, and applications. Compare against the baseline rendered for that exact version and environment.
 
-Một bộ so sánh nên:
+A comparator should:
 
-1. Xác định đúng resource bằng ID ổn định, không chỉ dựa vào tên hiển thị.
-2. Chuẩn hóa dữ liệu trước khi so sánh: thứ tự phần tử, giá trị mặc định, biểu diễn boolean, đơn vị thời gian và các trường do nền tảng tự sinh.
-3. Loại trừ có chọn lọc trường volatile đã được định nghĩa, nhưng vẫn so sánh security invariant.
-4. Phân biệt `missing`, `unexpected`, `changed` và `unreadable`. Không đọc được trạng thái phải được báo là thiếu quan sát, không được xem như không có drift.
-5. So sánh fingerprint hoặc metadata an toàn cho secret; không xuất secret thô vào log, alert hay artifact CI.
-6. Gắn kết quả với commit, image digest, release ID, môi trường, resource owner và thời điểm quan sát.
+1. Match resources reliably by stable IDs, not merely display names.
+2. Normalize data before comparing: element ordering, default values, boolean representations, time units, and platform-generated fields.
+3. Selectively exclude defined volatile fields while continuing to evaluate security invariants.
+4. Distinguish `missing`, `unexpected`, `changed`, and `unreadable`. Unreadable state must be reported as an observability gap, never treated as no drift.
+5. Compare safe fingerprints or metadata for secrets; never emit raw secrets into logs, alerts, or CI artifacts.
+6. Correlate findings with commit, image digest, release ID, environment, resource owner, and observation timestamp.
 
-Nếu ứng dụng hỗ trợ endpoint health hoặc diagnostics nội bộ, chỉ expose metadata tối thiểu cho hệ thống giám sát có xác thực. Không tạo endpoint public trả toàn bộ effective configuration để phục vụ drift detection.
+If the application exposes an internal health or diagnostics endpoint, return only minimal metadata to authenticated monitoring systems. Never create a public endpoint that dumps the entire effective configuration for drift detection.
 
-## Ví dụ quy trình kiểm tra trong CI/CD
+## Example CI/CD verification workflow
 
-Một pipeline triển khai có thể chia thành các gate sau:
+A deployment pipeline can structure gates as follows:
 
 ```text
 1. Validate source config
    - schema/lint
    - secret scan
-2. Render config theo môi trường đích
-   - resolve overlay và template
-   - kiểm tra default và biến bắt buộc
+2. Render config for target environment
+   - resolve overlays and templates
+   - check defaults and mandatory variables
 3. Evaluate security policy
    - ingress/TLS/CORS/IAM/network
-   - endpoint authn/authz và resource limits
-4. Review plan và approve
+   - endpoint authn/authz and resource limits
+4. Review plan and approve
 5. Deploy immutable artifact + reviewed config
-6. Wait for rollout và xác minh applied state
+6. Wait for rollout and verify applied state
 7. Run black-box security smoke tests
-8. Record release fingerprint và baseline version
-9. Continuous drift detection sau deploy
+8. Record release fingerprint and baseline version
+9. Continuous drift detection post-deploy
 ```
 
-Gate phải thất bại rõ ràng khi không thể xác minh một kiểm soát quan trọng. Ví dụ pipeline không truy cập được gateway control plane thì không nên đánh dấu kiểm tra gateway là PASS. Có thể phân biệt `PASS`, `FAIL` và `UNKNOWN`; `UNKNOWN` cần retry hoặc xử lý theo chính sách, không được tự động chuyển thành `PASS`.
+Gates must fail explicitly when a critical control cannot be verified. For instance, if the pipeline cannot reach the gateway control plane, it must never mark the gateway check as `PASS`. Distinguish `PASS`, `FAIL`, and `UNKNOWN`; `UNKNOWN` must trigger retries or policy handling rather than defaulting to `PASS`.
 
-Với hạ tầng khai báo bằng Terraform, execution plan giúp review thay đổi dự kiến trước khi apply. Tuy nhiên, plan không tự chứng minh trạng thái sau apply hoặc thay đổi thủ công về sau; cần đọc lại resource thực tế và chạy drift detection riêng. Với Kubernetes, diff giữa manifest đã render và object trong cluster hữu ích nhưng cần chuẩn hóa trường do API server hoặc controller tự quản lý.
+With Terraform-managed infrastructure, execution plans help review intended changes before `apply`. However, a plan does not prove post-apply state or guard against later manual edits; re-read live resources and run independent drift detection. In Kubernetes, diffing rendered manifests against cluster objects is valuable provided API-server and controller-managed fields are normalized.
 
-## Xử lý khi phát hiện drift
+## Responding when drift is detected
 
-Không tự động reconcile mọi khác biệt ngay lập tức. Một thao tác tự sửa có thể xóa hotfix đang ngăn sự cố, làm gián đoạn traffic hoặc ghi đè thay đổi hợp lệ chưa kịp cập nhật vào baseline. Hãy xử lý theo mức độ rủi ro:
+Do not automatically reconcile every difference immediately. Automated self-healing might overwrite an active incident hotfix, disrupt live traffic, or clobber a legitimate change not yet merged into the baseline. Respond by risk level:
 
-1. **Xác minh:** resource nào lệch, môi trường nào, giá trị nào thay đổi, thay đổi bắt đầu từ khi nào và có request/incident liên quan không?
-2. **Phân loại:** drift có làm yếu authentication, authorization, TLS, network boundary, data protection hoặc resource limit không? Đây là thay đổi được phê duyệt, thay đổi ngoài ý muốn hay chưa rõ nguồn gốc?
-3. **Giảm thiểu:** nếu có nguy cơ khai thác đang mở, ưu tiên chặn route, thu hẹp quyền, tắt public exposure hoặc rollback theo runbook đã kiểm thử.
-4. **Khôi phục nguồn chuẩn:** sửa cấu hình trong repository hoặc hệ thống quản lý cấu hình, review và triển khai lại. Không chỉ sửa trực tiếp trên môi trường rồi bỏ quên nguồn chuẩn.
-5. **Xác minh sau khắc phục:** đọc lại applied/effective state, chạy smoke test và kiểm tra log/audit event để xác nhận kiểm soát đã trở lại.
-6. **Ngăn tái diễn:** tìm nguyên nhân gốc như quyền chỉnh sửa quá rộng, pipeline bỏ qua gate, template thiếu property, default thay đổi hoặc quy trình hotfix không có bước đồng bộ.
+1. **Verify:** which resource drifted, in which environment, which value changed, when did it start, and are related requests or incidents occurring?
+2. **Classify:** does the drift weaken authentication, authorization, TLS, network boundaries, data protection, or resource limits? Is it an approved change, accidental change, or unknown origin?
+3. **Mitigate:** if an exploitable exposure is open, prioritize blocking routes, narrowing permissions, disabling public exposure, or rolling back via tested runbooks.
+4. **Restore source of truth:** fix configuration in the repository or configuration system, review, and redeploy. Never patch live environments and forget the source of truth.
+5. **Verify remediation:** re-read applied/effective state, run smoke tests, and inspect logs/audit events to confirm controls are restored.
+6. **Prevent recurrence:** identify root causes such as overly broad edit permissions, bypassed pipeline gates, missing template properties, shifting defaults, or hotfix processes lacking synchronization.
 
-Với drift được chấp nhận tạm thời, tạo exception có phạm vi và ngày hết hạn. Hệ thống cần cảnh báo trước khi exception hết hạn và tự chuyển về trạng thái cần xử lý khi quá hạn. Không biến exception thành baseline mới nếu chưa qua review bảo mật.
+For temporarily accepted drift, create a scoped exception with an expiration date. Alert before expiration and automatically transition overdue exceptions back to actionable status. Never promote an exception into the new baseline without security review.
 
-## Ưu tiên cảnh báo và vận hành
+## Alert prioritization and operations
 
-Không phải mọi khác biệt đều có cùng mức độ nghiêm trọng. Có thể phân loại theo tác động:
+Not all discrepancies carry the same severity. Prioritize by impact:
 
-| Mức | Ví dụ | Hành động |
+| Severity | Examples | Action |
 |---|---|---|
-| Critical | Public admin/debug endpoint; bỏ authentication; public storage hoặc route truy cập dữ liệu tenant khác | Cô lập hoặc rollback ngay theo runbook, báo đội phụ trách và lưu bằng chứng |
-| High | Tắt TLS, mở CORS quá rộng kèm credential, bỏ authorization hoặc egress allowlist | Khắc phục khẩn cấp, đánh giá khả năng truy cập và dữ liệu bị ảnh hưởng |
-| Medium | Rate limit nới lỏng, body size/timeout vượt baseline, error detail lộ thêm thông tin nội bộ | Tạo incident/task có deadline, đánh giá mức phơi nhiễm và điều chỉnh |
-| Low | Drift ở metadata không ảnh hưởng security invariant hoặc khác biệt đã có exception hợp lệ | Ghi nhận, theo dõi và cập nhật baseline nếu cần |
+| Critical | Public admin/debug endpoints; disabled authentication; public storage or cross-tenant data access routes | Isolate or roll back immediately per runbook, notify owning team, preserve evidence |
+| High | Disabled TLS, overly broad CORS with credentials, dropped authorization or egress allowlists | Remediate urgently; assess access history and potentially affected data |
+| Medium | Relaxed rate limits, body size/timeouts exceeding baseline, error details leaking extra internal info | Open time-bound incident/task, assess exposure, and adjust |
+| Low | Metadata drift not affecting security invariants or differences covered by valid exceptions | Record, track, and update baseline if appropriate |
 
-Theo dõi các chỉ số: số drift chưa xử lý theo mức độ, thời gian phát hiện, thời gian khắc phục, tỷ lệ false positive, số exception quá hạn, tỷ lệ deployment vượt qua gate và số lần drift tái diễn. Cảnh báo cần có resource ID, môi trường, rule bị vi phạm, baseline version, owner và hướng dẫn xử lý; tuyệt đối không đính kèm secret hoặc raw configuration nhạy cảm.
+Track operational metrics: open drift count by severity, mean time to detect, mean time to remediate, false-positive rate, overdue exceptions, gate pass rate across deployments, and recurring drift counts. Alerts must carry resource ID, environment, violated rule, baseline version, owner, and remediation guidance—never attach secrets or raw sensitive configs.
 
-Audit log cần đủ để truy vết ai hoặc service nào đã thay đổi cấu hình, thời điểm, nguồn thay đổi và kết quả. Quyền đọc và thay đổi cấu hình production phải được giới hạn theo least privilege; thao tác nhạy cảm cần approval hoặc cơ chế break-glass có giám sát.
+Audit logs must be sufficient to trace which user or service modified configuration, when, from what source, and with what result. Read/write access to production configuration must follow least privilege; sensitive changes require approvals or audited break-glass procedures.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-- Chỉ scan file trong Git mà không kiểm tra cấu hình sau khi render và trạng thái thực tế.
-- Dùng một baseline duy nhất cho mọi môi trường rồi thêm nhiều ngoại lệ không có owner.
-- Bỏ qua toàn bộ trường động, vô tình bỏ qua cả trường bảo mật quan trọng.
-- Coi việc không đọc được runtime state là không có drift.
-- Tự động sửa mọi drift mà không đánh giá tác động đến traffic và incident đang diễn ra.
-- Chỉ test authentication ở gateway mà không kiểm tra object-level authorization trong ứng dụng.
-- In toàn bộ cấu hình hiệu lực để debug, vô tình làm lộ token, password, private key hoặc thông tin hạ tầng.
-- Cho phép exception không có thời hạn hoặc rule ignore vĩnh viễn.
-- Coi pipeline xanh là bằng chứng bảo mật production luôn đúng sau thời điểm deploy.
+- Scanning only files in Git without checking rendered configs and live runtime state.
+- Sharing one baseline across all environments and piling on ownerless exceptions.
+- Ignoring all dynamic fields and accidentally ignoring critical security fields.
+- Treating unreadable runtime state as absence of drift.
+- Auto-remediating every drift without evaluating impact on live traffic or ongoing incidents.
+- Testing authentication only at the gateway without verifying object-level authorization in the app.
+- Printing full effective configurations for debugging, accidentally exposing tokens, passwords, private keys, or infrastructure details.
+- Allowing expirable-less exceptions or permanent ignore rules.
+- Treating a green pipeline as proof that production security remains intact indefinitely post-deploy.
 
-## Checklist triển khai
+## Implementation checklist
 
-- [ ] Có inventory endpoint, service, gateway, ingress, identity và dependency outbound.
-- [ ] Có baseline được version hóa, owner rõ ràng và review bảo mật.
-- [ ] Security invariant được tách khỏi giá trị theo môi trường và giá trị động.
-- [ ] Cấu hình bảo mật quan trọng được khai báo tường minh, không phụ thuộc default không ổn định.
-- [ ] Secret không xuất hiện trong source, log, alert hoặc drift report.
-- [ ] CI kiểm tra schema, secret, IaC và policy sau khi render cấu hình theo môi trường.
-- [ ] Có test âm tính cho authentication, function/object authorization, CORS, TLS, rate limit, body limit và error handling.
-- [ ] Có smoke test qua đường truy cập thực tế sau deploy.
-- [ ] Có runtime drift detection từ applied/effective state và báo `UNKNOWN` khi không quan sát được.
-- [ ] Có quy trình phân loại, khắc phục, xác minh và ngăn drift tái diễn.
-- [ ] Mọi exception có owner, lý do, phạm vi, biện pháp bù trừ và ngày hết hạn.
-- [ ] Audit log và cảnh báo không làm lộ dữ liệu nhạy cảm.
+- [ ] Maintain an inventory of endpoints, services, gateways, ingresses, identities, and outbound dependencies.
+- [ ] Maintain a versioned baseline with clear owners and security reviews.
+- [ ] Separate security invariants from environment-specific and dynamic values.
+- [ ] Declare critical security configurations explicitly rather than relying on unstable defaults.
+- [ ] Ensure secrets never appear in source code, logs, alerts, or drift reports.
+- [ ] Run CI checks for schemas, secrets, IaC, and policies on environment-rendered configs.
+- [ ] Maintain negative tests for authentication, function/object authorization, CORS, TLS, rate limits, body limits, and error handling.
+- [ ] Run post-deploy smoke tests through realistic public/client access paths.
+- [ ] Run continuous runtime drift detection from applied/effective state, reporting `UNKNOWN` when unobservable.
+- [ ] Maintain procedures to triage, remediate, verify, and prevent recurring drift.
+- [ ] Track every exception with an owner, justification, scope, compensating controls, and expiration date.
+- [ ] Ensure audit logs and alerts do not disclose sensitive data.
 
-Configuration drift là rủi ro liên tục vì cấu hình có thể thay đổi sau khi code đã được review và triển khai. Quản lý baseline có kiểm soát, kiểm tra tự động ở CI/CD, xác minh hành vi sau deploy và so sánh trạng thái runtime giúp phát hiện sớm những thay đổi làm suy yếu bảo mật API. Mục tiêu là giữ các kiểm soát theo endpoint, đối tượng dữ liệu và luồng nghiệp vụ đúng như đã được phê duyệt trong suốt vòng đời vận hành.
+Configuration drift is a continuous risk because configuration can change after code has been reviewed and deployed. Controlled baseline management, automated CI/CD gates, post-deployment behavioral verification, and runtime state comparisons catch changes that weaken API security early. The goal is keeping endpoint, data-object, and business-flow controls aligned with what was approved throughout the entire operational lifecycle.
